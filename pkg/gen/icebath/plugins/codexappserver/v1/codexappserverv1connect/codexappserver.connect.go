@@ -43,51 +43,58 @@ const (
 var (
 	codexAppServiceStatusSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_codexappserver_v1_codexappserver_proto.Services().ByName("CodexAppService").Methods().ByName("Status"),
-			Procedure:  CodexAppServiceStatusProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_codexappserver_v1_codexappserver_proto.Services().ByName("CodexAppService").Methods().ByName("Status"),
+			Procedure:        CodexAppServiceStatusProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	codexAppServiceUseSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_codexappserver_v1_codexappserver_proto.Services().ByName("CodexAppService").Methods().ByName("Use"),
-			Procedure:  CodexAppServiceUseProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_codexappserver_v1_codexappserver_proto.Services().ByName("CodexAppService").Methods().ByName("Use"),
+			Procedure:        CodexAppServiceUseProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	codexAppServiceInstallSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_codexappserver_v1_codexappserver_proto.Services().ByName("CodexAppService").Methods().ByName("Install"),
-			Procedure:  CodexAppServiceInstallProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_codexappserver_v1_codexappserver_proto.Services().ByName("CodexAppService").Methods().ByName("Install"),
+			Procedure:        CodexAppServiceInstallProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	codexAppServiceAccountSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_codexappserver_v1_codexappserver_proto.Services().ByName("CodexAppService").Methods().ByName("Account"),
-			Procedure:  CodexAppServiceAccountProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_codexappserver_v1_codexappserver_proto.Services().ByName("CodexAppService").Methods().ByName("Account"),
+			Procedure:        CodexAppServiceAccountProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	codexAppServiceSignInSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_codexappserver_v1_codexappserver_proto.Services().ByName("CodexAppService").Methods().ByName("SignIn"),
-			Procedure:  CodexAppServiceSignInProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_codexappserver_v1_codexappserver_proto.Services().ByName("CodexAppService").Methods().ByName("SignIn"),
+			Procedure:        CodexAppServiceSignInProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	codexAppServiceSignOutSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_codexappserver_v1_codexappserver_proto.Services().ByName("CodexAppService").Methods().ByName("SignOut"),
-			Procedure:  CodexAppServiceSignOutProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_codexappserver_v1_codexappserver_proto.Services().ByName("CodexAppService").Methods().ByName("SignOut"),
+			Procedure:        CodexAppServiceSignOutProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	codexAppServiceExtrasSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_codexappserver_v1_codexappserver_proto.Services().ByName("CodexAppService").Methods().ByName("Extras"),
-			Procedure:  CodexAppServiceExtrasProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_codexappserver_v1_codexappserver_proto.Services().ByName("CodexAppService").Methods().ByName("Extras"),
+			Procedure:        CodexAppServiceExtrasProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 )
@@ -95,15 +102,18 @@ var (
 // CodexAppServiceClient is a client for the icebath.plugins.codexappserver.v1.CodexAppService
 // service.
 type CodexAppServiceClient interface {
-	// Returns Codex app server status, binary info, provider routing, and live session servers; inspects the binary only when look is true.
+	// Returns Codex app server status, binary info, provider routing, and live session servers. It inspects the binary only when look is
+	// true.
 	Status(context.Context, *v1.StatusRequest) (*v1.StatusResponse, error)
 	// Switches a profile or session provider between the Codex app server backend and its native request format.
+	// A request sent again with the same request_id gets the first answer and does nothing twice.
 	Use(context.Context, *v1.UseRequest) (*v1.UseResponse, error)
 	// Installs or updates Codex to the pinned release via the package manager.
 	Install(context.Context, *v1.InstallRequest) (*v1.InstallResponse, error)
 	// Reads the active account from Codex's own authentication state.
 	Account(context.Context, *v1.AccountRequest) (*v1.AccountResponse, error)
 	// Starts a Codex native sign-in flow and returns the login URL and optional device code.
+	// A request sent again with the same request_id gets the first answer and does nothing twice.
 	SignIn(context.Context, *v1.SignInRequest) (*v1.SignInResponse, error)
 	// Signs out of Codex's native authentication.
 	SignOut(context.Context, *v1.SignOutRequest) (*v1.SignOutResponse, error)
@@ -121,15 +131,18 @@ func NewCodexAppServiceClient(client *connect.Client) CodexAppServiceClient {
 // CodexAppServiceHandler is an implementation of the
 // icebath.plugins.codexappserver.v1.CodexAppService service.
 type CodexAppServiceHandler interface {
-	// Returns Codex app server status, binary info, provider routing, and live session servers; inspects the binary only when look is true.
+	// Returns Codex app server status, binary info, provider routing, and live session servers. It inspects the binary only when look is
+	// true.
 	Status(context.Context, *v1.StatusRequest) (*v1.StatusResponse, error)
 	// Switches a profile or session provider between the Codex app server backend and its native request format.
+	// A request sent again with the same request_id gets the first answer and does nothing twice.
 	Use(context.Context, *v1.UseRequest) (*v1.UseResponse, error)
 	// Installs or updates Codex to the pinned release via the package manager.
 	Install(context.Context, *v1.InstallRequest) (*v1.InstallResponse, error)
 	// Reads the active account from Codex's own authentication state.
 	Account(context.Context, *v1.AccountRequest) (*v1.AccountResponse, error)
 	// Starts a Codex native sign-in flow and returns the login URL and optional device code.
+	// A request sent again with the same request_id gets the first answer and does nothing twice.
 	SignIn(context.Context, *v1.SignInRequest) (*v1.SignInResponse, error)
 	// Signs out of Codex's native authentication.
 	SignOut(context.Context, *v1.SignOutRequest) (*v1.SignOutResponse, error)

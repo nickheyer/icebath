@@ -62,185 +62,223 @@ const (
 	BotsServiceReplyProcedure = "/icebath.plugins.bots.v1.BotsService/Reply"
 	// BotsServiceDeliverProcedure is the procedure name of the BotsService's Deliver RPC.
 	BotsServiceDeliverProcedure = "/icebath.plugins.bots.v1.BotsService/Deliver"
+	// BotsServiceWatchProcedure is the procedure name of the BotsService's Watch RPC.
+	BotsServiceWatchProcedure = "/icebath.plugins.bots.v1.BotsService/Watch"
 )
 
 var (
 	botsServiceRosterSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_bots_v1_bots_proto.Services().ByName("BotsService").Methods().ByName("Roster"),
-			Procedure:  BotsServiceRosterProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_bots_v1_bots_proto.Services().ByName("BotsService").Methods().ByName("Roster"),
+			Procedure:        BotsServiceRosterProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	botsServiceBotSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_bots_v1_bots_proto.Services().ByName("BotsService").Methods().ByName("Bot"),
-			Procedure:  BotsServiceBotProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_bots_v1_bots_proto.Services().ByName("BotsService").Methods().ByName("Bot"),
+			Procedure:        BotsServiceBotProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	botsServiceAddSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_bots_v1_bots_proto.Services().ByName("BotsService").Methods().ByName("Add"),
-			Procedure:  BotsServiceAddProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_bots_v1_bots_proto.Services().ByName("BotsService").Methods().ByName("Add"),
+			Procedure:        BotsServiceAddProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	botsServiceRemoveSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_bots_v1_bots_proto.Services().ByName("BotsService").Methods().ByName("Remove"),
-			Procedure:  BotsServiceRemoveProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_bots_v1_bots_proto.Services().ByName("BotsService").Methods().ByName("Remove"),
+			Procedure:        BotsServiceRemoveProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	botsServiceChatSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_bots_v1_bots_proto.Services().ByName("BotsService").Methods().ByName("Chat"),
-			Procedure:  BotsServiceChatProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_bots_v1_bots_proto.Services().ByName("BotsService").Methods().ByName("Chat"),
+			Procedure:        BotsServiceChatProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	botsServiceFreshSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_bots_v1_bots_proto.Services().ByName("BotsService").Methods().ByName("Fresh"),
-			Procedure:  BotsServiceFreshProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_bots_v1_bots_proto.Services().ByName("BotsService").Methods().ByName("Fresh"),
+			Procedure:        BotsServiceFreshProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	botsServiceSendSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_bots_v1_bots_proto.Services().ByName("BotsService").Methods().ByName("Send"),
-			Procedure:  BotsServiceSendProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_bots_v1_bots_proto.Services().ByName("BotsService").Methods().ByName("Send"),
+			Procedure:        BotsServiceSendProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	botsServiceMessagesSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_bots_v1_bots_proto.Services().ByName("BotsService").Methods().ByName("Messages"),
-			Procedure:  BotsServiceMessagesProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_bots_v1_bots_proto.Services().ByName("BotsService").Methods().ByName("Messages"),
+			Procedure:        BotsServiceMessagesProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	botsServiceMessageSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_bots_v1_bots_proto.Services().ByName("BotsService").Methods().ByName("Message"),
-			Procedure:  BotsServiceMessageProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_bots_v1_bots_proto.Services().ByName("BotsService").Methods().ByName("Message"),
+			Procedure:        BotsServiceMessageProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	botsServiceStopSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_bots_v1_bots_proto.Services().ByName("BotsService").Methods().ByName("Stop"),
-			Procedure:  BotsServiceStopProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_bots_v1_bots_proto.Services().ByName("BotsService").Methods().ByName("Stop"),
+			Procedure:        BotsServiceStopProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	botsServiceResendSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_bots_v1_bots_proto.Services().ByName("BotsService").Methods().ByName("Resend"),
-			Procedure:  BotsServiceResendProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_bots_v1_bots_proto.Services().ByName("BotsService").Methods().ByName("Resend"),
+			Procedure:        BotsServiceResendProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	botsServiceUnpauseSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_bots_v1_bots_proto.Services().ByName("BotsService").Methods().ByName("Unpause"),
-			Procedure:  BotsServiceUnpauseProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_bots_v1_bots_proto.Services().ByName("BotsService").Methods().ByName("Unpause"),
+			Procedure:        BotsServiceUnpauseProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	botsServiceCommandSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_bots_v1_bots_proto.Services().ByName("BotsService").Methods().ByName("Command"),
-			Procedure:  BotsServiceCommandProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_bots_v1_bots_proto.Services().ByName("BotsService").Methods().ByName("Command"),
+			Procedure:        BotsServiceCommandProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	botsServiceDeliveriesSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_bots_v1_bots_proto.Services().ByName("BotsService").Methods().ByName("Deliveries"),
-			Procedure:  BotsServiceDeliveriesProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_bots_v1_bots_proto.Services().ByName("BotsService").Methods().ByName("Deliveries"),
+			Procedure:        BotsServiceDeliveriesProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	botsServiceSyncSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_bots_v1_bots_proto.Services().ByName("BotsService").Methods().ByName("Sync"),
-			Procedure:  BotsServiceSyncProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_bots_v1_bots_proto.Services().ByName("BotsService").Methods().ByName("Sync"),
+			Procedure:        BotsServiceSyncProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	botsServiceDrainSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_bots_v1_bots_proto.Services().ByName("BotsService").Methods().ByName("Drain"),
-			Procedure:  BotsServiceDrainProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_bots_v1_bots_proto.Services().ByName("BotsService").Methods().ByName("Drain"),
+			Procedure:        BotsServiceDrainProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	botsServiceOutboxSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeServer,
-			Schema:     v1.File_icebath_plugins_bots_v1_bots_proto.Services().ByName("BotsService").Methods().ByName("Outbox"),
-			Procedure:  BotsServiceOutboxProcedure,
+			StreamType:       connect.StreamTypeServer,
+			Schema:           v1.File_icebath_plugins_bots_v1_bots_proto.Services().ByName("BotsService").Methods().ByName("Outbox"),
+			Procedure:        BotsServiceOutboxProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	botsServiceReplySpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_bots_v1_bots_proto.Services().ByName("BotsService").Methods().ByName("Reply"),
-			Procedure:  BotsServiceReplyProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_bots_v1_bots_proto.Services().ByName("BotsService").Methods().ByName("Reply"),
+			Procedure:        BotsServiceReplyProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	botsServiceDeliverSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_bots_v1_bots_proto.Services().ByName("BotsService").Methods().ByName("Deliver"),
-			Procedure:  BotsServiceDeliverProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_bots_v1_bots_proto.Services().ByName("BotsService").Methods().ByName("Deliver"),
+			Procedure:        BotsServiceDeliverProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
+		}
+	})
+	botsServiceWatchSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeServer,
+			Schema:           v1.File_icebath_plugins_bots_v1_bots_proto.Services().ByName("BotsService").Methods().ByName("Watch"),
+			Procedure:        BotsServiceWatchProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 )
 
 // BotsServiceClient is a client for the icebath.plugins.bots.v1.BotsService service.
 type BotsServiceClient interface {
-	// Lists local and peer bots for the profile along with their bot sessions and message status.
+	// Lists local, peer and relayed bots with their bot sessions and message status, the peers that did not answer, and the local
+	// profiles Add can make bots.
 	Roster(context.Context, *v1.RosterRequest) (*v1.RosterResponse, error)
-	// Returns details, recent messages, and queue status for a single bot.
+	// Returns one bot with its bot session, queue status and newest messages.
 	Bot(context.Context, *v1.BotRequest) (*v1.BotResponse, error)
-	// Registers a local profile as a bot or updates its title.
+	// Makes a local profile a bot, or changes the title of a bot.
 	Add(context.Context, *v1.AddRequest) (*v1.AddResponse, error)
-	// Removes a local profile from the bot roster while preserving its bot session.
+	// Takes a local profile off the bot roster and keeps its profile and bot session. A request sent again with the same request_id gets
+	// the first answer and does nothing twice.
 	Remove(context.Context, *v1.RemoveRequest) (*v1.RemoveResponse, error)
-	// Returns or creates the active bot session for a local bot.
+	// Returns the session for a local bot, and creates that session on first use.
 	Chat(context.Context, *v1.ChatRequest) (*v1.ChatResponse, error)
-	// Archives the bot's current session so the next message starts a fresh session.
+	// Archives the session for a local bot, and the next message starts a new session.
 	Fresh(context.Context, *v1.FreshRequest) (*v1.FreshResponse, error)
-	// Sends a message to a bot and optionally waits for the reply.
+	// Sends a message to a bot, and waits for the reply when asked to.
 	Send(context.Context, *v1.SendRequest) (*v1.SendResponse, error)
-	// Lists messages to and from local bots, newest first.
+	// Lists messages to and from bots, newest first.
 	Messages(context.Context, *v1.MessagesRequest) (*v1.MessagesResponse, error)
-	// Retrieves a message, optionally waiting for completion.
+	// Returns one message, and waits for it to end when asked to.
 	Message(context.Context, *v1.MessageRequest) (*v1.MessageResponse, error)
-	// Cancels a queued or running message.
+	// Stops a queued or running message. A request sent again with the same request_id gets the first answer and does nothing twice.
 	Stop(context.Context, *v1.StopRequest) (*v1.StopResponse, error)
-	// Retries an undelivered message under a new ID.
+	// Sends an undelivered message again under a new ID. A request sent again with the same request_id gets the first answer and does
+	// nothing twice.
 	Resend(context.Context, *v1.ResendRequest) (*v1.ResendResponse, error)
-	// Clears a bot's loop-guard pause so bot messages can be delivered immediately.
+	// Lifts the loop guard pause for a local bot, so messages from other bots reach it again at once.
 	Unpause(context.Context, *v1.UnpauseRequest) (*v1.UnpauseResponse, error)
-	// Executes a /bots slash command and returns its output.
+	// Runs a /bots slash command and returns its output. A request sent again with the same request_id gets the first answer and does
+	// nothing twice.
 	Command(context.Context, *v1.CommandRequest) (*v1.CommandResponse, error)
-	// Lists the unsettled messages a bot sent to its local teammates, newest first, with what each teammate is doing with them.
+	// Lists the unsettled messages a bot sent to its local teammates, newest first, with the state of each teammate.
 	Deliveries(context.Context, *v1.DeliveriesRequest) (*v1.DeliveriesResponse, error)
-	// Replaces the bots a relaying client reaches on its other connections so bots here can message them.
+	// Replaces the bots a relaying client reaches on its other connections, so bots here can message them.
 	Sync(context.Context, *v1.SyncRequest) (*v1.SyncResponse, error)
-	// Claims every relayed message waiting for the client, replaying claimed messages that have no reply yet, oldest first.
+	// Claims every relayed message waiting for the client, and repeats the claimed messages still without a reply, oldest first.
 	Drain(context.Context, *v1.DrainRequest) (*v1.DrainResponse, error)
-	// Streams the number of relayed messages waiting for the client and of claimed ones to stop, once at start and again whenever they
-	// change.
+	// Streams the count of relayed messages waiting for the client and of claimed messages to stop, once at the start and again after
+	// each change.
 	Outbox(context.Context, *v1.OutboxRequest) (BotsServiceOutboxClientStream, error)
-	// Records the reply or error a relaying client got for a relayed message; the first answer stands.
+	// Records the reply or error a relaying client got for a relayed message. Only the first answer counts.
 	Reply(context.Context, *v1.ReplyRequest) (*v1.ReplyResponse, error)
-	// Admits a message a relaying client carries from a bot on another connection and returns its receipt.
+	// Admits a message a relaying client carries from a bot on another connection, and returns its receipt.
 	Deliver(context.Context, *v1.DeliverRequest) (*v1.DeliverResponse, error)
+	// Streams the bot roster and, with bot set, one bot with its newest messages. The first message carries both and sets snapshot_end.
+	// After it, the roster comes again after any change in it, and the bot after any change in the bot or its messages. Changes on this
+	// icebath wake the stream at once, and peer rosters come again when their cache of 30 seconds ends. A bot list stays current without
+	// polling.
+	Watch(context.Context, *v1.WatchRequest) (BotsServiceWatchClientStream, error)
 }
 
 // NewBotsServiceClient constructs a client for the icebath.plugins.bots.v1.BotsService service.
@@ -269,47 +307,76 @@ func (s BotsServiceOutboxClientStream) Close() error {
 	return s.stream.Close()
 }
 
+// BotsServiceWatchClientStream is the client stream for the BotsService's Watch RPC.
+type BotsServiceWatchClientStream struct {
+	stream connect.ClientStream
+}
+
+// Receive returns the next response message from the server.
+func (s BotsServiceWatchClientStream) Receive() (*v1.WatchResponse, error) {
+	var res v1.WatchResponse
+	if err := s.stream.Receive(&res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+// Close releases the stream's resources. It is idempotent and is typically deferred to clean up a
+// stream abandoned before io.EOF.
+func (s BotsServiceWatchClientStream) Close() error {
+	return s.stream.Close()
+}
+
 // BotsServiceHandler is an implementation of the icebath.plugins.bots.v1.BotsService service.
 type BotsServiceHandler interface {
-	// Lists local and peer bots for the profile along with their bot sessions and message status.
+	// Lists local, peer and relayed bots with their bot sessions and message status, the peers that did not answer, and the local
+	// profiles Add can make bots.
 	Roster(context.Context, *v1.RosterRequest) (*v1.RosterResponse, error)
-	// Returns details, recent messages, and queue status for a single bot.
+	// Returns one bot with its bot session, queue status and newest messages.
 	Bot(context.Context, *v1.BotRequest) (*v1.BotResponse, error)
-	// Registers a local profile as a bot or updates its title.
+	// Makes a local profile a bot, or changes the title of a bot.
 	Add(context.Context, *v1.AddRequest) (*v1.AddResponse, error)
-	// Removes a local profile from the bot roster while preserving its bot session.
+	// Takes a local profile off the bot roster and keeps its profile and bot session. A request sent again with the same request_id gets
+	// the first answer and does nothing twice.
 	Remove(context.Context, *v1.RemoveRequest) (*v1.RemoveResponse, error)
-	// Returns or creates the active bot session for a local bot.
+	// Returns the session for a local bot, and creates that session on first use.
 	Chat(context.Context, *v1.ChatRequest) (*v1.ChatResponse, error)
-	// Archives the bot's current session so the next message starts a fresh session.
+	// Archives the session for a local bot, and the next message starts a new session.
 	Fresh(context.Context, *v1.FreshRequest) (*v1.FreshResponse, error)
-	// Sends a message to a bot and optionally waits for the reply.
+	// Sends a message to a bot, and waits for the reply when asked to.
 	Send(context.Context, *v1.SendRequest) (*v1.SendResponse, error)
-	// Lists messages to and from local bots, newest first.
+	// Lists messages to and from bots, newest first.
 	Messages(context.Context, *v1.MessagesRequest) (*v1.MessagesResponse, error)
-	// Retrieves a message, optionally waiting for completion.
+	// Returns one message, and waits for it to end when asked to.
 	Message(context.Context, *v1.MessageRequest) (*v1.MessageResponse, error)
-	// Cancels a queued or running message.
+	// Stops a queued or running message. A request sent again with the same request_id gets the first answer and does nothing twice.
 	Stop(context.Context, *v1.StopRequest) (*v1.StopResponse, error)
-	// Retries an undelivered message under a new ID.
+	// Sends an undelivered message again under a new ID. A request sent again with the same request_id gets the first answer and does
+	// nothing twice.
 	Resend(context.Context, *v1.ResendRequest) (*v1.ResendResponse, error)
-	// Clears a bot's loop-guard pause so bot messages can be delivered immediately.
+	// Lifts the loop guard pause for a local bot, so messages from other bots reach it again at once.
 	Unpause(context.Context, *v1.UnpauseRequest) (*v1.UnpauseResponse, error)
-	// Executes a /bots slash command and returns its output.
+	// Runs a /bots slash command and returns its output. A request sent again with the same request_id gets the first answer and does
+	// nothing twice.
 	Command(context.Context, *v1.CommandRequest) (*v1.CommandResponse, error)
-	// Lists the unsettled messages a bot sent to its local teammates, newest first, with what each teammate is doing with them.
+	// Lists the unsettled messages a bot sent to its local teammates, newest first, with the state of each teammate.
 	Deliveries(context.Context, *v1.DeliveriesRequest) (*v1.DeliveriesResponse, error)
-	// Replaces the bots a relaying client reaches on its other connections so bots here can message them.
+	// Replaces the bots a relaying client reaches on its other connections, so bots here can message them.
 	Sync(context.Context, *v1.SyncRequest) (*v1.SyncResponse, error)
-	// Claims every relayed message waiting for the client, replaying claimed messages that have no reply yet, oldest first.
+	// Claims every relayed message waiting for the client, and repeats the claimed messages still without a reply, oldest first.
 	Drain(context.Context, *v1.DrainRequest) (*v1.DrainResponse, error)
-	// Streams the number of relayed messages waiting for the client and of claimed ones to stop, once at start and again whenever they
-	// change.
+	// Streams the count of relayed messages waiting for the client and of claimed messages to stop, once at the start and again after
+	// each change.
 	Outbox(context.Context, *v1.OutboxRequest, BotsServiceOutboxServerStream) error
-	// Records the reply or error a relaying client got for a relayed message; the first answer stands.
+	// Records the reply or error a relaying client got for a relayed message. Only the first answer counts.
 	Reply(context.Context, *v1.ReplyRequest) (*v1.ReplyResponse, error)
-	// Admits a message a relaying client carries from a bot on another connection and returns its receipt.
+	// Admits a message a relaying client carries from a bot on another connection, and returns its receipt.
 	Deliver(context.Context, *v1.DeliverRequest) (*v1.DeliverResponse, error)
+	// Streams the bot roster and, with bot set, one bot with its newest messages. The first message carries both and sets snapshot_end.
+	// After it, the roster comes again after any change in it, and the bot after any change in the bot or its messages. Changes on this
+	// icebath wake the stream at once, and peer rosters come again when their cache of 30 seconds ends. A bot list stays current without
+	// polling.
+	Watch(context.Context, *v1.WatchRequest, BotsServiceWatchServerStream) error
 }
 
 // RegisterBotsServiceHandler registers svc as the icebath.plugins.bots.v1.BotsService
@@ -336,6 +403,7 @@ func RegisterBotsServiceHandler(server *connect.Server, svc BotsServiceHandler) 
 		connect.Method{Spec: botsServiceOutboxSpec(), Handler: adapter.outbox},
 		connect.Method{Spec: botsServiceReplySpec(), Handler: adapter.reply},
 		connect.Method{Spec: botsServiceDeliverSpec(), Handler: adapter.deliver},
+		connect.Method{Spec: botsServiceWatchSpec(), Handler: adapter.watch},
 	)
 }
 
@@ -351,6 +419,21 @@ func (s BotsServiceOutboxServerStream) SendHeaders() error {
 
 // Send sends a response message to the client.
 func (s BotsServiceOutboxServerStream) Send(res *v1.OutboxResponse) error {
+	return s.stream.Send(res)
+}
+
+// BotsServiceWatchServerStream is the server stream for the BotsService's Watch RPC.
+type BotsServiceWatchServerStream struct {
+	stream connect.ServerStream
+}
+
+// SendHeaders flushes the response headers without a message. The first Send does this implicitly.
+func (s BotsServiceWatchServerStream) SendHeaders() error {
+	return s.stream.SendHeaders()
+}
+
+// Send sends a response message to the client.
+func (s BotsServiceWatchServerStream) Send(res *v1.WatchResponse) error {
 	return s.stream.Send(res)
 }
 
@@ -431,6 +514,10 @@ func (UnimplementedBotsServiceHandler) Reply(context.Context, *v1.ReplyRequest) 
 
 func (UnimplementedBotsServiceHandler) Deliver(context.Context, *v1.DeliverRequest) (*v1.DeliverResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.bots.v1.BotsService.Deliver is not implemented")
+}
+
+func (UnimplementedBotsServiceHandler) Watch(context.Context, *v1.WatchRequest, BotsServiceWatchServerStream) error {
+	return connect.NewError(connect.CodeUnimplemented, "icebath.plugins.bots.v1.BotsService.Watch is not implemented")
 }
 
 type botsServiceClient struct {
@@ -587,6 +674,14 @@ func (c *botsServiceClient) Deliver(ctx context.Context, req *v1.DeliverRequest)
 		return nil, err
 	}
 	return &res, nil
+}
+
+func (c *botsServiceClient) Watch(ctx context.Context, req *v1.WatchRequest) (BotsServiceWatchClientStream, error) {
+	stream, err := c.client.CallServerStream(ctx, botsServiceWatchSpec(), req)
+	if err != nil {
+		return BotsServiceWatchClientStream{}, err
+	}
+	return BotsServiceWatchClientStream{stream: stream}, nil
 }
 
 type botsServiceHandler struct{ svc BotsServiceHandler }
@@ -813,4 +908,12 @@ func (h botsServiceHandler) deliver(ctx context.Context, _ connect.Spec, stream 
 		return err
 	}
 	return stream.Send(res)
+}
+
+func (h botsServiceHandler) watch(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.WatchRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	return h.svc.Watch(ctx, &req, BotsServiceWatchServerStream{stream: stream})
 }

@@ -339,7 +339,7 @@ func (s *Scope) Disabled() map[string]bool {
 	out := namesOf(s.Config.Get(skillsconfig.Disabled))
 	if s.Platform != "" {
 		perPlatform, _ := s.Config.Get(skillsconfig.PlatformDisabled).(map[string]any)
-		for name := range namesOf(perPlatform[appOf(s.Platform)]) {
+		for name := range namesOf(perPlatform[SurfaceOf(s.Platform)]) {
 			out[name] = true
 		}
 	}

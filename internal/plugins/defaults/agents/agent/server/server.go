@@ -5,6 +5,7 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"time"
 
 	"connectrpc.com/connect/v2"
 	"github.com/rs/zerolog/log"
@@ -37,13 +38,79 @@ import (
 	agentv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/agent/v1"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/agent/v1/agentv1connect"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
+	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1/sessionsv1connect"
 	slashv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/slash/v1"
 	"github.com/nickheyer/icebath/v2/pkg/pasted"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
+// service serves AgentService. It is only ever used by pointer, so the receipts it keeps are never copied.
 type service struct {
 	agent *Agent
+	// Answers to the requests that carried a client-made request ID, per procedure
+	keyed receipts
+}
+
+// receipts holds, per procedure that takes a client-made request ID, what the service answered the requests that carried one
+// (server.Receipts), so a request sent again after its client lost the answer gets the first answer and does nothing twice.
+type receipts struct {
+	stop           server.Receipts[*agentv1.StopResponse]
+	shut           server.Receipts[*agentv1.ShutResponse]
+	renew          server.Receipts[*agentv1.RenewResponse]
+	edit           server.Receipts[*agentv1.EditResponse]
+	approve        server.Receipts[*agentv1.ApproveResponse]
+	deny           server.Receipts[*agentv1.DenyResponse]
+	confirm        server.Receipts[*agentv1.ConfirmResponse]
+	answer         server.Receipts[*agentv1.AnswerResponse]
+	dismiss        server.Receipts[*agentv1.DismissResponse]
+	interrupt      server.Receipts[*agentv1.InterruptResponse]
+	steer          server.Receipts[*agentv1.SteerResponse]
+	setAccount     server.Receipts[*agentv1.SetAccountResponse]
+	waitAccount    server.Receipts[*agentv1.WaitAccountResponse]
+	observe        server.Receipts[*agentv1.ObserveResponse]
+	setGoal        server.Receipts[*agentv1.SetGoalResponse]
+	resumeGoal     server.Receipts[*agentv1.ResumeGoalResponse]
+	unwaitGoal     server.Receipts[*agentv1.UnwaitGoalResponse]
+	addSubgoal     server.Receipts[*agentv1.AddSubgoalResponse]
+	removeSubgoal  server.Receipts[*agentv1.RemoveSubgoalResponse]
+	checkFallbacks server.Receipts[*agentv1.CheckFallbacksResponse]
+	addGate        server.Receipts[*agentv1.AddGateResponse]
+	removeGate     server.Receipts[*agentv1.RemoveGateResponse]
+	removeQueued   server.Receipts[*agentv1.RemoveQueuedResponse]
+	steerQueued    server.Receipts[*agentv1.SteerQueuedResponse]
+	releaseQueue   server.Receipts[*agentv1.ReleaseQueueResponse]
+	oneShot        server.Receipts[*agentv1.OneShotResponse]
+	attach         server.Receipts[*agentv1.AttachResponse]
+	detectDrop     server.Receipts[*agentv1.DetectDropResponse]
+	react          server.Receipts[*agentv1.ReactResponse]
+	redirect       server.Receipts[*agentv1.RedirectResponse]
+	control        server.Receipts[*agentv1.ControlResponse]
+	command        server.Receipts[*agentv1.CommandResponse]
+	inject         server.Receipts[*agentv1.InjectResponse]
+	call           server.Receipts[*agentv1.CallResponse]
+	reloadEnv      server.Receipts[*agentv1.ReloadEnvResponse]
+	btw            server.Receipts[*agentv1.BtwResponse]
+	background     server.Receipts[*agentv1.BackgroundResponse]
+}
+
+// once runs do for a request to profile that acts on named and carries the client-made request ID id, as Receipts.Once does: the scope
+// is the profile the request resolves to and named, so a request sent again with the same ID gets the first answer, and waits for it
+// while the first still runs. The work of a request with an ID runs to its end when its caller stops waiting, so the request sent again
+// reads its answer. The work of a request without one runs under ctx, and runs again every time.
+func once[T proto.Message](ctx context.Context, a *Agent, receipts *server.Receipts[T], profile, id string, named []string,
+	do func(ctx context.Context) (T, error)) (T, error) {
+	id = strings.TrimSpace(id)
+	if id == "" {
+		return do(ctx)
+	}
+	resolved, err := a.profileOf(ctx, profile)
+	if err != nil {
+		var zero T
+		return zero, err
+	}
+	return receipts.Once(ctx, strings.Join(append([]string{resolved}, named...), "\x00"), id, func() (T, error) {
+		return do(context.WithoutCancel(ctx))
+	})
 }
 
 // following registers a provider.Follower on the provider registry without declaring provider specs.
@@ -106,8 +173,8 @@ func Register(
 		ended:        map[string]bool{},
 		commands:     map[string]*observing{},
 		left:         map[string][]queued{},
-		renewals:     map[string]string{},
 		rechecks:     make(chan struct{}, 1),
+		touched:      map[string]map[string]time.Time{},
 	}
 	agent.mu.Named("agent")
 	agent.ongoing.mu.Named("ongoing")
@@ -147,6 +214,9 @@ func Register(
 	stores.OnAutomated(agent.automated)
 	// Clean up or move per-session spawn-tree directories on delete, prune, or profile rename.
 	stores.Register(treeFolders{})
+	// Tell SessionService what each session this agent runs is doing now, and let a delete take out the queue of an idle one.
+	stores.Register(livingSessions{agent: agent})
+	stores.Register(unblocking{agent: agent})
 	registry.Register(&service{agent: agent})
 	providers.Register(following{agent})
 	skillset.Register(runner{agent})
@@ -395,11 +465,24 @@ func (s *service) Send(ctx context.Context, request *agentv1.SendRequest) (*agen
 	if strings.TrimSpace(request.GetVoiceContext()) != "" && !strings.EqualFold(strings.TrimSpace(request.GetSurface()), speech.LiveSurface) {
 		return nil, connect.NewError(connect.CodeInvalidArgument, "Spoken context is only accepted from a live voice session.")
 	}
+	// The first message of a new session starts it, so the first send is one call.
+	if strings.TrimSpace(request.GetSessionId()) == "" {
+		made, err := s.started(ctx, request)
+		if err != nil {
+			return nil, err
+		}
+		request.SessionId, request.Profile = made.GetId(), made.GetProfile()
+	}
 	r, err := s.agent.gateSend(ctx, request.GetProfile(), request.GetSessionId())
 	if err != nil {
 		return nil, err
 	}
 	id := r.sessionID()
+	// A collapsed paste names its file on this computer, so a session whose commands run in a sandbox is told where the sandbox
+	// mounts it.
+	if s.agent.terminal != nil {
+		request.Text = s.agent.terminal.VisibleIn(s.agent.settings(r), request.GetText())
+	}
 	// A hidden send is text for the model, while a command is answered to the person who typed it, so it is never hidden.
 	if request.GetHidden() && s.agent.commandLine(r, request.GetText()) {
 		return nil, connect.NewError(connect.CodeInvalidArgument, "A slash command cannot be sent hidden. Send it without the hidden mark.")
@@ -420,11 +503,63 @@ func (s *service) Send(ctx context.Context, request *agentv1.SendRequest) (*agen
 	if err != nil {
 		return nil, err
 	}
+	s.agent.touch(server.WindowID(ctx), id)
 	// A retry of a message the session already took carries nothing, so attachments staged since then stay for the next message.
 	if taken {
 		s.agent.sentStaged(id, used)
 	}
-	return &agentv1.SendResponse{UiAction: uiAction}, nil
+	return &agentv1.SendResponse{UiAction: uiAction, SessionId: r.sessionID(), Profile: r.profileName()}, nil
+}
+
+// started makes the session a message with no session ID starts, as SessionService.Create makes one: in the folder of
+// SendRequest.start or the profile's working folder, with its title and worktree, the message's client environment, and a request ID
+// derived from the message's, so a message sent again after a lost answer finds the session the first one made.
+func (s *service) started(ctx context.Context, request *agentv1.SendRequest) (*sessionsv1.Session, error) {
+	settings, err := server.Profile(ctx, s.agent.config, request.GetProfile())
+	if err != nil {
+		return nil, err
+	}
+	start := request.GetStart()
+	directory := strings.TrimSpace(start.GetDirectory())
+	if directory == "" {
+		if directory, err = s.agent.sessions.Folder(settings); err != nil {
+			return nil, err
+		}
+	}
+	create := &sessionsv1.CreateRequest{Profile: settings.Profile(), Directory: directory, Source: request.GetSurface(), Title: start.GetTitle(),
+		ClientHost: request.GetClientHost(), WorktreeName: start.GetWorktreeName()}
+	if start != nil {
+		create.Worktree = start.Worktree
+	}
+	if key := strings.TrimSpace(request.GetRequestId()); key != "" {
+		create.RequestId = "send:" + key
+	}
+	if env := request.GetClientEnv(); env != nil {
+		create.ClientEnv = &sessionsv1.ClientEnv{Values: env}
+	}
+	service, err := s.agent.sessionService()
+	if err != nil {
+		return nil, err
+	}
+	made, err := service.Create(ctx, create)
+	if err != nil {
+		return nil, err
+	}
+	return made.GetSession(), nil
+}
+
+// errNoSessionService fails a request that makes, branches or deletes a session in a server composed without its session service.
+// Compose hands the service over before anything is served and its test checks the hand-over, so this is a fault of the build, which
+// the agent also logs as it starts (serve).
+var errNoSessionService = connect.NewError(connect.CodeInternal,
+	"This icebath server was built without its session service, so it cannot make, branch or delete sessions.")
+
+// sessionService returns the session service the agent makes, branches and deletes sessions through, as a client's request would.
+func (a *Agent) sessionService() (sessionsv1connect.SessionServiceHandler, error) {
+	if service := a.sessions.Service(); service != nil {
+		return service, nil
+	}
+	return nil, errNoSessionService
 }
 
 // commandLine reports whether text is handled as a slash command, known or mistyped, instead of being sent to the model.
@@ -441,7 +576,7 @@ func (a *Agent) commandLine(r *run, text string) bool {
 // message the session already took, which changes nothing and answers with the UI action the first delivery answered with.
 func (s *service) send(ctx context.Context, r *run, request *agentv1.SendRequest) (bool, *slashv1.UiAction, error) {
 	// A client that lost the response sends the message again under the same key, and the session takes it once. The key is checked
-	// before anything else happens, so a retry neither ends the replaced session again nor reapplies the launch settings.
+	// before anything else happens, so a retry neither ends the replaced session again nor reapplies the session overrides.
 	key := strings.TrimSpace(request.GetRequestId())
 	if key == "" {
 		return s.sendNew(ctx, r, request, key)
@@ -449,7 +584,8 @@ func (s *service) send(ctx context.Context, r *run, request *agentv1.SendRequest
 	for {
 		answer, fresh := r.sending(key)
 		if fresh {
-			return s.sendFirst(ctx, r, request, key, answer)
+			// The first delivery runs to its end when its caller stops waiting, so the retry the caller sends reads what it came to.
+			return s.sendFirst(context.WithoutCancel(ctx), r, request, key, answer)
 		}
 		// A retry that arrives while the first delivery is still under way waits for what it came to.
 		select {
@@ -485,7 +621,7 @@ func (s *service) sendFirst(ctx context.Context, r *run, request *agentv1.SendRe
 	return taken, uiAction, err
 }
 
-// sendNew applies a message's launch settings and enqueues its text under the idempotency key, reporting false when the admission
+// sendNew applies a message's session overrides and enqueues its text under the idempotency key, reporting false when the admission
 // ledger already held the key from before a restart.
 func (s *service) sendNew(ctx context.Context, r *run, request *agentv1.SendRequest, key string) (bool, *slashv1.UiAction, error) {
 	// The single-turn flags are checked before anything of the message is applied (finite.go).
@@ -493,8 +629,8 @@ func (s *service) sendNew(ctx context.Context, r *run, request *agentv1.SendRequ
 	if err != nil {
 		return false, nil, err
 	}
-	// Reject malformed config files for CLI runs unless config loading is bypassed.
-	if launch := request.GetLaunch(); launch != nil && !launch.GetIgnoreUserConfig() && !launch.GetSafeMode() {
+	// Reject malformed config files for a send with session overrides unless config loading is bypassed.
+	if overrides := request.GetOverrides(); overrides != nil && !overrides.GetIgnoreUserConfig() && !overrides.GetSafeMode() {
 		if err := s.agent.config.In(r.profileName()).Parseable(); err != nil {
 			return false, nil, connect.NewError(connect.CodeFailedPrecondition, err.Error())
 		}
@@ -510,10 +646,19 @@ func (s *service) sendNew(ctx context.Context, r *run, request *agentv1.SendRequ
 			left = leftTip
 		}
 	}
+	// Skipping approvals lowers a protection, so a message that turns it on is held as /yolo is, before anything of the session changes.
+	if request.GetYolo() && !s.agent.approvals.Skipping(s.agent.settings(r), id) {
+		if err := heldBack(ctx); err != nil {
+			return false, nil, err
+		}
+		if err := server.Demand(ctx, server.CanLower, "/yolo"); err != nil {
+			return false, nil, err
+		}
+	}
 	if err := s.agent.freeze(ctx, id, request.GetClientEnv(), request.GetClientHost()); err != nil {
 		return false, nil, err
 	}
-	if err := s.agent.launched(ctx, id, request.GetLaunch()); err != nil {
+	if err := s.agent.launched(ctx, id, request.GetOverrides()); err != nil {
 		return false, nil, err
 	}
 	if request.GetYolo() {
@@ -533,11 +678,16 @@ func (s *service) sendNew(ctx context.Context, r *run, request *agentv1.SendRequ
 	author, _ := tools.CleanAuthor(from.GetId(), from.GetName(), from.GetBot(), int(from.GetHops()), "")
 	// Attach message media (e.g., dropped files) before dispatching.
 	var uiAction *slashv1.UiAction
-	sent := writing{text: request.GetText(), voice: request.GetVoice(), interrupted: request.GetInterrupted(),
+	sent := writing{text: request.GetText(), voice: request.GetVoice(), interrupted: request.GetInterrupted(), cutHeard: request.GetHeard(),
 		known: request.GetKnown(), surface: request.GetSurface(), media: request.GetMedia(), chipped: request.GetShown(), request: key,
 		uiAction: &uiAction,
 		byline: byline{author: author, unshown: request.GetHidden(), preview: previewOf(request.GetTitlePreview()), live: live,
 			spoken: spokenOf(request.GetVoiceContext()), flags: flags}}
+	// The message AgentService.Run sends takes a turn of its own behind any reply running, which the run follows by its ticket
+	// (single.go).
+	if single := singleOf(ctx); single != nil {
+		sent.turn, sent.waits = single.turn, true
+	}
 	// A message a client sends in someone else's name is that sender's with nobody there to vouch for it, so a command in it runs
 	// under the limits a run started for that sender gets (absent), whatever surface the client names.
 	if author != (tools.Author{}) {
@@ -648,47 +798,54 @@ func (s *service) mayEnd(ctx context.Context, id string) bool {
 	return s.agent.mayEndUnheld(ctx, tip, window) == nil
 }
 
+// Observe queues the pre_command hooks of a command a client ran itself, once per request ID.
 func (s *service) Observe(ctx context.Context, request *agentv1.ObserveRequest) (*agentv1.ObserveResponse, error) {
-	r, err := s.agent.gate(ctx, request.GetProfile(), request.GetSessionId())
-	if err != nil {
-		return nil, err
-	}
-	s.agent.precommand(ctx, r.sessionID(), "", request.GetCommand(), strings.ToLower(request.GetAlias()), request.GetArgs())
-	return &agentv1.ObserveResponse{}, nil
+	return once(ctx, s.agent, &s.keyed.observe, request.GetProfile(), request.GetRequestId(), []string{request.GetSessionId()},
+		func(ctx context.Context) (*agentv1.ObserveResponse, error) {
+			r, err := s.agent.gate(ctx, request.GetProfile(), request.GetSessionId())
+			if err != nil {
+				return nil, err
+			}
+			s.agent.precommand(ctx, r.sessionID(), "", request.GetCommand(), strings.ToLower(request.GetAlias()), request.GetArgs())
+			return &agentv1.ObserveResponse{}, nil
+		})
 }
 
-// Stop cancels the running turn for a session owned locally.
+// Stop cancels the running turn for a session owned locally, once per request ID.
 func (s *service) Stop(ctx context.Context, request *agentv1.StopRequest) (*agentv1.StopResponse, error) {
-	session, crossed, err := s.agent.currentSession(ctx, request.GetProfile(), request.GetSessionId())
-	if err != nil {
-		return nil, err
-	}
-	if crossed {
-		return nil, continuedElsewhere()
-	}
-	id := session.GetId()
-	r := s.agent.serving(ctx, id)
-	if r == nil {
-		if err := s.agent.elsewhere(id); err != nil {
-			return nil, err
-		}
-		return &agentv1.StopResponse{}, nil
-	}
-	if r.profileName() != session.GetProfile() {
-		return nil, continuedElsewhere()
-	}
-	r, err = s.agent.gate(ctx, request.GetProfile(), r.sessionID())
-	if err != nil {
-		return nil, err
-	}
-	stopped, err := s.agent.stopRun(r, request.GetTurnId())
-	if err != nil {
-		return nil, err
-	}
-	return &agentv1.StopResponse{TurnId: stopped}, nil
+	return once(ctx, s.agent, &s.keyed.stop, request.GetProfile(), request.GetRequestId(), []string{request.GetSessionId()},
+		func(ctx context.Context) (*agentv1.StopResponse, error) {
+			session, crossed, err := s.agent.currentSession(ctx, request.GetProfile(), request.GetSessionId())
+			if err != nil {
+				return nil, err
+			}
+			if crossed {
+				return nil, continuedElsewhere()
+			}
+			id := session.GetId()
+			r := s.agent.serving(ctx, id)
+			if r == nil {
+				if err := s.agent.elsewhere(id); err != nil {
+					return nil, err
+				}
+				return &agentv1.StopResponse{}, nil
+			}
+			if r.profileName() != session.GetProfile() {
+				return nil, continuedElsewhere()
+			}
+			r, err = s.agent.gate(ctx, request.GetProfile(), r.sessionID())
+			if err != nil {
+				return nil, err
+			}
+			stopped, err := s.agent.stopRun(r, request.GetTurnId())
+			if err != nil {
+				return nil, err
+			}
+			return &agentv1.StopResponse{TurnId: stopped}, nil
+		})
 }
 
-// Watch streams live session state, adopting orphaned terminal sessions or following store updates.
+// Watch streams live session state, adopting orphaned sessions of interactive clients or following store updates.
 func (s *service) Watch(ctx context.Context, request *agentv1.WatchRequest, stream agentv1connect.AgentServiceWatchServerStream) error {
 	session, err := s.agent.inScope(ctx, request.GetProfile(), request.GetSessionId())
 	if err != nil {
@@ -717,6 +874,9 @@ func (s *service) Live(ctx context.Context, request *agentv1.LiveRequest) (*agen
 	if err != nil {
 		// Fail the RPC rather than sending a partial session list so clients keep their cached list (I2).
 		return nil, connect.NewError(connect.CodeUnavailable, "The running sessions could not be listed: "+strs.Sentence(err.Error()))
+	}
+	if request.GetMineOnly() {
+		live = slices.DeleteFunc(live, func(session *agentv1.LiveSession) bool { return !session.GetMine() && !session.GetTouched() })
 	}
 	if live, err = s.agent.livePicked(ctx, live, request.GetWorkspace(), int(request.GetLimit()), request.GetPicker()); err != nil {
 		return nil, connect.NewError(connect.CodeUnavailable, "The running sessions could not be listed: "+strs.Sentence(err.Error()))
@@ -751,28 +911,32 @@ func (s *service) Ongoing(ctx context.Context, _ *agentv1.OngoingRequest, stream
 	})
 }
 
+// Shut closes a session this process runs, once per request ID.
 func (s *service) Shut(ctx context.Context, request *agentv1.ShutRequest) (*agentv1.ShutResponse, error) {
-	id, err := s.agent.scopedTip(ctx, request.GetProfile(), request.GetSessionId())
-	if err != nil {
-		return nil, err
-	}
-	if s.agent.here(id) != nil {
-		r, err := s.agent.gateEnd(ctx, request.GetProfile(), id)
-		if err != nil {
-			return nil, err
-		}
-		id = r.sessionID()
-	}
-	if request.GetIdle() {
-		if err := s.agent.ShutIdle(id); err != nil {
-			return nil, err
-		}
-		return &agentv1.ShutResponse{}, nil
-	}
-	if err := s.agent.Shut(id); err != nil {
-		return nil, err
-	}
-	return &agentv1.ShutResponse{}, nil
+	return once(ctx, s.agent, &s.keyed.shut, request.GetProfile(), request.GetRequestId(), []string{request.GetSessionId()},
+		func(ctx context.Context) (*agentv1.ShutResponse, error) {
+			id, err := s.agent.scopedTip(ctx, request.GetProfile(), request.GetSessionId())
+			if err != nil {
+				return nil, err
+			}
+			if s.agent.here(id) != nil {
+				r, err := s.agent.gateEnd(ctx, request.GetProfile(), id)
+				if err != nil {
+					return nil, err
+				}
+				id = r.sessionID()
+			}
+			if request.GetIdle() {
+				if err := s.agent.ShutIdle(id); err != nil {
+					return nil, err
+				}
+				return &agentv1.ShutResponse{}, nil
+			}
+			if err := s.agent.Shut(id); err != nil {
+				return nil, err
+			}
+			return &agentv1.ShutResponse{}, nil
+		})
 }
 
 func (s *service) End(ctx context.Context, request *agentv1.EndRequest) (*agentv1.EndResponse, error) {
@@ -806,68 +970,89 @@ func (s *service) End(ctx context.Context, request *agentv1.EndRequest) (*agentv
 	return &agentv1.EndResponse{Messages: messages}, nil
 }
 
+// Edit rewinds the session to a message of the person's and sends its replacement, once per request ID.
 func (s *service) Edit(ctx context.Context, request *agentv1.EditRequest) (*agentv1.EditResponse, error) {
 	request.Text = pasted.Sanitize(request.GetText())
-	r, err := s.agent.gate(ctx, request.GetProfile(), request.GetSessionId())
-	if err != nil {
-		return nil, err
-	}
-	removed, hint, err := s.agent.edit(ctx, r.sessionID(), request.GetMessageId(), request.GetText(), request.GetInterrupted())
-	if err != nil {
-		if _, ok := errors.AsType[*connect.Error](err); ok {
-			return nil, err
-		}
-		return nil, connect.NewError(connect.CodeFailedPrecondition, err.Error())
-	}
-	return &agentv1.EditResponse{Removed: uint32(removed), UndoHint: hint}, nil
+	return once(ctx, s.agent, &s.keyed.edit, request.GetProfile(), request.GetRequestId(), []string{request.GetSessionId()},
+		func(ctx context.Context) (*agentv1.EditResponse, error) {
+			r, err := s.agent.gate(ctx, request.GetProfile(), request.GetSessionId())
+			if err != nil {
+				return nil, err
+			}
+			removed, hint, err := s.agent.edit(ctx, r.sessionID(), request.GetMessageId(), request.GetText(), request.GetInterrupted(),
+				request.GetHeard())
+			if err != nil {
+				if _, ok := errors.AsType[*connect.Error](err); ok {
+					return nil, err
+				}
+				return nil, connect.NewError(connect.CodeFailedPrecondition, err.Error())
+			}
+			s.agent.touch(server.WindowID(ctx), r.sessionID())
+			return &agentv1.EditResponse{Removed: uint32(removed), UndoHint: hint}, nil
+		})
 }
 
+// Approve answers approval prompts of the session, once per request ID.
 func (s *service) Approve(ctx context.Context, request *agentv1.ApproveRequest) (*agentv1.ApproveResponse, error) {
-	r, err := s.agent.gate(ctx, request.GetProfile(), request.GetSessionId())
-	if err != nil {
-		return nil, err
-	}
-	choice := approvals.Once
-	switch request.GetScope() {
-	case agentv1.ApprovalScope_APPROVAL_SCOPE_SESSION:
-		choice = approvals.Session
-	case agentv1.ApprovalScope_APPROVAL_SCOPE_ALWAYS:
-		choice = approvals.Always
-	}
-	count, err := s.agent.Approve(ctx, r.sessionID(), approvals.Answer{ID: request.GetId(), Choice: choice, All: request.GetAll()})
-	if err != nil {
-		return nil, connect.NewError(connect.CodeFailedPrecondition, err.Error())
-	}
-	return &agentv1.ApproveResponse{Count: int32(count)}, nil
+	return once(ctx, s.agent, &s.keyed.approve, request.GetProfile(), request.GetRequestId(), []string{request.GetSessionId()},
+		func(ctx context.Context) (*agentv1.ApproveResponse, error) {
+			r, err := s.agent.gate(ctx, request.GetProfile(), request.GetSessionId())
+			if err != nil {
+				return nil, err
+			}
+			choice := approvals.Once
+			switch request.GetScope() {
+			case agentv1.ApprovalScope_APPROVAL_SCOPE_SESSION:
+				choice = approvals.Session
+			case agentv1.ApprovalScope_APPROVAL_SCOPE_ALWAYS:
+				choice = approvals.Always
+			}
+			count, err := s.agent.Approve(ctx, r.sessionID(), approvals.Answer{ID: request.GetId(), Choice: choice, All: request.GetAll()})
+			if err != nil {
+				return nil, connect.NewError(connect.CodeFailedPrecondition, err.Error())
+			}
+			return &agentv1.ApproveResponse{Count: int32(count)}, nil
+		})
 }
 
+// Confirm asks the person to confirm a destructive command, once per request ID.
 func (s *service) Confirm(ctx context.Context, request *agentv1.ConfirmRequest) (*agentv1.ConfirmResponse, error) {
-	r, err := s.agent.gate(ctx, request.GetProfile(), request.GetSessionId())
-	if err != nil {
-		return nil, err
-	}
-	ok, note, err := s.agent.Confirm(ctx, r.sessionID(), request.GetCommand(), request.GetDetail())
-	if err != nil {
-		return nil, err
-	}
-	return &agentv1.ConfirmResponse{Ok: ok, Note: note}, nil
+	return once(ctx, s.agent, &s.keyed.confirm, request.GetProfile(), request.GetRequestId(), []string{request.GetSessionId()},
+		func(ctx context.Context) (*agentv1.ConfirmResponse, error) {
+			r, err := s.agent.gate(ctx, request.GetProfile(), request.GetSessionId())
+			if err != nil {
+				return nil, err
+			}
+			ok, note, err := s.agent.Confirm(ctx, r.sessionID(), request.GetCommand(), request.GetDetail())
+			if err != nil {
+				return nil, err
+			}
+			return &agentv1.ConfirmResponse{Ok: ok, Note: note}, nil
+		})
 }
 
+// Deny refuses approval prompts of the session, once per request ID.
 func (s *service) Deny(ctx context.Context, request *agentv1.DenyRequest) (*agentv1.DenyResponse, error) {
-	r, err := s.agent.gate(ctx, request.GetProfile(), request.GetSessionId())
-	if err != nil {
-		return nil, err
-	}
-	count, err := s.agent.Deny(r.sessionID(), approvals.Answer{ID: request.GetId(), All: request.GetAll(), Reason: request.GetReason()})
-	if err != nil {
-		return nil, connect.NewError(connect.CodeFailedPrecondition, err.Error())
-	}
-	return &agentv1.DenyResponse{Count: int32(count)}, nil
+	return once(ctx, s.agent, &s.keyed.deny, request.GetProfile(), request.GetRequestId(), []string{request.GetSessionId()},
+		func(ctx context.Context) (*agentv1.DenyResponse, error) {
+			r, err := s.agent.gate(ctx, request.GetProfile(), request.GetSessionId())
+			if err != nil {
+				return nil, err
+			}
+			count, err := s.agent.Deny(r.sessionID(), approvals.Answer{ID: request.GetId(), All: request.GetAll(), Reason: request.GetReason()})
+			if err != nil {
+				return nil, connect.NewError(connect.CodeFailedPrecondition, err.Error())
+			}
+			return &agentv1.DenyResponse{Count: int32(count)}, nil
+		})
 }
 
-// OneShot runs a single model call outside any session transcript.
+// OneShot runs a single model call outside any session transcript, once per request ID.
 func (s *service) OneShot(ctx context.Context, request *agentv1.OneShotRequest) (*agentv1.OneShotResponse, error) {
-	return s.agent.OneShot(ctx, request)
+	return once(ctx, s.agent, &s.keyed.oneShot, request.GetProfile(), request.GetRequestId(), []string{request.GetSessionId()},
+		func(ctx context.Context) (*agentv1.OneShotResponse, error) {
+			return s.agent.OneShot(ctx, request)
+		})
 }
 
 // ContextView returns token usage details and /context breakdown for a session.

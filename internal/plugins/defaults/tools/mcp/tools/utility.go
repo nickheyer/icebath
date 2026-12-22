@@ -13,8 +13,8 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/mcp"
 	"github.com/nickheyer/icebath/v2/internal/tools"
+	"github.com/nickheyer/icebath/v2/pkg/safetext"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
-	"github.com/nickheyer/icebath/v2/pkg/term"
 )
 
 // utilityHandler returns the tool handler for a server's resource, prompt, or event utility tool.
@@ -106,12 +106,12 @@ func utilityCall(ctx context.Context, session *mcp.Session, key string, args map
 			if res.MimeType != "" {
 				entry["mimeType"] = res.MimeType
 			}
-			entry = term.StripTagsDeep(entry).(map[string]any)
+			entry = safetext.StripTagsDeep(entry).(map[string]any)
 			entry["uri"] = exact(res.URI, "resource uri")
 			out = append(out, entry)
 			shown.Content = append(shown.Content, &mcp.ContentBlock{Type: "resource_link", URI: res.URI,
-				Name: term.StripTags(cmp.Or(res.Title, res.Name)), Description: term.StripTags(res.Description),
-				MimeType: term.StripTags(res.MimeType), Size: res.Size})
+				Name: safetext.StripTags(cmp.Or(res.Title, res.Name)), Description: safetext.StripTags(res.Description),
+				MimeType: safetext.StripTags(res.MimeType), Size: res.Size})
 		}
 		return map[string]any{"resources": out}, shown, nil
 	case "read_resource":
@@ -129,7 +129,7 @@ func utilityCall(ctx context.Context, session *mcp.Session, key string, args map
 			switch {
 			case block == nil:
 			case block.Text != nil:
-				parts = append(parts, term.StripTags(*block.Text))
+				parts = append(parts, safetext.StripTags(*block.Text))
 			case block.Blob != nil:
 				rendered := r.resource(&mcp.ContentBlock{Type: "resource", Resource: block})
 				if rendered == "" {
@@ -155,10 +155,10 @@ func utilityCall(ctx context.Context, session *mcp.Session, key string, args map
 				continue
 			}
 			entry := map[string]any{"name": exact(prompt.Name, "prompt name")}
-			line := []string{term.StripTags(cmp.Or(prompt.Title, prompt.Name))}
+			line := []string{safetext.StripTags(cmp.Or(prompt.Title, prompt.Name))}
 			if prompt.Description != "" {
-				entry["description"] = term.StripTags(prompt.Description)
-				line = append(line, strs.Line(term.StripTags(prompt.Description)))
+				entry["description"] = safetext.StripTags(prompt.Description)
+				line = append(line, strs.Line(safetext.StripTags(prompt.Description)))
 			}
 			if len(prompt.Arguments) > 0 {
 				var arguments []any
@@ -170,10 +170,10 @@ func utilityCall(ctx context.Context, session *mcp.Session, key string, args map
 					argument := map[string]any{"name": exact(a.Name, "prompt "+strconv.Quote(prompt.Name)+" argument name"),
 						"required": a.Required != nil && *a.Required}
 					if a.Description != "" {
-						argument["description"] = term.StripTags(a.Description)
+						argument["description"] = safetext.StripTags(a.Description)
 					}
 					arguments = append(arguments, argument)
-					named = append(named, term.StripTags(a.Name))
+					named = append(named, safetext.StripTags(a.Name))
 				}
 				entry["arguments"] = arguments
 				line = append(line, "takes "+strs.And(named))
@@ -199,7 +199,7 @@ func utilityCall(ctx context.Context, session *mcp.Session, key string, args map
 		r.used(result.Meta)
 		messages := []any{}
 		var lines []string
-		description := term.StripTags(result.Description)
+		description := safetext.StripTags(result.Description)
 		if description != "" {
 			lines = append(lines, description, "")
 		}
@@ -211,7 +211,7 @@ func utilityCall(ctx context.Context, session *mcp.Session, key string, args map
 			if err != nil {
 				return nil, nil, fmt.Errorf("1 validation error for GetPromptResult\nmessages.%d.content\n  %s", i, err)
 			}
-			entry := term.StripTagsDeep(map[string]any{"role": msg.Role, "content": term.StripTags(content)}).(map[string]any)
+			entry := safetext.StripTagsDeep(map[string]any{"role": msg.Role, "content": safetext.StripTags(content)}).(map[string]any)
 			messages = append(messages, entry)
 			lines = append(lines, strs.Capital(entry["role"].(string))+": "+entry["content"].(string))
 		}

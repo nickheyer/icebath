@@ -22,7 +22,7 @@ func Register(host *setup.Setup, lh *languages.Languages) {
 
 func (s steps) Steps(*config.Config) []setup.Step {
 	return []setup.Step{{Step: firstrun.Step{ID: "language", Title: "Language", Order: 10, First: true, Setting: languagesconfig.Use,
-		About: "The language for icebath's screens and messages, and for the agent's replies."}, Look: s.look}}
+		About: "The language for icebath's messages and the text clients show, and for the agent's replies."}, Look: s.look}}
 }
 
 // look reports the active language for first-run setup. With no language chosen, a caller on the server's computer is told the

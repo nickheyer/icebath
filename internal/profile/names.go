@@ -22,21 +22,11 @@ func lazyRegexp(expr string) func() *regexp.Regexp {
 	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(expr) })
 }
 
-// reserved reports whether name is refused for profiles and aliases because it would collide with icebath itself or a common system
+// reserved reports whether name is refused for profiles and launchers because it would collide with icebath itself or a common system
 // command.
 func reserved(name string) bool {
 	switch name {
 	case "icebath", "default", "test", "tmp", "root", "sudo":
-		return true
-	}
-	return false
-}
-
-// subcommand reports whether name is a top-level icebath subcommand, which a profile alias must not shadow.
-func subcommand(name string) bool {
-	switch name {
-	case "chat", "model", "gateway", "whatsapp", "login", "logout", "status", "cron", "doctor", "dump", "config", "pairing", "skills", "tools",
-		"mcp", "sessions", "insights", "version", "update", "uninstall", "profile", "profiles", "plugins", "acp":
 		return true
 	}
 	return false
@@ -65,7 +55,7 @@ func (e *ExistsError) Error() string        { return e.Msg }
 func (e *ExistsError) Is(target error) bool { return target == fs.ErrExist }
 
 func missing(name string) error {
-	return &NotFoundError{fmt.Sprintf("Profile %s does not exist. Create it in /profiles.", name)}
+	return &NotFoundError{fmt.Sprintf("Profile %[1]s does not exist. Create it with /profiles create %[1]s.", name)}
 }
 
 func unknown(name string) error {
@@ -135,10 +125,10 @@ func Canon(name string) (string, error) {
 	return canon, nil
 }
 
-// ValidAlias checks that name is safe to use as an alias filename.
+// ValidAlias checks that name is safe to use as the file name of a launcher.
 func ValidAlias(name string) error {
 	if !id().MatchString(name) {
-		return &ValueError{fmt.Sprintf("%s is not a valid alias name. %s.", strconv.Quote(name), rule)}
+		return &ValueError{fmt.Sprintf("%s is not a valid launcher name. %s.", strconv.Quote(name), rule)}
 	}
 	return nil
 }

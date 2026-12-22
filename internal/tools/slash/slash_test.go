@@ -2,6 +2,7 @@ package slash
 
 import (
 	"context"
+	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -15,7 +16,7 @@ import (
 	toolsconfig "github.com/nickheyer/icebath/v2/internal/tools/config"
 )
 
-// shelf registers two tools in two toolsets, a toolset holding both, and the command line's place, which starts from the web toolset.
+// shelf registers two tools in two toolsets, a toolset holding both, and the shell sessions place, which starts from the web toolset.
 type shelf struct{}
 
 func (shelf) Tools() []tools.Def {
@@ -29,7 +30,7 @@ func (shelf) Toolsets() []tools.Toolset {
 }
 
 func (shelf) Bundles() []tools.Bundle {
-	return []tools.Bundle{{Title: "Every other place", Toolset: "core"}, {Surface: "cli", Title: "Command line", Toolset: "web"}}
+	return []tools.Bundle{{Title: "Every other place", Toolset: "core"}, {Surface: "cli", Title: "Shell sessions", Toolset: "web"}}
 }
 
 // TestASenderWhoMayNotLowerAProtectionTurnsNoToolOn verifies that every /tools change that can turn a tool on (enable, and a place's
@@ -94,7 +95,57 @@ func TestASenderWhoMayNotLowerAProtectionTurnsNoToolOn(t *testing.T) {
 	}
 	if got := cfg.Get(toolsconfig.Places); got != nil {
 		if entry, ok := got.(map[string]any)["cli"]; ok {
-			t.Fatalf("the command line's place after /tools place cli reset at an icebath window = %v, want its defaults", entry)
+			t.Fatalf("the shell sessions place after /tools place cli reset at an icebath window = %v, want its defaults", entry)
 		}
+	}
+}
+
+// TestToolsAnswersForTheProfileItNames verifies that /tools @profile changes and describes the profile it names and leaves the
+// session's own alone, that a tool name shows that tool with a command for the profile it is about, and that a profile that does not
+// exist and words that name nothing are refused.
+func TestToolsAnswersForTheProfileItNames(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("HOME", dir)
+	t.Setenv(config.ManagedDirEnv, filepath.Join(dir, "managed"))
+	t.Setenv(config.ManagedSystemEnv, "")
+	base := config.New(dir)
+	host := tools.New(base, hooks.New(base))
+	if err := base.Load(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { base.Close() })
+	host.Register(shelf{})
+	for _, name := range []string{"default", "spare"} {
+		if err := os.MkdirAll(base.ProfileDir(name), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cfg := base.In("default")
+	f := filler{tools: host}
+	run := func(argument string) (string, error) {
+		return f.run(context.Background(), &slash.Call{Platform: "cli", Config: cfg, Argument: argument})
+	}
+	if said, err := run("@spare disable web"); err != nil {
+		t.Fatalf("/tools @spare disable web = %q, %v", said, err)
+	}
+	if spare := base.In("spare").GetStringSlice(toolsconfig.Disabled); !slices.Contains(spare, "web_search") {
+		t.Errorf("tools.disabled of spare after /tools @spare disable web = %v, want web_search in it", spare)
+	}
+	if mine := cfg.GetStringSlice(toolsconfig.Disabled); slices.Contains(mine, "web_search") {
+		t.Errorf("tools.disabled of the session's profile after /tools @spare disable web = %v, want it untouched", mine)
+	}
+	said, err := run("@spare web_search")
+	if err != nil || !strings.Contains(said, "web_search") || !strings.Contains(said, "Run /tools @spare enable web_search") {
+		t.Errorf("/tools @spare web_search = %q, %v, want the tool off with the command that turns it on in spare", said, err)
+	}
+	said, err = run("READ_FILE")
+	if err != nil || !strings.Contains(said, "read_file") || !strings.Contains(said, "\nOn") {
+		t.Errorf("/tools READ_FILE = %q, %v, want read_file on", said, err)
+	}
+	if said, err := run("@nobody list"); err == nil {
+		t.Errorf("/tools @nobody list = %q, want it refused", said)
+	}
+	if said, err := run("no such thing"); err == nil || !strings.Contains(err.Error(), "/tools [@profile]") {
+		t.Errorf("/tools no such thing = %q, %v, want a refusal with the usage", said, err)
 	}
 }

@@ -193,7 +193,6 @@ type EngineStanding struct {
 	State       string
 	Cause       string
 	Fix         string
-	First       string
 	Missing     string
 }
 
@@ -238,32 +237,29 @@ func (s *Speech) EvaluateEngine(cfg *config.Config, settings map[string]string, 
 		}
 		st.State = CantRun
 		st.Cause = e.Title + " is not supported on this machine"
-		st.First = "Pick another listener"
+		st.Fix = "Pick another engine with /wake provider <engine>."
 		if len(others) > 0 {
-			st.Fix = "Select " + strs.Or(others) + " in Listener."
+			st.Fix = "Pick " + strs.Or(others) + " with /wake provider <engine>."
 		}
 		st.Missing = e.Title + " has no build for this machine."
 	case modelNeeded && !hasModel:
 		st.State = NeedsModelFile
 		st.Cause = fmt.Sprintf("%s is missing a model file for %q", e.Title, activePhrase)
-		st.Fix = "Add a model file in Listener, or select Automatic."
-		st.First = "Give " + e.Title + " a model file"
+		st.Fix = "Set its model file in " + e.Model + ", or pick Automatic with /wake provider auto."
 		st.Missing = st.Cause + "."
 	case !keyed:
-		fix := "Add a local access key in Listener."
+		fix := "Set its access key with /wake key <key>."
 		if e.KeyLink != "" {
-			fix = "Add a local access key from " + e.KeyLink + " in Listener."
+			fix = "Get an access key from " + e.KeyLink + ", then set it with /wake key <key>."
 		}
 		st.State = NeedsAccessKey
 		st.Cause = e.Title + " needs a local access key"
 		st.Fix = fix
-		st.First = "Give " + e.Title + " its access key"
 		st.Missing = e.Title + " is missing " + e.KeyEnv + "."
 	case !installed:
 		st.State = NotInstalled
 		st.Cause = e.Title + " is not installed"
-		st.Fix = "Install it from Listener."
-		st.First = "Install " + e.Title
+		st.Fix = "Install it with /wake install."
 		st.Missing = e.Title + " is not installed."
 	default:
 		st.State = Ready

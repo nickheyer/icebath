@@ -4,7 +4,6 @@ import (
 	"slices"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Keeping represents feature-managed files stored under icebath's directory and listed alongside programs.
@@ -13,6 +12,8 @@ type Keeping struct {
 	Name, Title string
 	// Description and owning feature name.
 	About, Feature string
+	// Key of the settings section that configures the feature, or empty when none does.
+	Section string
 	// Total size in bytes.
 	Size int64
 	// Integrity check returning diagnostic error strings, or nil if valid.
@@ -21,7 +22,7 @@ type Keeping struct {
 	Remove func() error
 }
 
-// Keeper is implemented by features that expose Keeping entries in /programs.
+// Keeper is implemented by features whose Keeping entries are listed with the programs.
 type Keeper interface {
 	Registrant
 	Keepings(cfg *config.Config) []Keeping
@@ -68,11 +69,8 @@ func (h *Packages) keepingsIn(cfg *config.Config, names []string) ([]Keeping, []
 func keepingPrograms(keepings []Keeping) []Program {
 	out := make([]Program, 0, len(keepings))
 	for _, k := range keepings {
-		about := k.About
-		if k.Size > 0 {
-			about += " (" + strs.Size(float64(k.Size)) + " on disk)."
-		}
-		out = append(out, Program{Name: k.Name, Title: k.Title, About: about, Feature: k.Feature, Standing: Current, Optional: true, Used: true})
+		out = append(out, Program{Name: k.Name, Title: k.Title, About: k.About, Feature: k.Feature, Section: k.Section, Standing: Current,
+			Optional: true, Used: true, Kept: true, Size: k.Size})
 	}
 	return out
 }
@@ -110,7 +108,7 @@ func checkKeepings(keepings []Keeping, r Reporter) bool {
 		for _, problem := range problems {
 			r.Line(k.Title+": "+problem, ToneBad)
 		}
-		r.Line("Remove "+k.Title+" to re-download and verify it when needed.", ToneDim)
+		r.Line("/programs remove "+k.Name+" deletes "+k.Title+", and its feature downloads and verifies it again when needed.", ToneDetail)
 	}
 	return ok
 }

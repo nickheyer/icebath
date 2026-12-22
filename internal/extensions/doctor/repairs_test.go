@@ -24,7 +24,7 @@ import (
 // TestRepairsThatChangeWhatRunsAreKeptToWhoeverMayChangeIt verifies that the repairs /doctor fix and DoctorService.Run offer
 // to restart an extension's code and to install its update, which /extensions doctor fix keeps to the person at this computer, are
 // refused before they touch the extension to a chat sender, to a sender who may not lower a protection (tools.GuardOf) and to a client
-// the server holds to CanLower without it (server.Demand), while the person at an icebath window reaches the extension.
+// the server holds to CanLower without it (server.Demand), while the person at a client on this computer reaches the extension.
 func TestRepairsThatChangeWhatRunsAreKeptToWhoeverMayChangeIt(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("HOME", dir)
@@ -73,7 +73,7 @@ func TestRepairsThatChangeWhatRunsAreKeptToWhoeverMayChangeIt(t *testing.T) {
 			}
 		})
 		if said, err := repair(ctx); err == nil || err.Error() != "Extension sample-a is not installed." {
-			t.Errorf("%s at an icebath window = %q, %v, want it to reach the extension, which is not installed", what, said, err)
+			t.Errorf("%s at a client on this computer = %q, %v, want it to reach the extension, which is not installed", what, said, err)
 		}
 	}
 }

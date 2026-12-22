@@ -222,18 +222,6 @@ func When(at time.Time) string {
 	return at.Format("Jan 2 2006")
 }
 
-// On formats at as a prepositional phrase ("at 15:04" or "on Jan 2"), returning "" for zero times.
-func On(at time.Time) string {
-	switch text := When(at); {
-	case text == "":
-		return ""
-	case strings.Contains(text, ":"):
-		return "at " + text
-	default:
-		return "on " + text
-	}
-}
-
 // Relative formats at relative to now ("now", "in 5 minutes", "3 hours ago", or date/time beyond 24 hours, or "" for zero times).
 func Relative(at time.Time) string {
 	if at.IsZero() {

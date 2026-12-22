@@ -310,6 +310,45 @@ type Migrate struct {
 	// stop ends the offer, and offering counts it so Close waits for it
 	stop     context.CancelFunc
 	offering sync.WaitGroup
+	// listeners hear the profile whose import record changed (Listen), and listened numbers them.
+	listening sync.Mutex
+	listeners map[int]func(profile string)
+	listened  int
+}
+
+// Listen calls fn with the name of the profile whose import record was written, until stop is called. fn runs on the path that wrote
+// the record, so it must return at once.
+func (m *Migrate) Listen(fn func(profile string)) (stop func()) {
+	m.listening.Lock()
+	defer m.listening.Unlock()
+	if m.listeners == nil {
+		m.listeners = map[int]func(profile string){}
+	}
+	m.listened++
+	id := m.listened
+	m.listeners[id] = fn
+	return func() {
+		m.listening.Lock()
+		defer m.listening.Unlock()
+		delete(m.listeners, id)
+	}
+}
+
+// keep writes record as cfg's import record and tells every listener that it changed.
+func (m *Migrate) keep(cfg *config.Config, record Record) error {
+	if err := write(cfg, record); err != nil {
+		return err
+	}
+	m.listening.Lock()
+	listeners := make([]func(profile string), 0, len(m.listeners))
+	for _, fn := range m.listeners {
+		listeners = append(listeners, fn)
+	}
+	m.listening.Unlock()
+	for _, fn := range listeners {
+		fn(cfg.Profile())
+	}
+	return nil
 }
 
 func New(cfg *config.Config, pr *profile.Profiles, bk *backup.Backup) *Migrate {

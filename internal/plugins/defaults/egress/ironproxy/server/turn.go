@@ -41,7 +41,7 @@ func (s *service) Turn(ctx context.Context, request *egressv1.TurnRequest, strea
 	return s.turn(ctx, cfg, request, stream.Send).sent
 }
 
-// turn enables or disables the key proxy for the UI, CLI, and config writes.
+// turn enables or disables the key proxy for EgressService.Turn, for the /egress verbs and for every write to its switch.
 func (s *service) turn(ctx context.Context, cfg *config.Config, request *egressv1.TurnRequest, tell func(*egressv1.TurnEvent) error) *turn {
 	t := &turn{service: s, ctx: ctx, cfg: cfg, tell: tell}
 	if request.GetOn() {
@@ -95,7 +95,7 @@ func (t *turn) off() {
 			return
 		}
 	}
-	stopped, err := t.egress.Stop(t.cfg)
+	stopped, err := t.stop(t.ctx, t.cfg)
 	switch {
 	case err != nil:
 		t.done(false, "Hide is Off, but failed to stop the proxy: "+strs.Sentence(err.Error()))
@@ -126,11 +126,11 @@ func (t *turn) on(request *egressv1.TurnRequest) {
 		}
 	}
 	if request.GetStopped() {
-		t.done(true, "Key proxy is configured and stopped. Start it before launching Docker sandboxes.")
+		t.done(true, "Key proxy is configured and stopped. Start it with /egress start before launching Docker sandboxes.")
 		return
 	}
 	t.say("Start the proxy", egressv1.Tone_TONE_STEP)
-	started, err := t.start(t.ctx, t.cfg, false)
+	started, err := t.start(t.ctx, t.cfg)
 	switch {
 	case err != nil:
 		t.done(false, "Hide is On, but the proxy failed to start. "+strs.Full(err.Error()))
@@ -157,6 +157,8 @@ func (t *turn) setup(request *egressv1.TurnRequest) bool {
 		t.done(false, "Port must be between 1 and 65,533 because the proxy also listens on port+1 and port+2.")
 		return false
 	}
+	t.say("Docker sandboxes reach providers through iron-proxy, a local proxy that puts your real API keys on outbound requests, so an "+
+		"agent never sees them.", egressv1.Tone_TONE_DETAIL)
 	t.say("Find your provider keys", egressv1.Tone_TONE_STEP)
 	var names []string
 	if request.GetFromBitwarden() {
@@ -165,7 +167,7 @@ func (t *turn) setup(request *egressv1.TurnRequest) bool {
 			t.done(false, strings.Join(refusal, " "))
 			return false
 		}
-		t.say("Found "+strs.Count(len(names), "secret")+" in Bitwarden.", egressv1.Tone_TONE_DIM)
+		t.say("Found "+strs.Count(len(names), "secret")+" in Bitwarden.", egressv1.Tone_TONE_DETAIL)
 	}
 	existing := t.egress.Mappings(cfg)
 	minted := ironterminal.Merge(existing, ironterminal.Discover(cfg, names), request.GetRotate())
@@ -175,10 +177,11 @@ func (t *turn) setup(request *egressv1.TurnRequest) bool {
 		return false
 	}
 	if request.GetRotate() && len(existing) > 0 {
+		t.say(RotateWarning, egressv1.Tone_TONE_WARN)
 		if backup, err := t.egress.Backup(cfg); err != nil {
-			t.say("Failed to back up old tokens before rotation: "+err.Error(), egressv1.Tone_TONE_WARN)
+			t.say("Failed to back up old tokens before rotation: "+strs.Sentence(err.Error()), egressv1.Tone_TONE_WARN)
 		} else if backup != "" {
-			t.say("Backed up old tokens to "+backup+".", egressv1.Tone_TONE_DIM)
+			t.say("Backed up old tokens to "+backup+".", egressv1.Tone_TONE_DETAIL)
 		}
 	}
 	shown := &egressv1.Minted{Uncovered: ironterminal.Uncovered(cfg, names)}
@@ -186,10 +189,13 @@ func (t *turn) setup(request *egressv1.TurnRequest) bool {
 		shown.Mappings = append(shown.Mappings, mapping(m))
 	}
 	t.send(&egressv1.TurnEvent{Kind: &egressv1.TurnEvent_Minted{Minted: shown}})
+	if note := UncoveredNote(shown.GetUncovered()); note != "" {
+		t.say(note, egressv1.Tone_TONE_WARN)
+	}
 	t.say("Install iron-proxy", egressv1.Tone_TONE_STEP)
 	binary := t.egress.Find(t.ctx, cfg, false)
 	if binary == "" {
-		t.say("iron-proxy is not on PATH, downloading...", egressv1.Tone_TONE_DIM)
+		t.say("iron-proxy is not on PATH, downloading...", egressv1.Tone_TONE_DETAIL)
 		var err error
 		if binary, err = t.egress.Install(t.ctx, cfg); err != nil {
 			t.done(false, "Failed to install iron-proxy. "+strs.Full(err.Error())+" You can install it manually from "+
@@ -198,6 +204,7 @@ func (t *turn) setup(request *egressv1.TurnRequest) bool {
 		}
 	}
 	t.say("iron-proxy installed at "+binary+". "+version(t.egress.Version(t.ctx, binary)), egressv1.Tone_TONE_GOOD)
+	t.say("iron-proxy: "+ironpackages.Repository+" (Apache 2.0 license)", egressv1.Tone_TONE_DETAIL)
 	t.say("Make a CA certificate", egressv1.Tone_TONE_STEP)
 	certificate, key, err := t.egress.Authority(t.ctx, cfg, false)
 	if err != nil {
@@ -207,11 +214,11 @@ func (t *turn) setup(request *egressv1.TurnRequest) bool {
 	t.say("CA certificate: "+certificate+".", egressv1.Tone_TONE_GOOD)
 	t.say("Write proxy.yaml and save the tokens", egressv1.Tone_TONE_STEP)
 	if t.egress.Status(t.ctx, cfg).PID != 0 {
-		if _, err := t.egress.Stop(cfg); err != nil {
+		if _, err := t.stop(t.ctx, cfg); err != nil {
 			t.done(false, "Failed to stop the running proxy before writing settings. "+strs.Full(err.Error()))
 			return false
 		}
-		t.say("Stopped running proxy while writing settings.", egressv1.Tone_TONE_DIM)
+		t.say("Stopped running proxy while writing settings.", egressv1.Tone_TONE_DETAIL)
 	}
 	if !t.write(request, minted, certificate, key, port) {
 		return false
@@ -252,7 +259,7 @@ func (t *turn) write(request *egressv1.TurnRequest, minted []ironterminal.Mappin
 	}
 	t.say("Tokens: "+tokens, egressv1.Tone_TONE_GOOD)
 	if audit != "" {
-		t.say("Audit log: "+audit+". iron-proxy 0.39 does not write to it yet. Requests are logged to iron-proxy.log.", egressv1.Tone_TONE_DIM)
+		t.say("Audit log: "+audit+". iron-proxy 0.39 does not write to it yet. Requests are logged to iron-proxy.log.", egressv1.Tone_TONE_DETAIL)
 	}
 	if _, err := t.egress.Management(cfg, false); err != nil {
 		t.done(false, "Failed to create proxy management key. "+strs.Full(err.Error()))
@@ -294,8 +301,8 @@ func (t *turn) bitwardenNames() ([]string, []string) {
 	host := t.secrets.Host()
 	source, ok := host.Source(t.cfg, ironterminal.Bitwarden)
 	if !ok || !host.Enabled(t.cfg, ironterminal.Bitwarden) {
-		return nil, []string{"Credential source is Bitwarden, but Bitwarden is disabled in /secrets.",
-			"Configure Bitwarden in /secrets first, or run setup without Bitwarden."}
+		return nil, []string{"Credential source is Bitwarden, but Bitwarden is turned off or not set up.",
+			"Set it up with /bitwarden setup <project> and turn it on with /secrets on bitwarden, or run /egress source env."}
 	}
 	// Look up the variable using its expanded name, and display the written reference in messages.
 	if strings.TrimSpace(host.Existing(t.cfg)[host.TokenEnv(t.cfg, source.Spec())]) == "" {
@@ -306,10 +313,10 @@ func (t *turn) bitwardenNames() ([]string, []string) {
 	result := host.Fetch(t.ctx, t.cfg, source, true)
 	if !result.OK() {
 		return nil, []string{"Failed to list Bitwarden secrets: " + strs.Sentence(result.Error),
-			"Fix Bitwarden in /secrets and try again, or run setup without Bitwarden."}
+			"Check Bitwarden with /bitwarden status and try again, or run /egress source env."}
 	}
 	if len(result.Secrets) == 0 {
-		return nil, []string{"Bitwarden returned no secrets.", "Verify the Bitwarden project in /secrets and ensure the access token can read it."}
+		return nil, []string{"Bitwarden sent back an empty list of secrets.", "Check the project with /bitwarden projects, and that the access token can read it."}
 	}
 	names := make([]string, 0, len(result.Secrets))
 	for name := range result.Secrets {

@@ -20,7 +20,7 @@ import (
 )
 
 // cardDisplay is the display kind of a transcript row holding an extension card. Its shown field is the card as a JSON object
-// (extensionCard), which clients render; the model reads only the row's text, the card's opaque line.
+// (extensionCard), which clients render. The model reads only the row's text, the card's opaque line.
 const cardDisplay = "extension_card"
 
 // extensionCard is what a client renders for an extension card row.
@@ -34,7 +34,7 @@ type extensionCard struct {
 }
 
 // PostCard admits an extension card into a session this process runs as one transcript row: no model call, no tools, and no
-// background review. The model reads only the card's line; clients render the card from the row. A card for a chat place, or for a
+// background review. The model reads only the card's line, and clients render the card from the row. A card for a chat place, or for a
 // session this process does not run, is not served here. A card for a group or channel chat, or for a session with no finished turn,
 // is refused. While a reply runs, the card waits for the reply to end, so it never lands between a tool call and its result.
 func (a *Agent) PostCard(ctx context.Context, cfg *config.Config, card extensions.Card) (bool, error) {
@@ -116,7 +116,7 @@ func (a *Agent) postCards(r *run) {
 	defer r.writing.Unlock()
 	r.mu.Lock()
 	if r.busy {
-		// The next reply already started; its end posts them.
+		// The next reply already started, and its end posts them.
 		r.mu.Unlock()
 		return
 	}
@@ -180,7 +180,7 @@ func (a *Agent) SessionEvent(ctx context.Context, cfg *config.Config, session, e
 }
 
 // NoteOpen queues text as a note for every session of cfg's profile this process runs. Each session's next reply reads it, at its
-// next tool result or at its start; the note never starts a reply. It returns how many sessions took it.
+// next tool result or at its start, but the note never starts a reply. It returns how many sessions took it.
 func (a *Agent) NoteOpen(_ context.Context, cfg *config.Config, text string) int {
 	if strings.TrimSpace(text) == "" {
 		return 0

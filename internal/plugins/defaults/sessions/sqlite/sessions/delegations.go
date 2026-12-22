@@ -106,7 +106,7 @@ func asyncValue(id, column string, text sql.NullString) (any, error) {
 	value, err := jsonx.DecodeLoose([]byte(text.String))
 	if err != nil {
 		return nil, &fault.StoreError{Kind: fault.ErrCorrupt, Text: "The stored " + column + " for background delegation " + id +
-			" is not valid JSON, so the delegation cannot be read. Check the session database with Repair in /storage.", Err: err}
+			" is not valid JSON, so the delegation cannot be read. Check the session database with /storage repair.", Err: err}
 	}
 	return value, nil
 }
@@ -915,7 +915,7 @@ func (c coordination) Delegation(ctx context.Context, profile, delegation string
 	}
 	if err := found[0].Check(); err != nil {
 		return nil, &fault.StoreError{Kind: fault.ErrCorrupt, Text: "Background delegation " + delegation + " is stored in a corrupt " +
-			"state and cannot be read. Check the session database with Repair in /storage.", Err: err}
+			"state and cannot be read. Check the session database with /storage repair.", Err: err}
 	}
 	return &found[0], nil
 }

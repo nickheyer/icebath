@@ -40,16 +40,17 @@ var (
 	})
 	lineServiceListSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_lines_v1_lines_proto.Services().ByName("LineService").Methods().ByName("List"),
-			Procedure:  LineServiceListProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_lines_v1_lines_proto.Services().ByName("LineService").Methods().ByName("List"),
+			Procedure:        LineServiceListProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 )
 
 // LineServiceClient is a client for the icebath.plugins.lines.v1.LineService service.
 type LineServiceClient interface {
-	// Runs a shell command, streaming output chunks followed by the final record; cancelling the stream stops the process.
+	// Runs a shell command, streaming output chunks followed by the final record. Cancelling the stream stops the process.
 	Run(context.Context, *v1.RunRequest) (LineServiceRunClientStream, error)
 	// Lists shell commands run in the session in chronological order.
 	List(context.Context, *v1.ListRequest) (*v1.ListResponse, error)
@@ -83,7 +84,7 @@ func (s LineServiceRunClientStream) Close() error {
 
 // LineServiceHandler is an implementation of the icebath.plugins.lines.v1.LineService service.
 type LineServiceHandler interface {
-	// Runs a shell command, streaming output chunks followed by the final record; cancelling the stream stops the process.
+	// Runs a shell command, streaming output chunks followed by the final record. Cancelling the stream stops the process.
 	Run(context.Context, *v1.RunRequest, LineServiceRunServerStream) error
 	// Lists shell commands run in the session in chronological order.
 	List(context.Context, *v1.ListRequest) (*v1.ListResponse, error)

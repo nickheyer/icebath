@@ -2,19 +2,32 @@ syntax = "proto3";
 
 package icebath.setup.v1;
 
+import "icebath/options/v1/options.proto";
+
 // Setup of the chat apps a profile can connect: each app's setup status, the catalog apps an install would add, and installing one.
 service ChatAppsService {
   // Lists every chat app this profile can connect with its setup status, then the catalog chat apps that are not installed or are
   // turned off.
-  rpc List(ChatAppsRequest) returns (ChatAppsResponse);
-  // Installs and turns on a catalog chat app, then names the chat apps it added.
-  rpc Install(InstallAppRequest) returns (InstallAppResponse);
-  // Streams the list now and again each time what it shows changes.
-  rpc Watch(ChatAppsRequest) returns (stream ChatAppsResponse);
+  rpc List(ChatAppsRequest) returns (ChatAppsResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Installs and turns on a catalog chat app, then names the chat apps it added. Installing one already installed and on changes
+  // nothing and says so.
+  // A request sent again with the same request_id gets the first answer and does nothing twice.
+  rpc Install(InstallAppRequest) returns (InstallAppResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Streams the list at once and again each time what it shows changes.
+  rpc Watch(ChatAppsRequest) returns (stream ChatAppsResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
 }
 
+// Asks for the chat apps of a profile.
 message ChatAppsRequest {
-  // Target profile name; defaults to the calling window's profile if empty.
+  // Target profile: the window's profile, else the server's active profile, when empty.
   string profile = 1;
 }
 
@@ -22,10 +35,13 @@ message ChatAppsRequest {
 message ChatApp {
   // Session source and settings name, such as the name a scheduled job delivers to.
   string name = 1;
+  // Name of the chat app.
   string title = 2;
+  // One sentence about the chat app.
   string about = 3;
   // Setup status: "configured", "incomplete" (turned on but missing credentials), or "off".
   string status = 4;
+  // The chat app is turned on in this profile.
   bool enabled = 5;
   // Indicates that every credential the app needs to connect is set.
   bool ready = 6;
@@ -41,12 +57,15 @@ message ChatApp {
 
 // Catalog chat app that nothing turned on in this profile provides yet: not installed, or installed and turned off.
 message CatalogApp {
+  // Catalog name Install takes.
   string name = 1;
+  // Name of the chat app.
   string title = 2;
-  // Catalog trust tier shown as the badge: "official" or "verified".
+  // Catalog trust tier: "official" or "verified".
   string badge = 3;
-  // First sentence of the catalog description, and the rest of it.
+  // First sentence of the catalog description.
   string summary = 4;
+  // The rest of the catalog description, such as what the app sends where.
   string disclosure = 5;
   // Why Install refuses this app here, or empty when Install can add it.
   string blocked = 6;
@@ -54,32 +73,43 @@ message CatalogApp {
   string install = 7;
   // Environment variables the app reads its credentials from.
   repeated string needs = 8;
+  // Address of the app's documentation.
   string docs = 9;
   // Indicates that the app's extension is installed but turned off, so Install turns it on without downloading anything.
   bool installed = 10;
 }
 
+// The chat apps of a profile.
 message ChatAppsResponse {
+  // Chat apps this profile can connect.
   repeated ChatApp apps = 1;
+  // Catalog chat apps an install would add.
   repeated CatalogApp catalog = 2;
   // Plain sentences about setup that needs attention, such as configured apps with no home chat, places where anyone can message the
   // agent without an allowlist or pairing code, or catalog apps whose credentials are set but which are not installed.
   repeated string notices = 3;
-  // Digest of what the list shows; it changes whenever an app is configured, installed, removed, or connects.
+  // Digest of what the list shows, which changes whenever an app is configured, installed, removed, or connects.
   string signature = 4;
 }
 
+// Asks to install a catalog chat app.
 message InstallAppRequest {
+  // Target profile: the window's profile, else the server's active profile, when empty.
   string profile = 1;
   // Catalog name of the chat app to install.
   string name = 2;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 3;
 }
 
+// What the install added.
 message InstallAppResponse {
   // Name of the installed extension.
   string extension = 1;
   // Names of the chat apps the extension added, empty when it only takes effect after the extension starts.
   repeated string apps = 2;
+  // Problems that did not stop the install.
   repeated string warnings = 3;
   // Indicates that the extension was already installed and turned on.
   bool already = 4;

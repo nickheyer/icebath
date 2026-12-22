@@ -131,7 +131,7 @@ func TestResultOfAProcessThatStoppedIsClaimedAgain(t *testing.T) {
 		t.Fatal(err)
 	}
 	// A late result placed by a dead process becomes unread again.
-	stopped, err := running.Join(rig.cfg.Dir(), running.Process{Purpose: running.AsCommand})
+	stopped, err := running.Join(rig.cfg.Dir(), running.Process{Purpose: running.AsEmbedded})
 	if err != nil {
 		t.Fatal(err)
 	}

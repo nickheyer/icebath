@@ -20,8 +20,6 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/charmbracelet/x/ansi"
-
 	"github.com/nickheyer/icebath/v2/internal/git"
 	"github.com/nickheyer/icebath/v2/internal/worktrees"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
@@ -154,9 +152,9 @@ type Taken struct {
 func (e *Taken) Error() string {
 	if e.Project.Archived {
 		return fmt.Sprintf("Folder %s belongs to archived project %s. Delete or restore that project first.",
-			filepath.Clean(e.Folder), e.Project.Title())
+			filepath.Clean(e.Folder), e.Project.Name)
 	}
-	return fmt.Sprintf("Folder %s already belongs to project %s.", filepath.Clean(e.Folder), e.Project.Title())
+	return fmt.Sprintf("Folder %s already belongs to project %s.", filepath.Clean(e.Folder), e.Project.Name)
 }
 
 // slugs returns project slugs in slice order.
@@ -205,30 +203,6 @@ func about(text string) (string, error) {
 	return text, nil
 }
 
-// mark normalizes and validates a project icon of up to 4 grapheme clusters.
-func mark(text string) (string, error) {
-	text = strings.TrimSpace(text)
-	switch {
-	case characters(text) > 4 || utf8.RuneCountInString(text) > 64:
-		return "", errors.New("Project icon must be at most 4 characters, such as an emoji.")
-	case controls(text, false):
-		return "", errors.New("Project icon cannot contain control characters.")
-	}
-	return text, nil
-}
-
-// colorOf normalizes and validates a project accent color, such as #4f8cff or teal.
-func colorOf(text string) (string, error) {
-	text = strings.TrimSpace(text)
-	switch {
-	case utf8.RuneCountInString(text) > 32:
-		return "", errors.New("Project color must be at most 32 characters, such as #4f8cff.")
-	case controls(text, false):
-		return "", errors.New("Project color cannot contain control characters.")
-	}
-	return text, nil
-}
-
 // labelOf normalizes and validates a folder label.
 func labelOf(text string) (string, error) {
 	label := strings.Join(strings.Fields(text), " ")
@@ -244,19 +218,6 @@ func labelOf(text string) (string, error) {
 // controls reports whether text contains disallowed control characters.
 func controls(text string, breaks bool) bool {
 	return strings.ContainsFunc(text, func(r rune) bool { return unicode.IsControl(r) && !(breaks && (r == '\n' || r == '\t')) })
-}
-
-// characters counts user-perceived grapheme clusters in text.
-func characters(text string) int {
-	count := 0
-	for rest := text; rest != ""; count++ {
-		cluster, _ := ansi.FirstGraphemeCluster(rest, ansi.GraphemeWidth)
-		if cluster == "" {
-			break
-		}
-		rest = rest[len(cluster):]
-	}
-	return count
 }
 
 // expanded expands leading ~ or ~user paths using the OS user database.

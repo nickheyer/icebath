@@ -367,7 +367,7 @@ func AppendTranscript(ctx context.Context, p Producer, messages []*sessionsv1.Me
 
 // opUnreadableText is the permanent StoreError message for malformed worker receipt answers.
 const opUnreadableText = "The session store recorded an unreadable response for a worker write, so its outcome is unknown. " +
-	"Run Repair in /storage to inspect the store."
+	"Run /storage repair to inspect the store."
 
 // opVoid sends operation and verifies that the stored result contains a value key.
 func opVoid(ctx context.Context, p Producer, operation string, payload map[string]any) error {

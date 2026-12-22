@@ -24,7 +24,7 @@ const Hidden = credential.Hidden
 // Label displayed for zero on a setting where zero disables the limit.
 const unlimitedSaid = "Unlimited"
 
-// Say formats a setting value for display on the settings screen and in config show.
+// Say formats a setting value for display.
 // It formats numbers with units, durations in the largest dividing unit, and choices by title,
 // returns "" for unset secrets or empty/zero Empty settings, returns "Unlimited" for Unlimited zeroes,
 // and resolves Followed settings recursively.
@@ -405,11 +405,23 @@ func (s Setting) Blank() bool {
 	return isText && strings.TrimSpace(def) == ""
 }
 
-// Input converts raw settings-screen input into a typed YAML-ready value.
+// Input converts typed input into a YAML-ready value, a bare number counting in the setting's own unit (percent for a share).
 // Empty input yields Zeroed() for Empty settings, resets Blank settings to their default, and fails otherwise unless an option allows "".
 // Typing 0 is rejected for Empty numbers and durations except on Unlimited settings (which also accept negative values, "unlimited", or "none").
-// Choices match case-insensitively with trimmed whitespace; nil, resets, and other values are left to Check.
+// Choices match case-insensitively with trimmed whitespace. Nil, resets, and other values are left to Check.
 func (s Setting) Input(value any) (any, error) {
+	return s.InputIn(value, "")
+}
+
+// InputIn converts typed input as Input does, with a bare number of a number or duration setting counting in tag, the unit a client
+// showed beside the field (InputText): a time unit such as "s" or "min", a size unit such as "GiB", "%" for a share, or the noun a count
+// counts. A number value given with a tag counts in it too, so 3 with tag "GiB" is 3221225472 bytes. An empty tag takes the setting's own
+// unit, and percent for a share typed as text.
+func (s Setting) InputIn(value any, tag string) (any, error) {
+	tag = strings.TrimSpace(tag)
+	if n, ok := numeric(value); ok && tag != "" && (s.Kind() == Number || s.Kind() == Duration) {
+		value = plainNumber(n)
+	}
 	text, isText := value.(string)
 	// Accept "unlimited", "none", or negative values for Unlimited settings.
 	if s.limitless(value) {
@@ -433,18 +445,11 @@ func (s Setting) Input(value any) (any, error) {
 			return items, nil
 		}
 	}
-	// Parse string input for numbers and durations using display units (percent for shares, setting unit otherwise).
+	// Parse string input for numbers and durations in the tag's unit, else the display unit (percent for shares, setting unit otherwise).
 	if isText && strings.TrimSpace(text) != "" && (s.Kind() == Number || s.Kind() == Duration) {
-		unit, tag := time.Duration(0), ""
-		if s.Kind() == Duration {
-			unit = s.unit()
-		}
-		if s.Counts == Share {
-			tag = "%"
-		}
-		typed, err := Typed(text, s.Counts, unit, tag)
+		typed, err := s.typedIn(text, tag)
 		if err != nil {
-			return nil, fmt.Errorf("%s: %s", s.Title, strs.Lower(err.Error()))
+			return nil, fmt.Errorf("%s is not valid. %s", s.Title, err.Error())
 		}
 		value = typed
 		text, isText = value.(string)
@@ -460,11 +465,11 @@ func (s Setting) Input(value any) (any, error) {
 		return nil, nil
 	case isText && strings.TrimSpace(text) == "" && !(s.Kind() == Choice && s.option("")):
 		if takes := s.Takes(); takes != "" {
-			return nil, fmt.Errorf("%s: %s", s.Title, takes)
+			return nil, fmt.Errorf("%s takes %s.", s.Title, takes)
 		}
-		return nil, fmt.Errorf("%s: required", s.Title)
+		return nil, fmt.Errorf("%s needs a value.", s.Title)
 	case s.Empty && !s.Unlimited && value != nil && (s.Kind() == Number || s.Kind() == Duration) && s.IsZero(value):
-		return nil, fmt.Errorf("%s: %s", s.Title, s.Takes())
+		return nil, fmt.Errorf("%s takes %s.", s.Title, s.Takes())
 	}
 	return value, nil
 }
@@ -476,10 +481,10 @@ func (s Setting) within(number any) error {
 		return nil
 	}
 	if (s.Least != nil && n < *s.Least) || (s.Most != nil && n > *s.Most) || s.outsideShare(n) {
-		return fmt.Errorf("%s: %s", s.Title, s.Takes())
+		return fmt.Errorf("%s takes %s.", s.Title, s.Takes())
 	}
 	if n < 0 && !s.Negative() {
-		return fmt.Errorf("%s: 0 or more", s.Title)
+		return fmt.Errorf("%s takes 0 or more.", s.Title)
 	}
 	return nil
 }
@@ -581,5 +586,5 @@ func (s Setting) started(text string) error {
 			return nil
 		}
 	}
-	return fmt.Errorf("%s: %s", s.Title, s.Takes())
+	return fmt.Errorf("%s must start with %s.", s.Title, strs.Or(s.Starts))
 }

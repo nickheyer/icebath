@@ -63,11 +63,11 @@ func TestRejoinFindsTheOldPlaceThroughALink(t *testing.T) {
 		t.Fatal(err)
 	}
 	outer := filepath.Join(base, "J")
-	if err := Junction(ice, outer); err != nil {
+	if err := LinkJunction(ice, "", outer); err != nil {
 		t.Skipf("junctions unavailable: %v", err)
 	}
 	inner := filepath.Join(oldDir, "link")
-	if err := Junction(target, inner); err != nil {
+	if err := LinkJunction(target, "", inner); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Rename(oldDir, newDir); err != nil {
@@ -96,11 +96,11 @@ func TestLinkTextKeepsTheWayThroughAJunction(t *testing.T) {
 		}
 	}
 	k := filepath.Join(dirB, "k")
-	if err := Junction(filepath.Join(r, "c"), k); err != nil {
+	if err := LinkJunction(filepath.Join(r, "c"), "", k); err != nil {
 		t.Skipf("junctions unavailable: %v", err)
 	}
 	j := filepath.Join(dirA, "j")
-	if err := Junction(filepath.Join(k, "x"), j); err != nil {
+	if err := LinkJunction(filepath.Join(k, "x"), "", j); err != nil {
 		t.Fatal(err)
 	}
 	info, err := os.Lstat(j)
@@ -123,7 +123,7 @@ func TestJunctionContract(t *testing.T) {
 		t.Fatal(err)
 	}
 	j := filepath.Join(base, "j")
-	if err := Junction(target, j); err != nil {
+	if err := LinkJunction(target, "", j); err != nil {
 		t.Skipf("junctions unavailable: %v", err)
 	}
 	entries, err := os.ReadDir(j)
@@ -140,7 +140,7 @@ func TestJunctionContract(t *testing.T) {
 		t.Fatal(err)
 	}
 	badFile := filepath.Join(base, "bad-file")
-	if err := Junction(fileTarget, badFile); err == nil {
+	if err := LinkJunction(fileTarget, "", badFile); err == nil {
 		t.Fatal("Junction to a regular file succeeded")
 	}
 	if _, err := os.Lstat(badFile); !errors.Is(err, fs.ErrNotExist) {
@@ -149,7 +149,7 @@ func TestJunctionContract(t *testing.T) {
 
 	// Missing target fails and leaves nothing behind.
 	badMissing := filepath.Join(base, "bad-missing")
-	if err := Junction(filepath.Join(base, "missing"), badMissing); err == nil {
+	if err := LinkJunction(filepath.Join(base, "missing"), "", badMissing); err == nil {
 		t.Fatal("Junction to a missing target succeeded")
 	}
 	if _, err := os.Lstat(badMissing); !errors.Is(err, fs.ErrNotExist) {
@@ -161,7 +161,7 @@ func TestJunctionContract(t *testing.T) {
 	if err := os.WriteFile(existing, []byte("keep"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := Junction(target, existing); err == nil {
+	if err := LinkJunction(target, "", existing); err == nil {
 		t.Fatal("Junction over an existing path succeeded")
 	}
 	if got, err := os.ReadFile(existing); err != nil || !bytes.Equal(got, []byte("keep")) {
@@ -170,8 +170,8 @@ func TestJunctionContract(t *testing.T) {
 
 	// UNC target fails with ErrUnsupported and leaves nothing behind.
 	badUNC := filepath.Join(base, "bad-unc")
-	if err := Junction(`\\server\share\dir`, badUNC); !errors.Is(err, errors.ErrUnsupported) {
-		t.Fatalf("Junction(UNC) = %v, want ErrUnsupported", err)
+	if err := LinkJunction(`\\server\share\dir`, "", badUNC); !errors.Is(err, errors.ErrUnsupported) {
+		t.Fatalf("LinkJunction(UNC) = %v, want ErrUnsupported", err)
 	}
 	if _, err := os.Lstat(badUNC); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("leftover entry at %s after UNC failure: %v", badUNC, err)
@@ -194,7 +194,7 @@ func TestLinkJunctionAndJoint(t *testing.T) {
 	}
 
 	plain := filepath.Join(root, "plain")
-	if err := Junction(inner, plain); err != nil {
+	if err := LinkJunction(inner, "", plain); err != nil {
 		t.Fatal(err)
 	}
 	folder, text, ok = Joint(plain)
@@ -258,10 +258,10 @@ func TestRejoinByPrefix(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := Junction(inner, filepath.Join(root, "j")); err != nil {
+	if err := LinkJunction(inner, "", filepath.Join(root, "j")); err != nil {
 		t.Skipf("junctions unavailable: %v", err)
 	}
-	if err := Junction(outside, filepath.Join(root, "out")); err != nil {
+	if err := LinkJunction(outside, "", filepath.Join(root, "out")); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Rename(root, moved); err != nil {
@@ -323,7 +323,7 @@ func TestLinkTextWindows(t *testing.T) {
 
 	// Junction without text inside root returns relative path; outside root returns full path.
 	insideJ := filepath.Join(root, "inside")
-	if err := Junction(inner, insideJ); err != nil {
+	if err := LinkJunction(inner, "", insideJ); err != nil {
 		t.Skipf("junctions unavailable: %v", err)
 	}
 	if info, err := os.Lstat(insideJ); err != nil {
@@ -333,7 +333,7 @@ func TestLinkTextWindows(t *testing.T) {
 	}
 
 	outsideJ := filepath.Join(root, "outside")
-	if err := Junction(outside, outsideJ); err != nil {
+	if err := LinkJunction(outside, "", outsideJ); err != nil {
 		t.Fatal(err)
 	}
 	if info, err := os.Lstat(outsideJ); err != nil {

@@ -22,7 +22,7 @@ import (
 // Maximum log lines included in chat and HTTP /batch show responses.
 const chatLines = 12
 
-// Verbs executes /batch subcommands for chat channels and the HTTP API.
+// Verbs executes the /batch verbs for slash commands and the HTTP API.
 type Verbs struct {
 	batches *Batches
 }
@@ -31,7 +31,7 @@ func NewVerbs(batches *Batches) *Verbs {
 	return &Verbs{batches: batches}
 }
 
-// From identifies the caller profile and whether mutating subcommands are restricted.
+// From identifies the caller profile and whether mutating verbs are restricted.
 type From struct {
 	Config  *config.Config
 	Limited bool
@@ -51,9 +51,9 @@ const guide = "**/batch** - run a dataset of prompts, saving a trajectory for ea
 	"  `remove <name>`           Delete a batch, its files and row sessions\n" +
 	"  `distributions`           List toolset sampling distributions\n" +
 	"\n" +
-	"Use /batch help <command> for syntax, or manage batches on the Batches screen."
+	"Use /batch help <command> for syntax."
 
-// verb defines a /batch subcommand and its parsing metadata.
+// verb defines a /batch verb and its parsing metadata.
 type verb struct {
 	name, usage, help string
 	flags, values     string
@@ -61,7 +61,7 @@ type verb struct {
 	run               func(c *call) (string, error)
 }
 
-// call holds the parsed context and arguments for a /batch subcommand invocation.
+// call holds the parsed context and arguments for a /batch verb invocation.
 type call struct {
 	ctx  context.Context
 	from From
@@ -255,8 +255,8 @@ func (v *Verbs) start(c *call) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("Started batch %s on %s. Check progress with /batch show %s, or on the Batches screen.", record.Name,
-		fsx.Tilde(record.Dataset), record.Name), nil
+	return fmt.Sprintf("Started batch %s on %s. Check progress with /batch show %s.", record.Name, fsx.Tilde(record.Dataset),
+		record.Name), nil
 }
 
 func (v *Verbs) show(c *call) (string, error) {

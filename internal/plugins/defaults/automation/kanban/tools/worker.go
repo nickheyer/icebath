@@ -132,7 +132,7 @@ func (r registrant) show(ctx context.Context, c *call) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	// Diagnostics are supplemental; omit them on failure instead of failing kanban_show.
+	// Diagnostics are supplemental, so a failure omits them instead of failing kanban_show.
 	diagnoses, err := store.Diagnose(ctx, id, r.plans.Health())
 	if err != nil {
 		log.Debug().Str("board", store.Slug()).Str("task", id).Err(err).
@@ -295,7 +295,7 @@ func completion(id string, err error) error {
 	return refused(fmt.Sprintf("could not complete %s: %s", id, refusal.Message))
 }
 
-// block stops work on a task and routes it by block kind; goal-mode tasks only allow dependency or needs_input.
+// block stops work on a task and routes it by block kind. Goal-mode tasks only allow dependency or needs_input.
 func (r registrant) block(ctx context.Context, c *call) (string, error) {
 	id, err := c.task(noTask)
 	if err != nil {

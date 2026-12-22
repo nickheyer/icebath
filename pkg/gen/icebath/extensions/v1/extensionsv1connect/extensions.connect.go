@@ -47,8 +47,6 @@ const (
 	ExtensionServiceCheckUpdatesProcedure = "/icebath.extensions.v1.ExtensionService/CheckUpdates"
 	// ExtensionServiceRestartProcedure is the procedure name of the ExtensionService's Restart RPC.
 	ExtensionServiceRestartProcedure = "/icebath.extensions.v1.ExtensionService/Restart"
-	// ExtensionServiceSkinsProcedure is the procedure name of the ExtensionService's Skins RPC.
-	ExtensionServiceSkinsProcedure = "/icebath.extensions.v1.ExtensionService/Skins"
 	// ExtensionServiceWatchProcedure is the procedure name of the ExtensionService's Watch RPC.
 	ExtensionServiceWatchProcedure = "/icebath.extensions.v1.ExtensionService/Watch"
 	// ExtensionServiceShowPackProcedure is the procedure name of the ExtensionService's ShowPack RPC.
@@ -117,205 +115,226 @@ const (
 var (
 	extensionServiceListSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_extensions_v1_extensions_proto.Services().ByName("ExtensionService").Methods().ByName("List"),
-			Procedure:  ExtensionServiceListProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_extensions_v1_extensions_proto.Services().ByName("ExtensionService").Methods().ByName("List"),
+			Procedure:        ExtensionServiceListProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	extensionServiceCatalogSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_extensions_v1_extensions_proto.Services().ByName("ExtensionService").Methods().ByName("Catalog"),
-			Procedure:  ExtensionServiceCatalogProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_extensions_v1_extensions_proto.Services().ByName("ExtensionService").Methods().ByName("Catalog"),
+			Procedure:        ExtensionServiceCatalogProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	extensionServiceInspectSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_extensions_v1_extensions_proto.Services().ByName("ExtensionService").Methods().ByName("Inspect"),
-			Procedure:  ExtensionServiceInspectProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_extensions_v1_extensions_proto.Services().ByName("ExtensionService").Methods().ByName("Inspect"),
+			Procedure:        ExtensionServiceInspectProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	extensionServiceUpdateSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_extensions_v1_extensions_proto.Services().ByName("ExtensionService").Methods().ByName("Update"),
-			Procedure:  ExtensionServiceUpdateProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_extensions_v1_extensions_proto.Services().ByName("ExtensionService").Methods().ByName("Update"),
+			Procedure:        ExtensionServiceUpdateProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	extensionServiceInstallSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_extensions_v1_extensions_proto.Services().ByName("ExtensionService").Methods().ByName("Install"),
-			Procedure:  ExtensionServiceInstallProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_extensions_v1_extensions_proto.Services().ByName("ExtensionService").Methods().ByName("Install"),
+			Procedure:        ExtensionServiceInstallProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	extensionServiceCancelSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_extensions_v1_extensions_proto.Services().ByName("ExtensionService").Methods().ByName("Cancel"),
-			Procedure:  ExtensionServiceCancelProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_extensions_v1_extensions_proto.Services().ByName("ExtensionService").Methods().ByName("Cancel"),
+			Procedure:        ExtensionServiceCancelProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	extensionServiceTurnSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_extensions_v1_extensions_proto.Services().ByName("ExtensionService").Methods().ByName("Turn"),
-			Procedure:  ExtensionServiceTurnProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_extensions_v1_extensions_proto.Services().ByName("ExtensionService").Methods().ByName("Turn"),
+			Procedure:        ExtensionServiceTurnProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	extensionServiceRemoveSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_extensions_v1_extensions_proto.Services().ByName("ExtensionService").Methods().ByName("Remove"),
-			Procedure:  ExtensionServiceRemoveProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_extensions_v1_extensions_proto.Services().ByName("ExtensionService").Methods().ByName("Remove"),
+			Procedure:        ExtensionServiceRemoveProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	extensionServiceVerifySpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_extensions_v1_extensions_proto.Services().ByName("ExtensionService").Methods().ByName("Verify"),
-			Procedure:  ExtensionServiceVerifyProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_extensions_v1_extensions_proto.Services().ByName("ExtensionService").Methods().ByName("Verify"),
+			Procedure:        ExtensionServiceVerifyProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	extensionServiceCheckUpdatesSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_extensions_v1_extensions_proto.Services().ByName("ExtensionService").Methods().ByName("CheckUpdates"),
-			Procedure:  ExtensionServiceCheckUpdatesProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_extensions_v1_extensions_proto.Services().ByName("ExtensionService").Methods().ByName("CheckUpdates"),
+			Procedure:        ExtensionServiceCheckUpdatesProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	extensionServiceRestartSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_extensions_v1_extensions_proto.Services().ByName("ExtensionService").Methods().ByName("Restart"),
-			Procedure:  ExtensionServiceRestartProcedure,
-		}
-	})
-	extensionServiceSkinsSpec = sync.OnceValue(func() connect.Spec {
-		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_extensions_v1_extensions_proto.Services().ByName("ExtensionService").Methods().ByName("Skins"),
-			Procedure:  ExtensionServiceSkinsProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_extensions_v1_extensions_proto.Services().ByName("ExtensionService").Methods().ByName("Restart"),
+			Procedure:        ExtensionServiceRestartProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	extensionServiceWatchSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeServer,
-			Schema:     v1.File_icebath_extensions_v1_extensions_proto.Services().ByName("ExtensionService").Methods().ByName("Watch"),
-			Procedure:  ExtensionServiceWatchProcedure,
+			StreamType:       connect.StreamTypeServer,
+			Schema:           v1.File_icebath_extensions_v1_extensions_proto.Services().ByName("ExtensionService").Methods().ByName("Watch"),
+			Procedure:        ExtensionServiceWatchProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	extensionServiceShowPackSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_extensions_v1_extensions_proto.Services().ByName("ExtensionService").Methods().ByName("ShowPack"),
-			Procedure:  ExtensionServiceShowPackProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_extensions_v1_extensions_proto.Services().ByName("ExtensionService").Methods().ByName("ShowPack"),
+			Procedure:        ExtensionServiceShowPackProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	extensionServiceInstallPackSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_extensions_v1_extensions_proto.Services().ByName("ExtensionService").Methods().ByName("InstallPack"),
-			Procedure:  ExtensionServiceInstallPackProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_extensions_v1_extensions_proto.Services().ByName("ExtensionService").Methods().ByName("InstallPack"),
+			Procedure:        ExtensionServiceInstallPackProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	extensionServiceCancelPackSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_extensions_v1_extensions_proto.Services().ByName("ExtensionService").Methods().ByName("CancelPack"),
-			Procedure:  ExtensionServiceCancelPackProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_extensions_v1_extensions_proto.Services().ByName("ExtensionService").Methods().ByName("CancelPack"),
+			Procedure:        ExtensionServiceCancelPackProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	extensionServiceExportPackSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_extensions_v1_extensions_proto.Services().ByName("ExtensionService").Methods().ByName("ExportPack"),
-			Procedure:  ExtensionServiceExportPackProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_extensions_v1_extensions_proto.Services().ByName("ExtensionService").Methods().ByName("ExportPack"),
+			Procedure:        ExtensionServiceExportPackProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	extensionServicePacksSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_extensions_v1_extensions_proto.Services().ByName("ExtensionService").Methods().ByName("Packs"),
-			Procedure:  ExtensionServicePacksProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_extensions_v1_extensions_proto.Services().ByName("ExtensionService").Methods().ByName("Packs"),
+			Procedure:        ExtensionServicePacksProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	extensionServiceRemovePackSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_extensions_v1_extensions_proto.Services().ByName("ExtensionService").Methods().ByName("RemovePack"),
-			Procedure:  ExtensionServiceRemovePackProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_extensions_v1_extensions_proto.Services().ByName("ExtensionService").Methods().ByName("RemovePack"),
+			Procedure:        ExtensionServiceRemovePackProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	extensionServiceValidateSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_extensions_v1_extensions_proto.Services().ByName("ExtensionService").Methods().ByName("Validate"),
-			Procedure:  ExtensionServiceValidateProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_extensions_v1_extensions_proto.Services().ByName("ExtensionService").Methods().ByName("Validate"),
+			Procedure:        ExtensionServiceValidateProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	extensionServiceProjectsSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_extensions_v1_extensions_proto.Services().ByName("ExtensionService").Methods().ByName("Projects"),
-			Procedure:  ExtensionServiceProjectsProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_extensions_v1_extensions_proto.Services().ByName("ExtensionService").Methods().ByName("Projects"),
+			Procedure:        ExtensionServiceProjectsProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	extensionServiceAllowProjectSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_extensions_v1_extensions_proto.Services().ByName("ExtensionService").Methods().ByName("AllowProject"),
-			Procedure:  ExtensionServiceAllowProjectProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_extensions_v1_extensions_proto.Services().ByName("ExtensionService").Methods().ByName("AllowProject"),
+			Procedure:        ExtensionServiceAllowProjectProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	extensionServiceTurnProjectSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_extensions_v1_extensions_proto.Services().ByName("ExtensionService").Methods().ByName("TurnProject"),
-			Procedure:  ExtensionServiceTurnProjectProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_extensions_v1_extensions_proto.Services().ByName("ExtensionService").Methods().ByName("TurnProject"),
+			Procedure:        ExtensionServiceTurnProjectProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	extensionServiceForgetProjectSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_extensions_v1_extensions_proto.Services().ByName("ExtensionService").Methods().ByName("ForgetProject"),
-			Procedure:  ExtensionServiceForgetProjectProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_extensions_v1_extensions_proto.Services().ByName("ExtensionService").Methods().ByName("ForgetProject"),
+			Procedure:        ExtensionServiceForgetProjectProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	extensionServiceSetProjectSettingSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_extensions_v1_extensions_proto.Services().ByName("ExtensionService").Methods().ByName("SetProjectSetting"),
-			Procedure:  ExtensionServiceSetProjectSettingProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_extensions_v1_extensions_proto.Services().ByName("ExtensionService").Methods().ByName("SetProjectSetting"),
+			Procedure:        ExtensionServiceSetProjectSettingProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	extensionServiceUpdateAllSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_extensions_v1_extensions_proto.Services().ByName("ExtensionService").Methods().ByName("UpdateAll"),
-			Procedure:  ExtensionServiceUpdateAllProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_extensions_v1_extensions_proto.Services().ByName("ExtensionService").Methods().ByName("UpdateAll"),
+			Procedure:        ExtensionServiceUpdateAllProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	extensionServiceIdleTasksSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_extensions_v1_extensions_proto.Services().ByName("ExtensionService").Methods().ByName("IdleTasks"),
-			Procedure:  ExtensionServiceIdleTasksProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_extensions_v1_extensions_proto.Services().ByName("ExtensionService").Methods().ByName("IdleTasks"),
+			Procedure:        ExtensionServiceIdleTasksProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	extensionServicePauseIdleTaskSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_extensions_v1_extensions_proto.Services().ByName("ExtensionService").Methods().ByName("PauseIdleTask"),
-			Procedure:  ExtensionServicePauseIdleTaskProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_extensions_v1_extensions_proto.Services().ByName("ExtensionService").Methods().ByName("PauseIdleTask"),
+			Procedure:        ExtensionServicePauseIdleTaskProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	extensionServiceSignInsSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_extensions_v1_extensions_proto.Services().ByName("ExtensionService").Methods().ByName("SignIns"),
-			Procedure:  ExtensionServiceSignInsProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_extensions_v1_extensions_proto.Services().ByName("ExtensionService").Methods().ByName("SignIns"),
+			Procedure:        ExtensionServiceSignInsProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	extensionServiceSignInSpec = sync.OnceValue(func() connect.Spec {
@@ -327,86 +346,101 @@ var (
 	})
 	extensionServiceCompleteSignInSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_extensions_v1_extensions_proto.Services().ByName("ExtensionService").Methods().ByName("CompleteSignIn"),
-			Procedure:  ExtensionServiceCompleteSignInProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_extensions_v1_extensions_proto.Services().ByName("ExtensionService").Methods().ByName("CompleteSignIn"),
+			Procedure:        ExtensionServiceCompleteSignInProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	extensionServiceCancelSignInSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_extensions_v1_extensions_proto.Services().ByName("ExtensionService").Methods().ByName("CancelSignIn"),
-			Procedure:  ExtensionServiceCancelSignInProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_extensions_v1_extensions_proto.Services().ByName("ExtensionService").Methods().ByName("CancelSignIn"),
+			Procedure:        ExtensionServiceCancelSignInProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	extensionServiceRefreshSignInSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_extensions_v1_extensions_proto.Services().ByName("ExtensionService").Methods().ByName("RefreshSignIn"),
-			Procedure:  ExtensionServiceRefreshSignInProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_extensions_v1_extensions_proto.Services().ByName("ExtensionService").Methods().ByName("RefreshSignIn"),
+			Procedure:        ExtensionServiceRefreshSignInProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	extensionServiceSignOutSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_extensions_v1_extensions_proto.Services().ByName("ExtensionService").Methods().ByName("SignOut"),
-			Procedure:  ExtensionServiceSignOutProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_extensions_v1_extensions_proto.Services().ByName("ExtensionService").Methods().ByName("SignOut"),
+			Procedure:        ExtensionServiceSignOutProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	extensionServiceEventsSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeServer,
-			Schema:     v1.File_icebath_extensions_v1_extensions_proto.Services().ByName("ExtensionService").Methods().ByName("Events"),
-			Procedure:  ExtensionServiceEventsProcedure,
+			StreamType:       connect.StreamTypeServer,
+			Schema:           v1.File_icebath_extensions_v1_extensions_proto.Services().ByName("ExtensionService").Methods().ByName("Events"),
+			Procedure:        ExtensionServiceEventsProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	extensionServicePresenceSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_extensions_v1_extensions_proto.Services().ByName("ExtensionService").Methods().ByName("Presence"),
-			Procedure:  ExtensionServicePresenceProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_extensions_v1_extensions_proto.Services().ByName("ExtensionService").Methods().ByName("Presence"),
+			Procedure:        ExtensionServicePresenceProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	extensionServiceOnboardingSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_extensions_v1_extensions_proto.Services().ByName("ExtensionService").Methods().ByName("Onboarding"),
-			Procedure:  ExtensionServiceOnboardingProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_extensions_v1_extensions_proto.Services().ByName("ExtensionService").Methods().ByName("Onboarding"),
+			Procedure:        ExtensionServiceOnboardingProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 )
 
 // ExtensionServiceClient is a client for the icebath.extensions.v1.ExtensionService service.
 type ExtensionServiceClient interface {
-	// Lists all extensions installed in the profile directory with their status and registered capabilities.
+	// Lists all extensions installed in the profile directory with their status and registered capabilities, ordered by title without
+	// regard to case, then by name.
 	List(context.Context, *v1.ListRequest) (*v1.ListResponse, error)
-	// Lists catalog entries available to the profile and recently removed entries.
+	// Lists catalog entries available to the profile, grouped by category in the order of the catalog's categories with installable
+	// entries first in each, and recently removed entries.
 	Catalog(context.Context, *v1.CatalogRequest) (*v1.CatalogResponse, error)
-	// Fetches an extension source for inspection without installing it, returning its contents and requested permissions.
+	// Fetches an extension source for inspection without installing it, returning its contents and requested permissions. A request sent
+	// again with the same request_id gets the first answer and does nothing twice.
 	Inspect(context.Context, *v1.InspectRequest) (*v1.Review, error)
-	// Re-fetches an installed extension from its origin for an update review.
+	// Re-fetches an installed extension from its origin for an update review. A request sent again with the same request_id gets the first
+	// answer and does nothing twice.
 	Update(context.Context, *v1.UpdateRequest) (*v1.Review, error)
-	// Installs a previously inspected extension by its review token.
+	// Installs a previously inspected extension by its review token. A request sent again with the same request_id gets the first answer
+	// and does nothing twice.
 	Install(context.Context, *v1.InstallRequest) (*v1.InstallResponse, error)
 	// Discards a pending extension review.
 	Cancel(context.Context, *v1.CancelRequest) (*v1.CancelResponse, error)
-	// Enables or disables an extension for the profile.
+	// Enables or disables an extension for the profile. Its setting extensions.<name>.enabled is changed only here (ConfigService refuses
+	// to write it), and an edit of the settings file that changes it acts as Turn does. A request sent again with the same request_id gets
+	// the first answer and does nothing twice.
 	Turn(context.Context, *v1.TurnRequest) (*v1.TurnResponse, error)
-	// Uninstalls an extension, optionally deleting its data and settings when purge is true.
+	// Uninstalls an extension, optionally deleting its data and settings when purge is true. A request sent again with the same request_id
+	// gets the first answer and does nothing twice.
 	Remove(context.Context, *v1.RemoveRequest) (*v1.RemoveResponse, error)
 	// Verifies that an extension's files match its installed checksums.
 	Verify(context.Context, *v1.VerifyRequest) (*v1.VerifyResponse, error)
 	// Checks for available updates across all installed extensions.
 	CheckUpdates(context.Context, *v1.CheckUpdatesRequest) (*v1.CheckUpdatesResponse, error)
-	// Restarts a running extension process.
+	// Restarts a running extension process. A request sent again with the same request_id gets the first answer and does nothing twice.
 	Restart(context.Context, *v1.RestartRequest) (*v1.RestartResponse, error)
-	// Serves terminal style files provided by enabled profile extensions. Non-terminal clients use AppService.Styles.
-	Skins(context.Context, *v1.SkinsRequest) (*v1.SkinsResponse, error)
-	// Streams initial extension state and subsequent updates whenever extensions are toggled, installed, updated, removed, or change runtime state.
+	// Streams the list List returns once on subscribe and again whenever extensions are toggled, installed, updated, removed, or change
+	// runtime state. A list equal to the last one sent is not sent again.
 	Watch(context.Context, *v1.WatchRequest) (ExtensionServiceWatchClientStream, error)
-	// Loads an extension pack from a local file or HTTPS URL, fetches pinned sources, and returns a per-item installation preview.
+	// Loads an extension pack from a local file or HTTPS URL, fetches pinned sources, and returns a per-item installation preview. A
+	// request sent again with the same request_id gets the first answer and does nothing twice.
 	ShowPack(context.Context, *v1.ShowPackRequest) (*v1.PackReview, error)
-	// Installs an approved extension pack.
+	// Installs an approved extension pack. A request sent again with the same request_id gets the first answer and does nothing twice.
 	InstallPack(context.Context, *v1.InstallPackRequest) (*v1.InstallPackResponse, error)
 	// Discards a pending pack review and its staged artifacts.
 	CancelPack(context.Context, *v1.CancelPackRequest) (*v1.CancelPackResponse, error)
@@ -414,9 +448,11 @@ type ExtensionServiceClient interface {
 	ExportPack(context.Context, *v1.ExportPackRequest) (*v1.ExportPackResponse, error)
 	// Lists packs installed in the profile and the items each installed.
 	Packs(context.Context, *v1.PacksRequest) (*v1.PacksResponse, error)
-	// Removes a pack record and optionally uninstalls extensions and skills exclusive to that pack.
+	// Removes a pack record and optionally uninstalls extensions and skills exclusive to that pack. A request sent again with the same
+	// request_id gets the first answer and does nothing twice.
 	RemovePack(context.Context, *v1.RemovePackRequest) (*v1.RemovePackResponse, error)
-	// Validates a local extension directory or pack file against install rules, including a trial load for extensions.
+	// Validates a local extension directory or pack file against install rules, including a trial load for extensions, without
+	// changing the profile.
 	Validate(context.Context, *v1.ValidateRequest) (*v1.ValidateResponse, error)
 	// Lists project-local extensions for a directory and saved approval decisions across projects.
 	Projects(context.Context, *v1.ProjectsRequest) (*v1.ProjectsResponse, error)
@@ -428,7 +464,8 @@ type ExtensionServiceClient interface {
 	ForgetProject(context.Context, *v1.ProjectExtensionRequest) (*v1.ProjectExtensionResponse, error)
 	// Updates a setting for a project extension alongside its stored approval state.
 	SetProjectSetting(context.Context, *v1.SetProjectSettingRequest) (*v1.ProjectExtensionResponse, error)
-	// Plans updates for every installed extension with one available and, when asked, applies them one by one.
+	// Plans updates for every installed extension with one available and, when asked, applies them one by one. A request sent again with
+	// the same request_id gets the first answer and does nothing twice.
 	UpdateAll(context.Context, *v1.UpdateAllRequest) (*v1.UpdateAllResponse, error)
 	// Lists the idle tasks of the profile's extensions with their last run and next due time.
 	IdleTasks(context.Context, *v1.IdleTasksRequest) (*v1.IdleTasksResponse, error)
@@ -439,7 +476,7 @@ type ExtensionServiceClient interface {
 	// Signs in to one declared OAuth client through the browser, streaming the address to open and then the result.
 	SignIn(context.Context, *v1.SignInRequest) (ExtensionServiceSignInClientStream, error)
 	// Completes a remote OAuth sign-in by submitting the callback URL, or its query string, that the browser was sent to. A bare
-	// authorization code is refused.
+	// authorization code is refused. A request sent again with the same request_id gets the first answer and does nothing twice.
 	CompleteSignIn(context.Context, *v1.CompleteSignInRequest) (*v1.CompleteSignInResponse, error)
 	// Cancels an in-progress extension OAuth sign-in flow.
 	CancelSignIn(context.Context, *v1.CancelSignInRequest) (*v1.CancelSignInResponse, error)
@@ -449,9 +486,9 @@ type ExtensionServiceClient interface {
 	SignOut(context.Context, *v1.SignInGrantRequest) (*v1.ExtensionSignIn, error)
 	// Streams the events extensions broadcast to connected clients.
 	Events(context.Context, *v1.EventsRequest) (ExtensionServiceEventsClientStream, error)
-	// Reports whether the program each named catalog extension drives is on this computer, before it is installed.
+	// Reports whether the program each named catalog extension drives is on the server's computer, before it is installed.
 	Presence(context.Context, *v1.PresenceRequest) (*v1.PresenceResponse, error)
-	// Lists the catalog extensions picked for new users that this computer can run, each with its presence.
+	// Lists the catalog extensions picked for new users that the server's computer can run, each with its presence.
 	Onboarding(context.Context, *v1.OnboardingRequest) (*v1.PresenceResponse, error)
 }
 
@@ -524,35 +561,43 @@ func (s ExtensionServiceEventsClientStream) Close() error {
 // ExtensionServiceHandler is an implementation of the icebath.extensions.v1.ExtensionService
 // service.
 type ExtensionServiceHandler interface {
-	// Lists all extensions installed in the profile directory with their status and registered capabilities.
+	// Lists all extensions installed in the profile directory with their status and registered capabilities, ordered by title without
+	// regard to case, then by name.
 	List(context.Context, *v1.ListRequest) (*v1.ListResponse, error)
-	// Lists catalog entries available to the profile and recently removed entries.
+	// Lists catalog entries available to the profile, grouped by category in the order of the catalog's categories with installable
+	// entries first in each, and recently removed entries.
 	Catalog(context.Context, *v1.CatalogRequest) (*v1.CatalogResponse, error)
-	// Fetches an extension source for inspection without installing it, returning its contents and requested permissions.
+	// Fetches an extension source for inspection without installing it, returning its contents and requested permissions. A request sent
+	// again with the same request_id gets the first answer and does nothing twice.
 	Inspect(context.Context, *v1.InspectRequest) (*v1.Review, error)
-	// Re-fetches an installed extension from its origin for an update review.
+	// Re-fetches an installed extension from its origin for an update review. A request sent again with the same request_id gets the first
+	// answer and does nothing twice.
 	Update(context.Context, *v1.UpdateRequest) (*v1.Review, error)
-	// Installs a previously inspected extension by its review token.
+	// Installs a previously inspected extension by its review token. A request sent again with the same request_id gets the first answer
+	// and does nothing twice.
 	Install(context.Context, *v1.InstallRequest) (*v1.InstallResponse, error)
 	// Discards a pending extension review.
 	Cancel(context.Context, *v1.CancelRequest) (*v1.CancelResponse, error)
-	// Enables or disables an extension for the profile.
+	// Enables or disables an extension for the profile. Its setting extensions.<name>.enabled is changed only here (ConfigService refuses
+	// to write it), and an edit of the settings file that changes it acts as Turn does. A request sent again with the same request_id gets
+	// the first answer and does nothing twice.
 	Turn(context.Context, *v1.TurnRequest) (*v1.TurnResponse, error)
-	// Uninstalls an extension, optionally deleting its data and settings when purge is true.
+	// Uninstalls an extension, optionally deleting its data and settings when purge is true. A request sent again with the same request_id
+	// gets the first answer and does nothing twice.
 	Remove(context.Context, *v1.RemoveRequest) (*v1.RemoveResponse, error)
 	// Verifies that an extension's files match its installed checksums.
 	Verify(context.Context, *v1.VerifyRequest) (*v1.VerifyResponse, error)
 	// Checks for available updates across all installed extensions.
 	CheckUpdates(context.Context, *v1.CheckUpdatesRequest) (*v1.CheckUpdatesResponse, error)
-	// Restarts a running extension process.
+	// Restarts a running extension process. A request sent again with the same request_id gets the first answer and does nothing twice.
 	Restart(context.Context, *v1.RestartRequest) (*v1.RestartResponse, error)
-	// Serves terminal style files provided by enabled profile extensions. Non-terminal clients use AppService.Styles.
-	Skins(context.Context, *v1.SkinsRequest) (*v1.SkinsResponse, error)
-	// Streams initial extension state and subsequent updates whenever extensions are toggled, installed, updated, removed, or change runtime state.
+	// Streams the list List returns once on subscribe and again whenever extensions are toggled, installed, updated, removed, or change
+	// runtime state. A list equal to the last one sent is not sent again.
 	Watch(context.Context, *v1.WatchRequest, ExtensionServiceWatchServerStream) error
-	// Loads an extension pack from a local file or HTTPS URL, fetches pinned sources, and returns a per-item installation preview.
+	// Loads an extension pack from a local file or HTTPS URL, fetches pinned sources, and returns a per-item installation preview. A
+	// request sent again with the same request_id gets the first answer and does nothing twice.
 	ShowPack(context.Context, *v1.ShowPackRequest) (*v1.PackReview, error)
-	// Installs an approved extension pack.
+	// Installs an approved extension pack. A request sent again with the same request_id gets the first answer and does nothing twice.
 	InstallPack(context.Context, *v1.InstallPackRequest) (*v1.InstallPackResponse, error)
 	// Discards a pending pack review and its staged artifacts.
 	CancelPack(context.Context, *v1.CancelPackRequest) (*v1.CancelPackResponse, error)
@@ -560,9 +605,11 @@ type ExtensionServiceHandler interface {
 	ExportPack(context.Context, *v1.ExportPackRequest) (*v1.ExportPackResponse, error)
 	// Lists packs installed in the profile and the items each installed.
 	Packs(context.Context, *v1.PacksRequest) (*v1.PacksResponse, error)
-	// Removes a pack record and optionally uninstalls extensions and skills exclusive to that pack.
+	// Removes a pack record and optionally uninstalls extensions and skills exclusive to that pack. A request sent again with the same
+	// request_id gets the first answer and does nothing twice.
 	RemovePack(context.Context, *v1.RemovePackRequest) (*v1.RemovePackResponse, error)
-	// Validates a local extension directory or pack file against install rules, including a trial load for extensions.
+	// Validates a local extension directory or pack file against install rules, including a trial load for extensions, without
+	// changing the profile.
 	Validate(context.Context, *v1.ValidateRequest) (*v1.ValidateResponse, error)
 	// Lists project-local extensions for a directory and saved approval decisions across projects.
 	Projects(context.Context, *v1.ProjectsRequest) (*v1.ProjectsResponse, error)
@@ -574,7 +621,8 @@ type ExtensionServiceHandler interface {
 	ForgetProject(context.Context, *v1.ProjectExtensionRequest) (*v1.ProjectExtensionResponse, error)
 	// Updates a setting for a project extension alongside its stored approval state.
 	SetProjectSetting(context.Context, *v1.SetProjectSettingRequest) (*v1.ProjectExtensionResponse, error)
-	// Plans updates for every installed extension with one available and, when asked, applies them one by one.
+	// Plans updates for every installed extension with one available and, when asked, applies them one by one. A request sent again with
+	// the same request_id gets the first answer and does nothing twice.
 	UpdateAll(context.Context, *v1.UpdateAllRequest) (*v1.UpdateAllResponse, error)
 	// Lists the idle tasks of the profile's extensions with their last run and next due time.
 	IdleTasks(context.Context, *v1.IdleTasksRequest) (*v1.IdleTasksResponse, error)
@@ -585,7 +633,7 @@ type ExtensionServiceHandler interface {
 	// Signs in to one declared OAuth client through the browser, streaming the address to open and then the result.
 	SignIn(context.Context, *v1.SignInRequest, ExtensionServiceSignInServerStream) error
 	// Completes a remote OAuth sign-in by submitting the callback URL, or its query string, that the browser was sent to. A bare
-	// authorization code is refused.
+	// authorization code is refused. A request sent again with the same request_id gets the first answer and does nothing twice.
 	CompleteSignIn(context.Context, *v1.CompleteSignInRequest) (*v1.CompleteSignInResponse, error)
 	// Cancels an in-progress extension OAuth sign-in flow.
 	CancelSignIn(context.Context, *v1.CancelSignInRequest) (*v1.CancelSignInResponse, error)
@@ -595,9 +643,9 @@ type ExtensionServiceHandler interface {
 	SignOut(context.Context, *v1.SignInGrantRequest) (*v1.ExtensionSignIn, error)
 	// Streams the events extensions broadcast to connected clients.
 	Events(context.Context, *v1.EventsRequest, ExtensionServiceEventsServerStream) error
-	// Reports whether the program each named catalog extension drives is on this computer, before it is installed.
+	// Reports whether the program each named catalog extension drives is on the server's computer, before it is installed.
 	Presence(context.Context, *v1.PresenceRequest) (*v1.PresenceResponse, error)
-	// Lists the catalog extensions picked for new users that this computer can run, each with its presence.
+	// Lists the catalog extensions picked for new users that the server's computer can run, each with its presence.
 	Onboarding(context.Context, *v1.OnboardingRequest) (*v1.PresenceResponse, error)
 }
 
@@ -617,7 +665,6 @@ func RegisterExtensionServiceHandler(server *connect.Server, svc ExtensionServic
 		connect.Method{Spec: extensionServiceVerifySpec(), Handler: adapter.verify},
 		connect.Method{Spec: extensionServiceCheckUpdatesSpec(), Handler: adapter.checkUpdates},
 		connect.Method{Spec: extensionServiceRestartSpec(), Handler: adapter.restart},
-		connect.Method{Spec: extensionServiceSkinsSpec(), Handler: adapter.skins},
 		connect.Method{Spec: extensionServiceWatchSpec(), Handler: adapter.watch},
 		connect.Method{Spec: extensionServiceShowPackSpec(), Handler: adapter.showPack},
 		connect.Method{Spec: extensionServiceInstallPackSpec(), Handler: adapter.installPack},
@@ -736,10 +783,6 @@ func (UnimplementedExtensionServiceHandler) CheckUpdates(context.Context, *v1.Ch
 
 func (UnimplementedExtensionServiceHandler) Restart(context.Context, *v1.RestartRequest) (*v1.RestartResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.extensions.v1.ExtensionService.Restart is not implemented")
-}
-
-func (UnimplementedExtensionServiceHandler) Skins(context.Context, *v1.SkinsRequest) (*v1.SkinsResponse, error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.extensions.v1.ExtensionService.Skins is not implemented")
 }
 
 func (UnimplementedExtensionServiceHandler) Watch(context.Context, *v1.WatchRequest, ExtensionServiceWatchServerStream) error {
@@ -929,14 +972,6 @@ func (c *extensionServiceClient) CheckUpdates(ctx context.Context, req *v1.Check
 func (c *extensionServiceClient) Restart(ctx context.Context, req *v1.RestartRequest) (*v1.RestartResponse, error) {
 	var res v1.RestartResponse
 	if err := c.client.CallUnary(ctx, extensionServiceRestartSpec(), req, &res); err != nil {
-		return nil, err
-	}
-	return &res, nil
-}
-
-func (c *extensionServiceClient) Skins(ctx context.Context, req *v1.SkinsRequest) (*v1.SkinsResponse, error) {
-	var res v1.SkinsResponse
-	if err := c.client.CallUnary(ctx, extensionServiceSkinsSpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
@@ -1270,18 +1305,6 @@ func (h extensionServiceHandler) restart(ctx context.Context, _ connect.Spec, st
 		return err
 	}
 	res, err := h.svc.Restart(ctx, &req)
-	if err != nil {
-		return err
-	}
-	return stream.Send(res)
-}
-
-func (h extensionServiceHandler) skins(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
-	var req v1.SkinsRequest
-	if err := stream.Receive(&req); err != nil {
-		return err
-	}
-	res, err := h.svc.Skins(ctx, &req)
 	if err != nil {
 		return err
 	}

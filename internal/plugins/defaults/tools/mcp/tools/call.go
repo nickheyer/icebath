@@ -77,11 +77,11 @@ func told(call *tools.Call, server, result string) string {
 	uncertain := object["outcome_uncertain"] == true
 	switch {
 	case uncertain && object["needs_reauth"] == true:
-		call.Display = server + " requires signing in again in /mcp, and it is unknown whether the call took effect."
+		call.Display = server + " requires signing in again with /mcp sign-in " + server + ", and it is unknown whether the call took effect."
 	case uncertain && object["reauthorized"] == true:
 		call.Display = server + " requested re-authentication during the call, so it is unknown whether it took effect."
 	case object["needs_reauth"] == true:
-		call.Display = server + " requires signing in again in /mcp."
+		call.Display = server + " requires signing in again with /mcp sign-in " + server + "."
 	case uncertain && object["too_large"] == true:
 		call.Display = server + " returned a response larger than icebath allows, so it is unknown whether the call took effect."
 	case uncertain && object["timed_out"] == true:
@@ -207,8 +207,8 @@ func (p *pool) invoke(ctx context.Context, call *tools.Call, srv *server, tool *
 }
 
 const (
-	reauthMessage = "MCP server '%[1]s' requires re-authentication.%[2]s The user signs in again from /mcp. Do NOT retry " +
-		"this tool. Ask the user to sign in again."
+	reauthMessage = "MCP server '%[1]s' requires re-authentication.%[2]s The user signs in again with /mcp sign-in %[1]s. Do NOT " +
+		"retry this tool. Ask the user to sign in again."
 	noRespawnMessage = "MCP server '%s' stdio subprocess had exited (this is not a timeout: the call never reached the server). A respawn was requested " +
 		"but no fresh session came back within %.0fs. Wait a few seconds before retrying. If it continues failing, the server is not starting and needs the user."
 	diedAgainMessage = "MCP server '%s' respawned its stdio subprocess and it exited again immediately. The server is not starting cleanly, so do NOT retry " +
@@ -266,7 +266,7 @@ func (p *pool) dispatch(ctx context.Context, srv *server, op string, once func()
 		reauthorized := p.reauthorized(ctx, srv)
 		// A write-capable call the server accepted before its answer was lost may have taken effect, so it is not replayed.
 		if accepted && !readOnly {
-			state := "Ask the user to sign in again in /mcp."
+			state := "Ask the user to sign in again with /mcp sign-in " + srv.name + "."
 			if reauthorized {
 				srv.reset()
 				state = "The connection has been re-established."

@@ -3,7 +3,6 @@ package tokenizers
 import (
 	"encoding/json"
 	"fmt"
-	"slices"
 	"strconv"
 	"strings"
 
@@ -16,21 +15,17 @@ type Pipeline struct {
 	pre        preTokenizer
 	model      model
 	// byteLevel converts words to byte-level characters before the model (tokenizer.json 2.0 byte_level BPE).
-	byteLevel  bool
-	post       *postProcessor
-	decoder    decoder
-	added      *added
-	truncation *Truncation
-	padding    *Padding
-	roles      map[string]string
+	byteLevel bool
+	post      *postProcessor
+	decoder   decoder
+	added     *added
+	roles     map[string]string
 }
 
 // FromJSON parses a tokenizer.json pipeline (version 1.0 or 2.0).
 func FromJSON(data []byte) (*Pipeline, error) {
 	var doc struct {
 		Version       string          `json:"version"`
-		Truncation    json.RawMessage `json:"truncation"`
-		Padding       json.RawMessage `json:"padding"`
 		AddedTokens   []AddedToken    `json:"added_tokens"`
 		Normalizer    json.RawMessage `json:"normalizer"`
 		PreTokenizer  json.RawMessage `json:"pre_tokenizer"`
@@ -66,12 +61,6 @@ func FromJSON(data []byte) (*Pipeline, error) {
 	if t.decoder, err = p.decoder(doc.Decoder); err != nil {
 		return nil, err
 	}
-	if t.truncation, err = parseTruncation(doc.Truncation); err != nil {
-		return nil, err
-	}
-	if t.padding, err = parsePadding(doc.Padding); err != nil {
-		return nil, err
-	}
 	return t, t.added.add(doc.AddedTokens, t.normalizer)
 }
 
@@ -81,20 +70,7 @@ func (t *Pipeline) Encode(s string, opts Options) (*Encoding, error) {
 	if err != nil {
 		return nil, err
 	}
-	return t.frame([]*Encoding{e}, opts.Frame), nil
-}
-
-// EncodePair tokenizes a sequence pair using the pair template (assigning type ID 1 to the second sequence by default).
-func (t *Pipeline) EncodePair(a, b string, opts Options) (*Encoding, error) {
-	first, err := t.sequence(a, opts)
-	if err != nil {
-		return nil, err
-	}
-	second, err := t.sequence(b, opts)
-	if err != nil {
-		return nil, err
-	}
-	return t.frame([]*Encoding{first, second}, opts.Frame), nil
+	return t.frame(e, opts.Frame), nil
 }
 
 // Count returns the number of token IDs produced for s.
@@ -111,7 +87,7 @@ func (t *Pipeline) Tally(s string, opts Options, memo Memo) (int, error) {
 	s = strings.ToValidUTF8(s, "�")
 	n := 0
 	if opts.Frame && t.post != nil {
-		n += t.post.added(false)
+		n += t.post.added()
 	}
 	for _, p := range t.added.raw.cut(newText(s), !opts.Specials) {
 		if p.fixed {
@@ -133,19 +109,12 @@ func (t *Pipeline) Tally(s string, opts Options, memo Memo) (int, error) {
 	return n, nil
 }
 
-// frame combines encoded sequences according to the post-processor template.
-func (t *Pipeline) frame(sequences []*Encoding, frame bool) *Encoding {
+// frame lays the encoded sequence e out by the post-processor's single-sequence template.
+func (t *Pipeline) frame(e *Encoding, frame bool) *Encoding {
 	if t.post == nil {
-		if len(sequences) == 1 {
-			return sequences[0]
-		}
-		return applyTemplate(defaultPair, sequences, false)
+		return e
 	}
-	pieces := t.post.single
-	if len(sequences) == 2 {
-		pieces = t.post.pair
-	}
-	out := applyTemplate(pieces, sequences, frame)
+	out := applyTemplate(t.post.single, e, frame)
 	if t.post.trim {
 		trimOffsets(out, func(id int) string { token, _ := t.Token(id); return token }, t.post.prefixSpace)
 	}
@@ -268,57 +237,4 @@ func (t *Pipeline) Size() int {
 // Roles returns special tokens mapped by role name.
 func (t *Pipeline) Roles() map[string]string {
 	return t.roles
-}
-
-// Added returns a copy of the registered added tokens in insertion order.
-func (t *Pipeline) Added() []AddedToken {
-	return slices.Clone(t.added.tokens)
-}
-
-// Truncation returns the configured truncation settings, or nil if unset.
-func (t *Pipeline) Truncation() *Truncation { return t.truncation }
-
-// Padding returns the configured padding settings, or nil if unset.
-func (t *Pipeline) Padding() *Padding { return t.padding }
-
-// Truncated encodes a sequence or pair and truncates it according to trunc, placing excess tokens in Overflowing.
-func (t *Pipeline) Truncated(a string, b *string, opts Options, trunc Truncation) (*Encoding, error) {
-	first, err := t.sequence(a, opts)
-	if err != nil {
-		return nil, err
-	}
-	sequences := []*Encoding{first}
-	if b != nil {
-		second, err := t.sequence(*b, opts)
-		if err != nil {
-			return nil, err
-		}
-		sequences = append(sequences, second)
-	}
-	if opts.Frame && t.post != nil {
-		trunc.MaxLength = max(trunc.MaxLength-t.post.added(b != nil), 0)
-	}
-	if err := shorten(sequences, trunc); err != nil {
-		return nil, err
-	}
-	return t.frame(sequences, opts.Frame), nil
-}
-
-// EncodeBatch encodes texts and applies pad (or t.padding when pad is nil).
-func (t *Pipeline) EncodeBatch(texts []string, opts Options, pad *Padding) ([]*Encoding, error) {
-	out := make([]*Encoding, 0, len(texts))
-	for _, s := range texts {
-		e, err := t.Encode(s, opts)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, e)
-	}
-	if pad == nil {
-		pad = t.padding
-	}
-	if pad != nil {
-		Pad(out, *pad)
-	}
-	return out, nil
 }

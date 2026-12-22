@@ -299,17 +299,32 @@ var unsafeName = lazyRegexp(`[^A-Za-z0-9._-]+`)
 
 // Request specifies parameters for creating a new worktree.
 type Request struct {
-	Name   string
-	Owner  int
-	Launch bool
+	// Name of the tree and its branch, or empty for a generated one
+	Name string
+	// Conversation that owns the tree, the ID of the first session of its compression chain, or empty for a tree this server process
+	// holds until a session takes it (Own) or it is removed
+	Session string
+	// Started marks the tree a session starts in, rather than one made for it later
+	Started bool
 }
 
-// Create creates an isolated worktree under .worktrees on icebath/<name>, copies .worktreeinclude entries, and locks it for the owner.
-// A named tree continues on icebath/<name> when an earlier worktree with that name left the branch behind.
+// Create creates an isolated worktree under .worktrees on icebath/<name>, copies .worktreeinclude entries, and locks it for its owner:
+// the conversation the request names, which then owns the tree in cfg's profile's record, or this server process. A named tree
+// continues on icebath/<name> when an earlier worktree with that name left the branch behind. What the tree branched from is kept in
+// the returned tree's Base, and its description is said.
 func (w *Worktrees) Create(ctx context.Context, cfg *config.Config, repo string, request Request, sync bool, say func(string)) *Tree {
+	made := w.create(ctx, cfg, repo, request, sync, say)
+	if made == nil {
+		return nil
+	}
+	return &made.Tree
+}
+
+// create is Create returning the tree with how it was made: its owner, whether a session starts in it, and what it branched from.
+func (w *Worktrees) create(ctx context.Context, cfg *config.Config, repo string, request Request, sync bool, say func(string)) *Owned {
 	if repo == "" {
-		say("✗ Not in a git repository, a worktree requires one.")
-		say("  Change to your project directory and run icebath -w again.")
+		say("✗ The folder is not inside a git repository, and a worktree needs one.")
+		say("  Choose a folder inside a git repository, or make it one with git init.")
 		return nil
 	}
 	name := ""
@@ -363,20 +378,28 @@ func (w *Worktrees) Create(ctx context.Context, cfg *config.Config, repo string,
 		return nil
 	}
 	copyIncludes(repo, path)
-	reason := w.pidLock(request.Owner, request.Launch)
+	reason := w.processLock(request.Started)
+	if request.Session != "" {
+		reason = w.sessionLock(request.Session)
+	}
 	if _, err := run(context.Background(), repo, nil, 10*time.Second, "worktree", "lock", "--reason", reason, path); err != nil {
 		log.Debug().Err(err).Msg("git worktree lock failed (non-fatal)")
 	} else {
-		log.Debug().Str("tree", path).Int("pid", request.Owner).Msg("Worktree locked")
+		log.Debug().Str("tree", path).Str("reason", reason).Msg("Worktree locked")
 	}
 	w.Remember(cfg, repo)
 	w.Hooks().Recorded(ctx, repo)
-	tree := &Tree{Path: path, Branch: branch, Repo: repo, Base: ref}
-	if request.Launch {
-		w.Record(cfg, *tree)
+	if request.Started {
+		// A tree a session starts in has the repository's stale worktrees pruned at the next upkeep, which runs in the background.
+		w.soon(cfg, repo)
+	}
+	made := &Owned{Tree: Tree{Path: path, Branch: branch, Repo: repo, Base: ref}, Session: request.Session, Started: request.Started,
+		From: label, Made: time.Now()}
+	if request.Session != "" {
+		w.own(cfg, *made)
 	}
 	say("✓ Created worktree " + path + ".")
 	say("  Branch: " + branch)
 	say("  Base:   " + label)
-	return tree
+	return made
 }

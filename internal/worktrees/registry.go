@@ -12,11 +12,13 @@ import (
 	"github.com/rs/zerolog/log"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/git"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// registryName is the per-profile list of repositories icebath made worktrees in. Periodic upkeep sweeps them, so trees made by
-// /worktree, subagent isolation, or a client's git pane in any repository are pruned, and one profile never visits another's.
+// registryName is the per-profile list of repositories icebath made worktrees in. Periodic upkeep sweeps them, so trees made for a
+// session, by /worktree, by WorktreeService or for subagent isolation in any repository are pruned, and one profile never visits
+// another's.
 const registryName = "worktree_repos.json"
 
 // UpkeepEvery is how often upkeep looks for a profile's repositories, and how long a pruned repository rests before any profile
@@ -129,8 +131,9 @@ func (w *Worktrees) Repos(ctx context.Context, cfg *config.Config) []string {
 }
 
 // Upkeep prunes stale worktrees in cfg's profile's repositories when the profile's interval has passed, skipping repositories
-// another profile pruned within the interval. Idle dirty or unpushed trees are archived before removal and live trees are left
-// alone, exactly as the startup prune does. Failures are logged; upkeep is hygiene and never fails its caller.
+// another profile pruned within the interval, and keeps the pack files of each pruned repository in shape. Idle dirty or unpushed trees
+// are archived before removal and live trees are left alone. It then settles the trees of sessions that ended without their end settling
+// them (settleLeft). Failures are logged; upkeep is hygiene and never fails its caller.
 func (w *Worktrees) Upkeep(ctx context.Context, cfg *config.Config) {
 	now := time.Now()
 	w.upkeep.mu.Lock()
@@ -158,5 +161,7 @@ func (w *Worktrees) Upkeep(ctx context.Context, cfg *config.Config) {
 		if err := w.PruneStale(ctx, cfg, repo, upkeepAge); err != nil {
 			log.Debug().Err(err).Str("repo", repo).Msg("Worktree upkeep failed")
 		}
+		git.Maintain(ctx, repo, nil)
 	}
+	w.settleLeft(ctx, cfg)
 }

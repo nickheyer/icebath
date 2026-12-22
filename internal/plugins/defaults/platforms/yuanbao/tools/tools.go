@@ -85,6 +85,44 @@ func (r registrant) run(do func(ctx context.Context, call *tools.Call) (map[stri
 	}
 }
 
+// yuanbaoReturns is the shape the Yuanbao tools' results share: a group, its members, the stickers found, or what sending a message or
+// a sticker did, with success, or why the action failed.
+func yuanbaoReturns() map[string]any {
+	words := func(description string) map[string]any { return tools.Property("string", description) }
+	person := tools.Returned("", []string{"user_id", "nickname"}, map[string]any{
+		"user_id":  words("ID of the member."),
+		"nickname": words("Name of the member, the one an @mention uses."),
+		"role":     words("Kind of member: user, bot, yuanbao_ai or unknown."),
+	})
+	sticker := tools.Returned("", []string{"sticker_id", "name"}, map[string]any{
+		"sticker_id":  words("ID of the sticker."),
+		"name":        words("Name of the sticker."),
+		"description": words("What the sticker shows."),
+		"package_id":  words("Sticker package it is in."),
+	})
+	return tools.Returned("", []string{"success"}, map[string]any{
+		"success":      tools.Property("boolean", "True when Yuanbao answered."),
+		"error":        words("Why it did not."),
+		"candidates":   map[string]any{"type": "array", "items": person, "description": "Members the name could mean, when it is not one."},
+		"group_code":   words("Code of the group."),
+		"group_name":   words("Name of the group."),
+		"member_count": tools.Property("integer", "Number of members."),
+		"owner":        person,
+		"msg":          words("Words about the members listed."),
+		"members":      map[string]any{"type": "array", "items": person, "description": "Members listed or found."},
+		"mention_hint": words("How to @mention a member."),
+		"query":        words("Words the stickers were searched with."),
+		"count":        tools.Property("integer", "Number of stickers found."),
+		"results":      map[string]any{"type": "array", "items": sticker, "description": "Stickers found."},
+		"chat_id":      words("Chat the sticker went to."),
+		"sticker":      sticker,
+		"user_id":      words("Member the message went to."),
+		"nickname":     words("Name of that member."),
+		"message_id":   words("ID of the message Yuanbao gave."),
+		"note":         words("Words about the group or what was sent."),
+	})
+}
+
 // connection returns the profile's active Yuanbao gateway connection.
 func (r registrant) connection(call *tools.Call) (gateway.Connection, error) {
 	host := r.host()
@@ -152,7 +190,7 @@ func (r registrant) Tools() []tools.Def {
 	def := func(name, title, about, icon, subject string, effect tools.Effect, schema map[string]any,
 		do func(ctx context.Context, call *tools.Call) (map[string]any, error)) tools.Def {
 		return tools.Def{Name: name, Toolset: toolset, Title: title, About: about, Group: "Yuanbao", Icon: icon, Subject: subject, Schema: schema,
-			Handler: r.run(do), Check: r.offered, Effect: effect, Unfocused: true,
+			Handler: r.run(do), Returns: yuanbaoReturns(), Check: r.offered, Effect: effect, Unfocused: true,
 			// Group and member names come from untrusted chat metadata.
 			Untrusted: name == "yb_query_group_info" || name == "yb_query_group_members",
 			Lacks:     func(*tools.Env) string { return "Requires an active Yuanbao connection." }}

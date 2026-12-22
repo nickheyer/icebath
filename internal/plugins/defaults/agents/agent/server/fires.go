@@ -2,7 +2,7 @@ package server
 
 import "github.com/nickheyer/icebath/v2/internal/hooks"
 
-// Fires describes all agent hook points for the hooks UI and Doctor.
+// Fires describes all agent hook points for the hook listings and doctor.
 var Fires = []hooks.Site{
 	{Point: hooks.PreLLMCall, By: "the agent", When: "before the agent starts answering a message"},
 	{Point: hooks.TransformLLMOutput, By: "the agent", When: "before the final answer is displayed"},

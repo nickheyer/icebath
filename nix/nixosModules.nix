@@ -266,7 +266,7 @@
                 User = cfg.user;
                 Group = cfg.group;
                 WorkingDirectory = cfg.workingDirectory;
-                ExecStart = "${package}/bin/icebath server";
+                ExecStart = "${package}/bin/icebath";
                 Restart = cfg.restart;
                 # Always restart on launch.RestartExit (stalled start, stray signal, or /restart) without counting as failure.
                 RestartForceExitStatus = "75";
@@ -329,8 +329,7 @@
                     --env ICEBATH_MANAGED_DIR=${managedDir} \
                     ${lib.optionalString cfg.container.package "--entrypoint ${package}/bin/icebath"} \
                     ${lib.escapeShellArgs cfg.container.extraOptions} \
-                    ${lib.escapeShellArg cfg.container.image} \
-                    server
+                    ${lib.escapeShellArg cfg.container.image}
                   echo "${containerIdentity}" > ${identityFile}
                 fi
               '';

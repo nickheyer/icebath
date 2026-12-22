@@ -22,10 +22,10 @@ import (
 type command struct {
 	argv []string
 	dir  string
-	// Complete environment; defaults to the machine environment when nil.
+	// Complete environment, the machine environment when nil.
 	env     map[string]string
 	timeout time.Duration
-	// Optional stdin content; empty means no stdin.
+	// Optional stdin content, no stdin when empty.
 	stdin string
 }
 

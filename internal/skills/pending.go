@@ -27,7 +27,8 @@ import (
 )
 
 // waitingNotice is shown once to notify the user of staged skill changes awaiting approval.
-const waitingNotice = "Skill changes are waiting for your approval. Review them with /skills pending, or on the Waiting page in /skills."
+const waitingNotice = "Skill changes are waiting for your approval. Review them with /skills pending, and settle them with /skills approve " +
+	"or /skills reject."
 
 // ErrNotWaiting indicates a staged write is no longer pending.
 var ErrNotWaiting = pending.ErrGone
@@ -99,7 +100,7 @@ func nobodyAnswers(platform string, asks bool) bool {
 // heldMessage formats the tool response for a staged write, including the queue directory when unattended.
 func (s *Scope) heldMessage(id string, alone bool) string {
 	message := "Staged for approval as " + id + " because skills.write_approval is on. It is not saved yet: the user reviews it with " +
-		"/skills pending or on the Waiting page in /skills."
+		"/skills pending and settles it with /skills approve " + id + " or /skills reject " + id + "."
 	if alone {
 		message += " The staged write is stored in " + s.Queue().Dir + "."
 	}
@@ -367,7 +368,7 @@ func (s *Scope) diffOf(ops []Op) string {
 	return describe(s.fold(ops))
 }
 
-// editsOf converts simulated steps into deduplicated tools.Edit entries for the approval UI.
+// editsOf converts simulated steps into deduplicated tools.Edit entries for the approval request.
 func editsOf(steps []step) []tools.Edit {
 	var edits []tools.Edit
 	for _, st := range steps {

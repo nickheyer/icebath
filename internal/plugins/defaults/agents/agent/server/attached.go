@@ -26,6 +26,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/images"
 	agentconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/config"
 	agentreferences "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/references"
+	"github.com/nickheyer/icebath/v2/internal/references"
 	"github.com/nickheyer/icebath/v2/pkg/clipimage"
 	"github.com/nickheyer/icebath/v2/pkg/filedrop"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
@@ -304,6 +305,9 @@ func (a *Agent) attachClipboard(ctx context.Context, at attaching) (*agentv1.Att
 	}
 	img, err := clipimage.Read(ctx, sys, clipimage.Run)
 	switch {
+	case errors.Is(err, clipimage.ErrNone) && clipimage.Has(ctx, sys, clipimage.Run):
+		return nil, connect.NewError(connect.CodeFailedPrecondition, "The server's clipboard holds an image, but it could not be read. "+
+			"Copy the image again, or save it to a file and attach the file by its path.")
 	case errors.Is(err, clipimage.ErrNone):
 		return nil, connect.NewError(connect.CodeNotFound, "No image found on the server's clipboard.")
 	case err != nil:
@@ -661,28 +665,9 @@ func fileResponse(at attaching, path string, uploaded bool, note string) *agentv
 	return &agentv1.AttachResponse{Staged: []*agentv1.Staged{item}, Text: item.GetReference(), Note: note}
 }
 
-// referenceMarks lists the quoting marks tried in order by fileReference.
-const referenceMarks = "`\"'"
-
-// lineSuffix matches a trailing :line or :start-end suffix, which a reference would read as a line range.
-var lineSuffix = lazyRegexp(`:[0-9]+(-[0-9]+)?$`)
-
-// fileReference writes path as an @file reference, quoting it when it holds characters a reference ends at.
+// fileReference writes path as an @file reference, quoted as the reference parser reads it back (references.Written).
 func fileReference(path string) string {
-	const prefix = "@file:"
-	if path == "" {
-		return ""
-	}
-	if !strings.ContainsAny(path, " \t\r\n()[]{}<>"+referenceMarks) && !strings.ContainsAny(path[len(path)-1:], ",.;!?") &&
-		!lineSuffix().MatchString(path) {
-		return prefix + path
-	}
-	for _, mark := range referenceMarks {
-		if !strings.ContainsRune(path, mark) {
-			return prefix + string(mark) + path + string(mark)
-		}
-	}
-	return prefix + strings.ReplaceAll(path, " ", `\ `)
+	return references.Written("@file:", path)
 }
 
 // onPath reports whether program can be run from PATH.
@@ -931,12 +916,16 @@ func (a *Agent) sentStaged(session string, used []string) {
 	a.toldStaged(session)
 }
 
+// Attach stages an attachment for the session's next message, once per request ID.
 func (s *service) Attach(ctx context.Context, request *agentv1.AttachRequest) (*agentv1.AttachResponse, error) {
-	r, err := s.agent.gate(ctx, request.GetProfile(), request.GetSessionId())
-	if err != nil {
-		return nil, err
-	}
-	return s.agent.Attach(ctx, r, request)
+	return once(ctx, s.agent, &s.keyed.attach, request.GetProfile(), request.GetRequestId(), []string{request.GetSessionId()},
+		func(ctx context.Context) (*agentv1.AttachResponse, error) {
+			r, err := s.agent.gate(ctx, request.GetProfile(), request.GetSessionId())
+			if err != nil {
+				return nil, err
+			}
+			return s.agent.Attach(ctx, r, request)
+		})
 }
 
 func (s *service) Detach(ctx context.Context, request *agentv1.DetachRequest) (*agentv1.DetachResponse, error) {
@@ -959,10 +948,14 @@ func (s *service) Attached(ctx context.Context, request *agentv1.AttachedRequest
 	return &agentv1.AttachedResponse{Staged: s.agent.staging.list(id)}, nil
 }
 
+// DetectDrop stages the images among the paths dropped at the start of the text, once per request ID.
 func (s *service) DetectDrop(ctx context.Context, request *agentv1.DetectDropRequest) (*agentv1.DetectDropResponse, error) {
-	r, err := s.agent.gate(ctx, request.GetProfile(), request.GetSessionId())
-	if err != nil {
-		return nil, err
-	}
-	return s.agent.DetectDrop(ctx, r, request.GetText())
+	return once(ctx, s.agent, &s.keyed.detectDrop, request.GetProfile(), request.GetRequestId(), []string{request.GetSessionId()},
+		func(ctx context.Context) (*agentv1.DetectDropResponse, error) {
+			r, err := s.agent.gate(ctx, request.GetProfile(), request.GetSessionId())
+			if err != nil {
+				return nil, err
+			}
+			return s.agent.DetectDrop(ctx, r, request.GetText())
+		})
 }

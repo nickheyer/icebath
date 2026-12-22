@@ -15,20 +15,13 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// Junction creates a Windows directory junction at pointing to target. Unlike symlinks, junctions
-// do not require elevated privileges. at must not already exist, and target must be a local
-// directory (UNC network shares return errors.ErrUnsupported).
+// LinkJunction creates a Windows directory junction at pointing to target, used as a symlink fallback. Unlike symlinks, junctions do
+// not require elevated privileges. at must not already exist, and target must be a local directory (UNC network shares return
+// errors.ErrUnsupported). target is stored as given so intermediate links along it stay active.
 //
-// Junctions store absolute target paths, so moving or renaming target breaks them until Rejoin
-// rewrites them. LinkJunction preserves relative symlink text when used as a symlink fallback.
-func Junction(target, at string) error {
-	return junction(target, "", at)
-}
-
-// LinkJunction creates a directory junction used as a symlink fallback. When text is a relative
-// path, it is stored in the junction's PrintName field so Joint can recover it and Rejoin can
-// retarget the junction after the enclosing tree moves. target is stored as given so intermediate
-// links along it stay active.
+// Junctions store absolute target paths, so moving or renaming target breaks them until Rejoin rewrites them. When text, the symlink
+// text the junction stands for, is a relative path, it is stored in the junction's PrintName field so Joint can recover it and Rejoin
+// can retarget the junction after the enclosing tree moves. An empty text makes a plain junction.
 func LinkJunction(target, text, at string) error {
 	return junction(target, text, at)
 }

@@ -32,6 +32,8 @@ const (
 	SessionServiceGetProcedure = "/icebath.sessions.v1.SessionService/Get"
 	// SessionServiceResolveProcedure is the procedure name of the SessionService's Resolve RPC.
 	SessionServiceResolveProcedure = "/icebath.sessions.v1.SessionService/Resolve"
+	// SessionServiceContinueProcedure is the procedure name of the SessionService's Continue RPC.
+	SessionServiceContinueProcedure = "/icebath.sessions.v1.SessionService/Continue"
 	// SessionServiceRenameProcedure is the procedure name of the SessionService's Rename RPC.
 	SessionServiceRenameProcedure = "/icebath.sessions.v1.SessionService/Rename"
 	// SessionServiceDeleteProcedure is the procedure name of the SessionService's Delete RPC.
@@ -62,6 +64,10 @@ const (
 	SessionServiceSaveProcedure = "/icebath.sessions.v1.SessionService/Save"
 	// SessionServiceRestoreProcedure is the procedure name of the SessionService's Restore RPC.
 	SessionServiceRestoreProcedure = "/icebath.sessions.v1.SessionService/Restore"
+	// SessionServiceUploadProcedure is the procedure name of the SessionService's Upload RPC.
+	SessionServiceUploadProcedure = "/icebath.sessions.v1.SessionService/Upload"
+	// SessionServiceUploadPartProcedure is the procedure name of the SessionService's UploadPart RPC.
+	SessionServiceUploadPartProcedure = "/icebath.sessions.v1.SessionService/UploadPart"
 	// SessionServiceImportersProcedure is the procedure name of the SessionService's Importers RPC.
 	SessionServiceImportersProcedure = "/icebath.sessions.v1.SessionService/Importers"
 	// SessionServiceImportableProcedure is the procedure name of the SessionService's Importable RPC.
@@ -70,6 +76,10 @@ const (
 	SessionServiceAdoptProcedure = "/icebath.sessions.v1.SessionService/Adopt"
 	// SessionServicePreviewProcedure is the procedure name of the SessionService's Preview RPC.
 	SessionServicePreviewProcedure = "/icebath.sessions.v1.SessionService/Preview"
+	// SessionServiceConditionsProcedure is the procedure name of the SessionService's Conditions RPC.
+	SessionServiceConditionsProcedure = "/icebath.sessions.v1.SessionService/Conditions"
+	// SessionServiceParseFilterProcedure is the procedure name of the SessionService's ParseFilter RPC.
+	SessionServiceParseFilterProcedure = "/icebath.sessions.v1.SessionService/ParseFilter"
 	// SessionServicePruneProcedure is the procedure name of the SessionService's Prune RPC.
 	SessionServicePruneProcedure = "/icebath.sessions.v1.SessionService/Prune"
 	// SessionServiceArchiveProcedure is the procedure name of the SessionService's Archive RPC.
@@ -105,121 +115,146 @@ const (
 var (
 	sessionServiceCreateSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_sessions_v1_sessions_proto.Services().ByName("SessionService").Methods().ByName("Create"),
-			Procedure:  SessionServiceCreateProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_sessions_v1_sessions_proto.Services().ByName("SessionService").Methods().ByName("Create"),
+			Procedure:        SessionServiceCreateProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	sessionServiceListSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_sessions_v1_sessions_proto.Services().ByName("SessionService").Methods().ByName("List"),
-			Procedure:  SessionServiceListProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_sessions_v1_sessions_proto.Services().ByName("SessionService").Methods().ByName("List"),
+			Procedure:        SessionServiceListProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	sessionServiceGetSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_sessions_v1_sessions_proto.Services().ByName("SessionService").Methods().ByName("Get"),
-			Procedure:  SessionServiceGetProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_sessions_v1_sessions_proto.Services().ByName("SessionService").Methods().ByName("Get"),
+			Procedure:        SessionServiceGetProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	sessionServiceResolveSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_sessions_v1_sessions_proto.Services().ByName("SessionService").Methods().ByName("Resolve"),
-			Procedure:  SessionServiceResolveProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_sessions_v1_sessions_proto.Services().ByName("SessionService").Methods().ByName("Resolve"),
+			Procedure:        SessionServiceResolveProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
+		}
+	})
+	sessionServiceContinueSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_sessions_v1_sessions_proto.Services().ByName("SessionService").Methods().ByName("Continue"),
+			Procedure:        SessionServiceContinueProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	sessionServiceRenameSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_sessions_v1_sessions_proto.Services().ByName("SessionService").Methods().ByName("Rename"),
-			Procedure:  SessionServiceRenameProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_sessions_v1_sessions_proto.Services().ByName("SessionService").Methods().ByName("Rename"),
+			Procedure:        SessionServiceRenameProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	sessionServiceDeleteSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_sessions_v1_sessions_proto.Services().ByName("SessionService").Methods().ByName("Delete"),
-			Procedure:  SessionServiceDeleteProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_sessions_v1_sessions_proto.Services().ByName("SessionService").Methods().ByName("Delete"),
+			Procedure:        SessionServiceDeleteProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	sessionServiceMarkSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_sessions_v1_sessions_proto.Services().ByName("SessionService").Methods().ByName("Mark"),
-			Procedure:  SessionServiceMarkProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_sessions_v1_sessions_proto.Services().ByName("SessionService").Methods().ByName("Mark"),
+			Procedure:        SessionServiceMarkProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	sessionServiceBranchSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_sessions_v1_sessions_proto.Services().ByName("SessionService").Methods().ByName("Branch"),
-			Procedure:  SessionServiceBranchProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_sessions_v1_sessions_proto.Services().ByName("SessionService").Methods().ByName("Branch"),
+			Procedure:        SessionServiceBranchProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	sessionServiceSearchSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_sessions_v1_sessions_proto.Services().ByName("SessionService").Methods().ByName("Search"),
-			Procedure:  SessionServiceSearchProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_sessions_v1_sessions_proto.Services().ByName("SessionService").Methods().ByName("Search"),
+			Procedure:        SessionServiceSearchProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	sessionServicePromptsSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_sessions_v1_sessions_proto.Services().ByName("SessionService").Methods().ByName("Prompts"),
-			Procedure:  SessionServicePromptsProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_sessions_v1_sessions_proto.Services().ByName("SessionService").Methods().ByName("Prompts"),
+			Procedure:        SessionServicePromptsProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	sessionServicePageSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_sessions_v1_sessions_proto.Services().ByName("SessionService").Methods().ByName("Page"),
-			Procedure:  SessionServicePageProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_sessions_v1_sessions_proto.Services().ByName("SessionService").Methods().ByName("Page"),
+			Procedure:        SessionServicePageProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	sessionServiceExpandSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_sessions_v1_sessions_proto.Services().ByName("SessionService").Methods().ByName("Expand"),
-			Procedure:  SessionServiceExpandProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_sessions_v1_sessions_proto.Services().ByName("SessionService").Methods().ByName("Expand"),
+			Procedure:        SessionServiceExpandProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	sessionServiceTimelineSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_sessions_v1_sessions_proto.Services().ByName("SessionService").Methods().ByName("Timeline"),
-			Procedure:  SessionServiceTimelineProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_sessions_v1_sessions_proto.Services().ByName("SessionService").Methods().ByName("Timeline"),
+			Procedure:        SessionServiceTimelineProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	sessionServiceJumpSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_sessions_v1_sessions_proto.Services().ByName("SessionService").Methods().ByName("Jump"),
-			Procedure:  SessionServiceJumpProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_sessions_v1_sessions_proto.Services().ByName("SessionService").Methods().ByName("Jump"),
+			Procedure:        SessionServiceJumpProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	sessionServiceStoredSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_sessions_v1_sessions_proto.Services().ByName("SessionService").Methods().ByName("Stored"),
-			Procedure:  SessionServiceStoredProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_sessions_v1_sessions_proto.Services().ByName("SessionService").Methods().ByName("Stored"),
+			Procedure:        SessionServiceStoredProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	sessionServiceExportSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_sessions_v1_sessions_proto.Services().ByName("SessionService").Methods().ByName("Export"),
-			Procedure:  SessionServiceExportProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_sessions_v1_sessions_proto.Services().ByName("SessionService").Methods().ByName("Export"),
+			Procedure:        SessionServiceExportProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	sessionServiceImportSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_sessions_v1_sessions_proto.Services().ByName("SessionService").Methods().ByName("Import"),
-			Procedure:  SessionServiceImportProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_sessions_v1_sessions_proto.Services().ByName("SessionService").Methods().ByName("Import"),
+			Procedure:        SessionServiceImportProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	sessionServiceSaveSpec = sync.OnceValue(func() connect.Spec {
@@ -236,53 +271,91 @@ var (
 			Procedure:  SessionServiceRestoreProcedure,
 		}
 	})
+	sessionServiceUploadSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeClient,
+			Schema:     v1.File_icebath_sessions_v1_sessions_proto.Services().ByName("SessionService").Methods().ByName("Upload"),
+			Procedure:  SessionServiceUploadProcedure,
+		}
+	})
+	sessionServiceUploadPartSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_sessions_v1_sessions_proto.Services().ByName("SessionService").Methods().ByName("UploadPart"),
+			Procedure:        SessionServiceUploadPartProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
+		}
+	})
 	sessionServiceImportersSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_sessions_v1_sessions_proto.Services().ByName("SessionService").Methods().ByName("Importers"),
-			Procedure:  SessionServiceImportersProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_sessions_v1_sessions_proto.Services().ByName("SessionService").Methods().ByName("Importers"),
+			Procedure:        SessionServiceImportersProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	sessionServiceImportableSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_sessions_v1_sessions_proto.Services().ByName("SessionService").Methods().ByName("Importable"),
-			Procedure:  SessionServiceImportableProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_sessions_v1_sessions_proto.Services().ByName("SessionService").Methods().ByName("Importable"),
+			Procedure:        SessionServiceImportableProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	sessionServiceAdoptSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_sessions_v1_sessions_proto.Services().ByName("SessionService").Methods().ByName("Adopt"),
-			Procedure:  SessionServiceAdoptProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_sessions_v1_sessions_proto.Services().ByName("SessionService").Methods().ByName("Adopt"),
+			Procedure:        SessionServiceAdoptProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	sessionServicePreviewSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_sessions_v1_sessions_proto.Services().ByName("SessionService").Methods().ByName("Preview"),
-			Procedure:  SessionServicePreviewProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_sessions_v1_sessions_proto.Services().ByName("SessionService").Methods().ByName("Preview"),
+			Procedure:        SessionServicePreviewProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
+		}
+	})
+	sessionServiceConditionsSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_sessions_v1_sessions_proto.Services().ByName("SessionService").Methods().ByName("Conditions"),
+			Procedure:        SessionServiceConditionsProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
+		}
+	})
+	sessionServiceParseFilterSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_sessions_v1_sessions_proto.Services().ByName("SessionService").Methods().ByName("ParseFilter"),
+			Procedure:        SessionServiceParseFilterProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	sessionServicePruneSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_sessions_v1_sessions_proto.Services().ByName("SessionService").Methods().ByName("Prune"),
-			Procedure:  SessionServicePruneProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_sessions_v1_sessions_proto.Services().ByName("SessionService").Methods().ByName("Prune"),
+			Procedure:        SessionServicePruneProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	sessionServiceArchiveSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_sessions_v1_sessions_proto.Services().ByName("SessionService").Methods().ByName("Archive"),
-			Procedure:  SessionServiceArchiveProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_sessions_v1_sessions_proto.Services().ByName("SessionService").Methods().ByName("Archive"),
+			Procedure:        SessionServiceArchiveProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	sessionServiceStatsSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_sessions_v1_sessions_proto.Services().ByName("SessionService").Methods().ByName("Stats"),
-			Procedure:  SessionServiceStatsProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_sessions_v1_sessions_proto.Services().ByName("SessionService").Methods().ByName("Stats"),
+			Procedure:        SessionServiceStatsProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	sessionServiceMaintainSpec = sync.OnceValue(func() connect.Spec {
@@ -294,90 +367,113 @@ var (
 	})
 	sessionServiceRefreshPromptsSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_sessions_v1_sessions_proto.Services().ByName("SessionService").Methods().ByName("RefreshPrompts"),
-			Procedure:  SessionServiceRefreshPromptsProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_sessions_v1_sessions_proto.Services().ByName("SessionService").Methods().ByName("RefreshPrompts"),
+			Procedure:        SessionServiceRefreshPromptsProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	sessionServiceRepairPromptsSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_sessions_v1_sessions_proto.Services().ByName("SessionService").Methods().ByName("RepairPrompts"),
-			Procedure:  SessionServiceRepairPromptsProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_sessions_v1_sessions_proto.Services().ByName("SessionService").Methods().ByName("RepairPrompts"),
+			Procedure:        SessionServiceRepairPromptsProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	sessionServiceLostSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_sessions_v1_sessions_proto.Services().ByName("SessionService").Methods().ByName("Lost"),
-			Procedure:  SessionServiceLostProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_sessions_v1_sessions_proto.Services().ByName("SessionService").Methods().ByName("Lost"),
+			Procedure:        SessionServiceLostProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	sessionServiceDiscardSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_sessions_v1_sessions_proto.Services().ByName("SessionService").Methods().ByName("Discard"),
-			Procedure:  SessionServiceDiscardProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_sessions_v1_sessions_proto.Services().ByName("SessionService").Methods().ByName("Discard"),
+			Procedure:        SessionServiceDiscardProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	sessionServiceWatchSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeServer,
-			Schema:     v1.File_icebath_sessions_v1_sessions_proto.Services().ByName("SessionService").Methods().ByName("Watch"),
-			Procedure:  SessionServiceWatchProcedure,
+			StreamType:       connect.StreamTypeServer,
+			Schema:           v1.File_icebath_sessions_v1_sessions_proto.Services().ByName("SessionService").Methods().ByName("Watch"),
+			Procedure:        SessionServiceWatchProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	sessionServiceNoticesSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_sessions_v1_sessions_proto.Services().ByName("SessionService").Methods().ByName("Notices"),
-			Procedure:  SessionServiceNoticesProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_sessions_v1_sessions_proto.Services().ByName("SessionService").Methods().ByName("Notices"),
+			Procedure:        SessionServiceNoticesProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	sessionServiceInsightsSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_sessions_v1_sessions_proto.Services().ByName("SessionService").Methods().ByName("Insights"),
-			Procedure:  SessionServiceInsightsProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_sessions_v1_sessions_proto.Services().ByName("SessionService").Methods().ByName("Insights"),
+			Procedure:        SessionServiceInsightsProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	sessionServiceAnalyticsSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_sessions_v1_sessions_proto.Services().ByName("SessionService").Methods().ByName("Analytics"),
-			Procedure:  SessionServiceAnalyticsProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_sessions_v1_sessions_proto.Services().ByName("SessionService").Methods().ByName("Analytics"),
+			Procedure:        SessionServiceAnalyticsProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	sessionServiceRecapSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_sessions_v1_sessions_proto.Services().ByName("SessionService").Methods().ByName("Recap"),
-			Procedure:  SessionServiceRecapProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_sessions_v1_sessions_proto.Services().ByName("SessionService").Methods().ByName("Recap"),
+			Procedure:        SessionServiceRecapProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	sessionServiceInventorySpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_sessions_v1_sessions_proto.Services().ByName("SessionService").Methods().ByName("Inventory"),
-			Procedure:  SessionServiceInventoryProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_sessions_v1_sessions_proto.Services().ByName("SessionService").Methods().ByName("Inventory"),
+			Procedure:        SessionServiceInventoryProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 )
 
 // SessionServiceClient is a client for the icebath.sessions.v1.SessionService service.
 type SessionServiceClient interface {
+	// Starts a session in a profile. With request_id or client_env it reserves a local conversation under a receipt, so the same request
+	// sent again returns the session it made the first time. With worktree, or with the profile's tools.worktrees.own_tree on, the session
+	// starts in its own git worktree, which takes as long as a git checkout.
 	Create(context.Context, *v1.CreateRequest) (*v1.CreateResponse, error)
+	// Lists the sessions of a profile that match a filter, newest activity first. With Filter.folder it answers "the sessions of this
+	// folder", and with Filter.tree it returns the listing as a tree in the order a session list shows it.
 	List(context.Context, *v1.ListRequest) (*v1.ListResponse, error)
+	// Returns a session and its display messages.
 	Get(context.Context, *v1.GetRequest) (*v1.GetResponse, error)
-	// Resolves a session in a profile by exact ID, unique ID prefix, or title.
+	// Resolves a session in a profile by exact ID, unique ID prefix, or title, and lists its compression lineage on request.
 	Resolve(context.Context, *v1.ResolveRequest) (*v1.ResolveResponse, error)
+	// Answers which session a client continues: the session the person named, else the one the client last showed in its place, else
+	// the newest session of the folder's workspace, else the newest session of the profile. The server keeps nothing for the client: a
+	// client that remembers its own last session hands it in.
+	Continue(context.Context, *v1.ContinueRequest) (*v1.ContinueResponse, error)
+	// Renames a session across its compression chain under a receipt.
 	Rename(context.Context, *v1.RenameRequest) (*v1.RenameResponse, error)
+	// Deletes a session with its continuations and subagents under a receipt. With clear_blockers it first discards lost turns and takes
+	// out queued messages that block the delete.
 	Delete(context.Context, *v1.DeleteRequest) (*v1.DeleteResponse, error)
 	// Updates pinned, archived, hidden, or read state on a session.
 	Mark(context.Context, *v1.MarkRequest) (*v1.MarkResponse, error)
 	// Creates a new independent session branched from an existing session.
 	Branch(context.Context, *v1.BranchRequest) (*v1.BranchResponse, error)
-	// Full-text searches messages across past sessions.
+	// Full-text searches messages across past sessions. Each hit names who runs its session and the title of the tool that wrote it.
 	Search(context.Context, *v1.SearchRequest) (*v1.SearchResponse, error)
 	// Lists user prompts sent in a session in reverse chronological order for rewinding.
 	Prompts(context.Context, *v1.PromptsRequest) (*v1.PromptsResponse, error)
@@ -393,11 +489,28 @@ type SessionServiceClient interface {
 	Stored(context.Context, *v1.StoredRequest) (*v1.StoredResponse, error)
 	// Exports matching sessions and their messages.
 	Export(context.Context, *v1.ExportRequest) (*v1.ExportResponse, error)
+	// Imports transcripts into their profiles, skipping sessions already in the store. A request sent again with the same request_id gets
+	// the first answer and does nothing twice.
 	Import(context.Context, *v1.ImportRequest) (*v1.ImportResponse, error)
-	// Exports sessions to files or uploads a trace to Hugging Face, streaming step-by-step progress.
+	// Exports sessions to files, returns every file to the client with output "-", or uploads a trace to Hugging Face, streaming
+	// step-by-step progress. The request is refused with InvalidArgument when its options do not fit together.
 	Save(context.Context, *v1.SaveRequest) (SessionServiceSaveClientStream, error)
-	// Imports missing sessions from a JSONL export into a profile, streaming progress.
+	// Imports missing sessions from a JSONL export into a profile, streaming progress: a file on the server's computer (path), or an
+	// export a client sent from its own computer with Upload or UploadPart (upload).
 	Restore(context.Context, *v1.RestoreRequest) (SessionServiceRestoreClientStream, error)
+	// Stores a JSONL session export a client sends from its own computer, in parts, for a later Restore that names it by the upload the
+	// answer gives (RestoreRequest.upload). The upload lives until expires, an hour after its last bytes, or until a Restore that names it
+	// ended without a failure. At most 8 GiB, and not beyond the free space of the server's disk. Refusals: invalid_argument (empty, too
+	// large), permission_denied (a ticketed connection that is not a window on the server's computer reaching every profile). A client
+	// that cannot send a client stream (a browser) uses UploadPart.
+	Upload(context.Context) (SessionServiceUploadClientStream, error)
+	// Stores a JSONL session export a client sends in unary calls, for a client that cannot send a client stream (a browser), with the
+	// limits and the life Upload gives an upload. The first call leaves upload empty and its answer names the upload. Every call carries
+	// the next bytes of the export at offset, the number of bytes sent before them, and the call with last set ends the upload and answers
+	// as Upload does. A call sent again after its answer was lost is answered as it was: a part that ends where the stored bytes end is
+	// not stored twice. Any other offset is refused with invalid_argument, and an upload that is gone or expired with not_found. The last
+	// part reads the whole export back to sum it, so the call is long.
+	UploadPart(context.Context, *v1.UploadPartRequest) (*v1.UploadResponse, error)
 	// Lists external coding agents on the server host with importable conversations.
 	Importers(context.Context, *v1.ImportersRequest) (*v1.ImportersResponse, error)
 	// Lists importable conversations from an external coding agent, newest first.
@@ -406,32 +519,48 @@ type SessionServiceClient interface {
 	Adopt(context.Context, *v1.AdoptRequest) (*v1.AdoptResponse, error)
 	// Reads a page of an external agent session file without importing it.
 	Preview(context.Context, *v1.PreviewRequest) (*v1.PreviewResponse, error)
-	// Deletes sessions matching a filter, or lists candidates on a dry run.
+	// Lists the conditions a filter of sessions takes as text, with the text each starts with for a use, so a client builds a filter
+	// form without rules of its own.
+	Conditions(context.Context, *v1.ConditionsRequest) (*v1.ConditionsResponse, error)
+	// Reads condition text into a Filter: dates and spans of time, ranges such as 10-200, 10+ or -200, folders, and the cross-field and
+	// safety rules of a use. Every problem is reported at once with the condition it belongs to.
+	ParseFilter(context.Context, *v1.ParseFilterRequest) (*v1.ParseFilterResponse, error)
+	// Deletes sessions matching a filter, or lists candidates on a dry run. A filter that sets no condition matches the sessions idle
+	// for longer than the profile's retention (90 days unless set) unless every is set. A request sent again with the same request_id gets
+	// the first answer and does nothing twice.
 	Prune(context.Context, *v1.PruneRequest) (*v1.PruneResponse, error)
-	// Archives sessions matching a filter, or lists candidates on a dry run.
+	// Archives sessions matching a filter, or lists candidates on a dry run. A filter with no condition besides its idle cutoff is
+	// refused with InvalidArgument unless every is set.
 	Archive(context.Context, *v1.ArchiveRequest) (*v1.ArchiveResponse, error)
+	// Returns session and message counts of a profile, and the size, place, health and abilities of the session store.
 	Stats(context.Context, *v1.StatsRequest) (*v1.StatsResponse, error)
 	// Performs store maintenance tasks (optimization, index rebuild, repair, recovery, or journal mode switch).
 	Maintain(context.Context, *v1.MaintainRequest) (SessionServiceMaintainClientStream, error)
-	// Marks sessions to rebuild their system prompt on the next turn.
+	// Marks sessions to rebuild their system prompt on the next turn. A request sent again with the same request_id gets the first answer
+	// and does nothing twice.
 	RefreshPrompts(context.Context, *v1.RefreshPromptsRequest) (*v1.RefreshPromptsResponse, error)
-	// Detects and optionally clears stored system prompts built with an incomplete tool set.
+	// Detects and optionally clears stored system prompts built with an incomplete tool set. A request sent again with the same request_id
+	// gets the first answer and does nothing twice.
 	RepairPrompts(context.Context, *v1.RepairPromptsRequest) (*v1.RepairPromptsResponse, error)
 	// Lists incomplete turns interrupted by a server crash or stop.
 	Lost(context.Context, *v1.LostRequest) (*v1.LostResponse, error)
-	// Discards lost turns so the session can accept new inputs.
+	// Discards lost turns so the session can accept new inputs. A request sent again with the same request_id gets the first answer and
+	// does nothing twice.
 	Discard(context.Context, *v1.DiscardRequest) (*v1.DiscardResponse, error)
-	// Streams notifications when sessions are created, updated, or deleted.
+	// Streams notifications when sessions of the caller's profile are created, updated, or deleted. The first message of every stream sets
+	// opened and names no ID: it marks the stream open, and a client fetches the list on it, so it misses no change made while the stream
+	// opened or while it was down.
 	Watch(context.Context, *v1.WatchRequest) (SessionServiceWatchClientStream, error)
-	// Returns one-time pending store notices (e.g., quarantined database files).
+	// Returns one-time pending store notices (e.g., quarantined database files), each once to each window. A request sent again with the
+	// same request_id gets the first answer and does nothing twice.
 	Notices(context.Context, *v1.NoticesRequest) (*v1.NoticesResponse, error)
 	// Aggregates session usage, models, tools, directories, and activity trends over recent days.
 	Insights(context.Context, *v1.InsightsRequest) (*v1.InsightsResponse, error)
-	// Returns aggregated usage breakdown rows (by day, model, route, and helper task) for the usage dashboard.
+	// Returns aggregated usage breakdown rows (by day, model, route, and helper task).
 	Analytics(context.Context, *v1.AnalyticsRequest) (*v1.AnalyticsResponse, error)
 	// Summarizes a session's recent turns, tool use, and touched files from its stored transcript, without any model call.
 	Recap(context.Context, *v1.RecapRequest) (*v1.RecapResponse, error)
-	// Returns the banner inventory of a session (tools, skills, servers, version, update, branch, project, route), cached briefly.
+	// Returns the inventory of a session (tools, skills, servers, version, update, branch, project, route), cached briefly.
 	Inventory(context.Context, *v1.InventoryRequest) (*v1.InventoryResponse, error)
 }
 
@@ -481,6 +610,35 @@ func (s SessionServiceRestoreClientStream) Close() error {
 	return s.stream.Close()
 }
 
+// SessionServiceUploadClientStream is the client stream for the SessionService's Upload RPC.
+type SessionServiceUploadClientStream struct {
+	stream connect.ClientStream
+}
+
+// SendHeaders opens the stream and flushes the request headers without a message. The first Send or
+// Receive does this implicitly.
+func (s SessionServiceUploadClientStream) SendHeaders() error {
+	return s.stream.SendHeaders()
+}
+
+// Send sends a request message to the server.
+func (s SessionServiceUploadClientStream) Send(req *v1.UploadRequest) error {
+	return s.stream.Send(req)
+}
+
+// CloseAndReceive closes the request side of the stream and returns the single response message. It
+// reads the stream to completion to release its resources.
+func (s SessionServiceUploadClientStream) CloseAndReceive() (*v1.UploadResponse, error) {
+	if err := s.stream.CloseSend(); err != nil {
+		return nil, err
+	}
+	var res v1.UploadResponse
+	if err := s.stream.Receive(&res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
 // SessionServiceMaintainClientStream is the client stream for the SessionService's Maintain RPC.
 type SessionServiceMaintainClientStream struct {
 	stream connect.ClientStream
@@ -523,18 +681,31 @@ func (s SessionServiceWatchClientStream) Close() error {
 
 // SessionServiceHandler is an implementation of the icebath.sessions.v1.SessionService service.
 type SessionServiceHandler interface {
+	// Starts a session in a profile. With request_id or client_env it reserves a local conversation under a receipt, so the same request
+	// sent again returns the session it made the first time. With worktree, or with the profile's tools.worktrees.own_tree on, the session
+	// starts in its own git worktree, which takes as long as a git checkout.
 	Create(context.Context, *v1.CreateRequest) (*v1.CreateResponse, error)
+	// Lists the sessions of a profile that match a filter, newest activity first. With Filter.folder it answers "the sessions of this
+	// folder", and with Filter.tree it returns the listing as a tree in the order a session list shows it.
 	List(context.Context, *v1.ListRequest) (*v1.ListResponse, error)
+	// Returns a session and its display messages.
 	Get(context.Context, *v1.GetRequest) (*v1.GetResponse, error)
-	// Resolves a session in a profile by exact ID, unique ID prefix, or title.
+	// Resolves a session in a profile by exact ID, unique ID prefix, or title, and lists its compression lineage on request.
 	Resolve(context.Context, *v1.ResolveRequest) (*v1.ResolveResponse, error)
+	// Answers which session a client continues: the session the person named, else the one the client last showed in its place, else
+	// the newest session of the folder's workspace, else the newest session of the profile. The server keeps nothing for the client: a
+	// client that remembers its own last session hands it in.
+	Continue(context.Context, *v1.ContinueRequest) (*v1.ContinueResponse, error)
+	// Renames a session across its compression chain under a receipt.
 	Rename(context.Context, *v1.RenameRequest) (*v1.RenameResponse, error)
+	// Deletes a session with its continuations and subagents under a receipt. With clear_blockers it first discards lost turns and takes
+	// out queued messages that block the delete.
 	Delete(context.Context, *v1.DeleteRequest) (*v1.DeleteResponse, error)
 	// Updates pinned, archived, hidden, or read state on a session.
 	Mark(context.Context, *v1.MarkRequest) (*v1.MarkResponse, error)
 	// Creates a new independent session branched from an existing session.
 	Branch(context.Context, *v1.BranchRequest) (*v1.BranchResponse, error)
-	// Full-text searches messages across past sessions.
+	// Full-text searches messages across past sessions. Each hit names who runs its session and the title of the tool that wrote it.
 	Search(context.Context, *v1.SearchRequest) (*v1.SearchResponse, error)
 	// Lists user prompts sent in a session in reverse chronological order for rewinding.
 	Prompts(context.Context, *v1.PromptsRequest) (*v1.PromptsResponse, error)
@@ -550,11 +721,28 @@ type SessionServiceHandler interface {
 	Stored(context.Context, *v1.StoredRequest) (*v1.StoredResponse, error)
 	// Exports matching sessions and their messages.
 	Export(context.Context, *v1.ExportRequest) (*v1.ExportResponse, error)
+	// Imports transcripts into their profiles, skipping sessions already in the store. A request sent again with the same request_id gets
+	// the first answer and does nothing twice.
 	Import(context.Context, *v1.ImportRequest) (*v1.ImportResponse, error)
-	// Exports sessions to files or uploads a trace to Hugging Face, streaming step-by-step progress.
+	// Exports sessions to files, returns every file to the client with output "-", or uploads a trace to Hugging Face, streaming
+	// step-by-step progress. The request is refused with InvalidArgument when its options do not fit together.
 	Save(context.Context, *v1.SaveRequest, SessionServiceSaveServerStream) error
-	// Imports missing sessions from a JSONL export into a profile, streaming progress.
+	// Imports missing sessions from a JSONL export into a profile, streaming progress: a file on the server's computer (path), or an
+	// export a client sent from its own computer with Upload or UploadPart (upload).
 	Restore(context.Context, *v1.RestoreRequest, SessionServiceRestoreServerStream) error
+	// Stores a JSONL session export a client sends from its own computer, in parts, for a later Restore that names it by the upload the
+	// answer gives (RestoreRequest.upload). The upload lives until expires, an hour after its last bytes, or until a Restore that names it
+	// ended without a failure. At most 8 GiB, and not beyond the free space of the server's disk. Refusals: invalid_argument (empty, too
+	// large), permission_denied (a ticketed connection that is not a window on the server's computer reaching every profile). A client
+	// that cannot send a client stream (a browser) uses UploadPart.
+	Upload(context.Context, SessionServiceUploadServerStream) (*v1.UploadResponse, error)
+	// Stores a JSONL session export a client sends in unary calls, for a client that cannot send a client stream (a browser), with the
+	// limits and the life Upload gives an upload. The first call leaves upload empty and its answer names the upload. Every call carries
+	// the next bytes of the export at offset, the number of bytes sent before them, and the call with last set ends the upload and answers
+	// as Upload does. A call sent again after its answer was lost is answered as it was: a part that ends where the stored bytes end is
+	// not stored twice. Any other offset is refused with invalid_argument, and an upload that is gone or expired with not_found. The last
+	// part reads the whole export back to sum it, so the call is long.
+	UploadPart(context.Context, *v1.UploadPartRequest) (*v1.UploadResponse, error)
 	// Lists external coding agents on the server host with importable conversations.
 	Importers(context.Context, *v1.ImportersRequest) (*v1.ImportersResponse, error)
 	// Lists importable conversations from an external coding agent, newest first.
@@ -563,32 +751,48 @@ type SessionServiceHandler interface {
 	Adopt(context.Context, *v1.AdoptRequest) (*v1.AdoptResponse, error)
 	// Reads a page of an external agent session file without importing it.
 	Preview(context.Context, *v1.PreviewRequest) (*v1.PreviewResponse, error)
-	// Deletes sessions matching a filter, or lists candidates on a dry run.
+	// Lists the conditions a filter of sessions takes as text, with the text each starts with for a use, so a client builds a filter
+	// form without rules of its own.
+	Conditions(context.Context, *v1.ConditionsRequest) (*v1.ConditionsResponse, error)
+	// Reads condition text into a Filter: dates and spans of time, ranges such as 10-200, 10+ or -200, folders, and the cross-field and
+	// safety rules of a use. Every problem is reported at once with the condition it belongs to.
+	ParseFilter(context.Context, *v1.ParseFilterRequest) (*v1.ParseFilterResponse, error)
+	// Deletes sessions matching a filter, or lists candidates on a dry run. A filter that sets no condition matches the sessions idle
+	// for longer than the profile's retention (90 days unless set) unless every is set. A request sent again with the same request_id gets
+	// the first answer and does nothing twice.
 	Prune(context.Context, *v1.PruneRequest) (*v1.PruneResponse, error)
-	// Archives sessions matching a filter, or lists candidates on a dry run.
+	// Archives sessions matching a filter, or lists candidates on a dry run. A filter with no condition besides its idle cutoff is
+	// refused with InvalidArgument unless every is set.
 	Archive(context.Context, *v1.ArchiveRequest) (*v1.ArchiveResponse, error)
+	// Returns session and message counts of a profile, and the size, place, health and abilities of the session store.
 	Stats(context.Context, *v1.StatsRequest) (*v1.StatsResponse, error)
 	// Performs store maintenance tasks (optimization, index rebuild, repair, recovery, or journal mode switch).
 	Maintain(context.Context, *v1.MaintainRequest, SessionServiceMaintainServerStream) error
-	// Marks sessions to rebuild their system prompt on the next turn.
+	// Marks sessions to rebuild their system prompt on the next turn. A request sent again with the same request_id gets the first answer
+	// and does nothing twice.
 	RefreshPrompts(context.Context, *v1.RefreshPromptsRequest) (*v1.RefreshPromptsResponse, error)
-	// Detects and optionally clears stored system prompts built with an incomplete tool set.
+	// Detects and optionally clears stored system prompts built with an incomplete tool set. A request sent again with the same request_id
+	// gets the first answer and does nothing twice.
 	RepairPrompts(context.Context, *v1.RepairPromptsRequest) (*v1.RepairPromptsResponse, error)
 	// Lists incomplete turns interrupted by a server crash or stop.
 	Lost(context.Context, *v1.LostRequest) (*v1.LostResponse, error)
-	// Discards lost turns so the session can accept new inputs.
+	// Discards lost turns so the session can accept new inputs. A request sent again with the same request_id gets the first answer and
+	// does nothing twice.
 	Discard(context.Context, *v1.DiscardRequest) (*v1.DiscardResponse, error)
-	// Streams notifications when sessions are created, updated, or deleted.
+	// Streams notifications when sessions of the caller's profile are created, updated, or deleted. The first message of every stream sets
+	// opened and names no ID: it marks the stream open, and a client fetches the list on it, so it misses no change made while the stream
+	// opened or while it was down.
 	Watch(context.Context, *v1.WatchRequest, SessionServiceWatchServerStream) error
-	// Returns one-time pending store notices (e.g., quarantined database files).
+	// Returns one-time pending store notices (e.g., quarantined database files), each once to each window. A request sent again with the
+	// same request_id gets the first answer and does nothing twice.
 	Notices(context.Context, *v1.NoticesRequest) (*v1.NoticesResponse, error)
 	// Aggregates session usage, models, tools, directories, and activity trends over recent days.
 	Insights(context.Context, *v1.InsightsRequest) (*v1.InsightsResponse, error)
-	// Returns aggregated usage breakdown rows (by day, model, route, and helper task) for the usage dashboard.
+	// Returns aggregated usage breakdown rows (by day, model, route, and helper task).
 	Analytics(context.Context, *v1.AnalyticsRequest) (*v1.AnalyticsResponse, error)
 	// Summarizes a session's recent turns, tool use, and touched files from its stored transcript, without any model call.
 	Recap(context.Context, *v1.RecapRequest) (*v1.RecapResponse, error)
-	// Returns the banner inventory of a session (tools, skills, servers, version, update, branch, project, route), cached briefly.
+	// Returns the inventory of a session (tools, skills, servers, version, update, branch, project, route), cached briefly.
 	Inventory(context.Context, *v1.InventoryRequest) (*v1.InventoryResponse, error)
 }
 
@@ -601,6 +805,7 @@ func RegisterSessionServiceHandler(server *connect.Server, svc SessionServiceHan
 		connect.Method{Spec: sessionServiceListSpec(), Handler: adapter.list},
 		connect.Method{Spec: sessionServiceGetSpec(), Handler: adapter.get},
 		connect.Method{Spec: sessionServiceResolveSpec(), Handler: adapter.resolve},
+		connect.Method{Spec: sessionServiceContinueSpec(), Handler: adapter._continue},
 		connect.Method{Spec: sessionServiceRenameSpec(), Handler: adapter.rename},
 		connect.Method{Spec: sessionServiceDeleteSpec(), Handler: adapter.delete},
 		connect.Method{Spec: sessionServiceMarkSpec(), Handler: adapter.mark},
@@ -616,10 +821,14 @@ func RegisterSessionServiceHandler(server *connect.Server, svc SessionServiceHan
 		connect.Method{Spec: sessionServiceImportSpec(), Handler: adapter._import},
 		connect.Method{Spec: sessionServiceSaveSpec(), Handler: adapter.save},
 		connect.Method{Spec: sessionServiceRestoreSpec(), Handler: adapter.restore},
+		connect.Method{Spec: sessionServiceUploadSpec(), Handler: adapter.upload},
+		connect.Method{Spec: sessionServiceUploadPartSpec(), Handler: adapter.uploadPart},
 		connect.Method{Spec: sessionServiceImportersSpec(), Handler: adapter.importers},
 		connect.Method{Spec: sessionServiceImportableSpec(), Handler: adapter.importable},
 		connect.Method{Spec: sessionServiceAdoptSpec(), Handler: adapter.adopt},
 		connect.Method{Spec: sessionServicePreviewSpec(), Handler: adapter.preview},
+		connect.Method{Spec: sessionServiceConditionsSpec(), Handler: adapter.conditions},
+		connect.Method{Spec: sessionServiceParseFilterSpec(), Handler: adapter.parseFilter},
 		connect.Method{Spec: sessionServicePruneSpec(), Handler: adapter.prune},
 		connect.Method{Spec: sessionServiceArchiveSpec(), Handler: adapter.archive},
 		connect.Method{Spec: sessionServiceStatsSpec(), Handler: adapter.stats},
@@ -665,6 +874,20 @@ func (s SessionServiceRestoreServerStream) SendHeaders() error {
 // Send sends a response message to the client.
 func (s SessionServiceRestoreServerStream) Send(res *v1.RestoreResponse) error {
 	return s.stream.Send(res)
+}
+
+// SessionServiceUploadServerStream is the server stream for the SessionService's Upload RPC.
+type SessionServiceUploadServerStream struct {
+	stream connect.ServerStream
+}
+
+// Receive returns the next request message from the client.
+func (s SessionServiceUploadServerStream) Receive() (*v1.UploadRequest, error) {
+	var req v1.UploadRequest
+	if err := s.stream.Receive(&req); err != nil {
+		return nil, err
+	}
+	return &req, nil
 }
 
 // SessionServiceMaintainServerStream is the server stream for the SessionService's Maintain RPC.
@@ -714,6 +937,10 @@ func (UnimplementedSessionServiceHandler) Get(context.Context, *v1.GetRequest) (
 
 func (UnimplementedSessionServiceHandler) Resolve(context.Context, *v1.ResolveRequest) (*v1.ResolveResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.sessions.v1.SessionService.Resolve is not implemented")
+}
+
+func (UnimplementedSessionServiceHandler) Continue(context.Context, *v1.ContinueRequest) (*v1.ContinueResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.sessions.v1.SessionService.Continue is not implemented")
 }
 
 func (UnimplementedSessionServiceHandler) Rename(context.Context, *v1.RenameRequest) (*v1.RenameResponse, error) {
@@ -776,6 +1003,14 @@ func (UnimplementedSessionServiceHandler) Restore(context.Context, *v1.RestoreRe
 	return connect.NewError(connect.CodeUnimplemented, "icebath.sessions.v1.SessionService.Restore is not implemented")
 }
 
+func (UnimplementedSessionServiceHandler) Upload(context.Context, SessionServiceUploadServerStream) (*v1.UploadResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.sessions.v1.SessionService.Upload is not implemented")
+}
+
+func (UnimplementedSessionServiceHandler) UploadPart(context.Context, *v1.UploadPartRequest) (*v1.UploadResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.sessions.v1.SessionService.UploadPart is not implemented")
+}
+
 func (UnimplementedSessionServiceHandler) Importers(context.Context, *v1.ImportersRequest) (*v1.ImportersResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.sessions.v1.SessionService.Importers is not implemented")
 }
@@ -790,6 +1025,14 @@ func (UnimplementedSessionServiceHandler) Adopt(context.Context, *v1.AdoptReques
 
 func (UnimplementedSessionServiceHandler) Preview(context.Context, *v1.PreviewRequest) (*v1.PreviewResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.sessions.v1.SessionService.Preview is not implemented")
+}
+
+func (UnimplementedSessionServiceHandler) Conditions(context.Context, *v1.ConditionsRequest) (*v1.ConditionsResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.sessions.v1.SessionService.Conditions is not implemented")
+}
+
+func (UnimplementedSessionServiceHandler) ParseFilter(context.Context, *v1.ParseFilterRequest) (*v1.ParseFilterResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.sessions.v1.SessionService.ParseFilter is not implemented")
 }
 
 func (UnimplementedSessionServiceHandler) Prune(context.Context, *v1.PruneRequest) (*v1.PruneResponse, error) {
@@ -879,6 +1122,14 @@ func (c *sessionServiceClient) Get(ctx context.Context, req *v1.GetRequest) (*v1
 func (c *sessionServiceClient) Resolve(ctx context.Context, req *v1.ResolveRequest) (*v1.ResolveResponse, error) {
 	var res v1.ResolveResponse
 	if err := c.client.CallUnary(ctx, sessionServiceResolveSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *sessionServiceClient) Continue(ctx context.Context, req *v1.ContinueRequest) (*v1.ContinueResponse, error) {
+	var res v1.ContinueResponse
+	if err := c.client.CallUnary(ctx, sessionServiceContinueSpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
@@ -1004,6 +1255,22 @@ func (c *sessionServiceClient) Restore(ctx context.Context, req *v1.RestoreReque
 	return SessionServiceRestoreClientStream{stream: stream}, nil
 }
 
+func (c *sessionServiceClient) Upload(ctx context.Context) (SessionServiceUploadClientStream, error) {
+	stream, err := c.client.CallClientStream(ctx, sessionServiceUploadSpec())
+	if err != nil {
+		return SessionServiceUploadClientStream{}, err
+	}
+	return SessionServiceUploadClientStream{stream: stream}, nil
+}
+
+func (c *sessionServiceClient) UploadPart(ctx context.Context, req *v1.UploadPartRequest) (*v1.UploadResponse, error) {
+	var res v1.UploadResponse
+	if err := c.client.CallUnary(ctx, sessionServiceUploadPartSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
 func (c *sessionServiceClient) Importers(ctx context.Context, req *v1.ImportersRequest) (*v1.ImportersResponse, error) {
 	var res v1.ImportersResponse
 	if err := c.client.CallUnary(ctx, sessionServiceImportersSpec(), req, &res); err != nil {
@@ -1031,6 +1298,22 @@ func (c *sessionServiceClient) Adopt(ctx context.Context, req *v1.AdoptRequest) 
 func (c *sessionServiceClient) Preview(ctx context.Context, req *v1.PreviewRequest) (*v1.PreviewResponse, error) {
 	var res v1.PreviewResponse
 	if err := c.client.CallUnary(ctx, sessionServicePreviewSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *sessionServiceClient) Conditions(ctx context.Context, req *v1.ConditionsRequest) (*v1.ConditionsResponse, error) {
+	var res v1.ConditionsResponse
+	if err := c.client.CallUnary(ctx, sessionServiceConditionsSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *sessionServiceClient) ParseFilter(ctx context.Context, req *v1.ParseFilterRequest) (*v1.ParseFilterResponse, error) {
+	var res v1.ParseFilterResponse
+	if err := c.client.CallUnary(ctx, sessionServiceParseFilterSpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
@@ -1192,6 +1475,18 @@ func (h sessionServiceHandler) resolve(ctx context.Context, _ connect.Spec, stre
 		return err
 	}
 	res, err := h.svc.Resolve(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h sessionServiceHandler) _continue(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.ContinueRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Continue(ctx, &req)
 	if err != nil {
 		return err
 	}
@@ -1370,6 +1665,26 @@ func (h sessionServiceHandler) restore(ctx context.Context, _ connect.Spec, stre
 	return h.svc.Restore(ctx, &req, SessionServiceRestoreServerStream{stream: stream})
 }
 
+func (h sessionServiceHandler) upload(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	res, err := h.svc.Upload(ctx, SessionServiceUploadServerStream{stream: stream})
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h sessionServiceHandler) uploadPart(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.UploadPartRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.UploadPart(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
 func (h sessionServiceHandler) importers(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
 	var req v1.ImportersRequest
 	if err := stream.Receive(&req); err != nil {
@@ -1412,6 +1727,30 @@ func (h sessionServiceHandler) preview(ctx context.Context, _ connect.Spec, stre
 		return err
 	}
 	res, err := h.svc.Preview(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h sessionServiceHandler) conditions(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.ConditionsRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Conditions(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h sessionServiceHandler) parseFilter(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.ParseFilterRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.ParseFilter(ctx, &req)
 	if err != nil {
 		return err
 	}

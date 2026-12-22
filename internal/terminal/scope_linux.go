@@ -317,7 +317,8 @@ func (t *Terminal) ForegroundScope(cmd *exec.Cmd) string {
 	}
 	env := cmd.Env
 	if env == nil {
-		env = os.Environ()
+		// A command with no environment of its own still never inherits the service-manager and pane variables.
+		env = ownEnviron()
 	}
 	own := ""
 	var bare []string

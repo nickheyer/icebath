@@ -1,6 +1,7 @@
 package relay
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"slices"
@@ -15,7 +16,16 @@ import (
 // offered is a slash registrant offering a fixed set of commands.
 type offered []slash.Command
 
-func (o offered) Commands(*config.Config) []slash.Command { return o }
+// Commands returns the commands, each with a Run that answers nothing, since the registry leaves out a command with no Run of its own.
+func (o offered) Commands(*config.Config) []slash.Command {
+	out := slices.Clone([]slash.Command(o))
+	for i := range out {
+		if out[i].Run == nil {
+			out[i].Run = func(context.Context, *slash.Call) (string, error) { return "", nil }
+		}
+	}
+	return out
+}
 
 // Verify that a command another icebath bot sends may run only the profile's skill commands until the profile lists teammate
 // commands, that it is judged as coming from the bots relay, and that chat senders and the local user are left to whoever fronts their

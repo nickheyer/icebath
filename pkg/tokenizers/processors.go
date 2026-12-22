@@ -287,8 +287,9 @@ func trimOffsets(e *Encoding, tokenOf func(int) string, prefixSpace bool) {
 	}
 }
 
-// applyTemplate concatenates sequence encodings and optional special-token pieces into one Encoding.
-func applyTemplate(pieces []templatePiece, sequences []*Encoding, frame bool) *Encoding {
+// applyTemplate lays the encoding e of sequence A and, when frame is true, the special-token pieces out into one Encoding. A piece of
+// sequence B stands for nothing, since a single sequence is encoded.
+func applyTemplate(pieces []templatePiece, e *Encoding, frame bool) *Encoding {
 	out := &Encoding{}
 	for _, p := range pieces {
 		if p.seq < 0 {
@@ -303,29 +304,23 @@ func applyTemplate(pieces []templatePiece, sequences []*Encoding, frame bool) *E
 			}
 			continue
 		}
-		if p.seq >= len(sequences) || sequences[p.seq] == nil {
+		if p.seq != 0 {
 			continue
 		}
-		e := sequences[p.seq]
 		out.IDs = append(out.IDs, e.IDs...)
 		out.Offsets = append(out.Offsets, e.Offsets...)
 		out.Special = append(out.Special, e.Special...)
 		for range e.IDs {
 			out.TypeIDs = append(out.TypeIDs, p.typeID)
 		}
-		out.Overflowing = append(out.Overflowing, e.Overflowing...)
 	}
 	return out
 }
 
-// added returns the number of special tokens inserted by the single or pair template.
-func (p *postProcessor) added(pair bool) int {
-	pieces := p.single
-	if pair {
-		pieces = p.pair
-	}
+// added returns the number of special tokens inserted by the single-sequence template.
+func (p *postProcessor) added() int {
 	n := 0
-	for _, piece := range pieces {
+	for _, piece := range p.single {
 		if piece.seq < 0 {
 			n += len(piece.ids)
 		}

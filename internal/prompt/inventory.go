@@ -27,8 +27,8 @@ const (
 	inventoryBuild     = time.Minute
 )
 
-// Inventory is what a session banner and status bar show: the tools a session runs with, its skills and servers, the release, the update
-// notice, the folder's branch and project, and the model route.
+// Inventory is what a session runs with and where: its tools, skills and servers, the release, the update notice, the folder's branch
+// and project, and the model route.
 type Inventory struct {
 	// Tools groups tool names by toolset, and Skills groups skill names by category.
 	Tools, Skills []InventoryGroup
@@ -60,7 +60,7 @@ type InventoryGroup struct {
 	Items []string
 }
 
-// InventoryServer is an MCP server as a banner shows it.
+// InventoryServer is an MCP server a session runs with and its state.
 type InventoryServer struct {
 	Name, Status, Error string
 	Tools               int

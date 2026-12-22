@@ -7,6 +7,7 @@
 package extensionsv1
 
 import (
+	_ "github.com/nickheyer/icebath/v2/pkg/gen/icebath/options/v1"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	reflect "reflect"
@@ -24,13 +25,14 @@ var File_icebath_extensions_v1_widgets_proto protoreflect.FileDescriptor
 
 const file_icebath_extensions_v1_widgets_proto_rawDesc = "" +
 	"\n" +
-	"#icebath/extensions/v1/widgets.proto\x12\x15icebath.extensions.v1\x1a&icebath/extensions/v1/extensions.proto2\xe3\x03\n" +
-	"\rWidgetService\x12U\n" +
-	"\x04List\x12%.icebath.extensions.v1.WidgetsRequest\x1a&.icebath.extensions.v1.WidgetsResponse\x12[\n" +
-	"\x04Open\x12(.icebath.extensions.v1.OpenWidgetRequest\x1a).icebath.extensions.v1.OpenWidgetResponse\x12^\n" +
-	"\x05Press\x12).icebath.extensions.v1.PressWidgetRequest\x1a*.icebath.extensions.v1.PressWidgetResponse\x12[\n" +
-	"\x04Tick\x12(.icebath.extensions.v1.TickWidgetRequest\x1a).icebath.extensions.v1.TickWidgetResponse\x12a\n" +
-	"\x06Render\x12*.icebath.extensions.v1.RenderWidgetRequest\x1a+.icebath.extensions.v1.RenderWidgetResponseB\xeb\x01\n" +
+	"#icebath/extensions/v1/widgets.proto\x12\x15icebath.extensions.v1\x1a&icebath/extensions/v1/extensions.proto\x1a icebath/options/v1/options.proto2\xef\x04\n" +
+	"\rWidgetService\x12^\n" +
+	"\x04List\x12%.icebath.extensions.v1.WidgetsRequest\x1a&.icebath.extensions.v1.WidgetsResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12]\n" +
+	"\x05Watch\x12%.icebath.extensions.v1.WidgetsRequest\x1a&.icebath.extensions.v1.WidgetsResponse\"\x03\x90\x02\x020\x01\x12d\n" +
+	"\x04Open\x12(.icebath.extensions.v1.OpenWidgetRequest\x1a).icebath.extensions.v1.OpenWidgetResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12g\n" +
+	"\x05Press\x12).icebath.extensions.v1.PressWidgetRequest\x1a*.icebath.extensions.v1.PressWidgetResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12d\n" +
+	"\x04Tick\x12(.icebath.extensions.v1.TickWidgetRequest\x1a).icebath.extensions.v1.TickWidgetResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12j\n" +
+	"\x06Render\x12*.icebath.extensions.v1.RenderWidgetRequest\x1a+.icebath.extensions.v1.RenderWidgetResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02B\xeb\x01\n" +
 	"\x19com.icebath.extensions.v1B\fWidgetsProtoP\x01ZJgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/extensions/v1;extensionsv1\xa2\x02\x03IEX\xaa\x02\x15Icebath.Extensions.V1\xca\x02\x15Icebath\\Extensions\\V1\xe2\x02!Icebath\\Extensions\\V1\\GPBMetadata\xea\x02\x17Icebath::Extensions::V1b\x06proto3"
 
 var file_icebath_extensions_v1_widgets_proto_goTypes = []any{
@@ -47,17 +49,19 @@ var file_icebath_extensions_v1_widgets_proto_goTypes = []any{
 }
 var file_icebath_extensions_v1_widgets_proto_depIdxs = []int32{
 	0, // 0: icebath.extensions.v1.WidgetService.List:input_type -> icebath.extensions.v1.WidgetsRequest
-	1, // 1: icebath.extensions.v1.WidgetService.Open:input_type -> icebath.extensions.v1.OpenWidgetRequest
-	2, // 2: icebath.extensions.v1.WidgetService.Press:input_type -> icebath.extensions.v1.PressWidgetRequest
-	3, // 3: icebath.extensions.v1.WidgetService.Tick:input_type -> icebath.extensions.v1.TickWidgetRequest
-	4, // 4: icebath.extensions.v1.WidgetService.Render:input_type -> icebath.extensions.v1.RenderWidgetRequest
-	5, // 5: icebath.extensions.v1.WidgetService.List:output_type -> icebath.extensions.v1.WidgetsResponse
-	6, // 6: icebath.extensions.v1.WidgetService.Open:output_type -> icebath.extensions.v1.OpenWidgetResponse
-	7, // 7: icebath.extensions.v1.WidgetService.Press:output_type -> icebath.extensions.v1.PressWidgetResponse
-	8, // 8: icebath.extensions.v1.WidgetService.Tick:output_type -> icebath.extensions.v1.TickWidgetResponse
-	9, // 9: icebath.extensions.v1.WidgetService.Render:output_type -> icebath.extensions.v1.RenderWidgetResponse
-	5, // [5:10] is the sub-list for method output_type
-	0, // [0:5] is the sub-list for method input_type
+	0, // 1: icebath.extensions.v1.WidgetService.Watch:input_type -> icebath.extensions.v1.WidgetsRequest
+	1, // 2: icebath.extensions.v1.WidgetService.Open:input_type -> icebath.extensions.v1.OpenWidgetRequest
+	2, // 3: icebath.extensions.v1.WidgetService.Press:input_type -> icebath.extensions.v1.PressWidgetRequest
+	3, // 4: icebath.extensions.v1.WidgetService.Tick:input_type -> icebath.extensions.v1.TickWidgetRequest
+	4, // 5: icebath.extensions.v1.WidgetService.Render:input_type -> icebath.extensions.v1.RenderWidgetRequest
+	5, // 6: icebath.extensions.v1.WidgetService.List:output_type -> icebath.extensions.v1.WidgetsResponse
+	5, // 7: icebath.extensions.v1.WidgetService.Watch:output_type -> icebath.extensions.v1.WidgetsResponse
+	6, // 8: icebath.extensions.v1.WidgetService.Open:output_type -> icebath.extensions.v1.OpenWidgetResponse
+	7, // 9: icebath.extensions.v1.WidgetService.Press:output_type -> icebath.extensions.v1.PressWidgetResponse
+	8, // 10: icebath.extensions.v1.WidgetService.Tick:output_type -> icebath.extensions.v1.TickWidgetResponse
+	9, // 11: icebath.extensions.v1.WidgetService.Render:output_type -> icebath.extensions.v1.RenderWidgetResponse
+	6, // [6:12] is the sub-list for method output_type
+	0, // [0:6] is the sub-list for method input_type
 	0, // [0:0] is the sub-list for extension type_name
 	0, // [0:0] is the sub-list for extension extendee
 	0, // [0:0] is the sub-list for field type_name

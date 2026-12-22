@@ -4,9 +4,13 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"time"
 
+	"connectrpc.com/connect/v2"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
+	"github.com/nickheyer/icebath/v2/internal/server"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 	"github.com/nickheyer/icebath/v2/internal/sessions/authority"
 	"github.com/nickheyer/icebath/v2/internal/sessions/export"
@@ -17,6 +21,9 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
+// Prune deletes the ended sessions a filter matches, or lists them on a dry run, skipping the ones a write guard or a live process holds.
+// A filter that sets no condition matches the sessions idle longer than the profile's retention unless every is set, so an empty
+// request never deletes every session.
 func (s *service) Prune(ctx context.Context, request *sessionsv1.PruneRequest) (*sessionsv1.PruneResponse, error) {
 	store, err := s.store()
 	if err != nil {
@@ -26,10 +33,29 @@ func (s *service) Prune(ctx context.Context, request *sessionsv1.PruneRequest) (
 	if err != nil {
 		return nil, err
 	}
+	// A prune sent again matches none of the sessions it deleted, so it gets the first one's answer from the receipt here, and the first
+	// one deletes every session it began to delete after its caller went away.
+	key := request.GetRequestId()
+	return s.pruned.Once(ctx, alike(filter.GetProfile(), request), key, func() (*sessionsv1.PruneResponse, error) {
+		return s.prune(lasting(ctx, key), store, filter, request)
+	})
+}
+
+// prune deletes or lists the sessions filter, request's filter with its profile resolved, matches, as Prune does.
+func (s *service) prune(ctx context.Context, store sessions.Store, filter *sessionsv1.Filter,
+	request *sessionsv1.PruneRequest) (*sessionsv1.PruneResponse, error) {
+	if request.NeverActiveDays == nil && !request.GetEvery() && !conditioned(filter) {
+		cfg, err := s.profileConfig(ctx, filter.GetProfile())
+		if err != nil {
+			return nil, err
+		}
+		filter.ActiveBefore = timestamppb.New(time.Now().Add(-time.Duration(keptFor(cfg)) * 24 * time.Hour))
+	}
 	request = proto.Clone(request).(*sessionsv1.PruneRequest)
 	request.Filter = filter
 	// Read counts before deleting anything. Unentered-turn pruning selects by age rather than filter, so omit the filter here.
 	var counts *sessionsv1.PruneCounts
+	var err error
 	if request.NeverActiveDays == nil {
 		if counts, err = store.CountPrune(ctx, filter); err != nil {
 			return nil, failure(err)
@@ -90,6 +116,12 @@ func (s *service) Prune(ctx context.Context, request *sessionsv1.PruneRequest) (
 	return response, failure(err)
 }
 
+// errUnnarrowed refuses an archive whose filter has no condition besides its idle cutoff.
+const errUnnarrowed = "An archive needs a condition besides its idle cutoff, so it cannot archive every session by accident. Add one, or " +
+	"send the request with every set to archive them all."
+
+// Archive archives the sessions a filter matches, or lists them on a dry run, skipping the ones a write guard holds. A filter with no
+// condition besides its idle cutoff is refused unless every is set.
 func (s *service) Archive(ctx context.Context, request *sessionsv1.ArchiveRequest) (*sessionsv1.ArchiveResponse, error) {
 	store, err := s.store()
 	if err != nil {
@@ -99,8 +131,15 @@ func (s *service) Archive(ctx context.Context, request *sessionsv1.ArchiveReques
 	if err != nil {
 		return nil, err
 	}
+	if !request.GetEvery() && !narrowed(filter) {
+		return nil, invalid(errUnnarrowed)
+	}
 	if request.GetRequestId() != "" && !request.GetDryRun() {
-		return s.archiveReceipted(ctx, store, filter, request)
+		// A filter matches no session it archived, so an archive sent again gets the first one's answer from the receipt here, and the
+		// first one archives every session it planned after its caller went away.
+		return s.archived.Once(ctx, alike(filter.GetProfile(), request), request.GetRequestId(), func() (*sessionsv1.ArchiveResponse, error) {
+			return s.archiveReceipted(lasting(ctx, request.GetRequestId()), store, filter, request)
+		})
 	}
 	// Exclude sessions guarded by active windows on this server before previewing or mutating.
 	var blocked int32
@@ -230,7 +269,18 @@ func (s *service) Stats(ctx context.Context, request *sessionsv1.StatsRequest) (
 	return response, nil
 }
 
+// Maintain runs a store maintenance task, streaming its progress lines and ending with a response marked done.
 func (s *service) Maintain(ctx context.Context, request *sessionsv1.MaintainRequest, stream sessionsv1connect.SessionServiceMaintainServerStream) error {
+	return s.maintain(ctx, request, stream.Send)
+}
+
+// maintain runs a store maintenance task for the profile request names, handing each progress line to send and ending with a response
+// marked done, which says whether another process holding the store refused the task and whether the task had nothing to do.
+func (s *service) maintain(ctx context.Context, request *sessionsv1.MaintainRequest, send func(*sessionsv1.MaintainResponse) error) error {
+	if !server.Here(ctx) && (request.GetPath() != "" || request.GetOutput() != "" || request.GetWorkDir() != "" || request.GetReport() != "") {
+		return connect.NewError(connect.CodePermissionDenied, "Only a client on the server's computer names files and folders for a store "+
+			"task. Leave path, output, work_dir and report empty to work on the session store itself.")
+	}
 	store, err := s.store()
 	if err != nil {
 		return err
@@ -244,18 +294,18 @@ func (s *service) Maintain(ctx context.Context, request *sessionsv1.MaintainRequ
 	var sendErr error
 	err = store.Maintain(ctx, request, func(line string, said sessions.Tone) {
 		if sendErr == nil {
-			sendErr = stream.Send(&sessionsv1.MaintainResponse{Line: line, Tone: tone(said)})
+			sendErr = send(&sessionsv1.MaintainResponse{Line: line, Tone: tone(said)})
 		}
 	})
 	if sendErr != nil {
 		return sendErr
 	}
 	if unneeded, ok := errors.AsType[*sessions.Unneeded](err); ok {
-		return stream.Send(&sessionsv1.MaintainResponse{Line: unneeded.Text, Tone: sessionsv1.Tone_TONE_GOOD, Done: true, Unneeded: true})
+		return send(&sessionsv1.MaintainResponse{Line: unneeded.Text, Tone: sessionsv1.Tone_TONE_GOOD, Done: true, Unneeded: true})
 	}
 	if err != nil {
 		_, held := errors.AsType[*sessions.HeldError](err)
-		return stream.Send(&sessionsv1.MaintainResponse{Line: strs.Sentence(rpcerr.Reason(ctx, err)), Done: true, Failed: true, Held: held})
+		return send(&sessionsv1.MaintainResponse{Line: strs.Sentence(rpcerr.Reason(ctx, err)), Done: true, Failed: true, Held: held})
 	}
-	return stream.Send(&sessionsv1.MaintainResponse{Done: true})
+	return send(&sessionsv1.MaintainResponse{Done: true})
 }

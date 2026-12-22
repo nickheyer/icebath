@@ -35,7 +35,7 @@ import (
 
 type Handler func(ctx context.Context, call *Call) string
 
-// Standard UI icon names for tool definitions.
+// Kinds of tool call a definition names in Icon: what a call does, which a client maps to its own icon.
 const (
 	IconRead   = "read"
 	IconWrite  = "write"
@@ -69,33 +69,35 @@ const (
 type Def struct {
 	Name    string
 	Toolset string
-	// Display title shown in UI (defaults to Name if empty).
+	// Title of the tool (defaults to Name if empty).
 	Title string
 	// Clean sub-action title for tools from an external source (such as an MCP server or extension), or empty.
 	Action string
 	// Concise user-facing phrase (<=70 chars, no trailing period) describing what the tool does.
 	// Separate from Schema's model-facing description.
 	About string
-	// UI group heading for the toolset (setting on one tool in the toolset suffices).
+	// Group heading for the toolset (setting on one tool in the toolset suffices).
 	Group string
-	// Icon name from the Icon* constants (uses a generic icon if empty).
+	// Kind of call from the Icon* constants (empty for a tool of no listed kind).
 	Icon string
-	// Argument key displayed beside the title (e.g., "path"), defaulting to the first string argument.
+	// Argument key naming the call's primary target (e.g., "path"), defaulting to the first string argument.
 	Subject string
 	// Optional filter returning display-safe arguments for tools with sensitive payloads (nil shows raw arguments).
 	// The model and Handler always receive the unredacted arguments.
 	Shown func(cfg *config.Config, args map[string]any) map[string]any
 	// Argument key specifying a starting line number (e.g., "offset") for editors (empty if unused).
 	Line string
-	// Custom UI view identifier shared by a family of tools (e.g., MCP tools), defaulting to Name.
+	// Finer kind of result shared by a family of tools (e.g., MCP tools), defaulting to Name.
 	View string
-	// Canonical renderer category for displaying calls and results (defaults to ViewTaskList when Tasks is true).
+	// Kind of result the tool's calls return (defaults to ViewTaskList when Tasks is true).
 	ViewKind ViewKind
-	// True when clients should keep only the latest call result in a reply (implied when Tasks is true).
+	// True when each call's result replaces the one before it in a reply, so only the latest one is current (implied when Tasks is true).
 	LatestOnly bool
 	// Risk identifiers passed to Env.Approve and listed in the approvals allowlist.
 	Risks  []string
 	Schema map[string]any
+	// JSON Schema of the object a successful result holds, for a client that reads the result's fields, or nil when the result is text.
+	Returns map[string]any
 	// Optional per-session schema builder (returning nil falls back to Schema).
 	Dynamic func(env *Env) map[string]any
 	// Argument names the handler accepts although the schema does not declare them (wrong-tool guards such as execute_code's
@@ -231,16 +233,16 @@ type Preview struct {
 	Bodies, Scalars []string
 }
 
-// Group defines a UI tool group heading and where it is managed (declarations sharing Title and Profile merge).
+// Group defines a tool group heading and where it is managed (declarations sharing Title and Profile merge).
 type Group struct {
 	Title string
-	// Config section keys listed on the group's settings page (first inline, subsequent as subpage rows).
+	// Config section keys holding the group's options, the first one its own and the others linked from it.
 	Sections []string
 	// Sort order among groups (ascending).
 	Order int
 	// Profile scope, or empty for all profiles.
 	Profile string
-	// Whether tools are toggled on the Tools screen or where Link leads.
+	// Whether tools are toggled one by one through ToolService.Turn and /tools, or where Link leads.
 	Management GroupManagement
 	// Short status label for an externally managed group, such as "Server-managed".
 	ManagedState string
@@ -250,7 +252,7 @@ type Group struct {
 	Link *GroupLink
 }
 
-// External reports whether tools in g are managed where Link leads instead of on the Tools screen.
+// External reports whether tools in g are managed where Link leads instead of one by one through ToolService.Turn and /tools.
 func (g Group) External() bool {
 	return g.Management == ManageExternal
 }
@@ -260,10 +262,10 @@ func (g Group) Note() string {
 	if note := strs.Sentence(g.ManagedNote); note != "" {
 		return note
 	}
-	return "Tools from " + g.Title + " are managed outside the Tools screen."
+	return "Tools from " + g.Title + " are managed outside /tools."
 }
 
-// Grouper is implemented by registrants that declare tool UI groups.
+// Grouper is implemented by registrants that declare tool groups.
 type Grouper interface {
 	Groups() []Group
 }
@@ -324,7 +326,7 @@ func merged(leading, other Group) Group {
 // Label returns Title if set, otherwise Name.
 func (d Def) Label() string { return cmp.Or(d.Title, d.Name) }
 
-// Sign returns the emoji icon for d.Icon, defaulting to a gear icon.
+// Sign returns the emoji the server puts before a call of d in its own chat app and API stream output, a gear when d has no icon.
 func (d Def) Sign() string {
 	return IconSign(d.Icon)
 }
@@ -357,7 +359,7 @@ func (d Def) SubjectOf(arguments string) string {
 	return strs.Line(first)
 }
 
-// Groups returns a map of toolset name to UI group heading, falling back to title-cased toolset names.
+// Groups returns a map of toolset name to group heading, falling back to title-cased toolset names.
 func Groups(defs []Def) map[string]string {
 	groups := map[string]string{}
 	for _, def := range defs {
@@ -477,7 +479,7 @@ type Call struct {
 	// them to go out as a voice message.
 	Made  []string
 	Voice bool
-	// Reports incremental progress (progress, optional total, status message) when a UI is watching.
+	// Reports incremental progress (progress, optional total, status message) when a client is watching.
 	Progress func(progress float64, total *float64, message string)
 	// Precomputed approval decision from Def.Prepare (nil evaluates approval at execution time).
 	Prepared *Prepared
@@ -707,7 +709,7 @@ type Notice struct {
 	Kind string
 	// Coalescing key (newer queued notices replace older notices with the same key).
 	Key string
-	// Marks early background diagnostics that silent UIs can hide.
+	// Marks early background diagnostics, which a client may leave out of what it shows.
 	Diagnostic bool
 	// True if this notice resumes an idle session automatically (e.g., awaited process exit).
 	Resumes bool
@@ -790,8 +792,16 @@ func beatAge(elapsed time.Duration) string {
 	return strconv.Itoa(hours) + "h"
 }
 
+// Registrant is a feature that offers tools.
 type Registrant interface {
 	Tools() []Def
+}
+
+// Recorder is implemented by registrants that describe tools a transport runs on its own and records in session history, such as the
+// built-in steps of an agent program a transport drives. Their definitions describe stored calls and results, and are never offered to
+// a model, listed among a profile's tools, or run.
+type Recorder interface {
+	Recorded() []Def
 }
 
 // Watcher receives a notification before each tool call executes, with the call's context so work it does for the call ends with it.
@@ -980,14 +990,33 @@ func (r *Registry) Tools() []Def {
 	return defs
 }
 
-// Def returns the definition for the named tool, or false if not registered.
+// Def returns the definition for the named tool, or false if not registered. A name no registrant offers is looked up among the
+// recorded tools, so calls a transport ran on its own are described too.
 func (r *Registry) Def(name string) (Def, bool) {
-	for _, def := range r.root().Tools() {
+	root := r.root()
+	for _, def := range root.Tools() {
+		if def.Name == name {
+			return def, true
+		}
+	}
+	for _, def := range root.Recorded() {
 		if def.Name == name {
 			return def, true
 		}
 	}
 	return Def{}, false
+}
+
+// Recorded returns the definitions the recorders of r and of its nested registries describe, in registration order. A nested *Registry
+// is a Recorder itself, so the walk covers every level.
+func (r *Registry) Recorded() []Def {
+	var defs []Def
+	for _, registrant := range r.registrants {
+		if recorder, ok := registrant.(Recorder); ok {
+			defs = append(defs, recorder.Recorded()...)
+		}
+	}
+	return defs
 }
 
 // Prepare initializes Preparer registrants with the session's environment and settings.
@@ -1241,7 +1270,7 @@ func ConsentOf(env *Env) packages.Consent {
 		case env.Approve != nil:
 			return env.Approve(ctx, about, "install:"+program)
 		}
-		return errors.New("Install " + program + " in /programs.")
+		return errors.New("Install " + program + " with /programs install " + program + ".")
 	}
 }
 
@@ -1670,9 +1699,15 @@ func Property(kind, description string) map[string]any {
 	return map[string]any{"type": kind, "description": description}
 }
 
+// ErrorResult encodes err as the single-line JSON result {"error": "..."}, leaving <, > and & as written (as JSON does), so the model
+// reads a refusal's placeholders and the commands it quotes as they are, not as <, > and &.
 func ErrorResult(err error) string {
-	result, _ := json.Marshal(map[string]string{"error": err.Error()})
-	return string(result)
+	var out bytes.Buffer
+	encoder := json.NewEncoder(&out)
+	encoder.SetEscapeHTML(false)
+	// A map of strings always encodes: invalid UTF-8 becomes U+FFFD.
+	_ = encoder.Encode(map[string]string{"error": err.Error()})
+	return strings.TrimSuffix(out.String(), "\n")
 }
 
 // JSON encodes value as compact single-line JSON with unescaped HTML, or an ErrorResult on failure.
@@ -1718,25 +1753,47 @@ func Unwrapped(result string) string {
 	return rest
 }
 
-// Prefix identifying deduplicated repeat-result notices generated by Repeated.
-const repeatLead = "[icebath note: this result is byte-identical to the "
+// Parts of the deduplicated repeat-result notice Repeated writes and Repeat reads.
+const (
+	repeatLead    = "[icebath note: this result is byte-identical to the "
+	repeatEarlier = " result earlier this turn"
+	repeatRef     = " (tool_call_id "
+	repeatRest    = ". Refer to that result. It has not changed. Args: "
+	repeatKept    = "\n[The referenced result was persisted to: "
+	repeatKeptEnd = ". Page through it with read_file if you need the full content.]"
+)
 
 // Repeated returns a compact model notice referencing an earlier byte-identical result in the same turn.
 func Repeated(tool, first, args, spilled string) string {
 	ref := ""
 	if first != "" {
-		ref = fmt.Sprintf(" (tool_call_id %s)", first)
+		ref = repeatRef + first + ")"
 	}
-	note := fmt.Sprintf(repeatLead+"%s result earlier this turn%s. Refer to that result. It has not changed. Args: %s]", tool, ref, args)
+	note := repeatLead + tool + repeatEarlier + ref + repeatRest + args + "]"
 	if spilled != "" {
-		note += fmt.Sprintf("\n[The referenced result was persisted to: %s. Page through it with read_file if you need the full content.]", spilled)
+		note += repeatKept + spilled + repeatKeptEnd
 	}
 	return note
 }
 
-// Repeat reports whether result is a deduplication notice created by Repeated.
-func Repeat(result string) bool {
-	return strings.HasPrefix(strings.TrimSpace(result), repeatLead)
+// Repeat reports whether result is a notice Repeated wrote in place of a byte-identical repeat, and returns the tool_call_id of the
+// earlier result and the file holding that result's whole output, each empty when the notice names none.
+func Repeat(result string) (first, spilled string, ok bool) {
+	note := strings.TrimSpace(result)
+	if !strings.HasPrefix(note, repeatLead) {
+		return "", "", false
+	}
+	// A tool name holds no space, so the first "result earlier this turn" follows it, and the call ID comes right after that.
+	rest := note[len(repeatLead):]
+	if at := strings.Index(rest, repeatEarlier); at >= 0 {
+		if after, named := strings.CutPrefix(rest[at+len(repeatEarlier):], repeatRef); named {
+			first, _, _ = strings.Cut(after, ")"+repeatRest)
+		}
+	}
+	if at := strings.LastIndex(note, repeatKept); at >= 0 && strings.HasSuffix(note, repeatKeptEnd) {
+		spilled = strings.TrimSuffix(note[at+len(repeatKept):], repeatKeptEnd)
+	}
+	return strings.TrimSpace(first), strings.TrimSpace(spilled), true
 }
 
 func Failed(result string) bool {

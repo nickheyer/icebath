@@ -124,7 +124,7 @@ var (
 		"the write was not saved."}
 	// ErrExportTooLarge indicates a bounded JSON export exceeded MaxExportMessages.
 	ErrExportTooLarge = &Kind{parent: ErrPersistence, code: connect.CodeFailedPrecondition, text: "The session exceeds " +
-		"the JSON export message limit. Export it as Markdown with Export in /storage, or raise Export limit there."}
+		"the JSON export message limit. Export it as Markdown with /storage export, or raise sessions.max_export_messages in /settings."}
 	// ErrUnsupported indicates the active storage engine does not support the requested capability.
 	ErrUnsupported = &Kind{parent: ErrPersistence, code: connect.CodeUnimplemented, text: "The active session storage does not " +
 		"support that, so the request did not run."}
@@ -189,8 +189,8 @@ type ExportTooLarge struct {
 }
 
 func (e *ExportTooLarge) Error() string {
-	return fmt.Sprintf("Session %s has more than %s messages (the JSON export limit). Export it as Markdown with Export in /storage, "+
-		"or raise Export limit there.", e.Session, strs.Number(float64(e.Limit)))
+	return fmt.Sprintf("Session %s has more than %s messages (the JSON export limit). Export it as Markdown with /storage export, "+
+		"or raise sessions.max_export_messages in /settings.", e.Session, strs.Number(float64(e.Limit)))
 }
 
 func (e *ExportTooLarge) Is(target error) bool { return ErrExportTooLarge.Is(target) }

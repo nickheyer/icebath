@@ -3,6 +3,8 @@ package server
 import (
 	"context"
 	"errors"
+	"maps"
+	"slices"
 	"time"
 
 	"connectrpc.com/connect/v2"
@@ -18,6 +20,10 @@ type service struct {
 	config   *config.Config
 	terminal *terminal.Terminal
 	windows  *server.Windows
+	// Answers of the requests that carried a request ID
+	killed   server.Receipts[*terminalv1.KillResponse]
+	stopped  server.Receipts[*terminalv1.StopResponse]
+	answered server.Receipts[*terminalv1.AnswerSudoResponse]
 }
 
 func Register(host *server.Server, cfg *config.Config, t *terminal.Terminal) {
@@ -37,7 +43,8 @@ func (s *service) Guards() map[string]string {
 	return map[string]string{terminalv1connect.BackendServiceUseProcedure: server.CanLower}
 }
 
-// List returns processes belonging to the requested profile (or the active/window profile when omitted), excluding processes from other profiles even within the same session.
+// List returns the processes of the requested profile (the connection's profile, then the active one, when omitted), never those of
+// another profile, even within the same session.
 func (s *service) List(ctx context.Context, request *terminalv1.ListRequest) (*terminalv1.ListResponse, error) {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {
@@ -50,19 +57,91 @@ func (s *service) List(ctx context.Context, request *terminalv1.ListRequest) (*t
 		}
 		return response, nil
 	}
-	if session := request.GetSessionId(); session != "" {
-		// A session's processes include those started before a compression and those of its subagents.
-		for _, view := range s.terminal.Jobs.Family(cfg, session) {
-			response.Processes = append(response.Processes, process(view))
-		}
-		return response, nil
-	}
-	for _, view := range s.terminal.Jobs.Views("") {
-		if view.Of(cfg) {
-			response.Processes = append(response.Processes, process(view))
-		}
+	for _, view := range s.listed(cfg, request.GetSessionId()) {
+		response.Processes = append(response.Processes, process(view))
 	}
 	return response, nil
+}
+
+// listed returns the processes of cfg's profile, or of session when it is not empty. A session's processes include those started before
+// a compression and those of its subagents.
+func (s *service) listed(cfg *config.Config, session string) []terminal.View {
+	if session != "" {
+		return s.terminal.Jobs.Family(cfg, session)
+	}
+	var views []terminal.View
+	for _, view := range s.terminal.Jobs.Views("") {
+		if view.Of(cfg) {
+			views = append(views, view)
+		}
+	}
+	return views
+}
+
+// Watch streams the changes of the process list of a profile or a session (see WatchRequest). It reads the list again each time the
+// jobs signal a change and sends only what differs from what the client was last told, so a burst of changes costs one read and a
+// process that starts and ends between two reads is still told as started and then ended.
+func (s *service) Watch(ctx context.Context, request *terminalv1.WatchRequest, stream terminalv1connect.ProcessServiceWatchServerStream) error {
+	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
+	if err != nil {
+		return err
+	}
+	// Signals start before the first read, so a change that lands between the two still wakes the stream.
+	changed, stop := s.terminal.Jobs.Watching()
+	defer stop()
+	known := map[string]terminal.View{}
+	for first := true; ; first = false {
+		views := s.listed(cfg, request.GetSessionId())
+		current := make(map[string]terminal.View, len(views))
+		var events []*terminalv1.WatchResponse
+		for _, view := range views {
+			current[view.ID] = view
+			events = append(events, told(known, view)...)
+		}
+		for _, id := range slices.Sorted(maps.Keys(known)) {
+			if _, kept := current[id]; !kept {
+				events = append(events, &terminalv1.WatchResponse{Event: &terminalv1.WatchResponse_Removed{Removed: process(known[id])}})
+			}
+		}
+		if first {
+			events = append(events, &terminalv1.WatchResponse{Event: &terminalv1.WatchResponse_Listed{Listed: true}})
+		}
+		for _, event := range events {
+			if err := stream.Send(event); err != nil {
+				// A client that left ends the stream as a disconnect, not as a failure.
+				if ctx.Err() != nil {
+					return nil
+				}
+				return err
+			}
+		}
+		known = current
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-changed:
+		}
+	}
+}
+
+// told returns the events that tell a client view, given what it was told before (known): a start, an end, a move to another session,
+// a closed live view, or nothing when nothing changed.
+func told(known map[string]terminal.View, view terminal.View) []*terminalv1.WatchResponse {
+	was, seen := known[view.ID]
+	var out []*terminalv1.WatchResponse
+	switch {
+	case !seen:
+		out = append(out, &terminalv1.WatchResponse{Event: &terminalv1.WatchResponse_Started{Started: process(view)}})
+	case was.Session != view.Session:
+		out = append(out, &terminalv1.WatchResponse{Event: &terminalv1.WatchResponse_Moved{Moved: process(view)}})
+	}
+	if view.Status != "running" && (!seen || was.Status == "running") {
+		out = append(out, &terminalv1.WatchResponse{Event: &terminalv1.WatchResponse_Ended{Ended: process(view)}})
+	}
+	if seen && view.Hides > was.Hides {
+		out = append(out, &terminalv1.WatchResponse{Event: &terminalv1.WatchResponse_Hidden{Hidden: process(view)}})
+	}
+	return out
 }
 
 // process converts a terminal job view to its protobuf representation.
@@ -95,12 +174,15 @@ func (s *service) Kill(ctx context.Context, request *terminalv1.KillRequest) (*t
 	if err != nil {
 		return nil, err
 	}
-	view, ok := s.terminal.Jobs.Find(cfg, request.GetId())
-	if !ok {
-		return &terminalv1.KillResponse{Status: "not_found", Error: "No background process found with ID " + request.GetId() + "."}, nil
-	}
-	report := s.terminal.Jobs.Kill(ctx, cfg, "", view.ID, "process.kill", false)
-	return &terminalv1.KillResponse{Status: report.Status, Error: report.Error}, nil
+	return s.killed.Once(ctx, cfg.Profile()+"\x00"+request.GetId(), request.GetRequestId(), func() (*terminalv1.KillResponse, error) {
+		view, ok := s.terminal.Jobs.Find(cfg, request.GetId())
+		if !ok {
+			return &terminalv1.KillResponse{Status: "not_found", Error: "No background process found with ID " + request.GetId() + "."}, nil
+		}
+		// A kill once begun runs to its end, so a request sent again after a lost connection reads how it ended.
+		report := s.terminal.Jobs.Kill(context.WithoutCancel(ctx), cfg, "", view.ID, "process.kill", false)
+		return &terminalv1.KillResponse{Status: report.Status, Error: report.Error}, nil
+	})
 }
 
 // Follow streams a background process's output from the requested offset until the process ends, the agent asks clients to stop
@@ -142,5 +224,9 @@ func (s *service) Stop(ctx context.Context, request *terminalv1.StopRequest) (*t
 	if session == "" {
 		return nil, connect.NewError(connect.CodeInvalidArgument, "Name the session whose background processes should stop.")
 	}
-	return &terminalv1.StopResponse{Killed: int32(s.terminal.Jobs.KillFamily(ctx, cfg, session, "process.stop", false))}, nil
+	return s.stopped.Once(ctx, cfg.Profile()+"\x00"+session, request.GetRequestId(), func() (*terminalv1.StopResponse, error) {
+		// The kills once begun run to their end, so a request sent again after a lost connection reads how many stopped.
+		killed := s.terminal.Jobs.KillFamily(context.WithoutCancel(ctx), cfg, session, "process.stop", false)
+		return &terminalv1.StopResponse{Killed: int32(killed)}, nil
+	})
 }

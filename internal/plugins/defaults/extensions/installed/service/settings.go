@@ -44,7 +44,7 @@ func voiceSections(guest *extensions.Guest) []config.Section {
 			Order: (len(voices) + 1) * 10, Into: extensionsconfig.Key}
 		if spec.GetLists() {
 			section.Settings = append(section.Settings, config.Setting{Key: key + "." + pickedVoice, Title: "Voice",
-				About: "Voice used by " + title + ".", Help: "Check the Voice page for available voices.", Default: "",
+				About: "Voice used by " + title + ".", Help: "The name or ID of a voice " + title + " offers.", Default: "",
 				Empty: true})
 		}
 		if models := spec.GetModels(); len(models) > 0 {

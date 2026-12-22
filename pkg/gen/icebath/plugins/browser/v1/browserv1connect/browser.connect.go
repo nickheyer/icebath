@@ -46,44 +46,50 @@ const (
 var (
 	browserServiceStatusSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_browser_v1_browser_proto.Services().ByName("BrowserService").Methods().ByName("Status"),
-			Procedure:  BrowserServiceStatusProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_browser_v1_browser_proto.Services().ByName("BrowserService").Methods().ByName("Status"),
+			Procedure:        BrowserServiceStatusProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	browserServiceConnectSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeServer,
-			Schema:     v1.File_icebath_plugins_browser_v1_browser_proto.Services().ByName("BrowserService").Methods().ByName("Connect"),
-			Procedure:  BrowserServiceConnectProcedure,
+			StreamType:       connect.StreamTypeServer,
+			Schema:           v1.File_icebath_plugins_browser_v1_browser_proto.Services().ByName("BrowserService").Methods().ByName("Connect"),
+			Procedure:        BrowserServiceConnectProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	browserServiceDisconnectSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_browser_v1_browser_proto.Services().ByName("BrowserService").Methods().ByName("Disconnect"),
-			Procedure:  BrowserServiceDisconnectProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_browser_v1_browser_proto.Services().ByName("BrowserService").Methods().ByName("Disconnect"),
+			Procedure:        BrowserServiceDisconnectProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	browserServiceCloseProfileSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_browser_v1_browser_proto.Services().ByName("BrowserService").Methods().ByName("CloseProfile"),
-			Procedure:  BrowserServiceCloseProfileProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_browser_v1_browser_proto.Services().ByName("BrowserService").Methods().ByName("CloseProfile"),
+			Procedure:        BrowserServiceCloseProfileProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	browserServiceServicesSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_browser_v1_browser_proto.Services().ByName("BrowserService").Methods().ByName("Services"),
-			Procedure:  BrowserServiceServicesProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_browser_v1_browser_proto.Services().ByName("BrowserService").Methods().ByName("Services"),
+			Procedure:        BrowserServiceServicesProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	browserServiceInstalledSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_browser_v1_browser_proto.Services().ByName("BrowserService").Methods().ByName("Installed"),
-			Procedure:  BrowserServiceInstalledProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_browser_v1_browser_proto.Services().ByName("BrowserService").Methods().ByName("Installed"),
+			Procedure:        BrowserServiceInstalledProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	browserServiceCodesSpec = sync.OnceValue(func() connect.Spec {
@@ -95,9 +101,10 @@ var (
 	})
 	browserServiceCodeSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_browser_v1_browser_proto.Services().ByName("BrowserService").Methods().ByName("Code"),
-			Procedure:  BrowserServiceCodeProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_browser_v1_browser_proto.Services().ByName("BrowserService").Methods().ByName("Code"),
+			Procedure:        BrowserServiceCodeProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 )
@@ -106,19 +113,24 @@ var (
 type BrowserServiceClient interface {
 	// Returns the attached browser endpoint, or disconnected status when launching managed browsers.
 	Status(context.Context, *v1.StatusRequest) (*v1.StatusResponse, error)
-	// Connects to or launches a debuggable browser at the target address and saves the endpoint in profile settings.
+	// Connects to or launches a debuggable browser at the target address and saves the endpoint in profile settings. Only a client on
+	// the server's computer connects one, for a profile that is not hosted; any other caller is refused with PermissionDenied.
 	Connect(context.Context, *v1.ConnectRequest) (BrowserServiceConnectClientStream, error)
 	// Detaches browser tools from the current endpoint and clears the saved address.
 	Disconnect(context.Context, *v1.DisconnectRequest) (*v1.DisconnectResponse, error)
-	// Closes the user's local browser so its profile data and sessions can be copied for agent use.
+	// Closes the user's local browser so its profile data and sessions can be copied for agent use. Only a client on the server's
+	// computer closes one, for a profile that is not hosted; any other caller is refused with PermissionDenied. A request sent again
+	// with the same request_id gets the first answer and does nothing twice.
 	CloseProfile(context.Context, *v1.CloseProfileRequest) (*v1.CloseProfileResponse, error)
 	// Lists local, cloud, and managed browser providers with their configuration status.
 	Services(context.Context, *v1.ServicesRequest) (*v1.ServicesResponse, error)
 	// Lists browsers installed on the server host and profiles available in the default browser.
 	Installed(context.Context, *v1.InstalledRequest) (*v1.InstalledResponse, error)
-	// Offers this client as the private one-time code prompt for an agent session while the stream stays open, streaming each code request the session's browser vault makes and each request's end.
+	// Offers this client as the private one-time code prompt for an agent session while the stream stays open, streaming each code
+	// request the session's browser vault makes and each request's end.
 	Codes(context.Context, *v1.CodesRequest) (BrowserServiceCodesClientStream, error)
 	// Delivers the one-time code for a pending request; the code goes straight to the waiting browser vault and is never stored or shown.
+	// A request sent again with the same request_id gets the first answer and does nothing twice.
 	Code(context.Context, *v1.CodeRequest) (*v1.CodeReply, error)
 }
 
@@ -173,19 +185,24 @@ func (s BrowserServiceCodesClientStream) Close() error {
 type BrowserServiceHandler interface {
 	// Returns the attached browser endpoint, or disconnected status when launching managed browsers.
 	Status(context.Context, *v1.StatusRequest) (*v1.StatusResponse, error)
-	// Connects to or launches a debuggable browser at the target address and saves the endpoint in profile settings.
+	// Connects to or launches a debuggable browser at the target address and saves the endpoint in profile settings. Only a client on
+	// the server's computer connects one, for a profile that is not hosted; any other caller is refused with PermissionDenied.
 	Connect(context.Context, *v1.ConnectRequest, BrowserServiceConnectServerStream) error
 	// Detaches browser tools from the current endpoint and clears the saved address.
 	Disconnect(context.Context, *v1.DisconnectRequest) (*v1.DisconnectResponse, error)
-	// Closes the user's local browser so its profile data and sessions can be copied for agent use.
+	// Closes the user's local browser so its profile data and sessions can be copied for agent use. Only a client on the server's
+	// computer closes one, for a profile that is not hosted; any other caller is refused with PermissionDenied. A request sent again
+	// with the same request_id gets the first answer and does nothing twice.
 	CloseProfile(context.Context, *v1.CloseProfileRequest) (*v1.CloseProfileResponse, error)
 	// Lists local, cloud, and managed browser providers with their configuration status.
 	Services(context.Context, *v1.ServicesRequest) (*v1.ServicesResponse, error)
 	// Lists browsers installed on the server host and profiles available in the default browser.
 	Installed(context.Context, *v1.InstalledRequest) (*v1.InstalledResponse, error)
-	// Offers this client as the private one-time code prompt for an agent session while the stream stays open, streaming each code request the session's browser vault makes and each request's end.
+	// Offers this client as the private one-time code prompt for an agent session while the stream stays open, streaming each code
+	// request the session's browser vault makes and each request's end.
 	Codes(context.Context, *v1.CodesRequest, BrowserServiceCodesServerStream) error
 	// Delivers the one-time code for a pending request; the code goes straight to the waiting browser vault and is never stored or shown.
+	// A request sent again with the same request_id gets the first answer and does nothing twice.
 	Code(context.Context, *v1.CodeRequest) (*v1.CodeReply, error)
 }
 

@@ -7,6 +7,7 @@
 package browserv1
 
 import (
+	_ "github.com/nickheyer/icebath/v2/pkg/gen/icebath/options/v1"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	reflect "reflect"
@@ -61,8 +62,10 @@ func (*InstalledRequest) Descriptor() ([]byte, []int) {
 // Browser binary detected on the host machine.
 type Program struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Title string                 `protobuf:"bytes,1,opt,name=title,proto3" json:"title,omitempty"`
-	Path  string                 `protobuf:"bytes,2,opt,name=path,proto3" json:"path,omitempty"`
+	// Human-readable name of the browser.
+	Title string `protobuf:"bytes,1,opt,name=title,proto3" json:"title,omitempty"`
+	// Path of its program.
+	Path string `protobuf:"bytes,2,opt,name=path,proto3" json:"path,omitempty"`
 	// Identifier accepted by CloseProfile (for example, "chrome" or "brave").
 	Key           string `protobuf:"bytes,3,opt,name=key,proto3" json:"key,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -184,11 +187,14 @@ func (x *OwnProfile) GetLast() bool {
 	return false
 }
 
+// The browsers installed on the server's computer.
 type InstalledResponse struct {
-	state    protoimpl.MessageState `protogen:"open.v1"`
-	Programs []*Program             `protobuf:"bytes,1,rep,name=programs,proto3" json:"programs,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Every browser found.
+	Programs []*Program `protobuf:"bytes,1,rep,name=programs,proto3" json:"programs,omitempty"`
 	// Display name of the default browser; empty if unrecognized.
-	Browser       string        `protobuf:"bytes,2,opt,name=browser,proto3" json:"browser,omitempty"`
+	Browser string `protobuf:"bytes,2,opt,name=browser,proto3" json:"browser,omitempty"`
+	// Profiles of the default browser.
 	Profiles      []*OwnProfile `protobuf:"bytes,3,rep,name=profiles,proto3" json:"profiles,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -245,9 +251,11 @@ func (x *InstalledResponse) GetProfiles() []*OwnProfile {
 	return nil
 }
 
+// Asks where the agent's browser can run.
 type ServicesRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Profile       string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Profile name; defaults to the active profile when empty.
+	Profile       string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -293,19 +301,22 @@ func (x *ServicesRequest) GetProfile() string {
 type Service struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Provider identifier assigned to browser.cloud_provider.
-	Name  string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	// Human-readable name of the backend.
 	Title string `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
+	// One-line summary of the backend.
 	About string `protobuf:"bytes,3,opt,name=about,proto3" json:"about,omitempty"`
 	// Human-readable readiness label (for example, "Ready" or "Needs an API key").
 	State string `protobuf:"bytes,4,opt,name=state,proto3" json:"state,omitempty"`
-	Ready bool   `protobuf:"varint,5,opt,name=ready,proto3" json:"ready,omitempty"`
+	// True if the backend is ready to use.
+	Ready bool `protobuf:"varint,5,opt,name=ready,proto3" json:"ready,omitempty"`
 	// Configuration section key for this provider; empty if none exists.
 	Section string `protobuf:"bytes,6,opt,name=section,proto3" json:"section,omitempty"`
 	// True if this backend is currently active.
 	Chosen bool `protobuf:"varint,7,opt,name=chosen,proto3" json:"chosen,omitempty"`
 	// Additional config keys outside the provider's section, such as shared account credentials.
 	Keys []string `protobuf:"bytes,8,rep,name=keys,proto3" json:"keys,omitempty"`
-	// Display group ("this computer", cloud services, or external tool-bringing browsers).
+	// Group the backend belongs to ("this computer", cloud services, or external tool-bringing browsers).
 	Group string `protobuf:"bytes,9,opt,name=group,proto3" json:"group,omitempty"`
 	// Live viewer URL for inspecting the remote browser; empty if unavailable.
 	Watch string `protobuf:"bytes,10,opt,name=watch,proto3" json:"watch,omitempty"`
@@ -422,9 +433,11 @@ func (x *Service) GetCost() string {
 	return ""
 }
 
+// Where the agent's browser can run.
 type ServicesResponse struct {
-	state    protoimpl.MessageState `protogen:"open.v1"`
-	Services []*Service             `protobuf:"bytes,1,rep,name=services,proto3" json:"services,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Every backend, grouped.
+	Services []*Service `protobuf:"bytes,1,rep,name=services,proto3" json:"services,omitempty"`
 	// Configured browser.cloud_provider value; empty when auto-selected from credentials.
 	Chosen        string `protobuf:"bytes,2,opt,name=chosen,proto3" json:"chosen,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -475,6 +488,7 @@ func (x *ServicesResponse) GetChosen() string {
 	return ""
 }
 
+// Asks whether the agent's browser tools are attached to a browser of the user's.
 type StatusRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Profile name; defaults to the active profile when empty.
@@ -520,9 +534,11 @@ func (x *StatusRequest) GetProfile() string {
 	return ""
 }
 
+// Whether the agent's browser tools are attached to a browser of the user's.
 type StatusResponse struct {
-	state     protoimpl.MessageState `protogen:"open.v1"`
-	Connected bool                   `protobuf:"varint,1,opt,name=connected,proto3" json:"connected,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// True if they are attached.
+	Connected bool `protobuf:"varint,1,opt,name=connected,proto3" json:"connected,omitempty"`
 	// Attached endpoint URL with credentials redacted.
 	Url string `protobuf:"bytes,2,opt,name=url,proto3" json:"url,omitempty"`
 	// Environment variable overriding the configured endpoint; empty if unset.
@@ -582,9 +598,11 @@ func (x *StatusResponse) GetVariable() string {
 	return ""
 }
 
+// Attaches the agent's browser tools to a browser of the user's.
 type ConnectRequest struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Profile name; defaults to the active profile when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	// Browser debugging address; defaults to the local debugging port when empty.
 	Url           string `protobuf:"bytes,2,opt,name=url,proto3" json:"url,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -638,6 +656,8 @@ func (x *ConnectRequest) GetUrl() string {
 // Connection progress update or final result.
 type ConnectEvent struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
+	// What the event carries.
+	//
 	// Types that are valid to be assigned to Event:
 	//
 	//	*ConnectEvent_Progress
@@ -707,10 +727,12 @@ type isConnectEvent_Event interface {
 }
 
 type ConnectEvent_Progress struct {
+	// A step of the connection.
 	Progress *Progress `protobuf:"bytes,1,opt,name=progress,proto3,oneof"`
 }
 
 type ConnectEvent_Connected struct {
+	// The outcome, sent last.
 	Connected *Connected `protobuf:"bytes,2,opt,name=connected,proto3,oneof"`
 }
 
@@ -718,9 +740,11 @@ func (*ConnectEvent_Progress) isConnectEvent_Event() {}
 
 func (*ConnectEvent_Connected) isConnectEvent_Event() {}
 
+// One step of a connection.
 type Progress struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Message string                 `protobuf:"bytes,1,opt,name=message,proto3" json:"message,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// What happened.
+	Message string `protobuf:"bytes,1,opt,name=message,proto3" json:"message,omitempty"`
 	// Log severity ("info" or "error").
 	Level         string `protobuf:"bytes,2,opt,name=level,proto3" json:"level,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -771,6 +795,7 @@ func (x *Progress) GetLevel() string {
 	return ""
 }
 
+// The outcome of a connection.
 type Connected struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// True if browser tools are now attached.
@@ -834,9 +859,11 @@ func (x *Connected) GetNote() string {
 	return ""
 }
 
+// Detaches the agent's browser tools from the user's browser.
 type DisconnectRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Profile       string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Profile name; defaults to the active profile when empty.
+	Profile       string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -878,6 +905,7 @@ func (x *DisconnectRequest) GetProfile() string {
 	return ""
 }
 
+// The outcome of a disconnect.
 type DisconnectResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Summary of the disconnect outcome.
@@ -932,6 +960,7 @@ func (x *DisconnectResponse) GetHeld() bool {
 	return false
 }
 
+// Offers this client as the one-time code prompt of a session.
 type CodesRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Agent session whose one-time code requests this client collects.
@@ -990,7 +1019,8 @@ func (x *CodesRequest) GetProfile() string {
 type CodeAsk struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Request ID passed to Code.
-	Id      string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	Id string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	// Session whose browser asks for the code.
 	Session string `protobuf:"bytes,2,opt,name=session,proto3" json:"session,omitempty"`
 	// Host of the page that asks for the code.
 	Site string `protobuf:"bytes,3,opt,name=site,proto3" json:"site,omitempty"`
@@ -1085,12 +1115,18 @@ func (x *CodeAsk) GetProfile() string {
 	return ""
 }
 
+// Answers a one-time code request.
 type CodeRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Id    string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	Code  string                 `protobuf:"bytes,2,opt,name=code,proto3" json:"code,omitempty"`
+	// Request ID from CodeAsk.
+	Id string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	// The code the user received.
+	Code string `protobuf:"bytes,2,opt,name=code,proto3" json:"code,omitempty"`
 	// Profile of the session whose request the code answers; defaults to the active profile when empty.
-	Profile       string `protobuf:"bytes,3,opt,name=profile,proto3" json:"profile,omitempty"`
+	Profile string `protobuf:"bytes,3,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,4,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1146,6 +1182,14 @@ func (x *CodeRequest) GetProfile() string {
 	return ""
 }
 
+func (x *CodeRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+// Whether the code reached the waiting browser vault.
 type CodeReply struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// False when the request already ended or the code was empty, in which case nothing was entered.
@@ -1191,11 +1235,16 @@ func (x *CodeReply) GetAccepted() bool {
 	return false
 }
 
+// Closes the user's own browser on the server's computer.
 type CloseProfileRequest struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Profile name; defaults to the active profile when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	// Target browser key (chrome, chromium, brave, brave-origin, or edge); defaults to the system default browser when empty.
-	Browser       string `protobuf:"bytes,2,opt,name=browser,proto3" json:"browser,omitempty"`
+	Browser string `protobuf:"bytes,2,opt,name=browser,proto3" json:"browser,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,3,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1244,10 +1293,20 @@ func (x *CloseProfileRequest) GetBrowser() string {
 	return ""
 }
 
+func (x *CloseProfileRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+// The outcome of closing the user's browser.
 type CloseProfileResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Closed        bool                   `protobuf:"varint,1,opt,name=closed,proto3" json:"closed,omitempty"`
-	Message       string                 `protobuf:"bytes,2,opt,name=message,proto3" json:"message,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// True if the browser was closed.
+	Closed bool `protobuf:"varint,1,opt,name=closed,proto3" json:"closed,omitempty"`
+	// Sentence saying what happened.
+	Message       string `protobuf:"bytes,2,opt,name=message,proto3" json:"message,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1300,7 +1359,7 @@ var File_icebath_plugins_browser_v1_browser_proto protoreflect.FileDescriptor
 
 const file_icebath_plugins_browser_v1_browser_proto_rawDesc = "" +
 	"\n" +
-	"(icebath/plugins/browser/v1/browser.proto\x12\x1aicebath.plugins.browser.v1\"\x12\n" +
+	"(icebath/plugins/browser/v1/browser.proto\x12\x1aicebath.plugins.browser.v1\x1a icebath/options/v1/options.proto\"\x12\n" +
 	"\x10InstalledRequest\"E\n" +
 	"\aProgram\x12\x14\n" +
 	"\x05title\x18\x01 \x01(\tR\x05title\x12\x12\n" +
@@ -1368,29 +1427,33 @@ const file_icebath_plugins_browser_v1_browser_proto_rawDesc = "" +
 	"\x04hint\x18\x04 \x01(\tR\x04hint\x12\x1a\n" +
 	"\bdeadline\x18\x05 \x01(\x01R\bdeadline\x12\x14\n" +
 	"\x05ended\x18\x06 \x01(\bR\x05ended\x12\x18\n" +
-	"\aprofile\x18\a \x01(\tR\aprofile\"K\n" +
+	"\aprofile\x18\a \x01(\tR\aprofile\"j\n" +
 	"\vCodeRequest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04code\x18\x02 \x01(\tR\x04code\x12\x18\n" +
-	"\aprofile\x18\x03 \x01(\tR\aprofile\"'\n" +
+	"\aprofile\x18\x03 \x01(\tR\aprofile\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x04 \x01(\tR\trequestId\"'\n" +
 	"\tCodeReply\x12\x1a\n" +
-	"\baccepted\x18\x01 \x01(\bR\baccepted\"I\n" +
+	"\baccepted\x18\x01 \x01(\bR\baccepted\"h\n" +
 	"\x13CloseProfileRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x18\n" +
-	"\abrowser\x18\x02 \x01(\tR\abrowser\"H\n" +
+	"\abrowser\x18\x02 \x01(\tR\abrowser\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x03 \x01(\tR\trequestId\"H\n" +
 	"\x14CloseProfileResponse\x12\x16\n" +
 	"\x06closed\x18\x01 \x01(\bR\x06closed\x12\x18\n" +
-	"\amessage\x18\x02 \x01(\tR\amessage2\xb7\x06\n" +
-	"\x0eBrowserService\x12_\n" +
-	"\x06Status\x12).icebath.plugins.browser.v1.StatusRequest\x1a*.icebath.plugins.browser.v1.StatusResponse\x12a\n" +
-	"\aConnect\x12*.icebath.plugins.browser.v1.ConnectRequest\x1a(.icebath.plugins.browser.v1.ConnectEvent0\x01\x12k\n" +
+	"\amessage\x18\x02 \x01(\tR\amessage2\xe6\x06\n" +
+	"\x0eBrowserService\x12d\n" +
+	"\x06Status\x12).icebath.plugins.browser.v1.StatusRequest\x1a*.icebath.plugins.browser.v1.StatusResponse\"\x03\x90\x02\x01\x12f\n" +
+	"\aConnect\x12*.icebath.plugins.browser.v1.ConnectRequest\x1a(.icebath.plugins.browser.v1.ConnectEvent\"\x03\x90\x02\x020\x01\x12t\n" +
 	"\n" +
-	"Disconnect\x12-.icebath.plugins.browser.v1.DisconnectRequest\x1a..icebath.plugins.browser.v1.DisconnectResponse\x12q\n" +
-	"\fCloseProfile\x12/.icebath.plugins.browser.v1.CloseProfileRequest\x1a0.icebath.plugins.browser.v1.CloseProfileResponse\x12e\n" +
-	"\bServices\x12+.icebath.plugins.browser.v1.ServicesRequest\x1a,.icebath.plugins.browser.v1.ServicesResponse\x12h\n" +
-	"\tInstalled\x12,.icebath.plugins.browser.v1.InstalledRequest\x1a-.icebath.plugins.browser.v1.InstalledResponse\x12X\n" +
-	"\x05Codes\x12(.icebath.plugins.browser.v1.CodesRequest\x1a#.icebath.plugins.browser.v1.CodeAsk0\x01\x12V\n" +
-	"\x04Code\x12'.icebath.plugins.browser.v1.CodeRequest\x1a%.icebath.plugins.browser.v1.CodeReplyB\x87\x02\n" +
+	"Disconnect\x12-.icebath.plugins.browser.v1.DisconnectRequest\x1a..icebath.plugins.browser.v1.DisconnectResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12z\n" +
+	"\fCloseProfile\x12/.icebath.plugins.browser.v1.CloseProfileRequest\x1a0.icebath.plugins.browser.v1.CloseProfileResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12j\n" +
+	"\bServices\x12+.icebath.plugins.browser.v1.ServicesRequest\x1a,.icebath.plugins.browser.v1.ServicesResponse\"\x03\x90\x02\x01\x12q\n" +
+	"\tInstalled\x12,.icebath.plugins.browser.v1.InstalledRequest\x1a-.icebath.plugins.browser.v1.InstalledResponse\"\a\xa0\xbb\x18\x02\x90\x02\x01\x12X\n" +
+	"\x05Codes\x12(.icebath.plugins.browser.v1.CodesRequest\x1a#.icebath.plugins.browser.v1.CodeAsk0\x01\x12[\n" +
+	"\x04Code\x12'.icebath.plugins.browser.v1.CodeRequest\x1a%.icebath.plugins.browser.v1.CodeReply\"\x03\x90\x02\x02B\x87\x02\n" +
 	"\x1ecom.icebath.plugins.browser.v1B\fBrowserProtoP\x01ZLgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/browser/v1;browserv1\xa2\x02\x03IPB\xaa\x02\x1aIcebath.Plugins.Browser.V1\xca\x02\x1aIcebath\\Plugins\\Browser\\V1\xe2\x02&Icebath\\Plugins\\Browser\\V1\\GPBMetadata\xea\x02\x1dIcebath::Plugins::Browser::V1b\x06proto3"
 
 var (

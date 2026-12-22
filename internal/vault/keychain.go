@@ -53,10 +53,10 @@ func readRef(path string) (*keyRef, error) {
 		err = json.Unmarshal(bytes.TrimPrefix(data, []byte("\xef\xbb\xbf")), &ref)
 	}
 	if err != nil {
-		return nil, &Error{fmt.Sprintf("Cannot read %s: %v. Check Key in /vault for the expected key location.", filepath.Base(path), err)}
+		return nil, &Error{fmt.Sprintf("Cannot read %s: %v. /vault key says the expected key location.", filepath.Base(path), err)}
 	}
 	if ref.Storage != "keychain" || ref.Account == "" {
-		return nil, &Error{filepath.Base(path) + " does not point to a keychain entry. Key in /vault shows the expected key location."}
+		return nil, &Error{filepath.Base(path) + " does not point to a keychain entry. /vault key says the expected key location."}
 	}
 	return &ref, nil
 }

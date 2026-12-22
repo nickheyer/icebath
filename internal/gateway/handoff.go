@@ -33,7 +33,8 @@ func (g *Gateway) Handoff(ctx context.Context, cfg *config.Config, session, app 
 		return "", err
 	}
 	if g.unattended(cfg, sessions.Surface(held)) {
-		return "", errors.New("Only a local terminal session can be moved to a chat app. Open icebath locally and run /handoff <app>.")
+		return "", errors.New("Only a session of an icebath client can be moved to a chat app. Run /handoff <app> in a session of your " +
+			"icebath client.")
 	}
 	platform, ok := g.Platform(cfg, app)
 	switch {
@@ -45,17 +46,23 @@ func (g *Gateway) Handoff(ctx context.Context, cfg *config.Config, session, app 
 			}
 		}
 		if len(names) == 0 {
-			return "", errors.New("No chat app is configured for this profile. Configure a chat app in /settings chat apps, then run /handoff <app>.")
+			return "", errors.New("No chat app is turned on and set up for this profile. /chatapps shows each chat app and what it needs, " +
+				"then run /handoff <app>.")
 		}
 		return "", fmt.Errorf("Specify a chat app after /handoff: %s.", strs.Or(names))
 	case !ok:
-		return "", fmt.Errorf("No chat app named %s exists. Check /settings chat apps.", app)
+		return "", fmt.Errorf("No chat app named %s exists. /chatapps lists them.", app)
 	case !g.wanted(cfg, platform):
-		return "", fmt.Errorf("%s is not connected for this profile. Configure it in /settings chat apps first.", platform.Title)
+		if why := Unready(cfg, platform); why != "" {
+			return "", errors.New(why)
+		}
+		carrier, _ := g.carrier(cfg)
+		return "", errors.New(carriedOff(cfg, carrier, platform, "hand a session to it"))
 	}
 	home, err := g.address(cfg, platform, "")
 	if err != nil {
-		return "", fmt.Errorf("%s has no home chat configured. Set Home chat in /settings chat apps first.", platform.Title)
+		return "", fmt.Errorf("%s has no home chat configured. Send /sethome in a %s chat, or set it with /settings %s first.", platform.Title,
+			platform.Title, gatewayconfig.Home(platform.Name))
 	}
 	// A profile using another profile's account hands sessions only to a home chat that account's routes send to it (profiles.go borrows).
 	if link, held := g.linked(cfg.Profile(), platform.Name); held && !g.borrows(link, home) {
@@ -452,7 +459,8 @@ func (g *Gateway) adopt(ctx context.Context, link *Link, store sessions.Store, s
 	// Per-person chats require an explicit sender unless a new thread was created.
 	if personal(link.Config, chat) {
 		return fmt.Errorf("The %s home chat uses per-person sessions, and a thread could not be created there for this session. Make a "+
-			"direct chat the home chat in /settings chat apps, or disable Session per person there.", link.Platform.Title)
+			"direct chat the home chat by sending /sethome in it or with /settings %s, or turn off /settings %s.", link.Platform.Title,
+			gatewayconfig.Home(link.Platform.Name), gatewayconfig.GroupPerUser)
 	}
 	from := Person{ID: chat.ID}
 	key := g.key(link, chat, from)

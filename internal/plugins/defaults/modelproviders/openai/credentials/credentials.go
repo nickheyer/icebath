@@ -213,7 +213,7 @@ func Refresh(ctx context.Context, env httpx.Env, refresh, label string, wait tim
 		return Tokens{}, failed("This ChatGPT sign-in cannot be refreshed automatically. "+credentials.Relogin(label), "codex_auth_missing_refresh_token", true)
 	}
 	form := url.Values{"grant_type": {"refresh_token"}, "refresh_token": {refresh}, "client_id": {ClientID}}
-	header := map[string]string{"Accept": "application/json", "User-Agent": provider.UserAgent("icebath-cli")}
+	header := map[string]string{"Accept": "application/json", "User-Agent": provider.UserAgent("icebath")}
 	reply, unset, err := unsent(ctx, func(ctx context.Context) (*credentials.Reply, error) {
 		return credentials.PostForm(ctx, credentials.Client(env, wait), TokenURL, form, header)
 	})

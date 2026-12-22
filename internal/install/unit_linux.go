@@ -29,8 +29,8 @@ const lingerFolder = "/var/lib/systemd/linger"
 // managerVariables are the environment variables a service manager command needs to reach the manager of this account.
 var managerVariables = []string{"XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS", "SVDIR"}
 
-// units lists every service that runs icebath server for dir: systemd units of this account and of the system, then runit and s6
-// services.
+// units lists every service that runs the icebath server for dir: systemd units of this account and of the system, then runit and
+// s6 services.
 func units(ctx context.Context, dir string) ([]Unit, error) {
 	var found []Unit
 	if fsx.IsDir(systemdBooted) {
@@ -155,9 +155,9 @@ func manage(ctx context.Context, argv ...string) ([]byte, error) {
 	return out, nil
 }
 
-// systemdUnits finds the units of one scope whose definition runs icebath server for dir and asks systemd for their state. Every unit
-// file is read, since a unit of any name may run icebath server, but each folder is listed once and each drop-in folder and drop-in is
-// read once, so a unit that has no drop-in folder costs no look for one.
+// systemdUnits finds the units of one scope whose definition runs the icebath server for dir and asks systemd for their state. Every
+// unit file is read, since a unit of any name may run the icebath server, but each folder is listed once and each drop-in folder and
+// drop-in is read once, so a unit that has no drop-in folder costs no look for one.
 func systemdUnits(ctx context.Context, dir string, own bool) ([]Unit, error) {
 	tree := listUnitTree(unitFolders(own))
 	seen, masked := map[string]bool{}, map[string]bool{}
@@ -497,7 +497,7 @@ func (d unitFile) unit(ctx context.Context, name, file string, own bool, inherit
 	if unit.Program, _ = specified(d.exec[0], account.HomeDir); !ok || unknown {
 		return unit, false
 	}
-	unit.Folder = folder
+	unit.Folder, unit.Arguments = folder, arguments(d.exec)
 	return unit, true
 }
 
@@ -571,7 +571,7 @@ func scanFolders() [][2]string {
 		[2]string{"/run/service", S6}, [2]string{"/run/s6/services", S6}, [2]string{"/var/run/s6/services", S6})
 }
 
-// scannedUnits finds the runit and s6 services whose run script runs icebath server for dir.
+// scannedUnits finds the runit and s6 services whose run script runs the icebath server for dir.
 func scannedUnits(ctx context.Context, dir string) []Unit {
 	var out []Unit
 	seen := map[string]bool{}
@@ -600,8 +600,8 @@ func scannedUnits(ctx context.Context, dir string) []Unit {
 				serviceKind = S6
 			}
 			unit := Unit{Supervisor: Supervisor{Kind: serviceKind, Name: filepath.Base(service), Scope: folder}, File: run, Program: script.exec[0],
-				Owned: script.owned, Enabled: !fsx.Lexists(filepath.Join(service, "down")), Manual: script.owned && script.manual, Lingers: true,
-				loaded: true, search: script.env["PATH"]}
+				Arguments: arguments(script.exec), Owned: script.owned, Enabled: !fsx.Lexists(filepath.Join(service, "down")),
+				Manual: script.owned && script.manual, Lingers: true, loaded: true, search: script.env["PATH"]}
 			// A service in a system folder runs as root unless its script switches account, and one in SVDIR or Termux runs as this
 			// account.
 			account, err := user.Current()
@@ -914,7 +914,7 @@ func (u Unit) rewritable() bool {
 }
 
 func backend() (string, string) {
-	keep := " Until then, keep an icebath server running yourself with the command icebath server."
+	keep := " Until then, keep an icebath server running yourself by starting the program icebath, which takes no arguments."
 	switch {
 	case fsx.IsDir(systemdBooted) && os.Geteuid() == 0:
 		return Systemd, ""
@@ -928,9 +928,8 @@ func backend() (string, string) {
 		return S6, ""
 	case fsx.IsDir(systemdBooted) && proc.Contained():
 		return "", "A service of this account would be written to the home folder, which in a container is often the host's own home " +
-			"folder mounted into it, so the host would start a second icebath server for the same settings. Make icebath server the " +
-			"command the container runs and give the container a restart policy, or, where systemd runs this container, install the " +
-			"service as root."
+			"folder mounted into it, so the host would start a second icebath server for the same settings. Make icebath the command the " +
+			"container runs and give the container a restart policy, or, where systemd runs this container, install the service as root."
 	case fsx.IsDir(systemdBooted):
 		return "", "systemd runs no service manager for this account in this session, which happens after switching accounts with su or " +
 			"sudo. Sign in to the account directly and install the service there." + keep
@@ -941,11 +940,11 @@ func backend() (string, string) {
 		return "", "This WSL distribution runs without systemd. Add systemd=true under [boot] in /etc/wsl.conf, run wsl --shutdown in " +
 			"Windows, and install the service again." + keep
 	case proc.Contained():
-		return "", "This container has no service manager icebath can install a service with. Make icebath server the command the " +
-			"container runs, or add it to the container's own supervisor."
+		return "", "This container has no service manager icebath can install a service with. Make icebath the command the container " +
+			"runs, or add it to the container's own supervisor."
 	}
 	return "", "This system has neither systemd nor a runit service folder for this account, so icebath cannot install a service " +
-		"here. Start icebath server from the system's own startup scripts."
+		"here. Start icebath from the system's own startup scripts."
 }
 
 // quoted writes a value as one double-quoted word of a unit file, escaping what systemd would change: a backslash, a quote, a percent
@@ -1039,7 +1038,7 @@ func enroll(ctx context.Context, dir, exe string, s shape) (Unit, []string, erro
 	}
 	text := "# " + ownedMark + " for the settings folder " + commented(dir) + ". Installing the service again rewrites this file.\n" +
 		"[Unit]\nDescription=icebath server\nStartLimitIntervalSec=0\n" + network +
-		"\n[Service]\nType=notify\nNotifyAccess=main\nExecStart=" + quoted(exe, true) + " server\nWorkingDirectory=~\n" + environment +
+		"\n[Service]\nType=notify\nNotifyAccess=main\nExecStart=" + quoted(exe, true) + "\nWorkingDirectory=~\n" + environment +
 		// A server that finds its settings folder served by another ends with HeldExit and stays stopped: started again every five
 		// seconds it would only find the folder held again.
 		"Restart=on-failure\nRestartSec=5\nRestartForceExitStatus=75\nRestartPreventExitStatus=" + strconv.Itoa(HeldExit) +
@@ -1151,7 +1150,7 @@ func enrollRunit(ctx context.Context, dir, exe, scan, kind string, s shape) (Uni
 	if search != "" {
 		text += "export PATH=" + single(search) + "\n"
 	}
-	text += "exec " + single(exe) + " server 2>&1\n"
+	text += "exec " + single(exe) + " 2>&1\n"
 	// A server that finds its settings folder served by another ends with HeldExit, which the finish script turns into a stop that lasts
 	// until the next start, as runit and s6 otherwise start the server again after any exit. s6 reads exit status 125 of the finish
 	// script as such a stop, and runit hears it from sv.
@@ -1208,7 +1207,7 @@ func enrollRunit(ctx context.Context, dir, exe, scan, kind string, s shape) (Uni
 			return unit, lines, err
 		}
 		lines = append(lines, "s6 runs the service until this container restarts, as it forgets the services added while it runs. Add "+
-			"icebath server to the container image's own services to keep it.")
+			"icebath to the container image's own services to keep it.")
 	}
 	switch {
 	case manual:

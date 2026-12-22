@@ -19,6 +19,10 @@ type service struct {
 	config *config.Config
 	// Chat app registry whose gateway host sends.
 	apps *gateway.Registry
+	// Answers of the Send and React requests that carried a request ID, so a request sent again gets the first answer instead of
+	// posting or reacting twice
+	sent    server.Receipts[*messagingv1.SendResponse]
+	reacted server.Receipts[*messagingv1.ReactResponse]
 }
 
 // Register registers the messaging service, which sends to connected chat apps from outside a chat.
@@ -46,7 +50,8 @@ func here(ctx context.Context) bool {
 	return server.Local(ctx)
 }
 
-// Send sends a message to a target as the profile's chat apps.
+// Send sends a message to a target as the profile's chat apps. It sends once per request ID, and to its end even when the caller stops
+// waiting, so a request sent again gets the first answer and the chat gets the message once.
 func (s *service) Send(ctx context.Context, request *messagingv1.SendRequest) (*messagingv1.SendResponse, error) {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {
@@ -56,14 +61,17 @@ func (s *service) Send(ctx context.Context, request *messagingv1.SendRequest) (*
 		return nil, connect.NewError(connect.CodePermissionDenied, "Files on the server's computer can be sent only from a client on that "+
 			"computer. Send a link to the file instead.")
 	}
-	sent, err := send.Message(ctx, cfg, s.apps.Host(), send.Ask{Target: request.GetTarget(), Message: request.GetMessage(),
-		Subject: request.GetSubject(), Mentions: request.GetMentions()})
-	if err != nil {
-		return nil, refused(err)
-	}
-	place := sent.Place
-	return &messagingv1.SendResponse{Target: place.Target, MessageId: sent.Sent.ID(), Home: place.Home, ChatId: place.Chat.ID,
-		Mirrored: sent.Told, Dropped: sent.Dropped}, nil
+	asked := cfg.Profile() + "\x00" + strings.TrimSpace(request.GetTarget())
+	return s.sent.Once(ctx, asked, request.GetRequestId(), func() (*messagingv1.SendResponse, error) {
+		sent, err := send.Message(context.WithoutCancel(ctx), cfg, s.apps.Host(), send.Ask{Target: request.GetTarget(),
+			Message: request.GetMessage(), Subject: request.GetSubject(), Mentions: request.GetMentions()})
+		if err != nil {
+			return nil, refused(err)
+		}
+		place := sent.Place
+		return &messagingv1.SendResponse{Target: place.Target, MessageId: sent.Sent.ID(), Home: place.Home, ChatId: place.Chat.ID,
+			Mirrored: sent.Told, Dropped: sent.Dropped}, nil
+	})
 }
 
 // Targets lists the destinations the profile's chat apps can send to, optionally for one app.
@@ -84,7 +92,8 @@ func (s *service) Targets(ctx context.Context, request *messagingv1.TargetsReque
 	return out, nil
 }
 
-// React adds or removes an emoji reaction on a message, defaulting to the latest message from a person in the chat.
+// React adds or removes an emoji reaction on a message, defaulting to the latest message from a person in the chat. It reacts once per
+// request ID, and to its end even when the caller stops waiting, so a request sent again gets the first answer, on the same message.
 func (s *service) React(ctx context.Context, request *messagingv1.ReactRequest) (*messagingv1.ReactResponse, error) {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {
@@ -101,12 +110,15 @@ func (s *service) React(ctx context.Context, request *messagingv1.ReactRequest) 
 	if why := send.AwayText(cfg); why != "" {
 		return nil, connect.NewError(connect.CodeFailedPrecondition, why)
 	}
-	place, message, err := host.Mark(ctx, cfg.Profile(), aim, strings.TrimSpace(request.GetMessageId()), emoji, request.GetRemove())
-	if err != nil {
-		if errors.Is(err, gateway.ErrNoMarks) {
-			return nil, connect.NewError(connect.CodeFailedPrecondition, place.AppTitle+" does not support bot message reactions.")
+	return s.reacted.Once(ctx, cfg.Profile()+"\x00"+aim, request.GetRequestId(), func() (*messagingv1.ReactResponse, error) {
+		place, message, err := host.Mark(context.WithoutCancel(ctx), cfg.Profile(), aim, strings.TrimSpace(request.GetMessageId()), emoji,
+			request.GetRemove())
+		if err != nil {
+			if errors.Is(err, gateway.ErrNoMarks) {
+				return nil, connect.NewError(connect.CodeFailedPrecondition, place.AppTitle+" does not support bot message reactions.")
+			}
+			return nil, connect.NewError(connect.CodeUnavailable, "The reaction failed. "+err.Error())
 		}
-		return nil, connect.NewError(connect.CodeUnavailable, "The reaction failed. "+err.Error())
-	}
-	return &messagingv1.ReactResponse{Target: place.Target, MessageId: message}, nil
+		return &messagingv1.ReactResponse{Target: place.Target, MessageId: message}, nil
+	})
 }

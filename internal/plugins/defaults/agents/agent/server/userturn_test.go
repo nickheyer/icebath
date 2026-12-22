@@ -134,7 +134,7 @@ func TestTurnMarkersCommandsHandoffsAndSkills(t *testing.T) {
 		t.Errorf("a reply that names the handoff without its task heading is an echo:\n%s", reply)
 	}
 	history := []*sessionsv1.Message{
-		{Role: sessionsv1.Role_ROLE_USER, Sent: `[IMPORTANT: The user launched this CLI session with the "beta" skill preloaded.]`},
+		{Role: sessionsv1.Role_ROLE_USER, Sent: `[IMPORTANT: The user started this session with the "beta" skill preloaded.]`},
 		{Role: sessionsv1.Role_ROLE_ASSISTANT, ToolCalls: []*sessionsv1.ToolCall{{Name: "skill_view", Arguments: `{"name": "gamma"}`},
 			{Name: "skill_view", Arguments: `{"name": "delta", "file_path": "notes.md"}`}, {Name: "terminal", Arguments: `{"name": "epsilon"}`}}},
 	}

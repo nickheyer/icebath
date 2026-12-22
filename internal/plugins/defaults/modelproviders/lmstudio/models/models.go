@@ -92,7 +92,7 @@ func (listing) List(ctx context.Context, env *models.Env) ([]provider.Facts, boo
 	if root == "" {
 		return nil, false
 	}
-	headers := map[string]string{"Accept": "application/json", "User-Agent": provider.UserAgent("icebath-cli")}
+	headers := map[string]string{"Accept": "application/json", "User-Agent": provider.UserAgent("icebath")}
 	maps.Copy(headers, route.ModelsKeyForm().Headers(route.APIKey))
 	maps.Copy(headers, route.Headers)
 	data, err := models.GetJSON(models.Routed(ctx, env.Config, route), env.Config, root+"/api/v1/models", 5*time.Second, headers)

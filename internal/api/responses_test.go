@@ -103,7 +103,7 @@ func TestResponses(t *testing.T) {
 	if status, _, _ := ask(map[string]any{"input": "More", "previous_response_id": id}); status != http.StatusNotFound {
 		t.Errorf("continuing from deleted response returned %d", status)
 	}
-	// Named conversations share a session; store=false prevents persisting the response.
+	// Named conversations share a session, and store=false prevents persisting the response.
 	ask(map[string]any{"input": "One", "conversation": "trip"})
 	_, _, unkept := ask(map[string]any{"input": "Two", "conversation": map[string]any{"id": "trip"}, "store": false})
 	drove := agent.runs()

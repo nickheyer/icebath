@@ -1,3 +1,6 @@
 pkg/lang: {domain: lang, whole: true}
 internal/languages: {domain: languages, whole: true}
 internal/plugins/defaults/agents/agent/server: {domain: agent}
+internal/gateway/tips: {domain: tips, whole: true}
+internal/plugins/defaults/agents/rooms/server: {domain: rooms}
+internal/plugins/defaults/agents/bots/server: {domain: bots}

@@ -125,13 +125,13 @@ func TestStop(t *testing.T) {
 	}{
 		{what: "nothing paused", passes: profiles},
 		{what: "a profile paused", engage: []string{"@alpha"}, reason: "a deploy", passes: []string{"beta", "default"},
-			held: []string{"alpha"}, halted: []string{"alpha"}, says: "The profile alpha is paused by you in the app since"},
+			held: []string{"alpha"}, halted: []string{"alpha"}, says: "The profile alpha is paused by you in your icebath client since"},
 		{what: "the same profile paused again keeps its stop", engage: []string{"alpha"}, passes: []string{"beta", "default"},
 			held: []string{"alpha"}, says: "for a deploy."},
 		{what: "a profile with interrupt disabled", engage: []string{"beta"}, passes: []string{"default"},
 			held: []string{"alpha", "beta"}},
 		{what: "everything paused over the profiles", engage: []string{"all"}, reason: "an incident", held: profiles,
-			halted: []string{Everything}, says: "icebath is paused by you in the app since"},
+			halted: []string{Everything}, says: "icebath is paused by you in your icebath client since"},
 		{what: "everything lifted while profile stops remain", lift: []string{Everything},
 			passes: []string{"default"}, held: []string{"alpha", "beta"}, resumed: []string{Everything}},
 		{what: "the profiles lifted", lift: []string{"@alpha", "beta"}, passes: profiles, resumed: []string{"alpha", "beta"}},
@@ -146,7 +146,7 @@ func TestStop(t *testing.T) {
 			if err != nil {
 				t.Fatalf("%s: %v", step.what, err)
 			}
-			_, _, stopped, err := here.Engage(ctx, scope, "you in the app", step.reason)
+			_, _, stopped, err := here.Engage(ctx, scope, "you in your icebath client", step.reason)
 			if err != nil {
 				t.Fatalf("%s: %v", step.what, err)
 			}

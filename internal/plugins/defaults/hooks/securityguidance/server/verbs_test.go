@@ -15,8 +15,8 @@ import (
 
 // TestASenderWhoMayNotLowerAProtectionDoesNotWeakenSecurityGuidance verifies that each /security-guidance change that weakens it
 // (turning it off, turning a pattern off, a response mode that stops less than the current one), in any letter case the command takes,
-// is refused to a sender who may not lower a protection (tools.GuardOf) and leaves the settings as they were, while a change that keeps or
-// strengthens it is refused to nobody and the person at an icebath window weakens it.
+// is refused to a sender who may not lower a protection (tools.GuardOf) and leaves the settings unchanged, while a change that keeps or
+// strengthens it is refused to nobody, and a request from an icebath client weakens it.
 func TestASenderWhoMayNotLowerAProtectionDoesNotWeakenSecurityGuidance(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("HOME", dir)
@@ -81,10 +81,10 @@ func TestASenderWhoMayNotLowerAProtectionDoesNotWeakenSecurityGuidance(t *testin
 	}
 	for _, line := range []string{"rule " + rule + " off", "mode warn", "off"} {
 		if said, err := v.Run(ctx, from, line); err != nil {
-			t.Errorf("/security-guidance %s at an icebath window = %q, %v, want it run", line, said, err)
+			t.Errorf("/security-guidance %s at an icebath client = %q, %v, want it run", line, said, err)
 		}
 	}
 	if on, mode, off := state(); on || mode != guidance.Warn || !slices.Equal(off, []string{rule}) {
-		t.Errorf("after the window's changes guidance is on %v, mode %q, rules off %v, want off, warn, [%s]", on, mode, off, rule)
+		t.Errorf("after the client's changes guidance is on %v, mode %q, rules off %v, want off, warn, [%s]", on, mode, off, rule)
 	}
 }

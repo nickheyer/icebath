@@ -161,7 +161,7 @@ func (t *Triage) ask(ctx context.Context, as string, q question) (string, string
 	held := auxiliary.Held(cfg, t.providers, q.task)
 	if held.Missing != "" {
 		log.Warn().Str("task", q.task).Str("profile", as).Str("provider", held.Missing).
-			Msg("Configured auxiliary provider missing on profile; falling back to profile default model")
+			Msg("Configured auxiliary provider missing on profile, falling back to profile default model")
 	}
 	limit := cfg.GetDuration(auxiliary.Task{Name: q.task}.Key(auxiliaryconfig.Timeout))
 	if limit <= 0 {

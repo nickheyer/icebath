@@ -48,6 +48,9 @@ const (
 	Heard = "heard"
 	// Post-update tasks completed on first startup.
 	Completed = "completed"
+	// Nothing stands: no newer version the last check found, or for a stream of this process's own notices no notice of another
+	// process's update. A stream opens with it when nothing stands, and an offer that stood and is gone is retracted with it.
+	None = "none"
 )
 
 // tick is the retry delay for due checks or post-update tasks that were held.
@@ -286,6 +289,24 @@ func (u *Updater) Follow(ctx context.Context) <-chan Event {
 		u.mu.Unlock()
 	})
 	return events
+}
+
+// Stands returns what stands for a stream of update events as it opens, its first event. For a stream of this process's own notices
+// (mine) it is the notice the update another process runs stands by, and for any other stream the newer version the last check found,
+// as an Offered event. When nothing stands it is a None event, which for a stream that is not mine says what the last check found, so a
+// client learns the state by opening a stream, also when it opens one again after a break or on another server.
+func (u *Updater) Stands(mine bool) Event {
+	if mine {
+		if told, ok := u.Told(); ok {
+			return told
+		}
+		return Event{Kind: None}
+	}
+	o, _ := u.Offered()
+	if o.Newer() {
+		return Event{Kind: Offered, Text: o.Said(), Version: o.Version, At: o.Checked}
+	}
+	return Event{Kind: None, Text: o.Said(), At: o.Checked}
 }
 
 // Told returns the latest active notice from another process update as an event.

@@ -110,8 +110,8 @@ func send(req *http.Request, env Env, timeout time.Duration) (*http.Response, er
 	case http.StatusMovedPermanently, http.StatusFound, http.StatusSeeOther, http.StatusTemporaryRedirect, http.StatusPermanentRedirect:
 		resp.Body.Close()
 		cancel()
-		return nil, destinationError(fmt.Sprintf("%s returned HTTP %d redirecting to %s. icebath does not follow redirects with credentials; "+
-			"configure the final URL directly.", req.URL.String(), resp.StatusCode, strconv.Quote(DisplayURL(resp.Header.Get("Location")))))
+		return nil, destinationError(fmt.Sprintf("%s returned HTTP %d redirecting to %s. icebath does not follow redirects with credentials, "+
+			"so configure the final URL directly.", req.URL.String(), resp.StatusCode, strconv.Quote(DisplayURL(resp.Header.Get("Location")))))
 	}
 	resp.Body = &deadlineBody{ReadCloser: resp.Body, cancel: cancel}
 	return resp, nil

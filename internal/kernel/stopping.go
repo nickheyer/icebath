@@ -20,9 +20,10 @@ import (
 // errFinished is the stop cause recorded when a server returns on its own rather than being asked to stop.
 var errFinished = errors.New("icebath finished and is exiting")
 
-// stopWatch arms a server's shutdown watchdog once, the moment the server starts to stop, and stands it down once teardown ran to
-// completion. Arming records who asked the server to stop, and the watchdog dumps, records, and ends a stop that hangs past its leash (the
-// run drain plus the shutdown grace). A window or command takes no stop forensics: the launch exit timers bound its stop.
+// stopWatch arms a standalone server's shutdown watchdog once, the moment the server starts to stop, and stands it down once teardown ran
+// to completion. Arming records who asked the server to stop, and the watchdog dumps, records, and ends a stop that hangs past its leash
+// (the run drain plus the shutdown grace). An embedded server arms none: it may never end the program that runs it, so a stop of it that
+// hangs past the leash is logged instead (Embedded.teardown).
 type stopWatch struct {
 	di   *diagnostics.Diagnostics
 	kill func()

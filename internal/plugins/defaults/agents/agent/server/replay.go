@@ -143,7 +143,7 @@ type replayCursor struct {
 // replayPage is what a run retains after a cursor.
 type replayPage struct {
 	events []*agentv1.WatchResponse
-	// Sequence number of the newest event and the token naming the numbering; zero values for a run that published nothing.
+	// Sequence number of the newest event and the token naming the numbering, or zero values for a run that published nothing.
 	latest uint64
 	epoch  string
 	// True if events after the cursor are missing, so the client must reload the session.

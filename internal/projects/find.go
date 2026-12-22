@@ -67,12 +67,12 @@ func (p *Projects) live(id string) (Project, error) {
 		return Project{}, err
 	}
 	if kept.projects[at].Archived {
-		return Project{}, fmt.Errorf("Project %s is archived. Restore it in /projects first.", kept.projects[at].Title())
+		return Project{}, fmt.Errorf("Project %s is archived. Restore it in /projects first.", kept.projects[at].Name)
 	}
 	return clone(kept.projects[at]), nil
 }
 
-// Of: finds the unarchived project containing path, matching the deepest folder.
+// Of finds the unarchived project containing path, matching the deepest folder.
 func (p *Projects) Of(path string) (Project, bool) {
 	if p == nil {
 		return Project{}, false
@@ -218,7 +218,7 @@ func (p *Projects) options() []config.Option {
 	}
 	options := make([]config.Option, 0, len(projects))
 	for _, project := range projects {
-		options = append(options, config.Option{Value: project.ID, Title: project.Title(), About: filepath.Clean(project.Main())})
+		options = append(options, config.Option{Value: project.ID, Title: project.Name, About: filepath.Clean(project.Main())})
 	}
 	return options
 }
@@ -237,7 +237,7 @@ func (p *Projects) chosen(value any) (Project, bool, error) {
 		return Project{}, false, err
 	}
 	if project.Archived {
-		return Project{}, false, fmt.Errorf("Project %s is archived. Restore it in /projects first.", project.Title())
+		return Project{}, false, fmt.Errorf("Project %s is archived. Restore it in /projects first.", project.Name)
 	}
 	return project, true, nil
 }

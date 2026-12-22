@@ -33,8 +33,8 @@ func native(ext string) bool {
 const deadline = 300 * time.Second
 
 // absent is the error message returned when no local whisper binary is configured or installed.
-const absent = "No whisper binary found. Install whisper.cpp or whisper, or configure a command in Settings › Voice › " +
-	"Speech to text › Command."
+const absent = "No whisper binary found. Install whisper.cpp or whisper, or set up a command service in /settings " + speechconfig.STT +
+	"."
 
 // exitedError reports a non-zero exit status from a local transcription command.
 type exitedError struct{ detail string }

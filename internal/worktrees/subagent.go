@@ -21,7 +21,7 @@ const subagentGit = 30 * time.Second
 
 // Subagent creates an isolated worktree at .worktrees/subagent-<id> on branch icebath-subagent/subagent-<id>, returning nil on failure.
 // A folder or branch of that name that already exists is left alone, and the tree gets the name with a random suffix.
-// The repository is recorded in the launch profile; SubagentFor records it in the subagent's own profile.
+// The repository is recorded in the server's active profile, and SubagentFor records it in the subagent's own profile.
 func (w *Worktrees) Subagent(ctx context.Context, cwd, id string) *Tree {
 	return w.SubagentFor(ctx, w.config, cwd, id)
 }
@@ -73,7 +73,7 @@ func (w *Worktrees) SubagentFor(ctx context.Context, cfg *config.Config, cwd, id
 		log.Warn().Str("path", path).Str("git", strings.TrimSpace(result.Stderr)).Msg(unmade)
 		return nil
 	}
-	reason := w.pidLock(os.Getpid(), false)
+	reason := w.processLock(false)
 	if _, err := run(steps, repo, nil, 10*time.Second, "worktree", "lock", "--reason", reason, path); err != nil {
 		log.Debug().Err(err).Msg("git worktree lock failed (non-fatal)")
 	}

@@ -210,9 +210,10 @@ func Handed(cfg *config.Config, base string, skills Skills) (files, folders []Mo
 	return files, folders
 }
 
-// CacheDirs lists profile-relative cache directories mounted under the profile's sandbox folder (Backend.ProfileHome).
+// CacheDirs lists profile-relative cache directories mounted under the profile's sandbox folder (Backend.ProfileHome). pastes holds the
+// long pastes ProfileService.CollapsePaste saves, which a message names for the agent to read.
 var CacheDirs = []string{"cache/documents", "cache/images", "cache/audio", "cache/videos", "cache/screenshots", "cache/web", "cache/delegation",
-	"cache/spillover", "cache/pruned", "cache/terminal-output", "cache/generated", "cache/computer_use", "images", "attachments", "composer-pastes"}
+	"cache/spillover", "cache/pruned", "cache/terminal-output", "cache/generated", "cache/computer_use", "images", "attachments", "pastes"}
 
 // Sandboxed reports whether the configured backend uses an isolated filesystem or remote host.
 func (t *Terminal) Sandboxed(cfg *config.Config) bool {
@@ -318,6 +319,36 @@ func (t *Terminal) Visible(cfg *config.Config, host string) string {
 		}
 	}
 	return host
+}
+
+// VisibleIn rewrites every path in text of a file in a cache folder of cfg's profile (CacheDirs), as this computer spells it, into the
+// path the sandbox of cfg's backend sees, as Visible does for one path, and returns text unchanged when commands run on this computer.
+// A message that names a collapsed paste names its file this way.
+func (t *Terminal) VisibleIn(cfg *config.Config, text string) string {
+	backend, err := t.Configured(cfg)
+	if err != nil || backend.Home == "" || text == "" {
+		return text
+	}
+	shown := visibleIn(text, cfg.ProfileDir(cfg.Profile()), backend.ProfileHome(cfg))
+	if shown != text {
+		t.push(cfg)
+	}
+	return shown
+}
+
+// visibleIn rewrites in text each spelling of a cache folder of the profile folder dir, followed by a separator, into the same folder
+// under the sandbox folder home.
+func visibleIn(text, dir, home string) string {
+	for _, cache := range CacheDirs {
+		root := filepath.Join(dir, filepath.FromSlash(cache))
+		sandbox := path.Join(home, cache) + "/"
+		for _, spelled := range slices.Compact([]string{root, fsx.Written(root)}) {
+			for _, separator := range slices.Compact([]string{string(filepath.Separator), "/"}) {
+				text = strings.ReplaceAll(text, spelled+separator, sandbox)
+			}
+		}
+	}
+	return text
 }
 
 // safeCopies keeps a symlink-free copy of each skill folder that holds a symlink. A copy is reused while the folder is unchanged, so

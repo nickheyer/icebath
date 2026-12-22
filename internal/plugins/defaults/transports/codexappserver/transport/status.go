@@ -24,6 +24,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	providerconfig "github.com/nickheyer/icebath/v2/internal/provider/config"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
+	"github.com/nickheyer/icebath/v2/internal/surface"
 	"github.com/nickheyer/icebath/v2/internal/tools"
 	"github.com/nickheyer/icebath/v2/internal/transport"
 	"github.com/nickheyer/icebath/v2/pkg/acp"
@@ -58,7 +59,7 @@ type Live struct {
 	PID     int
 	// True while a turn or external tool wait is active.
 	Working bool
-	// Timestamp of the last completed turn or tool handover.
+	// When the last turn or tool handover completed.
 	Served time.Time
 	// Compaction count, last request input tokens, and model context window size.
 	Compactions int
@@ -234,7 +235,7 @@ func (c *Codex) Session(ctx context.Context, cfg *config.Config, session string)
 		return Session{}, err
 	}
 	seated := Session{Config: sessions.Settings(c.config, record), Folder: record.GetDirectory()}
-	env := &tools.Env{Config: seated.Config, Platform: cmp.Or(sessions.Surface(record), "tui")}
+	env := &tools.Env{Config: seated.Config, Platform: cmp.Or(sessions.Surface(record), surface.Unstated)}
 	if info, err := os.Stat(seated.Folder); err == nil && info.IsDir() {
 		env.Cwd = seated.Folder
 	}
@@ -536,9 +537,11 @@ func signingOf(started appserver.LoginResponse, device bool) (Signing, error) {
 	switch {
 	case err != nil, address.Scheme != "https" && address.Scheme != "http", address.Host == "", strings.ContainsFunc(signing.URL, unicode.IsSpace),
 		strings.ContainsFunc(signing.URL, unicode.IsControl):
-		return Signing{}, errors.New("Codex did not return a valid login URL, so sign-in was canceled. Update Codex in /programs and retry.")
+		return Signing{}, errors.New("Codex did not return a valid login URL, so sign-in was canceled. Update Codex with /programs update " +
+			codexappconfig.Name + " and retry.")
 	case device && signing.Code == "", len(signing.Code) > 64, strings.ContainsFunc(signing.Code, unicode.IsControl):
-		return Signing{}, errors.New("Codex did not return a valid device code, so sign-in was canceled. Update Codex in /programs and retry.")
+		return Signing{}, errors.New("Codex did not return a valid device code, so sign-in was canceled. Update Codex with /programs " +
+			"update " + codexappconfig.Name + " and retry.")
 	}
 	return signing, nil
 }

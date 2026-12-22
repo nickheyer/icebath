@@ -57,7 +57,7 @@ var kept struct {
 	stamp  uint64
 	// Closed when stamp advances, or nil when no caller is waiting.
 	moved chan struct{}
-	// True while this process enforces protection, from Arm or from the first enforcing call after Arming. Until then, paths are
+	// True while this process enforces protection, from arm or from the first enforcing call after Arming. Until then, paths are
 	// recorded without applying OS protection.
 	armed bool
 	// True once Start ran a command outside every mechanism, finding nothing kept or protection not enforced, so a mechanism that
@@ -93,10 +93,10 @@ func bumpLocked() {
 	}
 }
 
-// Arm enforces OS-level protection for all kept paths in this process at once. A process that runs agent commands hands its protection
-// over with Arming instead, which enforces it at the first moment one of them could start. Thin clients and frontends leave it unarmed
-// so they do not acquire handles, flags, or namespaces.
-func Arm() {
+// arm enforces OS-level protection for all kept paths in this process at once. A process that runs agent commands hands its protection
+// over with Arming instead, which enforces it at the first moment one of them could start. Processes that run no agent commands leave
+// it unarmed so they acquire no handles, flags or namespaces.
+func arm() {
 	kept.Lock()
 	defer kept.Unlock()
 	if kept.armed {
@@ -138,7 +138,7 @@ func gather() {
 }
 
 // enforce gathers the handed-over paths and enforces protection on them, the first time this process reaches a call that a command or a
-// write could follow. Without a hand-over, protection is only what Arm turned on.
+// write could follow. Without a hand-over, protection is only what arm turned on.
 func enforce() {
 	life.Lock()
 	defer life.Unlock()

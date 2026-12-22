@@ -107,28 +107,7 @@ func (a *API) open(ctx context.Context, cfg *config.Config, store sessions.Store
 	if err != nil {
 		return "", err
 	}
-	made := &sessionsv1.Session{Profile: cfg.Profile(), Source: Source, Directory: dir}
-	// Store the caller key as Peer.UserId for per-user session queries.
-	if who != "" {
-		made.Peer = &sessionsv1.Peer{UserId: who}
-		if !bound {
-			made.Peer.SessionKey = who
-		}
-	}
-	messages := make([]*sessionsv1.Message, 0, len(history))
-	for _, one := range history {
-		messages = append(messages, &sessionsv1.Message{Role: one.role, Text: one.text})
-	}
-	session, err := store.Create(ctx, made, messages...)
-	if err != nil {
-		return "", err
-	}
-	if title = strings.TrimSpace(title); title != "" {
-		if next, err := store.NextTitle(ctx, cfg.Profile(), title); err == nil {
-			store.SetTitle(ctx, session.GetId(), next, sessions.TitleDerived)
-		}
-	}
-	return session.GetId(), nil
+	return a.openIn(ctx, cfg, store, dir, who, title, history, bound)
 }
 
 // resolve looks up a profile session by ID or alias, returning 404 if missing or owned by another profile.
@@ -179,8 +158,8 @@ func (a *API) leads(ctx context.Context, cfg *config.Config, store sessions.Stor
 	return out, nil
 }
 
-// conversing resolves or creates a session for key. For full-history matching, it reuses an existing generation matching history;
-// otherwise it binds a new generation.
+// conversing resolves or creates a session for key. For full-history matching, it reuses an existing generation matching history,
+// and otherwise it binds a new generation.
 func (a *API) conversing(ctx context.Context, cfg *config.Config, store sessions.Store, key, who, title string, history []said,
 	whole bool) (string, error) {
 	base := declaredKey(cfg, key)
@@ -243,7 +222,7 @@ func (a *API) retold(ctx context.Context, cfg *config.Config, store sessions.Sto
 		if err == nil {
 			return session, nil
 		}
-		// Retry on generation conflict with the next number; delete the orphaned session on fatal errors.
+		// Retry on generation conflict with the next number, and delete the orphaned session on fatal errors.
 		if !taken(err) || tries >= bindTries {
 			return "", errors.Join(err, a.drop(ctx, store, session))
 		}

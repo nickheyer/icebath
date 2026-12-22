@@ -69,7 +69,7 @@ func detect() string {
 	switch {
 	case nativeArm64():
 		arch = "arm64"
-	// 32-bit userlands (such as 32-bit Termux); 32-bit Windows processes on 64-bit Windows use x64.
+	// 32-bit userlands (such as 32-bit Termux). 32-bit Windows processes on 64-bit Windows use x64.
 	case runtime.GOARCH == "arm":
 		arch = "arm"
 	case runtime.GOARCH == "386" && os.Getenv("PROCESSOR_ARCHITEW6432") == "":

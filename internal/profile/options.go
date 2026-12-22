@@ -80,7 +80,7 @@ func (p *Profiles) SetSyncImports(name, from string, on bool) (string, error) {
 		from = p.Start()
 	}
 	if from == canon {
-		return "", &ValueError{"This terminal is using " + canon + ", so there is no other profile to sync imports from. Switch to another profile first."}
+		return "", &ValueError{"The imports of " + canon + " would sync from " + canon + " itself. Name another profile to sync them from."}
 	}
 	if !fsx.IsFile(filepath.Join(p.Dir(from), ImportRecord)) {
 		return "", &ValueError{from + " has no agent imports (from Claude Code or Codex) to sync."}

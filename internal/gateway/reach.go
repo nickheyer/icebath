@@ -17,12 +17,11 @@ func (g *Gateway) Connection(profile, name string) (Connection, error) {
 	}
 	link, ok := g.linked(cfg.Profile(), platform.Name)
 	if !ok {
-		if !Wanted(cfg, platform) {
-			return nil, fmt.Errorf("%s is not configured or is disabled. Configure it in /settings chat apps.", platform.Title)
+		if why := Unready(cfg, platform); why != "" {
+			return nil, errors.New(why)
 		}
 		if carrier, carried := g.carrier(cfg); carried && carrier.Name != platform.Name {
-			return nil, fmt.Errorf("%s carries every chat of %s, so %s stays off. Turn on Direct apps alongside in %s settings to use it.",
-				carrier.Title, cfg.Profile(), platform.Title, carrier.Title)
+			return nil, errors.New(carriedOff(cfg, carrier, platform, "use it"))
 		}
 		return nil, fmt.Errorf("%s is not connected in this icebath instance.", platform.Title)
 	}

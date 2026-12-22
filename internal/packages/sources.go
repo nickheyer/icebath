@@ -21,7 +21,7 @@ func pinnedSource(env httpx.Env, home, rawURL, dest, sha string, mirrors []strin
 		return Source{}, errors.New("pinned download requires a full lowercase SHA-256 digest")
 	}
 	source := Source{URL: npmRegistryURL(env, home, rawURL), Dest: dest, SHA256: sha}
-	// A LAN npm registry is often plain HTTP; only the URL rewritten onto it may use it.
+	// A LAN npm registry is often plain HTTP, and only the URL rewritten onto it may use it.
 	if registry := npmRegistry(env, home); source.URL != rawURL && strings.HasPrefix(registry, "http://") {
 		source.Plain = append(source.Plain, registry)
 	}

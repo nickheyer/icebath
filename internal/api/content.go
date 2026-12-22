@@ -106,7 +106,7 @@ func (a *API) content(ctx context.Context, cfg *config.Config, raw json.RawMessa
 		return content{}, unreadable("invalid_content", "Message content must be a string or an array of parts.")
 	}
 	var out content
-	// Text parts in order; a document part holds its place with an index into uploads until it is kept.
+	// Text parts in order. A document part holds its place with an index into uploads until it is kept.
 	var texts []string
 	var uploads []upload
 	places := map[int]int{}

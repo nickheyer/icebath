@@ -30,11 +30,10 @@ type Ask struct {
 	Repair bool
 	// Target a single finding reference (<check>/<finding>) for repair.
 	Finding string
-	// Window restricts planning to local terminal checks (Check.Window) when answering a remote
-	// server's ask. Unmatched filters yield an empty plan because they may refer to server checks.
-	Window bool
-	// Joined indicates that the calling window supplied its own terminal checks in Extra, which
-	// replace this process's window checks.
+	// Client plans only client checks (Check.Client), for a client program that answers a server's ask. A filter that matches none of
+	// them selects nothing instead of failing, because it may match a check on the server.
+	Client bool
+	// Joined says the calling client program sent its own checks in Extra, which join this process's checks.
 	Joined bool
 	Extra  []Check
 }
@@ -56,7 +55,7 @@ func (r Result) Dismissed(f Finding) bool {
 	return r.dismissed[r.Check.Ref(f)]
 }
 
-// Repaired records the outcome of a single finding repair.
+// Repaired records how a single finding repair went.
 type Repaired struct {
 	// Finding reference (<check>/<finding>).
 	Finding string
@@ -82,7 +81,26 @@ type Summary struct {
 
 // Plan returns the ordered list of checks matching ask, or an error for an unknown filter or finding.
 func (d *Doctor) Plan(cfg *config.Config, ask Ask) ([]Check, error) {
-	all := d.checks(cfg, ask)
+	return Pick(d.checks(cfg, ask), ask)
+}
+
+// checks returns the candidate checks for ask: every registered check, and the calling client program's checks in Extra when ask is
+// Joined.
+func (d *Doctor) checks(cfg *config.Config, ask Ask) []Check {
+	all := d.all(cfg)
+	if ask.Joined {
+		all = append(all, ask.Extra...)
+	}
+	return all
+}
+
+// Pick returns the checks in all that ask selects, in report order, or an error for an unknown filter or finding. With ask.Client set
+// it keeps only client checks (Check.Client), and a filter that matches none of them selects nothing. A client program plans its own
+// checks with it when it answers a server's ask.
+func Pick(all []Check, ask Ask) ([]Check, error) {
+	if ask.Client {
+		all = slices.DeleteFunc(slices.Clone(all), func(check Check) bool { return !check.Client })
+	}
 	if ask.Finding != "" {
 		name, key, _ := strings.Cut(ask.Finding, "/")
 		for _, check := range all {
@@ -90,7 +108,7 @@ func (d *Doctor) Plan(cfg *config.Config, ask Ask) ([]Check, error) {
 				return []Check{check}, nil
 			}
 		}
-		return nil, fmt.Errorf("no doctor check named %s. Format findings as check/name as shown in the report.", strs.Typed(name))
+		return nil, fmt.Errorf("No doctor check is named %s. Name a finding as check/name, as the report shows it.", strs.Typed(name))
 	}
 	var words []string
 	for _, word := range ask.Only {
@@ -99,12 +117,12 @@ func (d *Doctor) Plan(cfg *config.Config, ask Ask) ([]Check, error) {
 		}
 	}
 	for _, word := range words {
-		if !ask.Window && !slices.ContainsFunc(all, func(check Check) bool { return picks(word, check) }) {
+		if !ask.Client && !slices.ContainsFunc(all, func(check Check) bool { return picks(word, check) }) {
 			var areas []string
 			for _, area := range Areas() {
 				areas = append(areas, string(area.ID))
 			}
-			return nil, fmt.Errorf("unknown doctor check %s. Specify an area (%s), check name, or feature prefix.",
+			return nil, fmt.Errorf("No doctor check matches %s. Name an area (%s), a check, or the start of a check name.",
 				strs.Typed(word), strings.Join(areas, ", "))
 		}
 	}
@@ -123,19 +141,6 @@ func (d *Doctor) Plan(cfg *config.Config, ask Ask) ([]Check, error) {
 		return cmp.Or(cmp.Compare(a.Area.place(), b.Area.place()), cmp.Compare(a.Order, b.Order), strings.Compare(a.Name, b.Name))
 	})
 	return plan, nil
-}
-
-// checks returns the candidate checks for ask: all registered checks (swapping in Extra for local
-// window checks when Joined is set), or only local window checks when Window is set.
-func (d *Doctor) checks(cfg *config.Config, ask Ask) []Check {
-	all := d.all(cfg)
-	if ask.Joined {
-		all = append(slices.DeleteFunc(all, func(check Check) bool { return check.Window }), ask.Extra...)
-	}
-	if ask.Window {
-		all = slices.DeleteFunc(all, func(check Check) bool { return !check.Window })
-	}
-	return all
 }
 
 // picks reports whether word matches check by area, name, or feature prefix.
@@ -338,12 +343,16 @@ func (d *Doctor) attempt(ctx context.Context, cfg *config.Config, check Check) [
 		return answer{findings: findings, err: err}
 	})
 	late := errors.Is(bounded.Err(), context.DeadlineExceeded) && ctx.Err() == nil
+	setting := doctorconfig.Timeout
+	if check.Reach == Live {
+		setting = doctorconfig.LiveTimeout
+	}
 	switch {
 	case ctx.Err() != nil:
 		return []Finding{{Status: Note, Text: "Check stopped before completion", Key: "stopped"}}
 	case !ok || late && got.err != nil:
 		return []Finding{{Status: Warn, Text: "Check timed out after " + strs.Span(limit), Key: "late",
-			Fix: "Run the check again. If it remains slow, raise the check time limit in Doctor settings."}}
+			Fix: "Run the check again. If it remains slow, raise the " + setting + " setting."}}
 	case got.broke != nil:
 		return []Finding{{Status: Fail, Text: "Check panicked", Detail: strs.Line(fmt.Sprint(got.broke)), Key: "broke",
 			Fix: "This is an icebath bug. See the log for details."}}
@@ -373,22 +382,22 @@ func (d *Doctor) repairLocked(ctx context.Context, cfg *config.Config, ref strin
 	return Repaired{Finding: ref, Said: strs.Full(got.said), Err: got.err}
 }
 
-// Dismiss suppresses or restores a finding reference in config. ask provides any extra window
-// checks supplied by the calling window (Ask.Joined).
+// Dismiss suppresses or restores a finding reference in config. ask brings the checks that the calling client program sent
+// (Ask.Joined), so the server can dismiss a client check's finding.
 func (d *Doctor) Dismiss(cfg *config.Config, ref string, restore bool, ask Ask) error {
 	ref = strings.TrimSpace(ref)
 	name, key, ok := strings.Cut(ref, "/")
 	if !ok || strings.TrimSpace(key) == "" {
-		return errors.New("Format the finding as check/name as shown in the report (for example, sessions.store/index).")
+		return errors.New("Name the finding as check/name, as the report shows it, such as sessions.store/index.")
 	}
 	if !slices.ContainsFunc(d.checks(cfg, ask), func(check Check) bool { return check.Name == name }) {
-		return fmt.Errorf("no doctor check named %s", strs.Typed(name))
+		return fmt.Errorf("No doctor check is named %s.", strs.Typed(name))
 	}
 	listed := slices.Clone(cfg.GetStringSlice(doctorconfig.Dismissed))
 	at := slices.Index(listed, ref)
 	switch {
 	case restore && at < 0:
-		return fmt.Errorf("%s is not dismissed", ref)
+		return fmt.Errorf("%s is not dismissed.", ref)
 	case restore:
 		listed = slices.Delete(listed, at, at+1)
 	case at >= 0:

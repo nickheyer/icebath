@@ -3,37 +3,108 @@ syntax = "proto3";
 package icebath.plugins.worktrees.v1;
 
 import "google/protobuf/timestamp.proto";
+import "icebath/options/v1/options.proto";
 
+// Git worktrees on the server's computer: the isolated checkouts under a repository's .worktrees folder that sessions work in, their
+// audit and cleanup, the archives of removed ones, and the worktrees a session owns. A session owns the worktree it started in
+// (sessions.v1.CreateRequest.worktree) and every worktree made for it later (Open, or Create or Enter naming it). The server settles a
+// session's worktrees when the session ends, by the server's own rule unless a choice was made (see SettleRequest.choice), records what
+// became of each, and makes a removed one again at the same path when the session is resumed or replies. Every call refuses a caller
+// that is not on the server's computer and a hosted profile with PermissionDenied.
 service WorktreeService {
   // Returns the git repository root containing a directory.
-  rpc Status(StatusRequest) returns (StatusResponse);
-  // Lists git worktrees for a directory's repository in git output format.
-  rpc List(ListRequest) returns (ListResponse);
+  rpc Status(StatusRequest) returns (StatusResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Lists the git worktrees of a directory's repository, one a line as git lists them.
+  rpc List(ListRequest) returns (ListResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
   // Audits managed .worktrees directories, external worktrees, local branches, and worktree archives.
-  rpc Audit(AuditRequest) returns (AuditResponse);
-  // Reclaims stale worktrees and branches containing no unmerged work, or previews the plan in dry-run mode.
-  rpc Prune(PruneRequest) returns (PruneResponse);
-  // Recreates a git worktree from an archived snapshot.
-  rpc Restore(RestoreRequest) returns (RestoreResponse);
-  // Creates an isolated git worktree on a dedicated branch.
-  rpc Create(CreateRequest) returns (CreateResponse);
-  // Switches an active session into a worktree so subsequent commands and file operations execute there.
-  rpc Enter(EnterRequest) returns (EnterResponse);
-  // Checks worktree cleanliness (dirty, unpushed, or clean) and whether another process is active in it.
-  rpc State(StateRequest) returns (StateResponse);
-  // Executes the user's chosen disposition for a finished worktree, or removes it automatically if clean.
-  rpc Settle(SettleRequest) returns (SettleResponse);
-  // Recreates a previously removed worktree associated with a resumed session.
-  rpc Recreate(RecreateRequest) returns (RecreateResponse);
+  rpc Audit(AuditRequest) returns (AuditResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Reclaims stale worktrees and branches containing no unmerged work, or previews the plan in dry-run mode. A request sent again with
+  // the same request_id gets the first answer and does nothing twice.
+  rpc Prune(PruneRequest) returns (PruneResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Recreates a git worktree from an archived snapshot. A request sent again with the same request_id gets the first answer and does
+  // nothing twice.
+  rpc Restore(RestoreRequest) returns (RestoreResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Creates an isolated git worktree on a dedicated branch, owned by a session when the request names one. A directory outside a git
+  // repository is refused with FailedPrecondition. A request sent again with the same request_id gets the first answer and does nothing
+  // twice.
+  rpc Create(CreateRequest) returns (CreateResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Creates a worktree from the folder a session works in, moves the session into it, and gives the worktree to the session. When the
+  // move fails, the new worktree is settled again by the server's own rule, so a worktree nobody works in does not stay behind, and the
+  // call fails with what happened. A request sent again with the same request_id gets the first answer and does nothing twice.
+  rpc Open(OpenRequest) returns (OpenResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Moves a session into a worktree, so its later commands and file operations run there, and gives the worktree to the session when no
+  // other session owns it. A request sent again with the same request_id gets the first answer and does nothing twice.
+  rpc Enter(EnterRequest) returns (EnterResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Checks worktree cleanliness (dirty, unpushed, or clean) and whether another process or session works in it.
+  rpc State(StateRequest) returns (StateResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Lists the worktrees a session owns, oldest first: where each is, whether it still exists, what it holds, and what became of it the
+  // last time it was settled.
+  rpc Owned(OwnedRequest) returns (OwnedResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Settles one worktree now with a choice, or by the server's own rule without one, and records what became of it when a session owns
+  // it. A choice other than keep, archive or discard is refused with InvalidArgument. A request sent again with the same request_id gets
+  // the first answer and does nothing twice.
+  rpc Settle(SettleRequest) returns (SettleResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Settles every worktree a session owns, newest first, as the end of the session does, with the choices the request makes. A worktree
+  // with uncommitted changes or unpushed commits that no choice covers stays and comes back pending, so a client can ask its user and
+  // finish again with a choice for it. A choice other than keep, archive or discard is refused with InvalidArgument. A request sent
+  // again with the same request_id gets the first answer and does nothing twice.
+  rpc Finish(FinishRequest) returns (FinishResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Recreates the removed worktree a session works in, at the same path, on its branch when that survived. A request sent again with the
+  // same request_id gets the first answer and does nothing twice.
+  rpc Recreate(RecreateRequest) returns (RecreateResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
 }
 
+// A git worktree.
 message Tree {
+  // Folder of the worktree.
   string path = 1;
+  // Branch the worktree was made on.
   string branch = 2;
+  // Root folder of the repository the worktree belongs to.
   string repo = 3;
 }
 
 message StatusRequest {
+  // Folder to look up.
   string directory = 1;
 }
 
@@ -43,51 +114,84 @@ message StatusResponse {
 }
 
 message ListRequest {
+  // Folder whose repository's worktrees are listed.
   string directory = 1;
 }
 
 message ListResponse {
+  // Repository root path, or empty if directory is outside a git repository.
   string repo = 1;
+  // The repository's worktrees, one a line as `git worktree list` prints them.
   repeated string lines = 2;
 }
 
+// A worktree under the repository's .worktrees folder and the audit's verdict on it.
 message TreeRecord {
+  // Folder name of the worktree under .worktrees.
   string name = 1;
+  // Folder of the worktree.
   string path = 2;
+  // Branch the worktree is on, or empty when it is detached.
   string branch = 3;
+  // Days since the worktree was last worked in.
   double age_days = 4;
+  // Disk use in megabytes, unset when it could not be measured.
   optional int32 size_mb = 5;
+  // Verdict: "keep", "reap", "reap-keep-branch" or "reap-archive".
   string verdict = 6;
+  // Why the verdict was reached, in a few words.
   string reason = 7;
+  // Untracked files the worktree holds, relative to its folder.
   repeated string untracked = 8;
 }
 
+// A worktree of the repository registered outside .worktrees, which pruning never touches.
 message ExternalTree {
+  // Folder of the worktree.
   string path = 1;
+  // Branch the worktree is on, or empty when it is detached.
   string branch = 2;
+  // True when git holds a lock on the worktree.
   bool locked = 3;
+  // True when the worktree's folder is gone although git still lists it.
   bool missing = 4;
 }
 
+// A local branch and the audit's verdict on it.
 message Branch {
+  // Branch name.
   string name = 1;
+  // Verdict: "keep" or "delete".
   string verdict = 2;
+  // Why the verdict was reached, in a few words.
   string reason = 3;
 }
 
+// An untracked file an archive did not save because it was too large.
 message Skipped {
+  // Path of the file, relative to the worktree.
   string path = 1;
+  // Size of the file in bytes.
   int64 bytes = 2;
 }
 
+// A snapshot of a removed worktree under refs/icebath/archive.
 message Archive {
+  // Full archive ref.
   string ref = 1;
+  // Name the archive is restored by.
   string name = 2;
+  // Commit the archive ref points at.
   string sha = 3;
+  // When the archive was made.
   google.protobuf.Timestamp created = 4;
+  // Branch the worktree was on.
   string branch = 5;
+  // Why the worktree was archived, such as "session exit" or "idle".
   string reason = 6;
+  // Untracked files the archive did not save.
   repeated Skipped skipped = 7;
+  // Folder the worktree was in.
   string path = 8;
 }
 
@@ -101,53 +205,84 @@ message AuditRequest {
 }
 
 message AuditResponse {
+  // Repository root path.
   string repo = 1;
+  // Worktrees under .worktrees with their verdicts.
   repeated TreeRecord trees = 2;
+  // Worktrees registered outside .worktrees.
   repeated ExternalTree external = 3;
+  // Local branches with their verdicts.
   repeated Branch branches = 4;
+  // Archives of removed worktrees, which Restore brings back.
   repeated Archive archives = 5;
 }
 
+// One planned or executed step of the automatic sweep.
 message Decision {
+  // Folder name of the worktree under .worktrees.
   string name = 1;
+  // Folder of the worktree.
   string path = 2;
+  // What the sweep does: "remove", "remove-keep-branch", "archive-remove", "skip-young", "skip-live-lock", "skip-live-process" or
+  // "skip-kanban".
   string action = 3;
+  // Why, in a few words.
   string reason = 4;
+  // Hours since the worktree was last worked in.
   double age_hours = 5;
+  // Last modification time of the worktree, in seconds since the Unix epoch.
   double mtime = 6;
+  // True when the worktree is removed even though git would refuse a plain removal.
   bool force = 7;
+  // Audit verdict the step started from.
   string verdict = 8;
+  // State of the worktree's lock: "live", "dead", or empty when it is not locked.
   string lock_state = 9;
+  // Disk use in megabytes, unset when it was not measured.
   optional int32 size_mb = 10;
+  // Idle hours this worktree's kind must reach before the sweep acts on it.
   double tier_hours = 11;
+  // When the step was planned, in seconds since the Unix epoch.
   double planned_at = 12;
 }
 
 message PruneRequest {
+  // Git repository root or subdirectory inside it.
   string directory = 1;
+  // If true, reports what would be done and changes nothing.
   bool dry_run = 2;
   // Minimum idle age in days required before pruning a worktree.
   optional double older_than = 3;
+  // If true, leaves local branches alone.
   bool trees_only = 4;
+  // If true, leaves worktrees alone and deletes only merged local branches.
   bool branches_only = 5;
-  // If true, runs automatic sweep and missing-tree registration cleanup first (CLI behavior); if false, runs attended pruning only.
+  // If true, first runs the automatic sweep that periodic upkeep runs (archiving idle worktrees with unsaved work and removing expired
+  // archives when the settings ask for it) and drops the git entries of worktrees whose folder is gone; if false, prunes only worktrees
+  // that hold no unmerged or unsaved work.
   bool sweep = 6;
-  // Worktree path to exclude from pruning (typically the active session's worktree).
+  // Worktree path to exclude from pruning, typically the one the caller's session works in.
   string keep = 7;
   // Target profile for worktree settings and records; defaults to the active profile when empty.
   string profile = 8;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 9;
 }
 
 message PruneResponse {
+  // Repository root path.
   string repo = 1;
   // Planned sweep decisions and executed actions.
   repeated Decision sweep = 2;
+  // What was done, or would be done in a dry run, one sentence each.
   repeated string actions = 3;
   // Worktrees preserved because they contain unmerged or dirty work.
   repeated TreeRecord preserved = 4;
 }
 
 message RestoreRequest {
+  // Git repository root or subdirectory inside it.
   string directory = 1;
   // Archive or worktree name to restore.
   string name = 2;
@@ -155,86 +290,215 @@ message RestoreRequest {
   string path = 3;
   // Profile whose worktree records the restored tree joins; defaults to the active profile when empty.
   string profile = 4;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 5;
 }
 
 message RestoreResponse {
+  // Folder the worktree was restored to.
   string path = 1;
+  // Branch the restored worktree is on.
   string branch = 2;
+  // True when the worktree was restored on a detached HEAD because its branch moved or is checked out elsewhere.
   bool detached = 3;
+  // Commit the restored worktree is at.
   string head = 4;
+  // Archive ref the worktree was restored from.
   string ref = 5;
+  // Untracked files the archive did not hold, which were not restored.
   repeated Skipped skipped = 6;
   // Restoration error message if restoration failed (original worktree remains untouched).
   string error = 7;
 }
 
+// What settling a worktree did with it.
+message Settled {
+  // "kept" (the worktree stays where it is), "removed" (it is gone and nothing it held was lost), "archived" (its work is in an archive
+  // ref and it is gone, unless reason says why it stayed) or "discarded" (it is gone with its changes and its branch).
+  string outcome = 1;
+  // Why the worktree was kept, or why an archived worktree stayed, such as "uncommitted changes", "unpushed commits", "another session
+  // works in it" or "kept as asked". Empty once it is gone.
+  string reason = 2;
+  // Archive ref holding the worktree's work when outcome is "archived". Restore brings it back by the ref's last segment.
+  string archive = 3;
+  // When the worktree was settled.
+  google.protobuf.Timestamp at = 4;
+}
+
+// A worktree a session owns.
+message OwnedTree {
+  // The worktree.
+  Tree tree = 1;
+  // True for the worktree the session started in.
+  bool started = 2;
+  // What the worktree branched from when it was made, such as "origin/main, fetched just now".
+  string base = 3;
+  // When the worktree was made.
+  google.protobuf.Timestamp made = 4;
+  // True while the worktree's folder exists. A removed one is made again at the same path when its session is resumed or replies.
+  bool present = 5;
+  // "dirty" (uncommitted changes) or "unpushed" (commits not pushed) while the worktree exists and holds work; empty otherwise.
+  string state = 6;
+  // What became of the worktree the last time it was settled; unset before that and since it was made again.
+  Settled settled = 7;
+}
+
 message CreateRequest {
+  // Folder whose repository gets the worktree.
   string directory = 1;
   // Worktree name, or empty to generate one automatically.
   string name = 2;
-  // PID locking the newly created worktree.
-  int64 pid = 3;
-  // If true, marks this as a launch worktree: prunes stale worktrees first and records it for session resume recreation.
-  bool launch = 4;
   // Target profile for worktree settings and records; defaults to the active profile when empty.
   string profile = 5;
+  // Session that owns the new worktree, which the server then settles when the session ends. Empty makes a worktree no session owns
+  // yet, held for the server until a session enters it.
+  string session_id = 6;
+  // If true, records the worktree as the one the session starts in. Stale worktrees of the repository are pruned at the next upkeep.
+  bool started = 7;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 8;
 }
 
 message CreateResponse {
-  // Repository root path, or empty if outside a git repository.
+  // Repository root path.
   string repo = 1;
   // Created worktree, or unset if creation failed.
   Tree tree = 2;
-  // Line-by-line status output.
+  // What happened, one sentence a line: where the worktree is, its branch, and what it branched from, or why it was not made.
   repeated string lines = 3;
 }
 
-message EnterRequest {
+message OpenRequest {
+  // Session to make the worktree for and move into it.
   string session_id = 1;
+  // Worktree name, or empty to generate one automatically.
+  string name = 2;
+  // Session profile; defaults to the active profile when empty (sessions in other profiles are not matched).
+  string profile = 3;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 4;
+}
+
+message OpenResponse {
+  // The new worktree the session now works in.
+  Tree tree = 1;
+  // What happened, one sentence a line.
+  repeated string lines = 2;
+}
+
+message EnterRequest {
+  // Session to move into the worktree. Required.
+  string session_id = 1;
+  // Worktree to move the session into.
   Tree tree = 2;
   // Session profile; defaults to the active profile when empty (sessions in other profiles are not matched).
   string profile = 3;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 4;
 }
 
 message EnterResponse {
+  // What happened, one sentence a line.
   repeated string lines = 1;
 }
 
 message StateRequest {
+  // Worktree to check.
   Tree tree = 1;
-  // PID to ignore when checking whether another process is using the worktree.
-  int64 pid = 2;
+  // Session asking, whose own sessions do not count as working in the worktree; empty counts every session.
+  string session_id = 3;
+  // Session profile; defaults to the active profile when empty.
+  string profile = 4;
 }
 
 message StateResponse {
   // Worktree state: dirty, unpushed, or empty if clean/pushed or missing.
   string state = 1;
-  // True if another process is actively using the worktree.
+  // True if a process or another session works in the worktree.
   bool in_use = 2;
 }
 
-message SettleRequest {
-  Tree tree = 1;
-  // Disposition choice: keep, archive, or discard (empty if unprompted).
-  string choice = 2;
-  // If true, preserves launch worktree associations for the session if needed.
-  bool launch = 3;
-  // PID to ignore when checking whether another process is using the worktree.
-  int64 pid = 4;
-  // Target profile for worktree settings and records; defaults to the active profile when empty.
-  string profile = 5;
-}
-
-message SettleResponse {
-  repeated string lines = 1;
-  // True if the worktree was removed.
-  bool gone = 2;
-}
-
-message RecreateRequest {
+message OwnedRequest {
+  // Session whose worktrees are listed. Every session of its compression chain owns the same worktrees.
   string session_id = 1;
   // Session profile; defaults to the active profile when empty (sessions in other profiles are not matched).
   string profile = 2;
+}
+
+message OwnedResponse {
+  // The worktrees the session owns, oldest first, removed ones included.
+  repeated OwnedTree trees = 1;
+}
+
+message SettleRequest {
+  // Worktree to settle.
+  Tree tree = 1;
+  // "keep" keeps the worktree whatever it holds; "archive" saves its work, untracked files included, to an archive ref and removes it,
+  // keeping it when a process works in it; "discard" removes it with its changes and the branch it is on. Empty applies the server's
+  // own rule: the worktree is removed when that loses nothing (no uncommitted changes, every commit pushed, nothing removal would lose)
+  // and nobody else works in it, and kept otherwise. Anything else is refused with InvalidArgument.
+  string choice = 2;
+  // Target profile for worktree settings and records; defaults to the active profile when empty.
+  string profile = 5;
+  // Session settling the worktree, whose own sessions do not count as working in it; empty takes the session that owns it.
+  string session_id = 6;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 7;
+}
+
+message SettleResponse {
+  // What happened, one sentence a line.
+  repeated string lines = 1;
+  // True if the worktree was removed.
+  bool gone = 2;
+  // What settling did with the worktree.
+  Settled settled = 3;
+}
+
+message FinishRequest {
+  // Session whose worktrees are settled.
+  string session_id = 1;
+  // Session profile; defaults to the active profile when empty (sessions in other profiles are not matched).
+  string profile = 2;
+  // Choice per worktree, keyed by its path, as SettleRequest.choice takes it. A path that is not one of the session's worktrees is
+  // refused with InvalidArgument.
+  map<string, string> choices = 3;
+  // Choice for every worktree without its own in choices; empty applies the server's own rule.
+  string choice = 4;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 5;
+}
+
+// A worktree Finish settled.
+message Finished {
+  // The worktree, with what became of it.
+  OwnedTree tree = 1;
+  // True for a worktree the server's own rule kept because it has uncommitted changes or unpushed commits (tree.state), which a choice
+  // can still settle.
+  bool pending = 2;
+}
+
+message FinishResponse {
+  // Every worktree the session owns, newest first, with what became of it.
+  repeated Finished trees = 1;
+  // What happened, one sentence a line.
+  repeated string lines = 2;
+}
+
+message RecreateRequest {
+  // Session whose removed worktree is made again.
+  string session_id = 1;
+  // Session profile; defaults to the active profile when empty (sessions in other profiles are not matched).
+  string profile = 2;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 3;
 }
 
 message RecreateResponse {

@@ -40,7 +40,7 @@ func (e *Stopped) Unwrap() error { return e.Err }
 
 // streamAnswerText is the permanent StoreError message when the store returns an incompatible record.
 const streamAnswerText = "The session store returned a record that does not match the active work, so icebath " +
-	"stopped saving. Run Repair in /storage to inspect the store."
+	"stopped saving. Run /storage repair to inspect the store."
 
 // streamAnswer wraps err as a permanent fault.StoreError with streamAnswerText.
 func streamAnswer(err error) error {

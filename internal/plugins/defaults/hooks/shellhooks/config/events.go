@@ -39,9 +39,9 @@ var Points = []Point{
 	{hooks.StreamEnd, "Stream ended", "Runs when a reply stops streaming", GroupReplies},
 	{hooks.AgentLoopStopped, "Reply stopped", "Receives the reason for an interrupted reply", GroupReplies},
 	{hooks.SessionStart, "Session started", "Runs when a session starts", GroupSessions},
-	{hooks.SessionOpen, "Session opened", "Runs when a window opens a local session it was not attached to", GroupSessions},
+	{hooks.SessionOpen, "Session opened", "Runs when a client opens a local session it was not attached to", GroupSessions},
 	{hooks.SessionFinalize, "Session closed", "Runs when a session permanently closes", GroupSessions},
-	{hooks.SessionReset, "Session reset", "Runs when a window switches to a new session", GroupSessions},
+	{hooks.SessionReset, "Session reset", "Runs when a client switches to a new session", GroupSessions},
 	{hooks.SessionMove, "Session moved", "Runs when a session changes working folder", GroupSessions},
 	{hooks.SessionDelete, "Sessions deleted", "Runs when sessions are deleted", GroupSessions},
 	{hooks.PostCompaction, "Session summarized", "Runs after session compaction", GroupSessions},
@@ -88,7 +88,8 @@ func PointOf(name string) Point {
 	return Point{Name: name, Title: name}
 }
 
-// Place returns the display order index for event name, placing unknown events last.
+// Place returns the display position of event name in Points. An event Points does not list comes after all of them, so a stable
+// sort of an alphabetical list by Place keeps those events alphabetical at the end.
 func Place(name string) int {
 	for i, point := range Points {
 		if point.Name == name {
@@ -98,11 +99,11 @@ func Place(name string) int {
 	return len(Points)
 }
 
-// pointOptions converts Points into config options for the settings UI.
+// pointOptions converts Points into config options, each under its group heading.
 func pointOptions() []config.Option {
 	options := make([]config.Option, len(Points))
 	for i, point := range Points {
-		options[i] = config.Option{Value: point.Name, Title: point.Title, About: point.About}
+		options[i] = config.Option{Value: point.Name, Title: point.Title, About: point.About, Group: point.Group}
 	}
 	return options
 }

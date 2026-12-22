@@ -490,9 +490,12 @@ class Bridge:
         self.counts = collections.Counter()
         self.recent = collections.deque(maxlen=RECENT_EVENTS)
         self.events_lock = threading.Lock()
+        # Whether icebath was told of events it has not read through status yet.
+        self.told = False
         self.ending = None
 
-    # Count runtime events seen by the subscriber and retain the most recent ones for icebath status.
+    # Count runtime events seen by the subscriber and retain the most recent ones for icebath status. The first event after icebath
+    # last read the status tells icebath with one status/changed notification, so a burst of events costs one notification.
     def heard(self, event):
         try:
             kind = str(getattr(event, "kind", "") or "")
@@ -501,6 +504,9 @@ class Bridge:
                 self.counts[kind + (":" + category if category else "")] += 1
                 self.recent.append({"kind": kind, "name": str(getattr(event, "name", "") or ""), "category": category,
                                     "at": str(getattr(event, "timestamp", "") or "")})
+                told, self.told = self.told, True
+            if not told and self.peer is not None:
+                self.peer.write({"method": "status/changed", "params": {}})
         except Exception:
             pass
 
@@ -947,6 +953,7 @@ class Bridge:
     async def status(self, params):
         with self.events_lock:
             counts, recent = dict(self.counts), list(self.recent)
+            self.told = False
         return {"state": self.state, "managed": self.managed, "sessions": len(self.sessions), "counts": counts, "events": recent}
 
     async def shutdown(self, params):

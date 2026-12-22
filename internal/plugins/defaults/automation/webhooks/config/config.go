@@ -17,7 +17,7 @@ const (
 	HeldBytes = Key + ".held_bytes"
 	// Duration the previous signing secret remains valid after rotation.
 	Overlap = Key + ".rotation_overlap"
-	// Static webhook routes declared in configuration alongside UI-created hooks.
+	// Static webhook routes declared in configuration alongside saved hooks.
 	Routes = Key + ".routes"
 	// Default signing secret for declared routes without an explicit secret.
 	Secret = Key + ".secret"

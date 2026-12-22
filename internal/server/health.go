@@ -62,21 +62,23 @@ type Health struct {
 	// Listening address and start time, or zero values when not serving.
 	At    string
 	Since time.Time
+	// Inside is set for a server a program runs in its own process that listens on no address: it serves that program's own clients.
+	Inside bool
 	// Active subsystem problems, if any.
 	Problems []Problem
 	// Active operational remarks, if any.
 	Remarks []Remark
 }
 
-// Well reports whether the server is listening with no active problems.
+// Well reports whether the server is listening, or serves the clients of the program it runs in, with no active problems.
 func (h Health) Well() bool {
-	return h.At != "" && len(h.Problems) == 0
+	return (h.At != "" || h.Inside) && len(h.Problems) == 0
 }
 
 // Health collects current serving status, problems, and remarks from all registrants.
 func (s *Server) Health(ctx context.Context) Health {
 	at, since := s.Serving()
-	health := Health{At: at, Since: since}
+	health := Health{At: at, Since: since, Inside: at == "" && s.Embedded()}
 	for _, registrant := range s.registrants {
 		if keeper, ok := registrant.(Keeper); ok {
 			health.Problems = append(health.Problems, keeper.Unwell(ctx)...)

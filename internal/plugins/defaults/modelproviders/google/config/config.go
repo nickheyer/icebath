@@ -27,7 +27,7 @@ const (
 	TypeVertex      = "vertex"
 )
 
-// Sign-in types accepted by auth add --type.
+// Sign-in types.
 const (
 	CodeAssistSignInType    = "codeassist"
 	AntigravitySignInType   = "antigravity"

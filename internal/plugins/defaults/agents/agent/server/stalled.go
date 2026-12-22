@@ -36,7 +36,7 @@ func (c Chats) Stalled(_ context.Context, session string) (time.Duration, string
 }
 
 // stillFor returns how long the turn has made no progress at now. While the liveness watchdog runs it is the idle time the watchdog
-// counted, which leaves out time the computer slept, plus what passed since its last look when nothing moved meanwhile; otherwise it
+// counted, which leaves out time the computer slept, plus what passed since its last look when nothing moved meanwhile. Otherwise it
 // is the time since the last progress. Requires p.mu.
 func (p *progress) stillFor(now time.Time) time.Duration {
 	if p.counted && p.countedMoves == p.moves {
@@ -62,7 +62,7 @@ func (c Chats) Unasked(ctx context.Context, session, set string, refused bool) e
 }
 
 // Undelivered ends the active question set with tools.Undelivered, keeping the answers already recorded, because the client that was
-// to show it could not. The notice tells the model why, so it goes on without the answer or asks another way; a chat app that refused
+// to show it could not. The notice tells the model why, so it goes on without the answer or asks another way. A chat app that refused
 // the chat for good must not be asked again there.
 func (a *Agent) Undelivered(ctx context.Context, id, set string, refused bool) error {
 	r, err := a.run(id)

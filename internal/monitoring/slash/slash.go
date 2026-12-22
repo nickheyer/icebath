@@ -18,7 +18,7 @@ import (
 )
 
 // usage is the argument syntax for /monitoring.
-const usage = "[status | measures [<word>] | events | test]"
+const usage = "[status | measures [<word>] | events | test | token]"
 
 // eventsSaid caps the recent events shown by /monitoring events.
 const eventsSaid = 20
@@ -39,7 +39,8 @@ func (c commands) Commands(*config.Config) []slash.Command {
 	return []slash.Command{{Name: "monitoring", UiAction: slash.OpenView("monitoring"), Usage: usage, Help: "Show what icebath sends to a collector and the export status", Run: c.run}}
 }
 
-// run handles /monitoring subcommands. Non-terminal callers see hashed opaque IDs and cannot run /monitoring test.
+// run handles the /monitoring verbs. Callers outside icebath's own clients see hashed opaque IDs and cannot run /monitoring test or
+// token.
 func (c commands) run(ctx context.Context, call *slash.Call) (string, error) {
 	words, err := strs.Chat(call.Argument)
 	if err != nil {
@@ -53,7 +54,7 @@ func (c commands) run(ctx context.Context, call *slash.Call) (string, error) {
 		return slash.Answered("", err)
 	}
 	verb := strings.ToLower(strs.First(given.Words))
-	// A client app shows the answer on the person's own screen, where raw local names are safe to display.
+	// One of icebath's own client programs shows the answer to the person on their own device, where raw local names are safe to show.
 	local := surface.IsInteractive(call.Platform)
 	switch {
 	case slash.Helping(verb):
@@ -67,11 +68,13 @@ func (c commands) run(ctx context.Context, call *slash.Call) (string, error) {
 	case verb == "test" && len(given.Words) == 1:
 		if call.Commands != nil {
 			return "", errors.New("Testing telemetry sends metrics to an external collector and is restricted in this chat. Run /monitoring " +
-				"test in the icebath terminal or a chat with full command access.")
+				"test from your icebath client or a chat with full command access.")
 		}
 		return c.test(ctx), nil
+	case verb == "token" && len(given.Words) == 1:
+		return c.token(ctx, call)
 	}
-	return slash.Answered("", given.Wrong("Unknown subcommand: "+verb+"."))
+	return slash.Answered("", given.Wrong(strs.Typed(verb)+" is not a /monitoring verb. /monitoring help lists them."))
 }
 
 // help returns usage instructions for /monitoring.
@@ -81,7 +84,29 @@ func help() string {
 		"  measures [word]: current metrics, filtered to names containing the word\n" +
 		"  events: recent events\n" +
 		"  test: sends current metrics and a test event now, even if export is disabled\n" +
+		"  token: the token a Prometheus scraper sends to /metrics, made on first use, in one of icebath's own clients on this " +
+		"computer\n" +
 		"Turn the export on and set where it goes in /settings monitoring."
+}
+
+// token answers with the token a scraper sends to /metrics, making it on first use, and the variable that stores it. The token opens
+// the metrics of every profile, so only one of icebath's own clients on this computer, connected for every profile, gets it, never a
+// chat app whose history would keep it, and making it needs the user's word as MonitoringService.Token does.
+func (c commands) token(ctx context.Context, call *slash.Call) (string, error) {
+	if !surface.IsOwn(call.Platform) || !server.Here(ctx) {
+		return "", errors.New("The /metrics token opens the metrics of every profile on this server, so /monitoring token works only " +
+			"in one of icebath's own clients on this computer, connected for every profile. Nothing was made.")
+	}
+	if err := server.Demand(ctx, server.CanLower, "/monitoring token"); err != nil {
+		return "", err
+	}
+	token, err := c.monitoring.Token()
+	if err != nil {
+		return "", fmt.Errorf("The /metrics token could not be saved: %s", strs.Sentence(err.Error()))
+	}
+	return "The /metrics token is " + token + "\n\n" +
+		"It is stored as " + monitoringconfig.TokenVariable + " in the .env file of the server's profile. A Prometheus scraper sends it " +
+		"in the header Authorization: Bearer <token>. Choose who must send it with the access setting in /settings monitoring.", nil
 }
 
 // status formats the current export and Prometheus scrape status.

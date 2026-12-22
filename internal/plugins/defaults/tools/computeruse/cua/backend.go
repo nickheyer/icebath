@@ -188,9 +188,9 @@ func (b *Backend) prepare(ctx context.Context) error {
 		return err
 	}
 	if !c.Ready {
-		hint := "Update it on the cua-driver page in /programs, or select Check there to reinstall it."
+		hint := "Run /programs update cua-driver, or /programs check cua-driver to reinstall it."
 		if override {
-			hint = "Update the binary selected by " + cuconfig.DriverCommandEnv + " or remove that override."
+			hint = "Update the program " + cuconfig.DriverCommand + " chooses, or clear that setting."
 		}
 		return fmt.Errorf("cua-driver is not ready: %s. %s", cmp.Or(c.Reason, "runtime contract is incomplete"), hint)
 	}
@@ -513,9 +513,9 @@ func (b *Backend) emptyDiscovery() string {
 	}
 	if darwin {
 		return "Window discovery did not find any windows. On macOS, this usually means no display is active (for example, a headless Mac or " +
-			"asleep panel). Wake the display or attach a monitor or HDMI dummy plug, then run Health in /computer."
+			"asleep panel). Wake the display or attach a monitor or HDMI dummy plug, then run /computer health."
 	}
-	return "Window discovery did not find any windows. Run Health in /computer to check display and accessibility status."
+	return "Window discovery did not find any windows. Run /computer health to check display and accessibility status."
 }
 
 // disarm clears the active target if err is non-nil and returns err.

@@ -25,7 +25,6 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/config/credential"
 	"github.com/nickheyer/icebath/v2/internal/config/remote"
-	"github.com/nickheyer/icebath/v2/internal/surface"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
@@ -73,43 +72,28 @@ func Named(name string) bool {
 	return named().MatchString(name)
 }
 
-// Canonical client kinds matching icebath.server.v1.Client.kind. Each is the surface of the same name (internal/surface).
+// Words /settings takes for the settings files of a profile and for the check of them, so no top-level section takes them as its key.
 const (
-	ClientDesktop = surface.Desktop
-	ClientWebapp  = surface.Webapp
-	ClientTUI     = surface.TUI
-	ClientMobile  = surface.Mobile
-	ClientCLI     = surface.CLI
+	FilesTarget = "files"
+	CheckTarget = "check"
 )
 
-// ClientKinds returns all canonical client kinds in declaration order.
-func ClientKinds() []string {
-	return surface.Kinds()
-}
-
-// KnownClient reports whether kind is a canonical client kind.
-func KnownClient(kind string) bool {
-	return surface.IsKind(kind)
-}
-
-// Scope specifies whether a section or setting applies to a profile, the host, or a client.
+// Scope specifies whether a section or setting is server behavior for one profile or for every profile of the settings folder.
 type Scope int
 
 const (
-	// ScopeUnset inherits the default scope from the enclosing section, client list, or storage level.
+	// ScopeUnset inherits the scope of the enclosing section, or of the storage level.
 	ScopeUnset Scope = iota
 	// ScopeProfile applies to server behavior for one profile.
 	ScopeProfile
 	// ScopeGlobal applies to server behavior shared across all profiles.
 	ScopeGlobal
-	// ScopeClient applies to client presentation, input, or local integration preferences.
-	ScopeClient
 )
 
 // valid reports whether s is a defined Scope value.
 func (s Scope) valid() bool {
 	switch s {
-	case ScopeUnset, ScopeProfile, ScopeGlobal, ScopeClient:
+	case ScopeUnset, ScopeProfile, ScopeGlobal:
 		return true
 	}
 	return false
@@ -122,8 +106,6 @@ func (s Scope) String() string {
 		return "profile"
 	case ScopeGlobal:
 		return "global"
-	case ScopeClient:
-		return "client"
 	}
 	return ""
 }
@@ -151,6 +133,8 @@ type Option struct {
 	Value string
 	Title string
 	About string
+	// Heading the option is listed under, or empty
+	Group string
 }
 
 type Setting struct {
@@ -175,21 +159,22 @@ type Setting struct {
 	// the way Options respell it, while any other value is still taken as written. Readers that compare the value with the names exactly
 	// then find what was meant.
 	Respells bool
-	// Marks values that must remain masked in UI/listing output once stored.
+	// Marks values that a listing, a search and every client shows masked once stored.
 	Secret bool
 	// Restricts referenced environment variables to icebath itself, excluding them from agent command environments and passthrough lists.
 	Private bool
-	// Confirmation prompt shown before enabling a toggle with external risks (must end with '?'), or empty to toggle immediately.
+	// Confirmation a person gives before a toggle with external risks turns on, or empty to turn it on at once. ConfigService refuses to
+	// turn such a toggle on unless the request says the person confirmed this text.
 	Consent string
-	// Internal marks settings managed automatically and hidden from interactive settings menus.
+	// Internal marks settings icebath manages itself, which settings lists and searches leave out.
 	Internal bool
-	// Advanced moves the setting into the Advanced section of the settings UI.
+	// Advanced marks a setting changed rarely, which a client lists apart from the everyday settings of its section.
 	Advanced bool
 	// Describes when a change takes effect if not immediate.
 	Apply Apply
 	// Optional slash command name (without leading '/') that also modifies this setting.
 	Slash string
-	// Treats the type's zero value as cleared/empty so the UI displays nothing and blank input stores zero.
+	// Treats the type's zero value as cleared, so it is shown as nothing and blank input stores zero.
 	Empty bool
 	// Nullable lets a number or duration be unset (distinct from 0). Defaults to unset, and empty input unsets it.
 	// Least, Most, Min, and Max bound a set value, and Present reports whether a value is set.
@@ -204,7 +189,7 @@ type Setting struct {
 	Counts string
 	// Skill that declares this option, shown in the setting's description.
 	Skill string
-	// Marks a table entry field as required before the entry form can save.
+	// Marks a table entry field every entry needs: a write that adds or changes an entry and leaves the field blank is refused.
 	Need bool
 	// Allowed string prefixes (such as "https://"), or any string when empty.
 	Starts []string
@@ -214,19 +199,18 @@ type Setting struct {
 	Clamp bool
 	// Schema for table entries or list records, or nil to allow free-form values.
 	Entry *Entry
-	// Edited through a custom area view rather than generic settings lists or search (still accessible via CLI).
+	// Custom marks a setting the feature's own service named in Domain manages: ConfigService.Set never writes it, and a client edits it
+	// on the view of its area rather than in generic settings lists.
 	Custom bool
 	// Picker kind that lists this setting's choices, with an optional parameter after ":", or empty for a plain editor.
 	Picks string
-	// Canonical client kinds for this setting, or empty to inherit the enclosing section or apply to all clients.
-	Clients []string
 	// Explicit scope for this setting, or ScopeUnset to inherit from the enclosing section.
 	Scope Scope
 	// Optional owning domain and ConnectRPC metadata for this setting.
 	Domain *Domain
 	// Filesystem path validation and resolution metadata (or per-item path metadata for lists).
 	Path *Path
-	// Marks list items as order-sensitive so the UI exposes move up/down controls.
+	// Marks list items whose order matters, so a client lets a person reorder them.
 	Ordered bool
 	// Delimiter mode when parsing a string into a non-JSON list (SplitWords default, SplitCommas, SplitLines, or SplitArgs).
 	Split Split
@@ -234,11 +218,10 @@ type Setting struct {
 	Unit time.Duration
 	// Inclusive duration bounds.
 	Min, Max *time.Duration
-	// Legacy compatibility flag: out-of-range durations always fall back to the default.
-	DefaultBelow bool
 	// Additional ${NAME} variable source beyond profile environment variables.
 	Supplies *Supply
-	// Optional condition showing this row only when another setting equals one of the listed values (rows stay hidden in lists/search otherwise).
+	// Optional condition that lists this setting only while another setting equals one of the listed values. List and Find leave it out
+	// otherwise.
 	ShownWhen *When
 }
 
@@ -248,7 +231,7 @@ type When struct {
 	Is  []string
 }
 
-// Shown reports whether this setting's row is visible under ShownWhen.
+// Shown reports whether setting is listed under its ShownWhen condition.
 func (c *Config) Shown(setting Setting) bool {
 	if setting.ShownWhen == nil {
 		return true
@@ -288,7 +271,7 @@ func Num(n float64) *float64 {
 	return &n
 }
 
-// Entry describes the schema for a Table entry or List record in structured UI editing.
+// Entry describes the schema of a Table entry or a List record: its fields, the names it takes and the noun one entry is.
 type Entry struct {
 	// Singular lowercase noun describing one entry (such as "shortcut" or "server").
 	Noun string
@@ -306,7 +289,7 @@ type Entry struct {
 	Away func(values *Config, name string) bool
 }
 
-// Group categorizes top-level sections on the main settings screen.
+// Group categorizes top-level sections into display groups.
 type Group string
 
 const (
@@ -366,41 +349,18 @@ type Section struct {
 	Group Group
 	// Sort order among sibling sections (ascending, ties broken alphabetically by title).
 	Order int
-	// Promotes a nested subsection to its own top-level settings area (excluded from its parent's list).
+	// Promotes a nested subsection to an area of its own, which its parent's settings leave out.
 	Area bool
-	// Target area key rendering this section's settings directly without creating its own row.
+	// Key of the area whose settings this section's settings join, so the section is no row of its own.
 	Into string
 	// Stores top-level fixed section values in the shared root config.yaml rather than per-profile files.
 	// Nested sections inherit their parent's scope, and dynamic sections are always per-profile.
 	Global bool
-	// Canonical client kinds for direct settings in this section, or empty for all clients.
-	Clients []string
-	// Explicit scope for this section and its direct settings, or ScopeUnset to infer from clients or storage.
+	// Explicit scope for this section and its direct settings, or ScopeUnset to infer from storage.
 	Scope Scope
 	// Optional owning domain and ConnectRPC metadata for this section.
 	Domain   *Domain
 	Settings []Setting
-}
-
-// EffectiveClients returns the resolved client list for setting within section, or nil when the setting applies to all clients.
-// Section.Clients applies only to direct settings in section and never cascades across parent to child section boundaries.
-func EffectiveClients(section Section, setting Setting) []string {
-	if len(setting.Clients) > 0 {
-		return slices.Clone(setting.Clients)
-	}
-	if len(section.Clients) > 0 {
-		return slices.Clone(section.Clients)
-	}
-	return nil
-}
-
-// AppliesToClient reports whether a setting with effective clients applies to client.
-// An empty clients slice applies to every client, and an empty client filter matches every setting.
-func AppliesToClient(clients []string, client string) bool {
-	if len(clients) == 0 || client == "" {
-		return true
-	}
-	return slices.Contains(clients, client)
 }
 
 // EffectiveScope returns the resolved Scope for setting within section.
@@ -408,25 +368,13 @@ func (c *Config) EffectiveScope(section Section, setting Setting) Scope {
 	if setting.Scope != ScopeUnset {
 		return setting.Scope
 	}
-	if section.Scope != ScopeUnset {
-		return section.Scope
-	}
-	if len(EffectiveClients(section, setting)) > 0 {
-		return ScopeClient
-	}
-	if section.Global || c != nil && c.Global(section.Key) {
-		return ScopeGlobal
-	}
-	return ScopeProfile
+	return c.EffectiveSectionScope(section)
 }
 
 // EffectiveSectionScope returns the resolved Scope for section.
 func (c *Config) EffectiveSectionScope(section Section) Scope {
 	if section.Scope != ScopeUnset {
 		return section.Scope
-	}
-	if len(section.Clients) > 0 {
-		return ScopeClient
 	}
 	if section.Global || c != nil && c.Global(section.Key) {
 		return ScopeGlobal
@@ -947,6 +895,8 @@ type core struct {
 	dotenvs  map[string]envFile
 	layers   map[string]envLayers
 	adminEnv map[string]string
+	// Variables Take moved out of this process's environment, keyed by fold(name), stored under envMu and read without a lock
+	launchEnv atomic.Pointer[map[string]string]
 	// Selected storage backend ("file" or "remote"), fixed for the process lifetime.
 	backend string
 	// Cached administrator config files keyed by path.
@@ -954,7 +904,7 @@ type core struct {
 	admin   map[string]adminFile
 	// Client and state manager for Remote Config.
 	plane *remote.Backend
-	// Deduplicates one-time warnings and routes user-facing notices (UI callback or NoticeOut).
+	// Deduplicates one-time warnings and routes user-facing notices to the handler Telling installs.
 	toldMu sync.Mutex
 	told   map[string]bool
 	teller func(text string)
@@ -1011,7 +961,7 @@ type Config struct {
 }
 
 // Reading returns a snapshot view of c that builds dynamic sections once and caches file, pin, env, and table reads
-// until a write occurs on the snapshot. Intended for single-pass bulk reads such as rendering the settings screen.
+// until a write occurs on the snapshot. Intended for single-pass bulk reads such as a full List.
 func (c *Config) Reading() *Config {
 	var look *finder
 	switch made := c.madeLook(); {
@@ -1264,13 +1214,17 @@ func (c *Config) lease(expected time.Duration, phase string) {
 	}
 }
 
-// Deployment returns a trimmed deployment-level variable from admin .env, process env, or program-adjacent .env (never profile .env or secret stores).
+// Deployment returns a trimmed deployment-level variable from admin .env, process env (the variables Take moved out included), or
+// program-adjacent .env (never profile .env or secret stores).
 func (c *Config) Deployment(name string) string {
 	if value := strings.TrimSpace(c.loadedAdminEnv()[name]); value != "" {
 		return value
 	}
 	if value := strings.TrimSpace(os.Getenv(name)); value != "" {
 		return value
+	}
+	if value, _ := c.launched(name); strings.TrimSpace(value) != "" {
+		return strings.TrimSpace(value)
 	}
 	return strings.TrimSpace(c.besideProgram()[name])
 }
@@ -1315,9 +1269,32 @@ func (c *Config) besideProgram() map[string]string {
 // envFor returns the variable lookup function appropriate for key's scope (shared vs. per-profile).
 func (c *Config) envFor(key string) func(name string) (string, bool) {
 	if c.Global(key) {
-		return c.SharedEnv
+		return c.globalEnv
 	}
 	return c.LookupEnv
+}
+
+// globalEnv looks up a variable that a setting of every profile names. A shared variable is read as SharedEnv reads it. A variable
+// Hold made for a secret of such a setting is kept in the keys file of every profile, since no shared file holds secrets, so it is
+// read from the keys file of the profile asked about, and from the keys file of the profile the server runs as when that profile was
+// made after the secret was saved.
+func (c *Config) globalEnv(name string) (string, bool) {
+	if value, ok := c.SharedEnv(name); ok {
+		return value, true
+	}
+	if !strings.HasPrefix(name, credential.VariablePrefix) {
+		return "", false
+	}
+	if value, ok := c.LookupEnv(name); ok {
+		return value, true
+	}
+	c.mu.RLock()
+	active := c.active
+	c.mu.RUnlock()
+	if active == "" || active == c.Profile() {
+		return "", false
+	}
+	return c.In(active).LookupEnv(name)
 }
 
 // placesFor returns a human-readable description of where variables for key are resolved.
@@ -1400,14 +1377,14 @@ func (c *core) unparseable(path string, data []byte, err error) error {
 	}
 	var message string
 	if shape, ok := errors.AsType[*shapeError](err); ok {
-		message = fmt.Sprintf("icebath stopped because settings file %s must be a YAML mapping of named settings, not %s. Fix it under Settings "+
-			"files in /settings, %s", path, shape.kind, instead)
+		message = fmt.Sprintf("icebath stopped because settings file %s must be a YAML mapping of named settings, not %s. Edit it in a text "+
+			"editor, %s", path, shape.kind, instead)
 	} else {
 		at := ""
 		if where := location(err); where != "" {
 			at = " at " + where
 		}
-		message = fmt.Sprintf("icebath stopped because settings file %s has a formatting error%s. Fix it under Settings files in /settings, %s",
+		message = fmt.Sprintf("icebath stopped because settings file %s has a formatting error%s. Edit it in a text editor, %s",
 			path, at, instead)
 	}
 	if copied := c.brokenCopy(path, data); copied != "" {
@@ -1591,7 +1568,7 @@ func (c *Config) Use(name string) error {
 	if path := c.IgnoredPins(); path != "" && c.once("ignored", path) {
 		message := path + " is ignored. While ICEBATH_CONFIG_BACKEND is remote, settings and locks come only from the remote settings server. " +
 			"Remove the file."
-		c.tell("⚠ "+message, message, path)
+		c.tell(message, path)
 	}
 	return nil
 }
@@ -1713,6 +1690,8 @@ func (c *Config) check(section Section) Section {
 		panic("config: child section " + key + " under " + section.Parent + " must have key " + section.Parent + ".<name>")
 	case section.Parent != "" && section.Global:
 		panic("config: child section " + key + " inherits scope from " + section.Parent + " and cannot set Global")
+	case section.Parent == "" && (strings.EqualFold(key, FilesTarget) || strings.EqualFold(key, CheckTarget)):
+		panic("config: top-level section " + key + " takes a word /settings keeps for the settings files")
 	}
 	if section.Parent != "" {
 		if _, ok := c.fixed(section.Parent); !ok {
@@ -1722,9 +1701,6 @@ func (c *Config) check(section Section) Section {
 	if _, taken := c.fixed(key); taken {
 		panic("config: duplicate section " + key)
 	}
-	if problem := checkClients(section.Clients, nil); problem != "" {
-		panic("config: section " + key + " " + problem)
-	}
 	isGlobal := section.Global || c.globalLocked(key)
 	if problem := checkScope(section.Scope, isGlobal); problem != "" {
 		panic("config: section " + key + " " + problem)
@@ -1732,9 +1708,6 @@ func (c *Config) check(section Section) Section {
 	for i, setting := range section.Settings {
 		if !strings.HasPrefix(setting.Key, key+".") {
 			panic("config: setting " + setting.Key + " must start with section prefix " + key + ".")
-		}
-		if problem := checkClients(setting.Clients, section.Clients); problem != "" {
-			panic("config: setting " + setting.Key + " " + problem)
 		}
 		if problem := checkScope(setting.Scope, isGlobal); problem != "" {
 			panic("config: setting " + setting.Key + " " + problem)
@@ -1763,11 +1736,7 @@ func (c *Config) check(section Section) Section {
 			panic("config: setting " + setting.Key + " has ShownWhen missing Key or Is values")
 		}
 		if setting.Entry != nil {
-			parentClients := EffectiveClients(section, setting)
 			for _, field := range setting.Entry.Fields {
-				if problem := checkClients(field.Clients, parentClients); problem != "" {
-					panic("config: field " + field.Key + " of " + setting.Key + " " + problem)
-				}
 				if problem := checkScope(field.Scope, isGlobal); problem != "" {
 					panic("config: field " + field.Key + " of " + setting.Key + " " + problem)
 				}
@@ -1786,22 +1755,6 @@ func (c *Config) check(section Section) Section {
 	return section
 }
 
-// checkClients validates canonical client kinds, duplicate entries, and optional enclosing section membership.
-func checkClients(clients, allowed []string) string {
-	for i, client := range clients {
-		if !KnownClient(client) {
-			return "references unknown client " + strconv.Quote(client)
-		}
-		if slices.Contains(clients[:i], client) {
-			return "lists duplicate client " + strconv.Quote(client)
-		}
-		if len(allowed) > 0 && !slices.Contains(allowed, client) {
-			return "lists client " + strconv.Quote(client) + " outside section clients"
-		}
-	}
-	return ""
-}
-
 // checkScope validates that scope is defined and compatible with global storage.
 func checkScope(scope Scope, global bool) string {
 	if !scope.valid() {
@@ -1814,22 +1767,6 @@ func checkScope(scope Scope, global bool) string {
 		return "uses ScopeProfile in a global section"
 	}
 	return ""
-}
-
-// clientsCover reports whether every client matched by subset is also matched by superset.
-func clientsCover(superset, subset []string) bool {
-	if len(superset) == 0 {
-		return true
-	}
-	if len(subset) == 0 {
-		subset = ClientKinds()
-	}
-	for _, client := range subset {
-		if !slices.Contains(superset, client) {
-			return false
-		}
-	}
-	return true
 }
 
 // unlimitedCheck validates that Unlimited is only set on Empty numbers or durations.
@@ -1907,35 +1844,25 @@ func (c *Config) CheckFollows() error {
 		}
 	}
 	for _, section := range c.Sections() {
-		if problem := checkClients(section.Clients, nil); problem != "" {
-			errs = append(errs, fmt.Errorf("config: section %s %s", section.Key, problem))
+		if section.Parent == "" && (strings.EqualFold(section.Key, FilesTarget) || strings.EqualFold(section.Key, CheckTarget)) {
+			errs = append(errs, fmt.Errorf("config: top-level section %s takes a word /settings keeps for the settings files", section.Key))
 		}
 		isGlobal := section.Global || c.Global(section.Key)
 		if problem := checkScope(section.Scope, isGlobal); problem != "" {
 			errs = append(errs, fmt.Errorf("config: section %s %s", section.Key, problem))
 		}
 		for _, setting := range section.Settings {
-			if problem := checkClients(setting.Clients, section.Clients); problem != "" {
-				errs = append(errs, fmt.Errorf("config: setting %s %s", setting.Key, problem))
-			}
 			if problem := checkScope(setting.Scope, isGlobal); problem != "" {
 				errs = append(errs, fmt.Errorf("config: setting %s %s", setting.Key, problem))
 			}
 			check(setting.Key, setting.Follows)
 			if when := setting.ShownWhen; when != nil {
-				targetSection, shows, ok := c.Setting(when.Key)
+				_, shows, ok := c.Setting(when.Key)
 				switch {
 				case !ok:
 					errs = append(errs, fmt.Errorf("config: %s ShownWhen references unknown setting %s", setting.Key, when.Key))
 				case shows.ShownWhen != nil:
 					errs = append(errs, fmt.Errorf("config: %s ShownWhen references conditional setting %s", setting.Key, when.Key))
-				case !clientsCover(EffectiveClients(targetSection, shows), EffectiveClients(section, setting)):
-					need := EffectiveClients(section, setting)
-					if len(need) == 0 {
-						errs = append(errs, fmt.Errorf("config: %s ShownWhen target %s does not cover all clients", setting.Key, when.Key))
-					} else {
-						errs = append(errs, fmt.Errorf("config: %s ShownWhen target %s does not cover clients %v", setting.Key, when.Key, need))
-					}
 				}
 			}
 			if setting.Entry == nil {
@@ -2318,7 +2245,7 @@ func (c *Config) followFields(setting Setting, value any) any {
 					fields[field.Key] = field.DefaultValue()
 				}
 			}
-			// Parse delimited string lists using field.Split; malformed "[..." JSON lists fall back to the default.
+			// Parse delimited string lists using field.Split. Malformed "[..." JSON lists fall back to the default.
 			if text, isText := fields[field.Key].(string); isText && field.Kind() == List && strings.TrimSpace(text) != "" {
 				if _, records := field.Default.([]any); !records {
 					if items, ok := field.Listed(text); ok {
@@ -2507,13 +2434,17 @@ func toggleWord(word string) (on, ok bool) {
 // fromEnv parses an environment variable string for setting according to judge rules without expanding nested references.
 // Invalid values are logged once and fall back to the setting's default.
 func (c *Config) fromEnv(setting Setting, variable, text string) (any, bool) {
-	if !Referencing(text) {
-		if taken, ok := setting.taken(text, false); ok {
-			return taken, true
-		}
+	if taken, set, _ := setting.EnvTaken(variable, text); set {
+		return taken, true
 	}
 	if c.once("env", variable, text) {
-		log.Warn().Msgf("Environment variable %s is set to %q, which is invalid for %s, using default.", variable, text, setting.Key)
+		if setting.Secret {
+			// A secret's value never reaches a log.
+			log.Warn().Msgf("Environment variable %s holds a value %s does not take, so the default applies.", variable, setting.Key)
+		} else {
+			log.Warn().Msgf("Environment variable %s is set to %q, which is invalid for %s, so the default applies.", variable, text,
+				setting.Key)
+		}
 	}
 	return nil, false
 }
@@ -2555,7 +2486,7 @@ func (c *Config) tellMisfit(setting Setting, path keyPath, written, value any, t
 		message += " Until it is fixed, " + setting.Key + " uses its default."
 	}
 	message += " The Settings check in /doctor can repair it."
-	c.core.tell("⚠ "+message, message, where)
+	c.core.tell(message, where)
 }
 
 // misfitSaid formats an invalid stored value safely for warnings (redacting secrets and summarizing collections).

@@ -15,23 +15,31 @@ let
   pythonEnv = python3.withPackages extraPythonPackages;
   # Site directories the environment imports from, in import order.
   pythonPath = [ "${pythonEnv}/${python3.sitePackages}" ];
+  # The Go files of the module root: the icebath package, which cmd/icebath runs.
+  rootPackage = map (name: ../. + "/${name}") (
+    builtins.filter (name: lib.hasSuffix ".go" name) (
+      builtins.attrNames (lib.filterAttrs (_: type: type == "regular") (builtins.readDir ../.))
+    )
+  );
 in
 buildGoModule {
   pname = "icebath";
   version = if rev != null then "0-unstable-${builtins.substring 0 12 rev}" else "0-unstable";
   src = lib.fileset.toSource {
     root = ../.;
-    fileset = lib.fileset.unions [
-      ../go.mod
-      ../go.sum
-      ../assets
-      ../cmd
-      ../internal
-      ../pkg
-      ../LICENSE
-      ../THIRD_PARTY_NOTICES
-      ../README.md
-    ];
+    fileset = lib.fileset.unions (
+      [
+        ../go.mod
+        ../go.sum
+        ../cmd
+        ../internal
+        ../pkg
+        ../LICENSE
+        ../THIRD_PARTY_NOTICES
+        ../README.md
+      ]
+      ++ rootPackage
+    );
   };
   # Updated automatically by .github/workflows/nix.yml when go.sum changes.
   vendorHash = lib.replaceStrings [ "\n" ] [ "" ] (builtins.readFile ./vendor-hash);
@@ -60,12 +68,12 @@ buildGoModule {
   '';
   doCheck = false;
   passthru = {
-    # Interpreter the Python environment is built for; take extra packages from its package set.
+    # Interpreter the Python environment is built for. Extra packages come from its package set.
     python = python3;
     inherit pythonEnv;
   };
   meta = {
-    description = "A tiling agentic harness and netrunner toolkit for a deep dive beyond the blackwall";
+    description = "A headless agentic harness and netrunner toolkit for a deep dive beyond the blackwall";
     homepage = "https://icebath.app";
     license = lib.licenses.mit;
     mainProgram = "icebath";

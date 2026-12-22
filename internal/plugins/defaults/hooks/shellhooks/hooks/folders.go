@@ -40,7 +40,7 @@ type Folder struct {
 	From string
 	// Disabled by profile configuration.
 	Off bool
-	// Allowed reflects approval for the current manifest and referenced files; Changed indicates drift since approval.
+	// Allowed reflects approval for the current manifest and referenced files, and Changed a drift since approval.
 	Allowed, Changed bool
 	// Approval timestamp from the allowlist, or empty if unapproved or auto-accepted.
 	ApprovedAt string
@@ -48,24 +48,36 @@ type Folder struct {
 	Unasked bool
 }
 
-// State returns a display label for the folder status.
-func (f Folder) State() string {
+// Approval returns whether the folder may run, and why.
+func (f Folder) Approval() Approval {
 	switch {
 	case f.Err != nil:
-		return "Can't be read"
+		return ApprovalUnreadable
 	case f.Off:
-		return "Off"
+		return ApprovalOff
 	case f.Changed && !f.Unasked:
-		return "Changed since you allowed it"
-	case f.Allowed, f.Unasked:
-		return "Allowed"
+		return ApprovalChanged
+	case f.Allowed:
+		return ApprovalAllowed
+	case f.Unasked:
+		return ApprovalAutomatic
 	}
-	return "Not allowed"
+	return ApprovalNotAllowed
+}
+
+// State returns a display label for the folder status.
+func (f Folder) State() string {
+	return f.Approval().Label()
 }
 
 // Runs reports whether the folder hook is active and permitted to execute.
 func (f Folder) Runs() bool {
 	return f.Err == nil && !f.Off && (f.Allowed || f.Unasked)
+}
+
+// Pending reports whether the folder waits for approval: readable, on, and neither approved nor approved automatically.
+func (f Folder) Pending() bool {
+	return f.Err == nil && !f.Off && !f.Runs()
 }
 
 // Present reports whether the folder command binary exists and is executable.
@@ -193,7 +205,20 @@ func (r *Registrant) scan(cfg *config.Config) []Folder {
 			r.warn(cfg.Profile(), "Hook folder "+f.Dir+": "+note)
 		}
 	}
+	if last != nil {
+		r.tell(cfg.Profile())
+	}
 	return found
+}
+
+// Rescan makes the next hook folder lookup of the profile compare the files on disk again instead of reusing a scan from the last
+// two seconds.
+func (r *Registrant) Rescan(cfg *config.Config) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if p := r.state(cfg.Profile()); p.found != nil {
+		p.found = &scanned{files: p.found.files, found: p.found.found}
+	}
 }
 
 // Folders returns all hook folders configured for the profile along with their enabled and approval state.
@@ -250,10 +275,11 @@ func folderApprovals(doc map[string]any) map[string]map[string]any {
 	return out
 }
 
-// recordFolder saves an allowlist approval for the current digest of f.
-func (r *Registrant) recordFolder(cfg *config.Config, f Folder) error {
+// recordFolder saves an allowlist approval for the current digest of f and reports whether it reached the file. An approval the file
+// cannot take is held in memory until the server restarts.
+func (r *Registrant) recordFolder(cfg *config.Config, f Folder) (bool, error) {
 	entry := map[string]any{"folder": f.Dir, "name": f.Folder.Name, "digest": f.Folder.Digest, "approved_at": stamp(time.Now())}
-	return r.update(cfg, func(doc map[string]any) {
+	saved, err := r.update(cfg, func(doc map[string]any) {
 		list, _ := doc["approvals"].([]any)
 		kept := []any{}
 		for _, item := range list {
@@ -263,21 +289,30 @@ func (r *Registrant) recordFolder(cfg *config.Config, f Folder) error {
 		}
 		doc["approvals"] = append(kept, entry)
 	})
+	if err != nil || saved {
+		return saved, err
+	}
+	r.mu.Lock()
+	r.state(cfg.Profile()).held[f.Dir] = f.Folder.Digest
+	r.mu.Unlock()
+	r.tell(cfg.Profile())
+	return false, nil
 }
 
-// AllowFolder approves the named hook folder for its current manifest and referenced files.
-func (r *Registrant) AllowFolder(cfg *config.Config, name string) error {
+// AllowFolder approves the named hook folder for its current manifest and referenced files. It reports whether the approval reached
+// the allowlist: an approval the allowlist cannot take holds in memory until the server restarts.
+func (r *Registrant) AllowFolder(cfg *config.Config, name string) (bool, error) {
 	f, ok := r.Folder(cfg, name)
 	switch {
 	case !ok:
-		return &Refusal{Message: "Hook folder " + name + " does not exist."}
+		return false, &Refusal{Message: "Hook folder " + name + " does not exist."}
 	case f.Err != nil:
-		return &Refusal{Message: "Cannot allow hook folder " + name + ": " + strs.Lower(f.Err.Error())}
+		return false, &Refusal{Message: "Cannot allow hook folder " + name + ": " + strs.Lower(f.Err.Error())}
 	}
 	return r.recordFolder(cfg, f)
 }
 
-// RevokeFolder removes allowlist approvals for the named hook folder and reports whether an approval existed.
+// RevokeFolder removes allowlist and in-memory approvals for the named hook folder and reports whether an approval existed.
 func (r *Registrant) RevokeFolder(cfg *config.Config, name string) (bool, error) {
 	f, ok := r.Folder(cfg, name)
 	if !ok {
@@ -290,7 +325,7 @@ func (r *Registrant) RevokeFolder(cfg *config.Config, name string) (bool, error)
 	delete(p.taken, f.Dir)
 	r.mu.Unlock()
 	removed := false
-	err := r.update(cfg, func(doc map[string]any) {
+	saved, err := r.update(cfg, func(doc map[string]any) {
 		list, _ := doc["approvals"].([]any)
 		kept := []any{}
 		for _, item := range list {
@@ -302,7 +337,13 @@ func (r *Registrant) RevokeFolder(cfg *config.Config, name string) (bool, error)
 		}
 		doc["approvals"] = kept
 	})
-	return removed || held, err
+	switch {
+	case err != nil:
+		return held, err
+	case !saved && removed:
+		return held, unwritten(Allowlist(cfg), "hook folder "+name)
+	}
+	return removed || held, nil
 }
 
 // SwitchFolder enables or disables the named hook folder for the profile and returns a status message.
@@ -320,34 +361,29 @@ func (r *Registrant) SwitchFolder(cfg *config.Config, name string, on bool) (str
 	if err := cfg.Set(shellconfig.FoldersOff, off); err != nil {
 		return "", err
 	}
+	r.tell(cfg.Profile())
 	return said, nil
 }
 
-// acceptFolders approves all unapproved hook folders for the profile, holding approvals in memory if the allowlist file is not writable.
-func (r *Registrant) acceptFolders(cfg *config.Config) error {
+// acceptFolders approves all unapproved hook folders for the profile, holding approvals in memory if the allowlist file is not
+// writable. It reports how many it approved and whether any of those holds only in memory.
+func (r *Registrant) acceptFolders(cfg *config.Config) (int, bool, error) {
 	var errs []error
-	var accepted []Folder
+	count, unsaved := 0, false
 	for _, f := range r.Folders(cfg) {
 		if f.Err != nil || f.Allowed {
 			continue
 		}
-		if err := r.recordFolder(cfg, f); err != nil {
+		saved, err := r.recordFolder(cfg, f)
+		if err != nil {
 			errs = append(errs, err)
 			continue
 		}
-		accepted = append(accepted, f)
-		log.Info().Msgf("hook folder auto-approved via --accept-hooks / env / config: %s", f.Dir)
+		count++
+		unsaved = unsaved || !saved
+		log.Info().Msgf("hook folder approved by HooksService.Accept: %s", f.Dir)
 	}
-	saved := r.list(cfg).folders
-	r.mu.Lock()
-	p := r.state(cfg.Profile())
-	for _, f := range accepted {
-		if given, _ := saved[f.Dir]["digest"].(string); given != f.Folder.Digest {
-			p.held[f.Dir] = f.Folder.Digest
-		}
-	}
-	r.mu.Unlock()
-	return errors.Join(errs...)
+	return count, unsaved, errors.Join(errs...)
 }
 
 // takeFolder records an auto-accept approval once per hook folder digest.
@@ -360,11 +396,11 @@ func (r *Registrant) takeFolder(cfg *config.Config, f Folder) {
 	if done {
 		return
 	}
-	if err := r.recordFolder(cfg, f); err != nil {
+	if _, err := r.recordFolder(cfg, f); err != nil {
 		log.Warn().Msgf("hook folder approval could not be recorded: %s: %v", f.Dir, err)
 		return
 	}
-	log.Info().Msgf("hook folder auto-approved via --accept-hooks / env / config: %s", f.Dir)
+	log.Info().Msgf("hook folder approved by Automatic approval: %s", f.Dir)
 }
 
 // folderHooks builds hook callbacks for active hook folders and logs a one-time warning for unapproved folders.
@@ -375,11 +411,12 @@ func (r *Registrant) folderHooks(cfg *config.Config) []hooks.Hook {
 		case f.Err != nil, f.Off:
 			continue
 		case f.Changed && !f.Unasked:
-			r.warn(cfg.Profile(), "Hook folder "+f.Dir+" changed after approval and will not run. Re-approve it in /hooks.")
+			r.warn(cfg.Profile(), "Hook folder "+f.Dir+" changed after approval and will not run. Review it, then approve it again with "+
+				Slash("folder", f.Base, "allow")+".")
 			continue
 		case !f.Runs():
-			r.warn(cfg.Profile(), "Hook folder "+f.Dir+" is not approved and will not run. Approve it in /hooks or enable "+
-				shellconfig.AutoAccept+".")
+			r.warn(cfg.Profile(), "Hook folder "+f.Dir+" is not approved and will not run. Approve it with "+Slash("folder", f.Base, "allow")+
+				", or turn on automatic approval with "+Slash("auto-accept", "on")+".")
 			continue
 		case f.Unasked:
 			r.takeFolder(cfg, f)

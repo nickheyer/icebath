@@ -18,12 +18,12 @@ func registerSlash(registry *slash.Registry, verbs *server.Verbs) {
 
 func (c commands) Commands(*config.Config) []slash.Command {
 	return []slash.Command{
-		{Name: server.Command, UiAction: slash.OpenView(server.Command), Usage: "[status|dry-run|run|deep|delete|track|forget ...]", Help: "Track and clean up temporary agent-created files",
-			Run: c.run},
+		{Name: server.Command, UiAction: slash.OpenView(server.Command), Usage: server.Usage, Help: "Track and clean up temporary agent-created files",
+			Run: c.run, Values: c.verbs.Values, Sessionless: true},
 	}
 }
 
-// run executes a /disk-cleanup slash command for the active profile and working directory.
+// run executes a /disk-cleanup slash command for the session profile, or the profile an "@profile" names, and the working folder.
 func (c commands) run(ctx context.Context, call *slash.Call) (string, error) {
 	return slash.Answered(c.verbs.Run(ctx, server.From{Profile: call.Config.Profile(), Limited: call.Commands != nil, Cwd: call.Cwd},
 		call.Argument))

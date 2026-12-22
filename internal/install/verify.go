@@ -26,7 +26,7 @@ func Checked() string {
 	if Keyed() {
 		return "Releases are verified using trusted signatures on their checksums and SHA-256 digests."
 	}
-	return "This build does not include a release signing key; releases are verified by digest only."
+	return "This build includes no release signing key, so releases are verified by digest alone."
 }
 
 // Verify validates signature over data against non-retired trusted ECDSA P-256 or Ed25519 keys at published time.
@@ -90,7 +90,7 @@ func parseKey(text string) (any, error) {
 	switch k := public.(type) {
 	case *ecdsa.PublicKey:
 		if k.Curve.Params().Name != "P-256" {
-			return nil, fmt.Errorf("ECDSA curve %s is unsupported; expected P-256", k.Curve.Params().Name)
+			return nil, fmt.Errorf("The release signing key uses the ECDSA curve %s, and icebath accepts only P-256.", k.Curve.Params().Name)
 		}
 		return k, nil
 	case ed25519.PublicKey:

@@ -20,7 +20,7 @@ func TestAContinuedJobKeepsTheLineAfterACutCheckpoint(t *testing.T) {
 	}
 	const id = "job-cut"
 	writeResumableJob(t, cfg, id, input, tok)
-	dir := filepath.Join(jobsFolder(cfg), id)
+	dir := filepath.Join(JobsFolder(cfg), id)
 	// A job reads its inputs from its own copy, trajectories.jsonl, which its checkpoint lines name.
 	if err := os.WriteFile(filepath.Join(dir, doneFile), []byte(`{"file":"trajectories.jsonl","li`), 0o600); err != nil {
 		t.Fatal(err)

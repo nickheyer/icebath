@@ -552,7 +552,7 @@ func TestAPendingAnswerOfAStoppedProcessIsSentPlainly(t *testing.T) {
 	// Simulate another live process recording an obligation and then exiting.
 	dir := link.Config.Dir()
 	cfg := config.New(dir)
-	other, err := processes.Join(dir, processes.Process{Purpose: processes.AsCommand})
+	other, err := processes.Join(dir, processes.Process{Purpose: processes.AsEmbedded})
 	if err != nil {
 		t.Fatal(err)
 	}

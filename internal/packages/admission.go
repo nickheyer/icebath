@@ -27,7 +27,7 @@ const (
 	nixPythonPath = "pythonpath"
 )
 
-// nixRemedy tells the user how to admit what a Nix package lacks; admission never changes anything.
+// nixRemedy tells the user how to admit what a Nix package lacks. Admission never changes anything.
 const nixRemedy = "Add them to the icebath Nix package (extraPythonPackages) and rebuild it. Nothing was changed."
 
 // nixRepair tells the user how to repair a Python environment that belongs to the Nix package.
@@ -37,7 +37,7 @@ const nixRepair = "Rebuild or reinstall the icebath Nix package to repair it."
 type nixClosure struct {
 	// Interpreter of the closure's Python environment, or "" when the package carries no Python environment.
 	python string
-	// Site directories the interpreter imports from; the first holding a distribution wins.
+	// Site directories the interpreter imports from, where the first holding a distribution wins
 	importPath []string
 	// Interpreter version, probed once, and the probe's failure.
 	probe       sync.Once
@@ -179,7 +179,7 @@ func (c *nixClosure) version() (string, string, error) {
 }
 
 // unmet returns each requirement in specs the installed distributions do not satisfy, as readable entries. A requested feature of an
-// installed distribution is followed into what that distribution requires for it; walked ends cycles between features.
+// installed distribution is followed into what that distribution requires for it. walked ends cycles between features.
 func unmet(specs []requirement, installed map[string]distribution, env map[string]string, walked map[[2]string]bool) []string {
 	var missing []string
 	for _, r := range specs {

@@ -37,19 +37,6 @@ func Of(of string) []string {
 	return out
 }
 
-// Keys exchanged in picker Ask.Values and Done results.
-const (
-	AskProvider = "provider"
-	AskModel    = "model"
-	AskAccount  = "account"
-	AskEffort   = "effort"
-	// Active session model and context token count passed to model guards.
-	AskFrom = "from"
-	AskHeld = "held"
-	// Confirmation token returned after accepting a model guard warning.
-	AskConfirmed = "confirmed"
-)
-
 // Owner returns the provider ID for a provider-scoped setting key, or empty otherwise.
 func Owner(key string) string {
 	parts := strings.Split(strings.ToLower(key), ".")

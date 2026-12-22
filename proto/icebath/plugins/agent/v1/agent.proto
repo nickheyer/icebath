@@ -4,188 +4,490 @@ package icebath.plugins.agent.v1;
 
 import "google/protobuf/struct.proto";
 import "google/protobuf/timestamp.proto";
+import "icebath/options/v1/options.proto";
 import "icebath/sessions/v1/sessions.proto";
 import "icebath/slash/v1/slash.proto";
 
 service AgentService {
-  rpc Send(SendRequest) returns (SendResponse);
-  rpc Stop(StopRequest) returns (StopResponse);
-  rpc Watch(WatchRequest) returns (stream WatchResponse);
+  // Sends a message, a slash command, or both kinds of input a person types, to a session. With an empty session_id it starts
+  // the session first, as SessionService.Create would with SendRequest.start, and answers with its ID: the first message of a new
+  // session is one call. A message sent while a reply runs is handled by the session's busy input mode and acknowledged on Watch with
+  // a taken notice. A slash command answers with its UI action, if any, and what it said arrives on Watch as a notice. Refusals carry an
+  // error detail a client branches on: icebath.agent.NeedsModel (no model is configured: pick one with /model or SetModel),
+  // icebath.agent.ProviderNotConfigured (connect the provider with /providers), icebath.agent.ProviderSignIn (sign in to the provider
+  // again), icebath.agent.ProviderCredentialsExhausted (every account of the provider is spent) and icebath.agent.ProviderRateLimited
+  // (the provider limits requests: send again later).
+  rpc Send(SendRequest) returns (SendResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Stops the reply running in a session. The reply's watchers receive a stopped event. A request sent again with the same request_id
+  // gets the first answer and does nothing twice.
+  rpc Stop(StopRequest) returns (StopResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Streams a session to a client. The stream opens with a Cursor (only continued may come before it), then the opening snapshot (the
+  // state, the title, the transcript with the notices kept between its messages, and whatever is live: busy, the queue, the reply's
+  // draft, the prompts waiting for an answer, staged attachments, an exhausted account, the activity, the task list and the whole
+  // subagent fan-out of the reply), then a snapshot_end event, then live events as they happen. Anything the snapshot did not send
+  // is empty at snapshot_end: a client clears busy, prompts, the queue and the draft it held from before. A stream that moves from a
+  // stored session to its live run sends a second Cursor, a second snapshot and a second snapshot_end. A stream that continues after
+  // the client's cursor (WatchRequest.after_sequence and epoch) sends no snapshot and its snapshot_end at once. End codes: Aborted
+  // means this server released the session (open the stream again), Unavailable means the server is stopping or the store stopped
+  // reporting changes (open it again after a pause), ResourceExhausted means the window has as many sessions open as it may (close
+  // one), and NotFound means the session was deleted or moved where this connection cannot follow (stop).
+  rpc Watch(WatchRequest) returns (stream WatchResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Runs one message to completion in a new, resumed or continued session and streams the events of its turn, ending with the run's
+  // result. It finds the session (session_id, ref, continue_latest, continue_title with create_if_missing, else a new session in
+  // directory), sets the model, provider and effort the request names on the session, sends the message as a single-turn message,
+  // follows the turn across context compaction, and ends with a RunResult. When the reply asks for an approval or an answer the run
+  // ends with verdict WAITING_FOR_INPUT and leaves the session open for a client to answer it. Cancelling the stream stops the reply:
+  // the server asks it to stop, waits launch.signal_grace for it, then cuts it, and the run ends INTERRUPTED. Once the run ends, a
+  // session it made is left as Leave leaves one, unless the run waits for input. A stream takes no deadline.
+  rpc Run(RunRequest) returns (stream RunEvent) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Tells the server the calling window is closing for good: every session the window holds or wrote to is left as Leave leaves it,
+  // and the answer carries what the sessions' end hooks said. A window that goes away without calling it is a window that vanished:
+  // its sessions end after agent.orphan_end_grace unless a client comes back to them.
+  rpc Depart(DepartRequest) returns (DepartResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Says, for each session the calling window holds or wrote to, what keeps running if the window departs now and what happened in
+  // it since the window first wrote to it.
+  rpc Parting(PartingRequest) returns (PartingResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Sums up what happened in a session since a time, from its stored transcript: messages, the person's messages, tool calls, tokens
+  // and cost, and the files edited with their changed lines.
+  rpc Visit(VisitRequest) returns (VisitResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Compares two saved spawn trees of a session, measure by measure, as /replay-diff does.
+  rpc CompareTrees(CompareTreesRequest) returns (CompareTreesResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
   // Lists active sessions managed by the server for a profile and their current status.
-  rpc Live(LiveRequest) returns (LiveResponse);
-  // Stops running a session in memory and cancels any active turn while keeping stored history.
-  rpc Shut(ShutRequest) returns (ShutResponse);
+  rpc Live(LiveRequest) returns (LiveResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Stops running a session in memory and cancels any active turn while keeping stored history. A request sent again with the same
+  // request_id gets the first answer and does nothing twice.
+  rpc Shut(ShutRequest) returns (ShutResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
   // Terminates a session when replacing it with a new one: stops replies, removes it from memory, marks it ended in storage, and fires end hooks.
-  rpc End(EndRequest) returns (EndResponse);
+  rpc End(EndRequest) returns (EndResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
   // Ends a session and starts the one that replaces it, in the same folder and with the profile's settings, as /new does. Clients
   // watching the ended session receive the new session ID before their stream closes.
-  rpc Renew(RenewRequest) returns (RenewResponse);
+  rpc Renew(RenewRequest) returns (RenewResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
   // Tells the server a client is done with a session: the session is ended when no other client watches it and nothing in it is
-  // running or waiting. A later message to the session opens it again.
-  rpc Leave(LeaveRequest) returns (LeaveResponse);
-  // Rewinds a user message and all subsequent messages, then submits replacement text.
-  rpc Edit(EditRequest) returns (EditResponse);
-  // Grants an approval prompt once, for the session, or permanently.
-  rpc Approve(ApproveRequest) returns (ApproveResponse);
-  // Denies an approval prompt with an explanation passed to the agent.
-  rpc Deny(DenyRequest) returns (DenyResponse);
-  // Prompts for user confirmation before executing destructive slash commands unless confirmations are disabled.
-  rpc Confirm(ConfirmRequest) returns (ConfirmResponse);
-  // Records the answer to a single agent question, resolving the question set when all questions are answered.
-  rpc Answer(AnswerRequest) returns (AnswerResponse);
-  // Dismisses an active question set while preserving answers recorded so far.
-  rpc Dismiss(DismissRequest) returns (DismissResponse);
-  // Lists live subagents in a session's spawn tree, pause state, delegation limits, and failed background tasks.
-  rpc Subagents(SubagentsRequest) returns (SubagentsResponse);
-  // Stops a subagent in the session's spawn tree at its next step and cancels its running tools.
-  rpc Interrupt(InterruptRequest) returns (InterruptResponse);
-  // Sends steering instructions read at the next step of the active reply (all agents or a specific subagent).
-  rpc Steer(SteerRequest) returns (SteerResponse);
+  // running or waiting, and the answer carries what its end hooks said. A later message to the session opens it again.
+  rpc Leave(LeaveRequest) returns (LeaveResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Rewinds a user message and all subsequent messages, then submits replacement text. A request sent again with the same request_id
+  // gets the first answer and does nothing twice.
+  rpc Edit(EditRequest) returns (EditResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Grants an approval prompt once, for the session, or permanently. A request sent again with the same request_id gets the first
+  // answer and does nothing twice.
+  rpc Approve(ApproveRequest) returns (ApproveResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Denies an approval prompt with an explanation passed to the agent. A request sent again with the same request_id gets the first
+  // answer and does nothing twice.
+  rpc Deny(DenyRequest) returns (DenyResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Prompts for user confirmation before executing destructive slash commands unless confirmations are disabled. A request sent again
+  // with the same request_id gets the first answer and does nothing twice.
+  rpc Confirm(ConfirmRequest) returns (ConfirmResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Records the answer to a single agent question, resolving the question set when all questions are answered. A request sent again
+  // with the same request_id gets the first answer and does nothing twice.
+  rpc Answer(AnswerRequest) returns (AnswerResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Dismisses an active question set while preserving answers recorded so far. A request sent again with the same request_id gets
+  // the first answer and does nothing twice.
+  rpc Dismiss(DismissRequest) returns (DismissResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Lists live subagents in a session's spawn tree, the reply's whole fan-out with the subagents that finished, pause state,
+  // delegation limits, and failed background tasks.
+  rpc Subagents(SubagentsRequest) returns (SubagentsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Stops a subagent in the session's spawn tree at its next step and cancels its running tools. A request sent again with the same
+  // request_id gets the first answer and does nothing twice.
+  rpc Interrupt(InterruptRequest) returns (InterruptResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Sends steering instructions read at the next step of the active reply (all agents or a specific subagent). A request sent again
+  // with the same request_id gets the first answer and does nothing twice.
+  rpc Steer(SteerRequest) returns (SteerResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
   // Pauses or resumes spawning new subagents in the session's spawn tree without stopping running ones.
-  rpc Pause(PauseRequest) returns (PauseResponse);
+  rpc Pause(PauseRequest) returns (PauseResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
   // Returns the trailing portion of a subagent's live transcript.
-  rpc Tail(TailRequest) returns (TailResponse);
-  // Persists a completed session spawn tree for /replay.
-  rpc SaveTree(SaveTreeRequest) returns (SaveTreeResponse);
-  // Lists saved spawn trees for a session or all sessions, ordered newest first.
-  rpc Trees(TreesRequest) returns (TreesResponse);
+  rpc Tail(TailRequest) returns (TailResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Lists saved spawn trees for a session or all sessions, ordered newest first. The server saves a reply's fan-out of subagents
+  // itself: once the reply ends with no subagent in flight, or when the last background subagent of a reply that ended finishes.
+  rpc Trees(TreesRequest) returns (TreesResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
   // Loads a saved spawn tree by file path.
-  rpc LoadTree(LoadTreeRequest) returns (LoadTreeResponse);
-  // Pins a session to a provider account or rotation mode and configures exhaustion behavior.
-  rpc SetAccount(SetAccountRequest) returns (SetAccountResponse);
-  // Triggers immediate retry, scheduled reset retry, or cancellation of a pending account limit retry.
-  rpc WaitAccount(WaitAccountRequest) returns (WaitAccountResponse);
-  // Ends sessions and runs lifecycle hooks (e.g., on app exit), returning any hook messages for the user.
-  rpc Finalize(FinalizeRequest) returns (FinalizeResponse);
-  // Notifies pre_command hooks about a slash command handled directly by the client app.
-  rpc Observe(ObserveRequest) returns (ObserveResponse);
-  // Returns session-level setting overrides and effective settings for a session.
-  rpc Chat(ChatRequest) returns (ChatResponse);
+  rpc LoadTree(LoadTreeRequest) returns (LoadTreeResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Pins a session to a provider account or rotation mode and configures exhaustion behavior. A request sent again with the same
+  // request_id gets the first answer and does nothing twice.
+  rpc SetAccount(SetAccountRequest) returns (SetAccountResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Triggers immediate retry, scheduled reset retry, or cancellation of a pending account limit retry. A request sent again with the
+  // same request_id gets the first answer and does nothing twice.
+  rpc WaitAccount(WaitAccountRequest) returns (WaitAccountResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Ends sessions and runs lifecycle hooks (for example when a client exits), returning any hook messages for the user.
+  rpc Finalize(FinalizeRequest) returns (FinalizeResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Notifies pre_command hooks about a slash command a client performed itself. A request sent again with the same request_id gets
+  // the first answer and does nothing twice.
+  rpc Observe(ObserveRequest) returns (ObserveResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Returns session-level setting overrides and effective settings for a session, with whether its next message can be answered and
+  // the reasoning efforts its model offers. With an empty session_id it answers for a new session of the profile, as a client shows
+  // before the first message is sent.
+  rpc Chat(ChatRequest) returns (ChatResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
   // Overrides the session's model or resets it to the default for new sessions.
-  rpc SetModel(SetModelRequest) returns (SetModelResponse);
+  rpc SetModel(SetModelRequest) returns (SetModelResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
   // Overrides the session's reasoning effort or resets it to the default for new sessions.
-  rpc SetEffort(SetEffortRequest) returns (SetEffortResponse);
+  rpc SetEffort(SetEffortRequest) returns (SetEffortResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
   // Sets how user messages are handled while the agent is busy, or resets to the default for new sessions.
-  rpc SetBusy(SetBusyRequest) returns (SetBusyResponse);
+  rpc SetBusy(SetBusyRequest) returns (SetBusyResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
   // Sets the session's model response speed tier, or resets to the default for new sessions.
-  rpc SetSpeed(SetSpeedRequest) returns (SetSpeedResponse);
+  rpc SetSpeed(SetSpeedRequest) returns (SetSpeedResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
   // Configures a mixture-of-agents preset for the session, or resets to the default for new sessions.
-  rpc SetMixture(SetMixtureRequest) returns (SetMixtureResponse);
+  rpc SetMixture(SetMixtureRequest) returns (SetMixtureResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
   // Lists active, paused, and completed standing goals across profile sessions.
-  rpc Goals(GoalsRequest) returns (GoalsResponse);
-  // Assigns or replaces a session's standing goal and starts agent execution toward it.
-  rpc SetGoal(SetGoalRequest) returns (SetGoalResponse);
+  rpc Goals(GoalsRequest) returns (GoalsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Assigns or replaces a session's standing goal and starts agent execution toward it. A request sent again with the same request_id
+  // gets the first answer and does nothing twice.
+  rpc SetGoal(SetGoalRequest) returns (SetGoalResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
   // Pauses a session's standing goal until resumed.
-  rpc PauseGoal(PauseGoalRequest) returns (PauseGoalResponse);
-  // Resumes a paused standing goal with a refreshed turn budget.
-  rpc ResumeGoal(ResumeGoalRequest) returns (ResumeGoalResponse);
+  rpc PauseGoal(PauseGoalRequest) returns (PauseGoalResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Resumes a paused standing goal with a refreshed turn budget. A request sent again with the same request_id gets the first answer
+  // and does nothing twice.
+  rpc ResumeGoal(ResumeGoalRequest) returns (ResumeGoalResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
   // Clears a session's standing goal.
-  rpc ClearGoal(ClearGoalRequest) returns (ClearGoalResponse);
-  // Wakes a parked standing goal immediately without waiting for its scheduled condition.
-  rpc UnwaitGoal(UnwaitGoalRequest) returns (UnwaitGoalResponse);
-  // Adds, removes, or clears subgoal criteria on a session's standing goal.
-  rpc AddSubgoal(AddSubgoalRequest) returns (AddSubgoalResponse);
-  rpc RemoveSubgoal(RemoveSubgoalRequest) returns (RemoveSubgoalResponse);
-  rpc ClearSubgoals(ClearSubgoalsRequest) returns (ClearSubgoalsResponse);
+  rpc ClearGoal(ClearGoalRequest) returns (ClearGoalResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Wakes a parked standing goal immediately without waiting for its scheduled condition. A request sent again with the same
+  // request_id gets the first answer and does nothing twice.
+  rpc UnwaitGoal(UnwaitGoalRequest) returns (UnwaitGoalResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Adds a subgoal criterion to a session's standing goal. The goal completes only once the criterion is met as well. A request sent
+  // again with the same request_id gets the first answer and does nothing twice.
+  rpc AddSubgoal(AddSubgoalRequest) returns (AddSubgoalResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Removes one subgoal criterion from a session's standing goal. A request sent again with the same request_id gets the first answer
+  // and does nothing twice.
+  rpc RemoveSubgoal(RemoveSubgoalRequest) returns (RemoveSubgoalResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Clears every subgoal criterion from a session's standing goal.
+  rpc ClearSubgoals(ClearSubgoalsRequest) returns (ClearSubgoalsResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
   // Checks every fallback model of a profile: whether it resolves and has a credential, and with live, whether it answers as the
-  // model it names.
-  rpc CheckFallbacks(CheckFallbacksRequest) returns (CheckFallbacksResponse);
-  // Adds, removes, or clears shell command verification gates on a session's standing goal.
-  rpc AddGate(AddGateRequest) returns (AddGateResponse);
-  rpc RemoveGate(RemoveGateRequest) returns (RemoveGateResponse);
-  rpc ClearGates(ClearGatesRequest) returns (ClearGatesResponse);
+  // model it names. A request sent again with the same request_id gets the first answer and does nothing twice.
+  rpc CheckFallbacks(CheckFallbacksRequest) returns (CheckFallbacksResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Adds a shell command verification gate to a session's standing goal. The goal completes only once the command passes, and a later
+  // change to a path the gate freezes fails the gate. A request sent again with the same request_id gets the first answer and does
+  // nothing twice.
+  rpc AddGate(AddGateRequest) returns (AddGateResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Removes one shell command verification gate from a session's standing goal. A request sent again with the same request_id gets
+  // the first answer and does nothing twice.
+  rpc RemoveGate(RemoveGateRequest) returns (RemoveGateResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Clears every shell command verification gate from a session's standing goal.
+  rpc ClearGates(ClearGatesRequest) returns (ClearGatesResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
   // Lists unread queued, steering, and held messages in processing order.
-  rpc ListQueue(ListQueueRequest) returns (ListQueueResponse);
+  rpc ListQueue(ListQueueRequest) returns (ListQueueResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
   // Updates the text of a queued message while preserving its attachments.
-  rpc EditQueued(EditQueuedRequest) returns (EditQueuedResponse);
-  // Removes a pending message from the queue.
-  rpc RemoveQueued(RemoveQueuedRequest) returns (RemoveQueuedResponse);
+  rpc EditQueued(EditQueuedRequest) returns (EditQueuedResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Removes a pending message from the queue. A request sent again with the same request_id gets the first answer and does nothing
+  // twice.
+  rpc RemoveQueued(RemoveQueuedRequest) returns (RemoveQueuedResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
   // Reorders a queued or held message within the queue.
-  rpc MoveQueued(MoveQueuedRequest) returns (MoveQueuedResponse);
-  // Promotes a queued message to steer the active reply at its next step.
-  rpc SteerQueued(SteerQueuedRequest) returns (SteerQueuedResponse);
-  // Immediately dispatches all held messages in order.
-  rpc ReleaseQueue(ReleaseQueueRequest) returns (ReleaseQueueResponse);
+  rpc MoveQueued(MoveQueuedRequest) returns (MoveQueuedResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Promotes a queued message to steer the active reply at its next step. A request sent again with the same request_id gets the
+  // first answer and does nothing twice.
+  rpc SteerQueued(SteerQueuedRequest) returns (SteerQueuedResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Immediately dispatches all held messages in order. A request sent again with the same request_id gets the first answer and does
+  // nothing twice.
+  rpc ReleaseQueue(ReleaseQueueRequest) returns (ReleaseQueueResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
   // Removes all pending messages from the queue.
-  rpc ClearQueue(ClearQueueRequest) returns (ClearQueueResponse);
+  rpc ClearQueue(ClearQueueRequest) returns (ClearQueueResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
   // Streams live server sessions initially and on every list or state change.
-  rpc Ongoing(OngoingRequest) returns (stream OngoingResponse);
-  // Executes a standalone model completion outside any conversation from direct inputs or a named prompt template.
-  rpc OneShot(OneShotRequest) returns (OneShotResponse);
+  rpc Ongoing(OngoingRequest) returns (stream OngoingResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Executes a standalone model completion outside any conversation from direct inputs or a named prompt template. A request sent
+  // again with the same request_id gets the first answer and does nothing twice.
+  rpc OneShot(OneShotRequest) returns (OneShotResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
   // Returns a breakdown of session context token usage, window limits, and context files.
-  rpc ContextView(ContextViewRequest) returns (ContextViewResponse);
+  rpc ContextView(ContextViewRequest) returns (ContextViewResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
   // Lists Git worktrees used by the session and its subagents.
-  rpc Worktrees(WorktreesRequest) returns (WorktreesResponse);
-  // Stages an image, PDF pages, or a file on the server so the session's next message carries it.
-  rpc Attach(AttachRequest) returns (AttachResponse);
+  rpc Worktrees(WorktreesRequest) returns (WorktreesResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Stages an image, PDF pages, or a file on the server so the session's next message carries it. A request sent again with the same
+  // request_id gets the first answer and does nothing twice.
+  rpc Attach(AttachRequest) returns (AttachResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
   // Removes one staged attachment, or all of them, before the message is sent.
-  rpc Detach(DetachRequest) returns (DetachResponse);
+  rpc Detach(DetachRequest) returns (DetachResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
   // Lists the attachments staged for the session's next message.
-  rpc Attached(AttachedRequest) returns (AttachedResponse);
-  // Recognizes file paths dropped at the start of typed text and stages the images among them.
-  rpc DetectDrop(DetectDropRequest) returns (DetectDropResponse);
-  // Sets or clears one author's emoji reaction on a session message.
-  rpc React(ReactRequest) returns (ReactResponse);
+  rpc Attached(AttachedRequest) returns (AttachedResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Recognizes file paths dropped at the start of typed text and stages the images among them. A request sent again with the same
+  // request_id gets the first answer and does nothing twice.
+  rpc DetectDrop(DetectDropRequest) returns (DetectDropResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Sets or clears one author's emoji reaction on a session message. A request sent again with the same request_id gets the first
+  // answer and does nothing twice.
+  rpc React(ReactRequest) returns (ReactResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
   // Corrects the running reply in one step: restarts the active model call with the correction, or queues it when the reply cannot take it yet.
-  rpc Redirect(RedirectRequest) returns (RedirectResponse);
-  // Records the watching terminal's size so commands run for the session format their output for it.
-  rpc Resize(ResizeRequest) returns (ResizeResponse);
+  // A request sent again with the same request_id gets the first answer and does nothing twice.
+  rpc Redirect(RedirectRequest) returns (RedirectResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Records the width and height in characters of the view where the client holding the session shows command output, passed to the
+  // session's commands as COLUMNS and LINES. Only the holding window's size is kept: a client sends it again after it takes the
+  // session over.
+  rpc Resize(ResizeRequest) returns (ResizeResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
   // Returns session events after a sequence cursor together with the prompts still waiting for an answer.
-  rpc Events(EventsRequest) returns (EventsResponse);
+  rpc Events(EventsRequest) returns (EventsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
   // Reports occupancy and limits of the event replay buffers.
-  rpc EventStats(EventStatsRequest) returns (EventStatsResponse);
+  rpc EventStats(EventStatsRequest) returns (EventStatsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
   // Returns the session's goal and automations as one revisioned snapshot.
-  rpc Controls(ControlsRequest) returns (ControlsResponse);
-  // Applies one control action to the session and returns the resulting snapshot.
-  rpc Control(ControlRequest) returns (ControlResponse);
+  rpc Controls(ControlsRequest) returns (ControlsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Applies one control action to the session and returns the resulting snapshot. A request sent again with the same request_id gets
+  // the first answer and does nothing twice.
+  rpc Control(ControlRequest) returns (ControlResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
   // Confirms that a client received a prompt and reports whether it is still waiting for an answer.
-  rpc Acknowledge(AcknowledgeRequest) returns (AcknowledgeResponse);
+  rpc Acknowledge(AcknowledgeRequest) returns (AcknowledgeResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
   // Lists the profile's sessions that still have subagents or background commands running, whether or not a client has them open.
-  rpc Roster(RosterRequest) returns (RosterResponse);
+  rpc Roster(RosterRequest) returns (RosterResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
   // Runs one registered slash command for a session and returns what it said instead of posting it to the session.
-  rpc Command(CommandRequest) returns (CommandResponse);
-  // Queues a message on a running session the caller may write, for a named sender, without the user typing a prompt.
-  rpc Inject(InjectRequest) returns (InjectResponse);
+  rpc Command(CommandRequest) returns (CommandResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Queues a message on a running session the caller may write, for a named sender, without the user typing a prompt. A request sent
+  // again with the same request_id gets the first answer and does nothing twice.
+  rpc Inject(InjectRequest) returns (InjectResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
   // Lists the methods running extensions registered for clients to call.
-  rpc Methods(MethodsRequest) returns (MethodsResponse);
-  // Calls a method an extension registered and returns the JSON value it answered.
-  rpc Call(CallRequest) returns (CallResponse);
+  rpc Methods(MethodsRequest) returns (MethodsResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Calls a method an extension registered and returns the JSON value it answered. A request sent again with the same request_id gets
+  // the first answer and does nothing twice.
+  rpc Call(CallRequest) returns (CallResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
   // Streams a signal each time something a client lists changed, so the client fetches it again instead of polling.
-  rpc Changes(ChangesRequest) returns (stream Change);
+  rpc Changes(ChangesRequest) returns (stream Change) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
   // Returns the session's task list as the agent last wrote it.
-  rpc Todos(TodosRequest) returns (TodosResponse);
+  rpc Todos(TodosRequest) returns (TodosResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
   // Reports the battery of the machine the server runs on.
-  rpc Battery(BatteryRequest) returns (BatteryResponse);
-  // Reads the profile's .env file again and reports the names of the variables it sets.
-  rpc ReloadEnv(ReloadEnvRequest) returns (ReloadEnvResponse);
+  rpc Battery(BatteryRequest) returns (BatteryResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Reads the profile's .env file again and reports the names of the variables it sets. A request sent again with the same request_id
+  // gets the first answer and does nothing twice.
+  rpc ReloadEnv(ReloadEnvRequest) returns (ReloadEnvResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
   // Sets or clears the session's file edit approval policy, refusing a change made against a stale session revision.
-  rpc SetEdits(SetEditsRequest) returns (SetEditsResponse);
+  rpc SetEdits(SetEditsRequest) returns (SetEditsResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
   // Reports the session's working directory on its terminal backend, and repairs one that is gone or left behind.
-  rpc Workdir(WorkdirRequest) returns (WorkdirResponse);
+  rpc Workdir(WorkdirRequest) returns (WorkdirResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
   // Asks a side question about the session without adding it to the conversation or waiting behind its reply. It answers at once
-  // with a task ID; the answer arrives on Watch as a side event with that ID.
-  rpc Btw(BtwRequest) returns (BtwResponse);
+  // with a task ID, and the answer arrives on Watch as a side event with that ID. A request sent again with the same request_id gets
+  // the first answer and does nothing twice.
+  rpc Btw(BtwRequest) returns (BtwResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
   // Starts a background task on the session's model, folder and settings, in a session of its own. It answers at once with the
-  // task ID; the result arrives on Watch as a side event with that ID.
-  rpc Background(BackgroundRequest) returns (BackgroundResponse);
+  // task ID, and the result arrives on Watch as a side event with that ID. A request sent again with the same request_id gets the
+  // first answer and does nothing twice.
+  rpc Background(BackgroundRequest) returns (BackgroundResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
   // Lists configured model aliases for a profile.
-  rpc Aliases(AliasesRequest) returns (AliasesResponse);
+  rpc Aliases(AliasesRequest) returns (AliasesResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
   // Creates or updates a model alias in a profile.
-  rpc SaveAlias(SaveAliasRequest) returns (SaveAliasResponse);
+  rpc SaveAlias(SaveAliasRequest) returns (SaveAliasResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
   // Removes a named model alias from a profile.
-  rpc RemoveAlias(RemoveAliasRequest) returns (RemoveAliasResponse);
+  rpc RemoveAlias(RemoveAliasRequest) returns (RemoveAliasResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
   // Lists configured quick commands for a profile.
-  rpc QuickCommands(QuickCommandsRequest) returns (QuickCommandsResponse);
+  rpc QuickCommands(QuickCommandsRequest) returns (QuickCommandsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
   // Creates or updates a quick command in a profile.
-  rpc SaveQuickCommand(SaveQuickCommandRequest) returns (SaveQuickCommandResponse);
+  rpc SaveQuickCommand(SaveQuickCommandRequest) returns (SaveQuickCommandResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
   // Removes a named quick command from a profile.
-  rpc RemoveQuickCommand(RemoveQuickCommandRequest) returns (RemoveQuickCommandResponse);
+  rpc RemoveQuickCommand(RemoveQuickCommandRequest) returns (RemoveQuickCommandResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
   // Lists configured agent personalities for a profile.
-  rpc Personalities(PersonalitiesRequest) returns (PersonalitiesResponse);
+  rpc Personalities(PersonalitiesRequest) returns (PersonalitiesResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
   // Creates or updates an agent personality in a profile.
-  rpc SavePersonality(SavePersonalityRequest) returns (SavePersonalityResponse);
-  // Removes a named agent personality from a profile.
-  rpc RemovePersonality(RemovePersonalityRequest) returns (RemovePersonalityResponse);
+  rpc SavePersonality(SavePersonalityRequest) returns (SavePersonalityResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Removes a named agent personality from a profile. The personality setting goes back to empty when it named the personality
+  // directly, and stays as written when it reads the personality from a variable.
+  rpc RemovePersonality(RemovePersonalityRequest) returns (RemovePersonalityResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
 }
 
 // Persistent session goal pursued across turns until a judge model verifies completion.
@@ -240,14 +542,17 @@ message GoalsResponse {
 
 message SetGoalRequest {
   string session_id = 1;
-  // Target goal description; lines like "verify: go test ./..." populate completion contract terms.
+  // Target goal description. Lines like "verify: go test ./..." populate completion contract terms.
   string text = 2;
   // Uses the judge model to draft a completion contract from text when true.
   bool draft = 3;
-  // Target profile name; defaults to the active profile if empty. Sessions in other profiles are not matched.
+  // Target profile name. Empty means the window's profile, else the server's active profile. Sessions in other profiles are not matched.
   string profile = 4;
   // Preserves existing subgoals, gates, and unspecified contract terms when replacing a goal.
   bool keep = 5;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 6;
 }
 
 message SetGoalResponse {
@@ -259,7 +564,7 @@ message SetGoalResponse {
 
 message PauseGoalRequest {
   string session_id = 1;
-  // Target profile name; defaults to the active profile if empty. Sessions in other profiles are not matched.
+  // Target profile name. Empty means the window's profile, else the server's active profile. Sessions in other profiles are not matched.
   string profile = 2;
 }
 
@@ -270,8 +575,11 @@ message PauseGoalResponse {
 
 message ResumeGoalRequest {
   string session_id = 1;
-  // Target profile name; defaults to the active profile if empty. Sessions in other profiles are not matched.
+  // Target profile name. Empty means the window's profile, else the server's active profile. Sessions in other profiles are not matched.
   string profile = 2;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 3;
 }
 
 message ResumeGoalResponse {
@@ -281,7 +589,7 @@ message ResumeGoalResponse {
 
 message ClearGoalRequest {
   string session_id = 1;
-  // Target profile name; defaults to the active profile if empty. Sessions in other profiles are not matched.
+  // Target profile name. Empty means the window's profile, else the server's active profile. Sessions in other profiles are not matched.
   string profile = 2;
 }
 
@@ -291,8 +599,11 @@ message ClearGoalResponse {
 
 message UnwaitGoalRequest {
   string session_id = 1;
-  // Target profile name; defaults to the active profile if empty. Sessions in other profiles are not matched.
+  // Target profile name. Empty means the window's profile, else the server's active profile. Sessions in other profiles are not matched.
   string profile = 2;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 3;
 }
 
 message UnwaitGoalResponse {
@@ -303,8 +614,11 @@ message UnwaitGoalResponse {
 message AddSubgoalRequest {
   string session_id = 1;
   string text = 2;
-  // Target profile name; defaults to the active profile if empty. Sessions in other profiles are not matched.
+  // Target profile name. Empty means the window's profile, else the server's active profile. Sessions in other profiles are not matched.
   string profile = 3;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 4;
 }
 
 message AddSubgoalResponse {
@@ -316,8 +630,11 @@ message RemoveSubgoalRequest {
   string session_id = 1;
   // 1-based index of the subgoal to remove.
   int32 index = 2;
-  // Target profile name; defaults to the active profile if empty. Sessions in other profiles are not matched.
+  // Target profile name. Empty means the window's profile, else the server's active profile. Sessions in other profiles are not matched.
   string profile = 3;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 4;
 }
 
 message RemoveSubgoalResponse {
@@ -327,7 +644,7 @@ message RemoveSubgoalResponse {
 
 message ClearSubgoalsRequest {
   string session_id = 1;
-  // Target profile name; defaults to the active profile if empty. Sessions in other profiles are not matched.
+  // Target profile name. Empty means the window's profile, else the server's active profile. Sessions in other profiles are not matched.
   string profile = 2;
 }
 
@@ -340,10 +657,13 @@ message AddGateRequest {
   string session_id = 1;
   // Shell command executed in the session's environment that must exit zero.
   string command = 2;
-  // Target profile name; defaults to the active profile if empty. Sessions in other profiles are not matched.
+  // Target profile name. Empty means the window's profile, else the server's active profile. Sessions in other profiles are not matched.
   string profile = 3;
   // Files or folders, relative to the session folder, fixed as they are now: a later change to any of them fails the gate.
   repeated string freeze = 4;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 5;
 }
 
 message AddGateResponse {
@@ -355,8 +675,11 @@ message RemoveGateRequest {
   string session_id = 1;
   // 1-based index of the gate to remove.
   int32 index = 2;
-  // Target profile name; defaults to the active profile if empty. Sessions in other profiles are not matched.
+  // Target profile name. Empty means the window's profile, else the server's active profile. Sessions in other profiles are not matched.
   string profile = 3;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 4;
 }
 
 message RemoveGateResponse {
@@ -366,7 +689,7 @@ message RemoveGateResponse {
 
 message ClearGatesRequest {
   string session_id = 1;
-  // Target profile name; defaults to the active profile if empty. Sessions in other profiles are not matched.
+  // Target profile name. Empty means the window's profile, else the server's active profile. Sessions in other profiles are not matched.
   string profile = 2;
 }
 
@@ -403,7 +726,7 @@ message Pending {
 
 message ListQueueRequest {
   string session_id = 1;
-  // Target profile name; defaults to the active profile if empty. Sessions in other profiles are not matched.
+  // Target profile name. Empty means the window's profile, else the server's active profile. Sessions in other profiles are not matched.
   string profile = 2;
 }
 
@@ -419,7 +742,7 @@ message EditQueuedRequest {
   // Target message ID.
   string id = 2;
   string text = 3;
-  // Target profile name; defaults to the active profile if empty. Sessions in other profiles are not matched.
+  // Target profile name. Empty means the window's profile, else the server's active profile. Sessions in other profiles are not matched.
   string profile = 4;
 }
 
@@ -433,8 +756,11 @@ message RemoveQueuedRequest {
   string session_id = 1;
   // Target message ID.
   string id = 2;
-  // Target profile name; defaults to the active profile if empty. Sessions in other profiles are not matched.
+  // Target profile name. Empty means the window's profile, else the server's active profile. Sessions in other profiles are not matched.
   string profile = 3;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 4;
 }
 
 message RemoveQueuedResponse {
@@ -447,7 +773,7 @@ message MoveQueuedRequest {
   // Target message ID and 1-based destination position among queued and held messages.
   string id = 2;
   int32 to = 3;
-  // Target profile name; defaults to the active profile if empty. Sessions in other profiles are not matched.
+  // Target profile name. Empty means the window's profile, else the server's active profile. Sessions in other profiles are not matched.
   string profile = 4;
 }
 
@@ -460,8 +786,11 @@ message SteerQueuedRequest {
   string session_id = 1;
   // Target queued message ID to promote to steering.
   string id = 2;
-  // Target profile name; defaults to the active profile if empty. Sessions in other profiles are not matched.
+  // Target profile name. Empty means the window's profile, else the server's active profile. Sessions in other profiles are not matched.
   string profile = 3;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 4;
 }
 
 message SteerQueuedResponse {
@@ -471,8 +800,11 @@ message SteerQueuedResponse {
 
 message ReleaseQueueRequest {
   string session_id = 1;
-  // Target profile name; defaults to the active profile if empty. Sessions in other profiles are not matched.
+  // Target profile name. Empty means the window's profile, else the server's active profile. Sessions in other profiles are not matched.
   string profile = 2;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 3;
 }
 
 message ReleaseQueueResponse {
@@ -482,7 +814,7 @@ message ReleaseQueueResponse {
 
 message ClearQueueRequest {
   string session_id = 1;
-  // Target profile name; defaults to the active profile if empty. Sessions in other profiles are not matched.
+  // Target profile name. Empty means the window's profile, else the server's active profile. Sessions in other profiles are not matched.
   string profile = 2;
 }
 
@@ -491,13 +823,13 @@ message ClearQueueResponse {
 }
 
 message ChatRequest {
+  // Session to describe. Empty describes a new session of the profile.
   string session_id = 1;
-  // Target profile name; defaults to the active profile if empty. Sessions in other profiles are not matched.
+  // Target profile name. Empty means the window's profile, else the server's active profile. Sessions in other profiles are not matched.
   string profile = 2;
 }
 
 message ChatResponse {
-  reserved 1;
   string profile = 2;
   // Effective provider identifier, display title, and model ID (empty if unconfigured).
   string provider = 3;
@@ -535,21 +867,35 @@ message ChatResponse {
   google.protobuf.Timestamp fast_until = 23;
   // One-time model override for the next reply only, or empty if none.
   string model_once = 24;
+  // True when a message sent now can be answered: the effective provider is ready, or the effective model is a shortcut with an address
+  // of its own, or a mixture answers every reply. A client checks it before the first message of a new session and again after a
+  // "readiness" change signal (Changes).
+  bool ready = 25;
+  // Sentence saying why a message cannot be answered and what to do, such as "No provider is ready. Connect a provider in /providers.",
+  // or empty when ready.
+  string unready = 26;
+  // Provider ID the unreadiness concerns, empty when it concerns none.
+  string unready_provider = 27;
+  // Reasoning efforts the effective model offers, from the lowest, as SetEffort and /reasoning take them: the model's own list, or the
+  // provider's list when the model names none. Empty when the model does not reason. "none" is listed only when none_allowed.
+  repeated string efforts = 28;
+  // True when the model's reasoning can be turned off with "none", false when the model always reasons.
+  bool none_allowed = 29;
 }
 
 message SetModelRequest {
   string session_id = 1;
   // Provider ID in the profile, or empty when specifying a model shortcut.
   string provider = 2;
-  // Target model ID or shortcut; empty selects the provider's default model.
+  // Target model ID or shortcut. Empty selects the provider's default model.
   string model = 3;
   // Clears the session's model override so the default applies again.
   bool clear = 4;
-  // Target profile name; defaults to the active profile if empty. Sessions in other profiles are not matched.
+  // Target profile name. Empty means the window's profile, else the server's active profile. Sessions in other profiles are not matched.
   string profile = 5;
   // Guard confirmation token returned by the provider service to bypass interactive confirmation prompts.
   string confirm = 6;
-  // Marks the request as unattended; guarded model changes proceed only if unattended policy permits them.
+  // Marks the request as unattended. Guarded model changes proceed only if unattended policy permits them.
   bool unattended = 7;
   // Override scope: "session" (default), "global" (profile default), or "once" (next reply only).
   string reach = 8;
@@ -568,7 +914,7 @@ message SetEffortRequest {
   string effort = 2;
   // Clears the override so the inherited default applies again.
   bool clear = 3;
-  // Target profile name; defaults to the active profile if empty. Sessions in other profiles are not matched.
+  // Target profile name. Empty means the window's profile, else the server's active profile. Sessions in other profiles are not matched.
   string profile = 4;
   // Applies the effort setting profile-wide for the session's current model rather than only this session.
   bool for_model = 5;
@@ -584,7 +930,7 @@ message SetBusyRequest {
   string mode = 2;
   // Clears the session override so the default for new sessions applies again.
   bool clear = 3;
-  // Target profile name; defaults to the active profile if empty. Sessions in other profiles are not matched.
+  // Target profile name. Empty means the window's profile, else the server's active profile. Sessions in other profiles are not matched.
   string profile = 4;
 }
 
@@ -598,7 +944,7 @@ message SetSpeedRequest {
   string speed = 2;
   // Clears the speed override so the inherited default applies again.
   bool clear = 3;
-  // Target profile name; defaults to the active profile if empty. Sessions in other profiles are not matched.
+  // Target profile name. Empty means the window's profile, else the server's active profile. Sessions in other profiles are not matched.
   string profile = 4;
   // Updates the profile-wide default speed instead of only this session (resets to "normal" when clear=true).
   bool global = 5;
@@ -614,7 +960,7 @@ message SetMixtureRequest {
   string mixture = 2;
   // Clears the session override so the default for new sessions applies again.
   bool clear = 3;
-  // Target profile name; defaults to the active profile if empty. Sessions in other profiles are not matched.
+  // Target profile name. Empty means the window's profile, else the server's active profile. Sessions in other profiles are not matched.
   string profile = 4;
 }
 
@@ -626,7 +972,7 @@ message FinalizeRequest {
   repeated string session_ids = 1;
   // Termination reason, such as "shutdown".
   string reason = 2;
-  // Target profile name; defaults to the active profile if empty. Sessions in other profiles are skipped.
+  // Target profile name. Empty means the window's profile, else the server's active profile. Sessions in other profiles are skipped.
   string profile = 3;
 }
 
@@ -642,8 +988,11 @@ message ObserveRequest {
   string alias = 3;
   // Command argument string.
   string args = 4;
-  // Target profile name; defaults to the active profile if empty. Sessions in other profiles are not matched.
+  // Target profile name. Empty means the window's profile, else the server's active profile. Sessions in other profiles are not matched.
   string profile = 5;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 6;
 }
 
 message ObserveResponse {}
@@ -660,36 +1009,39 @@ message Staged {
   string path = 4;
   string mime_type = 5;
   int64 size = 6;
-  // Pixel dimensions of an image; 0 when unknown.
+  // Pixel dimensions of an image, or 0 when unknown.
   int32 width = 7;
   int32 height = 8;
-  // Page number for an image rendered from a PDF; 0 otherwise.
+  // Page number for an image rendered from a PDF, or 0 otherwise.
   int32 page = 9;
-  // Reference to place in the message text for a file, such as "@file:notes/plan.md"; empty for images.
+  // Reference to place in the message text for a file, such as "@file:notes/plan.md", or empty for images.
   string reference = 10;
   // True if the bytes were copied into server storage rather than referenced where they already were.
   bool uploaded = 11;
-  // File name of the PDF an image page was rendered from; empty otherwise.
+  // File name of the PDF an image page was rendered from, or empty otherwise.
   string document = 12;
 }
 
 message AttachRequest {
   string session_id = 1;
-  // Target profile name; defaults to the active profile if empty. Sessions in other profiles are not matched.
+  // Target profile name. Empty means the window's profile, else the server's active profile. Sessions in other profiles are not matched.
   string profile = 2;
   // What to stage: "image", "pdf", "file", or empty to decide from the content and file name.
   string kind = 3;
   // Path on the server host, written as typed or dropped (quotes, escapes, file:// URLs, and ~ are understood).
   string path = 4;
-  // Attachment bytes for a file the server cannot read by path; a base64 data URL is accepted in data_url instead.
+  // Attachment bytes for a file the server cannot read by path. A base64 data URL is accepted in data_url instead.
   bytes data = 5;
   string data_url = 6;
   // File name hint for sent bytes.
   string name = 7;
   // Reads the image from the server host's clipboard instead of path or bytes.
   bool clipboard = 8;
-  // Page range of a PDF, such as "3" or "2-5"; empty renders from the first page up to the page limit.
+  // Page range of a PDF, such as "3" or "2-5". Empty renders from the first page up to the page limit.
   string pages = 9;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 10;
 }
 
 message AttachResponse {
@@ -701,19 +1053,19 @@ message AttachResponse {
   string text = 3;
   // Text that followed the path in the request and was not part of it.
   string rest = 4;
-  // Total pages of the PDF, and the first and last page rendered; 0 when the attachment is not a PDF.
+  // Total pages of the PDF, and the first and last page rendered. Each is 0 when the attachment is not a PDF.
   int32 pages = 5;
   int32 first_page = 6;
   int32 last_page = 7;
-  // Explanation when a PDF was staged as a text reference because pages could not be rendered; empty otherwise.
+  // Explanation when a PDF was staged as a text reference because pages could not be rendered, or empty otherwise.
   string note = 8;
 }
 
 message DetachRequest {
   string session_id = 1;
-  // Target profile name; defaults to the active profile if empty. Sessions in other profiles are not matched.
+  // Target profile name. Empty means the window's profile, else the server's active profile. Sessions in other profiles are not matched.
   string profile = 2;
-  // Staged attachment ID or staged path to remove; ignored when all is true.
+  // Staged attachment ID or staged path to remove. It is ignored when all is true.
   string id = 3;
   // Removes every staged attachment of the session.
   bool all = 4;
@@ -728,7 +1080,7 @@ message DetachResponse {
 
 message AttachedRequest {
   string session_id = 1;
-  // Target profile name; defaults to the active profile if empty. Sessions in other profiles are not matched.
+  // Target profile name. Empty means the window's profile, else the server's active profile. Sessions in other profiles are not matched.
   string profile = 2;
 }
 
@@ -739,10 +1091,13 @@ message AttachedResponse {
 
 message DetectDropRequest {
   string session_id = 1;
-  // Target profile name; defaults to the active profile if empty. Sessions in other profiles are not matched.
+  // Target profile name. Empty means the window's profile, else the server's active profile. Sessions in other profiles are not matched.
   string profile = 2;
   // Typed or pasted text that may begin with one or more file paths.
   string text = 3;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 4;
 }
 
 // File recognized at the start of dropped text.
@@ -751,7 +1106,7 @@ message Dropped {
   string name = 2;
   bool image = 3;
   int64 size = 4;
-  // Staged attachment for an image; unset for other files.
+  // Staged attachment for an image, unset for other files.
   Staged staged = 5;
 }
 
@@ -775,16 +1130,19 @@ message DetectDropResponse {
 
 message ReactRequest {
   string session_id = 1;
-  // Target profile name; defaults to the active profile if empty. Sessions in other profiles are not matched.
+  // Target profile name. Empty means the window's profile, else the server's active profile. Sessions in other profiles are not matched.
   string profile = 2;
-  // Message row ID to react to; 0 targets the newest message of newest_role.
+  // Message row ID to react to, or 0 for the newest message of newest_role.
   int64 message_id = 3;
   // Role of the newest message to react to when message_id is 0: "user" or "assistant".
   string newest_role = 4;
-  // Emoji to set. Sending the emoji the author already set removes it; unset clears the author's reaction.
+  // Emoji to set. Sending the emoji the author already set removes it, and unset clears the author's reaction.
   optional string emoji = 5;
   // Reacting author: "user" (default) or "agent".
   string author = 6;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 7;
 }
 
 message ReactResponse {
@@ -796,24 +1154,29 @@ message ReactResponse {
 
 message RedirectRequest {
   string session_id = 1;
-  // Target profile name; defaults to the active profile if empty. Sessions in other profiles are not matched.
+  // Target profile name. Empty means the window's profile, else the server's active profile. Sessions in other profiles are not matched.
   string profile = 2;
   // Correction for the running reply.
   string text = 3;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 4;
 }
 
 message RedirectResponse {
   // Outcome: "redirected" (the active model call restarts with the correction), "steered" (the reply reads it at its next step),
-  // "queued" (stored for the next reply because the running one cannot take it), or "rejected" (no reply is running; send it as a message).
+  // "queued" (stored for the next reply because the running one cannot take it), or "rejected" (no reply is running, so send it as a
+  // message).
   string status = 1;
   string text = 2;
 }
 
 message ResizeRequest {
   string session_id = 1;
-  // Target profile name; defaults to the active profile if empty. Sessions in other profiles are not matched.
+  // Target profile name. Empty means the window's profile, else the server's active profile. Sessions in other profiles are not matched.
   string profile = 2;
-  // Terminal width in columns and height in rows; values below 1 keep the previous size.
+  // Width and height in characters of the view where the client shows command output, passed to commands as COLUMNS and LINES.
+  // Values below 1 keep the previous size. Only the holding window's size is kept.
   int32 columns = 3;
   int32 rows = 4;
 }
@@ -826,11 +1189,11 @@ message ResizeResponse {
 
 // Position in a session's event sequence, sent on every Watch stream before any state or message.
 message Cursor {
-  // Token naming this numbering of the session's events; a different token means every earlier sequence number is void.
+  // Token naming this numbering of the session's events. A different token means every earlier sequence number is void.
   string epoch = 1;
   // Sequence number of the newest event at the time the stream opened.
   uint64 sequence = 2;
-  // True if the stream continues from the requested cursor; false if a full snapshot follows and earlier client state must be dropped.
+  // True if the stream continues from the requested cursor, false if a full snapshot follows and earlier client state must be dropped.
   bool resumed = 3;
 }
 
@@ -846,22 +1209,22 @@ message Withdrawn {
 
 message EventsRequest {
   string session_id = 1;
-  // Target profile name; defaults to the active profile if empty. Sessions in other profiles are not matched.
+  // Target profile name. Empty means the window's profile, else the server's active profile. Sessions in other profiles are not matched.
   string profile = 2;
-  // Sequence number of the last event the client processed; 0 returns everything retained.
+  // Sequence number of the last event the client processed, or 0 for everything retained.
   uint64 after = 3;
-  // Epoch token from the Cursor the client last received; empty skips the epoch check.
+  // Epoch token from the Cursor the client last received. Empty skips the epoch check.
   string epoch = 4;
 }
 
 message EventsResponse {
   // Retained events with a sequence number above after, oldest first.
   repeated WatchResponse events = 1;
-  // Sequence number of the newest event of the session; 0 when the session is not active in this process.
+  // Sequence number of the newest event of the session, or 0 when the session is not active in this process.
   uint64 latest = 2;
   // True if events after the requested cursor are no longer retained, so the client must reload the session instead of trusting events.
   bool truncated = 3;
-  // Token naming the current numbering; the client drops its cursor when it differs from the one it holds.
+  // Token naming the current numbering. The client drops its cursor when it differs from the one it holds.
   string epoch = 4;
   // Approval prompts and the question batch still waiting for an answer.
   Approvals approvals = 5;
@@ -911,7 +1274,7 @@ message Automation {
   string until = 8;
   google.protobuf.Timestamp created = 9;
   google.protobuf.Timestamp last = 10;
-  // Next scheduled wakeup; unset while waiting for the session to go idle or while inactive.
+  // Next scheduled wakeup, unset while waiting for the session to go idle or while inactive.
   google.protobuf.Timestamp next = 11;
   // Reason for a pause or a stop.
   string reason = 12;
@@ -921,7 +1284,7 @@ message Automation {
   bool deferred_by_goal = 14;
   // Actions Control accepts for this automation, such as "pause", "resume", and "stop".
   repeated string actions = 15;
-  // Loop schedule, "interval" or "paced"; empty for kinds without one.
+  // Loop schedule, "interval" or "paced", or empty for kinds without one.
   string mode = 16;
   // Seconds the automation waits after a wakeup ends before the next one. A loop that paces itself grows it while its replies stay
   // unchanged.
@@ -941,13 +1304,13 @@ message SessionControl {
   repeated Automation automations = 3;
   // Hash of the visible state: equal snapshots have equal revisions, and it is empty when the session carries nothing.
   string revision = 4;
-  // Latest stored change time across the goal and automations; unset when none is recorded.
+  // Latest stored change time across the goal and automations, unset when none is recorded.
   google.protobuf.Timestamp updated = 5;
 }
 
 message ControlsRequest {
   string session_id = 1;
-  // Target profile name; defaults to the active profile if empty. Sessions in other profiles are not matched.
+  // Target profile name. Empty means the window's profile, else the server's active profile. Sessions in other profiles are not matched.
   string profile = 2;
 }
 
@@ -957,7 +1320,7 @@ message ControlsResponse {
 
 message ControlRequest {
   string session_id = 1;
-  // Target profile name; defaults to the active profile if empty. Sessions in other profiles are not matched.
+  // Target profile name. Empty means the window's profile, else the server's active profile. Sessions in other profiles are not matched.
   string profile = 2;
   // Action: "goal.pause", "goal.resume", "goal.clear", "goal.unwait", "subgoal.add", "subgoal.remove", "subgoal.clear", or
   // "<kind>.<action>" for an automation, such as "loop.pause", "loop.resume", "loop.stop", "heartbeat.pause", "heartbeat.resume", and "heartbeat.clear".
@@ -966,8 +1329,11 @@ message ControlRequest {
   string text = 4;
   // 1-based subgoal position for "subgoal.remove".
   int32 index = 5;
-  // Revision the client last saw; when set and stale the action is refused so it cannot act on a snapshot that changed.
+  // Revision the client last saw. When set and stale the action is refused so it cannot act on a snapshot that changed.
   string expected_revision = 6;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 7;
 }
 
 message ControlResponse {
@@ -979,7 +1345,7 @@ message ControlResponse {
 
 message AcknowledgeRequest {
   string session_id = 1;
-  // Target profile name; defaults to the active profile if empty. Sessions in other profiles are not matched.
+  // Target profile name. Empty means the window's profile, else the server's active profile. Sessions in other profiles are not matched.
   string profile = 2;
   // Approval prompt ID or question batch ID the client received.
   string id = 3;
@@ -994,7 +1360,7 @@ message AcknowledgeResponse {
 message UndoHint {
   // Changed paths relative to the session's working directory.
   repeated string files = 1;
-  // Rendered line naming the files and the command that restores a checkpoint.
+  // Line naming the files and the command that restores a checkpoint.
   string text = 2;
 }
 
@@ -1036,7 +1402,7 @@ message Approval {
   google.protobuf.Timestamp deadline = 7;
   // Custom prompt heading (e.g., for slash command confirmation), or empty for standard tool approval.
   string title = 8;
-  // File edits performed by this action for diff rendering; empty if the action does not modify files.
+  // File edits this action makes, each with the contents before and after, or empty if the action does not modify files.
   repeated Edit edits = 9;
 }
 
@@ -1065,11 +1431,11 @@ message Question {
   bool multi_select = 4;
   // Masks input as a secret (e.g., password) and avoids echoing it.
   bool secret = 5;
-  // True if only listed choices are accepted; other inputs in chat surfaces are treated as normal messages and dismiss the prompt.
+  // True if only listed choices are accepted. Other inputs in chat surfaces are treated as normal messages and dismiss the prompt.
   bool closed = 6;
 }
 
-// Recorded answer for a single question (selected choices or typed text; empty if skipped).
+// Recorded answer for a single question (selected choices or typed text, or empty if skipped).
 message Answer {
   repeated string values = 1;
 }
@@ -1109,20 +1475,20 @@ message State {
   bool yolo = 4;
   // Active profile name for the session.
   string profile = 5;
-  // Current context tokens (last provider count plus local estimate) and model context limit; 0 if unknown.
+  // Current context tokens (last provider count plus local estimate) and model context limit, each 0 if unknown.
   int64 context_used = 6;
   int64 context_max = 7;
   // True if context_used relies partially or wholly on local token estimation.
   bool context_estimated = 8;
   // Number of context compressions performed so far.
   int32 compressions = 9;
-  // Cumulative model call cost in USD (uses provider-reported cost when available; 0 if unknown).
+  // Cumulative model call cost in USD (uses provider-reported cost when available, or 0 if unknown).
   double cost = 10;
   // Busy input handling mode: "queue", "steer", or "interrupt".
   string busy_input_mode = 11;
   // Human-readable provider display name.
   string provider_title = 12;
-  // True if the session runs on the watching terminal's active profile.
+  // True if the session runs on the profile the watching window sends in Icebath-Profile.
   bool profile_in_use = 13;
   // Active standing goal for the session, or unset if none.
   Goal goal = 14;
@@ -1130,11 +1496,11 @@ message State {
   string mixture = 15;
   // Session working directory.
   string directory = 16;
-  // Project title with prefix mark for the working directory, or empty if outside any project.
+  // Name of the project the working directory belongs to, or empty if outside any project.
   string project = 17;
   // Source of reasoning_effort: "subagent", "run", "chat", "model", "profile", or empty for model default.
   string effort_from = 18;
-  // True if the active model accepts image attachments directly; false if images are omitted and PDFs are extracted as text.
+  // True if the active model accepts image attachments directly, false if images are omitted and PDFs are extracted as text.
   bool images = 19;
   // Active speed mode ("fast", "ultrafast", "auto", or "cold"), or empty for normal speed or when faster tiers are unavailable/refused.
   string speed = 20;
@@ -1146,9 +1512,9 @@ message State {
   string model_once = 23;
   // Conversation start timestamp, or unset if unknown.
   google.protobuf.Timestamp started = 24;
-  // Percentage of prompt tokens served from provider cache; 0 if none.
+  // Percentage of prompt tokens served from provider cache, or 0 if none.
   int32 cache_hit = 25;
-  // Rolling average response latency in seconds and output throughput in tokens/sec; 0 before first call.
+  // Rolling average response latency in seconds and output throughput in tokens/sec, each 0 before first call.
   double latency = 26;
   double tokens_per_second = 27;
   // Count of running background tasks started via /background.
@@ -1157,7 +1523,7 @@ message State {
   string account = 29;
   // Process owning the session.
   icebath.sessions.v1.Owner owner = 30;
-  // Client terminal or editor holding the session, or empty if server-managed.
+  // Window ID of the client or editor holding the session, or empty if server-managed.
   string holder = 31;
   // True if the querying client has write ownership of the session.
   bool mine = 32;
@@ -1167,7 +1533,7 @@ message State {
   string conversation_id = 35;
   // Active routing override reason ("fallback", "mixture", or "voice"), or empty for primary model.
   string route_from = 36;
-  // Output tokens generated since the current reply began; 0 before first model call.
+  // Output tokens generated since the current reply began, or 0 before first model call.
   int64 reply_output = 37;
   // Observed provider prompt cache lifetime state, or unset if caching has not occurred.
   PromptCache prompt_cache = 38;
@@ -1178,7 +1544,7 @@ message State {
   string context_source = 41;
   // Context window source marker: "pinned", "fallback", or empty.
   string context_marker = 42;
-  // Terminal size the holding client reported with Resize; 0 until one is reported.
+  // Size the holding window reported with Resize, or 0 until one is reported.
   int32 columns = 43;
   int32 rows = 44;
   // Per-session approval mode override: "manual", "smart", or "off", or empty when the session uses the profile mode. The same value
@@ -1212,37 +1578,43 @@ message PromptCache {
 }
 
 message SendRequest {
+  // Session to send to. Empty starts a new session from start (or from an empty NewSession) and sends to it.
   string session_id = 1;
   string text = 2;
-  // Client shell environment variables captured on the first message (behavior vars, toolchain vars, and terminal.client_env_passthrough entries).
+  // Variables of the client's own environment, sent with the first message of a session: those ToolService.ClientEnvRules says a
+  // session keeps. The session freezes them with that first message.
   map<string, string> client_env = 3;
-  // Client hostname used to verify whether the client toolchain applies on the host machine.
+  // Client hostname, by which the server tells whether the client's toolchain is its own.
   string client_host = 4;
-  // Enables auto-approval for all subsequent commands in this session (similar to CLI one-shot mode).
+  // Enables auto-approval for all subsequent commands in this session.
   bool yolo = 5;
-  // CLI launch overrides applied persistently to the session; each populated field replaces its previous value.
-  Launch launch = 6;
+  // Session overrides a client applies persistently. Each field that is set replaces its previous value.
+  Overrides overrides = 6;
   // Marks the message as spoken in voice mode so the turn uses the voice helper model when configured.
   bool voice = 7;
-  // Indicates the user interrupted a spoken response before submitting this message.
+  // Indicates the user interrupted a spoken response before submitting this message. heard says what they had heard of it.
   bool interrupted = 8;
   // Previous session ID replaced by /new, triggering end/reset session hooks on the replaced session.
   string left = 9;
-  // Restricts client wait to this single turn (like a CLI query run): unattended prompts are denied and deferred work stays within the turn.
+  // Restricts the turn to itself, as a single query nobody comes back to: prompts nobody would see are not shown, and background work
+  // the turn starts stays within the turn.
   bool finite = 10;
-  // Client-handled slash commands used to suggest nearest matches for mistyped commands.
+  // Names of the client's own slash commands, offered when the message is a mistyped command.
   repeated string known = 11;
-  // Target profile name; defaults to the active profile if empty. Sessions in other profiles are not matched.
+  // Target profile name. Empty means the window's profile, else the server's active profile. Sessions in other profiles are not matched.
   string profile = 12;
-  // Client surface identifier (e.g., "tui", "cli", "oneshot"); claims session ownership and applies surface hints, tools, and approvals on future turns.
+  // Surface the client claims the session for, such as "webapp", "desktop" or a chat app, or "cli" and "oneshot" for a client that runs
+  // single queries. It applies that surface's formatting guidance, tools and approvals on the session's later turns. Empty keeps the
+  // session's surface, or for a new session records the client kind the window declared.
   string surface = 13;
   // Image attachments (PNG, JPEG, GIF, or WebP, max 20 MB each). Messages with images always queue rather than steering an active reply.
   repeated icebath.sessions.v1.Media media = 14;
   // User-typed text containing collapsed paste chips (empty if text matches typed input), preserved for transcript display.
   string shown = 15;
-  // True when invoked from an icebath-launched client process (e.g., inside a terminal tool) where interactive user prompts are absent.
+  // True when icebath started the client's process (one of the variables ToolService.ClientEnvRules lists in launched is set in its
+  // environment), such as a command a session ran, where prompts go unanswered.
   bool launched = 16;
-  // Original sender metadata when submitted on behalf of another user (e.g., via a relay); unset for direct client input.
+  // Original sender metadata when submitted on behalf of another user (e.g., via a relay), unset for direct client input.
   icebath.sessions.v1.Author author = 17;
   // Staged attachment IDs to send with this message. When empty, every attachment staged for the session is sent with it.
   repeated string staged = 18;
@@ -1260,13 +1632,29 @@ message SendRequest {
   // Text the session titler reads instead of the message, for a large paste. At most 1000 characters are kept, and only this
   // message's turn uses it.
   string title_preview = 23;
-  // Approves every prompt of this one turn, as a single command-line run nobody watches does. It needs finite, and only this
-  // machine's own client may ask it, for a command-line session it holds. Nothing carries over to the session's later turns.
-  bool unattended = 24;
+  // Words of the interrupted spoken reply the user had heard before they cut in, as the voice conversation reports them in
+  // Cut.heard. Read only with interrupted: the model is told the reply was cut there and what the user had heard of it.
+  string heard = 25;
+  // New session the message starts when session_id is empty.
+  NewSession start = 26;
 }
 
-// CLI launch overrides layered on top of profile settings for a session.
-message Launch {
+// Session a message starts. The session is made as SessionService.Create makes one, with the message's client_env and client_host,
+// and the first message's overrides apply to it. A send repeated with the same request_id finds the session the first one made.
+message NewSession {
+  // Folder the session works in. Empty uses the profile's working folder.
+  string directory = 1;
+  // Title of the session. Empty lets the titler name it from the first message.
+  string title = 2;
+  // Starts the session in its own git worktree, as CreateRequest.worktree: true asks for one, false asks for none, and unset leaves it
+  // to the profile's tools.worktrees.own_tree setting.
+  optional bool worktree = 3;
+  // Name of the worktree and of its branch, as CreateRequest.worktree_name.
+  string worktree_name = 4;
+}
+
+// Overrides a client sets for one session on top of the profile settings.
+message Overrides {
   // Skills preloaded into the session prompt.
   repeated string skills = 1;
   // Maximum model calls per reply.
@@ -1288,15 +1676,23 @@ message Launch {
 message SendResponse {
   // Caller-scoped UI action when a sent slash command opens a view or triggers a client action.
   icebath.slash.v1.UiAction ui_action = 1;
+  // Session that took the message: the one the request named, the tip it continued into after context compaction, or the session
+  // the message started.
+  string session_id = 2;
+  // Profile of that session.
+  string profile = 3;
 }
 
 message StopRequest {
   string session_id = 1;
-  // Target profile name; defaults to the active profile if empty. Sessions in other profiles are not matched.
+  // Target profile name. Empty means the window's profile, else the server's active profile. Sessions in other profiles are not matched.
   string profile = 2;
   // Turn the stop is meant for, as WatchResponse.turn_started named it. When set, a reply that already ended, or a later turn that
   // started meanwhile, is not stopped and the request fails. Empty stops whatever runs.
   string turn_id = 3;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 4;
 }
 
 message StopResponse {
@@ -1307,12 +1703,15 @@ message StopResponse {
 message ApproveRequest {
   string session_id = 1;
   ApprovalScope scope = 2;
-  // Target prompt ID; defaults to the oldest pending prompt if empty.
+  // Target prompt ID. It defaults to the oldest pending prompt if empty.
   string id = 3;
   // Approves all pending prompts when true.
   bool all = 4;
-  // Target profile name; defaults to the active profile if empty. Sessions in other profiles are not matched.
+  // Target profile name. Empty means the window's profile, else the server's active profile. Sessions in other profiles are not matched.
   string profile = 5;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 6;
 }
 
 message ApproveResponse {
@@ -1324,12 +1723,15 @@ message DenyRequest {
   string session_id = 1;
   // Denial reason passed to the agent.
   string reason = 2;
-  // Target prompt ID; defaults to the oldest pending prompt if empty.
+  // Target prompt ID. It defaults to the oldest pending prompt if empty.
   string id = 3;
   // Denies all pending prompts when true.
   bool all = 4;
-  // Target profile name; defaults to the active profile if empty. Sessions in other profiles are not matched.
+  // Target profile name. Empty means the window's profile, else the server's active profile. Sessions in other profiles are not matched.
   string profile = 5;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 6;
 }
 
 message ConfirmRequest {
@@ -1338,8 +1740,11 @@ message ConfirmRequest {
   string command = 2;
   // Description of the resource being deleted or reset.
   string detail = 3;
-  // Target profile name; defaults to the active profile if empty. Sessions in other profiles are not matched.
+  // Target profile name. Empty means the window's profile, else the server's active profile. Sessions in other profiles are not matched.
   string profile = 4;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 5;
 }
 
 message ConfirmResponse {
@@ -1360,8 +1765,11 @@ message AnswerRequest {
   string id = 2;
   string question_id = 3;
   Answer answer = 4;
-  // Target profile name; defaults to the active profile if empty. Sessions in other profiles are not matched.
+  // Target profile name. Empty means the window's profile, else the server's active profile. Sessions in other profiles are not matched.
   string profile = 5;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 6;
 }
 
 message AnswerResponse {
@@ -1376,17 +1784,23 @@ message DismissRequest {
   string session_id = 1;
   // Question batch ID from the Questions event.
   string id = 2;
-  // Target profile name; defaults to the active profile if empty. Sessions in other profiles are not matched.
+  // Target profile name. Empty means the window's profile, else the server's active profile. Sessions in other profiles are not matched.
   string profile = 3;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 4;
 }
 
 message DismissResponse {}
 
 message CheckFallbacksRequest {
-  // Target profile name; defaults to the active profile if empty.
+  // Target profile name. Empty means the window's profile, else the server's active profile.
   string profile = 1;
   // Sends one short request to every entry that is ready on paper, in parallel, to prove it answers as the model it names.
   bool live = 2;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 3;
 }
 
 // One fallback model's verdict, in chain order.
@@ -1405,7 +1819,7 @@ message FallbackCheck {
   bool configured = 7;
   // The route has a usable credential.
   bool auth_ready = 8;
-  // Whether the live request got a usable answer from the requested model; unset when no live request was sent.
+  // Whether the live request got a usable answer from the requested model, unset when no live request was sent.
   optional bool answered = 9;
   // Time the live request took, unset when none was sent.
   optional int64 latency_ms = 10;
@@ -1432,7 +1846,7 @@ message CheckFallbacksResponse {
 
 message WatchRequest {
   string session_id = 1;
-  // Target profile name; defaults to the active profile if empty. Sessions in other profiles are not matched.
+  // Target profile name. Empty means the window's profile, else the server's active profile. Sessions in other profiles are not matched.
   string profile = 3;
   // Sequence number of the last event the client processed on an earlier stream, with the epoch token of that stream's Cursor.
   // When both still match retained events, the stream continues after that event instead of replaying the session.
@@ -1441,7 +1855,7 @@ message WatchRequest {
 }
 
 message WatchResponse {
-  // Position of this event in the session's event sequence; 0 for events that are part of an opening snapshot.
+  // Position of this event in the session's event sequence, or 0 for events that are part of an opening snapshot.
   uint64 sequence = 20;
   oneof event {
     icebath.sessions.v1.Message message = 1;
@@ -1499,7 +1913,57 @@ message WatchResponse {
     TurnStopped stopped = 31;
     // Answer of a side question or result of a background task the session asked for. It is kept in the session's event sequence.
     SideResult side = 32;
+    // End of an opening snapshot: everything the snapshot holds was sent, and whatever it did not send is empty.
+    SnapshotEnd snapshot_end = 33;
+    // Notice of a kind a client acts on, typed so it never has to read the words: the server took a message sent while a reply runs,
+    // a reply failed, a slash command answered, something needs heeding, or input was refused. It is sent when it happens. Its words
+    // are also kept among the session's notices, and an opening snapshot sends every kept notice as notice text.
+    Notice noted = 34;
   }
+}
+
+// End of an opening snapshot. A client that held state from before the stream opened clears whatever the snapshot did not send:
+// busy, the prompts waiting for an answer, the queue, the reply's draft, the activity, staged attachments and an exhausted account.
+message SnapshotEnd {
+  // True while a reply runs, as the busy event of the snapshot said, and false when the snapshot sent none.
+  bool busy = 1;
+  // True when the stream follows the session's live run in this server, whose events carry sequence numbers, and false when it shows
+  // the session as stored, which numbers no event.
+  bool live = 2;
+}
+
+// What a typed notice tells.
+enum NoticeKind {
+  NOTICE_KIND_UNSPECIFIED = 0;
+  // A message sent while a reply ran waits in the queue and is sent when the reply finishes.
+  NOTICE_KIND_QUEUED = 1;
+  // A message sent while a reply ran stops the reply and is sent next.
+  NOTICE_KIND_STOPPING = 2;
+  // A message sent while a reply ran is read by the agent at its next step. Notice.steered holds it.
+  NOTICE_KIND_STEERED = 3;
+  // A correction restarted the running model call with the correction.
+  NOTICE_KIND_REDIRECTED = 4;
+  // The reply failed, and the text says why. A failure event carries the structured failure and what can remedy it.
+  NOTICE_KIND_FAILED = 5;
+  // What a slash command sent with Send said. Notice.command holds the command as it was sent, and the text starts with it.
+  NOTICE_KIND_ANSWERED = 6;
+  // Something the person should heed while the session goes on, such as a fallback model taking over or a session summarized.
+  NOTICE_KIND_WARNING = 7;
+  // Input the session refused, such as a command that does not exist or one the session may not run.
+  NOTICE_KIND_REFUSED = 8;
+}
+
+// Typed notice.
+message Notice {
+  // The kind of notice.
+  NoticeKind kind = 1;
+  // Words of the notice. The acknowledgements of input taken while a reply runs are in the language of the watching window.
+  string text = 2;
+  // Steering message the agent reads at its next step, for NOTICE_KIND_STEERED.
+  string steered = 3;
+  // First line of the input the notice answers, which its text starts with: the slash command of NOTICE_KIND_ANSWERED, or the
+  // command or message a NOTICE_KIND_REFUSED refused. Empty for a refusal of nothing the person sent.
+  string command = 4;
 }
 
 // Reply that was stopped before it finished. It takes the place of a notice: clients show its words where they show notices.
@@ -1556,14 +2020,19 @@ message ExtensionEvent {
   google.protobuf.Timestamp at = 5;
 }
 
-// Completed session turn boundary metadata.
+// End of a session turn.
 message TurnBoundary {
   string turn_id = 1;
+  // Stored row of the user message the turn answered, 0 when it is not stored.
   int64 user_row = 2;
+  // Why the turn ended, such as "completed", "max_iterations", "budget_exhausted" or "truncated".
   string exit = 3;
+  // One line summing up the turn: how long it took, what its tools did (such as "edited 2 files, ran 3 commands"), the tokens it used
+  // and its cost. Empty for a turn too short and quiet to sum up.
+  string summary = 4;
 }
 
-// Structured turn failure details for client error rendering and remediation actions.
+// Structured turn failure details: what failed, where, the words that say it, and the actions that can remedy it.
 message Failure {
   // Failure layer: "provider", "endpoint", "streaming", "auth", "billing", "gateway", or "disk".
   string layer = 1;
@@ -1580,8 +2049,76 @@ message Failure {
   string key_env = 8;
   // Timestamp when the provider is expected to accept requests again, or unset if not specified.
   google.protobuf.Timestamp resets = 9;
-  // Custom error message overriding the client's default card text (e.g., when a provider was removed).
+  // Sentences that say what failed and why, when the provider takes requests again, where the key is read from, and whether sending
+  // the message again can succeed. Always filled.
   string message = 10;
+  // Actions that can remedy the failure, the most fitting first.
+  repeated Remedy remedies = 11;
+}
+
+// Action that can remedy a failed reply, a refused sign-in or an exhausted account. Its kind names the server work that performs it.
+message Remedy {
+  // Server work that performs the action.
+  RemedyKind kind = 1;
+  // Short label of the action, such as "Send it again at 14:05".
+  string label = 2;
+  // Sentence that says what the action does.
+  string about = 3;
+  // Slash command that performs the action when sent with Send or Command, such as "/retry", or empty for the kinds an RPC performs.
+  string line = 4;
+  // Time the action waits for, for REMEDY_KIND_RETRY_AT and REMEDY_KIND_WAIT_RESET.
+  google.protobuf.Timestamp at = 5;
+  // Provider ID the action concerns.
+  string provider = 6;
+  // Account ID the action switches to, for REMEDY_KIND_SWITCH_ACCOUNT.
+  string account = 7;
+}
+
+// What a remedy does, and the call that does it.
+enum RemedyKind {
+  REMEDY_KIND_UNSPECIFIED = 0;
+  // Send the last message again once the provider takes requests again: WaitAccount with provider and now false, or now true once at
+  // has passed.
+  REMEDY_KIND_RETRY_AT = 1;
+  // Send the last message again now: line "/retry".
+  REMEDY_KIND_RETRY = 2;
+  // Sign in to the provider again: ProviderService.StartSignIn for provider. Line "/providers <provider>" shows its accounts.
+  REMEDY_KIND_SIGN_IN = 3;
+  // Change the provider's API key: ProviderService.Connect for provider with the new key, or "/providers connect <provider> key <key>".
+  // Line "/providers <provider>" shows its accounts.
+  REMEDY_KIND_CHANGE_KEY = 4;
+  // Add credit to the provider's account or connect another account: line "/providers <provider>" shows its accounts.
+  REMEDY_KIND_ADD_CREDIT = 5;
+  // Check the address of the provider's server: line "/providers <provider>" shows it.
+  REMEDY_KIND_CHECK_ENDPOINT = 6;
+  // Check storage and the server: line "/doctor".
+  REMEDY_KIND_RUN_DOCTOR = 7;
+  // Summarize older messages to make room: line "/compress".
+  REMEDY_KIND_COMPRESS = 8;
+  // End this session and start a new one in its place: line "/new".
+  REMEDY_KIND_NEW_SESSION = 9;
+  // Pick a reasoning effort the provider offers for the model: line "/reasoning", or SetEffort with one of ChatResponse.efforts.
+  REMEDY_KIND_CHOOSE_EFFORT = 10;
+  // See the providers the profile has: line "/providers".
+  REMEDY_KIND_OPEN_PROVIDERS = 11;
+  // Pick another model for the session: line "/model", or SetModel.
+  REMEDY_KIND_PICK_MODEL = 12;
+  // Use another account of the provider for the session and retry the last message: SetAccount with provider, account and retry.
+  REMEDY_KIND_SWITCH_ACCOUNT = 13;
+  // Retry the last message once the account resets: WaitAccount with provider and now false.
+  REMEDY_KIND_WAIT_RESET = 14;
+  // Retry the last message now with the same account: WaitAccount with provider and now true.
+  REMEDY_KIND_RETRY_NOW = 15;
+  // Switch the session to the next account in rotation and retry: SetAccount with provider, on_exhausted "rotate" and retry.
+  REMEDY_KIND_ROTATE_SESSION = 16;
+  // Rotate accounts for every session of the profile: ProviderService.SetOnExhausted with provider and policy "rotate" in the
+  // session's profile, then WaitAccount with provider and now true.
+  REMEDY_KIND_ROTATE_ALWAYS = 17;
+  // Sign in to another account of the provider: ProviderService.StartSignIn for provider. Line "/providers <provider>" shows its
+  // accounts.
+  REMEDY_KIND_ADD_ACCOUNT = 18;
+  // Connect a provider to the profile, which has none ready: line "/providers".
+  REMEDY_KIND_CONNECT_PROVIDER = 19;
 }
 
 // Re-authentication prompt emitted when a provider login fails and the fallback route also fails.
@@ -1596,6 +2133,10 @@ message SignIn {
   string why = 5;
   // Display title of the fallback provider attempted.
   string fallback = 6;
+  // Sentence that says who needs a sign-in, why the sign-in failed and whether the fallback failed too.
+  string words = 7;
+  // Actions that can remedy it: REMEDY_KIND_SIGN_IN for the provider.
+  repeated Remedy remedies = 8;
 }
 
 // Pending unread messages in dispatch order: steering first, then queued, then held.
@@ -1657,6 +2198,10 @@ message Subagent {
   string transcript = 28;
   // Model failure classification (e.g., "rate_limit", "auth"), or empty if not a model failure.
   string failure_reason = 29;
+  // Sentence saying how a subagent that failed or ran out of time ended and what to do, such as "The subagent working on “X” failed
+  // after 2 minutes because the provider is limiting how many requests you can send." Empty for any other "complete" event and every
+  // other kind.
+  string failure_words = 30;
 }
 
 // Provider account reference.
@@ -1680,17 +2225,24 @@ message AccountExhausted {
   string on_exhausted = 9;
   // Human-readable provider display name.
   string provider_title = 10;
+  // Sentences that say which account reached its limit, why, and when it resets.
+  string words = 11;
+  // Actions that can remedy it, in this order: switch to each ready account, wait for the reset, retry now, rotate for the session and
+  // always rotate (when the provider rotates accounts), and add an account.
+  repeated Remedy remedies = 12;
 }
 
 message LiveRequest {
-  // Target profile name; defaults to the active profile if empty.
+  // Target profile name. Empty means the window's profile, else the server's active profile.
   string profile = 1;
   // Keeps only sessions whose folder lies in this workspace (a repository root or a folder below it). Empty lists every folder.
   string workspace = 2;
-  // Most sessions to return, newest first; 0 returns all of them.
+  // Most sessions to return, newest first, or 0 for all of them.
   int32 limit = 3;
   // Fills the picker fields of each session: preview, last reply, pinned, last active time and workspace.
   bool picker = 4;
+  // Keeps only the sessions the querying window holds (mine) or wrote to (touched).
+  bool mine_only = 5;
 }
 
 // Active server-managed session summary.
@@ -1702,7 +2254,7 @@ message LiveSession {
   bool waiting = 3;
   // Number of active stream watchers.
   int32 watchers = 4;
-  // Client terminal or editor holding the session, or empty if server-managed.
+  // Window ID of the client or editor holding the session, or empty if server-managed.
   string holder = 5;
   // True if the querying client has write ownership of the session.
   bool mine = 6;
@@ -1714,7 +2266,7 @@ message LiveSession {
   // Conversation start timestamp.
   google.protobuf.Timestamp started = 10;
   string profile = 11;
-  // Active client surface, such as "tui" or a chat app.
+  // Active client surface, such as "webapp", "desktop" or a chat app.
   string surface = 12;
   string model = 13;
   // Human-readable provider display name.
@@ -1730,12 +2282,12 @@ message LiveSession {
   string goal = 19;
   // Working directory of the session.
   string directory = 20;
-  // Named project title if the directory matches one.
+  // Name of the project the working directory belongs to, or empty if outside any project.
   string project = 21;
   // Active git branch when inside a repository.
   string git_branch = 22;
   // What the session waits on while waiting is true: "approval", "questions", or "account" (an exhausted provider account needs a
-  // choice); empty otherwise.
+  // choice), or empty otherwise.
   string waiting_on = 23;
   // Start of the first user message of the session's current segment, filled when LiveRequest.picker is set.
   string preview = 24;
@@ -1749,6 +2301,13 @@ message LiveSession {
   string workspace = 28;
   // True if the querying window shares the sessions of this window host and can join the session directly.
   bool shared = 29;
+  // True if the querying window wrote to the session while it was connected (a message, a correction, steering, a changed message or
+  // a slash command sent with Send, Redirect, Steer, Edit or Command), or to a session it descends from (a continuation, subagent,
+  // fork or branch below one the window wrote to). Forgotten when the window disconnects.
+  bool touched = 30;
+  // Root ancestor of the session across every parent relation (continuations, branches, forks, subagents), or the session itself: the
+  // family a client groups the session under.
+  string root_id = 31;
 }
 
 message LiveResponse {
@@ -1757,17 +2316,20 @@ message LiveResponse {
 
 message ShutRequest {
   string session_id = 1;
-  // Target profile name; defaults to the active profile if empty. Sessions in other profiles are not matched.
+  // Target profile name. Empty means the window's profile, else the server's active profile. Sessions in other profiles are not matched.
   string profile = 2;
-  // Closes the session only if idle (no active reply or pending work); leaves active sessions untouched.
+  // Closes the session only if idle (no active reply or pending work), and leaves active sessions untouched.
   bool idle = 3;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 4;
 }
 
 message ShutResponse {}
 
 message EndRequest {
   string session_id = 1;
-  // Target profile name; defaults to the active profile if empty. Sessions in other profiles are not matched.
+  // Target profile name. Empty means the window's profile, else the server's active profile. Sessions in other profiles are not matched.
   string profile = 2;
 }
 
@@ -1782,22 +2344,27 @@ message EditRequest {
   int64 message_id = 2;
   // Replacement message text, or empty to rewind without resending.
   string text = 3;
-  // Indicates the user interrupted a spoken response before submitting the replacement text.
+  // Indicates the user interrupted a spoken response before submitting the replacement text. heard says what they had heard of it.
   bool interrupted = 4;
-  // Target profile name; defaults to the active profile if empty. Sessions in other profiles are not matched.
+  // Target profile name. Empty means the window's profile, else the server's active profile. Sessions in other profiles are not matched.
   string profile = 5;
+  // Words of the interrupted spoken reply the user had heard before they cut in, as SendRequest.heard. Read only with interrupted.
+  string heard = 6;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 7;
 }
 
 message EditResponse {
   // Number of messages removed by the rewind.
   uint32 removed = 1;
-  // Files the rewound replies changed that a checkpoint can restore; unset when checkpoints are off or nothing changed.
+  // Files the rewound replies changed that a checkpoint can restore, unset when checkpoints are off or nothing changed.
   UndoHint undo_hint = 2;
 }
 
 message SubagentsRequest {
   string session_id = 1;
-  // Target profile name; defaults to the active profile if empty. Sessions in other profiles are not matched.
+  // Target profile name. Empty means the window's profile, else the server's active profile. Sessions in other profiles are not matched.
   string profile = 2;
 }
 
@@ -1835,6 +2402,7 @@ message FailedDelegation {
 }
 
 message SubagentsResponse {
+  // Live subagents, the running ones first, then the queued ones, each group in spawn order.
   repeated LiveSubagent subagents = 1;
   // Failed delegation tasks ordered newest first.
   repeated FailedDelegation failed = 2;
@@ -1844,6 +2412,10 @@ message SubagentsResponse {
   int32 max_concurrent_children = 5;
   // Stopped subagents awaiting automatic resumption (excludes running subagents).
   repeated WaitingSubagent waiting = 6;
+  // Fan-out of the session's latest reply, with the subagents that finished, until the server saves it, or unset when there is none. Its
+  // subagents are ranked running, queued, failed or stopped awaiting a resume, out of time or stopped, completed, then any other
+  // status, and by depth and task index within a rank.
+  SpawnTree current = 7;
 }
 
 // Stopped subagent awaiting automatic resumption.
@@ -1863,8 +2435,11 @@ message WaitingSubagent {
 message InterruptRequest {
   string session_id = 1;
   string subagent_id = 2;
-  // Target profile name; defaults to the active profile if empty. Sessions in other profiles are not matched.
+  // Target profile name. Empty means the window's profile, else the server's active profile. Sessions in other profiles are not matched.
   string profile = 3;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 4;
 }
 
 message InterruptResponse {
@@ -1879,8 +2454,11 @@ message SteerRequest {
   // Target subagent ID, or empty to steer the main session agent and all running subagents.
   string subagent_id = 2;
   string text = 3;
-  // Target profile name; defaults to the active profile if empty. Sessions in other profiles are not matched.
+  // Target profile name. Empty means the window's profile, else the server's active profile. Sessions in other profiles are not matched.
   string profile = 4;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 5;
 }
 
 message SteerResponse {
@@ -1893,7 +2471,7 @@ message SteerResponse {
 message PauseRequest {
   bool paused = 1;
   string session_id = 2;
-  // Target profile name; defaults to the active profile if empty. Sessions in other profiles are not matched.
+  // Target profile name. Empty means the window's profile, else the server's active profile. Sessions in other profiles are not matched.
   string profile = 3;
 }
 
@@ -1904,7 +2482,7 @@ message PauseResponse {
 message TailRequest {
   string session_id = 1;
   string subagent_id = 2;
-  // Target profile name; defaults to the active profile if empty. Sessions in other profiles are not matched.
+  // Target profile name. Empty means the window's profile, else the server's active profile. Sessions in other profiles are not matched.
   string profile = 3;
 }
 
@@ -1919,34 +2497,31 @@ message TailResponse {
   bool running = 5;
 }
 
-// Saved snapshot of a session's subagent spawn tree.
+// Fan-out of subagents one reply of a session started, live or saved. Each subagent is the merge of every event it sent: an id that
+// is empty takes "<delegation_id>:<task_index>", "spawn_requested" makes it queued and "start" running, "thinking", "progress" and
+// "tool" keep a status that already ended, "complete" sets the status it carries (or "completed"), and every non-zero field of a later
+// event replaces the earlier one, except started, which keeps the first.
 message SpawnTree {
   string session_id = 1;
+  // Earliest start among the subagents.
   google.protobuf.Timestamp started = 2;
+  // When the fan-out was saved, unset for a live fan-out.
   google.protobuf.Timestamp finished = 3;
+  // Goals of the subagents the reply started itself, joined by " · ", or the count of subagents when none has a goal.
   string label = 4;
+  // Subagents by depth, then by task index.
   repeated Subagent subagents = 5;
-  // Storage file path.
+  // Storage file path, or empty for a live fan-out.
   string path = 6;
-}
-
-message SaveTreeRequest {
-  SpawnTree tree = 1;
-  // Target profile name; defaults to the active profile if empty. Sessions in other profiles are not matched.
-  string profile = 2;
-}
-
-message SaveTreeResponse {
-  string path = 1;
 }
 
 message TreesRequest {
   string session_id = 1;
   // Lists spawn trees across all sessions in the profile when true.
   bool every = 2;
-  // Maximum number of trees to return; unlimited when 0.
+  // Maximum number of trees to return, unlimited when 0.
   int32 limit = 3;
-  // Target profile name; defaults to the active profile if empty. Sessions in other profiles are not matched.
+  // Target profile name. Empty means the window's profile, else the server's active profile. Sessions in other profiles are not matched.
   string profile = 4;
 }
 
@@ -1959,7 +2534,7 @@ message TreesResponse {
 
 message LoadTreeRequest {
   string path = 1;
-  // Profile scoping the saved tree path; defaults to the active profile if empty.
+  // Profile scoping the saved tree path. Empty means the window's profile, else the server's active profile.
   string profile = 2;
 }
 
@@ -1969,18 +2544,21 @@ message LoadTreeResponse {
 
 message SetAccountRequest {
   string session_id = 1;
-  // Target provider ID in the profile; defaults to the session's active provider if empty.
+  // Target provider ID in the profile. It defaults to the session's active provider if empty.
   string provider = 2;
-  // Target account ID or name ("@rotate" for account rotation); empty keeps the current selection.
+  // Target account ID or name ("@rotate" for account rotation). Empty keeps the current selection.
   string account = 3;
-  // Quota exhaustion policy ("fail" or "rotate"); empty keeps the current policy.
+  // Quota exhaustion policy ("fail" or "rotate"). Empty keeps the current policy.
   string on_exhausted = 4;
   // Retries the last turn immediately using the updated account selection.
   bool retry = 5;
   // Clears the session's account override so profile defaults apply again.
   bool clear = 6;
-  // Target profile name; defaults to the active profile if empty. Sessions in other profiles are not matched.
+  // Target profile name. Empty means the window's profile, else the server's active profile. Sessions in other profiles are not matched.
   string profile = 7;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 8;
 }
 
 message SetAccountResponse {
@@ -1998,14 +2576,17 @@ message SetAccountResponse {
 
 message WaitAccountRequest {
   string session_id = 1;
-  // Target provider ID in the profile; defaults to the session's active provider if empty.
+  // Target provider ID in the profile. It defaults to the session's active provider if empty.
   string provider = 2;
   // Retries the last turn immediately instead of waiting for the quota reset.
   bool now = 3;
   // Cancels a pending scheduled retry.
   bool cancel = 4;
-  // Target profile name; defaults to the active profile if empty. Sessions in other profiles are not matched.
+  // Target profile name. Empty means the window's profile, else the server's active profile. Sessions in other profiles are not matched.
   string profile = 5;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 6;
 }
 
 message WaitAccountResponse {
@@ -2022,20 +2603,24 @@ message OngoingResponse {
 }
 
 message OneShotRequest {
-  // Optional session ID to use its primary model without fallbacks; uses a helper task model when empty.
+  // Optional session ID to use its primary model without fallbacks. A helper task model is used when empty.
   string session_id = 1;
-  // Target profile name; defaults to the active profile if empty. Sessions in other profiles are not matched.
+  // Target profile name. Empty means the window's profile, else the server's active profile. Sessions in other profiles are not matched.
   string profile = 2;
-  // Prompt template name (e.g., "commit_message") generating instructions and input from variables; overrides direct instructions/input.
+  // Prompt template name (e.g., "commit_message") generating instructions and input from variables. It overrides direct
+  // instructions/input.
   string template = 3;
   string instructions = 4;
   string input = 5;
   map<string, string> variables = 6;
-  // Helper task name used when session_id is empty; defaults to "title_generation" if empty.
+  // Helper task name used when session_id is empty. It defaults to "title_generation" if empty.
   string task = 7;
   // Sampling temperature (defaults to 0.3 when unset) and maximum output tokens (defaults to 1024 when 0).
   optional double temperature = 8;
   int32 max_tokens = 9;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 10;
 }
 
 message OneShotResponse {
@@ -2043,11 +2628,150 @@ message OneShotResponse {
   string text = 1;
 }
 
+// A message for Run to send, the session it goes to, and what the run sets on the session first.
+message RunRequest {
+  // Target profile name. Empty means the window's profile, else the server's active profile. Sessions in other profiles are not matched.
+  string profile = 1;
+  // Message to send. It may be empty only when media is not.
+  string text = 2;
+  // Images sent with the message, as SendRequest.media.
+  repeated icebath.sessions.v1.Media media = 3;
+  // Folder a new session works in, which continue_latest and a ref of "latest" also search. Empty uses the profile's working folder.
+  string directory = 4;
+  // Session to send to by ID.
+  string session_id = 5;
+  // Session to send to by reference: an ID, the start of one, a title, or "latest" for the newest session in directory.
+  string ref = 6;
+  // Sends to the newest session whose folder lies in directory, and fails when there is none.
+  bool continue_latest = 7;
+  // Sends to the session with this title. With create_if_missing a new session with this title is made when none has it.
+  string continue_title = 8;
+  // Makes a new session titled continue_title when no session has that title. A request that sets it without continue_title is
+  // refused with InvalidArgument.
+  bool create_if_missing = 9;
+  // Surface a session the run makes is recorded under, and the message is sent as, whose formatting guidance the prompt carries. Empty
+  // is "oneshot" for an unattended run and "cli" for any other.
+  string surface = 10;
+  // Provider ID set on the session before the message is sent, the way SetModel sets it.
+  string provider = 11;
+  // Model set on the session before the message is sent, the way SetModel sets it. A model with a route warning that needs an answer
+  // is refused, because a run cannot stop to ask.
+  string model = 12;
+  // Reasoning effort set on the session before the message is sent, the way SetEffort sets it.
+  string effort = 13;
+  // Session overrides applied with the message, as SendRequest.overrides.
+  Overrides overrides = 14;
+  // Skips approval prompts for the rest of the session, as SendRequest.yolo.
+  bool yolo = 15;
+  // Approves every prompt of this one turn, as a single answer nobody watches does. Only a client on the server's own computer may ask
+  // it (this process, or a connection with a ticket of this computer's account), for a session the run makes or one made for single
+  // answers. Nothing carries over to the session's later turns.
+  bool unattended = 16;
+  // True when icebath started the client's process, as SendRequest.launched.
+  bool launched = 17;
+  // Client environment, as SendRequest.client_env: only the variables ToolService.ClientEnvRules says a session keeps.
+  map<string, string> client_env = 18;
+  // Host name of the client's computer, as SendRequest.client_host.
+  string client_host = 19;
+  // Starts a new session in its own git worktree, as NewSession.worktree.
+  optional bool worktree = 20;
+  // Idempotency key: a run sent again with the same key after a lost stream sends no second message, and follows the turn the first
+  // one started when it still runs.
+  string request_id = 21;
+  // Sends only the started event and the result, none of the turn's events.
+  bool quiet = 22;
+}
+
+// Event of a run.
+message RunEvent {
+  oneof event {
+    // First event: the session the run sends to.
+    RunStarted started = 1;
+    // Event of the run's turn, as Watch sends it: the user message, the reply's deltas and messages with their tool calls and
+    // results, notices, subagent events, the failure, the turn's end, continued, and the prompts that end the run waiting for input.
+    WatchResponse watched = 2;
+    // Last event: how the run ended.
+    RunResult result = 3;
+  }
+}
+
+// Session a run sends its message to.
+message RunStarted {
+  // The session the run sends to.
+  string session_id = 1;
+  // The session's profile.
+  string profile = 2;
+  // The provider the session answers with.
+  string provider = 3;
+  // The model the session answers with.
+  string model = 4;
+  // True when the run made the session.
+  bool created = 5;
+}
+
+// How a run ended.
+enum RunVerdict {
+  RUN_VERDICT_UNSPECIFIED = 0;
+  // The reply finished and said something.
+  RUN_VERDICT_COMPLETED = 1;
+  // The reply was cut short: its output was truncated or its stream dropped.
+  RUN_VERDICT_PARTIAL = 2;
+  // The reply stopped at its step limit or its time budget.
+  RUN_VERDICT_UNFINISHED = 3;
+  // The reply failed: failure says why.
+  RUN_VERDICT_FAILED = 4;
+  // The reply was stopped: the stream was cancelled, someone stopped it, or icebath stopped.
+  RUN_VERDICT_INTERRUPTED = 5;
+  // The reply waits for an approval or an answer, which waiting_on names. The session stays open for a client to give it.
+  RUN_VERDICT_WAITING_FOR_INPUT = 6;
+  // The reply finished without saying anything.
+  RUN_VERDICT_EMPTY = 7;
+}
+
+// Result of a run.
+message RunResult {
+  // Session the run ended in, after the context compactions that continued it.
+  string session_id = 1;
+  // How the run ended.
+  RunVerdict verdict = 2;
+  // Text of the reply's last message that said something, or empty when none did.
+  string reply = 3;
+  // Words that say why the reply failed, or empty when it did not.
+  string failure = 4;
+  // Failure code, such as "rate_limit" or "truncated".
+  string failure_code = 5;
+  // True when sending the message again may succeed.
+  bool retryable = 6;
+  // Why the turn ended, as TurnBoundary.exit, or when no turn boundary said: "interrupted", "error", "empty_response" or "completed",
+  // and empty for a run that waits for input.
+  string exit = 7;
+  // Tokens and cost of the run's own model calls across every session it continued into, without what the session used before.
+  icebath.sessions.v1.Usage usage = 8;
+  // Tokens and cost of the helper tasks the run started, such as titling or compaction, by task.
+  map<string, icebath.sessions.v1.Usage> helpers = 9;
+  // Sum of helpers.
+  icebath.sessions.v1.Usage helpers_total = 10;
+  // Service tier the session runs on, such as "fast", or empty for the standard one.
+  string tier = 11;
+  // How long the run took.
+  int64 duration_ms = 12;
+  // What the run waits for: "approval" or "questions", for RUN_VERDICT_WAITING_FOR_INPUT.
+  string waiting_on = 13;
+  // Words of a stop icebath made itself, such as its own shutdown, which say how to resume.
+  string halted = 14;
+  // The session's provider when the run ended.
+  string provider = 15;
+  // The session's model when the run ended.
+  string model = 16;
+  // User-facing messages the session's end hooks gave when the run left the session.
+  repeated string ended = 17;
+}
+
 message ContextViewRequest {
   string session_id = 1;
   // Includes per-skill and per-toolset token breakdowns (matching "/context all").
   bool all = 2;
-  // Target profile name; defaults to the active profile if empty.
+  // Target profile name. Empty means the window's profile, else the server's active profile.
   string profile = 3;
 }
 
@@ -2088,7 +2812,7 @@ message ContextFile {
 }
 
 message ContextViewResponse {
-  // Context categories in display order (conversation is always present; others appear when non-zero).
+  // Context categories in display order (conversation is always present, and others appear when non-zero).
   repeated ContextCategory categories = 1;
   // Sum of estimated category token counts.
   int64 estimated_total = 2;
@@ -2113,7 +2837,7 @@ message ContextViewResponse {
 
 message WorktreesRequest {
   string session_id = 1;
-  // Target profile name; defaults to the active profile if empty. Sessions in other profiles are not matched.
+  // Target profile name. Empty means the window's profile, else the server's active profile. Sessions in other profiles are not matched.
   string profile = 2;
 }
 
@@ -2133,7 +2857,7 @@ message WorktreesResponse {
 }
 
 message RosterRequest {
-  // Target profile name; defaults to the active profile if empty. Sessions in other profiles are never listed.
+  // Target profile name. Empty means the window's profile, else the server's active profile. Sessions in other profiles are never listed.
   string profile = 1;
 }
 
@@ -2165,14 +2889,14 @@ message RosterResponse {
 
 message CommandRequest {
   string session_id = 1;
-  // Target profile name; defaults to the active profile if empty. Sessions in other profiles are not matched.
+  // Target profile name. Empty means the window's profile, else the server's active profile. Sessions in other profiles are not matched.
   string profile = 2;
-  // Command line as typed, with or without the leading slash, such as "/compact keep the API notes".
+  // Slash command as typed, with or without the leading slash, such as "/compact keep the API notes".
   string line = 3;
-  // Client-handled slash commands used to suggest nearest matches for a mistyped command.
+  // Names of the client's own slash commands, offered when the line is a mistyped command.
   repeated string known = 4;
-  // Client surface identifier, such as "tui". A command that runs and changes the session claims it for this surface, as a sent
-  // message does; a read-only, blocked or refused command claims nothing.
+  // Surface the client claims the session for, such as "webapp" or "desktop". A command that runs and changes the session claims it
+  // for this surface, as a sent message does. A read-only, blocked or refused command claims nothing.
   string surface = 5;
   // Working folder for resolving project-scoped commands, or empty to use the session folder.
   string folder = 6;
@@ -2187,7 +2911,7 @@ message CommandResponse {
   // "blocked" (a pre_command hook stopped or handled it and output holds the hook's note), or "unknown" (no such command and output
   // suggests the nearest ones).
   string outcome = 1;
-  // Canonical name of the command that ran, without the slash; empty for "unknown".
+  // Canonical name of the command that ran, without the slash, or empty for "unknown".
   string command = 2;
   // Argument text the command received.
   string argument = 3;
@@ -2197,7 +2921,7 @@ message CommandResponse {
   bool queued = 5;
   // True if the command handed the session to another owner, so this process no longer runs it.
   bool released = 6;
-  // Session that replaced this one when the command ended it and started a new session, as /new does; empty otherwise.
+  // Session that replaced this one when the command ended it and started a new session, as /new does, or empty otherwise.
   string renewed = 7;
   // Caller-scoped UI action when the command opens a view or triggers a client action.
   icebath.slash.v1.UiAction ui_action = 8;
@@ -2205,14 +2929,17 @@ message CommandResponse {
 
 message InjectRequest {
   string session_id = 1;
-  // Target profile name; defaults to the active profile if empty. Sessions in other profiles are not matched.
+  // Target profile name. Empty means the window's profile, else the server's active profile. Sessions in other profiles are not matched.
   string profile = 2;
   // Message for the model.
   string text = 3;
-  // Name of the sender, such as an extension or integration; required. The model reads the message under this name, never as the user's.
+  // Required name of the sender, such as an extension or integration. The model reads the message under this name, never as the user's.
   string from = 4;
-  // Text shown in the transcript in place of text; empty shows text.
+  // Text shown in the transcript in place of text. Empty shows text.
   string display = 5;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 6;
 }
 
 message InjectResponse {
@@ -2242,7 +2969,7 @@ message MethodResult {
 }
 
 message MethodsRequest {
-  // Target profile name; defaults to the active profile if empty.
+  // Target profile name. Empty means the window's profile, else the server's active profile.
   string profile = 1;
 }
 
@@ -2261,7 +2988,7 @@ message MethodsResponse {
 }
 
 message CallRequest {
-  // Target profile name; defaults to the active profile if empty.
+  // Target profile name. Empty means the window's profile, else the server's active profile.
   string profile = 1;
   // Extension that registered the method, and the method name.
   string extension = 2;
@@ -2270,6 +2997,9 @@ message CallRequest {
   string session_id = 4;
   // Arguments passed to the method as the extension defines them.
   google.protobuf.Struct params = 5;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 6;
 }
 
 message CallResponse {
@@ -2278,19 +3008,22 @@ message CallResponse {
 }
 
 message ChangesRequest {
-  // Profile whose changes to send; empty sends the changes of every profile.
+  // Profile whose changes to send. Empty sends the changes of every profile.
   string profile = 1;
-  // Topics to send, such as "cron", "projects", "skills", "platforms", "pairing", and "pet"; empty sends every topic.
+  // Topics to send, such as "cron", "projects", "skills", "platforms", "pairing", "pet", "hatches", "webhooks", "webhook_deliveries",
+  // "languages" and "readiness". Empty sends every topic.
   repeated string topics = 2;
 }
 
 // Signal that something a client lists changed, so the client fetches it again.
 message Change {
-  // What changed: "cron", "projects", "skills", "platforms", "pairing", "pet", or another topic a feature raises.
+  // What changed: "cron", "projects", "skills", "platforms", "pairing", "pet", "hatches", "webhooks", "webhook_deliveries",
+  // "languages" (the catalogs a client carries through LanguageService.Carry changed, the id is the client name), "readiness" (whether
+  // a new message of the profile can be answered changed: ChatResponse.ready, the id is empty), or another topic a feature raises.
   string topic = 1;
-  // Profile the change belongs to; empty when it is not tied to one profile.
+  // Profile the change belongs to, or empty when it is not tied to one profile.
   string profile = 2;
-  // IDs of the changed items when the feature names them; empty means fetch the whole list again.
+  // IDs of the changed items when the feature names them. Empty means fetch the whole list again.
   repeated string ids = 3;
   // Count of signals sent on this stream, starting at 1. The first message of a stream has an empty topic and sequence 0: it marks
   // that the stream is open, so anything fetched after it is covered by later signals.
@@ -2303,20 +3036,20 @@ message Todo {
   string content = 2;
   // Status: "pending", "in_progress", "completed", or "cancelled".
   string status = 3;
-  // Parent item ID for a nested subtask; empty for a top-level item.
+  // Parent item ID for a nested subtask, or empty for a top-level item.
   string parent = 4;
 }
 
 // Whole task list of a session as the agent last wrote it.
 message Todos {
   repeated Todo todos = 1;
-  // Number that grows with every write of the list; a client keeps the snapshot with the highest revision.
+  // Number that grows with every write of the list. A client keeps the snapshot with the highest revision.
   int32 revision = 2;
 }
 
 message TodosRequest {
   string session_id = 1;
-  // Target profile name; defaults to the active profile if empty. Sessions in other profiles are not matched.
+  // Target profile name. Empty means the window's profile, else the server's active profile. Sessions in other profiles are not matched.
   string profile = 2;
 }
 
@@ -2345,7 +3078,7 @@ message Mixture {
   string kind = 1;
   // Mixture preset name.
   string preset = 2;
-  // Adviser label for "reference"; acting model for "asking" and "acting".
+  // Adviser label for "reference", or the acting model for "asking" and "acting".
   string label = 3;
   // Adviser's answer with secrets masked, or why it gave none when failed is true.
   string text = 4;
@@ -2360,7 +3093,7 @@ message Mixture {
 message BatteryRequest {}
 
 message BatteryResponse {
-  // False when the server's machine has no battery or it could not be read; the other fields are then unset.
+  // False when the server's machine has no battery or it could not be read. The other fields are then unset.
   bool available = 1;
   // Charge from 0 to 100.
   int32 percent = 2;
@@ -2369,17 +3102,20 @@ message BatteryResponse {
   bool charging = 4;
   // True when the system's power saving mode is on.
   bool saver = 5;
-  // Estimated seconds of charge left while on battery; 0 when unknown.
+  // Estimated seconds of charge left while on battery, or 0 when unknown.
   int64 seconds_left = 6;
-  // Display bucket: "good", "warn", "bad", "critical", or "dim" when unknown.
+  // Charge level: "good", "warn", "bad", "critical", or "unknown" when the charge cannot be read.
   string category = 7;
 }
 
 message ReloadEnvRequest {
-  // Target profile name; defaults to the active profile if empty.
+  // Target profile name. Empty means the window's profile, else the server's active profile.
   string profile = 1;
-  // Session whose profile to reload; when set it must belong to the profile.
+  // Session whose profile to reload. When set it must belong to the profile.
   string session_id = 2;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 3;
 }
 
 message ReloadEnvResponse {
@@ -2387,7 +3123,8 @@ message ReloadEnvResponse {
   string path = 1;
   // Names of the variables the file sets, sorted. Values are never returned.
   repeated string names = 2;
-  // Number of variables whose value changed, appeared, or disappeared since the server last reported this profile's file; 0 the first time.
+  // Number of variables whose value changed, appeared, or disappeared since the server last reported this profile's file, or 0 the
+  // first time.
   int32 updated = 3;
   // Human-readable confirmation.
   string said = 4;
@@ -2395,14 +3132,14 @@ message ReloadEnvResponse {
 
 message SetEditsRequest {
   string session_id = 1;
-  // Target profile name; defaults to the active profile if empty. Sessions in other profiles are not matched.
+  // Target profile name. Empty means the window's profile, else the server's active profile. Sessions in other profiles are not matched.
   string profile = 2;
   // Edit approval policy: "ask" (confirm every edit), "workspace_session" (confirm edits outside the session's writable folders),
   // or "session" (confirm none for the rest of the session).
   string policy = 3;
   // Clears the session's policy so the profile's setting applies again.
   bool clear = 4;
-  // Session revision the client last saw; when set and stale the change is refused so it cannot overwrite a newer one.
+  // Session revision the client last saw. When set and stale the change is refused so it cannot overwrite a newer one.
   optional int64 expected_revision = 5;
   // Idempotency key: a request repeated with the same key returns the first result instead of applying twice.
   string request_id = 6;
@@ -2422,7 +3159,7 @@ message SetEditsResponse {
 
 message WorkdirRequest {
   string session_id = 1;
-  // Target profile name; defaults to the active profile if empty. Sessions in other profiles are not matched.
+  // Target profile name. Empty means the window's profile, else the server's active profile. Sessions in other profiles are not matched.
   string profile = 2;
   // Repairs a working directory that no longer exists by moving the session to the nearest folder that does.
   bool heal = 3;
@@ -2435,7 +3172,7 @@ message WorkdirResponse {
   string directory = 1;
   // Directory commands run in on the session's terminal backend: a path inside the container or on the remote host when it is not local.
   string terminal_directory = 2;
-  // Directory the session's shell is in now; empty before its first command.
+  // Directory the session's shell is in now, or empty before its first command.
   string shell_directory = 3;
   // Terminal backend name, and where it runs: "local", "container", or "remote".
   string backend = 4;
@@ -2453,7 +3190,7 @@ message WorkdirResponse {
 // Catch-up for one session a connecting client named in its hello.
 message SessionReplay {
   string session_id = 1;
-  // Events after the client's watermark, oldest first; empty when truncated is true or error is set.
+  // Events after the client's watermark, oldest first, or empty when truncated is true or error is set.
   repeated WatchResponse events = 2;
   // Sequence number of the session's newest event, and the token naming the current numbering.
   uint64 latest = 3;
@@ -2463,7 +3200,7 @@ message SessionReplay {
   // True while a reply is running.
   bool busy = 6;
   // Why the session was not replayed: "not_found" (drop the cursor), or "permission_denied", "profile_mismatch", or
-  // "invalid_params" (keep it); empty when it was replayed.
+  // "invalid_params" (keep it), or empty when it was replayed.
   string error = 7;
 }
 
@@ -2485,9 +3222,9 @@ message HelloPart {
 
 message RenewRequest {
   string session_id = 1;
-  // Target profile name; defaults to the active profile if empty. Sessions in other profiles are not matched.
+  // Target profile name. Empty means the window's profile, else the server's active profile. Sessions in other profiles are not matched.
   string profile = 2;
-  // Title for the new session; empty leaves it untitled.
+  // Title for the new session. Empty leaves it untitled.
   string title = 3;
   // Idempotency key for a renewal a client may send again after a lost response. A key the server already renewed with returns that
   // renewal's new session and no messages, without ending the session again or making another. Empty renews without deduplication.
@@ -2503,9 +3240,9 @@ message RenewResponse {
 
 message LeaveRequest {
   string session_id = 1;
-  // Target profile name; defaults to the active profile if empty. Sessions in other profiles are not matched.
+  // Target profile name. Empty means the window's profile, else the server's active profile. Sessions in other profiles are not matched.
   string profile = 2;
-  // Why the client is done with the session, such as "client_close"; stored as the session's end reason. An editor session always
+  // Why the client is done with the session, such as "client_close", stored as the session's end reason. An editor session always
   // records "acp_disconnect".
   string reason = 3;
 }
@@ -2516,14 +3253,161 @@ message LeaveResponse {
   // True if the session was still busy, so it ends once the reply running and the messages queued in it finish, unless a client
   // opens it again first. The pending end is kept across a server restart.
   bool pending = 2;
+  // User-facing messages the session's end hooks gave when it ended now, or empty when it did not end now.
+  repeated string messages = 3;
+}
+
+// The reason Depart stores for the sessions it ends.
+message DepartRequest {
+  // Why the window is done with its sessions, stored as the end reason of each that ends, as LeaveRequest.reason. Empty is
+  // "client_close".
+  string reason = 1;
+}
+
+// What departing did to one session.
+message Departed {
+  // The session the window held or wrote to.
+  string session_id = 1;
+  // The session's profile.
+  string profile = 2;
+  // True when the session ended now, as LeaveResponse.ended.
+  bool ended = 3;
+  // True when the session ends once its work finishes, as LeaveResponse.pending.
+  bool pending = 4;
+  // User-facing messages the session's end hooks gave.
+  repeated string messages = 5;
+}
+
+// The sessions Depart left, and whether each ended at once.
+message DepartResponse {
+  // Sessions the window held or wrote to, in the order it first wrote to them.
+  repeated Departed sessions = 1;
+}
+
+// Asks what keeps running in the calling window's sessions if it departs now.
+message PartingRequest {}
+
+// What one session the window holds or wrote to is doing, and what happened in it since the window first wrote to it.
+message PartingSession {
+  // The session the window holds or wrote to.
+  string session_id = 1;
+  // Title of the session.
+  string title = 2;
+  // The session's profile.
+  string profile = 3;
+  // "replying" while a reply runs, "waiting" while it waits for an approval, an answer or an account choice, or empty when idle.
+  string phase = 4;
+  // Subagents still running.
+  int32 subagents = 5;
+  // Background commands still running.
+  int32 background = 6;
+  // Seconds after its server stops within which a reply it cut can still resume, from sessions.auto_continue, or 0 when it cannot.
+  int64 resumes_within_seconds = 7;
+  // Sentence saying what keeps running in the session after the window departs, or empty when nothing does.
+  string words = 8;
+  // What happened in the session since the window first wrote to it.
+  VisitResponse visit = 9;
+}
+
+// Parting's description of each session the calling window holds or wrote to.
+message PartingResponse {
+  // Sessions in the order the window first wrote to them, then the ones it holds without having written to them.
+  repeated PartingSession sessions = 1;
+}
+
+// The session and the span of time Visit sums up.
+message VisitRequest {
+  // Session to sum up.
+  string session_id = 1;
+  // Target profile name. Empty means the window's profile, else the server's active profile. Sessions in other profiles are not matched.
+  string profile = 2;
+  // Start of the span to sum up. Unset sums up the whole session.
+  google.protobuf.Timestamp since = 3;
+  // End of the span, exclusive. Unset sums up to the newest message. A client sums up one stored turn with since at its user
+  // message and until at the next one.
+  google.protobuf.Timestamp until = 4;
+}
+
+// What happened in a session over a span of time, read from its stored transcript across context compaction.
+message VisitResponse {
+  // Session summed up.
+  string session_id = 1;
+  // Title of the session.
+  string title = 2;
+  // Start of the span: the start asked for, or else the time of its first message. Unset when neither is known.
+  google.protobuf.Timestamp since = 3;
+  // How long the span lasted, from its start to its newest message.
+  int64 duration_ms = 4;
+  // Messages in the span.
+  int32 messages = 5;
+  // The user's messages in the span.
+  int32 from_you = 6;
+  // The tool calls the span's replies made.
+  int32 tool_calls = 7;
+  // Tokens and cost the replies of the span used.
+  icebath.sessions.v1.Usage usage = 8;
+  // The files the replies edited.
+  int32 files_edited = 9;
+  // The lines the edits added, 0 when no edit reported them.
+  int32 lines_added = 10;
+  // The lines the edits removed, 0 when no edit reported them.
+  int32 lines_removed = 11;
+  // Slash command that opens the session again from any client, such as "/resume <session id>".
+  string resume = 12;
+  // Lines summing up the span: duration, messages, tokens and cost, files edited.
+  repeated string lines = 13;
+  // The span summed up in one line, as TurnBoundary.summary sums up a turn, or empty for a span too short and quiet to sum up.
+  string line = 14;
+}
+
+// The session and the two saved spawn trees CompareTrees compares.
+message CompareTreesRequest {
+  // The session that holds the saved trees to compare.
+  string session_id = 1;
+  // Target profile name. Empty means the window's profile, else the server's active profile. Sessions in other profiles are not matched.
+  string profile = 2;
+  // Saved trees to compare, each the path Trees lists or the 1-based place of a reply among the session's saved trees, 1 being the
+  // last.
+  string baseline = 3;
+  // Saved tree compared with baseline, named the same way.
+  string candidate = 4;
+}
+
+// One measure of two compared spawn trees.
+message TreeMetric {
+  // Measure: "subagents", "depth", "tool_calls", "seconds" or "tokens".
+  string name = 1;
+  // Label of the measure, such as "Tool calls".
+  string title = 2;
+  // Value of the measure in the baseline tree.
+  double baseline = 3;
+  // Value of the measure in the candidate tree.
+  double candidate = 4;
+  // Candidate minus baseline.
+  double change = 5;
+}
+
+// Two saved spawn trees and how they compare.
+message CompareTreesResponse {
+  // The baseline tree.
+  SpawnTree baseline = 1;
+  // The candidate tree.
+  SpawnTree candidate = 2;
+  // The two trees compared measure by measure.
+  repeated TreeMetric metrics = 3;
+  // The comparison as text, as /replay-diff answers it.
+  string text = 4;
 }
 
 message BtwRequest {
   string session_id = 1;
-  // Target profile name; defaults to the active profile if empty. Sessions in other profiles are not matched.
+  // Target profile name. Empty means the window's profile, else the server's active profile. Sessions in other profiles are not matched.
   string profile = 2;
   // The side question.
   string text = 3;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 4;
 }
 
 message BtwResponse {
@@ -2533,10 +3417,13 @@ message BtwResponse {
 
 message BackgroundRequest {
   string session_id = 1;
-  // Target profile name; defaults to the active profile if empty. Sessions in other profiles are not matched.
+  // Target profile name. Empty means the window's profile, else the server's active profile. Sessions in other profiles are not matched.
   string profile = 2;
   // What the background task should do.
   string text = 3;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 4;
 }
 
 message BackgroundResponse {
@@ -2555,7 +3442,7 @@ message SideResult {
   string text = 4;
   // True if no answer came: the text then says why.
   bool failed = 5;
-  // Session the background task ran in, which /resume opens; empty for a side question.
+  // Session the background task ran in, which /resume opens, or empty for a side question.
   string session_id = 6;
 }
 
@@ -2573,7 +3460,7 @@ message ModelAlias {
 }
 
 message AliasesRequest {
-  // Target profile name. Defaults to the active profile when empty.
+  // Target profile name. Empty means the window's profile, else the server's active profile.
   string profile = 1;
 }
 
@@ -2582,7 +3469,7 @@ message AliasesResponse {
 }
 
 message SaveAliasRequest {
-  // Target profile name. Defaults to the active profile when empty.
+  // Target profile name. Empty means the window's profile, else the server's active profile.
   string profile = 1;
   ModelAlias alias = 2;
 }
@@ -2592,7 +3479,7 @@ message SaveAliasResponse {
 }
 
 message RemoveAliasRequest {
-  // Target profile name. Defaults to the active profile when empty.
+  // Target profile name. Empty means the window's profile, else the server's active profile.
   string profile = 1;
   string name = 2;
 }
@@ -2611,7 +3498,7 @@ message QuickCommand {
 }
 
 message QuickCommandsRequest {
-  // Target profile name. Defaults to the active profile when empty.
+  // Target profile name. Empty means the window's profile, else the server's active profile.
   string profile = 1;
 }
 
@@ -2620,7 +3507,7 @@ message QuickCommandsResponse {
 }
 
 message SaveQuickCommandRequest {
-  // Target profile name. Defaults to the active profile when empty.
+  // Target profile name. Empty means the window's profile, else the server's active profile.
   string profile = 1;
   QuickCommand command = 2;
 }
@@ -2630,7 +3517,7 @@ message SaveQuickCommandResponse {
 }
 
 message RemoveQuickCommandRequest {
-  // Target profile name. Defaults to the active profile when empty.
+  // Target profile name. Empty means the window's profile, else the server's active profile.
   string profile = 1;
   string name = 2;
 }
@@ -2649,7 +3536,7 @@ message Personality {
 }
 
 message PersonalitiesRequest {
-  // Target profile name. Defaults to the active profile when empty.
+  // Target profile name. Empty means the window's profile, else the server's active profile.
   string profile = 1;
 }
 
@@ -2658,7 +3545,7 @@ message PersonalitiesResponse {
 }
 
 message SavePersonalityRequest {
-  // Target profile name. Defaults to the active profile when empty.
+  // Target profile name. Empty means the window's profile, else the server's active profile.
   string profile = 1;
   Personality personality = 2;
 }
@@ -2668,7 +3555,7 @@ message SavePersonalityResponse {
 }
 
 message RemovePersonalityRequest {
-  // Target profile name. Defaults to the active profile when empty.
+  // Target profile name. Empty means the window's profile, else the server's active profile.
   string profile = 1;
   string name = 2;
 }

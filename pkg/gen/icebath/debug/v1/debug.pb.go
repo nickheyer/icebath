@@ -7,6 +7,7 @@
 package debugv1
 
 import (
+	_ "github.com/nickheyer/icebath/v2/pkg/gen/icebath/options/v1"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	timestamppb "google.golang.org/protobuf/types/known/timestamppb"
@@ -24,9 +25,11 @@ const (
 
 // A single text section of an uploaded debug report.
 type Part struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Title         string                 `protobuf:"bytes,1,opt,name=title,proto3" json:"title,omitempty"`
-	Text          string                 `protobuf:"bytes,2,opt,name=text,proto3" json:"text,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Title of the section, such as the report or the name of a log.
+	Title string `protobuf:"bytes,1,opt,name=title,proto3" json:"title,omitempty"`
+	// Text of the section.
+	Text          string `protobuf:"bytes,2,opt,name=text,proto3" json:"text,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -77,14 +80,17 @@ func (x *Part) GetText() string {
 
 type CollectRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Target profile name; defaults to the active profile if empty.
+	// Profile the report is about. Empty: the profile the calling client names in its Icebath-Profile header, or the active profile.
 	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Trailing lines to include from each log; defaults to the configured count if zero.
+	// Trailing lines to include from each log, at most 5000. Zero: the debug.lines setting.
 	Lines int32 `protobuf:"varint,2,opt,name=lines,proto3" json:"lines,omitempty"`
 	// Include only the main report without full log attachments. Applies to the full report only.
 	Alone bool `protobuf:"varint,3,opt,name=alone,proto3" json:"alone,omitempty"`
 	// Collect the masked report with setup details, log tails and full logs instead of the allowlisted public summary.
-	Full          bool `protobuf:"varint,4,opt,name=full,proto3" json:"full,omitempty"`
+	Full bool `protobuf:"varint,4,opt,name=full,proto3" json:"full,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,5,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -147,9 +153,17 @@ func (x *CollectRequest) GetFull() bool {
 	return false
 }
 
+func (x *CollectRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
 type CollectResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Token string                 `protobuf:"bytes,1,opt,name=token,proto3" json:"token,omitempty"`
+	// Token that ShareRequest.token names to upload this report, valid for 15 minutes.
+	Token string `protobuf:"bytes,1,opt,name=token,proto3" json:"token,omitempty"`
 	// Report sections, starting with the main report followed by full logs.
 	Parts []*Part `protobuf:"bytes,2,rep,name=parts,proto3" json:"parts,omitempty"`
 	// Disclosure notice explaining the destination, potential unmasked data, visibility, and retention.
@@ -220,9 +234,11 @@ func (x *CollectResponse) GetFull() bool {
 
 // Uploaded paste link for a report part.
 type Link struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Title   string                 `protobuf:"bytes,1,opt,name=title,proto3" json:"title,omitempty"`
-	Address string                 `protobuf:"bytes,2,opt,name=address,proto3" json:"address,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Title of the report part the paste holds.
+	Title string `protobuf:"bytes,1,opt,name=title,proto3" json:"title,omitempty"`
+	// Address of the paste.
+	Address string `protobuf:"bytes,2,opt,name=address,proto3" json:"address,omitempty"`
 	// Display name of the hosting paste service.
 	Service string `protobuf:"bytes,3,opt,name=service,proto3" json:"service,omitempty"`
 	// Expiration or scheduled deletion time; unset if retained indefinitely.
@@ -300,9 +316,14 @@ func (x *Link) GetDeletes() bool {
 
 type ShareRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Target profile name; defaults to the active profile if empty.
-	Profile       string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	Token         string `protobuf:"bytes,2,opt,name=token,proto3" json:"token,omitempty"`
+	// Profile whose paste settings the upload uses. Empty: the profile the calling client names in its Icebath-Profile header, or the
+	// active profile.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Token that CollectResponse.token gave.
+	Token string `protobuf:"bytes,2,opt,name=token,proto3" json:"token,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,3,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -351,9 +372,17 @@ func (x *ShareRequest) GetToken() string {
 	return ""
 }
 
+func (x *ShareRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
 type ShareResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Links []*Link                `protobuf:"bytes,1,rep,name=links,proto3" json:"links,omitempty"`
+	// Paste of each report part that was uploaded.
+	Links []*Link `protobuf:"bytes,1,rep,name=links,proto3" json:"links,omitempty"`
 	// Parts that failed to upload to any service, with failure reasons.
 	Failures      []string `protobuf:"bytes,2,rep,name=failures,proto3" json:"failures,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -406,9 +435,14 @@ func (x *ShareResponse) GetFailures() []string {
 
 type DeleteRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Profile environment used for deletion requests; defaults to the active profile if empty.
-	Profile       string   `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	Addresses     []string `protobuf:"bytes,2,rep,name=addresses,proto3" json:"addresses,omitempty"`
+	// Profile whose paste settings the deletion requests use. Empty: the profile the calling client names in its Icebath-Profile
+	// header, or the active profile.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Addresses of the pastes to delete.
+	Addresses []string `protobuf:"bytes,2,rep,name=addresses,proto3" json:"addresses,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,3,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -457,12 +491,22 @@ func (x *DeleteRequest) GetAddresses() []string {
 	return nil
 }
 
+func (x *DeleteRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
 // Deletion outcome for a single paste.
 type Deleted struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Address       string                 `protobuf:"bytes,1,opt,name=address,proto3" json:"address,omitempty"`
-	Done          bool                   `protobuf:"varint,2,opt,name=done,proto3" json:"done,omitempty"`
-	Said          string                 `protobuf:"bytes,3,opt,name=said,proto3" json:"said,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Address of the paste.
+	Address string `protobuf:"bytes,1,opt,name=address,proto3" json:"address,omitempty"`
+	// Whether the paste was deleted.
+	Done bool `protobuf:"varint,2,opt,name=done,proto3" json:"done,omitempty"`
+	// What happened, as a sentence.
+	Said          string `protobuf:"bytes,3,opt,name=said,proto3" json:"said,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -519,8 +563,9 @@ func (x *Deleted) GetSaid() string {
 }
 
 type DeleteResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Deleted       []*Deleted             `protobuf:"bytes,1,rep,name=deleted,proto3" json:"deleted,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Outcome for each address, in the order asked.
+	Deleted       []*Deleted `protobuf:"bytes,1,rep,name=deleted,proto3" json:"deleted,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -599,8 +644,9 @@ func (*PendingRequest) Descriptor() ([]byte, []int) {
 }
 
 type PendingResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Links         []*Link                `protobuf:"bytes,1,rep,name=links,proto3" json:"links,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Shared pastes still online, which icebath deletes when they expire.
+	Links         []*Link `protobuf:"bytes,1,rep,name=links,proto3" json:"links,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -646,15 +692,17 @@ var File_icebath_debug_v1_debug_proto protoreflect.FileDescriptor
 
 const file_icebath_debug_v1_debug_proto_rawDesc = "" +
 	"\n" +
-	"\x1cicebath/debug/v1/debug.proto\x12\x10icebath.debug.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"0\n" +
+	"\x1cicebath/debug/v1/debug.proto\x12\x10icebath.debug.v1\x1a\x1fgoogle/protobuf/timestamp.proto\x1a icebath/options/v1/options.proto\"0\n" +
 	"\x04Part\x12\x14\n" +
 	"\x05title\x18\x01 \x01(\tR\x05title\x12\x12\n" +
-	"\x04text\x18\x02 \x01(\tR\x04text\"j\n" +
+	"\x04text\x18\x02 \x01(\tR\x04text\"\x89\x01\n" +
 	"\x0eCollectRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x14\n" +
 	"\x05lines\x18\x02 \x01(\x05R\x05lines\x12\x14\n" +
 	"\x05alone\x18\x03 \x01(\bR\x05alone\x12\x12\n" +
-	"\x04full\x18\x04 \x01(\bR\x04full\"\x81\x01\n" +
+	"\x04full\x18\x04 \x01(\bR\x04full\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x05 \x01(\tR\trequestId\"\x81\x01\n" +
 	"\x0fCollectResponse\x12\x14\n" +
 	"\x05token\x18\x01 \x01(\tR\x05token\x12,\n" +
 	"\x05parts\x18\x02 \x03(\v2\x16.icebath.debug.v1.PartR\x05parts\x12\x16\n" +
@@ -665,16 +713,20 @@ const file_icebath_debug_v1_debug_proto_rawDesc = "" +
 	"\aaddress\x18\x02 \x01(\tR\aaddress\x12\x18\n" +
 	"\aservice\x18\x03 \x01(\tR\aservice\x120\n" +
 	"\x05until\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\x05until\x12\x18\n" +
-	"\adeletes\x18\x05 \x01(\bR\adeletes\">\n" +
+	"\adeletes\x18\x05 \x01(\bR\adeletes\"]\n" +
 	"\fShareRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x14\n" +
-	"\x05token\x18\x02 \x01(\tR\x05token\"Y\n" +
+	"\x05token\x18\x02 \x01(\tR\x05token\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x03 \x01(\tR\trequestId\"Y\n" +
 	"\rShareResponse\x12,\n" +
 	"\x05links\x18\x01 \x03(\v2\x16.icebath.debug.v1.LinkR\x05links\x12\x1a\n" +
-	"\bfailures\x18\x02 \x03(\tR\bfailures\"G\n" +
+	"\bfailures\x18\x02 \x03(\tR\bfailures\"f\n" +
 	"\rDeleteRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x1c\n" +
-	"\taddresses\x18\x02 \x03(\tR\taddresses\"K\n" +
+	"\taddresses\x18\x02 \x03(\tR\taddresses\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x03 \x01(\tR\trequestId\"K\n" +
 	"\aDeleted\x12\x18\n" +
 	"\aaddress\x18\x01 \x01(\tR\aaddress\x12\x12\n" +
 	"\x04done\x18\x02 \x01(\bR\x04done\x12\x12\n" +
@@ -683,12 +735,12 @@ const file_icebath_debug_v1_debug_proto_rawDesc = "" +
 	"\adeleted\x18\x01 \x03(\v2\x19.icebath.debug.v1.DeletedR\adeleted\"\x10\n" +
 	"\x0ePendingRequest\"?\n" +
 	"\x0fPendingResponse\x12,\n" +
-	"\x05links\x18\x01 \x03(\v2\x16.icebath.debug.v1.LinkR\x05links2\xc5\x02\n" +
-	"\fDebugService\x12N\n" +
-	"\aCollect\x12 .icebath.debug.v1.CollectRequest\x1a!.icebath.debug.v1.CollectResponse\x12H\n" +
-	"\x05Share\x12\x1e.icebath.debug.v1.ShareRequest\x1a\x1f.icebath.debug.v1.ShareResponse\x12K\n" +
-	"\x06Delete\x12\x1f.icebath.debug.v1.DeleteRequest\x1a .icebath.debug.v1.DeleteResponse\x12N\n" +
-	"\aPending\x12 .icebath.debug.v1.PendingRequest\x1a!.icebath.debug.v1.PendingResponseB\xc6\x01\n" +
+	"\x05links\x18\x01 \x03(\v2\x16.icebath.debug.v1.LinkR\x05links2\xe9\x02\n" +
+	"\fDebugService\x12W\n" +
+	"\aCollect\x12 .icebath.debug.v1.CollectRequest\x1a!.icebath.debug.v1.CollectResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12Q\n" +
+	"\x05Share\x12\x1e.icebath.debug.v1.ShareRequest\x1a\x1f.icebath.debug.v1.ShareResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12T\n" +
+	"\x06Delete\x12\x1f.icebath.debug.v1.DeleteRequest\x1a .icebath.debug.v1.DeleteResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12W\n" +
+	"\aPending\x12 .icebath.debug.v1.PendingRequest\x1a!.icebath.debug.v1.PendingResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02B\xc6\x01\n" +
 	"\x14com.icebath.debug.v1B\n" +
 	"DebugProtoP\x01Z@github.com/nickheyer/icebath/v2/pkg/gen/icebath/debug/v1;debugv1\xa2\x02\x03IDX\xaa\x02\x10Icebath.Debug.V1\xca\x02\x10Icebath\\Debug\\V1\xe2\x02\x1cIcebath\\Debug\\V1\\GPBMetadata\xea\x02\x12Icebath::Debug::V1b\x06proto3"
 

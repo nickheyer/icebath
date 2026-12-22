@@ -2,58 +2,161 @@ syntax = "proto3";
 
 package icebath.config.v1;
 
+import "icebath/options/v1/options.proto";
+
+// The settings of a profile: their schema, values, rules, search and files. They are the harness's own settings: a client program keeps
+// its own settings itself.
+//
+// Keys. A setting key is the dotted path of its section and its own name, such as agent.max_steps. A segment that holds a dot of its own
+// writes it as "\.", and a key names the entry of a table setting by its name after the table key, then a declared field of that entry
+// after the name: providers.openai.base_url, api.prod\.eu.client_id. Declared segments match without regard to letter case, and an
+// entry name matches exactly unless the table's Entry.ignore_case is set.
+//
+// Values. Set, SetAll and Validate take a value as single-line YAML. Text is sent quoted ('yes' or "on" stay text, an unquoted yes is a
+// toggle), "null" resets the key to its default, '' stores empty text, a list is a flow list ([a, b]), and a table or an entry is a flow
+// mapping ({name: {field: 1}}). A secret that comes back as the mask (ListResponse.mask) keeps the stored secret, and ${NAME} references
+// are kept as written. Put and Validate.text take typed text instead, which the server parses by the setting's kind: a list may be words
+// or lines, a number may carry its unit (2GiB, 50%, 90s).
 service ConfigService {
-  rpc List(ListRequest) returns (ListResponse);
-  rpc Get(GetRequest) returns (GetResponse);
-  rpc Set(SetRequest) returns (SetResponse);
+  // Lists the groups, sections and settings of a profile, with each value as written, where it comes from, and the rules it takes, the
+  // titles of the scopes, and the facts about the section tree: where each setting is listed (Setting.place), whether it is changed,
+  // which setting's picker sets it (Setting.covered_by), and the area, the counts and the trail of each section.
+  rpc List(ListRequest) returns (ListResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Returns one setting, or one declared field of a table entry, as List describes it, with its place, changed and covered_by.
+  rpc Get(GetRequest) returns (GetResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Saves a single-line YAML value to a setting, a table entry, a field of an entry, every setting of a section at once (a mapping), or
+  // a variable of the profile .env file. The value passes every rule the setting declares (kind, bounds, options, prefixes, the fields
+  // and names of an entry, a required field) and is refused when the setting is custom, locked, or a toggle that needs consent the
+  // request does not give. Answers with the keys read back as Get builds them and a note saying when the change applies.
+  rpc Set(SetRequest) returns (SetResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Saves several keys in one write: every value passes the rules Set applies, and nothing is saved when one is refused. A client saves a
+  // setting with the settings its picker sets beside it (Picker.beside, Option.sets) this way, and resets them together by sending
+  // "null" for each key.
+  rpc SetAll(SetAllRequest) returns (SetAllResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Renames an entry of a table setting, keeping every field of the entry, its secrets included. A name another entry holds is refused,
+  // without regard to letter case when the table ignores case. A request sent again with the same request_id gets the first answer and
+  // does nothing twice.
+  rpc Rename(RenameRequest) returns (RenameResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Checks a value, typed text or a new entry name the way Set, Put or Rename would, and writes nothing.
+  rpc Validate(ValidateRequest) returns (ValidateResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Searches the sections and settings of a profile for words: sections first, then an exact title, a title that holds the words, a
+  // description that holds them, then the rest.
+  rpc Find(FindRequest) returns (FindResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
   // Lists the choices for a setting or for a picker kind: the values the setting holds that nothing else lists, the options the
   // setting declares, and the choices of the feature that owns the picker kind.
-  rpc Options(OptionsRequest) returns (OptionsResponse);
+  rpc Options(OptionsRequest) returns (OptionsResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
   // Resolved value of a setting key, an arbitrary config key, or a profile environment variable.
-  rpc Value(ValueRequest) returns (ValueResponse);
-  // Saves a CLI-provided value to a setting, or to the profile .env file if the key matches an environment variable name.
-  rpc Put(PutRequest) returns (PutResponse);
-  // Removes a setting value or a variable from the profile .env file.
-  rpc Unset(UnsetRequest) returns (UnsetResponse);
+  rpc Value(ValueRequest) returns (ValueResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Saves typed text to a setting, an entry, a field of one, a section or a variable of the profile .env file, parsing it by the setting's
+  // kind and checking it by every rule Set applies.
+  rpc Put(PutRequest) returns (PutResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Removes a setting value or a variable from the profile .env file. A request sent again with the same request_id gets the first
+  // answer and does nothing twice.
+  rpc Unset(UnsetRequest) returns (UnsetResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
   // Config file paths, administrator-managed settings, and active config sources.
-  rpc Files(FilesRequest) returns (FilesResponse);
-  // Checks required/optional variables and reports inactive or stray settings.
-  rpc Check(CheckRequest) returns (CheckResponse);
-  // Summary data displayed by config show alongside settings: masked API keys, messaging platforms, and skill values.
-  rpc Show(ShowRequest) returns (ShowResponse);
-  // Reads and writes raw config file text.
-  rpc Read(ReadRequest) returns (ReadResponse);
-  rpc Write(WriteRequest) returns (WriteResponse);
-  // Creates a missing profile config file populated with commented-out defaults and descriptions.
-  rpc Seed(SeedRequest) returns (SeedResponse);
-  // Streams updated key values whenever any client or manual file edit modifies them. Emits nothing on initial open.
-  rpc Watch(WatchRequest) returns (stream WatchResponse);
+  rpc Files(FilesRequest) returns (FilesResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Checks required and optional variables and reports inactive or stray settings.
+  rpc Check(CheckRequest) returns (CheckResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Summary of a profile's keys, chat platforms and skill values.
+  rpc Show(ShowRequest) returns (ShowResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Reads the raw text of a settings file or of the profile .env file, with the value of each secret variable masked.
+  rpc Read(ReadRequest) returns (ReadResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Writes the raw text of a settings file or of the profile .env file. A masked secret variable sent back keeps its stored value. A
+  // request sent again with the same request_id gets the first answer and does nothing twice.
+  rpc Write(WriteRequest) returns (WriteResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Creates a missing profile settings file populated with commented-out defaults and descriptions, or a missing profile .env file. A
+  // request sent again with the same request_id gets the first answer and does nothing twice.
+  rpc Seed(SeedRequest) returns (SeedResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Streams the value of every key once, as the watch starts, then the keys whose values changed whenever any client or manual file
+  // edit modifies them. A client follows from the first message on and misses no change made while the stream opened.
+  rpc Watch(WatchRequest) returns (stream WatchResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
 }
 
+// The kind of value a setting holds.
 enum Kind {
+  // No kind the wire names.
   KIND_UNSPECIFIED = 0;
+  // Text, sent quoted.
   KIND_TEXT = 1;
+  // A whole or decimal number, in the unit Setting.counts names.
   KIND_NUMBER = 2;
+  // On or off, true or false.
   KIND_TOGGLE = 3;
+  // One of the values Setting.options lists.
   KIND_CHOICE = 4;
+  // A list of text, or of records when Setting.entry declares fields.
   KIND_LIST = 5;
+  // A mapping of entry names to entries.
   KIND_TABLE = 6;
   // Duration value measured in the setting's configured unit.
   KIND_DURATION = 7;
 }
 
+// Where the value in force comes from.
 enum Source {
+  // No source the wire names.
   SOURCE_UNSPECIFIED = 0;
+  // Nothing sets the value, so the default applies.
   SOURCE_DEFAULT = 1;
+  // A settings file sets the value.
   SOURCE_FILE = 2;
+  // An environment variable sets the value and wins over the settings file. Setting.variable names it.
   SOURCE_ENVIRONMENT = 3;
   // Enforced by administrator configuration.
   SOURCE_MANAGED = 4;
 }
 
+// One choice of a setting or of a picker, or the title of a named thing.
 message Option {
+  // Value stored when the choice is picked.
   string value = 1;
+  // Title shown for the choice, in the language of the request where a language pack holds it.
   string title = 2;
+  // Short description of the choice, or empty.
   string description = 3;
   // Optional group heading for this option.
   string group = 4;
@@ -63,18 +166,34 @@ message Option {
   bool current = 6;
   // True when this option cannot currently be selected.
   bool unavailable = 7;
+  // For a choice of a picker that sets other settings beside its own (Picker.beside): the value each of those keys takes with this
+  // choice, as single-line YAML, which SetAll takes as it is beside the choice's own value. Empty when the choice sets nothing else.
+  map<string, string> sets = 8;
 }
 
-// Configuration scope for a setting or section.
+// Configuration scope for a setting or section: where its value is kept.
 enum Scope {
+  // No scope the wire names.
   SCOPE_UNSPECIFIED = 0;
+  // Server behavior for one profile, kept in the profile's settings file or Remote Config.
   SCOPE_PROFILE = 1;
+  // Server behavior for every profile of the settings folder, kept in the shared settings file.
   SCOPE_GLOBAL = 2;
-  SCOPE_CLIENT = 3;
+}
+
+// The title of a scope, in the language of the request.
+message ScopeTitle {
+  // The scope.
+  Scope scope = 1;
+  // What a client calls it, such as "This profile" or "Every profile".
+  string title = 2;
+  // One sentence about where a value of this scope is kept and what it reaches.
+  string description = 3;
 }
 
 // Where the choices of a picker come from.
 enum PickerLocality {
+  // No locality the wire names: the choices are server state.
   PICKER_LOCALITY_UNSPECIFIED = 0;
   // The choices are server state, and every client lists them with ConfigService.Options.
   PICKER_LOCALITY_SERVER = 1;
@@ -83,7 +202,7 @@ enum PickerLocality {
   PICKER_LOCALITY_CLIENT_PREFERRED = 2;
 }
 
-// The service that manages a setting or a section, for a client that links to its management screen.
+// The service that manages a setting or a section.
 message Domain {
   // Domain identifier, for example "providers" or "speech.tts".
   string domain = 1;
@@ -93,7 +212,7 @@ message Domain {
   repeated string rpcs = 3;
   // What the setting or section is about within the domain, such as the name of one server, or empty.
   string resource = 4;
-  // Name of the management screen, in the language of the request where a language pack holds it.
+  // Name of what the service manages, in the language of the request where a language pack holds it.
   string label = 5;
   // On a setting, true exactly when the setting is not custom, so ConfigService.Set is the way to edit it. On a section, true when
   // the section holds a setting that is not custom. The server computes it.
@@ -113,22 +232,42 @@ message Picker {
   bool multi = 4;
   // True when the list is long enough that a client offers a search box.
   bool searchable = 5;
+  // Where the choices come from.
   PickerLocality locality = 6;
+  // Keys of the other settings a choice of this picker sets together with the setting, such as the provider a model choice belongs to.
+  // The values only hold together: a client saves them with the setting in one SetAll call and resets them with it.
+  repeated string beside = 7;
 }
 
+// One setting: its schema, the value in force, where that value comes from and the rules a new value takes.
 message Setting {
+  // Full key, such as agent.max_steps, or the key of an entry field, such as providers.openai.base_url.
   string key = 1;
+  // Key of the section the setting belongs to.
   string section = 2;
+  // Title a client shows, in the language of the request where a language pack holds it.
   string title = 3;
+  // One sentence about what the setting does.
   string description = 4;
+  // The kind of value the setting holds.
   Kind kind = 5;
+  // True when the value is a credential: a client shows the mask, never the value, and sends the mask back to keep it.
   bool secret = 6;
+  // True when icebath manages the setting itself and a client leaves it out of settings lists.
   bool internal = 7;
+  // The value as written, single-line YAML a client edits and sends back with Set: a ${NAME} reference stays as written, and a secret
+  // that is set is the mask.
   string value = 8;
+  // The default, single-line YAML. In a declaration, the default the setting takes (JSON is valid YAML).
   string default_value = 9;
+  // Where the value in force comes from.
   Source source = 10;
+  // The environment variable that sets the value when source is SOURCE_ENVIRONMENT. When the value names variables that nothing sets,
+  // their names instead, joined with ", ", and help ends with what to do about them.
   string variable = 11;
+  // Environment variables that set the value and win over the settings file, first one set wins.
   repeated string env = 12;
+  // The choices of a choice or of a list that takes only listed items.
   repeated Option options = 13;
   // Reason the setting cannot be edited here, or empty if editable.
   string locked = 14;
@@ -146,77 +285,104 @@ message Setting {
   string counts = 23;
   // Minimum and maximum allowed values as YAML numbers (in the setting's unit for durations), or empty if unbounded.
   string least = 24;
+  // Maximum allowed value, written as least is.
   string most = 25;
   // Human-readable bounds label (such as "1 to 8" or "at least 1"), or empty if unbounded.
   string bounds = 26;
-  // Human-readable display strings for the effective value and default value. `default_shown`, and `shown` of a value that is the
-  // default, is the program's own text as the server formats it. A value a person wrote is said as /settings says it: ${VAR}
-  // references as written; a table or list of records as a count; an address (a list item by item) without its user, password or
-  // fragment, each path segment of 32 or more characters masked as *** (a DevTools target ID and an image's content digest
-  // excepted), the secret of a known service's incoming webhook or heartbeat address masked, and with its query, the value of each
-  // parameter that names a credential (a `?` inside that value included) masked as *** unless it is only ${VAR} references; a
-  // pattern whole (but for the value of a query parameter that names a credential, with any user and password, in one that holds a
-  // parameter) unless it parses as an address with a host and holds a fragment, a query parameter or a user, or begins with a ${VAR}
-  // base and holds a fragment or a query parameter; the whole text of a setting whose starts are all schemes as one address; a path
-  // of a setting that holds paths whole; and other text without the keys and passwords the server recognizes. `value` keeps the
-  // written text a client edits.
+  // The value in force as a client shows it. `shown` of a value that is the default, like `default_shown`, is the program's own text
+  // as the server formats it. A value a person wrote is said as /settings says it, by these rules:
+  //  - A ${VAR} reference is said as written.
+  //  - A table or a list of records is said as a count.
+  //  - An address, or each address of a list, loses its user, password and fragment. Each path segment of 32 or more characters is
+  //    masked as *** (a DevTools target ID and an image's content digest excepted), the secret of a known service's incoming webhook
+  //    or heartbeat address is masked, and the query stays with the value of each parameter that names a credential (a `?` inside that
+  //    value included) masked as *** unless it is only ${VAR} references.
+  //  - A pattern is said whole, but for the value of a query parameter that names a credential and any user and password in one that
+  //    holds a parameter. A pattern that parses as an address with a host and holds a fragment, a query parameter or a user, or that
+  //    begins with a ${VAR} base and holds a fragment or a query parameter, is said as an address.
+  //  - The whole text of a setting whose starts are all schemes is said as one address.
+  //  - A path of a setting that holds paths is said whole.
+  //  - Any other text loses the keys and passwords the server recognizes.
+  // `value` keeps the written text a client edits.
   string shown = 27;
+  // The default as a client shows it, said as shown says a default.
   string default_shown = 28;
   // Schema for structured table entries, unset for free-form tables.
   Entry entry = 29;
   // Declaring skill name, if this setting is declared by a skill.
   string skill = 30;
-  // If true, this field is required on every table entry.
+  // If true, this field is required on every table entry: Set refuses an entry that leaves it blank.
   bool need = 31;
-  // Allowed prefixes for text values; any text is allowed when empty.
+  // Allowed prefixes for text values. Any text is allowed when empty.
   repeated string starts = 32;
-  // If true, the feature that owns the setting manages it: a client changes it through the service domain names and never with
-  // ConfigService.Set, and leaves it out of ordinary setting lists.
+  // If true, the feature that owns the setting manages it: a client changes it through the service domain names, ConfigService.Set
+  // refuses it with the error detail config_custom, and a client leaves it out of ordinary setting lists.
   bool custom = 33;
   // Picker kind that lists the choices for the value, with an optional parameter after ":", or empty for a plain editor.
   // ConfigService.Options lists the choices.
   string picks = 34;
-  // Suggested profile item values with display titles; free-text input remains allowed.
+  // Suggested profile item values with display titles. Free-text input remains allowed.
   repeated Option names = 35;
   // Local filesystem path constraint, unset for non-path settings.
   Path path = 36;
-  // Parent table setting key when this setting is a declared entry field; empty for top-level settings.
+  // Parent table setting key when this setting is a declared entry field, empty for top-level settings.
   string entry_of = 37;
-  // If true, item order is significant and UI editors should allow reordering.
+  // If true, item order is significant and editors should allow reordering.
   bool ordered = 38;
-  // Confirmation prompt shown before enabling a toggle; empty for immediate toggling.
+  // Confirmation a person gives before a toggle turns on, empty for a toggle that turns on at once. Set, SetAll and Put refuse to turn
+  // such a toggle on with the error detail config_consent unless the request says the person confirmed this text (consented).
+  // Turning it off never needs it.
   string consent = 39;
-  // Fallback key prefix (or "computer") used when unset; empty if there is no fallback.
+  // Fallback key prefix (or "computer") used when unset, empty if there is no fallback.
   string from = 40;
-  // If true, the zero value is treated as empty in UI fields and stored on blank input.
+  // If true, the zero value is treated as empty in editor fields and stored on blank input.
   bool empty = 41;
   // True when the configured file or environment value is invalid and the default is active.
   bool invalid = 42;
   // If true, empty input stores null instead of 0.
   bool nullable = 43;
-  // If true, zero/empty on a Number or Duration means unlimited.
+  // If true, zero or empty on a Number or Duration means unlimited.
   bool unlimited = 44;
   // Service that manages this setting or the area it sits in. Unset when no service does.
   Domain domain = 45;
   // How a client presents the picker that picks names. Unset when picks is empty.
   Picker picker = 46;
-  // Client kinds this setting is for: desktop, webapp, tui, mobile or cli. Empty when every client can honor it.
-  repeated string clients = 47;
-  // Whether the setting is server behavior for one profile, server behavior for every profile, or a client preference.
+  // Whether the setting is server behavior for one profile or for every profile of the settings folder.
   Scope scope = 48;
+  // Key of the setting whose picker sets this one together with its own value (Picker.beside), such as the provider setting beside a
+  // model setting, or empty. The two values only hold together: a client saves and resets this setting with that one.
+  string covered_by = 49;
+  // The value of a number or duration as a person types it, in the unit input_tag names: a share in percent, a size in its largest
+  // whole unit, a duration such as 1h or 90s. Empty for a secret, for other kinds and for an unset value. A ${NAME} reference is given
+  // as written, with no tag.
+  string input = 50;
+  // Unit of input, sent back as the tag of Set, Put or Validate so a bare number counts in it: "%", "GiB", "bytes", a time unit such as
+  // "s", or the noun a count counts. Empty when input needs no unit.
+  string input_tag = 51;
+  // Key of the section whose settings this setting is listed with: the section into names when the setting's own section joins another
+  // (Section.into), else the setting's own section. Empty for a declared field of a table entry.
+  string place = 52;
+  // True when the value in force is not the default, or the value of a setting this one's picker sets beside it (Picker.beside) is not.
+  bool changed = 53;
 }
 
 // Local filesystem path constraint and existence check for a setting value.
 message Path {
+  // What the path names.
   PathKind kind = 1;
+  // True when the path must exist on the server's computer.
   bool exists = 2;
 }
 
-// Expected filesystem target type: file, directory, or executable resolved via PATH.
+// Expected filesystem target type: file, folder, or program resolved through PATH.
 enum PathKind {
+  // Any path.
   PATH_KIND_UNSPECIFIED = 0;
+  // A file.
   PATH_KIND_FILE = 1;
+  // A folder.
   PATH_KIND_FOLDER = 2;
+  // A program, by path or by name on PATH.
   PATH_KIND_PROGRAM = 3;
 }
 
@@ -224,8 +390,11 @@ enum PathKind {
 enum Apply {
   // Unspecified application timing.
   APPLY_UNSPECIFIED = 0;
+  // From the next message sent in a session.
   APPLY_NEXT_MESSAGE = 1;
+  // In sessions started after the change.
   APPLY_NEW_SESSIONS = 2;
+  // After icebath restarts.
   APPLY_RESTART = 3;
 }
 
@@ -235,20 +404,28 @@ message Entry {
   string noun = 1;
   // Prompt label for the entry key or name.
   string name = 2;
-  // Declared fields per entry; a single field with an empty key represents a scalar entry value.
+  // Declared fields per entry. A single field with an empty key represents a scalar entry value. A field key with a dot names a field
+  // inside the group its first part names, written in the entry as a mapping under that name.
   repeated Setting fields = 3;
-  reserved 4;
-  reserved "capitals";
-  // Allowed entry names with display titles; any name is permitted when empty.
+  // Allowed entry names with display titles. Any name is permitted when empty.
   repeated Option names = 5;
-  // If true, entry names are case-insensitive (like HTTP headers); otherwise case is preserved.
+  // If true, entry names are case-insensitive (like HTTP headers). Otherwise case is preserved.
   bool ignore_case = 6;
+  // The groups of fields the entry declares, in the order their first field is declared, a group inside another after it: value is the
+  // dotted key of the group within the entry (oauth, oauth.extra) and title what a client calls it. The fields of a group are the fields
+  // whose keys start with value and a dot.
+  repeated Option groups = 7;
 }
 
+// One section of settings. A top-level section, or one marked area, is an area of the settings menu.
 message Section {
+  // Dotted key, such as agent or agent.compression. Every setting of the section has a key that starts with it.
   string key = 1;
+  // Key of the section this one sits under, empty for a top-level section.
   string parent = 2;
+  // Title a client shows, in the language of the request where a language pack holds it.
   string title = 3;
+  // Short description, without a trailing period.
   string description = 4;
   // If true, applies globally across all profiles rather than per profile.
   bool global = 5;
@@ -256,35 +433,45 @@ message Section {
   string group = 6;
   // If true, marks this section as a top-level settings menu area.
   bool area = 7;
-  // Target area key that embeds this section's settings, or empty to render its own page.
+  // Key of the area whose settings this section's settings join, or empty when they stand on their own.
   string into = 8;
-  // Client kinds the settings directly in this section are for, unless a setting names its own. Empty for every client. Sections
-  // under this one do not take it.
-  repeated string clients = 9;
   // Scope the settings directly in this section take unless a setting names its own.
   Scope scope = 10;
   // Service that manages this section. Unset when no service does.
   Domain domain = 11;
+  // Key of the area the section belongs to: the section itself when it is an area, else the first area reached by going to the section
+  // into names, or else to the parent, step by step. Empty when no area is reached.
+  string area_of = 12;
+  // How many settings a person edits in the section and in the sections under it that are neither areas nor joined to another section:
+  // the listed settings that are not internal, not custom, not set beside another setting's value (Setting.covered_by) and not fields
+  // of a table entry, counted with the section they are listed with (Setting.place).
+  int32 total = 13;
+  // How many of the settings total counts are changed (Setting.changed).
+  int32 changed = 14;
+  // Titles of the sections above this one up to its area, outermost first, leaving out each section that joins another. Empty for an
+  // area.
+  repeated string trail = 15;
 }
 
-// Group heading on the top-level settings screen.
+// A group of top-level sections.
 message Group {
+  // Group ID, the value of Section.group.
   string id = 1;
+  // Title a client shows, in the language of the request where a language pack holds it.
   string title = 2;
 }
 
+// What List lists.
 message ListRequest {
-  // Target profile name; defaults to the active profile when empty.
+  // Target profile name. Defaults to the active profile when empty.
   string profile = 1;
-  // If true, omits dynamic option probing (such as terminal backend checks).
+  // If true, omits dynamic option probing (such as checks of the programs a choice needs).
   bool bare = 2;
   // If true, includes declared entry fields as nested settings under each table entry.
   bool entries = 3;
-  // Client kind of the caller: desktop, webapp, tui, mobile or cli. Leaves out the settings that are for other kinds of client and
-  // the sections that hold only those. Empty returns everything, and any other value is refused.
-  string client = 4;
 }
 
+// The setting or picker kind whose choices Options lists.
 message OptionsRequest {
   // Target profile name. Defaults to the active profile when empty.
   string profile = 1;
@@ -297,7 +484,9 @@ message OptionsRequest {
   string query = 4;
 }
 
+// The choices of a setting or a picker kind.
 message OptionsResponse {
+  // The choices, in the order a client shows them.
   repeated Option options = 1;
   // True when custom free-text values are allowed alongside listed options.
   bool allow_custom = 2;
@@ -307,47 +496,208 @@ message OptionsResponse {
   string picks = 4;
   // True when the setting is a list and several options are picked.
   bool multi = 5;
+  // Where the choices come from.
   PickerLocality locality = 6;
 }
 
+// The groups, sections and settings of a profile.
 message ListResponse {
+  // Every section, menu areas first in group and order, then the sections under them.
   repeated Section sections = 1;
+  // Every setting shown at the moment, in the order of its section's declaration, with the declared fields of each entry after its
+  // table when ListRequest.entries is set.
   repeated Setting settings = 2;
   // Resolved profile name for the listed settings (excluding global settings).
   string profile = 3;
   // Top-level section groups in display order.
   repeated Group groups = 4;
+  // Text a secret that is set shows in place of its value. Sent back unchanged inside a value, it keeps the stored secret.
+  string mask = 5;
+  // The title of each scope a setting or section takes, in the order of the Scope values.
+  repeated ScopeTitle scopes = 6;
 }
 
+// The setting Get reads.
 message GetRequest {
+  // Setting key, or the key of a declared field of a table entry.
   string key = 1;
-  // Target profile name; defaults to the active profile when empty.
+  // Target profile name. Defaults to the active profile when empty.
   string profile = 2;
 }
 
+// One setting.
 message GetResponse {
+  // The setting as List describes it.
   Setting setting = 1;
+  // Text a secret that is set shows in place of its value, as ListResponse.mask.
+  string mask = 2;
 }
 
+// One value Set saves.
 message SetRequest {
+  // Setting key, entry key, entry field key, section key, or the name of a profile .env variable.
   string key = 1;
+  // Single-line YAML value, as the service comment describes.
   string value = 2;
-  // Target profile name; defaults to the active profile when empty.
+  // Target profile name. Defaults to the active profile when empty.
   string profile = 3;
+  // Unit a bare number in value counts in, as Setting.input_tag names it: 3 with tag "GiB" stores 3221225472, 50 with tag "%" stores
+  // 0.5, 2 with tag "min" stores two minutes in the setting's own unit. Empty: a YAML number counts in the setting's own unit (a share
+  // as a fraction, 0.5), and a number sent as text counts in the setting's own unit too, but a share in percent ('50' is 0.5).
+  string tag = 4;
+  // True when the person confirmed the consent text of a toggle the value turns on (Setting.consent).
+  bool consented = 5;
 }
 
+// What Set saved.
 message SetResponse {
-  // Informational note about the update (for example, an overriding .env variable), or empty.
+  // What a client tells the person after the save: where an extracted secret went, a variable or an administrator that overrides the
+  // value, or when the change applies.
   string note = 1;
+  // Every setting the call wrote, read back as Get builds it, followed by the table setting that holds an entry or a field written.
+  // Empty for a .env variable.
+  repeated Setting settings = 2;
 }
 
-message ValueRequest {
+// One key and value of a SetAll call.
+message KeyValue {
+  // The key, as SetRequest.key names it.
   string key = 1;
+  // Single-line YAML value, as SetRequest.value.
+  string value = 2;
+  // Unit a bare number in value counts in, as SetRequest.tag.
+  string tag = 3;
+}
+
+// The values SetAll saves in one write.
+message SetAllRequest {
+  // Target profile name. Defaults to the active profile when empty.
+  string profile = 1;
+  // Keys and values to save in one write. A key given twice, without regard to letter case, is refused.
+  repeated KeyValue values = 2;
+  // True when the person confirmed the consent text of every toggle the values turn on.
+  bool consented = 3;
+}
+
+// What SetAll saved.
+message SetAllResponse {
+  // What a client tells the person after the save, as SetResponse.note.
+  string note = 1;
+  // Every setting the call wrote, read back as Get builds it, followed by each table setting that holds an entry or a field written.
+  repeated Setting settings = 2;
+}
+
+// The table entry Rename renames and its new name.
+message RenameRequest {
+  // Target profile name. Defaults to the active profile when empty.
+  string profile = 1;
+  // Key of the entry to rename: the table key and the entry name, with a dot in the name written "\.".
+  string key = 2;
+  // New name of the entry, as written, with no escapes. A new name holds no dot and is not blank.
+  string to = 3;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 4;
+}
+
+// The table after a rename.
+message RenameResponse {
+  // What a client tells the person after the rename, or empty.
+  string note = 1;
+  // The table setting read back as Get builds it.
+  Setting setting = 2;
+}
+
+// What Validate checks, and for which key.
+message ValidateRequest {
+  // Target profile name. Defaults to the active profile when empty.
+  string profile = 1;
+  // The key a value or text is checked for, or the table whose new entry name is checked.
+  string key = 2;
+  // What is checked.
+  oneof input {
+    // Single-line YAML value, checked as Set would take it.
+    string value = 3;
+    // Typed text, checked as Put would take it.
+    string text = 4;
+    // A new entry name for the table key names, checked as a new entry or a rename would take it: a valid name, one the table allows,
+    // and one no other entry holds.
+    string name = 5;
+  }
+  // Unit a bare number counts in, as SetRequest.tag.
+  string tag = 6;
+  // True when the person confirmed the consent text of a toggle the value turns on.
+  bool consented = 7;
+  // With name, the entry being renamed, so its own name is no conflict. Empty for a new entry.
+  string from = 8;
+}
+
+// Whether the input is valid, and what Set would store for it.
+message ValidateResponse {
+  // What is wrong, as the sentence Set would answer with, or empty when the input is valid.
+  string problem = 1;
+  // The value Set would store, single-line YAML, a secret masked. Empty when the input is not valid or is an entry name.
+  string value = 2;
+  // The value as a client shows it, as Setting.shown says it.
+  string shown = 3;
+  // The error detail type Set would attach to its refusal, such as config_consent, config_custom or config_key_locked, or empty.
+  string refusal = 4;
+}
+
+// What a search hit is.
+enum HitKind {
+  // No kind the wire names.
+  HIT_KIND_UNSPECIFIED = 0;
+  // A section or an area.
+  HIT_KIND_SECTION = 1;
+  // A setting.
+  HIT_KIND_SETTING = 2;
+}
+
+// The words Find searches for.
+message FindRequest {
+  // Target profile name. Defaults to the active profile when empty.
+  string profile = 1;
+  // Search words. A hit holds every word, without regard to letter case.
+  string query = 2;
+}
+
+// The sections and settings that hold the words.
+message FindResponse {
+  // Hits in rank order, and inside one rank in the order List gives them.
+  repeated Hit hits = 1;
+}
+
+// One section or setting a search found.
+message Hit {
+  // What the hit is.
+  HitKind kind = 1;
+  // Key of the section or setting.
+  string key = 2;
+  // Title, in the language of the request.
+  string title = 3;
+  // Description, in the language of the request.
+  string description = 4;
+  // For a setting, the key of its section. For a section, the key of its parent, empty for a top-level section.
+  string section = 5;
+  // True when the hit is a custom setting, which the service its Domain names changes rather than ConfigService.Set.
+  bool custom = 6;
+  // 0 for an exact title, 1 for a title that holds the words, 2 for a description that holds them, 3 for any other word that does
+  // (the titles of the sections above it, the key, the help, the value shown, the variables, the slash command).
+  int32 rank = 7;
+}
+
+// The key whose resolved value Value reads.
+message ValueRequest {
+  // Setting key, config key, or the name of a profile .env variable.
+  string key = 1;
+  // Target profile name. Defaults to the active profile when empty.
   string profile = 2;
   // If true, returns unmasked secret values.
   bool raw = 3;
 }
 
+// The resolved value of a key.
 message ValueResponse {
   // True if the key has a resolved value.
   bool found = 1;
@@ -359,13 +709,21 @@ message ValueResponse {
   string note = 4;
 }
 
+// Typed text Put saves.
 message PutRequest {
+  // Setting key, entry key, section key, or the name of a profile .env variable.
   string key = 1;
   // Raw value string supplied by the user.
   string value = 2;
+  // Target profile name. Defaults to the active profile when empty.
   string profile = 3;
+  // True when the person confirmed the consent text of a toggle the text turns on.
+  bool consented = 4;
+  // Unit a bare number in value counts in, as SetRequest.tag.
+  string tag = 5;
 }
 
+// What Put saved and where.
 message PutResponse {
   // Formatted representation of the saved value.
   string shown = 1;
@@ -381,34 +739,48 @@ message PutResponse {
   string note = 6;
 }
 
+// The key Unset removes.
 message UnsetRequest {
+  // Setting key, config key, or the name of a profile .env variable.
   string key = 1;
+  // Target profile name. Defaults to the active profile when empty.
   string profile = 2;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 3;
 }
 
+// What Unset removed and from where.
 message UnsetResponse {
   // True if a value existed and was removed.
   bool found = 1;
+  // The file or store the value was removed from.
   string destination = 2;
   // Note about the removal (for example, remaining settings referencing the variable), or empty.
   string note = 3;
 }
 
+// The profile whose files Files reports.
 message FilesRequest {
+  // Target profile name. Defaults to the active profile when empty.
   string profile = 1;
 }
 
+// The settings files and keys file of a profile, and what manages them.
 message FilesResponse {
   // Path to the shared global config.yaml.
   string shared = 1;
   // Path to the profile config.yaml, or empty when using Remote Config.
   string own = 2;
-  // Path to the profile .env file.
+  // Path to the profile .env file. Read, Write and Seed take it.
   string env = 3;
+  // Resolved profile name.
   string profile = 4;
-  // Administrator-managed config directory, or empty if none exists.
+  // Administrator-managed config folder, or empty if none exists.
   string managed_dir = 5;
+  // Setting keys an administrator sets.
   repeated string managed_keys = 6;
+  // Environment variables an administrator sets.
   repeated string managed_env = 7;
   // Managing package manager name, or empty if unmanaged.
   string managed_system = 8;
@@ -416,24 +788,31 @@ message FilesResponse {
   string remote = 9;
   // Hostname where these files reside.
   string host = 10;
-  // Backup directory for profile config.yaml snapshots.
+  // Backup folder for profile config.yaml snapshots.
   string backups = 11;
-  // Whether the profile config.yaml and .env files currently exist.
+  // Whether the profile config.yaml currently exists.
   bool own_exists = 12;
+  // Whether the profile .env file currently exists.
   bool env_exists = 13;
   // Whether the shared global config.yaml currently exists.
   bool shared_exists = 14;
 }
 
+// The profile Check checks.
 message CheckRequest {
+  // Target profile name. Defaults to the active profile when empty.
   string profile = 1;
 }
 
+// An environment variable a setting or a provider reads.
 message Variable {
+  // Variable name.
   string name = 1;
+  // True when the variable has a value.
   bool set = 2;
   // Settings that reference this variable.
   repeated string settings = 3;
+  // True when the variable holds a credential.
   bool secret = 4;
   // Short description of the variable (for example, a provider API key).
   string about = 5;
@@ -447,22 +826,27 @@ message Variable {
   string kind = 9;
 }
 
+// The profile Show summarizes.
 message ShowRequest {
+  // Target profile name. Defaults to the active profile when empty.
   string profile = 1;
 }
 
-// Summary row displayed by config show.
+// Summary row of Show.
 message Shown {
+  // What the row is about.
   string label = 1;
   // Display value with secrets masked and each address without its credentials or fragment, each path segment of 32 or more
   // characters masked (a DevTools target ID and an image's content digest excepted), the secret of a known service's incoming
   // webhook or heartbeat address masked, and the value of a query parameter that names a credential masked, or empty if unset.
   string value = 2;
+  // True when the row has a value.
   bool set = 3;
   // Owning entity (such as the declaring skill).
   string owner = 4;
 }
 
+// A summary of a profile's keys, chat platforms and skill values.
 message ShowResponse {
   // Masked credentials for configured services.
   repeated Shown keys = 1;
@@ -470,65 +854,95 @@ message ShowResponse {
   repeated Shown platforms = 2;
   // Configuration values declared by active profile skills.
   repeated Shown skills = 3;
-  // Icebath installation directory.
+  // Icebath installation folder.
   string install = 4;
 }
 
+// What Check found.
 message CheckResponse {
+  // Variables a setting needs.
   repeated Variable required = 1;
+  // Variables providers and settings read when they are set.
   repeated Variable optional = 2;
   // Diagnostic lines for inactive or misconfigured settings.
   repeated string diagnostics = 3;
-  // Unused Remote Config keys removable via Unset; empty for file-backed profiles.
+  // Unused Remote Config keys removable via Unset, empty for file-backed profiles.
   repeated string strays = 4;
 }
 
+// The file Read reads.
 message ReadRequest {
-  // Target file path returned by Files.
+  // Target file path returned by Files: the shared settings file, the profile settings file or the profile .env file.
   string path = 1;
+  // Target profile name. Defaults to the active profile when empty.
   string profile = 2;
 }
 
+// The text of a file.
 message ReadResponse {
+  // The file text. In the .env file the value of each secret variable is the mask (ListResponse.mask), and ${NAME} references are kept.
   string text = 1;
   // True if the file exists.
   bool exists = 2;
 }
 
+// The file Write writes and its new text.
 message WriteRequest {
+  // Target file path returned by Files: the shared settings file, the profile settings file or the profile .env file.
   string path = 1;
+  // The whole new text. In the .env file, a secret variable whose value is the mask keeps its stored value.
   string text = 2;
+  // Target profile name. Defaults to the active profile when empty.
   string profile = 3;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 4;
 }
 
+// What Write found and changed.
 message WriteResponse {
-  // Parse error message if validation failed, or empty on success.
+  // Parse error message if validation failed, or empty on success. For the .env file, the lines that are not NAME=value.
   string problem = 1;
+  // For the .env file, how many variables the write added, changed or removed.
+  int32 changed = 2;
+  // For the .env file, the names of those variables in name order.
+  repeated string changed_names = 3;
 }
 
+// The file Seed creates.
 message SeedRequest {
-  // Target file path returned by Files.
+  // Target file path returned by Files: the shared settings file, the profile settings file or the profile .env file.
   string path = 1;
+  // Target profile name. Defaults to the active profile when empty.
   string profile = 2;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 3;
 }
 
+// Whether Seed created the file.
 message SeedResponse {
-  // True if the file was created; false if it already existed.
+  // True if the file was created, false if it already existed.
   bool seeded = 1;
 }
 
+// The keys Watch streams changes of.
 message WatchRequest {
-  // Target profile to watch; defaults to the active profile when empty.
+  // Target profile to watch. Defaults to the active profile when empty.
   string profile = 1;
+  // Keys whose changes are streamed.
   repeated string keys = 2;
 }
 
+// The value of every key in the first message, then the keys whose values changed.
 message WatchResponse {
-  // Changed keys with unmasked values matching Value(raw=true).
+  // Keys with unmasked values matching Value(raw=true), each key once.
   repeated ValueChange changes = 1;
 }
 
+// The value of one watched key.
 message ValueChange {
+  // The watched key.
   string key = 1;
   // True if the key currently has a value.
   bool found = 2;

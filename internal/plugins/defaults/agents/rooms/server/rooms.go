@@ -16,11 +16,19 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/server"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 	roomsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/rooms/v1"
+	"github.com/nickheyer/icebath/v2/pkg/lang"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// List returns rooms visible to the caller (owned local rooms first, then replicas), optionally including disbanded rooms.
-// Results are paginated by limit and offset; returns whether additional rooms follow.
+// paging is one room of a List page: a room this icebath keeps, or a copy of a room another icebath hosts.
+type paging struct {
+	found  room.Room
+	copied *room.Replica
+}
+
+// List returns one page of the rooms visible to the caller. Live rooms kept here come first, then live copies of rooms other icebaths
+// host, then, when disbanded is set, disbanded rooms kept here and disbanded copies. Each group is ordered by latest change, newest
+// first. It also reports whether more rooms follow the page.
 func (v *Verbs) List(ctx context.Context, from From, disbanded bool, limit, offset int) ([]State, bool, error) {
 	if limit == 0 {
 		limit = room.PageLimit
@@ -35,7 +43,7 @@ func (v *Verbs) List(ctx context.Context, from From, disbanded bool, limit, offs
 	if err != nil {
 		return nil, false, err
 	}
-	// Track visible rooms across both owned and replica sets to populate the requested page.
+	// Count visible rooms across the groups in list order to fill the requested page.
 	at, more := 0, false
 	paged := func(add func()) bool {
 		switch {
@@ -48,58 +56,69 @@ func (v *Verbs) List(ctx context.Context, from From, disbanded bool, limit, offs
 		at++
 		return true
 	}
-	var listed []room.Room
-	if err := v.owned(ctx, disbanded, func(found room.Room) bool {
-		return paged(func() { listed = append(listed, found) })
-	}); err != nil {
-		return nil, false, err
-	}
-	var copies []room.Replica
-	if !more {
-		replicas, err := v.store.Replicas(ctx, disbanded)
+	var page []paging
+	kept := false
+	for _, gone := range []bool{false, true} {
+		if gone && !disbanded || more {
+			break
+		}
+		if err := v.owned(ctx, gone, func(found room.Room) bool {
+			if found.Live() == gone {
+				return true
+			}
+			return paged(func() { page, kept = append(page, paging{found: found}), true })
+		}); err != nil {
+			return nil, false, err
+		}
+		if more {
+			break
+		}
+		replicas, err := v.store.Replicas(ctx, gone)
 		if err != nil {
 			return nil, false, err
 		}
 		for _, copied := range replicas {
-			if !server.Reaches(ctx, copied.Profile) {
+			if copied.Room.Live() == gone || !server.Reaches(ctx, copied.Profile) {
 				continue
 			}
-			if !paged(func() { copies = append(copies, copied) }) {
+			if !paged(func() { page = append(page, paging{found: copied.Room, copied: &copied}) }) {
 				break
 			}
 		}
 	}
-	out := make([]State, 0, len(listed)+len(copies))
-	if len(listed) > 0 {
-		standings, err := v.store.Standings(ctx)
-		if err != nil {
+	var standings map[string]room.Standing
+	var shares []room.Share
+	if kept {
+		if standings, err = v.store.Standings(ctx); err != nil {
 			return nil, false, err
 		}
-		shares, err := v.store.Shares(ctx, "")
-		if err != nil {
+		if shares, err = v.store.Shares(ctx, ""); err != nil {
 			return nil, false, err
-		}
-		for _, found := range listed {
-			standing := standings[found.ID]
-			state := State{Room: found, Here: found.Authority == authority, Standing: standing}
-			for _, share := range shares {
-				if share.Room == found.ID {
-					state.Shares = append(state.Shares, share)
-				}
-			}
-			// Load stall details only for rooms marked as stalled.
-			if standing.Stalled {
-				if state.Stall, err = v.store.Stalled(ctx, found.ID); err != nil {
-					return nil, false, err
-				}
-			}
-			out = append(out, state)
 		}
 	}
-	for _, copied := range copies {
-		state, err := v.replicaState(ctx, copied, false)
-		if err != nil {
-			return nil, false, err
+	out := make([]State, 0, len(page))
+	for _, entry := range page {
+		if entry.copied != nil {
+			state, err := v.replicaState(ctx, *entry.copied, false)
+			if err != nil {
+				return nil, false, err
+			}
+			out = append(out, state)
+			continue
+		}
+		found := entry.found
+		standing := standings[found.ID]
+		state := State{Room: found, Here: found.Authority == authority, Standing: standing}
+		for _, share := range shares {
+			if share.Room == found.ID {
+				state.Shares = append(state.Shares, share)
+			}
+		}
+		// Load stall details only for rooms marked as stalled.
+		if standing.Stalled {
+			if state.Stall, err = v.store.Stalled(ctx, found.ID); err != nil {
+				return nil, false, err
+			}
 		}
 		out = append(out, state)
 	}
@@ -271,7 +290,8 @@ func (v *Verbs) Rename(ctx context.Context, from From, id, name, event string) (
 		if strings.TrimSpace(name) == "" {
 			return room.Room{}, room.Event{}, false, refuse(room.ErrInvalid, "Room names must be 1 to %d characters.", room.MaxName)
 		}
-		if _, err := v.queue(ctx, copied, room.OpRename, queuedChange{Name: strings.TrimSpace(name), Event: event}); err != nil {
+		if _, err := v.queueOnce(ctx, copied, room.OpRename, event, queuedChange{Name: strings.TrimSpace(name),
+			Event: event}); err != nil {
 			return room.Room{}, room.Event{}, false, err
 		}
 		return copied.Room, room.Event{Room: copied.Room.ID, ID: event, Payload: room.Renaming{Name: strings.TrimSpace(name)}}, false, nil
@@ -321,7 +341,8 @@ func (v *Verbs) Disband(ctx context.Context, from From, id string) (room.Tombsto
 				return room.Tombstone{}, 0, err
 			}
 			if bound {
-				return room.Tombstone{}, 0, refuse(room.ErrTransition, "The rooms service is not running, so remote member seats cannot be revoked. Start the rooms service and try again.")
+				return room.Tombstone{}, 0, refuse(room.ErrTransition, "The rooms service is not running, so remote member seats cannot be "+
+					"revoked. Start it with /services up rooms and try again.")
 			}
 		}
 		if _, stopped, _, err = v.runtime.HaltAll(ctx, found.Binding(), "disband:"+found.ID); err != nil {
@@ -391,10 +412,10 @@ func (v *Verbs) drained(ctx context.Context, found room.Room) error {
 			stopping := strs.And(slices.Compact(slices.Sorted(slices.Values(names))))
 			if !v.runtime.Looking() {
 				return refuse(room.ErrTransition, "Replies from %s in %s are still stopping, and the rooms service is not running in this "+
-					"icebath to finish them. Start the rooms service, then disband the room again.", stopping, found.Name)
+					"icebath to finish them. Start it with /services up rooms, then run /rooms disband %s again.", stopping, found.Name, found.ID)
 			}
-			return refuse(room.ErrTransition, "Replies from %s in %s are still stopping. Disband the room again once Stop completes.",
-				stopping, found.Name)
+			return refuse(room.ErrTransition, "Replies from %s in %s are still stopping. Run /rooms disband %s again once they stop.",
+				stopping, found.Name, found.ID)
 		}
 	}
 }
@@ -450,7 +471,8 @@ func (v *Verbs) eligible(ctx context.Context) (func(name string) error, error) {
 		case !slices.Contains(names, name):
 			return refuse(room.ErrInvalid, "Profile %s does not exist. Check /profiles.", name)
 		case len(allowed) > 0 && !slices.Contains(allowed, name):
-			return refuse(room.ErrInvalid, "Profile %s cannot be added to a room. Allowed profiles in /settings rooms: %s.", name, strs.And(allowed))
+			return refuse(room.ErrInvalid, "Profile %s cannot be added to a room. The setting %s allows only %s. Change it with "+
+				"/settings %s.", name, roomsconfig.Profiles, strs.And(allowed), roomsconfig.Profiles)
 		case !server.Reaches(ctx, name):
 			return refuse(room.ErrInvalid, "This connection cannot act for profile %s, so it cannot seat it in a room.", name)
 		}
@@ -557,8 +579,8 @@ func (v *Verbs) configureCopy(ctx context.Context, copied room.Replica, event, p
 	case asked.Routing != room.RoutingLead:
 		asked.Lead = ""
 	}
-	if _, err := v.queue(ctx, copied, room.OpConfigure, queuedChange{Event: event, Purpose: purpose, Notes: notes, Routing: routing,
-		Lead: lead}); err != nil {
+	if _, err := v.queueOnce(ctx, copied, room.OpConfigure, event, queuedChange{Event: event, Purpose: purpose, Notes: notes,
+		Routing: routing, Lead: lead}); err != nil {
 		return room.Settings{}, room.Event{}, false, err
 	}
 	return asked, room.Event{Room: copied.Room.ID, ID: event, Payload: asked}, false, nil
@@ -573,7 +595,8 @@ func (v *Verbs) EditMembers(ctx context.Context, from From, id, event string, re
 	if copied, ok, err := v.copyOf(ctx, id, false); err != nil {
 		return room.Room{}, false, err
 	} else if ok {
-		if _, err := v.queue(ctx, copied, room.OpMembers, queuedChange{Event: event, Revision: revision, Members: members}); err != nil {
+		if _, err := v.queueOnce(ctx, copied, room.OpMembers, event, queuedChange{Event: event, Revision: revision,
+			Members: members}); err != nil {
 			return room.Room{}, false, err
 		}
 		return copied.Room, false, nil
@@ -716,7 +739,7 @@ func (s *service) Configure(ctx context.Context, request *roomsv1.ConfigureReque
 	if err != nil {
 		return nil, failure(err)
 	}
-	return &roomsv1.ConfigureResponse{Settings: toSettings(saved), Event: toEvent(event), Existed: replayed}, nil
+	return &roomsv1.ConfigureResponse{Settings: toSettings(saved), Event: toEvent(lang.Of(ctx), event), Existed: replayed}, nil
 }
 
 func (s *service) EditMembers(ctx context.Context, request *roomsv1.EditMembersRequest) (*roomsv1.EditMembersResponse, error) {

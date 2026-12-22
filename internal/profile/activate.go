@@ -5,13 +5,11 @@ import (
 	"sync"
 )
 
-// starting holds the start work Load leaves for Activate, which a run that only prints help or answers shell completion never does.
+// starting holds the start work Load leaves for Activate.
 type starting struct {
 	mu sync.Mutex
 	// Set by a Load that succeeded
 	loaded bool
-	// Set by Peek, after which Close writes nothing either
-	peeked bool
 	// Set once Activate ran or Close began, so a later Activate does nothing
 	done bool
 	// Set when Load settled every folder, running as root or elevated on Windows
@@ -29,8 +27,8 @@ type starting struct {
 // Activate runs, once, the start work Load leaves for the moment this process first runs something. It settles folder permissions
 // beyond the folders Load settled, retries cleanup for finished renames and deletes, and runs the User hooks for every profile in use at
 // that moment. From then on every refresh runs User hooks for profiles that come into use. The hooks run under a context derived from
-// ctx, the process context, which Close ends. It is safe from any goroutine, and calls before Load, after Peek, after the first, or after
-// Close do nothing.
+// ctx, the process context, which Close ends. It is safe from any goroutine, and calls before Load, after the first, or after Close do
+// nothing.
 func (p *Profiles) Activate(ctx context.Context) {
 	p.start.running.Lock()
 	defer p.start.running.Unlock()

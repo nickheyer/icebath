@@ -11,7 +11,7 @@ import (
 
 // LockRefusal returns the standard refusal message for a user-locked skill.
 func LockRefusal(name string) string {
-	return fmt.Sprintf("Skill '%s' is locked by the user, so the agent cannot change it: skill_manage, write_file, patch and terminal all refuse. Don't retry or work around it, and don't copy it under another name. Tell the user what you would change. They can unlock it on the Curator screen (/curator unlock %s).", name, name)
+	return fmt.Sprintf("Skill '%s' is locked by the user, so the agent cannot change it: skill_manage, write_file, patch and terminal all refuse. Don't retry or work around it, and don't copy it under another name. Tell the user what you would change. They can unlock it with /curator unlock %s.", name, name)
 }
 
 // UnreadableRefusal returns the fail-closed refusal message when .usage.json cannot be parsed.
@@ -71,7 +71,7 @@ func (s *Scope) reviewDeleteGuard(ctx context.Context, name, dir string) Result 
 	}
 	const refuse = "Refusing background curator delete for"
 	if record, err := s.Record(name); err == nil && record.Pinned {
-		return failure(fmt.Sprintf("%s pinned skill '%s': pinned skills are off limits to autonomous maintenance. Ask the user to unpin it on the Curator screen (/curator unpin %s) if they want it changed.", refuse, name, name), nil)
+		return failure(fmt.Sprintf("%s pinned skill '%s': pinned skills are off limits to autonomous maintenance. Ask the user to unpin it with /curator unpin %s if they want it changed.", refuse, name, name), nil)
 	}
 	if s.ExternalPath(dir) {
 		return failure(fmt.Sprintf("%s skill '%s': the skill lives in skills.external_dirs, which are externally owned and read-only to autonomous curation.", refuse, name), nil)
@@ -99,7 +99,7 @@ func (s *Scope) reviewDeleteGuard(ctx context.Context, name, dir string) Result 
 				detail = "created_by=None"
 			}
 		}
-		return failure(fmt.Sprintf("%s skill '%s': the curator does not manage it (%s), and only skills it manages may be archived autonomously. The user can adopt it on the Curator screen (/curator adopt %s) to opt it in.", refuse, name, detail, name), nil)
+		return failure(fmt.Sprintf("%s skill '%s': the curator does not manage it (%s), and only skills it manages may be archived autonomously. The user can adopt it with /curator adopt %s to opt it in.", refuse, name, detail, name), nil)
 	}
 	return nil
 }

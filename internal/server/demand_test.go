@@ -38,8 +38,8 @@ func TestDemandHoldsAHandlerToTheGuardsRules(t *testing.T) {
 		{"a capability no window confirms", with(base, unseated), CanRead, ""},
 		{"an agent process", with(base, agent), CanLower, "Processes started by the agent"},
 		{"a ticket without the capability", with(base, web), CanLower, "does not allow"},
-		{"unproven, no window open", with(base, unseated), CanLower, "No icebath window is open"},
-		{"unproven answering", with(base, unseated), CanApprove, "Answer in an icebath window"},
+		{"unproven, no window open", with(base, unseated), CanLower, "No client that answers server requests is connected"},
+		{"unproven answering", with(base, unseated), CanApprove, "Answer from a client that answers server requests."},
 		{"unproven, no server", with(context.Background(), unseated), CanLower, "lowers a protection"},
 	}
 	for _, tc := range cases {

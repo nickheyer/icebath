@@ -60,7 +60,7 @@ func (r *registrant) Tools() []tools.Def {
 	return []tools.Def{
 		{
 			Name: Image, Toolset: "image_gen", Title: "Image", About: "Generate an image from a description", Group: images, Icon: tools.IconWrite,
-			Subject: "prompt", ViewKind: tools.ViewMediaImage,
+			Subject: "prompt", ViewKind: tools.ViewMediaImage, Returns: generation.Returned("image"),
 			Schema:  imageSchema(),
 			Dynamic: r.imageSchema,
 			// Source images, the upscale pass and creative controls are advertised only for services that take them.
@@ -80,7 +80,7 @@ func (r *registrant) Tools() []tools.Def {
 		},
 		{
 			Name: Upscale, Toolset: "image_gen", Title: "Upscale", About: "Upscale an image for higher resolution", Group: images,
-			Icon: tools.IconWrite, Subject: "image_url", ViewKind: tools.ViewMediaImage,
+			Icon: tools.IconWrite, Subject: "image_url", ViewKind: tools.ViewMediaImage, Returns: generation.Returned("image"),
 			Schema:    upscaleSchema(nil),
 			Dynamic:   r.upscaleSchema,
 			Handler:   r.upscale,
@@ -94,7 +94,7 @@ func (r *registrant) Tools() []tools.Def {
 		},
 		{
 			Name: Video, Toolset: "video_gen", Title: "Video", About: "Generate a video from a description or image", Group: videos,
-			Icon: tools.IconWrite, Subject: "prompt", ViewKind: tools.ViewMediaVideo,
+			Icon: tools.IconWrite, Subject: "prompt", ViewKind: tools.ViewMediaVideo, Returns: generation.Returned("video"),
 			Schema:  videoSchema(),
 			Dynamic: r.videoSchema,
 			// Edit and extend arguments are refused by the handler with guidance; the rest are advertised only for services that take them.
@@ -258,6 +258,7 @@ func (r *registrant) image(ctx context.Context, call *tools.Call) string {
 		kept := cmp.Or(result.Copy, result.Media)
 		r.shown(call, envelope, "image", kept)
 		r.made(call, kept)
+		described(envelope, kept)
 		call.Display = tools.ThumbnailFile(kept)
 		log.Info().Msgf("Generated image via %s (%s) in %.1fs", result.Provider, result.Model, time.Since(started).Seconds())
 	} else {
@@ -330,6 +331,7 @@ func (r *registrant) upscale(ctx context.Context, call *tools.Call) string {
 		kept := cmp.Or(result.Copy, result.Media)
 		r.shown(call, envelope, "image", kept)
 		r.made(call, kept)
+		described(envelope, kept)
 		call.Display = tools.ThumbnailFile(kept)
 		log.Info().Msgf("Upscaled image %dx via %s in %.1fs", factor, result.Provider, time.Since(started).Seconds())
 	} else {
@@ -429,8 +431,10 @@ func (r *registrant) video(ctx context.Context, call *tools.Call) string {
 	}
 	envelope := result.Envelope(generation.Video)
 	if result.OK {
-		r.shown(call, envelope, "video", result.Media)
-		r.made(call, result.Media)
+		kept := cmp.Or(result.Copy, result.Media)
+		r.shown(call, envelope, "video", kept)
+		r.made(call, kept)
+		described(envelope, kept)
 	} else {
 		log.Warn().Msgf("video_gen provider '%s' failed: %s", service.Name, result.Error)
 	}
@@ -446,7 +450,7 @@ func (r *registrant) Groups() []tools.Group {
 			Link: &tools.GroupLink{
 				ConfigSection: generationconfig.ImageKey,
 				Label:         "Images",
-				Guidance:      "Manage image generation in /images.",
+				Guidance:      "Choose the image service and its model with /images.",
 				SlashCommand:  "images",
 			},
 		},
@@ -456,7 +460,7 @@ func (r *registrant) Groups() []tools.Group {
 			Link: &tools.GroupLink{
 				ConfigSection: generationconfig.VideoKey,
 				Label:         "Videos",
-				Guidance:      "Manage video generation in /videos.",
+				Guidance:      "Turn video generation on or off, and choose the video service and its model, with /videos.",
 				SlashCommand:  "videos",
 			},
 		},

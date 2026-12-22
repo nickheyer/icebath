@@ -2168,7 +2168,9 @@ func TestTheFilesOfRooms(t *testing.T) {
 		long := strings.Repeat("n", 300)
 		for given, want := range map[string]string{"dir/sub\\notes.txt": "notes.txt", "  spaced.txt  ": "spaced.txt", "a\tb\nc.txt": "a_b_c.txt",
 			"": "file", "dir/": "file", "..": "file", ".": "file", "\xffname.txt": "_name.txt", long + ".txt": long[:251] + ".txt",
-			long + "." + strings.Repeat("e", 30): long[:255]} {
+			long + "." + strings.Repeat("e", 30): long[:255], "../../etc/passwd": "passwd", `..\..\Windows\evil.dll`: "evil.dll",
+			`C:\Users\me\notes.txt`: "notes.txt", "/../..": "file", "report\u202etxt.exe": "report_txt.exe",
+			"tag\U000E0041ged.txt": "tag_ged.txt", "zero\u200bwidth.txt": "zero_width.txt"} {
 			testSame(t, fmt.Sprintf("bareName(%q)", given), bareName(given), want)
 		}
 	})
@@ -2404,40 +2406,40 @@ func TestTheFilesOfRooms(t *testing.T) {
 	})
 	t.Run("pending upload room and store quotas", func(t *testing.T) {
 		testRoom(t, s, "full")
-		for i := range maxUploads {
+		for i := range MaxUploads {
 			testPut(t, s, "full", fmt.Sprintf("w-%d", i), "waiting.txt", notes)
 		}
 		_, err := s.Put(ctx, Upload{Room: "full", ID: "w-over", Name: "waiting.txt", Data: notes})
-		testRefused(t, "rejecting upload exceeding maxUploads", err, ErrQuota)
+		testRefused(t, "rejecting upload exceeding MaxUploads", err, ErrQuota)
 		testRefused(t, "ErrQuota matches ErrFile", err, ErrFile)
 		w0 := testValue[string](t, s, `SELECT id FROM attachments WHERE room_id = 'full' AND upload_id = 'w-0'`)
 		w1 := testValue[string](t, s, `SELECT id FROM attachments WHERE room_id = 'full' AND upload_id = 'w-1'`)
 		_, _, blob, _ := testRow(t, s, w0)
 		testExec(t, s, `DELETE FROM attachments WHERE room_id = 'full' AND upload_id NOT IN ('w-0', 'w-1')`)
-		testExec(t, s, `UPDATE attachments SET size = ? WHERE id = ?`, int64(maxUploadBytes)-2*size, w0)
+		testExec(t, s, `UPDATE attachments SET size = ? WHERE id = ?`, int64(MaxUploadBytes)-2*size, w0)
 		testPut(t, s, "full", "w-fits", "waiting.txt", notes)
 		_, err = s.Put(ctx, Upload{Room: "full", ID: "w-heavy", Name: "waiting.txt", Data: notes})
-		testRefused(t, "rejecting upload exceeding maxUploadBytes", err, ErrQuota)
+		testRefused(t, "rejecting upload exceeding MaxUploadBytes", err, ErrQuota)
 		testExec(t, s, `UPDATE attachments SET size = ?, state = 'committed', event_id = 'user:kept', expires_at = NULL WHERE id = ?`,
-			int64(maxRoomFileBytes), w0)
+			int64(MaxRoomFileBytes), w0)
 		_, err = s.Commit(ctx, Commit{Room: "full", Event: "user:q1", Files: []string{w1}, Shown: true})
-		testRefused(t, "rejecting commit exceeding maxRoomFileBytes", err, ErrQuota)
+		testRefused(t, "rejecting commit exceeding MaxRoomFileBytes", err, ErrQuota)
 		_, err = s.Put(ctx, Upload{Room: "full", ID: "w-heavy", Name: "waiting.txt", Data: notes})
-		testRefused(t, "rejecting upload exceeding maxRoomFileBytes", err, ErrQuota)
-		testExec(t, s, `UPDATE attachments SET size = ? WHERE id = ?`, int64(maxRoomFileBytes)-3*size, w0)
+		testRefused(t, "rejecting upload exceeding MaxRoomFileBytes", err, ErrQuota)
+		testExec(t, s, `UPDATE attachments SET size = ? WHERE id = ?`, int64(MaxRoomFileBytes)-3*size, w0)
 		testPut(t, s, "full", "w-edge", "waiting.txt", notes)
 		_, err = s.Put(ctx, Upload{Room: "full", ID: "w-heavy", Name: "waiting.txt", Data: notes})
-		testRefused(t, "rejecting upload 1 byte past maxRoomFileBytes", err, ErrQuota)
+		testRefused(t, "rejecting upload 1 byte past MaxRoomFileBytes", err, ErrQuota)
 		testExec(t, s, `DELETE FROM attachments WHERE room_id = 'full' AND upload_id NOT IN ('w-0', 'w-1')`)
 		testExec(t, s, `UPDATE attachments SET size = 1 WHERE id = ?`, w0)
-		testBulk(t, s, "full", "aaaaaaaa", blob, maxRoomFiles-3)
+		testBulk(t, s, "full", "aaaaaaaa", blob, MaxRoomFiles-3)
 		last := testPut(t, s, "full", "w-last", "waiting.txt", notes)
 		_, err = s.Put(ctx, Upload{Room: "full", ID: "w-more", Name: "waiting.txt", Data: notes})
-		testRefused(t, "rejecting upload past maxRoomFiles", err, ErrQuota)
+		testRefused(t, "rejecting upload past MaxRoomFiles", err, ErrQuota)
 		testExec(t, s, `UPDATE attachments SET state = 'committed', event_id = 'user:kept', expires_at = NULL WHERE id = ?`, last.ID)
 		testBulk(t, s, "full", "bbbbbbbb", blob, 1)
 		_, err = s.Commit(ctx, Commit{Room: "full", Event: "user:q1", Files: []string{w1}, Shown: true})
-		testRefused(t, "rejecting commit past maxRoomFiles", err, ErrQuota)
+		testRefused(t, "rejecting commit past MaxRoomFiles", err, ErrQuota)
 		live := testValue[int64](t, s, `SELECT COUNT(*) FROM attachments WHERE expires_at IS NULL OR expires_at > ?`, time.Now().UnixMilli())
 		testBulk(t, s, "other", "cccccccc", blob, int(maxStoreFiles-live-1))
 		testPut(t, s, "files", "q-last", "last.txt", notes)

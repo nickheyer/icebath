@@ -11,7 +11,7 @@ func registerBackup(registry *backup.Registry) {
 	registry.Register(kept{})
 }
 
-// Keeps excludes transient Bitwarden Secrets Manager caches from backups; they are re-fetched on demand.
+// Keeps excludes transient Bitwarden Secrets Manager caches from backups, since they are fetched again on demand.
 func (kept) Keeps(*config.Config) []backup.Kept {
 	return []backup.Kept{
 		{Path: "bws_cache.json", Kind: backup.Never},

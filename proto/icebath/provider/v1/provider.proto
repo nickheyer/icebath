@@ -3,101 +3,359 @@ syntax = "proto3";
 package icebath.provider.v1;
 
 import "google/protobuf/timestamp.proto";
+import "icebath/options/v1/options.proto";
 
-// Manages LLM providers, accounts, credentials, limits, and model selection for a profile.
+// Manages the model providers of a profile: their accounts, credentials, sign-ins, limits and model choices.
+//
+// Connecting a provider. Every way to connect a provider runs on the server, the sign-ins of a provider kind and the "API key" and
+// "Environment variable" ways of a kind that takes keys alike, so a client in any language connects every provider with three calls
+// and knows no account field. Only the steps that need the computer the user sits at are the client's, and they reach it as data on
+// the sign-in stream.
+//
+// The sign-in protocol, step by step:
+//  1. Ways. SignInMethods lists the ways to connect a provider kind, a configured provider, or one of its accounts again, in the order a
+//     client offers them. A client shows each way's title and about. For a way with outside set it shows the elsewhere instructions
+//     instead of starting it. For a way with reads_computer set, a client on another computer than the server tells the user the way
+//     uses what the server's computer has, not theirs. For a way with needs_name set it asks the user for a title of the new account.
+//  2. Where the user is. The server needs to know whether the user's browser can reach a loopback address of the server's computer. A
+//     client that knows the user is at another computer (a web client, a program reached over SSH) sets StartSignInRequest.remote. A
+//     client that knows it runs on the server's computer although it connected to a non-loopback address sets here. Otherwise the
+//     server decides: an in-process client and a client holding a ticket minted over this computer's control channel are on the
+//     server's computer (unless the server itself runs in a remote session such as SSH), and a client that signed in with a password or
+//     a web login is elsewhere. A client that can catch the browser's return on the user's computer and open links there sets relay.
+//  3. Start. StartSignIn starts the way and streams its steps. It fails before any step with InvalidArgument for a bad request, NotFound
+//     when the provider, the kind or the way does not exist, and FailedPrecondition, whose message is the instructions, for a way the
+//     server cannot run. The first step carries the flow ID alone (SignInStep.id), which AnswerSignIn and CancelSignIn take.
+//  4. Steps. A client handles each step by what it sets, and a step may set several of these:
+//     - say: lines to show, in order.
+//     - link and code: a link to show, with the code the user enters there.
+//     - open: the client opens link in the user's browser now, once per step that sets it. A client that cannot open a browser shows
+//       the link instead.
+//     - redirect: the loopback address the browser comes back to at the end of a browser sign-in. Without relay, a browser on another
+//       computer ends on an address that does not load. The flow then has said so, and the client offers the user to paste the address
+//       the browser ended on, which it sends as AnswerSignIn.pasted.
+//     - relay: the client catches the browser's return at redirect on the user's computer (step 6).
+//     - ask, with question, secret and file: a question (step 5).
+//     - done: the last step (step 8). The stream ends after it.
+//  5. Questions. A step with ask opens a question numbered by question. The client answers with AnswerSignIn{id, question, text}. A
+//     secret question is answered with masked input. A question with file set takes a file: the answer is the file's whole contents,
+//     as they are when they are UTF-8 text and in standard base64 otherwise, which a client on the user's computer reads from a file
+//     the user picks there and never shows, or a path on the server's computer. A question stays open while say, link and open steps
+//     arrive. It closes when it is answered, when a step opens the next question, and with the last step. An answer to a question that
+//     closed is dropped, and AnswerSignIn answers NotFound once the flow ended, which means the client reads the stream on to its last
+//     step.
+//  6. The relay. For a step with relay set, the client listens at the host and port of redirect on the user's computer, over TLS when
+//     redirect uses https. The server holds no port of its own computer for such a redirect, so a client on the server's computer can
+//     listen there too. When the browser asks for the path of redirect there, the client sends AnswerSignIn{id, relayed} with the path
+//     and query the browser asked for, and answers the browser with AnswerSignInResponse.page as an HTML page. It answers any other path
+//     with Not Found. A return that carries another state than the link the flow sent, or none, belongs to another sign-in: it is
+//     refused before anything else, its page says so, and the flow goes on waiting for its own. Once a return was accepted, the client
+//     answers later ones with the same page and passes no more of them on. It stops listening when the stream ends or a later step names
+//     another redirect. A client that cannot listen there, such as one whose computer already uses the port, falls back to the paste of
+//     step 4 and has the user paste the address the browser ended on.
+//  7. Cancel. CancelSignIn, or closing the stream, ends a flow that is still waiting: its last step says it was cancelled. A flow that
+//     already obtained its credential saves the account even when its client left, since a sign-in used up at the provider cannot be
+//     repeated. A second StartSignIn for the same profile and provider ends the first, whose last step says a newer sign-in replaced
+//     it.
+//  8. The end. The last step sets done. One that saved an account carries the provider and the account as they stand after the save,
+//     the signed-in identity, added when the sign-in added the provider and again when it signed an existing account in again. One that
+//     saved nothing carries failure, error and the advice lines to show. No step ever carries a credential.
 service ProviderService {
-  // Lists configured providers in the profile.
-  rpc List(ListRequest) returns (ListResponse);
-  // Lists available provider specifications.
-  rpc Specs(SpecsRequest) returns (SpecsResponse);
-  rpc Models(ModelsRequest) returns (ModelsResponse);
-  // Evaluates model guard warnings for a candidate model and returns a confirmation token if needed.
-  rpc Guard(GuardRequest) returns (GuardResponse);
-  // Persistently suppresses model guard prompts for a specific model.
-  rpc Allow(AllowRequest) returns (AllowResponse);
-  // Sets the primary model for new sessions after guard validation.
-  rpc SetPrimary(SetPrimaryRequest) returns (SetPrimaryResponse);
-  rpc Add(AddRequest) returns (AddResponse);
-  // Deletes a provider and its accounts, clearing references in every setting, session, scheduled job and kanban task that names it.
-  rpc Remove(RemoveRequest) returns (RemoveResponse);
+  // Lists the providers of a profile, disabled ones too, grouped and ordered as a client shows them (Provider.group, then the display
+  // name).
+  rpc List(ListRequest) returns (ListResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Lists the provider kinds a profile can add, grouped and ordered as a client offers them (Spec.group, then the display name).
+  rpc Specs(SpecsRequest) returns (SpecsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Lists the models of a provider with what is known about each: limits, prices, abilities, efforts and rate limits.
+  rpc Models(ModelsRequest) returns (ModelsResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Evaluates the model guards for a candidate model, returns the confirmation token they need and the answers the caller may offer.
+  rpc Guard(GuardRequest) returns (GuardResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Stops the model guards from asking about a model again.
+  rpc Allow(AllowRequest) returns (AllowResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Sets the provider and model new sessions start on, after the model guards allow it.
+  rpc SetPrimary(SetPrimaryRequest) returns (SetPrimaryResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Adds a provider of a kind. A kind with a server address of its own reuses the provider already added at that address. A request
+  // sent again with the same request_id gets the first answer and does nothing twice.
+  rpc Add(AddRequest) returns (AddResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Deletes a provider and its accounts, clearing references in every setting, session, scheduled job and kanban task that names it. A
+  // request sent again with the same request_id gets the first answer and does nothing twice.
+  rpc Remove(RemoveRequest) returns (RemoveResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
   // Renames a provider display title and updates its configuration key, and every setting, session, scheduled job and kanban task
-  // that names it.
-  rpc Rename(RenameRequest) returns (RenameResponse);
-  // Updates a provider's base URL, requiring a new API key if the origin changes.
-  rpc SetAddress(SetAddressRequest) returns (SetAddressResponse);
-  // Atomically stores credentials in a new or existing account.
-  rpc Connect(ConnectRequest) returns (ConnectResponse);
-  // Deletes an account and clears settings or session references to it.
-  rpc RemoveAccount(RemoveAccountRequest) returns (RemoveAccountResponse);
-  rpc UseAccount(UseAccountRequest) returns (UseAccountResponse);
+  // that names it. A request sent again with the same request_id gets the first answer and does nothing twice.
+  rpc Rename(RenameRequest) returns (RenameResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Updates a provider's base URL, requiring a new API key if the origin changes. A request sent again with the same request_id gets the
+  // first answer and does nothing twice.
+  rpc SetAddress(SetAddressRequest) returns (SetAddressResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Stores credentials in a new or existing account in one step, checking a key against the provider and undoing everything when the
+  // provider refuses it. Given a kind instead of a provider, it adds the provider first and takes it away again on refusal. A request
+  // sent again with the same request_id gets the first answer and does nothing twice.
+  rpc Connect(ConnectRequest) returns (ConnectResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Deletes an account, the key files sign-ins kept for it, and settings or session references to it. A request sent again with the
+  // same request_id gets the first answer and does nothing twice.
+  rpc RemoveAccount(RemoveAccountRequest) returns (RemoveAccountResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Pins a provider to one account, or to a way of choosing among its accounts.
+  rpc UseAccount(UseAccountRequest) returns (UseAccountResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
   // Enables or disables an account's participation in provider account rotation.
-  rpc SetTurns(SetTurnsRequest) returns (SetTurnsResponse);
-  // Enables or disables use of an externally discovered credential (e.g., environment variable or CLI login).
-  rpc SetOutside(SetOutsideRequest) returns (SetOutsideResponse);
+  rpc SetTurns(SetTurnsRequest) returns (SetTurnsResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Enables or disables use of an externally discovered credential, such as an environment variable or another program's sign-in.
+  rpc SetOutside(SetOutsideRequest) returns (SetOutsideResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
   // Shows or hides a provider's models in the model picker.
-  rpc SetOffered(SetOfferedRequest) returns (SetOfferedResponse);
+  rpc SetOffered(SetOfferedRequest) returns (SetOfferedResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
   // Enables or disables a provider for requests and model discovery.
-  rpc SetEnabled(SetEnabledRequest) returns (SetEnabledResponse);
-  // Lists per-provider and per-model capability and limit overrides.
-  rpc Limits(LimitsRequest) returns (LimitsResponse);
-  rpc SetLimit(SetLimitRequest) returns (SetLimitResponse);
-  rpc RemoveLimit(RemoveLimitRequest) returns (RemoveLimitResponse);
+  rpc SetEnabled(SetEnabledRequest) returns (SetEnabledResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Lists per-provider and per-model capability and limit overrides, with the title and kind of every field a limit has.
+  rpc Limits(LimitsRequest) returns (LimitsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Saves the overrides of a provider or of one of its models.
+  rpc SetLimit(SetLimitRequest) returns (SetLimitResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Removes the overrides of a provider or of one of its models.
+  rpc RemoveLimit(RemoveLimitRequest) returns (RemoveLimitResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
   // Queries remaining quota or usage for the active account.
-  rpc Usage(UsageRequest) returns (UsageResponse);
-  // Refreshes an account's OAuth session and clears rate-limit state from the prior token.
-  rpc Renew(RenewRequest) returns (RenewResponse);
+  rpc Usage(UsageRequest) returns (UsageResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Refreshes an account's OAuth session and clears rate-limit state from the prior token. A request sent again with the same
+  // request_id gets the first answer and does nothing twice.
+  rpc Renew(RenewRequest) returns (RenewResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
   // Clears rate-limit state for a specific account or all accounts on a provider.
-  rpc Reset(ResetRequest) returns (ResetResponse);
+  rpc Reset(ResetRequest) returns (ResetResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
   // Updates an account's priority index in the failover order.
-  rpc MoveAccount(MoveAccountRequest) returns (MoveAccountResponse);
-  rpc RenameAccount(RenameAccountRequest) returns (RenameAccountResponse);
+  rpc MoveAccount(MoveAccountRequest) returns (MoveAccountResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Renames an account, moving its storage key with its title. A request sent again with the same request_id gets the first answer and
+  // does nothing twice.
+  rpc RenameAccount(RenameAccountRequest) returns (RenameAccountResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
   // Returns authentication status and identity details for a provider.
-  rpc Status(StatusRequest) returns (StatusResponse);
-  // Imports an environment variable API key into stored account credentials.
-  rpc KeepKey(KeepKeyRequest) returns (KeepKeyResponse);
-  // Signs out of a provider by removing accounts, ignoring external credentials, and clearing default model settings.
-  rpc SignOut(SignOutRequest) returns (SignOutResponse);
+  rpc Status(StatusRequest) returns (StatusResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Imports an environment variable API key into stored account credentials. A request sent again with the same request_id gets the
+  // first answer and does nothing twice.
+  rpc KeepKey(KeepKeyRequest) returns (KeepKeyResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Signs out of a provider by removing accounts, ignoring external credentials, and clearing default model settings. A request sent
+  // again with the same request_id gets the first answer and does nothing twice.
+  rpc SignOut(SignOutRequest) returns (SignOutResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
   // Lists configured models that their provider no longer offers or marks as deprecated, with the setting that holds each and the
   // models the provider suggests instead.
-  rpc Retired(RetiredRequest) returns (RetiredResponse);
-  // Changes a setting that holds a retired model to another model of the same provider, keeping a list's other entries.
-  rpc MoveRetired(MoveRetiredRequest) returns (MoveRetiredResponse);
+  rpc Retired(RetiredRequest) returns (RetiredResponse) {
+    // With refresh it asks every provider of the profile for its model list, one after another.
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Changes a setting that holds a retired model to another model of the same provider, keeping a list's other entries. A request sent
+  // again with the same request_id gets the first answer and does nothing twice.
+  rpc MoveRetired(MoveRetiredRequest) returns (MoveRetiredResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
   // Sets a provider's default model.
-  rpc SetDefaultModel(SetDefaultModelRequest) returns (SetDefaultModelResponse);
-  // Sets the selected model list for a provider, or clears the filter when empty.
-  rpc SetModels(SetModelsRequest) returns (SetModelsResponse);
+  rpc SetDefaultModel(SetDefaultModelRequest) returns (SetDefaultModelResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Sets the selected model list of a provider, or clears the filter when empty, or adds and removes single models on the list as it
+  // stands on the server.
+  rpc SetModels(SetModelsRequest) returns (SetModelsResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
   // Sets how a pinned provider handles an exhausted account ("fail" or "rotate").
-  rpc SetOnExhausted(SetOnExhaustedRequest) returns (SetOnExhaustedResponse);
+  rpc SetOnExhausted(SetOnExhaustedRequest) returns (SetOnExhaustedResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
   // Sets per-model request and stream idle timeout overrides in seconds.
-  rpc SetModelTimeouts(SetModelTimeoutsRequest) returns (SetModelTimeoutsResponse);
+  rpc SetModelTimeouts(SetModelTimeoutsRequest) returns (SetModelTimeoutsResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
   // Removes per-model timeout overrides for a model.
-  rpc RemoveModelTimeouts(RemoveModelTimeoutsRequest) returns (RemoveModelTimeoutsResponse);
-  // Lists sign-in methods available for a provider spec.
-  rpc SignInMethods(SignInMethodsRequest) returns (SignInMethodsResponse);
-  // Starts a provider sign-in flow, streaming status messages, prompts, and the final result or error.
-  rpc StartSignIn(StartSignInRequest) returns (stream SignInStep);
-  // Submits a user answer or a pasted browser redirect URL for an active sign-in flow.
-  rpc AnswerSignIn(AnswerSignInRequest) returns (AnswerSignInResponse);
-  // Cancels an active sign-in flow.
-  rpc CancelSignIn(CancelSignInRequest) returns (CancelSignInResponse);
+  rpc RemoveModelTimeouts(RemoveModelTimeoutsRequest) returns (RemoveModelTimeoutsResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Lists the ways to connect a provider kind, or one configured provider, or to connect one of its accounts again, in the order a
+  // client offers them.
+  rpc SignInMethods(SignInMethodsRequest) returns (SignInMethodsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Starts a provider sign-in flow on the server, streaming its steps: what it says, links, codes, questions, and the last step with
+  // the account saved or the reason nothing was saved. The service comment gives the whole protocol. A request sent again with the same
+  // request_id gets the first answer and does nothing twice: after the first flow ended, its flow ID and then its last step.
+  rpc StartSignIn(StartSignInRequest) returns (stream SignInStep) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Answers the open question of a sign-in flow, hands it the address the browser ended on as the user pasted it, or hands it the
+  // browser's return a client relayed from the user's computer. It answers NotFound once the flow ended, InvalidArgument for a pasted
+  // address that holds neither a code nor an error, and FailedPrecondition for a pasted address while the flow waits for no browser.
+  // A relayed return is always answered with a page for the browser, the one that says the sign-in stopped waiting when it did. A
+  // request sent again with the same request_id gets the first answer and does nothing twice.
+  rpc AnswerSignIn(AnswerSignInRequest) returns (AnswerSignInResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Cancels an active sign-in flow. Its stream ends with a cancelled last step. Cancelling a flow that ended does nothing.
+  rpc CancelSignIn(CancelSignInRequest) returns (CancelSignInResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
 }
 
+// Where the credential of a provider or account comes from.
 enum Origin {
+  // No credential, or not known.
   ORIGIN_UNSPECIFIED = 0;
+  // Saved in the profile, or minted by a key command the profile saves.
   ORIGIN_SAVED = 1;
+  // An environment variable of the profile.
   ORIGIN_ENVIRONMENT = 2;
+  // Another program's sign-in or credential files on the computer icebath runs on.
   ORIGIN_EXTERNAL = 3;
+  // The provider needs no credential.
   ORIGIN_UNNEEDED = 4;
 }
 
+// An action that applies to an account, as a client offers it on the account, with the call that performs it.
+enum AccountAction {
+  // No action.
+  ACCOUNT_ACTION_UNSPECIFIED = 0;
+  // Sign in again: StartSignIn with the provider, the account, and a method SignInMethods lists for the account.
+  ACCOUNT_ACTION_SIGN_IN = 1;
+  // Replace the key: StartSignIn with the provider, the account, and a key method SignInMethods lists for the account.
+  ACCOUNT_ACTION_EDIT_KEY = 2;
+  // Refresh the sign-in now: Renew.
+  ACCOUNT_ACTION_RENEW = 3;
+  // Forget the limit or failure the provider reported: Reset with the account.
+  ACCOUNT_ACTION_CLEAR_LIMIT = 4;
+  // Turn rotation on or off for the account: SetTurns with on set to the opposite of Account.rotate.
+  ACCOUNT_ACTION_ROTATION = 5;
+  // Try the account before the one above it: MoveAccount to Account.place minus one.
+  ACCOUNT_ACTION_MOVE_UP = 6;
+  // Try the account after the one below it: MoveAccount to Account.place plus one.
+  ACCOUNT_ACTION_MOVE_DOWN = 7;
+  // Store the key the account reads from an environment variable in the profile instead: KeepKey.
+  ACCOUNT_ACTION_STORE_KEY = 8;
+  // Rename the account: RenameAccount.
+  ACCOUNT_ACTION_RENAME = 9;
+  // Remove the account: RemoveAccount.
+  ACCOUNT_ACTION_REMOVE = 10;
+}
+
+// The group a configured provider is listed under.
+enum ProviderGroup {
+  // No group.
+  PROVIDER_GROUP_UNSPECIFIED = 0;
+  // Ready to serve requests.
+  PROVIDER_GROUP_READY = 1;
+  // Usable once an account or credential is connected.
+  PROVIDER_GROUP_NOT_CONNECTED = 2;
+  // Cannot serve requests: its kind is unknown, or nothing sends its kind of request, or it has no address.
+  PROVIDER_GROUP_UNAVAILABLE = 3;
+  // Disabled for requests and model discovery.
+  PROVIDER_GROUP_TURNED_OFF = 4;
+}
+
+// The group a provider kind is offered under.
+enum SpecGroup {
+  // No group.
+  SPEC_GROUP_UNSPECIFIED = 0;
+  // A credential for the kind was found on the computer icebath runs on, and no provider of the kind is added yet.
+  SPEC_GROUP_FOUND = 1;
+  // A provider reached over the internet.
+  SPEC_GROUP_ONLINE = 2;
+  // A gateway that routes requests to the models of many vendors.
+  SPEC_GROUP_GATEWAYS = 3;
+  // A model server the user runs.
+  SPEC_GROUP_SELF_HOSTED = 4;
+}
+
+// One account of a provider.
 message Account {
+  // Account storage key under the provider.
   string name = 1;
+  // Display title.
   string title = 2;
   // Config section path under which account fields are stored.
   string section = 3;
   // True if this account is currently active for requests.
   bool active = 4;
+  // Where the account's credential comes from.
   Origin credential_origin = 5;
+  // The variable, program or file the credential comes from, or empty.
   string credential_source = 6;
   // Auth method ("api_key", "oauth", "aws_sigv4", "gcp_oauth"), or empty if unconfigured.
   string auth = 7;
@@ -117,17 +375,17 @@ message Account {
   int32 priority = 14;
   // Environment variable name for external API keys.
   string key_env = 15;
-  // Credential expiration timestamp; unset if non-expiring or unknown.
+  // Credential expiration timestamp, unset if non-expiring or unknown.
   google.protobuf.Timestamp expires = 16;
   // True if the session supports token refresh.
   bool renewable = 18;
   // Human-readable explanation when credentials are missing, or empty if configured.
   string missing = 19;
-  // Short UI status label (e.g., "Signed in", "Connected", "Not signed in", "Not connected", with active/rate-limit suffix).
+  // Short status label (e.g., "Signed in", "Connected", "Not signed in", "Not connected", with active/rate-limit suffix).
   string state = 20;
-  // Detailed status sentence for UI display.
+  // Detailed status sentence.
   string standing = 21;
-  // External CLI program providing credentials, or empty if none.
+  // Other program providing credentials, or empty if none.
   string program = 22;
   // Source profile when inheriting credentials, or empty for a local account.
   string from_profile = 23;
@@ -135,27 +393,47 @@ message Account {
   string key_cmd = 24;
   // Non-secret custom account fields such as project_id or aws_profile.
   map<string, string> fields = 25;
+  // Actions that apply to the account, in the order a client offers them.
+  repeated AccountAction actions = 26;
+  // True when the account connects by signing in, so it is connected again with a sign-in rather than a new key.
+  bool signs_in = 27;
+  // What is wrong with the account and what to do next, as one sentence, or empty when nothing is wrong.
+  string trouble = 28;
+  // Zero-based place of the account among the accounts of the provider that holds it, as MoveAccount takes it.
+  int32 place = 29;
 }
 
+// A configured provider of a profile.
 message Provider {
   // Configured provider identifier in the profile.
   string name = 1;
   // Provider specification name.
   string spec = 2;
+  // Display name.
   string display_name = 3;
+  // What the provider is.
   string description = 4;
+  // Where to get an API key, or empty.
   string signup_url = 5;
+  // Server address, with ${NAME} references as written.
   string base_url = 6;
+  // Request format the provider speaks.
   string api_mode = 7;
+  // Default model of the provider.
   string default_model = 8;
   // Selected model IDs, or all listed models when empty.
   repeated string models = 9;
+  // Other names the kind is known by.
   repeated string aliases = 10;
+  // True when the provider runs on the user's own hardware.
   bool local = 11;
+  // True when the provider routes requests to the models of many vendors.
   bool aggregator = 12;
   // Active credential source origin ("unneeded" if auth-free, "unspecified" if not ready).
   Origin credential_origin = 13;
+  // The variable, program or file the active credential comes from, or empty.
   string credential_source = 14;
+  // Environment variables the kind reads its key from.
   repeated string key_env = 15;
   // True if accounts store API keys.
   bool keyed = 16;
@@ -165,6 +443,7 @@ message Provider {
   bool usable = 18;
   // Configured or primary account name, or empty if none.
   string account = 19;
+  // Accounts of the provider, then the accounts it borrows from the default profile.
   repeated Account accounts = 20;
   // True if the provider spec is registered.
   bool known = 21;
@@ -172,7 +451,7 @@ message Provider {
   bool hidden = 22;
   // True if the provider supports querying account quota/usage.
   bool usage = 23;
-  // Cached usage summary for the active account; unset until fetched.
+  // Cached usage summary for the active account, unset until fetched.
   AccountUsage account_usage = 24;
   // Behavior when the pinned account hits a limit: "fail" or "rotate".
   string on_exhausted = 26;
@@ -186,56 +465,79 @@ message Provider {
   bool ready = 30;
   // Human-readable readiness blocker and remediation, or empty if ready.
   string why = 31;
-  // Fallback external credential origin and source, or unspecified if none detected.
+  // Fallback external credential origin, or unspecified if none detected.
   Origin outside_origin = 32;
+  // Fallback external credential source, or empty.
   string outside_source = 33;
   // Active account name, or empty when using external credentials or not ready.
   string using = 34;
   // True if currently authenticating with an external credential.
   bool outside_used = 35;
-  // Short UI status label (e.g., "Connected", "Signed in", "Ready", "Needs ...").
+  // Short status label (e.g., "Connected", "Signed in", "Ready", "Needs ...").
   string state = 36;
-  // Detailed status sentence for UI display.
+  // Detailed status sentence.
   string standing = 37;
   // True if the user provides the server URL (e.g., self-hosted).
   bool own = 38;
   // True if accounts use OAuth/sign-in by default unless an API key is provided.
   bool signs_in = 39;
-  // Alternative setup option shown when not ready and its config key, or empty if none.
+  // Alternative setup option shown when not ready, or empty if none.
   string instead = 40;
+  // Config key of the alternative setup option, or empty.
   string instead_of = 41;
   // True if disabled for requests, model discovery, and usage queries.
   bool disabled = 42;
   // Per-model request and stream idle timeout overrides in seconds.
   map<string, ModelTimeout> model_timeouts = 43;
+  // Group the provider is listed under.
+  ProviderGroup group = 44;
+  // Heading of the group, such as "Ready to use".
+  string group_title = 45;
 }
 
+// A provider kind a profile can add.
 message Spec {
+  // Kind name, as AddRequest.spec takes it.
   string name = 1;
+  // Display name.
   string display_name = 2;
+  // What the kind is.
   string description = 3;
+  // Where to get an API key, or empty.
   string signup_url = 4;
+  // Request format the kind speaks.
   string api_mode = 5;
+  // True when the kind runs on the user's own hardware.
   bool local = 6;
+  // True when the kind routes requests to the models of many vendors.
   bool aggregator = 7;
+  // True when icebath can send the kind's requests.
   bool usable = 8;
-  // Externally detected credential origin and source.
+  // Credential found on the computer icebath runs on: its origin.
   Origin detected_origin = 9;
+  // Credential found on the computer icebath runs on: the variable, program or file it comes from.
   string detected_source = 10;
+  // Environment variables the kind reads its key from.
   repeated string key_env = 11;
   // Configured provider names using this spec.
   repeated string providers = 12;
+  // Other names the kind is known by.
   repeated string aliases = 13;
   // True if accounts store API keys.
   bool keyed = 14;
-  // Display priority rank (1-based for featured specs, 0 for alphabetical listing).
-  uint32 rank = 15;
   // True if accounts use OAuth/sign-in by default unless an API key is provided.
   bool signs_in = 16;
   // True if the user supplies the server URL.
   bool own = 17;
-  // True if a server URL is required before use.
+  // True if a server URL is required before use: AddRequest.base_url, ConnectRequest.base_url or the "base_url" sign-in setting.
   bool needs_address = 18;
+  // True when a provider of the kind needs no connecting once added: a credential was found for it, it runs on the user's hardware, or
+  // it has no way to connect. A client adds it without asking how to connect.
+  bool skips_credentials = 19;
+  // Group the kind is offered under.
+  SpecGroup group = 20;
+  // Heading of the group, such as "Found on the icebath computer".
+  string group_title = 21;
 }
 
 message ListRequest {
@@ -244,9 +546,11 @@ message ListRequest {
 }
 
 message ListResponse {
+  // Providers in the order a client lists them.
   repeated Provider providers = 1;
-  // Primary provider and model for new sessions (uses provider default if model is unset), or empty if unconfigured.
+  // Primary provider for new sessions, or empty if unconfigured.
   string primary_provider = 2;
+  // Primary model for new sessions (the provider's default when the model setting is empty), or empty if unconfigured.
   string primary_model = 3;
 }
 
@@ -256,23 +560,27 @@ message SpecsRequest {
 }
 
 message SpecsResponse {
+  // Kinds in the order a client offers them.
   repeated Spec specs = 1;
 }
 
 message ModelsRequest {
+  // Configured provider name.
   string provider = 1;
   // Target profile. Defaults to the active profile when empty.
   string profile = 2;
   // Forces a fresh fetch instead of using cached model lists.
   bool refresh = 3;
-  // Returns cached models immediately and refreshes stale/missing caches asynchronously; sets fallback if no provider cache exists.
+  // Returns cached models immediately and refreshes stale or missing caches in the background. Sets fallback if no provider cache
+  // exists.
   bool cached = 4;
-  // Keeps only models whose ID, display name, canonical ID, vendor or description contains every word of the query, case-insensitively;
-  // empty returns every model.
+  // Keeps only models whose ID, display name, canonical ID, vendor or description contains every word of the query, case-insensitively.
+  // Empty returns every model.
   string query = 5;
 }
 
 message ModelsResponse {
+  // Model IDs.
   repeated string models = 1;
   // Detailed metadata matching the order of models.
   repeated Model details = 2;
@@ -280,34 +588,39 @@ message ModelsResponse {
   bool fallback = 3;
   // Human-readable reason live model discovery failed, or empty on success.
   string unlisted = 4;
-  // Earliest timestamp when an account becomes available if all are rate-limited; unset otherwise.
+  // Earliest timestamp when an account becomes available if all are rate-limited, unset otherwise.
   google.protobuf.Timestamp account_limited_until = 5;
 }
 
 // Metadata for a provider model.
 message Model {
+  // Model ID as the provider lists it.
   string id = 1;
   // Short annotation (e.g., "recommended", "free", "default").
   string note = 2;
-  // Context window and max output token limits (0 if unknown).
+  // Context window limit in tokens (0 if unknown).
   int64 context = 3;
+  // Max output limit in tokens (0 if unknown).
   int64 max_output = 4;
-  // Decimal USD price per million tokens, or empty if unknown.
+  // Decimal USD price per million input tokens, or empty if unknown.
   string input_price = 5;
+  // Decimal USD price per million output tokens, or empty if unknown.
   string output_price = 6;
+  // Decimal USD price per million cached input tokens, or empty if unknown.
   string cache_read_price = 7;
   // Capability summary (e.g., "reasoning, tools, vision").
   string abilities = 8;
   // Whether the model supports configurable reasoning effort, if known.
   optional bool reasoning = 9;
-  // Supported reasoning effort levels in ascending order, or empty if none.
+  // Reasoning effort levels the model offers, weakest first: its own, or the standard levels when it reasons and names none, without
+  // "none" when mandatory_reasoning. Empty for a model that does not reason, or whose reasoning is unknown.
   repeated string efforts = 10;
   // True if reasoning cannot be disabled.
   bool mandatory_reasoning = 11;
-  // Timestamp until which all eligible accounts have rate-limited this model; unset if available.
+  // Timestamp until which all eligible accounts have rate-limited this model, unset if available.
   google.protobuf.Timestamp limited_until = 12;
   // Speeds beyond normal that the provider lists for the model on this route and has not refused ("fast", "ultrafast", "slow", in
-  // that order), as SetSpeed takes them; empty if none is known.
+  // that order), as SetSpeed takes them, or empty if none is known.
   repeated string speeds = 13;
   // Display name from the provider's listing, or empty if it lists none.
   string title = 14;
@@ -322,21 +635,39 @@ message Model {
 }
 
 message GuardRequest {
-  // Configured provider name and selected model ID.
+  // Configured provider name.
   string provider = 1;
+  // Selected model ID.
   string model = 2;
   // Target profile. Defaults to the active profile when empty.
   string profile = 3;
-  // Session switch context: current token count and prior model (unset when editing settings).
+  // Session switch context: current token count of the session (unset when the pick is for a setting).
   int64 held = 4;
+  // Session switch context: the model the session uses before the switch (unset when the pick is for a setting).
   string from = 5;
+  // Key of the setting the pick is saved to, such as the model new sessions start on or a model setting of a feature, or empty for a
+  // switch of one session's model. A setting is used without anyone attending, so it can only be allowed for good.
+  string setting = 6;
+}
+
+// An answer a client may offer to the model guards' warnings.
+enum GuardAnswer {
+  // No answer.
+  GUARD_ANSWER_UNSPECIFIED = 0;
+  // Use the model this once: pass the token to the call that switches the model.
+  GUARD_ANSWER_ONCE = 1;
+  // Use the model and stop asking about it: Allow, then pass the token to the call that saves the pick.
+  GUARD_ANSWER_ALWAYS = 2;
+  // Pick another model.
+  GUARD_ANSWER_OTHER = 3;
 }
 
 message GuardResponse {
-  // Ordered guard warnings; empty if no confirmation is required.
+  // Ordered guard warnings, empty if no confirmation is required.
   repeated ModelWarning warnings = 1;
-  // Confirmation dialog title and combined warning text.
+  // Confirmation dialog title.
   string title = 2;
+  // Combined warning text, or the refusal when never is set.
   string text = 3;
   // Confirmation token required by SetPrimary or SetModel.
   string token = 4;
@@ -344,19 +675,24 @@ message GuardResponse {
   bool lasting = 5;
   // True if guards block this selection unconditionally.
   bool never = 6;
+  // Answers the caller may offer, in order, empty when nothing needs answering.
+  repeated GuardAnswer answers = 7;
 }
 
 // Individual model guard warning.
 message ModelWarning {
   // Warning kind ("expensive", "training", "switch", or plugin-defined).
   string kind = 1;
+  // Title of the warning.
   string title = 2;
+  // What the warning says.
   string text = 3;
 }
 
 message AllowRequest {
-  // Configured provider name and model ID to allowlist.
+  // Configured provider name.
   string provider = 1;
+  // Model ID to allowlist.
   string model = 2;
   // Target profile. Defaults to the active profile when empty.
   string profile = 3;
@@ -368,8 +704,9 @@ message AllowResponse {
 }
 
 message SetPrimaryRequest {
-  // Configured provider name and selected model ID.
+  // Configured provider name.
   string provider = 1;
+  // Selected model ID.
   string model = 2;
   // Guard confirmation token, or empty if no warnings were raised.
   string token = 3;
@@ -390,58 +727,77 @@ message UsageRequest {
 }
 
 message UsageResponse {
-  // Usage details; unset if unsupported, disconnected, or unreachable.
+  // Usage details, unset if unsupported, disconnected, or unreachable.
   AccountUsage usage = 1;
 }
 
+// Quota or usage of an account as its provider reports it.
 message AccountUsage {
   // Queried provider name.
   string provider = 1;
   // Usage data source identifier.
   string source = 2;
+  // Title of the reading.
   string title = 3;
+  // Plan the account is on, or empty.
   string plan = 4;
+  // When the reading was taken.
   google.protobuf.Timestamp fetched = 5;
+  // Usage windows the provider reports.
   repeated UsageWindow windows = 6;
+  // Further lines the provider reports.
   repeated string details = 7;
   // Error message if usage could not be retrieved.
   string unavailable = 8;
-  // True to render usage windows as progress bars.
+  // True to show usage windows as progress bars.
   bool bars = 9;
   // Raw provider JSON response, or empty if unavailable.
   string raw_json = 10;
 }
 
+// One usage window of an account.
 message UsageWindow {
+  // Name of the window.
   string label = 1;
-  // Percentage consumed; unset if unreported.
+  // Percentage consumed, unset if unreported.
   optional double used = 2;
-  // Window reset timestamp; unset if unknown.
+  // Window reset timestamp, unset if unknown.
   google.protobuf.Timestamp resets = 3;
+  // Further detail of the window.
   string detail = 4;
   // True if the limit applies to specific models rather than the entire account.
   bool model = 5;
 }
 
 message AddRequest {
+  // Kind of the provider to add.
   string spec = 1;
   // Provider identifier in the profile. Auto-generated from title or spec when empty.
   string name = 2;
+  // Display title, or empty for the kind's.
   string title = 3;
   // Target profile. Defaults to the active profile when empty.
   string profile = 4;
-  // Server URL override. Uses the spec default when empty.
+  // Server URL override. Uses the spec default when empty, and is required for a kind with no default (Spec.needs_address).
   string base_url = 5;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 6;
 }
 
 message AddResponse {
+  // The provider added, or the provider already at the address.
   Provider provider = 1;
 }
 
 message RemoveRequest {
+  // Configured provider name.
   string provider = 1;
   // Target profile. Defaults to the active profile when empty.
   string profile = 2;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 3;
 }
 
 message RemoveResponse {
@@ -454,61 +810,93 @@ message RemoveResponse {
 }
 
 message RenameRequest {
+  // Configured provider name.
   string provider = 1;
   // New display title. Reverts to the spec title when empty.
   string title = 2;
   // Target profile. Defaults to the active profile when empty.
   string profile = 3;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 4;
 }
 
 message RenameResponse {
+  // The provider as it stands after the rename.
   Provider provider = 1;
 }
 
 message SetAddressRequest {
+  // Configured provider name.
   string provider = 1;
   // New server URL. Reverts to the spec default when empty.
   string address = 2;
-  // API key for the new address; unset preserves credentials (returning needs_key on origin change), empty clears it.
+  // API key for the new address. Unset preserves credentials (returning needs_key on origin change), and empty clears it.
   optional string key = 3;
   // Target profile. Defaults to the active profile when empty.
   string profile = 4;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 5;
 }
 
 message SetAddressResponse {
+  // The provider as it stands after the change.
   Provider provider = 1;
   // Human-readable summary of the update.
   string said = 2;
   // True if aborted because changing origins requires a new API key.
   bool needs_key = 3;
-  // Previous and target URLs when needs_key is true.
+  // Previous URL when needs_key is true.
   string from = 4;
+  // Target URL when needs_key is true.
   string to = 5;
 }
 
 message ConnectRequest {
+  // Configured provider that gets the account, or empty to add a provider of spec for it.
   string provider = 1;
   // Existing account name to update, or empty to create a new account (or match by identity).
   string account = 2;
-  // Display title for new accounts; defaults to identity or auth method when empty, and preserves existing titles on updates.
+  // Display title for new accounts. It defaults to the identity or the auth method when empty, and an update keeps the existing title.
   string title = 3;
-  // Credential fields keyed by account field name, formatted as YAML ("null" to clear).
+  // Credential fields keyed by account field name, formatted as YAML ("null" to clear). A key is "api_key", an environment variable
+  // that holds it is "key_env", and a command that prints it is "key_cmd". SignInMethods lists ways that ask for these without a
+  // client knowing the names.
   map<string, string> fields = 4;
   // Target profile. Defaults to the active profile when empty.
   string profile = 5;
   // Authenticated identity (e.g., email), or empty if unknown.
   string identity = 6;
+  // Kind of the provider to add when provider is empty. A kind with a server address of its own reuses the provider already at that
+  // address. A provider the call adds is taken away again when the credential is refused.
+  string spec = 7;
+  // Server address of the provider to add when provider is empty, required for a kind with no default (Spec.needs_address).
+  string base_url = 8;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 9;
 }
 
 message ConnectResponse {
+  // The account saved.
   Account account = 1;
+  // The provider the account was saved to, as it stands after the save.
+  Provider provider = 2;
+  // True when the call added the provider.
+  bool added = 3;
 }
 
 message RemoveAccountRequest {
+  // Configured provider name.
   string provider = 1;
+  // Account name.
   string account = 2;
   // Target profile. Defaults to the active profile when empty.
   string profile = 3;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 4;
 }
 
 message RemoveAccountResponse {
@@ -521,8 +909,11 @@ message RemoveAccountResponse {
 }
 
 message SetTurnsRequest {
+  // Configured provider name.
   string provider = 1;
+  // Account name.
   string account = 2;
+  // True to include the account in rotation.
   bool on = 3;
   // Target profile. Defaults to the active profile when empty.
   string profile = 4;
@@ -534,9 +925,11 @@ message SetTurnsResponse {
 }
 
 message SetOutsideRequest {
+  // Configured provider name.
   string provider = 1;
-  // External credential source name (environment variable or CLI program).
+  // External credential source name (environment variable or other program).
   string source = 2;
+  // True to use the source, false to ignore it.
   bool on = 3;
   // Target profile. Defaults to the active profile when empty.
   string profile = 4;
@@ -548,7 +941,9 @@ message SetOutsideResponse {
 }
 
 message SetOfferedRequest {
+  // Configured provider name.
   string provider = 1;
+  // True to show the provider's models in the model picker.
   bool on = 2;
   // Target profile. Defaults to the active profile when empty.
   string profile = 3;
@@ -560,7 +955,9 @@ message SetOfferedResponse {
 }
 
 message SetEnabledRequest {
+  // Configured provider name.
   string provider = 1;
+  // True to enable the provider.
   bool on = 2;
   // Target profile. Defaults to the active profile when empty.
   string profile = 3;
@@ -573,33 +970,66 @@ message SetEnabledResponse {
 
 // Capability and limit overrides for a specific model or an entire provider.
 message Limit {
+  // Configured provider name.
   string provider = 1;
   // Target model ID, or empty to apply to all models on the provider.
   string model = 2;
   // Context window size override, or 0 for automatic detection.
   int64 context_window = 3;
-  // Overrides for tool use, vision, and reasoning support; unset uses automatic detection.
+  // Tool use override. Unset uses automatic detection.
   optional bool tools = 4;
+  // Image input override. Unset uses automatic detection.
   optional bool vision = 5;
+  // Reasoning effort override. Unset uses automatic detection.
   optional bool reasoning = 6;
-  reserved 7;
-  reserved "family";
   // Provider display title.
   string provider_title = 8;
-  // Overrides for prompt caching, treating reasoning as final answer, and developer-role instructions; unset uses automatic detection.
+  // Prompt caching override. Unset uses automatic detection.
   optional bool prompt_caching = 9;
+  // Override for treating a reply given only as reasoning as the final answer. Unset uses automatic detection.
   optional bool answer_in_reasoning = 10;
+  // Override for sending instructions with the developer role. Unset uses automatic detection.
   optional bool developer_instructions = 11;
-  // Override indicating whether output-truncated replies report finish_reason "stop"; unset uses automatic detection.
+  // Override indicating whether output-truncated replies report finish_reason "stop". Unset uses automatic detection.
   optional bool reports_cut_as_stop = 12;
-  // Parameter name for output token cap ("max_tokens" or "max_completion_tokens") and system message role ("system" or "developer"); empty uses automatic detection.
+  // Parameter name for output token cap ("max_tokens" or "max_completion_tokens"). Empty uses automatic detection.
   string max_tokens_param = 13;
+  // Role of the system message ("system" or "developer"). Empty uses automatic detection.
   string system_role = 14;
-  // Overrides for sending prompt_cache_key and requesting stream usage; unset uses automatic detection.
+  // Override for sending prompt_cache_key. Unset uses automatic detection.
   optional bool prompt_cache_key = 15;
+  // Override for requesting stream usage. Unset uses automatic detection.
   optional bool stream_usage = 16;
   // Request parameters rejected by this endpoint and omitted from payloads.
   repeated string unsupported_params = 17;
+}
+
+// What a field of Limit holds, so a client knows how to edit it.
+enum LimitFieldKind {
+  // Not known.
+  LIMIT_FIELD_KIND_UNSPECIFIED = 0;
+  // On, off, or unset for automatic detection.
+  LIMIT_FIELD_KIND_TOGGLE = 1;
+  // A count of tokens, zero for automatic detection.
+  LIMIT_FIELD_KIND_TOKENS = 2;
+  // One of LimitField.choices, empty for automatic detection.
+  LIMIT_FIELD_KIND_TEXT = 3;
+  // A list of names, empty for none.
+  LIMIT_FIELD_KIND_LIST = 4;
+}
+
+// One field a limit has, with what a client shows for it.
+message LimitField {
+  // Name of the Limit field, such as "context_window".
+  string name = 1;
+  // Title of the field.
+  string title = 2;
+  // What the field does, as one sentence.
+  string about = 3;
+  // What the field holds.
+  LimitFieldKind kind = 4;
+  // Values a text field takes, or empty.
+  repeated string choices = 5;
 }
 
 message LimitsRequest {
@@ -608,23 +1038,28 @@ message LimitsRequest {
 }
 
 message LimitsResponse {
+  // Overrides of every provider, the provider-wide ones first.
   repeated Limit limits = 1;
-  reserved 2;
-  reserved "families";
+  // Every field a limit has, in the order a client shows them.
+  repeated LimitField fields = 3;
 }
 
 message SetLimitRequest {
+  // The overrides to save, all of them for the provider or model they name.
   Limit limit = 1;
   // Target profile. Defaults to the active profile when empty.
   string profile = 2;
 }
 
 message SetLimitResponse {
+  // The overrides as saved.
   Limit limit = 1;
 }
 
 message RemoveLimitRequest {
+  // Configured provider name.
   string provider = 1;
+  // Model ID, or empty for the provider-wide overrides.
   string model = 2;
   // Target profile. Defaults to the active profile when empty.
   string profile = 3;
@@ -633,7 +1068,9 @@ message RemoveLimitRequest {
 message RemoveLimitResponse {}
 
 message UseAccountRequest {
+  // Configured provider name.
   string provider = 1;
+  // Account name, or a way of choosing among the accounts: "@sequential", "@rotate", "@round_robin" or "@random".
   string account = 2;
   // Target profile. Defaults to the active profile when empty.
   string profile = 3;
@@ -642,18 +1079,24 @@ message UseAccountRequest {
 message UseAccountResponse {}
 
 message RenewRequest {
+  // Configured provider name.
   string provider = 1;
   // Target account name. Defaults to the active account when empty.
   string account = 2;
   // Target profile. Defaults to the active profile when empty.
   string profile = 3;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 4;
 }
 
 message RenewResponse {
+  // The account after the refresh.
   Account account = 1;
 }
 
 message ResetRequest {
+  // Configured provider name.
   string provider = 1;
   // Target account name. Resets all accounts on the provider when empty.
   string account = 2;
@@ -667,7 +1110,9 @@ message ResetResponse {
 }
 
 message MoveAccountRequest {
+  // Configured provider name.
   string provider = 1;
+  // Account name.
   string account = 2;
   // Zero-based target priority index, clamped to valid bounds.
   int32 priority = 3;
@@ -681,19 +1126,26 @@ message MoveAccountResponse {
 }
 
 message RenameAccountRequest {
+  // Configured provider name.
   string provider = 1;
+  // Account name.
   string account = 2;
-  // New display name; updates the account storage key accordingly.
+  // New display name. The account storage key follows it.
   string name = 3;
   // Target profile. Defaults to the active profile when empty.
   string profile = 4;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 5;
 }
 
 message RenameAccountResponse {
+  // The account as it stands after the rename.
   Account account = 1;
 }
 
 message StatusRequest {
+  // Configured provider name.
   string provider = 1;
   // Target profile. Defaults to the active profile when empty.
   string profile = 2;
@@ -702,6 +1154,7 @@ message StatusRequest {
 }
 
 message StatusResponse {
+  // True when the provider can send requests.
   bool logged_in = 1;
   // Error message if not logged in.
   string error = 2;
@@ -709,19 +1162,28 @@ message StatusResponse {
   repeated Detail details = 3;
 }
 
+// A labelled fact.
 message Detail {
+  // Label.
   string name = 1;
+  // Value.
   string value = 2;
 }
 
 message KeepKeyRequest {
+  // Configured provider name.
   string provider = 1;
+  // Account name.
   string account = 2;
   // Target profile. Defaults to the active profile when empty.
   string profile = 3;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 4;
 }
 
 message KeepKeyResponse {
+  // The account after the key was stored.
   Account account = 1;
 }
 
@@ -732,6 +1194,9 @@ message SignOutRequest {
   string provider = 2;
   // Removes all accounts on the provider (required for rotating providers).
   bool all = 3;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 4;
 }
 
 message SignOutResponse {
@@ -751,19 +1216,24 @@ message RetiredRequest {
 }
 
 message RetiredResponse {
+  // Retired models of the profile.
   repeated RetiredModel models = 1;
 }
 
 // A configured model its provider no longer offers or marks as deprecated.
 message RetiredModel {
-  // Human-readable setting and section holding the model, and its config key.
+  // Human-readable setting and section holding the model.
   string where = 1;
+  // Config key holding the model.
   string key = 2;
-  // Configured provider name and its display title.
+  // Configured provider name.
   string provider = 3;
+  // Display title of the provider.
   string provider_title = 4;
+  // The retired model.
   string model = 5;
-  // True if the provider's current model list leaves the model out, so requests to it fail; false when the model is only deprecated.
+  // True if the provider's current model list leaves the model out, so requests to it fail, and false when the model is only
+  // deprecated.
   bool gone = 6;
   // Plain sentence explaining what happened and what to do.
   string text = 7;
@@ -776,11 +1246,15 @@ message RetiredModel {
 message MoveRetiredRequest {
   // Target profile. Defaults to the active profile when empty.
   string profile = 1;
-  // Config key and model of the RetiredModel to change, as Retired returned them.
+  // Config key of the RetiredModel to change, as Retired returned it.
   string key = 2;
+  // Model of the RetiredModel to change, as Retired returned it.
   string model = 3;
-  // Model to use instead, on the same provider; one of the RetiredModel's suggestions or any model the provider lists.
+  // Model to use instead, on the same provider: one of the RetiredModel's suggestions or any model the provider lists.
   string to = 4;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 5;
 }
 
 message MoveRetiredResponse {
@@ -790,65 +1264,85 @@ message MoveRetiredResponse {
 
 // Per-model request and stream idle timeout overrides in seconds.
 message ModelTimeout {
+  // Longest a request may take, in seconds.
   double timeout_seconds = 1;
+  // Longest a stream may stay silent, in seconds.
   double stale_timeout_seconds = 2;
 }
 
 message SetDefaultModelRequest {
   // Target profile. Defaults to the active profile when empty.
   string profile = 1;
+  // Configured provider name.
   string provider = 2;
+  // Model ID, or empty to clear the default.
   string model = 3;
 }
 
 message SetDefaultModelResponse {
+  // The provider as it stands after the change.
   Provider provider = 1;
 }
 
 message SetModelsRequest {
   // Target profile. Defaults to the active profile when empty.
   string profile = 1;
+  // Configured provider name.
   string provider = 2;
-  // Selected model IDs, or empty to allow all listed models.
+  // Selected model IDs, or empty to allow all listed models. Ignored when add or remove is given.
   repeated string models = 3;
+  // Models to add to the list as it stands on the server, keeping the others.
+  repeated string add = 4;
+  // Models to take off the list as it stands on the server, keeping the others.
+  repeated string remove = 5;
 }
 
 message SetModelsResponse {
+  // The provider as it stands after the change.
   Provider provider = 1;
 }
 
 message SetOnExhaustedRequest {
   // Target profile. Defaults to the active profile when empty.
   string profile = 1;
+  // Configured provider name.
   string provider = 2;
   // Exhaustion policy ("fail" or "rotate").
   string policy = 3;
 }
 
 message SetOnExhaustedResponse {
+  // The provider as it stands after the change.
   Provider provider = 1;
 }
 
 message SetModelTimeoutsRequest {
   // Target profile. Defaults to the active profile when empty.
   string profile = 1;
+  // Configured provider name.
   string provider = 2;
+  // Model ID.
   string model = 3;
+  // The timeouts to save.
   ModelTimeout timeout = 4;
 }
 
 message SetModelTimeoutsResponse {
+  // The provider as it stands after the change.
   Provider provider = 1;
 }
 
 message RemoveModelTimeoutsRequest {
   // Target profile. Defaults to the active profile when empty.
   string profile = 1;
+  // Configured provider name.
   string provider = 2;
+  // Model ID.
   string model = 3;
 }
 
 message RemoveModelTimeoutsResponse {
+  // The provider as it stands after the change.
   Provider provider = 1;
 }
 
@@ -857,17 +1351,38 @@ message SignInMethodsRequest {
   string profile = 1;
   // Provider specification name to filter by, or empty for all specs.
   string spec = 2;
+  // Configured provider to connect, or empty. Given, the methods are the ways to connect that provider, needs_name says which ways
+  // already connect one of its accounts, and spec defaults to the provider's kind.
+  string provider = 3;
+  // Account of provider to connect again, or empty. Given, only the ways that connect that account again are listed: sign-ins for an
+  // account that signs in, key ways for one that holds a key, and never a way that saves to a provider of another kind.
+  string account = 4;
 }
 
-// Sign-in flow the server runs for a provider kind.
+// What a way to connect a provider does.
+enum SignInKind {
+  // Not known.
+  SIGN_IN_KIND_UNSPECIFIED = 0;
+  // A sign-in: in a browser, with a code, or with what the computer icebath runs on has.
+  SIGN_IN_KIND_SIGN_IN = 1;
+  // An API key the user pastes, checked with the provider before it is saved, or a key of a plan of the provider's own with what that
+  // plan needs beside it.
+  SIGN_IN_KIND_API_KEY = 2;
+  // An environment variable of the profile that holds the key.
+  SIGN_IN_KIND_KEY_ENV = 3;
+}
+
+// A way to connect a provider kind, run on the server by StartSignIn.
 message SignInMethod {
   // Provider kind the method signs in to.
   string spec = 1;
   // Name StartSignIn takes the method by.
   string name = 2;
+  // Title shown for the method.
   string title = 3;
+  // Short description shown with the title.
   string about = 4;
-  // Flow type the method is chosen by: "oauth", or a type of the provider kind's own.
+  // Flow type the method is chosen by: "oauth", "api-key", "key-env", or a type of the provider kind's own.
   string type = 5;
   // Provider kind that owns the flow when spec reaches it through another kind. The signed-in account is saved to a provider of that kind.
   string through = 6;
@@ -883,9 +1398,23 @@ message SignInMethod {
   map<string, string> shared = 11;
   // True when the server cannot run the method, which stands only for the elsewhere instructions. StartSignIn refuses it with them.
   bool outside = 12;
+  // True when the method signs in with what the computer icebath runs on has: another program's sign-in, a program it runs there, or
+  // credential files or profiles it finds there. A client on another computer tells the user it uses that computer, not theirs.
+  bool reads_computer = 13;
+  // True when the method may end with the browser coming back to a loopback address (SignInStep.redirect), which a client on another
+  // computer relays or has the user paste.
+  bool loopback = 14;
+  // True when the method asks for a file, such as a key file (SignInStep.file).
+  bool asks_file = 15;
+  // True when the provider of the request already has an account connected this way, so a client asks for a title of the new account
+  // (StartSignInRequest.title). Without one, the account is titled after the identity it signs in as, or after the way with a number.
+  bool needs_name = 16;
+  // What the method does.
+  SignInKind kind = 17;
 }
 
 message SignInMethodsResponse {
+  // Methods in the order a client offers them.
   repeated SignInMethod methods = 1;
 }
 
@@ -901,21 +1430,31 @@ message StartSignInRequest {
   string method = 4;
   // Provider settings and flow options by name, such as "base_url" for a provider the sign-in adds, or "browser".
   map<string, string> settings = 5;
-  // True when the user's browser is not on the server's computer, so the flow gives manual steps instead of expecting the browser's
-  // redirect to reach it.
+  // True when the user's browser is not on the server's computer. Without relay, the flow then gives manual steps instead of
+  // expecting the browser's return to reach it. A connection from another computer counts as remote without it.
   bool remote = 6;
   // How long each wait of the flow lasts, such as the wait for the browser, in seconds. Zero keeps the wait the flow sets itself.
   double timeout_seconds = 7;
-  // True when the caller is a terminal command the user stops with ctrl+c, which the flow's waiting lines then say.
-  bool terminal = 8;
   // Existing account to sign in again, or empty to save a new account (or the account the signed-in identity already has).
   string account = 9;
   // Display title for a new account, or empty for the signed-in identity.
   string title = 10;
+  // True when the client does the steps that need the user's computer: it opens the link of every step that sets open in the user's
+  // browser, catches the browser's return at the redirect of every step that sets one on the user's computer and hands it to
+  // AnswerSignIn.relayed, and answers a question that sets file with a file of the user's computer. The flow then runs as for a browser
+  // on the server's computer wherever the user is.
+  bool relay = 11;
+  // True when the client knows it runs on the server's computer, such as one that reached the server at an address of that computer
+  // other than a loopback one. Ignored when remote is set.
+  bool here = 12;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 13;
 }
 
 // Why a sign-in flow ended without an account.
 enum SignInFailure {
+  // Not a failure.
   SIGN_IN_FAILURE_UNSPECIFIED = 0;
   // The sign-in failed for the reason error gives.
   SIGN_IN_FAILURE_FAILED = 1;
@@ -925,25 +1464,29 @@ enum SignInFailure {
   SIGN_IN_FAILURE_UNREACHABLE = 3;
   // A code or link of the flow ran out before it was used.
   SIGN_IN_FAILURE_EXPIRED = 4;
-  // A newer sign-in to the same provider took its place.
+  // A newer sign-in to the same provider replaced it.
   SIGN_IN_FAILURE_REPLACED = 5;
   // The sign-in worked and the account could not be saved.
   SIGN_IN_FAILURE_UNSAVED = 6;
 }
 
-// Single step event in a provider sign-in flow.
+// Single step event in a provider sign-in flow. The first step of every flow carries its ID and nothing else.
 message SignInStep {
   // Sign-in flow ID referenced by AnswerSignIn and CancelSignIn.
   string id = 1;
+  // Lines the flow says, in order.
   repeated string say = 2;
-  // Verification URL and optional user code.
+  // Verification or sign-in URL.
   string link = 3;
+  // User code to enter at link, or empty.
   string code = 4;
-  // Prompt text for the user. Input is masked when secret is true.
+  // Question for the user, answered with AnswerSignIn.text and question.
   string ask = 5;
+  // True when the answer to ask is secret, so a client masks it.
   bool secret = 6;
   // Loopback address on the server's computer the sign-in redirects the browser to, sent with the link that names it. A browser that
-  // cannot reach it ends on an address that does not load, which the user pastes for AnswerSignIn.pasted.
+  // cannot reach it ends on an address that does not load, which the user pastes for AnswerSignIn.pasted, or which a relaying client
+  // catches on the user's computer at the same address and hands to AnswerSignIn.relayed.
   string redirect = 7;
   // True on the last step. A flow that ended without an account sets failure, error, and advice, and one that saved an account sets
   // provider, account, and identity. No step carries a credential.
@@ -952,8 +1495,10 @@ message SignInStep {
   string error = 9;
   // Signed-in identity, such as an email address, or empty when the flow learned none.
   string identity = 11;
-  // Current prompt sequence number for discarding stale answers.
+  // Number of the question ask opens, which AnswerSignIn.question names, so an answer to a question that closed is never taken for the
+  // next one. Zero on a step that asks nothing.
   int32 question = 12;
+  // Why the sign-in ended without an account.
   SignInFailure failure = 13;
   // What to tell the user about the failure and what to do next, one line each.
   repeated string advice = 14;
@@ -965,25 +1510,57 @@ message SignInStep {
   bool added = 17;
   // True when account existed before and was signed in again.
   bool again = 18;
+  // True when the flow asks the client to open link in the user's browser now. A client opens each such link once, and one that cannot
+  // open a browser shows the link. The server never opens a browser itself.
+  bool open = 19;
+  // True when the question asks for a file: the answer is the file's whole contents, as they are when they are UTF-8 text and in
+  // standard base64 otherwise, or a path on the server's computer. A client on the user's computer may offer to pick a file there and
+  // send its contents. The contents are secret: a client never shows them.
+  bool file = 20;
+  // True on a step with redirect when the client is to catch the browser's return there on the user's computer and hand it to
+  // AnswerSignIn.relayed: the request set relay and the user's browser is on another computer than the server. The client listens at
+  // the host and port of redirect, over TLS when it uses https, answers the browser with AnswerSignInResponse.page, and stops when the
+  // stream ends or a later step names another redirect. A client that cannot listen at that address, such as one whose computer already
+  // uses the port, has the user paste the address the browser ended on instead (AnswerSignIn.pasted).
+  bool relay = 21;
 }
 
 message AnswerSignInRequest {
   // Target profile. Defaults to the active profile when empty.
   string profile = 1;
+  // Sign-in flow ID, from the first step.
   string id = 2;
-  // User text answer to the prompt.
+  // Answer to the open question: what the user typed, or for a question with file set, the file's whole contents, in standard base64
+  // when they are not UTF-8 text, or a path on the server's computer.
   string text = 3;
-  // Final redirect URL pasted by a remote user.
+  // The address the browser ended on, as the user pasted it, even when that address did not load. It answers the open question when
+  // the flow asks for the address itself, and otherwise goes to the loopback listener the flow waits at, which refuses it with
+  // InvalidArgument when it carries another state than the link the flow sent, or none.
   string pasted = 4;
-  // Prompt sequence number being answered.
+  // Number of the question answered (SignInStep.question), or zero for whichever question is open.
   int32 question = 5;
+  // The browser's return a relaying client caught at the step's redirect on the user's computer: the whole address it asked for, or
+  // its path and query. The response carries the page to answer the browser with.
+  string relayed = 6;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 7;
 }
 
-message AnswerSignInResponse {}
+// The answer to a relayed browser return: the page for the browser, and whether the flow took the return.
+message AnswerSignInResponse {
+  // For relayed: the page to answer the browser with, as HTML: signed in, failed, or no longer waiting.
+  string page = 1;
+  // For relayed: true when the flow took this return as its answer. A return that came after the flow had its answer or stopped
+  // waiting is not taken, and its page says what the flow went on with. A return that carries another state than the link the flow
+  // sent, or none, is not taken either, and its page says it belongs to another sign-in.
+  bool accepted = 2;
+}
 
 message CancelSignInRequest {
   // Target profile. Defaults to the active profile when empty.
   string profile = 1;
+  // Sign-in flow ID, from the first step.
   string id = 2;
 }
 

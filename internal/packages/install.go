@@ -55,7 +55,7 @@ func (h *Packages) located(p *Package, l *lockfile, target string, opts locating
 	if v, ok := l.version(p.Name); ok {
 		version = &v
 	}
-	// Another installation's selection may be on top; this installation's own pin can still be in the history.
+	// Another installation's selection may be on top, while this installation's own pin can still be in the history.
 	f = f.pinned(p.Name, version, l.identity(p.Name, target))
 	got, ok := f.get(p.Name)
 	if !ok || !f.installed(p.Name, s.root, nil, nil) {
@@ -144,7 +144,7 @@ func (h *Packages) installed(p *Package, outdated bool) (*Installed, error) {
 // UVLauncher returns the installed uv or uvx binary path, or "" if uv is not installed.
 func (h *Packages) UVLauncher(name string) (string, error) {
 	if name != "uv" && name != "uvx" {
-		return "", fmt.Errorf("%s is not a uv launcher; specify uv or uvx", name)
+		return "", fmt.Errorf("%s is not a uv launcher. Name uv or uvx.", name)
 	}
 	p, err := h.Package(UV)
 	if err != nil {
@@ -177,9 +177,9 @@ func (h *Packages) LazyAllowed(cfg *config.Config) bool {
 
 // refuseLazy records and returns an error when on-demand installation is disabled.
 func refuseLazy(ctx context.Context, name, what string, listed bool) *InstallError {
-	remedy := "Enable Download when needed in /programs."
+	remedy := "Turn on Download when needed (" + packagesconfig.LazyInstalls + ")."
 	if listed {
-		remedy = "Enable Download when needed in /programs, or install " + name + " there."
+		remedy = "Turn on Download when needed (" + packagesconfig.LazyInstalls + "), or install it with /programs install " + name + "."
 	}
 	err := Failure(name, "Requires "+what+", and on-demand downloads are disabled.", remedy)
 	receiptOf(ctx).refuse(err.Error())
@@ -230,7 +230,8 @@ func pinnedSize(archives Archives) int64 {
 func agreeTo(ctx context.Context, name, program, about string) error {
 	ask, _ := ctx.Value(consentKey{}).(Consent)
 	if ask == nil {
-		err := Failure(name, "Requires "+program+", and no consent handler is available to approve the download.", "Install "+program+" in /programs.")
+		err := Failure(name, "Requires "+program+", and no consent handler is available to approve the download.",
+			"Install it with /programs install "+program+".")
 		receiptOf(ctx).refuse(err.Error())
 		return err
 	}
@@ -241,7 +242,7 @@ func agreeTo(ctx context.Context, name, program, about string) error {
 type realizing struct {
 	// Progress callback for download, unpack, and verify stages.
 	step func(stage string, done, total int64, label string)
-	// Raw range coverage callback for custom progress UI.
+	// Raw range coverage callback for callers that track download progress themselves.
 	progress Progress
 	// True when the caller already owns the store install lock.
 	held   bool
@@ -258,7 +259,7 @@ type realizing struct {
 func (h *Packages) realize(ctx context.Context, p *Package, l *lockfile, f *facts, s *store, target string, opts realizing) (string, error) {
 	version, pinned := l.version(p.Name)
 	if !pinned && !p.termux(target) {
-		return "", Failure(p.Name, "No version is pinned.", "Pin one under its page in /programs.")
+		return "", Failure(p.Name, "No version is pinned.", "/programs pin "+p.Name+" <version> pins one.")
 	}
 	if reason := p.unavailable(target); reason != "" {
 		return "", Failure(p.Name, fmt.Sprintf("Unsupported on %s: %s", target, reason), "none")
@@ -308,7 +309,8 @@ func (h *Packages) realize(ctx context.Context, p *Package, l *lockfile, f *fact
 		return entry, nil
 	}
 	if len(artifacts) == 0 && !p.termux(target) {
-		return "", Failure(p.Name, fmt.Sprintf("Pinned version %s has no download for %s.", version, target), "Pin another version in /programs.")
+		return "", Failure(p.Name, fmt.Sprintf("Pinned version %s has no download for %s.", version, target),
+			"/programs pin "+p.Name+" <version> pins another version.")
 	}
 	scratch, cleanup, err := s.scratch()
 	if err != nil {
@@ -411,7 +413,7 @@ func installFailure(p *Package, root string, err error) error {
 
 // deniedEntry returns the store entry under root that err was refused on when this user cannot even list it, or "". An elevated
 // install can publish an entry whose permissions leave the user out entirely, and every later rename, read, or launch is then refused
-// however often it is retried; a file another process holds open still lists, so this tells the two apart.
+// however often it is retried. A file another process holds open still lists, so this tells the two apart.
 func deniedEntry(err error, root string) string {
 	if !errors.Is(err, fs.ErrPermission) {
 		return ""
@@ -439,7 +441,7 @@ func deniedEntry(err error, root string) string {
 // deniedRemedy returns the one step that gives this user back a store entry they are locked out of.
 func deniedRemedy(entry string) string {
 	if runtime.GOOS == "windows" {
-		// A single-quoted PowerShell literal passes $ and backticks through; any quote-class character inside is doubled.
+		// A single-quoted PowerShell literal passes $ and backticks through, and any quote-class character inside is doubled.
 		var b strings.Builder
 		b.WriteByte('\'')
 		for _, r := range entry {
@@ -651,9 +653,9 @@ func (o *operation) close() {
 
 // Ensuring configures Ensure.
 type Ensuring struct {
-	// Base environment for the runner and builds; defaults to the profile's spawned environment.
+	// Base environment for the runner and builds, the profile's spawned environment when nil.
 	Base map[string]string
-	// True for user-initiated operations; bypasses LazyInstalls and forces re-verification.
+	// True for user-initiated operations, which bypass LazyInstalls and force re-verification.
 	Explicit bool
 	// Per-stage progress callback.
 	Step func(name, stage string, done, total int64, label string)
@@ -771,7 +773,7 @@ func (h *Packages) Ensure(ctx context.Context, cfg *config.Config, name string, 
 			}
 		}
 	}
-	// Record profile usage for feature-triggered ensures; explicit /programs commands manage choices directly.
+	// Profile usage is recorded for feature-triggered ensures. Explicit operations, such as /programs install, manage choices directly.
 	if opts.op == nil && !chain[len(chain)-1].Internal {
 		h.uses(cfg, name)
 	}

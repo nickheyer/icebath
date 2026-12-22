@@ -46,7 +46,7 @@ func (r *reading) servers() {
 		server.Include = migrate.Texts(dig(entry, "tools", "include"))
 		server.Exclude = migrate.Texts(dig(entry, "tools", "exclude"))
 		if len(table(entry, "sampling")) > 0 {
-			r.setup.Left = append(r.setup.Left, "Sampling configuration for MCP server "+name+" must be configured on the MCP servers page.")
+			r.setup.Left = append(r.setup.Left, "Sampling configuration for MCP server "+name+" must be set again with /settings tools.mcp.servers.")
 		}
 		r.add(migrate.ServerThing(server, r.from("mcp", "servers", name), "mcp-servers"))
 	}
@@ -127,8 +127,8 @@ func (r *reading) cron() {
 		r.keepPath("cron-jobs", store, "cron-store", "Cron store archive")
 	}
 	if read > 0 {
-		r.setup.Notes = append(r.setup.Notes, "Imported jobs are paused to prevent duplicate runs while OpenClaw is active. Resume them on "+
-			"the Scheduled jobs page after stopping OpenClaw.")
+		r.setup.Notes = append(r.setup.Notes, "Imported jobs are paused to prevent duplicate runs while OpenClaw is active. Resume each with "+
+			"/cron resume <job> after stopping OpenClaw.")
 	}
 }
 
@@ -253,7 +253,8 @@ func (r *reading) pacing(delay map[string]any) {
 func (r *reading) gateway() {
 	r.kept("gateway-config", "gateway", "gateway-config.json", "Gateway configuration")
 	if migrate.Text(dig(r.settings, "gateway", "auth", "token")) != "" {
-		r.setup.Left = append(r.setup.Left, "OpenClaw gateway auth token is not imported; icebath uses its own server key on the Server page.")
+		r.setup.Left = append(r.setup.Left, "OpenClaw gateway auth token is not imported. icebath uses its own server password, which /server "+
+			"shows.")
 	}
 }
 
@@ -359,7 +360,7 @@ func (r *reading) deep() {
 	}
 	for _, app := range []string{"msteams", "nostr", "twitch", "imessage"} {
 		if len(table(channels, app)) > 0 {
-			r.setup.Left = append(r.setup.Left, "Configure the "+app+" integration again on the Chat apps page.")
+			r.setup.Left = append(r.setup.Left, "Configure the "+app+" integration again with /chatapps.")
 		}
 	}
 	if discord := table(channels, "discord"); discord != nil {

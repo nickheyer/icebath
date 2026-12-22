@@ -107,7 +107,7 @@ func TestCommandsSetFromAChatNeverChangeWhoReachesTheBot(t *testing.T) {
 	host := runs.New(cfg, nil, &sessions.Registry{}, nil)
 	t.Cleanup(func() { host.Close() })
 	host.Register(fronting{allowance: runs.Allowance{Platform: "telegram"}})
-	driver := agent.Drives(host)
+	driver := driving(agent, host)
 	group := held(access.Group, "user-a")
 	member := tools.Author{ID: "user-a", Name: "User A"}
 	reply, err := driver.Drive(ctx, &runs.Run{Request: runs.Request{Profile: "default", Session: group, Text: "/pairing add telegram user-b",
@@ -166,7 +166,7 @@ func TestCommandsNobodyAnswersForRunOnlySkillCommands(t *testing.T) {
 		t.Fatal(err)
 	}
 	sender := tools.Author{ID: "user-a", Name: "User A"}
-	driver := agent.Drives(nil)
+	driver := driving(agent, nil)
 	for who, author := range map[string]tools.Author{"a sender nobody answers for": sender, "a sender with a name and no ID": {Name: "User B"}} {
 		before := ran.skilled.Load()
 		reply, err := driver.Drive(ctx, &runs.Run{Request: runs.Request{Profile: "default", Source: "loop", Session: id, Text: "/setup use x",
@@ -197,7 +197,7 @@ func TestCommandsNobodyAnswersForRunOnlySkillCommands(t *testing.T) {
 	host := runs.New(cfg, nil, &sessions.Registry{}, nil)
 	t.Cleanup(func() { host.Close() })
 	host.Register(fronting{session: id, allowance: runs.Allowance{Platform: "chatapp-a", Commands: []string{"help", "whoami", "setup"}}})
-	driver = agent.Drives(host)
+	driver = driving(agent, host)
 	if _, err := driver.Drive(ctx, &runs.Run{Request: runs.Request{Profile: "default", Source: "batch", Directory: t.TempDir(), Asked: id,
 		Text: "/setup use x", Author: sender, Unattended: true}}); err != nil {
 		t.Fatal(err)
@@ -256,7 +256,7 @@ func TestBackgroundTasksRunAsWhoeverAskedForThem(t *testing.T) {
 	commands := slash.New()
 	var stores *sessions.Registry
 	agent, cfg, _, wires, id := chattingOver(t, commands, func(_ *config.Config, registry *sessions.Registry) { stores = registry })
-	// A task starts only on a model that can be reached, so the provider gets a transport; the runs are handed over and never driven.
+	// A task starts only on a model that can be reached, so the provider gets a transport. The runs are handed over and never driven.
 	wires.Register(&taped{})
 	host := runs.New(cfg, nil, stores, nil)
 	t.Cleanup(func() { host.Close() })
@@ -288,7 +288,7 @@ func TestAScheduledApproveAnswersNoPrompt(t *testing.T) {
 	t.Cleanup(func() { host.Close() })
 	host.Register(botLimits{teammate: []string{"approve"}})
 	host.Register(fronting{allowance: runs.Allowance{Platform: "chatapp-a"}})
-	driver := agent.Drives(host)
+	driver := driving(agent, host)
 	ctx := context.Background()
 
 	openPrompt := func(key string) (<-chan error, func()) {

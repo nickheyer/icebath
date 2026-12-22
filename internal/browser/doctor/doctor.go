@@ -33,11 +33,11 @@ func (c checks) image(_ context.Context, cfg *config.Config) ([]doctor.Finding, 
 		return []doctor.Finding{{Status: doctor.Good, Text: "Browser uses the image-pinned Chromium", Detail: shipped}}, nil
 	}
 	return []doctor.Finding{{Status: doctor.Warn, Text: "Browser does not match the image-pinned Chromium", Detail: runs,
-		Fix: "Clear Program in /browser to use the image's Chromium.", Key: "other",
+		Fix: "Clear " + browserconfig.ExecutablePath + " to use the image's Chromium.", Key: "other",
 		Repair: func(context.Context) (string, error) {
 			if err := cfg.Set(browserconfig.ExecutablePath, ""); err != nil {
 				return "", err
 			}
-			return "Cleared Program in /browser to use the image's Chromium.", nil
+			return "Cleared " + browserconfig.ExecutablePath + " to use the image's Chromium.", nil
 		}}}, nil
 }

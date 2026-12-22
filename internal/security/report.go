@@ -14,6 +14,7 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Report contains the results of a profile security audit.
@@ -34,7 +35,7 @@ type Ran struct {
 	Online bool   `json:"online,omitempty"`
 	// Looked summarizes what the check inspected.
 	Looked string `json:"looked,omitempty"`
-	// Failure and Skipped record why a check failed or was skipped; both are "" when it succeeded.
+	// Failure and Skipped record why a check failed or was skipped, both empty when it ran.
 	Failure string `json:"failure,omitempty"`
 	Skipped string `json:"skipped,omitempty"`
 	// Findings is the number of findings reported by the check.
@@ -52,6 +53,9 @@ type Found struct {
 	Title      string   `json:"title"`
 	About      string   `json:"about,omitempty"`
 	Fix        string   `json:"fix,omitempty"`
+	// Slash and Setting are the slash command and the setting key that fix the issue (Finding.Slash, Finding.Setting).
+	Slash   string `json:"slash,omitempty"`
+	Setting string `json:"setting,omitempty"`
 	// Repairs describes the automatic fix, or "" if manual remediation is required.
 	Repairs string `json:"repairs,omitempty"`
 	// Dismissed excludes the finding from failure thresholds and counts.
@@ -97,7 +101,7 @@ func (r Report) Find(word string) (Found, error) {
 	word = strings.TrimSpace(word)
 	if n, err := strconv.Atoi(strings.TrimPrefix(word, "#")); err == nil {
 		if n < 1 || n > len(r.Findings) {
-			return Found{}, fmt.Errorf("The report lists %d findings; %d is out of range.", len(r.Findings), n)
+			return Found{}, fmt.Errorf("The report lists %s, so it has no finding %d.", strs.Count(len(r.Findings), "finding"), n)
 		}
 		return r.Findings[n-1], nil
 	}
@@ -131,7 +135,7 @@ func save(cfg *config.Config, report Report) error {
 		return err
 	}
 	if err := fsx.Write(reportPath(cfg), data, 0o600); err != nil {
-		return fmt.Errorf("failed to save security audit report: %w", err)
+		return fmt.Errorf("Failed to save the security audit report: %w", err)
 	}
 	return nil
 }

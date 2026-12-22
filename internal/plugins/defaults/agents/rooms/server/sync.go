@@ -752,12 +752,9 @@ func (v *Verbs) take(ctx context.Context, cfg *config.Config, local string, body
 			result.Authority, result.Epoch = own.Authority, own.Epoch
 			return result
 		}
-		// Shed local room state after revoking remote seats when replacing a demoted host room with a replica.
+		// Revoke remote seats before Ingest replaces the demoted host room with a replica. Ingest sheds the local room state in the
+		// transaction that writes the replica, so no reader sees the room missing in between.
 		if err := v.runtime.Recall(ctx, own.ID); err != nil {
-			result.Error = worded(err)
-			return result
-		}
-		if err := v.store.Shed(ctx, own.ID); err != nil {
 			result.Error = worded(err)
 			return result
 		}

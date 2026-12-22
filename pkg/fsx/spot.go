@@ -39,7 +39,7 @@ func Place(path string) Spot {
 }
 
 // In reports whether p names root or lies inside it, comparing every form of p with every form of root, and the existing entries above p
-// with those above root by identity where the names below them nest. It answers what Covers answers for the two paths.
+// with those above root by identity where the names below them nest. It answers what covers answers for the two paths.
 func (p Spot) In(root Spot) bool {
 	for _, form := range p.forms {
 		for _, base := range root.forms {

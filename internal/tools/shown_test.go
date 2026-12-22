@@ -119,8 +119,9 @@ func TestShownArgumentsNeverLeakThroughAShownThatMisbehaves(t *testing.T) {
 	}
 }
 
-// TestShowSetsTheArgumentsAPersonSees verifies Registry.Show populates and clears ToolCall.Shown on a cloned
-// message without mutating the input, and returns the original message pointer when no fields change.
+// TestShowSetsTheArgumentsAPersonSees verifies Registry.Show populates and clears ToolCall.Shown on a cloned message without mutating
+// the input, returns the original message pointer when no fields change, and sends a tool result out on a clone carrying its typed
+// result.
 func TestShowSetsTheArgumentsAPersonSees(t *testing.T) {
 	var r Registry
 	r.Register(declares{{Name: "browser_exec", Shown: hidePassword}, {Name: "terminal"}})
@@ -158,14 +159,16 @@ func TestShowSetsTheArgumentsAPersonSees(t *testing.T) {
 			t.Errorf("input call %s Shown mutated to %q", call.GetId(), call.GetShown())
 		}
 	}
-	for name, m := range map[string]*sessionsv1.Message{
-		"unmasked calls": {Role: sessionsv1.Role_ROLE_ASSISTANT, ToolCalls: []*sessionsv1.ToolCall{{Name: "terminal", Arguments: plain},
-			{Name: "browser_exec", Arguments: unmasked}}},
-		"tool output": {Role: sessionsv1.Role_ROLE_TOOL, ToolName: "browser_exec", Text: typedPassword},
-	} {
-		if r.Show(nil, m) != m {
-			t.Errorf("%s: Show() unnecessarily cloned message", name)
-		}
+	unmaskedCalls := &sessionsv1.Message{Role: sessionsv1.Role_ROLE_ASSISTANT, ToolCalls: []*sessionsv1.ToolCall{{Name: "terminal",
+		Arguments: plain}, {Name: "browser_exec", Arguments: unmasked}}}
+	if r.Show(nil, unmaskedCalls) != unmaskedCalls {
+		t.Error("unmasked calls: Show() unnecessarily cloned message")
+	}
+	// A tool result goes out with its typed result on a clone, its own text untouched.
+	output := &sessionsv1.Message{Role: sessionsv1.Role_ROLE_TOOL, ToolName: "browser_exec", Text: typedPassword}
+	if typedOutput := r.Show(nil, output); typedOutput == output || typedOutput.GetResult() == nil || typedOutput.GetText() != typedPassword ||
+		output.GetResult() != nil {
+		t.Errorf("tool output: Show() = %v, want a clone with its typed result and the same text, the input unchanged", typedOutput)
 	}
 	if r.Show(nil, nil) != nil {
 		t.Error("Show(nil) != nil")

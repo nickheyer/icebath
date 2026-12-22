@@ -34,7 +34,7 @@ func (c checks) signin(_ context.Context, cfg *config.Config) ([]doctor.Finding,
 	signin, found, err := c.accounts.Kept(cfg)
 	if err != nil {
 		return []doctor.Finding{{Status: doctor.Fail, Text: "The Spotify sign-in can't be read", Detail: doctor.Said(err), Key: "unread",
-			Fix: "Sign in to Spotify again in /spotify to rewrite credentials."}}, nil
+			Fix: "Sign in to Spotify again with /spotify signin to rewrite credentials."}}, nil
 	}
 	clientSet := strings.TrimSpace(cfg.GetString(spotifyconfig.ClientID)) != ""
 	if !found {
@@ -46,23 +46,23 @@ func (c checks) signin(_ context.Context, cfg *config.Config) ([]doctor.Finding,
 				Detail: cfg.GetString(spotifyconfig.Redirect), Fix: why, Key: "redirect"}}, nil
 		}
 		return []doctor.Finding{{Status: doctor.Note, Text: "A Spotify Client ID is set, but the profile is not signed in",
-			Fix: "Sign in to Spotify in /spotify so the agent can use it.", Key: "signed_out"}}, nil
+			Fix: "Sign in to Spotify with /spotify signin so the agent can use it.", Key: "signed_out"}}, nil
 	}
 	var out []doctor.Finding
 	switch {
 	case signin.Refused != "":
 		out = append(out, doctor.Finding{Status: doctor.Fail, Text: "Spotify stopped accepting the profile's sign-in", Detail: signin.Refused,
-			Fix: "Sign in to Spotify again in /spotify.", Key: "refused"})
+			Fix: "Sign in to Spotify again with /spotify signin.", Key: "refused"})
 	case signin.Refresh == "" && time.Now().After(signin.Expires):
 		out = append(out, doctor.Finding{Status: doctor.Fail, Text: "The Spotify sign-in expired and can't renew",
-			Fix: "Sign in to Spotify again in /spotify.", Key: "expired"})
+			Fix: "Sign in to Spotify again with /spotify signin.", Key: "expired"})
 	case signin.Refresh == "":
 		out = append(out, doctor.Finding{Status: doctor.Warn, Text: "The Spotify sign-in cannot auto-renew and will expire with its access token",
-			Detail: account.Expiry(signin), Fix: "Sign in to Spotify again in /spotify to obtain a refresh token.", Key: "no_refresh"})
+			Detail: account.Expiry(signin), Fix: "Sign in to Spotify again with /spotify signin to obtain a refresh token.", Key: "no_refresh"})
 	}
 	if missing := account.Missing(signin); len(missing) > 0 {
 		out = append(out, doctor.Finding{Status: doctor.Warn, Text: "The Spotify sign-in is missing permissions required by the tools",
-			Detail: strings.Join(missing, ", "), Fix: "Sign in to Spotify again in /spotify to grant them, and check Permissions.",
+			Detail: strings.Join(missing, ", "), Fix: "Sign in to Spotify again with /spotify signin to grant them, and check " + spotifyconfig.Scopes + ".",
 			Key: "scopes"})
 	}
 	if len(out) == 0 {
@@ -97,7 +97,7 @@ func (c checks) answer(ctx context.Context, cfg *config.Config) ([]doctor.Findin
 	}
 	if failure, ok := errors.AsType[*credentials.AuthError](err); ok && failure.Relogin {
 		return []doctor.Finding{{Status: doctor.Fail, Text: "The Spotify sign-in no longer renews", Detail: failure.Message,
-			Fix: "Sign in to Spotify again in /spotify.", Key: "renewal"}}, nil
+			Fix: "Sign in to Spotify again with /spotify signin.", Key: "renewal"}}, nil
 	}
 	return []doctor.Finding{{Status: doctor.Warn, Text: "Could not query Spotify", Detail: doctor.Said(err),
 		Fix: "Check the profile's internet connection or proxy.", Key: "unreached"}}, nil

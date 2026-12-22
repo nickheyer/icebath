@@ -95,11 +95,11 @@ func TestQuotaHoldUnderTheFakeClock(t *testing.T) {
 		if !changed || !hold.Since.Equal(now) {
 			t.Fatalf("initial hold %+v, changed=%v", hold, changed)
 		}
-		// Matching provider and main-model jobs are blocked; unrelated providers are not.
+		// Matching provider and main-model jobs are blocked, and unrelated providers are not.
 		if book.Holding("openai", now) == nil || book.Holding("", now) == nil || book.Holding("anthropic", now) != nil {
 			t.Fatal("Holding matched unexpected providers")
 		}
-		// Shorter delays do not shorten existing delays; longer delays extend them.
+		// Shorter delays do not shorten existing delays, and longer delays extend them.
 		if _, changed := book.Hold(Hold{Provider: "openai", Until: now.Add(time.Hour), Job: "b2"}, now); changed || book.Of("openai").Job != "a1" {
 			t.Fatal("shorter delay overwrote existing entry")
 		}
@@ -107,7 +107,7 @@ func TestQuotaHoldUnderTheFakeClock(t *testing.T) {
 		if held, changed := book.Hold(Hold{Provider: "openai", Until: later, Job: "c3"}, now); !changed || !held.Until.Equal(later) || !held.Main {
 			t.Fatalf("extended delay: %+v, changed=%v", held, changed)
 		}
-		// Non-main provider holds do not block main-model jobs; Active returns holds soonest-first.
+		// Non-main provider holds do not block main-model jobs, and Active returns holds soonest-first.
 		book.Hold(Hold{Provider: "groq", Until: now.Add(30 * time.Minute)}, now)
 		if book.Holding("groq", now) == nil || len(book.Active(now)) != 2 || book.Active(now)[0].Provider != "groq" {
 			t.Fatal("Active holds not sorted soonest first")

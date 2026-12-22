@@ -29,6 +29,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/tools"
 	"github.com/nickheyer/icebath/v2/internal/transport"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
+	"github.com/nickheyer/icebath/v2/pkg/lang"
 	"github.com/nickheyer/icebath/v2/pkg/rpcerr"
 )
 
@@ -58,7 +59,37 @@ func (s *service) Search(ctx context.Context, request *sessionsv1.SearchRequest)
 	if err != nil {
 		return nil, failure(err)
 	}
+	s.attributed(ctx, store, profile, hits)
 	return &sessionsv1.SearchResponse{Hits: hits, Profile: profile}, nil
+}
+
+// attributed fills who runs the session of each hit and the title of the tool whose result a hit is in, reading the sessions in one
+// store read. A session that cannot be read leaves its hits without an owner, which a client takes as nobody running it.
+func (s *service) attributed(ctx context.Context, store sessions.Store, profile string, hits []*sessionsv1.Hit) {
+	if len(hits) == 0 {
+		return
+	}
+	ids := make([]string, 0, len(hits))
+	for _, hit := range hits {
+		ids = append(ids, hit.GetSessionId())
+	}
+	owners := map[string]*sessionsv1.Owner{}
+	if listed, err := store.Sessions(ctx, ids); err == nil {
+		for _, session := range listed {
+			if session.GetProfile() == profile && session.GetOwner().GetProcess() != "" {
+				owners[session.GetId()] = session.GetOwner()
+			}
+		}
+	}
+	said := lang.Of(ctx)
+	for _, hit := range hits {
+		hit.Owner = owners[hit.GetSessionId()]
+		if name := hit.GetToolName(); name != "" && s.tools != nil {
+			if def, ok := s.tools.Def(name); ok {
+				hit.ToolTitle = said.Copy("tool:"+def.Name+":title", def.Label())
+			}
+		}
+	}
 }
 
 // scopedID resolves ref within profile to a session ID, returning ref unchanged if not found.
@@ -97,6 +128,16 @@ func (s *service) RefreshPrompts(ctx context.Context, request *sessionsv1.Refres
 	if err != nil {
 		return nil, err
 	}
+	key := request.GetRequestId()
+	return s.refreshed.Once(ctx, alike(cfg.Profile(), request), key, func() (*sessionsv1.RefreshPromptsResponse, error) {
+		return s.refreshPrompts(lasting(ctx, key), store, cfg, request)
+	})
+}
+
+// refreshPrompts marks the session request names, or every session of cfg's profile, to rebuild its system prompt, as RefreshPrompts
+// does.
+func (s *service) refreshPrompts(ctx context.Context, store sessions.Store, cfg *config.Config,
+	request *sessionsv1.RefreshPromptsRequest) (*sessionsv1.RefreshPromptsResponse, error) {
 	profile := cfg.Profile()
 	id := request.GetSessionId()
 	if id == "" {
@@ -135,6 +176,16 @@ func (s *service) RepairPrompts(ctx context.Context, request *sessionsv1.RepairP
 	if err != nil {
 		return nil, err
 	}
+	key := request.GetRequestId()
+	return s.repaired.Once(ctx, alike(cfg.Profile(), request), key, func() (*sessionsv1.RepairPromptsResponse, error) {
+		return s.repairPrompts(lasting(ctx, key), store, cfg, request)
+	})
+}
+
+// repairPrompts checks, and with apply clears, the damaged stored prompts of the session request names or of cfg's profile, as
+// RepairPrompts does.
+func (s *service) repairPrompts(ctx context.Context, store sessions.Store, cfg *config.Config,
+	request *sessionsv1.RepairPromptsRequest) (*sessionsv1.RepairPromptsResponse, error) {
 	profile := cfg.Profile()
 	request = proto.Clone(request).(*sessionsv1.RepairPromptsRequest)
 	request.Profile = profile

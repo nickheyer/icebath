@@ -5,7 +5,7 @@ import (
 	vaultconfig "github.com/nickheyer/icebath/v2/internal/vault/config"
 )
 
-// Name is the Bitwarden store, config section, and subcommand name.
+// Name is the Bitwarden store and its config section name.
 const Name = "bitwarden"
 
 // Config keys of the store settings: secrets.<Name> and the settings under it.
@@ -24,7 +24,7 @@ const (
 	EncryptedStale = Encrypted + ".max_stale_seconds"
 )
 
-// EncryptedTitle is the UI and config section title for the offline secret cache.
+// EncryptedTitle is the title of the offline secret cache section.
 const EncryptedTitle = "Offline copy"
 
 // Setting key and default environment variable name for the Bitwarden access token.
@@ -33,8 +33,12 @@ const (
 	DefaultTokenEnv = "BWS_ACCESS_TOKEN"
 )
 
-// Environment variable read by bws for custom or regional Bitwarden server URLs.
+// ServerURLEnv is the variable bws reads the server URL from when the store sets none, such as from the profile's keys file.
 const ServerURLEnv = "BWS_SERVER_URL"
+
+// TokenHelp says where to make an access token and what it looks like.
+const TokenHelp = "A machine account access token, created in the Bitwarden web app under Secrets Manager › Machine accounts › " +
+	"Access tokens. Bitwarden shows it once, and it starts with 0."
 
 // Config keys for Bitwarden Password Manager as a vault autofill source.
 var (

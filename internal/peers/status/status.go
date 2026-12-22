@@ -49,7 +49,8 @@ func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 				Secret: ask.Config.Getenv(peers.KeyVariable(peer.Name))})
 		} else {
 			each.Mark = status.Warn
-			each.Notes = append(each.Notes, "Missing API key. Enter its profile key on the Peers screen.")
+			each.Notes = append(each.Notes, "Missing API key. Save it with /peers set "+peer.Name+" --key <key> in your icebath client, "+
+				"or add "+peers.KeyVariable(peer.Name)+" to the profile's .env file.")
 		}
 		if needs := r.peers.Needs(ask.Config, peer.Name); len(needs) > 0 {
 			each.Notes = append(each.Notes, strs.Full("Used by "+strs.And(needs)))

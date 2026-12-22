@@ -358,8 +358,9 @@ const (
 	eventName = 256
 )
 
-// boundedMessage returns message as a live event carries it: tool call arguments and tool results larger than eventChars are cut
-// down, so one huge call cannot stall every watcher of the session. A message within the limits is returned as it is.
+// boundedMessage returns message as a live event carries it: tool call arguments, tool results and their typed results larger than
+// eventChars are cut down, so one huge call cannot stall every watcher of the session. A message within the limits is returned as it
+// is.
 func boundedMessage(message *sessionsv1.Message) *sessionsv1.Message {
 	var bounded *sessionsv1.Message
 	edit := func() *sessionsv1.Message {
@@ -382,6 +383,12 @@ func boundedMessage(message *sessionsv1.Message) *sessionsv1.Message {
 		// A result the store already cut for reading keeps the store's counts of the whole text.
 		if !message.GetTruncated() {
 			cut.Truncated, cut.ContentBytes, cut.ContentChars = true, int64(len(text)), int64(utf8.RuneCountInString(text))
+		}
+	}
+	// A typed result too large for an event keeps what places it and says it was cut, and Expand returns the whole one.
+	if result := message.GetResult(); result != nil {
+		if kept := tools.BoundedResult(result, eventChars); kept != result {
+			edit().Result = kept
 		}
 	}
 	if bounded == nil {

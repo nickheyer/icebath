@@ -29,36 +29,44 @@ const TicketSeconds = int32(server.TicketLife / time.Second)
 var TicketPurposes = []string{server.PurposeNativeHTTP, server.PurposeProfileCreate, server.PurposeProfileRegistry, server.PurposeInteractive}
 
 // ErrElsewhere refuses a change to the background service asked from anywhere but this computer.
-var ErrElsewhere = errors.New("The background service of this computer can be changed only from this computer. Run /service in an " +
-	"icebath terminal on it.")
+var ErrElsewhere = errors.New("This computer's background service can be changed only from this computer. Run /service in your " +
+	"icebath client on it.")
 
 // Parked is a profile the server of the settings folder does not serve on this computer, and why.
 type Parked struct {
 	Profile, Why string
 }
 
-// Report is the background service of a settings folder and how a client on this computer reaches the folder's server.
+// Report is the background service of a settings folder and the server that answers for the folder.
 type Report struct {
 	install.Standing
-	// Runtime is what a client observes for the folder, Action what it does next, and Detail why, in sentences.
-	Runtime        client.Observation
+	// Runtime says which server run answers, where it listens and what it serves.
+	Runtime server.Identity
+	// Observed is what a client on this computer observes for the folder's server through its control channel, which points to
+	// another process than the one that answers when that one serves its sessions without sharing them. Action is what such a client
+	// does next, ActReplaceOwner for a server an older icebath left running, and Detail says why in sentences.
+	Observed       client.Observation
 	Action, Detail string
-	Parked         []Parked
+	// UpdatePaused reports that an update to this installation is in progress, which pauses starting anything.
+	UpdatePaused bool
+	Parked       []Parked
 	// SessionZero reports that this process runs elevated in Windows session 0.
 	SessionZero bool
 	// Working says what the server is running now, which stopping or restarting it interrupts, empty when it is idle.
 	Working string
 }
 
-// Look reports the background service and the server of the daemon's settings folder without changing anything.
-func Look(ctx context.Context, d *install.Daemon, cfg *config.Config) Report {
-	report := Report{Standing: d.Look(ctx), Runtime: client.Observe(ctx, d.Dir()), SessionZero: install.SessionZero(),
-		Working: d.Working(ctx)}
-	if report.Action, _ = client.Next(report.Runtime); report.Runtime.Older() {
+// Look reports the daemon's background service for its settings folder and host, the server that answers for the folder, and what a
+// client on this computer observes for the folder's server, without changing anything.
+func Look(ctx context.Context, host *server.Server, d *install.Daemon, cfg *config.Config) Report {
+	observed := client.Observe(ctx, d.Dir())
+	report := Report{Standing: d.Look(ctx), Runtime: host.Identity(), Observed: observed, UpdatePaused: observed.UpdatePaused,
+		SessionZero: install.SessionZero(), Working: d.Working(ctx)}
+	if report.Action, _ = client.Next(observed); observed.Older() {
 		report.Action = ActReplaceOwner
 	}
-	if report.Runtime.Why != nil {
-		report.Detail = report.Runtime.Why.Error()
+	if observed.Why != nil {
+		report.Detail = observed.Why.Error()
 	}
 	for _, name := range cfg.Profiles() {
 		if why := profile.RunsElsewhere(cfg.In(name)); why != "" {
@@ -87,22 +95,20 @@ func (e *TicketError) Error() string {
 	return e.Message
 }
 
-// Ticket mints one single-use ticket for purpose from the server of the settings folder dir. named is the profile the ticket binds,
+// Ticket mints one single-use ticket for purpose: host mints it for a connection a ticket authenticated, with that connection's standing
+// (server.Server.Mint), and the server of the settings folder dir for the server's own process. named is the profile the ticket binds,
 // or nil for own, the profile of the request. An interactive ticket takes no profile. Only the server's own process and a connection
 // a ticket authenticated may ask, as a ticket stands for a process of this account on this computer: a client that signed in with the
 // server password uses the password for its helpers too. The request must already reach the profile it asks for, so a connection bound
 // to one profile never obtains a ticket for another, and a ticket a web front end redeemed for a signed-in person passes that person
 // on to the new ticket instead of becoming one of this account.
-func Ticket(ctx context.Context, cfg *config.Config, dir, purpose string, named *string, own string) (server.TicketAnswer, error) {
+func Ticket(ctx context.Context, host *server.Server, cfg *config.Config, dir, purpose string, named *string, own string) (
+	server.TicketAnswer, error) {
 	var answer server.TicketAnswer
 	caller, ticketed := server.Granted(ctx)
 	if !ticketed && !server.Own(ctx) {
 		return answer, &TicketError{TicketDenied, "Tickets are minted for clients on this computer that connected with a ticket. A client " +
 			"that signed in with the server password uses the password for its helpers too."}
-	}
-	subject := ""
-	if ticketed && strings.HasPrefix(caller.Subject, server.LoginSubjectPrefix) {
-		subject = caller.Subject
 	}
 	if !slices.Contains(TicketPurposes, purpose) {
 		return answer, &TicketError{TicketUnsupported, "The purpose must be one of " + strings.Join(TicketPurposes, ", ") + "."}
@@ -128,13 +134,25 @@ func Ticket(ctx context.Context, cfg *config.Config, dir, purpose string, named 
 	if !server.Reaches(ctx, bound) {
 		return answer, &TicketError{TicketDenied, "This connection does not reach the profile " + bound + "."}
 	}
+	// A ticket this process asked the control channel for would carry the seat of this process, and let a client nothing proves the user
+	// started skip /confirm through its helper, so a ticketed client's helper gets the client's own standing.
+	if ticketed {
+		answer, err := host.Mint(ctx, bound, purpose, scope)
+		switch {
+		case errors.Is(err, server.ErrTicketBinding):
+			return answer, &TicketError{TicketUnserved, "The running icebath server does not serve the profile " + bound + "."}
+		case err != nil:
+			return answer, &TicketError{TicketUnavailable, "The icebath server refused the ticket: " + err.Error()}
+		}
+		return answer, nil
+	}
 	var identity server.Identity
 	if err := server.Query(ctx, dir, server.VerbIdentify, nil, &identity); err != nil {
 		return answer, &TicketError{TicketUnavailable, "No icebath server answers for this settings folder, so no ticket was minted: " +
 			err.Error()}
 	}
 	err := server.Query(ctx, dir, server.VerbTicket, server.TicketAsk{Profile: bound, Instance: identity.Instance, Purpose: purpose,
-		Scope: scope, Subject: subject}, &answer)
+		Scope: scope}, &answer)
 	switch {
 	case err == nil:
 		return answer, nil

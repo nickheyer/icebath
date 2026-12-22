@@ -66,14 +66,14 @@ func (r registrant) Tools() []tools.Def {
 	return []tools.Def{
 		{Name: Edit, Toolset: "video_gen", Title: "Edit video", About: "Edit an existing xAI video", Group: "Videos",
 			Icon: tools.IconEdit, Subject: "prompt", View: generation.VideoTool, ViewKind: tools.ViewMediaVideo,
-			Schema: schema("Edit", "editing", "modify", nil), Handler: r.edit,
+			Schema: schema("Edit", "editing", "modify", nil), Handler: r.edit, Returns: generation.Returned("video"),
 			Check: check, Lacks: lacks, Unfocused: true, Preview: whole},
 		{Name: Extend, Toolset: "video_gen", Title: "Extend video", About: "Extend an existing xAI video", Group: "Videos",
 			Icon: tools.IconEdit, Subject: "prompt", View: generation.VideoTool, ViewKind: tools.ViewMediaVideo,
 			Schema: schema("Extend", "extension", "continue", map[string]any{"duration": extensionDuration(0)}),
 			Dynamic: func(env *tools.Env) map[string]any {
 				return schema("Extend", "extension", "continue", map[string]any{"duration": extensionDuration(r.services.ExtensionLimit(env.Config))})
-			}, Handler: r.extend, Check: check, Lacks: lacks, Unfocused: true, Preview: whole},
+			}, Handler: r.extend, Returns: generation.Returned("video"), Check: check, Lacks: lacks, Unfocused: true, Preview: whole},
 	}
 }
 

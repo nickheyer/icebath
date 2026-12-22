@@ -3,25 +3,53 @@ syntax = "proto3";
 package icebath.gateway.access.v1;
 
 import "google/protobuf/timestamp.proto";
+import "icebath/options/v1/options.proto";
 
 // Manages messaging platform access control for a profile: pending pairing codes, approved users, and blocked users.
 service AccessService {
   // Lists configured messaging apps with access policies, pending pairing codes, approved users, and blocked users.
-  rpc List(ListRequest) returns (ListResponse);
-  // Approves a pending pairing request by ID on a platform or by verification code across platforms.
-  rpc Approve(ApproveRequest) returns (PersonResponse);
-  // Dismisses a pending pairing request and optionally blocks the sender permanently.
-  rpc Deny(DenyRequest) returns (DenyResponse);
-  // Grants direct platform access to a user by platform user ID without a pairing code.
-  rpc Add(PersonRequest) returns (PersonResponse);
-  // Revokes a user's platform access from approved lists and platform-specific configuration lists.
-  rpc Revoke(PersonRequest) returns (RevokeResponse);
-  // Permanently blocks a user on a platform, overriding any allowlist entries.
-  rpc Block(PersonRequest) returns (PersonResponse);
-  // Removes a user from the platform blocklist.
-  rpc Unblock(PersonRequest) returns (PersonResponse);
-  // Clears pending pairing codes for a specific platform or all platforms.
-  rpc Clear(ClearRequest) returns (ClearResponse);
+  rpc List(ListRequest) returns (ListResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Approves a pending pairing request by ID on a platform or by verification code across platforms. A request sent again with the same
+  // request_id gets the first answer and does nothing twice.
+  rpc Approve(ApproveRequest) returns (PersonResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Dismisses a pending pairing request and optionally blocks the sender permanently. A request sent again with the same request_id
+  // gets the first answer and does nothing twice.
+  rpc Deny(DenyRequest) returns (DenyResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Grants direct platform access to a user by platform user ID without a pairing code. A request sent again with the same request_id
+  // gets the first answer and does nothing twice.
+  rpc Add(PersonRequest) returns (PersonResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Revokes a user's platform access from approved lists and platform-specific configuration lists. A request sent again with the same
+  // request_id gets the first answer and does nothing twice.
+  rpc Revoke(PersonRequest) returns (RevokeResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Permanently blocks a user on a platform, overriding any allowlist entries. A request sent again with the same request_id gets the
+  // first answer and does nothing twice.
+  rpc Block(PersonRequest) returns (PersonResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Removes a user from the platform blocklist. A request sent again with the same request_id gets the first answer and does nothing
+  // twice.
+  rpc Unblock(PersonRequest) returns (PersonResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Clears pending pairing codes for a specific platform or all platforms. A request sent again with the same request_id gets the first
+  // answer and does nothing twice.
+  rpc Clear(ClearRequest) returns (ClearResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
 }
 
 // Messaging platform summary for access listings.
@@ -95,6 +123,9 @@ message ApproveRequest {
   string id = 3;
   // Pairing verification code provided by the sender.
   string code = 4;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 5;
 }
 
 message PersonResponse {
@@ -107,6 +138,9 @@ message DenyRequest {
   string id = 3;
   // If true, permanently blocks the sender.
   bool block = 4;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 5;
 }
 
 message DenyResponse {
@@ -120,6 +154,9 @@ message PersonRequest {
   string user = 3;
   // Display name for manually added or blocked users.
   string name = 4;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 5;
 }
 
 message RevokeResponse {
@@ -134,6 +171,9 @@ message ClearRequest {
   string profile = 1;
   // Target platform, or empty to clear all platforms.
   string platform = 2;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 3;
 }
 
 message ClearResponse {

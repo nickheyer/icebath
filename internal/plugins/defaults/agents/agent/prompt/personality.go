@@ -39,7 +39,7 @@ type Personality struct {
 	Definition any
 	// Unexpanded definition preserving ${NAME} placeholders for listings.
 	Written any
-	// Built-in summary shown in listings; empty for user-defined personalities.
+	// Built-in summary shown in listings, or empty for user-defined personalities.
 	about string
 }
 

@@ -50,7 +50,7 @@ type Resettled struct {
 
 // Settle runs unfinished delete or rename cleanup for name again: the session, chat app and feature data a delete removes or a rename
 // moves. Each retry runs under the cross-process profile lock with the profile's work stopped, as the delete or rename did, so nothing
-// writes the data while it moves and no other terminal creates or changes the profile meanwhile. A delete is retried only while no
+// writes the data while it moves and no other icebath process creates or changes the profile meanwhile. A delete is retried only while no
 // profile of that name exists again, so it never removes a newer profile's data.
 func (p *Profiles) Settle(name string, by Asking) (Resettled, error) {
 	canon, err := Canon(name)

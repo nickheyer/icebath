@@ -43,14 +43,14 @@ import (
 )
 
 // newWaitRig builds an isolated Agent with its own running process key over dir.
-// When sessionID is empty it initializes the default profile and creates a new session;
-// otherwise it reopens the existing profile and session as a restarted process.
+// When sessionID is empty it initializes the default profile and creates a new session.
+// Otherwise it reopens the existing profile and session as a restarted process.
 // Calling rig.shut closes the agent, process registration, session host, and config so a subsequent process can take over cleanly.
 func newWaitRig(t *testing.T, dir, sessionID string) *ledgerRig {
 	t.Helper()
 	cfg := config.New(dir)
 	host := sessions.New(cfg, nil)
-	self, err := running.Join(dir, running.Process{Purpose: running.AsCommand})
+	self, err := running.Join(dir, running.Process{Purpose: running.AsEmbedded})
 	if err != nil {
 		t.Fatal(err)
 	}

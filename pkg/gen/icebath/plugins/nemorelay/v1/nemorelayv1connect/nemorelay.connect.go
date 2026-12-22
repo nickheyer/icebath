@@ -26,6 +26,8 @@ const (
 const (
 	// NemoRelayServiceStatusProcedure is the procedure name of the NemoRelayService's Status RPC.
 	NemoRelayServiceStatusProcedure = "/icebath.plugins.nemorelay.v1.NemoRelayService/Status"
+	// NemoRelayServiceWatchProcedure is the procedure name of the NemoRelayService's Watch RPC.
+	NemoRelayServiceWatchProcedure = "/icebath.plugins.nemorelay.v1.NemoRelayService/Watch"
 	// NemoRelayServiceSwitchProcedure is the procedure name of the NemoRelayService's Switch RPC.
 	NemoRelayServiceSwitchProcedure = "/icebath.plugins.nemorelay.v1.NemoRelayService/Switch"
 	// NemoRelayServicePluginsProcedure is the procedure name of the NemoRelayService's Plugins RPC.
@@ -45,58 +47,74 @@ const (
 var (
 	nemoRelayServiceStatusSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_nemorelay_v1_nemorelay_proto.Services().ByName("NemoRelayService").Methods().ByName("Status"),
-			Procedure:  NemoRelayServiceStatusProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_nemorelay_v1_nemorelay_proto.Services().ByName("NemoRelayService").Methods().ByName("Status"),
+			Procedure:        NemoRelayServiceStatusProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
+		}
+	})
+	nemoRelayServiceWatchSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeServer,
+			Schema:           v1.File_icebath_plugins_nemorelay_v1_nemorelay_proto.Services().ByName("NemoRelayService").Methods().ByName("Watch"),
+			Procedure:        NemoRelayServiceWatchProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	nemoRelayServiceSwitchSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeServer,
-			Schema:     v1.File_icebath_plugins_nemorelay_v1_nemorelay_proto.Services().ByName("NemoRelayService").Methods().ByName("Switch"),
-			Procedure:  NemoRelayServiceSwitchProcedure,
+			StreamType:       connect.StreamTypeServer,
+			Schema:           v1.File_icebath_plugins_nemorelay_v1_nemorelay_proto.Services().ByName("NemoRelayService").Methods().ByName("Switch"),
+			Procedure:        NemoRelayServiceSwitchProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	nemoRelayServicePluginsSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_nemorelay_v1_nemorelay_proto.Services().ByName("NemoRelayService").Methods().ByName("Plugins"),
-			Procedure:  NemoRelayServicePluginsProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_nemorelay_v1_nemorelay_proto.Services().ByName("NemoRelayService").Methods().ByName("Plugins"),
+			Procedure:        NemoRelayServicePluginsProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	nemoRelayServiceSaveSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_nemorelay_v1_nemorelay_proto.Services().ByName("NemoRelayService").Methods().ByName("Save"),
-			Procedure:  NemoRelayServiceSaveProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_nemorelay_v1_nemorelay_proto.Services().ByName("NemoRelayService").Methods().ByName("Save"),
+			Procedure:        NemoRelayServiceSaveProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	nemoRelayServiceKeepSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_nemorelay_v1_nemorelay_proto.Services().ByName("NemoRelayService").Methods().ByName("Keep"),
-			Procedure:  NemoRelayServiceKeepProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_nemorelay_v1_nemorelay_proto.Services().ByName("NemoRelayService").Methods().ByName("Keep"),
+			Procedure:        NemoRelayServiceKeepProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	nemoRelayServiceRestartSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_nemorelay_v1_nemorelay_proto.Services().ByName("NemoRelayService").Methods().ByName("Restart"),
-			Procedure:  NemoRelayServiceRestartProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_nemorelay_v1_nemorelay_proto.Services().ByName("NemoRelayService").Methods().ByName("Restart"),
+			Procedure:        NemoRelayServiceRestartProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	nemoRelayServiceReinstallSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeServer,
-			Schema:     v1.File_icebath_plugins_nemorelay_v1_nemorelay_proto.Services().ByName("NemoRelayService").Methods().ByName("Reinstall"),
-			Procedure:  NemoRelayServiceReinstallProcedure,
+			StreamType:       connect.StreamTypeServer,
+			Schema:           v1.File_icebath_plugins_nemorelay_v1_nemorelay_proto.Services().ByName("NemoRelayService").Methods().ByName("Reinstall"),
+			Procedure:        NemoRelayServiceReinstallProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	nemoRelayServiceLogSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_nemorelay_v1_nemorelay_proto.Services().ByName("NemoRelayService").Methods().ByName("Log"),
-			Procedure:  NemoRelayServiceLogProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_nemorelay_v1_nemorelay_proto.Services().ByName("NemoRelayService").Methods().ByName("Log"),
+			Procedure:        NemoRelayServiceLogProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 )
@@ -105,17 +123,28 @@ var (
 type NemoRelayServiceClient interface {
 	// Returns NeMo Relay status, runtime state, loaded plugins, counters, and recent failures for a profile.
 	Status(context.Context, *v1.ProfileRequest) (*v1.StatusResponse, error)
-	// Enables or disables NeMo Relay for a profile, streaming installation and startup steps.
+	// Streams the Status answer for a profile: the answer at once, then the whole answer again each time it differs from the last one
+	// sent, at most once a second, when the runtime changes phase, records a failure, counts a call, opens or closes a session scope,
+	// activates plugins or hears a plugin event, when the runtime's Python environment is installed, updated or removed, when the plugins
+	// file changes on disk, or when a nemo_relay setting changes.
+	Watch(context.Context, *v1.ProfileRequest) (NemoRelayServiceWatchClientStream, error)
+	// Turns NeMo Relay on or off for a profile, streaming the installation and startup steps. Turning it on needs a caller that may lower a
+	// protection, since plugins are third-party code that reads and changes every prompt, reply and tool call.
 	Switch(context.Context, *v1.SwitchRequest) (NemoRelayServiceSwitchClientStream, error)
-	// Returns the profile's plugins configuration file and validation results.
+	// Returns the profile's plugins file and, while NeMo Relay is on, the runtime's validation of it. Validating starts the runtime when it
+	// is not running.
 	Plugins(context.Context, *v1.ProfileRequest) (*v1.PluginsResponse, error)
-	// Validates and optionally writes the profile's plugins configuration file.
+	// Validates text as the profile's plugins file and, unless check is set, writes it and restarts a running runtime with it. Writing needs
+	// a caller that may lower a protection.
 	Save(context.Context, *v1.SaveRequest) (*v1.PluginsResponse, error)
-	// Toggles whether a plugin from the configuration file is disabled for the profile.
-	Keep(context.Context, *v1.KeepRequest) (*v1.StatusResponse, error)
-	// Restarts the profile's NeMo Relay runtime.
-	Restart(context.Context, *v1.ProfileRequest) (*v1.StatusResponse, error)
-	// Reinstalls the runtime from pinned dependencies, streaming progress steps.
+	// Keeps a plugin out of the profile or lets it run again, and restarts a running runtime without it or with it. Letting a plugin run
+	// needs a caller that may lower a protection.
+	Keep(context.Context, *v1.KeepRequest) (*v1.ChangeResponse, error)
+	// Restarts the profile's NeMo Relay runtime and waits until it runs again. A request sent again with the same request_id gets the
+	// first answer and does nothing twice.
+	Restart(context.Context, *v1.RestartRequest) (*v1.ChangeResponse, error)
+	// Reinstalls the runtime's Python environment from pinned dependencies, streaming progress steps. It needs a caller that may lower a
+	// protection, since it downloads and runs the runtime's programs again.
 	Reinstall(context.Context, *v1.ProfileRequest) (NemoRelayServiceReinstallClientStream, error)
 	// Returns trailing lines from the profile runtime's log file.
 	Log(context.Context, *v1.LogRequest) (*v1.LogResponse, error)
@@ -126,6 +155,26 @@ type NemoRelayServiceClient interface {
 // single connect.Client.
 func NewNemoRelayServiceClient(client *connect.Client) NemoRelayServiceClient {
 	return &nemoRelayServiceClient{client: client}
+}
+
+// NemoRelayServiceWatchClientStream is the client stream for the NemoRelayService's Watch RPC.
+type NemoRelayServiceWatchClientStream struct {
+	stream connect.ClientStream
+}
+
+// Receive returns the next response message from the server.
+func (s NemoRelayServiceWatchClientStream) Receive() (*v1.StatusResponse, error) {
+	var res v1.StatusResponse
+	if err := s.stream.Receive(&res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+// Close releases the stream's resources. It is idempotent and is typically deferred to clean up a
+// stream abandoned before io.EOF.
+func (s NemoRelayServiceWatchClientStream) Close() error {
+	return s.stream.Close()
 }
 
 // NemoRelayServiceSwitchClientStream is the client stream for the NemoRelayService's Switch RPC.
@@ -174,17 +223,28 @@ func (s NemoRelayServiceReinstallClientStream) Close() error {
 type NemoRelayServiceHandler interface {
 	// Returns NeMo Relay status, runtime state, loaded plugins, counters, and recent failures for a profile.
 	Status(context.Context, *v1.ProfileRequest) (*v1.StatusResponse, error)
-	// Enables or disables NeMo Relay for a profile, streaming installation and startup steps.
+	// Streams the Status answer for a profile: the answer at once, then the whole answer again each time it differs from the last one
+	// sent, at most once a second, when the runtime changes phase, records a failure, counts a call, opens or closes a session scope,
+	// activates plugins or hears a plugin event, when the runtime's Python environment is installed, updated or removed, when the plugins
+	// file changes on disk, or when a nemo_relay setting changes.
+	Watch(context.Context, *v1.ProfileRequest, NemoRelayServiceWatchServerStream) error
+	// Turns NeMo Relay on or off for a profile, streaming the installation and startup steps. Turning it on needs a caller that may lower a
+	// protection, since plugins are third-party code that reads and changes every prompt, reply and tool call.
 	Switch(context.Context, *v1.SwitchRequest, NemoRelayServiceSwitchServerStream) error
-	// Returns the profile's plugins configuration file and validation results.
+	// Returns the profile's plugins file and, while NeMo Relay is on, the runtime's validation of it. Validating starts the runtime when it
+	// is not running.
 	Plugins(context.Context, *v1.ProfileRequest) (*v1.PluginsResponse, error)
-	// Validates and optionally writes the profile's plugins configuration file.
+	// Validates text as the profile's plugins file and, unless check is set, writes it and restarts a running runtime with it. Writing needs
+	// a caller that may lower a protection.
 	Save(context.Context, *v1.SaveRequest) (*v1.PluginsResponse, error)
-	// Toggles whether a plugin from the configuration file is disabled for the profile.
-	Keep(context.Context, *v1.KeepRequest) (*v1.StatusResponse, error)
-	// Restarts the profile's NeMo Relay runtime.
-	Restart(context.Context, *v1.ProfileRequest) (*v1.StatusResponse, error)
-	// Reinstalls the runtime from pinned dependencies, streaming progress steps.
+	// Keeps a plugin out of the profile or lets it run again, and restarts a running runtime without it or with it. Letting a plugin run
+	// needs a caller that may lower a protection.
+	Keep(context.Context, *v1.KeepRequest) (*v1.ChangeResponse, error)
+	// Restarts the profile's NeMo Relay runtime and waits until it runs again. A request sent again with the same request_id gets the
+	// first answer and does nothing twice.
+	Restart(context.Context, *v1.RestartRequest) (*v1.ChangeResponse, error)
+	// Reinstalls the runtime's Python environment from pinned dependencies, streaming progress steps. It needs a caller that may lower a
+	// protection, since it downloads and runs the runtime's programs again.
 	Reinstall(context.Context, *v1.ProfileRequest, NemoRelayServiceReinstallServerStream) error
 	// Returns trailing lines from the profile runtime's log file.
 	Log(context.Context, *v1.LogRequest) (*v1.LogResponse, error)
@@ -196,6 +256,7 @@ func RegisterNemoRelayServiceHandler(server *connect.Server, svc NemoRelayServic
 	adapter := nemoRelayServiceHandler{svc: svc}
 	server.Register(
 		connect.Method{Spec: nemoRelayServiceStatusSpec(), Handler: adapter.status},
+		connect.Method{Spec: nemoRelayServiceWatchSpec(), Handler: adapter.watch},
 		connect.Method{Spec: nemoRelayServiceSwitchSpec(), Handler: adapter._switch},
 		connect.Method{Spec: nemoRelayServicePluginsSpec(), Handler: adapter.plugins},
 		connect.Method{Spec: nemoRelayServiceSaveSpec(), Handler: adapter.save},
@@ -204,6 +265,21 @@ func RegisterNemoRelayServiceHandler(server *connect.Server, svc NemoRelayServic
 		connect.Method{Spec: nemoRelayServiceReinstallSpec(), Handler: adapter.reinstall},
 		connect.Method{Spec: nemoRelayServiceLogSpec(), Handler: adapter.log},
 	)
+}
+
+// NemoRelayServiceWatchServerStream is the server stream for the NemoRelayService's Watch RPC.
+type NemoRelayServiceWatchServerStream struct {
+	stream connect.ServerStream
+}
+
+// SendHeaders flushes the response headers without a message. The first Send does this implicitly.
+func (s NemoRelayServiceWatchServerStream) SendHeaders() error {
+	return s.stream.SendHeaders()
+}
+
+// Send sends a response message to the client.
+func (s NemoRelayServiceWatchServerStream) Send(res *v1.StatusResponse) error {
+	return s.stream.Send(res)
 }
 
 // NemoRelayServiceSwitchServerStream is the server stream for the NemoRelayService's Switch RPC.
@@ -244,6 +320,10 @@ func (UnimplementedNemoRelayServiceHandler) Status(context.Context, *v1.ProfileR
 	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.nemorelay.v1.NemoRelayService.Status is not implemented")
 }
 
+func (UnimplementedNemoRelayServiceHandler) Watch(context.Context, *v1.ProfileRequest, NemoRelayServiceWatchServerStream) error {
+	return connect.NewError(connect.CodeUnimplemented, "icebath.plugins.nemorelay.v1.NemoRelayService.Watch is not implemented")
+}
+
 func (UnimplementedNemoRelayServiceHandler) Switch(context.Context, *v1.SwitchRequest, NemoRelayServiceSwitchServerStream) error {
 	return connect.NewError(connect.CodeUnimplemented, "icebath.plugins.nemorelay.v1.NemoRelayService.Switch is not implemented")
 }
@@ -256,11 +336,11 @@ func (UnimplementedNemoRelayServiceHandler) Save(context.Context, *v1.SaveReques
 	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.nemorelay.v1.NemoRelayService.Save is not implemented")
 }
 
-func (UnimplementedNemoRelayServiceHandler) Keep(context.Context, *v1.KeepRequest) (*v1.StatusResponse, error) {
+func (UnimplementedNemoRelayServiceHandler) Keep(context.Context, *v1.KeepRequest) (*v1.ChangeResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.nemorelay.v1.NemoRelayService.Keep is not implemented")
 }
 
-func (UnimplementedNemoRelayServiceHandler) Restart(context.Context, *v1.ProfileRequest) (*v1.StatusResponse, error) {
+func (UnimplementedNemoRelayServiceHandler) Restart(context.Context, *v1.RestartRequest) (*v1.ChangeResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.nemorelay.v1.NemoRelayService.Restart is not implemented")
 }
 
@@ -282,6 +362,14 @@ func (c *nemoRelayServiceClient) Status(ctx context.Context, req *v1.ProfileRequ
 		return nil, err
 	}
 	return &res, nil
+}
+
+func (c *nemoRelayServiceClient) Watch(ctx context.Context, req *v1.ProfileRequest) (NemoRelayServiceWatchClientStream, error) {
+	stream, err := c.client.CallServerStream(ctx, nemoRelayServiceWatchSpec(), req)
+	if err != nil {
+		return NemoRelayServiceWatchClientStream{}, err
+	}
+	return NemoRelayServiceWatchClientStream{stream: stream}, nil
 }
 
 func (c *nemoRelayServiceClient) Switch(ctx context.Context, req *v1.SwitchRequest) (NemoRelayServiceSwitchClientStream, error) {
@@ -308,16 +396,16 @@ func (c *nemoRelayServiceClient) Save(ctx context.Context, req *v1.SaveRequest) 
 	return &res, nil
 }
 
-func (c *nemoRelayServiceClient) Keep(ctx context.Context, req *v1.KeepRequest) (*v1.StatusResponse, error) {
-	var res v1.StatusResponse
+func (c *nemoRelayServiceClient) Keep(ctx context.Context, req *v1.KeepRequest) (*v1.ChangeResponse, error) {
+	var res v1.ChangeResponse
 	if err := c.client.CallUnary(ctx, nemoRelayServiceKeepSpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
 }
 
-func (c *nemoRelayServiceClient) Restart(ctx context.Context, req *v1.ProfileRequest) (*v1.StatusResponse, error) {
-	var res v1.StatusResponse
+func (c *nemoRelayServiceClient) Restart(ctx context.Context, req *v1.RestartRequest) (*v1.ChangeResponse, error) {
+	var res v1.ChangeResponse
 	if err := c.client.CallUnary(ctx, nemoRelayServiceRestartSpec(), req, &res); err != nil {
 		return nil, err
 	}
@@ -352,6 +440,14 @@ func (h nemoRelayServiceHandler) status(ctx context.Context, _ connect.Spec, str
 		return err
 	}
 	return stream.Send(res)
+}
+
+func (h nemoRelayServiceHandler) watch(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.ProfileRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	return h.svc.Watch(ctx, &req, NemoRelayServiceWatchServerStream{stream: stream})
 }
 
 func (h nemoRelayServiceHandler) _switch(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
@@ -399,7 +495,7 @@ func (h nemoRelayServiceHandler) keep(ctx context.Context, _ connect.Spec, strea
 }
 
 func (h nemoRelayServiceHandler) restart(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
-	var req v1.ProfileRequest
+	var req v1.RestartRequest
 	if err := stream.Receive(&req); err != nil {
 		return err
 	}

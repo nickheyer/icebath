@@ -9,8 +9,6 @@ import (
 	"io/fs"
 	"os"
 	"time"
-
-	"go.yaml.in/yaml/v3"
 )
 
 // updateWait is the default lock acquisition timeout for Update.
@@ -90,22 +88,6 @@ func changeJSON[T any](path string, change func(value *T) error) func(old []byte
 		}
 		return append(data, '\n'), nil
 	}
-}
-
-// UpdateYAML loads YAML from path (or a zero T if missing/empty), passes it to change under lock, and writes YAML back.
-func UpdateYAML[T any](path string, perm os.FileMode, change func(value *T) error) error {
-	return Update(path, perm, func(old []byte) ([]byte, error) {
-		var value T
-		if len(bytes.TrimSpace(old)) > 0 {
-			if err := yaml.Unmarshal(old, &value); err != nil {
-				return nil, fmt.Errorf("%s is not valid YAML: %w", path, err)
-			}
-		}
-		if err := change(&value); err != nil {
-			return nil, err
-		}
-		return yaml.Marshal(value)
-	})
 }
 
 // ReadJSON reads and decodes JSON from path, returning a zero T if missing or empty.

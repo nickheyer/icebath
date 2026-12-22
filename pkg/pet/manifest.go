@@ -8,7 +8,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/jsonx"
 )
 
-// Known pet.json fields; unknown fields are preserved on round-trip.
+// Known pet.json fields. Unknown fields are kept through a read and a write.
 const (
 	fieldID          = "id"
 	fieldDisplayName = "displayName"

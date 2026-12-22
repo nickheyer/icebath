@@ -1,4 +1,5 @@
-// Package status builds the system status report shown in System and /system, aggregating local and remote checks from registered features.
+// Package status builds the system status report that StatusService and /system serve, from the sections that registered features
+// and the calling client program build.
 package status
 
 import (
@@ -6,6 +7,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -101,12 +103,13 @@ var headings = sync.OnceValue(func() map[string]sectionHeading {
 type Section struct {
 	// Section identifier (standard constant or custom lowercase ID)
 	Name string
-	// Display title and sort order (lower appears first); standard sections use host headings
+	// Display title and sort order (lower appears first). Standard sections use host headings
 	Title string
 	Order int
 	Rows  []Row
-	// Window marks a section about a window's own terminal (see Window), which the window builds in its own process.
-	Window bool
+	// Client marks a section that the calling client program built in its own process (Clients). It never merges with a section of
+	// this process
+	Client bool
 }
 
 // Row represents a single status line item.
@@ -116,7 +119,7 @@ type Row struct {
 	// Status value without a trailing period
 	Value string
 	Mark  Mark
-	// Sensitive value (e.g. API key); shown partially masked locally or as "Set" in dumps/chat, prepended to Value
+	// Sensitive value (e.g. API key), shown partially masked locally or as "Set" in dumps/chat, prepended to Value
 	Secret string
 	// Explanatory notes or remediation steps
 	Notes []string
@@ -219,41 +222,14 @@ func (r *Registry) all() []Registrant {
 	return out
 }
 
-// Window wraps registrant to mark its sections as terminal-local (shortcuts, notifications, image
-// rendering). Remote servers replace their own window sections with the calling window's sections
-// (Windows), and connected windows build only these sections when queried (Windowed).
-func Window(registrant Registrant) Registrant {
-	return windowed{registrant}
-}
-
-// windowed wraps a Registrant providing terminal-local sections.
-type windowed struct {
-	Registrant
-}
-
-func (w windowed) Sections(ctx context.Context, ask Ask) []Section {
-	sections := w.Registrant.Sections(ctx, ask)
-	for i := range sections {
-		sections[i].Window = true
-	}
-	return sections
-}
-
-// Logs forwards to the wrapped registrant if it implements Logger.
-func (w windowed) Logs(cfg *config.Config) []Log {
-	if logger, ok := w.Registrant.(Logger); ok {
-		return logger.Logs(cfg)
-	}
-	return nil
-}
-
-// Windows queries a connected window for its terminal-local status sections over StatusWindowService.
-type Windows interface {
-	// Joins reports whether ctx belongs to a window with an active ask stream.
+// Clients asks the calling client program for the status sections it builds in its own process, over StatusClientService.
+type Clients interface {
+	// Joins reports whether ctx belongs to a window with a client that keeps an ask stream open.
 	Joins(ctx context.Context) bool
-	// Sections fetches the window's status sections along with its late and broken counts.
-	// answered is false if the window did not respond before ctx expired.
-	Sections(ctx context.Context, cfg *config.Config, depth Depth, form Form, section string) (sections []Section, late, broken int, answered bool)
+	// Sections fetches the client's sections with its late and broken counts. answered is false when the client did not answer before
+	// ctx ended.
+	Sections(ctx context.Context, cfg *config.Config, depth Depth, form Form, section string) (sections []Section, late, broken int,
+		answered bool)
 }
 
 // Standard reports whether name is one of the report's standard sections, which every process's features share.
@@ -268,8 +244,8 @@ type Status struct {
 	config *config.Config
 	// Process start time reported in the host section
 	started time.Time
-	// windows asks the calling window for its own sections, or is nil.
-	windows Windows
+	// clients asks the calling client program for its own sections, or is nil
+	clients Clients
 }
 
 func New(cfg *config.Config) *Status {
@@ -291,7 +267,7 @@ func (s *Status) Register(registrant Registrant) {
 type Form int
 
 const (
-	// Show only the first and last four characters of secrets (for local terminal display)
+	// Show only the first and last four characters of secrets (for a client on this computer)
 	Ends Form = iota
 	// Show secrets only as "Set" (for pasted dumps and chat output)
 	Set
@@ -307,36 +283,38 @@ type Report struct {
 	Read time.Time
 }
 
-// Join registers the Windows bridge used to fetch terminal-local sections from connected windows.
-// Must be called once before the first report.
-func (s *Status) Join(windows Windows) {
-	s.windows = windows
+// Join hands over the bridge that asks the calling client program for its own sections. Call it once before the first report.
+func (s *Status) Join(clients Clients) {
+	s.clients = clients
 }
 
-// Report queries all registrants concurrently within the configured timeout and merges their sections.
-// When called by a window providing terminal-local sections (Windows), those sections replace this
-// process's local window sections, and any window timeouts or errors contribute to Late and Broken.
+// Report queries all registrants concurrently within the configured timeout and merges their sections. When the caller's client
+// keeps a StatusClientService stream open (Clients), its own sections join the report under the same time limit, and the report adds
+// its late and broken counts. A non-empty section keeps only the section of that name or title, matched without regard to case: a
+// standard section is found by either at once, and any other section, which a feature or the calling client names for itself, by its
+// title in the whole report when no section has that name.
 func (s *Status) Report(ctx context.Context, cfg *config.Config, depth Depth, form Form, section string) Report {
-	return s.report(ctx, cfg, depth, form, section, false)
-}
-
-// Windowed builds a report containing only this process's terminal-local sections (Window), used
-// when answering a remote server's ask.
-func (s *Status) Windowed(ctx context.Context, cfg *config.Config, depth Depth, form Form, section string) Report {
-	return s.report(ctx, cfg, depth, form, section, true)
-}
-
-// report collects sections from this process's registrants: only terminal-local registrants when
-// window is true, or all registrants (substituting the calling window's sections when joined).
-func (s *Status) report(ctx context.Context, cfg *config.Config, depth Depth, form Form, section string, window bool) Report {
-	registrants := append([]Registrant{own{status: s}}, s.all()...)
-	joined := !window && s.windows != nil && s.windows.Joins(ctx)
-	if window || joined {
-		registrants = slices.DeleteFunc(registrants, func(registrant Registrant) bool {
-			_, windows := registrant.(windowed)
-			return windows != window
-		})
+	section = strings.TrimSpace(section)
+	for _, standard := range Named() {
+		if strings.EqualFold(section, standard.Name) || strings.EqualFold(section, standard.Title) {
+			section = standard.Name
+		}
 	}
+	report := s.report(ctx, cfg, depth, form, section)
+	if section == "" || len(report.Sections) > 0 || Standard(section) {
+		return report
+	}
+	whole := s.report(ctx, cfg, depth, form, "")
+	whole.Sections = slices.DeleteFunc(whole.Sections, func(found Section) bool {
+		return !strings.EqualFold(found.Title, section) && !strings.EqualFold(found.Name, section)
+	})
+	return whole
+}
+
+// report queries the registrants and the calling client for one report, keeping only the section named section when it is not empty.
+func (s *Status) report(ctx context.Context, cfg *config.Config, depth Depth, form Form, section string) Report {
+	registrants := append([]Registrant{own{status: s}}, s.all()...)
+	joined := s.clients != nil && s.clients.Joins(ctx)
 	limit := cfg.GetDuration(statusconfig.Timeout)
 	if depth == Deep {
 		limit = max(limit, cfg.GetDuration(statusconfig.CheckTimeout))
@@ -360,7 +338,7 @@ func (s *Status) report(ctx context.Context, cfg *config.Config, depth Depth, fo
 			}
 		})
 	}
-	// The calling window builds its sections meanwhile, under the same time limit.
+	// The calling client builds its sections meanwhile, under the same time limit.
 	var theirs struct {
 		sections     []Section
 		late, broken int
@@ -369,7 +347,7 @@ func (s *Status) report(ctx context.Context, cfg *config.Config, depth Depth, fo
 	}
 	if joined {
 		group.Go(func() {
-			sections, late, broke, ok := s.windows.Sections(ctx, cfg, depth, form, section)
+			sections, late, broke, ok := s.clients.Sections(ctx, cfg, depth, form, section)
 			mu.Lock()
 			defer mu.Unlock()
 			if !theirs.closed {
@@ -402,7 +380,7 @@ func (s *Status) report(ctx context.Context, cfg *config.Config, depth Depth, fo
 		answered[i] = true
 	}
 	if joined {
-		// An unresponsive window counts as one late section. Otherwise include its own late and broken counts.
+		// A client that did not answer counts as one late section. Otherwise the report adds the client's own late and broken counts.
 		if theirs.closed = true; theirs.answered {
 			report.Late, report.Broken = report.Late+theirs.late, report.Broken+theirs.broken
 			kept = append(kept, theirs.sections)
@@ -430,14 +408,19 @@ func asked(ctx context.Context, registrant Registrant, ask Ask) (sections []Sect
 	return registrant.Sections(ctx, ask), false
 }
 
-// merged combines sections by name, applies standard headings, redacts secrets, and sorts by display order.
+// merged combines sections by name, applies standard headings, redacts secrets, and sorts by display order. A client section
+// (Section.Client) combines only with client sections, so a client never adds rows to a section of this process.
 func merged(answers [][]Section, only string, form Form, secrets []string) []Section {
+	type place struct {
+		name   string
+		client bool
+	}
 	var out []Section
-	at := map[string]int{}
+	at := map[place]int{}
 	named := headings()
 	for _, sections := range answers {
 		for _, section := range sections {
-			if only != "" && section.Name != only {
+			if only != "" && !strings.EqualFold(section.Name, only) {
 				continue
 			}
 			if heading, ok := named[section.Name]; ok {
@@ -445,11 +428,12 @@ func merged(answers [][]Section, only string, form Form, secrets []string) []Sec
 			}
 			section.Title = cmp.Or(section.Title, section.Name)
 			section.Rows = shown(section.Rows, form, secrets)
-			if i, ok := at[section.Name]; ok {
+			key := place{name: section.Name, client: section.Client}
+			if i, ok := at[key]; ok {
 				out[i].Rows = append(out[i].Rows, section.Rows...)
 				continue
 			}
-			at[section.Name] = len(out)
+			at[key] = len(out)
 			out = append(out, section)
 		}
 	}

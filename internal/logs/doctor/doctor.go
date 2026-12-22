@@ -14,6 +14,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/doctor"
 	"github.com/nickheyer/icebath/v2/internal/launch"
+	launchconfig "github.com/nickheyer/icebath/v2/internal/launch/config"
 	"github.com/nickheyer/icebath/v2/internal/logs"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/logx"
@@ -181,7 +182,7 @@ func (c checks) exits(context.Context, *config.Config) ([]doctor.Finding, error)
 		if time.Since(exit.Found) > lately {
 			continue
 		}
-		said := "icebath " + exit.Kind() + " " + exit.Version + " started " + exit.Started.Local().Format(time.DateTime)
+		said := strs.Capital(exit.Kind()) + " " + exit.Version + " started " + exit.Started.Local().Format(time.DateTime)
 		switch {
 		case exit.Reason == launch.StartupStalled:
 			stalled = append(stalled, said+". "+exit.Why())
@@ -204,7 +205,7 @@ func (c checks) exits(context.Context, *config.Config) ([]doctor.Finding, error)
 			Text:   "Startup watchdog ended a stalled server start " + times(len(stalled)) + " in the last week",
 			Detail: strings.Join(stalled, "; "), Key: "stalled",
 			Fix: "The server did not begin serving within the startup timeout and showed no progress. Check startup-watchdog.log in the " +
-				"logs folder for goroutine stacks, or raise Startup timeout in /settings under Startup and exit."})
+				"logs folder for goroutine stacks, or raise the timeout with /settings " + launchconfig.StartupTimeout + "."})
 	}
 	if len(stopped) > 0 {
 		out = append(out, doctor.Finding{Status: doctor.Note, Text: "icebath exited with a recorded reason " + times(len(stopped)) +

@@ -16,12 +16,13 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/projects"
 	"github.com/nickheyer/icebath/v2/internal/server"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
-	"github.com/nickheyer/icebath/v2/internal/tools"
 	"github.com/nickheyer/icebath/v2/internal/worktrees"
 	worktreesconfig "github.com/nickheyer/icebath/v2/internal/worktrees/config"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	worktreesv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/worktrees/v1"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/worktrees/v1/worktreesv1connect"
+	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 type service struct {
@@ -32,10 +33,22 @@ type service struct {
 	projects *projects.Projects
 	// roots caches recent git repository root lookups for status/audit reads.
 	roots roots
+	// Answers of the requests that carried a request ID
+	prunes    server.Receipts[*worktreesv1.PruneResponse]
+	restores  server.Receipts[*worktreesv1.RestoreResponse]
+	creates   server.Receipts[*worktreesv1.CreateResponse]
+	opens     server.Receipts[*worktreesv1.OpenResponse]
+	entries   server.Receipts[*worktreesv1.EnterResponse]
+	settles   server.Receipts[*worktreesv1.SettleResponse]
+	finishes  server.Receipts[*worktreesv1.FinishResponse]
+	recreates server.Receipts[*worktreesv1.RecreateResponse]
 }
 
-func Register(registry *server.Registry, cfg *config.Config, host *worktrees.Worktrees, stores *sessions.Registry, folders *projects.Projects) {
-	registry.Register(&service{config: cfg, worktrees: host, sessions: stores, projects: folders})
+// Register adds WorktreeService to registry and returns the verbs /worktree runs through it.
+func Register(registry *server.Registry, cfg *config.Config, host *worktrees.Worktrees, stores *sessions.Registry, folders *projects.Projects) *Verbs {
+	s := &service{config: cfg, worktrees: host, sessions: stores, projects: folders}
+	registry.Register(s)
+	return &Verbs{service: s}
 }
 
 func (s *service) Mount(services *connect.Server) {
@@ -84,6 +97,9 @@ func (r *roots) of(ctx context.Context, dir string) string {
 	return repo
 }
 
+// notInRepository is the refusal for a folder outside any git repository.
+const notInRepository = "This folder is not inside a git repository, so it has no worktrees."
+
 // repository resolves the git root for dir (using the cache for read-only operations) or returns FailedPrecondition.
 func (s *service) repository(ctx context.Context, dir string, read bool) (string, error) {
 	repo := ""
@@ -95,26 +111,12 @@ func (s *service) repository(ctx context.Context, dir string, read bool) (string
 	if repo != "" {
 		return repo, nil
 	}
-	return "", connect.NewError(connect.CodeFailedPrecondition, "This folder is not inside a git repository.")
+	return "", connect.NewError(connect.CodeFailedPrecondition, notInRepository)
 }
 
 // guardRemote refuses non-local callers before inspecting profile or repository state.
 func guardRemote(ctx context.Context) error {
-	if !server.Local(ctx) {
-		return connect.NewError(connect.CodePermissionDenied, "Git worktrees on the server computer can only be used from a local client.")
-	}
-	return nil
-}
-
-// guardLocal refuses host git worktree operations from remote callers or hosted profiles.
-func guardLocal(ctx context.Context, cfg *config.Config) error {
-	if err := guardRemote(ctx); err != nil {
-		return err
-	}
-	if tools.HostedProfile(cfg) {
-		return connect.NewError(connect.CodePermissionDenied, "Git worktrees on the server computer are not available for a hosted profile.")
-	}
-	return nil
+	return worktrees.Guard(ctx, nil)
 }
 
 // localProfile resolves the target profile configuration after verifying the caller is local and the profile is not hosted.
@@ -126,10 +128,36 @@ func (s *service) localProfile(ctx context.Context, name string) (*config.Config
 	if err != nil {
 		return nil, err
 	}
-	if err := guardLocal(ctx, cfg); err != nil {
+	if err := worktrees.Guard(ctx, cfg); err != nil {
 		return nil, err
 	}
 	return cfg, nil
+}
+
+// session resolves the profile and the session id names in it, after the checks every worktree verb makes, and returns the conversation
+// the session belongs to. A session of another profile is not found.
+func (s *service) session(ctx context.Context, profile, id string) (*config.Config, string, *sessionsv1.Session, error) {
+	if err := guardRemote(ctx); err != nil {
+		return nil, "", nil, err
+	}
+	if strings.TrimSpace(id) == "" {
+		return nil, "", nil, connect.NewError(connect.CodeInvalidArgument, "Name the session the worktree work is for.")
+	}
+	cfg, err := server.Profile(ctx, s.config, profile)
+	if err != nil {
+		return nil, "", nil, err
+	}
+	if err := worktrees.Guard(ctx, cfg); err != nil {
+		return nil, "", nil, err
+	}
+	conversation, session, err := s.worktrees.Conversation(ctx, cfg, id)
+	switch {
+	case err != nil && !errors.Is(err, sessions.ErrNotFound):
+		return nil, "", nil, err
+	case err != nil || session.GetProfile() != cfg.Profile():
+		return nil, "", nil, connect.NewError(connect.CodeNotFound, "Session "+id+" was not found in profile "+cfg.Profile()+". See /sessions.")
+	}
+	return cfg, conversation, session, nil
 }
 
 func tree(t worktrees.Tree) *worktreesv1.Tree {
@@ -138,6 +166,26 @@ func tree(t worktrees.Tree) *worktreesv1.Tree {
 
 func from(t *worktreesv1.Tree) worktrees.Tree {
 	return worktrees.Tree{Path: t.GetPath(), Branch: t.GetBranch(), Repo: t.GetRepo()}
+}
+
+// settled returns what settling a worktree did as a client reads it, or nil before it was settled.
+func settled(said *worktrees.Settled) *worktreesv1.Settled {
+	if said == nil {
+		return nil
+	}
+	return &worktreesv1.Settled{Outcome: said.Outcome, Reason: said.Reason, Archive: said.Archive, At: timestamppb.New(said.At)}
+}
+
+// owned returns a worktree a session owns as a client reads it, with what it holds while it exists.
+func owned(t worktrees.Owned) *worktreesv1.OwnedTree {
+	out := &worktreesv1.OwnedTree{Tree: tree(t.Tree), Started: t.Started, Base: t.From, Present: t.Present(), Settled: settled(t.Settled)}
+	if !t.Made.IsZero() {
+		out.Made = timestamppb.New(t.Made)
+	}
+	if out.Present {
+		out.State = worktrees.State(t.Tree)
+	}
+	return out
 }
 
 func (s *service) Status(ctx context.Context, request *worktreesv1.StatusRequest) (*worktreesv1.StatusResponse, error) {
@@ -167,16 +215,6 @@ func listed(ctx context.Context, repo string) []string {
 		}
 	}
 	return lines
-}
-
-// Listed returns the repository dir is in and its git worktrees, one a line, for cfg's profile, after the checks every worktree verb
-// makes: the caller is on this computer and the profile is not hosted. The repository is empty when dir is in none.
-func Listed(ctx context.Context, cfg *config.Config, dir string) (string, []string, error) {
-	if err := guardLocal(ctx, cfg); err != nil {
-		return "", nil, err
-	}
-	repo := git.Root(ctx, dir, nil)
-	return repo, listed(ctx, repo), nil
 }
 
 // olderThan validates that an optional age threshold is non-negative.
@@ -286,6 +324,14 @@ func (s *service) Prune(ctx context.Context, request *worktreesv1.PruneRequest) 
 	if err := olderThan(request.OlderThan); err != nil {
 		return nil, err
 	}
+	return s.prunes.Once(ctx, cfg.Profile()+"\x00"+repo, request.GetRequestId(), func() (*worktreesv1.PruneResponse, error) {
+		return s.prune(ctx, cfg, repo, request)
+	})
+}
+
+// prune reclaims what request asks of repo in cfg's profile, running to completion once started.
+func (s *service) prune(ctx context.Context, cfg *config.Config, repo string,
+	request *worktreesv1.PruneRequest) (*worktreesv1.PruneResponse, error) {
 	steps := git.Remembering(context.WithoutCancel(ctx))
 	dry := request.GetDryRun()
 	response := &worktreesv1.PruneResponse{Repo: repo}
@@ -385,15 +431,19 @@ func (s *service) Restore(ctx context.Context, request *worktreesv1.RestoreReque
 	if request.GetName() == "" {
 		return nil, connect.NewError(connect.CodeInvalidArgument, "Specify the archived worktree name to restore.")
 	}
-	restored, err := s.worktrees.Restore(ctx, cfg, repo, request.GetName(), request.GetPath())
-	if failure, ok := errors.AsType[*worktrees.ArchiveError](err); ok {
-		return &worktreesv1.RestoreResponse{Error: failure.Error()}, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	return &worktreesv1.RestoreResponse{Path: restored.Path, Branch: restored.Branch, Detached: restored.Detached, Head: restored.Head, Ref: restored.Ref,
-		Skipped: skipped(restored.Skipped)}, nil
+	scope := cfg.Profile() + "\x00" + repo + "\x00" + request.GetName()
+	return s.restores.Once(ctx, scope, request.GetRequestId(), func() (*worktreesv1.RestoreResponse, error) {
+		// A restore once begun runs to its end, so a request sent again after a lost connection reads where the worktree went.
+		restored, err := s.worktrees.Restore(context.WithoutCancel(ctx), cfg, repo, request.GetName(), request.GetPath())
+		if failure, ok := errors.AsType[*worktrees.ArchiveError](err); ok {
+			return &worktreesv1.RestoreResponse{Error: failure.Error()}, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		return &worktreesv1.RestoreResponse{Path: restored.Path, Branch: restored.Branch, Detached: restored.Detached, Head: restored.Head,
+			Ref: restored.Ref, Skipped: skipped(restored.Skipped)}, nil
+	})
 }
 
 func (s *service) Create(ctx context.Context, request *worktreesv1.CreateRequest) (*worktreesv1.CreateResponse, error) {
@@ -401,44 +451,74 @@ func (s *service) Create(ctx context.Context, request *worktreesv1.CreateRequest
 	if err != nil {
 		return nil, err
 	}
-	response := &worktreesv1.CreateResponse{Repo: git.Root(ctx, request.GetDirectory(), nil)}
-	say := func(line string) { response.Lines = append(response.Lines, line) }
-	if response.Repo == "" && !request.GetLaunch() {
-		return response, nil
-	}
-	if request.GetLaunch() && response.Repo != "" {
-		if err := s.worktrees.PruneStale(ctx, cfg, response.Repo, 24); err != nil {
-			say("✗ Could not create worktree: " + err.Error() + ".")
-			return response, nil
+	owner := ""
+	if id := request.GetSessionId(); id != "" {
+		if cfg, owner, _, err = s.session(ctx, request.GetProfile(), id); err != nil {
+			return nil, err
 		}
-		go git.Maintain(context.WithoutCancel(ctx), response.Repo, nil)
 	}
-	made := s.worktrees.Create(ctx, cfg, response.Repo, worktrees.Request{Name: request.GetName(), Owner: int(request.GetPid()),
-		Launch: request.GetLaunch()}, cfg.GetBool(worktreesconfig.Sync), say)
-	if made != nil {
-		response.Tree = tree(*made)
+	repo, err := s.repository(ctx, request.GetDirectory(), false)
+	if err != nil {
+		return nil, err
 	}
-	return response, nil
+	return s.creates.Once(ctx, cfg.Profile()+"\x00"+repo, request.GetRequestId(), func() (*worktreesv1.CreateResponse, error) {
+		response := &worktreesv1.CreateResponse{Repo: repo}
+		say := func(line string) { response.Lines = append(response.Lines, line) }
+		// A worktree once begun is made to its end, so a request sent again after a lost connection reads where it is.
+		made := s.worktrees.Create(context.WithoutCancel(ctx), cfg, repo, worktrees.Request{Name: request.GetName(), Session: owner,
+			Started: request.GetStarted()}, cfg.GetBool(worktreesconfig.Sync), say)
+		if made != nil {
+			response.Tree = tree(*made)
+		}
+		return response, nil
+	})
 }
 
-// session resolves the config, store, and directory for session id, ensuring it belongs to the target profile.
-func (s *service) session(ctx context.Context, profile, id string) (*config.Config, sessions.Store, string, error) {
-	cfg, err := server.Profile(ctx, s.config, profile)
+// Open makes a worktree from the folder of the session the request names, moves the session into it and gives the tree to the session,
+// settling the tree again by the server's own rule when the move fails.
+func (s *service) Open(ctx context.Context, request *worktreesv1.OpenRequest) (*worktreesv1.OpenResponse, error) {
+	cfg, conversation, session, err := s.session(ctx, request.GetProfile(), request.GetSessionId())
 	if err != nil {
-		return nil, nil, "", err
+		return nil, err
 	}
-	store, err := s.sessions.Of(cfg)
-	if err != nil {
-		return nil, nil, "", err
+	repo := git.Root(ctx, session.GetDirectory(), nil)
+	if repo == "" {
+		return nil, connect.NewError(connect.CodeFailedPrecondition, "The session's folder is not inside a git repository, so it cannot have a "+
+			"worktree.")
 	}
-	session, err := store.Get(ctx, id)
-	switch {
-	case err != nil && !errors.Is(err, sessions.ErrNotFound):
-		return nil, nil, "", err
-	case err != nil || session.GetProfile() != cfg.Profile():
-		return nil, nil, "", connect.NewError(connect.CodeNotFound, "Session "+id+" was not found in profile "+cfg.Profile()+". See /sessions.")
-	}
-	return cfg, store, session.GetDirectory(), nil
+	return s.opens.Once(ctx, cfg.Profile()+"\x00"+session.GetId(), request.GetRequestId(), func() (*worktreesv1.OpenResponse, error) {
+		// The worktree and the move once begun run to their end, so a request sent again after a lost connection reads where the
+		// session went.
+		ctx := context.WithoutCancel(ctx)
+		response := &worktreesv1.OpenResponse{}
+		say := func(line string) { response.Lines = append(response.Lines, line) }
+		made := s.worktrees.Create(ctx, cfg, repo, worktrees.Request{Name: request.GetName(), Session: conversation},
+			cfg.GetBool(worktreesconfig.Sync), say)
+		if made == nil {
+			return nil, connect.NewError(connect.CodeFailedPrecondition, "The worktree could not be made. "+worktrees.Told(response.Lines))
+		}
+		moved, err := s.projects.Move(ctx, cfg, session.GetId(), made.Path, false)
+		if err != nil {
+			said := "Created the worktree " + made.Path + ", but could not move the session into it. " + strs.Full(err.Error())
+			left, settleErr := s.worktrees.SettleTree(ctx, cfg, *made, "", conversation, say)
+			switch {
+			case settleErr != nil:
+				said += " It could not be removed again: " + strs.Full(settleErr.Error())
+			case left.Outcome == worktrees.OutcomeKept:
+				said += " The worktree stays because of " + left.Reason + "."
+			default:
+				said += " The worktree was removed again."
+			}
+			return nil, connect.NewError(connect.CodeFailedPrecondition, said)
+		}
+		response.Tree = tree(*made)
+		for _, line := range moved.Lines {
+			if line != "" && !moved.Stayed {
+				say(line)
+			}
+		}
+		return response, nil
+	})
 }
 
 func (s *service) Enter(ctx context.Context, request *worktreesv1.EnterRequest) (*worktreesv1.EnterResponse, error) {
@@ -446,47 +526,63 @@ func (s *service) Enter(ctx context.Context, request *worktreesv1.EnterRequest) 
 		return nil, err
 	}
 	made := from(request.GetTree())
-	if !fsx.IsDir(made.Path) {
-		return nil, connect.NewError(connect.CodeFailedPrecondition, "Worktree "+made.Path+" no longer exists.")
+	cfg, _, session, err := s.session(ctx, request.GetProfile(), request.GetSessionId())
+	if err != nil {
+		return nil, err
 	}
-	response := &worktreesv1.EnterResponse{Lines: []string{"✓ The worktree " + made.Path + " is ready.", "Branch: " + made.Branch}}
-	if request.GetSessionId() == "" {
-		cfg, err := s.localProfile(ctx, request.GetProfile())
+	scope := cfg.Profile() + "\x00" + session.GetId() + "\x00" + made.Path
+	return s.entries.Once(ctx, scope, request.GetRequestId(), func() (*worktreesv1.EnterResponse, error) {
+		if !fsx.IsDir(made.Path) {
+			return nil, connect.NewError(connect.CodeFailedPrecondition, "Worktree "+made.Path+" no longer exists.")
+		}
+		response := &worktreesv1.EnterResponse{Lines: []string{"✓ The worktree " + made.Path + " is ready.", "Branch: " + made.Branch}}
+		// Move the session directory through projects.Move so the session's commands and its watchers follow it. The move once begun runs
+		// to its end, so a request sent again after a lost connection reads where the session went.
+		moved, err := s.projects.Move(context.WithoutCancel(ctx), cfg, session.GetId(), made.Path, false)
+		if err != nil {
+			return nil, connect.NewError(connect.CodeFailedPrecondition, err.Error())
+		}
+		if s.worktrees.Adopt(cfg, made, session) {
+			response.Lines = append(response.Lines, "The session owns the worktree now, and it is settled when the session ends.")
+		}
+		for _, line := range moved.Lines {
+			if line != "" && !moved.Stayed {
+				response.Lines = append(response.Lines, line)
+			}
+		}
+		return response, nil
+	})
+}
+
+func (s *service) State(ctx context.Context, request *worktreesv1.StateRequest) (*worktreesv1.StateResponse, error) {
+	conversation := ""
+	if id := request.GetSessionId(); id != "" {
+		_, owner, _, err := s.session(ctx, request.GetProfile(), id)
 		if err != nil {
 			return nil, err
 		}
-		s.worktrees.Record(cfg, made)
-		response.Lines = append(response.Lines, "New sessions in this terminal start in the worktree.")
-		return response, nil
-	}
-	cfg, _, _, err := s.session(ctx, request.GetProfile(), request.GetSessionId())
-	if err != nil {
+		conversation = owner
+	} else if _, err := s.localProfile(ctx, request.GetProfile()); err != nil {
 		return nil, err
 	}
-	if err := guardLocal(ctx, cfg); err != nil {
-		return nil, err
-	}
-	// Move the session directory through projects.Move so terminal cwd and subscribers stay synchronized.
-	moved, err := s.projects.Move(ctx, cfg, request.GetSessionId(), made.Path, false)
-	if err != nil {
-		return nil, connect.NewError(connect.CodeFailedPrecondition, err.Error())
-	}
-	s.worktrees.Record(cfg, made)
-	for _, line := range moved.Lines {
-		if line != "" && !moved.Stayed {
-			response.Lines = append(response.Lines, line)
-		}
+	made := from(request.GetTree())
+	response := &worktreesv1.StateResponse{State: worktrees.State(made)}
+	if fsx.IsDir(made.Path) {
+		response.InUse = s.worktrees.Busy(ctx, made, conversation) != ""
 	}
 	return response, nil
 }
 
-func (s *service) State(ctx context.Context, request *worktreesv1.StateRequest) (*worktreesv1.StateResponse, error) {
-	if _, err := s.localProfile(ctx, ""); err != nil {
+func (s *service) Owned(ctx context.Context, request *worktreesv1.OwnedRequest) (*worktreesv1.OwnedResponse, error) {
+	cfg, conversation, _, err := s.session(ctx, request.GetProfile(), request.GetSessionId())
+	if err != nil {
 		return nil, err
 	}
-	made := from(request.GetTree())
-	state := worktrees.State(made)
-	return &worktreesv1.StateResponse{State: state, InUse: state != "" && worktrees.StillInUse(made.Path, 5*time.Second, int(request.GetPid()))}, nil
+	response := &worktreesv1.OwnedResponse{}
+	for _, t := range s.worktrees.Of(cfg, conversation) {
+		response.Trees = append(response.Trees, owned(t))
+	}
+	return response, nil
 }
 
 func (s *service) Settle(ctx context.Context, request *worktreesv1.SettleRequest) (*worktreesv1.SettleResponse, error) {
@@ -494,28 +590,59 @@ func (s *service) Settle(ctx context.Context, request *worktreesv1.SettleRequest
 	if err != nil {
 		return nil, err
 	}
-	made := from(request.GetTree())
-	response := &worktreesv1.SettleResponse{}
-	say := func(line string) { response.Lines = append(response.Lines, line) }
-	if request.GetLaunch() {
-		response.Gone = s.worktrees.Leave(cfg, made, request.GetChoice(), say, int(request.GetPid()))
-		return response, nil
+	if err := worktrees.Choice(request.GetChoice()); err != nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, err.Error())
 	}
-	s.worktrees.Settle(cfg, made, request.GetChoice(), say, int(request.GetPid()))
-	response.Gone = !fsx.IsDir(made.Path)
-	return response, nil
+	conversation := ""
+	if id := request.GetSessionId(); id != "" {
+		if cfg, conversation, _, err = s.session(ctx, request.GetProfile(), id); err != nil {
+			return nil, err
+		}
+	}
+	made := from(request.GetTree())
+	return s.settles.Once(ctx, cfg.Profile()+"\x00"+made.Path, request.GetRequestId(), func() (*worktreesv1.SettleResponse, error) {
+		response := &worktreesv1.SettleResponse{}
+		// A settle once begun runs to its end, so a request sent again after a lost connection reads what became of the worktree.
+		said, err := s.worktrees.SettleTree(context.WithoutCancel(ctx), cfg, made, request.GetChoice(), conversation, func(line string) {
+			response.Lines = append(response.Lines, line)
+		})
+		if err != nil {
+			return nil, connect.NewError(connect.CodeInvalidArgument, err.Error())
+		}
+		response.Gone, response.Settled = !fsx.IsDir(made.Path), settled(&said)
+		return response, nil
+	})
 }
 
-func (s *service) Recreate(ctx context.Context, request *worktreesv1.RecreateRequest) (*worktreesv1.RecreateResponse, error) {
-	if err := guardRemote(ctx); err != nil {
-		return nil, err
-	}
-	cfg, _, dir, err := s.session(ctx, request.GetProfile(), request.GetSessionId())
+func (s *service) Finish(ctx context.Context, request *worktreesv1.FinishRequest) (*worktreesv1.FinishResponse, error) {
+	cfg, _, session, err := s.session(ctx, request.GetProfile(), request.GetSessionId())
 	if err != nil {
 		return nil, err
 	}
-	if err := guardLocal(ctx, cfg); err != nil {
+	return s.finishes.Once(ctx, cfg.Profile()+"\x00"+session.GetId(), request.GetRequestId(), func() (*worktreesv1.FinishResponse, error) {
+		response := &worktreesv1.FinishResponse{}
+		// The settles once begun run to their end, so a request sent again after a lost connection reads what became of the worktrees.
+		finished, err := s.worktrees.Finish(context.WithoutCancel(ctx), cfg, session.GetId(), request.GetChoices(), request.GetChoice(),
+			func(line string) {
+				response.Lines = append(response.Lines, line)
+			})
+		if err != nil {
+			return nil, connect.NewError(connect.CodeInvalidArgument, err.Error())
+		}
+		for _, done := range finished {
+			response.Trees = append(response.Trees, &worktreesv1.Finished{Tree: owned(done.Owned), Pending: done.Pending != ""})
+		}
+		return response, nil
+	})
+}
+
+func (s *service) Recreate(ctx context.Context, request *worktreesv1.RecreateRequest) (*worktreesv1.RecreateResponse, error) {
+	cfg, _, session, err := s.session(ctx, request.GetProfile(), request.GetSessionId())
+	if err != nil {
 		return nil, err
 	}
-	return &worktreesv1.RecreateResponse{Path: s.worktrees.Recreate(cfg, dir, request.GetSessionId())}, nil
+	scope := cfg.Profile() + "\x00" + session.GetId()
+	return s.recreates.Once(ctx, scope, request.GetRequestId(), func() (*worktreesv1.RecreateResponse, error) {
+		return &worktreesv1.RecreateResponse{Path: s.worktrees.Recreate(cfg, session.GetDirectory(), session.GetId())}, nil
+	})
 }

@@ -117,8 +117,8 @@ func (c checks) seats(ctx context.Context, cfg *config.Config) ([]doctor.Finding
 	case link.NoAddress:
 		return nil, nil
 	}
-	return []doctor.Finding{{Status: doctor.Warn, Text: "Remote icebaths cannot seat this profile in rooms", Detail: catalog.Reason,
-		Fix: catalog.Unreachable(), Key: catalog.Reason}}, nil
+	return []doctor.Finding{{Status: doctor.Warn, Text: "Remote icebaths cannot seat this profile in rooms", Fix: catalog.Advice(),
+		Key: catalog.Reason}}, nil
 }
 
 // Checks whether any remote member seat grant revocations are still queued for delivery.

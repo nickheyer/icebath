@@ -35,34 +35,39 @@ const (
 var (
 	messagingServiceSendSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_messaging_v1_messaging_proto.Services().ByName("MessagingService").Methods().ByName("Send"),
-			Procedure:  MessagingServiceSendProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_messaging_v1_messaging_proto.Services().ByName("MessagingService").Methods().ByName("Send"),
+			Procedure:        MessagingServiceSendProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	messagingServiceTargetsSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_messaging_v1_messaging_proto.Services().ByName("MessagingService").Methods().ByName("Targets"),
-			Procedure:  MessagingServiceTargetsProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_messaging_v1_messaging_proto.Services().ByName("MessagingService").Methods().ByName("Targets"),
+			Procedure:        MessagingServiceTargetsProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	messagingServiceReactSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_messaging_v1_messaging_proto.Services().ByName("MessagingService").Methods().ByName("React"),
-			Procedure:  MessagingServiceReactProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_messaging_v1_messaging_proto.Services().ByName("MessagingService").Methods().ByName("React"),
+			Procedure:        MessagingServiceReactProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 )
 
 // MessagingServiceClient is a client for the icebath.plugins.messaging.v1.MessagingService service.
 type MessagingServiceClient interface {
-	// Sends a message to a target. Files go along as MEDIA:/absolute/path lines in the message.
+	// Sends a message to a target. Files go along as MEDIA:/absolute/path lines in the message. A request sent again with the same
+	// request_id gets the first answer and does nothing twice.
 	Send(context.Context, *v1.SendRequest) (*v1.SendResponse, error)
 	// Lists the destinations a message can be sent to, across connected chat apps.
 	Targets(context.Context, *v1.TargetsRequest) (*v1.TargetsResponse, error)
-	// Adds or removes an emoji reaction on a message in a chat.
+	// Adds or removes an emoji reaction on a message in a chat. A request sent again with the same request_id gets the first answer and
+	// does nothing twice.
 	React(context.Context, *v1.ReactRequest) (*v1.ReactResponse, error)
 }
 
@@ -76,11 +81,13 @@ func NewMessagingServiceClient(client *connect.Client) MessagingServiceClient {
 // MessagingServiceHandler is an implementation of the icebath.plugins.messaging.v1.MessagingService
 // service.
 type MessagingServiceHandler interface {
-	// Sends a message to a target. Files go along as MEDIA:/absolute/path lines in the message.
+	// Sends a message to a target. Files go along as MEDIA:/absolute/path lines in the message. A request sent again with the same
+	// request_id gets the first answer and does nothing twice.
 	Send(context.Context, *v1.SendRequest) (*v1.SendResponse, error)
 	// Lists the destinations a message can be sent to, across connected chat apps.
 	Targets(context.Context, *v1.TargetsRequest) (*v1.TargetsResponse, error)
-	// Adds or removes an emoji reaction on a message in a chat.
+	// Adds or removes an emoji reaction on a message in a chat. A request sent again with the same request_id gets the first answer and
+	// does nothing twice.
 	React(context.Context, *v1.ReactRequest) (*v1.ReactResponse, error)
 }
 

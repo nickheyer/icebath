@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	auxiliaryconfig "github.com/nickheyer/icebath/v2/internal/auxiliary/config"
 	"github.com/nickheyer/icebath/v2/internal/config"
 	kanbanconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/kanban/config"
 	"github.com/nickheyer/icebath/v2/pkg/sqlitex"
@@ -33,19 +34,40 @@ type Diagnosis struct {
 	Data                                map[string]any
 }
 
-// Action represents a suggested remediation command or UI action.
+// Action represents a suggested remedy: /kanban words to run, another slash command, or a typed action named by its kind.
 type Action struct {
 	Kind, Label, Command string
 	Suggested            bool
+	// Slash command outside /kanban the remedy runs (such as /providers), or empty.
+	Slash string
+	// Workspace kind a workspace action sets (dir or worktree) once a path is picked.
+	Workspace string
 }
 
 // Supported remediation action kinds.
 const (
-	ActionCommand  = "command"
-	ActionReclaim  = "reclaim"
-	ActionReassign = "reassign"
-	ActionComment  = "comment"
+	ActionCommand   = "command"
+	ActionReclaim   = "reclaim"
+	ActionReassign  = "reassign"
+	ActionComment   = "comment"
+	ActionWorkspace = "workspace"
 )
+
+// Slash commands that remedies outside the board point at.
+const (
+	slashProviders = "/providers"
+	slashProfiles  = "/profiles"
+)
+
+// settingsOf returns the slash command opening the settings section key.
+func settingsOf(key string) string {
+	return "/settings " + key
+}
+
+// helperSection returns the settings section key of a helper model task.
+func helperSection(task string) string {
+	return auxiliaryconfig.Key + "." + task
+}
 
 // Diagnostic severities ordered from lowest to highest urgency.
 const (
@@ -187,7 +209,7 @@ func urgency(severity string) int {
 
 // cause explains why an assigned ready task has not been dispatched and returns suggested actions.
 func (s *Store) cause(ctx context.Context, task Task, shared *config.Config) (string, []Action) {
-	dispatch := Action{Kind: ActionCommand, Label: "Inspect Task board › Dispatch in /settings"}
+	dispatch := Action{Kind: ActionCommand, Label: "Inspect Task board › Dispatch in /settings", Slash: settingsOf(kanbanconfig.DispatchKey)}
 	allowed := shared.GetStringSlice(kanbanconfig.Profiles)
 	switch {
 	case !s.boards.known(task.Assignee):
@@ -214,7 +236,7 @@ func (s *Store) cause(ctx context.Context, task Task, shared *config.Config) (st
 		words := fmt.Sprintf("the last failure reported an authentication, quota, or permission error. Fix the profile's credentials in "+
 			"/providers, then unassign and reassign to %s to clear the failure.", task.Assignee)
 		nobody, back := "assign "+task.ID+" none", "assign "+task.ID+" "+task.Assignee
-		return words, []Action{{Kind: ActionCommand, Label: "Fix the profile's sign-in: /providers", Suggested: true},
+		return words, []Action{{Kind: ActionCommand, Label: "Fix the profile's sign-in: /providers", Suggested: true, Slash: slashProviders},
 			{Kind: ActionCommand, Label: "Then unassign it: /kanban " + nobody, Command: nobody},
 			{Kind: ActionCommand, Label: "Then reassign it: /kanban " + back, Command: back}}
 	case "recent_success":
@@ -282,8 +304,9 @@ func (f symptoms) unplaced() []Diagnosis {
 	detail := fmt.Sprintf("This task was imported from another machine where it used a %s. Set a local folder with /kanban workspace %s "+
 		"dir:<path> or a git repository with /kanban workspace %s worktree:<path>, then run /kanban specify %s.",
 		workspaceNoun(f.task.Workspace.Kind), f.task.ID, f.task.ID, f.task.ID)
-	actions := []Action{{Kind: ActionCommand, Label: "Set directory workspace: /kanban workspace " + f.task.ID + " dir:<path>", Suggested: true},
-		{Kind: ActionCommand, Label: "Set worktree repository: /kanban workspace " + f.task.ID + " worktree:<path>"}}
+	actions := []Action{{Kind: ActionWorkspace, Label: "Set directory workspace: /kanban workspace " + f.task.ID + " dir:<path>",
+		Suggested: true, Workspace: Dir},
+		{Kind: ActionWorkspace, Label: "Set worktree repository: /kanban workspace " + f.task.ID + " worktree:<path>", Workspace: Worktree}}
 	return []Diagnosis{{
 		Task:     f.task.ID,
 		Kind:     "import_unplaced",
@@ -315,20 +338,25 @@ func (f symptoms) triageModel() []Diagnosis {
 		return nil
 	}
 	primary, fallback, helper, other, role := f.health.Specifier, f.health.Decomposer, "Task specs", "Task splitting", "specifier"
+	helperKey, otherKey := helperSection(kanbanconfig.SpecifyTask), helperSection(kanbanconfig.DecomposeTask)
 	path := "Split triage is off, so triage tasks need /kanban specify, which uses the Task specs helper model."
 	if f.health.Decompose {
 		primary, fallback, helper, other, role = f.health.Decomposer, f.health.Specifier, "Task splitting", "Task specs", "decomposer"
+		helperKey, otherKey = otherKey, helperKey
 		path = "Split triage is on, so the dispatcher needs the Task splitting helper model (with Task specs as a fallback for " +
 			"tasks that are not split)."
 	}
 	if primary {
 		return nil
 	}
-	actions := []Action{{Kind: ActionCommand, Label: "Pick a model for " + helper + " under Helper models in /settings", Suggested: true}}
+	actions := []Action{{Kind: ActionCommand, Label: "Pick a model for " + helper + " under Helper models in /settings", Suggested: true,
+		Slash: settingsOf(helperKey)}}
 	if !fallback {
-		actions = append(actions, Action{Kind: ActionCommand, Label: "Or pick a model for " + other + " under Helper models in /settings"})
+		actions = append(actions, Action{Kind: ActionCommand, Label: "Or pick a model for " + other + " under Helper models in /settings",
+			Slash: settingsOf(otherKey)})
 	}
-	actions = append(actions, Action{Kind: ActionCommand, Label: "Or add a provider to the planner profile in /providers"})
+	actions = append(actions, Action{Kind: ActionCommand, Label: "Or add a provider to the planner profile in /providers",
+		Slash: slashProviders})
 	if !f.health.Decompose {
 		actions = append(actions, f.command("Specify manually", "specify "+f.task.ID, false))
 	}
@@ -405,8 +433,8 @@ func (f symptoms) failures() []Diagnosis {
 	var actions []Action
 	switch {
 	case recent == OutcomeSpawnFailed && f.task.Assignee != "":
-		actions = append(actions, Action{Kind: ActionCommand, Label: "Check the profile on the Profiles screen: /profiles", Suggested: true},
-			Action{Kind: ActionCommand, Label: "Fix the profile's sign-in: /providers"})
+		actions = append(actions, Action{Kind: ActionCommand, Label: "Check the profile: /profiles", Suggested: true, Slash: slashProfiles},
+			Action{Kind: ActionCommand, Label: "Fix the profile's sign-in: /providers", Slash: slashProviders})
 	case recent == OutcomeTimedOut || recent == OutcomeCrashed:
 		actions = append(actions, f.log())
 	}
@@ -797,7 +825,7 @@ func (f symptoms) recovery() []Action {
 	return append(actions, Action{Kind: ActionReassign, Label: "Reassign to different profile"})
 }
 
-// command builds an Action running a /kanban subcommand.
+// command builds an Action running /kanban words.
 func (f symptoms) command(label, words string, suggested bool) Action {
 	return Action{Kind: ActionCommand, Label: label + ": /kanban " + words, Command: words, Suggested: suggested}
 }

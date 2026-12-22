@@ -1,6 +1,7 @@
 package room
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -225,4 +226,66 @@ func TestReplicaEventsRefusesAnEventTooLargeToRead(t *testing.T) {
 		seqs = append(seqs, event.Seq)
 	}
 	testTrue(t, "read after oversized entry reaches end", slices.Equal(seqs, []int64{3}) && !page.More)
+}
+
+// TestARemovedCopySaysWhy verifies that a copy its host stops sharing, and a disbanded copy past ReplicaDisbandedKept, leave a record that
+// makes a later read say why the copy went, that sharing the room again clears the record, and that a record goes after uncopiedKept.
+func TestARemovedCopySaysWhy(t *testing.T) {
+	s := testStore(t)
+	ctx := t.Context()
+	_, err := testSync(t, s, "copy", 1, testMade("copy"))
+	testOK(t, "ingesting the copy", err)
+	dropped, err := s.DropReplica(ctx, "copy", "install:home")
+	testOK(t, "dropping the copy", err)
+	testTrue(t, "copy dropped", dropped)
+	_, err = s.Replica(ctx, "copy", true)
+	testRefused(t, "reading the dropped copy", err, ErrUncopied)
+	testTrue(t, "a dropped copy still counts as no room", errors.Is(err, ErrNoRoom) && !errors.Is(err, ErrExpired))
+	testSame(t, "words for the dropped copy", err.Error(),
+		"Home stopped sharing room Shared copy with this icebath, so its copy here was removed.")
+	_, err = s.Room(ctx, "copy", true)
+	testRefused(t, "reading the dropped copy as a hosted room", err, ErrUncopied)
+	_, err = s.Room(ctx, "never", true)
+	testTrue(t, "an unknown room is plain not found", errors.Is(err, ErrNoRoom) && !errors.Is(err, ErrUncopied))
+	// Sharing the room again makes it readable and forgets why the old copy went.
+	_, err = testSync(t, s, "copy", 1, testMade("copy"))
+	testOK(t, "ingesting the copy again", err)
+	_, err = s.Replica(ctx, "copy", true)
+	testOK(t, "reading the copy shared again", err)
+	testSame(t, "records after sharing again", testValue[int](t, s, `SELECT COUNT(*) FROM uncopied`), 0)
+	// A disbanded copy past its retention goes with its own words.
+	testExec(t, s, `UPDATE replicas SET disbanded_at = ? WHERE room_id = 'copy'`,
+		time.Now().Add(-ReplicaDisbandedKept-time.Hour).UnixMilli())
+	gone, err := s.PruneReplicas(ctx)
+	testOK(t, "pruning the disbanded copy", err)
+	testSame(t, "pruned copies", gone, 1)
+	_, err = s.Room(ctx, "copy", true)
+	testRefused(t, "reading the pruned copy", err, ErrUncopied)
+	testSame(t, "words for the pruned copy", err.Error(),
+		"Home disbanded room Shared copy, and this icebath removed its copy after keeping it for 24 hours.")
+	// The record goes once it is older than uncopiedKept.
+	testExec(t, s, `UPDATE uncopied SET uncopied_at = ?`, time.Now().Add(-uncopiedKept-time.Hour).UnixMilli())
+	_, err = s.PruneReplicas(ctx)
+	testOK(t, "pruning old records", err)
+	_, err = s.Room(ctx, "copy", true)
+	testTrue(t, "a forgotten copy is plain not found", errors.Is(err, ErrNoRoom) && !errors.Is(err, ErrUncopied))
+}
+
+// TestIngestTakesOverADemotedRoomInOneStep verifies that Ingest replaces a room this icebath hosted before another host took it over
+// with the replica in the same write, removing its hosted sessions and leaving the removal records empty.
+func TestIngestTakesOverADemotedRoomInOneStep(t *testing.T) {
+	s := testStore(t)
+	ctx := t.Context()
+	testRoom(t, s, "room")
+	testOK(t, "seating a session", s.Seat(ctx, "room", "ann", "s-1"))
+	_, err := s.Demote(ctx, "room", "install:home", 2)
+	testOK(t, "demoting the room", err)
+	_, err = testSync(t, s, "room", 2, testMade("room"))
+	testOK(t, "ingesting the room from its new host", err)
+	copied, err := s.Replica(ctx, "room", true)
+	testOK(t, "reading the room as a copy", err)
+	testSame(t, "copy host", copied.Room.Authority, "install:home")
+	testSame(t, "hosted rows left", testValue[int](t, s, `SELECT COUNT(*) FROM rooms WHERE id = 'room'`), 0)
+	testSame(t, "sessions left", testValue[int](t, s, `SELECT COUNT(*) FROM sessions WHERE room_id = 'room'`), 0)
+	testSame(t, "removal records", testValue[int](t, s, `SELECT COUNT(*) FROM uncopied`), 0)
 }

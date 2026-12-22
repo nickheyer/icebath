@@ -26,7 +26,7 @@ func (c commands) Commands(*config.Config) []slash.Command {
 // update runs /update with the caller's profile and permission scope.
 func (c commands) update(ctx context.Context, call *slash.Call) (string, error) {
 	by := "slash"
-	if call.Picks {
+	if call.From(ctx).Chat {
 		by = "chat"
 	}
 	return slash.Answered(c.verbs.Run(ctx, server.From{Profile: call.Config.Profile(), By: by, Limited: call.Commands != nil,

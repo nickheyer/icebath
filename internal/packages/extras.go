@@ -29,10 +29,11 @@ const extraTimeout = 90 * time.Minute
 type Extra struct {
 	// Canonical name key.
 	Name string `json:"-"`
-	// User-facing title, description, and owning feature.
+	// User-facing title, description, owning feature, and the key of the settings section that configures that feature.
 	Title   string   `json:"-"`
 	About   string   `json:"-"`
 	Feature string   `json:"-"`
+	Section string   `json:"-"`
 	Aliases []string `json:"aliases,omitempty"`
 	// Module names used to verify installation.
 	Anchors []string `json:"anchors"`
@@ -53,6 +54,7 @@ type Extra struct {
 	Python string `json:"-"`
 }
 
+// Index is a package index a Python set takes a package from, and the environment marker that limits it.
 type Index struct {
 	Index  string `json:"index"`
 	Marker string `json:"marker,omitempty"`
@@ -68,6 +70,7 @@ type Locked struct {
 	Sdist   *LockedFile  `json:"sdist,omitempty"`
 }
 
+// LockedFile is one pinned wheel or source archive of a locked package, with its digest.
 type LockedFile struct {
 	URL    string `json:"url"`
 	SHA256 string `json:"sha256"`
@@ -83,6 +86,8 @@ type extrasDoc struct {
 // Shown stores user-facing metadata for an extra.
 type Shown struct {
 	Title, About, Feature string
+	// Section is the key of the settings section that configures the set's feature, or empty when none does.
+	Section string
 }
 
 // Extras parses embedded extra resolutions and attaches user-facing metadata, panicking on mismatch.
@@ -98,7 +103,7 @@ func Extras(data []byte, shown map[string]Shown) []Extra {
 			panic("packages: missing metadata for extra " + name)
 		}
 		e := *doc.Extras[name]
-		e.Name, e.Python, e.Title, e.About, e.Feature = name, doc.Python, words.Title, words.About, words.Feature
+		e.Name, e.Python, e.Title, e.About, e.Feature, e.Section = name, doc.Python, words.Title, words.About, words.Feature, words.Section
 		out = append(out, e)
 	}
 	if len(out) != len(shown) {
@@ -178,14 +183,14 @@ func (h *Packages) extraNames() []string {
 
 // unknownExtra returns a user-facing error for an unrecognized extra name.
 func (h *Packages) unknownExtra(name string) *InstallError {
-	return Failure(name, "Unknown program or Python set.", "Choose a program in /programs.")
+	return Failure(name, "Unknown program or Python set.", "/programs lists the programs.")
 }
 
 // pinnedPython returns the minor and full version strings of the pinned Python package.
 func pinnedPython(l *lockfile) (string, string, error) {
 	version, ok := l.version(Python)
 	if !ok {
-		return "", "", errors.New("No Python version is pinned. Pin one under python in /programs.")
+		return "", "", errors.New("No Python version is pinned. /programs pin " + Python + " <version> pins one.")
 	}
 	full, _, _ := strings.Cut(version, "+")
 	// On Termux, strip the Debian epoch/revision to get the upstream Python version.
@@ -194,7 +199,7 @@ func pinnedPython(l *lockfile) (string, string, error) {
 	}
 	minor, ok := strs.MinorVersion(full)
 	if !ok {
-		return "", "", fmt.Errorf("pinned Python version %s is invalid; pin another under python in /programs", version)
+		return "", "", fmt.Errorf("The pinned Python version %s is invalid. /programs pin %s <version> pins another.", version, Python)
 	}
 	return minor, full, nil
 }
@@ -350,29 +355,29 @@ func preflight(ctx context.Context, e *Extra, target string, env map[string]stri
 	if builds := slices.Sorted(slices.Values(e.Build[target])); len(builds) > 0 {
 		if !compilerPresent(ctx, env) {
 			return Failure(e.Title, fmt.Sprintf("Building %s from source requires a C/C++ compiler, which was not found.", strs.And(builds)),
-				"Install a C/C++ compiler and reinstall "+e.Title+" in /programs:"+installLines(compilerInstall))
+				"Install a C/C++ compiler, then reinstall "+e.Title+" with /programs install "+e.Name+":"+installLines(compilerInstall))
 		}
-		r.Line(fmt.Sprintf("%s builds %s from source using the system compiler.", e.Title, strs.And(builds)), ToneDim)
+		r.Line(fmt.Sprintf("%s builds %s from source using the system compiler.", e.Title, strs.And(builds)), ToneDetail)
 		if rusty(e.BuildDeps) {
 			cargo := Which("cargo", env[pathKey(env)])
 			if cargo == "" {
 				return Failure(e.Title, fmt.Sprintf("Building %s from Rust source requires cargo on PATH.", strs.And(builds)),
-					"Install Rust with cargo on PATH and reinstall "+e.Title+" in /programs:"+installLines(rustInstall))
+					"Install Rust with cargo on PATH, then reinstall "+e.Title+" with /programs install "+e.Name+":"+installLines(rustInstall))
 			}
-			r.Line(fmt.Sprintf("%s builds using Rust at %s.", e.Title, cargo), ToneDim)
+			r.Line(fmt.Sprintf("%s builds using Rust at %s.", e.Title, cargo), ToneDetail)
 		}
 	}
 	for _, t := range e.Tools {
 		if !(t == Git && runtime.GOOS != "windows") {
-			r.Line(fmt.Sprintf("%s builds using managed %s.", e.Title, t), ToneDim)
+			r.Line(fmt.Sprintf("%s builds using managed %s.", e.Title, t), ToneDetail)
 			continue
 		}
 		found := Which(t, env[pathKey(env)])
 		if found == "" {
 			return Failure(e.Title, fmt.Sprintf("Building from source requires %s, which was not found.", t),
-				"Install "+t+" and reinstall "+e.Title+" in /programs:"+installLines(gitInstall))
+				"Install "+t+", then reinstall "+e.Title+" with /programs install "+e.Name+":"+installLines(gitInstall))
 		}
-		r.Line(fmt.Sprintf("%s builds using %s.", e.Title, found), ToneDim)
+		r.Line(fmt.Sprintf("%s builds using %s.", e.Title, found), ToneDetail)
 	}
 	return nil
 }
@@ -390,7 +395,7 @@ func mergedWith(l *lockfile, e *Extra, target string) ([]byte, []Locked, error) 
 	}
 	if e.Python != "" && e.Python != short {
 		return nil, nil, Failure(e.Title, fmt.Sprintf("Resolved for Python %s, but Python %s is pinned.", e.Python, short),
-			"Re-pin python in /programs to re-resolve packages for that version.")
+			"/programs pin "+Python+" <version> pins Python again and resolves the Python packages for that version.")
 	}
 	packages, err := e.serving(e.Packages, target, short, full)
 	if err != nil {
@@ -569,23 +574,24 @@ func (h *Packages) ProvisionExtra(ctx context.Context, cfg *config.Config, name 
 		e.Tools, e.Anchors, r)
 	if err != nil {
 		if ie, ok := errors.AsType[*InstallError](err); ok {
-			return "", provisioningFailure(e.Title, ie)
+			return "", provisioningFailure(e, ie)
 		}
 		return "", err
 	}
+	h.extraMoved(e.Name)
 	return python, nil
 }
 
-// provisioningFailure rewrites generic install remedies with extra-specific reinstall instructions.
-func provisioningFailure(title string, ie *InstallError) *InstallError {
+// provisioningFailure rewrites generic install remedies with reinstall instructions for the extra e.
+func provisioningFailure(e *Extra, ie *InstallError) *InstallError {
 	remedy := ie.Remedy
 	switch remedy {
 	case retryDownloadRemedy:
-		remedy = "Verify network and proxy access to the URL in the error, then reinstall " + title + " in /programs."
+		remedy = "Verify network and proxy access to the URL in the error, then reinstall " + e.Title + " with /programs install " + e.Name + "."
 	case usualRemedy:
-		remedy = "Reinstall " + title + " in /programs, or run Check to diagnose."
+		remedy = "Reinstall " + e.Title + " with /programs install " + e.Name + ", or diagnose it with /programs check " + e.Name + "."
 	}
-	return &InstallError{Package: title, Cause: ie.Cause, Remedy: remedy, Err: ie.Err, Log: ie.Log}
+	return &InstallError{Package: e.Title, Cause: ie.Cause, Remedy: remedy, Err: ie.Err, Log: ie.Log}
 }
 
 // ExtraPython returns the interpreter path for a provisioned extra, or false if not provisioned.
@@ -626,13 +632,47 @@ func (h *Packages) RemoveExtra(ctx context.Context, name string) error {
 			errs = append(errs, os.RemoveAll(filepath.Join(root, entry.Name())))
 		}
 	}
+	h.extraMoved(e.Name)
 	return errors.Join(errs...)
+}
+
+// ListenExtras calls fn with the name of an extra each time its Python environment is installed, updated or removed, and returns the
+// function that stops the calls. fn runs on the goroutine that changed the environment and must return at once.
+func (h *Packages) ListenExtras(fn func(name string)) (stop func()) {
+	h.hearing.Lock()
+	defer h.hearing.Unlock()
+	if h.hearers == nil {
+		h.hearers = map[int]func(name string){}
+	}
+	h.listened++
+	id := h.listened
+	h.hearers[id] = fn
+	return func() {
+		h.hearing.Lock()
+		defer h.hearing.Unlock()
+		delete(h.hearers, id)
+	}
+}
+
+// extraMoved tells every ListenExtras function that the Python environment of the extra named name changed.
+func (h *Packages) extraMoved(name string) {
+	h.hearing.Lock()
+	hearers := make([]func(name string), 0, len(h.hearers))
+	for _, fn := range h.hearers {
+		hearers = append(hearers, fn)
+	}
+	h.hearing.Unlock()
+	for _, fn := range hearers {
+		fn(name)
+	}
 }
 
 // ExtraState describes the installation status of an extra on the current system.
 type ExtraState struct {
 	Name, Title, About, Feature string
-	Standing                    Standing
+	// Key of the settings section that configures the set's feature, or empty
+	Section  string
+	Standing Standing
 	// Incompatibility reason for the current target, empty if supported.
 	Unsupported string
 	// True if re-resolved to newer package versions than the built-in pins.
@@ -659,8 +699,8 @@ func (h *Packages) ExtraStates() ([]ExtraState, error) {
 			return nil, err
 		}
 		_, reworked := user.Extras[name]
-		out = append(out, ExtraState{Name: name, Title: e.Title, About: e.About, Feature: e.Feature, Standing: standing, Unsupported: e.Unsupported[target],
-			Updated: reworked && user.Python == declared[name].Python})
+		out = append(out, ExtraState{Name: name, Title: e.Title, About: e.About, Feature: e.Feature, Section: e.Section, Standing: standing,
+			Unsupported: e.Unsupported[target], Updated: reworked && user.Python == declared[name].Python})
 	}
 	return out, nil
 }

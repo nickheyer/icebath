@@ -4,32 +4,45 @@ package icebath.logs.v1;
 
 import "google/protobuf/timestamp.proto";
 
+// Reads the logs of the server: the records icebath keeps for each profile and for the whole server, crash reports, and the logs of
+// features and of the programs they run. Secrets in the records are masked before they are written. A connection held to one profile
+// reads the logs inside that profile's folder alone.
 service LogsService {
-  // Lists available log files for a profile, including core logs, crash reports, and feature logs, with size and modification time.
-  rpc Files(FilesRequest) returns (FilesResponse);
-  // Returns the most recent filtered log records and file offsets for tailing, optionally parsed from a /logs command string.
-  rpc Read(ReadRequest) returns (ReadResponse);
-  // Streams new filtered log records starting from the given file offsets.
-  rpc Follow(FollowRequest) returns (stream FollowResponse);
+  // Lists the logs a profile can read, with the files of each, their size and when they were last written.
+  rpc Files(FilesRequest) returns (FilesResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Returns the last records of a log that pass a filter, the choices of component, session and level among every record that passed,
+  // and where a follow of the log goes on. The query can come as the arguments of a /logs command instead.
+  rpc Read(ReadRequest) returns (ReadResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Streams the records that pass a filter as they reach a log, after the offsets a client gives or after the end of the log. The first
+  // response carries no records and the offsets the follow starts from. FollowRequest.offsets says how a client resumes a follow.
+  rpc Follow(FollowRequest) returns (stream FollowResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
 }
 
-// Log file metadata.
+// A log: one file, or the files of the profile and of the whole server read together as one.
 message File {
-  // Log identifier (e.g., "icebath", "errors", "tool_calls").
+  // Name that identifies the log among the logs of a profile, such as "icebath", "errors" or "tool_calls".
   string name = 1;
+  // Title of the log for a person.
   string title = 2;
-  // Underlying file paths aggregated into this logical log.
+  // Files read together as this log, in the order the offsets of ReadResponse and FollowResponse follow.
   repeated string paths = 3;
-  // True if this is a structured core log.
+  // True for a log of structured records icebath writes itself.
   bool own = 4;
+  // Bytes in the files of the log now, rotated older files left out.
   int64 size = 5;
-  // Last modification timestamp; unset if never written.
+  // When a file of the log was last written, unset if none was.
   google.protobuf.Timestamp written = 6;
-  // Number of retained rotated log files.
+  // Number of rotated older files kept for the files of the log.
   int32 older = 7;
 }
 
-// Filter criteria for reading log records.
+// Which records a read or a follow returns. Every field that is set narrows it.
 message Filter {
   // Minimum log level ("debug", "info", "warn", "error"). Matches all levels when empty.
   string level = 1;
@@ -39,21 +52,25 @@ message Filter {
   string session = 3;
   // Start time filter: relative duration (e.g., "30m", "2h", "1d"), date, or timestamp (e.g., "2026-12-01 09:30", "09:30").
   string since = 4;
-  // Case-insensitive substring filter.
+  // Words that must all appear in a record, in any letter case.
   string search = 5;
 }
 
-// Parsed log record.
+// One record of a log: a structured record, or a line of plain text with the lines that continue it.
 message Record {
-  // Record timestamp; unset if the line has no timestamp.
+  // Record timestamp, unset if the line has no timestamp.
   google.protobuf.Timestamp time = 1;
   // Log level ("trace", "debug", "info", "warn", "error", "fatal", "panic"), or empty if absent.
   string level = 2;
+  // What the record says: the message of a structured record, or the text of a line after its timestamp and level.
   string message = 3;
-  // Source location and component name.
+  // Source file and line that wrote a structured record.
   string caller = 4;
+  // Component that wrote the record, taken from its caller: a plugin or a package name.
   string component = 5;
+  // Session the record is about, empty when it names none.
   string session = 6;
+  // Profile the record is about, empty when it names none.
   string profile = 7;
   // Additional structured fields in original order.
   repeated Field fields = 8;
@@ -63,60 +80,106 @@ message Record {
   string line = 10;
 }
 
-// Structured log field as a key-value pair.
+// One more field of a structured record.
 message Field {
+  // Name of the field.
   string name = 1;
+  // Value of the field as text.
   string value = 2;
 }
 
+// Asks for the logs a profile can read.
 message FilesRequest {
   // Target profile. Defaults to the active profile when empty.
   string profile = 1;
 }
 
+// The logs a profile can read.
 message FilesResponse {
+  // Logs, icebath's own first.
   repeated File files = 1;
 }
 
+// Asks for the last records of a log.
 message ReadRequest {
   // Target profile. Defaults to the active profile when empty.
   string profile = 1;
   // Log name. Defaults to "icebath" when empty.
   string file = 2;
+  // Which records to return.
   Filter filter = 3;
-  // Maximum records to return. Uses the default page limit when 0.
+  // Maximum records to return, up to 5000. Uses 500 when 0.
   int32 count = 4;
-  // Includes rotated older log files before the active file.
+  // Reads the rotated older files of the log too, before its current files.
   bool older = 5;
   // Raw /logs command arguments, overriding file, filter, count, and older.
   string line = 6;
 }
 
+// The last records of a log, the choices among the records that passed the filter, and where a follow of the log goes on.
 message ReadResponse {
+  // The log read, with its size now.
   File file = 1;
-  // Effective filter after parsing any /logs command line.
+  // Effective filter after parsing any /logs command arguments.
   Filter filter = 2;
+  // Last records that passed the filter, oldest first.
   repeated Record records = 3;
-  // True if older matching records were truncated.
+  // True when more records passed the filter than count returns.
   bool cut = 4;
-  // Byte offsets for resuming with Follow, ordered to match file.paths.
+  // Where a follow of the log goes on after the last record read, one for each of file.paths. Pass them with marks to
+  // FollowRequest.offsets. A last line still being written is not read: the follow sends it once it ends.
   repeated int64 offsets = 5;
-  // Effective count and older flags after parsing any /logs command line.
+  // Effective count after parsing any /logs command arguments.
   int32 count = 6;
+  // Effective older after parsing any /logs command arguments.
   bool older = 7;
+  // Distinct components of every record that passed the filter, those count left out included, sorted.
+  repeated string components = 8;
+  // Distinct sessions of every record that passed the filter, those count left out included, sorted.
+  repeated string sessions = 9;
+  // Distinct levels of every record that passed the filter, those count left out included, from the least to the most severe.
+  repeated string levels = 10;
+  // The mark of each offset, in the same order. Pass them to FollowRequest.marks as they came.
+  repeated string marks = 11;
 }
 
+// Asks to follow a log.
 message FollowRequest {
   // Target profile. Defaults to the active profile when empty.
   string profile = 1;
+  // Log name. Defaults to "icebath" when empty.
   string file = 2;
+  // Which records to send.
   Filter filter = 3;
-  // Starting byte offsets per file from ReadResponse. Defaults to EOF when empty.
+  // Where the follow starts, one for each of the log's File.paths, as ReadResponse.offsets or the last FollowResponse.offsets gave them.
+  // With none the follow starts at the end of every file of the log. An offset of 0 with no mark starts before every record the log and
+  // its rotated older files hold, and an offset past 0 with no mark is a byte offset in the file now at that path.
+  //
+  // A client resumes a follow that ended (the stream broke, the server restarted, the client was away) as follows:
+  // 1. It keeps the offsets and marks of every response it receives, a response with no records included.
+  // 2. It opens the follow again with the same file and filter and the offsets and marks of the last response it received. It then gets
+  //    every record written after that response, none twice, also when the files of the log rotated in between.
+  // 3. It waits 1 second before the first new attempt, doubles the wait after each attempt that fails, up to 30 seconds, and goes back to
+  //    1 second once a response arrives.
+  // 4. It stops for good when the follow ends with not_found (the log is gone). A follow that ends with invalid_argument names offsets or
+  //    marks that no longer fit the log: the client reads the log again and follows it from the offsets and marks the read returns, and
+  //    stops for good when that read ends with invalid_argument too (the filter does not fit).
+  // 5. It keeps a bounded number of records, such as the last 5000, and drops the oldest.
   repeated int64 offsets = 4;
+  // The mark of each offset, in the same order, as the response that gave the offsets has them. With offsets and no marks, each offset
+  // is a byte offset in the file at its path.
+  repeated string marks = 5;
 }
 
+// Records that reached a followed log, and where the follow goes on after them.
 message FollowResponse {
+  // Records that passed the filter, in the order they were written. The first response, and a response the server sends at most every
+  // 10 seconds while the filter leaves out what it reads, carry none.
   repeated Record records = 1;
-  // Updated byte offsets after these records for resuming Follow.
+  // Where the follow goes on after this response, one for each of the log's File.paths. A client that opens the follow again with these
+  // and marks gets every later record once.
   repeated int64 offsets = 2;
+  // The mark of each offset, in the same order: it names the file and the line the offset follows, so the follow finds them after the
+  // files rotated. Opaque to a client, which sends it back as it came.
+  repeated string marks = 3;
 }

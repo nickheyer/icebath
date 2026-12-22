@@ -1,16 +1,12 @@
-// Package launch manages CLI launch flags and lifecycle hooks that wrap terminal app execution (such as git worktrees).
+// Package launch arms the startup and exit watchdogs and the restart-storm backoff of the server process.
 package launch
 
 import (
 	"context"
-	"os"
-	"slices"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
-	"connectrpc.com/connect/v2"
 	"github.com/rs/zerolog/log"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
@@ -18,158 +14,8 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/proc"
 )
 
-type folderKey struct{}
-
-// WithFolder returns a context carrying dir as the launch working directory without changing the process directory.
-func WithFolder(ctx context.Context, dir string) context.Context {
-	return context.WithValue(ctx, folderKey{}, dir)
-}
-
-// Folder returns the launch working directory from ctx, falling back to os.Getwd or empty string.
-func Folder(ctx context.Context) string {
-	if dir, ok := ctx.Value(folderKey{}).(string); ok && dir != "" {
-		return dir
-	}
-	dir, err := os.Getwd()
-	if err != nil {
-		return ""
-	}
-	return dir
-}
-
-// Flag defines a CLI launch flag.
-type Flag struct {
-	// Names lists flag spellings such as -w and --worktree.
-	Names []string
-	Help  string
-	// Value specifies the flag argument placeholder (for example "names"), or is empty for boolean flags.
-	Value string
-}
-
-// Given maps each provided launch flag's primary spelling to its values in argument order.
-type Given map[string][]string
-
-// Has reports whether the named flag was provided.
-func (g Given) Has(name string) bool {
-	_, ok := g[name]
-	return ok
-}
-
-// Values returns comma-split, trimmed non-empty values for name, or nil if absent.
-func (g Given) Values(name string) []string {
-	var out []string
-	for _, value := range g[name] {
-		for part := range strings.SplitSeq(value, ",") {
-			if part = strings.TrimSpace(part); part != "" {
-				out = append(out, part)
-			}
-		}
-	}
-	return out
-}
-
-// With returns a copy of g with values appended to name.
-func (g Given) With(name string, values ...string) Given {
-	out := Given{}
-	for key, held := range g {
-		out[key] = slices.Clone(held)
-	}
-	out[name] = append(out[name], values...)
-	return out
-}
-
-// Run continues launch execution inside Around hooks.
-type Run func(ctx context.Context) error
-
-type Registrant interface {
-	// Flags returns the launch flags supported by this registrant.
-	Flags() []Flag
-	// Around wraps app execution according to the parsed launch flags and config.
-	Around(ctx context.Context, conn *connect.Client, given Given, run Run) error
-}
-
-type Registry struct {
-	registrants []Registrant
-}
-
-func (r *Registry) Register(registrant Registrant) {
-	r.registrants = append(r.registrants, registrant)
-}
-
-func (r *Registry) Flags() []Flag {
-	var flags []Flag
-	for _, registrant := range r.registrants {
-		flags = append(flags, registrant.Flags()...)
-	}
-	return flags
-}
-
-// Around wraps run in all registered hooks, with the first registered running outermost.
-func (r *Registry) Around(ctx context.Context, conn *connect.Client, given Given, run Run) error {
-	for _, registrant := range slices.Backward(r.registrants) {
-		next := run
-		run = func(ctx context.Context) error { return registrant.Around(ctx, conn, given, next) }
-	}
-	return run(ctx)
-}
-
-// Take extracts registered launch flags from leading flag arguments, normalizing by primary spelling. Non-flag leading commands are
-// returned unchanged.
-func (r *Registry) Take(args []string) ([]string, Given) {
-	given := Given{}
-	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
-		return args, given
-	}
-	var rest []string
-	for i := 0; i < len(args); i++ {
-		arg := args[i]
-		if arg == "--" || !strings.HasPrefix(arg, "-") {
-			rest = append(rest, args[i:]...)
-			break
-		}
-		taken := false
-		for _, flag := range r.Flags() {
-			name, value, inline := strings.Cut(arg, "=")
-			if !slices.Contains(flag.Names, name) || inline && flag.Value == "" {
-				continue
-			}
-			taken = true
-			switch {
-			case flag.Value == "":
-				given[flag.Names[0]] = given[flag.Names[0]]
-			case inline:
-				given[flag.Names[0]] = append(given[flag.Names[0]], value)
-			case i+1 < len(args) && !strings.HasPrefix(args[i+1], "-"):
-				i++
-				given[flag.Names[0]] = append(given[flag.Names[0]], args[i])
-			default:
-				// Record a missing trailing value as an empty slice so callers detect the flag.
-				given[flag.Names[0]] = given[flag.Names[0]]
-			}
-			break
-		}
-		if !taken {
-			rest = append(rest, arg)
-		}
-	}
-	return rest, given
-}
-
-// WithGiven returns a context carrying launch flags parsed ahead of a command.
-func WithGiven(ctx context.Context, given Given) context.Context {
-	return context.WithValue(ctx, givenKey{}, given)
-}
-
-// From returns the launch flags stored in ctx, or nil if absent.
-func From(ctx context.Context) Given {
-	given, _ := ctx.Value(givenKey{}).(Given)
-	return given
-}
-
-type givenKey struct{}
-
+// Launch holds the exit watchdog of the server process: a stop whose cleanup hangs still ends the process.
 type Launch struct {
-	Registry
 	config *config.Config
 	// cleaning is true once shutdown cleanup starts, transferring watchdog responsibility.
 	cleaning atomic.Bool
@@ -177,6 +23,7 @@ type Launch struct {
 	backstop atomic.Pointer[func() time.Duration]
 }
 
+// New declares the startup and exit settings in cfg and returns the watchdogs that read them.
 func New(cfg *config.Config) *Launch {
 	launchconfig.Register(cfg)
 	return &Launch{config: cfg}

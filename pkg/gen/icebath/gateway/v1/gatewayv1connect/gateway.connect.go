@@ -26,10 +26,14 @@ const (
 const (
 	// GatewayServiceListProcedure is the procedure name of the GatewayService's List RPC.
 	GatewayServiceListProcedure = "/icebath.gateway.v1.GatewayService/List"
+	// GatewayServiceWatchProcedure is the procedure name of the GatewayService's Watch RPC.
+	GatewayServiceWatchProcedure = "/icebath.gateway.v1.GatewayService/Watch"
 	// GatewayServiceReconnectProcedure is the procedure name of the GatewayService's Reconnect RPC.
 	GatewayServiceReconnectProcedure = "/icebath.gateway.v1.GatewayService/Reconnect"
 	// GatewayServiceTurnProcedure is the procedure name of the GatewayService's Turn RPC.
 	GatewayServiceTurnProcedure = "/icebath.gateway.v1.GatewayService/Turn"
+	// GatewayServiceFixProcedure is the procedure name of the GatewayService's Fix RPC.
+	GatewayServiceFixProcedure = "/icebath.gateway.v1.GatewayService/Fix"
 	// GatewayServiceChatsProcedure is the procedure name of the GatewayService's Chats RPC.
 	GatewayServiceChatsProcedure = "/icebath.gateway.v1.GatewayService/Chats"
 	// GatewayServiceHandoffProcedure is the procedure name of the GatewayService's Handoff RPC.
@@ -48,90 +52,128 @@ const (
 var (
 	gatewayServiceListSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_gateway_v1_gateway_proto.Services().ByName("GatewayService").Methods().ByName("List"),
-			Procedure:  GatewayServiceListProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_gateway_v1_gateway_proto.Services().ByName("GatewayService").Methods().ByName("List"),
+			Procedure:        GatewayServiceListProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
+		}
+	})
+	gatewayServiceWatchSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeServer,
+			Schema:           v1.File_icebath_gateway_v1_gateway_proto.Services().ByName("GatewayService").Methods().ByName("Watch"),
+			Procedure:        GatewayServiceWatchProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	gatewayServiceReconnectSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_gateway_v1_gateway_proto.Services().ByName("GatewayService").Methods().ByName("Reconnect"),
-			Procedure:  GatewayServiceReconnectProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_gateway_v1_gateway_proto.Services().ByName("GatewayService").Methods().ByName("Reconnect"),
+			Procedure:        GatewayServiceReconnectProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	gatewayServiceTurnSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_gateway_v1_gateway_proto.Services().ByName("GatewayService").Methods().ByName("Turn"),
-			Procedure:  GatewayServiceTurnProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_gateway_v1_gateway_proto.Services().ByName("GatewayService").Methods().ByName("Turn"),
+			Procedure:        GatewayServiceTurnProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
+		}
+	})
+	gatewayServiceFixSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeServer,
+			Schema:     v1.File_icebath_gateway_v1_gateway_proto.Services().ByName("GatewayService").Methods().ByName("Fix"),
+			Procedure:  GatewayServiceFixProcedure,
 		}
 	})
 	gatewayServiceChatsSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_gateway_v1_gateway_proto.Services().ByName("GatewayService").Methods().ByName("Chats"),
-			Procedure:  GatewayServiceChatsProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_gateway_v1_gateway_proto.Services().ByName("GatewayService").Methods().ByName("Chats"),
+			Procedure:        GatewayServiceChatsProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	gatewayServiceHandoffSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_gateway_v1_gateway_proto.Services().ByName("GatewayService").Methods().ByName("Handoff"),
-			Procedure:  GatewayServiceHandoffProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_gateway_v1_gateway_proto.Services().ByName("GatewayService").Methods().ByName("Handoff"),
+			Procedure:        GatewayServiceHandoffProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	gatewayServiceHandoffStateSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_gateway_v1_gateway_proto.Services().ByName("GatewayService").Methods().ByName("HandoffState"),
-			Procedure:  GatewayServiceHandoffStateProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_gateway_v1_gateway_proto.Services().ByName("GatewayService").Methods().ByName("HandoffState"),
+			Procedure:        GatewayServiceHandoffStateProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	gatewayServiceHandoffFailSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_gateway_v1_gateway_proto.Services().ByName("GatewayService").Methods().ByName("HandoffFail"),
-			Procedure:  GatewayServiceHandoffFailProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_gateway_v1_gateway_proto.Services().ByName("GatewayService").Methods().ByName("HandoffFail"),
+			Procedure:        GatewayServiceHandoffFailProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	gatewayServiceMuteSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_gateway_v1_gateway_proto.Services().ByName("GatewayService").Methods().ByName("Mute"),
-			Procedure:  GatewayServiceMuteProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_gateway_v1_gateway_proto.Services().ByName("GatewayService").Methods().ByName("Mute"),
+			Procedure:        GatewayServiceMuteProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	gatewayServicePauseSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_gateway_v1_gateway_proto.Services().ByName("GatewayService").Methods().ByName("Pause"),
-			Procedure:  GatewayServicePauseProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_gateway_v1_gateway_proto.Services().ByName("GatewayService").Methods().ByName("Pause"),
+			Procedure:        GatewayServicePauseProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 )
 
 // GatewayServiceClient is a client for the icebath.gateway.v1.GatewayService service.
 type GatewayServiceClient interface {
-	// Lists all configured chat apps and their connection status.
+	// Lists every chat app of the profile with its connection status, in the order a person reads them: the apps that need the
+	// person first, then the apps turned on, then the apps turned off, each group in the order the server registered them.
 	List(context.Context, *v1.ListRequest) (*v1.ListResponse, error)
-	// Triggers an immediate reconnection attempt for a chat app.
+	// Sends the List answer when the stream begins, then the whole answer again each time anything in it changes: a connection comes
+	// up, fails, is retried or dropped, a chat app asks the person for something, a setting of the profile is written, or a failing app
+	// passes the reconnect alert time. An answer equal to the last one sent is never sent again. The stream runs until the client
+	// disconnects.
+	Watch(context.Context, *v1.ListRequest) (GatewayServiceWatchClientStream, error)
+	// Drops and opens again the connection of a chat app at once. A chat app that is turned off or misses required settings is refused
+	// with FailedPrecondition and a sentence that says what to do. A request sent again with the same request_id gets the first answer and
+	// does nothing twice.
 	Reconnect(context.Context, *v1.ReconnectRequest) (*v1.ReconnectResponse, error)
-	// Enables or disables a chat app for the profile while preserving its configuration.
+	// Enables or disables a chat app for the profile while preserving its configuration. Turning on an app that misses required
+	// settings is refused with FailedPrecondition and a sentence naming its settings section.
 	Turn(context.Context, *v1.TurnRequest) (*v1.TurnResponse, error)
+	// Applies what the state of a chat app asks for, then reconnects it: installs the program it needs (App.needs), streaming the
+	// install's progress lines, or turns on the setting its remedy names (App.remedy). It reconnects only when the install or the write
+	// succeeded. The last message says what was done. An app with nothing to fix, or one turned off, is refused with FailedPrecondition.
+	Fix(context.Context, *v1.FixRequest) (GatewayServiceFixClientStream, error)
 	// Lists known chats for an app (home chat, active conversations, and connection-listed chats) that can be referenced in settings.
 	Chats(context.Context, *v1.ChatsRequest) (*v1.ChatsResponse, error)
-	// Queues a move of a local session to a chat app's home chat. An icebath process connected to the app claims it within seconds;
-	// poll HandoffState to follow it.
+	// Queues a move of a local session to a chat app's home chat. An icebath process connected to the app claims it within seconds.
+	// A client polls HandoffState to follow it. A request sent again with the same request_id gets the first answer and does nothing twice.
 	Handoff(context.Context, *v1.HandoffRequest) (*v1.HandoffResponse, error)
 	// Reports where a session's latest handoff stands.
 	HandoffState(context.Context, *v1.HandoffStateRequest) (*v1.HandoffStateResponse, error)
 	// Fails a handoff no process has claimed yet, such as when a client stops waiting for it. A claimed handoff is left to its process.
 	HandoffFail(context.Context, *v1.HandoffFailRequest) (*v1.HandoffFailResponse, error)
 	// Mutes or unmutes a chat for the profile's bot. While muted, people's ordinary messages there are dropped without a reply or an
-	// agent run; slash commands still run.
+	// agent run, and slash commands still run.
 	Mute(context.Context, *v1.MuteRequest) (*v1.MuteResponse, error)
-	// Pauses or resumes reconnection attempts for a chat app whose connection failed, without changing its settings.
+	// Pauses or resumes reconnection attempts for a chat app whose connection failed, without changing its settings. A request sent again
+	// with the same request_id gets the first answer and does nothing twice.
 	Pause(context.Context, *v1.PauseRequest) (*v1.PauseResponse, error)
 }
 
@@ -141,27 +183,81 @@ func NewGatewayServiceClient(client *connect.Client) GatewayServiceClient {
 	return &gatewayServiceClient{client: client}
 }
 
+// GatewayServiceWatchClientStream is the client stream for the GatewayService's Watch RPC.
+type GatewayServiceWatchClientStream struct {
+	stream connect.ClientStream
+}
+
+// Receive returns the next response message from the server.
+func (s GatewayServiceWatchClientStream) Receive() (*v1.ListResponse, error) {
+	var res v1.ListResponse
+	if err := s.stream.Receive(&res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+// Close releases the stream's resources. It is idempotent and is typically deferred to clean up a
+// stream abandoned before io.EOF.
+func (s GatewayServiceWatchClientStream) Close() error {
+	return s.stream.Close()
+}
+
+// GatewayServiceFixClientStream is the client stream for the GatewayService's Fix RPC.
+type GatewayServiceFixClientStream struct {
+	stream connect.ClientStream
+}
+
+// Receive returns the next response message from the server.
+func (s GatewayServiceFixClientStream) Receive() (*v1.FixResponse, error) {
+	var res v1.FixResponse
+	if err := s.stream.Receive(&res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+// Close releases the stream's resources. It is idempotent and is typically deferred to clean up a
+// stream abandoned before io.EOF.
+func (s GatewayServiceFixClientStream) Close() error {
+	return s.stream.Close()
+}
+
 // GatewayServiceHandler is an implementation of the icebath.gateway.v1.GatewayService service.
 type GatewayServiceHandler interface {
-	// Lists all configured chat apps and their connection status.
+	// Lists every chat app of the profile with its connection status, in the order a person reads them: the apps that need the
+	// person first, then the apps turned on, then the apps turned off, each group in the order the server registered them.
 	List(context.Context, *v1.ListRequest) (*v1.ListResponse, error)
-	// Triggers an immediate reconnection attempt for a chat app.
+	// Sends the List answer when the stream begins, then the whole answer again each time anything in it changes: a connection comes
+	// up, fails, is retried or dropped, a chat app asks the person for something, a setting of the profile is written, or a failing app
+	// passes the reconnect alert time. An answer equal to the last one sent is never sent again. The stream runs until the client
+	// disconnects.
+	Watch(context.Context, *v1.ListRequest, GatewayServiceWatchServerStream) error
+	// Drops and opens again the connection of a chat app at once. A chat app that is turned off or misses required settings is refused
+	// with FailedPrecondition and a sentence that says what to do. A request sent again with the same request_id gets the first answer and
+	// does nothing twice.
 	Reconnect(context.Context, *v1.ReconnectRequest) (*v1.ReconnectResponse, error)
-	// Enables or disables a chat app for the profile while preserving its configuration.
+	// Enables or disables a chat app for the profile while preserving its configuration. Turning on an app that misses required
+	// settings is refused with FailedPrecondition and a sentence naming its settings section.
 	Turn(context.Context, *v1.TurnRequest) (*v1.TurnResponse, error)
+	// Applies what the state of a chat app asks for, then reconnects it: installs the program it needs (App.needs), streaming the
+	// install's progress lines, or turns on the setting its remedy names (App.remedy). It reconnects only when the install or the write
+	// succeeded. The last message says what was done. An app with nothing to fix, or one turned off, is refused with FailedPrecondition.
+	Fix(context.Context, *v1.FixRequest, GatewayServiceFixServerStream) error
 	// Lists known chats for an app (home chat, active conversations, and connection-listed chats) that can be referenced in settings.
 	Chats(context.Context, *v1.ChatsRequest) (*v1.ChatsResponse, error)
-	// Queues a move of a local session to a chat app's home chat. An icebath process connected to the app claims it within seconds;
-	// poll HandoffState to follow it.
+	// Queues a move of a local session to a chat app's home chat. An icebath process connected to the app claims it within seconds.
+	// A client polls HandoffState to follow it. A request sent again with the same request_id gets the first answer and does nothing twice.
 	Handoff(context.Context, *v1.HandoffRequest) (*v1.HandoffResponse, error)
 	// Reports where a session's latest handoff stands.
 	HandoffState(context.Context, *v1.HandoffStateRequest) (*v1.HandoffStateResponse, error)
 	// Fails a handoff no process has claimed yet, such as when a client stops waiting for it. A claimed handoff is left to its process.
 	HandoffFail(context.Context, *v1.HandoffFailRequest) (*v1.HandoffFailResponse, error)
 	// Mutes or unmutes a chat for the profile's bot. While muted, people's ordinary messages there are dropped without a reply or an
-	// agent run; slash commands still run.
+	// agent run, and slash commands still run.
 	Mute(context.Context, *v1.MuteRequest) (*v1.MuteResponse, error)
-	// Pauses or resumes reconnection attempts for a chat app whose connection failed, without changing its settings.
+	// Pauses or resumes reconnection attempts for a chat app whose connection failed, without changing its settings. A request sent again
+	// with the same request_id gets the first answer and does nothing twice.
 	Pause(context.Context, *v1.PauseRequest) (*v1.PauseResponse, error)
 }
 
@@ -171,8 +267,10 @@ func RegisterGatewayServiceHandler(server *connect.Server, svc GatewayServiceHan
 	adapter := gatewayServiceHandler{svc: svc}
 	server.Register(
 		connect.Method{Spec: gatewayServiceListSpec(), Handler: adapter.list},
+		connect.Method{Spec: gatewayServiceWatchSpec(), Handler: adapter.watch},
 		connect.Method{Spec: gatewayServiceReconnectSpec(), Handler: adapter.reconnect},
 		connect.Method{Spec: gatewayServiceTurnSpec(), Handler: adapter.turn},
+		connect.Method{Spec: gatewayServiceFixSpec(), Handler: adapter.fix},
 		connect.Method{Spec: gatewayServiceChatsSpec(), Handler: adapter.chats},
 		connect.Method{Spec: gatewayServiceHandoffSpec(), Handler: adapter.handoff},
 		connect.Method{Spec: gatewayServiceHandoffStateSpec(), Handler: adapter.handoffState},
@@ -182,11 +280,45 @@ func RegisterGatewayServiceHandler(server *connect.Server, svc GatewayServiceHan
 	)
 }
 
+// GatewayServiceWatchServerStream is the server stream for the GatewayService's Watch RPC.
+type GatewayServiceWatchServerStream struct {
+	stream connect.ServerStream
+}
+
+// SendHeaders flushes the response headers without a message. The first Send does this implicitly.
+func (s GatewayServiceWatchServerStream) SendHeaders() error {
+	return s.stream.SendHeaders()
+}
+
+// Send sends a response message to the client.
+func (s GatewayServiceWatchServerStream) Send(res *v1.ListResponse) error {
+	return s.stream.Send(res)
+}
+
+// GatewayServiceFixServerStream is the server stream for the GatewayService's Fix RPC.
+type GatewayServiceFixServerStream struct {
+	stream connect.ServerStream
+}
+
+// SendHeaders flushes the response headers without a message. The first Send does this implicitly.
+func (s GatewayServiceFixServerStream) SendHeaders() error {
+	return s.stream.SendHeaders()
+}
+
+// Send sends a response message to the client.
+func (s GatewayServiceFixServerStream) Send(res *v1.FixResponse) error {
+	return s.stream.Send(res)
+}
+
 // UnimplementedGatewayServiceHandler returns CodeUnimplemented from all methods.
 type UnimplementedGatewayServiceHandler struct{}
 
 func (UnimplementedGatewayServiceHandler) List(context.Context, *v1.ListRequest) (*v1.ListResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.gateway.v1.GatewayService.List is not implemented")
+}
+
+func (UnimplementedGatewayServiceHandler) Watch(context.Context, *v1.ListRequest, GatewayServiceWatchServerStream) error {
+	return connect.NewError(connect.CodeUnimplemented, "icebath.gateway.v1.GatewayService.Watch is not implemented")
 }
 
 func (UnimplementedGatewayServiceHandler) Reconnect(context.Context, *v1.ReconnectRequest) (*v1.ReconnectResponse, error) {
@@ -195,6 +327,10 @@ func (UnimplementedGatewayServiceHandler) Reconnect(context.Context, *v1.Reconne
 
 func (UnimplementedGatewayServiceHandler) Turn(context.Context, *v1.TurnRequest) (*v1.TurnResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.gateway.v1.GatewayService.Turn is not implemented")
+}
+
+func (UnimplementedGatewayServiceHandler) Fix(context.Context, *v1.FixRequest, GatewayServiceFixServerStream) error {
+	return connect.NewError(connect.CodeUnimplemented, "icebath.gateway.v1.GatewayService.Fix is not implemented")
 }
 
 func (UnimplementedGatewayServiceHandler) Chats(context.Context, *v1.ChatsRequest) (*v1.ChatsResponse, error) {
@@ -233,6 +369,14 @@ func (c *gatewayServiceClient) List(ctx context.Context, req *v1.ListRequest) (*
 	return &res, nil
 }
 
+func (c *gatewayServiceClient) Watch(ctx context.Context, req *v1.ListRequest) (GatewayServiceWatchClientStream, error) {
+	stream, err := c.client.CallServerStream(ctx, gatewayServiceWatchSpec(), req)
+	if err != nil {
+		return GatewayServiceWatchClientStream{}, err
+	}
+	return GatewayServiceWatchClientStream{stream: stream}, nil
+}
+
 func (c *gatewayServiceClient) Reconnect(ctx context.Context, req *v1.ReconnectRequest) (*v1.ReconnectResponse, error) {
 	var res v1.ReconnectResponse
 	if err := c.client.CallUnary(ctx, gatewayServiceReconnectSpec(), req, &res); err != nil {
@@ -247,6 +391,14 @@ func (c *gatewayServiceClient) Turn(ctx context.Context, req *v1.TurnRequest) (*
 		return nil, err
 	}
 	return &res, nil
+}
+
+func (c *gatewayServiceClient) Fix(ctx context.Context, req *v1.FixRequest) (GatewayServiceFixClientStream, error) {
+	stream, err := c.client.CallServerStream(ctx, gatewayServiceFixSpec(), req)
+	if err != nil {
+		return GatewayServiceFixClientStream{}, err
+	}
+	return GatewayServiceFixClientStream{stream: stream}, nil
 }
 
 func (c *gatewayServiceClient) Chats(ctx context.Context, req *v1.ChatsRequest) (*v1.ChatsResponse, error) {
@@ -311,6 +463,14 @@ func (h gatewayServiceHandler) list(ctx context.Context, _ connect.Spec, stream 
 	return stream.Send(res)
 }
 
+func (h gatewayServiceHandler) watch(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.ListRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	return h.svc.Watch(ctx, &req, GatewayServiceWatchServerStream{stream: stream})
+}
+
 func (h gatewayServiceHandler) reconnect(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
 	var req v1.ReconnectRequest
 	if err := stream.Receive(&req); err != nil {
@@ -333,6 +493,14 @@ func (h gatewayServiceHandler) turn(ctx context.Context, _ connect.Spec, stream 
 		return err
 	}
 	return stream.Send(res)
+}
+
+func (h gatewayServiceHandler) fix(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.FixRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	return h.svc.Fix(ctx, &req, GatewayServiceFixServerStream{stream: stream})
 }
 
 func (h gatewayServiceHandler) chats(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {

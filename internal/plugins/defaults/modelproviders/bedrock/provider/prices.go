@@ -119,7 +119,7 @@ func fetchPrices(ctx context.Context, cfg *config.Config, region string) (PriceL
 		return PriceList{}, err
 	}
 	request.Header.Set("Accept", "application/json")
-	request.Header.Set("User-Agent", provider.UserAgent("icebath-cli"))
+	request.Header.Set("User-Agent", provider.UserAgent("icebath"))
 	response, err := httpx.Client(cfg.Getenv, priceWait).Do(request)
 	if err != nil {
 		return PriceList{}, err

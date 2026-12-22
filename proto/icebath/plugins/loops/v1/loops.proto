@@ -3,33 +3,67 @@ syntax = "proto3";
 package icebath.plugins.loops.v1;
 
 import "google/protobuf/timestamp.proto";
+import "icebath/options/v1/options.proto";
 
 service LoopsService {
   // Lists active and past loops and heartbeats across profile sessions.
-  rpc List(ListRequest) returns (ListResponse);
+  rpc List(ListRequest) returns (ListResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Streams the List answer: the loops and heartbeats at once, then the whole answer again each time it differs from the last one sent,
+  // when one is set, wakes, finishes a wakeup, pauses, resumes or stops in this or another icebath instance, when a setting changes,
+  // and when a scheduled wakeup comes due. A loops file that cannot be read refuses the stream at its start, as List does. Once the
+  // stream runs, a loops file caught half written is read again when it settles, and one that stays unreadable sends the entries last
+  // read with ListResponse.problem set, until it reads again. Every message is the whole answer, so a client that lost the stream opens it
+  // again with no cursor and holds the loops as they are.
+  rpc Watch(ListRequest) returns (stream ListResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
   // Describes a session's loop, heartbeat, or both in plain text, with their entries.
-  rpc Status(LoopRequest) returns (StatusResponse);
-  // Configures a recurring loop on a session, replacing any existing loop.
-  rpc SetLoop(SetLoopRequest) returns (ChangeResponse);
-  // Configures an idle heartbeat on a session, replacing any existing heartbeat.
-  rpc SetHeartbeat(SetHeartbeatRequest) returns (ChangeResponse);
+  rpc Status(LoopRequest) returns (StatusResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Configures a recurring loop on a session, replacing any existing loop. A request sent again with the same request_id gets the first
+  // answer and does nothing twice.
+  rpc SetLoop(SetLoopRequest) returns (ChangeResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Configures an idle heartbeat on a session, replacing any existing heartbeat. A request sent again with the same request_id gets the
+  // first answer and does nothing twice.
+  rpc SetHeartbeat(SetHeartbeatRequest) returns (ChangeResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
   // Replaces the folders that wakeups of a session's loop or heartbeat may modify without prompting, keeping its schedule, run count
   // and creation time. A session with no entry of the kind asked for returns NotFound.
-  rpc SetWritable(SetWritableRequest) returns (ChangeResponse);
+  rpc SetWritable(SetWritableRequest) returns (ChangeResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
   // Pauses a session's loop or heartbeat.
-  rpc Pause(LoopRequest) returns (ChangeResponse);
+  rpc Pause(LoopRequest) returns (ChangeResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
   // Resumes a paused or ended loop or heartbeat.
-  rpc Resume(LoopRequest) returns (ChangeResponse);
+  rpc Resume(LoopRequest) returns (ChangeResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
   // Stops a session's loop or heartbeat and cancels any active wakeup.
-  rpc Stop(LoopRequest) returns (ChangeResponse);
+  rpc Stop(LoopRequest) returns (ChangeResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
 }
 
+// A loop or heartbeat on a session.
 message Loop {
+  // Session ID.
   string session = 1;
   // Session title, if set.
   string title = 2;
   // Schedule type: "loop" or "heartbeat".
   string kind = 3;
+  // Prompt each wakeup sends to the session.
   string prompt = 4;
   // Lifecycle state: "active", "paused", or "done".
   string state = 5;
@@ -43,6 +77,7 @@ message Loop {
   // Next scheduled wakeup time; unset while a wakeup runs or while inactive. A heartbeat's next time moves later whenever the session
   // is used.
   google.protobuf.Timestamp next = 10;
+  // When the last wakeup ran; unset before the first.
   google.protobuf.Timestamp last = 11;
   // Reason for pause or completion.
   string reason = 12;
@@ -68,46 +103,74 @@ message Loop {
   // Display name of the chat app sender who set it, or empty when the local user or a client set it. Wakeups stop while that sender
   // may no longer use the linked chat.
   string set_by = 22;
+  // What can be done to the entry at the moment, each named after the RPC that does it: "pause" (Pause) while it is active, "resume"
+  // (Resume) while it is paused or done, and "stop" (Stop) and "writable" (SetWritable) always.
+  repeated string actions = 23;
 }
 
+// Asks for a profile's loops and heartbeats (List, Watch).
 message ListRequest {
   // Target profile name; defaults to the active profile if empty.
   string profile = 1;
 }
 
+// A profile's loops and heartbeats.
 message ListResponse {
+  // Entries sorted by session title, then session, then kind.
   repeated Loop loops = 1;
+  // Set only on a Watch answer when the profile's loops can no longer be read, such as a loops file edited by hand into something that
+  // is not JSON: why, in a sentence, with what to do. The entries are then the ones last read. The next answer that reads them again
+  // leaves it empty. List refuses with FailedPrecondition instead.
+  string problem = 2;
 }
 
+// Sets a loop on a session.
 message SetLoopRequest {
+  // Target profile name; defaults to the active profile if empty.
   string profile = 1;
+  // Session ID.
   string session = 2;
   // Recurrence interval string (for example, "5m"), or empty for agent-paced loops.
   string every = 3;
+  // Prompt each wakeup sends to the session.
   string prompt = 4;
   // Maximum wakeup limit; zero applies the profile's default run limit unless forever is set.
   int32 times = 5;
   // Stop condition evaluated after each wakeup, if any.
   string until = 6;
+  // Absolute folders that wakeups may modify without prompting, besides the session directory.
   repeated string writable = 7;
   // Holds the first wakeup for one interval instead of running it as soon as the session is idle.
   bool later = 8;
   // Lifts the profile's default run limit so the loop runs until it is stopped, ends itself, or reaches times.
   bool forever = 9;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 10;
 }
 
+// Sets a heartbeat on a session.
 message SetHeartbeatRequest {
+  // Target profile name; defaults to the active profile if empty.
   string profile = 1;
+  // Session ID.
   string session = 2;
   // Idle duration before triggering a heartbeat (for example, "10m").
   string every = 3;
+  // Prompt each wakeup sends to the session.
   string prompt = 4;
+  // Absolute folders that wakeups may modify without prompting, besides the session directory.
   repeated string writable = 5;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 6;
 }
 
 // Names the loop or heartbeat on a session whose writable folders change, and the folders it gets.
 message SetWritableRequest {
+  // Target profile name; defaults to the active profile if empty.
   string profile = 1;
+  // Session ID.
   string session = 2;
   // Schedule type: "loop" or "heartbeat".
   string kind = 3;
@@ -118,17 +181,21 @@ message SetWritableRequest {
 
 // Identifies a loop or heartbeat on a session.
 message LoopRequest {
+  // Target profile name; defaults to the active profile if empty.
   string profile = 1;
+  // Session ID.
   string session = 2;
   // Schedule type: "loop" or "heartbeat". Status also accepts an empty kind to describe both.
   string kind = 3;
 }
 
+// Outcome of a change to a loop or heartbeat.
 message ChangeResponse {
   // Notification text describing the change for the session.
   string message = 1;
 }
 
+// A session's loop, heartbeat, or both, described.
 message StatusResponse {
   // One status line for each loop or heartbeat described, or a line saying that none is set.
   string message = 1;

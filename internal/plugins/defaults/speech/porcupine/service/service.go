@@ -49,8 +49,8 @@ func Register(registry *speech.Registry) {
 	}}})
 }
 
-// place is the Settings path for Porcupine.
-const place = "Settings › Voice › Wake word › Listener › Porcupine"
+// reinstall is the slash command that installs Porcupine again.
+const reinstall = "/wake install " + config.Name
 
 // statuses maps Picovoice C status codes to error descriptions.
 var statuses = []string{"success", "out of memory", "I/O error", "invalid argument", "stop iteration", "key error", "invalid state", "runtime error",
@@ -258,7 +258,7 @@ func models(dir, keyword string) ([]string, error) {
 		return nil, err
 	}
 	if len(found) == 0 {
-		return nil, fmt.Errorf("No .pv model file found in %s/lib/common. Reinstall Porcupine in %s.", dir, place)
+		return nil, fmt.Errorf("No .pv model file found in %s/lib/common. Reinstall Porcupine with %s.", dir, reinstall)
 	}
 	slices.Sort(found)
 	parts := func(path string) []string {
@@ -304,11 +304,11 @@ func need(path, shown, what string) error {
 // open initializes the Porcupine engine with the access key, keyword file, and configured sensitivity.
 func open(ctx context.Context, wake *speech.Wake) (speech.Hotword, error) {
 	if _, ok := wake.Speech.Packages().ExtraPython(config.Extra); !ok {
-		return nil, errors.New("Porcupine is not installed. Install it in " + place + ".")
+		return nil, errors.New("Porcupine is not installed. Install it with " + reinstall + ".")
 	}
 	dir, ok := wake.Speech.Packages().ExtraModule(config.Extra, "pvporcupine")
 	if !ok {
-		return nil, errors.New("Porcupine is missing the pvporcupine package. Reinstall it in " + place + ".")
+		return nil, errors.New("Porcupine is missing the pvporcupine package. Reinstall it with " + reinstall + ".")
 	}
 	p, err := probed()
 	if err != nil {
@@ -327,7 +327,8 @@ func open(ctx context.Context, wake *speech.Wake) (speech.Hotword, error) {
 	if keyword == "" {
 		names := slices.Sorted(maps.Keys(builtin))
 		if len(names) == 0 {
-			return nil, errors.New("No keyword is set and no built-in keywords exist for this platform. Set Keyword to a .ppn file under Listener.")
+			return nil, errors.New("No keyword is set and no built-in keywords exist for this platform. Set " + config.Keyword +
+				" to a .ppn file in /settings.")
 		}
 		keyword = names[0]
 	}
@@ -335,8 +336,8 @@ func open(ctx context.Context, wake *speech.Wake) (speech.Hotword, error) {
 	if !file(keyword) {
 		if path, ok = builtin[keyword]; !ok {
 			names := slices.Sorted(maps.Keys(builtin))
-			return nil, fmt.Errorf("Unknown Porcupine keyword %q. Choose a built-in keyword (%s) or provide a .ppn file path under Listener.", keyword,
-				strings.Join(names, ", "))
+			return nil, fmt.Errorf("Unknown Porcupine keyword %q. Choose a built-in keyword (%s), or set %s to a .ppn file path in "+
+				"/settings.", keyword, strings.Join(names, ", "), config.Keyword)
 		}
 		shown = path
 	}

@@ -36,6 +36,8 @@ const (
 	ProfileServiceRenameProcedure = "/icebath.profile.v1.ProfileService/Rename"
 	// ProfileServiceExportProcedure is the procedure name of the ProfileService's Export RPC.
 	ProfileServiceExportProcedure = "/icebath.profile.v1.ProfileService/Export"
+	// ProfileServiceUploadProcedure is the procedure name of the ProfileService's Upload RPC.
+	ProfileServiceUploadProcedure = "/icebath.profile.v1.ProfileService/Upload"
 	// ProfileServiceImportProcedure is the procedure name of the ProfileService's Import RPC.
 	ProfileServiceImportProcedure = "/icebath.profile.v1.ProfileService/Import"
 	// ProfileServicePlanProcedure is the procedure name of the ProfileService's Plan RPC.
@@ -58,10 +60,6 @@ const (
 	ProfileServiceSetOpeningProcedure = "/icebath.profile.v1.ProfileService/SetOpening"
 	// ProfileServiceDescribeProcedure is the procedure name of the ProfileService's Describe RPC.
 	ProfileServiceDescribeProcedure = "/icebath.profile.v1.ProfileService/Describe"
-	// ProfileServiceSetAssetProcedure is the procedure name of the ProfileService's SetAsset RPC.
-	ProfileServiceSetAssetProcedure = "/icebath.profile.v1.ProfileService/SetAsset"
-	// ProfileServiceAssetProcedure is the procedure name of the ProfileService's Asset RPC.
-	ProfileServiceAssetProcedure = "/icebath.profile.v1.ProfileService/Asset"
 	// ProfileServiceCollapsePasteProcedure is the procedure name of the ProfileService's CollapsePaste
 	// RPC.
 	ProfileServiceCollapsePasteProcedure = "/icebath.profile.v1.ProfileService/CollapsePaste"
@@ -75,248 +73,327 @@ const (
 	ProfileServiceElsewhereProcedure = "/icebath.profile.v1.ProfileService/Elsewhere"
 	// ProfileServicePersonaProcedure is the procedure name of the ProfileService's Persona RPC.
 	ProfileServicePersonaProcedure = "/icebath.profile.v1.ProfileService/Persona"
-	// ProfileServiceSetUiMetaProcedure is the procedure name of the ProfileService's SetUiMeta RPC.
-	ProfileServiceSetUiMetaProcedure = "/icebath.profile.v1.ProfileService/SetUiMeta"
 )
 
 var (
 	profileServiceListSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_profile_v1_profile_proto.Services().ByName("ProfileService").Methods().ByName("List"),
-			Procedure:  ProfileServiceListProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_profile_v1_profile_proto.Services().ByName("ProfileService").Methods().ByName("List"),
+			Procedure:        ProfileServiceListProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	profileServiceShowSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_profile_v1_profile_proto.Services().ByName("ProfileService").Methods().ByName("Show"),
-			Procedure:  ProfileServiceShowProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_profile_v1_profile_proto.Services().ByName("ProfileService").Methods().ByName("Show"),
+			Procedure:        ProfileServiceShowProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	profileServiceCreateSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_profile_v1_profile_proto.Services().ByName("ProfileService").Methods().ByName("Create"),
-			Procedure:  ProfileServiceCreateProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_profile_v1_profile_proto.Services().ByName("ProfileService").Methods().ByName("Create"),
+			Procedure:        ProfileServiceCreateProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	profileServiceDeleteSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_profile_v1_profile_proto.Services().ByName("ProfileService").Methods().ByName("Delete"),
-			Procedure:  ProfileServiceDeleteProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_profile_v1_profile_proto.Services().ByName("ProfileService").Methods().ByName("Delete"),
+			Procedure:        ProfileServiceDeleteProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	profileServiceRenameSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_profile_v1_profile_proto.Services().ByName("ProfileService").Methods().ByName("Rename"),
-			Procedure:  ProfileServiceRenameProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_profile_v1_profile_proto.Services().ByName("ProfileService").Methods().ByName("Rename"),
+			Procedure:        ProfileServiceRenameProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	profileServiceExportSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_profile_v1_profile_proto.Services().ByName("ProfileService").Methods().ByName("Export"),
-			Procedure:  ProfileServiceExportProcedure,
+			StreamType:       connect.StreamTypeServer,
+			Schema:           v1.File_icebath_profile_v1_profile_proto.Services().ByName("ProfileService").Methods().ByName("Export"),
+			Procedure:        ProfileServiceExportProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
+		}
+	})
+	profileServiceUploadSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeClient,
+			Schema:           v1.File_icebath_profile_v1_profile_proto.Services().ByName("ProfileService").Methods().ByName("Upload"),
+			Procedure:        ProfileServiceUploadProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	profileServiceImportSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_profile_v1_profile_proto.Services().ByName("ProfileService").Methods().ByName("Import"),
-			Procedure:  ProfileServiceImportProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_profile_v1_profile_proto.Services().ByName("ProfileService").Methods().ByName("Import"),
+			Procedure:        ProfileServiceImportProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	profileServicePlanSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_profile_v1_profile_proto.Services().ByName("ProfileService").Methods().ByName("Plan"),
-			Procedure:  ProfileServicePlanProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_profile_v1_profile_proto.Services().ByName("ProfileService").Methods().ByName("Plan"),
+			Procedure:        ProfileServicePlanProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	profileServiceInstallSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_profile_v1_profile_proto.Services().ByName("ProfileService").Methods().ByName("Install"),
-			Procedure:  ProfileServiceInstallProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_profile_v1_profile_proto.Services().ByName("ProfileService").Methods().ByName("Install"),
+			Procedure:        ProfileServiceInstallProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	profileServiceUpdateSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_profile_v1_profile_proto.Services().ByName("ProfileService").Methods().ByName("Update"),
-			Procedure:  ProfileServiceUpdateProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_profile_v1_profile_proto.Services().ByName("ProfileService").Methods().ByName("Update"),
+			Procedure:        ProfileServiceUpdateProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	profileServiceInfoSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_profile_v1_profile_proto.Services().ByName("ProfileService").Methods().ByName("Info"),
-			Procedure:  ProfileServiceInfoProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_profile_v1_profile_proto.Services().ByName("ProfileService").Methods().ByName("Info"),
+			Procedure:        ProfileServiceInfoProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	profileServiceBundledSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_profile_v1_profile_proto.Services().ByName("ProfileService").Methods().ByName("Bundled"),
-			Procedure:  ProfileServiceBundledProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_profile_v1_profile_proto.Services().ByName("ProfileService").Methods().ByName("Bundled"),
+			Procedure:        ProfileServiceBundledProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	profileServiceSyncImportsSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_profile_v1_profile_proto.Services().ByName("ProfileService").Methods().ByName("SyncImports"),
-			Procedure:  ProfileServiceSyncImportsProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_profile_v1_profile_proto.Services().ByName("ProfileService").Methods().ByName("SyncImports"),
+			Procedure:        ProfileServiceSyncImportsProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	profileServiceAttendSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeServer,
-			Schema:     v1.File_icebath_profile_v1_profile_proto.Services().ByName("ProfileService").Methods().ByName("Attend"),
-			Procedure:  ProfileServiceAttendProcedure,
+			StreamType:       connect.StreamTypeServer,
+			Schema:           v1.File_icebath_profile_v1_profile_proto.Services().ByName("ProfileService").Methods().ByName("Attend"),
+			Procedure:        ProfileServiceAttendProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	profileServiceSwitchSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_profile_v1_profile_proto.Services().ByName("ProfileService").Methods().ByName("Switch"),
-			Procedure:  ProfileServiceSwitchProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_profile_v1_profile_proto.Services().ByName("ProfileService").Methods().ByName("Switch"),
+			Procedure:        ProfileServiceSwitchProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	profileServiceSetOpeningSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_profile_v1_profile_proto.Services().ByName("ProfileService").Methods().ByName("SetOpening"),
-			Procedure:  ProfileServiceSetOpeningProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_profile_v1_profile_proto.Services().ByName("ProfileService").Methods().ByName("SetOpening"),
+			Procedure:        ProfileServiceSetOpeningProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	profileServiceDescribeSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_profile_v1_profile_proto.Services().ByName("ProfileService").Methods().ByName("Describe"),
-			Procedure:  ProfileServiceDescribeProcedure,
-		}
-	})
-	profileServiceSetAssetSpec = sync.OnceValue(func() connect.Spec {
-		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_profile_v1_profile_proto.Services().ByName("ProfileService").Methods().ByName("SetAsset"),
-			Procedure:  ProfileServiceSetAssetProcedure,
-		}
-	})
-	profileServiceAssetSpec = sync.OnceValue(func() connect.Spec {
-		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_profile_v1_profile_proto.Services().ByName("ProfileService").Methods().ByName("Asset"),
-			Procedure:  ProfileServiceAssetProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_profile_v1_profile_proto.Services().ByName("ProfileService").Methods().ByName("Describe"),
+			Procedure:        ProfileServiceDescribeProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	profileServiceCollapsePasteSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_profile_v1_profile_proto.Services().ByName("ProfileService").Methods().ByName("CollapsePaste"),
-			Procedure:  ProfileServiceCollapsePasteProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_profile_v1_profile_proto.Services().ByName("ProfileService").Methods().ByName("CollapsePaste"),
+			Procedure:        ProfileServiceCollapsePasteProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	profileServiceAliasSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_profile_v1_profile_proto.Services().ByName("ProfileService").Methods().ByName("Alias"),
-			Procedure:  ProfileServiceAliasProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_profile_v1_profile_proto.Services().ByName("ProfileService").Methods().ByName("Alias"),
+			Procedure:        ProfileServiceAliasProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	profileServiceAliasesSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_profile_v1_profile_proto.Services().ByName("ProfileService").Methods().ByName("Aliases"),
-			Procedure:  ProfileServiceAliasesProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_profile_v1_profile_proto.Services().ByName("ProfileService").Methods().ByName("Aliases"),
+			Procedure:        ProfileServiceAliasesProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	profileServiceSettleSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_profile_v1_profile_proto.Services().ByName("ProfileService").Methods().ByName("Settle"),
-			Procedure:  ProfileServiceSettleProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_profile_v1_profile_proto.Services().ByName("ProfileService").Methods().ByName("Settle"),
+			Procedure:        ProfileServiceSettleProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	profileServiceElsewhereSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_profile_v1_profile_proto.Services().ByName("ProfileService").Methods().ByName("Elsewhere"),
-			Procedure:  ProfileServiceElsewhereProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_profile_v1_profile_proto.Services().ByName("ProfileService").Methods().ByName("Elsewhere"),
+			Procedure:        ProfileServiceElsewhereProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	profileServicePersonaSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_profile_v1_profile_proto.Services().ByName("ProfileService").Methods().ByName("Persona"),
-			Procedure:  ProfileServicePersonaProcedure,
-		}
-	})
-	profileServiceSetUiMetaSpec = sync.OnceValue(func() connect.Spec {
-		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_profile_v1_profile_proto.Services().ByName("ProfileService").Methods().ByName("SetUiMeta"),
-			Procedure:  ProfileServiceSetUiMetaProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_profile_v1_profile_proto.Services().ByName("ProfileService").Methods().ByName("Persona"),
+			Procedure:        ProfileServicePersonaProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 )
 
 // ProfileServiceClient is a client for the icebath.profile.v1.ProfileService service.
 type ProfileServiceClient interface {
+	// Lists the profiles this connection reaches, the caller's active profile, the start profile and deleted names with unfinished cleanup.
 	List(context.Context, *v1.ListRequest) (*v1.ListResponse, error)
+	// Shows one profile, the caller's when no name is given.
 	Show(context.Context, *v1.ShowRequest) (*v1.ShowResponse, error)
+	// Creates a profile, fresh or cloned from another, and reports what the new profile received. A request sent again with the same
+	// request_id gets the first answer and does nothing twice.
 	Create(context.Context, *v1.CreateRequest) (*v1.CreateResponse, error)
+	// Deletes a profile with its folder, its launchers and the work other features keep for it. A request sent again with the same
+	// request_id gets the first answer and does nothing twice.
 	Delete(context.Context, *v1.DeleteRequest) (*v1.DeleteResponse, error)
-	// Renames a profile or sets the display name for the default profile.
+	// Renames a profile or sets the display name for the default profile. A request sent again with the same request_id gets the first
+	// answer and does nothing twice.
 	Rename(context.Context, *v1.RenameRequest) (*v1.RenameResponse, error)
-	// Exports a profile archive excluding credentials.
-	Export(context.Context, *v1.ExportRequest) (*v1.ExportResponse, error)
+	// Streams a .tar.gz archive of a profile folder without its credentials, installs, tools and cache. The first message names the
+	// profile and the suggested file name, the messages after it carry the archive in order, and the last one gives its size and SHA-256.
+	Export(context.Context, *v1.ExportRequest) (ProfileServiceExportClientStream, error)
+	// Stores an archive a client sends from its own computer, in parts, for a later Import, Plan or Install that names it by the ID the
+	// answer gives. An upload nothing uses is removed after an hour. An upload sent again with the same request_id in its first message
+	// gets the first answer and stores nothing twice.
+	Upload(context.Context) (ProfileServiceUploadClientStream, error)
+	// Creates a profile from a profile archive: one sent in the request, or one Upload stored. A request sent again with the same
+	// request_id gets the first answer and does nothing twice.
 	Import(context.Context, *v1.ImportRequest) (*v1.ImportResponse, error)
-	// Simulates installing a distribution in staging without modifying active profiles.
+	// Stages a distribution from a git URL, a folder on the server's computer or an archive a client sent, and reports what installing it
+	// would do without changing any profile.
 	Plan(context.Context, *v1.PlanRequest) (*v1.PlanResponse, error)
+	// Installs a distribution from a git URL, a folder on the server's computer or an archive a client sent, as a new profile or over an
+	// existing one when forced. A request sent again with the same request_id gets the first answer and does nothing twice.
 	Install(context.Context, *v1.InstallRequest) (*v1.InstallResponse, error)
-	// Re-fetches and updates an installed distribution from its original source.
+	// Fetches an installed distribution again from the source it was installed from and applies it, keeping the profile's own data. A
+	// request sent again with the same request_id gets the first answer and does nothing twice.
 	Update(context.Context, *v1.UpdateRequest) (*v1.UpdateResponse, error)
 	// Returns the manifest of a distribution-installed profile.
 	Info(context.Context, *v1.InfoRequest) (*v1.InfoResponse, error)
-	// Toggles between installing all bundled skills or only essential skills for a profile.
+	// Switches a profile between all bundled skills and only the essential ones.
 	Bundled(context.Context, *v1.BundledRequest) (*v1.BundledResponse, error)
-	// Enables or disables syncing imported agent configurations from the active terminal profile.
+	// Turns on or off syncing the agent configurations a profile imported from other agents.
 	SyncImports(context.Context, *v1.SyncImportsRequest) (*v1.SyncImportsResponse, error)
-	// Tracks an active terminal attachment on a profile for the stream lifetime, preventing silent deletion and streaming rename or deletion events.
+	// Holds a window on a profile for the life of the stream, so the profile is never deleted under it unannounced, and streams a rename or
+	// a deletion of that profile. A window that asks for a profile renamed while it was away (one whose name another profile keeps among
+	// its previous names) is held on the new name, and the first message is that rename, so opening the stream again after a break or a
+	// move tells a client the name it holds.
 	Attend(context.Context, *v1.AttendRequest) (ProfileServiceAttendClientStream, error)
-	// Validates that a terminal can attach to the target profile and updates its active profile for subsequent requests without modifying server state.
+	// Checks that a window may move to a profile and returns that profile. It changes nothing on the server: the window names the profile
+	// in its later calls.
 	Switch(context.Context, *v1.SwitchRequest) (*v1.SwitchResponse, error)
-	// Sets the default profile opened by new terminals.
+	// Sets the start profile: the profile the server starts on and that calls naming no profile use.
 	SetOpening(context.Context, *v1.SetOpeningRequest) (*v1.SetOpeningResponse, error)
-	// Shows, writes, generates, or clears profile descriptions.
+	// Shows, writes, generates, or clears profile descriptions. A request sent again with the same request_id gets the first answer and
+	// does nothing twice.
 	Describe(context.Context, *v1.DescribeRequest) (*v1.DescribeResponse, error)
-	// Stores or clears a profile image asset such as the avatar.
-	SetAsset(context.Context, *v1.SetAssetRequest) (*v1.SetAssetResponse, error)
-	Asset(context.Context, *v1.AssetRequest) (*v1.AssetResponse, error)
-	// Saves a long paste to the profile's pastes folder and returns the inline placeholder that names it.
+	// Saves a long paste to the profile's pastes folder and returns the inline placeholder that names it. A request sent again with the
+	// same request_id gets the first answer and does nothing twice.
 	CollapsePaste(context.Context, *v1.CollapsePasteRequest) (*v1.CollapsePasteResponse, error)
-	// Creates or removes a shell command that opens a profile.
+	// Writes or removes a launcher: a script on the server's computer that starts the icebath server of this settings folder on a profile.
+	// A request sent again with the same request_id gets the first answer and does nothing twice.
 	Alias(context.Context, *v1.AliasRequest) (*v1.AliasResponse, error)
-	// Lists shell commands that open profiles in this data folder, including ones left by deleted profiles.
+	// Lists the launchers of this settings folder, including ones left by deleted profiles.
 	Aliases(context.Context, *v1.AliasesRequest) (*v1.AliasesResponse, error)
-	// Runs unfinished delete or rename cleanup for a profile name again.
+	// Runs unfinished delete or rename cleanup for a profile name again. A request sent again with the same request_id gets the first
+	// answer and does nothing twice.
 	Settle(context.Context, *v1.SettleRequest) (*v1.SettleResponse, error)
-	// Marks or clears a profile as run elsewhere by a plugin, so this host stops running it.
+	// Marks or clears a profile as run elsewhere by a plugin, so this host stops running it. A request sent again with the same request_id
+	// gets the first answer and does nothing twice.
 	Elsewhere(context.Context, *v1.ElsewhereRequest) (*v1.ElsewhereResponse, error)
 	// Reads or replaces the profile's persona file, SOUL.md.
 	Persona(context.Context, *v1.PersonaRequest) (*v1.PersonaResponse, error)
-	// Writes client display metadata on a profile key by key, refusing the whole write when any expected revision is stale.
-	SetUiMeta(context.Context, *v1.SetUiMetaRequest) (*v1.SetUiMetaResponse, error)
 }
 
 // NewProfileServiceClient constructs a client for the icebath.profile.v1.ProfileService service.
 // Multiple service clients may share a single connect.Client.
 func NewProfileServiceClient(client *connect.Client) ProfileServiceClient {
 	return &profileServiceClient{client: client}
+}
+
+// ProfileServiceExportClientStream is the client stream for the ProfileService's Export RPC.
+type ProfileServiceExportClientStream struct {
+	stream connect.ClientStream
+}
+
+// Receive returns the next response message from the server.
+func (s ProfileServiceExportClientStream) Receive() (*v1.ExportResponse, error) {
+	var res v1.ExportResponse
+	if err := s.stream.Receive(&res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+// Close releases the stream's resources. It is idempotent and is typically deferred to clean up a
+// stream abandoned before io.EOF.
+func (s ProfileServiceExportClientStream) Close() error {
+	return s.stream.Close()
+}
+
+// ProfileServiceUploadClientStream is the client stream for the ProfileService's Upload RPC.
+type ProfileServiceUploadClientStream struct {
+	stream connect.ClientStream
+}
+
+// SendHeaders opens the stream and flushes the request headers without a message. The first Send or
+// Receive does this implicitly.
+func (s ProfileServiceUploadClientStream) SendHeaders() error {
+	return s.stream.SendHeaders()
+}
+
+// Send sends a request message to the server.
+func (s ProfileServiceUploadClientStream) Send(req *v1.UploadRequest) error {
+	return s.stream.Send(req)
+}
+
+// CloseAndReceive closes the request side of the stream and returns the single response message. It
+// reads the stream to completion to release its resources.
+func (s ProfileServiceUploadClientStream) CloseAndReceive() (*v1.UploadResponse, error) {
+	if err := s.stream.CloseSend(); err != nil {
+		return nil, err
+	}
+	var res v1.UploadResponse
+	if err := s.stream.Receive(&res); err != nil {
+		return nil, err
+	}
+	return &res, nil
 }
 
 // ProfileServiceAttendClientStream is the client stream for the ProfileService's Attend RPC.
@@ -341,51 +418,73 @@ func (s ProfileServiceAttendClientStream) Close() error {
 
 // ProfileServiceHandler is an implementation of the icebath.profile.v1.ProfileService service.
 type ProfileServiceHandler interface {
+	// Lists the profiles this connection reaches, the caller's active profile, the start profile and deleted names with unfinished cleanup.
 	List(context.Context, *v1.ListRequest) (*v1.ListResponse, error)
+	// Shows one profile, the caller's when no name is given.
 	Show(context.Context, *v1.ShowRequest) (*v1.ShowResponse, error)
+	// Creates a profile, fresh or cloned from another, and reports what the new profile received. A request sent again with the same
+	// request_id gets the first answer and does nothing twice.
 	Create(context.Context, *v1.CreateRequest) (*v1.CreateResponse, error)
+	// Deletes a profile with its folder, its launchers and the work other features keep for it. A request sent again with the same
+	// request_id gets the first answer and does nothing twice.
 	Delete(context.Context, *v1.DeleteRequest) (*v1.DeleteResponse, error)
-	// Renames a profile or sets the display name for the default profile.
+	// Renames a profile or sets the display name for the default profile. A request sent again with the same request_id gets the first
+	// answer and does nothing twice.
 	Rename(context.Context, *v1.RenameRequest) (*v1.RenameResponse, error)
-	// Exports a profile archive excluding credentials.
-	Export(context.Context, *v1.ExportRequest) (*v1.ExportResponse, error)
+	// Streams a .tar.gz archive of a profile folder without its credentials, installs, tools and cache. The first message names the
+	// profile and the suggested file name, the messages after it carry the archive in order, and the last one gives its size and SHA-256.
+	Export(context.Context, *v1.ExportRequest, ProfileServiceExportServerStream) error
+	// Stores an archive a client sends from its own computer, in parts, for a later Import, Plan or Install that names it by the ID the
+	// answer gives. An upload nothing uses is removed after an hour. An upload sent again with the same request_id in its first message
+	// gets the first answer and stores nothing twice.
+	Upload(context.Context, ProfileServiceUploadServerStream) (*v1.UploadResponse, error)
+	// Creates a profile from a profile archive: one sent in the request, or one Upload stored. A request sent again with the same
+	// request_id gets the first answer and does nothing twice.
 	Import(context.Context, *v1.ImportRequest) (*v1.ImportResponse, error)
-	// Simulates installing a distribution in staging without modifying active profiles.
+	// Stages a distribution from a git URL, a folder on the server's computer or an archive a client sent, and reports what installing it
+	// would do without changing any profile.
 	Plan(context.Context, *v1.PlanRequest) (*v1.PlanResponse, error)
+	// Installs a distribution from a git URL, a folder on the server's computer or an archive a client sent, as a new profile or over an
+	// existing one when forced. A request sent again with the same request_id gets the first answer and does nothing twice.
 	Install(context.Context, *v1.InstallRequest) (*v1.InstallResponse, error)
-	// Re-fetches and updates an installed distribution from its original source.
+	// Fetches an installed distribution again from the source it was installed from and applies it, keeping the profile's own data. A
+	// request sent again with the same request_id gets the first answer and does nothing twice.
 	Update(context.Context, *v1.UpdateRequest) (*v1.UpdateResponse, error)
 	// Returns the manifest of a distribution-installed profile.
 	Info(context.Context, *v1.InfoRequest) (*v1.InfoResponse, error)
-	// Toggles between installing all bundled skills or only essential skills for a profile.
+	// Switches a profile between all bundled skills and only the essential ones.
 	Bundled(context.Context, *v1.BundledRequest) (*v1.BundledResponse, error)
-	// Enables or disables syncing imported agent configurations from the active terminal profile.
+	// Turns on or off syncing the agent configurations a profile imported from other agents.
 	SyncImports(context.Context, *v1.SyncImportsRequest) (*v1.SyncImportsResponse, error)
-	// Tracks an active terminal attachment on a profile for the stream lifetime, preventing silent deletion and streaming rename or deletion events.
+	// Holds a window on a profile for the life of the stream, so the profile is never deleted under it unannounced, and streams a rename or
+	// a deletion of that profile. A window that asks for a profile renamed while it was away (one whose name another profile keeps among
+	// its previous names) is held on the new name, and the first message is that rename, so opening the stream again after a break or a
+	// move tells a client the name it holds.
 	Attend(context.Context, *v1.AttendRequest, ProfileServiceAttendServerStream) error
-	// Validates that a terminal can attach to the target profile and updates its active profile for subsequent requests without modifying server state.
+	// Checks that a window may move to a profile and returns that profile. It changes nothing on the server: the window names the profile
+	// in its later calls.
 	Switch(context.Context, *v1.SwitchRequest) (*v1.SwitchResponse, error)
-	// Sets the default profile opened by new terminals.
+	// Sets the start profile: the profile the server starts on and that calls naming no profile use.
 	SetOpening(context.Context, *v1.SetOpeningRequest) (*v1.SetOpeningResponse, error)
-	// Shows, writes, generates, or clears profile descriptions.
+	// Shows, writes, generates, or clears profile descriptions. A request sent again with the same request_id gets the first answer and
+	// does nothing twice.
 	Describe(context.Context, *v1.DescribeRequest) (*v1.DescribeResponse, error)
-	// Stores or clears a profile image asset such as the avatar.
-	SetAsset(context.Context, *v1.SetAssetRequest) (*v1.SetAssetResponse, error)
-	Asset(context.Context, *v1.AssetRequest) (*v1.AssetResponse, error)
-	// Saves a long paste to the profile's pastes folder and returns the inline placeholder that names it.
+	// Saves a long paste to the profile's pastes folder and returns the inline placeholder that names it. A request sent again with the
+	// same request_id gets the first answer and does nothing twice.
 	CollapsePaste(context.Context, *v1.CollapsePasteRequest) (*v1.CollapsePasteResponse, error)
-	// Creates or removes a shell command that opens a profile.
+	// Writes or removes a launcher: a script on the server's computer that starts the icebath server of this settings folder on a profile.
+	// A request sent again with the same request_id gets the first answer and does nothing twice.
 	Alias(context.Context, *v1.AliasRequest) (*v1.AliasResponse, error)
-	// Lists shell commands that open profiles in this data folder, including ones left by deleted profiles.
+	// Lists the launchers of this settings folder, including ones left by deleted profiles.
 	Aliases(context.Context, *v1.AliasesRequest) (*v1.AliasesResponse, error)
-	// Runs unfinished delete or rename cleanup for a profile name again.
+	// Runs unfinished delete or rename cleanup for a profile name again. A request sent again with the same request_id gets the first
+	// answer and does nothing twice.
 	Settle(context.Context, *v1.SettleRequest) (*v1.SettleResponse, error)
-	// Marks or clears a profile as run elsewhere by a plugin, so this host stops running it.
+	// Marks or clears a profile as run elsewhere by a plugin, so this host stops running it. A request sent again with the same request_id
+	// gets the first answer and does nothing twice.
 	Elsewhere(context.Context, *v1.ElsewhereRequest) (*v1.ElsewhereResponse, error)
 	// Reads or replaces the profile's persona file, SOUL.md.
 	Persona(context.Context, *v1.PersonaRequest) (*v1.PersonaResponse, error)
-	// Writes client display metadata on a profile key by key, refusing the whole write when any expected revision is stale.
-	SetUiMeta(context.Context, *v1.SetUiMetaRequest) (*v1.SetUiMetaResponse, error)
 }
 
 // RegisterProfileServiceHandler registers svc as the icebath.profile.v1.ProfileService
@@ -399,6 +498,7 @@ func RegisterProfileServiceHandler(server *connect.Server, svc ProfileServiceHan
 		connect.Method{Spec: profileServiceDeleteSpec(), Handler: adapter.delete},
 		connect.Method{Spec: profileServiceRenameSpec(), Handler: adapter.rename},
 		connect.Method{Spec: profileServiceExportSpec(), Handler: adapter.export},
+		connect.Method{Spec: profileServiceUploadSpec(), Handler: adapter.upload},
 		connect.Method{Spec: profileServiceImportSpec(), Handler: adapter._import},
 		connect.Method{Spec: profileServicePlanSpec(), Handler: adapter.plan},
 		connect.Method{Spec: profileServiceInstallSpec(), Handler: adapter.install},
@@ -410,16 +510,42 @@ func RegisterProfileServiceHandler(server *connect.Server, svc ProfileServiceHan
 		connect.Method{Spec: profileServiceSwitchSpec(), Handler: adapter._switch},
 		connect.Method{Spec: profileServiceSetOpeningSpec(), Handler: adapter.setOpening},
 		connect.Method{Spec: profileServiceDescribeSpec(), Handler: adapter.describe},
-		connect.Method{Spec: profileServiceSetAssetSpec(), Handler: adapter.setAsset},
-		connect.Method{Spec: profileServiceAssetSpec(), Handler: adapter.asset},
 		connect.Method{Spec: profileServiceCollapsePasteSpec(), Handler: adapter.collapsePaste},
 		connect.Method{Spec: profileServiceAliasSpec(), Handler: adapter.alias},
 		connect.Method{Spec: profileServiceAliasesSpec(), Handler: adapter.aliases},
 		connect.Method{Spec: profileServiceSettleSpec(), Handler: adapter.settle},
 		connect.Method{Spec: profileServiceElsewhereSpec(), Handler: adapter.elsewhere},
 		connect.Method{Spec: profileServicePersonaSpec(), Handler: adapter.persona},
-		connect.Method{Spec: profileServiceSetUiMetaSpec(), Handler: adapter.setUiMeta},
 	)
+}
+
+// ProfileServiceExportServerStream is the server stream for the ProfileService's Export RPC.
+type ProfileServiceExportServerStream struct {
+	stream connect.ServerStream
+}
+
+// SendHeaders flushes the response headers without a message. The first Send does this implicitly.
+func (s ProfileServiceExportServerStream) SendHeaders() error {
+	return s.stream.SendHeaders()
+}
+
+// Send sends a response message to the client.
+func (s ProfileServiceExportServerStream) Send(res *v1.ExportResponse) error {
+	return s.stream.Send(res)
+}
+
+// ProfileServiceUploadServerStream is the server stream for the ProfileService's Upload RPC.
+type ProfileServiceUploadServerStream struct {
+	stream connect.ServerStream
+}
+
+// Receive returns the next request message from the client.
+func (s ProfileServiceUploadServerStream) Receive() (*v1.UploadRequest, error) {
+	var req v1.UploadRequest
+	if err := s.stream.Receive(&req); err != nil {
+		return nil, err
+	}
+	return &req, nil
 }
 
 // ProfileServiceAttendServerStream is the server stream for the ProfileService's Attend RPC.
@@ -460,8 +586,12 @@ func (UnimplementedProfileServiceHandler) Rename(context.Context, *v1.RenameRequ
 	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.profile.v1.ProfileService.Rename is not implemented")
 }
 
-func (UnimplementedProfileServiceHandler) Export(context.Context, *v1.ExportRequest) (*v1.ExportResponse, error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.profile.v1.ProfileService.Export is not implemented")
+func (UnimplementedProfileServiceHandler) Export(context.Context, *v1.ExportRequest, ProfileServiceExportServerStream) error {
+	return connect.NewError(connect.CodeUnimplemented, "icebath.profile.v1.ProfileService.Export is not implemented")
+}
+
+func (UnimplementedProfileServiceHandler) Upload(context.Context, ProfileServiceUploadServerStream) (*v1.UploadResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.profile.v1.ProfileService.Upload is not implemented")
 }
 
 func (UnimplementedProfileServiceHandler) Import(context.Context, *v1.ImportRequest) (*v1.ImportResponse, error) {
@@ -508,14 +638,6 @@ func (UnimplementedProfileServiceHandler) Describe(context.Context, *v1.Describe
 	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.profile.v1.ProfileService.Describe is not implemented")
 }
 
-func (UnimplementedProfileServiceHandler) SetAsset(context.Context, *v1.SetAssetRequest) (*v1.SetAssetResponse, error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.profile.v1.ProfileService.SetAsset is not implemented")
-}
-
-func (UnimplementedProfileServiceHandler) Asset(context.Context, *v1.AssetRequest) (*v1.AssetResponse, error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.profile.v1.ProfileService.Asset is not implemented")
-}
-
 func (UnimplementedProfileServiceHandler) CollapsePaste(context.Context, *v1.CollapsePasteRequest) (*v1.CollapsePasteResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.profile.v1.ProfileService.CollapsePaste is not implemented")
 }
@@ -538,10 +660,6 @@ func (UnimplementedProfileServiceHandler) Elsewhere(context.Context, *v1.Elsewhe
 
 func (UnimplementedProfileServiceHandler) Persona(context.Context, *v1.PersonaRequest) (*v1.PersonaResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.profile.v1.ProfileService.Persona is not implemented")
-}
-
-func (UnimplementedProfileServiceHandler) SetUiMeta(context.Context, *v1.SetUiMetaRequest) (*v1.SetUiMetaResponse, error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.profile.v1.ProfileService.SetUiMeta is not implemented")
 }
 
 type profileServiceClient struct {
@@ -588,12 +706,20 @@ func (c *profileServiceClient) Rename(ctx context.Context, req *v1.RenameRequest
 	return &res, nil
 }
 
-func (c *profileServiceClient) Export(ctx context.Context, req *v1.ExportRequest) (*v1.ExportResponse, error) {
-	var res v1.ExportResponse
-	if err := c.client.CallUnary(ctx, profileServiceExportSpec(), req, &res); err != nil {
-		return nil, err
+func (c *profileServiceClient) Export(ctx context.Context, req *v1.ExportRequest) (ProfileServiceExportClientStream, error) {
+	stream, err := c.client.CallServerStream(ctx, profileServiceExportSpec(), req)
+	if err != nil {
+		return ProfileServiceExportClientStream{}, err
 	}
-	return &res, nil
+	return ProfileServiceExportClientStream{stream: stream}, nil
+}
+
+func (c *profileServiceClient) Upload(ctx context.Context) (ProfileServiceUploadClientStream, error) {
+	stream, err := c.client.CallClientStream(ctx, profileServiceUploadSpec())
+	if err != nil {
+		return ProfileServiceUploadClientStream{}, err
+	}
+	return ProfileServiceUploadClientStream{stream: stream}, nil
 }
 
 func (c *profileServiceClient) Import(ctx context.Context, req *v1.ImportRequest) (*v1.ImportResponse, error) {
@@ -684,22 +810,6 @@ func (c *profileServiceClient) Describe(ctx context.Context, req *v1.DescribeReq
 	return &res, nil
 }
 
-func (c *profileServiceClient) SetAsset(ctx context.Context, req *v1.SetAssetRequest) (*v1.SetAssetResponse, error) {
-	var res v1.SetAssetResponse
-	if err := c.client.CallUnary(ctx, profileServiceSetAssetSpec(), req, &res); err != nil {
-		return nil, err
-	}
-	return &res, nil
-}
-
-func (c *profileServiceClient) Asset(ctx context.Context, req *v1.AssetRequest) (*v1.AssetResponse, error) {
-	var res v1.AssetResponse
-	if err := c.client.CallUnary(ctx, profileServiceAssetSpec(), req, &res); err != nil {
-		return nil, err
-	}
-	return &res, nil
-}
-
 func (c *profileServiceClient) CollapsePaste(ctx context.Context, req *v1.CollapsePasteRequest) (*v1.CollapsePasteResponse, error) {
 	var res v1.CollapsePasteResponse
 	if err := c.client.CallUnary(ctx, profileServiceCollapsePasteSpec(), req, &res); err != nil {
@@ -743,14 +853,6 @@ func (c *profileServiceClient) Elsewhere(ctx context.Context, req *v1.ElsewhereR
 func (c *profileServiceClient) Persona(ctx context.Context, req *v1.PersonaRequest) (*v1.PersonaResponse, error) {
 	var res v1.PersonaResponse
 	if err := c.client.CallUnary(ctx, profileServicePersonaSpec(), req, &res); err != nil {
-		return nil, err
-	}
-	return &res, nil
-}
-
-func (c *profileServiceClient) SetUiMeta(ctx context.Context, req *v1.SetUiMetaRequest) (*v1.SetUiMetaResponse, error) {
-	var res v1.SetUiMetaResponse
-	if err := c.client.CallUnary(ctx, profileServiceSetUiMetaSpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
@@ -823,7 +925,11 @@ func (h profileServiceHandler) export(ctx context.Context, _ connect.Spec, strea
 	if err := stream.Receive(&req); err != nil {
 		return err
 	}
-	res, err := h.svc.Export(ctx, &req)
+	return h.svc.Export(ctx, &req, ProfileServiceExportServerStream{stream: stream})
+}
+
+func (h profileServiceHandler) upload(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	res, err := h.svc.Upload(ctx, ProfileServiceUploadServerStream{stream: stream})
 	if err != nil {
 		return err
 	}
@@ -958,30 +1064,6 @@ func (h profileServiceHandler) describe(ctx context.Context, _ connect.Spec, str
 	return stream.Send(res)
 }
 
-func (h profileServiceHandler) setAsset(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
-	var req v1.SetAssetRequest
-	if err := stream.Receive(&req); err != nil {
-		return err
-	}
-	res, err := h.svc.SetAsset(ctx, &req)
-	if err != nil {
-		return err
-	}
-	return stream.Send(res)
-}
-
-func (h profileServiceHandler) asset(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
-	var req v1.AssetRequest
-	if err := stream.Receive(&req); err != nil {
-		return err
-	}
-	res, err := h.svc.Asset(ctx, &req)
-	if err != nil {
-		return err
-	}
-	return stream.Send(res)
-}
-
 func (h profileServiceHandler) collapsePaste(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
 	var req v1.CollapsePasteRequest
 	if err := stream.Receive(&req); err != nil {
@@ -1048,18 +1130,6 @@ func (h profileServiceHandler) persona(ctx context.Context, _ connect.Spec, stre
 		return err
 	}
 	res, err := h.svc.Persona(ctx, &req)
-	if err != nil {
-		return err
-	}
-	return stream.Send(res)
-}
-
-func (h profileServiceHandler) setUiMeta(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
-	var req v1.SetUiMetaRequest
-	if err := stream.Receive(&req); err != nil {
-		return err
-	}
-	res, err := h.svc.SetUiMeta(ctx, &req)
 	if err != nil {
 		return err
 	}

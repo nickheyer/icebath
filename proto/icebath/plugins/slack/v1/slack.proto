@@ -5,10 +5,14 @@ package icebath.plugins.slack.v1;
 // Serves Slack app setup material for the Slack chat app.
 service SlackService {
   // Returns the slash command portion of the Slack app manifest for the profile's commands.
-  rpc Manifest(ManifestRequest) returns (ManifestResponse);
+  rpc Manifest(ManifestRequest) returns (ManifestResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
   // Returns a complete Slack app manifest (display information, bot user, messaging view, scopes, events, Socket Mode and every slash
   // command) ready to paste into "Create New App, From an app manifest", optionally saved in the profile folder.
-  rpc App(AppRequest) returns (AppResponse);
+  rpc App(AppRequest) returns (AppResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
 }
 
 message ManifestRequest {

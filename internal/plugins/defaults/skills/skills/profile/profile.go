@@ -80,7 +80,8 @@ func (s *seeder) Seed(ctx context.Context, making profile.Making) ([]string, err
 	}
 	said := []string{"Copied " + strs.Count(len(synced.Copied), "built-in skill") + "."}
 	if synced.OptedOut {
-		said = []string{"Only essential built-in skills were copied. Use \"Copy built-in skills again\" under Skills you changed in /skills to restore the rest."}
+		said = []string{"Only essential built-in skills were copied, because this profile opted out of the others. /skills opt-in --sync " +
+			"copies the rest."}
 	}
 	// Per-skill sync failures are returned as warnings while other skills still copy.
 	var problems []error

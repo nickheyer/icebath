@@ -169,7 +169,7 @@ func (t *Trajectories) Upload(ctx context.Context, cfg *config.Config, path stri
 	kept := t.Kept(cfg)
 	i := slices.IndexFunc(kept, func(f File) bool { return f.Path == path })
 	if i < 0 {
-		return "", false, fmt.Errorf("%s is not a trajectory file for this profile. View files on the Trajectories screen.", path)
+		return "", false, fmt.Errorf("%s is not a trajectory file for this profile. /trajectory list lists them.", path)
 	}
 	file := kept[i]
 	data, err := os.ReadFile(path)

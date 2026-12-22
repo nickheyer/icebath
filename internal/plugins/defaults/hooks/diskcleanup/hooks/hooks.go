@@ -31,7 +31,7 @@ const (
 // Maximum duration for cleanup triggered when a turn ends.
 const runLimit = 10 * time.Minute
 
-// drivePath matches a Windows path that starts with a drive letter, compiled on first use
+// drivePath matches a Windows path that starts with a drive letter, compiled on first use.
 var drivePath = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[A-Za-z]:[\\/]`) })
 
 // call identifies an in-flight tool call across pre- and post-call hooks.
@@ -80,7 +80,7 @@ func (p *points) Hooks(cfg *config.Config) []hooks.Hook {
 			Run: func(ctx context.Context, event hooks.Event) (*hooks.Result, error) {
 				defer func() {
 					if fault := recover(); fault != nil {
-						log.Warn().Str("point", point).Interface("panic", fault).Msg("Disk cleanup failed to inspect a tool call; created files were not tracked")
+						log.Warn().Str("point", point).Interface("panic", fault).Msg("Disk cleanup failed to inspect a tool call, so created files were not tracked")
 					}
 				}()
 				run(ctx, event)
@@ -245,12 +245,12 @@ func (p *points) after(ctx context.Context, cfg *config.Config, c hooks.Call) {
 			}
 			continue
 		}
-		entry, fresh, err := p.cleanup.Track(ctx, cfg, path, "", c.Tool, c.Session, snap.cwd)
+		tracked, err := p.cleanup.Track(ctx, cfg, path, "", c.Tool, c.Session, snap.cwd)
 		if err != nil {
 			log.Debug().Err(err).Str("path", path).Msg("Disk cleanup failed to track path")
 			continue
 		}
-		if fresh && entry.Category == cleanup.Test {
+		if tracked.Fresh && tracked.Entry.Category == cleanup.Test {
 			p.mu.Lock()
 			p.tested[cmp.Or(c.Session, "default")] = true
 			p.mu.Unlock()

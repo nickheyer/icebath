@@ -15,7 +15,7 @@ func registerSessions(registry *sessions.Registry) {
 // Stores returns nil because the agent uses the shared session store.
 func (commentary) Stores() map[string]sessions.Store { return nil }
 
-// ShowsCommentary reports whether profile transcripts display intermediate model commentary separately from reasoning.
+// ShowsCommentary reports whether profile transcripts carry intermediate model commentary separately from reasoning.
 func (commentary) ShowsCommentary(cfg *config.Config) bool {
-	return cfg.GetBool(agentconfig.ShowCommentary) && cfg.GetBool(agentconfig.Interim)
+	return cfg.GetBool(agentconfig.ShowCommentary)
 }

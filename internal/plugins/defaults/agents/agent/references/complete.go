@@ -173,10 +173,11 @@ func (b *builtin) matches(ctx context.Context, ask references.Ask, typed string,
 			where = ""
 		}
 		if one.folder {
-			out = append(out, references.Offer{Text: "@folder:" + written(one.path+"/"), Display: path.Base(one.path) + "/", Meta: where})
+			out = append(out, references.Offer{Text: references.Written("@folder:", one.path+"/"), Display: path.Base(one.path) + "/",
+				Meta: where})
 			continue
 		}
-		out = append(out, references.Offer{Text: "@file:" + written(one.path), Display: path.Base(one.path), Meta: where})
+		out = append(out, references.Offer{Text: references.Written("@file:", one.path), Display: path.Base(one.path), Meta: where})
 	}
 	return out
 }

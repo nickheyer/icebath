@@ -118,7 +118,10 @@ func matches(item any, event *string, command string) bool {
 	return ok && (event == nil || consent.event == *event) && consent.command == command
 }
 
-// save writes the allowlist file with mode 0600, logging a warning if the filesystem is read-only.
+// errUnsaved is what save returns when the allowlist file cannot be written, so the change holds in memory alone.
+var errUnsaved = errors.New("the shell hook allowlist could not be written")
+
+// save writes the allowlist file with mode 0600, logging a warning and returning errUnsaved if the filesystem refuses the write.
 func save(path string, doc map[string]any) error {
 	data, err := json.MarshalIndent(doc, "", "  ")
 	if err != nil {
@@ -128,9 +131,9 @@ func save(path string, doc map[string]any) error {
 	var failure *fs.PathError
 	var link *os.LinkError
 	if errors.As(err, &failure) || errors.As(err, &link) {
-		log.Warn().Msgf("Failed to persist shell hook allowlist to %s: %v. The approval applies to this process only (a server retains "+
-			"--accept-hooks until restart); other processes will skip the hook, and the next run will prompt again.", path, err)
-		return nil
+		log.Warn().Msgf("Failed to persist shell hook allowlist to %s: %v. The approval holds for this server until it restarts. Other "+
+			"processes skip the hook until it is approved again.", path, err)
+		return errUnsaved
 	}
 	return err
 }
@@ -194,26 +197,42 @@ func (r *Registrant) list(cfg *config.Config) *listed {
 	return fresh
 }
 
-// update mutates the allowlist file under a file lock and invalidates the in-memory cache.
-func (r *Registrant) update(cfg *config.Config, change func(doc map[string]any)) error {
+// update mutates the allowlist file under a file lock, invalidates the in-memory cache and tells listeners. It reports whether the
+// change reached the file: false with no error when the file cannot be written, so the caller holds the change in memory.
+func (r *Registrant) update(cfg *config.Config, change func(doc map[string]any)) (bool, error) {
 	path := Allowlist(cfg)
 	defer func() {
 		r.mu.Lock()
 		r.state(cfg.Profile()).list = nil
 		r.mu.Unlock()
+		r.tell(cfg.Profile())
 	}()
 	release, err := fsx.Lock(context.Background(), path+".lock", -1)
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer release()
 	doc, _ := read(path)
 	change(doc)
-	return save(path, doc)
+	switch err := save(path, doc); {
+	case errors.Is(err, errUnsaved):
+		return false, nil
+	case err != nil:
+		return false, err
+	}
+	return true, nil
 }
 
-// record writes or replaces an allowlist approval for event and written, storing the expanded command digest and current script metadata.
-func (r *Registrant) record(cfg *config.Config, event, written, runs string) error {
+// unwritten is the refusal for a revocation the allowlist at path could not keep, so what it took back is still approved.
+func unwritten(path, what string) error {
+	return &Refusal{Message: "The allowlist at " + path + " could not be written, so " + what + " stays approved. Make the file writable " +
+		"and revoke it again."}
+}
+
+// record writes or replaces an allowlist approval for event and written, storing the expanded command digest and current script
+// metadata, and reports whether the approval reached the file. An approval the file cannot take is held in memory until the server
+// restarts.
+func (r *Registrant) record(cfg *config.Config, event, written, runs string) (bool, error) {
 	entry := map[string]any{"event": event, "command": written, "approved_at": stamp(time.Now()), "script_mtime_at_approval": nil}
 	if runs != written {
 		entry["runs"] = digest(runs)
@@ -225,7 +244,7 @@ func (r *Registrant) record(cfg *config.Config, event, written, runs string) err
 		entry["script_digest_at_approval"] = sum
 	}
 	command := consentOf(written, runs)
-	return r.update(cfg, func(doc map[string]any) {
+	saved, err := r.update(cfg, func(doc map[string]any) {
 		kept := []any{}
 		list, _ := doc["approvals"].([]any)
 		for _, item := range list {
@@ -235,26 +254,60 @@ func (r *Registrant) record(cfg *config.Config, event, written, runs string) err
 		}
 		doc["approvals"] = append(kept, entry)
 	})
+	if err != nil || saved {
+		return saved, err
+	}
+	r.mu.Lock()
+	r.state(cfg.Profile()).unsaved[pair{event, command}] = true
+	r.mu.Unlock()
+	r.tell(cfg.Profile())
+	return false, nil
 }
 
-// Revoke removes all allowlist approvals matching the configured command string and returns the count removed.
-func (r *Registrant) Revoke(cfg *config.Config, command string) (int, error) {
+// Revoke removes the approvals of the configured command string on event, or on every event when event is empty, from the allowlist
+// and from memory, and returns how many it removed.
+func (r *Registrant) Revoke(cfg *config.Config, event, command string) (int, error) {
+	ours := func(consent pair) bool {
+		return consent.written() == command && (event == "" || consent.event == event)
+	}
+	r.mu.Lock()
+	p := r.state(cfg.Profile())
+	held := 0
+	for consent := range p.unsaved {
+		if ours(consent) {
+			delete(p.unsaved, consent)
+			held++
+		}
+	}
+	for consent := range p.accepted {
+		if ours(consent) {
+			delete(p.accepted, consent)
+		}
+	}
+	r.mu.Unlock()
 	removed := 0
-	err := r.update(cfg, func(doc map[string]any) {
+	saved, err := r.update(cfg, func(doc map[string]any) {
 		list, _ := doc["approvals"].([]any)
 		kept := []any{}
 		for _, item := range list {
-			if consent, ok := approval(item); !ok || consent.written() != command {
+			if consent, ok := approval(item); !ok || !ours(consent) {
 				kept = append(kept, item)
 			}
 		}
 		removed = len(list) - len(kept)
 		doc["approvals"] = kept
 	})
-	return removed, err
+	switch {
+	case err != nil:
+		return held, err
+	case !saved && removed > 0:
+		return held, unwritten(Allowlist(cfg), command)
+	}
+	return held + removed, nil
 }
 
-// moveConsent updates in-memory and allowlist approvals for commands moved from event from to event to.
+// moveConsent updates in-memory and allowlist approvals for commands moved from event from to event to. When the allowlist cannot be
+// written, the approvals it holds for the moved commands are held in memory under event to.
 func (r *Registrant) moveConsent(cfg *config.Config, from, to string, commands []string) error {
 	if len(commands) == 0 {
 		return nil
@@ -262,7 +315,7 @@ func (r *Registrant) moveConsent(cfg *config.Config, from, to string, commands [
 	r.mu.Lock()
 	p := r.state(cfg.Profile())
 	for _, command := range commands {
-		for _, held := range []map[pair]bool{p.launched, p.accepted} {
+		for _, held := range []map[pair]bool{p.unsaved, p.accepted} {
 			if held[pair{from, command}] {
 				delete(held, pair{from, command})
 				held[pair{to, command}] = true
@@ -270,7 +323,8 @@ func (r *Registrant) moveConsent(cfg *config.Config, from, to string, commands [
 		}
 	}
 	r.mu.Unlock()
-	return r.update(cfg, func(doc map[string]any) {
+	var moved []string
+	saved, err := r.update(cfg, func(doc map[string]any) {
 		list, _ := doc["approvals"].([]any)
 		kept := []any{}
 		for _, item := range list {
@@ -282,12 +336,22 @@ func (r *Registrant) moveConsent(cfg *config.Config, from, to string, commands [
 				entry = maps.Clone(entry)
 				entry["event"] = to
 				kept = append(kept, entry)
+				moved = append(moved, consent.command)
 			case !ours || consent.event != to:
 				kept = append(kept, item)
 			}
 		}
 		doc["approvals"] = kept
 	})
+	if err != nil || saved {
+		return err
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, command := range moved {
+		p.unsaved[pair{to, command}] = true
+	}
+	return nil
 }
 
 // stamp formats t in UTC RFC3339 with optional microseconds.

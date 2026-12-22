@@ -21,14 +21,14 @@ import (
 // Top-level profile entries excluded from tracking to protect state, secrets, and user data, built on first use.
 var neverTop = sync.OnceValue(func() map[string]bool {
 	return strs.Set("disk-cleanup", "logs", "memories", "sessions", "config.yaml", "skills", "plugins", ".env", "USER.md", "MEMORY.md",
-		"SOUL.md", "auth.json", "icebath-agent", "patches", "projects", "skins", "themes", "contributors", "profiles", "backups", "optional-skills",
+		"SOUL.md", "auth.json", "icebath-agent", "patches", "projects", "contributors", "profiles", "backups", "optional-skills",
 		"workspace", "plans", "home", "kanban")
 })
 
 // Top-level profile directories with subdirectories excluded from tracking and removal, built on first use.
 var protectedTop = sync.OnceValue(func() map[string]bool {
 	return strs.Set("logs", "memories", "sessions", "cron", "cronjobs", "cache", "skills", "plugins", "disk-cleanup", "optional-skills",
-		"icebath-agent", "backups", "profiles", ".worktrees", "patches", "projects", "skins", "themes", "contributors", "workspace", "plans",
+		"icebath-agent", "backups", "profiles", ".worktrees", "patches", "projects", "contributors", "workspace", "plans",
 		"home", "kanban")
 })
 
@@ -171,7 +171,7 @@ func (c *Cleanup) keptAt(cfg *config.Config, parts []string) (backup.Kind, strin
 				break
 			}
 		}
-		// Prefer the most specific match. On ties, keep rules take precedence over Backup.Never.
+		// The most specific match wins. On ties, keep rules take precedence over Backup.Never.
 		if matched && (len(named) > depth || kind == backup.Never && kept.Kind != backup.Never) {
 			kind, title, depth = kept.Kind, kept.Title, len(named)
 		}

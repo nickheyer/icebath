@@ -32,7 +32,7 @@ const grant = "languages"
 
 // kind identifies the LocalePack extension spec.
 var kind = extensions.Kind{Noun: "language pack", Spec: &protocolv1.LocalePack{}, Grant: grant,
-	Trust: "Adds languages icebath can display, supplying all UI text including approval prompts for added languages."}
+	Trust: "Adds languages icebath can speak, supplying all of icebath's messages including approval prompts for added languages."}
 
 // fresh is the cache duration for gathered profile locale packs.
 const fresh = 3 * time.Second
@@ -149,7 +149,7 @@ func (p *packs) read(s source) *made {
 		return &made{refused: map[string]string{}, replaced: map[string]int{}}
 	}
 	words := host.Kept(s.dir, from(s.extension.Title()))
-	signature := fmt.Sprint(words.Files, "\x00", s.granted, "\x00", s.endonyms, "\x00", s.rtl)
+	signature := fmt.Sprint(words.Files, "\x00", s.granted, "\x00", s.endonyms, "\x00", s.rtl, "\x00", p.languages.Stamp())
 	p.mu.Lock()
 	kept := p.made[s.dir]
 	p.mu.Unlock()
@@ -314,8 +314,8 @@ func brings(registry *languages.Registry, pack languages.Pack, reference map[str
 		if len(reference) > 0 {
 			share = 100 * covered / len(reference)
 		}
-		said = fmt.Sprintf("Adds %s (not built into icebath), covering %d%% of icebath strings. When selected, all UI text including "+
-			"approval prompts comes from this extension.", named(pack.Language), share)
+		said = fmt.Sprintf("Adds %s (not built into icebath), covering %d%% of icebath strings. When selected, all of icebath's "+
+			"messages including approval prompts come from this extension.", named(pack.Language), share)
 	} else {
 		said = fmt.Sprintf("Adds translations for extension text in %s.", named(pack.Language))
 	}
@@ -338,7 +338,8 @@ func (p *packs) check(_ context.Context, cfg *config.Config) ([]doctor.Finding, 
 		title := s.extension.Title()
 		for _, id := range slices.Sorted(maps.Keys(got.refused)) {
 			out = append(out, doctor.Finding{Status: doctor.Warn, Text: "Translations from " + title + " for " + named(id) + " were skipped",
-				Detail: got.refused[id], Fix: "Update " + title + " in /extensions once fixed. Until then, icebath falls back to English.",
+				Detail: got.refused[id], Fix: "Update " + title + " with /extensions update " + s.extension.Name + " once its author fixes " +
+					"them. Until then, icebath falls back to English.",
 				Key: "refused:" + s.extension.Name + ":" + s.dir + ":" + id})
 		}
 		for _, id := range slices.Sorted(maps.Keys(got.replaced)) {
@@ -388,8 +389,8 @@ func (a audit) spoken(_ context.Context, cfg *config.Config) ([]security.Finding
 		how = "selected from the system locale because Language is Automatic"
 	}
 	return []security.Finding{{Key: id, Severity: security.Medium,
-		Title: "UI text comes from " + strs.And(brought),
-		About: "This profile uses " + named(id) + " (" + how + "), which is not built into icebath. All UI text including approval prompts " +
-			"comes from the extension and can change on updates, potentially mislabeling Allow/Deny prompts.",
+		Title: "icebath's messages come from " + strs.And(brought),
+		About: "This profile uses " + named(id) + " (" + how + "), which is not built into icebath. All of icebath's messages including " +
+			"approval prompts come from the extension and can change on updates, potentially mislabeling Allow/Deny prompts.",
 		Fix: "Choose a built-in language in /language, or keep " + strs.And(brought) + " only if you fully trust its authors."}}, nil
 }

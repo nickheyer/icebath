@@ -58,7 +58,7 @@ func (r *Registrant) interpreter(_ context.Context, argv []string, shown string,
 	if bash := r.packages.Bash("", searchPath(env)); bash != "" {
 		return []string{bash}, nil
 	}
-	return nil, errors.New("icebath runs hooks with bash, which is not installed. Install Git in /programs or install Git for Windows.")
+	return nil, errors.New("icebath runs hooks with bash, which is not installed. Install Git with /programs install git, or install Git for Windows.")
 }
 
 // executable resolves name against the PATH in env.

@@ -8,6 +8,7 @@ import (
 
 type kept struct{}
 
+// Register adds the setup progress file to what host backs up.
 func Register(host *backup.Backup) {
 	host.Register(kept{})
 }

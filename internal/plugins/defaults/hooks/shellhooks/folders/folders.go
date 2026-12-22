@@ -98,7 +98,7 @@ type Event struct {
 	Name string
 	// Mapped icebath hook point names.
 	Points []string
-	// True for hook-folder event schemas; false for raw icebath hook points.
+	// True for hook-folder event schemas, false for raw icebath hook points.
 	Folder bool
 }
 
@@ -152,7 +152,7 @@ func Read(dir string, known func(point string) bool) (Folder, error) {
 		}
 		entry = held
 	case map[any]any:
-		return Folder{}, fmt.Errorf("%s in %s has a non-string key; expected keys such as events and command.", Manifest, base)
+		return Folder{}, fmt.Errorf("%s in %s has a non-string key. Use keys such as events and command.", Manifest, base)
 	default:
 		return Folder{}, fmt.Errorf("%s in %s must be a mapping with keys such as events and command, not %s.", Manifest, base, kindOf(doc))
 	}
@@ -194,7 +194,7 @@ func Read(dir string, known func(point string) bool) (Folder, error) {
 	case given && command != nil && !isText:
 		return Folder{}, fmt.Errorf("The command field in %s (%s) must be text, not %s.", Manifest, base, kindOf(command))
 	case strings.TrimSpace(text) == "" && fsx.IsFile(filepath.Join(dir, "handler.py")):
-		return Folder{}, fmt.Errorf("%s in %s is missing a command. icebath does not load handler.py directly; set command: to a program "+
+		return Folder{}, fmt.Errorf("%s in %s is missing a command. icebath does not load handler.py directly. Set command: to a program "+
 			"that reads event JSON on standard input.", Manifest, base)
 	case strings.TrimSpace(text) == "":
 		return Folder{}, fmt.Errorf("%s in %s has no command configured.", Manifest, base)
@@ -314,7 +314,7 @@ func seconds(value any, base string) (int, string) {
 	var n float64
 	switch v := value.(type) {
 	case bool:
-		return Timeout, fmt.Sprintf("The timeout in %s (%s) is %s instead of seconds; using %d seconds.", Manifest, base,
+		return Timeout, fmt.Sprintf("The timeout in %s (%s) is %s instead of seconds, so the hook gets %d seconds.", Manifest, base,
 			strconv.FormatBool(v), Timeout)
 	case int:
 		n = float64(v)
@@ -327,20 +327,20 @@ func seconds(value any, base string) (int, string) {
 	case string:
 		parsed, err := strconv.ParseFloat(strings.TrimSpace(v), 64)
 		if err != nil {
-			return Timeout, fmt.Sprintf("The timeout in %s (%s) is %q instead of seconds; using %d seconds.", Manifest, base, v,
+			return Timeout, fmt.Sprintf("The timeout in %s (%s) is %q instead of seconds, so the hook gets %d seconds.", Manifest, base, v,
 				Timeout)
 		}
 		n = math.Trunc(parsed)
 	default:
-		return Timeout, fmt.Sprintf("The timeout in %s (%s) is %s instead of seconds; using %d seconds.", Manifest, base,
+		return Timeout, fmt.Sprintf("The timeout in %s (%s) is %s instead of seconds, so the hook gets %d seconds.", Manifest, base,
 			kindOf(value), Timeout)
 	}
 	switch {
 	case n < 1:
-		return Timeout, fmt.Sprintf("The timeout in %s (%s) is less than 1 second; using %d seconds.", Manifest, base, Timeout)
+		return Timeout, fmt.Sprintf("The timeout in %s (%s) is less than 1 second, so the hook gets %d seconds.", Manifest, base, Timeout)
 	case n > MaxTimeout:
-		return MaxTimeout, fmt.Sprintf("The timeout in %s (%s) exceeds the %d second maximum; using %d seconds.", Manifest, base, MaxTimeout,
-			MaxTimeout)
+		return MaxTimeout, fmt.Sprintf("The timeout in %s (%s) exceeds the %d second maximum, so the hook gets %d seconds.", Manifest, base,
+			MaxTimeout, MaxTimeout)
 	}
 	return int(n), ""
 }
@@ -616,7 +616,7 @@ func round(value any) ([]any, []any) {
 
 // Decision represents a parsed slash-command hook response.
 type Decision struct {
-	// Deny, Handled, or Rewrite; empty when no decision applies.
+	// Deny, Handled, or Rewrite, or empty when no decision applies.
 	Verb string
 	// Optional user-facing message.
 	Message string

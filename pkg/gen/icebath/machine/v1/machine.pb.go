@@ -278,9 +278,9 @@ const file_icebath_machine_v1_machine_proto_rawDesc = "" +
 	"\fmachine_kind\x18\x02 \x01(\tR\vmachineKind\x12$\n" +
 	"\x0ehas_nvidia_gpu\x18\x03 \x01(\bR\fhasNvidiaGpu\x12'\n" +
 	"\x0fnvidia_platform\x18\x04 \x01(\tR\x0envidiaPlatform\x12\x16\n" +
-	"\x06locale\x18\x05 \x01(\tR\x06locale2^\n" +
-	"\x0eMachineService\x12L\n" +
-	"\x05Facts\x12 .icebath.machine.v1.FactsRequest\x1a!.icebath.machine.v1.FactsResponseB\xd6\x01\n" +
+	"\x06locale\x18\x05 \x01(\tR\x06locale2c\n" +
+	"\x0eMachineService\x12Q\n" +
+	"\x05Facts\x12 .icebath.machine.v1.FactsRequest\x1a!.icebath.machine.v1.FactsResponse\"\x03\x90\x02\x01B\xd6\x01\n" +
 	"\x16com.icebath.machine.v1B\fMachineProtoP\x01ZDgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/machine/v1;machinev1\xa2\x02\x03IMX\xaa\x02\x12Icebath.Machine.V1\xca\x02\x12Icebath\\Machine\\V1\xe2\x02\x1eIcebath\\Machine\\V1\\GPBMetadata\xea\x02\x14Icebath::Machine::V1b\x06proto3"
 
 var (

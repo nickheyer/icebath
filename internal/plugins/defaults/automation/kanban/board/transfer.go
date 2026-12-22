@@ -191,6 +191,9 @@ func scrubLocal(ctx context.Context, q sqlitex.Querier, now time.Time) error {
 		args      []any
 	}{
 		{`DELETE FROM subscriptions`, nil},
+		{`DELETE FROM task_removals`, nil},
+		// A board imported from the export starts an event history of its own, minted when it opens.
+		{`DELETE FROM board_meta`, nil},
 		{`UPDATE tasks SET status = COALESCE((SELECT r.lane FROM task_runs r WHERE r.id = tasks.current_run), ?) WHERE status = ?`,
 			[]any{Ready, Running}},
 		{`UPDATE tasks SET claim = '', current_run = NULL, heartbeat_at = NULL, session = '', failures = 0, last_failure = ''`, nil},
@@ -419,8 +422,7 @@ func (b *Boards) Import(ctx context.Context, path, slug string, use bool) (Impor
 		}
 	}
 	board := Board{Slug: target, Name: cmp.Or(strings.TrimSpace(exported.Name), strings.TrimSpace(held.Name), named(target)),
-		Description: strings.TrimSpace(exported.Description), Icon: strings.TrimSpace(exported.Icon),
-		Color: strings.TrimSpace(exported.Color), Created: exported.Created}
+		Description: strings.TrimSpace(exported.Description), Created: exported.Created}
 	if err := b.save(&board); err != nil {
 		return Imported{}, err
 	}
@@ -480,7 +482,7 @@ func unpackBoard(archive, into string) (string, error) {
 			continue
 		}
 		if !filepath.IsLocal(filepath.FromSlash(name)) {
-			return "", fmt.Errorf("Archive entry %s escapes the archive root; import aborted.", header.Name)
+			return "", fmt.Errorf("Archive entry %s escapes the archive root, so the import stopped.", header.Name)
 		}
 		top, _, _ := strings.Cut(name, "/")
 		tops[top] = true
@@ -506,7 +508,7 @@ func unpackBoard(archive, into string) (string, error) {
 				return "", err
 			}
 		default:
-			return "", fmt.Errorf("Archive entry %s is not a regular file or directory; import aborted.", header.Name)
+			return "", fmt.Errorf("Archive entry %s is not a regular file or directory, so the import stopped.", header.Name)
 		}
 	}
 	var top string
@@ -514,7 +516,7 @@ func unpackBoard(archive, into string) (string, error) {
 		top = name
 	}
 	if len(tops) != 1 || !fsx.IsDir(filepath.Join(into, top)) {
-		return "", errors.New("Board archive must contain a single top-level directory; import aborted.")
+		return "", errors.New("A board archive holds a single top-level directory, and this one does not, so the import stopped.")
 	}
 	return top, nil
 }
@@ -550,7 +552,7 @@ func vetCopy(ctx context.Context, path string) error {
 		return errors.New("Archive is missing kanban.db.")
 	}
 	if kind, _, err := sqlitex.Damaged(path); err != nil || kind != "" {
-		return errors.New("Imported kanban.db is corrupt; import aborted.")
+		return errors.New("The imported kanban.db is corrupt, so the import stopped.")
 	}
 	uri, err := sqlitex.URI(path, "")
 	if err != nil {
@@ -574,7 +576,7 @@ func vetCopy(ctx context.Context, path string) error {
 		if err == nil && len(messages) > 0 {
 			what = strs.Line(messages[0])
 		}
-		return fmt.Errorf("Imported kanban.db is corrupt (%s); import aborted.", what)
+		return fmt.Errorf("The imported kanban.db is corrupt (%s), so the import stopped.", what)
 	}
 	want, err := sqlitex.Declare(ctx, schema)
 	if err != nil {
@@ -620,7 +622,7 @@ func holds(ctx context.Context, q sqlitex.Querier, table string) bool {
 	return q.QueryRowContext(ctx, `SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?`, table).Scan(&n) == nil && n > 0
 }
 
-// freeSlug returns slug if unused, or appends -2, -3, ... within the 64-char limit; caller must hold b.mu.
+// freeSlug returns slug if unused, or appends -2, -3, ... within the 64-char limit. The caller holds b.mu.
 func (b *Boards) freeSlug(slug string) string {
 	if _, ok := b.meta(slug); !ok && !fsx.Lexists(b.Folder(slug)) {
 		return slug

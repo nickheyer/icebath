@@ -67,7 +67,6 @@ func newTestAgent(t *testing.T, cfg *config.Config, stores *sessions.Registry) *
 		ended:    map[string]bool{},
 		commands: map[string]*observing{},
 		left:     map[string][]queued{},
-		renewals: map[string]string{},
 		rechecks: make(chan struct{}, 1),
 	}
 	a.mu.Named("agent")
@@ -83,7 +82,7 @@ func viewStore(t *testing.T) (*Agent, sessions.Store, *config.Config, string) {
 	dir := t.TempDir()
 	cfg := config.New(dir)
 	host := sessions.New(cfg, nil)
-	self, err := running.Join(dir, running.Process{Purpose: running.AsCommand})
+	self, err := running.Join(dir, running.Process{Purpose: running.AsEmbedded})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -415,7 +414,7 @@ func TestPeekLeavesAnUnpinnedViewAWriteBrokeIntoUnproven(t *testing.T) {
 type tipFaultStore struct {
 	sessions.Store
 	mu         sync.Mutex
-	tipFails   int // >0 fails that many Tip calls; <0 always fails
+	tipFails   int // >0 fails that many Tip calls, and <0 always fails
 	tipErr     error
 	missingIDs map[string]bool
 }
@@ -499,7 +498,7 @@ func viewRig(t *testing.T) (*Agent, *tipFaultStore, *config.Config, *server.Serv
 	t.Setenv(config.ManagedSystemEnv, "")
 	cfg := config.New(dir)
 	host := sessions.New(cfg, nil)
-	self, err := running.Join(dir, running.Process{Purpose: running.AsCommand})
+	self, err := running.Join(dir, running.Process{Purpose: running.AsEmbedded})
 	if err != nil {
 		t.Fatal(err)
 	}

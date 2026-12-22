@@ -5,14 +5,12 @@ import (
 	"cmp"
 	"context"
 	"crypto/sha256"
-	"crypto/subtle"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"net/http"
 	"net/url"
 	"os"
@@ -33,10 +31,8 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/credentials"
-	"github.com/nickheyer/icebath/v2/internal/install"
 	"github.com/nickheyer/icebath/v2/internal/packages"
 	anthropicconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/anthropic/config"
-	browserutil "github.com/nickheyer/icebath/v2/pkg/browser"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
 	"github.com/nickheyer/icebath/v2/pkg/proc"
@@ -135,15 +131,6 @@ var (
 
 func spentRotationSidecarPath(sourcePath string) string {
 	return filepath.Join(filepath.Dir(sourcePath), filepath.Base(sourcePath)+".icebath-spent-rotations.json")
-}
-
-// SpentRotationSourcePath returns the shared credential file path for a pool entry source.
-func SpentRotationSourcePath(env PoolEnv, source string) string {
-	switch source {
-	case "claude_code":
-		return ClaudeCodeCredentialsPath(env)
-	}
-	return ""
 }
 
 // Cached spent-rotation fingerprint sets keyed by sidecar file path.
@@ -925,51 +912,6 @@ func ResolveAnthropicToken(env PoolEnv) string {
 	return resolveClaudeCodeTokenFromCredentials(env, readCreds())
 }
 
-// claudeCLIMissingError wraps fs.ErrNotExist with installation instructions for the claude CLI.
-type claudeCLIMissingError struct{}
-
-func (claudeCLIMissingError) Error() string {
-	return "The claude CLI is not installed. Install it with `npm install -g @anthropic-ai/claude-code`."
-}
-
-func (claudeCLIMissingError) Is(target error) bool { return target == fs.ErrNotExist }
-
-// RunOAuthSetupToken runs claude setup-token interactively and returns the resulting token.
-func RunOAuthSetupToken(env PoolEnv) (string, error) {
-	environ := env.environ()
-	claudePath := findClaudeCodeCLI("claude", environ)
-	if claudePath == "" {
-		return "", claudeCLIMissingError{}
-	}
-	cmd := exec.CommandContext(env.ctx(), claudePath, "setup-token")
-	cmd.Env = proc.Environ(environ)
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
-	if err := cmd.Run(); err != nil {
-		if errors.Is(err, context.Canceled) {
-			return "", nil
-		}
-		var exitErr *exec.ExitError
-		if !errors.As(err, &exitErr) {
-			return "", err
-		}
-	}
-	return claudeSetupTokenResult(env), nil
-}
-
-// claudeSetupTokenResult reads the token produced by claude setup-token from Claude Code credentials or environment variables.
-func claudeSetupTokenResult(env PoolEnv) string {
-	forgetClaudeCode(env)
-	if creds := ReadClaudeCodeCredentials(env); creds != nil && IsClaudeCodeTokenValid(creds) {
-		return anyString(creds["accessToken"])
-	}
-	for _, n := range []string{"CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_TOKEN"} {
-		if v := strings.TrimSpace(env.secretStr(n)); v != "" {
-			return v
-		}
-	}
-	return ""
-}
-
 func generatePKCE() (string, string) {
 	verifier := strs.Token(32)
 	sum := sha256.Sum256([]byte(verifier))
@@ -1087,13 +1029,9 @@ func anthropicOAuthIdentity(env PoolEnv, result map[string]any, accessToken stri
 	return extractAnthropicIdentity(profile)
 }
 
-// RunIcebathOAuthLoginTo runs the Claude Pro/Max PKCE sign-in flow, writing prompts to out and optionally opening a browser.
-func RunIcebathOAuthLoginTo(env PoolEnv, out io.Writer, prompt func(label string) (string, bool), show func(link string), openBrowser bool) map[string]any {
-	state, _ := runIcebathOAuthLogin(env, out, prompt, show, nil, openBrowser)
-	return state
-}
-
-func runIcebathOAuthLogin(env PoolEnv, out io.Writer, prompt func(label string) (string, bool), show func(link string), open func(link string) error, openBrowser bool) (map[string]any, error) {
+// runIcebathOAuthLogin runs the Claude Pro or Max PKCE sign-in: the link goes to the user's browser, and the user pastes back the code
+// Claude shows once they allow icebath, or the whole address the browser ended on.
+func runIcebathOAuthLogin(env PoolEnv, p *credentials.Prompter) (map[string]any, error) {
 	verifier, challenge := generatePKCE()
 	oauthState := strs.Token(32)
 	authURL := "https://claude.ai/oauth/authorize?" + encodeQuery([][2]string{
@@ -1101,53 +1039,51 @@ func runIcebathOAuthLogin(env PoolEnv, out io.Writer, prompt func(label string) 
 		{"redirect_uri", anthropicOAuthRedirectURI}, {"scope", anthropicOAuthScopes}, {"code_challenge", challenge},
 		{"code_challenge_method", "S256"}, {"state", oauthState},
 	})
-	fmt.Fprintln(out, strings.Join([]string{"", "Sign in to Claude with your Claude Pro or Max plan.", "",
-		"Open this address in your browser: " + authURL, ""}, "\n"))
-	if show != nil {
-		show(authURL)
-	}
-	if openBrowser && canOpenGraphicalBrowser(env) {
-		opener := open
-		if opener == nil {
-			opener = func(target string) error { return browserutil.Open(context.Background(), target) }
+	p.Say("Sign in to Claude with your Claude Pro or Max plan.")
+	p.Instructions(authURL, "")
+	p.Say("Once you allow icebath, Claude shows a code in the form code#state, or sends the browser to an address that holds it. Paste " +
+		"the code or that whole address.")
+	var code, receivedState string
+	for attempt := 1; ; attempt++ {
+		rawInput, ok := p.Ask("Code or callback URL", false)
+		if !ok {
+			if env.ctx().Err() != nil {
+				return nil, errors.Join(credentials.ErrCancelled, env.ctx().Err())
+			}
+			return nil, credentials.ErrCancelled
 		}
-		if err := opener(authURL); err == nil {
-			fmt.Fprintln(out, "Opened the authorization URL in your browser.")
-		} else {
-			fmt.Fprintln(out, "Could not open a browser automatically. Open the URL manually.")
+		rawInput = strings.TrimSpace(rawInput)
+		if rawInput == "" {
+			return nil, credentials.Failed(anthropicconfig.Name, "no_code", "No authorization code was entered, so the sign-in stopped.", false, nil)
 		}
-	}
-	fmt.Fprint(out, "\nOnce you allow icebath, Claude shows a code (code#state) or redirects to a callback URL. Paste either the code#state or full callback URL here.\n\n")
-	rawInput, ok := prompt("Code or callback URL: ")
-	if !ok {
-		if env.ctx().Err() != nil {
-			return nil, errors.Join(credentials.ErrCancelled, env.ctx().Err())
+		var oauthErr, oauthErrDesc string
+		code, receivedState, oauthErr, oauthErrDesc = parseAnthropicCallback(rawInput)
+		// A code or an address with another sign-in's state, or none, is refused before anything it carries is used.
+		if !credentials.SameState(receivedState, oauthState) {
+			env.log().Warn().Msg("Refused a pasted Claude sign-in answer with another sign-in's state or none")
+			if attempt < 2 {
+				p.Say("The pasted text carries the state of another sign-in, or none. Paste the whole code#state or address Claude gave " +
+					"for this sign-in.")
+				continue
+			}
+			return nil, credentials.Failed(anthropicconfig.Name, "state_mismatch", "The pasted text belongs to another sign-in, so "+
+				"nothing was used. Start the sign-in again.", false, nil)
 		}
-		return nil, credentials.ErrCancelled
-	}
-	rawInput = strings.TrimSpace(rawInput)
-	if rawInput == "" {
-		return nil, credentials.Failed(anthropicconfig.Name, "no_code", "No authorization code entered, sign-in cancelled.", false, nil)
-	}
-	code, receivedState, oauthErr, oauthErrDesc := parseAnthropicCallback(rawInput)
-	if oauthErr != "" {
-		return nil, credentials.Failed(anthropicconfig.Name, "authorization_denied", "Claude authorization failed: "+
-			strings.TrimSuffix(strs.Filled(oauthErrDesc, oauthErr), ".")+".", false, nil)
-	}
-	if code == "" {
-		return nil, credentials.Failed(anthropicconfig.Name, "no_code", "The pasted text did not include an authorization code. Paste the code#state or full callback URL and try again.", false, nil)
-	}
-	if receivedState == "" {
-		return nil, credentials.Failed(anthropicconfig.Name, "state_mismatch", "The pasted text did not include the state value. Paste the complete code#state or full callback URL from Claude.", false, nil)
-	}
-	if subtle.ConstantTimeCompare([]byte(receivedState), []byte(oauthState)) != 1 {
-		env.log().Warn().Msg("OAuth state mismatch, rejecting callback")
-		return nil, credentials.Failed(anthropicconfig.Name, "state_mismatch", "OAuth state mismatch. Start the sign-in process again.", false, nil)
+		if oauthErr != "" {
+			return nil, credentials.Failed(anthropicconfig.Name, "authorization_denied", "Claude authorization failed: "+
+				strings.TrimSuffix(strs.Filled(oauthErrDesc, oauthErr), ".")+".", false, nil)
+		}
+		if code == "" {
+			return nil, credentials.Failed(anthropicconfig.Name, "no_code", "The pasted text did not include an authorization code. Paste "+
+				"the code#state or full callback URL and try again.", false, nil)
+		}
+		break
 	}
 	exchangeBody, err := json.Marshal(map[string]string{"grant_type": "authorization_code", "client_id": anthropicOAuthClientID,
 		"code": code, "state": receivedState, "redirect_uri": anthropicOAuthRedirectURI, "code_verifier": verifier})
 	if err != nil {
-		return nil, credentials.Failed(anthropicconfig.Name, "token_exchange_failed", fmt.Sprintf("Failed to send authorization code to Claude: %v", err), false, err)
+		return nil, credentials.Failed(anthropicconfig.Name, "token_exchange_failed", fmt.Sprintf("Could not send the authorization code to "+
+			"Claude: %s.", strings.TrimSuffix(err.Error(), ".")), false, err)
 	}
 	result, err := postAnthropicOAuthToken(env, exchangeBody, "application/json", 15*time.Second, "exchange", anthropicOAuthTokenUserAgent)
 	if err != nil {
@@ -1168,15 +1104,6 @@ func runIcebathOAuthLogin(env PoolEnv, out io.Writer, prompt func(label string) 
 	return state, nil
 }
 
-// errBrowserNotOpened indicates no browser launcher was available.
-var errBrowserNotOpened = browserutil.ErrNoBrowser
-
-// openBrowserURL opens an HTTP or HTTPS URL using the first available launcher.
-func openBrowserURL(target string) error { return browserutil.Open(context.Background(), target) }
-
-// OpenBrowserTab opens an HTTP or HTTPS URL in the user's browser.
-func OpenBrowserTab(target string) error { return browserutil.Open(context.Background(), target) }
-
 // PoolEnv provides dependencies for Anthropic credential lookup and refresh.
 type PoolEnv struct {
 	// Account fields and provider settings.
@@ -1187,7 +1114,7 @@ type PoolEnv struct {
 	Log     *zerolog.Logger
 	// Optional HTTP client. Defaults to the environment proxy client.
 	HTTP *http.Client
-	// Optional frontend environment override used during sign-in.
+	// Environment lookup a sign-in runs with: the target profile's environment on the server.
 	Env httpx.Env
 	// Context for HTTP requests and setup commands.
 	Ctx context.Context
@@ -1223,16 +1150,19 @@ func (env PoolEnv) getenv(name string) string {
 	return value
 }
 
-// Environment variables forwarded to the claude CLI during setup-token.
+// Environment variables of the profile forwarded to the claude program during setup-token.
 var claudeVariables = []string{claudeConfigEnv, claudeSecureStorageEnv, "HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY",
 	"all_proxy", "NO_PROXY", "no_proxy", "NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE", "SSL_CERT_DIR"}
 
-// environ builds the environment map passed to the claude CLI.
+// environ builds the environment the claude program runs with: the computer's own variables, the terminal of the pseudo-terminal it runs
+// on, and the Claude Code, proxy and certificate variables of the profile. It holds no display variable, so the program opens no browser
+// on the computer icebath runs on: the link it prints goes to the user's browser through the sign-in.
 func (env PoolEnv) environ() map[string]string {
 	if env.Env == nil {
 		return env.Account.Environ()
 	}
-	out := proc.Machine("TERM", "COLORTERM", "DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS")
+	out := proc.Machine()
+	out["TERM"] = "xterm-256color"
 	for _, name := range claudeVariables {
 		if value := env.Env(name); value != "" {
 			out[name] = value
@@ -1396,41 +1326,4 @@ func findClaudeCodeCLI(command string, environ map[string]string) string {
 		}
 	}
 	return ""
-}
-
-// namesConsoleBrowser reports whether program is a terminal-based web browser that would hijack the TTY.
-func namesConsoleBrowser(program string) bool {
-	switch strings.TrimSuffix(strings.ToLower(filepath.Base(program)), ".exe") {
-	case "w3m", "lynx", "links", "links2", "elinks", "www-browser", "browsh", "carbonyl":
-		return true
-	}
-	return false
-}
-
-// canOpenGraphicalBrowser reports whether a graphical browser can be launched in the current environment.
-func canOpenGraphicalBrowser(env PoolEnv) bool {
-	if credentials.Remote() || install.Contained() {
-		return false
-	}
-	getenv := func(name string) string {
-		if env.Env != nil {
-			return env.Env(name)
-		}
-		if v, ok := env.Account.LookupEnv(name); ok {
-			return v
-		}
-		return os.Getenv(name)
-	}
-	if runtime.GOOS == "linux" && getenv("DISPLAY") == "" && getenv("WAYLAND_DISPLAY") == "" && getenv("MIR_SOCKET") == "" {
-		return false
-	}
-	if getenv("BROWSER") == "www-browser" {
-		return false
-	}
-	launchers := browserutil.Launchers()
-	if len(launchers) == 0 {
-		return false
-	}
-	first := launchers[0]
-	return !first.Terminal && (len(first.Args) == 0 || !namesConsoleBrowser(first.Args[0]))
 }

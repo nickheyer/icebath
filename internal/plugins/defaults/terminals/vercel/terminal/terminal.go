@@ -70,7 +70,7 @@ var tuple = []struct{ key, env, title string }{
 }
 
 // User-facing location phrase for Vercel Sandbox settings.
-const where = "on the Vercel Sandbox page of /sandbox"
+const where = "in the Vercel Sandbox settings of /sandbox"
 
 // credentialsOf resolves Vercel API credentials from an OIDC JWT or explicit token, project, and team settings.
 func credentialsOf(cfg *config.Config) (credentials, error) {

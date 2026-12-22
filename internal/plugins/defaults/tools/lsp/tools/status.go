@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
+	packagesconfig "github.com/nickheyer/icebath/v2/internal/packages/config"
 	lspconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/lsp/config"
 	toolsconfig "github.com/nickheyer/icebath/v2/internal/tools/config"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
@@ -160,7 +161,7 @@ func (s *service) installs() bool { return s.settings.auto && s.m.packages.LazyA
 func (s *service) advice(srv *server) string {
 	switch {
 	case srv.custom && srv.shown.program == "":
-		return "No command configured. Set Command to start it."
+		return "No command is set. Set " + lspconfig.Servers + "." + srv.id + "." + lspconfig.Command + " to start it."
 	case srv.custom:
 		if unset := s.cfg.Unset(config.Setting{}, srv.shown.command); unset != "" {
 			return unset
@@ -169,8 +170,8 @@ func (s *service) advice(srv *server) string {
 	case automatic(srv) && s.installs():
 		return "icebath installs it the first time a file needs it."
 	case automatic(srv) && s.settings.auto:
-		return "icebath installs it with " + installer(recipes()[recipeKey(srv.id)].strategy) + " when you ask, since Download when needed is off " +
-			"in /programs."
+		return "icebath installs it with " + installer(recipes()[recipeKey(srv.id)].strategy) + " when you run /lsp install " + srv.id +
+			", since " + packagesconfig.LazyInstalls + " is off."
 	case automatic(srv):
 		return "icebath installs it with " + installer(recipes()[recipeKey(srv.id)].strategy) + "."
 	case srv.install != "":

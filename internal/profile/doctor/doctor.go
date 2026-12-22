@@ -300,7 +300,7 @@ func homeFindings(ctx context.Context, cfg *config.Config) []doctor.Finding {
 	return out
 }
 
-// others verifies that every other profile's settings and keys can be loaded, and finds shell commands left by deleted profiles.
+// others verifies that every other profile's settings and keys can be loaded, and finds launchers left by deleted profiles.
 func (c checks) others(_ context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	names, err := profile.Names(cfg)
 	if err != nil {
@@ -324,22 +324,22 @@ func (c checks) others(_ context.Context, cfg *config.Config) ([]doctor.Finding,
 	}
 	aliases, _, _, err := c.profiles.ShellAliases()
 	if err != nil {
-		out = append(out, doctor.Finding{Status: doctor.Warn, Text: "The shell command folder cannot be read", Detail: doctor.Said(err),
-			Key: "aliases", Fix: "Grant the user running icebath read permission on the shell command folder."})
+		out = append(out, doctor.Finding{Status: doctor.Warn, Text: "The launcher folder cannot be read", Detail: doctor.Said(err),
+			Key: "aliases", Fix: "Grant the account that runs the icebath server read permission on the launcher folder."})
 	}
 	for _, alias := range aliases {
 		if !alias.Orphan {
 			continue
 		}
 		path, name := alias.Path, alias.Alias
-		out = append(out, doctor.Finding{Status: doctor.Warn, Text: "Shell command " + name + " opens profile " + alias.Profile +
-			", which no longer exists", Detail: path, Key: "orphan:" + name, Fix: "Run repair to remove the shell command, or create " +
+		out = append(out, doctor.Finding{Status: doctor.Warn, Text: "Launcher " + name + " starts the server on the profile " + alias.Profile +
+			", which no longer exists", Detail: path, Key: "orphan:" + name, Fix: "Run repair to remove the launcher, or create the " +
 			"profile " + alias.Profile + " again.",
 			Repair: func(context.Context) (string, error) {
 				if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
 					return "", err
 				}
-				return "Removed the shell command " + name + ".", nil
+				return "Removed the launcher " + name + ".", nil
 			}})
 	}
 	return out, nil

@@ -104,7 +104,7 @@ func (e engines) check(_ context.Context, cfg *config.Config) ([]doctor.Finding,
 			if held := guest.Held(); held != nil {
 				return []doctor.Finding{{Status: doctor.Fail, Text: "Context engine " + name + " from extension " + title + " stopped; " +
 					"falling back to built-in compressor", Detail: doctor.Said(held), Key: "stopped",
-					Fix: "Check its log in /extensions, then restart it there or run doctor repair.",
+					Fix: o.extension.Remedy(cfg),
 					Repair: func(context.Context) (string, error) {
 						return "Restarted " + title, e.host.Restart(cfg, o.extension.Name)
 					}}}, nil
@@ -114,7 +114,8 @@ func (e engines) check(_ context.Context, cfg *config.Config) ([]doctor.Finding,
 	}
 	return []doctor.Finding{{Status: doctor.Fail, Text: "No running extension provides context engine " + name + ", so falling back to built-in " +
 		"compressor", Key: "missing",
-		Fix: "Enable the extension in /extensions, or select another Method under Long sessions in /settings.", Repair: back}}, nil
+		Fix: "Install or enable the extension that provides it with /extensions, or choose another engine with /settings " +
+			contextsconfig.Engine + ".", Repair: back}}, nil
 }
 
 // Kinds returns nil because extension context engines are loaded dynamically via Live.
@@ -874,7 +875,7 @@ func (e engines) Commands(cfg *config.Config) []slash.Command {
 func (e engines) command(listed *config.Config, o offer, command *protocolv1.Command) slash.Command {
 	name := strings.TrimPrefix(strings.TrimSpace(command.GetName()), "/")
 	return slash.Command{Name: name, Aliases: command.GetAliases(), Usage: command.GetUsage(),
-		Help: cmp.Or(command.GetHelp(), "Run a command on "+o.extension.Title()+" context engine"),
+		Help: cmp.Or(command.GetHelp(), "Run a command on "+o.extension.Title()+" context engine"), Extra: true,
 		Run: func(ctx context.Context, call *slash.Call) (string, error) {
 			cfg := call.Config
 			if cfg == nil {

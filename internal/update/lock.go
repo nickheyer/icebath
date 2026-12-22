@@ -5,8 +5,10 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
+	"github.com/nickheyer/icebath/v2/internal/install"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
@@ -23,12 +25,38 @@ type holder struct {
 
 // said formats the lock holder summary.
 func (h holder) said() string {
-	where := "another icebath terminal"
-	if h.Purpose == "server" {
+	where := "Another icebath process"
+	switch install.Purpose(h.Purpose) {
+	case install.Server:
 		where = "icebath server"
+	case install.Embedded:
+		where = "Program with an embedded icebath server"
 	}
-	return fmt.Sprintf("%s (PID %d, profile %s) has been %s for %s.", where, h.PID, h.Profile, h.Doing,
-		strs.Span(time.Since(h.Since).Truncate(time.Second)))
+	var about []string
+	if h.PID > 0 {
+		about = append(about, fmt.Sprintf("PID %d", h.PID))
+	}
+	if h.Profile != "" {
+		about = append(about, "profile "+h.Profile)
+	}
+	said := where
+	if len(about) > 0 {
+		said += " (" + strings.Join(about, ", ") + ")"
+	}
+	said += " has been " + h.Doing
+	if !h.Since.IsZero() {
+		said += " for " + strs.Span(time.Since(h.Since).Truncate(time.Second))
+	}
+	return said + "."
+}
+
+// holding returns the holder of the update lock this process publishes while it is doing doing, with the purpose its presence records.
+func (u *Updater) holding(doing string) holder {
+	h := holder{PID: os.Getpid(), Doing: doing, Since: time.Now()}
+	if here := u.presence(); here != nil {
+		h.Purpose = string(here.Self().Purpose)
+	}
+	return h
 }
 
 // lockPath returns the installation update lock file path (automatically released on process exit).
@@ -72,7 +100,8 @@ func readHolder(id string) (holder, bool) {
 	var h holder
 	data, err := os.ReadFile(holderPath(id))
 	if err != nil || json.Unmarshal(data, &h) != nil {
-		return holder{PID: 0, Doing: "updating", Since: time.Now()}, false
+		// The holder has not published what it does yet, or its file cannot be read: what it is and since when are unknown.
+		return holder{Doing: "updating"}, false
 	}
 	return h, true
 }

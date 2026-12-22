@@ -8,8 +8,16 @@ const (
 	Notify = Key + ".notify"
 	// Skip lists check names or dot prefixes to exclude from audits.
 	Skip = Key + ".skip"
-	// Dismissed lists accepted finding IDs excluded from totals.
+	// Dismissed lists the dismissed findings of the profile's own checks, which SecurityService.Dismiss writes.
 	Dismissed = Key + ".dismissed"
+)
+
+// Settings every profile shares about the findings of the checks that inspect the server's computer.
+const (
+	HostKey = "security_host"
+	// HostDismissed lists the dismissed findings of the checks that inspect the server's computer, dismissed for every profile, which
+	// SecurityService.Dismiss writes.
+	HostDismissed = HostKey + ".dismissed"
 )
 
 // Never disables automatic security audit notifications.

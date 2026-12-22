@@ -32,35 +32,59 @@ const (
 	ToolServiceSearchProcedure = "/icebath.tools.v1.ToolService/Search"
 	// ToolServiceArrangeProcedure is the procedure name of the ToolService's Arrange RPC.
 	ToolServiceArrangeProcedure = "/icebath.tools.v1.ToolService/Arrange"
+	// ToolServiceSavedProcedure is the procedure name of the ToolService's Saved RPC.
+	ToolServiceSavedProcedure = "/icebath.tools.v1.ToolService/Saved"
+	// ToolServiceClientEnvRulesProcedure is the procedure name of the ToolService's ClientEnvRules RPC.
+	ToolServiceClientEnvRulesProcedure = "/icebath.tools.v1.ToolService/ClientEnvRules"
 )
 
 var (
 	toolServiceListSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_tools_v1_tools_proto.Services().ByName("ToolService").Methods().ByName("List"),
-			Procedure:  ToolServiceListProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_tools_v1_tools_proto.Services().ByName("ToolService").Methods().ByName("List"),
+			Procedure:        ToolServiceListProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	toolServiceTurnSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_tools_v1_tools_proto.Services().ByName("ToolService").Methods().ByName("Turn"),
-			Procedure:  ToolServiceTurnProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_tools_v1_tools_proto.Services().ByName("ToolService").Methods().ByName("Turn"),
+			Procedure:        ToolServiceTurnProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	toolServiceSearchSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_tools_v1_tools_proto.Services().ByName("ToolService").Methods().ByName("Search"),
-			Procedure:  ToolServiceSearchProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_tools_v1_tools_proto.Services().ByName("ToolService").Methods().ByName("Search"),
+			Procedure:        ToolServiceSearchProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	toolServiceArrangeSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_tools_v1_tools_proto.Services().ByName("ToolService").Methods().ByName("Arrange"),
-			Procedure:  ToolServiceArrangeProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_tools_v1_tools_proto.Services().ByName("ToolService").Methods().ByName("Arrange"),
+			Procedure:        ToolServiceArrangeProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
+		}
+	})
+	toolServiceSavedSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeServer,
+			Schema:           v1.File_icebath_tools_v1_tools_proto.Services().ByName("ToolService").Methods().ByName("Saved"),
+			Procedure:        ToolServiceSavedProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
+		}
+	})
+	toolServiceClientEnvRulesSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_tools_v1_tools_proto.Services().ByName("ToolService").Methods().ByName("ClientEnvRules"),
+			Procedure:        ToolServiceClientEnvRulesProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 )
@@ -75,12 +99,44 @@ type ToolServiceClient interface {
 	Search(context.Context, *v1.SearchRequest) (*v1.SearchResponse, error)
 	// Configures toolset base, additions, exclusions, or defaults for a surface placement.
 	Arrange(context.Context, *v1.ArrangeRequest) (*v1.ArrangeResponse, error)
+	// Streams a file a stored tool result names: the whole output of a result too large to keep inline, or a file the tool saved, such as
+	// a stored page or a generated image. The file has to be one ToolResult.saved of that stored message lists, of a session in a profile
+	// the caller may read, and it is read only from the folders of the profile tools save output in on the server's computer, never
+	// through a link that leads out of the folder the tool wrote to, or from the private results folder of the session's sandbox. A path
+	// the result does not name, a path with a ".." element, a file outside those folders and a link that leads out of them are refused
+	// with PermissionDenied, a message or session the caller cannot see with NotFound, and a file the sandbox cannot give with
+	// FailedPrecondition. A file icebath already removed answers one message with expired set.
+	Saved(context.Context, *v1.SavedRequest) (ToolServiceSavedClientStream, error)
+	// Tells a client which variables of its own environment to send as client_env (SendRequest, CreateRequest) and which ones mean
+	// icebath started the client's process (SendRequest.launched). A client applies these rules to its environment before it sends it:
+	// the session applies them again, so what it sends is what the session keeps.
+	ClientEnvRules(context.Context, *v1.ClientEnvRulesRequest) (*v1.ClientEnvRulesResponse, error)
 }
 
 // NewToolServiceClient constructs a client for the icebath.tools.v1.ToolService service. Multiple
 // service clients may share a single connect.Client.
 func NewToolServiceClient(client *connect.Client) ToolServiceClient {
 	return &toolServiceClient{client: client}
+}
+
+// ToolServiceSavedClientStream is the client stream for the ToolService's Saved RPC.
+type ToolServiceSavedClientStream struct {
+	stream connect.ClientStream
+}
+
+// Receive returns the next response message from the server.
+func (s ToolServiceSavedClientStream) Receive() (*v1.SavedResponse, error) {
+	var res v1.SavedResponse
+	if err := s.stream.Receive(&res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+// Close releases the stream's resources. It is idempotent and is typically deferred to clean up a
+// stream abandoned before io.EOF.
+func (s ToolServiceSavedClientStream) Close() error {
+	return s.stream.Close()
 }
 
 // ToolServiceHandler is an implementation of the icebath.tools.v1.ToolService service.
@@ -93,6 +149,18 @@ type ToolServiceHandler interface {
 	Search(context.Context, *v1.SearchRequest) (*v1.SearchResponse, error)
 	// Configures toolset base, additions, exclusions, or defaults for a surface placement.
 	Arrange(context.Context, *v1.ArrangeRequest) (*v1.ArrangeResponse, error)
+	// Streams a file a stored tool result names: the whole output of a result too large to keep inline, or a file the tool saved, such as
+	// a stored page or a generated image. The file has to be one ToolResult.saved of that stored message lists, of a session in a profile
+	// the caller may read, and it is read only from the folders of the profile tools save output in on the server's computer, never
+	// through a link that leads out of the folder the tool wrote to, or from the private results folder of the session's sandbox. A path
+	// the result does not name, a path with a ".." element, a file outside those folders and a link that leads out of them are refused
+	// with PermissionDenied, a message or session the caller cannot see with NotFound, and a file the sandbox cannot give with
+	// FailedPrecondition. A file icebath already removed answers one message with expired set.
+	Saved(context.Context, *v1.SavedRequest, ToolServiceSavedServerStream) error
+	// Tells a client which variables of its own environment to send as client_env (SendRequest, CreateRequest) and which ones mean
+	// icebath started the client's process (SendRequest.launched). A client applies these rules to its environment before it sends it:
+	// the session applies them again, so what it sends is what the session keeps.
+	ClientEnvRules(context.Context, *v1.ClientEnvRulesRequest) (*v1.ClientEnvRulesResponse, error)
 }
 
 // RegisterToolServiceHandler registers svc as the icebath.tools.v1.ToolService implementation on
@@ -104,7 +172,24 @@ func RegisterToolServiceHandler(server *connect.Server, svc ToolServiceHandler) 
 		connect.Method{Spec: toolServiceTurnSpec(), Handler: adapter.turn},
 		connect.Method{Spec: toolServiceSearchSpec(), Handler: adapter.search},
 		connect.Method{Spec: toolServiceArrangeSpec(), Handler: adapter.arrange},
+		connect.Method{Spec: toolServiceSavedSpec(), Handler: adapter.saved},
+		connect.Method{Spec: toolServiceClientEnvRulesSpec(), Handler: adapter.clientEnvRules},
 	)
+}
+
+// ToolServiceSavedServerStream is the server stream for the ToolService's Saved RPC.
+type ToolServiceSavedServerStream struct {
+	stream connect.ServerStream
+}
+
+// SendHeaders flushes the response headers without a message. The first Send does this implicitly.
+func (s ToolServiceSavedServerStream) SendHeaders() error {
+	return s.stream.SendHeaders()
+}
+
+// Send sends a response message to the client.
+func (s ToolServiceSavedServerStream) Send(res *v1.SavedResponse) error {
+	return s.stream.Send(res)
 }
 
 // UnimplementedToolServiceHandler returns CodeUnimplemented from all methods.
@@ -124,6 +209,14 @@ func (UnimplementedToolServiceHandler) Search(context.Context, *v1.SearchRequest
 
 func (UnimplementedToolServiceHandler) Arrange(context.Context, *v1.ArrangeRequest) (*v1.ArrangeResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.tools.v1.ToolService.Arrange is not implemented")
+}
+
+func (UnimplementedToolServiceHandler) Saved(context.Context, *v1.SavedRequest, ToolServiceSavedServerStream) error {
+	return connect.NewError(connect.CodeUnimplemented, "icebath.tools.v1.ToolService.Saved is not implemented")
+}
+
+func (UnimplementedToolServiceHandler) ClientEnvRules(context.Context, *v1.ClientEnvRulesRequest) (*v1.ClientEnvRulesResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.tools.v1.ToolService.ClientEnvRules is not implemented")
 }
 
 type toolServiceClient struct {
@@ -157,6 +250,22 @@ func (c *toolServiceClient) Search(ctx context.Context, req *v1.SearchRequest) (
 func (c *toolServiceClient) Arrange(ctx context.Context, req *v1.ArrangeRequest) (*v1.ArrangeResponse, error) {
 	var res v1.ArrangeResponse
 	if err := c.client.CallUnary(ctx, toolServiceArrangeSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *toolServiceClient) Saved(ctx context.Context, req *v1.SavedRequest) (ToolServiceSavedClientStream, error) {
+	stream, err := c.client.CallServerStream(ctx, toolServiceSavedSpec(), req)
+	if err != nil {
+		return ToolServiceSavedClientStream{}, err
+	}
+	return ToolServiceSavedClientStream{stream: stream}, nil
+}
+
+func (c *toolServiceClient) ClientEnvRules(ctx context.Context, req *v1.ClientEnvRulesRequest) (*v1.ClientEnvRulesResponse, error) {
+	var res v1.ClientEnvRulesResponse
+	if err := c.client.CallUnary(ctx, toolServiceClientEnvRulesSpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
@@ -206,6 +315,26 @@ func (h toolServiceHandler) arrange(ctx context.Context, _ connect.Spec, stream 
 		return err
 	}
 	res, err := h.svc.Arrange(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h toolServiceHandler) saved(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.SavedRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	return h.svc.Saved(ctx, &req, ToolServiceSavedServerStream{stream: stream})
+}
+
+func (h toolServiceHandler) clientEnvRules(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.ClientEnvRulesRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.ClientEnvRules(ctx, &req)
 	if err != nil {
 		return err
 	}

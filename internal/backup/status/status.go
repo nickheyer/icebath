@@ -59,7 +59,7 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 		}
 		schedule.Value, schedule.Mark = what+" every "+strs.Span(cfg.GetDuration(backupconfig.Every))+", next "+until(next), status.Good
 		if last, ok := r.backup.Last(); ok && last.Failure != "" {
-			schedule.Mark, schedule.Notes = status.Warn, []string{"Last run failed: " + last.Failure}
+			schedule.Mark, schedule.Notes = status.Warn, []string{"Last run failed: " + backup.Shown(last.Failure)}
 		}
 	}
 	if ask.Depth == status.Brief {

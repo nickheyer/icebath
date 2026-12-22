@@ -31,7 +31,6 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/lines"
 	"github.com/nickheyer/icebath/v2/pkg/proc"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
-	"github.com/nickheyer/icebath/v2/pkg/term"
 )
 
 // Timeouts, debounce intervals, and buffer limits for a single LSP client.
@@ -775,7 +774,7 @@ func (c *client) cleanup(fromReader bool) {
 			known bool
 		}
 		var descendants []childProc
-		for _, pid := range term.Descendants(p.pid) {
+		for _, pid := range proc.Descendants(p.pid) {
 			st, ok := terminal.StartTime(pid)
 			descendants = append(descendants, childProc{pid: pid, start: st, known: ok})
 		}

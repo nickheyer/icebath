@@ -16,6 +16,7 @@ import (
 	"github.com/rs/zerolog/log"
 
 	"github.com/nickheyer/icebath/v2/internal/browser"
+	browserconfig "github.com/nickheyer/icebath/v2/internal/browser/config"
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/tools"
 	"github.com/nickheyer/icebath/v2/internal/tools/redact"
@@ -399,7 +400,7 @@ func (v *vaultCall) unreadable(fallback string) map[string]any {
 		if s := v.r.sessionFor(v.task); s != nil {
 			if s.features["lightpanda"] {
 				return vaultFail("error_type", "engine_unsupported", "error", "browser_vault cannot read or fill pages on the Lightpanda engine. Set "+
-					"the browser engine to Chromium in /browser to use saved logins.")
+					browserconfig.Engine+" to Chromium to use saved logins.")
 			}
 			if v.supervisor() == nil {
 				return vaultFail("error_type", "supervisor_required", "error", "browser_vault requires a browser reachable over CDP, and this "+

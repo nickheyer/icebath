@@ -430,7 +430,7 @@ func (a *Agent) compress(ctx context.Context, r *run, settings *config.Config, e
 	log.Info().Msgf("context compression done: session=%s messages=%d->%d rough_tokens=~%s awaiting_real_usage=true", next, len(history),
 		len(list), strs.Thousands(left.Tokens))
 	if count >= 2 {
-		a.tell(r, fmt.Sprintf("⚠ This session has been summarized %s, so the agent may remember early details less well. Consider /new to "+
+		a.warn(r, fmt.Sprintf("This session has been summarized %s, so the agent may remember early details less well. Consider /new to "+
 			"start a new session.", strs.Count(count, "time")))
 	}
 	return out, nil
@@ -797,13 +797,13 @@ func (a *Agent) lockSkipped(r *run, session, other string, ask compressing) {
 	if ask.force || ask.beside {
 		return
 	}
-	text := "⚠ Another summary of this session is already running, so this one was skipped. It will retry once the active one finishes."
+	text := "Another summary of this session is already running, so this one was skipped. It will retry once the active one finishes."
 	r.mu.Lock()
 	repeat := r.cx.told == text
 	r.cx.told = text
 	r.mu.Unlock()
 	if !repeat {
-		a.tell(r, text)
+		a.warn(r, text)
 	}
 }
 
@@ -947,14 +947,14 @@ func (a *Agent) watched(ctx context.Context, r *run, settings *config.Config, en
 		if observed {
 			after = ", though the summary had begun"
 		}
-		a.tell(r, fmt.Sprintf("⚠ Summarizing older messages hit its time limit of %s%s, so the session continues without it and no messages were "+
+		a.warn(r, fmt.Sprintf("Summarizing older messages hit its time limit of %s%s, so the session continues without it and no messages were "+
 			"lost. Type /compress to try again, or /new for a new session.", strs.About(waited), after))
 		return nil, nil
 	}
 	log.Warn().Msgf("Context compression made no progress for %.1fs (total wait %.1fs, ceiling %.1fs), continuing without compression",
 		idle.Seconds(), waited.Seconds(), ceiling.Seconds())
 	engine.TimedOut("host compress_context timeout (no summary progress)", "stalled", idle)
-	a.tell(r, fmt.Sprintf("⚠ The summary model produced no output for %s, so the session continues without a summary and no messages were lost. Type "+
+	a.warn(r, fmt.Sprintf("The summary model produced no output for %s, so the session continues without a summary and no messages were lost. Type "+
 		"/compress to try again, /new for a new session, or check the summary model with /settings summaries.", strs.About(idle)))
 	return nil, nil
 }
@@ -1266,13 +1266,13 @@ func (a *Agent) rejected(r *run, engine contexts.Engine, input []*sessionsv1.Mes
 		engine.Settled(contexts.Outcome{})
 		return "aborted"
 	case result.Aborted && dataUseRefused(result.Failure):
-		text := "⚠ Summarizing was skipped. " + dataUseNote + " No messages were dropped."
+		text := "Summarizing was skipped. " + dataUseNote + " No messages were dropped."
 		r.mu.Lock()
 		repeat := r.cx.told == text
 		r.cx.told = text
 		r.mu.Unlock()
 		if !repeat {
-			a.tell(r, text)
+			a.warn(r, text)
 		}
 		engine.Settled(contexts.Outcome{})
 		return "aborted"
@@ -1283,7 +1283,7 @@ func (a *Agent) rejected(r *run, engine contexts.Engine, input []*sessionsv1.Mes
 		r.cx.told = failure
 		r.mu.Unlock()
 		if !repeat {
-			a.tell(r, fmt.Sprintf("⚠ The summary failed, so the session continues unchanged. %s\nType /compress to try again, or /new to start a "+
+			a.warn(r, fmt.Sprintf("The summary failed, so the session continues unchanged. %s\nType /compress to try again, or /new to start a "+
 				"new session.", strs.Full(failure)))
 		}
 		engine.Settled(contexts.Outcome{})
@@ -1309,11 +1309,11 @@ func (a *Agent) fellBack(r *run, result *contexts.Result) {
 	var text string
 	switch {
 	case result.Failure != "":
-		text = "⚠ The summary failed, so a short note replaces the older messages. " + strs.Full(maskedFailure(r.profileName(), result.Failure))
+		text = "The summary failed, so a short note replaces the older messages. " + strs.Full(maskedFailure(r.profileName(), result.Failure))
 	case result.AuxModel != "":
 		log.Warn().Msgf("Configured compression model %s failed (%s), recovered using the main model.", result.AuxModel,
 			maskedFailure(r.profileName(), cmp.Or(result.AuxFailure, "unknown error")))
-		text = fmt.Sprintf("⚠ The summary model %s failed, so your main model generated the summary instead. Check its model "+
+		text = fmt.Sprintf("The summary model %s failed, so your main model generated the summary instead. Check its model "+
 			"with /settings summaries.", result.AuxModel)
 	default:
 		return
@@ -1323,7 +1323,7 @@ func (a *Agent) fellBack(r *run, result *contexts.Result) {
 	r.cx.told = text
 	r.mu.Unlock()
 	if !repeat {
-		a.tell(r, text)
+		a.warn(r, text)
 	}
 }
 

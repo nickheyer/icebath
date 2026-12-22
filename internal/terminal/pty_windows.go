@@ -20,7 +20,6 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fence"
 	"github.com/nickheyer/icebath/v2/pkg/proc"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
-	"github.com/nickheyer/icebath/v2/pkg/term"
 )
 
 // ptyEnter is the newline sequence expected by Windows ConPTY programs.
@@ -329,7 +328,7 @@ func (p *ptyProc) Terminate(bool) bool {
 		if !p.Alive() {
 			return true
 		}
-		descendants := term.Descendants(p.pid)
+		descendants := proc.Descendants(p.pid)
 		windows.TerminateProcess(p.process, 1)
 		for _, d := range descendants {
 			kill(d)

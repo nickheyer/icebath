@@ -55,6 +55,90 @@ type readResult struct {
 	version *fileVersion
 }
 
+// hexRead is the JSON payload read_file returns for a binary file read as hex rows of 16 bytes.
+type hexRead struct {
+	Content        string `json:"content"`
+	TotalLines     int    `json:"total_lines"`
+	FileSize       int64  `json:"file_size"`
+	Truncated      bool   `json:"truncated"`
+	HexView        bool   `json:"hex_view"`
+	BinaryType     string `json:"binary_type,omitempty"`
+	Hint           string `json:"hint,omitempty"`
+	TruncatedBy    string `json:"truncated_by,omitempty"`
+	NextOffset     int    `json:"next_offset,omitempty"`
+	TruncatedLines bool   `json:"truncated_lines,omitempty"`
+}
+
+// documentRead is the JSON payload read_file returns for the text extracted from a document such as a PDF or an office file.
+type documentRead struct {
+	Content           string `json:"content"`
+	TotalLines        int    `json:"total_lines"`
+	FileSize          int64  `json:"file_size"`
+	Truncated         bool   `json:"truncated"`
+	ExtractedDocument bool   `json:"extracted_document"`
+	Hint              string `json:"hint,omitempty"`
+	TruncatedBy       string `json:"truncated_by,omitempty"`
+	NextOffset        int    `json:"next_offset,omitempty"`
+	TruncatedLines    bool   `json:"truncated_lines,omitempty"`
+}
+
+// unchangedRead is the JSON payload read_file returns, without the content, for a region the session already read and that did not
+// change since.
+type unchangedRead struct {
+	Status          string `json:"status"`
+	Message         string `json:"message"`
+	Path            string `json:"path"`
+	Dedup           bool   `json:"dedup"`
+	ContentReturned bool   `json:"content_returned"`
+}
+
+// readReturns is the shape of a read_file result: a page of a text file or what a binary or image file is (readResult), hex rows of a
+// binary file, the text of a document, the answer to a read of an unchanged region, or the note on a special file that was not read.
+func readReturns() map[string]any {
+	return map[string]any{"anyOf": []any{tools.Shape(readResult{}), tools.Shape(hexRead{}), tools.Shape(documentRead{}),
+		tools.Shape(unchangedRead{}), tools.Returned("A special file, such as a pipe or a device, that was not read.", []string{"success", "note"},
+			map[string]any{
+				"success": tools.Property("boolean", "False: the file was not read."),
+				"note":    tools.Property("string", "What the file is and why it was not read."),
+			})}}
+}
+
+// writeReturns is the shape of a write_file or patch result: the file change (file), or a change to a memory file or a skill the
+// memory store or the skill guard saved or staged for review.
+func writeReturns(file map[string]any) map[string]any {
+	return map[string]any{"anyOf": []any{file, tools.Returned("A change to a memory file or a skill.", []string{"success"}, map[string]any{
+		"success":    tools.Property("boolean", "True when the change was taken."),
+		"message":    tools.Property("string", "What was done with the change."),
+		"staged":     tools.Property("boolean", "True when the change waits for review in /memory pending, or /skills pending for a skill."),
+		"pending_id": tools.Property("string", "ID of the staged change."),
+	})}}
+}
+
+// searchReturns is the shape of a search_files result, as searchResult.json writes it.
+func searchReturns() map[string]any {
+	found := tools.Returned("", []string{"path", "line", "content"}, map[string]any{
+		"path":    tools.Property("string", "File of the match."),
+		"line":    tools.Property("integer", "Line number of the match."),
+		"content": tools.Property("string", "The matching line."),
+	})
+	return tools.Returned("", []string{"total_count"}, map[string]any{
+		"total_count":                tools.Property("integer", "Matches found, a lower bound when truncated is true."),
+		"matches_format":             tools.Property("string", "How matches_text lays the matches out."),
+		"matches_text":               tools.Property("string", "The matches grouped by file, when they are many."),
+		"matches":                    map[string]any{"type": "array", "items": found, "description": "The matches, when they are few."},
+		"files":                      map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Files found by name."},
+		"counts":                     map[string]any{"type": "object", "additionalProperties": map[string]any{"type": "integer"}, "description": "Matches per file."},
+		"truncated":                  tools.Property("boolean", "True when more matches exist than the result holds."),
+		"total_count_is_lower_bound": tools.Property("boolean", "True when total_count counts only what was searched before stopping."),
+		"limit_reason":               tools.Property("string", "Why the search stopped early."),
+		"warning":                    tools.Property("string", "Warning about the search."),
+		"error":                      tools.Property("string", "Why part of the search failed."),
+		"_omitted":                   tools.Property("string", "How many results were left out for naming secret-bearing files."),
+		"_warning":                   tools.Property("string", "Note about a search repeated without change."),
+		"_hint":                      tools.Property("string", "How to see more results."),
+	})
+}
+
 // lintResult represents post-write syntax check output.
 type lintResult struct {
 	ok      bool

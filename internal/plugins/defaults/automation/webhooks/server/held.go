@@ -26,7 +26,7 @@ import (
 const statusHeld = "held"
 
 // heldReason is returned to senders and recorded in the delivery journal for held events.
-const heldReason = "icebath is paused; the event is queued and will run when resumed."
+const heldReason = "icebath is paused, so the event is queued and runs once icebath resumes."
 
 // takingExt is the suffix appended to claim a held event file for processing.
 const takingExt = ".taking"
@@ -257,7 +257,7 @@ func (s *Service) runHeldOf(ctx context.Context, cfg *config.Config) {
 		items = append(items, queued{event: event, path: path})
 	}
 	slices.SortStableFunc(items, func(a, b queued) int { return a.event.At.Compare(b.event.At) })
-	journal := journalOf(cfg)
+	journal := s.journal(cfg)
 	for _, item := range items {
 		if ctx.Err() != nil || !s.host.Scheduling(cfg.Profile()) || s.paused(cfg.Profile()) {
 			return
@@ -358,7 +358,7 @@ func (s *Service) retake(ctx context.Context, cfg *config.Config, event heldEven
 		return answered{code: http.StatusBadRequest, status: statusFailed, reason: "Request body must be JSON or form-encoded."}
 	}
 	if hook.Owner != "" {
-		taken, code, _, done := s.owned(ctx, cfg, hook, payload, journalOf(cfg), event.ID)
+		taken, code, _, done := s.owned(ctx, cfg, hook, payload, s.journal(cfg), event.ID)
 		if done {
 			return answered{code: code, status: statusReceived, reason: strs.Full(taken.Display)}
 		}

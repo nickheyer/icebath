@@ -7,6 +7,7 @@
 package uninstallv1
 
 import (
+	_ "github.com/nickheyer/icebath/v2/pkg/gen/icebath/options/v1"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	reflect "reflect"
@@ -85,11 +86,12 @@ func (x *Scope) GetEveryProfile() bool {
 	return false
 }
 
-// Host artifact discovered during uninstall planning.
+// Something on the server's computer an uninstall stops, removes or keeps.
 type Item struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Display title and location path.
+	// What the item is, such as "icebath program" or "Profile launcher".
 	Title string `protobuf:"bytes,1,opt,name=title,proto3" json:"title,omitempty"`
+	// Where it is: a path, a process ID or a registry key.
 	Where string `protobuf:"bytes,2,opt,name=where,proto3" json:"where,omitempty"`
 	// Owning profile name, or empty for installation-wide items.
 	Profile string `protobuf:"bytes,3,opt,name=profile,proto3" json:"profile,omitempty"`
@@ -99,8 +101,9 @@ type Item struct {
 	Goes bool `protobuf:"varint,5,opt,name=goes,proto3" json:"goes,omitempty"`
 	// Reason the item is preserved, or empty if scheduled for removal.
 	Kept string `protobuf:"bytes,6,opt,name=kept,proto3" json:"kept,omitempty"`
-	// Classification flags indicating program binary vs. user data ownership.
-	Program       bool `protobuf:"varint,7,opt,name=program,proto3" json:"program,omitempty"`
+	// True if the item belongs to the icebath program.
+	Program bool `protobuf:"varint,7,opt,name=program,proto3" json:"program,omitempty"`
+	// True if the item belongs to profile data.
 	Data          bool `protobuf:"varint,8,opt,name=data,proto3" json:"data,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -192,11 +195,18 @@ func (x *Item) GetData() bool {
 	return false
 }
 
+// The scope to plan, and who asks.
 type PlanRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Scope *Scope                 `protobuf:"bytes,1,opt,name=scope,proto3" json:"scope,omitempty"`
-	// Requesting client PID and process start time, excluded from processes to terminate when running on the same host.
-	Pid           int64 `protobuf:"varint,2,opt,name=pid,proto3" json:"pid,omitempty"`
+	// What to remove.
+	Scope *Scope `protobuf:"bytes,1,opt,name=scope,proto3" json:"scope,omitempty"`
+	// Process ID of the requesting client on the server's computer, for a client that connected with the server password from that
+	// computer. A client in the server's process, or one with a ticket from the control channel, sends none: the server knows its
+	// process. A client on another computer sends none either. The uninstall leaves that process running.
+	Pid int64 `protobuf:"varint,2,opt,name=pid,proto3" json:"pid,omitempty"`
+	// Start time of that process as the server's computer counts it (pkg/proc StartTime): kernel clock ticks since boot from field 22
+	// of /proc/<pid>/stat on Linux, microseconds since the Unix epoch from the process's kinfo_proc on macOS and the BSDs, and the
+	// creation FILETIME in 100-nanosecond intervals since 1601 on Windows. A pid whose process did not start at this time is ignored.
 	Start         int64 `protobuf:"varint,3,opt,name=start,proto3" json:"start,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -253,18 +263,27 @@ func (x *PlanRequest) GetStart() int64 {
 	return 0
 }
 
+// What an uninstall of the scope does.
 type PlanResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Normalized scope (every_profile is set when all profiles are selected).
 	Scope *Scope `protobuf:"bytes,1,opt,name=scope,proto3" json:"scope,omitempty"`
-	// Hostname of the machine being uninstalled (empty if unavailable) and the required confirmation string.
+	// Host name of the server's computer, empty if unknown.
 	Computer string `protobuf:"bytes,2,opt,name=computer,proto3" json:"computer,omitempty"`
-	Confirm  string `protobuf:"bytes,3,opt,name=confirm,proto3" json:"confirm,omitempty"`
+	// Confirmation string Run needs: the host name, or "uninstall" when it is unknown.
+	Confirm string `protobuf:"bytes,3,opt,name=confirm,proto3" json:"confirm,omitempty"`
 	// True if the requesting client runs inside the server process.
 	Here bool `protobuf:"varint,4,opt,name=here,proto3" json:"here,omitempty"`
 	// Available profile names, with the default profile first.
-	Profiles      []string `protobuf:"bytes,5,rep,name=profiles,proto3" json:"profiles,omitempty"`
-	Items         []*Item  `protobuf:"bytes,6,rep,name=items,proto3" json:"items,omitempty"`
+	Profiles []string `protobuf:"bytes,5,rep,name=profiles,proto3" json:"profiles,omitempty"`
+	// Everything the uninstall stops, removes or keeps.
+	Items []*Item `protobuf:"bytes,6,rep,name=items,proto3" json:"items,omitempty"`
+	// True if the requesting client runs on the server's computer: in the server's process, or with a ticket from this computer's control
+	// channel. False tells a client on another computer that the uninstall removes icebath from the server's computer, not from its own.
+	Local bool `protobuf:"varint,7,opt,name=local,proto3" json:"local,omitempty"`
+	// Process ID of the requesting client the server identified on its computer, which the uninstall leaves running and whose exit
+	// post-exit cleanup waits for; zero when it identified none.
+	Caller        int64 `protobuf:"varint,8,opt,name=caller,proto3" json:"caller,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -341,14 +360,34 @@ func (x *PlanResponse) GetItems() []*Item {
 	return nil
 }
 
+func (x *PlanResponse) GetLocal() bool {
+	if x != nil {
+		return x.Local
+	}
+	return false
+}
+
+func (x *PlanResponse) GetCaller() int64 {
+	if x != nil {
+		return x.Caller
+	}
+	return 0
+}
+
+// The uninstall to run.
 type RunRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Scope *Scope                 `protobuf:"bytes,1,opt,name=scope,proto3" json:"scope,omitempty"`
+	// What to remove; it must match the scope of the window's last Plan.
+	Scope *Scope `protobuf:"bytes,1,opt,name=scope,proto3" json:"scope,omitempty"`
 	// Confirmation string matching PlanResponse.confirm.
 	Confirm string `protobuf:"bytes,2,opt,name=confirm,proto3" json:"confirm,omitempty"`
-	// Requesting client PID and process start time, deferred from termination until the client exits when on the same host.
-	Pid           int64 `protobuf:"varint,3,opt,name=pid,proto3" json:"pid,omitempty"`
-	Start         int64 `protobuf:"varint,4,opt,name=start,proto3" json:"start,omitempty"`
+	// Process ID of the requesting client on the server's computer, as PlanRequest.pid.
+	Pid int64 `protobuf:"varint,3,opt,name=pid,proto3" json:"pid,omitempty"`
+	// Start time of that process, as PlanRequest.start.
+	Start int64 `protobuf:"varint,4,opt,name=start,proto3" json:"start,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,5,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -411,12 +450,22 @@ func (x *RunRequest) GetStart() int64 {
 	return 0
 }
 
+func (x *RunRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
 // Outcome for a single item during uninstallation.
 type Done struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Title   string                 `protobuf:"bytes,1,opt,name=title,proto3" json:"title,omitempty"`
-	Where   string                 `protobuf:"bytes,2,opt,name=where,proto3" json:"where,omitempty"`
-	Profile string                 `protobuf:"bytes,3,opt,name=profile,proto3" json:"profile,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Item title, as in Item.
+	Title string `protobuf:"bytes,1,opt,name=title,proto3" json:"title,omitempty"`
+	// Item location, as in Item.
+	Where string `protobuf:"bytes,2,opt,name=where,proto3" json:"where,omitempty"`
+	// Owning profile name, or empty for installation-wide items.
+	Profile string `protobuf:"bytes,3,opt,name=profile,proto3" json:"profile,omitempty"`
 	// Result status: stopped, removed, later (deferred until exit), kept, or failed.
 	Outcome string `protobuf:"bytes,4,opt,name=outcome,proto3" json:"outcome,omitempty"`
 	// Explanation for kept, failed, or deferred items.
@@ -493,8 +542,10 @@ func (x *Done) GetWhy() string {
 // Final summary of the completed uninstall run.
 type Account struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Scope *Scope                 `protobuf:"bytes,1,opt,name=scope,proto3" json:"scope,omitempty"`
-	Done  []*Done                `protobuf:"bytes,2,rep,name=done,proto3" json:"done,omitempty"`
+	// The scope that ran.
+	Scope *Scope `protobuf:"bytes,1,opt,name=scope,proto3" json:"scope,omitempty"`
+	// Outcome of every item.
+	Done []*Done `protobuf:"bytes,2,rep,name=done,proto3" json:"done,omitempty"`
 	// Output file path written by the post-exit cleanup helper, or empty if no deferred steps exist.
 	Later string `protobuf:"bytes,3,opt,name=later,proto3" json:"later,omitempty"`
 	// True if the server process will shut down immediately after sending this summary.
@@ -579,6 +630,7 @@ func (x *Account) GetNotes() []string {
 	return nil
 }
 
+// One message of a Run stream.
 type Event struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Types that are valid to be assigned to Kind:
@@ -684,7 +736,7 @@ var File_icebath_uninstall_v1_uninstall_proto protoreflect.FileDescriptor
 
 const file_icebath_uninstall_v1_uninstall_proto_rawDesc = "" +
 	"\n" +
-	"$icebath/uninstall/v1/uninstall.proto\x12\x14icebath.uninstall.v1\"\\\n" +
+	"$icebath/uninstall/v1/uninstall.proto\x12\x14icebath.uninstall.v1\x1a icebath/options/v1/options.proto\"\\\n" +
 	"\x05Scope\x12\x12\n" +
 	"\x04mode\x18\x01 \x01(\tR\x04mode\x12\x1a\n" +
 	"\bprofiles\x18\x02 \x03(\tR\bprofiles\x12#\n" +
@@ -701,20 +753,24 @@ const file_icebath_uninstall_v1_uninstall_proto_rawDesc = "" +
 	"\vPlanRequest\x121\n" +
 	"\x05scope\x18\x01 \x01(\v2\x1b.icebath.uninstall.v1.ScopeR\x05scope\x12\x10\n" +
 	"\x03pid\x18\x02 \x01(\x03R\x03pid\x12\x14\n" +
-	"\x05start\x18\x03 \x01(\x03R\x05start\"\xd9\x01\n" +
+	"\x05start\x18\x03 \x01(\x03R\x05start\"\x87\x02\n" +
 	"\fPlanResponse\x121\n" +
 	"\x05scope\x18\x01 \x01(\v2\x1b.icebath.uninstall.v1.ScopeR\x05scope\x12\x1a\n" +
 	"\bcomputer\x18\x02 \x01(\tR\bcomputer\x12\x18\n" +
 	"\aconfirm\x18\x03 \x01(\tR\aconfirm\x12\x12\n" +
 	"\x04here\x18\x04 \x01(\bR\x04here\x12\x1a\n" +
 	"\bprofiles\x18\x05 \x03(\tR\bprofiles\x120\n" +
-	"\x05items\x18\x06 \x03(\v2\x1a.icebath.uninstall.v1.ItemR\x05items\"\x81\x01\n" +
+	"\x05items\x18\x06 \x03(\v2\x1a.icebath.uninstall.v1.ItemR\x05items\x12\x14\n" +
+	"\x05local\x18\a \x01(\bR\x05local\x12\x16\n" +
+	"\x06caller\x18\b \x01(\x03R\x06caller\"\xa0\x01\n" +
 	"\n" +
 	"RunRequest\x121\n" +
 	"\x05scope\x18\x01 \x01(\v2\x1b.icebath.uninstall.v1.ScopeR\x05scope\x12\x18\n" +
 	"\aconfirm\x18\x02 \x01(\tR\aconfirm\x12\x10\n" +
 	"\x03pid\x18\x03 \x01(\x03R\x03pid\x12\x14\n" +
-	"\x05start\x18\x04 \x01(\x03R\x05start\"x\n" +
+	"\x05start\x18\x04 \x01(\x03R\x05start\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x05 \x01(\tR\trequestId\"x\n" +
 	"\x04Done\x12\x14\n" +
 	"\x05title\x18\x01 \x01(\tR\x05title\x12\x14\n" +
 	"\x05where\x18\x02 \x01(\tR\x05where\x12\x18\n" +
@@ -732,10 +788,10 @@ const file_icebath_uninstall_v1_uninstall_proto_rawDesc = "" +
 	"\x04step\x18\x01 \x01(\tH\x00R\x04step\x120\n" +
 	"\x04done\x18\x02 \x01(\v2\x1a.icebath.uninstall.v1.DoneH\x00R\x04done\x129\n" +
 	"\aaccount\x18\x03 \x01(\v2\x1d.icebath.uninstall.v1.AccountH\x00R\aaccountB\x06\n" +
-	"\x04kind2\xa9\x01\n" +
-	"\x10UninstallService\x12M\n" +
-	"\x04Plan\x12!.icebath.uninstall.v1.PlanRequest\x1a\".icebath.uninstall.v1.PlanResponse\x12F\n" +
-	"\x03Run\x12 .icebath.uninstall.v1.RunRequest\x1a\x1b.icebath.uninstall.v1.Event0\x01B\xe6\x01\n" +
+	"\x04kind2\xb7\x01\n" +
+	"\x10UninstallService\x12V\n" +
+	"\x04Plan\x12!.icebath.uninstall.v1.PlanRequest\x1a\".icebath.uninstall.v1.PlanResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12K\n" +
+	"\x03Run\x12 .icebath.uninstall.v1.RunRequest\x1a\x1b.icebath.uninstall.v1.Event\"\x03\x90\x02\x020\x01B\xe6\x01\n" +
 	"\x18com.icebath.uninstall.v1B\x0eUninstallProtoP\x01ZHgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/uninstall/v1;uninstallv1\xa2\x02\x03IUX\xaa\x02\x14Icebath.Uninstall.V1\xca\x02\x14Icebath\\Uninstall\\V1\xe2\x02 Icebath\\Uninstall\\V1\\GPBMetadata\xea\x02\x16Icebath::Uninstall::V1b\x06proto3"
 
 var (

@@ -2,241 +2,372 @@ syntax = "proto3";
 
 package icebath.botdesktop.v1;
 
-// Manages each profile's Bot Desktop screen (host or terminal-backend sandbox), control leases, thumbnails, package installation, and sandbox image switches.
+import "icebath/options/v1/options.proto";
+
+// Each profile's agent desktop: a hidden desktop where the agent opens programs and clicks around. It runs on the server's computer or
+// in the agent's command sandbox. DesktopService starts and stops it, moves its control lease between a viewer and the agent, captures
+// screenshots, installs its packages, moves the sandbox to an image with a desktop, streams its state, and bridges a viewer to its RFB
+// connection. A viewer is an ID a client chooses, and an empty viewer in Status, Watch, Take, Release, ViewOpen and Observe means the
+// calling window (its Icebath-Window header).
 service DesktopService {
-  // Returns the current screen state and lease holder.
-  rpc Status(StatusRequest) returns (Screen);
-  // Starts the screen if it is not already running.
-  rpc Start(StartRequest) returns (Screen);
-  // Releases control to the agent and stops the screen. Fails while a user owns the lease unless force is true.
-  rpc Stop(StopRequest) returns (StopReply);
-  // Captures a screen thumbnail into the image cache unless a user owns the lease.
-  rpc Thumbnail(ThumbnailRequest) returns (ThumbnailReply);
-  // Acquires the screen control lease for a user viewer ID.
-  rpc Take(TakeRequest) returns (Lease);
-  // Releases the screen control lease back to the agent for the owning viewer, or unconditionally when force is true.
-  rpc Release(ReleaseRequest) returns (Lease);
-  // Installs desktop packages using the system package manager, streaming output lines, sudo password prompts, and the final result.
-  rpc Install(InstallRequest) returns (stream InstallEvent);
-  // Submits the sudo password requested by an active install, or an empty password to cancel.
-  rpc Password(PasswordRequest) returns (PasswordReply);
-  // Approves switching the sandbox to the desktop image, or retains the current image.
-  rpc Switch(SwitchRequest) returns (SwitchReply);
-  // Streams screen lifecycle and lease changes.
-  rpc Watch(WatchRequest) returns (stream Change);
-  // Bridges a viewer to the screen's RFB connection. The first input names the profile and viewer, later inputs carry the viewer's RFB bytes, and outputs carry the screen's RFB bytes. Input reaches the screen only while the viewer holds the control lease.
+  // Returns the desktop's state and the verbs that apply to it now for the viewer.
+  rpc Status(StatusRequest) returns (Screen) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Starts the desktop unless it runs already, and returns its state. A start can create a sandbox and wait for it.
+  rpc Start(StartRequest) returns (Screen) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Gives control back to the agent and stops the desktop. While a human has control it refuses with PermissionDenied, unless force is
+  // set. A request sent again with the same request_id gets the first answer and does nothing twice.
+  rpc Stop(StopRequest) returns (StopReply) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Captures a screenshot of the running desktop into the profile's image cache. While a human has control it captures nothing. A
+  // request sent again with the same request_id gets the first answer and does nothing twice.
+  rpc Thumbnail(ThumbnailRequest) returns (ThumbnailReply) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Gives a viewer control of the desktop, and the agent pauses its desktop actions until control returns. Taking control from another
+  // viewer ends that viewer's View stream with "control_taken".
+  rpc Take(TakeRequest) returns (Lease) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Gives control back to the agent for the viewer that holds it, or for whoever holds it when force is set. A release from another
+  // viewer without force is refused with PermissionDenied.
+  rpc Release(ReleaseRequest) returns (Lease) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Installs the desktop packages on the server's computer with its package manager, for a client on that computer only. The stream
+  // carries the command, the package manager's output lines, a sudo password ask to answer with Password, and the outcome last. The
+  // install keeps running when the stream ends early. A stream sent again with the same request_id follows the install the first one
+  // started, from its first event, and installs nothing twice.
+  rpc Install(InstallRequest) returns (stream InstallEvent) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Answers a running install's sudo password ask, or cancels the install with an empty password. A request sent again with the same
+  // request_id gets the first answer and does nothing twice.
+  rpc Password(PasswordRequest) returns (PasswordReply) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Moves the sandbox to the image with a desktop, or keeps its image without one, while a switch is pending (Screen.image_switch). A
+  // request sent again with the same request_id gets the first answer and does nothing twice.
+  rpc Switch(SwitchRequest) returns (SwitchReply) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Streams the desktop's state: the state now, then the whole state again after every change to the desktop or to its control lease.
+  // The stream ends when the client leaves or the server stops, and a client opens Watch again after it ends.
+  rpc Watch(WatchRequest) returns (stream Screen) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Bridges a viewer to the desktop's RFB connection. The first input gives the profile and the viewer, later inputs carry the viewer's
+  // RFB bytes, and outputs carry the desktop's RFB bytes. Input reaches the desktop only while the viewer holds the control lease.
   rpc View(stream ViewInput) returns (stream ViewOutput);
-  // Issues a single-use ticket, valid for 30 seconds, that opens the WebSocket viewer route for one viewer of a running screen.
-  rpc Observe(ObserveRequest) returns (ObserveReply);
+  // Issues a single-use ticket, valid for 30 seconds, that lets one viewer open the WebSocket viewer route to a running desktop. A
+  // request sent again with the same request_id gets the first answer and does nothing twice.
+  rpc Observe(ObserveRequest) returns (ObserveReply) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
 }
 
+// Which desktop to read, and for which viewer.
 message StatusRequest {
-  // Target profile name; defaults to the active profile when empty.
+  // Target profile. Empty means the calling window's profile, or the server's active profile when the call comes from no window.
   string profile = 1;
+  // Viewer for the actions and the state sentence. Empty means the calling window.
+  string viewer = 2;
 }
 
+// Which desktop to start.
 message StartRequest {
+  // Target profile. Empty means the calling window's profile, or the server's active profile when the call comes from no window.
   string profile = 1;
 }
 
+// Which desktop to stop, and whether to stop it while a human has control.
 message StopRequest {
+  // Target profile. Empty means the calling window's profile, or the server's active profile when the call comes from no window.
   string profile = 1;
-  // Stops the screen even if a user owns the lease.
+  // Stops the desktop even while a human has control, after giving control back to the agent.
   bool force = 2;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 3;
 }
 
+// A stop's outcome.
 message StopReply {
-  // True if a running screen was stopped.
+  // True when a running desktop stopped, false when it was not running.
   bool stopped = 1;
+  // The desktop's state after the stop, for the calling window.
   Screen status = 2;
 }
 
+// Which desktop to capture.
 message ThumbnailRequest {
+  // Target profile. Empty means the calling window's profile, or the server's active profile when the call comes from no window.
   string profile = 1;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 2;
 }
 
+// A captured screenshot, or why none was captured.
 message ThumbnailReply {
-  // Saved thumbnail path; empty if no screen is running or capture was suppressed.
+  // Where the saved JPEG is on the server's computer. Empty when the desktop is not running or nothing was captured.
   string path = 1;
-  // Suppression reason (e.g. "human_has_control" while a user owns the lease).
+  // Why nothing was captured: "human_has_control" while a human has control, or empty.
   string suppressed = 2;
-  // JPEG thumbnail bytes for remote terminal rendering.
+  // JPEG bytes of the thumbnail for a client to show.
   bytes data = 3;
 }
 
+// Who takes control of a desktop.
 message TakeRequest {
+  // Target profile. Empty means the calling window's profile, or the server's active profile when the call comes from no window.
   string profile = 1;
-  // Stable random client ID acquiring the lease.
+  // Viewer that takes control. Empty means the calling window.
   string viewer = 2;
-  // Reason for taking control.
+  // Why the viewer takes control, shown to the agent and in the state sentence.
   string reason = 3;
 }
 
+// Who gives control of a desktop back to the agent.
 message ReleaseRequest {
+  // Target profile. Empty means the calling window's profile, or the server's active profile when the call comes from no window.
   string profile = 1;
+  // Viewer that has control. Empty means the calling window, and with force it is not read.
   string viewer = 2;
-  // Releases the lease regardless of the current holder.
+  // Gives control back to the agent whoever has it.
   bool force = 3;
 }
 
+// Which desktop needs its packages installed.
 message InstallRequest {
+  // Target profile. Empty means the calling window's profile, or the server's active profile when the call comes from no window.
   string profile = 1;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 2;
 }
 
+// One event in a running install.
 message InstallEvent {
+  // The event.
   oneof kind {
-    // Package manager command being executed.
+    // Package manager command the install runs.
     string command = 1;
-    // Single output line from the package manager.
+    // One output line from the package manager.
     string line = 2;
-    // Prompt ID to pass to the Password RPC.
+    // A sudo password ask's ID, which Password answers.
     string password = 3;
-    // Completion status and updated screen state.
+    // The outcome and the desktop's state after it, always the last event.
     InstallDone done = 4;
   }
 }
 
+// An install's outcome.
 message InstallDone {
-  // Exit code (-1 if cancelled, -2 if sudo is unavailable on the host).
+  // The package manager's exit code: 0 on success, -1 when the install did not run because no sudo password was given or accepted, -2
+  // when it needs root and the computer has no sudo.
   int32 code = 1;
+  // The desktop's state after the install, for the calling window.
   Screen status = 2;
-  // Human-readable failure reason; empty on success.
+  // Why the install failed, a whole sentence. Empty on success.
   string reason = 3;
-  // Path to the full package manager log file in the profile logs directory when output was recorded on failure.
+  // Where the package manager's whole output is kept in the profile's logs folder, when the install failed. Empty otherwise.
   string log = 4;
 }
 
+// The answer to a running install's sudo password ask.
 message PasswordRequest {
+  // The ask's ID, from InstallEvent.password.
   string id = 1;
+  // The server computer's sudo password, used once and never stored. Empty cancels the install.
   string password = 2;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 3;
 }
 
+// The answer reached the install.
 message PasswordReply {}
 
+// A decision on a pending sandbox image switch.
 message SwitchRequest {
+  // Target profile. Empty means the calling window's profile, or the server's active profile when the call comes from no window.
   string profile = 1;
-  // Approves switching to the new desktop image; if false, retains the current sandbox image.
+  // True moves the sandbox to the image with a desktop. False keeps its image, which has no desktop.
   bool approve = 2;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 3;
 }
 
+// A switch decision's outcome.
 message SwitchReply {
-  // Active sandbox image after the operation.
+  // The image the sandbox uses from its next start.
   string image = 1;
+  // The desktop's state after the decision, for the calling window.
   Screen status = 2;
 }
 
+// Which desktop to follow, and for which viewer.
 message WatchRequest {
+  // Target profile. Empty means the calling window's profile, or the server's active profile when the call comes from no window.
   string profile = 1;
-}
-
-message Change {
-  oneof kind {
-    // Updated screen state after a start or stop.
-    Screen status = 1;
-    // Updated control lease after a takeover or release.
-    Lease lease = 2;
-  }
+  // Viewer for the actions and the state sentence. Empty means the calling window.
+  string viewer = 2;
 }
 
 // One message from a viewer on the View stream.
 message ViewInput {
+  // The viewer's message.
   oneof kind {
-    // First message of the stream: the screen to view and the viewer that may hold the control lease.
+    // The stream's first message: the desktop to view and the viewer that may hold the control lease.
     ViewOpen open = 1;
-    // Raw RFB bytes from the viewer. Keyboard, pointer, clipboard and resize messages reach the screen only while this viewer holds the lease.
+    // Raw RFB bytes from the viewer. Keyboard, pointer, clipboard and resize messages reach the desktop only while this viewer holds the
+    // lease.
     bytes data = 2;
-    // The viewer closed its window on purpose, which returns control to the agent when this viewer holds it.
+    // The viewer closed its window on purpose, which gives control back to the agent when this viewer holds it.
     bool close = 3;
   }
 }
 
+// Opens a View stream on a desktop for a viewer.
 message ViewOpen {
-  // Target profile name; defaults to the active profile when empty.
+  // Target profile. Empty means the calling window's profile, or the server's active profile when the call comes from no window.
   string profile = 1;
-  // Viewer ID used with Take and Release.
+  // Viewer ID to use with Take and Release. Empty means the calling window.
   string viewer = 2;
 }
 
-// One message from the screen on the View stream.
+// One message from the desktop on the View stream.
 message ViewOutput {
+  // The desktop's message.
   oneof kind {
-    // Raw RFB bytes from the screen.
+    // Raw RFB bytes from the desktop.
     bytes data = 1;
-    // Why the server ended the stream; it is the last message.
+    // Why the server ended the stream, always the last message.
     ViewEnd end = 2;
   }
 }
 
+// Why a View stream ended.
 message ViewEnd {
-  // "control_taken" when another viewer took control from this one, "desktop_gone" when the screen stopped or cannot be reached, or "protocol" when the viewer sent bytes the input gate cannot frame.
+  // "control_taken" when another viewer took control from this one, "desktop_gone" when the desktop stopped or cannot be reached, or
+  // "protocol" when the viewer sent bytes the input gate cannot frame.
   string reason = 1;
-  // Human-readable detail.
+  // What happened, a whole sentence.
   string detail = 2;
 }
 
+// Which desktop and viewer a ticket is for.
 message ObserveRequest {
+  // Target profile. Empty means the calling window's profile, or the server's active profile when the call comes from no window.
   string profile = 1;
-  // Viewer ID the ticket is bound to; a fresh one is issued when empty.
+  // Viewer to bind the ticket to. Empty means the calling window, or a fresh viewer when the call comes from no window.
   string viewer = 2;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 3;
 }
 
+// A ticket for the WebSocket viewer route.
 message ObserveReply {
-  // Single-use ticket passed as the ticket query parameter of the WebSocket viewer route.
+  // Single-use ticket for the WebSocket viewer route's ticket query parameter.
   string ticket = 1;
-  // Path of the WebSocket viewer route.
+  // The WebSocket viewer route's path.
   string path = 2;
-  // Viewer ID the ticket is bound to; pass it to Take and Release.
+  // Viewer bound to the ticket. Pass it to Take and Release.
   string viewer = 3;
+  // The desktop's state, for that viewer.
   Screen status = 4;
   // Seconds until the ticket expires.
   int32 expires_in = 5;
 }
 
-// Current screen control lease.
+// Who controls a desktop.
 message Lease {
-  // Current lease holder ("agent" or "human").
+  // "agent" or "human".
   string holder = 1;
-  // Short hash of the controlling client ID; empty when owned by the agent.
+  // The controlling viewer's ID, hashed with SHA-256 and cut to its first 12 hex digits. Empty while the agent has control.
   string viewer_hash = 2;
-  // Unix timestamp in seconds of the last lease transition.
+  // When control last changed, in Unix seconds.
   double since = 3;
+  // Why the human took control, in their own words. Empty when the agent has control or the human said nothing.
   string reason = 4;
+  // A number that grows with every change of control.
   int64 epoch = 5;
 }
 
-// Pending sandbox container image transition.
+// The sandbox's pending move to an image with a desktop.
 message ImageSwitch {
+  // The sandbox's image now, which has no desktop.
   string current_image = 1;
+  // The image with a desktop the sandbox can move to.
   string target_image = 2;
+  // Number of sandboxes still on the current image.
   int32 containers = 3;
 }
 
+// The state of a profile's agent desktop, the screen the agent works on.
 message Screen {
+  // Profile that owns the desktop.
   string profile = 1;
-  // True if desktop screens are supported on this host (Linux).
+  // The desktop can run on the server's computer, which needs Linux. It is always true in a sandbox.
   bool supported = 2;
+  // The server's computer has every package the desktop needs. It is always true in a sandbox.
   bool installed = 3;
+  // Missing programs the desktop needs, on the server's computer or in the sandbox.
   repeated string missing = 4;
+  // The desktop runs and has published its display.
   bool running = 5;
-  // Launcher process ID, or 0 if not running.
+  // The desktop launcher's process ID on the server's computer, 0 while none runs or in a sandbox.
   int32 pid = 6;
+  // The running desktop's X display, such as ":20". Empty when stopped.
   string display = 7;
-  // Socket path used by viewers to connect to the screen.
+  // The desktop's RFB socket on the server's computer. Empty when stopped or in a sandbox.
   string socket = 8;
+  // The desktop screen's size, width x height in pixels.
   string geometry = 9;
-  // Command that installs missing dependencies.
+  // The command that installs the missing packages on the server's computer. Empty when nothing is missing or no package manager is
+  // known.
   string install_command = 10;
-  // Chromium executable used by the screen.
+  // The Chromium executable the desktop's browser icon starts. Empty in a sandbox or when none is found.
   string browser = 11;
-  // Reason the screen cannot start.
+  // Why the desktop cannot start now, a whole sentence. Empty when nothing blocks it.
   string blocker = 12;
-  // Available memory and configured limit in MB (-1 when unknown).
+  // Free memory on the server's computer in MB, -1 when unknown or in a sandbox.
   int32 memory_available_mb = 13;
+  // The memory limit on the server's computer or in its control group in MB, -1 when unknown or in a sandbox.
   int32 memory_limit_mb = 14;
-  // Screen placement: "gateway" or "terminal:<backend>".
+  // Where the settings place the desktop: "gateway" on the server's computer, "terminal:<backend>" in the agent's command sandbox, or
+  // "refused:<backend>" nowhere, because that sandbox has no desktop support and bot_desktop.placement keeps the desktop off the server's
+  // computer. A client reads sandboxed and runs instead of parsing it.
   string placement = 15;
+  // The sandbox's pending move to an image with a desktop. Unset when none is pending.
   ImageSwitch image_switch = 16;
+  // Who controls the desktop.
   Lease lease = 17;
-  // Sandbox environment title when the screen runs inside the agent's command sandbox.
+  // The title of the sandbox the desktop runs in, or the title of the sandbox that lacks desktop support. Empty on the server's computer.
   string sandbox = 18;
+  // The verbs that apply to the desktop now for one viewer (StatusRequest.viewer or WatchRequest.viewer, or the calling window when that
+  // is empty), in the order a client offers them, from this vocabulary: "start", "stop", "take", "release", "shot" (Thumbnail),
+  // "install", "switch" and "keep" (Switch with approve set or not). Two more always apply and are never listed: "release" with force,
+  // and "status". /desktop runs the same verbs and refuses a verb this list leaves out.
+  repeated string actions = 19;
+  // The state in one or two sentences for the same viewer: whether the desktop runs, who has control and why, or what keeps it from
+  // running.
+  string state = 20;
+  // The desktop runs in the agent's command sandbox, not on the server's computer.
+  bool sandboxed = 21;
+  // Where the desktop runs, in words for a person, such as "On this computer".
+  string runs = 22;
 }

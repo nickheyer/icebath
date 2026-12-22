@@ -14,7 +14,7 @@ import (
 // and file creations, allow reads, yield cleanly during Writing (including double-called cleanup),
 // and cleanly remove ACEs when unkept.
 func TestHandlesRefuseOtherOpens(t *testing.T) {
-	Arm()
+	arm()
 	dir := t.TempDir()
 	keptDir := filepath.Join(dir, "kept")
 	keptFile := filepath.Join(keptDir, "file.txt")
@@ -118,7 +118,7 @@ func TestUnarmedWritingUnbarsOnDiskACE(t *testing.T) {
 
 // Verify SE_DACL_PROTECTED subfolders inside a kept folder are also barred and unbarred cleanly.
 func TestProtectedSubfolderBarredAndUnbarred(t *testing.T) {
-	Arm()
+	arm()
 	dir := t.TempDir()
 	keptDir := filepath.Join(dir, "kept")
 	subDir := filepath.Join(keptDir, "protected")

@@ -68,11 +68,15 @@ type book struct {
 	saving sync.Mutex
 	mu     sync.Mutex
 	pages  map[string]*page
+	// told is called with the profile of a page after its debounced records were written, or nil when nobody listens.
+	told func(profile string)
 }
 
 // page stores in-memory run records and pending writes for one profile file.
 type page struct {
-	path    string
+	path string
+	// Profile whose runs file the page holds, as the last record named it.
+	profile string
 	runs    map[string]Ran
 	changed map[string]bool
 	// moved lists old and new profile hook folder roots, in order, whose folder keys the runs file still holds under the old root.
@@ -156,8 +160,17 @@ func (r *Registrant) ran(cfg *config.Config, key string, run *Run, timeout int, 
 	}
 	p.runs[key] = entry
 	p.changed[key] = true
+	p.profile = cfg.Profile()
 	if p.timer == nil {
-		p.timer = time.AfterFunc(keepEvery, func() { b.keep(p) })
+		p.timer = time.AfterFunc(keepEvery, func() {
+			b.keep(p)
+			b.mu.Lock()
+			told, profile := b.told, p.profile
+			b.mu.Unlock()
+			if told != nil {
+				told(profile)
+			}
+		})
 	}
 }
 

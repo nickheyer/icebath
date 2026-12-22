@@ -3,268 +3,409 @@ syntax = "proto3";
 package icebath.setup.v1;
 
 import "google/protobuf/timestamp.proto";
+import "icebath/options/v1/options.proto";
 
-// First-run onboarding service managing setup steps, local environment checks, verification probes, and user progress.
+// First-run setup of a profile: the steps every feature contributes, what each step's inspection found on the server's computer,
+// the progress of the run, the checks that prove a step works, and the blank slate and settings reset. A client asks State on every
+// launch to learn whether setup is due and what it needs from the person, then drives the run with Start, Mark, Prove and Skip and
+// follows it with Watch. The server enforces every rule of the run: a client only shows what the answers carry.
 service SetupService {
-  // Returns all setup steps with local detection status and current user progress.
-  rpc Plan(PlanRequest) returns (PlanResponse);
-  // Updates onboarding progress state and returns the resulting plan and progress.
-  rpc Mark(MarkRequest) returns (PlanResponse);
-  // Runs a live verification check for a provable setup step (e.g., querying the configured model).
-  rpc Prove(ProveRequest) returns (ProveResponse);
-  // Backs up the profile settings file, restores default settings, and restarts setup.
-  rpc Reset(ResetRequest) returns (PlanResponse);
-  // Previews the blank-slate preset without changing settings.
-  rpc PreviewBlank(PreviewBlankRequest) returns (BlankResponse);
-  // Applies the blank-slate preset by disabling optional features.
-  rpc ApplyBlank(ApplyBlankRequest) returns (BlankResponse);
-  // Answers whether first-run setup is due for a profile, from a cached answer that every progress or settings change refreshes.
-  rpc State(StateRequest) returns (StateResponse);
-  // Begins or resumes the first run that a client drives step by step, and returns the plan to show.
-  rpc Start(StartRequest) returns (PlanResponse);
-  // Ends the open first run, skipping every step still waiting, and tells every watching window.
-  rpc Skip(SkipRequest) returns (SkipResponse);
-  // Streams the first-run state now and again each time it changes, including when a run ends in any window.
-  rpc Watch(WatchRequest) returns (stream StateResponse);
+  // Returns every setup step the caller may see, what its inspection found, the saved progress, and what the run shows next. Steps
+  // that apply only to the server's computer are left out for a caller elsewhere.
+  rpc Plan(PlanRequest) returns (PlanResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Records one action of the run and returns the plan after it. A run whose last waiting step the action took finishes, as Mark with
+  // MARK_ACTION_FINISH would, and every watching window is told.
+  // A request sent again with the same request_id gets the first answer and does nothing twice.
+  rpc Mark(MarkRequest) returns (PlanResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Runs the live check of a step that has one, such as asking the configured model for a short reply, and records whether it worked
+  // for the configuration the step has now.
+  // A request sent again with the same request_id gets the first answer and does nothing twice.
+  rpc Prove(ProveRequest) returns (ProveResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Copies the profile's settings file next to itself, restores default settings, and starts the run over.
+  // A request sent again with the same request_id gets the first answer and does nothing twice.
+  rpc Reset(ResetRequest) returns (PlanResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Lists what the blank slate would turn off, and which of it is already off, without changing anything.
+  rpc PreviewBlank(PreviewBlankRequest) returns (BlankResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Turns off every optional feature the blank slate lists, after copying the settings file, and marks the blank-slate step reviewed.
+  // A request sent again with the same request_id gets the first answer and does nothing twice.
+  rpc ApplyBlank(ApplyBlankRequest) returns (BlankResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Answers whether first-run setup is due for the caller and what it needs from the person, from a cached answer that every progress
+  // or settings change refreshes, so a client asks it on every launch.
+  rpc State(StateRequest) returns (StateResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Begins or resumes the run a client drives step by step, and returns the plan to show.
+  // A request sent again with the same request_id gets the first answer and does nothing twice.
+  rpc Start(StartRequest) returns (PlanResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Ends the open run, skipping every step still waiting, and tells every watching window.
+  // A request sent again with the same request_id gets the first answer and does nothing twice.
+  rpc Skip(SkipRequest) returns (SkipResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Streams the first-run state at once and again each time it changes, including a message naming how a run ended in any window.
+  rpc Watch(WatchRequest) returns (stream StateResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
 }
 
-// Scope where a setup step applies.
+// Where a setup step applies.
 enum StepScope {
+  // Not stated: read as STEP_SCOPE_PROFILE.
   STEP_SCOPE_UNSPECIFIED = 0;
-  // Step stored per profile.
+  // The step is taken in each profile.
   STEP_SCOPE_PROFILE = 1;
-  // Step stored on the host computer.
+  // The step is taken once on the server's computer, so only a caller on that computer sees and takes it.
   STEP_SCOPE_HOST = 2;
 }
 
-// Setup step evaluation state.
+// Where a step stands in the run.
 enum StepState {
+  // Not stated.
   STEP_STATE_UNSPECIFIED = 0;
-  // Excluded from the active onboarding path.
+  // Not part of the chosen mode, or not applicable on this computer.
   STEP_STATE_HIDDEN = 1;
-  // Already configured.
+  // Its inspection found it configured.
   STEP_STATE_DONE = 2;
-  // Visited and left unconfigured.
+  // The person went to the step's own settings and came back, and the step needs nothing more.
   STEP_STATE_GONE = 3;
-  // Explicitly skipped.
+  // The person skipped it.
   STEP_STATE_SKIPPED = 4;
-  // Still needs configuration or review.
+  // It still waits for the person.
   STEP_STATE_DUE = 5;
 }
 
-// Onboarding progress action recorded by Mark.
+// One action of the run that Mark records.
 enum MarkAction {
+  // Not an action: Mark refuses it.
   MARK_ACTION_UNSPECIFIED = 0;
+  // The person opened the step named in about, which becomes the step the run returns to.
   MARK_ACTION_VIEW = 1;
+  // The person skipped the step named in about. A step already configured or reviewed cannot be skipped.
   MARK_ACTION_SKIP = 2;
+  // The person restored the skipped step named in about, which also reopens a finished run.
   MARK_ACTION_UNSKIP = 3;
+  // The person went to the settings of the step named in about and came back: the step counts as reviewed.
   MARK_ACTION_GONE = 4;
+  // The person chose the mode named in about: quick, full, blank or import.
   MARK_ACTION_WAY = 5;
+  // The person finished the run, so setup is no longer due until a required step goes missing.
   MARK_ACTION_FINISH = 6;
+  // The person started the run over: skipped and reviewed steps wait again, and checks that passed stay passed.
   MARK_ACTION_AGAIN = 7;
-  // Records that the personalization offer was shown.
+  // The agent made its one-time personalization offer in this profile, so it is never made again.
   MARK_ACTION_OFFERED = 8;
 }
 
-// Individual onboarding setup step contributed by a feature.
-message Step {
-  string id = 1;
-  string title = 2;
-  // One-sentence description of the step's purpose.
-  string about = 3;
-  int32 order = 4;
-  // Indicates whether the agent requires this step to operate.
-  bool needed = 5;
-  // Indicates whether this step should appear before all others.
-  bool first = 6;
-  // Onboarding paths that include this step in addition to "full".
-  repeated string ways = 7;
-  // UI target for configuring this step: direct setting key, settings area name, or slash command.
-  string setting = 8;
-  string area = 9;
-  string slash = 10;
-  reserved 11;
-  reserved "here";
-  // Indicates whether this step supports live verification via Prove.
-  bool proves = 12;
-  Found found = 13;
-  StepScope scope = 14;
-  StepState state = 15;
-  // Indicates whether this step passed live verification since configuration.
-  bool proved = 16;
+// What setup needs from the person now, worked out from the plan and the saved progress.
+enum Attention {
+  // Nothing: setup finished, or no required step needs the person.
+  ATTENTION_UNSPECIFIED = 0;
+  // One required step needs the person while setup is not due. StateResponse.attention_step names it, and taking that step alone is
+  // enough: through the setting its Step.setting names when it has one.
+  ATTENTION_STEP = 1;
+  // The run: setup is due and no run finished, or more than one required step needs the person.
+  ATTENTION_RUN = 2;
 }
 
-// Local detection result for a setup step, inspected without network requests.
+// One setup step a feature contributes.
+message Step {
+  // Step identifier, unique in the profile, used by Mark, Prove and /setup.
+  string id = 1;
+  // Name of the step.
+  string title = 2;
+  // One sentence saying what the step sets up.
+  string about = 3;
+  // Place in the run, lowest first, after the steps marked first.
+  int32 order = 4;
+  // The agent cannot reply until this step is configured.
+  bool needed = 5;
+  // The step comes before every other step.
+  bool first = 6;
+  // Modes that show the step besides full, which shows every step.
+  repeated string ways = 7;
+  // Setting key that configures the step, empty when another place does.
+  string setting = 8;
+  // Settings area that configures the step, such as a section key, empty when another place does.
+  string area = 9;
+  // Slash command, with its verb when it takes one, that configures the step, empty when another place does.
+  string slash = 10;
+  // The step has a live check Prove runs.
+  bool proves = 11;
+  // What the step's inspection found on the server's computer.
+  Found found = 12;
+  // Where the step applies.
+  StepScope scope = 13;
+  // Where the step stands in the run.
+  StepState state = 14;
+  // The step's live check passed for the configuration the step has now.
+  bool proved = 15;
+}
+
+// What a step's inspection found, without any network request.
 message Found {
-  // Indicates whether the step is already configured.
+  // The step is configured.
   bool done = 1;
-  // Indicates the feature is enabled but missing required configuration.
+  // The step's feature is on but misses something it needs.
   bool lacks = 2;
-  // Indicates the step is not applicable in this environment.
+  // The step does not apply on this computer, so the run leaves it out.
   bool absent = 3;
-  // One-line human-readable status summary.
+  // One sentence about what was found.
   string said = 4;
-  // Detected local options applicable to this step.
+  // Choices the inspection found on this computer that the step can use, such as local model servers.
   repeated string offers = 5;
 }
 
-// First-run onboarding progress for a profile.
+// Saved progress of the run in a profile.
 message Progress {
-  // Selected onboarding path: "quick", "full", "blank", or "import" (defaults to "quick" if empty).
+  // Chosen mode as saved: quick, full, blank or import. Empty reads as quick.
   string way = 1;
-  // Last focused step ID.
+  // Step the person last opened.
   string at = 2;
+  // Steps the person skipped.
   repeated string skipped = 3;
-  // Step IDs with visited configuration screens.
+  // Steps the person reviewed in their own settings.
   repeated string gone = 4;
-  // Step IDs that passed live verification since configuration.
+  // Steps whose live check passed for the configuration they have now.
   repeated string proved = 5;
-  // Onboarding start and completion timestamps, or unset if not reached.
+  // When the run started, unset when it never did.
   google.protobuf.Timestamp started = 6;
+  // When the run finished, unset when it did not.
   google.protobuf.Timestamp finished = 7;
 }
 
-message PlanRequest {
-  // Target profile name; defaults to the active profile if empty.
-  string profile = 1;
-}
-
-message PlanResponse {
-  repeated Step steps = 1;
-  Progress progress = 2;
-  // Indicates that Start returned a run already in progress instead of beginning a new one.
-  bool resumed = 3;
-  // Human-readable summary of what the action changed, when it did more than record progress.
-  string said = 4;
-  // Selected onboarding path.
-  string way = 5;
-  // Step ID to show next, or empty when nothing is waiting.
-  string current = 6;
-  // Indicates that setup should open.
-  bool due = 7;
-  // Indicates that no required step is missing.
-  bool ready = 8;
-  // Indicates that setup finished.
-  bool finished = 9;
-  // Required step IDs that still need configuration.
-  repeated string needs = 10;
-  // True if the client runs on the same host as the server.
-  bool here = 11;
-  // Server state revision token.
-  string revision = 12;
-  // Path to the backup file created before resetting settings, if any.
-  string backup_path = 13;
-}
-
-message MarkRequest {
-  string profile = 1;
-  reserved 2;
-  reserved "mark";
-  // Target step ID or selected onboarding path.
+// One mode of the run.
+message Way {
+  // Mode name Mark and Start take: quick, full, blank or import.
+  string id = 1;
+  // Name of the mode.
+  string title = 2;
+  // What the mode shows and does, one sentence without a final period.
   string about = 3;
-  MarkAction action = 4;
 }
 
+// Asks for the plan of a profile.
+message PlanRequest {
+  // Target profile: the window's profile, else the server's active profile, when empty.
+  string profile = 1;
+  // Step a client stands on, so PlanResponse.next names the step after it. Empty names the first step that waits.
+  string after = 2;
+}
+
+// The run as the caller may see it.
+message PlanResponse {
+  // Every step the caller may see, in the order of the run.
+  repeated Step steps = 1;
+  // Saved progress of the run.
+  Progress progress = 2;
+  // Start returned a run already in progress instead of beginning one.
+  bool resumed = 3;
+  // One sentence about what the action changed, when it did more than record progress.
+  string said = 4;
+  // Chosen mode: quick, full, blank or import.
+  string way = 5;
+  // Step the run shows now, empty when nothing waits.
+  string current = 6;
+  // Setup is due for the caller: a run is in progress, a required step is not configured, or no run was ever started or finished and
+  // the operating system user never used icebath on the server's computer.
+  bool due = 7;
+  // No required step is missing, so the agent can reply.
+  bool ready = 8;
+  // The run finished and nothing waits.
+  bool finished = 9;
+  // Required steps that are not configured.
+  repeated string needs = 10;
+  // The caller runs on the server's computer and is connected for the whole settings folder, so it sees and takes the steps that
+  // apply to that computer and is shown file paths there.
+  bool here = 11;
+  // Digest of the progress and of every step's state, which Watch messages carry too, so a client knows when to ask again.
+  string revision = 12;
+  // Copy of the settings file Reset or ApplyBlank made, given to a caller on the server's computer, empty otherwise.
+  string backup_path = 13;
+  // Step the chosen mode starts with: the blank-slate step for blank, the import step for import, empty for the other modes.
+  string way_step = 14;
+  // Next step that waits after PlanRequest.after, wrapping around, then the next configured step whose live check has not passed,
+  // empty when nothing is left.
+  string next = 15;
+  // Every mode, in the order a client offers them.
+  repeated Way ways = 16;
+}
+
+// Records one action of the run.
+message MarkRequest {
+  // Target profile: the window's profile, else the server's active profile, when empty.
+  string profile = 1;
+  // Step the action concerns, or the chosen mode for MARK_ACTION_WAY. Empty for the actions of the whole run.
+  string about = 2;
+  // What the person did.
+  MarkAction action = 3;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 4;
+}
+
+// Asks for the live check of a step.
 message ProveRequest {
+  // Target profile: the window's profile, else the server's active profile, when empty.
   string profile = 1;
-  // Target step ID to verify.
+  // Step whose check runs.
   string step = 2;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 3;
 }
 
+// Outcome of a step's live check.
 message ProveResponse {
+  // The check passed.
   bool worked = 1;
-  // Human-readable verification result summary.
+  // One or two sentences about what the check saw.
   string said = 2;
 }
 
+// Asks to restore default settings and start the run over.
 message ResetRequest {
+  // Target profile: the window's profile, else the server's active profile, when empty.
   string profile = 1;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 2;
 }
 
+// Asks what the blank slate would turn off.
 message PreviewBlankRequest {
+  // Target profile: the window's profile, else the server's active profile, when empty.
   string profile = 1;
 }
 
+// Asks to turn off every optional feature the blank slate lists.
 message ApplyBlankRequest {
+  // Target profile: the window's profile, else the server's active profile, when empty.
   string profile = 1;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 2;
 }
 
+// What the blank slate turns off.
 message BlankResponse {
-  // Settings affected by the blank-slate preset and whether each is already off.
+  // Every feature the blank slate turns off, and whether each already is.
   repeated Blanked blanks = 1;
-  // Summary of applied changes for ApplyBlank.
+  // Sentences about what ApplyBlank changed, empty for PreviewBlank.
   string said = 2;
-  // True if the client runs on the same host as the server.
+  // The caller runs on the server's computer and is connected for the whole settings folder.
   bool here = 3;
-  // Path to the backup file created before applying the preset, if any.
+  // Copy of the settings file ApplyBlank made, given to a caller on the server's computer, empty otherwise.
   string backup_path = 4;
 }
 
+// Asks whether setup is due.
 message StateRequest {
-  // Target profile name; defaults to the calling window's profile if empty.
+  // Target profile: the window's profile, else the server's active profile, when empty.
   string profile = 1;
 }
 
-// First-run state for a profile, cheap to ask on every launch.
+// First-run state of a profile for the caller, cheap to ask on every launch.
 message StateResponse {
+  // Profile the state is about.
   string profile = 1;
-  // Indicates that setup should open: a run is in progress, a required step is not configured, or no run was ever started or finished
-  // and this OS user has never used icebath on this computer.
+  // Setup is due for the caller: a run is in progress, a required step is not configured, or no run was ever started or finished and
+  // the operating system user never used icebath on the server's computer.
   bool due = 2;
-  // Indicates that no required step is missing, so the agent can reply.
+  // No required step is missing, so the agent can reply.
   bool ready = 3;
-  // Indicates that the calling window proved it is the desktop app on this machine.
+  // The calling window proved it is the desktop app on the server's computer.
   bool desktop_local = 4;
-  // Step ID the run should show next, or empty when nothing is waiting.
+  // Step the run shows now, empty when nothing waits.
   string current = 5;
-  // Selected setup mode.
+  // Chosen mode: quick, full, blank or import.
   string way = 6;
+  // When the run started, unset when it never did.
   google.protobuf.Timestamp started = 7;
+  // When the run finished, unset when it did not.
   google.protobuf.Timestamp finished = 8;
-  // Set on a Watch message when a run just ended: "finished", "skipped", or "replaced".
+  // Set on a Watch message when a run just ended: "finished", "skipped", or "replaced" when another window started it over.
   string ended = 9;
-  // True if the client runs on the same host as the server.
+  // The caller runs on the server's computer and is connected for the whole settings folder.
   bool here = 10;
-  // Server state revision token.
+  // Digest of the progress and of every step's state, equal to PlanResponse.revision for the same state.
   string revision = 11;
+  // What setup needs from the person now.
+  Attention attention = 12;
+  // The one required step to take alone when attention is ATTENTION_STEP, empty otherwise.
+  string attention_step = 13;
 }
 
+// Asks to begin or resume the run.
 message StartRequest {
+  // Target profile: the window's profile, else the server's active profile, when empty.
   string profile = 1;
-  // The client's once-per-launch start: a run left open when the app closed starts over instead of resuming.
+  // The client's start at its own launch: a run left open when the client last closed starts over instead of resuming, unless another
+  // window is watching it.
   bool fresh_launch = 2;
   // Starts a new run even when one is open or finished, replacing it.
   bool rerun = 3;
-  // Setup mode to choose for the run, or empty to keep the current mode.
+  // Mode to choose for the run, or empty to keep the chosen mode.
   string way = 4;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 5;
 }
 
+// Asks to end the open run.
 message SkipRequest {
+  // Target profile: the window's profile, else the server's active profile, when empty.
   string profile = 1;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 2;
 }
 
+// Outcome of ending the run.
 message SkipResponse {
-  // Indicates that a run was open and is now ended.
+  // A run was open or due and is now ended. False when nothing changed.
   bool skipped = 1;
-  reserved 2, 3;
-  reserved "steps", "progress";
-  PlanResponse plan = 4;
+  // The run after the change.
+  PlanResponse plan = 2;
 }
 
+// Asks to follow the first-run state.
 message WatchRequest {
+  // Target profile: the window's profile, else the server's active profile, when empty.
   string profile = 1;
 }
 
-// Single setting disabled by the blank-slate preset.
+// One feature the blank slate turns off.
 message Blanked {
-  // Configuration setting key.
+  // Setting key the blank slate writes, empty when it changes something else, such as a marker file.
   string key = 1;
-  // Human-readable feature title, such as "Memory".
+  // Name of the feature, such as "Memory".
   string title = 2;
-  // Target state phrase, such as "off".
+  // State the blank slate leaves it in, such as "off".
   string said = 3;
-  // Indicates whether the setting already has this target value.
+  // The feature already is in that state.
   bool already = 4;
-  // Step ID associated with this setting.
+  // Identifier of the entry: the setting key, or a name of its own when no setting is written.
   string id = 5;
 }

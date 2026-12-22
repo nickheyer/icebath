@@ -182,9 +182,9 @@ func download(ctx context.Context, cfg *config.Config, address string) ([]byte, 
 		}
 		switch scheme := strings.ToLower(parsed.Scheme); {
 		case scheme == "":
-			return nil, "", refused("kanban_attach_url: missing URL scheme; only http and https are allowed")
+			return nil, "", refused("kanban_attach_url: missing URL scheme. Only http and https are allowed")
 		case scheme != "http" && scheme != "https":
-			return nil, "", refused(fmt.Sprintf("kanban_attach_url: unsupported URL scheme %s; only http and https are allowed", scheme))
+			return nil, "", refused(fmt.Sprintf("kanban_attach_url: unsupported URL scheme %s. Only http and https are allowed", scheme))
 		case !web.SafeURL(cfg, current):
 			return nil, "", refused("kanban_attach_url: URL blocked by SSRF protection (private/internal address): " + current)
 		}

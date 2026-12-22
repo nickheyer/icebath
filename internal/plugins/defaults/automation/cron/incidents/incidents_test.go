@@ -51,7 +51,7 @@ func TestIncidentsCloseOnARunThatWentWellOrAnAck(t *testing.T) {
 	}
 	resolved := b.Recovered("nightly", start.Add(time.Hour))
 	if len(resolved) != 1 || resolved[0] != i || i.State != Resolved || acked.State != Closed {
-		t.Fatalf("Recovered returned %v; acked state = %s", resolved, acked.State)
+		t.Fatalf("Recovered returned %v, acked state = %s", resolved, acked.State)
 	}
 	if i.Due(start.Add(2*time.Hour), 0) || acked.Due(start.Add(2*time.Hour), 0) {
 		t.Fatal("closed or resolved incident should not be due")
@@ -64,6 +64,44 @@ func TestIncidentsCloseOnARunThatWentWellOrAnAck(t *testing.T) {
 	silent, fresh := b.Failed("nightly", "quota exceeded", "", start.Add(3*time.Hour), nil)
 	if fresh || silent.State != Closed || silent.Due(start.Add(30*time.Hour), time.Hour) || b.Told(silent.ID, start) {
 		t.Fatalf("acknowledged incident after new failure = %+v", silent)
+	}
+}
+
+// TestAckClosesOnlyOpenIncidents verifies that an acknowledgement closes a detected or alerted incident, and is refused for a resolved
+// or an already closed one, which keep their state and times.
+func TestAckClosesOnlyOpenIncidents(t *testing.T) {
+	b := &Book{}
+	detected, _ := b.Failed("nightly", "timed out waiting for the model", "", start, nil)
+	alerted, _ := b.Failed("nightly", "quota exceeded", "", start, nil)
+	b.Told(alerted.ID, start)
+	resolved, _ := b.Failed("hourly", "401 Unauthorized", "", start, nil)
+	b.Recovered("hourly", start.Add(time.Minute))
+	closed, _ := b.Failed("weekly", "script exited 2", "", start, nil)
+	b.Ack(closed.ID, start.Add(time.Minute))
+	acked := start.Add(time.Hour)
+	for _, i := range []*Incident{detected, alerted} {
+		if !b.Ack(i.ID, acked) || i.State != Closed || !i.Acked.Equal(acked) || !i.Closed.Equal(acked) {
+			t.Errorf("acknowledging open incident %s = %+v, want it closed at %v", i.ID, i, acked)
+		}
+	}
+	for _, c := range []struct {
+		incident      *Incident
+		state         string
+		acked, closed time.Time
+	}{
+		{resolved, Resolved, time.Time{}, start.Add(time.Minute)},
+		{closed, Closed, start.Add(time.Minute), start.Add(time.Minute)},
+	} {
+		if b.Ack(c.incident.ID, acked) {
+			t.Errorf("acknowledging %s incident %s succeeded, want it refused", c.state, c.incident.ID)
+		}
+		if c.incident.State != c.state || !c.incident.Acked.Equal(c.acked) || !c.incident.Closed.Equal(c.closed) {
+			t.Errorf("refused acknowledgement changed incident %s to %+v, want state %s, acked %v, closed %v", c.incident.ID, c.incident,
+				c.state, c.acked, c.closed)
+		}
+	}
+	if b.Ack("missing_000000000000", acked) {
+		t.Error("acknowledging a missing incident succeeded")
 	}
 }
 

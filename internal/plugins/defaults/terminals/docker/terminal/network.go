@@ -407,7 +407,7 @@ func (r *registrant) prepareEgress(ctx context.Context, docker engine, o *option
 	}
 	if !relayed {
 		if !tcpReachable(gw, proxy.Port) {
-			return egressTarget{}, fmt.Errorf("The key proxy is not listening on the %s network gateway %s:%d. Re-run proxy setup and restart the proxy in /proxy.",
+			return egressTarget{}, fmt.Errorf("The key proxy is not listening on the %s network gateway %s:%d. Run /egress setup, then /egress restart.",
 				egressNetwork, gw, proxy.Port)
 		}
 		return egressTarget{network: egressNetwork, host: gw}, nil
@@ -421,14 +421,14 @@ func (r *registrant) prepareEgress(ctx context.Context, docker engine, o *option
 	}
 	return egressTarget{}, fmt.Errorf("Key proxy requires the proxy-only network forwarder, but it could not start: %w. The %s gateway %s is not an "+
 		"address of this computer, as with a rootless or remote engine, so sandboxes can reach the key proxy only through the engine's "+
-		"host alias. Use Docker or Podman running as root, or Docker Desktop, or turn off Required in /proxy to start sandboxes without the "+
-		"proxy.", err, egressNetwork, gw)
+		"host alias. Use Docker or Podman running as root, or Docker Desktop, or turn off proxy.enforce_on_docker in /settings to start "+
+		"sandboxes without the proxy.", err, egressNetwork, gw)
 }
 
 // hostTarget returns how a sandbox outside the proxy-only network reaches the key proxy: host.docker.internal mapped to the host gateway on
 // Docker, or host.containers.internal, which Podman defines itself. On native Linux, where the proxy listens on the engine's default bridge
 // gateway, reachable is false, with a warning logged, when the proxy does not answer there, so the sandbox starts without the proxy as
-// Required off allows. A sandbox without network access needs no check.
+// proxy.enforce_on_docker off allows. A sandbox without network access needs no check.
 func (r *registrant) hostTarget(ctx context.Context, docker engine, proxy terminal.Proxy, network bool) (target egressTarget, reachable bool) {
 	target = egressTarget{host: "host.docker.internal", hosts: []string{"--add-host", "host.docker.internal:host-gateway"}}
 	if docker.podman() {
@@ -444,8 +444,8 @@ func (r *registrant) hostTarget(ctx context.Context, docker engine, proxy termin
 	}
 	if !local || !tcpReachable(gateway, proxy.Port) {
 		log.Warn().Str("gateway", gateway).Int("port", proxy.Port).Msg("The key proxy is not listening on the default bridge gateway of the " +
-			"container engine, where Docker sandboxes look for it. The sandbox starts without the proxy (enforce_on_docker=false). Re-run " +
-			"proxy setup in /proxy so the proxy listens there.")
+			"container engine, where Docker sandboxes look for it. The sandbox starts without the proxy (enforce_on_docker=false). Run " +
+			"/egress setup so the proxy listens there.")
 		return egressTarget{}, false
 	}
 	return target, true

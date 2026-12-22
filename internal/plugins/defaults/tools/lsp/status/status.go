@@ -12,10 +12,8 @@ type report struct {
 	manager *tools.Manager
 }
 
-func Register(registry *status.Registry, manager *tools.Manager) status.Registrant {
-	told := report{manager: manager}
-	registry.Register(told)
-	return told
+func Register(registry *status.Registry, manager *tools.Manager) {
+	registry.Register(report{manager: manager})
 }
 
 // Sections returns detailed language server status rows for non-brief status reports.
@@ -51,7 +49,7 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 		}
 		if len(read.Skipped) > 0 {
 			row.Rows = append(row.Rows, status.Row{Label: "Not trusted", Value: strs.And(read.Skipped), Mark: status.Warn,
-				Notes: []string{"Code in these folders is skipped until trusted in /lsp."}})
+				Notes: []string{"Code in these folders is skipped until you run /lsp trust."}})
 		}
 	}
 	return []status.Section{{Name: status.Tools, Rows: []status.Row{row}}}

@@ -20,6 +20,9 @@ type Picker struct {
 	Sole bool
 	// Choices lists the choices for one question, or is nil to list the options and names the setting declares
 	Choices func(ctx context.Context, cfg *Config, asked PickerQuery) (PickerResult, error)
+	// Beside returns the keys of the other settings a choice sets together with the setting at key, such as the model and the account a
+	// provider choice brings, or nil when the kind sets no other keys. A client saves, resets and shows them with that setting.
+	Beside func(key string) []string
 }
 
 // PickerQuery is one question put to a picker.
@@ -43,6 +46,9 @@ type PickerOption struct {
 	Badge string
 	// Unavailable marks a choice that is listed but cannot be used yet
 	Unavailable bool
+	// Sets holds, for a choice of a picker that sets other settings beside its own (Picker.Beside), the value each of those keys takes
+	// with this choice, such as the provider a model belongs to. Nil when the choice sets nothing else.
+	Sets map[string]any
 }
 
 // PickerResult is a picker's answer to one question.
@@ -71,7 +77,7 @@ func (s Setting) Declared(cfg *Config) ([]PickerOption, bool) {
 	}
 	out := make([]PickerOption, len(listed))
 	for i, option := range listed {
-		out[i] = PickerOption{Value: option.Value, Title: option.Title, About: option.About}
+		out[i] = PickerOption{Value: option.Value, Title: option.Title, About: option.About, Group: option.Group}
 	}
 	return out, bound.Options != nil
 }

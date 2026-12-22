@@ -12,24 +12,25 @@ License: MIT
 LicenseUrl: https://github.com/nickheyer/icebath/blob/@TAG@/LICENSE
 Copyright: "@COPYRIGHT@"
 CopyrightUrl: https://github.com/nickheyer/icebath/blob/@TAG@/LICENSE
-ShortDescription: A tiling agentic harness and netrunner toolkit
+ShortDescription: A headless agentic harness and netrunner toolkit
 Description: |-
-  A tiling agentic harness and netrunner toolkit for a deep dive beyond the blackwall.
-  icebath runs coding and research agents in tiled terminal windows, exposes them to chat apps and external clients, and stores
-  their sessions, schedules, and memory locally.
+  A headless agentic harness and netrunner toolkit for a deep dive beyond the blackwall.
+  icebath is a server that runs coding and research agents, connects them to chat apps, serves them to client programs over typed
+  Connect RPCs, and stores their sessions, schedules, and memory locally.
 Moniker: icebath
 Tags:
   - agent
   - ai
-  - cli
   - coding-agent
   - llm
-  - terminal
-  - tui
+  - server
 ReleaseNotesUrl: https://github.com/nickheyer/icebath/releases/tag/@TAG@
 InstallationNotes: |-
-  Run icebath in a new terminal; the first run configures a model.
-  User data (settings, sessions, and keys) persists after WinGet uninstalls the package. Run /uninstall inside icebath to remove it.
+  Run icebath in a new shell to start the icebath server. It takes no arguments and listens on 127.0.0.1:7433 unless its
+  server.address setting says otherwise. Connect your icebath client to it and choose a model. To keep it running in the
+  background, send /service install --start from a client on this computer.
+  User data (settings, sessions, and keys) stays after WinGet uninstalls the package. To remove it too, send /uninstall data
+  from your icebath client before uninstalling.
 Documentations:
   - DocumentLabel: Site
     DocumentUrl: https://icebath.app

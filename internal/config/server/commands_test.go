@@ -11,7 +11,6 @@ import (
 	"testing"
 	"time"
 
-	"connectrpc.com/connect/v2"
 	"go.yaml.in/yaml/v3"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
@@ -510,10 +509,10 @@ func TestListAndGetPlaceSettings(t *testing.T) {
 	cfg := config.New(dir)
 	cfg.Register(config.Sections{
 		{
-			Key:     "vault",
-			Title:   "Vault",
-			Clients: []string{config.ClientTUI, config.ClientWebapp},
-			Scope:   config.ScopeClient,
+			Key:    "vault",
+			Title:  "Vault",
+			Global: true,
+			Scope:  config.ScopeGlobal,
 			Domain: &config.Domain{Domain: "vault", Service: "icebath.vault.v1.VaultService", RPCs: []string{"List", "MoveKey"},
 				Resource: "primary", Label: "Autofill vault"},
 			Settings: []config.Setting{
@@ -536,7 +535,7 @@ func TestListAndGetPlaceSettings(t *testing.T) {
 					Entry: &config.Entry{
 						Noun: "route",
 						Fields: []config.Setting{
-							{Key: "model", Title: "Model", Default: "", Picks: "model:vendor-a", Clients: []string{config.ClientTUI}},
+							{Key: "model", Title: "Model", Default: "", Picks: "model:vendor-a"},
 							{Key: "plain", Title: "Plain", Default: "", Picks: "unowned"},
 							{Key: "steps", Title: "Steps", Default: map[string]any{}, Entry: &config.Entry{Noun: "step", Fields: []config.Setting{
 								{Key: "tool", Title: "Tool", Default: "", Picks: "model"},
@@ -567,8 +566,7 @@ func TestListAndGetPlaceSettings(t *testing.T) {
 		sections[section.GetKey()] = section
 	}
 	// A section holding a setting that ConfigService.Set edits says so on its domain.
-	if vault := sections["vault"]; vault == nil || !slices.Equal(vault.GetClients(), []string{config.ClientTUI, config.ClientWebapp}) ||
-		vault.GetScope() != configv1.Scope_SCOPE_CLIENT || vault.GetDomain().GetDomain() != "vault" ||
+	if vault := sections["vault"]; vault == nil || vault.GetScope() != configv1.Scope_SCOPE_GLOBAL || vault.GetDomain().GetDomain() != "vault" ||
 		vault.GetDomain().GetResource() != "primary" || !vault.GetDomain().GetConfigWrite() {
 		t.Fatalf("vault section = %+v", vault)
 	}
@@ -576,10 +574,9 @@ func TestListAndGetPlaceSettings(t *testing.T) {
 	for _, setting := range listed.GetSettings() {
 		settings[setting.GetKey()] = setting
 	}
-	// A plain setting in a managed section points at the domain and stays editable through ConfigService.Set.
+	// A plain setting in a managed section points at the domain, takes the section's scope and stays editable through ConfigService.Set.
 	if storage := settings["vault.storage"]; storage == nil || len(storage.GetOptions()) != 0 || storage.GetCustom() ||
-		storage.GetDomain().GetDomain() != "vault" || !storage.GetDomain().GetConfigWrite() ||
-		!slices.Equal(storage.GetClients(), []string{config.ClientTUI, config.ClientWebapp}) || storage.GetScope() != configv1.Scope_SCOPE_CLIENT {
+		storage.GetDomain().GetDomain() != "vault" || !storage.GetDomain().GetConfigWrite() || storage.GetScope() != configv1.Scope_SCOPE_GLOBAL {
 		t.Fatalf("vault.storage = %+v", storage)
 	}
 	// A custom table belongs to its domain alone, and its fields stay plain settings that point at the same domain.
@@ -589,8 +586,7 @@ func TestListAndGetPlaceSettings(t *testing.T) {
 	}
 	model := settings["routes.items.fast.model"]
 	if model == nil || model.GetEntryOf() != "routes.items" || model.GetCustom() || model.GetDomain().GetDomain() != "routes" ||
-		!model.GetDomain().GetConfigWrite() || !slices.Equal(model.GetClients(), []string{config.ClientTUI}) ||
-		model.GetScope() != configv1.Scope_SCOPE_CLIENT {
+		!model.GetDomain().GetConfigWrite() || model.GetScope() != configv1.Scope_SCOPE_PROFILE {
 		t.Fatalf("routes.items.fast.model = %+v", model)
 	}
 	// The owner of a picker kind decides how it is presented, and a kind nobody owns takes typed values from the server.
@@ -617,24 +613,23 @@ func TestListAndGetPlaceSettings(t *testing.T) {
 		t.Fatalf("Get(routes.items.fast.model): %v", err)
 	}
 	if field := got.GetSetting(); field.GetCustom() || field.GetDomain().GetDomain() != "routes" || !field.GetDomain().GetConfigWrite() ||
-		!slices.Equal(field.GetClients(), []string{config.ClientTUI}) || field.GetScope() != configv1.Scope_SCOPE_CLIENT ||
+		field.GetScope() != configv1.Scope_SCOPE_PROFILE ||
 		field.GetPicker().GetLocality() != configv1.PickerLocality_PICKER_LOCALITY_CLIENT_PREFERRED {
 		t.Fatalf("Get(routes.items.fast.model) = %+v", field)
 	}
 }
 
-func TestListClientFilteringAndShapeCacheRetention(t *testing.T) {
+func TestListKeepsAndSweepsTheShapeCache(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv(config.ManagedDirEnv, filepath.Join(dir, "managed"))
 	t.Setenv(config.ManagedSystemEnv, "")
 	cfg := config.New(dir)
 	cfg.Register(config.Sections{
 		{
-			Key:     "app",
-			Global:  true,
-			Title:   "Keyboard",
-			Into:    config.GeneralKey,
-			Clients: []string{config.ClientTUI},
+			Key:    "app",
+			Global: true,
+			Title:  "Keyboard",
+			Into:   config.GeneralKey,
 			Settings: []config.Setting{
 				{Key: "app.vim", Title: "Vi keys", Default: false},
 			},
@@ -646,7 +641,7 @@ func TestListClientFilteringAndShapeCacheRetention(t *testing.T) {
 			Title:  "App behavior",
 			Settings: []config.Setting{
 				{Key: "app.window.startup_wait", Title: "Startup wait", Default: 30 * time.Second, Scope: config.ScopeGlobal},
-				{Key: "app.window.copy", Title: "Copy", Default: true, Clients: []string{config.ClientTUI}},
+				{Key: "app.window.copy", Title: "Copy", Default: true},
 			},
 		},
 		{
@@ -686,9 +681,8 @@ func TestListClientFilteringAndShapeCacheRetention(t *testing.T) {
 			},
 		},
 		{
-			Key:     "cli_only",
-			Title:   "CLI",
-			Clients: []string{config.ClientCLI},
+			Key:   "cli_only",
+			Title: "CLI",
 			Settings: []config.Setting{
 				{Key: "cli_only.markup", Title: "Markup", Default: true},
 			},
@@ -705,7 +699,7 @@ func TestListClientFilteringAndShapeCacheRetention(t *testing.T) {
 						Noun: "entry",
 						Fields: []config.Setting{
 							{Key: "name", Title: "Name", Default: ""},
-							{Key: "glyph", Title: "Glyph", Default: "", Clients: []string{config.ClientTUI}},
+							{Key: "glyph", Title: "Glyph", Default: ""},
 						},
 					},
 				},
@@ -723,11 +717,6 @@ func TestListClientFilteringAndShapeCacheRetention(t *testing.T) {
 	}
 	s, ctx := &service{config: cfg, providers: &provider.Registry{}}, context.Background()
 
-	// Unknown client fails with CodeInvalidArgument.
-	if _, err := s.List(ctx, &configv1.ListRequest{Client: "watch"}); err == nil || connect.CodeOf(err) != connect.CodeInvalidArgument {
-		t.Fatalf("unknown client error = %v, want CodeInvalidArgument", err)
-	}
-
 	// Full listing populates the shape cache for all settings.
 	fullResp, err := s.List(ctx, &configv1.ListRequest{Entries: true})
 	if err != nil {
@@ -742,61 +731,63 @@ func TestListClientFilteringAndShapeCacheRetention(t *testing.T) {
 	hasCLIBefore := s.shapes.kept["cli_only.markup"] != nil
 	s.shapes.mu.Unlock()
 	if !hasVimBefore || !hasCLIBefore {
-		t.Fatalf("full List did not cache TUI/CLI shapes: vim=%v cli=%v", hasVimBefore, hasCLIBefore)
+		t.Fatalf("full List did not cache the shapes: vim=%v cli=%v", hasVimBefore, hasCLIBefore)
 	}
 
-	// A client-filtered List keeps universal settings, prunes TUI and CLI sections, retains transitive Parent and Into targets, and skips sweep.
-	webResp, err := s.List(ctx, &configv1.ListRequest{Client: config.ClientWebapp, Entries: true})
-	if err != nil {
-		t.Fatalf("webapp List: %v", err)
-	}
+	// The listing holds every section, sections that fold into another and sections under others included, and leaves out a setting
+	// another setting's value hides.
 	secSet := map[string]bool{}
-	for _, sec := range webResp.GetSections() {
+	for _, sec := range fullResp.GetSections() {
 		secSet[sec.GetKey()] = true
 	}
-	// A section whose settings are for the client stays while they are hidden, as it does in a full listing.
-	if listed := slices.ContainsFunc(webResp.GetSettings(), func(setting *configv1.Setting) bool {
+	if listed := slices.ContainsFunc(fullResp.GetSettings(), func(setting *configv1.Setting) bool {
 		return setting.GetKey() == "gated.detail"
 	}); listed {
-		t.Error("webapp settings list gated.detail while extra.opt hides it")
+		t.Error("settings list gated.detail while extra.opt hides it")
 	}
-	for _, want := range []string{"app.window", "tree", "tree.mid", "tree.mid.leaf", "target", "extra", "mixed_table", "gated"} {
+	for _, want := range []string{"app", "app.window", "tree", "tree.mid", "tree.mid.leaf", "target", "extra", "mixed_table", "gated", "cli_only"} {
 		if !secSet[want] {
-			t.Errorf("webapp sections missing %q: %v", want, secSet)
-		}
-	}
-	for _, unwanted := range []string{"app", "cli_only"} {
-		if secSet[unwanted] {
-			t.Errorf("webapp sections should prune %q: %v", unwanted, secSet)
+			t.Errorf("sections missing %q: %v", want, secSet)
 		}
 	}
 	setSet := map[string]*configv1.Setting{}
-	for _, st := range webResp.GetSettings() {
+	for _, st := range fullResp.GetSettings() {
 		setSet[st.GetKey()] = st
 	}
-	for _, want := range []string{"app.window.startup_wait", "tree.mid.leaf.flag", "extra.opt", "mixed_table.entries.one.name"} {
+	for _, want := range []string{"app.vim", "app.window.startup_wait", "app.window.copy", "tree.mid.leaf.flag", "extra.opt", "cli_only.markup",
+		"mixed_table.entries.one.name", "mixed_table.entries.one.glyph"} {
 		if setSet[want] == nil {
-			t.Errorf("webapp settings missing %q", want)
+			t.Errorf("settings missing %q", want)
 		}
 	}
-	for _, unwanted := range []string{"app.vim", "app.window.copy", "cli_only.markup", "mixed_table.entries.one.glyph"} {
-		if setSet[unwanted] != nil {
-			t.Errorf("webapp settings should exclude %q", unwanted)
-		}
-	}
-	if tableMsg := setSet["mixed_table.entries"]; tableMsg == nil || len(tableMsg.GetEntry().GetFields()) != 1 ||
-		tableMsg.GetEntry().GetFields()[0].GetKey() != "name" {
-		t.Fatalf("webapp table entry fields = %+v, want only name", tableMsg.GetEntry().GetFields())
+	if tableMsg := setSet["mixed_table.entries"]; tableMsg == nil || len(tableMsg.GetEntry().GetFields()) != 2 {
+		t.Fatalf("table entry fields = %+v, want name and glyph", tableMsg.GetEntry().GetFields())
 	}
 
-	// Shape cache generation and TUI/CLI cached shapes remain untouched after client-filtered List.
+	// Get reads through the cache without starting a listing, so the generation and the cached shapes stay as they are.
+	if _, err := s.Get(ctx, &configv1.GetRequest{Key: "app.vim"}); err != nil {
+		t.Fatalf("Get(app.vim): %v", err)
+	}
 	s.shapes.mu.Lock()
 	listingsAfter := s.shapes.listings
 	hasVimAfter := s.shapes.kept["app.vim"] != nil
 	hasCLIAfter := s.shapes.kept["cli_only.markup"] != nil
 	s.shapes.mu.Unlock()
 	if listingsAfter != listingsBefore || !hasVimAfter || !hasCLIAfter {
-		t.Fatalf("filtered List mutated shape cache: listings %d->%d, vim=%v, cli=%v",
-			listingsBefore, listingsAfter, hasVimAfter, hasCLIAfter)
+		t.Fatalf("Get changed the shape cache: listings %d->%d, vim=%v, cli=%v", listingsBefore, listingsAfter, hasVimAfter, hasCLIAfter)
+	}
+
+	// A full listing sweeps the shape of a place no listing shows any more and keeps the ones it shows.
+	s.shapes.keep("gone.place", &kept{})
+	if _, err := s.List(ctx, &configv1.ListRequest{Entries: true}); err != nil {
+		t.Fatalf("second List: %v", err)
+	}
+	s.shapes.mu.Lock()
+	gone := s.shapes.kept["gone.place"] != nil
+	vim := s.shapes.kept["app.vim"] != nil
+	listingsSwept := s.shapes.listings
+	s.shapes.mu.Unlock()
+	if gone || !vim || listingsSwept != listingsBefore+1 {
+		t.Fatalf("second List kept gone.place=%v, app.vim=%v, listings %d->%d", gone, vim, listingsBefore, listingsSwept)
 	}
 }

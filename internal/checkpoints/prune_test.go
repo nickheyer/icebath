@@ -80,3 +80,62 @@ func TestTrimWithNothingPendingCollectsNoGarbage(t *testing.T) {
 		t.Fatalf("checkpoints = %q, want the oldest %s dropped to bring the store toward its limit", kept, oldest)
 	}
 }
+
+// TestPruneDeletesAGoneFolderOnlyWhenConfirmed saves checkpoints for two projects and deletes the folder of one, then checks that a
+// prune keeps that project and lists it as missing, that a dry run confirming it deletes nothing but reports it, and that a prune
+// confirming it deletes that project alone.
+func TestPruneDeletesAGoneFolderOnlyWhenConfirmed(t *testing.T) {
+	s, wd := fresh(t)
+	put(t, filepath.Join(wd, "a.txt"), "kept")
+	checkpoint(t, s, wd, "kept project")
+	other := filepath.Join(filepath.Dir(wd), "other")
+	put(t, filepath.Join(other, "b.txt"), "gone")
+	checkpoint(t, s, other, "gone project")
+	if err := os.RemoveAll(other); err != nil {
+		t.Fatal(err)
+	}
+	projects := func() map[string]bool {
+		t.Helper()
+		out := map[string]bool{}
+		for _, project := range s.Status(t.Context()).Projects {
+			out[project.Hash] = project.Exists
+		}
+		return out
+	}
+	hash := ""
+	for found, exists := range projects() {
+		if !exists {
+			hash = found
+		}
+	}
+	if hash == "" {
+		t.Fatal("Status lists no project whose folder is gone")
+	}
+	pruned, err := s.Prune(PruneOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pruned.Orphans != 0 || len(pruned.Missing) != 1 || pruned.Missing[0].Hash != hash || len(projects()) != 2 {
+		t.Fatalf("Prune() = %+v, want the project whose folder is gone kept and listed as missing", pruned)
+	}
+	planned, err := s.Prune(PruneOptions{Confirmed: map[string]bool{hash: true}, DryRun: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if planned.Orphans != 1 || len(planned.Deleted) != 1 || planned.Deleted[0].Hash != hash || len(projects()) != 2 {
+		t.Fatalf("Prune(dry run) = %+v, want the confirmed project reported and nothing deleted", planned)
+	}
+	done, err := s.Prune(PruneOptions{Confirmed: map[string]bool{hash: true}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	left := projects()
+	if done.Orphans != 1 || len(done.Missing) != 0 || len(left) != 1 || left[hash] {
+		t.Fatalf("Prune(confirmed) = %+v leaving %v, want the confirmed project deleted and the other kept", done, left)
+	}
+	for _, exists := range left {
+		if !exists {
+			t.Errorf("Prune(confirmed) kept a project whose folder is gone: %v", left)
+		}
+	}
+}

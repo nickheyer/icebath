@@ -92,7 +92,7 @@ func (r registrant) doctor(cfg *config.Config, _ string, _ bool) ([]terminal.Che
 	if err != nil {
 		fix := "Install Bash so it is on your PATH."
 		if windows {
-			fix = "Install Git in /programs, or install Git for Windows."
+			fix = "Install Git with /programs install git, or install Git for Windows."
 		}
 		return []terminal.Check{{Label: "Bash", State: "Not found", Detail: "Bash is missing, which icebath requires to run commands.",
 			Fix: fix}}, missingBash(err)
@@ -559,7 +559,7 @@ func msysToWindows(path string) string {
 // errMissingBash explains that no usable Bash was found and how to install one.
 func errMissingBash() error {
 	if windows {
-		return errors.New("Bash is missing, which icebath requires to run commands. Install Git in /programs or install Git for Windows.")
+		return errors.New("Bash is missing, which icebath requires to run commands. Install Git with /programs install git, or install Git for Windows.")
 	}
 	return errors.New("Bash is missing, which icebath requires to run commands. Install Bash so it is on your PATH.")
 }

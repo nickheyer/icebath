@@ -83,13 +83,14 @@ func sideTaskID(kind string) string {
 }
 
 // sided sends the answer of side work to the watchers of r as a side event, kept in the session's event sequence so a client that
-// reconnects receives it again, and notes it in the session when note is not empty.
-func (a *Agent) sided(r *run, result *agentv1.SideResult, note string) {
+// reconnects receives it again, and notes it in the session as the answer of the command line that asked for it when line is not
+// empty.
+func (a *Agent) sided(r *run, result *agentv1.SideResult, line string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.publish(&agentv1.WatchResponse{Event: &agentv1.WatchResponse_Side{Side: result}})
-	if note != "" {
-		a.notify(r, note)
+	if line != "" {
+		a.answered(r, line, result.GetText(), result.GetFailed())
 	}
 }
 
@@ -106,40 +107,47 @@ func (r *run) frozen() (map[string]any, []string) {
 }
 
 // Btw asks a side question about the session for a client that may write to it, and answers at once with the task ID the answer
-// carries when it arrives.
+// carries when it arrives. A request sent again with the same request ID gets the first task ID and asks nothing twice.
 func (s *service) Btw(ctx context.Context, request *agentv1.BtwRequest) (*agentv1.BtwResponse, error) {
 	text := strings.TrimSpace(pasted.Sanitize(request.GetText()))
 	if text == "" {
 		return nil, connect.NewError(connect.CodeInvalidArgument, "Type the side question to ask, such as which file was that?")
 	}
-	r, err := s.agent.gate(ctx, request.GetProfile(), request.GetSessionId())
-	if err != nil {
-		return nil, err
-	}
-	_, task, err := s.agent.askSide(ctx, r.sessionID(), text)
-	switch {
-	case err != nil && s.agent.ctx.Err() != nil:
-		return nil, connect.NewError(connect.CodeUnavailable, err.Error())
-	case err != nil:
-		return nil, err
-	}
-	return &agentv1.BtwResponse{TaskId: task}, nil
+	return once(ctx, s.agent, &s.keyed.btw, request.GetProfile(), request.GetRequestId(), []string{request.GetSessionId()},
+		func(ctx context.Context) (*agentv1.BtwResponse, error) {
+			r, err := s.agent.gate(ctx, request.GetProfile(), request.GetSessionId())
+			if err != nil {
+				return nil, err
+			}
+			_, task, err := s.agent.askSide(ctx, r.sessionID(), text)
+			switch {
+			case err != nil && s.agent.ctx.Err() != nil:
+				return nil, connect.NewError(connect.CodeUnavailable, err.Error())
+			case err != nil:
+				return nil, err
+			}
+			return &agentv1.BtwResponse{TaskId: task}, nil
+		})
 }
 
-// Background starts a background task of the session for a client that may write to it, and answers at once with the task's ID.
+// Background starts a background task of the session for a client that may write to it, and answers at once with the task's ID. A
+// request sent again with the same request ID gets the first task ID and starts nothing twice.
 func (s *service) Background(ctx context.Context, request *agentv1.BackgroundRequest) (*agentv1.BackgroundResponse, error) {
 	text := strings.TrimSpace(pasted.Sanitize(request.GetText()))
 	if text == "" {
 		return nil, connect.NewError(connect.CodeInvalidArgument, "Type what the background task should do, such as run the tests and fix "+
 			"what fails.")
 	}
-	r, err := s.agent.gate(ctx, request.GetProfile(), request.GetSessionId())
-	if err != nil {
-		return nil, err
-	}
-	_, task, err := s.agent.startBackground(ctx, r.sessionID(), text)
-	if err != nil {
-		return nil, err
-	}
-	return &agentv1.BackgroundResponse{TaskId: task}, nil
+	return once(ctx, s.agent, &s.keyed.background, request.GetProfile(), request.GetRequestId(), []string{request.GetSessionId()},
+		func(ctx context.Context) (*agentv1.BackgroundResponse, error) {
+			r, err := s.agent.gate(ctx, request.GetProfile(), request.GetSessionId())
+			if err != nil {
+				return nil, err
+			}
+			_, task, err := s.agent.startBackground(ctx, r.sessionID(), text)
+			if err != nil {
+				return nil, err
+			}
+			return &agentv1.BackgroundResponse{TaskId: task}, nil
+		})
 }

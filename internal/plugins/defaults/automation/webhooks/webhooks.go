@@ -17,6 +17,9 @@ import (
 func Register(registries *plugins.Registries) {
 	config.Register(registries.Config)
 	hooks := server.Register(registries.Server, registries.Config, registries.Runner.Host())
+	// Webhook, listener and delivery journal changes raise a change signal, so a watch of a profile's webhooks or of their deliveries
+	// sends its answer again at once.
+	hooks.Changing(registries.Changes)
 	// Serve chat apps that publish to the shared listener, and tell the gateway where that listener is reachable.
 	if gw := registries.Gateway.Host(); gw != nil {
 		hooks.SetIngress(gw)
@@ -26,7 +29,7 @@ func Register(registries *plugins.Registries) {
 	registerRunner(registries.Runner, hooks)
 	tools.Register(registries.Tools, hooks)
 	doctor.Register(registries.Doctor, hooks, registries.Runner.Host())
-	slash.Register(registries.Slash, status.Register(registries.Status, hooks))
+	slash.Register(registries.Slash, hooks, status.Register(registries.Status, hooks))
 	security.Register(registries.Security, hooks)
 	monitoring.Register(registries.Monitoring, registries.Config, hooks)
 	registerBackup(registries.Backup)

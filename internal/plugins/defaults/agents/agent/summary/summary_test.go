@@ -162,3 +162,35 @@ func TestGroupedNamesEveryBuiltInTool(t *testing.T) {
 		t.Errorf("Deltas(patch) = %d, %d, %v, want 1, 1, true", added, removed, ok)
 	}
 }
+
+// TestWordsSumATurnUpWithoutTheMark verifies that Words is the line Line marks for a chat app, and that a visit sums up its span: the
+// files edited with their lines, the messages from the person, and what it spent.
+func TestWordsSumATurnUpWithoutTheMark(t *testing.T) {
+	tally := &Tally{}
+	tally.Record("patch", encoded(t, map[string]any{"success": true, "diff": "+one\n+two\n-three\n"}), false)
+	tally.Record("terminal", "ok", false)
+	words := Words(3*time.Second, tally, Spent{Tokens: 1200})
+	if line := Line(3*time.Second, tally, Spent{Tokens: 1200}); words != "3.0s · edited 1 file +2 -1 · ran 1 command · 1.2k tokens" ||
+		line != Prefix+" "+words {
+		t.Errorf("Words = %q", words)
+	}
+	if Words(time.Second, &Tally{}, Spent{}) != "" || Line(time.Second, &Tally{}, Spent{}) != "" {
+		t.Errorf("a short quiet turn is summed up")
+	}
+	if files := tally.Files(); files != 1 {
+		t.Errorf("Files = %d, want 1", files)
+	}
+	if added, removed, known := tally.Lines(); added != 2 || removed != 1 || !known {
+		t.Errorf("Lines = +%d -%d (%v), want +2 -1", added, removed, known)
+	}
+	lines := Visit{ID: "s1", Title: "Notes", Lasted: 90 * time.Second, Messages: 4, Mine: 2, Calls: 3, Spent: Spent{Tokens: 1200, Cost: 0.5},
+		Tally: tally}.Lines()
+	want := []string{"Session: s1", "Title: Notes", "Duration: 1 minute, 30 seconds", "Messages: 4 messages, 2 from you, 3 tool calls",
+		"Spent: 1.2k tokens, $0.50", "Files: edited 1 file +2 -1"}
+	if strings.Join(lines, "\n") != strings.Join(want, "\n") {
+		t.Errorf("Visit.Lines = %q, want %q", lines, want)
+	}
+	if got := Lasted(0); got != "Less than a second" {
+		t.Errorf("Lasted(0) = %q", got)
+	}
+}

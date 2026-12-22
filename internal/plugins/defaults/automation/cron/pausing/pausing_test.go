@@ -96,7 +96,7 @@ func TestAPinnedModelSurvivesAChangeOfTheMainOne(t *testing.T) {
 	if p, m := Effective("", "", "anthropic", "model-b"); p != "anthropic" || m != "model-b" {
 		t.Fatalf("unpinned job resolved to %q %q", p, m)
 	}
-	// Re-pinning keeps existing overrides; named overrides replace them; unpinning clears both.
+	// Re-pinning keeps existing overrides, named overrides replace them, and unpinning clears both.
 	if p, m, _ := Pin(true, false, provider, model, "anthropic", "model-b"); p != "openai" || m != "model-a" {
 		t.Fatalf("re-pin resolved to %q %q", p, m)
 	}

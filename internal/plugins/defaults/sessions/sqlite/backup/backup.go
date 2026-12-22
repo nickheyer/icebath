@@ -122,7 +122,7 @@ func (kept) Floor(ctx context.Context, cfg *config.Config, at backup.Kept, stage
 	want, err := numbers(ctx, live)
 	if err != nil {
 		return false, fmt.Errorf("Cannot read epoch and admission sequences from the session database at %s. Restore refused to prevent "+
-			"ID reuse. Use Rescue in /storage to copy sessions into a new database instead. SQLite error: %s.", live, strings.TrimSuffix(err.Error(), "."))
+			"ID reuse. Use /storage rescue to copy sessions into a new database instead. SQLite error: %s.", live, strings.TrimSuffix(err.Error(), "."))
 	}
 	have, err := numbers(ctx, staged)
 	if err != nil {
@@ -192,7 +192,7 @@ func raised(ctx context.Context, path string, raise map[string]int64) error {
 		return err
 	}
 	if present == 0 {
-		return errors.New("backup copy is missing the sqlite_sequence table for epoch and admission IDs. Use Rescue in /storage to copy " +
+		return errors.New("backup copy is missing the sqlite_sequence table for epoch and admission IDs. Use /storage rescue to copy " +
 			"sessions into a new database instead.")
 	}
 	tx, err := db.BeginTx(ctx, nil)

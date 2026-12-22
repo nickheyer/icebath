@@ -9,7 +9,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/tools"
 )
 
-// Task lifecycle statuses; the first eight correspond to visible board columns.
+// Task lifecycle statuses. The first eight are the board columns.
 const (
 	Triage    = "triage"
 	Todo      = "todo"
@@ -126,6 +126,7 @@ const (
 	EventAcceptance     = kanbanconfig.EventAcceptance
 	EventImported       = kanbanconfig.EventImported
 	EventGoal           = kanbanconfig.EventGoal
+	EventDeleted        = kanbanconfig.EventDeleted
 )
 
 // AttachmentLimit is the maximum allowed attachment size in bytes (25 MiB).
@@ -157,9 +158,9 @@ type Task struct {
 	// Consecutive failure count and most recent error message.
 	Failures    int
 	LastFailure string
-	// Maximum runtime per run; zero disables the limit.
+	// Maximum runtime per run, where zero disables the limit.
 	MaxRuntime time.Duration
-	// Consecutive failure limit before blocking; zero uses the global setting.
+	// Consecutive failure limit before blocking, where zero uses the global setting.
 	MaxRetries int
 	// Timestamp of the latest worker heartbeat.
 	Heartbeat time.Time
@@ -177,7 +178,7 @@ type Task struct {
 	BlockRecurrences int
 	// Completion contract: local-only, OWNER/REPO, or PR URL.
 	Contract string
-	// Scheduled wake timestamp; zero requires manual unblock.
+	// Scheduled wake timestamp, where zero requires a manual unblock.
 	Until time.Time
 	Role  string
 	// Linked project ID, or empty.
@@ -203,12 +204,12 @@ type Run struct {
 	// Session resume count and completed goal turns.
 	Resumes, Turns int
 	MaxRuntime     time.Duration
-	// Lease of a hand-claimed run, renewed by each heartbeat, and when it runs out; zero for runs icebath started.
+	// Lease of a hand-claimed run, renewed by each heartbeat, and when it runs out, both zero for runs icebath started.
 	Lease          time.Duration
 	Expires        time.Time
 	Heartbeat      time.Time
 	Started, Ended time.Time
-	// Terminal outcome, summary, and error; empty while running.
+	// Final outcome, summary, and error, empty while running.
 	Outcome, Summary, Error string
 	Metadata                map[string]any
 }
@@ -268,7 +269,7 @@ type Subscription struct {
 	By tools.Author
 }
 
-// PlaceSession identifies local window session subscriptions.
+// PlaceSession identifies subscriptions that deliver to a session.
 const PlaceSession = "session"
 
 // Valid subscription delivery modes.

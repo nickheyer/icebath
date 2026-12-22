@@ -3,6 +3,7 @@ package extensions
 import (
 	"context"
 	"net/url"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -30,6 +31,28 @@ func (e *Extension) LogFile(cfg *config.Config) string {
 		return e.log
 	}
 	return LogPath(cfg, e.Name)
+}
+
+// LogName returns the name /logs reads the extension's log under, such as "extensions/clock", or "" when the log lies outside the
+// profile's logs folder.
+func (e *Extension) LogName(cfg *config.Config) string {
+	rel, err := filepath.Rel(filepath.Join(cfg.ProfileDir(cfg.Profile()), "logs"), e.LogFile(cfg))
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return ""
+	}
+	return strings.TrimSuffix(filepath.ToSlash(rel), ".log")
+}
+
+// Remedy returns the sentence that tells a person how to look into the extension when it stopped: read its log, then restart it.
+func (e *Extension) Remedy(cfg *config.Config) string {
+	read := "Read its log"
+	if name := e.LogName(cfg); name != "" {
+		read += " with /logs " + name
+	}
+	if e.Place != "" {
+		return read + ", then start a new session in the project to load it again."
+	}
+	return read + ", then restart it with /extensions restart " + e.Name + " or with the doctor repair."
 }
 
 // trial records registrations offered and host requests attempted during a validation trial run.

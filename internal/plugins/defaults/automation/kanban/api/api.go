@@ -17,7 +17,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Register exposes the shared task board HTTP endpoints backed by /kanban commands.
+// Register exposes the shared task board HTTP endpoints backed by the /kanban verbs.
 func Register(registry *api.Registry, verbs *server.Verbs) {
 	registry.Register(board{verbs: verbs})
 }
@@ -318,7 +318,7 @@ func (b board) bulk(w http.ResponseWriter, r *http.Request, cfg *config.Config) 
 	text("provider", body.Provider)
 	switch {
 	case body.ClearEffort:
-		words = append(words, "--effort=none")
+		words = append(words, "--effort=")
 	case body.Effort != nil:
 		words = append(words, "--effort="+*body.Effort)
 	}
@@ -349,7 +349,7 @@ func (b board) home(verb string) api.Handler {
 	}
 }
 
-// orchestrate updates the board's orchestration settings; only the fields given change, and a blank profile clears it.
+// orchestrate updates the board's orchestration settings. Only the fields given change, and a blank profile clears it.
 func (b board) orchestrate(w http.ResponseWriter, r *http.Request, cfg *config.Config) error {
 	var body struct {
 		Planner   *string `json:"orchestrator_profile"`
@@ -454,17 +454,20 @@ func (b board) detach(w http.ResponseWriter, r *http.Request, cfg *config.Config
 	return b.answer(w, r, cfg, r.URL.Query().Get("board"), strs.Quote("detach", strconv.FormatInt(id, 10)))
 }
 
-// events streams board events as Server-Sent Events: each batch is one "events" message carrying the events and the cursor to resume
-// from. Query parameters: board, task, assignee, tenant, kinds (comma-separated), after (cursor), and recent (send the newest page first).
+// events streams board events as Server-Sent Events, as KanbanService.WatchEvents does: each batch is one "events" message carrying the
+// events, the cursor to resume from, the board's event history, and missed when the events after the cursor resumed from could not all
+// be sent. Query parameters: board, task, assignee, tenant, kinds (comma-separated), after (cursor), recent (send the newest page first),
+// resume (after is a cursor the stream sent) and history (the history that cursor counts in).
 func (b board) events(w http.ResponseWriter, r *http.Request, cfg *config.Config) error {
 	query := r.URL.Query()
 	asked := kanbanboard.EventQuery{Task: strings.TrimSpace(query.Get("task")), Assignee: strings.TrimSpace(query.Get("assignee")),
 		Tenant: strings.TrimSpace(query.Get("tenant"))}
-	for kind := range strings.SplitSeq(query.Get("kinds"), ",") {
-		if kind = strings.TrimSpace(kind); kind != "" {
-			asked.Kinds = append(asked.Kinds, kind)
-		}
+	kinds, err := kanbanboard.KindsOf(strings.Split(query.Get("kinds"), ","))
+	if err != nil {
+		refused(w, err.Error())
+		return nil
 	}
+	asked.Kinds = kinds
 	if after := strings.TrimSpace(query.Get("after")); after != "" {
 		value, err := strconv.ParseInt(after, 10, 64)
 		if err != nil || value < 0 {
@@ -473,6 +476,8 @@ func (b board) events(w http.ResponseWriter, r *http.Request, cfg *config.Config
 		}
 		asked.After = value
 	}
+	// resume says the cursor is one the stream sent, which the events after it follow also when it is 0.
+	asked.Onward = api.Flag(query.Get("resume"), false)
 	flusher, ok := w.(http.Flusher)
 	if !ok {
 		refused(w, "This connection cannot stream events.")
@@ -482,14 +487,15 @@ func (b board) events(w http.ResponseWriter, r *http.Request, cfg *config.Config
 	w.Header().Set("Cache-Control", "no-cache")
 	w.WriteHeader(http.StatusOK)
 	flusher.Flush()
-	err := b.verbs.Follow(r.Context(), query.Get("board"), asked, api.Flag(query.Get("recent"), false),
-		func(found []kanbanboard.Event, cursor int64) error {
-			rows := make([]map[string]any, len(found))
-			for i, event := range found {
+	err = b.verbs.Follow(r.Context(), query.Get("board"), asked, api.Flag(query.Get("recent"), false),
+		strings.TrimSpace(query.Get("history")), func(batch server.Batch) error {
+			rows := make([]map[string]any, len(batch.Events))
+			for i, event := range batch.Events {
 				rows[i] = map[string]any{"id": event.ID, "task_id": event.Task, "title": event.Title, "kind": event.Kind, "payload": event.Payload,
 					"assignee": event.Assignee, "run_id": event.Run, "created_at": event.At.Unix()}
 			}
-			data, err := json.Marshal(map[string]any{"events": rows, "cursor": cursor})
+			data, err := json.Marshal(map[string]any{"events": rows, "cursor": batch.Cursor, "history": batch.History,
+				"missed": batch.Missed})
 			if err != nil {
 				return err
 			}

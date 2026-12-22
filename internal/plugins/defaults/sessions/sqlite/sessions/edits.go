@@ -221,10 +221,10 @@ func (s *store) bareMarkers(ctx context.Context, r *sessionsv1.MaintainRequest, 
 		return err
 	}
 	if len(spared) > 0 {
-		progress("  Skipped replies in "+strs.Count(len(spared), "session")+" currently running in another terminal.", sessions.ToneWarn)
+		progress("  Skipped replies in "+strs.Count(len(spared), "session")+" currently running in another process.", sessions.ToneWarn)
 	}
 	if len(ids) == 0 {
-		return &sessions.Unneeded{Text: "No reply was cleared. The sessions with these replies are running in another terminal."}
+		return &sessions.Unneeded{Text: "No reply was cleared. The sessions with these replies are running in another process."}
 	}
 	s.changed(cleared...)
 	progress("Cleared the text of "+strs.Count(len(ids), "reply")+" in "+strs.Count(len(cleared), "session")+".", sessions.ToneGood)

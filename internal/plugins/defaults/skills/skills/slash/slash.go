@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/skills/skills/server"
 	hub "github.com/nickheyer/icebath/v2/internal/plugins/defaults/skills/skills/skills"
 	"github.com/nickheyer/icebath/v2/internal/prompt"
 	"github.com/nickheyer/icebath/v2/internal/skills"
@@ -22,17 +23,20 @@ import (
 
 type commands struct {
 	skills *skills.Registry
-	// Commands registered before skills; their names cannot be overridden by skill commands.
+	// Commands registered before skills. Skill commands cannot take their names.
 	earlier *slash.Registry
 	// Skills hub for registries, installs, updates, and taps
 	hub *hub.Hub
 	// Prompt registry used to rebuild a session's system prompt when a skills change should apply at once
 	prompts *prompt.Registry
+	// Verb layer SkillsService shares for showing, toggling and trusting skills and for bundles
+	verbs *server.Verbs
 }
 
 // Register installs built-in skill slash commands while protecting pre-existing command names.
-func Register(registry *slash.Registry, skillset *skills.Registry, skillsHub *hub.Hub, prompts *prompt.Registry) skills.TakenIn {
-	c := &commands{skills: skillset, earlier: registry.Snapshot(), hub: skillsHub, prompts: prompts}
+func Register(registry *slash.Registry, skillset *skills.Registry, skillsHub *hub.Hub, prompts *prompt.Registry,
+	verbs *server.Verbs) skills.TakenIn {
+	c := &commands{skills: skillset, earlier: registry.Snapshot(), hub: skillsHub, prompts: prompts, verbs: verbs}
 	registry.Register(c)
 	return c.taken
 }
@@ -58,9 +62,13 @@ func (c *commands) taken(cfg *config.Config) skills.Taken {
 func (c *commands) own() []slash.Command {
 	return []slash.Command{
 		{Name: "reload-skills", Aliases: []string{"reload_skills"}, Help: "Reload skills directories", Run: c.reload},
-		{Name: "bundles", Help: "List skill bundles", Run: c.bundles},
+		{Name: "bundles", Usage: bundlesUsage, Help: "List, show, create, rename and delete skill bundles", Run: c.bundles,
+			// A chat app may list and read bundles, but only an icebath client changes which commands a profile offers.
+			Who: []slash.Who{{Verbs: []string{"create", "rename", "delete"}, Callers: slash.Clients,
+				Because: "changes this profile's skill bundles"}}},
 		{Name: "learn", Usage: "<what to learn from>", Help: "Create a skill from a folder, URL, or session", Run: c.learn},
-		{Name: "skills", UiAction: slash.OpenView("skills"), Usage: skillsUsage, Help: "Browse, install, and manage skills, and review pending skill changes", Run: c.waiting},
+		{Name: "skills", UiAction: slash.OpenView("skills"), Usage: skillsUsage, Help: "Browse, install, and manage skills, and review pending skill changes", Run: c.waiting,
+			Who: skillsWho()},
 	}
 }
 
@@ -151,6 +159,16 @@ func (c *commands) scope(ctx context.Context, call *slash.Call) (*skills.Scope, 
 	return scope, scope.Seed(ctx)
 }
 
+// profile resolves the skills scope SkillsService acts in for the caller: the caller's profile with no session settings layered on it,
+// and the session's working directory for project skills.
+func (c *commands) profile(ctx context.Context, call *slash.Call) (*skills.Scope, error) {
+	if call.Config == nil {
+		return nil, errors.New("Skill commands only run inside a session.")
+	}
+	scope := c.skills.Scope(call.Config.In(call.Config.Profile()), call.Cwd)
+	return scope, scope.Seed(ctx)
+}
+
 // invoke submits the resolved skill or bundle payload and user argument as a session message.
 func (c *commands) invoke(ctx context.Context, key string, call *slash.Call) (string, error) {
 	scope, err := c.scope(ctx, call)
@@ -167,8 +185,8 @@ func (c *commands) invoke(ctx context.Context, key string, call *slash.Call) (st
 	}
 	if !ok {
 		// Distinguish globally known commands that are disabled on the current app from unknown commands.
-		if _, listed := slashTable(c.skills.Scope(scope.Config, scope.Cwd), taken)[key]; listed {
-			return "", fmt.Errorf("/%s is disabled in this app. Enable it in /skills.", key)
+		if command, listed := slashTable(c.skills.Scope(scope.Config, scope.Cwd), taken)[key]; listed {
+			return "", fmt.Errorf("/%s is turned off in this app. Turn it on here with /skills enable %s --here.", key, command.Name)
 		}
 		return "", fmt.Errorf("No skill or bundle named /%s is available in this session.", key)
 	}
@@ -212,29 +230,6 @@ func (c *commands) reload(ctx context.Context, call *slash.Call) (string, error)
 	}
 	lines = append(lines, "", strs.Agreeing(reloaded.Total, "skill command", "is", "are")+" available.")
 	return strings.Join(lines, "\n"), nil
-}
-
-func (c *commands) bundles(ctx context.Context, call *slash.Call) (string, error) {
-	scope, err := c.scope(ctx, call)
-	if err != nil {
-		return "", err
-	}
-	bundles, err := scope.BundleList()
-	if err != nil {
-		return "", fmt.Errorf("Failed to read skill bundles: %s", strs.Sentence(err.Error()))
-	}
-	if len(bundles) == 0 {
-		return "No skill bundles configured.", nil
-	}
-	lines := []string{fmt.Sprintf("**%s:**", strs.Count(len(bundles), "skill bundle"))}
-	for _, bundle := range bundles {
-		said := strs.Count(len(bundle.Skills), "skill")
-		if description := strings.TrimSpace(bundle.Description); description != "" {
-			said = description + ", " + said
-		}
-		lines = append(lines, fmt.Sprintf("- `/%s`: %s", bundle.Slug, said))
-	}
-	return strings.Join(append(lines, "", "Run a bundle command to load all of its skills."), "\n"), nil
 }
 
 func (c *commands) learn(ctx context.Context, call *slash.Call) (string, error) {

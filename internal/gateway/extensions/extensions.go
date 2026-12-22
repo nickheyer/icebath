@@ -137,8 +137,8 @@ func (a answers) chat(ctx context.Context, asker extensions.Asker, aim string) (
 		return place, nil, err
 	}
 	if !allowed(asker.Allowed(word), place) {
-		return place, nil, wire.Denied("%s is not permitted to act in %s on %s. Allow it under Allowed in extension settings via /extensions.",
-			asker.Title(), placeName(place), place.AppTitle)
+		return place, nil, wire.Denied("%s is not permitted to act in %s on %s. Allow it with /settings %s.", asker.Title(),
+			placeName(place), place.AppTitle, extensionsconfig.Allow(asker.Extension.Name, word))
 	}
 	return place, can, nil
 }
@@ -274,8 +274,8 @@ func (a answers) landed(ctx context.Context, asker extensions.Asker, place gatew
 	cfg := asker.Config
 	if chat {
 		if !allowed(asker.Allowed(word), place) {
-			return nil, wire.Denied("%s is not permitted to act in %s on %s. Allow it under Allowed in extension settings via /extensions.",
-				asker.Title(), placeName(place), place.AppTitle)
+			return nil, wire.Denied("%s is not permitted to act in %s on %s. Allow it with /settings %s.", asker.Title(),
+				placeName(place), place.AppTitle, extensionsconfig.Allow(asker.Extension.Name, word))
 		}
 		injected, err := a.gateway.InjectSession(ctx, cfg.Profile(), place.Target, session, text, "extension "+asker.Extension.Name)
 		if err != nil {

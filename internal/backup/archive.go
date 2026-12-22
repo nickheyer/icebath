@@ -579,9 +579,30 @@ func (b *Backup) Find(name string) (string, error) {
 		}
 	}
 	if !fsx.Exists(at) {
-		return "", fmt.Errorf("Archive not found at %s.", at)
+		return "", fmt.Errorf("Archive not found at %s.", Shown(at))
 	}
 	return at, nil
+}
+
+// Open resolves name as Find does and opens the archive file there for reading, with what Look says of it. It refuses a snapshot folder
+// and any file that is not an icebath backup archive, so it never hands out another file of this computer. The caller closes the file.
+func (b *Backup) Open(name string) (Archive, *os.File, error) {
+	path, err := b.Find(name)
+	if err != nil {
+		return Archive{}, nil, err
+	}
+	if !fsx.IsFile(path) {
+		return Archive{}, nil, fmt.Errorf("%s is not an archive file. Name an archive from /backup list.", Shown(path))
+	}
+	a := b.Look(path)
+	if a.Manifest == nil {
+		return Archive{}, nil, fmt.Errorf("%s is not an icebath backup archive: %s", Shown(path), Shown(strs.Sentence(a.Problem)))
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		return Archive{}, nil, fmt.Errorf("Could not open %s: %s", Shown(path), strs.Sentence(err.Error()))
+	}
+	return a, file, nil
 }
 
 // prune removes the oldest archives for reason beyond keep, sparing written, and returns removed paths.
@@ -639,7 +660,7 @@ func (b *Backup) Remove(ctx context.Context, path string) error {
 		_, _, readErr := b.read(src)
 		src.close()
 		if readErr != nil {
-			return fmt.Errorf("%s is not an icebath backup archive; leaving it untouched.", path)
+			return fmt.Errorf("%s is not an icebath backup archive, so it was left untouched.", Shown(path))
 		}
 		return os.Remove(path)
 	})

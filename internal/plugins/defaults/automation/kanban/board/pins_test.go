@@ -98,9 +98,9 @@ func TestAProviderChangedThroughTheRegistryIsFollowedByTasks(t *testing.T) {
 	}
 }
 
-// A task pinned to a provider its assignee's profile renames is pinned to it under its new name; one pinned to a provider the profile
+// A task pinned to a provider its assignee's profile renames is pinned to it under its new name, and one pinned to a provider the profile
 // removes is unpinned, model and provider both, so it runs on its assignee's default model. A task pinned to another provider, or
-// assigned to another profile, whose providers are its own, is left as it is; following the same change again changes nothing; and each
+// assigned to another profile, whose providers are its own, is left as it is. Following the same change again changes nothing, and each
 // task that changed says so in its log.
 func TestATaskPinnedToAProviderFollowsItsRenameAndRemoval(t *testing.T) {
 	ctx := t.Context()

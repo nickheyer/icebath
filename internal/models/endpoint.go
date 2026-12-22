@@ -140,7 +140,7 @@ func (m *Models) keptEndpoint(cfg *config.Config, route provider.Route) ([]provi
 
 // listingHeaders builds HTTP headers for a model listing request, applying route headers case-insensitively over auth headers.
 func listingHeaders(route provider.Route, key string) map[string]string {
-	headers := map[string]string{"Accept": "application/json", "User-Agent": provider.UserAgent("icebath-cli")}
+	headers := map[string]string{"Accept": "application/json", "User-Agent": provider.UserAgent("icebath")}
 	maps.Copy(headers, route.ModelsKeyForm().Headers(key))
 	for name, value := range route.Headers {
 		for prior := range headers {

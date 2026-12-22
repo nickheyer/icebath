@@ -11,7 +11,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/dlclark/regexp2/v2"
 	"github.com/rs/zerolog/log"
 	"github.com/spf13/cast"
 
@@ -140,8 +139,39 @@ type Approvals struct {
 	mines mines
 	// leases tracks active background child leases per session, guarded by a.mu.
 	leases map[string]map[*Lease]struct{}
-	// rule builds and caches the launch-flag policy regex on first use.
-	rule atomic.Pointer[func() *regexp2.Regexp]
+	// guarding lists the procedures the server holds to any of capabilities, nil until the server hands it over (Routes)
+	guarding atomic.Pointer[func(capabilities ...string) []string]
+	// words answers the allowlist, suggestion and check words of /approvals, nil until the approvals service hands them over
+	words atomic.Pointer[Words]
+}
+
+// WordsUsage is the usage of the words of /approvals that read or change the allowlist and check commands, after an optional @profile.
+const WordsUsage = "list | kinds | allow <command|pattern|kind> | remove <entry> | change <old> <new> | " +
+	"suggest [--days N] [--min N] [--limit N] [apply N,...] | test [--backend name] <command>"
+
+// Words answers the words of /approvals that read or change the allowlist and check commands. The approvals service hands them over
+// (Answering), and the /approvals command routes a line there when its first word is one of them.
+type Words interface {
+	// Answers reports whether line, the words after /approvals, starts with one of these words.
+	Answers(line string) bool
+	// Loosens reports whether line would loosen the approval rules: an allow, a change, or a suggest apply.
+	Loosens(line string) bool
+	// Run answers line for the profile of cfg, in session when the command was typed in one, and refuses a word that loosens the rules
+	// to a sender the context holds back.
+	Run(ctx context.Context, cfg *config.Config, session, line string) (string, error)
+}
+
+// Answering hands over the words of /approvals the approvals service answers.
+func (a *Approvals) Answering(words Words) {
+	a.words.Store(&words)
+}
+
+// Words returns the words of /approvals the approvals service answers, or nil before it hands them over.
+func (a *Approvals) Words() Words {
+	if words := a.words.Load(); words != nil {
+		return *words
+	}
+	return nil
 }
 
 // session stores per-session approval grants, the mode override, and pending prompts.

@@ -75,7 +75,7 @@ func Register(cfg *config.Config) {
 				config.Option{Value: Metric, Title: "Metric", About: "Celsius and kilometers per hour"},
 				config.Option{Value: Imperial, Title: "Imperial", About: "Fahrenheit and miles per hour"},
 			)},
-		{Key: WeatherEvery, Title: "Weather refresh", About: "How often to refresh the visible weather widget.",
+		{Key: WeatherEvery, Title: "Weather refresh", About: "How long fetched weather is reused before it is fetched again.",
 			Help:    "Minimum 5 minutes to stay within the free service's request allowance.",
 			Default: 15 * time.Minute, Unit: time.Minute, Min: config.Bound(WeatherFloor), Advanced: true},
 		{Key: WeatherKey, Title: "Open-Meteo key", About: "Paid Open-Meteo API key.",
@@ -88,7 +88,7 @@ func Register(cfg *config.Config) {
 		{Key: Sources, Title: "Ticker sources", About: "Price sources in priority order.",
 			Help:    "Skips sources missing a required key and sources that prohibit automation unless explicitly enabled below.",
 			Default: sourceNames(), Ordered: true, Options: sources},
-		{Key: TickerEvery, Title: "Ticker refresh", About: "How often to refresh the visible ticker.",
+		{Key: TickerEvery, Title: "Ticker refresh", About: "How long fetched prices are reused before they are fetched again.",
 			Help:    "Refreshes less often when needed to stay within a source's free allowance.",
 			Default: time.Minute, Min: config.Bound(15 * time.Second), Advanced: true},
 	}

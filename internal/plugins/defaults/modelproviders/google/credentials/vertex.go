@@ -378,27 +378,66 @@ type serviceKey struct {
 	ProjectID   string `json:"project_id"`
 }
 
-// VertexServiceAccount defines the sign-in flow using a Google service account JSON key file for Vertex AI.
-var VertexServiceAccount = credentials.SignIn{
-	Spec:  googleconfig.Name,
-	Title: "Vertex AI service account key",
-	About: "Use a Google Cloud service account JSON key file",
-	Type:  googleconfig.ServiceAccountType,
-	Run:   serviceAccountKey,
+// keyNeeds says what a Google service account key holds and where to make one.
+const keyNeeds = "It needs \"type\": \"service_account\", client_email and private_key. Create a key in the Google Cloud console under " +
+	"IAM & Admin > Service accounts > Keys."
+
+// validKey parses raw as a Google service account key and reports whether it is one.
+func validKey(raw []byte) (serviceKey, bool) {
+	var key serviceKey
+	if json.Unmarshal(raw, &key) != nil || key.Type != "service_account" || key.ClientEmail == "" || key.PrivateKey == "" {
+		return serviceKey{}, false
+	}
+	return key, true
 }
 
+// VertexServiceAccount defines the sign-in flow using a Google service account JSON key for Vertex AI: the key file's contents, kept in
+// the profile, or a path on the computer icebath runs on.
+var VertexServiceAccount = credentials.SignIn{
+	Spec:     googleconfig.Name,
+	Title:    "Vertex AI service account key",
+	About:    "Use a Google Cloud service account JSON key file",
+	Type:     googleconfig.ServiceAccountType,
+	Run:      serviceAccountKey,
+	File:     true,
+	Attended: true,
+}
+
+// serviceAccountKey signs in with a service account key: a "key" option or the answer to the question names the key file's path, or
+// holds the key itself, which is kept as a file of the profile that the account names as it names a path.
 func serviceAccountKey(p *credentials.Prompter) (credentials.Signed, error) {
 	keyPath := p.Option("key")
 	if keyPath == "" {
-		typed, ok := p.Ask("Service account JSON key file path: ", false)
+		typed, ok := p.AskFile("Service account JSON key: the file's contents, or a path on the computer icebath runs on")
 		if !ok {
 			return credentials.Signed{}, credentials.ErrCancelled
 		}
 		keyPath = strings.TrimSpace(typed)
 	}
 	if keyPath == "" {
-		return credentials.Signed{}, errors.New("No key file path was provided.")
+		return credentials.Signed{}, errors.New("No key file or path was given.")
 	}
+	if !strings.HasPrefix(keyPath, "{") {
+		return keyFile(p, keyPath)
+	}
+	// A path never starts with a brace, so this is the key itself.
+	if _, ok := validKey([]byte(keyPath)); !ok {
+		return credentials.Signed{}, fmt.Errorf("The pasted text is not a valid Google service account key. %s", keyNeeds)
+	}
+	kept, err := p.KeepFile(googleconfig.Name, "json", []byte(keyPath+"\n"))
+	if err != nil {
+		return credentials.Signed{}, err
+	}
+	signed, err := keyFile(p, kept)
+	if err != nil {
+		// A sign-in that saved no account leaves no file behind.
+		os.Remove(kept)
+	}
+	return signed, err
+}
+
+// keyFile signs in with the service account key file at keyPath.
+func keyFile(p *credentials.Prompter, keyPath string) (credentials.Signed, error) {
 	// Resolve and validate the key file path (supports ~ expansion).
 	located, err := googleconfig.KeyFile.Located(keyPath)
 	if err != nil {
@@ -407,14 +446,13 @@ func serviceAccountKey(p *credentials.Prompter) (credentials.Signed, error) {
 	keyPath = located.(string)
 	raw, err := os.ReadFile(keyPath)
 	if err != nil {
-		return credentials.Signed{}, fmt.Errorf("Failed to read key file %s: %v.", keyPath, err)
+		return credentials.Signed{}, fmt.Errorf("Failed to read key file %s: %s", keyPath, strs.Sentence(err.Error()))
 	}
-	var key serviceKey
-	if json.Unmarshal(raw, &key) != nil || key.Type != "service_account" || key.ClientEmail == "" || key.PrivateKey == "" {
-		return credentials.Signed{}, fmt.Errorf("%s is not a valid Google service account key (expected \"type\": \"service_account\", "+
-			"client_email, and private_key). Create a key in the Google Cloud console under IAM & Admin > Service accounts > Keys.", keyPath)
+	key, ok := validKey(raw)
+	if !ok {
+		return credentials.Signed{}, fmt.Errorf("%s is not a valid Google service account key. %s", keyPath, keyNeeds)
 	}
-	p.Say("Saved service account %s (project %s).", key.ClientEmail, key.ProjectID)
+	p.Say("Saved service account %s, project %s.", key.ClientEmail, key.ProjectID)
 	return credentials.Signed{
 		Fields: map[string]any{
 			googleconfig.AccountType:     googleconfig.TypeVertex,
@@ -424,13 +462,16 @@ func serviceAccountKey(p *credentials.Prompter) (credentials.Signed, error) {
 	}, nil
 }
 
-// VertexIAM connects Vertex AI using Application Default Credentials (gcloud, workload identity, or Compute Engine).
+// VertexIAM connects Vertex AI using the Application Default Credentials of the computer icebath runs on (gcloud, workload identity, or
+// Compute Engine).
 var VertexIAM = credentials.SignIn{
-	Spec:  googleconfig.Name,
-	Title: "Vertex AI / Google Cloud IAM",
-	About: "Use Application Default Credentials or gcloud sign-in",
-	Type:  googleconfig.VertexIAMType,
-	Run:   vertexIAM,
+	Spec:     googleconfig.Name,
+	Title:    "Vertex AI / Google Cloud IAM",
+	About:    "Use the Application Default Credentials or gcloud sign-in of the icebath computer",
+	Type:     googleconfig.VertexIAMType,
+	Run:      vertexIAM,
+	Local:    true,
+	Attended: true,
 }
 
 func vertexIAM(p *credentials.Prompter) (credentials.Signed, error) {
@@ -443,7 +484,7 @@ func vertexIAM(p *credentials.Prompter) (credentials.Signed, error) {
 		project = strings.TrimSpace(p.Env(googleconfig.ProjectEnv))
 	}
 	if project == "" {
-		typed, ok := p.Ask("Google Cloud project ID (leave blank to read from credentials): ", false)
+		typed, ok := p.Ask("Google Cloud project ID, or nothing to read it from the credentials", false)
 		if !ok {
 			return credentials.Signed{}, credentials.ErrCancelled
 		}
@@ -463,8 +504,8 @@ func (s *vertexSource) Why(account credentials.Account) (string, bool) {
 	keyPath, _ := vertexPath(account)
 	g, key, err := s.credentials(account, keyPath)
 	if err != nil {
-		return fmt.Sprintf("No Google credentials are available: %s Run `gcloud auth application-default login`, set GOOGLE_APPLICATION_CREDENTIALS, "+
-			"or add a service account key in /providers.", strs.Sentence(err.Error())), true
+		return fmt.Sprintf("No Google credentials are available: %s Run gcloud auth application-default login on the computer icebath runs "+
+			"on, set GOOGLE_APPLICATION_CREDENTIALS, or add a service account key in /providers.", strs.Sentence(err.Error())), true
 	}
 	if ignored(account, keyPath, g) {
 		return fmt.Sprintf(leftOut, account.Provider.Label(), g.title), true
@@ -479,8 +520,8 @@ func (s *vertexSource) Why(account credentials.Account) (string, bool) {
 	case g.absent:
 		return missingADC + " Or add a service account key in /providers.", true
 	case g.probe != nil && !g.probed:
-		return "No local Google credentials were found. The first request will check for Compute Engine metadata. Run `gcloud " +
-			"auth application-default login`, set GOOGLE_APPLICATION_CREDENTIALS, or add a service account key in /providers.", true
+		return "No Google credentials were found on the computer icebath runs on. The first request will check for Compute Engine metadata. " +
+			"Run gcloud auth application-default login there, set GOOGLE_APPLICATION_CREDENTIALS, or add a service account key in /providers.", true
 	case g.pending(project):
 		return "The Google Cloud project will be resolved on the first request. Set Project in /providers to configure it now.", true
 	case project == "":

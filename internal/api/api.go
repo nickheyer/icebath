@@ -44,9 +44,17 @@ type Route struct {
 // Handler processes an API request for the resolved profile config and returns an error formatted for OpenAI-compatible clients.
 type Handler func(w http.ResponseWriter, r *http.Request, cfg *config.Config) error
 
+// Registrant is a feature that adds HTTP routes to the API.
 type Registrant interface {
 	// Routes returns additional HTTP routes exposed by the registrant, or nil if it only provides capabilities.
 	Routes() []Route
+}
+
+// Advertiser is a registrant that serves an endpoint of its own on the server's listener, beside the API's routes, and describes it
+// in /v1/capabilities.
+type Advertiser interface {
+	// Advertised describes, for cfg's profile, each endpoint the registrant serves by name: its method, its path and what it speaks.
+	Advertised(cfg *config.Config) map[string]map[string]any
 }
 
 // Agent handles interactive approvals, clarification questions, steering, and per-session model overrides.

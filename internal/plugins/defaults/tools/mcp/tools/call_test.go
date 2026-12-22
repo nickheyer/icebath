@@ -202,7 +202,8 @@ func TestTimedOutWriteCallIsNotRetried(t *testing.T) {
 // and what lost the answer otherwise.
 func TestToldSaysTheOutcomeIsUnknownAtSignIn(t *testing.T) {
 	for result, want := range map[string]string{
-		failure("x", "needs_reauth", true, "outcome_uncertain", true): "srv requires signing in again in /mcp, and it is unknown whether the call took effect.",
+		failure("x", "needs_reauth", true, "outcome_uncertain", true): "srv requires signing in again with /mcp sign-in srv, and it is unknown " +
+			"whether the call took effect.",
 		failure("x", "needs_reauth", false, "reauthorized", true, "outcome_uncertain", true): "srv requested re-authentication during the call, " +
 			"so it is unknown whether it took effect.",
 		failure("x", "outcome_uncertain", true, "too_large", true): "srv returned a response larger than icebath allows, so it is unknown whether the call took effect.",

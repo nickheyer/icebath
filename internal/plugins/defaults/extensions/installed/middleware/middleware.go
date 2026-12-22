@@ -577,10 +577,14 @@ func (c *chain) check(_ context.Context, cfg *config.Config) ([]doctor.Finding, 
 	for _, l := range links(c.host.Known(profile)) {
 		if count, last := c.failing(profile, l); count > 0 {
 			level := doctor.Warn
-			fix := "Check the " + l.extension.Title() + " log in /extensions. Its middleware is skipped while it fails."
+			read := "Read the log of " + l.extension.Title()
+			if name := l.extension.LogName(cfg); name != "" {
+				read += " with /logs " + name
+			}
+			fix := read + ". Its middleware is skipped while it fails."
 			if l.spec.GetClosed() {
 				level = doctor.Fail
-				fix = "Check the " + l.extension.Title() + " log in /extensions. Requests fail while its middleware fails, because it fails closed."
+				fix = read + ". Requests fail while its middleware fails, because it fails closed."
 			}
 			out = append(out, doctor.Finding{Status: level, Text: strs.Capital(l.said()) + " failed " + strs.Count(count, "time") +
 				" in the last hour", Detail: strs.Full(last), Fix: fix, Key: "failing:" + l.extension.Name + "/" + l.key})

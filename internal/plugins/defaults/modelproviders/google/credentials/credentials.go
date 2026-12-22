@@ -340,12 +340,13 @@ func Register(registry *credentials.Registry) {
 
 // CodeAssistSignIn authenticates a Google account for Google Code Assist.
 var CodeAssistSignIn = credentials.SignIn{
-	Spec:  googleconfig.Name,
-	Title: "Google Code Assist sign-in",
-	About: "Sign in with Google for Code Assist",
-	Type:  googleconfig.CodeAssistSignInType,
+	Spec:     googleconfig.Name,
+	Title:    "Google Code Assist sign-in",
+	About:    "Sign in with Google for Code Assist",
+	Type:     googleconfig.CodeAssistSignInType,
+	Loopback: true,
+	Attended: true,
 	Run: func(p *credentials.Prompter) (credentials.Signed, error) {
-		p.Say("")
 		p.Say("Signing in to your Google account for Code Assist.")
 		signed, err := codeAssistKind().SignIn(p, signInString(p.Settings, googleconfig.SignInFlow),
 			CodeAssistAPI(signInAssistBase(p, googleconfig.CodeAssistBaseURLEnv, googleconfig.CodeAssistBaseURL)),
@@ -363,12 +364,13 @@ var CodeAssistSignIn = credentials.SignIn{
 
 // AntigravitySignIn authenticates a Google account using Antigravity's OAuth flow.
 var AntigravitySignIn = credentials.SignIn{
-	Spec:  googleconfig.Name,
-	Title: "Google Antigravity sign-in",
-	About: "Sign in with Google AI Pro or Ultra via Antigravity",
-	Type:  googleconfig.AntigravitySignInType,
+	Spec:     googleconfig.Name,
+	Title:    "Google Antigravity sign-in",
+	About:    "Sign in with Google AI Pro or Ultra via Antigravity",
+	Type:     googleconfig.AntigravitySignInType,
+	Loopback: true,
+	Attended: true,
 	Run: func(p *credentials.Prompter) (credentials.Signed, error) {
-		p.Say("")
 		p.Say("Signing in to your Google account for Antigravity so requests use your Google AI plan.")
 		agent := signInAgent(p.Settings)
 		signin := antigravityKind()
@@ -387,11 +389,11 @@ var AntigravitySignIn = credentials.SignIn{
 	},
 }
 
-// AntigravityBorrowed imports and refreshes the local Antigravity sign-in without modifying Antigravity's own files. It is built on first
-// use.
+// AntigravityBorrowed imports and refreshes the Antigravity sign-in of the computer icebath runs on without modifying Antigravity's own
+// files. It is built on first use.
 var AntigravityBorrowed = sync.OnceValue(func() credentials.SignIn {
-	base := antigravityBorrowed().SignIn("Antigravity sign-in on this computer", googleconfig.AntigravityBorrowedType)
-	base.About = "Borrow your local Antigravity sign-in"
+	base := antigravityBorrowed().SignIn("Antigravity sign-in on the icebath computer", googleconfig.AntigravityBorrowedType)
+	base.About = "Borrow the Antigravity sign-in of the computer icebath runs on"
 	run := base.Run
 	base.Run = func(p *credentials.Prompter) (credentials.Signed, error) {
 		signed, err := run(p)
@@ -410,7 +412,7 @@ var AntigravityBorrowed = sync.OnceValue(func() credentials.SignIn {
 // SignIns returns the sign-in flows for Google accounts.
 func (apiKeySource) SignIns() []credentials.SignIn {
 	sa := VertexServiceAccount
-	sa.Elsewhere = "Authenticate to Vertex AI through Google Cloud. Run `gcloud auth application-default login`, or add a service account key with " +
-		"`icebath auth add " + googleconfig.Name + "`."
+	sa.Elsewhere = "Authenticate to Vertex AI through Google Cloud. Run gcloud auth application-default login on the computer icebath runs " +
+		"on, or sign in with the Vertex AI service account key method."
 	return []credentials.SignIn{CodeAssistSignIn, AntigravitySignIn, AntigravityBorrowed(), sa, VertexIAM}
 }

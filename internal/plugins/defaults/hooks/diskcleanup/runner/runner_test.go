@@ -52,7 +52,7 @@ func TestSweepDoesNotWarnOnExpectedStopErrors(t *testing.T) {
 		return cfg, tidy, service{config: cfg, cleanup: tidy}, &buf
 	}
 
-	t.Run("ErrMoving logs no warning", func(t *testing.T) {
+	t.Run("ErrMoving is not logged as a warning", func(t *testing.T) {
 		_, tidy, svc, buf := setup(t)
 		tidy.Moving(func(profile string) bool { return profile == "default" })
 		svc.sweep(t.Context(), "default")
@@ -61,7 +61,7 @@ func TestSweepDoesNotWarnOnExpectedStopErrors(t *testing.T) {
 		}
 	})
 
-	t.Run("ErrStopped logs no warning", func(t *testing.T) {
+	t.Run("ErrStopped is not logged as a warning", func(t *testing.T) {
 		_, _, svc, buf := setup(t)
 		ctx, cancel := context.WithCancel(t.Context())
 		cancel()
@@ -71,7 +71,7 @@ func TestSweepDoesNotWarnOnExpectedStopErrors(t *testing.T) {
 		}
 	})
 
-	t.Run("ErrClosed logs no warning", func(t *testing.T) {
+	t.Run("ErrClosed is not logged as a warning", func(t *testing.T) {
 		_, tidy, svc, buf := setup(t)
 		if err := tidy.Close(); err != nil {
 			t.Fatal(err)
@@ -82,7 +82,7 @@ func TestSweepDoesNotWarnOnExpectedStopErrors(t *testing.T) {
 		}
 	})
 
-	t.Run("ErrGone logs no warning", func(t *testing.T) {
+	t.Run("ErrGone is not logged as a warning", func(t *testing.T) {
 		_, _, svc, buf := setup(t)
 		svc.sweep(t.Context(), "removed")
 		if buf.Len() > 0 {

@@ -377,7 +377,7 @@ func limit(job *speech.Job) int {
 func synthesize(ctx context.Context, job *speech.Job, request speech.Request) (string, error) {
 	apiKey := key(job)
 	if apiKey == "" {
-		return "", speech.Misconfigured("DeepInfra requires an API key. Add an API key in Settings › Voice › Text to speech › DeepInfra TTS, or set " +
+		return "", speech.Misconfigured("DeepInfra requires an API key. Add an API key in /settings " + config.TTS + ", or set " +
 			config.KeyEnv + " in your keys file.")
 	}
 	c := catalog(job, config.TTSBaseURL)

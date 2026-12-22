@@ -1,36 +1,23 @@
 package languages
 
 import (
-	"fmt"
 	"sync"
 	"testing"
 
 	"github.com/nickheyer/icebath/v2/internal/languages/internal/guard"
 )
 
-// read parses and type-checks the repository tree once, excluding directories owned by other speakers.
+// read parses and type-checks the repository tree once against the host domains.
 var read = sync.OnceValues(func() (*guard.Tree, error) {
 	root, err := guard.Root()
 	if err != nil {
 		return nil, err
 	}
-	speakers, err := guard.Speakers(root)
+	host, err := guard.ReadSpeaker(root, guard.Host)
 	if err != nil {
 		return nil, err
 	}
-	var own guard.Speaker
-	var others []string
-	for _, s := range speakers {
-		if s.Catalogs == guard.Host {
-			own = s
-			continue
-		}
-		others = append(others, s.Folders()...)
-	}
-	if own.Catalogs == "" {
-		return nil, fmt.Errorf("%s is missing domains.yaml", guard.Host)
-	}
-	return guard.Read(root, "", guard.Facts{Copy: guard.HostCopy(), Domains: own.Domains}, others, nil)
+	return guard.Read(root, "", guard.Facts{Copy: guard.HostCopy(), Domains: host.Domains})
 })
 
 // readTree returns the scanned source tree or skips if parsing failed (reported by TestEveryGoFileParses).

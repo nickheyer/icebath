@@ -51,10 +51,10 @@ func Turned(service string, status int) error {
 	said := strconv.Itoa(status) + " " + http.StatusText(status)
 	switch {
 	case status == http.StatusTooManyRequests:
-		return Refused{service + " rate-limited icebath (" + said + "). Increase the refresh interval in /settings under Widgets."}
+		return Refused{service + " rate-limited icebath (" + said + "). Raise the refresh interval with /settings widgets."}
 	case status == http.StatusUnauthorized || status == http.StatusForbidden:
-		return Refused{service + " denied access (" + said + "), possibly due to automated request filtering. Prioritize another " +
-			"source in /settings under Widgets."}
+		return Refused{service + " denied access (" + said + "), possibly due to automated request filtering. Put another source " +
+			"first with /settings widgets."}
 	case status >= http.StatusInternalServerError:
 		return errors.New(service + " returned a server error (" + said + "). Will retry on the next refresh.")
 	}
@@ -70,7 +70,7 @@ type Span struct {
 // Line is a sequence of styled spans representing one widget row.
 type Line []Span
 
-// line builds a single-span Line with the given theme role and text.
+// line builds a single-span Line with the given role and text.
 func line(role, text string) Line { return Line{{Text: text, Role: role}} }
 
 // Place stores resolved coordinates and timezone for a weather location.
@@ -219,7 +219,7 @@ var art = sync.OnceValue(func() map[string][]string {
 	}
 })
 
-// artRole returns the theme color role for a sky icon category.
+// artRole returns the span role for a sky icon category.
 func artRole(kind string) string {
 	switch kind {
 	case "cloud", "fog":

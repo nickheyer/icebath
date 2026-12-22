@@ -14,6 +14,7 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 	"github.com/nickheyer/icebath/v2/internal/sessions/fault"
+	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
 const (
@@ -47,6 +48,8 @@ type usageQueue struct {
 	waiting []queuedUsage
 	// queued and settled track sequence numbers in queue order; every delta <= settled is complete.
 	queued, settled uint64
+	// pending holds, for each session with a queued delta that has not settled, the sequence number of its newest queued delta.
+	pending map[string]uint64
 	// running indicates an active writer goroutine; busy indicates an in-flight batch apply.
 	running, busy bool
 	// stopping blocks new writers during shutdown; closed forces subsequent deltas to apply inline.
@@ -111,6 +114,10 @@ func (s *store) QueueUsage(ctx context.Context, id string, delta sessions.UsageD
 	}
 	q.queued++
 	q.waiting = append(q.waiting, queuedUsage{id: id, delta: delta, seq: q.queued})
+	if q.pending == nil {
+		q.pending = map[string]uint64{}
+	}
+	q.pending[id] = q.queued
 	// During stop, stopUsage drains any remaining queued deltas after the writer exits.
 	if !q.running && !q.stopping {
 		s.startUsageWriter()
@@ -124,6 +131,54 @@ func (s *store) FlushUsage(ctx context.Context, timeout time.Duration) bool {
 	q := &s.usage
 	q.mu.Lock()
 	target := q.queued
+	q.mu.Unlock()
+	return s.flushThrough(ctx, target, timeout)
+}
+
+// flushUsageOf waits at most timeout until the usage deltas queued for session id so far have landed, and reports whether they have.
+// Deltas other sessions queue after id's newest are not waited for, so a read of one session never waits on the model calls other
+// sessions make meanwhile, and a session with nothing queued is read at once.
+func (s *store) flushUsageOf(ctx context.Context, id string, timeout time.Duration) bool {
+	q := &s.usage
+	q.mu.Lock()
+	target, queued := q.pending[id]
+	q.mu.Unlock()
+	if !queued {
+		return true
+	}
+	return s.flushThrough(ctx, target, timeout)
+}
+
+// flushUsageOfSessions waits at most timeout until the usage deltas queued so far for every session of ids have landed, and reports
+// whether they have. A listing that names its sessions waits for their usage alone.
+func (s *store) flushUsageOfSessions(ctx context.Context, ids []string, timeout time.Duration) bool {
+	q := &s.usage
+	q.mu.Lock()
+	var target uint64
+	for _, id := range ids {
+		target = max(target, q.pending[id])
+	}
+	q.mu.Unlock()
+	if target == 0 {
+		return true
+	}
+	return s.flushThrough(ctx, target, timeout)
+}
+
+// flushListed waits for the usage a listing with f shows: of the sessions f names, or of every session when f names none.
+func (s *store) flushListed(ctx context.Context, f *sessionsv1.Filter) {
+	if ids := f.GetIds(); len(ids) > 0 {
+		s.flushUsageOfSessions(ctx, ids, sessions.UsageFlushWait)
+		return
+	}
+	s.FlushUsage(ctx, sessions.UsageFlushWait)
+}
+
+// flushThrough waits at most timeout until every delta up to the sequence number target has landed, landing the queued deltas itself
+// when no writer or other drain runs, and reports whether they have.
+func (s *store) flushThrough(ctx context.Context, target uint64, timeout time.Duration) bool {
+	q := &s.usage
+	q.mu.Lock()
 	if q.settled >= target {
 		q.mu.Unlock()
 		return true
@@ -265,6 +320,11 @@ func (s *store) applyUsageBatch(ctx context.Context, batch []queuedUsage) bool {
 		}
 		q.mu.Lock()
 		q.settled = item.seq
+		for session, newest := range q.pending {
+			if newest <= q.settled {
+				delete(q.pending, session)
+			}
+		}
 		q.wake()
 		q.mu.Unlock()
 	}
@@ -421,7 +481,7 @@ func (s *store) AuxiliaryUsage(ctx context.Context, id, task string, call sessio
 }
 
 func (s *store) SetBillingRoute(ctx context.Context, id, provider, baseURL string, mode *string) error {
-	s.FlushUsage(ctx, sessions.UsageFlushWait)
+	s.flushUsageOf(ctx, id, sessions.UsageFlushWait)
 	found := false
 	err := s.write(ctx, func(tx *sql.Tx) error {
 		found = false
@@ -448,7 +508,7 @@ func (s *store) SetBillingRoute(ctx context.Context, id, provider, baseURL strin
 }
 
 func (s *store) RecentRoute(ctx context.Context, id string) (*sessions.RouteUsage, error) {
-	s.FlushUsage(ctx, sessions.UsageFlushWait)
+	s.flushUsageOf(ctx, id, sessions.UsageFlushWait)
 	var out *sessions.RouteUsage
 	err := s.readRetrying(ctx, func(db *sql.DB) error {
 		out = nil
@@ -568,7 +628,7 @@ func taskUsage(ctx context.Context, q querier, id string) (map[string]sessions.T
 }
 
 func (s *store) CacheClock(ctx context.Context, id string) (*sessions.CacheClock, error) {
-	s.FlushUsage(ctx, sessions.UsageFlushWait)
+	s.flushUsageOf(ctx, id, sessions.UsageFlushWait)
 	var out *sessions.CacheClock
 	err := s.readRetrying(ctx, func(db *sql.DB) error {
 		out = nil

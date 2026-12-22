@@ -34,15 +34,16 @@ func (c checks) rules(_ context.Context, cfg *config.Config) ([]doctor.Finding, 
 		}
 		slices.Sort(names)
 		out = append(out, doctor.Finding{Status: doctor.Warn, Text: "Invalid security guidance patterns will not trigger warnings",
-			Detail: strings.Join(names, ", "), Fix: "This build of icebath includes a broken pattern; update icebath.", Key: "broken"})
+			Detail: strings.Join(names, ", "), Fix: "This build of icebath has a broken pattern. Update icebath.", Key: "broken"})
 	}
 	if over := guidance.Overrides(cfg); len(over) > 0 {
 		out = append(out, doctor.Finding{Status: doctor.Note, Text: "Environment variables override security guidance settings",
 			Detail: strs.And(over), Fix: "Unset them in the profile .env to let config settings control behavior.", Key: "overrides"})
 	}
 	if len(out) == 0 && guidance.On(cfg) {
+		active, _ := guidance.Counted(c.guidance.Standings(cfg))
 		out = append(out, doctor.Finding{Status: doctor.Good, Text: "Security guidance checks agent writes against " +
-			strs.Count(len(guidance.Rules), "pattern")})
+			strs.Count(active, "pattern")})
 	}
 	return out, nil
 }

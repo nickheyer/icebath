@@ -21,8 +21,10 @@ const (
 	Thread = "main"
 	// Maximum thread messages included in a reply prompt.
 	deltaLines = 24
-	// Maximum length for identifiers such as thread names and handles.
-	maxID = 128
+	// MaxID is the length limit in bytes for member handles, member IDs and thread names.
+	MaxID = 128
+	// IDPattern is the shape of member handles, member IDs and thread names.
+	IDPattern = `^[A-Za-z0-9][A-Za-z0-9._:-]*$`
 )
 
 // Decision kinds returned by Plan.
@@ -44,7 +46,7 @@ func compiled(expr string) func() *regexp.Regexp {
 }
 
 // Pattern for valid store identifiers.
-var idShape = compiled(`^[A-Za-z0-9][A-Za-z0-9._:-]*$`)
+var idShape = compiled(IDPattern)
 
 // Limits configures the maximum rounds and replies per user message before pausing.
 type Limits struct{ Rounds, Messages int }
@@ -73,9 +75,9 @@ type Decision struct {
 	Draft room.Draft
 }
 
-// shaped reports whether text is a valid store identifier within maxID bytes.
+// shaped reports whether text is a valid store identifier within MaxID bytes.
 func shaped(text string) bool {
-	return len(text) <= maxID && idShape().MatchString(text)
+	return len(text) <= MaxID && idShape().MatchString(text)
 }
 
 // refused formats a room.Refusal error.

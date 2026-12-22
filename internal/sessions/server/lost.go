@@ -55,6 +55,18 @@ func (s *service) Discard(ctx context.Context, request *sessionsv1.DiscardReques
 	if err != nil {
 		return nil, err
 	}
+	profile, err := s.profile(ctx, request.GetProfile())
+	if err != nil {
+		return nil, err
+	}
+	key := request.GetRequestId()
+	return s.discarded.Once(ctx, alike(profile, request), key, func() (*sessionsv1.DiscardResponse, error) {
+		return s.discard(lasting(ctx, key), store, request)
+	})
+}
+
+// discard resolves the lost turns of the session request names, as Discard does.
+func (s *service) discard(ctx context.Context, store sessions.Store, request *sessionsv1.DiscardRequest) (*sessionsv1.DiscardResponse, error) {
 	session, err := s.resolved(ctx, store, request.GetProfile(), request.GetSession())
 	if err != nil {
 		return nil, err
@@ -190,9 +202,9 @@ func (u *unfinished) Error() string {
 		left = strs.And(u.left) + " were not discarded. "
 	}
 	if len(u.discarded) == 0 {
-		return left + strs.Sentence(u.err.Error())
+		return left + storeSaid(u.err)
 	}
-	return "Discarded " + strs.And(u.discarded) + ", but " + left + strs.Sentence(u.err.Error())
+	return "Discarded " + strs.And(u.discarded) + ", but " + left + storeSaid(u.err)
 }
 
 func (u *unfinished) Unwrap() error { return u.err }

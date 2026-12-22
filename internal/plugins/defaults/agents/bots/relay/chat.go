@@ -19,7 +19,7 @@ import (
 // Deliberately archived sessions lose the Bot Session title, so lookup skips them and creates a new session.
 func (r *Relay) Chat(ctx context.Context, name string, make bool) (*sessionsv1.Session, error) {
 	if name != profile.Default && !r.config.Exists(name) {
-		return nil, fmt.Errorf("Profile %s does not exist. Check available profiles in /profiles.", name)
+		return nil, fmt.Errorf("Profile %s does not exist. Run /profiles list to see the profiles here.", name)
 	}
 	cfg := r.config.In(name)
 	store, err := r.host.Store(cfg)

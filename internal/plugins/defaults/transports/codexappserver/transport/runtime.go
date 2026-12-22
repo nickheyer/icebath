@@ -169,6 +169,8 @@ type thread struct {
 	changes map[string][]appserver.Change
 	// Deduplication set for app server warnings already displayed.
 	warned map[string]bool
+	// Session task list revision the last Codex plan in this thread was given.
+	planned int
 }
 
 // idleEnd returns the idle expiration deadline and whether an app server is currently running.
@@ -233,7 +235,7 @@ func (c *Codex) find(ctx context.Context, cfg *config.Config, install bool) (str
 		if found := packages.Which(named, path); found != "" {
 			return found, nil
 		}
-		return "", fmt.Errorf("Configured Codex program %s was not found. Update Program in Codex app settings in /providers, or "+
+		return "", fmt.Errorf("Configured Codex program %s was not found. Change it with /settings codex_app.program, or "+
 			"leave it blank to use the managed installation.", named)
 	}
 	if found := c.packages.Host().Program(ctx, cfg, codexappconfig.Name, codexappconfig.Name, install); found != "" {
@@ -241,12 +243,11 @@ func (c *Codex) find(ctx context.Context, cfg *config.Config, install bool) (str
 	}
 	switch {
 	case install:
-		return "", errors.New("Codex is missing and could not be installed. Install it in Codex app settings in /providers, then retry.")
+		return "", errors.New("Codex is missing and could not be installed. Run /codex install, then retry.")
 	case cfg.GetBool(codexappconfig.Install):
-		return "", errors.New("Codex is not installed yet. It installs automatically on first session use, or you can install it now in " +
-			"Codex app settings in /providers.")
+		return "", errors.New("Codex is not installed yet. It installs automatically on first session use, or you can run /codex install now.")
 	}
-	return "", errors.New("Codex is not installed. Install it in Codex app settings in /providers, or enable Install there.")
+	return "", errors.New("Codex is not installed. Run /codex install, or turn on /settings codex_app.install.")
 }
 
 // release checks the Codex binary version, caching results per file stamp unless recently modified.
@@ -271,8 +272,8 @@ func (c *Codex) release(ctx context.Context, cfg *config.Config, command string)
 		return appserver.Version{}, seen.failure
 	}
 	if seen.version.Before(appserver.Least) {
-		return seen.version, fmt.Errorf("Codex %s is older than the minimum supported version %s. Update it in /programs or via your package manager.",
-			seen.version, appserver.Least)
+		return seen.version, fmt.Errorf("Codex %s is older than the minimum supported version %s. Update it with /programs update %s or "+
+			"with your package manager.", seen.version, appserver.Least, codexappconfig.Name)
 	}
 	return seen.version, nil
 }
@@ -351,7 +352,7 @@ func (c *Codex) reaching(cfg *config.Config, route provider.Route) (reach, error
 	}
 	if format, refused := Unreachable(native); refused {
 		return reach{}, fmt.Errorf("Codex only supports the OpenAI Responses API, while %s uses %s. "+
-			"Choose another API mode in /providers, or set Sign-in in Codex app settings in /providers to Codex account.", route.Provider, format)
+			"Choose another API mode in /providers, or set /settings codex_app.signin to Codex account.", route.Provider, format)
 	}
 	if account := chatGPTAccount(route.APIKey); account != "" {
 		r := reach{token: route.APIKey, account: account}
@@ -361,7 +362,8 @@ func (c *Codex) reaching(cfg *config.Config, route provider.Route) (reach, error
 		return r, nil
 	}
 	if strings.TrimSpace(route.BaseURL) == "" {
-		return reach{}, fmt.Errorf("%s is missing a Base URL for Codex. Configure its Base URL in /providers.", route.Provider)
+		return reach{}, fmt.Errorf("%s is missing a Base URL for Codex. Set it with /providers address %s <address>.", route.Provider,
+			route.Provider)
 	}
 	made := map[string]any{"name": cmp.Or(route.Provider, ownProvider), "base_url": strings.TrimRight(route.BaseURL, "/"), "wire_api": "responses"}
 	if len(route.Headers) > 0 {
@@ -499,7 +501,7 @@ func (t *thread) signIn(ctx context.Context, prog *appserver.Program, route prov
 			return own(route, provider.ErrServer, "Failed to read Codex account status: "+strs.Full(err.Error()))
 		}
 		if account.Account == nil && account.RequiresOpenAIAuth {
-			return own(route, provider.ErrAuth, "Codex is not signed in. Run /codex signin, or switch Sign-in to Provider account in Codex app settings in /providers for "+
+			return own(route, provider.ErrAuth, "Codex is not signed in. Run /codex signin, or set /settings codex_app.signin to Provider account for "+
 				route.Provider+".")
 		}
 		t.mu.Lock()

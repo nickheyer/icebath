@@ -5,13 +5,10 @@ import (
 	"context"
 	"fmt"
 	"net/url"
-	"os"
-	"runtime"
 	"strings"
 	"time"
 
 	"github.com/nickheyer/icebath/v2/internal/credentials"
-	"github.com/nickheyer/icebath/v2/internal/install"
 	openrouterconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/openrouter/config"
 	providerconfig "github.com/nickheyer/icebath/v2/internal/provider/config"
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
@@ -25,46 +22,31 @@ const (
 	docs      = "https://openrouter.ai/docs/guides/overview/auth/oauth"
 )
 
-// SignIn runs the OpenRouter OAuth PKCE flow via local browser callback or manual code entry.
-var SignIn = credentials.SignIn{Spec: openrouterconfig.Name, Title: "OpenRouter account", Type: credentials.OAuth, Run: signIn}
+// SignIn runs the OpenRouter OAuth PKCE flow: the browser comes back to a loopback listener when it can, and OpenRouter shows a code to
+// paste when it cannot.
+var SignIn = credentials.SignIn{Spec: openrouterconfig.Name, Title: "OpenRouter account", Type: credentials.OAuth, Run: signIn, Loopback: true,
+	Attended: true}
 
 func failed(message, code string, relogin bool) *credentials.AuthError {
 	return credentials.Failed(openrouterconfig.Name, code, message, relogin, nil)
-}
-
-// browsable reports whether a local graphical browser can be opened and redirected back to loopback.
-func browsable(p *credentials.Prompter) bool {
-	if !p.Browser || p.Open == nil || credentials.Remote() || install.Contained() {
-		return false
-	}
-	getenv := p.Env
-	if getenv == nil {
-		getenv = os.Getenv
-	}
-	if runtime.GOOS == "linux" && getenv("DISPLAY") == "" && getenv("WAYLAND_DISPLAY") == "" && getenv("MIR_SOCKET") == "" {
-		return false
-	}
-	return getenv("BROWSER") != "www-browser"
 }
 
 func signIn(p *credentials.Prompter) (credentials.Signed, error) {
 	verifier, challenge := credentials.PKCE(64)
 	params := url.Values{"code_challenge": {challenge}, "code_challenge_method": {"S256"}}
 	var code string
-	if !browsable(p) {
+	if !p.Browsing() {
 		params.Set("key_label", "icebath-agent")
 		link := authorize + "?" + params.Encode()
-		p.Say("No local browser callback is available; OpenRouter will display an authorization code instead.")
-		p.Say("Open this URL in any browser, authorize icebath, and paste the displayed code: %s\n", link)
-		if p.Show != nil {
-			p.Show(link, "")
-		}
-		typed, ok := p.Ask("Code: ", true)
+		p.Say("OpenRouter shows an authorization code at the end of this sign-in.")
+		p.Say("Open the link in any browser, authorize icebath, and paste the code OpenRouter shows.")
+		p.Instructions(link, "")
+		typed, ok := p.Ask("Code", true)
 		if !ok {
 			return credentials.Signed{}, credentials.ErrCancelled
 		}
 		if code = strings.TrimSpace(typed); code == "" {
-			return credentials.Signed{}, failed("No authorization code entered; sign-in cancelled.", "openrouter_auth_no_code", false)
+			return credentials.Signed{}, failed("No authorization code was entered, so the sign-in stopped.", "openrouter_auth_no_code", false)
 		}
 	} else {
 		state := strs.Token(32)
@@ -76,13 +58,9 @@ func signIn(p *credentials.Prompter) (credentials.Signed, error) {
 		params.Set("callback_url", callback.Redirect)
 		params.Set("state", state)
 		link := authorize + "?" + params.Encode()
-		p.Say("Open this URL in your browser to authorize icebath with OpenRouter: %s\n", link)
-		p.Say("How this works: %s", docs)
-		if p.Show != nil {
-			p.Show(link, "")
-		}
-		p.OpenBrowser(link, "Opened the URL in your browser.", "Could not open your browser automatically; open the URL manually.")
-		p.Pending("Waiting for OpenRouter browser authorization callback.")
+		p.Say("Authorize icebath with OpenRouter in your browser. How this works: %s", docs)
+		p.Instructions(link, "")
+		p.Say("Waiting for the browser to come back from OpenRouter.")
 		if code, err = callback.Wait(p.Ctx, p.Wait(300*time.Second), state, openrouterconfig.Name); err != nil {
 			return credentials.Signed{}, err
 		}

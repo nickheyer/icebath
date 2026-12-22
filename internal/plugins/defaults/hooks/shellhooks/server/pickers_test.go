@@ -23,8 +23,8 @@ func TestToolPatternChoicesAreThoseOfTheProfile(t *testing.T) {
 		{Name: "mcp_mine_lookup", Title: "mine · lookup", Group: "mine", Profile: "default"},
 		{Name: "mcp_theirs_send", Title: "theirs · send", Group: "theirs", Profile: "other"},
 	})
-	s.catalog = catalog
-	result, err := s.pickTools(t.Context(), s.config, config.PickerQuery{})
+	s.verbs.catalog = catalog
+	result, err := s.verbs.pickTools(t.Context(), s.config, config.PickerQuery{})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -10,10 +10,10 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// serviceTitle names the service definition that runs icebath server for the settings folder.
+// serviceTitle names the service definition that runs the icebath server for the settings folder.
 const serviceTitle = "Server service"
 
-// services returns the service definition that runs icebath server for the settings folder dir, with how an uninstall removes it. It
+// services returns the service definition that runs the icebath server for the settings folder dir, with how an uninstall removes it. It
 // goes with the program when it launches this installation's program, and with the data when every profile's data goes, since its
 // server would otherwise start again on a removed program or recreate the removed folder. A definition icebath did not write, one this
 // account may not change, and one the service manager refuses to use are kept, with the command that removes them.
@@ -22,7 +22,7 @@ func services(ctx context.Context, dir string) []Leftover {
 	if !has {
 		if err != nil {
 			return []Leftover{{Title: serviceTitle, Where: dir, Part: Program | Data,
-				Kept: "Kept because the service manager did not say whether a service runs icebath server for this folder: " +
+				Kept: "Kept because the service manager did not say whether a service runs the icebath server for this folder: " +
 					strs.Full(err.Error())}}
 		}
 		return nil

@@ -6,7 +6,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/pkg/term"
+	"github.com/nickheyer/icebath/v2/pkg/safetext"
 )
 
 // noticesKept is the maximum number of notices retained in memory.
@@ -48,7 +48,7 @@ func newNotices() *Notices {
 // Tell records a notice for profile, or all profiles if empty, stripping terminal escape sequences, control characters, and Unicode TAG characters.
 // Unread duplicates are ignored.
 func (n *Notices) Tell(profile, text string) {
-	text = strings.TrimSpace(term.StripTags(term.SanitizeDisplay(text)))
+	text = strings.TrimSpace(safetext.StripTags(safetext.SanitizeDisplay(text)))
 	if text == "" {
 		return
 	}

@@ -75,4 +75,15 @@ func TestTheAgentActingForAChatUserLeavesTheNotepadOfAJobThatWritesWithoutAsking
 	if notes, err := sched.Notes(ctx, cfg, writes.ID); err != nil || notes["style"] != "short" {
 		t.Errorf("the notepad after the local note = %v, %v, want style short", notes, err)
 	}
+	// A rename steers the job as a note does, so it is held to the same limits.
+	if said, err := r.handle(ctx, chat, input{Action: "note", JobID: writes.ID, From: "style", Key: "voice"}); err == nil ||
+		!strings.Contains(err.Error(), agentForChat) {
+		t.Errorf("a rename for a job that writes without asking, for a chat user = %q, %v, want it refused with agentForChat", said, err)
+	}
+	if said, err := r.handle(ctx, local, input{Action: "note", JobID: writes.ID, From: "style", Key: "voice"}); err != nil {
+		t.Errorf("a rename for a job that writes without asking, for the person at this computer = %q, %v, want it moved", said, err)
+	}
+	if notes, err := sched.Notes(ctx, cfg, writes.ID); err != nil || len(notes) != 1 || notes["voice"] != "short" {
+		t.Errorf("the notepad after the local rename = %v, %v, want only voice short", notes, err)
+	}
 }

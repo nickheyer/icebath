@@ -4,26 +4,41 @@ package icebath.status.v1;
 
 import "google/protobuf/duration.proto";
 import "google/protobuf/timestamp.proto";
+import "icebath/options/v1/options.proto";
 
 service StatusService {
   // Builds a structured installation status report at the requested detail level, with secrets masked or truncated.
-  rpc Report(ReportRequest) returns (ReportResponse);
+  rpc Report(ReportRequest) returns (ReportResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
   // Builds a plain-text diagnostic summary for support requests, with secrets masked unless keys are requested.
-  rpc Dump(DumpRequest) returns (DumpResponse);
-  // Reads the live health of this process: lifecycle state, chat app connections, memory and disk pressure, and status report delivery.
-  rpc Health(HealthRequest) returns (HealthResponse);
+  rpc Dump(DumpRequest) returns (DumpResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Reads this process's live health: lifecycle state, chat app connections, memory and disk pressure, and status report delivery.
+  rpc Health(HealthRequest) returns (HealthResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
 }
 
-// Report sections a server asks a window to build in the window's own process, for the sections about the window's terminal: its
-// shortcuts, process name, notifications and images. A window attached to another process's server opens Asks when its own process
-// registers such sections; every Report and Dump the server serves for that window, including /system, then asks it and merges its
-// sections into the report.
-service StatusWindowService {
-  // Streams the asks the server sends the calling window for as long as the window keeps the stream open. Headers are sent once the
-  // window is registered, so a client may open the stream, wait for them, and then call Report.
-  rpc Asks(AsksRequest) returns (stream Ask);
-  // Returns the sections an Ask asked the calling window to build.
-  rpc Answer(AnswerRequest) returns (AnswerResponse);
+// Report sections a server asks the calling client program to build in its own process, for facts only that program knows: its
+// version, its permissions, its rendering and its connection. A client that declared the status request kind keeps Asks open. Every
+// Report and Dump call that the server serves for that client's window, /system included, then asks it for its sections and merges
+// them into the report. A section named like a standard section is refused and counted broken, a client error counts as one broken
+// section, and a client that does not answer in time counts as one late section.
+service StatusClientService {
+  // Streams the asks the server sends the calling client for as long as the client keeps the stream open. Headers are sent once the
+  // server has recorded the stream, so a client may open the stream, wait for them, and then call Report.
+  rpc Asks(AsksRequest) returns (stream Ask) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Returns the sections an Ask asked the calling client to build. A request sent again with the same request_id gets the first answer
+  // and does nothing twice.
+  rpc Answer(AnswerRequest) returns (AnswerResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
 }
 
 // Detail level for the status report.
@@ -65,18 +80,21 @@ message Section {
   string name = 1;
   string title = 2;
   repeated Row rows = 3;
-  // True for a section about the calling window's own terminal, which that window built in its own process.
-  bool window = 4;
-  // Display position of the section; lower appears first. A server merging a window's sections into its own report sorts by it, so
-  // each window section lands where it would on the window's own server.
+  // True for a section the calling client program built in its own process. It never merges with a section the server built.
+  bool client = 4;
+  // Display position of the section. Lower appears first. A server merging a client's sections into its own report sorts by it, so
+  // each client section lands among the server's sections where its order places it.
   int32 order = 5;
 }
 
 message ReportRequest {
-  // Profile name; defaults to the active profile when empty.
+  // Profile the report is about. Empty: the profile the calling client names in its Icebath-Profile header, or the active profile.
   string profile = 1;
+  // How much detail the report holds.
   Depth depth = 2;
-  // Section name filter; includes all sections when empty.
+  // Section the report keeps, named by its name or by its title in any case, the sections features and the calling client name for
+  // themselves included (a title such as "Chat apps" finds the section chats). All sections are included when empty, and none when
+  // no section has that name or title.
   string section = 3;
   // Mask secrets completely instead of showing truncated ends.
   bool hidden = 4;
@@ -87,13 +105,13 @@ message ReportResponse {
   // Counts of sections omitted due to timeouts or errors.
   int32 late = 2;
   int32 broken = 3;
-  // Description of omitted sections; empty if all sections succeeded.
+  // Description of omitted sections, or empty if all sections succeeded.
   string left = 4;
   google.protobuf.Timestamp read = 5;
 }
 
 message DumpRequest {
-  // Profile name; defaults to the active profile when empty.
+  // Profile the summary is about. Empty: the profile the calling client names in its Icebath-Profile header, or the active profile.
   string profile = 1;
   // Show the first and last four characters of keys and tokens instead of masking them.
   bool keys = 2;
@@ -120,7 +138,7 @@ message PlatformHealth {
   bool needs_attention = 4;
   google.protobuf.Timestamp retrying_since = 5;
   google.protobuf.Timestamp updated_at = 6;
-  // Failure text; always empty in a public answer.
+  // Failure text, always empty in a public answer.
   string error_message = 7;
 }
 
@@ -169,7 +187,7 @@ message ReportDelivery {
   bool enabled = 1;
   // Whether this process holds the one-sender lock for the address.
   bool sender = 2;
-  // Outcome of the last report: stored, throttled, rejected, failed, or refused; empty before the first.
+  // How the last report went: stored, throttled, rejected, failed, or refused. Empty before the first report.
   string outcome = 3;
   // HTTP status of the last reply, or zero when none came back.
   int32 status_code = 4;
@@ -178,7 +196,7 @@ message ReportDelivery {
   google.protobuf.Timestamp next_at = 6;
   // Report interval in force.
   google.protobuf.Duration interval = 7;
-  // Random identity of this process in its reports.
+  // Random identity that this process gives itself in its reports.
   string boot_id = 8;
   // Sequence number of the last report built.
   int64 seq = 9;
@@ -202,38 +220,47 @@ message HealthResponse {
   ReportDelivery report = 8;
 }
 
-// Opens the stream of asks the server sends the calling window.
+// Opens the stream of asks the server sends the calling client.
 message AsksRequest {}
 
-// Report sections the server asks the window to build in its own process for one Report or Dump call.
+// Report sections the server asks the client to build in its own process for one Report or Dump call.
 message Ask {
-  // Identifier the window echoes in its Answer.
+  // Identifier the client echoes in its Answer.
   string id = 1;
-  // The report the window's sections join: profile, depth, section filter and secret masking. The window builds only its own
-  // sections, the ones it marks window, and a section filter that names none of them leaves its answer empty.
+  // The report that the client's sections join: profile, depth, section filter and secret masking. The client builds only its own
+  // sections, and a section filter that matches none of them leaves its answer empty.
   ReportRequest report = 2;
-  // True when the call that asked ended before the window answered: it was cancelled or passed its deadline. The server sends it as
-  // a further Ask carrying only the id of the earlier one; the window stops building the sections of that ask and sends no answer.
+  // True when the call that asked ended before the client answered: it was cancelled or passed its deadline. The server sends it as
+  // a further Ask with the earlier ask's id and nothing else. The client stops building the sections for that ask and sends no
+  // answer.
   bool ended = 3;
+  // How long the server still waits for the answer: what is left of the report's time limit, which is the server's status.timeout
+  // setting or the larger status.check_timeout for a deep report. The client answers within it and counts each section it could not
+  // build in time as late.
+  google.protobuf.Duration limit = 4;
 }
 
-// The window's answer to one ask.
+// The client's answer to one ask.
 message AnswerRequest {
-  // Identifier of the ask answered.
+  // Identifier echoed from the ask answered.
   string id = 1;
-  // Sections the window built for the ask, each marked window.
+  // Sections the client built for the ask. The client masks its own secrets, completely when the report is hidden. The server marks
+  // each section client.
   repeated Section sections = 2;
-  // Why the window could not build its sections, as a sentence, or empty when it built them. The server counts it as one broken
+  // Why the client could not build its sections, as a sentence, or empty when it built them. The server counts it as one broken
   // section of the report.
   string error = 3;
-  // Count of the window's sections it omitted because they took too long, which the server adds to ReportResponse.late.
+  // Count of the client's sections it left out because they took too long, which the server adds to ReportResponse.late.
   int32 late = 4;
-  // Count of the window's sections it omitted because they failed, which the server adds to ReportResponse.broken.
+  // Count of the client's sections it left out because they failed, which the server adds to ReportResponse.broken.
   int32 broken = 5;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 6;
 }
 
 // Whether the server still wanted the answer.
 message AnswerResponse {
-  // True when the call that asked already ended or stopped waiting, so the answer was dropped.
+  // True when the call that asked already ended or stopped waiting, so the server dropped the answer.
   bool gone = 1;
 }

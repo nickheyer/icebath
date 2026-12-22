@@ -507,7 +507,7 @@ func (s *server) call(ctx context.Context, method, path string, body any, limit 
 		return nil, 0, err
 	}
 	request.Header.Set("Accept", "application/json")
-	request.Header.Set("User-Agent", provider.UserAgent("icebath-cli"))
+	request.Header.Set("User-Agent", provider.UserAgent("icebath"))
 	if body != nil {
 		request.Header.Set("Content-Type", "application/json")
 	}

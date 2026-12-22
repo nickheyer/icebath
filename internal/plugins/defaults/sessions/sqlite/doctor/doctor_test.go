@@ -159,7 +159,7 @@ func TestStatsFindingsFollowWhatWasRead(t *testing.T) {
 	if f := found["stats-search"]; f.Detail != "none" {
 		t.Fatalf("stats-search = %q, want \"none\"", f.Detail)
 	}
-	if f := found["large-store"]; f.Status != doctor.Warn || !strings.Contains(f.Fix, "Automatic cleanup") || !strings.Contains(f.Fix, "Rebuild search") {
+	if f := found["large-store"]; f.Status != doctor.Warn || !strings.Contains(f.Fix, "Automatic cleanup") || !strings.Contains(f.Fix, "/storage rebuild") {
 		t.Fatalf("large-store = %+v", f)
 	}
 	found = keyed(statsFindings(&sessionsv1.StatsResponse{SearchTablesUnknown: true, LogicalSizeBytes: &large}))
@@ -169,12 +169,12 @@ func TestStatsFindingsFollowWhatWasRead(t *testing.T) {
 	if _, ok := found["stats-size"]; !ok {
 		t.Fatal("missing stats-size finding")
 	}
-	if f := found["large-store"]; strings.Contains(f.Fix, "Rebuild search") {
-		t.Fatalf("unexpected Rebuild search hint: %q", f.Fix)
+	if f := found["large-store"]; strings.Contains(f.Fix, "/storage rebuild") {
+		t.Fatalf("unexpected rebuild hint: %q", f.Fix)
 	}
 	found = keyed(statsFindings(&sessionsv1.StatsResponse{LogicalSizeBytes: &large, SearchTeardownPending: true}))
-	if f := found["large-store"]; !strings.Contains(f.Fix, "Rebuild search") {
-		t.Fatalf("missing Rebuild search hint: %q", f.Fix)
+	if f := found["large-store"]; !strings.Contains(f.Fix, "/storage rebuild") {
+		t.Fatalf("missing rebuild hint: %q", f.Fix)
 	}
 }
 

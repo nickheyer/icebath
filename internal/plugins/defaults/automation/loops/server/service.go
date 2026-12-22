@@ -23,6 +23,8 @@ import (
 type service struct {
 	config *config.Config
 	loops  *Loops
+	// Answers of the SetLoop and SetHeartbeat requests that carried a request ID, so a request sent again gets the first answer
+	setLoops, setBeats server.Receipts[*loopsv1.ChangeResponse]
 }
 
 // Register creates the Loops manager, registers its Connect service, and returns it. Stores is told about every change to a
@@ -42,6 +44,12 @@ func (s *service) Guards() map[string]string {
 	return map[string]string{
 		loopsv1connect.LoopsServiceSetWritableProcedure: server.CanLower,
 	}
+}
+
+// Reads lists the calls that only read loops and heartbeats, which an agent process may make.
+func (s *service) Reads() []string {
+	return []string{loopsv1connect.LoopsServiceListProcedure, loopsv1connect.LoopsServiceWatchProcedure,
+		loopsv1connect.LoopsServiceStatusProcedure}
 }
 
 func refused(err error) error {
@@ -68,13 +76,22 @@ func (s *service) List(ctx context.Context, request *loopsv1.ListRequest) (*loop
 	}
 	entries, err := s.loops.List(ctx, cfg)
 	if err != nil {
-		return nil, err
+		return nil, unread(err)
 	}
 	response := &loopsv1.ListResponse{}
 	for _, entry := range entries {
 		response.Loops = append(response.Loops, loopOf(entry))
 	}
 	return response, nil
+}
+
+// unread reports a profile's loops that cannot be read, such as a loops file that is not JSON, as FailedPrecondition, keeping the code
+// of an error that has one.
+func unread(err error) error {
+	if _, ok := errors.AsType[*connect.Error](err); ok {
+		return err
+	}
+	return connect.NewError(connect.CodeFailedPrecondition, err.Error())
 }
 
 func (s *service) Status(ctx context.Context, request *loopsv1.LoopRequest) (*loopsv1.StatusResponse, error) {
@@ -114,7 +131,29 @@ func loopOf(entry Entry) *loopsv1.Loop {
 		out.IntervalSeconds, out.Quiet = beat.Interval.Seconds(), true
 		out.SetBy = setter(beat.By)
 	}
+	out.Actions = actionsOf(out.GetState())
 	return out
+}
+
+// Actions a client can offer for a loop or heartbeat, each named after the RPC that performs it.
+const (
+	ActionPause    = "pause"
+	ActionResume   = "resume"
+	ActionStop     = "stop"
+	ActionWritable = "writable"
+)
+
+// actionsOf lists what can be done to a loop or heartbeat in state: pause while it is active, resume while it is paused or done, and
+// stop and a change of its writable folders always.
+func actionsOf(state string) []string {
+	out := []string{}
+	switch state {
+	case active:
+		out = append(out, ActionPause)
+	case paused, done:
+		out = append(out, ActionResume)
+	}
+	return append(out, ActionStop, ActionWritable)
 }
 
 // setter names the chat app sender who set a loop or heartbeat as clients show it, or empty when the local user or a client set it.
@@ -144,13 +183,17 @@ func (s *service) SetLoop(ctx context.Context, request *loopsv1.SetLoopRequest) 
 	if err != nil {
 		return nil, err
 	}
-	said, err := s.loops.SetLoop(ctx, cfg, request.GetSession(), LoopSpec{Interval: interval, Prompt: request.GetPrompt(),
-		Times: int(request.GetTimes()), Until: request.GetUntil(), Later: request.GetLater(), Forever: request.GetForever(),
-		Writable: request.GetWritable()})
-	if err != nil {
-		return nil, refused(err)
-	}
-	return &loopsv1.ChangeResponse{Message: said}, nil
+	// The loop is written in one step and the answer is built after it, so a request whose client went away writes it whole or not at all.
+	scope := cfg.Profile() + "\x00" + request.GetSession()
+	return s.setLoops.Once(ctx, scope, request.GetRequestId(), func() (*loopsv1.ChangeResponse, error) {
+		said, err := s.loops.SetLoop(ctx, cfg, request.GetSession(), LoopSpec{Interval: interval, Prompt: request.GetPrompt(),
+			Times: int(request.GetTimes()), Until: request.GetUntil(), Later: request.GetLater(), Forever: request.GetForever(),
+			Writable: request.GetWritable()})
+		if err != nil {
+			return nil, refused(err)
+		}
+		return &loopsv1.ChangeResponse{Message: said}, nil
+	})
 }
 
 func (s *service) SetHeartbeat(ctx context.Context, request *loopsv1.SetHeartbeatRequest) (*loopsv1.ChangeResponse, error) {
@@ -165,11 +208,14 @@ func (s *service) SetHeartbeat(ctx context.Context, request *loopsv1.SetHeartbea
 	if interval == 0 {
 		return nil, refused(errors.New("A heartbeat requires an idle interval, such as 10m."))
 	}
-	msg, err := s.loops.SetHeartbeat(ctx, cfg, request.GetSession(), interval, request.GetPrompt(), request.GetWritable())
-	if err != nil {
-		return nil, refused(err)
-	}
-	return &loopsv1.ChangeResponse{Message: msg}, nil
+	scope := cfg.Profile() + "\x00" + request.GetSession()
+	return s.setBeats.Once(ctx, scope, request.GetRequestId(), func() (*loopsv1.ChangeResponse, error) {
+		msg, err := s.loops.SetHeartbeat(ctx, cfg, request.GetSession(), interval, request.GetPrompt(), request.GetWritable())
+		if err != nil {
+			return nil, refused(err)
+		}
+		return &loopsv1.ChangeResponse{Message: msg}, nil
+	})
 }
 
 // SetWritable replaces the writable folders for a session's loop or heartbeat, returning NotFound if no entry exists.

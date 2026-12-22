@@ -13,8 +13,8 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/memory"
 	memoryconfig "github.com/nickheyer/icebath/v2/internal/memory/config"
 	"github.com/nickheyer/icebath/v2/internal/prompt"
+	"github.com/nickheyer/icebath/v2/internal/server"
 	"github.com/nickheyer/icebath/v2/internal/slash"
-	"github.com/nickheyer/icebath/v2/internal/tools"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
@@ -40,7 +40,15 @@ func Register(registry *slash.Slash, m *memory.Memory) {
 
 func (c commands) Commands(*config.Config) []slash.Command {
 	return []slash.Command{{Name: "memory", UiAction: slash.OpenView("memory"), Usage: usage, Help: "Review pending changes to the agent's notes",
-		Run: c.pending}, c.journeyCommand()}
+		Run: c.pending, Who: []slash.Who{
+			// Choosing a service needs what MemoryService.Setup needs.
+			{Verbs: []string{"setup *", "use *"}, Callers: slash.Clients, Grant: server.CanLower, Because: "can install programs and saves keys"},
+			{Verbs: []string{"reset ... confirm", "erase ... confirm"}, Callers: slash.Clients, Because: "erases notes for good"},
+			// Turning approval off lets the agent change notes unasked, which a write of memory.write_approval through ConfigService.Set
+			// holds to CanLower. Turning it on is open to every caller.
+			{Verbs: []string{"approval *", "mode *"}, Except: []string{"approval on ...", "approval true ...", "approval yes ...",
+				"mode on ...", "mode true ...", "mode yes ..."}, Grant: server.CanLower, Because: "lets the agent change notes without asking"},
+		}}, c.journeyCommand()}
 }
 
 // pending handles the /memory slash command for reviewing and acting on staged note writes.
@@ -68,7 +76,7 @@ func (c commands) answer(ctx context.Context, call *slash.Call) (string, error) 
 	if err != nil {
 		return "", err
 	}
-	if err := floor(ctx, call, verb, given); err != nil {
+	if err := floor(call, verb, given); err != nil {
 		return "", err
 	}
 	switch verb {
@@ -87,7 +95,7 @@ func (c commands) answer(ctx context.Context, call *slash.Call) (string, error) 
 		}
 		return c.refused(ctx, cfg, id)
 	case "approval", "mode":
-		return approval(ctx, cfg, given)
+		return approval(cfg, given)
 	case "status":
 		return c.status(ctx, cfg), nil
 	case "services", "providers":
@@ -100,10 +108,9 @@ func (c commands) answer(ctx context.Context, call *slash.Call) (string, error) 
 	return "", slash.Wrong("memory", usage, fmt.Sprintf("Unknown /memory subcommand %s. ", strs.Typed(verb))+guide)
 }
 
-// floor refuses every /memory change to a sender whose chat app limits their commands. Choosing a memory service (which can install
-// its program and saves its keys) and erasing notes run only in icebath itself, never from a chat app, and choosing a service needs a
-// caller that may lower a protection, as MemoryService.Setup and a write of the same settings through ConfigService.Set do.
-func floor(ctx context.Context, call *slash.Call, verb string, given slash.Given) error {
+// floor refuses every /memory change to a sender whose chat app limits their commands. Who may choose a memory service (which can
+// install its program and saves its keys), erase notes or turn approval off is the command's rules (Who).
+func floor(call *slash.Call, verb string, given slash.Given) error {
 	reads := map[string]bool{"": true, "pending": true, "status": true, "services": true, "providers": true}
 	switch verb {
 	case "approval", "mode", "setup", "use":
@@ -116,14 +123,6 @@ func floor(ctx context.Context, call *slash.Call, verb string, given slash.Given
 	}
 	if call.Commands != nil {
 		return fmt.Errorf("Only command admins can run /memory %s here.", verb)
-	}
-	switch {
-	case (verb == "setup" || verb == "use") && !tools.Local(call.Platform):
-		return errors.New("/memory setup can install programs and saves keys, so it runs only in icebath itself, not from a chat app.")
-	case (verb == "setup" || verb == "use") && tools.GuardOf(ctx) != "":
-		return errors.New("/memory setup can install programs and saves keys, so it was not run. " + tools.GuardOf(ctx))
-	case (verb == "reset" || verb == "erase") && !tools.Local(call.Platform):
-		return errors.New("/memory reset erases notes for good, so it runs only in icebath itself, not from a chat app.")
 	}
 	return nil
 }
@@ -249,8 +248,9 @@ func (c commands) refused(ctx context.Context, cfg *config.Config, id string) (s
 	return "Dropped " + strs.Count(n, "change") + " to the agent's notes. Nothing was written.", nil
 }
 
-// approval turns approval for note changes on or off, or reports the current approval state
-func approval(ctx context.Context, cfg *config.Config, given slash.Given) (string, error) {
+// approval turns approval for note changes on or off, or reports the current approval state. Who may turn it off is the command's
+// rule (Who): a sender who may not lower a protection is refused, and so is a ticket without CanLower.
+func approval(cfg *config.Config, given slash.Given) (string, error) {
 	if len(given.Words) == 0 {
 		return state(cfg) + "\nSet it with /memory approval on or off.", nil
 	}
@@ -261,11 +261,6 @@ func approval(ctx context.Context, cfg *config.Config, given slash.Given) (strin
 	on, known := map[string]bool{"on": true, "true": true, "yes": true, "off": false, "false": false, "no": false}[strings.ToLower(word)]
 	if !known {
 		return "", given.Wrong("Say on or off.")
-	}
-	// Disabling approval lets the agent edit profile notes automatically for all users, so senders restricted by
-	// tools.GuardOf cannot disable it. Re-enabling approval is always allowed.
-	if why := tools.GuardOf(ctx); !on && why != "" {
-		return "", errors.New(why)
 	}
 	if err := cfg.Change(memoryconfig.WriteApproval, on); err != nil {
 		return "", fmt.Errorf("Failed to update the note approval setting: %s", strs.Sentence(err.Error()))

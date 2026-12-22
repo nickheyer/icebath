@@ -143,5 +143,6 @@ func (v *Verbs) Continue(ctx context.Context, from From, id, discussion string) 
 		v.prepare(ctx, found.Binding(), "a discussion was continued")
 		return event, nil
 	}
-	return room.Event{}, refuse(room.ErrChanged, "The room changed concurrently. Try Continue again.")
+	return room.Event{}, refuse(room.ErrChanged, "The room changed while the discussion was continuing. Run /rooms continue %s again.",
+		found.ID)
 }

@@ -1,4 +1,4 @@
-.PHONY: test build dev release setup gen screens
+.PHONY: test build dev release setup gen
 
 GOTAGS ?= goolm
 GOBUILD ?= -trimpath -ldflags "-s -w"
@@ -32,7 +32,3 @@ release:
 
 setup:
 	bash scripts/release/setup.sh
-
-screens: export ICEBATH_E2E ?= 1
-screens:
-	$(call go,test -tags "$(GOTAGS)" -count=1 -timeout 0 -v -run TestTour ./e2e)

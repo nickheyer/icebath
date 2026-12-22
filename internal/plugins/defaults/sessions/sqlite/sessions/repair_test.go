@@ -412,7 +412,7 @@ func TestFailedRepairLeavesTheFileAndSpendsTheBudget(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if repaired.Repaired || repaired.Backup != "" || !strings.Contains(repaired.Failure, "Rescue in /storage") ||
+	if repaired.Repaired || repaired.Backup != "" || !strings.Contains(repaired.Failure, "/storage rescue") ||
 		!strings.Contains(repaired.Failure, filepath.Base(path)+attemptsSuffix) ||
 		!strings.Contains(repaired.Failure, "Do not open the database with a sqlite3 shell") {
 		t.Fatalf("post-budget surgery = %+v", repaired)

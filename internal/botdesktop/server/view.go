@@ -1,6 +1,7 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"net/http"
@@ -23,7 +24,7 @@ import (
 )
 
 // ViewPath is the WebSocket viewer route. A viewer that cannot send headers (noVNC owns its socket) opens it with the single-use
-// ticket Observe issues, passed as the ticket query parameter; a logged URL is spent by the time anyone reads it.
+// ticket Observe issues, passed as the ticket query parameter. A logged URL is spent by the time anyone reads it.
 const ViewPath = "/v1/desktop/view"
 
 // Viewer bridge limits: how long a ticket opens the route, how many screen bytes go out per message, and the largest message a
@@ -56,8 +57,8 @@ type ticket struct {
 	expires time.Time
 }
 
-// sameOrigin admits a viewer upgrade that carries no Origin (a native client) or a non-web origin (file, app or null, sent by a
-// packaged client), and a web page only when its origin names the very host the upgrade targets, so a page on another site or on
+// sameOrigin admits a viewer upgrade without an Origin (a native client) or with a non-web origin (file, app or null, sent by a
+// packaged client), and a web page only when its origin is the very host the upgrade targets, so a page on another site or on
 // another local port never completes a viewer handshake. The single-use ticket stays the admission for every caller.
 func sameOrigin(r *http.Request) bool {
 	origin := r.Header.Get("Origin")
@@ -74,38 +75,39 @@ func sameOrigin(r *http.Request) bool {
 	return from.Host != "" && strings.EqualFold(from.Host, r.Host)
 }
 
-// Observe issues a single-use ticket for the WebSocket viewer route of a running screen.
+// Observe issues a single-use ticket that lets one viewer open the WebSocket viewer route to a running desktop. The viewer is the one
+// the request gives, or the calling window when that is empty, or a fresh viewer for a call from no window.
 func (s *service) Observe(ctx context.Context, request *botdesktopv1.ObserveRequest) (*botdesktopv1.ObserveReply, error) {
 	cfg, err := s.profile(ctx, request.GetProfile())
 	if err != nil {
 		return nil, err
 	}
-	running, err := s.desktop.Running(ctx, cfg)
-	if err != nil {
-		return nil, refusal(err)
-	}
-	if !running {
-		return nil, refusal(errors.New("This profile's agent desktop is not running. Start it first."))
-	}
-	status, err := s.status(ctx, cfg)
-	if err != nil {
-		return nil, err
-	}
-	viewer := request.GetViewer()
-	if viewer == "" {
-		viewer = strs.Token(16)
-	}
-	key := strs.Token(32)
-	now := time.Now()
-	s.mu.Lock()
-	for k, t := range s.tickets {
-		if now.After(t.expires) {
-			delete(s.tickets, k)
+	scope := cfg.Profile() + "\x00" + cmp.Or(request.GetViewer(), server.WindowID(ctx))
+	return s.observes.Once(ctx, scope, request.GetRequestId(), func() (*botdesktopv1.ObserveReply, error) {
+		running, err := s.desktop.Running(ctx, cfg)
+		if err != nil {
+			return nil, refusal(err)
 		}
-	}
-	s.tickets[key] = ticket{config: cfg, viewer: viewer, expires: now.Add(ticketLife)}
-	s.mu.Unlock()
-	return &botdesktopv1.ObserveReply{Ticket: key, Path: ViewPath, Viewer: viewer, Status: status, ExpiresIn: int32(ticketLife / time.Second)}, nil
+		if !running {
+			return nil, refusal(errors.New("This profile's agent desktop is not running. Start it with /desktop start."))
+		}
+		viewer := cmp.Or(request.GetViewer(), server.WindowID(ctx), strs.Token(16))
+		status, err := s.verbs.state(ctx, cfg, viewer)
+		if err != nil {
+			return nil, err
+		}
+		key := strs.Token(32)
+		now := time.Now()
+		s.mu.Lock()
+		for k, t := range s.tickets {
+			if now.After(t.expires) {
+				delete(s.tickets, k)
+			}
+		}
+		s.tickets[key] = ticket{config: cfg, viewer: viewer, expires: now.Add(ticketLife)}
+		s.mu.Unlock()
+		return &botdesktopv1.ObserveReply{Ticket: key, Path: ViewPath, Viewer: viewer, Status: status, ExpiresIn: int32(ticketLife / time.Second)}, nil
+	})
 }
 
 // spend consumes key, returning its admission when it exists and has not expired.
@@ -130,10 +132,12 @@ func (s *service) View(ctx context.Context, stream botdesktopv1connect.DesktopSe
 	}
 	open := first.GetOpen()
 	if open == nil {
-		return connect.NewError(connect.CodeInvalidArgument, "The first viewer message must name the screen and the viewer.")
+		return connect.NewError(connect.CodeInvalidArgument, "The first viewer message must open the stream with the desktop and the viewer.")
 	}
-	if open.GetViewer() == "" {
-		return connect.NewError(connect.CodeInvalidArgument, "Viewing the agent desktop needs a viewer ID.")
+	viewer := cmp.Or(open.GetViewer(), server.WindowID(ctx))
+	if viewer == "" {
+		return connect.NewError(connect.CodeInvalidArgument, "Viewing the agent desktop needs a viewer ID, or a call from a window that sends "+
+			"Icebath-Window.")
 	}
 	cfg, err := s.profile(ctx, open.GetProfile())
 	if err != nil {
@@ -147,7 +151,7 @@ func (s *service) View(ctx context.Context, stream botdesktopv1connect.DesktopSe
 	end := func(reason, detail string) error {
 		return stream.Send(&botdesktopv1.ViewOutput{Kind: &botdesktopv1.ViewOutput_End{End: &botdesktopv1.ViewEnd{Reason: reason, Detail: detail}}})
 	}
-	v, err := s.desktop.Attach(ctx, cfg, open.GetViewer())
+	v, err := s.desktop.Attach(ctx, cfg, viewer)
 	if err != nil {
 		log.Warn().Str("profile", cfg.Profile()).Err(err).Msg("Agent desktop viewer could not reach the screen")
 		return end(endDesktopGone, strs.Full(err.Error()))
@@ -270,7 +274,7 @@ func (s *service) viewSocket(w http.ResponseWriter, r *http.Request) {
 		for {
 			kind, data, err := conn.ReadMessage()
 			if err != nil {
-				// 1000 and 1001 mean the viewer closed its window; anything else is a dropped link that keeps the human's control.
+				// 1000 and 1001 mean the viewer closed its window. Anything else is a dropped link that keeps the human's control.
 				if websocket.IsCloseError(err, websocket.CloseNormalClosure, websocket.CloseGoingAway) {
 					clean.Store(true)
 				}

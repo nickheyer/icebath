@@ -142,6 +142,7 @@ var neutralAllowlist = []neutralAllow{
 	{path: "internal/tools/schema/schema_test.go", rule: "llama", tokens: regexp.MustCompile(`^llama$`)},
 	{path: "pkg/tokenizers/gguf.go", rule: "llama", tokens: regexp.MustCompile(`^llama$`)},
 	{path: "pkg/tokenizers/gguf.go", rule: "gpt-version", tokens: regexp.MustCompile(`^gpt2$`)},
+	{path: "internal/tokenizers/pre_test.go", rule: "gpt-version", tokens: regexp.MustCompile(`^gpt2$`)},
 	{path: "pkg/tokenizers/pattern/pattern.go", rule: "llama", tokens: regexp.MustCompile(`^llama$`)},
 	{path: "pkg/tokenizers/text.go", rule: "gpt-", tokens: regexp.MustCompile(`^gpt-2$`)},
 
@@ -243,7 +244,7 @@ func TestNoHardcodedModelNamesInModule(t *testing.T) {
 			slashed := filepath.ToSlash(rel)
 			if strings.HasPrefix(base, ".") || strings.HasPrefix(base, "_") ||
 				base == "node_modules" || base == "vendor" || base == "dist" ||
-				slashed == "dev" || slashed == "pkg/gen" || slashed == "e2e/shots" {
+				slashed == "dev" || slashed == "pkg/gen" {
 				return filepath.SkipDir
 			}
 			return nil

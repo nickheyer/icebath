@@ -45,79 +45,91 @@ const (
 var (
 	approvalsServiceTestSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_approvals_v1_approvals_proto.Services().ByName("ApprovalsService").Methods().ByName("Test"),
-			Procedure:  ApprovalsServiceTestProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_approvals_v1_approvals_proto.Services().ByName("ApprovalsService").Methods().ByName("Test"),
+			Procedure:        ApprovalsServiceTestProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	approvalsServiceSuggestSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_approvals_v1_approvals_proto.Services().ByName("ApprovalsService").Methods().ByName("Suggest"),
-			Procedure:  ApprovalsServiceSuggestProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_approvals_v1_approvals_proto.Services().ByName("ApprovalsService").Methods().ByName("Suggest"),
+			Procedure:        ApprovalsServiceSuggestProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	approvalsServiceListSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_approvals_v1_approvals_proto.Services().ByName("ApprovalsService").Methods().ByName("List"),
-			Procedure:  ApprovalsServiceListProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_approvals_v1_approvals_proto.Services().ByName("ApprovalsService").Methods().ByName("List"),
+			Procedure:        ApprovalsServiceListProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	approvalsServiceAllowSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_approvals_v1_approvals_proto.Services().ByName("ApprovalsService").Methods().ByName("Allow"),
-			Procedure:  ApprovalsServiceAllowProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_approvals_v1_approvals_proto.Services().ByName("ApprovalsService").Methods().ByName("Allow"),
+			Procedure:        ApprovalsServiceAllowProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	approvalsServiceDisallowSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_approvals_v1_approvals_proto.Services().ByName("ApprovalsService").Methods().ByName("Disallow"),
-			Procedure:  ApprovalsServiceDisallowProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_approvals_v1_approvals_proto.Services().ByName("ApprovalsService").Methods().ByName("Disallow"),
+			Procedure:        ApprovalsServiceDisallowProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	approvalsServiceChangeSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_approvals_v1_approvals_proto.Services().ByName("ApprovalsService").Methods().ByName("Change"),
-			Procedure:  ApprovalsServiceChangeProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_approvals_v1_approvals_proto.Services().ByName("ApprovalsService").Methods().ByName("Change"),
+			Procedure:        ApprovalsServiceChangeProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	approvalsServiceModeSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_approvals_v1_approvals_proto.Services().ByName("ApprovalsService").Methods().ByName("Mode"),
-			Procedure:  ApprovalsServiceModeProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_approvals_v1_approvals_proto.Services().ByName("ApprovalsService").Methods().ByName("Mode"),
+			Procedure:        ApprovalsServiceModeProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	approvalsServiceSkipSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_approvals_v1_approvals_proto.Services().ByName("ApprovalsService").Methods().ByName("Skip"),
-			Procedure:  ApprovalsServiceSkipProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_approvals_v1_approvals_proto.Services().ByName("ApprovalsService").Methods().ByName("Skip"),
+			Procedure:        ApprovalsServiceSkipProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 )
 
 // ApprovalsServiceClient is a client for the icebath.approvals.v1.ApprovalsService service.
 type ApprovalsServiceClient interface {
-	// Evaluates approval rules for a command without executing it.
+	// Evaluates the approval rules, the self-protection guard included, for a command without running it.
 	Test(context.Context, *v1.TestRequest) (*v1.TestResponse, error)
-	// Proposes allowlist entries based on frequently approved flagged commands.
+	// Proposes allowlist entries from the risky commands the user approved most often in the session history.
 	Suggest(context.Context, *v1.SuggestRequest) (*v1.SuggestResponse, error)
-	// Returns the allowlist entries, supported risky action classes, and session skip status.
+	// Returns the allowlist entries, the risky action kinds, the profile's and the session's approval modes, and the modes a session may
+	// take.
 	List(context.Context, *v1.ListRequest) (*v1.ListResponse, error)
-	// Adds entries to the allowlist.
+	// Adds entries to the allowlist. An entry already on it is left as it is. A request sent again with the same request_id gets the first
+	// answer and does nothing twice.
 	Allow(context.Context, *v1.AllowRequest) (*v1.AllowResponse, error)
-	// Removes entries from the allowlist.
+	// Removes entries from the allowlist, and fails when none of them is on it. A request sent again with the same request_id gets the
+	// first answer and does nothing twice.
 	Disallow(context.Context, *v1.DisallowRequest) (*v1.DisallowResponse, error)
-	// Replaces an existing allowlist entry with a new command or pattern.
+	// Replaces an existing allowlist entry with a new command or pattern. A request sent again with the same request_id gets the first
+	// answer and does nothing twice.
 	Change(context.Context, *v1.ChangeRequest) (*v1.ChangeResponse, error)
-	// Sets the approval mode for all sessions in the profile.
+	// Sets the approval mode of the profile, which every session follows unless it has a mode of its own.
 	Mode(context.Context, *v1.ModeRequest) (*v1.ModeResponse, error)
-	// Enables or disables approval prompts for a single session.
+	// Sets a session's own approval mode, or turns approval prompts off or on for it.
 	Skip(context.Context, *v1.SkipRequest) (*v1.SkipResponse, error)
 }
 
@@ -130,21 +142,25 @@ func NewApprovalsServiceClient(client *connect.Client) ApprovalsServiceClient {
 // ApprovalsServiceHandler is an implementation of the icebath.approvals.v1.ApprovalsService
 // service.
 type ApprovalsServiceHandler interface {
-	// Evaluates approval rules for a command without executing it.
+	// Evaluates the approval rules, the self-protection guard included, for a command without running it.
 	Test(context.Context, *v1.TestRequest) (*v1.TestResponse, error)
-	// Proposes allowlist entries based on frequently approved flagged commands.
+	// Proposes allowlist entries from the risky commands the user approved most often in the session history.
 	Suggest(context.Context, *v1.SuggestRequest) (*v1.SuggestResponse, error)
-	// Returns the allowlist entries, supported risky action classes, and session skip status.
+	// Returns the allowlist entries, the risky action kinds, the profile's and the session's approval modes, and the modes a session may
+	// take.
 	List(context.Context, *v1.ListRequest) (*v1.ListResponse, error)
-	// Adds entries to the allowlist.
+	// Adds entries to the allowlist. An entry already on it is left as it is. A request sent again with the same request_id gets the first
+	// answer and does nothing twice.
 	Allow(context.Context, *v1.AllowRequest) (*v1.AllowResponse, error)
-	// Removes entries from the allowlist.
+	// Removes entries from the allowlist, and fails when none of them is on it. A request sent again with the same request_id gets the
+	// first answer and does nothing twice.
 	Disallow(context.Context, *v1.DisallowRequest) (*v1.DisallowResponse, error)
-	// Replaces an existing allowlist entry with a new command or pattern.
+	// Replaces an existing allowlist entry with a new command or pattern. A request sent again with the same request_id gets the first
+	// answer and does nothing twice.
 	Change(context.Context, *v1.ChangeRequest) (*v1.ChangeResponse, error)
-	// Sets the approval mode for all sessions in the profile.
+	// Sets the approval mode of the profile, which every session follows unless it has a mode of its own.
 	Mode(context.Context, *v1.ModeRequest) (*v1.ModeResponse, error)
-	// Enables or disables approval prompts for a single session.
+	// Sets a session's own approval mode, or turns approval prompts off or on for it.
 	Skip(context.Context, *v1.SkipRequest) (*v1.SkipResponse, error)
 }
 

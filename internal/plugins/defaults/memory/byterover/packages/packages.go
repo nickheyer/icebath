@@ -1,4 +1,4 @@
-// Package packages declares the brv CLI npm package for ByteRover.
+// Package packages declares the npm package of brv, the ByteRover program.
 package packages
 
 import (
@@ -9,7 +9,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/packages"
 )
 
-// Brv is the package and binary name for the ByteRover CLI.
+// Brv is the package and binary name of the ByteRover program.
 const Brv = "brv"
 
 // npm package name in the registry.
@@ -22,7 +22,7 @@ func Register(registry *packages.Registry) {
 	registry.Register(packages.Declared{Tools: []packages.Package{brv(packages.Pins(lock)[Brv])}})
 }
 
-// brv defines the managed npm package specification for the ByteRover CLI.
+// brv defines the managed npm package specification for brv, the ByteRover program.
 func brv(pin packages.Pin) packages.Package {
 	return packages.Package{
 		Name: Brv, About: "Manages the ByteRover knowledge tree", Feature: "Memory", Pin: pin, Optional: true, Deps: []string{packages.NPM}, Nested: true,

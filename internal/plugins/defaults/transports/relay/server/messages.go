@@ -264,6 +264,8 @@ type messagesStream struct {
 	index int
 	open  string
 	wrote bool
+	// Ends the keepalive comments of the stream, nil until it started
+	quiet func()
 }
 
 func (messages) stream(w http.ResponseWriter, model string) streaming {
@@ -279,8 +281,15 @@ func (s *messagesStream) start() {
 		return
 	}
 	s.out = httpx.NewEvents(s.w)
+	s.quiet = s.out.Keepalive(httpx.BeatEvery)
 	s.out.Send("message_start", map[string]any{"type": "message_start", "message": map[string]any{"id": "msg_" + strs.Random(12), "type": "message",
 		"role": "assistant", "model": s.model, "content": []any{}, "stop_reason": nil, "stop_sequence": nil, "usage": anthropicUsage(nil)}})
+}
+
+func (s *messagesStream) stop() {
+	if s.quiet != nil {
+		s.quiet()
+	}
 }
 
 // begin starts a new content block of kind, closing any open block of a different kind.

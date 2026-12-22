@@ -69,7 +69,7 @@ func layered(string) bool {
 	return false
 }
 
-// platform checks whether the terminal has macOS Full Disk Access and whether permission grants survive updates of this binary.
+// platform checks whether icebath has macOS Full Disk Access and whether permission grants survive updates of this binary.
 func platform(ctx context.Context, _ *config.Config) ([]Finding, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
@@ -79,14 +79,29 @@ func platform(ctx context.Context, _ *config.Config) ([]Finding, error) {
 	_, err = os.ReadDir(filepath.Join(home, "Library", "Application Support", "com.apple.TCC"))
 	switch {
 	case err == nil:
-		out = append(out, Finding{Status: Good, Text: "Terminal has Full Disk Access"})
+		out = append(out, Finding{Status: Good, Text: "icebath has Full Disk Access"})
 	case errors.Is(err, fs.ErrPermission):
 		out = append(out, Finding{Status: Note, Text: "macOS prompts before accessing protected folders such as Desktop or Downloads",
-			Key: "full-disk-access", Fix: strings.Join([]string{"Grant the terminal app Full Disk Access in System Settings > Privacy & " +
-				"Security > Full Disk Access, then restart it.", "Run open \"x-apple.systempreferences:com.apple.preference.security?" +
+			Key: "full-disk-access", Fix: strings.Join([]string{"Grant " + granted() + " Full Disk Access in System Settings > Privacy & " +
+				"Security > Full Disk Access, then restart icebath.", "Run open \"x-apple.systempreferences:com.apple.preference.security?" +
 				"Privacy_AllFiles\" to open that pane."}, " ")})
 	}
 	return append(out, signing(ctx)...), nil
+}
+
+// granted names what macOS asks Full Disk Access of for this process: the icebath binary itself when launchd runs it as a service, and
+// otherwise the app that started icebath, which macOS asks in its place.
+func granted() string {
+	if install.Supervised().Kind == install.Launchd {
+		if program, err := os.Executable(); err == nil {
+			if resolved, err := filepath.EvalSymlinks(program); err == nil {
+				program = resolved
+			}
+			return "the icebath program at " + program
+		}
+		return "the icebath program"
+	}
+	return "the app that started icebath"
 }
 
 // signingWait bounds the codesign call so a hung codesign never holds up the report.
@@ -95,7 +110,7 @@ const signingWait = 15 * time.Second
 // signing reports whether macOS privacy grants (Screen Recording, Accessibility) made to this binary survive an update. macOS keys a
 // grant to the binary's designated requirement: an ad hoc signature pins the exact build hash, so every update silently voids the
 // grants while System Settings still shows them on. Grants matter most for a server launchd runs, which macOS treats as the app
-// asking; a binary started from a terminal asks through the terminal app.
+// asking. A binary another app started asks through that app.
 func signing(ctx context.Context) []Finding {
 	program, err := os.Executable()
 	if err != nil {

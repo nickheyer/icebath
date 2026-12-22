@@ -33,10 +33,10 @@ func (c checks) proxy(ctx context.Context, cfg *config.Config) ([]doctor.Finding
 	switch {
 	case !standing.Configured():
 		return []doctor.Finding{{Status: doctor.Fail, Text: "Key proxy is enabled but not configured", Key: "unset",
-			Fix: "Toggle Hide off and back on in /proxy."}}, nil
+			Fix: "Run /egress setup."}}, nil
 	case standing.PID == 0 || !standing.Listening:
 		return []doctor.Finding{{Status: doctor.Fail, Text: "Key proxy is enabled but not running", Key: "stopped",
-			Fix: "Start it in /proxy before launching Docker sandboxes, or run doctor repair.",
+			Fix: "Run /egress start before launching Docker sandboxes, or /doctor fix to start it.",
 			Repair: func(ctx context.Context) (string, error) {
 				start, refusal, _, _ := c.egress.PlanStart(cfg)
 				if refusal != "" {

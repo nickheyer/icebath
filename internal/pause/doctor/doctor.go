@@ -60,7 +60,7 @@ func lifting(ctx context.Context, cfg *config.Config) error {
 	case tools.GuardOf(ctx) != "":
 		return errors.New("Lifting the emergency stop lowers a protection, so it was not done. " + tools.GuardOf(ctx))
 	case tools.AuthorOf(ctx) != (tools.Author{}) && !cfg.GetBool(pauseconfig.Chats):
-		return errors.New("Emergency stop cannot be used from chat in this profile. Run /unpause in the local app.")
+		return errors.New("Emergency stop cannot be used from chat in this profile. Run /unpause from your icebath client.")
 	}
 	return server.Demand(ctx, server.CanLower, "Lifting the emergency stop")
 }

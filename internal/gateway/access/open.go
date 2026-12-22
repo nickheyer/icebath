@@ -61,8 +61,9 @@ func (a *Access) RefusesStart(cfg *config.Config, name, title string, shape Shap
 	case groupOpen:
 		what = "Group chats is set to Anyone"
 	}
-	return fmt.Errorf("Refusing to start %s because %s without Allow everyone turned on. Turn on Allow everyone in %s settings or "+
-		"/access to confirm open access, or restrict access to allowed users.", shown, what, shown)
+	section := gatewayconfig.Platform(app)
+	return fmt.Errorf("Refusing to start %s because %s without Allow everyone turned on. Turn on /settings %s to confirm open access, "+
+		"or restrict access to allowed users with /settings %s.", shown, what, accessconfig.Of(section, accessconfig.AllowEveryone), section)
 }
 
 // Open lists every open entry point on enabled chat apps in the profile, ordered by scope: profile-wide, per-app,

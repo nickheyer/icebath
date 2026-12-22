@@ -8,7 +8,9 @@ import (
 	"google.golang.org/protobuf/types/known/anypb"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
+	"github.com/nickheyer/icebath/v2/internal/remote"
 	"github.com/nickheyer/icebath/v2/internal/server"
+	serverconfig "github.com/nickheyer/icebath/v2/internal/server/config"
 	serverv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/server/v1"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/server/v1/serverv1connect"
 )
@@ -18,15 +20,9 @@ type service struct {
 }
 
 // Register mounts the Connect ServerService on host: health, liveness, capability negotiation, hello, presence, viewers, running
-// work, and hosting.
+// work, hosting, and the link another computer connects with.
 func Register(host *server.Server) {
 	host.Register(&service{server: host})
-}
-
-// Ping checks server liveness over an existing Connect client connection with the cheapest probe.
-func Ping(ctx context.Context, conn *connect.Client) error {
-	_, err := serverv1connect.NewServerServiceClient(conn).Ping(ctx, &serverv1.PingRequest{})
-	return err
 }
 
 func (s *service) Mount(services *connect.Server) {
@@ -47,7 +43,7 @@ func (s *service) Health(ctx context.Context, _ *serverv1.HealthRequest) (*serve
 // health converts the server's health to its message.
 func (s *service) health(ctx context.Context) *serverv1.HealthResponse {
 	health := s.server.Health(ctx)
-	response := &serverv1.HealthResponse{Well: health.Well(), Address: health.At}
+	response := &serverv1.HealthResponse{Well: health.Well(), Address: health.At, Inside: health.Inside}
 	if !health.Since.IsZero() {
 		response.Since = timestamppb.New(health.Since)
 	}
@@ -187,16 +183,37 @@ func (s *service) Busy(ctx context.Context, _ *serverv1.BusyRequest) (*serverv1.
 	}, nil
 }
 
+// Link builds the link a client on another computer connects to this server with (Linked). The link carries the server password, which
+// reaches every profile, so a connection held to one profile is refused. An agent process never gets here: the procedure is not among
+// the Reads.
+func (s *service) Link(ctx context.Context, _ *serverv1.LinkRequest) (*serverv1.LinkResponse, error) {
+	if _, scoped := server.Scoped(ctx); scoped {
+		return nil, connect.NewError(connect.CodePermissionDenied, remote.Withheld)
+	}
+	linked := Linked(s.server)
+	return &serverv1.LinkResponse{Url: linked.URL, Address: linked.Address, HasPassword: linked.Password != "",
+		Problem: linked.Problem, Password: linked.Password}, nil
+}
+
+// Linked builds the link a client on another computer connects to srv with: from server.public_url or else the address srv listens on,
+// with the password that listener accepts, which a changed password setting replaces only once the server starts again.
+func Linked(srv *server.Server) remote.Linked {
+	cfg := srv.Config()
+	listen, _ := srv.Serving()
+	return remote.Link(cfg.GetString(serverconfig.PublicURL), listen, cfg.GetString(serverconfig.Address), srv.Password())
+}
+
 // Hosting streams the process that hosts the settings folder this connection reaches, then a last event once it stops hosting it. The
-// stream stays open after that last event until the terminal closes it, so a window that stops hosting waits for the terminals attached
-// to it to move on before it closes its listener.
+// stream stays open after that last event until the client closes it, so an embedded server that stops hosting waits for the clients
+// attached to it to move on before it closes its listener.
 func (s *service) Hosting(ctx context.Context, _ *serverv1.HostingRequest, stream serverv1connect.ServerServiceHostingServerStream) error {
 	tenure := s.server.Tenure()
 	if tenure == nil {
-		return connect.NewError(connect.CodeFailedPrecondition, "This process does not host its settings folder for other terminals.")
+		return connect.NewError(connect.CodeFailedPrecondition, "This process does not host its settings folder for the other clients "+
+			"of this computer.")
 	}
 	defer tenure.Follow()()
-	event := &serverv1.HostingEvent{Window: tenure.Window, Pid: int64(tenure.PID)}
+	event := &serverv1.HostingEvent{Embedded: tenure.Embedded, Pid: int64(tenure.PID)}
 	if err := stream.Send(event); err != nil {
 		return err
 	}

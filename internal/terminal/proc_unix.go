@@ -17,7 +17,6 @@ import (
 
 	"github.com/nickheyer/icebath/v2/pkg/fence"
 	"github.com/nickheyer/icebath/v2/pkg/proc"
-	"github.com/nickheyer/icebath/v2/pkg/term"
 )
 
 // Unix processes can be signaled via process groups.
@@ -195,7 +194,7 @@ type descendant struct {
 
 func snapshot(pid int) []descendant {
 	var out []descendant
-	for _, d := range term.Descendants(pid) {
+	for _, d := range proc.Descendants(pid) {
 		start, ok := StartTime(d)
 		out = append(out, descendant{pid: d, start: start, known: ok})
 	}

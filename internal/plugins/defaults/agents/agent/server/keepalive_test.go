@@ -54,12 +54,11 @@ func TestAKeepAliveIsBookedAfterTheAgentStops(t *testing.T) {
 	}
 }
 
-// TestAStoreThatNeverAnswersDoesNotHoldTheBooking verifies that Account returns within accountWait even when QueueUsage stalls.
+// TestAStoreThatNeverAnswersDoesNotHoldTheBooking verifies that Account returns within the agent's accounting bound even when
+// QueueUsage stalls.
 func TestAStoreThatNeverAnswersDoesNotHoldTheBooking(t *testing.T) {
-	held := accountWait
-	accountWait = 20 * time.Millisecond
-	t.Cleanup(func() { accountWait = held })
 	rig := ledgered(t, false)
+	rig.a.accounting = 20 * time.Millisecond
 	plain, err := rig.a.store()
 	if err != nil {
 		t.Fatal(err)
@@ -77,7 +76,7 @@ func TestAStoreThatNeverAnswersDoesNotHoldTheBooking(t *testing.T) {
 	select {
 	case <-done:
 	case <-time.After(within):
-		t.Fatal("Account blocked past accountWait")
+		t.Fatal("Account blocked past the agent's accounting bound")
 	}
 	select {
 	case id := <-stalled.queued:

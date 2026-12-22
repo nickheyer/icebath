@@ -66,6 +66,7 @@ func (r *Registry) bridges(description string, limit int) []Def {
 					"never a question. Every word must match tool text. Searched in parallel."},
 			"limit": Property("integer", fmt.Sprintf("Max matches per query (default %d).", limit)),
 		}),
+		Returns: searchReturns(),
 		Handler: r.searchTool,
 	}, {
 		Name: DescribeTool, Toolset: SearchTool, Title: "Tool schemas", About: "Load schemas for tools found by search", Icon: IconRead,
@@ -76,6 +77,7 @@ func (r *Registry) bridges(description string, limit int) []Def {
 			"names": map[string]any{"type": "array", "items": map[string]any{"type": "string"},
 				"description": "Exact tool names (as returned by tool_search). A single string is accepted and treated as one name."},
 		}),
+		Returns: describeReturns(),
 		Handler: r.describeTool,
 	}, {
 		Name: CallTool, Toolset: SearchTool, Title: "Tool call", About: "Run tools found by search", Search: Listed,
@@ -173,6 +175,45 @@ func record(entry toolsearch.Entry) *jsonx.Object {
 	}
 	return jsonx.NewObject("source", entry.Source, "source_name", entry.SourceName, "description", clipped(entry.Description, 500),
 		"required", required)
+}
+
+// searchReturns is the shape of a tool_search result: the queries, how many tools are searchable, the names each query matched, and
+// a summary of every matched tool by name.
+func searchReturns() map[string]any {
+	names := map[string]any{"type": "array", "items": map[string]any{"type": "string"}}
+	return Returned("What tool_search found.", []string{"queries", "total_available", "results", "tools"}, map[string]any{
+		"queries":         map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "The queries searched."},
+		"total_available": Property("integer", "Number of tools that can be searched."),
+		"results": map[string]any{"type": "array", "description": "One entry per query, in the order of the queries.",
+			"items": Returned("", []string{"query", "matches"}, map[string]any{
+				"query":             Property("string", "The query."),
+				"matches":           map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Names of the tools it matched, best first."},
+				"available_sources": map[string]any{"type": "array", "description": "Connected sources whose tools stay available when the query matched nothing."},
+				"hint":              Property("string", "What to try when the query matched nothing."),
+			})},
+		"tools": map[string]any{"type": "object", "description": "Every matched tool by name.", "additionalProperties": Returned("",
+			[]string{"source", "source_name", "description", "required"}, map[string]any{
+				"source":      Property("string", "Kind of source the tool comes from."),
+				"source_name": Property("string", "Name of that source, such as the MCP server."),
+				"description": Property("string", "Beginning of the tool's description."),
+				"required":    names,
+			})},
+	})
+}
+
+// describeReturns is the shape of a tool_describe result: the description and parameters of every tool found, the names not found,
+// and why a known tool could not be described.
+func describeReturns() map[string]any {
+	return Returned("What tool_describe loaded.", []string{"tools"}, map[string]any{
+		"tools": map[string]any{"type": "object", "description": "Each described tool by name.", "additionalProperties": Returned("",
+			[]string{"description", "parameters"}, map[string]any{
+				"description": Property("string", "Model-facing description of the tool."),
+				"parameters":  Property("object", "JSON Schema of the tool's arguments."),
+			})},
+		"not_found": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Names of no available tool."},
+		"hint":      Property("string", "What to do about the names not found."),
+		"errors":    map[string]any{"type": "object", "additionalProperties": map[string]any{"type": "string"}, "description": "Why each named tool that exists could not be described."},
+	})
 }
 
 // describeTool handles tool_describe requests, returning sanitized descriptions and parameter schemas for deferred tools.

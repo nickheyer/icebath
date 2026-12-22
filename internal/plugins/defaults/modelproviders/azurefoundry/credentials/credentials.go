@@ -35,7 +35,8 @@ const (
 	// failedFor is the cooldown before rebuilding a failed credential.
 	failedFor = time.Minute
 	// entraHint suggests next steps when the credential chain cannot mint a token.
-	entraHint = "Run `az login`, give this virtual machine a managed identity, or set AZURE_TENANT_ID, AZURE_CLIENT_ID and AZURE_CLIENT_SECRET."
+	entraHint = "Run az login on the computer icebath runs on, give that virtual machine a managed identity, or set AZURE_TENANT_ID, " +
+		"AZURE_CLIENT_ID and AZURE_CLIENT_SECRET."
 )
 
 // variables lists the environment variables read by Azure credentials.
@@ -173,7 +174,8 @@ func env(account credentials.Account) (environment, bool) {
 	}, owned
 }
 
-// open launches the system browser for interactive Entra sign-in.
+// open launches the browser of the computer icebath runs on for the interactive browser credential of a request, which a user chooses
+// with AZURE_TOKEN_CREDENTIALS. A sign-in flow never uses it: it sends its link to the user's browser through its client.
 func open(link string) error {
 	return browserutil.Open(context.Background(), link)
 }
@@ -424,7 +426,7 @@ func (s *Source) Report(ctx context.Context, account credentials.Account) ([]cre
 	case err != nil:
 		return append(details, credentials.Detail{Name: "State", Value: err.Error()}), true
 	}
-	via := "local Azure credentials"
+	via := "the Azure credentials of the icebath computer"
 	if found := sources(e); len(found) > 0 {
 		via = strings.Join(found, ", ")
 	}

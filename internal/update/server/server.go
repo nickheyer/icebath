@@ -3,6 +3,8 @@ package server
 import (
 	"context"
 	"errors"
+	"path/filepath"
+	"strconv"
 
 	"connectrpc.com/connect/v2"
 	"google.golang.org/protobuf/types/known/timestamppb"
@@ -19,12 +21,21 @@ type service struct {
 	config  *config.Config
 	updater *update.Updater
 	verbs   *Verbs
+	// Answers to the requests that carried a request ID. Every call that takes one may restart this server, so the ledger holds the answers
+	// on disk too, and applying holds the updates Apply started while they run.
+	ledger    ledger
+	applying  applying
+	settled   server.Receipts[*updatev1.SettleResponse]
+	commanded server.Receipts[*updatev1.CommandResponse]
+	restarted server.Receipts[*updatev1.RestartResponse]
+	rebooted  server.Receipts[*updatev1.RestartServerResponse]
 }
 
 // Register registers the UpdateService RPC handler and returns the /update command runner.
 func Register(host *server.Server, cfg *config.Config, up *update.Updater) *Verbs {
 	verbs := &Verbs{config: cfg, updater: up}
-	host.Register(&service{config: cfg, updater: up, verbs: verbs})
+	answers := ledger{path: filepath.Join(cfg.Dir(), "updates", "requests.json")}
+	host.Register(&service{config: cfg, updater: up, verbs: verbs, ledger: answers})
 	return verbs
 }
 
@@ -52,7 +63,7 @@ func (s *service) Check(ctx context.Context, _ *updatev1.CheckRequest) (*updatev
 }
 
 func (s *service) Plan(ctx context.Context, request *updatev1.PlanRequest) (*updatev1.PlanResponse, error) {
-	p, err := s.updater.Plan(ctx, options(ctx, request.GetOptions(), ""))
+	p, err := s.updater.Plan(ctx, options(ctx, request.GetOptions(), byClient))
 	if err != nil {
 		return nil, connect.NewError(connect.CodeFailedPrecondition, err.Error())
 	}
@@ -73,20 +84,65 @@ func (s *service) Apply(ctx context.Context, request *updatev1.ApplyRequest, str
 	if err := confined(ctx); err != nil {
 		return err
 	}
+	id := request.GetRequestId()
+	if id == "" {
+		return s.apply(ctx, request, stream.Send)
+	}
+	if len(id) > server.RequestIDMost {
+		return connect.NewError(connect.CodeInvalidArgument, "A request ID is at most "+strconv.Itoa(server.RequestIDMost)+
+			" bytes long. Send a shorter one.")
+	}
+	key := asker(ctx) + "\x00" + id
+	// The server that took the settings folder over after the update restarted the one that ran it answers with the update's last event.
+	if last, ok := kept[*updatev1.ApplyResponse](&s.ledger, key); ok {
+		return stream.Send(last)
+	}
+	run, first := s.applying.hold(key)
+	if !first {
+		return run.follow(ctx, stream.Send)
+	}
+	// The update outlives the stream that started it, which gets its events while it stays open, and a stream sent again follows it.
+	open := true
+	err := s.apply(context.WithoutCancel(ctx), request, func(event *updatev1.ApplyResponse) error {
+		run.add(event)
+		if open && stream.Send(event) != nil {
+			open = false
+		}
+		return nil
+	})
+	run.end(err)
+	if err != nil {
+		s.applying.drop(key, run)
+		return err
+	}
+	if last := run.last(); last != nil {
+		s.ledger.keep(key, last)
+	}
+	return nil
+}
+
+// apply runs the update request asks for under ctx, giving send each line and status as it happens and then the question or the final
+// receipt, and returns how it ended or the error of send for a question or a receipt. An update stops and starts servers, so a client
+// nothing proves the user started runs one only after /confirm, held here inside the work of a request ID, so a request sent again after
+// the update ran gets its answer without a second /confirm.
+func (s *service) apply(ctx context.Context, request *updatev1.ApplyRequest, send func(*updatev1.ApplyResponse) error) error {
+	if err := server.Demand(ctx, server.CanLower, ""); err != nil {
+		return err
+	}
 	tell := func(p update.Progress) {
 		if p.Line != "" {
-			stream.Send(&updatev1.ApplyResponse{Event: &updatev1.ApplyResponse_Line{Line: p.Line}})
+			send(&updatev1.ApplyResponse{Event: &updatev1.ApplyResponse_Line{Line: p.Line}})
 		}
 		if p.Status != "" {
-			stream.Send(&updatev1.ApplyResponse{Event: &updatev1.ApplyResponse_Status{Status: p.Status}})
+			send(&updatev1.ApplyResponse{Event: &updatev1.ApplyResponse_Status{Status: p.Status}})
 		}
 	}
-	done, err := s.updater.Apply(ctx, options(ctx, request.GetOptions(), "service"), tell)
+	done, err := s.updater.Apply(ctx, options(ctx, request.GetOptions(), byClient), tell)
 	if question, asked := errors.AsType[*update.Question](err); asked {
-		return stream.Send(&updatev1.ApplyResponse{Event: &updatev1.ApplyResponse_Question{Question: question.Text}})
+		return send(&updatev1.ApplyResponse{Event: &updatev1.ApplyResponse_Question{Question: question.Text}})
 	}
 	if done != nil {
-		if sendErr := stream.Send(&updatev1.ApplyResponse{Event: &updatev1.ApplyResponse_Receipt{Receipt: receipt(*done)}}); sendErr != nil {
+		if sendErr := send(&updatev1.ApplyResponse{Event: &updatev1.ApplyResponse_Receipt{Receipt: receipt(*done)}}); sendErr != nil {
 			return sendErr
 		}
 	}
@@ -98,6 +154,9 @@ func (s *service) Apply(ctx context.Context, request *updatev1.ApplyRequest, str
 
 func (s *service) Channel(ctx context.Context, request *updatev1.ChannelRequest) (*updatev1.ChannelResponse, error) {
 	if err := confined(ctx); err != nil {
+		return nil, err
+	}
+	if err := server.Demand(ctx, server.CanLower, ""); err != nil {
 		return nil, err
 	}
 	said, err := s.updater.SetChannel(request.GetName())
@@ -135,15 +194,13 @@ func (s *service) Receipt(_ context.Context, request *updatev1.ReceiptRequest) (
 }
 
 func (s *service) Watch(ctx context.Context, request *updatev1.WatchRequest, stream updatev1connect.UpdateServiceWatchServerStream) error {
+	// The stream follows the updater before it looks at what stands, so no event falls between the first message and the ones after it.
 	events := s.updater.Follow(ctx)
-	if err := stream.SendHeaders(); err != nil {
+	// The first message is what stands as the stream opens (Updater.Stands): the newer version the last check found, or for a mine stream
+	// the notice of another process's update, and a "none" message when nothing stands. A client learns the state from opening the stream
+	// alone, also when it opens it again after a break or on the server a move led to.
+	if err := stream.Send(event(s.updater.Stands(request.GetMine()))); err != nil {
 		return err
-	}
-	// Immediately emit any active wait notice from another process when a window connects.
-	if told, ok := s.updater.Told(); ok && request.GetMine() {
-		if err := stream.Send(event(told)); err != nil {
-			return err
-		}
 	}
 	for e := range events {
 		if request.GetMine() != (e.Kind == update.Heard) {
@@ -156,33 +213,50 @@ func (s *service) Watch(ctx context.Context, request *updatev1.WatchRequest, str
 	return nil
 }
 
-func (s *service) Settle(ctx context.Context, _ *updatev1.SettleRequest) (*updatev1.SettleResponse, error) {
+func (s *service) Settle(ctx context.Context, request *updatev1.SettleRequest) (*updatev1.SettleResponse, error) {
 	if err := confined(ctx); err != nil {
 		return nil, err
 	}
-	response := &updatev1.SettleResponse{}
-	said, err := s.updater.Recover()
-	if err != nil {
-		return nil, connect.NewError(connect.CodeFailedPrecondition, err.Error())
-	}
-	response.Said = append(response.Said, said)
-	left, err := s.updater.Settle(ctx)
-	switch {
-	case err != nil:
-		response.Said = append(response.Said, err.Error())
-	case len(left) == 0:
-		response.Said = append(response.Said, "No pending post-update tasks remain.")
-	}
-	return response, nil
+	id := request.GetRequestId()
+	return once(ctx, &s.ledger, &s.settled, asker(ctx), id, func() (*updatev1.SettleResponse, error) {
+		// Finishing an update starts and stops servers, held as apply holds an update.
+		if err := server.Demand(ctx, server.CanLower, ""); err != nil {
+			return nil, err
+		}
+		response := &updatev1.SettleResponse{}
+		said, err := s.updater.Recover()
+		if err != nil {
+			return nil, connect.NewError(connect.CodeFailedPrecondition, err.Error())
+		}
+		response.Said = append(response.Said, said)
+		left, err := s.updater.Settle(lasting(ctx, id))
+		switch {
+		case err != nil:
+			response.Said = append(response.Said, err.Error())
+		case len(left) == 0:
+			response.Said = append(response.Said, "No pending post-update tasks remain.")
+		}
+		return response, nil
+	})
 }
 
 func (s *service) Command(ctx context.Context, request *updatev1.CommandRequest) (*updatev1.CommandResponse, error) {
-	said, err := s.verbs.Run(ctx, From{Profile: server.Window(ctx), By: "screen"}, request.GetLine())
-	if err != nil {
-		return nil, connect.NewError(connect.CodeFailedPrecondition, err.Error())
-	}
-	return &updatev1.CommandResponse{Said: said}, nil
+	id := request.GetRequestId()
+	return once(ctx, &s.ledger, &s.commanded, asker(ctx), id, func() (*updatev1.CommandResponse, error) {
+		said, err := s.verbs.Run(lasting(ctx, id), From{Profile: server.Window(ctx), By: byClient}, request.GetLine())
+		// A refusal of the caller's standing (server.Demand) keeps its own code.
+		if refused, ok := errors.AsType[*connect.Error](err); ok {
+			return nil, refused
+		}
+		if err != nil {
+			return nil, connect.NewError(connect.CodeFailedPrecondition, err.Error())
+		}
+		return &updatev1.CommandResponse{Said: said}, nil
+	})
 }
+
+// byClient is the trigger an update receipt records for a caller of UpdateService that names none.
+const byClient = "client"
 
 // options converts a proto Options message to update.Options, defaulting By to the given caller.
 func options(ctx context.Context, o *updatev1.Options, by string) update.Options {
@@ -205,38 +279,52 @@ func (s *service) Fleet(context.Context, *updatev1.FleetRequest) (*updatev1.Flee
 	return response, nil
 }
 
-func (s *service) Restart(ctx context.Context, _ *updatev1.RestartRequest) (*updatev1.RestartResponse, error) {
+func (s *service) Restart(ctx context.Context, request *updatev1.RestartRequest) (*updatev1.RestartResponse, error) {
 	if err := confined(ctx); err != nil {
 		return nil, err
 	}
-	said, err := s.updater.Restart(ctx, nil)
-	if err != nil {
-		return nil, connect.NewError(connect.CodeFailedPrecondition, err.Error())
-	}
-	return &updatev1.RestartResponse{Said: said}, nil
+	id := request.GetRequestId()
+	return once(ctx, &s.ledger, &s.restarted, asker(ctx), id, func() (*updatev1.RestartResponse, error) {
+		// Restarting servers is held as apply holds an update.
+		if err := server.Demand(ctx, server.CanLower, ""); err != nil {
+			return nil, err
+		}
+		said, err := s.updater.Restart(lasting(ctx, id), nil)
+		if err != nil {
+			return nil, connect.NewError(connect.CodeFailedPrecondition, err.Error())
+		}
+		return &updatev1.RestartResponse{Said: said}, nil
+	})
 }
 
 func (s *service) RestartServer(ctx context.Context, request *updatev1.RestartServerRequest) (*updatev1.RestartServerResponse, error) {
 	if err := confined(ctx); err != nil {
 		return nil, err
 	}
-	var said string
-	var err error
-	switch request.GetHow() {
-	case updatev1.ServerRestart_SERVER_RESTART_CANCEL:
-		said, err = s.updater.CancelRestart()
-	default:
-		said, err = s.updater.RestartServer(ctx, update.ServerRestart{By: "a client",
-			Now: request.GetHow() == updatev1.ServerRestart_SERVER_RESTART_NOW})
-	}
-	if err != nil {
-		return nil, connect.NewError(connect.CodeFailedPrecondition, err.Error())
-	}
-	response := &updatev1.RestartServerResponse{Said: said}
-	if waiting, ok := s.updater.Waiting(); ok {
-		response.Waiting, response.WaitsFor = true, waiting.For
-	}
-	return response, nil
+	id := request.GetRequestId()
+	return once(ctx, &s.ledger, &s.rebooted, asker(ctx), id, func() (*updatev1.RestartServerResponse, error) {
+		// Restarting this server, or calling off its restart, is held as apply holds an update.
+		if err := server.Demand(ctx, server.CanLower, ""); err != nil {
+			return nil, err
+		}
+		var said string
+		var err error
+		switch request.GetHow() {
+		case updatev1.ServerRestart_SERVER_RESTART_CANCEL:
+			said, err = s.updater.CancelRestart()
+		default:
+			said, err = s.updater.RestartServer(lasting(ctx, id), update.ServerRestart{By: "a client",
+				Now: request.GetHow() == updatev1.ServerRestart_SERVER_RESTART_NOW})
+		}
+		if err != nil {
+			return nil, connect.NewError(connect.CodeFailedPrecondition, err.Error())
+		}
+		response := &updatev1.RestartServerResponse{Said: said}
+		if waiting, ok := s.updater.Waiting(); ok {
+			response.Waiting, response.WaitsFor = true, waiting.For
+		}
+		return response, nil
+	})
 }
 
 func member(m update.Member) *updatev1.Member {
@@ -310,7 +398,10 @@ func followup(f update.Followup) *updatev1.Followup {
 }
 
 func event(e update.Event) *updatev1.WatchResponse {
-	out := &updatev1.WatchResponse{Kind: e.Kind, Text: e.Text, Version: e.Version, Update: e.Update, At: timestamppb.New(e.At)}
+	out := &updatev1.WatchResponse{Kind: e.Kind, Text: e.Text, Version: e.Version, Update: e.Update}
+	if !e.At.IsZero() {
+		out.At = timestamppb.New(e.At)
+	}
 	if !e.Until.IsZero() {
 		out.Until = timestamppb.New(e.Until)
 	}

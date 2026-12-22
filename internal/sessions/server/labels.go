@@ -12,8 +12,8 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 	toolsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/tools/v1"
 	"github.com/nickheyer/icebath/v2/pkg/lang"
+	"github.com/nickheyer/icebath/v2/pkg/safetext"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
-	"github.com/nickheyer/icebath/v2/pkg/term"
 	"github.com/nickheyer/icebath/v2/pkg/toolsearch"
 )
 
@@ -105,7 +105,7 @@ func labelsOf(said *lang.Language, index *labelIndex, name, arguments string) []
 		return []*sessionsv1.ToolLabel{buildLabel(labelSpec{
 			origin:       sessionsv1.ToolOrigin_TOOL_ORIGIN_BUILTIN,
 			app:          said.Copy("", "Searching tools"),
-			action:       strs.Line(term.CleanText(first)),
+			action:       strs.Line(safetext.CleanText(first)),
 			icon:         icon,
 			viewKind:     tools.ViewKindProto(viewKind),
 			viewHint:     def.View,
@@ -161,16 +161,16 @@ func labelOf(said *lang.Language, index *labelIndex, name, arguments string) *se
 	if !known {
 		return buildLabel(labelSpec{
 			origin:   sessionsv1.ToolOrigin_TOOL_ORIGIN_UNSPECIFIED,
-			app:      titled(term.CleanText(name)),
+			app:      titled(safetext.CleanText(name)),
 			name:     name,
 			viewKind: toolsv1.ToolViewKind_TOOL_VIEW_KIND_UNSPECIFIED,
 		})
 	}
-	preview := strs.Clip(term.CleanText(def.SubjectOf(arguments)), labelPreview)
+	preview := strs.Clip(safetext.CleanText(def.SubjectOf(arguments)), labelPreview)
 	group := index.group(def)
 	viewKind := tools.ViewKindProto(def.EffectiveViewKind())
 	if def.MCP != "" {
-		cleanMCP := term.CleanText(def.MCP)
+		cleanMCP := safetext.CleanText(def.MCP)
 		return buildLabel(labelSpec{
 			origin:       sessionsv1.ToolOrigin_TOOL_ORIGIN_MCP,
 			app:          titled(cleanMCP),
@@ -187,9 +187,9 @@ func labelOf(said *lang.Language, index *labelIndex, name, arguments string) *se
 	}
 	if def.Extension != "" {
 		app := said.Copy("tool:"+def.Name+":title", def.Label())
-		action := strs.Line(term.CleanText(def.Action))
+		action := strs.Line(safetext.CleanText(def.Action))
 		if action != "" {
-			app = cmp.Or(group, titled(term.CleanText(def.Extension)))
+			app = cmp.Or(group, titled(safetext.CleanText(def.Extension)))
 		}
 		return buildLabel(labelSpec{
 			origin:       sessionsv1.ToolOrigin_TOOL_ORIGIN_EXTENSION,
@@ -198,7 +198,7 @@ func labelOf(said *lang.Language, index *labelIndex, name, arguments string) *se
 			icon:         def.Icon,
 			viewKind:     viewKind,
 			viewHint:     def.View,
-			group:        cmp.Or(group, term.CleanText(def.Extension)),
+			group:        cmp.Or(group, safetext.CleanText(def.Extension)),
 			name:         name,
 			preview:      preview,
 			carriesTasks: def.Tasks,
@@ -208,7 +208,7 @@ func labelOf(said *lang.Language, index *labelIndex, name, arguments string) *se
 	return buildLabel(labelSpec{
 		origin:       sessionsv1.ToolOrigin_TOOL_ORIGIN_BUILTIN,
 		app:          said.Copy("tool:"+def.Name+":title", def.Label()),
-		action:       strs.Line(term.CleanText(def.Action)),
+		action:       strs.Line(safetext.CleanText(def.Action)),
 		icon:         def.Icon,
 		viewKind:     viewKind,
 		viewHint:     def.View,
@@ -222,10 +222,10 @@ func labelOf(said *lang.Language, index *labelIndex, name, arguments string) *se
 
 // mcpAction extracts a clean action title for an MCP tool without parsing the model-facing tool name.
 func mcpAction(def tools.Def, cleanMCP string) string {
-	if action := strs.Line(term.CleanText(def.Action)); action != "" {
+	if action := strs.Line(safetext.CleanText(def.Action)); action != "" {
 		return action
 	}
-	title := strs.Line(term.CleanText(def.Title))
+	title := strs.Line(safetext.CleanText(def.Title))
 	if title == "" {
 		return ""
 	}
@@ -256,10 +256,10 @@ type labelSpec struct {
 	latestOnly   bool
 }
 
-// buildLabel builds a ToolLabel, sanitizing display fields and rendering text as app followed by action when set.
+// buildLabel builds a ToolLabel, sanitizing its text fields and writing text as app followed by action when set.
 func buildLabel(spec labelSpec) *sessionsv1.ToolLabel {
-	app := term.CleanText(spec.app)
-	action := term.CleanText(spec.action)
+	app := safetext.CleanText(spec.app)
+	action := safetext.CleanText(spec.action)
 	text := app
 	if action != "" {
 		if text != "" {
@@ -271,16 +271,15 @@ func buildLabel(spec labelSpec) *sessionsv1.ToolLabel {
 	return &sessionsv1.ToolLabel{
 		App:          app,
 		Action:       action,
-		Emoji:        tools.IconSign(spec.icon),
 		Text:         text,
 		Name:         spec.name,
-		Preview:      term.CleanText(spec.preview),
+		Preview:      safetext.CleanText(spec.preview),
 		Origin:       spec.origin,
 		Icon:         tools.IconProto(spec.icon),
 		Badge:        tools.IconBadge(spec.icon),
 		ViewKind:     spec.viewKind,
 		ViewHint:     spec.viewHint,
-		Group:        term.CleanText(spec.group),
+		Group:        safetext.CleanText(spec.group),
 		CarriesTasks: spec.carriesTasks,
 		LatestOnly:   spec.latestOnly,
 	}

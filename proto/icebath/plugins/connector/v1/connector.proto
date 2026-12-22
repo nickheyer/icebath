@@ -2,22 +2,42 @@ syntax = "proto3";
 
 package icebath.plugins.connector.v1;
 
+import "icebath/options/v1/options.proto";
+
 service ConnectorService {
   // Reports a profile's relay connector link: whether it is set up and connected, why it holds no credentials, and per fronted chat app
   // the negotiated capabilities, the shared bot address, and the chat accounts linked to this agent.
-  rpc Status(StatusRequest) returns (StatusResponse);
+  rpc Status(StatusRequest) returns (StatusResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
   // Mints a one-time code that links the chat account which sends it to the shared bot to this agent.
-  rpc RequestLink(RequestLinkRequest) returns (RequestLinkResponse);
+  // A request sent again with the same request_id gets the first answer and does nothing twice.
+  rpc RequestLink(RequestLinkRequest) returns (RequestLinkResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
   // Reports whether a link code is still waiting to be redeemed.
-  rpc LinkState(LinkStateRequest) returns (LinkStateResponse);
+  rpc LinkState(LinkStateRequest) returns (LinkStateResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
   // Removes a linked chat account from this agent.
-  rpc Unlink(UnlinkRequest) returns (UnlinkResponse);
+  // A request sent again with the same request_id gets the first answer and does nothing twice.
+  rpc Unlink(UnlinkRequest) returns (UnlinkResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
   // Executes a /connector slash command line and returns the formatted output.
-  rpc Command(CommandRequest) returns (CommandResponse);
+  // A request sent again with the same request_id gets the first answer and does nothing twice.
+  rpc Command(CommandRequest) returns (CommandResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
 }
 
 message StatusRequest {
-  // Target profile name; defaults to the terminal's active profile if empty.
+  // Target profile name; defaults to the window's profile, else the server's active profile, if empty.
   string profile = 1;
 }
 
@@ -60,8 +80,7 @@ message App {
   bool blocks = 14;
   // Reports that personal details are redacted from session descriptions for this chat app.
   bool pii_safe = 15;
-  // Display emoji and the formatting hint the connector advertised for the chat app.
-  string emoji = 16;
+  // Formatting hint the connector advertised for the chat app, which the agent's prompt carries.
   string hint = 17;
 }
 
@@ -89,6 +108,9 @@ message RequestLinkRequest {
   string profile = 1;
   // Fronted chat app the code links an account on.
   string platform = 2;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 3;
 }
 
 message RequestLinkResponse {
@@ -119,6 +141,9 @@ message UnlinkRequest {
   string platform = 2;
   // Chat app user ID of the account to unlink.
   string user_id = 3;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 4;
 }
 
 message UnlinkResponse {
@@ -129,6 +154,9 @@ message CommandRequest {
   string profile = 1;
   // Command arguments after /connector.
   string line = 2;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 3;
 }
 
 message CommandResponse {

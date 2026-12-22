@@ -38,19 +38,6 @@ func (w *Writer) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-// WriteString writes s as bytes to w.
-func (w *Writer) WriteString(s string) (int, error) { return w.Write([]byte(s)) }
-
-// Flush emits any remaining buffered bytes as a final line.
-func (w *Writer) Flush() {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	if len(w.rest) > 0 {
-		w.emit(text(w.rest))
-		w.rest = w.rest[:0]
-	}
-}
-
 // NextBytes reads a raw line without its trailing newline and without altering invalid UTF-8 bytes.
 // Lines longer than limit bytes (excluding trailing \r\n or \n) are drained to the newline and returned as (nil, true, err).
 // A line terminated by '\n' returns err == nil, while a partial line cut off by EOF or a read error returns a non-nil err.

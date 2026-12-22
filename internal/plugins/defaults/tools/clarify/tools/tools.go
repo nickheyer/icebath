@@ -71,6 +71,7 @@ func (registrant) Tools() []tools.Def {
 		// The handler answers a missing questions list with the shape it takes.
 		Guides:  []string{"questions"},
 		Handler: tools.Bind(clarify),
+		Returns: tools.Shape(answered{}),
 		Search:  tools.Listed,
 		// Whole prevents transcript previews from truncating question/answer cards.
 		Preview: tools.Preview{Whole: true},
@@ -282,9 +283,12 @@ func result(asked []question, form []tools.Question, reply tools.Reply) string {
 		}
 		responses[i] = entry
 	}
-	return tools.JSON(struct {
-		Responses []response `json:"responses"`
-		Outcome   string     `json:"outcome"`
-		Notice    string     `json:"notice,omitempty"`
-	}{responses, reply.Outcome, reply.Notice})
+	return tools.JSON(answered{responses, reply.Outcome, reply.Notice})
+}
+
+// answered is the result of a clarify call: the response to each question, how the asking ended, and a notice about it.
+type answered struct {
+	Responses []response `json:"responses"`
+	Outcome   string     `json:"outcome"`
+	Notice    string     `json:"notice,omitempty"`
 }

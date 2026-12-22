@@ -106,7 +106,7 @@ func (m *Memory) held(ctx context.Context, cfg *config.Config, write Staged, rea
 	if err != nil {
 		return Gated{}, fmt.Errorf("failed to stage memory write for approval: %w", err)
 	}
-	message := "Staged for approval because " + why + " It is not saved yet: review it with /memory pending or on the Memory screen."
+	message := "Staged for approval because " + why + " It is not saved yet: review it with /memory pending."
 	if unanswered {
 		message += " Staged write location: " + PendingOf(cfg).Dir() + "."
 	}

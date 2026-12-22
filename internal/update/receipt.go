@@ -86,7 +86,7 @@ type Receipt struct {
 	Install string `json:"install"`
 	Program string `json:"program"`
 	PID     int    `json:"pid"`
-	// Trigger source: screen, slash, chat, or service.
+	// Trigger source: client, slash, chat, or service.
 	By      string    `json:"by"`
 	Profile string    `json:"profile"`
 	Started time.Time `json:"started"`

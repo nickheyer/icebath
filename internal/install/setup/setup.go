@@ -5,28 +5,29 @@ import (
 	"errors"
 	"strings"
 
-	"github.com/nickheyer/icebath/v2/internal/client"
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/install"
+	"github.com/nickheyer/icebath/v2/internal/server"
 	"github.com/nickheyer/icebath/v2/internal/setup"
 	"github.com/nickheyer/icebath/v2/pkg/firstrun"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 type steps struct {
-	daemon *install.Daemon
+	serving *server.Server
+	daemon  *install.Daemon
 }
 
-// Register registers the first-run setup step for the background service of the daemon's settings folder.
-func Register(host *setup.Setup, d *install.Daemon) {
-	host.Register(steps{daemon: d})
+// Register registers the first-run setup step for the background service of the daemon's settings folder, which serving serves.
+func Register(host *setup.Setup, serving *server.Server, d *install.Daemon) {
+	host.Register(steps{serving: serving, daemon: d})
 }
 
 func (s steps) Steps(*config.Config) []setup.Step {
 	return []setup.Step{{Step: firstrun.Step{ID: "background", Title: "Background service", Order: 85, Ways: []string{firstrun.Full},
 		Slash: "/service",
 		Scope: firstrun.ScopeHost,
-		About: "Keeps chat apps and scheduled jobs running when no icebath window is open, and can start when you sign in."},
+		About: "Keeps the server, its chat apps and its scheduled jobs running in the background, and can start it when you sign in."},
 		Look: s.look, Prove: s.prove}}
 }
 
@@ -84,19 +85,20 @@ func (s steps) prove(ctx context.Context, _ *config.Config, caller setup.Caller)
 		return setup.Proof{Said: "The background service is not installed. Install and start it with /service install --start."}, nil
 	}
 	if standing.Unit.State == install.UnitRunning || standing.Unit.State == install.UnitStarting {
-		seen := client.Observe(ctx, s.daemon.Dir())
+		seen := s.serving.Identity()
 		switch seen.State {
-		case client.StateReady:
+		case server.StateReady:
 			return setup.Proof{Worked: true, Said: strs.Capital(standing.Unit.Said()) + " runs the icebath server, which answers at " +
-				seen.Identity.Address + "."}, nil
-		case client.StateStarting:
+				seen.Address + "."}, nil
+		case server.StateStarting:
 			return setup.Proof{Said: strs.Capital(standing.Unit.Said()) + " is starting the icebath server. Check again in a moment."}, nil
 		}
-		said := strs.Capital(standing.Unit.Said()) + " runs, but the icebath server of this settings folder is " + seen.State + "."
-		if seen.Why != nil {
-			said += " " + seen.Why.Error()
-		}
-		return setup.Proof{Said: said}, nil
+		return setup.Proof{Said: strs.Capital(standing.Unit.Said()) + " runs, but the icebath server of this settings folder is " +
+			seen.State + "."}, nil
+	}
+	// Starting the stopped service is held as DaemonService.Start holds it.
+	if err := server.Demand(ctx, server.CanLower, "Starting the background service"); err != nil {
+		return setup.Proof{}, err
 	}
 	unit, lines, err := s.daemon.Start(ctx)
 	if refusal, ok := errors.AsType[*install.Refusal](err); ok {

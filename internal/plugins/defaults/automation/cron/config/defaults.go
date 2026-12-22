@@ -19,7 +19,7 @@ func Register(cfg *config.Config, host *runner.Runner) {
 		Order: 30,
 		Settings: []config.Setting{
 			{Key: AgentScheduling, Title: "Agent scheduling", About: "Allow the agent to create, edit and delete jobs.",
-				Help: "When disabled, manage jobs manually on the Jobs screen.", Default: false},
+				Help: "When disabled, manage jobs yourself with /cron.", Default: false},
 			{Key: AgentPaused, Title: "Pause new agent jobs", About: "Start agent-created jobs paused until you resume them.",
 				Help: "When disabled, requested jobs may run immediately.", Default: false},
 			{Key: CatchUp, Title: "Catch up", About: "Run missed jobs once when icebath restarts.",
@@ -60,7 +60,7 @@ func Register(cfg *config.Config, host *runner.Runner) {
 			{Key: Tick, Title: "Interval", About: "Longest wait between checks for external schedulers and other processes.",
 				Default: time.Minute, Min: config.Bound(5 * time.Second), Advanced: true},
 			{Key: Scheduler, Title: "Scheduler", About: "Scheduler used to start jobs.",
-				Help:    "External schedulers control timing; icebath covers missed runs.",
+				Help:    "External schedulers control timing, and icebath covers the runs they miss.",
 				Default: Builtin, OptionsOf: func(values *config.Config) []config.Option {
 					var options []config.Option
 					for _, clock := range host.Clocks(values) {

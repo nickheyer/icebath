@@ -368,7 +368,7 @@ func (h *Secrets) unresolved(c *config.Config, name string, spec Spec) {
 		return
 	}
 	store := cmp.Or(spec.Label, spec.Name)
-	text := fmt.Sprintf("%s is an unresolved %s reference, so icebath left %s unset instead of sending the reference as a key. Check %s in /secrets, or set %s directly.", name, store, name, store, name)
+	text := fmt.Sprintf("%s is an unresolved %s reference, so icebath left %s unset instead of sending the reference as a key. Check %s with /secrets status %s, or set %s directly.", name, store, name, store, spec.Name, name)
 	log.Warn().Str("profile", profile).Msg(text)
 	h.tell(profile, text)
 }

@@ -12,6 +12,7 @@ func Register(registries *plugins.Registries) {
 	services := registries.Generation.Host()
 	journal := &coretools.Journal{Name: "image_tools"}
 	tools.Register(registries.Tools, services, registries.Terminal.Host(), journal)
-	server.Register(registries.Server, registries.Config, services, registries.Provider, journal)
-	slash.Register(registries.Slash, services)
+	verbs := server.Register(registries.Server, registries.Config, services, registries.Provider, journal, registries.Sessions,
+		registries.Terminal.Host(), registries.Tools)
+	slash.Register(registries.Slash, services, verbs)
 }

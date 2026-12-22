@@ -14,25 +14,30 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/nickheyer/icebath/v2/internal/gateway/access"
 	hub "github.com/nickheyer/icebath/v2/internal/plugins/defaults/skills/skills/skills"
+	coreserver "github.com/nickheyer/icebath/v2/internal/server"
 	"github.com/nickheyer/icebath/v2/internal/skills"
 	"github.com/nickheyer/icebath/v2/internal/slash"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// skillsUsage lists the /skills subcommands offered for completion.
-const skillsUsage = "[browse|search|install|inspect|list|check|update|audit|uninstall|modified|diff|reset|publish|snapshot|tap|opt-out|" +
-	"opt-in|repair-official|pending|approve|reject|approval]"
+// skillsUsage lists the /skills verbs offered for completion.
+const skillsUsage = "[browse|search|install|inspect|list|show|enable|disable|trust|untrust|check|update|audit|uninstall|modified|diff|" +
+	"reset|publish|snapshot|tap|opt-out|opt-in|repair-official|pending|approve|reject|approval]"
 
-// skillsGuide describes every /skills subcommand.
+// skillsGuide describes every /skills verb.
 const skillsGuide = "**/skills** browses the skills hub, manages installed skills, and reviews skill changes waiting for approval.\n\n" +
 	"- `browse [--source S] [--page N] [--size N]` lists hub skills page by page, official ones first\n" +
 	"- `search <query> [--source S] [--limit N] [--json]` searches the hub registries\n" +
 	"- `install <identifier or URL> [--name N] [--category C] [--force] [--now]` installs a skill after a security scan\n" +
 	"- `inspect <identifier>` previews a hub skill without installing it\n" +
 	"- `list [--source hub|builtin|local] [--enabled-only]` lists installed skills\n" +
+	"- `show <skill>` shows a skill in the form the agent loads: where it is on, where it comes from, its files and its instructions\n" +
+	"- `enable <skill>... [--here] [--now]` and `disable <skill>... [--here] [--now]` turn skills on or off in every app, or with " +
+	"--here only in the app you send the command from\n" +
+	"- `trust [<folder>] [--now]` loads a folder's project skills, by default the project skills in the git repository this " +
+	"session's folder is in, and `untrust [<folder>] [--now]` stops loading them\n" +
 	"- `check [name]` checks hub skills for upstream updates\n" +
 	"- `update [name] [--force]` updates hub skills, keeping your local edits unless forced\n" +
 	"- `audit [name] [--deep]` scans hub skills for security problems again\n" +
@@ -46,16 +51,20 @@ const skillsGuide = "**/skills** browses the skills hub, manages installed skill
 	"- `opt-out [--remove] [--dry]` stops seeding built-in skills, and `opt-in [--sync]` resumes it\n" +
 	"- `repair-official [name] [--restore]` records official skills already in the profile as hub installs\n" +
 	"- `pending`, `approve <id|all>`, `reject <id|all>` and `approval on|off` handle skill changes waiting for approval\n\n" +
-	"Changes to installed skills reach new sessions. Add --now to rebuild this session's system prompt right away, which drops its " +
-	"prompt cache."
+	"Installing, removing and changing skills, turning them on or off and trusting folders reach new sessions. Add --now to rebuild " +
+	"this session's system prompt right away, which drops its prompt cache."
 
-// skillsOptions lists the options each /skills subcommand accepts, built on first use.
+// skillsOptions lists the options each /skills verb accepts, built on first use.
 var skillsOptions = sync.OnceValue(func() map[string]slash.Options {
 	return map[string]slash.Options{
 		"browse":          {Values: "source page size"},
 		"search":          {Flags: "json", Values: "source limit"},
 		"install":         {Flags: "force now", Values: "name category"},
 		"list":            {Flags: "enabled-only enabled", Values: "source"},
+		"enable":          {Flags: "here now"},
+		"disable":         {Flags: "here now"},
+		"trust":           {Flags: "now"},
+		"untrust":         {Flags: "now"},
 		"update":          {Flags: "force"},
 		"audit":           {Flags: "deep"},
 		"uninstall":       {Flags: "now"},
@@ -110,7 +119,7 @@ func number(text string, fallback int) int {
 	return fallback
 }
 
-// hubVerb runs a /skills hub or built-in skill subcommand, reporting false when verb is not one of them.
+// hubVerb runs a /skills hub or built-in skill verb, reporting false when verb is not one of them.
 func (c *commands) hubVerb(ctx context.Context, call *slash.Call, verb string, given slash.Given) (string, bool, error) {
 	run := map[string]func(context.Context, *slash.Call, *skills.Scope, slash.Given) (string, error){
 		"browse": c.browse, "search": c.search, "install": c.install, "inspect": c.inspect, "list": c.listed, "check": c.check,
@@ -121,11 +130,7 @@ func (c *commands) hubVerb(ctx context.Context, call *slash.Call, verb string, g
 	if run == nil {
 		return "", false, nil
 	}
-	// A chat app may browse and preview the hub, but only the person at this computer changes what a profile runs or writes files here.
-	if changes(verb, given) && !access.Local(call.Platform) {
-		return "", true, fmt.Errorf("/skills %s changes this profile's skills or files, so it runs only in icebath on this computer. Run it "+
-			"there instead.", verb)
-	}
+	// Who may change what a profile runs, or write files on the server's computer, is the command's rules (skillsWho).
 	scope, err := c.scope(ctx, call)
 	if err != nil {
 		return "", true, err
@@ -134,20 +139,25 @@ func (c *commands) hubVerb(ctx context.Context, call *slash.Call, verb string, g
 	return said, true, err
 }
 
-// changes reports whether the /skills verb invocation installs, removes or edits skills, changes skill sources or seeding, or writes
-// a file on this computer.
-func changes(verb string, given slash.Given) bool {
-	switch verb {
-	case "browse", "search", "inspect", "list", "check", "audit", "modified", "list-modified":
-		return false
-	case "tap":
-		return len(given.Words) > 0 && !strings.EqualFold(given.Words[0], "list")
-	case "snapshot":
-		return len(given.Words) != 2 || !strings.EqualFold(given.Words[0], "export") || given.Words[1] != "-"
-	case "opt-out":
-		return !given.Has("dry")
+// skillsWho keeps the /skills verbs that change what a profile runs, or write files on the server's computer, to icebath's clients:
+// a chat app may browse and preview the hub and show skills. A verb whose SkillsService procedure holds its caller to a capability
+// (Guards) holds the caller to it too, and so does turning approval off.
+func skillsWho() []slash.Who {
+	return []slash.Who{
+		{Verbs: []string{"install", "update", "uninstall", "reset", "publish", "repair-official", "opt-in", "opt-out", "tap *", "snapshot"},
+			Except: []string{"tap list ...", "snapshot export - ...", "opt-out ... --dry ..."}, Callers: slash.Clients,
+			Because: "changes this profile's skills or files"},
+		{Verbs: []string{"enable", "disable"}, Callers: slash.Clients, Because: "changes which skills this profile loads"},
+		{Verbs: []string{"trust", "untrust"}, Callers: slash.Clients, Because: "changes which project folders this profile loads skills from"},
+		{Verbs: []string{"install", "tap *"}, Except: []string{"tap list ..."}, Grant: coreserver.CanLower,
+			Because: "changes this profile's skills or files"},
+		{Verbs: []string{"update", "uninstall", "reset", "repair-official", "snapshot import"}, Grant: coreserver.CanLock,
+			Because: "changes this profile's skills or files"},
+		// Turning approval off lets the agent change skills unasked, which a write of skills.write_approval through ConfigService.Set
+		// holds to CanLower. Turning it on is open to every caller.
+		{Verbs: []string{"approval *", "mode *"}, Except: []string{"approval on ...", "approval true ...", "approval yes ...",
+			"mode on ...", "mode true ...", "mode yes ..."}, Grant: coreserver.CanLower, Because: "lets the agent change skills without asking"},
 	}
-	return true
 }
 
 // finish tells how an installed skills change reaches sessions, rebuilding this session's system prompt when now is set.

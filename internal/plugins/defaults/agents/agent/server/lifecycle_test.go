@@ -45,6 +45,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/running"
 	"github.com/nickheyer/icebath/v2/internal/server"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
+	sessionsserver "github.com/nickheyer/icebath/v2/internal/sessions/server"
 	"github.com/nickheyer/icebath/v2/internal/skills"
 	"github.com/nickheyer/icebath/v2/internal/slash"
 	"github.com/nickheyer/icebath/v2/internal/terminal"
@@ -428,7 +429,7 @@ func newWindowRig(t *testing.T) *windowRig {
 	dir := t.TempDir()
 	cfg := config.New(dir)
 	host := sessions.New(cfg, nil)
-	self, err := running.Join(dir, running.Process{Purpose: running.AsCommand})
+	self, err := running.Join(dir, running.Process{Purpose: running.AsEmbedded})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -460,6 +461,7 @@ func newWindowRig(t *testing.T) *windowRig {
 		&host.Registry, &slash.New().Registry, &helpers.Registry, &prompt.New().Registry, checks, new(web.Registry), new(skills.Registry),
 		&contexts.New(cfg, &toolset.Registry).Registry, new(terminal.Registry), new(worktrees.Registry), new(delegation.Registry),
 		new(botdesktop.Registry), &points.Registry, new(projects.Registry), new(trajectories.Registry))
+	servingSessions(srv, cfg, host, &toolset.Registry, &wires.Registry)
 
 	fake := &fakeWindows{live: map[string]bool{}}
 	a.mu.Lock()
@@ -479,11 +481,14 @@ func newWindowRig(t *testing.T) *windowRig {
 	if _, err := providers.Connect(settings, "acme", "", "", "", map[string]any{providerconfig.APIKeyField: "key-default"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := settings.Set(providerconfig.Key+".acme."+providerconfig.DefaultModel, "a1"); err != nil {
-		t.Fatal(err)
-	}
-	if err := settings.Set(modelsconfig.Overrides, map[string]any{"acme": map[string]any{modelsconfig.EveryModel: map[string]any{
-		modelsconfig.OverrideContext: 128000}}}); err != nil {
+	// One write for every setting, and a session store that does not wait for the disk: a rig is built for almost every test of the
+	// package, and each settings write and each store commit that waits for the disk costs it tens of milliseconds.
+	if err := settings.SetAll(map[string]any{
+		providerconfig.Key + ".acme." + providerconfig.DefaultModel: "a1",
+		modelsconfig.Overrides: map[string]any{"acme": map[string]any{modelsconfig.EveryModel: map[string]any{
+			modelsconfig.OverrideContext: 128000}}},
+		sqliteconfig.Synchronous: "OFF",
+	}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -521,6 +526,13 @@ func newWindowRig(t *testing.T) *windowRig {
 		probe:   probe,
 		id:      session.GetId(),
 	}
+}
+
+// servingSessions registers SessionService on srv and hands it to host, as compose does, so the agent makes, branches and deletes
+// sessions through it.
+func servingSessions(srv *server.Server, cfg *config.Config, host *sessions.Sessions, toolset *tools.Registry,
+	wires *transport.Registry) {
+	host.Serving(sessionsserver.Register(srv, cfg, host, prompt.New(), toolset, wires, nil, nil).Service())
 }
 
 func (w *windowRig) run(t *testing.T) *run {
@@ -588,8 +600,8 @@ func TestALiveClaimKeepsOtherWindowsOut(t *testing.T) {
 
 	_, err := bClient.Send(ctx, &agentv1.SendRequest{Profile: "default", SessionId: w.id, Text: "blocked"})
 	if connect.CodeOf(err) != connect.CodeFailedPrecondition ||
-		!strings.Contains(err.Error(), "This session is open in another terminal. Clone it to continue here.") {
-		t.Fatalf("Send from B err = %v, want FailedPrecondition 'open in another terminal'", err)
+		!strings.Contains(err.Error(), "This session is open in another window. Clone it to continue here.") {
+		t.Fatalf("Send from B err = %v, want FailedPrecondition 'open in another window'", err)
 	}
 	r.mu.Lock()
 	holder, gone := r.holder, r.life.gone
@@ -599,8 +611,8 @@ func TestALiveClaimKeepsOtherWindowsOut(t *testing.T) {
 	}
 
 	if _, err := bClient.End(ctx, &agentv1.EndRequest{Profile: "default", SessionId: w.id}); connect.CodeOf(err) != connect.CodeFailedPrecondition ||
-		!strings.Contains(err.Error(), "open in another terminal") {
-		t.Fatalf("End from B err = %v, want FailedPrecondition 'open in another terminal'", err)
+		!strings.Contains(err.Error(), "open in another window") {
+		t.Fatalf("End from B err = %v, want FailedPrecondition 'open in another window'", err)
 	}
 	if w.store.ends.Load() != 0 {
 		t.Fatalf("store.End called %d times after refused End from B, want 0", w.store.ends.Load())
@@ -705,8 +717,8 @@ func TestAReleasedSessionKeepsItsClaimOnlyWhileTheWindowLives(t *testing.T) {
 		w2.a.life.remains[w2.id] = runRemains{holder: windowA}
 		w2.a.mu.Unlock()
 		if _, err := w2.remoteClient(windowB).Send(ctx, &agentv1.SendRequest{Profile: "default", SessionId: w2.id, Text: "blocked"}); connect.CodeOf(err) != connect.CodeFailedPrecondition ||
-			!strings.Contains(err.Error(), "open in another terminal") {
-			t.Fatalf("Send from B on unheld claimed session = %v, want FailedPrecondition 'open in another terminal'", err)
+			!strings.Contains(err.Error(), "open in another window") {
+			t.Fatalf("Send from B on unheld claimed session = %v, want FailedPrecondition 'open in another window'", err)
 		}
 	})
 
@@ -874,8 +886,9 @@ func (h *countingFinalizeHook) Hooks(*config.Config) []hooks.Hook {
 	}}
 }
 
-// TestRenewIdempotencyAndEndedGuard verifies that a retried Renew with the same request_id returns the first successor without
-// creating a second session or re-running finalize hooks, and a keyless retry on an already-renewed session is rejected.
+// TestRenewIdempotencyAndEndedGuard verifies that a retried Renew with the same request_id returns the first answer, the successor and
+// what the finalize hooks said, without creating a second session or running the hooks again, and that a retry with another request_id
+// or none on an already-renewed session is rejected.
 func TestRenewIdempotencyAndEndedGuard(t *testing.T) {
 	w := newWindowRig(t)
 	ctx := t.Context()
@@ -901,10 +914,14 @@ func TestRenewIdempotencyAndEndedGuard(t *testing.T) {
 	if retry.GetSessionId() != first.GetSessionId() {
 		t.Fatalf("retried Renew session = %q, want %q", retry.GetSessionId(), first.GetSessionId())
 	}
-	if len(retry.GetMessages()) != 0 {
-		t.Fatalf("retried Renew messages = %v, want empty", retry.GetMessages())
+	if !slices.Equal(retry.GetMessages(), first.GetMessages()) {
+		t.Fatalf("retried Renew messages = %v, want the first answer's %v", retry.GetMessages(), first.GetMessages())
 	}
 
+	other := &agentv1.RenewRequest{Profile: "default", SessionId: w.id, RequestId: "renew-key-2"}
+	if _, err := client.Renew(ctx, other); connect.CodeOf(err) != connect.CodeFailedPrecondition {
+		t.Fatalf("Renew with another request_id err = %v, want FailedPrecondition", err)
+	}
 	if _, err := client.Renew(ctx, &agentv1.RenewRequest{Profile: "default", SessionId: w.id}); connect.CodeOf(err) != connect.CodeFailedPrecondition {
 		t.Fatalf("keyless retry Renew err = %v, want FailedPrecondition", err)
 	}
@@ -1345,6 +1362,9 @@ func TestSlashCommandSessionlessUiActionNotifyAndIdempotency(t *testing.T) {
 			Sessionless: true,
 			ReadOnly:    true,
 			UiAction:    &slash.UiAction{Kind: slash.UiActionOpenView, Target: "models"},
+			Run: func(context.Context, *slash.Call) (string, error) {
+				return "Models.", nil
+			},
 		},
 		{
 			Name: "needsess",
@@ -1405,8 +1425,18 @@ func TestSlashCommandSessionlessUiActionNotifyAndIdempotency(t *testing.T) {
 	if pingRuns.Load() != 1 || retry.GetOutput() != resp.GetOutput() || retry.GetUiAction().GetTarget() != "settings" {
 		t.Fatalf("idempotent retry runs=%d resp=%+v", pingRuns.Load(), retry)
 	}
+	// Another request ID, and none, run the command again.
+	for i, id := range []string{"cmd-id-2", ""} {
+		if _, err := clientA.Command(ctx, &agentv1.CommandRequest{Profile: "default", Line: "/ping hello", Folder: "/workspace/demo",
+			Surface: "web", RequestId: id}); err != nil {
+			t.Fatalf("Command(/ping) with request ID %q: %v", id, err)
+		}
+		if want := int32(i + 2); pingRuns.Load() != want {
+			t.Fatalf("Command(/ping) with request ID %q ran the command %d times in all, want %d", id, pingRuns.Load(), want)
+		}
+	}
 
-	// A static UiAction returns its target when Run == nil.
+	// A bare call whose Run asks for nothing itself asks the client for the command's listed UiAction.
 	staticResp, err := clientA.Command(ctx, &agentv1.CommandRequest{Profile: "default", Line: "/staticui"})
 	if err != nil {
 		t.Fatalf("sessionless Command(/staticui): %v", err)
@@ -1453,8 +1483,8 @@ func TestSlashCommandSessionlessUiActionNotifyAndIdempotency(t *testing.T) {
 		t.Fatalf("Command Notify=false: %v", err)
 	}
 	for _, ev := range drain() {
-		if ev.GetNotice() != "" {
-			t.Fatalf("unexpected notice for Notify=false: %q", ev.GetNotice())
+		if noticeText(ev) != "" {
+			t.Fatalf("unexpected notice for Notify=false: %q", noticeText(ev))
 		}
 	}
 
@@ -1468,7 +1498,7 @@ func TestSlashCommandSessionlessUiActionNotifyAndIdempotency(t *testing.T) {
 	}
 	sawLoud := false
 	for _, ev := range drain() {
-		if strings.Contains(ev.GetNotice(), "loud") {
+		if strings.Contains(noticeText(ev), "loud") {
 			sawLoud = true
 		}
 	}

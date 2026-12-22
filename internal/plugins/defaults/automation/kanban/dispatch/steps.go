@@ -94,7 +94,7 @@ func entries(step runner.Step) []string {
 			lines = append(lines, line)
 		}
 	case sessionsv1.Role_ROLE_TOOL:
-		// Omit tool output from the task log; full results are kept in the worker session.
+		// Omit tool output from the task log. Full results are kept in the worker session.
 		lines = append(lines, "← "+cmp.Or(said.GetToolName(), "tool"))
 	}
 	return lines

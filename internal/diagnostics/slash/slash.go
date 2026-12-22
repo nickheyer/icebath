@@ -2,7 +2,6 @@ package slash
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"path/filepath"
 	"strconv"
@@ -11,9 +10,7 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/diagnostics"
-	"github.com/nickheyer/icebath/v2/internal/server"
 	"github.com/nickheyer/icebath/v2/internal/slash"
-	"github.com/nickheyer/icebath/v2/internal/surface"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
@@ -32,24 +29,14 @@ func Register(registry *slash.Slash, di *diagnostics.Diagnostics) {
 }
 
 func (c commands) Commands(*config.Config) []slash.Command {
+	// Profiles and memory dumps are written on the server's computer and describe the whole process, every profile included, so neither a
+	// chat nor a client elsewhere, such as a phone or a connection held to one profile, can start them or learn where they are: they go to
+	// the callers DiagnosticsService serves them to.
+	here := []slash.Who{{Callers: slash.Here, Host: true, Because: "writes files on the server's computer about every profile"}}
 	return []slash.Command{
-		{Name: "heapdump", Usage: usage, Help: "Save a heap profile to diagnose memory use", Run: c.run},
-		{Name: "cpuprofile", Usage: profileUsage, Help: "Record CPU use for a while and list the busiest functions", Run: c.profile},
+		{Name: "heapdump", Usage: usage, Help: "Save a heap profile to diagnose memory use", Run: c.run, Who: here},
+		{Name: "cpuprofile", Usage: profileUsage, Help: "Record CPU use for a while and list the busiest functions", Run: c.profile, Who: here},
 	}
-}
-
-// here reports whether call comes from one of icebath's own clients or the command line on the computer that runs icebath, connected
-// for the whole settings folder (server.Here), the callers DiagnosticsService serves dumps and profiles to. Profiles and memory dumps
-// are written on this computer and describe the whole process, every profile included, so neither a chat nor a client elsewhere, such
-// as a phone or a connection held to one profile, can start them or learn where they are.
-func here(ctx context.Context, call *slash.Call) bool {
-	return surface.IsOwn(call.Platform) && server.Here(ctx)
-}
-
-// refused answers a /heapdump or /cpuprofile sent from a chat or from a client that is not on the computer that runs icebath.
-func refused(command string) (string, error) {
-	return slash.Answered("", errors.New("/"+command+" works only in an icebath client on the computer that runs icebath, connected for "+
-		"the whole settings folder, because it writes files on that computer about every profile. Nothing was written."))
 }
 
 // profile handles /cpuprofile: it records for the given duration (seconds or a duration such as 2m) and lists the busiest functions.
@@ -60,9 +47,6 @@ func (c commands) profile(ctx context.Context, call *slash.Call) (string, error)
 	}
 	if slash.Asked(words, 0) || len(words) == 1 && slash.Helping(words[0].Text) {
 		return "Usage: /cpuprofile " + profileUsage, nil
-	}
-	if !here(ctx, call) {
-		return refused("cpuprofile")
 	}
 	given, err := slash.Parse("cpuprofile", "", profileUsage, slash.Options{}, call.Argument, words)
 	if err != nil {
@@ -103,16 +87,13 @@ func (c commands) profile(ctx context.Context, call *slash.Call) (string, error)
 }
 
 // run handles /heapdump and /heapdump list.
-func (c commands) run(ctx context.Context, call *slash.Call) (string, error) {
+func (c commands) run(_ context.Context, call *slash.Call) (string, error) {
 	words, err := strs.Chat(call.Argument)
 	if err != nil {
 		return "", err
 	}
 	if slash.Asked(words, 0) || len(words) == 1 && slash.Helping(words[0].Text) {
 		return "Usage: /heapdump " + usage, nil
-	}
-	if !here(ctx, call) {
-		return refused("heapdump")
 	}
 	given, err := slash.Parse("heapdump", "", usage, slash.Options{}, call.Argument, words)
 	if err != nil {

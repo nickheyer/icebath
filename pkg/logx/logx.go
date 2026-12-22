@@ -18,7 +18,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/charmbracelet/x/term"
 	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
 )
@@ -67,7 +66,7 @@ func start() *Sink {
 	s.files.Store(int32(zerolog.TraceLevel))
 	s.shown.Store(int32(zerolog.Disabled))
 	s.global()
-	s.to.Store(&place{writer: keeper{sink: s, terminal: Console()}})
+	s.to.Store(&place{writer: keeper{sink: s, console: Console()}})
 	log.Logger = zerolog.New(s).Level(zerolog.TraceLevel).Hook(origin{}).With().Timestamp().Logger()
 	slog.SetDefault(Slog())
 	return s
@@ -141,10 +140,10 @@ func (s *Sink) Held() [][]byte {
 	return held
 }
 
-// keeper buffers early log records until Held is called, then writes subsequent records to terminal.
+// keeper buffers early log records until Held is called, then writes subsequent records to console.
 type keeper struct {
-	sink     *Sink
-	terminal zerolog.LevelWriter
+	sink    *Sink
+	console zerolog.LevelWriter
 }
 
 // Write forwards unleveled records as zerolog.NoLevel.
@@ -156,7 +155,7 @@ func (k keeper) WriteLevel(level zerolog.Level, record []byte) (int, error) {
 	k.sink.mu.Lock()
 	if k.sink.taken {
 		k.sink.mu.Unlock()
-		return k.terminal.WriteLevel(level, record)
+		return k.console.WriteLevel(level, record)
 	}
 	defer k.sink.mu.Unlock()
 	if len(k.sink.held) == heldMost {
@@ -180,10 +179,32 @@ func Show(level zerolog.Level) {
 	out.global()
 }
 
-// Console returns a LevelWriter that formats log records for stderr according to Show.
+// Console returns a LevelWriter that writes log records as plain lines according to Show, to standard error or to the writer given to
+// Aside.
 func Console() zerolog.LevelWriter {
-	return shown{console: zerolog.ConsoleWriter{Out: os.Stderr, NoColor: !term.IsTerminal(os.Stderr.Fd()), TimeFormat: time.DateTime,
+	return shown{console: zerolog.ConsoleWriter{Out: consoleOut{}, NoColor: true, TimeFormat: time.DateTime,
 		PartsExclude: []string{zerolog.CallerFieldName}}}
+}
+
+// aside is the writer console records go to instead of standard error, nil while they go to standard error.
+var aside atomic.Pointer[io.Writer]
+
+// Aside sends every console record to w instead of standard error until back runs. A program that runs an icebath server in its own
+// process passes its own writer, or io.Discard, so nothing icebath logs reaches the program's standard error. w is written from several
+// goroutines.
+func Aside(w io.Writer) (back func()) {
+	was := aside.Swap(&w)
+	return func() { aside.Store(was) }
+}
+
+// consoleOut writes to the writer given to Aside. Without one it writes to os.Stderr, read at each write.
+type consoleOut struct{}
+
+func (consoleOut) Write(p []byte) (int, error) {
+	if to := aside.Load(); to != nil {
+		return (*to).Write(p)
+	}
+	return os.Stderr.Write(p)
 }
 
 // shown filters console log records by level and the Told field.

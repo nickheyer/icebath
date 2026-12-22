@@ -3,502 +3,766 @@ syntax = "proto3";
 package icebath.plugins.rooms.v1;
 
 import "google/protobuf/timestamp.proto";
+import "icebath/options/v1/options.proto";
 
+// Rooms where several profiles answer a user together. Each request carries a profile in `profile`. An empty profile acts for the
+// profile the calling window sends in Icebath-Profile, or for the server's active profile without one. Each `reason` field holds a reason
+// code or a reason in words. Its `reason_words` sibling gives whole sentences in the caller's language (Icebath-Language) for a client
+// to show unchanged.
 service RoomsService {
-  // Returns local room limits, discussion settings, and eligible member profiles.
-  rpc Capabilities(CapabilitiesRequest) returns (CapabilitiesResponse);
-  // Lists rooms ordered by most recently updated, with summary status.
-  rpc List(ListRequest) returns (ListResponse);
-  // Returns full room state including members, active tasks, pending replies, and approval prompts.
-  rpc State(StateRequest) returns (StateResponse);
-  // Lists room log events chronologically after a cursor, or returns the newest page.
-  rpc Log(LogRequest) returns (LogResponse);
-  // Creates a room with local or remote members, or returns the existing room when idempotency matches.
-  rpc Create(CreateRequest) returns (CreateResponse);
-  // Updates a room's display name.
-  rpc Rename(RenameRequest) returns (RenameResponse);
-  // Permanently disbands a room, stopping active work while retaining its log temporarily.
-  rpc Disband(DisbandRequest) returns (DisbandResponse);
-  // Posts a user message to start a discussion among room members.
-  rpc Send(SendRequest) returns (SendResponse);
-  // Uploads a file attachment for use in a subsequent room message.
-  rpc Upload(UploadRequest) returns (UploadResponse);
-  // Downloads the binary contents of a message attachment.
-  rpc Download(DownloadRequest) returns (DownloadResponse);
-  // Stops all running and queued replies and ends active discussions in the room.
-  rpc Stop(StopRequest) returns (StopResponse);
-  // Extends a discussion that paused at the round or message limit.
-  rpc Continue(ContinueRequest) returns (ContinueResponse);
-  // Retries a deferred reply or a stalled room preparation step.
-  rpc Retry(RetryRequest) returns (RetryResponse);
-  // Discards a deferred or indeterminate reply so the discussion can proceed.
-  rpc Discard(DiscardRequest) returns (DiscardResponse);
-  // Submits a user decision for a pending member approval request.
-  rpc Approve(ApproveRequest) returns (ApproveResponse);
-  // Executes a /rooms CLI subcommand and returns its output.
-  rpc Command(CommandRequest) returns (CommandResponse);
-  // Lists peers eligible for room sharing/membership and current shares for a room.
-  rpc Peers(PeersRequest) returns (PeersResponse);
-  // Shares a locally hosted room with a peer replica.
-  rpc Share(ShareRequest) returns (ShareResponse);
-  // Revokes room sharing with a peer so its replica is removed on the next sync.
-  rpc Unshare(UnshareRequest) returns (UnshareResponse);
-  // Returns sync state, queued changes, and rejected mutations for a local replica.
-  rpc ReplicaState(ReplicaStateRequest) returns (ReplicaStateResponse);
-  // Promotes a local replica to become the authoritative host at the next epoch.
-  rpc Promote(PromoteRequest) returns (PromoteResponse);
-  // Returns the room's authority history and last reported host execution state.
-  rpc Work(WorkRequest) returns (WorkResponse);
-  // Returns the room's purpose, shared notes, routing policy, and lead member.
-  rpc Settings(SettingsRequest) returns (SettingsResponse);
-  // Updates room settings on the host starting from the next message; unset routing or lead fields remain unchanged.
-  rpc Configure(ConfigureRequest) returns (ConfigureResponse);
-  // Replaces the member list of a locally hosted room while idle.
-  rpc EditMembers(EditMembersRequest) returns (EditMembersResponse);
-  // Hands a locally hosted room to another icebath observed hosting it at a newer epoch, so nothing more commits here.
-  rpc Demote(DemoteRequest) returns (DemoteResponse);
-  // Streams a notice whenever a watched room's log, revision, or live work changes.
-  rpc Watch(WatchRequest) returns (stream WatchResponse);
+  // Returns the room limits, the handle grammar, the discussion settings, and the local profiles for new room seats.
+  rpc Capabilities(CapabilitiesRequest) returns (CapabilitiesResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Lists rooms with summary status. Live rooms hosted here come first, then live rooms copied from other icebaths, then disbanded rooms
+  // when asked for. Each group is ordered by latest change, newest first.
+  rpc List(ListRequest) returns (ListResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Returns the full room state: members, replies, approval prompts, pending items, pause, shares, replica sync, and settings.
+  rpc State(StateRequest) returns (StateResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Lists room log events in sequence order after a cursor, or the newest page. A client reads earlier history with Log, and Follow
+  // streams everything from a cursor onward.
+  rpc Log(LogRequest) returns (LogResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Creates a room with local or remote members, or returns the room created earlier under the same ID.
+  rpc Create(CreateRequest) returns (CreateResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Renames a room. A copied room queues the rename for its host.
+  rpc Rename(RenameRequest) returns (RenameResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Disbands a room for good. It stops room work, ends member sessions, and keeps the room log readable for a while. Disbanding a
+  // disbanded room answers with existed set.
+  rpc Disband(DisbandRequest) returns (DisbandResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Posts a user message with files uploaded earlier, for room members to answer.
+  rpc Send(SendRequest) returns (SendResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Stores a file in a room for a later message. The server checks the file size against the per-file limit and the room limits for
+  // pending uploads. It takes the media type from the content and keeps only the last path element in the name, with control and format
+  // characters replaced. The file lands under an ID the server picks and never under its name.
+  rpc Upload(UploadRequest) returns (UploadResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Deletes a pending upload that no message carries yet, which frees room space for pending uploads. Withdrawing an upload already gone
+  // answers with existed unset.
+  rpc Withdraw(WithdrawRequest) returns (WithdrawResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Returns the bytes of a file carried by a room message. A copied room without the bytes asks its host for them once and answers
+  // NotFound until they arrive.
+  rpc Download(DownloadRequest) returns (DownloadResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Lists files carried by room messages and replies, newest first, each with its sender, its event and the event time.
+  rpc Files(FilesRequest) returns (FilesResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Stops every running and queued reply and ends active room discussions.
+  rpc Stop(StopRequest) returns (StopResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Continues a discussion that paused at its round or reply limit for another batch. A request sent again with the same request_id gets
+  // the first answer and does nothing twice.
+  rpc Continue(ContinueRequest) returns (ContinueResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Retries a deferred reply or a stalled room preparation step. A request sent again with the same request_id gets the first answer and
+  // does nothing twice.
+  rpc Retry(RetryRequest) returns (RetryResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Discards a deferred reply or a reply with an unknown outcome, and the discussion continues without it. A request sent again with the
+  // same request_id gets the first answer and does nothing twice.
+  rpc Discard(DiscardRequest) returns (DiscardResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Answers a pending member approval prompt. A request sent again with the same request_id gets the first answer and does nothing twice.
+  rpc Approve(ApproveRequest) returns (ApproveResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Runs a /rooms slash command and returns its output. A request sent again with the same request_id gets the first answer and does
+  // nothing twice.
+  rpc Command(CommandRequest) returns (CommandResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Lists peers available for room sharing and remote members, and the current shares of a room.
+  rpc Peers(PeersRequest) returns (PeersResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Shares a room hosted here with a peer, which keeps a synced copy for its users. Sharing again returns the existing share.
+  rpc Share(ShareRequest) returns (ShareResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Stops sharing a room with a peer, and the peer removes its copy on the next sync. A request sent again with the same request_id gets
+  // the first answer and does nothing twice.
+  rpc Unshare(UnshareRequest) returns (UnshareResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Returns sync state, queued changes, and refused changes for a copied room.
+  rpc ReplicaState(ReplicaStateRequest) returns (ReplicaStateResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Makes this icebath the host of a copied room, at the next epoch. A request sent again with the same request_id gets the first answer
+  // and does nothing twice.
+  rpc Promote(PromoteRequest) returns (PromoteResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Returns the hosting history of a room and the work each host reported last.
+  rpc Work(WorkRequest) returns (WorkResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Returns the purpose, shared notes, routing, and lead member of a room.
+  rpc Settings(SettingsRequest) returns (SettingsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Changes room settings, starting with the next message. Routing and lead left unset keep their values.
+  rpc Configure(ConfigureRequest) returns (ConfigureResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Replaces the members of an idle room hosted here.
+  rpc EditMembers(EditMembersRequest) returns (EditMembersResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Yields a room hosted here to another icebath seen hosting it at a newer epoch, and nothing more commits here.
+  rpc Demote(DemoteRequest) returns (DemoteResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Streams the summary of every room the caller can list. The first message lists them all and sets snapshot_end. After it, each message
+  // lists the rooms with a changed summary, and a room that stops being readable here comes once with gone set. A room list stays current
+  // without polling.
+  rpc Watch(WatchRequest) returns (stream WatchResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Streams one room from a snapshot onward. The snapshot is the room state, the room log after the request cursor, and the pending
+  // uploads, closed by a message with snapshot_end set. After the snapshot, every change goes out when it happens. The state comes again
+  // when anything in it changed: members and member links, replies and their running tools, approvals, pending items, pause, shares,
+  // replica sync, or settings. Each new log event comes once, in sequence order, with no gap. The pending uploads come again when they
+  // changed. A client that reconnects sends the sequence number of its last event and gets every later event. The stream ends with a
+  // message that sets gone when the room stops being readable here. A client that resumes from its cursor after the room stopped being
+  // readable gets that last message alone, with the same words, while this icebath still records why: a disbanded room with an expired
+  // log, a copy this icebath removed, or a room the caller cannot act for. A room ID with no record is not found.
+  rpc Follow(FollowRequest) returns (stream FollowResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
 }
 
-// Participant seat in a room, backed by a local or remote profile.
+// Seat in a room, held by a local profile or a profile on a peer icebath.
 message Member {
-  // Seat ID within the room; derived from handle if empty during creation.
+  // Seat ID within the room. Creation uses the handle when it is empty.
   string id = 1;
-  // Local profile name, or empty for a remote peer member.
+  // Local profile answering in the seat, empty when the member is on a peer.
   string profile = 2;
-  // Mention handle (used with @); defaults to profile name if empty during creation.
+  // Handle for addressing the member after @. Creation uses the profile name when it is empty.
   string handle = 3;
-  // Display name; defaults to handle if empty.
+  // Display name, or the handle when empty.
   string name = 4;
-  // Remote peer configuration: peer name, remote profile (defaults to peer default), and remote installation ID.
+  // Peer hosting the member, empty when the member is local.
   string peer = 5;
+  // Profile on the peer, or empty to use the default profile there.
   string peer_profile = 6;
+  // Peer installation ID, recorded at the seat grant.
   string installation = 7;
-  // Remote member link status ("ready", "unavailable", or "reauthorize") and last error message.
+  // Link state for a member on a peer: "ready", "unavailable" (unreachable), or "reauthorize" (the seat needs a new grant).
   string link = 8;
+  // Last link error in words, empty while the link works.
   string link_error = 9;
 }
 
+// A room and its summary.
 message Room {
+  // Room ID.
   string id = 1;
+  // Room name.
   string name = 2;
+  // Members in seat order.
   repeated Member members = 3;
-  // Authoritative host installation ID and monotonically increasing epoch (1-based).
+  // Host installation ID.
   string authority = 4;
+  // Hosting epoch, 1 at creation and one more at each change of host.
   int64 epoch = 5;
-  // Revision counter incremented on name, member, or status changes (1-based).
+  // Room revision, 1 at creation and one more at each change in name, members, or room status.
   int64 revision = 6;
-  // Sequence number of the latest log event (0 if empty).
+  // Sequence number of the latest room log event, or 0 with an empty log.
   int64 latest = 7;
+  // Creation time.
   google.protobuf.Timestamp created = 8;
+  // Time of the latest room change.
   google.protobuf.Timestamp updated = 9;
-  // Disband timestamp; unset while active.
+  // Disbanding time, unset while the room is live.
   google.protobuf.Timestamp disbanded = 10;
-  // True if hosted by this icebath instance.
+  // True when this icebath hosts the room.
   bool here = 11;
-  // Summary status of room execution.
+  // Room work status.
   Status status = 12;
-  // Replica metadata: true if mirrored from another host, host display name, and last sync timestamp.
+  // True for a copy of a room another icebath hosts and shares with this icebath.
   bool replica = 13;
+  // Host name for a copied room.
   string home = 14;
+  // Time of the latest sync with the host for a copied room.
   google.protobuf.Timestamp synced = 15;
-  // Number of local mutations queued for delivery to the authoritative host.
+  // Changes to a copied room made here and waiting for delivery to its host.
   int32 queued = 16;
-  // Active peer shares for a locally hosted room.
+  // Peers with a copy of a room hosted here.
   repeated Share shares = 17;
 }
 
-// Replication target for a locally hosted room.
+// Peer with a copy of a room hosted here.
 message Share {
-  // Target peer name and the local profile that shared the room.
+  // Peer name.
   string peer = 1;
+  // Local profile that shared the room.
   string profile = 2;
-  // Sequence number of the latest event replicated to this peer.
+  // Sequence number of the latest event sent to the peer.
   int64 pushed = 3;
-  // True if pending deletion on the peer before removing the share record.
+  // True while the peer copy waits for removal.
   bool removing = 4;
-  // Last sync error message, or empty on success.
+  // Last sync error in words, empty after a successful sync.
   string error = 5;
+  // Time of the latest sync with the peer.
   google.protobuf.Timestamp synced = 6;
 }
 
-// Remote icebath peer available for room sharing or remote membership.
+// A peer icebath for room sharing and remote members.
 message Peer {
+  // Peer name.
   string name = 1;
+  // Peer address.
   string url = 2;
-  // Remote profile name, or empty for the server default.
+  // Profile on the peer for requests, or empty to use the default profile there.
   string profile = 3;
+  // Note about the peer.
   string note = 4;
-  // True if an API key is configured for this peer.
+  // True when a stored API key exists for the peer. Sharing and remote seats need that key.
   bool keyed = 5;
 }
 
-// Authority tenure record for a room epoch.
+// Epoch during which one icebath hosted a room.
 message Span {
+  // Host installation ID.
   string authority = 1;
+  // Hosting epoch.
   int64 epoch = 2;
-  // Starting log sequence number for this epoch.
+  // Sequence number of the first log event in the epoch.
   int64 from = 3;
 }
 
-// Snapshot of active host execution state during an epoch.
+// Room work reported by one host during an epoch.
 message Evidence {
+  // Host installation ID.
   string authority = 1;
+  // Hosting epoch.
   int64 epoch = 2;
-  // Room revision, latest processed log sequence number, and capture timestamp.
+  // Room revision at the report.
   int64 revision = 3;
+  // Sequence number of the newest log event processed by the host.
   int64 through = 4;
+  // Report time.
   google.protobuf.Timestamp captured = 5;
-  // Reason if the snapshot is incomplete, or empty if complete.
+  // Code for an incomplete report ("too_much_work", "tasks_missing", or "unreadable_work"), empty with a complete report.
   string partial = 6;
-  // In-flight or unresolved tasks and associated remote peer runs.
+  // Unfinished or unresolved replies at the host.
   repeated EvidenceTask tasks = 7;
+  // Member runs on peer icebaths started by the host for those replies.
   repeated EvidenceRun runs = 8;
-  // Sequence number and ID of the most recent stop request (0 if none).
+  // Sequence number of the latest stop request, or 0 without one.
   int64 stop_seq = 9;
+  // Latest stop request ID.
   string stop = 10;
-  // Limitations explaining omitted data in this record.
+  // Sentences about data the report leaves out.
   repeated string limits = 11;
+  // Sentences about an incomplete report, empty with a complete report.
+  string partial_words = 12;
 }
 
+// Reply listed in a host report.
 message EvidenceTask {
+  // Task ID.
   string task = 1;
+  // Member ID.
   string member = 2;
-  // Executing profile (local or remote).
+  // Answering profile, local or on a peer.
   string answers = 3;
+  // Task status, with the values of Task.status.
   string status = 4;
+  // Attempt number.
   int64 generation = 5;
+  // Sequence number of the answered message.
   int64 source = 6;
 }
 
+// Member run on a peer icebath listed in a host report.
 message EvidenceRun {
+  // Task ID.
   string task = 1;
+  // Attempt number.
   int64 generation = 2;
+  // Member ID.
   string member = 3;
+  // Running peer installation ID.
   string installation = 4;
+  // Profile on the peer.
   string profile = 5;
+  // Run ID on the peer.
   string run = 6;
 }
 
-// Outbound mutation queued on a replica for delivery to the authoritative host.
+// Change to a copied room made here and queued for its host.
 message Queued {
+  // Change ID.
   string id = 1;
-  // Operation type: "send", "rename", "stop", "continue", "approve", "retry", "discard", "disband", "fetch", "configure", or
-  // "members".
+  // Change kind: "send", "rename", "stop", "continue", "approve", "retry", "discard", "disband", "fetch", "configure", or "members".
   string op = 2;
+  // Queue time.
   google.protobuf.Timestamp queued = 3;
-  // Rejection error from the host, or empty while pending.
+  // Host refusal in words, empty while the change waits.
   string error = 4;
+  // Change kind as a phrase in the caller's language, such as "A rename".
+  string op_words = 5;
 }
 
-// Pending, active, or completed member reply task.
+// Member reply, queued, running, or ended.
 message Task {
+  // Task ID.
   string id = 1;
+  // Room ID.
   string room = 2;
+  // Reply thread.
   string thread = 3;
   // Reply ID within its thread.
   string turn = 4;
+  // Member ID.
   string member = 5;
-  // Task state: "queued", "running", "stopping", "indeterminate", "deferred", "settled", "failed", or "cancelled".
+  // Reply status: "queued", "running", "stopping", "indeterminate" (unknown outcome), "deferred", "settled", "failed", or "cancelled".
   string status = 6;
-  // Attempt counter and cancellation count used as fencing tokens for Retry and Discard.
+  // Attempt number. Retry and Discard take it with cancels as a fencing token.
   int64 generation = 7;
+  // Cancellation count. Retry and Discard take it with generation as a fencing token.
   int64 cancels = 8;
-  // Log sequence number of the triggering user message.
+  // Sequence number of the answered message.
   int64 source = 9;
+  // Queue time.
   google.protobuf.Timestamp created = 10;
+  // Time of the latest reply change.
   google.protobuf.Timestamp updated = 11;
-  // Execution timestamps (start, completion/deferral, and loss detection); unset if not applicable.
+  // Start time of the current attempt, unset before the start.
   google.protobuf.Timestamp started = 12;
+  // End or deferral time, unset before either.
   google.protobuf.Timestamp ended = 13;
+  // Loss time for an unknown outcome, unset otherwise.
   google.protobuf.Timestamp lost = 14;
-  // Deferral/failure reason category and detailed error message.
+  // Failure or deferral reason, as a reason code or in words.
   string reason = 15;
+  // Failure error in words.
   string error = 16;
-  // True if the user can retry this task.
+  // True when Retry can run the reply again.
   bool retryable = 17;
-  // Discussion round the reply belongs to (0-based).
+  // Discussion round, from 0.
   int32 round = 18;
-  // Tool the member is running now, or empty; known only on the icebath running the reply.
+  // Running tool name, or empty. Only the icebath running the reply knows it.
   string tool = 19;
-  // Time of the reply's latest progress, unset until it reports any.
+  // Time of the latest reply progress, unset before any progress.
   google.protobuf.Timestamp progressed = 20;
+  // Failure or deferral reason in sentences, empty without a reason.
+  string reason_words = 21;
 }
 
-// Pending approval prompt blocking a member's reply.
+// Approval prompt holding up a member reply.
 message Approval {
+  // Member ID.
   string member = 1;
-  // Originating task ID, generation, and approval request ID passed to Approve.
+  // Reply task ID, for Approve.
   string task = 2;
+  // Reply attempt number, for Approve.
   int64 generation = 3;
+  // Approval request ID, for Approve.
   string request = 4;
-  // Command or action details, risk classification reason, and prompt title.
+  // Requested command.
   string command = 5;
+  // Approval reason in words.
   string reason = 6;
+  // Prompt title.
   string title = 7;
-  // Valid response choices.
+  // Accepted choices for Approve.
   repeated string choices = 8;
+  // Request time.
   google.protobuf.Timestamp asked = 9;
-  // Expiration timestamp; unset if there is no deadline.
+  // Prompt deadline, unset without one.
   google.protobuf.Timestamp deadline = 10;
-  // Submitted choice awaiting pickup by the reply task, or empty while pending.
+  // Given choice the reply has not picked up yet, empty while the prompt waits.
   string choice = 11;
 }
 
-// Deferred task or stalled room preparation awaiting user action.
+// Deferred reply, reply with an unknown outcome, or stalled room preparation waiting for the user.
 message Pending {
-  // Target task ID, or "prepare:<seq>" for a stalled room preparation step.
+  // Task ID, or "prepare:<seq>" for a stalled room preparation.
   string task = 1;
-  // Target member ID, or empty for room preparation.
+  // Member ID, empty for room preparation.
   string member = 2;
-  // Status: "deferred", "indeterminate", or "stalled".
+  // Item status: "deferred", "indeterminate", or "stalled".
   string status = 3;
-  // Wait reason.
+  // Wait reason, as a reason code or in words.
   string reason = 4;
-  // Supported resolution actions (Retry and/or Discard).
+  // True when Retry accepts the item.
   bool retry = 5;
+  // True when Discard accepts the item.
   bool discard = 6;
-  // Fencing tokens for Retry and Discard.
+  // Attempt number, a fencing token for Retry and Discard.
   int64 generation = 7;
+  // Cancellation count, a fencing token for Retry and Discard.
   int64 cancels = 8;
+  // Start of the wait.
   google.protobuf.Timestamp since = 9;
+  // Wait reason in sentences, empty without a reason.
+  string reason_words = 10;
 }
 
-// Continuation state for a discussion paused at its round or message limit.
+// Discussion paused at its round or reply limit.
 message Pause {
-  // Discussion ID passed to Continue and its thread ID.
+  // Discussion ID, for Continue.
   string discussion = 1;
+  // Discussion thread.
   string thread = 2;
-  // Number of continuations already granted and maximum allowed.
+  // Continuations already granted.
   int32 grants = 3;
+  // Continuation limit for one discussion.
   int32 most = 4;
-  // True if currently paused at the limit with no subsequent stop or replacement.
+  // True while the discussion waits at its limit with no later stop or message.
   bool paused = 5;
 }
 
-// Execution summary of a room.
+// Room work status.
 message Status {
-  // True if an instance is actively executing replies for this room.
+  // True while an icebath runs room replies.
   bool running = 1;
-  // True if at least one member reply is active or queued.
+  // True while some reply runs or waits in the queue.
   bool working = 2;
-  // True if subsequent turns are blocked by an indeterminate or stopping reply.
+  // True while a stopping reply or a reply with an unknown outcome holds up the next replies.
   bool blocked = 3;
-  // True if room preparation failed repeatedly and is paused until user intervention.
+  // True after repeated room preparation failures, until a Retry.
   bool stalled = 4;
-  // Count of pending user actions (approvals and retryable/discardable items).
+  // Approval prompts and pending items waiting for the user.
   int32 waiting = 5;
-  // Task counts grouped by status.
+  // Reply count per status.
   map<string, int32> counts = 6;
-  // Last preparation error, or empty if healthy.
+  // Last room preparation error in words, empty while preparation works.
   string error = 7;
-  // Unfinished tasks, pending approvals, and pending items in execution order (omitted in List responses).
+  // Unfinished replies in run order, empty in List and Watch summaries.
   repeated Task tasks = 8;
+  // Approval prompts, empty in List and Watch summaries.
   repeated Approval approvals = 9;
+  // Pending items, empty in List and Watch summaries.
   repeated Pending pending = 10;
+  // Latest paused discussion, unset in List and Watch summaries.
   Pause pause = 11;
 }
 
-// Originator of a room event.
+// Room event author.
 message Actor {
-  // Actor type: "user", "member", "host", or "system".
+  // Author kind: "user", "member", "host", or "system".
   string kind = 1;
-  // Member ID, host installation ID, or "local" for the local user.
+  // Member ID, host installation ID, or "local" for the user here.
   string id = 2;
-  // Display name and associated profile name.
+  // Display name.
   string name = 3;
+  // Author profile.
   string profile = 4;
 }
 
-// File attachment metadata in a room event.
+// File carried by a room message or reply.
 message File {
-  // Room-assigned file ID from Upload.
+  // File ID from Upload.
   string id = 1;
-  // File category: "image", "pdf", or "file".
+  // File kind: "image", "pdf", or "file".
   string kind = 2;
+  // File name, a single path element.
   string name = 3;
+  // Size in bytes.
   int64 size = 4;
-  // MIME media type (e.g., "image/png").
+  // Media type taken from the content by the server, such as "image/png".
   string mime = 5;
 }
 
-// Position of a reply within a room discussion.
+// Uploaded file waiting for a message.
+message Upload {
+  // Upload ID from UploadRequest, or picked by the server.
+  string upload = 1;
+  // Stored file. Its ID goes into SendRequest.files.
+  File file = 2;
+  // Upload time.
+  google.protobuf.Timestamp uploaded = 3;
+  // Deletion time unless a message takes the file first. Unset in a copied room, where the file stays until sent or withdrawn.
+  google.protobuf.Timestamp expires = 4;
+}
+
+// Pending room uploads, newest first.
+message Uploads {
+  // Uploads waiting for a message.
+  repeated Upload uploads = 1;
+}
+
+// File carried by a room message or reply, with its place in the log.
+message Attachment {
+  // The file.
+  File file = 1;
+  // Sequence number of the carrying event.
+  int64 seq = 2;
+  // Carrying event ID.
+  string event = 3;
+  // Event author.
+  Actor actor = 4;
+  // Event time.
+  google.protobuf.Timestamp at = 5;
+  // Recipient member IDs, empty when every member got the file.
+  repeated string to = 6;
+}
+
+// Reply position in a discussion.
 message Coordinates {
-  // Triggering user message event ID and thread ID.
+  // Opening user message event ID.
   string discussion = 1;
+  // Discussion thread.
   string thread = 2;
-  // Replying member ID, zero-based index within the round, and zero-based round number.
+  // Replying member ID.
   string member = 3;
+  // Reply position in its round, from 0.
   int32 index = 4;
+  // Reply round, from 0.
   int32 round = 5;
-  // Executing task ID and thread-local reply ID.
+  // Reply task ID.
   string task = 6;
+  // Reply ID within its thread.
   string turn = 7;
 }
 
-// User message event payload (message.user).
+// User message payload (message.user).
 message Message {
+  // Thread for the discussion the message opens.
   string thread = 1;
+  // Message text. A word "@handle" addresses the member with that handle, matched without regard to case. A word without a matching
+  // handle drops any trailing ".", "_", ":" and "-" before the match. The words "@all" and "@everyone" address every member.
   string text = 2;
+  // Message files.
   repeated File files = 3;
 }
 
-// Member reply event payload (message.member).
+// Member reply payload (message.member).
 message Reply {
+  // Reply position.
   Coordinates coordinates = 1;
+  // Reply text.
   string text = 2;
+  // Reply files.
   repeated File files = 3;
-  // Target member IDs for attached files, or empty to share with all members.
+  // Recipient member IDs for the files, empty when every member got them.
   repeated string to = 4;
 }
 
-// Turn start event payload (turn.started).
+// Reply attempt start payload (turn.started).
 message Start {
+  // Reply position.
   Coordinates coordinates = 1;
-  // Attempt number (1-based).
+  // Attempt number, from 1.
   int64 generation = 2;
 }
 
-// Turn completion event payload (turn.settled).
+// Reply end payload (turn.settled).
 message Settlement {
+  // Reply position.
   Coordinates coordinates = 1;
-  // Highest event sequence number observed by the member.
+  // Sequence number of the newest event seen by the member.
   int64 seen = 2;
-  // Posted reply event ID, or empty if the member passed.
+  // Posted reply event ID, empty after a pass.
   string reply = 3;
+  // True when the member passed instead of replying.
   bool passed = 4;
 }
 
-// Turn failure event payload (turn.failed).
+// Failed reply payload (turn.failed).
 message Failure {
+  // Reply position.
   Coordinates coordinates = 1;
+  // Sequence number of the newest event seen by the member.
   int64 seen = 2;
+  // Failure error in words.
   string error = 3;
-  // Failure reason category.
+  // Failure kind code: "auth", "rate_limit", "quota", "context_overflow", "invalid_request", "model_not_found", "server", "network",
+  // "content_filter", "empty_response", "turn_deadline_exceeded", or "unknown".
   string reason = 4;
+  // Failure kind in sentences.
+  string reason_words = 5;
 }
 
-// Turn cancellation event payload (turn.cancelled).
+// Stopped reply payload (turn.cancelled).
 message Cancellation {
+  // Reply position.
   Coordinates coordinates = 1;
+  // Sequence number of the newest event seen by the member.
   int64 seen = 2;
+  // Stop reason code: "stopped" or "superseded_by_newer_message".
   string reason = 3;
+  // Stop reason in sentences.
+  string reason_words = 4;
 }
 
-// Turn deferral event payload (turn.deferred).
+// Deferred reply payload (turn.deferred).
 message Deferral {
+  // Reply position.
   Coordinates coordinates = 1;
+  // Sequence number of the newest event seen by the member.
   int64 seen = 2;
-  // Deferred attempt number (1-based).
+  // Deferred attempt number, from 1.
   int64 generation = 3;
+  // Deferral reason, as a code ("member_unavailable", "member_unreachable", "member_unseated", "outcome_unknown", or "run_cut_off") or
+  // in words.
   string reason = 4;
+  // Deferral reason in sentences.
+  string reason_words = 5;
 }
 
-// Room creation event payload (room.created).
+// Room creation payload (room.created).
 message Creation {
+  // Room name.
   string name = 1;
-  // Initial member IDs.
+  // First member IDs.
   repeated string members = 2;
 }
 
-// Room rename event payload (room.renamed).
+// Rename payload (room.renamed).
 message Renaming {
+  // New room name.
   string name = 1;
 }
 
-// Room disband event payload (room.disbanded).
+// Disbanding payload (room.disbanded).
 message Disbanding {}
 
-// Stop request event payload (room.stop_requested).
+// Stop request payload (room.stop_requested).
 message Halt {
-  // Cancellation request ID.
+  // Stop request ID.
   string cancel = 1;
 }
 
-// Discussion completion or pause event payload (room.activity).
+// Payload for a discussion that ended or paused (room.activity).
 message Activity {
+  // Discussion ID.
   string discussion = 1;
+  // Discussion thread.
   string thread = 2;
-  // Status: "settled" when all members finished, or "bounded" when paused at round/message limits.
+  // Discussion state: "settled" when every member finished, or "bounded" when the discussion paused at its round or reply limit.
   string status = 3;
-  // Reason code.
+  // Activity reason code: "silent_round", "max_rounds", or "max_messages".
   string reason = 4;
+  // Activity reason in sentences.
+  string reason_words = 5;
 }
 
-// Discussion continuation event payload (room.continued).
+// Continued discussion payload (room.continued).
 message Continuation {
+  // Discussion ID.
   string discussion = 1;
+  // Discussion thread.
   string thread = 2;
-  // Continuation grant number for this discussion (1-based).
+  // Continuation number within the discussion, from 1.
   int32 grant = 3;
 }
 
-// Member unavailability event payload (member.unavailable).
+// Payload for a failed room preparation (member.unavailable).
 message Outage {
+  // Preparation error in words.
   string error = 1;
-  // Failure reason code.
+  // Outage reason code: "prepare_failed".
   string reason = 2;
+  // Outage reason in sentences.
+  string reason_words = 3;
 }
 
-// Host takeover event payload (authority.claimed).
+// Host change payload (authority.claimed).
 message Claim {
-  // Prior host installation ID, new host installation ID, and new epoch.
+  // Earlier host installation ID.
   string previous = 1;
+  // New host installation ID.
   string authority = 2;
+  // New hosting epoch.
   int64 epoch = 3;
-  // True if promoted from a local replica.
+  // True when the new host promoted its copy.
   bool promoted = 4;
+  // Promotion reason from the user, in user words.
   string reason = 5;
 }
 
-// Host loss event payload (authority.lost).
+// Host loss payload (authority.lost).
 message Loss {
+  // Earlier host installation ID.
   string previous = 1;
+  // New host installation ID.
   string authority = 2;
+  // New hosting epoch.
   int64 epoch = 3;
 }
 
-// Room context settings and update event payload (room.context_set).
+// Room settings, and the settings change payload (room.context_set).
 message ContextSet {
-  // Room purpose and shared notes injected into member context.
+  // Room purpose in member context.
   string purpose = 1;
+  // Shared notes in member context.
   string notes = 2;
-  // Unaddressed message routing policy: "everyone", "lead", or "auto".
+  // Answering rule for a message without addressed members: "everyone", "lead", or "auto".
   string routing = 3;
-  // Lead member ID used under "lead" routing.
+  // Lead member ID under "lead" routing.
   string lead = 4;
 }
 
-// Membership update event payload (room.members_changed).
+// Member change payload (room.members_changed).
 message MembersChanged {
+  // Members before the change.
   repeated Member previous = 1;
+  // Members after the change.
   repeated Member members = 2;
-  // Base room revision against which this change was applied.
+  // Base room revision for the change.
   int64 revision = 3;
 }
 
-// Automatic routing decision event payload (room.routed).
+// Automatic routing payload (room.routed).
 message Routed {
+  // Discussion ID.
   string discussion = 1;
+  // Discussion thread.
   string thread = 2;
-  // Selected member IDs, or empty when everyone is true.
+  // Chosen member IDs, empty when everyone is set.
   repeated string members = 3;
+  // True when every member answers.
   bool everyone = 4;
-  // True if routing reverted to broadcasting to all members.
+  // True when routing failed and every member answers instead.
   bool fallback = 5;
 }
 
-// Lead member routing assignment event payload (room.assignment).
+// Lead assignment payload (room.assignment).
 message Assignment {
+  // Discussion ID.
   string discussion = 1;
+  // Discussion thread.
   string thread = 2;
-  // Executing task ID and lead member ID.
+  // Task ID for the lead routing reply.
   string task = 3;
+  // Lead member ID.
   string lead = 4;
   // Assigned member IDs.
   repeated string members = 5;
-  // True if the lead defaulted to handling the message itself.
+  // True when the lead answers the message directly.
   bool fallback = 6;
 }
 
@@ -512,63 +776,95 @@ message ToolUse {
   optional double seconds = 3;
 }
 
-// Tool record event payload for a posted reply (turn.tools).
+// Tool record payload for a posted reply (turn.tools).
 message Tools {
+  // Member ID.
   string member = 1;
-  // Event ID of the reply the tool calls produced.
+  // Event ID for the reply produced with these tool calls.
   string reply = 2;
+  // Tool calls in order.
   repeated ToolUse tools = 3;
-  // Number of further tool calls left out of the record.
+  // Count of further tool calls left out of the record.
   int32 omitted = 4;
 }
 
-// Single event in a room's append-only log.
+// Event in a room log, which only grows.
 message Event {
+  // Room ID.
   string room = 1;
-  // Contiguous 1-based sequence number.
+  // Sequence number, from 1 with no gaps.
   int64 seq = 2;
+  // Event ID.
   string id = 3;
-  // Event type name matching the populated payload field.
+  // Event kind, matching the payload: "message.user", "message.member", "turn.started", "turn.settled", "turn.failed", "turn.cancelled",
+  // "turn.deferred", "turn.tools", "room.created", "room.renamed", "room.disbanded", "room.stop_requested", "room.activity",
+  // "room.continued", "room.context_set", "room.members_changed", "room.routed", "room.assignment", "member.unavailable",
+  // "authority.claimed", or "authority.lost".
   string kind = 4;
+  // Event author.
   Actor actor = 5;
-  // Host epoch when this event was written.
+  // Hosting epoch at writing time.
   int64 epoch = 6;
+  // Writing time.
   google.protobuf.Timestamp at = 7;
+  // Event payload.
   oneof payload {
+    // User message.
     Message message = 10;
+    // Member reply.
     Reply reply = 11;
+    // Reply attempt start.
     Start start = 12;
+    // Reply end.
     Settlement settlement = 13;
+    // Failed reply.
     Failure failure = 14;
+    // Stopped reply.
     Cancellation cancellation = 15;
+    // Deferred reply.
     Deferral deferral = 16;
+    // Room creation.
     Creation creation = 17;
+    // Rename.
     Renaming renaming = 18;
+    // Disbanding.
     Disbanding disbanding = 19;
+    // Stop request.
     Halt halt = 20;
+    // Discussion end or pause.
     Activity activity = 21;
+    // Continued discussion.
     Continuation continuation = 22;
+    // Failed room preparation.
     Outage outage = 23;
+    // Host change.
     Claim claim = 24;
+    // Host loss.
     Loss loss = 25;
+    // Settings change.
     ContextSet settings = 26;
+    // Member change.
     MembersChanged membership = 27;
+    // Automatic routing decision.
     Routed routed = 28;
+    // Lead assignment.
     Assignment assignment = 29;
+    // Tool record for a reply.
     Tools tools = 30;
   }
 }
 
+// Request for the room limits.
 message CapabilitiesRequest {
-  // Target profile. Defaults to the active profile when empty.
+  // Acting profile.
   string profile = 1;
 }
 
-// Whether rooms on other icebaths can seat the requested profile of this icebath as a member.
+// Whether rooms on other icebaths can seat the requested local profile as a member.
 message RoomLink {
   // True when the profile has an address other icebaths can reach and runs commands behind approvals.
   bool enabled = 1;
-  // Profile the answer is for.
+  // Requested profile.
   string profile = 2;
   // Address other icebaths reach the profile at, set when enabled.
   string url = 3;
@@ -576,31 +872,39 @@ message RoomLink {
   string security = 4;
   // Why the profile cannot be seated elsewhere, set when not enabled: "not_configured", "invalid_configuration", or "approvals_off".
   string reason = 5;
-  // What to change so the profile can be seated elsewhere, set when not enabled.
+  // The change, with its setting key, that lets other icebaths seat the profile, set when not enabled.
   string advice = 6;
+  // Why the profile cannot be seated elsewhere in sentences, set when not enabled.
+  string reason_words = 7;
 }
 
+// Room limits and settings.
 message CapabilitiesResponse {
-  // Installation ID of this host.
+  // Local installation ID.
   string authority = 1;
-  // Minimum and maximum member counts allowed when creating a room.
+  // Member minimum for a room.
   int32 least_members = 2;
+  // Member maximum for a room.
   int32 most_members = 3;
-  // Configured discussion limits: max rounds, max messages, and max continuations.
+  // Round limit after each message before a pause (setting rooms.discussion.max_rounds).
   int32 max_rounds = 4;
+  // Reply limit after each message before a pause (setting rooms.discussion.max_messages).
   int32 max_messages = 5;
+  // Continuation limit for one discussion.
   int32 max_continues = 6;
-  // Maximum page sizes for Log and List RPCs.
+  // Page limit for List, Log and Files, and the event limit for one Follow message.
   int32 page_limit = 7;
-  // Size limits for single files and per-message attachments.
+  // Size limit in bytes for one file.
   int64 file_bytes = 8;
+  // File limit for one message.
   int32 message_files = 9;
+  // Size limit in bytes for all files on one message.
   int64 message_bytes = 10;
-  // Eligible local profile names for new rooms.
+  // Local profiles a new room can seat.
   repeated string profiles = 11;
-  // Maximum length of a room name in characters.
+  // Character limit for a room name or a member name.
   int32 name_chars = 12;
-  // Routing modes accepted for unaddressed messages: "everyone", "lead", and "auto".
+  // Routing modes for a message without addressed members: "everyone", "lead", and "auto".
   repeated string routing = 13;
   // True while this icebath runs member replies for the rooms it hosts, with or without a client connected.
   bool driver = 14;
@@ -608,408 +912,680 @@ message CapabilitiesResponse {
   bool peers = 15;
   // Whether rooms on other icebaths can seat the requested profile as a member.
   RoomLink link = 16;
+  // Character limit for a member handle, a member ID, or a thread name.
+  int32 handle_chars = 17;
+  // Regular expression for a member handle, a member ID, and a thread name: a letter or digit, then letters, digits, ".", "_", ":" or
+  // "-".
+  string handle_pattern = 18;
+  // Handles for addressing every member, which no member can take: "all" and "everyone".
+  repeated string reserved_handles = 19;
+  // Size limit in bytes for message text.
+  int32 text_bytes = 20;
+  // Upload lifetime in seconds. The server deletes an upload without a message after this time.
+  int32 upload_seconds = 21;
+  // Limit on pending uploads in a room.
+  int32 pending_files = 22;
+  // Size limit in bytes for all pending uploads in a room.
+  int64 pending_bytes = 23;
+  // File limit for all messages in a room.
+  int32 room_files = 24;
+  // Size limit in bytes for all message files in a room.
+  int64 room_bytes = 25;
+  // Character limit for a file name. A longer name gets shortened and keeps its extension.
+  int32 file_name_chars = 26;
 }
 
+// Request for a page of rooms.
 message ListRequest {
+  // Acting profile.
   string profile = 1;
-  // Includes disbanded rooms with retained logs.
+  // Adds disbanded rooms with kept logs, after the live rooms.
   bool disbanded = 2;
-  // Pagination limit (uses default page size when 0) and offset.
+  // Room limit for the page, from 1 to page_limit. Zero asks for page_limit rooms.
   int32 limit = 3;
+  // Rooms to skip, from 0.
   int32 offset = 4;
 }
 
+// A page of rooms.
 message ListResponse {
+  // Rooms in list order, with summary status.
   repeated Room rooms = 1;
-  // True if additional rooms exist beyond this page.
+  // True if more rooms follow this page.
   bool more = 2;
 }
 
+// Request for a room state.
 message StateRequest {
+  // Acting profile.
   string profile = 1;
+  // Room ID, or a unique room name.
   string room = 2;
-  // Allows reading a disbanded room with a retained log.
+  // Allows a disbanded room with a kept log.
   bool disbanded = 3;
 }
 
+// Full room state.
 message StateResponse {
+  // The room with full status.
   Room room = 1;
-  // Purpose, notes, and routing in force for the next message; unset for a disbanded room.
+  // Purpose, notes, and routing for the next message, unset after disbanding.
   ContextSet settings = 2;
 }
 
+// Request for a room log page.
 message LogRequest {
+  // Acting profile.
   string profile = 1;
+  // Room ID.
   string room = 2;
-  // Sequence number cursor; 0 starts from the beginning.
+  // Sequence number cursor. Events after it come back, and 0 starts at the beginning.
   int64 after = 3;
-  // Maximum events to return; uses default page size when 0.
+  // Event limit for the page, from 1 to page_limit. Zero asks for page_limit events. Large events make a page shorter.
   int32 limit = 4;
   // Returns the newest events instead of reading forward from after.
   bool newest = 5;
-  // Allows reading a disbanded room with a retained log.
+  // Allows a disbanded room with a kept log.
   bool disbanded = 6;
 }
 
+// A room log page.
 message LogResponse {
+  // Events in sequence order.
   repeated Event events = 1;
-  // Sequence number of the last returned event (for pagination) and the latest event in the log.
+  // Sequence number of the last returned event, the after for the next page.
   int64 cursor = 2;
+  // Sequence number of the latest log event.
   int64 latest = 3;
-  // True if more events exist after cursor.
+  // True if events after cursor exist.
   bool more = 4;
-  // Authoritative host installation ID and epoch.
+  // Host installation ID.
   string authority = 5;
+  // Hosting epoch.
   int64 epoch = 6;
 }
 
+// Request for a new room.
 message CreateRequest {
+  // Acting profile.
   string profile = 1;
-  // Idempotency room ID; generated if empty. Reusing an ID returns the existing room.
+  // Room ID, picked by the server when empty. Sending the same ID again returns the room created earlier.
   string id = 2;
+  // Room name.
   string name = 3;
+  // Members in seat order. A member with peer set comes from that peer.
   repeated Member members = 4;
 }
 
+// The created room.
 message CreateResponse {
+  // The room with summary status.
   Room room = 1;
-  // True if the room already existed for this ID.
+  // True if the room already existed under this ID.
   bool existed = 2;
 }
 
+// Request for a rename.
 message RenameRequest {
+  // Acting profile.
   string profile = 1;
+  // Room ID.
   string room = 2;
+  // New name.
   string name = 3;
-  // Idempotency operation ID; generated if empty.
+  // Rename ID, picked by the server when empty. Sending the same ID again renames only once.
   string id = 4;
 }
 
+// The renamed room.
 message RenameResponse {
+  // The room with summary status.
   Room room = 1;
+  // Rename event.
   Event event = 2;
-  // True if this rename was already applied under the same ID.
+  // True if this rename already happened under the same ID.
   bool existed = 3;
 }
 
+// Request for disbanding a room.
 message DisbandRequest {
+  // Acting profile.
   string profile = 1;
+  // Room ID.
   string room = 2;
 }
 
+// The disbanded room.
 message DisbandResponse {
+  // Room ID.
   string room = 1;
+  // Disbanding time.
   google.protobuf.Timestamp disbanded = 2;
-  // True if the room log has already expired and been purged.
+  // True if the room log had already expired and is gone.
   bool expired = 3;
-  // Disbanding event; unset if the log has expired.
+  // Disbanding event, unset after the log expired.
   Event event = 4;
   // True if the room was already disbanded.
   bool existed = 5;
-  // Number of active replies stopped by disbanding.
+  // Replies stopped by the disbanding.
   int32 stopped = 6;
 }
 
+// Request for posting a user message.
 message SendRequest {
+  // Acting profile.
   string profile = 1;
+  // Room ID.
   string room = 2;
+  // Message text, up to text_bytes bytes.
   string text = 3;
-  // File attachments previously uploaded via Upload.
+  // Files from earlier Upload calls, as returned there.
   repeated File files = 4;
-  // Idempotency message ID; generated if empty.
+  // Message ID, picked by the server when empty. Sending the same ID again posts only once.
   string id = 5;
-  // Target thread ID; uses the main thread when empty.
+  // Thread, or the main thread when empty.
   string thread = 6;
-  // Sender display name; defaults to the profile name when empty.
+  // Sender name, or the profile name when empty.
   string name = 7;
 }
 
+// The posted message.
 message SendResponse {
+  // Message event. A copied room returns the message queued for its host, with seq 0.
   Event event = 1;
   // True if this message was already sent under the same ID.
   bool existed = 2;
 }
 
+// Request for storing a file for a later message.
 message UploadRequest {
+  // Acting profile.
   string profile = 1;
+  // Room ID.
   string room = 2;
-  // Idempotency upload ID; reusing it returns the previously stored file metadata.
+  // Upload ID, picked by the server when empty. Sending the same ID with the same file again returns the stored file.
   string upload = 3;
-  // Base filename without directory components.
+  // File name. Only the last path element stays.
   string name = 4;
-  // MIME media type; inferred from bytes when empty.
+  // Media type claimed by the client. The server reads the type from the content where possible, then from the name extension.
   string mime = 5;
+  // File bytes, from 1 to file_bytes.
   bytes data = 6;
 }
 
+// The stored file.
 message UploadResponse {
+  // The file for SendRequest.files.
   File file = 1;
+  // Pending room uploads after this upload.
+  Uploads uploads = 2;
 }
 
-message DownloadRequest {
+// Request for deleting a pending upload.
+message WithdrawRequest {
+  // Acting profile.
   string profile = 1;
+  // Room ID.
+  string room = 2;
+  // Upload ID from the upload.
+  string upload = 3;
+}
+
+// The withdrawn upload.
+message WithdrawResponse {
+  // True if the upload existed and got deleted.
+  bool existed = 1;
+  // Deleted file, unset when the upload was already gone.
+  File file = 2;
+  // Pending room uploads after the withdrawal.
+  Uploads uploads = 3;
+}
+
+// Request for file bytes.
+message DownloadRequest {
+  // Acting profile.
+  string profile = 1;
+  // Room ID.
   string room = 2;
   // File ID.
   string file = 3;
 }
 
+// A file and its bytes.
 message DownloadResponse {
+  // The file.
   File file = 1;
+  // File bytes.
   bytes data = 2;
 }
 
-message StopRequest {
+// Request for a page of room message files.
+message FilesRequest {
+  // Acting profile.
   string profile = 1;
+  // Room ID.
   string room = 2;
-  // Idempotency stop ID; generated if empty.
+  // Sequence number cursor. Files from earlier events come back, and 0 reads every event.
+  int64 before = 3;
+  // File limit for the page, from 1 to page_limit. Zero asks for page_limit files. A page ends between two events, so an event with
+  // more files than the limit makes a whole page alone.
+  int32 limit = 4;
+  // Allows a disbanded room with a kept log.
+  bool disbanded = 5;
+}
+
+// A page of room message files.
+message FilesResponse {
+  // Files, newest first. Files from one event keep event order.
+  repeated Attachment files = 1;
+  // Sequence number for before on the next page, or 0 after the last page.
+  int64 cursor = 2;
+  // True if earlier events may carry more files.
+  bool more = 3;
+}
+
+// Request for stopping room work.
+message StopRequest {
+  // Acting profile.
+  string profile = 1;
+  // Room ID.
+  string room = 2;
+  // Stop ID, picked by the server when empty. Sending the same ID again stops only once.
   string id = 3;
 }
 
+// The stop.
 message StopResponse {
+  // Stop event. A copied room returns the stop queued for its host, with seq 0.
   Event event = 1;
-  // Number of replies stopped or stopping.
+  // Replies stopped or stopping.
   int32 stopped = 2;
-  // True if this stop request was already processed under the same ID.
+  // True if this stop already happened under the same ID.
   bool existed = 3;
 }
 
+// Request for continuing a paused discussion.
 message ContinueRequest {
+  // Acting profile.
   string profile = 1;
+  // Room ID.
   string room = 2;
-  // Target discussion ID; defaults to the most recently paused discussion when empty.
+  // Discussion ID, or the latest paused discussion when empty.
   string discussion = 3;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 4;
 }
 
+// The continuation.
 message ContinueResponse {
+  // Continuation event. A copied room returns the continuation queued for its host, with seq 0.
   Event event = 1;
 }
 
+// Request for retrying a deferred reply or a stalled room preparation.
 message RetryRequest {
+  // Acting profile.
   string profile = 1;
+  // Room ID.
   string room = 2;
-  // Task ID or "prepare:<seq>" from Pending.
+  // Task ID, or "prepare:<seq>" from Pending.task.
   string task = 3;
-  // Expected generation and cancellation counts from the client view, or 0 to match current state.
+  // Attempt number seen by the client. Zero matches the current attempt.
   int64 generation = 4;
+  // Cancellation count seen by the client. Zero matches the current count.
   int64 cancels = 5;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 6;
 }
 
+// The retried reply.
 message RetryResponse {
-  // Updated task state; unset for room preparation retries.
+  // Reply queued again, unset after a room preparation retry.
   Task task = 1;
 }
 
+// Request for discarding a pending reply.
 message DiscardRequest {
+  // Acting profile.
   string profile = 1;
+  // Room ID.
   string room = 2;
+  // Task ID from Pending.task.
   string task = 3;
-  // Expected generation and cancellation counts from the client view, or 0 to match current state.
+  // Attempt number seen by the client. Zero matches the current attempt.
   int64 generation = 4;
+  // Cancellation count seen by the client. Zero matches the current count.
   int64 cancels = 5;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 6;
 }
 
+// The discarded reply.
 message DiscardResponse {
+  // Reply after the discard.
   Task task = 1;
 }
 
+// Request for answering an approval prompt.
 message ApproveRequest {
+  // Acting profile.
   string profile = 1;
+  // Room ID.
   string room = 2;
+  // Member ID.
   string member = 3;
-  // Target task ID, generation, and approval request ID.
+  // Task ID from Approval.task.
   string task = 4;
+  // Attempt number from Approval.generation.
   int64 generation = 5;
+  // Approval request ID from Approval.request.
   string request = 6;
-  // Selected approval choice.
+  // Choice from Approval.choices.
   string choice = 7;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 8;
 }
 
+// The answered prompt.
 message ApproveResponse {
+  // Prompt with the given choice.
   Approval approval = 1;
 }
 
+// Request for running a /rooms slash command.
 message CommandRequest {
+  // Acting profile.
   string profile = 1;
-  // Raw arguments following /rooms.
+  // Words after /rooms.
   string words = 2;
-  // Originating session ID.
+  // Caller session ID.
   string session = 3;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 4;
 }
 
+// Output from a /rooms slash command.
 message CommandResponse {
-  // True if the command succeeded.
+  // True if the command ran, and false after a usage error.
   bool ok = 1;
-  // Command output or error message.
+  // Command output, or the refusal in words.
   string output = 2;
 }
 
+// Request for peers available to a room.
 message PeersRequest {
+  // Acting profile.
   string profile = 1;
-  // Optional room ID to also return active shares.
+  // Room ID for share details, or empty to skip them.
   string room = 2;
 }
 
+// Peers and room shares.
 message PeersResponse {
   // Configured peers for the profile.
   repeated Peer peers = 1;
-  // Peers currently sharing the requested room.
+  // Shares of the requested room.
   repeated Share shares = 2;
-  // Public URL where peers reach this instance, or empty if unset.
+  // Public address for peers to reach this icebath (setting server.public_url), empty when unset.
   string reached_at = 3;
 }
 
+// Request for sharing a room with a peer.
 message ShareRequest {
+  // Acting profile.
   string profile = 1;
+  // Room ID.
   string room = 2;
-  // Target peer name.
+  // Peer name.
   string peer = 3;
 }
 
+// The share.
 message ShareResponse {
+  // New or existing share.
   Share share = 1;
 }
 
+// Request for ending a share.
 message UnshareRequest {
+  // Acting profile.
   string profile = 1;
+  // Room ID.
   string room = 2;
+  // Peer name.
   string peer = 3;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 4;
 }
 
+// The share in removal.
 message UnshareResponse {
+  // Share marked for removal.
   Share share = 1;
 }
 
+// Request for the sync state of a copied room.
 message ReplicaStateRequest {
+  // Acting profile.
   string profile = 1;
+  // Room ID.
   string room = 2;
 }
 
+// Sync state of a copied room.
 message ReplicaStateResponse {
+  // The room with full status, from the latest host report.
   Room room = 1;
-  // Authoritative host ID, display name, URL, latest known sequence number, and locally synced sequence number.
+  // Host installation ID.
   string authority = 2;
+  // Host name.
   string home = 3;
+  // Host address.
   string url = 4;
+  // Sequence number of the latest event reported by the host.
   int64 known = 5;
+  // Sequence number of the latest event kept here.
   int64 kept = 6;
+  // Time of the latest sync.
   google.protobuf.Timestamp synced = 7;
-  // Local profile receiving the shared room.
+  // Local profile with access to the shared room.
   string through = 8;
-  // Queued and rejected mutations pending delivery to the host.
+  // Changes queued for the host, including refused changes.
   repeated Queued queued = 9;
-  // Last reported host execution state.
+  // Latest host work report.
   Evidence work = 10;
 }
 
+// Request for hosting a copied room here.
 message PromoteRequest {
+  // Acting profile.
   string profile = 1;
+  // Room ID.
   string room = 2;
-  // Reason for promoting this replica, recorded in the room log.
+  // Takeover reason for the room log.
   string reason = 3;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 4;
 }
 
+// The promoted room.
 message PromoteResponse {
+  // The room, hosted here now.
   Room room = 1;
-  // Prior host installation ID and new local epoch.
+  // Earlier host installation ID.
   string previous = 2;
+  // New hosting epoch.
   int64 epoch = 3;
-  // Number of queued replica mutations applied during promotion, and any that failed with errors.
+  // Queued changes applied during the promotion.
   int32 applied = 4;
+  // Failed queued changes, each in words.
   repeated string failed = 5;
 }
 
+// Request for the hosting history of a room.
 message WorkRequest {
+  // Acting profile.
   string profile = 1;
+  // Room ID.
   string room = 2;
 }
 
+// Hosting history of a room.
 message WorkResponse {
-  // Chronological authority tenure spans.
+  // Hosting epochs, oldest first.
   repeated Span spans = 1;
-  // Execution evidence records, starting with the current host.
+  // Host work reports, the current host first.
   repeated Evidence records = 2;
 }
 
+// Request for room settings.
 message SettingsRequest {
+  // Acting profile.
   string profile = 1;
+  // Room ID.
   string room = 2;
 }
 
+// Room settings.
 message SettingsResponse {
-  // Current room settings, or defaults if never configured.
+  // Current settings, or the defaults without any change.
   ContextSet settings = 1;
 }
 
+// Request for a settings change.
 message ConfigureRequest {
+  // Acting profile.
   string profile = 1;
+  // Room ID.
   string room = 2;
-  // Idempotency save ID; generated if empty.
+  // Change ID, picked by the server when empty. Sending the same ID again changes only once.
   string id = 3;
-  // Empty string clears purpose or notes.
+  // New purpose. Empty text clears the purpose.
   string purpose = 4;
+  // New notes. Empty text clears the notes.
   string notes = 5;
-  // Unset preserves the existing routing or lead value.
+  // New routing. Unset routing keeps the current value.
   optional string routing = 6;
+  // New lead member ID. An unset lead keeps the current value.
   optional string lead = 7;
 }
 
+// The changed settings.
 message ConfigureResponse {
+  // Settings after the change.
   ContextSet settings = 1;
+  // Settings event. A copied room returns the change queued for its host, with seq 0.
   Event event = 2;
   // True if these settings were already saved under the same ID.
   bool existed = 3;
 }
 
+// Request for replacing room members.
 message EditMembersRequest {
+  // Acting profile.
   string profile = 1;
+  // Room ID.
   string room = 2;
-  // Idempotency change ID; generated if empty.
+  // Change ID, picked by the server when empty. Sending the same ID again changes only once.
   string id = 3;
-  // Expected room revision for optimistic concurrency.
+  // Room revision seen by the client. A room with a newer revision refuses the change.
   int64 revision = 4;
-  // Complete replacement member list in order; existing remote members are preserved without adding new ones.
+  // Complete new member list in seat order. Seated members on peers keep their seats, and this request cannot add a new remote member.
   repeated Member members = 5;
 }
 
+// The room after the change.
 message EditMembersResponse {
+  // The room with summary status.
   Room room = 1;
-  // True if this edit was already applied under the same ID.
+  // True if this change already happened under the same ID.
   bool existed = 2;
 }
 
+// Request for yielding a room to the icebath that took it over.
 message DemoteRequest {
+  // Acting profile.
   string profile = 1;
+  // Room ID.
   string room = 2;
-  // Installation ID of the icebath observed hosting the room, and the newer epoch it hosts it at.
+  // Installation ID for the icebath seen hosting the room.
   string authority = 3;
+  // Newer hosting epoch there.
   int64 epoch = 4;
 }
 
+// The yielded room.
 message DemoteResponse {
+  // The room with summary status.
   Room room = 1;
-  // True if the room was already fenced against this authority and epoch.
+  // True if the room already yielded to this host and epoch.
   bool existed = 2;
 }
 
+// Request for watching every room the caller can list.
 message WatchRequest {
+  // Acting profile.
   string profile = 1;
-  // Room to watch, or empty to watch every room the caller can list.
-  string room = 2;
-  // Includes disbanded rooms with retained logs.
+  // Adds disbanded rooms with kept logs.
   bool disbanded = 3;
 }
 
-// Room whose log, revision, or live work changed.
+// A room with a changed summary.
 message Change {
+  // Room ID.
   string room = 1;
-  // Sequence number of the latest log event and the room revision after the change.
-  int64 latest = 2;
-  int64 revision = 3;
-  // True once the room is disbanded or no longer readable here.
+  // True once the room stops being readable here. A gone room never comes again.
   bool gone = 4;
+  // Room summary in List form, unset when gone.
+  Room summary = 5;
 }
 
+// Rooms with changed summaries.
 message WatchResponse {
-  // Rooms that changed since the previous message; the first message lists every watched room.
+  // Rooms with a summary change since the previous message, by room ID. The first message lists every watched room.
   repeated Change changes = 1;
+  // True on the first message, which lists every watched room.
+  bool snapshot_end = 2;
+}
+
+// Request for following one room.
+message FollowRequest {
+  // Acting profile.
+  string profile = 1;
+  // Room ID, or a unique room name.
+  string room = 2;
+  // Sequence number of the last event the client has. Later events come in the snapshot. Zero with tail 0 sends the full log.
+  int64 after = 3;
+  // With after 0, sends only this many newest events. A client reads earlier events with Log.
+  int32 tail = 4;
+  // Allows a disbanded room with a kept log. A room disbanded during the stream, or before a resume with after above 0, streams either
+  // way.
+  bool disbanded = 5;
+}
+
+// One step in a followed room. Each message sets one or more of state, events, uploads, snapshot_end, and gone.
+message FollowResponse {
+  // Full room state, in the snapshot and again after any change in it.
+  StateResponse state = 1;
+  // New log events in sequence order, right after the previous message cursor, up to page_limit events.
+  repeated Event events = 2;
+  // Sequence number of the last event sent so far, the after for a reconnect.
+  int64 cursor = 3;
+  // Sequence number of the latest log event at message time.
+  int64 latest = 4;
+  // Pending room uploads, in the snapshot and again after any change in them.
+  Uploads uploads = 5;
+  // True on the message that closes the snapshot. Every earlier message belongs to the snapshot.
+  bool snapshot_end = 6;
+  // True on the last message, when the room stopped being readable here.
+  bool gone = 7;
+  // Sentences on why the room stopped being readable, set with gone.
+  string gone_words = 8;
 }

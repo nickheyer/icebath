@@ -1,4 +1,4 @@
-// Command wheels builds PyPI wheel and sdist distributions for a stable release of icebath-cli.
+// Command wheels builds PyPI wheel and sdist distributions for a stable release of icebath-server.
 //
 // Environment variables:
 //   - RELEASE_DIR: directory containing checksums.txt, binary archives, and source tarball (default "dist/release")
@@ -38,7 +38,7 @@ func write() error {
 	if tag == "" {
 		versions := install.Versions(sums)
 		if len(versions) != 1 {
-			return fmt.Errorf("%s lists %d versions; set RELEASE_TAG to select one", install.Checksums, len(versions))
+			return fmt.Errorf("%s lists %d versions. Set RELEASE_TAG to select one.", install.Checksums, len(versions))
 		}
 		tag = "v" + versions[0]
 	}

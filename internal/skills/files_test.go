@@ -138,7 +138,7 @@ func TestReviewHoldsSkillChanges(t *testing.T) {
 		t.Fatalf("unexpected staged ops: %+v", ops)
 	}
 	if !strings.Contains(got.Message, w.ID) || !strings.Contains(got.Message, "/skills pending") ||
-		!strings.Contains(got.Message, "Waiting page in /skills") || strings.Contains(got.Message, s.Queue().Dir) {
+		!strings.Contains(got.Message, "/skills approve "+w.ID) || strings.Contains(got.Message, s.Queue().Dir) {
 		t.Fatalf("unexpected message: %q", got.Message)
 	}
 	if *textOf(skillMD) != before || fsx.Exists(extra) {

@@ -138,7 +138,7 @@ func (p *pool) handing(s *spec, workspace string) tools.Handed {
 		return handed
 	}
 	if s.Command == "" {
-		return kept(fmt.Sprintf("MCP server %s has neither a command nor a URL. Configure a command or URL in /mcp.", s.Name))
+		return kept(fmt.Sprintf("MCP server %s has neither a command nor a URL. Give it one with /mcp connect %s.", s.Name, s.Name))
 	}
 	handed.Command, handed.Cwd = fsx.ExpandHome(s.Command), cmp.Or(s.Cwd, workspace)
 	if folder, err := filepath.Abs(handed.Cwd); err == nil {

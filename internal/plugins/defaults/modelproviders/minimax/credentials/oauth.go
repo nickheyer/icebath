@@ -160,7 +160,7 @@ func signIn(p *credentials.Prompter) (credentials.Signed, error) {
 			return credentials.Signed{}, failed("MiniMax sign-in response omitted "+field+". Start the sign-in again.", "authorization_incomplete", false)
 		}
 	}
-	if got, _ := code["state"].(string); got != state {
+	if got, _ := code["state"].(string); !credentials.SameState(got, state) {
 		return credentials.Signed{}, failed("MiniMax returned a mismatched OAuth state. Start the sign-in again.", "state_mismatch", false)
 	}
 	p.Instructions(credentials.Text(code["verification_uri"]), credentials.Text(code["user_code"]))
@@ -176,7 +176,7 @@ func signIn(p *credentials.Prompter) (credentials.Signed, error) {
 	if err != nil {
 		return credentials.Signed{}, err
 	}
-	p.Pending("Waiting for you to approve the sign-in.")
+	p.Say("Waiting for you to approve the sign-in.")
 	failures := 0
 	backoff := time.Duration(0)
 	for time.Now().Before(deadline) {
@@ -273,7 +273,7 @@ func signIn(p *credentials.Prompter) (credentials.Signed, error) {
 			if err != nil {
 				return credentials.Signed{}, err
 			}
-			p.Say("✓ You are signed in to MiniMax.")
+			p.Say("You are signed in to MiniMax.")
 			if note := credentials.Text(payload["notification_message"]); note != "" {
 				p.Say("MiniMax: %s", note)
 			}

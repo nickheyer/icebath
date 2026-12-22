@@ -33,7 +33,6 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/proc"
 	"github.com/nickheyer/icebath/v2/pkg/sqlitex"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
-	"github.com/nickheyer/icebath/v2/pkg/term"
 )
 
 // product defines installation and profile directory locations for a Chromium browser.
@@ -77,15 +76,6 @@ var products = []product{
 		linuxPaths: []string{"/usr/bin/microsoft-edge", "/usr/bin/microsoft-edge-stable", "/opt/microsoft/msedge/microsoft-edge",
 			"/opt/microsoft/msedge/msedge"},
 		linuxConfig: "microsoft-edge", linuxExec: []string{"microsoft-edge", "microsoft-edge-stable"}},
-}
-
-// Browsers returns supported browser product keys for --close-profile.
-func Browsers() []string {
-	out := make([]string, len(products))
-	for i, p := range products {
-		out[i] = p.key
-	}
-	return out
 }
 
 func productOf(key string) *product {
@@ -348,7 +338,9 @@ const (
 	doneMarker = ".icebath-snapshot-complete"
 	// lockedPrefix prefixes errors resolved by closing the running browser.
 	lockedPrefix = "[profile-locked] "
-	realPrefix   = "Profile is on in /browser, but "
+	realPrefix   = browserconfig.UseRealProfile + " is on, but "
+	// realOff is the way out every real-profile failure offers.
+	realOff = "turn off " + browserconfig.UseRealProfile
 	// Backup timeouts for session cookie and optional auth databases.
 	sessionBackup  = 5 * time.Second
 	optionalBackup = 500 * time.Millisecond
@@ -616,10 +608,10 @@ func unavailableAuth(browser string, failed []authFailure) string {
 	if allLocked {
 		return browser + " is running and has a write lock on " + strings.Join(names, ", ") + ", so SQLite backup made " +
 			"no progress within five seconds. icebath does not fall back to a raw file copy because that can lose committed logins. Fully quit " +
-			browser + " (including any background instance) and retry, or ask the user to turn off Profile in /browser."
+			browser + " (including any background instance) and retry, or ask the user to " + realOff + "."
 	}
 	return "could not read the '" + browser + "' profile's login data (" + strings.Join(details, ", ") + "). Close " + browser +
-		" and retry, or ask the user to turn off Profile in /browser."
+		" and retry, or ask the user to " + realOff + "."
 }
 
 // profileLocked reports whether the source profile's cookie database fails to open due to permissions.
@@ -647,9 +639,9 @@ func sourceProfile(cfg *config.Config, src string) (string, string) {
 	}
 	// Display the configured setting value without expanding variables.
 	written := strings.TrimSpace(cast.ToString(cfg.Written(browserconfig.RealProfilePin)))
-	return "", fmt.Sprintf("Source under Advanced in /browser is '%s', but that profile directory does not exist under %q. Profile directories "+
-		"are named like 'Default' or 'Profile 2', and ls %q lists them. Ask the user to pick another Source there, or to clear it to use the "+
-		"last-used profile.", written, src, src)
+	return "", fmt.Sprintf("%s is '%s', but that profile directory does not exist under %q. Profile directories are named like 'Default' "+
+		"or 'Profile 2', and ls %q lists them. Ask the user to set %s to another one, or to clear it to use the last-used profile.",
+		browserconfig.RealProfilePin, written, src, src, browserconfig.RealProfilePin)
 }
 
 var profileBins = []string{"chrome", "chrome.exe", "chromium", "chromium.exe", "chrome_crashpad", "brave", "brave.exe", "msedge", "msedge.exe",
@@ -739,7 +731,7 @@ func closeHolding(cfg *config.Config, src string, timeout time.Duration) (bool, 
 	}
 	for _, pid := range procs {
 		add(pid)
-		for _, child := range term.Descendants(pid) {
+		for _, child := range proc.Descendants(pid) {
 			add(child)
 		}
 	}
@@ -845,8 +837,8 @@ func lockedError(cfg *config.Config, browser string) string {
 			"after that, they must fully quit it (including any background/tray instance)."
 	}
 	return lockedPrefix + browser + " is running and has its profile locked, so its login data can't be copied. Fully quit the browser " +
-		"(including any background/tray instance) and retry, or ask the user to turn off Profile in /browser. Turning on Autoclose under " +
-		"Advanced there lets icebath offer to close it."
+		"(including any background/tray instance) and retry, or ask the user to " + realOff + ". Turning on " +
+		browserconfig.RealProfileAutoclose + " lets icebath offer to close it."
 }
 
 // copyTree recursively copies src to dst, skipping ignored entries and symlinks, and returns the failed copy count.
@@ -917,7 +909,7 @@ func (r *registrant) snapshot(ctx context.Context, cfg *config.Config, browser s
 			where = " at " + strconv.Quote(src)
 		}
 		return "", "profile directory for '" + browser + "' was not found" + where + ". Launch that browser at least once, or ask the " +
-			"user to turn off Profile in /browser."
+			"user to " + realOff + "."
 	}
 	source, failure := sourceProfile(cfg, src)
 	if failure != "" || source == "" {
@@ -995,10 +987,10 @@ func unsupported(browser string) string {
 	switch browser {
 	case "":
 		return realPrefix + "your default browser is not a supported Chromium browser (Chrome, Edge, Brave, Brave Origin, Chromium). Real-profile " +
-			"browsing requires a Chromium default. Make a Chromium browser the default, or turn off Profile there."
+			"browsing requires a Chromium default. Make a Chromium browser the default, or " + realOff + "."
 	case preRelease:
 		return realPrefix + "your default browser is a pre-release Chromium channel (Beta / Dev / Canary), which real-profile browsing does not " +
-			"support. Set your default to a stable Chrome / Edge / Brave / Brave Origin / Chromium, or turn off Profile there."
+			"support. Set your default to a stable Chrome / Edge / Brave / Brave Origin / Chromium, or " + realOff + "."
 	}
 	return ""
 }
@@ -1041,7 +1033,7 @@ func (r *registrant) realEnv(ctx context.Context, cfg *config.Config) map[string
 func (r *registrant) launchReal(ctx context.Context, cfg *config.Config, browser string) (string, string) {
 	exe := realExecutable(browser, searchPath(r.terminal.ChildEnv(cfg, nil)))
 	if exe == "" {
-		return "", realPrefix + "the real browser binary for '" + browser + "' could not be found. Reinstall it, or turn off Profile there."
+		return "", realPrefix + "the real browser binary for '" + browser + "' could not be found. Reinstall it, or " + realOff + "."
 	}
 	var failure string
 	copied := 0
@@ -1148,7 +1140,7 @@ func purgedCopy(name, dir string, copied, live int) string {
 	return fmt.Sprintf("%s%s deleted the copied cookies when it started on the copy (%d of %d left) because it could not decrypt them: the "+
 		"copy's encryption key differs from your own profile's, as Chrome's app-bound cookie encryption on Windows does. The copy would be "+
 		"signed out of every site. To browse signed in, start your browser with a debugging port and attach it with /browser connect, or "+
-		"turn off Profile in /browser.", realPrefix, cmp.Or(productTitle(name), name), live, copied)
+		"%s.", realPrefix, cmp.Or(productTitle(name), name), live, copied, realOff)
 }
 
 // realProfileCDP returns the CDP endpoint for the real-profile browser, cleaning up snapshots when disabled.
@@ -1163,8 +1155,8 @@ func (r *registrant) realProfileCDP(ctx context.Context, cfg *config.Config) (st
 		return "", ""
 	}
 	if lightpanda(cfg) {
-		return "", realPrefix + "the Engine there is Lightpanda, which cannot load a real Chromium profile. Ask the user to set Engine to " +
-			"Chromium there, or to turn off Profile."
+		return "", realPrefix + browserconfig.Engine + " is Lightpanda, which cannot load a real Chromium profile. Ask the user to set " +
+			browserconfig.Engine + " to Chromium, or to " + realOff + "."
 	}
 	lock := r.real.of(cfg.Profile())
 	timer := time.NewTimer(realLockWait)

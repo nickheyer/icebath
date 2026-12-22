@@ -186,7 +186,7 @@ func routed(t *testing.T) (*Gateway, *Link, *echo, *wire, *config.Config) {
 	t.Setenv(config.ManagedSystemEnv, "")
 	cfg := config.New(dir)
 	host := sessions.New(cfg, nil)
-	self, err := processes.Join(dir, processes.Process{Purpose: processes.AsCommand})
+	self, err := processes.Join(dir, processes.Process{Purpose: processes.AsEmbedded})
 	if err != nil {
 		t.Fatal(err)
 	}

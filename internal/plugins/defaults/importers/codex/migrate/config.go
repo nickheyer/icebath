@@ -65,7 +65,7 @@ func (r *reading) providers() {
 			thing.Note = "Reads its API key from " + value.Variable + "; set it in the profile .env if previously exported in your shell."
 		}
 		if len(migrate.Table(entry, "http_headers"))+len(migrate.Table(entry, "env_http_headers"))+len(migrate.Table(entry, "query_params")) > 0 {
-			r.left("Custom HTTP headers and query parameters for provider " + id + " must be configured on the Providers page.")
+			r.left("Custom HTTP headers and query parameters for provider " + id + " must be configured with /providers.")
 		}
 		r.add(thing)
 	}
@@ -101,7 +101,7 @@ func (r *reading) keys() {
 			Option: optSignIn, Value: migrate.Provider{Name: chatGPT, Title: "Codex CLI sign-in", SignIn: title},
 			Note: "Reuses the stored Codex sign-in and token refreshes in place without copying credentials."})
 	} else if store := migrate.Text(r.raw["cli_auth_credentials_store"]); store == "keyring" {
-		r.left("Codex stores credentials in the system keyring, which icebath cannot read; sign in to ChatGPT on the Providers page.")
+		r.left("Codex stores credentials in the system keyring, which icebath cannot read. Sign in to ChatGPT with /providers.")
 	}
 }
 

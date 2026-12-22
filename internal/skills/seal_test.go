@@ -328,7 +328,7 @@ func TestSealerHoldsTheSessionUntilTheUserLooks(t *testing.T) {
 	}
 	ran := false
 	refused, c := sealedCall(sealer, s, "session-a", func() { ran = true })
-	if ran || !c.Refused || !strings.Contains(refused, "Curator screen") {
+	if ran || !c.Refused || !strings.Contains(refused, "/curator lock <skill>") {
 		t.Errorf("a held session's call ran=%v and returned %q", ran, refused)
 	}
 	if !slices.ContainsFunc(*notices, func(text string) bool { return strings.Contains(text, "could not restore") }) {

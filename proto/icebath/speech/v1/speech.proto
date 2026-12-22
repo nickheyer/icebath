@@ -3,74 +3,152 @@ syntax = "proto3";
 package icebath.speech.v1;
 
 import "icebath/config/v1/config.proto";
+import "icebath/options/v1/options.proto";
 
-// Manages profile speech synthesis, audio transcription, live recognition, and voice input configuration.
+// Manages profile speech synthesis, audio transcription, live recognition, wake-word detection, and the audio devices of the server's
+// computer. Voice mode itself, which joins these into a spoken conversation with a session, is VoiceService (voice.proto).
 service SpeechService {
   // Returns voice settings and status for TTS, STT, and wake-word detection.
-  rpc Voice(VoiceRequest) returns (VoiceReply);
+  rpc Voice(VoiceRequest) returns (VoiceReply) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
   // Synthesizes text to speech, streaming PCM when live and supported, or returning complete audio files.
   rpc Speak(SpeakRequest) returns (stream Audio);
-  // Transcribes an audio recording, filtering known silence hallucinations.
-  rpc Transcribe(TranscribeRequest) returns (Transcript);
-  // Opens a live STT stream, returning an input session ID (if supported), partial transcripts, and the final transcript. A session that
-  // receives no Feed for a minute before its audio ends closes with a final transcript explaining why.
+  // Transcribes an audio recording, filtering known silence hallucinations. A request sent again with the same request_id gets the first
+  // answer and does nothing twice.
+  rpc Transcribe(TranscribeRequest) returns (Transcript) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Opens live dictation, returning the input session ID, partial transcripts while the recognizer streams them, and the final
+  // transcript. A recognizer that does not stream, or a live session that could not open, keeps up to two hours of the audio and
+  // transcribes the whole recording once the audio ends. A profile that cannot transcribe is refused with FailedPrecondition, saying
+  // why and what fixes it. A session that receives no Feed for a minute before its audio ends closes with a final transcript
+  // explaining why.
   rpc Listen(ListenRequest) returns (stream Heard);
   // Feeds PCM audio chunks, end-of-stream signals, or cancellations to an active Listen session.
   rpc Feed(FeedRequest) returns (FeedReply);
   // Acquires or releases a warm-up lease on the voice (pre-loads it for spoken replies) or the recognizer (pre-loads a local model while
-  // the user speaks), reporting the warm-up outcome.
-  rpc Lease(LeaseRequest) returns (LeaseReply);
-  // Arms the server host's wake-word listener for the caller, streaming the start outcome, each detection, and the end; the caller holds
+  // the user speaks), reporting the warm-up outcome. Loading a local engine can take minutes.
+  rpc Lease(LeaseRequest) returns (LeaseReply) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Arms the server host's wake-word listener for the caller, streaming the start outcome, each detection, and the end. The caller holds
   // the listener until it disarms, the listener fails, or the stream closes.
   rpc Arm(ArmRequest) returns (stream Armed);
-  // Stops the caller's wake-word listener; persist also turns the wake word off in settings.
-  rpc Disarm(DisarmRequest) returns (WakeReply);
+  // Stops the caller's wake-word listener. Persist also turns the wake word off in settings. A request sent again with the same
+  // request_id gets the first answer and does nothing twice.
+  rpc Disarm(DisarmRequest) returns (WakeReply) {
+    option idempotency_level = IDEMPOTENT;
+  }
   // Releases the microphone held by the caller's wake-word listener, keeping the engine loaded.
-  rpc PauseWake(WakeHolder) returns (WakeReply);
+  rpc PauseWake(WakeHolder) returns (WakeReply) {
+    option idempotency_level = IDEMPOTENT;
+  }
   // Reopens the microphone for the caller's paused wake-word listener, retrying while the device is busy.
-  rpc ResumeWake(WakeHolder) returns (WakeReply);
+  rpc ResumeWake(WakeHolder) returns (WakeReply) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
   // Pushes client-captured 16 kHz PCM into the caller's wake-word listener armed for client capture.
   rpc FeedWake(FeedWakeRequest) returns (WakeReply);
   // Reports wake-word readiness and the server host listener's state.
-  rpc WakeStatus(WakeStatusRequest) returns (WakeStatusReply);
+  rpc WakeStatus(WakeStatusRequest) returns (WakeStatusReply) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
   // Resolves the speech-to-text and text-to-speech routes a client may call directly with the profile's own credentials.
-  rpc Direct(DirectRequest) returns (DirectReply);
+  rpc Direct(DirectRequest) returns (DirectReply) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
   // Reports the voice chat mode and whether a live voice session can open.
-  rpc Talk(TalkRequest) returns (TalkReply);
-  // Exchanges a client's WebRTC offer for a live voice session answer, keeping the service credential on the server.
-  rpc Converse(ConverseRequest) returns (ConverseReply);
-  // Lists available TTS voices and STT recognizers, including custom user programs.
-  rpc Services(ServicesRequest) returns (ServicesReply);
-  // Adds a custom TTS or STT program, validating name uniqueness and command executability.
-  rpc AddProgram(AddProgramRequest) returns (ProgramReply);
-  // Updates a field or renames a custom TTS or STT program, validating executability.
-  rpc ChangeProgram(ChangeProgramRequest) returns (ProgramReply);
-  // Removes a custom TTS or STT program and clears any active selection of it.
-  rpc RemoveProgram(RemoveProgramRequest) returns (ProgramReply);
-  // Lists local microphone input devices available for wake-word detection.
-  rpc Microphones(MicrophonesRequest) returns (MicrophonesReply);
+  rpc Talk(TalkRequest) returns (TalkReply) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Exchanges a client's WebRTC offer for a live voice session answer, keeping the service credential on the server. A request sent again
+  // with the same request_id gets the first answer and does nothing twice.
+  rpc Converse(ConverseRequest) returns (ConverseReply) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Lists the TTS voices, STT recognizers, live voice services and wake-word engines with their standing, including custom user
+  // programs.
+  rpc Services(ServicesRequest) returns (ServicesReply) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Adds a custom TTS or STT program, validating name uniqueness and command executability. A request sent again with the same
+  // request_id gets the first answer and does nothing twice.
+  rpc AddProgram(AddProgramRequest) returns (ProgramReply) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Updates a field or renames a custom TTS or STT program, validating executability. A request sent again with the same request_id
+  // gets the first answer and does nothing twice.
+  rpc ChangeProgram(ChangeProgramRequest) returns (ProgramReply) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Removes a custom TTS or STT program and clears any active selection of it. A request sent again with the same request_id gets the
+  // first answer and does nothing twice.
+  rpc RemoveProgram(RemoveProgramRequest) returns (ProgramReply) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Lists the microphones of the server's computer, marking the one a microphone setting of the profile selects and warning about a
+  // selector that matches no device or several devices, or that names a device by index.
+  rpc Microphones(MicrophonesRequest) returns (MicrophonesReply) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Lists the speakers of the server's computer, marking the one voice.here.output_device selects and warning about its selector the
+  // way Microphones does.
+  rpc Speakers(SpeakersRequest) returns (SpeakersReply) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Reports whether the server's computer can record and play sound: PortAudio, devices, a reachable sound server over SSH, in a
+  // container or in WSL, Termux:API, and the players found, with the fix for each problem.
+  rpc Environment(EnvironmentRequest) returns (EnvironmentReply) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Installs what a wake-word engine needs on the server's computer: its model download, or its Python package set, streaming each
+  // step. An install that needs consent asks the session named in the request.
+  rpc InstallEngine(InstallEngineRequest) returns (stream InstallEngineEvent) {
+    option idempotency_level = IDEMPOTENT;
+  }
   // Lists selectable option values for a voice or recognizer setting.
-  rpc Values(ValuesRequest) returns (ValuesReply);
+  rpc Values(ValuesRequest) returns (ValuesReply) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
   // Selects the active voice, recognizer, or live voice service, or Automatic when empty.
-  rpc Choose(ChooseRequest) returns (ChooseResponse);
+  rpc Choose(ChooseRequest) returns (ChooseResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
   // Updates the wake-word engine provider, wake phrase, or both.
-  rpc SetWake(SetWakeRequest) returns (SetWakeResponse);
+  rpc SetWake(SetWakeRequest) returns (SetWakeResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
 }
 
 // Issue preventing a speech component from functioning and its remediation type.
 message Hindrance {
   // User-facing description of the problem (for example, "local speech engine is not installed").
   string cause = 1;
+  // Kind of prerequisite that resolves the problem
   Lack lack = 2;
   // Affected service name, if specific to one service.
   string service = 3;
-  // Shell command to install a missing system program.
+  // How to install what is missing: the shell command that installs a missing system program (LACK_PROGRAM), or the slash command
+  // that installs a missing Python package set, such as "/programs install stt-whisper" (LACK_INSTALL).
   string install = 4;
 }
 
 // Category of prerequisite needed to resolve a hindrance.
 enum Lack {
-  // Not actionable from the Voice settings UI.
+  // Nothing a client can fix with a setting or an install.
   LACK_UNSPECIFIED = 0;
   // Requires installing a Python package set.
   LACK_INSTALL = 1;
@@ -80,7 +158,7 @@ enum Lack {
   LACK_SIGN_IN = 3;
   // Requires installing a system program via the install command.
   LACK_PROGRAM = 4;
-  // No compatible build for this machine; select another service.
+  // No compatible build for this machine, so another service must be selected.
   LACK_BUILD = 5;
   // Requires configuring a service setting.
   LACK_SETUP = 6;
@@ -91,74 +169,71 @@ enum Lack {
 }
 
 message VoiceRequest {
-  // Target profile name; defaults to the active profile if empty.
+  // Target profile name. Defaults to the active profile if empty.
   string profile = 1;
 }
 
 message VoiceReply {
+  // Profile the settings belong to
   string profile = 1;
+  // Voice mode settings
   Mode mode = 2;
+  // Speech to text standing
   Recognition recognition = 3;
+  // Text to speech standing
   Speaking speaking = 4;
+  // Wake-word settings
   Wake wake = 5;
 }
 
-// Voice input configuration.
+// Voice mode settings of the profile, which VoiceService conversations read when the start request leaves a value unset.
 message Mode {
-  // Enables voice input.
-  bool input = 1;
-  // Enables reading replies aloud.
+  // Replies are read aloud (voice.speak_replies).
   bool speak = 2;
-  reserved 3;
-  reserved "record_key";
-  // Transcript handling: "direct" submits immediately, "draft" populates the input box.
-  string submit_mode = 4;
-  // Interrupts spoken playback when user speech is detected.
+  // Talking over a spoken reply interrupts it (voice.barge_in).
   bool barge_in = 5;
   // Grace period in seconds after playback starts before barge-in detection activates.
   double barge_in_grace = 6;
   // Volume multiplier above ambient noise floor required to trigger barge-in.
   double barge_in_multiplier = 7;
-  // Plays audible tones at recording start and end.
-  bool beep = 8;
-  // Beep volume from 0 to 1.
-  double beep_volume = 9;
-  // Writes voice input debug traces to stderr.
-  bool debug = 10;
-  // Maximum recording duration in seconds; 0 disables the limit.
+  // Maximum recording duration in seconds, 0 for no limit.
   double max_recording = 11;
   // Trailing silence duration in seconds that ends recording.
   double silence_duration = 12;
   // Audio amplitude threshold below which input counts as silence.
   int32 silence_threshold = 13;
-  // Lowercase phrases that exit voice mode when spoken alone.
+  // Lowercase phrases that stop voice mode when spoken alone. Transcribe keeps such a phrase even where it drops a likely mishearing.
   repeated string stop_phrases = 14;
-  // Plays subtle audio cues while the agent is processing.
-  bool thinking_sound = 15;
-  // Displays transcripts in the session before submission.
+  // Posts voice message transcripts in the chat (stt.echo_transcripts).
   bool echo_transcripts = 16;
   // Voice chat mode: "chained" or "live".
   string chat_mode = 17;
   // True when this client may call online speech services directly with the profile's API keys: voice.client_direct covers it ("local"
   // covers apps on the computer running icebath, "all" covers every app). Direct then returns the routes.
   bool client_direct = 18;
+  // Keeps listening after each reply until the user goes quiet or says a stop phrase (voice.hands_free).
+  bool hands_free = 19;
+  // Silent recordings in a row that end voice mode (voice.silent_limit).
+  int32 silent_limit = 20;
+  // Which replies voice mode reads aloud: "all" or "voice_only" (voice.speak_scope).
+  string speak_scope = 21;
 }
 
 // Speech-to-text status for the profile.
 message Recognition {
   // Configured stt.enabled state.
   bool enabled = 1;
-  // Active recognizer ID: configured provider, its fallback if unavailable, or first ready provider; empty if none.
+  // Active recognizer ID: configured provider, its fallback if unavailable, or first ready provider. Empty if none.
   string provider = 2;
   // Short provider label for logs, if any.
   string label = 3;
   // True if the active recognizer supports live audio streaming.
   bool live = 4;
-  // Configured stt.provider value; empty for Automatic.
+  // Configured stt.provider value. Empty for Automatic.
   string chosen = 5;
   // Display title of the active recognizer, if any.
   string title = 6;
-  // Standardized UI status label.
+  // Status label, such as "Ready" or "Not installed".
   string state = 7;
   // Active hindrance blocking transcription, if any.
   Hindrance hindrance = 8;
@@ -168,6 +243,7 @@ message Recognition {
 message Speaking {
   // Effective voice: the configured one, the one Automatic selects, or "none" when Automatic finds none ready.
   string voice = 1;
+  // Its display title
   string title = 2;
   // True if the voice is ready for synthesis.
   bool ready = 3;
@@ -175,26 +251,28 @@ message Speaking {
   bool streams = 4;
   // Minimum character length synthesized per streaming chunk (tts.streaming.min_len).
   int32 least = 5;
-  // Standardized UI status label.
+  // Status label, such as "Ready" or "Not installed".
   string state = 6;
   // Active hindrance blocking speech synthesis, if any.
   Hindrance hindrance = 7;
-  // Configured tts.provider value; empty for Automatic.
+  // Configured tts.provider value. Empty for Automatic.
   string chosen = 8;
 }
 
-// Wake-word configuration for microphone-owning clients.
+// Wake-word configuration.
 message Wake {
+  // Wake-word listening is on (wake_word.enabled).
   bool enabled = 1;
-  // Allowed client UI for hosting the listener: "auto", "cli", "tui", or "gui".
+  // Who may hold the listener (wake_word.surface): "auto" for anyone, a client kind a client declares (desktop, webapp, tui, mobile or
+  // cli) that only clients of that kind match, or "local" for voice mode on the server's own computer.
   string surface = 2;
-  // Microphone device index or name; empty for system default.
+  // Microphone device index or name. Empty for system default.
   string input_device = 3;
-  // Configured wake_word.provider engine; "auto" for automatic selection.
+  // Configured wake_word.provider engine, "auto" for automatic selection.
   string provider = 4;
   // Effective wake phrase (configured phrase, per-profile "hey <profile>", or "hey icebath").
   string phrase = 5;
-  // Detection sensitivity (0 to 1; higher values increase sensitivity).
+  // Detection sensitivity (0 to 1, higher values increase sensitivity).
   double sensitivity = 6;
   // Consecutive frames above threshold required to trigger (1 to 10).
   int32 frames = 7;
@@ -204,8 +282,6 @@ message Wake {
   bool routing = 9;
   // All wake_word configuration entries by key, including engine-specific settings.
   map<string, string> settings = 10;
-  reserved 11;
-  reserved "access_key";
   // Wake phrases for all wake-enabled profiles when routing is enabled.
   repeated Phrase profiles = 12;
   // Configured audio source for a server-hosted listener: "auto", "local", or "client".
@@ -214,12 +290,16 @@ message Wake {
   repeated string keys = 14;
 }
 
+// Wake phrase of one wake-enabled profile.
 message Phrase {
+  // Profile name
   string profile = 1;
+  // Its effective wake phrase
   string phrase = 2;
 }
 
 message SpeakRequest {
+  // Profile whose voice speaks
   string profile = 1;
   // Pre-cleaned speech text ready for direct synthesis.
   string text = 2;
@@ -227,18 +307,24 @@ message SpeakRequest {
   bool live = 3;
   // Session ID used for interactive install approval prompts.
   string session = 4;
+  // Surface the client names itself with, which approval prompts for an install are tagged with. Empty uses the client kind the
+  // window declared.
+  string surface = 5;
 }
 
 // Streamed audio chunk or install prompt.
 message Audio {
   oneof part {
+    // Starts a new clip
     Clip clip = 1;
+    // Bytes of the current clip
     bytes data = 2;
     // Missing program prompt declined by the user.
     Install install = 3;
   }
 }
 
+// Format of one clip of synthesized audio.
 message Clip {
   // "pcm" for 16-bit little-endian mono PCM, or audio file extension.
   string format = 1;
@@ -246,7 +332,7 @@ message Clip {
   int32 rate = 2;
 }
 
-// Program installation declined by the user, which disables voice features in the app.
+// Program installation declined by the user. A client that started voice mode for it stops voice mode.
 message Install {
   // Program identifier used by PackageService.Install.
   string program = 1;
@@ -255,6 +341,7 @@ message Install {
 }
 
 message TranscribeRequest {
+  // Profile whose recognizer transcribes
   string profile = 1;
   // Raw recording bytes.
   bytes audio = 2;
@@ -262,11 +349,20 @@ message TranscribeRequest {
   string format = 3;
   // Session ID used for interactive install approval prompts.
   string session = 4;
+  // Surface the client names itself with, which approval prompts for an install are tagged with. Empty uses the client kind the
+  // window declared.
+  string surface = 5;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 6;
 }
 
 message Transcript {
+  // True when a recognizer handled the audio
   bool success = 1;
+  // Recognized words
   string text = 2;
+  // Why recognition failed, with credentials removed
   string error = 3;
   // Recognizer provider that processed the audio.
   string provider = 4;
@@ -280,58 +376,87 @@ message Transcript {
   string kind = 8;
   // Missing program prompt declined by the user.
   Install install = 9;
+  // True when the text is one of the profile's stop phrases (voice.stop_phrases), which stop voice mode.
+  bool stop_phrase = 10;
+  // True when the transcript matched the text the client said it was playing (ListenRequest.speaking, FeedRequest.speaking), so it
+  // is the speaker's echo. Its text is cleared.
+  bool echo = 11;
 }
 
 message ListenRequest {
+  // Profile whose recognizer listens
   string profile = 1;
   // Sample rate of 16-bit little-endian mono PCM input in Hz.
   int32 rate = 2;
+  // Text the client is playing aloud while it streams. A final transcript that matches it is the speaker's echo and comes back
+  // cleared with echo set.
+  string speaking = 3;
+  // The server ends the audio itself once the user stops talking, by the profile's voice.silence_threshold,
+  // voice.silence_duration and voice.max_recording_seconds, and sends ended before the final transcript, as it does when the
+  // recognizer signals the end of speech. The client then sends nothing more but an end or a cancel.
+  bool endpoint = 4;
+  // Session ID used for interactive install approval prompts, as in TranscribeRequest. A declined install comes back on the final
+  // transcript.
+  string session = 5;
+  // Surface the client names itself with, which approval prompts for an install are tagged with. Empty uses the client kind the
+  // window declared.
+  string surface = 6;
 }
 
 message Heard {
   oneof event {
+    // First event: the session to feed
     Opened opened = 1;
     // Intermediate partial transcript text.
     string partial = 2;
+    // Last event: the final transcript
     Transcript final = 3;
-    // End-of-speech signal from the recognizer to stop recording early.
+    // End-of-speech signal, from the recognizer or from the server's own endpointing, to stop recording early.
     bool ended = 4;
   }
 }
 
 message Opened {
-  // Session ID for Feed requests; empty if live transcription is unsupported or failed to open.
+  // Session ID for Feed requests
   string id = 1;
   // Active recognizer provider for the session.
   string provider = 2;
 }
 
 message FeedRequest {
+  // Session from Opened
   string id = 1;
+  // 16-bit little-endian mono PCM at the rate Listen was opened with
   bytes pcm = 2;
-  // Marks end of audio input; triggers final transcript delivery on Listen.
+  // Marks end of audio input, which triggers final transcript delivery on Listen.
   bool end = 3;
   // Cancels and discards the session.
   bool cancel = 4;
-  // Timeout in seconds waiting for the final transcript after end; defaults to 20 if 0.
+  // Timeout in seconds waiting for the final transcript after end. 0 waits 20 seconds for a recognizer that streams, and as long as the
+  // transcription takes for one that transcribes the whole recording after end.
   double timeout = 5;
+  // More text the client now plays aloud, added to the text given at Listen for the echo check of the final transcript.
+  string speaking = 6;
 }
 
 message FeedReply {}
 
 message LeaseRequest {
+  // Profile whose voice or recognizer warms
   string profile = 1;
-  // Lease identifier, such as the holding terminal ID.
+  // Lease identifier, such as the holding client or conversation ID.
   string lease = 2;
   // Acquires the lease if true, releases it if false.
   bool active = 3;
   // Service the lease warms: KIND_RECOGNIZER pre-loads the speech-to-text engine while the user speaks (release never unloads it,
-  // other clients share it); KIND_VOICE or unspecified pre-loads the voice for spoken replies.
+  // other clients share it). KIND_VOICE or unspecified pre-loads the voice for spoken replies.
   Kind kind = 4;
 }
 
 message LeaseReply {
+  // Lease identifier
   string lease = 1;
+  // True when the lease is held after the call
   bool active = 2;
   // Service the lease warmed, if any.
   string provider = 3;
@@ -339,7 +464,7 @@ message LeaseReply {
   bool warmed = 4;
   // Warm-up outcome: "loaded", "cached", "warmed" (a program's warm command ran), "noop", or "error".
   string action = 5;
-  // Warm-up failure with credentials removed; a failed warm-up never fails the RPC.
+  // Warm-up failure with credentials removed. A failed warm-up never fails the RPC.
   string error = 6;
   // Warm-up duration in milliseconds.
   int64 elapsed_ms = 7;
@@ -348,53 +473,90 @@ message LeaseReply {
 }
 
 message ArmRequest {
+  // Profile whose wake word arms
   string profile = 1;
-  // Client part asking to host the listener: "cli", "tui", or "gui"; empty counts as "auto".
+  // Client kind asking to host the listener, one of the kinds a client declares (desktop, webapp, tui, mobile or cli). Empty uses the
+  // client kind the window declared.
   string surface = 2;
-  // Turns the wake word on in settings when it is off (an explicit gesture); automatic re-arming leaves this false.
+  // Turns the wake word on in settings when it is off (an explicit gesture). Automatic re-arming leaves this false.
   bool persist = 3;
   // Prefers streaming the client's own microphone through FeedWake when the server host has no usable microphone.
   bool client_capture = 4;
   // Session the detections are reported for, if any.
   string session = 5;
-  // Holder ID from this client's earlier Arm stream; the new stream takes over that listener.
+  // Holder ID from this client's earlier Arm stream. The new stream takes over that listener.
   string holder = 6;
 }
 
 // Event on an Arm stream: the start outcome first, then each detection, then why the listener ended.
 message Armed {
   oneof event {
+    // First event
     Arming started = 1;
+    // A wake phrase was heard
     Woken detected = 2;
+    // Last event
     Unarmed stopped = 3;
   }
 }
 
 // Outcome of arming the wake-word listener.
 message Arming {
+  // True when the listener runs for the caller
   bool started = 1;
   // Why the listener did not start: "unavailable", "disabled", "disabled_for_surface", or "owned".
   string reason = 2;
   // What to fix when the listener is unavailable.
   string hint = 3;
-  // Holder ID for PauseWake, ResumeWake, FeedWake, Disarm, and WakeStatus; empty when not started.
+  // Holder ID for PauseWake, ResumeWake, FeedWake, Disarm, and WakeStatus, empty when not started.
   string holder = 4;
+  // Phrase the listener waits for
   string phrase = 5;
   // Wake-word engine title.
   string provider = 6;
-  // Client part that holds the listener.
+  // Client kind that holds the listener, or "local" for voice mode on the server's computer.
   string owner_surface = 7;
   // True when Arm turned the wake word on in settings.
   bool enabled_persisted = 8;
-  // Audio source: "local" (the server host microphone) or "client" (PCM sent through FeedWake).
+  // Audio source: "local" (the microphone of the server's computer) or "client" (PCM sent through FeedWake).
   string capture = 9;
-  // PCM sample rate and samples per engine frame expected from FeedWake.
+  // PCM sample rate expected from FeedWake
   int32 sample_rate = 10;
+  // Samples per engine frame
   int32 frame_length = 11;
+  // Each part of wake-word readiness, so a client shows what is missing and which setting fixes it.
+  WakeReadiness readiness = 12;
+}
+
+// Which parts of wake-word listening are ready and what fixes the first part that is not.
+message WakeReadiness {
+  // Engine name
+  string engine = 1;
+  // Engine title
+  string title = 2;
+  // The engine's runtime is installed
+  bool installed = 3;
+  // The sound system loads on the server's computer, always true for client capture
+  bool audio = 4;
+  // A microphone is present on the server's computer, always true for client capture
+  bool input = 5;
+  // The engine has the access key it needs, or needs none
+  bool key = 6;
+  // Speech to text is ready
+  bool stt = 7;
+  // Text to speech is ready or installs on first use
+  bool tts = 8;
+  // Short clause saying why listening cannot run, empty when it can
+  string cause = 9;
+  // Sentence that tells the fix, naming a slash command or a setting
+  string fix = 10;
+  // Setting key the fix changes: wake_word.provider, wake_word.input_device, wake_word.capture, stt.provider or tts.provider
+  string setting = 11;
 }
 
 // Wake phrase heard by the listener, which pauses until ResumeWake.
 message Woken {
+  // Phrase heard
   string phrase = 1;
   // Profile whose wake phrase was heard when profile routing is on, if any.
   string profile = 2;
@@ -410,15 +572,22 @@ message Unarmed {
   string reason = 1;
 }
 
+// Holder of a wake-word listener.
 message WakeHolder {
+  // Holder ID from Arming
   string holder = 1;
 }
 
 message DisarmRequest {
+  // Holder ID from Arming
   string holder = 1;
+  // Profile whose setting persist writes
   string profile = 2;
   // Also turns the wake word off in settings.
   bool persist = 3;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 4;
 }
 
 message WakeReply {
@@ -431,62 +600,94 @@ message WakeReply {
 }
 
 message FeedWakeRequest {
+  // Holder ID from Arming
   string holder = 1;
   // 16-bit little-endian mono PCM at 16 kHz, at most 2 seconds per request.
   bytes pcm = 2;
-  // Sample rate of pcm; 0 means 16000, any other rate is refused.
+  // Sample rate of pcm. 0 means 16000, any other rate is refused.
   int32 sample_rate = 3;
 }
 
 message WakeStatusRequest {
+  // Profile whose wake word is reported
   string profile = 1;
-  // Client part asking, used to resolve the audio source.
+  // Client kind asking, used to resolve the audio source. Empty uses the client kind the window declared.
   string surface = 2;
   // Holder ID of the caller, if it armed a listener.
   string holder = 3;
+  // The caller prefers to stream its own microphone when the server's computer has none
   bool client_capture = 4;
 }
 
 message WakeStatusReply {
   // True when the caller holds the listener and it is reading audio.
   bool listening = 1;
+  // True when the caller holds the listener
   bool owned_by_caller = 2;
-  // Client part holding the listener, or empty when none does.
+  // Client kind holding the listener, or empty when none does.
   string owner_surface = 3;
+  // Phrase the listener waits for
   string phrase = 4;
+  // Engine title
   string provider = 5;
   // Configured wake_word.surface.
   string configured_surface = 6;
+  // Microphone the listener reads
   InputDevice input_device = 7;
   // True when the wake word can run.
   bool available = 8;
+  // What to fix, empty when nothing needs fixing
   string hint = 9;
-  // Configured wake_word.enabled; clients re-arm after a voice turn from it.
+  // Configured wake_word.enabled. Clients re-arm after a voice turn from it.
   bool enabled = 10;
   // True when the listener reads only silence from an open microphone.
   bool audio_silent = 11;
   // Effective audio source: "local" or "client".
   string capture = 12;
-  // True when the server host has a microphone.
+  // True when the server's computer has a microphone.
   bool local_input_available = 13;
+  // PCM sample rate expected from FeedWake
   int32 sample_rate = 14;
+  // Samples per engine frame
   int32 frame_length = 15;
+  // Each part of wake-word readiness, so a client shows what is missing and which setting fixes it.
+  WakeReadiness readiness = 16;
 }
 
-// Microphone resolved for the wake-word listener.
+// Microphone resolved for a listener.
 message InputDevice {
   // Configured selector: an index, a name, "client" for client capture, or empty for the system default.
   string selector = 1;
+  // Device name
   string name = 2;
   // Audio backend, such as ALSA.
   string host = 3;
+  // Input channels the device has
   int32 channels = 4;
+  // Default sample rate in Hz
+  double rate = 5;
+  // Why the device could not be resolved, if it could not.
+  string error = 6;
+}
+
+// Speaker resolved for voice mode on the server's computer.
+message OutputDevice {
+  // Configured selector: an index, a name, or empty for the system default.
+  string selector = 1;
+  // Device name
+  string name = 2;
+  // Audio backend, such as ALSA.
+  string host = 3;
+  // Output channels the device has
+  int32 channels = 4;
+  // Default sample rate in Hz
   double rate = 5;
   // Why the device could not be resolved, if it could not.
   string error = 6;
 }
 
 message DirectRequest {
+  // Profile whose services are resolved
   string profile = 1;
   // Caller can only relay audio (for example a web page), so no credential is resolved. Whether the caller runs on the computer running
   // icebath is decided by the server from its connection.
@@ -494,23 +695,28 @@ message DirectRequest {
 }
 
 message DirectReply {
+  // Route of speech to text
   Route recognition = 1;
+  // Route of text to speech
   Route speaking = 2;
 }
 
 // How a client reaches one speech direction: directly with the profile's own credentials, or relayed through this server.
 message Route {
-  // True when the client may call the service directly; false relays through Transcribe, Listen, and Speak.
+  // True when the client may call the service directly. False relays through Transcribe, Listen, and Speak.
   bool direct = 1;
   // Why the direction relays, if it does.
   string reason = 2;
   // Wire shape the client speaks to the service, named by the speech plugin.
   string wire = 3;
+  // Service ID
   string provider = 4;
+  // Address of the service
   string base_url = 5;
   // The profile's own API key for the service, sent only when voice.client_direct covers this client. The client keeps it in memory
   // only and never writes it to disk or logs.
   string api_key = 6;
+  // Model the client asks for
   string model = 7;
   // Speech to text: spoken language code, or empty to detect it.
   string language = 8;
@@ -539,6 +745,7 @@ message Filter {
 }
 
 message TalkRequest {
+  // Profile whose live voice is reported
   string profile = 1;
 }
 
@@ -552,24 +759,30 @@ message TalkReply {
   // Live voice service ID and title.
   string service = 4;
   string title = 5;
-  // Configured model and voice; empty when the service picks.
+  // Configured model and voice, empty when the service picks.
   string model = 6;
   string voice = 7;
+  // What keeps a live voice session from opening, if anything
   Hindrance hindrance = 8;
 }
 
 message ConverseRequest {
+  // Profile whose live voice service answers
   string profile = 1;
   // Client WebRTC SDP offer, byte-exact.
   string sdp = 2;
   // Earlier text turns that seed the live voice model, oldest first.
   repeated Said history = 3;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 4;
 }
 
 // Text turn of an earlier exchange.
 message Said {
   // "user" or "assistant".
   string role = 1;
+  // What was said
   string text = 2;
 }
 
@@ -578,91 +791,177 @@ message ConverseReply {
   string session = 1;
   // Service WebRTC SDP answer.
   string sdp = 2;
+  // Live voice service that answered
   string service = 3;
+  // Model the session runs
   string model = 4;
 }
 
 message ServicesRequest {
+  // Profile whose services are listed
   string profile = 1;
 }
 
 message ServicesReply {
+  // Text to speech voices
   repeated Service voices = 1;
+  // Speech to text recognizers
   repeated Service recognizers = 2;
-  // Configured tts.provider and stt.provider values; empty for Automatic.
+  // Configured tts.provider and stt.provider values, empty for Automatic.
   string voice = 3;
   string recognizer = 4;
-  // Currently resolved recognizer for Automatic; empty if none is ready.
+  // Currently resolved recognizer for Automatic, empty if none is ready.
   string automatic = 5;
   // Live voice services, each one voice model that holds a whole spoken exchange.
   repeated Service talkers = 6;
-  // Configured live voice service; empty for Automatic.
+  // Configured live voice service, empty for Automatic.
   string talker = 7;
-  // Currently resolved live voice service for Automatic; empty if none is ready.
+  // Currently resolved live voice service for Automatic, empty if none is ready.
   string talking = 8;
-  // Currently resolved voice for Automatic; empty if none is ready.
+  // Currently resolved voice for Automatic, empty if none is ready.
   string speaking = 9;
+  // Wake-word engines with their standing on the server's computer, which listens.
+  repeated WakeEngine engines = 10;
+  // Configured wake_word.provider, empty for Automatic.
+  string engine = 11;
+  // Engine Automatic resolves to, empty when no engine is registered.
+  string waking = 12;
+}
+
+// Wake-word engine and its standing on the server's computer.
+message WakeEngine {
+  // Engine ID used in wake_word.provider
+  string name = 1;
+  // Display title
+  string title = 2;
+  // Description
+  string about = 3;
+  // Status label, such as "Ready", "Not installed", "Needs an access key" or "Needs a model file".
+  string state = 4;
+  // Short clause saying why it cannot run, empty when it can
+  string cause = 5;
+  // Sentence that tells the fix, naming a slash command or a setting
+  string fix = 6;
+  // The engine has a build for this computer
+  bool supported = 7;
+  // Its runtime is installed
+  bool installed = 8;
+  // It has the access key it needs, or needs none
+  bool keyed = 9;
+  // It needs a model file
+  bool model_needed = 10;
+  // Its model file is set
+  bool model = 11;
+  // Profile environment variable that holds its access key, empty when it needs none. /wake key sets it.
+  string key_env = 12;
+  // Where to get an access key, empty when none is needed
+  string key_link = 13;
+  // Setting key of its model file, empty when it needs none
+  string model_setting = 14;
+  // InstallEngine downloads its assets
+  bool fetches = 15;
+  // Python package set InstallEngine installs for it, empty for a built-in engine
+  string extra = 16;
+  // The profile's wake word uses it
+  bool in_use = 17;
+  // It listens for any phrase without a trained model
+  bool open = 18;
+  // Settings section of its own options, empty when it has none
+  string section = 19;
+  // It can run now
+  bool ready = 20;
+  // Other names wake_word.provider accepts for it
+  repeated string aliases = 21;
 }
 
 // Voice or recognizer service metadata and status.
 message Service {
+  // Service ID
   string name = 1;
+  // Display title
   string title = 2;
+  // Description
   string about = 3;
   // True if execution runs locally on this machine.
   bool local = 4;
   // True if the service is ready to run.
   bool ready = 5;
-  // Unmet requirement summary; empty if ready.
+  // Unmet requirement summary, empty if ready.
   string missing = 6;
+  // Keys, sign-in, packages and programs the service needs
   Setup setup = 7;
   // Configurable list-based settings such as voice or model.
   repeated Choice choices = 8;
-  // UI status label (for example, "In use", "Ready", "Free", "Not installed", "Needs an API key", "Needs a sign-in", "Needs a program", or "Can't run here").
+  // Status label (for example, "In use", "Ready", "Free", "Not installed", "Needs an API key", "Needs a sign-in", "Needs a program", or
+  // "Can't run here").
   string state = 9;
   // Active hindrance blocking execution, if any.
   Hindrance hindrance = 10;
   // True if currently used by the profile.
   bool in_use = 11;
-  // True for custom user programs; editable config entries are populated in fields.
+  // True for custom user programs. Editable config entries are populated in fields.
   bool program = 12;
+  // Editable fields of a custom program
   repeated icebath.config.v1.Setting fields = 13;
   // Dedicated configuration section key, if any.
   string section = 14;
-  // Further setting keys shown on the service's own page besides its section, such as a shared setting the service reads.
+  // Further setting keys that belong to the service besides its section, such as a shared setting the service reads.
   repeated string settings = 15;
 }
 
 // Speech service category.
 enum Kind {
+  // Not given.
   KIND_UNSPECIFIED = 0;
+  // Text to speech voice.
   KIND_VOICE = 1;
+  // Speech to text recognizer.
   KIND_RECOGNIZER = 2;
+  // Live voice service.
   KIND_TALKER = 3;
 }
 
 message AddProgramRequest {
+  // Profile the program is added to
   string profile = 1;
+  // Voice or recognizer
   Kind kind = 2;
+  // Program name
   string name = 3;
+  // Shell command the program runs
   string command = 4;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 5;
 }
 
 message ChangeProgramRequest {
+  // Profile the program belongs to
   string profile = 1;
+  // Voice or recognizer
   Kind kind = 2;
+  // Program name
   string name = 3;
-  // Entry field name and YAML value ("null" restores default); empty when renaming.
+  // Entry field name and YAML value ("null" restores default), empty when renaming.
   string field = 4;
   string value = 5;
-  // New program name; empty preserves the existing name.
+  // New program name, empty to keep the existing name.
   string rename = 6;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 7;
 }
 
 message RemoveProgramRequest {
+  // Profile the program belongs to
   string profile = 1;
+  // Voice or recognizer
   Kind kind = 2;
+  // Program name
   string name = 3;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 4;
 }
 
 message ProgramReply {
@@ -672,30 +971,142 @@ message ProgramReply {
   bool chosen = 2;
 }
 
-message MicrophonesRequest {}
+// Asks for the microphones on the server's computer, and which of them a profile's microphone setting picks.
+message MicrophonesRequest {
+  // Profile whose selection is resolved. Empty uses the window's profile, else the active profile.
+  string profile = 1;
+  // Setting whose selection is resolved: wake_word.input_device when empty, or voice.here.input_device.
+  string setting = 2;
+}
 
 message MicrophonesReply {
+  // Microphones in system order
   repeated Microphone microphones = 1;
   // Error message if device enumeration failed, if any.
   string error = 2;
+  // Selector the setting holds, empty for the system default
+  string selector = 3;
+  // Why the selector may not pick what the user meant: it names a device by index, matches no device, or matches several.
+  string warning = 4;
 }
 
 // Audio input device.
 message Microphone {
+  // Device name
   string name = 1;
   // Audio backend, such as ALSA.
   string host = 2;
   // True if this is the system default input device.
   bool default = 3;
-  // Identifier stored in wake_word.input_device (disambiguated with host name on duplicates).
+  // Identifier stored in a microphone setting, qualified with the host name when names repeat.
   string value = 4;
+  // True when the setting's selector picks this device.
+  bool selected = 5;
+}
+
+// Asks for the speakers on the server's computer, and which of them a profile's speaker setting picks.
+message SpeakersRequest {
+  // Profile whose voice.here.output_device is resolved. Empty uses the window's profile, else the active profile.
+  string profile = 1;
+}
+
+// The speakers on the server's computer, and which of them the setting picks.
+message SpeakersReply {
+  // Speakers in system order
+  repeated Speaker speakers = 1;
+  // Error message if device enumeration failed, if any.
+  string error = 2;
+  // Selector voice.here.output_device holds, empty for the system default
+  string selector = 3;
+  // Why the selector may not pick what the user meant: it names a device by index, matches no device, or matches several.
+  string warning = 4;
+}
+
+// Audio output device.
+message Speaker {
+  // Device name
+  string name = 1;
+  // Audio backend, such as ALSA.
+  string host = 2;
+  // True if this is the system default output device.
+  bool default = 3;
+  // Identifier stored in voice.here.output_device, qualified with the host name when names repeat.
+  string value = 4;
+  // True when voice.here.output_device picks this device.
+  bool selected = 5;
+}
+
+// Asks Environment about the audio setup on the server's computer.
+message EnvironmentRequest {}
+
+// Whether the server's computer can record and play sound, the problems that keep it from doing so, and the fix for each.
+message EnvironmentReply {
+  // True when no problem blocks recording on the server's computer
+  bool available = 1;
+  // Problems in priority order, each with its fix
+  repeated Problem problems = 2;
+  // Facts about the audio setup that need no fix, such as a sound server reached over SSH
+  repeated string notices = 3;
+  // The PortAudio library loads, checked without starting the sound system
+  bool portaudio = 4;
+  // A microphone is present
+  bool input = 5;
+  // A speaker is present
+  bool output = 6;
+  // Programs found that play audio files, such as afplay or ffplay
+  repeated string players = 7;
+  // The server runs in Termux
+  bool termux = 8;
+  // The server runs in WSL
+  bool wsl = 9;
+  // The server runs in an SSH session
+  bool ssh = 10;
+  // The server runs in a container
+  bool container = 11;
+  // A PulseAudio or PipeWire sound server is reachable
+  bool forwarded = 12;
+}
+
+// Audio problem on the server's computer and how to fix it.
+message Problem {
+  // Short clause saying what is wrong
+  string cause = 1;
+  // Sentence that tells the fix, empty when no user action applies
+  string fix = 2;
+  // Commands that carry out the fix, one per line, empty when there are none
+  string detail = 3;
+}
+
+// The wake-word engine InstallEngine installs, the profile it installs for, and the session its approval prompts go to.
+message InstallEngineRequest {
+  // Profile whose engine settings and keys the install reads. Empty uses the window's profile, else the active profile.
+  string profile = 1;
+  // Engine to install. Empty installs the engine the profile's wake word uses.
+  string engine = 2;
+  // Session ID that approval prompts for the install go to.
+  string session = 3;
+  // Surface the client names itself with, which approval prompts are tagged with. Empty uses the client kind the window declared.
+  string surface = 4;
+}
+
+// One event of an engine install: steps as they happen, then done or an error.
+message InstallEngineEvent {
+  oneof event {
+    // A step of the install, such as a download in progress
+    string step = 1;
+    // The engine is installed. It is the last event.
+    bool done = 2;
+    // Why the install failed, as a sentence. It is the last event.
+    string error = 3;
+    // An install the user declined, sent before the error event
+    Install install = 4;
+  }
 }
 
 // Service setting populated by Values when opened.
 message Choice {
+  // Setting key
   string setting = 1;
-  reserved 2;
-  reserved "values";
   // Current setting value.
   string value = 3;
   // Display title and description of the setting.
@@ -715,7 +1126,6 @@ message Setup {
   repeated string programs = 4;
   // Documentation or API key signup URL.
   string link = 5;
-  reserved 6;
   // Key environment variables currently configured.
   repeated string set = 7;
   // True if the required Python package set is installed.
@@ -732,18 +1142,25 @@ message Setup {
 
 // System program requirement and installation command.
 message Program {
+  // Program name
   string name = 1;
+  // Shell command that installs it
   string install = 2;
 }
 
 message ValuesRequest {
+  // Profile whose settings are read
   string profile = 1;
+  // Voice, recognizer or live voice service
   Kind kind = 2;
+  // Service name
   string service = 3;
+  // Setting whose values are listed
   string setting = 4;
 }
 
 message ValuesReply {
+  // Values to pick from
   repeated Value values = 1;
   // Error message if loading values failed, if any.
   string error = 2;
@@ -751,14 +1168,17 @@ message ValuesReply {
 
 // Selectable option for a service setting.
 message Value {
+  // Value written to the setting
   string value = 1;
-  // Display title and description; empty if the raw value is self-explanatory.
+  // Display title and description, empty if the raw value is self-explanatory.
   string title = 2;
   string about = 3;
 }
 
 message ChooseRequest {
+  // Profile whose choice changes
   string profile = 1;
+  // Voice, recognizer or live voice service
   Kind kind = 2;
   // Service name, or empty to select Automatic.
   string service = 3;
@@ -770,6 +1190,7 @@ message ChooseResponse {
 }
 
 message SetWakeRequest {
+  // Profile whose wake word changes
   string profile = 1;
   // Wake-word engine provider, or "auto" for automatic selection.
   optional string provider = 2;
@@ -778,6 +1199,8 @@ message SetWakeRequest {
 }
 
 message SetWakeResponse {
+  // Engine in force after the change
   string provider = 1;
+  // Wake phrase in force after the change
   string phrase = 2;
 }

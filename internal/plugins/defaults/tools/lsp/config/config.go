@@ -40,7 +40,7 @@ const (
 	Disabled    = "disabled"
 )
 
-// Server status strings shared across UI, CLI, and API responses.
+// Server status strings every answer about a language server uses.
 const (
 	Running      = "Running"
 	Installed    = "Installed"

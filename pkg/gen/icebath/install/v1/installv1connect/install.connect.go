@@ -45,58 +45,66 @@ const (
 var (
 	daemonServiceReportSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_install_v1_install_proto.Services().ByName("DaemonService").Methods().ByName("Report"),
-			Procedure:  DaemonServiceReportProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_install_v1_install_proto.Services().ByName("DaemonService").Methods().ByName("Report"),
+			Procedure:        DaemonServiceReportProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	daemonServiceInstallSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_install_v1_install_proto.Services().ByName("DaemonService").Methods().ByName("Install"),
-			Procedure:  DaemonServiceInstallProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_install_v1_install_proto.Services().ByName("DaemonService").Methods().ByName("Install"),
+			Procedure:        DaemonServiceInstallProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	daemonServiceRemoveSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_install_v1_install_proto.Services().ByName("DaemonService").Methods().ByName("Remove"),
-			Procedure:  DaemonServiceRemoveProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_install_v1_install_proto.Services().ByName("DaemonService").Methods().ByName("Remove"),
+			Procedure:        DaemonServiceRemoveProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	daemonServiceStartSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_install_v1_install_proto.Services().ByName("DaemonService").Methods().ByName("Start"),
-			Procedure:  DaemonServiceStartProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_install_v1_install_proto.Services().ByName("DaemonService").Methods().ByName("Start"),
+			Procedure:        DaemonServiceStartProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	daemonServiceStopSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_install_v1_install_proto.Services().ByName("DaemonService").Methods().ByName("Stop"),
-			Procedure:  DaemonServiceStopProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_install_v1_install_proto.Services().ByName("DaemonService").Methods().ByName("Stop"),
+			Procedure:        DaemonServiceStopProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	daemonServiceRestartSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_install_v1_install_proto.Services().ByName("DaemonService").Methods().ByName("Restart"),
-			Procedure:  DaemonServiceRestartProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_install_v1_install_proto.Services().ByName("DaemonService").Methods().ByName("Restart"),
+			Procedure:        DaemonServiceRestartProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	daemonServicePurposesSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_install_v1_install_proto.Services().ByName("DaemonService").Methods().ByName("Purposes"),
-			Procedure:  DaemonServicePurposesProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_install_v1_install_proto.Services().ByName("DaemonService").Methods().ByName("Purposes"),
+			Procedure:        DaemonServicePurposesProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	daemonServiceTicketSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_install_v1_install_proto.Services().ByName("DaemonService").Methods().ByName("Ticket"),
-			Procedure:  DaemonServiceTicketProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_install_v1_install_proto.Services().ByName("DaemonService").Methods().ByName("Ticket"),
+			Procedure:        DaemonServiceTicketProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 )
@@ -107,17 +115,20 @@ type DaemonServiceClient interface {
 	Report(context.Context, *v1.ReportRequest) (*v1.ReportResponse, error)
 	// Writes the service definition for this settings folder, turns it on at sign-in, and starts it when asked.
 	Install(context.Context, *v1.InstallRequest) (*v1.InstallResponse, error)
-	// Stops the background service and removes the definition icebath wrote.
+	// Stops the background service and removes the definition icebath wrote. A request sent again with the same request_id gets the first
+	// answer and does nothing twice, also from the server that takes the settings folder over after this one stopped.
 	Remove(context.Context, *v1.RemoveRequest) (*v1.RemoveResponse, error)
 	// Asks the service manager to start the installed background service.
 	Start(context.Context, *v1.StartRequest) (*v1.StartResponse, error)
 	// Asks the service manager to stop the background service.
 	Stop(context.Context, *v1.StopRequest) (*v1.StopResponse, error)
-	// Asks the service manager to stop the background service and start it again.
+	// Asks the service manager to stop the background service and start it again. A request sent again with the same request_id gets the
+	// first answer and does nothing twice, also from the server that takes the settings folder over after the restart.
 	Restart(context.Context, *v1.RestartRequest) (*v1.RestartResponse, error)
 	// Lists the ticket purposes this server mints and how long a ticket lives.
 	Purposes(context.Context, *v1.PurposesRequest) (*v1.PurposesResponse, error)
-	// Mints one single-use ticket for a purpose.
+	// Mints one single-use ticket for a purpose. A request sent again with the same request_id gets the first answer and does nothing
+	// twice.
 	Ticket(context.Context, *v1.TicketRequest) (*v1.TicketResponse, error)
 }
 
@@ -133,17 +144,20 @@ type DaemonServiceHandler interface {
 	Report(context.Context, *v1.ReportRequest) (*v1.ReportResponse, error)
 	// Writes the service definition for this settings folder, turns it on at sign-in, and starts it when asked.
 	Install(context.Context, *v1.InstallRequest) (*v1.InstallResponse, error)
-	// Stops the background service and removes the definition icebath wrote.
+	// Stops the background service and removes the definition icebath wrote. A request sent again with the same request_id gets the first
+	// answer and does nothing twice, also from the server that takes the settings folder over after this one stopped.
 	Remove(context.Context, *v1.RemoveRequest) (*v1.RemoveResponse, error)
 	// Asks the service manager to start the installed background service.
 	Start(context.Context, *v1.StartRequest) (*v1.StartResponse, error)
 	// Asks the service manager to stop the background service.
 	Stop(context.Context, *v1.StopRequest) (*v1.StopResponse, error)
-	// Asks the service manager to stop the background service and start it again.
+	// Asks the service manager to stop the background service and start it again. A request sent again with the same request_id gets the
+	// first answer and does nothing twice, also from the server that takes the settings folder over after the restart.
 	Restart(context.Context, *v1.RestartRequest) (*v1.RestartResponse, error)
 	// Lists the ticket purposes this server mints and how long a ticket lives.
 	Purposes(context.Context, *v1.PurposesRequest) (*v1.PurposesResponse, error)
-	// Mints one single-use ticket for a purpose.
+	// Mints one single-use ticket for a purpose. A request sent again with the same request_id gets the first answer and does nothing
+	// twice.
 	Ticket(context.Context, *v1.TicketRequest) (*v1.TicketResponse, error)
 }
 

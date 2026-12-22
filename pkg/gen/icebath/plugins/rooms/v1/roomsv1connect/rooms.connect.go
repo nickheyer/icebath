@@ -42,8 +42,12 @@ const (
 	RoomsServiceSendProcedure = "/icebath.plugins.rooms.v1.RoomsService/Send"
 	// RoomsServiceUploadProcedure is the procedure name of the RoomsService's Upload RPC.
 	RoomsServiceUploadProcedure = "/icebath.plugins.rooms.v1.RoomsService/Upload"
+	// RoomsServiceWithdrawProcedure is the procedure name of the RoomsService's Withdraw RPC.
+	RoomsServiceWithdrawProcedure = "/icebath.plugins.rooms.v1.RoomsService/Withdraw"
 	// RoomsServiceDownloadProcedure is the procedure name of the RoomsService's Download RPC.
 	RoomsServiceDownloadProcedure = "/icebath.plugins.rooms.v1.RoomsService/Download"
+	// RoomsServiceFilesProcedure is the procedure name of the RoomsService's Files RPC.
+	RoomsServiceFilesProcedure = "/icebath.plugins.rooms.v1.RoomsService/Files"
 	// RoomsServiceStopProcedure is the procedure name of the RoomsService's Stop RPC.
 	RoomsServiceStopProcedure = "/icebath.plugins.rooms.v1.RoomsService/Stop"
 	// RoomsServiceContinueProcedure is the procedure name of the RoomsService's Continue RPC.
@@ -78,256 +82,337 @@ const (
 	RoomsServiceDemoteProcedure = "/icebath.plugins.rooms.v1.RoomsService/Demote"
 	// RoomsServiceWatchProcedure is the procedure name of the RoomsService's Watch RPC.
 	RoomsServiceWatchProcedure = "/icebath.plugins.rooms.v1.RoomsService/Watch"
+	// RoomsServiceFollowProcedure is the procedure name of the RoomsService's Follow RPC.
+	RoomsServiceFollowProcedure = "/icebath.plugins.rooms.v1.RoomsService/Follow"
 )
 
 var (
 	roomsServiceCapabilitiesSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_rooms_v1_rooms_proto.Services().ByName("RoomsService").Methods().ByName("Capabilities"),
-			Procedure:  RoomsServiceCapabilitiesProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_rooms_v1_rooms_proto.Services().ByName("RoomsService").Methods().ByName("Capabilities"),
+			Procedure:        RoomsServiceCapabilitiesProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	roomsServiceListSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_rooms_v1_rooms_proto.Services().ByName("RoomsService").Methods().ByName("List"),
-			Procedure:  RoomsServiceListProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_rooms_v1_rooms_proto.Services().ByName("RoomsService").Methods().ByName("List"),
+			Procedure:        RoomsServiceListProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	roomsServiceStateSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_rooms_v1_rooms_proto.Services().ByName("RoomsService").Methods().ByName("State"),
-			Procedure:  RoomsServiceStateProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_rooms_v1_rooms_proto.Services().ByName("RoomsService").Methods().ByName("State"),
+			Procedure:        RoomsServiceStateProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	roomsServiceLogSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_rooms_v1_rooms_proto.Services().ByName("RoomsService").Methods().ByName("Log"),
-			Procedure:  RoomsServiceLogProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_rooms_v1_rooms_proto.Services().ByName("RoomsService").Methods().ByName("Log"),
+			Procedure:        RoomsServiceLogProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	roomsServiceCreateSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_rooms_v1_rooms_proto.Services().ByName("RoomsService").Methods().ByName("Create"),
-			Procedure:  RoomsServiceCreateProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_rooms_v1_rooms_proto.Services().ByName("RoomsService").Methods().ByName("Create"),
+			Procedure:        RoomsServiceCreateProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	roomsServiceRenameSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_rooms_v1_rooms_proto.Services().ByName("RoomsService").Methods().ByName("Rename"),
-			Procedure:  RoomsServiceRenameProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_rooms_v1_rooms_proto.Services().ByName("RoomsService").Methods().ByName("Rename"),
+			Procedure:        RoomsServiceRenameProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	roomsServiceDisbandSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_rooms_v1_rooms_proto.Services().ByName("RoomsService").Methods().ByName("Disband"),
-			Procedure:  RoomsServiceDisbandProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_rooms_v1_rooms_proto.Services().ByName("RoomsService").Methods().ByName("Disband"),
+			Procedure:        RoomsServiceDisbandProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	roomsServiceSendSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_rooms_v1_rooms_proto.Services().ByName("RoomsService").Methods().ByName("Send"),
-			Procedure:  RoomsServiceSendProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_rooms_v1_rooms_proto.Services().ByName("RoomsService").Methods().ByName("Send"),
+			Procedure:        RoomsServiceSendProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	roomsServiceUploadSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_rooms_v1_rooms_proto.Services().ByName("RoomsService").Methods().ByName("Upload"),
-			Procedure:  RoomsServiceUploadProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_rooms_v1_rooms_proto.Services().ByName("RoomsService").Methods().ByName("Upload"),
+			Procedure:        RoomsServiceUploadProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
+		}
+	})
+	roomsServiceWithdrawSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_rooms_v1_rooms_proto.Services().ByName("RoomsService").Methods().ByName("Withdraw"),
+			Procedure:        RoomsServiceWithdrawProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	roomsServiceDownloadSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_rooms_v1_rooms_proto.Services().ByName("RoomsService").Methods().ByName("Download"),
-			Procedure:  RoomsServiceDownloadProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_rooms_v1_rooms_proto.Services().ByName("RoomsService").Methods().ByName("Download"),
+			Procedure:        RoomsServiceDownloadProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
+		}
+	})
+	roomsServiceFilesSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_rooms_v1_rooms_proto.Services().ByName("RoomsService").Methods().ByName("Files"),
+			Procedure:        RoomsServiceFilesProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	roomsServiceStopSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_rooms_v1_rooms_proto.Services().ByName("RoomsService").Methods().ByName("Stop"),
-			Procedure:  RoomsServiceStopProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_rooms_v1_rooms_proto.Services().ByName("RoomsService").Methods().ByName("Stop"),
+			Procedure:        RoomsServiceStopProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	roomsServiceContinueSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_rooms_v1_rooms_proto.Services().ByName("RoomsService").Methods().ByName("Continue"),
-			Procedure:  RoomsServiceContinueProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_rooms_v1_rooms_proto.Services().ByName("RoomsService").Methods().ByName("Continue"),
+			Procedure:        RoomsServiceContinueProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	roomsServiceRetrySpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_rooms_v1_rooms_proto.Services().ByName("RoomsService").Methods().ByName("Retry"),
-			Procedure:  RoomsServiceRetryProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_rooms_v1_rooms_proto.Services().ByName("RoomsService").Methods().ByName("Retry"),
+			Procedure:        RoomsServiceRetryProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	roomsServiceDiscardSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_rooms_v1_rooms_proto.Services().ByName("RoomsService").Methods().ByName("Discard"),
-			Procedure:  RoomsServiceDiscardProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_rooms_v1_rooms_proto.Services().ByName("RoomsService").Methods().ByName("Discard"),
+			Procedure:        RoomsServiceDiscardProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	roomsServiceApproveSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_rooms_v1_rooms_proto.Services().ByName("RoomsService").Methods().ByName("Approve"),
-			Procedure:  RoomsServiceApproveProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_rooms_v1_rooms_proto.Services().ByName("RoomsService").Methods().ByName("Approve"),
+			Procedure:        RoomsServiceApproveProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	roomsServiceCommandSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_rooms_v1_rooms_proto.Services().ByName("RoomsService").Methods().ByName("Command"),
-			Procedure:  RoomsServiceCommandProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_rooms_v1_rooms_proto.Services().ByName("RoomsService").Methods().ByName("Command"),
+			Procedure:        RoomsServiceCommandProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	roomsServicePeersSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_rooms_v1_rooms_proto.Services().ByName("RoomsService").Methods().ByName("Peers"),
-			Procedure:  RoomsServicePeersProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_rooms_v1_rooms_proto.Services().ByName("RoomsService").Methods().ByName("Peers"),
+			Procedure:        RoomsServicePeersProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	roomsServiceShareSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_rooms_v1_rooms_proto.Services().ByName("RoomsService").Methods().ByName("Share"),
-			Procedure:  RoomsServiceShareProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_rooms_v1_rooms_proto.Services().ByName("RoomsService").Methods().ByName("Share"),
+			Procedure:        RoomsServiceShareProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	roomsServiceUnshareSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_rooms_v1_rooms_proto.Services().ByName("RoomsService").Methods().ByName("Unshare"),
-			Procedure:  RoomsServiceUnshareProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_rooms_v1_rooms_proto.Services().ByName("RoomsService").Methods().ByName("Unshare"),
+			Procedure:        RoomsServiceUnshareProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	roomsServiceReplicaStateSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_rooms_v1_rooms_proto.Services().ByName("RoomsService").Methods().ByName("ReplicaState"),
-			Procedure:  RoomsServiceReplicaStateProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_rooms_v1_rooms_proto.Services().ByName("RoomsService").Methods().ByName("ReplicaState"),
+			Procedure:        RoomsServiceReplicaStateProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	roomsServicePromoteSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_rooms_v1_rooms_proto.Services().ByName("RoomsService").Methods().ByName("Promote"),
-			Procedure:  RoomsServicePromoteProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_rooms_v1_rooms_proto.Services().ByName("RoomsService").Methods().ByName("Promote"),
+			Procedure:        RoomsServicePromoteProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	roomsServiceWorkSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_rooms_v1_rooms_proto.Services().ByName("RoomsService").Methods().ByName("Work"),
-			Procedure:  RoomsServiceWorkProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_rooms_v1_rooms_proto.Services().ByName("RoomsService").Methods().ByName("Work"),
+			Procedure:        RoomsServiceWorkProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	roomsServiceSettingsSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_rooms_v1_rooms_proto.Services().ByName("RoomsService").Methods().ByName("Settings"),
-			Procedure:  RoomsServiceSettingsProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_rooms_v1_rooms_proto.Services().ByName("RoomsService").Methods().ByName("Settings"),
+			Procedure:        RoomsServiceSettingsProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	roomsServiceConfigureSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_rooms_v1_rooms_proto.Services().ByName("RoomsService").Methods().ByName("Configure"),
-			Procedure:  RoomsServiceConfigureProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_rooms_v1_rooms_proto.Services().ByName("RoomsService").Methods().ByName("Configure"),
+			Procedure:        RoomsServiceConfigureProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	roomsServiceEditMembersSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_rooms_v1_rooms_proto.Services().ByName("RoomsService").Methods().ByName("EditMembers"),
-			Procedure:  RoomsServiceEditMembersProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_rooms_v1_rooms_proto.Services().ByName("RoomsService").Methods().ByName("EditMembers"),
+			Procedure:        RoomsServiceEditMembersProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	roomsServiceDemoteSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_rooms_v1_rooms_proto.Services().ByName("RoomsService").Methods().ByName("Demote"),
-			Procedure:  RoomsServiceDemoteProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_rooms_v1_rooms_proto.Services().ByName("RoomsService").Methods().ByName("Demote"),
+			Procedure:        RoomsServiceDemoteProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	roomsServiceWatchSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeServer,
-			Schema:     v1.File_icebath_plugins_rooms_v1_rooms_proto.Services().ByName("RoomsService").Methods().ByName("Watch"),
-			Procedure:  RoomsServiceWatchProcedure,
+			StreamType:       connect.StreamTypeServer,
+			Schema:           v1.File_icebath_plugins_rooms_v1_rooms_proto.Services().ByName("RoomsService").Methods().ByName("Watch"),
+			Procedure:        RoomsServiceWatchProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
+		}
+	})
+	roomsServiceFollowSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeServer,
+			Schema:           v1.File_icebath_plugins_rooms_v1_rooms_proto.Services().ByName("RoomsService").Methods().ByName("Follow"),
+			Procedure:        RoomsServiceFollowProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 )
 
 // RoomsServiceClient is a client for the icebath.plugins.rooms.v1.RoomsService service.
 type RoomsServiceClient interface {
-	// Returns local room limits, discussion settings, and eligible member profiles.
+	// Returns the room limits, the handle grammar, the discussion settings, and the local profiles for new room seats.
 	Capabilities(context.Context, *v1.CapabilitiesRequest) (*v1.CapabilitiesResponse, error)
-	// Lists rooms ordered by most recently updated, with summary status.
+	// Lists rooms with summary status. Live rooms hosted here come first, then live rooms copied from other icebaths, then disbanded rooms
+	// when asked for. Each group is ordered by latest change, newest first.
 	List(context.Context, *v1.ListRequest) (*v1.ListResponse, error)
-	// Returns full room state including members, active tasks, pending replies, and approval prompts.
+	// Returns the full room state: members, replies, approval prompts, pending items, pause, shares, replica sync, and settings.
 	State(context.Context, *v1.StateRequest) (*v1.StateResponse, error)
-	// Lists room log events chronologically after a cursor, or returns the newest page.
+	// Lists room log events in sequence order after a cursor, or the newest page. A client reads earlier history with Log, and Follow
+	// streams everything from a cursor onward.
 	Log(context.Context, *v1.LogRequest) (*v1.LogResponse, error)
-	// Creates a room with local or remote members, or returns the existing room when idempotency matches.
+	// Creates a room with local or remote members, or returns the room created earlier under the same ID.
 	Create(context.Context, *v1.CreateRequest) (*v1.CreateResponse, error)
-	// Updates a room's display name.
+	// Renames a room. A copied room queues the rename for its host.
 	Rename(context.Context, *v1.RenameRequest) (*v1.RenameResponse, error)
-	// Permanently disbands a room, stopping active work while retaining its log temporarily.
+	// Disbands a room for good. It stops room work, ends member sessions, and keeps the room log readable for a while. Disbanding a
+	// disbanded room answers with existed set.
 	Disband(context.Context, *v1.DisbandRequest) (*v1.DisbandResponse, error)
-	// Posts a user message to start a discussion among room members.
+	// Posts a user message with files uploaded earlier, for room members to answer.
 	Send(context.Context, *v1.SendRequest) (*v1.SendResponse, error)
-	// Uploads a file attachment for use in a subsequent room message.
+	// Stores a file in a room for a later message. The server checks the file size against the per-file limit and the room limits for
+	// pending uploads. It takes the media type from the content and keeps only the last path element in the name, with control and format
+	// characters replaced. The file lands under an ID the server picks and never under its name.
 	Upload(context.Context, *v1.UploadRequest) (*v1.UploadResponse, error)
-	// Downloads the binary contents of a message attachment.
+	// Deletes a pending upload that no message carries yet, which frees room space for pending uploads. Withdrawing an upload already gone
+	// answers with existed unset.
+	Withdraw(context.Context, *v1.WithdrawRequest) (*v1.WithdrawResponse, error)
+	// Returns the bytes of a file carried by a room message. A copied room without the bytes asks its host for them once and answers
+	// NotFound until they arrive.
 	Download(context.Context, *v1.DownloadRequest) (*v1.DownloadResponse, error)
-	// Stops all running and queued replies and ends active discussions in the room.
+	// Lists files carried by room messages and replies, newest first, each with its sender, its event and the event time.
+	Files(context.Context, *v1.FilesRequest) (*v1.FilesResponse, error)
+	// Stops every running and queued reply and ends active room discussions.
 	Stop(context.Context, *v1.StopRequest) (*v1.StopResponse, error)
-	// Extends a discussion that paused at the round or message limit.
+	// Continues a discussion that paused at its round or reply limit for another batch. A request sent again with the same request_id gets
+	// the first answer and does nothing twice.
 	Continue(context.Context, *v1.ContinueRequest) (*v1.ContinueResponse, error)
-	// Retries a deferred reply or a stalled room preparation step.
+	// Retries a deferred reply or a stalled room preparation step. A request sent again with the same request_id gets the first answer and
+	// does nothing twice.
 	Retry(context.Context, *v1.RetryRequest) (*v1.RetryResponse, error)
-	// Discards a deferred or indeterminate reply so the discussion can proceed.
+	// Discards a deferred reply or a reply with an unknown outcome, and the discussion continues without it. A request sent again with the
+	// same request_id gets the first answer and does nothing twice.
 	Discard(context.Context, *v1.DiscardRequest) (*v1.DiscardResponse, error)
-	// Submits a user decision for a pending member approval request.
+	// Answers a pending member approval prompt. A request sent again with the same request_id gets the first answer and does nothing twice.
 	Approve(context.Context, *v1.ApproveRequest) (*v1.ApproveResponse, error)
-	// Executes a /rooms CLI subcommand and returns its output.
+	// Runs a /rooms slash command and returns its output. A request sent again with the same request_id gets the first answer and does
+	// nothing twice.
 	Command(context.Context, *v1.CommandRequest) (*v1.CommandResponse, error)
-	// Lists peers eligible for room sharing/membership and current shares for a room.
+	// Lists peers available for room sharing and remote members, and the current shares of a room.
 	Peers(context.Context, *v1.PeersRequest) (*v1.PeersResponse, error)
-	// Shares a locally hosted room with a peer replica.
+	// Shares a room hosted here with a peer, which keeps a synced copy for its users. Sharing again returns the existing share.
 	Share(context.Context, *v1.ShareRequest) (*v1.ShareResponse, error)
-	// Revokes room sharing with a peer so its replica is removed on the next sync.
+	// Stops sharing a room with a peer, and the peer removes its copy on the next sync. A request sent again with the same request_id gets
+	// the first answer and does nothing twice.
 	Unshare(context.Context, *v1.UnshareRequest) (*v1.UnshareResponse, error)
-	// Returns sync state, queued changes, and rejected mutations for a local replica.
+	// Returns sync state, queued changes, and refused changes for a copied room.
 	ReplicaState(context.Context, *v1.ReplicaStateRequest) (*v1.ReplicaStateResponse, error)
-	// Promotes a local replica to become the authoritative host at the next epoch.
+	// Makes this icebath the host of a copied room, at the next epoch. A request sent again with the same request_id gets the first answer
+	// and does nothing twice.
 	Promote(context.Context, *v1.PromoteRequest) (*v1.PromoteResponse, error)
-	// Returns the room's authority history and last reported host execution state.
+	// Returns the hosting history of a room and the work each host reported last.
 	Work(context.Context, *v1.WorkRequest) (*v1.WorkResponse, error)
-	// Returns the room's purpose, shared notes, routing policy, and lead member.
+	// Returns the purpose, shared notes, routing, and lead member of a room.
 	Settings(context.Context, *v1.SettingsRequest) (*v1.SettingsResponse, error)
-	// Updates room settings on the host starting from the next message; unset routing or lead fields remain unchanged.
+	// Changes room settings, starting with the next message. Routing and lead left unset keep their values.
 	Configure(context.Context, *v1.ConfigureRequest) (*v1.ConfigureResponse, error)
-	// Replaces the member list of a locally hosted room while idle.
+	// Replaces the members of an idle room hosted here.
 	EditMembers(context.Context, *v1.EditMembersRequest) (*v1.EditMembersResponse, error)
-	// Hands a locally hosted room to another icebath observed hosting it at a newer epoch, so nothing more commits here.
+	// Yields a room hosted here to another icebath seen hosting it at a newer epoch, and nothing more commits here.
 	Demote(context.Context, *v1.DemoteRequest) (*v1.DemoteResponse, error)
-	// Streams a notice whenever a watched room's log, revision, or live work changes.
+	// Streams the summary of every room the caller can list. The first message lists them all and sets snapshot_end. After it, each message
+	// lists the rooms with a changed summary, and a room that stops being readable here comes once with gone set. A room list stays current
+	// without polling.
 	Watch(context.Context, *v1.WatchRequest) (RoomsServiceWatchClientStream, error)
+	// Streams one room from a snapshot onward. The snapshot is the room state, the room log after the request cursor, and the pending
+	// uploads, closed by a message with snapshot_end set. After the snapshot, every change goes out when it happens. The state comes again
+	// when anything in it changed: members and member links, replies and their running tools, approvals, pending items, pause, shares,
+	// replica sync, or settings. Each new log event comes once, in sequence order, with no gap. The pending uploads come again when they
+	// changed. A client that reconnects sends the sequence number of its last event and gets every later event. The stream ends with a
+	// message that sets gone when the room stops being readable here. A client that resumes from its cursor after the room stopped being
+	// readable gets that last message alone, with the same words, while this icebath still records why: a disbanded room with an expired
+	// log, a copy this icebath removed, or a room the caller cannot act for. A room ID with no record is not found.
+	Follow(context.Context, *v1.FollowRequest) (RoomsServiceFollowClientStream, error)
 }
 
 // NewRoomsServiceClient constructs a client for the icebath.plugins.rooms.v1.RoomsService service.
@@ -356,62 +441,110 @@ func (s RoomsServiceWatchClientStream) Close() error {
 	return s.stream.Close()
 }
 
+// RoomsServiceFollowClientStream is the client stream for the RoomsService's Follow RPC.
+type RoomsServiceFollowClientStream struct {
+	stream connect.ClientStream
+}
+
+// Receive returns the next response message from the server.
+func (s RoomsServiceFollowClientStream) Receive() (*v1.FollowResponse, error) {
+	var res v1.FollowResponse
+	if err := s.stream.Receive(&res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+// Close releases the stream's resources. It is idempotent and is typically deferred to clean up a
+// stream abandoned before io.EOF.
+func (s RoomsServiceFollowClientStream) Close() error {
+	return s.stream.Close()
+}
+
 // RoomsServiceHandler is an implementation of the icebath.plugins.rooms.v1.RoomsService service.
 type RoomsServiceHandler interface {
-	// Returns local room limits, discussion settings, and eligible member profiles.
+	// Returns the room limits, the handle grammar, the discussion settings, and the local profiles for new room seats.
 	Capabilities(context.Context, *v1.CapabilitiesRequest) (*v1.CapabilitiesResponse, error)
-	// Lists rooms ordered by most recently updated, with summary status.
+	// Lists rooms with summary status. Live rooms hosted here come first, then live rooms copied from other icebaths, then disbanded rooms
+	// when asked for. Each group is ordered by latest change, newest first.
 	List(context.Context, *v1.ListRequest) (*v1.ListResponse, error)
-	// Returns full room state including members, active tasks, pending replies, and approval prompts.
+	// Returns the full room state: members, replies, approval prompts, pending items, pause, shares, replica sync, and settings.
 	State(context.Context, *v1.StateRequest) (*v1.StateResponse, error)
-	// Lists room log events chronologically after a cursor, or returns the newest page.
+	// Lists room log events in sequence order after a cursor, or the newest page. A client reads earlier history with Log, and Follow
+	// streams everything from a cursor onward.
 	Log(context.Context, *v1.LogRequest) (*v1.LogResponse, error)
-	// Creates a room with local or remote members, or returns the existing room when idempotency matches.
+	// Creates a room with local or remote members, or returns the room created earlier under the same ID.
 	Create(context.Context, *v1.CreateRequest) (*v1.CreateResponse, error)
-	// Updates a room's display name.
+	// Renames a room. A copied room queues the rename for its host.
 	Rename(context.Context, *v1.RenameRequest) (*v1.RenameResponse, error)
-	// Permanently disbands a room, stopping active work while retaining its log temporarily.
+	// Disbands a room for good. It stops room work, ends member sessions, and keeps the room log readable for a while. Disbanding a
+	// disbanded room answers with existed set.
 	Disband(context.Context, *v1.DisbandRequest) (*v1.DisbandResponse, error)
-	// Posts a user message to start a discussion among room members.
+	// Posts a user message with files uploaded earlier, for room members to answer.
 	Send(context.Context, *v1.SendRequest) (*v1.SendResponse, error)
-	// Uploads a file attachment for use in a subsequent room message.
+	// Stores a file in a room for a later message. The server checks the file size against the per-file limit and the room limits for
+	// pending uploads. It takes the media type from the content and keeps only the last path element in the name, with control and format
+	// characters replaced. The file lands under an ID the server picks and never under its name.
 	Upload(context.Context, *v1.UploadRequest) (*v1.UploadResponse, error)
-	// Downloads the binary contents of a message attachment.
+	// Deletes a pending upload that no message carries yet, which frees room space for pending uploads. Withdrawing an upload already gone
+	// answers with existed unset.
+	Withdraw(context.Context, *v1.WithdrawRequest) (*v1.WithdrawResponse, error)
+	// Returns the bytes of a file carried by a room message. A copied room without the bytes asks its host for them once and answers
+	// NotFound until they arrive.
 	Download(context.Context, *v1.DownloadRequest) (*v1.DownloadResponse, error)
-	// Stops all running and queued replies and ends active discussions in the room.
+	// Lists files carried by room messages and replies, newest first, each with its sender, its event and the event time.
+	Files(context.Context, *v1.FilesRequest) (*v1.FilesResponse, error)
+	// Stops every running and queued reply and ends active room discussions.
 	Stop(context.Context, *v1.StopRequest) (*v1.StopResponse, error)
-	// Extends a discussion that paused at the round or message limit.
+	// Continues a discussion that paused at its round or reply limit for another batch. A request sent again with the same request_id gets
+	// the first answer and does nothing twice.
 	Continue(context.Context, *v1.ContinueRequest) (*v1.ContinueResponse, error)
-	// Retries a deferred reply or a stalled room preparation step.
+	// Retries a deferred reply or a stalled room preparation step. A request sent again with the same request_id gets the first answer and
+	// does nothing twice.
 	Retry(context.Context, *v1.RetryRequest) (*v1.RetryResponse, error)
-	// Discards a deferred or indeterminate reply so the discussion can proceed.
+	// Discards a deferred reply or a reply with an unknown outcome, and the discussion continues without it. A request sent again with the
+	// same request_id gets the first answer and does nothing twice.
 	Discard(context.Context, *v1.DiscardRequest) (*v1.DiscardResponse, error)
-	// Submits a user decision for a pending member approval request.
+	// Answers a pending member approval prompt. A request sent again with the same request_id gets the first answer and does nothing twice.
 	Approve(context.Context, *v1.ApproveRequest) (*v1.ApproveResponse, error)
-	// Executes a /rooms CLI subcommand and returns its output.
+	// Runs a /rooms slash command and returns its output. A request sent again with the same request_id gets the first answer and does
+	// nothing twice.
 	Command(context.Context, *v1.CommandRequest) (*v1.CommandResponse, error)
-	// Lists peers eligible for room sharing/membership and current shares for a room.
+	// Lists peers available for room sharing and remote members, and the current shares of a room.
 	Peers(context.Context, *v1.PeersRequest) (*v1.PeersResponse, error)
-	// Shares a locally hosted room with a peer replica.
+	// Shares a room hosted here with a peer, which keeps a synced copy for its users. Sharing again returns the existing share.
 	Share(context.Context, *v1.ShareRequest) (*v1.ShareResponse, error)
-	// Revokes room sharing with a peer so its replica is removed on the next sync.
+	// Stops sharing a room with a peer, and the peer removes its copy on the next sync. A request sent again with the same request_id gets
+	// the first answer and does nothing twice.
 	Unshare(context.Context, *v1.UnshareRequest) (*v1.UnshareResponse, error)
-	// Returns sync state, queued changes, and rejected mutations for a local replica.
+	// Returns sync state, queued changes, and refused changes for a copied room.
 	ReplicaState(context.Context, *v1.ReplicaStateRequest) (*v1.ReplicaStateResponse, error)
-	// Promotes a local replica to become the authoritative host at the next epoch.
+	// Makes this icebath the host of a copied room, at the next epoch. A request sent again with the same request_id gets the first answer
+	// and does nothing twice.
 	Promote(context.Context, *v1.PromoteRequest) (*v1.PromoteResponse, error)
-	// Returns the room's authority history and last reported host execution state.
+	// Returns the hosting history of a room and the work each host reported last.
 	Work(context.Context, *v1.WorkRequest) (*v1.WorkResponse, error)
-	// Returns the room's purpose, shared notes, routing policy, and lead member.
+	// Returns the purpose, shared notes, routing, and lead member of a room.
 	Settings(context.Context, *v1.SettingsRequest) (*v1.SettingsResponse, error)
-	// Updates room settings on the host starting from the next message; unset routing or lead fields remain unchanged.
+	// Changes room settings, starting with the next message. Routing and lead left unset keep their values.
 	Configure(context.Context, *v1.ConfigureRequest) (*v1.ConfigureResponse, error)
-	// Replaces the member list of a locally hosted room while idle.
+	// Replaces the members of an idle room hosted here.
 	EditMembers(context.Context, *v1.EditMembersRequest) (*v1.EditMembersResponse, error)
-	// Hands a locally hosted room to another icebath observed hosting it at a newer epoch, so nothing more commits here.
+	// Yields a room hosted here to another icebath seen hosting it at a newer epoch, and nothing more commits here.
 	Demote(context.Context, *v1.DemoteRequest) (*v1.DemoteResponse, error)
-	// Streams a notice whenever a watched room's log, revision, or live work changes.
+	// Streams the summary of every room the caller can list. The first message lists them all and sets snapshot_end. After it, each message
+	// lists the rooms with a changed summary, and a room that stops being readable here comes once with gone set. A room list stays current
+	// without polling.
 	Watch(context.Context, *v1.WatchRequest, RoomsServiceWatchServerStream) error
+	// Streams one room from a snapshot onward. The snapshot is the room state, the room log after the request cursor, and the pending
+	// uploads, closed by a message with snapshot_end set. After the snapshot, every change goes out when it happens. The state comes again
+	// when anything in it changed: members and member links, replies and their running tools, approvals, pending items, pause, shares,
+	// replica sync, or settings. Each new log event comes once, in sequence order, with no gap. The pending uploads come again when they
+	// changed. A client that reconnects sends the sequence number of its last event and gets every later event. The stream ends with a
+	// message that sets gone when the room stops being readable here. A client that resumes from its cursor after the room stopped being
+	// readable gets that last message alone, with the same words, while this icebath still records why: a disbanded room with an expired
+	// log, a copy this icebath removed, or a room the caller cannot act for. A room ID with no record is not found.
+	Follow(context.Context, *v1.FollowRequest, RoomsServiceFollowServerStream) error
 }
 
 // RegisterRoomsServiceHandler registers svc as the icebath.plugins.rooms.v1.RoomsService
@@ -428,7 +561,9 @@ func RegisterRoomsServiceHandler(server *connect.Server, svc RoomsServiceHandler
 		connect.Method{Spec: roomsServiceDisbandSpec(), Handler: adapter.disband},
 		connect.Method{Spec: roomsServiceSendSpec(), Handler: adapter.send},
 		connect.Method{Spec: roomsServiceUploadSpec(), Handler: adapter.upload},
+		connect.Method{Spec: roomsServiceWithdrawSpec(), Handler: adapter.withdraw},
 		connect.Method{Spec: roomsServiceDownloadSpec(), Handler: adapter.download},
+		connect.Method{Spec: roomsServiceFilesSpec(), Handler: adapter.files},
 		connect.Method{Spec: roomsServiceStopSpec(), Handler: adapter.stop},
 		connect.Method{Spec: roomsServiceContinueSpec(), Handler: adapter._continue},
 		connect.Method{Spec: roomsServiceRetrySpec(), Handler: adapter.retry},
@@ -446,6 +581,7 @@ func RegisterRoomsServiceHandler(server *connect.Server, svc RoomsServiceHandler
 		connect.Method{Spec: roomsServiceEditMembersSpec(), Handler: adapter.editMembers},
 		connect.Method{Spec: roomsServiceDemoteSpec(), Handler: adapter.demote},
 		connect.Method{Spec: roomsServiceWatchSpec(), Handler: adapter.watch},
+		connect.Method{Spec: roomsServiceFollowSpec(), Handler: adapter.follow},
 	)
 }
 
@@ -461,6 +597,21 @@ func (s RoomsServiceWatchServerStream) SendHeaders() error {
 
 // Send sends a response message to the client.
 func (s RoomsServiceWatchServerStream) Send(res *v1.WatchResponse) error {
+	return s.stream.Send(res)
+}
+
+// RoomsServiceFollowServerStream is the server stream for the RoomsService's Follow RPC.
+type RoomsServiceFollowServerStream struct {
+	stream connect.ServerStream
+}
+
+// SendHeaders flushes the response headers without a message. The first Send does this implicitly.
+func (s RoomsServiceFollowServerStream) SendHeaders() error {
+	return s.stream.SendHeaders()
+}
+
+// Send sends a response message to the client.
+func (s RoomsServiceFollowServerStream) Send(res *v1.FollowResponse) error {
 	return s.stream.Send(res)
 }
 
@@ -503,8 +654,16 @@ func (UnimplementedRoomsServiceHandler) Upload(context.Context, *v1.UploadReques
 	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.rooms.v1.RoomsService.Upload is not implemented")
 }
 
+func (UnimplementedRoomsServiceHandler) Withdraw(context.Context, *v1.WithdrawRequest) (*v1.WithdrawResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.rooms.v1.RoomsService.Withdraw is not implemented")
+}
+
 func (UnimplementedRoomsServiceHandler) Download(context.Context, *v1.DownloadRequest) (*v1.DownloadResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.rooms.v1.RoomsService.Download is not implemented")
+}
+
+func (UnimplementedRoomsServiceHandler) Files(context.Context, *v1.FilesRequest) (*v1.FilesResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.rooms.v1.RoomsService.Files is not implemented")
 }
 
 func (UnimplementedRoomsServiceHandler) Stop(context.Context, *v1.StopRequest) (*v1.StopResponse, error) {
@@ -573,6 +732,10 @@ func (UnimplementedRoomsServiceHandler) Demote(context.Context, *v1.DemoteReques
 
 func (UnimplementedRoomsServiceHandler) Watch(context.Context, *v1.WatchRequest, RoomsServiceWatchServerStream) error {
 	return connect.NewError(connect.CodeUnimplemented, "icebath.plugins.rooms.v1.RoomsService.Watch is not implemented")
+}
+
+func (UnimplementedRoomsServiceHandler) Follow(context.Context, *v1.FollowRequest, RoomsServiceFollowServerStream) error {
+	return connect.NewError(connect.CodeUnimplemented, "icebath.plugins.rooms.v1.RoomsService.Follow is not implemented")
 }
 
 type roomsServiceClient struct {
@@ -651,9 +814,25 @@ func (c *roomsServiceClient) Upload(ctx context.Context, req *v1.UploadRequest) 
 	return &res, nil
 }
 
+func (c *roomsServiceClient) Withdraw(ctx context.Context, req *v1.WithdrawRequest) (*v1.WithdrawResponse, error) {
+	var res v1.WithdrawResponse
+	if err := c.client.CallUnary(ctx, roomsServiceWithdrawSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
 func (c *roomsServiceClient) Download(ctx context.Context, req *v1.DownloadRequest) (*v1.DownloadResponse, error) {
 	var res v1.DownloadResponse
 	if err := c.client.CallUnary(ctx, roomsServiceDownloadSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *roomsServiceClient) Files(ctx context.Context, req *v1.FilesRequest) (*v1.FilesResponse, error) {
+	var res v1.FilesResponse
+	if err := c.client.CallUnary(ctx, roomsServiceFilesSpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
@@ -795,6 +974,14 @@ func (c *roomsServiceClient) Watch(ctx context.Context, req *v1.WatchRequest) (R
 	return RoomsServiceWatchClientStream{stream: stream}, nil
 }
 
+func (c *roomsServiceClient) Follow(ctx context.Context, req *v1.FollowRequest) (RoomsServiceFollowClientStream, error) {
+	stream, err := c.client.CallServerStream(ctx, roomsServiceFollowSpec(), req)
+	if err != nil {
+		return RoomsServiceFollowClientStream{}, err
+	}
+	return RoomsServiceFollowClientStream{stream: stream}, nil
+}
+
 type roomsServiceHandler struct{ svc RoomsServiceHandler }
 
 func (h roomsServiceHandler) capabilities(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
@@ -905,12 +1092,36 @@ func (h roomsServiceHandler) upload(ctx context.Context, _ connect.Spec, stream 
 	return stream.Send(res)
 }
 
+func (h roomsServiceHandler) withdraw(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.WithdrawRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Withdraw(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
 func (h roomsServiceHandler) download(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
 	var req v1.DownloadRequest
 	if err := stream.Receive(&req); err != nil {
 		return err
 	}
 	res, err := h.svc.Download(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h roomsServiceHandler) files(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.FilesRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Files(ctx, &req)
 	if err != nil {
 		return err
 	}
@@ -1115,4 +1326,12 @@ func (h roomsServiceHandler) watch(ctx context.Context, _ connect.Spec, stream c
 		return err
 	}
 	return h.svc.Watch(ctx, &req, RoomsServiceWatchServerStream{stream: stream})
+}
+
+func (h roomsServiceHandler) follow(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.FollowRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	return h.svc.Follow(ctx, &req, RoomsServiceFollowServerStream{stream: stream})
 }

@@ -12,7 +12,6 @@ import (
 
 	"github.com/nickheyer/icebath/v2/pkg/fence"
 	"github.com/nickheyer/icebath/v2/pkg/proc"
-	"github.com/nickheyer/icebath/v2/pkg/term"
 )
 
 // Windows tracks process trees (root PIDs from NewSession) keyed by root PID. Each is held by a job object, with an open handle on its
@@ -91,7 +90,7 @@ func adoptLocked(pid int) (*proc.Tree, error) {
 		return nil, ErrGone
 	}
 	t := &proc.Tree{Lasting: true}
-	if err := t.Adopt(pid, term.Descendants); err != nil {
+	if err := t.Adopt(pid, proc.Descendants); err != nil {
 		return nil, err
 	}
 	holdLocked(pid, t)

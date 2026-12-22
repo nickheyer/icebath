@@ -35,13 +35,8 @@ func Parse(source string, opts Options) (parsed *Template, err error) {
 	return &Template{nodes: nodes}, nil
 }
 
-// Render evaluates the template with vars (using Go values matching JSON types).
-func (t *Template) Render(vars map[string]any) (string, error) {
-	return t.render(vars, time.Now)
-}
-
-// render evaluates the template within a single-render resource budget, recovering limit errors and unexpected panics into returned
-// errors.
+// render evaluates the template with vars (using Go values matching JSON types) within a single-render resource budget, with now as the
+// clock of strftime_now, recovering limit errors and unexpected panics into returned errors.
 func (t *Template) render(vars map[string]any, now func() time.Time) (out string, err error) {
 	defer func() {
 		if failed := failure(recover()); failed != nil {

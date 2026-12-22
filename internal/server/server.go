@@ -89,14 +89,16 @@ type Server struct {
 	servicesOnce sync.Once
 	// Profile names with verified or initialized HTTP API keys in this process.
 	keys sync.Map
-	// Listening address and start timestamp. Empty when not serving.
-	mu    sync.Mutex
-	at    string
-	since time.Time
+	// Listening address, start timestamp and the password the listener accepts. Empty when not serving.
+	mu       sync.Mutex
+	at       string
+	since    time.Time
+	password string
 	// Container account switched to at startup, or zero if no switch occurred.
 	became Account
-	// OS resource limits applied at startup.
-	limits Limits
+	// OS resource limits applied at startup, and whether Limit ran to apply them.
+	limits  Limits
+	limited bool
 	// Language resolvers for window requests and HTTP API requests. Defaults to English when nil.
 	speak  func(profile, named string) *lang.Language
 	accept func(cfg *config.Config, accept string) *lang.Language
@@ -106,17 +108,38 @@ type Server struct {
 	tickets atomic.Pointer[Tickets]
 	// Extends systemd's start deadline from Boot until the server reports ready.
 	boot booting
-	// The stretch of this process hosting its settings folder for other terminals, nil while it hosts nothing.
+	// The address Embed named for the listeners of a server a program runs in its own process, empty for their defaults. Nil until
+	// Embed runs.
+	embed atomic.Pointer[string]
+	// The stretch of this process hosting its settings folder for the other clients of this computer, nil while it hosts nothing.
 	tenure atomic.Pointer[Tenure]
-	// The publication of this window's in-process server to the other terminals of its settings folder, nil unless a window hosts.
+	// The publication Host made of this embedded server to the other clients of its settings folder, nil while it publishes none.
 	hosted atomic.Pointer[Hosted]
-	// The window publication whose terminals share this window's sessions: the one hosted holds, or one a server took over that still
-	// serves the terminals attached to it. Nil when no window shares its sessions.
+	// The publication whose clients share this embedded server's sessions: the one hosted holds, or one an icebath server took the folder
+	// over from that still serves the clients attached to it. Nil when no publication shares its sessions.
 	sharing atomic.Pointer[Hosted]
+	// Set once Adopt made this process collect orphaned descendant processes, so End sweeps only what this server adopted.
+	adopted atomic.Bool
 	// Optional callback identifying agent-spawned processes running outside this process tree.
 	spawned atomic.Pointer[func(pid int) bool]
 	// Pending /confirm requests from unproven local callers.
 	confirms confirms
+	// Closed once Serve bound its listener (Listening). It is made the first time it is asked for, and closed once.
+	listening     chan struct{}
+	listeningMade sync.Once
+	listened      sync.Once
+}
+
+// Listening is closed once Serve bound its listener and answers clients, so a program that runs this server in its own process knows
+// when it serves.
+func (s *Server) Listening() <-chan struct{} {
+	return s.listens()
+}
+
+// listens returns the channel Listening hands out, made the first time it is asked for.
+func (s *Server) listens() chan struct{} {
+	s.listeningMade.Do(func() { s.listening = make(chan struct{}) })
+	return s.listening
 }
 
 // Close stops extending systemd's start deadline, waits for the request under way and closes every registrant in reverse order.
@@ -130,11 +153,62 @@ func (s *Server) Config() *config.Config {
 	return s.config
 }
 
-// Serving returns the server's listening address and start time, or zero values when not serving.
+// Serving returns the address this server listens on and when it started listening: the listener Serve opened, or the listener of the
+// publication Host made while it still serves clients. Zero values when it listens on no address.
 func (s *Server) Serving() (string, time.Time) {
+	at, since := s.bound()
+	if at != "" {
+		return at, since
+	}
+	if shared := s.sharing.Load(); shared != nil && !shared.drained.Load() {
+		return shared.address, shared.since
+	}
+	return "", time.Time{}
+}
+
+// bound returns the address the listener of Serve is bound to and when it bound it, zero values while Serve listens nowhere.
+func (s *Server) bound() (string, time.Time) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.at, s.since
+}
+
+// Password returns the password the listener Serving names accepts: the one of the listener Serve opened, or the one of the
+// publication Host made while it still serves clients. Empty when the server listens on no address or its listener takes no password.
+func (s *Server) Password() string {
+	s.mu.Lock()
+	at, password := s.at, s.password
+	s.mu.Unlock()
+	if at != "" {
+		return password
+	}
+	if shared := s.sharing.Load(); shared != nil && !shared.drained.Load() {
+		return shared.password
+	}
+	return ""
+}
+
+// Embed says a program runs this server inside its own process: Serve and Host send no readiness to a service manager and print
+// nothing, and both listen on listen when it is not empty. Serve listens on Address otherwise, and Host on a loopback port. The program
+// calls it before Serve or Host.
+func (s *Server) Embed(listen string) {
+	listen = strings.TrimSpace(listen)
+	s.embed.Store(&listen)
+	// A start that asked a service manager for more time asks no more: that service manager runs the program, not this server.
+	s.boot.end()
+}
+
+// Embedded reports whether Embed said a program runs this server inside its own process.
+func (s *Server) Embedded() bool {
+	return s.embed.Load() != nil
+}
+
+// listen returns the address Embed named for the listeners of this server, empty when it named none or never ran.
+func (s *Server) listen() string {
+	if listen := s.embed.Load(); listen != nil {
+		return *listen
+	}
+	return ""
 }
 
 type routedKey struct{}
@@ -341,9 +415,10 @@ func (s *Server) handler(token string) http.Handler {
 			}
 		}
 		// A password or an API key says nothing about the process presenting it: an agent process on this machine is held to what a
-		// ticket would give it. A ticket was judged when it was minted.
+		// ticket would give it. A ticket was judged when it was minted, and one minted for an agent process admits no HTTP route, whatever
+		// key comes with it.
 		if _, pattern := routes.Handler(r); pattern != "" {
-			if !ticketed && s.agentConnection(r) != 0 {
+			if grant, _ := Granted(r.Context()); grant.Agent || !ticketed && s.agentConnection(r) != 0 {
 				refuse(w, http.StatusForbidden, "agent_process", agentHTTP)
 				return
 			}
@@ -352,7 +427,8 @@ func (s *Server) handler(token string) http.Handler {
 		}
 		if !authorized && !ticketed {
 			w.Header().Set("WWW-Authenticate", `Basic realm="icebath"`)
-			http.Error(w, "Invalid password. View the server password on the /server page.", http.StatusUnauthorized)
+			http.Error(w, "Invalid password. Send /server from a client on the server's computer to see the password, or ask the "+
+				"server's owner, who may set it with "+serverconfig.TokenVariable+".", http.StatusUnauthorized)
 			return
 		}
 		if !ticketed {
@@ -368,13 +444,14 @@ func (s *Server) handler(token string) http.Handler {
 	})
 }
 
-// Serve opens the local control channel, binds the configured address, serves HTTP and Connect endpoints until ctx is canceled,
-// disarms the startup watchdog and tells systemd when it is ready.
+// Serve opens the local control channel, binds the configured address (or the one Embed named), and serves HTTP and Connect endpoints
+// until ctx is canceled. Once bound it disarms the startup watchdog ctx carries, if any, and, unless Embed ran, tells the service manager
+// it is ready and prints where it serves to standard error.
 func (s *Server) Serve(ctx context.Context) error {
 	s.control.set(StateStarting)
 	stopControl, err := s.startControl(ctx)
 	if errors.Is(err, ErrControlConflict) {
-		// A terminal window that hosts the folder hands it over to the server; another server keeps it.
+		// An embedded server that hosts the folder hands it over to this server, and another server keeps it.
 		stopControl, err = s.takeOver(ctx)
 	}
 	if err != nil {
@@ -397,23 +474,31 @@ func (s *Server) Serve(ctx context.Context) error {
 	tenure := newTenure(false)
 	s.tenure.Store(tenure)
 	defer s.tenure.CompareAndSwap(tenure, nil)
-	// Terminals attached to this server hear it is leaving the moment it starts to stop, or stops serving on its own, so they attach to
-	// the next host.
+	// Clients attached to this server hear it is leaving the moment it starts to stop, or stops serving on its own, so they attach to the
+	// next host.
 	defer whenDone(ctx, func() {
 		s.control.set(StateDraining)
 		tenure.end(false)
 	})()
-	listener, err := net.Listen("tcp", s.config.GetString(serverconfig.Address))
-	if err != nil {
-		return fmt.Errorf("failed to listen on %s: %w. Stop the process using that address or update Address in /server.",
-			cast.ToString(s.config.Written(serverconfig.Address)), httpx.Unaddressed(err))
+	address, shown := s.config.GetString(serverconfig.Address), cast.ToString(s.config.Written(serverconfig.Address))
+	remedy := "Stop the process using that address or change " + serverconfig.Address + "."
+	if listen := s.listen(); listen != "" {
+		address, shown, remedy = listen, listen, "Stop the process using that address, or give the server another address to listen on."
 	}
+	listener, err := net.Listen("tcp", address)
+	if err != nil {
+		return fmt.Errorf("The icebath server could not listen on %s: %w. %s", shown, httpx.Unaddressed(err), remedy)
+	}
+	// The password comes from the environment the server starts in (serverconfig.TokenVariable), which is never saved, or else from the
+	// saved one. A server with neither generates one and saves it for its next starts. One it cannot save, in a run that ignores the user
+	// settings or a folder it cannot write, still serves until the server stops, so the server stays reachable and /server shows it.
 	token := s.config.GetString(serverconfig.Token)
 	if token == "" {
 		token = strs.Random(32)
-		if err := s.config.Set(serverconfig.Token, token); err != nil {
-			listener.Close()
-			return err
+		if err := SavePassword(s.config, token); err != nil {
+			log.Warn().Err(err).Msg("The server password generated for this start could not be saved, so the server takes it until " +
+				"it stops and generates another at its next start. Set " + serverconfig.TokenVariable + " where the server starts to keep " +
+				"one password")
 		}
 	}
 	guarded := s.handler(token)
@@ -441,24 +526,34 @@ func (s *Server) Serve(ctx context.Context) error {
 		s.control.set(StateDraining)
 		shutdown <- httpServer.Shutdown(context.Background())
 	})
-	address, password := s.told(listener.Addr())
+	told, hint := s.told(listener.Addr())
 	s.mu.Lock()
-	s.at, s.since = listener.Addr().String(), time.Now()
+	s.at, s.since, s.password = listener.Addr().String(), time.Now(), token
 	s.mu.Unlock()
-	// Disarm the startup watchdog once the listener is bound.
+	// Disarm the startup watchdog once the listener is bound. A context without one, as an embedded start's, disarms nothing.
 	launch.StartupOf(ctx).Disarm()
 	// A stop that began meanwhile keeps the channel draining.
 	s.control.ready()
-	stopNotifying := s.notifyReady(ctx, listener.Addr())
+	// Whoever waits for this server to serve, such as a program that runs it in its own process, hears it now.
+	s.listened.Do(func() { close(s.listens()) })
+	stopNotifying := func() {}
+	if !s.Embedded() {
+		stopNotifying = s.notifyReady(ctx, listener.Addr())
+	}
 	defer stopNotifying()
 	defer func() {
 		s.mu.Lock()
-		s.at, s.since = "", time.Time{}
+		s.at, s.since, s.password = "", time.Time{}, ""
 		s.mu.Unlock()
 	}()
-	// Always print the listening address to stderr while suppressing the duplicate log record on the terminal.
-	fmt.Fprintln(os.Stderr, "icebath serving at "+address+". "+password+".")
-	log.Info().Bool(logx.Told, true).Str("address", address).Str("password", password).Msg("serving")
+	if s.Embedded() {
+		// The standard error of a program that runs this server is that program's own.
+		log.Info().Str("address", told).Str("hint", hint).Msg("serving")
+	} else {
+		// The address always reaches standard error, and the log record of it is kept off the console so it is not said twice.
+		fmt.Fprintln(os.Stderr, "icebath serving at "+told+". "+hint+".")
+		log.Info().Bool(logx.Told, true).Str("address", told).Str("hint", hint).Msg("serving")
+	}
 	if err := httpServer.Serve(listener); !errors.Is(err, http.ErrServerClosed) {
 		if stopShutdown() {
 			// The listener failed with no stop under way: the requests it accepted end and the server shuts down as it does at a stop.
@@ -484,11 +579,13 @@ func whenDone(ctx context.Context, f func()) func() {
 	}
 }
 
-// told returns the display address (preserving env var references) and password hint without exposing the token.
-func (s *Server) told(at net.Addr) (address, password string) {
+// told returns the address a starting server says it serves at, keeping the environment variable references of the Address setting the
+// listener follows, and the sentence that says where to find the password, which never holds the password itself.
+func (s *Server) told(at net.Addr) (address, hint string) {
 	address = at.String()
-	if written := cast.ToString(s.config.Written(serverconfig.Address)); config.Referencing(written) {
+	if written := cast.ToString(s.config.Written(serverconfig.Address)); config.Referencing(written) && s.listen() == "" {
 		address = written
 	}
-	return address, "Password is in /server. Link copies the client connection address"
+	return address, "Send /server from your icebath client for the password, or /server link for the link a client on another computer " +
+		"connects with"
 }

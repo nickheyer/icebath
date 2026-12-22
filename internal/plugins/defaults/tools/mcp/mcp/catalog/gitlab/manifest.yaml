@@ -9,7 +9,7 @@ source: https://docs.gitlab.com/user/model_context_protocol/mcp_server/
 # Official vendor-hosted remote MCP (URL-only: icebath never spawns a local
 # process for this entry). Native OAuth 2.1 + Dynamic Client Registration
 # (verified live: RFC 9728 protected-resource metadata -> AS metadata with
-# registration_endpoint); icebath's MCP client + mcp_oauth_manager handle
+# registration_endpoint); icebath's MCP client handles
 # discovery, PKCE, token exchange, and refresh.
 
 transport:
@@ -27,5 +27,5 @@ tools:
 
 post_install: >-
   Connects to gitlab.com by default. For a self-hosted GitLab 18.6 or later
-  instance, set Address on its page in /mcp to https://<your-host>/api/v4/mcp,
-  then sign in again.
+  instance, send /mcp connect gitlab signin https://<your-host>/api/v4/mcp,
+  then sign in again with /mcp sign-in gitlab.

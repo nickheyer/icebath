@@ -37,30 +37,34 @@ const (
 var (
 	pauseServiceGetSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_pause_v1_pause_proto.Services().ByName("PauseService").Methods().ByName("Get"),
-			Procedure:  PauseServiceGetProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_pause_v1_pause_proto.Services().ByName("PauseService").Methods().ByName("Get"),
+			Procedure:        PauseServiceGetProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	pauseServicePauseSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_pause_v1_pause_proto.Services().ByName("PauseService").Methods().ByName("Pause"),
-			Procedure:  PauseServicePauseProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_pause_v1_pause_proto.Services().ByName("PauseService").Methods().ByName("Pause"),
+			Procedure:        PauseServicePauseProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	pauseServiceUnpauseSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_pause_v1_pause_proto.Services().ByName("PauseService").Methods().ByName("Unpause"),
-			Procedure:  PauseServiceUnpauseProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_pause_v1_pause_proto.Services().ByName("PauseService").Methods().ByName("Unpause"),
+			Procedure:        PauseServiceUnpauseProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	pauseServiceWatchSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeServer,
-			Schema:     v1.File_icebath_pause_v1_pause_proto.Services().ByName("PauseService").Methods().ByName("Watch"),
-			Procedure:  PauseServiceWatchProcedure,
+			StreamType:       connect.StreamTypeServer,
+			Schema:           v1.File_icebath_pause_v1_pause_proto.Services().ByName("PauseService").Methods().ByName("Watch"),
+			Procedure:        PauseServiceWatchProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 )
@@ -69,9 +73,11 @@ var (
 type PauseServiceClient interface {
 	// Returns active stops, whether the target profile is paused, and suspended work per feature.
 	Get(context.Context, *v1.GetRequest) (*v1.GetResponse, error)
-	// Activates an emergency stop globally or for a single profile.
+	// Activates an emergency stop globally or for a single profile. A request sent again with the same request_id gets the first answer and
+	// does nothing twice.
 	Pause(context.Context, *v1.PauseRequest) (*v1.PauseResponse, error)
-	// Lifts stops for the requested scopes, or all stops affecting the profile if neither flag is set.
+	// Lifts stops for the requested scopes, or all stops affecting the profile if neither flag is set. A request sent again with the same
+	// request_id gets the first answer and does nothing twice.
 	Unpause(context.Context, *v1.UnpauseRequest) (*v1.UnpauseResponse, error)
 	// Streams the current pause state immediately and pushes updates whenever stops change.
 	Watch(context.Context, *v1.GetRequest) (PauseServiceWatchClientStream, error)
@@ -107,9 +113,11 @@ func (s PauseServiceWatchClientStream) Close() error {
 type PauseServiceHandler interface {
 	// Returns active stops, whether the target profile is paused, and suspended work per feature.
 	Get(context.Context, *v1.GetRequest) (*v1.GetResponse, error)
-	// Activates an emergency stop globally or for a single profile.
+	// Activates an emergency stop globally or for a single profile. A request sent again with the same request_id gets the first answer and
+	// does nothing twice.
 	Pause(context.Context, *v1.PauseRequest) (*v1.PauseResponse, error)
-	// Lifts stops for the requested scopes, or all stops affecting the profile if neither flag is set.
+	// Lifts stops for the requested scopes, or all stops affecting the profile if neither flag is set. A request sent again with the same
+	// request_id gets the first answer and does nothing twice.
 	Unpause(context.Context, *v1.UnpauseRequest) (*v1.UnpauseResponse, error)
 	// Streams the current pause state immediately and pushes updates whenever stops change.
 	Watch(context.Context, *v1.GetRequest, PauseServiceWatchServerStream) error

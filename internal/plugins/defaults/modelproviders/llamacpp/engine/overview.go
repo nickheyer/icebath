@@ -28,7 +28,7 @@ type Held struct {
 	Used time.Time
 }
 
-// Overview aggregates hardware, engine, server, and model state for UI and CLI reporting.
+// Overview aggregates hardware, engine, server, and model state.
 type Overview struct {
 	// Hardware inventory and available memory budget.
 	GPUs       []proc.GPU

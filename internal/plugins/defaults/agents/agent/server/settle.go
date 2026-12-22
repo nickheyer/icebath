@@ -163,21 +163,21 @@ func (a *Agent) eager(r *run, settings *config.Config, instance provider.Instanc
 func eagerWords(failure *provider.APIError, upstream bool) string {
 	switch why := reasonOf(failure); {
 	case upstream:
-		return "⚠ " + cmp.Or(failure.Upstream, "The provider behind the aggregator") + " is limiting requests for the model, so a fallback model " +
+		return cmp.Or(failure.Upstream, "The provider behind the aggregator") + " is limiting requests for the model, so a fallback model " +
 			"takes over."
 	case why == provider.ReasonBilling && failure.Unverified:
-		return "⚠ The provider reports the account is out of credit or usage, though it sends the same message when its content filter refuses " +
+		return "The provider reports the account is out of credit or usage, though it sends the same message when its content filter refuses " +
 			"a request, so a fallback model takes over."
 	case why == provider.ReasonBilling:
-		return "⚠ The account is out of credit or usage, so a fallback model takes over."
+		return "The account is out of credit or usage, so a fallback model takes over."
 	case why == provider.ReasonTimeout:
-		return "⚠ The provider can't be reached, so a fallback model takes over."
+		return "The provider can't be reached, so a fallback model takes over."
 	case why == provider.ReasonOverloaded:
-		return "⚠ The provider is overloaded, so a fallback model takes over."
+		return "The provider is overloaded, so a fallback model takes over."
 	case why == provider.ReasonEmpty:
-		return "⚠ The provider sent back an empty reply, so a fallback model takes over."
+		return "The provider sent back an empty reply, so a fallback model takes over."
 	}
-	return "⚠ The provider is limiting requests, so a fallback model takes over."
+	return "The provider is limiting requests, so a fallback model takes over."
 }
 
 // wrapped reports whether failure is a rate-limit error caused by an oversized output token budget.
@@ -257,8 +257,8 @@ func (a *Agent) rebuild(ctx context.Context, r *run, settings *config.Config, in
 	a.tell(r, fmt.Sprintf("%s kept failing on the network, so icebath opened new connections to it and tries again in %s.", label,
 		strs.Span(wait)))
 	log.Warn().Str("session", r.sessionID()).Str("provider", route.Provider).Str("model", route.Model).Int("wait", int(wait.Seconds())).
-		Msgf("Network failure persisted after retries; rebuilt connection pool for another round: %s", err)
-	return true, a.backoff(ctx, r, wait, fmt.Sprintf("⏳ Trying %s again on new connections.", label), steerable)
+		Msgf("Network failure persisted after retries, so the connection pool is rebuilt for another round: %s", err)
+	return true, a.backoff(ctx, r, wait, fmt.Sprintf("Trying %s again on new connections.", label), steerable)
 }
 
 // afford clamps the next request's max_tokens once to the affordable credit limit reported in a billing refusal.
@@ -321,16 +321,16 @@ func (a *Agent) imageRefusal(r *run, route provider.Route, err error, request []
 	key := routeKey(route)
 	switch {
 	case corrupt && !pictured:
-		log.Info().Str("session", r.sessionID()).Msg("Image-corrupt recovery: request had no images to omit; keeping refusal")
+		log.Info().Str("session", r.sessionID()).Msg("Image-corrupt recovery: request had no images to omit, so the refusal stands")
 		return false
 	case corrupt:
 		// Corrupt images are per-request, so do not suppress images on subsequent calls.
 		addKey(&r.recovery.corrupt, key)
-		a.tell(r, "⚠ The provider could not read an image of the request, so the request goes without its images. Trying again.")
+		a.warn(r, "The provider could not read an image of the request, so the request goes without its images. Trying again.")
 		return true
 	case refused && carries && !r.recovery.noImages[key]:
 		addKey(&r.recovery.noImages, key)
-		a.tell(r, "⚠ The provider refused image content for "+cmp.Or(route.Model, "the model")+", so requests to it send text only. The images "+
+		a.warn(r, "The provider refused image content for "+cmp.Or(route.Model, "the model")+", so requests to it send text only. The images "+
 			"stay in the session. Trying again.")
 		return true
 	}
@@ -358,7 +358,7 @@ func (a *Agent) plainKey(r *run, instance provider.Instance, route provider.Rout
 	// Inspect the unstripped saved credential since the route already removes non-ASCII characters.
 	carried, ok := a.credentials.Credential(a.credentials.Carried(instance, route))
 	if _, stripped := credentials.ASCIIKey(carried.APIKey); ok && stripped {
-		a.tell(r, "⚠ The API key held characters that are not plain text, likely from a copy and paste, so they were left out. If the provider "+
+		a.warn(r, "The API key held characters that are not plain text, likely from a copy and paste, so they were left out. If the provider "+
 			"still refuses it, copy the key again.")
 	}
 }

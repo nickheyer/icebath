@@ -31,7 +31,8 @@ func New(cfg *config.Config) *Network {
 	return n
 }
 
-// Start applies the IPv4 preference from config once, and Follow keeps it current as config changes.
+// Start applies the IPv4 preference from config once, and Follow keeps it current as config changes. The preference reaches only the
+// connections icebath's own transports dial, never http.DefaultTransport of the program icebath runs in.
 func (n *Network) Start() {
 	n.apply(n.config)
 }

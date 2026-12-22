@@ -25,8 +25,8 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-type service struct {
-	config    *config.Config
+// Verbs is what VerifyService does, shared with /verify so the RPC and the slash command run the same code.
+type Verbs struct {
 	tools     *tools.Registry
 	approvals *approvals.Approvals
 	ledger    *verifytools.Ledger
@@ -35,9 +35,17 @@ type service struct {
 	sessions *sessions.Registry
 }
 
+type service struct {
+	config *config.Config
+	verbs  *Verbs
+}
+
+// Register mounts VerifyService and returns its verbs, which /verify runs too.
 func Register(registry *server.Registry, cfg *config.Config, toolReg *tools.Registry, ap *approvals.Approvals, ledger *verifytools.Ledger,
-	host *terminal.Terminal, stores *sessions.Registry) {
-	registry.Register(&service{config: cfg, tools: toolReg, approvals: ap, ledger: ledger, terminal: host, sessions: stores})
+	host *terminal.Terminal, stores *sessions.Registry) *Verbs {
+	verbs := &Verbs{tools: toolReg, approvals: ap, ledger: ledger, terminal: host, sessions: stores}
+	registry.Register(&service{config: cfg, verbs: verbs})
+	return verbs
 }
 
 func (s *service) Mount(services *connect.Server) {
@@ -46,31 +54,58 @@ func (s *service) Mount(services *connect.Server) {
 
 func (s *service) Run(ctx context.Context, request *verifyv1.RunRequest, out verifyv1connect.VerifyServiceRunServerStream) error {
 	if !server.Local(ctx) {
-		return connect.NewError(connect.CodePermissionDenied, "Project verification on the server computer can only be run from a local client.")
+		return remote()
 	}
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {
 		return err
 	}
-	if tools.HostedProfile(cfg) {
-		return connect.NewError(connect.CodePermissionDenied, "Project verification on the server computer is not available for a hosted profile.")
-	}
-	var backend terminal.Backend
-	if s.terminal != nil {
-		backend, err = s.terminal.Configured(cfg)
-		if err != nil {
-			return connect.NewError(connect.CodeFailedPrecondition, terminal.RedactError(err.Error()))
+	// Stream live progress events, retaining the first send error.
+	var sendErr error
+	report, err := s.verbs.Run(ctx, cfg, request, func(text string) {
+		if sendErr == nil {
+			sendErr = out.Send(&verifyv1.RunEvent{Kind: &verifyv1.RunEvent_Status{Status: text}})
 		}
-		if backend.Remote || backend.Container || s.terminal.Sandboxed(cfg) {
-			return connect.NewError(connect.CodeFailedPrecondition, "Project verification requires a local terminal backend.")
-		}
-	}
-	if _, err := s.owned(ctx, cfg, request.GetSessionId()); err != nil {
+	})
+	if err != nil {
 		return err
+	}
+	if sendErr != nil {
+		return sendErr
+	}
+	return out.Send(&verifyv1.RunEvent{Kind: &verifyv1.RunEvent_Report{Report: report}})
+}
+
+// remote refuses a caller that is not a client on the server's computer.
+func remote() error {
+	return connect.NewError(connect.CodePermissionDenied, "Project verification on the server's computer can only be run from a client on that computer.")
+}
+
+// Run verifies the project in request's folder for cfg's profile: it detects or loads the recipe, runs the phases asked for, each
+// command through the approvals of request's session, and returns the report. doing is told each step as it starts. Only a client on
+// the server's computer runs it, for a profile that is not hosted and runs commands on this computer outside a sandbox.
+func (v *Verbs) Run(ctx context.Context, cfg *config.Config, request *verifyv1.RunRequest, doing func(text string)) (*verifyv1.Report, error) {
+	if !server.Local(ctx) {
+		return nil, remote()
+	}
+	if tools.HostedProfile(cfg) {
+		return nil, connect.NewError(connect.CodePermissionDenied, "Project verification on the server's computer is not available for a hosted profile.")
+	}
+	if v.terminal != nil {
+		backend, err := v.terminal.Configured(cfg)
+		if err != nil {
+			return nil, connect.NewError(connect.CodeFailedPrecondition, terminal.RedactError(err.Error()))
+		}
+		if backend.Remote || backend.Container || v.terminal.Sandboxed(cfg) {
+			return nil, connect.NewError(connect.CodeFailedPrecondition, "Project verification requires a local terminal backend.")
+		}
+	}
+	if _, err := v.owned(ctx, cfg, request.GetSessionId()); err != nil {
+		return nil, err
 	}
 	// Require an absolute project path since callers do not share the server working directory.
 	if !filepath.IsAbs(request.GetFolder()) {
-		return connect.NewError(connect.CodeInvalidArgument, "Provide an absolute path for the project directory.")
+		return nil, connect.NewError(connect.CodeInvalidArgument, "Provide an absolute path for the project directory.")
 	}
 	o := verifytools.Defaults()
 	o.Phases, o.SkipStart, o.Save, o.DetectOnly = request.GetPhases(), request.GetSkipStart(), request.GetSave(), request.GetDetectOnly()
@@ -82,21 +117,26 @@ func (s *service) Run(ctx context.Context, request *verifyv1.RunRequest, out ver
 		o.ReadyTimeout = time.Duration(seconds * float64(time.Second))
 	}
 	// Because the local user initiated the save explicitly, only unconditional Unwritable paths are blocked without prompting for approval.
-	if s.tools != nil {
-		o.Unwritable = func(path string) string { return s.tools.Unwritable(cfg, path) }
+	if v.tools != nil {
+		o.Unwritable = func(path string) string { return v.tools.Unwritable(cfg, path) }
 	}
 	resolvedRoot := fsx.Resolved(request.GetFolder())
-	// Stream live progress events, retaining the first send error.
-	var sendErr error
 	o.Doing = func(text string) {
-		if sendErr == nil {
-			sendErr = out.Send(&verifyv1.RunEvent{Kind: &verifyv1.RunEvent_Status{Status: text}})
+		if doing != nil {
+			doing(text)
 		}
 	}
 	// Recipe commands come from project files, so each runs through approvals.Recipe (lifecycle guard plus session approval rules and prompts).
 	// When an attached UI with yolo mode runs outside a session, auto-approve normal prompts while still denying uninspectable commands.
 	asked := approvals.Context{Session: request.GetSessionId(), Config: cfg, Source: "client", Viewer: true, Activity: o.Doing}
 	if asked.Session == "" && server.Yolo(ctx) {
+		// Approving every recipe command lowers a protection, so the window's yolo is held as /yolo is.
+		if why := tools.GuardOf(ctx); why != "" {
+			return nil, connect.NewError(connect.CodePermissionDenied, why)
+		}
+		if err := server.Demand(ctx, server.CanLower, "/yolo"); err != nil {
+			return nil, err
+		}
 		asked.Answer = func(_, description string) string {
 			if strings.Contains(description, detect.ScanIncomplete) {
 				return approvals.Deny
@@ -106,10 +146,10 @@ func (s *service) Run(ctx context.Context, request *verifyv1.RunRequest, out ver
 	}
 	notes := map[string]string{}
 	o.Allow = func(command string) error {
-		if s.approvals == nil {
+		if v.approvals == nil {
 			return nil
 		}
-		verdict := s.approvals.Recipe(ctx, asked, command, resolvedRoot, true, approvals.HostScript(resolvedRoot))
+		verdict := v.approvals.Recipe(ctx, asked, command, resolvedRoot, true, approvals.HostScript(resolvedRoot))
 		if verdict.Refusal != nil {
 			return errors.New(verdict.Refusal.Message)
 		}
@@ -118,13 +158,10 @@ func (s *service) Run(ctx context.Context, request *verifyv1.RunRequest, out ver
 		}
 		return nil
 	}
-	env := verifytools.Env{Config: cfg, Ledger: s.ledger, Terminal: s.terminal, Session: request.GetSessionId()}
+	env := verifytools.Env{Config: cfg, Ledger: v.ledger, Terminal: v.terminal, Session: request.GetSessionId()}
 	report, err := verifytools.Run(ctx, env, request.GetFolder(), o)
 	if err != nil {
-		return failure(err)
-	}
-	if sendErr != nil {
-		return sendErr
+		return nil, failure(err)
 	}
 	told := reported(report)
 	// Collect approval notes for flagged commands in execution order.
@@ -139,7 +176,7 @@ func (s *service) Run(ctx context.Context, request *verifyv1.RunRequest, out ver
 			told.Notes = append(told.Notes, notes[started.Start])
 		}
 	}
-	return out.Send(&verifyv1.RunEvent{Kind: &verifyv1.RunEvent_Report{Report: told}})
+	return told, nil
 }
 
 // Status reports the best known verification evidence for a working directory or session. It never runs a check.
@@ -148,7 +185,13 @@ func (s *service) Status(ctx context.Context, request *verifyv1.StatusRequest) (
 	if err != nil {
 		return nil, err
 	}
-	session, err := s.owned(ctx, cfg, request.GetSessionId())
+	return s.verbs.Status(ctx, cfg, request)
+}
+
+// Status reports the best known verification evidence for request's working directory, or the folder of its session, in cfg's
+// profile. It never runs a check.
+func (v *Verbs) Status(ctx context.Context, cfg *config.Config, request *verifyv1.StatusRequest) (*verifyv1.StatusResponse, error) {
+	session, err := v.owned(ctx, cfg, request.GetSessionId())
 	if err != nil {
 		return nil, err
 	}
@@ -162,7 +205,7 @@ func (s *service) Status(ctx context.Context, request *verifyv1.StatusRequest) (
 	if dir == "" {
 		return nil, connect.NewError(connect.CodeInvalidArgument, "Provide an absolute working directory, or the ID of a session that has one.")
 	}
-	st, err := s.ledger.Status(ctx, cfg, session.GetSource(), request.GetSessionId(), filepath.Clean(dir))
+	st, err := v.ledger.Status(ctx, cfg, session.GetSource(), request.GetSessionId(), filepath.Clean(dir))
 	if err != nil {
 		return nil, err
 	}
@@ -175,11 +218,11 @@ func (s *service) Status(ctx context.Context, request *verifyv1.StatusRequest) (
 }
 
 // owned returns session id when it belongs to cfg's profile, nil for an empty id, and a not-found error otherwise.
-func (s *service) owned(ctx context.Context, cfg *config.Config, id string) (*sessionsv1.Session, error) {
+func (v *Verbs) owned(ctx context.Context, cfg *config.Config, id string) (*sessionsv1.Session, error) {
 	if id == "" {
 		return nil, nil
 	}
-	store, err := s.sessions.Of(cfg)
+	store, err := v.sessions.Of(cfg)
 	if err != nil {
 		return nil, err
 	}

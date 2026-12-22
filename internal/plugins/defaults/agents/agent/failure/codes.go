@@ -1,4 +1,5 @@
-// Package failure defines turn failure codes, user-facing error copy, exit explainers, and failure surface metadata.
+// Package failure defines turn failure codes, user-facing error copy, exit explainers, failure surface metadata, and the words and
+// remedies the server sends for a failed reply, a refused sign-in, an exhausted account and a failed subagent.
 package failure
 
 import (
@@ -103,10 +104,10 @@ func ExitOf(exit string) (Exit, bool) {
 	return Exit{}, false
 }
 
-// Exits where the underlying error's failure card is more specific than the exit-derived verdict.
+// Exits where the failure the underlying error gives is more specific than the exit-derived verdict.
 var errorExits = []string{ExitRetries, ExitLocal, ExitPersistence}
 
-// Verdict returns the exit-derived verdict when it should override the failure card, or false otherwise.
+// Verdict returns the exit-derived verdict when it takes the place of the failure the error gives, or false otherwise.
 func Verdict(exit string) (Exit, bool) {
 	for _, word := range errorExits {
 		if strings.HasPrefix(exit, word) {

@@ -23,6 +23,8 @@ type service struct {
 	apps       *gatewaysetup.Apps
 	extensions *extensions.Extensions
 	gateway    *gateway.Gateway
+	// Answers of the Install requests that carried a request ID
+	installed server.Receipts[*setupv1.InstallAppResponse]
 }
 
 // Register serves chat app setup to clients and gives it a startup pass over every profile, which notices catalog chat apps whose
@@ -86,19 +88,29 @@ func (s *service) Install(ctx context.Context, request *setupv1.InstallAppReques
 	if err != nil {
 		return nil, err
 	}
-	installed, err := s.apps.Install(ctx, cfg, request.GetName())
-	if err != nil {
-		return nil, server.Refuse(connect.CodeFailedPrecondition, err)
-	}
-	said := installed.Extension + " is installed and turned on."
-	if installed.Already {
-		said = installed.Extension + " was already installed and is turned on."
-	}
-	if len(installed.Apps) > 0 {
-		said += " It added " + strings.Join(installed.Apps, ", ") + ". Configure it in its settings."
-	}
-	return &setupv1.InstallAppResponse{Extension: installed.Extension, Apps: installed.Apps, Warnings: installed.Warnings,
-		Already: installed.Already, Said: said}, nil
+	id := request.GetRequestId()
+	scope := cfg.Profile() + "\x00" + strings.TrimSpace(request.GetName())
+	return s.installed.Once(ctx, scope, id, func() (*setupv1.InstallAppResponse, error) {
+		ctx := ctx
+		if id != "" {
+			// The first request finishes the install it started when its caller goes away, so a repeat reads its answer.
+			ctx = context.WithoutCancel(ctx)
+		}
+		installed, err := s.apps.Install(ctx, cfg, request.GetName())
+		if err != nil {
+			return nil, server.Refuse(connect.CodeFailedPrecondition, err)
+		}
+		said := installed.Extension + " is installed and turned on."
+		if installed.Already {
+			said = installed.Extension + " was already installed and is turned on."
+		}
+		if len(installed.Apps) > 0 {
+			said += " It added " + strings.Join(installed.Apps, ", ") + ". Configure it with /settings gateway.<app>, then turn it on with " +
+				"/chatapps on <app>."
+		}
+		return &setupv1.InstallAppResponse{Extension: installed.Extension, Apps: installed.Apps, Warnings: installed.Warnings,
+			Already: installed.Already, Said: said}, nil
+	})
 }
 
 // Watch sends the chat apps list now, then again whenever what it shows changes: a setting or secret is written, an extension is

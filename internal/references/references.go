@@ -71,9 +71,9 @@ func (a Ask) Tokens(text string) int {
 type Prefix struct {
 	// Identifier after '@' (lowercase letter followed by lowercase letters, digits, dashes, or underscores).
 	Name string
-	// Short description shown in autocomplete menus (e.g., "A file in the workspace").
+	// Short description of what the reference attaches (e.g., "A file in the workspace").
 	About string
-	// Example syntax shown in autocomplete and help (defaults to @name: or @name).
+	// Example syntax for completions and help (defaults to @name: or @name).
 	Example string
 	// Source providing this prefix (e.g., "icebath" or an extension name).
 	From string
@@ -115,9 +115,9 @@ func (p Prefix) Written() string {
 type Offer struct {
 	// Replacement text inserted on selection (e.g., "@file:src/main.go").
 	Text string
-	// Primary display label (defaults to Text when empty).
+	// Short label of the suggestion (the same as Text when empty).
 	Display string
-	// Secondary metadata shown beside the label (e.g., file size or commit subject).
+	// Secondary detail about the suggestion (e.g., file size or commit subject).
 	Meta string
 }
 
@@ -295,7 +295,7 @@ func (h *References) Stripped(cfg *config.Config, text string) string {
 // Collapses consecutive spaces and tabs left behind after stripping references.
 var spaces = lazyRegexp(`[ \t]{2,}`)
 
-// Block icon markers grouped by attachment type.
+// Signs that open an attachment block in the model's prompt and tell the model what kind of context follows.
 const (
 	SignFile   = "📄"
 	SignFolder = "📁"
@@ -305,7 +305,7 @@ const (
 	SignOnDisk = "📎"
 )
 
-// Block formats an expanded attachment block with its icon, heading, token count, and content.
+// Block formats an expanded attachment block for the model's prompt with its sign, heading, token count, and content.
 func Block(ask Ask, sign, heading, text string) string {
 	return fmt.Sprintf("%s %s (%d tokens)\n%s", sign, heading, ask.Tokens(text), text)
 }

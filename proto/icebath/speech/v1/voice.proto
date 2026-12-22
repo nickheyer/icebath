@@ -1,0 +1,701 @@
+syntax = "proto3";
+
+package icebath.speech.v1;
+
+import "icebath/options/v1/options.proto";
+import "icebath/speech/v1/speech.proto";
+
+// Voice mode: a spoken conversation with a session. The client captures and plays audio, and shows or sounds whatever it likes
+// around it. The server does the rest: it finds where speech starts and ends, transcribes it, sends it to the session, reads the
+// reply aloud sentence by sentence, listens for the wake word, lets the user talk over a reply, drops the speaker's own echo, and
+// ends voice mode on a stop phrase or on silence. The same conversation runs on the microphone and speakers of the server's own
+// computer, with no client, as voice mode here, which also plays its own cue tones there.
+//
+// One conversation has two transports. Duplex carries both directions on one two-way stream. A client that cannot stream requests,
+// such as a browser over HTTP/1.1, opens the conversation with Open and sends its half with Push. Live dictation without a session
+// is SpeechService.Listen and Feed, and reading a text aloud is SpeechService.Speak.
+service VoiceService {
+  // Runs one conversation over a two-way stream. The first request is start, and the first event is ready, which names the
+  // conversation. Then the client sends audio in the format it gave, controls, playback reports and client wake detections, and
+  // receives the conversation's events. When the stream closes the conversation waits 30 seconds for the client to take it back
+  // with VoiceStart.resume, then ends.
+  rpc Duplex(stream DuplexRequest) returns (stream DuplexEvent);
+  // Opens the same conversation as Duplex for a client that cannot stream requests. The events arrive on this stream, and the
+  // client sends its audio and controls with Push, naming the conversation from the ready event.
+  rpc Open(VoiceStart) returns (stream DuplexEvent);
+  // Sends audio, a control, a playback report, an interruption or a client wake detection into an open conversation: one Open
+  // started, one a Duplex stream runs, or voice mode here, which takes controls but no audio.
+  rpc Push(PushRequest) returns (PushReply);
+  // Lists the open conversations of the profiles the caller reaches.
+  rpc Conversations(ConversationsRequest) returns (ConversationsReply) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Streams the events of an open conversation to a client that watches it, such as a window that shows voice mode here: its
+  // ready event first, then its current stage, then each event as the conversation's own stream receives it. Audio a watcher does
+  // not take as fast as it comes is dropped for that watcher only.
+  rpc Watch(WatchRequest) returns (stream DuplexEvent) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Tells whether text the user typed is one of the profile's stop phrases. When it names an open conversation and the text is a
+  // stop phrase, the conversation stops as a spoken stop phrase stops it. A request sent again with the same request_id gets the first
+  // answer and does nothing twice.
+  rpc StopPhrase(StopPhraseRequest) returns (StopPhraseReply) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Starts voice mode on the microphone and speakers of the server's computer: the always-listening assistant. It returns once the
+  // devices are open and the wake-word engine is loaded, which can take minutes for a local engine. A request sent again with the same
+  // request_id gets the first answer and does nothing twice.
+  rpc StartHere(HereStartRequest) returns (HereState) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Stops voice mode on the server's computer. A request sent again with the same request_id gets the first answer and does nothing
+  // twice.
+  rpc StopHere(HereStopRequest) returns (HereState) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Reports voice mode on the server's computer: whether it runs, its stage, devices and wake phrase, and what keeps it from running.
+  rpc HereStatus(HereStatusRequest) returns (HereState) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+}
+
+// One message a client sends into a conversation.
+message DuplexRequest {
+  oneof part {
+    // First message of a Duplex stream. Push refuses it.
+    VoiceStart start = 1;
+    // Captured audio in VoiceStart.input, in pieces of any length. The server ignores it while the conversation is idle or paused.
+    bytes audio = 2;
+    // A push-to-talk press or release, a stop, a pause, and the like
+    Control control = 3;
+    // The client stopped playing the reply because its own barge-in detector heard the user talk over it
+    Interrupt interrupt = 4;
+    // How far the client played a sentence of the reply
+    Played played = 5;
+    // The client's own wake-word detector heard the phrase
+    ClientWoke woke = 6;
+  }
+}
+
+// What a conversation does. Unset values come from the profile's voice settings, and VoiceReady reports the values in force.
+message VoiceStart {
+  // Profile whose settings, voices and sessions the conversation uses. Empty uses the window's profile, else the active profile.
+  string profile = 1;
+  // Session the conversation talks in. Empty starts a new session with the first message.
+  string session_id = 2;
+  // Surface the client names itself with, recorded on the sessions it writes to and on approval prompts. Empty uses the client kind
+  // the window declared.
+  string surface = 3;
+  // Format of the audio the client sends. Unset is 16-bit little-endian mono PCM at 16 kHz. Any rate and channel count are taken.
+  // ENCODING_FILE takes one whole recording per utterance, between begin and end controls, in the container named, and needs
+  // client_vad.
+  AudioFormat input = 4;
+  // Formats the client plays, the preferred first. Empty takes 16-bit PCM at the voice's own rate and whole files in the voice's own
+  // container. Speech that only comes as files is decoded to PCM when the client lists no ENCODING_FILE format.
+  repeated AudioFormat output = 5;
+  // What starts listening
+  Trigger trigger = 6;
+  // Listens again after each reply until the user goes quiet or says a stop phrase. Unset follows voice.hands_free. TRIGGER_OPEN is
+  // always continuous.
+  optional bool continuous = 7;
+  // Overrides of the endpointing settings
+  Endpointing endpointing = 8;
+  // Overrides of the barge-in settings
+  Barging barging = 9;
+  // Reads replies aloud. Unset follows voice.speak_replies.
+  optional bool speak = 10;
+  // The client decides where speech starts and ends with begin and end controls, and the server runs no endpointing of its own.
+  bool client_vad = 11;
+  // Conversation ID of an earlier stream of this client to take over while it waits after its stream closed: the session, the
+  // interruption mark and the spoken text for the echo check carry over.
+  string resume = 12;
+  // A wake phrase starts a new session. Unset follows wake_word.start_new_session.
+  optional bool fresh = 13;
+  // Which replies are read aloud: "all", every reply in the session while the conversation is open, or "voice_only", only replies
+  // to what the conversation sent. Empty follows voice.speak_scope.
+  string speak_scope = 14;
+  // The client sends played parts as its speaker plays the reply. The server then takes what the user heard of a reply, which the model
+  // is told when the user talks over it, and when the reply ended from those reports alone, from the first sentence on. A client that
+  // does not say so is taken at its word from its first played part, and until then the server reckons that each sentence plays in
+  // order for as long as its audio lasts.
+  bool reports_playback = 15;
+}
+
+// What starts listening in a conversation.
+enum Trigger {
+  // Push to talk, as TRIGGER_PUSH.
+  TRIGGER_UNSPECIFIED = 0;
+  // Listening starts with a begin control, and speech ends on silence or with an end control.
+  TRIGGER_PUSH = 1;
+  // Always listening: listening starts at once and again after each reply.
+  TRIGGER_OPEN = 2;
+  // The server listens for the wake phrase on the audio source wake_word.capture resolves for this client, which VoiceReady.wake_capture
+  // reports: the client's own stream, or the microphone of the server's computer while the client sends no audio until the woke event.
+  TRIGGER_WAKE_SERVER = 3;
+  // The client's own wake-word detector starts listening by sending a woke part.
+  TRIGGER_WAKE_CLIENT = 4;
+}
+
+// Format of an audio stream.
+message AudioFormat {
+  // Sample encoding
+  Encoding encoding = 1;
+  // Samples per second, 0 for the default of the stream: 16000 for input, the voice's own rate for output
+  int32 sample_rate = 2;
+  // Interleaved channels, 0 for 1
+  int32 channels = 3;
+  // File extension of ENCODING_FILE audio, such as "mp3", "wav" or "webm". Empty in an output format takes any container.
+  string container = 4;
+}
+
+// Sample encoding of an audio stream.
+enum Encoding {
+  // 16-bit signed little-endian PCM, as ENCODING_PCM_S16LE.
+  ENCODING_UNSPECIFIED = 0;
+  // 16-bit signed little-endian PCM.
+  ENCODING_PCM_S16LE = 1;
+  // 32-bit float little-endian PCM from -1 to 1.
+  ENCODING_PCM_F32LE = 2;
+  // G.711 mu-law, 8 bits a sample.
+  ENCODING_MULAW = 3;
+  // G.711 A-law, 8 bits a sample.
+  ENCODING_ALAW = 4;
+  // Whole audio files in AudioFormat.container.
+  ENCODING_FILE = 5;
+}
+
+// How the server tells where an utterance starts and ends. Unset fields follow the profile's settings.
+message Endpointing {
+  // RMS level, 0 to 32767, above which audio counts as speech (voice.silence_threshold)
+  optional int32 silence_threshold = 1;
+  // Trailing silence in seconds that ends an utterance (voice.silence_duration)
+  optional double silence_seconds = 2;
+  // Longest utterance in seconds, 0 for no limit (voice.max_recording_seconds)
+  optional double max_seconds = 3;
+  // Speech this long, in seconds, confirms that the user talks (0.3)
+  optional double confirm_seconds = 4;
+  // A quiet gap this long, in seconds, resets an attempt that is not confirmed yet (0.3)
+  optional double dip_seconds = 5;
+  // No speech within this many seconds ends listening (15)
+  optional double wait_seconds = 6;
+  // Utterances shorter than this, in seconds, are discarded (0.3)
+  optional double shortest_seconds = 7;
+  // Silent utterances in a row that end voice mode (voice.silent_limit)
+  optional int32 silent_limit = 8;
+  // The recognizer's own end-of-speech signal also ends an utterance (true)
+  optional bool recognizer_endpoint = 9;
+}
+
+// How the server tells that the user talks over a reply. Unset fields follow the profile's settings.
+message Barging {
+  // Talking over a reply interrupts it (voice.barge_in)
+  optional bool enabled = 1;
+  // Seconds after playback starts in which talking does not interrupt (voice.barge_in_grace_seconds)
+  optional double grace_seconds = 2;
+  // Loudness needed to interrupt, as a multiple of the background noise (voice.barge_in_threshold_multiplier)
+  optional double multiplier = 3;
+  // Milliseconds of background noise measured before detection starts (450)
+  optional int32 calibration_ms = 4;
+  // Milliseconds of which 80% must be loud to interrupt (300)
+  optional int32 trip_ms = 5;
+  // Milliseconds of audio from before the interruption that the capture keeps (1200)
+  optional int32 preroll_ms = 6;
+  // Milliseconds of quiet that end the capture after an interruption (1250)
+  optional int32 closing_ms = 7;
+  // Longest capture after an interruption, in seconds (30)
+  optional double limit_seconds = 8;
+  // Lowest loudness that interrupts while a reply plays, above the speaker's bleed (1500)
+  optional int32 playback_trigger = 9;
+  // Highest loudness needed to interrupt (4000)
+  optional int32 trigger_ceiling = 10;
+  // Similarity at which what the user said counts as the speaker's own echo and is dropped (0.6)
+  optional double echo_similarity = 11;
+}
+
+// A control a client sends into a conversation.
+message Control {
+  // What the control does
+  ControlKind kind = 1;
+  // For CONTROL_KIND_PLAYING: true while the client's speaker plays sound the server did not send, false when it stops
+  bool on = 2;
+}
+
+// What a control does.
+enum ControlKind {
+  // Ignored.
+  CONTROL_KIND_UNSPECIFIED = 0;
+  // Starts listening now: a push-to-talk press, or listening without waiting for the wake phrase. During a reply it cuts the
+  // reply as talking over it would. With client_vad it marks where speech starts.
+  CONTROL_KIND_BEGIN = 1;
+  // The utterance is over, so what was heard is transcribed: a push-to-talk release, or where speech ends with client_vad.
+  CONTROL_KIND_END = 2;
+  // Drops what is being heard and goes back to waiting.
+  CONTROL_KIND_CANCEL = 3;
+  // Stops the spoken reply without counting it as an interruption.
+  CONTROL_KIND_HUSH = 4;
+  // Ends voice mode. The conversation ends with END_REASON_STOPPED.
+  CONTROL_KIND_STOP = 5;
+  // Stops listening and speaking until resume, keeping the conversation.
+  CONTROL_KIND_PAUSE = 6;
+  // Continues a paused conversation.
+  CONTROL_KIND_RESUME = 7;
+  // The client's speaker plays sound of its own (Control.on), so barge-in uses the higher playback trigger.
+  CONTROL_KIND_PLAYING = 8;
+}
+
+// The client stopped playing the reply because the user talked over it, as its own barge-in detector decided.
+message Interrupt {
+  // Milliseconds of the sentence the client played before it stopped
+  int64 played_ms = 1;
+  // Sentence index the client was playing
+  int32 sentence = 2;
+}
+
+// How far the client played a sentence of the reply: what has sounded on its speaker, not what it was given. A client sends one with
+// done when a sentence sounded to its end, and more while it plays, in the order the sentences play. Once a client reports, or said at
+// the start that it does (VoiceStart.reports_playback), only a sentence reported done counts as heard whole and only the reported part
+// of the one that plays counts, so a client that reports only done parts has the sentence that plays heard not at all. Without reports
+// the server reckons that each sentence plays in order for as long as its audio lasts.
+message Played {
+  // Sentence index from ReplySentence
+  int32 sentence = 1;
+  // Milliseconds of it that sounded so far, all its audio added up
+  int64 ms = 2;
+  // The sentence sounded to its end
+  bool done = 3;
+}
+
+// The client's own wake-word detector heard the phrase.
+message ClientWoke {
+  // Phrase heard
+  string phrase = 1;
+  // Profile whose phrase was heard, empty for the conversation's own profile
+  string profile = 2;
+}
+
+// A push into an open conversation, and its place among the client's pushes.
+message PushRequest {
+  // Conversation ID from VoiceReady or HereState
+  string conversation = 1;
+  // What to send, anything but start
+  DuplexRequest request = 2;
+  // Position of this push among the client's pushes into the conversation, counted from 1. The server applies pushes in this
+  // order: a push whose earlier pushes have not arrived waits up to 2 seconds for them, then the missing ones are skipped. A
+  // client may so send pushes without waiting for each reply. 0 applies the push at once.
+  int64 sequence = 3;
+}
+
+// Whether the conversation took the push, and the refusal when it did not.
+message PushReply {
+  // True when the conversation took the push
+  bool ok = 1;
+  // Why it did not
+  PushRefusal refusal = 2;
+}
+
+// Why a push was not taken.
+enum PushRefusal {
+  // The push was taken.
+  PUSH_REFUSAL_UNSPECIFIED = 0;
+  // No open conversation has that ID, or the caller does not reach it.
+  PUSH_REFUSAL_UNKNOWN = 1;
+  // The conversation ended.
+  PUSH_REFUSAL_ENDED = 2;
+  // The part cannot be pushed: a start, or audio into voice mode here.
+  PUSH_REFUSAL_NOT_ALLOWED = 3;
+  // The push arrived after the server skipped its place in the order.
+  PUSH_REFUSAL_OUT_OF_ORDER = 4;
+}
+
+// One event of a conversation.
+message DuplexEvent {
+  oneof event {
+    // First event: the conversation and the values in force
+    VoiceReady ready = 1;
+    // The stage changed
+    VoiceState state = 2;
+    // Words heard so far in the utterance, when the recognizer streams them
+    string partial = 3;
+    // An utterance was transcribed, or dropped, and why
+    Transcribed transcribed = 4;
+    // A transcript went to the session
+    Submitted submitted = 5;
+    // Text of the reply being read, as the agent writes it
+    ReplyText reply = 6;
+    // A sentence of the reply is about to be spoken
+    ReplySentence sentence = 7;
+    // Audio of a sentence
+    ReplyAudio audio = 8;
+    // The spoken reply was cut, by the user talking over it or by a hush
+    Cut cut = 9;
+    // The wake phrase was heard
+    WakeHeard woke = 10;
+    // The user declined a program install voice mode needs
+    Install install = 11;
+    // A sentence for the user that needs no answer, such as a device that recovered
+    string notice = 12;
+    // Last event: the conversation ended, and why
+    VoiceEnded ended = 13;
+  }
+}
+
+// The conversation and the values in force.
+message VoiceReady {
+  // Conversation ID for Push, Watch, StopPhrase and resume
+  string conversation = 1;
+  // Format the server reads the client's audio in
+  AudioFormat input = 2;
+  // Format the server sends PCM speech in. Speech that comes as files arrives as ENCODING_FILE clips when the client listed such a
+  // format.
+  AudioFormat output = 3;
+  // Endpointing values in force
+  Endpointing endpointing = 4;
+  // Barge-in values in force
+  Barging barging = 5;
+  // Recognizer that transcribes
+  string recognizer = 6;
+  // The recognizer streams partial transcripts
+  bool live = 7;
+  // Voice that reads replies
+  string voice = 8;
+  // The voice streams PCM as it speaks
+  bool streams = 9;
+  // Wake phrase, for the wake triggers
+  string phrase = 10;
+  // Wake-word engine title, for TRIGGER_WAKE_SERVER
+  string wake_engine = 11;
+  // Session the conversation talks in, empty until the first message starts one
+  string session_id = 12;
+  // Milliseconds of audio in one detector frame (30)
+  int32 frame_ms = 13;
+  // Trigger in force
+  Trigger trigger = 14;
+  // The conversation listens again after each reply
+  bool continuous = 15;
+  // Replies are read aloud
+  bool speak = 16;
+  // For TRIGGER_WAKE_SERVER: "client" when the server listens for the wake phrase on the client's stream, so the client streams all
+  // the time, or "local" when it listens on the microphone of the server's computer, so the client streams only from the woke event
+  // until the utterance ends
+  string wake_capture = 17;
+  // Profile the conversation uses
+  string profile = 18;
+  // Stop phrases of the profile
+  repeated string stop_phrases = 19;
+  // "all" or "voice_only"
+  string speak_scope = 20;
+  // True when this stream took over a conversation whose stream had closed
+  bool resumed = 21;
+}
+
+// Stage of a conversation.
+message VoiceState {
+  // Stage the conversation is in now
+  VoiceStage stage = 1;
+}
+
+// Where a conversation is.
+enum VoiceStage {
+  // Not reported.
+  VOICE_STAGE_UNSPECIFIED = 0;
+  // Push to talk waits for a begin control.
+  VOICE_STAGE_IDLE = 1;
+  // Waits for the wake phrase.
+  VOICE_STAGE_WAITING_WAKE = 2;
+  // Listens, and no speech is confirmed yet.
+  VOICE_STAGE_LISTENING = 3;
+  // Speech is confirmed and the utterance goes on.
+  VOICE_STAGE_HEARING = 4;
+  // The utterance ended and is being transcribed.
+  VOICE_STAGE_TRANSCRIBING = 5;
+  // The session works on the reply and nothing is spoken yet.
+  VOICE_STAGE_THINKING = 6;
+  // The reply is spoken.
+  VOICE_STAGE_SPEAKING = 7;
+  // Paused by a pause control.
+  VOICE_STAGE_PAUSED = 8;
+}
+
+// What an utterance turned into.
+message Transcribed {
+  // Words heard, empty when nothing was kept
+  string text = 1;
+  // Recognizer that transcribed
+  string provider = 2;
+  // No speech was found
+  bool no_speech = 3;
+  // The words were a known silence hallucination and were dropped
+  bool filtered = 4;
+  // The words were a stop phrase, which stops voice mode
+  bool stop_phrase = 5;
+  // The words matched the reply being spoken, so they were the speaker's echo and were dropped
+  bool echo = 6;
+  // The utterance started by talking over a reply
+  bool barge = 7;
+  // Why transcription failed, as a sentence
+  string error = 8;
+  // Highest level of the utterance, as RMS from 0 to 32767
+  int32 peak = 9;
+  // Length of the utterance in seconds
+  double seconds = 10;
+  // Pieces the recording was split into for the recognizer
+  int32 segments = 11;
+  // Failure category when no recognizer handled the audio
+  string kind = 12;
+  // The utterance was too short or too quiet to transcribe
+  bool discarded = 13;
+  // The words came from the recognizer's live stream rather than from the recording
+  bool live = 14;
+}
+
+// A transcript the conversation sent to its session.
+message Submitted {
+  // Session the words went to, which is new when new_session is set
+  string session_id = 1;
+  // Words sent
+  string text = 2;
+  // The message tells the session that the user cut in on its spoken reply
+  bool interrupted = 3;
+  // The words started a new session
+  bool new_session = 4;
+  // Words of the cut reply the user heard before cutting in
+  string heard = 5;
+}
+
+// Text of the reply being read, as the agent writes it.
+message ReplyText {
+  // Number of the reply within the conversation, counted from 1
+  int32 reply = 1;
+  // New text at the end of the reply
+  string delta = 2;
+  // The agent writes the reply again, so the text so far is dropped
+  bool restart = 3;
+  // The reply is complete
+  bool done = 4;
+}
+
+// A sentence of the reply, sent before its audio.
+message ReplySentence {
+  // Index of the sentence within the conversation, counted from 0, which ReplyAudio, Played, Interrupt and Cut use
+  int32 index = 1;
+  // Words spoken
+  string text = 2;
+  // Number of the reply it belongs to
+  int32 reply = 3;
+  // Rune offset of the sentence in the spoken text of the reply
+  int32 offset = 4;
+}
+
+// Audio of a sentence.
+message ReplyAudio {
+  // Sentence index from ReplySentence
+  int32 sentence = 1;
+  // Format of the clip, set on the first chunk of each clip. A sentence may have several clips.
+  AudioFormat format = 2;
+  // Bytes of the clip
+  bytes data = 3;
+  // Last chunk of the sentence
+  bool last = 4;
+}
+
+// The spoken reply was cut.
+message Cut {
+  // Whether the reply was still being written or was playing
+  CutPhase phase = 1;
+  // Sentence playing when it was cut, -1 when none had started
+  int32 sentence = 2;
+  // Words of the reply the user heard before the cut
+  string heard = 3;
+  // Milliseconds of the cut sentence played
+  int64 played_ms = 4;
+  // The client's interrupt, begin or woke part cut it, rather than the server's detector
+  bool by_client = 5;
+  // A hush cut it, so it does not count as an interruption
+  bool hushed = 6;
+}
+
+// When a reply was cut.
+enum CutPhase {
+  // Not reported.
+  CUT_PHASE_UNSPECIFIED = 0;
+  // While the reply played.
+  CUT_PHASE_PLAYBACK = 1;
+  // While the agent still worked on the reply and nothing played.
+  CUT_PHASE_GENERATION = 2;
+}
+
+// The wake phrase was heard.
+message WakeHeard {
+  // Phrase heard
+  string phrase = 1;
+  // Profile whose phrase was heard when profile routing is on
+  string profile = 2;
+  // The words that follow go to a new session
+  bool new_session = 3;
+  // The client's own detector heard it
+  bool by_client = 4;
+}
+
+// Why a conversation ended.
+message VoiceEnded {
+  // Why
+  EndReason reason = 1;
+  // The stop phrase said, for END_REASON_STOP_PHRASE
+  string said = 2;
+  // What failed, as a sentence, for END_REASON_FAILED and END_REASON_UNAVAILABLE
+  string error = 3;
+}
+
+// Why a conversation ended.
+enum EndReason {
+  // Not reported.
+  END_REASON_UNSPECIFIED = 0;
+  // A stop control, StopHere, or the client left and did not come back within 30 seconds.
+  END_REASON_STOPPED = 1;
+  // The user said or typed a stop phrase. A conversation started by the wake word waits for it again instead of ending.
+  END_REASON_STOP_PHRASE = 2;
+  // Silent utterances in a row reached the limit. A conversation started by the wake word waits for it again instead of ending.
+  END_REASON_SILENT = 3;
+  // The user declined an install voice mode needs.
+  END_REASON_REFUSED = 4;
+  // Something failed that voice mode cannot recover from, such as the microphone of the server's computer.
+  END_REASON_FAILED = 5;
+  // Another stream took the conversation over.
+  END_REASON_REPLACED = 6;
+  // Voice mode cannot run with the settings or devices as they are, such as a wake word that cannot listen.
+  END_REASON_UNAVAILABLE = 7;
+}
+
+// Asks for the open conversations in one profile, or in every profile the caller reaches.
+message ConversationsRequest {
+  // Profile whose conversations are listed. Empty lists those of every profile the caller reaches.
+  string profile = 1;
+}
+
+// The open conversations the caller reaches.
+message ConversationsReply {
+  // Open conversations, oldest first
+  repeated Conversation conversations = 1;
+}
+
+// An open conversation.
+message Conversation {
+  // Conversation ID
+  string id = 1;
+  // Profile it uses
+  string profile = 2;
+  // Session it talks in, empty until its first message
+  string session_id = 3;
+  // Surface it writes to sessions with
+  string surface = 4;
+  // Stage it is in
+  VoiceStage stage = 5;
+  // It is voice mode here, on the server's own microphone and speakers
+  bool here = 6;
+  // When it started, in milliseconds since the Unix epoch
+  int64 started_ms = 7;
+  // What starts listening in it
+  Trigger trigger = 8;
+  // Its stream closed and it waits for the client to take it back
+  bool parked = 9;
+}
+
+// The open conversation for Watch to stream.
+message WatchRequest {
+  // Conversation ID from VoiceReady, Conversations or HereState
+  string conversation = 1;
+}
+
+// Typed text to check against a profile's stop phrases, and the conversation to stop when it is one.
+message StopPhraseRequest {
+  // Profile whose stop phrases are checked. Empty uses the conversation's profile, else the window's, else the active profile.
+  string profile = 1;
+  // Text the user typed
+  string text = 2;
+  // Open conversation to stop when the text is a stop phrase, empty for a check only
+  string conversation = 3;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 4;
+}
+
+// Whether the text is a stop phrase, and whether the named conversation stopped.
+message StopPhraseReply {
+  // The text is a stop phrase
+  bool stop = 1;
+  // The named conversation stopped
+  bool stopped = 2;
+}
+
+// How StartHere runs voice mode on the server's computer.
+message HereStartRequest {
+  // Profile voice mode here uses. Empty uses the window's profile, else the active profile.
+  string profile = 1;
+  // Session to talk in. Empty follows voice.here.session.
+  string session_id = 2;
+  // What starts listening: TRIGGER_WAKE_SERVER, TRIGGER_OPEN, or TRIGGER_PUSH for begin and end controls a client pushes. Unset
+  // follows voice.here.trigger.
+  Trigger trigger = 3;
+  // Microphone selector. Empty follows voice.here.input_device.
+  string input_device = 4;
+  // Speaker selector. Empty follows voice.here.output_device.
+  string output_device = 5;
+  // Also turns voice.here.enabled on and saves the given values, so voice mode here starts with the server.
+  bool persist = 6;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 7;
+}
+
+// How StopHere stops voice mode on the server's computer.
+message HereStopRequest {
+  // Also turns voice.here.enabled off in the profile voice mode here runs on.
+  bool persist = 1;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 2;
+}
+
+// Asks HereStatus about voice mode on the server's computer.
+message HereStatusRequest {
+  // Profile whose settings are reported when voice mode here does not run. Empty uses the window's profile, else the active profile.
+  string profile = 1;
+}
+
+// Voice mode on the server's computer.
+message HereState {
+  // It runs
+  bool running = 1;
+  // Profile it runs on, or the profile reported
+  string profile = 2;
+  // Session it talks in, empty until its first message
+  string session_id = 3;
+  // Stage it is in
+  VoiceStage stage = 4;
+  // What starts listening
+  Trigger trigger = 5;
+  // Microphone it hears
+  InputDevice input = 6;
+  // Speaker it plays on
+  OutputDevice output = 7;
+  // It can run on this computer with the settings as they are
+  bool available = 8;
+  // What to fix, as sentences, empty when nothing needs fixing
+  string hint = 9;
+  // Audio problems of this computer, each with its fix
+  repeated Problem problems = 10;
+  // Facts about the audio setup that need no fix
+  repeated string notices = 11;
+  // Conversation ID for Push and Watch, empty when it does not run
+  string conversation = 12;
+  // StartHere or StopHere wrote voice.here.enabled
+  bool persisted = 13;
+  // Wake phrase it listens for
+  string phrase = 14;
+  // The microphone delivers only silence
+  bool silent = 15;
+  // voice.here.enabled of the profile
+  bool enabled = 16;
+}

@@ -6,7 +6,6 @@ import (
 	"errors"
 	"io"
 	"net/http"
-	"os/exec"
 	"strings"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
@@ -39,15 +38,6 @@ func Probe(ctx context.Context, cfg *config.Config, method, address string, head
 	defer resp.Body.Close()
 	data, err := io.ReadAll(io.LimitReader(resp.Body, probed))
 	return resp.StatusCode, data, err
-}
-
-// Program returns the path to name on PATH, or "" if not found.
-func Program(name string) string {
-	path, err := exec.LookPath(name)
-	if err != nil {
-		return ""
-	}
-	return path
 }
 
 // Said formats an error as a concise single-line detail string for a finding.

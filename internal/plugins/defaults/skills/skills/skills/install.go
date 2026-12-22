@@ -177,7 +177,7 @@ func (h *Hub) Stage(ctx context.Context, scope *skills.Scope, req Install, say S
 			r.line(Warn, "%s is already installed at %s.", bundle.Name, entry.InstallPath)
 			return Attempt{Outcome: Unchanged, Forceable: true}, nil
 		}
-		r.line(Dim, "Replacing existing installation at %s.", entry.InstallPath)
+		r.line(Detail, "Replacing existing installation at %s.", entry.InstallPath)
 	}
 	extra := map[string]any{}
 	if meta != nil {
@@ -192,7 +192,7 @@ func (h *Hub) Stage(ctx context.Context, scope *skills.Scope, req Install, say S
 	}
 	st := &staged{home: scope.Home(), dir: dir, holder: filepath.Join(r.quarantine(), id), bundle: bundle, category: category, at: time.Now()}
 	rel, _ := filepath.Rel(scope.Dir(), dir)
-	r.line(Dim, "Quarantined in %s for scanning.", filepath.ToSlash(rel))
+	r.line(Detail, "Quarantined in %s for scanning.", filepath.ToSlash(rel))
 	r.line(Heading, "Scanning for risks...")
 	source, trust := scanSource(bundle, meta, identifier, matched)
 	st.result, st.prov, err = r.scan(ctx, skills.ScanRequest{Dir: dir, Source: source, Trust: trust, Skill: true}, sourceURL(bundle), r.scanCache())
@@ -205,12 +205,12 @@ func (h *Hub) Stage(ctx context.Context, scope *skills.Scope, req Install, say S
 	if st.prov.Fresh {
 		fresh = "fresh scan"
 	}
-	r.line(Dim, "Result: %s by %s (bundle hash %s).", fresh, st.prov.ScannerVersion, st.prov.BundleHash)
+	r.line(Detail, "Result: %s by %s (bundle hash %s).", fresh, st.prov.ScannerVersion, st.prov.BundleHash)
 	rules := strings.Join(st.prov.Rules, ", ")
 	if rules == "" {
 		rules = "none"
 	}
-	r.line(Dim, "Source: %s. Scanned at %s. Matched rules: %s.", st.prov.SourceURL, st.prov.ScannedAt, rules)
+	r.line(Detail, "Source: %s. Scanned at %s. Matched rules: %s.", st.prov.SourceURL, st.prov.ScannedAt, rules)
 	if decision, _ := decide(st.result, req.Force); decision != "allow" {
 		r.kept(st.result, identifier)
 		os.RemoveAll(st.holder)
@@ -343,7 +343,7 @@ func (h *Hub) commit(ctx context.Context, r *run, st *staged, category string) O
 	for _, f := range st.bundle.Files {
 		files = append(files, f.Path)
 	}
-	r.line(Dim, "Files: %s", strings.Join(files, ", "))
+	r.line(Detail, "Files: %s", strings.Join(files, ", "))
 	r.line(Plain, "")
 	r.announce(ctx, st.bundle.Name)
 	h.registry.Forget()
@@ -390,8 +390,9 @@ func (r *run) name(bundle *Bundle, meta *Meta, identifier string, req Install) (
 		return Failed, nil
 	case req.Yes:
 		r.fail("Skill at %s was not installed because it has no name.", address)
-		r.line(Plain, "Its SKILL.md has no name field and the URL provides no usable name. Install interactively to specify one.")
-		r.line(Dim, "Or ask the author of SKILL.md to add a name field to its frontmatter.")
+		r.line(Plain, "Its SKILL.md has no name field and the URL provides no usable name. Install it again with a name for it, such as "+
+			"/skills install "+address+" --name <name>.")
+		r.line(Detail, "Or ask the author of SKILL.md to add a name field to its frontmatter.")
 		return Failed, nil
 	default:
 		return NeedsName, &Pending{URL: address, SkillsDir: skills.Display(r.scope.Dir())}
@@ -434,17 +435,17 @@ func (r *run) full(ctx context.Context, identifier string, sources []Source) str
 	if strings.Contains(identifier, "/") {
 		return identifier
 	}
-	r.line(Dim, "Looking up %s...", identifier)
+	r.line(Detail, "Looking up %s...", identifier)
 	results := r.unified(ctx, sources, identifier, "all", 20)
 	exact := exactHits(results, identifier)
 	switch {
 	case len(exact) == 1:
-		r.line(Dim, "Found %s.", exact[0].Identifier)
+		r.line(Detail, "Found %s.", exact[0].Identifier)
 		return exact[0].Identifier
 	case len(exact) > 1:
 		official := slices.DeleteFunc(slices.Clone(exact), func(m Meta) bool { return m.Source != "official" })
 		if len(official) == 1 {
-			r.line(Dim, "Found %s among optional icebath skills.", official[0].Identifier)
+			r.line(Detail, "Found %s among optional icebath skills.", official[0].Identifier)
 			return official[0].Identifier
 		}
 		r.line(Plain, "")
@@ -540,7 +541,7 @@ func (r *run) fetchFailure(identifier string, listed bool, source Source) {
 			where = source.ID()
 		}
 		r.fail("%s lists %s, but its files are unavailable.", where, identifier)
-		r.line(Dim, "The author may have renamed or removed it. Search for alternatives in /skills.")
+		r.line(Detail, "The author may have renamed or removed it. Search for alternatives with /skills search.")
 		return
 	}
 	r.fail("Failed to download %s.", identifier)
@@ -789,12 +790,12 @@ func (r *run) announce(ctx context.Context, name string) {
 		return
 	}
 	if offered {
-		r.line(Accent, lead+".")
-		r.line(Dim, "Added to suggested jobs where you can schedule or dismiss it.")
+		r.line(Note, lead+".")
+		r.line(Detail, "Added to suggested jobs where you can schedule or dismiss it.")
 		return
 	}
-	r.line(Accent, lead+", but it was not added to suggested jobs.")
-	r.line(Dim, "It may have been suggested or dismissed before, or the list is full. Ask the agent to schedule it directly.")
+	r.line(Note, lead+", but it was not added to suggested jobs.")
+	r.line(Detail, "It may have been suggested or dismissed before, or the list is full. Ask the agent to schedule it directly.")
 }
 
 // bundleHash returns a short SHA-256 digest matching ContentHash for the installed directory.

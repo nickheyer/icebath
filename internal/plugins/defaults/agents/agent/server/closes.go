@@ -30,8 +30,8 @@ const (
 	endRestarted = "startup_orphan_reap"
 )
 
-// restartIdle is the least time a session the previous server stopped under stays open, counted from its last activity: a
-// command-line client that sat idle reconnects only when it sends its next message.
+// restartIdle is the least time a session the previous server stopped under stays open, counted from its last activity: a client
+// that sat idle reconnects only when it sends its next message.
 const restartIdle = 6 * time.Hour
 
 // viewerCloses holds the pending end of each session its last client left while something in it still ran, and the timers that end
@@ -65,7 +65,7 @@ type orphanTimer struct {
 // newer close stored since.
 type viewerClose struct {
 	reason, record string
-	// at is the earliest time the end may be written, for a session the previous server stopped under; zero for any other close.
+	// at is the earliest time the end may be written, for a session the previous server stopped under, or zero for any other close.
 	at time.Time
 	// run is the session's run when the close was made, which follows the session onto a continuation, or nil.
 	run *run
@@ -192,43 +192,43 @@ func leftReason(source, reason string) string {
 // leftBy ends session id for a client that is done with it. A session nobody else watches ends now when nothing runs in it, and
 // otherwise its end waits until the reply running and the messages queued in it finish: the end is stored, so a restart keeps it, and
 // a client that opens the session first keeps it open. The session's own background delegations stop now either way, as nobody is
-// left to receive their results. It reports whether the session ended and whether its end is pending.
-func (a *Agent) leftBy(ctx context.Context, id, reason string) (ended, pending bool, err error) {
+// left to receive their results. It reports whether the session ended, whether its end is pending, and what the end hooks said when it
+// ended now.
+func (a *Agent) leftBy(ctx context.Context, id, reason string) (ended, pending bool, messages []string, err error) {
 	ended, err = a.EndLeft(ctx, id, reason)
 	if err != nil {
-		return false, false, err
+		return false, false, nil, err
 	}
 	if stored := a.unorphan(id); stored != nil {
 		a.forgetClose(ctx, id, stored)
 	}
 	store, err := a.store()
 	if err != nil {
-		return ended, false, nil
+		return ended, false, nil, nil
 	}
 	session, err := store.Get(ctx, id)
 	if err != nil {
-		return ended, false, nil
+		return ended, false, nil, nil
 	}
 	reason = leftReason(session.GetSource(), reason)
 	if ended {
-		a.closedBy(ctx, id, reason)
-		return true, false, nil
+		return true, false, a.closedBy(ctx, id, reason), nil
 	}
 	if !a.closable(session) {
-		return false, false, nil
+		return false, false, nil, nil
 	}
 	a.async.stop(id)
 	close := newViewerClose(reason, time.Time{}, a.keptBesides(ctx, session))
 	close.run = a.here(id)
 	if !a.pend(id, close) {
 		// A close already waits for this session: it ends the session the same way.
-		return false, true, nil
+		return false, true, nil, nil
 	}
 	a.keepClose(ctx, id, close)
-	if a.settleClose(ctx, id) {
-		return true, false, nil
+	if ended, messages := a.settleCloseTold(ctx, id); ended {
+		return true, false, messages, nil
 	}
-	return false, a.pendingClose(id) == close, nil
+	return false, a.pendingClose(id) == close, nil, nil
 }
 
 // closable reports whether session is open, held by no other server, and watched by no client, so its end may wait for its work.
@@ -248,13 +248,20 @@ func (a *Agent) closable(session *sessionsv1.Session) bool {
 	return len(r.life.clients) == 0
 }
 
-// settleClose writes the pending end of session id once nothing runs in it, and reports whether it ended the session. It runs at
-// every point a session goes idle. A client watching the session again cancels the end. A turn a stopped server lost is dropped as
-// /discard drops it, since the client that closed the session made that choice, unless nobody closed it.
+// settleClose is settleCloseTold at a point a session goes idle with nobody to tell: what the end hooks said goes to the log.
 func (a *Agent) settleClose(ctx context.Context, id string) bool {
+	ended, messages := a.settleCloseTold(ctx, id)
+	unheard(id, messages)
+	return ended
+}
+
+// settleCloseTold writes the pending end of session id once nothing runs in it, and reports whether it ended the session with what its
+// end hooks said. It runs at every point a session goes idle. A client watching the session again cancels the end. A turn a stopped
+// server lost is dropped as /discard drops it, since the client that closed the session made that choice, unless nobody closed it.
+func (a *Agent) settleCloseTold(ctx context.Context, id string) (bool, []string) {
 	close := a.pendingClose(id)
 	if close == nil || !close.at.IsZero() && time.Now().Before(close.at) {
-		return false
+		return false, nil
 	}
 	if r := a.here(id); r != nil {
 		r.mu.Lock()
@@ -262,15 +269,15 @@ func (a *Agent) settleClose(ctx context.Context, id string) bool {
 		r.mu.Unlock()
 		if watched {
 			a.cancelClose(ctx, id)
-			return false
+			return false, nil
 		}
 		if !a.leftIdle(r) {
-			return false
+			return false, nil
 		}
 	}
 	store, err := a.store()
 	if err != nil {
-		return false
+		return false, nil
 	}
 	// An end nobody asked for is dropped once something besides the window that left holds the session (keptBesides), and so is an end
 	// a client asked for once something took the session up after that client closed it: a chat linked to it, a loop or a heartbeat
@@ -280,24 +287,24 @@ func (a *Agent) settleClose(ctx context.Context, id string) bool {
 			if a.claimClose(id, close) {
 				a.forgetClose(ctx, id, close)
 			}
-			return false
+			return false, nil
 		}
 	}
 	lost, err := cutOff(ctx, store, id)
 	if err != nil {
-		return false
+		return false, nil
 	}
 	if len(lost) > 0 {
 		if unasked(close.reason) {
-			return false
+			return false, nil
 		}
 		if _, err := sessionsserver.DiscardTurns(ctx, store, id, nil); err != nil {
 			log.Warn().Str("session", id).Err(err).Msg("A lost turn of a closed session could not be dropped, so it stays open")
-			return false
+			return false, nil
 		}
 	}
 	if !a.claimClose(id, close) {
-		return false
+		return false, nil
 	}
 	ended, err := a.EndLeft(ctx, id, close.reason)
 	switch {
@@ -305,18 +312,17 @@ func (a *Agent) settleClose(ctx context.Context, id string) bool {
 		// The stored end stays, and the next point the session goes idle, or the next start, tries again.
 		log.Warn().Str("session", id).Err(err).Msg("Could not end a session its last client left")
 		a.pend(id, close)
-		return false
+		return false, nil
 	case !ended:
 		// Something was sent to the session meanwhile: its end waits for the next point the session goes idle.
 		if session, err := store.Get(ctx, id); err == nil && a.closable(session) && a.pend(id, close) {
-			return false
+			return false, nil
 		}
 		a.forgetClose(ctx, id, close)
-		return false
+		return false, nil
 	}
 	a.forgetClose(ctx, id, close)
-	a.closedBy(ctx, id, close.reason)
-	return true
+	return true, a.closedBy(ctx, id, close.reason)
 }
 
 // settleRun writes the pending end of r's session if one waits, in the background. A session that moved to a continuation while it
@@ -382,9 +388,9 @@ func (a *Agent) watchedAgain(r *run) {
 }
 
 // closedBy runs what ends a session a client closed, after its end is written: the end hooks once, with the client's reason, the reset
-// hooks when the client left it for a new session, and the release of the session from memory.
-func (a *Agent) closedBy(ctx context.Context, id, reason string) {
-	unheard(id, a.endSession(ctx, id, reason, ""))
+// hooks when the client left it for a new session, and the release of the session from memory. It returns what the end hooks said.
+func (a *Agent) closedBy(ctx context.Context, id, reason string) []string {
+	messages := a.endSession(ctx, id, reason, "")
 	if reason == sessions.EndNewSession {
 		if session, settings, err := a.stored(ctx, id); err == nil {
 			a.hooks.Reset(context.WithoutCancel(ctx), settings, hooks.Reset{Session: hooks.Optional(id), Reason: reason,
@@ -394,18 +400,19 @@ func (a *Agent) closedBy(ctx context.Context, id, reason string) {
 	if r := a.here(id); r != nil {
 		a.close(r, "")
 	}
+	return messages
 }
 
-// orphanable reports whether r is a terminal session whose vanished window should end it: not a subagent's, an editor's or a chat
-// app's session, which end their own way. Requires r.mu.
+// orphanable reports whether r is an interactive client's session whose vanished window should end it: not a subagent's, an editor's
+// or a chat app's session, which end their own way. Requires r.mu.
 func orphanable(r *run) bool {
 	return leftBehind(r.surface) && !r.delegated && r.child == nil && !r.oneshot
 }
 
 // keptBesides reports whether something besides the window that left still holds session, so an end nobody asked for is not written:
-// a chat it is linked to, a surface other than a terminal's (a chat app, an editor or a scheduled run took it up meanwhile), a
-// subagent's or a one-shot's session, or an automation still active on it, such as a loop or a heartbeat that wakes it later. A
-// window watching it is checked by closable.
+// a chat it is linked to, a surface other than an interactive client's (a chat app, an editor or a scheduled run took it up
+// meanwhile), a subagent's or a one-shot's session, or an automation still active on it, such as a loop or a heartbeat that wakes it
+// later. A window watching it is checked by closable.
 func (a *Agent) keptBesides(ctx context.Context, session *sessionsv1.Session) bool {
 	if session.GetPeer() != nil || !leftBehind(surfaceOf(session)) || session.GetRelation() == sessions.RelationSubagent ||
 		session.GetSource() == oneshotSource {
@@ -585,7 +592,7 @@ func (a *Agent) orphanFired(id string, kept *orphanTimer) {
 }
 
 // queueClose hands the pending close of session id to the one close worker, which settles the closes queued before it first. A start
-// can restore or fire thousands of closes at once; settled each on its own, their writes would wait on one another for the session
+// can restore or fire thousands of closes at once. If each settled on its own, their writes would wait on one another for the session
 // store while every turn, request and chat reply waited behind them.
 func (a *Agent) queueClose(id string, close *viewerClose) {
 	a.closes.mu.Lock()
@@ -630,9 +637,9 @@ func (a *Agent) settleQueued(id string) {
 	a.settleClose(ctx, id)
 }
 
-// keepOrphans stores, as the server stops, an end for each terminal session it held that no client closed, and for each session
-// whose vanished-window timer was still running. Each waits for its grace, and at least until restartIdle after its last activity,
-// for a client to come back after the restart.
+// keepOrphans stores, as the server stops, an end for each interactive client's session it held that no client closed, and for each
+// session whose vanished-window timer was still running. Each waits for its grace, and at least until restartIdle after its last
+// activity, for a client to come back after the restart.
 func (a *Agent) keepOrphans(held []*run) {
 	ctx, cancel := context.WithTimeout(context.Background(), leftSweep)
 	defer cancel()
@@ -735,9 +742,10 @@ type abandoner interface {
 	Abandoned(ctx context.Context) ([]string, error)
 }
 
-// rearmAbandoned arms the restart end of each terminal session a process that stopped without a clean stop left open, as keepOrphans
-// stores it on a clean stop: after the profile's grace, and at least restartIdle after its last activity, unless a client comes back,
-// and never for a session something besides its window holds. Sessions with an end stored already are taken up by rearmCloses.
+// rearmAbandoned arms the restart end of each interactive client's session a process that stopped without a clean stop left open, as
+// keepOrphans stores it on a clean stop: after the profile's grace, and at least restartIdle after its last activity, unless a client
+// comes back, and never for a session something besides its window holds. Sessions with an end stored already are taken up by
+// rearmCloses.
 func (a *Agent) rearmAbandoned(ctx context.Context, store sessions.Store, stored []authority.StoredClose) {
 	abandoned, ok := store.Runtime().(abandoner)
 	if !ok {

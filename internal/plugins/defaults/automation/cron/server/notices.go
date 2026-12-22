@@ -14,14 +14,14 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/tools"
 )
 
-// Unserved warns that no icebath schedules the profile, so saved jobs do not run yet; plural words it for a list of jobs.
+// Unserved warns that no icebath schedules the profile, so saved jobs do not run yet. plural words it for a list of jobs.
 func Unserved(plural bool) string {
 	subject := "This job is saved"
 	if plural {
 		subject = "These jobs are saved"
 	}
-	return subject + " but will not run until an icebath schedules this profile. Keep the profile open in icebath, or run the icebath " +
-		"server."
+	return subject + " but will not run until an icebath schedules this profile. Start icebath, or use the profile from your icebath " +
+		"client."
 }
 
 // LocalOnly says that a job saves its output without telling anyone.
@@ -263,7 +263,7 @@ func namedOf(job *Job) Named {
 }
 
 // Apps returns the chat apps a job delivers to, lower-cased, in order and without repeats, never naming chats. With job set it previews
-// the stored job's targets; with job empty it answers for the scheduled run whose session is session, from that run's delivery settings
+// the stored job's targets. With job empty it answers for the scheduled run whose session is session, from that run's delivery settings
 // as they were when it fired when this icebath runs it. found is false for an unknown job, or a session that is no scheduled run.
 func (s *Scheduler) Apps(ctx context.Context, cfg *config.Config, job, session string) ([]string, bool, error) {
 	addresses := ""

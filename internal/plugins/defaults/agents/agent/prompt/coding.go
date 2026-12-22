@@ -80,7 +80,7 @@ type coding struct {
 	instructions string
 }
 
-// Builds coding posture sections for sessions with tools in a code project; caches the workspace snapshot per session and directory.
+// Builds coding posture sections for sessions with tools in a code project, and caches the workspace snapshot per session and directory.
 func posture(ctx context.Context, env *prompt.Env) coding {
 	if len(env.Tools) == 0 || env.Cwd == "" || !onCode(env) {
 		return coding{}

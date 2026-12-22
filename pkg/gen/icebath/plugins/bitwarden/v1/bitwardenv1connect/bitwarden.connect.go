@@ -28,8 +28,6 @@ const (
 	BitwardenServiceStateProcedure = "/icebath.plugins.bitwarden.v1.BitwardenService/State"
 	// BitwardenServiceValidateProcedure is the procedure name of the BitwardenService's Validate RPC.
 	BitwardenServiceValidateProcedure = "/icebath.plugins.bitwarden.v1.BitwardenService/Validate"
-	// BitwardenServiceSaveTokenProcedure is the procedure name of the BitwardenService's SaveToken RPC.
-	BitwardenServiceSaveTokenProcedure = "/icebath.plugins.bitwarden.v1.BitwardenService/SaveToken"
 	// BitwardenServiceProjectsProcedure is the procedure name of the BitwardenService's Projects RPC.
 	BitwardenServiceProjectsProcedure = "/icebath.plugins.bitwarden.v1.BitwardenService/Projects"
 	// BitwardenServiceSetupProcedure is the procedure name of the BitwardenService's Setup RPC.
@@ -41,61 +39,59 @@ const (
 var (
 	bitwardenServiceStateSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_bitwarden_v1_bitwarden_proto.Services().ByName("BitwardenService").Methods().ByName("State"),
-			Procedure:  BitwardenServiceStateProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_bitwarden_v1_bitwarden_proto.Services().ByName("BitwardenService").Methods().ByName("State"),
+			Procedure:        BitwardenServiceStateProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	bitwardenServiceValidateSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_bitwarden_v1_bitwarden_proto.Services().ByName("BitwardenService").Methods().ByName("Validate"),
-			Procedure:  BitwardenServiceValidateProcedure,
-		}
-	})
-	bitwardenServiceSaveTokenSpec = sync.OnceValue(func() connect.Spec {
-		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_bitwarden_v1_bitwarden_proto.Services().ByName("BitwardenService").Methods().ByName("SaveToken"),
-			Procedure:  BitwardenServiceSaveTokenProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_bitwarden_v1_bitwarden_proto.Services().ByName("BitwardenService").Methods().ByName("Validate"),
+			Procedure:        BitwardenServiceValidateProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	bitwardenServiceProjectsSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_bitwarden_v1_bitwarden_proto.Services().ByName("BitwardenService").Methods().ByName("Projects"),
-			Procedure:  BitwardenServiceProjectsProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_bitwarden_v1_bitwarden_proto.Services().ByName("BitwardenService").Methods().ByName("Projects"),
+			Procedure:        BitwardenServiceProjectsProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	bitwardenServiceSetupSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_bitwarden_v1_bitwarden_proto.Services().ByName("BitwardenService").Methods().ByName("Setup"),
-			Procedure:  BitwardenServiceSetupProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_bitwarden_v1_bitwarden_proto.Services().ByName("BitwardenService").Methods().ByName("Setup"),
+			Procedure:        BitwardenServiceSetupProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	bitwardenServiceTokenSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_bitwarden_v1_bitwarden_proto.Services().ByName("BitwardenService").Methods().ByName("Token"),
-			Procedure:  BitwardenServiceTokenProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_bitwarden_v1_bitwarden_proto.Services().ByName("BitwardenService").Methods().ByName("Token"),
+			Procedure:        BitwardenServiceTokenProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 )
 
 // BitwardenServiceClient is a client for the icebath.plugins.bitwarden.v1.BitwardenService service.
 type BitwardenServiceClient interface {
-	// Returns Bitwarden store configuration along with bws binary path and version.
+	// Returns the Bitwarden settings as written, the regions a client offers, the bws program and how to make an access token.
 	State(context.Context, *v1.StateRequest) (*v1.StateResponse, error)
-	// Verifies the stored access token by querying accessible projects in Bitwarden.
+	// Checks that the saved access token can list projects on the saved server.
 	Validate(context.Context, *v1.ValidateRequest) (*v1.ValidateResponse, error)
-	// Persists an access token to the profile .env file.
-	SaveToken(context.Context, *v1.SaveTokenRequest) (*v1.SaveTokenResponse, error)
-	// Lists accessible projects on a Bitwarden server using the provided token or the stored token if empty.
+	// Lists the projects a token can see on a server, with the saved token when none is given. It installs bws first when it is missing.
 	Projects(context.Context, *v1.ProjectsRequest) (*v1.ProjectsResponse, error)
-	// Tests fetching a project's secrets, saves any new token, enables the store for the project, and previews startup secret actions.
+	// Loads a project's secrets with a token, saves a new token, turns the store on for the project and server, and previews what the
+	// next load does with each secret. Nothing is saved when the load fails.
 	Setup(context.Context, *v1.SetupRequest) (*v1.Preview, error)
-	// Saves a new access token after verifying it against Bitwarden, or saves without verification when verify is false.
+	// Saves a new access token after Bitwarden accepts it, or without asking Bitwarden when verify is false, and loads the stores of the
+	// profile again. Verifying installs bws first when it is missing.
 	Token(context.Context, *v1.TokenRequest) (*v1.TokenResponse, error)
 }
 
@@ -109,17 +105,17 @@ func NewBitwardenServiceClient(client *connect.Client) BitwardenServiceClient {
 // BitwardenServiceHandler is an implementation of the icebath.plugins.bitwarden.v1.BitwardenService
 // service.
 type BitwardenServiceHandler interface {
-	// Returns Bitwarden store configuration along with bws binary path and version.
+	// Returns the Bitwarden settings as written, the regions a client offers, the bws program and how to make an access token.
 	State(context.Context, *v1.StateRequest) (*v1.StateResponse, error)
-	// Verifies the stored access token by querying accessible projects in Bitwarden.
+	// Checks that the saved access token can list projects on the saved server.
 	Validate(context.Context, *v1.ValidateRequest) (*v1.ValidateResponse, error)
-	// Persists an access token to the profile .env file.
-	SaveToken(context.Context, *v1.SaveTokenRequest) (*v1.SaveTokenResponse, error)
-	// Lists accessible projects on a Bitwarden server using the provided token or the stored token if empty.
+	// Lists the projects a token can see on a server, with the saved token when none is given. It installs bws first when it is missing.
 	Projects(context.Context, *v1.ProjectsRequest) (*v1.ProjectsResponse, error)
-	// Tests fetching a project's secrets, saves any new token, enables the store for the project, and previews startup secret actions.
+	// Loads a project's secrets with a token, saves a new token, turns the store on for the project and server, and previews what the
+	// next load does with each secret. Nothing is saved when the load fails.
 	Setup(context.Context, *v1.SetupRequest) (*v1.Preview, error)
-	// Saves a new access token after verifying it against Bitwarden, or saves without verification when verify is false.
+	// Saves a new access token after Bitwarden accepts it, or without asking Bitwarden when verify is false, and loads the stores of the
+	// profile again. Verifying installs bws first when it is missing.
 	Token(context.Context, *v1.TokenRequest) (*v1.TokenResponse, error)
 }
 
@@ -130,7 +126,6 @@ func RegisterBitwardenServiceHandler(server *connect.Server, svc BitwardenServic
 	server.Register(
 		connect.Method{Spec: bitwardenServiceStateSpec(), Handler: adapter.state},
 		connect.Method{Spec: bitwardenServiceValidateSpec(), Handler: adapter.validate},
-		connect.Method{Spec: bitwardenServiceSaveTokenSpec(), Handler: adapter.saveToken},
 		connect.Method{Spec: bitwardenServiceProjectsSpec(), Handler: adapter.projects},
 		connect.Method{Spec: bitwardenServiceSetupSpec(), Handler: adapter.setup},
 		connect.Method{Spec: bitwardenServiceTokenSpec(), Handler: adapter.token},
@@ -146,10 +141,6 @@ func (UnimplementedBitwardenServiceHandler) State(context.Context, *v1.StateRequ
 
 func (UnimplementedBitwardenServiceHandler) Validate(context.Context, *v1.ValidateRequest) (*v1.ValidateResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.bitwarden.v1.BitwardenService.Validate is not implemented")
-}
-
-func (UnimplementedBitwardenServiceHandler) SaveToken(context.Context, *v1.SaveTokenRequest) (*v1.SaveTokenResponse, error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.bitwarden.v1.BitwardenService.SaveToken is not implemented")
 }
 
 func (UnimplementedBitwardenServiceHandler) Projects(context.Context, *v1.ProjectsRequest) (*v1.ProjectsResponse, error) {
@@ -179,14 +170,6 @@ func (c *bitwardenServiceClient) State(ctx context.Context, req *v1.StateRequest
 func (c *bitwardenServiceClient) Validate(ctx context.Context, req *v1.ValidateRequest) (*v1.ValidateResponse, error) {
 	var res v1.ValidateResponse
 	if err := c.client.CallUnary(ctx, bitwardenServiceValidateSpec(), req, &res); err != nil {
-		return nil, err
-	}
-	return &res, nil
-}
-
-func (c *bitwardenServiceClient) SaveToken(ctx context.Context, req *v1.SaveTokenRequest) (*v1.SaveTokenResponse, error) {
-	var res v1.SaveTokenResponse
-	if err := c.client.CallUnary(ctx, bitwardenServiceSaveTokenSpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
@@ -236,18 +219,6 @@ func (h bitwardenServiceHandler) validate(ctx context.Context, _ connect.Spec, s
 		return err
 	}
 	res, err := h.svc.Validate(ctx, &req)
-	if err != nil {
-		return err
-	}
-	return stream.Send(res)
-}
-
-func (h bitwardenServiceHandler) saveToken(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
-	var req v1.SaveTokenRequest
-	if err := stream.Receive(&req); err != nil {
-		return err
-	}
-	res, err := h.svc.SaveToken(ctx, &req)
 	if err != nil {
 		return err
 	}

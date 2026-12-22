@@ -16,7 +16,7 @@ import (
 // Proof runs the guard analyzer on a testdata directory and compares findings against "// want" line annotations.
 func Proof(root, folder string, facts Facts) ([]string, error) {
 	facts.Domains = []Domain{{Folder: folder, Domain: "guard"}}
-	tr, err := Read(root, folder, facts, nil, nil)
+	tr, err := Read(root, folder, facts)
 	if err != nil {
 		return nil, fmt.Errorf("read testdata tree: %w", err)
 	}

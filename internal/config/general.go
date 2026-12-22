@@ -46,7 +46,7 @@ func (c *Config) general() {
 		Order:  25,
 		Into:   GeneralKey,
 		Settings: []Setting{
-			{Key: BackendKey, Title: "Backend", About: "Source of settings for each profile.", Default: "file",
+			{Key: BackendKey, Title: "Source", About: "Where each profile reads its settings from.", Default: "file",
 				Options: Options(Option{Value: "file", Title: "File", About: "Each profile's config.yaml on this computer"},
 					Option{Value: "remote", Title: "Remote Config", About: "A remote settings server managed by your administrator"}),
 				Env: []string{BackendEnv}, Apply: Restart, Advanced: true},
@@ -55,7 +55,7 @@ func (c *Config) general() {
 	c.Register(Sections{{
 		Key:   GeneralKey,
 		Title: "General",
-		About: "Language, time zone, and input preferences",
+		About: "Language and time zone",
 		Group: GroupApp,
 		Order: 20,
 		Settings: []Setting{

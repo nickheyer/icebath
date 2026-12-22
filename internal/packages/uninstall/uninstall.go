@@ -14,6 +14,7 @@ type left struct {
 	packages *packages.Packages
 }
 
+// Register adds the programs and their store to what an uninstall removes.
 func Register(host *uninstall.Uninstall, pk *packages.Packages) {
 	host.Register(left{packages: pk})
 }

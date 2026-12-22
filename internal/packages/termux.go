@@ -848,7 +848,7 @@ func (h *Packages) pinTermux(cfg *config.Config, p *Package, version, target str
 		return "", err
 	}
 	if version != "" && termux.Compare(program.Version, version) != 0 && termuxUpstream(program.Version) != version {
-		return "", fmt.Errorf("Termux repository only provides %s %s; no other version is available to pin.",
+		return "", fmt.Errorf("Termux repository only provides %s %s, so no other version can be pinned.",
 			p.Termux.Package, program.Version)
 	}
 	return program.Version, nil

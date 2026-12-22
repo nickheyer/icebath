@@ -152,7 +152,7 @@ func (m *Migrate) Apply(ctx context.Context, cfg *config.Config, ask Ask, digest
 		}
 	}
 	record.put(imp)
-	if err := write(into, record); err != nil {
+	if err := m.keep(into, record); err != nil {
 		return Result{}, err
 	}
 	result.Folder = Folder(into, imp.ID)
@@ -171,7 +171,7 @@ func (m *Migrate) Apply(ctx context.Context, cfg *config.Config, ask Ask, digest
 		imp.Things[item.Thing.Key] = held
 		result.Outcomes = append(result.Outcomes, outcome.Outcome)
 		record.put(imp)
-		if err := write(into, record); err != nil {
+		if err := m.keep(into, record); err != nil {
 			return result, err
 		}
 		said := outcome.Outcome
@@ -179,7 +179,7 @@ func (m *Migrate) Apply(ctx context.Context, cfg *config.Config, ask Ask, digest
 	}
 	imp.State = Done
 	record.put(imp)
-	if err := write(into, record); err != nil {
+	if err := m.keep(into, record); err != nil {
 		return result, err
 	}
 	if err := m.report(into, plan, result); err != nil {

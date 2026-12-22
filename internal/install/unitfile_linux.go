@@ -302,8 +302,8 @@ var accountSwitch = []string{"chpst", "s6-setuidgid", "setuidgid", "su-exec", "g
 var assignment = lazyRegexp(`^(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)=("[^"$` + "`" + `]*"|'[^']*'|[^\s"'$` + "`" + `]*)$`)
 
 // readRun parses a run script: the icebath server command it runs, the variables it sets to literal values on lines of their own
-// and in the service's env folder, and the account it switches to. It returns false when the script does not run icebath server, and
-// reads the env folder only for a script that does.
+// and in the service's env folder, and the account it switches to. It returns false when the script does not run the icebath server,
+// and reads the env folder only for a script that does.
 func readRun(file string) (runScript, bool) {
 	script := runScript{env: map[string]string{}}
 	data, ok := readDefinition(file)

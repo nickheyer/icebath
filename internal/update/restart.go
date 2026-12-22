@@ -126,7 +126,8 @@ type pendingRestart struct {
 // restartRoute is how this server is started again after it stops.
 type restartRoute struct {
 	sup install.Supervisor
-	// exit ends the process with the restart status (launch.RestartExit) for the restart policy of its systemd unit or container.
+	// exit ends the process with the restart status (launch.RestartExit) for the restart policy of its systemd unit or container, or
+	// stops a server a program runs in its own process with that status, which the program reads to start it again.
 	exit bool
 	// said names the route for whoever asked.
 	said string
@@ -452,6 +453,15 @@ func (u *Updater) restartRoute(ctx context.Context) (restartRoute, string) {
 	u.mu.Lock()
 	exits, task := u.restarts.exit != nil, u.task != nil
 	u.mu.Unlock()
+	if here := u.presence(); here != nil && here.Self().Purpose == install.Embedded {
+		// A program that runs this server in its own process starts it again: the server stops with the restart status, which that
+		// program reads, and the service manager that may run the program is never asked.
+		if !exits {
+			return restartRoute{}, "This icebath server runs inside another program and cannot stop itself for a restart here. " +
+				"Restart that program."
+		}
+		return restartRoute{exit: true, said: "the program that runs it"}, ""
+	}
 	switch {
 	case sup.Kind == install.Task && !task:
 		return restartRoute{}, "This icebath server runs under a scheduled task, but no task restart is available in this process. " +

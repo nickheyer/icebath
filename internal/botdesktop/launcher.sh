@@ -236,7 +236,7 @@ for a in xfce4-screensaver light-locker xfce4-power-manager xfce-polkit \
   [[ -e "$XDG_CONFIG_HOME/autostart/$a.desktop" ]] || \
     printf '[Desktop Entry]\nType=Application\nName=%s\nHidden=true\n' "$a" > "$XDG_CONFIG_HOME/autostart/$a.desktop"
 done
-# Keep the Browser launcher's Exec= line synced with the current profile path after `icebath profile rename`
+# Keep the Browser launcher's Exec= line synced with the current profile path after a profile rename (ProfileService.Rename)
 # without overwriting user panel customizations.
 L="$XDG_CONFIG_HOME/xfce4/panel"
 # Backfill .icebath-browser-launcher for profiles created before the marker file existed.
@@ -305,7 +305,7 @@ xset -display "$DISPLAY" s off -dpms s noblank 2>/dev/null || true
 # Parameters are read as data (never sourced) from $STATE_DIR/idle (written by internal/botdesktop/idle.go):
 #   limit    inactivity timeout in seconds (0 disables idle shutdown)
 #   keep     max seconds to preserve a user hold on an idle desktop before releasing it
-#   held     Unix timestamp of active user hold (unset when agent-owned)
+#   held     lease epoch of an active user hold (unset while the agent has control), written to handback when the hold is abandoned
 #   watched  grace window in seconds after idle file mtime during which icebath owns shutdown
 #   least    minimum poll interval in seconds (clamped to limit when smaller)
 #   off      poll interval in seconds when idle shutdown is disabled

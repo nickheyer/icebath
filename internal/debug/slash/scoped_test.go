@@ -26,7 +26,7 @@ func TestAFullReportForAConnectionHeldToOneProfileHoldsItsOwnLogs(t *testing.T) 
 	cfg := config.New(dir)
 	t.Cleanup(func() { cfg.Close() })
 	st := status.New(cfg)
-	c := &commands{debug: debug.New(cfg, st), made: map[string]string{}}
+	c := &commands{debug: debug.New(cfg, st), made: map[string]prepared{}}
 	ticketed := servertest.Ticketed(t, cfg)
 	if err := os.MkdirAll(cfg.ProfileDir("default"), 0o700); err != nil {
 		t.Fatal(err)

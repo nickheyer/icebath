@@ -44,10 +44,13 @@ func (c *commands) answer(ctx context.Context, call *slash.Call) (string, error)
 	if said, handled, err := c.hubVerb(ctx, call, verb, given); handled {
 		return said, err
 	}
-	// A chat app reads pending changes and their diffs, but only the person at this computer or a listed approver settles them.
+	if said, handled, err := c.skillVerb(ctx, call, verb, given); handled {
+		return said, err
+	}
+	// A chat app reads pending changes and their diffs, but only the user's own client or a listed approver settles them.
 	if settles(verb, given) && !trusted(ctx, call) {
-		return "", fmt.Errorf("/skills %s changes what this profile's skills hold, so in a chat app only users listed under Approvers "+
-			"in /settings approvals can run it. Run it in icebath on this computer, or ask an approver.", verb)
+		return "", fmt.Errorf("/skills %s changes the content of this profile's skills, so in a chat app only the users the setting "+
+			"approvals.approvers lists can send it. Send it from your icebath client, or ask an approver.", verb)
 	}
 	switch verb {
 	case "", "pending":
@@ -75,9 +78,9 @@ func (c *commands) answer(ctx context.Context, call *slash.Call) (string, error)
 		}
 		return bundledDiff(scope, target)
 	case "approval", "mode":
-		return approval(ctx, scope, given)
+		return approval(scope, given)
 	}
-	return "", slash.Wrong("skills", skillsUsage, fmt.Sprintf("Unknown /skills subcommand %s. Run /skills help for every subcommand.", strs.Typed(verb)))
+	return "", slash.Wrong("skills", skillsUsage, fmt.Sprintf("/skills has no verb %s. Run /skills help for every verb.", strs.Typed(verb)))
 }
 
 // settles reports whether the /skills verb applies or drops a pending skill change, or switches the approval requirement.
@@ -91,8 +94,8 @@ func settles(verb string, given slash.Given) bool {
 	return false
 }
 
-// trusted reports whether the caller may settle pending skill changes: the person at this computer, or a chat sender the profile
-// lists by ID as an approver. The approvers wildcard names nobody, so it admits no chat sender here.
+// trusted reports whether the caller may settle pending skill changes: the user's own client, or a chat sender the profile lists by
+// ID as an approver. The approvers wildcard stands for nobody in particular, so it admits no chat sender here.
 func trusted(ctx context.Context, call *slash.Call) bool {
 	if access.Local(call.Platform) {
 		return true
@@ -172,7 +175,7 @@ func approved(ctx context.Context, scope *skills.Scope, id string) (string, erro
 			said = append(said, text)
 		}
 	}
-	// Format multiple outcomes in a Markdown list so each entry renders on its own line.
+	// Multiple outcomes form a Markdown list, one entry per line.
 	if len(said) < 2 {
 		return strings.Join(said, ""), nil
 	}
@@ -214,8 +217,9 @@ func diffed(ctx context.Context, scope *skills.Scope, id string) (string, error)
 	return "", skills.ErrNotWaiting
 }
 
-// approval toggles write approval on or off, or displays the current state.
-func approval(ctx context.Context, scope *skills.Scope, given slash.Given) (string, error) {
+// approval toggles write approval on or off, or displays the current state. Who may turn it off is the command's rule (skillsWho): a
+// sender who may not lower a protection is refused, and so is a ticket without CanLower.
+func approval(scope *skills.Scope, given slash.Given) (string, error) {
 	if len(given.Words) == 0 {
 		return state(scope) + "\nChange with /skills approval on or off.", nil
 	}
@@ -226,11 +230,6 @@ func approval(ctx context.Context, scope *skills.Scope, given slash.Given) (stri
 	on, known := map[string]bool{"on": true, "true": true, "yes": true, "off": false, "false": false, "no": false}[strings.ToLower(word)]
 	if !known {
 		return "", given.Wrong("Specify \"on\" or \"off\".")
-	}
-	// Disabling write approval lets the agent edit profile skills unattended, so guarded senders are rejected (tools.GuardOf).
-	// Re-enabling approval is always permitted.
-	if why := tools.GuardOf(ctx); !on && why != "" {
-		return "", errors.New(why)
 	}
 	if err := scope.Config.Change(skillsconfig.WriteApproval, on); err != nil {
 		return "", fmt.Errorf("Failed to update skill approval setting: %s", strs.Sentence(err.Error()))

@@ -7,13 +7,11 @@ import (
 	"slices"
 	"strings"
 
-	appconfig "github.com/nickheyer/icebath/v2/internal/app/config"
-	"github.com/nickheyer/icebath/v2/internal/app/tips"
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/gateway/access"
 	gatewayconfig "github.com/nickheyer/icebath/v2/internal/gateway/config"
+	"github.com/nickheyer/icebath/v2/internal/gateway/tips"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
-	"github.com/nickheyer/icebath/v2/internal/surface"
 	"github.com/nickheyer/icebath/v2/pkg/lang"
 )
 
@@ -46,17 +44,18 @@ func typedAs(link *Link, command string) string {
 	return "/" + command
 }
 
-// resetTip returns what the notice of a session someone started with a reset word ends with: one feature tip about a command that
-// chat app offers, in ctx's language. It is empty where the profile turned feature tips off.
+// resetTip returns what the notice of a session someone started with a reset word ends with: one tip about a command that chat app
+// offers, with its label, in ctx's language. It is empty where the profile turned command tips off.
 func (g *Gateway) resetTip(ctx context.Context, cfg *config.Config, platform string) string {
-	if !cfg.GetBool(appconfig.Tips) {
+	if !cfg.GetBool(gatewayconfig.Tips) {
 		return ""
 	}
-	tip, ok := tips.Random(tips.For(g.commands, cfg, surface.Client{Surface: platform}))
+	tip, ok := tips.Random(tips.For(g.commands, cfg, platform))
 	if !ok {
 		return ""
 	}
-	return "\n\n💡 Tip: " + lang.Of(ctx).Copy(tip.Key, tip.Text)
+	said := lang.Of(ctx)
+	return "\n\n💡 " + tips.Told(said, tip.In(said))
 }
 
 // interruptedNote tells the agent, before a person's message, that the reply before it was cut short when icebath stopped and is not
@@ -235,7 +234,7 @@ func (g *Gateway) outfitted(ctx context.Context, link *Link, r *route) string {
 		case WindowSet:
 			how = "from the settings"
 		case WindowAssumed:
-			how = "assumed, not a detected limit: set the model's context window in the settings to correct it"
+			how = "assumed, not a detected limit: correct it with /providers limits <provider> <model> context_window=<tokens>"
 		}
 		lines = append(lines, "◆ Context: "+windowSize(outfit.Window)+" tokens ("+how+")")
 	}

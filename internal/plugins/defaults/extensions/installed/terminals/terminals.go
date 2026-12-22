@@ -236,8 +236,8 @@ func (p *places) check(cfg *config.Config, at site, title string, needs []string
 			continue
 		}
 		if held := guest.Held(); held != nil {
-			return fmt.Errorf("Extension %s providing %s stopped repeatedly and will not auto-restart: %s Restart it in /extensions.",
-				at.from, title, strs.Full(held.Error()))
+			return fmt.Errorf("Extension %s providing %s stopped repeatedly and will not auto-restart: %s Restart it with /extensions "+
+				"restart %s.", at.from, title, strs.Full(held.Error()), at.extension)
 		}
 	}
 	return nil
@@ -253,7 +253,7 @@ func (p *places) doctor(cfg *config.Config, at site, title string, needs []strin
 	var checked protocolv1.TerminalChecks
 	if err := p.call(ctx, cfg, at, &protocolv1.TerminalDoctor{Dir: dir, Recent: recent}, &checked, quick); err != nil {
 		return []terminal.Check{{Label: "Extension", State: "Not answering", Detail: strs.Full(err.Error()),
-			Fix: "Check the log for extension " + at.from + " in /extensions."}}, err
+			Fix: "Read the log of extension " + at.from + " with /logs extensions/" + at.extension + "."}}, err
 	}
 	var out []terminal.Check
 	for _, c := range checked.GetChecks() {

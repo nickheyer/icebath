@@ -15,8 +15,8 @@ import (
 
 // A client that attaches to a local session it was not attached to opens it: the on_session_open hook fires once per open, never for
 // a reconnect or for another stream of a client already attached. The open is registered before the attach returns and delivered
-// off the caller's path, so the client never waits on a plugin; the session's next turn waits for it within a bound, so plugins see
-// the open before the model does.
+// off the caller's path, so the client never waits on a plugin. The session's next turn waits for it within a bound, so plugins see
+// the open before the model does. The delivery first makes a removed worktree of the session again where it was.
 
 const (
 	// openWait bounds how long a turn waits for an open delivery when the hook callback timeout is shorter or off.
@@ -34,7 +34,7 @@ type sessionOpenings struct {
 	mu sync.Mutex
 	// When each client last detached, so an attach within the reconnection grace is a reconnect.
 	left map[string]time.Time
-	// busy is closed once no delivery runs or waits; nil while none does.
+	// busy is closed once no delivery runs or waits, and nil while none does.
 	busy chan struct{}
 	// again is set when an open arrived while a delivery ran, so one more delivery follows it.
 	again bool
@@ -60,7 +60,8 @@ func (o *sessionOpenings) open(client string, grace time.Duration, now time.Time
 	}
 	if o.again && !o.joined {
 		o.joined = true
-		log.Warn().Str("client", client).Msg("An earlier on_session_open delivery is still running; the opens meanwhile fire once, after it")
+		log.Warn().Str("client", client).
+			Msg("An earlier on_session_open delivery is still running, so the opens meanwhile fire once, after it")
 	}
 	o.again = true
 	return false
@@ -108,10 +109,12 @@ func (o *sessionOpenings) waiting() (chan struct{}, time.Duration) {
 	return o.busy, o.limit
 }
 
-// openedBy registers an open of r by client, unless it reconnects, and starts delivering it when no delivery runs. A profile with no
-// on_session_open callback starts nothing. Requires r.mu: the delivery runs on its own goroutine.
+// openedBy registers an open of r by client, unless it reconnects, and starts delivering it when no delivery runs. An open starts
+// nothing when the profile has no on_session_open callback and no worktree host could make a removed tree of the session again.
+// Requires r.mu: the delivery runs on its own goroutine.
 func (a *Agent) openedBy(r *run, client string) {
-	if a.hooks == nil || !a.hooks.Has(a.config.In(r.profile), hooks.SessionOpen) {
+	hooked := a.hooks != nil && a.hooks.Has(a.config.In(r.profile), hooks.SessionOpen)
+	if !hooked && a.worktrees == nil {
 		return
 	}
 	grace := a.config.GetDuration(sessionsconfig.KeptAfterWindow)
@@ -141,9 +144,11 @@ func (a *Agent) deliverOpens(r *run) {
 }
 
 // fireOpen fires on_session_open for r's session when it is local, with "create" while it has no messages and "resume" after. A
-// session that ignores the profile's settings loads no plugin, so nothing fires.
+// session that ignores the profile's settings loads no plugin, so nothing fires. A removed worktree of the session is made again first.
 func (a *Agent) fireOpen(r *run) {
-	if a.hooks == nil || r.ignoresSettings() {
+	// A client that opens a session whose worktree was removed finds it made again where it was, before any reply (workspace.go).
+	a.rebuildDir(a.ctx, r)
+	if a.hooks == nil || !a.hooks.Has(a.config.In(r.profileName()), hooks.SessionOpen) || r.ignoresSettings() {
 		return
 	}
 	store, err := a.store()

@@ -18,80 +18,157 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
+// service is PackageService over the programs of every profile the server hosts.
 type service struct {
-	packages *packages.Packages
-	config   *config.Config
+	verbs  *Verbs
+	config *config.Config
 }
 
+// Register adds PackageService to host.
 func Register(host *server.Server, cfg *config.Config, p *packages.Packages) {
-	host.Register(&service{packages: p, config: cfg})
+	host.Register(&service{verbs: NewVerbs(cfg, p), config: cfg})
 }
 
+// Mount serves PackageService on services.
 func (s *service) Mount(services *connect.Server) {
 	packagesv1connect.RegisterPackageServiceHandler(services, s)
+}
+
+// Guards keeps every call that downloads, runs, repairs, changes or deletes programs to the user of an icebath client. Verify needs the
+// capability only when it repairs, so it demands it itself.
+func (s *service) Guards() map[string]string {
+	return map[string]string{
+		packagesv1connect.PackageServiceInstallProcedure:     server.CanLower,
+		packagesv1connect.PackageServiceRemoveProcedure:      server.CanLower,
+		packagesv1connect.PackageServiceCheckProcedure:       server.CanLower,
+		packagesv1connect.PackageServiceUpdateProcedure:      server.CanLower,
+		packagesv1connect.PackageServicePinProcedure:         server.CanLower,
+		packagesv1connect.PackageServiceCleanProcedure:       server.CanLower,
+		packagesv1connect.PackageServiceEnvironmentProcedure: server.CanLower,
+	}
 }
 
 // tones maps internal package tones to protobuf line tones.
 var tones = sync.OnceValue(func() map[packages.Tone]packagesv1.Tone {
 	return map[packages.Tone]packagesv1.Tone{
-		packages.TonePlain: packagesv1.Tone_TONE_UNSPECIFIED,
-		packages.ToneStep:  packagesv1.Tone_TONE_STEP,
-		packages.ToneGood:  packagesv1.Tone_TONE_GOOD,
-		packages.ToneWarn:  packagesv1.Tone_TONE_WARN,
-		packages.ToneBad:   packagesv1.Tone_TONE_BAD,
-		packages.ToneDim:   packagesv1.Tone_TONE_DIM,
+		packages.TonePlain:  packagesv1.Tone_TONE_UNSPECIFIED,
+		packages.ToneStep:   packagesv1.Tone_TONE_STEP,
+		packages.ToneGood:   packagesv1.Tone_TONE_GOOD,
+		packages.ToneWarn:   packagesv1.Tone_TONE_WARN,
+		packages.ToneBad:    packagesv1.Tone_TONE_BAD,
+		packages.ToneDetail: packagesv1.Tone_TONE_DETAIL,
 	}
 })
 
-// stream forwards job lines and status updates over an RPC stream, keeping the first send error.
+// stages maps the stages of progress updates to protobuf values.
+var stages = sync.OnceValue(func() map[string]packagesv1.Stage {
+	return map[string]packagesv1.Stage{
+		packages.StageStep:     packagesv1.Stage_STAGE_STEP,
+		packages.StageDownload: packagesv1.Stage_STAGE_DOWNLOAD,
+		packages.StageUnpack:   packagesv1.Stage_STAGE_UNPACK,
+		packages.StageVerify:   packagesv1.Stage_STAGE_VERIFY,
+	}
+})
+
+// stream forwards a job's lines, typed progress and record over an RPC stream, keeping the first send error. A job reports from the
+// goroutines of its downloads too, so sends are serialized.
 type stream struct {
-	send     func(*packagesv1.Event) error
-	terminal *packagesv1.Terminal
-	err      error
+	mu   sync.Mutex
+	send func(*packagesv1.Event) error
+	err  error
 	// Value the job produced, sent in the final Done event.
 	result string
+	// Steps of the job that failed, sent again in the final Done event.
+	failed []*packagesv1.Step
 }
 
+// emit sends event unless a send already failed.
+func (r *stream) emit(event *packagesv1.Event) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.err == nil {
+		r.err = r.send(event)
+	}
+}
+
+// Line sends one log line.
 func (r *stream) Line(text string, tone packages.Tone) {
-	if r.err == nil {
-		r.err = r.send(&packagesv1.Event{Kind: &packagesv1.Event_Line{Line: &packagesv1.Line{Text: text, Tone: tones()[tone]}}})
-	}
+	r.emit(&packagesv1.Event{Kind: &packagesv1.Event_Line{Line: &packagesv1.Line{Text: text, Tone: tones()[tone]}}})
 }
 
+// Status sends text as the progress of a labelled step.
 func (r *stream) Status(text string) {
-	if r.err == nil {
-		r.err = r.send(&packagesv1.Event{Kind: &packagesv1.Event_Status{Status: text}})
-	}
+	r.Progress(packages.Advance{Stage: packages.StageStep, Text: text})
 }
 
-func (r *stream) Terminal() (bool, int) {
-	return r.terminal.GetLive(), int(r.terminal.GetWidth())
+// Live reports true: a stream carries progress events, and the client decides how to show them.
+func (r *stream) Live() bool { return true }
+
+// Progress sends a typed progress update.
+func (r *stream) Progress(update packages.Advance) {
+	stage, ok := stages()[update.Stage]
+	if !ok {
+		stage = packagesv1.Stage_STAGE_STEP
+	}
+	r.emit(&packagesv1.Event{Kind: &packagesv1.Event_Progress{Progress: &packagesv1.Progress{Stage: stage, Program: update.Program,
+		Done: update.Done, Total: update.Total, Text: update.Text}}})
+}
+
+// Stepped sends the outcome of one program, with the end of its failure log, and keeps a failed one for the final event.
+func (r *stream) Stepped(step packages.Step) {
+	sent := stepOf(step)
+	sent.LogTail = packages.Tail(step.Log)
+	if !step.OK {
+		r.mu.Lock()
+		r.failed = append(r.failed, sent)
+		r.mu.Unlock()
+	}
+	r.emit(&packagesv1.Event{Kind: &packagesv1.Event_Step{Step: sent}})
+}
+
+// Warned sends a problem that did not fail the run.
+func (r *stream) Warned(message string) {
+	r.emit(&packagesv1.Event{Kind: &packagesv1.Event_Warning{Warning: message}})
+}
+
+// Refused sends why the run refused to install a program.
+func (r *stream) Refused(detail string) {
+	r.emit(&packagesv1.Event{Kind: &packagesv1.Event_Refusal{Refusal: detail}})
+}
+
+// stepOf converts a recorded step to its protobuf message.
+func stepOf(step packages.Step) *packagesv1.Step {
+	return &packagesv1.Step{Name: step.Name, Ok: step.OK, Detail: step.Detail, Log: step.Log, At: timestamppb.New(step.At)}
 }
 
 // finish sends the final Done event, translating known errors into user-facing messages.
 func (s *service) finish(r *stream, ok bool, err error) error {
 	done := &packagesv1.Done{Ok: ok, Result: r.result}
 	if err != nil {
-		message, known := s.packages.Failed(err)
+		message, known := s.verbs.packages.Failed(err)
 		if !known {
 			message = strs.Full(strings.TrimSpace(err.Error()))
 		}
 		done.Ok, done.Error = false, message
 	}
-	if r.err != nil {
-		return r.err
+	r.mu.Lock()
+	done.Failed = r.failed
+	failed := r.err
+	r.mu.Unlock()
+	if failed != nil {
+		return failed
 	}
 	return r.send(&packagesv1.Event{Kind: &packagesv1.Event_Done{Done: done}})
 }
 
 // run executes a streaming job with the requested profile config.
-func (s *service) run(ctx context.Context, profile string, terminal *packagesv1.Terminal, send func(*packagesv1.Event) error,
+func (s *service) run(ctx context.Context, profile string, send func(*packagesv1.Event) error,
 	job func(cfg *config.Config, r *stream) (bool, error)) error {
 	cfg, err := server.Profile(ctx, s.config, profile)
 	if err != nil {
 		return err
 	}
-	r := &stream{send: send, terminal: terminal}
+	r := &stream{send: send}
 	ok, err := job(cfg, r)
 	return s.finish(r, ok, err)
 }
@@ -107,23 +184,33 @@ var states = sync.OnceValue(func() map[packages.Standing]packagesv1.State {
 	}
 })
 
+// List returns every program of the profile with what can be done to it.
 func (s *service) List(ctx context.Context, request *packagesv1.ListRequest) (*packagesv1.ListResponse, error) {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {
 		return nil, err
 	}
-	programs, err := s.packages.List(cfg)
+	programs, err := s.verbs.List(cfg)
 	if err != nil {
 		return nil, s.refusal(err)
 	}
 	out := &packagesv1.ListResponse{}
-	standings := states()
 	for _, p := range programs {
-		out.Programs = append(out.Programs, &packagesv1.Program{Name: p.Name, Title: p.Title, About: p.About, Feature: p.Feature, State: standings[p.Standing],
-			Unsupported: p.Unsupported, Python: p.Python, Version: p.Version, Pinned: p.Pinned, Build: p.Build, Optional: p.Optional, Default: p.Default,
-			Removed: p.Removed, NeededBy: p.NeededBy, Used: p.Used, Shared: p.Shared, Updated: p.Updated, Provided: p.Provided})
+		out.Programs = append(out.Programs, programOf(cfg, p))
 	}
 	return out, nil
+}
+
+// programOf converts a program of cfg's profile to its protobuf message, with what can be done to it and the note about its state.
+func programOf(cfg *config.Config, p packages.Program) *packagesv1.Program {
+	program := &packagesv1.Program{Name: p.Name, Title: p.Title, About: p.About, Feature: p.Feature, State: states()[p.Standing],
+		Unsupported: p.Unsupported, Python: p.Python, Version: p.Version, Pinned: p.Pinned, Build: p.Build, Optional: p.Optional,
+		Default: p.Default, Removed: p.Removed, NeededBy: p.NeededBy, Used: p.Used, Shared: p.Shared, Updated: p.Updated,
+		Provided: p.Provided, Section: Section(cfg, p), Kept: p.Kept, Size: p.Size, Note: Note(p)}
+	for _, action := range Actions(p) {
+		program.Actions = append(program.Actions, &packagesv1.Action{Verb: action.Verb, About: action.About, Confirm: action.Confirm})
+	}
+	return program
 }
 
 // refusal maps package lookup or state errors to Connect status codes.
@@ -131,37 +218,44 @@ func (s *service) refusal(err error) error {
 	if _, unknown := errors.AsType[*packages.UnknownError](err); unknown {
 		return connect.NewError(connect.CodeNotFound, err.Error())
 	}
-	if message, known := s.packages.Failed(err); known {
+	if message, known := s.verbs.packages.Failed(err); known {
 		return connect.NewError(connect.CodeFailedPrecondition, message)
 	}
 	return err
 }
 
+// Install installs programs for the profile.
 func (s *service) Install(ctx context.Context, request *packagesv1.InstallRequest, out packagesv1connect.PackageServiceInstallServerStream) error {
-	return s.run(ctx, request.GetProfile(), request.GetTerminal(), out.Send, func(cfg *config.Config, r *stream) (bool, error) {
-		return s.packages.Install(ctx, cfg, packages.InstallArgs{Names: request.GetNames(), Without: request.GetWithout(), Target: request.GetTarget(),
-			Trust: request.GetTrust()}, r)
+	return s.run(ctx, request.GetProfile(), out.Send, func(cfg *config.Config, r *stream) (bool, error) {
+		return s.verbs.packages.Install(ctx, cfg, packages.InstallArgs{Names: request.GetNames(), Without: request.GetWithout(),
+			Target: request.GetTarget(), Trust: request.GetTrust()}, r)
 	})
 }
 
+// Remove removes programs from the profile.
 func (s *service) Remove(ctx context.Context, request *packagesv1.RemoveRequest, out packagesv1connect.PackageServiceRemoveServerStream) error {
-	return s.run(ctx, request.GetProfile(), request.GetTerminal(), out.Send, func(cfg *config.Config, r *stream) (bool, error) {
-		return s.packages.Remove(ctx, cfg, request.GetNames(), r)
+	if len(request.GetNames()) == 0 {
+		return connect.NewError(connect.CodeInvalidArgument, "Name the programs to remove.")
+	}
+	return s.run(ctx, request.GetProfile(), out.Send, func(cfg *config.Config, r *stream) (bool, error) {
+		return s.verbs.packages.Remove(ctx, cfg, request.GetNames(), r)
 	})
 }
 
+// Check checks programs and reinstalls the broken ones.
 func (s *service) Check(ctx context.Context, request *packagesv1.CheckRequest, out packagesv1connect.PackageServiceCheckServerStream) error {
-	return s.run(ctx, request.GetProfile(), request.GetTerminal(), out.Send, func(cfg *config.Config, r *stream) (bool, error) {
-		return s.packages.Check(ctx, cfg, request.GetNames(), r)
+	return s.run(ctx, request.GetProfile(), out.Send, func(cfg *config.Config, r *stream) (bool, error) {
+		return s.verbs.packages.Check(ctx, cfg, request.GetNames(), r)
 	})
 }
 
+// Updates asks upstream which programs have newer versions.
 func (s *service) Updates(ctx context.Context, request *packagesv1.UpdatesRequest) (*packagesv1.UpdatesResponse, error) {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {
 		return nil, err
 	}
-	plan, err := s.packages.Updates(ctx, cfg, request.GetNames())
+	plan, err := s.verbs.packages.Updates(ctx, cfg, request.GetNames())
 	if err != nil {
 		return nil, s.refusal(err)
 	}
@@ -173,30 +267,42 @@ func (s *service) Updates(ctx context.Context, request *packagesv1.UpdatesReques
 	return out, nil
 }
 
+// Update updates programs for every profile on this computer.
 func (s *service) Update(ctx context.Context, request *packagesv1.UpdateRequest, out packagesv1connect.PackageServiceUpdateServerStream) error {
-	return s.run(ctx, request.GetProfile(), request.GetTerminal(), out.Send, func(cfg *config.Config, r *stream) (bool, error) {
-		return s.packages.Update(ctx, cfg, request.GetNames(), r)
+	if err := Wide(ctx); err != nil {
+		return err
+	}
+	return s.run(ctx, request.GetProfile(), out.Send, func(cfg *config.Config, r *stream) (bool, error) {
+		return s.verbs.packages.Update(ctx, cfg, request.GetNames(), r)
 	})
 }
 
+// Pin pins a program to a version, or resets its pin, for every profile on this computer.
 func (s *service) Pin(ctx context.Context, request *packagesv1.PinRequest, out packagesv1connect.PackageServicePinServerStream) error {
 	if strings.TrimSpace(request.GetName()) == "" {
 		return connect.NewError(connect.CodeInvalidArgument, "Give a program to pin.")
 	}
-	return s.run(ctx, request.GetProfile(), request.GetTerminal(), out.Send, func(cfg *config.Config, r *stream) (bool, error) {
-		return s.packages.Pin(ctx, cfg, request.GetName(), request.GetVersion(), r)
+	if err := Wide(ctx); err != nil {
+		return err
+	}
+	return s.run(ctx, request.GetProfile(), out.Send, func(cfg *config.Config, r *stream) (bool, error) {
+		return s.verbs.packages.Pin(ctx, cfg, request.GetName(), request.GetVersion(), r)
 	})
 }
 
+// Clean deletes unused downloads and stale Python environments every profile on this computer shares.
 func (s *service) Clean(ctx context.Context, request *packagesv1.CleanRequest, out packagesv1connect.PackageServiceCleanServerStream) error {
-	return s.run(ctx, request.GetProfile(), request.GetTerminal(), out.Send, func(cfg *config.Config, r *stream) (bool, error) {
-		return s.packages.Clean(ctx, cfg, r)
+	if err := Wide(ctx); err != nil {
+		return err
+	}
+	return s.run(ctx, request.GetProfile(), out.Send, func(cfg *config.Config, r *stream) (bool, error) {
+		return s.verbs.packages.Clean(ctx, cfg, r)
 	})
 }
 
 // Env returns shared environment variables for the named installed programs.
 func (s *service) Env(_ context.Context, request *packagesv1.EnvRequest) (*packagesv1.EnvResponse, error) {
-	return &packagesv1.EnvResponse{Env: s.packages.Env(request.GetNames())}, nil
+	return &packagesv1.EnvResponse{Env: s.verbs.packages.Env(request.GetNames())}, nil
 }
 
 // kinds maps internal run kinds to protobuf enum values.
@@ -211,18 +317,20 @@ var kinds = sync.OnceValue(func() map[packages.Kind]packagesv1.Kind {
 	}
 })
 
+// Log returns the whole log of a failed step.
 func (s *service) Log(ctx context.Context, request *packagesv1.LogRequest) (*packagesv1.LogResponse, error) {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {
 		return nil, err
 	}
-	text, err := s.packages.Log(cfg, request.GetPath())
+	text, err := s.verbs.packages.Log(cfg, request.GetPath())
 	if err != nil {
 		return nil, connect.NewError(connect.CodeNotFound, strs.Full(err.Error()))
 	}
 	return &packagesv1.LogResponse{Text: text}, nil
 }
 
+// History lists the profile's past runs, newest first.
 func (s *service) History(ctx context.Context, request *packagesv1.HistoryRequest) (*packagesv1.HistoryResponse, error) {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {
@@ -230,14 +338,14 @@ func (s *service) History(ctx context.Context, request *packagesv1.HistoryReques
 	}
 	out := &packagesv1.HistoryResponse{}
 	named := kinds()
-	for _, receipt := range s.packages.History(cfg) {
+	for _, receipt := range s.verbs.packages.History(cfg) {
 		run := &packagesv1.Run{Kind: named[receipt.Kind], Started: timestamppb.New(receipt.Started), Ok: receipt.OK, Names: receipt.Names,
 			Warnings: receipt.Warnings, Refusal: receipt.Refusal}
 		if !receipt.Finished.IsZero() {
 			run.Finished = timestamppb.New(receipt.Finished)
 		}
 		for _, step := range receipt.Steps {
-			run.Steps = append(run.Steps, &packagesv1.Step{Name: step.Name, Ok: step.OK, Detail: step.Detail, Log: step.Log, At: timestamppb.New(step.At)})
+			run.Steps = append(run.Steps, stepOf(step))
 		}
 		out.Runs = append(out.Runs, run)
 	}
@@ -259,13 +367,22 @@ var verdicts = sync.OnceValue(func() map[packages.Verdict]packagesv1.Verdict {
 	}
 })
 
-// Verify checks installed programs against the lockfile and their recorded digests, and checks or repairs the shared uv cache.
+// Verify checks installed programs against the lockfile and their recorded digests, and checks or repairs the shared uv cache. A
+// repair deletes files every profile shares, so it is held to CanLower and refused to a connection held to one profile.
 func (s *service) Verify(ctx context.Context, request *packagesv1.VerifyRequest) (*packagesv1.VerifyResponse, error) {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {
 		return nil, err
 	}
-	found, err := s.packages.Verify(ctx, cfg, request.GetRepair())
+	if request.GetRepair() {
+		if err := Wide(ctx); err != nil {
+			return nil, err
+		}
+		if err := server.Demand(ctx, server.CanLower, "Repairing the shared uv cache"); err != nil {
+			return nil, err
+		}
+	}
+	found, err := s.verbs.packages.Verify(ctx, cfg, request.GetRepair())
 	if err != nil {
 		return nil, s.refusal(err)
 	}
@@ -280,23 +397,32 @@ func (s *service) Verify(ctx context.Context, request *packagesv1.VerifyRequest)
 
 // Environment prepares or reuses a named isolated Python environment and returns its interpreter in the final event.
 func (s *service) Environment(ctx context.Context, request *packagesv1.EnvironmentRequest, out packagesv1connect.PackageServiceEnvironmentServerStream) error {
-	if strings.TrimSpace(request.GetName()) == "" {
-		return connect.NewError(connect.CodeInvalidArgument, "Give the environment a name.")
+	options := packages.EnvironmentOptions{Name: request.GetName(), Sets: request.GetSets(), Requirements: request.GetRequirements(),
+		Project: request.GetProject(), Extras: request.GetExtras(), Groups: request.GetGroups(), Explicit: true}
+	if err := Environmental(options); err != nil {
+		return connect.NewError(connect.CodeInvalidArgument, err.Error())
 	}
-	if request.GetProject() == "" && len(request.GetSets()) == 0 && len(request.GetRequirements()) == 0 {
-		return connect.NewError(connect.CodeInvalidArgument, "Give the Python sets, requirements, or locked project the environment installs.")
-	}
-	return s.run(ctx, request.GetProfile(), request.GetTerminal(), out.Send, func(cfg *config.Config, r *stream) (bool, error) {
-		python, err := s.packages.Environment(ctx, cfg, packages.EnvironmentOptions{Name: request.GetName(), Sets: request.GetSets(),
-			Requirements: request.GetRequirements(), Project: request.GetProject(), Extras: request.GetExtras(), Groups: request.GetGroups(), Explicit: true,
-			Report: r})
+	return s.run(ctx, request.GetProfile(), out.Send, func(cfg *config.Config, r *stream) (bool, error) {
+		options.Report = r
+		python, err := s.verbs.packages.Environment(ctx, cfg, options)
 		if err != nil {
 			return false, err
 		}
 		r.result = python
-		r.Line("Python environment "+request.GetName()+" is ready at "+python+".", packages.ToneGood)
+		r.Line("Python environment "+options.Name+" is ready at "+python+".", packages.ToneGood)
 		return true, nil
 	})
+}
+
+// Environmental refuses environment options that name no environment, or nothing for it to install.
+func Environmental(options packages.EnvironmentOptions) error {
+	if strings.TrimSpace(options.Name) == "" {
+		return errors.New("Give the environment a name.")
+	}
+	if options.Project == "" && len(options.Sets) == 0 && len(options.Requirements) == 0 {
+		return errors.New("Give the Python sets, requirements, or locked project the environment installs.")
+	}
+	return nil
 }
 
 // founds maps internal resolution outcomes to protobuf enum values.
@@ -319,7 +445,7 @@ func (s *service) Resolve(ctx context.Context, request *packagesv1.ResolveReques
 	if err != nil {
 		return nil, err
 	}
-	found, err := s.packages.Resolve(cfg, request.GetCommand(), request.GetProgram())
+	found, err := s.verbs.packages.Resolve(cfg, request.GetCommand(), request.GetProgram())
 	if err != nil {
 		return nil, s.refusal(err)
 	}

@@ -14,8 +14,8 @@ import (
 // blueprintUsage lists the forms /blueprint accepts.
 const blueprintUsage = "[<name> [<slot>=<value> ...]]"
 
-// blueprint runs /blueprint: the catalog with no argument; for a matched blueprint without values, a setup the agent leads by asking for
-// each value; and with slot=value pairs, a job created at once.
+// blueprint runs /blueprint: the catalog with no argument, for a matched blueprint without values a setup the agent leads by asking for
+// each value, and with slot=value pairs a job created at once.
 func (c commands) blueprint(ctx context.Context, call *slash.Call) (string, error) {
 	cfg, err := c.sessions.Profile(ctx, c.config, call.SessionID)
 	if err != nil {
@@ -68,7 +68,7 @@ func (c commands) blueprint(ctx context.Context, call *slash.Call) (string, erro
 		job.Schedule.Display, strs.Filled(job.Deliver, runner.Local)), nil
 }
 
-// slotValues splits slot=value tokens into values; tokens without a name before "=" are ignored.
+// slotValues splits slot=value tokens into values, ignoring tokens without a name before "=".
 func slotValues(tokens []string) map[string]string {
 	values := map[string]string{}
 	for _, token := range tokens {

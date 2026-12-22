@@ -21,20 +21,23 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
-// Localization metadata for a language in a profile.
+// A language of a profile and how much of it is translated.
 type Language struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Id    string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	// Language ID, such as de or pt-br.
+	Id string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
 	// Language name in its native script.
 	Endonym string `protobuf:"bytes,2,opt,name=endonym,proto3" json:"endonym,omitempty"`
 	// English language name.
 	English string `protobuf:"bytes,3,opt,name=english,proto3" json:"english,omitempty"`
 	// True for right-to-left scripts.
 	Rtl bool `protobuf:"varint,4,opt,name=rtl,proto3" json:"rtl,omitempty"`
-	// Human-readable catalog sources (bundled catalogs, profile overrides, or extension packs).
+	// Catalog sources in precedence order, in the language of the request: extension packs, profile catalogs, the catalog folder, the
+	// bundled catalogs, the catalogs of the program running the server, the catalogs the calling client carries.
 	Sources []string `protobuf:"bytes,5,rep,name=sources,proto3" json:"sources,omitempty"`
-	// Translated message count and total known message count.
-	Said          int32 `protobuf:"varint,6,opt,name=said,proto3" json:"said,omitempty"`
+	// Number of known texts the language translates.
+	Said int32 `protobuf:"varint,6,opt,name=said,proto3" json:"said,omitempty"`
+	// Number of known texts: icebath's own and those of the catalogs carried for the caller.
 	Texts         int32 `protobuf:"varint,7,opt,name=texts,proto3" json:"texts,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -119,9 +122,11 @@ func (x *Language) GetTexts() int32 {
 	return 0
 }
 
+// Asks for the languages of a profile.
 type ListRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Profile       string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Profile to list. Empty lists the window's profile, else the active one.
+	Profile       string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -163,12 +168,14 @@ func (x *ListRequest) GetProfile() string {
 	return ""
 }
 
+// The languages of a profile.
 type ListResponse struct {
-	state     protoimpl.MessageState `protogen:"open.v1"`
-	Languages []*Language            `protobuf:"bytes,1,rep,name=languages,proto3" json:"languages,omitempty"`
-	// Configured language ID; empty when set to Automatic.
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Every language, English first.
+	Languages []*Language `protobuf:"bytes,1,rep,name=languages,proto3" json:"languages,omitempty"`
+	// Language ID the profile's language.use setting names, or empty when the setting is blank or names no language of the profile.
 	Chosen string `protobuf:"bytes,2,opt,name=chosen,proto3" json:"chosen,omitempty"`
-	// Active language ID used to localize this response.
+	// Language ID this response is written in.
 	Speaking      string `protobuf:"bytes,3,opt,name=speaking,proto3" json:"speaking,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -227,10 +234,14 @@ func (x *ListResponse) GetSpeaking() string {
 
 // Single localized entry containing a key and either plain text or plural form strings.
 type Entry struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Key           string                 `protobuf:"bytes,1,opt,name=key,proto3" json:"key,omitempty"`
-	Text          string                 `protobuf:"bytes,2,opt,name=text,proto3" json:"text,omitempty"`
-	Forms         map[string]string      `protobuf:"bytes,3,rep,name=forms,proto3" json:"forms,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// English text of the entry, with the plural and context marks of the catalog format: "<one> ⟨plural⟩ <other>" for a plural, and
+	// "<text> ⟨<context>⟩" for a text told apart by its context.
+	Key string `protobuf:"bytes,1,opt,name=key,proto3" json:"key,omitempty"`
+	// Translation of a text that is no plural.
+	Text string `protobuf:"bytes,2,opt,name=text,proto3" json:"text,omitempty"`
+	// Translation of a plural by CLDR plural form name: zero, one, two, few, many, other.
+	Forms         map[string]string `protobuf:"bytes,3,rep,name=forms,proto3" json:"forms,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -286,10 +297,13 @@ func (x *Entry) GetForms() map[string]string {
 	return nil
 }
 
+// Asks for the merged catalog of a language.
 type CatalogRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Profile       string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	Language      string                 `protobuf:"bytes,2,opt,name=language,proto3" json:"language,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Profile whose catalogs and extension packs are layered. Empty layers those of the window's profile, else of the active one.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Language ID, name, tag or locale to give the catalog of.
+	Language      string `protobuf:"bytes,2,opt,name=language,proto3" json:"language,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -338,9 +352,11 @@ func (x *CatalogRequest) GetLanguage() string {
 	return ""
 }
 
+// The merged catalog of a language.
 type CatalogResponse struct {
-	state    protoimpl.MessageState `protogen:"open.v1"`
-	Language *Language              `protobuf:"bytes,1,opt,name=language,proto3" json:"language,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The language the catalog is in.
+	Language *Language `protobuf:"bytes,1,opt,name=language,proto3" json:"language,omitempty"`
 	// Deduplicated entries merged across all layers, ordered by highest-precedence layer first.
 	Entries       []*Entry `protobuf:"bytes,2,rep,name=entries,proto3" json:"entries,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -391,10 +407,13 @@ func (x *CatalogResponse) GetEntries() []*Entry {
 	return nil
 }
 
+// Asks to resolve a value to a language of a profile.
 type ResolveRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Profile       string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	Value         string                 `protobuf:"bytes,2,opt,name=value,proto3" json:"value,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Profile whose languages are matched. Empty matches those of the window's profile, else of the active one.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Language ID, name, BCP 47 tag or locale string, such as pt_BR.UTF-8.
+	Value         string `protobuf:"bytes,2,opt,name=value,proto3" json:"value,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -443,9 +462,10 @@ func (x *ResolveRequest) GetValue() string {
 	return ""
 }
 
+// The language a value resolves to.
 type ResolveResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Resolved language ID; empty if no profile language matches.
+	// Resolved language ID, or empty when no language of the profile matches.
 	Id            string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -488,17 +508,342 @@ func (x *ResolveResponse) GetId() string {
 	return ""
 }
 
+// Asks which language a client window speaks.
+type PickRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Profile the window is on. Empty picks for the window's profile, else for the active one.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Language the window chose for itself, such as with a /language command of its own, or empty when it chose none.
+	Own string `protobuf:"bytes,2,opt,name=own,proto3" json:"own,omitempty"`
+	// Languages of the client's computer, most preferred first, as tags or locale strings such as de-AT or pt_BR.UTF-8.
+	Computer      []string `protobuf:"bytes,3,rep,name=computer,proto3" json:"computer,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *PickRequest) Reset() {
+	*x = PickRequest{}
+	mi := &file_icebath_languages_v1_languages_proto_msgTypes[8]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PickRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PickRequest) ProtoMessage() {}
+
+func (x *PickRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_languages_v1_languages_proto_msgTypes[8]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PickRequest.ProtoReflect.Descriptor instead.
+func (*PickRequest) Descriptor() ([]byte, []int) {
+	return file_icebath_languages_v1_languages_proto_rawDescGZIP(), []int{8}
+}
+
+func (x *PickRequest) GetProfile() string {
+	if x != nil {
+		return x.Profile
+	}
+	return ""
+}
+
+func (x *PickRequest) GetOwn() string {
+	if x != nil {
+		return x.Own
+	}
+	return ""
+}
+
+func (x *PickRequest) GetComputer() []string {
+	if x != nil {
+		return x.Computer
+	}
+	return nil
+}
+
+// The language a client window speaks.
+type PickResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Language ID the window speaks.
+	Id string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	// What chose it: "own" for the window's own choice, "profile" for the profile's language.use setting, "computer" for a language of
+	// the client's computer, "english" when nothing else matched.
+	By string `protobuf:"bytes,2,opt,name=by,proto3" json:"by,omitempty"`
+	// The language, with its names, direction and coverage.
+	Language      *Language `protobuf:"bytes,3,opt,name=language,proto3" json:"language,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *PickResponse) Reset() {
+	*x = PickResponse{}
+	mi := &file_icebath_languages_v1_languages_proto_msgTypes[9]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PickResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PickResponse) ProtoMessage() {}
+
+func (x *PickResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_languages_v1_languages_proto_msgTypes[9]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PickResponse.ProtoReflect.Descriptor instead.
+func (*PickResponse) Descriptor() ([]byte, []int) {
+	return file_icebath_languages_v1_languages_proto_rawDescGZIP(), []int{9}
+}
+
+func (x *PickResponse) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *PickResponse) GetBy() string {
+	if x != nil {
+		return x.By
+	}
+	return ""
+}
+
+func (x *PickResponse) GetLanguage() *Language {
+	if x != nil {
+		return x.Language
+	}
+	return nil
+}
+
+// Catalogs a client carries for its own words.
+type CarryRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// One catalog per language. Keys are the English texts of the client's own words, in the key format of Entry.
+	Languages []*CarriedLanguage `protobuf:"bytes,1,rep,name=languages,proto3" json:"languages,omitempty"`
+	// English keys of the client's own words that no carried catalog translates yet, so List counts them and Export writes them.
+	Texts         []string `protobuf:"bytes,2,rep,name=texts,proto3" json:"texts,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CarryRequest) Reset() {
+	*x = CarryRequest{}
+	mi := &file_icebath_languages_v1_languages_proto_msgTypes[10]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CarryRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CarryRequest) ProtoMessage() {}
+
+func (x *CarryRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_languages_v1_languages_proto_msgTypes[10]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CarryRequest.ProtoReflect.Descriptor instead.
+func (*CarryRequest) Descriptor() ([]byte, []int) {
+	return file_icebath_languages_v1_languages_proto_rawDescGZIP(), []int{10}
+}
+
+func (x *CarryRequest) GetLanguages() []*CarriedLanguage {
+	if x != nil {
+		return x.Languages
+	}
+	return nil
+}
+
+func (x *CarryRequest) GetTexts() []string {
+	if x != nil {
+		return x.Texts
+	}
+	return nil
+}
+
+// The catalog of one language a client carries.
+type CarriedLanguage struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Language ID, such as nl or pt-br. English, the language every key is written in, takes no catalog.
+	Language string `protobuf:"bytes,1,opt,name=language,proto3" json:"language,omitempty"`
+	// Translations of the client's own words. An entry with an empty translation is left out.
+	Entries []*Entry `protobuf:"bytes,2,rep,name=entries,proto3" json:"entries,omitempty"`
+	// Name of the language in its native script, for a language icebath knows no name of. Empty keeps the name icebath knows.
+	Endonym string `protobuf:"bytes,3,opt,name=endonym,proto3" json:"endonym,omitempty"`
+	// The language is written right to left, for a language icebath knows no direction of.
+	Rtl           bool `protobuf:"varint,4,opt,name=rtl,proto3" json:"rtl,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CarriedLanguage) Reset() {
+	*x = CarriedLanguage{}
+	mi := &file_icebath_languages_v1_languages_proto_msgTypes[11]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CarriedLanguage) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CarriedLanguage) ProtoMessage() {}
+
+func (x *CarriedLanguage) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_languages_v1_languages_proto_msgTypes[11]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CarriedLanguage.ProtoReflect.Descriptor instead.
+func (*CarriedLanguage) Descriptor() ([]byte, []int) {
+	return file_icebath_languages_v1_languages_proto_rawDescGZIP(), []int{11}
+}
+
+func (x *CarriedLanguage) GetLanguage() string {
+	if x != nil {
+		return x.Language
+	}
+	return ""
+}
+
+func (x *CarriedLanguage) GetEntries() []*Entry {
+	if x != nil {
+		return x.Entries
+	}
+	return nil
+}
+
+func (x *CarriedLanguage) GetEndonym() string {
+	if x != nil {
+		return x.Endonym
+	}
+	return ""
+}
+
+func (x *CarriedLanguage) GetRtl() bool {
+	if x != nil {
+		return x.Rtl
+	}
+	return false
+}
+
+// What the server holds for the client after a carry.
+type CarryResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Each catalog or entry the server left out and why, in the language of the request: a language ID it cannot read, an English
+	// catalog, placeholders that differ from the English text, plural forms that are no plural forms of the language.
+	Problems []string `protobuf:"bytes,1,rep,name=problems,proto3" json:"problems,omitempty"`
+	// Number of languages the server holds catalogs of for the client.
+	Languages int32 `protobuf:"varint,2,opt,name=languages,proto3" json:"languages,omitempty"`
+	// Number of distinct texts of the client the server knows, translated or not.
+	Texts         int32 `protobuf:"varint,3,opt,name=texts,proto3" json:"texts,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CarryResponse) Reset() {
+	*x = CarryResponse{}
+	mi := &file_icebath_languages_v1_languages_proto_msgTypes[12]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CarryResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CarryResponse) ProtoMessage() {}
+
+func (x *CarryResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_languages_v1_languages_proto_msgTypes[12]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CarryResponse.ProtoReflect.Descriptor instead.
+func (*CarryResponse) Descriptor() ([]byte, []int) {
+	return file_icebath_languages_v1_languages_proto_rawDescGZIP(), []int{12}
+}
+
+func (x *CarryResponse) GetProblems() []string {
+	if x != nil {
+		return x.Problems
+	}
+	return nil
+}
+
+func (x *CarryResponse) GetLanguages() int32 {
+	if x != nil {
+		return x.Languages
+	}
+	return 0
+}
+
+func (x *CarryResponse) GetTexts() int32 {
+	if x != nil {
+		return x.Texts
+	}
+	return 0
+}
+
+// Asks for the texts a language does not translate yet.
 type ExportRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Profile       string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	Language      string                 `protobuf:"bytes,2,opt,name=language,proto3" json:"language,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Profile whose catalogs folder receives the file. Empty writes to the window's profile, else to the active one.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Language ID, name, tag or locale to export the missing texts of. English, the source language, has none.
+	Language      string `protobuf:"bytes,2,opt,name=language,proto3" json:"language,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *ExportRequest) Reset() {
 	*x = ExportRequest{}
-	mi := &file_icebath_languages_v1_languages_proto_msgTypes[8]
+	mi := &file_icebath_languages_v1_languages_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -510,7 +855,7 @@ func (x *ExportRequest) String() string {
 func (*ExportRequest) ProtoMessage() {}
 
 func (x *ExportRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_languages_v1_languages_proto_msgTypes[8]
+	mi := &file_icebath_languages_v1_languages_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -523,7 +868,7 @@ func (x *ExportRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ExportRequest.ProtoReflect.Descriptor instead.
 func (*ExportRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_languages_v1_languages_proto_rawDescGZIP(), []int{8}
+	return file_icebath_languages_v1_languages_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *ExportRequest) GetProfile() string {
@@ -540,18 +885,20 @@ func (x *ExportRequest) GetLanguage() string {
 	return ""
 }
 
+// Where the missing texts were written.
 type ExportResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Output catalog file path and number of exported entries.
-	Path          string `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`
-	Texts         int32  `protobuf:"varint,2,opt,name=texts,proto3" json:"texts,omitempty"`
+	// Path of the untranslated.yaml file written.
+	Path string `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`
+	// Number of texts in it.
+	Texts         int32 `protobuf:"varint,2,opt,name=texts,proto3" json:"texts,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *ExportResponse) Reset() {
 	*x = ExportResponse{}
-	mi := &file_icebath_languages_v1_languages_proto_msgTypes[9]
+	mi := &file_icebath_languages_v1_languages_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -563,7 +910,7 @@ func (x *ExportResponse) String() string {
 func (*ExportResponse) ProtoMessage() {}
 
 func (x *ExportResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_languages_v1_languages_proto_msgTypes[9]
+	mi := &file_icebath_languages_v1_languages_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -576,7 +923,7 @@ func (x *ExportResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ExportResponse.ProtoReflect.Descriptor instead.
 func (*ExportResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_languages_v1_languages_proto_rawDescGZIP(), []int{9}
+	return file_icebath_languages_v1_languages_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *ExportResponse) GetPath() string {
@@ -630,18 +977,40 @@ const file_icebath_languages_v1_languages_proto_rawDesc = "" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value\"!\n" +
 	"\x0fResolveResponse\x12\x0e\n" +
-	"\x02id\x18\x01 \x01(\tR\x02id\"E\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\"U\n" +
+	"\vPickRequest\x12\x18\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x10\n" +
+	"\x03own\x18\x02 \x01(\tR\x03own\x12\x1a\n" +
+	"\bcomputer\x18\x03 \x03(\tR\bcomputer\"j\n" +
+	"\fPickResponse\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x12\x0e\n" +
+	"\x02by\x18\x02 \x01(\tR\x02by\x12:\n" +
+	"\blanguage\x18\x03 \x01(\v2\x1e.icebath.languages.v1.LanguageR\blanguage\"i\n" +
+	"\fCarryRequest\x12C\n" +
+	"\tlanguages\x18\x01 \x03(\v2%.icebath.languages.v1.CarriedLanguageR\tlanguages\x12\x14\n" +
+	"\x05texts\x18\x02 \x03(\tR\x05texts\"\x90\x01\n" +
+	"\x0fCarriedLanguage\x12\x1a\n" +
+	"\blanguage\x18\x01 \x01(\tR\blanguage\x125\n" +
+	"\aentries\x18\x02 \x03(\v2\x1b.icebath.languages.v1.EntryR\aentries\x12\x18\n" +
+	"\aendonym\x18\x03 \x01(\tR\aendonym\x12\x10\n" +
+	"\x03rtl\x18\x04 \x01(\bR\x03rtl\"_\n" +
+	"\rCarryResponse\x12\x1a\n" +
+	"\bproblems\x18\x01 \x03(\tR\bproblems\x12\x1c\n" +
+	"\tlanguages\x18\x02 \x01(\x05R\tlanguages\x12\x14\n" +
+	"\x05texts\x18\x03 \x01(\x05R\x05texts\"E\n" +
 	"\rExportRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x1a\n" +
 	"\blanguage\x18\x02 \x01(\tR\blanguage\":\n" +
 	"\x0eExportResponse\x12\x12\n" +
 	"\x04path\x18\x01 \x01(\tR\x04path\x12\x14\n" +
-	"\x05texts\x18\x02 \x01(\x05R\x05texts2\xe5\x02\n" +
-	"\x0fLanguageService\x12M\n" +
-	"\x04List\x12!.icebath.languages.v1.ListRequest\x1a\".icebath.languages.v1.ListResponse\x12V\n" +
-	"\aCatalog\x12$.icebath.languages.v1.CatalogRequest\x1a%.icebath.languages.v1.CatalogResponse\x12V\n" +
-	"\aResolve\x12$.icebath.languages.v1.ResolveRequest\x1a%.icebath.languages.v1.ResolveResponse\x12S\n" +
-	"\x06Export\x12#.icebath.languages.v1.ExportRequest\x1a$.icebath.languages.v1.ExportResponseB\xe6\x01\n" +
+	"\x05texts\x18\x02 \x01(\x05R\x05texts2\xa4\x04\n" +
+	"\x0fLanguageService\x12R\n" +
+	"\x04List\x12!.icebath.languages.v1.ListRequest\x1a\".icebath.languages.v1.ListResponse\"\x03\x90\x02\x01\x12[\n" +
+	"\aCatalog\x12$.icebath.languages.v1.CatalogRequest\x1a%.icebath.languages.v1.CatalogResponse\"\x03\x90\x02\x01\x12[\n" +
+	"\aResolve\x12$.icebath.languages.v1.ResolveRequest\x1a%.icebath.languages.v1.ResolveResponse\"\x03\x90\x02\x01\x12R\n" +
+	"\x04Pick\x12!.icebath.languages.v1.PickRequest\x1a\".icebath.languages.v1.PickResponse\"\x03\x90\x02\x01\x12U\n" +
+	"\x05Carry\x12\".icebath.languages.v1.CarryRequest\x1a#.icebath.languages.v1.CarryResponse\"\x03\x90\x02\x02\x12X\n" +
+	"\x06Export\x12#.icebath.languages.v1.ExportRequest\x1a$.icebath.languages.v1.ExportResponse\"\x03\x90\x02\x02B\xe6\x01\n" +
 	"\x18com.icebath.languages.v1B\x0eLanguagesProtoP\x01ZHgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/languages/v1;languagesv1\xa2\x02\x03ILX\xaa\x02\x14Icebath.Languages.V1\xca\x02\x14Icebath\\Languages\\V1\xe2\x02 Icebath\\Languages\\V1\\GPBMetadata\xea\x02\x16Icebath::Languages::V1b\x06proto3"
 
 var (
@@ -656,7 +1025,7 @@ func file_icebath_languages_v1_languages_proto_rawDescGZIP() []byte {
 	return file_icebath_languages_v1_languages_proto_rawDescData
 }
 
-var file_icebath_languages_v1_languages_proto_msgTypes = make([]protoimpl.MessageInfo, 11)
+var file_icebath_languages_v1_languages_proto_msgTypes = make([]protoimpl.MessageInfo, 16)
 var file_icebath_languages_v1_languages_proto_goTypes = []any{
 	(*Language)(nil),        // 0: icebath.languages.v1.Language
 	(*ListRequest)(nil),     // 1: icebath.languages.v1.ListRequest
@@ -666,28 +1035,40 @@ var file_icebath_languages_v1_languages_proto_goTypes = []any{
 	(*CatalogResponse)(nil), // 5: icebath.languages.v1.CatalogResponse
 	(*ResolveRequest)(nil),  // 6: icebath.languages.v1.ResolveRequest
 	(*ResolveResponse)(nil), // 7: icebath.languages.v1.ResolveResponse
-	(*ExportRequest)(nil),   // 8: icebath.languages.v1.ExportRequest
-	(*ExportResponse)(nil),  // 9: icebath.languages.v1.ExportResponse
-	nil,                     // 10: icebath.languages.v1.Entry.FormsEntry
+	(*PickRequest)(nil),     // 8: icebath.languages.v1.PickRequest
+	(*PickResponse)(nil),    // 9: icebath.languages.v1.PickResponse
+	(*CarryRequest)(nil),    // 10: icebath.languages.v1.CarryRequest
+	(*CarriedLanguage)(nil), // 11: icebath.languages.v1.CarriedLanguage
+	(*CarryResponse)(nil),   // 12: icebath.languages.v1.CarryResponse
+	(*ExportRequest)(nil),   // 13: icebath.languages.v1.ExportRequest
+	(*ExportResponse)(nil),  // 14: icebath.languages.v1.ExportResponse
+	nil,                     // 15: icebath.languages.v1.Entry.FormsEntry
 }
 var file_icebath_languages_v1_languages_proto_depIdxs = []int32{
 	0,  // 0: icebath.languages.v1.ListResponse.languages:type_name -> icebath.languages.v1.Language
-	10, // 1: icebath.languages.v1.Entry.forms:type_name -> icebath.languages.v1.Entry.FormsEntry
+	15, // 1: icebath.languages.v1.Entry.forms:type_name -> icebath.languages.v1.Entry.FormsEntry
 	0,  // 2: icebath.languages.v1.CatalogResponse.language:type_name -> icebath.languages.v1.Language
 	3,  // 3: icebath.languages.v1.CatalogResponse.entries:type_name -> icebath.languages.v1.Entry
-	1,  // 4: icebath.languages.v1.LanguageService.List:input_type -> icebath.languages.v1.ListRequest
-	4,  // 5: icebath.languages.v1.LanguageService.Catalog:input_type -> icebath.languages.v1.CatalogRequest
-	6,  // 6: icebath.languages.v1.LanguageService.Resolve:input_type -> icebath.languages.v1.ResolveRequest
-	8,  // 7: icebath.languages.v1.LanguageService.Export:input_type -> icebath.languages.v1.ExportRequest
-	2,  // 8: icebath.languages.v1.LanguageService.List:output_type -> icebath.languages.v1.ListResponse
-	5,  // 9: icebath.languages.v1.LanguageService.Catalog:output_type -> icebath.languages.v1.CatalogResponse
-	7,  // 10: icebath.languages.v1.LanguageService.Resolve:output_type -> icebath.languages.v1.ResolveResponse
-	9,  // 11: icebath.languages.v1.LanguageService.Export:output_type -> icebath.languages.v1.ExportResponse
-	8,  // [8:12] is the sub-list for method output_type
-	4,  // [4:8] is the sub-list for method input_type
-	4,  // [4:4] is the sub-list for extension type_name
-	4,  // [4:4] is the sub-list for extension extendee
-	0,  // [0:4] is the sub-list for field type_name
+	0,  // 4: icebath.languages.v1.PickResponse.language:type_name -> icebath.languages.v1.Language
+	11, // 5: icebath.languages.v1.CarryRequest.languages:type_name -> icebath.languages.v1.CarriedLanguage
+	3,  // 6: icebath.languages.v1.CarriedLanguage.entries:type_name -> icebath.languages.v1.Entry
+	1,  // 7: icebath.languages.v1.LanguageService.List:input_type -> icebath.languages.v1.ListRequest
+	4,  // 8: icebath.languages.v1.LanguageService.Catalog:input_type -> icebath.languages.v1.CatalogRequest
+	6,  // 9: icebath.languages.v1.LanguageService.Resolve:input_type -> icebath.languages.v1.ResolveRequest
+	8,  // 10: icebath.languages.v1.LanguageService.Pick:input_type -> icebath.languages.v1.PickRequest
+	10, // 11: icebath.languages.v1.LanguageService.Carry:input_type -> icebath.languages.v1.CarryRequest
+	13, // 12: icebath.languages.v1.LanguageService.Export:input_type -> icebath.languages.v1.ExportRequest
+	2,  // 13: icebath.languages.v1.LanguageService.List:output_type -> icebath.languages.v1.ListResponse
+	5,  // 14: icebath.languages.v1.LanguageService.Catalog:output_type -> icebath.languages.v1.CatalogResponse
+	7,  // 15: icebath.languages.v1.LanguageService.Resolve:output_type -> icebath.languages.v1.ResolveResponse
+	9,  // 16: icebath.languages.v1.LanguageService.Pick:output_type -> icebath.languages.v1.PickResponse
+	12, // 17: icebath.languages.v1.LanguageService.Carry:output_type -> icebath.languages.v1.CarryResponse
+	14, // 18: icebath.languages.v1.LanguageService.Export:output_type -> icebath.languages.v1.ExportResponse
+	13, // [13:19] is the sub-list for method output_type
+	7,  // [7:13] is the sub-list for method input_type
+	7,  // [7:7] is the sub-list for extension type_name
+	7,  // [7:7] is the sub-list for extension extendee
+	0,  // [0:7] is the sub-list for field type_name
 }
 
 func init() { file_icebath_languages_v1_languages_proto_init() }
@@ -701,7 +1082,7 @@ func file_icebath_languages_v1_languages_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_icebath_languages_v1_languages_proto_rawDesc), len(file_icebath_languages_v1_languages_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   11,
+			NumMessages:   16,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

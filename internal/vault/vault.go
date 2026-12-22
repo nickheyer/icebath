@@ -106,7 +106,7 @@ func Code(out string) (string, bool) {
 type Locked struct{ Title string }
 
 func (e *Locked) Error() string {
-	return e.Title + " is locked. Unlock it with /vault."
+	return e.Title + " is locked. Unlock it with its master password from your icebath client."
 }
 
 type Registrant interface {
@@ -756,20 +756,29 @@ func (v *Vault) SetSource(cfg *config.Config, name string, on bool) (Backend, er
 	return b, nil
 }
 
+// Choice is a value a field takes and its name for people.
+type Choice struct{ Value, Title string }
+
 // Field describes a schema field for a vault item kind.
 type Field struct {
 	Key              string
 	Required, Secret bool
+	// Title is the field's name for people and About what to enter in it, from the table of words
+	Title, About string
 	// Allowed values, or nil for free text.
-	Choices []string
+	Choices []Choice
 }
 
-// KindFields returns the field definitions for kind, or nil if unknown.
+// KindFields returns the field definitions for kind, with their names and help, or nil if unknown.
 func KindFields(kind string) []Field {
 	switch kind {
 	case "login":
-		return []Field{{Key: "identifier_type", Required: true, Choices: slices.Clone(IdentifierTypes)}, {Key: "identifier", Required: true},
-			{Key: "password", Required: true, Secret: true}, {Key: "otp_secret", Secret: true}}
+		choices := make([]Choice, len(IdentifierTypes))
+		for i, id := range IdentifierTypes {
+			choices[i] = Choice{Value: id, Title: WordOf(id).Title}
+		}
+		return []Field{titled(Field{Key: "identifier_type", Required: true, Choices: choices}), titled(Field{Key: "identifier", Required: true}),
+			titled(Field{Key: "password", Required: true, Secret: true}), titled(Field{Key: "otp_secret", Secret: true})}
 	case "payment", "address":
 		fields := AddressFields
 		if kind == "payment" {
@@ -778,7 +787,7 @@ func KindFields(kind string) []Field {
 		out := make([]Field, len(fields))
 		need := required()[kind]
 		for i, f := range fields {
-			out[i] = Field{Key: f[0], Required: slices.Contains(need, f[0]), Secret: kind == "payment"}
+			out[i] = titled(Field{Key: f[0], Required: slices.Contains(need, f[0]), Secret: kind == "payment"})
 		}
 		return out
 	}

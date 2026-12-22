@@ -1,6 +1,7 @@
 package doctor
 
 import (
+	"cmp"
 	"context"
 	"net/http"
 	"strconv"
@@ -46,7 +47,7 @@ func (c checks) held(_ context.Context, cfg *config.Config) ([]doctor.Finding, e
 	var out []doctor.Finding
 	for _, queue := range []struct {
 		subsystem, label, where string
-	}{{pending.Skills, "for skills", "/skills pending"}, {pending.Memory, "for agent memory", "the Memory screen"}} {
+	}{{pending.Skills, "for skills", "/skills pending"}, {pending.Memory, "for agent memory", "/memory pending"}} {
 		q := pending.Of(scope.Home(), queue.subsystem)
 		records, unreadable, err := q.List()
 		if err != nil {
@@ -120,17 +121,17 @@ func (c checks) installed(ctx context.Context, cfg *config.Config) ([]doctor.Fin
 		switch check.Status {
 		case "orphaned":
 			out = append(out, doctor.Finding{Status: doctor.Warn, Text: "Hub skill " + check.Name + " is recorded as installed, but its folder is missing",
-				Key: "orphaned:" + check.Name, Fix: "Uninstall or reinstall " + check.Name + " in /skills."})
+				Key: "orphaned:" + check.Name, Fix: reinstall(check)})
 		case "invalid_install":
 			out = append(out, doctor.Finding{Status: doctor.Warn, Text: "The install record for " + check.Name + " does not point to a folder inside the skills directory",
-				Key: "invalid:" + check.Name, Fix: "Uninstall or reinstall " + check.Name + " in /skills."})
+				Key: "invalid:" + check.Name, Fix: reinstall(check)})
 		case "update_available":
 			updates = append(updates, check.Name)
 		}
 	}
 	if len(updates) > 0 {
 		out = append(out, doctor.Finding{Status: doctor.Note, Text: "Updates are available on the hub for " + strs.And(updates), Key: "updates",
-			Fix: "Update them in /skills."})
+			Fix: "Run /skills update to install them."})
 	}
 	if len(out) == 0 && len(checked) > 0 {
 		out = append(out, doctor.Finding{Status: doctor.Good, Text: strs.Agreeing(len(checked), "hub skill", "is", "are") + " intact"})
@@ -164,4 +165,10 @@ func github(ctx context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 		return []doctor.Finding{{Status: doctor.Warn, Text: "GitHub returned HTTP " + strconv.Itoa(status) + " for " + variable, Key: "status"}}, nil
 	}
 	return []doctor.Finding{{Status: doctor.Good, Text: "GitHub accepts " + variable}}, nil
+}
+
+// reinstall says how to clear the broken install record of check and install the skill again.
+func reinstall(check hub.Check) string {
+	return "Remove the record with /skills uninstall " + check.Name + ", then install the skill again with /skills install " +
+		cmp.Or(check.Identifier, check.Name) + " if you still want it."
 }

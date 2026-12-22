@@ -28,7 +28,7 @@ type Ask struct {
 	// Session and Request identify the member session and approval prompt.
 	Session string
 	Request string
-	// Command, Reason, and Title describe the requested action for UI display.
+	// Command, Reason, and Title describe the requested action to whoever answers the prompt.
 	Command string
 	Reason  string
 	Title   string

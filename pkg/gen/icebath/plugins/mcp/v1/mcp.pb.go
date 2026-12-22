@@ -7,6 +7,7 @@
 package mcpv1
 
 import (
+	_ "github.com/nickheyer/icebath/v2/pkg/gen/icebath/options/v1"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	timestamppb "google.golang.org/protobuf/types/known/timestamppb"
@@ -22,9 +23,10 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
+// What Events lists.
 type EventsRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Target profile. Defaults to the active profile when empty.
+	// Target profile. Defaults to the profile of the connection, then the active profile, when empty.
 	Profile       string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -67,34 +69,42 @@ func (x *EventsRequest) GetProfile() string {
 	return ""
 }
 
-// MCP server event subscription state and delivery configuration.
+// One MCP event subscription and how its deliveries go.
 type EventSubscription struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Unique subscription route identifier.
-	Route  string `protobuf:"bytes,1,opt,name=route,proto3" json:"route,omitempty"`
+	// ID of the subscription.
+	Route string `protobuf:"bytes,1,opt,name=route,proto3" json:"route,omitempty"`
+	// Server the event comes from.
 	Server string `protobuf:"bytes,2,opt,name=server,proto3" json:"server,omitempty"`
-	Event  string `protobuf:"bytes,3,opt,name=event,proto3" json:"event,omitempty"`
-	// Subscription filter arguments as JSON.
-	Arguments    string `protobuf:"bytes,4,opt,name=arguments,proto3" json:"arguments,omitempty"`
+	// Event the subscription follows.
+	Event string `protobuf:"bytes,3,opt,name=event,proto3" json:"event,omitempty"`
+	// Filter arguments of the subscription, as JSON.
+	Arguments string `protobuf:"bytes,4,opt,name=arguments,proto3" json:"arguments,omitempty"`
+	// What the agent is told to do with each event.
 	Instructions string `protobuf:"bytes,5,opt,name=instructions,proto3" json:"instructions,omitempty"`
-	// Comma-separated list of delivery targets.
-	Deliver string                 `protobuf:"bytes,6,opt,name=deliver,proto3" json:"deliver,omitempty"`
+	// Comma-separated places each event is delivered to.
+	Deliver string `protobuf:"bytes,6,opt,name=deliver,proto3" json:"deliver,omitempty"`
+	// When the subscription was made.
 	Created *timestamppb.Timestamp `protobuf:"bytes,7,opt,name=created,proto3" json:"created,omitempty"`
-	// Grant expiration timestamp; unset if non-expiring or not yet granted.
+	// When its grant expires, unset when it never does or is not granted yet.
 	RefreshBefore *timestamppb.Timestamp `protobuf:"bytes,8,opt,name=refresh_before,json=refreshBefore,proto3" json:"refresh_before,omitempty"`
-	// Last delivery timestamp, total deliveries, and consecutive failure count.
+	// When an event was last delivered.
 	LastDelivery *timestamppb.Timestamp `protobuf:"bytes,9,opt,name=last_delivery,json=lastDelivery,proto3" json:"last_delivery,omitempty"`
-	Deliveries   int32                  `protobuf:"varint,10,opt,name=deliveries,proto3" json:"deliveries,omitempty"`
-	Failures     int32                  `protobuf:"varint,11,opt,name=failures,proto3" json:"failures,omitempty"`
-	// Pause reason ("person" or "failures"), or empty if active.
+	// Events delivered in all.
+	Deliveries int32 `protobuf:"varint,10,opt,name=deliveries,proto3" json:"deliveries,omitempty"`
+	// Deliveries that failed in a row.
+	Failures int32 `protobuf:"varint,11,opt,name=failures,proto3" json:"failures,omitempty"`
+	// Why it is paused: "person" or "failures", empty while it runs.
 	Paused string `protobuf:"bytes,12,opt,name=paused,proto3" json:"paused,omitempty"`
-	// Last refresh error, consecutive retry count, and next retry timestamp.
-	Problem string                 `protobuf:"bytes,13,opt,name=problem,proto3" json:"problem,omitempty"`
-	Tries   int32                  `protobuf:"varint,14,opt,name=tries,proto3" json:"tries,omitempty"`
+	// Last refresh error, empty when none.
+	Problem string `protobuf:"bytes,13,opt,name=problem,proto3" json:"problem,omitempty"`
+	// Refresh attempts in a row.
+	Tries int32 `protobuf:"varint,14,opt,name=tries,proto3" json:"tries,omitempty"`
+	// When the refresh is tried again.
 	RetryAt *timestamppb.Timestamp `protobuf:"bytes,15,opt,name=retry_at,json=retryAt,proto3" json:"retry_at,omitempty"`
-	// Human-readable status string.
+	// State of the subscription in words.
 	State string `protobuf:"bytes,16,opt,name=state,proto3" json:"state,omitempty"`
-	// True if covered by a persistent grant allowing automatic resubscription.
+	// True when a lasting approval covers it, so the agent may subscribe again without asking.
 	Granted       bool `protobuf:"varint,17,opt,name=granted,proto3" json:"granted,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -249,12 +259,16 @@ func (x *EventSubscription) GetGranted() bool {
 	return false
 }
 
-// Persistent user grant allowing automatic subscription to a server event and delivery target.
+// A lasting approval to subscribe to a server's event and deliver it somewhere.
 type EventGrant struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Server        string                 `protobuf:"bytes,1,opt,name=server,proto3" json:"server,omitempty"`
-	Event         string                 `protobuf:"bytes,2,opt,name=event,proto3" json:"event,omitempty"`
-	Deliver       string                 `protobuf:"bytes,3,opt,name=deliver,proto3" json:"deliver,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Server the event comes from.
+	Server string `protobuf:"bytes,1,opt,name=server,proto3" json:"server,omitempty"`
+	// Event the approval covers.
+	Event string `protobuf:"bytes,2,opt,name=event,proto3" json:"event,omitempty"`
+	// Where the event is delivered.
+	Deliver string `protobuf:"bytes,3,opt,name=deliver,proto3" json:"deliver,omitempty"`
+	// When the user approved it.
 	ApprovedAt    *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=approved_at,json=approvedAt,proto3" json:"approved_at,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -318,11 +332,14 @@ func (x *EventGrant) GetApprovedAt() *timestamppb.Timestamp {
 	return nil
 }
 
+// The profile's event subscriptions and lasting approvals.
 type EventsResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Subscriptions []*EventSubscription   `protobuf:"bytes,1,rep,name=subscriptions,proto3" json:"subscriptions,omitempty"`
-	Grants        []*EventGrant          `protobuf:"bytes,2,rep,name=grants,proto3" json:"grants,omitempty"`
-	// Reason event delivery is currently unreachable, or empty if healthy.
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Subscriptions under way.
+	Subscriptions []*EventSubscription `protobuf:"bytes,1,rep,name=subscriptions,proto3" json:"subscriptions,omitempty"`
+	// Lasting approvals.
+	Grants []*EventGrant `protobuf:"bytes,2,rep,name=grants,proto3" json:"grants,omitempty"`
+	// Why events cannot reach the profile now, empty when they can.
 	Unreachable   string `protobuf:"bytes,3,opt,name=unreachable,proto3" json:"unreachable,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -379,16 +396,21 @@ func (x *EventsResponse) GetUnreachable() string {
 	return ""
 }
 
+// What EventAction does.
 type EventActionRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Target profile. Defaults to the active profile when empty.
+	// Target profile. Defaults to the profile of the connection, then the active profile, when empty.
 	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	Route   string `protobuf:"bytes,2,opt,name=route,proto3" json:"route,omitempty"`
-	// Action: "pause", "resume", "remove", or "forget".
+	// Subscription the action applies to.
+	Route string `protobuf:"bytes,2,opt,name=route,proto3" json:"route,omitempty"`
+	// "pause", "resume", "remove" or "forget".
 	Action string `protobuf:"bytes,3,opt,name=action,proto3" json:"action,omitempty"`
-	// Server and event name for revoking a persistent grant when route is empty.
-	Server        string `protobuf:"bytes,4,opt,name=server,proto3" json:"server,omitempty"`
-	Event         string `protobuf:"bytes,5,opt,name=event,proto3" json:"event,omitempty"`
+	// Server and event of the lasting approval "forget" removes, when route is empty.
+	Server string `protobuf:"bytes,4,opt,name=server,proto3" json:"server,omitempty"`
+	Event  string `protobuf:"bytes,5,opt,name=event,proto3" json:"event,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,6,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -458,10 +480,19 @@ func (x *EventActionRequest) GetEvent() string {
 	return ""
 }
 
+func (x *EventActionRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+// The outcome of an EventAction.
 type EventActionResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Human-readable summary of the action taken.
-	Said          string          `protobuf:"bytes,1,opt,name=said,proto3" json:"said,omitempty"`
+	// What was done, in a sentence.
+	Said string `protobuf:"bytes,1,opt,name=said,proto3" json:"said,omitempty"`
+	// The subscriptions and approvals after the action.
 	Events        *EventsResponse `protobuf:"bytes,2,opt,name=events,proto3" json:"events,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -511,14 +542,19 @@ func (x *EventActionResponse) GetEvents() *EventsResponse {
 	return nil
 }
 
-// Environment variable specification required for installation.
+// A value a catalog entry asks for when it is installed.
 type EnvSpec struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
-	Prompt        string                 `protobuf:"bytes,2,opt,name=prompt,proto3" json:"prompt,omitempty"`
-	Required      bool                   `protobuf:"varint,3,opt,name=required,proto3" json:"required,omitempty"`
-	Secret        bool                   `protobuf:"varint,4,opt,name=secret,proto3" json:"secret,omitempty"`
-	Default       string                 `protobuf:"bytes,5,opt,name=default,proto3" json:"default,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Variable the value is saved as and referenced by, as ${NAME}.
+	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	// What to ask the person.
+	Prompt string `protobuf:"bytes,2,opt,name=prompt,proto3" json:"prompt,omitempty"`
+	// True when the entry cannot run without it.
+	Required bool `protobuf:"varint,3,opt,name=required,proto3" json:"required,omitempty"`
+	// True when the value is a secret, saved with the profile's MCP values rather than written into the server's settings.
+	Secret bool `protobuf:"varint,4,opt,name=secret,proto3" json:"secret,omitempty"`
+	// Value offered when the person gives none.
+	Default       string `protobuf:"bytes,5,opt,name=default,proto3" json:"default,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -588,41 +624,51 @@ func (x *EnvSpec) GetDefault() string {
 	return ""
 }
 
+// One MCP server of a profile.
 type Server struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Name  string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
-	// Transport type: "stdio", "http", or "sse".
+	// Name of the server.
+	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	// "stdio", "http" or "sse".
 	Transport string `protobuf:"bytes,2,opt,name=transport,proto3" json:"transport,omitempty"`
-	// Internal state: "connected", "configured", "connecting", "failed", "lazy", "disabled", or "recycled".
-	State   string `protobuf:"bytes,3,opt,name=state,proto3" json:"state,omitempty"`
-	Error   string `protobuf:"bytes,4,opt,name=error,proto3" json:"error,omitempty"`
-	Tools   int32  `protobuf:"varint,5,opt,name=tools,proto3" json:"tools,omitempty"`
-	Enabled bool   `protobuf:"varint,6,opt,name=enabled,proto3" json:"enabled,omitempty"`
-	// Providing extension ID, or empty if user-configured.
-	Extension string   `protobuf:"bytes,7,opt,name=extension,proto3" json:"extension,omitempty"`
-	Oauth     bool     `protobuf:"varint,8,opt,name=oauth,proto3" json:"oauth,omitempty"`
-	SignedIn  bool     `protobuf:"varint,9,opt,name=signed_in,json=signedIn,proto3" json:"signed_in,omitempty"`
-	Url       string   `protobuf:"bytes,10,opt,name=url,proto3" json:"url,omitempty"`
-	Command   string   `protobuf:"bytes,11,opt,name=command,proto3" json:"command,omitempty"`
-	Args      []string `protobuf:"bytes,12,rep,name=args,proto3" json:"args,omitempty"`
-	// Environment variable names configured on the server.
+	// "connected", "configured", "connecting", "failed", "lazy", "disabled" or "recycled".
+	State string `protobuf:"bytes,3,opt,name=state,proto3" json:"state,omitempty"`
+	// Last connection error, empty when none.
+	Error string `protobuf:"bytes,4,opt,name=error,proto3" json:"error,omitempty"`
+	// Tools it offers the agent.
+	Tools int32 `protobuf:"varint,5,opt,name=tools,proto3" json:"tools,omitempty"`
+	// True when it is turned on.
+	Enabled bool `protobuf:"varint,6,opt,name=enabled,proto3" json:"enabled,omitempty"`
+	// Extension that brings it, empty for a server of the profile's own.
+	Extension string `protobuf:"bytes,7,opt,name=extension,proto3" json:"extension,omitempty"`
+	// True when it signs in with OAuth, and whether a sign-in is saved.
+	Oauth    bool `protobuf:"varint,8,opt,name=oauth,proto3" json:"oauth,omitempty"`
+	SignedIn bool `protobuf:"varint,9,opt,name=signed_in,json=signedIn,proto3" json:"signed_in,omitempty"`
+	// Address of a remote server.
+	Url string `protobuf:"bytes,10,opt,name=url,proto3" json:"url,omitempty"`
+	// Command of a local server, and its arguments.
+	Command string   `protobuf:"bytes,11,opt,name=command,proto3" json:"command,omitempty"`
+	Args    []string `protobuf:"bytes,12,rep,name=args,proto3" json:"args,omitempty"`
+	// Names of the environment variables it gets.
 	Env []string `protobuf:"bytes,13,rep,name=env,proto3" json:"env,omitempty"`
-	// Unset variable names referenced by the server settings.
+	// Values its settings reference that are not set.
 	Missing []string `protobuf:"bytes,14,rep,name=missing,proto3" json:"missing,omitempty"`
-	// Tool filter mode and lists (allowlist when included is true, otherwise denylist).
+	// True when its tool filter lists the tools the agent may use (include), false when it lists the ones it may not (exclude).
 	Included bool     `protobuf:"varint,15,opt,name=included,proto3" json:"included,omitempty"`
 	Include  []string `protobuf:"bytes,16,rep,name=include,proto3" json:"include,omitempty"`
 	Exclude  []string `protobuf:"bytes,17,rep,name=exclude,proto3" json:"exclude,omitempty"`
-	Auth     string   `protobuf:"bytes,18,opt,name=auth,proto3" json:"auth,omitempty"`
-	// Stored server configuration as JSON.
-	Settings    string           `protobuf:"bytes,19,opt,name=settings,proto3" json:"settings,omitempty"`
+	// How it signs in: "oauth", "header" or empty.
+	Auth string `protobuf:"bytes,18,opt,name=auth,proto3" json:"auth,omitempty"`
+	// Its settings as JSON, secrets masked.
+	Settings string `protobuf:"bytes,19,opt,name=settings,proto3" json:"settings,omitempty"`
+	// Model requests and questions it made, by outcome.
 	Sampling    map[string]int32 `protobuf:"bytes,20,rep,name=sampling,proto3" json:"sampling,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"varint,2,opt,name=value"`
 	Elicitation map[string]int32 `protobuf:"bytes,21,rep,name=elicitation,proto3" json:"elicitation,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"varint,2,opt,name=value"`
-	// Human-readable status label (e.g., "Connected", "Not connected", "Connecting", "Failed", "Off", "Needs values", "Not signed in", "Starts on first use", "Resting until used").
+	// State in words, such as "Connected", "Off", "Needs values" or "Not signed in".
 	Shown string `protobuf:"bytes,22,opt,name=shown,proto3" json:"shown,omitempty"`
-	// User-configured ${NAME} variables referenced in settings, excluding built-in context variables.
+	// ${NAME} values its settings reference, without those icebath fills in itself.
 	Values []string `protobuf:"bytes,23,rep,name=values,proto3" json:"values,omitempty"`
-	// True when the server stopped because it refused its OAuth credential, so it needs a new sign-in.
+	// True when it stopped because it refused its OAuth sign-in, so it needs a new one.
 	NeedsAuth     bool `protobuf:"varint,24,opt,name=needs_auth,json=needsAuth,proto3" json:"needs_auth,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -826,9 +872,11 @@ func (x *Server) GetNeedsAuth() bool {
 	return false
 }
 
+// What List lists.
 type ListRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Profile       string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile. Defaults to the profile of the connection, then the active profile, when empty.
+	Profile       string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -870,12 +918,14 @@ func (x *ListRequest) GetProfile() string {
 	return ""
 }
 
+// The profile's MCP servers.
 type ListResponse struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Servers []*Server              `protobuf:"bytes,1,rep,name=servers,proto3" json:"servers,omitempty"`
-	// Variable names stored in the profile for ${NAME} substitution (values omitted).
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Every server, its own and those extensions bring.
+	Servers []*Server `protobuf:"bytes,1,rep,name=servers,proto3" json:"servers,omitempty"`
+	// Names of the values saved for ${NAME}, never the values.
 	Kept []string `protobuf:"bytes,2,rep,name=kept,proto3" json:"kept,omitempty"`
-	// Revision of the profile's MCP settings, which a Reload can ask to have loaded.
+	// Revision of the profile's MCP settings, which Reload can ask to have loaded.
 	Rev           string `protobuf:"bytes,3,opt,name=rev,proto3" json:"rev,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -932,34 +982,47 @@ func (x *ListResponse) GetRev() string {
 	return ""
 }
 
+// One catalog entry.
 type Entry struct {
-	state       protoimpl.MessageState `protogen:"open.v1"`
-	Name        string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
-	Description string                 `protobuf:"bytes,2,opt,name=description,proto3" json:"description,omitempty"`
-	Source      string                 `protobuf:"bytes,3,opt,name=source,proto3" json:"source,omitempty"`
-	// Transport type: "stdio" or "http".
-	Transport string   `protobuf:"bytes,4,opt,name=transport,proto3" json:"transport,omitempty"`
-	Url       string   `protobuf:"bytes,5,opt,name=url,proto3" json:"url,omitempty"`
-	Command   string   `protobuf:"bytes,6,opt,name=command,proto3" json:"command,omitempty"`
-	Args      []string `protobuf:"bytes,7,rep,name=args,proto3" json:"args,omitempty"`
-	// Authentication type: "none", "api_key", or "oauth".
-	Auth     string     `protobuf:"bytes,8,opt,name=auth,proto3" json:"auth,omitempty"`
-	Provider string     `protobuf:"bytes,9,opt,name=provider,proto3" json:"provider,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Name the server installs as.
+	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	// What it does.
+	Description string `protobuf:"bytes,2,opt,name=description,proto3" json:"description,omitempty"`
+	// Address of its documentation.
+	Source string `protobuf:"bytes,3,opt,name=source,proto3" json:"source,omitempty"`
+	// "stdio" or "http".
+	Transport string `protobuf:"bytes,4,opt,name=transport,proto3" json:"transport,omitempty"`
+	// Address of a remote entry.
+	Url string `protobuf:"bytes,5,opt,name=url,proto3" json:"url,omitempty"`
+	// Command of a local entry, and its arguments.
+	Command string   `protobuf:"bytes,6,opt,name=command,proto3" json:"command,omitempty"`
+	Args    []string `protobuf:"bytes,7,rep,name=args,proto3" json:"args,omitempty"`
+	// "none", "api_key" or "oauth".
+	Auth string `protobuf:"bytes,8,opt,name=auth,proto3" json:"auth,omitempty"`
+	// Sign-in provider the entry uses instead of the server's own OAuth, empty for none.
+	Provider string `protobuf:"bytes,9,opt,name=provider,proto3" json:"provider,omitempty"`
+	// Values it asks for, and the required ones not set yet.
 	Requires []*EnvSpec `protobuf:"bytes,10,rep,name=requires,proto3" json:"requires,omitempty"`
-	// Required variables that are not yet set.
-	Missing       []*EnvSpec `protobuf:"bytes,11,rep,name=missing,proto3" json:"missing,omitempty"`
-	Installed     bool       `protobuf:"varint,12,opt,name=installed,proto3" json:"installed,omitempty"`
-	Enabled       bool       `protobuf:"varint,13,opt,name=enabled,proto3" json:"enabled,omitempty"`
-	PostInstall   string     `protobuf:"bytes,14,opt,name=post_install,json=postInstall,proto3" json:"post_install,omitempty"`
-	ConnectorSlug string     `protobuf:"bytes,15,opt,name=connector_slug,json=connectorSlug,proto3" json:"connector_slug,omitempty"`
-	// True if installed by cloning a git repository.
-	FromSource      bool     `protobuf:"varint,16,opt,name=from_source,json=fromSource,proto3" json:"from_source,omitempty"`
+	Missing  []*EnvSpec `protobuf:"bytes,11,rep,name=missing,proto3" json:"missing,omitempty"`
+	// True when the profile has a server of that name, and whether it is on.
+	Installed bool `protobuf:"varint,12,opt,name=installed,proto3" json:"installed,omitempty"`
+	Enabled   bool `protobuf:"varint,13,opt,name=enabled,proto3" json:"enabled,omitempty"`
+	// What the person should know once it is installed.
+	PostInstall string `protobuf:"bytes,14,opt,name=post_install,json=postInstall,proto3" json:"post_install,omitempty"`
+	// Hosted connector the entry stands for, empty for none.
+	ConnectorSlug string `protobuf:"bytes,15,opt,name=connector_slug,json=connectorSlug,proto3" json:"connector_slug,omitempty"`
+	// True when it installs by cloning a git repository.
+	FromSource bool `protobuf:"varint,16,opt,name=from_source,json=fromSource,proto3" json:"from_source,omitempty"`
+	// Tools it turns on, or leaves off, when installed.
 	DefaultEnabled  []string `protobuf:"bytes,17,rep,name=default_enabled,json=defaultEnabled,proto3" json:"default_enabled,omitempty"`
 	DefaultExcluded []string `protobuf:"bytes,18,rep,name=default_excluded,json=defaultExcluded,proto3" json:"default_excluded,omitempty"`
-	HasOauthClient  bool     `protobuf:"varint,19,opt,name=has_oauth_client,json=hasOauthClient,proto3" json:"has_oauth_client,omitempty"`
-	// Installation blocker message, and true if a newer icebath version is required.
-	Problem       string `protobuf:"bytes,20,opt,name=problem,proto3" json:"problem,omitempty"`
-	Future        bool   `protobuf:"varint,21,opt,name=future,proto3" json:"future,omitempty"`
+	// True when it carries an OAuth client of its own.
+	HasOauthClient bool `protobuf:"varint,19,opt,name=has_oauth_client,json=hasOauthClient,proto3" json:"has_oauth_client,omitempty"`
+	// Why it cannot be installed, and whether a newer icebath is what it needs.
+	Problem string `protobuf:"bytes,20,opt,name=problem,proto3" json:"problem,omitempty"`
+	Future  bool   `protobuf:"varint,21,opt,name=future,proto3" json:"future,omitempty"`
+	// File the entry was read from, empty for an entry a plugin gives.
 	Manifest      string `protobuf:"bytes,22,opt,name=manifest,proto3" json:"manifest,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1149,9 +1212,11 @@ func (x *Entry) GetManifest() string {
 	return ""
 }
 
+// What Catalog lists.
 type CatalogRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Profile       string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile. Defaults to the profile of the connection, then the active profile, when empty.
+	Profile       string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1193,9 +1258,11 @@ func (x *CatalogRequest) GetProfile() string {
 	return ""
 }
 
+// The catalog.
 type CatalogResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Entries       []*Entry               `protobuf:"bytes,1,rep,name=entries,proto3" json:"entries,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Every entry, sorted by name.
+	Entries       []*Entry `protobuf:"bytes,1,rep,name=entries,proto3" json:"entries,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1237,11 +1304,14 @@ func (x *CatalogResponse) GetEntries() []*Entry {
 	return nil
 }
 
+// A server's settings to save.
 type SaveRequest struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	Name    string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
-	// Server configuration as a JSON object.
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile. Defaults to the profile of the connection, then the active profile, when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Name of the server.
+	Name string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	// Its settings, as a JSON object.
 	Settings      string `protobuf:"bytes,3,opt,name=settings,proto3" json:"settings,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1298,9 +1368,10 @@ func (x *SaveRequest) GetSettings() string {
 	return ""
 }
 
+// The outcome of saving a server's settings.
 type SaveResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Validation errors; empty if saved successfully.
+	// Why the settings were refused, empty when they were saved.
 	Issues        []string `protobuf:"bytes,1,rep,name=issues,proto3" json:"issues,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1343,10 +1414,12 @@ func (x *SaveResponse) GetIssues() []string {
 	return nil
 }
 
+// A server's settings to check.
 type CheckRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Name  string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
-	// Server configuration as a JSON object.
+	// Name of the server.
+	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	// Its settings, as a JSON object.
 	Settings      string `protobuf:"bytes,2,opt,name=settings,proto3" json:"settings,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1396,9 +1469,11 @@ func (x *CheckRequest) GetSettings() string {
 	return ""
 }
 
+// What a check of a server's settings found.
 type CheckResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Issues        []string               `protobuf:"bytes,1,rep,name=issues,proto3" json:"issues,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// What Save would refuse, empty when nothing.
+	Issues        []string `protobuf:"bytes,1,rep,name=issues,proto3" json:"issues,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1440,11 +1515,14 @@ func (x *CheckResponse) GetIssues() []string {
 	return nil
 }
 
+// A server to remove.
 type RemoveRequest struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	Name    string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
-	// Also deletes cloned source files.
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile. Defaults to the profile of the connection, then the active profile, when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Name of the server.
+	Name string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	// Also deletes the folder a catalog install cloned.
 	Purge         bool `protobuf:"varint,3,opt,name=purge,proto3" json:"purge,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1501,9 +1579,11 @@ func (x *RemoveRequest) GetPurge() bool {
 	return false
 }
 
+// The outcome of a Remove.
 type RemoveResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Removed       bool                   `protobuf:"varint,1,opt,name=removed,proto3" json:"removed,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// True when there was something to remove.
+	Removed       bool `protobuf:"varint,1,opt,name=removed,proto3" json:"removed,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1545,11 +1625,15 @@ func (x *RemoveResponse) GetRemoved() bool {
 	return false
 }
 
+// A server to turn on or off.
 type EnableRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Profile       string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	Name          string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
-	Enabled       bool                   `protobuf:"varint,3,opt,name=enabled,proto3" json:"enabled,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile. Defaults to the profile of the connection, then the active profile, when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Name of the server.
+	Name string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	// True turns it on.
+	Enabled       bool `protobuf:"varint,3,opt,name=enabled,proto3" json:"enabled,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1605,6 +1689,7 @@ func (x *EnableRequest) GetEnabled() bool {
 	return false
 }
 
+// The answer to an Enable.
 type EnableResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	unknownFields protoimpl.UnknownFields
@@ -1641,15 +1726,18 @@ func (*EnableResponse) Descriptor() ([]byte, []int) {
 	return file_icebath_plugins_mcp_v1_mcp_proto_rawDescGZIP(), []int{20}
 }
 
+// A server to connect to once.
 type ProbeRequest struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	Name    string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
-	// Server configuration JSON to probe. Uses stored settings when empty.
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile. Defaults to the profile of the connection, then the active profile, when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Name of the server.
+	Name string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	// Settings to connect with, as a JSON object. Empty uses the saved ones.
 	Settings string `protobuf:"bytes,3,opt,name=settings,proto3" json:"settings,omitempty"`
-	// Connection timeout in seconds. Uses the configured default when 0.
+	// Seconds the connection may take. 0 uses the server's setting.
 	ConnectTimeout float64 `protobuf:"fixed64,4,opt,name=connect_timeout,json=connectTimeout,proto3" json:"connect_timeout,omitempty"`
-	// Variable overrides for ${NAME} placeholders.
+	// Values for ${NAME} references, used instead of the saved ones.
 	Values map[string]string `protobuf:"bytes,5,rep,name=values,proto3" json:"values,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
 	// Answers from the tools of the running connection when the server is connected, instead of opening a new one. Ignored when
 	// settings are given.
@@ -1799,11 +1887,17 @@ func (x *ToolHints) GetOpenWorld() bool {
 	return false
 }
 
+// One tool of a server.
 type ToolSummary struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
-	Description   string                 `protobuf:"bytes,2,opt,name=description,proto3" json:"description,omitempty"`
-	Hints         *ToolHints             `protobuf:"bytes,3,opt,name=hints,proto3" json:"hints,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Name of the tool.
+	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	// What it does, as the server says.
+	Description string `protobuf:"bytes,2,opt,name=description,proto3" json:"description,omitempty"`
+	// Behavior hints the server declares on it.
+	Hints *ToolHints `protobuf:"bytes,3,opt,name=hints,proto3" json:"hints,omitempty"`
+	// True when the server's tool filter lets the agent use it.
+	Enabled       bool `protobuf:"varint,4,opt,name=enabled,proto3" json:"enabled,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1859,19 +1953,34 @@ func (x *ToolSummary) GetHints() *ToolHints {
 	return nil
 }
 
+func (x *ToolSummary) GetEnabled() bool {
+	if x != nil {
+		return x.Enabled
+	}
+	return false
+}
+
+// What a connection to a server found.
 type ProbeResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Ok    bool                   `protobuf:"varint,1,opt,name=ok,proto3" json:"ok,omitempty"`
-	Tools []*ToolSummary         `protobuf:"bytes,2,rep,name=tools,proto3" json:"tools,omitempty"`
-	Error string                 `protobuf:"bytes,3,opt,name=error,proto3" json:"error,omitempty"`
-	// Failure class: "config_rejected", "config_invalid", "auth_required", "server_start_failed", "missing_credentials", or "connect_failed".
-	Class       string           `protobuf:"bytes,4,opt,name=class,proto3" json:"class,omitempty"`
-	NextStep    string           `protobuf:"bytes,5,opt,name=next_step,json=nextStep,proto3" json:"next_step,omitempty"`
-	Prompts     *int32           `protobuf:"varint,6,opt,name=prompts,proto3,oneof" json:"prompts,omitempty"`
-	Resources   *int32           `protobuf:"varint,7,opt,name=resources,proto3,oneof" json:"resources,omitempty"`
-	Initialized bool             `protobuf:"varint,8,opt,name=initialized,proto3" json:"initialized,omitempty"`
+	// True when it connected.
+	Ok bool `protobuf:"varint,1,opt,name=ok,proto3" json:"ok,omitempty"`
+	// Tools it offers.
+	Tools []*ToolSummary `protobuf:"bytes,2,rep,name=tools,proto3" json:"tools,omitempty"`
+	// Why it did not connect.
+	Error string `protobuf:"bytes,3,opt,name=error,proto3" json:"error,omitempty"`
+	// "config_rejected", "config_invalid", "auth_required", "server_start_failed", "missing_credentials" or "connect_failed".
+	Class string `protobuf:"bytes,4,opt,name=class,proto3" json:"class,omitempty"`
+	// What to do about the failure.
+	NextStep string `protobuf:"bytes,5,opt,name=next_step,json=nextStep,proto3" json:"next_step,omitempty"`
+	// Prompts and resources it offers, unset when it offers none of that kind.
+	Prompts   *int32 `protobuf:"varint,6,opt,name=prompts,proto3,oneof" json:"prompts,omitempty"`
+	Resources *int32 `protobuf:"varint,7,opt,name=resources,proto3,oneof" json:"resources,omitempty"`
+	// True when it finished the MCP handshake.
+	Initialized bool `protobuf:"varint,8,opt,name=initialized,proto3" json:"initialized,omitempty"`
+	// Characters each tool's description and schema take, by tool.
 	SchemaChars map[string]int32 `protobuf:"bytes,9,rep,name=schema_chars,json=schemaChars,proto3" json:"schema_chars,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"varint,2,opt,name=value"`
-	// True when the server signs in with OAuth, and whether tokens for it are saved.
+	// True when it signs in with OAuth, and whether a sign-in is saved.
 	Oauth    bool `protobuf:"varint,10,opt,name=oauth,proto3" json:"oauth,omitempty"`
 	SignedIn bool `protobuf:"varint,11,opt,name=signed_in,json=signedIn,proto3" json:"signed_in,omitempty"`
 	// True when the tools came from the running connection rather than a new one.
@@ -1994,10 +2103,13 @@ func (x *ProbeResponse) GetLive() bool {
 	return false
 }
 
+// A server to read.
 type GetRequest struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	Name    string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile. Defaults to the profile of the connection, then the active profile, when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Name of the server.
+	Name string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
 	// Also connects to the server and lists its tools.
 	Probe         bool `protobuf:"varint,3,opt,name=probe,proto3" json:"probe,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -2055,10 +2167,12 @@ func (x *GetRequest) GetProbe() bool {
 	return false
 }
 
+// One server.
 type GetResponse struct {
-	state  protoimpl.MessageState `protogen:"open.v1"`
-	Server *Server                `protobuf:"bytes,1,opt,name=server,proto3" json:"server,omitempty"`
-	// Result of the connection, set when probe was asked.
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The server, the credentials in its address, command and arguments masked.
+	Server *Server `protobuf:"bytes,1,opt,name=server,proto3" json:"server,omitempty"`
+	// What the connection found, set when probe was asked.
 	Probe         *ProbeResponse `protobuf:"bytes,2,opt,name=probe,proto3" json:"probe,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2108,11 +2222,14 @@ func (x *GetResponse) GetProbe() *ProbeResponse {
 	return nil
 }
 
+// A sign-in to clear.
 type LogoutRequest struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	Name    string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
-	// Signs out of every configured server instead of the named one.
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile. Defaults to the profile of the connection, then the active profile, when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Name of the server.
+	Name string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	// Signs out of every server instead of the named one.
 	All           bool `protobuf:"varint,3,opt,name=all,proto3" json:"all,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2169,6 +2286,7 @@ func (x *LogoutRequest) GetAll() bool {
 	return false
 }
 
+// The outcome of a Logout.
 type LogoutResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Servers whose saved sign-in was cleared.
@@ -2214,14 +2332,18 @@ func (x *LogoutResponse) GetCleared() []string {
 	return nil
 }
 
+// A tool filter to save.
 type SetFilterRequest struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	Name    string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
-	// Filter mode: "include" or "exclude".
-	Mode   string   `protobuf:"bytes,3,opt,name=mode,proto3" json:"mode,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile. Defaults to the profile of the connection, then the active profile, when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Name of the server.
+	Name string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	// "include" or "exclude".
+	Mode string `protobuf:"bytes,3,opt,name=mode,proto3" json:"mode,omitempty"`
+	// Tool names and glob patterns of the list.
 	Values []string `protobuf:"bytes,4,rep,name=values,proto3" json:"values,omitempty"`
-	// Removes the tool filter.
+	// Removes the filter, so every tool is on.
 	Clear         bool `protobuf:"varint,5,opt,name=clear,proto3" json:"clear,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2292,6 +2414,7 @@ func (x *SetFilterRequest) GetClear() bool {
 	return false
 }
 
+// The answer to a SetFilter.
 type SetFilterResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	unknownFields protoimpl.UnknownFields
@@ -2328,18 +2451,294 @@ func (*SetFilterResponse) Descriptor() ([]byte, []int) {
 	return file_icebath_plugins_mcp_v1_mcp_proto_rawDescGZIP(), []int{30}
 }
 
+// Tools of a server to turn on or off.
+type SetToolsRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile. Defaults to the profile of the connection, then the active profile, when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Name of the server.
+	Name string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	// Tool names, true to turn one on and false to turn it off. Tools left out keep their state.
+	Tools         map[string]bool `protobuf:"bytes,3,rep,name=tools,proto3" json:"tools,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"varint,2,opt,name=value"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SetToolsRequest) Reset() {
+	*x = SetToolsRequest{}
+	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[31]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SetToolsRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SetToolsRequest) ProtoMessage() {}
+
+func (x *SetToolsRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[31]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SetToolsRequest.ProtoReflect.Descriptor instead.
+func (*SetToolsRequest) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_mcp_v1_mcp_proto_rawDescGZIP(), []int{31}
+}
+
+func (x *SetToolsRequest) GetProfile() string {
+	if x != nil {
+		return x.Profile
+	}
+	return ""
+}
+
+func (x *SetToolsRequest) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *SetToolsRequest) GetTools() map[string]bool {
+	if x != nil {
+		return x.Tools
+	}
+	return nil
+}
+
+// The tools of a server after a SetTools.
+type SetToolsResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// How many of its tools are on, and how many it offers.
+	On    int32 `protobuf:"varint,1,opt,name=on,proto3" json:"on,omitempty"`
+	Total int32 `protobuf:"varint,2,opt,name=total,proto3" json:"total,omitempty"`
+	// Every tool it offers, with whether it is on.
+	Tools         []*ToolSummary `protobuf:"bytes,3,rep,name=tools,proto3" json:"tools,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SetToolsResponse) Reset() {
+	*x = SetToolsResponse{}
+	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[32]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SetToolsResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SetToolsResponse) ProtoMessage() {}
+
+func (x *SetToolsResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[32]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SetToolsResponse.ProtoReflect.Descriptor instead.
+func (*SetToolsResponse) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_mcp_v1_mcp_proto_rawDescGZIP(), []int{32}
+}
+
+func (x *SetToolsResponse) GetOn() int32 {
+	if x != nil {
+		return x.On
+	}
+	return 0
+}
+
+func (x *SetToolsResponse) GetTotal() int32 {
+	if x != nil {
+		return x.Total
+	}
+	return 0
+}
+
+func (x *SetToolsResponse) GetTools() []*ToolSummary {
+	if x != nil {
+		return x.Tools
+	}
+	return nil
+}
+
+// A new way to reach a server.
+type ReconnectRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile. Defaults to the profile of the connection, then the active profile, when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Name of the server.
+	Name string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	// "command" (a command on the server's computer), "address" (a remote server) or "signin" (a remote server that signs in with OAuth).
+	Way string `protobuf:"bytes,3,opt,name=way,proto3" json:"way,omitempty"`
+	// Command and arguments, for "command".
+	Command string   `protobuf:"bytes,4,opt,name=command,proto3" json:"command,omitempty"`
+	Args    []string `protobuf:"bytes,5,rep,name=args,proto3" json:"args,omitempty"`
+	// Address, for "address" and "signin".
+	Url           string `protobuf:"bytes,6,opt,name=url,proto3" json:"url,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ReconnectRequest) Reset() {
+	*x = ReconnectRequest{}
+	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[33]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ReconnectRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ReconnectRequest) ProtoMessage() {}
+
+func (x *ReconnectRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[33]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ReconnectRequest.ProtoReflect.Descriptor instead.
+func (*ReconnectRequest) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_mcp_v1_mcp_proto_rawDescGZIP(), []int{33}
+}
+
+func (x *ReconnectRequest) GetProfile() string {
+	if x != nil {
+		return x.Profile
+	}
+	return ""
+}
+
+func (x *ReconnectRequest) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *ReconnectRequest) GetWay() string {
+	if x != nil {
+		return x.Way
+	}
+	return ""
+}
+
+func (x *ReconnectRequest) GetCommand() string {
+	if x != nil {
+		return x.Command
+	}
+	return ""
+}
+
+func (x *ReconnectRequest) GetArgs() []string {
+	if x != nil {
+		return x.Args
+	}
+	return nil
+}
+
+func (x *ReconnectRequest) GetUrl() string {
+	if x != nil {
+		return x.Url
+	}
+	return ""
+}
+
+// The outcome of a Reconnect.
+type ReconnectResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Why the change was refused, empty when it was saved.
+	Issues []string `protobuf:"bytes,1,rep,name=issues,proto3" json:"issues,omitempty"`
+	// The server as saved, the credentials in its address, command and arguments masked. Unset when the change was refused.
+	Server        *Server `protobuf:"bytes,2,opt,name=server,proto3" json:"server,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ReconnectResponse) Reset() {
+	*x = ReconnectResponse{}
+	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[34]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ReconnectResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ReconnectResponse) ProtoMessage() {}
+
+func (x *ReconnectResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[34]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ReconnectResponse.ProtoReflect.Descriptor instead.
+func (*ReconnectResponse) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_mcp_v1_mcp_proto_rawDescGZIP(), []int{34}
+}
+
+func (x *ReconnectResponse) GetIssues() []string {
+	if x != nil {
+		return x.Issues
+	}
+	return nil
+}
+
+func (x *ReconnectResponse) GetServer() *Server {
+	if x != nil {
+		return x.Server
+	}
+	return nil
+}
+
+// A value to save.
 type SetValueRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Profile       string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	Name          string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
-	Value         string                 `protobuf:"bytes,3,opt,name=value,proto3" json:"value,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile. Defaults to the profile of the connection, then the active profile, when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Variable name: letters, digits and _, not starting with a digit.
+	Name string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	// The value. Empty clears it.
+	Value         string `protobuf:"bytes,3,opt,name=value,proto3" json:"value,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *SetValueRequest) Reset() {
 	*x = SetValueRequest{}
-	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[31]
+	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[35]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2351,7 +2750,7 @@ func (x *SetValueRequest) String() string {
 func (*SetValueRequest) ProtoMessage() {}
 
 func (x *SetValueRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[31]
+	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[35]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2364,7 +2763,7 @@ func (x *SetValueRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetValueRequest.ProtoReflect.Descriptor instead.
 func (*SetValueRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_mcp_v1_mcp_proto_rawDescGZIP(), []int{31}
+	return file_icebath_plugins_mcp_v1_mcp_proto_rawDescGZIP(), []int{35}
 }
 
 func (x *SetValueRequest) GetProfile() string {
@@ -2388,6 +2787,7 @@ func (x *SetValueRequest) GetValue() string {
 	return ""
 }
 
+// The answer to a SetValue.
 type SetValueResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	unknownFields protoimpl.UnknownFields
@@ -2396,7 +2796,7 @@ type SetValueResponse struct {
 
 func (x *SetValueResponse) Reset() {
 	*x = SetValueResponse{}
-	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[32]
+	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[36]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2408,7 +2808,7 @@ func (x *SetValueResponse) String() string {
 func (*SetValueResponse) ProtoMessage() {}
 
 func (x *SetValueResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[32]
+	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[36]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2421,20 +2821,23 @@ func (x *SetValueResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetValueResponse.ProtoReflect.Descriptor instead.
 func (*SetValueResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_mcp_v1_mcp_proto_rawDescGZIP(), []int{32}
+	return file_icebath_plugins_mcp_v1_mcp_proto_rawDescGZIP(), []int{36}
 }
 
+// A value to look for.
 type HasValueRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Profile       string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	Name          string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile. Defaults to the profile of the connection, then the active profile, when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Variable name.
+	Name          string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *HasValueRequest) Reset() {
 	*x = HasValueRequest{}
-	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[33]
+	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[37]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2446,7 +2849,7 @@ func (x *HasValueRequest) String() string {
 func (*HasValueRequest) ProtoMessage() {}
 
 func (x *HasValueRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[33]
+	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[37]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2459,7 +2862,7 @@ func (x *HasValueRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HasValueRequest.ProtoReflect.Descriptor instead.
 func (*HasValueRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_mcp_v1_mcp_proto_rawDescGZIP(), []int{33}
+	return file_icebath_plugins_mcp_v1_mcp_proto_rawDescGZIP(), []int{37}
 }
 
 func (x *HasValueRequest) GetProfile() string {
@@ -2476,16 +2879,18 @@ func (x *HasValueRequest) GetName() string {
 	return ""
 }
 
+// Whether a value is set.
 type HasValueResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Set           bool                   `protobuf:"varint,1,opt,name=set,proto3" json:"set,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// True when it is set, in the profile's MCP values or in the environment.
+	Set           bool `protobuf:"varint,1,opt,name=set,proto3" json:"set,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *HasValueResponse) Reset() {
 	*x = HasValueResponse{}
-	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[34]
+	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[38]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2497,7 +2902,7 @@ func (x *HasValueResponse) String() string {
 func (*HasValueResponse) ProtoMessage() {}
 
 func (x *HasValueResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[34]
+	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[38]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2510,7 +2915,7 @@ func (x *HasValueResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HasValueResponse.ProtoReflect.Descriptor instead.
 func (*HasValueResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_mcp_v1_mcp_proto_rawDescGZIP(), []int{34}
+	return file_icebath_plugins_mcp_v1_mcp_proto_rawDescGZIP(), []int{38}
 }
 
 func (x *HasValueResponse) GetSet() bool {
@@ -2520,18 +2925,22 @@ func (x *HasValueResponse) GetSet() bool {
 	return false
 }
 
+// A bearer token to save for a server.
 type SaveBearerRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Profile       string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	Name          string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
-	Token         string                 `protobuf:"bytes,3,opt,name=token,proto3" json:"token,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile. Defaults to the profile of the connection, then the active profile, when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Name of the server.
+	Name string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	// The token, with or without "Bearer ".
+	Token         string `protobuf:"bytes,3,opt,name=token,proto3" json:"token,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *SaveBearerRequest) Reset() {
 	*x = SaveBearerRequest{}
-	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[35]
+	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[39]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2543,7 +2952,7 @@ func (x *SaveBearerRequest) String() string {
 func (*SaveBearerRequest) ProtoMessage() {}
 
 func (x *SaveBearerRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[35]
+	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[39]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2556,7 +2965,7 @@ func (x *SaveBearerRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SaveBearerRequest.ProtoReflect.Descriptor instead.
 func (*SaveBearerRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_mcp_v1_mcp_proto_rawDescGZIP(), []int{35}
+	return file_icebath_plugins_mcp_v1_mcp_proto_rawDescGZIP(), []int{39}
 }
 
 func (x *SaveBearerRequest) GetProfile() string {
@@ -2580,11 +2989,12 @@ func (x *SaveBearerRequest) GetToken() string {
 	return ""
 }
 
+// Where a bearer token was saved.
 type SaveBearerResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Generated headers configuration as JSON.
+	// Headers that send the token, as JSON, referencing it as ${NAME}.
 	Headers string `protobuf:"bytes,1,opt,name=headers,proto3" json:"headers,omitempty"`
-	// Variable name storing the token.
+	// Variable the token is saved as.
 	Key           string `protobuf:"bytes,2,opt,name=key,proto3" json:"key,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2592,7 +3002,7 @@ type SaveBearerResponse struct {
 
 func (x *SaveBearerResponse) Reset() {
 	*x = SaveBearerResponse{}
-	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[36]
+	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[40]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2604,7 +3014,7 @@ func (x *SaveBearerResponse) String() string {
 func (*SaveBearerResponse) ProtoMessage() {}
 
 func (x *SaveBearerResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[36]
+	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[40]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2617,7 +3027,7 @@ func (x *SaveBearerResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SaveBearerResponse.ProtoReflect.Descriptor instead.
 func (*SaveBearerResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_mcp_v1_mcp_proto_rawDescGZIP(), []int{36}
+	return file_icebath_plugins_mcp_v1_mcp_proto_rawDescGZIP(), []int{40}
 }
 
 func (x *SaveBearerResponse) GetHeaders() string {
@@ -2634,11 +3044,14 @@ func (x *SaveBearerResponse) GetKey() string {
 	return ""
 }
 
+// An API key to save for a server.
 type SaveKeyRequest struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	Name    string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
-	// The API key or token. A remote server sends it as a bearer token; a local server reads it from its environment.
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile. Defaults to the profile of the connection, then the active profile, when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Name of the server.
+	Name string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	// The API key or token. A remote server sends it as a bearer token, and a local server reads it from its environment.
 	Value string `protobuf:"bytes,3,opt,name=value,proto3" json:"value,omitempty"`
 	// Variable that stores the key, MCP_<NAME>_API_KEY when empty. The server's settings reference it as ${NAME}, never the key itself.
 	EnvVar        string `protobuf:"bytes,4,opt,name=env_var,json=envVar,proto3" json:"env_var,omitempty"`
@@ -2648,7 +3061,7 @@ type SaveKeyRequest struct {
 
 func (x *SaveKeyRequest) Reset() {
 	*x = SaveKeyRequest{}
-	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[37]
+	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[41]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2660,7 +3073,7 @@ func (x *SaveKeyRequest) String() string {
 func (*SaveKeyRequest) ProtoMessage() {}
 
 func (x *SaveKeyRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[37]
+	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[41]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2673,7 +3086,7 @@ func (x *SaveKeyRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SaveKeyRequest.ProtoReflect.Descriptor instead.
 func (*SaveKeyRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_mcp_v1_mcp_proto_rawDescGZIP(), []int{37}
+	return file_icebath_plugins_mcp_v1_mcp_proto_rawDescGZIP(), []int{41}
 }
 
 func (x *SaveKeyRequest) GetProfile() string {
@@ -2704,9 +3117,11 @@ func (x *SaveKeyRequest) GetEnvVar() string {
 	return ""
 }
 
+// Where an API key was saved.
 type SaveKeyResponse struct {
-	state  protoimpl.MessageState `protogen:"open.v1"`
-	EnvVar string                 `protobuf:"bytes,1,opt,name=env_var,json=envVar,proto3" json:"env_var,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Variable the key is saved as.
+	EnvVar string `protobuf:"bytes,1,opt,name=env_var,json=envVar,proto3" json:"env_var,omitempty"`
 	// The server as saved, with its secrets masked.
 	Server        *Server `protobuf:"bytes,2,opt,name=server,proto3" json:"server,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -2715,7 +3130,7 @@ type SaveKeyResponse struct {
 
 func (x *SaveKeyResponse) Reset() {
 	*x = SaveKeyResponse{}
-	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[38]
+	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[42]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2727,7 +3142,7 @@ func (x *SaveKeyResponse) String() string {
 func (*SaveKeyResponse) ProtoMessage() {}
 
 func (x *SaveKeyResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[38]
+	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[42]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2740,7 +3155,7 @@ func (x *SaveKeyResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SaveKeyResponse.ProtoReflect.Descriptor instead.
 func (*SaveKeyResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_mcp_v1_mcp_proto_rawDescGZIP(), []int{38}
+	return file_icebath_plugins_mcp_v1_mcp_proto_rawDescGZIP(), []int{42}
 }
 
 func (x *SaveKeyResponse) GetEnvVar() string {
@@ -2757,19 +3172,24 @@ func (x *SaveKeyResponse) GetServer() *Server {
 	return nil
 }
 
+// A catalog entry to build settings for.
 type InstallConfigRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Profile       string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	Entry         string                 `protobuf:"bytes,2,opt,name=entry,proto3" json:"entry,omitempty"`
-	InstallDir    string                 `protobuf:"bytes,3,opt,name=install_dir,json=installDir,proto3" json:"install_dir,omitempty"`
-	Values        map[string]string      `protobuf:"bytes,4,rep,name=values,proto3" json:"values,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile. Defaults to the profile of the connection, then the active profile, when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Name of the entry.
+	Entry string `protobuf:"bytes,2,opt,name=entry,proto3" json:"entry,omitempty"`
+	// Folder a source install was cloned into.
+	InstallDir string `protobuf:"bytes,3,opt,name=install_dir,json=installDir,proto3" json:"install_dir,omitempty"`
+	// Values the entry asks for. Those that are not secret are written into the settings.
+	Values        map[string]string `protobuf:"bytes,4,rep,name=values,proto3" json:"values,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *InstallConfigRequest) Reset() {
 	*x = InstallConfigRequest{}
-	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[39]
+	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[43]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2781,7 +3201,7 @@ func (x *InstallConfigRequest) String() string {
 func (*InstallConfigRequest) ProtoMessage() {}
 
 func (x *InstallConfigRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[39]
+	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[43]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2794,7 +3214,7 @@ func (x *InstallConfigRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use InstallConfigRequest.ProtoReflect.Descriptor instead.
 func (*InstallConfigRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_mcp_v1_mcp_proto_rawDescGZIP(), []int{39}
+	return file_icebath_plugins_mcp_v1_mcp_proto_rawDescGZIP(), []int{43}
 }
 
 func (x *InstallConfigRequest) GetProfile() string {
@@ -2825,16 +3245,18 @@ func (x *InstallConfigRequest) GetValues() map[string]string {
 	return nil
 }
 
+// The settings a catalog entry installs with.
 type InstallConfigResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Settings      string                 `protobuf:"bytes,1,opt,name=settings,proto3" json:"settings,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The settings, as a JSON object.
+	Settings      string `protobuf:"bytes,1,opt,name=settings,proto3" json:"settings,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *InstallConfigResponse) Reset() {
 	*x = InstallConfigResponse{}
-	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[40]
+	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[44]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2846,7 +3268,7 @@ func (x *InstallConfigResponse) String() string {
 func (*InstallConfigResponse) ProtoMessage() {}
 
 func (x *InstallConfigResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[40]
+	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[44]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2859,7 +3281,7 @@ func (x *InstallConfigResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use InstallConfigResponse.ProtoReflect.Descriptor instead.
 func (*InstallConfigResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_mcp_v1_mcp_proto_rawDescGZIP(), []int{40}
+	return file_icebath_plugins_mcp_v1_mcp_proto_rawDescGZIP(), []int{44}
 }
 
 func (x *InstallConfigResponse) GetSettings() string {
@@ -2869,17 +3291,23 @@ func (x *InstallConfigResponse) GetSettings() string {
 	return ""
 }
 
+// A catalog entry to clone.
 type GitInstallRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Profile       string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	Entry         string                 `protobuf:"bytes,2,opt,name=entry,proto3" json:"entry,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile. Defaults to the profile of the connection, then the active profile, when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Name of the entry.
+	Entry string `protobuf:"bytes,2,opt,name=entry,proto3" json:"entry,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,3,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *GitInstallRequest) Reset() {
 	*x = GitInstallRequest{}
-	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[41]
+	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[45]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2891,7 +3319,7 @@ func (x *GitInstallRequest) String() string {
 func (*GitInstallRequest) ProtoMessage() {}
 
 func (x *GitInstallRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[41]
+	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[45]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2904,7 +3332,7 @@ func (x *GitInstallRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GitInstallRequest.ProtoReflect.Descriptor instead.
 func (*GitInstallRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_mcp_v1_mcp_proto_rawDescGZIP(), []int{41}
+	return file_icebath_plugins_mcp_v1_mcp_proto_rawDescGZIP(), []int{45}
 }
 
 func (x *GitInstallRequest) GetProfile() string {
@@ -2921,12 +3349,21 @@ func (x *GitInstallRequest) GetEntry() string {
 	return ""
 }
 
+func (x *GitInstallRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+// The outcome of a source install.
 type GitInstallResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Dir   string                 `protobuf:"bytes,1,opt,name=dir,proto3" json:"dir,omitempty"`
-	// Combined git clone and bootstrap output.
+	// Folder it was cloned into.
+	Dir string `protobuf:"bytes,1,opt,name=dir,proto3" json:"dir,omitempty"`
+	// What git and the setup steps printed.
 	Output string `protobuf:"bytes,2,opt,name=output,proto3" json:"output,omitempty"`
-	// Failure message and class ("git_missing", "clone_failed", or "bootstrap_failed").
+	// Why it failed, and its class: "git_missing", "clone_failed" or "bootstrap_failed".
 	Error         string `protobuf:"bytes,3,opt,name=error,proto3" json:"error,omitempty"`
 	Class         string `protobuf:"bytes,4,opt,name=class,proto3" json:"class,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -2935,7 +3372,7 @@ type GitInstallResponse struct {
 
 func (x *GitInstallResponse) Reset() {
 	*x = GitInstallResponse{}
-	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[42]
+	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[46]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2947,7 +3384,7 @@ func (x *GitInstallResponse) String() string {
 func (*GitInstallResponse) ProtoMessage() {}
 
 func (x *GitInstallResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[42]
+	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[46]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2960,7 +3397,7 @@ func (x *GitInstallResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GitInstallResponse.ProtoReflect.Descriptor instead.
 func (*GitInstallResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_mcp_v1_mcp_proto_rawDescGZIP(), []int{42}
+	return file_icebath_plugins_mcp_v1_mcp_proto_rawDescGZIP(), []int{46}
 }
 
 func (x *GitInstallResponse) GetDir() string {
@@ -2991,15 +3428,404 @@ func (x *GitInstallResponse) GetClass() string {
 	return ""
 }
 
+// A server to add.
+type AddRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile. Defaults to the profile of the connection, then the active profile, when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Name of the new server: lowercase letters, digits, - and _. Empty takes the catalog entry's name.
+	Name string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	// Catalog entry to install, as Catalog lists it. Empty adds the server command or url gives.
+	Entry string `protobuf:"bytes,3,opt,name=entry,proto3" json:"entry,omitempty"`
+	// Program that starts a local server on the server's computer, and its arguments.
+	Command string   `protobuf:"bytes,4,opt,name=command,proto3" json:"command,omitempty"`
+	Args    []string `protobuf:"bytes,5,rep,name=args,proto3" json:"args,omitempty"`
+	// Environment variables the local server gets.
+	Env map[string]string `protobuf:"bytes,6,rep,name=env,proto3" json:"env,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	// Address of a remote server.
+	Url string `protobuf:"bytes,7,opt,name=url,proto3" json:"url,omitempty"`
+	// How a remote server signs in. Empty probes it and asks for a token when it refuses one, "oauth" signs in before the server is saved,
+	// and "header" sends token as a bearer header.
+	Auth string `protobuf:"bytes,8,opt,name=auth,proto3" json:"auth,omitempty"`
+	// Bearer token for an address that asks for one. Empty reuses a token saved for a server of this name before.
+	Token string `protobuf:"bytes,9,opt,name=token,proto3" json:"token,omitempty"`
+	// Values a catalog entry asks for, by variable name. Secret ones are saved with the profile's MCP values, the others are written into
+	// the server's settings.
+	Values map[string]string `protobuf:"bytes,10,rep,name=values,proto3" json:"values,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	// Seconds the probe of an address may take. 0 is 15 seconds.
+	ConnectTimeout float64 `protobuf:"fixed64,11,opt,name=connect_timeout,json=connectTimeout,proto3" json:"connect_timeout,omitempty"`
+	// Replaces a server of the same name instead of refusing.
+	Replace bool `protobuf:"varint,12,opt,name=replace,proto3" json:"replace,omitempty"`
+	// Saves a server whose probe failed, turned off, instead of refusing it.
+	KeepWhenUnreachable bool `protobuf:"varint,13,opt,name=keep_when_unreachable,json=keepWhenUnreachable,proto3" json:"keep_when_unreachable,omitempty"`
+	// Tools to turn on, every other one off. Empty keeps the catalog entry's choice, or every tool.
+	Include []string `protobuf:"bytes,14,rep,name=include,proto3" json:"include,omitempty"`
+	// Sign-in flow, "browser" or "device". Empty uses the server's own choice.
+	Flow string `protobuf:"bytes,15,opt,name=flow,proto3" json:"flow,omitempty"`
+	// Loopback http address the client receives the browser's callback on, as LoginRequest.client_redirect.
+	ClientRedirect string `protobuf:"bytes,16,opt,name=client_redirect,json=clientRedirect,proto3" json:"client_redirect,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
+}
+
+func (x *AddRequest) Reset() {
+	*x = AddRequest{}
+	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[47]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AddRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AddRequest) ProtoMessage() {}
+
+func (x *AddRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[47]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AddRequest.ProtoReflect.Descriptor instead.
+func (*AddRequest) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_mcp_v1_mcp_proto_rawDescGZIP(), []int{47}
+}
+
+func (x *AddRequest) GetProfile() string {
+	if x != nil {
+		return x.Profile
+	}
+	return ""
+}
+
+func (x *AddRequest) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *AddRequest) GetEntry() string {
+	if x != nil {
+		return x.Entry
+	}
+	return ""
+}
+
+func (x *AddRequest) GetCommand() string {
+	if x != nil {
+		return x.Command
+	}
+	return ""
+}
+
+func (x *AddRequest) GetArgs() []string {
+	if x != nil {
+		return x.Args
+	}
+	return nil
+}
+
+func (x *AddRequest) GetEnv() map[string]string {
+	if x != nil {
+		return x.Env
+	}
+	return nil
+}
+
+func (x *AddRequest) GetUrl() string {
+	if x != nil {
+		return x.Url
+	}
+	return ""
+}
+
+func (x *AddRequest) GetAuth() string {
+	if x != nil {
+		return x.Auth
+	}
+	return ""
+}
+
+func (x *AddRequest) GetToken() string {
+	if x != nil {
+		return x.Token
+	}
+	return ""
+}
+
+func (x *AddRequest) GetValues() map[string]string {
+	if x != nil {
+		return x.Values
+	}
+	return nil
+}
+
+func (x *AddRequest) GetConnectTimeout() float64 {
+	if x != nil {
+		return x.ConnectTimeout
+	}
+	return 0
+}
+
+func (x *AddRequest) GetReplace() bool {
+	if x != nil {
+		return x.Replace
+	}
+	return false
+}
+
+func (x *AddRequest) GetKeepWhenUnreachable() bool {
+	if x != nil {
+		return x.KeepWhenUnreachable
+	}
+	return false
+}
+
+func (x *AddRequest) GetInclude() []string {
+	if x != nil {
+		return x.Include
+	}
+	return nil
+}
+
+func (x *AddRequest) GetFlow() string {
+	if x != nil {
+		return x.Flow
+	}
+	return ""
+}
+
+func (x *AddRequest) GetClientRedirect() string {
+	if x != nil {
+		return x.ClientRedirect
+	}
+	return ""
+}
+
+// One step of an Add.
+type AddEvent struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Types that are valid to be assigned to Event:
+	//
+	//	*AddEvent_Login
+	//	*AddEvent_Done
+	Event         isAddEvent_Event `protobuf_oneof:"event"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *AddEvent) Reset() {
+	*x = AddEvent{}
+	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[48]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AddEvent) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AddEvent) ProtoMessage() {}
+
+func (x *AddEvent) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[48]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AddEvent.ProtoReflect.Descriptor instead.
+func (*AddEvent) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_mcp_v1_mcp_proto_rawDescGZIP(), []int{48}
+}
+
+func (x *AddEvent) GetEvent() isAddEvent_Event {
+	if x != nil {
+		return x.Event
+	}
+	return nil
+}
+
+func (x *AddEvent) GetLogin() *LoginEvent {
+	if x != nil {
+		if x, ok := x.Event.(*AddEvent_Login); ok {
+			return x.Login
+		}
+	}
+	return nil
+}
+
+func (x *AddEvent) GetDone() *AddDone {
+	if x != nil {
+		if x, ok := x.Event.(*AddEvent_Done); ok {
+			return x.Done
+		}
+	}
+	return nil
+}
+
+type isAddEvent_Event interface {
+	isAddEvent_Event()
+}
+
+type AddEvent_Login struct {
+	// The sign-in the Add started. Open link and enter code, or hand the callback over through Callback with its id.
+	Login *LoginEvent `protobuf:"bytes,1,opt,name=login,proto3,oneof"`
+}
+
+type AddEvent_Done struct {
+	// How the Add ended, the last event of the stream.
+	Done *AddDone `protobuf:"bytes,2,opt,name=done,proto3,oneof"`
+}
+
+func (*AddEvent_Login) isAddEvent_Event() {}
+
+func (*AddEvent_Done) isAddEvent_Event() {}
+
+// How an Add ended.
+type AddDone struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// True when the server was saved.
+	Added bool `protobuf:"varint,1,opt,name=added,proto3" json:"added,omitempty"`
+	// Name the server was saved under, or would have been.
+	Name string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	// Why it was not added, in a sentence that says what to do.
+	Error string `protobuf:"bytes,3,opt,name=error,proto3" json:"error,omitempty"`
+	// What the settings check refused.
+	Issues []string `protobuf:"bytes,4,rep,name=issues,proto3" json:"issues,omitempty"`
+	// "auth_required" when the address asks for a token (call again with token), "values_required" when the catalog entry needs the
+	// values in missing (call again with them), otherwise the probe's failure class, as ProbeResponse.class.
+	Class string `protobuf:"bytes,5,opt,name=class,proto3" json:"class,omitempty"`
+	// Required values the catalog entry still needs.
+	Missing []*EnvSpec `protobuf:"bytes,6,rep,name=missing,proto3" json:"missing,omitempty"`
+	// What the person should know: the catalog entry's note after installing, or why a server was saved turned off.
+	Notice string `protobuf:"bytes,7,opt,name=notice,proto3" json:"notice,omitempty"`
+	// Tools the server offered when it was probed or signed in.
+	Tools int32 `protobuf:"varint,8,opt,name=tools,proto3" json:"tools,omitempty"`
+	// True when it was saved turned on.
+	Enabled       bool `protobuf:"varint,9,opt,name=enabled,proto3" json:"enabled,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *AddDone) Reset() {
+	*x = AddDone{}
+	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[49]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AddDone) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AddDone) ProtoMessage() {}
+
+func (x *AddDone) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[49]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AddDone.ProtoReflect.Descriptor instead.
+func (*AddDone) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_mcp_v1_mcp_proto_rawDescGZIP(), []int{49}
+}
+
+func (x *AddDone) GetAdded() bool {
+	if x != nil {
+		return x.Added
+	}
+	return false
+}
+
+func (x *AddDone) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *AddDone) GetError() string {
+	if x != nil {
+		return x.Error
+	}
+	return ""
+}
+
+func (x *AddDone) GetIssues() []string {
+	if x != nil {
+		return x.Issues
+	}
+	return nil
+}
+
+func (x *AddDone) GetClass() string {
+	if x != nil {
+		return x.Class
+	}
+	return ""
+}
+
+func (x *AddDone) GetMissing() []*EnvSpec {
+	if x != nil {
+		return x.Missing
+	}
+	return nil
+}
+
+func (x *AddDone) GetNotice() string {
+	if x != nil {
+		return x.Notice
+	}
+	return ""
+}
+
+func (x *AddDone) GetTools() int32 {
+	if x != nil {
+		return x.Tools
+	}
+	return 0
+}
+
+func (x *AddDone) GetEnabled() bool {
+	if x != nil {
+		return x.Enabled
+	}
+	return false
+}
+
+// A sign-in to start.
 type LoginRequest struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	Name    string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
-	// OAuth flow type ("browser" or "device"). Uses the server default when empty.
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile. Defaults to the profile of the connection, then the active profile, when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Name of the server.
+	Name string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	// "browser" or "device". Empty uses the server's own choice.
 	Flow string `protobuf:"bytes,3,opt,name=flow,proto3" json:"flow,omitempty"`
-	// Unsaved server settings JSON to use for login instead of stored settings.
+	// Settings to sign in with, as a JSON object, instead of the saved ones.
 	Settings string `protobuf:"bytes,4,opt,name=settings,proto3" json:"settings,omitempty"`
-	// Loopback http URL on which the client receives the browser callback, such as http://127.0.0.1:<port>/callback.
+	// Loopback http address on which the client receives the browser callback, such as http://127.0.0.1:<port>/callback.
 	// The client hands the callback over through Callback, so no listener starts on the server. A server whose OAuth client pins a
 	// redirect port keeps that port.
 	ClientRedirect string `protobuf:"bytes,5,opt,name=client_redirect,json=clientRedirect,proto3" json:"client_redirect,omitempty"`
@@ -3009,7 +3835,7 @@ type LoginRequest struct {
 
 func (x *LoginRequest) Reset() {
 	*x = LoginRequest{}
-	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[43]
+	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[50]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3021,7 +3847,7 @@ func (x *LoginRequest) String() string {
 func (*LoginRequest) ProtoMessage() {}
 
 func (x *LoginRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[43]
+	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[50]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3034,7 +3860,7 @@ func (x *LoginRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LoginRequest.ProtoReflect.Descriptor instead.
 func (*LoginRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_mcp_v1_mcp_proto_rawDescGZIP(), []int{43}
+	return file_icebath_plugins_mcp_v1_mcp_proto_rawDescGZIP(), []int{50}
 }
 
 func (x *LoginRequest) GetProfile() string {
@@ -3072,24 +3898,29 @@ func (x *LoginRequest) GetClientRedirect() string {
 	return ""
 }
 
+// One step of a sign-in.
 type LoginEvent struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Id    string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	// Authorization URL and device user code.
+	// ID of the sign-in, for Callback and CancelLogin.
+	Id string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	// Address to open, and the code to enter there for a device sign-in.
 	Link string `protobuf:"bytes,2,opt,name=link,proto3" json:"link,omitempty"`
 	Code string `protobuf:"bytes,3,opt,name=code,proto3" json:"code,omitempty"`
-	// OAuth redirect URI.
+	// Address the browser is sent back to.
 	Redirect string `protobuf:"bytes,4,opt,name=redirect,proto3" json:"redirect,omitempty"`
-	Done     bool   `protobuf:"varint,5,opt,name=done,proto3" json:"done,omitempty"`
-	Error    string `protobuf:"bytes,6,opt,name=error,proto3" json:"error,omitempty"`
-	Tools    int32  `protobuf:"varint,7,opt,name=tools,proto3" json:"tools,omitempty"`
-	// True if the flow completed without obtaining a token.
+	// True on the last event.
+	Done bool `protobuf:"varint,5,opt,name=done,proto3" json:"done,omitempty"`
+	// Why it failed.
+	Error string `protobuf:"bytes,6,opt,name=error,proto3" json:"error,omitempty"`
+	// Tools the server offered once signed in.
+	Tools int32 `protobuf:"varint,7,opt,name=tools,proto3" json:"tools,omitempty"`
+	// True when it finished without getting a token.
 	NoToken bool `protobuf:"varint,8,opt,name=no_token,json=noToken,proto3" json:"no_token,omitempty"`
-	// How to finish when the browser cannot reach the callback, such as when icebath runs on a machine reached over SSH.
+	// How to finish when the browser cannot reach the callback, such as when the server runs on a computer reached over SSH.
 	Note string `protobuf:"bytes,9,opt,name=note,proto3" json:"note,omitempty"`
 	// Tools the server listed once sign-in finished.
 	Listed []*ToolSummary `protobuf:"bytes,10,rep,name=listed,proto3" json:"listed,omitempty"`
-	// Why tool discovery failed after the server accepted the sign-in, which is kept.
+	// Why listing the tools failed after the server accepted the sign-in, which is kept.
 	DiscoveryError string `protobuf:"bytes,11,opt,name=discovery_error,json=discoveryError,proto3" json:"discovery_error,omitempty"`
 	unknownFields  protoimpl.UnknownFields
 	sizeCache      protoimpl.SizeCache
@@ -3097,7 +3928,7 @@ type LoginEvent struct {
 
 func (x *LoginEvent) Reset() {
 	*x = LoginEvent{}
-	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[44]
+	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[51]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3109,7 +3940,7 @@ func (x *LoginEvent) String() string {
 func (*LoginEvent) ProtoMessage() {}
 
 func (x *LoginEvent) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[44]
+	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[51]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3122,7 +3953,7 @@ func (x *LoginEvent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LoginEvent.ProtoReflect.Descriptor instead.
 func (*LoginEvent) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_mcp_v1_mcp_proto_rawDescGZIP(), []int{44}
+	return file_icebath_plugins_mcp_v1_mcp_proto_rawDescGZIP(), []int{51}
 }
 
 func (x *LoginEvent) GetId() string {
@@ -3202,19 +4033,25 @@ func (x *LoginEvent) GetDiscoveryError() string {
 	return ""
 }
 
+// The address a browser was sent back to.
 type CallbackRequest struct {
-	state  protoimpl.MessageState `protogen:"open.v1"`
-	Id     string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	Pasted string                 `protobuf:"bytes,2,opt,name=pasted,proto3" json:"pasted,omitempty"`
-	// Target profile. Defaults to the terminal profile when empty.
-	Profile       string `protobuf:"bytes,3,opt,name=profile,proto3" json:"profile,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// ID of the sign-in.
+	Id string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	// The address, as the person pasted it.
+	Pasted string `protobuf:"bytes,2,opt,name=pasted,proto3" json:"pasted,omitempty"`
+	// Target profile. Defaults to the profile of the connection, then the active profile, when empty.
+	Profile string `protobuf:"bytes,3,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,4,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *CallbackRequest) Reset() {
 	*x = CallbackRequest{}
-	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[45]
+	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[52]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3226,7 +4063,7 @@ func (x *CallbackRequest) String() string {
 func (*CallbackRequest) ProtoMessage() {}
 
 func (x *CallbackRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[45]
+	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[52]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3239,7 +4076,7 @@ func (x *CallbackRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CallbackRequest.ProtoReflect.Descriptor instead.
 func (*CallbackRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_mcp_v1_mcp_proto_rawDescGZIP(), []int{45}
+	return file_icebath_plugins_mcp_v1_mcp_proto_rawDescGZIP(), []int{52}
 }
 
 func (x *CallbackRequest) GetId() string {
@@ -3263,6 +4100,14 @@ func (x *CallbackRequest) GetProfile() string {
 	return ""
 }
 
+func (x *CallbackRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+// The answer to a Callback.
 type CallbackResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	unknownFields protoimpl.UnknownFields
@@ -3271,7 +4116,7 @@ type CallbackResponse struct {
 
 func (x *CallbackResponse) Reset() {
 	*x = CallbackResponse{}
-	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[46]
+	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[53]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3283,7 +4128,7 @@ func (x *CallbackResponse) String() string {
 func (*CallbackResponse) ProtoMessage() {}
 
 func (x *CallbackResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[46]
+	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[53]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3296,13 +4141,15 @@ func (x *CallbackResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CallbackResponse.ProtoReflect.Descriptor instead.
 func (*CallbackResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_mcp_v1_mcp_proto_rawDescGZIP(), []int{46}
+	return file_icebath_plugins_mcp_v1_mcp_proto_rawDescGZIP(), []int{53}
 }
 
+// A sign-in to cancel.
 type CancelLoginRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Id    string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	// Target profile. Defaults to the terminal profile when empty.
+	// ID of the sign-in.
+	Id string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	// Target profile. Defaults to the profile of the connection, then the active profile, when empty.
 	Profile       string `protobuf:"bytes,2,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -3310,7 +4157,7 @@ type CancelLoginRequest struct {
 
 func (x *CancelLoginRequest) Reset() {
 	*x = CancelLoginRequest{}
-	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[47]
+	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[54]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3322,7 +4169,7 @@ func (x *CancelLoginRequest) String() string {
 func (*CancelLoginRequest) ProtoMessage() {}
 
 func (x *CancelLoginRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[47]
+	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[54]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3335,7 +4182,7 @@ func (x *CancelLoginRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CancelLoginRequest.ProtoReflect.Descriptor instead.
 func (*CancelLoginRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_mcp_v1_mcp_proto_rawDescGZIP(), []int{47}
+	return file_icebath_plugins_mcp_v1_mcp_proto_rawDescGZIP(), []int{54}
 }
 
 func (x *CancelLoginRequest) GetId() string {
@@ -3352,6 +4199,7 @@ func (x *CancelLoginRequest) GetProfile() string {
 	return ""
 }
 
+// The answer to a CancelLogin.
 type CancelLoginResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	unknownFields protoimpl.UnknownFields
@@ -3360,7 +4208,7 @@ type CancelLoginResponse struct {
 
 func (x *CancelLoginResponse) Reset() {
 	*x = CancelLoginResponse{}
-	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[48]
+	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[55]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3372,7 +4220,7 @@ func (x *CancelLoginResponse) String() string {
 func (*CancelLoginResponse) ProtoMessage() {}
 
 func (x *CancelLoginResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[48]
+	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[55]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3385,13 +4233,15 @@ func (x *CancelLoginResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CancelLoginResponse.ProtoReflect.Descriptor instead.
 func (*CancelLoginResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_mcp_v1_mcp_proto_rawDescGZIP(), []int{48}
+	return file_icebath_plugins_mcp_v1_mcp_proto_rawDescGZIP(), []int{55}
 }
 
+// A reconnect of the profile's servers.
 type ReloadRequest struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Requesting session ID within the profile.
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile. Defaults to the profile of the connection, then the active profile, when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Session asking, whose servers the answer lists.
 	Session string `protobuf:"bytes,2,opt,name=session,proto3" json:"session,omitempty"`
 	// Answers confirm_required without reconnecting when the profile asks before reconnects.
 	Ask bool `protobuf:"varint,3,opt,name=ask,proto3" json:"ask,omitempty"`
@@ -3399,14 +4249,17 @@ type ReloadRequest struct {
 	Always bool `protobuf:"varint,4,opt,name=always,proto3" json:"always,omitempty"`
 	// Revision of the MCP settings the caller wants loaded, from ListResponse.rev. A reconnect that finished while this one waited and
 	// loaded that revision answers for it, so overlapping requests reconnect once.
-	Rev           string `protobuf:"bytes,5,opt,name=rev,proto3" json:"rev,omitempty"`
+	Rev string `protobuf:"bytes,5,opt,name=rev,proto3" json:"rev,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,6,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *ReloadRequest) Reset() {
 	*x = ReloadRequest{}
-	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[49]
+	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[56]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3418,7 +4271,7 @@ func (x *ReloadRequest) String() string {
 func (*ReloadRequest) ProtoMessage() {}
 
 func (x *ReloadRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[49]
+	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[56]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3431,7 +4284,7 @@ func (x *ReloadRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReloadRequest.ProtoReflect.Descriptor instead.
 func (*ReloadRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_mcp_v1_mcp_proto_rawDescGZIP(), []int{49}
+	return file_icebath_plugins_mcp_v1_mcp_proto_rawDescGZIP(), []int{56}
 }
 
 func (x *ReloadRequest) GetProfile() string {
@@ -3469,14 +4322,24 @@ func (x *ReloadRequest) GetRev() string {
 	return ""
 }
 
+func (x *ReloadRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+// The outcome of a Reload.
 type ReloadResponse struct {
-	state       protoimpl.MessageState `protogen:"open.v1"`
-	Reconnected []string               `protobuf:"bytes,1,rep,name=reconnected,proto3" json:"reconnected,omitempty"`
-	Added       []string               `protobuf:"bytes,2,rep,name=added,proto3" json:"added,omitempty"`
-	Removed     []string               `protobuf:"bytes,3,rep,name=removed,proto3" json:"removed,omitempty"`
-	Failed      []string               `protobuf:"bytes,4,rep,name=failed,proto3" json:"failed,omitempty"`
-	Tools       int32                  `protobuf:"varint,5,opt,name=tools,proto3" json:"tools,omitempty"`
-	Servers     int32                  `protobuf:"varint,6,opt,name=servers,proto3" json:"servers,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Servers reconnected, added, removed and failed.
+	Reconnected []string `protobuf:"bytes,1,rep,name=reconnected,proto3" json:"reconnected,omitempty"`
+	Added       []string `protobuf:"bytes,2,rep,name=added,proto3" json:"added,omitempty"`
+	Removed     []string `protobuf:"bytes,3,rep,name=removed,proto3" json:"removed,omitempty"`
+	Failed      []string `protobuf:"bytes,4,rep,name=failed,proto3" json:"failed,omitempty"`
+	// Tools ready, across this many servers.
+	Tools   int32 `protobuf:"varint,5,opt,name=tools,proto3" json:"tools,omitempty"`
+	Servers int32 `protobuf:"varint,6,opt,name=servers,proto3" json:"servers,omitempty"`
 	// True when nothing was reconnected because the profile asks first, with the message to show.
 	ConfirmRequired bool   `protobuf:"varint,7,opt,name=confirm_required,json=confirmRequired,proto3" json:"confirm_required,omitempty"`
 	Message         string `protobuf:"bytes,8,opt,name=message,proto3" json:"message,omitempty"`
@@ -3493,7 +4356,7 @@ type ReloadResponse struct {
 
 func (x *ReloadResponse) Reset() {
 	*x = ReloadResponse{}
-	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[50]
+	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[57]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3505,7 +4368,7 @@ func (x *ReloadResponse) String() string {
 func (*ReloadResponse) ProtoMessage() {}
 
 func (x *ReloadResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[50]
+	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[57]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3518,7 +4381,7 @@ func (x *ReloadResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReloadResponse.ProtoReflect.Descriptor instead.
 func (*ReloadResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_mcp_v1_mcp_proto_rawDescGZIP(), []int{50}
+	return file_icebath_plugins_mcp_v1_mcp_proto_rawDescGZIP(), []int{57}
 }
 
 func (x *ReloadResponse) GetReconnected() []string {
@@ -3598,16 +4461,16 @@ func (x *ReloadResponse) GetCoalesced() bool {
 	return false
 }
 
-// What an MCP row will run or contact, shown on the card before the user approves. Display text only, never env values or headers.
+// What an MCP row will run or contact, which the user sees before approving it. Never the values of variables or headers.
 type Launch struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// "remote" for a URL, "stdio" for a local command line.
+	// "remote" for an address, "stdio" for a command.
 	Kind string `protobuf:"bytes,1,opt,name=kind,proto3" json:"kind,omitempty"`
-	// The scrubbed URL or command line, with secret-named values masked.
+	// The address or the command, with secret-named values masked.
 	Target string `protobuf:"bytes,2,opt,name=target,proto3" json:"target,omitempty"`
-	// Names of the env vars a stdio entry adds to the child, never their values.
+	// Names of the variables a command gets, never their values.
 	Env []string `protobuf:"bytes,3,rep,name=env,proto3" json:"env,omitempty"`
-	// Working directory a stdio entry sets, or empty.
+	// Working folder of a command, or empty.
 	Cwd           string `protobuf:"bytes,4,opt,name=cwd,proto3" json:"cwd,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -3615,7 +4478,7 @@ type Launch struct {
 
 func (x *Launch) Reset() {
 	*x = Launch{}
-	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[51]
+	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[58]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3627,7 +4490,7 @@ func (x *Launch) String() string {
 func (*Launch) ProtoMessage() {}
 
 func (x *Launch) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[51]
+	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[58]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3640,7 +4503,7 @@ func (x *Launch) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Launch.ProtoReflect.Descriptor instead.
 func (*Launch) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_mcp_v1_mcp_proto_rawDescGZIP(), []int{51}
+	return file_icebath_plugins_mcp_v1_mcp_proto_rawDescGZIP(), []int{58}
 }
 
 func (x *Launch) GetKind() string {
@@ -3671,27 +4534,36 @@ func (x *Launch) GetCwd() string {
 	return ""
 }
 
+// One row of a connection prompt: a server, plugin or skill to connect.
 type Target struct {
-	state  protoimpl.MessageState `protogen:"open.v1"`
-	Name   string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
-	Action string                 `protobuf:"bytes,2,opt,name=action,proto3" json:"action,omitempty"`
-	// Target state: "pending", "initiated", "connected", "skipped", "failed", or "not_connected".
-	State          string     `protobuf:"bytes,3,opt,name=state,proto3" json:"state,omitempty"`
-	Detail         string     `protobuf:"bytes,4,opt,name=detail,proto3" json:"detail,omitempty"`
-	Instructions   string     `protobuf:"bytes,5,opt,name=instructions,proto3" json:"instructions,omitempty"`
-	ConnectUrl     string     `protobuf:"bytes,6,opt,name=connect_url,json=connectUrl,proto3" json:"connect_url,omitempty"`
-	Required       []*EnvSpec `protobuf:"bytes,7,rep,name=required,proto3" json:"required,omitempty"`
-	Tools          []string   `protobuf:"bytes,8,rep,name=tools,proto3" json:"tools,omitempty"`
-	DiscoveryError string     `protobuf:"bytes,9,opt,name=discovery_error,json=discoveryError,proto3" json:"discovery_error,omitempty"`
-	// Login flow ID associated with connect_url for submitting redirect URLs via Callback.
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Name of what the row connects.
+	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	// What the agent asked for it.
+	Action string `protobuf:"bytes,2,opt,name=action,proto3" json:"action,omitempty"`
+	// "pending", "initiated", "connected", "skipped", "failed" or "not_connected".
+	State string `protobuf:"bytes,3,opt,name=state,proto3" json:"state,omitempty"`
+	// What happened, in words.
+	Detail string `protobuf:"bytes,4,opt,name=detail,proto3" json:"detail,omitempty"`
+	// What the user is asked to do.
+	Instructions string `protobuf:"bytes,5,opt,name=instructions,proto3" json:"instructions,omitempty"`
+	// Address to open to connect it.
+	ConnectUrl string `protobuf:"bytes,6,opt,name=connect_url,json=connectUrl,proto3" json:"connect_url,omitempty"`
+	// Values it needs before it can connect.
+	Required []*EnvSpec `protobuf:"bytes,7,rep,name=required,proto3" json:"required,omitempty"`
+	// Tools it offered once connected.
+	Tools []string `protobuf:"bytes,8,rep,name=tools,proto3" json:"tools,omitempty"`
+	// Why listing its tools failed.
+	DiscoveryError string `protobuf:"bytes,9,opt,name=discovery_error,json=discoveryError,proto3" json:"discovery_error,omitempty"`
+	// ID of the sign-in connect_url belongs to, for Callback.
 	Signin string `protobuf:"bytes,10,opt,name=signin,proto3" json:"signin,omitempty"`
-	// Target kind: "mcp", "plugin", or "skill".
+	// "mcp", "plugin" or "skill".
 	Kind string `protobuf:"bytes,11,opt,name=kind,proto3" json:"kind,omitempty"`
 	// True when the row needs nothing more from the user.
 	Resolved bool `protobuf:"varint,12,opt,name=resolved,proto3" json:"resolved,omitempty"`
-	// What the row will run or contact; set on MCP rows.
+	// What the row will run or contact, set on MCP rows.
 	Launch *Launch `protobuf:"bytes,13,opt,name=launch,proto3" json:"launch,omitempty"`
-	// Install step of an initiated catalog row, empty in every other state.
+	// Install step of a catalog row being installed, empty in every other state.
 	Phase         string `protobuf:"bytes,17,opt,name=phase,proto3" json:"phase,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -3699,7 +4571,7 @@ type Target struct {
 
 func (x *Target) Reset() {
 	*x = Target{}
-	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[52]
+	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[59]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3711,7 +4583,7 @@ func (x *Target) String() string {
 func (*Target) ProtoMessage() {}
 
 func (x *Target) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[52]
+	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[59]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3724,7 +4596,7 @@ func (x *Target) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Target.ProtoReflect.Descriptor instead.
 func (*Target) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_mcp_v1_mcp_proto_rawDescGZIP(), []int{52}
+	return file_icebath_plugins_mcp_v1_mcp_proto_rawDescGZIP(), []int{59}
 }
 
 func (x *Target) GetName() string {
@@ -3825,7 +4697,7 @@ func (x *Target) GetPhase() string {
 	return ""
 }
 
-// The directory card of a display operation, with these server names pinned as suggested.
+// A prompt that offers servers rather than connecting any, with these servers suggested first.
 type Display struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Suggested     []string               `protobuf:"bytes,1,rep,name=suggested,proto3" json:"suggested,omitempty"`
@@ -3835,7 +4707,7 @@ type Display struct {
 
 func (x *Display) Reset() {
 	*x = Display{}
-	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[53]
+	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[60]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3847,7 +4719,7 @@ func (x *Display) String() string {
 func (*Display) ProtoMessage() {}
 
 func (x *Display) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[53]
+	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[60]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3860,7 +4732,7 @@ func (x *Display) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Display.ProtoReflect.Descriptor instead.
 func (*Display) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_mcp_v1_mcp_proto_rawDescGZIP(), []int{53}
+	return file_icebath_plugins_mcp_v1_mcp_proto_rawDescGZIP(), []int{60}
 }
 
 func (x *Display) GetSuggested() []string {
@@ -3870,14 +4742,16 @@ func (x *Display) GetSuggested() []string {
 	return nil
 }
 
-// The move that produced an operation frame. Absent on the settlement frame and on snapshots.
+// The move that produced a frame of a connection prompt. Absent on the last frame and on snapshots.
 type Change struct {
-	state  protoimpl.MessageState `protogen:"open.v1"`
-	Target string                 `protobuf:"bytes,1,opt,name=target,proto3" json:"target,omitempty"`
-	From   string                 `protobuf:"bytes,2,opt,name=from,proto3" json:"from,omitempty"`
-	To     string                 `protobuf:"bytes,3,opt,name=to,proto3" json:"to,omitempty"`
-	// Who caused the move: "user" or "backend_watcher".
-	Actor         string `protobuf:"bytes,4,opt,name=actor,proto3" json:"actor,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Row that moved, from which state to which.
+	Target string `protobuf:"bytes,1,opt,name=target,proto3" json:"target,omitempty"`
+	From   string `protobuf:"bytes,2,opt,name=from,proto3" json:"from,omitempty"`
+	To     string `protobuf:"bytes,3,opt,name=to,proto3" json:"to,omitempty"`
+	// Who moved it: "user" or "backend_watcher".
+	Actor string `protobuf:"bytes,4,opt,name=actor,proto3" json:"actor,omitempty"`
+	// What happened, in words.
 	Detail        string `protobuf:"bytes,5,opt,name=detail,proto3" json:"detail,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -3885,7 +4759,7 @@ type Change struct {
 
 func (x *Change) Reset() {
 	*x = Change{}
-	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[54]
+	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[61]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3897,7 +4771,7 @@ func (x *Change) String() string {
 func (*Change) ProtoMessage() {}
 
 func (x *Change) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[54]
+	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[61]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3910,7 +4784,7 @@ func (x *Change) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Change.ProtoReflect.Descriptor instead.
 func (*Change) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_mcp_v1_mcp_proto_rawDescGZIP(), []int{54}
+	return file_icebath_plugins_mcp_v1_mcp_proto_rawDescGZIP(), []int{61}
 }
 
 func (x *Change) GetTarget() string {
@@ -3948,33 +4822,44 @@ func (x *Change) GetDetail() string {
 	return ""
 }
 
+// A connection prompt: what the agent asked to connect, which the user answers.
 type Operation struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Id      string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	Session string                 `protobuf:"bytes,2,opt,name=session,proto3" json:"session,omitempty"`
-	Action  string                 `protobuf:"bytes,3,opt,name=action,proto3" json:"action,omitempty"`
-	// Deadline after which the agent proceeds with available servers.
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// ID of the prompt.
+	Id string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	// Session it belongs to.
+	Session string `protobuf:"bytes,2,opt,name=session,proto3" json:"session,omitempty"`
+	// What the agent asked for.
+	Action string `protobuf:"bytes,3,opt,name=action,proto3" json:"action,omitempty"`
+	// When the agent goes on with what is connected.
 	Deadline *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=deadline,proto3" json:"deadline,omitempty"`
-	// Resolution reason once resolved: "all_resolved", "continue", "deadline", or "interrupt".
+	// How it ended: "all_resolved", "continue", "deadline" or "interrupt". Empty while it is open.
 	Settled string `protobuf:"bytes,5,opt,name=settled,proto3" json:"settled,omitempty"`
-	// Monotonic write counter. A frame whose seq is not higher than the one a renderer holds is older and moves no row.
-	Seq      int32     `protobuf:"varint,6,opt,name=seq,proto3" json:"seq,omitempty"`
-	Targets  []*Target `protobuf:"bytes,7,rep,name=targets,proto3" json:"targets,omitempty"`
-	ToolCall string    `protobuf:"bytes,8,opt,name=tool_call,json=toolCall,proto3" json:"tool_call,omitempty"`
-	// When the operation settled, unset while it is open.
+	// Count of its writes. A frame whose seq is not higher than one a client holds is older and moves no row.
+	Seq int32 `protobuf:"varint,6,opt,name=seq,proto3" json:"seq,omitempty"`
+	// Its rows.
+	Targets []*Target `protobuf:"bytes,7,rep,name=targets,proto3" json:"targets,omitempty"`
+	// Tool call that opened it.
+	ToolCall string `protobuf:"bytes,8,opt,name=tool_call,json=toolCall,proto3" json:"tool_call,omitempty"`
+	// When it ended, unset while it is open.
 	SettledAt *timestamppb.Timestamp `protobuf:"bytes,9,opt,name=settled_at,json=settledAt,proto3" json:"settled_at,omitempty"`
-	// The full operation lifetime in seconds.
+	// Seconds it lasts in all.
 	TimeoutSeconds float64 `protobuf:"fixed64,10,opt,name=timeout_seconds,json=timeoutSeconds,proto3" json:"timeout_seconds,omitempty"`
-	// Set on a display operation, which has no targets.
-	Display       *Display `protobuf:"bytes,11,opt,name=display,proto3" json:"display,omitempty"`
-	Change        *Change  `protobuf:"bytes,13,opt,name=change,proto3" json:"change,omitempty"`
+	// Set on a prompt that offers servers, which has no rows.
+	Display *Display `protobuf:"bytes,11,opt,name=display,proto3" json:"display,omitempty"`
+	// The move that produced this frame.
+	Change *Change `protobuf:"bytes,13,opt,name=change,proto3" json:"change,omitempty"`
+	// True on the frame Watch sends after the prompts open when the stream began, which carries nothing else. A client then has every
+	// open prompt: it drops each prompt it held from an earlier stream that this one did not send before the mark, because that prompt
+	// ended meanwhile (Snapshot with its session reads how it ended).
+	Listed        bool `protobuf:"varint,14,opt,name=listed,proto3" json:"listed,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *Operation) Reset() {
 	*x = Operation{}
-	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[55]
+	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[62]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3986,7 +4871,7 @@ func (x *Operation) String() string {
 func (*Operation) ProtoMessage() {}
 
 func (x *Operation) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[55]
+	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[62]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3999,7 +4884,7 @@ func (x *Operation) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Operation.ProtoReflect.Descriptor instead.
 func (*Operation) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_mcp_v1_mcp_proto_rawDescGZIP(), []int{55}
+	return file_icebath_plugins_mcp_v1_mcp_proto_rawDescGZIP(), []int{62}
 }
 
 func (x *Operation) GetId() string {
@@ -4086,17 +4971,27 @@ func (x *Operation) GetChange() *Change {
 	return nil
 }
 
+func (x *Operation) GetListed() bool {
+	if x != nil {
+		return x.Listed
+	}
+	return false
+}
+
+// Connection prompts to follow.
 type WatchRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Profile       string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	Session       string                 `protobuf:"bytes,2,opt,name=session,proto3" json:"session,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile. Defaults to the profile of the connection, then the active profile, when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Session to follow, empty for every session of the profile.
+	Session       string `protobuf:"bytes,2,opt,name=session,proto3" json:"session,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *WatchRequest) Reset() {
 	*x = WatchRequest{}
-	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[56]
+	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[63]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4108,7 +5003,7 @@ func (x *WatchRequest) String() string {
 func (*WatchRequest) ProtoMessage() {}
 
 func (x *WatchRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[56]
+	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[63]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4121,7 +5016,7 @@ func (x *WatchRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WatchRequest.ProtoReflect.Descriptor instead.
 func (*WatchRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_mcp_v1_mcp_proto_rawDescGZIP(), []int{56}
+	return file_icebath_plugins_mcp_v1_mcp_proto_rawDescGZIP(), []int{63}
 }
 
 func (x *WatchRequest) GetProfile() string {
@@ -4138,12 +5033,14 @@ func (x *WatchRequest) GetSession() string {
 	return ""
 }
 
+// One connection prompt to read.
 type SnapshotRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Id    string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	// Target profile. Defaults to the terminal profile when empty.
+	// ID of the prompt.
+	Id string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	// Target profile. Defaults to the profile of the connection, then the active profile, when empty.
 	Profile string `protobuf:"bytes,2,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Session that owns the operation. When set, only that session's own operation is found; empty finds the id in any session.
+	// Session that owns the prompt. When set, only that session's own prompt is found, and empty finds the id in any session.
 	Session       string `protobuf:"bytes,3,opt,name=session,proto3" json:"session,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -4151,7 +5048,7 @@ type SnapshotRequest struct {
 
 func (x *SnapshotRequest) Reset() {
 	*x = SnapshotRequest{}
-	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[57]
+	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[64]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4163,7 +5060,7 @@ func (x *SnapshotRequest) String() string {
 func (*SnapshotRequest) ProtoMessage() {}
 
 func (x *SnapshotRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[57]
+	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[64]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4176,7 +5073,7 @@ func (x *SnapshotRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SnapshotRequest.ProtoReflect.Descriptor instead.
 func (*SnapshotRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_mcp_v1_mcp_proto_rawDescGZIP(), []int{57}
+	return file_icebath_plugins_mcp_v1_mcp_proto_rawDescGZIP(), []int{64}
 }
 
 func (x *SnapshotRequest) GetId() string {
@@ -4200,7 +5097,7 @@ func (x *SnapshotRequest) GetSession() string {
 	return ""
 }
 
-// Reason attached as an error detail when a connection operation request is refused.
+// Reason attached as an error detail when a connection prompt request is refused.
 type Refusal struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// One of "invalid_params", "invalid_answer", "unknown_operation", "unknown_target", "connectors_unavailable", "reissue_refused", or
@@ -4212,7 +5109,7 @@ type Refusal struct {
 
 func (x *Refusal) Reset() {
 	*x = Refusal{}
-	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[58]
+	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[65]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4224,7 +5121,7 @@ func (x *Refusal) String() string {
 func (*Refusal) ProtoMessage() {}
 
 func (x *Refusal) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[58]
+	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[65]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4237,7 +5134,7 @@ func (x *Refusal) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Refusal.ProtoReflect.Descriptor instead.
 func (*Refusal) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_mcp_v1_mcp_proto_rawDescGZIP(), []int{58}
+	return file_icebath_plugins_mcp_v1_mcp_proto_rawDescGZIP(), []int{65}
 }
 
 func (x *Refusal) GetReason() string {
@@ -4247,20 +5144,24 @@ func (x *Refusal) GetReason() string {
 	return ""
 }
 
+// The user's answer for one row of a connection prompt.
 type TargetAnswer struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Name  string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
-	// User decision: "approved" or "skipped".
-	Status        string            `protobuf:"bytes,2,opt,name=status,proto3" json:"status,omitempty"`
-	Env           map[string]string `protobuf:"bytes,3,rep,name=env,proto3" json:"env,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
-	Detail        string            `protobuf:"bytes,4,opt,name=detail,proto3" json:"detail,omitempty"`
+	// Name of the row.
+	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	// "approved" or "skipped".
+	Status string `protobuf:"bytes,2,opt,name=status,proto3" json:"status,omitempty"`
+	// Values the row needs, by name.
+	Env map[string]string `protobuf:"bytes,3,rep,name=env,proto3" json:"env,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	// What the user said about it.
+	Detail        string `protobuf:"bytes,4,opt,name=detail,proto3" json:"detail,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *TargetAnswer) Reset() {
 	*x = TargetAnswer{}
-	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[59]
+	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[66]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4272,7 +5173,7 @@ func (x *TargetAnswer) String() string {
 func (*TargetAnswer) ProtoMessage() {}
 
 func (x *TargetAnswer) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[59]
+	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[66]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4285,7 +5186,7 @@ func (x *TargetAnswer) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TargetAnswer.ProtoReflect.Descriptor instead.
 func (*TargetAnswer) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_mcp_v1_mcp_proto_rawDescGZIP(), []int{59}
+	return file_icebath_plugins_mcp_v1_mcp_proto_rawDescGZIP(), []int{66}
 }
 
 func (x *TargetAnswer) GetName() string {
@@ -4316,25 +5217,31 @@ func (x *TargetAnswer) GetDetail() string {
 	return ""
 }
 
+// An answer to a connection prompt.
 type RespondRequest struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Id      string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	Answers []*TargetAnswer        `protobuf:"bytes,2,rep,name=answers,proto3" json:"answers,omitempty"`
-	// True to settle immediately and continue with current targets.
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// ID of the prompt.
+	Id string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	// Answers for its rows.
+	Answers []*TargetAnswer `protobuf:"bytes,2,rep,name=answers,proto3" json:"answers,omitempty"`
+	// True to end the prompt at once and go on with what is connected.
 	Settle bool `protobuf:"varint,3,opt,name=settle,proto3" json:"settle,omitempty"`
-	// Target profile. Defaults to the terminal profile when empty.
+	// Target profile. Defaults to the profile of the connection, then the active profile, when empty.
 	Profile string `protobuf:"bytes,4,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Words the user typed instead of answering a display card. They settle the card like Continue.
+	// Words the user typed instead of answering a prompt that offers servers. They end it as settle does.
 	Said string `protobuf:"bytes,5,opt,name=said,proto3" json:"said,omitempty"`
-	// Session that owns the operation. When set, only that session's own operation is found; empty finds the id in any session.
-	Session       string `protobuf:"bytes,6,opt,name=session,proto3" json:"session,omitempty"`
+	// Session that owns the prompt. When set, only that session's own prompt is found, and empty finds the id in any session.
+	Session string `protobuf:"bytes,6,opt,name=session,proto3" json:"session,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,7,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *RespondRequest) Reset() {
 	*x = RespondRequest{}
-	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[60]
+	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[67]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4346,7 +5253,7 @@ func (x *RespondRequest) String() string {
 func (*RespondRequest) ProtoMessage() {}
 
 func (x *RespondRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[60]
+	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[67]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4359,7 +5266,7 @@ func (x *RespondRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RespondRequest.ProtoReflect.Descriptor instead.
 func (*RespondRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_mcp_v1_mcp_proto_rawDescGZIP(), []int{60}
+	return file_icebath_plugins_mcp_v1_mcp_proto_rawDescGZIP(), []int{67}
 }
 
 func (x *RespondRequest) GetId() string {
@@ -4404,9 +5311,17 @@ func (x *RespondRequest) GetSession() string {
 	return ""
 }
 
+func (x *RespondRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+// The outcome of a Respond.
 type RespondResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// True when the answer settled the operation.
+	// True when the answer ended the prompt.
 	Settled       bool `protobuf:"varint,1,opt,name=settled,proto3" json:"settled,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -4414,7 +5329,7 @@ type RespondResponse struct {
 
 func (x *RespondResponse) Reset() {
 	*x = RespondResponse{}
-	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[61]
+	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[68]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4426,7 +5341,7 @@ func (x *RespondResponse) String() string {
 func (*RespondResponse) ProtoMessage() {}
 
 func (x *RespondResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[61]
+	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[68]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4439,7 +5354,7 @@ func (x *RespondResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RespondResponse.ProtoReflect.Descriptor instead.
 func (*RespondResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_mcp_v1_mcp_proto_rawDescGZIP(), []int{61}
+	return file_icebath_plugins_mcp_v1_mcp_proto_rawDescGZIP(), []int{68}
 }
 
 func (x *RespondResponse) GetSettled() bool {
@@ -4449,12 +5364,14 @@ func (x *RespondResponse) GetSettled() bool {
 	return false
 }
 
+// A connection prompt to check again.
 type WakeRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Id    string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	// Target profile. Defaults to the terminal profile when empty.
+	// ID of the prompt.
+	Id string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	// Target profile. Defaults to the profile of the connection, then the active profile, when empty.
 	Profile string `protobuf:"bytes,2,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Session that owns the operation. When set, only that session's own operation is found; empty finds the id in any session.
+	// Session that owns the prompt. When set, only that session's own prompt is found, and empty finds the id in any session.
 	Session       string `protobuf:"bytes,3,opt,name=session,proto3" json:"session,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -4462,7 +5379,7 @@ type WakeRequest struct {
 
 func (x *WakeRequest) Reset() {
 	*x = WakeRequest{}
-	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[62]
+	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[69]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4474,7 +5391,7 @@ func (x *WakeRequest) String() string {
 func (*WakeRequest) ProtoMessage() {}
 
 func (x *WakeRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[62]
+	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[69]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4487,7 +5404,7 @@ func (x *WakeRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WakeRequest.ProtoReflect.Descriptor instead.
 func (*WakeRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_mcp_v1_mcp_proto_rawDescGZIP(), []int{62}
+	return file_icebath_plugins_mcp_v1_mcp_proto_rawDescGZIP(), []int{69}
 }
 
 func (x *WakeRequest) GetId() string {
@@ -4511,6 +5428,7 @@ func (x *WakeRequest) GetSession() string {
 	return ""
 }
 
+// The answer to a Wake.
 type WakeResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	unknownFields protoimpl.UnknownFields
@@ -4519,7 +5437,7 @@ type WakeResponse struct {
 
 func (x *WakeResponse) Reset() {
 	*x = WakeResponse{}
-	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[63]
+	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[70]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4531,7 +5449,7 @@ func (x *WakeResponse) String() string {
 func (*WakeResponse) ProtoMessage() {}
 
 func (x *WakeResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[63]
+	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[70]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4544,24 +5462,30 @@ func (x *WakeResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WakeResponse.ProtoReflect.Descriptor instead.
 func (*WakeResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_mcp_v1_mcp_proto_rawDescGZIP(), []int{63}
+	return file_icebath_plugins_mcp_v1_mcp_proto_rawDescGZIP(), []int{70}
 }
 
+// Failed rows of a connection prompt to run again.
 type RetryRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Id    string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	Names []string               `protobuf:"bytes,2,rep,name=names,proto3" json:"names,omitempty"`
-	// Target profile. Defaults to the terminal profile when empty.
+	// ID of the prompt.
+	Id string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	// Rows to run again.
+	Names []string `protobuf:"bytes,2,rep,name=names,proto3" json:"names,omitempty"`
+	// Target profile. Defaults to the profile of the connection, then the active profile, when empty.
 	Profile string `protobuf:"bytes,3,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Session that owns the operation. When set, only that session's own operation is found; empty finds the id in any session.
-	Session       string `protobuf:"bytes,4,opt,name=session,proto3" json:"session,omitempty"`
+	// Session that owns the prompt. When set, only that session's own prompt is found, and empty finds the id in any session.
+	Session string `protobuf:"bytes,4,opt,name=session,proto3" json:"session,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,7,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *RetryRequest) Reset() {
 	*x = RetryRequest{}
-	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[64]
+	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[71]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4573,7 +5497,7 @@ func (x *RetryRequest) String() string {
 func (*RetryRequest) ProtoMessage() {}
 
 func (x *RetryRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[64]
+	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[71]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4586,7 +5510,7 @@ func (x *RetryRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RetryRequest.ProtoReflect.Descriptor instead.
 func (*RetryRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_mcp_v1_mcp_proto_rawDescGZIP(), []int{64}
+	return file_icebath_plugins_mcp_v1_mcp_proto_rawDescGZIP(), []int{71}
 }
 
 func (x *RetryRequest) GetId() string {
@@ -4617,6 +5541,14 @@ func (x *RetryRequest) GetSession() string {
 	return ""
 }
 
+func (x *RetryRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+// The prompt after a Retry.
 type RetryResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Operation     *Operation             `protobuf:"bytes,1,opt,name=operation,proto3" json:"operation,omitempty"`
@@ -4626,7 +5558,7 @@ type RetryResponse struct {
 
 func (x *RetryResponse) Reset() {
 	*x = RetryResponse{}
-	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[65]
+	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[72]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4638,7 +5570,7 @@ func (x *RetryResponse) String() string {
 func (*RetryResponse) ProtoMessage() {}
 
 func (x *RetryResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[65]
+	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[72]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4651,7 +5583,7 @@ func (x *RetryResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RetryResponse.ProtoReflect.Descriptor instead.
 func (*RetryResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_mcp_v1_mcp_proto_rawDescGZIP(), []int{65}
+	return file_icebath_plugins_mcp_v1_mcp_proto_rawDescGZIP(), []int{72}
 }
 
 func (x *RetryResponse) GetOperation() *Operation {
@@ -4661,21 +5593,27 @@ func (x *RetryResponse) GetOperation() *Operation {
 	return nil
 }
 
+// One of the agent's tools to run for an MCP client.
 type CallToolRequest struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	Name    string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
-	// Tool arguments as a JSON object.
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile. Defaults to the profile of the connection, then the active profile, when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Name of the tool, one ServeTools lists with agent set.
+	Name string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	// Its arguments, as a JSON object.
 	Arguments string `protobuf:"bytes,3,opt,name=arguments,proto3" json:"arguments,omitempty"`
-	// Working directory for tool execution.
-	Directory     string `protobuf:"bytes,4,opt,name=directory,proto3" json:"directory,omitempty"`
+	// Folder on the server's computer the tool works in. Empty uses the profile's folder for new sessions.
+	Directory string `protobuf:"bytes,4,opt,name=directory,proto3" json:"directory,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,5,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *CallToolRequest) Reset() {
 	*x = CallToolRequest{}
-	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[66]
+	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[73]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4687,7 +5625,7 @@ func (x *CallToolRequest) String() string {
 func (*CallToolRequest) ProtoMessage() {}
 
 func (x *CallToolRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[66]
+	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[73]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4700,7 +5638,7 @@ func (x *CallToolRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CallToolRequest.ProtoReflect.Descriptor instead.
 func (*CallToolRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_mcp_v1_mcp_proto_rawDescGZIP(), []int{66}
+	return file_icebath_plugins_mcp_v1_mcp_proto_rawDescGZIP(), []int{73}
 }
 
 func (x *CallToolRequest) GetProfile() string {
@@ -4731,17 +5669,27 @@ func (x *CallToolRequest) GetDirectory() string {
 	return ""
 }
 
+func (x *CallToolRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+// What a tool returned.
 type CallToolResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Result        string                 `protobuf:"bytes,1,opt,name=result,proto3" json:"result,omitempty"`
-	Failed        bool                   `protobuf:"varint,2,opt,name=failed,proto3" json:"failed,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The result text.
+	Result string `protobuf:"bytes,1,opt,name=result,proto3" json:"result,omitempty"`
+	// True when the tool failed.
+	Failed        bool `protobuf:"varint,2,opt,name=failed,proto3" json:"failed,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *CallToolResponse) Reset() {
 	*x = CallToolResponse{}
-	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[67]
+	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[74]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4753,7 +5701,7 @@ func (x *CallToolResponse) String() string {
 func (*CallToolResponse) ProtoMessage() {}
 
 func (x *CallToolResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[67]
+	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[74]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4766,7 +5714,7 @@ func (x *CallToolResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CallToolResponse.ProtoReflect.Descriptor instead.
 func (*CallToolResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_mcp_v1_mcp_proto_rawDescGZIP(), []int{67}
+	return file_icebath_plugins_mcp_v1_mcp_proto_rawDescGZIP(), []int{74}
 }
 
 func (x *CallToolResponse) GetResult() string {
@@ -4783,13 +5731,16 @@ func (x *CallToolResponse) GetFailed() bool {
 	return false
 }
 
+// One tool icebath serves over MCP.
 type ServeTool struct {
-	state       protoimpl.MessageState `protogen:"open.v1"`
-	Name        string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
-	Description string                 `protobuf:"bytes,2,opt,name=description,proto3" json:"description,omitempty"`
-	// JSON Schema for tool arguments.
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Name of the tool.
+	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	// What it does.
+	Description string `protobuf:"bytes,2,opt,name=description,proto3" json:"description,omitempty"`
+	// JSON Schema of its arguments.
 	Schema string `protobuf:"bytes,3,opt,name=schema,proto3" json:"schema,omitempty"`
-	// True if this is a built-in agent tool rather than a bridge tool.
+	// True for one of the agent's tools (CallTool runs it), false for a chat app tool (Bridge runs it).
 	Agent         bool `protobuf:"varint,4,opt,name=agent,proto3" json:"agent,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -4797,7 +5748,7 @@ type ServeTool struct {
 
 func (x *ServeTool) Reset() {
 	*x = ServeTool{}
-	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[68]
+	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[75]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4809,7 +5760,7 @@ func (x *ServeTool) String() string {
 func (*ServeTool) ProtoMessage() {}
 
 func (x *ServeTool) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[68]
+	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[75]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4822,7 +5773,7 @@ func (x *ServeTool) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ServeTool.ProtoReflect.Descriptor instead.
 func (*ServeTool) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_mcp_v1_mcp_proto_rawDescGZIP(), []int{68}
+	return file_icebath_plugins_mcp_v1_mcp_proto_rawDescGZIP(), []int{75}
 }
 
 func (x *ServeTool) GetName() string {
@@ -4853,12 +5804,14 @@ func (x *ServeTool) GetAgent() bool {
 	return false
 }
 
+// What ServeTools lists.
 type ServeToolsRequest struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Includes built-in agent tools in addition to bridge tools.
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile. Defaults to the profile of the connection, then the active profile, when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Also lists the agent's web, browser, image, skills and speech tools.
 	Tools bool `protobuf:"varint,2,opt,name=tools,proto3" json:"tools,omitempty"`
-	// Executes configured shell hooks automatically without prompting for consent.
+	// With tools, approves the profile's hooks, so they run without asking. It needs a caller allowed to lower a protection.
 	AcceptHooks   bool `protobuf:"varint,3,opt,name=accept_hooks,json=acceptHooks,proto3" json:"accept_hooks,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -4866,7 +5819,7 @@ type ServeToolsRequest struct {
 
 func (x *ServeToolsRequest) Reset() {
 	*x = ServeToolsRequest{}
-	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[69]
+	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[76]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4878,7 +5831,7 @@ func (x *ServeToolsRequest) String() string {
 func (*ServeToolsRequest) ProtoMessage() {}
 
 func (x *ServeToolsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[69]
+	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[76]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4891,7 +5844,7 @@ func (x *ServeToolsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ServeToolsRequest.ProtoReflect.Descriptor instead.
 func (*ServeToolsRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_mcp_v1_mcp_proto_rawDescGZIP(), []int{69}
+	return file_icebath_plugins_mcp_v1_mcp_proto_rawDescGZIP(), []int{76}
 }
 
 func (x *ServeToolsRequest) GetProfile() string {
@@ -4915,17 +5868,20 @@ func (x *ServeToolsRequest) GetAcceptHooks() bool {
 	return false
 }
 
+// The tools icebath serves over MCP.
 type ServeToolsResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Tools         []*ServeTool           `protobuf:"bytes,1,rep,name=tools,proto3" json:"tools,omitempty"`
-	Instructions  string                 `protobuf:"bytes,2,opt,name=instructions,proto3" json:"instructions,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The tools, the chat app tools first.
+	Tools []*ServeTool `protobuf:"bytes,1,rep,name=tools,proto3" json:"tools,omitempty"`
+	// What an MCP client is told about them in initialize.
+	Instructions  string `protobuf:"bytes,2,opt,name=instructions,proto3" json:"instructions,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *ServeToolsResponse) Reset() {
 	*x = ServeToolsResponse{}
-	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[70]
+	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[77]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4937,7 +5893,7 @@ func (x *ServeToolsResponse) String() string {
 func (*ServeToolsResponse) ProtoMessage() {}
 
 func (x *ServeToolsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[70]
+	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[77]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4950,7 +5906,7 @@ func (x *ServeToolsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ServeToolsResponse.ProtoReflect.Descriptor instead.
 func (*ServeToolsResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_mcp_v1_mcp_proto_rawDescGZIP(), []int{70}
+	return file_icebath_plugins_mcp_v1_mcp_proto_rawDescGZIP(), []int{77}
 }
 
 func (x *ServeToolsResponse) GetTools() []*ServeTool {
@@ -4967,19 +5923,25 @@ func (x *ServeToolsResponse) GetInstructions() string {
 	return ""
 }
 
+// One of the chat app tools to run for an MCP client.
 type BridgeRequest struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	Name    string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
-	// Tool arguments as a JSON object.
-	Arguments     string `protobuf:"bytes,3,opt,name=arguments,proto3" json:"arguments,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile. Defaults to the profile of the connection, then the active profile, when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Name of the tool, one ServeTools lists with agent unset.
+	Name string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	// Its arguments, as a JSON object.
+	Arguments string `protobuf:"bytes,3,opt,name=arguments,proto3" json:"arguments,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,4,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *BridgeRequest) Reset() {
 	*x = BridgeRequest{}
-	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[71]
+	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[78]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4991,7 +5953,7 @@ func (x *BridgeRequest) String() string {
 func (*BridgeRequest) ProtoMessage() {}
 
 func (x *BridgeRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[71]
+	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[78]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5004,7 +5966,7 @@ func (x *BridgeRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BridgeRequest.ProtoReflect.Descriptor instead.
 func (*BridgeRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_mcp_v1_mcp_proto_rawDescGZIP(), []int{71}
+	return file_icebath_plugins_mcp_v1_mcp_proto_rawDescGZIP(), []int{78}
 }
 
 func (x *BridgeRequest) GetProfile() string {
@@ -5028,16 +5990,25 @@ func (x *BridgeRequest) GetArguments() string {
 	return ""
 }
 
+func (x *BridgeRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+// What a chat app tool returned.
 type BridgeResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Result        string                 `protobuf:"bytes,1,opt,name=result,proto3" json:"result,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The result, as JSON text.
+	Result        string `protobuf:"bytes,1,opt,name=result,proto3" json:"result,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *BridgeResponse) Reset() {
 	*x = BridgeResponse{}
-	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[72]
+	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[79]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5049,7 +6020,7 @@ func (x *BridgeResponse) String() string {
 func (*BridgeResponse) ProtoMessage() {}
 
 func (x *BridgeResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[72]
+	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[79]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5062,7 +6033,7 @@ func (x *BridgeResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BridgeResponse.ProtoReflect.Descriptor instead.
 func (*BridgeResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_mcp_v1_mcp_proto_rawDescGZIP(), []int{72}
+	return file_icebath_plugins_mcp_v1_mcp_proto_rawDescGZIP(), []int{79}
 }
 
 func (x *BridgeResponse) GetResult() string {
@@ -5072,11 +6043,316 @@ func (x *BridgeResponse) GetResult() string {
 	return ""
 }
 
+// One message of an MCP session carried over Serve. The first message of the stream also chooses what the session gets.
+type ServeRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile. Defaults to the profile of the connection, then the active profile, when empty. Read from the first message only.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Offers the agent's web, browser, image, skills and speech tools besides the chat app tools. Unset follows tools.mcp.serve.tools.
+	// Read from the first message only.
+	Tools *bool `protobuf:"varint,2,opt,name=tools,proto3,oneof" json:"tools,omitempty"`
+	// With tools, runs the profile's hooks without asking, which needs a caller allowed to lower a protection. Unset follows
+	// tools.mcp.serve.accept_hooks. Read from the first message only.
+	AcceptHooks *bool `protobuf:"varint,3,opt,name=accept_hooks,json=acceptHooks,proto3,oneof" json:"accept_hooks,omitempty"`
+	// Folder on the server's computer the agent's tools work in. Empty uses the profile's folder for new sessions. Read from the first
+	// message only.
+	Directory string `protobuf:"bytes,4,opt,name=directory,proto3" json:"directory,omitempty"`
+	// One JSON-RPC message or a batch from the MCP client, as JSON text: one line it wrote. Empty carries nothing, so a first message may
+	// hold the choices alone.
+	Message       string `protobuf:"bytes,5,opt,name=message,proto3" json:"message,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ServeRequest) Reset() {
+	*x = ServeRequest{}
+	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[80]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ServeRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ServeRequest) ProtoMessage() {}
+
+func (x *ServeRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[80]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ServeRequest.ProtoReflect.Descriptor instead.
+func (*ServeRequest) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_mcp_v1_mcp_proto_rawDescGZIP(), []int{80}
+}
+
+func (x *ServeRequest) GetProfile() string {
+	if x != nil {
+		return x.Profile
+	}
+	return ""
+}
+
+func (x *ServeRequest) GetTools() bool {
+	if x != nil && x.Tools != nil {
+		return *x.Tools
+	}
+	return false
+}
+
+func (x *ServeRequest) GetAcceptHooks() bool {
+	if x != nil && x.AcceptHooks != nil {
+		return *x.AcceptHooks
+	}
+	return false
+}
+
+func (x *ServeRequest) GetDirectory() string {
+	if x != nil {
+		return x.Directory
+	}
+	return ""
+}
+
+func (x *ServeRequest) GetMessage() string {
+	if x != nil {
+		return x.Message
+	}
+	return ""
+}
+
+// One message of an MCP session for the MCP client.
+type ServeResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// One JSON-RPC message, as JSON text: one line to write to the MCP client.
+	Message       string `protobuf:"bytes,1,opt,name=message,proto3" json:"message,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ServeResponse) Reset() {
+	*x = ServeResponse{}
+	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[81]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ServeResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ServeResponse) ProtoMessage() {}
+
+func (x *ServeResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[81]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ServeResponse.ProtoReflect.Descriptor instead.
+func (*ServeResponse) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_mcp_v1_mcp_proto_rawDescGZIP(), []int{81}
+}
+
+func (x *ServeResponse) GetMessage() string {
+	if x != nil {
+		return x.Message
+	}
+	return ""
+}
+
+// The profile whose MCP endpoint to describe.
+type EndpointRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile. Defaults to the profile of the connection, then the active profile, when empty.
+	Profile       string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *EndpointRequest) Reset() {
+	*x = EndpointRequest{}
+	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[82]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *EndpointRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*EndpointRequest) ProtoMessage() {}
+
+func (x *EndpointRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[82]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use EndpointRequest.ProtoReflect.Descriptor instead.
+func (*EndpointRequest) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_mcp_v1_mcp_proto_rawDescGZIP(), []int{82}
+}
+
+func (x *EndpointRequest) GetProfile() string {
+	if x != nil {
+		return x.Profile
+	}
+	return ""
+}
+
+// How another program reaches the profile's MCP endpoint.
+type EndpointResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// True when the profile answers MCP clients (tools.mcp.serve.enabled).
+	Enabled bool `protobuf:"varint,1,opt,name=enabled,proto3" json:"enabled,omitempty"`
+	// Address a program on the server's computer connects to, such as http://127.0.0.1:7433/p/default/v1/mcp. Empty while the server
+	// listens on no address.
+	LocalUrl string `protobuf:"bytes,2,opt,name=local_url,json=localUrl,proto3" json:"local_url,omitempty"`
+	// Address a program on another computer connects to, from server.public_url or an address of the server's computer. Empty when
+	// there is none, and problem says why.
+	Url     string `protobuf:"bytes,3,opt,name=url,proto3" json:"url,omitempty"`
+	Problem string `protobuf:"bytes,4,opt,name=problem,proto3" json:"problem,omitempty"`
+	// The profile's API key, which a program sends as "Authorization: Bearer <key>". Empty when withheld says why.
+	Key string `protobuf:"bytes,5,opt,name=key,proto3" json:"key,omitempty"`
+	// Variable of the profile's .env file the key is kept in.
+	KeyVariable string `protobuf:"bytes,6,opt,name=key_variable,json=keyVariable,proto3" json:"key_variable,omitempty"`
+	// Why the key is not given to this caller, empty when it is.
+	Withheld string `protobuf:"bytes,7,opt,name=withheld,proto3" json:"withheld,omitempty"`
+	// What a session gets unless its client asks otherwise: the agent's tools, and hooks run without asking.
+	Tools       bool `protobuf:"varint,8,opt,name=tools,proto3" json:"tools,omitempty"`
+	AcceptHooks bool `protobuf:"varint,9,opt,name=accept_hooks,json=acceptHooks,proto3" json:"accept_hooks,omitempty"`
+	// MCP sessions of the profile open on the endpoint now.
+	Sessions      int32 `protobuf:"varint,10,opt,name=sessions,proto3" json:"sessions,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *EndpointResponse) Reset() {
+	*x = EndpointResponse{}
+	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[83]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *EndpointResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*EndpointResponse) ProtoMessage() {}
+
+func (x *EndpointResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[83]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use EndpointResponse.ProtoReflect.Descriptor instead.
+func (*EndpointResponse) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_mcp_v1_mcp_proto_rawDescGZIP(), []int{83}
+}
+
+func (x *EndpointResponse) GetEnabled() bool {
+	if x != nil {
+		return x.Enabled
+	}
+	return false
+}
+
+func (x *EndpointResponse) GetLocalUrl() string {
+	if x != nil {
+		return x.LocalUrl
+	}
+	return ""
+}
+
+func (x *EndpointResponse) GetUrl() string {
+	if x != nil {
+		return x.Url
+	}
+	return ""
+}
+
+func (x *EndpointResponse) GetProblem() string {
+	if x != nil {
+		return x.Problem
+	}
+	return ""
+}
+
+func (x *EndpointResponse) GetKey() string {
+	if x != nil {
+		return x.Key
+	}
+	return ""
+}
+
+func (x *EndpointResponse) GetKeyVariable() string {
+	if x != nil {
+		return x.KeyVariable
+	}
+	return ""
+}
+
+func (x *EndpointResponse) GetWithheld() string {
+	if x != nil {
+		return x.Withheld
+	}
+	return ""
+}
+
+func (x *EndpointResponse) GetTools() bool {
+	if x != nil {
+		return x.Tools
+	}
+	return false
+}
+
+func (x *EndpointResponse) GetAcceptHooks() bool {
+	if x != nil {
+		return x.AcceptHooks
+	}
+	return false
+}
+
+func (x *EndpointResponse) GetSessions() int32 {
+	if x != nil {
+		return x.Sessions
+	}
+	return 0
+}
+
 var File_icebath_plugins_mcp_v1_mcp_proto protoreflect.FileDescriptor
 
 const file_icebath_plugins_mcp_v1_mcp_proto_rawDesc = "" +
 	"\n" +
-	" icebath/plugins/mcp/v1/mcp.proto\x12\x16icebath.plugins.mcp.v1\x1a\x1fgoogle/protobuf/timestamp.proto\")\n" +
+	" icebath/plugins/mcp/v1/mcp.proto\x12\x16icebath.plugins.mcp.v1\x1a\x1fgoogle/protobuf/timestamp.proto\x1a icebath/options/v1/options.proto\")\n" +
 	"\rEventsRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\"\xd8\x04\n" +
 	"\x11EventSubscription\x12\x14\n" +
@@ -5110,13 +6386,15 @@ const file_icebath_plugins_mcp_v1_mcp_proto_rawDesc = "" +
 	"\x0eEventsResponse\x12O\n" +
 	"\rsubscriptions\x18\x01 \x03(\v2).icebath.plugins.mcp.v1.EventSubscriptionR\rsubscriptions\x12:\n" +
 	"\x06grants\x18\x02 \x03(\v2\".icebath.plugins.mcp.v1.EventGrantR\x06grants\x12 \n" +
-	"\vunreachable\x18\x03 \x01(\tR\vunreachable\"\x8a\x01\n" +
+	"\vunreachable\x18\x03 \x01(\tR\vunreachable\"\xa9\x01\n" +
 	"\x12EventActionRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x14\n" +
 	"\x05route\x18\x02 \x01(\tR\x05route\x12\x16\n" +
 	"\x06action\x18\x03 \x01(\tR\x06action\x12\x16\n" +
 	"\x06server\x18\x04 \x01(\tR\x06server\x12\x14\n" +
-	"\x05event\x18\x05 \x01(\tR\x05event\"i\n" +
+	"\x05event\x18\x05 \x01(\tR\x05event\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x06 \x01(\tR\trequestId\"i\n" +
 	"\x13EventActionResponse\x12\x12\n" +
 	"\x04said\x18\x01 \x01(\tR\x04said\x12>\n" +
 	"\x06events\x18\x02 \x01(\v2&.icebath.plugins.mcp.v1.EventsResponseR\x06events\"\x83\x01\n" +
@@ -5238,11 +6516,12 @@ const file_icebath_plugins_mcp_v1_mcp_proto_rawDesc = "" +
 	"_read_onlyB\x0e\n" +
 	"\f_destructiveB\r\n" +
 	"\v_idempotentB\r\n" +
-	"\v_open_world\"|\n" +
+	"\v_open_world\"\x96\x01\n" +
 	"\vToolSummary\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12 \n" +
 	"\vdescription\x18\x02 \x01(\tR\vdescription\x127\n" +
-	"\x05hints\x18\x03 \x01(\v2!.icebath.plugins.mcp.v1.ToolHintsR\x05hints\"\x83\x04\n" +
+	"\x05hints\x18\x03 \x01(\v2!.icebath.plugins.mcp.v1.ToolHintsR\x05hints\x12\x18\n" +
+	"\aenabled\x18\x04 \x01(\bR\aenabled\"\x83\x04\n" +
 	"\rProbeResponse\x12\x0e\n" +
 	"\x02ok\x18\x01 \x01(\bR\x02ok\x129\n" +
 	"\x05tools\x18\x02 \x03(\v2#.icebath.plugins.mcp.v1.ToolSummaryR\x05tools\x12\x14\n" +
@@ -5284,7 +6563,29 @@ const file_icebath_plugins_mcp_v1_mcp_proto_rawDesc = "" +
 	"\x04mode\x18\x03 \x01(\tR\x04mode\x12\x16\n" +
 	"\x06values\x18\x04 \x03(\tR\x06values\x12\x14\n" +
 	"\x05clear\x18\x05 \x01(\bR\x05clear\"\x13\n" +
-	"\x11SetFilterResponse\"U\n" +
+	"\x11SetFilterResponse\"\xc3\x01\n" +
+	"\x0fSetToolsRequest\x12\x18\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x12\n" +
+	"\x04name\x18\x02 \x01(\tR\x04name\x12H\n" +
+	"\x05tools\x18\x03 \x03(\v22.icebath.plugins.mcp.v1.SetToolsRequest.ToolsEntryR\x05tools\x1a8\n" +
+	"\n" +
+	"ToolsEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\bR\x05value:\x028\x01\"s\n" +
+	"\x10SetToolsResponse\x12\x0e\n" +
+	"\x02on\x18\x01 \x01(\x05R\x02on\x12\x14\n" +
+	"\x05total\x18\x02 \x01(\x05R\x05total\x129\n" +
+	"\x05tools\x18\x03 \x03(\v2#.icebath.plugins.mcp.v1.ToolSummaryR\x05tools\"\x92\x01\n" +
+	"\x10ReconnectRequest\x12\x18\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x12\n" +
+	"\x04name\x18\x02 \x01(\tR\x04name\x12\x10\n" +
+	"\x03way\x18\x03 \x01(\tR\x03way\x12\x18\n" +
+	"\acommand\x18\x04 \x01(\tR\acommand\x12\x12\n" +
+	"\x04args\x18\x05 \x03(\tR\x04args\x12\x10\n" +
+	"\x03url\x18\x06 \x01(\tR\x03url\"c\n" +
+	"\x11ReconnectResponse\x12\x16\n" +
+	"\x06issues\x18\x01 \x03(\tR\x06issues\x126\n" +
+	"\x06server\x18\x02 \x01(\v2\x1e.icebath.plugins.mcp.v1.ServerR\x06server\"U\n" +
 	"\x0fSetValueRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x14\n" +
@@ -5320,15 +6621,56 @@ const file_icebath_plugins_mcp_v1_mcp_proto_rawDesc = "" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"3\n" +
 	"\x15InstallConfigResponse\x12\x1a\n" +
-	"\bsettings\x18\x01 \x01(\tR\bsettings\"C\n" +
+	"\bsettings\x18\x01 \x01(\tR\bsettings\"b\n" +
 	"\x11GitInstallRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x14\n" +
-	"\x05entry\x18\x02 \x01(\tR\x05entry\"j\n" +
+	"\x05entry\x18\x02 \x01(\tR\x05entry\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x03 \x01(\tR\trequestId\"j\n" +
 	"\x12GitInstallResponse\x12\x10\n" +
 	"\x03dir\x18\x01 \x01(\tR\x03dir\x12\x16\n" +
 	"\x06output\x18\x02 \x01(\tR\x06output\x12\x14\n" +
 	"\x05error\x18\x03 \x01(\tR\x05error\x12\x14\n" +
-	"\x05class\x18\x04 \x01(\tR\x05class\"\x95\x01\n" +
+	"\x05class\x18\x04 \x01(\tR\x05class\"\x82\x05\n" +
+	"\n" +
+	"AddRequest\x12\x18\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x12\n" +
+	"\x04name\x18\x02 \x01(\tR\x04name\x12\x14\n" +
+	"\x05entry\x18\x03 \x01(\tR\x05entry\x12\x18\n" +
+	"\acommand\x18\x04 \x01(\tR\acommand\x12\x12\n" +
+	"\x04args\x18\x05 \x03(\tR\x04args\x12=\n" +
+	"\x03env\x18\x06 \x03(\v2+.icebath.plugins.mcp.v1.AddRequest.EnvEntryR\x03env\x12\x10\n" +
+	"\x03url\x18\a \x01(\tR\x03url\x12\x12\n" +
+	"\x04auth\x18\b \x01(\tR\x04auth\x12\x14\n" +
+	"\x05token\x18\t \x01(\tR\x05token\x12F\n" +
+	"\x06values\x18\n" +
+	" \x03(\v2..icebath.plugins.mcp.v1.AddRequest.ValuesEntryR\x06values\x12'\n" +
+	"\x0fconnect_timeout\x18\v \x01(\x01R\x0econnectTimeout\x12\x18\n" +
+	"\areplace\x18\f \x01(\bR\areplace\x122\n" +
+	"\x15keep_when_unreachable\x18\r \x01(\bR\x13keepWhenUnreachable\x12\x18\n" +
+	"\ainclude\x18\x0e \x03(\tR\ainclude\x12\x12\n" +
+	"\x04flow\x18\x0f \x01(\tR\x04flow\x12'\n" +
+	"\x0fclient_redirect\x18\x10 \x01(\tR\x0eclientRedirect\x1a6\n" +
+	"\bEnvEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\x1a9\n" +
+	"\vValuesEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\x86\x01\n" +
+	"\bAddEvent\x12:\n" +
+	"\x05login\x18\x01 \x01(\v2\".icebath.plugins.mcp.v1.LoginEventH\x00R\x05login\x125\n" +
+	"\x04done\x18\x02 \x01(\v2\x1f.icebath.plugins.mcp.v1.AddDoneH\x00R\x04doneB\a\n" +
+	"\x05event\"\xfa\x01\n" +
+	"\aAddDone\x12\x14\n" +
+	"\x05added\x18\x01 \x01(\bR\x05added\x12\x12\n" +
+	"\x04name\x18\x02 \x01(\tR\x04name\x12\x14\n" +
+	"\x05error\x18\x03 \x01(\tR\x05error\x12\x16\n" +
+	"\x06issues\x18\x04 \x03(\tR\x06issues\x12\x14\n" +
+	"\x05class\x18\x05 \x01(\tR\x05class\x129\n" +
+	"\amissing\x18\x06 \x03(\v2\x1f.icebath.plugins.mcp.v1.EnvSpecR\amissing\x12\x16\n" +
+	"\x06notice\x18\a \x01(\tR\x06notice\x12\x14\n" +
+	"\x05tools\x18\b \x01(\x05R\x05tools\x12\x18\n" +
+	"\aenabled\x18\t \x01(\bR\aenabled\"\x95\x01\n" +
 	"\fLoginRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x12\n" +
@@ -5348,22 +6690,26 @@ const file_icebath_plugins_mcp_v1_mcp_proto_rawDesc = "" +
 	"\x04note\x18\t \x01(\tR\x04note\x12;\n" +
 	"\x06listed\x18\n" +
 	" \x03(\v2#.icebath.plugins.mcp.v1.ToolSummaryR\x06listed\x12'\n" +
-	"\x0fdiscovery_error\x18\v \x01(\tR\x0ediscoveryError\"S\n" +
+	"\x0fdiscovery_error\x18\v \x01(\tR\x0ediscoveryError\"r\n" +
 	"\x0fCallbackRequest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x16\n" +
 	"\x06pasted\x18\x02 \x01(\tR\x06pasted\x12\x18\n" +
-	"\aprofile\x18\x03 \x01(\tR\aprofile\"\x12\n" +
+	"\aprofile\x18\x03 \x01(\tR\aprofile\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x04 \x01(\tR\trequestId\"\x12\n" +
 	"\x10CallbackResponse\">\n" +
 	"\x12CancelLoginRequest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x18\n" +
 	"\aprofile\x18\x02 \x01(\tR\aprofile\"\x15\n" +
-	"\x13CancelLoginResponse\"\x7f\n" +
+	"\x13CancelLoginResponse\"\x9e\x01\n" +
 	"\rReloadRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x18\n" +
 	"\asession\x18\x02 \x01(\tR\asession\x12\x10\n" +
 	"\x03ask\x18\x03 \x01(\bR\x03ask\x12\x16\n" +
 	"\x06always\x18\x04 \x01(\bR\x06always\x12\x10\n" +
-	"\x03rev\x18\x05 \x01(\tR\x03rev\"\xd5\x02\n" +
+	"\x03rev\x18\x05 \x01(\tR\x03rev\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x06 \x01(\tR\trequestId\"\xd5\x02\n" +
 	"\x0eReloadResponse\x12 \n" +
 	"\vreconnected\x18\x01 \x03(\tR\vreconnected\x12\x14\n" +
 	"\x05added\x18\x02 \x03(\tR\x05added\x12\x18\n" +
@@ -5407,7 +6753,7 @@ const file_icebath_plugins_mcp_v1_mcp_proto_rawDesc = "" +
 	"\x04from\x18\x02 \x01(\tR\x04from\x12\x0e\n" +
 	"\x02to\x18\x03 \x01(\tR\x02to\x12\x14\n" +
 	"\x05actor\x18\x04 \x01(\tR\x05actor\x12\x16\n" +
-	"\x06detail\x18\x05 \x01(\tR\x06detail\"\xe5\x03\n" +
+	"\x06detail\x18\x05 \x01(\tR\x06detail\"\xfd\x03\n" +
 	"\tOperation\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x18\n" +
 	"\asession\x18\x02 \x01(\tR\asession\x12\x16\n" +
@@ -5422,7 +6768,8 @@ const file_icebath_plugins_mcp_v1_mcp_proto_rawDesc = "" +
 	"\x0ftimeout_seconds\x18\n" +
 	" \x01(\x01R\x0etimeoutSeconds\x129\n" +
 	"\adisplay\x18\v \x01(\v2\x1f.icebath.plugins.mcp.v1.DisplayR\adisplay\x126\n" +
-	"\x06change\x18\r \x01(\v2\x1e.icebath.plugins.mcp.v1.ChangeR\x06changeJ\x04\b\f\x10\r\"B\n" +
+	"\x06change\x18\r \x01(\v2\x1e.icebath.plugins.mcp.v1.ChangeR\x06change\x12\x16\n" +
+	"\x06listed\x18\x0e \x01(\bR\x06listedJ\x04\b\f\x10\r\"B\n" +
 	"\fWatchRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x18\n" +
 	"\asession\x18\x02 \x01(\tR\asession\"U\n" +
@@ -5439,33 +6786,39 @@ const file_icebath_plugins_mcp_v1_mcp_proto_rawDesc = "" +
 	"\x06detail\x18\x04 \x01(\tR\x06detail\x1a6\n" +
 	"\bEnvEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xc0\x01\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xdf\x01\n" +
 	"\x0eRespondRequest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12>\n" +
 	"\aanswers\x18\x02 \x03(\v2$.icebath.plugins.mcp.v1.TargetAnswerR\aanswers\x12\x16\n" +
 	"\x06settle\x18\x03 \x01(\bR\x06settle\x12\x18\n" +
 	"\aprofile\x18\x04 \x01(\tR\aprofile\x12\x12\n" +
 	"\x04said\x18\x05 \x01(\tR\x04said\x12\x18\n" +
-	"\asession\x18\x06 \x01(\tR\asession\"+\n" +
+	"\asession\x18\x06 \x01(\tR\asession\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\a \x01(\tR\trequestId\"+\n" +
 	"\x0fRespondResponse\x12\x18\n" +
 	"\asettled\x18\x01 \x01(\bR\asettled\"Q\n" +
 	"\vWakeRequest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x18\n" +
 	"\aprofile\x18\x02 \x01(\tR\aprofile\x12\x18\n" +
 	"\asession\x18\x03 \x01(\tR\asession\"\x0e\n" +
-	"\fWakeResponse\"t\n" +
+	"\fWakeResponse\"\x93\x01\n" +
 	"\fRetryRequest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x14\n" +
 	"\x05names\x18\x02 \x03(\tR\x05names\x12\x18\n" +
 	"\aprofile\x18\x03 \x01(\tR\aprofile\x12\x18\n" +
-	"\asession\x18\x04 \x01(\tR\asessionJ\x04\b\x05\x10\x06J\x04\b\x06\x10\a\"P\n" +
+	"\asession\x18\x04 \x01(\tR\asession\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\a \x01(\tR\trequestIdJ\x04\b\x05\x10\x06J\x04\b\x06\x10\a\"P\n" +
 	"\rRetryResponse\x12?\n" +
-	"\toperation\x18\x01 \x01(\v2!.icebath.plugins.mcp.v1.OperationR\toperation\"{\n" +
+	"\toperation\x18\x01 \x01(\v2!.icebath.plugins.mcp.v1.OperationR\toperation\"\x9a\x01\n" +
 	"\x0fCallToolRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x1c\n" +
 	"\targuments\x18\x03 \x01(\tR\targuments\x12\x1c\n" +
-	"\tdirectory\x18\x04 \x01(\tR\tdirectory\"B\n" +
+	"\tdirectory\x18\x04 \x01(\tR\tdirectory\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x05 \x01(\tR\trequestId\"B\n" +
 	"\x10CallToolResponse\x12\x16\n" +
 	"\x06result\x18\x01 \x01(\tR\x06result\x12\x16\n" +
 	"\x06failed\x18\x02 \x01(\bR\x06failed\"o\n" +
@@ -5480,48 +6833,79 @@ const file_icebath_plugins_mcp_v1_mcp_proto_rawDesc = "" +
 	"\faccept_hooks\x18\x03 \x01(\bR\vacceptHooks\"q\n" +
 	"\x12ServeToolsResponse\x127\n" +
 	"\x05tools\x18\x01 \x03(\v2!.icebath.plugins.mcp.v1.ServeToolR\x05tools\x12\"\n" +
-	"\finstructions\x18\x02 \x01(\tR\finstructions\"[\n" +
+	"\finstructions\x18\x02 \x01(\tR\finstructions\"z\n" +
 	"\rBridgeRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x1c\n" +
-	"\targuments\x18\x03 \x01(\tR\targuments\"(\n" +
+	"\targuments\x18\x03 \x01(\tR\targuments\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x04 \x01(\tR\trequestId\"(\n" +
 	"\x0eBridgeResponse\x12\x16\n" +
-	"\x06result\x18\x01 \x01(\tR\x06result2\xcd\x15\n" +
+	"\x06result\x18\x01 \x01(\tR\x06result\"\xbe\x01\n" +
+	"\fServeRequest\x12\x18\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x19\n" +
+	"\x05tools\x18\x02 \x01(\bH\x00R\x05tools\x88\x01\x01\x12&\n" +
+	"\faccept_hooks\x18\x03 \x01(\bH\x01R\vacceptHooks\x88\x01\x01\x12\x1c\n" +
+	"\tdirectory\x18\x04 \x01(\tR\tdirectory\x12\x18\n" +
+	"\amessage\x18\x05 \x01(\tR\amessageB\b\n" +
+	"\x06_toolsB\x0f\n" +
+	"\r_accept_hooks\")\n" +
+	"\rServeResponse\x12\x18\n" +
+	"\amessage\x18\x01 \x01(\tR\amessage\"+\n" +
+	"\x0fEndpointRequest\x12\x18\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\"\x9b\x02\n" +
+	"\x10EndpointResponse\x12\x18\n" +
+	"\aenabled\x18\x01 \x01(\bR\aenabled\x12\x1b\n" +
+	"\tlocal_url\x18\x02 \x01(\tR\blocalUrl\x12\x10\n" +
+	"\x03url\x18\x03 \x01(\tR\x03url\x12\x18\n" +
+	"\aproblem\x18\x04 \x01(\tR\aproblem\x12\x10\n" +
+	"\x03key\x18\x05 \x01(\tR\x03key\x12!\n" +
+	"\fkey_variable\x18\x06 \x01(\tR\vkeyVariable\x12\x1a\n" +
+	"\bwithheld\x18\a \x01(\tR\bwithheld\x12\x14\n" +
+	"\x05tools\x18\b \x01(\bR\x05tools\x12!\n" +
+	"\faccept_hooks\x18\t \x01(\bR\vacceptHooks\x12\x1a\n" +
+	"\bsessions\x18\n" +
+	" \x01(\x05R\bsessions2\xfe\x1a\n" +
 	"\n" +
-	"McpService\x12Q\n" +
-	"\x04List\x12#.icebath.plugins.mcp.v1.ListRequest\x1a$.icebath.plugins.mcp.v1.ListResponse\x12Z\n" +
-	"\aCatalog\x12&.icebath.plugins.mcp.v1.CatalogRequest\x1a'.icebath.plugins.mcp.v1.CatalogResponse\x12Q\n" +
-	"\x04Save\x12#.icebath.plugins.mcp.v1.SaveRequest\x1a$.icebath.plugins.mcp.v1.SaveResponse\x12T\n" +
-	"\x05Check\x12$.icebath.plugins.mcp.v1.CheckRequest\x1a%.icebath.plugins.mcp.v1.CheckResponse\x12W\n" +
-	"\x06Remove\x12%.icebath.plugins.mcp.v1.RemoveRequest\x1a&.icebath.plugins.mcp.v1.RemoveResponse\x12W\n" +
-	"\x06Enable\x12%.icebath.plugins.mcp.v1.EnableRequest\x1a&.icebath.plugins.mcp.v1.EnableResponse\x12N\n" +
-	"\x03Get\x12\".icebath.plugins.mcp.v1.GetRequest\x1a#.icebath.plugins.mcp.v1.GetResponse\x12W\n" +
-	"\x06Logout\x12%.icebath.plugins.mcp.v1.LogoutRequest\x1a&.icebath.plugins.mcp.v1.LogoutResponse\x12T\n" +
-	"\x05Probe\x12$.icebath.plugins.mcp.v1.ProbeRequest\x1a%.icebath.plugins.mcp.v1.ProbeResponse\x12`\n" +
-	"\tSetFilter\x12(.icebath.plugins.mcp.v1.SetFilterRequest\x1a).icebath.plugins.mcp.v1.SetFilterResponse\x12]\n" +
-	"\bSetValue\x12'.icebath.plugins.mcp.v1.SetValueRequest\x1a(.icebath.plugins.mcp.v1.SetValueResponse\x12]\n" +
-	"\bHasValue\x12'.icebath.plugins.mcp.v1.HasValueRequest\x1a(.icebath.plugins.mcp.v1.HasValueResponse\x12c\n" +
+	"McpService\x12V\n" +
+	"\x04List\x12#.icebath.plugins.mcp.v1.ListRequest\x1a$.icebath.plugins.mcp.v1.ListResponse\"\x03\x90\x02\x01\x12_\n" +
+	"\aCatalog\x12&.icebath.plugins.mcp.v1.CatalogRequest\x1a'.icebath.plugins.mcp.v1.CatalogResponse\"\x03\x90\x02\x01\x12Z\n" +
+	"\x04Save\x12#.icebath.plugins.mcp.v1.SaveRequest\x1a$.icebath.plugins.mcp.v1.SaveResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12Y\n" +
+	"\x05Check\x12$.icebath.plugins.mcp.v1.CheckRequest\x1a%.icebath.plugins.mcp.v1.CheckResponse\"\x03\x90\x02\x02\x12`\n" +
+	"\x06Remove\x12%.icebath.plugins.mcp.v1.RemoveRequest\x1a&.icebath.plugins.mcp.v1.RemoveResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12`\n" +
+	"\x06Enable\x12%.icebath.plugins.mcp.v1.EnableRequest\x1a&.icebath.plugins.mcp.v1.EnableResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12W\n" +
+	"\x03Get\x12\".icebath.plugins.mcp.v1.GetRequest\x1a#.icebath.plugins.mcp.v1.GetResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12`\n" +
+	"\x06Logout\x12%.icebath.plugins.mcp.v1.LogoutRequest\x1a&.icebath.plugins.mcp.v1.LogoutResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12]\n" +
+	"\x05Probe\x12$.icebath.plugins.mcp.v1.ProbeRequest\x1a%.icebath.plugins.mcp.v1.ProbeResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12i\n" +
+	"\tSetFilter\x12(.icebath.plugins.mcp.v1.SetFilterRequest\x1a).icebath.plugins.mcp.v1.SetFilterResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12f\n" +
+	"\bSetTools\x12'.icebath.plugins.mcp.v1.SetToolsRequest\x1a(.icebath.plugins.mcp.v1.SetToolsResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12i\n" +
+	"\tReconnect\x12(.icebath.plugins.mcp.v1.ReconnectRequest\x1a).icebath.plugins.mcp.v1.ReconnectResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12f\n" +
+	"\bSetValue\x12'.icebath.plugins.mcp.v1.SetValueRequest\x1a(.icebath.plugins.mcp.v1.SetValueResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12b\n" +
+	"\bHasValue\x12'.icebath.plugins.mcp.v1.HasValueRequest\x1a(.icebath.plugins.mcp.v1.HasValueResponse\"\x03\x90\x02\x01\x12l\n" +
 	"\n" +
-	"SaveBearer\x12).icebath.plugins.mcp.v1.SaveBearerRequest\x1a*.icebath.plugins.mcp.v1.SaveBearerResponse\x12Z\n" +
-	"\aSaveKey\x12&.icebath.plugins.mcp.v1.SaveKeyRequest\x1a'.icebath.plugins.mcp.v1.SaveKeyResponse\x12l\n" +
-	"\rInstallConfig\x12,.icebath.plugins.mcp.v1.InstallConfigRequest\x1a-.icebath.plugins.mcp.v1.InstallConfigResponse\x12c\n" +
+	"SaveBearer\x12).icebath.plugins.mcp.v1.SaveBearerRequest\x1a*.icebath.plugins.mcp.v1.SaveBearerResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12c\n" +
+	"\aSaveKey\x12&.icebath.plugins.mcp.v1.SaveKeyRequest\x1a'.icebath.plugins.mcp.v1.SaveKeyResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12u\n" +
+	"\rInstallConfig\x12,.icebath.plugins.mcp.v1.InstallConfigRequest\x1a-.icebath.plugins.mcp.v1.InstallConfigResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12l\n" +
 	"\n" +
-	"GitInstall\x12).icebath.plugins.mcp.v1.GitInstallRequest\x1a*.icebath.plugins.mcp.v1.GitInstallResponse\x12S\n" +
-	"\x05Login\x12$.icebath.plugins.mcp.v1.LoginRequest\x1a\".icebath.plugins.mcp.v1.LoginEvent0\x01\x12]\n" +
-	"\bCallback\x12'.icebath.plugins.mcp.v1.CallbackRequest\x1a(.icebath.plugins.mcp.v1.CallbackResponse\x12f\n" +
-	"\vCancelLogin\x12*.icebath.plugins.mcp.v1.CancelLoginRequest\x1a+.icebath.plugins.mcp.v1.CancelLoginResponse\x12W\n" +
-	"\x06Reload\x12%.icebath.plugins.mcp.v1.ReloadRequest\x1a&.icebath.plugins.mcp.v1.ReloadResponse\x12R\n" +
-	"\x05Watch\x12$.icebath.plugins.mcp.v1.WatchRequest\x1a!.icebath.plugins.mcp.v1.Operation0\x01\x12Z\n" +
-	"\aRespond\x12&.icebath.plugins.mcp.v1.RespondRequest\x1a'.icebath.plugins.mcp.v1.RespondResponse\x12Q\n" +
-	"\x04Wake\x12#.icebath.plugins.mcp.v1.WakeRequest\x1a$.icebath.plugins.mcp.v1.WakeResponse\x12T\n" +
-	"\x05Retry\x12$.icebath.plugins.mcp.v1.RetryRequest\x1a%.icebath.plugins.mcp.v1.RetryResponse\x12V\n" +
-	"\bSnapshot\x12'.icebath.plugins.mcp.v1.SnapshotRequest\x1a!.icebath.plugins.mcp.v1.Operation\x12]\n" +
-	"\bCallTool\x12'.icebath.plugins.mcp.v1.CallToolRequest\x1a(.icebath.plugins.mcp.v1.CallToolResponse\x12c\n" +
+	"GitInstall\x12).icebath.plugins.mcp.v1.GitInstallRequest\x1a*.icebath.plugins.mcp.v1.GitInstallResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12M\n" +
+	"\x03Add\x12\".icebath.plugins.mcp.v1.AddRequest\x1a .icebath.plugins.mcp.v1.AddEvent0\x01\x12S\n" +
+	"\x05Login\x12$.icebath.plugins.mcp.v1.LoginRequest\x1a\".icebath.plugins.mcp.v1.LoginEvent0\x01\x12b\n" +
+	"\bCallback\x12'.icebath.plugins.mcp.v1.CallbackRequest\x1a(.icebath.plugins.mcp.v1.CallbackResponse\"\x03\x90\x02\x02\x12k\n" +
+	"\vCancelLogin\x12*.icebath.plugins.mcp.v1.CancelLoginRequest\x1a+.icebath.plugins.mcp.v1.CancelLoginResponse\"\x03\x90\x02\x02\x12`\n" +
+	"\x06Reload\x12%.icebath.plugins.mcp.v1.ReloadRequest\x1a&.icebath.plugins.mcp.v1.ReloadResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12W\n" +
+	"\x05Watch\x12$.icebath.plugins.mcp.v1.WatchRequest\x1a!.icebath.plugins.mcp.v1.Operation\"\x03\x90\x02\x020\x01\x12_\n" +
+	"\aRespond\x12&.icebath.plugins.mcp.v1.RespondRequest\x1a'.icebath.plugins.mcp.v1.RespondResponse\"\x03\x90\x02\x02\x12V\n" +
+	"\x04Wake\x12#.icebath.plugins.mcp.v1.WakeRequest\x1a$.icebath.plugins.mcp.v1.WakeResponse\"\x03\x90\x02\x02\x12Y\n" +
+	"\x05Retry\x12$.icebath.plugins.mcp.v1.RetryRequest\x1a%.icebath.plugins.mcp.v1.RetryResponse\"\x03\x90\x02\x02\x12[\n" +
+	"\bSnapshot\x12'.icebath.plugins.mcp.v1.SnapshotRequest\x1a!.icebath.plugins.mcp.v1.Operation\"\x03\x90\x02\x01\x12f\n" +
+	"\bCallTool\x12'.icebath.plugins.mcp.v1.CallToolRequest\x1a(.icebath.plugins.mcp.v1.CallToolResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12h\n" +
 	"\n" +
-	"ServeTools\x12).icebath.plugins.mcp.v1.ServeToolsRequest\x1a*.icebath.plugins.mcp.v1.ServeToolsResponse\x12W\n" +
-	"\x06Bridge\x12%.icebath.plugins.mcp.v1.BridgeRequest\x1a&.icebath.plugins.mcp.v1.BridgeResponse\x12W\n" +
-	"\x06Events\x12%.icebath.plugins.mcp.v1.EventsRequest\x1a&.icebath.plugins.mcp.v1.EventsResponse\x12f\n" +
-	"\vEventAction\x12*.icebath.plugins.mcp.v1.EventActionRequest\x1a+.icebath.plugins.mcp.v1.EventActionResponseB\xe7\x01\n" +
+	"ServeTools\x12).icebath.plugins.mcp.v1.ServeToolsRequest\x1a*.icebath.plugins.mcp.v1.ServeToolsResponse\"\x03\x90\x02\x02\x12`\n" +
+	"\x06Bridge\x12%.icebath.plugins.mcp.v1.BridgeRequest\x1a&.icebath.plugins.mcp.v1.BridgeResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12X\n" +
+	"\x05Serve\x12$.icebath.plugins.mcp.v1.ServeRequest\x1a%.icebath.plugins.mcp.v1.ServeResponse(\x010\x01\x12b\n" +
+	"\bEndpoint\x12'.icebath.plugins.mcp.v1.EndpointRequest\x1a(.icebath.plugins.mcp.v1.EndpointResponse\"\x03\x90\x02\x02\x12\\\n" +
+	"\x06Events\x12%.icebath.plugins.mcp.v1.EventsRequest\x1a&.icebath.plugins.mcp.v1.EventsResponse\"\x03\x90\x02\x01\x12o\n" +
+	"\vEventAction\x12*.icebath.plugins.mcp.v1.EventActionRequest\x1a+.icebath.plugins.mcp.v1.EventActionResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02B\xe7\x01\n" +
 	"\x1acom.icebath.plugins.mcp.v1B\bMcpProtoP\x01ZDgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/mcp/v1;mcpv1\xa2\x02\x03IPM\xaa\x02\x16Icebath.Plugins.Mcp.V1\xca\x02\x16Icebath\\Plugins\\Mcp\\V1\xe2\x02\"Icebath\\Plugins\\Mcp\\V1\\GPBMetadata\xea\x02\x19Icebath::Plugins::Mcp::V1b\x06proto3"
 
 var (
@@ -5536,7 +6920,7 @@ func file_icebath_plugins_mcp_v1_mcp_proto_rawDescGZIP() []byte {
 	return file_icebath_plugins_mcp_v1_mcp_proto_rawDescData
 }
 
-var file_icebath_plugins_mcp_v1_mcp_proto_msgTypes = make([]protoimpl.MessageInfo, 79)
+var file_icebath_plugins_mcp_v1_mcp_proto_msgTypes = make([]protoimpl.MessageInfo, 93)
 var file_icebath_plugins_mcp_v1_mcp_proto_goTypes = []any{
 	(*EventsRequest)(nil),         // 0: icebath.plugins.mcp.v1.EventsRequest
 	(*EventSubscription)(nil),     // 1: icebath.plugins.mcp.v1.EventSubscription
@@ -5569,156 +6953,188 @@ var file_icebath_plugins_mcp_v1_mcp_proto_goTypes = []any{
 	(*LogoutResponse)(nil),        // 28: icebath.plugins.mcp.v1.LogoutResponse
 	(*SetFilterRequest)(nil),      // 29: icebath.plugins.mcp.v1.SetFilterRequest
 	(*SetFilterResponse)(nil),     // 30: icebath.plugins.mcp.v1.SetFilterResponse
-	(*SetValueRequest)(nil),       // 31: icebath.plugins.mcp.v1.SetValueRequest
-	(*SetValueResponse)(nil),      // 32: icebath.plugins.mcp.v1.SetValueResponse
-	(*HasValueRequest)(nil),       // 33: icebath.plugins.mcp.v1.HasValueRequest
-	(*HasValueResponse)(nil),      // 34: icebath.plugins.mcp.v1.HasValueResponse
-	(*SaveBearerRequest)(nil),     // 35: icebath.plugins.mcp.v1.SaveBearerRequest
-	(*SaveBearerResponse)(nil),    // 36: icebath.plugins.mcp.v1.SaveBearerResponse
-	(*SaveKeyRequest)(nil),        // 37: icebath.plugins.mcp.v1.SaveKeyRequest
-	(*SaveKeyResponse)(nil),       // 38: icebath.plugins.mcp.v1.SaveKeyResponse
-	(*InstallConfigRequest)(nil),  // 39: icebath.plugins.mcp.v1.InstallConfigRequest
-	(*InstallConfigResponse)(nil), // 40: icebath.plugins.mcp.v1.InstallConfigResponse
-	(*GitInstallRequest)(nil),     // 41: icebath.plugins.mcp.v1.GitInstallRequest
-	(*GitInstallResponse)(nil),    // 42: icebath.plugins.mcp.v1.GitInstallResponse
-	(*LoginRequest)(nil),          // 43: icebath.plugins.mcp.v1.LoginRequest
-	(*LoginEvent)(nil),            // 44: icebath.plugins.mcp.v1.LoginEvent
-	(*CallbackRequest)(nil),       // 45: icebath.plugins.mcp.v1.CallbackRequest
-	(*CallbackResponse)(nil),      // 46: icebath.plugins.mcp.v1.CallbackResponse
-	(*CancelLoginRequest)(nil),    // 47: icebath.plugins.mcp.v1.CancelLoginRequest
-	(*CancelLoginResponse)(nil),   // 48: icebath.plugins.mcp.v1.CancelLoginResponse
-	(*ReloadRequest)(nil),         // 49: icebath.plugins.mcp.v1.ReloadRequest
-	(*ReloadResponse)(nil),        // 50: icebath.plugins.mcp.v1.ReloadResponse
-	(*Launch)(nil),                // 51: icebath.plugins.mcp.v1.Launch
-	(*Target)(nil),                // 52: icebath.plugins.mcp.v1.Target
-	(*Display)(nil),               // 53: icebath.plugins.mcp.v1.Display
-	(*Change)(nil),                // 54: icebath.plugins.mcp.v1.Change
-	(*Operation)(nil),             // 55: icebath.plugins.mcp.v1.Operation
-	(*WatchRequest)(nil),          // 56: icebath.plugins.mcp.v1.WatchRequest
-	(*SnapshotRequest)(nil),       // 57: icebath.plugins.mcp.v1.SnapshotRequest
-	(*Refusal)(nil),               // 58: icebath.plugins.mcp.v1.Refusal
-	(*TargetAnswer)(nil),          // 59: icebath.plugins.mcp.v1.TargetAnswer
-	(*RespondRequest)(nil),        // 60: icebath.plugins.mcp.v1.RespondRequest
-	(*RespondResponse)(nil),       // 61: icebath.plugins.mcp.v1.RespondResponse
-	(*WakeRequest)(nil),           // 62: icebath.plugins.mcp.v1.WakeRequest
-	(*WakeResponse)(nil),          // 63: icebath.plugins.mcp.v1.WakeResponse
-	(*RetryRequest)(nil),          // 64: icebath.plugins.mcp.v1.RetryRequest
-	(*RetryResponse)(nil),         // 65: icebath.plugins.mcp.v1.RetryResponse
-	(*CallToolRequest)(nil),       // 66: icebath.plugins.mcp.v1.CallToolRequest
-	(*CallToolResponse)(nil),      // 67: icebath.plugins.mcp.v1.CallToolResponse
-	(*ServeTool)(nil),             // 68: icebath.plugins.mcp.v1.ServeTool
-	(*ServeToolsRequest)(nil),     // 69: icebath.plugins.mcp.v1.ServeToolsRequest
-	(*ServeToolsResponse)(nil),    // 70: icebath.plugins.mcp.v1.ServeToolsResponse
-	(*BridgeRequest)(nil),         // 71: icebath.plugins.mcp.v1.BridgeRequest
-	(*BridgeResponse)(nil),        // 72: icebath.plugins.mcp.v1.BridgeResponse
-	nil,                           // 73: icebath.plugins.mcp.v1.Server.SamplingEntry
-	nil,                           // 74: icebath.plugins.mcp.v1.Server.ElicitationEntry
-	nil,                           // 75: icebath.plugins.mcp.v1.ProbeRequest.ValuesEntry
-	nil,                           // 76: icebath.plugins.mcp.v1.ProbeResponse.SchemaCharsEntry
-	nil,                           // 77: icebath.plugins.mcp.v1.InstallConfigRequest.ValuesEntry
-	nil,                           // 78: icebath.plugins.mcp.v1.TargetAnswer.EnvEntry
-	(*timestamppb.Timestamp)(nil), // 79: google.protobuf.Timestamp
+	(*SetToolsRequest)(nil),       // 31: icebath.plugins.mcp.v1.SetToolsRequest
+	(*SetToolsResponse)(nil),      // 32: icebath.plugins.mcp.v1.SetToolsResponse
+	(*ReconnectRequest)(nil),      // 33: icebath.plugins.mcp.v1.ReconnectRequest
+	(*ReconnectResponse)(nil),     // 34: icebath.plugins.mcp.v1.ReconnectResponse
+	(*SetValueRequest)(nil),       // 35: icebath.plugins.mcp.v1.SetValueRequest
+	(*SetValueResponse)(nil),      // 36: icebath.plugins.mcp.v1.SetValueResponse
+	(*HasValueRequest)(nil),       // 37: icebath.plugins.mcp.v1.HasValueRequest
+	(*HasValueResponse)(nil),      // 38: icebath.plugins.mcp.v1.HasValueResponse
+	(*SaveBearerRequest)(nil),     // 39: icebath.plugins.mcp.v1.SaveBearerRequest
+	(*SaveBearerResponse)(nil),    // 40: icebath.plugins.mcp.v1.SaveBearerResponse
+	(*SaveKeyRequest)(nil),        // 41: icebath.plugins.mcp.v1.SaveKeyRequest
+	(*SaveKeyResponse)(nil),       // 42: icebath.plugins.mcp.v1.SaveKeyResponse
+	(*InstallConfigRequest)(nil),  // 43: icebath.plugins.mcp.v1.InstallConfigRequest
+	(*InstallConfigResponse)(nil), // 44: icebath.plugins.mcp.v1.InstallConfigResponse
+	(*GitInstallRequest)(nil),     // 45: icebath.plugins.mcp.v1.GitInstallRequest
+	(*GitInstallResponse)(nil),    // 46: icebath.plugins.mcp.v1.GitInstallResponse
+	(*AddRequest)(nil),            // 47: icebath.plugins.mcp.v1.AddRequest
+	(*AddEvent)(nil),              // 48: icebath.plugins.mcp.v1.AddEvent
+	(*AddDone)(nil),               // 49: icebath.plugins.mcp.v1.AddDone
+	(*LoginRequest)(nil),          // 50: icebath.plugins.mcp.v1.LoginRequest
+	(*LoginEvent)(nil),            // 51: icebath.plugins.mcp.v1.LoginEvent
+	(*CallbackRequest)(nil),       // 52: icebath.plugins.mcp.v1.CallbackRequest
+	(*CallbackResponse)(nil),      // 53: icebath.plugins.mcp.v1.CallbackResponse
+	(*CancelLoginRequest)(nil),    // 54: icebath.plugins.mcp.v1.CancelLoginRequest
+	(*CancelLoginResponse)(nil),   // 55: icebath.plugins.mcp.v1.CancelLoginResponse
+	(*ReloadRequest)(nil),         // 56: icebath.plugins.mcp.v1.ReloadRequest
+	(*ReloadResponse)(nil),        // 57: icebath.plugins.mcp.v1.ReloadResponse
+	(*Launch)(nil),                // 58: icebath.plugins.mcp.v1.Launch
+	(*Target)(nil),                // 59: icebath.plugins.mcp.v1.Target
+	(*Display)(nil),               // 60: icebath.plugins.mcp.v1.Display
+	(*Change)(nil),                // 61: icebath.plugins.mcp.v1.Change
+	(*Operation)(nil),             // 62: icebath.plugins.mcp.v1.Operation
+	(*WatchRequest)(nil),          // 63: icebath.plugins.mcp.v1.WatchRequest
+	(*SnapshotRequest)(nil),       // 64: icebath.plugins.mcp.v1.SnapshotRequest
+	(*Refusal)(nil),               // 65: icebath.plugins.mcp.v1.Refusal
+	(*TargetAnswer)(nil),          // 66: icebath.plugins.mcp.v1.TargetAnswer
+	(*RespondRequest)(nil),        // 67: icebath.plugins.mcp.v1.RespondRequest
+	(*RespondResponse)(nil),       // 68: icebath.plugins.mcp.v1.RespondResponse
+	(*WakeRequest)(nil),           // 69: icebath.plugins.mcp.v1.WakeRequest
+	(*WakeResponse)(nil),          // 70: icebath.plugins.mcp.v1.WakeResponse
+	(*RetryRequest)(nil),          // 71: icebath.plugins.mcp.v1.RetryRequest
+	(*RetryResponse)(nil),         // 72: icebath.plugins.mcp.v1.RetryResponse
+	(*CallToolRequest)(nil),       // 73: icebath.plugins.mcp.v1.CallToolRequest
+	(*CallToolResponse)(nil),      // 74: icebath.plugins.mcp.v1.CallToolResponse
+	(*ServeTool)(nil),             // 75: icebath.plugins.mcp.v1.ServeTool
+	(*ServeToolsRequest)(nil),     // 76: icebath.plugins.mcp.v1.ServeToolsRequest
+	(*ServeToolsResponse)(nil),    // 77: icebath.plugins.mcp.v1.ServeToolsResponse
+	(*BridgeRequest)(nil),         // 78: icebath.plugins.mcp.v1.BridgeRequest
+	(*BridgeResponse)(nil),        // 79: icebath.plugins.mcp.v1.BridgeResponse
+	(*ServeRequest)(nil),          // 80: icebath.plugins.mcp.v1.ServeRequest
+	(*ServeResponse)(nil),         // 81: icebath.plugins.mcp.v1.ServeResponse
+	(*EndpointRequest)(nil),       // 82: icebath.plugins.mcp.v1.EndpointRequest
+	(*EndpointResponse)(nil),      // 83: icebath.plugins.mcp.v1.EndpointResponse
+	nil,                           // 84: icebath.plugins.mcp.v1.Server.SamplingEntry
+	nil,                           // 85: icebath.plugins.mcp.v1.Server.ElicitationEntry
+	nil,                           // 86: icebath.plugins.mcp.v1.ProbeRequest.ValuesEntry
+	nil,                           // 87: icebath.plugins.mcp.v1.ProbeResponse.SchemaCharsEntry
+	nil,                           // 88: icebath.plugins.mcp.v1.SetToolsRequest.ToolsEntry
+	nil,                           // 89: icebath.plugins.mcp.v1.InstallConfigRequest.ValuesEntry
+	nil,                           // 90: icebath.plugins.mcp.v1.AddRequest.EnvEntry
+	nil,                           // 91: icebath.plugins.mcp.v1.AddRequest.ValuesEntry
+	nil,                           // 92: icebath.plugins.mcp.v1.TargetAnswer.EnvEntry
+	(*timestamppb.Timestamp)(nil), // 93: google.protobuf.Timestamp
 }
 var file_icebath_plugins_mcp_v1_mcp_proto_depIdxs = []int32{
-	79, // 0: icebath.plugins.mcp.v1.EventSubscription.created:type_name -> google.protobuf.Timestamp
-	79, // 1: icebath.plugins.mcp.v1.EventSubscription.refresh_before:type_name -> google.protobuf.Timestamp
-	79, // 2: icebath.plugins.mcp.v1.EventSubscription.last_delivery:type_name -> google.protobuf.Timestamp
-	79, // 3: icebath.plugins.mcp.v1.EventSubscription.retry_at:type_name -> google.protobuf.Timestamp
-	79, // 4: icebath.plugins.mcp.v1.EventGrant.approved_at:type_name -> google.protobuf.Timestamp
+	93, // 0: icebath.plugins.mcp.v1.EventSubscription.created:type_name -> google.protobuf.Timestamp
+	93, // 1: icebath.plugins.mcp.v1.EventSubscription.refresh_before:type_name -> google.protobuf.Timestamp
+	93, // 2: icebath.plugins.mcp.v1.EventSubscription.last_delivery:type_name -> google.protobuf.Timestamp
+	93, // 3: icebath.plugins.mcp.v1.EventSubscription.retry_at:type_name -> google.protobuf.Timestamp
+	93, // 4: icebath.plugins.mcp.v1.EventGrant.approved_at:type_name -> google.protobuf.Timestamp
 	1,  // 5: icebath.plugins.mcp.v1.EventsResponse.subscriptions:type_name -> icebath.plugins.mcp.v1.EventSubscription
 	2,  // 6: icebath.plugins.mcp.v1.EventsResponse.grants:type_name -> icebath.plugins.mcp.v1.EventGrant
 	3,  // 7: icebath.plugins.mcp.v1.EventActionResponse.events:type_name -> icebath.plugins.mcp.v1.EventsResponse
-	73, // 8: icebath.plugins.mcp.v1.Server.sampling:type_name -> icebath.plugins.mcp.v1.Server.SamplingEntry
-	74, // 9: icebath.plugins.mcp.v1.Server.elicitation:type_name -> icebath.plugins.mcp.v1.Server.ElicitationEntry
+	84, // 8: icebath.plugins.mcp.v1.Server.sampling:type_name -> icebath.plugins.mcp.v1.Server.SamplingEntry
+	85, // 9: icebath.plugins.mcp.v1.Server.elicitation:type_name -> icebath.plugins.mcp.v1.Server.ElicitationEntry
 	7,  // 10: icebath.plugins.mcp.v1.ListResponse.servers:type_name -> icebath.plugins.mcp.v1.Server
 	6,  // 11: icebath.plugins.mcp.v1.Entry.requires:type_name -> icebath.plugins.mcp.v1.EnvSpec
 	6,  // 12: icebath.plugins.mcp.v1.Entry.missing:type_name -> icebath.plugins.mcp.v1.EnvSpec
 	10, // 13: icebath.plugins.mcp.v1.CatalogResponse.entries:type_name -> icebath.plugins.mcp.v1.Entry
-	75, // 14: icebath.plugins.mcp.v1.ProbeRequest.values:type_name -> icebath.plugins.mcp.v1.ProbeRequest.ValuesEntry
+	86, // 14: icebath.plugins.mcp.v1.ProbeRequest.values:type_name -> icebath.plugins.mcp.v1.ProbeRequest.ValuesEntry
 	22, // 15: icebath.plugins.mcp.v1.ToolSummary.hints:type_name -> icebath.plugins.mcp.v1.ToolHints
 	23, // 16: icebath.plugins.mcp.v1.ProbeResponse.tools:type_name -> icebath.plugins.mcp.v1.ToolSummary
-	76, // 17: icebath.plugins.mcp.v1.ProbeResponse.schema_chars:type_name -> icebath.plugins.mcp.v1.ProbeResponse.SchemaCharsEntry
+	87, // 17: icebath.plugins.mcp.v1.ProbeResponse.schema_chars:type_name -> icebath.plugins.mcp.v1.ProbeResponse.SchemaCharsEntry
 	7,  // 18: icebath.plugins.mcp.v1.GetResponse.server:type_name -> icebath.plugins.mcp.v1.Server
 	24, // 19: icebath.plugins.mcp.v1.GetResponse.probe:type_name -> icebath.plugins.mcp.v1.ProbeResponse
-	7,  // 20: icebath.plugins.mcp.v1.SaveKeyResponse.server:type_name -> icebath.plugins.mcp.v1.Server
-	77, // 21: icebath.plugins.mcp.v1.InstallConfigRequest.values:type_name -> icebath.plugins.mcp.v1.InstallConfigRequest.ValuesEntry
-	23, // 22: icebath.plugins.mcp.v1.LoginEvent.listed:type_name -> icebath.plugins.mcp.v1.ToolSummary
-	6,  // 23: icebath.plugins.mcp.v1.Target.required:type_name -> icebath.plugins.mcp.v1.EnvSpec
-	51, // 24: icebath.plugins.mcp.v1.Target.launch:type_name -> icebath.plugins.mcp.v1.Launch
-	79, // 25: icebath.plugins.mcp.v1.Operation.deadline:type_name -> google.protobuf.Timestamp
-	52, // 26: icebath.plugins.mcp.v1.Operation.targets:type_name -> icebath.plugins.mcp.v1.Target
-	79, // 27: icebath.plugins.mcp.v1.Operation.settled_at:type_name -> google.protobuf.Timestamp
-	53, // 28: icebath.plugins.mcp.v1.Operation.display:type_name -> icebath.plugins.mcp.v1.Display
-	54, // 29: icebath.plugins.mcp.v1.Operation.change:type_name -> icebath.plugins.mcp.v1.Change
-	78, // 30: icebath.plugins.mcp.v1.TargetAnswer.env:type_name -> icebath.plugins.mcp.v1.TargetAnswer.EnvEntry
-	59, // 31: icebath.plugins.mcp.v1.RespondRequest.answers:type_name -> icebath.plugins.mcp.v1.TargetAnswer
-	55, // 32: icebath.plugins.mcp.v1.RetryResponse.operation:type_name -> icebath.plugins.mcp.v1.Operation
-	68, // 33: icebath.plugins.mcp.v1.ServeToolsResponse.tools:type_name -> icebath.plugins.mcp.v1.ServeTool
-	8,  // 34: icebath.plugins.mcp.v1.McpService.List:input_type -> icebath.plugins.mcp.v1.ListRequest
-	11, // 35: icebath.plugins.mcp.v1.McpService.Catalog:input_type -> icebath.plugins.mcp.v1.CatalogRequest
-	13, // 36: icebath.plugins.mcp.v1.McpService.Save:input_type -> icebath.plugins.mcp.v1.SaveRequest
-	15, // 37: icebath.plugins.mcp.v1.McpService.Check:input_type -> icebath.plugins.mcp.v1.CheckRequest
-	17, // 38: icebath.plugins.mcp.v1.McpService.Remove:input_type -> icebath.plugins.mcp.v1.RemoveRequest
-	19, // 39: icebath.plugins.mcp.v1.McpService.Enable:input_type -> icebath.plugins.mcp.v1.EnableRequest
-	25, // 40: icebath.plugins.mcp.v1.McpService.Get:input_type -> icebath.plugins.mcp.v1.GetRequest
-	27, // 41: icebath.plugins.mcp.v1.McpService.Logout:input_type -> icebath.plugins.mcp.v1.LogoutRequest
-	21, // 42: icebath.plugins.mcp.v1.McpService.Probe:input_type -> icebath.plugins.mcp.v1.ProbeRequest
-	29, // 43: icebath.plugins.mcp.v1.McpService.SetFilter:input_type -> icebath.plugins.mcp.v1.SetFilterRequest
-	31, // 44: icebath.plugins.mcp.v1.McpService.SetValue:input_type -> icebath.plugins.mcp.v1.SetValueRequest
-	33, // 45: icebath.plugins.mcp.v1.McpService.HasValue:input_type -> icebath.plugins.mcp.v1.HasValueRequest
-	35, // 46: icebath.plugins.mcp.v1.McpService.SaveBearer:input_type -> icebath.plugins.mcp.v1.SaveBearerRequest
-	37, // 47: icebath.plugins.mcp.v1.McpService.SaveKey:input_type -> icebath.plugins.mcp.v1.SaveKeyRequest
-	39, // 48: icebath.plugins.mcp.v1.McpService.InstallConfig:input_type -> icebath.plugins.mcp.v1.InstallConfigRequest
-	41, // 49: icebath.plugins.mcp.v1.McpService.GitInstall:input_type -> icebath.plugins.mcp.v1.GitInstallRequest
-	43, // 50: icebath.plugins.mcp.v1.McpService.Login:input_type -> icebath.plugins.mcp.v1.LoginRequest
-	45, // 51: icebath.plugins.mcp.v1.McpService.Callback:input_type -> icebath.plugins.mcp.v1.CallbackRequest
-	47, // 52: icebath.plugins.mcp.v1.McpService.CancelLogin:input_type -> icebath.plugins.mcp.v1.CancelLoginRequest
-	49, // 53: icebath.plugins.mcp.v1.McpService.Reload:input_type -> icebath.plugins.mcp.v1.ReloadRequest
-	56, // 54: icebath.plugins.mcp.v1.McpService.Watch:input_type -> icebath.plugins.mcp.v1.WatchRequest
-	60, // 55: icebath.plugins.mcp.v1.McpService.Respond:input_type -> icebath.plugins.mcp.v1.RespondRequest
-	62, // 56: icebath.plugins.mcp.v1.McpService.Wake:input_type -> icebath.plugins.mcp.v1.WakeRequest
-	64, // 57: icebath.plugins.mcp.v1.McpService.Retry:input_type -> icebath.plugins.mcp.v1.RetryRequest
-	57, // 58: icebath.plugins.mcp.v1.McpService.Snapshot:input_type -> icebath.plugins.mcp.v1.SnapshotRequest
-	66, // 59: icebath.plugins.mcp.v1.McpService.CallTool:input_type -> icebath.plugins.mcp.v1.CallToolRequest
-	69, // 60: icebath.plugins.mcp.v1.McpService.ServeTools:input_type -> icebath.plugins.mcp.v1.ServeToolsRequest
-	71, // 61: icebath.plugins.mcp.v1.McpService.Bridge:input_type -> icebath.plugins.mcp.v1.BridgeRequest
-	0,  // 62: icebath.plugins.mcp.v1.McpService.Events:input_type -> icebath.plugins.mcp.v1.EventsRequest
-	4,  // 63: icebath.plugins.mcp.v1.McpService.EventAction:input_type -> icebath.plugins.mcp.v1.EventActionRequest
-	9,  // 64: icebath.plugins.mcp.v1.McpService.List:output_type -> icebath.plugins.mcp.v1.ListResponse
-	12, // 65: icebath.plugins.mcp.v1.McpService.Catalog:output_type -> icebath.plugins.mcp.v1.CatalogResponse
-	14, // 66: icebath.plugins.mcp.v1.McpService.Save:output_type -> icebath.plugins.mcp.v1.SaveResponse
-	16, // 67: icebath.plugins.mcp.v1.McpService.Check:output_type -> icebath.plugins.mcp.v1.CheckResponse
-	18, // 68: icebath.plugins.mcp.v1.McpService.Remove:output_type -> icebath.plugins.mcp.v1.RemoveResponse
-	20, // 69: icebath.plugins.mcp.v1.McpService.Enable:output_type -> icebath.plugins.mcp.v1.EnableResponse
-	26, // 70: icebath.plugins.mcp.v1.McpService.Get:output_type -> icebath.plugins.mcp.v1.GetResponse
-	28, // 71: icebath.plugins.mcp.v1.McpService.Logout:output_type -> icebath.plugins.mcp.v1.LogoutResponse
-	24, // 72: icebath.plugins.mcp.v1.McpService.Probe:output_type -> icebath.plugins.mcp.v1.ProbeResponse
-	30, // 73: icebath.plugins.mcp.v1.McpService.SetFilter:output_type -> icebath.plugins.mcp.v1.SetFilterResponse
-	32, // 74: icebath.plugins.mcp.v1.McpService.SetValue:output_type -> icebath.plugins.mcp.v1.SetValueResponse
-	34, // 75: icebath.plugins.mcp.v1.McpService.HasValue:output_type -> icebath.plugins.mcp.v1.HasValueResponse
-	36, // 76: icebath.plugins.mcp.v1.McpService.SaveBearer:output_type -> icebath.plugins.mcp.v1.SaveBearerResponse
-	38, // 77: icebath.plugins.mcp.v1.McpService.SaveKey:output_type -> icebath.plugins.mcp.v1.SaveKeyResponse
-	40, // 78: icebath.plugins.mcp.v1.McpService.InstallConfig:output_type -> icebath.plugins.mcp.v1.InstallConfigResponse
-	42, // 79: icebath.plugins.mcp.v1.McpService.GitInstall:output_type -> icebath.plugins.mcp.v1.GitInstallResponse
-	44, // 80: icebath.plugins.mcp.v1.McpService.Login:output_type -> icebath.plugins.mcp.v1.LoginEvent
-	46, // 81: icebath.plugins.mcp.v1.McpService.Callback:output_type -> icebath.plugins.mcp.v1.CallbackResponse
-	48, // 82: icebath.plugins.mcp.v1.McpService.CancelLogin:output_type -> icebath.plugins.mcp.v1.CancelLoginResponse
-	50, // 83: icebath.plugins.mcp.v1.McpService.Reload:output_type -> icebath.plugins.mcp.v1.ReloadResponse
-	55, // 84: icebath.plugins.mcp.v1.McpService.Watch:output_type -> icebath.plugins.mcp.v1.Operation
-	61, // 85: icebath.plugins.mcp.v1.McpService.Respond:output_type -> icebath.plugins.mcp.v1.RespondResponse
-	63, // 86: icebath.plugins.mcp.v1.McpService.Wake:output_type -> icebath.plugins.mcp.v1.WakeResponse
-	65, // 87: icebath.plugins.mcp.v1.McpService.Retry:output_type -> icebath.plugins.mcp.v1.RetryResponse
-	55, // 88: icebath.plugins.mcp.v1.McpService.Snapshot:output_type -> icebath.plugins.mcp.v1.Operation
-	67, // 89: icebath.plugins.mcp.v1.McpService.CallTool:output_type -> icebath.plugins.mcp.v1.CallToolResponse
-	70, // 90: icebath.plugins.mcp.v1.McpService.ServeTools:output_type -> icebath.plugins.mcp.v1.ServeToolsResponse
-	72, // 91: icebath.plugins.mcp.v1.McpService.Bridge:output_type -> icebath.plugins.mcp.v1.BridgeResponse
-	3,  // 92: icebath.plugins.mcp.v1.McpService.Events:output_type -> icebath.plugins.mcp.v1.EventsResponse
-	5,  // 93: icebath.plugins.mcp.v1.McpService.EventAction:output_type -> icebath.plugins.mcp.v1.EventActionResponse
-	64, // [64:94] is the sub-list for method output_type
-	34, // [34:64] is the sub-list for method input_type
-	34, // [34:34] is the sub-list for extension type_name
-	34, // [34:34] is the sub-list for extension extendee
-	0,  // [0:34] is the sub-list for field type_name
+	88, // 20: icebath.plugins.mcp.v1.SetToolsRequest.tools:type_name -> icebath.plugins.mcp.v1.SetToolsRequest.ToolsEntry
+	23, // 21: icebath.plugins.mcp.v1.SetToolsResponse.tools:type_name -> icebath.plugins.mcp.v1.ToolSummary
+	7,  // 22: icebath.plugins.mcp.v1.ReconnectResponse.server:type_name -> icebath.plugins.mcp.v1.Server
+	7,  // 23: icebath.plugins.mcp.v1.SaveKeyResponse.server:type_name -> icebath.plugins.mcp.v1.Server
+	89, // 24: icebath.plugins.mcp.v1.InstallConfigRequest.values:type_name -> icebath.plugins.mcp.v1.InstallConfigRequest.ValuesEntry
+	90, // 25: icebath.plugins.mcp.v1.AddRequest.env:type_name -> icebath.plugins.mcp.v1.AddRequest.EnvEntry
+	91, // 26: icebath.plugins.mcp.v1.AddRequest.values:type_name -> icebath.plugins.mcp.v1.AddRequest.ValuesEntry
+	51, // 27: icebath.plugins.mcp.v1.AddEvent.login:type_name -> icebath.plugins.mcp.v1.LoginEvent
+	49, // 28: icebath.plugins.mcp.v1.AddEvent.done:type_name -> icebath.plugins.mcp.v1.AddDone
+	6,  // 29: icebath.plugins.mcp.v1.AddDone.missing:type_name -> icebath.plugins.mcp.v1.EnvSpec
+	23, // 30: icebath.plugins.mcp.v1.LoginEvent.listed:type_name -> icebath.plugins.mcp.v1.ToolSummary
+	6,  // 31: icebath.plugins.mcp.v1.Target.required:type_name -> icebath.plugins.mcp.v1.EnvSpec
+	58, // 32: icebath.plugins.mcp.v1.Target.launch:type_name -> icebath.plugins.mcp.v1.Launch
+	93, // 33: icebath.plugins.mcp.v1.Operation.deadline:type_name -> google.protobuf.Timestamp
+	59, // 34: icebath.plugins.mcp.v1.Operation.targets:type_name -> icebath.plugins.mcp.v1.Target
+	93, // 35: icebath.plugins.mcp.v1.Operation.settled_at:type_name -> google.protobuf.Timestamp
+	60, // 36: icebath.plugins.mcp.v1.Operation.display:type_name -> icebath.plugins.mcp.v1.Display
+	61, // 37: icebath.plugins.mcp.v1.Operation.change:type_name -> icebath.plugins.mcp.v1.Change
+	92, // 38: icebath.plugins.mcp.v1.TargetAnswer.env:type_name -> icebath.plugins.mcp.v1.TargetAnswer.EnvEntry
+	66, // 39: icebath.plugins.mcp.v1.RespondRequest.answers:type_name -> icebath.plugins.mcp.v1.TargetAnswer
+	62, // 40: icebath.plugins.mcp.v1.RetryResponse.operation:type_name -> icebath.plugins.mcp.v1.Operation
+	75, // 41: icebath.plugins.mcp.v1.ServeToolsResponse.tools:type_name -> icebath.plugins.mcp.v1.ServeTool
+	8,  // 42: icebath.plugins.mcp.v1.McpService.List:input_type -> icebath.plugins.mcp.v1.ListRequest
+	11, // 43: icebath.plugins.mcp.v1.McpService.Catalog:input_type -> icebath.plugins.mcp.v1.CatalogRequest
+	13, // 44: icebath.plugins.mcp.v1.McpService.Save:input_type -> icebath.plugins.mcp.v1.SaveRequest
+	15, // 45: icebath.plugins.mcp.v1.McpService.Check:input_type -> icebath.plugins.mcp.v1.CheckRequest
+	17, // 46: icebath.plugins.mcp.v1.McpService.Remove:input_type -> icebath.plugins.mcp.v1.RemoveRequest
+	19, // 47: icebath.plugins.mcp.v1.McpService.Enable:input_type -> icebath.plugins.mcp.v1.EnableRequest
+	25, // 48: icebath.plugins.mcp.v1.McpService.Get:input_type -> icebath.plugins.mcp.v1.GetRequest
+	27, // 49: icebath.plugins.mcp.v1.McpService.Logout:input_type -> icebath.plugins.mcp.v1.LogoutRequest
+	21, // 50: icebath.plugins.mcp.v1.McpService.Probe:input_type -> icebath.plugins.mcp.v1.ProbeRequest
+	29, // 51: icebath.plugins.mcp.v1.McpService.SetFilter:input_type -> icebath.plugins.mcp.v1.SetFilterRequest
+	31, // 52: icebath.plugins.mcp.v1.McpService.SetTools:input_type -> icebath.plugins.mcp.v1.SetToolsRequest
+	33, // 53: icebath.plugins.mcp.v1.McpService.Reconnect:input_type -> icebath.plugins.mcp.v1.ReconnectRequest
+	35, // 54: icebath.plugins.mcp.v1.McpService.SetValue:input_type -> icebath.plugins.mcp.v1.SetValueRequest
+	37, // 55: icebath.plugins.mcp.v1.McpService.HasValue:input_type -> icebath.plugins.mcp.v1.HasValueRequest
+	39, // 56: icebath.plugins.mcp.v1.McpService.SaveBearer:input_type -> icebath.plugins.mcp.v1.SaveBearerRequest
+	41, // 57: icebath.plugins.mcp.v1.McpService.SaveKey:input_type -> icebath.plugins.mcp.v1.SaveKeyRequest
+	43, // 58: icebath.plugins.mcp.v1.McpService.InstallConfig:input_type -> icebath.plugins.mcp.v1.InstallConfigRequest
+	45, // 59: icebath.plugins.mcp.v1.McpService.GitInstall:input_type -> icebath.plugins.mcp.v1.GitInstallRequest
+	47, // 60: icebath.plugins.mcp.v1.McpService.Add:input_type -> icebath.plugins.mcp.v1.AddRequest
+	50, // 61: icebath.plugins.mcp.v1.McpService.Login:input_type -> icebath.plugins.mcp.v1.LoginRequest
+	52, // 62: icebath.plugins.mcp.v1.McpService.Callback:input_type -> icebath.plugins.mcp.v1.CallbackRequest
+	54, // 63: icebath.plugins.mcp.v1.McpService.CancelLogin:input_type -> icebath.plugins.mcp.v1.CancelLoginRequest
+	56, // 64: icebath.plugins.mcp.v1.McpService.Reload:input_type -> icebath.plugins.mcp.v1.ReloadRequest
+	63, // 65: icebath.plugins.mcp.v1.McpService.Watch:input_type -> icebath.plugins.mcp.v1.WatchRequest
+	67, // 66: icebath.plugins.mcp.v1.McpService.Respond:input_type -> icebath.plugins.mcp.v1.RespondRequest
+	69, // 67: icebath.plugins.mcp.v1.McpService.Wake:input_type -> icebath.plugins.mcp.v1.WakeRequest
+	71, // 68: icebath.plugins.mcp.v1.McpService.Retry:input_type -> icebath.plugins.mcp.v1.RetryRequest
+	64, // 69: icebath.plugins.mcp.v1.McpService.Snapshot:input_type -> icebath.plugins.mcp.v1.SnapshotRequest
+	73, // 70: icebath.plugins.mcp.v1.McpService.CallTool:input_type -> icebath.plugins.mcp.v1.CallToolRequest
+	76, // 71: icebath.plugins.mcp.v1.McpService.ServeTools:input_type -> icebath.plugins.mcp.v1.ServeToolsRequest
+	78, // 72: icebath.plugins.mcp.v1.McpService.Bridge:input_type -> icebath.plugins.mcp.v1.BridgeRequest
+	80, // 73: icebath.plugins.mcp.v1.McpService.Serve:input_type -> icebath.plugins.mcp.v1.ServeRequest
+	82, // 74: icebath.plugins.mcp.v1.McpService.Endpoint:input_type -> icebath.plugins.mcp.v1.EndpointRequest
+	0,  // 75: icebath.plugins.mcp.v1.McpService.Events:input_type -> icebath.plugins.mcp.v1.EventsRequest
+	4,  // 76: icebath.plugins.mcp.v1.McpService.EventAction:input_type -> icebath.plugins.mcp.v1.EventActionRequest
+	9,  // 77: icebath.plugins.mcp.v1.McpService.List:output_type -> icebath.plugins.mcp.v1.ListResponse
+	12, // 78: icebath.plugins.mcp.v1.McpService.Catalog:output_type -> icebath.plugins.mcp.v1.CatalogResponse
+	14, // 79: icebath.plugins.mcp.v1.McpService.Save:output_type -> icebath.plugins.mcp.v1.SaveResponse
+	16, // 80: icebath.plugins.mcp.v1.McpService.Check:output_type -> icebath.plugins.mcp.v1.CheckResponse
+	18, // 81: icebath.plugins.mcp.v1.McpService.Remove:output_type -> icebath.plugins.mcp.v1.RemoveResponse
+	20, // 82: icebath.plugins.mcp.v1.McpService.Enable:output_type -> icebath.plugins.mcp.v1.EnableResponse
+	26, // 83: icebath.plugins.mcp.v1.McpService.Get:output_type -> icebath.plugins.mcp.v1.GetResponse
+	28, // 84: icebath.plugins.mcp.v1.McpService.Logout:output_type -> icebath.plugins.mcp.v1.LogoutResponse
+	24, // 85: icebath.plugins.mcp.v1.McpService.Probe:output_type -> icebath.plugins.mcp.v1.ProbeResponse
+	30, // 86: icebath.plugins.mcp.v1.McpService.SetFilter:output_type -> icebath.plugins.mcp.v1.SetFilterResponse
+	32, // 87: icebath.plugins.mcp.v1.McpService.SetTools:output_type -> icebath.plugins.mcp.v1.SetToolsResponse
+	34, // 88: icebath.plugins.mcp.v1.McpService.Reconnect:output_type -> icebath.plugins.mcp.v1.ReconnectResponse
+	36, // 89: icebath.plugins.mcp.v1.McpService.SetValue:output_type -> icebath.plugins.mcp.v1.SetValueResponse
+	38, // 90: icebath.plugins.mcp.v1.McpService.HasValue:output_type -> icebath.plugins.mcp.v1.HasValueResponse
+	40, // 91: icebath.plugins.mcp.v1.McpService.SaveBearer:output_type -> icebath.plugins.mcp.v1.SaveBearerResponse
+	42, // 92: icebath.plugins.mcp.v1.McpService.SaveKey:output_type -> icebath.plugins.mcp.v1.SaveKeyResponse
+	44, // 93: icebath.plugins.mcp.v1.McpService.InstallConfig:output_type -> icebath.plugins.mcp.v1.InstallConfigResponse
+	46, // 94: icebath.plugins.mcp.v1.McpService.GitInstall:output_type -> icebath.plugins.mcp.v1.GitInstallResponse
+	48, // 95: icebath.plugins.mcp.v1.McpService.Add:output_type -> icebath.plugins.mcp.v1.AddEvent
+	51, // 96: icebath.plugins.mcp.v1.McpService.Login:output_type -> icebath.plugins.mcp.v1.LoginEvent
+	53, // 97: icebath.plugins.mcp.v1.McpService.Callback:output_type -> icebath.plugins.mcp.v1.CallbackResponse
+	55, // 98: icebath.plugins.mcp.v1.McpService.CancelLogin:output_type -> icebath.plugins.mcp.v1.CancelLoginResponse
+	57, // 99: icebath.plugins.mcp.v1.McpService.Reload:output_type -> icebath.plugins.mcp.v1.ReloadResponse
+	62, // 100: icebath.plugins.mcp.v1.McpService.Watch:output_type -> icebath.plugins.mcp.v1.Operation
+	68, // 101: icebath.plugins.mcp.v1.McpService.Respond:output_type -> icebath.plugins.mcp.v1.RespondResponse
+	70, // 102: icebath.plugins.mcp.v1.McpService.Wake:output_type -> icebath.plugins.mcp.v1.WakeResponse
+	72, // 103: icebath.plugins.mcp.v1.McpService.Retry:output_type -> icebath.plugins.mcp.v1.RetryResponse
+	62, // 104: icebath.plugins.mcp.v1.McpService.Snapshot:output_type -> icebath.plugins.mcp.v1.Operation
+	74, // 105: icebath.plugins.mcp.v1.McpService.CallTool:output_type -> icebath.plugins.mcp.v1.CallToolResponse
+	77, // 106: icebath.plugins.mcp.v1.McpService.ServeTools:output_type -> icebath.plugins.mcp.v1.ServeToolsResponse
+	79, // 107: icebath.plugins.mcp.v1.McpService.Bridge:output_type -> icebath.plugins.mcp.v1.BridgeResponse
+	81, // 108: icebath.plugins.mcp.v1.McpService.Serve:output_type -> icebath.plugins.mcp.v1.ServeResponse
+	83, // 109: icebath.plugins.mcp.v1.McpService.Endpoint:output_type -> icebath.plugins.mcp.v1.EndpointResponse
+	3,  // 110: icebath.plugins.mcp.v1.McpService.Events:output_type -> icebath.plugins.mcp.v1.EventsResponse
+	5,  // 111: icebath.plugins.mcp.v1.McpService.EventAction:output_type -> icebath.plugins.mcp.v1.EventActionResponse
+	77, // [77:112] is the sub-list for method output_type
+	42, // [42:77] is the sub-list for method input_type
+	42, // [42:42] is the sub-list for extension type_name
+	42, // [42:42] is the sub-list for extension extendee
+	0,  // [0:42] is the sub-list for field type_name
 }
 
 func init() { file_icebath_plugins_mcp_v1_mcp_proto_init() }
@@ -5728,13 +7144,18 @@ func file_icebath_plugins_mcp_v1_mcp_proto_init() {
 	}
 	file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[22].OneofWrappers = []any{}
 	file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[24].OneofWrappers = []any{}
+	file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[48].OneofWrappers = []any{
+		(*AddEvent_Login)(nil),
+		(*AddEvent_Done)(nil),
+	}
+	file_icebath_plugins_mcp_v1_mcp_proto_msgTypes[80].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_icebath_plugins_mcp_v1_mcp_proto_rawDesc), len(file_icebath_plugins_mcp_v1_mcp_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   79,
+			NumMessages:   93,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

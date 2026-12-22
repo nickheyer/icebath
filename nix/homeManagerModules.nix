@@ -1,4 +1,4 @@
-# Home Manager module for the icebath CLI and user service (systemd on Linux, launchd on macOS).
+# Home Manager module for the icebath program and its user service (systemd on Linux, launchd on macOS).
 { inputs, ... }:
 {
   flake.homeManagerModules.default =
@@ -49,15 +49,12 @@
         ]
         ++ cfg.extraPackages
       );
-      argv = [
-        "${package}/bin/icebath"
-        "server"
-      ];
+      argv = [ "${package}/bin/icebath" ];
     in
     {
       options.programs.icebath = {
         enable = lib.mkEnableOption ''
-          the icebath CLI on PATH with session ICEBATH_HOME and ICEBATH_MANAGED_DIR pointing to services.icebath
+          the icebath program on PATH with session ICEBATH_HOME and ICEBATH_MANAGED_DIR pointing to services.icebath
         '';
 
         package = lib.mkOption {

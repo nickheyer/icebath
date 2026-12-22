@@ -34,9 +34,8 @@ const (
 	Library = Module + "/pkg/lang"
 	// Host is the relative path to the core host's bundled catalog directory.
 	Host = "internal/languages/locales"
-	// Bundled catalog directory and domain manifest file names.
-	catalogsName = "locales"
-	domainsName  = "domains.yaml"
+	// Domain manifest file name in a catalog directory
+	domainsName = "domains.yaml"
 )
 
 // Domain maps a source directory to a catalog domain file; Whole enforces strict user-facing string checks.
@@ -58,11 +57,11 @@ type Speaker struct {
 func ReadSpeaker(root, catalogs string) (Speaker, error) {
 	data, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(catalogs), domainsName))
 	if err != nil {
-		return Speaker{}, err
+		return Speaker{}, fmt.Errorf("%s/%s: %w", catalogs, domainsName, err)
 	}
 	var listed map[string]Domain
 	if err := yaml.Unmarshal(data, &listed); err != nil {
-		return Speaker{}, err
+		return Speaker{}, fmt.Errorf("%s/%s: %w", catalogs, domainsName, err)
 	}
 	s := Speaker{Catalogs: catalogs}
 	for folder, d := range listed {
@@ -78,55 +77,8 @@ func longestFirst(a, b Domain) int {
 	return cmp.Or(len(b.Folder)-len(a.Folder), strings.Compare(a.Folder, b.Folder))
 }
 
-// Speakers discovers all catalog roots containing a domains.yaml file in the module.
-func Speakers(root string) ([]Speaker, error) {
-	var out []Speaker
-	err := filepath.WalkDir(root, func(at string, entry fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if !entry.IsDir() || at == root {
-			return nil
-		}
-		rel, err := filepath.Rel(root, at)
-		if err != nil {
-			return err
-		}
-		rel = filepath.ToSlash(rel)
-		if skipped(root, at, rel, entry.Name(), "") {
-			return filepath.SkipDir
-		}
-		if entry.Name() != catalogsName {
-			return nil
-		}
-		if _, err := os.Stat(filepath.Join(at, domainsName)); err != nil {
-			return nil
-		}
-		s, err := ReadSpeaker(root, rel)
-		if err != nil {
-			return fmt.Errorf("%s/%s: %w", rel, domainsName, err)
-		}
-		out = append(out, s)
-		return filepath.SkipDir
-	})
-	slices.SortFunc(out, func(a, b Speaker) int { return strings.Compare(a.Catalogs, b.Catalogs) })
-	return out, err
-}
-
-// Folders returns the sorted list of source directories configured for the speaker.
-func (s Speaker) Folders() []string {
-	var folders []string
-	for _, d := range s.Domains {
-		folders = append(folders, d.Folder)
-	}
-	slices.Sort(folders)
-	return folders
-}
-
-// Facts configures how guard identifies localized calls, registry fields, and domains.
+// Facts configures how guard identifies registry fields and domains.
 type Facts struct {
-	// Libraries lists additional localization wrapper packages whose T, N, As, and Errorf calls count as localized.
-	Libraries []string
 	// Copy maps fully-qualified struct type names to registry field names holding translatable strings.
 	Copy map[string][]string
 	// Domains maps source directories to catalog domains.
@@ -149,7 +101,6 @@ func HostCopy() map[string][]string {
 		Module + "/internal/status.Section":   {"Title"},
 		Module + "/internal/runner.Service":   {"Title", "About"},
 		Module + "/internal/backup.Kept":      {"Title"},
-		"github.com/spf13/cobra.Command":      {"Short", "Long"},
 	}
 }
 
@@ -214,7 +165,7 @@ func Skip(t *Tree, err error) string {
 
 // Read parses and type-checks Go packages under folder across matching platform/tag builds,
 // extracting localized strings and guard findings.
-func Read(root, folder string, facts Facts, skip, only []string) (*Tree, error) {
+func Read(root, folder string, facts Facts) (*Tree, error) {
 	mod, err := readGoMod(root)
 	if err != nil {
 		return nil, err
@@ -235,7 +186,6 @@ func Read(root, folder string, facts Facts, skip, only []string) (*Tree, error) 
 	facts.Domains = slices.Clone(facts.Domains)
 	slices.SortFunc(facts.Domains, longestFirst)
 	t := &Tree{Root: root, Unread: unread, facts: facts}
-	files = t.chosen(files, skip, only)
 	base := target{goos: runtime.GOOS, goarch: runtime.GOARCH, cgo: build.Default.CgoEnabled, tags: makeTags(root)}
 	targets, none := plan(files, base, all, known)
 	for _, f := range none {
@@ -255,26 +205,6 @@ func Read(root, folder string, facts Facts, skip, only []string) (*Tree, error) 
 	return t, nil
 }
 
-// under reports whether dir is equal to or nested under any path in folders.
-func under(dir string, folders []string) bool {
-	return slices.ContainsFunc(folders, func(folder string) bool { return dir == folder || strings.HasPrefix(dir, folder+"/") })
-}
-
-// chosen filters source files by skip and only directory lists.
-func (t *Tree) chosen(files []*file, skip, only []string) []*file {
-	importing := map[string]bool{}
-	for _, f := range files {
-		for _, spec := range f.ast.Imports {
-			if imported, err := strconv.Unquote(spec.Path.Value); err == nil && slices.Contains(t.facts.Libraries, imported) {
-				importing[f.dir] = true
-			}
-		}
-	}
-	return slices.DeleteFunc(files, func(f *file) bool {
-		return under(f.dir, skip) || only != nil && !under(f.dir, only) && !importing[f.dir]
-	})
-}
-
 // domainOf returns the matching domain for dir, or false if none applies.
 func (t *Tree) domainOf(dir string) (Domain, bool) {
 	for _, d := range t.facts.Domains {
@@ -283,11 +213,6 @@ func (t *Tree) domainOf(dir string) (Domain, bool) {
 		}
 	}
 	return Domain{}, false
-}
-
-// library reports whether importPath is a configured localization package.
-func (t *Tree) library(importPath string) bool {
-	return importPath == Library || slices.Contains(t.facts.Libraries, importPath)
 }
 
 // file stores a parsed Go source file and its assigned build target index.
@@ -408,7 +333,7 @@ func (t *Tree) unbuilt(fset *token.FileSet, f *file) {
 		}
 		names[name] = imported
 	}
-	inLibrary := t.library(Module + "/" + f.dir)
+	inLibrary := Module+"/"+f.dir == Library
 	ast.Inspect(f.ast, func(node ast.Node) bool {
 		call, ok := node.(*ast.CallExpr)
 		if !ok {
@@ -417,7 +342,7 @@ func (t *Tree) unbuilt(fset *token.FileSet, f *file) {
 		var name string
 		switch fun := ast.Unparen(call.Fun).(type) {
 		case *ast.Ident:
-			if !inLibrary && !t.dotted(f) {
+			if !inLibrary && !dotted(f) {
 				return true
 			}
 			name = fun.Name
@@ -425,7 +350,7 @@ func (t *Tree) unbuilt(fset *token.FileSet, f *file) {
 			name = fun.Sel.Name
 			if x, ok := ast.Unparen(fun.X).(*ast.Ident); ok {
 				if imported, ok := names[x.Name]; ok {
-					if !t.library(imported) {
+					if imported != Library {
 						return true
 					}
 					break
@@ -445,11 +370,11 @@ func (t *Tree) unbuilt(fset *token.FileSet, f *file) {
 	})
 }
 
-// dotted reports whether f dot-imports any configured localization library.
-func (t *Tree) dotted(f *file) bool {
+// dotted reports whether f dot-imports the localization library.
+func dotted(f *file) bool {
 	for _, spec := range f.ast.Imports {
 		imported, _ := strconv.Unquote(spec.Path.Value)
-		if spec.Name != nil && spec.Name.Name == "." && t.library(imported) {
+		if spec.Name != nil && spec.Name.Name == "." && imported == Library {
 			return true
 		}
 	}
@@ -486,7 +411,7 @@ type reading struct {
 	why    string
 	domain Domain
 	known  bool
-	// Whether this package forwards localization calls or dot-imports a localization library.
+	// Whether this package is the localization library, which forwards localization calls, and whether this file dot-imports it
 	forwards, dotted        bool
 	texts                   []Said
 	loose, untyped, outside []Finding
@@ -562,7 +487,7 @@ func (r *reading) callee(fun ast.Expr) (verdict, string, int) {
 		}
 		if x, ok := ast.Unparen(e.X).(*ast.Ident); ok {
 			if name, ok := r.info.Uses[x].(*types.PkgName); ok {
-				if r.t.library(name.Imported().Path()) && messageNames()[e.Sel.Name] {
+				if name.Imported().Path() == Library && messageNames()[e.Sel.Name] {
 					return mayBeMessage, e.Sel.Name, 0
 				}
 				return noMessage, "", 0
@@ -602,7 +527,7 @@ func (r *reading) object(obj types.Object) (verdict, string, int) {
 		}
 		return noMessage, "", 0
 	}
-	if fn.Pkg() != nil && r.t.library(fn.Pkg().Path()) {
+	if fn.Pkg() != nil && fn.Pkg().Path() == Library {
 		return aMessage, fn.Name(), 0
 	}
 	return noMessage, "", 0

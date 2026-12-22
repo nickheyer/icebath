@@ -23,7 +23,7 @@ func (s *service) pickProjects(ctx context.Context, cfg *config.Config, _ config
 		return result, err
 	}
 	for _, project := range listed.GetProjects() {
-		option := config.PickerOption{Value: project.GetId(), Title: cmp.Or(project.GetTitle(), project.GetId())}
+		option := config.PickerOption{Value: project.GetId(), Title: cmp.Or(project.GetName(), project.GetId())}
 		if folders := project.GetFolders(); len(folders) > 0 {
 			option.About = folders[0].GetPath()
 			if folders[0].GetMissing() {

@@ -29,7 +29,6 @@ func (specs) Specs() []provider.Spec {
 	return []provider.Spec{{
 		Name:               anthropicconfig.Name,
 		Wording:            wording,
-		Rank:               1,
 		SignIn:             true,
 		SignInKey:          oauthToken,
 		DisplayName:        anthropicconfig.Title,

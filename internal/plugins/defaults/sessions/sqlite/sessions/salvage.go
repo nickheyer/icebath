@@ -516,10 +516,8 @@ func (s *store) copyCanonical(ctx context.Context, source, output string, chunk 
 		return nil, carriedLedger{}, err
 	}
 	defer out.Close()
-	for _, ddl := range slices.Concat(tableFragments(), keyIndexes(s.indexedKeys()...), searchFragments()) {
-		if _, err := out.ExecContext(ctx, ddl); err != nil {
-			return nil, carriedLedger{}, err
-		}
+	if err := laySchema(ctx, out, s.indexedKeys()...); err != nil {
+		return nil, carriedLedger{}, err
 	}
 	from, err := sqlitex.URI(source, "_pragma=busy_timeout(1000)&_pragma=writable_schema(1)")
 	if err != nil {

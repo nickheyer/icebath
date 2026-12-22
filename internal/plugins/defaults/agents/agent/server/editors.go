@@ -19,7 +19,6 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/hooks"
 	"github.com/nickheyer/icebath/v2/internal/models"
 	agentconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/config"
-	agentlaunch "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/launch"
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 	"github.com/nickheyer/icebath/v2/internal/tools"
@@ -257,7 +256,7 @@ func (e Editors) Watch(ctx context.Context, session, editor string) (acp.Window,
 	// A turn lost when icebath stopped blocks the session: the editor is told at once why its next prompt will be refused.
 	if block := a.blocked(ctx, r); block != nil {
 		r.mu.Lock()
-		first.behind.add(noticeEvent(refused(ctx, block)))
+		first.behind.add(notedEvent(&agentv1.Notice{Kind: agentv1.NoticeKind_NOTICE_KIND_REFUSED, Text: refused(ctx, block)}))
 		r.mu.Unlock()
 	}
 	prompts := a.approvals.Pending(r.sessionID())
@@ -551,7 +550,7 @@ func (w *window) Send(ctx context.Context, said acp.Said) error {
 	turn.told = func(end turnEnd) {
 		told := acp.End{ID: said.ID, Stopped: end.stopped}
 		if end.err != nil && !end.stopped {
-			told.Failure = strings.TrimPrefix(end.err.Error(), agentlaunch.Failed)
+			told.Failure = end.err.Error()
 		}
 		w.mark(turn.owner.Load(), told)
 	}
@@ -567,7 +566,7 @@ func (w *window) Send(ctx context.Context, said acp.Said) error {
 		line, _, _ := strings.Cut(strings.TrimSpace(text), "\n")
 		r.mu.Lock()
 		defer r.mu.Unlock()
-		a.notify(r, echo(line)+"\n\n"+answer)
+		a.answered(r, line, answer, true)
 		w.mark(r, acp.End{ID: said.ID})
 		return nil
 	}
@@ -661,14 +660,18 @@ func editorEvent(event *agentv1.WatchResponse) (acp.Event, bool) {
 	case *agentv1.WatchResponse_Renewed:
 		return acp.Event{Renewed: e.Renewed}, e.Renewed != ""
 	case *agentv1.WatchResponse_Notice:
-		switch text := e.Notice; {
-		case strings.HasPrefix(text, agentlaunch.Failed):
-			return acp.Event{Failure: strings.TrimPrefix(text, agentlaunch.Failed)}, true
+		if strings.TrimSpace(e.Notice) != "" {
+			return acp.Event{Notice: e.Notice}, true
+		}
+	case *agentv1.WatchResponse_Noted:
+		switch text := e.Noted.GetText(); {
+		case e.Noted.GetKind() == agentv1.NoticeKind_NOTICE_KIND_FAILED:
+			return acp.Event{Failure: text}, true
 		case strings.TrimSpace(text) != "":
 			return acp.Event{Notice: text}, true
 		}
 	case *agentv1.WatchResponse_Stopped:
-		// The editor ends the prompt on a stop; it also says why when icebath stopped the reply by stopping itself.
+		// The editor ends the prompt on a stop, and also says why when icebath stopped the reply by stopping itself.
 		stopped := acp.Event{Stopped: true}
 		if haltedByIcebath(e.Stopped.GetCause()) {
 			stopped.Notice = e.Stopped.GetNotice()

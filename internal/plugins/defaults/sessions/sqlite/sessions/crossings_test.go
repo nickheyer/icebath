@@ -39,6 +39,10 @@ func crossingStore(t *testing.T) (*store, string) {
 	if err := cfg.Use("default"); err != nil {
 		t.Fatal(err)
 	}
+	// The store writes without waiting for the disk, as openTestStore's does.
+	if err := cfg.Set(sqliteconfig.Synchronous, "OFF"); err != nil {
+		t.Fatal(err)
+	}
 	host.Profiling(func(name string) bool { return name == "default" || cfg.Exists(name) })
 	opened, err := host.Of(cfg)
 	if err != nil {

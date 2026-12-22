@@ -21,7 +21,8 @@ func TestDownloadWhenNeededHoldsTheInstallBack(t *testing.T) {
 		advice     string
 	}{
 		{true, true, true, "icebath installs it the first time a file needs it."},
-		{true, false, false, "icebath installs it with " + tool + " when you ask, since Download when needed is off in /programs."},
+		{true, false, false, "icebath installs it with " + tool + " when you run /lsp install " + srv.id + ", since " +
+			packagesconfig.LazyInstalls + " is off."},
 		{false, true, false, "icebath installs it with " + tool + "."},
 	} {
 		if err := cfg.Set(lspconfig.InstallWhenNeeded, c.auto); err != nil {

@@ -18,7 +18,6 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/hooks"
 	agentconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/config"
 	agentfailure "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/failure"
-	agentlaunch "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/launch"
 	runs "github.com/nickheyer/icebath/v2/internal/runner"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 	"github.com/nickheyer/icebath/v2/internal/sessions/fault"
@@ -32,6 +31,9 @@ import (
 // Driver adapts Agent to runner.Driver for automated sessions and /bg tasks without exposing Close.
 type Driver struct {
 	Agent *Agent
+	// Linger is how long the run of a command that answered without starting a reply is followed before it ends, so a reply the
+	// command set off a moment later is still followed. Zero is quietly, two seconds.
+	Linger time.Duration
 }
 
 // Drives returns a Driver bound to a and registers host as its runner.
@@ -92,8 +94,8 @@ func (d Driver) Drive(ctx context.Context, job *runs.Run) (runs.Reply, error) {
 	if err != nil {
 		return reply, err
 	}
-	// A session started or forked from another session inherits the window holder of that parent or source session
-	// so it immediately appears on that terminal's hotbar.
+	// A session started or forked from another session inherits the window holder of that parent or source session, so the window
+	// that holds the parent holds it too from the start.
 	if made {
 		parent := a.here(job.Parent)
 		if parent == nil && job.From != "" {
@@ -110,6 +112,15 @@ func (d Driver) Drive(ctx context.Context, job *runs.Run) (runs.Reply, error) {
 	// Keep background work scoped within finite runs.
 	if job.Finite {
 		r.finite.Store(true)
+	}
+	// A client's session overrides and its yolo apply as they apply to a message a client sends (launch.go).
+	if err := a.launched(ctx, id, overridesOf(job.Launch)); err != nil {
+		return reply, err
+	}
+	if job.Yolo {
+		if _, err := a.approvals.Skip(a.settings(r), id, true); err != nil {
+			return reply, err
+		}
 	}
 	// Apply run overrides only for the current turn on existing sessions.
 	var asked *wants
@@ -140,6 +151,8 @@ func (d Driver) Drive(ctx context.Context, job *runs.Run) (runs.Reply, error) {
 			}
 		}
 	}
+	// What the session used before the run is what the run's usage is counted from (single.go).
+	before := a.baselineOf(ctx, id)
 	// Subscribe via a backlog so the runner never drops events and observes session continuations.
 	events, behind := make(chan *agentv1.WatchResponse), newBacklog()
 	r.mu.Lock()
@@ -214,6 +227,7 @@ func (d Driver) Drive(ctx context.Context, job *runs.Run) (runs.Reply, error) {
 		}
 		reply = d.await(ctx, job, r, events, behind, t, begun, ended, reply)
 	}
+	a.runSpent(context.WithoutCancel(ctx), before, r.profileName(), &reply)
 	if made && (job.Unattended || reply.Stopped) {
 		d.release(reply.Session)
 	}
@@ -224,15 +238,18 @@ func (d Driver) Drive(ctx context.Context, job *runs.Run) (runs.Reply, error) {
 const unplaced = "unattended"
 
 // absent restricts commands sent on behalf of an unattended sender (scheduled chat tasks, relayed bots, or proxied clients).
-// Such commands cannot relax protections (heldBack, tools.GuardOf), lack admin rights, and are limited to what the sender may
-// run in session chat. If no chat app vouches for the sender, only profile skill commands are allowed under a non-local surface.
+// Such commands answer no prompt (standing.absent), cannot relax protections (heldBack, tools.GuardOf), lack admin rights, and are
+// limited to what the sender may run in session chat. The chat app or the bots relay that vouches for the sender says why it may not
+// relax one when it knows (runner.Allowance.Guarded), and scheduledGuard says it otherwise. If no chat app vouches for the sender, only
+// profile skill commands are allowed under a non-local surface.
 func (a *Agent) absent(ctx context.Context, r *run, chat, source string, author tools.Author, message *writing) {
-	message.stand = standing{chat: true, guarded: scheduledGuard}
+	message.stand = standing{chat: true, absent: true, guarded: scheduledGuard}
 	message.derived = true
 	cfg := a.config.In(r.profileName())
 	if a.runner != nil {
 		if allowed, fronts := a.runner.Allows(ctx, cfg, chat, author); fronts {
 			message.commands, message.app = allowed.Commands, judgedFrom(allowed.Platform, source)
+			message.stand.guarded = cmp.Or(allowed.Guarded, scheduledGuard)
 			return
 		}
 	}
@@ -515,13 +532,13 @@ func (d Driver) follow(ctx context.Context, job *runs.Run, r *run, events chan *
 	started := busy
 	// This ignores an already-running turn and tracks only the reply started by this command.
 	telling := false
-	// Commands that do not start a turn return their output in a notice prefixed by the echoed command.
+	// Commands that do not start a turn return their output in the notice that answers the command line.
 	line, _, _ := strings.Cut(strings.TrimSpace(job.Text), "\n")
-	answered := echo(line) + "\n\n"
+	answered := answeredText(line, "")
 	stopping := ctx.Done()
 	var deadline <-chan time.Time
 	// A command without a reply is done once idle with an empty backlog after the quiet delay.
-	quiet, lapsed := time.After(quietly), false
+	quiet, lapsed := time.After(cmp.Or(d.Linger, quietly)), false
 	over := func() bool {
 		r.mu.Lock()
 		waiting := len(behind.events) > 0
@@ -545,12 +562,16 @@ func (d Driver) follow(ctx context.Context, job *runs.Run, r *run, events chan *
 			}
 		case *agentv1.WatchResponse_Stopped:
 			reply.Stopped = true
-		case *agentv1.WatchResponse_Notice:
-			switch text := e.Notice; {
-			case strings.HasPrefix(text, agentlaunch.Failed):
-				reply.Failure = strings.TrimPrefix(text, agentlaunch.Failed)
-			case !started && strings.HasPrefix(text, answered):
+		case *agentv1.WatchResponse_Noted:
+			switch kind, text := e.Noted.GetKind(), e.Noted.GetText(); {
+			case kind == agentv1.NoticeKind_NOTICE_KIND_FAILED:
+				reply.Failure = text
+			case !started && e.Noted.GetCommand() == line && strings.HasPrefix(text, answered):
 				reply.Text = strings.TrimSpace(strings.TrimPrefix(text, answered))
+				// A refused command starts no reply, so the run is over as soon as its refusal arrives, without the quiet delay.
+				if kind == agentv1.NoticeKind_NOTICE_KIND_REFUSED {
+					return true
+				}
 			}
 		case *agentv1.WatchResponse_Message:
 			if started && e.Message.GetRole() == sessionsv1.Role_ROLE_ASSISTANT && strings.TrimSpace(e.Message.GetText()) != "" {
@@ -696,7 +717,7 @@ type turnEnd struct {
 	// Normalized failure reason and retryability flag.
 	reason    string
 	retryable bool
-	// Step limit when the turn hit its budget; 0 otherwise.
+	// Step limit when the turn hit its budget, or 0 otherwise.
 	budget int
 	// Exit reason and candidate models for detecting canned failure explanations.
 	exit   string
@@ -814,7 +835,7 @@ func (d Driver) await(ctx context.Context, job *runs.Run, r *run, events chan *a
 				reply.Failure = cmp.Or(reply.Failure, hooks.StopReason(end.halted)+".")
 			}
 		case end.err != nil:
-			reply.Failure = cmp.Or(reply.Failure, strings.TrimPrefix(end.err.Error(), agentlaunch.Failed))
+			reply.Failure = cmp.Or(reply.Failure, end.err.Error())
 		}
 		return reply
 	}
@@ -938,11 +959,16 @@ func told(job *runs.Run, r *run, event *agentv1.WatchResponse) {
 		}
 		step = runs.Step{Continued: e.Continued}
 	case *agentv1.WatchResponse_Notice:
-		// Skip failure notices already surfaced in Reply.Failure. A stop is its own event, surfaced in Reply.Stopped.
-		if strings.TrimSpace(e.Notice) == "" || strings.HasPrefix(e.Notice, agentlaunch.Failed) {
+		if strings.TrimSpace(e.Notice) == "" {
 			return
 		}
 		step = runs.Step{Notice: e.Notice}
+	case *agentv1.WatchResponse_Noted:
+		// Skip failure notices already surfaced in Reply.Failure. A stop is its own event, surfaced in Reply.Stopped.
+		if strings.TrimSpace(e.Noted.GetText()) == "" || e.Noted.GetKind() == agentv1.NoticeKind_NOTICE_KIND_FAILED {
+			return
+		}
+		step = runs.Step{Notice: e.Noted.GetText()}
 	default:
 		return
 	}

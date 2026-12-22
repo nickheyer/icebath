@@ -24,7 +24,7 @@ func Register(cfg *config.Config) {
 			{Key: Parallel, Title: "Checks at once", About: "Maximum number of checks to run concurrently.", Default: 8, Counts: "checks",
 				Least: config.Num(1), Most: config.Num(64), Advanced: true},
 			{Key: Dismissed, Title: "Dismissed findings", About: "Dismissed findings excluded from diagnostic totals.",
-				Help: "Dismiss in Doctor or with /doctor dismiss. Restore with /doctor restore.", Default: []string{},
+				Help: "Dismiss a finding with /doctor dismiss and bring it back with /doctor restore.", Default: []string{},
 				Empty: true, Split: config.SplitLines, Entry: &config.Entry{Noun: "finding"}},
 		},
 	}})

@@ -47,7 +47,7 @@ type owned struct {
 	Model    string `json:"model,omitempty"`
 }
 
-// replay stores metadata for an idempotent response; the body is written to its own file.
+// replay stores metadata for an idempotent response. The body is written to its own file.
 type replay struct {
 	// Request hash used to detect conflicting payloads reusing the same key.
 	Fingerprint string `json:"fingerprint"`

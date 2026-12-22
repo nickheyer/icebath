@@ -98,7 +98,7 @@ var (
 	thinkOpen = sync.OnceValue(func() *regexp2.Regexp {
 		return regexp2.MustCompile(`<(?:`+thinkNames()+`)(?=[\s>]|$).*\z`, regexp2.Singleline|regexp2.IgnoreCase)
 	})
-	verifierFooter  = pattern("(?m)^\\s*\u26a0\ufe0f?\\s*File-mutation verifier:.*(?:\\n[ \\t]+\u2022.*)*")
+	verifierFooter  = pattern("(?m)^\\s*File-mutation verifier:.*(?:\\n- `.*)*")
 	trailingColon   = pattern(`([^0-9])(?:[:;]\s*)+$`)
 	blankRun        = pattern(`\n{3,}`)
 	spaceRun        = pattern(`[ \t]{2,}`)

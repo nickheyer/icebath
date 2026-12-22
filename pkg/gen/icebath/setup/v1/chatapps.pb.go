@@ -7,6 +7,7 @@
 package setupv1
 
 import (
+	_ "github.com/nickheyer/icebath/v2/pkg/gen/icebath/options/v1"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	reflect "reflect"
@@ -21,9 +22,10 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
+// Asks for the chat apps of a profile.
 type ChatAppsRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Target profile name; defaults to the calling window's profile if empty.
+	// Target profile: the window's profile, else the server's active profile, when empty.
 	Profile       string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -70,12 +72,15 @@ func (x *ChatAppsRequest) GetProfile() string {
 type ChatApp struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Session source and settings name, such as the name a scheduled job delivers to.
-	Name  string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	// Name of the chat app.
 	Title string `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
+	// One sentence about the chat app.
 	About string `protobuf:"bytes,3,opt,name=about,proto3" json:"about,omitempty"`
 	// Setup status: "configured", "incomplete" (turned on but missing credentials), or "off".
-	Status  string `protobuf:"bytes,4,opt,name=status,proto3" json:"status,omitempty"`
-	Enabled bool   `protobuf:"varint,5,opt,name=enabled,proto3" json:"enabled,omitempty"`
+	Status string `protobuf:"bytes,4,opt,name=status,proto3" json:"status,omitempty"`
+	// The chat app is turned on in this profile.
+	Enabled bool `protobuf:"varint,5,opt,name=enabled,proto3" json:"enabled,omitempty"`
 	// Indicates that every credential the app needs to connect is set.
 	Ready bool `protobuf:"varint,6,opt,name=ready,proto3" json:"ready,omitempty"`
 	// Default destination chat for scheduled results and notifications, or empty when none is set.
@@ -193,12 +198,15 @@ func (x *ChatApp) GetProblem() string {
 // Catalog chat app that nothing turned on in this profile provides yet: not installed, or installed and turned off.
 type CatalogApp struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Name  string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
-	Title string                 `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
-	// Catalog trust tier shown as the badge: "official" or "verified".
+	// Catalog name Install takes.
+	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	// Name of the chat app.
+	Title string `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
+	// Catalog trust tier: "official" or "verified".
 	Badge string `protobuf:"bytes,3,opt,name=badge,proto3" json:"badge,omitempty"`
-	// First sentence of the catalog description, and the rest of it.
-	Summary    string `protobuf:"bytes,4,opt,name=summary,proto3" json:"summary,omitempty"`
+	// First sentence of the catalog description.
+	Summary string `protobuf:"bytes,4,opt,name=summary,proto3" json:"summary,omitempty"`
+	// The rest of the catalog description, such as what the app sends where.
 	Disclosure string `protobuf:"bytes,5,opt,name=disclosure,proto3" json:"disclosure,omitempty"`
 	// Why Install refuses this app here, or empty when Install can add it.
 	Blocked string `protobuf:"bytes,6,opt,name=blocked,proto3" json:"blocked,omitempty"`
@@ -206,7 +214,8 @@ type CatalogApp struct {
 	Install string `protobuf:"bytes,7,opt,name=install,proto3" json:"install,omitempty"`
 	// Environment variables the app reads its credentials from.
 	Needs []string `protobuf:"bytes,8,rep,name=needs,proto3" json:"needs,omitempty"`
-	Docs  string   `protobuf:"bytes,9,opt,name=docs,proto3" json:"docs,omitempty"`
+	// Address of the app's documentation.
+	Docs string `protobuf:"bytes,9,opt,name=docs,proto3" json:"docs,omitempty"`
 	// Indicates that the app's extension is installed but turned off, so Install turns it on without downloading anything.
 	Installed     bool `protobuf:"varint,10,opt,name=installed,proto3" json:"installed,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -313,14 +322,17 @@ func (x *CatalogApp) GetInstalled() bool {
 	return false
 }
 
+// The chat apps of a profile.
 type ChatAppsResponse struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Apps    []*ChatApp             `protobuf:"bytes,1,rep,name=apps,proto3" json:"apps,omitempty"`
-	Catalog []*CatalogApp          `protobuf:"bytes,2,rep,name=catalog,proto3" json:"catalog,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Chat apps this profile can connect.
+	Apps []*ChatApp `protobuf:"bytes,1,rep,name=apps,proto3" json:"apps,omitempty"`
+	// Catalog chat apps an install would add.
+	Catalog []*CatalogApp `protobuf:"bytes,2,rep,name=catalog,proto3" json:"catalog,omitempty"`
 	// Plain sentences about setup that needs attention, such as configured apps with no home chat, places where anyone can message the
 	// agent without an allowlist or pairing code, or catalog apps whose credentials are set but which are not installed.
 	Notices []string `protobuf:"bytes,3,rep,name=notices,proto3" json:"notices,omitempty"`
-	// Digest of what the list shows; it changes whenever an app is configured, installed, removed, or connects.
+	// Digest of what the list shows, which changes whenever an app is configured, installed, removed, or connects.
 	Signature     string `protobuf:"bytes,4,opt,name=signature,proto3" json:"signature,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -384,11 +396,16 @@ func (x *ChatAppsResponse) GetSignature() string {
 	return ""
 }
 
+// Asks to install a catalog chat app.
 type InstallAppRequest struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile: the window's profile, else the server's active profile, when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	// Catalog name of the chat app to install.
-	Name          string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	Name string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,3,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -437,12 +454,21 @@ func (x *InstallAppRequest) GetName() string {
 	return ""
 }
 
+func (x *InstallAppRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+// What the install added.
 type InstallAppResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Name of the installed extension.
 	Extension string `protobuf:"bytes,1,opt,name=extension,proto3" json:"extension,omitempty"`
 	// Names of the chat apps the extension added, empty when it only takes effect after the extension starts.
-	Apps     []string `protobuf:"bytes,2,rep,name=apps,proto3" json:"apps,omitempty"`
+	Apps []string `protobuf:"bytes,2,rep,name=apps,proto3" json:"apps,omitempty"`
+	// Problems that did not stop the install.
 	Warnings []string `protobuf:"bytes,3,rep,name=warnings,proto3" json:"warnings,omitempty"`
 	// Indicates that the extension was already installed and turned on.
 	Already bool `protobuf:"varint,4,opt,name=already,proto3" json:"already,omitempty"`
@@ -521,7 +547,7 @@ var File_icebath_setup_v1_chatapps_proto protoreflect.FileDescriptor
 
 const file_icebath_setup_v1_chatapps_proto_rawDesc = "" +
 	"\n" +
-	"\x1ficebath/setup/v1/chatapps.proto\x12\x10icebath.setup.v1\"+\n" +
+	"\x1ficebath/setup/v1/chatapps.proto\x12\x10icebath.setup.v1\x1a icebath/options/v1/options.proto\"+\n" +
 	"\x0fChatAppsRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\"\xfb\x01\n" +
 	"\aChatApp\x12\x12\n" +
@@ -557,20 +583,22 @@ const file_icebath_setup_v1_chatapps_proto_rawDesc = "" +
 	"\x04apps\x18\x01 \x03(\v2\x19.icebath.setup.v1.ChatAppR\x04apps\x126\n" +
 	"\acatalog\x18\x02 \x03(\v2\x1c.icebath.setup.v1.CatalogAppR\acatalog\x12\x18\n" +
 	"\anotices\x18\x03 \x03(\tR\anotices\x12\x1c\n" +
-	"\tsignature\x18\x04 \x01(\tR\tsignature\"A\n" +
+	"\tsignature\x18\x04 \x01(\tR\tsignature\"`\n" +
 	"\x11InstallAppRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x12\n" +
-	"\x04name\x18\x02 \x01(\tR\x04name\"\x90\x01\n" +
+	"\x04name\x18\x02 \x01(\tR\x04name\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x03 \x01(\tR\trequestId\"\x90\x01\n" +
 	"\x12InstallAppResponse\x12\x1c\n" +
 	"\textension\x18\x01 \x01(\tR\textension\x12\x12\n" +
 	"\x04apps\x18\x02 \x03(\tR\x04apps\x12\x1a\n" +
 	"\bwarnings\x18\x03 \x03(\tR\bwarnings\x12\x18\n" +
 	"\aalready\x18\x04 \x01(\bR\aalready\x12\x12\n" +
-	"\x04said\x18\x05 \x01(\tR\x04said2\x88\x02\n" +
-	"\x0fChatAppsService\x12M\n" +
-	"\x04List\x12!.icebath.setup.v1.ChatAppsRequest\x1a\".icebath.setup.v1.ChatAppsResponse\x12T\n" +
-	"\aInstall\x12#.icebath.setup.v1.InstallAppRequest\x1a$.icebath.setup.v1.InstallAppResponse\x12P\n" +
-	"\x05Watch\x12!.icebath.setup.v1.ChatAppsRequest\x1a\".icebath.setup.v1.ChatAppsResponse0\x01B\xc9\x01\n" +
+	"\x04said\x18\x05 \x01(\tR\x04said2\x9f\x02\n" +
+	"\x0fChatAppsService\x12V\n" +
+	"\x04List\x12!.icebath.setup.v1.ChatAppsRequest\x1a\".icebath.setup.v1.ChatAppsResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12]\n" +
+	"\aInstall\x12#.icebath.setup.v1.InstallAppRequest\x1a$.icebath.setup.v1.InstallAppResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12U\n" +
+	"\x05Watch\x12!.icebath.setup.v1.ChatAppsRequest\x1a\".icebath.setup.v1.ChatAppsResponse\"\x03\x90\x02\x020\x01B\xc9\x01\n" +
 	"\x14com.icebath.setup.v1B\rChatappsProtoP\x01Z@github.com/nickheyer/icebath/v2/pkg/gen/icebath/setup/v1;setupv1\xa2\x02\x03ISX\xaa\x02\x10Icebath.Setup.V1\xca\x02\x10Icebath\\Setup\\V1\xe2\x02\x1cIcebath\\Setup\\V1\\GPBMetadata\xea\x02\x12Icebath::Setup::V1b\x06proto3"
 
 var (

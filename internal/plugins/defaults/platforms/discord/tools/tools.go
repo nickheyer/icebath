@@ -886,7 +886,7 @@ func (r *registrant) Tools() []tools.Def {
 			}
 		}
 		return tools.Def{Name: name, Toolset: name, Title: title, About: about, Group: "Discord", Icon: tools.IconServer, Subject: "action",
-			Risks: risks, Schema: schema(own, sight{}, chat),
+			Risks: risks, Schema: schema(own, sight{}, chat), Returns: discordReturns(),
 			// Expose only allowed actions supported by the bot's intents, adding a note if message content is restricted.
 			Dynamic: func(env *tools.Env) map[string]any {
 				if env == nil || env.Config == nil {
@@ -912,6 +912,63 @@ func (r *registrant) Tools() []tools.Def {
 		def(chatTool, "Discord", "Read messages, find members, and start threads on Discord", true),
 		def(manageTool, "Discord server", "Manage channels, roles, pins, and members on a Discord server", false),
 	}
+}
+
+// discordReturns is the shape the Discord tools' results share: a list under the noun of what was listed with its count, the server,
+// channel or member Discord returned, the channels grouped by category, or what a change did. Discord's own values keep the types
+// Discord sent them in.
+func discordReturns() map[string]any {
+	sent := func(description string) map[string]any { return map[string]any{"description": description} }
+	flag := func(description string) map[string]any { return tools.Property("boolean", description) }
+	items := func(description string) map[string]any {
+		return map[string]any{"type": "array", "items": map[string]any{"type": "object"}, "description": description}
+	}
+	return tools.Returned("", nil, map[string]any{
+		"guilds": items("Servers the bot is in, each with id, name, icon, owner and permissions."),
+		"roles": map[string]any{"type": "array", "description": "Roles of the server from highest to lowest, each with id, name, color, " +
+			"position, mentionable, managed, member_count and hoist, or for a member the IDs of its roles."},
+		"members":         items("Members found, each with user_id, username, display_name, nickname, bot and roles."),
+		"messages":        items("Messages read, each with id, content, author, timestamp, edited_timestamp, attachments, reactions and pinned."),
+		"pinned_messages": items("Pinned messages, in the shape of messages."),
+		"count":           tools.Property("integer", "Number of items listed."),
+		"channel_groups": map[string]any{"type": "array", "description": "Channels grouped by category, the ones in no category first.",
+			"items": tools.Returned("", []string{"category", "channels"}, map[string]any{
+				"category": map[string]any{"type": []any{"object", "null"}, "description": "The category, with id and name, or null."},
+				"channels": items("Its channels, each with id, name, type, position, topic and nsfw."),
+			})},
+		"total_channels":             tools.Property("integer", "Channels in all."),
+		"id":                         sent("ID of the server or channel."),
+		"name":                       sent("Its name, or the name of a thread made."),
+		"description":                sent("Description of the server."),
+		"icon":                       sent("Icon hash of the server."),
+		"owner_id":                   sent("Owner of the server."),
+		"member_count":               sent("Approximate number of members."),
+		"online_count":               sent("Approximate number of members online."),
+		"features":                   items("Features of the server."),
+		"premium_tier":               sent("Boost tier of the server."),
+		"premium_subscription_count": sent("Number of boosts."),
+		"verification_level":         sent("Verification level of the server."),
+		"type":                       tools.Property("string", "Kind of channel."),
+		"guild_id":                   sent("Server of the channel."),
+		"topic":                      sent("Topic of the channel."),
+		"nsfw":                       flag("True for an age-restricted channel."),
+		"position":                   sent("Position of the channel."),
+		"parent_id":                  sent("Category of the channel."),
+		"rate_limit_per_user":        sent("Seconds a member waits between messages."),
+		"last_message_id":            sent("Latest message of the channel."),
+		"user_id":                    sent("ID of the member."),
+		"username":                   sent("User name of the member."),
+		"display_name":               sent("Display name of the member."),
+		"nickname":                   sent("Nickname of the member on the server."),
+		"bot":                        flag("True when the member is a bot."),
+		"avatar":                     sent("Avatar hash of the member."),
+		"joined_at":                  sent("When the member joined."),
+		"premium_since":              sent("Since when the member boosts the server."),
+		"success":                    flag("True when the change was made."),
+		"message":                    tools.Property("string", "What the change did."),
+		"thread_id":                  sent("ID of the thread made."),
+		"error":                      tools.Property("string", "Why the action was not done."),
+	})
 }
 
 // Groups links the Discord tools group to the Discord settings section.

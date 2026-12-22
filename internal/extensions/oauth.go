@@ -370,9 +370,9 @@ func stateOf(e *Extension, c OAuthClient, g *grant) SignInState {
 	return out
 }
 
-// signInHint tells both ways to sign in to c: the slash command every chat can run, and the extension settings an app shows.
+// signInHint tells how to sign in to c: the slash command, from an icebath client.
 func signInHint(e *Extension, c OAuthClient) string {
-	return "Run /extensions signin " + e.Name + ":" + c.ID + ", or sign in from extension settings."
+	return "Run /extensions signin " + e.Name + ":" + c.ID + " from your icebath client."
 }
 
 // grantUsable returns g when it can be used for c, or the error that tells the user to sign in again.
@@ -584,6 +584,8 @@ func (h *Extensions) SignIn(ctx context.Context, cfg *config.Config, extension, 
 	redirect.Host = net.JoinHostPort(c.loopback(), redirect.Port())
 	verifier, challenge := credentials.PKCE(64)
 	state := strs.Random(24)
+	// The listener refuses a return or a pasted address with another sign-in's state, or none, from before the link leaves the server.
+	callback.Expect(state)
 	address, _ := url.Parse(c.AuthorizeURL)
 	query := address.Query()
 	for _, key := range slices.Sorted(maps.Keys(c.AuthorizeParams)) {

@@ -138,7 +138,9 @@ func (f *File) open() error {
 	if err != nil {
 		return err
 	}
-	at, err := os.Stat(f.path)
+	// The identity comes from the descriptor: when a rotation renames the log between the open and this look, the next write sees it and
+	// opens the fresh log. Every later write would go to the renamed file otherwise.
+	at, err := opened.Stat()
 	if err != nil {
 		opened.Close()
 		return err
@@ -184,129 +186,390 @@ func turnOver(path string, below int64, keep int) {
 	if info, err := os.Stat(path); err != nil || info.Size() <= max(below, 0) {
 		return
 	}
+	leftovers(path)
 	shift(path, keep)
 }
 
-// shift rotates path to .1 (copying and truncating if rename fails, e.g. on Windows) and deletes backups beyond keep.
+// shift rotates path by renaming it to the first backup, which a writer that opens the log by path follows, or drops it when keep is 0.
+// It rotates the log in place when the system refuses the rename.
 func shift(path string, keep int) error {
 	if keep <= 0 {
-		return os.Truncate(path, 0)
+		return drop(path)
 	}
-	older(path, keep)
-	if os.Rename(path, numbered(path, 1)) == nil {
+	older := up(path, keep)
+	if fsx.RenameFresh(path, numbered(path, 1)) == nil {
+		older.kept()
 		return nil
 	}
-	return copyOut(path, numbered(path, 1))
+	older.back()
+	return copyOut(path, keep)
 }
 
-// older shifts existing backup files up by one index and deletes the oldest beyond keep.
-func older(path string, keep int) {
-	os.Remove(numbered(path, keep))
-	for i := keep - 1; i >= 1; i-- {
-		if fsx.Lexists(numbered(path, i)) {
-			os.Rename(numbered(path, i), numbered(path, i+1))
-		}
+// drop removes the log at path for a rotation with keep at 0, so the next write starts a fresh file and never continues a line the old
+// file left unfinished. The log moves to a temporary name first, which frees path at once even where a process still has the old file
+// open, and it is emptied in place when the system refuses the move.
+func drop(path string) error {
+	spare, err := temporary(path)
+	if err != nil {
+		return copyOut(path, 0)
 	}
+	spare.Close()
+	if err := os.Rename(path, spare.Name()); err != nil {
+		os.Remove(spare.Name())
+		return copyOut(path, 0)
+	}
+	// A file a process still holds open on Windows goes once that process closes it, or at the next rotation through leftovers.
+	os.Remove(spare.Name())
+	return nil
 }
 
-// copyOut rotates a log file that cannot be renamed directly (because a process keeps an open descriptor or the
-// OS refuses the rename) by copying its bytes to an owner-only temporary sibling, renaming it to the target path,
-// and draining the copied prefix from path in place.
-func copyOut(path, to string) error {
-	in, err := os.OpenFile(path, os.O_RDWR, 0)
-	if err != nil {
-		return err
-	}
-	defer in.Close()
-	out, err := os.CreateTemp(filepath.Dir(to), "."+filepath.Base(to)+".*.tmp")
-	if err != nil {
-		return err
-	}
-	tmp := out.Name()
-	defer os.Remove(tmp)
-	// The copy is this account's alone before the first line is in it: on Windows a new file takes the access list of its folder.
-	if err := fsx.Restrict(out, 0o600); err != nil {
-		out.Close()
-		return err
-	}
-	copied, err := io.Copy(out, in)
-	if err != nil {
-		out.Close()
-		return err
-	}
-	_ = out.Chmod(0o600)
-	if err := out.Close(); err != nil {
-		return err
-	}
-	// Renaming the rotated copy into place before modifying the live log keeps it intact on rename failure.
-	// Retries tolerate brief locks by other processes, and bytes written during the rename are copied afterward in drain.
-	if err := fsx.Retry(func() error { return os.Rename(tmp, to) }); err != nil {
-		return err
-	}
-	Adopt(to)
-	return drain(in, to, copied)
+// temporary makes a new file beside path, under a name leftovers recognizes, for a rotation of path to fill or to rename a backup onto.
+func temporary(path string) (*os.File, error) {
+	return os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".*.tmp")
 }
 
-// collapseRange removes leading whole blocks from a log file (overridden in tests).
-var collapseRange = collapse
-
-// drain completes a copy-out rotation. in is the live log and to already contains its initial copied bytes.
-// It keeps appending newly written bytes until the log size stabilizes across two checks, then removes the
-// copied prefix from in.
-//
-// Where block collapsing is supported (collapse), only whole blocks before copied are removed so concurrent
-// trailing writes stay untouched. The remaining partial block appears in both files: to keeps bytes through the
-// newline crossing the cut, and the leading partial line left in in is blanked so neither file contains split or
-// duplicate lines. Elsewhere, in is truncated to zero after copying finishes, minimizing the race window.
-func drain(in *os.File, to string, copied int64) error {
-	out, err := os.OpenFile(to, os.O_WRONLY|os.O_APPEND, 0)
+// leftovers removes the files a rotation of path that was cut short left beside it under the names temporary gives.
+func leftovers(path string) {
+	dir, prefix := filepath.Dir(path), "."+filepath.Base(path)+"."
+	entries, err := os.ReadDir(dir)
 	if err != nil {
-		return err
+		return
 	}
-	defer out.Close()
-	for calm := 0; calm < 2; {
-		info, err := in.Stat()
-		switch {
-		case err != nil:
-			return err
-		case info.Size() < copied:
-			// Another process truncated the log concurrently, so its current contents are newer than the copy.
-			return nil
-		case info.Size() == copied:
-			calm++
+	for _, entry := range entries {
+		middle, ok := strings.CutPrefix(entry.Name(), prefix)
+		if !ok {
 			continue
 		}
-		more, err := io.Copy(out, io.NewSectionReader(in, copied, info.Size()-copied))
-		copied += more
+		// os.CreateTemp fills the star with digits only. A log named app.log.x keeps its temporary files when path is app.log.
+		if middle, ok = strings.CutSuffix(middle, ".tmp"); ok && middle != "" && strings.Trim(middle, "0123456789") == "" {
+			os.Remove(filepath.Join(dir, entry.Name()))
+		}
+	}
+}
+
+// shifted is one step up for every numbered backup, which makes room for a new first backup. A rotation keeps it once the new backup
+// is in place, or takes it back.
+type shifted struct {
+	path string
+	keep int
+	// Backup indexes that moved up one, in the order they moved.
+	moved []int
+	// Backup at keep, moved to a temporary path until the move is kept, "" when there was none.
+	aside string
+}
+
+// up moves the backups of path up one index, the backup at keep aside under a temporary name. It stops at a backup that does not move,
+// since none below it can move then, and never moves a backup onto another.
+func up(path string, keep int) *shifted {
+	s := &shifted{path: path, keep: keep}
+	if last := numbered(path, keep); fsx.Lexists(last) {
+		spare, err := temporary(path)
+		if err != nil {
+			return s
+		}
+		spare.Close()
+		if err := os.Rename(last, spare.Name()); err != nil {
+			os.Remove(spare.Name())
+			return s
+		}
+		s.aside = spare.Name()
+	}
+	for i := keep - 1; i >= 1; i-- {
+		if !fsx.Lexists(numbered(path, i)) {
+			continue
+		}
+		if fsx.RenameFresh(numbered(path, i), numbered(path, i+1)) != nil {
+			break
+		}
+		s.moved = append(s.moved, i)
+	}
+	return s
+}
+
+// kept removes the backup that fell beyond keep, and the backups a larger keep left beyond it.
+func (s *shifted) kept() {
+	if s.aside != "" {
+		os.Remove(s.aside)
+	}
+	for i := s.keep + 1; fsx.Lexists(numbered(s.path, i)); i++ {
+		os.Remove(numbered(s.path, i))
+	}
+}
+
+// back moves the backups down one index again and renames the oldest back to keep.
+func (s *shifted) back() {
+	for _, i := range slices.Backward(s.moved) {
+		fsx.RenameFresh(numbered(s.path, i+1), numbered(s.path, i))
+	}
+	if s.aside != "" {
+		fsx.RenameFresh(s.aside, numbered(s.path, s.keep))
+	}
+}
+
+// copyOut rotates the log at path in place, for processes that write it through a descriptor they keep open: the whole lines at its
+// start move into a new first backup (nowhere when keep is 0) and leave the log, and every descriptor on the log stays valid. A line
+// still being written stays in the log, so no line is ever split between two files. The backup is in place before the log changes. A
+// rotation that fails before the log changes, or never finds a moment to empty the log, is taken back: the log and its backups stay
+// unchanged.
+func copyOut(path string, keep int) error {
+	r, err := take(path, keep)
+	if err != nil || r == nil {
+		return err
+	}
+	defer r.close()
+	if err := r.publish(); err != nil {
+		r.back()
+		return err
+	}
+	cut, err := r.blocks()
+	if !cut && err == nil {
+		cut, err = r.rest()
+	}
+	if cut {
+		r.done()
+	} else {
+		r.back()
+	}
+	return err
+}
+
+// restMost is how long an in-place rotation waits for a line being written to end before it leaves the log for a later rotation. The
+// wait only decides how soon a log rotates, never whether a line stays whole, and it stays short because a server rotates its logs
+// on the goroutine that also flushes its log records.
+const restMost = 250 * time.Millisecond
+
+// rotation is an in-place rotation in progress. It copies the whole lines at the start of a log into a backup, which then becomes the
+// first backup, and removes them from the log.
+type rotation struct {
+	path string
+	keep int
+	// Live log, open for reading and writing.
+	in *os.File
+	// Backup file and its temporary name, nil and "" when keep is 0. After publish, out is the first numbered backup, open for appending.
+	out *os.File
+	tmp string
+	// Bytes at the start of in already copied into the backup. They end at a line end, or where a run too long for one line was cut.
+	moved int64
+	// Backups moved up one index for this one, and whether this one is in place as the first backup.
+	older     *shifted
+	published bool
+}
+
+// take opens the log at path for an in-place rotation and copies the whole lines at its start into a new backup beside it (none when
+// keep is 0). It returns nil while the log is a single line still being written.
+func take(path string, keep int) (*rotation, error) {
+	in, err := os.OpenFile(path, os.O_RDWR, 0)
+	if err != nil {
+		return nil, err
+	}
+	info, err := in.Stat()
+	if err != nil {
+		in.Close()
+		return nil, err
+	}
+	end, added, err := ends(in, 0, info.Size())
+	if err != nil || end == 0 {
+		in.Close()
+		return nil, err
+	}
+	r := &rotation{path: path, keep: keep, in: in}
+	if keep > 0 {
+		out, err := temporary(path)
+		if err != nil {
+			in.Close()
+			return nil, err
+		}
+		r.out, r.tmp = out, out.Name()
+		// The copy is this account's alone before the first line is in it: on Windows a new file takes the access list of its folder.
+		if err := fsx.Restrict(out, 0o600); err != nil {
+			r.close()
+			return nil, err
+		}
+	}
+	if err := r.more(end, added); err != nil {
+		r.close()
+		return nil, err
+	}
+	return r, nil
+}
+
+// ends returns the offset just past the last line end among the bytes of f between start and stop, or start if the bytes lack a line
+// end. A run of lineMost bytes or more after the last line end counts as one line: it ends at stop, or before an unfinished UTF-8
+// character there, and added is true so the backup adds a line end after it.
+func ends(f *os.File, start, stop int64) (end int64, added bool, err error) {
+	span := min(stop-start, lineMost)
+	if span <= 0 {
+		return start, false, nil
+	}
+	last := make([]byte, span)
+	if _, err := f.ReadAt(last, stop-span); err != nil {
+		return start, false, err
+	}
+	if at := bytes.LastIndexByte(last, '\n'); at >= 0 {
+		return stop - span + int64(at) + 1, false, nil
+	}
+	if span < lineMost {
+		return start, false, nil
+	}
+	return stop - span + int64(utf8SafeCut(last)), true, nil
+}
+
+// more copies the bytes of the live log between moved and end into the backup, followed by a line end when added is true.
+func (r *rotation) more(end int64, added bool) error {
+	if r.out != nil {
+		copied, err := io.Copy(r.out, io.NewSectionReader(r.in, r.moved, end-r.moved))
+		if err == nil && copied < end-r.moved {
+			// The log shrank under the copy, so the backup misses bytes the rotation would remove.
+			err = io.ErrUnexpectedEOF
+		}
 		if err != nil {
 			return err
 		}
-		calm = 0
+		if added {
+			if _, err := r.out.Write([]byte{'\n'}); err != nil {
+				return err
+			}
+		}
 	}
-	cut := collapseRange(in, copied)
-	if cut <= 0 {
-		return in.Truncate(0)
-	}
-	// After collapsing cut bytes, offsets [0, copied-cut) in in duplicate [cut, copied) in out.
-	twice := make([]byte, copied-cut)
-	if _, err := io.ReadFull(io.NewSectionReader(in, 0, copied-cut), twice); err != nil {
-		return err
-	}
-	end := bytes.IndexByte(twice, '\n')
-	if end < 0 {
-		// The boundary line has not ended yet, so trim out back to cut and leave the whole line in in.
-		return out.Truncate(cut)
-	}
-	if err := out.Truncate(cut + int64(end) + 1); err != nil {
-		return err
-	}
-	if end == 0 {
+	r.moved = end
+	return nil
+}
+
+// publish makes the backup the first numbered backup of the log, the others moved up one index.
+func (r *rotation) publish() error {
+	if r.out == nil {
 		return nil
 	}
-	blank := bytes.Repeat([]byte{' '}, end+1)
-	blank[end] = '\n'
-	_, err = in.WriteAt(blank, 0)
+	_ = r.out.Chmod(0o600)
+	err := r.out.Close()
+	r.out = nil
+	if err != nil {
+		return err
+	}
+	r.older = up(r.path, r.keep)
+	first := numbered(r.path, 1)
+	// Retries outlast the brief locks other processes take, such as a virus scanner on Windows.
+	if err := fsx.Retry(func() error { return fsx.RenameFresh(r.tmp, first) }); err != nil {
+		return err
+	}
+	r.published = true
+	Adopt(first)
+	out, err := openAppend(first)
+	if err != nil {
+		return err
+	}
+	r.out = out
+	return nil
+}
+
+// blocks removes the moved bytes from the start of the live log where the file system can collapse a range of a file: whole blocks go
+// in one step that keeps every byte a writer appends meanwhile, and the moved bytes that stay become one blank line. It reports whether
+// the log changed.
+func (r *rotation) blocks() (bool, error) {
+	info, err := r.in.Stat()
+	if err != nil {
+		return false, err
+	}
+	if info.Size() < r.moved {
+		// Something else emptied the log, so the lines in the backup are in no other file.
+		return true, nil
+	}
+	cut := collapse(r.in, min(r.moved, info.Size()-1))
+	if cut <= 0 {
+		return false, nil
+	}
+	return true, blank(r.in, r.moved-cut)
+}
+
+// blank turns the first n bytes of f, bytes a rotation already moved out of it, into one line of spaces.
+func blank(f *os.File, n int64) error {
+	if n <= 0 {
+		return nil
+	}
+	line := bytes.Repeat([]byte{' '}, int(n))
+	line[n-1] = '\n'
+	_, err := f.WriteAt(line, 0)
 	return err
+}
+
+// rest empties the live log once the backup has every byte in it and its last line has ended. Whole lines written meanwhile join the
+// backup first, and rest waits up to restMost for a line still being written to end. Emptying the log right after a look that finds
+// it ending where the backup ends keeps every line whole, since the system finishes a write it has begun before it empties the file. A
+// write that lands between that look and the emptying is lost: only a collapse removes the start of a file a writer appends to without
+// that gap. It reports whether the log changed.
+func (r *rotation) rest() (bool, error) {
+	until := time.Now().Add(restMost)
+	pause := time.Millisecond
+	for time.Now().Before(until) {
+		info, err := r.in.Stat()
+		if err != nil {
+			return false, err
+		}
+		switch size := info.Size(); {
+		case size < r.moved:
+			// Something else emptied the log, so the lines in the backup are in no other file.
+			return true, nil
+		case size == r.moved:
+			if err := r.in.Truncate(0); err != nil {
+				return false, err
+			}
+			return true, nil
+		default:
+			end, added, err := ends(r.in, r.moved, size)
+			if err != nil {
+				return false, err
+			}
+			if end > r.moved {
+				if err := r.more(end, added); err != nil {
+					return false, err
+				}
+				pause = time.Millisecond
+				continue
+			}
+		}
+		time.Sleep(pause)
+		pause = min(pause*2, 50*time.Millisecond)
+	}
+	return false, nil
+}
+
+// done keeps the rotation once the live log changed.
+func (r *rotation) done() {
+	if r.older != nil {
+		r.older.kept()
+		r.older = nil
+	}
+}
+
+// back takes the rotation back while the live log is unchanged: the backup leaves the numbered backups and the others move down again.
+func (r *rotation) back() {
+	if r.out != nil {
+		r.out.Close()
+		r.out = nil
+	}
+	if r.published {
+		first := numbered(r.path, 1)
+		if fsx.RenameFresh(first, r.tmp) != nil {
+			os.Remove(first)
+		}
+		r.published = false
+	}
+	if r.older != nil {
+		r.older.back()
+		r.older = nil
+	}
+}
+
+// close closes the files the rotation opened and removes a backup that publish did not put in place.
+func (r *rotation) close() {
+	if r.out != nil {
+		r.out.Close()
+		r.out = nil
+	}
+	if r.tmp != "" && !r.published {
+		os.Remove(r.tmp)
+	}
+	r.in.Close()
 }
 
 // folders creates missing directories between root and dir with 0700 permissions and adopts ownership.
@@ -337,9 +600,13 @@ func folders(dir, root string) error {
 
 // Trim rotates the log at path once it has grown past size, keeping keep older files. heldOpen says how the log is written.
 //
-// Logs written through File or Note reopen by path as needed, so plain rename rotation works without losing writes:
-// in-flight writes finish in the renamed file and subsequent writes open a fresh log. Logs kept open via a persistent
-// descriptor (such as Go runtime crash output or child process stdout/stderr) must be rotated in place via copyOut.
+// A log written through File or Note is opened by path for its writes, so it rotates by rename: a write in progress finishes in the
+// renamed file and the next write opens a fresh log. A log a process writes through a descriptor it keeps open (the Go runtime's crash
+// output, the output of a child process) rotates in place so that descriptor stays valid, and every line stays whole: the lines at the
+// start of the log that have ended move into the backup and leave the log, and a line still being written stays in the log. Where the
+// file system can collapse a range of a file (ext4, XFS and F2FS on Linux) they leave in one step that keeps every byte the writer adds
+// meanwhile. On other file systems the log is emptied once the backup has every byte in it and its last line has ended. A line counts
+// as ended after 64 KiB even without a line end.
 func Trim(path string, size int64, keep int, heldOpen bool) error {
 	info, err := os.Stat(path)
 	if err != nil || size <= 0 || info.Size() <= size {
@@ -354,14 +621,11 @@ func Trim(path string, size int64, keep int, heldOpen bool) error {
 	if info, err := os.Stat(path); err != nil || info.Size() <= size {
 		return nil
 	}
+	leftovers(path)
 	if !heldOpen {
 		return shift(path, keep)
 	}
-	if keep <= 0 {
-		return os.Truncate(path, 0)
-	}
-	older(path, keep)
-	return copyOut(path, numbered(path, 1))
+	return copyOut(path, keep)
 }
 
 // Capture rotates any existing log at path and opens it for append for a child process.

@@ -620,8 +620,8 @@ func TestHardlineCommandsAreRefusedWhateverTheMode(t *testing.T) {
 		if v := a.Preconfirmed(ctx, Context{Config: cfg}, command, "", false); v.Refusal == nil || v.Refusal.Outcome != "hardline" {
 			t.Errorf("Preconfirmed(%q) gave %+v", command, v)
 		}
-		if e := a.Evaluate(cfg, "yolo", command, "local", false); e.Verdict != Hardline || e.Code != 3 {
-			t.Errorf("Evaluate(%q) = %s, code %d", command, e.Verdict, e.Code)
+		if e := a.Evaluate(cfg, "yolo", command, "local", false); e.Verdict != Hardline {
+			t.Errorf("Evaluate(%q) = %s by %q", command, e.Verdict, e.Rule)
 		}
 	}
 	r := a.reader(cfg)
@@ -692,8 +692,8 @@ func TestShellGrammarHardlinesAreReadByTheHardlineRules(t *testing.T) {
 		if v := a.Preconfirmed(ctx, Context{Config: cfg}, command, "", false); v.Refusal == nil || v.Refusal.Outcome != "hardline" {
 			t.Errorf("Preconfirmed(%q) gave %+v", command, v)
 		}
-		if e := a.Evaluate(cfg, "yolo", command, "local", false); e.Verdict != Hardline || e.Code != 3 {
-			t.Errorf("Evaluate(%q) = %s, code %d", command, e.Verdict, e.Code)
+		if e := a.Evaluate(cfg, "yolo", command, "local", false); e.Verdict != Hardline {
+			t.Errorf("Evaluate(%q) = %s by %q", command, e.Verdict, e.Rule)
 		}
 	}
 }

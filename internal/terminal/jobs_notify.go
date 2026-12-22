@@ -17,8 +17,8 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/hooks"
 	terminalconfig "github.com/nickheyer/icebath/v2/internal/terminal/config"
 	"github.com/nickheyer/icebath/v2/internal/tools"
+	"github.com/nickheyer/icebath/v2/pkg/safetext"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
-	"github.com/nickheyer/icebath/v2/pkg/term"
 )
 
 const (
@@ -385,7 +385,7 @@ func completionStatus(reason, source, exit string) string {
 // completionText formats the model-facing completion notice for j.
 func (r *Jobs) completionText(j *Job) string {
 	j.mu.Lock()
-	full, limit := term.StripANSI(j.output), cmp.Or(j.completionChars, completionChars)
+	full, limit := safetext.StripANSI(j.output), cmp.Or(j.completionChars, completionChars)
 	reason, source, code, attribution := j.reason, j.source, j.code, j.attributionLocked()
 	j.mu.Unlock()
 	full = r.Transform(context.Background(), j.Config, j, full, j.Command, code, j.Call)
@@ -514,7 +514,7 @@ func (r *Jobs) beat(j *Job, now time.Time) {
 	if n := utf8.RuneCountInString(output); n > heartbeatChars {
 		omitted, output = n-heartbeatChars, strs.Tail(output, heartbeatChars)
 	}
-	output = r.Transform(context.Background(), j.Config, j, term.StripANSI(output), j.Command, nil, j.Call)
+	output = r.Transform(context.Background(), j.Config, j, safetext.StripANSI(output), j.Command, nil, j.Call)
 	command := RedactCommand(j.Config, j.Command, false)
 	beat := tools.Beat{Process: j.ID, Command: command, Seq: seq, Interval: interval, Elapsed: now.Sub(j.StartedAt),
 		Output: Redact(j.Config, output, j.Command, false), Omitted: omitted, Attribution: attribution}
@@ -585,7 +585,7 @@ func (r *Jobs) matchPatterns(j *Job, text string) {
 	j.mu.Unlock()
 	if r.admit(j, now) {
 		// Truncate to the model context budget (20 lines, 2000 chars) and note truncation.
-		output := r.Transform(context.Background(), j.Config, j, term.StripANSI(strings.Join(lines[:min(len(lines), 20)], "\n")), j.Command, nil, j.Call)
+		output := r.Transform(context.Background(), j.Config, j, safetext.StripANSI(strings.Join(lines[:min(len(lines), 20)], "\n")), j.Command, nil, j.Call)
 		output = Redact(j.Config, output, j.Command, false)
 		if utf8.RuneCountInString(output) > 2000 || len(lines) > 20 {
 			output = strs.Head(output, 2000) + "\n...(truncated)"

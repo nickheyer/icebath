@@ -49,7 +49,7 @@ const (
 )
 
 const (
-	// Summary header prefix and unchanged-screen marker parsed by ReadSummary.
+	// Prefix of the header line a capture summary starts with, and the note it carries when the screen did not change.
 	captureLead   = "capture mode="
 	unchangedNote = "screen unchanged since the previous capture"
 )
@@ -57,59 +57,6 @@ const (
 // lazyRegexp returns an accessor that compiles expr on first use and returns the same regexp on every call.
 func lazyRegexp(expr string) func() *regexp.Regexp {
 	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(expr) })
-}
-
-// Patterns matching capture summary lines for ReadSummary.
-var (
-	summaryHead    = lazyRegexp(`^` + captureLead + `(\S*) (\d+)x(\d+)(?: app=(.*?))?(?: window='(.*)')?$`)
-	summaryCount   = lazyRegexp(`^([\d,]+) interactable elements?:$`)
-	summaryElement = lazyRegexp(`^  #(\d+) (.*?) '(.*)' @ `)
-)
-
-// Screen summarizes a captured window, its dimensions, element list, and unchanged status.
-type Screen struct {
-	Mode      string    `json:"mode"`
-	App       string    `json:"app"`
-	Title     string    `json:"window_title"`
-	Width     int       `json:"width"`
-	Height    int       `json:"height"`
-	Total     int       `json:"total_elements"`
-	Elements  []Control `json:"elements"`
-	Unchanged bool      `json:"screen_unchanged"`
-}
-
-// Control summarizes an interactable element from a capture.
-type Control struct {
-	Index int    `json:"index"`
-	Role  string `json:"role"`
-	Label string `json:"label"`
-}
-
-// ReadSummary parses a Screen summary from capture text output, returning false if not present.
-func ReadSummary(text string) (Screen, bool) {
-	var s Screen
-	found := false
-	head, count, element := summaryHead(), summaryCount(), summaryElement()
-	for line := range strings.SplitSeq(text, "\n") {
-		if !found {
-			if m := head.FindStringSubmatch(line); m != nil {
-				found = true
-				s.Mode, s.App, s.Title = m[1], m[4], m[5]
-				s.Width, _ = strconv.Atoi(m[2])
-				s.Height, _ = strconv.Atoi(m[3])
-			}
-			continue
-		}
-		if m := count.FindStringSubmatch(line); m != nil {
-			s.Total, _ = strconv.Atoi(strings.ReplaceAll(m[1], ",", ""))
-		} else if m := element.FindStringSubmatch(line); m != nil {
-			index, _ := strconv.Atoi(m[1])
-			s.Elements = append(s.Elements, Control{Index: index, Role: m[2], Label: m[3]})
-		} else if strings.HasPrefix(line, "  ("+unchangedNote) {
-			s.Unchanged = true
-		}
-	}
-	return s, found
 }
 
 const visionPrompt = "Describe what is visible in this desktop application screenshot in concise but specific terms. Mention the app name and window " +

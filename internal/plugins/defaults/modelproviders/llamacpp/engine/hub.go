@@ -687,6 +687,8 @@ func (e *Engine) sketch(ctx context.Context, cfg *config.Config, f remoteFile) (
 	joined.Path = f.Paths[0]
 	s := sketchOf(joined, f.Size)
 	keepHeaders(cfg, func(c *headerCache) { c.Sketches[f.key()] = s })
+	// Catalog fits read the kept sketches, so a build read for the first time sharpens the fit of its model.
+	e.restock()
 	return s, nil
 }
 

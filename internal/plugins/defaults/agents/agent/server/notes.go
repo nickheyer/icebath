@@ -16,7 +16,7 @@ import (
 // carries on from runs as its turn even then, since a viewer going away (a laptop asleep, a dropped connection) is not the user ending
 // the work: a background process's exit whatever its exit code, and a delegation the agent dispatched to carry on with. A failed
 // delegation wakes the session too, but at most unattendedWakes times in a row while nobody watches, so a parent that dispatches into
-// the same failure again cannot wake itself forever; past the limit its failures are notes until someone watches or the user sends
+// the same failure again cannot wake itself forever. Past the limit its failures are notes until someone watches or the user sends
 // something. A session the user closed keeps every result as a note. Chat sessions get every result as a turn, which is how it reaches
 // the chat, unless the chat moved past the session (detached.go), and so does a local session a chat follows.
 

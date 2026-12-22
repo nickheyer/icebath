@@ -285,10 +285,10 @@ func (b *builtin) boxedEntries(ctx context.Context, ask references.Ask, prefix, 
 	slices.Sort(names)
 	var out []references.Offer
 	for _, name := range dirs {
-		out = append(out, references.Offer{Text: "@" + prefix + ":" + written(dir+name+"/"), Display: name + "/", Meta: "folder"})
+		out = append(out, references.Offer{Text: references.Written("@"+prefix+":", dir+name+"/"), Display: name + "/", Meta: "folder"})
 	}
 	for _, name := range names {
-		out = append(out, references.Offer{Text: "@" + prefix + ":" + written(dir+name), Display: name, Meta: "in the sandbox"})
+		out = append(out, references.Offer{Text: references.Written("@"+prefix+":", dir+name), Display: name, Meta: "in the sandbox"})
 	}
 	return out[:min(len(out), limit)]
 }

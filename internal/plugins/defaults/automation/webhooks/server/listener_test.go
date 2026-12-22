@@ -153,7 +153,7 @@ func TestForwardNeverFollowsARedirect(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// GitLab sends the secret in X-Gitlab-Token; other senders sign the body or send credentials.
+	// GitLab sends the secret in X-Gitlab-Token, while other senders sign the body or send credentials.
 	header := http.Header{}
 	header.Set("Content-Type", "application/json")
 	header.Set("X-Gitlab-Token", "secret-a")

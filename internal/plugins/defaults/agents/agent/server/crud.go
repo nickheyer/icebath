@@ -367,7 +367,8 @@ func (s *service) SavePersonality(ctx context.Context, request *agentv1.SavePers
 	}, nil
 }
 
-// RemovePersonality deletes a custom personality and clears the profile default if it no longer resolves.
+// RemovePersonality deletes a custom personality. The profile personality setting goes back to empty when it named the deleted
+// personality directly, and stays as written when it reads the personality from a variable, which the user changes in the keys file.
 func (s *service) RemovePersonality(ctx context.Context, request *agentv1.RemovePersonalityRequest) (*agentv1.RemovePersonalityResponse, error) {
 	settings, err := server.Profile(ctx, s.agent.config, request.GetProfile())
 	if err != nil {
@@ -389,7 +390,10 @@ func (s *service) RemovePersonality(ctx context.Context, request *agentv1.Remove
 	if err := settings.Change(key, nil); err != nil {
 		return nil, crudError(err)
 	}
-	if active := strings.TrimSpace(settings.GetString(agentconfig.Personality)); active != "" {
+	// A setting that reads the personality from a variable stays as written, and new sessions start without a personality until the
+	// variable points at a personality that exists.
+	written, _ := settings.Written(agentconfig.Personality).(string)
+	if active := strings.TrimSpace(settings.GetString(agentconfig.Personality)); active != "" && !config.Referencing(written) {
 		if _, ok := agentprompt.Find(settings, active); !ok && settings.Lock(agentconfig.Personality) == nil {
 			_ = settings.Change(agentconfig.Personality, "")
 		}

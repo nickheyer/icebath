@@ -20,8 +20,8 @@ const (
 	// guestFileTTL is how long idle guest files are retained.
 	guestFileTTL = 24 * time.Hour
 	// Per-seat and store-wide storage caps for guest files.
-	maxGuestScopeBytes = maxUploadBytes
-	maxGuestScopeFiles = maxUploads
+	maxGuestScopeBytes = MaxUploadBytes
+	maxGuestScopeFiles = MaxUploads
 	maxGuestBytes      = maxStoreFileBytes / 2
 	// MaxGuestChunk caps inbound upload chunk size; GuestChunk is the outbound read chunk size.
 	MaxGuestChunk = 4 << 20

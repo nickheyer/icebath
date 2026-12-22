@@ -6,7 +6,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 )
 
-// Settings returns LM Studio's per-provider settings shown on its provider page.
+// Settings returns LM Studio's per-provider settings.
 func Settings() []config.Setting {
 	return []config.Setting{
 		{Key: Load, Title: "Load models", About: "When to load models into memory.", Default: Ahead,

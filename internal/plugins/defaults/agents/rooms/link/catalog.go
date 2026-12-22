@@ -113,9 +113,9 @@ type Catalog struct {
 	Digest   string `json:"digest"`
 }
 
-// Reasons a catalog omits a profile URL.
+// Codes for a catalog without a profile URL.
 const (
-	// NoAddress indicates no public URL is configured.
+	// NoAddress means that the public URL is unset.
 	NoAddress = "not_configured"
 	// BadAddress indicates the configured public URL cannot be used by remote instances.
 	BadAddress = "invalid_configuration"
@@ -164,16 +164,34 @@ func (c Catalog) Check() error {
 	return nil
 }
 
-// Unreachable returns a user-facing explanation when the catalog has no usable address.
+// Advice says which local setting to change so rooms on other icebaths can seat the profile in the catalog. It returns "" when nothing
+// needs to change.
+func (c Catalog) Advice() string {
+	switch {
+	case c.URL != "":
+		return ""
+	case c.Reason == NoApprovals:
+		return "Profile " + c.Policy.Profile + " runs commands without approval, so rooms on other icebaths cannot seat it. " +
+			"Turn approvals back on with /settings " + approvalsconfig.Mode + "."
+	case c.Reason == BadAddress:
+		return "Other icebaths cannot use the public address set here. It must use https, or http on loopback. Change it with /settings " +
+			serverconfig.PublicURL + "."
+	}
+	return "Other icebaths cannot add your profiles until a public address is set with /settings " + serverconfig.PublicURL + "."
+}
+
+// Unreachable returns a user-facing explanation when the catalog from another icebath has no usable address.
 func (c Catalog) Unreachable() string {
 	switch c.Reason {
 	case NoApprovals:
 		return "Profile " + c.Policy.Profile + " runs commands without approval, so it cannot join rooms on other icebaths. " +
-			"Enable approvals on that instance."
+			"Turn approvals on there with /settings " + approvalsconfig.Mode + "."
 	case BadAddress:
-		return "That icebath public address cannot be used by other instances. It must use https, or http on loopback."
+		return "Other icebaths cannot use that icebath's public address. It must use https, or http on loopback. Change it there " +
+			"with /settings " + serverconfig.PublicURL + "."
 	}
-	return "That icebath does not have a public address configured, so other instances cannot reach its profiles. Set Public address in /settings server there."
+	return "That icebath has no public address, so other icebaths cannot reach its profiles. Set a public address there with " +
+		"/settings " + serverconfig.PublicURL + "."
 }
 
 // Address validates raw as a remote server URL and returns the trimmed URL and security mode ("tls" or "loopback").

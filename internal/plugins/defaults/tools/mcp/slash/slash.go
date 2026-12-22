@@ -9,12 +9,15 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	mcpconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/mcp/config"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/mcp/connections"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/mcp/events"
+	mcpserver "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/mcp/server"
 	mcptools "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/mcp/tools"
+	"github.com/nickheyer/icebath/v2/internal/profile"
+	"github.com/nickheyer/icebath/v2/internal/server"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 	"github.com/nickheyer/icebath/v2/internal/slash"
 	"github.com/nickheyer/icebath/v2/internal/slash/views"
-	"github.com/nickheyer/icebath/v2/internal/status"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
@@ -22,20 +25,50 @@ type commands struct {
 	config   *config.Config
 	manager  *mcptools.Manager
 	sessions *sessions.Registry
-	// told is the plugin's own status, which /mcp and /connections answer with for a client that has no view of them.
-	told status.Registrant
+	// What McpService does that /mcp does too.
+	verbs *mcpserver.Verbs
 }
 
-func Register(registry *slash.Registry, cfg *config.Config, manager *mcptools.Manager, stores *sessions.Registry, told status.Registrant) {
-	registry.Register(commands{config: cfg, manager: manager, sessions: stores, told: told})
+func Register(registry *slash.Registry, cfg *config.Config, manager *mcptools.Manager, stores *sessions.Registry, verbs *mcpserver.Verbs) {
+	registry.Register(commands{config: cfg, manager: manager, sessions: stores, verbs: verbs})
 }
 
 func (c commands) Commands(*config.Config) []slash.Command {
 	return []slash.Command{{Name: "reload-mcp", Aliases: []string{"reload_mcp"}, Usage: "[now]", Help: "Reconnect this session's MCP servers", Run: c.reload},
 		{Name: "mcp-events", UiAction: slash.OpenView("mcp-events"), Usage: eventsUsage, Help: "List MCP server event subscriptions, or pause, resume, remove, or forget them", Run: c.events},
-		{Name: "mcp-servers", Usage: serversUsage, Help: "List MCP servers, show or test one, turn one on or off, or sign in or out", Run: c.servers},
-		views.Status("mcp", "[@profile] [add|<server>]", "Add MCP servers and choose their tools", "This profile has no MCP server.", c.told),
-		views.Status("connections", "[@profile]", "See which MCP servers are connected", "This profile has no MCP server.", c.told)}
+		{Name: "mcp", Aliases: []string{"mcp-servers"}, UiAction: slash.OpenView("mcp"), Sessionless: true, Usage: serversUsage,
+			Help: "List, add, change, test and sign in to MCP servers, and serve MCP to other programs", Run: c.servers, Who: []slash.Who{
+				// A chat app may list, show and test servers, but only an icebath client turns servers on or off, adds, changes or
+				// removes them, signs in or out, sets a value or serves MCP, and what lowers a protection holds the caller as McpService does.
+				{Verbs: []string{"on", "sign-in", "sign-in-all", "add", "install", "connect", "value * *", "tools * ... on", "serve on"},
+					Callers: slash.Clients, Grant: server.CanLower, Because: changing},
+				{Verbs: []string{"off", "sign-out", "sign-out-all", "remove", "tools * *", "serve *"}, Callers: slash.Clients,
+					Because: changing},
+			}},
+		{Name: "connections", UiAction: slash.OpenView("connections"), ReadOnly: true, Usage: "",
+			Help: "See what the MCP connection prompt of this session waits for", Run: c.connections}}
+}
+
+// profileOf returns the configuration a command acts on: the profile an "@profile" prefix of the argument names when the connection
+// may reach it, else the profile of the call, and the argument after the prefix.
+func (c commands) profileOf(ctx context.Context, call *slash.Call) (*config.Config, string, error) {
+	cfg := call.Config
+	if cfg == nil {
+		found, err := c.sessions.Profile(ctx, c.config, call.SessionID)
+		if err != nil {
+			return nil, "", err
+		}
+		cfg = found
+	}
+	named, rest := profile.Split(call.Argument)
+	if named == "" {
+		return cfg, strings.TrimSpace(call.Argument), nil
+	}
+	reached, err := views.Profile(ctx, cfg, named)
+	if err != nil {
+		return nil, "", err
+	}
+	return reached, strings.TrimSpace(rest), nil
 }
 
 // Usage syntax for /mcp-events.
@@ -104,8 +137,7 @@ func (c commands) events(ctx context.Context, call *slash.Call) (string, error) 
 	}
 	grant := lone[n-len(subs)-1]
 	if words[0] != "forget" {
-		return "", fmt.Errorf("Entry %d is a permanent approval with no active subscription; use /mcp-events forget %d to revoke it.",
-			n, n)
+		return "", fmt.Errorf("Entry %d is a permanent approval with no active subscription. Revoke it with /mcp-events forget %d.", n, n)
 	}
 	return c.manager.Revoke(ctx, cfg, grant.Server, grant.Event)
 }
@@ -120,7 +152,7 @@ func (c commands) reload(ctx context.Context, call *slash.Call) (string, error) 
 	if argument != "" && argument != "now" {
 		return "", fmt.Errorf("Usage: /reload-mcp [now]")
 	}
-	// Confirm before reloading when ReloadConfirm is enabled, matching the /mcp Reconnect prompt.
+	// Confirm before reloading when ReloadConfirm is on, as McpService.Reload does when ask is set.
 	if argument != "now" && cfg.GetBool(mcpconfig.ReloadConfirm) {
 		return mcptools.ReloadWarning + "\n\nRun /reload-mcp now to reconnect.", nil
 	}
@@ -144,11 +176,57 @@ func (c commands) reload(ctx context.Context, call *slash.Call) (string, error) 
 		lines = append(lines, "", strs.Count(r.Tools, "tool")+" ready across "+strs.Count(r.Servers, "server")+".")
 	}
 	if len(r.Failed) > 0 {
-		them := "it"
-		if len(r.Failed) > 1 {
-			them = "them"
+		lines = append(lines, "⚠ Failed to connect to "+strs.And(r.Failed)+". Test each with /mcp test <server> for details.")
+	}
+	return strings.Join(lines, "\n"), nil
+}
+
+// connections says what the MCP connection prompt of the session waits for: each row, its state, and what the person does to finish it.
+// A client that shows the prompt answers it through McpService.Respond.
+func (c commands) connections(ctx context.Context, call *slash.Call) (string, error) {
+	if call.SessionID == "" {
+		return "Send /connections in a session: it shows the MCP connection prompt of that session.", nil
+	}
+	cfg, err := c.sessions.Profile(ctx, c.config, call.SessionID)
+	if err != nil {
+		return "", err
+	}
+	op := c.manager.Operations().Current(cfg.Profile(), call.SessionID)
+	if op == nil {
+		return "This session has no MCP connection prompt open.", nil
+	}
+	op = op.Snapshot()
+	if op.Display != nil {
+		lines := []string{"The agent offers MCP servers to connect."}
+		if len(op.Display.Suggested) > 0 {
+			lines = append(lines, "It suggests "+strs.And(op.Display.Suggested)+". Add one with /mcp add or /mcp install <entry>.")
 		}
-		lines = append(lines, "⚠ Failed to connect to "+strs.And(r.Failed)+". Test "+them+" in /mcp for details.")
+		return strings.Join(lines, "\n"), nil
+	}
+	lines := []string{"The agent asked to connect " + strs.Count(len(op.Targets), "server") + ". It goes on with what is connected at " +
+		op.Deadline.Local().Format("15:04") + ".", ""}
+	for _, target := range op.Targets {
+		line := fmt.Sprintf("%s (%s): %s.", target.Name, target.Kind, strings.ReplaceAll(string(target.State), "_", " "))
+		if target.Detail != "" {
+			line += " " + strs.Full(target.Detail)
+		}
+		lines = append(lines, line)
+		switch {
+		case target.Resolved():
+		case target.ConnectURL != "":
+			lines = append(lines, "  Open "+target.ConnectURL+" to connect it.")
+		case len(target.Required) > 0:
+			var names []string
+			for _, spec := range target.Required {
+				names = append(names, spec.Name)
+			}
+			lines = append(lines, "  It needs "+strs.And(names)+". Set each with /mcp value <NAME> <value>.")
+		case target.Instructions != "":
+			lines = append(lines, "  "+strs.Full(target.Instructions))
+		}
+		if target.State == connections.Connected && len(target.Tools) > 0 {
+			lines = append(lines, "  Offers "+strs.Count(len(target.Tools), "tool")+".")
+		}
 	}
 	return strings.Join(lines, "\n"), nil
 }

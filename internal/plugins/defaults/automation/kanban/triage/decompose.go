@@ -96,7 +96,7 @@ func (t *Triage) fanout(ctx context.Context, store *board.Store, task board.Task
 		chosen := pick(known, fallback, picked)
 		if picked = strings.TrimSpace(picked); picked != "" && picked != chosen {
 			log.Info().Str("board", store.Slug()).Str("task", task.ID).Int("child", i).Str("picked", picked).Str("profile", chosen).
-				Msg("Decomposed child task assignee not found locally; falling back")
+				Msg("Decomposed child task assignee not found locally, falling back")
 		}
 		children = append(children, board.Child{Title: title, Body: strings.TrimSpace(body),
 			Assignee: chosen, Parents: parents(item["parents"], i, len(listed))})

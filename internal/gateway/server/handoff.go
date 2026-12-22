@@ -57,6 +57,8 @@ func handoffRefused(err error) error {
 	return connect.NewError(connect.CodeFailedPrecondition, err.Error())
 }
 
+// Handoff runs once per request ID, and to its end even when the caller stops waiting, so a request sent again reads its answer and the
+// session is moved once.
 func (s *service) Handoff(ctx context.Context, request *gatewayv1.HandoffRequest) (*gatewayv1.HandoffResponse, error) {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {
@@ -70,16 +72,18 @@ func (s *service) Handoff(ctx context.Context, request *gatewayv1.HandoffRequest
 	if session == "" {
 		return nil, connect.NewError(connect.CodeInvalidArgument, "Name the session to move.")
 	}
-	said, err := h.Handoff(ctx, cfg, session, app)
-	if err != nil {
-		return nil, handoffRefused(err)
-	}
-	response := &gatewayv1.HandoffResponse{Queued: true, Session: session, App: app, Message: said}
-	if platform, ok := s.gateway.Platform(cfg, app); ok {
-		response.App, response.AppTitle = platform.Name, platform.Title
-		response.Home = strings.TrimSpace(cfg.GetString(gatewayconfig.Home(platform.Name)))
-	}
-	return response, nil
+	return s.handed.Once(ctx, cfg.Profile()+"\x00"+session, request.GetRequestId(), func() (*gatewayv1.HandoffResponse, error) {
+		said, err := h.Handoff(context.WithoutCancel(ctx), cfg, session, app)
+		if err != nil {
+			return nil, handoffRefused(err)
+		}
+		response := &gatewayv1.HandoffResponse{Queued: true, Session: session, App: app, Message: said}
+		if platform, ok := s.gateway.Platform(cfg, app); ok {
+			response.App, response.AppTitle = platform.Name, platform.Title
+			response.Home = strings.TrimSpace(cfg.GetString(gatewayconfig.Home(platform.Name)))
+		}
+		return response, nil
+	})
 }
 
 func (s *service) HandoffState(ctx context.Context, request *gatewayv1.HandoffStateRequest) (*gatewayv1.HandoffStateResponse, error) {

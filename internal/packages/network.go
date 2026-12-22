@@ -56,7 +56,7 @@ func client(env httpx.Env) *http.Client {
 // redirected keeps the transport rule across redirects and delegates credential/Referer stripping to httpx.Redirect. An HTTPS hop
 // never lands on plain HTTP. A request already on plain HTTP (a loopback server, or a plain-HTTP registry or mirror the source allows)
 // may be redirected over plain HTTP only to the same host, as registries such as Nexus and Artifactory do to normalize paths or reach
-// a blob port; another plain-HTTP host is refused, so an injected redirect cannot aim the request at other LAN or loopback services.
+// a blob port. Another plain-HTTP host is refused, so an injected redirect cannot aim the request at other LAN or loopback services.
 // A refused redirect lets the next source serve the file, and the pinned digest still decides the bytes.
 func redirected(req *http.Request, via []*http.Request) error {
 	next := req.URL.String()
@@ -238,7 +238,8 @@ func edgeBlock(err error) string {
 	if u, err := url.Parse(he.URL); err == nil && u.Hostname() != "" {
 		who = strings.ToLower(u.Hostname())
 	}
-	return fmt.Sprintf("Blocked by %s firewall in front of %s. This is a network restriction rather than an install issue; try another network.", cdn, who)
+	return fmt.Sprintf("Blocked by %s firewall in front of %s. This is a network restriction rather than an install issue, so try another "+
+		"network.", cdn, who)
 }
 
 // backoff computes exponential retry delay, respecting Retry-After headers when longer.
@@ -254,7 +255,7 @@ func backoff(err error, attempt int) time.Duration {
 
 // retrying configures retry backoff and progress tracking.
 type retrying struct {
-	// Callback returning durable bytes saved; increases reset the retry counter.
+	// Callback returning durable bytes saved. An increase resets the retry counter.
 	progress func() int64
 	// True when fallback mirrors exist, capping long backoff waits.
 	mirror bool

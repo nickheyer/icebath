@@ -2,23 +2,146 @@ syntax = "proto3";
 
 package icebath.peers.v1;
 
+import "google/protobuf/timestamp.proto";
+import "icebath/options/v1/options.proto";
+
 service PeersService {
   // Lists configured peers for the profile, sorted by name.
-  rpc List(ListRequest) returns (ListResponse);
-  // Creates or updates a peer entry and stores its API key.
-  rpc Save(SaveRequest) returns (SaveResponse);
-  // Removes a peer and its stored key from the profile.
-  rpc Remove(RemoveRequest) returns (RemoveResponse);
+  rpc List(ListRequest) returns (ListResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Creates or updates a peer entry and stores its API key. A request sent again with the same request_id gets the first answer and does
+  // nothing twice.
+  rpc Save(SaveRequest) returns (SaveResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Removes a peer and its stored key from the profile. A request sent again with the same request_id gets the first answer and does
+  // nothing twice.
+  rpc Remove(RemoveRequest) returns (RemoveResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
   // Checks peer connectivity, version, and API key validity.
-  rpc Check(CheckRequest) returns (CheckResponse);
-  // Starts an asynchronous prompt run on a peer.
-  rpc Run(RunRequest) returns (RunResponse);
-  // Returns the current status of a peer run.
-  rpc Status(StatusRequest) returns (StatusResponse);
-  // Cancels an active run on a peer.
-  rpc Stop(StopRequest) returns (StopResponse);
-  // Executes a /peers CLI subcommand and returns its output.
-  rpc Command(CommandRequest) returns (CommandResponse);
+  rpc Check(CheckRequest) returns (CheckResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Starts an asynchronous prompt run on a peer. The server keeps the run in the profile and follows it until it ends (Runs, Watch). A
+  // request sent again with the same request_id gets the first answer and does nothing twice.
+  rpc Run(RunRequest) returns (RunResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Returns the current status of a peer run, which also becomes the status the server keeps for it.
+  rpc Status(StatusRequest) returns (StatusResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Cancels an active run on a peer. A request sent again with the same request_id gets the first answer and does nothing twice.
+  rpc Stop(StopRequest) returns (StopResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Lists the runs this server started on peers for the profile, newest first, with the status it last read for each. The server
+  // follows every run that has not ended: it reads the run's events from the peer, and its status again whenever they move.
+  rpc Runs(RunsRequest) returns (RunsResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Streams the runs Runs lists: each run the profile keeps when the stream begins, then listed, then each run that starts, whose
+  // status changes or whose reading fails, and each run that is forgotten, as it happens, until the client disconnects.
+  rpc Watch(WatchRunsRequest) returns (stream WatchRunsResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Forgets a run the profile keeps, and stops following it. The run itself goes on on the peer. A request sent again with the same
+  // request_id gets the first answer and does nothing twice.
+  rpc Forget(ForgetRequest) returns (ForgetResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Runs the words of a /peers slash command and returns its answer. A request sent again with the same request_id gets the first
+  // answer and does nothing twice.
+  rpc Command(CommandRequest) returns (CommandResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+}
+
+// A run this server started on a peer, kept in the profile.
+message StartedRun {
+  // Peer the run went to, with "/<profile>" when it named a profile of the peer other than the peer's own.
+  string target = 1;
+  // Prompt the run was given.
+  string text = 2;
+  // Status the server last read for the run.
+  Standing standing = 3;
+  // When the run was started.
+  google.protobuf.Timestamp started = 4;
+  // Run ID on the peer.
+  string run = 5;
+  // The session the run runs in on the peer.
+  string session = 6;
+  // The idempotency key given when the run started.
+  string key = 7;
+  // When the server last read the run's status, unset before the first read.
+  google.protobuf.Timestamp read = 8;
+  // Why the last read of the run's status failed, empty when it was read.
+  string problem = 9;
+  // True when the run has ended: completed, failed or cancelled.
+  bool finished = 10;
+  // True while the server follows the run.
+  bool followed = 11;
+}
+
+// Asks Runs for a profile's runs, or for the runs sent to one peer.
+message RunsRequest {
+  // Target profile. Empty means the window's profile, or else the server's active profile.
+  string profile = 1;
+  // Peer, or peer/profile, whose runs to list. Empty lists every run.
+  string target = 2;
+}
+
+// The runs a profile keeps, or only one peer's runs when the request sets target.
+message RunsResponse {
+  // Runs, newest first.
+  repeated StartedRun runs = 1;
+}
+
+// Asks Watch for a profile's runs, or for the runs sent to one peer.
+message WatchRunsRequest {
+  // Target profile. Empty means the window's profile, or else the server's active profile.
+  string profile = 1;
+  // Peer, or peer/profile, whose runs to stream. Empty streams every run.
+  string target = 2;
+}
+
+// A message a Watch stream sends.
+message WatchRunsResponse {
+  oneof event {
+    // A run: one the profile kept when the stream began, or one that started or changed since.
+    StartedRun run = 1;
+    // Every run the profile kept when the stream began has been sent.
+    bool listed = 2;
+    // A run the profile no longer keeps: it was forgotten, or dropped as an old finished run.
+    StartedRun forgotten = 3;
+  }
+}
+
+// The kept run for Forget to drop.
+message ForgetRequest {
+  // Target profile. Empty means the window's profile, or else the server's active profile.
+  string profile = 1;
+  // Peer, or peer/profile, the run went to.
+  string target = 2;
+  // Run ID on the peer.
+  string run = 3;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 4;
+}
+
+// Whether Forget dropped a run.
+message ForgetResponse {
+  // False when the profile kept no such run.
+  bool forgot = 1;
 }
 
 // Remote icebath instance reachable over HTTP.
@@ -37,7 +160,7 @@ message Peer {
 }
 
 message ListRequest {
-  // Target profile. Defaults to the active profile when empty.
+  // Target profile. Empty means the window's profile, or else the server's active profile.
   string profile = 1;
 }
 
@@ -52,6 +175,9 @@ message SaveRequest {
   Peer peer = 2;
   // API key for the remote profile. Preserves the existing key when empty.
   string key = 3;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 4;
 }
 
 message SaveResponse {
@@ -63,6 +189,9 @@ message SaveResponse {
 message RemoveRequest {
   string profile = 1;
   string name = 2;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 3;
 }
 
 message RemoveResponse {}
@@ -99,6 +228,9 @@ message RunRequest {
   string key = 4;
   // Target session ID on the peer. Creates a new session when empty.
   string session = 5;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 6;
 }
 
 message RunResponse {
@@ -139,6 +271,9 @@ message StopRequest {
   string profile = 1;
   string target = 2;
   string run = 3;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 4;
 }
 
 message StopResponse {
@@ -149,6 +284,9 @@ message CommandRequest {
   string profile = 1;
   // Raw arguments following /peers.
   string words = 2;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 3;
 }
 
 message CommandResponse {

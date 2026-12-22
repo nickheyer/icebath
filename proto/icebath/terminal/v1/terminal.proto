@@ -2,34 +2,66 @@ syntax = "proto3";
 
 package icebath.terminal.v1;
 
-// Manages background processes spawned by agent commands, scoped to a single profile so sessions cannot inspect or stop processes from other profiles.
+import "icebath/options/v1/options.proto";
+
+// Background processes the agent's commands started, scoped to a single profile so sessions cannot inspect or stop processes of other
+// profiles.
 service ProcessService {
-  rpc List(ListRequest) returns (ListResponse);
-  rpc Kill(KillRequest) returns (KillResponse);
-  rpc Stop(StopRequest) returns (StopResponse);
+  // Lists the background processes of a profile, of a session, or the one process an ID names.
+  rpc List(ListRequest) returns (ListResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Kills one background process. A request sent again with the same request_id gets the first answer and does nothing twice.
+  rpc Kill(KillRequest) returns (KillResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Kills every running background process of a session, with those of the sessions it continues and of its subagents. A request sent
+  // again with the same request_id gets the first answer and does nothing twice.
+  rpc Stop(StopRequest) returns (StopResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
   // Streams the output a background process writes from an offset on, ending when the process ends or when the agent asks clients to
   // stop showing it. A client that disconnects ends the stream.
-  rpc Follow(FollowRequest) returns (stream FollowResponse);
+  rpc Follow(FollowRequest) returns (stream FollowResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Streams the changes of the background process list of a profile or a session: every process the list holds when the stream begins
+  // as a started event, then listed, then each start, end, move, closed live view and removal as it happens, until the client
+  // disconnects. A process that has already ended when it is first sent is followed at once by its ended event.
+  rpc Watch(WatchRequest) returns (stream WatchResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
 }
 
+// One background process.
 message Process {
+  // Process ID, as List, Kill and Follow take it.
   string id = 1;
+  // Command the process runs.
   string command = 2;
-  // Owning session ID and profile.
+  // Session that owns the process, empty for one started outside any session.
   string session_id = 3;
+  // Profile that owns the process.
   string profile = 4;
   // Process status: "running" or "exited".
   string status = 5;
   // Exit reason: "exited", "killed", "lost", or "failed_start".
   string completion_reason = 6;
+  // True when exit_code holds the process's exit status.
   bool has_exit_code = 7;
+  // Exit status of the process, when has_exit_code is set.
   int32 exit_code = 8;
+  // Seconds the process has run, or ran until it exited.
   int64 uptime_seconds = 9;
   // Elapsed seconds since exit.
   int64 since_exit_seconds = 10;
   // Trailing output lines.
   string output_tail = 11;
+  // Folder the process runs in.
   string cwd = 12;
+  // Operating system process ID, on the computer or in the sandbox the process runs in.
   int32 pid = 13;
 }
 
@@ -38,11 +70,12 @@ message ListRequest {
   string session_id = 1;
   // Exact process ID or unique prefix within the profile. Returns empty if unmatched or ambiguous.
   string id = 2;
-  // Target profile. Defaults to the terminal profile or active profile when empty.
+  // Target profile. Defaults to the profile of the connection, then the active profile, when empty.
   string profile = 3;
 }
 
 message ListResponse {
+  // Processes, those that ended first and then those that run, each in the order it started.
   repeated Process processes = 1;
 }
 
@@ -50,33 +83,41 @@ message KillRequest {
   // Process ID or unique prefix within the profile.
   string id = 1;
   reserved 2;
-  // Target profile. Defaults to the terminal profile or active profile when empty.
+  // Target profile. Defaults to the profile of the connection, then the active profile, when empty.
   string profile = 3;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 4;
 }
 
 message KillResponse {
   // Result status: "killed", "already_exited", "not_found", or "error".
   string status = 1;
+  // Sentence saying why the process was not killed, empty when it was.
   string error = 2;
 }
 
 message StopRequest {
   // Target session ID. Stops profile processes started outside any session when empty.
   string session_id = 1;
-  // Target profile. Defaults to the terminal profile or active profile when empty.
+  // Target profile. Defaults to the profile of the connection, then the active profile, when empty.
   string profile = 2;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 3;
 }
 
 message StopResponse {
+  // Number of processes killed.
   int32 killed = 1;
 }
 
 message FollowRequest {
-  // Target profile. Defaults to the terminal profile or active profile when empty.
+  // Target profile. Defaults to the profile of the connection, then the active profile, when empty.
   string profile = 1;
   // Process ID or unique prefix within the profile, as List returns it.
   string id = 2;
-  // Character offset into everything the process has written, as a previous FollowResponse returned it; 0 starts with the oldest
+  // Character offset into everything the process has written, as a previous FollowResponse returned it. 0 starts with the oldest
   // output still retained.
   int64 offset = 3;
 }
@@ -97,16 +138,52 @@ message FollowResponse {
   bool truncated = 4;
 }
 
-// Inspects, prepares, and selects terminal execution backends.
-service BackendService {
-  rpc Backends(BackendsRequest) returns (BackendsResponse);
-  // Prepares a backend before first use (e.g., building an image), streaming output lines.
-  rpc Prepare(PrepareRequest) returns (stream PrepareResponse);
-  // Switches the profile's active backend for subsequent commands and reports any overriding environment variable.
-  rpc Use(UseRequest) returns (UseResponse);
+message WatchRequest {
+  // Target profile. Defaults to the profile of the connection, then the active profile, when empty.
+  string profile = 1;
+  // Session to watch, with the sessions it continues and those of its subagents, as List counts them. Empty watches every process of
+  // the profile.
+  string session_id = 2;
 }
 
+message WatchResponse {
+  oneof event {
+    // A process joined the list: it started, moved into the watched session, or was in the list when the stream began.
+    Process started = 1;
+    // A process ended: it exited, was killed, was lost, or failed to start.
+    Process ended = 2;
+    // The agent asked clients to stop showing the live output of a process. The process keeps running.
+    Process hidden = 3;
+    // A process left the list: the server pruned its record, or it moved to a session the stream does not watch.
+    Process removed = 4;
+    // Every process the list held when the stream began has been sent.
+    bool listed = 5;
+    // A process moved to another session the stream watches, which it carries.
+    Process moved = 6;
+  }
+}
+
+// Inspects, prepares, and selects the backends the agent's commands run on.
+service BackendService {
+  // Lists the command backends of a profile with the checks that say whether each one can run commands.
+  rpc Backends(BackendsRequest) returns (BackendsResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Prepares a backend before first use (e.g., building an image), streaming output lines.
+  rpc Prepare(PrepareRequest) returns (stream PrepareResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Switches the profile's active backend for subsequent commands and reports any overriding environment variable.
+  rpc Use(UseRequest) returns (UseResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+}
+
+// One check of whether a backend can run commands.
 message Check {
+  // True when the check passed.
   bool ok = 1;
   // Check name (e.g., "Docker daemon").
   string label = 2;
@@ -120,14 +197,18 @@ message Check {
   string setting = 6;
 }
 
+// A backend the agent's commands can run on.
 message Backend {
   // Backend identifier used in terminal.backend.
   string name = 1;
+  // Title of the backend.
   string title = 2;
+  // What the backend is.
   string about = 3;
   // True if this is the active backend for the profile.
   bool selected = 4;
   reserved 5, 7;
+  // Checks of whether the backend can run commands.
   repeated Check checks = 6;
   // Settings section key, or empty if none.
   string section = 8;
@@ -146,22 +227,25 @@ message Backend {
 }
 
 message BackendsRequest {
-  // Target profile. Defaults to the active profile when empty.
+  // Target profile. Defaults to the profile of the connection, then the active profile, when empty.
   string profile = 1;
   // Working directory used to detect project-linked backend configurations.
   string folder = 2;
 }
 
 message BackendsResponse {
+  // Profile the backends are listed for.
   string profile = 1;
+  // Backends the profile can choose.
   repeated Backend backends = 2;
   // Environment variable overriding the configured backend, or empty if unset.
   string variable = 3;
 }
 
 message UseRequest {
+  // Name of the backend to use.
   string backend = 1;
-  // Target profile. Defaults to the active profile when empty.
+  // Target profile. Defaults to the profile of the connection, then the active profile, when empty.
   string profile = 2;
   // Working directory for backend validation.
   string folder = 3;
@@ -175,8 +259,9 @@ message UseResponse {
 }
 
 message PrepareRequest {
+  // Name of the backend to prepare.
   string backend = 1;
-  // Target profile. Defaults to the active profile when empty.
+  // Target profile. Defaults to the profile of the connection, then the active profile, when empty.
   string profile = 2;
   // Working directory for resolving project-linked backend settings, or empty to skip.
   string folder = 3;
@@ -185,23 +270,30 @@ message PrepareRequest {
 message PrepareResponse {
   // Progress output line.
   string line = 1;
-  // True on the final message; error is populated on failure.
+  // True on the final message. error is populated on failure.
   bool done = 2;
+  // Sentence saying why the preparation failed, on the final message.
   string error = 3;
 }
 
-// Delivers profile-scoped sudo password prompts to connected terminals and accepts the first submitted response.
+// Delivers profile-scoped sudo password prompts to connected clients and accepts the first answer.
 service SudoService {
+  // Streams the pending sudo password prompts of a profile and each one that is issued or settled.
   rpc Asks(SudoAsksRequest) returns (stream SudoAsksResponse);
-  // Submits a sudo password for a pending prompt, or declines if empty.
-  rpc Answer(AnswerSudoRequest) returns (AnswerSudoResponse);
+  // Submits a sudo password for a pending prompt, or declines if empty. A request sent again with the same request_id gets the first
+  // answer and does nothing twice.
+  rpc Answer(AnswerSudoRequest) returns (AnswerSudoResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
 }
 
 // Pending sudo password prompt.
 message SudoAsk {
+  // Prompt ID, as Answer takes it.
   string id = 1;
-  // Originating profile and session ID (empty if not tied to a session).
+  // Originating profile.
   string profile = 2;
+  // Originating session ID, empty if the prompt is not tied to a session.
   string session = 3;
   // Sanitized sudo command with secrets redacted.
   string command = 4;
@@ -212,9 +304,9 @@ message SudoAsk {
 }
 
 message SudoAsksRequest {
-  // Target profile. Defaults to the terminal profile or active profile when empty.
+  // Target profile. Defaults to the profile of the connection, then the active profile, when empty.
   string profile = 1;
-  // Prompt IDs already displayed by the client on reconnect; any no longer pending are emitted immediately in "settled".
+  // Prompt IDs already displayed by the client on reconnect. Any no longer pending are emitted immediately in "settled".
   repeated string shown = 2;
 }
 
@@ -228,10 +320,15 @@ message SudoAsksResponse {
 }
 
 message AnswerSudoRequest {
+  // ID of the prompt answered.
   string id = 1;
+  // Password for sudo, or empty to decline.
   string password = 2;
-  // Target profile. Defaults to the terminal profile or active profile when empty.
+  // Target profile. Defaults to the profile of the connection, then the active profile, when empty.
   string profile = 3;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 4;
 }
 
 message AnswerSudoResponse {

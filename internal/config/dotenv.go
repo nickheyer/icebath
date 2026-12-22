@@ -34,7 +34,7 @@ func (a Assignment) After(data []byte) int {
 }
 
 // Assignments parses variable assignments from .env data matching python-dotenv syntax.
-// Comments, unsupported lines, and names containing '=' are skipped (see Malformed); offsets refer to decoded UTF-8 bytes after any BOM.
+// Comments, unsupported lines, and names containing '=' are skipped (see Malformed). Offsets refer to decoded UTF-8 bytes after any BOM.
 func Assignments(data []byte) []Assignment {
 	statements, at := dotenvStatements(data)
 	var out []Assignment
@@ -301,7 +301,7 @@ func (d *dotenvReader) binding(s *dotenvStatement) bool {
 	if given {
 		equals := d.p
 		d.p = d.past(d.p+1, false)
-		// A '#' after '=' separated by whitespace starts a comment; immediately after '=' it is part of the value.
+		// A '#' after '=' separated by whitespace starts a comment, and one immediately after '=' is part of the value.
 		if d.p-equals == 1 || d.p == n || c[d.p] != '#' {
 			value, ok := d.value()
 			if !ok {

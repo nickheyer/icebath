@@ -32,7 +32,7 @@ import (
 // Status and notice messages emitted during context compaction.
 const (
 	compactionStatus  = "Summarizing older messages to make room for the reply."
-	compactionDone    = "✓ Older messages are summarized. The reply continues."
+	compactionDone    = "Older messages are summarized. The reply continues."
 	overflowRetryHint = "Type /new to start a new session, or /compress to try summarizing again."
 	// Reply when compaction timed out while the request exceeded the context window.
 	compressionTimeoutReply = "Summarizing older messages timed out without freeing space, though no messages were lost. Start a new session with " +
@@ -514,7 +514,7 @@ func (a *Agent) warnUncompressed(r *run, tokens, window int) {
 	}
 	r.cx.warned = key
 	r.mu.Unlock()
-	a.tell(r, fmt.Sprintf("⚠ This session uses about %s tokens, exceeding the %s model limit, and Shorten long sessions is off. Type "+
+	a.warn(r, fmt.Sprintf("This session uses about %s tokens, exceeding the %s model limit, and Shorten long sessions is off. Type "+
 		"/compress to summarize it, or /new to start a new session.", strs.Thousands(tokens), strs.Thousands(window)))
 }
 

@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/pkg/term"
+	"github.com/nickheyer/icebath/v2/internal/terminal/pty"
 )
 
 // Maximum time a test waits for terminal output or write completion.
@@ -20,7 +20,7 @@ const stdinPatience = time.Minute
 
 func TestPTYReaderFinishesWhenADescendantKeepsTheSlaveOpen(t *testing.T) {
 	t.Parallel()
-	master, slave, err := term.OpenPty()
+	master, slave, err := pty.Open()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -52,7 +52,7 @@ func TestPTYReaderFinishesWhenADescendantKeepsTheSlaveOpen(t *testing.T) {
 // alive, wakes on slave output or exited(), returns immediately after exit, and lets ReadWithin drain trailing output.
 func TestPTYReaderWaitsWithoutATimerWhileTheProcessLives(t *testing.T) {
 	t.Parallel()
-	master, slave, err := term.OpenPty()
+	master, slave, err := pty.Open()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -130,7 +130,7 @@ func TestPTYReaderWaitsWithoutATimerWhileTheProcessLives(t *testing.T) {
 // TestPTYCloseEndsALiveRead verifies hangup wakes a goroutine blocked in ReadLive with io.EOF.
 func TestPTYCloseEndsALiveRead(t *testing.T) {
 	t.Parallel()
-	master, slave, err := term.OpenPty()
+	master, slave, err := pty.Open()
 	if err != nil {
 		t.Fatal(err)
 	}

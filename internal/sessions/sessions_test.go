@@ -66,16 +66,3 @@ func TestFiledAsksTheProjects(t *testing.T) {
 		t.Fatal("standalone registry did not use its own filed predicate")
 	}
 }
-
-// TestTerminalClean verifies terminal identifiers keep only filename-safe characters and are capped at 120 bytes.
-func TestTerminalClean(t *testing.T) {
-	for raw, want := range map[string]string{
-		"tty-dev/pts/3":          "tty-dev-pts-3",
-		"tmux_pane-%1 main":      "tmux_pane--1-main",
-		strings.Repeat("x", 130): strings.Repeat("x", 120),
-	} {
-		if got := clean(raw); got != want {
-			t.Errorf("clean(%q) = %q, want %q", raw, got, want)
-		}
-	}
-}

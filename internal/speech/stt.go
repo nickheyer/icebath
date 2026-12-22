@@ -32,8 +32,8 @@ var audioFormats = []string{".aac", ".caf", ".flac", ".m4a", ".mp3", ".mp4", ".m
 // UploadCap is the default maximum upload size (25 MB) for cloud services without an explicit limit.
 const UploadCap = 25 << 20
 
-// Settings location displayed in STT configuration error messages.
-const sttPlace = "Settings › Voice › Speech to text"
+// sttPlace is the slash command that shows the speech-to-text settings, named in STT configuration error messages.
+const sttPlace = "/settings " + speechconfig.STT
 
 // Recognition describes the active speech-to-text recognizer and its readiness state.
 type Recognition struct {
@@ -394,7 +394,8 @@ func (j *Job) SilkToWAV(ctx context.Context, source, output string, rate int) er
 // silk decodes a SILK file into a temporary directory, returning the WAV path and cleanup directory.
 func (j *Job) silk(ctx context.Context, path string) (string, string, Transcript) {
 	if _, ok := j.Speech.packages.ExtraPython(speechpackages.Silk); !ok {
-		return "", "", Failure("SILK voice notes from WeChat and QQ are not supported yet. " + j.Speech.packages.InstallHint(speechpackages.Silk))
+		return "", "", Failure("SILK voice notes from WeChat and QQ need the SILK reader, which is not installed. " +
+			j.Speech.packages.InstallHint(speechpackages.Silk))
 	}
 	dir, err := os.MkdirTemp(j.Scratch(), "icebath-silk-")
 	if err != nil {

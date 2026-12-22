@@ -59,8 +59,8 @@ func begin() *atomic.Int32 {
 	return start
 }
 
-// SetMode updates the global Check mode and returns the previous mode.
-func SetMode(m Mode) Mode {
+// setMode updates the global Check mode and returns the previous mode.
+func setMode(m Mode) Mode {
 	return Mode(mode().Swap(int32(m)))
 }
 
@@ -104,8 +104,6 @@ type state struct {
 	holder int64
 	// depth counts nested acquisitions of a reentrant lock.
 	depth int
-	// readers counts active read locks on an RW.
-	readers int
 }
 
 // New returns an unlocked Lock with the given name.
@@ -113,8 +111,8 @@ func New(name string) *Lock {
 	return &Lock{state: state{name: name}}
 }
 
-// Reentrant returns an unlocked reentrant Lock with the given name.
-func Reentrant(name string) *Lock {
+// reentrant returns an unlocked reentrant Lock with the given name.
+func reentrant(name string) *Lock {
 	return &Lock{state: state{name: name, reentrant: true}}
 }
 
@@ -136,29 +134,6 @@ func checkSelfLock(s *state, g int64) {
 	}
 }
 
-// checkSelfWriteLock panics if goroutine g already owns a write or read lock on s.
-func checkSelfWriteLock(s *state, g int64) {
-	tracks.Lock()
-	writeHeld := s.depth > 0 && s.holder == g
-	readHeld := false
-	if !writeHeld {
-		for _, e := range tracks.by[g] {
-			if e.lock == s && e.read {
-				readHeld = true
-				break
-			}
-		}
-	}
-	name := s.name
-	tracks.Unlock()
-	switch {
-	case writeHeld:
-		panic(fmt.Sprintf("memlock: non-reentrant self-deadlock on %q", name))
-	case readHeld:
-		panic(fmt.Sprintf("memlock: write lock while owning read lock on %q", name))
-	}
-}
-
 // Lock acquires the lock and records the caller goroutine and site.
 // A goroutine must not wait on a non-reentrant lock it already owns even if another goroutine will release it.
 func (l *Lock) Lock() {
@@ -168,12 +143,12 @@ func (l *Lock) Lock() {
 	}
 	checkSelfLock(&l.state, g)
 	l.token() <- struct{}{}
-	took(&l.state, g, pc, false)
+	took(&l.state, g, pc)
 }
 
-// LockContext acquires the lock or returns ctx.Err() if ctx is canceled first.
+// lockContext acquires the lock or returns ctx.Err() if ctx is canceled first.
 // When ctx cannot be canceled, a goroutine must not wait on a non-reentrant lock it already owns.
-func (l *Lock) LockContext(ctx context.Context) error {
+func (l *Lock) lockContext(ctx context.Context) error {
 	pc, g := site(), goid()
 	if err := ctx.Err(); err != nil {
 		return err
@@ -189,12 +164,12 @@ func (l *Lock) LockContext(ctx context.Context) error {
 	case <-ctx.Done():
 		return ctx.Err()
 	}
-	took(&l.state, g, pc, false)
+	took(&l.state, g, pc)
 	return nil
 }
 
-// TryLock acquires the lock without blocking and reports whether it succeeded.
-func (l *Lock) TryLock() bool {
+// tryLock acquires the lock without blocking and reports whether it succeeded.
+func (l *Lock) tryLock() bool {
 	pc, g := site(), goid()
 	if l.reentrant && again(&l.state, g, pc) {
 		return true
@@ -204,7 +179,7 @@ func (l *Lock) TryLock() bool {
 	default:
 		return false
 	}
-	took(&l.state, g, pc, false)
+	took(&l.state, g, pc)
 	return true
 }
 
@@ -229,7 +204,8 @@ func (l *Lock) UnlockIfHeld() int {
 	return n
 }
 
-// Locked reports whether the lock is currently acquired.
+// Locked reports whether the lock is currently acquired. Tests of the packages that hold memlocks read it to check what a recovery
+// released.
 func (l *Lock) Locked() bool {
 	tracks.Lock()
 	defer tracks.Unlock()
@@ -252,8 +228,6 @@ type entry struct {
 	lock *state
 	// pc is the acquisition call site program counter.
 	pc uintptr
-	// read indicates a read lock on an RW.
-	read bool
 }
 
 // tracks guards state fields and maps goroutine IDs to active lock entries. The map is made on the first lock taken.
@@ -266,15 +240,11 @@ var tracks struct {
 var holding atomic.Int64
 
 // took records a lock acquisition in tracks.
-func took(l *state, g int64, pc uintptr, read bool) {
+func took(l *state, g int64, pc uintptr) {
 	tracks.Lock()
 	defer tracks.Unlock()
-	if read {
-		l.readers++
-	} else {
-		l.holder, l.depth = g, 1
-	}
-	add(l, g, pc, read)
+	l.holder, l.depth = g, 1
+	add(l, g, pc)
 }
 
 // again increments depth for a reentrant lock already owned by g.
@@ -285,7 +255,7 @@ func again(l *state, g int64, pc uintptr) bool {
 		return false
 	}
 	l.depth++
-	add(l, g, pc, false)
+	add(l, g, pc)
 	return true
 }
 
@@ -299,7 +269,7 @@ func release(l *state, g int64) bool {
 	if l.reentrant && l.holder != g {
 		panic(fmt.Sprintf("memlock: unlock of reentrant lock %q by non-owner goroutine", l.name))
 	}
-	drop(l, l.holder, false)
+	drop(l, l.holder)
 	if l.depth--; l.depth > 0 {
 		return false
 	}
@@ -316,26 +286,26 @@ func unheld(l *state, g int64) int {
 	}
 	n := l.depth
 	for range n {
-		drop(l, g, false)
+		drop(l, g)
 	}
 	l.holder, l.depth = 0, 0
 	return n
 }
 
 // add appends an entry to tracks for goroutine g (caller must lock tracks).
-func add(l *state, g int64, pc uintptr, read bool) {
+func add(l *state, g int64, pc uintptr) {
 	if tracks.by == nil {
 		tracks.by = map[int64][]entry{}
 	}
-	tracks.by[g] = append(tracks.by[g], entry{lock: l, pc: pc, read: read})
+	tracks.by[g] = append(tracks.by[g], entry{lock: l, pc: pc})
 	holding.Add(1)
 }
 
-// drop removes the most recent matching entry on l for goroutine g (caller must lock tracks).
-func drop(l *state, g int64, read bool) bool {
+// drop removes the most recent entry on l for goroutine g (caller must lock tracks).
+func drop(l *state, g int64) {
 	list := tracks.by[g]
 	for i := len(list) - 1; i >= 0; i-- {
-		if list[i].lock != l || list[i].read != read {
+		if list[i].lock != l {
 			continue
 		}
 		if list = slices.Delete(list, i, i+1); len(list) == 0 {
@@ -344,9 +314,8 @@ func drop(l *state, g int64, read bool) bool {
 			tracks.by[g] = list
 		}
 		holding.Add(-1)
-		return true
+		return
 	}
-	return false
 }
 
 // goid parses the current goroutine ID from runtime.Stack.

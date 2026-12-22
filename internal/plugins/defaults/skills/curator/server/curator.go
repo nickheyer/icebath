@@ -469,9 +469,9 @@ func (c *Curator) tell(cfg *config.Config, run Run) {
 		if run.Failure != "" {
 			text += " " + strs.Full(run.Failure)
 		}
-		text += " Check Runs in /curator to see what changed"
+		text += " /curator runs shows what changed"
 		if cfg.GetBool(skillsconfig.Ledger) {
-			text += " or revert changes"
+			text += ", /curator undo <run> reverses the run, and /curator revert <change> reverses one change"
 		}
 		c.runner.Host().Tell(cfg, text+".")
 	}
@@ -1030,7 +1030,8 @@ func (c *Curator) Undo(ctx context.Context, cfg *config.Config, id string) (stri
 	case run.Undone:
 		return "", errors.New("That run was already undone.")
 	case !cfg.GetBool(skillsconfig.Ledger):
-		return "", errors.New("Skill change history is disabled, so this run cannot be undone. Enable History in Skills settings.")
+		return "", errors.New("Skill change history is off, so this run cannot be undone. Set " + skillsconfig.Ledger + " to true to record " +
+			"the changes of later runs.")
 	}
 	scope := c.scope(cfg)
 	entries, err := scope.Entries("", -1)

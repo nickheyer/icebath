@@ -3,47 +3,108 @@ syntax = "proto3";
 package icebath.plugins.curator.v1;
 
 import "google/protobuf/timestamp.proto";
+import "icebath/options/v1/options.proto";
 
 // Manages agent-authored skills: marks unused skills stale, archives expired skills, consolidates overlapping skills, and tracks reversible run history.
 service CuratorService {
   // Returns curator configuration, run history, and managed skill states.
-  rpc State(StateRequest) returns (StateResponse);
+  rpc State(StateRequest) returns (StateResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
   // Executes a curator pass or dry-run preview, streaming progress events.
-  rpc Run(RunRequest) returns (stream RunEvent);
+  // A request sent again with the same request_id gets the first answer and does nothing twice.
+  rpc Run(RunRequest) returns (stream RunEvent) {
+    option idempotency_level = IDEMPOTENT;
+  }
   // Aborts an active curator run.
-  rpc Stop(StopRequest) returns (ChangeResponse);
+  // A request sent again with the same request_id gets the first answer and does nothing twice.
+  rpc Stop(StopRequest) returns (ChangeResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
   // Pauses or resumes scheduled curator runs.
-  rpc Pause(PauseRequest) returns (ChangeResponse);
+  rpc Pause(PauseRequest) returns (ChangeResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
   // Pins or unpins a skill to exempt it from curator changes.
-  rpc Pin(PinRequest) returns (ChangeResponse);
+  rpc Pin(PinRequest) returns (ChangeResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
   // Locks or unlocks a skill to prevent agent edits.
-  rpc Lock(LockRequest) returns (ChangeResponse);
+  rpc Lock(LockRequest) returns (ChangeResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
   // Adopts a skill under agent ownership so the curator manages its lifecycle.
-  rpc Adopt(SkillRequest) returns (ChangeResponse);
+  // A request sent again with the same request_id gets the first answer and does nothing twice.
+  rpc Adopt(SkillRequest) returns (ChangeResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
   // Moves a skill to the archive.
-  rpc Archive(SkillRequest) returns (ChangeResponse);
+  // A request sent again with the same request_id gets the first answer and does nothing twice.
+  rpc Archive(SkillRequest) returns (ChangeResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
   // Restores an archived skill.
-  rpc Restore(SkillRequest) returns (ChangeResponse);
+  // A request sent again with the same request_id gets the first answer and does nothing twice.
+  rpc Restore(SkillRequest) returns (ChangeResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
   // Reverts all file changes made by a specific curator run.
-  rpc Undo(UndoRequest) returns (ChangeResponse);
+  // A request sent again with the same request_id gets the first answer and does nothing twice.
+  rpc Undo(UndoRequest) returns (ChangeResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
   // Archives skills unused for the specified number of days, or previews matches.
-  rpc Prune(PruneRequest) returns (PruneResponse);
+  // A request sent again with the same request_id gets the first answer and does nothing twice.
+  rpc Prune(PruneRequest) returns (PruneResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
   // Permanently deletes archived skills older than the specified number of days, or previews matches.
-  rpc Purge(PruneRequest) returns (PruneResponse);
+  // A request sent again with the same request_id gets the first answer and does nothing twice.
+  rpc Purge(PruneRequest) returns (PruneResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
   // Lists recorded skill modifications, newest first.
-  rpc Changes(ChangesRequest) returns (ChangesResponse);
+  rpc Changes(ChangesRequest) returns (ChangesResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
   // Reverts a single recorded skill change.
-  rpc Revert(RevertRequest) returns (ChangeResponse);
+  // A request sent again with the same request_id gets the first answer and does nothing twice.
+  rpc Revert(RevertRequest) returns (ChangeResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
   // Lists skill tree snapshots taken before runs, newest first.
-  rpc Snapshots(SnapshotsRequest) returns (SnapshotsResponse);
+  rpc Snapshots(SnapshotsRequest) returns (SnapshotsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
   // Compares a snapshot against the subsequent snapshot or the current skill tree.
-  rpc SnapshotDiff(SnapshotRequest) returns (SnapshotDiffResponse);
+  rpc SnapshotDiff(SnapshotRequest) returns (SnapshotDiffResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
   // Restores all skills or a single skill from a snapshot.
-  rpc RestoreSnapshot(RestoreSnapshotRequest) returns (ChangeResponse);
+  // A request sent again with the same request_id gets the first answer and does nothing twice.
+  rpc RestoreSnapshot(RestoreSnapshotRequest) returns (ChangeResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
   // Deletes a snapshot.
-  rpc RemoveSnapshot(SnapshotRequest) returns (ChangeResponse);
+  // A request sent again with the same request_id gets the first answer and does nothing twice.
+  rpc RemoveSnapshot(RemoveSnapshotRequest) returns (ChangeResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
   // Creates a manual snapshot of the skill tree.
-  rpc TakeSnapshot(TakeSnapshotRequest) returns (ChangeResponse);
+  // A request sent again with the same request_id gets the first answer and does nothing twice.
+  rpc TakeSnapshot(TakeSnapshotRequest) returns (ChangeResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
 }
 
 message StateRequest {
@@ -136,6 +197,17 @@ message SnapshotRequest {
   string id = 2;
 }
 
+// Names the snapshot RemoveSnapshot deletes.
+message RemoveSnapshotRequest {
+  // Target profile name, the active profile when empty.
+  string profile = 1;
+  // Snapshot ID.
+  string id = 2;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 3;
+}
+
 // File-level difference between snapshots.
 message FileChange {
   string path = 1;
@@ -158,12 +230,18 @@ message RestoreSnapshotRequest {
   string id = 2;
   // Skill subdirectory name to restore; restores all skills when empty.
   string folder = 3;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 4;
 }
 
 message TakeSnapshotRequest {
   string profile = 1;
   // Annotation stored with the snapshot; defaults to manual reason when empty.
   string reason = 2;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 3;
 }
 
 message StateResponse {
@@ -194,7 +272,7 @@ message LockHold {
   bool enforced = 1;
   // One sentence naming what holds.
   string text = 2;
-  // One sentence each: what the hold takes away or leaves open on this computer.
+  // One sentence each: what the hold takes away or leaves open on the server's computer.
   repeated string limits = 3;
   // Why nothing holds, or why a stronger hold the operating system has is not in force; unset when neither applies.
   string why = 4;
@@ -203,6 +281,9 @@ message LockHold {
 message RunRequest {
   string profile = 1;
   bool preview = 2;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 3;
 }
 
 // Display severity for a run log line.
@@ -231,6 +312,9 @@ message RunEvent {
 
 message StopRequest {
   string profile = 1;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 2;
 }
 
 message PauseRequest {
@@ -254,12 +338,18 @@ message LockRequest {
 message SkillRequest {
   string profile = 1;
   string name = 2;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 3;
 }
 
 message UndoRequest {
   string profile = 1;
   // Target run ID to revert.
   string id = 2;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 3;
 }
 
 message PruneRequest {
@@ -267,6 +357,9 @@ message PruneRequest {
   // Age threshold in days; uses the configured default when 0.
   int32 days = 2;
   bool dry_run = 3;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 4;
 }
 
 message PruneResponse {
@@ -305,6 +398,9 @@ message ChangesResponse {
 message RevertRequest {
   string profile = 1;
   string id = 2;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 3;
 }
 
 message ChangeResponse {

@@ -4,7 +4,7 @@ import "errors"
 
 // A session started in safe mode or with the user's settings ignored reads only the defaults, so a command run there that changes a
 // profile setting would edit settings the session cannot see, and the next session would start from a change nobody saw take effect.
-// Such a session refuses those changes; what changes only the session itself still works.
+// Such a session refuses those changes, while a command that changes only the session itself still works.
 
 // errIgnoredSettings refuses a profile setting change asked for from a session that ignores the profile's settings.
 var errIgnoredSettings = errors.New("This session ignores the profile's settings because it started in safe mode or without user " +

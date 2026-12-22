@@ -7,7 +7,7 @@ import (
 )
 
 // supervisor detects the launchd job that runs this process. launchd names the job of every process it starts in XPC_SERVICE_NAME, an
-// application's included, and a process a terminal application started inherits the application's, so the job counts only when launchd
+// application's included, and a process a terminal emulator started inherits the emulator's, so the job counts only when launchd
 // runs this very process for it: the server itself, or the osascript an agent starts the server through. Its domain is the one launchd
 // holds the job in.
 func supervisor() Supervisor {

@@ -7,6 +7,7 @@
 package pausev1
 
 import (
+	_ "github.com/nickheyer/icebath/v2/pkg/gen/icebath/options/v1"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	timestamppb "google.golang.org/protobuf/types/known/timestamppb"
@@ -27,7 +28,7 @@ type Stop struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Target profile name; empty for a global stop.
 	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Human-readable actor description (for example, "you in the app" or "Alice on Telegram").
+	// Human-readable actor description (for example, "you in your icebath client" or "Alice on Telegram").
 	By string                 `protobuf:"bytes,2,opt,name=by,proto3" json:"by,omitempty"`
 	At *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=at,proto3" json:"at,omitempty"`
 	// User-supplied reason for the stop.
@@ -286,8 +287,11 @@ type PauseRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	// Pause all profiles when true; otherwise pause only the requested profile.
-	Everything    bool   `protobuf:"varint,2,opt,name=everything,proto3" json:"everything,omitempty"`
-	Reason        string `protobuf:"bytes,3,opt,name=reason,proto3" json:"reason,omitempty"`
+	Everything bool   `protobuf:"varint,2,opt,name=everything,proto3" json:"everything,omitempty"`
+	Reason     string `protobuf:"bytes,3,opt,name=reason,proto3" json:"reason,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,4,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -339,6 +343,13 @@ func (x *PauseRequest) GetEverything() bool {
 func (x *PauseRequest) GetReason() string {
 	if x != nil {
 		return x.Reason
+	}
+	return ""
+}
+
+func (x *PauseRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
 	}
 	return ""
 }
@@ -409,8 +420,11 @@ type UnpauseRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	// Lift only the global stop or only the profile stop; lifts all stops affecting the profile when both are false.
-	Everything    bool `protobuf:"varint,2,opt,name=everything,proto3" json:"everything,omitempty"`
-	OnlyProfile   bool `protobuf:"varint,3,opt,name=only_profile,json=onlyProfile,proto3" json:"only_profile,omitempty"`
+	Everything  bool `protobuf:"varint,2,opt,name=everything,proto3" json:"everything,omitempty"`
+	OnlyProfile bool `protobuf:"varint,3,opt,name=only_profile,json=onlyProfile,proto3" json:"only_profile,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,4,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -464,6 +478,13 @@ func (x *UnpauseRequest) GetOnlyProfile() bool {
 		return x.OnlyProfile
 	}
 	return false
+}
+
+func (x *UnpauseRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
 }
 
 type UnpauseResponse struct {
@@ -522,7 +543,7 @@ var File_icebath_pause_v1_pause_proto protoreflect.FileDescriptor
 
 const file_icebath_pause_v1_pause_proto_rawDesc = "" +
 	"\n" +
-	"\x1cicebath/pause/v1/pause.proto\x12\x10icebath.pause.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"\xa2\x01\n" +
+	"\x1cicebath/pause/v1/pause.proto\x12\x10icebath.pause.v1\x1a\x1fgoogle/protobuf/timestamp.proto\x1a icebath/options/v1/options.proto\"\xa2\x01\n" +
 	"\x04Stop\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x0e\n" +
 	"\x02by\x18\x02 \x01(\tR\x02by\x12*\n" +
@@ -540,31 +561,35 @@ const file_icebath_pause_v1_pause_proto_rawDesc = "" +
 	"\vGetResponse\x12,\n" +
 	"\x05stops\x18\x01 \x03(\v2\x16.icebath.pause.v1.StopR\x05stops\x120\n" +
 	"\aholding\x18\x02 \x01(\v2\x16.icebath.pause.v1.StopR\aholding\x12,\n" +
-	"\x05holds\x18\x03 \x03(\v2\x16.icebath.pause.v1.HoldR\x05holds\"`\n" +
+	"\x05holds\x18\x03 \x03(\v2\x16.icebath.pause.v1.HoldR\x05holds\"\x7f\n" +
 	"\fPauseRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x1e\n" +
 	"\n" +
 	"everything\x18\x02 \x01(\bR\n" +
 	"everything\x12\x16\n" +
-	"\x06reason\x18\x03 \x01(\tR\x06reason\"i\n" +
+	"\x06reason\x18\x03 \x01(\tR\x06reason\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x04 \x01(\tR\trequestId\"i\n" +
 	"\rPauseResponse\x12*\n" +
 	"\x04stop\x18\x01 \x01(\v2\x16.icebath.pause.v1.StopR\x04stop\x12\x18\n" +
 	"\aalready\x18\x02 \x01(\bR\aalready\x12\x12\n" +
-	"\x04said\x18\x03 \x01(\tR\x04said\"m\n" +
+	"\x04said\x18\x03 \x01(\tR\x04said\"\x8c\x01\n" +
 	"\x0eUnpauseRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x1e\n" +
 	"\n" +
 	"everything\x18\x02 \x01(\bR\n" +
 	"everything\x12!\n" +
-	"\fonly_profile\x18\x03 \x01(\bR\vonlyProfile\"U\n" +
+	"\fonly_profile\x18\x03 \x01(\bR\vonlyProfile\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x04 \x01(\tR\trequestId\"U\n" +
 	"\x0fUnpauseResponse\x12.\n" +
 	"\x06lifted\x18\x01 \x03(\v2\x16.icebath.pause.v1.StopR\x06lifted\x12\x12\n" +
-	"\x04said\x18\x02 \x01(\tR\x04said2\xb4\x02\n" +
-	"\fPauseService\x12B\n" +
-	"\x03Get\x12\x1c.icebath.pause.v1.GetRequest\x1a\x1d.icebath.pause.v1.GetResponse\x12H\n" +
-	"\x05Pause\x12\x1e.icebath.pause.v1.PauseRequest\x1a\x1f.icebath.pause.v1.PauseResponse\x12N\n" +
-	"\aUnpause\x12 .icebath.pause.v1.UnpauseRequest\x1a!.icebath.pause.v1.UnpauseResponse\x12F\n" +
-	"\x05Watch\x12\x1c.icebath.pause.v1.GetRequest\x1a\x1d.icebath.pause.v1.GetResponse0\x01B\xc6\x01\n" +
+	"\x04said\x18\x02 \x01(\tR\x04said2\xcc\x02\n" +
+	"\fPauseService\x12G\n" +
+	"\x03Get\x12\x1c.icebath.pause.v1.GetRequest\x1a\x1d.icebath.pause.v1.GetResponse\"\x03\x90\x02\x01\x12M\n" +
+	"\x05Pause\x12\x1e.icebath.pause.v1.PauseRequest\x1a\x1f.icebath.pause.v1.PauseResponse\"\x03\x90\x02\x02\x12W\n" +
+	"\aUnpause\x12 .icebath.pause.v1.UnpauseRequest\x1a!.icebath.pause.v1.UnpauseResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12K\n" +
+	"\x05Watch\x12\x1c.icebath.pause.v1.GetRequest\x1a\x1d.icebath.pause.v1.GetResponse\"\x03\x90\x02\x010\x01B\xc6\x01\n" +
 	"\x14com.icebath.pause.v1B\n" +
 	"PauseProtoP\x01Z@github.com/nickheyer/icebath/v2/pkg/gen/icebath/pause/v1;pausev1\xa2\x02\x03IPX\xaa\x02\x10Icebath.Pause.V1\xca\x02\x10Icebath\\Pause\\V1\xe2\x02\x1cIcebath\\Pause\\V1\\GPBMetadata\xea\x02\x12Icebath::Pause::V1b\x06proto3"
 

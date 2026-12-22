@@ -79,25 +79,22 @@ func (t Tier) Holds() string {
 	return promptconfig.Holds(t.String())
 }
 
-// Surface identifies a client UI or delivery channel that affects prompt formatting.
+// Surface is a surface a session prompt can be built for, with the title a client lists it under when it offers a preview of the
+// prompt.
 type Surface struct {
 	Name, Title string
 }
 
-// Surfaces lists supported prompt surfaces, with the interactive app first.
-var Surfaces = []Surface{{surfaces.TUI, "This app"}, {surfaces.CLI, "Command line"}, {surfaces.Cron, "Jobs"}, {surfaces.APIServer, "API server"},
-	{surfaces.ACP, "Code editor"}}
-
-// SurfaceTitle returns the display title for a surface name, or name if unknown.
-func SurfaceTitle(name string) string {
-	for _, surface := range Surfaces {
-		if surface.Name == name {
-			return surface.Title
-		}
-	}
-	return name
+// Surfaces returns the surfaces a session a client or a program starts can run on, each of which can change the prompt through its
+// formatting guidance or its toolsets: first a client of no stated kind, the surface of a session whose maker names none, then the
+// client kinds in the order a client declares them, then the other callers icebath knows by name.
+func Surfaces() []Surface {
+	return []Surface{{surfaces.Local, "Other clients"}, {surfaces.Desktop, "Desktop apps"}, {surfaces.Webapp, "Web clients"},
+		{surfaces.TUI, "Terminal clients"}, {surfaces.Mobile, "Mobile apps"}, {surfaces.CLI, "Command-line clients"},
+		{surfaces.ACP, "Code editors"}, {surfaces.APIServer, "API server"}, {surfaces.MCP, "MCP clients"}, {surfaces.Cron, "Jobs"}}
 }
 
+// Section is one part of a system prompt, with the tier it is assembled in.
 type Section struct {
 	Tier Tier
 	// Name identifies the section in prompt-size output. Unnamed sections count only toward their tier.
@@ -117,7 +114,7 @@ type Env struct {
 	Tools []string
 	// Kind is the provider spec kind.
 	Kind string
-	// Platform identifies the target surface (such as "tui" or "cli").
+	// Platform is the surface the session runs on, such as "local", "tui" or the name of a chat app.
 	Platform string
 	// Started is when the session started.
 	Started time.Time
@@ -140,7 +137,7 @@ type Env struct {
 	Focus bool
 	// Coding overrides coding-session detection when non-nil.
 	Coding *bool
-	// OneShot indicates a single-query session such as icebath -z.
+	// OneShot indicates a single-query session, such as the single question of a command-line client.
 	OneShot bool
 	// Note receives user-facing notices while building the prompt, if non-nil.
 	Note func(text string)
@@ -221,6 +218,7 @@ func (e *Env) Takes(tool, argument string) bool {
 	return false
 }
 
+// Registrant adds sections to the system prompt of a turn.
 type Registrant interface {
 	Sections(ctx context.Context, env *Env) ([]Section, error)
 }
@@ -267,8 +265,10 @@ type Keeper interface {
 	Preview(ctx context.Context, cfg *config.Config, directory, platform string) (*Env, map[string]string, error)
 }
 
+// ErrNoKeeper is returned when no registrant builds and keeps session prompts.
 var ErrNoKeeper = errors.New("No prompt builder is registered.")
 
+// Registry holds the registrants that build the system prompt, in registration order.
 type Registry struct {
 	registrants registry.List[Registrant]
 	// host is the Prompt owning the registry, set on the Prompt's own registry and every registry nested in it, or nil when unattached
@@ -321,6 +321,7 @@ func (r *Registry) stamp(env *Env) {
 	}
 }
 
+// Sections returns the sections of every registrant for env, in registration order.
 func (r *Registry) Sections(ctx context.Context, env *Env) ([]Section, error) {
 	r.stamp(env)
 	var sections []Section
@@ -365,6 +366,7 @@ func Prefix(sections []Section) string {
 	return Join(slices.DeleteFunc(slices.Clone(sections), func(section Section) bool { return !slices.Contains(Static, section.Tier) }))
 }
 
+// Refresh marks a session prompt for rebuild on its next turn through the registered Keeper.
 func (r *Registry) Refresh(ctx context.Context, cfg *config.Config, session string) error {
 	keeper, ok := r.keeper()
 	if !ok {
@@ -373,6 +375,7 @@ func (r *Registry) Refresh(ctx context.Context, cfg *config.Config, session stri
 	return keeper.Refresh(ctx, cfg, session)
 }
 
+// Preview returns the prompt Env and toolset mapping for a new session in directory on platform through the registered Keeper.
 func (r *Registry) Preview(ctx context.Context, cfg *config.Config, directory, platform string) (*Env, map[string]string, error) {
 	keeper, ok := r.keeper()
 	if !ok {
@@ -397,6 +400,7 @@ func (r *Registry) keeper() (Keeper, bool) {
 	return nil, false
 }
 
+// Prompt is the prompt host: the registry of prompt registrants, the session inventories and the threat scanner.
 type Prompt struct {
 	Registry
 	// inventories caches session inventories and joins concurrent builds of the same one
@@ -411,6 +415,7 @@ type Prompt struct {
 	changes atomic.Uint64
 }
 
+// New returns an empty prompt host.
 func New() *Prompt {
 	p := &Prompt{}
 	p.Registry.host.Store(p)

@@ -30,8 +30,8 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/tools/redact"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
+	"github.com/nickheyer/icebath/v2/pkg/safetext"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
-	"github.com/nickheyer/icebath/v2/pkg/term"
 )
 
 // Maximum wait for another process to finish refreshing a shared token.
@@ -148,23 +148,23 @@ func ParseOAuthConfig(block map[string]any) (OAuthConfig, error) {
 	if port := text("redirect_port"); port != "" {
 		n, err := strconv.Atoi(port)
 		if err != nil || n < 0 || n > 65535 {
-			return c, fmt.Errorf("Port under Advanced, then Sign-in, must be a number from 1 to 65,535, not “%s”.", port)
+			return c, fmt.Errorf("The redirect_port sign-in setting must be a number from 1 to 65,535, not “%s”.", port)
 		}
 		c.RedirectPort = n
 	}
 	if seconds := text("timeout"); seconds != "" {
 		f, err := strconv.ParseFloat(seconds, 64)
 		if err != nil || f <= 0 {
-			return c, fmt.Errorf("Timeout under Advanced, then Sign-in, must be a number of seconds above 0, not “%s”.", seconds)
+			return c, fmt.Errorf("The timeout sign-in setting must be a number of seconds above 0, not “%s”.", seconds)
 		}
 		c.Timeout = time.Duration(f * float64(time.Second))
 	}
 	if c.Flow != "browser" && c.Flow != "device" {
-		return c, errors.New("Approval under Advanced, then Sign-in, must be Browser or Code.")
+		return c, errors.New("The flow sign-in setting must be browser or device.")
 	}
 	if c.Issuer = text("issuer"); c.Issuer != "" {
 		if u, err := url.Parse(c.Issuer); err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
-			return c, fmt.Errorf("Issuer under Advanced, then Sign-in, must be an https address with no query, not “%s”.", Redact(c.Issuer))
+			return c, fmt.Errorf("The issuer sign-in setting must be an https address with no query, not “%s”.", Redact(c.Issuer))
 		}
 	}
 	if c.AuthMethod == "" || c.AuthMethod == "auto" {
@@ -436,18 +436,20 @@ func HumanizeRegistration(server, msg, clientName string) (string, bool) {
 	registration := strings.Contains(lowered, "regist") || strings.Contains(lowered, "dcr") || strings.Contains(lowered, "dynamic client")
 	if strings.Contains(msg, "404") && (strings.Contains(lowered, "not found") || strings.Contains(lowered, "/register")) && registration {
 		return fmt.Sprintf("%s does not support dynamic client registration (404 at registration endpoint). "+
-			"Create an OAuth client at the provider, open %s in /mcp, go to Advanced > Sign-in, enter Client and Secret, then sign in again.", server, server), true
+			"Create an OAuth client at the provider, enter its ID and secret in the sign-in settings of %s (tools.mcp.servers.%s.oauth.client_id "+
+			"and client_secret), then sign in again with /mcp sign-in %s.", server, server, server, server), true
 	}
 	if !(strings.Contains(msg, "403") || strings.Contains(lowered, "forbidden")) || !(registration || strings.Contains(msg, "403") && strings.Contains(lowered, "forbidden") || strings.TrimSpace(lowered) == "forbidden") {
 		return "", false
 	}
 	if clientName != "" {
 		return fmt.Sprintf("%s rejected dynamic client registration with HTTP 403 for the client name “%s”, so it allows only certain names. "+
-			"Open %s in /mcp, go to Advanced > Sign-in, and set a Name the server accepts or enter Client and Secret from the provider, then sign in again.",
-			server, clientName, server), true
+			"In the sign-in settings of %s (tools.mcp.servers.%s.oauth), set a client_name the server accepts or enter the client_id and "+
+			"client_secret the provider gave, then sign in again with /mcp sign-in %s.", server, clientName, server, server, server), true
 	}
-	return fmt.Sprintf("%s rejected dynamic client registration with HTTP 403 (requires a pre-approved client). "+
-		"Open %s in /mcp, go to Advanced > Sign-in, and set an accepted Name or enter Client and Secret from the provider, or use its local server or an API key.", server, server), true
+	return fmt.Sprintf("%s rejected dynamic client registration with HTTP 403 (requires a pre-approved client). In the sign-in settings of %s "+
+		"(tools.mcp.servers.%s.oauth), set an accepted client_name or enter the client_id and client_secret the provider gave, or use its "+
+		"local server or an API key.", server, server, server), true
 }
 
 // declared returns the declaration naming the discovered issuer exactly, or a zero Issuer when that server keeps the strict rules.
@@ -658,7 +660,7 @@ func (p *Provider) choose() error {
 		os.Remove(p.store.TokensPath())
 		os.Remove(p.store.metaPath())
 		log.Warn().Str("server", p.server).
-			Msg("MCP OAuth client changed; cleared previous tokens. Sign in again from /mcp")
+			Msg("MCP OAuth client changed, so the previous tokens were cleared. Sign in again with /mcp sign-in")
 	}
 	p.preloaded = true
 	return p.store.SetClient(&ClientInfo{ClientID: c.ClientID, ClientSecret: c.ClientSecret, AuthMethod: c.AuthMethod, RedirectURIs: []string{p.redirect},
@@ -1105,7 +1107,8 @@ func (p *Provider) authorize(ctx context.Context, status int, header http.Header
 	case pinned != "":
 		if demanded := outside(challenged, pinned); len(demanded) > 0 {
 			return &OAuthFlowError{fmt.Sprintf("MCP server %s asks for scopes outside the configured Scopes (%s), so icebath did not request "+
-				"them. Add them to Scopes under Advanced > Sign-in in /mcp if you mean to grant them.", p.server, strings.Join(demanded, " "))}
+				"them. Add them to the server's scope sign-in setting (tools.mcp.servers.%s.oauth.scope) if you mean to grant them.", p.server,
+				strings.Join(demanded, " "), p.server)}
 		}
 		if dropped := outside(p.scopes(challenged), pinned); len(dropped) > 0 {
 			log.Info().Str("server", p.server).Strs("dropped", dropped).Msg("MCP OAuth requesting the configured scopes only")
@@ -1125,7 +1128,7 @@ func (p *Provider) authorize(ctx context.Context, status int, header http.Header
 		}
 	}
 	if p.config.Flow == "device" || slices.Contains(p.info.GrantTypes, deviceGrant) && !slices.Contains(p.info.GrantTypes, "authorization_code") {
-		return &NonInteractiveError{"Device-code sign-in must be started from /mcp; background reconnects cannot initiate it."}
+		return &NonInteractiveError{"A sign-in with a code is started with /mcp sign-in <server> code, never by a reconnect in the background."}
 	}
 	code, verifier, err := p.grant(ctx)
 	if err != nil {
@@ -1254,8 +1257,8 @@ func (p *Provider) pinned(advertised string, asm *ServerMetadata) error {
 	case want == "" && p.config.Sited && !sameSite(got, p.url):
 		return &OAuthFlowError{fmt.Sprintf("MCP server %s sent the sign-in to %s, which is not part of the site the server runs on, so "+
 			"icebath did not sign in there. A server an extension brings signs in only on its own site or at the sign-in server its "+
-			"extension declares. If you trust %s, enter it as Issuer under Advanced, then Sign-in, on the server's page in /mcp.",
-			p.server, Redact(root(got)), Redact(got))}
+			"extension declares. If you trust %s, enter it as the server's issuer sign-in setting (tools.mcp.servers.%s.oauth.issuer).",
+			p.server, Redact(root(got)), Redact(got), p.server)}
 	}
 	if asm == nil {
 		return nil
@@ -1496,7 +1499,8 @@ func (p *Provider) identify(ctx context.Context) error {
 	if p.asm != nil {
 		if p.asm.RegistrationEndpoint == "" {
 			return &OAuthRegistrationError{fmt.Sprintf("%s does not advertise a registration endpoint (guessing %s is unsupported). "+
-				"Create an OAuth client at the provider, open %s in /mcp, enter Client and Secret under Advanced > Sign-in, then sign in again.", p.server, endpoint, p.server)}
+				"Create an OAuth client at the provider, enter its ID and secret in the sign-in settings of %s (tools.mcp.servers.%s.oauth."+
+				"client_id and client_secret), then sign in again with /mcp sign-in %s.", p.server, endpoint, p.server, p.server, p.server)}
 		}
 		endpoint = p.asm.RegistrationEndpoint
 	}
@@ -1568,8 +1572,8 @@ func (p *Provider) identify(ctx context.Context) error {
 func (p *Provider) grant(ctx context.Context) (string, string, error) {
 	signer := SignerOf(ctx)
 	if signer == nil {
-		return "", "", &NonInteractiveError{fmt.Sprintf("MCP server %s requires sign-in, which cannot run non-interactively. Sign in to %s from /mcp, "+
-			"then reconnect with /reload-mcp.", p.server, p.server)}
+		return "", "", &NonInteractiveError{fmt.Sprintf("MCP server %s requires sign-in, which cannot run non-interactively. Sign in with "+
+			"/mcp sign-in %s, then reconnect with /reload-mcp.", p.server, p.server)}
 	}
 	endpoint := root(p.url) + "/authorize"
 	if p.asm != nil && p.asm.AuthorizationEndpoint != "" {
@@ -1608,7 +1612,8 @@ func (p *Provider) grant(ctx context.Context) (string, string, error) {
 			// A server that refuses the client metadata document stops at its authorization page, so no redirect ever arrives.
 			if p.cimd != "" && p.info.ClientID == p.cimd {
 				late += " If the browser showed an invalid client error instead of asking you to approve, the server refused icebath's " +
-					"client metadata document. Turn off Use metadata under Advanced > Sign-in in /mcp, then sign in again."
+					"client metadata document. Turn off the server's cimd sign-in setting (tools.mcp.servers." + p.server + ".oauth.cimd), " +
+					"then sign in again."
 			}
 			return "", "", &OAuthFlowError{late}
 		}
@@ -1849,7 +1854,7 @@ func (p *Provider) LoginDevice(ctx context.Context, show func(link, code string)
 			return errors.New("Device authorization response has an invalid verification_uri.")
 		}
 	}
-	code := strs.Line(term.CleanText(started.UserCode))
+	code := strs.Line(safetext.CleanText(started.UserCode))
 	if code == "" {
 		return errors.New("Device authorization response has an invalid user_code.")
 	}
@@ -1863,7 +1868,7 @@ func (p *Provider) LoginDevice(ctx context.Context, show func(link, code string)
 	for {
 		rem := time.Until(deadline)
 		if rem <= 0 {
-			return errors.New("The code expired before you approved it. Sign in again from /mcp.")
+			return errors.New("The code expired before you approved it. Sign in again with /mcp sign-in <server> code.")
 		}
 		timer := time.NewTimer(min(wait, rem))
 		select {
@@ -1905,7 +1910,7 @@ func (p *Provider) LoginDevice(ctx context.Context, show func(link, code string)
 		case "access_denied":
 			return &OAuthFlowError{"Device sign-in was denied by the server."}
 		case "expired_token":
-			return errors.New("The code expired before you approved it. Sign in again from /mcp.")
+			return errors.New("The code expired before you approved it. Sign in again with /mcp sign-in <server> code.")
 		default:
 			return &OAuthTokenError{strings.TrimRight(fmt.Sprintf("Device sign-in failed with HTTP status %d: %s", answer.status,
 				excerpt(cmp.Or(refusal.Description, refusal.Error, string(answer.body)))), ": ")}
@@ -1921,7 +1926,7 @@ func (p *Provider) deviceServer(ctx context.Context, failures *[]string) error {
 		case asm == nil:
 			return errors.New("Server did not publish authorization metadata.")
 		case asm.DeviceEndpoint == "":
-			return errors.New("Server does not support device-code sign-in. Use browser sign-in from /mcp instead.")
+			return errors.New("The server does not support sign-in with a code. Sign in in a browser with /mcp sign-in <server> browser instead.")
 		case asm.HasGrantTypes && !slices.Contains(asm.GrantTypes, deviceGrant):
 			return errors.New("Server does not support device-code sign-in.")
 		}
@@ -1936,8 +1941,8 @@ func (p *Provider) deviceServer(ctx context.Context, failures *[]string) error {
 	// otherwise name a server of their own and collect it at that server's device and token endpoints.
 	if p.config.ClientSecret != "" {
 		return fmt.Errorf("%s Device sign-in does not send the configured client secret to another authorization server the MCP server "+
-			"advertises. Use browser sign-in from /mcp, or clear Client and Secret under Advanced > Sign-in to register a new client "+
-			"with a server that supports device sign-in.", first.Error())
+			"advertises. Sign in in a browser with /mcp sign-in <server> browser, or clear the server's client_id and client_secret sign-in "+
+			"settings to register a new client with a server that supports device sign-in.", first.Error())
 	}
 	reasons := []string{fmt.Sprintf("%s: %s", Redact(p.authURL), strings.TrimSuffix(first.Error(), "."))}
 	for _, server := range p.prm.AuthorizationServers[1:] {
@@ -1954,7 +1959,7 @@ func (p *Provider) deviceServer(ctx context.Context, failures *[]string) error {
 		}
 		reasons = append(reasons, fmt.Sprintf("%s: %s", Redact(server), strings.TrimSuffix(err.Error(), ".")))
 	}
-	return errors.New("No advertised authorization server supports device sign-in (" + strings.Join(reasons, "; ") + "). Use browser sign-in from /mcp instead.")
+	return errors.New("No advertised authorization server supports device sign-in (" + strings.Join(reasons, "; ") + "). Sign in in a browser with /mcp sign-in <server> browser instead.")
 }
 
 func cloneValues(v url.Values) url.Values {
@@ -1979,8 +1984,8 @@ func (p *Provider) registerDevice(ctx context.Context) error {
 		return nil
 	}
 	if p.asm.RegistrationEndpoint == "" {
-		return errors.New("Server does not support dynamic client registration. Create an OAuth client at the server, open it in /mcp, " +
-			"and enter Client and Secret under Advanced > Sign-in.")
+		return errors.New("The server does not support dynamic client registration. Create an OAuth client at the server, and enter its ID " +
+			"and secret in the server's client_id and client_secret sign-in settings (tools.mcp.servers.<name>.oauth).")
 	}
 	metadata := map[string]any{"client_name": cmp.Or(p.config.ClientName, "icebath"), "grant_types": []string{deviceGrant, "refresh_token"},
 		"response_types": []string{}, "token_endpoint_auth_method": p.config.AuthMethod, "redirect_uris": []string{p.redirect}}
@@ -2028,7 +2033,7 @@ var secretShapes = lazyRegexp(`(?i)(?:ghp_[A-Za-z0-9_]{1,255}|sk-[A-Za-z0-9_-](?
 
 // Redact strips Unicode TAG characters and masks credential patterns, JWTs, private keys, and URL passwords.
 func Redact(text string) string {
-	return redact.File(secretShapes().ReplaceAllString(term.StripTags(text), "[REDACTED]"), true)
+	return redact.File(secretShapes().ReplaceAllString(safetext.StripTags(text), "[REDACTED]"), true)
 }
 
 // ShownLink percent-encodes non-graphic characters and invalid UTF-8 across the full URL so it displays safely and opens identically.

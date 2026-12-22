@@ -69,7 +69,7 @@ func (c checks) cut(_ context.Context, cfg *config.Config) ([]doctor.Finding, er
 		case server.Cut:
 			out = append(out, doctor.Finding{Status: doctor.Warn, Text: "Batch " + name + " was interrupted",
 				Detail: strs.Count(record.Done+record.Skipped, "row") + " of " + strs.Count(record.Total, "row") + " done",
-				Fix:    "Resume it on the Batches screen or with /batch continue " + name + ".", Key: "cut:" + name,
+				Fix:    "Resume it with /batch continue " + name + ".", Key: "cut:" + name,
 				Repair: func(context.Context) (string, error) {
 					if _, err := c.batches.Continue(cfg, name); err != nil {
 						return "", err
@@ -78,7 +78,7 @@ func (c checks) cut(_ context.Context, cfg *config.Config) ([]doctor.Finding, er
 				}})
 		case server.Failed:
 			out = append(out, doctor.Finding{Status: doctor.Warn, Text: "Batch " + name + " failed", Detail: strs.Full(record.Reason),
-				Fix: "Resolve the reported error, then resume on the Batches screen or with /batch continue " + name + ".",
+				Fix: "Resolve the reported error, then resume with /batch continue " + name + ".",
 				Key: "failed:" + name})
 		}
 	}

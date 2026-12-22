@@ -118,7 +118,7 @@ func satisfies(version, specifier string) bool {
 type pep440 struct {
 	epoch   int
 	release []int
-	// Pre-release phase (0 alpha, 1 beta, 2 release candidate) and number; phase is -1 for a final release.
+	// Pre-release phase (0 alpha, 1 beta, 2 release candidate) and number. The phase is -1 for a final release.
 	phase, pre int
 	// Post-release and development release numbers, -1 when absent.
 	post, dev int
@@ -329,7 +329,7 @@ func (v pep440) meets(op string, target pep440) bool {
 		}
 		return true
 	case "~=":
-		// A compatible-release clause needs at least two release segments; a shorter one is malformed and judges nothing.
+		// A compatible-release clause needs at least two release segments. A shorter one is malformed and judges nothing.
 		if len(target.release) < 2 {
 			return true
 		}
@@ -366,7 +366,7 @@ func featureRequirements(requires []string, feature string, env map[string]strin
 		if err1 != nil || err2 != nil || always || !selected {
 			continue
 		}
-		// The marker only selected the requirement for the feature; what remains of it is unconditional.
+		// The marker only selected the requirement for the feature, and what remains of it is unconditional.
 		r.marker = ""
 		out = append(out, r)
 	}

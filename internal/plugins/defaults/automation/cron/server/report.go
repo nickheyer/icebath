@@ -129,7 +129,7 @@ func latestOutput(store *Store, id string) string {
 	}
 	text := strings.TrimSpace(strings.ToValidUTF8(string(data), "�"))
 	if len([]rune(text)) > excerptMost {
-		text = strs.Head(text, excerptMost) + "\n(Truncated; the full output is " + runs[0].Path + ".)"
+		text = strs.Head(text, excerptMost) + "\n(Truncated. The full output is " + runs[0].Path + ".)"
 	}
 	return text
 }

@@ -12,8 +12,8 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/install"
 	"github.com/nickheyer/icebath/v2/internal/update"
+	"github.com/nickheyer/icebath/v2/pkg/safetext"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
-	"github.com/nickheyer/icebath/v2/pkg/term"
 )
 
 // Archive directory in the checkout served from main via raw.githubusercontent.com (matching updates.archive).
@@ -28,7 +28,7 @@ func main() {
 
 // failed formats an error as a single sanitized line for workflow logs, stripping escape sequences, control characters, and Unicode TAG characters.
 func failed(err error) string {
-	return "archive: " + strs.Line(term.StripTags(term.SanitizeDisplay(err.Error())))
+	return "archive: " + strs.Line(safetext.StripTags(safetext.SanitizeDisplay(err.Error())))
 }
 
 // publish writes the tag build into the archive and prints each written file path on its own line.

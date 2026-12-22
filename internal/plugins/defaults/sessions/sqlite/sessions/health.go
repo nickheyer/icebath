@@ -52,7 +52,7 @@ func latch(path, reason string) {
 	damage.Unlock()
 	if !seen {
 		log.Error().Str("path", path).Str("reason", reason).Msg("Session database is structurally damaged; icebath will report it " +
-			"as corrupt until repaired, restored, or restarted (use Repair or Rescue in /storage)")
+			"as corrupt until repaired, restored, or restarted (use /storage repair or /storage rescue)")
 	}
 }
 

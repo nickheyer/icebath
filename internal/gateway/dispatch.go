@@ -8,7 +8,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/hooks"
 )
 
-// Fires lists gateway hook points shown in the hooks UI and doctor output.
+// Fires lists the gateway's hook points, for the hooks listing and doctor output.
 var Fires = []hooks.Site{
 	{Point: hooks.PreGatewayDispatch, By: "chat apps", When: "when a chat app message arrives, before the access check"},
 	{Point: hooks.PostGatewayAdmission, By: "chat apps", When: "when an admitted non-command message is about to start a reply"},

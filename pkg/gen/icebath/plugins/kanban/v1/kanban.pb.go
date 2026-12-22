@@ -7,6 +7,7 @@
 package kanbanv1
 
 import (
+	_ "github.com/nickheyer/icebath/v2/pkg/gen/icebath/options/v1"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	timestamppb "google.golang.org/protobuf/types/known/timestamppb"
@@ -22,6 +23,7 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
+// Asks for the boards of a profile.
 type BoardsRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Target profile. Defaults to the active profile when empty.
@@ -76,28 +78,35 @@ func (x *BoardsRequest) GetArchived() bool {
 	return false
 }
 
+// A board and its task counts.
 type Board struct {
-	state       protoimpl.MessageState `protogen:"open.v1"`
-	Slug        string                 `protobuf:"bytes,1,opt,name=slug,proto3" json:"slug,omitempty"`
-	Name        string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
-	Description string                 `protobuf:"bytes,3,opt,name=description,proto3" json:"description,omitempty"`
-	// Leading emoji or icon character.
-	Icon string `protobuf:"bytes,4,opt,name=icon,proto3" json:"icon,omitempty"`
-	// Hex color code (e.g., "#8b5cf6").
-	Color string `protobuf:"bytes,5,opt,name=color,proto3" json:"color,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Short name used in commands and requests.
+	Slug string `protobuf:"bytes,1,opt,name=slug,proto3" json:"slug,omitempty"`
+	// Display name.
+	Name string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	// What the board is for.
+	Description string `protobuf:"bytes,3,opt,name=description,proto3" json:"description,omitempty"`
 	// Repository path where worktree tasks are created.
 	Workdir string `protobuf:"bytes,6,opt,name=workdir,proto3" json:"workdir,omitempty"`
 	// True if this is the default active board.
-	Current  bool `protobuf:"varint,7,opt,name=current,proto3" json:"current,omitempty"`
+	Current bool `protobuf:"varint,7,opt,name=current,proto3" json:"current,omitempty"`
+	// True when the board is archived and can be restored with SaveBoard create.
 	Archived bool `protobuf:"varint,8,opt,name=archived,proto3" json:"archived,omitempty"`
-	// Task counts by status (excluding archived) and total active count.
+	// Task counts by status, excluding archived tasks.
 	Counts map[string]int32 `protobuf:"bytes,9,rep,name=counts,proto3" json:"counts,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"varint,2,opt,name=value"`
-	Total  int32            `protobuf:"varint,10,opt,name=total,proto3" json:"total,omitempty"`
-	// Default project ID for new tasks (empty if none) and its title.
-	Project      string `protobuf:"bytes,11,opt,name=project,proto3" json:"project,omitempty"`
-	ProjectTitle string `protobuf:"bytes,12,opt,name=project_title,json=projectTitle,proto3" json:"project_title,omitempty"`
+	// Number of tasks that are not archived.
+	Total int32 `protobuf:"varint,10,opt,name=total,proto3" json:"total,omitempty"`
+	// Default project ID for new tasks, or empty if none.
+	Project string `protobuf:"bytes,11,opt,name=project,proto3" json:"project,omitempty"`
+	// Name of the default project, or its ID when the project is gone.
+	ProjectName string `protobuf:"bytes,12,opt,name=project_name,json=projectName,proto3" json:"project_name,omitempty"`
 	// Default writable directories for workers when not overridden by a task.
-	Writable      []string `protobuf:"bytes,13,rep,name=writable,proto3" json:"writable,omitempty"`
+	Writable []string `protobuf:"bytes,13,rep,name=writable,proto3" json:"writable,omitempty"`
+	// Path of the board's database file on the server's computer.
+	File string `protobuf:"bytes,14,opt,name=file,proto3" json:"file,omitempty"`
+	// When the board was created.
+	Created       *timestamppb.Timestamp `protobuf:"bytes,15,opt,name=created,proto3" json:"created,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -153,20 +162,6 @@ func (x *Board) GetDescription() string {
 	return ""
 }
 
-func (x *Board) GetIcon() string {
-	if x != nil {
-		return x.Icon
-	}
-	return ""
-}
-
-func (x *Board) GetColor() string {
-	if x != nil {
-		return x.Color
-	}
-	return ""
-}
-
 func (x *Board) GetWorkdir() string {
 	if x != nil {
 		return x.Workdir
@@ -209,9 +204,9 @@ func (x *Board) GetProject() string {
 	return ""
 }
 
-func (x *Board) GetProjectTitle() string {
+func (x *Board) GetProjectName() string {
 	if x != nil {
-		return x.ProjectTitle
+		return x.ProjectName
 	}
 	return ""
 }
@@ -223,13 +218,29 @@ func (x *Board) GetWritable() []string {
 	return nil
 }
 
+func (x *Board) GetFile() string {
+	if x != nil {
+		return x.File
+	}
+	return ""
+}
+
+func (x *Board) GetCreated() *timestamppb.Timestamp {
+	if x != nil {
+		return x.Created
+	}
+	return nil
+}
+
 // Local project representing a named group of working directories.
 type Project struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Id    string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	Slug  string                 `protobuf:"bytes,2,opt,name=slug,proto3" json:"slug,omitempty"`
-	// Display title with leading icon.
-	Title         string `protobuf:"bytes,3,opt,name=title,proto3" json:"title,omitempty"`
+	// Project ID.
+	Id string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	// Short name of the project.
+	Slug string `protobuf:"bytes,2,opt,name=slug,proto3" json:"slug,omitempty"`
+	// Name of the project.
+	Name          string `protobuf:"bytes,3,opt,name=name,proto3" json:"name,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -278,22 +289,28 @@ func (x *Project) GetSlug() string {
 	return ""
 }
 
-func (x *Project) GetTitle() string {
+func (x *Project) GetName() string {
 	if x != nil {
-		return x.Title
+		return x.Name
 	}
 	return ""
 }
 
+// The boards and the outcome of a board change.
 type BoardsResponse struct {
-	state  protoimpl.MessageState `protogen:"open.v1"`
-	Boards []*Board               `protobuf:"bytes,1,rep,name=boards,proto3" json:"boards,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Boards in display order: the default board first, then by name.
+	Boards []*Board `protobuf:"bytes,1,rep,name=boards,proto3" json:"boards,omitempty"`
 	// Slug of the active default board.
 	Current string `protobuf:"bytes,2,opt,name=current,proto3" json:"current,omitempty"`
 	// Human-readable summary of the applied change.
 	Message string `protobuf:"bytes,3,opt,name=message,proto3" json:"message,omitempty"`
 	// Active projects available for linking to a board.
-	Projects      []*Project `protobuf:"bytes,4,rep,name=projects,proto3" json:"projects,omitempty"`
+	Projects []*Project `protobuf:"bytes,4,rep,name=projects,proto3" json:"projects,omitempty"`
+	// True when SaveBoard created a new board.
+	Created bool `protobuf:"varint,5,opt,name=created,proto3" json:"created,omitempty"`
+	// True when SaveBoard restored an archived board.
+	Restored      bool `protobuf:"varint,6,opt,name=restored,proto3" json:"restored,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -356,23 +373,44 @@ func (x *BoardsResponse) GetProjects() []*Project {
 	return nil
 }
 
+func (x *BoardsResponse) GetCreated() bool {
+	if x != nil {
+		return x.Created
+	}
+	return false
+}
+
+func (x *BoardsResponse) GetRestored() bool {
+	if x != nil {
+		return x.Restored
+	}
+	return false
+}
+
+// Creates, restores or updates a board.
 type SaveBoardRequest struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	Slug    string                 `protobuf:"bytes,2,opt,name=slug,proto3" json:"slug,omitempty"`
-	// Creates a new board or restores an archived board with the same slug.
-	Create      bool    `protobuf:"varint,3,opt,name=create,proto3" json:"create,omitempty"`
-	Name        *string `protobuf:"bytes,4,opt,name=name,proto3,oneof" json:"name,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile. Defaults to the active profile when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Board slug.
+	Slug string `protobuf:"bytes,2,opt,name=slug,proto3" json:"slug,omitempty"`
+	// Creates a new board or restores an archived board with the same slug. An active board with the slug is refused with AlreadyExists.
+	Create bool `protobuf:"varint,3,opt,name=create,proto3" json:"create,omitempty"`
+	// Display name. Unset keeps it.
+	Name *string `protobuf:"bytes,4,opt,name=name,proto3,oneof" json:"name,omitempty"`
+	// Description. Unset keeps it.
 	Description *string `protobuf:"bytes,5,opt,name=description,proto3,oneof" json:"description,omitempty"`
-	Icon        *string `protobuf:"bytes,6,opt,name=icon,proto3,oneof" json:"icon,omitempty"`
-	Color       *string `protobuf:"bytes,7,opt,name=color,proto3,oneof" json:"color,omitempty"`
-	Workdir     *string `protobuf:"bytes,8,opt,name=workdir,proto3,oneof" json:"workdir,omitempty"`
+	// Absolute repository path for worktree tasks. Empty clears it, and unset keeps it.
+	Workdir *string `protobuf:"bytes,8,opt,name=workdir,proto3,oneof" json:"workdir,omitempty"`
 	// Also sets this board as the active default.
 	Use bool `protobuf:"varint,9,opt,name=use,proto3" json:"use,omitempty"`
-	// Linked project ID, slug, or name; empty or "none" unlinks.
+	// Linked project ID, slug, or name. Empty or "none" unlinks.
 	Project *string `protobuf:"bytes,10,opt,name=project,proto3,oneof" json:"project,omitempty"`
-	// Default writable directories; unset preserves existing settings.
-	Writable      *Folders `protobuf:"bytes,11,opt,name=writable,proto3" json:"writable,omitempty"`
+	// Default writable directories. Unset preserves existing settings.
+	Writable *Folders `protobuf:"bytes,11,opt,name=writable,proto3" json:"writable,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,12,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -442,20 +480,6 @@ func (x *SaveBoardRequest) GetDescription() string {
 	return ""
 }
 
-func (x *SaveBoardRequest) GetIcon() string {
-	if x != nil && x.Icon != nil {
-		return *x.Icon
-	}
-	return ""
-}
-
-func (x *SaveBoardRequest) GetColor() string {
-	if x != nil && x.Color != nil {
-		return *x.Color
-	}
-	return ""
-}
-
 func (x *SaveBoardRequest) GetWorkdir() string {
 	if x != nil && x.Workdir != nil {
 		return *x.Workdir
@@ -484,10 +508,20 @@ func (x *SaveBoardRequest) GetWritable() *Folders {
 	return nil
 }
 
+func (x *SaveBoardRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+// Names the board to make the default.
 type UseBoardRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Profile       string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	Slug          string                 `protobuf:"bytes,2,opt,name=slug,proto3" json:"slug,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile. Defaults to the active profile when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Board slug.
+	Slug          string `protobuf:"bytes,2,opt,name=slug,proto3" json:"slug,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -536,12 +570,18 @@ func (x *UseBoardRequest) GetSlug() string {
 	return ""
 }
 
+// Names the board to archive or delete.
 type RemoveBoardRequest struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	Slug    string                 `protobuf:"bytes,2,opt,name=slug,proto3" json:"slug,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile. Defaults to the active profile when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Board slug.
+	Slug string `protobuf:"bytes,2,opt,name=slug,proto3" json:"slug,omitempty"`
 	// Permanently deletes the board instead of archiving.
-	Delete        bool `protobuf:"varint,3,opt,name=delete,proto3" json:"delete,omitempty"`
+	Delete bool `protobuf:"varint,3,opt,name=delete,proto3" json:"delete,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,4,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -597,10 +637,714 @@ func (x *RemoveBoardRequest) GetDelete() bool {
 	return false
 }
 
+func (x *RemoveBoardRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+// Names the board to show.
+type ShowBoardRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile. Defaults to the active profile when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Board slug. Empty uses the active board.
+	Slug          string `protobuf:"bytes,2,opt,name=slug,proto3" json:"slug,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ShowBoardRequest) Reset() {
+	*x = ShowBoardRequest{}
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[7]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ShowBoardRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ShowBoardRequest) ProtoMessage() {}
+
+func (x *ShowBoardRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[7]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ShowBoardRequest.ProtoReflect.Descriptor instead.
+func (*ShowBoardRequest) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_kanban_v1_kanban_proto_rawDescGZIP(), []int{7}
+}
+
+func (x *ShowBoardRequest) GetProfile() string {
+	if x != nil {
+		return x.Profile
+	}
+	return ""
+}
+
+func (x *ShowBoardRequest) GetSlug() string {
+	if x != nil {
+		return x.Slug
+	}
+	return ""
+}
+
+// One board in full.
+type ShowBoardResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The board.
+	Board *Board `protobuf:"bytes,1,opt,name=board,proto3" json:"board,omitempty"`
+	// Task counts by status, including archived tasks.
+	Counts        map[string]int32 `protobuf:"bytes,2,rep,name=counts,proto3" json:"counts,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"varint,2,opt,name=value"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ShowBoardResponse) Reset() {
+	*x = ShowBoardResponse{}
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[8]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ShowBoardResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ShowBoardResponse) ProtoMessage() {}
+
+func (x *ShowBoardResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[8]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ShowBoardResponse.ProtoReflect.Descriptor instead.
+func (*ShowBoardResponse) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_kanban_v1_kanban_proto_rawDescGZIP(), []int{8}
+}
+
+func (x *ShowBoardResponse) GetBoard() *Board {
+	if x != nil {
+		return x.Board
+	}
+	return nil
+}
+
+func (x *ShowBoardResponse) GetCounts() map[string]int32 {
+	if x != nil {
+		return x.Counts
+	}
+	return nil
+}
+
+// Exports a board.
+type ExportBoardRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile. Defaults to the active profile when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Board slug. Empty uses the active board.
+	Slug string `protobuf:"bytes,2,opt,name=slug,proto3" json:"slug,omitempty"`
+	// Absolute archive path or target folder on the server's computer. Empty writes into the boards folder.
+	To string `protobuf:"bytes,3,opt,name=to,proto3" json:"to,omitempty"`
+	// Leaves attachments out of the archive.
+	SkipAttachments bool `protobuf:"varint,4,opt,name=skip_attachments,json=skipAttachments,proto3" json:"skip_attachments,omitempty"`
+	// Includes worker logs in the archive.
+	Logs bool `protobuf:"varint,5,opt,name=logs,proto3" json:"logs,omitempty"`
+	// Returns the archive bytes in the response.
+	Content bool `protobuf:"varint,6,opt,name=content,proto3" json:"content,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,7,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ExportBoardRequest) Reset() {
+	*x = ExportBoardRequest{}
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[9]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ExportBoardRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ExportBoardRequest) ProtoMessage() {}
+
+func (x *ExportBoardRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[9]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ExportBoardRequest.ProtoReflect.Descriptor instead.
+func (*ExportBoardRequest) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_kanban_v1_kanban_proto_rawDescGZIP(), []int{9}
+}
+
+func (x *ExportBoardRequest) GetProfile() string {
+	if x != nil {
+		return x.Profile
+	}
+	return ""
+}
+
+func (x *ExportBoardRequest) GetSlug() string {
+	if x != nil {
+		return x.Slug
+	}
+	return ""
+}
+
+func (x *ExportBoardRequest) GetTo() string {
+	if x != nil {
+		return x.To
+	}
+	return ""
+}
+
+func (x *ExportBoardRequest) GetSkipAttachments() bool {
+	if x != nil {
+		return x.SkipAttachments
+	}
+	return false
+}
+
+func (x *ExportBoardRequest) GetLogs() bool {
+	if x != nil {
+		return x.Logs
+	}
+	return false
+}
+
+func (x *ExportBoardRequest) GetContent() bool {
+	if x != nil {
+		return x.Content
+	}
+	return false
+}
+
+func (x *ExportBoardRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+// The archive an export wrote.
+type ExportBoardResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Exported board slug.
+	Board string `protobuf:"bytes,1,opt,name=board,proto3" json:"board,omitempty"`
+	// Archive path on the server's computer.
+	Archive string `protobuf:"bytes,2,opt,name=archive,proto3" json:"archive,omitempty"`
+	// Archive size in bytes.
+	Size int64 `protobuf:"varint,3,opt,name=size,proto3" json:"size,omitempty"`
+	// Exported rows and files by table: tasks, task_links, task_comments, task_events, task_runs, task_attachments, attachment_files and
+	// log_files.
+	Counts map[string]int32 `protobuf:"bytes,4,rep,name=counts,proto3" json:"counts,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"varint,2,opt,name=value"`
+	// Archive bytes, when the request asked for them.
+	Content []byte `protobuf:"bytes,5,opt,name=content,proto3" json:"content,omitempty"`
+	// Human-readable summary of the export.
+	Message       string `protobuf:"bytes,6,opt,name=message,proto3" json:"message,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ExportBoardResponse) Reset() {
+	*x = ExportBoardResponse{}
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[10]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ExportBoardResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ExportBoardResponse) ProtoMessage() {}
+
+func (x *ExportBoardResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[10]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ExportBoardResponse.ProtoReflect.Descriptor instead.
+func (*ExportBoardResponse) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_kanban_v1_kanban_proto_rawDescGZIP(), []int{10}
+}
+
+func (x *ExportBoardResponse) GetBoard() string {
+	if x != nil {
+		return x.Board
+	}
+	return ""
+}
+
+func (x *ExportBoardResponse) GetArchive() string {
+	if x != nil {
+		return x.Archive
+	}
+	return ""
+}
+
+func (x *ExportBoardResponse) GetSize() int64 {
+	if x != nil {
+		return x.Size
+	}
+	return 0
+}
+
+func (x *ExportBoardResponse) GetCounts() map[string]int32 {
+	if x != nil {
+		return x.Counts
+	}
+	return nil
+}
+
+func (x *ExportBoardResponse) GetContent() []byte {
+	if x != nil {
+		return x.Content
+	}
+	return nil
+}
+
+func (x *ExportBoardResponse) GetMessage() string {
+	if x != nil {
+		return x.Message
+	}
+	return ""
+}
+
+// Imports a board archive.
+type ImportBoardRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile. Defaults to the active profile when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Absolute archive path on the server's computer, ignored when content is set.
+	Path string `protobuf:"bytes,2,opt,name=path,proto3" json:"path,omitempty"`
+	// Archive bytes sent by the client.
+	Content []byte `protobuf:"bytes,3,opt,name=content,proto3" json:"content,omitempty"`
+	// Slug for the imported board. Empty uses the slug the archive names, renamed when taken.
+	Slug string `protobuf:"bytes,4,opt,name=slug,proto3" json:"slug,omitempty"`
+	// Also sets the imported board as the active default.
+	Use bool `protobuf:"varint,5,opt,name=use,proto3" json:"use,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,6,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ImportBoardRequest) Reset() {
+	*x = ImportBoardRequest{}
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[11]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ImportBoardRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ImportBoardRequest) ProtoMessage() {}
+
+func (x *ImportBoardRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[11]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ImportBoardRequest.ProtoReflect.Descriptor instead.
+func (*ImportBoardRequest) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_kanban_v1_kanban_proto_rawDescGZIP(), []int{11}
+}
+
+func (x *ImportBoardRequest) GetProfile() string {
+	if x != nil {
+		return x.Profile
+	}
+	return ""
+}
+
+func (x *ImportBoardRequest) GetPath() string {
+	if x != nil {
+		return x.Path
+	}
+	return ""
+}
+
+func (x *ImportBoardRequest) GetContent() []byte {
+	if x != nil {
+		return x.Content
+	}
+	return nil
+}
+
+func (x *ImportBoardRequest) GetSlug() string {
+	if x != nil {
+		return x.Slug
+	}
+	return ""
+}
+
+func (x *ImportBoardRequest) GetUse() bool {
+	if x != nil {
+		return x.Use
+	}
+	return false
+}
+
+func (x *ImportBoardRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+// The board an import created.
+type ImportBoardResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Slug of the imported board.
+	Board string `protobuf:"bytes,1,opt,name=board,proto3" json:"board,omitempty"`
+	// Slug that was asked for or named by the archive.
+	Requested string `protobuf:"bytes,2,opt,name=requested,proto3" json:"requested,omitempty"`
+	// True when the requested slug was taken and another was chosen.
+	Renamed bool `protobuf:"varint,3,opt,name=renamed,proto3" json:"renamed,omitempty"`
+	// Display name of the imported board.
+	Name string `protobuf:"bytes,4,opt,name=name,proto3" json:"name,omitempty"`
+	// Folder of the imported board on the server's computer.
+	Folder string `protobuf:"bytes,5,opt,name=folder,proto3" json:"folder,omitempty"`
+	// Database path of the imported board.
+	File string `protobuf:"bytes,6,opt,name=file,proto3" json:"file,omitempty"`
+	// Where the archive came from: board, exported_at (Unix seconds) and icebath_version.
+	Source map[string]string `protobuf:"bytes,7,rep,name=source,proto3" json:"source,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	// Imported rows and files by table.
+	Counts map[string]int32 `protobuf:"bytes,8,rep,name=counts,proto3" json:"counts,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"varint,2,opt,name=value"`
+	// Attachment files restored.
+	Restored int32 `protobuf:"varint,9,opt,name=restored,proto3" json:"restored,omitempty"`
+	// Tasks parked in triage because their workspace paths belong to another computer.
+	Parked int32 `protobuf:"varint,10,opt,name=parked,proto3" json:"parked,omitempty"`
+	// Notes about what the import changed.
+	Warnings []string `protobuf:"bytes,11,rep,name=warnings,proto3" json:"warnings,omitempty"`
+	// True when the imported board became the active default.
+	Used bool `protobuf:"varint,12,opt,name=used,proto3" json:"used,omitempty"`
+	// Human-readable summary of the import.
+	Message       string `protobuf:"bytes,13,opt,name=message,proto3" json:"message,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ImportBoardResponse) Reset() {
+	*x = ImportBoardResponse{}
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[12]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ImportBoardResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ImportBoardResponse) ProtoMessage() {}
+
+func (x *ImportBoardResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[12]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ImportBoardResponse.ProtoReflect.Descriptor instead.
+func (*ImportBoardResponse) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_kanban_v1_kanban_proto_rawDescGZIP(), []int{12}
+}
+
+func (x *ImportBoardResponse) GetBoard() string {
+	if x != nil {
+		return x.Board
+	}
+	return ""
+}
+
+func (x *ImportBoardResponse) GetRequested() string {
+	if x != nil {
+		return x.Requested
+	}
+	return ""
+}
+
+func (x *ImportBoardResponse) GetRenamed() bool {
+	if x != nil {
+		return x.Renamed
+	}
+	return false
+}
+
+func (x *ImportBoardResponse) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *ImportBoardResponse) GetFolder() string {
+	if x != nil {
+		return x.Folder
+	}
+	return ""
+}
+
+func (x *ImportBoardResponse) GetFile() string {
+	if x != nil {
+		return x.File
+	}
+	return ""
+}
+
+func (x *ImportBoardResponse) GetSource() map[string]string {
+	if x != nil {
+		return x.Source
+	}
+	return nil
+}
+
+func (x *ImportBoardResponse) GetCounts() map[string]int32 {
+	if x != nil {
+		return x.Counts
+	}
+	return nil
+}
+
+func (x *ImportBoardResponse) GetRestored() int32 {
+	if x != nil {
+		return x.Restored
+	}
+	return 0
+}
+
+func (x *ImportBoardResponse) GetParked() int32 {
+	if x != nil {
+		return x.Parked
+	}
+	return 0
+}
+
+func (x *ImportBoardResponse) GetWarnings() []string {
+	if x != nil {
+		return x.Warnings
+	}
+	return nil
+}
+
+func (x *ImportBoardResponse) GetUsed() bool {
+	if x != nil {
+		return x.Used
+	}
+	return false
+}
+
+func (x *ImportBoardResponse) GetMessage() string {
+	if x != nil {
+		return x.Message
+	}
+	return ""
+}
+
+// Names the board to initialize.
+type InitBoardRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile. Defaults to the active profile when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Board slug. Empty uses the active board.
+	Board         string `protobuf:"bytes,2,opt,name=board,proto3" json:"board,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *InitBoardRequest) Reset() {
+	*x = InitBoardRequest{}
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[13]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *InitBoardRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*InitBoardRequest) ProtoMessage() {}
+
+func (x *InitBoardRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[13]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use InitBoardRequest.ProtoReflect.Descriptor instead.
+func (*InitBoardRequest) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_kanban_v1_kanban_proto_rawDescGZIP(), []int{13}
+}
+
+func (x *InitBoardRequest) GetProfile() string {
+	if x != nil {
+		return x.Profile
+	}
+	return ""
+}
+
+func (x *InitBoardRequest) GetBoard() string {
+	if x != nil {
+		return x.Board
+	}
+	return ""
+}
+
+// The initialized board and who can work its tasks.
+type InitBoardResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Database path of the board.
+	File string `protobuf:"bytes,1,opt,name=file,proto3" json:"file,omitempty"`
+	// Profiles on this computer that can be assigned tasks.
+	Profiles []string `protobuf:"bytes,2,rep,name=profiles,proto3" json:"profiles,omitempty"`
+	// True when Start tasks is enabled, so this server starts ready tasks.
+	Dispatching bool `protobuf:"varint,3,opt,name=dispatching,proto3" json:"dispatching,omitempty"`
+	// How often ready tasks are checked, as the setting is written.
+	Interval string `protobuf:"bytes,4,opt,name=interval,proto3" json:"interval,omitempty"`
+	// Reasons ready tasks of these profiles would wait instead of starting.
+	Waits []string `protobuf:"bytes,5,rep,name=waits,proto3" json:"waits,omitempty"`
+	// Human-readable summary.
+	Message       string `protobuf:"bytes,6,opt,name=message,proto3" json:"message,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *InitBoardResponse) Reset() {
+	*x = InitBoardResponse{}
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[14]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *InitBoardResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*InitBoardResponse) ProtoMessage() {}
+
+func (x *InitBoardResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[14]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use InitBoardResponse.ProtoReflect.Descriptor instead.
+func (*InitBoardResponse) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_kanban_v1_kanban_proto_rawDescGZIP(), []int{14}
+}
+
+func (x *InitBoardResponse) GetFile() string {
+	if x != nil {
+		return x.File
+	}
+	return ""
+}
+
+func (x *InitBoardResponse) GetProfiles() []string {
+	if x != nil {
+		return x.Profiles
+	}
+	return nil
+}
+
+func (x *InitBoardResponse) GetDispatching() bool {
+	if x != nil {
+		return x.Dispatching
+	}
+	return false
+}
+
+func (x *InitBoardResponse) GetInterval() string {
+	if x != nil {
+		return x.Interval
+	}
+	return ""
+}
+
+func (x *InitBoardResponse) GetWaits() []string {
+	if x != nil {
+		return x.Waits
+	}
+	return nil
+}
+
+func (x *InitBoardResponse) GetMessage() string {
+	if x != nil {
+		return x.Message
+	}
+	return ""
+}
+
+// A board column.
 type Column struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Column status key and display label.
-	Key   string `protobuf:"bytes,1,opt,name=key,proto3" json:"key,omitempty"`
+	// Column status key.
+	Key string `protobuf:"bytes,1,opt,name=key,proto3" json:"key,omitempty"`
+	// Display label.
 	Label string `protobuf:"bytes,2,opt,name=label,proto3" json:"label,omitempty"`
 	// Number of tasks in this column.
 	Count         int32 `protobuf:"varint,3,opt,name=count,proto3" json:"count,omitempty"`
@@ -610,7 +1354,7 @@ type Column struct {
 
 func (x *Column) Reset() {
 	*x = Column{}
-	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[7]
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -622,7 +1366,7 @@ func (x *Column) String() string {
 func (*Column) ProtoMessage() {}
 
 func (x *Column) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[7]
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -635,7 +1379,7 @@ func (x *Column) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Column.ProtoReflect.Descriptor instead.
 func (*Column) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_kanban_v1_kanban_proto_rawDescGZIP(), []int{7}
+	return file_icebath_plugins_kanban_v1_kanban_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *Column) GetKey() string {
@@ -659,55 +1403,102 @@ func (x *Column) GetCount() int32 {
 	return 0
 }
 
+// A task as the board lists it.
 type Row struct {
-	state  protoimpl.MessageState `protogen:"open.v1"`
-	Id     string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	Title  string                 `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
-	Status string                 `protobuf:"bytes,3,opt,name=status,proto3" json:"status,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Task ID.
+	Id string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	// Task title.
+	Title string `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
+	// Status: triage, todo, scheduled, ready, running, blocked, review, done or archived.
+	Status string `protobuf:"bytes,3,opt,name=status,proto3" json:"status,omitempty"`
 	// Assigned profile name, or empty if unassigned.
 	Assignee string `protobuf:"bytes,4,opt,name=assignee,proto3" json:"assignee,omitempty"`
-	Priority int32  `protobuf:"varint,5,opt,name=priority,proto3" json:"priority,omitempty"`
+	// Priority. Higher numbers go first.
+	Priority int32 `protobuf:"varint,5,opt,name=priority,proto3" json:"priority,omitempty"`
 	// Creator profile or worker identifier.
-	CreatedBy string                 `protobuf:"bytes,6,opt,name=created_by,json=createdBy,proto3" json:"created_by,omitempty"`
-	Created   *timestamppb.Timestamp `protobuf:"bytes,7,opt,name=created,proto3" json:"created,omitempty"`
-	Started   *timestamppb.Timestamp `protobuf:"bytes,8,opt,name=started,proto3" json:"started,omitempty"`
+	CreatedBy string `protobuf:"bytes,6,opt,name=created_by,json=createdBy,proto3" json:"created_by,omitempty"`
+	// When the task was created.
+	Created *timestamppb.Timestamp `protobuf:"bytes,7,opt,name=created,proto3" json:"created,omitempty"`
+	// When its latest attempt started.
+	Started *timestamppb.Timestamp `protobuf:"bytes,8,opt,name=started,proto3" json:"started,omitempty"`
+	// When it was completed.
 	Completed *timestamppb.Timestamp `protobuf:"bytes,9,opt,name=completed,proto3" json:"completed,omitempty"`
 	// Skill names loaded by the worker.
 	Skills []string `protobuf:"bytes,10,rep,name=skills,proto3" json:"skills,omitempty"`
-	// Worker overrides for model, provider, and reasoning effort; empty values use profile defaults.
-	Model     string `protobuf:"bytes,11,opt,name=model,proto3" json:"model,omitempty"`
-	Provider  string `protobuf:"bytes,12,opt,name=provider,proto3" json:"provider,omitempty"`
-	Effort    string `protobuf:"bytes,13,opt,name=effort,proto3" json:"effort,omitempty"`
-	Result    string `protobuf:"bytes,14,opt,name=result,proto3" json:"result,omitempty"`
+	// Worker model override. Empty uses the profile default.
+	Model string `protobuf:"bytes,11,opt,name=model,proto3" json:"model,omitempty"`
+	// Worker provider override. Empty uses the profile default.
+	Provider string `protobuf:"bytes,12,opt,name=provider,proto3" json:"provider,omitempty"`
+	// Worker reasoning effort override. Empty uses the profile default.
+	Effort string `protobuf:"bytes,13,opt,name=effort,proto3" json:"effort,omitempty"`
+	// Completion result.
+	Result string `protobuf:"bytes,14,opt,name=result,proto3" json:"result,omitempty"`
+	// Most recent failure message.
 	LastError string `protobuf:"bytes,15,opt,name=last_error,json=lastError,proto3" json:"last_error,omitempty"`
 	// Block reason: "dependency", "needs_input", "capability", "transient", or empty.
 	BlockKind string `protobuf:"bytes,16,opt,name=block_kind,json=blockKind,proto3" json:"block_kind,omitempty"`
-	Tenant    string `protobuf:"bytes,17,opt,name=tenant,proto3" json:"tenant,omitempty"`
+	// Tenant the task belongs to.
+	Tenant string `protobuf:"bytes,17,opt,name=tenant,proto3" json:"tenant,omitempty"`
 	// Consecutive failed run count.
 	Failures int32 `protobuf:"varint,18,opt,name=failures,proto3" json:"failures,omitempty"`
-	// Whether an execution attempt is active anywhere (live) or in this process (here).
+	// Whether an attempt is active anywhere.
 	Live bool `protobuf:"varint,19,opt,name=live,proto3" json:"live,omitempty"`
+	// Whether this server's dispatcher drives the attempt.
 	Here bool `protobuf:"varint,20,opt,name=here,proto3" json:"here,omitempty"`
-	// Upstream dependency count (parents) and downstream dependent count (children).
-	Parents  int32  `protobuf:"varint,21,opt,name=parents,proto3" json:"parents,omitempty"`
-	Children int32  `protobuf:"varint,22,opt,name=children,proto3" json:"children,omitempty"`
-	Body     string `protobuf:"bytes,23,opt,name=body,proto3" json:"body,omitempty"`
-	// Workspace type or path, and git branch for worktrees.
+	// Upstream dependency count.
+	Parents int32 `protobuf:"varint,21,opt,name=parents,proto3" json:"parents,omitempty"`
+	// Downstream dependent count.
+	Children int32 `protobuf:"varint,22,opt,name=children,proto3" json:"children,omitempty"`
+	// Task details.
+	Body string `protobuf:"bytes,23,opt,name=body,proto3" json:"body,omitempty"`
+	// Workspace kind, followed by " @ " and its path when it has one.
 	Workspace string `protobuf:"bytes,24,opt,name=workspace,proto3" json:"workspace,omitempty"`
-	Branch    string `protobuf:"bytes,25,opt,name=branch,proto3" json:"branch,omitempty"`
-	// Scheduled resume timestamp; unset if waiting on a manual unblock.
+	// Git branch for worktrees.
+	Branch string `protobuf:"bytes,25,opt,name=branch,proto3" json:"branch,omitempty"`
+	// Scheduled resume timestamp, unset while waiting on a manual unblock.
 	Until *timestamppb.Timestamp `protobuf:"bytes,26,opt,name=until,proto3" json:"until,omitempty"`
-	// Linked project title (falls back to ID if deleted), or empty if unlinked.
+	// Name of the linked project (its ID when the project is gone), or empty if unlinked.
 	Project string `protobuf:"bytes,27,opt,name=project,proto3" json:"project,omitempty"`
 	// Additional directories the worker may edit without prompting.
-	Writable      []string `protobuf:"bytes,28,rep,name=writable,proto3" json:"writable,omitempty"`
+	Writable []string `protobuf:"bytes,28,rep,name=writable,proto3" json:"writable,omitempty"`
+	// Moves the task can take now, with the fields each one takes.
+	Moves []*Move `protobuf:"bytes,29,rep,name=moves,proto3" json:"moves,omitempty"`
+	// Longest an attempt may run, in seconds; 0 has no limit.
+	MaxRuntimeSeconds int64 `protobuf:"varint,30,opt,name=max_runtime_seconds,json=maxRuntimeSeconds,proto3" json:"max_runtime_seconds,omitempty"`
+	// Consecutive failures that block the task; 0 uses the Failure limit setting.
+	MaxRetries int32 `protobuf:"varint,31,opt,name=max_retries,json=maxRetries,proto3" json:"max_retries,omitempty"`
+	// Whether the task runs in a goal loop.
+	Goal bool `protobuf:"varint,32,opt,name=goal,proto3" json:"goal,omitempty"`
+	// Most goal turns; 0 has no limit.
+	GoalTurns int32 `protobuf:"varint,33,opt,name=goal_turns,json=goalTurns,proto3" json:"goal_turns,omitempty"`
+	// Completion contract: local-only, OWNER/REPO, or a pull request link.
+	Contract string `protobuf:"bytes,34,opt,name=contract,proto3" json:"contract,omitempty"`
+	// Swarm role: swarm_root, swarm_worker, swarm_verifier, swarm_synthesizer, or empty.
+	Role string `protobuf:"bytes,35,opt,name=role,proto3" json:"role,omitempty"`
+	// Idempotency key that keeps a create from adding the task twice.
+	Key string `protobuf:"bytes,36,opt,name=key,proto3" json:"key,omitempty"`
+	// Originating session ID.
+	Session string `protobuf:"bytes,37,opt,name=session,proto3" json:"session,omitempty"`
+	// Linked project ID, or empty if unlinked.
+	ProjectId string `protobuf:"bytes,38,opt,name=project_id,json=projectId,proto3" json:"project_id,omitempty"`
+	// Latest worker heartbeat.
+	Heartbeat *timestamppb.Timestamp `protobuf:"bytes,39,opt,name=heartbeat,proto3" json:"heartbeat,omitempty"`
+	// Open attempt ID, or 0 without one.
+	Run int64 `protobuf:"varint,40,opt,name=run,proto3" json:"run,omitempty"`
+	// Lane of the open attempt: "ready" or "review", or empty without one.
+	Lane string `protobuf:"bytes,41,opt,name=lane,proto3" json:"lane,omitempty"`
+	// Workspace kind: scratch, worktree or dir.
+	WorkspaceKind string `protobuf:"bytes,42,opt,name=workspace_kind,json=workspaceKind,proto3" json:"workspace_kind,omitempty"`
+	// Workspace path, or empty until one is made.
+	WorkspacePath string `protobuf:"bytes,43,opt,name=workspace_path,json=workspacePath,proto3" json:"workspace_path,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *Row) Reset() {
 	*x = Row{}
-	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[8]
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -719,7 +1510,7 @@ func (x *Row) String() string {
 func (*Row) ProtoMessage() {}
 
 func (x *Row) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[8]
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -732,7 +1523,7 @@ func (x *Row) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Row.ProtoReflect.Descriptor instead.
 func (*Row) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_kanban_v1_kanban_proto_rawDescGZIP(), []int{8}
+	return file_icebath_plugins_kanban_v1_kanban_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *Row) GetId() string {
@@ -931,23 +1722,141 @@ func (x *Row) GetWritable() []string {
 	return nil
 }
 
+func (x *Row) GetMoves() []*Move {
+	if x != nil {
+		return x.Moves
+	}
+	return nil
+}
+
+func (x *Row) GetMaxRuntimeSeconds() int64 {
+	if x != nil {
+		return x.MaxRuntimeSeconds
+	}
+	return 0
+}
+
+func (x *Row) GetMaxRetries() int32 {
+	if x != nil {
+		return x.MaxRetries
+	}
+	return 0
+}
+
+func (x *Row) GetGoal() bool {
+	if x != nil {
+		return x.Goal
+	}
+	return false
+}
+
+func (x *Row) GetGoalTurns() int32 {
+	if x != nil {
+		return x.GoalTurns
+	}
+	return 0
+}
+
+func (x *Row) GetContract() string {
+	if x != nil {
+		return x.Contract
+	}
+	return ""
+}
+
+func (x *Row) GetRole() string {
+	if x != nil {
+		return x.Role
+	}
+	return ""
+}
+
+func (x *Row) GetKey() string {
+	if x != nil {
+		return x.Key
+	}
+	return ""
+}
+
+func (x *Row) GetSession() string {
+	if x != nil {
+		return x.Session
+	}
+	return ""
+}
+
+func (x *Row) GetProjectId() string {
+	if x != nil {
+		return x.ProjectId
+	}
+	return ""
+}
+
+func (x *Row) GetHeartbeat() *timestamppb.Timestamp {
+	if x != nil {
+		return x.Heartbeat
+	}
+	return nil
+}
+
+func (x *Row) GetRun() int64 {
+	if x != nil {
+		return x.Run
+	}
+	return 0
+}
+
+func (x *Row) GetLane() string {
+	if x != nil {
+		return x.Lane
+	}
+	return ""
+}
+
+func (x *Row) GetWorkspaceKind() string {
+	if x != nil {
+		return x.WorkspaceKind
+	}
+	return ""
+}
+
+func (x *Row) GetWorkspacePath() string {
+	if x != nil {
+		return x.WorkspacePath
+	}
+	return ""
+}
+
+// Asks for a board's tasks.
 type TasksRequest struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile. Defaults to the active profile when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	// Target board slug. Uses the active board when empty.
 	Board string `protobuf:"bytes,2,opt,name=board,proto3" json:"board,omitempty"`
 	// Includes archived tasks in a dedicated column.
 	Archived bool `protobuf:"varint,3,opt,name=archived,proto3" json:"archived,omitempty"`
-	// Optional filters by assignee profile and tenant.
-	Assignee      string `protobuf:"bytes,4,opt,name=assignee,proto3" json:"assignee,omitempty"`
-	Tenant        string `protobuf:"bytes,5,opt,name=tenant,proto3" json:"tenant,omitempty"`
+	// Only tasks assigned to this profile.
+	Assignee string `protobuf:"bytes,4,opt,name=assignee,proto3" json:"assignee,omitempty"`
+	// Only tasks of this tenant.
+	Tenant string `protobuf:"bytes,5,opt,name=tenant,proto3" json:"tenant,omitempty"`
+	// Only tasks with this status.
+	Status string `protobuf:"bytes,6,opt,name=status,proto3" json:"status,omitempty"`
+	// Only tasks created from this session.
+	Session string `protobuf:"bytes,7,opt,name=session,proto3" json:"session,omitempty"`
+	// Only tasks linked to this project ID, slug, or name. "none" lists tasks without a project.
+	Project string `protobuf:"bytes,8,opt,name=project,proto3" json:"project,omitempty"`
+	// Sort order: assignee, completed-desc, created, created-desc, priority, priority-desc (the default), status, title, or updated.
+	Sort string `protobuf:"bytes,9,opt,name=sort,proto3" json:"sort,omitempty"`
+	// Only tasks assigned to the profile the request acts as, when assignee is empty.
+	Mine          bool `protobuf:"varint,10,opt,name=mine,proto3" json:"mine,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *TasksRequest) Reset() {
 	*x = TasksRequest{}
-	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[9]
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -959,7 +1868,7 @@ func (x *TasksRequest) String() string {
 func (*TasksRequest) ProtoMessage() {}
 
 func (x *TasksRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[9]
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -972,7 +1881,7 @@ func (x *TasksRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TasksRequest.ProtoReflect.Descriptor instead.
 func (*TasksRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_kanban_v1_kanban_proto_rawDescGZIP(), []int{9}
+	return file_icebath_plugins_kanban_v1_kanban_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *TasksRequest) GetProfile() string {
@@ -1010,31 +1919,71 @@ func (x *TasksRequest) GetTenant() string {
 	return ""
 }
 
+func (x *TasksRequest) GetStatus() string {
+	if x != nil {
+		return x.Status
+	}
+	return ""
+}
+
+func (x *TasksRequest) GetSession() string {
+	if x != nil {
+		return x.Session
+	}
+	return ""
+}
+
+func (x *TasksRequest) GetProject() string {
+	if x != nil {
+		return x.Project
+	}
+	return ""
+}
+
+func (x *TasksRequest) GetSort() string {
+	if x != nil {
+		return x.Sort
+	}
+	return ""
+}
+
+func (x *TasksRequest) GetMine() bool {
+	if x != nil {
+		return x.Mine
+	}
+	return false
+}
+
+// A board's columns and tasks.
 type TasksResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Board slug and display name.
-	Board   string    `protobuf:"bytes,1,opt,name=board,proto3" json:"board,omitempty"`
-	Name    string    `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	// Board slug.
+	Board string `protobuf:"bytes,1,opt,name=board,proto3" json:"board,omitempty"`
+	// Board display name.
+	Name string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	// Columns in display order with their counts.
 	Columns []*Column `protobuf:"bytes,3,rep,name=columns,proto3" json:"columns,omitempty"`
-	Tasks   []*Row    `protobuf:"bytes,4,rep,name=tasks,proto3" json:"tasks,omitempty"`
+	// Tasks in the requested order.
+	Tasks []*Row `protobuf:"bytes,4,rep,name=tasks,proto3" json:"tasks,omitempty"`
 	// Eligible assignee profile names.
 	Assignees []string `protobuf:"bytes,5,rep,name=assignees,proto3" json:"assignees,omitempty"`
 	// Reasons ready tasks are waiting per profile.
 	Waits []string `protobuf:"bytes,6,rep,name=waits,proto3" json:"waits,omitempty"`
 	// Warning message if ready tasks stalled across multiple dispatch passes.
 	Stuck string `protobuf:"bytes,7,opt,name=stuck,proto3" json:"stuck,omitempty"`
-	// Active projects available for linking, plus the board's default project ID.
+	// Active projects available for linking.
 	Projects []*Project `protobuf:"bytes,8,rep,name=projects,proto3" json:"projects,omitempty"`
-	Project  string     `protobuf:"bytes,9,opt,name=project,proto3" json:"project,omitempty"`
-	// Title of the board's linked project (including archived; falls back to ID if deleted).
-	ProjectTitle  string `protobuf:"bytes,10,opt,name=project_title,json=projectTitle,proto3" json:"project_title,omitempty"`
+	// The board's default project ID.
+	Project string `protobuf:"bytes,9,opt,name=project,proto3" json:"project,omitempty"`
+	// Name of the board's linked project, archived ones included, or its ID when the project is gone.
+	ProjectName   string `protobuf:"bytes,10,opt,name=project_name,json=projectName,proto3" json:"project_name,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *TasksResponse) Reset() {
 	*x = TasksResponse{}
-	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[10]
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1046,7 +1995,7 @@ func (x *TasksResponse) String() string {
 func (*TasksResponse) ProtoMessage() {}
 
 func (x *TasksResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[10]
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1059,7 +2008,7 @@ func (x *TasksResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TasksResponse.ProtoReflect.Descriptor instead.
 func (*TasksResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_kanban_v1_kanban_proto_rawDescGZIP(), []int{10}
+	return file_icebath_plugins_kanban_v1_kanban_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *TasksResponse) GetBoard() string {
@@ -1125,25 +2074,31 @@ func (x *TasksResponse) GetProject() string {
 	return ""
 }
 
-func (x *TasksResponse) GetProjectTitle() string {
+func (x *TasksResponse) GetProjectName() string {
 	if x != nil {
-		return x.ProjectTitle
+		return x.ProjectName
 	}
 	return ""
 }
 
+// Names a task to read.
 type TaskRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Profile       string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	Board         string                 `protobuf:"bytes,2,opt,name=board,proto3" json:"board,omitempty"`
-	Id            string                 `protobuf:"bytes,3,opt,name=id,proto3" json:"id,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile. Defaults to the active profile when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Board slug. Empty uses the active board.
+	Board string `protobuf:"bytes,2,opt,name=board,proto3" json:"board,omitempty"`
+	// Task ID.
+	Id string `protobuf:"bytes,3,opt,name=id,proto3" json:"id,omitempty"`
+	// Keeps only the attempts with this outcome in runs. "running" keeps open attempts, and empty keeps them all.
+	Outcome       string `protobuf:"bytes,4,opt,name=outcome,proto3" json:"outcome,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *TaskRequest) Reset() {
 	*x = TaskRequest{}
-	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[11]
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1155,7 +2110,7 @@ func (x *TaskRequest) String() string {
 func (*TaskRequest) ProtoMessage() {}
 
 func (x *TaskRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[11]
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1168,7 +2123,7 @@ func (x *TaskRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TaskRequest.ProtoReflect.Descriptor instead.
 func (*TaskRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_kanban_v1_kanban_proto_rawDescGZIP(), []int{11}
+	return file_icebath_plugins_kanban_v1_kanban_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *TaskRequest) GetProfile() string {
@@ -1192,11 +2147,87 @@ func (x *TaskRequest) GetId() string {
 	return ""
 }
 
+func (x *TaskRequest) GetOutcome() string {
+	if x != nil {
+		return x.Outcome
+	}
+	return ""
+}
+
+// Names the task whose worker context to read.
+type ContextRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile. Defaults to the active profile when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Board slug. Empty uses the active board.
+	Board string `protobuf:"bytes,2,opt,name=board,proto3" json:"board,omitempty"`
+	// Task ID.
+	Id            string `protobuf:"bytes,3,opt,name=id,proto3" json:"id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ContextRequest) Reset() {
+	*x = ContextRequest{}
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[20]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ContextRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ContextRequest) ProtoMessage() {}
+
+func (x *ContextRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[20]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ContextRequest.ProtoReflect.Descriptor instead.
+func (*ContextRequest) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_kanban_v1_kanban_proto_rawDescGZIP(), []int{20}
+}
+
+func (x *ContextRequest) GetProfile() string {
+	if x != nil {
+		return x.Profile
+	}
+	return ""
+}
+
+func (x *ContextRequest) GetBoard() string {
+	if x != nil {
+		return x.Board
+	}
+	return ""
+}
+
+func (x *ContextRequest) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+// A comment on a task.
 type Comment struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Id            int64                  `protobuf:"varint,1,opt,name=id,proto3" json:"id,omitempty"`
-	Author        string                 `protobuf:"bytes,2,opt,name=author,proto3" json:"author,omitempty"`
-	Body          string                 `protobuf:"bytes,3,opt,name=body,proto3" json:"body,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Comment ID.
+	Id int64 `protobuf:"varint,1,opt,name=id,proto3" json:"id,omitempty"`
+	// Who wrote it.
+	Author string `protobuf:"bytes,2,opt,name=author,proto3" json:"author,omitempty"`
+	// Comment text.
+	Body string `protobuf:"bytes,3,opt,name=body,proto3" json:"body,omitempty"`
+	// When it was written.
 	At            *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=at,proto3" json:"at,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1204,7 +2235,7 @@ type Comment struct {
 
 func (x *Comment) Reset() {
 	*x = Comment{}
-	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[12]
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1216,7 +2247,7 @@ func (x *Comment) String() string {
 func (*Comment) ProtoMessage() {}
 
 func (x *Comment) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[12]
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1229,7 +2260,7 @@ func (x *Comment) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Comment.ProtoReflect.Descriptor instead.
 func (*Comment) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_kanban_v1_kanban_proto_rawDescGZIP(), []int{12}
+	return file_icebath_plugins_kanban_v1_kanban_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *Comment) GetId() int64 {
@@ -1260,27 +2291,52 @@ func (x *Comment) GetAt() *timestamppb.Timestamp {
 	return nil
 }
 
+// One attempt at a task.
 type Run struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Id      int64                  `protobuf:"varint,1,opt,name=id,proto3" json:"id,omitempty"`
-	Profile string                 `protobuf:"bytes,2,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Run outcome; empty while in progress.
-	Outcome string                 `protobuf:"bytes,3,opt,name=outcome,proto3" json:"outcome,omitempty"`
-	Summary string                 `protobuf:"bytes,4,opt,name=summary,proto3" json:"summary,omitempty"`
-	Error   string                 `protobuf:"bytes,5,opt,name=error,proto3" json:"error,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Attempt ID.
+	Id int64 `protobuf:"varint,1,opt,name=id,proto3" json:"id,omitempty"`
+	// Profile that worked it.
+	Profile string `protobuf:"bytes,2,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Run outcome, empty while in progress.
+	Outcome string `protobuf:"bytes,3,opt,name=outcome,proto3" json:"outcome,omitempty"`
+	// Handoff summary.
+	Summary string `protobuf:"bytes,4,opt,name=summary,proto3" json:"summary,omitempty"`
+	// Failure message.
+	Error string `protobuf:"bytes,5,opt,name=error,proto3" json:"error,omitempty"`
+	// When the attempt started.
 	Started *timestamppb.Timestamp `protobuf:"bytes,6,opt,name=started,proto3" json:"started,omitempty"`
-	Ended   *timestamppb.Timestamp `protobuf:"bytes,7,opt,name=ended,proto3" json:"ended,omitempty"`
+	// When it ended, unset while open.
+	Ended *timestamppb.Timestamp `protobuf:"bytes,7,opt,name=ended,proto3" json:"ended,omitempty"`
 	// Worker session ID, or empty before assignment.
 	Session string `protobuf:"bytes,8,opt,name=session,proto3" json:"session,omitempty"`
 	// Execution lane: "ready" or "review".
-	Lane          string `protobuf:"bytes,9,opt,name=lane,proto3" json:"lane,omitempty"`
+	Lane string `protobuf:"bytes,9,opt,name=lane,proto3" json:"lane,omitempty"`
+	// Handoff metadata as a JSON object, or empty.
+	Metadata string `protobuf:"bytes,10,opt,name=metadata,proto3" json:"metadata,omitempty"`
+	// Who holds a hand claim.
+	Claim string `protobuf:"bytes,11,opt,name=claim,proto3" json:"claim,omitempty"`
+	// When a hand claim's lease runs out unless a heartbeat renews it.
+	Expires *timestamppb.Timestamp `protobuf:"bytes,12,opt,name=expires,proto3" json:"expires,omitempty"`
+	// Latest heartbeat.
+	Heartbeat *timestamppb.Timestamp `protobuf:"bytes,13,opt,name=heartbeat,proto3" json:"heartbeat,omitempty"`
+	// Times the worker session was resumed.
+	Resumes int32 `protobuf:"varint,14,opt,name=resumes,proto3" json:"resumes,omitempty"`
+	// Completed goal turns.
+	Turns int32 `protobuf:"varint,15,opt,name=turns,proto3" json:"turns,omitempty"`
+	// Longest the attempt may run, in seconds; 0 has no limit.
+	MaxRuntimeSeconds int64 `protobuf:"varint,16,opt,name=max_runtime_seconds,json=maxRuntimeSeconds,proto3" json:"max_runtime_seconds,omitempty"`
+	// Task ID.
+	Task string `protobuf:"bytes,17,opt,name=task,proto3" json:"task,omitempty"`
+	// Lease of a hand claim in seconds, renewed by each heartbeat; 0 for attempts icebath started.
+	LeaseSeconds  int64 `protobuf:"varint,18,opt,name=lease_seconds,json=leaseSeconds,proto3" json:"lease_seconds,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *Run) Reset() {
 	*x = Run{}
-	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[13]
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1292,7 +2348,7 @@ func (x *Run) String() string {
 func (*Run) ProtoMessage() {}
 
 func (x *Run) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[13]
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1305,7 +2361,7 @@ func (x *Run) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Run.ProtoReflect.Descriptor instead.
 func (*Run) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_kanban_v1_kanban_proto_rawDescGZIP(), []int{13}
+	return file_icebath_plugins_kanban_v1_kanban_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *Run) GetId() int64 {
@@ -1371,25 +2427,95 @@ func (x *Run) GetLane() string {
 	return ""
 }
 
+func (x *Run) GetMetadata() string {
+	if x != nil {
+		return x.Metadata
+	}
+	return ""
+}
+
+func (x *Run) GetClaim() string {
+	if x != nil {
+		return x.Claim
+	}
+	return ""
+}
+
+func (x *Run) GetExpires() *timestamppb.Timestamp {
+	if x != nil {
+		return x.Expires
+	}
+	return nil
+}
+
+func (x *Run) GetHeartbeat() *timestamppb.Timestamp {
+	if x != nil {
+		return x.Heartbeat
+	}
+	return nil
+}
+
+func (x *Run) GetResumes() int32 {
+	if x != nil {
+		return x.Resumes
+	}
+	return 0
+}
+
+func (x *Run) GetTurns() int32 {
+	if x != nil {
+		return x.Turns
+	}
+	return 0
+}
+
+func (x *Run) GetMaxRuntimeSeconds() int64 {
+	if x != nil {
+		return x.MaxRuntimeSeconds
+	}
+	return 0
+}
+
+func (x *Run) GetTask() string {
+	if x != nil {
+		return x.Task
+	}
+	return ""
+}
+
+func (x *Run) GetLeaseSeconds() int64 {
+	if x != nil {
+		return x.LeaseSeconds
+	}
+	return 0
+}
+
+// A file attached to a task.
 type Attachment struct {
-	state       protoimpl.MessageState `protogen:"open.v1"`
-	Id          int64                  `protobuf:"varint,1,opt,name=id,proto3" json:"id,omitempty"`
-	Name        string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
-	ContentType string                 `protobuf:"bytes,3,opt,name=content_type,json=contentType,proto3" json:"content_type,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Attachment ID.
+	Id int64 `protobuf:"varint,1,opt,name=id,proto3" json:"id,omitempty"`
+	// File name.
+	Name string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	// MIME type, or empty.
+	ContentType string `protobuf:"bytes,3,opt,name=content_type,json=contentType,proto3" json:"content_type,omitempty"`
 	// File size in bytes.
 	Size int64 `protobuf:"varint,4,opt,name=size,proto3" json:"size,omitempty"`
 	// Author who uploaded the attachment.
 	By string `protobuf:"bytes,5,opt,name=by,proto3" json:"by,omitempty"`
-	// Local file path to the stored copy.
-	Path          string                 `protobuf:"bytes,6,opt,name=path,proto3" json:"path,omitempty"`
-	At            *timestamppb.Timestamp `protobuf:"bytes,7,opt,name=at,proto3" json:"at,omitempty"`
+	// Path of the stored copy on the server's computer. A client on another computer reads the bytes with Download.
+	Path string `protobuf:"bytes,6,opt,name=path,proto3" json:"path,omitempty"`
+	// When it was attached.
+	At *timestamppb.Timestamp `protobuf:"bytes,7,opt,name=at,proto3" json:"at,omitempty"`
+	// Task the file is attached to.
+	Task          string `protobuf:"bytes,8,opt,name=task,proto3" json:"task,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *Attachment) Reset() {
 	*x = Attachment{}
-	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[14]
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1401,7 +2527,7 @@ func (x *Attachment) String() string {
 func (*Attachment) ProtoMessage() {}
 
 func (x *Attachment) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[14]
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1414,7 +2540,7 @@ func (x *Attachment) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Attachment.ProtoReflect.Descriptor instead.
 func (*Attachment) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_kanban_v1_kanban_proto_rawDescGZIP(), []int{14}
+	return file_icebath_plugins_kanban_v1_kanban_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *Attachment) GetId() int64 {
@@ -1466,22 +2592,36 @@ func (x *Attachment) GetAt() *timestamppb.Timestamp {
 	return nil
 }
 
+func (x *Attachment) GetTask() string {
+	if x != nil {
+		return x.Task
+	}
+	return ""
+}
+
+// A suggested remedy for a warning.
 type Action struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Label string                 `protobuf:"bytes,1,opt,name=label,proto3" json:"label,omitempty"`
-	// /kanban subcommand string, or empty for UI-only actions.
+	// What the remedy does, for a person.
+	Label string `protobuf:"bytes,1,opt,name=label,proto3" json:"label,omitempty"`
+	// /kanban words to run, or empty when the kind names a typed action (reclaim: Reclaim, reassign: Assign, comment: Comment, workspace:
+	// SetWorkspace) or slash holds another command.
 	Command string `protobuf:"bytes,2,opt,name=command,proto3" json:"command,omitempty"`
-	// Action type: "command", "reclaim", "reassign", or "comment".
+	// Action type: "command", "reclaim", "reassign", "comment", or "workspace".
 	Kind string `protobuf:"bytes,3,opt,name=kind,proto3" json:"kind,omitempty"`
 	// True if this is the recommended action.
-	Suggested     bool `protobuf:"varint,4,opt,name=suggested,proto3" json:"suggested,omitempty"`
+	Suggested bool `protobuf:"varint,4,opt,name=suggested,proto3" json:"suggested,omitempty"`
+	// Slash command outside /kanban the remedy runs, such as "/providers" or "/settings kanban_dispatch", or empty.
+	Slash string `protobuf:"bytes,5,opt,name=slash,proto3" json:"slash,omitempty"`
+	// Workspace kind a workspace action sets (dir or worktree) once the person picks a path.
+	Workspace     string `protobuf:"bytes,6,opt,name=workspace,proto3" json:"workspace,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *Action) Reset() {
 	*x = Action{}
-	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[15]
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1493,7 +2633,7 @@ func (x *Action) String() string {
 func (*Action) ProtoMessage() {}
 
 func (x *Action) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[15]
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1506,7 +2646,7 @@ func (x *Action) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Action.ProtoReflect.Descriptor instead.
 func (*Action) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_kanban_v1_kanban_proto_rawDescGZIP(), []int{15}
+	return file_icebath_plugins_kanban_v1_kanban_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *Action) GetLabel() string {
@@ -1537,22 +2677,50 @@ func (x *Action) GetSuggested() bool {
 	return false
 }
 
+func (x *Action) GetSlash() string {
+	if x != nil {
+		return x.Slash
+	}
+	return ""
+}
+
+func (x *Action) GetWorkspace() string {
+	if x != nil {
+		return x.Workspace
+	}
+	return ""
+}
+
+// A diagnostic warning on a task.
 type Warning struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Warning type identifier.
 	Kind string `protobuf:"bytes,1,opt,name=kind,proto3" json:"kind,omitempty"`
 	// Severity level: "warning", "error", or "critical".
-	Severity      string    `protobuf:"bytes,2,opt,name=severity,proto3" json:"severity,omitempty"`
-	Title         string    `protobuf:"bytes,3,opt,name=title,proto3" json:"title,omitempty"`
-	Detail        string    `protobuf:"bytes,4,opt,name=detail,proto3" json:"detail,omitempty"`
-	Actions       []*Action `protobuf:"bytes,5,rep,name=actions,proto3" json:"actions,omitempty"`
+	Severity string `protobuf:"bytes,2,opt,name=severity,proto3" json:"severity,omitempty"`
+	// One-line summary.
+	Title string `protobuf:"bytes,3,opt,name=title,proto3" json:"title,omitempty"`
+	// What happened and what to do.
+	Detail string `protobuf:"bytes,4,opt,name=detail,proto3" json:"detail,omitempty"`
+	// Suggested remedies.
+	Actions []*Action `protobuf:"bytes,5,rep,name=actions,proto3" json:"actions,omitempty"`
+	// First time the symptom was seen.
+	First *timestamppb.Timestamp `protobuf:"bytes,6,opt,name=first,proto3" json:"first,omitempty"`
+	// Latest time it was seen.
+	Last *timestamppb.Timestamp `protobuf:"bytes,7,opt,name=last,proto3" json:"last,omitempty"`
+	// Times it was seen.
+	Count int32 `protobuf:"varint,8,opt,name=count,proto3" json:"count,omitempty"`
+	// Attempt the warning is about, or 0.
+	Run int64 `protobuf:"varint,9,opt,name=run,proto3" json:"run,omitempty"`
+	// Facts behind the warning as a JSON object.
+	Data          string `protobuf:"bytes,10,opt,name=data,proto3" json:"data,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *Warning) Reset() {
 	*x = Warning{}
-	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[16]
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1564,7 +2732,7 @@ func (x *Warning) String() string {
 func (*Warning) ProtoMessage() {}
 
 func (x *Warning) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[16]
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1577,7 +2745,7 @@ func (x *Warning) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Warning.ProtoReflect.Descriptor instead.
 func (*Warning) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_kanban_v1_kanban_proto_rawDescGZIP(), []int{16}
+	return file_icebath_plugins_kanban_v1_kanban_proto_rawDescGZIP(), []int{25}
 }
 
 func (x *Warning) GetKind() string {
@@ -1615,22 +2783,143 @@ func (x *Warning) GetActions() []*Action {
 	return nil
 }
 
+func (x *Warning) GetFirst() *timestamppb.Timestamp {
+	if x != nil {
+		return x.First
+	}
+	return nil
+}
+
+func (x *Warning) GetLast() *timestamppb.Timestamp {
+	if x != nil {
+		return x.Last
+	}
+	return nil
+}
+
+func (x *Warning) GetCount() int32 {
+	if x != nil {
+		return x.Count
+	}
+	return 0
+}
+
+func (x *Warning) GetRun() int64 {
+	if x != nil {
+		return x.Run
+	}
+	return 0
+}
+
+func (x *Warning) GetData() string {
+	if x != nil {
+		return x.Data
+	}
+	return ""
+}
+
+// One value a move field takes.
+type Choice struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Value to send.
+	Value string `protobuf:"bytes,1,opt,name=value,proto3" json:"value,omitempty"`
+	// Label for a person.
+	Title string `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
+	// What the value means.
+	About         string `protobuf:"bytes,3,opt,name=about,proto3" json:"about,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Choice) Reset() {
+	*x = Choice{}
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[26]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Choice) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Choice) ProtoMessage() {}
+
+func (x *Choice) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[26]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Choice.ProtoReflect.Descriptor instead.
+func (*Choice) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_kanban_v1_kanban_proto_rawDescGZIP(), []int{26}
+}
+
+func (x *Choice) GetValue() string {
+	if x != nil {
+		return x.Value
+	}
+	return ""
+}
+
+func (x *Choice) GetTitle() string {
+	if x != nil {
+		return x.Title
+	}
+	return ""
+}
+
+func (x *Choice) GetAbout() string {
+	if x != nil {
+		return x.About
+	}
+	return ""
+}
+
+// A manual move and the fields its request takes.
 type Move struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Verb  string                 `protobuf:"bytes,1,opt,name=verb,proto3" json:"verb,omitempty"`
+	// Verb sent in MoveRequest.verb.
+	Verb string `protobuf:"bytes,1,opt,name=verb,proto3" json:"verb,omitempty"`
 	// Target status column.
 	To string `protobuf:"bytes,2,opt,name=to,proto3" json:"to,omitempty"`
 	// Description of the transition effect.
 	About string `protobuf:"bytes,3,opt,name=about,proto3" json:"about,omitempty"`
-	// True if this transition prompts for a reason.
-	Asks          bool `protobuf:"varint,4,opt,name=asks,proto3" json:"asks,omitempty"`
+	// True if this move takes a reason.
+	Asks bool `protobuf:"varint,4,opt,name=asks,proto3" json:"asks,omitempty"`
+	// Label of the reason field (such as "Why", "Answer", "Summary", "Changes" or "Resolution"), or empty when the move takes none.
+	Reason string `protobuf:"bytes,5,opt,name=reason,proto3" json:"reason,omitempty"`
+	// True if the move takes a wake time in MoveRequest.until.
+	Until bool `protobuf:"varint,6,opt,name=until,proto3" json:"until,omitempty"`
+	// Block kinds the move takes in MoveRequest.kind, empty when it takes none.
+	Kinds []*Choice `protobuf:"bytes,7,rep,name=kinds,proto3" json:"kinds,omitempty"`
+	// True when taking the move stops the worker running the task.
+	Stops bool `protobuf:"varint,8,opt,name=stops,proto3" json:"stops,omitempty"`
+	// True when the reason is required.
+	ReasonRequired bool `protobuf:"varint,9,opt,name=reason_required,json=reasonRequired,proto3" json:"reason_required,omitempty"`
+	// True if the move takes a reviewer profile in MoveRequest.reviewer.
+	Reviewer bool `protobuf:"varint,10,opt,name=reviewer,proto3" json:"reviewer,omitempty"`
+	// True if the move takes a result in MoveRequest.result.
+	Result bool `protobuf:"varint,11,opt,name=result,proto3" json:"result,omitempty"`
+	// True if the move takes JSON metadata in MoveRequest.metadata.
+	Metadata bool `protobuf:"varint,12,opt,name=metadata,proto3" json:"metadata,omitempty"`
+	// True if the move can be checked without changing the task, with MoveRequest.dry_run.
+	DryRun bool `protobuf:"varint,13,opt,name=dry_run,json=dryRun,proto3" json:"dry_run,omitempty"`
+	// Statuses the move leaves.
+	Sources       []string `protobuf:"bytes,14,rep,name=sources,proto3" json:"sources,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *Move) Reset() {
 	*x = Move{}
-	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[17]
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[27]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1642,7 +2931,7 @@ func (x *Move) String() string {
 func (*Move) ProtoMessage() {}
 
 func (x *Move) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[17]
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[27]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1655,7 +2944,7 @@ func (x *Move) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Move.ProtoReflect.Descriptor instead.
 func (*Move) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_kanban_v1_kanban_proto_rawDescGZIP(), []int{17}
+	return file_icebath_plugins_kanban_v1_kanban_proto_rawDescGZIP(), []int{27}
 }
 
 func (x *Move) GetVerb() string {
@@ -1686,26 +2975,112 @@ func (x *Move) GetAsks() bool {
 	return false
 }
 
+func (x *Move) GetReason() string {
+	if x != nil {
+		return x.Reason
+	}
+	return ""
+}
+
+func (x *Move) GetUntil() bool {
+	if x != nil {
+		return x.Until
+	}
+	return false
+}
+
+func (x *Move) GetKinds() []*Choice {
+	if x != nil {
+		return x.Kinds
+	}
+	return nil
+}
+
+func (x *Move) GetStops() bool {
+	if x != nil {
+		return x.Stops
+	}
+	return false
+}
+
+func (x *Move) GetReasonRequired() bool {
+	if x != nil {
+		return x.ReasonRequired
+	}
+	return false
+}
+
+func (x *Move) GetReviewer() bool {
+	if x != nil {
+		return x.Reviewer
+	}
+	return false
+}
+
+func (x *Move) GetResult() bool {
+	if x != nil {
+		return x.Result
+	}
+	return false
+}
+
+func (x *Move) GetMetadata() bool {
+	if x != nil {
+		return x.Metadata
+	}
+	return false
+}
+
+func (x *Move) GetDryRun() bool {
+	if x != nil {
+		return x.DryRun
+	}
+	return false
+}
+
+func (x *Move) GetSources() []string {
+	if x != nil {
+		return x.Sources
+	}
+	return nil
+}
+
+// A task in full, and the outcome of a change to it.
 type TaskResponse struct {
-	state       protoimpl.MessageState `protogen:"open.v1"`
-	Board       string                 `protobuf:"bytes,1,opt,name=board,proto3" json:"board,omitempty"`
-	Task        *Row                   `protobuf:"bytes,2,opt,name=task,proto3" json:"task,omitempty"`
-	Parents     []*Row                 `protobuf:"bytes,3,rep,name=parents,proto3" json:"parents,omitempty"`
-	Children    []*Row                 `protobuf:"bytes,4,rep,name=children,proto3" json:"children,omitempty"`
-	Comments    []*Comment             `protobuf:"bytes,5,rep,name=comments,proto3" json:"comments,omitempty"`
-	Runs        []*Run                 `protobuf:"bytes,6,rep,name=runs,proto3" json:"runs,omitempty"`
-	Attachments []*Attachment          `protobuf:"bytes,7,rep,name=attachments,proto3" json:"attachments,omitempty"`
-	Warnings    []*Warning             `protobuf:"bytes,8,rep,name=warnings,proto3" json:"warnings,omitempty"`
-	Moves       []*Move                `protobuf:"bytes,9,rep,name=moves,proto3" json:"moves,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Board slug.
+	Board string `protobuf:"bytes,1,opt,name=board,proto3" json:"board,omitempty"`
+	// The task.
+	Task *Row `protobuf:"bytes,2,opt,name=task,proto3" json:"task,omitempty"`
+	// Tasks this one waits on.
+	Parents []*Row `protobuf:"bytes,3,rep,name=parents,proto3" json:"parents,omitempty"`
+	// Tasks waiting on this one.
+	Children []*Row `protobuf:"bytes,4,rep,name=children,proto3" json:"children,omitempty"`
+	// Comments, oldest first.
+	Comments []*Comment `protobuf:"bytes,5,rep,name=comments,proto3" json:"comments,omitempty"`
+	// Attempts, oldest first.
+	Runs []*Run `protobuf:"bytes,6,rep,name=runs,proto3" json:"runs,omitempty"`
+	// Attached files.
+	Attachments []*Attachment `protobuf:"bytes,7,rep,name=attachments,proto3" json:"attachments,omitempty"`
+	// Active diagnostics.
+	Warnings []*Warning `protobuf:"bytes,8,rep,name=warnings,proto3" json:"warnings,omitempty"`
+	// Moves the task can take now.
+	Moves []*Move `protobuf:"bytes,9,rep,name=moves,proto3" json:"moves,omitempty"`
 	// Human-readable summary of the applied change.
-	Message       string `protobuf:"bytes,10,opt,name=message,proto3" json:"message,omitempty"`
+	Message string `protobuf:"bytes,10,opt,name=message,proto3" json:"message,omitempty"`
+	// Summary of the newest attempt that left one.
+	LatestSummary string `protobuf:"bytes,11,opt,name=latest_summary,json=latestSummary,proto3" json:"latest_summary,omitempty"`
+	// Consecutive failures that block the task.
+	Retries int32 `protobuf:"varint,12,opt,name=retries,proto3" json:"retries,omitempty"`
+	// Where that limit comes from: "task", "setting", or "default".
+	RetriesFrom   string `protobuf:"bytes,13,opt,name=retries_from,json=retriesFrom,proto3" json:"retries_from,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *TaskResponse) Reset() {
 	*x = TaskResponse{}
-	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[18]
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[28]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1717,7 +3092,7 @@ func (x *TaskResponse) String() string {
 func (*TaskResponse) ProtoMessage() {}
 
 func (x *TaskResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[18]
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[28]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1730,7 +3105,7 @@ func (x *TaskResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TaskResponse.ProtoReflect.Descriptor instead.
 func (*TaskResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_kanban_v1_kanban_proto_rawDescGZIP(), []int{18}
+	return file_icebath_plugins_kanban_v1_kanban_proto_rawDescGZIP(), []int{28}
 }
 
 func (x *TaskResponse) GetBoard() string {
@@ -1803,34 +3178,102 @@ func (x *TaskResponse) GetMessage() string {
 	return ""
 }
 
+func (x *TaskResponse) GetLatestSummary() string {
+	if x != nil {
+		return x.LatestSummary
+	}
+	return ""
+}
+
+func (x *TaskResponse) GetRetries() int32 {
+	if x != nil {
+		return x.Retries
+	}
+	return 0
+}
+
+func (x *TaskResponse) GetRetriesFrom() string {
+	if x != nil {
+		return x.RetriesFrom
+	}
+	return ""
+}
+
+// Creates a task, or edits one when id is set.
 type SaveRequest struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	Board   string                 `protobuf:"bytes,2,opt,name=board,proto3" json:"board,omitempty"`
-	// Task ID; empty creates a new task.
-	Id       string  `protobuf:"bytes,3,opt,name=id,proto3" json:"id,omitempty"`
-	Title    *string `protobuf:"bytes,4,opt,name=title,proto3,oneof" json:"title,omitempty"`
-	Body     *string `protobuf:"bytes,5,opt,name=body,proto3,oneof" json:"body,omitempty"`
-	Priority *int32  `protobuf:"varint,6,opt,name=priority,proto3,oneof" json:"priority,omitempty"`
-	// Creation-only options: assignee, skills, reasoning effort, initial triage flag, and parent dependency IDs.
-	Assignee string   `protobuf:"bytes,7,opt,name=assignee,proto3" json:"assignee,omitempty"`
-	Skills   []string `protobuf:"bytes,8,rep,name=skills,proto3" json:"skills,omitempty"`
-	Effort   string   `protobuf:"bytes,9,opt,name=effort,proto3" json:"effort,omitempty"`
-	Triage   bool     `protobuf:"varint,10,opt,name=triage,proto3" json:"triage,omitempty"`
-	Parents  []string `protobuf:"bytes,11,rep,name=parents,proto3" json:"parents,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile. Defaults to the active profile when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Board slug. Empty uses the active board.
+	Board string `protobuf:"bytes,2,opt,name=board,proto3" json:"board,omitempty"`
+	// Task ID. Empty creates a new task.
+	Id string `protobuf:"bytes,3,opt,name=id,proto3" json:"id,omitempty"`
+	// Title, required on create. Unset keeps it on edit.
+	Title *string `protobuf:"bytes,4,opt,name=title,proto3,oneof" json:"title,omitempty"`
+	// Details. Unset keeps them on edit.
+	Body *string `protobuf:"bytes,5,opt,name=body,proto3,oneof" json:"body,omitempty"`
+	// Priority. Unset keeps it on edit.
+	Priority *int32 `protobuf:"varint,6,opt,name=priority,proto3,oneof" json:"priority,omitempty"`
+	// Creation-only assignee profile. Empty or "none" leaves the task unassigned.
+	Assignee string `protobuf:"bytes,7,opt,name=assignee,proto3" json:"assignee,omitempty"`
+	// Creation-only skill names for the worker.
+	Skills []string `protobuf:"bytes,8,rep,name=skills,proto3" json:"skills,omitempty"`
+	// Creation-only reasoning effort.
+	Effort string `protobuf:"bytes,9,opt,name=effort,proto3" json:"effort,omitempty"`
+	// Creation-only: holds the task in triage for the helper model to specify.
+	Triage bool `protobuf:"varint,10,opt,name=triage,proto3" json:"triage,omitempty"`
+	// Creation-only parent task IDs the task waits on.
+	Parents []string `protobuf:"bytes,11,rep,name=parents,proto3" json:"parents,omitempty"`
 	// Originating session ID for tracking.
 	Session string `protobuf:"bytes,12,opt,name=session,proto3" json:"session,omitempty"`
 	// Creation-only project ID; "none" leaves unlinked, empty uses the board default.
 	Project string `protobuf:"bytes,13,opt,name=project,proto3" json:"project,omitempty"`
-	// Writable directory overrides; unset preserves existing settings.
-	Writable      *Folders `protobuf:"bytes,14,opt,name=writable,proto3" json:"writable,omitempty"`
+	// Writable directory overrides. Unset preserves existing settings.
+	Writable *Folders `protobuf:"bytes,14,opt,name=writable,proto3" json:"writable,omitempty"`
+	// Creation-only workspace: scratch, worktree, worktree:<path>, dir or dir:<path>, with an absolute path.
+	Workspace string `protobuf:"bytes,15,opt,name=workspace,proto3" json:"workspace,omitempty"`
+	// Creation-only git branch for a worktree workspace.
+	Branch string `protobuf:"bytes,16,opt,name=branch,proto3" json:"branch,omitempty"`
+	// Creation-only tenant.
+	Tenant string `protobuf:"bytes,17,opt,name=tenant,proto3" json:"tenant,omitempty"`
+	// Creation-only idempotency key. A create with the key of an active task returns that task.
+	Key string `protobuf:"bytes,18,opt,name=key,proto3" json:"key,omitempty"`
+	// Creation-only longest an attempt may run, in seconds; 0 has no limit.
+	MaxRuntimeSeconds int64 `protobuf:"varint,19,opt,name=max_runtime_seconds,json=maxRuntimeSeconds,proto3" json:"max_runtime_seconds,omitempty"`
+	// Creation-only consecutive failures that block the task; 0 uses the Failure limit setting.
+	MaxRetries int32 `protobuf:"varint,20,opt,name=max_retries,json=maxRetries,proto3" json:"max_retries,omitempty"`
+	// Creation-only model override.
+	Model string `protobuf:"bytes,21,opt,name=model,proto3" json:"model,omitempty"`
+	// Creation-only provider override, set with model.
+	Provider string `protobuf:"bytes,22,opt,name=provider,proto3" json:"provider,omitempty"`
+	// Creation-only completion contract: local-only, OWNER/REPO, or a pull request link.
+	Contract string `protobuf:"bytes,23,opt,name=contract,proto3" json:"contract,omitempty"`
+	// Creation-only: runs the task in a goal loop.
+	Goal bool `protobuf:"varint,24,opt,name=goal,proto3" json:"goal,omitempty"`
+	// Creation-only most goal turns; 0 has no limit.
+	GoalTurns int32 `protobuf:"varint,25,opt,name=goal_turns,json=goalTurns,proto3" json:"goal_turns,omitempty"`
+	// Creation-only: creates the task blocked, waiting for a manual unblock.
+	Blocked bool `protobuf:"varint,26,opt,name=blocked,proto3" json:"blocked,omitempty"`
+	// Creation-only creator name recorded on the task. Empty uses the profile.
+	CreatedBy string `protobuf:"bytes,27,opt,name=created_by,json=createdBy,proto3" json:"created_by,omitempty"`
+	// Edit-only new result of a done task.
+	Result *string `protobuf:"bytes,28,opt,name=result,proto3,oneof" json:"result,omitempty"`
+	// Edit-only new summary of a done task, set with result.
+	Summary *string `protobuf:"bytes,29,opt,name=summary,proto3,oneof" json:"summary,omitempty"`
+	// Edit-only new metadata of a done task as a JSON object, set with result.
+	Metadata *string `protobuf:"bytes,30,opt,name=metadata,proto3,oneof" json:"metadata,omitempty"`
+	// Creation-only absolute path of a text file on the server's computer whose text becomes the details. It cannot be set with body.
+	BodyPath string `protobuf:"bytes,31,opt,name=body_path,json=bodyPath,proto3" json:"body_path,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,32,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *SaveRequest) Reset() {
 	*x = SaveRequest{}
-	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[19]
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[29]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1842,7 +3285,7 @@ func (x *SaveRequest) String() string {
 func (*SaveRequest) ProtoMessage() {}
 
 func (x *SaveRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[19]
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[29]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1855,7 +3298,7 @@ func (x *SaveRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SaveRequest.ProtoReflect.Descriptor instead.
 func (*SaveRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_kanban_v1_kanban_proto_rawDescGZIP(), []int{19}
+	return file_icebath_plugins_kanban_v1_kanban_proto_rawDescGZIP(), []int{29}
 }
 
 func (x *SaveRequest) GetProfile() string {
@@ -1956,26 +3399,169 @@ func (x *SaveRequest) GetWritable() *Folders {
 	return nil
 }
 
+func (x *SaveRequest) GetWorkspace() string {
+	if x != nil {
+		return x.Workspace
+	}
+	return ""
+}
+
+func (x *SaveRequest) GetBranch() string {
+	if x != nil {
+		return x.Branch
+	}
+	return ""
+}
+
+func (x *SaveRequest) GetTenant() string {
+	if x != nil {
+		return x.Tenant
+	}
+	return ""
+}
+
+func (x *SaveRequest) GetKey() string {
+	if x != nil {
+		return x.Key
+	}
+	return ""
+}
+
+func (x *SaveRequest) GetMaxRuntimeSeconds() int64 {
+	if x != nil {
+		return x.MaxRuntimeSeconds
+	}
+	return 0
+}
+
+func (x *SaveRequest) GetMaxRetries() int32 {
+	if x != nil {
+		return x.MaxRetries
+	}
+	return 0
+}
+
+func (x *SaveRequest) GetModel() string {
+	if x != nil {
+		return x.Model
+	}
+	return ""
+}
+
+func (x *SaveRequest) GetProvider() string {
+	if x != nil {
+		return x.Provider
+	}
+	return ""
+}
+
+func (x *SaveRequest) GetContract() string {
+	if x != nil {
+		return x.Contract
+	}
+	return ""
+}
+
+func (x *SaveRequest) GetGoal() bool {
+	if x != nil {
+		return x.Goal
+	}
+	return false
+}
+
+func (x *SaveRequest) GetGoalTurns() int32 {
+	if x != nil {
+		return x.GoalTurns
+	}
+	return 0
+}
+
+func (x *SaveRequest) GetBlocked() bool {
+	if x != nil {
+		return x.Blocked
+	}
+	return false
+}
+
+func (x *SaveRequest) GetCreatedBy() string {
+	if x != nil {
+		return x.CreatedBy
+	}
+	return ""
+}
+
+func (x *SaveRequest) GetResult() string {
+	if x != nil && x.Result != nil {
+		return *x.Result
+	}
+	return ""
+}
+
+func (x *SaveRequest) GetSummary() string {
+	if x != nil && x.Summary != nil {
+		return *x.Summary
+	}
+	return ""
+}
+
+func (x *SaveRequest) GetMetadata() string {
+	if x != nil && x.Metadata != nil {
+		return *x.Metadata
+	}
+	return ""
+}
+
+func (x *SaveRequest) GetBodyPath() string {
+	if x != nil {
+		return x.BodyPath
+	}
+	return ""
+}
+
+func (x *SaveRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+// Moves a task. Verbs that take until: schedule. Verbs that take kind: block. Verbs that take result: complete. Verbs that take
+// metadata: complete and request-review. Verbs that take reviewer: request-review. Verbs that take dry_run: promote. A field set for a
+// verb that does not take it is refused.
 type MoveRequest struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	Board   string                 `protobuf:"bytes,2,opt,name=board,proto3" json:"board,omitempty"`
-	Id      string                 `protobuf:"bytes,3,opt,name=id,proto3" json:"id,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile. Defaults to the active profile when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Board slug. Empty uses the active board.
+	Board string `protobuf:"bytes,2,opt,name=board,proto3" json:"board,omitempty"`
+	// Task ID.
+	Id string `protobuf:"bytes,3,opt,name=id,proto3" json:"id,omitempty"`
 	// Transition verb from the task's available moves.
 	Verb string `protobuf:"bytes,4,opt,name=verb,proto3" json:"verb,omitempty"`
 	// Transition reason or summary, recorded as a task comment.
 	Reason string `protobuf:"bytes,5,opt,name=reason,proto3" json:"reason,omitempty"`
-	// Scheduled resume timestamp; unset if waiting on a manual unblock.
+	// Scheduled resume timestamp in the future. Unset waits on a manual unblock.
 	Until *timestamppb.Timestamp `protobuf:"bytes,6,opt,name=until,proto3" json:"until,omitempty"`
 	// Block reason: "dependency", "needs_input", "capability", "transient", or empty.
-	Kind          string `protobuf:"bytes,7,opt,name=kind,proto3" json:"kind,omitempty"`
+	Kind string `protobuf:"bytes,7,opt,name=kind,proto3" json:"kind,omitempty"`
+	// Checks whether the task can be promoted without changing it.
+	DryRun bool `protobuf:"varint,8,opt,name=dry_run,json=dryRun,proto3" json:"dry_run,omitempty"`
+	// Completion result.
+	Result string `protobuf:"bytes,9,opt,name=result,proto3" json:"result,omitempty"`
+	// Handoff metadata as a JSON object.
+	Metadata string `protobuf:"bytes,10,opt,name=metadata,proto3" json:"metadata,omitempty"`
+	// Reviewer profile. Empty uses the task's previous reviewer.
+	Reviewer string `protobuf:"bytes,11,opt,name=reviewer,proto3" json:"reviewer,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,12,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *MoveRequest) Reset() {
 	*x = MoveRequest{}
-	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[20]
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[30]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1987,7 +3573,7 @@ func (x *MoveRequest) String() string {
 func (*MoveRequest) ProtoMessage() {}
 
 func (x *MoveRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[20]
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[30]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2000,7 +3586,7 @@ func (x *MoveRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MoveRequest.ProtoReflect.Descriptor instead.
 func (*MoveRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_kanban_v1_kanban_proto_rawDescGZIP(), []int{20}
+	return file_icebath_plugins_kanban_v1_kanban_proto_rawDescGZIP(), []int{30}
 }
 
 func (x *MoveRequest) GetProfile() string {
@@ -2052,19 +3638,66 @@ func (x *MoveRequest) GetKind() string {
 	return ""
 }
 
+func (x *MoveRequest) GetDryRun() bool {
+	if x != nil {
+		return x.DryRun
+	}
+	return false
+}
+
+func (x *MoveRequest) GetResult() string {
+	if x != nil {
+		return x.Result
+	}
+	return ""
+}
+
+func (x *MoveRequest) GetMetadata() string {
+	if x != nil {
+		return x.Metadata
+	}
+	return ""
+}
+
+func (x *MoveRequest) GetReviewer() string {
+	if x != nil {
+		return x.Reviewer
+	}
+	return ""
+}
+
+func (x *MoveRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+// Comments on a task.
 type CommentRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Profile       string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	Board         string                 `protobuf:"bytes,2,opt,name=board,proto3" json:"board,omitempty"`
-	Id            string                 `protobuf:"bytes,3,opt,name=id,proto3" json:"id,omitempty"`
-	Text          string                 `protobuf:"bytes,4,opt,name=text,proto3" json:"text,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile. Defaults to the active profile when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Board slug. Empty uses the active board.
+	Board string `protobuf:"bytes,2,opt,name=board,proto3" json:"board,omitempty"`
+	// Task ID.
+	Id string `protobuf:"bytes,3,opt,name=id,proto3" json:"id,omitempty"`
+	// Comment text.
+	Text string `protobuf:"bytes,4,opt,name=text,proto3" json:"text,omitempty"`
+	// Author name. Empty uses the profile.
+	Author string `protobuf:"bytes,5,opt,name=author,proto3" json:"author,omitempty"`
+	// Most characters kept. A longer comment is trimmed with a note, and 0 keeps it whole.
+	MaxLen int32 `protobuf:"varint,6,opt,name=max_len,json=maxLen,proto3" json:"max_len,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,7,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *CommentRequest) Reset() {
 	*x = CommentRequest{}
-	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[21]
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[31]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2076,7 +3709,7 @@ func (x *CommentRequest) String() string {
 func (*CommentRequest) ProtoMessage() {}
 
 func (x *CommentRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[21]
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[31]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2089,7 +3722,7 @@ func (x *CommentRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CommentRequest.ProtoReflect.Descriptor instead.
 func (*CommentRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_kanban_v1_kanban_proto_rawDescGZIP(), []int{21}
+	return file_icebath_plugins_kanban_v1_kanban_proto_rawDescGZIP(), []int{31}
 }
 
 func (x *CommentRequest) GetProfile() string {
@@ -2120,22 +3753,52 @@ func (x *CommentRequest) GetText() string {
 	return ""
 }
 
+func (x *CommentRequest) GetAuthor() string {
+	if x != nil {
+		return x.Author
+	}
+	return ""
+}
+
+func (x *CommentRequest) GetMaxLen() int32 {
+	if x != nil {
+		return x.MaxLen
+	}
+	return 0
+}
+
+func (x *CommentRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+// Assigns a task.
 type AssignRequest struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	Board   string                 `protobuf:"bytes,2,opt,name=board,proto3" json:"board,omitempty"`
-	Id      string                 `protobuf:"bytes,3,opt,name=id,proto3" json:"id,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile. Defaults to the active profile when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Board slug. Empty uses the active board.
+	Board string `protobuf:"bytes,2,opt,name=board,proto3" json:"board,omitempty"`
+	// Task ID.
+	Id string `protobuf:"bytes,3,opt,name=id,proto3" json:"id,omitempty"`
 	// Target assignee profile, or empty to unassign.
 	Assignee string `protobuf:"bytes,4,opt,name=assignee,proto3" json:"assignee,omitempty"`
 	// Stops any currently running worker before reassigning.
-	Reclaim       bool `protobuf:"varint,5,opt,name=reclaim,proto3" json:"reclaim,omitempty"`
+	Reclaim bool `protobuf:"varint,5,opt,name=reclaim,proto3" json:"reclaim,omitempty"`
+	// Why the running worker is stopped, recorded on its attempt.
+	Reason string `protobuf:"bytes,6,opt,name=reason,proto3" json:"reason,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,7,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *AssignRequest) Reset() {
 	*x = AssignRequest{}
-	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[22]
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[32]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2147,7 +3810,7 @@ func (x *AssignRequest) String() string {
 func (*AssignRequest) ProtoMessage() {}
 
 func (x *AssignRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[22]
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[32]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2160,7 +3823,7 @@ func (x *AssignRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AssignRequest.ProtoReflect.Descriptor instead.
 func (*AssignRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_kanban_v1_kanban_proto_rawDescGZIP(), []int{22}
+	return file_icebath_plugins_kanban_v1_kanban_proto_rawDescGZIP(), []int{32}
 }
 
 func (x *AssignRequest) GetProfile() string {
@@ -2198,20 +3861,41 @@ func (x *AssignRequest) GetReclaim() bool {
 	return false
 }
 
+func (x *AssignRequest) GetReason() string {
+	if x != nil {
+		return x.Reason
+	}
+	return ""
+}
+
+func (x *AssignRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+// Archives or deletes a task.
 type RemoveRequest struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	Board   string                 `protobuf:"bytes,2,opt,name=board,proto3" json:"board,omitempty"`
-	Id      string                 `protobuf:"bytes,3,opt,name=id,proto3" json:"id,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile. Defaults to the active profile when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Board slug. Empty uses the active board.
+	Board string `protobuf:"bytes,2,opt,name=board,proto3" json:"board,omitempty"`
+	// Task ID.
+	Id string `protobuf:"bytes,3,opt,name=id,proto3" json:"id,omitempty"`
 	// Permanently deletes an already archived task instead of archiving.
-	Delete        bool `protobuf:"varint,4,opt,name=delete,proto3" json:"delete,omitempty"`
+	Delete bool `protobuf:"varint,4,opt,name=delete,proto3" json:"delete,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,5,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *RemoveRequest) Reset() {
 	*x = RemoveRequest{}
-	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[23]
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[33]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2223,7 +3907,7 @@ func (x *RemoveRequest) String() string {
 func (*RemoveRequest) ProtoMessage() {}
 
 func (x *RemoveRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[23]
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[33]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2236,7 +3920,7 @@ func (x *RemoveRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RemoveRequest.ProtoReflect.Descriptor instead.
 func (*RemoveRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_kanban_v1_kanban_proto_rawDescGZIP(), []int{23}
+	return file_icebath_plugins_kanban_v1_kanban_proto_rawDescGZIP(), []int{33}
 }
 
 func (x *RemoveRequest) GetProfile() string {
@@ -2267,17 +3951,27 @@ func (x *RemoveRequest) GetDelete() bool {
 	return false
 }
 
+func (x *RemoveRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+// The outcome of removing a task.
 type RemoveResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Human-readable summary of the applied change.
-	Message       string `protobuf:"bytes,1,opt,name=message,proto3" json:"message,omitempty"`
+	Message string `protobuf:"bytes,1,opt,name=message,proto3" json:"message,omitempty"`
+	// True when archiving stopped the task's running worker.
+	Stopped       bool `protobuf:"varint,2,opt,name=stopped,proto3" json:"stopped,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *RemoveResponse) Reset() {
 	*x = RemoveResponse{}
-	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[24]
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[34]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2289,7 +3983,7 @@ func (x *RemoveResponse) String() string {
 func (*RemoveResponse) ProtoMessage() {}
 
 func (x *RemoveResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[24]
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[34]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2302,7 +3996,7 @@ func (x *RemoveResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RemoveResponse.ProtoReflect.Descriptor instead.
 func (*RemoveResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_kanban_v1_kanban_proto_rawDescGZIP(), []int{24}
+	return file_icebath_plugins_kanban_v1_kanban_proto_rawDescGZIP(), []int{34}
 }
 
 func (x *RemoveResponse) GetMessage() string {
@@ -2312,27 +4006,5855 @@ func (x *RemoveResponse) GetMessage() string {
 	return ""
 }
 
+func (x *RemoveResponse) GetStopped() bool {
+	if x != nil {
+		return x.Stopped
+	}
+	return false
+}
+
+// Reclaims a running task.
+type ReclaimRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile. Defaults to the active profile when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Board slug. Empty uses the active board.
+	Board string `protobuf:"bytes,2,opt,name=board,proto3" json:"board,omitempty"`
+	// Task ID.
+	Id string `protobuf:"bytes,3,opt,name=id,proto3" json:"id,omitempty"`
+	// Why the worker is stopped, recorded on its attempt.
+	Reason string `protobuf:"bytes,4,opt,name=reason,proto3" json:"reason,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,5,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ReclaimRequest) Reset() {
+	*x = ReclaimRequest{}
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[35]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ReclaimRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ReclaimRequest) ProtoMessage() {}
+
+func (x *ReclaimRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[35]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ReclaimRequest.ProtoReflect.Descriptor instead.
+func (*ReclaimRequest) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_kanban_v1_kanban_proto_rawDescGZIP(), []int{35}
+}
+
+func (x *ReclaimRequest) GetProfile() string {
+	if x != nil {
+		return x.Profile
+	}
+	return ""
+}
+
+func (x *ReclaimRequest) GetBoard() string {
+	if x != nil {
+		return x.Board
+	}
+	return ""
+}
+
+func (x *ReclaimRequest) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *ReclaimRequest) GetReason() string {
+	if x != nil {
+		return x.Reason
+	}
+	return ""
+}
+
+func (x *ReclaimRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+// Changes a task's model. With none of the fields set, the model and provider overrides are cleared. Setting model without provider
+// clears the provider override.
+type SetModelRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile. Defaults to the active profile when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Board slug. Empty uses the active board.
+	Board string `protobuf:"bytes,2,opt,name=board,proto3" json:"board,omitempty"`
+	// Task ID.
+	Id string `protobuf:"bytes,3,opt,name=id,proto3" json:"id,omitempty"`
+	// Model override. Empty or "none" clears it.
+	Model *string `protobuf:"bytes,4,opt,name=model,proto3,oneof" json:"model,omitempty"`
+	// Provider override. Empty or "none" clears it. A provider needs a model.
+	Provider *string `protobuf:"bytes,5,opt,name=provider,proto3,oneof" json:"provider,omitempty"`
+	// Reasoning effort: none, minimal, low, medium, high, xhigh or max. Empty clears the override.
+	Effort *string `protobuf:"bytes,6,opt,name=effort,proto3,oneof" json:"effort,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,7,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SetModelRequest) Reset() {
+	*x = SetModelRequest{}
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[36]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SetModelRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SetModelRequest) ProtoMessage() {}
+
+func (x *SetModelRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[36]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SetModelRequest.ProtoReflect.Descriptor instead.
+func (*SetModelRequest) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_kanban_v1_kanban_proto_rawDescGZIP(), []int{36}
+}
+
+func (x *SetModelRequest) GetProfile() string {
+	if x != nil {
+		return x.Profile
+	}
+	return ""
+}
+
+func (x *SetModelRequest) GetBoard() string {
+	if x != nil {
+		return x.Board
+	}
+	return ""
+}
+
+func (x *SetModelRequest) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *SetModelRequest) GetModel() string {
+	if x != nil && x.Model != nil {
+		return *x.Model
+	}
+	return ""
+}
+
+func (x *SetModelRequest) GetProvider() string {
+	if x != nil && x.Provider != nil {
+		return *x.Provider
+	}
+	return ""
+}
+
+func (x *SetModelRequest) GetEffort() string {
+	if x != nil && x.Effort != nil {
+		return *x.Effort
+	}
+	return ""
+}
+
+func (x *SetModelRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+// Sets a task's workspace.
+type SetWorkspaceRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile. Defaults to the active profile when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Board slug. Empty uses the active board.
+	Board string `protobuf:"bytes,2,opt,name=board,proto3" json:"board,omitempty"`
+	// Task ID.
+	Id string `protobuf:"bytes,3,opt,name=id,proto3" json:"id,omitempty"`
+	// Workspace: scratch, worktree, worktree:<path>, dir or dir:<path>, with an absolute path on the server's computer.
+	Workspace string `protobuf:"bytes,4,opt,name=workspace,proto3" json:"workspace,omitempty"`
+	// Git branch for a worktree workspace. Empty keeps the derived branch.
+	Branch        string `protobuf:"bytes,5,opt,name=branch,proto3" json:"branch,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SetWorkspaceRequest) Reset() {
+	*x = SetWorkspaceRequest{}
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[37]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SetWorkspaceRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SetWorkspaceRequest) ProtoMessage() {}
+
+func (x *SetWorkspaceRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[37]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SetWorkspaceRequest.ProtoReflect.Descriptor instead.
+func (*SetWorkspaceRequest) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_kanban_v1_kanban_proto_rawDescGZIP(), []int{37}
+}
+
+func (x *SetWorkspaceRequest) GetProfile() string {
+	if x != nil {
+		return x.Profile
+	}
+	return ""
+}
+
+func (x *SetWorkspaceRequest) GetBoard() string {
+	if x != nil {
+		return x.Board
+	}
+	return ""
+}
+
+func (x *SetWorkspaceRequest) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *SetWorkspaceRequest) GetWorkspace() string {
+	if x != nil {
+		return x.Workspace
+	}
+	return ""
+}
+
+func (x *SetWorkspaceRequest) GetBranch() string {
+	if x != nil {
+		return x.Branch
+	}
+	return ""
+}
+
+// Claims a task by hand.
+type ClaimRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile. Defaults to the active profile when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Board slug. Empty uses the active board.
+	Board string `protobuf:"bytes,2,opt,name=board,proto3" json:"board,omitempty"`
+	// Task ID.
+	Id string `protobuf:"bytes,3,opt,name=id,proto3" json:"id,omitempty"`
+	// Lease in seconds that heartbeats renew; 0 uses the default lease.
+	TtlSeconds int64 `protobuf:"varint,4,opt,name=ttl_seconds,json=ttlSeconds,proto3" json:"ttl_seconds,omitempty"`
+	// Who holds the claim. Empty uses the profile.
+	Author string `protobuf:"bytes,5,opt,name=author,proto3" json:"author,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,6,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ClaimRequest) Reset() {
+	*x = ClaimRequest{}
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[38]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ClaimRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ClaimRequest) ProtoMessage() {}
+
+func (x *ClaimRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[38]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ClaimRequest.ProtoReflect.Descriptor instead.
+func (*ClaimRequest) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_kanban_v1_kanban_proto_rawDescGZIP(), []int{38}
+}
+
+func (x *ClaimRequest) GetProfile() string {
+	if x != nil {
+		return x.Profile
+	}
+	return ""
+}
+
+func (x *ClaimRequest) GetBoard() string {
+	if x != nil {
+		return x.Board
+	}
+	return ""
+}
+
+func (x *ClaimRequest) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *ClaimRequest) GetTtlSeconds() int64 {
+	if x != nil {
+		return x.TtlSeconds
+	}
+	return 0
+}
+
+func (x *ClaimRequest) GetAuthor() string {
+	if x != nil {
+		return x.Author
+	}
+	return ""
+}
+
+func (x *ClaimRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+// A hand claim.
+type ClaimResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The attempt the claim opened, with its holder and lease.
+	Run *Run `protobuf:"bytes,1,opt,name=run,proto3" json:"run,omitempty"`
+	// Prepared workspace path, or empty.
+	Workspace string `protobuf:"bytes,2,opt,name=workspace,proto3" json:"workspace,omitempty"`
+	// Human-readable summary.
+	Message       string `protobuf:"bytes,3,opt,name=message,proto3" json:"message,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ClaimResponse) Reset() {
+	*x = ClaimResponse{}
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[39]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ClaimResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ClaimResponse) ProtoMessage() {}
+
+func (x *ClaimResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[39]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ClaimResponse.ProtoReflect.Descriptor instead.
+func (*ClaimResponse) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_kanban_v1_kanban_proto_rawDescGZIP(), []int{39}
+}
+
+func (x *ClaimResponse) GetRun() *Run {
+	if x != nil {
+		return x.Run
+	}
+	return nil
+}
+
+func (x *ClaimResponse) GetWorkspace() string {
+	if x != nil {
+		return x.Workspace
+	}
+	return ""
+}
+
+func (x *ClaimResponse) GetMessage() string {
+	if x != nil {
+		return x.Message
+	}
+	return ""
+}
+
+// Records a heartbeat.
+type HeartbeatRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile. Defaults to the active profile when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Board slug. Empty uses the active board.
+	Board string `protobuf:"bytes,2,opt,name=board,proto3" json:"board,omitempty"`
+	// Task ID.
+	Id string `protobuf:"bytes,3,opt,name=id,proto3" json:"id,omitempty"`
+	// Progress note recorded with the heartbeat.
+	Note string `protobuf:"bytes,4,opt,name=note,proto3" json:"note,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,5,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *HeartbeatRequest) Reset() {
+	*x = HeartbeatRequest{}
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[40]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *HeartbeatRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*HeartbeatRequest) ProtoMessage() {}
+
+func (x *HeartbeatRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[40]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use HeartbeatRequest.ProtoReflect.Descriptor instead.
+func (*HeartbeatRequest) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_kanban_v1_kanban_proto_rawDescGZIP(), []int{40}
+}
+
+func (x *HeartbeatRequest) GetProfile() string {
+	if x != nil {
+		return x.Profile
+	}
+	return ""
+}
+
+func (x *HeartbeatRequest) GetBoard() string {
+	if x != nil {
+		return x.Board
+	}
+	return ""
+}
+
+func (x *HeartbeatRequest) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *HeartbeatRequest) GetNote() string {
+	if x != nil {
+		return x.Note
+	}
+	return ""
+}
+
+func (x *HeartbeatRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+// Attaches a file to a task.
+type AttachRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile. Defaults to the active profile when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Board slug. Empty uses the active board.
+	Board string `protobuf:"bytes,2,opt,name=board,proto3" json:"board,omitempty"`
+	// Task ID.
+	Id string `protobuf:"bytes,3,opt,name=id,proto3" json:"id,omitempty"`
+	// File name. Empty uses the base name of path.
+	Name string `protobuf:"bytes,4,opt,name=name,proto3" json:"name,omitempty"`
+	// MIME type, or empty.
+	ContentType string `protobuf:"bytes,5,opt,name=content_type,json=contentType,proto3" json:"content_type,omitempty"`
+	// File bytes sent by the client.
+	Content []byte `protobuf:"bytes,6,opt,name=content,proto3" json:"content,omitempty"`
+	// Author name. Empty uses the profile.
+	Author string `protobuf:"bytes,7,opt,name=author,proto3" json:"author,omitempty"`
+	// Absolute path of a file on the server's computer to attach when content is empty.
+	Path string `protobuf:"bytes,8,opt,name=path,proto3" json:"path,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,9,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *AttachRequest) Reset() {
+	*x = AttachRequest{}
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[41]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AttachRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AttachRequest) ProtoMessage() {}
+
+func (x *AttachRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[41]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AttachRequest.ProtoReflect.Descriptor instead.
+func (*AttachRequest) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_kanban_v1_kanban_proto_rawDescGZIP(), []int{41}
+}
+
+func (x *AttachRequest) GetProfile() string {
+	if x != nil {
+		return x.Profile
+	}
+	return ""
+}
+
+func (x *AttachRequest) GetBoard() string {
+	if x != nil {
+		return x.Board
+	}
+	return ""
+}
+
+func (x *AttachRequest) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *AttachRequest) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *AttachRequest) GetContentType() string {
+	if x != nil {
+		return x.ContentType
+	}
+	return ""
+}
+
+func (x *AttachRequest) GetContent() []byte {
+	if x != nil {
+		return x.Content
+	}
+	return nil
+}
+
+func (x *AttachRequest) GetAuthor() string {
+	if x != nil {
+		return x.Author
+	}
+	return ""
+}
+
+func (x *AttachRequest) GetPath() string {
+	if x != nil {
+		return x.Path
+	}
+	return ""
+}
+
+func (x *AttachRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+// Deletes an attachment.
+type DetachRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile. Defaults to the active profile when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Board slug. Empty uses the active board.
+	Board string `protobuf:"bytes,2,opt,name=board,proto3" json:"board,omitempty"`
+	// Attachment ID.
+	Attachment int64 `protobuf:"varint,3,opt,name=attachment,proto3" json:"attachment,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,4,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DetachRequest) Reset() {
+	*x = DetachRequest{}
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[42]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DetachRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DetachRequest) ProtoMessage() {}
+
+func (x *DetachRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[42]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DetachRequest.ProtoReflect.Descriptor instead.
+func (*DetachRequest) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_kanban_v1_kanban_proto_rawDescGZIP(), []int{42}
+}
+
+func (x *DetachRequest) GetProfile() string {
+	if x != nil {
+		return x.Profile
+	}
+	return ""
+}
+
+func (x *DetachRequest) GetBoard() string {
+	if x != nil {
+		return x.Board
+	}
+	return ""
+}
+
+func (x *DetachRequest) GetAttachment() int64 {
+	if x != nil {
+		return x.Attachment
+	}
+	return 0
+}
+
+func (x *DetachRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+// Names the attachment to download.
+type DownloadRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile. Defaults to the active profile when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Board slug. Empty uses the active board.
+	Board string `protobuf:"bytes,2,opt,name=board,proto3" json:"board,omitempty"`
+	// Attachment ID.
+	Attachment    int64 `protobuf:"varint,3,opt,name=attachment,proto3" json:"attachment,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DownloadRequest) Reset() {
+	*x = DownloadRequest{}
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[43]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DownloadRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DownloadRequest) ProtoMessage() {}
+
+func (x *DownloadRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[43]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DownloadRequest.ProtoReflect.Descriptor instead.
+func (*DownloadRequest) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_kanban_v1_kanban_proto_rawDescGZIP(), []int{43}
+}
+
+func (x *DownloadRequest) GetProfile() string {
+	if x != nil {
+		return x.Profile
+	}
+	return ""
+}
+
+func (x *DownloadRequest) GetBoard() string {
+	if x != nil {
+		return x.Board
+	}
+	return ""
+}
+
+func (x *DownloadRequest) GetAttachment() int64 {
+	if x != nil {
+		return x.Attachment
+	}
+	return 0
+}
+
+// An attachment and its bytes.
+type DownloadResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The attachment.
+	Attachment *Attachment `protobuf:"bytes,1,opt,name=attachment,proto3" json:"attachment,omitempty"`
+	// Bytes of the stored file.
+	Content       []byte `protobuf:"bytes,2,opt,name=content,proto3" json:"content,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DownloadResponse) Reset() {
+	*x = DownloadResponse{}
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[44]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DownloadResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DownloadResponse) ProtoMessage() {}
+
+func (x *DownloadResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[44]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DownloadResponse.ProtoReflect.Descriptor instead.
+func (*DownloadResponse) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_kanban_v1_kanban_proto_rawDescGZIP(), []int{44}
+}
+
+func (x *DownloadResponse) GetAttachment() *Attachment {
+	if x != nil {
+		return x.Attachment
+	}
+	return nil
+}
+
+func (x *DownloadResponse) GetContent() []byte {
+	if x != nil {
+		return x.Content
+	}
+	return nil
+}
+
+// Names a dependency.
+type LinkRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile. Defaults to the active profile when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Board slug. Empty uses the active board.
+	Board string `protobuf:"bytes,2,opt,name=board,proto3" json:"board,omitempty"`
+	// Task that must finish first.
+	Parent string `protobuf:"bytes,3,opt,name=parent,proto3" json:"parent,omitempty"`
+	// Task that waits on the parent.
+	Child string `protobuf:"bytes,4,opt,name=child,proto3" json:"child,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,5,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *LinkRequest) Reset() {
+	*x = LinkRequest{}
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[45]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *LinkRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*LinkRequest) ProtoMessage() {}
+
+func (x *LinkRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[45]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use LinkRequest.ProtoReflect.Descriptor instead.
+func (*LinkRequest) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_kanban_v1_kanban_proto_rawDescGZIP(), []int{45}
+}
+
+func (x *LinkRequest) GetProfile() string {
+	if x != nil {
+		return x.Profile
+	}
+	return ""
+}
+
+func (x *LinkRequest) GetBoard() string {
+	if x != nil {
+		return x.Board
+	}
+	return ""
+}
+
+func (x *LinkRequest) GetParent() string {
+	if x != nil {
+		return x.Parent
+	}
+	return ""
+}
+
+func (x *LinkRequest) GetChild() string {
+	if x != nil {
+		return x.Child
+	}
+	return ""
+}
+
+func (x *LinkRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+// The outcome of a dependency change.
+type LinkResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Parent task ID.
+	Parent string `protobuf:"bytes,1,opt,name=parent,proto3" json:"parent,omitempty"`
+	// Child task ID.
+	Child string `protobuf:"bytes,2,opt,name=child,proto3" json:"child,omitempty"`
+	// True when the child was ready and went back to todo because the parent is not done.
+	Demoted bool `protobuf:"varint,3,opt,name=demoted,proto3" json:"demoted,omitempty"`
+	// True when the new dependency holds the child back now.
+	Gated bool `protobuf:"varint,4,opt,name=gated,proto3" json:"gated,omitempty"`
+	// Human-readable summary.
+	Message       string `protobuf:"bytes,5,opt,name=message,proto3" json:"message,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *LinkResponse) Reset() {
+	*x = LinkResponse{}
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[46]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *LinkResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*LinkResponse) ProtoMessage() {}
+
+func (x *LinkResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[46]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use LinkResponse.ProtoReflect.Descriptor instead.
+func (*LinkResponse) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_kanban_v1_kanban_proto_rawDescGZIP(), []int{46}
+}
+
+func (x *LinkResponse) GetParent() string {
+	if x != nil {
+		return x.Parent
+	}
+	return ""
+}
+
+func (x *LinkResponse) GetChild() string {
+	if x != nil {
+		return x.Child
+	}
+	return ""
+}
+
+func (x *LinkResponse) GetDemoted() bool {
+	if x != nil {
+		return x.Demoted
+	}
+	return false
+}
+
+func (x *LinkResponse) GetGated() bool {
+	if x != nil {
+		return x.Gated
+	}
+	return false
+}
+
+func (x *LinkResponse) GetMessage() string {
+	if x != nil {
+		return x.Message
+	}
+	return ""
+}
+
+// Specifies or decomposes triage tasks.
+type PlanRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile. Defaults to the active profile when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Board slug. Empty uses the active board.
+	Board string `protobuf:"bytes,2,opt,name=board,proto3" json:"board,omitempty"`
+	// Task ID. Empty with all set takes every eligible triage task.
+	Id string `protobuf:"bytes,3,opt,name=id,proto3" json:"id,omitempty"`
+	// Takes every triage task that is not parked by an import.
+	All bool `protobuf:"varint,4,opt,name=all,proto3" json:"all,omitempty"`
+	// With all, only tasks of this tenant.
+	Tenant string `protobuf:"bytes,5,opt,name=tenant,proto3" json:"tenant,omitempty"`
+	// Author recorded on the change. Empty uses the profile.
+	Author string `protobuf:"bytes,6,opt,name=author,proto3" json:"author,omitempty"`
+	// Starts the work and returns at once. The outcomes are sent to session, or noted for the profile.
+	Background bool `protobuf:"varint,7,opt,name=background,proto3" json:"background,omitempty"`
+	// Session told of background outcomes.
+	Session string `protobuf:"bytes,8,opt,name=session,proto3" json:"session,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,9,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *PlanRequest) Reset() {
+	*x = PlanRequest{}
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[47]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PlanRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PlanRequest) ProtoMessage() {}
+
+func (x *PlanRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[47]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PlanRequest.ProtoReflect.Descriptor instead.
+func (*PlanRequest) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_kanban_v1_kanban_proto_rawDescGZIP(), []int{47}
+}
+
+func (x *PlanRequest) GetProfile() string {
+	if x != nil {
+		return x.Profile
+	}
+	return ""
+}
+
+func (x *PlanRequest) GetBoard() string {
+	if x != nil {
+		return x.Board
+	}
+	return ""
+}
+
+func (x *PlanRequest) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *PlanRequest) GetAll() bool {
+	if x != nil {
+		return x.All
+	}
+	return false
+}
+
+func (x *PlanRequest) GetTenant() string {
+	if x != nil {
+		return x.Tenant
+	}
+	return ""
+}
+
+func (x *PlanRequest) GetAuthor() string {
+	if x != nil {
+		return x.Author
+	}
+	return ""
+}
+
+func (x *PlanRequest) GetBackground() bool {
+	if x != nil {
+		return x.Background
+	}
+	return false
+}
+
+func (x *PlanRequest) GetSession() string {
+	if x != nil {
+		return x.Session
+	}
+	return ""
+}
+
+func (x *PlanRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+// The outcome of specifying or decomposing one task.
+type PlanOutcome struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Task ID.
+	Task string `protobuf:"bytes,1,opt,name=task,proto3" json:"task,omitempty"`
+	// True when the helper model's work was applied.
+	Ok bool `protobuf:"varint,2,opt,name=ok,proto3" json:"ok,omitempty"`
+	// Why it was not applied, or the helper model's note.
+	Reason string `protobuf:"bytes,3,opt,name=reason,proto3" json:"reason,omitempty"`
+	// New title, when the helper model retitled the task.
+	Title string `protobuf:"bytes,4,opt,name=title,proto3" json:"title,omitempty"`
+	// Subtasks a decomposition created.
+	Children      []string `protobuf:"bytes,5,rep,name=children,proto3" json:"children,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *PlanOutcome) Reset() {
+	*x = PlanOutcome{}
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[48]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PlanOutcome) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PlanOutcome) ProtoMessage() {}
+
+func (x *PlanOutcome) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[48]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PlanOutcome.ProtoReflect.Descriptor instead.
+func (*PlanOutcome) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_kanban_v1_kanban_proto_rawDescGZIP(), []int{48}
+}
+
+func (x *PlanOutcome) GetTask() string {
+	if x != nil {
+		return x.Task
+	}
+	return ""
+}
+
+func (x *PlanOutcome) GetOk() bool {
+	if x != nil {
+		return x.Ok
+	}
+	return false
+}
+
+func (x *PlanOutcome) GetReason() string {
+	if x != nil {
+		return x.Reason
+	}
+	return ""
+}
+
+func (x *PlanOutcome) GetTitle() string {
+	if x != nil {
+		return x.Title
+	}
+	return ""
+}
+
+func (x *PlanOutcome) GetChildren() []string {
+	if x != nil {
+		return x.Children
+	}
+	return nil
+}
+
+// The outcome of specifying or decomposing.
+type PlanResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Outcomes in task order, empty for background work.
+	Outcomes []*PlanOutcome `protobuf:"bytes,1,rep,name=outcomes,proto3" json:"outcomes,omitempty"`
+	// Triage tasks left alone because an import parked them with a workspace path of another computer.
+	Parked []string `protobuf:"bytes,2,rep,name=parked,proto3" json:"parked,omitempty"`
+	// Tasks handed to background work.
+	Pending []string `protobuf:"bytes,3,rep,name=pending,proto3" json:"pending,omitempty"`
+	// Human-readable summary.
+	Message       string `protobuf:"bytes,4,opt,name=message,proto3" json:"message,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *PlanResponse) Reset() {
+	*x = PlanResponse{}
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[49]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PlanResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PlanResponse) ProtoMessage() {}
+
+func (x *PlanResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[49]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PlanResponse.ProtoReflect.Descriptor instead.
+func (*PlanResponse) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_kanban_v1_kanban_proto_rawDescGZIP(), []int{49}
+}
+
+func (x *PlanResponse) GetOutcomes() []*PlanOutcome {
+	if x != nil {
+		return x.Outcomes
+	}
+	return nil
+}
+
+func (x *PlanResponse) GetParked() []string {
+	if x != nil {
+		return x.Parked
+	}
+	return nil
+}
+
+func (x *PlanResponse) GetPending() []string {
+	if x != nil {
+		return x.Pending
+	}
+	return nil
+}
+
+func (x *PlanResponse) GetMessage() string {
+	if x != nil {
+		return x.Message
+	}
+	return ""
+}
+
+// Changes many tasks.
+type BulkRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile. Defaults to the active profile when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Board slug. Empty uses the active board.
+	Board string `protobuf:"bytes,2,opt,name=board,proto3" json:"board,omitempty"`
+	// Task IDs.
+	Ids []string `protobuf:"bytes,3,rep,name=ids,proto3" json:"ids,omitempty"`
+	// Status to move each task to, through the move that reaches it.
+	Status *string `protobuf:"bytes,4,opt,name=status,proto3,oneof" json:"status,omitempty"`
+	// Archives each task.
+	Archive bool `protobuf:"varint,5,opt,name=archive,proto3" json:"archive,omitempty"`
+	// Assignee profile. Empty or "none" unassigns.
+	Assignee *string `protobuf:"bytes,6,opt,name=assignee,proto3,oneof" json:"assignee,omitempty"`
+	// Stops a running worker before reassigning.
+	Reclaim bool `protobuf:"varint,7,opt,name=reclaim,proto3" json:"reclaim,omitempty"`
+	// Priority.
+	Priority *int32 `protobuf:"varint,8,opt,name=priority,proto3,oneof" json:"priority,omitempty"`
+	// Completion result, when the status is done.
+	Result *string `protobuf:"bytes,9,opt,name=result,proto3,oneof" json:"result,omitempty"`
+	// Handoff summary, when the status is done or review.
+	Summary *string `protobuf:"bytes,10,opt,name=summary,proto3,oneof" json:"summary,omitempty"`
+	// Handoff metadata as a JSON object, when the status is done.
+	Metadata *string `protobuf:"bytes,11,opt,name=metadata,proto3,oneof" json:"metadata,omitempty"`
+	// Model override. Empty or "none" clears it.
+	Model *string `protobuf:"bytes,12,opt,name=model,proto3,oneof" json:"model,omitempty"`
+	// Provider override, with model.
+	Provider *string `protobuf:"bytes,13,opt,name=provider,proto3,oneof" json:"provider,omitempty"`
+	// Reasoning effort: none, minimal, low, medium, high, xhigh or max. Empty clears the override.
+	Effort *string `protobuf:"bytes,14,opt,name=effort,proto3,oneof" json:"effort,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,15,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *BulkRequest) Reset() {
+	*x = BulkRequest{}
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[50]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *BulkRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*BulkRequest) ProtoMessage() {}
+
+func (x *BulkRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[50]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use BulkRequest.ProtoReflect.Descriptor instead.
+func (*BulkRequest) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_kanban_v1_kanban_proto_rawDescGZIP(), []int{50}
+}
+
+func (x *BulkRequest) GetProfile() string {
+	if x != nil {
+		return x.Profile
+	}
+	return ""
+}
+
+func (x *BulkRequest) GetBoard() string {
+	if x != nil {
+		return x.Board
+	}
+	return ""
+}
+
+func (x *BulkRequest) GetIds() []string {
+	if x != nil {
+		return x.Ids
+	}
+	return nil
+}
+
+func (x *BulkRequest) GetStatus() string {
+	if x != nil && x.Status != nil {
+		return *x.Status
+	}
+	return ""
+}
+
+func (x *BulkRequest) GetArchive() bool {
+	if x != nil {
+		return x.Archive
+	}
+	return false
+}
+
+func (x *BulkRequest) GetAssignee() string {
+	if x != nil && x.Assignee != nil {
+		return *x.Assignee
+	}
+	return ""
+}
+
+func (x *BulkRequest) GetReclaim() bool {
+	if x != nil {
+		return x.Reclaim
+	}
+	return false
+}
+
+func (x *BulkRequest) GetPriority() int32 {
+	if x != nil && x.Priority != nil {
+		return *x.Priority
+	}
+	return 0
+}
+
+func (x *BulkRequest) GetResult() string {
+	if x != nil && x.Result != nil {
+		return *x.Result
+	}
+	return ""
+}
+
+func (x *BulkRequest) GetSummary() string {
+	if x != nil && x.Summary != nil {
+		return *x.Summary
+	}
+	return ""
+}
+
+func (x *BulkRequest) GetMetadata() string {
+	if x != nil && x.Metadata != nil {
+		return *x.Metadata
+	}
+	return ""
+}
+
+func (x *BulkRequest) GetModel() string {
+	if x != nil && x.Model != nil {
+		return *x.Model
+	}
+	return ""
+}
+
+func (x *BulkRequest) GetProvider() string {
+	if x != nil && x.Provider != nil {
+		return *x.Provider
+	}
+	return ""
+}
+
+func (x *BulkRequest) GetEffort() string {
+	if x != nil && x.Effort != nil {
+		return *x.Effort
+	}
+	return ""
+}
+
+func (x *BulkRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+// The outcome of one task in a bulk change.
+type BulkOutcome struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Task ID.
+	Id string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	// True when every requested change applied.
+	Ok bool `protobuf:"varint,2,opt,name=ok,proto3" json:"ok,omitempty"`
+	// The first refusal, when one did not.
+	Error         string `protobuf:"bytes,3,opt,name=error,proto3" json:"error,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *BulkOutcome) Reset() {
+	*x = BulkOutcome{}
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[51]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *BulkOutcome) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*BulkOutcome) ProtoMessage() {}
+
+func (x *BulkOutcome) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[51]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use BulkOutcome.ProtoReflect.Descriptor instead.
+func (*BulkOutcome) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_kanban_v1_kanban_proto_rawDescGZIP(), []int{51}
+}
+
+func (x *BulkOutcome) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *BulkOutcome) GetOk() bool {
+	if x != nil {
+		return x.Ok
+	}
+	return false
+}
+
+func (x *BulkOutcome) GetError() string {
+	if x != nil {
+		return x.Error
+	}
+	return ""
+}
+
+// The outcomes of a bulk change.
+type BulkResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Outcomes in task order.
+	Results []*BulkOutcome `protobuf:"bytes,1,rep,name=results,proto3" json:"results,omitempty"`
+	// Human-readable summary.
+	Message       string `protobuf:"bytes,2,opt,name=message,proto3" json:"message,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *BulkResponse) Reset() {
+	*x = BulkResponse{}
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[52]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *BulkResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*BulkResponse) ProtoMessage() {}
+
+func (x *BulkResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[52]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use BulkResponse.ProtoReflect.Descriptor instead.
+func (*BulkResponse) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_kanban_v1_kanban_proto_rawDescGZIP(), []int{52}
+}
+
+func (x *BulkResponse) GetResults() []*BulkOutcome {
+	if x != nil {
+		return x.Results
+	}
+	return nil
+}
+
+func (x *BulkResponse) GetMessage() string {
+	if x != nil {
+		return x.Message
+	}
+	return ""
+}
+
+// One parallel worker task of a swarm.
+type SwarmWorker struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Profile that works the task.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Task title.
+	Title string `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
+	// Task details. Empty uses the title.
+	Body string `protobuf:"bytes,3,opt,name=body,proto3" json:"body,omitempty"`
+	// Skill names for the worker.
+	Skills []string `protobuf:"bytes,4,rep,name=skills,proto3" json:"skills,omitempty"`
+	// Priority of the worker task.
+	Priority int32 `protobuf:"varint,5,opt,name=priority,proto3" json:"priority,omitempty"`
+	// Longest an attempt may run, in seconds; 0 has no limit.
+	MaxRuntimeSeconds int64 `protobuf:"varint,6,opt,name=max_runtime_seconds,json=maxRuntimeSeconds,proto3" json:"max_runtime_seconds,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
+}
+
+func (x *SwarmWorker) Reset() {
+	*x = SwarmWorker{}
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[53]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SwarmWorker) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SwarmWorker) ProtoMessage() {}
+
+func (x *SwarmWorker) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[53]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SwarmWorker.ProtoReflect.Descriptor instead.
+func (*SwarmWorker) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_kanban_v1_kanban_proto_rawDescGZIP(), []int{53}
+}
+
+func (x *SwarmWorker) GetProfile() string {
+	if x != nil {
+		return x.Profile
+	}
+	return ""
+}
+
+func (x *SwarmWorker) GetTitle() string {
+	if x != nil {
+		return x.Title
+	}
+	return ""
+}
+
+func (x *SwarmWorker) GetBody() string {
+	if x != nil {
+		return x.Body
+	}
+	return ""
+}
+
+func (x *SwarmWorker) GetSkills() []string {
+	if x != nil {
+		return x.Skills
+	}
+	return nil
+}
+
+func (x *SwarmWorker) GetPriority() int32 {
+	if x != nil {
+		return x.Priority
+	}
+	return 0
+}
+
+func (x *SwarmWorker) GetMaxRuntimeSeconds() int64 {
+	if x != nil {
+		return x.MaxRuntimeSeconds
+	}
+	return 0
+}
+
+// Creates a swarm.
+type SwarmRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile. Defaults to the active profile when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Board slug. Empty uses the active board.
+	Board string `protobuf:"bytes,2,opt,name=board,proto3" json:"board,omitempty"`
+	// What the swarm should achieve.
+	Goal string `protobuf:"bytes,3,opt,name=goal,proto3" json:"goal,omitempty"`
+	// Worker tasks, at least one.
+	Workers []*SwarmWorker `protobuf:"bytes,4,rep,name=workers,proto3" json:"workers,omitempty"`
+	// Profile of the verifier gate.
+	Verifier string `protobuf:"bytes,5,opt,name=verifier,proto3" json:"verifier,omitempty"`
+	// Profile of the synthesizer.
+	Synthesizer string `protobuf:"bytes,6,opt,name=synthesizer,proto3" json:"synthesizer,omitempty"`
+	// Title of the root task. Empty derives one from the goal.
+	Title string `protobuf:"bytes,7,opt,name=title,proto3" json:"title,omitempty"`
+	// Workspace for every swarm task: scratch, worktree, worktree:<path>, dir or dir:<path>.
+	Workspace string `protobuf:"bytes,8,opt,name=workspace,proto3" json:"workspace,omitempty"`
+	// Git branch for a worktree workspace.
+	Branch string `protobuf:"bytes,9,opt,name=branch,proto3" json:"branch,omitempty"`
+	// Project ID, slug or name for every swarm task; "none" leaves them unlinked.
+	Project string `protobuf:"bytes,10,opt,name=project,proto3" json:"project,omitempty"`
+	// Tenant.
+	Tenant string `protobuf:"bytes,11,opt,name=tenant,proto3" json:"tenant,omitempty"`
+	// Priority.
+	Priority int32 `protobuf:"varint,12,opt,name=priority,proto3" json:"priority,omitempty"`
+	// Idempotency key. A swarm with the key of an existing swarm returns that swarm.
+	Key string `protobuf:"bytes,13,opt,name=key,proto3" json:"key,omitempty"`
+	// Reasoning effort for every swarm task.
+	Effort string `protobuf:"bytes,14,opt,name=effort,proto3" json:"effort,omitempty"`
+	// Creator name. Empty uses the profile.
+	CreatedBy string `protobuf:"bytes,15,opt,name=created_by,json=createdBy,proto3" json:"created_by,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,16,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SwarmRequest) Reset() {
+	*x = SwarmRequest{}
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[54]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SwarmRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SwarmRequest) ProtoMessage() {}
+
+func (x *SwarmRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[54]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SwarmRequest.ProtoReflect.Descriptor instead.
+func (*SwarmRequest) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_kanban_v1_kanban_proto_rawDescGZIP(), []int{54}
+}
+
+func (x *SwarmRequest) GetProfile() string {
+	if x != nil {
+		return x.Profile
+	}
+	return ""
+}
+
+func (x *SwarmRequest) GetBoard() string {
+	if x != nil {
+		return x.Board
+	}
+	return ""
+}
+
+func (x *SwarmRequest) GetGoal() string {
+	if x != nil {
+		return x.Goal
+	}
+	return ""
+}
+
+func (x *SwarmRequest) GetWorkers() []*SwarmWorker {
+	if x != nil {
+		return x.Workers
+	}
+	return nil
+}
+
+func (x *SwarmRequest) GetVerifier() string {
+	if x != nil {
+		return x.Verifier
+	}
+	return ""
+}
+
+func (x *SwarmRequest) GetSynthesizer() string {
+	if x != nil {
+		return x.Synthesizer
+	}
+	return ""
+}
+
+func (x *SwarmRequest) GetTitle() string {
+	if x != nil {
+		return x.Title
+	}
+	return ""
+}
+
+func (x *SwarmRequest) GetWorkspace() string {
+	if x != nil {
+		return x.Workspace
+	}
+	return ""
+}
+
+func (x *SwarmRequest) GetBranch() string {
+	if x != nil {
+		return x.Branch
+	}
+	return ""
+}
+
+func (x *SwarmRequest) GetProject() string {
+	if x != nil {
+		return x.Project
+	}
+	return ""
+}
+
+func (x *SwarmRequest) GetTenant() string {
+	if x != nil {
+		return x.Tenant
+	}
+	return ""
+}
+
+func (x *SwarmRequest) GetPriority() int32 {
+	if x != nil {
+		return x.Priority
+	}
+	return 0
+}
+
+func (x *SwarmRequest) GetKey() string {
+	if x != nil {
+		return x.Key
+	}
+	return ""
+}
+
+func (x *SwarmRequest) GetEffort() string {
+	if x != nil {
+		return x.Effort
+	}
+	return ""
+}
+
+func (x *SwarmRequest) GetCreatedBy() string {
+	if x != nil {
+		return x.CreatedBy
+	}
+	return ""
+}
+
+func (x *SwarmRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+// The tasks of a swarm.
+type SwarmResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Root task ID, the shared blackboard.
+	Root string `protobuf:"bytes,1,opt,name=root,proto3" json:"root,omitempty"`
+	// Worker task IDs.
+	Workers []string `protobuf:"bytes,2,rep,name=workers,proto3" json:"workers,omitempty"`
+	// Verifier task ID.
+	Verifier string `protobuf:"bytes,3,opt,name=verifier,proto3" json:"verifier,omitempty"`
+	// Synthesizer task ID.
+	Synthesizer string `protobuf:"bytes,4,opt,name=synthesizer,proto3" json:"synthesizer,omitempty"`
+	// Human-readable summary.
+	Message       string `protobuf:"bytes,5,opt,name=message,proto3" json:"message,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SwarmResponse) Reset() {
+	*x = SwarmResponse{}
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[55]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SwarmResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SwarmResponse) ProtoMessage() {}
+
+func (x *SwarmResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[55]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SwarmResponse.ProtoReflect.Descriptor instead.
+func (*SwarmResponse) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_kanban_v1_kanban_proto_rawDescGZIP(), []int{55}
+}
+
+func (x *SwarmResponse) GetRoot() string {
+	if x != nil {
+		return x.Root
+	}
+	return ""
+}
+
+func (x *SwarmResponse) GetWorkers() []string {
+	if x != nil {
+		return x.Workers
+	}
+	return nil
+}
+
+func (x *SwarmResponse) GetVerifier() string {
+	if x != nil {
+		return x.Verifier
+	}
+	return ""
+}
+
+func (x *SwarmResponse) GetSynthesizer() string {
+	if x != nil {
+		return x.Synthesizer
+	}
+	return ""
+}
+
+func (x *SwarmResponse) GetMessage() string {
+	if x != nil {
+		return x.Message
+	}
+	return ""
+}
+
+// Names the swarm whose blackboard to read.
+type BlackboardRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile. Defaults to the active profile when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Board slug. Empty uses the active board.
+	Board string `protobuf:"bytes,2,opt,name=board,proto3" json:"board,omitempty"`
+	// Root task ID of the swarm.
+	Root          string `protobuf:"bytes,3,opt,name=root,proto3" json:"root,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *BlackboardRequest) Reset() {
+	*x = BlackboardRequest{}
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[56]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *BlackboardRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*BlackboardRequest) ProtoMessage() {}
+
+func (x *BlackboardRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[56]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use BlackboardRequest.ProtoReflect.Descriptor instead.
+func (*BlackboardRequest) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_kanban_v1_kanban_proto_rawDescGZIP(), []int{56}
+}
+
+func (x *BlackboardRequest) GetProfile() string {
+	if x != nil {
+		return x.Profile
+	}
+	return ""
+}
+
+func (x *BlackboardRequest) GetBoard() string {
+	if x != nil {
+		return x.Board
+	}
+	return ""
+}
+
+func (x *BlackboardRequest) GetRoot() string {
+	if x != nil {
+		return x.Root
+	}
+	return ""
+}
+
+// One value on the blackboard of a swarm.
+type BlackboardEntry struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Key the value was posted under.
+	Key string `protobuf:"bytes,1,opt,name=key,proto3" json:"key,omitempty"`
+	// Latest value, as JSON.
+	Value string `protobuf:"bytes,2,opt,name=value,proto3" json:"value,omitempty"`
+	// Who posted the latest value.
+	Author        string `protobuf:"bytes,3,opt,name=author,proto3" json:"author,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *BlackboardEntry) Reset() {
+	*x = BlackboardEntry{}
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[57]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *BlackboardEntry) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*BlackboardEntry) ProtoMessage() {}
+
+func (x *BlackboardEntry) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[57]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use BlackboardEntry.ProtoReflect.Descriptor instead.
+func (*BlackboardEntry) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_kanban_v1_kanban_proto_rawDescGZIP(), []int{57}
+}
+
+func (x *BlackboardEntry) GetKey() string {
+	if x != nil {
+		return x.Key
+	}
+	return ""
+}
+
+func (x *BlackboardEntry) GetValue() string {
+	if x != nil {
+		return x.Value
+	}
+	return ""
+}
+
+func (x *BlackboardEntry) GetAuthor() string {
+	if x != nil {
+		return x.Author
+	}
+	return ""
+}
+
+// The blackboard of a swarm, and the outcome of a post.
+type BlackboardResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Values sorted by key. The topology key holds the task IDs of the swarm as the board laid them out.
+	Entries []*BlackboardEntry `protobuf:"bytes,1,rep,name=entries,proto3" json:"entries,omitempty"`
+	// Human-readable summary of the applied change.
+	Message       string `protobuf:"bytes,2,opt,name=message,proto3" json:"message,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *BlackboardResponse) Reset() {
+	*x = BlackboardResponse{}
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[58]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *BlackboardResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*BlackboardResponse) ProtoMessage() {}
+
+func (x *BlackboardResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[58]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use BlackboardResponse.ProtoReflect.Descriptor instead.
+func (*BlackboardResponse) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_kanban_v1_kanban_proto_rawDescGZIP(), []int{58}
+}
+
+func (x *BlackboardResponse) GetEntries() []*BlackboardEntry {
+	if x != nil {
+		return x.Entries
+	}
+	return nil
+}
+
+func (x *BlackboardResponse) GetMessage() string {
+	if x != nil {
+		return x.Message
+	}
+	return ""
+}
+
+// Posts a value on the blackboard of a swarm.
+type PostRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile. Defaults to the active profile when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Board slug. Empty uses the active board.
+	Board string `protobuf:"bytes,2,opt,name=board,proto3" json:"board,omitempty"`
+	// Root task ID of the swarm.
+	Root string `protobuf:"bytes,3,opt,name=root,proto3" json:"root,omitempty"`
+	// Key to post under. The board keeps topology and _authors for itself.
+	Key string `protobuf:"bytes,4,opt,name=key,proto3" json:"key,omitempty"`
+	// Value as JSON, such as "done", 3 or {"files": 2}. Text that is not JSON is posted as a string.
+	Value string `protobuf:"bytes,5,opt,name=value,proto3" json:"value,omitempty"`
+	// Author name. Empty uses the profile.
+	Author string `protobuf:"bytes,6,opt,name=author,proto3" json:"author,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,7,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *PostRequest) Reset() {
+	*x = PostRequest{}
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[59]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PostRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PostRequest) ProtoMessage() {}
+
+func (x *PostRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[59]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PostRequest.ProtoReflect.Descriptor instead.
+func (*PostRequest) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_kanban_v1_kanban_proto_rawDescGZIP(), []int{59}
+}
+
+func (x *PostRequest) GetProfile() string {
+	if x != nil {
+		return x.Profile
+	}
+	return ""
+}
+
+func (x *PostRequest) GetBoard() string {
+	if x != nil {
+		return x.Board
+	}
+	return ""
+}
+
+func (x *PostRequest) GetRoot() string {
+	if x != nil {
+		return x.Root
+	}
+	return ""
+}
+
+func (x *PostRequest) GetKey() string {
+	if x != nil {
+		return x.Key
+	}
+	return ""
+}
+
+func (x *PostRequest) GetValue() string {
+	if x != nil {
+		return x.Value
+	}
+	return ""
+}
+
+func (x *PostRequest) GetAuthor() string {
+	if x != nil {
+		return x.Author
+	}
+	return ""
+}
+
+func (x *PostRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+// Asks for an estimate.
+type EstimateRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile. Defaults to the active profile when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Board slug. Empty uses the active board.
+	Board string `protobuf:"bytes,2,opt,name=board,proto3" json:"board,omitempty"`
+	// Task ID. Empty estimates title and body instead.
+	Id string `protobuf:"bytes,3,opt,name=id,proto3" json:"id,omitempty"`
+	// Title of a task that does not exist yet.
+	Title string `protobuf:"bytes,4,opt,name=title,proto3" json:"title,omitempty"`
+	// Details of a task that does not exist yet.
+	Body string `protobuf:"bytes,5,opt,name=body,proto3" json:"body,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,6,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *EstimateRequest) Reset() {
+	*x = EstimateRequest{}
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[60]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *EstimateRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*EstimateRequest) ProtoMessage() {}
+
+func (x *EstimateRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[60]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use EstimateRequest.ProtoReflect.Descriptor instead.
+func (*EstimateRequest) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_kanban_v1_kanban_proto_rawDescGZIP(), []int{60}
+}
+
+func (x *EstimateRequest) GetProfile() string {
+	if x != nil {
+		return x.Profile
+	}
+	return ""
+}
+
+func (x *EstimateRequest) GetBoard() string {
+	if x != nil {
+		return x.Board
+	}
+	return ""
+}
+
+func (x *EstimateRequest) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *EstimateRequest) GetTitle() string {
+	if x != nil {
+		return x.Title
+	}
+	return ""
+}
+
+func (x *EstimateRequest) GetBody() string {
+	if x != nil {
+		return x.Body
+	}
+	return ""
+}
+
+func (x *EstimateRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+// A rough estimate.
+type EstimateResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// True when the helper model gave an estimate.
+	Ok bool `protobuf:"varint,1,opt,name=ok,proto3" json:"ok,omitempty"`
+	// Why there is no estimate.
+	Reason string `protobuf:"bytes,2,opt,name=reason,proto3" json:"reason,omitempty"`
+	// Task ID, when one was estimated.
+	Task string `protobuf:"bytes,3,opt,name=task,proto3" json:"task,omitempty"`
+	// Rough total tokens across a whole run.
+	Tokens int64 `protobuf:"varint,4,opt,name=tokens,proto3" json:"tokens,omitempty"`
+	// Size: "S", "M", "L", or empty.
+	Complexity string `protobuf:"bytes,5,opt,name=complexity,proto3" json:"complexity,omitempty"`
+	// One sentence explaining the estimate.
+	Rationale     string `protobuf:"bytes,6,opt,name=rationale,proto3" json:"rationale,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *EstimateResponse) Reset() {
+	*x = EstimateResponse{}
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[61]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *EstimateResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*EstimateResponse) ProtoMessage() {}
+
+func (x *EstimateResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[61]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use EstimateResponse.ProtoReflect.Descriptor instead.
+func (*EstimateResponse) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_kanban_v1_kanban_proto_rawDescGZIP(), []int{61}
+}
+
+func (x *EstimateResponse) GetOk() bool {
+	if x != nil {
+		return x.Ok
+	}
+	return false
+}
+
+func (x *EstimateResponse) GetReason() string {
+	if x != nil {
+		return x.Reason
+	}
+	return ""
+}
+
+func (x *EstimateResponse) GetTask() string {
+	if x != nil {
+		return x.Task
+	}
+	return ""
+}
+
+func (x *EstimateResponse) GetTokens() int64 {
+	if x != nil {
+		return x.Tokens
+	}
+	return 0
+}
+
+func (x *EstimateResponse) GetComplexity() string {
+	if x != nil {
+		return x.Complexity
+	}
+	return ""
+}
+
+func (x *EstimateResponse) GetRationale() string {
+	if x != nil {
+		return x.Rationale
+	}
+	return ""
+}
+
+// Plain text.
+type TextResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The text.
+	Text          string `protobuf:"bytes,1,opt,name=text,proto3" json:"text,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *TextResponse) Reset() {
+	*x = TextResponse{}
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[62]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *TextResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*TextResponse) ProtoMessage() {}
+
+func (x *TextResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[62]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use TextResponse.ProtoReflect.Descriptor instead.
+func (*TextResponse) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_kanban_v1_kanban_proto_rawDescGZIP(), []int{62}
+}
+
+func (x *TextResponse) GetText() string {
+	if x != nil {
+		return x.Text
+	}
+	return ""
+}
+
+// Asks for a worker log.
+type LogRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile. Defaults to the active profile when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Board slug. Empty uses the active board.
+	Board string `protobuf:"bytes,2,opt,name=board,proto3" json:"board,omitempty"`
+	// Task ID.
+	Id string `protobuf:"bytes,3,opt,name=id,proto3" json:"id,omitempty"`
+	// Returns only the last tail bytes; 0 returns the whole log.
+	Tail          int64 `protobuf:"varint,4,opt,name=tail,proto3" json:"tail,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *LogRequest) Reset() {
+	*x = LogRequest{}
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[63]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *LogRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*LogRequest) ProtoMessage() {}
+
+func (x *LogRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[63]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use LogRequest.ProtoReflect.Descriptor instead.
+func (*LogRequest) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_kanban_v1_kanban_proto_rawDescGZIP(), []int{63}
+}
+
+func (x *LogRequest) GetProfile() string {
+	if x != nil {
+		return x.Profile
+	}
+	return ""
+}
+
+func (x *LogRequest) GetBoard() string {
+	if x != nil {
+		return x.Board
+	}
+	return ""
+}
+
+func (x *LogRequest) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *LogRequest) GetTail() int64 {
+	if x != nil {
+		return x.Tail
+	}
+	return 0
+}
+
+// A worker log.
+type LogResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Log text.
+	Text string `protobuf:"bytes,1,opt,name=text,proto3" json:"text,omitempty"`
+	// Size of the whole log in bytes.
+	Size int64 `protobuf:"varint,2,opt,name=size,proto3" json:"size,omitempty"`
+	// True when text is only the end of the log.
+	Truncated     bool `protobuf:"varint,3,opt,name=truncated,proto3" json:"truncated,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *LogResponse) Reset() {
+	*x = LogResponse{}
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[64]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *LogResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*LogResponse) ProtoMessage() {}
+
+func (x *LogResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[64]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use LogResponse.ProtoReflect.Descriptor instead.
+func (*LogResponse) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_kanban_v1_kanban_proto_rawDescGZIP(), []int{64}
+}
+
+func (x *LogResponse) GetText() string {
+	if x != nil {
+		return x.Text
+	}
+	return ""
+}
+
+func (x *LogResponse) GetSize() int64 {
+	if x != nil {
+		return x.Size
+	}
+	return 0
+}
+
+func (x *LogResponse) GetTruncated() bool {
+	if x != nil {
+		return x.Truncated
+	}
+	return false
+}
+
+// Asks for a task's attempts.
+type RunsRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile. Defaults to the active profile when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Board slug. Empty uses the active board.
+	Board string `protobuf:"bytes,2,opt,name=board,proto3" json:"board,omitempty"`
+	// Task ID.
+	Id string `protobuf:"bytes,3,opt,name=id,proto3" json:"id,omitempty"`
+	// Only attempts with this outcome; "running" lists open attempts.
+	Outcome       string `protobuf:"bytes,4,opt,name=outcome,proto3" json:"outcome,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RunsRequest) Reset() {
+	*x = RunsRequest{}
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[65]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RunsRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RunsRequest) ProtoMessage() {}
+
+func (x *RunsRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[65]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RunsRequest.ProtoReflect.Descriptor instead.
+func (*RunsRequest) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_kanban_v1_kanban_proto_rawDescGZIP(), []int{65}
+}
+
+func (x *RunsRequest) GetProfile() string {
+	if x != nil {
+		return x.Profile
+	}
+	return ""
+}
+
+func (x *RunsRequest) GetBoard() string {
+	if x != nil {
+		return x.Board
+	}
+	return ""
+}
+
+func (x *RunsRequest) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *RunsRequest) GetOutcome() string {
+	if x != nil {
+		return x.Outcome
+	}
+	return ""
+}
+
+// A task's attempts.
+type RunsResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Attempts, oldest first.
+	Runs          []*Run `protobuf:"bytes,1,rep,name=runs,proto3" json:"runs,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RunsResponse) Reset() {
+	*x = RunsResponse{}
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[66]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RunsResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RunsResponse) ProtoMessage() {}
+
+func (x *RunsResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[66]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RunsResponse.ProtoReflect.Descriptor instead.
+func (*RunsResponse) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_kanban_v1_kanban_proto_rawDescGZIP(), []int{66}
+}
+
+func (x *RunsResponse) GetRuns() []*Run {
+	if x != nil {
+		return x.Runs
+	}
+	return nil
+}
+
+// Names an attempt.
+type RunRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile. Defaults to the active profile when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Board slug. Empty uses the active board.
+	Board string `protobuf:"bytes,2,opt,name=board,proto3" json:"board,omitempty"`
+	// Attempt ID.
+	Run           int64 `protobuf:"varint,3,opt,name=run,proto3" json:"run,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RunRequest) Reset() {
+	*x = RunRequest{}
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[67]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RunRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RunRequest) ProtoMessage() {}
+
+func (x *RunRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[67]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RunRequest.ProtoReflect.Descriptor instead.
+func (*RunRequest) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_kanban_v1_kanban_proto_rawDescGZIP(), []int{67}
+}
+
+func (x *RunRequest) GetProfile() string {
+	if x != nil {
+		return x.Profile
+	}
+	return ""
+}
+
+func (x *RunRequest) GetBoard() string {
+	if x != nil {
+		return x.Board
+	}
+	return ""
+}
+
+func (x *RunRequest) GetRun() int64 {
+	if x != nil {
+		return x.Run
+	}
+	return 0
+}
+
+// One attempt.
+type RunResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The attempt.
+	Run           *Run `protobuf:"bytes,1,opt,name=run,proto3" json:"run,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RunResponse) Reset() {
+	*x = RunResponse{}
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[68]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RunResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RunResponse) ProtoMessage() {}
+
+func (x *RunResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[68]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RunResponse.ProtoReflect.Descriptor instead.
+func (*RunResponse) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_kanban_v1_kanban_proto_rawDescGZIP(), []int{68}
+}
+
+func (x *RunResponse) GetRun() *Run {
+	if x != nil {
+		return x.Run
+	}
+	return nil
+}
+
+// Asks for the busy workers of a board.
+type WorkersRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile. Defaults to the active profile when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Board slug. Empty uses the active board.
+	Board         string `protobuf:"bytes,2,opt,name=board,proto3" json:"board,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *WorkersRequest) Reset() {
+	*x = WorkersRequest{}
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[69]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *WorkersRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*WorkersRequest) ProtoMessage() {}
+
+func (x *WorkersRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[69]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use WorkersRequest.ProtoReflect.Descriptor instead.
+func (*WorkersRequest) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_kanban_v1_kanban_proto_rawDescGZIP(), []int{69}
+}
+
+func (x *WorkersRequest) GetProfile() string {
+	if x != nil {
+		return x.Profile
+	}
+	return ""
+}
+
+func (x *WorkersRequest) GetBoard() string {
+	if x != nil {
+		return x.Board
+	}
+	return ""
+}
+
+// A busy worker.
+type Worker struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Its open attempt.
+	Run *Run `protobuf:"bytes,1,opt,name=run,proto3" json:"run,omitempty"`
+	// Title of the task.
+	Title string `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
+	// Status of the task.
+	Status string `protobuf:"bytes,3,opt,name=status,proto3" json:"status,omitempty"`
+	// Assignee of the task.
+	Assignee string `protobuf:"bytes,4,opt,name=assignee,proto3" json:"assignee,omitempty"`
+	// True when this server's dispatcher drives the worker.
+	Live          bool `protobuf:"varint,5,opt,name=live,proto3" json:"live,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Worker) Reset() {
+	*x = Worker{}
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[70]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Worker) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Worker) ProtoMessage() {}
+
+func (x *Worker) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[70]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Worker.ProtoReflect.Descriptor instead.
+func (*Worker) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_kanban_v1_kanban_proto_rawDescGZIP(), []int{70}
+}
+
+func (x *Worker) GetRun() *Run {
+	if x != nil {
+		return x.Run
+	}
+	return nil
+}
+
+func (x *Worker) GetTitle() string {
+	if x != nil {
+		return x.Title
+	}
+	return ""
+}
+
+func (x *Worker) GetStatus() string {
+	if x != nil {
+		return x.Status
+	}
+	return ""
+}
+
+func (x *Worker) GetAssignee() string {
+	if x != nil {
+		return x.Assignee
+	}
+	return ""
+}
+
+func (x *Worker) GetLive() bool {
+	if x != nil {
+		return x.Live
+	}
+	return false
+}
+
+// The busy workers of a board.
+type WorkersResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Workers, oldest attempt first.
+	Workers []*Worker `protobuf:"bytes,1,rep,name=workers,proto3" json:"workers,omitempty"`
+	// When the list was read.
+	Checked       *timestamppb.Timestamp `protobuf:"bytes,2,opt,name=checked,proto3" json:"checked,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *WorkersResponse) Reset() {
+	*x = WorkersResponse{}
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[71]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *WorkersResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*WorkersResponse) ProtoMessage() {}
+
+func (x *WorkersResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[71]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use WorkersResponse.ProtoReflect.Descriptor instead.
+func (*WorkersResponse) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_kanban_v1_kanban_proto_rawDescGZIP(), []int{71}
+}
+
+func (x *WorkersResponse) GetWorkers() []*Worker {
+	if x != nil {
+		return x.Workers
+	}
+	return nil
+}
+
+func (x *WorkersResponse) GetChecked() *timestamppb.Timestamp {
+	if x != nil {
+		return x.Checked
+	}
+	return nil
+}
+
+// Whether an attempt's worker is alive.
+type InspectResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Attempt ID.
+	Run int64 `protobuf:"varint,1,opt,name=run,proto3" json:"run,omitempty"`
+	// Task ID.
+	Task string `protobuf:"bytes,2,opt,name=task,proto3" json:"task,omitempty"`
+	// True when this server's dispatcher still drives the worker.
+	Alive bool `protobuf:"varint,3,opt,name=alive,proto3" json:"alive,omitempty"`
+	// Why the worker is not alive.
+	Reason string `protobuf:"bytes,4,opt,name=reason,proto3" json:"reason,omitempty"`
+	// Worker session ID.
+	Session string `protobuf:"bytes,5,opt,name=session,proto3" json:"session,omitempty"`
+	// Profile of the worker.
+	Profile string `protobuf:"bytes,6,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Completed goal turns.
+	Turns int32 `protobuf:"varint,7,opt,name=turns,proto3" json:"turns,omitempty"`
+	// Times the session was resumed.
+	Resumes int32 `protobuf:"varint,8,opt,name=resumes,proto3" json:"resumes,omitempty"`
+	// How long the attempt has run, in seconds.
+	RuntimeSeconds int64 `protobuf:"varint,9,opt,name=runtime_seconds,json=runtimeSeconds,proto3" json:"runtime_seconds,omitempty"`
+	// Longest the attempt may run, in seconds; 0 has no limit.
+	MaxRuntimeSeconds int64 `protobuf:"varint,10,opt,name=max_runtime_seconds,json=maxRuntimeSeconds,proto3" json:"max_runtime_seconds,omitempty"`
+	// Latest heartbeat.
+	Heartbeat *timestamppb.Timestamp `protobuf:"bytes,11,opt,name=heartbeat,proto3" json:"heartbeat,omitempty"`
+	// Seconds since the latest heartbeat.
+	HeartbeatAgeSeconds int64 `protobuf:"varint,12,opt,name=heartbeat_age_seconds,json=heartbeatAgeSeconds,proto3" json:"heartbeat_age_seconds,omitempty"`
+	unknownFields       protoimpl.UnknownFields
+	sizeCache           protoimpl.SizeCache
+}
+
+func (x *InspectResponse) Reset() {
+	*x = InspectResponse{}
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[72]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *InspectResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*InspectResponse) ProtoMessage() {}
+
+func (x *InspectResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[72]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use InspectResponse.ProtoReflect.Descriptor instead.
+func (*InspectResponse) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_kanban_v1_kanban_proto_rawDescGZIP(), []int{72}
+}
+
+func (x *InspectResponse) GetRun() int64 {
+	if x != nil {
+		return x.Run
+	}
+	return 0
+}
+
+func (x *InspectResponse) GetTask() string {
+	if x != nil {
+		return x.Task
+	}
+	return ""
+}
+
+func (x *InspectResponse) GetAlive() bool {
+	if x != nil {
+		return x.Alive
+	}
+	return false
+}
+
+func (x *InspectResponse) GetReason() string {
+	if x != nil {
+		return x.Reason
+	}
+	return ""
+}
+
+func (x *InspectResponse) GetSession() string {
+	if x != nil {
+		return x.Session
+	}
+	return ""
+}
+
+func (x *InspectResponse) GetProfile() string {
+	if x != nil {
+		return x.Profile
+	}
+	return ""
+}
+
+func (x *InspectResponse) GetTurns() int32 {
+	if x != nil {
+		return x.Turns
+	}
+	return 0
+}
+
+func (x *InspectResponse) GetResumes() int32 {
+	if x != nil {
+		return x.Resumes
+	}
+	return 0
+}
+
+func (x *InspectResponse) GetRuntimeSeconds() int64 {
+	if x != nil {
+		return x.RuntimeSeconds
+	}
+	return 0
+}
+
+func (x *InspectResponse) GetMaxRuntimeSeconds() int64 {
+	if x != nil {
+		return x.MaxRuntimeSeconds
+	}
+	return 0
+}
+
+func (x *InspectResponse) GetHeartbeat() *timestamppb.Timestamp {
+	if x != nil {
+		return x.Heartbeat
+	}
+	return nil
+}
+
+func (x *InspectResponse) GetHeartbeatAgeSeconds() int64 {
+	if x != nil {
+		return x.HeartbeatAgeSeconds
+	}
+	return 0
+}
+
+// Stops an attempt.
+type TerminateRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile. Defaults to the active profile when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Board slug. Empty uses the active board.
+	Board string `protobuf:"bytes,2,opt,name=board,proto3" json:"board,omitempty"`
+	// Attempt ID.
+	Run int64 `protobuf:"varint,3,opt,name=run,proto3" json:"run,omitempty"`
+	// Why it is stopped, recorded on the attempt.
+	Reason string `protobuf:"bytes,4,opt,name=reason,proto3" json:"reason,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,5,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *TerminateRequest) Reset() {
+	*x = TerminateRequest{}
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[73]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *TerminateRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*TerminateRequest) ProtoMessage() {}
+
+func (x *TerminateRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[73]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use TerminateRequest.ProtoReflect.Descriptor instead.
+func (*TerminateRequest) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_kanban_v1_kanban_proto_rawDescGZIP(), []int{73}
+}
+
+func (x *TerminateRequest) GetProfile() string {
+	if x != nil {
+		return x.Profile
+	}
+	return ""
+}
+
+func (x *TerminateRequest) GetBoard() string {
+	if x != nil {
+		return x.Board
+	}
+	return ""
+}
+
+func (x *TerminateRequest) GetRun() int64 {
+	if x != nil {
+		return x.Run
+	}
+	return 0
+}
+
+func (x *TerminateRequest) GetReason() string {
+	if x != nil {
+		return x.Reason
+	}
+	return ""
+}
+
+func (x *TerminateRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+// A stopped attempt.
+type TerminateResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Attempt ID.
+	Run int64 `protobuf:"varint,1,opt,name=run,proto3" json:"run,omitempty"`
+	// Task ID.
+	Task string `protobuf:"bytes,2,opt,name=task,proto3" json:"task,omitempty"`
+	// Human-readable summary.
+	Message       string `protobuf:"bytes,3,opt,name=message,proto3" json:"message,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *TerminateResponse) Reset() {
+	*x = TerminateResponse{}
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[74]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *TerminateResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*TerminateResponse) ProtoMessage() {}
+
+func (x *TerminateResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[74]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use TerminateResponse.ProtoReflect.Descriptor instead.
+func (*TerminateResponse) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_kanban_v1_kanban_proto_rawDescGZIP(), []int{74}
+}
+
+func (x *TerminateResponse) GetRun() int64 {
+	if x != nil {
+		return x.Run
+	}
+	return 0
+}
+
+func (x *TerminateResponse) GetTask() string {
+	if x != nil {
+		return x.Task
+	}
+	return ""
+}
+
+func (x *TerminateResponse) GetMessage() string {
+	if x != nil {
+		return x.Message
+	}
+	return ""
+}
+
+// Asks for board counts.
+type StatsRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile. Defaults to the active profile when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Board slug. Empty uses the active board.
+	Board         string `protobuf:"bytes,2,opt,name=board,proto3" json:"board,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *StatsRequest) Reset() {
+	*x = StatsRequest{}
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[75]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *StatsRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*StatsRequest) ProtoMessage() {}
+
+func (x *StatsRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[75]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use StatsRequest.ProtoReflect.Descriptor instead.
+func (*StatsRequest) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_kanban_v1_kanban_proto_rawDescGZIP(), []int{75}
+}
+
+func (x *StatsRequest) GetProfile() string {
+	if x != nil {
+		return x.Profile
+	}
+	return ""
+}
+
+func (x *StatsRequest) GetBoard() string {
+	if x != nil {
+		return x.Board
+	}
+	return ""
+}
+
+// Task counts by status.
+type Counts struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Count per status.
+	Counts        map[string]int32 `protobuf:"bytes,1,rep,name=counts,proto3" json:"counts,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"varint,2,opt,name=value"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Counts) Reset() {
+	*x = Counts{}
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[76]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Counts) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Counts) ProtoMessage() {}
+
+func (x *Counts) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[76]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Counts.ProtoReflect.Descriptor instead.
+func (*Counts) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_kanban_v1_kanban_proto_rawDescGZIP(), []int{76}
+}
+
+func (x *Counts) GetCounts() map[string]int32 {
+	if x != nil {
+		return x.Counts
+	}
+	return nil
+}
+
+// Board counts.
+type StatsResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Tasks by status, excluding archived tasks.
+	ByStatus map[string]int32 `protobuf:"bytes,1,rep,name=by_status,json=byStatus,proto3" json:"by_status,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"varint,2,opt,name=value"`
+	// Tasks by assignee and status, excluding archived and unassigned tasks.
+	ByAssignee map[string]*Counts `protobuf:"bytes,2,rep,name=by_assignee,json=byAssignee,proto3" json:"by_assignee,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	// Age of the oldest ready task in seconds; 0 without one.
+	OldestReadySeconds int64 `protobuf:"varint,3,opt,name=oldest_ready_seconds,json=oldestReadySeconds,proto3" json:"oldest_ready_seconds,omitempty"`
+	// When the counts were read.
+	At            *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=at,proto3" json:"at,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *StatsResponse) Reset() {
+	*x = StatsResponse{}
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[77]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *StatsResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*StatsResponse) ProtoMessage() {}
+
+func (x *StatsResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[77]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use StatsResponse.ProtoReflect.Descriptor instead.
+func (*StatsResponse) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_kanban_v1_kanban_proto_rawDescGZIP(), []int{77}
+}
+
+func (x *StatsResponse) GetByStatus() map[string]int32 {
+	if x != nil {
+		return x.ByStatus
+	}
+	return nil
+}
+
+func (x *StatsResponse) GetByAssignee() map[string]*Counts {
+	if x != nil {
+		return x.ByAssignee
+	}
+	return nil
+}
+
+func (x *StatsResponse) GetOldestReadySeconds() int64 {
+	if x != nil {
+		return x.OldestReadySeconds
+	}
+	return 0
+}
+
+func (x *StatsResponse) GetAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.At
+	}
+	return nil
+}
+
+// Asks for the board's assignees.
+type AssigneesRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile. Defaults to the active profile when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Board slug. Empty uses the active board.
+	Board         string `protobuf:"bytes,2,opt,name=board,proto3" json:"board,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *AssigneesRequest) Reset() {
+	*x = AssigneesRequest{}
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[78]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AssigneesRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AssigneesRequest) ProtoMessage() {}
+
+func (x *AssigneesRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[78]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AssigneesRequest.ProtoReflect.Descriptor instead.
+func (*AssigneesRequest) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_kanban_v1_kanban_proto_rawDescGZIP(), []int{78}
+}
+
+func (x *AssigneesRequest) GetProfile() string {
+	if x != nil {
+		return x.Profile
+	}
+	return ""
+}
+
+func (x *AssigneesRequest) GetBoard() string {
+	if x != nil {
+		return x.Board
+	}
+	return ""
+}
+
+// A profile that can take tasks, or an assignee the board names.
+type Assignee struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Profile name.
+	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	// True when the profile exists on this computer.
+	OnDisk bool `protobuf:"varint,2,opt,name=on_disk,json=onDisk,proto3" json:"on_disk,omitempty"`
+	// Its tasks by status, excluding archived tasks.
+	Counts        map[string]int32 `protobuf:"bytes,3,rep,name=counts,proto3" json:"counts,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"varint,2,opt,name=value"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Assignee) Reset() {
+	*x = Assignee{}
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[79]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Assignee) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Assignee) ProtoMessage() {}
+
+func (x *Assignee) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[79]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Assignee.ProtoReflect.Descriptor instead.
+func (*Assignee) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_kanban_v1_kanban_proto_rawDescGZIP(), []int{79}
+}
+
+func (x *Assignee) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *Assignee) GetOnDisk() bool {
+	if x != nil {
+		return x.OnDisk
+	}
+	return false
+}
+
+func (x *Assignee) GetCounts() map[string]int32 {
+	if x != nil {
+		return x.Counts
+	}
+	return nil
+}
+
+// The board's assignees.
+type AssigneesResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Assignees by name.
+	Assignees     []*Assignee `protobuf:"bytes,1,rep,name=assignees,proto3" json:"assignees,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *AssigneesResponse) Reset() {
+	*x = AssigneesResponse{}
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[80]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AssigneesResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AssigneesResponse) ProtoMessage() {}
+
+func (x *AssigneesResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[80]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AssigneesResponse.ProtoReflect.Descriptor instead.
+func (*AssigneesResponse) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_kanban_v1_kanban_proto_rawDescGZIP(), []int{80}
+}
+
+func (x *AssigneesResponse) GetAssignees() []*Assignee {
+	if x != nil {
+		return x.Assignees
+	}
+	return nil
+}
+
+// Asks for board diagnostics.
+type DiagnosticsRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile. Defaults to the active profile when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Board slug. Empty uses the active board.
+	Board string `protobuf:"bytes,2,opt,name=board,proto3" json:"board,omitempty"`
+	// Lowest severity listed: "warning", "error", or "critical". Empty lists all.
+	Severity string `protobuf:"bytes,3,opt,name=severity,proto3" json:"severity,omitempty"`
+	// Only this task.
+	Task          string `protobuf:"bytes,4,opt,name=task,proto3" json:"task,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DiagnosticsRequest) Reset() {
+	*x = DiagnosticsRequest{}
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[81]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DiagnosticsRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DiagnosticsRequest) ProtoMessage() {}
+
+func (x *DiagnosticsRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[81]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DiagnosticsRequest.ProtoReflect.Descriptor instead.
+func (*DiagnosticsRequest) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_kanban_v1_kanban_proto_rawDescGZIP(), []int{81}
+}
+
+func (x *DiagnosticsRequest) GetProfile() string {
+	if x != nil {
+		return x.Profile
+	}
+	return ""
+}
+
+func (x *DiagnosticsRequest) GetBoard() string {
+	if x != nil {
+		return x.Board
+	}
+	return ""
+}
+
+func (x *DiagnosticsRequest) GetSeverity() string {
+	if x != nil {
+		return x.Severity
+	}
+	return ""
+}
+
+func (x *DiagnosticsRequest) GetTask() string {
+	if x != nil {
+		return x.Task
+	}
+	return ""
+}
+
+// The diagnostics of one task.
+type TaskDiagnostics struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Task ID.
+	Task string `protobuf:"bytes,1,opt,name=task,proto3" json:"task,omitempty"`
+	// Task title.
+	Title string `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
+	// Task status.
+	Status string `protobuf:"bytes,3,opt,name=status,proto3" json:"status,omitempty"`
+	// Task assignee.
+	Assignee string `protobuf:"bytes,4,opt,name=assignee,proto3" json:"assignee,omitempty"`
+	// Its diagnostics, most urgent first.
+	Warnings      []*Warning `protobuf:"bytes,5,rep,name=warnings,proto3" json:"warnings,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *TaskDiagnostics) Reset() {
+	*x = TaskDiagnostics{}
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[82]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *TaskDiagnostics) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*TaskDiagnostics) ProtoMessage() {}
+
+func (x *TaskDiagnostics) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[82]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use TaskDiagnostics.ProtoReflect.Descriptor instead.
+func (*TaskDiagnostics) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_kanban_v1_kanban_proto_rawDescGZIP(), []int{82}
+}
+
+func (x *TaskDiagnostics) GetTask() string {
+	if x != nil {
+		return x.Task
+	}
+	return ""
+}
+
+func (x *TaskDiagnostics) GetTitle() string {
+	if x != nil {
+		return x.Title
+	}
+	return ""
+}
+
+func (x *TaskDiagnostics) GetStatus() string {
+	if x != nil {
+		return x.Status
+	}
+	return ""
+}
+
+func (x *TaskDiagnostics) GetAssignee() string {
+	if x != nil {
+		return x.Assignee
+	}
+	return ""
+}
+
+func (x *TaskDiagnostics) GetWarnings() []*Warning {
+	if x != nil {
+		return x.Warnings
+	}
+	return nil
+}
+
+// Board diagnostics.
+type DiagnosticsResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Tasks with diagnostics, most urgent first. A requested task is listed even without diagnostics when no severity is set.
+	Tasks []*TaskDiagnostics `protobuf:"bytes,1,rep,name=tasks,proto3" json:"tasks,omitempty"`
+	// Profiles allowed to take tasks, as written in the setting, or "any".
+	Allowed string `protobuf:"bytes,2,opt,name=allowed,proto3" json:"allowed,omitempty"`
+	// Number of diagnostics listed.
+	Count         int32 `protobuf:"varint,3,opt,name=count,proto3" json:"count,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DiagnosticsResponse) Reset() {
+	*x = DiagnosticsResponse{}
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[83]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DiagnosticsResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DiagnosticsResponse) ProtoMessage() {}
+
+func (x *DiagnosticsResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[83]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DiagnosticsResponse.ProtoReflect.Descriptor instead.
+func (*DiagnosticsResponse) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_kanban_v1_kanban_proto_rawDescGZIP(), []int{83}
+}
+
+func (x *DiagnosticsResponse) GetTasks() []*TaskDiagnostics {
+	if x != nil {
+		return x.Tasks
+	}
+	return nil
+}
+
+func (x *DiagnosticsResponse) GetAllowed() string {
+	if x != nil {
+		return x.Allowed
+	}
+	return ""
+}
+
+func (x *DiagnosticsResponse) GetCount() int32 {
+	if x != nil {
+		return x.Count
+	}
+	return 0
+}
+
+// Asks for the workflow.
+type WorkflowRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile. Defaults to the active profile when empty.
+	Profile       string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *WorkflowRequest) Reset() {
+	*x = WorkflowRequest{}
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[84]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *WorkflowRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*WorkflowRequest) ProtoMessage() {}
+
+func (x *WorkflowRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[84]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use WorkflowRequest.ProtoReflect.Descriptor instead.
+func (*WorkflowRequest) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_kanban_v1_kanban_proto_rawDescGZIP(), []int{84}
+}
+
+func (x *WorkflowRequest) GetProfile() string {
+	if x != nil {
+		return x.Profile
+	}
+	return ""
+}
+
+// The board workflow.
+type WorkflowResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Columns in display order.
+	Columns []*Column `protobuf:"bytes,1,rep,name=columns,proto3" json:"columns,omitempty"`
+	// Every manual move.
+	Moves         []*Move `protobuf:"bytes,2,rep,name=moves,proto3" json:"moves,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *WorkflowResponse) Reset() {
+	*x = WorkflowResponse{}
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[85]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *WorkflowResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*WorkflowResponse) ProtoMessage() {}
+
+func (x *WorkflowResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[85]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use WorkflowResponse.ProtoReflect.Descriptor instead.
+func (*WorkflowResponse) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_kanban_v1_kanban_proto_rawDescGZIP(), []int{85}
+}
+
+func (x *WorkflowResponse) GetColumns() []*Column {
+	if x != nil {
+		return x.Columns
+	}
+	return nil
+}
+
+func (x *WorkflowResponse) GetMoves() []*Move {
+	if x != nil {
+		return x.Moves
+	}
+	return nil
+}
+
+// Reads, and changes when a field is set, how the board plans work.
+type OrchestrationRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile. Defaults to the active profile when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Planner profile that splits tasks. Empty clears it.
+	Planner *string `protobuf:"bytes,2,opt,name=planner,proto3,oneof" json:"planner,omitempty"`
+	// Profile that takes unassigned tasks. Empty clears it.
+	DefaultAssignee *string `protobuf:"bytes,3,opt,name=default_assignee,json=defaultAssignee,proto3,oneof" json:"default_assignee,omitempty"`
+	// Splits rough tasks automatically.
+	AutoDecompose *bool `protobuf:"varint,4,opt,name=auto_decompose,json=autoDecompose,proto3,oneof" json:"auto_decompose,omitempty"`
+	// Promotes finished children automatically.
+	AutoPromote   *bool `protobuf:"varint,5,opt,name=auto_promote,json=autoPromote,proto3,oneof" json:"auto_promote,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *OrchestrationRequest) Reset() {
+	*x = OrchestrationRequest{}
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[86]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *OrchestrationRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*OrchestrationRequest) ProtoMessage() {}
+
+func (x *OrchestrationRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[86]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use OrchestrationRequest.ProtoReflect.Descriptor instead.
+func (*OrchestrationRequest) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_kanban_v1_kanban_proto_rawDescGZIP(), []int{86}
+}
+
+func (x *OrchestrationRequest) GetProfile() string {
+	if x != nil {
+		return x.Profile
+	}
+	return ""
+}
+
+func (x *OrchestrationRequest) GetPlanner() string {
+	if x != nil && x.Planner != nil {
+		return *x.Planner
+	}
+	return ""
+}
+
+func (x *OrchestrationRequest) GetDefaultAssignee() string {
+	if x != nil && x.DefaultAssignee != nil {
+		return *x.DefaultAssignee
+	}
+	return ""
+}
+
+func (x *OrchestrationRequest) GetAutoDecompose() bool {
+	if x != nil && x.AutoDecompose != nil {
+		return *x.AutoDecompose
+	}
+	return false
+}
+
+func (x *OrchestrationRequest) GetAutoPromote() bool {
+	if x != nil && x.AutoPromote != nil {
+		return *x.AutoPromote
+	}
+	return false
+}
+
+// How the board plans work.
+type OrchestrationResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Planner profile as set, or empty.
+	Planner string `protobuf:"bytes,1,opt,name=planner,proto3" json:"planner,omitempty"`
+	// Default assignee as set, or empty.
+	DefaultAssignee string `protobuf:"bytes,2,opt,name=default_assignee,json=defaultAssignee,proto3" json:"default_assignee,omitempty"`
+	// Whether rough tasks are split automatically.
+	AutoDecompose bool `protobuf:"varint,3,opt,name=auto_decompose,json=autoDecompose,proto3" json:"auto_decompose,omitempty"`
+	// Whether finished children are promoted automatically.
+	AutoPromote bool `protobuf:"varint,4,opt,name=auto_promote,json=autoPromote,proto3" json:"auto_promote,omitempty"`
+	// Planner profile in effect: the setting when the profile exists, else the active profile.
+	ResolvedPlanner string `protobuf:"bytes,5,opt,name=resolved_planner,json=resolvedPlanner,proto3" json:"resolved_planner,omitempty"`
+	// Default assignee in effect: the setting when the profile exists, else the active profile.
+	ResolvedDefaultAssignee string `protobuf:"bytes,6,opt,name=resolved_default_assignee,json=resolvedDefaultAssignee,proto3" json:"resolved_default_assignee,omitempty"`
+	// Profile the request acted as.
+	ActiveProfile string `protobuf:"bytes,7,opt,name=active_profile,json=activeProfile,proto3" json:"active_profile,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *OrchestrationResponse) Reset() {
+	*x = OrchestrationResponse{}
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[87]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *OrchestrationResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*OrchestrationResponse) ProtoMessage() {}
+
+func (x *OrchestrationResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[87]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use OrchestrationResponse.ProtoReflect.Descriptor instead.
+func (*OrchestrationResponse) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_kanban_v1_kanban_proto_rawDescGZIP(), []int{87}
+}
+
+func (x *OrchestrationResponse) GetPlanner() string {
+	if x != nil {
+		return x.Planner
+	}
+	return ""
+}
+
+func (x *OrchestrationResponse) GetDefaultAssignee() string {
+	if x != nil {
+		return x.DefaultAssignee
+	}
+	return ""
+}
+
+func (x *OrchestrationResponse) GetAutoDecompose() bool {
+	if x != nil {
+		return x.AutoDecompose
+	}
+	return false
+}
+
+func (x *OrchestrationResponse) GetAutoPromote() bool {
+	if x != nil {
+		return x.AutoPromote
+	}
+	return false
+}
+
+func (x *OrchestrationResponse) GetResolvedPlanner() string {
+	if x != nil {
+		return x.ResolvedPlanner
+	}
+	return ""
+}
+
+func (x *OrchestrationResponse) GetResolvedDefaultAssignee() string {
+	if x != nil {
+		return x.ResolvedDefaultAssignee
+	}
+	return ""
+}
+
+func (x *OrchestrationResponse) GetActiveProfile() string {
+	if x != nil {
+		return x.ActiveProfile
+	}
+	return ""
+}
+
+// A chat or session that follows a task.
+type Subscription struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Task ID.
+	Task string `protobuf:"bytes,1,opt,name=task,proto3" json:"task,omitempty"`
+	// Chat app name, or "session".
+	App string `protobuf:"bytes,2,opt,name=app,proto3" json:"app,omitempty"`
+	// Chat ID or session ID.
+	Chat string `protobuf:"bytes,3,opt,name=chat,proto3" json:"chat,omitempty"`
+	// Thread ID, or empty.
+	Thread string `protobuf:"bytes,4,opt,name=thread,proto3" json:"thread,omitempty"`
+	// Chat kind: dm, group, channel, or thread.
+	Kind string `protobuf:"bytes,5,opt,name=kind,proto3" json:"kind,omitempty"`
+	// Subscriber user ID.
+	User string `protobuf:"bytes,6,opt,name=user,proto3" json:"user,omitempty"`
+	// Server or workspace scope of the chat.
+	Scope string `protobuf:"bytes,7,opt,name=scope,proto3" json:"scope,omitempty"`
+	// Profile that owns the chat app or session.
+	Owner string `protobuf:"bytes,8,opt,name=owner,proto3" json:"owner,omitempty"`
+	// Delivery mode: notify, notify+wake, or wake.
+	Mode string `protobuf:"bytes,9,opt,name=mode,proto3" json:"mode,omitempty"`
+	// When it was created.
+	Created *timestamppb.Timestamp `protobuf:"bytes,10,opt,name=created,proto3" json:"created,omitempty"`
+	// Latest event delivered.
+	Seen int64 `protobuf:"varint,11,opt,name=seen,proto3" json:"seen,omitempty"`
+	// Latest event pinged.
+	Pinged int64 `protobuf:"varint,12,opt,name=pinged,proto3" json:"pinged,omitempty"`
+	// Consecutive delivery failures.
+	Failures      int32 `protobuf:"varint,13,opt,name=failures,proto3" json:"failures,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Subscription) Reset() {
+	*x = Subscription{}
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[88]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Subscription) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Subscription) ProtoMessage() {}
+
+func (x *Subscription) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[88]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Subscription.ProtoReflect.Descriptor instead.
+func (*Subscription) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_kanban_v1_kanban_proto_rawDescGZIP(), []int{88}
+}
+
+func (x *Subscription) GetTask() string {
+	if x != nil {
+		return x.Task
+	}
+	return ""
+}
+
+func (x *Subscription) GetApp() string {
+	if x != nil {
+		return x.App
+	}
+	return ""
+}
+
+func (x *Subscription) GetChat() string {
+	if x != nil {
+		return x.Chat
+	}
+	return ""
+}
+
+func (x *Subscription) GetThread() string {
+	if x != nil {
+		return x.Thread
+	}
+	return ""
+}
+
+func (x *Subscription) GetKind() string {
+	if x != nil {
+		return x.Kind
+	}
+	return ""
+}
+
+func (x *Subscription) GetUser() string {
+	if x != nil {
+		return x.User
+	}
+	return ""
+}
+
+func (x *Subscription) GetScope() string {
+	if x != nil {
+		return x.Scope
+	}
+	return ""
+}
+
+func (x *Subscription) GetOwner() string {
+	if x != nil {
+		return x.Owner
+	}
+	return ""
+}
+
+func (x *Subscription) GetMode() string {
+	if x != nil {
+		return x.Mode
+	}
+	return ""
+}
+
+func (x *Subscription) GetCreated() *timestamppb.Timestamp {
+	if x != nil {
+		return x.Created
+	}
+	return nil
+}
+
+func (x *Subscription) GetSeen() int64 {
+	if x != nil {
+		return x.Seen
+	}
+	return 0
+}
+
+func (x *Subscription) GetPinged() int64 {
+	if x != nil {
+		return x.Pinged
+	}
+	return 0
+}
+
+func (x *Subscription) GetFailures() int32 {
+	if x != nil {
+		return x.Failures
+	}
+	return 0
+}
+
+// Subscribes a chat or session to a task.
+type SubscribeRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile. Defaults to the active profile when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Board slug. Empty uses the active board.
+	Board string `protobuf:"bytes,2,opt,name=board,proto3" json:"board,omitempty"`
+	// Task ID.
+	Id string `protobuf:"bytes,3,opt,name=id,proto3" json:"id,omitempty"`
+	// Delivery mode: notify, notify+wake, or wake. Empty uses notify.
+	Mode string `protobuf:"bytes,4,opt,name=mode,proto3" json:"mode,omitempty"`
+	// Chat app name, with chat.
+	App string `protobuf:"bytes,5,opt,name=app,proto3" json:"app,omitempty"`
+	// Chat ID, with app.
+	Chat string `protobuf:"bytes,6,opt,name=chat,proto3" json:"chat,omitempty"`
+	// Thread ID.
+	Thread string `protobuf:"bytes,7,opt,name=thread,proto3" json:"thread,omitempty"`
+	// Chat kind: dm, group, channel, or thread.
+	Kind string `protobuf:"bytes,8,opt,name=kind,proto3" json:"kind,omitempty"`
+	// Subscriber user ID.
+	User string `protobuf:"bytes,9,opt,name=user,proto3" json:"user,omitempty"`
+	// Server or workspace scope of the chat.
+	Scope string `protobuf:"bytes,10,opt,name=scope,proto3" json:"scope,omitempty"`
+	// Session ID to subscribe instead of a chat.
+	Session string `protobuf:"bytes,11,opt,name=session,proto3" json:"session,omitempty"`
+	// Profile that owns the chat app or session. Empty uses the profile.
+	Owner         string `protobuf:"bytes,12,opt,name=owner,proto3" json:"owner,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SubscribeRequest) Reset() {
+	*x = SubscribeRequest{}
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[89]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SubscribeRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SubscribeRequest) ProtoMessage() {}
+
+func (x *SubscribeRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[89]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SubscribeRequest.ProtoReflect.Descriptor instead.
+func (*SubscribeRequest) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_kanban_v1_kanban_proto_rawDescGZIP(), []int{89}
+}
+
+func (x *SubscribeRequest) GetProfile() string {
+	if x != nil {
+		return x.Profile
+	}
+	return ""
+}
+
+func (x *SubscribeRequest) GetBoard() string {
+	if x != nil {
+		return x.Board
+	}
+	return ""
+}
+
+func (x *SubscribeRequest) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *SubscribeRequest) GetMode() string {
+	if x != nil {
+		return x.Mode
+	}
+	return ""
+}
+
+func (x *SubscribeRequest) GetApp() string {
+	if x != nil {
+		return x.App
+	}
+	return ""
+}
+
+func (x *SubscribeRequest) GetChat() string {
+	if x != nil {
+		return x.Chat
+	}
+	return ""
+}
+
+func (x *SubscribeRequest) GetThread() string {
+	if x != nil {
+		return x.Thread
+	}
+	return ""
+}
+
+func (x *SubscribeRequest) GetKind() string {
+	if x != nil {
+		return x.Kind
+	}
+	return ""
+}
+
+func (x *SubscribeRequest) GetUser() string {
+	if x != nil {
+		return x.User
+	}
+	return ""
+}
+
+func (x *SubscribeRequest) GetScope() string {
+	if x != nil {
+		return x.Scope
+	}
+	return ""
+}
+
+func (x *SubscribeRequest) GetSession() string {
+	if x != nil {
+		return x.Session
+	}
+	return ""
+}
+
+func (x *SubscribeRequest) GetOwner() string {
+	if x != nil {
+		return x.Owner
+	}
+	return ""
+}
+
+// Asks for subscriptions.
+type SubscriptionsRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile. Defaults to the active profile when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Board slug. Empty uses the active board.
+	Board string `protobuf:"bytes,2,opt,name=board,proto3" json:"board,omitempty"`
+	// Task ID. Empty lists the whole board.
+	Id            string `protobuf:"bytes,3,opt,name=id,proto3" json:"id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SubscriptionsRequest) Reset() {
+	*x = SubscriptionsRequest{}
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[90]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SubscriptionsRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SubscriptionsRequest) ProtoMessage() {}
+
+func (x *SubscriptionsRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[90]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SubscriptionsRequest.ProtoReflect.Descriptor instead.
+func (*SubscriptionsRequest) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_kanban_v1_kanban_proto_rawDescGZIP(), []int{90}
+}
+
+func (x *SubscriptionsRequest) GetProfile() string {
+	if x != nil {
+		return x.Profile
+	}
+	return ""
+}
+
+func (x *SubscriptionsRequest) GetBoard() string {
+	if x != nil {
+		return x.Board
+	}
+	return ""
+}
+
+func (x *SubscriptionsRequest) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+// Subscriptions, and the outcome of a change to them.
+type SubscriptionsResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Subscriptions of the task, or of the board.
+	Subscriptions []*Subscription `protobuf:"bytes,1,rep,name=subscriptions,proto3" json:"subscriptions,omitempty"`
+	// Human-readable summary of the applied change.
+	Message       string `protobuf:"bytes,2,opt,name=message,proto3" json:"message,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SubscriptionsResponse) Reset() {
+	*x = SubscriptionsResponse{}
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[91]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SubscriptionsResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SubscriptionsResponse) ProtoMessage() {}
+
+func (x *SubscriptionsResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[91]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SubscriptionsResponse.ProtoReflect.Descriptor instead.
+func (*SubscriptionsResponse) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_kanban_v1_kanban_proto_rawDescGZIP(), []int{91}
+}
+
+func (x *SubscriptionsResponse) GetSubscriptions() []*Subscription {
+	if x != nil {
+		return x.Subscriptions
+	}
+	return nil
+}
+
+func (x *SubscriptionsResponse) GetMessage() string {
+	if x != nil {
+		return x.Message
+	}
+	return ""
+}
+
+// Unsubscribes a chat or session from a task.
+type UnsubscribeRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile. Defaults to the active profile when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Board slug. Empty uses the active board.
+	Board string `protobuf:"bytes,2,opt,name=board,proto3" json:"board,omitempty"`
+	// Task ID.
+	Id string `protobuf:"bytes,3,opt,name=id,proto3" json:"id,omitempty"`
+	// Chat app name, with chat.
+	App string `protobuf:"bytes,4,opt,name=app,proto3" json:"app,omitempty"`
+	// Chat ID, with app.
+	Chat string `protobuf:"bytes,5,opt,name=chat,proto3" json:"chat,omitempty"`
+	// Thread ID.
+	Thread string `protobuf:"bytes,6,opt,name=thread,proto3" json:"thread,omitempty"`
+	// Session ID instead of a chat.
+	Session string `protobuf:"bytes,7,opt,name=session,proto3" json:"session,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,8,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *UnsubscribeRequest) Reset() {
+	*x = UnsubscribeRequest{}
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[92]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *UnsubscribeRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*UnsubscribeRequest) ProtoMessage() {}
+
+func (x *UnsubscribeRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[92]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use UnsubscribeRequest.ProtoReflect.Descriptor instead.
+func (*UnsubscribeRequest) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_kanban_v1_kanban_proto_rawDescGZIP(), []int{92}
+}
+
+func (x *UnsubscribeRequest) GetProfile() string {
+	if x != nil {
+		return x.Profile
+	}
+	return ""
+}
+
+func (x *UnsubscribeRequest) GetBoard() string {
+	if x != nil {
+		return x.Board
+	}
+	return ""
+}
+
+func (x *UnsubscribeRequest) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *UnsubscribeRequest) GetApp() string {
+	if x != nil {
+		return x.App
+	}
+	return ""
+}
+
+func (x *UnsubscribeRequest) GetChat() string {
+	if x != nil {
+		return x.Chat
+	}
+	return ""
+}
+
+func (x *UnsubscribeRequest) GetThread() string {
+	if x != nil {
+		return x.Thread
+	}
+	return ""
+}
+
+func (x *UnsubscribeRequest) GetSession() string {
+	if x != nil {
+		return x.Session
+	}
+	return ""
+}
+
+func (x *UnsubscribeRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+// Asks for the home channels.
+type HomeChannelsRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile. Defaults to the active profile when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Board slug. Empty uses the active board.
+	Board string `protobuf:"bytes,2,opt,name=board,proto3" json:"board,omitempty"`
+	// Task ID whose subscriptions mark the channels it notifies. Empty marks none.
+	Id            string `protobuf:"bytes,3,opt,name=id,proto3" json:"id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *HomeChannelsRequest) Reset() {
+	*x = HomeChannelsRequest{}
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[93]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *HomeChannelsRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*HomeChannelsRequest) ProtoMessage() {}
+
+func (x *HomeChannelsRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[93]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use HomeChannelsRequest.ProtoReflect.Descriptor instead.
+func (*HomeChannelsRequest) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_kanban_v1_kanban_proto_rawDescGZIP(), []int{93}
+}
+
+func (x *HomeChannelsRequest) GetProfile() string {
+	if x != nil {
+		return x.Profile
+	}
+	return ""
+}
+
+func (x *HomeChannelsRequest) GetBoard() string {
+	if x != nil {
+		return x.Board
+	}
+	return ""
+}
+
+func (x *HomeChannelsRequest) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+// The home channel of a chat app.
+type HomeChannel struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Chat app name.
+	App string `protobuf:"bytes,1,opt,name=app,proto3" json:"app,omitempty"`
+	// Chat app title.
+	AppTitle string `protobuf:"bytes,2,opt,name=app_title,json=appTitle,proto3" json:"app_title,omitempty"`
+	// Chat ID.
+	Chat string `protobuf:"bytes,3,opt,name=chat,proto3" json:"chat,omitempty"`
+	// Thread ID, or empty.
+	Thread string `protobuf:"bytes,4,opt,name=thread,proto3" json:"thread,omitempty"`
+	// Chat title, or "Home".
+	Name string `protobuf:"bytes,5,opt,name=name,proto3" json:"name,omitempty"`
+	// Delivery address as app:chat or app:chat:thread.
+	Target string `protobuf:"bytes,6,opt,name=target,proto3" json:"target,omitempty"`
+	// True when the task notifies this channel.
+	Subscribed    bool `protobuf:"varint,7,opt,name=subscribed,proto3" json:"subscribed,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *HomeChannel) Reset() {
+	*x = HomeChannel{}
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[94]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *HomeChannel) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*HomeChannel) ProtoMessage() {}
+
+func (x *HomeChannel) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[94]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use HomeChannel.ProtoReflect.Descriptor instead.
+func (*HomeChannel) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_kanban_v1_kanban_proto_rawDescGZIP(), []int{94}
+}
+
+func (x *HomeChannel) GetApp() string {
+	if x != nil {
+		return x.App
+	}
+	return ""
+}
+
+func (x *HomeChannel) GetAppTitle() string {
+	if x != nil {
+		return x.AppTitle
+	}
+	return ""
+}
+
+func (x *HomeChannel) GetChat() string {
+	if x != nil {
+		return x.Chat
+	}
+	return ""
+}
+
+func (x *HomeChannel) GetThread() string {
+	if x != nil {
+		return x.Thread
+	}
+	return ""
+}
+
+func (x *HomeChannel) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *HomeChannel) GetTarget() string {
+	if x != nil {
+		return x.Target
+	}
+	return ""
+}
+
+func (x *HomeChannel) GetSubscribed() bool {
+	if x != nil {
+		return x.Subscribed
+	}
+	return false
+}
+
+// The home channels.
+type HomeChannelsResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Home channels by app.
+	Channels []*HomeChannel `protobuf:"bytes,1,rep,name=channels,proto3" json:"channels,omitempty"`
+	// Human-readable summary of the applied change.
+	Message       string `protobuf:"bytes,2,opt,name=message,proto3" json:"message,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *HomeChannelsResponse) Reset() {
+	*x = HomeChannelsResponse{}
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[95]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *HomeChannelsResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*HomeChannelsResponse) ProtoMessage() {}
+
+func (x *HomeChannelsResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[95]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use HomeChannelsResponse.ProtoReflect.Descriptor instead.
+func (*HomeChannelsResponse) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_kanban_v1_kanban_proto_rawDescGZIP(), []int{95}
+}
+
+func (x *HomeChannelsResponse) GetChannels() []*HomeChannel {
+	if x != nil {
+		return x.Channels
+	}
+	return nil
+}
+
+func (x *HomeChannelsResponse) GetMessage() string {
+	if x != nil {
+		return x.Message
+	}
+	return ""
+}
+
+// Subscribes or unsubscribes a task to a chat app's home channel.
+type HomeSubscribeRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile. Defaults to the active profile when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Board slug. Empty uses the active board.
+	Board string `protobuf:"bytes,2,opt,name=board,proto3" json:"board,omitempty"`
+	// Task ID.
+	Id string `protobuf:"bytes,3,opt,name=id,proto3" json:"id,omitempty"`
+	// Chat app name.
+	App string `protobuf:"bytes,4,opt,name=app,proto3" json:"app,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,5,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *HomeSubscribeRequest) Reset() {
+	*x = HomeSubscribeRequest{}
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[96]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *HomeSubscribeRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*HomeSubscribeRequest) ProtoMessage() {}
+
+func (x *HomeSubscribeRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[96]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use HomeSubscribeRequest.ProtoReflect.Descriptor instead.
+func (*HomeSubscribeRequest) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_kanban_v1_kanban_proto_rawDescGZIP(), []int{96}
+}
+
+func (x *HomeSubscribeRequest) GetProfile() string {
+	if x != nil {
+		return x.Profile
+	}
+	return ""
+}
+
+func (x *HomeSubscribeRequest) GetBoard() string {
+	if x != nil {
+		return x.Board
+	}
+	return ""
+}
+
+func (x *HomeSubscribeRequest) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *HomeSubscribeRequest) GetApp() string {
+	if x != nil {
+		return x.App
+	}
+	return ""
+}
+
+func (x *HomeSubscribeRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+// Runs a dispatch pass.
+type DispatchRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile. Defaults to the active profile when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Board slug. Empty uses the active board.
+	Board string `protobuf:"bytes,2,opt,name=board,proto3" json:"board,omitempty"`
+	// Reports what would start without starting it.
+	DryRun bool `protobuf:"varint,3,opt,name=dry_run,json=dryRun,proto3" json:"dry_run,omitempty"`
+	// Most tasks started; 0 uses the settings.
+	Max int32 `protobuf:"varint,4,opt,name=max,proto3" json:"max,omitempty"`
+	// Consecutive failures that block a task in this pass; 0 uses the Failure limit setting.
+	FailureLimit int32 `protobuf:"varint,5,opt,name=failure_limit,json=failureLimit,proto3" json:"failure_limit,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,6,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DispatchRequest) Reset() {
+	*x = DispatchRequest{}
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[97]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DispatchRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DispatchRequest) ProtoMessage() {}
+
+func (x *DispatchRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[97]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DispatchRequest.ProtoReflect.Descriptor instead.
+func (*DispatchRequest) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_kanban_v1_kanban_proto_rawDescGZIP(), []int{97}
+}
+
+func (x *DispatchRequest) GetProfile() string {
+	if x != nil {
+		return x.Profile
+	}
+	return ""
+}
+
+func (x *DispatchRequest) GetBoard() string {
+	if x != nil {
+		return x.Board
+	}
+	return ""
+}
+
+func (x *DispatchRequest) GetDryRun() bool {
+	if x != nil {
+		return x.DryRun
+	}
+	return false
+}
+
+func (x *DispatchRequest) GetMax() int32 {
+	if x != nil {
+		return x.Max
+	}
+	return 0
+}
+
+func (x *DispatchRequest) GetFailureLimit() int32 {
+	if x != nil {
+		return x.FailureLimit
+	}
+	return 0
+}
+
+func (x *DispatchRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+// A task a dispatch pass started.
+type DispatchStart struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Task ID.
+	Task string `protobuf:"bytes,1,opt,name=task,proto3" json:"task,omitempty"`
+	// Profile that works it.
+	Assignee string `protobuf:"bytes,2,opt,name=assignee,proto3" json:"assignee,omitempty"`
+	// Workspace path.
+	Workspace     string `protobuf:"bytes,3,opt,name=workspace,proto3" json:"workspace,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DispatchStart) Reset() {
+	*x = DispatchStart{}
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[98]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DispatchStart) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DispatchStart) ProtoMessage() {}
+
+func (x *DispatchStart) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[98]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DispatchStart.ProtoReflect.Descriptor instead.
+func (*DispatchStart) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_kanban_v1_kanban_proto_rawDescGZIP(), []int{98}
+}
+
+func (x *DispatchStart) GetTask() string {
+	if x != nil {
+		return x.Task
+	}
+	return ""
+}
+
+func (x *DispatchStart) GetAssignee() string {
+	if x != nil {
+		return x.Assignee
+	}
+	return ""
+}
+
+func (x *DispatchStart) GetWorkspace() string {
+	if x != nil {
+		return x.Workspace
+	}
+	return ""
+}
+
+// A task deferred because its assignee reached the per-profile limit.
+type DispatchCapped struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Task ID.
+	Task string `protobuf:"bytes,1,opt,name=task,proto3" json:"task,omitempty"`
+	// Its assignee.
+	Assignee string `protobuf:"bytes,2,opt,name=assignee,proto3" json:"assignee,omitempty"`
+	// Tasks the assignee is running.
+	Running       int32 `protobuf:"varint,3,opt,name=running,proto3" json:"running,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DispatchCapped) Reset() {
+	*x = DispatchCapped{}
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[99]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DispatchCapped) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DispatchCapped) ProtoMessage() {}
+
+func (x *DispatchCapped) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[99]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DispatchCapped.ProtoReflect.Descriptor instead.
+func (*DispatchCapped) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_kanban_v1_kanban_proto_rawDescGZIP(), []int{99}
+}
+
+func (x *DispatchCapped) GetTask() string {
+	if x != nil {
+		return x.Task
+	}
+	return ""
+}
+
+func (x *DispatchCapped) GetAssignee() string {
+	if x != nil {
+		return x.Assignee
+	}
+	return ""
+}
+
+func (x *DispatchCapped) GetRunning() int32 {
+	if x != nil {
+		return x.Running
+	}
+	return 0
+}
+
+// A task held back by a respawn guard.
+type DispatchGuarded struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Task ID.
+	Task string `protobuf:"bytes,1,opt,name=task,proto3" json:"task,omitempty"`
+	// The guard: infrastructure_cooldown, rate_limit_cooldown, blocker_auth, recent_success, or active_pr.
+	Reason        string `protobuf:"bytes,2,opt,name=reason,proto3" json:"reason,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DispatchGuarded) Reset() {
+	*x = DispatchGuarded{}
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[100]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DispatchGuarded) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DispatchGuarded) ProtoMessage() {}
+
+func (x *DispatchGuarded) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[100]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DispatchGuarded.ProtoReflect.Descriptor instead.
+func (*DispatchGuarded) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_kanban_v1_kanban_proto_rawDescGZIP(), []int{100}
+}
+
+func (x *DispatchGuarded) GetTask() string {
+	if x != nil {
+		return x.Task
+	}
+	return ""
+}
+
+func (x *DispatchGuarded) GetReason() string {
+	if x != nil {
+		return x.Reason
+	}
+	return ""
+}
+
+// What a dispatch pass did.
+type DispatchResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Open attempts reclaimed.
+	Reclaimed int32 `protobuf:"varint,1,opt,name=reclaimed,proto3" json:"reclaimed,omitempty"`
+	// Tasks promoted to ready.
+	Promoted int32 `protobuf:"varint,2,opt,name=promoted,proto3" json:"promoted,omitempty"`
+	// Scheduled tasks woken.
+	Woke int32 `protobuf:"varint,3,opt,name=woke,proto3" json:"woke,omitempty"`
+	// Running tasks without a live attempt sent back to their queue.
+	Reconciled int32 `protobuf:"varint,4,opt,name=reconciled,proto3" json:"reconciled,omitempty"`
+	// Attempts interrupted.
+	Interrupted int32 `protobuf:"varint,5,opt,name=interrupted,proto3" json:"interrupted,omitempty"`
+	// Attempts that crashed.
+	Crashed int32 `protobuf:"varint,6,opt,name=crashed,proto3" json:"crashed,omitempty"`
+	// Attempts that timed out.
+	TimedOut int32 `protobuf:"varint,7,opt,name=timed_out,json=timedOut,proto3" json:"timed_out,omitempty"`
+	// Attempts that went stale.
+	Stale int32 `protobuf:"varint,8,opt,name=stale,proto3" json:"stale,omitempty"`
+	// Tasks blocked after too many failures.
+	GaveUp int32 `protobuf:"varint,9,opt,name=gave_up,json=gaveUp,proto3" json:"gave_up,omitempty"`
+	// Attempts rate limited.
+	RateLimited int32 `protobuf:"varint,10,opt,name=rate_limited,json=rateLimited,proto3" json:"rate_limited,omitempty"`
+	// Tasks whose attempts crashed.
+	CrashedTasks []string `protobuf:"bytes,11,rep,name=crashed_tasks,json=crashedTasks,proto3" json:"crashed_tasks,omitempty"`
+	// Tasks whose attempts timed out.
+	TimedOutTasks []string `protobuf:"bytes,12,rep,name=timed_out_tasks,json=timedOutTasks,proto3" json:"timed_out_tasks,omitempty"`
+	// Tasks whose attempts went stale.
+	StaleTasks []string `protobuf:"bytes,13,rep,name=stale_tasks,json=staleTasks,proto3" json:"stale_tasks,omitempty"`
+	// Tasks blocked after too many failures.
+	GaveUpTasks []string `protobuf:"bytes,14,rep,name=gave_up_tasks,json=gaveUpTasks,proto3" json:"gave_up_tasks,omitempty"`
+	// Tasks released to ready after a rate limit, with no failure counted.
+	RateLimitedTasks []string `protobuf:"bytes,15,rep,name=rate_limited_tasks,json=rateLimitedTasks,proto3" json:"rate_limited_tasks,omitempty"`
+	// Tasks started, or that would start in a dry run.
+	Started []*DispatchStart `protobuf:"bytes,16,rep,name=started,proto3" json:"started,omitempty"`
+	// Ready tasks skipped because they have no assignee.
+	Unassigned []string `protobuf:"bytes,17,rep,name=unassigned,proto3" json:"unassigned,omitempty"`
+	// Ready tasks skipped because their assignee cannot run workers.
+	Nonspawnable []string `protobuf:"bytes,18,rep,name=nonspawnable,proto3" json:"nonspawnable,omitempty"`
+	// Unassigned ready tasks given to the fallback profile.
+	Defaulted []string `protobuf:"bytes,19,rep,name=defaulted,proto3" json:"defaulted,omitempty"`
+	// Fallback profile as written in the setting.
+	Fallback string `protobuf:"bytes,20,opt,name=fallback,proto3" json:"fallback,omitempty"`
+	// Tasks deferred by the per-profile limit.
+	Capped []*DispatchCapped `protobuf:"bytes,21,rep,name=capped,proto3" json:"capped,omitempty"`
+	// Tasks held back by respawn guards.
+	Guarded []*DispatchGuarded `protobuf:"bytes,22,rep,name=guarded,proto3" json:"guarded,omitempty"`
+	// True when another icebath server was dispatching the board.
+	Waited bool `protobuf:"varint,23,opt,name=waited,proto3" json:"waited,omitempty"`
+	// Memory pressure level that restricted new workers, or empty.
+	Pressure string `protobuf:"bytes,24,opt,name=pressure,proto3" json:"pressure,omitempty"`
+	// Warning when ready tasks stalled across several passes.
+	Stuck string `protobuf:"bytes,25,opt,name=stuck,proto3" json:"stuck,omitempty"`
+	// True for a dry run.
+	DryRun bool `protobuf:"varint,26,opt,name=dry_run,json=dryRun,proto3" json:"dry_run,omitempty"`
+	// Human-readable summary of the pass.
+	Message       string `protobuf:"bytes,27,opt,name=message,proto3" json:"message,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DispatchResponse) Reset() {
+	*x = DispatchResponse{}
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[101]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DispatchResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DispatchResponse) ProtoMessage() {}
+
+func (x *DispatchResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[101]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DispatchResponse.ProtoReflect.Descriptor instead.
+func (*DispatchResponse) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_kanban_v1_kanban_proto_rawDescGZIP(), []int{101}
+}
+
+func (x *DispatchResponse) GetReclaimed() int32 {
+	if x != nil {
+		return x.Reclaimed
+	}
+	return 0
+}
+
+func (x *DispatchResponse) GetPromoted() int32 {
+	if x != nil {
+		return x.Promoted
+	}
+	return 0
+}
+
+func (x *DispatchResponse) GetWoke() int32 {
+	if x != nil {
+		return x.Woke
+	}
+	return 0
+}
+
+func (x *DispatchResponse) GetReconciled() int32 {
+	if x != nil {
+		return x.Reconciled
+	}
+	return 0
+}
+
+func (x *DispatchResponse) GetInterrupted() int32 {
+	if x != nil {
+		return x.Interrupted
+	}
+	return 0
+}
+
+func (x *DispatchResponse) GetCrashed() int32 {
+	if x != nil {
+		return x.Crashed
+	}
+	return 0
+}
+
+func (x *DispatchResponse) GetTimedOut() int32 {
+	if x != nil {
+		return x.TimedOut
+	}
+	return 0
+}
+
+func (x *DispatchResponse) GetStale() int32 {
+	if x != nil {
+		return x.Stale
+	}
+	return 0
+}
+
+func (x *DispatchResponse) GetGaveUp() int32 {
+	if x != nil {
+		return x.GaveUp
+	}
+	return 0
+}
+
+func (x *DispatchResponse) GetRateLimited() int32 {
+	if x != nil {
+		return x.RateLimited
+	}
+	return 0
+}
+
+func (x *DispatchResponse) GetCrashedTasks() []string {
+	if x != nil {
+		return x.CrashedTasks
+	}
+	return nil
+}
+
+func (x *DispatchResponse) GetTimedOutTasks() []string {
+	if x != nil {
+		return x.TimedOutTasks
+	}
+	return nil
+}
+
+func (x *DispatchResponse) GetStaleTasks() []string {
+	if x != nil {
+		return x.StaleTasks
+	}
+	return nil
+}
+
+func (x *DispatchResponse) GetGaveUpTasks() []string {
+	if x != nil {
+		return x.GaveUpTasks
+	}
+	return nil
+}
+
+func (x *DispatchResponse) GetRateLimitedTasks() []string {
+	if x != nil {
+		return x.RateLimitedTasks
+	}
+	return nil
+}
+
+func (x *DispatchResponse) GetStarted() []*DispatchStart {
+	if x != nil {
+		return x.Started
+	}
+	return nil
+}
+
+func (x *DispatchResponse) GetUnassigned() []string {
+	if x != nil {
+		return x.Unassigned
+	}
+	return nil
+}
+
+func (x *DispatchResponse) GetNonspawnable() []string {
+	if x != nil {
+		return x.Nonspawnable
+	}
+	return nil
+}
+
+func (x *DispatchResponse) GetDefaulted() []string {
+	if x != nil {
+		return x.Defaulted
+	}
+	return nil
+}
+
+func (x *DispatchResponse) GetFallback() string {
+	if x != nil {
+		return x.Fallback
+	}
+	return ""
+}
+
+func (x *DispatchResponse) GetCapped() []*DispatchCapped {
+	if x != nil {
+		return x.Capped
+	}
+	return nil
+}
+
+func (x *DispatchResponse) GetGuarded() []*DispatchGuarded {
+	if x != nil {
+		return x.Guarded
+	}
+	return nil
+}
+
+func (x *DispatchResponse) GetWaited() bool {
+	if x != nil {
+		return x.Waited
+	}
+	return false
+}
+
+func (x *DispatchResponse) GetPressure() string {
+	if x != nil {
+		return x.Pressure
+	}
+	return ""
+}
+
+func (x *DispatchResponse) GetStuck() string {
+	if x != nil {
+		return x.Stuck
+	}
+	return ""
+}
+
+func (x *DispatchResponse) GetDryRun() bool {
+	if x != nil {
+		return x.DryRun
+	}
+	return false
+}
+
+func (x *DispatchResponse) GetMessage() string {
+	if x != nil {
+		return x.Message
+	}
+	return ""
+}
+
+// Cleans a board up.
+type GcRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile. Defaults to the active profile when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Board slug. Empty uses the active board.
+	Board string `protobuf:"bytes,2,opt,name=board,proto3" json:"board,omitempty"`
+	// Days events of finished tasks are kept. Unset keeps 30, and 0 keeps all.
+	EventDays *int32 `protobuf:"varint,3,opt,name=event_days,json=eventDays,proto3,oneof" json:"event_days,omitempty"`
+	// Days worker logs are kept. Unset keeps 30, and 0 keeps all.
+	LogDays *int32 `protobuf:"varint,4,opt,name=log_days,json=logDays,proto3,oneof" json:"log_days,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,5,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GcRequest) Reset() {
+	*x = GcRequest{}
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[102]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GcRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GcRequest) ProtoMessage() {}
+
+func (x *GcRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[102]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GcRequest.ProtoReflect.Descriptor instead.
+func (*GcRequest) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_kanban_v1_kanban_proto_rawDescGZIP(), []int{102}
+}
+
+func (x *GcRequest) GetProfile() string {
+	if x != nil {
+		return x.Profile
+	}
+	return ""
+}
+
+func (x *GcRequest) GetBoard() string {
+	if x != nil {
+		return x.Board
+	}
+	return ""
+}
+
+func (x *GcRequest) GetEventDays() int32 {
+	if x != nil && x.EventDays != nil {
+		return *x.EventDays
+	}
+	return 0
+}
+
+func (x *GcRequest) GetLogDays() int32 {
+	if x != nil && x.LogDays != nil {
+		return *x.LogDays
+	}
+	return 0
+}
+
+func (x *GcRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+// What a cleanup removed.
+type GcResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Workspaces removed.
+	Workspaces int32 `protobuf:"varint,1,opt,name=workspaces,proto3" json:"workspaces,omitempty"`
+	// Event rows removed.
+	Events int32 `protobuf:"varint,2,opt,name=events,proto3" json:"events,omitempty"`
+	// Log files removed.
+	Logs int32 `protobuf:"varint,3,opt,name=logs,proto3" json:"logs,omitempty"`
+	// Human-readable summary.
+	Message       string `protobuf:"bytes,4,opt,name=message,proto3" json:"message,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GcResponse) Reset() {
+	*x = GcResponse{}
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[103]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GcResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GcResponse) ProtoMessage() {}
+
+func (x *GcResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[103]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GcResponse.ProtoReflect.Descriptor instead.
+func (*GcResponse) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_kanban_v1_kanban_proto_rawDescGZIP(), []int{103}
+}
+
+func (x *GcResponse) GetWorkspaces() int32 {
+	if x != nil {
+		return x.Workspaces
+	}
+	return 0
+}
+
+func (x *GcResponse) GetEvents() int32 {
+	if x != nil {
+		return x.Events
+	}
+	return 0
+}
+
+func (x *GcResponse) GetLogs() int32 {
+	if x != nil {
+		return x.Logs
+	}
+	return 0
+}
+
+func (x *GcResponse) GetMessage() string {
+	if x != nil {
+		return x.Message
+	}
+	return ""
+}
+
+// Checks and repairs a board database.
+type RepairRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile. Defaults to the active profile when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Board slug. Empty uses the active board.
+	Board string `protobuf:"bytes,2,opt,name=board,proto3" json:"board,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,3,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RepairRequest) Reset() {
+	*x = RepairRequest{}
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[104]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RepairRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RepairRequest) ProtoMessage() {}
+
+func (x *RepairRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[104]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RepairRequest.ProtoReflect.Descriptor instead.
+func (*RepairRequest) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_kanban_v1_kanban_proto_rawDescGZIP(), []int{104}
+}
+
+func (x *RepairRequest) GetProfile() string {
+	if x != nil {
+		return x.Profile
+	}
+	return ""
+}
+
+func (x *RepairRequest) GetBoard() string {
+	if x != nil {
+		return x.Board
+	}
+	return ""
+}
+
+func (x *RepairRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+// The outcome of a check or repair.
+type RepairResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// "ok", "repaired", "missing", or "corrupt".
+	Status string `protobuf:"bytes,1,opt,name=status,proto3" json:"status,omitempty"`
+	// Database path.
+	File string `protobuf:"bytes,2,opt,name=file,proto3" json:"file,omitempty"`
+	// Integrity check messages before repair.
+	Messages []string `protobuf:"bytes,3,rep,name=messages,proto3" json:"messages,omitempty"`
+	// Integrity check messages after repair.
+	After []string `protobuf:"bytes,4,rep,name=after,proto3" json:"after,omitempty"`
+	// Backup of the database made before repair, or of the corrupt file set aside.
+	Backup string `protobuf:"bytes,5,opt,name=backup,proto3" json:"backup,omitempty"`
+	// Indexes rebuilt.
+	Reindexed []string `protobuf:"bytes,6,rep,name=reindexed,proto3" json:"reindexed,omitempty"`
+	// Human-readable summary, with recovery steps for a corrupt file.
+	Message       string `protobuf:"bytes,7,opt,name=message,proto3" json:"message,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RepairResponse) Reset() {
+	*x = RepairResponse{}
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[105]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RepairResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RepairResponse) ProtoMessage() {}
+
+func (x *RepairResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[105]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RepairResponse.ProtoReflect.Descriptor instead.
+func (*RepairResponse) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_kanban_v1_kanban_proto_rawDescGZIP(), []int{105}
+}
+
+func (x *RepairResponse) GetStatus() string {
+	if x != nil {
+		return x.Status
+	}
+	return ""
+}
+
+func (x *RepairResponse) GetFile() string {
+	if x != nil {
+		return x.File
+	}
+	return ""
+}
+
+func (x *RepairResponse) GetMessages() []string {
+	if x != nil {
+		return x.Messages
+	}
+	return nil
+}
+
+func (x *RepairResponse) GetAfter() []string {
+	if x != nil {
+		return x.After
+	}
+	return nil
+}
+
+func (x *RepairResponse) GetBackup() string {
+	if x != nil {
+		return x.Backup
+	}
+	return ""
+}
+
+func (x *RepairResponse) GetReindexed() []string {
+	if x != nil {
+		return x.Reindexed
+	}
+	return nil
+}
+
+func (x *RepairResponse) GetMessage() string {
+	if x != nil {
+		return x.Message
+	}
+	return ""
+}
+
+// Asks for board events.
 type EventsRequest struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	Board   string                 `protobuf:"bytes,2,opt,name=board,proto3" json:"board,omitempty"`
-	// Filter by task ID; returns events for all tasks when empty.
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile. Defaults to the active profile when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Board slug. Empty uses the active board.
+	Board string `protobuf:"bytes,2,opt,name=board,proto3" json:"board,omitempty"`
+	// Only events of this task ID. Empty returns events of every task.
 	Task string `protobuf:"bytes,3,opt,name=task,proto3" json:"task,omitempty"`
 	// Exclusive event ID cursor; 0 returns the most recent page.
 	After int64 `protobuf:"varint,4,opt,name=after,proto3" json:"after,omitempty"`
-	// Optional filters by assignee, tenant, and event kind.
-	Assignee string   `protobuf:"bytes,5,opt,name=assignee,proto3" json:"assignee,omitempty"`
-	Tenant   string   `protobuf:"bytes,6,opt,name=tenant,proto3" json:"tenant,omitempty"`
-	Kinds    []string `protobuf:"bytes,7,rep,name=kinds,proto3" json:"kinds,omitempty"`
+	// Only events of tasks assigned to this profile.
+	Assignee string `protobuf:"bytes,5,opt,name=assignee,proto3" json:"assignee,omitempty"`
+	// Only events of tasks of this tenant.
+	Tenant string `protobuf:"bytes,6,opt,name=tenant,proto3" json:"tenant,omitempty"`
+	// Only events of these kinds, from EventKinds. An unknown kind is refused.
+	Kinds []string `protobuf:"bytes,7,rep,name=kinds,proto3" json:"kinds,omitempty"`
 	// Maximum events to return. Defaults to 200 when 0.
-	Limit         int32 `protobuf:"varint,8,opt,name=limit,proto3" json:"limit,omitempty"`
+	Limit int32 `protobuf:"varint,8,opt,name=limit,proto3" json:"limit,omitempty"`
+	// History the cursor counts in, as EventsResponse.history gave it. Empty takes the cursor as one of the board's own history.
+	History       string `protobuf:"bytes,9,opt,name=history,proto3" json:"history,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *EventsRequest) Reset() {
 	*x = EventsRequest{}
-	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[25]
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[106]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2344,7 +9866,7 @@ func (x *EventsRequest) String() string {
 func (*EventsRequest) ProtoMessage() {}
 
 func (x *EventsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[25]
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[106]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2357,7 +9879,7 @@ func (x *EventsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EventsRequest.ProtoReflect.Descriptor instead.
 func (*EventsRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_kanban_v1_kanban_proto_rawDescGZIP(), []int{25}
+	return file_icebath_plugins_kanban_v1_kanban_proto_rawDescGZIP(), []int{106}
 }
 
 func (x *EventsRequest) GetProfile() string {
@@ -2416,16 +9938,29 @@ func (x *EventsRequest) GetLimit() int32 {
 	return 0
 }
 
+func (x *EventsRequest) GetHistory() string {
+	if x != nil {
+		return x.History
+	}
+	return ""
+}
+
+// A board event. A task deleted from the board takes its events with it and leaves one event of kind deleted, with its title and
+// assignee, so a client following the board removes the task.
 type Event struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Id    int64                  `protobuf:"varint,1,opt,name=id,proto3" json:"id,omitempty"`
-	Task  string                 `protobuf:"bytes,2,opt,name=task,proto3" json:"task,omitempty"`
+	// Event ID, which cursors count.
+	Id int64 `protobuf:"varint,1,opt,name=id,proto3" json:"id,omitempty"`
+	// Task ID.
+	Task string `protobuf:"bytes,2,opt,name=task,proto3" json:"task,omitempty"`
 	// Task title.
 	Title string `protobuf:"bytes,3,opt,name=title,proto3" json:"title,omitempty"`
-	Kind  string `protobuf:"bytes,4,opt,name=kind,proto3" json:"kind,omitempty"`
+	// Event kind, from EventKinds.
+	Kind string `protobuf:"bytes,4,opt,name=kind,proto3" json:"kind,omitempty"`
 	// JSON-encoded event payload.
-	Payload string                 `protobuf:"bytes,5,opt,name=payload,proto3" json:"payload,omitempty"`
-	At      *timestamppb.Timestamp `protobuf:"bytes,6,opt,name=at,proto3" json:"at,omitempty"`
+	Payload string `protobuf:"bytes,5,opt,name=payload,proto3" json:"payload,omitempty"`
+	// When it was recorded.
+	At *timestamppb.Timestamp `protobuf:"bytes,6,opt,name=at,proto3" json:"at,omitempty"`
 	// Assigned profile.
 	Assignee string `protobuf:"bytes,7,opt,name=assignee,proto3" json:"assignee,omitempty"`
 	// Associated run ID, or 0 if none.
@@ -2436,7 +9971,7 @@ type Event struct {
 
 func (x *Event) Reset() {
 	*x = Event{}
-	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[26]
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[107]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2448,7 +9983,7 @@ func (x *Event) String() string {
 func (*Event) ProtoMessage() {}
 
 func (x *Event) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[26]
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[107]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2461,7 +9996,7 @@ func (x *Event) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Event.ProtoReflect.Descriptor instead.
 func (*Event) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_kanban_v1_kanban_proto_rawDescGZIP(), []int{26}
+	return file_icebath_plugins_kanban_v1_kanban_proto_rawDescGZIP(), []int{107}
 }
 
 func (x *Event) GetId() int64 {
@@ -2520,27 +10055,38 @@ func (x *Event) GetRun() int64 {
 	return 0
 }
 
+// Follows board events.
 type WatchEventsRequest struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	Board   string                 `protobuf:"bytes,2,opt,name=board,proto3" json:"board,omitempty"`
-	// Filter by task ID; streams events for all tasks when empty.
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile. Defaults to the active profile when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Board slug. Empty uses the active board.
+	Board string `protobuf:"bytes,2,opt,name=board,proto3" json:"board,omitempty"`
+	// Only events of this task ID. Empty streams events of every task.
 	Task string `protobuf:"bytes,3,opt,name=task,proto3" json:"task,omitempty"`
-	// Exclusive event ID cursor to resume from; 0 starts at the newest event.
+	// Exclusive event ID cursor to resume from. 0 starts at the newest event unless resume is set.
 	After int64 `protobuf:"varint,4,opt,name=after,proto3" json:"after,omitempty"`
-	// Optional filters by assignee, tenant, and event kind.
-	Assignee string   `protobuf:"bytes,5,opt,name=assignee,proto3" json:"assignee,omitempty"`
-	Tenant   string   `protobuf:"bytes,6,opt,name=tenant,proto3" json:"tenant,omitempty"`
-	Kinds    []string `protobuf:"bytes,7,rep,name=kinds,proto3" json:"kinds,omitempty"`
-	// With a 0 cursor, sends the most recent page first instead of starting empty; with a task filter, sends that task's whole history.
-	Recent        bool `protobuf:"varint,8,opt,name=recent,proto3" json:"recent,omitempty"`
+	// Only events of tasks assigned to this profile.
+	Assignee string `protobuf:"bytes,5,opt,name=assignee,proto3" json:"assignee,omitempty"`
+	// Only events of tasks of this tenant.
+	Tenant string `protobuf:"bytes,6,opt,name=tenant,proto3" json:"tenant,omitempty"`
+	// Only events of these kinds, from EventKinds. An unknown kind is refused.
+	Kinds []string `protobuf:"bytes,7,rep,name=kinds,proto3" json:"kinds,omitempty"`
+	// With a 0 cursor, sends the most recent page first instead of starting empty. With a task filter it sends that task's whole history.
+	Recent bool `protobuf:"varint,8,opt,name=recent,proto3" json:"recent,omitempty"`
+	// Set when after is a cursor this stream sent: the events after it come oldest first also when it is 0, the cursor of a board that had
+	// no events, instead of the stream starting at the newest event.
+	Resume bool `protobuf:"varint,9,opt,name=resume,proto3" json:"resume,omitempty"`
+	// History the cursor counts in, as EventsResponse.history sent it. A history other than the board's answers missed. Empty takes the
+	// cursor as one of the board's own history.
+	History       string `protobuf:"bytes,10,opt,name=history,proto3" json:"history,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *WatchEventsRequest) Reset() {
 	*x = WatchEventsRequest{}
-	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[27]
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[108]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2552,7 +10098,7 @@ func (x *WatchEventsRequest) String() string {
 func (*WatchEventsRequest) ProtoMessage() {}
 
 func (x *WatchEventsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[27]
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[108]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2565,7 +10111,7 @@ func (x *WatchEventsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WatchEventsRequest.ProtoReflect.Descriptor instead.
 func (*WatchEventsRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_kanban_v1_kanban_proto_rawDescGZIP(), []int{27}
+	return file_icebath_plugins_kanban_v1_kanban_proto_rawDescGZIP(), []int{108}
 }
 
 func (x *WatchEventsRequest) GetProfile() string {
@@ -2624,18 +10170,41 @@ func (x *WatchEventsRequest) GetRecent() bool {
 	return false
 }
 
+func (x *WatchEventsRequest) GetResume() bool {
+	if x != nil {
+		return x.Resume
+	}
+	return false
+}
+
+func (x *WatchEventsRequest) GetHistory() string {
+	if x != nil {
+		return x.History
+	}
+	return ""
+}
+
+// A batch of events.
 type EventsResponse struct {
-	state  protoimpl.MessageState `protogen:"open.v1"`
-	Events []*Event               `protobuf:"bytes,1,rep,name=events,proto3" json:"events,omitempty"`
-	// Cursor for fetching the next page of events.
-	Cursor        int64 `protobuf:"varint,2,opt,name=cursor,proto3" json:"cursor,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Events in ID order.
+	Events []*Event `protobuf:"bytes,1,rep,name=events,proto3" json:"events,omitempty"`
+	// Cursor for fetching the next page of events, and for resuming a stream.
+	Cursor int64 `protobuf:"varint,2,opt,name=cursor,proto3" json:"cursor,omitempty"`
+	// History the cursor counts in: an identity of the board database, minted when it is made, made again under the same slug, or
+	// imported. A cursor means nothing in another history.
+	History string `protobuf:"bytes,3,opt,name=history,proto3" json:"history,omitempty"`
+	// Set when the events after the requested cursor can no longer all be read: the board pruned some of them under its event retention,
+	// the cursor lies past the newest event the board ever wrote, or it belongs to another history. Such an answer holds no events and
+	// the board's newest cursor. The client reads the board again (Tasks, Task), then goes on from this cursor.
+	Missed        bool `protobuf:"varint,4,opt,name=missed,proto3" json:"missed,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *EventsResponse) Reset() {
 	*x = EventsResponse{}
-	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[28]
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[109]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2647,7 +10216,7 @@ func (x *EventsResponse) String() string {
 func (*EventsResponse) ProtoMessage() {}
 
 func (x *EventsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[28]
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[109]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2660,7 +10229,7 @@ func (x *EventsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EventsResponse.ProtoReflect.Descriptor instead.
 func (*EventsResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_kanban_v1_kanban_proto_rawDescGZIP(), []int{28}
+	return file_icebath_plugins_kanban_v1_kanban_proto_rawDescGZIP(), []int{109}
 }
 
 func (x *EventsResponse) GetEvents() []*Event {
@@ -2677,22 +10246,197 @@ func (x *EventsResponse) GetCursor() int64 {
 	return 0
 }
 
+func (x *EventsResponse) GetHistory() string {
+	if x != nil {
+		return x.History
+	}
+	return ""
+}
+
+func (x *EventsResponse) GetMissed() bool {
+	if x != nil {
+		return x.Missed
+	}
+	return false
+}
+
+// Asks for the event kinds.
+type EventKindsRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile. Defaults to the active profile when empty.
+	Profile       string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *EventKindsRequest) Reset() {
+	*x = EventKindsRequest{}
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[110]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *EventKindsRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*EventKindsRequest) ProtoMessage() {}
+
+func (x *EventKindsRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[110]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use EventKindsRequest.ProtoReflect.Descriptor instead.
+func (*EventKindsRequest) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_kanban_v1_kanban_proto_rawDescGZIP(), []int{110}
+}
+
+func (x *EventKindsRequest) GetProfile() string {
+	if x != nil {
+		return x.Profile
+	}
+	return ""
+}
+
+// An event kind.
+type EventKind struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Kind as events carry it.
+	Kind string `protobuf:"bytes,1,opt,name=kind,proto3" json:"kind,omitempty"`
+	// Title for a person.
+	Title string `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
+	// What the event means.
+	About         string `protobuf:"bytes,3,opt,name=about,proto3" json:"about,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *EventKind) Reset() {
+	*x = EventKind{}
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[111]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *EventKind) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*EventKind) ProtoMessage() {}
+
+func (x *EventKind) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[111]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use EventKind.ProtoReflect.Descriptor instead.
+func (*EventKind) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_kanban_v1_kanban_proto_rawDescGZIP(), []int{111}
+}
+
+func (x *EventKind) GetKind() string {
+	if x != nil {
+		return x.Kind
+	}
+	return ""
+}
+
+func (x *EventKind) GetTitle() string {
+	if x != nil {
+		return x.Title
+	}
+	return ""
+}
+
+func (x *EventKind) GetAbout() string {
+	if x != nil {
+		return x.About
+	}
+	return ""
+}
+
+// Every event kind.
+type EventKindsResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Kinds in display order.
+	Kinds         []*EventKind `protobuf:"bytes,1,rep,name=kinds,proto3" json:"kinds,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *EventKindsResponse) Reset() {
+	*x = EventKindsResponse{}
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[112]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *EventKindsResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*EventKindsResponse) ProtoMessage() {}
+
+func (x *EventKindsResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[112]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use EventKindsResponse.ProtoReflect.Descriptor instead.
+func (*EventKindsResponse) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_kanban_v1_kanban_proto_rawDescGZIP(), []int{112}
+}
+
+func (x *EventKindsResponse) GetKinds() []*EventKind {
+	if x != nil {
+		return x.Kinds
+	}
+	return nil
+}
+
+// Runs /kanban words.
 type CommandRequest struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Target board slug. Uses --board or the active board when empty.
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile. Defaults to the active profile when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Target board slug. Empty uses the board a --board option in words names, else the active board.
 	Board string `protobuf:"bytes,2,opt,name=board,proto3" json:"board,omitempty"`
-	// Raw arguments following /kanban.
+	// Words following /kanban.
 	Words string `protobuf:"bytes,3,opt,name=words,proto3" json:"words,omitempty"`
 	// Originating session ID.
-	Session       string `protobuf:"bytes,4,opt,name=session,proto3" json:"session,omitempty"`
+	Session string `protobuf:"bytes,4,opt,name=session,proto3" json:"session,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,5,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *CommandRequest) Reset() {
 	*x = CommandRequest{}
-	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[29]
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[113]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2704,7 +10448,7 @@ func (x *CommandRequest) String() string {
 func (*CommandRequest) ProtoMessage() {}
 
 func (x *CommandRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[29]
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[113]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2717,7 +10461,7 @@ func (x *CommandRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CommandRequest.ProtoReflect.Descriptor instead.
 func (*CommandRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_kanban_v1_kanban_proto_rawDescGZIP(), []int{29}
+	return file_icebath_plugins_kanban_v1_kanban_proto_rawDescGZIP(), []int{113}
 }
 
 func (x *CommandRequest) GetProfile() string {
@@ -2748,6 +10492,14 @@ func (x *CommandRequest) GetSession() string {
 	return ""
 }
 
+func (x *CommandRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+// The output of /kanban words.
 type CommandResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// True if the command succeeded.
@@ -2760,7 +10512,7 @@ type CommandResponse struct {
 
 func (x *CommandResponse) Reset() {
 	*x = CommandResponse{}
-	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[30]
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[114]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2772,7 +10524,7 @@ func (x *CommandResponse) String() string {
 func (*CommandResponse) ProtoMessage() {}
 
 func (x *CommandResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[30]
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[114]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2785,7 +10537,7 @@ func (x *CommandResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CommandResponse.ProtoReflect.Descriptor instead.
 func (*CommandResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_kanban_v1_kanban_proto_rawDescGZIP(), []int{30}
+	return file_icebath_plugins_kanban_v1_kanban_proto_rawDescGZIP(), []int{114}
 }
 
 func (x *CommandResponse) GetOk() bool {
@@ -2804,15 +10556,16 @@ func (x *CommandResponse) GetOutput() string {
 
 // Writable directory list.
 type Folders struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Folders       []string               `protobuf:"bytes,1,rep,name=folders,proto3" json:"folders,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Absolute folder paths.
+	Folders       []string `protobuf:"bytes,1,rep,name=folders,proto3" json:"folders,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *Folders) Reset() {
 	*x = Folders{}
-	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[31]
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[115]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2824,7 +10577,7 @@ func (x *Folders) String() string {
 func (*Folders) ProtoMessage() {}
 
 func (x *Folders) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[31]
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[115]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2837,7 +10590,7 @@ func (x *Folders) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Folders.ProtoReflect.Descriptor instead.
 func (*Folders) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_kanban_v1_kanban_proto_rawDescGZIP(), []int{31}
+	return file_icebath_plugins_kanban_v1_kanban_proto_rawDescGZIP(), []int{115}
 }
 
 func (x *Folders) GetFolders() []string {
@@ -2851,69 +10604,139 @@ var File_icebath_plugins_kanban_v1_kanban_proto protoreflect.FileDescriptor
 
 const file_icebath_plugins_kanban_v1_kanban_proto_rawDesc = "" +
 	"\n" +
-	"&icebath/plugins/kanban/v1/kanban.proto\x12\x19icebath.plugins.kanban.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"E\n" +
+	"&icebath/plugins/kanban/v1/kanban.proto\x12\x19icebath.plugins.kanban.v1\x1a\x1fgoogle/protobuf/timestamp.proto\x1a icebath/options/v1/options.proto\"E\n" +
 	"\rBoardsRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x1a\n" +
-	"\barchived\x18\x02 \x01(\bR\barchived\"\xbd\x03\n" +
+	"\barchived\x18\x02 \x01(\bR\barchived\"\xdb\x03\n" +
 	"\x05Board\x12\x12\n" +
 	"\x04slug\x18\x01 \x01(\tR\x04slug\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12 \n" +
-	"\vdescription\x18\x03 \x01(\tR\vdescription\x12\x12\n" +
-	"\x04icon\x18\x04 \x01(\tR\x04icon\x12\x14\n" +
-	"\x05color\x18\x05 \x01(\tR\x05color\x12\x18\n" +
+	"\vdescription\x18\x03 \x01(\tR\vdescription\x12\x18\n" +
 	"\aworkdir\x18\x06 \x01(\tR\aworkdir\x12\x18\n" +
 	"\acurrent\x18\a \x01(\bR\acurrent\x12\x1a\n" +
 	"\barchived\x18\b \x01(\bR\barchived\x12D\n" +
 	"\x06counts\x18\t \x03(\v2,.icebath.plugins.kanban.v1.Board.CountsEntryR\x06counts\x12\x14\n" +
 	"\x05total\x18\n" +
 	" \x01(\x05R\x05total\x12\x18\n" +
-	"\aproject\x18\v \x01(\tR\aproject\x12#\n" +
-	"\rproject_title\x18\f \x01(\tR\fprojectTitle\x12\x1a\n" +
-	"\bwritable\x18\r \x03(\tR\bwritable\x1a9\n" +
+	"\aproject\x18\v \x01(\tR\aproject\x12!\n" +
+	"\fproject_name\x18\f \x01(\tR\vprojectName\x12\x1a\n" +
+	"\bwritable\x18\r \x03(\tR\bwritable\x12\x12\n" +
+	"\x04file\x18\x0e \x01(\tR\x04file\x124\n" +
+	"\acreated\x18\x0f \x01(\v2\x1a.google.protobuf.TimestampR\acreated\x1a9\n" +
 	"\vCountsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\x05R\x05value:\x028\x01\"C\n" +
+	"\x05value\x18\x02 \x01(\x05R\x05value:\x028\x01\"A\n" +
 	"\aProject\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
-	"\x04slug\x18\x02 \x01(\tR\x04slug\x12\x14\n" +
-	"\x05title\x18\x03 \x01(\tR\x05title\"\xbe\x01\n" +
+	"\x04slug\x18\x02 \x01(\tR\x04slug\x12\x12\n" +
+	"\x04name\x18\x03 \x01(\tR\x04name\"\xf4\x01\n" +
 	"\x0eBoardsResponse\x128\n" +
 	"\x06boards\x18\x01 \x03(\v2 .icebath.plugins.kanban.v1.BoardR\x06boards\x12\x18\n" +
 	"\acurrent\x18\x02 \x01(\tR\acurrent\x12\x18\n" +
 	"\amessage\x18\x03 \x01(\tR\amessage\x12>\n" +
-	"\bprojects\x18\x04 \x03(\v2\".icebath.plugins.kanban.v1.ProjectR\bprojects\"\xa0\x03\n" +
+	"\bprojects\x18\x04 \x03(\v2\".icebath.plugins.kanban.v1.ProjectR\bprojects\x12\x18\n" +
+	"\acreated\x18\x05 \x01(\bR\acreated\x12\x1a\n" +
+	"\brestored\x18\x06 \x01(\bR\brestored\"\xf8\x02\n" +
 	"\x10SaveBoardRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x12\n" +
 	"\x04slug\x18\x02 \x01(\tR\x04slug\x12\x16\n" +
 	"\x06create\x18\x03 \x01(\bR\x06create\x12\x17\n" +
 	"\x04name\x18\x04 \x01(\tH\x00R\x04name\x88\x01\x01\x12%\n" +
-	"\vdescription\x18\x05 \x01(\tH\x01R\vdescription\x88\x01\x01\x12\x17\n" +
-	"\x04icon\x18\x06 \x01(\tH\x02R\x04icon\x88\x01\x01\x12\x19\n" +
-	"\x05color\x18\a \x01(\tH\x03R\x05color\x88\x01\x01\x12\x1d\n" +
-	"\aworkdir\x18\b \x01(\tH\x04R\aworkdir\x88\x01\x01\x12\x10\n" +
+	"\vdescription\x18\x05 \x01(\tH\x01R\vdescription\x88\x01\x01\x12\x1d\n" +
+	"\aworkdir\x18\b \x01(\tH\x02R\aworkdir\x88\x01\x01\x12\x10\n" +
 	"\x03use\x18\t \x01(\bR\x03use\x12\x1d\n" +
 	"\aproject\x18\n" +
-	" \x01(\tH\x05R\aproject\x88\x01\x01\x12>\n" +
-	"\bwritable\x18\v \x01(\v2\".icebath.plugins.kanban.v1.FoldersR\bwritableB\a\n" +
+	" \x01(\tH\x03R\aproject\x88\x01\x01\x12>\n" +
+	"\bwritable\x18\v \x01(\v2\".icebath.plugins.kanban.v1.FoldersR\bwritable\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\f \x01(\tR\trequestIdB\a\n" +
 	"\x05_nameB\x0e\n" +
-	"\f_descriptionB\a\n" +
-	"\x05_iconB\b\n" +
-	"\x06_colorB\n" +
+	"\f_descriptionB\n" +
 	"\n" +
 	"\b_workdirB\n" +
 	"\n" +
 	"\b_project\"?\n" +
 	"\x0fUseBoardRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x12\n" +
-	"\x04slug\x18\x02 \x01(\tR\x04slug\"Z\n" +
+	"\x04slug\x18\x02 \x01(\tR\x04slug\"y\n" +
 	"\x12RemoveBoardRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x12\n" +
 	"\x04slug\x18\x02 \x01(\tR\x04slug\x12\x16\n" +
-	"\x06delete\x18\x03 \x01(\bR\x06delete\"F\n" +
+	"\x06delete\x18\x03 \x01(\bR\x06delete\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x04 \x01(\tR\trequestId\"@\n" +
+	"\x10ShowBoardRequest\x12\x18\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x12\n" +
+	"\x04slug\x18\x02 \x01(\tR\x04slug\"\xd8\x01\n" +
+	"\x11ShowBoardResponse\x126\n" +
+	"\x05board\x18\x01 \x01(\v2 .icebath.plugins.kanban.v1.BoardR\x05board\x12P\n" +
+	"\x06counts\x18\x02 \x03(\v28.icebath.plugins.kanban.v1.ShowBoardResponse.CountsEntryR\x06counts\x1a9\n" +
+	"\vCountsEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\x05R\x05value:\x028\x01\"\xca\x01\n" +
+	"\x12ExportBoardRequest\x12\x18\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x12\n" +
+	"\x04slug\x18\x02 \x01(\tR\x04slug\x12\x0e\n" +
+	"\x02to\x18\x03 \x01(\tR\x02to\x12)\n" +
+	"\x10skip_attachments\x18\x04 \x01(\bR\x0fskipAttachments\x12\x12\n" +
+	"\x04logs\x18\x05 \x01(\bR\x04logs\x12\x18\n" +
+	"\acontent\x18\x06 \x01(\bR\acontent\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\a \x01(\tR\trequestId\"\x9c\x02\n" +
+	"\x13ExportBoardResponse\x12\x14\n" +
+	"\x05board\x18\x01 \x01(\tR\x05board\x12\x18\n" +
+	"\aarchive\x18\x02 \x01(\tR\aarchive\x12\x12\n" +
+	"\x04size\x18\x03 \x01(\x03R\x04size\x12R\n" +
+	"\x06counts\x18\x04 \x03(\v2:.icebath.plugins.kanban.v1.ExportBoardResponse.CountsEntryR\x06counts\x12\x18\n" +
+	"\acontent\x18\x05 \x01(\fR\acontent\x12\x18\n" +
+	"\amessage\x18\x06 \x01(\tR\amessage\x1a9\n" +
+	"\vCountsEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\x05R\x05value:\x028\x01\"\xa1\x01\n" +
+	"\x12ImportBoardRequest\x12\x18\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x12\n" +
+	"\x04path\x18\x02 \x01(\tR\x04path\x12\x18\n" +
+	"\acontent\x18\x03 \x01(\fR\acontent\x12\x12\n" +
+	"\x04slug\x18\x04 \x01(\tR\x04slug\x12\x10\n" +
+	"\x03use\x18\x05 \x01(\bR\x03use\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x06 \x01(\tR\trequestId\"\xbf\x04\n" +
+	"\x13ImportBoardResponse\x12\x14\n" +
+	"\x05board\x18\x01 \x01(\tR\x05board\x12\x1c\n" +
+	"\trequested\x18\x02 \x01(\tR\trequested\x12\x18\n" +
+	"\arenamed\x18\x03 \x01(\bR\arenamed\x12\x12\n" +
+	"\x04name\x18\x04 \x01(\tR\x04name\x12\x16\n" +
+	"\x06folder\x18\x05 \x01(\tR\x06folder\x12\x12\n" +
+	"\x04file\x18\x06 \x01(\tR\x04file\x12R\n" +
+	"\x06source\x18\a \x03(\v2:.icebath.plugins.kanban.v1.ImportBoardResponse.SourceEntryR\x06source\x12R\n" +
+	"\x06counts\x18\b \x03(\v2:.icebath.plugins.kanban.v1.ImportBoardResponse.CountsEntryR\x06counts\x12\x1a\n" +
+	"\brestored\x18\t \x01(\x05R\brestored\x12\x16\n" +
+	"\x06parked\x18\n" +
+	" \x01(\x05R\x06parked\x12\x1a\n" +
+	"\bwarnings\x18\v \x03(\tR\bwarnings\x12\x12\n" +
+	"\x04used\x18\f \x01(\bR\x04used\x12\x18\n" +
+	"\amessage\x18\r \x01(\tR\amessage\x1a9\n" +
+	"\vSourceEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\x1a9\n" +
+	"\vCountsEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\x05R\x05value:\x028\x01\"B\n" +
+	"\x10InitBoardRequest\x12\x18\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x14\n" +
+	"\x05board\x18\x02 \x01(\tR\x05board\"\xb1\x01\n" +
+	"\x11InitBoardResponse\x12\x12\n" +
+	"\x04file\x18\x01 \x01(\tR\x04file\x12\x1a\n" +
+	"\bprofiles\x18\x02 \x03(\tR\bprofiles\x12 \n" +
+	"\vdispatching\x18\x03 \x01(\bR\vdispatching\x12\x1a\n" +
+	"\binterval\x18\x04 \x01(\tR\binterval\x12\x14\n" +
+	"\x05waits\x18\x05 \x03(\tR\x05waits\x12\x18\n" +
+	"\amessage\x18\x06 \x01(\tR\amessage\"F\n" +
 	"\x06Column\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05label\x18\x02 \x01(\tR\x05label\x12\x14\n" +
-	"\x05count\x18\x03 \x01(\x05R\x05count\"\xbc\x06\n" +
+	"\x05count\x18\x03 \x01(\x05R\x05count\"\xa0\n" +
+	"\n" +
 	"\x03Row\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x14\n" +
 	"\x05title\x18\x02 \x01(\tR\x05title\x12\x16\n" +
@@ -2946,13 +10769,37 @@ const file_icebath_plugins_kanban_v1_kanban_proto_rawDesc = "" +
 	"\x06branch\x18\x19 \x01(\tR\x06branch\x120\n" +
 	"\x05until\x18\x1a \x01(\v2\x1a.google.protobuf.TimestampR\x05until\x12\x18\n" +
 	"\aproject\x18\x1b \x01(\tR\aproject\x12\x1a\n" +
-	"\bwritable\x18\x1c \x03(\tR\bwritable\"\x8e\x01\n" +
+	"\bwritable\x18\x1c \x03(\tR\bwritable\x125\n" +
+	"\x05moves\x18\x1d \x03(\v2\x1f.icebath.plugins.kanban.v1.MoveR\x05moves\x12.\n" +
+	"\x13max_runtime_seconds\x18\x1e \x01(\x03R\x11maxRuntimeSeconds\x12\x1f\n" +
+	"\vmax_retries\x18\x1f \x01(\x05R\n" +
+	"maxRetries\x12\x12\n" +
+	"\x04goal\x18  \x01(\bR\x04goal\x12\x1d\n" +
+	"\n" +
+	"goal_turns\x18! \x01(\x05R\tgoalTurns\x12\x1a\n" +
+	"\bcontract\x18\" \x01(\tR\bcontract\x12\x12\n" +
+	"\x04role\x18# \x01(\tR\x04role\x12\x10\n" +
+	"\x03key\x18$ \x01(\tR\x03key\x12\x18\n" +
+	"\asession\x18% \x01(\tR\asession\x12\x1d\n" +
+	"\n" +
+	"project_id\x18& \x01(\tR\tprojectId\x128\n" +
+	"\theartbeat\x18' \x01(\v2\x1a.google.protobuf.TimestampR\theartbeat\x12\x10\n" +
+	"\x03run\x18( \x01(\x03R\x03run\x12\x12\n" +
+	"\x04lane\x18) \x01(\tR\x04lane\x12%\n" +
+	"\x0eworkspace_kind\x18* \x01(\tR\rworkspaceKind\x12%\n" +
+	"\x0eworkspace_path\x18+ \x01(\tR\rworkspacePath\"\x82\x02\n" +
 	"\fTasksRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x14\n" +
 	"\x05board\x18\x02 \x01(\tR\x05board\x12\x1a\n" +
 	"\barchived\x18\x03 \x01(\bR\barchived\x12\x1a\n" +
 	"\bassignee\x18\x04 \x01(\tR\bassignee\x12\x16\n" +
-	"\x06tenant\x18\x05 \x01(\tR\x06tenant\"\xf5\x02\n" +
+	"\x06tenant\x18\x05 \x01(\tR\x06tenant\x12\x16\n" +
+	"\x06status\x18\x06 \x01(\tR\x06status\x12\x18\n" +
+	"\asession\x18\a \x01(\tR\asession\x12\x18\n" +
+	"\aproject\x18\b \x01(\tR\aproject\x12\x12\n" +
+	"\x04sort\x18\t \x01(\tR\x04sort\x12\x12\n" +
+	"\x04mine\x18\n" +
+	" \x01(\bR\x04mine\"\xf3\x02\n" +
 	"\rTasksResponse\x12\x14\n" +
 	"\x05board\x18\x01 \x01(\tR\x05board\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12;\n" +
@@ -2962,10 +10809,15 @@ const file_icebath_plugins_kanban_v1_kanban_proto_rawDesc = "" +
 	"\x05waits\x18\x06 \x03(\tR\x05waits\x12\x14\n" +
 	"\x05stuck\x18\a \x01(\tR\x05stuck\x12>\n" +
 	"\bprojects\x18\b \x03(\v2\".icebath.plugins.kanban.v1.ProjectR\bprojects\x12\x18\n" +
-	"\aproject\x18\t \x01(\tR\aproject\x12#\n" +
-	"\rproject_title\x18\n" +
-	" \x01(\tR\fprojectTitle\"M\n" +
+	"\aproject\x18\t \x01(\tR\aproject\x12!\n" +
+	"\fproject_name\x18\n" +
+	" \x01(\tR\vprojectName\"g\n" +
 	"\vTaskRequest\x12\x18\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x14\n" +
+	"\x05board\x18\x02 \x01(\tR\x05board\x12\x0e\n" +
+	"\x02id\x18\x03 \x01(\tR\x02id\x12\x18\n" +
+	"\aoutcome\x18\x04 \x01(\tR\aoutcome\"P\n" +
+	"\x0eContextRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x14\n" +
 	"\x05board\x18\x02 \x01(\tR\x05board\x12\x0e\n" +
 	"\x02id\x18\x03 \x01(\tR\x02id\"q\n" +
@@ -2973,7 +10825,7 @@ const file_icebath_plugins_kanban_v1_kanban_proto_rawDesc = "" +
 	"\x02id\x18\x01 \x01(\x03R\x02id\x12\x16\n" +
 	"\x06author\x18\x02 \x01(\tR\x06author\x12\x12\n" +
 	"\x04body\x18\x03 \x01(\tR\x04body\x12*\n" +
-	"\x02at\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\x02at\"\x8f\x02\n" +
+	"\x02at\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\x02at\"\xca\x04\n" +
 	"\x03Run\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\x03R\x02id\x12\x18\n" +
 	"\aprofile\x18\x02 \x01(\tR\aprofile\x12\x18\n" +
@@ -2983,7 +10835,17 @@ const file_icebath_plugins_kanban_v1_kanban_proto_rawDesc = "" +
 	"\astarted\x18\x06 \x01(\v2\x1a.google.protobuf.TimestampR\astarted\x120\n" +
 	"\x05ended\x18\a \x01(\v2\x1a.google.protobuf.TimestampR\x05ended\x12\x18\n" +
 	"\asession\x18\b \x01(\tR\asession\x12\x12\n" +
-	"\x04lane\x18\t \x01(\tR\x04lane\"\xb7\x01\n" +
+	"\x04lane\x18\t \x01(\tR\x04lane\x12\x1a\n" +
+	"\bmetadata\x18\n" +
+	" \x01(\tR\bmetadata\x12\x14\n" +
+	"\x05claim\x18\v \x01(\tR\x05claim\x124\n" +
+	"\aexpires\x18\f \x01(\v2\x1a.google.protobuf.TimestampR\aexpires\x128\n" +
+	"\theartbeat\x18\r \x01(\v2\x1a.google.protobuf.TimestampR\theartbeat\x12\x18\n" +
+	"\aresumes\x18\x0e \x01(\x05R\aresumes\x12\x14\n" +
+	"\x05turns\x18\x0f \x01(\x05R\x05turns\x12.\n" +
+	"\x13max_runtime_seconds\x18\x10 \x01(\x03R\x11maxRuntimeSeconds\x12\x12\n" +
+	"\x04task\x18\x11 \x01(\tR\x04task\x12#\n" +
+	"\rlease_seconds\x18\x12 \x01(\x03R\fleaseSeconds\"\xcb\x01\n" +
 	"\n" +
 	"Attachment\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\x03R\x02id\x12\x12\n" +
@@ -2992,23 +10854,47 @@ const file_icebath_plugins_kanban_v1_kanban_proto_rawDesc = "" +
 	"\x04size\x18\x04 \x01(\x03R\x04size\x12\x0e\n" +
 	"\x02by\x18\x05 \x01(\tR\x02by\x12\x12\n" +
 	"\x04path\x18\x06 \x01(\tR\x04path\x12*\n" +
-	"\x02at\x18\a \x01(\v2\x1a.google.protobuf.TimestampR\x02at\"j\n" +
+	"\x02at\x18\a \x01(\v2\x1a.google.protobuf.TimestampR\x02at\x12\x12\n" +
+	"\x04task\x18\b \x01(\tR\x04task\"\x9e\x01\n" +
 	"\x06Action\x12\x14\n" +
 	"\x05label\x18\x01 \x01(\tR\x05label\x12\x18\n" +
 	"\acommand\x18\x02 \x01(\tR\acommand\x12\x12\n" +
 	"\x04kind\x18\x03 \x01(\tR\x04kind\x12\x1c\n" +
-	"\tsuggested\x18\x04 \x01(\bR\tsuggested\"\xa4\x01\n" +
+	"\tsuggested\x18\x04 \x01(\bR\tsuggested\x12\x14\n" +
+	"\x05slash\x18\x05 \x01(\tR\x05slash\x12\x1c\n" +
+	"\tworkspace\x18\x06 \x01(\tR\tworkspace\"\xc2\x02\n" +
 	"\aWarning\x12\x12\n" +
 	"\x04kind\x18\x01 \x01(\tR\x04kind\x12\x1a\n" +
 	"\bseverity\x18\x02 \x01(\tR\bseverity\x12\x14\n" +
 	"\x05title\x18\x03 \x01(\tR\x05title\x12\x16\n" +
 	"\x06detail\x18\x04 \x01(\tR\x06detail\x12;\n" +
-	"\aactions\x18\x05 \x03(\v2!.icebath.plugins.kanban.v1.ActionR\aactions\"T\n" +
+	"\aactions\x18\x05 \x03(\v2!.icebath.plugins.kanban.v1.ActionR\aactions\x120\n" +
+	"\x05first\x18\x06 \x01(\v2\x1a.google.protobuf.TimestampR\x05first\x12.\n" +
+	"\x04last\x18\a \x01(\v2\x1a.google.protobuf.TimestampR\x04last\x12\x14\n" +
+	"\x05count\x18\b \x01(\x05R\x05count\x12\x10\n" +
+	"\x03run\x18\t \x01(\x03R\x03run\x12\x12\n" +
+	"\x04data\x18\n" +
+	" \x01(\tR\x04data\"J\n" +
+	"\x06Choice\x12\x14\n" +
+	"\x05value\x18\x01 \x01(\tR\x05value\x12\x14\n" +
+	"\x05title\x18\x02 \x01(\tR\x05title\x12\x14\n" +
+	"\x05about\x18\x03 \x01(\tR\x05about\"\xfd\x02\n" +
 	"\x04Move\x12\x12\n" +
 	"\x04verb\x18\x01 \x01(\tR\x04verb\x12\x0e\n" +
 	"\x02to\x18\x02 \x01(\tR\x02to\x12\x14\n" +
 	"\x05about\x18\x03 \x01(\tR\x05about\x12\x12\n" +
-	"\x04asks\x18\x04 \x01(\bR\x04asks\"\x9c\x04\n" +
+	"\x04asks\x18\x04 \x01(\bR\x04asks\x12\x16\n" +
+	"\x06reason\x18\x05 \x01(\tR\x06reason\x12\x14\n" +
+	"\x05until\x18\x06 \x01(\bR\x05until\x127\n" +
+	"\x05kinds\x18\a \x03(\v2!.icebath.plugins.kanban.v1.ChoiceR\x05kinds\x12\x14\n" +
+	"\x05stops\x18\b \x01(\bR\x05stops\x12'\n" +
+	"\x0freason_required\x18\t \x01(\bR\x0ereasonRequired\x12\x1a\n" +
+	"\breviewer\x18\n" +
+	" \x01(\bR\breviewer\x12\x16\n" +
+	"\x06result\x18\v \x01(\bR\x06result\x12\x1a\n" +
+	"\bmetadata\x18\f \x01(\bR\bmetadata\x12\x17\n" +
+	"\adry_run\x18\r \x01(\bR\x06dryRun\x12\x18\n" +
+	"\asources\x18\x0e \x03(\tR\asources\"\x80\x05\n" +
 	"\fTaskResponse\x12\x14\n" +
 	"\x05board\x18\x01 \x01(\tR\x05board\x122\n" +
 	"\x04task\x18\x02 \x01(\v2\x1e.icebath.plugins.kanban.v1.RowR\x04task\x128\n" +
@@ -3020,7 +10906,10 @@ const file_icebath_plugins_kanban_v1_kanban_proto_rawDesc = "" +
 	"\bwarnings\x18\b \x03(\v2\".icebath.plugins.kanban.v1.WarningR\bwarnings\x125\n" +
 	"\x05moves\x18\t \x03(\v2\x1f.icebath.plugins.kanban.v1.MoveR\x05moves\x12\x18\n" +
 	"\amessage\x18\n" +
-	" \x01(\tR\amessage\"\xb4\x03\n" +
+	" \x01(\tR\amessage\x12%\n" +
+	"\x0elatest_summary\x18\v \x01(\tR\rlatestSummary\x12\x18\n" +
+	"\aretries\x18\f \x01(\x05R\aretries\x12!\n" +
+	"\fretries_from\x18\r \x01(\tR\vretriesFrom\"\xdc\a\n" +
 	"\vSaveRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x14\n" +
 	"\x05board\x18\x02 \x01(\tR\x05board\x12\x0e\n" +
@@ -3036,10 +10925,36 @@ const file_icebath_plugins_kanban_v1_kanban_proto_rawDesc = "" +
 	"\aparents\x18\v \x03(\tR\aparents\x12\x18\n" +
 	"\asession\x18\f \x01(\tR\asession\x12\x18\n" +
 	"\aproject\x18\r \x01(\tR\aproject\x12>\n" +
-	"\bwritable\x18\x0e \x01(\v2\".icebath.plugins.kanban.v1.FoldersR\bwritableB\b\n" +
+	"\bwritable\x18\x0e \x01(\v2\".icebath.plugins.kanban.v1.FoldersR\bwritable\x12\x1c\n" +
+	"\tworkspace\x18\x0f \x01(\tR\tworkspace\x12\x16\n" +
+	"\x06branch\x18\x10 \x01(\tR\x06branch\x12\x16\n" +
+	"\x06tenant\x18\x11 \x01(\tR\x06tenant\x12\x10\n" +
+	"\x03key\x18\x12 \x01(\tR\x03key\x12.\n" +
+	"\x13max_runtime_seconds\x18\x13 \x01(\x03R\x11maxRuntimeSeconds\x12\x1f\n" +
+	"\vmax_retries\x18\x14 \x01(\x05R\n" +
+	"maxRetries\x12\x14\n" +
+	"\x05model\x18\x15 \x01(\tR\x05model\x12\x1a\n" +
+	"\bprovider\x18\x16 \x01(\tR\bprovider\x12\x1a\n" +
+	"\bcontract\x18\x17 \x01(\tR\bcontract\x12\x12\n" +
+	"\x04goal\x18\x18 \x01(\bR\x04goal\x12\x1d\n" +
+	"\n" +
+	"goal_turns\x18\x19 \x01(\x05R\tgoalTurns\x12\x18\n" +
+	"\ablocked\x18\x1a \x01(\bR\ablocked\x12\x1d\n" +
+	"\n" +
+	"created_by\x18\x1b \x01(\tR\tcreatedBy\x12\x1b\n" +
+	"\x06result\x18\x1c \x01(\tH\x03R\x06result\x88\x01\x01\x12\x1d\n" +
+	"\asummary\x18\x1d \x01(\tH\x04R\asummary\x88\x01\x01\x12\x1f\n" +
+	"\bmetadata\x18\x1e \x01(\tH\x05R\bmetadata\x88\x01\x01\x12\x1b\n" +
+	"\tbody_path\x18\x1f \x01(\tR\bbodyPath\x12\x1d\n" +
+	"\n" +
+	"request_id\x18  \x01(\tR\trequestIdB\b\n" +
 	"\x06_titleB\a\n" +
 	"\x05_bodyB\v\n" +
-	"\t_priority\"\xbf\x01\n" +
+	"\t_priorityB\t\n" +
+	"\a_resultB\n" +
+	"\n" +
+	"\b_summaryB\v\n" +
+	"\t_metadata\"\xc7\x02\n" +
 	"\vMoveRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x14\n" +
 	"\x05board\x18\x02 \x01(\tR\x05board\x12\x0e\n" +
@@ -3047,25 +10962,547 @@ const file_icebath_plugins_kanban_v1_kanban_proto_rawDesc = "" +
 	"\x04verb\x18\x04 \x01(\tR\x04verb\x12\x16\n" +
 	"\x06reason\x18\x05 \x01(\tR\x06reason\x120\n" +
 	"\x05until\x18\x06 \x01(\v2\x1a.google.protobuf.TimestampR\x05until\x12\x12\n" +
-	"\x04kind\x18\a \x01(\tR\x04kind\"d\n" +
+	"\x04kind\x18\a \x01(\tR\x04kind\x12\x17\n" +
+	"\adry_run\x18\b \x01(\bR\x06dryRun\x12\x16\n" +
+	"\x06result\x18\t \x01(\tR\x06result\x12\x1a\n" +
+	"\bmetadata\x18\n" +
+	" \x01(\tR\bmetadata\x12\x1a\n" +
+	"\breviewer\x18\v \x01(\tR\breviewer\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\f \x01(\tR\trequestId\"\xb4\x01\n" +
 	"\x0eCommentRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x14\n" +
 	"\x05board\x18\x02 \x01(\tR\x05board\x12\x0e\n" +
 	"\x02id\x18\x03 \x01(\tR\x02id\x12\x12\n" +
-	"\x04text\x18\x04 \x01(\tR\x04text\"\x85\x01\n" +
+	"\x04text\x18\x04 \x01(\tR\x04text\x12\x16\n" +
+	"\x06author\x18\x05 \x01(\tR\x06author\x12\x17\n" +
+	"\amax_len\x18\x06 \x01(\x05R\x06maxLen\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\a \x01(\tR\trequestId\"\xbc\x01\n" +
 	"\rAssignRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x14\n" +
 	"\x05board\x18\x02 \x01(\tR\x05board\x12\x0e\n" +
 	"\x02id\x18\x03 \x01(\tR\x02id\x12\x1a\n" +
 	"\bassignee\x18\x04 \x01(\tR\bassignee\x12\x18\n" +
-	"\areclaim\x18\x05 \x01(\bR\areclaim\"g\n" +
+	"\areclaim\x18\x05 \x01(\bR\areclaim\x12\x16\n" +
+	"\x06reason\x18\x06 \x01(\tR\x06reason\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\a \x01(\tR\trequestId\"\x86\x01\n" +
 	"\rRemoveRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x14\n" +
 	"\x05board\x18\x02 \x01(\tR\x05board\x12\x0e\n" +
 	"\x02id\x18\x03 \x01(\tR\x02id\x12\x16\n" +
-	"\x06delete\x18\x04 \x01(\bR\x06delete\"*\n" +
+	"\x06delete\x18\x04 \x01(\bR\x06delete\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x05 \x01(\tR\trequestId\"D\n" +
 	"\x0eRemoveResponse\x12\x18\n" +
-	"\amessage\x18\x01 \x01(\tR\amessage\"\xc9\x01\n" +
+	"\amessage\x18\x01 \x01(\tR\amessage\x12\x18\n" +
+	"\astopped\x18\x02 \x01(\bR\astopped\"\x87\x01\n" +
+	"\x0eReclaimRequest\x12\x18\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x14\n" +
+	"\x05board\x18\x02 \x01(\tR\x05board\x12\x0e\n" +
+	"\x02id\x18\x03 \x01(\tR\x02id\x12\x16\n" +
+	"\x06reason\x18\x04 \x01(\tR\x06reason\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x05 \x01(\tR\trequestId\"\xeb\x01\n" +
+	"\x0fSetModelRequest\x12\x18\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x14\n" +
+	"\x05board\x18\x02 \x01(\tR\x05board\x12\x0e\n" +
+	"\x02id\x18\x03 \x01(\tR\x02id\x12\x19\n" +
+	"\x05model\x18\x04 \x01(\tH\x00R\x05model\x88\x01\x01\x12\x1f\n" +
+	"\bprovider\x18\x05 \x01(\tH\x01R\bprovider\x88\x01\x01\x12\x1b\n" +
+	"\x06effort\x18\x06 \x01(\tH\x02R\x06effort\x88\x01\x01\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\a \x01(\tR\trequestIdB\b\n" +
+	"\x06_modelB\v\n" +
+	"\t_providerB\t\n" +
+	"\a_effort\"\x8b\x01\n" +
+	"\x13SetWorkspaceRequest\x12\x18\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x14\n" +
+	"\x05board\x18\x02 \x01(\tR\x05board\x12\x0e\n" +
+	"\x02id\x18\x03 \x01(\tR\x02id\x12\x1c\n" +
+	"\tworkspace\x18\x04 \x01(\tR\tworkspace\x12\x16\n" +
+	"\x06branch\x18\x05 \x01(\tR\x06branch\"\xa6\x01\n" +
+	"\fClaimRequest\x12\x18\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x14\n" +
+	"\x05board\x18\x02 \x01(\tR\x05board\x12\x0e\n" +
+	"\x02id\x18\x03 \x01(\tR\x02id\x12\x1f\n" +
+	"\vttl_seconds\x18\x04 \x01(\x03R\n" +
+	"ttlSeconds\x12\x16\n" +
+	"\x06author\x18\x05 \x01(\tR\x06author\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x06 \x01(\tR\trequestId\"y\n" +
+	"\rClaimResponse\x120\n" +
+	"\x03run\x18\x01 \x01(\v2\x1e.icebath.plugins.kanban.v1.RunR\x03run\x12\x1c\n" +
+	"\tworkspace\x18\x02 \x01(\tR\tworkspace\x12\x18\n" +
+	"\amessage\x18\x03 \x01(\tR\amessage\"\x85\x01\n" +
+	"\x10HeartbeatRequest\x12\x18\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x14\n" +
+	"\x05board\x18\x02 \x01(\tR\x05board\x12\x0e\n" +
+	"\x02id\x18\x03 \x01(\tR\x02id\x12\x12\n" +
+	"\x04note\x18\x04 \x01(\tR\x04note\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x05 \x01(\tR\trequestId\"\xeb\x01\n" +
+	"\rAttachRequest\x12\x18\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x14\n" +
+	"\x05board\x18\x02 \x01(\tR\x05board\x12\x0e\n" +
+	"\x02id\x18\x03 \x01(\tR\x02id\x12\x12\n" +
+	"\x04name\x18\x04 \x01(\tR\x04name\x12!\n" +
+	"\fcontent_type\x18\x05 \x01(\tR\vcontentType\x12\x18\n" +
+	"\acontent\x18\x06 \x01(\fR\acontent\x12\x16\n" +
+	"\x06author\x18\a \x01(\tR\x06author\x12\x12\n" +
+	"\x04path\x18\b \x01(\tR\x04path\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\t \x01(\tR\trequestId\"~\n" +
+	"\rDetachRequest\x12\x18\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x14\n" +
+	"\x05board\x18\x02 \x01(\tR\x05board\x12\x1e\n" +
+	"\n" +
+	"attachment\x18\x03 \x01(\x03R\n" +
+	"attachment\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x04 \x01(\tR\trequestId\"a\n" +
+	"\x0fDownloadRequest\x12\x18\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x14\n" +
+	"\x05board\x18\x02 \x01(\tR\x05board\x12\x1e\n" +
+	"\n" +
+	"attachment\x18\x03 \x01(\x03R\n" +
+	"attachment\"s\n" +
+	"\x10DownloadResponse\x12E\n" +
+	"\n" +
+	"attachment\x18\x01 \x01(\v2%.icebath.plugins.kanban.v1.AttachmentR\n" +
+	"attachment\x12\x18\n" +
+	"\acontent\x18\x02 \x01(\fR\acontent\"\x8a\x01\n" +
+	"\vLinkRequest\x12\x18\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x14\n" +
+	"\x05board\x18\x02 \x01(\tR\x05board\x12\x16\n" +
+	"\x06parent\x18\x03 \x01(\tR\x06parent\x12\x14\n" +
+	"\x05child\x18\x04 \x01(\tR\x05child\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x05 \x01(\tR\trequestId\"\x86\x01\n" +
+	"\fLinkResponse\x12\x16\n" +
+	"\x06parent\x18\x01 \x01(\tR\x06parent\x12\x14\n" +
+	"\x05child\x18\x02 \x01(\tR\x05child\x12\x18\n" +
+	"\ademoted\x18\x03 \x01(\bR\ademoted\x12\x14\n" +
+	"\x05gated\x18\x04 \x01(\bR\x05gated\x12\x18\n" +
+	"\amessage\x18\x05 \x01(\tR\amessage\"\xe8\x01\n" +
+	"\vPlanRequest\x12\x18\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x14\n" +
+	"\x05board\x18\x02 \x01(\tR\x05board\x12\x0e\n" +
+	"\x02id\x18\x03 \x01(\tR\x02id\x12\x10\n" +
+	"\x03all\x18\x04 \x01(\bR\x03all\x12\x16\n" +
+	"\x06tenant\x18\x05 \x01(\tR\x06tenant\x12\x16\n" +
+	"\x06author\x18\x06 \x01(\tR\x06author\x12\x1e\n" +
+	"\n" +
+	"background\x18\a \x01(\bR\n" +
+	"background\x12\x18\n" +
+	"\asession\x18\b \x01(\tR\asession\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\t \x01(\tR\trequestId\"{\n" +
+	"\vPlanOutcome\x12\x12\n" +
+	"\x04task\x18\x01 \x01(\tR\x04task\x12\x0e\n" +
+	"\x02ok\x18\x02 \x01(\bR\x02ok\x12\x16\n" +
+	"\x06reason\x18\x03 \x01(\tR\x06reason\x12\x14\n" +
+	"\x05title\x18\x04 \x01(\tR\x05title\x12\x1a\n" +
+	"\bchildren\x18\x05 \x03(\tR\bchildren\"\x9e\x01\n" +
+	"\fPlanResponse\x12B\n" +
+	"\boutcomes\x18\x01 \x03(\v2&.icebath.plugins.kanban.v1.PlanOutcomeR\boutcomes\x12\x16\n" +
+	"\x06parked\x18\x02 \x03(\tR\x06parked\x12\x18\n" +
+	"\apending\x18\x03 \x03(\tR\apending\x12\x18\n" +
+	"\amessage\x18\x04 \x01(\tR\amessage\"\xa2\x04\n" +
+	"\vBulkRequest\x12\x18\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x14\n" +
+	"\x05board\x18\x02 \x01(\tR\x05board\x12\x10\n" +
+	"\x03ids\x18\x03 \x03(\tR\x03ids\x12\x1b\n" +
+	"\x06status\x18\x04 \x01(\tH\x00R\x06status\x88\x01\x01\x12\x18\n" +
+	"\aarchive\x18\x05 \x01(\bR\aarchive\x12\x1f\n" +
+	"\bassignee\x18\x06 \x01(\tH\x01R\bassignee\x88\x01\x01\x12\x18\n" +
+	"\areclaim\x18\a \x01(\bR\areclaim\x12\x1f\n" +
+	"\bpriority\x18\b \x01(\x05H\x02R\bpriority\x88\x01\x01\x12\x1b\n" +
+	"\x06result\x18\t \x01(\tH\x03R\x06result\x88\x01\x01\x12\x1d\n" +
+	"\asummary\x18\n" +
+	" \x01(\tH\x04R\asummary\x88\x01\x01\x12\x1f\n" +
+	"\bmetadata\x18\v \x01(\tH\x05R\bmetadata\x88\x01\x01\x12\x19\n" +
+	"\x05model\x18\f \x01(\tH\x06R\x05model\x88\x01\x01\x12\x1f\n" +
+	"\bprovider\x18\r \x01(\tH\aR\bprovider\x88\x01\x01\x12\x1b\n" +
+	"\x06effort\x18\x0e \x01(\tH\bR\x06effort\x88\x01\x01\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x0f \x01(\tR\trequestIdB\t\n" +
+	"\a_statusB\v\n" +
+	"\t_assigneeB\v\n" +
+	"\t_priorityB\t\n" +
+	"\a_resultB\n" +
+	"\n" +
+	"\b_summaryB\v\n" +
+	"\t_metadataB\b\n" +
+	"\x06_modelB\v\n" +
+	"\t_providerB\t\n" +
+	"\a_effort\"C\n" +
+	"\vBulkOutcome\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x12\x0e\n" +
+	"\x02ok\x18\x02 \x01(\bR\x02ok\x12\x14\n" +
+	"\x05error\x18\x03 \x01(\tR\x05error\"j\n" +
+	"\fBulkResponse\x12@\n" +
+	"\aresults\x18\x01 \x03(\v2&.icebath.plugins.kanban.v1.BulkOutcomeR\aresults\x12\x18\n" +
+	"\amessage\x18\x02 \x01(\tR\amessage\"\xb5\x01\n" +
+	"\vSwarmWorker\x12\x18\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x14\n" +
+	"\x05title\x18\x02 \x01(\tR\x05title\x12\x12\n" +
+	"\x04body\x18\x03 \x01(\tR\x04body\x12\x16\n" +
+	"\x06skills\x18\x04 \x03(\tR\x06skills\x12\x1a\n" +
+	"\bpriority\x18\x05 \x01(\x05R\bpriority\x12.\n" +
+	"\x13max_runtime_seconds\x18\x06 \x01(\x03R\x11maxRuntimeSeconds\"\xd4\x03\n" +
+	"\fSwarmRequest\x12\x18\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x14\n" +
+	"\x05board\x18\x02 \x01(\tR\x05board\x12\x12\n" +
+	"\x04goal\x18\x03 \x01(\tR\x04goal\x12@\n" +
+	"\aworkers\x18\x04 \x03(\v2&.icebath.plugins.kanban.v1.SwarmWorkerR\aworkers\x12\x1a\n" +
+	"\bverifier\x18\x05 \x01(\tR\bverifier\x12 \n" +
+	"\vsynthesizer\x18\x06 \x01(\tR\vsynthesizer\x12\x14\n" +
+	"\x05title\x18\a \x01(\tR\x05title\x12\x1c\n" +
+	"\tworkspace\x18\b \x01(\tR\tworkspace\x12\x16\n" +
+	"\x06branch\x18\t \x01(\tR\x06branch\x12\x18\n" +
+	"\aproject\x18\n" +
+	" \x01(\tR\aproject\x12\x16\n" +
+	"\x06tenant\x18\v \x01(\tR\x06tenant\x12\x1a\n" +
+	"\bpriority\x18\f \x01(\x05R\bpriority\x12\x10\n" +
+	"\x03key\x18\r \x01(\tR\x03key\x12\x16\n" +
+	"\x06effort\x18\x0e \x01(\tR\x06effort\x12\x1d\n" +
+	"\n" +
+	"created_by\x18\x0f \x01(\tR\tcreatedBy\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x10 \x01(\tR\trequestId\"\x95\x01\n" +
+	"\rSwarmResponse\x12\x12\n" +
+	"\x04root\x18\x01 \x01(\tR\x04root\x12\x18\n" +
+	"\aworkers\x18\x02 \x03(\tR\aworkers\x12\x1a\n" +
+	"\bverifier\x18\x03 \x01(\tR\bverifier\x12 \n" +
+	"\vsynthesizer\x18\x04 \x01(\tR\vsynthesizer\x12\x18\n" +
+	"\amessage\x18\x05 \x01(\tR\amessage\"W\n" +
+	"\x11BlackboardRequest\x12\x18\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x14\n" +
+	"\x05board\x18\x02 \x01(\tR\x05board\x12\x12\n" +
+	"\x04root\x18\x03 \x01(\tR\x04root\"Q\n" +
+	"\x0fBlackboardEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value\x12\x16\n" +
+	"\x06author\x18\x03 \x01(\tR\x06author\"t\n" +
+	"\x12BlackboardResponse\x12D\n" +
+	"\aentries\x18\x01 \x03(\v2*.icebath.plugins.kanban.v1.BlackboardEntryR\aentries\x12\x18\n" +
+	"\amessage\x18\x02 \x01(\tR\amessage\"\xb0\x01\n" +
+	"\vPostRequest\x12\x18\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x14\n" +
+	"\x05board\x18\x02 \x01(\tR\x05board\x12\x12\n" +
+	"\x04root\x18\x03 \x01(\tR\x04root\x12\x10\n" +
+	"\x03key\x18\x04 \x01(\tR\x03key\x12\x14\n" +
+	"\x05value\x18\x05 \x01(\tR\x05value\x12\x16\n" +
+	"\x06author\x18\x06 \x01(\tR\x06author\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\a \x01(\tR\trequestId\"\x9a\x01\n" +
+	"\x0fEstimateRequest\x12\x18\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x14\n" +
+	"\x05board\x18\x02 \x01(\tR\x05board\x12\x0e\n" +
+	"\x02id\x18\x03 \x01(\tR\x02id\x12\x14\n" +
+	"\x05title\x18\x04 \x01(\tR\x05title\x12\x12\n" +
+	"\x04body\x18\x05 \x01(\tR\x04body\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x06 \x01(\tR\trequestId\"\xa4\x01\n" +
+	"\x10EstimateResponse\x12\x0e\n" +
+	"\x02ok\x18\x01 \x01(\bR\x02ok\x12\x16\n" +
+	"\x06reason\x18\x02 \x01(\tR\x06reason\x12\x12\n" +
+	"\x04task\x18\x03 \x01(\tR\x04task\x12\x16\n" +
+	"\x06tokens\x18\x04 \x01(\x03R\x06tokens\x12\x1e\n" +
+	"\n" +
+	"complexity\x18\x05 \x01(\tR\n" +
+	"complexity\x12\x1c\n" +
+	"\trationale\x18\x06 \x01(\tR\trationale\"\"\n" +
+	"\fTextResponse\x12\x12\n" +
+	"\x04text\x18\x01 \x01(\tR\x04text\"`\n" +
+	"\n" +
+	"LogRequest\x12\x18\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x14\n" +
+	"\x05board\x18\x02 \x01(\tR\x05board\x12\x0e\n" +
+	"\x02id\x18\x03 \x01(\tR\x02id\x12\x12\n" +
+	"\x04tail\x18\x04 \x01(\x03R\x04tail\"S\n" +
+	"\vLogResponse\x12\x12\n" +
+	"\x04text\x18\x01 \x01(\tR\x04text\x12\x12\n" +
+	"\x04size\x18\x02 \x01(\x03R\x04size\x12\x1c\n" +
+	"\ttruncated\x18\x03 \x01(\bR\ttruncated\"g\n" +
+	"\vRunsRequest\x12\x18\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x14\n" +
+	"\x05board\x18\x02 \x01(\tR\x05board\x12\x0e\n" +
+	"\x02id\x18\x03 \x01(\tR\x02id\x12\x18\n" +
+	"\aoutcome\x18\x04 \x01(\tR\aoutcome\"B\n" +
+	"\fRunsResponse\x122\n" +
+	"\x04runs\x18\x01 \x03(\v2\x1e.icebath.plugins.kanban.v1.RunR\x04runs\"N\n" +
+	"\n" +
+	"RunRequest\x12\x18\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x14\n" +
+	"\x05board\x18\x02 \x01(\tR\x05board\x12\x10\n" +
+	"\x03run\x18\x03 \x01(\x03R\x03run\"?\n" +
+	"\vRunResponse\x120\n" +
+	"\x03run\x18\x01 \x01(\v2\x1e.icebath.plugins.kanban.v1.RunR\x03run\"@\n" +
+	"\x0eWorkersRequest\x12\x18\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x14\n" +
+	"\x05board\x18\x02 \x01(\tR\x05board\"\x98\x01\n" +
+	"\x06Worker\x120\n" +
+	"\x03run\x18\x01 \x01(\v2\x1e.icebath.plugins.kanban.v1.RunR\x03run\x12\x14\n" +
+	"\x05title\x18\x02 \x01(\tR\x05title\x12\x16\n" +
+	"\x06status\x18\x03 \x01(\tR\x06status\x12\x1a\n" +
+	"\bassignee\x18\x04 \x01(\tR\bassignee\x12\x12\n" +
+	"\x04live\x18\x05 \x01(\bR\x04live\"\x84\x01\n" +
+	"\x0fWorkersResponse\x12;\n" +
+	"\aworkers\x18\x01 \x03(\v2!.icebath.plugins.kanban.v1.WorkerR\aworkers\x124\n" +
+	"\achecked\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\achecked\"\x90\x03\n" +
+	"\x0fInspectResponse\x12\x10\n" +
+	"\x03run\x18\x01 \x01(\x03R\x03run\x12\x12\n" +
+	"\x04task\x18\x02 \x01(\tR\x04task\x12\x14\n" +
+	"\x05alive\x18\x03 \x01(\bR\x05alive\x12\x16\n" +
+	"\x06reason\x18\x04 \x01(\tR\x06reason\x12\x18\n" +
+	"\asession\x18\x05 \x01(\tR\asession\x12\x18\n" +
+	"\aprofile\x18\x06 \x01(\tR\aprofile\x12\x14\n" +
+	"\x05turns\x18\a \x01(\x05R\x05turns\x12\x18\n" +
+	"\aresumes\x18\b \x01(\x05R\aresumes\x12'\n" +
+	"\x0fruntime_seconds\x18\t \x01(\x03R\x0eruntimeSeconds\x12.\n" +
+	"\x13max_runtime_seconds\x18\n" +
+	" \x01(\x03R\x11maxRuntimeSeconds\x128\n" +
+	"\theartbeat\x18\v \x01(\v2\x1a.google.protobuf.TimestampR\theartbeat\x122\n" +
+	"\x15heartbeat_age_seconds\x18\f \x01(\x03R\x13heartbeatAgeSeconds\"\x8b\x01\n" +
+	"\x10TerminateRequest\x12\x18\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x14\n" +
+	"\x05board\x18\x02 \x01(\tR\x05board\x12\x10\n" +
+	"\x03run\x18\x03 \x01(\x03R\x03run\x12\x16\n" +
+	"\x06reason\x18\x04 \x01(\tR\x06reason\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x05 \x01(\tR\trequestId\"S\n" +
+	"\x11TerminateResponse\x12\x10\n" +
+	"\x03run\x18\x01 \x01(\x03R\x03run\x12\x12\n" +
+	"\x04task\x18\x02 \x01(\tR\x04task\x12\x18\n" +
+	"\amessage\x18\x03 \x01(\tR\amessage\">\n" +
+	"\fStatsRequest\x12\x18\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x14\n" +
+	"\x05board\x18\x02 \x01(\tR\x05board\"\x8a\x01\n" +
+	"\x06Counts\x12E\n" +
+	"\x06counts\x18\x01 \x03(\v2-.icebath.plugins.kanban.v1.Counts.CountsEntryR\x06counts\x1a9\n" +
+	"\vCountsEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\x05R\x05value:\x028\x01\"\xbc\x03\n" +
+	"\rStatsResponse\x12S\n" +
+	"\tby_status\x18\x01 \x03(\v26.icebath.plugins.kanban.v1.StatsResponse.ByStatusEntryR\bbyStatus\x12Y\n" +
+	"\vby_assignee\x18\x02 \x03(\v28.icebath.plugins.kanban.v1.StatsResponse.ByAssigneeEntryR\n" +
+	"byAssignee\x120\n" +
+	"\x14oldest_ready_seconds\x18\x03 \x01(\x03R\x12oldestReadySeconds\x12*\n" +
+	"\x02at\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\x02at\x1a;\n" +
+	"\rByStatusEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\x05R\x05value:\x028\x01\x1a`\n" +
+	"\x0fByAssigneeEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x127\n" +
+	"\x05value\x18\x02 \x01(\v2!.icebath.plugins.kanban.v1.CountsR\x05value:\x028\x01\"B\n" +
+	"\x10AssigneesRequest\x12\x18\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x14\n" +
+	"\x05board\x18\x02 \x01(\tR\x05board\"\xbb\x01\n" +
+	"\bAssignee\x12\x12\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name\x12\x17\n" +
+	"\aon_disk\x18\x02 \x01(\bR\x06onDisk\x12G\n" +
+	"\x06counts\x18\x03 \x03(\v2/.icebath.plugins.kanban.v1.Assignee.CountsEntryR\x06counts\x1a9\n" +
+	"\vCountsEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\x05R\x05value:\x028\x01\"V\n" +
+	"\x11AssigneesResponse\x12A\n" +
+	"\tassignees\x18\x01 \x03(\v2#.icebath.plugins.kanban.v1.AssigneeR\tassignees\"t\n" +
+	"\x12DiagnosticsRequest\x12\x18\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x14\n" +
+	"\x05board\x18\x02 \x01(\tR\x05board\x12\x1a\n" +
+	"\bseverity\x18\x03 \x01(\tR\bseverity\x12\x12\n" +
+	"\x04task\x18\x04 \x01(\tR\x04task\"\xaf\x01\n" +
+	"\x0fTaskDiagnostics\x12\x12\n" +
+	"\x04task\x18\x01 \x01(\tR\x04task\x12\x14\n" +
+	"\x05title\x18\x02 \x01(\tR\x05title\x12\x16\n" +
+	"\x06status\x18\x03 \x01(\tR\x06status\x12\x1a\n" +
+	"\bassignee\x18\x04 \x01(\tR\bassignee\x12>\n" +
+	"\bwarnings\x18\x05 \x03(\v2\".icebath.plugins.kanban.v1.WarningR\bwarnings\"\x87\x01\n" +
+	"\x13DiagnosticsResponse\x12@\n" +
+	"\x05tasks\x18\x01 \x03(\v2*.icebath.plugins.kanban.v1.TaskDiagnosticsR\x05tasks\x12\x18\n" +
+	"\aallowed\x18\x02 \x01(\tR\aallowed\x12\x14\n" +
+	"\x05count\x18\x03 \x01(\x05R\x05count\"+\n" +
+	"\x0fWorkflowRequest\x12\x18\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\"\x86\x01\n" +
+	"\x10WorkflowResponse\x12;\n" +
+	"\acolumns\x18\x01 \x03(\v2!.icebath.plugins.kanban.v1.ColumnR\acolumns\x125\n" +
+	"\x05moves\x18\x02 \x03(\v2\x1f.icebath.plugins.kanban.v1.MoveR\x05moves\"\x98\x02\n" +
+	"\x14OrchestrationRequest\x12\x18\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x1d\n" +
+	"\aplanner\x18\x02 \x01(\tH\x00R\aplanner\x88\x01\x01\x12.\n" +
+	"\x10default_assignee\x18\x03 \x01(\tH\x01R\x0fdefaultAssignee\x88\x01\x01\x12*\n" +
+	"\x0eauto_decompose\x18\x04 \x01(\bH\x02R\rautoDecompose\x88\x01\x01\x12&\n" +
+	"\fauto_promote\x18\x05 \x01(\bH\x03R\vautoPromote\x88\x01\x01B\n" +
+	"\n" +
+	"\b_plannerB\x13\n" +
+	"\x11_default_assigneeB\x11\n" +
+	"\x0f_auto_decomposeB\x0f\n" +
+	"\r_auto_promote\"\xb4\x02\n" +
+	"\x15OrchestrationResponse\x12\x18\n" +
+	"\aplanner\x18\x01 \x01(\tR\aplanner\x12)\n" +
+	"\x10default_assignee\x18\x02 \x01(\tR\x0fdefaultAssignee\x12%\n" +
+	"\x0eauto_decompose\x18\x03 \x01(\bR\rautoDecompose\x12!\n" +
+	"\fauto_promote\x18\x04 \x01(\bR\vautoPromote\x12)\n" +
+	"\x10resolved_planner\x18\x05 \x01(\tR\x0fresolvedPlanner\x12:\n" +
+	"\x19resolved_default_assignee\x18\x06 \x01(\tR\x17resolvedDefaultAssignee\x12%\n" +
+	"\x0eactive_profile\x18\a \x01(\tR\ractiveProfile\"\xc6\x02\n" +
+	"\fSubscription\x12\x12\n" +
+	"\x04task\x18\x01 \x01(\tR\x04task\x12\x10\n" +
+	"\x03app\x18\x02 \x01(\tR\x03app\x12\x12\n" +
+	"\x04chat\x18\x03 \x01(\tR\x04chat\x12\x16\n" +
+	"\x06thread\x18\x04 \x01(\tR\x06thread\x12\x12\n" +
+	"\x04kind\x18\x05 \x01(\tR\x04kind\x12\x12\n" +
+	"\x04user\x18\x06 \x01(\tR\x04user\x12\x14\n" +
+	"\x05scope\x18\a \x01(\tR\x05scope\x12\x14\n" +
+	"\x05owner\x18\b \x01(\tR\x05owner\x12\x12\n" +
+	"\x04mode\x18\t \x01(\tR\x04mode\x124\n" +
+	"\acreated\x18\n" +
+	" \x01(\v2\x1a.google.protobuf.TimestampR\acreated\x12\x12\n" +
+	"\x04seen\x18\v \x01(\x03R\x04seen\x12\x16\n" +
+	"\x06pinged\x18\f \x01(\x03R\x06pinged\x12\x1a\n" +
+	"\bfailures\x18\r \x01(\x05R\bfailures\"\x92\x02\n" +
+	"\x10SubscribeRequest\x12\x18\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x14\n" +
+	"\x05board\x18\x02 \x01(\tR\x05board\x12\x0e\n" +
+	"\x02id\x18\x03 \x01(\tR\x02id\x12\x12\n" +
+	"\x04mode\x18\x04 \x01(\tR\x04mode\x12\x10\n" +
+	"\x03app\x18\x05 \x01(\tR\x03app\x12\x12\n" +
+	"\x04chat\x18\x06 \x01(\tR\x04chat\x12\x16\n" +
+	"\x06thread\x18\a \x01(\tR\x06thread\x12\x12\n" +
+	"\x04kind\x18\b \x01(\tR\x04kind\x12\x12\n" +
+	"\x04user\x18\t \x01(\tR\x04user\x12\x14\n" +
+	"\x05scope\x18\n" +
+	" \x01(\tR\x05scope\x12\x18\n" +
+	"\asession\x18\v \x01(\tR\asession\x12\x14\n" +
+	"\x05owner\x18\f \x01(\tR\x05owner\"V\n" +
+	"\x14SubscriptionsRequest\x12\x18\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x14\n" +
+	"\x05board\x18\x02 \x01(\tR\x05board\x12\x0e\n" +
+	"\x02id\x18\x03 \x01(\tR\x02id\"\x80\x01\n" +
+	"\x15SubscriptionsResponse\x12M\n" +
+	"\rsubscriptions\x18\x01 \x03(\v2'.icebath.plugins.kanban.v1.SubscriptionR\rsubscriptions\x12\x18\n" +
+	"\amessage\x18\x02 \x01(\tR\amessage\"\xcb\x01\n" +
+	"\x12UnsubscribeRequest\x12\x18\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x14\n" +
+	"\x05board\x18\x02 \x01(\tR\x05board\x12\x0e\n" +
+	"\x02id\x18\x03 \x01(\tR\x02id\x12\x10\n" +
+	"\x03app\x18\x04 \x01(\tR\x03app\x12\x12\n" +
+	"\x04chat\x18\x05 \x01(\tR\x04chat\x12\x16\n" +
+	"\x06thread\x18\x06 \x01(\tR\x06thread\x12\x18\n" +
+	"\asession\x18\a \x01(\tR\asession\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\b \x01(\tR\trequestId\"U\n" +
+	"\x13HomeChannelsRequest\x12\x18\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x14\n" +
+	"\x05board\x18\x02 \x01(\tR\x05board\x12\x0e\n" +
+	"\x02id\x18\x03 \x01(\tR\x02id\"\xb4\x01\n" +
+	"\vHomeChannel\x12\x10\n" +
+	"\x03app\x18\x01 \x01(\tR\x03app\x12\x1b\n" +
+	"\tapp_title\x18\x02 \x01(\tR\bappTitle\x12\x12\n" +
+	"\x04chat\x18\x03 \x01(\tR\x04chat\x12\x16\n" +
+	"\x06thread\x18\x04 \x01(\tR\x06thread\x12\x12\n" +
+	"\x04name\x18\x05 \x01(\tR\x04name\x12\x16\n" +
+	"\x06target\x18\x06 \x01(\tR\x06target\x12\x1e\n" +
+	"\n" +
+	"subscribed\x18\a \x01(\bR\n" +
+	"subscribed\"t\n" +
+	"\x14HomeChannelsResponse\x12B\n" +
+	"\bchannels\x18\x01 \x03(\v2&.icebath.plugins.kanban.v1.HomeChannelR\bchannels\x12\x18\n" +
+	"\amessage\x18\x02 \x01(\tR\amessage\"\x87\x01\n" +
+	"\x14HomeSubscribeRequest\x12\x18\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x14\n" +
+	"\x05board\x18\x02 \x01(\tR\x05board\x12\x0e\n" +
+	"\x02id\x18\x03 \x01(\tR\x02id\x12\x10\n" +
+	"\x03app\x18\x04 \x01(\tR\x03app\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x05 \x01(\tR\trequestId\"\xb0\x01\n" +
+	"\x0fDispatchRequest\x12\x18\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x14\n" +
+	"\x05board\x18\x02 \x01(\tR\x05board\x12\x17\n" +
+	"\adry_run\x18\x03 \x01(\bR\x06dryRun\x12\x10\n" +
+	"\x03max\x18\x04 \x01(\x05R\x03max\x12#\n" +
+	"\rfailure_limit\x18\x05 \x01(\x05R\ffailureLimit\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x06 \x01(\tR\trequestId\"]\n" +
+	"\rDispatchStart\x12\x12\n" +
+	"\x04task\x18\x01 \x01(\tR\x04task\x12\x1a\n" +
+	"\bassignee\x18\x02 \x01(\tR\bassignee\x12\x1c\n" +
+	"\tworkspace\x18\x03 \x01(\tR\tworkspace\"Z\n" +
+	"\x0eDispatchCapped\x12\x12\n" +
+	"\x04task\x18\x01 \x01(\tR\x04task\x12\x1a\n" +
+	"\bassignee\x18\x02 \x01(\tR\bassignee\x12\x18\n" +
+	"\arunning\x18\x03 \x01(\x05R\arunning\"=\n" +
+	"\x0fDispatchGuarded\x12\x12\n" +
+	"\x04task\x18\x01 \x01(\tR\x04task\x12\x16\n" +
+	"\x06reason\x18\x02 \x01(\tR\x06reason\"\xb3\a\n" +
+	"\x10DispatchResponse\x12\x1c\n" +
+	"\treclaimed\x18\x01 \x01(\x05R\treclaimed\x12\x1a\n" +
+	"\bpromoted\x18\x02 \x01(\x05R\bpromoted\x12\x12\n" +
+	"\x04woke\x18\x03 \x01(\x05R\x04woke\x12\x1e\n" +
+	"\n" +
+	"reconciled\x18\x04 \x01(\x05R\n" +
+	"reconciled\x12 \n" +
+	"\vinterrupted\x18\x05 \x01(\x05R\vinterrupted\x12\x18\n" +
+	"\acrashed\x18\x06 \x01(\x05R\acrashed\x12\x1b\n" +
+	"\ttimed_out\x18\a \x01(\x05R\btimedOut\x12\x14\n" +
+	"\x05stale\x18\b \x01(\x05R\x05stale\x12\x17\n" +
+	"\agave_up\x18\t \x01(\x05R\x06gaveUp\x12!\n" +
+	"\frate_limited\x18\n" +
+	" \x01(\x05R\vrateLimited\x12#\n" +
+	"\rcrashed_tasks\x18\v \x03(\tR\fcrashedTasks\x12&\n" +
+	"\x0ftimed_out_tasks\x18\f \x03(\tR\rtimedOutTasks\x12\x1f\n" +
+	"\vstale_tasks\x18\r \x03(\tR\n" +
+	"staleTasks\x12\"\n" +
+	"\rgave_up_tasks\x18\x0e \x03(\tR\vgaveUpTasks\x12,\n" +
+	"\x12rate_limited_tasks\x18\x0f \x03(\tR\x10rateLimitedTasks\x12B\n" +
+	"\astarted\x18\x10 \x03(\v2(.icebath.plugins.kanban.v1.DispatchStartR\astarted\x12\x1e\n" +
+	"\n" +
+	"unassigned\x18\x11 \x03(\tR\n" +
+	"unassigned\x12\"\n" +
+	"\fnonspawnable\x18\x12 \x03(\tR\fnonspawnable\x12\x1c\n" +
+	"\tdefaulted\x18\x13 \x03(\tR\tdefaulted\x12\x1a\n" +
+	"\bfallback\x18\x14 \x01(\tR\bfallback\x12A\n" +
+	"\x06capped\x18\x15 \x03(\v2).icebath.plugins.kanban.v1.DispatchCappedR\x06capped\x12D\n" +
+	"\aguarded\x18\x16 \x03(\v2*.icebath.plugins.kanban.v1.DispatchGuardedR\aguarded\x12\x16\n" +
+	"\x06waited\x18\x17 \x01(\bR\x06waited\x12\x1a\n" +
+	"\bpressure\x18\x18 \x01(\tR\bpressure\x12\x14\n" +
+	"\x05stuck\x18\x19 \x01(\tR\x05stuck\x12\x17\n" +
+	"\adry_run\x18\x1a \x01(\bR\x06dryRun\x12\x18\n" +
+	"\amessage\x18\x1b \x01(\tR\amessage\"\xba\x01\n" +
+	"\tGcRequest\x12\x18\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x14\n" +
+	"\x05board\x18\x02 \x01(\tR\x05board\x12\"\n" +
+	"\n" +
+	"event_days\x18\x03 \x01(\x05H\x00R\teventDays\x88\x01\x01\x12\x1e\n" +
+	"\blog_days\x18\x04 \x01(\x05H\x01R\alogDays\x88\x01\x01\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x05 \x01(\tR\trequestIdB\r\n" +
+	"\v_event_daysB\v\n" +
+	"\t_log_days\"r\n" +
+	"\n" +
+	"GcResponse\x12\x1e\n" +
+	"\n" +
+	"workspaces\x18\x01 \x01(\x05R\n" +
+	"workspaces\x12\x16\n" +
+	"\x06events\x18\x02 \x01(\x05R\x06events\x12\x12\n" +
+	"\x04logs\x18\x03 \x01(\x05R\x04logs\x12\x18\n" +
+	"\amessage\x18\x04 \x01(\tR\amessage\"^\n" +
+	"\rRepairRequest\x12\x18\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x14\n" +
+	"\x05board\x18\x02 \x01(\tR\x05board\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x03 \x01(\tR\trequestId\"\xbe\x01\n" +
+	"\x0eRepairResponse\x12\x16\n" +
+	"\x06status\x18\x01 \x01(\tR\x06status\x12\x12\n" +
+	"\x04file\x18\x02 \x01(\tR\x04file\x12\x1a\n" +
+	"\bmessages\x18\x03 \x03(\tR\bmessages\x12\x14\n" +
+	"\x05after\x18\x04 \x03(\tR\x05after\x12\x16\n" +
+	"\x06backup\x18\x05 \x01(\tR\x06backup\x12\x1c\n" +
+	"\treindexed\x18\x06 \x03(\tR\treindexed\x12\x18\n" +
+	"\amessage\x18\a \x01(\tR\amessage\"\xe3\x01\n" +
 	"\rEventsRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x14\n" +
 	"\x05board\x18\x02 \x01(\tR\x05board\x12\x12\n" +
@@ -3074,7 +11511,8 @@ const file_icebath_plugins_kanban_v1_kanban_proto_rawDesc = "" +
 	"\bassignee\x18\x05 \x01(\tR\bassignee\x12\x16\n" +
 	"\x06tenant\x18\x06 \x01(\tR\x06tenant\x12\x14\n" +
 	"\x05kinds\x18\a \x03(\tR\x05kinds\x12\x14\n" +
-	"\x05limit\x18\b \x01(\x05R\x05limit\"\xc9\x01\n" +
+	"\x05limit\x18\b \x01(\x05R\x05limit\x12\x18\n" +
+	"\ahistory\x18\t \x01(\tR\ahistory\"\xc9\x01\n" +
 	"\x05Event\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\x03R\x02id\x12\x12\n" +
 	"\x04task\x18\x02 \x01(\tR\x04task\x12\x14\n" +
@@ -3083,7 +11521,7 @@ const file_icebath_plugins_kanban_v1_kanban_proto_rawDesc = "" +
 	"\apayload\x18\x05 \x01(\tR\apayload\x12*\n" +
 	"\x02at\x18\x06 \x01(\v2\x1a.google.protobuf.TimestampR\x02at\x12\x1a\n" +
 	"\bassignee\x18\a \x01(\tR\bassignee\x12\x10\n" +
-	"\x03run\x18\b \x01(\x03R\x03run\"\xd0\x01\n" +
+	"\x03run\x18\b \x01(\x03R\x03run\"\x82\x02\n" +
 	"\x12WatchEventsRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x14\n" +
 	"\x05board\x18\x02 \x01(\tR\x05board\x12\x12\n" +
@@ -3092,36 +11530,96 @@ const file_icebath_plugins_kanban_v1_kanban_proto_rawDesc = "" +
 	"\bassignee\x18\x05 \x01(\tR\bassignee\x12\x16\n" +
 	"\x06tenant\x18\x06 \x01(\tR\x06tenant\x12\x14\n" +
 	"\x05kinds\x18\a \x03(\tR\x05kinds\x12\x16\n" +
-	"\x06recent\x18\b \x01(\bR\x06recent\"b\n" +
+	"\x06recent\x18\b \x01(\bR\x06recent\x12\x16\n" +
+	"\x06resume\x18\t \x01(\bR\x06resume\x12\x18\n" +
+	"\ahistory\x18\n" +
+	" \x01(\tR\ahistory\"\x94\x01\n" +
 	"\x0eEventsResponse\x128\n" +
 	"\x06events\x18\x01 \x03(\v2 .icebath.plugins.kanban.v1.EventR\x06events\x12\x16\n" +
-	"\x06cursor\x18\x02 \x01(\x03R\x06cursor\"p\n" +
+	"\x06cursor\x18\x02 \x01(\x03R\x06cursor\x12\x18\n" +
+	"\ahistory\x18\x03 \x01(\tR\ahistory\x12\x16\n" +
+	"\x06missed\x18\x04 \x01(\bR\x06missed\"-\n" +
+	"\x11EventKindsRequest\x12\x18\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\"K\n" +
+	"\tEventKind\x12\x12\n" +
+	"\x04kind\x18\x01 \x01(\tR\x04kind\x12\x14\n" +
+	"\x05title\x18\x02 \x01(\tR\x05title\x12\x14\n" +
+	"\x05about\x18\x03 \x01(\tR\x05about\"P\n" +
+	"\x12EventKindsResponse\x12:\n" +
+	"\x05kinds\x18\x01 \x03(\v2$.icebath.plugins.kanban.v1.EventKindR\x05kinds\"\x8f\x01\n" +
 	"\x0eCommandRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x14\n" +
 	"\x05board\x18\x02 \x01(\tR\x05board\x12\x14\n" +
 	"\x05words\x18\x03 \x01(\tR\x05words\x12\x18\n" +
-	"\asession\x18\x04 \x01(\tR\asession\"9\n" +
+	"\asession\x18\x04 \x01(\tR\asession\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x05 \x01(\tR\trequestId\"9\n" +
 	"\x0fCommandResponse\x12\x0e\n" +
 	"\x02ok\x18\x01 \x01(\bR\x02ok\x12\x16\n" +
 	"\x06output\x18\x02 \x01(\tR\x06output\"#\n" +
 	"\aFolders\x12\x18\n" +
-	"\afolders\x18\x01 \x03(\tR\afolders2\xcd\n" +
+	"\afolders\x18\x01 \x03(\tR\afolders2\xf4/\n" +
+	"\rKanbanService\x12b\n" +
+	"\x06Boards\x12(.icebath.plugins.kanban.v1.BoardsRequest\x1a).icebath.plugins.kanban.v1.BoardsResponse\"\x03\x90\x02\x02\x12i\n" +
+	"\vWatchBoards\x12(.icebath.plugins.kanban.v1.BoardsRequest\x1a).icebath.plugins.kanban.v1.BoardsResponse\"\x03\x90\x02\x020\x01\x12l\n" +
+	"\tSaveBoard\x12+.icebath.plugins.kanban.v1.SaveBoardRequest\x1a).icebath.plugins.kanban.v1.BoardsResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12f\n" +
+	"\bUseBoard\x12*.icebath.plugins.kanban.v1.UseBoardRequest\x1a).icebath.plugins.kanban.v1.BoardsResponse\"\x03\x90\x02\x02\x12l\n" +
+	"\vRemoveBoard\x12-.icebath.plugins.kanban.v1.RemoveBoardRequest\x1a).icebath.plugins.kanban.v1.BoardsResponse\"\x03\x90\x02\x02\x12k\n" +
+	"\tShowBoard\x12+.icebath.plugins.kanban.v1.ShowBoardRequest\x1a,.icebath.plugins.kanban.v1.ShowBoardResponse\"\x03\x90\x02\x02\x12u\n" +
+	"\vExportBoard\x12-.icebath.plugins.kanban.v1.ExportBoardRequest\x1a..icebath.plugins.kanban.v1.ExportBoardResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12u\n" +
+	"\vImportBoard\x12-.icebath.plugins.kanban.v1.ImportBoardRequest\x1a..icebath.plugins.kanban.v1.ImportBoardResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12k\n" +
+	"\tInitBoard\x12+.icebath.plugins.kanban.v1.InitBoardRequest\x1a,.icebath.plugins.kanban.v1.InitBoardResponse\"\x03\x90\x02\x02\x12_\n" +
+	"\x05Tasks\x12'.icebath.plugins.kanban.v1.TasksRequest\x1a(.icebath.plugins.kanban.v1.TasksResponse\"\x03\x90\x02\x02\x12\\\n" +
+	"\x04Task\x12&.icebath.plugins.kanban.v1.TaskRequest\x1a'.icebath.plugins.kanban.v1.TaskResponse\"\x03\x90\x02\x02\x12`\n" +
+	"\x04Save\x12&.icebath.plugins.kanban.v1.SaveRequest\x1a'.icebath.plugins.kanban.v1.TaskResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12`\n" +
+	"\x04Move\x12&.icebath.plugins.kanban.v1.MoveRequest\x1a'.icebath.plugins.kanban.v1.TaskResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12b\n" +
+	"\aComment\x12).icebath.plugins.kanban.v1.CommentRequest\x1a'.icebath.plugins.kanban.v1.TaskResponse\"\x03\x90\x02\x02\x12`\n" +
+	"\x06Assign\x12(.icebath.plugins.kanban.v1.AssignRequest\x1a'.icebath.plugins.kanban.v1.TaskResponse\"\x03\x90\x02\x02\x12f\n" +
+	"\x06Remove\x12(.icebath.plugins.kanban.v1.RemoveRequest\x1a).icebath.plugins.kanban.v1.RemoveResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12b\n" +
+	"\aReclaim\x12).icebath.plugins.kanban.v1.ReclaimRequest\x1a'.icebath.plugins.kanban.v1.TaskResponse\"\x03\x90\x02\x02\x12d\n" +
+	"\bSetModel\x12*.icebath.plugins.kanban.v1.SetModelRequest\x1a'.icebath.plugins.kanban.v1.TaskResponse\"\x03\x90\x02\x02\x12p\n" +
+	"\fSetWorkspace\x12..icebath.plugins.kanban.v1.SetWorkspaceRequest\x1a'.icebath.plugins.kanban.v1.TaskResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12c\n" +
+	"\x05Claim\x12'.icebath.plugins.kanban.v1.ClaimRequest\x1a(.icebath.plugins.kanban.v1.ClaimResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12f\n" +
+	"\tHeartbeat\x12+.icebath.plugins.kanban.v1.HeartbeatRequest\x1a'.icebath.plugins.kanban.v1.TaskResponse\"\x03\x90\x02\x02\x12d\n" +
+	"\x06Attach\x12(.icebath.plugins.kanban.v1.AttachRequest\x1a'.icebath.plugins.kanban.v1.TaskResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12`\n" +
+	"\x06Detach\x12(.icebath.plugins.kanban.v1.DetachRequest\x1a'.icebath.plugins.kanban.v1.TaskResponse\"\x03\x90\x02\x02\x12h\n" +
+	"\bDownload\x12*.icebath.plugins.kanban.v1.DownloadRequest\x1a+.icebath.plugins.kanban.v1.DownloadResponse\"\x03\x90\x02\x02\x12\\\n" +
+	"\x04Link\x12&.icebath.plugins.kanban.v1.LinkRequest\x1a'.icebath.plugins.kanban.v1.LinkResponse\"\x03\x90\x02\x02\x12^\n" +
+	"\x06Unlink\x12&.icebath.plugins.kanban.v1.LinkRequest\x1a'.icebath.plugins.kanban.v1.LinkResponse\"\x03\x90\x02\x02\x12c\n" +
+	"\aSpecify\x12&.icebath.plugins.kanban.v1.PlanRequest\x1a'.icebath.plugins.kanban.v1.PlanResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12e\n" +
+	"\tDecompose\x12&.icebath.plugins.kanban.v1.PlanRequest\x1a'.icebath.plugins.kanban.v1.PlanResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12`\n" +
+	"\x04Bulk\x12&.icebath.plugins.kanban.v1.BulkRequest\x1a'.icebath.plugins.kanban.v1.BulkResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12c\n" +
+	"\x05Swarm\x12'.icebath.plugins.kanban.v1.SwarmRequest\x1a(.icebath.plugins.kanban.v1.SwarmResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12n\n" +
 	"\n" +
-	"\rKanbanService\x12]\n" +
-	"\x06Boards\x12(.icebath.plugins.kanban.v1.BoardsRequest\x1a).icebath.plugins.kanban.v1.BoardsResponse\x12c\n" +
-	"\tSaveBoard\x12+.icebath.plugins.kanban.v1.SaveBoardRequest\x1a).icebath.plugins.kanban.v1.BoardsResponse\x12a\n" +
-	"\bUseBoard\x12*.icebath.plugins.kanban.v1.UseBoardRequest\x1a).icebath.plugins.kanban.v1.BoardsResponse\x12g\n" +
-	"\vRemoveBoard\x12-.icebath.plugins.kanban.v1.RemoveBoardRequest\x1a).icebath.plugins.kanban.v1.BoardsResponse\x12Z\n" +
-	"\x05Tasks\x12'.icebath.plugins.kanban.v1.TasksRequest\x1a(.icebath.plugins.kanban.v1.TasksResponse\x12W\n" +
-	"\x04Task\x12&.icebath.plugins.kanban.v1.TaskRequest\x1a'.icebath.plugins.kanban.v1.TaskResponse\x12W\n" +
-	"\x04Save\x12&.icebath.plugins.kanban.v1.SaveRequest\x1a'.icebath.plugins.kanban.v1.TaskResponse\x12W\n" +
-	"\x04Move\x12&.icebath.plugins.kanban.v1.MoveRequest\x1a'.icebath.plugins.kanban.v1.TaskResponse\x12]\n" +
-	"\aComment\x12).icebath.plugins.kanban.v1.CommentRequest\x1a'.icebath.plugins.kanban.v1.TaskResponse\x12[\n" +
-	"\x06Assign\x12(.icebath.plugins.kanban.v1.AssignRequest\x1a'.icebath.plugins.kanban.v1.TaskResponse\x12]\n" +
-	"\x06Remove\x12(.icebath.plugins.kanban.v1.RemoveRequest\x1a).icebath.plugins.kanban.v1.RemoveResponse\x12]\n" +
-	"\x06Events\x12(.icebath.plugins.kanban.v1.EventsRequest\x1a).icebath.plugins.kanban.v1.EventsResponse\x12i\n" +
-	"\vWatchEvents\x12-.icebath.plugins.kanban.v1.WatchEventsRequest\x1a).icebath.plugins.kanban.v1.EventsResponse0\x01\x12`\n" +
-	"\aCommand\x12).icebath.plugins.kanban.v1.CommandRequest\x1a*.icebath.plugins.kanban.v1.CommandResponseB\xff\x01\n" +
+	"Blackboard\x12,.icebath.plugins.kanban.v1.BlackboardRequest\x1a-.icebath.plugins.kanban.v1.BlackboardResponse\"\x03\x90\x02\x02\x12b\n" +
+	"\x04Post\x12&.icebath.plugins.kanban.v1.PostRequest\x1a-.icebath.plugins.kanban.v1.BlackboardResponse\"\x03\x90\x02\x02\x12l\n" +
+	"\bEstimate\x12*.icebath.plugins.kanban.v1.EstimateRequest\x1a+.icebath.plugins.kanban.v1.EstimateResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12b\n" +
+	"\aContext\x12).icebath.plugins.kanban.v1.ContextRequest\x1a'.icebath.plugins.kanban.v1.TextResponse\"\x03\x90\x02\x02\x12Y\n" +
+	"\x03Log\x12%.icebath.plugins.kanban.v1.LogRequest\x1a&.icebath.plugins.kanban.v1.LogResponse\"\x03\x90\x02\x02\x12\\\n" +
+	"\x04Runs\x12&.icebath.plugins.kanban.v1.RunsRequest\x1a'.icebath.plugins.kanban.v1.RunsResponse\"\x03\x90\x02\x02\x12Y\n" +
+	"\x03Run\x12%.icebath.plugins.kanban.v1.RunRequest\x1a&.icebath.plugins.kanban.v1.RunResponse\"\x03\x90\x02\x02\x12e\n" +
+	"\aWorkers\x12).icebath.plugins.kanban.v1.WorkersRequest\x1a*.icebath.plugins.kanban.v1.WorkersResponse\"\x03\x90\x02\x02\x12a\n" +
+	"\aInspect\x12%.icebath.plugins.kanban.v1.RunRequest\x1a*.icebath.plugins.kanban.v1.InspectResponse\"\x03\x90\x02\x02\x12k\n" +
+	"\tTerminate\x12+.icebath.plugins.kanban.v1.TerminateRequest\x1a,.icebath.plugins.kanban.v1.TerminateResponse\"\x03\x90\x02\x02\x12_\n" +
+	"\x05Stats\x12'.icebath.plugins.kanban.v1.StatsRequest\x1a(.icebath.plugins.kanban.v1.StatsResponse\"\x03\x90\x02\x02\x12k\n" +
+	"\tAssignees\x12+.icebath.plugins.kanban.v1.AssigneesRequest\x1a,.icebath.plugins.kanban.v1.AssigneesResponse\"\x03\x90\x02\x02\x12q\n" +
+	"\vDiagnostics\x12-.icebath.plugins.kanban.v1.DiagnosticsRequest\x1a..icebath.plugins.kanban.v1.DiagnosticsResponse\"\x03\x90\x02\x02\x12h\n" +
+	"\bWorkflow\x12*.icebath.plugins.kanban.v1.WorkflowRequest\x1a+.icebath.plugins.kanban.v1.WorkflowResponse\"\x03\x90\x02\x01\x12{\n" +
+	"\rOrchestration\x12/.icebath.plugins.kanban.v1.OrchestrationRequest\x1a0.icebath.plugins.kanban.v1.OrchestrationResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12o\n" +
+	"\tSubscribe\x12+.icebath.plugins.kanban.v1.SubscribeRequest\x1a0.icebath.plugins.kanban.v1.SubscriptionsResponse\"\x03\x90\x02\x02\x12w\n" +
+	"\rSubscriptions\x12/.icebath.plugins.kanban.v1.SubscriptionsRequest\x1a0.icebath.plugins.kanban.v1.SubscriptionsResponse\"\x03\x90\x02\x02\x12s\n" +
+	"\vUnsubscribe\x12-.icebath.plugins.kanban.v1.UnsubscribeRequest\x1a0.icebath.plugins.kanban.v1.SubscriptionsResponse\"\x03\x90\x02\x02\x12x\n" +
+	"\fHomeChannels\x12..icebath.plugins.kanban.v1.HomeChannelsRequest\x1a/.icebath.plugins.kanban.v1.HomeChannelsResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12z\n" +
+	"\rHomeSubscribe\x12/.icebath.plugins.kanban.v1.HomeSubscribeRequest\x1a/.icebath.plugins.kanban.v1.HomeChannelsResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12|\n" +
+	"\x0fHomeUnsubscribe\x12/.icebath.plugins.kanban.v1.HomeSubscribeRequest\x1a/.icebath.plugins.kanban.v1.HomeChannelsResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12l\n" +
+	"\bDispatch\x12*.icebath.plugins.kanban.v1.DispatchRequest\x1a+.icebath.plugins.kanban.v1.DispatchResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12Z\n" +
+	"\x02Gc\x12$.icebath.plugins.kanban.v1.GcRequest\x1a%.icebath.plugins.kanban.v1.GcResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12f\n" +
+	"\x06Repair\x12(.icebath.plugins.kanban.v1.RepairRequest\x1a).icebath.plugins.kanban.v1.RepairResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12b\n" +
+	"\x06Events\x12(.icebath.plugins.kanban.v1.EventsRequest\x1a).icebath.plugins.kanban.v1.EventsResponse\"\x03\x90\x02\x02\x12n\n" +
+	"\vWatchEvents\x12-.icebath.plugins.kanban.v1.WatchEventsRequest\x1a).icebath.plugins.kanban.v1.EventsResponse\"\x03\x90\x02\x020\x01\x12n\n" +
+	"\n" +
+	"EventKinds\x12,.icebath.plugins.kanban.v1.EventKindsRequest\x1a-.icebath.plugins.kanban.v1.EventKindsResponse\"\x03\x90\x02\x01\x12i\n" +
+	"\aCommand\x12).icebath.plugins.kanban.v1.CommandRequest\x1a*.icebath.plugins.kanban.v1.CommandResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02B\xff\x01\n" +
 	"\x1dcom.icebath.plugins.kanban.v1B\vKanbanProtoP\x01ZJgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/kanban/v1;kanbanv1\xa2\x02\x03IPK\xaa\x02\x19Icebath.Plugins.Kanban.V1\xca\x02\x19Icebath\\Plugins\\Kanban\\V1\xe2\x02%Icebath\\Plugins\\Kanban\\V1\\GPBMetadata\xea\x02\x1cIcebath::Plugins::Kanban::V1b\x06proto3"
 
 var (
@@ -3136,7 +11634,7 @@ func file_icebath_plugins_kanban_v1_kanban_proto_rawDescGZIP() []byte {
 	return file_icebath_plugins_kanban_v1_kanban_proto_rawDescData
 }
 
-var file_icebath_plugins_kanban_v1_kanban_proto_msgTypes = make([]protoimpl.MessageInfo, 33)
+var file_icebath_plugins_kanban_v1_kanban_proto_msgTypes = make([]protoimpl.MessageInfo, 125)
 var file_icebath_plugins_kanban_v1_kanban_proto_goTypes = []any{
 	(*BoardsRequest)(nil),         // 0: icebath.plugins.kanban.v1.BoardsRequest
 	(*Board)(nil),                 // 1: icebath.plugins.kanban.v1.Board
@@ -3145,96 +11643,319 @@ var file_icebath_plugins_kanban_v1_kanban_proto_goTypes = []any{
 	(*SaveBoardRequest)(nil),      // 4: icebath.plugins.kanban.v1.SaveBoardRequest
 	(*UseBoardRequest)(nil),       // 5: icebath.plugins.kanban.v1.UseBoardRequest
 	(*RemoveBoardRequest)(nil),    // 6: icebath.plugins.kanban.v1.RemoveBoardRequest
-	(*Column)(nil),                // 7: icebath.plugins.kanban.v1.Column
-	(*Row)(nil),                   // 8: icebath.plugins.kanban.v1.Row
-	(*TasksRequest)(nil),          // 9: icebath.plugins.kanban.v1.TasksRequest
-	(*TasksResponse)(nil),         // 10: icebath.plugins.kanban.v1.TasksResponse
-	(*TaskRequest)(nil),           // 11: icebath.plugins.kanban.v1.TaskRequest
-	(*Comment)(nil),               // 12: icebath.plugins.kanban.v1.Comment
-	(*Run)(nil),                   // 13: icebath.plugins.kanban.v1.Run
-	(*Attachment)(nil),            // 14: icebath.plugins.kanban.v1.Attachment
-	(*Action)(nil),                // 15: icebath.plugins.kanban.v1.Action
-	(*Warning)(nil),               // 16: icebath.plugins.kanban.v1.Warning
-	(*Move)(nil),                  // 17: icebath.plugins.kanban.v1.Move
-	(*TaskResponse)(nil),          // 18: icebath.plugins.kanban.v1.TaskResponse
-	(*SaveRequest)(nil),           // 19: icebath.plugins.kanban.v1.SaveRequest
-	(*MoveRequest)(nil),           // 20: icebath.plugins.kanban.v1.MoveRequest
-	(*CommentRequest)(nil),        // 21: icebath.plugins.kanban.v1.CommentRequest
-	(*AssignRequest)(nil),         // 22: icebath.plugins.kanban.v1.AssignRequest
-	(*RemoveRequest)(nil),         // 23: icebath.plugins.kanban.v1.RemoveRequest
-	(*RemoveResponse)(nil),        // 24: icebath.plugins.kanban.v1.RemoveResponse
-	(*EventsRequest)(nil),         // 25: icebath.plugins.kanban.v1.EventsRequest
-	(*Event)(nil),                 // 26: icebath.plugins.kanban.v1.Event
-	(*WatchEventsRequest)(nil),    // 27: icebath.plugins.kanban.v1.WatchEventsRequest
-	(*EventsResponse)(nil),        // 28: icebath.plugins.kanban.v1.EventsResponse
-	(*CommandRequest)(nil),        // 29: icebath.plugins.kanban.v1.CommandRequest
-	(*CommandResponse)(nil),       // 30: icebath.plugins.kanban.v1.CommandResponse
-	(*Folders)(nil),               // 31: icebath.plugins.kanban.v1.Folders
-	nil,                           // 32: icebath.plugins.kanban.v1.Board.CountsEntry
-	(*timestamppb.Timestamp)(nil), // 33: google.protobuf.Timestamp
+	(*ShowBoardRequest)(nil),      // 7: icebath.plugins.kanban.v1.ShowBoardRequest
+	(*ShowBoardResponse)(nil),     // 8: icebath.plugins.kanban.v1.ShowBoardResponse
+	(*ExportBoardRequest)(nil),    // 9: icebath.plugins.kanban.v1.ExportBoardRequest
+	(*ExportBoardResponse)(nil),   // 10: icebath.plugins.kanban.v1.ExportBoardResponse
+	(*ImportBoardRequest)(nil),    // 11: icebath.plugins.kanban.v1.ImportBoardRequest
+	(*ImportBoardResponse)(nil),   // 12: icebath.plugins.kanban.v1.ImportBoardResponse
+	(*InitBoardRequest)(nil),      // 13: icebath.plugins.kanban.v1.InitBoardRequest
+	(*InitBoardResponse)(nil),     // 14: icebath.plugins.kanban.v1.InitBoardResponse
+	(*Column)(nil),                // 15: icebath.plugins.kanban.v1.Column
+	(*Row)(nil),                   // 16: icebath.plugins.kanban.v1.Row
+	(*TasksRequest)(nil),          // 17: icebath.plugins.kanban.v1.TasksRequest
+	(*TasksResponse)(nil),         // 18: icebath.plugins.kanban.v1.TasksResponse
+	(*TaskRequest)(nil),           // 19: icebath.plugins.kanban.v1.TaskRequest
+	(*ContextRequest)(nil),        // 20: icebath.plugins.kanban.v1.ContextRequest
+	(*Comment)(nil),               // 21: icebath.plugins.kanban.v1.Comment
+	(*Run)(nil),                   // 22: icebath.plugins.kanban.v1.Run
+	(*Attachment)(nil),            // 23: icebath.plugins.kanban.v1.Attachment
+	(*Action)(nil),                // 24: icebath.plugins.kanban.v1.Action
+	(*Warning)(nil),               // 25: icebath.plugins.kanban.v1.Warning
+	(*Choice)(nil),                // 26: icebath.plugins.kanban.v1.Choice
+	(*Move)(nil),                  // 27: icebath.plugins.kanban.v1.Move
+	(*TaskResponse)(nil),          // 28: icebath.plugins.kanban.v1.TaskResponse
+	(*SaveRequest)(nil),           // 29: icebath.plugins.kanban.v1.SaveRequest
+	(*MoveRequest)(nil),           // 30: icebath.plugins.kanban.v1.MoveRequest
+	(*CommentRequest)(nil),        // 31: icebath.plugins.kanban.v1.CommentRequest
+	(*AssignRequest)(nil),         // 32: icebath.plugins.kanban.v1.AssignRequest
+	(*RemoveRequest)(nil),         // 33: icebath.plugins.kanban.v1.RemoveRequest
+	(*RemoveResponse)(nil),        // 34: icebath.plugins.kanban.v1.RemoveResponse
+	(*ReclaimRequest)(nil),        // 35: icebath.plugins.kanban.v1.ReclaimRequest
+	(*SetModelRequest)(nil),       // 36: icebath.plugins.kanban.v1.SetModelRequest
+	(*SetWorkspaceRequest)(nil),   // 37: icebath.plugins.kanban.v1.SetWorkspaceRequest
+	(*ClaimRequest)(nil),          // 38: icebath.plugins.kanban.v1.ClaimRequest
+	(*ClaimResponse)(nil),         // 39: icebath.plugins.kanban.v1.ClaimResponse
+	(*HeartbeatRequest)(nil),      // 40: icebath.plugins.kanban.v1.HeartbeatRequest
+	(*AttachRequest)(nil),         // 41: icebath.plugins.kanban.v1.AttachRequest
+	(*DetachRequest)(nil),         // 42: icebath.plugins.kanban.v1.DetachRequest
+	(*DownloadRequest)(nil),       // 43: icebath.plugins.kanban.v1.DownloadRequest
+	(*DownloadResponse)(nil),      // 44: icebath.plugins.kanban.v1.DownloadResponse
+	(*LinkRequest)(nil),           // 45: icebath.plugins.kanban.v1.LinkRequest
+	(*LinkResponse)(nil),          // 46: icebath.plugins.kanban.v1.LinkResponse
+	(*PlanRequest)(nil),           // 47: icebath.plugins.kanban.v1.PlanRequest
+	(*PlanOutcome)(nil),           // 48: icebath.plugins.kanban.v1.PlanOutcome
+	(*PlanResponse)(nil),          // 49: icebath.plugins.kanban.v1.PlanResponse
+	(*BulkRequest)(nil),           // 50: icebath.plugins.kanban.v1.BulkRequest
+	(*BulkOutcome)(nil),           // 51: icebath.plugins.kanban.v1.BulkOutcome
+	(*BulkResponse)(nil),          // 52: icebath.plugins.kanban.v1.BulkResponse
+	(*SwarmWorker)(nil),           // 53: icebath.plugins.kanban.v1.SwarmWorker
+	(*SwarmRequest)(nil),          // 54: icebath.plugins.kanban.v1.SwarmRequest
+	(*SwarmResponse)(nil),         // 55: icebath.plugins.kanban.v1.SwarmResponse
+	(*BlackboardRequest)(nil),     // 56: icebath.plugins.kanban.v1.BlackboardRequest
+	(*BlackboardEntry)(nil),       // 57: icebath.plugins.kanban.v1.BlackboardEntry
+	(*BlackboardResponse)(nil),    // 58: icebath.plugins.kanban.v1.BlackboardResponse
+	(*PostRequest)(nil),           // 59: icebath.plugins.kanban.v1.PostRequest
+	(*EstimateRequest)(nil),       // 60: icebath.plugins.kanban.v1.EstimateRequest
+	(*EstimateResponse)(nil),      // 61: icebath.plugins.kanban.v1.EstimateResponse
+	(*TextResponse)(nil),          // 62: icebath.plugins.kanban.v1.TextResponse
+	(*LogRequest)(nil),            // 63: icebath.plugins.kanban.v1.LogRequest
+	(*LogResponse)(nil),           // 64: icebath.plugins.kanban.v1.LogResponse
+	(*RunsRequest)(nil),           // 65: icebath.plugins.kanban.v1.RunsRequest
+	(*RunsResponse)(nil),          // 66: icebath.plugins.kanban.v1.RunsResponse
+	(*RunRequest)(nil),            // 67: icebath.plugins.kanban.v1.RunRequest
+	(*RunResponse)(nil),           // 68: icebath.plugins.kanban.v1.RunResponse
+	(*WorkersRequest)(nil),        // 69: icebath.plugins.kanban.v1.WorkersRequest
+	(*Worker)(nil),                // 70: icebath.plugins.kanban.v1.Worker
+	(*WorkersResponse)(nil),       // 71: icebath.plugins.kanban.v1.WorkersResponse
+	(*InspectResponse)(nil),       // 72: icebath.plugins.kanban.v1.InspectResponse
+	(*TerminateRequest)(nil),      // 73: icebath.plugins.kanban.v1.TerminateRequest
+	(*TerminateResponse)(nil),     // 74: icebath.plugins.kanban.v1.TerminateResponse
+	(*StatsRequest)(nil),          // 75: icebath.plugins.kanban.v1.StatsRequest
+	(*Counts)(nil),                // 76: icebath.plugins.kanban.v1.Counts
+	(*StatsResponse)(nil),         // 77: icebath.plugins.kanban.v1.StatsResponse
+	(*AssigneesRequest)(nil),      // 78: icebath.plugins.kanban.v1.AssigneesRequest
+	(*Assignee)(nil),              // 79: icebath.plugins.kanban.v1.Assignee
+	(*AssigneesResponse)(nil),     // 80: icebath.plugins.kanban.v1.AssigneesResponse
+	(*DiagnosticsRequest)(nil),    // 81: icebath.plugins.kanban.v1.DiagnosticsRequest
+	(*TaskDiagnostics)(nil),       // 82: icebath.plugins.kanban.v1.TaskDiagnostics
+	(*DiagnosticsResponse)(nil),   // 83: icebath.plugins.kanban.v1.DiagnosticsResponse
+	(*WorkflowRequest)(nil),       // 84: icebath.plugins.kanban.v1.WorkflowRequest
+	(*WorkflowResponse)(nil),      // 85: icebath.plugins.kanban.v1.WorkflowResponse
+	(*OrchestrationRequest)(nil),  // 86: icebath.plugins.kanban.v1.OrchestrationRequest
+	(*OrchestrationResponse)(nil), // 87: icebath.plugins.kanban.v1.OrchestrationResponse
+	(*Subscription)(nil),          // 88: icebath.plugins.kanban.v1.Subscription
+	(*SubscribeRequest)(nil),      // 89: icebath.plugins.kanban.v1.SubscribeRequest
+	(*SubscriptionsRequest)(nil),  // 90: icebath.plugins.kanban.v1.SubscriptionsRequest
+	(*SubscriptionsResponse)(nil), // 91: icebath.plugins.kanban.v1.SubscriptionsResponse
+	(*UnsubscribeRequest)(nil),    // 92: icebath.plugins.kanban.v1.UnsubscribeRequest
+	(*HomeChannelsRequest)(nil),   // 93: icebath.plugins.kanban.v1.HomeChannelsRequest
+	(*HomeChannel)(nil),           // 94: icebath.plugins.kanban.v1.HomeChannel
+	(*HomeChannelsResponse)(nil),  // 95: icebath.plugins.kanban.v1.HomeChannelsResponse
+	(*HomeSubscribeRequest)(nil),  // 96: icebath.plugins.kanban.v1.HomeSubscribeRequest
+	(*DispatchRequest)(nil),       // 97: icebath.plugins.kanban.v1.DispatchRequest
+	(*DispatchStart)(nil),         // 98: icebath.plugins.kanban.v1.DispatchStart
+	(*DispatchCapped)(nil),        // 99: icebath.plugins.kanban.v1.DispatchCapped
+	(*DispatchGuarded)(nil),       // 100: icebath.plugins.kanban.v1.DispatchGuarded
+	(*DispatchResponse)(nil),      // 101: icebath.plugins.kanban.v1.DispatchResponse
+	(*GcRequest)(nil),             // 102: icebath.plugins.kanban.v1.GcRequest
+	(*GcResponse)(nil),            // 103: icebath.plugins.kanban.v1.GcResponse
+	(*RepairRequest)(nil),         // 104: icebath.plugins.kanban.v1.RepairRequest
+	(*RepairResponse)(nil),        // 105: icebath.plugins.kanban.v1.RepairResponse
+	(*EventsRequest)(nil),         // 106: icebath.plugins.kanban.v1.EventsRequest
+	(*Event)(nil),                 // 107: icebath.plugins.kanban.v1.Event
+	(*WatchEventsRequest)(nil),    // 108: icebath.plugins.kanban.v1.WatchEventsRequest
+	(*EventsResponse)(nil),        // 109: icebath.plugins.kanban.v1.EventsResponse
+	(*EventKindsRequest)(nil),     // 110: icebath.plugins.kanban.v1.EventKindsRequest
+	(*EventKind)(nil),             // 111: icebath.plugins.kanban.v1.EventKind
+	(*EventKindsResponse)(nil),    // 112: icebath.plugins.kanban.v1.EventKindsResponse
+	(*CommandRequest)(nil),        // 113: icebath.plugins.kanban.v1.CommandRequest
+	(*CommandResponse)(nil),       // 114: icebath.plugins.kanban.v1.CommandResponse
+	(*Folders)(nil),               // 115: icebath.plugins.kanban.v1.Folders
+	nil,                           // 116: icebath.plugins.kanban.v1.Board.CountsEntry
+	nil,                           // 117: icebath.plugins.kanban.v1.ShowBoardResponse.CountsEntry
+	nil,                           // 118: icebath.plugins.kanban.v1.ExportBoardResponse.CountsEntry
+	nil,                           // 119: icebath.plugins.kanban.v1.ImportBoardResponse.SourceEntry
+	nil,                           // 120: icebath.plugins.kanban.v1.ImportBoardResponse.CountsEntry
+	nil,                           // 121: icebath.plugins.kanban.v1.Counts.CountsEntry
+	nil,                           // 122: icebath.plugins.kanban.v1.StatsResponse.ByStatusEntry
+	nil,                           // 123: icebath.plugins.kanban.v1.StatsResponse.ByAssigneeEntry
+	nil,                           // 124: icebath.plugins.kanban.v1.Assignee.CountsEntry
+	(*timestamppb.Timestamp)(nil), // 125: google.protobuf.Timestamp
 }
 var file_icebath_plugins_kanban_v1_kanban_proto_depIdxs = []int32{
-	32, // 0: icebath.plugins.kanban.v1.Board.counts:type_name -> icebath.plugins.kanban.v1.Board.CountsEntry
-	1,  // 1: icebath.plugins.kanban.v1.BoardsResponse.boards:type_name -> icebath.plugins.kanban.v1.Board
-	2,  // 2: icebath.plugins.kanban.v1.BoardsResponse.projects:type_name -> icebath.plugins.kanban.v1.Project
-	31, // 3: icebath.plugins.kanban.v1.SaveBoardRequest.writable:type_name -> icebath.plugins.kanban.v1.Folders
-	33, // 4: icebath.plugins.kanban.v1.Row.created:type_name -> google.protobuf.Timestamp
-	33, // 5: icebath.plugins.kanban.v1.Row.started:type_name -> google.protobuf.Timestamp
-	33, // 6: icebath.plugins.kanban.v1.Row.completed:type_name -> google.protobuf.Timestamp
-	33, // 7: icebath.plugins.kanban.v1.Row.until:type_name -> google.protobuf.Timestamp
-	7,  // 8: icebath.plugins.kanban.v1.TasksResponse.columns:type_name -> icebath.plugins.kanban.v1.Column
-	8,  // 9: icebath.plugins.kanban.v1.TasksResponse.tasks:type_name -> icebath.plugins.kanban.v1.Row
-	2,  // 10: icebath.plugins.kanban.v1.TasksResponse.projects:type_name -> icebath.plugins.kanban.v1.Project
-	33, // 11: icebath.plugins.kanban.v1.Comment.at:type_name -> google.protobuf.Timestamp
-	33, // 12: icebath.plugins.kanban.v1.Run.started:type_name -> google.protobuf.Timestamp
-	33, // 13: icebath.plugins.kanban.v1.Run.ended:type_name -> google.protobuf.Timestamp
-	33, // 14: icebath.plugins.kanban.v1.Attachment.at:type_name -> google.protobuf.Timestamp
-	15, // 15: icebath.plugins.kanban.v1.Warning.actions:type_name -> icebath.plugins.kanban.v1.Action
-	8,  // 16: icebath.plugins.kanban.v1.TaskResponse.task:type_name -> icebath.plugins.kanban.v1.Row
-	8,  // 17: icebath.plugins.kanban.v1.TaskResponse.parents:type_name -> icebath.plugins.kanban.v1.Row
-	8,  // 18: icebath.plugins.kanban.v1.TaskResponse.children:type_name -> icebath.plugins.kanban.v1.Row
-	12, // 19: icebath.plugins.kanban.v1.TaskResponse.comments:type_name -> icebath.plugins.kanban.v1.Comment
-	13, // 20: icebath.plugins.kanban.v1.TaskResponse.runs:type_name -> icebath.plugins.kanban.v1.Run
-	14, // 21: icebath.plugins.kanban.v1.TaskResponse.attachments:type_name -> icebath.plugins.kanban.v1.Attachment
-	16, // 22: icebath.plugins.kanban.v1.TaskResponse.warnings:type_name -> icebath.plugins.kanban.v1.Warning
-	17, // 23: icebath.plugins.kanban.v1.TaskResponse.moves:type_name -> icebath.plugins.kanban.v1.Move
-	31, // 24: icebath.plugins.kanban.v1.SaveRequest.writable:type_name -> icebath.plugins.kanban.v1.Folders
-	33, // 25: icebath.plugins.kanban.v1.MoveRequest.until:type_name -> google.protobuf.Timestamp
-	33, // 26: icebath.plugins.kanban.v1.Event.at:type_name -> google.protobuf.Timestamp
-	26, // 27: icebath.plugins.kanban.v1.EventsResponse.events:type_name -> icebath.plugins.kanban.v1.Event
-	0,  // 28: icebath.plugins.kanban.v1.KanbanService.Boards:input_type -> icebath.plugins.kanban.v1.BoardsRequest
-	4,  // 29: icebath.plugins.kanban.v1.KanbanService.SaveBoard:input_type -> icebath.plugins.kanban.v1.SaveBoardRequest
-	5,  // 30: icebath.plugins.kanban.v1.KanbanService.UseBoard:input_type -> icebath.plugins.kanban.v1.UseBoardRequest
-	6,  // 31: icebath.plugins.kanban.v1.KanbanService.RemoveBoard:input_type -> icebath.plugins.kanban.v1.RemoveBoardRequest
-	9,  // 32: icebath.plugins.kanban.v1.KanbanService.Tasks:input_type -> icebath.plugins.kanban.v1.TasksRequest
-	11, // 33: icebath.plugins.kanban.v1.KanbanService.Task:input_type -> icebath.plugins.kanban.v1.TaskRequest
-	19, // 34: icebath.plugins.kanban.v1.KanbanService.Save:input_type -> icebath.plugins.kanban.v1.SaveRequest
-	20, // 35: icebath.plugins.kanban.v1.KanbanService.Move:input_type -> icebath.plugins.kanban.v1.MoveRequest
-	21, // 36: icebath.plugins.kanban.v1.KanbanService.Comment:input_type -> icebath.plugins.kanban.v1.CommentRequest
-	22, // 37: icebath.plugins.kanban.v1.KanbanService.Assign:input_type -> icebath.plugins.kanban.v1.AssignRequest
-	23, // 38: icebath.plugins.kanban.v1.KanbanService.Remove:input_type -> icebath.plugins.kanban.v1.RemoveRequest
-	25, // 39: icebath.plugins.kanban.v1.KanbanService.Events:input_type -> icebath.plugins.kanban.v1.EventsRequest
-	27, // 40: icebath.plugins.kanban.v1.KanbanService.WatchEvents:input_type -> icebath.plugins.kanban.v1.WatchEventsRequest
-	29, // 41: icebath.plugins.kanban.v1.KanbanService.Command:input_type -> icebath.plugins.kanban.v1.CommandRequest
-	3,  // 42: icebath.plugins.kanban.v1.KanbanService.Boards:output_type -> icebath.plugins.kanban.v1.BoardsResponse
-	3,  // 43: icebath.plugins.kanban.v1.KanbanService.SaveBoard:output_type -> icebath.plugins.kanban.v1.BoardsResponse
-	3,  // 44: icebath.plugins.kanban.v1.KanbanService.UseBoard:output_type -> icebath.plugins.kanban.v1.BoardsResponse
-	3,  // 45: icebath.plugins.kanban.v1.KanbanService.RemoveBoard:output_type -> icebath.plugins.kanban.v1.BoardsResponse
-	10, // 46: icebath.plugins.kanban.v1.KanbanService.Tasks:output_type -> icebath.plugins.kanban.v1.TasksResponse
-	18, // 47: icebath.plugins.kanban.v1.KanbanService.Task:output_type -> icebath.plugins.kanban.v1.TaskResponse
-	18, // 48: icebath.plugins.kanban.v1.KanbanService.Save:output_type -> icebath.plugins.kanban.v1.TaskResponse
-	18, // 49: icebath.plugins.kanban.v1.KanbanService.Move:output_type -> icebath.plugins.kanban.v1.TaskResponse
-	18, // 50: icebath.plugins.kanban.v1.KanbanService.Comment:output_type -> icebath.plugins.kanban.v1.TaskResponse
-	18, // 51: icebath.plugins.kanban.v1.KanbanService.Assign:output_type -> icebath.plugins.kanban.v1.TaskResponse
-	24, // 52: icebath.plugins.kanban.v1.KanbanService.Remove:output_type -> icebath.plugins.kanban.v1.RemoveResponse
-	28, // 53: icebath.plugins.kanban.v1.KanbanService.Events:output_type -> icebath.plugins.kanban.v1.EventsResponse
-	28, // 54: icebath.plugins.kanban.v1.KanbanService.WatchEvents:output_type -> icebath.plugins.kanban.v1.EventsResponse
-	30, // 55: icebath.plugins.kanban.v1.KanbanService.Command:output_type -> icebath.plugins.kanban.v1.CommandResponse
-	42, // [42:56] is the sub-list for method output_type
-	28, // [28:42] is the sub-list for method input_type
-	28, // [28:28] is the sub-list for extension type_name
-	28, // [28:28] is the sub-list for extension extendee
-	0,  // [0:28] is the sub-list for field type_name
+	116, // 0: icebath.plugins.kanban.v1.Board.counts:type_name -> icebath.plugins.kanban.v1.Board.CountsEntry
+	125, // 1: icebath.plugins.kanban.v1.Board.created:type_name -> google.protobuf.Timestamp
+	1,   // 2: icebath.plugins.kanban.v1.BoardsResponse.boards:type_name -> icebath.plugins.kanban.v1.Board
+	2,   // 3: icebath.plugins.kanban.v1.BoardsResponse.projects:type_name -> icebath.plugins.kanban.v1.Project
+	115, // 4: icebath.plugins.kanban.v1.SaveBoardRequest.writable:type_name -> icebath.plugins.kanban.v1.Folders
+	1,   // 5: icebath.plugins.kanban.v1.ShowBoardResponse.board:type_name -> icebath.plugins.kanban.v1.Board
+	117, // 6: icebath.plugins.kanban.v1.ShowBoardResponse.counts:type_name -> icebath.plugins.kanban.v1.ShowBoardResponse.CountsEntry
+	118, // 7: icebath.plugins.kanban.v1.ExportBoardResponse.counts:type_name -> icebath.plugins.kanban.v1.ExportBoardResponse.CountsEntry
+	119, // 8: icebath.plugins.kanban.v1.ImportBoardResponse.source:type_name -> icebath.plugins.kanban.v1.ImportBoardResponse.SourceEntry
+	120, // 9: icebath.plugins.kanban.v1.ImportBoardResponse.counts:type_name -> icebath.plugins.kanban.v1.ImportBoardResponse.CountsEntry
+	125, // 10: icebath.plugins.kanban.v1.Row.created:type_name -> google.protobuf.Timestamp
+	125, // 11: icebath.plugins.kanban.v1.Row.started:type_name -> google.protobuf.Timestamp
+	125, // 12: icebath.plugins.kanban.v1.Row.completed:type_name -> google.protobuf.Timestamp
+	125, // 13: icebath.plugins.kanban.v1.Row.until:type_name -> google.protobuf.Timestamp
+	27,  // 14: icebath.plugins.kanban.v1.Row.moves:type_name -> icebath.plugins.kanban.v1.Move
+	125, // 15: icebath.plugins.kanban.v1.Row.heartbeat:type_name -> google.protobuf.Timestamp
+	15,  // 16: icebath.plugins.kanban.v1.TasksResponse.columns:type_name -> icebath.plugins.kanban.v1.Column
+	16,  // 17: icebath.plugins.kanban.v1.TasksResponse.tasks:type_name -> icebath.plugins.kanban.v1.Row
+	2,   // 18: icebath.plugins.kanban.v1.TasksResponse.projects:type_name -> icebath.plugins.kanban.v1.Project
+	125, // 19: icebath.plugins.kanban.v1.Comment.at:type_name -> google.protobuf.Timestamp
+	125, // 20: icebath.plugins.kanban.v1.Run.started:type_name -> google.protobuf.Timestamp
+	125, // 21: icebath.plugins.kanban.v1.Run.ended:type_name -> google.protobuf.Timestamp
+	125, // 22: icebath.plugins.kanban.v1.Run.expires:type_name -> google.protobuf.Timestamp
+	125, // 23: icebath.plugins.kanban.v1.Run.heartbeat:type_name -> google.protobuf.Timestamp
+	125, // 24: icebath.plugins.kanban.v1.Attachment.at:type_name -> google.protobuf.Timestamp
+	24,  // 25: icebath.plugins.kanban.v1.Warning.actions:type_name -> icebath.plugins.kanban.v1.Action
+	125, // 26: icebath.plugins.kanban.v1.Warning.first:type_name -> google.protobuf.Timestamp
+	125, // 27: icebath.plugins.kanban.v1.Warning.last:type_name -> google.protobuf.Timestamp
+	26,  // 28: icebath.plugins.kanban.v1.Move.kinds:type_name -> icebath.plugins.kanban.v1.Choice
+	16,  // 29: icebath.plugins.kanban.v1.TaskResponse.task:type_name -> icebath.plugins.kanban.v1.Row
+	16,  // 30: icebath.plugins.kanban.v1.TaskResponse.parents:type_name -> icebath.plugins.kanban.v1.Row
+	16,  // 31: icebath.plugins.kanban.v1.TaskResponse.children:type_name -> icebath.plugins.kanban.v1.Row
+	21,  // 32: icebath.plugins.kanban.v1.TaskResponse.comments:type_name -> icebath.plugins.kanban.v1.Comment
+	22,  // 33: icebath.plugins.kanban.v1.TaskResponse.runs:type_name -> icebath.plugins.kanban.v1.Run
+	23,  // 34: icebath.plugins.kanban.v1.TaskResponse.attachments:type_name -> icebath.plugins.kanban.v1.Attachment
+	25,  // 35: icebath.plugins.kanban.v1.TaskResponse.warnings:type_name -> icebath.plugins.kanban.v1.Warning
+	27,  // 36: icebath.plugins.kanban.v1.TaskResponse.moves:type_name -> icebath.plugins.kanban.v1.Move
+	115, // 37: icebath.plugins.kanban.v1.SaveRequest.writable:type_name -> icebath.plugins.kanban.v1.Folders
+	125, // 38: icebath.plugins.kanban.v1.MoveRequest.until:type_name -> google.protobuf.Timestamp
+	22,  // 39: icebath.plugins.kanban.v1.ClaimResponse.run:type_name -> icebath.plugins.kanban.v1.Run
+	23,  // 40: icebath.plugins.kanban.v1.DownloadResponse.attachment:type_name -> icebath.plugins.kanban.v1.Attachment
+	48,  // 41: icebath.plugins.kanban.v1.PlanResponse.outcomes:type_name -> icebath.plugins.kanban.v1.PlanOutcome
+	51,  // 42: icebath.plugins.kanban.v1.BulkResponse.results:type_name -> icebath.plugins.kanban.v1.BulkOutcome
+	53,  // 43: icebath.plugins.kanban.v1.SwarmRequest.workers:type_name -> icebath.plugins.kanban.v1.SwarmWorker
+	57,  // 44: icebath.plugins.kanban.v1.BlackboardResponse.entries:type_name -> icebath.plugins.kanban.v1.BlackboardEntry
+	22,  // 45: icebath.plugins.kanban.v1.RunsResponse.runs:type_name -> icebath.plugins.kanban.v1.Run
+	22,  // 46: icebath.plugins.kanban.v1.RunResponse.run:type_name -> icebath.plugins.kanban.v1.Run
+	22,  // 47: icebath.plugins.kanban.v1.Worker.run:type_name -> icebath.plugins.kanban.v1.Run
+	70,  // 48: icebath.plugins.kanban.v1.WorkersResponse.workers:type_name -> icebath.plugins.kanban.v1.Worker
+	125, // 49: icebath.plugins.kanban.v1.WorkersResponse.checked:type_name -> google.protobuf.Timestamp
+	125, // 50: icebath.plugins.kanban.v1.InspectResponse.heartbeat:type_name -> google.protobuf.Timestamp
+	121, // 51: icebath.plugins.kanban.v1.Counts.counts:type_name -> icebath.plugins.kanban.v1.Counts.CountsEntry
+	122, // 52: icebath.plugins.kanban.v1.StatsResponse.by_status:type_name -> icebath.plugins.kanban.v1.StatsResponse.ByStatusEntry
+	123, // 53: icebath.plugins.kanban.v1.StatsResponse.by_assignee:type_name -> icebath.plugins.kanban.v1.StatsResponse.ByAssigneeEntry
+	125, // 54: icebath.plugins.kanban.v1.StatsResponse.at:type_name -> google.protobuf.Timestamp
+	124, // 55: icebath.plugins.kanban.v1.Assignee.counts:type_name -> icebath.plugins.kanban.v1.Assignee.CountsEntry
+	79,  // 56: icebath.plugins.kanban.v1.AssigneesResponse.assignees:type_name -> icebath.plugins.kanban.v1.Assignee
+	25,  // 57: icebath.plugins.kanban.v1.TaskDiagnostics.warnings:type_name -> icebath.plugins.kanban.v1.Warning
+	82,  // 58: icebath.plugins.kanban.v1.DiagnosticsResponse.tasks:type_name -> icebath.plugins.kanban.v1.TaskDiagnostics
+	15,  // 59: icebath.plugins.kanban.v1.WorkflowResponse.columns:type_name -> icebath.plugins.kanban.v1.Column
+	27,  // 60: icebath.plugins.kanban.v1.WorkflowResponse.moves:type_name -> icebath.plugins.kanban.v1.Move
+	125, // 61: icebath.plugins.kanban.v1.Subscription.created:type_name -> google.protobuf.Timestamp
+	88,  // 62: icebath.plugins.kanban.v1.SubscriptionsResponse.subscriptions:type_name -> icebath.plugins.kanban.v1.Subscription
+	94,  // 63: icebath.plugins.kanban.v1.HomeChannelsResponse.channels:type_name -> icebath.plugins.kanban.v1.HomeChannel
+	98,  // 64: icebath.plugins.kanban.v1.DispatchResponse.started:type_name -> icebath.plugins.kanban.v1.DispatchStart
+	99,  // 65: icebath.plugins.kanban.v1.DispatchResponse.capped:type_name -> icebath.plugins.kanban.v1.DispatchCapped
+	100, // 66: icebath.plugins.kanban.v1.DispatchResponse.guarded:type_name -> icebath.plugins.kanban.v1.DispatchGuarded
+	125, // 67: icebath.plugins.kanban.v1.Event.at:type_name -> google.protobuf.Timestamp
+	107, // 68: icebath.plugins.kanban.v1.EventsResponse.events:type_name -> icebath.plugins.kanban.v1.Event
+	111, // 69: icebath.plugins.kanban.v1.EventKindsResponse.kinds:type_name -> icebath.plugins.kanban.v1.EventKind
+	76,  // 70: icebath.plugins.kanban.v1.StatsResponse.ByAssigneeEntry.value:type_name -> icebath.plugins.kanban.v1.Counts
+	0,   // 71: icebath.plugins.kanban.v1.KanbanService.Boards:input_type -> icebath.plugins.kanban.v1.BoardsRequest
+	0,   // 72: icebath.plugins.kanban.v1.KanbanService.WatchBoards:input_type -> icebath.plugins.kanban.v1.BoardsRequest
+	4,   // 73: icebath.plugins.kanban.v1.KanbanService.SaveBoard:input_type -> icebath.plugins.kanban.v1.SaveBoardRequest
+	5,   // 74: icebath.plugins.kanban.v1.KanbanService.UseBoard:input_type -> icebath.plugins.kanban.v1.UseBoardRequest
+	6,   // 75: icebath.plugins.kanban.v1.KanbanService.RemoveBoard:input_type -> icebath.plugins.kanban.v1.RemoveBoardRequest
+	7,   // 76: icebath.plugins.kanban.v1.KanbanService.ShowBoard:input_type -> icebath.plugins.kanban.v1.ShowBoardRequest
+	9,   // 77: icebath.plugins.kanban.v1.KanbanService.ExportBoard:input_type -> icebath.plugins.kanban.v1.ExportBoardRequest
+	11,  // 78: icebath.plugins.kanban.v1.KanbanService.ImportBoard:input_type -> icebath.plugins.kanban.v1.ImportBoardRequest
+	13,  // 79: icebath.plugins.kanban.v1.KanbanService.InitBoard:input_type -> icebath.plugins.kanban.v1.InitBoardRequest
+	17,  // 80: icebath.plugins.kanban.v1.KanbanService.Tasks:input_type -> icebath.plugins.kanban.v1.TasksRequest
+	19,  // 81: icebath.plugins.kanban.v1.KanbanService.Task:input_type -> icebath.plugins.kanban.v1.TaskRequest
+	29,  // 82: icebath.plugins.kanban.v1.KanbanService.Save:input_type -> icebath.plugins.kanban.v1.SaveRequest
+	30,  // 83: icebath.plugins.kanban.v1.KanbanService.Move:input_type -> icebath.plugins.kanban.v1.MoveRequest
+	31,  // 84: icebath.plugins.kanban.v1.KanbanService.Comment:input_type -> icebath.plugins.kanban.v1.CommentRequest
+	32,  // 85: icebath.plugins.kanban.v1.KanbanService.Assign:input_type -> icebath.plugins.kanban.v1.AssignRequest
+	33,  // 86: icebath.plugins.kanban.v1.KanbanService.Remove:input_type -> icebath.plugins.kanban.v1.RemoveRequest
+	35,  // 87: icebath.plugins.kanban.v1.KanbanService.Reclaim:input_type -> icebath.plugins.kanban.v1.ReclaimRequest
+	36,  // 88: icebath.plugins.kanban.v1.KanbanService.SetModel:input_type -> icebath.plugins.kanban.v1.SetModelRequest
+	37,  // 89: icebath.plugins.kanban.v1.KanbanService.SetWorkspace:input_type -> icebath.plugins.kanban.v1.SetWorkspaceRequest
+	38,  // 90: icebath.plugins.kanban.v1.KanbanService.Claim:input_type -> icebath.plugins.kanban.v1.ClaimRequest
+	40,  // 91: icebath.plugins.kanban.v1.KanbanService.Heartbeat:input_type -> icebath.plugins.kanban.v1.HeartbeatRequest
+	41,  // 92: icebath.plugins.kanban.v1.KanbanService.Attach:input_type -> icebath.plugins.kanban.v1.AttachRequest
+	42,  // 93: icebath.plugins.kanban.v1.KanbanService.Detach:input_type -> icebath.plugins.kanban.v1.DetachRequest
+	43,  // 94: icebath.plugins.kanban.v1.KanbanService.Download:input_type -> icebath.plugins.kanban.v1.DownloadRequest
+	45,  // 95: icebath.plugins.kanban.v1.KanbanService.Link:input_type -> icebath.plugins.kanban.v1.LinkRequest
+	45,  // 96: icebath.plugins.kanban.v1.KanbanService.Unlink:input_type -> icebath.plugins.kanban.v1.LinkRequest
+	47,  // 97: icebath.plugins.kanban.v1.KanbanService.Specify:input_type -> icebath.plugins.kanban.v1.PlanRequest
+	47,  // 98: icebath.plugins.kanban.v1.KanbanService.Decompose:input_type -> icebath.plugins.kanban.v1.PlanRequest
+	50,  // 99: icebath.plugins.kanban.v1.KanbanService.Bulk:input_type -> icebath.plugins.kanban.v1.BulkRequest
+	54,  // 100: icebath.plugins.kanban.v1.KanbanService.Swarm:input_type -> icebath.plugins.kanban.v1.SwarmRequest
+	56,  // 101: icebath.plugins.kanban.v1.KanbanService.Blackboard:input_type -> icebath.plugins.kanban.v1.BlackboardRequest
+	59,  // 102: icebath.plugins.kanban.v1.KanbanService.Post:input_type -> icebath.plugins.kanban.v1.PostRequest
+	60,  // 103: icebath.plugins.kanban.v1.KanbanService.Estimate:input_type -> icebath.plugins.kanban.v1.EstimateRequest
+	20,  // 104: icebath.plugins.kanban.v1.KanbanService.Context:input_type -> icebath.plugins.kanban.v1.ContextRequest
+	63,  // 105: icebath.plugins.kanban.v1.KanbanService.Log:input_type -> icebath.plugins.kanban.v1.LogRequest
+	65,  // 106: icebath.plugins.kanban.v1.KanbanService.Runs:input_type -> icebath.plugins.kanban.v1.RunsRequest
+	67,  // 107: icebath.plugins.kanban.v1.KanbanService.Run:input_type -> icebath.plugins.kanban.v1.RunRequest
+	69,  // 108: icebath.plugins.kanban.v1.KanbanService.Workers:input_type -> icebath.plugins.kanban.v1.WorkersRequest
+	67,  // 109: icebath.plugins.kanban.v1.KanbanService.Inspect:input_type -> icebath.plugins.kanban.v1.RunRequest
+	73,  // 110: icebath.plugins.kanban.v1.KanbanService.Terminate:input_type -> icebath.plugins.kanban.v1.TerminateRequest
+	75,  // 111: icebath.plugins.kanban.v1.KanbanService.Stats:input_type -> icebath.plugins.kanban.v1.StatsRequest
+	78,  // 112: icebath.plugins.kanban.v1.KanbanService.Assignees:input_type -> icebath.plugins.kanban.v1.AssigneesRequest
+	81,  // 113: icebath.plugins.kanban.v1.KanbanService.Diagnostics:input_type -> icebath.plugins.kanban.v1.DiagnosticsRequest
+	84,  // 114: icebath.plugins.kanban.v1.KanbanService.Workflow:input_type -> icebath.plugins.kanban.v1.WorkflowRequest
+	86,  // 115: icebath.plugins.kanban.v1.KanbanService.Orchestration:input_type -> icebath.plugins.kanban.v1.OrchestrationRequest
+	89,  // 116: icebath.plugins.kanban.v1.KanbanService.Subscribe:input_type -> icebath.plugins.kanban.v1.SubscribeRequest
+	90,  // 117: icebath.plugins.kanban.v1.KanbanService.Subscriptions:input_type -> icebath.plugins.kanban.v1.SubscriptionsRequest
+	92,  // 118: icebath.plugins.kanban.v1.KanbanService.Unsubscribe:input_type -> icebath.plugins.kanban.v1.UnsubscribeRequest
+	93,  // 119: icebath.plugins.kanban.v1.KanbanService.HomeChannels:input_type -> icebath.plugins.kanban.v1.HomeChannelsRequest
+	96,  // 120: icebath.plugins.kanban.v1.KanbanService.HomeSubscribe:input_type -> icebath.plugins.kanban.v1.HomeSubscribeRequest
+	96,  // 121: icebath.plugins.kanban.v1.KanbanService.HomeUnsubscribe:input_type -> icebath.plugins.kanban.v1.HomeSubscribeRequest
+	97,  // 122: icebath.plugins.kanban.v1.KanbanService.Dispatch:input_type -> icebath.plugins.kanban.v1.DispatchRequest
+	102, // 123: icebath.plugins.kanban.v1.KanbanService.Gc:input_type -> icebath.plugins.kanban.v1.GcRequest
+	104, // 124: icebath.plugins.kanban.v1.KanbanService.Repair:input_type -> icebath.plugins.kanban.v1.RepairRequest
+	106, // 125: icebath.plugins.kanban.v1.KanbanService.Events:input_type -> icebath.plugins.kanban.v1.EventsRequest
+	108, // 126: icebath.plugins.kanban.v1.KanbanService.WatchEvents:input_type -> icebath.plugins.kanban.v1.WatchEventsRequest
+	110, // 127: icebath.plugins.kanban.v1.KanbanService.EventKinds:input_type -> icebath.plugins.kanban.v1.EventKindsRequest
+	113, // 128: icebath.plugins.kanban.v1.KanbanService.Command:input_type -> icebath.plugins.kanban.v1.CommandRequest
+	3,   // 129: icebath.plugins.kanban.v1.KanbanService.Boards:output_type -> icebath.plugins.kanban.v1.BoardsResponse
+	3,   // 130: icebath.plugins.kanban.v1.KanbanService.WatchBoards:output_type -> icebath.plugins.kanban.v1.BoardsResponse
+	3,   // 131: icebath.plugins.kanban.v1.KanbanService.SaveBoard:output_type -> icebath.plugins.kanban.v1.BoardsResponse
+	3,   // 132: icebath.plugins.kanban.v1.KanbanService.UseBoard:output_type -> icebath.plugins.kanban.v1.BoardsResponse
+	3,   // 133: icebath.plugins.kanban.v1.KanbanService.RemoveBoard:output_type -> icebath.plugins.kanban.v1.BoardsResponse
+	8,   // 134: icebath.plugins.kanban.v1.KanbanService.ShowBoard:output_type -> icebath.plugins.kanban.v1.ShowBoardResponse
+	10,  // 135: icebath.plugins.kanban.v1.KanbanService.ExportBoard:output_type -> icebath.plugins.kanban.v1.ExportBoardResponse
+	12,  // 136: icebath.plugins.kanban.v1.KanbanService.ImportBoard:output_type -> icebath.plugins.kanban.v1.ImportBoardResponse
+	14,  // 137: icebath.plugins.kanban.v1.KanbanService.InitBoard:output_type -> icebath.plugins.kanban.v1.InitBoardResponse
+	18,  // 138: icebath.plugins.kanban.v1.KanbanService.Tasks:output_type -> icebath.plugins.kanban.v1.TasksResponse
+	28,  // 139: icebath.plugins.kanban.v1.KanbanService.Task:output_type -> icebath.plugins.kanban.v1.TaskResponse
+	28,  // 140: icebath.plugins.kanban.v1.KanbanService.Save:output_type -> icebath.plugins.kanban.v1.TaskResponse
+	28,  // 141: icebath.plugins.kanban.v1.KanbanService.Move:output_type -> icebath.plugins.kanban.v1.TaskResponse
+	28,  // 142: icebath.plugins.kanban.v1.KanbanService.Comment:output_type -> icebath.plugins.kanban.v1.TaskResponse
+	28,  // 143: icebath.plugins.kanban.v1.KanbanService.Assign:output_type -> icebath.plugins.kanban.v1.TaskResponse
+	34,  // 144: icebath.plugins.kanban.v1.KanbanService.Remove:output_type -> icebath.plugins.kanban.v1.RemoveResponse
+	28,  // 145: icebath.plugins.kanban.v1.KanbanService.Reclaim:output_type -> icebath.plugins.kanban.v1.TaskResponse
+	28,  // 146: icebath.plugins.kanban.v1.KanbanService.SetModel:output_type -> icebath.plugins.kanban.v1.TaskResponse
+	28,  // 147: icebath.plugins.kanban.v1.KanbanService.SetWorkspace:output_type -> icebath.plugins.kanban.v1.TaskResponse
+	39,  // 148: icebath.plugins.kanban.v1.KanbanService.Claim:output_type -> icebath.plugins.kanban.v1.ClaimResponse
+	28,  // 149: icebath.plugins.kanban.v1.KanbanService.Heartbeat:output_type -> icebath.plugins.kanban.v1.TaskResponse
+	28,  // 150: icebath.plugins.kanban.v1.KanbanService.Attach:output_type -> icebath.plugins.kanban.v1.TaskResponse
+	28,  // 151: icebath.plugins.kanban.v1.KanbanService.Detach:output_type -> icebath.plugins.kanban.v1.TaskResponse
+	44,  // 152: icebath.plugins.kanban.v1.KanbanService.Download:output_type -> icebath.plugins.kanban.v1.DownloadResponse
+	46,  // 153: icebath.plugins.kanban.v1.KanbanService.Link:output_type -> icebath.plugins.kanban.v1.LinkResponse
+	46,  // 154: icebath.plugins.kanban.v1.KanbanService.Unlink:output_type -> icebath.plugins.kanban.v1.LinkResponse
+	49,  // 155: icebath.plugins.kanban.v1.KanbanService.Specify:output_type -> icebath.plugins.kanban.v1.PlanResponse
+	49,  // 156: icebath.plugins.kanban.v1.KanbanService.Decompose:output_type -> icebath.plugins.kanban.v1.PlanResponse
+	52,  // 157: icebath.plugins.kanban.v1.KanbanService.Bulk:output_type -> icebath.plugins.kanban.v1.BulkResponse
+	55,  // 158: icebath.plugins.kanban.v1.KanbanService.Swarm:output_type -> icebath.plugins.kanban.v1.SwarmResponse
+	58,  // 159: icebath.plugins.kanban.v1.KanbanService.Blackboard:output_type -> icebath.plugins.kanban.v1.BlackboardResponse
+	58,  // 160: icebath.plugins.kanban.v1.KanbanService.Post:output_type -> icebath.plugins.kanban.v1.BlackboardResponse
+	61,  // 161: icebath.plugins.kanban.v1.KanbanService.Estimate:output_type -> icebath.plugins.kanban.v1.EstimateResponse
+	62,  // 162: icebath.plugins.kanban.v1.KanbanService.Context:output_type -> icebath.plugins.kanban.v1.TextResponse
+	64,  // 163: icebath.plugins.kanban.v1.KanbanService.Log:output_type -> icebath.plugins.kanban.v1.LogResponse
+	66,  // 164: icebath.plugins.kanban.v1.KanbanService.Runs:output_type -> icebath.plugins.kanban.v1.RunsResponse
+	68,  // 165: icebath.plugins.kanban.v1.KanbanService.Run:output_type -> icebath.plugins.kanban.v1.RunResponse
+	71,  // 166: icebath.plugins.kanban.v1.KanbanService.Workers:output_type -> icebath.plugins.kanban.v1.WorkersResponse
+	72,  // 167: icebath.plugins.kanban.v1.KanbanService.Inspect:output_type -> icebath.plugins.kanban.v1.InspectResponse
+	74,  // 168: icebath.plugins.kanban.v1.KanbanService.Terminate:output_type -> icebath.plugins.kanban.v1.TerminateResponse
+	77,  // 169: icebath.plugins.kanban.v1.KanbanService.Stats:output_type -> icebath.plugins.kanban.v1.StatsResponse
+	80,  // 170: icebath.plugins.kanban.v1.KanbanService.Assignees:output_type -> icebath.plugins.kanban.v1.AssigneesResponse
+	83,  // 171: icebath.plugins.kanban.v1.KanbanService.Diagnostics:output_type -> icebath.plugins.kanban.v1.DiagnosticsResponse
+	85,  // 172: icebath.plugins.kanban.v1.KanbanService.Workflow:output_type -> icebath.plugins.kanban.v1.WorkflowResponse
+	87,  // 173: icebath.plugins.kanban.v1.KanbanService.Orchestration:output_type -> icebath.plugins.kanban.v1.OrchestrationResponse
+	91,  // 174: icebath.plugins.kanban.v1.KanbanService.Subscribe:output_type -> icebath.plugins.kanban.v1.SubscriptionsResponse
+	91,  // 175: icebath.plugins.kanban.v1.KanbanService.Subscriptions:output_type -> icebath.plugins.kanban.v1.SubscriptionsResponse
+	91,  // 176: icebath.plugins.kanban.v1.KanbanService.Unsubscribe:output_type -> icebath.plugins.kanban.v1.SubscriptionsResponse
+	95,  // 177: icebath.plugins.kanban.v1.KanbanService.HomeChannels:output_type -> icebath.plugins.kanban.v1.HomeChannelsResponse
+	95,  // 178: icebath.plugins.kanban.v1.KanbanService.HomeSubscribe:output_type -> icebath.plugins.kanban.v1.HomeChannelsResponse
+	95,  // 179: icebath.plugins.kanban.v1.KanbanService.HomeUnsubscribe:output_type -> icebath.plugins.kanban.v1.HomeChannelsResponse
+	101, // 180: icebath.plugins.kanban.v1.KanbanService.Dispatch:output_type -> icebath.plugins.kanban.v1.DispatchResponse
+	103, // 181: icebath.plugins.kanban.v1.KanbanService.Gc:output_type -> icebath.plugins.kanban.v1.GcResponse
+	105, // 182: icebath.plugins.kanban.v1.KanbanService.Repair:output_type -> icebath.plugins.kanban.v1.RepairResponse
+	109, // 183: icebath.plugins.kanban.v1.KanbanService.Events:output_type -> icebath.plugins.kanban.v1.EventsResponse
+	109, // 184: icebath.plugins.kanban.v1.KanbanService.WatchEvents:output_type -> icebath.plugins.kanban.v1.EventsResponse
+	112, // 185: icebath.plugins.kanban.v1.KanbanService.EventKinds:output_type -> icebath.plugins.kanban.v1.EventKindsResponse
+	114, // 186: icebath.plugins.kanban.v1.KanbanService.Command:output_type -> icebath.plugins.kanban.v1.CommandResponse
+	129, // [129:187] is the sub-list for method output_type
+	71,  // [71:129] is the sub-list for method input_type
+	71,  // [71:71] is the sub-list for extension type_name
+	71,  // [71:71] is the sub-list for extension extendee
+	0,   // [0:71] is the sub-list for field type_name
 }
 
 func init() { file_icebath_plugins_kanban_v1_kanban_proto_init() }
@@ -3243,14 +11964,18 @@ func file_icebath_plugins_kanban_v1_kanban_proto_init() {
 		return
 	}
 	file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[4].OneofWrappers = []any{}
-	file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[19].OneofWrappers = []any{}
+	file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[29].OneofWrappers = []any{}
+	file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[36].OneofWrappers = []any{}
+	file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[50].OneofWrappers = []any{}
+	file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[86].OneofWrappers = []any{}
+	file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[102].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_icebath_plugins_kanban_v1_kanban_proto_rawDesc), len(file_icebath_plugins_kanban_v1_kanban_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   33,
+			NumMessages:   125,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

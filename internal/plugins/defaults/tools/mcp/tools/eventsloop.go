@@ -14,8 +14,8 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/mcp"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/mcp/events"
 	"github.com/nickheyer/icebath/v2/internal/runner"
+	"github.com/nickheyer/icebath/v2/pkg/safetext"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
-	"github.com/nickheyer/icebath/v2/pkg/term"
 )
 
 // wakers tracks active subscription refresh loop wake channels keyed by (profile, server).
@@ -314,7 +314,7 @@ func (s *Subscribing) Take(ctx context.Context, cfg *config.Config, route runner
 	}
 	m.arrived(ctx, cfg, route.Name, body, true)
 	// Strip TAG characters from event display fields while keeping the raw cursor and delivery ID intact.
-	text, display := events.Text(sub, term.StripTagsDeep(body).(map[string]any))
+	text, display := events.Text(sub, safetext.StripTagsDeep(body).(map[string]any))
 	return runner.Taken{ID: events.DeliveryID(body), Text: text, Display: display}
 }
 

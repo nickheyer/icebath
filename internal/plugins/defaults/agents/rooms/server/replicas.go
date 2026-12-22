@@ -1,6 +1,7 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -101,6 +102,41 @@ func (v *Verbs) queue(ctx context.Context, copied room.Replica, op string, param
 	return id, err
 }
 
+// queueOnce queues op for the host of copied as queue does, unless an operation of the same kind carrying key still waits in the outbox
+// for the host, whose ID it returns instead. key is the client-made ID the change carries (a message, rename, settings, roster or stop
+// ID), so a request sent again after its answer was lost queues its change once. The host applies a change under its ID once either way.
+func (v *Verbs) queueOnce(ctx context.Context, copied room.Replica, op, key string, params any) (string, error) {
+	v.queueing.Lock()
+	defer v.queueing.Unlock()
+	ops, err := v.store.Outbox(ctx, copied.Room.ID)
+	if err != nil {
+		return "", err
+	}
+	for _, waiting := range ops {
+		if waiting.Op == op && !waiting.Acked && keyOf(waiting) == key {
+			return waiting.ID, nil
+		}
+	}
+	return v.queue(ctx, copied, op, params)
+}
+
+// keyOf returns the client-made ID a queued operation carries: the message ID of a send, the stop ID of a stop, and the event ID of any
+// other change.
+func keyOf(op room.Op) string {
+	if op.Op == room.OpSend {
+		var said queuedSend
+		if json.Unmarshal(op.Params, &said) != nil {
+			return ""
+		}
+		return said.Client
+	}
+	var change queuedChange
+	if json.Unmarshal(op.Params, &change) != nil {
+		return ""
+	}
+	return cmp.Or(change.Event, change.Cancel)
+}
+
 // queuedSend is the outbox payload for a message queued on a replica.
 type queuedSend struct {
 	Client string      `json:"client"`
@@ -132,8 +168,8 @@ func (v *Verbs) sendCopy(ctx context.Context, from From, copied room.Replica, cl
 		return room.Event{}, false, err
 	}
 	said, _ := draft.Payload.(room.Message)
-	if _, err := v.queue(ctx, copied, room.OpSend, queuedSend{Client: client, Thread: said.Thread, Text: said.Text, Name: sender.Name,
-		Files: said.Files, By: tools.AuthorOf(ctx)}); err != nil {
+	if _, err := v.queueOnce(ctx, copied, room.OpSend, client, queuedSend{Client: client, Thread: said.Thread, Text: said.Text,
+		Name: sender.Name, Files: said.Files, By: tools.AuthorOf(ctx)}); err != nil {
 		return room.Event{}, false, err
 	}
 	return room.Event{Room: copied.Room.ID, ID: draft.ID, Actor: sender, Epoch: copied.Room.Epoch, Payload: draft.Payload}, false, nil

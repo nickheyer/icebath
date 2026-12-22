@@ -348,6 +348,13 @@ CREATE TABLE IF NOT EXISTS replicas (
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS uncopied (
+  room_id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  label TEXT NOT NULL,
+  cause TEXT NOT NULL,
+  uncopied_at INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS replica_events (
   room_id TEXT NOT NULL,
   seq INTEGER NOT NULL CHECK (seq >= 1),

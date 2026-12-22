@@ -2,7 +2,6 @@ package worktrees
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -59,14 +58,7 @@ func (p Profiles) Move(old, renamed string) ([]string, error) {
 	if count == 0 {
 		return nil, nil
 	}
-	data, err := json.MarshalIndent(struct {
-		Version int    `json:"version"`
-		Trees   []Tree `json:"trees"`
-	}{1, trees}, "", "  ")
-	if err == nil {
-		err = fsx.Write(path, data, 0o600)
-	}
-	if err != nil {
+	if err := writeRecord(cfg, trees); err != nil {
 		return nil, &profile.StoreError{Store: path, Err: err}
 	}
 	var errs []error

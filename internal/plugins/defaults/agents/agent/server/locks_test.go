@@ -54,8 +54,8 @@ func lockHolder(t *testing.T, rig *ledgerRig) string {
 }
 
 // TestCompressionLockNamesThisProcessAndTheSummary verifies that compressionOf sets a holder identifying the process, session, and
-// summary, and releases it cleanly (upstream _compression_lock_holder, agent/conversation_compression.py:1637;
-// tests/persistence_sqlite/coordination/test_compression_locks.py:84, :151).
+// summary, and releases it cleanly (upstream _compression_lock_holder, agent/conversation_compression.py:1637, and
+// tests/persistence_sqlite/coordination/test_compression_locks.py:84 and :151).
 func TestCompressionLockNamesThisProcessAndTheSummary(t *testing.T) {
 	rig := ledgered(t, false)
 	l, other, err := rig.a.compressionOf(t.Context(), rig.store, rig.id)

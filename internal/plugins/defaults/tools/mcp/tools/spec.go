@@ -507,8 +507,8 @@ func (s *spec) unreached() error {
 			if len(names) > 1 {
 				verb = "are"
 			}
-			return fmt.Errorf("%s for MCP server %s references %s, which %s not set. Set it, or update the server in /mcp.", field.title, s.Name,
-				strs.And(names), verb)
+			return fmt.Errorf("%s for MCP server %s references %s, which %s not set. Set it with /mcp value <NAME> <value>, or change the "+
+				"server's settings.", field.title, s.Name, strs.And(names), verb)
 		}
 	}
 	return nil
@@ -645,7 +645,7 @@ func (e *unsetError) Error() string {
 	for i, ref := range e.refs {
 		parts[i] = "${" + ref + "}"
 	}
-	return fmt.Sprintf("The URL or headers for MCP server %s reference %s, which are unset. Configure them under Values on its page in /mcp.",
+	return fmt.Sprintf("The URL or headers for MCP server %s reference %s, which are unset. Set each with /mcp value <NAME> <value>.",
 		e.server, strings.Join(parts, ", "))
 }
 

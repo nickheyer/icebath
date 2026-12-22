@@ -312,12 +312,19 @@ func (r *Relay) Listening() int {
 type Standing struct {
 	On, Listening, Here bool
 	Address, Problem    string
+	// Base URL applications send their requests to, built from the expanded address.
+	URL string
+}
+
+// BaseURL is where a relay listening at address serves its OpenAI and Anthropic compatible routes.
+func BaseURL(address string) string {
+	return "http://" + address + "/v1"
 }
 
 // Standing returns the current relay status for cfg's profile.
 func (r *Relay) Standing(cfg *config.Config) Standing {
-	_, written := addresses(cfg)
-	standing := Standing{On: cfg.GetBool(relayconfig.Enabled), Address: written}
+	expanded, written := addresses(cfg)
+	standing := Standing{On: cfg.GetBool(relayconfig.Enabled), Address: written, URL: BaseURL(expanded)}
 	r.mu.Lock()
 	_, standing.Here = r.listening[cfg.Profile()]
 	standing.Problem = r.problems[cfg.Profile()]

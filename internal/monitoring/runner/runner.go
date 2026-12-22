@@ -24,7 +24,7 @@ func (exporting) Sources() []runner.Source {
 
 // Service defines the monitoring runner service and its shutdown flush timeout.
 func (exporting) Service() runner.Service {
-	return runner.Service{Name: "monitoring", Title: "Monitoring", About: "Sends metrics and events to the collector set up in /monitoring",
+	return runner.Service{Name: "monitoring", Title: "Monitoring", About: "Sends metrics and events to the collector set up in /settings monitoring",
 		Limit: 10 * time.Second}
 }
 

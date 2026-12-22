@@ -30,6 +30,8 @@ const (
 	RelayServiceAddClientProcedure = "/icebath.plugins.relay.v1.RelayService/AddClient"
 	// RelayServiceRenewClientProcedure is the procedure name of the RelayService's RenewClient RPC.
 	RelayServiceRenewClientProcedure = "/icebath.plugins.relay.v1.RelayService/RenewClient"
+	// RelayServiceUpdateClientProcedure is the procedure name of the RelayService's UpdateClient RPC.
+	RelayServiceUpdateClientProcedure = "/icebath.plugins.relay.v1.RelayService/UpdateClient"
 	// RelayServiceRemoveClientProcedure is the procedure name of the RelayService's RemoveClient RPC.
 	RelayServiceRemoveClientProcedure = "/icebath.plugins.relay.v1.RelayService/RemoveClient"
 	// RelayServiceModelsProcedure is the procedure name of the RelayService's Models RPC.
@@ -39,37 +41,50 @@ const (
 var (
 	relayServiceStatusSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_relay_v1_relay_proto.Services().ByName("RelayService").Methods().ByName("Status"),
-			Procedure:  RelayServiceStatusProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_relay_v1_relay_proto.Services().ByName("RelayService").Methods().ByName("Status"),
+			Procedure:        RelayServiceStatusProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	relayServiceAddClientSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_relay_v1_relay_proto.Services().ByName("RelayService").Methods().ByName("AddClient"),
-			Procedure:  RelayServiceAddClientProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_relay_v1_relay_proto.Services().ByName("RelayService").Methods().ByName("AddClient"),
+			Procedure:        RelayServiceAddClientProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	relayServiceRenewClientSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_relay_v1_relay_proto.Services().ByName("RelayService").Methods().ByName("RenewClient"),
-			Procedure:  RelayServiceRenewClientProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_relay_v1_relay_proto.Services().ByName("RelayService").Methods().ByName("RenewClient"),
+			Procedure:        RelayServiceRenewClientProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
+		}
+	})
+	relayServiceUpdateClientSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_relay_v1_relay_proto.Services().ByName("RelayService").Methods().ByName("UpdateClient"),
+			Procedure:        RelayServiceUpdateClientProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	relayServiceRemoveClientSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_relay_v1_relay_proto.Services().ByName("RelayService").Methods().ByName("RemoveClient"),
-			Procedure:  RelayServiceRemoveClientProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_relay_v1_relay_proto.Services().ByName("RelayService").Methods().ByName("RemoveClient"),
+			Procedure:        RelayServiceRemoveClientProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	relayServiceModelsSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_relay_v1_relay_proto.Services().ByName("RelayService").Methods().ByName("Models"),
-			Procedure:  RelayServiceModelsProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_relay_v1_relay_proto.Services().ByName("RelayService").Methods().ByName("Models"),
+			Procedure:        RelayServiceModelsProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 )
@@ -78,11 +93,16 @@ var (
 type RelayServiceClient interface {
 	// Returns relay status, listen address, clients with usage totals, and available providers.
 	Status(context.Context, *v1.StatusRequest) (*v1.StatusResponse, error)
-	// Creates a relay client and returns its API key (shown only once).
+	// Creates a relay client and returns its API key (shown only once). A request sent again with the same request_id gets the first
+	// answer and does nothing twice.
 	AddClient(context.Context, *v1.AddClientRequest) (*v1.KeyResponse, error)
-	// Rotates a client's API key, invalidating the previous key immediately.
+	// Rotates a client's API key, invalidating the previous key immediately. A request sent again with the same request_id gets the first
+	// answer and does nothing twice.
 	RenewClient(context.Context, *v1.ClientRequest) (*v1.KeyResponse, error)
-	// Deletes a client and invalidates its API key.
+	// Changes a client's requests-per-minute limit, its allowed providers, or both, and starts its rate window over. The key stays.
+	UpdateClient(context.Context, *v1.UpdateClientRequest) (*v1.UpdateClientResponse, error)
+	// Deletes a client and invalidates its API key. A request sent again with the same request_id gets the first answer and does nothing
+	// twice.
 	RemoveClient(context.Context, *v1.ClientRequest) (*v1.RemoveClientResponse, error)
 	// Lists model identifiers exposed by the relay.
 	Models(context.Context, *v1.ModelsRequest) (*v1.ModelsResponse, error)
@@ -98,11 +118,16 @@ func NewRelayServiceClient(client *connect.Client) RelayServiceClient {
 type RelayServiceHandler interface {
 	// Returns relay status, listen address, clients with usage totals, and available providers.
 	Status(context.Context, *v1.StatusRequest) (*v1.StatusResponse, error)
-	// Creates a relay client and returns its API key (shown only once).
+	// Creates a relay client and returns its API key (shown only once). A request sent again with the same request_id gets the first
+	// answer and does nothing twice.
 	AddClient(context.Context, *v1.AddClientRequest) (*v1.KeyResponse, error)
-	// Rotates a client's API key, invalidating the previous key immediately.
+	// Rotates a client's API key, invalidating the previous key immediately. A request sent again with the same request_id gets the first
+	// answer and does nothing twice.
 	RenewClient(context.Context, *v1.ClientRequest) (*v1.KeyResponse, error)
-	// Deletes a client and invalidates its API key.
+	// Changes a client's requests-per-minute limit, its allowed providers, or both, and starts its rate window over. The key stays.
+	UpdateClient(context.Context, *v1.UpdateClientRequest) (*v1.UpdateClientResponse, error)
+	// Deletes a client and invalidates its API key. A request sent again with the same request_id gets the first answer and does nothing
+	// twice.
 	RemoveClient(context.Context, *v1.ClientRequest) (*v1.RemoveClientResponse, error)
 	// Lists model identifiers exposed by the relay.
 	Models(context.Context, *v1.ModelsRequest) (*v1.ModelsResponse, error)
@@ -116,6 +141,7 @@ func RegisterRelayServiceHandler(server *connect.Server, svc RelayServiceHandler
 		connect.Method{Spec: relayServiceStatusSpec(), Handler: adapter.status},
 		connect.Method{Spec: relayServiceAddClientSpec(), Handler: adapter.addClient},
 		connect.Method{Spec: relayServiceRenewClientSpec(), Handler: adapter.renewClient},
+		connect.Method{Spec: relayServiceUpdateClientSpec(), Handler: adapter.updateClient},
 		connect.Method{Spec: relayServiceRemoveClientSpec(), Handler: adapter.removeClient},
 		connect.Method{Spec: relayServiceModelsSpec(), Handler: adapter.models},
 	)
@@ -134,6 +160,10 @@ func (UnimplementedRelayServiceHandler) AddClient(context.Context, *v1.AddClient
 
 func (UnimplementedRelayServiceHandler) RenewClient(context.Context, *v1.ClientRequest) (*v1.KeyResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.relay.v1.RelayService.RenewClient is not implemented")
+}
+
+func (UnimplementedRelayServiceHandler) UpdateClient(context.Context, *v1.UpdateClientRequest) (*v1.UpdateClientResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.relay.v1.RelayService.UpdateClient is not implemented")
 }
 
 func (UnimplementedRelayServiceHandler) RemoveClient(context.Context, *v1.ClientRequest) (*v1.RemoveClientResponse, error) {
@@ -167,6 +197,14 @@ func (c *relayServiceClient) AddClient(ctx context.Context, req *v1.AddClientReq
 func (c *relayServiceClient) RenewClient(ctx context.Context, req *v1.ClientRequest) (*v1.KeyResponse, error) {
 	var res v1.KeyResponse
 	if err := c.client.CallUnary(ctx, relayServiceRenewClientSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *relayServiceClient) UpdateClient(ctx context.Context, req *v1.UpdateClientRequest) (*v1.UpdateClientResponse, error) {
+	var res v1.UpdateClientResponse
+	if err := c.client.CallUnary(ctx, relayServiceUpdateClientSpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
@@ -220,6 +258,18 @@ func (h relayServiceHandler) renewClient(ctx context.Context, _ connect.Spec, st
 		return err
 	}
 	res, err := h.svc.RenewClient(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h relayServiceHandler) updateClient(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.UpdateClientRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.UpdateClient(ctx, &req)
 	if err != nil {
 		return err
 	}

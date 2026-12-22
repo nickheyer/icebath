@@ -26,6 +26,11 @@ const (
 const (
 	// WebhooksServiceListProcedure is the procedure name of the WebhooksService's List RPC.
 	WebhooksServiceListProcedure = "/icebath.plugins.webhooks.v1.WebhooksService/List"
+	// WebhooksServiceWatchProcedure is the procedure name of the WebhooksService's Watch RPC.
+	WebhooksServiceWatchProcedure = "/icebath.plugins.webhooks.v1.WebhooksService/Watch"
+	// WebhooksServiceWatchDeliveriesProcedure is the procedure name of the WebhooksService's
+	// WatchDeliveries RPC.
+	WebhooksServiceWatchDeliveriesProcedure = "/icebath.plugins.webhooks.v1.WebhooksService/WatchDeliveries"
 	// WebhooksServiceSaveProcedure is the procedure name of the WebhooksService's Save RPC.
 	WebhooksServiceSaveProcedure = "/icebath.plugins.webhooks.v1.WebhooksService/Save"
 	// WebhooksServiceRemoveProcedure is the procedure name of the WebhooksService's Remove RPC.
@@ -43,51 +48,74 @@ const (
 var (
 	webhooksServiceListSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_webhooks_v1_webhooks_proto.Services().ByName("WebhooksService").Methods().ByName("List"),
-			Procedure:  WebhooksServiceListProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_webhooks_v1_webhooks_proto.Services().ByName("WebhooksService").Methods().ByName("List"),
+			Procedure:        WebhooksServiceListProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
+		}
+	})
+	webhooksServiceWatchSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeServer,
+			Schema:           v1.File_icebath_plugins_webhooks_v1_webhooks_proto.Services().ByName("WebhooksService").Methods().ByName("Watch"),
+			Procedure:        WebhooksServiceWatchProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
+		}
+	})
+	webhooksServiceWatchDeliveriesSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeServer,
+			Schema:           v1.File_icebath_plugins_webhooks_v1_webhooks_proto.Services().ByName("WebhooksService").Methods().ByName("WatchDeliveries"),
+			Procedure:        WebhooksServiceWatchDeliveriesProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	webhooksServiceSaveSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_webhooks_v1_webhooks_proto.Services().ByName("WebhooksService").Methods().ByName("Save"),
-			Procedure:  WebhooksServiceSaveProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_webhooks_v1_webhooks_proto.Services().ByName("WebhooksService").Methods().ByName("Save"),
+			Procedure:        WebhooksServiceSaveProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	webhooksServiceRemoveSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_webhooks_v1_webhooks_proto.Services().ByName("WebhooksService").Methods().ByName("Remove"),
-			Procedure:  WebhooksServiceRemoveProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_webhooks_v1_webhooks_proto.Services().ByName("WebhooksService").Methods().ByName("Remove"),
+			Procedure:        WebhooksServiceRemoveProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	webhooksServiceRotateSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_webhooks_v1_webhooks_proto.Services().ByName("WebhooksService").Methods().ByName("Rotate"),
-			Procedure:  WebhooksServiceRotateProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_webhooks_v1_webhooks_proto.Services().ByName("WebhooksService").Methods().ByName("Rotate"),
+			Procedure:        WebhooksServiceRotateProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	webhooksServiceTestSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_webhooks_v1_webhooks_proto.Services().ByName("WebhooksService").Methods().ByName("Test"),
-			Procedure:  WebhooksServiceTestProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_webhooks_v1_webhooks_proto.Services().ByName("WebhooksService").Methods().ByName("Test"),
+			Procedure:        WebhooksServiceTestProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	webhooksServiceDeliveriesSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_webhooks_v1_webhooks_proto.Services().ByName("WebhooksService").Methods().ByName("Deliveries"),
-			Procedure:  WebhooksServiceDeliveriesProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_webhooks_v1_webhooks_proto.Services().ByName("WebhooksService").Methods().ByName("Deliveries"),
+			Procedure:        WebhooksServiceDeliveriesProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	webhooksServiceRenewSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_webhooks_v1_webhooks_proto.Services().ByName("WebhooksService").Methods().ByName("Renew"),
-			Procedure:  WebhooksServiceRenewProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_webhooks_v1_webhooks_proto.Services().ByName("WebhooksService").Methods().ByName("Renew"),
+			Procedure:        WebhooksServiceRenewProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 )
@@ -96,16 +124,36 @@ var (
 type WebhooksServiceClient interface {
 	// Lists profile webhooks, listener status, available kinds, signature schemes, and schedulable jobs.
 	List(context.Context, *v1.ListRequest) (*v1.ListResponse, error)
-	// Creates or updates a webhook; returns the generated secret once on creation.
+	// Streams the List answer: the webhooks at once, then the whole answer again each time it differs from the last one sent, when a
+	// webhook is saved, renamed, turned on or off, rotated, renewed or removed, when the listener starts or stops or an icebath process
+	// starts or stops serving the profile's events, when the profile's webhook settings, its chat apps, its scheduled jobs, or a kind's
+	// subscriptions change, in this or another icebath process, and when a rotated secret's overlap ends. The stream ends when the client
+	// cancels it. Every message is the whole answer, so a client that lost the stream opens it again with no cursor and holds the webhooks
+	// as they are.
+	Watch(context.Context, *v1.ListRequest) (WebhooksServiceWatchClientStream, error)
+	// Streams the Deliveries answer: the recent deliveries at once, then the whole answer again each time it differs from the last one
+	// sent, when an event arrives, is refused, coalesced, held, run or delivered, and when deliveries are cleared with a removed webhook or
+	// moved with a renamed one, in this or another icebath process. The stream ends when the client cancels it. Every message is every
+	// delivery the profile keeps (the newest ones, as many as the webhooks.kept_deliveries setting keeps), so a client that lost the stream
+	// opens it again with no cursor and holds what the server still holds.
+	WatchDeliveries(context.Context, *v1.DeliveriesRequest) (WebhooksServiceWatchDeliveriesClientStream, error)
+	// Creates or updates a webhook, and returns the generated secret once on creation. A request sent again with the same request_id gets
+	// the first answer and does nothing twice.
 	Save(context.Context, *v1.SaveRequest) (*v1.SaveResponse, error)
+	// Deletes a webhook, drops its waiting coalesced events, stops its runs and clears its delivery history. A request sent again with the
+	// same request_id gets the first answer and does nothing twice.
 	Remove(context.Context, *v1.NameRequest) (*v1.RemoveResponse, error)
-	// Rotates a webhook's secret, returning the new secret once while accepting the previous secret during webhooks.rotation_overlap.
+	// Rotates a webhook's secret, returning the new secret once while accepting the previous secret during webhooks.rotation_overlap. A
+	// request sent again with the same request_id gets the first answer and does nothing twice.
 	Rotate(context.Context, *v1.NameRequest) (*v1.SaveResponse, error)
-	// Dispatches a signed synthetic test event to the webhook.
+	// Dispatches a signed synthetic test event to the webhook and returns its answer, which can take as long as the webhook's script
+	// and a direct delivery take. A request sent again with the same request_id gets the first answer and does nothing twice.
 	Test(context.Context, *v1.TestRequest) (*v1.TestResponse, error)
 	// Lists recent webhook deliveries (newest first), optionally filtered by webhook name.
 	Deliveries(context.Context, *v1.DeliveriesRequest) (*v1.DeliveriesResponse, error)
-	// Renews external subscriptions managed by the webhook's kind (e.g. Microsoft Graph).
+	// Renews external subscriptions managed by the webhook's kind, such as Microsoft Graph's. A webhook whose kind has no renewal
+	// (Kind.renews false) is refused with FAILED_PRECONDITION. A request sent again with the same request_id gets the first answer and does
+	// nothing twice.
 	Renew(context.Context, *v1.NameRequest) (*v1.RenewResponse, error)
 }
 
@@ -115,21 +163,82 @@ func NewWebhooksServiceClient(client *connect.Client) WebhooksServiceClient {
 	return &webhooksServiceClient{client: client}
 }
 
+// WebhooksServiceWatchClientStream is the client stream for the WebhooksService's Watch RPC.
+type WebhooksServiceWatchClientStream struct {
+	stream connect.ClientStream
+}
+
+// Receive returns the next response message from the server.
+func (s WebhooksServiceWatchClientStream) Receive() (*v1.ListResponse, error) {
+	var res v1.ListResponse
+	if err := s.stream.Receive(&res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+// Close releases the stream's resources. It is idempotent and is typically deferred to clean up a
+// stream abandoned before io.EOF.
+func (s WebhooksServiceWatchClientStream) Close() error {
+	return s.stream.Close()
+}
+
+// WebhooksServiceWatchDeliveriesClientStream is the client stream for the WebhooksService's
+// WatchDeliveries RPC.
+type WebhooksServiceWatchDeliveriesClientStream struct {
+	stream connect.ClientStream
+}
+
+// Receive returns the next response message from the server.
+func (s WebhooksServiceWatchDeliveriesClientStream) Receive() (*v1.DeliveriesResponse, error) {
+	var res v1.DeliveriesResponse
+	if err := s.stream.Receive(&res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+// Close releases the stream's resources. It is idempotent and is typically deferred to clean up a
+// stream abandoned before io.EOF.
+func (s WebhooksServiceWatchDeliveriesClientStream) Close() error {
+	return s.stream.Close()
+}
+
 // WebhooksServiceHandler is an implementation of the icebath.plugins.webhooks.v1.WebhooksService
 // service.
 type WebhooksServiceHandler interface {
 	// Lists profile webhooks, listener status, available kinds, signature schemes, and schedulable jobs.
 	List(context.Context, *v1.ListRequest) (*v1.ListResponse, error)
-	// Creates or updates a webhook; returns the generated secret once on creation.
+	// Streams the List answer: the webhooks at once, then the whole answer again each time it differs from the last one sent, when a
+	// webhook is saved, renamed, turned on or off, rotated, renewed or removed, when the listener starts or stops or an icebath process
+	// starts or stops serving the profile's events, when the profile's webhook settings, its chat apps, its scheduled jobs, or a kind's
+	// subscriptions change, in this or another icebath process, and when a rotated secret's overlap ends. The stream ends when the client
+	// cancels it. Every message is the whole answer, so a client that lost the stream opens it again with no cursor and holds the webhooks
+	// as they are.
+	Watch(context.Context, *v1.ListRequest, WebhooksServiceWatchServerStream) error
+	// Streams the Deliveries answer: the recent deliveries at once, then the whole answer again each time it differs from the last one
+	// sent, when an event arrives, is refused, coalesced, held, run or delivered, and when deliveries are cleared with a removed webhook or
+	// moved with a renamed one, in this or another icebath process. The stream ends when the client cancels it. Every message is every
+	// delivery the profile keeps (the newest ones, as many as the webhooks.kept_deliveries setting keeps), so a client that lost the stream
+	// opens it again with no cursor and holds what the server still holds.
+	WatchDeliveries(context.Context, *v1.DeliveriesRequest, WebhooksServiceWatchDeliveriesServerStream) error
+	// Creates or updates a webhook, and returns the generated secret once on creation. A request sent again with the same request_id gets
+	// the first answer and does nothing twice.
 	Save(context.Context, *v1.SaveRequest) (*v1.SaveResponse, error)
+	// Deletes a webhook, drops its waiting coalesced events, stops its runs and clears its delivery history. A request sent again with the
+	// same request_id gets the first answer and does nothing twice.
 	Remove(context.Context, *v1.NameRequest) (*v1.RemoveResponse, error)
-	// Rotates a webhook's secret, returning the new secret once while accepting the previous secret during webhooks.rotation_overlap.
+	// Rotates a webhook's secret, returning the new secret once while accepting the previous secret during webhooks.rotation_overlap. A
+	// request sent again with the same request_id gets the first answer and does nothing twice.
 	Rotate(context.Context, *v1.NameRequest) (*v1.SaveResponse, error)
-	// Dispatches a signed synthetic test event to the webhook.
+	// Dispatches a signed synthetic test event to the webhook and returns its answer, which can take as long as the webhook's script
+	// and a direct delivery take. A request sent again with the same request_id gets the first answer and does nothing twice.
 	Test(context.Context, *v1.TestRequest) (*v1.TestResponse, error)
 	// Lists recent webhook deliveries (newest first), optionally filtered by webhook name.
 	Deliveries(context.Context, *v1.DeliveriesRequest) (*v1.DeliveriesResponse, error)
-	// Renews external subscriptions managed by the webhook's kind (e.g. Microsoft Graph).
+	// Renews external subscriptions managed by the webhook's kind, such as Microsoft Graph's. A webhook whose kind has no renewal
+	// (Kind.renews false) is refused with FAILED_PRECONDITION. A request sent again with the same request_id gets the first answer and does
+	// nothing twice.
 	Renew(context.Context, *v1.NameRequest) (*v1.RenewResponse, error)
 }
 
@@ -139,6 +248,8 @@ func RegisterWebhooksServiceHandler(server *connect.Server, svc WebhooksServiceH
 	adapter := webhooksServiceHandler{svc: svc}
 	server.Register(
 		connect.Method{Spec: webhooksServiceListSpec(), Handler: adapter.list},
+		connect.Method{Spec: webhooksServiceWatchSpec(), Handler: adapter.watch},
+		connect.Method{Spec: webhooksServiceWatchDeliveriesSpec(), Handler: adapter.watchDeliveries},
 		connect.Method{Spec: webhooksServiceSaveSpec(), Handler: adapter.save},
 		connect.Method{Spec: webhooksServiceRemoveSpec(), Handler: adapter.remove},
 		connect.Method{Spec: webhooksServiceRotateSpec(), Handler: adapter.rotate},
@@ -148,11 +259,50 @@ func RegisterWebhooksServiceHandler(server *connect.Server, svc WebhooksServiceH
 	)
 }
 
+// WebhooksServiceWatchServerStream is the server stream for the WebhooksService's Watch RPC.
+type WebhooksServiceWatchServerStream struct {
+	stream connect.ServerStream
+}
+
+// SendHeaders flushes the response headers without a message. The first Send does this implicitly.
+func (s WebhooksServiceWatchServerStream) SendHeaders() error {
+	return s.stream.SendHeaders()
+}
+
+// Send sends a response message to the client.
+func (s WebhooksServiceWatchServerStream) Send(res *v1.ListResponse) error {
+	return s.stream.Send(res)
+}
+
+// WebhooksServiceWatchDeliveriesServerStream is the server stream for the WebhooksService's
+// WatchDeliveries RPC.
+type WebhooksServiceWatchDeliveriesServerStream struct {
+	stream connect.ServerStream
+}
+
+// SendHeaders flushes the response headers without a message. The first Send does this implicitly.
+func (s WebhooksServiceWatchDeliveriesServerStream) SendHeaders() error {
+	return s.stream.SendHeaders()
+}
+
+// Send sends a response message to the client.
+func (s WebhooksServiceWatchDeliveriesServerStream) Send(res *v1.DeliveriesResponse) error {
+	return s.stream.Send(res)
+}
+
 // UnimplementedWebhooksServiceHandler returns CodeUnimplemented from all methods.
 type UnimplementedWebhooksServiceHandler struct{}
 
 func (UnimplementedWebhooksServiceHandler) List(context.Context, *v1.ListRequest) (*v1.ListResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.webhooks.v1.WebhooksService.List is not implemented")
+}
+
+func (UnimplementedWebhooksServiceHandler) Watch(context.Context, *v1.ListRequest, WebhooksServiceWatchServerStream) error {
+	return connect.NewError(connect.CodeUnimplemented, "icebath.plugins.webhooks.v1.WebhooksService.Watch is not implemented")
+}
+
+func (UnimplementedWebhooksServiceHandler) WatchDeliveries(context.Context, *v1.DeliveriesRequest, WebhooksServiceWatchDeliveriesServerStream) error {
+	return connect.NewError(connect.CodeUnimplemented, "icebath.plugins.webhooks.v1.WebhooksService.WatchDeliveries is not implemented")
 }
 
 func (UnimplementedWebhooksServiceHandler) Save(context.Context, *v1.SaveRequest) (*v1.SaveResponse, error) {
@@ -189,6 +339,22 @@ func (c *webhooksServiceClient) List(ctx context.Context, req *v1.ListRequest) (
 		return nil, err
 	}
 	return &res, nil
+}
+
+func (c *webhooksServiceClient) Watch(ctx context.Context, req *v1.ListRequest) (WebhooksServiceWatchClientStream, error) {
+	stream, err := c.client.CallServerStream(ctx, webhooksServiceWatchSpec(), req)
+	if err != nil {
+		return WebhooksServiceWatchClientStream{}, err
+	}
+	return WebhooksServiceWatchClientStream{stream: stream}, nil
+}
+
+func (c *webhooksServiceClient) WatchDeliveries(ctx context.Context, req *v1.DeliveriesRequest) (WebhooksServiceWatchDeliveriesClientStream, error) {
+	stream, err := c.client.CallServerStream(ctx, webhooksServiceWatchDeliveriesSpec(), req)
+	if err != nil {
+		return WebhooksServiceWatchDeliveriesClientStream{}, err
+	}
+	return WebhooksServiceWatchDeliveriesClientStream{stream: stream}, nil
 }
 
 func (c *webhooksServiceClient) Save(ctx context.Context, req *v1.SaveRequest) (*v1.SaveResponse, error) {
@@ -251,6 +417,22 @@ func (h webhooksServiceHandler) list(ctx context.Context, _ connect.Spec, stream
 		return err
 	}
 	return stream.Send(res)
+}
+
+func (h webhooksServiceHandler) watch(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.ListRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	return h.svc.Watch(ctx, &req, WebhooksServiceWatchServerStream{stream: stream})
+}
+
+func (h webhooksServiceHandler) watchDeliveries(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.DeliveriesRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	return h.svc.WatchDeliveries(ctx, &req, WebhooksServiceWatchDeliveriesServerStream{stream: stream})
 }
 
 func (h webhooksServiceHandler) save(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {

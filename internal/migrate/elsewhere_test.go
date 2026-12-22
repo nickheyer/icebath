@@ -79,7 +79,7 @@ func TestAnImportFromElsewhereLandsNothingThatNamesAFolderOfThisComputer(t *test
 		{Key: "skill/written", Title: "Skill written", Value: Skill{Name: "written", Files: map[string]string{"SKILL.md": "# Written\n"}}},
 		{Key: "server/tool", Title: "MCP server tool", Value: Server{Name: "tool", URL: "https://tools.example/mcp"}},
 		{Key: "job/daily", Title: "Routine daily", Value: Job{Name: "daily", Prompt: "Report.", Schedule: "0 8 * * *"}},
-		{Key: "setting/theme", Title: "Theme", Value: Setting{Key: "theme", Value: "dark"}},
+		{Key: "setting/agent.max_turns", Title: "Max steps", Value: Setting{Key: "agent.max_turns", Value: 40}},
 		{Key: "hook/check", Title: "Hook check", Value: Hook{Event: "pre_tool_call", Command: "check"}},
 		{Key: "skill/folded", Title: "Skill folded", Value: Skill{Name: "folded", Folder: "/srv/elsewhere/folded"}},
 		{Key: "sessions/all", Title: "Sessions", Value: Sessions{Importer: "other", Paths: []string{"/srv/elsewhere/a.jsonl"}}},

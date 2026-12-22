@@ -161,7 +161,7 @@ type Op struct {
 	Action  string `json:"action"`
 	Content string `json:"content,omitempty"`
 	Old     string `json:"old_text,omitempty"`
-	// Pinned locks a staged or UI-initiated edit to a specific full entry.
+	// Pinned locks a staged edit, or one a person asked for, to a specific full entry.
 	Pinned string `json:"pinned,omitempty"`
 }
 
@@ -392,7 +392,7 @@ func (s *Store) sanitize(entry, file string) string {
 	if pattern == "" {
 		return entry
 	}
-	return fmt.Sprintf("[Omitted an entry in %s matching %s, a pattern that could steer the agent. You can remove it on the Memory screen.]", file, pattern)
+	return fmt.Sprintf("[Omitted an entry in %s matching %s, a pattern that could steer the agent. You can remove it from that file.]", file, pattern)
 }
 
 // Threat returns the first strict prompt-injection pattern matched by text under this store's scanner, or "".

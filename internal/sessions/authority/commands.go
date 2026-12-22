@@ -26,14 +26,14 @@ const (
 	OperationRewind     = "rewind"
 	OperationRename     = "rename"
 	OperationArchive    = "archive"
-	OperationSidebar    = "sidebar"
+	OperationMark       = "mark"
 )
 
 // Operations returns all 14 supported mutation operation names.
 func Operations() []string {
 	return []string{OperationModel, OperationBranch, OperationReasoning, OperationWorkspace, OperationEditorMCP, OperationEditPolicy,
 		OperationCompress, OperationDelete, OperationReset, OperationImport, OperationRewind, OperationRename, OperationArchive,
-		OperationSidebar}
+		OperationMark}
 }
 
 // GenerationRequired reports whether operation must include expected_generation (delete, rewind, reset, branch, model, compress).
@@ -45,14 +45,14 @@ func GenerationRequired(operation string) bool {
 	return false
 }
 
-// MetadataFields returns the scalar fields modifiable by a sidebar command besides project_membership.
+// MetadataFields returns the scalar fields a mark command changes besides project_membership.
 func MetadataFields() []string {
 	return []string{"title", "archived", "hidden", "pinned", "unread"}
 }
 
 // CompactedPrefix and CompactedTargetDetail identify invalid_params refusals when rewinding to a compressed user message.
 const (
-	CompactedPrefix       = "compacted:"
+	CompactedPrefix       = fault.CompactedPrefix
 	CompactedTargetDetail = CompactedPrefix + " target user message was summarized when the session was compressed"
 )
 
@@ -309,9 +309,9 @@ func (Archive) mutation() {}
 // APISystemPrompt is the model_config key for the HTTP session's instruction override.
 const APISystemPrompt = "api_system_prompt"
 
-// Sidebar updates conversation metadata. A session PATCH can also edit the addressed segment's
+// Mark updates conversation metadata. A session PATCH can also edit the addressed segment's
 // system prompt (empty clears it) and end it in the same receipted transaction.
-type Sidebar struct {
+type Mark struct {
 	Title                            *string
 	Archived, Hidden, Pinned, Unread *bool
 	Project                          *ProjectMembership
@@ -319,11 +319,11 @@ type Sidebar struct {
 	EndReason                        string
 }
 
-// Operation returns OperationSidebar.
-func (Sidebar) Operation() string { return OperationSidebar }
+// Operation returns OperationMark.
+func (Mark) Operation() string { return OperationMark }
 
 // Payload includes every requested change in the receipt fingerprint.
-func (c Sidebar) Payload() map[string]any {
+func (c Mark) Payload() map[string]any {
 	payload := map[string]any{}
 	if c.Title != nil {
 		payload["title"] = *c.Title
@@ -348,7 +348,7 @@ func (c Sidebar) Payload() map[string]any {
 	return payload
 }
 
-func (Sidebar) mutation() {}
+func (Mark) mutation() {}
 
 // ProjectMembership states.
 const (
@@ -482,8 +482,8 @@ func ParseMutation(operation string, payload any) (Command, error) {
 		return fields.rename()
 	case OperationArchive:
 		return fields.archive()
-	case OperationSidebar:
-		return fields.sidebar()
+	case OperationMark:
+		return fields.mark()
 	}
 	return nil, cmdRefuse("operation", "unknown session mutation operation")
 }
@@ -901,46 +901,46 @@ func (f cmdFields) archive() (Command, error) {
 	return Archive{Archived: *archived}, nil
 }
 
-func (f cmdFields) sidebar() (Command, error) {
+func (f cmdFields) mark() (Command, error) {
 	if len(f.keys) == 0 {
-		return nil, cmdRefuse("payload", "sidebar mutation requires at least one field")
+		return nil, cmdRefuse("payload", "mark mutation requires at least one field")
 	}
-	if err := f.within(OperationSidebar, append(MetadataFields(), "project_membership", "system_prompt", "end_reason")...); err != nil {
+	if err := f.within(OperationMark, append(MetadataFields(), "project_membership", "system_prompt", "end_reason")...); err != nil {
 		return nil, err
 	}
-	var sidebar Sidebar
+	var marked Mark
 	if f.has("system_prompt") {
 		prompt, err := f.text("system_prompt")
 		if err != nil {
 			return nil, err
 		}
-		sidebar.SystemPrompt = &prompt
+		marked.SystemPrompt = &prompt
 	}
 	if f.has("end_reason") {
 		reason, err := f.filled("end_reason")
 		if err != nil {
 			return nil, err
 		}
-		sidebar.EndReason = reason
+		marked.EndReason = reason
 	}
 	if f.has("project_membership") {
 		membership, err := ParseProjectMembership(f.value("project_membership"))
 		if err != nil {
 			return nil, err
 		}
-		sidebar.Project = &membership
+		marked.Project = &membership
 	}
 	if f.has("title") {
 		title, err := f.text("title")
 		if err != nil {
 			return nil, err
 		}
-		sidebar.Title = &title
+		marked.Title = &title
 	}
 	for _, field := range []struct {
 		key  string
 		slot **bool
-	}{{"archived", &sidebar.Archived}, {"hidden", &sidebar.Hidden}, {"pinned", &sidebar.Pinned}, {"unread", &sidebar.Unread}} {
+	}{{"archived", &marked.Archived}, {"hidden", &marked.Hidden}, {"pinned", &marked.Pinned}, {"unread", &marked.Unread}} {
 		if !f.has(field.key) {
 			continue
 		}
@@ -950,7 +950,7 @@ func (f cmdFields) sidebar() (Command, error) {
 		}
 		*field.slot = flag
 	}
-	return sidebar, nil
+	return marked, nil
 }
 
 // cmdText returns v as a string if v is a JSON string.

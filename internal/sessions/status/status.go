@@ -10,8 +10,8 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/sessions/export"
 	"github.com/nickheyer/icebath/v2/internal/status"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	"github.com/nickheyer/icebath/v2/pkg/safetext"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
-	"github.com/nickheyer/icebath/v2/pkg/term"
 )
 
 type report struct {
@@ -24,9 +24,9 @@ func Register(host *status.Status, s *sessions.Sessions) status.Registrant {
 	return told
 }
 
-// plain sanitizes store or config strings for safe single-line terminal display.
+// plain sanitizes store or config strings for a safe single-line display.
 func plain(text string) string {
-	return strs.Line(term.CleanText(text))
+	return strs.Line(safetext.CleanText(text))
 }
 
 // Sections returns the sessions status section for full status reports.
@@ -85,7 +85,7 @@ func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 	case health.State() == sessions.StateCorrupt || probe.Detail == sessions.DetailCorrupt:
 		kept.Mark = status.Bad
 		kept.Rows = append(kept.Rows, status.Row{Label: "Health", Value: "Damaged", Mark: status.Bad,
-			Notes: []string{"Session store has structural damage. Run Repair in /storage to fix it, which makes a backup first."}})
+			Notes: []string{"Session store has structural damage. Run /storage repair to fix it, which makes a backup first."}})
 	case probe.Status != sessions.ProbeOK:
 		unreadable := status.Row{Label: "Health", Value: "Unavailable", Mark: status.Warn}
 		if detail := plain(probe.Detail); detail != "" {

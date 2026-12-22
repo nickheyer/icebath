@@ -13,6 +13,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	providerconfig "github.com/nickheyer/icebath/v2/internal/provider/config"
+	surfaces "github.com/nickheyer/icebath/v2/internal/surface"
 )
 
 // choices builds profile-scoped setting options for the active config.
@@ -21,10 +22,9 @@ type choices func(values *config.Config) func() []config.Option
 // instances returns configured providers in profile file order.
 type instances func(values *config.Config) []provider.Kept
 
-// Register adds profile-scoped agent sections (model, mixtures, prompt, tool loops) and global display, notification, and CLI sections.
+// Register adds the profile-scoped agent sections: model, mixtures, prompt and tool loops.
 func Register(cfg *config.Config, providers, personalities choices, own instances, chats choices) {
 	cfg.Register(sections{providers: providers, personalities: personalities, instances: own, chats: chats})
-	cfg.Register(config.Sections{shown(), working(), printed()})
 }
 
 // sections provides profile-scoped subsections under the agent key.
@@ -43,7 +43,7 @@ func (s sections) Sections(values *config.Config) []config.Section {
 	return []config.Section{s.agent(values), s.mixtures(values), prompt(s.personalities(values), s.apps(values)), loops()}
 }
 
-// apps returns built-in icebath clients followed by the profile's chat apps.
+// apps returns the built-in kinds of caller followed by the profile's chat apps.
 func (s sections) apps(values *config.Config) func() []config.Option {
 	var chats func() []config.Option
 	if s.chats != nil {
@@ -109,27 +109,16 @@ func (s sections) agent(values *config.Config) config.Section {
 			{Key: FastWindow, Title: "Fast window", About: "Duration of fast mode after each message when speed is Automatic.",
 				Help:    "First reply only limits fast mode to the session's first reply. Steering or answering the agent resets the window.",
 				Default: provider.FastLength, Empty: true, Min: config.Bound(time.Second), Apply: config.NextMessage, Advanced: true},
-			{Key: BusyInputMode, Title: "Enter while busy", About: "How to handle messages sent during a reply.", Default: BusyInterrupt,
+			{Key: BusyInputMode, Title: "Messages while busy", About: "How to handle messages sent during a reply.", Default: BusyInterrupt,
 				Apply: config.NewSessions, Options: BusyChoices},
 			{Key: BusyChatMode, Title: "Chat while busy", About: "How to handle chat app messages sent during a reply.",
 				Default: "", Empty: true, Follows: BusyInputMode, Options: BusyChoices, Advanced: true},
 			{Key: OrphanEndGrace, Title: "Orphaned session delay", About: "Time before a disconnected session ends automatically.",
 				Help: "Stops orphaned sessions after an abrupt client exit.", Default: 5 * time.Minute, Empty: true, Min: config.Bound(0), Advanced: true},
-			{Key: Thinking, Title: "Reasoning display", About: "How to display model reasoning.", Default: ThinkingFolded,
-				Scope: config.ScopeClient, Options: config.Options(
-					config.Option{Value: ThinkingHidden, Title: "Hidden"},
-					config.Option{Value: ThinkingFolded, Title: "Collapsed", About: "Collapsed with a summary and expandable on demand"},
-					config.Option{Value: ThinkingOpen, Title: "Expanded"},
-				)},
 			{Key: ShowCommentary, Title: "Show commentary", About: "Show the notes a model writes between steps in the transcript.",
 				Help: "When off, those notes stay part of the model's reasoning.", Default: true},
 			{Key: QuietWarnings, Title: "Hide background warnings", About: "Hide background warnings from the session view while the agent still reads them.",
 				Help: "The reply the agent gives to such a warning is hidden with it.", Default: false, Apply: config.NextMessage},
-			{Key: Splash, Title: "Splash", About: "Show the backdrop when a new session opens.", Default: false,
-				Clients: []string{config.ClientTUI}},
-			{Key: TurnSummary, Title: "Reply summary", About: "Show a summary of actions and elapsed time after each reply.",
-				Help:    "Includes edits, commands, reads, searches, elapsed time, tokens and cost. Appears when a reply uses tools or takes at least 2 seconds.",
-				Default: true, Advanced: true, Scope: config.ScopeClient},
 			{Key: FailedEdits, Title: "Report failed edits", About: "List failed file edits below the final answer.",
 				Help: "Visible to you and in chat apps. Excludes files later edited successfully or changed since the failure. Not sent to the model.", Default: true, Apply: config.NextMessage, Advanced: true},
 			{Key: ExplainEndings, Title: "Explain incomplete replies", About: "Explain why a reply ended without an answer and how to continue.",
@@ -362,24 +351,28 @@ func prompt(personalities, apps func() []config.Option) config.Section {
 	}
 }
 
-// Apps returns the built-in icebath clients that receive client-specific formatting guidance.
+// Apps returns the built-in kinds of caller whose formatting guidance the prompt carries, before the profile's chat apps.
 func Apps() []config.Option {
 	return []config.Option{
-		{Value: "tui", Title: "Terminal app", About: "The terminal interface"},
-		{Value: "cli", Title: "Command line", About: "Sessions run from the command line"},
-		{Value: "cron", Title: "Jobs", About: "Unattended scheduled jobs"},
-		{Value: "api_server", Title: "API server", About: "Apps that reach icebath through the API"},
-		{Value: "acp", Title: "Code editor", About: "Editors that reach icebath over the Agent Client Protocol"},
-		{Value: "mcp", Title: "MCP clients", About: "Programs that use icebath as an MCP server"},
+		{Value: surfaces.TUI, Title: "Terminal programs", About: "Clients that run in a terminal"},
+		{Value: surfaces.Desktop, Title: "Desktop apps", About: "Clients that run as desktop apps"},
+		{Value: surfaces.Webapp, Title: "Web clients", About: "Clients that run in a browser"},
+		{Value: surfaces.Mobile, Title: "Mobile apps", About: "Clients that run on a phone or tablet"},
+		{Value: surfaces.CLI, Title: "Shell sessions", About: "Sessions started from a shell"},
+		{Value: surfaces.Local, Title: "Other clients", About: "Clients that name no kind of program"},
+		{Value: surfaces.Cron, Title: "Jobs", About: "Unattended scheduled jobs"},
+		{Value: surfaces.APIServer, Title: "API server", About: "Apps that reach icebath through the API"},
+		{Value: surfaces.ACP, Title: "Code editor", About: "Editors that reach icebath over the Agent Client Protocol"},
+		{Value: surfaces.MCP, Title: "MCP clients", About: "Programs that use icebath as an MCP server"},
 	}
 }
 
-// BusyChoices returns the options for Enter while busy, with the default first.
+// BusyChoices returns the options for Messages while busy, with the default first.
 func BusyChoices() []config.Option {
 	return []config.Option{
+		{Value: BusyInterrupt, Title: "Interrupt", About: "Interrupt the reply with your message right away"},
 		{Value: BusySteer, Title: "Steer", About: "The agent and any subagents read your message at their next step"},
 		{Value: BusyQueue, Title: "Queue", About: "Queue your message until the reply ends"},
-		{Value: BusyInterrupt, Title: "Interrupt", About: "Interrupt the reply with your message right away"},
 	}
 }
 
@@ -498,8 +491,9 @@ func (s sections) mixtures(values *config.Config) config.Section {
 			{Key: MixturePrivacy, Title: "Privacy", About: "Where to redact private details in advice.", Default: PrivacyOff,
 				Help: "Email addresses, phone numbers and secrets are masked.", Options: config.Options(
 					config.Option{Value: PrivacyOff, Title: "Off"},
-					config.Option{Value: PrivacyDisplay, Title: "On screen", About: "Redact in the session display"},
-					config.Option{Value: PrivacyFull, Title: "Everywhere", About: "Redact on screen and before sending to the acting model"},
+					config.Option{Value: PrivacyDisplay, Title: "Shown advice", About: "Redact in the advice a session shows and saves"},
+					config.Option{Value: PrivacyFull, Title: "Everywhere",
+						About: "Redact in shown advice and before sending it to the acting model"},
 				), Advanced: true},
 			{Key: MixtureTraces, Title: "Records", About: "Save each round of advice to a file.", Default: false, Advanced: true},
 			{Key: MixtureTraceDir, Title: "Record folder", About: "Folder for advice records.", Default: TraceFolder,

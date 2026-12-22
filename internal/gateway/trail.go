@@ -639,7 +639,7 @@ func (g *Gateway) Verbose(ctx context.Context, cfg *config.Config, session strin
 		return "", ErrNoChat
 	}
 	if !link.Config.GetBool(gatewayconfig.ProgressCommand) {
-		return "", errors.New("/verbose is disabled for chat apps. Enable Progress command in /settings chat apps.")
+		return "", errors.New("/verbose is turned off for chat apps. Turn it on with /settings " + gatewayconfig.ProgressCommand + ".")
 	}
 	name := link.Platform.Name
 	at := slices.Index(verbosities, link.says(gatewayconfig.LeafProgress, ""))

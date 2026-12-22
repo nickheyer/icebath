@@ -20,7 +20,7 @@ func Say(found room.Room, client string, from room.Actor, thread, text string, f
 	}
 	if !shaped(thread) {
 		return room.Draft{}, refused("%s is not a valid message thread. Thread names must start with a letter or digit and use up to %d "+
-			"letters, digits, dots, dashes, underscores, or colons.", strconv.Quote(thread), maxID)
+			"letters, digits, dots, dashes, underscores, or colons.", strconv.Quote(thread), MaxID)
 	}
 	text = strings.TrimSpace(text)
 	switch {

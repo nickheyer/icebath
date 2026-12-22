@@ -227,7 +227,7 @@ func drain(ch chan ranAt) []ranAt {
 	}
 }
 
-// claimRig is a session held by a window on the TUI, with the claim test commands and hook registered and these quick commands: qpoke,
+// claimRig is a session held by a window on tui, with the claim test commands and hook registered and these quick commands: qpoke,
 // qpeek, qlocal, qidle, qskillon, qskilloff, qskillself and qblock standing for /poke, /peekpoke, /localpoke, /idlepoke, /skillon,
 // /skilloff, /skillself and /blockpoke, qqpoke standing for qpoke, qexec running a shell command, qqexec standing for qexec, qtypo
 // standing for /nosuchpoke, which names no command, qtext standing for "/42 is the answer", which names none either and is text for
@@ -310,9 +310,10 @@ func replyEnded(t *testing.T, r *run) {
 	}
 }
 
-// claimRow is one kind of command line and what it must come to: the commands that ran, each with the surface the stored session was
-// on as it started; the hook deliveries, each with the surface the session was on and the platform the hook was told; and the surface
-// the session is on afterwards, tui being the one it was on, with the window that held it still holding it.
+// claimRow is one kind of command and what it must come to: the commands that ran, the hook deliveries, and the surface the session is
+// on afterwards. Each command that ran comes with the surface the stored session was on as it started, and each hook delivery with the
+// surface the session was on and the platform the hook was told. In the surface afterwards, tui is the one it was on, with the window
+// that held it still holding it.
 type claimRow struct {
 	name string
 	sent writing
@@ -327,10 +328,10 @@ type claimRow struct {
 	exec bool
 }
 
-// The rule a command line follows on the session's surface, one row per kind of line that reaches wroteRun: a command claims the
+// The rule a slash command follows on the session's surface, one row per kind of line that reaches wroteRun: a command claims the
 // session for the surface it came from, as a message does, only when it runs and changes the session. The claim is made after the
 // pre_command hooks, which are told the command came from where it was sent, and before the command's own run, so what the command asks
-// is asked there; a skill, which refuses itself as it loads when it is turned off where it was sent, claims it as it submits what it
+// is asked there. A skill, which refuses itself as it loads when it is turned off where it was sent, claims it as it submits what it
 // loaded. A quick command that stands for another claims nothing itself: its target claims the session for the surface the quick
 // command came from, as it would have if it had been typed there.
 func TestTheClaimRule(t *testing.T) {
@@ -518,7 +519,7 @@ func TestTheClaimRule(t *testing.T) {
 				for posted := false; !posted; {
 					select {
 					case event := <-notices:
-						posted = event.GetNotice() != ""
+						posted = noticeText(event) != ""
 					case <-ctx.Done():
 						t.Fatal("the quick command's answer was never posted")
 					}
@@ -795,7 +796,7 @@ func TestAClaimTheStoreFailsFailsTheInput(t *testing.T) {
 						if !open {
 							return
 						}
-						notice := event.GetNotice()
+						notice := noticeText(event)
 						if strings.Contains(notice, errSurfaceRefused.Error()) {
 							t.Errorf("the failure was posted to the session as an answer: %q", notice)
 						}
@@ -875,7 +876,7 @@ func TestADetachedViewClaimsNothing(t *testing.T) {
 // A command asks what it asks, such as whether a program it needs may be installed, on the surface the session is on as it runs: the
 // surface the command claims it for as it starts, or, for a command that claims nothing, the surface the session was on. Here that
 // surface is a webhook, where nobody can answer, so the question is refused there at once, never asked of the window that holds the
-// session on the TUI. Every kind of line that claims the session asks on the surface it claims it for: a command, one a hook rewrote
+// session on tui. Every kind of line that claims the session asks on the surface it claims it for: a command, one a hook rewrote
 // into it, a read-only one a hook rewrote into it, one that stops the running reply first, the target of a quick command, and a skill,
 // which asks as it loads, before it claims the session as it submits what it loaded.
 func TestACommandAsksOnTheSurfaceTheSessionIsOn(t *testing.T) {
@@ -1045,7 +1046,7 @@ func (s *heldRead) changed(id string) {
 // It reads the record outside the run's lock, so a record it read before this process moved the session itself is older than that
 // move: it neither puts the session back where it was nor takes it from the window that just claimed it.
 func TestARecordReadBeforeAMoveNeverUndoesIt(t *testing.T) {
-	// rig is a session held by a window on the TUI, whose store the test drives.
+	// rig is a session held by a window on tui, whose store the test drives.
 	rig := func(t *testing.T) (*windowRig, *heldRead) {
 		t.Helper()
 		w := newWindowRig(t)
@@ -1067,7 +1068,7 @@ func TestARecordReadBeforeAMoveNeverUndoesIt(t *testing.T) {
 		r.mu.Lock()
 		r.holder, r.surface = windowA, "tui"
 		r.mu.Unlock()
-		// Onto the command line, which a window comes back from, so the window keeps the session.
+		// Onto a shell session, which a window comes back from, so the window keeps the session.
 		shell := "cli"
 		if err := w.store.Update(t.Context(), w.id, sessions.Change{Surface: &shell}); err != nil {
 			t.Fatal(err)
@@ -1115,7 +1116,7 @@ func TestARecordReadBeforeAMoveNeverUndoesIt(t *testing.T) {
 		read, release := held.hold()
 		held.changed(w.id)
 		<-read
-		// Before the record is back, the window claims the session for the TUI, where the run still was.
+		// Before the record is back, the window claims the session for tui, where the run still was.
 		if err := w.a.takeUp(ctx, r, "tui"); err != nil {
 			t.Fatal(err)
 		}
@@ -1150,7 +1151,7 @@ func TestARecordReadBeforeAMoveNeverUndoesIt(t *testing.T) {
 		read, release := held.hold()
 		held.changed(id)
 		<-read
-		// Before the record is back, a client on the command line continues the run as its chat.
+		// Before the record is back, an in-process client continues the run as its chat.
 		if _, err := w.a.continueInbox(ctx, held, session, ""); err != nil {
 			t.Fatalf("continueInbox = %v", err)
 		}
@@ -1163,11 +1164,12 @@ func TestARecordReadBeforeAMoveNeverUndoesIt(t *testing.T) {
 		surface, _ := at(r)
 		proceed()
 		held.changed(id)
-		if surface != "cli" {
-			t.Errorf("the session is on %q once the older record came back, want cli, where the client continued it", surface)
+		// A client with no window declared no kind, so it continues the run on the unstated surface.
+		if surface != "local" {
+			t.Errorf("the session is on %q once the older record came back, want local, where the client continued it", surface)
 		}
-		if surface, _ := at(r); surface != "cli" {
-			t.Errorf("the session is on %q, want cli", surface)
+		if surface, _ := at(r); surface != "local" {
+			t.Errorf("the session is on %q, want local", surface)
 		}
 	})
 }

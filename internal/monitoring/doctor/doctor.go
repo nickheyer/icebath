@@ -111,12 +111,13 @@ func (c checks) scrape(context.Context, *config.Config) ([]doctor.Finding, error
 		return []doctor.Finding{{Status: doctor.Good, Text: "Prometheus metrics are served locally without requiring a bearer token"}}, nil
 	case token == "":
 		return []doctor.Finding{{Status: doctor.Warn, Text: "Prometheus metrics are enabled without a bearer token",
-			Fix: "Copy the token in /monitoring (which generates one automatically) and pass it as a Bearer token in your scrape config.", Key: "token",
+			Fix: "Get the token with /monitoring token, which makes one the first time, and send it as a bearer token in your scrape " +
+				"config.", Key: "token",
 			Repair: func(context.Context) (string, error) {
 				if _, err := c.monitoring.Token(); err != nil {
 					return "", err
 				}
-				return "Generated token and saved it as " + monitoringconfig.TokenVariable + ". Copy it in /monitoring.", nil
+				return "Made a /metrics token and saved it as " + monitoringconfig.TokenVariable + ". Get it with /monitoring token.", nil
 			}}}, nil
 	case len(token) < 16:
 		return []doctor.Finding{{Status: doctor.Fail, Text: "The /metrics token is too short, so authenticated requests are rejected",

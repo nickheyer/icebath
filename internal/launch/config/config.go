@@ -8,9 +8,10 @@ const (
 	// ExitWatchdog bounds shutdown cleanup duration before forcing exit. A stop signal doubles this limit, a server's shutdown watchdog
 	// backstop extends it; zero disables it.
 	ExitWatchdog = Key + ".exit_watchdog"
-	// SignalGrace is the wait after a stop signal interrupts a single-question run before forcing exit.
+	// SignalGrace is how long a reply of AgentService.Run gets to wind down once the run's stream ended, before the run stops following
+	// it.
 	SignalGrace = Key + ".signal_grace"
-	// StartupWatchdog enables the startup watchdog for icebath server. ICEBATH_STARTUP_WATCHDOG takes precedence.
+	// StartupWatchdog enables the startup watchdog of the server. ICEBATH_STARTUP_WATCHDOG takes precedence.
 	StartupWatchdog = Key + ".startup_watchdog"
 	// StartupTimeout limits server startup duration before the startup watchdog exits. ICEBATH_STARTUP_WATCHDOG_TIMEOUT_S takes precedence.
 	// Values <= 0 use 5 minutes and positive values under 30s clamp to 30s.

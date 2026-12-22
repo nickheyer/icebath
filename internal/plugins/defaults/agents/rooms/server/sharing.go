@@ -6,6 +6,7 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/rooms/link"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/rooms/room"
+	"github.com/nickheyer/icebath/v2/pkg/lang"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
@@ -53,7 +54,7 @@ func (v *Verbs) peered(c *call) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if told := advice(link.CatalogOf(v.config.In(c.from.Profile), authority)); told != "" {
+	if told := link.CatalogOf(v.config.In(c.from.Profile), authority).Advice(); told != "" {
 		lines = append(lines, "", told)
 	}
 	return strings.Join(lines, "\n"), nil
@@ -108,7 +109,7 @@ func (v *Verbs) unshared(c *call) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("Stopped sharing %s with %s; its replica will be removed on the next sync.", found.Name, share.Peer), nil
+	return fmt.Sprintf("Stopped sharing %s with %s. The next sync removes the copy there.", found.Name, share.Peer), nil
 }
 
 // copied handles /rooms replica.
@@ -130,7 +131,7 @@ func (v *Verbs) copied(c *call) (string, error) {
 	waiting, refused := 0, []string{}
 	for _, op := range ops {
 		if op.Acked {
-			refused = append(refused, "• "+op.Op+": "+op.Error)
+			refused = append(refused, "• "+changeWords(lang.English(), op.Op)+": "+op.Error)
 			continue
 		}
 		waiting++

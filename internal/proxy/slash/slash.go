@@ -3,36 +3,42 @@ package slash
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"strings"
-	"time"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/gateway/access"
 	"github.com/nickheyer/icebath/v2/internal/proxy"
 	proxyconfig "github.com/nickheyer/icebath/v2/internal/proxy/config"
-	"github.com/nickheyer/icebath/v2/internal/runner"
+	proxyserver "github.com/nickheyer/icebath/v2/internal/proxy/server"
 	"github.com/nickheyer/icebath/v2/internal/server"
 	"github.com/nickheyer/icebath/v2/internal/slash"
+	"github.com/nickheyer/icebath/v2/internal/tools"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // usage describes the /signin-proxy arguments.
-const usage = "[status | start [<upstream>] | stop | upstream <upstream>]"
+const usage = "[status | start [<upstream>] [confirm] | stop | upstream <upstream>]"
 
 type commands struct {
-	proxy  *proxy.Proxy
-	runner *runner.Runner
+	verbs *proxyserver.Verbs
+	proxy *proxy.Proxy
 }
 
-func Register(host *slash.Slash, px *proxy.Proxy, rn *runner.Runner) {
-	host.Register(commands{proxy: px, runner: rn})
+func Register(host *slash.Slash, verbs *proxyserver.Verbs, px *proxy.Proxy) {
+	host.Register(commands{verbs: verbs, proxy: px})
 }
 
 func (c commands) Commands(*config.Config) []slash.Command {
 	return []slash.Command{{Name: proxyconfig.Name, Usage: usage,
-		Help: "Show the sign-in proxy, start or stop it, or choose the provider sign-in it forwards with", Run: c.run, Values: c.upstreams}}
+		Help: "Show the sign-in proxy, start or stop it, or choose the provider sign-in it forwards with", Run: c.run, Values: c.upstreams,
+		// The proxy is a service for the whole server that shares the operator's sign-in with local apps, so only an icebath client
+		// connected for every profile turns it on or off or retargets it. Turning it on and retargeting it hold the caller as
+		// SignInProxyService.Start and Choose do, and turning it off, which only takes the sign-in away, as Stop does.
+		Who: []slash.Who{
+			{Verbs: []string{"start", "stop", "upstream"}, Callers: slash.Clients, Host: true,
+				Because: "changes the sign-in proxy of the whole server"},
+			{Verbs: []string{"start", "upstream"}, Grant: server.CanLower,
+				Because: "shares your provider sign-in with apps on the server's computer"},
+		}}}
 }
 
 // upstreams offers the upstream names for the <upstream> placeholder.
@@ -51,7 +57,7 @@ func (c commands) upstreams(_ context.Context, ask slash.Ask) []slash.Value {
 	return out
 }
 
-// run handles /signin-proxy status, start, stop and upstream.
+// run handles /signin-proxy status, start, stop and upstream. Who may start, stop or retarget the proxy is the command's rules (Who).
 func (c commands) run(ctx context.Context, call *slash.Call) (string, error) {
 	words, err := strs.Chat(call.Argument)
 	if err != nil {
@@ -69,173 +75,62 @@ func (c commands) run(ctx context.Context, call *slash.Call) (string, error) {
 	case slash.Helping(verb):
 		return help(), nil
 	case verb == "status" && len(given.Words) <= 1:
-		return c.status(call.Config, access.Local(call.Platform) && call.Commands == nil), nil
-	case verb == "start" && len(given.Words) <= 2, verb == "stop" && len(given.Words) == 1, verb == "upstream" && len(given.Words) == 2:
-		// The proxy shares the operator's sign-in with local apps, so only a local user can
-		// enable, disable, or retarget it, never a chat app or background run.
-		if !access.Local(call.Platform) || call.Commands != nil {
-			return "", errors.New("The sign-in proxy can only be changed from a local icebath session, not from a chat app or " +
-				"background run. Run /" + proxyconfig.Name + " locally.")
-		}
-		// Profile-scoped tickets cannot control the server-wide sign-in proxy.
-		if _, scoped := server.Scoped(ctx); scoped {
-			return "", errors.New("The sign-in proxy is server-wide, but this connection's ticket is scoped to a single profile. " +
-				"Run /" + proxyconfig.Name + " in a local icebath window.")
-		}
+		return strings.Join(c.verbs.Lines(call.Config, reveals(ctx, call)), "\n"), nil
+	case verb == "start" && len(given.Words) <= 3, verb == "stop" && len(given.Words) == 1, verb == "upstream" && len(given.Words) == 2:
+		var lines []string
 		switch verb {
 		case "start":
-			return c.start(call.Config, given.Text(1))
-		case "stop":
-			if err := call.Config.Set(proxyconfig.Enabled, false); err != nil {
-				return "", err
+			upstream, confirmed, ok := starting(given.Words[1:])
+			if !ok {
+				return slash.Answered("", given.Wrong("/"+proxyconfig.Name+" start takes an upstream and the word confirm."))
 			}
-			return "The sign-in proxy will stop within a few seconds.", nil
+			// signin_proxy.enabled carries this consent, which ConfigService and SignInProxyService.Start ask for too.
+			if !confirmed && !call.Config.GetBool(proxyconfig.Enabled) {
+				return "Turn the sign-in proxy on? " + proxyconfig.Notice + " Run /" + proxyconfig.Name + " start " +
+					strings.TrimSpace(upstream+" confirm") + " to turn it on.", nil
+			}
+			lines, err = c.verbs.Start(call.Config, upstream)
+		case "stop":
+			lines, err = c.verbs.Stop(call.Config)
+		default:
+			lines, err = c.verbs.Choose(call.Config, given.Words[1])
 		}
-		return c.choose(call.Config, given.Words[1])
+		if err != nil {
+			return "", err
+		}
+		return strings.Join(lines, "\n"), nil
 	}
 	return slash.Answered("", given.Wrong("Unknown /"+proxyconfig.Name+" arguments: "+strings.Join(given.Words, " ")+"."))
+}
+
+// reveals reports whether the status shows the call's sender the proxy's access key: an icebath client, never a chat app or a chat
+// sender, whose connection carries what SignInProxyService.Status asks for to reveal it (server.CanLower), and who may lower a
+// protection (tools.GuardOf).
+func reveals(ctx context.Context, call *slash.Call) bool {
+	caller := call.From(ctx)
+	return caller.Kind()&slash.Clients != 0 && caller.Link.Carries(server.CanLower) && tools.GuardOf(ctx) == ""
+}
+
+// starting reads the words after start: an optional upstream, then an optional confirm. Any other words make it report false.
+func starting(words []string) (upstream string, confirmed bool, ok bool) {
+	if len(words) > 0 && strings.EqualFold(words[len(words)-1], "confirm") {
+		confirmed, words = true, words[:len(words)-1]
+	}
+	switch len(words) {
+	case 0:
+		return "", confirmed, true
+	case 1:
+		return words[0], confirmed, true
+	}
+	return "", false, false
 }
 
 // help returns the usage text of /signin-proxy.
 func help() string {
 	return "/" + proxyconfig.Name + " " + usage + "\n" +
 		"Show the sign-in proxy, the address it listens at, and the upstreams it can forward to.\n" +
-		"  start [<upstream>]: turn the proxy on, optionally choosing the upstream first\n" +
+		"  start [<upstream>]: turn the proxy on, optionally choosing the upstream first. Add confirm once you have read the provider terms\n" +
 		"  stop: turn the proxy off\n" +
 		"  upstream <upstream>: choose the provider sign-in forwarded requests carry, or auto for the first ready one\n" +
-		"Apps point at the address with /v1 and any key; the proxy adds your sign-in.\n" + proxyconfig.Notice
-}
-
-// upstream checks that name is auto or a registered upstream.
-func (c commands) upstream(name string) (string, error) {
-	name = strings.ToLower(strings.TrimSpace(name))
-	if name == proxyconfig.Automatic {
-		return name, nil
-	}
-	if _, ok := c.proxy.Upstream(name); ok {
-		return name, nil
-	}
-	var names []string
-	for _, upstream := range c.proxy.Upstreams() {
-		names = append(names, upstream.Name)
-	}
-	if len(names) == 0 {
-		return "", errors.New("No provider offers a sign-in the sign-in proxy can use.")
-	}
-	return "", fmt.Errorf("No upstream is called %q. Choose %s.", name, strs.Or(append([]string{proxyconfig.Automatic}, names...)))
-}
-
-// choose saves the upstream forwarded requests carry.
-func (c commands) choose(cfg *config.Config, name string) (string, error) {
-	name, err := c.upstream(name)
-	if err != nil {
-		return "", err
-	}
-	if err := cfg.Set(proxyconfig.Upstream, name); err != nil {
-		return "", err
-	}
-	standing := c.proxy.Standing(cfg)
-	said := "The sign-in proxy forwards with " + standing.Upstream.Title + "."
-	if !standing.On {
-		said += " Turn it on with /" + proxyconfig.Name + " start."
-	}
-	return said + c.unready(cfg, standing.Upstream), nil
-}
-
-// start enables the proxy, optionally selecting name as the upstream first, and clears any /services stop marker.
-func (c commands) start(cfg *config.Config, name string) (string, error) {
-	if name != "" {
-		chosen, err := c.upstream(name)
-		if err != nil {
-			return "", err
-		}
-		if err := cfg.Set(proxyconfig.Upstream, chosen); err != nil {
-			return "", err
-		}
-	}
-	if err := cfg.Set(proxyconfig.Enabled, true); err != nil {
-		return "", err
-	}
-	for _, standing := range c.runner.Services() {
-		if standing.Name == proxyconfig.Name && (standing.Held || standing.Gone != "") {
-			if _, err := c.runner.Control(proxyconfig.Name, runner.VerbUp, 0); err != nil {
-				return "", err
-			}
-			break
-		}
-	}
-	standing := c.proxy.Standing(cfg)
-	if standing.Upstream.Name == "" {
-		return "", errors.New(strs.Full(standing.Problem))
-	}
-	authHint := "Point apps there with any key."
-	if !standing.Local {
-		if standing.Key != "" {
-			authHint = "Send access key " + standing.Key + " as Authorization: Bearer <key> or X-Api-Key: <key>."
-		} else {
-			authHint = "An access key will be generated in " + proxyconfig.KeyVariable + " when the proxy opens. Run /" +
-				proxyconfig.Name + " status to view it."
-		}
-	}
-	return "The sign-in proxy will listen at http://" + standing.Address + "/v1 within a few seconds and forward with " +
-		standing.Upstream.Title + ". " + authHint + c.unready(cfg, standing.Upstream) + "\n" + proxyconfig.Notice, nil
-}
-
-// unready returns a leading-space prompt to sign in when upstream is not ready, or "".
-func (c commands) unready(cfg *config.Config, upstream proxy.Upstream) string {
-	for _, offer := range c.proxy.Offers(cfg) {
-		if offer.Name == upstream.Name && !offer.Ready {
-			return " Sign in to " + offer.Label + " in /providers first."
-		}
-	}
-	return ""
-}
-
-// status describes the profile's proxy and every upstream it can forward to.
-func (c commands) status(cfg *config.Config, showKey bool) string {
-	standing := c.proxy.Standing(cfg)
-	var b strings.Builder
-	switch {
-	case !standing.On:
-		b.WriteString("The sign-in proxy is off. Start it with /" + proxyconfig.Name + " start.\n")
-	case standing.Listening:
-		b.WriteString("The sign-in proxy listens at http://" + standing.Address + "/v1 and forwards with " + standing.Upstream.Title + ".\n")
-		if !standing.Local {
-			switch {
-			case standing.Key != "" && showKey:
-				b.WriteString("Access key (" + proxyconfig.KeyVariable + "): " + standing.Key + "\n")
-				b.WriteString("Send it as Authorization: Bearer <key> or X-Api-Key: <key>.\n")
-			case standing.Key != "":
-				b.WriteString("Protected by access key " + proxyconfig.KeyVariable + " (run /" + proxyconfig.Name + " status locally to view it).\n")
-			default:
-				b.WriteString("Non-loopback requests require an access key (" + proxyconfig.KeyVariable + "), generated when the proxy opens.\n")
-			}
-		}
-		if standing.Problem != "" {
-			b.WriteString(strs.Full(standing.Problem) + "\n")
-		}
-	default:
-		b.WriteString("The sign-in proxy is on but not listening. " + strs.Full(standing.Problem) + "\n")
-	}
-	offers := c.proxy.Offers(cfg)
-	if len(offers) == 0 {
-		b.WriteString("No provider offers a sign-in the proxy can use.\n")
-	}
-	for _, offer := range offers {
-		line := "- " + offer.Name + ": " + offer.Title
-		switch {
-		case !offer.Ready:
-			line += ", needs a sign-in to " + offer.Label + " in /providers"
-		case !offer.Expires.IsZero():
-			line += ", ready, current token valid until " + offer.Expires.Local().Format(time.DateTime)
-		default:
-			line += ", ready"
-		}
-		if standing.On && offer.Name == standing.Upstream.Name {
-			line += " (in use)"
-		}
-		b.WriteString(line + "\n")
-	}
-	b.WriteString(proxyconfig.Notice)
-	return b.String()
+		"Apps point at the address with /v1 and any key, and the proxy adds your sign-in.\n" + proxyconfig.Notice
 }

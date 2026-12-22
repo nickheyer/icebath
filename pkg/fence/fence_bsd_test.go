@@ -16,7 +16,7 @@ import (
 // cleanly around Writing (including unarmed calls and double-called cleanup), re-apply via Renew,
 // and clear cleanly on unkeep.
 func TestFlagsSetAndCleared(t *testing.T) {
-	Arm()
+	arm()
 	dir := t.TempDir()
 	keptDir := filepath.Join(dir, "kept")
 	keptFile := filepath.Join(keptDir, "file.txt")

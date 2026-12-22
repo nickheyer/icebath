@@ -427,7 +427,7 @@ func readCommand(l shell.Lexer, command string, ws shell.Span, variables map[str
 			}
 		}
 	}
-	return true
+	return scheduledPayloads(l, command, ws, name, args, payload)
 }
 
 // Matches the rest of a case pattern after its first word (alternatives after | and closing parenthesis) and the opening case keyword.

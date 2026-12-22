@@ -173,5 +173,7 @@ func (s *service) Code(ctx context.Context, request *browserv1.CodeRequest) (*br
 	if !s.acceptsCodes(server.WindowID(ctx)) {
 		return &browserv1.CodeReply{Accepted: false}, nil
 	}
-	return &browserv1.CodeReply{Accepted: s.host.Codes().Submit(cfg.Profile(), request.GetId(), request.GetCode())}, nil
+	return s.coded.Once(ctx, cfg.Profile()+"\x00"+request.GetId(), request.GetRequestId(), func() (*browserv1.CodeReply, error) {
+		return &browserv1.CodeReply{Accepted: s.host.Codes().Submit(cfg.Profile(), request.GetId(), request.GetCode())}, nil
+	})
 }

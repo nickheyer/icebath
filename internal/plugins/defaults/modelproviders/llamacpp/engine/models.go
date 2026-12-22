@@ -251,7 +251,12 @@ func (e *Engine) keepDownload(model string, d *Downloaded) error {
 	if err != nil {
 		return err
 	}
-	return fsx.Write(e.DownloadsPath(), data, 0o644)
+	if err := fsx.Write(e.DownloadsPath(), data, 0o644); err != nil {
+		return err
+	}
+	e.shift()
+	e.restock()
+	return nil
 }
 
 // Delete unloads the model if loaded, removes its files, companion assets, context window override, and download record.
@@ -280,6 +285,9 @@ func (e *Engine) Delete(ctx context.Context, cfg *config.Config, id string) erro
 	}
 	e.setWindow(id, 0)
 	failed = append(failed, e.keepDownload(id, nil))
+	// The files are gone, or some of them, whether or not the record could be written.
+	e.shift()
+	e.restock()
 	if err := errors.Join(failed...); err != nil {
 		return fmt.Errorf("Failed to delete some files for %s: %w", id, err)
 	}

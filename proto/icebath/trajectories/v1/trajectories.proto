@@ -3,26 +3,73 @@ syntax = "proto3";
 package icebath.trajectories.v1;
 
 import "google/protobuf/timestamp.proto";
+import "icebath/options/v1/options.proto";
 
 service TrajectoriesService {
   // Lists profile trajectory files (session, batch, and compressed) and reports whether session trajectory saving is enabled.
-  rpc Files(FilesRequest) returns (FilesResponse);
+  rpc Files(FilesRequest) returns (FilesResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
   // Enables or disables automatic session trajectory saving for the profile.
-  rpc Save(SaveRequest) returns (ChangeResponse);
-  // Uploads a trajectory file to the user's Hugging Face dataset with sensitive data redacted.
-  rpc Upload(UploadRequest) returns (UploadResponse);
-  // Starts an asynchronous job to compress a trajectory file or directory to a target token budget.
-  rpc Compress(CompressRequest) returns (JobResponse);
+  rpc Save(SaveRequest) returns (ChangeResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Uploads a trajectory file to the user's Hugging Face dataset with sensitive data redacted. A request sent again with the same
+  // request_id gets the first answer and does nothing twice.
+  rpc Upload(UploadRequest) returns (UploadResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Starts an asynchronous job to compress a trajectory file or directory to a target token budget. The server checks the options: a
+  // sample outside 0 to 100, a negative target or summary size, an input that does not exist, an output inside the input folder or no
+  // tokenizer is refused with InvalidArgument and a sentence that says what to change. A seed of 0 takes the default seed. A request sent
+  // again with the same request_id gets the first answer and does nothing twice.
+  rpc Compress(CompressRequest) returns (JobResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
   // Lists trajectory compression jobs for the profile, newest first.
-  rpc Jobs(JobsRequest) returns (JobsResponse);
+  rpc Jobs(JobsRequest) returns (JobsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Streams the compression jobs of the profile: every job when the stream begins, newest first, then listed, then each job that
+  // starts, makes progress, ends or no longer runs in this process, and the ID of each job that is removed, as it happens, until the
+  // client disconnects. Progress comes at most every two seconds per job, the pace at which a running job saves it.
+  rpc Watch(JobsRequest) returns (stream WatchJobsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
   // Returns status and metrics for a single compression job.
-  rpc Job(JobRequest) returns (JobResponse);
-  // Stops an active compression job while keeping completed trajectories.
-  rpc Stop(JobRequest) returns (ChangeResponse);
-  // Resumes a stopped compression job, skipping already compressed trajectories.
-  rpc Continue(JobRequest) returns (JobResponse);
-  // Removes a finished compression job record while preserving its output files.
-  rpc Remove(JobRequest) returns (ChangeResponse);
+  rpc Job(JobRequest) returns (JobResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Stops an active compression job while keeping completed trajectories. A job that is not running is refused with
+  // FailedPrecondition. A request sent again with the same request_id gets the first answer and does nothing twice.
+  rpc Stop(StopRequest) returns (ChangeResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Resumes a stopped, failed or interrupted compression job, skipping already compressed trajectories. A job that is running or
+  // complete is refused with FailedPrecondition. A request sent again with the same request_id gets the first answer and does nothing
+  // twice.
+  rpc Continue(ContinueRequest) returns (JobResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Removes a finished compression job record while preserving its output files. A running job is refused with FailedPrecondition. A
+  // request sent again with the same request_id gets the first answer and does nothing twice.
+  rpc Remove(RemoveRequest) returns (ChangeResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
+}
+
+// One message of a Watch stream.
+message WatchJobsResponse {
+  oneof event {
+    // A job: one the profile held when the stream began, or one that started or changed since.
+    Job job = 1;
+    // Every job the profile held when the stream began has been sent.
+    bool listed = 2;
+    // ID of a job that was removed.
+    string removed = 3;
+  }
 }
 
 // JSONL trajectory file metadata.
@@ -41,7 +88,7 @@ message File {
 }
 
 message FilesRequest {
-  // Target profile name; defaults to the active profile when empty.
+  // Target profile name. Empty names the calling window's profile, then the active profile.
   string profile = 1;
 }
 
@@ -63,10 +110,13 @@ message UploadRequest {
   string profile = 1;
   // Path to the trajectory file to upload.
   string path = 2;
-  // Create a public dataset when true; private otherwise.
+  // Create a public dataset when true, and a private one otherwise.
   bool public = 3;
-  // Hugging Face API token; defaults to the profile token when empty.
+  // Hugging Face API token. Empty uses the profile's token.
   string token = 4;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 5;
 }
 
 message UploadResponse {
@@ -79,18 +129,19 @@ message UploadResponse {
 message CompressOptions {
   // Input JSONL file or directory of trajectory files.
   string input = 1;
-  // Output file or directory; defaults to a sibling path using the configured suffix when empty.
+  // Output file or directory. Empty writes beside the input, with the configured suffix.
   string output = 2;
-  // Tokenizer name, target token budget, and summary token size; empty or 0 uses settings defaults.
+  // Tokenizer name, target token budget, and summary token size. Empty or 0 uses the profile's settings, and a negative size is refused.
   string tokenizer = 3;
   int32 target = 4;
   int32 summary = 5;
-  // Percentage of trajectories to sample randomly using seed; 0 compresses all trajectories.
+  // Percentage of trajectories to sample randomly using seed, from 0 to 100. 0 compresses all trajectories, and a seed of 0 takes
+  // the default seed.
   double sample = 6;
   int64 seed = 7;
-  // Dry-run mode; computes counts and plan without generating summaries or writing output.
+  // Dry-run mode, which computes counts and plan without generating summaries or writing output.
   bool dry = 8;
-  // Summarization model as "provider:model"; empty uses the configured Trajectory summaries helper models.
+  // Summarization model as "provider:model". Empty uses the configured Trajectory summaries helper models.
   string model = 9;
 }
 
@@ -146,12 +197,16 @@ message Job {
   // Output file or directory path and metrics JSON file path.
   string output = 16;
   string metrics_file = 17;
+  // True while this server's process runs the job.
   bool here = 18;
 }
 
 message CompressRequest {
   string profile = 1;
   CompressOptions options = 2;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 3;
 }
 
 message JobsRequest {
@@ -165,6 +220,39 @@ message JobsResponse {
 message JobRequest {
   string profile = 1;
   string id = 2;
+}
+
+// The compression job Stop stops.
+message StopRequest {
+  // Target profile name. Empty names the calling window's profile, then the active profile.
+  string profile = 1;
+  // ID of the job, as Job.id gives it.
+  string id = 2;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 3;
+}
+
+// The compression job Continue resumes.
+message ContinueRequest {
+  // Target profile name. Empty names the calling window's profile, then the active profile.
+  string profile = 1;
+  // ID of the job, as Job.id gives it.
+  string id = 2;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 3;
+}
+
+// The compression job record Remove removes.
+message RemoveRequest {
+  // Target profile name. Empty names the calling window's profile, then the active profile.
+  string profile = 1;
+  // ID of the job, as Job.id gives it.
+  string id = 2;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 3;
 }
 
 message JobResponse {

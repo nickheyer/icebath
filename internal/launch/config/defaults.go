@@ -20,8 +20,8 @@ func Register(cfg *config.Config) {
 			{Key: ExitWatchdog, Title: "Exit timeout", About: "Maximum cleanup time before forcing exit.",
 				Help:    "Doubled when shutdown follows a stop signal. A server also waits for its shutdown watchdog to record why a stop hung.",
 				Default: 30 * time.Second, Empty: true, Env: []string{"ICEBATH_EXIT_WATCHDOG_S"}, Min: config.Bound(0), Advanced: true},
-			{Key: SignalGrace, Title: "Stop grace period", About: "Time for a single-question run to finish after a stop signal.",
-				Default: 1500 * time.Millisecond, Env: []string{"ICEBATH_SIGTERM_GRACE"}, Min: config.Bound(0), Advanced: true},
+			{Key: SignalGrace, Title: "Stop grace period", About: "Time a stopped run gets to finish before icebath stops following it.",
+				Default: 1500 * time.Millisecond, Min: config.Bound(0), Advanced: true},
 			{Key: StartupWatchdog, Title: "Startup watchdog", About: "Ends a stalled server start so the service manager restarts it.",
 				Help: "Writes goroutine stacks to logs/startup-watchdog.log and exits with code 75 on timeout. " +
 					"ICEBATH_STARTUP_WATCHDOG=0 disables it.", Default: true, Apply: config.Restart, Advanced: true},

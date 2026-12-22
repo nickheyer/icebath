@@ -37,8 +37,8 @@ const (
 	mergeEvery      = 1000
 )
 
-const corruptText = "Session database is damaged beyond its search index, so icebath disabled writes to it. Repair it in /storage or use " +
-	"Rescue on %s. SQLite: %s."
+const corruptText = "Session database is damaged beyond its search index, so icebath disabled writes to it. Repair it with /storage repair or " +
+	"run /storage rescue on %s. SQLite: %s."
 
 const lockedText = "Session database is busy because another icebath process has locked it for more than %s, such as during a long " +
 	"cleanup. The database is intact, so try again when the other process finishes."
@@ -50,7 +50,7 @@ const (
 	diskText     = "The disk containing the session database at %s reported an I/O error, so icebath could not save. Check the disk and try again."
 	fullText     = "The disk containing the session database is full, so icebath cannot save. Free space in %s and try again."
 	cantOpenText = "Cannot open the session database at %s. Verify that directory %s exists and is writable by your user."
-	failedText   = "Cannot open session database at %s (SQLite: %s). Run Repair in /storage to check and fix it."
+	failedText   = "Cannot open session database at %s (SQLite: %s). Run /storage repair to check and fix it."
 )
 
 // errWriterBusy indicates timeout waiting for the process-local writer connection while another local write, maintenance run,

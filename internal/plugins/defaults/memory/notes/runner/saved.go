@@ -71,9 +71,9 @@ func savedLines(made call, data map[string]any, verbose bool) []string {
 	}
 	target, _ := made.args["target"].(string)
 	label := memory.Title(target)
-	// Match the Memory screen's file labels.
+	// Uses the note titles that /memory shows.
 	if data["staged"] == true {
-		return []string{"a pending change to " + label + " on the Memory screen"}
+		return []string{"a pending change to " + label + " in /memory pending"}
 	}
 	if !verbose {
 		return []string{label + " updated"}

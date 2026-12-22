@@ -62,7 +62,7 @@ func Thumbnail(data []byte) ([]byte, string) {
 	return out.Bytes(), mime
 }
 
-// ThumbnailFile reads an image file and returns a base64 data URL thumbnail for UI display, or "" on error.
+// ThumbnailFile reads an image file and returns a small thumbnail of it as a base64 data URL, or "" on error.
 func ThumbnailFile(file string) string {
 	if !fsx.IsFile(file) {
 		return ""

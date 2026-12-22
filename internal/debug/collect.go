@@ -65,6 +65,7 @@ func (d *Debug) Collect(ctx context.Context, cfg *config.Config, lines int, alon
 	if lines <= 0 {
 		lines = d.config.GetInt(debugconfig.Lines)
 	}
+	lines = min(lines, debugconfig.LinesMost)
 	whole := int64(d.config.GetInt(debugconfig.Whole))
 	secrets := known(cfg)
 	now := time.Now()

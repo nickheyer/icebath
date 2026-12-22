@@ -7,6 +7,7 @@
 package googlemeetv1
 
 import (
+	_ "github.com/nickheyer/icebath/v2/pkg/gen/icebath/options/v1"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	timestamppb "google.golang.org/protobuf/types/known/timestamppb"
@@ -27,7 +28,10 @@ type CommandRequest struct {
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	Line    string                 `protobuf:"bytes,2,opt,name=line,proto3" json:"line,omitempty"`
 	// Originating session ID for default summary delivery.
-	Session       string `protobuf:"bytes,3,opt,name=session,proto3" json:"session,omitempty"`
+	Session string `protobuf:"bytes,3,opt,name=session,proto3" json:"session,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,4,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -83,6 +87,13 @@ func (x *CommandRequest) GetSession() string {
 	return ""
 }
 
+func (x *CommandRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
 type CommandResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Said          string                 `protobuf:"bytes,1,opt,name=said,proto3" json:"said,omitempty"`
@@ -130,7 +141,10 @@ func (x *CommandResponse) GetSaid() string {
 type ProfileRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Target profile name; defaults to the active profile if empty.
-	Profile       string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,2,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -168,6 +182,13 @@ func (*ProfileRequest) Descriptor() ([]byte, []int) {
 func (x *ProfileRequest) GetProfile() string {
 	if x != nil {
 		return x.Profile
+	}
+	return ""
+}
+
+func (x *ProfileRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
 	}
 	return ""
 }
@@ -225,6 +246,70 @@ func (x *NodeRequest) GetNode() string {
 	return ""
 }
 
+// Names the call Leave leaves: the active call on this machine or on a peer node.
+type LeaveRequest struct {
+	state   protoimpl.MessageState `protogen:"open.v1"`
+	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Target peer node ("auto" selects the active peer, empty targets this machine).
+	Node string `protobuf:"bytes,2,opt,name=node,proto3" json:"node,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,3,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *LeaveRequest) Reset() {
+	*x = LeaveRequest{}
+	mi := &file_icebath_plugins_googlemeet_v1_googlemeet_proto_msgTypes[4]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *LeaveRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*LeaveRequest) ProtoMessage() {}
+
+func (x *LeaveRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_googlemeet_v1_googlemeet_proto_msgTypes[4]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use LeaveRequest.ProtoReflect.Descriptor instead.
+func (*LeaveRequest) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_googlemeet_v1_googlemeet_proto_rawDescGZIP(), []int{4}
+}
+
+func (x *LeaveRequest) GetProfile() string {
+	if x != nil {
+		return x.Profile
+	}
+	return ""
+}
+
+func (x *LeaveRequest) GetNode() string {
+	if x != nil {
+		return x.Node
+	}
+	return ""
+}
+
+func (x *LeaveRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
 type JoinRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
@@ -243,14 +328,17 @@ type JoinRequest struct {
 	// Summary delivery targets; falls back to settings and then the requesting session.
 	Deliver string `protobuf:"bytes,9,opt,name=deliver,proto3" json:"deliver,omitempty"`
 	// Requesting session ID used for default summary delivery.
-	Session       string `protobuf:"bytes,10,opt,name=session,proto3" json:"session,omitempty"`
+	Session string `protobuf:"bytes,10,opt,name=session,proto3" json:"session,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,11,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *JoinRequest) Reset() {
 	*x = JoinRequest{}
-	mi := &file_icebath_plugins_googlemeet_v1_googlemeet_proto_msgTypes[4]
+	mi := &file_icebath_plugins_googlemeet_v1_googlemeet_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -262,7 +350,7 @@ func (x *JoinRequest) String() string {
 func (*JoinRequest) ProtoMessage() {}
 
 func (x *JoinRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_googlemeet_v1_googlemeet_proto_msgTypes[4]
+	mi := &file_icebath_plugins_googlemeet_v1_googlemeet_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -275,7 +363,7 @@ func (x *JoinRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use JoinRequest.ProtoReflect.Descriptor instead.
 func (*JoinRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_googlemeet_v1_googlemeet_proto_rawDescGZIP(), []int{4}
+	return file_icebath_plugins_googlemeet_v1_googlemeet_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *JoinRequest) GetProfile() string {
@@ -348,18 +436,28 @@ func (x *JoinRequest) GetSession() string {
 	return ""
 }
 
+func (x *JoinRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
 type SayRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Profile       string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	Node          string                 `protobuf:"bytes,2,opt,name=node,proto3" json:"node,omitempty"`
-	Text          string                 `protobuf:"bytes,3,opt,name=text,proto3" json:"text,omitempty"`
+	state   protoimpl.MessageState `protogen:"open.v1"`
+	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	Node    string                 `protobuf:"bytes,2,opt,name=node,proto3" json:"node,omitempty"`
+	Text    string                 `protobuf:"bytes,3,opt,name=text,proto3" json:"text,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,4,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *SayRequest) Reset() {
 	*x = SayRequest{}
-	mi := &file_icebath_plugins_googlemeet_v1_googlemeet_proto_msgTypes[5]
+	mi := &file_icebath_plugins_googlemeet_v1_googlemeet_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -371,7 +469,7 @@ func (x *SayRequest) String() string {
 func (*SayRequest) ProtoMessage() {}
 
 func (x *SayRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_googlemeet_v1_googlemeet_proto_msgTypes[5]
+	mi := &file_icebath_plugins_googlemeet_v1_googlemeet_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -384,7 +482,7 @@ func (x *SayRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SayRequest.ProtoReflect.Descriptor instead.
 func (*SayRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_googlemeet_v1_googlemeet_proto_rawDescGZIP(), []int{5}
+	return file_icebath_plugins_googlemeet_v1_googlemeet_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *SayRequest) GetProfile() string {
@@ -408,6 +506,13 @@ func (x *SayRequest) GetText() string {
 	return ""
 }
 
+func (x *SayRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
 type TranscriptRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
@@ -422,7 +527,7 @@ type TranscriptRequest struct {
 
 func (x *TranscriptRequest) Reset() {
 	*x = TranscriptRequest{}
-	mi := &file_icebath_plugins_googlemeet_v1_googlemeet_proto_msgTypes[6]
+	mi := &file_icebath_plugins_googlemeet_v1_googlemeet_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -434,7 +539,7 @@ func (x *TranscriptRequest) String() string {
 func (*TranscriptRequest) ProtoMessage() {}
 
 func (x *TranscriptRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_googlemeet_v1_googlemeet_proto_msgTypes[6]
+	mi := &file_icebath_plugins_googlemeet_v1_googlemeet_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -447,7 +552,7 @@ func (x *TranscriptRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TranscriptRequest.ProtoReflect.Descriptor instead.
 func (*TranscriptRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_googlemeet_v1_googlemeet_proto_rawDescGZIP(), []int{6}
+	return file_icebath_plugins_googlemeet_v1_googlemeet_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *TranscriptRequest) GetProfile() string {
@@ -536,7 +641,7 @@ type Call struct {
 
 func (x *Call) Reset() {
 	*x = Call{}
-	mi := &file_icebath_plugins_googlemeet_v1_googlemeet_proto_msgTypes[7]
+	mi := &file_icebath_plugins_googlemeet_v1_googlemeet_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -548,7 +653,7 @@ func (x *Call) String() string {
 func (*Call) ProtoMessage() {}
 
 func (x *Call) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_googlemeet_v1_googlemeet_proto_msgTypes[7]
+	mi := &file_icebath_plugins_googlemeet_v1_googlemeet_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -561,7 +666,7 @@ func (x *Call) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Call.ProtoReflect.Descriptor instead.
 func (*Call) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_googlemeet_v1_googlemeet_proto_rawDescGZIP(), []int{7}
+	return file_icebath_plugins_googlemeet_v1_googlemeet_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *Call) GetId() string {
@@ -811,7 +916,7 @@ type Followed struct {
 
 func (x *Followed) Reset() {
 	*x = Followed{}
-	mi := &file_icebath_plugins_googlemeet_v1_googlemeet_proto_msgTypes[8]
+	mi := &file_icebath_plugins_googlemeet_v1_googlemeet_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -823,7 +928,7 @@ func (x *Followed) String() string {
 func (*Followed) ProtoMessage() {}
 
 func (x *Followed) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_googlemeet_v1_googlemeet_proto_msgTypes[8]
+	mi := &file_icebath_plugins_googlemeet_v1_googlemeet_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -836,7 +941,7 @@ func (x *Followed) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Followed.ProtoReflect.Descriptor instead.
 func (*Followed) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_googlemeet_v1_googlemeet_proto_rawDescGZIP(), []int{8}
+	return file_icebath_plugins_googlemeet_v1_googlemeet_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *Followed) GetPeer() string {
@@ -910,7 +1015,7 @@ type Standing struct {
 
 func (x *Standing) Reset() {
 	*x = Standing{}
-	mi := &file_icebath_plugins_googlemeet_v1_googlemeet_proto_msgTypes[9]
+	mi := &file_icebath_plugins_googlemeet_v1_googlemeet_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -922,7 +1027,7 @@ func (x *Standing) String() string {
 func (*Standing) ProtoMessage() {}
 
 func (x *Standing) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_googlemeet_v1_googlemeet_proto_msgTypes[9]
+	mi := &file_icebath_plugins_googlemeet_v1_googlemeet_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -935,7 +1040,7 @@ func (x *Standing) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Standing.ProtoReflect.Descriptor instead.
 func (*Standing) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_googlemeet_v1_googlemeet_proto_rawDescGZIP(), []int{9}
+	return file_icebath_plugins_googlemeet_v1_googlemeet_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *Standing) GetSignedIn() bool {
@@ -1029,7 +1134,7 @@ type StatusResponse struct {
 
 func (x *StatusResponse) Reset() {
 	*x = StatusResponse{}
-	mi := &file_icebath_plugins_googlemeet_v1_googlemeet_proto_msgTypes[10]
+	mi := &file_icebath_plugins_googlemeet_v1_googlemeet_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1041,7 +1146,7 @@ func (x *StatusResponse) String() string {
 func (*StatusResponse) ProtoMessage() {}
 
 func (x *StatusResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_googlemeet_v1_googlemeet_proto_msgTypes[10]
+	mi := &file_icebath_plugins_googlemeet_v1_googlemeet_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1054,7 +1159,7 @@ func (x *StatusResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StatusResponse.ProtoReflect.Descriptor instead.
 func (*StatusResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_googlemeet_v1_googlemeet_proto_rawDescGZIP(), []int{10}
+	return file_icebath_plugins_googlemeet_v1_googlemeet_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *StatusResponse) GetCall() *Call {
@@ -1096,7 +1201,7 @@ type CallResponse struct {
 
 func (x *CallResponse) Reset() {
 	*x = CallResponse{}
-	mi := &file_icebath_plugins_googlemeet_v1_googlemeet_proto_msgTypes[11]
+	mi := &file_icebath_plugins_googlemeet_v1_googlemeet_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1108,7 +1213,7 @@ func (x *CallResponse) String() string {
 func (*CallResponse) ProtoMessage() {}
 
 func (x *CallResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_googlemeet_v1_googlemeet_proto_msgTypes[11]
+	mi := &file_icebath_plugins_googlemeet_v1_googlemeet_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1121,7 +1226,7 @@ func (x *CallResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CallResponse.ProtoReflect.Descriptor instead.
 func (*CallResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_googlemeet_v1_googlemeet_proto_rawDescGZIP(), []int{11}
+	return file_icebath_plugins_googlemeet_v1_googlemeet_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *CallResponse) GetCall() *Call {
@@ -1154,7 +1259,7 @@ type SaidResponse struct {
 
 func (x *SaidResponse) Reset() {
 	*x = SaidResponse{}
-	mi := &file_icebath_plugins_googlemeet_v1_googlemeet_proto_msgTypes[12]
+	mi := &file_icebath_plugins_googlemeet_v1_googlemeet_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1166,7 +1271,7 @@ func (x *SaidResponse) String() string {
 func (*SaidResponse) ProtoMessage() {}
 
 func (x *SaidResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_googlemeet_v1_googlemeet_proto_msgTypes[12]
+	mi := &file_icebath_plugins_googlemeet_v1_googlemeet_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1179,7 +1284,7 @@ func (x *SaidResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SaidResponse.ProtoReflect.Descriptor instead.
 func (*SaidResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_googlemeet_v1_googlemeet_proto_rawDescGZIP(), []int{12}
+	return file_icebath_plugins_googlemeet_v1_googlemeet_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *SaidResponse) GetSaid() string {
@@ -1205,7 +1310,7 @@ type TranscriptResponse struct {
 
 func (x *TranscriptResponse) Reset() {
 	*x = TranscriptResponse{}
-	mi := &file_icebath_plugins_googlemeet_v1_googlemeet_proto_msgTypes[13]
+	mi := &file_icebath_plugins_googlemeet_v1_googlemeet_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1217,7 +1322,7 @@ func (x *TranscriptResponse) String() string {
 func (*TranscriptResponse) ProtoMessage() {}
 
 func (x *TranscriptResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_googlemeet_v1_googlemeet_proto_msgTypes[13]
+	mi := &file_icebath_plugins_googlemeet_v1_googlemeet_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1230,7 +1335,7 @@ func (x *TranscriptResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TranscriptResponse.ProtoReflect.Descriptor instead.
 func (*TranscriptResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_googlemeet_v1_googlemeet_proto_rawDescGZIP(), []int{13}
+	return file_icebath_plugins_googlemeet_v1_googlemeet_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *TranscriptResponse) GetId() string {
@@ -1285,7 +1390,7 @@ type CallsResponse struct {
 
 func (x *CallsResponse) Reset() {
 	*x = CallsResponse{}
-	mi := &file_icebath_plugins_googlemeet_v1_googlemeet_proto_msgTypes[14]
+	mi := &file_icebath_plugins_googlemeet_v1_googlemeet_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1297,7 +1402,7 @@ func (x *CallsResponse) String() string {
 func (*CallsResponse) ProtoMessage() {}
 
 func (x *CallsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_googlemeet_v1_googlemeet_proto_msgTypes[14]
+	mi := &file_icebath_plugins_googlemeet_v1_googlemeet_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1310,7 +1415,7 @@ func (x *CallsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CallsResponse.ProtoReflect.Descriptor instead.
 func (*CallsResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_googlemeet_v1_googlemeet_proto_rawDescGZIP(), []int{14}
+	return file_icebath_plugins_googlemeet_v1_googlemeet_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *CallsResponse) GetCalls() []*Call {
@@ -1338,7 +1443,7 @@ type SignInResponse struct {
 
 func (x *SignInResponse) Reset() {
 	*x = SignInResponse{}
-	mi := &file_icebath_plugins_googlemeet_v1_googlemeet_proto_msgTypes[15]
+	mi := &file_icebath_plugins_googlemeet_v1_googlemeet_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1350,7 +1455,7 @@ func (x *SignInResponse) String() string {
 func (*SignInResponse) ProtoMessage() {}
 
 func (x *SignInResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_googlemeet_v1_googlemeet_proto_msgTypes[15]
+	mi := &file_icebath_plugins_googlemeet_v1_googlemeet_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1363,7 +1468,7 @@ func (x *SignInResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SignInResponse.ProtoReflect.Descriptor instead.
 func (*SignInResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_googlemeet_v1_googlemeet_proto_rawDescGZIP(), []int{15}
+	return file_icebath_plugins_googlemeet_v1_googlemeet_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *SignInResponse) GetSignedIn() bool {
@@ -1391,18 +1496,27 @@ var File_icebath_plugins_googlemeet_v1_googlemeet_proto protoreflect.FileDescrip
 
 const file_icebath_plugins_googlemeet_v1_googlemeet_proto_rawDesc = "" +
 	"\n" +
-	".icebath/plugins/googlemeet/v1/googlemeet.proto\x12\x1dicebath.plugins.googlemeet.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"X\n" +
+	".icebath/plugins/googlemeet/v1/googlemeet.proto\x12\x1dicebath.plugins.googlemeet.v1\x1a\x1fgoogle/protobuf/timestamp.proto\x1a icebath/options/v1/options.proto\"w\n" +
 	"\x0eCommandRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x12\n" +
 	"\x04line\x18\x02 \x01(\tR\x04line\x12\x18\n" +
-	"\asession\x18\x03 \x01(\tR\asession\"%\n" +
+	"\asession\x18\x03 \x01(\tR\asession\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x04 \x01(\tR\trequestId\"%\n" +
 	"\x0fCommandResponse\x12\x12\n" +
-	"\x04said\x18\x01 \x01(\tR\x04said\"*\n" +
+	"\x04said\x18\x01 \x01(\tR\x04said\"I\n" +
 	"\x0eProfileRequest\x12\x18\n" +
-	"\aprofile\x18\x01 \x01(\tR\aprofile\";\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x02 \x01(\tR\trequestId\";\n" +
 	"\vNodeRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x12\n" +
-	"\x04node\x18\x02 \x01(\tR\x04node\"\x98\x02\n" +
+	"\x04node\x18\x02 \x01(\tR\x04node\"[\n" +
+	"\fLeaveRequest\x12\x18\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x12\n" +
+	"\x04node\x18\x02 \x01(\tR\x04node\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x03 \x01(\tR\trequestId\"\xb7\x02\n" +
 	"\vJoinRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x12\n" +
 	"\x04node\x18\x02 \x01(\tR\x04node\x12\x10\n" +
@@ -1414,15 +1528,19 @@ const file_icebath_plugins_googlemeet_v1_googlemeet_proto_rawDesc = "" +
 	"\asummary\x18\b \x01(\bH\x01R\asummary\x88\x01\x01\x12\x18\n" +
 	"\adeliver\x18\t \x01(\tR\adeliver\x12\x18\n" +
 	"\asession\x18\n" +
-	" \x01(\tR\asessionB\t\n" +
+	" \x01(\tR\asession\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\v \x01(\tR\trequestIdB\t\n" +
 	"\a_headedB\n" +
 	"\n" +
-	"\b_summary\"N\n" +
+	"\b_summary\"m\n" +
 	"\n" +
 	"SayRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x12\n" +
 	"\x04node\x18\x02 \x01(\tR\x04node\x12\x12\n" +
-	"\x04text\x18\x03 \x01(\tR\x04text\"e\n" +
+	"\x04text\x18\x03 \x01(\tR\x04text\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x04 \x01(\tR\trequestId\"e\n" +
 	"\x11TranscriptRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x12\n" +
 	"\x04node\x18\x02 \x01(\tR\x04node\x12\x0e\n" +
@@ -1512,19 +1630,19 @@ const file_icebath_plugins_googlemeet_v1_googlemeet_proto_rawDesc = "" +
 	"\x0eSignInResponse\x12\x1b\n" +
 	"\tsigned_in\x18\x01 \x01(\bR\bsignedIn\x12\x12\n" +
 	"\x04said\x18\x02 \x01(\tR\x04said\x12C\n" +
-	"\bstanding\x18\x03 \x01(\v2'.icebath.plugins.googlemeet.v1.StandingR\bstanding2\x8f\b\n" +
-	"\vMeetService\x12c\n" +
-	"\x06Status\x12*.icebath.plugins.googlemeet.v1.NodeRequest\x1a-.icebath.plugins.googlemeet.v1.StatusResponse\x12_\n" +
-	"\x04Join\x12*.icebath.plugins.googlemeet.v1.JoinRequest\x1a+.icebath.plugins.googlemeet.v1.CallResponse\x12`\n" +
-	"\x05Leave\x12*.icebath.plugins.googlemeet.v1.NodeRequest\x1a+.icebath.plugins.googlemeet.v1.CallResponse\x12]\n" +
-	"\x03Say\x12).icebath.plugins.googlemeet.v1.SayRequest\x1a+.icebath.plugins.googlemeet.v1.SaidResponse\x12q\n" +
+	"\bstanding\x18\x03 \x01(\v2'.icebath.plugins.googlemeet.v1.StandingR\bstanding2\xea\b\n" +
+	"\vMeetService\x12l\n" +
+	"\x06Status\x12*.icebath.plugins.googlemeet.v1.NodeRequest\x1a-.icebath.plugins.googlemeet.v1.StatusResponse\"\a\xa0\xbb\x18\x02\x90\x02\x01\x12h\n" +
+	"\x04Join\x12*.icebath.plugins.googlemeet.v1.JoinRequest\x1a+.icebath.plugins.googlemeet.v1.CallResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12j\n" +
+	"\x05Leave\x12+.icebath.plugins.googlemeet.v1.LeaveRequest\x1a+.icebath.plugins.googlemeet.v1.CallResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12f\n" +
+	"\x03Say\x12).icebath.plugins.googlemeet.v1.SayRequest\x1a+.icebath.plugins.googlemeet.v1.SaidResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12z\n" +
 	"\n" +
-	"Transcript\x120.icebath.plugins.googlemeet.v1.TranscriptRequest\x1a1.icebath.plugins.googlemeet.v1.TranscriptResponse\x12a\n" +
-	"\x05Calls\x12*.icebath.plugins.googlemeet.v1.NodeRequest\x1a,.icebath.plugins.googlemeet.v1.CallsResponse\x12f\n" +
-	"\x06SignIn\x12-.icebath.plugins.googlemeet.v1.ProfileRequest\x1a-.icebath.plugins.googlemeet.v1.SignInResponse\x12h\n" +
-	"\bSignedIn\x12-.icebath.plugins.googlemeet.v1.ProfileRequest\x1a-.icebath.plugins.googlemeet.v1.SignInResponse\x12g\n" +
-	"\aSignOut\x12-.icebath.plugins.googlemeet.v1.ProfileRequest\x1a-.icebath.plugins.googlemeet.v1.SignInResponse\x12h\n" +
-	"\aCommand\x12-.icebath.plugins.googlemeet.v1.CommandRequest\x1a..icebath.plugins.googlemeet.v1.CommandResponseB\x9f\x02\n" +
+	"Transcript\x120.icebath.plugins.googlemeet.v1.TranscriptRequest\x1a1.icebath.plugins.googlemeet.v1.TranscriptResponse\"\a\xa0\xbb\x18\x02\x90\x02\x01\x12j\n" +
+	"\x05Calls\x12*.icebath.plugins.googlemeet.v1.NodeRequest\x1a,.icebath.plugins.googlemeet.v1.CallsResponse\"\a\xa0\xbb\x18\x02\x90\x02\x01\x12o\n" +
+	"\x06SignIn\x12-.icebath.plugins.googlemeet.v1.ProfileRequest\x1a-.icebath.plugins.googlemeet.v1.SignInResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12q\n" +
+	"\bSignedIn\x12-.icebath.plugins.googlemeet.v1.ProfileRequest\x1a-.icebath.plugins.googlemeet.v1.SignInResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12p\n" +
+	"\aSignOut\x12-.icebath.plugins.googlemeet.v1.ProfileRequest\x1a-.icebath.plugins.googlemeet.v1.SignInResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12q\n" +
+	"\aCommand\x12-.icebath.plugins.googlemeet.v1.CommandRequest\x1a..icebath.plugins.googlemeet.v1.CommandResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02B\x9f\x02\n" +
 	"!com.icebath.plugins.googlemeet.v1B\x0fGooglemeetProtoP\x01ZRgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/googlemeet/v1;googlemeetv1\xa2\x02\x03IPG\xaa\x02\x1dIcebath.Plugins.Googlemeet.V1\xca\x02\x1dIcebath\\Plugins\\Googlemeet\\V1\xe2\x02)Icebath\\Plugins\\Googlemeet\\V1\\GPBMetadata\xea\x02 Icebath::Plugins::Googlemeet::V1b\x06proto3"
 
 var (
@@ -1539,61 +1657,62 @@ func file_icebath_plugins_googlemeet_v1_googlemeet_proto_rawDescGZIP() []byte {
 	return file_icebath_plugins_googlemeet_v1_googlemeet_proto_rawDescData
 }
 
-var file_icebath_plugins_googlemeet_v1_googlemeet_proto_msgTypes = make([]protoimpl.MessageInfo, 16)
+var file_icebath_plugins_googlemeet_v1_googlemeet_proto_msgTypes = make([]protoimpl.MessageInfo, 17)
 var file_icebath_plugins_googlemeet_v1_googlemeet_proto_goTypes = []any{
 	(*CommandRequest)(nil),        // 0: icebath.plugins.googlemeet.v1.CommandRequest
 	(*CommandResponse)(nil),       // 1: icebath.plugins.googlemeet.v1.CommandResponse
 	(*ProfileRequest)(nil),        // 2: icebath.plugins.googlemeet.v1.ProfileRequest
 	(*NodeRequest)(nil),           // 3: icebath.plugins.googlemeet.v1.NodeRequest
-	(*JoinRequest)(nil),           // 4: icebath.plugins.googlemeet.v1.JoinRequest
-	(*SayRequest)(nil),            // 5: icebath.plugins.googlemeet.v1.SayRequest
-	(*TranscriptRequest)(nil),     // 6: icebath.plugins.googlemeet.v1.TranscriptRequest
-	(*Call)(nil),                  // 7: icebath.plugins.googlemeet.v1.Call
-	(*Followed)(nil),              // 8: icebath.plugins.googlemeet.v1.Followed
-	(*Standing)(nil),              // 9: icebath.plugins.googlemeet.v1.Standing
-	(*StatusResponse)(nil),        // 10: icebath.plugins.googlemeet.v1.StatusResponse
-	(*CallResponse)(nil),          // 11: icebath.plugins.googlemeet.v1.CallResponse
-	(*SaidResponse)(nil),          // 12: icebath.plugins.googlemeet.v1.SaidResponse
-	(*TranscriptResponse)(nil),    // 13: icebath.plugins.googlemeet.v1.TranscriptResponse
-	(*CallsResponse)(nil),         // 14: icebath.plugins.googlemeet.v1.CallsResponse
-	(*SignInResponse)(nil),        // 15: icebath.plugins.googlemeet.v1.SignInResponse
-	(*timestamppb.Timestamp)(nil), // 16: google.protobuf.Timestamp
+	(*LeaveRequest)(nil),          // 4: icebath.plugins.googlemeet.v1.LeaveRequest
+	(*JoinRequest)(nil),           // 5: icebath.plugins.googlemeet.v1.JoinRequest
+	(*SayRequest)(nil),            // 6: icebath.plugins.googlemeet.v1.SayRequest
+	(*TranscriptRequest)(nil),     // 7: icebath.plugins.googlemeet.v1.TranscriptRequest
+	(*Call)(nil),                  // 8: icebath.plugins.googlemeet.v1.Call
+	(*Followed)(nil),              // 9: icebath.plugins.googlemeet.v1.Followed
+	(*Standing)(nil),              // 10: icebath.plugins.googlemeet.v1.Standing
+	(*StatusResponse)(nil),        // 11: icebath.plugins.googlemeet.v1.StatusResponse
+	(*CallResponse)(nil),          // 12: icebath.plugins.googlemeet.v1.CallResponse
+	(*SaidResponse)(nil),          // 13: icebath.plugins.googlemeet.v1.SaidResponse
+	(*TranscriptResponse)(nil),    // 14: icebath.plugins.googlemeet.v1.TranscriptResponse
+	(*CallsResponse)(nil),         // 15: icebath.plugins.googlemeet.v1.CallsResponse
+	(*SignInResponse)(nil),        // 16: icebath.plugins.googlemeet.v1.SignInResponse
+	(*timestamppb.Timestamp)(nil), // 17: google.protobuf.Timestamp
 }
 var file_icebath_plugins_googlemeet_v1_googlemeet_proto_depIdxs = []int32{
-	16, // 0: icebath.plugins.googlemeet.v1.Call.asked:type_name -> google.protobuf.Timestamp
-	16, // 1: icebath.plugins.googlemeet.v1.Call.joined:type_name -> google.protobuf.Timestamp
-	16, // 2: icebath.plugins.googlemeet.v1.Call.last_caption:type_name -> google.protobuf.Timestamp
-	16, // 3: icebath.plugins.googlemeet.v1.Call.ended:type_name -> google.protobuf.Timestamp
-	16, // 4: icebath.plugins.googlemeet.v1.Call.last_spoke:type_name -> google.protobuf.Timestamp
-	16, // 5: icebath.plugins.googlemeet.v1.Call.barged_in:type_name -> google.protobuf.Timestamp
-	16, // 6: icebath.plugins.googlemeet.v1.Followed.asked:type_name -> google.protobuf.Timestamp
-	16, // 7: icebath.plugins.googlemeet.v1.Followed.tried:type_name -> google.protobuf.Timestamp
-	16, // 8: icebath.plugins.googlemeet.v1.Standing.signed_at:type_name -> google.protobuf.Timestamp
-	8,  // 9: icebath.plugins.googlemeet.v1.Standing.followed:type_name -> icebath.plugins.googlemeet.v1.Followed
-	7,  // 10: icebath.plugins.googlemeet.v1.StatusResponse.call:type_name -> icebath.plugins.googlemeet.v1.Call
-	9,  // 11: icebath.plugins.googlemeet.v1.StatusResponse.standing:type_name -> icebath.plugins.googlemeet.v1.Standing
-	7,  // 12: icebath.plugins.googlemeet.v1.CallResponse.call:type_name -> icebath.plugins.googlemeet.v1.Call
-	7,  // 13: icebath.plugins.googlemeet.v1.CallsResponse.calls:type_name -> icebath.plugins.googlemeet.v1.Call
-	9,  // 14: icebath.plugins.googlemeet.v1.SignInResponse.standing:type_name -> icebath.plugins.googlemeet.v1.Standing
+	17, // 0: icebath.plugins.googlemeet.v1.Call.asked:type_name -> google.protobuf.Timestamp
+	17, // 1: icebath.plugins.googlemeet.v1.Call.joined:type_name -> google.protobuf.Timestamp
+	17, // 2: icebath.plugins.googlemeet.v1.Call.last_caption:type_name -> google.protobuf.Timestamp
+	17, // 3: icebath.plugins.googlemeet.v1.Call.ended:type_name -> google.protobuf.Timestamp
+	17, // 4: icebath.plugins.googlemeet.v1.Call.last_spoke:type_name -> google.protobuf.Timestamp
+	17, // 5: icebath.plugins.googlemeet.v1.Call.barged_in:type_name -> google.protobuf.Timestamp
+	17, // 6: icebath.plugins.googlemeet.v1.Followed.asked:type_name -> google.protobuf.Timestamp
+	17, // 7: icebath.plugins.googlemeet.v1.Followed.tried:type_name -> google.protobuf.Timestamp
+	17, // 8: icebath.plugins.googlemeet.v1.Standing.signed_at:type_name -> google.protobuf.Timestamp
+	9,  // 9: icebath.plugins.googlemeet.v1.Standing.followed:type_name -> icebath.plugins.googlemeet.v1.Followed
+	8,  // 10: icebath.plugins.googlemeet.v1.StatusResponse.call:type_name -> icebath.plugins.googlemeet.v1.Call
+	10, // 11: icebath.plugins.googlemeet.v1.StatusResponse.standing:type_name -> icebath.plugins.googlemeet.v1.Standing
+	8,  // 12: icebath.plugins.googlemeet.v1.CallResponse.call:type_name -> icebath.plugins.googlemeet.v1.Call
+	8,  // 13: icebath.plugins.googlemeet.v1.CallsResponse.calls:type_name -> icebath.plugins.googlemeet.v1.Call
+	10, // 14: icebath.plugins.googlemeet.v1.SignInResponse.standing:type_name -> icebath.plugins.googlemeet.v1.Standing
 	3,  // 15: icebath.plugins.googlemeet.v1.MeetService.Status:input_type -> icebath.plugins.googlemeet.v1.NodeRequest
-	4,  // 16: icebath.plugins.googlemeet.v1.MeetService.Join:input_type -> icebath.plugins.googlemeet.v1.JoinRequest
-	3,  // 17: icebath.plugins.googlemeet.v1.MeetService.Leave:input_type -> icebath.plugins.googlemeet.v1.NodeRequest
-	5,  // 18: icebath.plugins.googlemeet.v1.MeetService.Say:input_type -> icebath.plugins.googlemeet.v1.SayRequest
-	6,  // 19: icebath.plugins.googlemeet.v1.MeetService.Transcript:input_type -> icebath.plugins.googlemeet.v1.TranscriptRequest
+	5,  // 16: icebath.plugins.googlemeet.v1.MeetService.Join:input_type -> icebath.plugins.googlemeet.v1.JoinRequest
+	4,  // 17: icebath.plugins.googlemeet.v1.MeetService.Leave:input_type -> icebath.plugins.googlemeet.v1.LeaveRequest
+	6,  // 18: icebath.plugins.googlemeet.v1.MeetService.Say:input_type -> icebath.plugins.googlemeet.v1.SayRequest
+	7,  // 19: icebath.plugins.googlemeet.v1.MeetService.Transcript:input_type -> icebath.plugins.googlemeet.v1.TranscriptRequest
 	3,  // 20: icebath.plugins.googlemeet.v1.MeetService.Calls:input_type -> icebath.plugins.googlemeet.v1.NodeRequest
 	2,  // 21: icebath.plugins.googlemeet.v1.MeetService.SignIn:input_type -> icebath.plugins.googlemeet.v1.ProfileRequest
 	2,  // 22: icebath.plugins.googlemeet.v1.MeetService.SignedIn:input_type -> icebath.plugins.googlemeet.v1.ProfileRequest
 	2,  // 23: icebath.plugins.googlemeet.v1.MeetService.SignOut:input_type -> icebath.plugins.googlemeet.v1.ProfileRequest
 	0,  // 24: icebath.plugins.googlemeet.v1.MeetService.Command:input_type -> icebath.plugins.googlemeet.v1.CommandRequest
-	10, // 25: icebath.plugins.googlemeet.v1.MeetService.Status:output_type -> icebath.plugins.googlemeet.v1.StatusResponse
-	11, // 26: icebath.plugins.googlemeet.v1.MeetService.Join:output_type -> icebath.plugins.googlemeet.v1.CallResponse
-	11, // 27: icebath.plugins.googlemeet.v1.MeetService.Leave:output_type -> icebath.plugins.googlemeet.v1.CallResponse
-	12, // 28: icebath.plugins.googlemeet.v1.MeetService.Say:output_type -> icebath.plugins.googlemeet.v1.SaidResponse
-	13, // 29: icebath.plugins.googlemeet.v1.MeetService.Transcript:output_type -> icebath.plugins.googlemeet.v1.TranscriptResponse
-	14, // 30: icebath.plugins.googlemeet.v1.MeetService.Calls:output_type -> icebath.plugins.googlemeet.v1.CallsResponse
-	15, // 31: icebath.plugins.googlemeet.v1.MeetService.SignIn:output_type -> icebath.plugins.googlemeet.v1.SignInResponse
-	15, // 32: icebath.plugins.googlemeet.v1.MeetService.SignedIn:output_type -> icebath.plugins.googlemeet.v1.SignInResponse
-	15, // 33: icebath.plugins.googlemeet.v1.MeetService.SignOut:output_type -> icebath.plugins.googlemeet.v1.SignInResponse
+	11, // 25: icebath.plugins.googlemeet.v1.MeetService.Status:output_type -> icebath.plugins.googlemeet.v1.StatusResponse
+	12, // 26: icebath.plugins.googlemeet.v1.MeetService.Join:output_type -> icebath.plugins.googlemeet.v1.CallResponse
+	12, // 27: icebath.plugins.googlemeet.v1.MeetService.Leave:output_type -> icebath.plugins.googlemeet.v1.CallResponse
+	13, // 28: icebath.plugins.googlemeet.v1.MeetService.Say:output_type -> icebath.plugins.googlemeet.v1.SaidResponse
+	14, // 29: icebath.plugins.googlemeet.v1.MeetService.Transcript:output_type -> icebath.plugins.googlemeet.v1.TranscriptResponse
+	15, // 30: icebath.plugins.googlemeet.v1.MeetService.Calls:output_type -> icebath.plugins.googlemeet.v1.CallsResponse
+	16, // 31: icebath.plugins.googlemeet.v1.MeetService.SignIn:output_type -> icebath.plugins.googlemeet.v1.SignInResponse
+	16, // 32: icebath.plugins.googlemeet.v1.MeetService.SignedIn:output_type -> icebath.plugins.googlemeet.v1.SignInResponse
+	16, // 33: icebath.plugins.googlemeet.v1.MeetService.SignOut:output_type -> icebath.plugins.googlemeet.v1.SignInResponse
 	1,  // 34: icebath.plugins.googlemeet.v1.MeetService.Command:output_type -> icebath.plugins.googlemeet.v1.CommandResponse
 	25, // [25:35] is the sub-list for method output_type
 	15, // [15:25] is the sub-list for method input_type
@@ -1607,14 +1726,14 @@ func file_icebath_plugins_googlemeet_v1_googlemeet_proto_init() {
 	if File_icebath_plugins_googlemeet_v1_googlemeet_proto != nil {
 		return
 	}
-	file_icebath_plugins_googlemeet_v1_googlemeet_proto_msgTypes[4].OneofWrappers = []any{}
+	file_icebath_plugins_googlemeet_v1_googlemeet_proto_msgTypes[5].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_icebath_plugins_googlemeet_v1_googlemeet_proto_rawDesc), len(file_icebath_plugins_googlemeet_v1_googlemeet_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   16,
+			NumMessages:   17,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

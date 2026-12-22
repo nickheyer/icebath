@@ -2,20 +2,54 @@ syntax = "proto3";
 
 package icebath.languages.v1;
 
-// Manages UI localization catalogs, translation coverage, locale resolution, and untranslated string exports.
+// Translation catalogs: the languages icebath speaks in a profile and how much of each it translates, the merged catalog of a language,
+// the language a client window speaks, the catalogs a client carries for its own words, and the texts a translator still has to write.
+// The server translates its own words into the language a request names in its Icebath-Language header. A call from a window that
+// declared a client name covers the catalogs that client carried, and never those another client carried. A call from a window that
+// declared no client name covers the catalogs every client carries.
 service LanguageService {
-  // Lists available languages for a profile, with English first.
-  rpc List(ListRequest) returns (ListResponse);
-  // Returns the merged translation catalog across all catalog layers for a language.
-  rpc Catalog(CatalogRequest) returns (CatalogResponse);
-  // Resolves an ID, name, BCP-47 tag, or locale string to a profile language ID.
-  rpc Resolve(ResolveRequest) returns (ResolveResponse);
-  // Exports untranslated strings for a language to a blank catalog file in the profile's catalogs directory.
-  rpc Export(ExportRequest) returns (ExportResponse);
+  // Lists the languages of a profile, English first, with how many texts each translates.
+  rpc List(ListRequest) returns (ListResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Returns the merged catalog of a language: the extension language packs first, then the profile's catalogs, then the catalogs icebath
+  // bundles, those of the program running the server and those the calling client carries.
+  rpc Catalog(CatalogRequest) returns (CatalogResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Resolves a language ID, name, BCP 47 tag or locale string to a language of the profile.
+  rpc Resolve(ResolveRequest) returns (ResolveResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Picks the language a client window speaks: the window's own choice when the profile has it, else the language the profile's
+  // language.use setting names, else the first of the client computer's languages the profile has, else English. A client sends the
+  // answer as its Icebath-Language header on every later call, so the server speaks it too, and builds its own words from Catalog in
+  // that language. It asks again when language.use changes (ConfigService.Watch) and when a languages change arrives
+  // (AgentService.Changes).
+  rpc Pick(PickRequest) returns (PickResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Carries the translation catalogs the calling client brings for its own words. The window must have declared its client name in
+  // Hello. The server holds the catalogs in memory under that name, in place of what an earlier call under the name carried, until no
+  // window that carried them is left, and stores nothing. Every later List, Catalog, Resolve, Pick and Export from a window of that
+  // client covers them: the languages only they translate, the coverage List counts, the texts Export writes for a translator, and the
+  // profile catalogs and extension packs Catalog layers over them. An extension language pack never overrides a text a carried catalog
+  // translates, and the bundled catalogs win where a carried catalog translates one of icebath's own texts. A call that carries no
+  // language and no text drops what the client carried. Each change raises the change topic "languages" with the client name as its
+  // id on AgentService.Changes.
+  rpc Carry(CarryRequest) returns (CarryResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Writes the texts a language does not translate yet to untranslated.yaml in the profile's locales folder, for a translator to fill
+  // in, and returns where it wrote them.
+  rpc Export(ExportRequest) returns (ExportResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
 }
 
-// Localization metadata for a language in a profile.
+// A language of a profile and how much of it is translated.
 message Language {
+  // Language ID, such as de or pt-br.
   string id = 1;
   // Language name in its native script.
   string endonym = 2;
@@ -23,60 +57,136 @@ message Language {
   string english = 3;
   // True for right-to-left scripts.
   bool rtl = 4;
-  // Human-readable catalog sources (bundled catalogs, profile overrides, or extension packs).
+  // Catalog sources in precedence order, in the language of the request: extension packs, profile catalogs, the catalog folder, the
+  // bundled catalogs, the catalogs of the program running the server, the catalogs the calling client carries.
   repeated string sources = 5;
-  // Translated message count and total known message count.
+  // Number of known texts the language translates.
   int32 said = 6;
+  // Number of known texts: icebath's own and those of the catalogs carried for the caller.
   int32 texts = 7;
 }
 
+// Asks for the languages of a profile.
 message ListRequest {
+  // Profile to list. Empty lists the window's profile, else the active one.
   string profile = 1;
 }
 
+// The languages of a profile.
 message ListResponse {
+  // Every language, English first.
   repeated Language languages = 1;
-  // Configured language ID; empty when set to Automatic.
+  // Language ID the profile's language.use setting names, or empty when the setting is blank or names no language of the profile.
   string chosen = 2;
-  // Active language ID used to localize this response.
+  // Language ID this response is written in.
   string speaking = 3;
 }
 
 // Single localized entry containing a key and either plain text or plural form strings.
 message Entry {
+  // English text of the entry, with the plural and context marks of the catalog format: "<one> ⟨plural⟩ <other>" for a plural, and
+  // "<text> ⟨<context>⟩" for a text told apart by its context.
   string key = 1;
+  // Translation of a text that is no plural.
   string text = 2;
+  // Translation of a plural by CLDR plural form name: zero, one, two, few, many, other.
   map<string, string> forms = 3;
 }
 
+// Asks for the merged catalog of a language.
 message CatalogRequest {
+  // Profile whose catalogs and extension packs are layered. Empty layers those of the window's profile, else of the active one.
   string profile = 1;
+  // Language ID, name, tag or locale to give the catalog of.
   string language = 2;
 }
 
+// The merged catalog of a language.
 message CatalogResponse {
+  // The language the catalog is in.
   Language language = 1;
   // Deduplicated entries merged across all layers, ordered by highest-precedence layer first.
   repeated Entry entries = 2;
 }
 
+// Asks to resolve a value to a language of a profile.
 message ResolveRequest {
+  // Profile whose languages are matched. Empty matches those of the window's profile, else of the active one.
   string profile = 1;
+  // Language ID, name, BCP 47 tag or locale string, such as pt_BR.UTF-8.
   string value = 2;
 }
 
+// The language a value resolves to.
 message ResolveResponse {
-  // Resolved language ID; empty if no profile language matches.
+  // Resolved language ID, or empty when no language of the profile matches.
   string id = 1;
 }
 
-message ExportRequest {
+// Asks which language a client window speaks.
+message PickRequest {
+  // Profile the window is on. Empty picks for the window's profile, else for the active one.
   string profile = 1;
+  // Language the window chose for itself, such as with a /language command of its own, or empty when it chose none.
+  string own = 2;
+  // Languages of the client's computer, most preferred first, as tags or locale strings such as de-AT or pt_BR.UTF-8.
+  repeated string computer = 3;
+}
+
+// The language a client window speaks.
+message PickResponse {
+  // Language ID the window speaks.
+  string id = 1;
+  // What chose it: "own" for the window's own choice, "profile" for the profile's language.use setting, "computer" for a language of
+  // the client's computer, "english" when nothing else matched.
+  string by = 2;
+  // The language, with its names, direction and coverage.
+  Language language = 3;
+}
+
+// Catalogs a client carries for its own words.
+message CarryRequest {
+  // One catalog per language. Keys are the English texts of the client's own words, in the key format of Entry.
+  repeated CarriedLanguage languages = 1;
+  // English keys of the client's own words that no carried catalog translates yet, so List counts them and Export writes them.
+  repeated string texts = 2;
+}
+
+// The catalog of one language a client carries.
+message CarriedLanguage {
+  // Language ID, such as nl or pt-br. English, the language every key is written in, takes no catalog.
+  string language = 1;
+  // Translations of the client's own words. An entry with an empty translation is left out.
+  repeated Entry entries = 2;
+  // Name of the language in its native script, for a language icebath knows no name of. Empty keeps the name icebath knows.
+  string endonym = 3;
+  // The language is written right to left, for a language icebath knows no direction of.
+  bool rtl = 4;
+}
+
+// What the server holds for the client after a carry.
+message CarryResponse {
+  // Each catalog or entry the server left out and why, in the language of the request: a language ID it cannot read, an English
+  // catalog, placeholders that differ from the English text, plural forms that are no plural forms of the language.
+  repeated string problems = 1;
+  // Number of languages the server holds catalogs of for the client.
+  int32 languages = 2;
+  // Number of distinct texts of the client the server knows, translated or not.
+  int32 texts = 3;
+}
+
+// Asks for the texts a language does not translate yet.
+message ExportRequest {
+  // Profile whose catalogs folder receives the file. Empty writes to the window's profile, else to the active one.
+  string profile = 1;
+  // Language ID, name, tag or locale to export the missing texts of. English, the source language, has none.
   string language = 2;
 }
 
+// Where the missing texts were written.
 message ExportResponse {
-  // Output catalog file path and number of exported entries.
+  // Path of the untranslated.yaml file written.
   string path = 1;
+  // Number of texts in it.
   int32 texts = 2;
 }

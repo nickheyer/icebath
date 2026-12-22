@@ -93,7 +93,7 @@ func reasonable(reason string) bool {
 
 // EndLeft ends session id for a client that is done with it, and reports whether it ended. The session stays open while another
 // client watches it or while anything in it runs, waits its turn or waits for an answer, in this process or another. A session an
-// editor created is ended with acp.EndDisconnect whatever reason is given; an empty reason is EndClientClose. A client that attaches
+// editor created is ended with acp.EndDisconnect whatever reason is given. An empty reason is EndClientClose. A client that attaches
 // while the end is written gets the session open again. A later message opens an ended session again.
 func (a *Agent) EndLeft(ctx context.Context, id, reason string) (bool, error) {
 	store, err := a.store()
@@ -225,9 +225,9 @@ func (s *service) Leave(ctx context.Context, request *agentv1.LeaveRequest) (*ag
 	if r := s.agent.here(id); r != nil {
 		s.agent.unwatched(ctx, r)
 	}
-	ended, pending, err := s.agent.leftBy(ctx, id, request.GetReason())
+	ended, pending, messages, err := s.agent.leftBy(ctx, id, request.GetReason())
 	if err != nil {
 		return nil, err
 	}
-	return &agentv1.LeaveResponse{Ended: ended, Pending: pending}, nil
+	return &agentv1.LeaveResponse{Ended: ended, Pending: pending, Messages: messages}, nil
 }

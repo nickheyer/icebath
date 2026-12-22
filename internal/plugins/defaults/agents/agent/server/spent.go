@@ -43,8 +43,17 @@ func (r *run) charged(message *sessionsv1.Message) {
 	message.Spent, r.owing = r.owing, nil
 }
 
-// closingLine builds the reply-summary footer line from the latest visible user turn.
+// closingLine builds the reply-summary footer line a chat app shows from the latest visible user turn.
 func (a *Agent) closingLine(ctx context.Context, session string) string {
+	if words := a.turnWords(ctx, session); words != "" {
+		return agentsummary.Prefix + " " + words
+	}
+	return ""
+}
+
+// turnWords sums up the latest visible user turn of session in one line (TurnBoundary.summary), or returns an empty string when the
+// turn is too short and quiet to sum up or the transcript cannot be read.
+func (a *Agent) turnWords(ctx context.Context, session string) string {
 	store, err := a.store()
 	if err != nil {
 		return ""
@@ -56,7 +65,7 @@ func (a *Agent) closingLine(ctx context.Context, session string) string {
 	for i := len(messages) - 1; i >= 0; i-- {
 		if message := messages[i]; message.GetRole() == sessionsv1.Role_ROLE_USER && message.GetDisplay() != "hidden" &&
 			strings.TrimSpace(message.GetText()) != "" {
-			return turns.Line(messages[i:])
+			return turns.Words(messages[i:])
 		}
 	}
 	return ""

@@ -658,7 +658,7 @@ type emptySwept struct {
 	StoppedEarly      bool
 }
 
-// SweepEmpty removes old empty sessions (ended untitled terminal sessions and stale open background
+// SweepEmpty removes old empty sessions (ended untitled sessions of client apps and stale open background
 // sessions older than one day), or lists them in dry-run mode. Partial write failures report prior removals.
 func (s *store) SweepEmpty(ctx context.Context, r *sessionsv1.MaintainRequest, progress sessions.Progress) error {
 	found, err := s.Sweep(ctx, &sessionsv1.SweepRequest{Profile: r.GetProfile(), DryRun: r.GetDryRun()})
@@ -669,10 +669,10 @@ func (s *store) SweepEmpty(ctx context.Context, r *sessionsv1.MaintainRequest, p
 	if err == nil && ghosts+open == 0 {
 		return &sessions.Unneeded{Text: "No empty sessions are old enough to remove."}
 	}
-	what := fmt.Sprintf("%s ended with no messages from the terminal app and %s left open with no messages from schedules, boards, subagents, tools, or rescues",
-		strs.Count(ghosts, "session"), strs.Count(open, "session"))
+	what := fmt.Sprintf("%s of client apps that ended with no messages and %s left open with no messages from schedules, boards, subagents, "+
+		"tools, or rescues", strs.Count(ghosts, "session"), strs.Count(open, "session"))
 	if r.GetDryRun() {
-		progress("Dry run: would remove "+what+". Run without --dry-run to delete them.", sessions.ToneGood)
+		progress("Dry run: would remove "+what+". Run it again without a dry run to delete them.", sessions.ToneGood)
 		return nil
 	}
 	if err != nil {

@@ -333,7 +333,7 @@ func TestDigestDeterminismAndSensitivity(t *testing.T) {
 }
 
 // TestAnswerAndReadCarryThePlan verifies that a plan sent as a SetupService message is read back with the states, summaries, and
-// progress the sender worked out, so a frontend never works a plan out itself.
+// progress the sender worked out, so a client never works a plan out itself.
 func TestAnswerAndReadCarryThePlan(t *testing.T) {
 	now := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
 	all := steps(map[string]string{"language": "done", "commands": "lacks", "voice": "absent"})

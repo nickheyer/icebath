@@ -36,7 +36,7 @@ func TestASenderWhoMayNotLowerAProtectionDoesNotLiftTheEmergencyStop(t *testing.
 	}
 	c := commands{pause: stops, config: cfg}
 	ctx := context.Background()
-	if _, _, _, err := stops.Engage(ctx, "", "you in the app", "an incident"); err != nil {
+	if _, _, _, err := stops.Engage(ctx, "", "you in your icebath client", "an incident"); err != nil {
 		t.Fatal(err)
 	}
 	const why = "This session answers everyone in this chat, so a protection cannot be turned off for all of them from here."

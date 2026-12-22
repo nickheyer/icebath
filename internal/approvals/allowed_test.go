@@ -102,20 +102,20 @@ func TestAllowlistIsListedAsWritten(t *testing.T) {
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("allowlist listed as\n%v\nwant\n%v", got, want)
 	}
-	// Action kinds referenced via variables omit kind About text, while unset variables report the missing variable name.
+	// Action kinds referenced via variables omit kind About text, while an unset variable is named in Unset and never in About.
 	for _, entry := range listed {
 		switch entry.Value {
 		case "${APPROVAL_KIND}", "make ${BUILD_TARGET}":
-			if entry.About != "" {
-				t.Fatalf("%s has About=%q", entry.Value, entry.About)
+			if entry.About != "" || entry.Unset != "" || !entry.Referencing {
+				t.Fatalf("%s has About=%q, Unset=%q, Referencing=%v", entry.Value, entry.About, entry.Unset, entry.Referencing)
 			}
 		case "network":
-			if entry.About != "Reaching the network" {
-				t.Fatalf("network kind has About=%q", entry.About)
+			if entry.About != "Reaching the network" || entry.Referencing {
+				t.Fatalf("network kind has About=%q, Referencing=%v", entry.About, entry.Referencing)
 			}
 		case "${APPROVAL_UNSET}":
-			if !strings.Contains(entry.About, "APPROVAL_UNSET is not set") {
-				t.Fatalf("unset variable entry has About=%q", entry.About)
+			if !strings.Contains(entry.Unset, "APPROVAL_UNSET is not set") || entry.About != "" || !entry.Referencing {
+				t.Fatalf("unset variable entry has Unset=%q, About=%q, Referencing=%v", entry.Unset, entry.About, entry.Referencing)
 			}
 		}
 	}

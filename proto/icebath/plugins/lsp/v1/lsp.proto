@@ -2,26 +2,54 @@ syntax = "proto3";
 
 package icebath.plugins.lsp.v1;
 
-// Manages language servers running on the server host for file diagnostics.
+import "icebath/options/v1/options.proto";
+
+// Manages the language servers that check the files the agent edits, on the server's computer. /lsp runs the same verbs. Every RPC but
+// Status and Which runs only for a client on the server's computer and a profile that is not hosted, and is refused with
+// PermissionDenied otherwise.
 service LspService {
   // Returns language server status and configuration for a profile.
-  rpc Status(StatusRequest) returns (StatusResponse);
+  rpc Status(StatusRequest) returns (StatusResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
   // Installs one language server or all installable servers, streaming progress and final results.
   rpc Install(InstallRequest) returns (stream InstallEvent);
   // Resolves the binary path for a language server.
-  rpc Which(WhichRequest) returns (WhichResponse);
+  rpc Which(WhichRequest) returns (WhichResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
   // Stops all running language servers for a profile; they restart on the next edit.
-  rpc Stop(StopRequest) returns (StopResponse);
-  // Registers a custom language server with its start command and file extensions.
-  rpc Add(AddRequest) returns (AddResponse);
+  // A request sent again with the same request_id gets the first answer and does nothing twice.
+  rpc Stop(StopRequest) returns (StopResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Registers a custom language server with its start command and file extensions. A name already in use is refused.
+  // A request sent again with the same request_id gets the first answer and does nothing twice.
+  rpc Add(AddRequest) returns (AddResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
   // Enables or disables a language server.
-  rpc Turn(TurnRequest) returns (TurnResponse);
-  // Deletes a user-added language server.
-  rpc Remove(RemoveRequest) returns (RemoveResponse);
-  // Marks skipped untrusted directories as trusted for a profile's language servers.
-  rpc Trust(TrustRequest) returns (TrustResponse);
+  rpc Turn(TurnRequest) returns (TurnResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Deletes a user-added language server, or clears the overrides of a built-in one.
+  // A request sent again with the same request_id gets the first answer and does nothing twice.
+  rpc Remove(RemoveRequest) returns (RemoveResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Marks skipped untrusted directories as trusted for a profile's language servers. A profile whose servers skipped no folder is
+  // refused with InvalidArgument.
+  // A request sent again with the same request_id gets the first answer and does nothing twice.
+  rpc Trust(TrustRequest) returns (TrustResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
 }
 
+// Asks how the language servers of a profile stand.
 message StatusRequest {
   // Profile name; defaults to the active profile when empty.
   string profile = 1;
@@ -29,23 +57,33 @@ message StatusRequest {
 
 // Active or starting language server process.
 message Client {
+  // Language server ID.
   string server = 1;
+  // Workspace root the process serves.
   string root = 2;
+  // Workspace folders the process serves beside its root.
   repeated string folders = 3;
   // Process state: starting, running, error, or stopped.
   string state = 4;
+  // True while the process runs.
   bool running = 5;
 }
 
 // Language server and workspace root pair.
 message Pair {
+  // Language server ID.
   string server = 1;
+  // Workspace root.
   string root = 2;
 }
 
+// One language server a profile knows.
 message Server {
+  // Language server ID, which the other RPCs and /lsp take.
   string id = 1;
+  // What the server checks and which program it is.
   string description = 2;
+  // File extensions the server checks.
   repeated string extensions = 3;
   // Status label: Running, Installed, Not installed, Off, or Failed.
   string state = 4;
@@ -57,12 +95,15 @@ message Server {
   bool installable = 7;
   // True for user-defined servers, paired with the configured shell command.
   bool added = 8;
+  // Shell command of a user-defined server, as configured.
   string command = 9;
   // True if safe to start in untrusted workspaces.
   bool untrusted_safe = 10;
-  // Workspace roots grouped by active, failed, and untrusted-skipped states.
+  // Workspace roots the server runs in.
   repeated string running = 11;
+  // Workspace roots the server failed in.
   repeated string failed = 12;
+  // Workspace roots the server skipped because they are not trusted.
   repeated string skipped = 13;
   // Human-readable retry delay after failure; empty if disabled until restart.
   string retry = 14;
@@ -72,26 +113,35 @@ message Server {
   repeated string declined = 16;
 }
 
+// How the language servers of a profile stand.
 message StatusResponse {
   // True if LSP diagnostics checking is enabled.
   bool checking = 1;
+  // True if a missing server is installed the first time a file needs it.
   bool install_when_needed = 2;
+  // How much diagnostic information an edit waits for: document or full.
   string wait_mode = 3;
-  // Timeout durations in seconds.
+  // How long an edit waits for diagnostics, in seconds.
   double wait_timeout = 4;
+  // How long an edit waits for a server that is still starting, in seconds.
   double warmup_timeout = 5;
+  // Delay before a failed server is tried again, in seconds; 0 when it is not tried again until restart.
   double broken_retry_seconds = 6;
   // User-defined servers followed by built-in servers.
   repeated Server servers = 7;
   // Deduplicated workspace roots skipped because they are untrusted.
   repeated string skipped = 8;
+  // Folder patterns where no server runs.
   repeated string exclude_roots = 9;
   // True if exclude_roots is misconfigured as a non-list, causing all roots to be skipped.
   bool exclude_roots_invalid = 10;
+  // Folders trusted to run their own toolchains.
   repeated string trusted_workspaces = 11;
+  // Language server processes that run or start.
   repeated Client clients = 12;
-  // Failed server-root pairs awaiting retry backoff and pairs skipped for untrusted workspaces.
+  // Failed server-root pairs awaiting retry backoff.
   repeated Pair broken = 13;
+  // Server-root pairs skipped for untrusted workspaces.
   repeated Pair untrusted_skipped = 14;
   // Disabled server IDs.
   repeated string disabled = 15;
@@ -99,7 +149,9 @@ message StatusResponse {
   repeated string warnings = 16;
 }
 
+// Installs language servers.
 message InstallRequest {
+  // Profile name; defaults to the active profile when empty.
   string profile = 1;
   // Target server ID.
   string server = 2;
@@ -109,6 +161,7 @@ message InstallRequest {
 
 // Server installed or verified during installation.
 message Installed {
+  // Language server ID.
   string server = 1;
   // Resolved binary path.
   string path = 2;
@@ -122,8 +175,9 @@ message Need {
   repeated string servers = 1;
   // Actionable remediation message listing the blocked servers and missing prerequisite.
   string text = 2;
-  // Alternative setting key and value that bypasses the prerequisite; empty if unavailable.
+  // Setting key that bypasses the prerequisite; empty if none does.
   string setting = 3;
+  // Value of that setting that bypasses the prerequisite.
   string value = 4;
   // True if the blocked server requires manual installation.
   bool by_hand = 5;
@@ -131,7 +185,9 @@ message Need {
 
 // Summary of installed servers and remaining missing prerequisites.
 message Outcome {
+  // Servers installed or already there.
   repeated Installed installed = 1;
+  // What still blocks the servers that were not installed.
   repeated Need needs = 2;
   // Summary message of installed or existing servers; empty if none succeeded.
   string done = 3;
@@ -139,67 +195,104 @@ message Outcome {
 
 // Streaming installation event.
 message InstallEvent {
+  // What the event carries.
   oneof kind {
     // Raw stdout output chunk.
     string out = 1;
     // Single stderr line.
     string err = 2;
-    // Process exit code.
+    // Process exit code, sent last: 0 when every server was installed, 1 when something still blocks one, 2 for an unknown server.
     int32 exit_code = 3;
     // Final installation outcome emitted before completion.
     Outcome outcome = 4;
   }
 }
 
+// Asks for the program a language server runs.
 message WhichRequest {
+  // Profile name; defaults to the active profile when empty.
   string profile = 1;
+  // Language server ID.
   string server = 2;
 }
 
+// The program a language server runs.
 message WhichResponse {
   // Binary path; empty if not installed.
   string path = 1;
 }
 
+// Stops the running language servers of a profile.
 message StopRequest {
+  // Profile name; defaults to the active profile when empty.
   string profile = 1;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 2;
 }
 
+// How many language servers were stopped.
 message StopResponse {
   // Number of running servers stopped.
   int32 stopped = 1;
 }
 
+// Adds a language server of the user's own.
 message AddRequest {
+  // Profile name; defaults to the active profile when empty.
   string profile = 1;
+  // ID of the new server.
   string name = 2;
   // Shell command string (for example, "gopls serve").
   string command = 3;
   // Comma- or space-separated file extensions (for example, ".go, .mod").
   string types = 4;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 5;
 }
 
+// The server was added.
 message AddResponse {}
 
+// Turns a language server on or off.
 message TurnRequest {
+  // Profile name; defaults to the active profile when empty.
   string profile = 1;
+  // Language server ID.
   string server = 2;
+  // True to turn the server on, false to turn it off.
   bool on = 3;
 }
 
+// The server was turned on or off.
 message TurnResponse {}
 
+// Removes a language server the user added.
 message RemoveRequest {
+  // Profile name; defaults to the active profile when empty.
   string profile = 1;
+  // Language server ID.
   string server = 2;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 3;
 }
 
+// The server was removed.
 message RemoveResponse {}
 
+// Trusts the workspace folders the language servers skipped.
 message TrustRequest {
+  // Profile name; defaults to the active profile when empty.
   string profile = 1;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 2;
 }
 
+// The folders now trusted.
 message TrustResponse {
+  // Folders added to the trusted workspaces.
   repeated string folders = 1;
 }

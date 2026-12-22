@@ -21,7 +21,7 @@ func (c checks) Checks(*config.Config) []security.Check {
 	return []security.Check{{Name: "language.overlay", Title: "Catalog folder permissions", Run: c.overlay}}
 }
 
-// overlay checks whether catalog directories are writable by other users, which could tamper with UI and approval text.
+// overlay checks whether catalog directories are writable by other users, who could change icebath's messages and approval prompts.
 func (c checks) overlay(ctx context.Context, cfg *config.Config) ([]security.Finding, error) {
 	said := lang.Of(ctx)
 	var found []security.Finding
@@ -35,7 +35,7 @@ func (c checks) overlay(ctx context.Context, cfg *config.Config) ([]security.Fin
 		}
 		found = append(found, security.Finding{Key: dir, Severity: security.High,
 			Title: said.T("Catalog folder %s is writable by others", dir),
-			About: said.T("%s can modify catalogs there, changing UI text and approval prompts (for example, swapping Allow and Deny).",
+			About: said.T("%s can modify catalogs there, changing icebath's messages and approval prompts (for example, swapping Allow and Deny).",
 				reach.Subject()),
 			Fix:     said.T("Restrict folder permissions to your user account, or let icebath repair it."),
 			Repairs: said.T("Makes the folder readable and writable only by you."),

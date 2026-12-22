@@ -16,7 +16,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Verbs executes /update subcommands and formats plain-text responses.
+// Verbs executes the verbs of /update and formats plain-text responses.
 type Verbs struct {
 	config  *config.Config
 	updater *update.Updater
@@ -26,9 +26,9 @@ type Verbs struct {
 type From struct {
 	// Profile is the target profile name.
 	Profile string
-	// By is "slash", "chat", or "screen".
+	// By is "slash", "chat", or "client" for a caller of UpdateService.Command.
 	By string
-	// Limited restricts the caller to read-only subcommands.
+	// Limited restricts the caller to the verbs that only read.
 	Limited bool
 	// Session is the session the command ran in, which leads to the chat it came from, if any.
 	Session string
@@ -49,7 +49,7 @@ const usage = "[check|plan|channel [<name>]|channels|history|show <id>|settle|fl
 // guide lists the /update arguments and their effects.
 const guide = "**/update**: install the latest build from your update channel.\n" +
 	"\n" +
-	"  `/update`                 Update now. Asks before downgrading or closing windows (--yes confirms)\n" +
+	"  `/update`                 Update now. Asks before downgrading or stopping processes (--yes confirms)\n" +
 	"  `check`                   Check for updates\n" +
 	"  `plan`                    Preview the update\n" +
 	"  `channel [<name>]`        Show or change the channel: stable, main or a custom name\n" +
@@ -63,7 +63,7 @@ const guide = "**/update**: install the latest build from your update channel.\n
 	"\n" +
 	"Options: --channel <name> or --branch <name> applies to this update only. Use --backup for a full backup first or --no-backup to skip it. --no-restart leaves servers running. --force stops the processes the update closes or restarts at once instead of waiting for their work to finish. Source checkouts also support --switch-branch and --keep-stash."
 
-// Run parses and executes a /update command line. A chat app splits long replies into multiple messages.
+// Run parses and executes the words of a /update command. A chat app splits long replies into multiple messages.
 func (v *Verbs) Run(ctx context.Context, from From, line string) (string, error) {
 	words, err := strs.Chat(line)
 	if err != nil {
@@ -91,6 +91,12 @@ func (v *Verbs) Run(ctx context.Context, from From, line string) (string, error)
 	given, err := slash.Parse("update", verb, usage, takes, line, words)
 	if err != nil {
 		return "", err
+	}
+	// A change to the installation stops or starts servers, held as UpdateService holds it.
+	if verb == "" || verb == "settle" || verb == "restart" || verb == "channel" && len(given.Words) > 0 {
+		if err := server.Demand(ctx, server.CanLower, strings.TrimSpace("/update "+verb)); err != nil {
+			return "", err
+		}
 	}
 	switch verb {
 	case "":
@@ -152,7 +158,7 @@ func (v *Verbs) Run(ctx context.Context, from From, line string) (string, error)
 	case "id":
 		return install.ID(), nil
 	}
-	return "", slash.Wrong("update", usage, strs.Typed(verb)+" is not a valid /update subcommand.")
+	return "", slash.Wrong("update", usage, strs.Typed(verb)+" is not a verb of /update.")
 }
 
 // chosen formats the source of the active channel selection.

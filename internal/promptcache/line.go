@@ -69,22 +69,6 @@ func UsageLine(until time.Time, state State, now time.Time) string {
 	return ""
 }
 
-// TimeLeft formats remaining cache lifetime in hours and minutes, or "<1m" under one minute.
-func TimeLeft(until, now time.Time) string {
-	remaining := int64(until.Sub(now) / time.Second)
-	if remaining < 60 {
-		return "<1m"
-	}
-	hours, minutes := remaining/3600, remaining/60%60
-	switch {
-	case hours > 0 && minutes > 0:
-		return fmt.Sprintf("%dh %dm", hours, minutes)
-	case hours > 0:
-		return fmt.Sprintf("%dh", hours)
-	}
-	return fmt.Sprintf("%dm", minutes)
-}
-
 // Duration formats a non-negative duration as seconds, minutes and seconds, or hours and minutes.
 func Duration(d time.Duration) string {
 	seconds := max(0, int64(d/time.Second))

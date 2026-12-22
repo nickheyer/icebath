@@ -122,6 +122,10 @@ type Trajectories struct {
 	wake chan struct{}
 	// Tracks active compression goroutines for clean shutdown.
 	group sync.WaitGroup
+	// listeners hear the profile whose compression jobs changed (Listen), listened numbers them, and listening guards both.
+	listening sync.Mutex
+	listeners map[int]func(profile string)
+	listened  int
 }
 
 func New(cfg *config.Config, ax *auxiliary.Auxiliary, providers *provider.Registry, transports *transport.Registry,

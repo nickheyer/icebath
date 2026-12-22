@@ -166,28 +166,6 @@ func redactResult(profile string, value any, always, flagged [][]string, depth i
 	return value
 }
 
-// Opaque replaces base64 payloads at declared result paths using the keep callback.
-func Opaque(method string, result any, keep func(data string) any) any {
-	return opaque(result, alwaysBinary()[method], flaggedBinary()[method], keep, 0)
-}
-
-func opaque(value any, always, flagged [][]string, keep func(string) any, depth int) any {
-	object, ok := value.(map[string]any)
-	if !ok || depth >= redact.WalkDepth || len(always) == 0 && len(flagged) == 0 {
-		return value
-	}
-	encoded := object["base64Encoded"] == true
-	out := make(map[string]any, len(object))
-	for key, item := range object {
-		if s, ok := item.(string); ok && (leaf(always, key) || leaf(flagged, key) && encoded) {
-			out[key] = keep(s)
-			continue
-		}
-		out[key] = opaque(item, descend(always, key), descend(flagged, key), keep, depth+1)
-	}
-	return out
-}
-
 // thumbnail returns a data URL thumbnail for the first image in a method result's declared binary paths, or "".
 func thumbnail(method string, result any) string {
 	for _, declared := range []struct {

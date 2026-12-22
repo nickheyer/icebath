@@ -11,11 +11,14 @@ import (
 	"strings"
 	"testing"
 
+	"google.golang.org/protobuf/proto"
+
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/hooks"
 	cuconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/computeruse/config"
 	"github.com/nickheyer/icebath/v2/internal/terminal"
 	toolsconfig "github.com/nickheyer/icebath/v2/internal/tools/config"
+	computerusev1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/computeruse/v1"
 )
 
 // TestTheDriverIsSaidAsWritten verifies that env var references in driver_command resolve for execution while staying unexpanded in display output.
@@ -320,40 +323,77 @@ func TestManifestReasonHoldsTheContract(t *testing.T) {
 	}
 }
 
-// TestDoctorReportSaysVerdictsAndChecks verifies that the health report summary says the overall verdict in its tone, prints each check
-// in its status tone, and adds the tccutil reset hint to a failed macOS permission check.
-func TestDoctorReportSaysVerdictsAndChecks(t *testing.T) {
-	type line struct {
-		text string
-		tone Tone
-	}
+// TestDoctorReportIsTyped verifies that a health report's verdict and checks become their typed forms: each known status in its value,
+// an unknown status kept in its reported word, the tccutil reset steps added to a failed macOS permission check, and the measurements a
+// check took written as text.
+func TestDoctorReportIsTyped(t *testing.T) {
 	r := map[string]any{"platform": "linux", "driver_version": "0.21.0", "overall": "degraded", "checks": []any{
 		map[string]any{"name": "socket", "status": "pass", "message": "listening"},
-		map[string]any{"name": "tcc_accessibility", "status": "fail", "message": "not granted"},
+		map[string]any{"name": "tcc_accessibility", "status": "fail", "message": "not granted", "data": map[string]any{"accessibility": false}},
 		map[string]any{"name": "wayland", "status": "skip", "message": "not on Wayland"},
-		map[string]any{"name": "probe", "status": "odd", "message": "unclear"},
+		map[string]any{"name": "probe", "status": "odd", "message": "unclear", "data": map[string]any{"display_count": 2.0, "note": nil}},
 	}}
 	staleGrantGuard(r)
-	var said []line
-	sayReport(func(text string, tone Tone) { said = append(said, line{text, tone}) }, r, map[string]any{}, nil)
-	want := []line{
-		{"cua-driver 0.21.0 on Linux is partially working.", Warn},
-		{"  socket: listening", Good},
-		{"  tcc_accessibility: not granted", Bad},
-		{"    " + strings.TrimSpace(staleGrantHint("accessibility")), Dim},
-		{"  Skipped wayland: not on Wayland", Dim},
-		{"  probe: unclear", Plain},
+	var got []*computerusev1.Check
+	for _, c := range checksOf(r) {
+		got = append(got, checkOf(c))
 	}
-	if !slices.Equal(said, want) {
-		t.Errorf("sayReport said %+v, want %+v", said, want)
+	want := []*computerusev1.Check{
+		{Name: "socket", Status: computerusev1.CheckStatus_CHECK_STATUS_PASS, Reported: "pass", Detail: "listening"},
+		{Name: "tcc_accessibility", Status: computerusev1.CheckStatus_CHECK_STATUS_FAIL, Reported: "fail", Detail: "not granted",
+			Fix: staleGrantHint("accessibility"), Data: map[string]string{"accessibility": "false"}},
+		{Name: "wayland", Status: computerusev1.CheckStatus_CHECK_STATUS_SKIP, Reported: "skip", Detail: "not on Wayland"},
+		{Name: "probe", Status: computerusev1.CheckStatus_CHECK_STATUS_UNSPECIFIED, Reported: "odd", Detail: "unclear",
+			Data: map[string]string{"display_count": "2"}},
 	}
-	for text, want := range map[string]string{"cua-driver 0.21.4 (build 7)": "0.21.4", "v2.1-beta": "2.1-beta", "Dev Build": "dev build", "": ""} {
-		if got := tokenOf(text); got != want {
-			t.Errorf("tokenOf(%q) = %q, want %q", text, got, want)
+	if len(got) != len(want) {
+		t.Fatalf("checks = %v, want %v", got, want)
+	}
+	for i := range want {
+		if !proto.Equal(got[i], want[i]) {
+			t.Errorf("check %d = %v, want %v", i, got[i], want[i])
+		}
+	}
+	for overall, verdict := range map[string]computerusev1.Verdict{"ok": computerusev1.Verdict_VERDICT_OK,
+		"degraded": computerusev1.Verdict_VERDICT_DEGRADED, "failed": computerusev1.Verdict_VERDICT_FAILED,
+		"unheard": computerusev1.Verdict_VERDICT_UNSPECIFIED} {
+		if got := verdictOf(overall); got != verdict {
+			t.Errorf("verdictOf(%q) = %v, want %v", overall, got, verdict)
+		}
+	}
+	for text, token := range map[string]string{"cua-driver 0.21.4 (build 7)": "0.21.4", "v2.1-beta": "2.1-beta", "Dev Build": "dev build", "": ""} {
+		if got := tokenOf(text); got != token {
+			t.Errorf("tokenOf(%q) = %q, want %q", text, got, token)
 		}
 	}
 	if m := versionRe().FindStringSubmatch("cua-driver 0.21.4-rc.1 (abc)"); m == nil || m[1] != "0.21.4-rc.1" {
 		t.Errorf("version match = %q, want 0.21.4-rc.1", m)
+	}
+	if got := versionOf("cua-driver 0.21.4 (build 7)\n"); got != "0.21.4" {
+		t.Errorf("versionOf = %q, want 0.21.4", got)
+	}
+}
+
+// TestPermissionsAreReadFromTheDriver verifies that the driver's permission status becomes typed states, a missing value staying unknown
+// and its source kept as text, and that a missing permission gets /computer grant and the tccutil reset steps as its fixes.
+func TestPermissionsAreReadFromTheDriver(t *testing.T) {
+	p := &computerusev1.DriverPermissions{}
+	readGrants(p, map[string]any{"accessibility": true, "screen_recording": false,
+		"source": map[string]any{"bundle_id": "com.trycua.driver", "trusted": true}})
+	if p.GetAccessibility() != stateGranted || p.GetScreenRecording() != stateDenied || p.GetCapture() != stateUnknown {
+		t.Errorf("states = %v, %v, %v, want granted, denied, unknown", p.GetAccessibility(), p.GetScreenRecording(), p.GetCapture())
+	}
+	if source := p.GetSource(); source["bundle_id"] != "com.trycua.driver" || source["trusted"] != "true" {
+		t.Errorf("source = %v, want the bundle ID and trusted as text", source)
+	}
+	fixes := []string{"Ask macOS for the missing permissions with /computer grant.", staleGrantHint("screen_recording")}
+	if !slices.Equal(p.GetFixes(), fixes) {
+		t.Errorf("fixes = %q, want %q", p.GetFixes(), fixes)
+	}
+	readGrants(p, map[string]any{"accessibility": true, "screen_recording": true, "screen_recording_capturable": false})
+	fixes = []string{"Restart CuaDriver, or grant Screen Recording again in System Settings."}
+	if !slices.Equal(p.GetFixes(), fixes) || len(p.GetSource()) != 0 {
+		t.Errorf("fixes = %q and source = %v, want the restart step and no source", p.GetFixes(), p.GetSource())
 	}
 }
 

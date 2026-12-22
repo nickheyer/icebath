@@ -5,6 +5,7 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/rooms/server"
+	coreserver "github.com/nickheyer/icebath/v2/internal/server"
 	"github.com/nickheyer/icebath/v2/internal/slash"
 )
 
@@ -18,13 +19,16 @@ func registerSlash(registry *slash.Registry, verbs *server.Verbs) {
 
 func (c commands) Commands(*config.Config) []slash.Command {
 	return []slash.Command{
-		{Name: "rooms", UiAction: slash.OpenView("rooms"), Usage: "[help|list|show|log|new|send|stop|continue|retry|discard|approve|deny|rename|disband|peers|share|unshare|" +
-			"replica|promote|work ...]",
-			Help: "Rooms where several profiles answer you together", Run: c.rooms},
+		{Name: "rooms", UiAction: slash.OpenView("rooms"), Usage: server.Usage, Help: "Rooms where several profiles answer you together",
+			// Answering a room member's approval prompt is held as RoomsService.Approve holds it. The verb layer holds the same answer
+			// sent through RoomsService.Command.
+			Who: []slash.Who{{Verbs: []string{"approve", "deny"}, Grant: coreserver.CanApprove,
+				Because: "answers a room member's approval prompt"}},
+			Run: c.rooms},
 	}
 }
 
-// Executes /rooms subcommands for the active session profile; restricted chat-app callers can run read-only commands.
+// rooms runs a /rooms verb for the session's profile. A chat sender the chat app keeps to some commands runs only the verbs that read.
 func (c commands) rooms(ctx context.Context, call *slash.Call) (string, error) {
 	said, _, err := c.verbs.Run(ctx, server.From{Profile: call.Config.Profile(), Session: call.SessionID, Limited: call.Commands != nil,
 		Chat: true}, call.Argument)

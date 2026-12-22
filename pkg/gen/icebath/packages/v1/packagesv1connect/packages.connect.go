@@ -57,129 +57,148 @@ const (
 var (
 	packageServiceListSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_packages_v1_packages_proto.Services().ByName("PackageService").Methods().ByName("List"),
-			Procedure:  PackageServiceListProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_packages_v1_packages_proto.Services().ByName("PackageService").Methods().ByName("List"),
+			Procedure:        PackageServiceListProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	packageServiceInstallSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeServer,
-			Schema:     v1.File_icebath_packages_v1_packages_proto.Services().ByName("PackageService").Methods().ByName("Install"),
-			Procedure:  PackageServiceInstallProcedure,
+			StreamType:       connect.StreamTypeServer,
+			Schema:           v1.File_icebath_packages_v1_packages_proto.Services().ByName("PackageService").Methods().ByName("Install"),
+			Procedure:        PackageServiceInstallProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	packageServiceRemoveSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeServer,
-			Schema:     v1.File_icebath_packages_v1_packages_proto.Services().ByName("PackageService").Methods().ByName("Remove"),
-			Procedure:  PackageServiceRemoveProcedure,
+			StreamType:       connect.StreamTypeServer,
+			Schema:           v1.File_icebath_packages_v1_packages_proto.Services().ByName("PackageService").Methods().ByName("Remove"),
+			Procedure:        PackageServiceRemoveProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	packageServiceCheckSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeServer,
-			Schema:     v1.File_icebath_packages_v1_packages_proto.Services().ByName("PackageService").Methods().ByName("Check"),
-			Procedure:  PackageServiceCheckProcedure,
+			StreamType:       connect.StreamTypeServer,
+			Schema:           v1.File_icebath_packages_v1_packages_proto.Services().ByName("PackageService").Methods().ByName("Check"),
+			Procedure:        PackageServiceCheckProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	packageServiceUpdatesSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_packages_v1_packages_proto.Services().ByName("PackageService").Methods().ByName("Updates"),
-			Procedure:  PackageServiceUpdatesProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_packages_v1_packages_proto.Services().ByName("PackageService").Methods().ByName("Updates"),
+			Procedure:        PackageServiceUpdatesProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	packageServiceUpdateSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeServer,
-			Schema:     v1.File_icebath_packages_v1_packages_proto.Services().ByName("PackageService").Methods().ByName("Update"),
-			Procedure:  PackageServiceUpdateProcedure,
+			StreamType:       connect.StreamTypeServer,
+			Schema:           v1.File_icebath_packages_v1_packages_proto.Services().ByName("PackageService").Methods().ByName("Update"),
+			Procedure:        PackageServiceUpdateProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	packageServicePinSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeServer,
-			Schema:     v1.File_icebath_packages_v1_packages_proto.Services().ByName("PackageService").Methods().ByName("Pin"),
-			Procedure:  PackageServicePinProcedure,
+			StreamType:       connect.StreamTypeServer,
+			Schema:           v1.File_icebath_packages_v1_packages_proto.Services().ByName("PackageService").Methods().ByName("Pin"),
+			Procedure:        PackageServicePinProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	packageServiceCleanSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeServer,
-			Schema:     v1.File_icebath_packages_v1_packages_proto.Services().ByName("PackageService").Methods().ByName("Clean"),
-			Procedure:  PackageServiceCleanProcedure,
+			StreamType:       connect.StreamTypeServer,
+			Schema:           v1.File_icebath_packages_v1_packages_proto.Services().ByName("PackageService").Methods().ByName("Clean"),
+			Procedure:        PackageServiceCleanProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	packageServiceEnvSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_packages_v1_packages_proto.Services().ByName("PackageService").Methods().ByName("Env"),
-			Procedure:  PackageServiceEnvProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_packages_v1_packages_proto.Services().ByName("PackageService").Methods().ByName("Env"),
+			Procedure:        PackageServiceEnvProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	packageServiceHistorySpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_packages_v1_packages_proto.Services().ByName("PackageService").Methods().ByName("History"),
-			Procedure:  PackageServiceHistoryProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_packages_v1_packages_proto.Services().ByName("PackageService").Methods().ByName("History"),
+			Procedure:        PackageServiceHistoryProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	packageServiceLogSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_packages_v1_packages_proto.Services().ByName("PackageService").Methods().ByName("Log"),
-			Procedure:  PackageServiceLogProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_packages_v1_packages_proto.Services().ByName("PackageService").Methods().ByName("Log"),
+			Procedure:        PackageServiceLogProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	packageServiceVerifySpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_packages_v1_packages_proto.Services().ByName("PackageService").Methods().ByName("Verify"),
-			Procedure:  PackageServiceVerifyProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_packages_v1_packages_proto.Services().ByName("PackageService").Methods().ByName("Verify"),
+			Procedure:        PackageServiceVerifyProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	packageServiceEnvironmentSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeServer,
-			Schema:     v1.File_icebath_packages_v1_packages_proto.Services().ByName("PackageService").Methods().ByName("Environment"),
-			Procedure:  PackageServiceEnvironmentProcedure,
+			StreamType:       connect.StreamTypeServer,
+			Schema:           v1.File_icebath_packages_v1_packages_proto.Services().ByName("PackageService").Methods().ByName("Environment"),
+			Procedure:        PackageServiceEnvironmentProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	packageServiceResolveSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_packages_v1_packages_proto.Services().ByName("PackageService").Methods().ByName("Resolve"),
-			Procedure:  PackageServiceResolveProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_packages_v1_packages_proto.Services().ByName("PackageService").Methods().ByName("Resolve"),
+			Procedure:        PackageServiceResolveProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 )
 
 // PackageServiceClient is a client for the icebath.packages.v1.PackageService service.
 type PackageServiceClient interface {
-	// Lists all programs and Python package sets with machine status, profile selection, and owning feature.
+	// Lists every program, Python package set and file a feature keeps, ordered by feature and title, with its state on this computer,
+	// the profile's choices, the settings section that configures it and what a person can do to it now.
 	List(context.Context, *v1.ListRequest) (*v1.ListResponse, error)
-	// Installs specified programs and Python package sets for the profile, or defaults and required programs if none are specified.
+	// Installs the named programs and Python package sets for the profile, or the required programs and the defaults the profile did
+	// not remove when none are named.
 	Install(context.Context, *v1.InstallRequest) (PackageServiceInstallClientStream, error)
-	// Removes programs and Python package sets from the profile, deleting machine files only when no other profile uses them.
+	// Removes programs and Python package sets from the profile, deleting their files only when no other profile uses them.
 	Remove(context.Context, *v1.RemoveRequest) (PackageServiceRemoveClientStream, error)
-	// Verifies specified programs and Python sets (or all installed items and feature environments if empty), reinstalling broken items.
+	// Checks the named programs and Python sets, or every installed one and the features' Python environments when none are named, and
+	// reinstalls what is broken.
 	Check(context.Context, *v1.CheckRequest) (PackageServiceCheckClientStream, error)
-	// Checks for available updates without modifying the machine.
+	// Asks upstream which programs have newer versions, changing nothing.
 	Updates(context.Context, *v1.UpdatesRequest) (*v1.UpdatesResponse, error)
-	// Updates specified programs and Python sets to the latest compatible versions, or all outdated items and feature packages if empty.
+	// Updates the named programs and Python sets to the newest compatible versions, or every outdated item and the features' packages
+	// when none are named.
 	Update(context.Context, *v1.UpdateRequest) (PackageServiceUpdateClientStream, error)
-	// Pins a program to a specific version and installs it, or resets a program or Python set to the build-pinned version.
+	// Pins a program to a version and installs it when it is installed, or resets a program or Python set to the build's pin.
 	Pin(context.Context, *v1.PinRequest) (PackageServicePinClientStream, error)
-	// Removes unused downloads and stale Python environments.
+	// Deletes unused downloads and stale Python environments.
 	Clean(context.Context, *v1.CleanRequest) (PackageServiceCleanClientStream, error)
-	// Returns environment variables exported by the installed programs.
+	// Returns the environment variables the installed programs need to run outside icebath.
 	Env(context.Context, *v1.EnvRequest) (*v1.EnvResponse, error)
-	// Lists past package management runs for the profile, newest first.
+	// Lists the profile's past runs, newest first.
 	History(context.Context, *v1.HistoryRequest) (*v1.HistoryResponse, error)
-	// Returns the full log output for a failed step in a profile run.
+	// Returns the whole log of a failed step of one of the profile's runs.
 	Log(context.Context, *v1.LogRequest) (*v1.LogResponse, error)
-	// Verifies installed programs against the lockfile and their recorded digests without changing them, and checks the shared uv cache.
+	// Verifies installed programs against the lockfile and their recorded digests without changing them, and checks the shared uv cache,
+	// deleting its corrupt entries when repair is set.
 	Verify(context.Context, *v1.VerifyRequest) (*v1.VerifyResponse, error)
 	// Prepares or reuses a named isolated Python environment for the profile and returns its interpreter in the final event.
 	Environment(context.Context, *v1.EnvironmentRequest) (PackageServiceEnvironmentClientStream, error)
@@ -336,29 +355,34 @@ func (s PackageServiceEnvironmentClientStream) Close() error {
 
 // PackageServiceHandler is an implementation of the icebath.packages.v1.PackageService service.
 type PackageServiceHandler interface {
-	// Lists all programs and Python package sets with machine status, profile selection, and owning feature.
+	// Lists every program, Python package set and file a feature keeps, ordered by feature and title, with its state on this computer,
+	// the profile's choices, the settings section that configures it and what a person can do to it now.
 	List(context.Context, *v1.ListRequest) (*v1.ListResponse, error)
-	// Installs specified programs and Python package sets for the profile, or defaults and required programs if none are specified.
+	// Installs the named programs and Python package sets for the profile, or the required programs and the defaults the profile did
+	// not remove when none are named.
 	Install(context.Context, *v1.InstallRequest, PackageServiceInstallServerStream) error
-	// Removes programs and Python package sets from the profile, deleting machine files only when no other profile uses them.
+	// Removes programs and Python package sets from the profile, deleting their files only when no other profile uses them.
 	Remove(context.Context, *v1.RemoveRequest, PackageServiceRemoveServerStream) error
-	// Verifies specified programs and Python sets (or all installed items and feature environments if empty), reinstalling broken items.
+	// Checks the named programs and Python sets, or every installed one and the features' Python environments when none are named, and
+	// reinstalls what is broken.
 	Check(context.Context, *v1.CheckRequest, PackageServiceCheckServerStream) error
-	// Checks for available updates without modifying the machine.
+	// Asks upstream which programs have newer versions, changing nothing.
 	Updates(context.Context, *v1.UpdatesRequest) (*v1.UpdatesResponse, error)
-	// Updates specified programs and Python sets to the latest compatible versions, or all outdated items and feature packages if empty.
+	// Updates the named programs and Python sets to the newest compatible versions, or every outdated item and the features' packages
+	// when none are named.
 	Update(context.Context, *v1.UpdateRequest, PackageServiceUpdateServerStream) error
-	// Pins a program to a specific version and installs it, or resets a program or Python set to the build-pinned version.
+	// Pins a program to a version and installs it when it is installed, or resets a program or Python set to the build's pin.
 	Pin(context.Context, *v1.PinRequest, PackageServicePinServerStream) error
-	// Removes unused downloads and stale Python environments.
+	// Deletes unused downloads and stale Python environments.
 	Clean(context.Context, *v1.CleanRequest, PackageServiceCleanServerStream) error
-	// Returns environment variables exported by the installed programs.
+	// Returns the environment variables the installed programs need to run outside icebath.
 	Env(context.Context, *v1.EnvRequest) (*v1.EnvResponse, error)
-	// Lists past package management runs for the profile, newest first.
+	// Lists the profile's past runs, newest first.
 	History(context.Context, *v1.HistoryRequest) (*v1.HistoryResponse, error)
-	// Returns the full log output for a failed step in a profile run.
+	// Returns the whole log of a failed step of one of the profile's runs.
 	Log(context.Context, *v1.LogRequest) (*v1.LogResponse, error)
-	// Verifies installed programs against the lockfile and their recorded digests without changing them, and checks the shared uv cache.
+	// Verifies installed programs against the lockfile and their recorded digests without changing them, and checks the shared uv cache,
+	// deleting its corrupt entries when repair is set.
 	Verify(context.Context, *v1.VerifyRequest) (*v1.VerifyResponse, error)
 	// Prepares or reuses a named isolated Python environment for the profile and returns its interpreter in the final event.
 	Environment(context.Context, *v1.EnvironmentRequest, PackageServiceEnvironmentServerStream) error

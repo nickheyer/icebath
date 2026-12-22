@@ -49,7 +49,10 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 			row.Rows = append(row.Rows, status.Row{Label: "Last run", Value: s.Last.At.Local().Format(time.DateTime) + ", deleted " +
 				strs.Count(s.Last.Deleted, "path") + ", freed " + cleanup.Size(s.Last.Freed)})
 		}
-		if !s.Next.IsZero() {
+		switch {
+		case s.DueNow:
+			row.Rows = append(row.Rows, status.Row{Label: "Next run", Value: "Due now"})
+		case !s.Next.IsZero():
 			row.Rows = append(row.Rows, status.Row{Label: "Next run", Value: s.Next.Local().Format(time.DateTime)})
 		}
 		row.Rows = append(row.Rows, status.Row{Label: "Record", Value: fsx.Tilde(cleanup.Path(cfg))})

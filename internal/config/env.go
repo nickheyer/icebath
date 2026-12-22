@@ -39,8 +39,8 @@ var envName = lazyRegexp(`^[A-Za-z_][A-Za-z0-9_]*$`)
 const (
 	HomeVariable    = "ICEBATH_HOME"
 	ProfileVariable = "ICEBATH_PROFILE"
-	// WindowVariable records the remote profile associated with the caller's window.
-	WindowVariable = "ICEBATH_WINDOW_PROFILE"
+	// ServerProfileVariable names the profile a client program uses on a remote server, carried to the programs it starts.
+	ServerProfileVariable = "ICEBATH_SERVER_PROFILE"
 	// EnvironVariable identifies the profile that started this process so served profiles do not inherit its secrets.
 	EnvironVariable = "ICEBATH_ENVIRON_PROFILE"
 )
@@ -75,20 +75,26 @@ var unwritable = sync.OnceValue(func() map[string]bool {
 		"GIT_SSH_COMMAND": true, "GIT_EXEC_PATH": true, "GIT_SHELL": true, "GIT_SSH": true, "GIT_ASKPASS": true, "SSH_ASKPASS": true,
 		"SUDO_ASKPASS": true, "GIT_EDITOR": true, "GIT_SEQUENCE_EDITOR": true, "GIT_PAGER": true, "GIT_EXTERNAL_DIFF": true, "GIT_PROXY_COMMAND": true,
 		"GIT_TEMPLATE_DIR": true, "GIT_DIR": true, "BASH_ENV": true, "ENV": true, "ZDOTDIR": true, "PROMPT_COMMAND": true, "VIMINIT": true,
-		"EXINIT": true, HomeVariable: true, ProfileVariable: true, WindowVariable: true, "ICEBATH_CONFIG": true, "ICEBATH_ENV": true,
+		"EXINIT": true, HomeVariable: true, ProfileVariable: true, ServerProfileVariable: true, "ICEBATH_CONFIG": true, "ICEBATH_ENV": true,
 		"ICEBATH_CONFIG_PATH": true, "ICEBATH_ENV_PATH": true, "ICEBATH_OPTIONAL_MCPS": true, "ICEBATH_YOLO_MODE": true, "ICEBATH_ACCEPT_HOOKS": true,
 		"ICEBATH_REDACT_SECRETS": true, "ICEBATH_INTERACTIVE": true, "ICEBATH_EXEC_ASK": true, "ICEBATH_GATEWAY_SESSION": true,
 		"ICEBATH_CRON_SESSION": true, "ICEBATH_SINGLE_QUERY_SESSION": true, "ICEBATH_SESSION_KEY": true, "ICEBATH_SESSION_PLATFORM": true,
 		"ICEBATH_RUNTIME_DIR": true, "ICEBATH_LAZY_INSTALLS": true, EnvironVariable: true, ManagedDirEnv: true, ManagedSystemEnv: true,
-		BackendEnv: true, remote.URLEnv: true, remote.InstanceEnv: true,
+		BackendEnv: true, remote.URLEnv: true, remote.InstanceEnv: true, ServerTokenVariable: true,
 	}
 })
+
+// ServerTokenVariable gives an icebath server its password in place of the saved one. It is a launch variable (LaunchOnly): the settings
+// read it only where Deployment reads, a keys file never holds it, a secret store never supplies it, and Environ leaves it out of every
+// child environment. While it is set, the setting that names it is locked (ByLaunch).
+const ServerTokenVariable = "ICEBATH_SERVER_TOKEN"
 
 // launchOnly reports whether the upper-case name is a variable restricted to process launch or deployment, never read from .env or
 // secret stores.
 func launchOnly(upper string) bool {
 	switch upper {
-	case HomeVariable, ProfileVariable, EnvironVariable, ManagedDirEnv, ManagedSystemEnv, BackendEnv, remote.URLEnv, remote.InstanceEnv:
+	case HomeVariable, ProfileVariable, EnvironVariable, ManagedDirEnv, ManagedSystemEnv, BackendEnv, remote.URLEnv, remote.InstanceEnv,
+		ServerTokenVariable:
 		return true
 	}
 	return false
@@ -194,10 +200,11 @@ func (c *Config) lookupEnv(name string) (string, bool) {
 			return os.LookupEnv(name)
 		case ManagedDirEnv, ManagedSystemEnv:
 			return os.LookupEnv(name)
-		case BackendEnv, remote.URLEnv, remote.InstanceEnv:
-			value := c.Deployment(fold(name))
-			return value, value != ""
 		}
+		// Every other launch variable (the settings backend, the remote settings, the server password) is a deployment variable: it never
+		// comes from a profile's keys file, a layer or a secret store.
+		value := c.Deployment(fold(name))
+		return value, value != ""
 	}
 	if value, ok := c.loadedAdminEnv()[name]; ok {
 		return value, true
@@ -229,7 +236,7 @@ func (c *Config) Shared(name string) bool {
 		return true
 	}
 	switch folded {
-	case "SSL_CERT_FILE", "SSL_CERT_DIR", WindowVariable:
+	case "SSL_CERT_FILE", "SSL_CERT_DIR", ServerProfileVariable:
 		return true
 	}
 	switch strings.ToUpper(name) {
@@ -276,12 +283,47 @@ func (c *Config) foreignEnviron() bool {
 	return filepath.Clean(home) == filepath.Clean(c.Dir())
 }
 
-// LookupProcess returns the process environment value for name, hiding non-shared variables from foreign profile launches.
+// LookupProcess returns the process environment value for name, the variables Take moved out included, hiding non-shared variables from
+// foreign profile launches.
 func (c *Config) LookupProcess(name string) (string, bool) {
 	if c.foreignEnviron() && !c.Shared(name) {
 		return "", false
 	}
+	if value, ok := c.launched(name); ok {
+		return value, true
+	}
 	return os.LookupEnv(name)
+}
+
+// Take moves the named variables out of this process's environment, which every process it starts would otherwise inherit, and keeps
+// their values for these settings and every Config made from them: Deployment, SharedEnv, LookupProcess and Computer read the values
+// the variables had, while Environ and ProcessEnv leave them out. Only a program that owns its process calls it, before it starts any
+// process. An embedded server leaves its program's environment alone.
+func (c *Config) Take(names ...string) {
+	c.envMu.Lock()
+	defer c.envMu.Unlock()
+	kept := map[string]string{}
+	if held := c.launchEnv.Load(); held != nil {
+		maps.Copy(kept, *held)
+	}
+	for _, name := range names {
+		if value, ok := os.LookupEnv(name); ok {
+			kept[fold(name)] = value
+			os.Unsetenv(name)
+		}
+	}
+	c.launchEnv.Store(&kept)
+}
+
+// launched returns the value Take moved out of this process's environment for name. It takes no lock, because loadLayers reads the
+// process environment while it holds envMu.
+func (c *core) launched(name string) (string, bool) {
+	held := c.launchEnv.Load()
+	if held == nil {
+		return "", false
+	}
+	value, ok := (*held)[fold(name)]
+	return value, ok
 }
 
 // ProcessEnv returns the process environment visible to this profile, filtering out non-shared variables from foreign profile launches.
@@ -312,9 +354,12 @@ func (c *Config) EnvOf(profile, name string) string {
 	return c.Computer(name)
 }
 
-// Computer returns the host-level value for name from managed .env or the process environment.
+// Computer returns the host-level value for name from managed .env or the process environment, the variables Take moved out included.
 func (c *Config) Computer(name string) string {
 	if value, ok := c.loadedAdminEnv()[name]; ok {
+		return value
+	}
+	if value, ok := c.launched(name); ok {
 		return value
 	}
 	return os.Getenv(name)
@@ -606,7 +651,12 @@ func (c *Config) envWritable(name, path string) error {
 		return fmt.Errorf("%q is not a valid variable name. Use letters, digits, and underscores, without starting with a digit.", name)
 	}
 	folded := fold(name)
-	if LaunchOnly(name) || c.launches(folded, fold) || controlled(folded) {
+	if LaunchOnly(name) {
+		// A keys file never sets a launch variable, so a value written there would do nothing.
+		return fmt.Errorf("icebath reads %s only where it starts, from its environment or its deployment files, never from a keys file, "+
+			"so it was not saved. Set it where icebath starts.", strings.ToUpper(name))
+	}
+	if c.launches(folded, fold) || controlled(folded) {
 		return fmt.Errorf("icebath refuses to save %s because it controls program startup, file locations, or security policy. Edit %s "+
 			"manually to set it anyway.", name, filepath.Clean(path))
 	}

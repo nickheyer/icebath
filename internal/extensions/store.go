@@ -6,12 +6,15 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/rs/zerolog/log"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	extensionsconfig "github.com/nickheyer/icebath/v2/internal/extensions/config"
@@ -69,35 +72,61 @@ type Extension struct {
 	trial *trial
 }
 
-// Tone indicates display severity for extension status labels.
-type Tone int
-
-const (
-	Fine Tone = iota
-	Idle
-	Heed
-	Broken
-)
-
-// Extension status label and severity tone for UI and CLI views.
-func Stands(e *extensionsv1.Extension, safe bool) (string, Tone) {
+// Standing is how the installed extension e stands, by the first that applies: broken, off, safe mode (safe), failed, needs values,
+// outdated, running, on.
+func Standing(e *extensionsv1.Extension, safe bool) extensionsv1.Standing {
 	switch {
 	case e.GetProblem() != "":
-		return "Broken", Broken
+		return extensionsv1.Standing_STANDING_BROKEN
 	case !e.GetOn():
-		return "Off", Idle
+		return extensionsv1.Standing_STANDING_OFF
 	case safe:
-		return "Safe mode", Idle
+		return extensionsv1.Standing_STANDING_SAFE_MODE
 	case e.GetFailed() != "":
-		return "Failed", Broken
+		return extensionsv1.Standing_STANDING_FAILED
 	case len(e.GetMissing()) > 0:
-		return "Needs values", Heed
+		return extensionsv1.Standing_STANDING_NEEDS_VALUES
 	case e.GetUpdate() != nil:
-		return "Outdated", Heed
+		return extensionsv1.Standing_STANDING_OUTDATED
 	case e.GetRunning():
-		return "Running", Fine
+		return extensionsv1.Standing_STANDING_RUNNING
 	}
-	return "On", Fine
+	return extensionsv1.Standing_STANDING_ON
+}
+
+// Label is the words for standing, such as "Needs values".
+func Label(standing extensionsv1.Standing) string {
+	switch standing {
+	case extensionsv1.Standing_STANDING_BROKEN:
+		return "Broken"
+	case extensionsv1.Standing_STANDING_OFF:
+		return "Off"
+	case extensionsv1.Standing_STANDING_SAFE_MODE:
+		return "Safe mode"
+	case extensionsv1.Standing_STANDING_FAILED:
+		return "Failed"
+	case extensionsv1.Standing_STANDING_NEEDS_VALUES:
+		return "Needs values"
+	case extensionsv1.Standing_STANDING_OUTDATED:
+		return "Outdated"
+	case extensionsv1.Standing_STANDING_RUNNING:
+		return "Running"
+	}
+	return "On"
+}
+
+// SeverityOf is how serious standing is: on and running are fine, off and safe mode idle, needs values and outdated want attention,
+// and failed and broken are broken.
+func SeverityOf(standing extensionsv1.Standing) extensionsv1.Severity {
+	switch standing {
+	case extensionsv1.Standing_STANDING_BROKEN, extensionsv1.Standing_STANDING_FAILED:
+		return extensionsv1.Severity_SEVERITY_BROKEN
+	case extensionsv1.Standing_STANDING_OFF, extensionsv1.Standing_STANDING_SAFE_MODE:
+		return extensionsv1.Severity_SEVERITY_IDLE
+	case extensionsv1.Standing_STANDING_NEEDS_VALUES, extensionsv1.Standing_STANDING_OUTDATED:
+		return extensionsv1.Severity_SEVERITY_HEED
+	}
+	return extensionsv1.Severity_SEVERITY_FINE
 }
 
 // Title returns the extension's display title, falling back to its name.
@@ -235,22 +264,69 @@ func (h *Extensions) Turn(cfg *config.Config, name string, on bool) error {
 			return errors.New(gone.told(e.Title()) + " Remove it with /extensions remove " + e.Name + ", or reinstall it from a source you trust.")
 		}
 	}
+	h.toggling.Lock()
+	defer h.toggling.Unlock()
 	if err := cfg.Set(extensionsconfig.Of(name, extensionsconfig.Enabled), on); err != nil {
 		return err
 	}
 	err := h.turned(cfg, name, on)
-	// Announce active capabilities when enabled, or withdraw pending notes when disabled.
+	h.told(cfg, name, on)
+	return err
+}
+
+// told announces the capabilities of extension name when it was turned on, or withdraws its pending notes when it was turned off.
+func (h *Extensions) told(cfg *config.Config, name string, on bool) {
 	if e, ok := h.Extension(cfg, name); ok && on {
 		h.announce(cfg, e)
 	} else {
 		h.withdraw(cfg.Profile(), name)
 	}
-	return err
 }
 
-// turned invalidates the folder cache, stops the guest if disabled, and notifies listeners.
+// reconcile acts on each installed extension of cfg's profile that an edit of the settings file turned on or off since Turn, Install,
+// Remove or the last reconcile saw it: it stops, announces or withdraws it as Turn does, and watchers hear of it. The first reconcile of
+// a profile takes the enabled state it finds as the starting point.
+func (h *Extensions) reconcile(cfg *config.Config) {
+	h.toggling.Lock()
+	defer h.toggling.Unlock()
+	profile := cfg.Profile()
+	installed := h.Installed(cfg)
+	now := make(map[string]bool, len(installed))
+	for _, e := range installed {
+		now[e.Name] = e.On
+	}
+	h.mu.Lock()
+	known, seen := h.enabled[profile]
+	h.enabled[profile] = now
+	h.mu.Unlock()
+	if !seen {
+		return
+	}
+	moved := false
+	for _, e := range installed {
+		if was, ok := known[e.Name]; ok && was != e.On {
+			moved = true
+			if err := h.turned(cfg, e.Name, e.On); err != nil {
+				log.Warn().Err(err).Str("extension", e.Name).Str("profile", profile).
+					Msg("Failed to stop an extension turned off in the settings file")
+			}
+			h.told(cfg, e.Name, e.On)
+		}
+	}
+	// An extension folder that appeared or went without Install or Remove changes the list too.
+	if !moved && !maps.EqualFunc(known, now, func(bool, bool) bool { return true }) {
+		h.changed(profile)
+	}
+}
+
+// turned invalidates the folder cache, records the enabled state, stops the guest if disabled, and notifies listeners.
 func (h *Extensions) turned(cfg *config.Config, name string, on bool) error {
 	h.folders.forget(filepath.Join(Folder(cfg), name))
+	h.mu.Lock()
+	if known := h.enabled[cfg.Profile()]; known != nil {
+		known[name] = on
+	}
+	h.mu.Unlock()
 	var err error
 	if !on {
 		err = h.stopOne(cfg.Profile(), name)
@@ -365,7 +441,7 @@ func folderStamp(dir string) (string, bool) {
 		b.WriteString(name + " " + cmp.Or(version, "-") + "\n")
 		return version != ""
 	}
-	for _, name := range []string{".", recordFile, "skills", "styles"} {
+	for _, name := range []string{".", recordFile, "skills"} {
 		mark(name)
 	}
 	if mark(ManifestFile) {

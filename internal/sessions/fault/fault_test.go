@@ -82,7 +82,7 @@ func TestAncestry(t *testing.T) {
 			[]*Kind{ErrHeldRowRewritten, ErrConflict, ErrPersistence}, []*Kind{ErrTransient}},
 		{"lost turn with text", ErrTurnLeaseLost.With("This session is not running here, so nothing was saved to it."),
 			[]*Kind{ErrTurnLeaseLost, ErrConflict, ErrPersistence}, []*Kind{ErrCompressionBusy, ErrRefusal}},
-		{"unavailable with text", ErrUnavailable.With("This terminal could not record itself in the settings folder."),
+		{"unavailable with text", ErrUnavailable.With("This server could not record itself in the settings folder."),
 			[]*Kind{ErrUnavailable, ErrPersistence}, []*Kind{ErrTransient, ErrPermanent, ErrRefusal}},
 	}
 	for _, c := range cases {
@@ -400,7 +400,7 @@ func TestServiceErrors(t *testing.T) {
 		{ErrStaleEpoch.With("The epoch is gone."), connect.CodeAborted},
 		{ErrHeldRowRewritten.With("The session changed while it was being summarized."), connect.CodeAborted},
 		{ErrTurnLeaseLost.With("This session is not running here, so nothing was saved to it."), connect.CodeAborted},
-		{ErrUnavailable.With("This terminal could not record itself in the settings folder."), connect.CodeUnavailable},
+		{ErrUnavailable.With("This server could not record itself in the settings folder."), connect.CodeUnavailable},
 	}
 	for _, c := range cases {
 		refused, ok := errors.AsType[*connect.Error](c.err)

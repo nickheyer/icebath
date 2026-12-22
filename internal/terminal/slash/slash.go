@@ -79,7 +79,7 @@ func (c commands) use(ctx context.Context, call *slash.Call, cfg *config.Config,
 		return "", errors.New("Hosted profiles run commands in their managed sandbox and cannot switch environments.")
 	}
 	if !surface.IsLocal(call.Platform) {
-		return "", errors.New("Only an icebath client or the command line can switch where commands run.")
+		return "", errors.New("Only one of icebath's own clients can switch where commands run, not a chat app.")
 	}
 	if why := tools.GuardOf(ctx); why != "" {
 		return "", errors.New("Cannot switch command environments here. " + strs.Full(why))

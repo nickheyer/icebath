@@ -5,7 +5,6 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"fmt"
-	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -223,13 +222,12 @@ func Transport(env Env) *http.Transport {
 	if shared, ok := transports.Load(key); ok {
 		return shared.(*http.Transport)
 	}
-	transport := http.DefaultTransport.(*http.Transport).Clone()
-	// Use Dialing so IPv4 preference applies dynamically to all connections.
-	transport.DialContext = Dialing(&net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second})
+	// A transport of its own, never the program's http.DefaultTransport, dialing through Dialing so the IPv4 preference applies to every
+	// connection.
+	transport := fresh()
 	find := settings.ProxyFunc()
 	transport.Proxy = func(req *http.Request) (*url.URL, error) { return find(req.URL) }
 	transport.TLSClientConfig = &tls.Config{RootCAs: key.roots, MinVersion: tls.VersionTLS12}
-	transport.HTTP2 = Lively()
 	shared, _ := transports.LoadOrStore(key, transport)
 	return shared.(*http.Transport)
 }

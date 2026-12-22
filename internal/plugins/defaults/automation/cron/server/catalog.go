@@ -37,7 +37,7 @@ var catalog = []runner.Blueprint{
 		Schedule:    "{minute} {hour} * * {dow}",
 		Prompt: "Follow the weekly-review-planning skill steps. Review the past week and look ahead one to two weeks " +
 			"across my calendar, tasks, notes, and email. Highlight commitments I made, stalled projects, and items waiting on others, then " +
-			"plan next week within my available time. Only suggest and draft changes; do not modify anything without my approval. Keep the seven sections " +
+			"plan next week within my available time. Only suggest and draft changes, and do not modify anything without my approval. Keep the seven sections " +
 			"defined by the skill.",
 		Slots: []runner.Slot{
 			timeSlot("18:00"),

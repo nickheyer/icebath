@@ -134,7 +134,7 @@ func (s *subagents) unavailable(cfg *config.Config, at site, needs []string) str
 	for _, guest := range s.host.Known(cfg.Profile()) {
 		if guest.Extension().Name == at.extension {
 			if held := guest.Held(); held != nil {
-				return "extension " + at.from + " crashed too often and will not restart until started manually in /extensions"
+				return "extension " + at.from + " crashed too often and will not restart until restarted with /extensions restart " + at.extension
 			}
 		}
 	}

@@ -8,7 +8,7 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 	toolsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/tools/v1"
 	"github.com/nickheyer/icebath/v2/pkg/lang"
-	"github.com/nickheyer/icebath/v2/pkg/term"
+	"github.com/nickheyer/icebath/v2/pkg/safetext"
 )
 
 type labelShelf struct {
@@ -128,7 +128,7 @@ func TestLabelledCoversOriginsIconsAndViews(t *testing.T) {
 	patch := got.GetToolCalls()[0].GetLabels()[0]
 	if patch.GetOrigin() != sessionsv1.ToolOrigin_TOOL_ORIGIN_BUILTIN ||
 		patch.GetApp() != "Patch file" || patch.GetText() != "Patch file" ||
-		patch.GetIcon() != toolsv1.ToolIcon_TOOL_ICON_EDIT || patch.GetEmoji() != "✏️" || patch.GetBadge() != "edit" ||
+		patch.GetIcon() != toolsv1.ToolIcon_TOOL_ICON_EDIT || patch.GetBadge() != "edit" ||
 		patch.GetViewKind() != toolsv1.ToolViewKind_TOOL_VIEW_KIND_DIFF || patch.GetViewHint() != "patch_view" ||
 		patch.GetGroup() != "Files" || patch.GetPreview() != "safe.go" || patch.GetCarriesTasks() || patch.GetLatestOnly() {
 		t.Errorf("patch label = %+v", patch)
@@ -149,7 +149,7 @@ func TestLabelledCoversOriginsIconsAndViews(t *testing.T) {
 		gh.GetApp() != "Github" || gh.GetAction() != "Create Pull Request Review Comment" ||
 		gh.GetText() != "Github · Create Pull Request Review Comment" ||
 		strings.Contains(gh.GetText(), "1a2b3c4d") ||
-		gh.GetIcon() != toolsv1.ToolIcon_TOOL_ICON_SERVER || gh.GetEmoji() != "🔌" || gh.GetBadge() != "server" ||
+		gh.GetIcon() != toolsv1.ToolIcon_TOOL_ICON_SERVER || gh.GetBadge() != "server" ||
 		gh.GetViewKind() != toolsv1.ToolViewKind_TOOL_VIEW_KIND_CONTENT_BLOCKS || gh.GetViewHint() != "mcp" ||
 		gh.GetGroup() != "github" || gh.GetPreview() != "icebath" {
 		t.Errorf("github MCP label = %+v", gh)
@@ -164,22 +164,22 @@ func TestLabelledCoversOriginsIconsAndViews(t *testing.T) {
 		t.Errorf("tracker MCP label = %+v", tracker)
 	}
 
-	// Extension tool reports TOOL_ORIGIN_EXTENSION, kind "extension", and default gear/tool fallbacks.
+	// Extension tool reports TOOL_ORIGIN_EXTENSION, kind "extension", and the "tool" badge fallback.
 	ext := got.GetToolCalls()[4].GetLabels()[0]
 	if ext.GetOrigin() != sessionsv1.ToolOrigin_TOOL_ORIGIN_EXTENSION ||
 		ext.GetApp() != "Deploy release" || ext.GetText() != "Deploy release" ||
-		ext.GetIcon() != toolsv1.ToolIcon_TOOL_ICON_UNSPECIFIED || ext.GetEmoji() != "⚙️" || ext.GetBadge() != "tool" ||
+		ext.GetIcon() != toolsv1.ToolIcon_TOOL_ICON_UNSPECIFIED || ext.GetBadge() != "tool" ||
 		ext.GetViewKind() != toolsv1.ToolViewKind_TOOL_VIEW_KIND_CONTENT_BLOCKS || ext.GetViewHint() != "extension" ||
 		ext.GetGroup() != "Deployer" || ext.GetPreview() != "staging" {
 		t.Errorf("extension label = %+v", ext)
 	}
 
-	// tool_search matches tools.IconSign(tools.IconSearch) without emoji drift.
+	// tool_search is labelled as a search.
 	search := got.GetToolCalls()[5].GetLabels()[0]
 	if search.GetOrigin() != sessionsv1.ToolOrigin_TOOL_ORIGIN_BUILTIN ||
 		search.GetApp() != "Searching tools" || search.GetAction() != "github issues" ||
-		search.GetIcon() != toolsv1.ToolIcon_TOOL_ICON_SEARCH || search.GetEmoji() != tools.IconSign(tools.IconSearch) ||
-		search.GetEmoji() != "🔍" || search.GetBadge() != "search" ||
+		search.GetIcon() != toolsv1.ToolIcon_TOOL_ICON_SEARCH ||
+		search.GetBadge() != "search" ||
 		search.GetViewKind() != toolsv1.ToolViewKind_TOOL_VIEW_KIND_SEARCH_RESULTS || search.GetGroup() != "Tool search" {
 		t.Errorf("tool_search label = %+v", search)
 	}
@@ -188,7 +188,7 @@ func TestLabelledCoversOriginsIconsAndViews(t *testing.T) {
 	describe := got.GetToolCalls()[6].GetLabels()[0]
 	if describe.GetOrigin() != sessionsv1.ToolOrigin_TOOL_ORIGIN_BUILTIN ||
 		describe.GetApp() != "Reading tool details" || describe.GetAction() != "2 tools" ||
-		describe.GetIcon() != toolsv1.ToolIcon_TOOL_ICON_READ || describe.GetEmoji() != "📖" || describe.GetBadge() != "read" ||
+		describe.GetIcon() != toolsv1.ToolIcon_TOOL_ICON_READ || describe.GetBadge() != "read" ||
 		describe.GetViewKind() != toolsv1.ToolViewKind_TOOL_VIEW_KIND_FILE_READ {
 		t.Errorf("tool_describe label = %+v", describe)
 	}
@@ -197,7 +197,7 @@ func TestLabelledCoversOriginsIconsAndViews(t *testing.T) {
 	unknown := got.GetToolCalls()[7].GetLabels()[0]
 	if unknown.GetOrigin() != sessionsv1.ToolOrigin_TOOL_ORIGIN_UNSPECIFIED ||
 		unknown.GetText() != "Codex Command" || unknown.GetIcon() != toolsv1.ToolIcon_TOOL_ICON_UNSPECIFIED ||
-		unknown.GetEmoji() != "⚙️" || unknown.GetBadge() != "tool" ||
+		unknown.GetBadge() != "tool" ||
 		unknown.GetViewKind() != toolsv1.ToolViewKind_TOOL_VIEW_KIND_UNSPECIFIED {
 		t.Errorf("unknown label = %+v", unknown)
 	}
@@ -253,18 +253,18 @@ func TestLabelledBatchedCallsLocalizationAndSanitization(t *testing.T) {
 		"group":   dirty.GetGroup(),
 		"preview": dirty.GetPreview(),
 	} {
-		if strings.ContainsAny(value, "\x1b\x07\u202e") || term.StripTags(value) != value || strings.Contains(value, "pwn") {
+		if strings.ContainsAny(value, "\x1b\x07\u202e") || safetext.StripTags(value) != value || strings.Contains(value, "pwn") {
 			t.Errorf("dirty MCP label %s was not sanitized: %q", field, value)
 		}
 	}
 	if dirty.GetApp() != "Dirty" || dirty.GetAction() != "Send" || dirty.GetText() != "Dirty · Send" {
 		t.Errorf("dirty MCP label = %+v", dirty)
 	}
-	if batch[2].GetApp() != "Custom Tool" || batch[2].GetEmoji() != "⚙️" || batch[2].GetBadge() != "tool" {
+	if batch[2].GetApp() != "Custom Tool" || batch[2].GetBadge() != "tool" {
 		t.Errorf("unknown batch call label = %+v", batch[2])
 	}
 	unnamed := got.GetToolCalls()[2].GetLabels()[0]
-	if unnamed.GetEmoji() != "⚙️" || unnamed.GetBadge() != "tool" {
+	if unnamed.GetBadge() != "tool" {
 		t.Errorf("unnamed call label = %+v", unnamed)
 	}
 	search := got.GetToolCalls()[1].GetLabels()[0]

@@ -68,7 +68,28 @@ func readMaxConcurrentStreams(t *testing.T, addr string) uint32 {
 	}
 }
 
-func TestTheServerTakesMoreStreamsThanAWindowOpens(t *testing.T) {
+// backgrounded runs srv.Serve(ctx) on a goroutine of its own and returns the channel its result arrives on. When the test ends, cancel
+// runs and the test waits up to waited for Serve to return, so the control channel Serve opened is closed and removed before the test
+// ends, however it ends.
+func backgrounded(ctx context.Context, t *testing.T, srv *Server, cancel context.CancelFunc) <-chan error {
+	t.Helper()
+	served, returned := make(chan error, 1), make(chan struct{})
+	go func() {
+		defer close(returned)
+		served <- srv.Serve(ctx)
+	}()
+	t.Cleanup(func() {
+		cancel()
+		select {
+		case <-returned:
+		case <-time.After(waited):
+			t.Errorf("Serve did not return within %s once its context ended", waited)
+		}
+	})
+	return served
+}
+
+func TestTheServerTakesMoreStreamsThanAClientOpens(t *testing.T) {
 	t.Run("Host", func(t *testing.T) {
 		srv, _ := serving(t)
 		host, err := srv.Host(t.Context())
@@ -87,10 +108,7 @@ func TestTheServerTakesMoreStreamsThanAWindowOpens(t *testing.T) {
 			t.Fatal(err)
 		}
 		ctx, cancel := context.WithCancel(t.Context())
-		served := make(chan error, 1)
-		go func() {
-			served <- srv.Serve(ctx)
-		}()
+		served := backgrounded(ctx, t, srv, cancel)
 		var addr string
 		for deadline := time.Now().Add(5 * time.Second); addr == ""; time.Sleep(10 * time.Millisecond) {
 			addr, _ = srv.Serving()
@@ -110,6 +128,65 @@ func TestTheServerTakesMoreStreamsThanAWindowOpens(t *testing.T) {
 	})
 }
 
+// TestAnEmbeddedServerHostsWhereItIsTold verifies that a server Embed marked publishes its settings folder on the address it was given,
+// says it is an embedded host that no service manager of icebath supervises, and serves where its publication listens until the
+// publication closes.
+func TestAnEmbeddedServerHostsWhereItIsTold(t *testing.T) {
+	srv, _ := serving(t)
+	free, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	listen := free.Addr().String()
+	free.Close()
+	srv.Embed(listen)
+	if !srv.Embedded() {
+		t.Fatal("Embedded() = false after Embed")
+	}
+	host, err := srv.Host(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer host.Close()
+	if host.Address() != listen {
+		t.Fatalf("Host listens at %s, want %s", host.Address(), listen)
+	}
+	if identity := srv.Identity(); !identity.Embedded || identity.Supervisor != "" || identity.Address != listen {
+		t.Fatalf("Identity() = %+v, want an embedded host at %s that names no supervisor", identity, listen)
+	}
+	if tenure := srv.Tenure(); tenure == nil || !tenure.Embedded {
+		t.Fatalf("Tenure() = %+v, want the tenure of an embedded host", tenure)
+	}
+	if at, _ := srv.Serving(); at != listen {
+		t.Fatalf("Serving() = %q while hosting, want %q", at, listen)
+	}
+	if health := srv.Health(t.Context()); health.At != listen || !health.Well() {
+		t.Fatalf("Health() = %+v while hosting, want well at %s", health, listen)
+	}
+	host.Close()
+	if at, _ := srv.Serving(); at != "" {
+		t.Fatalf("Serving() = %q after the publication closed, want no address", at)
+	}
+}
+
+// TestAWindowOfThisProcessCanConfirm verifies that a client of the program that runs the server counts as connected to confirm a
+// request while it holds a stream, as a client of another process does, so an unproven caller waits for /confirm instead of being
+// refused.
+func TestAWindowOfThisProcessCanConfirm(t *testing.T) {
+	srv, _ := serving(t)
+	if srv.Windows.present() {
+		t.Fatal("present() = true with no window")
+	}
+	leave := srv.Windows.Attend("cccccccccccccccc", true)
+	if !srv.Windows.present() {
+		t.Fatal("present() = false while a window of this process holds a stream")
+	}
+	leave()
+	if srv.Windows.present() {
+		t.Fatal("present() = true after the window of this process let its stream go")
+	}
+}
+
 func isolatedSettingsDir(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
@@ -125,10 +202,16 @@ func isolatedSettingsDir(t *testing.T) string {
 	return dir
 }
 
-// hostSubprocess runs a hosting window in a child process so the parent test process is not a
+// subprocessGrace bounds how long a test waits for a host subprocess whose standard input closed to close its publication and end,
+// before it kills the subprocess.
+const subprocessGrace = 30 * time.Second
+
+// hostSubprocess runs a hosting embedded server in a child process so the parent test process is not a
 // descendant of the host (which would classify it as an agent-spawned process).
 type hostSubprocess struct {
-	cmd      *exec.Cmd
+	cmd *exec.Cmd
+	// stdin stays open while the test runs, and closing it ends the subprocess's wait for the hand-over
+	stdin    io.WriteCloser
 	stdout   *bytes.Buffer
 	stderr   *bytes.Buffer
 	scanDone chan struct{}
@@ -144,6 +227,14 @@ func startHostSubprocess(t *testing.T, mode, dir string, expectFeatures []string
 		"ICEBATH_TEST_EXPECT_PID="+strconv.Itoa(os.Getpid()),
 		"ICEBATH_TEST_EXPECT_FEATURES="+strings.Join(expectFeatures, ","),
 	)
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The end of the test closes the subprocess's standard input, so it closes its publication, which removes its control channel, and
+	// ends. A subprocess still running subprocessGrace later is killed.
+	cmd.Cancel = stdin.Close
+	cmd.WaitDelay = subprocessGrace
 	pipe, err := cmd.StdoutPipe()
 	if err != nil {
 		t.Fatal(err)
@@ -169,13 +260,10 @@ func startHostSubprocess(t *testing.T, mode, dir string, expectFeatures []string
 			}
 		}
 	}()
-	sub := &hostSubprocess{cmd: cmd, stdout: &stdout, stderr: &stderr, scanDone: scanDone}
+	sub := &hostSubprocess{cmd: cmd, stdin: stdin, stdout: &stdout, stderr: &stderr, scanDone: scanDone}
 	t.Cleanup(func() {
 		if !sub.waited {
-			_ = sub.cmd.Process.Kill()
-			<-sub.scanDone
-			_ = sub.cmd.Wait()
-			sub.waited = true
+			sub.end()
 		}
 	})
 	select {
@@ -188,14 +276,25 @@ func startHostSubprocess(t *testing.T, mode, dir string, expectFeatures []string
 			mode, err, stdout.String(), stderr.String())
 		return nil
 	case <-time.After(15 * time.Second):
-		_ = sub.cmd.Process.Kill()
-		<-sub.scanDone
-		_ = sub.cmd.Wait()
-		sub.waited = true
+		sub.end()
 		t.Fatalf("timed out waiting for host subprocess (%s) HOST_READY\nstdout:\n%s\nstderr:\n%s",
 			mode, stdout.String(), stderr.String())
 		return nil
 	}
+}
+
+// end closes the subprocess's standard input, which has it close its publication and end, and waits for it to end. A subprocess that
+// has not ended within subprocessGrace is killed.
+func (s *hostSubprocess) end() {
+	s.stdin.Close()
+	select {
+	case <-s.scanDone:
+	case <-time.After(subprocessGrace):
+		_ = s.cmd.Process.Kill()
+		<-s.scanDone
+	}
+	_ = s.cmd.Wait()
+	s.waited = true
 }
 
 func (s *hostSubprocess) wait(t *testing.T) {
@@ -219,6 +318,13 @@ func TestYieldHelper(t *testing.T) {
 	if raw := os.Getenv("ICEBATH_TEST_EXPECT_FEATURES"); raw != "" {
 		expectFeatures = strings.Split(raw, ",")
 	}
+	// The parent test closes this process's standard input when it ends, which ends the wait for the hand-over, so the publication
+	// closes and removes its control channel before this process ends.
+	parentEnded := make(chan struct{})
+	go func() {
+		io.Copy(io.Discard, os.Stdin)
+		close(parentEnded)
+	}()
 
 	cfg := config.New(dir)
 	defer cfg.Close()
@@ -245,7 +351,7 @@ func TestYieldHelper(t *testing.T) {
 	}
 
 	// Same-process VerbYield is refused and leaves Yielded open.
-	const refusal = "Only an icebath server for this settings folder can take it over from the hosting window."
+	const refusal = "Only an icebath server of this settings folder can take it over from the program that hosts it."
 	if err := Query(t.Context(), dir, VerbYield, map[string]any{"features": []string{"sessions_only"}}, nil); err == nil || !strings.Contains(err.Error(), refusal) {
 		t.Fatalf("self VerbYield err = %v, want %q", err, refusal)
 	}
@@ -259,6 +365,8 @@ func TestYieldHelper(t *testing.T) {
 
 	select {
 	case <-host.Yielded():
+	case <-parentEnded:
+		t.Fatal("the parent test ended before a server took the folder over")
 	case <-time.After(15 * time.Second):
 		t.Fatal("timed out waiting for Yielded")
 	}
@@ -300,13 +408,13 @@ func TestYieldOverTheControlChannelCarriesTheServersFeatures(t *testing.T) {
 	sub := startHostSubprocess(t, "yield", dir, []string{"sessions_only"})
 
 	// An unregistered peer process is refused and leaves the host publishing.
-	const refusal = "Only an icebath server for this settings folder can take it over from the hosting window."
+	const refusal = "Only an icebath server of this settings folder can take it over from the program that hosts it."
 	if err := Query(t.Context(), dir, VerbYield, map[string]any{"features": []string{"sessions_only"}}, nil); err == nil || !strings.Contains(err.Error(), refusal) {
 		t.Fatalf("unregistered VerbYield err = %v, want %q", err, refusal)
 	}
 	var still Identity
-	if err := Query(t.Context(), dir, VerbIdentify, nil, &still); err != nil || !still.Window || still.State != StateReady {
-		t.Fatalf("after refused VerbYield, identify = (%+v, %v), want ready window host", still, err)
+	if err := Query(t.Context(), dir, VerbIdentify, nil, &still); err != nil || !still.Embedded || still.State != StateReady {
+		t.Fatalf("after refused VerbYield, identify = (%+v, %v), want ready embedded host", still, err)
 	}
 
 	// Registering as an icebath server of this folder lets VerbYield succeed and carry features + PID.
@@ -322,12 +430,51 @@ func TestYieldOverTheControlChannelCarriesTheServersFeatures(t *testing.T) {
 		err.Error() != badYield {
 		t.Fatalf("malformed VerbYield err = %v, want %q", err, badYield)
 	}
-	if err := Query(t.Context(), dir, VerbIdentify, nil, &still); err != nil || !still.Window || still.State != StateReady {
-		t.Fatalf("after malformed VerbYield, identify = (%+v, %v), want ready window host", still, err)
+	if err := Query(t.Context(), dir, VerbIdentify, nil, &still); err != nil || !still.Embedded || still.State != StateReady {
+		t.Fatalf("after malformed VerbYield, identify = (%+v, %v), want ready embedded host", still, err)
 	}
 
 	if err := Query(t.Context(), dir, VerbYield, map[string]any{"features": []string{"sessions_only"}}, nil); err != nil {
 		t.Fatalf("registered VerbYield failed: %v", err)
+	}
+	sub.wait(t)
+}
+
+// TestAProgramThatKeepsTheFolderAsAServerDoesTakesItOver verifies that a program running a dedicated embedded icebath server, which keeps
+// the folder as the icebath program does, may take the folder over from the program that hosts it, as the icebath program may, and that a
+// program running any other embedded server may not.
+func TestAProgramThatKeepsTheFolderAsAServerDoesTakesItOver(t *testing.T) {
+	dir := isolatedSettingsDir(t)
+	sub := startHostSubprocess(t, "yield", dir, []string{"sessions_only"})
+	shared, err := install.Present(install.Announce{Purpose: install.Embedded, Settings: dir}, nil, nil)
+	if err != nil {
+		t.Fatalf("install.Present: %v", err)
+	}
+	if got := shared.Self(); got.Dedicated || got.Keeps() {
+		t.Fatalf("an embedded process that is not dedicated registered as %+v, keeping the folder %t", got, got.Keeps())
+	}
+	const refusal = "Only an icebath server of this settings folder can take it over from the program that hosts it."
+	if err := Query(t.Context(), dir, VerbYield, map[string]any{"features": []string{"sessions_only"}}, nil); err == nil ||
+		!strings.Contains(err.Error(), refusal) {
+		t.Fatalf("VerbYield from a program whose embedded server is not dedicated = %v, want %q", err, refusal)
+	}
+	var still Identity
+	if err := Query(t.Context(), dir, VerbIdentify, nil, &still); err != nil || !still.Embedded || still.State != StateReady {
+		t.Fatalf("after the refused VerbYield, identify = (%+v, %v), want a ready embedded host", still, err)
+	}
+	if err := shared.Close(); err != nil {
+		t.Fatalf("closing the presence entry: %v", err)
+	}
+	presence, err := install.Present(install.Announce{Purpose: install.Embedded, Dedicated: true, Settings: dir}, nil, nil)
+	if err != nil {
+		t.Fatalf("install.Present: %v", err)
+	}
+	defer presence.Close()
+	if got := presence.Self(); got.Supervisor.Kind != "" || !got.Dedicated || !got.Keeps() {
+		t.Fatalf("a dedicated embedded process registered as %+v, want it dedicated, keeping the folder, with no supervisor", got)
+	}
+	if err := Query(t.Context(), dir, VerbYield, map[string]any{"features": []string{"sessions_only"}}, nil); err != nil {
+		t.Fatalf("VerbYield from a registered dedicated embedded server failed: %v", err)
 	}
 	sub.wait(t)
 }

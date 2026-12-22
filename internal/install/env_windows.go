@@ -110,7 +110,8 @@ func RemoveUserPath(entries []string) ([]string, error) {
 	return removed, nil
 }
 
-// AddUserPath prepends dir to the user's registry PATH if not already present, preserving value type and broadcasting the change.
+// AddUserPath puts dir first on the user's registry PATH unless the PATH holds it already, keeps the type of the value, tells Windows
+// of the change, and reports whether the PATH changed.
 func AddUserPath(dir string) (bool, error) {
 	key, _, err := registry.CreateKey(registry.CURRENT_USER, environmentKey, registry.QUERY_VALUE|registry.SET_VALUE)
 	if err != nil {
@@ -194,7 +195,7 @@ func RemoveApps(name string) (bool, error) {
 	return err == nil, err
 }
 
-// announce broadcasts WM_SETTINGCHANGE so new terminals pick up registry environment updates.
+// announce broadcasts WM_SETTINGCHANGE, so programs started afterwards, new shells among them, read the changed environment.
 func announce() {
 	name, err := windows.UTF16PtrFromString(environmentKey)
 	if err != nil {

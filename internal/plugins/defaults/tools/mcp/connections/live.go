@@ -15,8 +15,8 @@ type AlreadyOpen struct {
 }
 
 func (e *AlreadyOpen) Error() string {
-	return fmt.Sprintf("A connection operation is already open in this session (%s). It settles when the user finishes with the card, on "+
-		"Continue, or at its deadline. Do not start another.", e.Existing)
+	return fmt.Sprintf("A connection operation is already open in this session (%s). It settles when the user answers it in their "+
+		"client, chooses to continue, or at its deadline. Do not start another.", e.Existing)
 }
 
 // Live holds the open operation of each session, one per profile and session, and the clients watching them. The profile is part of
@@ -130,7 +130,7 @@ func (l *Live) Current(profile, session string) *Operation {
 	return op
 }
 
-// Get returns the session's registered operation with the given id, settled or not, so a card can only drive its own session's
+// Get returns the session's registered operation with the given id, settled or not, so a client can only answer its own session's
 // operation.
 func (l *Live) Get(profile, session, id string) *Operation {
 	l.mu.Lock()
@@ -159,7 +159,8 @@ func (l *Live) ByID(profile, id string) *Operation {
 }
 
 // Watch streams frames of the profile's operations, or of one session's when session is set, until ctx ends. It first replays a
-// snapshot of every matching open operation, so a client that missed a frame restores the card with the server's deadline.
+// snapshot of every matching open operation, so a client that missed a frame restores the prompt with the server's deadline, then a
+// mark with Listed set, so the client knows it has every open one.
 func (l *Live) Watch(ctx context.Context, profile, session string) <-chan *Operation {
 	w := &watcher{watching: watching{profile: profile, session: session}, pending: map[string]*Operation{}, ready: make(chan struct{}, 1)}
 	l.mu.Lock()
@@ -168,6 +169,8 @@ func (l *Live) Watch(ctx context.Context, profile, session string) <-chan *Opera
 			w.put(op.Snapshot())
 		}
 	}
+	// The mark has the empty ID, which no operation has, so it stays after the snapshots and no later frame replaces it.
+	w.put(&Operation{Listed: true})
 	l.watchers[w] = true
 	l.mu.Unlock()
 	out := make(chan *Operation)
@@ -196,7 +199,7 @@ func (l *Live) Watch(ctx context.Context, profile, session string) <-chan *Opera
 	return out
 }
 
-// Watched reports whether a client watches this one session's operations, which decides whether a card can be drawn. A client watching
+// Watched reports whether a client watches this one session's operations, which decides whether the user can be asked. A client watching
 // every session of the profile observes frames but does not answer for sessions it may not show, such as a messaging chat.
 func (l *Live) Watched(profile, session string) bool {
 	l.mu.Lock()

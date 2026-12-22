@@ -12,8 +12,8 @@ import (
 // KindLive is a full-duplex live voice model that hears and speaks in one session.
 const KindLive = "live"
 
-// livePlace is the settings location named in live voice errors.
-const livePlace = "Settings › Voice › Live voice"
+// livePlace is the slash command that shows the live voice settings, named in live voice errors.
+const livePlace = "/settings " + speechconfig.Live
 
 // LivePersona is the persona a live voice model follows. It stays short because live voice models have small context windows: the agent
 // behind it carries the real instructions, tools, and memory.
@@ -70,7 +70,7 @@ type Talker struct {
 	Open func(ctx context.Context, job *Job, offer Offer) (Answer, error)
 	// Setup defines required keys and sign-in.
 	Setup Setup
-	// Choices defines selectable settings rendered on the Voice settings page.
+	// Choices lists the settings whose values SpeechService.Values lists, such as the voice or the model.
 	Choices []Choices
 }
 

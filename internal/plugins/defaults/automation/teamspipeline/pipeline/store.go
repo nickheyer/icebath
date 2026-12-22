@@ -33,6 +33,9 @@ const (
 	Retrying     = "retry_scheduled"
 )
 
+// Statuses lists every job status in the order a job moves through them.
+var Statuses = []string{Received, Resolving, Fetching, Downloading, Transcribing, Summarizing, Delivering, Completed, Failed, Retrying}
+
 // In-flight statuses that are re-queued if interrupted by shutdown.
 var running = []string{Resolving, Fetching, Downloading, Transcribing, Summarizing, Delivering}
 

@@ -1,8 +1,11 @@
 package api
 
 import (
+	"errors"
 	"net/http"
 	"strings"
+
+	"connectrpc.com/connect/v2"
 
 	"github.com/nickheyer/icebath/v2/internal/api"
 	"github.com/nickheyer/icebath/v2/internal/config"
@@ -19,6 +22,7 @@ type routes struct {
 	security *security.Security
 }
 
+// Routes returns the HTTP routes of the security audit: the report, an audit, repairs and dismissals.
 func (r routes) Routes() []api.Route {
 	return []api.Route{
 		{Name: "security_report", Method: http.MethodGet, Path: "/api/security", Handle: r.report},
@@ -122,7 +126,10 @@ func (r routes) repair(w http.ResponseWriter, req *http.Request, cfg *config.Con
 	if !ok {
 		return nil
 	}
-	repaired, report, err := r.security.Repair(req.Context(), cfg, body.IDs)
+	repaired, report, err := securityserver.Repair(req.Context(), r.security, cfg, body.IDs, "Repairing security findings")
+	if refusedBy(w, err) {
+		return nil
+	}
 	if err != nil {
 		return err
 	}
@@ -152,10 +159,27 @@ func (r routes) dismiss(w http.ResponseWriter, req *http.Request, cfg *config.Co
 	if !ok {
 		return nil
 	}
-	report, err := r.security.Dismiss(cfg, body.IDs, api.Flag(body.Restore, false))
+	report, err := securityserver.Dismiss(req.Context(), r.security, cfg, body.IDs, api.Flag(body.Restore, false), "Dismissing security findings")
+	if refusedBy(w, err) {
+		return nil
+	}
 	if err != nil {
 		return err
 	}
 	api.Write(w, http.StatusOK, answered(report, fail))
 	return nil
+}
+
+// refusedBy writes the response for a refused repair or dismissal and reports whether err was one: 403 for a caller who may not lower a
+// protection, 400 for a finding no check reports.
+func refusedBy(w http.ResponseWriter, err error) bool {
+	if _, unknown := errors.AsType[*security.UnknownError](err); unknown {
+		refused(w, err.Error())
+		return true
+	}
+	if denied, ok := errors.AsType[*connect.Error](err); ok && denied.Code() == connect.CodePermissionDenied {
+		api.Write(w, http.StatusForbidden, map[string]any{"error": denied.Message()})
+		return true
+	}
+	return false
 }

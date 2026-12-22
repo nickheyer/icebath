@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
@@ -140,21 +141,27 @@ func (c checks) fallbacks(ctx context.Context, cfg *config.Config) ([]doctor.Fin
 	return out, nil
 }
 
-// drop removes entry from the fallback list, expanding any variable that contained it into its remaining elements.
+// drop removes entry from the fallback list. An element that reads its models from a variable stays as written, since what the
+// variable holds today is not the user's text: when entry comes from one, drop says which variable to change.
 func drop(cfg *config.Config, entry string) error {
 	kept := []any{}
+	var held []string
 	for _, item := range cfg.Items(agentconfig.Fallbacks) {
-		if !slices.Contains(item.Used, entry) {
+		switch {
+		case !slices.Contains(item.Used, entry):
 			kept = append(kept, item.Raw)
-			continue
-		}
-		for _, used := range item.Used {
-			if used != entry {
-				kept = append(kept, used)
-			}
+		case config.Referencing(item.Written):
+			kept, held = append(kept, item.Raw), append(held, strings.TrimSpace(item.Written))
 		}
 	}
-	return cfg.Set(agentconfig.Fallbacks, kept)
+	if err := cfg.Set(agentconfig.Fallbacks, kept); err != nil {
+		return err
+	}
+	if len(held) > 0 {
+		return fmt.Errorf("%s comes from %s in %s, which stays as written. Change that variable in the keys file, or take it out of %s "+
+			"in /settings.", entry, strs.And(held), agentconfig.Fallbacks, agentconfig.Fallbacks)
+	}
+	return nil
 }
 
 // chainAnswers sends one short request to each valid fallback model concurrently and checks that the model it names answered.

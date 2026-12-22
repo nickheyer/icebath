@@ -11,7 +11,6 @@ import (
 	hub "github.com/nickheyer/icebath/v2/internal/plugins/defaults/skills/skills/skills"
 	skillsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/skills/v1"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/skills/v1/skillsv1connect"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 func line(l hub.Line) *skillsv1.Line {
@@ -68,7 +67,7 @@ func (s *service) Browse(ctx context.Context, request *skillsv1.BrowseRequest, s
 	if size == 0 {
 		size = 20
 	}
-	page, err := s.hub.Browse(ctx, scope, max(1, int(request.GetPage())), size, cmp.Or(request.GetSource(), "all"), request.GetScreen(), done)
+	page, err := s.hub.Browse(ctx, scope, max(1, int(request.GetPage())), size, cmp.Or(request.GetSource(), "all"), request.GetSample(), done)
 	if err != nil {
 		return err
 	}
@@ -219,16 +218,20 @@ func (s *service) Audit(ctx context.Context, request *skillsv1.AuditRequest, str
 	return stream.Send(&skillsv1.AuditResponse{Done: true, Ok: ok})
 }
 
+// Uninstall removes a hub-installed skill once per request ID.
 func (s *service) Uninstall(ctx context.Context, request *skillsv1.UninstallRequest) (*skillsv1.UninstallResponse, error) {
 	scope, err := s.scope(ctx, request.GetScope())
 	if err != nil {
 		return nil, err
 	}
-	ok, message, err := s.hub.Uninstall(ctx, scope, request.GetName())
-	if err != nil {
-		return nil, err
-	}
-	return &skillsv1.UninstallResponse{Ok: ok, Message: message}, nil
+	id := request.GetRequestId()
+	return s.uninstalls.Once(ctx, scoped(scope.Config.Profile(), request.GetName()), id, func() (*skillsv1.UninstallResponse, error) {
+		ok, message, err := s.hub.Uninstall(detached(ctx, id), scope, request.GetName())
+		if err != nil {
+			return nil, err
+		}
+		return &skillsv1.UninstallResponse{Ok: ok, Message: message}, nil
+	})
 }
 
 func (s *service) Publish(ctx context.Context, request *skillsv1.PublishRequest, stream skillsv1connect.SkillsServicePublishServerStream) error {
@@ -318,33 +321,4 @@ func (s *service) Tap(ctx context.Context, request *skillsv1.TapRequest) (*skill
 		return nil, err
 	}
 	return &skillsv1.TapResponse{Changed: changed}, nil
-}
-
-func (s *service) Trust(ctx context.Context, request *skillsv1.TrustRequest) (*skillsv1.TrustResponse, error) {
-	scope, err := s.scope(ctx, request.GetScope())
-	if err != nil {
-		return nil, err
-	}
-	response := &skillsv1.TrustResponse{}
-	result, ok := s.hub.Trust(scope, request.GetPath(), !request.GetUntrust(), func(l hub.Line) { response.Lines = append(response.Lines, line(l)) })
-	response.Ok = ok
-	switch {
-	case !ok:
-		for _, l := range response.GetLines() {
-			response.Said = strings.TrimSpace(response.Said + " " + l.GetText())
-		}
-	case request.GetUntrust() && result.Changed:
-		response.Said = "Untrusted " + result.Root + ". Project skills in this folder will not load."
-	case request.GetUntrust():
-		response.Said = result.Root + " was not trusted, so nothing changed."
-	case !result.Changed:
-		response.Said = result.Root + " is already trusted."
-	case result.Skills == 0:
-		response.Said = "Trusted " + result.Root + ". It has no project skills yet."
-	case result.Skills == 1:
-		response.Said = "Trusted " + result.Root + ". Its project skill will load in sessions for this directory."
-	default:
-		response.Said = "Trusted " + result.Root + ". Its " + strs.Count(result.Skills, "project skill") + " will load in sessions for this directory."
-	}
-	return response, nil
 }

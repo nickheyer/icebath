@@ -34,7 +34,7 @@ func failed(err error) error {
 	return connect.NewError(connect.CodeCanceled, "The preview was canceled before it finished.")
 }
 
-// PullRequest previews a GitHub pull request for a link card, read with the profile's GitHub credentials.
+// PullRequest previews a GitHub pull request, read with the profile's GitHub credentials.
 func (s *service) PullRequest(ctx context.Context, request *referencesv1.PullRequestRequest) (*referencesv1.PullRequestResponse, error) {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {
@@ -58,7 +58,7 @@ func (s *service) PullRequest(ctx context.Context, request *referencesv1.PullReq
 		Stale: pr.Stale}, nil
 }
 
-// Issue previews a Linear issue for a link card, read with the profile's LINEAR_API_KEY.
+// Issue previews a Linear issue, read with the profile's LINEAR_API_KEY.
 func (s *service) Issue(ctx context.Context, request *referencesv1.IssueRequest) (*referencesv1.IssueResponse, error) {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {
@@ -77,11 +77,11 @@ func (s *service) Issue(ctx context.Context, request *referencesv1.IssueRequest)
 		return nil, failed(err)
 	}
 	out := &referencesv1.IssueResponse{Workspace: issue.Workspace, Identifier: issue.Identifier, Title: issue.Title,
-		StateName: issue.StateName, StateType: issue.StateType, StateColor: issue.StateColor, Priority: int32(issue.Priority),
+		StateName: issue.StateName, StateType: issue.StateType, Priority: int32(issue.Priority),
 		PriorityLabel: issue.PriorityLabel, Assignee: issue.Assignee, TeamKey: issue.TeamKey, TeamName: issue.TeamName,
 		ProjectName: issue.ProjectName, Excerpt: issue.Excerpt, Url: issue.URL, UpdatedAt: issue.UpdatedAt, Stale: issue.Stale}
 	for _, label := range issue.Labels {
-		out.Labels = append(out.Labels, &referencesv1.IssueLabel{Name: label.Name, Color: label.Color})
+		out.Labels = append(out.Labels, &referencesv1.IssueLabel{Name: label.Name})
 	}
 	return out, nil
 }

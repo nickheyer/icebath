@@ -193,13 +193,13 @@ func gave(source, symbol string, keyed bool, answer Answer) error {
 
 // wrongKey returns a BadKey error instructing the user to update the API key in settings.
 func wrongKey(source string) error {
-	return BadKey{source + " rejected the configured API key. Update it in /settings under Widgets."}
+	return BadKey{source + " rejected the configured API key. Change it with /settings widgets."}
 }
 
 // spent returns a rate-limit Refused error for a keyed source.
 func spent(source string) error {
-	return Refused{source + " rate limit exceeded for the configured API key. Increase Ticker refresh in /settings under Widgets if " +
-		"this persists."}
+	return Refused{source + " rate limit exceeded for the configured API key. If this persists, raise the ticker refresh with " +
+		"/settings widgets."}
 }
 
 // unreadable wraps a JSON decode error with the source name.

@@ -58,100 +58,114 @@ const (
 var (
 	updateServiceStatusSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_update_v1_update_proto.Services().ByName("UpdateService").Methods().ByName("Status"),
-			Procedure:  UpdateServiceStatusProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_update_v1_update_proto.Services().ByName("UpdateService").Methods().ByName("Status"),
+			Procedure:        UpdateServiceStatusProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	updateServiceCheckSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_update_v1_update_proto.Services().ByName("UpdateService").Methods().ByName("Check"),
-			Procedure:  UpdateServiceCheckProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_update_v1_update_proto.Services().ByName("UpdateService").Methods().ByName("Check"),
+			Procedure:        UpdateServiceCheckProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	updateServicePlanSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_update_v1_update_proto.Services().ByName("UpdateService").Methods().ByName("Plan"),
-			Procedure:  UpdateServicePlanProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_update_v1_update_proto.Services().ByName("UpdateService").Methods().ByName("Plan"),
+			Procedure:        UpdateServicePlanProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	updateServiceApplySpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeServer,
-			Schema:     v1.File_icebath_update_v1_update_proto.Services().ByName("UpdateService").Methods().ByName("Apply"),
-			Procedure:  UpdateServiceApplyProcedure,
+			StreamType:       connect.StreamTypeServer,
+			Schema:           v1.File_icebath_update_v1_update_proto.Services().ByName("UpdateService").Methods().ByName("Apply"),
+			Procedure:        UpdateServiceApplyProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	updateServiceChannelSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_update_v1_update_proto.Services().ByName("UpdateService").Methods().ByName("Channel"),
-			Procedure:  UpdateServiceChannelProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_update_v1_update_proto.Services().ByName("UpdateService").Methods().ByName("Channel"),
+			Procedure:        UpdateServiceChannelProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	updateServiceChannelsSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_update_v1_update_proto.Services().ByName("UpdateService").Methods().ByName("Channels"),
-			Procedure:  UpdateServiceChannelsProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_update_v1_update_proto.Services().ByName("UpdateService").Methods().ByName("Channels"),
+			Procedure:        UpdateServiceChannelsProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	updateServiceHistorySpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_update_v1_update_proto.Services().ByName("UpdateService").Methods().ByName("History"),
-			Procedure:  UpdateServiceHistoryProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_update_v1_update_proto.Services().ByName("UpdateService").Methods().ByName("History"),
+			Procedure:        UpdateServiceHistoryProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	updateServiceReceiptSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_update_v1_update_proto.Services().ByName("UpdateService").Methods().ByName("Receipt"),
-			Procedure:  UpdateServiceReceiptProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_update_v1_update_proto.Services().ByName("UpdateService").Methods().ByName("Receipt"),
+			Procedure:        UpdateServiceReceiptProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	updateServiceWatchSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeServer,
-			Schema:     v1.File_icebath_update_v1_update_proto.Services().ByName("UpdateService").Methods().ByName("Watch"),
-			Procedure:  UpdateServiceWatchProcedure,
+			StreamType:       connect.StreamTypeServer,
+			Schema:           v1.File_icebath_update_v1_update_proto.Services().ByName("UpdateService").Methods().ByName("Watch"),
+			Procedure:        UpdateServiceWatchProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	updateServiceSettleSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_update_v1_update_proto.Services().ByName("UpdateService").Methods().ByName("Settle"),
-			Procedure:  UpdateServiceSettleProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_update_v1_update_proto.Services().ByName("UpdateService").Methods().ByName("Settle"),
+			Procedure:        UpdateServiceSettleProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	updateServiceCommandSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_update_v1_update_proto.Services().ByName("UpdateService").Methods().ByName("Command"),
-			Procedure:  UpdateServiceCommandProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_update_v1_update_proto.Services().ByName("UpdateService").Methods().ByName("Command"),
+			Procedure:        UpdateServiceCommandProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	updateServiceFleetSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_update_v1_update_proto.Services().ByName("UpdateService").Methods().ByName("Fleet"),
-			Procedure:  UpdateServiceFleetProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_update_v1_update_proto.Services().ByName("UpdateService").Methods().ByName("Fleet"),
+			Procedure:        UpdateServiceFleetProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	updateServiceRestartSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_update_v1_update_proto.Services().ByName("UpdateService").Methods().ByName("Restart"),
-			Procedure:  UpdateServiceRestartProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_update_v1_update_proto.Services().ByName("UpdateService").Methods().ByName("Restart"),
+			Procedure:        UpdateServiceRestartProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	updateServiceRestartServerSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_update_v1_update_proto.Services().ByName("UpdateService").Methods().ByName("RestartServer"),
-			Procedure:  UpdateServiceRestartServerProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_update_v1_update_proto.Services().ByName("UpdateService").Methods().ByName("RestartServer"),
+			Procedure:        UpdateServiceRestartServerProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 )
@@ -160,11 +174,13 @@ var (
 type UpdateServiceClient interface {
 	// Returns current build, installation method, update channel, latest check, active update, and pending follow-ups.
 	Status(context.Context, *v1.StatusRequest) (*v1.StatusResponse, error)
-	// Checks for a newer version on the current channel.
+	// Checks for a newer version on the current channel and records the check.
 	Check(context.Context, *v1.CheckRequest) (*v1.CheckResponse, error)
 	// Previews the actions an update would take without making changes.
 	Plan(context.Context, *v1.PlanRequest) (*v1.PlanResponse, error)
-	// Applies an update, streaming progress lines, confirmation prompts, and the final receipt.
+	// Applies an update, streaming progress lines, confirmation prompts, and the final receipt. A request sent again with the same
+	// request_id gets the events of the first one from the start and does nothing twice, and the final event also from the server that
+	// takes the settings folder over after the update restarted this one.
 	Apply(context.Context, *v1.ApplyRequest) (UpdateServiceApplyClientStream, error)
 	// Updates the configured release channel.
 	Channel(context.Context, *v1.ChannelRequest) (*v1.ChannelResponse, error)
@@ -174,18 +190,28 @@ type UpdateServiceClient interface {
 	History(context.Context, *v1.HistoryRequest) (*v1.HistoryResponse, error)
 	// Returns a single update receipt by full ID or ID prefix.
 	Receipt(context.Context, *v1.ReceiptRequest) (*v1.ReceiptResponse, error)
-	// Streams real-time update lifecycle events, optionally scoped to cross-process notifications for this process.
+	// Streams update events as they happen. The first message is always what stands as the stream opens: for a stream that is not mine
+	// the newer version the last check found, as an "offered" event, and for a mine stream the notice the update another process runs
+	// stands by, as a "heard" event, or a "none" event when nothing stands. A client learns the state from opening the stream alone, also
+	// when it opens it again after a break, and announces each offered version once, since a stream it opens again sends the standing offer
+	// again. Later, a stream that is not mine gets an "offered" event for a newer version a check finds, and a "none" event when a check
+	// finds that the offer which stood is gone, such as after the update installed it.
 	Watch(context.Context, *v1.WatchRequest) (UpdateServiceWatchClientStream, error)
-	// Executes pending post-update or interrupted follow-up steps.
+	// Executes pending post-update or interrupted follow-up steps. A request sent again with the same request_id gets the first answer and
+	// does nothing twice.
 	Settle(context.Context, *v1.SettleRequest) (*v1.SettleResponse, error)
-	// Executes a /update slash command and returns its output.
+	// Executes a /update slash command and returns its output. A request sent again with the same request_id gets the first answer and does
+	// nothing twice, also from the server that takes the settings folder over after the command restarted this one.
 	Command(context.Context, *v1.CommandRequest) (*v1.CommandResponse, error)
 	// Lists every live icebath process and whether it runs the build installed on disk.
 	Fleet(context.Context, *v1.FleetRequest) (*v1.FleetResponse, error)
 	// Restarts service-managed servers that still run an older build than the one installed on disk, and names the servers to restart by hand.
+	// A request sent again with the same request_id gets the first answer and does nothing twice, also from the server that takes the
+	// settings folder over after this one restarted.
 	Restart(context.Context, *v1.RestartRequest) (*v1.RestartResponse, error)
 	// Restarts this server through the service manager that runs it once the work in progress finishes, restarts it now and stops that
-	// work, or cancels a restart that is still waiting.
+	// work, or cancels a restart that is still waiting. A request sent again with the same request_id gets the first answer and does
+	// nothing twice, also from the server that takes the settings folder over after the restart.
 	RestartServer(context.Context, *v1.RestartServerRequest) (*v1.RestartServerResponse, error)
 }
 
@@ -239,11 +265,13 @@ func (s UpdateServiceWatchClientStream) Close() error {
 type UpdateServiceHandler interface {
 	// Returns current build, installation method, update channel, latest check, active update, and pending follow-ups.
 	Status(context.Context, *v1.StatusRequest) (*v1.StatusResponse, error)
-	// Checks for a newer version on the current channel.
+	// Checks for a newer version on the current channel and records the check.
 	Check(context.Context, *v1.CheckRequest) (*v1.CheckResponse, error)
 	// Previews the actions an update would take without making changes.
 	Plan(context.Context, *v1.PlanRequest) (*v1.PlanResponse, error)
-	// Applies an update, streaming progress lines, confirmation prompts, and the final receipt.
+	// Applies an update, streaming progress lines, confirmation prompts, and the final receipt. A request sent again with the same
+	// request_id gets the events of the first one from the start and does nothing twice, and the final event also from the server that
+	// takes the settings folder over after the update restarted this one.
 	Apply(context.Context, *v1.ApplyRequest, UpdateServiceApplyServerStream) error
 	// Updates the configured release channel.
 	Channel(context.Context, *v1.ChannelRequest) (*v1.ChannelResponse, error)
@@ -253,18 +281,28 @@ type UpdateServiceHandler interface {
 	History(context.Context, *v1.HistoryRequest) (*v1.HistoryResponse, error)
 	// Returns a single update receipt by full ID or ID prefix.
 	Receipt(context.Context, *v1.ReceiptRequest) (*v1.ReceiptResponse, error)
-	// Streams real-time update lifecycle events, optionally scoped to cross-process notifications for this process.
+	// Streams update events as they happen. The first message is always what stands as the stream opens: for a stream that is not mine
+	// the newer version the last check found, as an "offered" event, and for a mine stream the notice the update another process runs
+	// stands by, as a "heard" event, or a "none" event when nothing stands. A client learns the state from opening the stream alone, also
+	// when it opens it again after a break, and announces each offered version once, since a stream it opens again sends the standing offer
+	// again. Later, a stream that is not mine gets an "offered" event for a newer version a check finds, and a "none" event when a check
+	// finds that the offer which stood is gone, such as after the update installed it.
 	Watch(context.Context, *v1.WatchRequest, UpdateServiceWatchServerStream) error
-	// Executes pending post-update or interrupted follow-up steps.
+	// Executes pending post-update or interrupted follow-up steps. A request sent again with the same request_id gets the first answer and
+	// does nothing twice.
 	Settle(context.Context, *v1.SettleRequest) (*v1.SettleResponse, error)
-	// Executes a /update slash command and returns its output.
+	// Executes a /update slash command and returns its output. A request sent again with the same request_id gets the first answer and does
+	// nothing twice, also from the server that takes the settings folder over after the command restarted this one.
 	Command(context.Context, *v1.CommandRequest) (*v1.CommandResponse, error)
 	// Lists every live icebath process and whether it runs the build installed on disk.
 	Fleet(context.Context, *v1.FleetRequest) (*v1.FleetResponse, error)
 	// Restarts service-managed servers that still run an older build than the one installed on disk, and names the servers to restart by hand.
+	// A request sent again with the same request_id gets the first answer and does nothing twice, also from the server that takes the
+	// settings folder over after this one restarted.
 	Restart(context.Context, *v1.RestartRequest) (*v1.RestartResponse, error)
 	// Restarts this server through the service manager that runs it once the work in progress finishes, restarts it now and stops that
-	// work, or cancels a restart that is still waiting.
+	// work, or cancels a restart that is still waiting. A request sent again with the same request_id gets the first answer and does
+	// nothing twice, also from the server that takes the settings folder over after the restart.
 	RestartServer(context.Context, *v1.RestartServerRequest) (*v1.RestartServerResponse, error)
 }
 

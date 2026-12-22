@@ -28,14 +28,13 @@ func TestTurningTracingOnIsKeptToTheUser(t *testing.T) {
 	const unproven = "icebath cannot verify that you started this client."
 	guarded := tools.WithGuard(context.Background(), unproven)
 	profile := cfg.In("default")
-	if said, err := c.run(guarded, &slash.Call{Argument: "on", Platform: "tui", Config: profile}); err == nil ||
-		!strings.Contains(err.Error(), unproven) {
+	if said, err := c.run(guarded, &slash.Call{Argument: "on", Config: profile}); err == nil || !strings.Contains(err.Error(), unproven) {
 		t.Errorf("/langfuse on from a guarded sender = %q, %v, want it refused", said, err)
 	}
 	if profile.GetBool(langfuseconfig.Enabled) {
 		t.Fatal("a refused /langfuse on turned tracing on")
 	}
-	if said, err := c.run(guarded, &slash.Call{Argument: "off", Platform: "tui", Config: profile}); err != nil {
+	if said, err := c.run(guarded, &slash.Call{Argument: "off", Config: profile}); err != nil {
 		t.Errorf("/langfuse off from a guarded sender = %q, %v, want it allowed", said, err)
 	}
 }

@@ -1,4 +1,3 @@
-// Package config names the parts of the system prompt for the prompt builder and for the settings that choose among them.
 package config
 
 import (
@@ -49,7 +48,7 @@ func about(part string) string {
 	case Identity:
 		return "Who the agent is, from the profile's SOUL.md"
 	case Stable:
-		return "Icebath's own guidance"
+		return "Guidance icebath gives on every turn"
 	case Project:
 		return "Instruction files from the project and its folder"
 	case Kept:

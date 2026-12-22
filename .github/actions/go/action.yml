@@ -39,7 +39,7 @@ runs:
         key: go-build-${{ inputs.cache }}-${{ runner.os }}-${{ runner.arch }}-go${{ inputs.go-version }}-${{ github.sha }}
         restore-keys: |
           go-build-${{ inputs.cache }}-${{ runner.os }}-${{ runner.arch }}-go${{ inputs.go-version }}-
-    # Go updates atime/mtime on reused cache files older than 1h; backdating by 2h lets the save action prune unused entries.
+    # Go updates atime/mtime on reused cache files older than 1h, so backdating by 2h lets the save action prune unused entries.
     - name: Mark pre-existing build cache timestamps
       if: inputs.cache != ''
       shell: bash

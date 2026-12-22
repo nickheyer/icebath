@@ -53,7 +53,7 @@ type attempt struct {
 	// Turn origin and attempt metadata stored on each turn's context.
 	origin string
 	within board.Attempt
-	// Canceled when this attempt stops or icebath shuts down; quiet writes board updates without aborting on shutdown.
+	// Canceled when this attempt stops or icebath shuts down. quiet writes board updates without aborting on shutdown.
 	ctx    context.Context
 	cancel context.CancelFunc
 	quiet  context.Context
@@ -509,7 +509,7 @@ func (a *attempt) current() board.Task {
 	return task
 }
 
-// Disable runner idle timeouts for board workers; progress is tracked via board heartbeats so quiet long commands are not mistaken for hangs.
+// Disable runner idle timeouts for board workers. Board heartbeats track progress, so quiet long commands are not mistaken for hangs.
 const workerIdle = -1
 
 // settings returns per-attempt config overrides for required board tools, writable folders, and raised command timeouts.

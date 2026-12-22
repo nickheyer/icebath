@@ -157,7 +157,7 @@ func TestReadingAnotherAppNeedsAClientOnThisComputer(t *testing.T) {
 	probe.run = func(ctx context.Context) (string, error) {
 		return c.run(ctx, &slash.Call{Platform: "tui", Config: cfg, Argument: "plan other"})
 	}
-	conn := client.InProcess(srv.Services, client.NewWindow("default"))
+	conn := client.InProcess(srv.Services, client.NewIdentity("default"))
 	if _, err := serverv1connect.NewServerServiceClient(conn).Ping(t.Context(), &serverv1.PingRequest{}); err != nil {
 		t.Fatal(err)
 	}

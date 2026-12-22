@@ -147,7 +147,7 @@ func Tag(item map[string]any, facts *provider.Facts) {
 // openAI fetches /v1/models under root, returning both the rich models array and the standard data array.
 func openAI(ctx context.Context, env *models.Env, root string) (described, data []provider.Facts, ok bool) {
 	route := env.Route
-	headers := map[string]string{"Accept": "application/json", "User-Agent": provider.UserAgent("icebath-cli")}
+	headers := map[string]string{"Accept": "application/json", "User-Agent": provider.UserAgent("icebath")}
 	maps.Copy(headers, route.ModelsKeyForm().Headers(route.APIKey))
 	maps.Copy(headers, route.Headers)
 	reply, err := models.GetJSON(models.Routed(ctx, env.Config, route), env.Config, root+"/v1/models", timeout, headers)

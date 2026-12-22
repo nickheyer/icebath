@@ -5,85 +5,193 @@ package icebath.extensions.v1;
 import "google/protobuf/struct.proto";
 import "google/protobuf/timestamp.proto";
 import "icebath/extensions/protocol/v1/kinds.proto";
+import "icebath/options/v1/options.proto";
 
-// Manages profile and project extensions, catalog discovery, security reviews, packs, validation, and skins. WidgetService draws the
-// widgets extensions bring.
+// Manages profile and project extensions, catalog discovery, security reviews, packs, and validation. WidgetService serves the widgets
+// extensions bring.
 service ExtensionService {
-  // Lists all extensions installed in the profile directory with their status and registered capabilities.
-  rpc List(ListRequest) returns (ListResponse);
-  // Lists catalog entries available to the profile and recently removed entries.
-  rpc Catalog(CatalogRequest) returns (CatalogResponse);
-  // Fetches an extension source for inspection without installing it, returning its contents and requested permissions.
-  rpc Inspect(InspectRequest) returns (Review);
-  // Re-fetches an installed extension from its origin for an update review.
-  rpc Update(UpdateRequest) returns (Review);
-  // Installs a previously inspected extension by its review token.
-  rpc Install(InstallRequest) returns (InstallResponse);
+  // Lists all extensions installed in the profile directory with their status and registered capabilities, ordered by title without
+  // regard to case, then by name.
+  rpc List(ListRequest) returns (ListResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Lists catalog entries available to the profile, grouped by category in the order of the catalog's categories with installable
+  // entries first in each, and recently removed entries.
+  rpc Catalog(CatalogRequest) returns (CatalogResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Fetches an extension source for inspection without installing it, returning its contents and requested permissions. A request sent
+  // again with the same request_id gets the first answer and does nothing twice.
+  rpc Inspect(InspectRequest) returns (Review) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Re-fetches an installed extension from its origin for an update review. A request sent again with the same request_id gets the first
+  // answer and does nothing twice.
+  rpc Update(UpdateRequest) returns (Review) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Installs a previously inspected extension by its review token. A request sent again with the same request_id gets the first answer
+  // and does nothing twice.
+  rpc Install(InstallRequest) returns (InstallResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
   // Discards a pending extension review.
-  rpc Cancel(CancelRequest) returns (CancelResponse);
-  // Enables or disables an extension for the profile.
-  rpc Turn(TurnRequest) returns (TurnResponse);
-  // Uninstalls an extension, optionally deleting its data and settings when purge is true.
-  rpc Remove(RemoveRequest) returns (RemoveResponse);
+  rpc Cancel(CancelRequest) returns (CancelResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Enables or disables an extension for the profile. Its setting extensions.<name>.enabled is changed only here (ConfigService refuses
+  // to write it), and an edit of the settings file that changes it acts as Turn does. A request sent again with the same request_id gets
+  // the first answer and does nothing twice.
+  rpc Turn(TurnRequest) returns (TurnResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Uninstalls an extension, optionally deleting its data and settings when purge is true. A request sent again with the same request_id
+  // gets the first answer and does nothing twice.
+  rpc Remove(RemoveRequest) returns (RemoveResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
   // Verifies that an extension's files match its installed checksums.
-  rpc Verify(VerifyRequest) returns (VerifyResponse);
+  rpc Verify(VerifyRequest) returns (VerifyResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
   // Checks for available updates across all installed extensions.
-  rpc CheckUpdates(CheckUpdatesRequest) returns (CheckUpdatesResponse);
-  // Restarts a running extension process.
-  rpc Restart(RestartRequest) returns (RestartResponse);
-  // Serves terminal style files provided by enabled profile extensions. Non-terminal clients use AppService.Styles.
-  rpc Skins(SkinsRequest) returns (SkinsResponse);
-  // Streams initial extension state and subsequent updates whenever extensions are toggled, installed, updated, removed, or change runtime state.
-  rpc Watch(WatchRequest) returns (stream ListResponse);
-  // Loads an extension pack from a local file or HTTPS URL, fetches pinned sources, and returns a per-item installation preview.
-  rpc ShowPack(ShowPackRequest) returns (PackReview);
-  // Installs an approved extension pack.
-  rpc InstallPack(InstallPackRequest) returns (InstallPackResponse);
+  rpc CheckUpdates(CheckUpdatesRequest) returns (CheckUpdatesResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Restarts a running extension process. A request sent again with the same request_id gets the first answer and does nothing twice.
+  rpc Restart(RestartRequest) returns (RestartResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Streams the list List returns once on subscribe and again whenever extensions are toggled, installed, updated, removed, or change
+  // runtime state. A list equal to the last one sent is not sent again.
+  rpc Watch(WatchRequest) returns (stream ListResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Loads an extension pack from a local file or HTTPS URL, fetches pinned sources, and returns a per-item installation preview. A
+  // request sent again with the same request_id gets the first answer and does nothing twice.
+  rpc ShowPack(ShowPackRequest) returns (PackReview) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Installs an approved extension pack. A request sent again with the same request_id gets the first answer and does nothing twice.
+  rpc InstallPack(InstallPackRequest) returns (InstallPackResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
   // Discards a pending pack review and its staged artifacts.
-  rpc CancelPack(CancelPackRequest) returns (CancelPackResponse);
+  rpc CancelPack(CancelPackRequest) returns (CancelPackResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
   // Exports the profile's pinned extensions, non-default settings, and hub skills as a pack.
-  rpc ExportPack(ExportPackRequest) returns (ExportPackResponse);
+  rpc ExportPack(ExportPackRequest) returns (ExportPackResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
   // Lists packs installed in the profile and the items each installed.
-  rpc Packs(PacksRequest) returns (PacksResponse);
-  // Removes a pack record and optionally uninstalls extensions and skills exclusive to that pack.
-  rpc RemovePack(RemovePackRequest) returns (RemovePackResponse);
-  // Validates a local extension directory or pack file against install rules, including a trial load for extensions.
-  rpc Validate(ValidateRequest) returns (ValidateResponse);
+  rpc Packs(PacksRequest) returns (PacksResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Removes a pack record and optionally uninstalls extensions and skills exclusive to that pack. A request sent again with the same
+  // request_id gets the first answer and does nothing twice.
+  rpc RemovePack(RemovePackRequest) returns (RemovePackResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Validates a local extension directory or pack file against install rules, including a trial load for extensions, without
+  // changing the profile.
+  rpc Validate(ValidateRequest) returns (ValidateResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
   // Lists project-local extensions for a directory and saved approval decisions across projects.
-  rpc Projects(ProjectsRequest) returns (ProjectsResponse);
+  rpc Projects(ProjectsRequest) returns (ProjectsResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
   // Approves or denies a project extension for its current file state.
-  rpc AllowProject(ProjectExtensionRequest) returns (ProjectExtensionResponse);
+  rpc AllowProject(ProjectExtensionRequest) returns (ProjectExtensionResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
   // Enables or disables an already approved project extension.
-  rpc TurnProject(TurnProjectRequest) returns (ProjectExtensionResponse);
+  rpc TurnProject(TurnProjectRequest) returns (ProjectExtensionResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
   // Clears the stored approval decision for a project extension so the next session prompts again.
-  rpc ForgetProject(ProjectExtensionRequest) returns (ProjectExtensionResponse);
+  rpc ForgetProject(ProjectExtensionRequest) returns (ProjectExtensionResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
   // Updates a setting for a project extension alongside its stored approval state.
-  rpc SetProjectSetting(SetProjectSettingRequest) returns (ProjectExtensionResponse);
-  // Plans updates for every installed extension with one available and, when asked, applies them one by one.
-  rpc UpdateAll(UpdateAllRequest) returns (UpdateAllResponse);
+  rpc SetProjectSetting(SetProjectSettingRequest) returns (ProjectExtensionResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Plans updates for every installed extension with one available and, when asked, applies them one by one. A request sent again with
+  // the same request_id gets the first answer and does nothing twice.
+  rpc UpdateAll(UpdateAllRequest) returns (UpdateAllResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
   // Lists the idle tasks of the profile's extensions with their last run and next due time.
-  rpc IdleTasks(IdleTasksRequest) returns (IdleTasksResponse);
+  rpc IdleTasks(IdleTasksRequest) returns (IdleTasksResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
   // Pauses or resumes one idle task.
-  rpc PauseIdleTask(PauseIdleTaskRequest) returns (IdleTaskState);
+  rpc PauseIdleTask(PauseIdleTaskRequest) returns (IdleTaskState) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
   // Lists the OAuth clients installed extensions declare and the state of each sign-in.
-  rpc SignIns(SignInsRequest) returns (SignInsResponse);
+  rpc SignIns(SignInsRequest) returns (SignInsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
   // Signs in to one declared OAuth client through the browser, streaming the address to open and then the result.
   rpc SignIn(SignInRequest) returns (stream SignInStep);
   // Completes a remote OAuth sign-in by submitting the callback URL, or its query string, that the browser was sent to. A bare
-  // authorization code is refused.
-  rpc CompleteSignIn(CompleteSignInRequest) returns (CompleteSignInResponse);
+  // authorization code is refused. A request sent again with the same request_id gets the first answer and does nothing twice.
+  rpc CompleteSignIn(CompleteSignInRequest) returns (CompleteSignInResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
   // Cancels an in-progress extension OAuth sign-in flow.
-  rpc CancelSignIn(CancelSignInRequest) returns (CancelSignInResponse);
+  rpc CancelSignIn(CancelSignInRequest) returns (CancelSignInResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
   // Refreshes the stored grant of one declared OAuth client now.
-  rpc RefreshSignIn(SignInGrantRequest) returns (ExtensionSignIn);
+  rpc RefreshSignIn(SignInGrantRequest) returns (ExtensionSignIn) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
   // Removes the stored grant of one declared OAuth client.
-  rpc SignOut(SignInGrantRequest) returns (ExtensionSignIn);
+  rpc SignOut(SignInGrantRequest) returns (ExtensionSignIn) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
   // Streams the events extensions broadcast to connected clients.
-  rpc Events(EventsRequest) returns (stream ExtensionEvent);
-  // Reports whether the program each named catalog extension drives is on this computer, before it is installed.
-  rpc Presence(PresenceRequest) returns (PresenceResponse);
-  // Lists the catalog extensions picked for new users that this computer can run, each with its presence.
-  rpc Onboarding(OnboardingRequest) returns (PresenceResponse);
+  rpc Events(EventsRequest) returns (stream ExtensionEvent) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Reports whether the program each named catalog extension drives is on the server's computer, before it is installed.
+  rpc Presence(PresenceRequest) returns (PresenceResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Lists the catalog extensions picked for new users that the server's computer can run, each with its presence.
+  rpc Onboarding(OnboardingRequest) returns (PresenceResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
 }
 
 message ListRequest {
@@ -142,6 +250,47 @@ message Extension {
   bool portable = 26;
   // Names of installed packs that reference this extension.
   repeated string packs = 27;
+  // How the extension stands, by the first that applies: broken, off, safe mode, failed, needs values, outdated, running, on.
+  Standing standing = 28;
+  // Words for the standing, such as "Needs values".
+  string standing_label = 29;
+  // How serious the standing is.
+  Severity severity = 30;
+}
+
+// How an installed extension stands. The server picks the first that applies, in the order broken, off, safe mode, failed, needs
+// values, outdated, running, on.
+enum Standing {
+  STANDING_UNSPECIFIED = 0;
+  // Enabled and loadable, with no process of its own running: an extension with no code, or code not started yet.
+  STANDING_ON = 1;
+  // Enabled, with its process running.
+  STANDING_RUNNING = 2;
+  // Turned off in the profile.
+  STANDING_OFF = 3;
+  // Enabled, but the profile runs in safe mode, so no extension loads.
+  STANDING_SAFE_MODE = 4;
+  // Enabled, with an update available.
+  STANDING_OUTDATED = 5;
+  // Enabled, but a value it requires is not set (missing lists them).
+  STANDING_NEEDS_VALUES = 6;
+  // Enabled, but its process failed to start or stopped with an error (failed says why).
+  STANDING_FAILED = 7;
+  // Cannot load at all (problem says why).
+  STANDING_BROKEN = 8;
+}
+
+// How serious a standing is.
+enum Severity {
+  SEVERITY_UNSPECIFIED = 0;
+  // Works as asked: on or running.
+  SEVERITY_FINE = 1;
+  // Does not run, as asked: off, or safe mode.
+  SEVERITY_IDLE = 2;
+  // Runs, but wants attention: it needs values or is outdated.
+  SEVERITY_HEED = 3;
+  // Does not run when it should: broken or failed.
+  SEVERITY_BROKEN = 4;
 }
 
 // Group of capabilities of a single kind added by an extension.
@@ -212,11 +361,17 @@ message InspectRequest {
   // Catalog name, owner/repo, git URL, or local server directory (#subdir and @ref suffixes supported).
   string source = 2;
   string ref = 3;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 4;
 }
 
 message UpdateRequest {
   string profile = 1;
   string name = 2;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 3;
 }
 
 message Review {
@@ -268,6 +423,9 @@ message InstallRequest {
   map<string, string> values = 3;
   // Proceed with installation despite dangerous scan findings.
   bool anyway = 4;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 5;
 }
 
 message InstallResponse {
@@ -317,6 +475,9 @@ message TurnRequest {
   string profile = 1;
   string name = 2;
   bool on = 3;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 4;
 }
 
 message TurnResponse {
@@ -328,6 +489,9 @@ message RemoveRequest {
   string profile = 1;
   string name = 2;
   bool purge = 3;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 4;
 }
 
 message RemoveResponse {}
@@ -360,97 +524,109 @@ message Update {
 message RestartRequest {
   string profile = 1;
   string name = 2;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 3;
 }
 
 message RestartResponse {}
 
 message WidgetsRequest {
+  // Target profile name; defaults to the caller's profile when empty.
   string profile = 1;
 }
 
+// Widgets of a profile: the built-in ones first, under the extension name "icebath", then those of each running extension in the
+// order the extensions are listed.
 message WidgetsResponse {
   repeated Widget widgets = 1;
 }
 
+// Widget of an extension, with the slash command that opens it.
 message Widget {
-  // Owning extension name.
+  // Owning extension name, or "icebath" for a built-in widget.
   string extension = 1;
+  // What the widget is, normalized by the server (see icebath.extensions.protocol.v1.Widget).
   icebath.extensions.protocol.v1.Widget spec = 2;
   // Registration key distinguishing this widget from others in the same extension; passed as id in widget RPCs.
   string key = 3;
 }
 
 message OpenWidgetRequest {
+  // Target profile name; defaults to the caller's profile when empty.
   string profile = 1;
+  // Owning extension name and registered widget key, as Widget gives them.
   string extension = 2;
-  // Registered widget key.
   string id = 3;
+  // What the widget's slash command was given after its name, whole.
   string argument = 4;
 }
 
 message OpenWidgetResponse {
+  // First state of the widget. Open false means the argument was not one the widget takes.
   icebath.extensions.protocol.v1.WidgetState state = 1;
+  // When state.open is false, the line telling the person what the widget takes, such as "Usage: /weather [place]". Empty otherwise.
+  string usage = 2;
 }
 
 message PressWidgetRequest {
+  // Target profile name; defaults to the caller's profile when empty.
   string profile = 1;
+  // Owning extension name and registered widget key, as Widget gives them.
   string extension = 2;
-  // Registered widget key.
   string id = 3;
+  // State the last call for this widget returned.
   bytes state = 4;
+  // Key pressed or text pasted. The server names it in the protocol vocabulary before the widget sees it.
   icebath.extensions.protocol.v1.Key key = 5;
 }
 
 message PressWidgetResponse {
+  // Next state of the widget. Open false closes it.
   icebath.extensions.protocol.v1.WidgetState state = 1;
 }
 
 message TickWidgetRequest {
+  // Target profile name; defaults to the caller's profile when empty.
   string profile = 1;
+  // Owning extension name and registered widget key, as Widget gives them.
   string extension = 2;
-  // Registered widget key.
   string id = 3;
+  // State the last call for this widget returned.
   bytes state = 4;
 }
 
 message TickWidgetResponse {
+  // Next state of the widget. Open false closes it.
   icebath.extensions.protocol.v1.WidgetState state = 1;
 }
 
 message RenderWidgetRequest {
+  // Target profile name; defaults to the caller's profile when empty.
   string profile = 1;
+  // Owning extension name and registered widget key, as Widget gives them.
   string extension = 2;
-  // Registered widget key.
   string id = 3;
+  // State the last call for this widget returned.
   bytes state = 4;
+  // Size, in character cells, the client shows the widget at. Both at least 1.
   int32 cols = 5;
   int32 rows = 6;
 }
 
 message RenderWidgetResponse {
+  // Lines of the widget, with span text on one line and stripped of escape sequences and control characters, and each picture's
+  // MIME type filled in.
   icebath.extensions.protocol.v1.WidgetView view = 1;
-}
-
-message SkinsRequest {
-  string profile = 1;
-}
-
-message SkinsResponse {
-  repeated Skin skins = 1;
-}
-
-message Skin {
-  // Owning extension name.
-  string extension = 1;
-  string name = 2;
-  // Raw theme file contents.
-  string data = 3;
 }
 
 message ShowPackRequest {
   string profile = 1;
   // Full local server file path (supports ~) or HTTPS URL of the pack file.
   string source = 2;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 3;
 }
 
 // Staged pack preview awaiting user confirmation.
@@ -523,6 +699,9 @@ message InstallPackRequest {
   repeated string agreed = 4;
   // Extension names approved for installation despite dangerous scan findings.
   repeated string anyway = 5;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 6;
 }
 
 // Environment variable values keyed by variable name for a single extension.
@@ -604,6 +783,9 @@ message RemovePackRequest {
   string name = 2;
   // Uninstall extensions and skills exclusive to this pack in addition to removing the pack record.
   bool take = 3;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 4;
 }
 
 message RemovePackResponse {
@@ -626,9 +808,21 @@ message ValidateResponse {
   repeated string allows = 5;
   // Capabilities registered during the trial load, grouped by kind.
   repeated Registered registered = 6;
+  // Findings, most serious first: refused, then warned, then noted, each level in the order the checks found them.
   repeated Finding findings = 7;
-  // True if installation would be rejected.
-  bool refused = 8;
+  // Whether an install would go ahead.
+  Verdict verdict = 8;
+}
+
+// Whether an install of what was validated would go ahead.
+enum Verdict {
+  VERDICT_UNSPECIFIED = 0;
+  // Installable, with no warning or error.
+  VERDICT_VALID = 1;
+  // Installable, with warnings to review.
+  VERDICT_WARNED = 2;
+  // An install would be refused because of the refused findings.
+  VERDICT_REFUSED = 3;
 }
 
 // Capabilities of a single kind registered during trial load.
@@ -743,6 +937,9 @@ message UpdateAllRequest {
   string profile = 1;
   // False only plans; true applies every update the plan can move.
   bool apply = 2;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 3;
 }
 
 message UpdateAllResponse {
@@ -889,6 +1086,9 @@ message CompleteSignInRequest {
   // Callback URL, or its query string, pasted by the user. It must carry a code or error parameter; a bare authorization code is
   // refused.
   string pasted = 3;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 4;
 }
 
 message CompleteSignInResponse {}

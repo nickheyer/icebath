@@ -209,6 +209,9 @@ func TestEveryVerbRefusesARoomTheCallerDoesNotOwn(t *testing.T) {
 			return err
 		}},
 		{"Download", func(id string) error { _, _, err := v.Download(ctx, ownerFrom, id, "file-1"); return err }},
+		{"Uploads", func(id string) error { _, err := v.Uploads(ctx, ownerFrom, id, false); return err }},
+		{"Withdraw", func(id string) error { _, _, err := v.Withdraw(ctx, ownerFrom, id, "upload-1"); return err }},
+		{"Files", func(id string) error { _, _, _, err := v.Files(ctx, ownerFrom, id, 0, 0, false); return err }},
 		{"Stop", func(id string) error { _, _, _, err := v.Stop(ctx, ownerFrom, id, ""); return err }},
 		{"Continue", func(id string) error { _, err := v.Continue(ctx, ownerFrom, id, ""); return err }},
 		{"Retry", func(id string) error { _, err := v.Retry(ctx, ownerFrom, id, "task-1", 1, 0); return err }},
@@ -235,11 +238,14 @@ func TestEveryVerbRefusesARoomTheCallerDoesNotOwn(t *testing.T) {
 		{"Settings", func(id string) error { _, err := v.Settings(ctx, ownerFrom, id); return err }},
 		{"Disband", func(id string) error { _, _, err := v.Disband(ctx, ownerFrom, id); return err }},
 		{"Download", func(id string) error { _, _, err := v.Download(ctx, ownerFrom, id, "file-1"); return err }},
+		{"Uploads", func(id string) error { _, err := v.Uploads(ctx, ownerFrom, id, true); return err }},
+		{"Files", func(id string) error { _, _, _, err := v.Files(ctx, ownerFrom, id, 0, 0, true); return err }},
 		{"Peers", func(id string) error { _, _, _, err := v.Peers(ctx, ownerFrom, id); return err }},
 		{"Unshare", func(id string) error { _, err := v.Unshare(ctx, ownerFrom, id, "peer"); return err }},
 		{"Work", func(id string) error { _, _, err := v.Work(ctx, ownerFrom, id); return err }},
 		{"/rooms show", func(id string) error { _, _, err := v.Run(ctx, ownerFrom, "show "+id); return err }},
 		{"/rooms log", func(id string) error { _, _, err := v.Run(ctx, ownerFrom, "log "+id); return err }},
+		{"/rooms files", func(id string) error { _, _, err := v.Run(ctx, ownerFrom, "files "+id); return err }},
 		{"/rooms disband", func(id string) error { _, _, err := v.Run(ctx, ownerFrom, "disband "+id); return err }},
 	}
 	elsewhere := ownerMade(t, v, "theirs", "Theirs")

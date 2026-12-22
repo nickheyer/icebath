@@ -24,8 +24,16 @@ type service struct {
 	store  *onepasswordsecrets.Store
 }
 
-func Register(registry *server.Registry, cfg *config.Config, store *onepasswordsecrets.Store) {
-	registry.Register(&service{config: cfg, store: store})
+// Verbs is what OnePasswordService and /onepassword do: each RPC of the service, which /onepassword calls with the profile it acts on.
+type Verbs struct {
+	service
+}
+
+// Register adds OnePasswordService to registry and returns its verbs, which /onepassword runs too.
+func Register(registry *server.Registry, cfg *config.Config, store *onepasswordsecrets.Store) *Verbs {
+	verbs := &Verbs{service{config: cfg, store: store}}
+	registry.Register(&verbs.service)
+	return verbs
 }
 
 func (s *service) Mount(services *connect.Server) {
@@ -44,6 +52,39 @@ func (s *service) Guards() map[string]string {
 
 func refuse(text string) error {
 	return connect.NewError(connect.CodeFailedPrecondition, text)
+}
+
+// Remedies on the wire for what Accounts, Setup and Token find.
+const (
+	noAccounts    = "No 1Password accounts are known to op. Run op account add on the computer icebath runs on, or set up with a service account token."
+	tokenRejected = "1Password rejected the service account token, so nothing changed. Check it at 1Password.com under Developer › Service accounts."
+)
+
+// setupNext says what to do after a setup that did not finish: install op, check the token, or sign op in to the account.
+func setupNext(response *onepasswordv1.SetupResponse, token bool) string {
+	switch {
+	case response.GetBinaryMissing():
+		return onepasswordsecrets.InstallHint
+	case response.GetNotSignedIn() && token:
+		return tokenRejected
+	case response.GetNotSignedIn():
+		return "op is not signed in to that account, so nothing changed. " + onepasswordsecrets.SignInHint + " Then set 1Password up again."
+	}
+	return ""
+}
+
+// tokenNext says what to do after a token call: install op, check the token, or turn the store on.
+func tokenNext(response *onepasswordv1.TokenResponse) string {
+	switch {
+	case response.GetBinaryMissing():
+		return "op is not installed, so the token was not verified and nothing changed. " + onepasswordsecrets.InstallHint +
+			" Or save the token without verifying it."
+	case response.GetRejected():
+		return tokenRejected
+	case response.GetDisabled():
+		return "1Password is off, so the token is used once you turn it on with /secrets on " + onepasswordconfig.Name + "."
+	}
+	return ""
 }
 
 // pinned returns the expanded configured op binary path, or "" if unset.
@@ -67,7 +108,7 @@ func (s *service) settings(cfg *config.Config, env map[string]string) *onepasswo
 	state := &onepasswordv1.StateResponse{Enabled: cfg.GetBool(onepasswordconfig.Enabled), Account: written(cfg, onepasswordconfig.Account),
 		TokenEnv: s.store.WrittenTokenEnv(cfg), TokenSet: env[s.store.TokenEnv(cfg)] != "", Override: cfg.GetBool(onepasswordconfig.Override),
 		CacheTtl: int64(cfg.GetDuration(onepasswordconfig.CacheTTL) / time.Second), BinaryPath: written(cfg, onepasswordconfig.Binary),
-		EnvPath: cfg.EnvPath()}
+		EnvPath: cfg.EnvPath(), TokenHelp: onepasswordconfig.TokenHelp, Docs: onepasswordconfig.Docs}
 	references := onepasswordsecrets.WrittenReferences(cfg)
 	for _, name := range slices.Sorted(maps.Keys(references)) {
 		state.References = append(state.References, &onepasswordv1.Reference{Env: name, Reference: strings.TrimSpace(references[name])})
@@ -99,17 +140,25 @@ func (s *service) Accounts(ctx context.Context, request *onepasswordv1.AccountsR
 	env := s.store.Host().Existing(cfg)
 	binary := onepasswordsecrets.Find(pinned(cfg), onepasswordsecrets.SearchPath(env))
 	if binary == "" {
-		return &onepasswordv1.AccountsResponse{BinaryMissing: true}, nil
+		return &onepasswordv1.AccountsResponse{BinaryMissing: true, Remedy: onepasswordsecrets.InstallHint}, nil
 	}
 	accounts, err := onepasswordsecrets.Accounts(ctx, binary, env)
 	if err != nil {
 		return &onepasswordv1.AccountsResponse{Error: err.Error()}, nil
 	}
+	return listedAccounts(accounts), nil
+}
+
+// listedAccounts answers Accounts with the accounts op knows, and with what to do when it knows none.
+func listedAccounts(accounts []onepasswordsecrets.Account) *onepasswordv1.AccountsResponse {
 	response := &onepasswordv1.AccountsResponse{}
 	for _, account := range accounts {
 		response.Accounts = append(response.Accounts, &onepasswordv1.Account{Address: account.Address, Email: account.Email})
 	}
-	return response, nil
+	if len(accounts) == 0 {
+		response.Remedy = noAccounts
+	}
+	return response
 }
 
 func (s *service) Setup(ctx context.Context, request *onepasswordv1.SetupRequest) (*onepasswordv1.SetupResponse, error) {
@@ -125,7 +174,9 @@ func (s *service) Setup(ctx context.Context, request *onepasswordv1.SetupRequest
 	env := s.store.Host().Existing(cfg)
 	binary := onepasswordsecrets.Find(secrets.Expand(cfg, path), onepasswordsecrets.SearchPath(env))
 	if binary == "" {
-		return &onepasswordv1.SetupResponse{BinaryMissing: true, BinaryPath: path}, nil
+		response := &onepasswordv1.SetupResponse{BinaryMissing: true, BinaryPath: path}
+		response.Remedy = setupNext(response, false)
+		return response, nil
 	}
 	tokenEnv := strings.TrimSpace(request.GetTokenEnv())
 	if tokenEnv == "" {
@@ -148,6 +199,7 @@ func (s *service) Setup(ctx context.Context, request *onepasswordv1.SetupRequest
 	identity, ok := onepasswordsecrets.Whoami(ctx, binary, secrets.Expand(cfg, account), token, env)
 	if !ok {
 		response.NotSignedIn = true
+		response.Remedy = setupNext(response, token != "")
 		return response, nil
 	}
 	response.Identity = identity
@@ -201,11 +253,13 @@ func (s *service) Token(ctx context.Context, request *onepasswordv1.TokenRequest
 		binary := onepasswordsecrets.Find(pinned(cfg), onepasswordsecrets.SearchPath(env))
 		if binary == "" {
 			response.BinaryMissing, response.Rejected = true, true
+			response.Remedy = tokenNext(response)
 			return response, nil
 		}
 		identity, accepted := onepasswordsecrets.Whoami(ctx, binary, account(cfg), token, env)
 		if !accepted {
 			response.Rejected = true
+			response.Remedy = tokenNext(response)
 			return response, nil
 		}
 		response.Identity = identity
@@ -215,5 +269,6 @@ func (s *service) Token(ctx context.Context, request *onepasswordv1.TokenRequest
 	}
 	s.store.Clear(cfg.ProfileDir(cfg.Profile()))
 	s.store.Host().Reset(cfg)
+	response.Remedy = tokenNext(response)
 	return response, nil
 }

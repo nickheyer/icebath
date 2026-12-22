@@ -173,7 +173,34 @@ func (r registrant) Tools() []tools.Def {
 				"name of an emoji, such as thumbsup."),
 			"message_id": tools.Property("string", "Target message ID for action='react' and 'unreact'. Defaults to the latest user message in that chat."),
 		}),
-		Handler: r.run, Check: r.offered, Effect: tools.Mutates, Unfocused: true,
+		Returns: sendReturns(), Handler: r.run, Check: r.offered, Effect: tools.Mutates, Unfocused: true,
 		Lacks: func(*tools.Env) string { return "Requires a configured and enabled messaging platform." },
 	}}
+}
+
+// sendReturns is the shape of a send_message result: the targets the list action found, or what a send or a reaction did.
+func sendReturns() map[string]any {
+	target := tools.Returned("", []string{"target", "platform"}, map[string]any{
+		"target":   tools.Property("string", "Target to address."),
+		"platform": tools.Property("string", "Chat app."),
+		"name":     tools.Property("string", "Name of the chat."),
+		"type":     tools.Property("string", "Kind of chat."),
+		"topic":    tools.Property("string", "Topic of the chat."),
+		"home":     tools.Property("boolean", "True for the chat app's home chat."),
+	})
+	return tools.Returned("", nil, map[string]any{
+		"targets":         map[string]any{"type": "array", "items": target, "description": "Places a message can go, for the list action."},
+		"count":           tools.Property("integer", "Number of targets."),
+		"note":            tools.Property("string", "Words about the targets or the send."),
+		"success":         tools.Property("boolean", "True when the message or reaction went out whole."),
+		"target":          tools.Property("string", "Where it went."),
+		"message_id":      tools.Property("string", "ID of the message the chat app gave, or of the message reacted to."),
+		"mirrored":        tools.Property("boolean", "True when other sessions on the same chat were told about the message."),
+		"partial_success": tools.Property("boolean", "True when the text went out but an attachment did not."),
+		"media_dropped": map[string]any{"type": "array", "items": map[string]any{"type": "string"},
+			"description": "Attachments that did not go out, one sentence each naming the file and why."},
+		"error":   tools.Property("string", "Why the send was incomplete."),
+		"skipped": tools.Property("boolean", "True when the send was skipped because the run's reply goes to the same target."),
+		"reason":  tools.Property("string", "Why it was skipped."),
+	})
 }

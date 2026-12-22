@@ -35,7 +35,8 @@ func lazyRegexp(expr string) func() *regexp.Regexp {
 const link = "https://platform.openai.com/api-keys"
 
 // noKey is the configuration error shown when no OpenAI API key is available.
-const noKey = "OpenAI requires an API key. Configure it in Settings › Voice › %s › OpenAI (stored in your keys file as " + config.AudioKeyEnv + ")."
+const noKey = "OpenAI requires an API key for %s. Save it as " + config.AudioKeyEnv + " in the keys file of the profile, or connect an " +
+	"OpenAI account with /providers."
 
 // Model choices for speech, transcription and live transcription.
 var (
@@ -147,7 +148,7 @@ func route(job *speech.Job, setting, what string) (key, base string, err error) 
 	if key := job.KeyAuth(config.KeyEnv, provider.AuthAPIKey, config.Name); key != "" {
 		return key, base, nil
 	}
-	return "", "", speech.Misconfigured(fmt.Sprintf(noKey, what))
+	return "", "", speech.Misconfigured(fmt.Sprintf(noKey, strings.ToLower(what)))
 }
 
 // keyAdvice returns guidance when a custom server rejects a keyless request, explaining which key env var to configure.

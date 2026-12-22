@@ -35,7 +35,7 @@ func Register(registry *tools.Registry, host *memory.Registry, reviews *review.R
 func (n *notes) Tools() []tools.Def {
 	return []tools.Def{{
 		Name: Name, Toolset: memory.Toolset, Title: "Memory", About: "Save facts to remember across sessions", Group: memory.Group,
-		Icon: tools.IconRecord, Subject: "target", Schema: schema([]string{memory.Notes, memory.User}),
+		Icon: tools.IconRecord, Subject: "target", Schema: schema([]string{memory.Notes, memory.User}), Returns: returns(),
 		Dynamic: func(env *tools.Env) map[string]any {
 			if on := n.memory.StoreOf(env.Config).On(); len(on) > 0 {
 				return schema(on)
@@ -143,7 +143,7 @@ func (n *notes) run(ctx context.Context, call *tools.Call) outcome {
 		return failed(err)
 	case gated.Held != nil:
 		return outcome{reply: Reply{"success": true, "staged": true, "pending_id": gated.Held.ID, "message": gated.Message},
-			shown: "Pending approval on the Memory screen."}
+			shown: "Waiting for approval in /memory pending."}
 	case gated.Refused != "":
 		return outcome{reply: refused(tools.BoundError(gated.Refused)), shown: gated.Message}
 	}

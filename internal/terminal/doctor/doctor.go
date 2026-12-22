@@ -86,7 +86,7 @@ func (c checks) place(_ context.Context, cfg *config.Config) ([]doctor.Finding, 
 func switching(ctx context.Context) error {
 	switch {
 	case tools.AuthorOf(ctx) != (tools.Author{}):
-		return errors.New("Only an icebath client or the command line can switch where commands run.")
+		return errors.New("Only one of icebath's own clients can switch where commands run, not a chat app.")
 	case tools.GuardOf(ctx) != "":
 		return errors.New("Cannot switch command environments here. " + strs.Full(tools.GuardOf(ctx)))
 	}

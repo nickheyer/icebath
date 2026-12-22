@@ -38,7 +38,7 @@ func (service) Service() runner.Service {
 
 func (s service) Start(ctx context.Context, host *runner.Runner) error {
 	return runner.Every(ctx, func() time.Duration { return look }, func(ctx context.Context) error {
-		// Skip paused profiles; their due cleanup runs once unpaused.
+		// Paused profiles are skipped, and their due cleanup runs once the pause is lifted.
 		for _, name := range host.Starting() {
 			if ctx.Err() != nil {
 				return nil

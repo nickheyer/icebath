@@ -23,7 +23,7 @@ import (
 
 // The built-in scheduler writes a heartbeat into each profile's job store on every check, so any icebath, not only the one scheduling the
 // profile, can tell whether checks are happening, whether they succeed, and why they fail. The schedule lock only proves a process holds
-// the profile; the heartbeat shows its checks are still running.
+// the profile, and the heartbeat shows its checks are still running.
 
 // Ticker is the scheduler heartbeat of a profile's job store.
 type Ticker struct {
@@ -33,7 +33,7 @@ type Ticker struct {
 	// Beat is when its last check started, and Good when a check last read every job without error.
 	Beat time.Time `json:"beat"`
 	Good time.Time `json:"good,omitzero"`
-	// Error is the error the last failed check hit; it clears on the next good check.
+	// Error is the error the last failed check hit. It clears on the next good check.
 	Error string `json:"error,omitempty"`
 	// Next is when the scheduler planned its next check, and Waits reports that it waits for a job change instead: the built-in
 	// scheduler sleeps until the next job is due, so a quiet profile's heartbeat can be old without anything being wrong.
@@ -182,7 +182,7 @@ type Standing struct {
 	Scheduler, Problem string
 	// Inside reports that the built-in scheduler fires the jobs, so its heartbeat is expected.
 	Inside bool
-	// Ticker is the heartbeat, nil when no check has run for the profile yet; Fresh and Alive judge it, and Fix says what to do.
+	// Ticker is the heartbeat, nil when no check has run for the profile yet. Fresh and Alive judge it, and Fix says what to do.
 	Ticker       *Ticker
 	Fresh, Alive bool
 	Fix          string
@@ -236,11 +236,11 @@ func (s *Scheduler) Status(ctx context.Context, cfg *config.Config) (Standing, e
 	case out.Served:
 		out.Lines = append(out.Lines, s.tickerLines(out, every, now)...)
 	default:
-		line := "No icebath is scheduling this profile, so its jobs will not run. Keep the profile open in icebath or run the icebath " +
-			"server."
+		line := "No icebath is scheduling this profile, so its jobs will not run. Start icebath, or use the profile from your icebath " +
+			"client."
 		if out.Ticker != nil && !out.Ticker.Beat.IsZero() {
-			line += " Jobs were last checked " + strs.Span(now.Sub(out.Ticker.Beat).Round(time.Second)) + " ago; runs that came due since " +
-				"then have not started."
+			line += " Jobs were last checked " + strs.Span(now.Sub(out.Ticker.Beat).Round(time.Second)) + " ago, and runs that came due " +
+				"since then have not started."
 		}
 		out.Lines = append(out.Lines, line)
 	}
@@ -288,13 +288,13 @@ func (s *Scheduler) tickerLines(out Standing, every time.Duration, now time.Time
 	switch {
 	case t == nil:
 		return []string{"An icebath holds this profile's schedules, but its scheduler has not checked the jobs yet. If icebath just " +
-			"started, wait a minute and look again; otherwise restart icebath."}
+			"started, wait a minute and look again. Otherwise restart icebath."}
 	case !out.Alive:
 		return []string{"The icebath that last checked this profile's jobs is no longer running, and none has taken over yet. Jobs may " +
-			"not be running; restart icebath."}
+			"not be running, so restart icebath."}
 	case !out.Fresh:
 		return []string{"The scheduler looks stalled: its last check was " + strs.Span(now.Sub(t.Beat).Round(time.Second)) + " ago, and " +
-			"it planned the next one for " + t.Next.Local().Format(time.DateTime) + ". Jobs may not be running; restart icebath."}
+			"it planned the next one for " + t.Next.Local().Format(time.DateTime) + ". Jobs may not be running, so restart icebath."}
 	case t.Error != "":
 		since := "since it started"
 		if !t.Good.IsZero() {
@@ -306,5 +306,5 @@ func (s *Scheduler) tickerLines(out Standing, every time.Duration, now time.Time
 	if host, _ := os.Hostname(); t.Host != "" && t.Host != host {
 		line += " on " + t.Host
 	}
-	return []string{line + "); jobs were last checked " + strs.Span(now.Sub(t.Beat).Round(time.Second)) + " ago."}
+	return []string{line + "), and jobs were last checked " + strs.Span(now.Sub(t.Beat).Round(time.Second)) + " ago."}
 }

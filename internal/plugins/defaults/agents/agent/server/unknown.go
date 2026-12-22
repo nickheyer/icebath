@@ -23,9 +23,9 @@ func (a *Agent) unknownCommand(settings *config.Config, folder, word string, ans
 	}
 	known = strs.Unique(append(known, answered...))
 	if near := diff.Close(strings.ToLower(strings.TrimPrefix(word, "/")), known, 3, 0.6); len(near) > 0 {
-		return "✗ There is no command " + word + ". Did you mean /" + strings.Join(near, ", /") + "? Type /help to list the commands."
+		return "There is no command " + word + ". Did you mean /" + strings.Join(near, ", /") + "? Type /help to list the commands."
 	}
-	return "✗ There is no command " + word + ". Type /help to list the commands, or send it without the slash as a message."
+	return "There is no command " + word + ". Type /help to list the commands, or send it without the slash as a message."
 }
 
 // absentSkill returns the answer for a command that names a skill which exists and cannot be invoked from the session's folder: an
@@ -43,8 +43,8 @@ func (a *Agent) absentSkill(settings *config.Config, folder, word string) string
 		return ""
 	}
 	if absent.Install != "" {
-		return "✗ The skill " + absent.Name + " is not installed. Send /skills install " + absent.Install + " to install it, then send " +
+		return "The skill " + absent.Name + " is not installed. Send /skills install " + absent.Install + " to install it, then send " +
 			word + " again."
 	}
-	return "✗ The skill " + absent.Name + " is turned off, so " + word + " does nothing. Turn it on in /skills."
+	return "The skill " + absent.Name + " is turned off, so " + word + " does nothing. Turn it on with /skills enable " + absent.Name + "."
 }

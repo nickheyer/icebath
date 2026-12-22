@@ -61,40 +61,53 @@ func (r *run) handover(ctx context.Context, built install.Build) *handover {
 	if here := r.u.presence(); here != nil {
 		h.self = here.Self()
 	} else {
-		h.self = install.Process{PID: os.Getpid(), Purpose: install.Window, Supervisor: install.Supervised()}
+		// A process that registered no presence is never taken for a server the update may stop or restart.
+		h.self = install.Process{PID: os.Getpid(), Purpose: install.Embedded}
 	}
 	h.restartSelf = restarts && h.self.Purpose == install.Server && h.self.Supervisor.Kind != ""
-	h.endSelf = h.epoch && !h.restartSelf
+	h.endSelf = h.epoch && !h.restartSelf && h.self.Purpose != install.Embedded
 	for _, p := range install.OfInstall(install.Processes(), r.id) {
 		if p.PID == h.self.PID {
 			continue
 		}
 		h.processes = append(h.processes, p)
-		switch {
-		case restarts && p.Purpose == install.Server && p.Supervisor.Kind != "" && !h.force && !h.epoch &&
-			r.u.drifted(ctx, p.Supervisor, r.plan.Install) == "":
-			// A supervised server restarts itself through its own service manager once its active work finishes, so no reply or run is
-			// cut off. A forced update, or one whose data format the server cannot keep running with, restarts it from outside at once,
-			// and one whose definition launches another program is left running and reported.
-			h.wants[p.PID] = install.Restart
-		case restarts && p.Purpose == install.Server && p.Supervisor.Kind != "":
-			h.wants[p.PID] = install.Spare
-		case h.epoch:
-			h.wants[p.PID] = install.End
-		case restarts && p.Purpose == install.Server:
-			// A server started by hand cannot be brought back on the new binary, so it finishes its work and stops instead of serving the
-			// old version, and the receipt asks for it to be started again. One still busy when the update goes ahead holds the stop
-			// itself and takes it at its first idle moment, so no reply or run is cut off; a forced update stops it at once.
-			h.wants[p.PID] = install.Idle
-			if h.force {
-				h.wants[p.PID] = install.End
-			}
+		want, stopping := h.want(p, func() string { return r.u.drifted(ctx, p.Supervisor, r.plan.Install) })
+		h.wants[p.PID] = want
+		if stopping {
 			h.stopping[p.PID] = true
-		default:
-			h.wants[p.PID] = install.Notice
 		}
 	}
 	return h
+}
+
+// want decides what the update asks of p, another process of the installation, and reports whether p is a server started by hand that
+// stops so it does not keep running the old version. drift says why the service definition of p launches another program than the
+// updated one, and is read only for a supervised server the update would otherwise ask to restart itself.
+func (h *handover) want(p install.Process, drift func() string) (install.Want, bool) {
+	supervised := p.Purpose == install.Server && p.Supervisor.Kind != ""
+	switch {
+	case p.Purpose == install.Embedded:
+		// A program that runs an icebath server in its own process is told and never stopped or restarted: whoever runs it restarts it.
+		return install.Notice, false
+	case h.restarts && supervised && !h.force && !h.epoch && drift() == "":
+		// A supervised server restarts itself through its own service manager once its active work finishes, so no reply or run is cut
+		// off. A forced update, or one whose data format the server cannot keep running with, restarts it from outside at once, and one
+		// whose definition launches another program is left running and reported.
+		return install.Restart, false
+	case h.restarts && supervised:
+		return install.Spare, false
+	case h.epoch:
+		return install.End, false
+	case h.restarts && p.Purpose == install.Server:
+		// A server started by hand cannot be brought back on the new binary, so it finishes its work and stops instead of serving the old
+		// version, and the receipt asks for it to be started again. One still busy when the update goes ahead holds the stop itself and
+		// takes it at its first idle moment, so no reply or run is cut off. A forced update stops it at once.
+		if h.force {
+			return install.End, true
+		}
+		return install.Idle, true
+	}
+	return install.Notice, false
 }
 
 // ending returns processes that the update will ask to exit, at once or at their first idle moment.
@@ -140,20 +153,41 @@ func (h *handover) question(version string) string {
 		strs.And(named), when, version)
 }
 
-// processSaid formats a process label for user-facing messages.
+// processSaid formats a process label for user-facing messages, in lower case: "icebath server 4242 on work", or "program 4242 with an
+// embedded icebath server" for a program that runs an icebath server in its own process.
 func processSaid(p install.Process) string {
 	said := purposeSaid(p.Purpose) + " " + fmt.Sprint(p.PID)
+	if p.Purpose == install.Embedded {
+		said = "program " + fmt.Sprint(p.PID) + " with an embedded icebath server"
+	}
 	if p.Profile != "" {
 		said += " on " + p.Profile
 	}
 	return said
 }
 
+// purposeSaid names a process purpose for user-facing messages, in lower case.
 func purposeSaid(purpose install.Purpose) string {
-	if purpose == install.Server {
+	switch purpose {
+	case install.Server:
 		return "icebath server"
+	case install.Embedded:
+		return "program with an embedded icebath server"
 	}
-	return "window"
+	return "icebath process"
+}
+
+// embeds reports whether the update tells a program that runs an icebath server in its own process.
+func (h *handover) embeds() bool {
+	return slices.ContainsFunc(h.processes, func(p install.Process) bool { return p.Purpose == install.Embedded })
+}
+
+// noticed reports whether the update tells an icebath server without stopping or restarting it, so that server runs the old version
+// until it is restarted.
+func (h *handover) noticed() bool {
+	return slices.ContainsFunc(h.processes, func(p install.Process) bool {
+		return p.Purpose == install.Server && h.wants[p.PID] == install.Notice
+	})
 }
 
 // ask notifies other processes of the pending update and waits for the processes asked to exit to finish their active work, or with
@@ -171,7 +205,7 @@ func (r *run) ask(ctx context.Context, h *handover, version string) error {
 		wait = 0
 	}
 	until := time.Now().Add(wait)
-	coming := "Updating icebath to " + version + " from " + purposeSaid(h.self.Purpose) + " " + fmt.Sprint(h.self.PID) + "."
+	coming := "Updating icebath to " + version + " from " + processSaid(install.Process{PID: h.self.PID, Purpose: h.self.Purpose}) + "."
 	finish := "after its current work finishes"
 	if h.force {
 		finish = "now, interrupting its current work,"
@@ -269,19 +303,24 @@ func (r *run) handOver(ctx context.Context, h *handover, built install.Build, si
 	if h.asked == nil {
 		return
 	}
-	words := "icebath updated to " + built.Shown() + " from " + purposeSaid(h.self.Purpose) + " " + fmt.Sprint(h.self.PID) + "."
+	words := "icebath updated to " + built.Shown() + " from " + processSaid(install.Process{PID: h.self.PID, Purpose: h.self.Purpose}) +
+		"."
 	switch {
 	case h.epoch:
-		words += " Data format changed, so this process exited. Restart icebath or icebath server to run " + built.Shown() + "."
+		words += " Its data format changed, so icebath servers on the old version stop, and one started by hand must be started again " +
+			"to run " + built.Shown() + "."
 	case len(h.stopping) > 0:
 		when := "once their active work finishes"
 		if h.force {
 			when = "now"
 		}
 		words += " Servers started by hand stop " + when + " so they do not keep running the old version. Start them again to run " +
-			built.Shown() + ". Restart windows to run the new version."
-	default:
-		words += " Restart this window or icebath server to run the new version."
+			built.Shown() + "."
+	case h.noticed():
+		words += " Restart the icebath server to run the new version."
+	}
+	if h.embeds() {
+		words += " A program with an embedded icebath server keeps running until whoever runs it restarts it."
 	}
 	// A server that restarts itself does so from the definition its service manager holds, so the definition is rewritten before Go.
 	for _, p := range h.processes {
@@ -330,14 +369,15 @@ func (r *run) handOver(ctx context.Context, h *handover, built install.Build, si
 			switch {
 			case exited && h.stopping[p.PID]:
 				r.setProcessOutcome(p.PID, true, "stopped", func(rec *Receipt) {
-					rec.ask(stepStart, fmt.Sprintf("%s was started by hand and stopped so it does not keep running %s. Start it again "+
-						"with icebath server to run %s.", strs.Capital(processSaid(p)), p.Build.Shown(), built.Shown()))
+					rec.ask(stepStart, fmt.Sprintf("%s was started by hand and stopped so it does not keep running %s. Start the icebath "+
+						"server again to run %s.", strs.Capital(processSaid(p)), p.Build.Shown(), built.Shown()))
 				})
 			case draining:
 				// The server holds the stop itself and takes it at its first idle moment, after the update has finished.
 				r.setProcessOutcome(p.PID, false, "stops once its work finishes", func(rec *Receipt) {
 					rec.ask(stepStart, fmt.Sprintf("%s was started by hand and stops once its active work finishes, so it does not keep "+
-						"running %s. Start it again with icebath server to run %s.", strs.Capital(processSaid(p)), p.Build.Shown(), built.Shown()))
+						"running %s. Start the icebath server again to run %s.", strs.Capital(processSaid(p)), p.Build.Shown(),
+						built.Shown()))
 				})
 			case exited:
 				r.setProcessOutcome(p.PID, true, "closed", nil)
@@ -349,8 +389,12 @@ func (r *run) handOver(ctx context.Context, h *handover, built install.Build, si
 			}
 		case install.Notice:
 			r.setProcessOutcome(p.PID, false, "notified", func(rec *Receipt) {
-				if p.Purpose == install.Server {
+				switch p.Purpose {
+				case install.Server:
 					rec.ask(StepRestart, fmt.Sprintf("icebath server %d is running the old version until restarted.", p.PID))
+				case install.Embedded:
+					rec.ask(StepRestart, fmt.Sprintf("Process %d is a program with an embedded icebath server that must be restarted by "+
+						"whoever runs it.", p.PID))
 				}
 			})
 		case install.Spare:

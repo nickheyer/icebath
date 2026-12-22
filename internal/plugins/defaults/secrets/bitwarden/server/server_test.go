@@ -1,16 +1,23 @@
 package server
 
 import (
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+
+	"connectrpc.com/connect/v2"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	bitwardenconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/secrets/bitwarden/config"
 	bitwardensecrets "github.com/nickheyer/icebath/v2/internal/plugins/defaults/secrets/bitwarden/secrets"
 	"github.com/nickheyer/icebath/v2/internal/secrets"
 	vaultconfig "github.com/nickheyer/icebath/v2/internal/vault/config"
+	bitwardenv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/bitwarden/v1"
+	secretsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/secrets/v1"
 )
 
 // bitwardenOf creates a test Bitwarden service, config, and profile config.yaml path pre-populated with text.
@@ -111,5 +118,156 @@ func TestSetupKeepsWhatIsWritten(t *testing.T) {
 	want = strings.Replace(want, "    server_url: ${BW_TEST_SERVER}\n", "", 1)
 	if got := file(t, path); got != want {
 		t.Fatalf("updated config.yaml =\n%s\nwant:\n%s", got, want)
+	}
+}
+
+// TestSetupRefusesAServerWithoutScheme verifies that a server URL is taken with https:// or http:// or as a ${NAME} reference, trimmed of
+// spaces and trailing slashes, that an empty one is the US cloud, and that Setup and Projects refuse any other with CodeInvalidArgument
+// before they run bws or save anything.
+func TestSetupRefusesAServerWithoutScheme(t *testing.T) {
+	for typed, ok := range map[string]bool{
+		"https://vault.example.com":    true,
+		"http://localhost:8080":        true,
+		"${BW_SERVER}":                 true,
+		"https://${BW_HOST}/bitwarden": true,
+		"":                             true,
+		"vault.example.com":            false,
+		"ftp://vault.example.com":      false,
+	} {
+		if _, err := address(typed); (err == nil) != ok {
+			t.Fatalf("address(%q) = %v, want accepted=%t", typed, err, ok)
+		}
+	}
+	if got, err := address(" https://vault.example.com/ "); err != nil || got != "https://vault.example.com" {
+		t.Fatalf("address(trailing slash) = %q, %v; want https://vault.example.com", got, err)
+	}
+	s, _, path := bitwardenOf(t, referenced)
+	before := file(t, path)
+	ctx := context.Background()
+	_, err := s.Setup(ctx, &bitwardenv1.SetupRequest{Token: "0.a-token", ProjectId: "project-one", ServerUrl: "vault.example.com"})
+	if connect.CodeOf(err) != connect.CodeInvalidArgument || !strings.Contains(err.Error(), "https://") {
+		t.Fatalf("Setup(vault.example.com) = %v, want an invalid argument naming https://", err)
+	}
+	if _, err := s.Projects(ctx, &bitwardenv1.ProjectsRequest{Token: "0.a-token", ServerUrl: "vault.example.com"}); connect.CodeOf(err) !=
+		connect.CodeInvalidArgument {
+		t.Fatalf("Projects(vault.example.com) = %v, want an invalid argument", err)
+	}
+	if got := file(t, path); got != before {
+		t.Fatalf("a refused setup changed config.yaml:\n%s", got)
+	}
+}
+
+// TestStateListsRegions verifies that State offers the US cloud, the EU cloud and a self-hosted server, says the region of the server
+// in settings, and says how to make an access token.
+func TestStateListsRegions(t *testing.T) {
+	t.Setenv("BW_TEST_SERVER", bitwardensecrets.EUServer)
+	s, cfg, _ := bitwardenOf(t, referenced)
+	state := s.settings(cfg)
+	var ids []string
+	for _, region := range state.GetRegions() {
+		ids = append(ids, region.GetId())
+		if region.GetTitle() == "" || region.GetDetail() == "" {
+			t.Fatalf("region %v has no title or detail", region)
+		}
+		if want := map[string]string{"eu": bitwardensecrets.EUServer}[region.GetId()]; region.GetServerUrl() != want {
+			t.Fatalf("region %s server = %q, want %q", region.GetId(), region.GetServerUrl(), want)
+		}
+	}
+	if !slices.Equal(ids, []string{"us", "eu", "own"}) {
+		t.Fatalf("regions = %v, want us, eu, own", ids)
+	}
+	if state.GetRegion() != "eu" || state.GetServerUrl() != "${BW_TEST_SERVER}" || state.GetEnvServerUrl() != "" {
+		t.Fatalf("region = %q, server = %q, env server = %q; want eu from the written reference", state.GetRegion(), state.GetServerUrl(),
+			state.GetEnvServerUrl())
+	}
+	if !strings.Contains(state.GetTokenHelp(), "Access tokens") || !strings.Contains(state.GetTokenHelp(), "starts with 0.") {
+		t.Fatalf("token help = %q", state.GetTokenHelp())
+	}
+	for server, want := range map[string]string{"": "us", "https://vault.bitwarden.com/": "us", bitwardensecrets.EUServer: "eu",
+		"https://bw.example.com": "own"} {
+		if got := bitwardensecrets.RegionOf(server); got != want {
+			t.Fatalf("RegionOf(%q) = %q, want %q", server, got, want)
+		}
+	}
+}
+
+// TestStateSaysTheServerOfTheKeysFile verifies that a BWS_SERVER_URL in the profile's keys file, which bws uses when settings name no
+// server, reaches State with its region, and that a server written in settings wins over it.
+func TestStateSaysTheServerOfTheKeysFile(t *testing.T) {
+	s, cfg, _ := bitwardenOf(t, "secrets:\n  bitwarden:\n    enabled: true\n    project_id: project-one\n")
+	if err := cfg.SaveEnv(bitwardenconfig.ServerURLEnv, bitwardensecrets.EUServer); err != nil {
+		t.Fatal(err)
+	}
+	state := s.settings(cfg)
+	if state.GetServerUrl() != "" || state.GetEnvServerUrl() != bitwardensecrets.EUServer || state.GetRegion() != "eu" {
+		t.Fatalf("server = %q, env server = %q, region = %q; want the keys file's EU server", state.GetServerUrl(), state.GetEnvServerUrl(),
+			state.GetRegion())
+	}
+	if err := chosen(cfg, "project-one", "https://bw.example.com"); err != nil {
+		t.Fatal(err)
+	}
+	state = s.settings(cfg)
+	if state.GetServerUrl() != "https://bw.example.com" || state.GetEnvServerUrl() != "" || state.GetRegion() != "own" {
+		t.Fatalf("server = %q, env server = %q, region = %q; want the written self-hosted server", state.GetServerUrl(),
+			state.GetEnvServerUrl(), state.GetRegion())
+	}
+}
+
+// TestBitwardenSaysWhatToDo verifies the remedies on the wire: for a token of another region, for a wrong token, for a token that sees
+// no project, after a token call that could not install bws, found the project hidden or saved a token for a store that is off, and the
+// manual download when bws cannot be installed.
+func TestBitwardenSaysWhatToDo(t *testing.T) {
+	for cause, want := range map[string]string{"region": regionRemedy, "token": tokenRemedy, "": ""} {
+		if got := failure(&bitwardensecrets.Refusal{Text: "refused", Cause: cause}).GetRemedy(); got != want {
+			t.Fatalf("failure(%q).Remedy = %q, want %q", cause, got, want)
+		}
+	}
+	_, cfg, _ := bitwardenOf(t, "")
+	if got := listed(cfg, nil, nil).GetRemedy(); got != noProject {
+		t.Fatalf("listed(no project).Remedy = %q, want %q", got, noProject)
+	}
+	if got := listed(cfg, []bitwardensecrets.Project{{ID: "p", Name: "P"}}, nil).GetRemedy(); got != "" {
+		t.Fatalf("listed(one project).Remedy = %q, want empty", got)
+	}
+	if got := listed(cfg, nil, &bitwardensecrets.Refusal{Text: "refused", Cause: "token"}).GetRemedy(); got != "" {
+		t.Fatalf("listed(refused).Remedy = %q, want empty beside the failure", got)
+	}
+	for _, c := range []struct {
+		response *bitwardenv1.TokenResponse
+		says     string
+	}{
+		{&bitwardenv1.TokenResponse{BinaryMissing: true}, bitwardensecrets.ManualDownload},
+		{&bitwardenv1.TokenResponse{Failure: failure(&bitwardensecrets.Refusal{Cause: "region"})}, regionRemedy},
+		{&bitwardenv1.TokenResponse{HiddenProject: "${BW_TEST_PROJECT}"}, "${BW_TEST_PROJECT}"},
+		{&bitwardenv1.TokenResponse{Disabled: true}, "/secrets on bitwarden"},
+	} {
+		if got := tokenNext(c.response); !strings.Contains(got, c.says) {
+			t.Fatalf("tokenNext(%v) = %q, want it to say %q", c.response, got, c.says)
+		}
+	}
+	if got := tokenNext(&bitwardenv1.TokenResponse{Projects: 2}); got != "" {
+		t.Fatalf("tokenNext(accepted) = %q, want empty", got)
+	}
+	if got := uninstalled(errors.New("the download failed")).Error(); !strings.Contains(got, bitwardensecrets.ManualDownload) {
+		t.Fatalf("uninstalled() = %q, want the manual download", got)
+	}
+	if !odd("ops_token") || odd("0.a-token") {
+		t.Fatal("odd() does not tell a token without 0. from an access token")
+	}
+}
+
+// TestPreviewSaysEachActionTyped verifies that a setup preview carries the typed action of each secret and its words.
+func TestPreviewSaysEachActionTyped(t *testing.T) {
+	s, cfg, _ := bitwardenOf(t, "")
+	preview := s.preview(cfg, map[string]string{"BW_TEST_PREVIEW_VALUE": "a", "1BAD": "b"}, []string{"a warning"})
+	if len(preview.GetRows()) != 2 || len(preview.GetWarnings()) != 1 {
+		t.Fatalf("preview = %v", preview)
+	}
+	for _, row := range preview.GetRows() {
+		want := map[string]secretsv1.Action{"BW_TEST_PREVIEW_VALUE": secretsv1.Action_ACTION_EXPORT,
+			"1BAD": secretsv1.Action_ACTION_SKIP_INVALID}[row.GetName()]
+		if row.GetAction() != want || row.GetSaid() == "" {
+			t.Fatalf("row %s = %v, %q; want %v with words", row.GetName(), row.GetAction(), row.GetSaid(), want)
+		}
 	}
 }

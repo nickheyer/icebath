@@ -31,7 +31,6 @@ exclude='!.git/**
 !pkg/gen/**
 !**/testdata/**
 !**/node_modules/**
-!/e2e/shots/**
 !LICENSE
 !NOTICE
 !Makefile

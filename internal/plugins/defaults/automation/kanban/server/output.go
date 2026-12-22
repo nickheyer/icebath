@@ -44,7 +44,7 @@ func statusMark(status string) string {
 // Diagnostic severity levels in ascending urgency order.
 var severities = []string{board.Warning, board.Error, board.Critical}
 
-// Valid --outcome filter values for run listings.
+// Valid outcome filter values for run listings.
 var endings = []string{"running", board.OutcomeCompleted, board.OutcomeBlocked, board.OutcomeDependency, board.OutcomeReview,
 	board.OutcomeChanges, board.OutcomeScheduled, board.OutcomeCrashed, board.OutcomeTimedOut, board.OutcomeStale, board.OutcomeSpawnFailed,
 	board.OutcomeRateLimited, board.OutcomeGaveUp, board.OutcomeReclaimed, board.OutcomeInterrupted}
@@ -255,7 +255,7 @@ func (v *Verbs) taskDict(store *board.Store, task board.Task) object {
 		{"live", task.Status == board.Running && store.Alive(task.ID)}, {"here", v.dispatcher.Running(store.Slug(), task.ID)}}
 }
 
-// runDict builds the --json representation of a run; listed places timestamps before summary/error fields.
+// runDict builds the --json representation of a run. A listed run has its timestamps before its summary and error fields.
 func runDict(run board.Run, listed bool) object {
 	var out object
 	if listed {
@@ -282,7 +282,13 @@ func diagnosisDict(diagnosis board.Diagnosis) object {
 	for i, action := range diagnosis.Actions {
 		payload := object{}
 		if action.Command != "" {
-			payload = object{{"command", action.Command}}
+			payload = append(payload, pair{"command", action.Command})
+		}
+		if action.Slash != "" {
+			payload = append(payload, pair{"slash", action.Slash})
+		}
+		if action.Workspace != "" {
+			payload = append(payload, pair{"workspace", action.Workspace})
 		}
 		actions[i] = object{{"kind", action.Kind}, {"label", action.Label}, {"payload", payload}, {"suggested", action.Suggested}}
 	}
@@ -301,8 +307,8 @@ func (v *Verbs) boardDict(ctx context.Context, found board.Board, current string
 	if counts == nil {
 		counts = map[string]int{}
 	}
-	return object{{"slug", found.Slug}, {"name", found.Name}, {"description", found.Description}, {"icon", found.Icon},
-		{"color", found.Color}, {"default_workdir", strs.Nullable(found.Workdir)}, {"project_id", strs.Nullable(found.Project)},
+	return object{{"slug", found.Slug}, {"name", found.Name}, {"description", found.Description},
+		{"default_workdir", strs.Nullable(found.Workdir)}, {"project_id", strs.Nullable(found.Project)},
 		{"created_at", some(found.Created)},
 		{"archived", found.Archived}, {"db_path", v.file(found.Slug)}, {"is_current", found.Slug == current}, {"counts", counts},
 		{"total", total(counts)}}
@@ -321,7 +327,7 @@ func indented(lead, text string) string {
 	return lead + strings.ReplaceAll(strings.TrimSpace(text), "\n", "\n"+strings.Repeat(" ", utf8.RuneCountInString(lead)))
 }
 
-// datum formats a diagnostic data field value for CLI display.
+// datum formats a diagnostic data field value for slash replies.
 func datum(value any) string {
 	switch v := value.(type) {
 	case nil:
@@ -340,7 +346,7 @@ func datum(value any) string {
 	return fmt.Sprint(value)
 }
 
-// warned formats diagnostic entries, data fields, and suggested actions as indented CLI lines.
+// warned formats diagnostic entries, data fields, and suggested actions as indented lines for slash replies.
 func warned(diagnoses []board.Diagnosis, indent string, kinds bool) []string {
 	var lines []string
 	for _, diagnosis := range diagnoses {

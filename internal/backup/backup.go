@@ -225,6 +225,9 @@ type Backup struct {
 	seen int64
 	// marked records whether the initial restore marker check has completed.
 	marked bool
+
+	// uploading keeps two UploadPart calls from writing one upload at once.
+	uploading sync.Mutex
 }
 
 func New(cfg *config.Config, pr ProfileStore, rn ScheduleState) *Backup {
@@ -245,8 +248,9 @@ func (b *Backup) Register(registrant Registrant) {
 // tick is the polling interval for cross-process restore markers and scheduled backups.
 const tick = 5 * time.Second
 
-// Tend periodically checks for cross-process restores and runs due scheduled backups until ctx is canceled.
+// Tend periodically checks for cross-process restores, runs due scheduled backups and removes expired uploads until ctx is canceled.
 func (b *Backup) Tend(ctx context.Context) error {
+	var swept time.Time
 	for {
 		timer := time.NewTimer(tick)
 		select {
@@ -257,6 +261,10 @@ func (b *Backup) Tend(ctx context.Context) error {
 		}
 		b.takeUp()
 		b.scheduled(ctx)
+		if time.Since(swept) >= uploadSweep {
+			b.sweepUploads()
+			swept = time.Now()
+		}
 	}
 }
 

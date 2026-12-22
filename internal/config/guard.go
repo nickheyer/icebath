@@ -10,17 +10,17 @@ import (
 
 // Guard intercepts user writes and renames under a registered key prefix.
 type Guard struct {
-	// Check validates a value before write; returning an error rejects the write.
+	// Check validates a value before write, and an error it returns rejects the write.
 	Check func(cfg *Config, key string, value any) error
 	// Write validates and performs the write directly, returning true if handled.
 	Write func(cfg *Config, key string, value any) (bool, error)
-	// Noted acts like Write and emits a user-facing note via Config.Noting; takes precedence over Write.
+	// Noted acts like Write and emits a user-facing note via Config.Noting. It takes precedence over Write.
 	Noted func(cfg *Config, key string, value any) (note string, done bool, err error)
 	// Rename validates and performs an entry rename directly, returning true if handled.
 	Rename func(cfg *Config, key, to string) (bool, error)
 }
 
-// Guard registers a Guard for key prefix and its descendants; the longest matching prefix wins.
+// Guard registers a Guard for key prefix and its descendants, and the longest matching prefix wins.
 func (c *Config) Guard(prefix string, guard Guard) {
 	c.guardMu.Lock()
 	defer c.guardMu.Unlock()

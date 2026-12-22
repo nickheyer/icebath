@@ -10,7 +10,7 @@ source: https://support.airtable.com/articles/9897799762-using-the-airtable-mcp-
 
 # Official vendor-hosted remote MCP (URL-only: icebath never spawns a local
 # process for this entry). Native OAuth 2.1 + Dynamic Client Registration;
-# icebath's MCP client + mcp_oauth_manager handle discovery, PKCE, token
+# icebath's MCP client handles discovery, PKCE, token
 # exchange, and refresh.
 transport:
   type: http

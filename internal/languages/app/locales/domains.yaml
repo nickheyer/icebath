@@ -1,3 +1,0 @@
-pkg/ui: {domain: kit}
-pkg/tui: {domain: kit}
-internal/languages/app: {domain: languages, whole: true}

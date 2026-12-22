@@ -40,37 +40,42 @@ const (
 var (
 	computerUseServiceStatusSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeServer,
-			Schema:     v1.File_icebath_plugins_computeruse_v1_computeruse_proto.Services().ByName("ComputerUseService").Methods().ByName("Status"),
-			Procedure:  ComputerUseServiceStatusProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_computeruse_v1_computeruse_proto.Services().ByName("ComputerUseService").Methods().ByName("Status"),
+			Procedure:        ComputerUseServiceStatusProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	computerUseServiceDoctorSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeServer,
-			Schema:     v1.File_icebath_plugins_computeruse_v1_computeruse_proto.Services().ByName("ComputerUseService").Methods().ByName("Doctor"),
-			Procedure:  ComputerUseServiceDoctorProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_computeruse_v1_computeruse_proto.Services().ByName("ComputerUseService").Methods().ByName("Doctor"),
+			Procedure:        ComputerUseServiceDoctorProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	computerUseServicePermissionsSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeServer,
-			Schema:     v1.File_icebath_plugins_computeruse_v1_computeruse_proto.Services().ByName("ComputerUseService").Methods().ByName("Permissions"),
-			Procedure:  ComputerUseServicePermissionsProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_computeruse_v1_computeruse_proto.Services().ByName("ComputerUseService").Methods().ByName("Permissions"),
+			Procedure:        ComputerUseServicePermissionsProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	computerUseServiceGrantSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeServer,
-			Schema:     v1.File_icebath_plugins_computeruse_v1_computeruse_proto.Services().ByName("ComputerUseService").Methods().ByName("Grant"),
-			Procedure:  ComputerUseServiceGrantProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_computeruse_v1_computeruse_proto.Services().ByName("ComputerUseService").Methods().ByName("Grant"),
+			Procedure:        ComputerUseServiceGrantProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	computerUseServiceDriversSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_computeruse_v1_computeruse_proto.Services().ByName("ComputerUseService").Methods().ByName("Drivers"),
-			Procedure:  ComputerUseServiceDriversProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_computeruse_v1_computeruse_proto.Services().ByName("ComputerUseService").Methods().ByName("Drivers"),
+			Procedure:        ComputerUseServiceDriversProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 )
@@ -78,14 +83,17 @@ var (
 // ComputerUseServiceClient is a client for the icebath.plugins.computeruse.v1.ComputerUseService
 // service.
 type ComputerUseServiceClient interface {
-	// Streams the selected driver and its runtime contract.
-	Status(context.Context, *v1.StatusRequest) (ComputerUseServiceStatusClientStream, error)
-	// Streams the driver health report including icebath-specific checks.
-	Doctor(context.Context, *v1.DoctorRequest) (ComputerUseServiceDoctorClientStream, error)
-	// Streams read-only Accessibility and Screen Recording permission states.
-	Permissions(context.Context, *v1.PermissionsRequest) (ComputerUseServicePermissionsClientStream, error)
-	// Requests missing macOS privacy permissions (attributed to CuaDriver).
-	Grant(context.Context, *v1.GrantRequest) (ComputerUseServiceGrantClientStream, error)
+	// Returns the selected driver: whether its program is installed, the version and runtime contract the program reports, whether its
+	// servers answer, its macOS privacy permissions, and whether it is ready.
+	Status(context.Context, *v1.StatusRequest) (*v1.DriverStatus, error)
+	// Runs the selected driver's health checks and returns what each one found.
+	Doctor(context.Context, *v1.DoctorRequest) (*v1.DoctorResponse, error)
+	// Returns whether the selected driver has the macOS Accessibility and Screen Recording permissions. It asks for nothing.
+	Permissions(context.Context, *v1.PermissionsRequest) (*v1.DriverPermissions, error)
+	// Asks macOS for each privacy permission the built-in driver lacks, which shows the system's prompt on the server's computer, and
+	// returns the permissions the driver has once the request ends.
+	// A request sent again with the same request_id gets the first answer and does nothing twice.
+	Grant(context.Context, *v1.GrantRequest) (*v1.DriverPermissions, error)
 	// Lists the computer use drivers a profile can select: the built-in cua-driver and drivers provided by extensions.
 	Drivers(context.Context, *v1.DriversRequest) (*v1.DriversResponse, error)
 }
@@ -97,100 +105,20 @@ func NewComputerUseServiceClient(client *connect.Client) ComputerUseServiceClien
 	return &computerUseServiceClient{client: client}
 }
 
-// ComputerUseServiceStatusClientStream is the client stream for the ComputerUseService's Status
-// RPC.
-type ComputerUseServiceStatusClientStream struct {
-	stream connect.ClientStream
-}
-
-// Receive returns the next response message from the server.
-func (s ComputerUseServiceStatusClientStream) Receive() (*v1.Event, error) {
-	var res v1.Event
-	if err := s.stream.Receive(&res); err != nil {
-		return nil, err
-	}
-	return &res, nil
-}
-
-// Close releases the stream's resources. It is idempotent and is typically deferred to clean up a
-// stream abandoned before io.EOF.
-func (s ComputerUseServiceStatusClientStream) Close() error {
-	return s.stream.Close()
-}
-
-// ComputerUseServiceDoctorClientStream is the client stream for the ComputerUseService's Doctor
-// RPC.
-type ComputerUseServiceDoctorClientStream struct {
-	stream connect.ClientStream
-}
-
-// Receive returns the next response message from the server.
-func (s ComputerUseServiceDoctorClientStream) Receive() (*v1.Event, error) {
-	var res v1.Event
-	if err := s.stream.Receive(&res); err != nil {
-		return nil, err
-	}
-	return &res, nil
-}
-
-// Close releases the stream's resources. It is idempotent and is typically deferred to clean up a
-// stream abandoned before io.EOF.
-func (s ComputerUseServiceDoctorClientStream) Close() error {
-	return s.stream.Close()
-}
-
-// ComputerUseServicePermissionsClientStream is the client stream for the ComputerUseService's
-// Permissions RPC.
-type ComputerUseServicePermissionsClientStream struct {
-	stream connect.ClientStream
-}
-
-// Receive returns the next response message from the server.
-func (s ComputerUseServicePermissionsClientStream) Receive() (*v1.Event, error) {
-	var res v1.Event
-	if err := s.stream.Receive(&res); err != nil {
-		return nil, err
-	}
-	return &res, nil
-}
-
-// Close releases the stream's resources. It is idempotent and is typically deferred to clean up a
-// stream abandoned before io.EOF.
-func (s ComputerUseServicePermissionsClientStream) Close() error {
-	return s.stream.Close()
-}
-
-// ComputerUseServiceGrantClientStream is the client stream for the ComputerUseService's Grant RPC.
-type ComputerUseServiceGrantClientStream struct {
-	stream connect.ClientStream
-}
-
-// Receive returns the next response message from the server.
-func (s ComputerUseServiceGrantClientStream) Receive() (*v1.Event, error) {
-	var res v1.Event
-	if err := s.stream.Receive(&res); err != nil {
-		return nil, err
-	}
-	return &res, nil
-}
-
-// Close releases the stream's resources. It is idempotent and is typically deferred to clean up a
-// stream abandoned before io.EOF.
-func (s ComputerUseServiceGrantClientStream) Close() error {
-	return s.stream.Close()
-}
-
 // ComputerUseServiceHandler is an implementation of the
 // icebath.plugins.computeruse.v1.ComputerUseService service.
 type ComputerUseServiceHandler interface {
-	// Streams the selected driver and its runtime contract.
-	Status(context.Context, *v1.StatusRequest, ComputerUseServiceStatusServerStream) error
-	// Streams the driver health report including icebath-specific checks.
-	Doctor(context.Context, *v1.DoctorRequest, ComputerUseServiceDoctorServerStream) error
-	// Streams read-only Accessibility and Screen Recording permission states.
-	Permissions(context.Context, *v1.PermissionsRequest, ComputerUseServicePermissionsServerStream) error
-	// Requests missing macOS privacy permissions (attributed to CuaDriver).
-	Grant(context.Context, *v1.GrantRequest, ComputerUseServiceGrantServerStream) error
+	// Returns the selected driver: whether its program is installed, the version and runtime contract the program reports, whether its
+	// servers answer, its macOS privacy permissions, and whether it is ready.
+	Status(context.Context, *v1.StatusRequest) (*v1.DriverStatus, error)
+	// Runs the selected driver's health checks and returns what each one found.
+	Doctor(context.Context, *v1.DoctorRequest) (*v1.DoctorResponse, error)
+	// Returns whether the selected driver has the macOS Accessibility and Screen Recording permissions. It asks for nothing.
+	Permissions(context.Context, *v1.PermissionsRequest) (*v1.DriverPermissions, error)
+	// Asks macOS for each privacy permission the built-in driver lacks, which shows the system's prompt on the server's computer, and
+	// returns the permissions the driver has once the request ends.
+	// A request sent again with the same request_id gets the first answer and does nothing twice.
+	Grant(context.Context, *v1.GrantRequest) (*v1.DriverPermissions, error)
 	// Lists the computer use drivers a profile can select: the built-in cua-driver and drivers provided by extensions.
 	Drivers(context.Context, *v1.DriversRequest) (*v1.DriversResponse, error)
 }
@@ -208,86 +136,23 @@ func RegisterComputerUseServiceHandler(server *connect.Server, svc ComputerUseSe
 	)
 }
 
-// ComputerUseServiceStatusServerStream is the server stream for the ComputerUseService's Status
-// RPC.
-type ComputerUseServiceStatusServerStream struct {
-	stream connect.ServerStream
-}
-
-// SendHeaders flushes the response headers without a message. The first Send does this implicitly.
-func (s ComputerUseServiceStatusServerStream) SendHeaders() error {
-	return s.stream.SendHeaders()
-}
-
-// Send sends a response message to the client.
-func (s ComputerUseServiceStatusServerStream) Send(res *v1.Event) error {
-	return s.stream.Send(res)
-}
-
-// ComputerUseServiceDoctorServerStream is the server stream for the ComputerUseService's Doctor
-// RPC.
-type ComputerUseServiceDoctorServerStream struct {
-	stream connect.ServerStream
-}
-
-// SendHeaders flushes the response headers without a message. The first Send does this implicitly.
-func (s ComputerUseServiceDoctorServerStream) SendHeaders() error {
-	return s.stream.SendHeaders()
-}
-
-// Send sends a response message to the client.
-func (s ComputerUseServiceDoctorServerStream) Send(res *v1.Event) error {
-	return s.stream.Send(res)
-}
-
-// ComputerUseServicePermissionsServerStream is the server stream for the ComputerUseService's
-// Permissions RPC.
-type ComputerUseServicePermissionsServerStream struct {
-	stream connect.ServerStream
-}
-
-// SendHeaders flushes the response headers without a message. The first Send does this implicitly.
-func (s ComputerUseServicePermissionsServerStream) SendHeaders() error {
-	return s.stream.SendHeaders()
-}
-
-// Send sends a response message to the client.
-func (s ComputerUseServicePermissionsServerStream) Send(res *v1.Event) error {
-	return s.stream.Send(res)
-}
-
-// ComputerUseServiceGrantServerStream is the server stream for the ComputerUseService's Grant RPC.
-type ComputerUseServiceGrantServerStream struct {
-	stream connect.ServerStream
-}
-
-// SendHeaders flushes the response headers without a message. The first Send does this implicitly.
-func (s ComputerUseServiceGrantServerStream) SendHeaders() error {
-	return s.stream.SendHeaders()
-}
-
-// Send sends a response message to the client.
-func (s ComputerUseServiceGrantServerStream) Send(res *v1.Event) error {
-	return s.stream.Send(res)
-}
-
 // UnimplementedComputerUseServiceHandler returns CodeUnimplemented from all methods.
 type UnimplementedComputerUseServiceHandler struct{}
 
-func (UnimplementedComputerUseServiceHandler) Status(context.Context, *v1.StatusRequest, ComputerUseServiceStatusServerStream) error {
-	return connect.NewError(connect.CodeUnimplemented, "icebath.plugins.computeruse.v1.ComputerUseService.Status is not implemented")
+func (UnimplementedComputerUseServiceHandler) Status(context.Context, *v1.StatusRequest) (*v1.DriverStatus, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.computeruse.v1.ComputerUseService.Status is not implemented")
 }
 
-func (UnimplementedComputerUseServiceHandler) Doctor(context.Context, *v1.DoctorRequest, ComputerUseServiceDoctorServerStream) error {
-	return connect.NewError(connect.CodeUnimplemented, "icebath.plugins.computeruse.v1.ComputerUseService.Doctor is not implemented")
+func (UnimplementedComputerUseServiceHandler) Doctor(context.Context, *v1.DoctorRequest) (*v1.DoctorResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.computeruse.v1.ComputerUseService.Doctor is not implemented")
 }
 
-func (UnimplementedComputerUseServiceHandler) Permissions(context.Context, *v1.PermissionsRequest, ComputerUseServicePermissionsServerStream) error {
-	return connect.NewError(connect.CodeUnimplemented, "icebath.plugins.computeruse.v1.ComputerUseService.Permissions is not implemented")
+func (UnimplementedComputerUseServiceHandler) Permissions(context.Context, *v1.PermissionsRequest) (*v1.DriverPermissions, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.computeruse.v1.ComputerUseService.Permissions is not implemented")
 }
 
-func (UnimplementedComputerUseServiceHandler) Grant(context.Context, *v1.GrantRequest, ComputerUseServiceGrantServerStream) error {
-	return connect.NewError(connect.CodeUnimplemented, "icebath.plugins.computeruse.v1.ComputerUseService.Grant is not implemented")
+func (UnimplementedComputerUseServiceHandler) Grant(context.Context, *v1.GrantRequest) (*v1.DriverPermissions, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.computeruse.v1.ComputerUseService.Grant is not implemented")
 }
 
 func (UnimplementedComputerUseServiceHandler) Drivers(context.Context, *v1.DriversRequest) (*v1.DriversResponse, error) {
@@ -298,36 +163,36 @@ type computerUseServiceClient struct {
 	client *connect.Client
 }
 
-func (c *computerUseServiceClient) Status(ctx context.Context, req *v1.StatusRequest) (ComputerUseServiceStatusClientStream, error) {
-	stream, err := c.client.CallServerStream(ctx, computerUseServiceStatusSpec(), req)
-	if err != nil {
-		return ComputerUseServiceStatusClientStream{}, err
+func (c *computerUseServiceClient) Status(ctx context.Context, req *v1.StatusRequest) (*v1.DriverStatus, error) {
+	var res v1.DriverStatus
+	if err := c.client.CallUnary(ctx, computerUseServiceStatusSpec(), req, &res); err != nil {
+		return nil, err
 	}
-	return ComputerUseServiceStatusClientStream{stream: stream}, nil
+	return &res, nil
 }
 
-func (c *computerUseServiceClient) Doctor(ctx context.Context, req *v1.DoctorRequest) (ComputerUseServiceDoctorClientStream, error) {
-	stream, err := c.client.CallServerStream(ctx, computerUseServiceDoctorSpec(), req)
-	if err != nil {
-		return ComputerUseServiceDoctorClientStream{}, err
+func (c *computerUseServiceClient) Doctor(ctx context.Context, req *v1.DoctorRequest) (*v1.DoctorResponse, error) {
+	var res v1.DoctorResponse
+	if err := c.client.CallUnary(ctx, computerUseServiceDoctorSpec(), req, &res); err != nil {
+		return nil, err
 	}
-	return ComputerUseServiceDoctorClientStream{stream: stream}, nil
+	return &res, nil
 }
 
-func (c *computerUseServiceClient) Permissions(ctx context.Context, req *v1.PermissionsRequest) (ComputerUseServicePermissionsClientStream, error) {
-	stream, err := c.client.CallServerStream(ctx, computerUseServicePermissionsSpec(), req)
-	if err != nil {
-		return ComputerUseServicePermissionsClientStream{}, err
+func (c *computerUseServiceClient) Permissions(ctx context.Context, req *v1.PermissionsRequest) (*v1.DriverPermissions, error) {
+	var res v1.DriverPermissions
+	if err := c.client.CallUnary(ctx, computerUseServicePermissionsSpec(), req, &res); err != nil {
+		return nil, err
 	}
-	return ComputerUseServicePermissionsClientStream{stream: stream}, nil
+	return &res, nil
 }
 
-func (c *computerUseServiceClient) Grant(ctx context.Context, req *v1.GrantRequest) (ComputerUseServiceGrantClientStream, error) {
-	stream, err := c.client.CallServerStream(ctx, computerUseServiceGrantSpec(), req)
-	if err != nil {
-		return ComputerUseServiceGrantClientStream{}, err
+func (c *computerUseServiceClient) Grant(ctx context.Context, req *v1.GrantRequest) (*v1.DriverPermissions, error) {
+	var res v1.DriverPermissions
+	if err := c.client.CallUnary(ctx, computerUseServiceGrantSpec(), req, &res); err != nil {
+		return nil, err
 	}
-	return ComputerUseServiceGrantClientStream{stream: stream}, nil
+	return &res, nil
 }
 
 func (c *computerUseServiceClient) Drivers(ctx context.Context, req *v1.DriversRequest) (*v1.DriversResponse, error) {
@@ -345,7 +210,11 @@ func (h computerUseServiceHandler) status(ctx context.Context, _ connect.Spec, s
 	if err := stream.Receive(&req); err != nil {
 		return err
 	}
-	return h.svc.Status(ctx, &req, ComputerUseServiceStatusServerStream{stream: stream})
+	res, err := h.svc.Status(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
 }
 
 func (h computerUseServiceHandler) doctor(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
@@ -353,7 +222,11 @@ func (h computerUseServiceHandler) doctor(ctx context.Context, _ connect.Spec, s
 	if err := stream.Receive(&req); err != nil {
 		return err
 	}
-	return h.svc.Doctor(ctx, &req, ComputerUseServiceDoctorServerStream{stream: stream})
+	res, err := h.svc.Doctor(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
 }
 
 func (h computerUseServiceHandler) permissions(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
@@ -361,7 +234,11 @@ func (h computerUseServiceHandler) permissions(ctx context.Context, _ connect.Sp
 	if err := stream.Receive(&req); err != nil {
 		return err
 	}
-	return h.svc.Permissions(ctx, &req, ComputerUseServicePermissionsServerStream{stream: stream})
+	res, err := h.svc.Permissions(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
 }
 
 func (h computerUseServiceHandler) grant(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
@@ -369,7 +246,11 @@ func (h computerUseServiceHandler) grant(ctx context.Context, _ connect.Spec, st
 	if err := stream.Receive(&req); err != nil {
 		return err
 	}
-	return h.svc.Grant(ctx, &req, ComputerUseServiceGrantServerStream{stream: stream})
+	res, err := h.svc.Grant(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
 }
 
 func (h computerUseServiceHandler) drivers(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {

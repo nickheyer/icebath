@@ -3,8 +3,8 @@ package mail
 // SQLite application_id ('BOTS') identifying the bot message database.
 const application = 1112493139
 
-// SQLite schema for shared bot deliveries, fan-out groups, relayed rosters, loop guard pauses, exchange chains, and peer IDs (timestamps in
-// Unix ms).
+// SQLite schema for shared bot deliveries, fan-out groups, relayed rosters, loop guard pauses, exchange chains, peer IDs, and bots taken
+// off the roster (timestamps in Unix ms).
 const schema = `
 CREATE TABLE IF NOT EXISTS meta (
   name TEXT PRIMARY KEY,
@@ -104,5 +104,10 @@ CREATE TABLE IF NOT EXISTS icebaths (
   icebath TEXT NOT NULL,
   at INTEGER NOT NULL,
   PRIMARY KEY (profile, peer)
+);
+CREATE TABLE IF NOT EXISTS unlisted (
+  profile TEXT PRIMARY KEY,
+  handle TEXT NOT NULL,
+  removed_at INTEGER NOT NULL
 );
 `

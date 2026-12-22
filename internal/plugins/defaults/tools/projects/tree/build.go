@@ -1,4 +1,4 @@
-// Package tree builds the project, repository, lane, and session tree that sidebars show, and pages each project's sessions.
+// Package tree builds the tree of projects, repositories, lanes, and sessions, and pages each project's sessions.
 package tree
 
 import (
@@ -371,7 +371,7 @@ func homeRepo(rows []*sessionsv1.Session, hydrate bool) *projectsv1.TreeRepo {
 	return &projectsv1.TreeRepo{Id: Home, Label: HomeLabel, Lanes: []*projectsv1.TreeLane{lane}, Count: int32(len(rows))}
 }
 
-// seed adds every declared project folder as a repository, even without sessions, so an entered project never renders blank.
+// seed adds every declared project folder as a repository, even without sessions, so a project's node always lists its folders.
 func (b *builder) seed(repos []*projectsv1.TreeRepo, folders []projects.Folder) []*projectsv1.TreeRepo {
 	seen := map[string]bool{}
 	for _, repo := range repos {
@@ -585,7 +585,6 @@ func Build(in Input) Tree {
 		repos := b.seed(b.repos(rows, true), project.Folders)
 		b.collect(project.ID, rows)
 		n := b.node(project.ID, cmp.Or(project.Name, project.ID), project.Main(), repos, int32(len(rows)), newest(rows), rows)
-		n.Color, n.Icon = project.Color, project.Icon
 		out.Nodes = append(out.Nodes, n)
 	}
 	// An explicit target never needs the automatic tiers, which cannot change an explicit project's node.

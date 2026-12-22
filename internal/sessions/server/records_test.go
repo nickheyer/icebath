@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
@@ -35,6 +36,15 @@ type chained struct {
 	broken error
 	// asked counts Tip calls.
 	asked int
+	// chains holds the compression chain of a session, oldest first, which Lineage answers with.
+	chains map[string][]string
+}
+
+func (c *chained) Lineage(_ context.Context, id string) ([]string, error) {
+	if chain, ok := c.chains[id]; ok {
+		return chain, nil
+	}
+	return []string{id}, nil
 }
 
 func (c *chained) Stores() map[string]sessions.Store { return map[string]sessions.Store{"sqlite": c} }
@@ -120,6 +130,26 @@ func TestResolveProjectsThroughTheCompressionChain(t *testing.T) {
 	if !errors.Is(err, store.broken) || connect.CodeOf(err) != connect.CodeFailedPrecondition || failed != nil {
 		t.Fatalf("Resolve with broken chain returned (%v, %v), want store.broken as failed precondition", failed, err)
 	}
+	if refused, _ := errors.AsType[*connect.Error](err); refused == nil || refused.Message() != "Chain lookup failed." {
+		t.Errorf("Resolve with broken chain says %v, want the store's error as a whole sentence", err)
+	}
+	for _, c := range []struct {
+		cause error
+		code  connect.Code
+		said  string
+	}{
+		{context.DeadlineExceeded, connect.CodeDeadlineExceeded, saidStoreLate},
+		{fmt.Errorf("waiting for the writer: %w", context.DeadlineExceeded), connect.CodeDeadlineExceeded, saidStoreLate},
+		{context.Canceled, connect.CodeCanceled, saidStoreStopped},
+	} {
+		store.broken = c.cause
+		_, err := srv.Resolve(ctx, &sessionsv1.ResolveRequest{Ref: "seg-1", Tip: true})
+		refused, _ := errors.AsType[*connect.Error](err)
+		if !errors.Is(err, c.cause) || refused == nil || refused.Code() != c.code || refused.Message() != c.said {
+			t.Errorf("Resolve with the store failing with %v returned %v, want the code %v saying %q", c.cause, err, c.code, c.said)
+		}
+	}
+	store.broken = errors.New("chain lookup failed")
 	if again, err := srv.Resolve(ctx, &sessionsv1.ResolveRequest{Ref: "seg-1"}); err != nil || again.GetSession().GetId() != "seg-1" {
 		t.Fatalf("Resolve(seg-1, Tip=false) with broken chain returned (%v, %v), want seg-1", again.GetSession(), err)
 	}
@@ -211,7 +241,7 @@ func TestCreateReservesAReceiptedConversation(t *testing.T) {
 		made, err := srv.Create(ctx, sent)
 		return made.GetSession(), err
 	}
-	principal := authority.PrincipalLocal.With(srv.sessions.Key())
+	principal := srv.principal()
 	id := authority.LocalID("default", principal, "req-1")
 
 	made, err := create("req-1", "Topic", env)
@@ -223,7 +253,7 @@ func TestCreateReservesAReceiptedConversation(t *testing.T) {
 	}
 	policy := createPolicy(t, store, id)
 	asked, err := jsonx.DecodeLoose([]byte(jsonx.Text(policy["request_json"])))
-	if want := map[string]any{"directory": folder, "profile": "default", "source": "tui", "title": "Topic"}; err != nil ||
+	if want := map[string]any{"directory": folder, "profile": "default", "source": "local", "title": "Topic"}; err != nil ||
 		!jsonx.Equal(asked, want) {
 		t.Fatalf("policy request_json = (%v, %v), want %v without request_id and client_env", policy["request_json"], err, want)
 	}
@@ -328,7 +358,7 @@ func TestCreateReservesAReceiptedConversation(t *testing.T) {
 	}
 }
 
-// TestMarkWithATitleIsOneReceipt verifies that Mark with a title updates title and sidebar flags atomically under one revision, replays
+// TestMarkWithATitleIsOneReceipt verifies that Mark with a title updates title and session flags atomically under one revision, replays
 // idempotently, and rejects a conflicting request reusing the same request ID.
 func TestMarkWithATitleIsOneReceipt(t *testing.T) {
 	srv, _, store := sqliteService(t)

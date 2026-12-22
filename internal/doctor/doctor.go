@@ -13,7 +13,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/registry"
 )
 
-// Status indicates the severity of a finding.
+// Status indicates how severe a finding is.
 type Status int
 
 const (
@@ -87,7 +87,7 @@ func Areas() []AreaInfo {
 	}
 }
 
-// place returns the display sort index of a, or len(Areas()) if unknown.
+// place returns the display sort index for a, or len(Areas()) if unknown.
 func (a Area) place() int {
 	for i, area := range Areas() {
 		if area.ID == a {
@@ -107,7 +107,7 @@ func (a Area) Title() string {
 	return string(a)
 }
 
-// Reach specifies the external dependencies and side effects of a check.
+// Reach specifies the external dependencies and side effects that a check has.
 type Reach int
 
 const (
@@ -159,13 +159,11 @@ type Check struct {
 	Reach Reach
 	// Per-check timeout, defaulting to the timeout for its Reach when zero.
 	Limit time.Duration
-	// Grace extends the repair timeout for remote window checks so timeout findings from the
-	// window arrive before the server gives up.
+	// Extra repair time for a check that runs in a client program, so the client's own timeout findings arrive before the server gives
+	// up
 	Grace time.Duration
-	// Window marks checks specific to a window's local terminal (shortcuts, notifications, image
-	// rendering). A remote server excludes its own window checks and runs the calling window's
-	// checks instead (Ask.Joined).
-	Window bool
+	// Client marks a check that runs in the calling client program and is repaired there (Ask.Joined)
+	Client bool
 	// Executes the check against cfg. Returned errors are reported as check failures.
 	Run func(ctx context.Context, cfg *config.Config) ([]Finding, error)
 }
@@ -257,8 +255,7 @@ func (d *Doctor) all(cfg *config.Config) []Check {
 }
 
 // Problem validates c and returns an error description if its name, title, area, or Run callback
-// is invalid, or "" if valid. Invalid built-in checks panic on registration, while invalid checks
-// sent by a remote window are rejected.
+// is invalid, or "" if valid. An invalid check panics on registration. The server refuses an invalid check that a client program sends.
 func (c Check) Problem() string {
 	switch {
 	case !checkName().MatchString(c.Name):

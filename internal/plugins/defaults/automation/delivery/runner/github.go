@@ -23,7 +23,7 @@ var repository = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompil
 // githubTokens lists environment variables forwarded to gh for authentication.
 var githubTokens = []string{"GH_TOKEN", "GITHUB_TOKEN"}
 
-// githubLimit is the timeout for gh CLI invocations.
+// githubLimit is the timeout for each run of the gh program.
 const githubLimit = 30 * time.Second
 
 // pullRequest parses an owner/repo#number reference.

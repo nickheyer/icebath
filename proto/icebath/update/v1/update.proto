@@ -3,37 +3,90 @@ syntax = "proto3";
 package icebath.update.v1;
 
 import "google/protobuf/timestamp.proto";
+import "icebath/options/v1/options.proto";
 
+// Checks for, plans, applies and records updates of the icebath installation on the server's computer, and restarts the servers that run
+// an older build than the one installed.
 service UpdateService {
   // Returns current build, installation method, update channel, latest check, active update, and pending follow-ups.
-  rpc Status(StatusRequest) returns (StatusResponse);
-  // Checks for a newer version on the current channel.
-  rpc Check(CheckRequest) returns (CheckResponse);
+  rpc Status(StatusRequest) returns (StatusResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Checks for a newer version on the current channel and records the check.
+  rpc Check(CheckRequest) returns (CheckResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
   // Previews the actions an update would take without making changes.
-  rpc Plan(PlanRequest) returns (PlanResponse);
-  // Applies an update, streaming progress lines, confirmation prompts, and the final receipt.
-  rpc Apply(ApplyRequest) returns (stream ApplyResponse);
+  rpc Plan(PlanRequest) returns (PlanResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Applies an update, streaming progress lines, confirmation prompts, and the final receipt. A request sent again with the same
+  // request_id gets the events of the first one from the start and does nothing twice, and the final event also from the server that
+  // takes the settings folder over after the update restarted this one.
+  rpc Apply(ApplyRequest) returns (stream ApplyResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
   // Updates the configured release channel.
-  rpc Channel(ChannelRequest) returns (ChannelResponse);
+  rpc Channel(ChannelRequest) returns (ChannelResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
   // Lists available update channels (stable, main, and channels from the archive).
-  rpc Channels(ChannelsRequest) returns (ChannelsResponse);
+  rpc Channels(ChannelsRequest) returns (ChannelsResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
   // Lists past update receipts, newest first.
-  rpc History(HistoryRequest) returns (HistoryResponse);
+  rpc History(HistoryRequest) returns (HistoryResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
   // Returns a single update receipt by full ID or ID prefix.
-  rpc Receipt(ReceiptRequest) returns (ReceiptResponse);
-  // Streams real-time update lifecycle events, optionally scoped to cross-process notifications for this process.
-  rpc Watch(WatchRequest) returns (stream WatchResponse);
-  // Executes pending post-update or interrupted follow-up steps.
-  rpc Settle(SettleRequest) returns (SettleResponse);
-  // Executes a /update slash command and returns its output.
-  rpc Command(CommandRequest) returns (CommandResponse);
+  rpc Receipt(ReceiptRequest) returns (ReceiptResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Streams update events as they happen. The first message is always what stands as the stream opens: for a stream that is not mine
+  // the newer version the last check found, as an "offered" event, and for a mine stream the notice the update another process runs
+  // stands by, as a "heard" event, or a "none" event when nothing stands. A client learns the state from opening the stream alone, also
+  // when it opens it again after a break, and announces each offered version once, since a stream it opens again sends the standing offer
+  // again. Later, a stream that is not mine gets an "offered" event for a newer version a check finds, and a "none" event when a check
+  // finds that the offer which stood is gone, such as after the update installed it.
+  rpc Watch(WatchRequest) returns (stream WatchResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Executes pending post-update or interrupted follow-up steps. A request sent again with the same request_id gets the first answer and
+  // does nothing twice.
+  rpc Settle(SettleRequest) returns (SettleResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Executes a /update slash command and returns its output. A request sent again with the same request_id gets the first answer and does
+  // nothing twice, also from the server that takes the settings folder over after the command restarted this one.
+  rpc Command(CommandRequest) returns (CommandResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
   // Lists every live icebath process and whether it runs the build installed on disk.
-  rpc Fleet(FleetRequest) returns (FleetResponse);
+  rpc Fleet(FleetRequest) returns (FleetResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
   // Restarts service-managed servers that still run an older build than the one installed on disk, and names the servers to restart by hand.
-  rpc Restart(RestartRequest) returns (RestartResponse);
+  // A request sent again with the same request_id gets the first answer and does nothing twice, also from the server that takes the
+  // settings folder over after this one restarted.
+  rpc Restart(RestartRequest) returns (RestartResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
   // Restarts this server through the service manager that runs it once the work in progress finishes, restarts it now and stops that
-  // work, or cancels a restart that is still waiting.
-  rpc RestartServer(RestartServerRequest) returns (RestartServerResponse);
+  // work, or cancels a restart that is still waiting. A request sent again with the same request_id gets the first answer and does
+  // nothing twice, also from the server that takes the settings folder over after the restart.
+  rpc RestartServer(RestartServerRequest) returns (RestartServerResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
 }
 
 // Binary build metadata.
@@ -113,7 +166,7 @@ message Followup {
 // Other icebath process affected during an update.
 message Process {
   int32 pid = 1;
-  // Process role: "server" or "window".
+  // Process role: "server" for the icebath program, or "embedded" for a program that runs an icebath server in its own process.
   string purpose = 2;
   string profile = 3;
   // Service manager supervising this process, if any.
@@ -127,7 +180,7 @@ message Process {
 // Persisted record of an update execution.
 message Receipt {
   string id = 1;
-  // Trigger source ("screen", "slash", "chat", or "service") and requesting profile.
+  // Trigger source ("client" for an RPC caller, "slash", "chat", or "service" for the automatic update) and requesting profile.
   string by = 2;
   string profile = 3;
   google.protobuf.Timestamp started = 4;
@@ -208,7 +261,7 @@ message Options {
   bool switch_branch = 6;
   // Preserve git stash entries created during a checkout update.
   bool keep_stash = 7;
-  // Request origin (for example, "screen"); empty for direct RPC callers.
+  // Request origin ("slash" or "chat"); empty for an RPC caller, which the receipt records as "client".
   string by = 8;
   // Stop the processes the update closes or restarts at once, interrupting their active work, instead of waiting for it to finish.
   bool force = 9;
@@ -234,6 +287,9 @@ message PlanResponse {
 
 message ApplyRequest {
   Options options = 1;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 2;
 }
 
 message ApplyResponse {
@@ -290,24 +346,36 @@ message ReceiptResponse {
   Receipt receipt = 1;
 }
 
+// Which update events to stream.
 message WatchRequest {
-  // If true, stream only cross-process notifications intended for this process.
+  // If true, stream only the notices the update another process runs sends the server's own process ("heard").
   bool mine = 1;
 }
 
+// One update event.
 message WatchResponse {
-  // Event type: "offered", "started", "step", "status" (transient progress such as a download), "changed", "done", "failed", "heard", or
-  // "completed".
+  // Event type: "offered", "started", "step", "status" (transient progress such as a download), "changed", "done", "failed", "heard",
+  // "completed", or "none": nothing stands (no newer version for a stream that is not mine, no notice of another process for a mine
+  // stream), sent as the first message when nothing stands and when an offer that stood is gone.
   string kind = 1;
+  // The server's sentence about the event; for "none" on a stream that is not mine, what the last check found, or that none ran.
   string text = 2;
+  // Version of icebath the event is about, empty when it names none.
   string version = 3;
+  // ID of the update the event belongs to, as Receipt takes it, empty when it belongs to none.
   string update = 4;
-  // Associated deadline, such as when this terminal closes.
+  // Associated deadline, such as when the update stops this process.
   google.protobuf.Timestamp until = 5;
+  // When the event happened, or for a standing offer when the check that found it ran; unset when the server does not know, as for the
+  // standing notice of another process.
   google.protobuf.Timestamp at = 6;
 }
 
-message SettleRequest {}
+message SettleRequest {
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 1;
+}
 
 message SettleResponse {
   // Summary lines of completed settlement actions.
@@ -316,6 +384,9 @@ message SettleResponse {
 
 message CommandRequest {
   string line = 1;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 2;
 }
 
 message CommandResponse {
@@ -325,7 +396,7 @@ message CommandResponse {
 // Live icebath process and the build it runs.
 message Member {
   int32 pid = 1;
-  // Process role: "server" or "window".
+  // Process role: "server" for the icebath program, or "embedded" for a program that runs an icebath server in its own process.
   string purpose = 2;
   string profile = 3;
   // Service manager supervising this process, if any.
@@ -348,7 +419,11 @@ message FleetResponse {
   repeated Member members = 2;
 }
 
-message RestartRequest {}
+message RestartRequest {
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 1;
+}
 
 message RestartResponse {
   // One line per server restarted, confirmed, skipped, or left for a manual restart.
@@ -367,6 +442,9 @@ enum ServerRestart {
 
 message RestartServerRequest {
   ServerRestart how = 1;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 2;
 }
 
 message RestartServerResponse {

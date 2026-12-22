@@ -3,13 +3,11 @@ package terminal
 import (
 	"maps"
 	"os"
-	"os/exec"
 	"os/user"
 	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
-	"sync"
 
 	"github.com/rs/zerolog/log"
 
@@ -22,34 +20,46 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/proc"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
-	"github.com/nickheyer/icebath/v2/pkg/term"
 )
 
-// blocked lists core credential variables excluded from all commands (GitHub tokens, sudo password, sign-in seed, HTTP API key, and
-// /metrics token). Provider keys and other component secrets are registered by their owners.
+// blocked lists core credential variables excluded from all commands (GitHub tokens, sudo password, sign-in seed, HTTP API key, server
+// password and /metrics token). Provider keys and other component secrets are registered by their owners.
 var blocked = []string{"GH_TOKEN", "GITHUB_TOKEN", "ICEBATH_GITHUB_TOKEN", "SUDO_PASSWORD", config.SigninVariable,
-	serverconfig.APIKeyVariable, monitoringconfig.TokenVariable}
+	serverconfig.APIKeyVariable, serverconfig.TokenVariable, monitoringconfig.TokenVariable}
 
 // forcePrefix marks variables explicitly injected by a backend, bypassing credential filtering.
 const forcePrefix = "_ICEBATH_FORCE_"
 
-// supervisorIdentity lists process-supervisor and terminal-resume variables stripped from child processes.
-var supervisorIdentity = []string{"ICEBATH_LAUNCHD_LABEL", "ICEBATH_GATEWAY_EXTERNAL_SUPERVISOR", "NOTIFY_SOCKET", "WATCHDOG_USEC", "WATCHDOG_PID",
-	term.ResumeVariable, SpawnEnv}
+// PaneToken is the variable through which a terminal pane hands the program it runs the credential of the OSC 7577 program resume
+// protocol. The server writes nothing to a terminal, so the credential is of no use to it, and no process it starts inherits it.
+const PaneToken = "OSC7577_TOKEN"
+
+// unshared lists the process variables a child process never inherits, even through a passthrough: the notification socket and
+// watchdog of systemd, the pane credential, the server password a launch gives, and SpawnEnv, which marks a process the server spawned.
+var unshared = []string{"NOTIFY_SOCKET", "WATCHDOG_USEC", "WATCHDOG_PID", PaneToken, serverconfig.TokenVariable, SpawnEnv}
+
+// DropPaneToken removes PaneToken from this process's environment, so nothing the standalone server starts inherits it. Only the
+// standalone program calls it, before it starts any process: an embedded server leaves the importing program's environment alone, and
+// the environments it builds for what it starts (ChildEnv, PersonEnv, ownEnviron) leave the variable out instead. The server password a
+// launch gives leaves the standalone program's environment the same way (config.Config.Take), and the same environments leave it out.
+func DropPaneToken() {
+	os.Unsetenv(PaneToken)
+}
+
+// ownEnviron returns this process's environment without the variables a child never inherits (unshared), for a program the server runs
+// for itself.
+func ownEnviron() []string {
+	return slices.DeleteFunc(os.Environ(), func(entry string) bool {
+		name, _, _ := strings.Cut(entry, "=")
+		return slices.ContainsFunc(unshared, func(id string) bool { return strings.EqualFold(id, name) })
+	})
+}
 
 // LineageEnv marks processes started during an agent turn so nested runs are not treated as direct user invocations.
 const LineageEnv = "ICEBATH_TURN_LINEAGE"
 
 // lineage lists variables indicating a process originated from an agent turn, subagent session, or background terminal job.
 var lineage = []string{LineageEnv, tools.DelegatedMarker, SpawnEnv}
-
-// Launched reports whether lookup contains any lineage marker (presence alone counts, even if empty).
-func Launched(lookup func(string) (string, bool)) bool {
-	return slices.ContainsFunc(lineage, func(name string) bool {
-		_, ok := lookup(name)
-		return ok
-	})
-}
 
 // internalSecret reports whether name matches a dynamic internal credential naming pattern.
 func internalSecret(name string) bool {
@@ -327,8 +337,10 @@ func (t *Terminal) childEnv(cfg *config.Config, base, extra, needed map[string]s
 			}
 		}
 	}
-	for _, name := range supervisorIdentity {
-		delete(out, name)
+	for name := range out {
+		if slices.ContainsFunc(unshared, func(id string) bool { return strings.EqualFold(id, name) }) {
+			delete(out, name)
+		}
 	}
 	out[LineageEnv] = "1"
 	if key, ok := PathKey(out); ok {
@@ -365,7 +377,7 @@ func (t *Terminal) forwarded(cfg *config.Config, known secrets, passed map[strin
 	}
 	out := map[string]string{}
 	for _, name := range names {
-		if known.managed(name) || slices.ContainsFunc(supervisorIdentity, func(id string) bool { return strings.EqualFold(id, name) }) {
+		if known.managed(name) || slices.ContainsFunc(unshared, func(id string) bool { return strings.EqualFold(id, name) }) {
 			continue
 		}
 		if value, ok := cfg.LookupEnv(name); ok {
@@ -446,29 +458,30 @@ func PathKey(env map[string]string) (string, bool) {
 // sanePath provides fallback PATH entries for minimal environments.
 const sanePath = "/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 
-// completePath appends standard directories, profile bin, and ~/.local/bin to path when missing, and prepends the icebath binary directory.
+// completePath appends standard directories, the profile bin folder and ~/.local/bin to path when they are missing. The folder of the
+// icebath program is never put on it for a child's sake: no command the agent runs has a use for the icebath program.
 func completePath(cfg *config.Config, path string) string {
-	if runtime.GOOS != "windows" {
-		var entries []string
-		add := func(entry string) {
-			if entry != "" && !slices.Contains(entries, entry) {
-				entries = append(entries, entry)
-			}
-		}
-		for _, entry := range strings.Split(path, ":") {
-			add(entry)
-		}
-		for _, entry := range strings.Split(sanePath, ":") {
-			add(entry)
-		}
-		for _, dir := range []string{filepath.Join(cfg.ProfileDir(cfg.Profile()), "bin"), userLocalBin()} {
-			if dir != "" && fsx.IsDir(dir) {
-				add(dir)
-			}
-		}
-		path = strings.Join(entries, ":")
+	if runtime.GOOS == "windows" {
+		return path
 	}
-	return PrependMissing(path, ownBinDir())
+	var entries []string
+	add := func(entry string) {
+		if entry != "" && !slices.Contains(entries, entry) {
+			entries = append(entries, entry)
+		}
+	}
+	for _, entry := range strings.Split(path, ":") {
+		add(entry)
+	}
+	for _, entry := range strings.Split(sanePath, ":") {
+		add(entry)
+	}
+	for _, dir := range []string{filepath.Join(cfg.ProfileDir(cfg.Profile()), "bin"), userLocalBin()} {
+		if dir != "" && fsx.IsDir(dir) {
+			add(dir)
+		}
+	}
+	return strings.Join(entries, ":")
 }
 
 // userLocalBin returns the user's ~/.local/bin path, or empty if the home directory is unavailable.
@@ -478,43 +491,6 @@ func userLocalBin() string {
 		return ""
 	}
 	return filepath.Join(home, ".local", "bin")
-}
-
-// ownBin caches the icebath binary directory lookup keyed by PATH and executable path.
-var ownBin struct {
-	sync.Mutex
-	looked         bool
-	path, exe, dir string
-}
-
-// ownBinDir returns the directory containing the icebath binary, refreshing when PATH or executable path changes.
-func ownBinDir() string {
-	path := os.Getenv("PATH")
-	exe, err := os.Executable()
-	if err != nil {
-		exe = ""
-	}
-	ownBin.Lock()
-	if ownBin.looked && ownBin.path == path && ownBin.exe == exe {
-		dir := ownBin.dir
-		ownBin.Unlock()
-		return dir
-	}
-	ownBin.Unlock()
-	candidate := ""
-	if found, err := exec.LookPath("icebath"); err == nil {
-		candidate = filepath.Dir(found)
-	} else if base := strings.ToLower(filepath.Base(exe)); exe != "" && (base == "icebath" || strings.HasPrefix(base, "icebath.")) {
-		candidate = filepath.Dir(exe)
-	}
-	dir := ""
-	if candidate != "" && fsx.IsDir(candidate) {
-		dir = candidate
-	}
-	ownBin.Lock()
-	ownBin.looked, ownBin.path, ownBin.exe, ownBin.dir = true, path, exe, dir
-	ownBin.Unlock()
-	return dir
 }
 
 // PrependMissing prepends any dirs not already present in path while preserving existing order.

@@ -89,7 +89,8 @@ func (h *Packages) toolchain(ctx context.Context, cfg *config.Config, realize, e
 			if !realize {
 				return "", "", false, nil
 			}
-			return "", "", false, Failure(name, "Installed, but binary was not found at expected path.", "Run Check in /programs to reinstall it.")
+			return "", "", false, Failure(name, "Installed, but binary was not found at expected path.",
+				"/programs check "+name+" reinstalls it.")
 		}
 		binaries[name] = got.Binary
 	}
@@ -241,7 +242,7 @@ func bridgedIndex(env map[string]string, prefix string) (map[string]string, erro
 }
 
 // pipConfIndex reads the global index-url setting from pip configuration files in pip's precedence order: global, user (skipped when
-// PIP_CONFIG_FILE names an existing file), the interpreter prefix's own file, then PIP_CONFIG_FILE; the last file setting it wins.
+// PIP_CONFIG_FILE names an existing file), the interpreter prefix's own file, then PIP_CONFIG_FILE. The last file setting it wins.
 func pipConfIndex(env map[string]string, prefix string) (string, error) {
 	home, _ := os.UserHomeDir()
 	explicit := env["PIP_CONFIG_FILE"]
@@ -427,7 +428,7 @@ func (e *pyenv) run(ctx context.Context, args []string, dir string, timeout time
 		}
 		return uvResult{}, err
 	}
-	// Keep only the last 20000 characters for classify marker matching; full output is written to the log file.
+	// Only the last 20000 characters are kept for classify marker matching. The full output is written to the log file.
 	result := uvResult{code: r.code, output: strs.Tail(output, 20000)}
 	if r.code != 0 {
 		result.log = keepLog(e.logs, "uv-"+args[0], output)
@@ -490,7 +491,7 @@ func (e *pyenv) lock(ctx context.Context, project string, upgrade bool, timeout 
 }
 
 // compileBytecode reports whether uv sync should byte-compile every installed package up front. On POSIX that avoids a stall on
-// first import; on Windows eager compilation writes tens of thousands of .pyc files under real-time antivirus scanning, which costs far
+// first import. On Windows eager compilation writes tens of thousands of .pyc files under real-time antivirus scanning, which costs far
 // more than Python compiling the modules it imports lazily.
 func compileBytecode() bool {
 	return runtime.GOOS != "windows"
@@ -507,7 +508,7 @@ func (e *pyenv) sync(ctx context.Context, project string, timeout time.Duration)
 		if err != nil || !bytecodeFailure(r) {
 			return r, err
 		}
-		reporter(e.report).Line("Bytecode compilation failed; retrying install without it. Modules will compile on first import.", ToneDim)
+		reporter(e.report).Line("Bytecode compilation failed, so the install is retried without it. Modules compile on first import.", ToneDetail)
 		return e.run(ctx, slices.DeleteFunc(slices.Clone(args), func(a string) bool { return a == "--compile-bytecode" }), project, cmp.Or(timeout, defaultUVTimeout))
 	})
 	if err != nil {
@@ -617,7 +618,7 @@ func (e *pyenv) recovering(ctx context.Context, stage string, attempt func() (uv
 			delete(union, name)
 		}
 		names := slices.Sorted(maps.Keys(union))
-		reporter(e.report).Line(fmt.Sprintf("Cached download for %s is corrupt; deleting and retrying.", strs.And(names)), ToneDim)
+		reporter(e.report).Line(fmt.Sprintf("Cached download for %s is corrupt, so it is deleted and downloaded again.", strs.And(names)), ToneDetail)
 		if err := e.purge(ctx, names); err != nil {
 			if ie, ok := errors.AsType[*InstallError](err); ok {
 				return r, &InstallError{Package: ie.Package, Cause: fmt.Sprintf("%s (while %s failed).", sentenceAbout(ie.Cause, ie.Package),
@@ -636,7 +637,7 @@ func (e *pyenv) recovering(ctx context.Context, stage string, attempt func() (uv
 		return r, nil
 	}
 	if still := failedCached(r.output); len(still) > 0 {
-		remedy := "Run Check in /programs to clear corrupt downloads, then try again."
+		remedy := "Run /programs check to clear corrupt downloads, then try again."
 		if subset(still, purged) {
 			remedy = "The package source is serving a corrupt file. Try again later."
 		}
@@ -867,7 +868,7 @@ func (h *Packages) headroom(root, name string, r Reporter) error {
 		return nil
 	}
 	if fsx.IsDir(h.uvCache()) {
-		r.Line(fmt.Sprintf("Only %s is free; deleting the Python package cache to make room.", strs.Size(float64(free))), ToneWarn)
+		r.Line(fmt.Sprintf("Only %s is free, so the Python package cache is deleted to make room.", strs.Size(float64(free))), ToneWarn)
 		if err := removeTree(h.uvCache()); err != nil {
 			return err
 		}
@@ -1039,7 +1040,7 @@ func (h *Packages) projectEnvironment(ctx context.Context, cfg *config.Config, r
 			return "", err
 		}
 		// With every workspace member selected, uv has no single project for --no-install-project to drop, so the root is also named
-		// explicitly; the members and every dependency still install.
+		// explicitly. The members and every dependency still install.
 		args := []string{"sync", "--frozen", "--all-packages", "--python", e.python, "--no-install-project", "--no-install-package",
 			doc.Project.Name}
 		if compileBytecode() {

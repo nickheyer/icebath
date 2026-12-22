@@ -47,6 +47,8 @@ type service struct {
 
 	mu    sync.Mutex
 	known map[string]*facts
+	// Answers of the Rename requests that carried a request ID
+	renamed server.Receipts[*workspacev1.RenameResponse]
 }
 
 // facts is what is remembered about one terminal environment: its home folder and whether rename works there.
@@ -529,6 +531,24 @@ func (s *service) Write(ctx context.Context, request *workspacev1.WriteRequest) 
 // links lead, passes the write checks, and the root, the workspace user's home, icebath's data folder and the folders above them are
 // never renamed.
 func (s *service) Rename(ctx context.Context, request *workspacev1.RenameRequest) (*workspacev1.RenameResponse, error) {
+	cfg, err := server.Profile(ctx, s.config, request.GetScope().GetProfile())
+	if err != nil {
+		return nil, err
+	}
+	id := request.GetRequestId()
+	scope := strings.Join([]string{cfg.Profile(), request.GetScope().GetSessionId(), request.GetScope().GetFolder(), request.GetPath(),
+		request.GetName()}, "\x00")
+	return s.renamed.Once(ctx, scope, id, func() (*workspacev1.RenameResponse, error) {
+		if id != "" {
+			// The first request finishes the rename it started when its caller goes away, so a repeat reads the new path.
+			return s.rename(context.WithoutCancel(ctx), request)
+		}
+		return s.rename(ctx, request)
+	})
+}
+
+// rename renames the file or folder request names within its parent folder, as Rename describes.
+func (s *service) rename(ctx context.Context, request *workspacev1.RenameRequest) (*workspacev1.RenameResponse, error) {
 	o, err := s.open(ctx, request.GetScope())
 	if err != nil {
 		return nil, err

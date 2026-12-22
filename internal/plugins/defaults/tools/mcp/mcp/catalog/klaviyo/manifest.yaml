@@ -9,7 +9,7 @@ source: https://developers.klaviyo.com/en/docs/klaviyo_mcp_server
 # Official vendor-hosted remote MCP (URL-only: icebath never spawns a local
 # process for this entry). Native OAuth 2.1 + Dynamic Client Registration
 # (verified live: RFC 9728 protected-resource metadata -> AS metadata with
-# registration_endpoint); icebath's MCP client + mcp_oauth_manager handle
+# registration_endpoint); icebath's MCP client handles
 # discovery, PKCE, token exchange, and refresh.
 
 transport:
@@ -28,5 +28,5 @@ post_install: >-
 
   The default URL enables about 40 core tools and excludes tools that read
   user-generated content, as recommended by Klaviyo to mitigate prompt
-  injection. To enable all 262 tools, remove the query string starting at ?
-  from the Address field on this server's page in /mcp.
+  injection. To enable all 262 tools, drop the query string from its address
+  with /mcp connect klaviyo signin https://mcp.klaviyo.com/mcp.

@@ -2,11 +2,8 @@ package config
 
 const (
 	Name         = "xai"
-	XAIName      = Name
 	Title        = "xAI"
-	XAITitle     = Title
 	BaseURL      = "https://api.x.ai/v1"
-	XAIBaseURL   = BaseURL
 	OAuthBaseURL = BaseURL
 )
 

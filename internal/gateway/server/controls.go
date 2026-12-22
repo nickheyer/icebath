@@ -24,10 +24,15 @@ type controlling interface {
 	PauseApp(profile, app, by string, pause bool) (string, error)
 }
 
+// controlsOf returns the chat controls of gw, or false when it offers none.
+func controlsOf(gw host) (controlling, bool) {
+	c, ok := gw.(controlling)
+	return c, ok
+}
+
 // controls returns the gateway's chat controls, or false when the host offers none.
 func (s *service) controls() (controlling, bool) {
-	c, ok := s.gateway.(controlling)
-	return c, ok
+	return controlsOf(s.gateway)
 }
 
 // chatAt parses a chat address ("chat" or "chat:thread") for platform the way deliveries address it.
@@ -54,19 +59,6 @@ func (s *service) muteOf(profile, app string, out *gatewayv1.Chat, chat gateway.
 	out.Muted = state.On
 	if state.On && !state.Until.IsZero() {
 		out.MutedUntil = timestamppb.New(state.Until)
-	}
-}
-
-// pauseOf fills the pause and attempt fields of a listed chat app.
-func (s *service) pauseOf(profile string, status gateway.Status, out *gatewayv1.App) {
-	out.Attempts = int32(status.Tries)
-	// A chat app failing for longer than the reconnect alert time needs attention; reconnecting continues (gateway recovery.go).
-	out.Attention = status.Attention
-	if !status.Failing.IsZero() {
-		out.Failing = timestamppb.New(status.Failing)
-	}
-	if c, ok := s.controls(); ok {
-		out.Paused, _ = c.Paused(profile, status.Platform.Name)
 	}
 }
 
@@ -136,9 +128,13 @@ func (s *service) Pause(ctx context.Context, request *gatewayv1.PauseRequest) (*
 	if !ok {
 		return nil, connect.NewError(connect.CodeUnimplemented, "Pausing chat app reconnection is not available in this icebath instance.")
 	}
-	said, err := c.PauseApp(cfg.Profile(), request.GetApp(), "an app connected to icebath", request.GetPaused())
-	if err != nil {
-		return nil, connect.NewError(connect.CodeFailedPrecondition, err.Error())
-	}
-	return &gatewayv1.PauseResponse{Message: said}, nil
+	// A pause and a resume of one app are different requests, so each keeps its request IDs apart.
+	scope := cfg.Profile() + "\x00" + strings.TrimSpace(request.GetApp()) + "\x00" + fmt.Sprint(request.GetPaused())
+	return s.paused.Once(ctx, scope, request.GetRequestId(), func() (*gatewayv1.PauseResponse, error) {
+		said, err := c.PauseApp(cfg.Profile(), request.GetApp(), "an app connected to icebath", request.GetPaused())
+		if err != nil {
+			return nil, connect.NewError(connect.CodeFailedPrecondition, err.Error())
+		}
+		return &gatewayv1.PauseResponse{Message: said}, nil
+	})
 }

@@ -259,8 +259,18 @@ func dollars(cost float64) string {
 	return "$" + strconv.FormatFloat(cost, 'f', 2, 64)
 }
 
-// Line formats the summary line for a reply, or returns an empty string for tool-less replies under two seconds.
+// Line formats the summary line a chat app shows for a reply, Words after the Prefix mark, or returns an empty string for tool-less
+// replies under two seconds.
 func Line(took time.Duration, t *Tally, spent Spent) string {
+	if words := Words(took, t, spent); words != "" {
+		return Prefix + " " + words
+	}
+	return ""
+}
+
+// Words sums up a reply in one line: how long it took, what its tools did, its service tier, tokens and cost. It is empty for a
+// tool-less reply under two seconds.
+func Words(took time.Duration, t *Tally, spent Spent) string {
 	if t == nil {
 		t = &Tally{}
 	}
@@ -307,5 +317,98 @@ func Line(took time.Duration, t *Tally, spent Spent) string {
 	if spent.Cost > 0 {
 		segments = append(segments, dollars(spent.Cost))
 	}
-	return Prefix + " " + strings.Join(append([]string{Elapsed(took)}, segments...), " · ")
+	return strings.Join(append([]string{Elapsed(took)}, segments...), " · ")
+}
+
+// Files returns how many files the tally's tools edited.
+func (t *Tally) Files() int {
+	if t == nil {
+		return 0
+	}
+	return t.counts[editVerb]["files"]
+}
+
+// Lines returns the lines the tally's edits added and removed, and whether any edit reported them.
+func (t *Tally) Lines() (added, removed int, known bool) {
+	if t == nil {
+		return 0, 0, false
+	}
+	return t.added, t.removed, t.deltas
+}
+
+// Visit sums up what happened in a session over a span of time.
+type Visit struct {
+	ID, Title string
+	Lasted    time.Duration
+	// Messages in the span, the ones the person sent, and the tool calls the replies made.
+	Messages, Mine, Calls int
+	Spent                 Spent
+	Tally                 *Tally
+}
+
+// Lasted formats a duration in its non-zero hours, minutes and seconds.
+func Lasted(d time.Duration) string {
+	var parts []string
+	for _, unit := range []struct {
+		length time.Duration
+		one    string
+	}{{time.Hour, "hours"}, {time.Minute, "minutes"}, {time.Second, "seconds"}} {
+		if n := int(d / unit.length); n > 0 {
+			parts = append(parts, Plural(n, unit.one))
+			d -= time.Duration(n) * unit.length
+		}
+	}
+	if len(parts) == 0 {
+		return "Less than a second"
+	}
+	return strings.Join(parts, ", ")
+}
+
+// Edited formats the files the tally's tools edited with the lines they changed, or returns an empty string when none was edited.
+func (t *Tally) Edited() string {
+	files := t.Files()
+	if files == 0 {
+		return ""
+	}
+	out := editVerb + " " + Plural(files, "files")
+	if added, removed, known := t.Lines(); known {
+		out += " +" + strconv.Itoa(added) + " -" + strconv.Itoa(removed)
+	}
+	return out
+}
+
+// Lines sums up the visit, one fact a line: the session and its title, how long the visit lasted, its messages, what it spent and
+// the files it edited.
+func (v Visit) Lines() []string {
+	var lines []string
+	row := func(label, value string) {
+		if value != "" {
+			lines = append(lines, label+" "+value)
+		}
+	}
+	row("Session:", v.ID)
+	row("Title:", v.Title)
+	row("Duration:", Lasted(v.Lasted.Round(time.Second)))
+	messages := Plural(v.Messages, "messages")
+	var of []string
+	if v.Mine > 0 {
+		of = append(of, strconv.Itoa(v.Mine)+" from you")
+	}
+	if v.Calls > 0 {
+		of = append(of, Plural(v.Calls, "tool calls"))
+	}
+	if len(of) > 0 {
+		messages += ", " + strings.Join(of, ", ")
+	}
+	row("Messages:", messages)
+	var spent []string
+	if v.Spent.Tokens > 0 {
+		spent = append(spent, tokens(v.Spent.Tokens))
+	}
+	if v.Spent.Cost > 0 {
+		spent = append(spent, dollars(v.Spent.Cost))
+	}
+	row("Spent:", strings.Join(spent, ", "))
+	row("Files:", v.Tally.Edited())
+	return lines
 }

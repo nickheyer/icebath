@@ -15,8 +15,8 @@ func TestLaunchdWrappersAndReloadLaterQuoting(t *testing.T) {
 	exe := "/Applications/My Apps/icebath"
 	agent := wrapped(exe, "/Users/nick/Library/Logs/out.log", "/Users/nick/Library/Logs/err.log")
 	got, ok := unwrapped(agent)
-	if !ok || !slices.Equal(got, []string{exe, "server"}) {
-		t.Fatalf("unwrapped(wrapped) = (%q, %v), want ([%q server], true)", got, ok, exe)
+	if !ok || !slices.Equal(got, []string{exe}) {
+		t.Fatalf("unwrapped(wrapped) = (%q, %v), want ([%q], true)", got, ok, exe)
 	}
 	if agent[8] != strconv.Itoa(HeldExit) || !strings.Contains(agent[4], "const held = parseInt(argv[3], 10)") ||
 		!strings.Contains(agent[4], "code === held ? 0 : code") || !strings.Contains(agent[4], "$.kill(pid, 15)") {
@@ -25,8 +25,8 @@ func TestLaunchdWrappersAndReloadLaterQuoting(t *testing.T) {
 
 	daemon := wrappedDaemon(exe)
 	got, ok = unwrapped(daemon)
-	if !ok || !slices.Equal(got, []string{exe, "server"}) {
-		t.Fatalf("unwrapped(wrappedDaemon) = (%q, %v), want ([%q server], true)", got, ok, exe)
+	if !ok || !slices.Equal(got, []string{exe}) {
+		t.Fatalf("unwrapped(wrappedDaemon) = (%q, %v), want ([%q], true)", got, ok, exe)
 	}
 	if !strings.Contains(daemon[2], "-eq "+strconv.Itoa(HeldExit)) || !strings.Contains(daemon[2], "kill -TERM") {
 		t.Errorf("daemon wrapper missing HeldExit->0 mapping or SIGTERM trap: %s", daemon[2])
@@ -65,8 +65,14 @@ func TestEnrollLaunchdAgentPlistParsesBack(t *testing.T) {
 	if !parsed.owned {
 		t.Error("parsed plist not marked owned")
 	}
-	if !slices.Equal(parsed.args, []string{exe, "server"}) {
-		t.Errorf("parsed args = %q, want [%q server]", parsed.args, exe)
+	if !slices.Equal(parsed.args, []string{exe}) {
+		t.Errorf("parsed args = %q, want [%q]", parsed.args, exe)
+	}
+	if !serves(parsed.args) || len(arguments(parsed.args)) != 0 {
+		t.Errorf("the job icebath writes = %q, want one that starts icebath with no arguments", parsed.args)
+	}
+	if old := append(slices.Clone(parsed.args), "server"); !serves(old) || !slices.Equal(arguments(old), []string{"server"}) {
+		t.Errorf("a job that passes server = %q, want it found with the argument kept", old)
 	}
 	wantExit := min(defaultStop, agentExitMost)
 	if os.Geteuid() == 0 {

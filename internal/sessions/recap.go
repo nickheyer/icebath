@@ -7,8 +7,8 @@ import (
 	"strings"
 
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
+	"github.com/nickheyer/icebath/v2/pkg/safetext"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
-	"github.com/nickheyer/icebath/v2/pkg/term"
 )
 
 // Recap limits: the user and assistant messages a recap calls recent, the one-line preview lengths, and the list caps.
@@ -83,7 +83,8 @@ func Recapped(title string, messages []*sessionsv1.Message, touched func(name, a
 	return r
 }
 
-// Text renders the recap as plain lines that fit an 80-column terminal or a chat bubble. id names the session when it has no title.
+// Text writes the recap as plain lines of at most 80 characters, short enough for a chat bubble. id names the session when it has no
+// title.
 func (r Recap) Text(id string) string {
 	var b strings.Builder
 	b.WriteString("Session recap")
@@ -170,7 +171,7 @@ func latestText(messages []*sessionsv1.Message, role sessionsv1.Role) string {
 // recapLine strips terminal escapes and control characters from stored text, which is untrusted for display, and cuts it to one line of
 // at most limit runes.
 func recapLine(text string, limit int) string {
-	return strs.Fit(strs.Line(term.SanitizeDisplay(text)), limit, "...")
+	return strs.Fit(strs.Line(safetext.SanitizeDisplay(text)), limit, "...")
 }
 
 // capped joins the first limit items with commas and counts the rest.

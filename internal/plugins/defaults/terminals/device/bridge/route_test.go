@@ -21,14 +21,14 @@ func TestADeclinedStandingGrantIsNotAskedForAgain(t *testing.T) {
 	if g.declined() || g.standing() != "once-1" {
 		t.Fatalf("after a kept grant: declined=%v standing=%q", g.declined(), g.standing())
 	}
-	// The client forgot that grant and the person declined a new one.
+	// The client forgot that grant and the user declined a new one.
 	g.drop("once-1")
 	g.refuse()
 	if !g.declined() || g.standing() != "" {
 		t.Fatalf("after the grant was dropped and refused: declined=%v standing=%q", g.declined(), g.standing())
 	}
-	// A session grant clears the refusal as well.
-	g.keepSession("session-1", 60)
+	// A session grant clears the refusal as well. It lasts a week, so the check after it never runs past its end however slow the computer.
+	g.keepSession("session-1", grantLongest)
 	if g.declined() || g.standing() != "session-1" {
 		t.Fatalf("after a session grant: declined=%v standing=%q", g.declined(), g.standing())
 	}
@@ -37,6 +37,38 @@ func TestADeclinedStandingGrantIsNotAskedForAgain(t *testing.T) {
 	g.drop("")
 	if g.declined() || g.standing() != "" {
 		t.Fatalf("after the device was declared again: declined=%v standing=%q", g.declined(), g.standing())
+	}
+}
+
+// A window's Serve stream carries requests only while the window declares that device with execution on: off, another device and the
+// window going away each end it, while declaring the same device again in another mode keeps it.
+func TestADeclarationEndsTheServeStreamItNoLongerAllows(t *testing.T) {
+	const win, device = "win-1", "device-1234"
+	for _, c := range []struct {
+		name string
+		next *server.Device
+		ends bool
+	}{
+		{"the same device in another mode", &server.Device{ID: device, Mode: "always"}, false},
+		{"execution turned off", &server.Device{ID: device, Mode: "off"}, true},
+		{"another device", &server.Device{ID: "device-5678", Mode: "ask"}, true},
+		{"the window gone", nil, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			b := New(nil)
+			b.Declared(win, &server.Device{ID: device, Mode: "ask"})
+			serving := b.Serve(t.Context(), win, device)
+			b.Declared(win, c.next)
+			if ended := serving.closing(); ended != c.ends {
+				t.Fatalf("the Serve stream ended %t, want %t", ended, c.ends)
+			}
+			if !c.ends {
+				b.Unserve(serving)
+				if !serving.closing() {
+					t.Fatal("Unserve left the Serve stream open")
+				}
+			}
+		})
 	}
 }
 

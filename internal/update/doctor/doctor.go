@@ -10,6 +10,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/doctor"
 	"github.com/nickheyer/icebath/v2/internal/install"
+	"github.com/nickheyer/icebath/v2/internal/server"
 	"github.com/nickheyer/icebath/v2/internal/update"
 )
 
@@ -42,6 +43,10 @@ func (c checks) fleet(context.Context, *config.Config) ([]doctor.Finding, error)
 		findings = append(findings, doctor.Finding{Status: doctor.Warn, Text: "A server still runs an older build", Detail: said,
 			Fix: "Run /update restart, or restart the server by hand.", Key: said,
 			Repair: func(ctx context.Context) (string, error) {
+				// Held as UpdateService.Restart holds the same restart.
+				if err := server.Demand(ctx, server.CanLower, "Restarting the servers on an older build"); err != nil {
+					return "", err
+				}
 				lines, err := c.updater.Restart(ctx, nil)
 				return strings.Join(lines, " "), err
 			}})
@@ -78,7 +83,13 @@ func (c checks) interrupted(context.Context, *config.Config) ([]doctor.Finding, 
 	}
 	return []doctor.Finding{{Status: doctor.Fail, Text: "An icebath update was interrupted", Detail: what,
 		Fix: "Choose Repair or use /update settle to finish the update or restore the previous version.", Key: "interrupted",
-		Repair: func(context.Context) (string, error) { return c.updater.Recover() }}}, nil
+		Repair: func(ctx context.Context) (string, error) {
+			// Held as UpdateService.Settle holds the same recovery.
+			if err := server.Demand(ctx, server.CanLower, "Recovering an interrupted update"); err != nil {
+				return "", err
+			}
+			return c.updater.Recover()
+		}}}, nil
 }
 
 // owed reports unfinished post-update tasks or pending user actions.
@@ -93,6 +104,10 @@ func (c checks) owed(context.Context, *config.Config) ([]doctor.Finding, error) 
 		findings = append(findings, doctor.Finding{Status: doctor.Warn, Text: "Unfinished update step: " + step, Detail: why,
 			Fix: "Choose Repair or use /update settle to try this step now.", Key: "step-" + step,
 			Repair: func(ctx context.Context) (string, error) {
+				// Held as UpdateService.Settle holds the same steps.
+				if err := server.Demand(ctx, server.CanLower, "Finishing the steps of an update"); err != nil {
+					return "", err
+				}
 				left, err := c.updater.Settle(ctx)
 				if err != nil {
 					return "", err

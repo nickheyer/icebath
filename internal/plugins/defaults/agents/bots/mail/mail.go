@@ -46,7 +46,7 @@ func Ended(status string) bool {
 const (
 	// Local bot via its Bot Session message tool.
 	FromBot = "bot"
-	// User via the Bots screen, /bots command, or HTTP API.
+	// User via BotsService, the /bots command, or the HTTP API.
 	FromPerson = "person"
 	// Background run delivering results to a Bot Session, such as a scheduled job.
 	FromJob = "job"
@@ -356,6 +356,8 @@ type Receipt struct {
 	Ended   float64 `json:"ended_at,omitempty"`
 	// Live state of the target Bot Session while the message is unsettled, never stored.
 	State string `json:"target_state,omitempty"`
+	// Reason in sentences in the language of the asking client, never stored.
+	ReasonWords string `json:"reason_words,omitempty"`
 }
 
 // Receipt converts a Delivery to its API Receipt.

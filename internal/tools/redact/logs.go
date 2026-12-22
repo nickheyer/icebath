@@ -6,14 +6,14 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/nickheyer/icebath/v2/pkg/term"
+	"github.com/nickheyer/icebath/v2/pkg/safetext"
 )
 
 // Logged redacts text for log storage: strips invisible Unicode TAG characters first,
 // force-redacts all secret shapes, profile secrets, and URL credentials/userinfo,
 // applies any learned log mask, and neutralizes log-injection sequences (controls, timestamps, leading '{').
 func Logged(text string) string {
-	text = LogURLs(Text("", term.StripTags(text), Mode{Force: true}), false)
+	text = LogURLs(Text("", safetext.StripTags(text), Mode{Force: true}), false)
 	if mask := learned.Load(); mask != nil {
 		text = (*mask)(text)
 	}

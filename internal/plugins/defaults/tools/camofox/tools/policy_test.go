@@ -252,18 +252,3 @@ func TestEvaluationNamesTheSensitivePrimitive(t *testing.T) {
 		}
 	}
 }
-
-// TestCutTakesTheFooterTruncateWrites verifies that Cut splits off both truncation footers and leaves other text whole.
-func TestCutTakesTheFooterTruncateWrites(t *testing.T) {
-	body, left, stored := Cut("line one\n\n[... 3 more lines truncated. Full snapshot: read_file path=\"/tmp/snap.txt\" offset=2 limit=200]")
-	if body != "line one" || left != 3 || stored != "/tmp/snap.txt" {
-		t.Errorf("saved footer cut to %q, %d, %q", body, left, stored)
-	}
-	body, left, stored = Cut("line one\n\n[... 5 more lines truncated, use browser_snapshot for full content]")
-	if body != "line one" || left != 5 || stored != "" {
-		t.Errorf("unsaved footer cut to %q, %d, %q", body, left, stored)
-	}
-	if body, left, stored := Cut("line one"); body != "line one" || left != 0 || stored != "" {
-		t.Errorf("text without a footer cut to %q, %d, %q", body, left, stored)
-	}
-}

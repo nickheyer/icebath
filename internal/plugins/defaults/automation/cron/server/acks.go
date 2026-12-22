@@ -20,14 +20,14 @@ func (s *service) Incidents(ctx context.Context, request *cronv1.IncidentsReques
 		return nil, err
 	}
 	names := map[string]string{}
-	if jobs, err := storeOf(cfg).Load(); err == nil {
+	jobs, err := storeOf(cfg).Load()
+	if err == nil {
 		for _, job := range jobs {
 			names[job.ID] = job.Title()
 		}
 	}
 	job := ""
 	if ref := request.GetJob(); ref != "" {
-		jobs, err := storeOf(cfg).Load()
 		if err != nil {
 			return nil, err
 		}
@@ -45,6 +45,14 @@ func (s *service) Incidents(ctx context.Context, request *cronv1.IncidentsReques
 		}
 		out.Incidents = append(out.Incidents, incidentRecord(i, name))
 	}
+	if job != "" {
+		// The run ledger counts every failed run of the job, including the ones no incident still holds.
+		total, latest, err := s.scheduler.FailedRuns(cfg, job)
+		if err != nil {
+			return nil, err
+		}
+		out.FailedRuns, out.LastFailedRun = int32(total), stamp(latest)
+	}
 	return out, nil
 }
 
@@ -53,14 +61,17 @@ func (s *service) Ack(ctx context.Context, request *cronv1.AckRequest) (*cronv1.
 	if err != nil {
 		return nil, err
 	}
-	i, err := s.scheduler.Ack(ctx, cfg, request.GetId())
-	if err != nil {
-		return nil, invalid(err)
-	}
-	return &cronv1.AckResponse{Incident: incidentRecord(i, i.Job), Said: ackSaid(i)}, nil
-}
-
-// ackSaid returns the confirmation message for an acknowledged incident.
-func ackSaid(i *incidents.Incident) string {
-	return "Acknowledged incident " + i.ID + ". Repeated failures with the same error will not be reported. A different error opens a new incident."
+	return s.acked.Once(ctx, cfg.Profile()+"\x00"+request.GetId(), request.GetRequestId(), func() (*cronv1.AckResponse, error) {
+		i, err := s.scheduler.Ack(context.WithoutCancel(ctx), cfg, request.GetId())
+		if err != nil {
+			return nil, invalid(err)
+		}
+		name := i.Job
+		if jobs, err := storeOf(cfg).Load(); err == nil {
+			if found, err := Find(jobs, i.Job); err == nil {
+				name = found.Title()
+			}
+		}
+		return &cronv1.AckResponse{Incident: incidentRecord(i, name), Said: AckSaid(i)}, nil
+	})
 }

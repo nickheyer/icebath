@@ -22,8 +22,8 @@ func Register(host *monitoring.Monitoring, cfg *config.Config, bd *botdesktop.De
 	host.Register(measures{config: cfg, desktop: bd})
 }
 
-// flag converts a boolean to 1 or 0.
-func flag(on bool) float64 {
+// bit converts a boolean to 1 or 0.
+func bit(on bool) float64 {
 	if on {
 		return 1
 	}
@@ -49,7 +49,7 @@ func (m measures) Metrics() []monitoring.Metric {
 					if err != nil || !standing.Supported || !standing.Installed {
 						continue
 					}
-					out = append(out, monitoring.Point{Labels: map[string]string{"profile": name}, Value: flag(standing.Running)})
+					out = append(out, monitoring.Point{Labels: map[string]string{"profile": name}, Value: bit(standing.Running)})
 				}
 				return out
 			}},

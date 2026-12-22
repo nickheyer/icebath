@@ -6,7 +6,6 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
-	"sync"
 	"sync/atomic"
 	"time"
 )
@@ -14,19 +13,26 @@ import (
 // ipv4 controls whether outbound connections try IPv4 addresses first (per network.force_ipv4).
 var ipv4 atomic.Bool
 
-// defaulted ensures http.DefaultTransport is configured once with Dialing and Lively.
-var defaulted sync.Once
-
-// PreferIPv4 configures all outbound connections to try IPv4 addresses before IPv6 (useful when IPv6 routes time out). The first call
-// also configures http.DefaultTransport with Dialing and Lively.
+// PreferIPv4 makes every connection dialed through Dialing try IPv4 addresses before IPv6, which helps where IPv6 routes time out. Every
+// transport icebath makes dials through Dialing (Transport, Dial, DialTLS), so it never changes http.DefaultTransport, which belongs to
+// the program icebath runs in.
 func PreferIPv4(on bool) {
-	defaulted.Do(func() {
-		if transport, ok := http.DefaultTransport.(*http.Transport); ok {
-			transport.DialContext = Dialing(&net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second})
-			transport.HTTP2 = Lively()
-		}
-	})
 	ipv4.Store(on)
+}
+
+// fresh returns a transport with the settings of Go's default transport, made anew rather than cloned from http.DefaultTransport, which
+// the program icebath runs in may have changed or replaced, and dialing through Dialing.
+func fresh() *http.Transport {
+	return &http.Transport{
+		Proxy:                 http.ProxyFromEnvironment,
+		DialContext:           Dialing(&net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second}),
+		ForceAttemptHTTP2:     true,
+		MaxIdleConns:          100,
+		IdleConnTimeout:       90 * time.Second,
+		TLSHandshakeTimeout:   10 * time.Second,
+		ExpectContinueTimeout: 1 * time.Second,
+		HTTP2:                 Lively(),
+	}
 }
 
 // IPv4 reports whether connections try IPv4 addresses first.

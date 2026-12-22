@@ -46,7 +46,8 @@ func (c checks) keys(_ context.Context, cfg *config.Config) ([]security.Finding,
 		out = append(out, security.Finding{Key: "repository", Severity: security.High,
 			Title: "Backup archives with secrets are inside a git repository",
 			About: fmt.Sprintf("%s is inside the git repository at %s, so archives containing profile secrets could be committed and pushed.", folder, repo),
-			Fix:   "Set Folder under Backups in /settings to a directory outside the repository, or disable Keys and passwords."})
+			Fix: "Set /settings " + backupconfig.Folder + " to a folder outside the repository, or turn off /settings " +
+				backupconfig.Secrets + "."})
 	}
 	above, err := security.Replaceable(folder)
 	if err != nil {
@@ -56,7 +57,8 @@ func (c checks) keys(_ context.Context, cfg *config.Config) ([]security.Finding,
 		out = append(out, security.Finding{Key: "replaceable", Severity: security.Medium,
 			Title: "Other users can write to the backup archive directory",
 			About: fmt.Sprintf("Other users can modify %s and replace the archive directory. Verify the signer prompt before restoring an archive signed by an unknown key.", above),
-			Fix:   "Set Folder under Backups in /settings to a directory writable only by your user, such as one inside your home directory."})
+			Fix: "Set /settings " + backupconfig.Folder + " to a folder only your user can write, such as one inside your home " +
+				"folder."})
 	}
 	return out, nil
 }
@@ -81,15 +83,18 @@ func (c checks) readable(context.Context, *config.Config) ([]security.Finding, e
 		if err != nil || !reach.Open() || !security.Owned(path) {
 			return err
 		}
+		// An archive's file name can come from anywhere, so the texts show the path without control characters.
+		shown := backup.Shown(path)
 		out = append(out, security.Finding{Key: key, Severity: severity, Title: "Others can " + reach.Said() + " " + what,
 			About: fmt.Sprintf("%s can %s %s, which contains backed-up profile settings, sessions, and keys.", reach.Subject(),
-				reach.Said(), path),
-			Fix: "Restrict permissions on " + path + " to your user only.", Repairs: "Restricts permissions on " + path + " and its contents to your user.",
+				reach.Said(), shown),
+			Fix: "Restrict permissions on " + shown + " to your user only.", Repairs: "Restricts permissions on " + shown +
+				" and its contents to your user.",
 			Repair: func(context.Context) (string, error) {
 				if err := security.Private(path); err != nil {
 					return "", err
 				}
-				return "Restricted " + path + " to your user only.", nil
+				return "Restricted " + shown + " to your user only.", nil
 			}})
 		return nil
 	}
@@ -101,7 +106,7 @@ func (c checks) readable(context.Context, *config.Config) ([]security.Finding, e
 		return nil, err
 	}
 	for _, a := range archives {
-		if err := add("archive:"+a.Name(), a.Path, "archive "+a.Name(), security.High); err != nil {
+		if err := add("archive:"+a.Name(), a.Path, "archive "+backup.Shown(a.Name()), security.High); err != nil {
 			return nil, err
 		}
 	}

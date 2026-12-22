@@ -124,20 +124,21 @@ func (b *Browser) Resolved(cfg *config.Config) string {
 // MissingHint returns a one-line setup hint when Chromium is missing.
 func (b *Browser) MissingHint(cfg *config.Config) string {
 	if pinned := Pinned(cfg); pinned != "" {
-		return "Program in /browser is " + pinned + ", which is not a valid browser executable. Fix it or clear it to use icebath's Chromium."
+		return browserconfig.ExecutablePath + " is " + pinned + ", which is not a valid browser executable. Fix it or clear it with " +
+			"/settings to use icebath's Chromium."
 	}
 	if proc.Termux() {
-		return "icebath does not include Chromium for Termux. Install Chromium with pkg install x11-repo && pkg install chromium, or set Program in /browser to " +
-			"an existing browser."
+		return "icebath does not include Chromium for Termux. Install Chromium with pkg install x11-repo && pkg install chromium, or set " +
+			browserconfig.ExecutablePath + " to an existing browser."
 	}
 	if lost := b.packages.Lost(Chromium); lost != "" {
 		return lost
 	}
 	if b.Unbuilt() {
-		return "icebath does not include Chromium for this computer. Install your distribution's chromium package, or set Program in /browser to " +
-			"an existing browser."
+		return "icebath does not include Chromium for this computer. Install your distribution's chromium package, or set " +
+			browserconfig.ExecutablePath + " to an existing browser."
 	}
-	return "Chromium is not installed. Install it in /programs."
+	return "Chromium is not installed. Install it with /programs install " + Chromium + "."
 }
 
 // AppArmor reports whether Ubuntu restricts unprivileged user namespaces.

@@ -1,4 +1,5 @@
-// Package botdesktop manages each profile's headless Xfce desktop (on this host or in a terminal sandbox) with human/agent lease control.
+// Package botdesktop manages each profile's headless Xfce desktop, on the server's computer or in the agent's command sandbox, with a
+// control lease a human viewer takes from the agent and gives back.
 package botdesktop
 
 import (

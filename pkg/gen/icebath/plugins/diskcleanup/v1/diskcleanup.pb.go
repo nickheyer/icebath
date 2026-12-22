@@ -7,6 +7,7 @@
 package diskcleanupv1
 
 import (
+	_ "github.com/nickheyer/icebath/v2/pkg/gen/icebath/options/v1"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	timestamppb "google.golang.org/protobuf/types/known/timestamppb"
@@ -22,9 +23,10 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
+// Profile for Status and Watch.
 type StatusRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Target profile name; defaults to the terminal's active profile if empty.
+	// Target profile name, defaults to the active profile when empty.
 	Profile       string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -69,10 +71,13 @@ func (x *StatusRequest) GetProfile() string {
 
 // Aggregated disk usage for a single cleanup category.
 type Total struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Category      string                 `protobuf:"bytes,1,opt,name=category,proto3" json:"category,omitempty"`
-	Count         int32                  `protobuf:"varint,2,opt,name=count,proto3" json:"count,omitempty"`
-	Size          int64                  `protobuf:"varint,3,opt,name=size,proto3" json:"size,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Category name, as Item.category.
+	Category string `protobuf:"bytes,1,opt,name=category,proto3" json:"category,omitempty"`
+	// Tracked paths in the category.
+	Count int32 `protobuf:"varint,2,opt,name=count,proto3" json:"count,omitempty"`
+	// Bytes in the category, summed over its tracked paths.
+	Size          int64 `protobuf:"varint,3,opt,name=size,proto3" json:"size,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -131,11 +136,14 @@ func (x *Total) GetSize() int64 {
 // Tracked path and its current cleanup disposition.
 type Item struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Path  string                 `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`
+	// Absolute path on the server's computer, with symbolic links resolved.
+	Path string `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`
 	// Category: "temp", "test", "research", "download", "chrome-profile", "cron-output", or "other".
 	Category string `protobuf:"bytes,2,opt,name=category,proto3" json:"category,omitempty"`
-	Size     int64  `protobuf:"varint,3,opt,name=size,proto3" json:"size,omitempty"`
-	Dir      bool   `protobuf:"varint,4,opt,name=dir,proto3" json:"dir,omitempty"`
+	// Size in bytes, summed over every file below it for a folder.
+	Size int64 `protobuf:"varint,3,opt,name=size,proto3" json:"size,omitempty"`
+	// The path is a folder.
+	Dir bool `protobuf:"varint,4,opt,name=dir,proto3" json:"dir,omitempty"`
 	// Elapsed full days since the path was tracked.
 	Days int32 `protobuf:"varint,5,opt,name=days,proto3" json:"days,omitempty"`
 	// Cleanup action due: "auto", "ask", "keep", "drop", or "gone".
@@ -143,7 +151,24 @@ type Item struct {
 	// Drop reason, or empty if not marked for removal.
 	Why string `protobuf:"bytes,7,opt,name=why,proto3" json:"why,omitempty"`
 	// Creator tool name, or "manual" if added by the user.
-	By            string `protobuf:"bytes,8,opt,name=by,proto3" json:"by,omitempty"`
+	By string `protobuf:"bytes,8,opt,name=by,proto3" json:"by,omitempty"`
+	// Path with the server's home folder written as ~, for showing to a person.
+	Shown string `protobuf:"bytes,9,opt,name=shown,proto3" json:"shown,omitempty"`
+	// Heading shown above the items with the same due: "Due for next cleanup", "Requires confirmation", "Retained until due",
+	// "Excluded, dropped on next run" or "Missing on disk".
+	Heading string `protobuf:"bytes,10,opt,name=heading,proto3" json:"heading,omitempty"`
+	// Delete applies to the item: it is due, requires confirmation or is retained until due.
+	Deletable bool `protobuf:"varint,11,opt,name=deletable,proto3" json:"deletable,omitempty"`
+	// Question to ask a person before Delete, such as "Delete ~/scratch/out.json, 1.2 MB?". Empty when Delete does not apply.
+	Question string `protobuf:"bytes,12,opt,name=question,proto3" json:"question,omitempty"`
+	// Sentence about why the item is never deleted or is missing on disk, and what the next run does with it. Empty otherwise.
+	Note string `protobuf:"bytes,13,opt,name=note,proto3" json:"note,omitempty"`
+	// Size and age in words, such as "1.2 MB, 3 days old".
+	About string `protobuf:"bytes,14,opt,name=about,proto3" json:"about,omitempty"`
+	// When the path was first tracked.
+	Tracked *timestamppb.Timestamp `protobuf:"bytes,15,opt,name=tracked,proto3" json:"tracked,omitempty"`
+	// Session in which a tool created the path. Empty when the path was tracked by hand.
+	Session       string `protobuf:"bytes,16,opt,name=session,proto3" json:"session,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -234,18 +259,82 @@ func (x *Item) GetBy() string {
 	return ""
 }
 
+func (x *Item) GetShown() string {
+	if x != nil {
+		return x.Shown
+	}
+	return ""
+}
+
+func (x *Item) GetHeading() string {
+	if x != nil {
+		return x.Heading
+	}
+	return ""
+}
+
+func (x *Item) GetDeletable() bool {
+	if x != nil {
+		return x.Deletable
+	}
+	return false
+}
+
+func (x *Item) GetQuestion() string {
+	if x != nil {
+		return x.Question
+	}
+	return ""
+}
+
+func (x *Item) GetNote() string {
+	if x != nil {
+		return x.Note
+	}
+	return ""
+}
+
+func (x *Item) GetAbout() string {
+	if x != nil {
+		return x.About
+	}
+	return ""
+}
+
+func (x *Item) GetTracked() *timestamppb.Timestamp {
+	if x != nil {
+		return x.Tracked
+	}
+	return nil
+}
+
+func (x *Item) GetSession() string {
+	if x != nil {
+		return x.Session
+	}
+	return ""
+}
+
 // Summary of a completed cleanup run.
 type Run struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	At    *timestamppb.Timestamp `protobuf:"bytes,1,opt,name=at,proto3" json:"at,omitempty"`
+	// When the run started.
+	At *timestamppb.Timestamp `protobuf:"bytes,1,opt,name=at,proto3" json:"at,omitempty"`
 	// Run trigger: "session_end", "schedule", or "person".
-	Why     string `protobuf:"bytes,2,opt,name=why,proto3" json:"why,omitempty"`
-	Deleted int32  `protobuf:"varint,3,opt,name=deleted,proto3" json:"deleted,omitempty"`
-	Folders int32  `protobuf:"varint,4,opt,name=folders,proto3" json:"folders,omitempty"`
-	Freed   int64  `protobuf:"varint,5,opt,name=freed,proto3" json:"freed,omitempty"`
-	// Paths preserved and untracked (with reasons), followed by failed deletion errors.
-	Kept          []string `protobuf:"bytes,6,rep,name=kept,proto3" json:"kept,omitempty"`
-	Errors        []string `protobuf:"bytes,7,rep,name=errors,proto3" json:"errors,omitempty"`
+	Why string `protobuf:"bytes,2,opt,name=why,proto3" json:"why,omitempty"`
+	// Tracked paths the run deleted.
+	Deleted int32 `protobuf:"varint,3,opt,name=deleted,proto3" json:"deleted,omitempty"`
+	// Folders removed by the run because its deletions emptied them.
+	Folders int32 `protobuf:"varint,4,opt,name=folders,proto3" json:"folders,omitempty"`
+	// Bytes freed by the run.
+	Freed int64 `protobuf:"varint,5,opt,name=freed,proto3" json:"freed,omitempty"`
+	// Paths preserved and untracked, each with the reason.
+	Kept []string `protobuf:"bytes,6,rep,name=kept,proto3" json:"kept,omitempty"`
+	// Failed deletions, each as the path and the error.
+	Errors []string `protobuf:"bytes,7,rep,name=errors,proto3" json:"errors,omitempty"`
+	// Sentence about the run, such as "Deleted 3 paths and 1 empty folder, freed 1.2 MB.", with the failed deletions and the log that
+	// has their reasons.
+	Said          string `protobuf:"bytes,8,opt,name=said,proto3" json:"said,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -329,18 +418,53 @@ func (x *Run) GetErrors() []string {
 	return nil
 }
 
+func (x *Run) GetSaid() string {
+	if x != nil {
+		return x.Said
+	}
+	return ""
+}
+
+// Disk cleanup in one profile.
 type StatusResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Indicates whether automatic tracking and cleanup is enabled.
-	Enabled    bool     `protobuf:"varint,1,opt,name=enabled,proto3" json:"enabled,omitempty"`
+	Enabled bool `protobuf:"varint,1,opt,name=enabled,proto3" json:"enabled,omitempty"`
+	// Totals per category, the largest first.
 	Categories []*Total `protobuf:"bytes,2,rep,name=categories,proto3" json:"categories,omitempty"`
-	Items      []*Item  `protobuf:"bytes,3,rep,name=items,proto3" json:"items,omitempty"`
-	Freed      int64    `protobuf:"varint,4,opt,name=freed,proto3" json:"freed,omitempty"`
-	Deleted    int32    `protobuf:"varint,5,opt,name=deleted,proto3" json:"deleted,omitempty"`
-	// Most recent cleanup run, or unset before the first run.
+	// Every tracked path, grouped by due in the order "auto", "ask", "keep", "drop", "gone", in the order they were tracked within a
+	// group.
+	Items []*Item `protobuf:"bytes,3,rep,name=items,proto3" json:"items,omitempty"`
+	// Bytes freed by every run so far.
+	Freed int64 `protobuf:"varint,4,opt,name=freed,proto3" json:"freed,omitempty"`
+	// Paths deleted by every run so far.
+	Deleted int32 `protobuf:"varint,5,opt,name=deleted,proto3" json:"deleted,omitempty"`
+	// Last cleanup run. Unset before any run has ended.
 	Last *Run `protobuf:"bytes,6,opt,name=last,proto3" json:"last,omitempty"`
-	// Next scheduled cleanup timestamp, or unset when scheduling is disabled.
-	Next          *timestamppb.Timestamp `protobuf:"bytes,7,opt,name=next,proto3" json:"next,omitempty"`
+	// Next scheduled cleanup timestamp. Unset when scheduling is disabled or when a scheduled run is due now.
+	Next *timestamppb.Timestamp `protobuf:"bytes,7,opt,name=next,proto3" json:"next,omitempty"`
+	// A scheduled run is due now: the server starts it within a minute unless the profile is paused.
+	DueNow bool `protobuf:"varint,8,opt,name=due_now,json=dueNow,proto3" json:"due_now,omitempty"`
+	// Total bytes over every tracked path.
+	Size int64 `protobuf:"varint,9,opt,name=size,proto3" json:"size,omitempty"`
+	// Paths the next run deletes, the items due "auto".
+	AutoCount int32 `protobuf:"varint,10,opt,name=auto_count,json=autoCount,proto3" json:"auto_count,omitempty"`
+	// Bytes the next run frees.
+	AutoSize int64 `protobuf:"varint,11,opt,name=auto_size,json=autoSize,proto3" json:"auto_size,omitempty"`
+	// Paths that require confirmation, the items due "ask".
+	AskCount int32 `protobuf:"varint,12,opt,name=ask_count,json=askCount,proto3" json:"ask_count,omitempty"`
+	// Total bytes over the paths that require confirmation.
+	AskSize int64 `protobuf:"varint,13,opt,name=ask_size,json=askSize,proto3" json:"ask_size,omitempty"`
+	// A cleanup run for the profile is in progress.
+	Running bool `protobuf:"varint,14,opt,name=running,proto3" json:"running,omitempty"`
+	// The status in sentences: whether tracking is on, what is tracked, what the next run deletes and what waits for confirmation.
+	Said string `protobuf:"bytes,15,opt,name=said,proto3" json:"said,omitempty"`
+	// Question to ask a person before Run, such as "Delete 2 due paths, freeing 800.0 KB?". Empty when nothing is due.
+	Question string `protobuf:"bytes,16,opt,name=question,proto3" json:"question,omitempty"`
+	// Tracking record file on the server's computer.
+	Record string `protobuf:"bytes,17,opt,name=record,proto3" json:"record,omitempty"`
+	// Audit log file on the server's computer. It has the reason for every failed deletion.
+	Log           string `protobuf:"bytes,18,opt,name=log,proto3" json:"log,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -424,9 +548,91 @@ func (x *StatusResponse) GetNext() *timestamppb.Timestamp {
 	return nil
 }
 
+func (x *StatusResponse) GetDueNow() bool {
+	if x != nil {
+		return x.DueNow
+	}
+	return false
+}
+
+func (x *StatusResponse) GetSize() int64 {
+	if x != nil {
+		return x.Size
+	}
+	return 0
+}
+
+func (x *StatusResponse) GetAutoCount() int32 {
+	if x != nil {
+		return x.AutoCount
+	}
+	return 0
+}
+
+func (x *StatusResponse) GetAutoSize() int64 {
+	if x != nil {
+		return x.AutoSize
+	}
+	return 0
+}
+
+func (x *StatusResponse) GetAskCount() int32 {
+	if x != nil {
+		return x.AskCount
+	}
+	return 0
+}
+
+func (x *StatusResponse) GetAskSize() int64 {
+	if x != nil {
+		return x.AskSize
+	}
+	return 0
+}
+
+func (x *StatusResponse) GetRunning() bool {
+	if x != nil {
+		return x.Running
+	}
+	return false
+}
+
+func (x *StatusResponse) GetSaid() string {
+	if x != nil {
+		return x.Said
+	}
+	return ""
+}
+
+func (x *StatusResponse) GetQuestion() string {
+	if x != nil {
+		return x.Question
+	}
+	return ""
+}
+
+func (x *StatusResponse) GetRecord() string {
+	if x != nil {
+		return x.Record
+	}
+	return ""
+}
+
+func (x *StatusResponse) GetLog() string {
+	if x != nil {
+		return x.Log
+	}
+	return ""
+}
+
+// Asks for a cleanup run in a profile.
 type RunRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Profile       string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile name, defaults to the active profile when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,2,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -468,9 +674,20 @@ func (x *RunRequest) GetProfile() string {
 	return ""
 }
 
+func (x *RunRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+// Result of a run, or of deleting one path.
 type RunResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Run           *Run                   `protobuf:"bytes,1,opt,name=run,proto3" json:"run,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Summary of the run.
+	Run *Run `protobuf:"bytes,1,opt,name=run,proto3" json:"run,omitempty"`
+	// Sentence about the call, such as "Deleted ~/scratch/out.json, freed 1.2 MB." for Delete.
+	Said          string `protobuf:"bytes,2,opt,name=said,proto3" json:"said,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -512,12 +729,28 @@ func (x *RunResponse) GetRun() *Run {
 	return nil
 }
 
+func (x *RunResponse) GetSaid() string {
+	if x != nil {
+		return x.Said
+	}
+	return ""
+}
+
+// Tracks a path by hand.
 type TrackRequest struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	Path    string                 `protobuf:"bytes,2,opt,name=path,proto3" json:"path,omitempty"`
-	// Category name; inferred automatically if empty.
-	Category      string `protobuf:"bytes,3,opt,name=category,proto3" json:"category,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile name, defaults to the active profile when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Path on the server's computer. A leading ~ is the server's home folder.
+	Path string `protobuf:"bytes,2,opt,name=path,proto3" json:"path,omitempty"`
+	// Category name, one of Item.category's values. Inferred from the path when empty, and refused when unknown.
+	Category string `protobuf:"bytes,3,opt,name=category,proto3" json:"category,omitempty"`
+	// The folder to resolve a relative path against. With disk_cleanup.sessions on, a path inside this folder may also be tracked as a
+	// session file. A relative path with no folder is refused.
+	Cwd string `protobuf:"bytes,4,opt,name=cwd,proto3" json:"cwd,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,5,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -573,10 +806,33 @@ func (x *TrackRequest) GetCategory() string {
 	return ""
 }
 
+func (x *TrackRequest) GetCwd() string {
+	if x != nil {
+		return x.Cwd
+	}
+	return ""
+}
+
+func (x *TrackRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+// What tracking a path did.
 type TrackResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Tracked       bool                   `protobuf:"varint,1,opt,name=tracked,proto3" json:"tracked,omitempty"`
-	Category      string                 `protobuf:"bytes,2,opt,name=category,proto3" json:"category,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Track added the path to tracking.
+	Tracked bool `protobuf:"varint,1,opt,name=tracked,proto3" json:"tracked,omitempty"`
+	// The entry's category, empty when the path is not tracked.
+	Category string `protobuf:"bytes,2,opt,name=category,proto3" json:"category,omitempty"`
+	// Sentence about what Track did.
+	Said string `protobuf:"bytes,3,opt,name=said,proto3" json:"said,omitempty"`
+	// Why the path is not tracked, as a phrase such as "outside the cleanup folders". Empty when it is tracked.
+	Why string `protobuf:"bytes,4,opt,name=why,proto3" json:"why,omitempty"`
+	// The path was tracked already, so Track measured it again.
+	Already       bool `protobuf:"varint,5,opt,name=already,proto3" json:"already,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -625,10 +881,39 @@ func (x *TrackResponse) GetCategory() string {
 	return ""
 }
 
+func (x *TrackResponse) GetSaid() string {
+	if x != nil {
+		return x.Said
+	}
+	return ""
+}
+
+func (x *TrackResponse) GetWhy() string {
+	if x != nil {
+		return x.Why
+	}
+	return ""
+}
+
+func (x *TrackResponse) GetAlready() bool {
+	if x != nil {
+		return x.Already
+	}
+	return false
+}
+
+// Stops tracking a path.
 type ForgetRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Profile       string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	Path          string                 `protobuf:"bytes,2,opt,name=path,proto3" json:"path,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile name, defaults to the active profile when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Tracked path. A leading ~ is the server's home folder.
+	Path string `protobuf:"bytes,2,opt,name=path,proto3" json:"path,omitempty"`
+	// The folder to resolve a relative path against. A relative path with no folder is refused.
+	Cwd string `protobuf:"bytes,3,opt,name=cwd,proto3" json:"cwd,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,4,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -677,9 +962,27 @@ func (x *ForgetRequest) GetPath() string {
 	return ""
 }
 
+func (x *ForgetRequest) GetCwd() string {
+	if x != nil {
+		return x.Cwd
+	}
+	return ""
+}
+
+func (x *ForgetRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+// What forgetting a path did.
 type ForgetResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Removed       int32                  `protobuf:"varint,1,opt,name=removed,proto3" json:"removed,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Tracking entries removed, 0 when the path was not tracked.
+	Removed int32 `protobuf:"varint,1,opt,name=removed,proto3" json:"removed,omitempty"`
+	// Sentence about what Forget did.
+	Said          string `protobuf:"bytes,2,opt,name=said,proto3" json:"said,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -721,10 +1024,25 @@ func (x *ForgetResponse) GetRemoved() int32 {
 	return 0
 }
 
+func (x *ForgetResponse) GetSaid() string {
+	if x != nil {
+		return x.Said
+	}
+	return ""
+}
+
+// Deletes one tracked path.
 type DeleteRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Profile       string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	Path          string                 `protobuf:"bytes,2,opt,name=path,proto3" json:"path,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile name, defaults to the active profile when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Tracked path. A leading ~ is the server's home folder.
+	Path string `protobuf:"bytes,2,opt,name=path,proto3" json:"path,omitempty"`
+	// The folder to resolve a relative path against. A relative path with no folder is refused.
+	Cwd string `protobuf:"bytes,3,opt,name=cwd,proto3" json:"cwd,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,4,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -773,10 +1091,32 @@ func (x *DeleteRequest) GetPath() string {
 	return ""
 }
 
+func (x *DeleteRequest) GetCwd() string {
+	if x != nil {
+		return x.Cwd
+	}
+	return ""
+}
+
+func (x *DeleteRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+// A /disk-cleanup line to run.
 type CommandRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Profile       string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	Line          string                 `protobuf:"bytes,2,opt,name=line,proto3" json:"line,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile name, defaults to the active profile when empty. A line that starts with "@profile" acts on that profile instead.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// The words after /disk-cleanup, such as "track ~/scratch/out.json temp".
+	Line string `protobuf:"bytes,2,opt,name=line,proto3" json:"line,omitempty"`
+	// The folder to resolve relative paths in the line against, which also counts as a session folder for /disk-cleanup track.
+	Cwd string `protobuf:"bytes,3,opt,name=cwd,proto3" json:"cwd,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,4,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -825,9 +1165,25 @@ func (x *CommandRequest) GetLine() string {
 	return ""
 }
 
+func (x *CommandRequest) GetCwd() string {
+	if x != nil {
+		return x.Cwd
+	}
+	return ""
+}
+
+func (x *CommandRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+// Answer to a /disk-cleanup line.
 type CommandResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Said          string                 `protobuf:"bytes,1,opt,name=said,proto3" json:"said,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The text the command answers with.
+	Said          string `protobuf:"bytes,1,opt,name=said,proto3" json:"said,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -873,13 +1229,13 @@ var File_icebath_plugins_diskcleanup_v1_diskcleanup_proto protoreflect.FileDescr
 
 const file_icebath_plugins_diskcleanup_v1_diskcleanup_proto_rawDesc = "" +
 	"\n" +
-	"0icebath/plugins/diskcleanup/v1/diskcleanup.proto\x12\x1eicebath.plugins.diskcleanup.v1\x1a\x1fgoogle/protobuf/timestamp.proto\")\n" +
+	"0icebath/plugins/diskcleanup/v1/diskcleanup.proto\x12\x1eicebath.plugins.diskcleanup.v1\x1a\x1fgoogle/protobuf/timestamp.proto\x1a icebath/options/v1/options.proto\")\n" +
 	"\rStatusRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\"M\n" +
 	"\x05Total\x12\x1a\n" +
 	"\bcategory\x18\x01 \x01(\tR\bcategory\x12\x14\n" +
 	"\x05count\x18\x02 \x01(\x05R\x05count\x12\x12\n" +
-	"\x04size\x18\x03 \x01(\x03R\x04size\"\xa4\x01\n" +
+	"\x04size\x18\x03 \x01(\x03R\x04size\"\x88\x03\n" +
 	"\x04Item\x12\x12\n" +
 	"\x04path\x18\x01 \x01(\tR\x04path\x12\x1a\n" +
 	"\bcategory\x18\x02 \x01(\tR\bcategory\x12\x12\n" +
@@ -888,7 +1244,16 @@ const file_icebath_plugins_diskcleanup_v1_diskcleanup_proto_rawDesc = "" +
 	"\x04days\x18\x05 \x01(\x05R\x04days\x12\x10\n" +
 	"\x03due\x18\x06 \x01(\tR\x03due\x12\x10\n" +
 	"\x03why\x18\a \x01(\tR\x03why\x12\x0e\n" +
-	"\x02by\x18\b \x01(\tR\x02by\"\xb9\x01\n" +
+	"\x02by\x18\b \x01(\tR\x02by\x12\x14\n" +
+	"\x05shown\x18\t \x01(\tR\x05shown\x12\x18\n" +
+	"\aheading\x18\n" +
+	" \x01(\tR\aheading\x12\x1c\n" +
+	"\tdeletable\x18\v \x01(\bR\tdeletable\x12\x1a\n" +
+	"\bquestion\x18\f \x01(\tR\bquestion\x12\x12\n" +
+	"\x04note\x18\r \x01(\tR\x04note\x12\x14\n" +
+	"\x05about\x18\x0e \x01(\tR\x05about\x124\n" +
+	"\atracked\x18\x0f \x01(\v2\x1a.google.protobuf.TimestampR\atracked\x12\x18\n" +
+	"\asession\x18\x10 \x01(\tR\asession\"\xcd\x01\n" +
 	"\x03Run\x12*\n" +
 	"\x02at\x18\x01 \x01(\v2\x1a.google.protobuf.TimestampR\x02at\x12\x10\n" +
 	"\x03why\x18\x02 \x01(\tR\x03why\x12\x18\n" +
@@ -896,7 +1261,8 @@ const file_icebath_plugins_diskcleanup_v1_diskcleanup_proto_rawDesc = "" +
 	"\afolders\x18\x04 \x01(\x05R\afolders\x12\x14\n" +
 	"\x05freed\x18\x05 \x01(\x03R\x05freed\x12\x12\n" +
 	"\x04kept\x18\x06 \x03(\tR\x04kept\x12\x16\n" +
-	"\x06errors\x18\a \x03(\tR\x06errors\"\xc6\x02\n" +
+	"\x06errors\x18\a \x03(\tR\x06errors\x12\x12\n" +
+	"\x04said\x18\b \x01(\tR\x04said\"\xdb\x04\n" +
 	"\x0eStatusResponse\x12\x18\n" +
 	"\aenabled\x18\x01 \x01(\bR\aenabled\x12E\n" +
 	"\n" +
@@ -906,39 +1272,72 @@ const file_icebath_plugins_diskcleanup_v1_diskcleanup_proto_rawDesc = "" +
 	"\x05freed\x18\x04 \x01(\x03R\x05freed\x12\x18\n" +
 	"\adeleted\x18\x05 \x01(\x05R\adeleted\x127\n" +
 	"\x04last\x18\x06 \x01(\v2#.icebath.plugins.diskcleanup.v1.RunR\x04last\x12.\n" +
-	"\x04next\x18\a \x01(\v2\x1a.google.protobuf.TimestampR\x04next\"&\n" +
+	"\x04next\x18\a \x01(\v2\x1a.google.protobuf.TimestampR\x04next\x12\x17\n" +
+	"\adue_now\x18\b \x01(\bR\x06dueNow\x12\x12\n" +
+	"\x04size\x18\t \x01(\x03R\x04size\x12\x1d\n" +
+	"\n" +
+	"auto_count\x18\n" +
+	" \x01(\x05R\tautoCount\x12\x1b\n" +
+	"\tauto_size\x18\v \x01(\x03R\bautoSize\x12\x1b\n" +
+	"\task_count\x18\f \x01(\x05R\baskCount\x12\x19\n" +
+	"\bask_size\x18\r \x01(\x03R\aaskSize\x12\x18\n" +
+	"\arunning\x18\x0e \x01(\bR\arunning\x12\x12\n" +
+	"\x04said\x18\x0f \x01(\tR\x04said\x12\x1a\n" +
+	"\bquestion\x18\x10 \x01(\tR\bquestion\x12\x16\n" +
+	"\x06record\x18\x11 \x01(\tR\x06record\x12\x10\n" +
+	"\x03log\x18\x12 \x01(\tR\x03log\"E\n" +
 	"\n" +
 	"RunRequest\x12\x18\n" +
-	"\aprofile\x18\x01 \x01(\tR\aprofile\"D\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x02 \x01(\tR\trequestId\"X\n" +
 	"\vRunResponse\x125\n" +
-	"\x03run\x18\x01 \x01(\v2#.icebath.plugins.diskcleanup.v1.RunR\x03run\"X\n" +
+	"\x03run\x18\x01 \x01(\v2#.icebath.plugins.diskcleanup.v1.RunR\x03run\x12\x12\n" +
+	"\x04said\x18\x02 \x01(\tR\x04said\"\x89\x01\n" +
 	"\fTrackRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x12\n" +
 	"\x04path\x18\x02 \x01(\tR\x04path\x12\x1a\n" +
-	"\bcategory\x18\x03 \x01(\tR\bcategory\"E\n" +
+	"\bcategory\x18\x03 \x01(\tR\bcategory\x12\x10\n" +
+	"\x03cwd\x18\x04 \x01(\tR\x03cwd\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x05 \x01(\tR\trequestId\"\x85\x01\n" +
 	"\rTrackResponse\x12\x18\n" +
 	"\atracked\x18\x01 \x01(\bR\atracked\x12\x1a\n" +
-	"\bcategory\x18\x02 \x01(\tR\bcategory\"=\n" +
+	"\bcategory\x18\x02 \x01(\tR\bcategory\x12\x12\n" +
+	"\x04said\x18\x03 \x01(\tR\x04said\x12\x10\n" +
+	"\x03why\x18\x04 \x01(\tR\x03why\x12\x18\n" +
+	"\aalready\x18\x05 \x01(\bR\aalready\"n\n" +
 	"\rForgetRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x12\n" +
-	"\x04path\x18\x02 \x01(\tR\x04path\"*\n" +
+	"\x04path\x18\x02 \x01(\tR\x04path\x12\x10\n" +
+	"\x03cwd\x18\x03 \x01(\tR\x03cwd\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x04 \x01(\tR\trequestId\">\n" +
 	"\x0eForgetResponse\x12\x18\n" +
-	"\aremoved\x18\x01 \x01(\x05R\aremoved\"=\n" +
+	"\aremoved\x18\x01 \x01(\x05R\aremoved\x12\x12\n" +
+	"\x04said\x18\x02 \x01(\tR\x04said\"n\n" +
 	"\rDeleteRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x12\n" +
-	"\x04path\x18\x02 \x01(\tR\x04path\">\n" +
+	"\x04path\x18\x02 \x01(\tR\x04path\x12\x10\n" +
+	"\x03cwd\x18\x03 \x01(\tR\x03cwd\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x04 \x01(\tR\trequestId\"o\n" +
 	"\x0eCommandRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x12\n" +
-	"\x04line\x18\x02 \x01(\tR\x04line\"%\n" +
+	"\x04line\x18\x02 \x01(\tR\x04line\x12\x10\n" +
+	"\x03cwd\x18\x03 \x01(\tR\x03cwd\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x04 \x01(\tR\trequestId\"%\n" +
 	"\x0fCommandResponse\x12\x12\n" +
-	"\x04said\x18\x01 \x01(\tR\x04said2\xfe\x04\n" +
-	"\x12DiskCleanupService\x12g\n" +
-	"\x06Status\x12-.icebath.plugins.diskcleanup.v1.StatusRequest\x1a..icebath.plugins.diskcleanup.v1.StatusResponse\x12^\n" +
-	"\x03Run\x12*.icebath.plugins.diskcleanup.v1.RunRequest\x1a+.icebath.plugins.diskcleanup.v1.RunResponse\x12d\n" +
-	"\x05Track\x12,.icebath.plugins.diskcleanup.v1.TrackRequest\x1a-.icebath.plugins.diskcleanup.v1.TrackResponse\x12g\n" +
-	"\x06Forget\x12-.icebath.plugins.diskcleanup.v1.ForgetRequest\x1a..icebath.plugins.diskcleanup.v1.ForgetResponse\x12d\n" +
-	"\x06Delete\x12-.icebath.plugins.diskcleanup.v1.DeleteRequest\x1a+.icebath.plugins.diskcleanup.v1.RunResponse\x12j\n" +
-	"\aCommand\x12..icebath.plugins.diskcleanup.v1.CommandRequest\x1a/.icebath.plugins.diskcleanup.v1.CommandResponseB\xa7\x02\n" +
+	"\x04said\x18\x01 \x01(\tR\x04said2\x9f\x06\n" +
+	"\x12DiskCleanupService\x12l\n" +
+	"\x06Status\x12-.icebath.plugins.diskcleanup.v1.StatusRequest\x1a..icebath.plugins.diskcleanup.v1.StatusResponse\"\x03\x90\x02\x01\x12m\n" +
+	"\x05Watch\x12-.icebath.plugins.diskcleanup.v1.StatusRequest\x1a..icebath.plugins.diskcleanup.v1.StatusResponse\"\x03\x90\x02\x010\x01\x12g\n" +
+	"\x03Run\x12*.icebath.plugins.diskcleanup.v1.RunRequest\x1a+.icebath.plugins.diskcleanup.v1.RunResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12m\n" +
+	"\x05Track\x12,.icebath.plugins.diskcleanup.v1.TrackRequest\x1a-.icebath.plugins.diskcleanup.v1.TrackResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12p\n" +
+	"\x06Forget\x12-.icebath.plugins.diskcleanup.v1.ForgetRequest\x1a..icebath.plugins.diskcleanup.v1.ForgetResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12m\n" +
+	"\x06Delete\x12-.icebath.plugins.diskcleanup.v1.DeleteRequest\x1a+.icebath.plugins.diskcleanup.v1.RunResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12s\n" +
+	"\aCommand\x12..icebath.plugins.diskcleanup.v1.CommandRequest\x1a/.icebath.plugins.diskcleanup.v1.CommandResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02B\xa7\x02\n" +
 	"\"com.icebath.plugins.diskcleanup.v1B\x10DiskcleanupProtoP\x01ZTgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/diskcleanup/v1;diskcleanupv1\xa2\x02\x03IPD\xaa\x02\x1eIcebath.Plugins.Diskcleanup.V1\xca\x02\x1eIcebath\\Plugins\\Diskcleanup\\V1\xe2\x02*Icebath\\Plugins\\Diskcleanup\\V1\\GPBMetadata\xea\x02!Icebath::Plugins::Diskcleanup::V1b\x06proto3"
 
 var (
@@ -972,29 +1371,32 @@ var file_icebath_plugins_diskcleanup_v1_diskcleanup_proto_goTypes = []any{
 	(*timestamppb.Timestamp)(nil), // 14: google.protobuf.Timestamp
 }
 var file_icebath_plugins_diskcleanup_v1_diskcleanup_proto_depIdxs = []int32{
-	14, // 0: icebath.plugins.diskcleanup.v1.Run.at:type_name -> google.protobuf.Timestamp
-	1,  // 1: icebath.plugins.diskcleanup.v1.StatusResponse.categories:type_name -> icebath.plugins.diskcleanup.v1.Total
-	2,  // 2: icebath.plugins.diskcleanup.v1.StatusResponse.items:type_name -> icebath.plugins.diskcleanup.v1.Item
-	3,  // 3: icebath.plugins.diskcleanup.v1.StatusResponse.last:type_name -> icebath.plugins.diskcleanup.v1.Run
-	14, // 4: icebath.plugins.diskcleanup.v1.StatusResponse.next:type_name -> google.protobuf.Timestamp
-	3,  // 5: icebath.plugins.diskcleanup.v1.RunResponse.run:type_name -> icebath.plugins.diskcleanup.v1.Run
-	0,  // 6: icebath.plugins.diskcleanup.v1.DiskCleanupService.Status:input_type -> icebath.plugins.diskcleanup.v1.StatusRequest
-	5,  // 7: icebath.plugins.diskcleanup.v1.DiskCleanupService.Run:input_type -> icebath.plugins.diskcleanup.v1.RunRequest
-	7,  // 8: icebath.plugins.diskcleanup.v1.DiskCleanupService.Track:input_type -> icebath.plugins.diskcleanup.v1.TrackRequest
-	9,  // 9: icebath.plugins.diskcleanup.v1.DiskCleanupService.Forget:input_type -> icebath.plugins.diskcleanup.v1.ForgetRequest
-	11, // 10: icebath.plugins.diskcleanup.v1.DiskCleanupService.Delete:input_type -> icebath.plugins.diskcleanup.v1.DeleteRequest
-	12, // 11: icebath.plugins.diskcleanup.v1.DiskCleanupService.Command:input_type -> icebath.plugins.diskcleanup.v1.CommandRequest
-	4,  // 12: icebath.plugins.diskcleanup.v1.DiskCleanupService.Status:output_type -> icebath.plugins.diskcleanup.v1.StatusResponse
-	6,  // 13: icebath.plugins.diskcleanup.v1.DiskCleanupService.Run:output_type -> icebath.plugins.diskcleanup.v1.RunResponse
-	8,  // 14: icebath.plugins.diskcleanup.v1.DiskCleanupService.Track:output_type -> icebath.plugins.diskcleanup.v1.TrackResponse
-	10, // 15: icebath.plugins.diskcleanup.v1.DiskCleanupService.Forget:output_type -> icebath.plugins.diskcleanup.v1.ForgetResponse
-	6,  // 16: icebath.plugins.diskcleanup.v1.DiskCleanupService.Delete:output_type -> icebath.plugins.diskcleanup.v1.RunResponse
-	13, // 17: icebath.plugins.diskcleanup.v1.DiskCleanupService.Command:output_type -> icebath.plugins.diskcleanup.v1.CommandResponse
-	12, // [12:18] is the sub-list for method output_type
-	6,  // [6:12] is the sub-list for method input_type
-	6,  // [6:6] is the sub-list for extension type_name
-	6,  // [6:6] is the sub-list for extension extendee
-	0,  // [0:6] is the sub-list for field type_name
+	14, // 0: icebath.plugins.diskcleanup.v1.Item.tracked:type_name -> google.protobuf.Timestamp
+	14, // 1: icebath.plugins.diskcleanup.v1.Run.at:type_name -> google.protobuf.Timestamp
+	1,  // 2: icebath.plugins.diskcleanup.v1.StatusResponse.categories:type_name -> icebath.plugins.diskcleanup.v1.Total
+	2,  // 3: icebath.plugins.diskcleanup.v1.StatusResponse.items:type_name -> icebath.plugins.diskcleanup.v1.Item
+	3,  // 4: icebath.plugins.diskcleanup.v1.StatusResponse.last:type_name -> icebath.plugins.diskcleanup.v1.Run
+	14, // 5: icebath.plugins.diskcleanup.v1.StatusResponse.next:type_name -> google.protobuf.Timestamp
+	3,  // 6: icebath.plugins.diskcleanup.v1.RunResponse.run:type_name -> icebath.plugins.diskcleanup.v1.Run
+	0,  // 7: icebath.plugins.diskcleanup.v1.DiskCleanupService.Status:input_type -> icebath.plugins.diskcleanup.v1.StatusRequest
+	0,  // 8: icebath.plugins.diskcleanup.v1.DiskCleanupService.Watch:input_type -> icebath.plugins.diskcleanup.v1.StatusRequest
+	5,  // 9: icebath.plugins.diskcleanup.v1.DiskCleanupService.Run:input_type -> icebath.plugins.diskcleanup.v1.RunRequest
+	7,  // 10: icebath.plugins.diskcleanup.v1.DiskCleanupService.Track:input_type -> icebath.plugins.diskcleanup.v1.TrackRequest
+	9,  // 11: icebath.plugins.diskcleanup.v1.DiskCleanupService.Forget:input_type -> icebath.plugins.diskcleanup.v1.ForgetRequest
+	11, // 12: icebath.plugins.diskcleanup.v1.DiskCleanupService.Delete:input_type -> icebath.plugins.diskcleanup.v1.DeleteRequest
+	12, // 13: icebath.plugins.diskcleanup.v1.DiskCleanupService.Command:input_type -> icebath.plugins.diskcleanup.v1.CommandRequest
+	4,  // 14: icebath.plugins.diskcleanup.v1.DiskCleanupService.Status:output_type -> icebath.plugins.diskcleanup.v1.StatusResponse
+	4,  // 15: icebath.plugins.diskcleanup.v1.DiskCleanupService.Watch:output_type -> icebath.plugins.diskcleanup.v1.StatusResponse
+	6,  // 16: icebath.plugins.diskcleanup.v1.DiskCleanupService.Run:output_type -> icebath.plugins.diskcleanup.v1.RunResponse
+	8,  // 17: icebath.plugins.diskcleanup.v1.DiskCleanupService.Track:output_type -> icebath.plugins.diskcleanup.v1.TrackResponse
+	10, // 18: icebath.plugins.diskcleanup.v1.DiskCleanupService.Forget:output_type -> icebath.plugins.diskcleanup.v1.ForgetResponse
+	6,  // 19: icebath.plugins.diskcleanup.v1.DiskCleanupService.Delete:output_type -> icebath.plugins.diskcleanup.v1.RunResponse
+	13, // 20: icebath.plugins.diskcleanup.v1.DiskCleanupService.Command:output_type -> icebath.plugins.diskcleanup.v1.CommandResponse
+	14, // [14:21] is the sub-list for method output_type
+	7,  // [7:14] is the sub-list for method input_type
+	7,  // [7:7] is the sub-list for extension type_name
+	7,  // [7:7] is the sub-list for extension extendee
+	0,  // [0:7] is the sub-list for field type_name
 }
 
 func init() { file_icebath_plugins_diskcleanup_v1_diskcleanup_proto_init() }

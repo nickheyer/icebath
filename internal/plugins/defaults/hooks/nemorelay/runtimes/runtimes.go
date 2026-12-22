@@ -65,7 +65,7 @@ const (
 	Broken Phase = "broken"
 )
 
-// Failure records a runtime error timestamp and message for status screens and doctor checks.
+// Failure records a runtime error timestamp and message for status sections and doctor checks.
 type Failure struct {
 	At   time.Time
 	What string
@@ -90,10 +90,69 @@ type Runtimes struct {
 	ended bool
 	// Optional monitoring event callback.
 	told func(event monitoring.Event)
+	// Functions told when a profile's standing may have moved, with their own lock so they can be told while a host is locked.
+	heard     sync.Mutex
+	listeners map[int]func(profile string)
+	listened  int
+	// Lifetime of the background work hosts start (installs, starts, restarts after an exit or a settings change), ended by Close.
+	ctx    context.Context
+	cancel context.CancelFunc
 }
 
 func New(cfg *config.Config, pk *packages.Registry, tm *terminal.Registry) *Runtimes {
-	return &Runtimes{config: cfg, packages: pk, terminal: tm, hosts: map[string]*Host{}, files: map[string]string{}}
+	ctx, cancel := context.WithCancel(context.Background())
+	return &Runtimes{config: cfg, packages: pk, terminal: tm, hosts: map[string]*Host{}, files: map[string]string{},
+		listeners: map[int]func(profile string){}, ctx: ctx, cancel: cancel}
+}
+
+// Context returns the lifetime of the background work the runtimes do, which ends when Close begins.
+func (r *Runtimes) Context() context.Context {
+	return r.ctx
+}
+
+// Listen calls fn with a profile whenever that profile's standing may have moved: its runtime changed phase, recorded a failure,
+// counted a call, opened or closed a session scope, activated plugins or heard a plugin event, or the runtime's Python environment was
+// installed, updated or removed, which fn hears with "" for every profile. It returns the function that stops the calls. fn runs on the
+// goroutine making the change, possibly while a host is locked, so it must return at once and must not call into Runtimes.
+func (r *Runtimes) Listen(fn func(profile string)) (stop func()) {
+	r.heard.Lock()
+	r.listened++
+	id := r.listened
+	r.listeners[id] = fn
+	r.heard.Unlock()
+	unheard := func() {}
+	if r.packages != nil {
+		if pm := r.packages.Host(); pm != nil {
+			unheard = pm.ListenExtras(func(name string) {
+				if name == nemorelayconfig.Extra {
+					fn("")
+				}
+			})
+		}
+	}
+	return func() {
+		unheard()
+		r.heard.Lock()
+		delete(r.listeners, id)
+		r.heard.Unlock()
+	}
+}
+
+// moved tells every Listen function that profile's standing may have moved, or every profile's when profile is "".
+func (r *Runtimes) moved(profile string) {
+	r.heard.Lock()
+	if len(r.listeners) == 0 {
+		r.heard.Unlock()
+		return
+	}
+	listeners := make([]func(profile string), 0, len(r.listeners))
+	for _, fn := range r.listeners {
+		listeners = append(listeners, fn)
+	}
+	r.heard.Unlock()
+	for _, fn := range listeners {
+		fn(profile)
+	}
 }
 
 // Telling registers a callback for runtime monitoring events.
@@ -115,7 +174,7 @@ func (r *Runtimes) over() bool {
 	return r.ended
 }
 
-// Runtimes.Of returns the host for cfg's profile, or nil if Relay is disabled or shutting down.
+// Of returns the host for cfg's profile, or nil if Relay is disabled or shutting down.
 func (r *Runtimes) Of(cfg *config.Config) *Host {
 	if !On(cfg) {
 		return nil
@@ -214,8 +273,9 @@ func (r *Runtimes) MoveProfile(old, renamed string) error {
 	return nil
 }
 
-// Close stops all profile runtimes concurrently during shutdown.
+// Close ends the background work and stops all profile runtimes concurrently during shutdown.
 func (r *Runtimes) Close(ctx context.Context) {
+	r.cancel()
 	r.mu.Lock()
 	r.ended = true
 	hosts := make([]*Host, 0, len(r.hosts))
@@ -337,6 +397,11 @@ func (h *Host) settings() *config.Config {
 	return h.runtimes.settings(h.Profile)
 }
 
+// moved tells the Runtimes listeners that this host's standing may have moved.
+func (h *Host) moved() {
+	h.runtimes.moved(h.Profile)
+}
+
 // fail records a redacted failure and logs a warning.
 func (h *Host) fail(what string) {
 	h.keep(what)
@@ -352,6 +417,7 @@ func (h *Host) keep(what string) {
 		h.failures = h.failures[len(h.failures)-keptFailures:]
 	}
 	h.mu.Unlock()
+	h.moved()
 }
 
 // once logs a failure once per key and always records it in the failure list.
@@ -414,7 +480,7 @@ func (h *Host) start(done chan struct{}) {
 		h.mu.Unlock()
 		close(done)
 	}()
-	ctx := context.Background()
+	ctx := h.runtimes.ctx
 	cfg := h.settings()
 	h.mu.Lock()
 	stops := h.stops
@@ -437,6 +503,8 @@ func (h *Host) start(done chan struct{}) {
 			h.broken("Failed to install the NeMo Relay runtime: " + strings.TrimSuffix(err.Error(), ".") + ".")
 			return
 		}
+		// One Python environment serves every profile, so each profile's standing moved.
+		h.runtimes.moved("")
 		python = installed
 		h.phased(Starting, "")
 	}
@@ -451,7 +519,7 @@ func (h *Host) start(done chan struct{}) {
 	}
 	if child.Hello.Relay != nemorelayconfig.Version {
 		child.Close()
-		h.broken(fmt.Sprintf("NeMo Relay %s is installed, but icebath requires %s. Reinstall NeMo Relay in /programs.", child.Hello.Relay,
+		h.broken(fmt.Sprintf("NeMo Relay %s is installed, but icebath requires %s. Reinstall it with /nemorelay reinstall.", child.Hello.Relay,
 			nemorelayconfig.Version))
 		return
 	}
@@ -484,7 +552,7 @@ func (h *Host) start(done chan struct{}) {
 func (h *Host) launch(ctx context.Context, cfg *config.Config, python string) (*bridge.Child, error) {
 	tm := h.runtimes.terminal.Host()
 	if tm == nil {
-		return nil, errors.New("No terminal host is available to start the NeMo Relay runtime.")
+		return nil, errors.New("This server has no process host to start the NeMo Relay runtime with.")
 	}
 	runtime := make([]byte, 16)
 	rand.Read(runtime)
@@ -517,6 +585,7 @@ func (h *Host) activate(ctx context.Context, cfg *config.Config, child *bridge.C
 	h.mu.Lock()
 	h.activated, h.input = activated, input
 	h.mu.Unlock()
+	h.moved()
 	switch activated.State {
 	case bridge.Failed:
 		h.fail("Failed to activate NeMo Relay plugins for this profile. Recording scopes only: " + activated.Failure)
@@ -605,7 +674,7 @@ func (h *Host) watch(child *bridge.Child) {
 	if On(h.settings()) {
 		h.mu.Lock()
 		if h.child == nil && h.stops == stops {
-			h.restart = time.AfterFunc(time.Until(next), func() { h.ready(context.Background(), 0) })
+			h.restart = time.AfterFunc(time.Until(next), func() { h.ready(h.runtimes.ctx, 0) })
 		}
 		h.mu.Unlock()
 	}
@@ -656,13 +725,18 @@ func (h *Host) Restart(ctx context.Context) error {
 	return nil
 }
 
+// phased moves the host to phase for why, telling the listeners when either changed.
 func (h *Host) phased(phase Phase, why string) {
 	h.mu.Lock()
-	defer h.mu.Unlock()
+	moved := h.phase != phase || h.why != why
 	if h.phase != phase {
 		h.since = time.Now()
 	}
 	h.phase, h.why = phase, why
+	h.mu.Unlock()
+	if moved {
+		h.moved()
+	}
 }
 
 // broken marks the host broken until configuration or installation changes.

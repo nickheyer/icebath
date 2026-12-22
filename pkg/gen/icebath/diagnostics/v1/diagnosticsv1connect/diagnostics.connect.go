@@ -37,35 +37,40 @@ const (
 var (
 	diagnosticsServiceHeapDumpSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_diagnostics_v1_diagnostics_proto.Services().ByName("DiagnosticsService").Methods().ByName("HeapDump"),
-			Procedure:  DiagnosticsServiceHeapDumpProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_diagnostics_v1_diagnostics_proto.Services().ByName("DiagnosticsService").Methods().ByName("HeapDump"),
+			Procedure:        DiagnosticsServiceHeapDumpProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	diagnosticsServiceDumpsSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_diagnostics_v1_diagnostics_proto.Services().ByName("DiagnosticsService").Methods().ByName("Dumps"),
-			Procedure:  DiagnosticsServiceDumpsProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_diagnostics_v1_diagnostics_proto.Services().ByName("DiagnosticsService").Methods().ByName("Dumps"),
+			Procedure:        DiagnosticsServiceDumpsProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	diagnosticsServiceCpuProfileSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_diagnostics_v1_diagnostics_proto.Services().ByName("DiagnosticsService").Methods().ByName("CpuProfile"),
-			Procedure:  DiagnosticsServiceCpuProfileProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_diagnostics_v1_diagnostics_proto.Services().ByName("DiagnosticsService").Methods().ByName("CpuProfile"),
+			Procedure:        DiagnosticsServiceCpuProfileProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 )
 
 // DiagnosticsServiceClient is a client for the icebath.diagnostics.v1.DiagnosticsService service.
 type DiagnosticsServiceClient interface {
-	// Writes a post-collection heap profile and a memory facts file for this process to the dump folder.
+	// Writes a post-collection heap profile and a memory facts file for this process to the dump folder. A request sent again with the same
+	// request_id gets the first answer and does nothing twice.
 	HeapDump(context.Context, *v1.HeapDumpRequest) (*v1.HeapDumpResponse, error)
 	// Lists the memory dumps saved in the dump folder, newest first.
 	Dumps(context.Context, *v1.DumpsRequest) (*v1.DumpsResponse, error)
 	// Records the CPU use of this process and writes a pprof profile plus a text summary of the busiest functions. While the continuous
-	// CPU profile from settings is recording, it summarizes that profile instead of starting a second one.
+	// CPU profile from settings is recording, it summarizes that profile instead of starting a second one. A request sent again with the
+	// same request_id gets the first answer and does nothing twice.
 	CpuProfile(context.Context, *v1.CpuProfileRequest) (*v1.CpuProfileResponse, error)
 }
 
@@ -78,12 +83,14 @@ func NewDiagnosticsServiceClient(client *connect.Client) DiagnosticsServiceClien
 // DiagnosticsServiceHandler is an implementation of the icebath.diagnostics.v1.DiagnosticsService
 // service.
 type DiagnosticsServiceHandler interface {
-	// Writes a post-collection heap profile and a memory facts file for this process to the dump folder.
+	// Writes a post-collection heap profile and a memory facts file for this process to the dump folder. A request sent again with the same
+	// request_id gets the first answer and does nothing twice.
 	HeapDump(context.Context, *v1.HeapDumpRequest) (*v1.HeapDumpResponse, error)
 	// Lists the memory dumps saved in the dump folder, newest first.
 	Dumps(context.Context, *v1.DumpsRequest) (*v1.DumpsResponse, error)
 	// Records the CPU use of this process and writes a pprof profile plus a text summary of the busiest functions. While the continuous
-	// CPU profile from settings is recording, it summarizes that profile instead of starting a second one.
+	// CPU profile from settings is recording, it summarizes that profile instead of starting a second one. A request sent again with the
+	// same request_id gets the first answer and does nothing twice.
 	CpuProfile(context.Context, *v1.CpuProfileRequest) (*v1.CpuProfileResponse, error)
 }
 

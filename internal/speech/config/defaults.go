@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
+	surfaces "github.com/nickheyer/icebath/v2/internal/surface"
 )
 
 // Audio file formats supported by speech programs.
@@ -47,35 +48,27 @@ func RegisterLive(cfg *config.Config, talkers func(values *config.Config) []conf
 func Register(cfg *config.Config, voices, streamers, recognizers, engines func(values *config.Config) []config.Option, apps func() []config.Option) {
 	cfg.Register(config.Sections{
 		{Key: Voice, Title: "Voice", About: "Talk to the agent and hear spoken replies", Group: config.GroupVoice, Order: 10, Settings: []config.Setting{
-			{Key: Input, Title: "Input", About: "Talk to the agent instead of typing.",
-				Help: "Press the record key to start and stop.", Default: false, Slash: "voice"},
 			{Key: SpeakReplies, Title: "Speak", About: "Read replies aloud or send voice messages in chats.",
-				Help:    "Reads replies aloud while focused. Chats remember /voice.",
-				Default: false, Slash: "voice"},
-			{Key: SpeakScope, Title: "Spoken in chats", About: "Which chat replies are read aloud.",
+				Help: "Voice mode reads replies aloud while this is on. Chats remember /voice.", Default: false, Slash: "voice"},
+			{Key: SpeakScope, Title: "Replies read aloud", About: "Which replies chats and voice mode read aloud.",
 				Help: "Chats configured with /voice retain their chosen mode.", Default: ScopeAll,
 				Options: config.Options(
 					config.Option{Value: ScopeAll, Title: "Every reply", About: "Read replies to both typed and voice messages"},
 					config.Option{Value: ScopeVoiceOnly, Title: "Replies to voice", About: "Read replies only to spoken messages"},
 				),
 				ShownWhen: &config.When{Key: SpeakReplies, Is: []string{"true"}}},
-			{Key: SubmitMode, Title: "Submit", About: "Action taken with the transcript when recording stops.", Default: SubmitDirect,
-				Options: config.Options(
-					config.Option{Value: SubmitDirect, Title: "Send", About: "Send the transcript immediately"},
-					config.Option{Value: SubmitDraft, Title: "Draft", About: "Place the transcript in the message box for editing"},
-				)},
-			{Key: BargeIn, Title: "Interrupt", About: "Interrupt spoken replies when you speak. Requires voice input.", Default: true},
-			{Key: Beep, Title: "Beep", About: "Play a beep when a recording starts and stops.", Default: true},
-			{Key: ThinkingSound, Title: "Thinking", About: "Play soft sounds while preparing a spoken reply.", Default: true},
+			{Key: BargeIn, Title: "Interrupt", About: "Interrupt spoken replies when you speak.", Default: true},
+			{Key: HandsFree, Title: "Hands-free", About: "Keep listening after each reply until you go quiet or say a stop phrase.",
+				Default: false},
 			{Key: ChatMode, Title: "Chat style", About: "How spoken chats run in apps that offer live voice.", Default: ChainedChat,
 				Options: config.Options(
 					config.Option{Value: ChainedChat, Title: "Step by step", About: "Record, transcribe, reply, then speak"},
 					config.Option{Value: LiveChat, Title: "Live voice", About: "A live voice model talks and hands requests to the agent"},
 				)},
-			{Key: StopPhrases, Title: "Phrases", About: "Standalone phrases that disable voice input.", Default: []string{"stop"},
+			{Key: StopPhrases, Title: "Phrases", About: "Phrases that stop voice mode when said alone.", Default: []string{"stop"},
 				Split: config.SplitLines, Entry: &config.Entry{Noun: "stop phrase"}},
-			{Key: BeepVolume, Title: "Volume", About: "Recording beep volume.", Default: DefaultBeepVolume, Counts: config.Share,
-				Least: config.Num(0), Most: config.Num(1), Advanced: true},
+			{Key: SilentLimit, Title: "Quiet tries", About: "Silent recordings in a row that end voice mode.", Default: DefaultSilentLimit,
+				Counts: "recordings", Least: config.Num(1), Advanced: true},
 			{Key: BargeInMultiplier, Title: "Loudness", About: "Voice volume required to interrupt, relative to background noise.", Default: 3.0,
 				Counts: "times", Least: config.Num(1), Advanced: true},
 			{Key: BargeInGrace, Title: "Delay", About: "Minimum playback time before voice interruption is allowed.", Default: 500 * time.Millisecond,
@@ -88,8 +81,6 @@ func Register(cfg *config.Config, voices, streamers, recognizers, engines func(v
 				Default: DefaultSilence, Least: config.Num(0), Most: config.Num(32767), Advanced: true},
 			{Key: GPU, Title: "GPU", About: "Run local voices and wake word listeners on the GPU when supported.",
 				Help: "Applies to the shared engine that local voices and listeners load, once per run of icebath.", Default: false,
-				Advanced: true},
-			{Key: Debug, Title: "Debug", About: "Log recording and recognition steps.", Default: false, Env: []string{DebugEnv},
 				Advanced: true},
 			{Key: ClientDirect, Title: "Direct", About: "Apps that may call online speech services with your API keys.",
 				Help:    "Those apps receive the API key and skip icebath for speech. Local services always go through icebath.",
@@ -112,7 +103,7 @@ func Register(cfg *config.Config, voices, streamers, recognizers, engines func(v
 			{Key: Language, Title: "Language", About: "Language code for speech recognition. Service-specific settings take priority.", Default: "",
 				Help: "Leave empty to detect the language from speech.", Empty: true, Env: []string{LanguageEnv}},
 			{Key: EchoTranscripts, Title: "Transcripts", About: "Post voice message transcripts in the chat.", Default: true},
-			{Key: Streaming, Title: "Live", About: "Show live transcription when supported.", Default: false},
+			{Key: Streaming, Title: "Live", About: "Transcribe speech as it arrives when the service supports it.", Default: false},
 			{Key: Prompt, Title: "Hint", About: "Names and terms to help recognition spell them correctly.",
 				Help: "Some services ignore the hint.", Default: "", Empty: true},
 			{Key: TrimSilence, Title: "Trim", About: "Trim silence from recordings before sending to an online service.", Default: true, Advanced: true},
@@ -241,22 +232,51 @@ func Register(cfg *config.Config, voices, streamers, recognizers, engines func(v
 				Default: true},
 			{Key: WakeProfileRouting, Title: "Routing", About: "Route speech to the profile specified in the wake phrase.",
 				Default: true},
-			{Key: WakeSurface, Title: "Place", About: "Where icebath listens for the wake phrase.", Default: AutoWake, Options: config.Options(
-				config.Option{Value: AutoWake, Title: "Anywhere", About: "Whichever part of icebath starts listening first"},
-				config.Option{Value: "cli", Title: "Command line", About: "Only sessions run from the command line"},
-				config.Option{Value: "tui", Title: "Terminal app", About: "Only the terminal app"},
-				config.Option{Value: "gui", Title: "Desktop app", About: "Only the desktop app"},
-			)},
+			{Key: WakeSurface, Title: "Place", About: "Which kind of client may hold the wake phrase listener.", Default: AutoWake,
+				Options: config.Options(
+					config.Option{Value: AutoWake, Title: "Anywhere", About: "Whichever client or this computer starts listening first"},
+					config.Option{Value: surfaces.Desktop, Title: "Desktop app", About: "Only a desktop client"},
+					config.Option{Value: surfaces.Webapp, Title: "Browser", About: "Only a client that runs in a browser"},
+					config.Option{Value: surfaces.TUI, Title: "Terminal program", About: "Only a client that runs in a terminal"},
+					config.Option{Value: surfaces.Mobile, Title: "Phone or tablet", About: "Only a phone or tablet client"},
+					config.Option{Value: surfaces.CLI, Title: "Shell", About: "Only sessions started from a shell"},
+					config.Option{Value: HerePlace, Title: "This computer", About: "Only voice mode on the microphone of this computer"},
+				)},
 			{Key: WakeInput, Title: "Microphone", About: "Microphone used for wake word detection.", Default: "", Empty: true, Picks: Microphone,
 				Help: "Leave empty to use the default microphone."},
-			{Key: WakeCapture, Title: "Audio from", About: "Where the desktop app listener hears audio.", Default: AutoWake,
-				Help: "Automatic uses the local microphone when available, or the app microphone otherwise.", Options: config.Options(
-					config.Option{Value: AutoWake, Title: "Automatic", About: "Local microphone when available, otherwise the app"},
-					config.Option{Value: CaptureLocal, Title: "Local machine", About: "Local microphone on the host running icebath"},
-					config.Option{Value: CaptureClient, Title: "The app", About: "App microphone streamed to icebath"},
+			{Key: WakeCapture, Title: "Audio from", About: "Where a listener this server hosts hears audio.", Default: AutoWake,
+				Help: "Automatic uses this computer's microphone when available, or the client's microphone otherwise.", Options: config.Options(
+					config.Option{Value: AutoWake, Title: "Automatic", About: "This computer's microphone when available, otherwise the client's"},
+					config.Option{Value: CaptureLocal, Title: "This computer", About: "The microphone of the computer running icebath"},
+					config.Option{Value: CaptureClient, Title: "The client", About: "The client's microphone streamed to icebath"},
 				), Advanced: true},
 			{Key: WakeConfirmationFrames, Title: "Checks", About: "Consecutive detections required to accept the wake phrase.", Default: 3,
 				Counts: "checks", Least: config.Num(1), Most: config.Num(10), Advanced: true},
 		}},
+		{Key: Here, Parent: Voice, Title: "This computer", About: "Voice mode on the microphone and speakers here", Order: 50,
+			Settings: []config.Setting{
+				{Key: HereEnabled, Title: "Listen here", About: "Run voice mode on this computer's microphone and speakers.", Default: false,
+					Slash: "voice"},
+				{Key: HereTrigger, Title: "Starts with", About: "What starts listening on this computer.", Default: HereWake, Options: config.Options(
+					config.Option{Value: HereWake, Title: "Wake phrase", About: "Listen after the wake phrase"},
+					config.Option{Value: HereOpen, Title: "Always", About: "Listen again after each reply"},
+					config.Option{Value: HerePush, Title: "Clients", About: "Listen when a client says to start and stop"},
+				)},
+				{Key: HereSession, Title: "Session", About: "Session that voice mode on this computer talks in.", Default: HereAuto, Respells: true,
+					Help: "Type a session ID to always talk in that session.", Names: config.Options(
+						config.Option{Value: HereAuto, Title: "Like the wake word", About: "A new session when the wake word starts one"},
+						config.Option{Value: HereNew, Title: "New each time", About: "A new session for each wake phrase"},
+						config.Option{Value: HereLast, Title: "Keep going", About: "Keep talking in the last session"},
+					)},
+				{Key: HereInput, Title: "Microphone", About: "Microphone that voice mode on this computer hears.", Default: "", Empty: true,
+					Picks: Microphone, Follows: WakeInput, Help: "Leave empty to use the wake word microphone."},
+				{Key: HereOutput, Title: "Speaker", About: "Speaker that voice mode on this computer plays replies on.", Default: "",
+					Empty: true, Picks: Speaker, Help: "Leave empty to use the default speaker."},
+				{Key: HereCues, Title: "Tones", About: "Play a tone on this computer when listening starts and stops.", Default: true},
+				{Key: HereThinking, Title: "Thinking tones", About: "Play soft tones on this computer while a spoken reply is prepared.",
+					Default: true},
+				{Key: HereCueVolume, Title: "Tone volume", About: "Volume of the tones on this computer.", Default: DefaultCueVolume,
+					Counts: config.Share, Least: config.Num(0), Most: config.Num(1), Advanced: true},
+			}},
 	})
 }

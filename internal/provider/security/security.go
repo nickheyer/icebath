@@ -77,7 +77,8 @@ func (c checks) connections(_ context.Context, cfg *config.Config) ([]security.F
 				Title: "Requests to " + name + " are sent unencrypted",
 				About: "Its address (" + security.Shown(instance.Address.As) + ") uses plain HTTP on a remote host, allowing prompts, files, and " +
 					"replies to be read or modified in transit.",
-				Fix: "Set an https:// address for " + name + " in /providers, or connect through an SSH tunnel to 127.0.0.1."}
+				Fix: "Set an https:// address with /providers address " + instance.ID + " https://..., or connect through an SSH tunnel to " +
+					"127.0.0.1."}
 			if keyed {
 				finding.Severity = security.High
 				finding.Title = "The " + name + " API key is sent unencrypted"

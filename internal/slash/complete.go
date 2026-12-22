@@ -38,21 +38,24 @@ type Filler interface {
 	Fill(ctx context.Context, ask Ask) ([]Value, bool)
 }
 
-// Where describes the completion context and an optional client-side command usage override.
+// Where describes the completion context and an optional usage for a command of the client's own.
 type Where struct {
 	Session, Folder, Platform string
 	Usage                     string
 	// Client is what the caller's client declared about itself. Its Surface is Platform when left empty.
 	Client surface.Client
+	// Link is what the server knows about the connection the caller came over (LinkOf), which decides the commands and verbs it is
+	// offered. A zero Link leaves the checks that need the connection out.
+	Link Link
 }
 
-// caller returns the client the completion is for, on the surface Where names.
-func (w Where) caller() surface.Client {
+// caller returns who the completion is for: the client on the surface Where names, over the connection Where knows.
+func (w Where) caller() Caller {
 	client := w.Client
 	if client.Surface == "" {
 		client.Surface = w.Platform
 	}
-	return client
+	return Caller{Client: client, Link: w.Link}
 }
 
 // Offer represents a single completion menu item. Offers without Text are informational (such as placeholder hints).
@@ -110,7 +113,13 @@ func (c Command) Item() slashmatch.Item {
 
 // visible returns the commands offered to the caller where describes.
 func (r *Registry) visible(cfg *config.Config, where Where) []Command {
-	return r.Offered(cfg, where.caller(), where.Folder)
+	return r.Offering(cfg, where.caller(), where.Folder)
+}
+
+// keeps reports whether the command's rules keep caller from the word offered next after the finished words done: the verb words of
+// both together (VerbOf) make a verb a rule keeps from caller.
+func (c Command) keeps(caller Caller, done []string, word string) bool {
+	return word != "" && c.Kept(caller, VerbOf(strings.Join(append(slices.Clone(done), word), " "))) != ""
 }
 
 // Complete returns completion offers and replacement offset for a typed slash input line.
@@ -145,7 +154,7 @@ func (r *Registry) Complete(ctx context.Context, cfg *config.Config, line string
 	}
 	ask := Ask{Config: cfg, Command: command.Name, Session: where.Session, Folder: where.Folder, Platform: where.Platform, Words: done,
 		Typing: typing}
-	return Completion{Offers: r.arguments(ctx, command, ask), From: from}
+	return Completion{Offers: r.arguments(ctx, command, ask, where.caller()), From: from}
 }
 
 // names ranks commands matching the typed prefix and returns formatted offers.
@@ -198,15 +207,18 @@ func stacked(commands []Command, first Command, done []string, typing string) []
 	return out
 }
 
-// arguments collects matching keywords and placeholder values at the current position, or placeholder hints if none match.
-func (r *Registry) arguments(ctx context.Context, command Command, ask Ask) []Offer {
+// arguments collects matching keywords and placeholder values at the current position, or placeholder hints if none match. A verb the
+// command's rules keep from caller is not offered.
+func (r *Registry) arguments(ctx context.Context, command Command, ask Ask, caller Caller) []Offer {
 	slots := slashmatch.Next(command.Usage, ask.Words)
 	var items []slashmatch.Item
 	about := map[string]string{}
 	var holes []string
 	for _, slot := range slots {
 		if slot.Word != "" {
-			items = append(items, slashmatch.Item{Name: slot.Word})
+			if !command.keeps(caller, ask.Words, slot.Word) {
+				items = append(items, slashmatch.Item{Name: slot.Word})
+			}
 			continue
 		}
 		holes = append(holes, slot.Hole)
@@ -266,10 +278,10 @@ func (r *Registry) values(ctx context.Context, command Command, ask Ask) []Value
 // fillers collects all Filler instances across this registry and any nested registries.
 func (r *Registry) fillers() []Filler {
 	var out []Filler
-	for _, registrant := range r.registrants.All() {
-		if nested, ok := registrant.(*Registry); ok {
+	for _, item := range r.registrants.All() {
+		if nested, ok := inner(item).(*Registry); ok {
 			out = append(out, nested.fillers()...)
-		} else if filler, ok := registrant.(Filler); ok {
+		} else if filler, ok := inner(item).(Filler); ok {
 			out = append(out, filler)
 		}
 	}

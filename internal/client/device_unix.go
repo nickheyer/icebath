@@ -13,24 +13,25 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/proc"
 )
 
-// group starts cmd in a process group of its own, so a cancel or timeout reaches everything the command started.
-func group(cmd *exec.Cmd) {
+// deviceGroup starts cmd in a process group of its own, so a cancel or timeout reaches everything the command started.
+func deviceGroup(cmd *exec.Cmd) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 }
 
-// killGroup kills cmd's process group.
-func killGroup(cmd *exec.Cmd) {
+// deviceKill kills cmd's process group.
+func deviceKill(cmd *exec.Cmd) {
 	_ = proc.KillTree(cmd)
 }
 
-// osVersion names this computer's system as a person does: the macOS version, the Linux distribution, or the system and its release.
-func osVersion() string {
+// deviceOSVersion returns this computer's system the way people say it: the macOS version, the Linux distribution, or the system and
+// its release.
+func deviceOSVersion() string {
 	release := proc.OSRelease()
 	switch runtime.GOOS {
 	case "darwin":
 		return strings.TrimSpace("macOS " + release)
 	case "linux":
-		if pretty := distribution(); pretty != "" {
+		if pretty := linuxDistribution(); pretty != "" {
 			return pretty
 		}
 		return strings.TrimSpace("Linux " + release)
@@ -38,8 +39,8 @@ func osVersion() string {
 	return strings.TrimSpace(runtime.GOOS + " " + release)
 }
 
-// distribution returns the PRETTY_NAME of the Linux distribution from os-release, or "".
-func distribution() string {
+// linuxDistribution returns the PRETTY_NAME of the Linux distribution from os-release, or "".
+func linuxDistribution() string {
 	for _, path := range []string{"/etc/os-release", "/usr/lib/os-release"} {
 		data, err := os.ReadFile(path)
 		if err != nil {

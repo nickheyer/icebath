@@ -93,7 +93,8 @@ func (c checks) isolated(_ context.Context, cfg *config.Config) ([]security.Find
 				Title: "Risky commands run without approval in extension terminal",
 				About: "Agent commands run in " + title + ", which extension " + from + " claims is isolated from this host, so " +
 					"risky commands run there without confirmation. Isolation relies solely on the extension's claim.",
-				Fix: "Select another terminal backend in /sandbox, or remove extension " + from + " in /extensions unless you trust it."}}, nil
+				Fix: "Choose another terminal backend with /sandbox, or remove extension " + from + " with /extensions remove " +
+					guest.Extension().Name + " unless you trust it."}}, nil
 		}
 	}
 	return nil, nil

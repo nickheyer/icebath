@@ -24,6 +24,7 @@ import (
 	"github.com/rs/zerolog/log"
 
 	"github.com/nickheyer/icebath/v2/internal/browser"
+	browserconfig "github.com/nickheyer/icebath/v2/internal/browser/config"
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/logs"
 	"github.com/nickheyer/icebath/v2/internal/packages"
@@ -385,7 +386,7 @@ func waitForDevtools(ctx context.Context, p *child, dir string, deadline time.Ti
 			tail := logTail(dir)
 			hint := ""
 			if strings.Contains(strings.ToLower(tail), "sandbox") {
-				hint = " Chromium's sandbox could not start. Adding --no-sandbox to Flags under Advanced in /browser lets it start without the sandbox."
+				hint = " Chromium's sandbox could not start. Adding --no-sandbox to " + browserconfig.ChromiumArgs + " lets it start without the sandbox."
 			}
 			msg := fmt.Sprintf("Chromium exited with code %d during startup.%s", rc, hint)
 			if tail != "" {
@@ -635,8 +636,8 @@ func (r *registrant) startShared(ctx context.Context, cfg *config.Config, key, e
 		}
 		if attached == nil {
 			return nil, fmt.Sprintf("The browser profile %s is in use by a Chromium process in another environment (a container or the host) that "+
-				"cannot be reached or verified, so icebath will not start a second browser on it. Stop that browser, or set Folder under "+
-				"Advanced in /browser to another path for this environment. If no browser is running, delete %s.", dir,
+				"cannot be reached or verified, so icebath will not start a second browser on it. Stop that browser, or set %s to another "+
+				"path for this environment. If no browser is running, delete %s.", dir, browserconfig.UserDataDir,
 				filepath.Join(dir, "SingletonLock"))
 		}
 	} else {

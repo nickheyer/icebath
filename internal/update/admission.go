@@ -4,7 +4,6 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/install"
 )
 
@@ -28,6 +27,8 @@ const (
 	codeLoose = "loose"
 	// Program directory is not writable.
 	codeFolder = "folder"
+	// The process is a program that runs an icebath server in its own process, which carries icebath inside it.
+	codeEmbedded = "embedded"
 )
 
 // Self-update routes.
@@ -38,8 +39,14 @@ const (
 	routeCheckout = "checkout"
 )
 
-// refusal checks whether self-update is allowed for the installation.
-func refusal(in install.Install, cfg *config.Config) *refused {
+// refusal checks whether self-update is allowed for the installation. A program that runs an icebath server in its own process is never
+// updated by icebath: icebath is a part of that program, and only a new build of the program brings a new icebath.
+func (u *Updater) refusal(in install.Install) *refused {
+	if here := u.presence(); here != nil && here.Self().Purpose == install.Embedded {
+		return &refused{Code: codeEmbedded, Words: "This icebath server runs inside another program, which carries its own copy of " +
+			"icebath. Update that program to update icebath."}
+	}
+	cfg := u.config
 	b := install.Running()
 	switch {
 	case in.Program == "":

@@ -6,38 +6,11 @@ import (
 	"testing"
 )
 
-// fivePasted is a five-line paste exceeding the default folding threshold.
+// fivePasted is a five-line paste too long to write inline in its label.
 const fivePasted = "The quick brown fox jumps over\nthe lazy dog again and again\nline three\nline four\nthe very last line of it"
 
-// fiveLabel is the chip label generated for fivePasted.
+// fiveLabel is the label generated for fivePasted.
 const fiveLabel = "[[ [5 lines · 105 characters] ]]"
-
-func TestWhatFolds(t *testing.T) {
-	for _, step := range []struct {
-		text         string
-		lines, chars int
-		folds        bool
-	}{
-		{"one\ntwo\nthree\nfour", 5, 2000, false},
-		{"one\ntwo\nthree\nfour\nfive", 5, 2000, true},
-		{strings.Repeat("x", 1999), 5, 2000, false},
-		{strings.Repeat("x", 2000), 5, 2000, true},
-		{strings.Repeat("é", 2000), 5, 2000, true},
-		{"one\ntwo\nthree\nfour\nfive", 0, 0, false},
-		{strings.Repeat("x\n", 50), 0, 2000, false},
-	} {
-		if got := Folds(step.text, step.lines, step.chars); got != step.folds {
-			t.Errorf("Folds(%q, %d, %d) = %v, want %v", step.text[:min(len(step.text), 20)], step.lines, step.chars, got,
-				step.folds)
-		}
-	}
-	if got := Clean("a\nb\n\n\n"); got != "a\nb" {
-		t.Errorf("Clean trailing newlines = %q, want %q", got, "a\nb")
-	}
-	if got := Clean("\n\n"); got != "\n\n" {
-		t.Errorf("Clean newline-only input = %q, want %q", got, "\n\n")
-	}
-}
 
 func TestLabel(t *testing.T) {
 	for text, want := range map[string]string{
@@ -112,7 +85,7 @@ func TestUnfolded(t *testing.T) {
 		}
 	}
 	if _, ok := Unfolded("no label here", "no label here"); ok {
-		t.Error("expected false when message contains no chip label")
+		t.Error("expected false when message contains no label")
 	}
 }
 
@@ -126,7 +99,7 @@ func TestUnfoldedBoundsBacktrackingAndLabels(t *testing.T) {
 	if _, ok := Unfolded(strings.Join(shownParts, " "), strings.Join(sentParts, strings.Repeat(" ", 8))); ok {
 		t.Fatal("Unfolded() unexpectedly matched when the final paste does not match")
 	}
-	// Up to maxLabels chip labels are accepted, and more than maxLabels are refused.
+	// Up to maxLabels labels are accepted, and more than maxLabels are refused.
 	fitShown := strings.Join(slices.Repeat([]string{unit}, maxLabels), " ")
 	fitSent := strings.Join(slices.Repeat([]string{"a"}, maxLabels), " ")
 	if pastes, ok := Unfolded(fitShown, fitSent); !ok || len(pastes) != maxLabels {

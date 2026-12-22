@@ -26,6 +26,8 @@ const (
 const (
 	// HooksServiceListProcedure is the procedure name of the HooksService's List RPC.
 	HooksServiceListProcedure = "/icebath.plugins.hooks.v1.HooksService/List"
+	// HooksServiceWatchProcedure is the procedure name of the HooksService's Watch RPC.
+	HooksServiceWatchProcedure = "/icebath.plugins.hooks.v1.HooksService/Watch"
 	// HooksServiceAddProcedure is the procedure name of the HooksService's Add RPC.
 	HooksServiceAddProcedure = "/icebath.plugins.hooks.v1.HooksService/Add"
 	// HooksServiceEditProcedure is the procedure name of the HooksService's Edit RPC.
@@ -42,6 +44,8 @@ const (
 	HooksServiceCheckProcedure = "/icebath.plugins.hooks.v1.HooksService/Check"
 	// HooksServiceAcceptProcedure is the procedure name of the HooksService's Accept RPC.
 	HooksServiceAcceptProcedure = "/icebath.plugins.hooks.v1.HooksService/Accept"
+	// HooksServiceMatchProcedure is the procedure name of the HooksService's Match RPC.
+	HooksServiceMatchProcedure = "/icebath.plugins.hooks.v1.HooksService/Match"
 	// HooksServiceAddWebhookProcedure is the procedure name of the HooksService's AddWebhook RPC.
 	HooksServiceAddWebhookProcedure = "/icebath.plugins.hooks.v1.HooksService/AddWebhook"
 	// HooksServiceEditWebhookProcedure is the procedure name of the HooksService's EditWebhook RPC.
@@ -63,121 +67,154 @@ const (
 var (
 	hooksServiceListSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_hooks_v1_hooks_proto.Services().ByName("HooksService").Methods().ByName("List"),
-			Procedure:  HooksServiceListProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_hooks_v1_hooks_proto.Services().ByName("HooksService").Methods().ByName("List"),
+			Procedure:        HooksServiceListProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
+		}
+	})
+	hooksServiceWatchSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeServer,
+			Schema:           v1.File_icebath_plugins_hooks_v1_hooks_proto.Services().ByName("HooksService").Methods().ByName("Watch"),
+			Procedure:        HooksServiceWatchProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	hooksServiceAddSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_hooks_v1_hooks_proto.Services().ByName("HooksService").Methods().ByName("Add"),
-			Procedure:  HooksServiceAddProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_hooks_v1_hooks_proto.Services().ByName("HooksService").Methods().ByName("Add"),
+			Procedure:        HooksServiceAddProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	hooksServiceEditSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_hooks_v1_hooks_proto.Services().ByName("HooksService").Methods().ByName("Edit"),
-			Procedure:  HooksServiceEditProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_hooks_v1_hooks_proto.Services().ByName("HooksService").Methods().ByName("Edit"),
+			Procedure:        HooksServiceEditProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	hooksServiceRemoveSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_hooks_v1_hooks_proto.Services().ByName("HooksService").Methods().ByName("Remove"),
-			Procedure:  HooksServiceRemoveProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_hooks_v1_hooks_proto.Services().ByName("HooksService").Methods().ByName("Remove"),
+			Procedure:        HooksServiceRemoveProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	hooksServiceAllowSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_hooks_v1_hooks_proto.Services().ByName("HooksService").Methods().ByName("Allow"),
-			Procedure:  HooksServiceAllowProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_hooks_v1_hooks_proto.Services().ByName("HooksService").Methods().ByName("Allow"),
+			Procedure:        HooksServiceAllowProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	hooksServiceRevokeSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_hooks_v1_hooks_proto.Services().ByName("HooksService").Methods().ByName("Revoke"),
-			Procedure:  HooksServiceRevokeProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_hooks_v1_hooks_proto.Services().ByName("HooksService").Methods().ByName("Revoke"),
+			Procedure:        HooksServiceRevokeProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	hooksServiceTestSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_hooks_v1_hooks_proto.Services().ByName("HooksService").Methods().ByName("Test"),
-			Procedure:  HooksServiceTestProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_hooks_v1_hooks_proto.Services().ByName("HooksService").Methods().ByName("Test"),
+			Procedure:        HooksServiceTestProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	hooksServiceCheckSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_hooks_v1_hooks_proto.Services().ByName("HooksService").Methods().ByName("Check"),
-			Procedure:  HooksServiceCheckProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_hooks_v1_hooks_proto.Services().ByName("HooksService").Methods().ByName("Check"),
+			Procedure:        HooksServiceCheckProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	hooksServiceAcceptSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_hooks_v1_hooks_proto.Services().ByName("HooksService").Methods().ByName("Accept"),
-			Procedure:  HooksServiceAcceptProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_hooks_v1_hooks_proto.Services().ByName("HooksService").Methods().ByName("Accept"),
+			Procedure:        HooksServiceAcceptProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
+		}
+	})
+	hooksServiceMatchSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_hooks_v1_hooks_proto.Services().ByName("HooksService").Methods().ByName("Match"),
+			Procedure:        HooksServiceMatchProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	hooksServiceAddWebhookSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_hooks_v1_hooks_proto.Services().ByName("HooksService").Methods().ByName("AddWebhook"),
-			Procedure:  HooksServiceAddWebhookProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_hooks_v1_hooks_proto.Services().ByName("HooksService").Methods().ByName("AddWebhook"),
+			Procedure:        HooksServiceAddWebhookProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	hooksServiceEditWebhookSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_hooks_v1_hooks_proto.Services().ByName("HooksService").Methods().ByName("EditWebhook"),
-			Procedure:  HooksServiceEditWebhookProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_hooks_v1_hooks_proto.Services().ByName("HooksService").Methods().ByName("EditWebhook"),
+			Procedure:        HooksServiceEditWebhookProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	hooksServiceRemoveWebhookSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_hooks_v1_hooks_proto.Services().ByName("HooksService").Methods().ByName("RemoveWebhook"),
-			Procedure:  HooksServiceRemoveWebhookProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_hooks_v1_hooks_proto.Services().ByName("HooksService").Methods().ByName("RemoveWebhook"),
+			Procedure:        HooksServiceRemoveWebhookProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	hooksServiceTestWebhookSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_hooks_v1_hooks_proto.Services().ByName("HooksService").Methods().ByName("TestWebhook"),
-			Procedure:  HooksServiceTestWebhookProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_hooks_v1_hooks_proto.Services().ByName("HooksService").Methods().ByName("TestWebhook"),
+			Procedure:        HooksServiceTestWebhookProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	hooksServiceAllowFolderSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_hooks_v1_hooks_proto.Services().ByName("HooksService").Methods().ByName("AllowFolder"),
-			Procedure:  HooksServiceAllowFolderProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_hooks_v1_hooks_proto.Services().ByName("HooksService").Methods().ByName("AllowFolder"),
+			Procedure:        HooksServiceAllowFolderProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	hooksServiceRevokeFolderSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_hooks_v1_hooks_proto.Services().ByName("HooksService").Methods().ByName("RevokeFolder"),
-			Procedure:  HooksServiceRevokeFolderProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_hooks_v1_hooks_proto.Services().ByName("HooksService").Methods().ByName("RevokeFolder"),
+			Procedure:        HooksServiceRevokeFolderProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	hooksServiceSwitchFolderSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_hooks_v1_hooks_proto.Services().ByName("HooksService").Methods().ByName("SwitchFolder"),
-			Procedure:  HooksServiceSwitchFolderProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_hooks_v1_hooks_proto.Services().ByName("HooksService").Methods().ByName("SwitchFolder"),
+			Procedure:        HooksServiceSwitchFolderProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	hooksServiceTestFolderSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_hooks_v1_hooks_proto.Services().ByName("HooksService").Methods().ByName("TestFolder"),
-			Procedure:  HooksServiceTestFolderProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_hooks_v1_hooks_proto.Services().ByName("HooksService").Methods().ByName("TestFolder"),
+			Procedure:        HooksServiceTestFolderProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 )
@@ -186,29 +223,41 @@ var (
 type HooksServiceClient interface {
 	// Lists all configured shell hooks, webhooks, hook folders, and supported event points.
 	List(context.Context, *v1.ListRequest) (*v1.ListResponse, error)
-	// Adds a shell hook to an event and optionally approves it.
+	// Streams the listing List returns once on subscribe and again each time it changes: a setting edit, an allowlist write, an approval
+	// held in memory, a changed hook script or HOOK.yaml, a hook folder appearing or going, or a hook run recorded. A message is sent
+	// only when the listing differs from the last one sent.
+	Watch(context.Context, *v1.ListRequest) (HooksServiceWatchClientStream, error)
+	// Adds a shell hook to an event and optionally approves it. A request sent again with the same request_id gets the first answer and
+	// does nothing twice.
 	Add(context.Context, *v1.AddRequest) (*v1.ChangeResponse, error)
-	// Updates fields on an existing shell hook.
+	// Updates fields on an existing shell hook, or moves it to another event with its approval. A request sent again with the same
+	// request_id gets the first answer and does nothing twice.
 	Edit(context.Context, *v1.EditRequest) (*v1.ChangeResponse, error)
-	// Removes a shell hook from settings.
+	// Removes a shell hook from settings. A request sent again with the same request_id gets the first answer and does nothing twice.
 	Remove(context.Context, *v1.RemoveRequest) (*v1.ChangeResponse, error)
 	// Approves a shell hook command to run.
 	Allow(context.Context, *v1.AllowRequest) (*v1.ChangeResponse, error)
-	// Revokes approval for a hook command while keeping its configuration.
+	// Revokes approval for a hook command on one event, or on every event when the event is empty, while keeping its configuration.
 	Revoke(context.Context, *v1.RevokeRequest) (*v1.ChangeResponse, error)
-	// Executes matching hooks for an event against a sample payload.
+	// Runs the hooks of an event once against a sample payload, or one hook when a command is given. A request sent again with the same
+	// request_id gets the first answer and does nothing twice.
 	Test(context.Context, *v1.TestRequest) (*v1.TestResponse, error)
-	// Validates hook scripts, approvals, modification state, and sample execution.
+	// Validates hook scripts, approvals, modification state, and sample execution. A request sent again with the same request_id gets
+	// the first answer and does nothing twice.
 	Check(context.Context, *v1.CheckRequest) (*v1.CheckResponse, error)
-	// Approves all hooks currently configured in profile settings.
+	// Approves every shell hook and hook folder of the profile that is not approved yet.
 	Accept(context.Context, *v1.AcceptRequest) (*v1.AcceptResponse, error)
-	// Adds an outbound webhook endpoint.
+	// Validates a tool matcher pattern for an event and reports which tools of the profile it names and covers.
+	Match(context.Context, *v1.MatchRequest) (*v1.MatchResponse, error)
+	// Adds an outbound webhook endpoint. A request sent again with the same request_id gets the first answer and does nothing twice.
 	AddWebhook(context.Context, *v1.AddWebhookRequest) (*v1.ChangeResponse, error)
-	// Updates a single field on an outbound webhook.
+	// Updates fields on an outbound webhook. A request sent again with the same request_id gets the first answer and does nothing twice.
 	EditWebhook(context.Context, *v1.EditWebhookRequest) (*v1.ChangeResponse, error)
-	// Removes an outbound webhook from settings.
+	// Removes an outbound webhook from settings. A request sent again with the same request_id gets the first answer and does nothing
+	// twice.
 	RemoveWebhook(context.Context, *v1.RemoveWebhookRequest) (*v1.ChangeResponse, error)
-	// Sends a sample event payload to a webhook and reports the HTTP response.
+	// Sends a sample event payload to a webhook and reports the HTTP response, or reports that the webhook is paused. A request sent again
+	// with the same request_id gets the first answer and does nothing twice.
 	TestWebhook(context.Context, *v1.TestWebhookRequest) (*v1.TestWebhookResponse, error)
 	// Approves a hook folder for its current HOOK.yaml and referenced files.
 	AllowFolder(context.Context, *v1.FolderRequest) (*v1.ChangeResponse, error)
@@ -216,7 +265,8 @@ type HooksServiceClient interface {
 	RevokeFolder(context.Context, *v1.FolderRequest) (*v1.ChangeResponse, error)
 	// Enables or disables a hook folder for the profile while keeping its approval.
 	SwitchFolder(context.Context, *v1.SwitchFolderRequest) (*v1.ChangeResponse, error)
-	// Executes a hook folder against a sample event.
+	// Executes a hook folder against a sample event. A request sent again with the same request_id gets the first answer and does nothing
+	// twice.
 	TestFolder(context.Context, *v1.TestFolderRequest) (*v1.TestResponse, error)
 }
 
@@ -226,33 +276,65 @@ func NewHooksServiceClient(client *connect.Client) HooksServiceClient {
 	return &hooksServiceClient{client: client}
 }
 
+// HooksServiceWatchClientStream is the client stream for the HooksService's Watch RPC.
+type HooksServiceWatchClientStream struct {
+	stream connect.ClientStream
+}
+
+// Receive returns the next response message from the server.
+func (s HooksServiceWatchClientStream) Receive() (*v1.ListResponse, error) {
+	var res v1.ListResponse
+	if err := s.stream.Receive(&res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+// Close releases the stream's resources. It is idempotent and is typically deferred to clean up a
+// stream abandoned before io.EOF.
+func (s HooksServiceWatchClientStream) Close() error {
+	return s.stream.Close()
+}
+
 // HooksServiceHandler is an implementation of the icebath.plugins.hooks.v1.HooksService service.
 type HooksServiceHandler interface {
 	// Lists all configured shell hooks, webhooks, hook folders, and supported event points.
 	List(context.Context, *v1.ListRequest) (*v1.ListResponse, error)
-	// Adds a shell hook to an event and optionally approves it.
+	// Streams the listing List returns once on subscribe and again each time it changes: a setting edit, an allowlist write, an approval
+	// held in memory, a changed hook script or HOOK.yaml, a hook folder appearing or going, or a hook run recorded. A message is sent
+	// only when the listing differs from the last one sent.
+	Watch(context.Context, *v1.ListRequest, HooksServiceWatchServerStream) error
+	// Adds a shell hook to an event and optionally approves it. A request sent again with the same request_id gets the first answer and
+	// does nothing twice.
 	Add(context.Context, *v1.AddRequest) (*v1.ChangeResponse, error)
-	// Updates fields on an existing shell hook.
+	// Updates fields on an existing shell hook, or moves it to another event with its approval. A request sent again with the same
+	// request_id gets the first answer and does nothing twice.
 	Edit(context.Context, *v1.EditRequest) (*v1.ChangeResponse, error)
-	// Removes a shell hook from settings.
+	// Removes a shell hook from settings. A request sent again with the same request_id gets the first answer and does nothing twice.
 	Remove(context.Context, *v1.RemoveRequest) (*v1.ChangeResponse, error)
 	// Approves a shell hook command to run.
 	Allow(context.Context, *v1.AllowRequest) (*v1.ChangeResponse, error)
-	// Revokes approval for a hook command while keeping its configuration.
+	// Revokes approval for a hook command on one event, or on every event when the event is empty, while keeping its configuration.
 	Revoke(context.Context, *v1.RevokeRequest) (*v1.ChangeResponse, error)
-	// Executes matching hooks for an event against a sample payload.
+	// Runs the hooks of an event once against a sample payload, or one hook when a command is given. A request sent again with the same
+	// request_id gets the first answer and does nothing twice.
 	Test(context.Context, *v1.TestRequest) (*v1.TestResponse, error)
-	// Validates hook scripts, approvals, modification state, and sample execution.
+	// Validates hook scripts, approvals, modification state, and sample execution. A request sent again with the same request_id gets
+	// the first answer and does nothing twice.
 	Check(context.Context, *v1.CheckRequest) (*v1.CheckResponse, error)
-	// Approves all hooks currently configured in profile settings.
+	// Approves every shell hook and hook folder of the profile that is not approved yet.
 	Accept(context.Context, *v1.AcceptRequest) (*v1.AcceptResponse, error)
-	// Adds an outbound webhook endpoint.
+	// Validates a tool matcher pattern for an event and reports which tools of the profile it names and covers.
+	Match(context.Context, *v1.MatchRequest) (*v1.MatchResponse, error)
+	// Adds an outbound webhook endpoint. A request sent again with the same request_id gets the first answer and does nothing twice.
 	AddWebhook(context.Context, *v1.AddWebhookRequest) (*v1.ChangeResponse, error)
-	// Updates a single field on an outbound webhook.
+	// Updates fields on an outbound webhook. A request sent again with the same request_id gets the first answer and does nothing twice.
 	EditWebhook(context.Context, *v1.EditWebhookRequest) (*v1.ChangeResponse, error)
-	// Removes an outbound webhook from settings.
+	// Removes an outbound webhook from settings. A request sent again with the same request_id gets the first answer and does nothing
+	// twice.
 	RemoveWebhook(context.Context, *v1.RemoveWebhookRequest) (*v1.ChangeResponse, error)
-	// Sends a sample event payload to a webhook and reports the HTTP response.
+	// Sends a sample event payload to a webhook and reports the HTTP response, or reports that the webhook is paused. A request sent again
+	// with the same request_id gets the first answer and does nothing twice.
 	TestWebhook(context.Context, *v1.TestWebhookRequest) (*v1.TestWebhookResponse, error)
 	// Approves a hook folder for its current HOOK.yaml and referenced files.
 	AllowFolder(context.Context, *v1.FolderRequest) (*v1.ChangeResponse, error)
@@ -260,7 +342,8 @@ type HooksServiceHandler interface {
 	RevokeFolder(context.Context, *v1.FolderRequest) (*v1.ChangeResponse, error)
 	// Enables or disables a hook folder for the profile while keeping its approval.
 	SwitchFolder(context.Context, *v1.SwitchFolderRequest) (*v1.ChangeResponse, error)
-	// Executes a hook folder against a sample event.
+	// Executes a hook folder against a sample event. A request sent again with the same request_id gets the first answer and does nothing
+	// twice.
 	TestFolder(context.Context, *v1.TestFolderRequest) (*v1.TestResponse, error)
 }
 
@@ -270,6 +353,7 @@ func RegisterHooksServiceHandler(server *connect.Server, svc HooksServiceHandler
 	adapter := hooksServiceHandler{svc: svc}
 	server.Register(
 		connect.Method{Spec: hooksServiceListSpec(), Handler: adapter.list},
+		connect.Method{Spec: hooksServiceWatchSpec(), Handler: adapter.watch},
 		connect.Method{Spec: hooksServiceAddSpec(), Handler: adapter.add},
 		connect.Method{Spec: hooksServiceEditSpec(), Handler: adapter.edit},
 		connect.Method{Spec: hooksServiceRemoveSpec(), Handler: adapter.remove},
@@ -278,6 +362,7 @@ func RegisterHooksServiceHandler(server *connect.Server, svc HooksServiceHandler
 		connect.Method{Spec: hooksServiceTestSpec(), Handler: adapter.test},
 		connect.Method{Spec: hooksServiceCheckSpec(), Handler: adapter.check},
 		connect.Method{Spec: hooksServiceAcceptSpec(), Handler: adapter.accept},
+		connect.Method{Spec: hooksServiceMatchSpec(), Handler: adapter.match},
 		connect.Method{Spec: hooksServiceAddWebhookSpec(), Handler: adapter.addWebhook},
 		connect.Method{Spec: hooksServiceEditWebhookSpec(), Handler: adapter.editWebhook},
 		connect.Method{Spec: hooksServiceRemoveWebhookSpec(), Handler: adapter.removeWebhook},
@@ -289,11 +374,30 @@ func RegisterHooksServiceHandler(server *connect.Server, svc HooksServiceHandler
 	)
 }
 
+// HooksServiceWatchServerStream is the server stream for the HooksService's Watch RPC.
+type HooksServiceWatchServerStream struct {
+	stream connect.ServerStream
+}
+
+// SendHeaders flushes the response headers without a message. The first Send does this implicitly.
+func (s HooksServiceWatchServerStream) SendHeaders() error {
+	return s.stream.SendHeaders()
+}
+
+// Send sends a response message to the client.
+func (s HooksServiceWatchServerStream) Send(res *v1.ListResponse) error {
+	return s.stream.Send(res)
+}
+
 // UnimplementedHooksServiceHandler returns CodeUnimplemented from all methods.
 type UnimplementedHooksServiceHandler struct{}
 
 func (UnimplementedHooksServiceHandler) List(context.Context, *v1.ListRequest) (*v1.ListResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.hooks.v1.HooksService.List is not implemented")
+}
+
+func (UnimplementedHooksServiceHandler) Watch(context.Context, *v1.ListRequest, HooksServiceWatchServerStream) error {
+	return connect.NewError(connect.CodeUnimplemented, "icebath.plugins.hooks.v1.HooksService.Watch is not implemented")
 }
 
 func (UnimplementedHooksServiceHandler) Add(context.Context, *v1.AddRequest) (*v1.ChangeResponse, error) {
@@ -326,6 +430,10 @@ func (UnimplementedHooksServiceHandler) Check(context.Context, *v1.CheckRequest)
 
 func (UnimplementedHooksServiceHandler) Accept(context.Context, *v1.AcceptRequest) (*v1.AcceptResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.hooks.v1.HooksService.Accept is not implemented")
+}
+
+func (UnimplementedHooksServiceHandler) Match(context.Context, *v1.MatchRequest) (*v1.MatchResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.hooks.v1.HooksService.Match is not implemented")
 }
 
 func (UnimplementedHooksServiceHandler) AddWebhook(context.Context, *v1.AddWebhookRequest) (*v1.ChangeResponse, error) {
@@ -370,6 +478,14 @@ func (c *hooksServiceClient) List(ctx context.Context, req *v1.ListRequest) (*v1
 		return nil, err
 	}
 	return &res, nil
+}
+
+func (c *hooksServiceClient) Watch(ctx context.Context, req *v1.ListRequest) (HooksServiceWatchClientStream, error) {
+	stream, err := c.client.CallServerStream(ctx, hooksServiceWatchSpec(), req)
+	if err != nil {
+		return HooksServiceWatchClientStream{}, err
+	}
+	return HooksServiceWatchClientStream{stream: stream}, nil
 }
 
 func (c *hooksServiceClient) Add(ctx context.Context, req *v1.AddRequest) (*v1.ChangeResponse, error) {
@@ -431,6 +547,14 @@ func (c *hooksServiceClient) Check(ctx context.Context, req *v1.CheckRequest) (*
 func (c *hooksServiceClient) Accept(ctx context.Context, req *v1.AcceptRequest) (*v1.AcceptResponse, error) {
 	var res v1.AcceptResponse
 	if err := c.client.CallUnary(ctx, hooksServiceAcceptSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *hooksServiceClient) Match(ctx context.Context, req *v1.MatchRequest) (*v1.MatchResponse, error) {
+	var res v1.MatchResponse
+	if err := c.client.CallUnary(ctx, hooksServiceMatchSpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
@@ -512,6 +636,14 @@ func (h hooksServiceHandler) list(ctx context.Context, _ connect.Spec, stream co
 		return err
 	}
 	return stream.Send(res)
+}
+
+func (h hooksServiceHandler) watch(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.ListRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	return h.svc.Watch(ctx, &req, HooksServiceWatchServerStream{stream: stream})
 }
 
 func (h hooksServiceHandler) add(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
@@ -604,6 +736,18 @@ func (h hooksServiceHandler) accept(ctx context.Context, _ connect.Spec, stream 
 		return err
 	}
 	res, err := h.svc.Accept(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h hooksServiceHandler) match(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.MatchRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Match(ctx, &req)
 	if err != nil {
 		return err
 	}

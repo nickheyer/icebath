@@ -854,7 +854,7 @@ func abs(v int) int {
 	return v
 }
 
-// Next returns the earliest matching wall-clock time after t in UTC; when both day-of-month and day-of-week are restricted,
+// Next returns the earliest matching wall-clock time after t in UTC. When both day-of-month and day-of-week are restricted,
 // either match satisfies the schedule.
 func (e *Expr) Next(t time.Time) (time.Time, error) {
 	from := wallOf(t).Truncate(time.Microsecond)

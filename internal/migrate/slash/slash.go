@@ -24,8 +24,8 @@ func (c commands) Commands(*config.Config) []slash.Command {
 }
 
 // run executes /migrate subcommands. Writing settings and keys into a profile (a pasted export, an undo) needs one of icebath's own
-// clients or the command line; reading another app's files also needs one on the computer that runs icebath, connected for the whole
-// settings folder (server.Here), as the first-run step reads that computer for the same callers alone.
+// clients. Reading another app's files also needs one on the computer that runs icebath, connected for the whole settings folder
+// (server.Here), as the first-run step reads that computer for the same callers alone.
 func (c commands) run(ctx context.Context, call *slash.Call) (string, error) {
 	own := surface.IsOwn(call.Platform)
 	return slash.Answered(c.verbs.Run(ctx, call.Config, migrateserver.From{Own: own, Here: own && server.Here(ctx)}, call.Argument))

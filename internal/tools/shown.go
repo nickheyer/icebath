@@ -47,13 +47,20 @@ func (d Def) project(cfg *config.Config, args map[string]any) map[string]any {
 	return map[string]any{}
 }
 
-// Show returns a cloned message with ToolCall.Shown populated (or cleared) based on registered Shown hooks,
-// or the original message pointer if nothing changed. Model-sent Arguments remain untouched.
+// Show returns message as a client gets it: a tool result with its typed result (Result) in Message.result, a user message with the
+// text the user typed when a pre_llm_call hook replaced it for the model, and an assistant message with ToolCall.Shown populated (or
+// cleared) by registered Shown hooks. A changed message is a clone, and the original message pointer comes back when nothing changed.
+// Model-sent Arguments remain untouched.
 func (r *Registry) Show(cfg *config.Config, message *sessionsv1.Message) *sessionsv1.Message {
 	// Restore raw user text when a pre_llm_call hook replaced the model-visible prompt.
 	if typed := message.GetWithheld(); typed != "" && message.GetRole() == sessionsv1.Role_ROLE_USER {
 		shown := proto.CloneOf(message)
 		shown.Text = typed
+		return shown
+	}
+	if message.GetRole() == sessionsv1.Role_ROLE_TOOL {
+		shown := proto.CloneOf(message)
+		shown.Result = r.Result(message)
 		return shown
 	}
 	calls := message.GetToolCalls()

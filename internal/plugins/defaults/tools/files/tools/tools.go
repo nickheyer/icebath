@@ -143,21 +143,21 @@ func (r *registrant) lacks(env *tools.Env) string {
 
 func (r *registrant) Tools() []tools.Def {
 	return []tools.Def{
-		{Name: ReadFile, Toolset: toolset, Title: "Read", About: "Read a file, including PDFs and office documents", Group: group, Icon: tools.IconRead, Subject: "path", Line: "offset", ViewKind: tools.ViewFileRead, Schema: r.readSchema(nil), Dynamic: r.readSchema,
+		{Name: ReadFile, Toolset: toolset, Title: "Read", About: "Read a file, including PDFs and office documents", Group: group, Icon: tools.IconRead, Subject: "path", Line: "offset", ViewKind: tools.ViewFileRead, Returns: readReturns(), Schema: r.readSchema(nil), Dynamic: r.readSchema,
 			Handler: r.read, Check: r.available, Lacks: r.lacks, MaxResultChars: -1, Effect: tools.ReadOnly, Paths: paths(false), Search: tools.Listed,
 			Preview: readPreview, Summary: readSummary, Sandboxed: true, Device: &tools.DeviceUse{Describe: describeRead}},
 		{Name: WriteFile, Toolset: toolset, Title: "Write", About: "Create or overwrite a file", Group: group, Icon: tools.IconWrite, Subject: "path", ViewKind: tools.ViewDiff, ReplacesFile: true, Risks: []string{sshConfigRisk, shellStartupRisk, autoRunRisk}, Schema: writeSchema(),
-			Handler: r.write, Check: r.available, Lacks: r.lacks, MaxResultChars: 100_000, Effect: tools.Mutates, Paths: paths(true), Search: tools.Listed,
+			Returns: writeReturns(tools.Shape(writeResult{})), Handler: r.write, Check: r.available, Lacks: r.lacks, MaxResultChars: 100_000, Effect: tools.Mutates, Paths: paths(true), Search: tools.Listed,
 			Preview: changePreview, Worked: r.worked, Summary: writeSummary,
 			// The handler explains a dropped path or content itself, and cross_profile is the guard bypass it reads.
 			Accepts: []string{"cross_profile"}, Guides: []string{"path", "content"}, Sandboxed: true, Lands: wroteBytes,
 			Device: &tools.DeviceUse{Describe: describeWrite}, Starts: true},
 		{Name: Patch, Toolset: toolset, Title: "Edit", About: "Edit parts of one or more files", Group: group, Icon: tools.IconEdit, Subject: "path", ViewKind: tools.ViewDiff, Risks: []string{sshConfigRisk, shellStartupRisk, autoRunRisk}, Schema: patchSchema(""),
-			Dynamic: r.patchSchema, Handler: r.patch, Check: r.available, Lacks: r.lacks, MaxResultChars: 100_000, Effect: tools.Mutates, Paths: paths(true),
+			Dynamic: r.patchSchema, Returns: writeReturns(tools.Shape(patchResult{})), Handler: r.patch, Check: r.available, Lacks: r.lacks, MaxResultChars: 100_000, Effect: tools.Mutates, Paths: paths(true),
 			Search: tools.Listed, Preview: changePreview, Worked: r.worked, Summary: patchSummary, Accepts: []string{"cross_profile"}, Sandboxed: true,
 			// A call without mode edits in replace mode, and the handler names whatever that mode or patch mode still lacks.
 			Guides: []string{"mode"}, Lands: patchLanded, Device: &tools.DeviceUse{Describe: describePatch}, Starts: true},
-		{Name: SearchFiles, Toolset: toolset, Title: "Search", About: "Search file contents or find files by name", Group: group, Icon: tools.IconSearch, Subject: "pattern", ViewKind: tools.ViewSearchResults, Schema: searchSchema(), Handler: r.search,
+		{Name: SearchFiles, Toolset: toolset, Title: "Search", About: "Search file contents or find files by name", Group: group, Icon: tools.IconSearch, Subject: "pattern", ViewKind: tools.ViewSearchResults, Schema: searchSchema(), Returns: searchReturns(), Handler: r.search,
 			Check: r.available, Lacks: r.lacks, MaxResultChars: 100_000, Effect: tools.ReadOnly, Paths: paths(false), Search: tools.Listed, Preview: searchPreview,
 			// A files listing takes no pattern, and the handler refuses a content search without one.
 			Summary: searchSummary, Guides: []string{"pattern"}, Sandboxed: true, Device: &tools.DeviceUse{Describe: describeSearch}},

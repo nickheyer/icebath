@@ -50,10 +50,10 @@ func (r registrant) Tools() []tools.Def {
 		Icon:    tools.IconPlan,
 		Subject: "action",
 		Schema: tools.Schema("Schedule one-time or recurring tasks and manage existing jobs. create schedules a job from a prompt, "+
-			"skills, or both. list shows existing jobs. update, pause, resume, and remove target a job by job_id (list first; never "+
-			"guess an ID). run starts a job immediately in the background and returns at once; its result goes to the job's delivery target, and an "+
-			"optional prompt adds one-time context. cancel stops an active run without removing its schedule. note sets or clears "+
-			"(with an empty value) a key in the job's persistent notepad. suggest proposes a job for the user to accept or dismiss "+
+			"skills, or both. list shows existing jobs. update, pause, resume, and remove target a job by job_id (list first and never "+
+			"guess an ID). run starts a job immediately in the background and returns at once. Its result goes to the job's delivery target, and an "+
+			"optional prompt adds one-time context. cancel stops an active run without removing its schedule. note sets, clears "+
+			"(with an empty value) or renames (with from) a key in the job's persistent notepad. suggest proposes a job for the user to accept or dismiss "+
 			"when they did not ask to schedule one.\n\nA job runs in a fresh session without seeing this conversation unless "+
 			"attach is true, so its prompt must be self-contained. Its final answer is delivered automatically, "+
 			"and it cannot ask questions. Jobs use the main model unless the user requests another.",
@@ -70,17 +70,17 @@ func (r registrant) Tools() []tools.Def {
 				"name":   str("Human-readable name for the job."),
 				"repeat": map[string]any{"type": "integer", "description": "Maximum number of runs. Defaults to 1 for one-time schedules and unlimited for recurring schedules."},
 				"deliver": str("Delivery target: defaults to the creating session (delivered as a note). Other values: local (saved only), " +
-					"notice (in-app notice), file:<path>, session:<id>, bot-chat (this profile's Bot Session), " +
+					"notice (an icebath notice), file:<path>, session:<id>, bot-chat (this profile's Bot Session), " +
 					"bot-chat:<bot>, or github:<owner/repo#number> (PR comment). Combine targets with commas, such as origin,notice."),
 				"failure_deliver": str("Delivery target used only for failures (same formats as deliver). Pass empty string on update to clear."),
 				"skills":          list("Skills to load on each run, in order. Pass [] on update to clear."),
-				"model":           str("Explicit model for the job; set only when requested by the user."),
+				"model":           str("Explicit model for the job. Set it only when the user asks for one."),
 				"provider":        str("Provider for the explicit model."),
 				"speed": str("Provider speed tier, only when requested: normal, slow, fast, or ultrafast. " +
 					"Pass empty string on update to reset to the jobs setting."),
 				"pinned": map[string]any{"type": "boolean",
 					"description": "For create and update only when requested: true locks the job to the current main model and provider " +
-						"with no fallbacks; false tracks the main model again. Never set unprompted."},
+						"with no fallbacks, and false tracks the main model again. Never set unprompted."},
 				"paused": map[string]any{"type": "boolean",
 					"description": "For create only: create the job paused until the user resumes it. Set this for proposed jobs the user should review first."},
 				"paused_reason": str("For create with paused=true: reason shown to the user."),
@@ -92,7 +92,7 @@ func (r registrant) Tools() []tools.Def {
 				"limit": str("Maximum run duration (e.g., 30m). Pass empty string to remove the limit."),
 				"attach": map[string]any{"type": "boolean",
 					"description": "If true, reuse a single persistent session across runs so the user can view and reply to it."},
-				"script": str("Script in the profile's scripts directory run before each execution; its output is passed to the agent. " +
+				"script": str("Script in the profile's scripts directory run before each execution. Its output is passed to the agent. " +
 					"Ending with {\"wakeAgent\": false} skips the run."),
 				"interpreter": str("Interpreter used to execute script when not implied by extension (e.g., node)."),
 				"no_agent": map[string]any{"type": "boolean",
@@ -106,7 +106,8 @@ func (r registrant) Tools() []tools.Def {
 				"workdir":          str("Absolute working directory for the job. Pass empty string on update to clear."),
 				"timezone":         str("IANA timezone for the schedule (e.g., America/New_York). Pass empty string on update to clear."),
 				"key":              str("For note: notepad entry key."),
-				"value":            str("For note: notepad entry value (empty string deletes the key)."),
+				"value":            str("For note: notepad entry value (empty string deletes the key, or keeps the value when renaming)."),
+				"from":             str("For note: existing key to rename to key in one step, keeping its value unless value is given."),
 				"title":            str("For suggest: short title for the suggested job."),
 				"description":      str("For suggest: one-sentence explanation of why the user might want this job."),
 				"wrap": map[string]any{"type": "string", "enum": []string{server.WrapOn, server.WrapOff, server.WrapInherit},
@@ -119,7 +120,7 @@ func (r registrant) Tools() []tools.Def {
 				"include_disabled": map[string]any{"type": "boolean",
 					"description": "For list: include paused and completed jobs. Defaults to true."},
 				"triage": map[string]any{"type": "object", "description": "Scores the JSON items the job script prints against a rule with " +
-					"the helper model and keeps only those at or above threshold; when none qualify the run stays quiet. Needs script. " +
+					"the helper model and keeps only those at or above threshold. When none qualify the run stays quiet. Needs script. " +
 					"Pass empty criteria on update to remove it.",
 					"properties": map[string]any{
 						"criteria":  str("Plain-language rule for which items matter."),
@@ -129,11 +130,12 @@ func (r registrant) Tools() []tools.Def {
 					}},
 			}),
 		Handler: tools.Bind(r.handle),
+		Returns: cronReturns(),
 		Check: func(env *tools.Env) bool {
 			return env.Config != nil && env.Config.GetBool(cronconfig.AgentScheduling)
 		},
 		Lacks: func(*tools.Env) string {
-			return "Agent scheduling is disabled. Enable Agent under Jobs in /settings to allow scheduling jobs."
+			return "Agent scheduling is disabled. Turn on Agent scheduling under Jobs in /settings to allow scheduling jobs."
 		},
 		Effect: tools.Mutates,
 		Search: tools.Rare,
@@ -161,6 +163,7 @@ func (r registrant) Tools() []tools.Def {
 					"description": "Shape of the kept items. Defaults to text."},
 			}),
 		Handler: tools.Bind(r.triage),
+		Returns: triageReturns(),
 		Effect:  tools.ReadOnly,
 		Search:  tools.Rare,
 		Summary: func(args map[string]any, content string, _, _ int) string {
@@ -229,6 +232,7 @@ type input struct {
 	PausedReason    *string   `json:"paused_reason"`
 	Until           string    `json:"until"`
 	Key             string    `json:"key"`
+	From            string    `json:"from"`
 	Value           string    `json:"value"`
 	Title           string    `json:"title"`
 	Description     string    `json:"description"`
@@ -309,7 +313,7 @@ func (in input) spec(ctx context.Context, s *server.Scheduler, call *tools.Call,
 	if in.Triage != nil {
 		spec.Triage = &server.Triage{Criteria: in.Triage.Criteria, Threshold: in.Triage.Threshold, Format: in.Triage.Format}
 	}
-	// A chat user saving a job binds it to their limits in that chat; a scheduled run's job keeps the limits of the job that runs it.
+	// A chat user saving a job binds it to their limits in that chat, and a scheduled run's job keeps the limits of the job that runs it.
 	spec.Author, spec.Place, spec.Asked = callerLimits(ctx, s, call)
 	if in.CatchUp != nil {
 		word := server.CatchUpSkip
@@ -361,7 +365,7 @@ func (in input) spec(ctx context.Context, s *server.Scheduler, call *tools.Call,
 func (r registrant) handle(ctx context.Context, call *tools.Call, in input) (string, error) {
 	cfg := call.Env.Config
 	s := r.scheduler
-	// A scheduled run manages jobs only when the profile lets the agent schedule; otherwise a job could keep scheduling more of itself.
+	// A scheduled run manages jobs only when the profile lets the agent schedule. Otherwise a job could keep scheduling more of itself.
 	if tools.Scheduled(call.Env.Platform) && in.Action != "list" && in.Action != "note" && !cfg.GetBool(cronconfig.AgentScheduling) {
 		return tools.JSON(map[string]any{"error": "Scheduled job runs cannot manage other scheduled jobs.",
 			"hint": "Complete the assigned task and return the result."}), nil
@@ -477,16 +481,17 @@ func (r registrant) handle(ctx context.Context, call *tools.Call, in input) (str
 			return "", err
 		}
 		message := "Job is running in the background. Its result goes to its delivery target, and a short report of how it went is " +
-			"added to this chat when it finishes. Do not wait or poll; carry on."
+			"added to this chat when it finishes. Do not wait or poll, and carry on."
 		switch {
 		case err != nil && call.SessionID != "":
 			message = "Job is already running, so this run is queued and starts as soon as the current run ends. Its result goes to " +
-				"its delivery target, and a short report of how it went is added to this chat when it finishes. Do not wait or poll; carry on."
+				"its delivery target, and a short report of how it went is added to this chat when it finishes. Do not wait or poll, and " +
+				"carry on."
 		case err != nil:
 			message = "Job is already running, so this run is queued and starts as soon as the current run ends. Its result will be " +
-				"sent to its delivery target; do not wait for it."
+				"sent to its delivery target, so do not wait for it."
 		case call.SessionID == "":
-			message = "Job is running in the background. Its result will be sent to its delivery target; do not wait for it."
+			message = "Job is running in the background. Its result will be sent to its delivery target, so do not wait for it."
 		}
 		return tools.JSON(map[string]any{"success": true, "name": job.Name, "message": message}), nil
 	case "cancel":
@@ -506,7 +511,8 @@ func (r registrant) handle(ctx context.Context, call *tools.Call, in input) (str
 		if err != nil {
 			return "", err
 		}
-		return tools.JSON(map[string]any{"success": true, "suggestion_id": g.ID, "name": g.Title, "message": "Suggestion added under Jobs for the user to accept or dismiss. Nothing is scheduled until accepted."}), nil
+		return tools.JSON(map[string]any{"success": true, "suggestion_id": g.ID, "name": g.Title,
+			"message": "Suggestion added for the user to accept or dismiss with /suggestions. Nothing is scheduled until accepted."}), nil
 	}
 	return "", fmt.Errorf("Unknown action %q. Valid actions: %s.", in.Action, strs.Or(actions))
 }
@@ -525,7 +531,7 @@ func callerLimits(ctx context.Context, s *server.Scheduler, call *tools.Call) (c
 }
 
 // agentForChat is why the agent, acting for a chat user, may not steer a job that changes files without asking toward what a chat asked.
-const agentForChat = "The agent cannot change this job on behalf of a chat user. Update it directly in icebath, or use /cron in a " +
+const agentForChat = "The agent cannot change this job on behalf of a chat user. Update it from your icebath client, or use /cron in a " +
 	"direct chat with the bot."
 
 // forChat attaches agentForChat to ctx when the agent invokes a tool on behalf of a chat user (live or via a scheduled job),
@@ -581,7 +587,7 @@ func guidance(s *server.Scheduler, cfg *config.Config, job *server.Job, asked *t
 	}
 	if job.Triage != nil {
 		notes = append(notes, fmt.Sprintf("Triage: the script must print a JSON list of items or an object with an items list. The helper "+
-			"model scores them against the rule and keeps only items scoring %d or more; when none qualify the run stays quiet.",
+			"model scores them against the rule and keeps only items scoring %d or more. When none qualify the run stays quiet.",
 			job.Triage.Threshold))
 	}
 	if strings.EqualFold(job.Deliver, server.Inbox) {
@@ -593,8 +599,8 @@ func guidance(s *server.Scheduler, cfg *config.Config, job *server.Job, asked *t
 	return notes
 }
 
-// note sets or removes a key in a job's notepad. A job keeps its notepad from its own runs; the agent writing the notepad of another job
-// on behalf of a chat user steers that job as an edit of its prompt would, so it carries agentForChat (forChat).
+// note sets, removes or renames a key in a job's notepad. A job keeps its notepad from its own runs. The agent writing the notepad of
+// another job on behalf of a chat user steers that job as an edit of its prompt would, so it carries agentForChat (forChat).
 func note(ctx context.Context, s *server.Scheduler, cfg *config.Config, call *tools.Call, in input) (string, error) {
 	job, err := s.Job(ctx, cfg, in.JobID)
 	if err != nil {
@@ -603,7 +609,12 @@ func note(ctx context.Context, s *server.Scheduler, cfg *config.Config, call *to
 	if !tools.Scheduled(call.Env.Platform) || s.JobOf(ctx, cfg, call.SessionID) != job.ID {
 		ctx = forChat(ctx, s, call)
 	}
-	if err := s.Note(ctx, cfg, job.ID, in.Key, in.Value); err != nil {
+	if from := strings.TrimSpace(in.From); from != "" {
+		err = s.Rename(ctx, cfg, job.ID, from, in.Key, in.Value)
+	} else {
+		err = s.Note(ctx, cfg, job.ID, in.Key, in.Value)
+	}
+	if err != nil {
 		return "", err
 	}
 	return tools.JSON(map[string]any{"success": true, "name": job.Name}), nil
@@ -733,4 +744,93 @@ func summary(cfg *config.Config, job *server.Job, running bool) map[string]any {
 		out["quota_hold_until"] = job.QuotaHoldUntil.Format(time.RFC3339)
 	}
 	return out
+}
+
+// jobReturns is the shape of a scheduled job as summary writes it.
+func jobReturns() map[string]any {
+	at := func(description string) map[string]any {
+		return map[string]any{"type": "string", "format": "date-time", "description": description}
+	}
+	flag := func(description string) map[string]any { return tools.Property("boolean", description) }
+	return tools.Returned("A scheduled job.", []string{"job_id", "name", "schedule", "repeat", "deliver", "state", "enabled", "prompt",
+		"schedule_meaning", "next_runs"}, map[string]any{
+		"job_id":              str("ID of the job."),
+		"name":                str("Name of the job."),
+		"schedule":            str("When it runs, as written."),
+		"repeat":              str("How many times it runs: forever, or the runs left."),
+		"deliver":             str("Where its results go."),
+		"state":               str("State of the job, such as scheduled, paused or completed."),
+		"enabled":             flag("True when it runs on its schedule."),
+		"prompt":              str("What each run is asked to do."),
+		"schedule_meaning":    str("The schedule in words."),
+		"next_runs":           map[string]any{"type": "array", "items": at("A coming run."), "description": "The next times it runs."},
+		"skills":              list("Skills each run loads."),
+		"next_run_at":         at("When it runs next."),
+		"last_run_at":         at("When it last ran."),
+		"last_status":         str("How its last run ended."),
+		"last_error":          str("Why its last run failed."),
+		"last_delivery_error": str("Why the result of its last run could not be delivered."),
+		"last_fire_error":     str("Why its last start failed."),
+		"script":              str("Script that runs before the agent."),
+		"monitor":             str("Address or script it watches for changes."),
+		"running":             flag("True while it runs."),
+		"model":               str("Model it runs on."),
+		"provider":            str("Service of its model, when the model is pinned."),
+		"pinned":              flag("True when the job keeps its own model."),
+		"speed":               str("Speed tier of its model: normal, slow, fast or ultrafast."),
+		"resume_at":           at("When a paused job resumes."),
+		"paused_at":           at("When it was paused."),
+		"paused_reason":       str("Why it was paused."),
+		"attach":              flag("True when every run continues one session kept across runs."),
+		"limit":               str("Longest a run may take."),
+		"wrap":                str("on or off: whether its delivered results get a heading, when the job sets it."),
+		"mirror":              str("on or off: whether chats that get its results also get them in their conversation, when the job sets it."),
+		"triage": tools.Returned("Rule the items its script prints are scored against.", []string{"criteria", "threshold", "format"},
+			map[string]any{"criteria": str("The rule."), "threshold": tools.Property("integer", "Lowest score kept."),
+				"format": str("Shape of the kept items: text or json.")}),
+		"failure_deliver":   str("Where a failed run is reported."),
+		"no_agent":          flag("True when only its script runs, without the agent."),
+		"interpreter":       str("Interpreter of its script."),
+		"workdir":           str("Folder it runs in."),
+		"timezone":          str("Time zone of its schedule."),
+		"reasoning_effort":  str("Reasoning effort of its runs."),
+		"enabled_toolsets":  list("Toolsets its runs may use."),
+		"context_from":      list("Jobs whose last results its runs read."),
+		"continuity":        flag("True when each run reads the answer of the run before."),
+		"catch_up":          flag("True when a missed run runs late, false when it is skipped."),
+		"grace":             str("How late a run may still start."),
+		"queued_run":        at("When a run asked for while the job was running was queued."),
+		"unreachable_retry": str("When a run that could not reach its service is tried again."),
+		"quota_hold_until":  at("When a run held back by a usage limit may start."),
+	})
+}
+
+// cronReturns is the shape of a cronjob result: the jobs listed, the job made or changed, or what an action did.
+func cronReturns() map[string]any {
+	return tools.Returned("", nil, map[string]any{
+		"jobs":          map[string]any{"type": "array", "items": jobReturns(), "description": "The jobs, for the list action."},
+		"count":         tools.Property("integer", "Number of jobs listed."),
+		"success":       tools.Property("boolean", "True when the action was done."),
+		"job":           jobReturns(),
+		"message":       str("What the action did."),
+		"guidance":      list("How the job's mode and delivery targets behave."),
+		"warning":       str("Why the jobs do not run yet."),
+		"name":          str("Name of the job acted on."),
+		"stopped":       tools.Property("boolean", "True when a running job was stopped."),
+		"suggestion_id": str("ID of a job suggested to the person."),
+		"error":         str("Why the action was refused."),
+		"hint":          str("What to do instead."),
+	})
+}
+
+// triageReturns is the shape of a triage_items result: a note that no item meets the rule, or the kept items in the json format. The
+// text format is not JSON.
+func triageReturns() map[string]any {
+	return map[string]any{"anyOf": []any{
+		tools.Returned("No item meets the rule.", []string{"kept", "note"}, map[string]any{
+			"kept": tools.Property("integer", "Items kept: none."),
+			"note": str("Why none was kept."),
+		}),
+		map[string]any{"type": "array", "items": tools.Shape(server.Scored{}), "description": "The items that meet the rule, with their scores."},
+	}}
 }

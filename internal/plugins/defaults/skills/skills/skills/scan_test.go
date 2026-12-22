@@ -1758,13 +1758,13 @@ func TestSourceTables(t *testing.T) {
 			t.Errorf("fallback %s is not covered by the index", source)
 		}
 	}
-	browse, screen := browseLimits(), screenLimits()
-	if !slices.Equal(slices.Sorted(maps.Keys(browse)), slices.Sorted(maps.Keys(screen))) {
-		t.Errorf("browse limits cover %v, screen limits cover %v", slices.Sorted(maps.Keys(browse)), slices.Sorted(maps.Keys(screen)))
+	browse, sample := browseLimits(), sampleLimits()
+	if !slices.Equal(slices.Sorted(maps.Keys(browse)), slices.Sorted(maps.Keys(sample))) {
+		t.Errorf("browse limits cover %v, sample limits cover %v", slices.Sorted(maps.Keys(browse)), slices.Sorted(maps.Keys(sample)))
 	}
-	for source, limit := range screen {
+	for source, limit := range sample {
 		if limit > browse[source] {
-			t.Errorf("screen limit %d for %s exceeds browse limit %d", limit, source, browse[source])
+			t.Errorf("sample limit %d for %s exceeds browse limit %d", limit, source, browse[source])
 		}
 	}
 	for status, want := range map[int]bool{301: true, 302: true, 303: true, 307: true, 308: true, 200: false, 304: false} {

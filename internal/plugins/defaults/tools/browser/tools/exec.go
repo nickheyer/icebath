@@ -22,6 +22,7 @@ import (
 	"github.com/spf13/cast"
 
 	"github.com/nickheyer/icebath/v2/internal/browser"
+	browserconfig "github.com/nickheyer/icebath/v2/internal/browser/config"
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/terminal"
 	"github.com/nickheyer/icebath/v2/internal/tools"
@@ -338,11 +339,11 @@ func (r *registrant) routeLocal(ctx context.Context, cfg *config.Config, rt *rou
 	s, err := r.info(ctx, cfg, key)
 	if err != nil {
 		if lightpanda(cfg) {
-			return fmt.Sprintf("Lightpanda could not be started: %s Ask the user to set Engine to Chromium in /browser, or to pick another "+
-				"service there.", err)
+			return fmt.Sprintf("Lightpanda could not be started: %s Ask the user to set %s to Chromium, or to choose another place for the "+
+				"browser in %s (/browser services lists them).", err, browserconfig.Engine, browserconfig.CloudProvider)
 		}
-		return fmt.Sprintf("The local browser could not be started: %s Ask the user to install Chromium in /programs, or to "+
-			"pick another service in /browser.", err)
+		return fmt.Sprintf("The local browser could not be started: %s Ask the user to install Chromium with /programs install chromium, or "+
+			"to choose another place for the browser in %s (/browser services lists them).", err, browserconfig.CloudProvider)
 	}
 	if s.cdp == "" {
 		return "The local browser session did not return a CDP endpoint."
@@ -379,12 +380,12 @@ func (r *registrant) routeBackend(ctx context.Context, cfg *config.Config, rt *r
 	key := execKey(cfg, task, name, false)
 	s, err := r.info(ctx, cfg, key)
 	if err != nil {
-		return fmt.Sprintf("Cloud browser provider %s failed to provide a session: %s. Ask the user to fix its settings or pick another "+
-			"service in /browser.", cloud.Title, err)
+		return fmt.Sprintf("Cloud browser provider %s failed to provide a session: %s. Ask the user to fix its settings (/browser %s shows "+
+			"them) or to choose another place in %s.", cloud.Title, err, cloud.Name, browserconfig.CloudProvider)
 	}
 	if s.cdp == "" {
-		return fmt.Sprintf("Cloud browser provider %s did not return a CDP endpoint, so browser_exec cannot drive it. Ask the user to pick a service that "+
-			"supports CDP in /browser.", cloud.Title)
+		return fmt.Sprintf("Cloud browser provider %s did not return a CDP endpoint, so browser_exec cannot drive it. Ask the user to choose "+
+			"a place in %s that supports CDP.", cloud.Title, browserconfig.CloudProvider)
 	}
 	rt.cdp = s.cdp
 	if s.fallback {
@@ -427,7 +428,8 @@ func (r *registrant) route(ctx context.Context, cfg *config.Config, task, name s
 		realFailure = r.routeReal(ctx, cfg, rt, local)
 	}
 	if local && rt.cdp == "" && !realProfile(cfg) {
-		return nil, "local=true was requested but the user's own profile is off. Ask the user to turn on Profile in /browser, then retry."
+		return nil, "local=true was requested but the user's own profile is off. Ask the user to turn on " + browserconfig.UseRealProfile +
+			", then retry."
 	}
 	if local && rt.cdp == "" && (realFailure != "" || fellBack) {
 		if realFailure != "" {

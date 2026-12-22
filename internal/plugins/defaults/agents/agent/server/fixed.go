@@ -118,7 +118,7 @@ func (a *Agent) fixLate(ctx context.Context, r *run) {
 	r.overrides = stored
 	r.mu.Unlock()
 	if said != "" {
-		a.tell(r, "✓ "+said)
+		a.tell(r, said)
 	}
 	a.changed(r)
 }

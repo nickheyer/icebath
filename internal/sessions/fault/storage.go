@@ -21,22 +21,22 @@ var (
 		"session database is full, so icebath cannot save to it. Free some space, then try again."}
 	// ErrPermanent indicates a non-transient store failure such as constraint violations, corruption, or schema errors.
 	ErrPermanent = &Kind{parent: ErrPersistence, code: connect.CodeInternal, text: "The session database failed in a way that trying " +
-		"again won't fix. Check it with Repair in /storage."}
+		"again won't fix. Check it with /storage repair."}
 	// ErrCorrupt indicates database damage.
 	ErrCorrupt = &Kind{parent: ErrPermanent, cause: CauseCorrupt, code: connect.CodeDataLoss, text: "The session database is damaged, " +
-		"so nothing was saved. Repair it in /storage."}
+		"so nothing was saved. Repair it with /storage repair."}
 	// ErrQuarantined indicates structural database damage; the handle latches read-only and agents stash unsaved messages.
 	ErrQuarantined = &Kind{parent: ErrCorrupt, text: "The session database is damaged beyond its search index, so icebath saves " +
-		"nothing more to it. Repair it in /storage."}
+		"nothing more to it. Repair it with /storage repair."}
 	// ErrMalformedSchema indicates repairable schema catalog corruption; session rows remain intact.
 	ErrMalformedSchema = &Kind{parent: ErrCorrupt, text: "The session database schema is damaged, but the sessions in it are intact. " +
-		"Repair it in /storage."}
+		"Repair it with /storage repair."}
 	// ErrIndexCorrupt indicates damage confined to the FTS search index; rebuilding the index recovers.
 	ErrIndexCorrupt = &Kind{parent: ErrCorrupt, cause: CauseIndex, text: "The session search index is damaged, but the messages are " +
-		"intact. Rebuild it with Repair in /storage."}
+		"intact. Rebuild it with /storage repair."}
 	// ErrDrift indicates missing schema tables or columns that a read-only open could not add (returned by admin operations).
 	ErrDrift = &Kind{parent: ErrPermanent, text: "The session database is missing required tables or columns, and they could " +
-		"not be added. Repair it in /storage."}
+		"not be added. Repair it with /storage repair."}
 	// ErrUnavailable indicates the store cannot be reached or opened.
 	ErrUnavailable = &Kind{parent: ErrPersistence, code: connect.CodeUnavailable, text: "icebath cannot reach or open the session " +
 		"database. Check that its folder exists and is writable, then try again."}

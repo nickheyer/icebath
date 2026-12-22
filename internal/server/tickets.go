@@ -21,10 +21,6 @@ const (
 	PurposeProfileCreate = "native-profile-create"
 	// PurposeProfileRegistry admits renaming or deleting the one profile the ticket was minted for.
 	PurposeProfileRegistry = "native-profile-registry"
-	// PurposeExposure admits delegating this server's transport.
-	PurposeExposure = "exposure"
-	// PurposeWorkerAdoption admits adopting a worker.
-	PurposeWorkerAdoption = "worker-adoption"
 )
 
 // Ticket scopes: a grant reaches its own profile, or every profile this server hosts (interactive only).
@@ -54,8 +50,6 @@ var purposeCapabilities = sync.OnceValue(func() map[string][]string {
 		PurposeNativeHTTP:      {"http:owner"},
 		PurposeProfileCreate:   {"profiles:create"},
 		PurposeProfileRegistry: {"profiles:registry"},
-		PurposeExposure:        {"transport:delegate"},
-		PurposeWorkerAdoption:  {"worker:adopt"},
 	}
 })
 
@@ -98,8 +92,9 @@ type Grant struct {
 	Seated bool
 	// PID is the peer process ID recorded for display in interactive confirmation prompts.
 	PID int
-	// window is the terminal window publication that minted the ticket, nil for a server's ticket.
-	window *Hosted
+	// embedded is the publication of the embedded server that minted the ticket, nil for the ticket of a server that hosts its folder
+	// itself.
+	embedded *Hosted
 }
 
 // Can reports whether the grant carries capability.
@@ -125,8 +120,8 @@ type Tickets struct {
 	instance string
 	// Reports whether profile is hosted by this server.
 	hosted func(profile string) bool
-	// window is the terminal window publication minting the tickets, nil for a server.
-	window    *Hosted
+	// embedded is the publication of the embedded server minting the tickets, nil for a server that hosts its folder itself.
+	embedded  *Hosted
 	mu        sync.Mutex
 	kept      map[[sha256.Size]byte]ticket
 	lastSpent time.Time
@@ -172,7 +167,7 @@ func (t *Tickets) Mint(profile, subject, purpose, scope string, refuseDrain bool
 	}
 	t.kept[sha256.Sum256([]byte(text))] = ticket{expires: now.Add(TicketLife), grant: Grant{Instance: t.instance, Profile: profile,
 		Subject: subject, Purpose: purpose, Scope: scope, Capabilities: slices.Sorted(slices.Values(capabilities)), RefuseDrain: refuseDrain,
-		Agent: peer.Agent, Seated: peer.Seated && !peer.Agent, PID: peer.PID, window: t.window}}
+		Agent: peer.Agent, Seated: peer.Seated && !peer.Agent, PID: peer.PID, embedded: t.embedded}}
 	return text, nil
 }
 

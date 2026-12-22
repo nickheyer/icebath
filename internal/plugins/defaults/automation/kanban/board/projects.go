@@ -25,7 +25,7 @@ func (b *Boards) Projects() *projects.Projects {
 // Project resolves an active (non-archived) project by ID, slug, or name.
 func (b *Boards) Project(text string) (projects.Project, error) {
 	if b.projects == nil {
-		return projects.Project{}, errors.New("Projects are not enabled in this instance; omit the project field.")
+		return projects.Project{}, errors.New("Projects are not enabled on this server. Omit the project field.")
 	}
 	place, err := b.projects.Get(text)
 	if unknown, ok := errors.AsType[*projects.Unknown](err); ok {
@@ -36,18 +36,18 @@ func (b *Boards) Project(text string) (projects.Project, error) {
 	}
 	if place.Archived {
 		return projects.Project{}, fmt.Errorf("Project %s is archived. Restore it with /projects restore %s or omit the project.",
-			place.Title(), place.Slug)
+			place.Name, place.Slug)
 	}
 	return place, nil
 }
 
-// ProjectName returns the display title for project id, falling back to id if missing or empty if unset.
+// ProjectName returns the name of project id, falling back to id if missing or empty if unset.
 func (b *Boards) ProjectName(id string) string {
 	if id = strings.TrimSpace(id); id == "" {
 		return ""
 	}
 	if place, ok, err := b.placed(id); err == nil && ok {
-		return place.Title()
+		return place.Name
 	}
 	return id
 }
@@ -63,7 +63,7 @@ func (b *Boards) ProjectID(text string) (string, error) {
 		return id, nil
 	}
 	if b.projects == nil {
-		return "", errors.New("Projects are not enabled in this instance; omit the project filter.")
+		return "", errors.New("Projects are not enabled on this server. Omit the project filter.")
 	}
 	place, err := b.projects.Get(text)
 	if unknown, ok := errors.AsType[*projects.Unknown](err); ok {
@@ -94,33 +94,33 @@ type Names struct {
 	keeps bool
 	kept  projects.Snapshot
 	err   error
-	// Memoized project titles keyed by ID.
-	titles map[string]string
+	// Memoized project names keyed by ID.
+	names map[string]string
 }
 
 // Names snapshots current projects for lookups during a single request.
 func (b *Boards) Names() *Names {
-	names := &Names{keeps: b.projects != nil, titles: map[string]string{}}
+	names := &Names{keeps: b.projects != nil, names: map[string]string{}}
 	if names.keeps {
 		names.kept, names.err = b.projects.Snapshot()
 	}
 	return names
 }
 
-// Title returns the cached display title for project id, falling back to id if unavailable.
-func (n *Names) Title(id string) string {
+// Name returns the cached name of project id, archived projects included, falling back to id if unavailable.
+func (n *Names) Name(id string) string {
 	if id = strings.TrimSpace(id); id == "" {
 		return ""
 	}
-	if title, ok := n.titles[id]; ok {
-		return title
+	if name, ok := n.names[id]; ok {
+		return name
 	}
-	title := id
+	name := id
 	if place, ok := n.kept.ByID(id); ok && n.err == nil {
-		title = place.Title()
+		name = place.Name
 	}
-	n.titles[id] = title
-	return title
+	n.names[id] = name
+	return name
 }
 
 // Open returns active projects oldest first, whether projects are enabled, and any snapshot error.
@@ -134,7 +134,8 @@ func (n *Names) Open() ([]projects.Project, bool, error) {
 	return n.kept.List(false), true, nil
 }
 
-// unbound reverts or clears board.Project if a post-save check shows the project was concurrently archived or deleted; caller must hold b.mu.
+// unbound reverts or clears board.Project if a post-save check shows the project was concurrently archived or deleted. The caller holds
+// b.mu.
 func (b *Boards) unbound(board *Board, was string, asked bool) error {
 	if board.Project == "" {
 		return nil
@@ -153,7 +154,7 @@ func (b *Boards) unbound(board *Board, was string, asked bool) error {
 		refused = fmt.Errorf("Project %s no longer exists (deleted while binding board %s). Run /projects list to view active projects.",
 			board.Project, board.Slug)
 	default:
-		refused = fmt.Errorf("Project %s is archived. Restore it with /projects restore %s or omit the project.", place.Title(),
+		refused = fmt.Errorf("Project %s is archived. Restore it with /projects restore %s or omit the project.", place.Name,
 			place.Slug)
 	}
 	// Restore prior active project if requested, otherwise clear the binding.
@@ -266,7 +267,7 @@ func (s *Store) projectFor(ctx context.Context, spec Spec) (Spec, error) {
 					"create the task with project=none.", s.slug, bound.Project, s.slug)
 			case own.Archived:
 				return Spec{}, fmt.Errorf("Board %s is bound to archived project %s. Restore it with /projects restore %s, rebind with "+
-					"/kanban boards project %s <project>, or create the task with project=none.", s.slug, own.Title(), own.Slug, s.slug)
+					"/kanban boards project %s <project>, or create the task with project=none.", s.slug, own.Name, own.Slug, s.slug)
 			}
 			place = own
 		}
@@ -295,7 +296,7 @@ func (s *Store) projectFor(ctx context.Context, spec Spec) (Spec, error) {
 	switch {
 	case kind == Worktree && path == "" && repo == "":
 		return Spec{}, fmt.Errorf("Project %s main directory %s is not a git repository, so tasks cannot use a worktree. "+
-			"Use a dir workspace or specify a worktree path.", place.Title(), fsx.Tilde(main))
+			"Use a dir workspace or specify a worktree path.", place.Name, fsx.Tilde(main))
 	case kind == Worktree && path == "":
 		if err := s.rooted(ctx, cfg, repo, place); err != nil {
 			return Spec{}, err
@@ -308,7 +309,7 @@ func (s *Store) projectFor(ctx context.Context, spec Spec) (Spec, error) {
 		// Git cannot create <slug>/<task> branches if a branch named <slug> already exists.
 		if spec.repo != "" && s.hasBranch(ctx, cfg, spec.repo, place.Slug) {
 			return Spec{}, fmt.Errorf("Repository %s already has a branch named %s, blocking project %s task branches under %s/. "+
-				"Rename that branch or pass /kanban create --branch <branch>.", fsx.Tilde(repo), place.Slug, place.Title(), place.Slug)
+				"Rename that branch or pass /kanban create --branch <branch>.", fsx.Tilde(repo), place.Slug, place.Name, place.Slug)
 		}
 		spec.slug = place.Slug
 	}
@@ -320,21 +321,21 @@ func mainGone(place projects.Project) error {
 	main := place.Main()
 	if fsx.Exists(main) {
 		return fmt.Errorf("Main path %s for project %s is not a directory. Update it with /projects main %s <folder> before creating "+
-			"the task.", fsx.Tilde(main), place.Title(), place.Slug)
+			"the task.", fsx.Tilde(main), place.Name, place.Slug)
 	}
 	return fmt.Errorf("Main directory %s for project %s does not exist. Update it with /projects main %s <folder> before creating "+
-		"the task.", fsx.Tilde(main), place.Title(), place.Slug)
+		"the task.", fsx.Tilde(main), place.Name, place.Slug)
 }
 
 // rooted checks that repo has at least one commit and no non-directory file blocking .worktrees.
 func (s *Store) rooted(ctx context.Context, cfg *config.Config, repo string, place projects.Project) error {
 	if s.headless(ctx, cfg, repo) {
-		return fmt.Errorf("Repository %s for project %s has no commits yet; create an initial commit or use a dir workspace.",
-			fsx.Tilde(repo), place.Title())
+		return fmt.Errorf("Repository %s for project %s has no commits yet. Create an initial commit or use a dir workspace.",
+			fsx.Tilde(repo), place.Name)
 	}
 	if trees := filepath.Join(repo, ".worktrees"); fsx.Exists(trees) && !fsx.IsDir(trees) {
 		return fmt.Errorf("Repository %s for project %s has a file blocking %s. Move that file or use a dir workspace.",
-			fsx.Tilde(repo), place.Title(), fsx.Tilde(trees))
+			fsx.Tilde(repo), place.Name, fsx.Tilde(trees))
 	}
 	return nil
 }
@@ -374,12 +375,12 @@ func (s *Store) projectTree(ctx context.Context, cfg *config.Config, task Task) 
 	main := place.Main()
 	if !fsx.IsDir(main) {
 		return "", "", fmt.Errorf("Task %s requires a worktree in project %s, but main directory %s is missing. Update it with "+
-			"/projects main %s <folder>.", task.ID, place.Title(), fsx.Tilde(main), place.Slug)
+			"/projects main %s <folder>.", task.ID, place.Name, fsx.Tilde(main), place.Slug)
 	}
 	repo := s.repoOf(ctx, cfg, main)
 	if repo == "" {
 		return "", "", fmt.Errorf("Task %s requires a worktree in project %s, but %s is not a git repository. Update it with "+
-			"/projects main %s <folder> or switch to /kanban workspace %s dir.", task.ID, place.Title(), fsx.Tilde(main), place.Slug,
+			"/projects main %s <folder> or switch to /kanban workspace %s dir.", task.ID, place.Name, fsx.Tilde(main), place.Slug,
 			task.ID)
 	}
 	if err := s.rooted(ctx, cfg, repo, place); err != nil {

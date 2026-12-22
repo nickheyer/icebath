@@ -181,7 +181,7 @@ func (m *Manager) write(cfg *config.Config, key string, value any) (bool, error)
 func (m *Manager) keepFields(cfg *config.Config, name string, fields map[string]any) error {
 	entry := m.base(cfg, name)
 	if entry == nil {
-		return fmt.Errorf("No MCP server named %q exists. Check your servers in /mcp.", name)
+		return fmt.Errorf("No MCP server named %q exists. Send /mcp to list this profile's servers.", name)
 	}
 	for _, path := range slices.Sorted(maps.Keys(fields)) {
 		entry = put(entry, path, fieldValue(path, fields[path]))
@@ -230,7 +230,7 @@ func (m *Manager) rename(cfg *config.Config, key, to string) (bool, error) {
 	if path != "" {
 		entry := m.base(cfg, name)
 		if entry == nil {
-			return true, fmt.Errorf("No MCP server named %q exists. Check your servers in /mcp.", name)
+			return true, fmt.Errorf("No MCP server named %q exists. Send /mcp to list this profile's servers.", name)
 		}
 		parent, last := "", path
 		if at := strings.LastIndex(path, "."); at >= 0 {
@@ -256,7 +256,7 @@ func (m *Manager) rename(cfg *config.Config, key, to string) (bool, error) {
 		if m.base(cfg, name) != nil {
 			return true, fmt.Errorf("MCP server %s is bundled by an extension and cannot be renamed. Add a custom server instead.", name)
 		}
-		return true, fmt.Errorf("No MCP server named %q exists. Check your servers in /mcp.", name)
+		return true, fmt.Errorf("No MCP server named %q exists. Send /mcp to list this profile's servers.", name)
 	}
 	if m.base(cfg, to) != nil {
 		return true, fmt.Errorf("An MCP server named %s already exists, so %s was not renamed.", to, name)

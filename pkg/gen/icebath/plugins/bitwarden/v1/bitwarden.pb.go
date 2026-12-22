@@ -7,6 +7,8 @@
 package bitwardenv1
 
 import (
+	_ "github.com/nickheyer/icebath/v2/pkg/gen/icebath/options/v1"
+	v1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/secrets/v1"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	reflect "reflect"
@@ -23,7 +25,7 @@ const (
 
 type StateRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Target profile name; defaults to the active profile when empty.
+	// Profile to read; the caller's profile when empty.
 	Profile       string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -66,31 +68,119 @@ func (x *StateRequest) GetProfile() string {
 	return ""
 }
 
+// A Bitwarden region a client offers when it sets Bitwarden up.
+type Region struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Region ID: us, eu or own.
+	Id string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	// Region name, such as "EU cloud".
+	Title string `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
+	// Host of the region, or what a self-hosted server is.
+	Detail string `protobuf:"bytes,3,opt,name=detail,proto3" json:"detail,omitempty"`
+	// Server URL Setup is given for the region. Empty for the US cloud, which bws uses when no server is set, and for a self-hosted server,
+	// whose URL the person enters.
+	ServerUrl     string `protobuf:"bytes,4,opt,name=server_url,json=serverUrl,proto3" json:"server_url,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Region) Reset() {
+	*x = Region{}
+	mi := &file_icebath_plugins_bitwarden_v1_bitwarden_proto_msgTypes[1]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Region) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Region) ProtoMessage() {}
+
+func (x *Region) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_bitwarden_v1_bitwarden_proto_msgTypes[1]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Region.ProtoReflect.Descriptor instead.
+func (*Region) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_bitwarden_v1_bitwarden_proto_rawDescGZIP(), []int{1}
+}
+
+func (x *Region) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *Region) GetTitle() string {
+	if x != nil {
+		return x.Title
+	}
+	return ""
+}
+
+func (x *Region) GetDetail() string {
+	if x != nil {
+		return x.Detail
+	}
+	return ""
+}
+
+func (x *Region) GetServerUrl() string {
+	if x != nil {
+		return x.ServerUrl
+	}
+	return ""
+}
+
 type StateResponse struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Enabled bool                   `protobuf:"varint,1,opt,name=enabled,proto3" json:"enabled,omitempty"`
-	// Environment variable name for the access token and whether it is currently set.
-	TokenEnv  string `protobuf:"bytes,2,opt,name=token_env,json=tokenEnv,proto3" json:"token_env,omitempty"`
-	TokenSet  bool   `protobuf:"varint,3,opt,name=token_set,json=tokenSet,proto3" json:"token_set,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The store is on for the profile.
+	Enabled bool `protobuf:"varint,1,opt,name=enabled,proto3" json:"enabled,omitempty"`
+	// Name of the variable the access token is read from, as written.
+	TokenEnv string `protobuf:"bytes,2,opt,name=token_env,json=tokenEnv,proto3" json:"token_env,omitempty"`
+	// That variable has a value.
+	TokenSet bool `protobuf:"varint,3,opt,name=token_set,json=tokenSet,proto3" json:"token_set,omitempty"`
+	// Project the store loads, as written.
 	ProjectId string `protobuf:"bytes,4,opt,name=project_id,json=projectId,proto3" json:"project_id,omitempty"`
-	// Regional or self-hosted Bitwarden server URL, or empty for US cloud.
+	// Server URL written in settings. When empty, bws uses env_server_url, or else the US cloud.
 	ServerUrl string `protobuf:"bytes,5,opt,name=server_url,json=serverUrl,proto3" json:"server_url,omitempty"`
-	Override  bool   `protobuf:"varint,6,opt,name=override,proto3" json:"override,omitempty"`
-	// Cache TTL in seconds for fetched secrets.
-	CacheTtl    int64 `protobuf:"varint,7,opt,name=cache_ttl,json=cacheTtl,proto3" json:"cache_ttl,omitempty"`
-	AutoInstall bool  `protobuf:"varint,8,opt,name=auto_install,json=autoInstall,proto3" json:"auto_install,omitempty"`
-	// Path and version of the bws binary, or empty if not installed.
-	Binary  string `protobuf:"bytes,9,opt,name=binary,proto3" json:"binary,omitempty"`
+	// Loaded secrets replace values the shell or the keys file set.
+	Override bool `protobuf:"varint,6,opt,name=override,proto3" json:"override,omitempty"`
+	// Seconds a load is kept before bws is asked again.
+	CacheTtl int64 `protobuf:"varint,7,opt,name=cache_ttl,json=cacheTtl,proto3" json:"cache_ttl,omitempty"`
+	// bws is installed when it is missing.
+	AutoInstall bool `protobuf:"varint,8,opt,name=auto_install,json=autoInstall,proto3" json:"auto_install,omitempty"`
+	// Path of the bws program; empty when it is not installed.
+	Binary string `protobuf:"bytes,9,opt,name=binary,proto3" json:"binary,omitempty"`
+	// Version bws reports.
 	Version string `protobuf:"bytes,10,opt,name=version,proto3" json:"version,omitempty"`
-	// Path to the profile .env file where the token is stored.
-	EnvPath       string `protobuf:"bytes,11,opt,name=env_path,json=envPath,proto3" json:"env_path,omitempty"`
+	// Keys file the access token is saved in.
+	EnvPath string `protobuf:"bytes,11,opt,name=env_path,json=envPath,proto3" json:"env_path,omitempty"`
+	// Regions a client offers: US cloud, EU cloud and Self-hosted.
+	Regions []*Region `protobuf:"bytes,12,rep,name=regions,proto3" json:"regions,omitempty"`
+	// ID of the region of the server bws uses: server_url, else env_server_url, else the US cloud.
+	Region string `protobuf:"bytes,13,opt,name=region,proto3" json:"region,omitempty"`
+	// BWS_SERVER_URL from the profile's environment, which bws uses because server_url is empty. Empty when server_url is set.
+	EnvServerUrl string `protobuf:"bytes,14,opt,name=env_server_url,json=envServerUrl,proto3" json:"env_server_url,omitempty"`
+	// Where to make an access token and what it looks like.
+	TokenHelp     string `protobuf:"bytes,15,opt,name=token_help,json=tokenHelp,proto3" json:"token_help,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *StateResponse) Reset() {
 	*x = StateResponse{}
-	mi := &file_icebath_plugins_bitwarden_v1_bitwarden_proto_msgTypes[1]
+	mi := &file_icebath_plugins_bitwarden_v1_bitwarden_proto_msgTypes[2]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -102,7 +192,7 @@ func (x *StateResponse) String() string {
 func (*StateResponse) ProtoMessage() {}
 
 func (x *StateResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_bitwarden_v1_bitwarden_proto_msgTypes[1]
+	mi := &file_icebath_plugins_bitwarden_v1_bitwarden_proto_msgTypes[2]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -115,7 +205,7 @@ func (x *StateResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StateResponse.ProtoReflect.Descriptor instead.
 func (*StateResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_bitwarden_v1_bitwarden_proto_rawDescGZIP(), []int{1}
+	return file_icebath_plugins_bitwarden_v1_bitwarden_proto_rawDescGZIP(), []int{2}
 }
 
 func (x *StateResponse) GetEnabled() bool {
@@ -195,18 +285,50 @@ func (x *StateResponse) GetEnvPath() string {
 	return ""
 }
 
-// Error details from Bitwarden, including inferred cause ("region" for regional mismatch, "token" for invalid or revoked token).
+func (x *StateResponse) GetRegions() []*Region {
+	if x != nil {
+		return x.Regions
+	}
+	return nil
+}
+
+func (x *StateResponse) GetRegion() string {
+	if x != nil {
+		return x.Region
+	}
+	return ""
+}
+
+func (x *StateResponse) GetEnvServerUrl() string {
+	if x != nil {
+		return x.EnvServerUrl
+	}
+	return ""
+}
+
+func (x *StateResponse) GetTokenHelp() string {
+	if x != nil {
+		return x.TokenHelp
+	}
+	return ""
+}
+
+// Why Bitwarden refused a request.
 type Failure struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Text          string                 `protobuf:"bytes,1,opt,name=text,proto3" json:"text,omitempty"`
-	Cause         string                 `protobuf:"bytes,2,opt,name=cause,proto3" json:"cause,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// What Bitwarden or bws said.
+	Text string `protobuf:"bytes,1,opt,name=text,proto3" json:"text,omitempty"`
+	// Cause icebath recognized: region for a token of another region, token for a wrong or revoked token, empty when unknown.
+	Cause string `protobuf:"bytes,2,opt,name=cause,proto3" json:"cause,omitempty"`
+	// What to do about the cause; empty when no cause was recognized.
+	Remedy        string `protobuf:"bytes,3,opt,name=remedy,proto3" json:"remedy,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *Failure) Reset() {
 	*x = Failure{}
-	mi := &file_icebath_plugins_bitwarden_v1_bitwarden_proto_msgTypes[2]
+	mi := &file_icebath_plugins_bitwarden_v1_bitwarden_proto_msgTypes[3]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -218,7 +340,7 @@ func (x *Failure) String() string {
 func (*Failure) ProtoMessage() {}
 
 func (x *Failure) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_bitwarden_v1_bitwarden_proto_msgTypes[2]
+	mi := &file_icebath_plugins_bitwarden_v1_bitwarden_proto_msgTypes[3]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -231,7 +353,7 @@ func (x *Failure) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Failure.ProtoReflect.Descriptor instead.
 func (*Failure) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_bitwarden_v1_bitwarden_proto_rawDescGZIP(), []int{2}
+	return file_icebath_plugins_bitwarden_v1_bitwarden_proto_rawDescGZIP(), []int{3}
 }
 
 func (x *Failure) GetText() string {
@@ -248,16 +370,24 @@ func (x *Failure) GetCause() string {
 	return ""
 }
 
+func (x *Failure) GetRemedy() string {
+	if x != nil {
+		return x.Remedy
+	}
+	return ""
+}
+
 type ValidateRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Profile       string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Profile to check; the caller's profile when empty.
+	Profile       string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *ValidateRequest) Reset() {
 	*x = ValidateRequest{}
-	mi := &file_icebath_plugins_bitwarden_v1_bitwarden_proto_msgTypes[3]
+	mi := &file_icebath_plugins_bitwarden_v1_bitwarden_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -269,7 +399,7 @@ func (x *ValidateRequest) String() string {
 func (*ValidateRequest) ProtoMessage() {}
 
 func (x *ValidateRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_bitwarden_v1_bitwarden_proto_msgTypes[3]
+	mi := &file_icebath_plugins_bitwarden_v1_bitwarden_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -282,7 +412,7 @@ func (x *ValidateRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ValidateRequest.ProtoReflect.Descriptor instead.
 func (*ValidateRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_bitwarden_v1_bitwarden_proto_rawDescGZIP(), []int{3}
+	return file_icebath_plugins_bitwarden_v1_bitwarden_proto_rawDescGZIP(), []int{4}
 }
 
 func (x *ValidateRequest) GetProfile() string {
@@ -294,11 +424,13 @@ func (x *ValidateRequest) GetProfile() string {
 
 type ValidateResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Reason validation was skipped, or empty if executed.
-	Skipped string   `protobuf:"bytes,1,opt,name=skipped,proto3" json:"skipped,omitempty"`
-	Passed  bool     `protobuf:"varint,2,opt,name=passed,proto3" json:"passed,omitempty"`
+	// Why the check did not run; empty when it ran.
+	Skipped string `protobuf:"bytes,1,opt,name=skipped,proto3" json:"skipped,omitempty"`
+	// Bitwarden accepted the token.
+	Passed bool `protobuf:"varint,2,opt,name=passed,proto3" json:"passed,omitempty"`
+	// Why Bitwarden refused the token; unset when it passed or did not run.
 	Failure *Failure `protobuf:"bytes,3,opt,name=failure,proto3" json:"failure,omitempty"`
-	// True if the token does not match the expected Secrets Manager token format (starting with "0.").
+	// The token does not start with "0.", so it may not be a Secrets Manager access token.
 	OddToken      bool `protobuf:"varint,4,opt,name=odd_token,json=oddToken,proto3" json:"odd_token,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -306,7 +438,7 @@ type ValidateResponse struct {
 
 func (x *ValidateResponse) Reset() {
 	*x = ValidateResponse{}
-	mi := &file_icebath_plugins_bitwarden_v1_bitwarden_proto_msgTypes[4]
+	mi := &file_icebath_plugins_bitwarden_v1_bitwarden_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -318,7 +450,7 @@ func (x *ValidateResponse) String() string {
 func (*ValidateResponse) ProtoMessage() {}
 
 func (x *ValidateResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_bitwarden_v1_bitwarden_proto_msgTypes[4]
+	mi := &file_icebath_plugins_bitwarden_v1_bitwarden_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -331,7 +463,7 @@ func (x *ValidateResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ValidateResponse.ProtoReflect.Descriptor instead.
 func (*ValidateResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_bitwarden_v1_bitwarden_proto_rawDescGZIP(), []int{4}
+	return file_icebath_plugins_bitwarden_v1_bitwarden_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *ValidateResponse) GetSkipped() string {
@@ -362,122 +494,21 @@ func (x *ValidateResponse) GetOddToken() bool {
 	return false
 }
 
-type SaveTokenRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Profile       string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	Token         string                 `protobuf:"bytes,2,opt,name=token,proto3" json:"token,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *SaveTokenRequest) Reset() {
-	*x = SaveTokenRequest{}
-	mi := &file_icebath_plugins_bitwarden_v1_bitwarden_proto_msgTypes[5]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *SaveTokenRequest) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*SaveTokenRequest) ProtoMessage() {}
-
-func (x *SaveTokenRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_bitwarden_v1_bitwarden_proto_msgTypes[5]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use SaveTokenRequest.ProtoReflect.Descriptor instead.
-func (*SaveTokenRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_bitwarden_v1_bitwarden_proto_rawDescGZIP(), []int{5}
-}
-
-func (x *SaveTokenRequest) GetProfile() string {
-	if x != nil {
-		return x.Profile
-	}
-	return ""
-}
-
-func (x *SaveTokenRequest) GetToken() string {
-	if x != nil {
-		return x.Token
-	}
-	return ""
-}
-
-type SaveTokenResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	EnvPath       string                 `protobuf:"bytes,1,opt,name=env_path,json=envPath,proto3" json:"env_path,omitempty"`
-	TokenEnv      string                 `protobuf:"bytes,2,opt,name=token_env,json=tokenEnv,proto3" json:"token_env,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *SaveTokenResponse) Reset() {
-	*x = SaveTokenResponse{}
-	mi := &file_icebath_plugins_bitwarden_v1_bitwarden_proto_msgTypes[6]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *SaveTokenResponse) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*SaveTokenResponse) ProtoMessage() {}
-
-func (x *SaveTokenResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_bitwarden_v1_bitwarden_proto_msgTypes[6]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use SaveTokenResponse.ProtoReflect.Descriptor instead.
-func (*SaveTokenResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_bitwarden_v1_bitwarden_proto_rawDescGZIP(), []int{6}
-}
-
-func (x *SaveTokenResponse) GetEnvPath() string {
-	if x != nil {
-		return x.EnvPath
-	}
-	return ""
-}
-
-func (x *SaveTokenResponse) GetTokenEnv() string {
-	if x != nil {
-		return x.TokenEnv
-	}
-	return ""
-}
-
 type ProjectsRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Profile       string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	Token         string                 `protobuf:"bytes,2,opt,name=token,proto3" json:"token,omitempty"`
-	ServerUrl     string                 `protobuf:"bytes,3,opt,name=server_url,json=serverUrl,proto3" json:"server_url,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Profile whose program and environment are used; the caller's profile when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Access token to list with; the saved token when empty. It is not saved.
+	Token string `protobuf:"bytes,2,opt,name=token,proto3" json:"token,omitempty"`
+	// Server to list on: https:// or http:// URL or a ${NAME} reference, empty for the US cloud. It is not saved.
+	ServerUrl     string `protobuf:"bytes,3,opt,name=server_url,json=serverUrl,proto3" json:"server_url,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *ProjectsRequest) Reset() {
 	*x = ProjectsRequest{}
-	mi := &file_icebath_plugins_bitwarden_v1_bitwarden_proto_msgTypes[7]
+	mi := &file_icebath_plugins_bitwarden_v1_bitwarden_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -489,7 +520,7 @@ func (x *ProjectsRequest) String() string {
 func (*ProjectsRequest) ProtoMessage() {}
 
 func (x *ProjectsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_bitwarden_v1_bitwarden_proto_msgTypes[7]
+	mi := &file_icebath_plugins_bitwarden_v1_bitwarden_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -502,7 +533,7 @@ func (x *ProjectsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProjectsRequest.ProtoReflect.Descriptor instead.
 func (*ProjectsRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_bitwarden_v1_bitwarden_proto_rawDescGZIP(), []int{7}
+	return file_icebath_plugins_bitwarden_v1_bitwarden_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *ProjectsRequest) GetProfile() string {
@@ -526,17 +557,20 @@ func (x *ProjectsRequest) GetServerUrl() string {
 	return ""
 }
 
+// A Bitwarden Secrets Manager project.
 type Project struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	Name          string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Project ID, or the ${NAME} reference written in settings when the reference names this project.
+	Id string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	// Project name.
+	Name          string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *Project) Reset() {
 	*x = Project{}
-	mi := &file_icebath_plugins_bitwarden_v1_bitwarden_proto_msgTypes[8]
+	mi := &file_icebath_plugins_bitwarden_v1_bitwarden_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -548,7 +582,7 @@ func (x *Project) String() string {
 func (*Project) ProtoMessage() {}
 
 func (x *Project) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_bitwarden_v1_bitwarden_proto_msgTypes[8]
+	mi := &file_icebath_plugins_bitwarden_v1_bitwarden_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -561,7 +595,7 @@ func (x *Project) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Project.ProtoReflect.Descriptor instead.
 func (*Project) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_bitwarden_v1_bitwarden_proto_rawDescGZIP(), []int{8}
+	return file_icebath_plugins_bitwarden_v1_bitwarden_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *Project) GetId() string {
@@ -579,17 +613,20 @@ func (x *Project) GetName() string {
 }
 
 type ProjectsResponse struct {
-	state    protoimpl.MessageState `protogen:"open.v1"`
-	Projects []*Project             `protobuf:"bytes,1,rep,name=projects,proto3" json:"projects,omitempty"`
-	// Error details if listing projects failed; unset on success.
-	Failure       *Failure `protobuf:"bytes,2,opt,name=failure,proto3" json:"failure,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Projects the token can see.
+	Projects []*Project `protobuf:"bytes,1,rep,name=projects,proto3" json:"projects,omitempty"`
+	// Why Bitwarden refused to list; unset when it listed.
+	Failure *Failure `protobuf:"bytes,2,opt,name=failure,proto3" json:"failure,omitempty"`
+	// What to do when the token can see no project; empty otherwise.
+	Remedy        string `protobuf:"bytes,3,opt,name=remedy,proto3" json:"remedy,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *ProjectsResponse) Reset() {
 	*x = ProjectsResponse{}
-	mi := &file_icebath_plugins_bitwarden_v1_bitwarden_proto_msgTypes[9]
+	mi := &file_icebath_plugins_bitwarden_v1_bitwarden_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -601,7 +638,7 @@ func (x *ProjectsResponse) String() string {
 func (*ProjectsResponse) ProtoMessage() {}
 
 func (x *ProjectsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_bitwarden_v1_bitwarden_proto_msgTypes[9]
+	mi := &file_icebath_plugins_bitwarden_v1_bitwarden_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -614,7 +651,7 @@ func (x *ProjectsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProjectsResponse.ProtoReflect.Descriptor instead.
 func (*ProjectsResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_bitwarden_v1_bitwarden_proto_rawDescGZIP(), []int{9}
+	return file_icebath_plugins_bitwarden_v1_bitwarden_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *ProjectsResponse) GetProjects() []*Project {
@@ -631,19 +668,30 @@ func (x *ProjectsResponse) GetFailure() *Failure {
 	return nil
 }
 
+func (x *ProjectsResponse) GetRemedy() string {
+	if x != nil {
+		return x.Remedy
+	}
+	return ""
+}
+
 type SetupRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Profile       string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	Token         string                 `protobuf:"bytes,2,opt,name=token,proto3" json:"token,omitempty"`
-	ServerUrl     string                 `protobuf:"bytes,3,opt,name=server_url,json=serverUrl,proto3" json:"server_url,omitempty"`
-	ProjectId     string                 `protobuf:"bytes,4,opt,name=project_id,json=projectId,proto3" json:"project_id,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Profile to set up; the caller's profile when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Access token to load with and save; the saved token when empty.
+	Token string `protobuf:"bytes,2,opt,name=token,proto3" json:"token,omitempty"`
+	// Server to save: https:// or http:// URL or a ${NAME} reference, empty for the US cloud. A trailing slash is dropped.
+	ServerUrl string `protobuf:"bytes,3,opt,name=server_url,json=serverUrl,proto3" json:"server_url,omitempty"`
+	// Project to load and save, or a ${NAME} reference.
+	ProjectId     string `protobuf:"bytes,4,opt,name=project_id,json=projectId,proto3" json:"project_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *SetupRequest) Reset() {
 	*x = SetupRequest{}
-	mi := &file_icebath_plugins_bitwarden_v1_bitwarden_proto_msgTypes[10]
+	mi := &file_icebath_plugins_bitwarden_v1_bitwarden_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -655,7 +703,7 @@ func (x *SetupRequest) String() string {
 func (*SetupRequest) ProtoMessage() {}
 
 func (x *SetupRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_bitwarden_v1_bitwarden_proto_msgTypes[10]
+	mi := &file_icebath_plugins_bitwarden_v1_bitwarden_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -668,7 +716,7 @@ func (x *SetupRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetupRequest.ProtoReflect.Descriptor instead.
 func (*SetupRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_bitwarden_v1_bitwarden_proto_rawDescGZIP(), []int{10}
+	return file_icebath_plugins_bitwarden_v1_bitwarden_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *SetupRequest) GetProfile() string {
@@ -699,18 +747,22 @@ func (x *SetupRequest) GetProjectId() string {
 	return ""
 }
 
-// Planned secret action on next fetch: export, override, skip_set, skip_token, skip_protected, or skip_invalid.
+// What the next load does with one secret of the project.
 type Row struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
-	Action        string                 `protobuf:"bytes,2,opt,name=action,proto3" json:"action,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Variable name.
+	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	// What the load does with the variable.
+	Action v1.Action `protobuf:"varint,2,opt,name=action,proto3,enum=icebath.secrets.v1.Action" json:"action,omitempty"`
+	// The action in words.
+	Said          string `protobuf:"bytes,3,opt,name=said,proto3" json:"said,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *Row) Reset() {
 	*x = Row{}
-	mi := &file_icebath_plugins_bitwarden_v1_bitwarden_proto_msgTypes[11]
+	mi := &file_icebath_plugins_bitwarden_v1_bitwarden_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -722,7 +774,7 @@ func (x *Row) String() string {
 func (*Row) ProtoMessage() {}
 
 func (x *Row) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_bitwarden_v1_bitwarden_proto_msgTypes[11]
+	mi := &file_icebath_plugins_bitwarden_v1_bitwarden_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -735,7 +787,7 @@ func (x *Row) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Row.ProtoReflect.Descriptor instead.
 func (*Row) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_bitwarden_v1_bitwarden_proto_rawDescGZIP(), []int{11}
+	return file_icebath_plugins_bitwarden_v1_bitwarden_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *Row) GetName() string {
@@ -745,24 +797,34 @@ func (x *Row) GetName() string {
 	return ""
 }
 
-func (x *Row) GetAction() string {
+func (x *Row) GetAction() v1.Action {
 	if x != nil {
 		return x.Action
+	}
+	return v1.Action(0)
+}
+
+func (x *Row) GetSaid() string {
+	if x != nil {
+		return x.Said
 	}
 	return ""
 }
 
+// What the next load of the project does.
 type Preview struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Rows          []*Row                 `protobuf:"bytes,1,rep,name=rows,proto3" json:"rows,omitempty"`
-	Warnings      []string               `protobuf:"bytes,2,rep,name=warnings,proto3" json:"warnings,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// One row for each secret of the project, by name.
+	Rows []*Row `protobuf:"bytes,1,rep,name=rows,proto3" json:"rows,omitempty"`
+	// Warnings of the load, such as a token that may not be an access token or names bws returned that are not variable names.
+	Warnings      []string `protobuf:"bytes,2,rep,name=warnings,proto3" json:"warnings,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *Preview) Reset() {
 	*x = Preview{}
-	mi := &file_icebath_plugins_bitwarden_v1_bitwarden_proto_msgTypes[12]
+	mi := &file_icebath_plugins_bitwarden_v1_bitwarden_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -774,7 +836,7 @@ func (x *Preview) String() string {
 func (*Preview) ProtoMessage() {}
 
 func (x *Preview) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_bitwarden_v1_bitwarden_proto_msgTypes[12]
+	mi := &file_icebath_plugins_bitwarden_v1_bitwarden_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -787,7 +849,7 @@ func (x *Preview) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Preview.ProtoReflect.Descriptor instead.
 func (*Preview) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_bitwarden_v1_bitwarden_proto_rawDescGZIP(), []int{12}
+	return file_icebath_plugins_bitwarden_v1_bitwarden_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *Preview) GetRows() []*Row {
@@ -805,17 +867,20 @@ func (x *Preview) GetWarnings() []string {
 }
 
 type TokenRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Profile       string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	Token         string                 `protobuf:"bytes,2,opt,name=token,proto3" json:"token,omitempty"`
-	Verify        bool                   `protobuf:"varint,3,opt,name=verify,proto3" json:"verify,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Profile to change; the caller's profile when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// New access token.
+	Token string `protobuf:"bytes,2,opt,name=token,proto3" json:"token,omitempty"`
+	// Ask Bitwarden to accept the token before saving it.
+	Verify        bool `protobuf:"varint,3,opt,name=verify,proto3" json:"verify,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *TokenRequest) Reset() {
 	*x = TokenRequest{}
-	mi := &file_icebath_plugins_bitwarden_v1_bitwarden_proto_msgTypes[13]
+	mi := &file_icebath_plugins_bitwarden_v1_bitwarden_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -827,7 +892,7 @@ func (x *TokenRequest) String() string {
 func (*TokenRequest) ProtoMessage() {}
 
 func (x *TokenRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_bitwarden_v1_bitwarden_proto_msgTypes[13]
+	mi := &file_icebath_plugins_bitwarden_v1_bitwarden_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -840,7 +905,7 @@ func (x *TokenRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TokenRequest.ProtoReflect.Descriptor instead.
 func (*TokenRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_bitwarden_v1_bitwarden_proto_rawDescGZIP(), []int{13}
+	return file_icebath_plugins_bitwarden_v1_bitwarden_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *TokenRequest) GetProfile() string {
@@ -866,26 +931,31 @@ func (x *TokenRequest) GetVerify() bool {
 
 type TokenResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Number of accessible projects when verification ran.
+	// Projects the token can see, when it was verified.
 	Projects int32 `protobuf:"varint,1,opt,name=projects,proto3" json:"projects,omitempty"`
-	// Configured project ID not visible to this token, or empty if visible or unset.
+	// Project in settings the token cannot see, as written; empty when it sees it or none is set.
 	HiddenProject string `protobuf:"bytes,2,opt,name=hidden_project,json=hiddenProject,proto3" json:"hidden_project,omitempty"`
-	EnvPath       string `protobuf:"bytes,3,opt,name=env_path,json=envPath,proto3" json:"env_path,omitempty"`
-	TokenEnv      string `protobuf:"bytes,4,opt,name=token_env,json=tokenEnv,proto3" json:"token_env,omitempty"`
-	// True if the store is currently disabled and the token was saved for future use.
+	// Keys file the token was saved in.
+	EnvPath string `protobuf:"bytes,3,opt,name=env_path,json=envPath,proto3" json:"env_path,omitempty"`
+	// Variable the token was saved as, as written.
+	TokenEnv string `protobuf:"bytes,4,opt,name=token_env,json=tokenEnv,proto3" json:"token_env,omitempty"`
+	// The store is off, so the token is used once it is turned on.
 	Disabled bool `protobuf:"varint,5,opt,name=disabled,proto3" json:"disabled,omitempty"`
-	// Rejection details when Bitwarden rejected the token (nothing saved); unset on acceptance.
-	Failure  *Failure `protobuf:"bytes,6,opt,name=failure,proto3" json:"failure,omitempty"`
-	OddToken bool     `protobuf:"varint,7,opt,name=odd_token,json=oddToken,proto3" json:"odd_token,omitempty"`
-	// True if the bws binary is missing, preventing verification and saving.
+	// Why Bitwarden refused the token; nothing was saved. Unset when it accepted the token.
+	Failure *Failure `protobuf:"bytes,6,opt,name=failure,proto3" json:"failure,omitempty"`
+	// The token does not start with "0.", so it may not be a Secrets Manager access token.
+	OddToken bool `protobuf:"varint,7,opt,name=odd_token,json=oddToken,proto3" json:"odd_token,omitempty"`
+	// bws could not be found or installed, so the token was neither verified nor saved.
 	BinaryMissing bool `protobuf:"varint,8,opt,name=binary_missing,json=binaryMissing,proto3" json:"binary_missing,omitempty"`
+	// What to do next: install bws, choose a project the token sees, or turn the store on. Empty when nothing is left to do.
+	Remedy        string `protobuf:"bytes,9,opt,name=remedy,proto3" json:"remedy,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *TokenResponse) Reset() {
 	*x = TokenResponse{}
-	mi := &file_icebath_plugins_bitwarden_v1_bitwarden_proto_msgTypes[14]
+	mi := &file_icebath_plugins_bitwarden_v1_bitwarden_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -897,7 +967,7 @@ func (x *TokenResponse) String() string {
 func (*TokenResponse) ProtoMessage() {}
 
 func (x *TokenResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_bitwarden_v1_bitwarden_proto_msgTypes[14]
+	mi := &file_icebath_plugins_bitwarden_v1_bitwarden_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -910,7 +980,7 @@ func (x *TokenResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TokenResponse.ProtoReflect.Descriptor instead.
 func (*TokenResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_bitwarden_v1_bitwarden_proto_rawDescGZIP(), []int{14}
+	return file_icebath_plugins_bitwarden_v1_bitwarden_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *TokenResponse) GetProjects() int32 {
@@ -969,13 +1039,26 @@ func (x *TokenResponse) GetBinaryMissing() bool {
 	return false
 }
 
+func (x *TokenResponse) GetRemedy() string {
+	if x != nil {
+		return x.Remedy
+	}
+	return ""
+}
+
 var File_icebath_plugins_bitwarden_v1_bitwarden_proto protoreflect.FileDescriptor
 
 const file_icebath_plugins_bitwarden_v1_bitwarden_proto_rawDesc = "" +
 	"\n" +
-	",icebath/plugins/bitwarden/v1/bitwarden.proto\x12\x1cicebath.plugins.bitwarden.v1\"(\n" +
+	",icebath/plugins/bitwarden/v1/bitwarden.proto\x12\x1cicebath.plugins.bitwarden.v1\x1a icebath/options/v1/options.proto\x1a icebath/secrets/v1/secrets.proto\"(\n" +
 	"\fStateRequest\x12\x18\n" +
-	"\aprofile\x18\x01 \x01(\tR\aprofile\"\xca\x02\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\"e\n" +
+	"\x06Region\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x12\x14\n" +
+	"\x05title\x18\x02 \x01(\tR\x05title\x12\x16\n" +
+	"\x06detail\x18\x03 \x01(\tR\x06detail\x12\x1d\n" +
+	"\n" +
+	"server_url\x18\x04 \x01(\tR\tserverUrl\"\xe7\x03\n" +
 	"\rStateResponse\x12\x18\n" +
 	"\aenabled\x18\x01 \x01(\bR\aenabled\x12\x1b\n" +
 	"\ttoken_env\x18\x02 \x01(\tR\btokenEnv\x12\x1b\n" +
@@ -990,23 +1073,23 @@ const file_icebath_plugins_bitwarden_v1_bitwarden_proto_rawDesc = "" +
 	"\x06binary\x18\t \x01(\tR\x06binary\x12\x18\n" +
 	"\aversion\x18\n" +
 	" \x01(\tR\aversion\x12\x19\n" +
-	"\benv_path\x18\v \x01(\tR\aenvPath\"3\n" +
+	"\benv_path\x18\v \x01(\tR\aenvPath\x12>\n" +
+	"\aregions\x18\f \x03(\v2$.icebath.plugins.bitwarden.v1.RegionR\aregions\x12\x16\n" +
+	"\x06region\x18\r \x01(\tR\x06region\x12$\n" +
+	"\x0eenv_server_url\x18\x0e \x01(\tR\fenvServerUrl\x12\x1d\n" +
+	"\n" +
+	"token_help\x18\x0f \x01(\tR\ttokenHelp\"K\n" +
 	"\aFailure\x12\x12\n" +
 	"\x04text\x18\x01 \x01(\tR\x04text\x12\x14\n" +
-	"\x05cause\x18\x02 \x01(\tR\x05cause\"+\n" +
+	"\x05cause\x18\x02 \x01(\tR\x05cause\x12\x16\n" +
+	"\x06remedy\x18\x03 \x01(\tR\x06remedy\"+\n" +
 	"\x0fValidateRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\"\xa2\x01\n" +
 	"\x10ValidateResponse\x12\x18\n" +
 	"\askipped\x18\x01 \x01(\tR\askipped\x12\x16\n" +
 	"\x06passed\x18\x02 \x01(\bR\x06passed\x12?\n" +
 	"\afailure\x18\x03 \x01(\v2%.icebath.plugins.bitwarden.v1.FailureR\afailure\x12\x1b\n" +
-	"\todd_token\x18\x04 \x01(\bR\boddToken\"B\n" +
-	"\x10SaveTokenRequest\x12\x18\n" +
-	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x14\n" +
-	"\x05token\x18\x02 \x01(\tR\x05token\"K\n" +
-	"\x11SaveTokenResponse\x12\x19\n" +
-	"\benv_path\x18\x01 \x01(\tR\aenvPath\x12\x1b\n" +
-	"\ttoken_env\x18\x02 \x01(\tR\btokenEnv\"`\n" +
+	"\todd_token\x18\x04 \x01(\bR\boddToken\"`\n" +
 	"\x0fProjectsRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x14\n" +
 	"\x05token\x18\x02 \x01(\tR\x05token\x12\x1d\n" +
@@ -1014,27 +1097,29 @@ const file_icebath_plugins_bitwarden_v1_bitwarden_proto_rawDesc = "" +
 	"server_url\x18\x03 \x01(\tR\tserverUrl\"-\n" +
 	"\aProject\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
-	"\x04name\x18\x02 \x01(\tR\x04name\"\x96\x01\n" +
+	"\x04name\x18\x02 \x01(\tR\x04name\"\xae\x01\n" +
 	"\x10ProjectsResponse\x12A\n" +
 	"\bprojects\x18\x01 \x03(\v2%.icebath.plugins.bitwarden.v1.ProjectR\bprojects\x12?\n" +
-	"\afailure\x18\x02 \x01(\v2%.icebath.plugins.bitwarden.v1.FailureR\afailure\"|\n" +
+	"\afailure\x18\x02 \x01(\v2%.icebath.plugins.bitwarden.v1.FailureR\afailure\x12\x16\n" +
+	"\x06remedy\x18\x03 \x01(\tR\x06remedy\"|\n" +
 	"\fSetupRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x14\n" +
 	"\x05token\x18\x02 \x01(\tR\x05token\x12\x1d\n" +
 	"\n" +
 	"server_url\x18\x03 \x01(\tR\tserverUrl\x12\x1d\n" +
 	"\n" +
-	"project_id\x18\x04 \x01(\tR\tprojectId\"1\n" +
+	"project_id\x18\x04 \x01(\tR\tprojectId\"a\n" +
 	"\x03Row\x12\x12\n" +
-	"\x04name\x18\x01 \x01(\tR\x04name\x12\x16\n" +
-	"\x06action\x18\x02 \x01(\tR\x06action\"\\\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name\x122\n" +
+	"\x06action\x18\x02 \x01(\x0e2\x1a.icebath.secrets.v1.ActionR\x06action\x12\x12\n" +
+	"\x04said\x18\x03 \x01(\tR\x04said\"\\\n" +
 	"\aPreview\x125\n" +
 	"\x04rows\x18\x01 \x03(\v2!.icebath.plugins.bitwarden.v1.RowR\x04rows\x12\x1a\n" +
 	"\bwarnings\x18\x02 \x03(\tR\bwarnings\"V\n" +
 	"\fTokenRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x14\n" +
 	"\x05token\x18\x02 \x01(\tR\x05token\x12\x16\n" +
-	"\x06verify\x18\x03 \x01(\bR\x06verify\"\xab\x02\n" +
+	"\x06verify\x18\x03 \x01(\bR\x06verify\"\xc3\x02\n" +
 	"\rTokenResponse\x12\x1a\n" +
 	"\bprojects\x18\x01 \x01(\x05R\bprojects\x12%\n" +
 	"\x0ehidden_project\x18\x02 \x01(\tR\rhiddenProject\x12\x19\n" +
@@ -1043,14 +1128,14 @@ const file_icebath_plugins_bitwarden_v1_bitwarden_proto_rawDesc = "" +
 	"\bdisabled\x18\x05 \x01(\bR\bdisabled\x12?\n" +
 	"\afailure\x18\x06 \x01(\v2%.icebath.plugins.bitwarden.v1.FailureR\afailure\x12\x1b\n" +
 	"\todd_token\x18\a \x01(\bR\boddToken\x12%\n" +
-	"\x0ebinary_missing\x18\b \x01(\bR\rbinaryMissing2\xf6\x04\n" +
-	"\x10BitwardenService\x12`\n" +
-	"\x05State\x12*.icebath.plugins.bitwarden.v1.StateRequest\x1a+.icebath.plugins.bitwarden.v1.StateResponse\x12i\n" +
-	"\bValidate\x12-.icebath.plugins.bitwarden.v1.ValidateRequest\x1a..icebath.plugins.bitwarden.v1.ValidateResponse\x12l\n" +
-	"\tSaveToken\x12..icebath.plugins.bitwarden.v1.SaveTokenRequest\x1a/.icebath.plugins.bitwarden.v1.SaveTokenResponse\x12i\n" +
-	"\bProjects\x12-.icebath.plugins.bitwarden.v1.ProjectsRequest\x1a..icebath.plugins.bitwarden.v1.ProjectsResponse\x12Z\n" +
-	"\x05Setup\x12*.icebath.plugins.bitwarden.v1.SetupRequest\x1a%.icebath.plugins.bitwarden.v1.Preview\x12`\n" +
-	"\x05Token\x12*.icebath.plugins.bitwarden.v1.TokenRequest\x1a+.icebath.plugins.bitwarden.v1.TokenResponseB\x97\x02\n" +
+	"\x0ebinary_missing\x18\b \x01(\bR\rbinaryMissing\x12\x16\n" +
+	"\x06remedy\x18\t \x01(\tR\x06remedy2\xb5\x04\n" +
+	"\x10BitwardenService\x12i\n" +
+	"\x05State\x12*.icebath.plugins.bitwarden.v1.StateRequest\x1a+.icebath.plugins.bitwarden.v1.StateResponse\"\a\xa0\xbb\x18\x02\x90\x02\x01\x12r\n" +
+	"\bValidate\x12-.icebath.plugins.bitwarden.v1.ValidateRequest\x1a..icebath.plugins.bitwarden.v1.ValidateResponse\"\a\xa0\xbb\x18\x02\x90\x02\x01\x12r\n" +
+	"\bProjects\x12-.icebath.plugins.bitwarden.v1.ProjectsRequest\x1a..icebath.plugins.bitwarden.v1.ProjectsResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12c\n" +
+	"\x05Setup\x12*.icebath.plugins.bitwarden.v1.SetupRequest\x1a%.icebath.plugins.bitwarden.v1.Preview\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12i\n" +
+	"\x05Token\x12*.icebath.plugins.bitwarden.v1.TokenRequest\x1a+.icebath.plugins.bitwarden.v1.TokenResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02B\x97\x02\n" +
 	" com.icebath.plugins.bitwarden.v1B\x0eBitwardenProtoP\x01ZPgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/bitwarden/v1;bitwardenv1\xa2\x02\x03IPB\xaa\x02\x1cIcebath.Plugins.Bitwarden.V1\xca\x02\x1cIcebath\\Plugins\\Bitwarden\\V1\xe2\x02(Icebath\\Plugins\\Bitwarden\\V1\\GPBMetadata\xea\x02\x1fIcebath::Plugins::Bitwarden::V1b\x06proto3"
 
 var (
@@ -1065,47 +1150,47 @@ func file_icebath_plugins_bitwarden_v1_bitwarden_proto_rawDescGZIP() []byte {
 	return file_icebath_plugins_bitwarden_v1_bitwarden_proto_rawDescData
 }
 
-var file_icebath_plugins_bitwarden_v1_bitwarden_proto_msgTypes = make([]protoimpl.MessageInfo, 15)
+var file_icebath_plugins_bitwarden_v1_bitwarden_proto_msgTypes = make([]protoimpl.MessageInfo, 14)
 var file_icebath_plugins_bitwarden_v1_bitwarden_proto_goTypes = []any{
-	(*StateRequest)(nil),      // 0: icebath.plugins.bitwarden.v1.StateRequest
-	(*StateResponse)(nil),     // 1: icebath.plugins.bitwarden.v1.StateResponse
-	(*Failure)(nil),           // 2: icebath.plugins.bitwarden.v1.Failure
-	(*ValidateRequest)(nil),   // 3: icebath.plugins.bitwarden.v1.ValidateRequest
-	(*ValidateResponse)(nil),  // 4: icebath.plugins.bitwarden.v1.ValidateResponse
-	(*SaveTokenRequest)(nil),  // 5: icebath.plugins.bitwarden.v1.SaveTokenRequest
-	(*SaveTokenResponse)(nil), // 6: icebath.plugins.bitwarden.v1.SaveTokenResponse
-	(*ProjectsRequest)(nil),   // 7: icebath.plugins.bitwarden.v1.ProjectsRequest
-	(*Project)(nil),           // 8: icebath.plugins.bitwarden.v1.Project
-	(*ProjectsResponse)(nil),  // 9: icebath.plugins.bitwarden.v1.ProjectsResponse
-	(*SetupRequest)(nil),      // 10: icebath.plugins.bitwarden.v1.SetupRequest
-	(*Row)(nil),               // 11: icebath.plugins.bitwarden.v1.Row
-	(*Preview)(nil),           // 12: icebath.plugins.bitwarden.v1.Preview
-	(*TokenRequest)(nil),      // 13: icebath.plugins.bitwarden.v1.TokenRequest
-	(*TokenResponse)(nil),     // 14: icebath.plugins.bitwarden.v1.TokenResponse
+	(*StateRequest)(nil),     // 0: icebath.plugins.bitwarden.v1.StateRequest
+	(*Region)(nil),           // 1: icebath.plugins.bitwarden.v1.Region
+	(*StateResponse)(nil),    // 2: icebath.plugins.bitwarden.v1.StateResponse
+	(*Failure)(nil),          // 3: icebath.plugins.bitwarden.v1.Failure
+	(*ValidateRequest)(nil),  // 4: icebath.plugins.bitwarden.v1.ValidateRequest
+	(*ValidateResponse)(nil), // 5: icebath.plugins.bitwarden.v1.ValidateResponse
+	(*ProjectsRequest)(nil),  // 6: icebath.plugins.bitwarden.v1.ProjectsRequest
+	(*Project)(nil),          // 7: icebath.plugins.bitwarden.v1.Project
+	(*ProjectsResponse)(nil), // 8: icebath.plugins.bitwarden.v1.ProjectsResponse
+	(*SetupRequest)(nil),     // 9: icebath.plugins.bitwarden.v1.SetupRequest
+	(*Row)(nil),              // 10: icebath.plugins.bitwarden.v1.Row
+	(*Preview)(nil),          // 11: icebath.plugins.bitwarden.v1.Preview
+	(*TokenRequest)(nil),     // 12: icebath.plugins.bitwarden.v1.TokenRequest
+	(*TokenResponse)(nil),    // 13: icebath.plugins.bitwarden.v1.TokenResponse
+	(v1.Action)(0),           // 14: icebath.secrets.v1.Action
 }
 var file_icebath_plugins_bitwarden_v1_bitwarden_proto_depIdxs = []int32{
-	2,  // 0: icebath.plugins.bitwarden.v1.ValidateResponse.failure:type_name -> icebath.plugins.bitwarden.v1.Failure
-	8,  // 1: icebath.plugins.bitwarden.v1.ProjectsResponse.projects:type_name -> icebath.plugins.bitwarden.v1.Project
-	2,  // 2: icebath.plugins.bitwarden.v1.ProjectsResponse.failure:type_name -> icebath.plugins.bitwarden.v1.Failure
-	11, // 3: icebath.plugins.bitwarden.v1.Preview.rows:type_name -> icebath.plugins.bitwarden.v1.Row
-	2,  // 4: icebath.plugins.bitwarden.v1.TokenResponse.failure:type_name -> icebath.plugins.bitwarden.v1.Failure
-	0,  // 5: icebath.plugins.bitwarden.v1.BitwardenService.State:input_type -> icebath.plugins.bitwarden.v1.StateRequest
-	3,  // 6: icebath.plugins.bitwarden.v1.BitwardenService.Validate:input_type -> icebath.plugins.bitwarden.v1.ValidateRequest
-	5,  // 7: icebath.plugins.bitwarden.v1.BitwardenService.SaveToken:input_type -> icebath.plugins.bitwarden.v1.SaveTokenRequest
-	7,  // 8: icebath.plugins.bitwarden.v1.BitwardenService.Projects:input_type -> icebath.plugins.bitwarden.v1.ProjectsRequest
-	10, // 9: icebath.plugins.bitwarden.v1.BitwardenService.Setup:input_type -> icebath.plugins.bitwarden.v1.SetupRequest
-	13, // 10: icebath.plugins.bitwarden.v1.BitwardenService.Token:input_type -> icebath.plugins.bitwarden.v1.TokenRequest
-	1,  // 11: icebath.plugins.bitwarden.v1.BitwardenService.State:output_type -> icebath.plugins.bitwarden.v1.StateResponse
-	4,  // 12: icebath.plugins.bitwarden.v1.BitwardenService.Validate:output_type -> icebath.plugins.bitwarden.v1.ValidateResponse
-	6,  // 13: icebath.plugins.bitwarden.v1.BitwardenService.SaveToken:output_type -> icebath.plugins.bitwarden.v1.SaveTokenResponse
-	9,  // 14: icebath.plugins.bitwarden.v1.BitwardenService.Projects:output_type -> icebath.plugins.bitwarden.v1.ProjectsResponse
-	12, // 15: icebath.plugins.bitwarden.v1.BitwardenService.Setup:output_type -> icebath.plugins.bitwarden.v1.Preview
-	14, // 16: icebath.plugins.bitwarden.v1.BitwardenService.Token:output_type -> icebath.plugins.bitwarden.v1.TokenResponse
-	11, // [11:17] is the sub-list for method output_type
-	5,  // [5:11] is the sub-list for method input_type
-	5,  // [5:5] is the sub-list for extension type_name
-	5,  // [5:5] is the sub-list for extension extendee
-	0,  // [0:5] is the sub-list for field type_name
+	1,  // 0: icebath.plugins.bitwarden.v1.StateResponse.regions:type_name -> icebath.plugins.bitwarden.v1.Region
+	3,  // 1: icebath.plugins.bitwarden.v1.ValidateResponse.failure:type_name -> icebath.plugins.bitwarden.v1.Failure
+	7,  // 2: icebath.plugins.bitwarden.v1.ProjectsResponse.projects:type_name -> icebath.plugins.bitwarden.v1.Project
+	3,  // 3: icebath.plugins.bitwarden.v1.ProjectsResponse.failure:type_name -> icebath.plugins.bitwarden.v1.Failure
+	14, // 4: icebath.plugins.bitwarden.v1.Row.action:type_name -> icebath.secrets.v1.Action
+	10, // 5: icebath.plugins.bitwarden.v1.Preview.rows:type_name -> icebath.plugins.bitwarden.v1.Row
+	3,  // 6: icebath.plugins.bitwarden.v1.TokenResponse.failure:type_name -> icebath.plugins.bitwarden.v1.Failure
+	0,  // 7: icebath.plugins.bitwarden.v1.BitwardenService.State:input_type -> icebath.plugins.bitwarden.v1.StateRequest
+	4,  // 8: icebath.plugins.bitwarden.v1.BitwardenService.Validate:input_type -> icebath.plugins.bitwarden.v1.ValidateRequest
+	6,  // 9: icebath.plugins.bitwarden.v1.BitwardenService.Projects:input_type -> icebath.plugins.bitwarden.v1.ProjectsRequest
+	9,  // 10: icebath.plugins.bitwarden.v1.BitwardenService.Setup:input_type -> icebath.plugins.bitwarden.v1.SetupRequest
+	12, // 11: icebath.plugins.bitwarden.v1.BitwardenService.Token:input_type -> icebath.plugins.bitwarden.v1.TokenRequest
+	2,  // 12: icebath.plugins.bitwarden.v1.BitwardenService.State:output_type -> icebath.plugins.bitwarden.v1.StateResponse
+	5,  // 13: icebath.plugins.bitwarden.v1.BitwardenService.Validate:output_type -> icebath.plugins.bitwarden.v1.ValidateResponse
+	8,  // 14: icebath.plugins.bitwarden.v1.BitwardenService.Projects:output_type -> icebath.plugins.bitwarden.v1.ProjectsResponse
+	11, // 15: icebath.plugins.bitwarden.v1.BitwardenService.Setup:output_type -> icebath.plugins.bitwarden.v1.Preview
+	13, // 16: icebath.plugins.bitwarden.v1.BitwardenService.Token:output_type -> icebath.plugins.bitwarden.v1.TokenResponse
+	12, // [12:17] is the sub-list for method output_type
+	7,  // [7:12] is the sub-list for method input_type
+	7,  // [7:7] is the sub-list for extension type_name
+	7,  // [7:7] is the sub-list for extension extendee
+	0,  // [0:7] is the sub-list for field type_name
 }
 
 func init() { file_icebath_plugins_bitwarden_v1_bitwarden_proto_init() }
@@ -1119,7 +1204,7 @@ func file_icebath_plugins_bitwarden_v1_bitwarden_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_icebath_plugins_bitwarden_v1_bitwarden_proto_rawDesc), len(file_icebath_plugins_bitwarden_v1_bitwarden_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   15,
+			NumMessages:   14,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

@@ -184,7 +184,7 @@ func (r *run) advise(ctx context.Context, dir string) {
 	}
 	text := report.text()
 	if len(report.findings) == 0 {
-		r.line(Dim, text)
+		r.line(Detail, text)
 		return
 	}
 	tone := Warn
@@ -192,7 +192,7 @@ func (r *run) advise(ctx context.Context, dir string) {
 	if secrets {
 		tone = Bad
 	}
-	// Highlight the summary line while leaving individual finding lines plain.
+	// The summary line carries the report's tone, and the individual findings follow as one plain line.
 	r.line(Heading, "Advisory check")
 	found, findings, _ := strings.Cut(text, "\n")
 	r.line(tone, found)

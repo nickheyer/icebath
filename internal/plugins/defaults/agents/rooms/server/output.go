@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/rooms/room"
+	"github.com/nickheyer/icebath/v2/pkg/lang"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
@@ -19,6 +20,14 @@ func when(at time.Time) string {
 // clause normalizes text to a single line without a trailing period for inline sentences.
 func clause(text string) string {
 	return strings.TrimSuffix(strs.Line(text), ".")
+}
+
+// told returns the English sentences for a reason, led by a space to follow an earlier sentence, or "" without a reason.
+func told(reason string) string {
+	if words := reasoned(lang.English(), reason); words != "" {
+		return " " + words
+	}
+	return ""
 }
 
 // named returns the display label for a member: name, handle, or ID.
@@ -79,15 +88,21 @@ func glance(state State) string {
 	return strings.Join(parts, ", ")
 }
 
-// roster formats the /rooms list response.
-func roster(states []State, more, all bool) string {
+// roster formats one page of the /rooms list response. Pages count from 1.
+func roster(states []State, more, all bool, page int) string {
 	if len(states) == 0 {
-		if all {
+		switch {
+		case page > 1:
+			return fmt.Sprintf("No rooms on page %d. Run /rooms list to see the first page.", page)
+		case all:
 			return "No active or disbanded rooms found."
 		}
 		return "No rooms yet."
 	}
 	lines := []string{"Rooms (most recently updated first):"}
+	if page > 1 {
+		lines = []string{fmt.Sprintf("Rooms, page %d (most recently updated first):", page)}
+	}
 	for _, state := range states {
 		members := make([]string, len(state.Room.Members))
 		for i, member := range state.Room.Members {
@@ -100,7 +115,11 @@ func roster(states []State, more, all bool) string {
 		lines = append(lines, line)
 	}
 	if more {
-		lines = append(lines, "Not all rooms fit in one response. Open the Rooms screen in the terminal app to list all rooms.")
+		next := "/rooms list " + strconv.Itoa(page+1)
+		if all {
+			next = "/rooms list --all " + strconv.Itoa(page+1)
+		}
+		lines = append(lines, "More rooms follow. Run "+next+" to see the next page.")
 	}
 	return strings.Join(append(lines, "/rooms show <room> shows a room's status."), "\n")
 }
@@ -149,7 +168,8 @@ func described(state State) string {
 		}
 		lines = append(lines, fmt.Sprintf("Replica from %s, shared via profile %s. %s", copied.Label, copied.Profile, synced))
 		if state.Queued > 0 {
-			lines = append(lines, fmt.Sprintf("%s queued for %s; applied on the next sync.", strs.Count(state.Queued, "change"), copied.Label))
+			lines = append(lines, fmt.Sprintf("%s queued for %s, applied at the next sync.", strs.Count(state.Queued, "change"),
+				copied.Label))
 		}
 	}
 	for _, share := range state.Shares {
@@ -157,7 +177,7 @@ func described(state State) string {
 			"event"))
 		switch {
 		case share.Removing:
-			line = fmt.Sprintf("Unsharing from %s via profile %s; its replica will be removed on the next sync.", share.Peer, share.Profile)
+			line = fmt.Sprintf("Unsharing from %s via profile %s. The next sync removes the copy there.", share.Peer, share.Profile)
 		case share.Error != "":
 			line += " Last sync failed: " + clause(share.Error) + "."
 		}
@@ -167,7 +187,7 @@ func described(state State) string {
 		return strings.Join(append(lines, "Disbanded "+when(found.Disbanded)+"."), "\n")
 	}
 	if !state.Here && state.Replica == nil {
-		lines = append(lines, "Hosted by another icebath instance; replies run there.")
+		lines = append(lines, "Another icebath hosts this room, and replies run there.")
 	}
 	before := len(lines)
 	for _, task := range state.Tasks {
@@ -203,11 +223,11 @@ func progress(found room.Room, task room.Task) string {
 		return fmt.Sprintf("It is unknown whether %s replied. Run /rooms discard %s %s to discard the reply.", who, found.ID, handle)
 	case room.Deferred:
 		why := ""
-		if task.Result != nil && task.Result.Reason != "" {
-			why = " (" + clause(task.Result.Reason) + ")"
+		if task.Result != nil {
+			why = told(task.Result.Reason)
 		}
-		return fmt.Sprintf("%s reply deferred%s. Run /rooms retry %s %s to retry, or /rooms discard %s %s to discard.", who, why, found.ID,
-			handle, found.ID, handle)
+		return fmt.Sprintf("%s reply was deferred.%s Run /rooms retry %s %s to retry, or /rooms discard %s %s to discard.", who, why,
+			found.ID, handle, found.ID, handle)
 	}
 	return fmt.Sprintf("Reply from %s: %s.", who, task.Status)
 }
@@ -320,6 +340,14 @@ func (s cast) name(id string) string {
 	return id
 }
 
+// handle returns the handle /rooms commands take for a member ID, falling back to the raw ID.
+func (s cast) handle(id string) string {
+	if member, ok := s.seat(id); ok && member.Handle != "" {
+		return member.Handle
+	}
+	return id
+}
+
 // spoken formats message or reply text with indented continuation lines and attached files.
 func spoken(seated cast, text string, files []room.File, to []string) string {
 	said := strings.ReplaceAll(strings.TrimSpace(text), "\n", "\n    ")
@@ -368,9 +396,10 @@ func happened(event room.Event, seated cast) (string, bool) {
 	case room.Failure:
 		return fmt.Sprintf("%s failed to reply: %s.", seated.name(said.Member), clause(said.Error)), true
 	case room.Cancellation:
-		return seated.name(said.Member) + " was stopped.", true
+		return "The reply from " + seated.name(said.Member) + " stopped." + told(said.Reason), true
 	case room.Deferral:
-		return fmt.Sprintf("%s deferred reply (%s).", seated.name(said.Member), clause(said.Reason)), true
+		return "The reply from " + seated.name(said.Member) + " was deferred." + told(said.Reason) + " Run /rooms retry " + event.Room + " " +
+			seated.handle(said.Member) + " to retry it.", true
 	case room.Creation:
 		names := make([]string, len(said.Members))
 		for i, id := range said.Members {
@@ -391,7 +420,7 @@ func happened(event room.Event, seated cast) (string, bool) {
 		if said.Status != room.ActivityBounded {
 			return "", false
 		}
-		return "The discussion paused. Use Continue to resume it.", true
+		return "The discussion paused." + told(said.Reason) + " Run /rooms continue " + event.Room + " to resume it.", true
 	case room.Continuation:
 		return fmt.Sprintf("Continued discussion (%s of %d).", strs.Place(said.Grant), room.MaxContinues), true
 	case room.Outage:
@@ -410,7 +439,7 @@ func happened(event room.Event, seated cast) (string, bool) {
 	case room.Routed:
 		switch {
 		case said.Fallback:
-			return "Automatic routing failed; all members will reply.", true
+			return "Automatic routing failed, so all members will reply.", true
 		case said.Everyone:
 			return "Routed the message to all members.", true
 		}

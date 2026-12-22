@@ -77,7 +77,7 @@ func (l landers) plan(_ context.Context, cfg *config.Config, thing migrate.Thing
 	does := "Creates scheduled job " + v.Name + " (" + v.Schedule + ")"
 	if v.Paused {
 		does += ", paused until resumed"
-		fit.Note = "Stays paused so it does not run here while the other agent still runs it. Resume it on the Scheduled jobs page."
+		fit.Note = "Stays paused so it does not run here while the other agent still runs it. Resume it with /cron resume " + v.Name + "."
 	}
 	switch {
 	case held == nil:
@@ -114,7 +114,7 @@ func spec(v migrate.Job, name string) server.Spec {
 	}
 	// Apply paused state atomically during creation/update so the job cannot fire beforehand.
 	if v.Paused {
-		paused, why := true, "Imported from another agent; resume once that agent no longer runs it."
+		paused, why := true, "Imported from another agent. Resume it once that agent no longer runs it."
 		s.Paused, s.PausedReason = &paused, &why
 	}
 	return s
@@ -213,7 +213,7 @@ func (l landers) undo(ctx context.Context, cfg *config.Config, landed migrate.La
 		said := "Restored job " + job.Name + "."
 		// Keep previously completed one-time jobs paused so re-applying the schedule does not trigger an unwanted run.
 		if done, _ := before["completed"].(bool); done {
-			why := "Completed all runs before import replaced it; resume to run again."
+			why := "Completed all runs before the import replaced it. Resume it to run again."
 			paused = true
 			back.PausedReason = &why
 			said = "Restored job " + job.Name + " (paused because it had finished all runs)."

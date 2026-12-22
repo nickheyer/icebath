@@ -83,8 +83,8 @@ func (e *HeldGeneration) Error() string {
 		strings.Join(pids, ", "), e.Path)
 }
 
-// RefuseDeletedGeneration returns *HeldGeneration if DeletedSidecarHolders finds any holder for path, ignoring scan errors when empty.
-func RefuseDeletedGeneration(path string) error {
+// refuseDeletedGeneration returns *HeldGeneration if DeletedSidecarHolders finds any holder for path, ignoring scan errors when empty.
+func refuseDeletedGeneration(path string) error {
 	holders, _ := DeletedSidecarHolders(path)
 	if len(holders) == 0 {
 		return nil

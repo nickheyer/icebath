@@ -63,6 +63,7 @@ const (
 	Unreachable
 )
 
+// DownloadError is a failed download: what kind of failure it was, the address and the HTTP status.
 type DownloadError struct {
 	Kind    DownloadKind
 	Message string
@@ -124,7 +125,7 @@ type Coverage struct {
 	Ranges []Range
 }
 
-// Progress receives cumulative byte progress and per-URL range coverage; returning an error aborts the download.
+// Progress receives cumulative byte progress and per-URL range coverage. Returning an error aborts the download.
 type Progress func(done, total int64, coverage []Coverage) error
 
 // Source specifies a file to download, its destination path, expected SHA-256, and fallback mirrors.
@@ -159,7 +160,7 @@ func (s Source) limit() int64 {
 	return 0
 }
 
-// refused reports a plain-HTTP mirror that offered more than plainLimit; another source may still serve the file.
+// refused reports a plain-HTTP mirror that offered more than plainLimit. Another source may still serve the file.
 func refused(rawURL, why string) *DownloadError {
 	return &DownloadError{Kind: Unreachable, Message: fmt.Sprintf("Refused the plain-HTTP mirror %s: it %s.", rawURL, why), URL: rawURL, Fallback: true}
 }
@@ -471,7 +472,7 @@ func validRange(resp *http.Response, start, end, total int64, haveTotal bool) (i
 		}
 	}
 	if enc := resp.Header.Get("Content-Encoding"); enc != "" && !strings.EqualFold(enc, "identity") {
-		return 0, downloadError(RangeChanged, "Server compressed partial response; cannot assemble file.")
+		return 0, downloadError(RangeChanged, "The server compressed a partial response, so the file cannot be assembled.")
 	}
 	return length, nil
 }
@@ -772,7 +773,7 @@ func (d *Download) pass(ctx context.Context, s Source, info remote, part string,
 			if !slices.Equal(snapshot, saved) {
 				_, side := d.files(s.URL)
 				if err := writeSidecar(part, side, snapshot, info, s.SHA256); err != nil {
-					log.Warn().Msgf("could not save download progress for %s; continuing: %s", filepath.Base(s.Dest), err)
+					log.Warn().Msgf("Could not save download progress for %s, and the download goes on: %s", filepath.Base(s.Dest), err)
 				} else {
 					d.durable.Store(size(snapshot))
 					saved = snapshot
@@ -875,7 +876,7 @@ func (d *Download) single(ctx context.Context, s Source, info remote, tick func(
 		return 0, downloadError(RangeChanged, "Remote file changed during download.")
 	}
 	if enc := resp.Header.Get("Content-Encoding"); enc != "" && !strings.EqualFold(enc, "identity") {
-		return 0, downloadError(Failed, "Server sent a compressed response; cannot verify uncompressed file.")
+		return 0, downloadError(Failed, "The server sent a compressed response, so the file cannot be verified.")
 	}
 	declared, _ := strconv.ParseInt(strings.TrimSpace(resp.Header.Get("Content-Length")), 10, 64)
 	f, err := os.OpenFile(part, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o666)
@@ -983,7 +984,8 @@ func placeWhenReleased(tmp, dest string) error {
 			return err
 		}
 		if !time.Now().Before(deadline) {
-			return fmt.Errorf("download finished, but another process (such as antivirus) kept %s open during rename; try again: %w", filepath.Base(tmp), err)
+			return fmt.Errorf("The download finished, but another process (such as antivirus) kept %s open during rename. Try again: %w",
+				filepath.Base(tmp), err)
 		}
 		time.Sleep(delay)
 		delay = min(2*delay, 2*time.Second)

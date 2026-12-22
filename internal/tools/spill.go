@@ -407,6 +407,10 @@ type Sandbox interface {
 	// Store writes content to name inside the sandbox's private results folder, verifies the size that landed, and returns the
 	// path the sandbox reads it at.
 	Store(ctx context.Context, name, content string) (string, error)
+	// Fetch copies the regular file at path, which has to lie directly in the sandbox's private results folder where Store writes, to
+	// local on this computer, at most max bytes. A path anywhere else, one the sandbox resolves through a link and a withheld file
+	// are refused, and a file that is not there answers an error that matches fs.ErrNotExist.
+	Fetch(ctx context.Context, path, local string, max int) error
 }
 
 // Longest a spillover spends probing or writing inside a sandbox before falling back to inline truncation.

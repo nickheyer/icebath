@@ -193,12 +193,12 @@ func (i Install) Said() string {
 }
 
 // Suffix for Windows package manager instructions since Windows locks running executables.
-const closed = "after closing all icebath terminals and servers."
+const closed = "after stopping every icebath server and every program that runs one."
 
 // elevated returns an administrator prompt suffix for machine-wide installs.
 func (i Install) elevated() string {
 	if held, ok := i.Held(); ok && held.Machine {
-		return " from an administrator terminal"
+		return " in a shell run as administrator"
 	}
 	return ""
 }
@@ -282,39 +282,39 @@ func (i Install) Updating() string {
 	case Pinned:
 		return "This pinned build does not auto-update. Request a newer build from the developer."
 	case WinGet:
-		return "WinGet installed icebath; update it with winget upgrade --id " + WinGetID + " --exact" + i.elevated() + ", " + closed
+		return "WinGet installed icebath. Update it with winget upgrade --id " + WinGetID + " --exact" + i.elevated() + ", " + closed
 	case Scoop:
-		return "Scoop installed icebath; update it with scoop update icebath, " + closed
+		return "Scoop installed icebath. Update it with scoop update icebath, " + closed
 	case Homebrew:
-		return "Homebrew installed icebath; update it with brew upgrade --cask icebath."
+		return "Homebrew installed icebath. Update it with brew upgrade --cask icebath."
 	case Chocolatey:
-		return "Chocolatey installed icebath; update it with choco upgrade icebath" + i.elevated() + ", " + closed
+		return "Chocolatey installed icebath. Update it with choco upgrade icebath" + i.elevated() + ", " + closed
 	case Nix:
 		return nixUpdating()
 	case Deb:
 		if proc.Termux() {
-			return "icebath is managed by Termux; update it with pkg upgrade " + i.named("icebath") + "."
+			return "Termux manages icebath. Update it with pkg upgrade " + i.named("icebath") + "."
 		}
-		return "icebath is managed by apt; update it with sudo apt update && sudo apt install --only-upgrade " + i.named("icebath") + "."
+		return "apt manages icebath. Update it with sudo apt update && sudo apt install --only-upgrade " + i.named("icebath") + "."
 	case RPM:
-		return "icebath is managed by dnf; update it with sudo dnf upgrade " + i.named("icebath") + "."
+		return "dnf manages icebath. Update it with sudo dnf upgrade " + i.named("icebath") + "."
 	case Pacman:
 		if proc.Termux() {
-			return "icebath is managed by Termux; update it with pkg upgrade " + i.named("icebath") + "."
+			return "Termux manages icebath. Update it with pkg upgrade " + i.named("icebath") + "."
 		}
-		return "icebath is managed by an Arch package; update it with paru -Syu " + i.named("icebath-bin") + "."
+		return "An Arch package manages icebath. Update it with paru -Syu " + i.named("icebath-bin") + "."
 	case APK:
-		return "icebath is managed by apk; update it with apk upgrade " + i.named("icebath") + "."
+		return "apk manages icebath. Update it with apk upgrade " + i.named("icebath") + "."
 	case Pip:
 		if p, ok := pythonOf(i.Program); ok {
 			return p.updating()
 		}
-		return "icebath was installed with Python packaging; update it using the tool that installed it (for example pipx upgrade " + PyPIName + ")."
+		return "Python packaging installed icebath. Update it with the tool that installed it, such as pipx upgrade " + PyPIName + "."
 	case Image:
 		engine := imageEngine()
 		marker, _, _ := Marker()
-		return "icebath is running from container image " + i.image() + "; pull the new image with " + engine + " pull " + i.image() +
-			":" + marker.Tag() + " and recreate the container (for example " + engine + " compose up -d --force-recreate)."
+		return "icebath runs from the container image " + i.image() + ". Pull the new image with " + engine + " pull " + i.image() +
+			":" + marker.Tag() + " and recreate the container, such as with " + engine + " compose up -d --force-recreate."
 	}
 	return ""
 }

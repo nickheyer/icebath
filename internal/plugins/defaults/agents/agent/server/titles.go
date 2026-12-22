@@ -241,7 +241,7 @@ func (a *Agent) upgradeTitle(ctx context.Context, r *run, store sessions.Store, 
 		log.Warn().Str("session", r.sessionID()).Err(err).Msg("Title generation failed")
 		detail := strs.Line(maskedFailure(r.profileName(), err.Error()))
 		r.mu.Lock()
-		a.notify(r, "⚠ The helper model could not title this session: "+strings.TrimSuffix(cmp.Or(detail, "no reason given"), ".")+
+		a.warned(r, "The helper model could not title this session: "+strings.TrimSuffix(cmp.Or(detail, "no reason given"), ".")+
 			". Check its model with /settings session titles.")
 		r.mu.Unlock()
 	}

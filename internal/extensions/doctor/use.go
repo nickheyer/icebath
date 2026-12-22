@@ -61,7 +61,8 @@ func (u uses) pins(ctx context.Context, cfg *config.Config) ([]doctor.Finding, e
 		name, title := e.Name, e.Title()
 		if gone, ok := extensions.PulledFrom(removed, e); ok {
 			finding := doctor.Finding{Status: doctor.Fail, Text: "Catalog removed extension " + title, Detail: strs.Line(gone.Told(title)),
-				Fix: "Remove it in /extensions: extensions are removed from the catalog for security or reliability issues.", Key: "pulled:" + name}
+				Fix: "Remove it with /extensions remove " + name + ". The catalog removes an extension for security or reliability issues.",
+				Key: "pulled:" + name}
 			if e.On {
 				finding.Repair = off(cfg, host, name, title)
 			}
@@ -75,14 +76,15 @@ func (u uses) pins(ctx context.Context, cfg *config.Config) ([]doctor.Finding, e
 		if at < 0 {
 			if len(entries) > 0 {
 				out = append(out, doctor.Finding{Status: doctor.Warn, Text: "Catalog no longer lists " + title + "; it will not receive updates",
-					Fix: "Remove it, or reinstall from its repository in /extensions.", Key: "unlisted:" + name})
+					Fix: "Remove it with /extensions remove " + name + ", or install it from its repository with /extensions install " +
+						"<owner/repo>.", Key: "unlisted:" + name})
 			}
 			continue
 		}
 		entry := entries[at]
 		if problem := entry.Problem(); problem != "" {
 			out = append(out, doctor.Finding{Status: doctor.Warn, Text: "Catalog marks " + title + " incompatible with this system", Detail: problem,
-				Fix: "Disable or remove it in /extensions.", Key: "problem:" + name})
+				Fix: "Disable it with /extensions off " + name + ", or remove it with /extensions remove " + name + ".", Key: "problem:" + name})
 		}
 		switch {
 		case e.Record.Tier != "" && entry.Tier != e.Record.Tier:
@@ -91,11 +93,11 @@ func (u uses) pins(ctx context.Context, cfg *config.Config) ([]doctor.Finding, e
 				text += "; features restricted to official or verified extensions will stop working on update"
 			}
 			out = append(out, doctor.Finding{Status: doctor.Warn, Text: text, Key: "tier:" + name,
-				Fix: "Update in /extensions to match the current catalog entry, or remove it."})
+				Fix: "Update it to the current catalog entry with /extensions update " + name + ", or remove it."})
 		case e.Record.Tier == "" && e.Record.Commit != entry.Commit:
 			out = append(out, doctor.Finding{Status: doctor.Note, Text: title + " is installed at an unreviewed commit",
 				Detail: e.Record.Commit + ", reviewed " + entry.Commit, Key: "commit:" + name,
-				Fix: "Update in /extensions to the catalog-reviewed commit."})
+				Fix: "Update it to the commit the catalog reviewed with /extensions update " + name + "."})
 		}
 	}
 	return out, nil
@@ -119,7 +121,7 @@ func (u uses) updates(ctx context.Context, cfg *config.Config) ([]doctor.Finding
 		review, err := host.Update(ctx, cfg, name)
 		if err != nil {
 			out = append(out, doctor.Finding{Status: doctor.Warn, Text: "Failed to fetch update for " + title, Detail: doctor.Said(err),
-				Key: "fetch:" + name, Fix: "Update in /extensions to inspect the error, or remove it."})
+				Key: "fetch:" + name, Fix: "Run /extensions update " + name + " to see the error, or remove the extension."})
 			continue
 		}
 		asks, added := host.Asks(review), news(host, e, review)
@@ -129,11 +131,12 @@ func (u uses) updates(ctx context.Context, cfg *config.Config) ([]doctor.Finding
 			detail := strings.Join(append(added, asks...), " ")
 			out = append(out, doctor.Finding{Status: doctor.Warn, Text: "Update for " + title + " requires additional permissions",
 				Detail: strs.Line(span + ": " + detail), Key: "widens:" + name,
-				Fix: "Review permission changes in /extensions before updating, or keep the current version."})
+				Fix: "Review the new permissions with /extensions update " + name + " before you update, or keep the current version."})
 			continue
 		}
 		out = append(out, doctor.Finding{Status: doctor.Note, Text: "Update for " + title + " is available without new permissions", Detail: span,
-			Key: "quiet:" + name, Fix: "Update in /extensions or select Repair.", Repair: update(cfg, host, name, title)})
+			Key: "quiet:" + name, Fix: "Update it with /extensions update " + name + ", or let the doctor repair it.",
+			Repair: update(cfg, host, name, title)})
 	}
 	return out, nil
 }
@@ -151,7 +154,7 @@ func update(cfg *config.Config, host *extensions.Extensions, name, title string)
 		}
 		if !again.Quiet() || len(host.Asks(again)) > 0 {
 			host.Cancel(cfg, again.Token)
-			return "", errors.New("This update now requires new permissions. Update in /extensions to review them.")
+			return "", errors.New("This update now requires new permissions. Review them with /extensions update " + name + ".")
 		}
 		if _, err := host.Install(ctx, cfg, again.Token, nil, false); err != nil {
 			return "", err
@@ -234,7 +237,8 @@ func (u uses) unused(_ context.Context, cfg *config.Config) ([]doctor.Finding, e
 		}
 		out = append(out, doctor.Finding{Status: doctor.Note, Text: e.Title() + " has not used all granted permissions since startup",
 			Detail: strs.Line(strs.Span(time.Since(since).Round(time.Minute)) + " without " + strs.And(idle)), Key: "idle:" + e.Name,
-			Fix: "Ask the author to remove unused grants from its manifest, or remove it in /extensions. Unused grants increase exposure."})
+			Fix: "Ask the author to remove unused grants from its manifest, or remove it with /extensions remove " + e.Name +
+				". Unused grants increase exposure."})
 	}
 	return out, nil
 }
@@ -280,7 +284,7 @@ func (u uses) answers(_ context.Context, cfg *config.Config) ([]doctor.Finding, 
 			title := e.Title()
 			finding := doctor.Finding{Status: status, Text: title + " " + noun + " calls timed out in the last hour",
 				Detail: strs.Count(silent[name], "call"), Key: "slow:" + e.Name + ":" + name,
-				Fix: "Check its log in /extensions. A restart often resolves timeouts, and Doctor can restart it."}
+				Fix: e.Remedy(cfg) + " A restart often resolves timeouts."}
 			if e.Place == "" {
 				finding.Repair = restart(cfg, host, e.Name, title)
 			}
@@ -330,7 +334,7 @@ func (u uses) settings(_ context.Context, cfg *config.Config) ([]doctor.Finding,
 				if _, err := setting.Check(value); err != nil {
 					out = append(out, doctor.Finding{Status: doctor.Warn, Text: "Setting " + setting.Title + " in " + e.Title() + " has an invalid " +
 						"value; using default", Detail: doctor.Said(err), Key: "value:" + full,
-						Fix: "Update it in /extensions, or let Doctor reset it to default.",
+						Fix: "Change it with /settings " + full + ", or let the doctor reset it to default.",
 						Repair: func(context.Context) (string, error) {
 							return "Reset setting " + setting.Title + " in " + e.Title() + " to default", cfg.Set(full, nil)
 						}})
@@ -384,7 +388,8 @@ func (u uses) declared(_ context.Context, cfg *config.Config) ([]doctor.Finding,
 		checked++
 		for _, said := range host.Declared(e) {
 			out = append(out, doctor.Finding{Status: doctor.Warn, Text: e.Title() + " registrations do not match its manifest", Detail: strs.Line(said),
-				Key: "declared:" + e.Name + ":" + said, Fix: "Report this to the author, or validate the folder in /extensions if you maintain it."})
+				Key: "declared:" + e.Name + ":" + said, Fix: "Report this to the author, or check the folder with /extensions validate <folder> " +
+					"if you maintain it."})
 		}
 	}
 	if checked > 0 && len(out) == 0 {

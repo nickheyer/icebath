@@ -9,6 +9,7 @@ import (
 	diagnosticsconfig "github.com/nickheyer/icebath/v2/internal/diagnostics/config"
 	"github.com/nickheyer/icebath/v2/internal/install"
 	"github.com/nickheyer/icebath/v2/internal/launch"
+	launchconfig "github.com/nickheyer/icebath/v2/internal/launch/config"
 	"github.com/nickheyer/icebath/v2/internal/profile"
 	"github.com/nickheyer/icebath/v2/internal/update"
 )
@@ -29,7 +30,14 @@ func TestServingProgramWiresExitStatusToDiagnostics(t *testing.T) {
 	defer end()
 	dir := filepath.Join(root, "icebath")
 	cfg := config.New(dir)
-	p := ComposeHeadless(ctx, end, cfg)
+	p := Compose(ctx, end, cfg)
+	// Start stops the program as it returns, so the program is stopped here only when the test ended before Start ran.
+	started := false
+	t.Cleanup(func() {
+		if !started {
+			within(t, "Stop()", func() { _ = p.Stop() })
+		}
+	})
 	if err := cfg.Load(); err != nil {
 		t.Fatal(err)
 	}
@@ -39,14 +47,22 @@ func TestServingProgramWiresExitStatusToDiagnostics(t *testing.T) {
 	if err := cfg.Set(diagnosticsconfig.ShutdownGrace, "0s"); err != nil {
 		t.Fatal(err)
 	}
+	// The standalone start arms the exit watchdog for its cleanup, which ends the process when the cleanup runs long: here the process is
+	// the test binary, so a slow cleanup on a busy computer must not end it.
+	if err := cfg.Set(launchconfig.ExitWatchdog, "0s"); err != nil {
+		t.Fatal(err)
+	}
 
-	// Start with Serving=true and an unknown profile so Start wires diagnostics.Exits and exits cleanly without binding a server.
-	_ = p.Start(RunOptions{
-		Serving:  true,
-		Dir:      dir,
-		Picked:   "missing-test-profile",
-		PickedBy: "--profile",
-	}, nil)
+	// Start on an unknown profile so Start wires diagnostics.Exits and exits cleanly without binding a server. The standalone start says
+	// why it did not start on standard error, as it does in the icebath program.
+	started = true
+	within(t, "Start()", func() {
+		_ = p.Start(Options{
+			Dir:      dir,
+			Picked:   "missing-test-profile",
+			PickedBy: config.ProfileVariable,
+		})
+	})
 
 	if got := p.di.ExitStatus(); got != 1 {
 		t.Fatalf("ExitStatus with zero exitCode = %d, want 1", got)
@@ -77,8 +93,8 @@ func TestSettleStopSkipsUpdateRestartMarkWhenStopOrdered(t *testing.T) {
 	defer end()
 	dir := filepath.Join(root, "icebath")
 	cfg := config.New(dir)
-	p := ComposeHeadless(ctx, end, cfg)
-	t.Cleanup(func() { _ = p.Stop() })
+	p := Compose(ctx, end, cfg)
+	t.Cleanup(func() { within(t, "Stop()", func() { _ = p.Stop() }) })
 
 	serverHere, err := install.Present(install.Announce{
 		Key:        "test-server",
@@ -95,7 +111,7 @@ func TestSettleStopSkipsUpdateRestartMarkWhenStopOrdered(t *testing.T) {
 
 	updaterHere, err := install.Present(install.Announce{
 		Key:      "test-updater",
-		Purpose:  install.Window,
+		Purpose:  install.Embedded,
 		Settings: dir,
 		Profile:  profile.Default,
 	}, nil, nil)

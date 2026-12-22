@@ -3,7 +3,7 @@ package mcp
 import (
 	"github.com/nickheyer/icebath/v2/internal/plugins"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/mcp/acp"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/mcp/cli"
+	mcpapi "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/mcp/api"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/mcp/config"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/mcp/doctor"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/mcp/extensions"
@@ -28,9 +28,11 @@ func Register(registries *plugins.Registries) {
 	manager := tools.Register(registries.Tools, registries.Profile, registries.Config, registries.MCP, helpers, registries.Terminal.Host().Supervisor)
 	registerRunner(registries.Runner, manager)
 	registerHooks(registries.Hooks)
-	server.Register(registries.Server, registries.Config, manager, registries.Sessions, registries.Tools, registries.Approvals.Host(),
-		registries.Hooks.Host(), registries.Gateway)
-	slash.Register(registries.Slash, registries.Config, manager, registries.Sessions, status.Register(registries.Status, manager))
+	verbs := server.Register(registries.Server, registries.Config, manager, registries.Sessions, registries.Tools, registries.Approvals.Host(),
+		registries.Hooks.Host(), registries.Gateway, registries.MCP.Host())
+	mcpapi.Register(registries.API)
+	slash.Register(registries.Slash, registries.Config, manager, registries.Sessions, verbs)
+	status.Register(registries.Status, manager)
 	acp.Register(registries.ACP, manager)
 	mcpprompt.Register(registries.Prompt, manager)
 	extensions.Register(registries.Extensions, manager, registries.Tools)
@@ -38,6 +40,5 @@ func Register(registries *plugins.Registries) {
 	security.Register(registries.Security, manager)
 	monitoring.Register(registries.Monitoring, registries.Config, manager)
 	migrate.Register(registries.Migrate, manager)
-	cli.Register(registries.CLI)
 	registerBackup(registries.Backup)
 }

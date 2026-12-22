@@ -58,7 +58,7 @@ func (c checks) speeds(ctx context.Context, cfg *config.Config) ([]doctor.Findin
 		if model, where, untiered := c.providers.Untiered(ctx, cfg, c.catalog.Host(), name, model, speed); untiered {
 			out = append(out, doctor.Finding{Status: doctor.Note, Text: job.Title() + " requests " + speed + " speed, which " + model +
 				" does not support on " + where, Detail: "Runs default to normal speed", Key: "untiered:" + job.ID,
-				Fix: "Choose another speed for the job on the Jobs screen, or set Speed to Normal in Jobs settings."})
+				Fix: "Run /cron edit " + job.ID + " speed=normal, or set Speed to Normal under Jobs in /settings."})
 		}
 	}
 	if len(out) == 0 {
@@ -80,7 +80,8 @@ func (c checks) pins(ctx context.Context, cfg *config.Config) ([]doctor.Finding,
 		if job.Runnable() && !c.scheduler.PinnedHere(cfg, job) {
 			out = append(out, doctor.Finding{Status: doctor.Warn, Text: "Job " + title + " is pinned to removed provider " + job.Provider,
 				Detail: "Runs fail because pinned jobs never fall back to other models.", Key: "pinned:" + id,
-				Fix: "Pin it to another model on the Jobs screen, or unpin it to follow the main model.",
+				Fix: "Run /cron edit " + id + " pinned=false to follow the main model, or pin it to another model with /cron edit " + id +
+					" model=... provider=....",
 				Repair: func(ctx context.Context) (string, error) {
 					unpinned := false
 					if _, err := c.scheduler.Edit(ctx, cfg, id, server.Spec{Pinned: &unpinned}); err != nil {
@@ -94,7 +95,7 @@ func (c checks) pins(ctx context.Context, cfg *config.Config) ([]doctor.Finding,
 		}
 		if job.State == server.Paused && !job.ResumeAt.IsZero() {
 			out = append(out, doctor.Finding{Status: doctor.Note, Text: "Job " + title + " is paused until " +
-				job.ResumeAt.Local().Format(time.DateTime), Detail: "It resumes automatically then; missed runs follow its catch-up setting.",
+				job.ResumeAt.Local().Format(time.DateTime), Detail: "It resumes automatically then, and missed runs follow its catch-up setting.",
 				Key: "until:" + id})
 		}
 	}
@@ -102,7 +103,7 @@ func (c checks) pins(ctx context.Context, cfg *config.Config) ([]doctor.Finding,
 		out = append(out, doctor.Finding{Status: doctor.Note, Text: strs.Agreeing(len(waiting), "job", "is", "are") +
 			" awaiting approval before running",
 			Detail: strs.And(waiting) + ". Created paused pending review.", Key: "waiting",
-			Fix: "Review each on the Jobs screen and resume it when ready, or remove it."})
+			Fix: "Review each with /cron list and resume it with /cron resume <job> when ready, or remove it."})
 	}
 	return out, nil
 }
@@ -129,7 +130,7 @@ func (c checks) holds(_ context.Context, cfg *config.Config) ([]doctor.Finding, 
 				if _, err := c.scheduler.Lift(ctx, cfg, name); err != nil {
 					return "", err
 				}
-				return "Lifted delay on " + name + "; queued jobs will resume on the next check.", nil
+				return "Lifted the delay on " + name + ". Queued jobs resume at the next check.", nil
 			}})
 	}
 	for _, job := range jobs {
@@ -156,12 +157,14 @@ func (c checks) incidents(_ context.Context, cfg *config.Config) ([]doctor.Findi
 		id := i.ID
 		out = append(out, doctor.Finding{Status: doctor.Warn, Text: "Job " + cmp.Or(names[i.Job], i.Job) + " is failing repeatedly",
 			Detail: strs.Count(i.Failures, "failure") + " since " + i.First.Local().Format(time.DateTime) + ": " + strs.Line(i.Error), Key: "open:" + id,
-			Fix: "Fix its prompt or settings on the Jobs screen, or pause it with /cron pause. Use /cron ack " + id + " to silence alerts.",
+			Fix: "Fix its prompt or settings with /cron edit " + i.Job + ", or pause it with /cron pause " + i.Job + ". Use /cron ack " + id +
+				" to silence alerts.",
 			Repair: func(ctx context.Context) (string, error) {
-				if _, err := c.scheduler.Ack(ctx, cfg, id); err != nil {
+				i, err := c.scheduler.Ack(ctx, cfg, id)
+				if err != nil {
 					return "", err
 				}
-				return "Acknowledged incident " + id + "; failure alerts silenced.", nil
+				return server.AckSaid(i), nil
 			}})
 	}
 	return out, nil
@@ -179,7 +182,7 @@ func (c checks) clock(_ context.Context, cfg *config.Config) ([]doctor.Finding, 
 			}}}, nil
 	}
 	var out []doctor.Finding
-	// Report the most recent scheduler poll failure; the next tick retries automatically.
+	// Report the most recent scheduler poll failure. The next tick retries on its own.
 	if p := c.scheduler.Pulse(); p.Fault != "" {
 		out = append(out, doctor.Finding{Status: doctor.Warn, Text: "Scheduled job poll failed at " + p.FaultAt.Local().Format(time.DateTime),
 			Detail: strs.Full(p.Fault), Key: "fault",
@@ -194,8 +197,8 @@ func (c checks) clock(_ context.Context, cfg *config.Config) ([]doctor.Finding, 
 	}
 	if missed := c.scheduler.Pulse().Unfired[cfg.Profile()]; missed > 0 {
 		out = append(out, doctor.Finding{Status: doctor.Warn, Text: "Scheduler " + clock.Name + " missed " + strs.Count(missed, "run") +
-			" past the grace window; icebath fired them late", Key: "unfired",
-			Fix: "Verify that " + clock.Name + " is running and synced, or switch Scheduler to Built in under Jobs."})
+			" past the grace window, so icebath fired them late", Key: "unfired",
+			Fix: "Verify that " + clock.Name + " is running and synced, or set Scheduler to Built in under Jobs in /settings."})
 	}
 	if driving := c.scheduler.Driving(cfg.Profile()); driving.Clock == clock.Name && driving.Failure == "" {
 		out = append(out, doctor.Finding{Status: doctor.Good, Text: "Scheduler " + clock.Name + " is active",

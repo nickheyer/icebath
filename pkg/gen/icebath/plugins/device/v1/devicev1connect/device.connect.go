@@ -41,7 +41,7 @@ var (
 // DeviceServiceClient is a client for the icebath.plugins.device.v1.DeviceService service.
 type DeviceServiceClient interface {
 	// Carries requests to the calling window's declared device and the answers back. The first message must be open, which the server
-	// answers with ready; the server then sends asks, which the client answers by ID in any order. A second Serve from the same window
+	// answers with ready. The server then sends asks, which the client answers by ID in any order. A second Serve from the same window
 	// replaces the first, and closing the stream fails every ask still waiting.
 	Serve(context.Context) (DeviceServiceServeClientStream, error)
 }
@@ -91,7 +91,7 @@ func (s DeviceServiceServeClientStream) Close() error {
 // DeviceServiceHandler is an implementation of the icebath.plugins.device.v1.DeviceService service.
 type DeviceServiceHandler interface {
 	// Carries requests to the calling window's declared device and the answers back. The first message must be open, which the server
-	// answers with ready; the server then sends asks, which the client answers by ID in any order. A second Serve from the same window
+	// answers with ready. The server then sends asks, which the client answers by ID in any order. A second Serve from the same window
 	// replaces the first, and closing the stream fails every ask still waiting.
 	Serve(context.Context, DeviceServiceServeServerStream) error
 }

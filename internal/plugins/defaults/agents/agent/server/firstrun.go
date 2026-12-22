@@ -69,7 +69,7 @@ const contactFirst = "If this message is itself a real request or task, DO THE T
 	"in the closing sentences of that same reply, do what this note asks. Never let this note replace or skip work the user actually asked " +
 	"for. "
 
-// contactIntro is injected on the install's first user message when profile onboarding is disabled or already shown.
+// contactIntro is injected on the install's first user message when profile onboarding is off or the agent already offered it.
 const contactIntro = "[System note: This is the user's very first message ever. " + contactFirst + "This note asks: briefly " +
 	"introduce yourself and mention that /help shows available commands, in one or two sentences.]"
 
@@ -102,11 +102,11 @@ func (a *Agent) firstContact(ctx context.Context, store sessions.Store, r *run, 
 		return ""
 	}
 	seen := profile.GetStringSlice(setupconfig.Seen)
-	if profile.GetString(setupconfig.ProfileOffer) == setupconfig.ProfileOff || slices.Contains(seen, setupconfig.TipProfile) {
+	if profile.GetString(setupconfig.ProfileOffer) == setupconfig.ProfileOff || slices.Contains(seen, setupconfig.OfferProfile) {
 		return contactIntro
 	}
-	// Set the seen flag before returning contactOffer so concurrent first messages do not repeat the offer.
-	if err := profile.Change(setupconfig.Seen, append(slices.Clone(seen), setupconfig.TipProfile)); err != nil {
+	// Record the offer in setup.seen before returning contactOffer so concurrent first messages do not repeat it.
+	if err := profile.Change(setupconfig.Seen, append(slices.Clone(seen), setupconfig.OfferProfile)); err != nil {
 		log.Warn().Err(err).Msg("Could not persist profile offer state, skipping onboarding offer")
 		return contactIntro
 	}

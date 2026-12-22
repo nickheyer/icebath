@@ -18,15 +18,16 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// usage lists the /curator subcommands.
-const usage = "[status|run|preview|stop|pause|resume|runs|undo <run>|changes [skill]|revert <change>|" +
-	"<pin|unpin|lock|unlock|adopt|archive|restore> <skill>|prune <days>|purge <days>|snapshots|backup [reason]|rollback [snapshot] [folder]]"
+// usage lists the /curator verbs.
+const usage = "[status|skills|run|preview|stop|pause|resume|runs|undo <run>|changes [skill]|revert <change>|" +
+	"<pin|unpin|lock|unlock|adopt|archive|restore> <skill>|prune <days>|purge <days>|snapshots|compare <snapshot>|drop <snapshot>|" +
+	"backup [reason]|rollback [snapshot] [folder]]"
 
 // guide is the /curator help text.
-const guide = "/curator maintains agent-written skills: it marks idle skills as stale, archives unused skills and optionally merges overlapping skills. With no arguments, it shows status.\n" +
-	"Use run to start cleanup or preview to see planned changes. stop, pause and resume control the curator. runs shows run history, undo <run> reverses a run, changes [skill] shows edits, and revert <change> reverses one edit.\n" +
+const guide = "/curator maintains agent-written skills: it marks idle skills as stale, archives unused skills and optionally merges overlapping skills. With no verb, it shows status.\n" +
+	"skills lists the profile's skills with their state, use and what the curator may do with them. Use run to start cleanup or preview to see planned changes. stop, pause and resume control the curator. runs shows run history, undo <run> reverses a run, changes [skill] shows edits, and revert <change> reverses one edit.\n" +
 	"pin, unpin, lock, unlock, adopt, archive and restore each act on one skill. prune <days> archives skills unused for that many days. purge <days> deletes skills archived that long ago.\n" +
-	"snapshots lists backups taken before runs. backup [reason] creates a backup. rollback [snapshot] [folder] restores all skills or a selected skill folder, using the latest snapshot by default."
+	"snapshots lists backups taken before runs. compare <snapshot> shows what changed since a snapshot, and drop <snapshot> deletes a snapshot. backup [reason] creates a backup. rollback [snapshot] [folder] restores all skills or a selected skill folder, using the latest snapshot by default."
 
 // shown limits the number of runs and changes displayed per list.
 const shown = 10
@@ -71,6 +72,26 @@ func (c commands) answer(ctx context.Context, call *slash.Call) (string, error) 
 	switch verb {
 	case "", "status":
 		return c.status(cfg)
+	case "skills":
+		if len(given.Words) > 0 {
+			return "", given.Wrong("/curator skills takes nothing after it.")
+		}
+		return c.tended(ctx, cfg)
+	case "compare":
+		id, err := given.One("Specify the snapshot ID from /curator snapshots.")
+		if err != nil {
+			return "", err
+		}
+		return c.compare(cfg, id)
+	case "drop":
+		id, err := given.One("Specify the snapshot ID from /curator snapshots.")
+		if err != nil {
+			return "", err
+		}
+		if err := locks(ctx, verb); err != nil {
+			return "", err
+		}
+		return c.curator.Drop(cfg, id)
 	case "run":
 		if err := locks(ctx, verb); err != nil {
 			return "", err
@@ -151,7 +172,70 @@ func (c commands) answer(ctx context.Context, call *slash.Call) (string, error) 
 		}
 		return c.rollback(ctx, cfg, given)
 	}
-	return "", slash.Wrong("curator", usage, fmt.Sprintf("/curator has no subcommand %s. ", strs.Typed(verb))+guide)
+	return "", slash.Wrong("curator", usage, fmt.Sprintf("/curator has no verb %s. ", strs.Typed(verb))+guide)
+}
+
+// tended lists the profile's skills with their state, use and what the curator may do with each, archived skills last.
+func (c commands) tended(ctx context.Context, cfg *config.Config) (string, error) {
+	found, err := c.curator.Skills(ctx, cfg)
+	if err != nil {
+		return "", err
+	}
+	if len(found) == 0 {
+		return "This profile has no skills yet.", nil
+	}
+	lines := []string{"**Skills, with what the curator may do with them:**"}
+	for _, skill := range found {
+		var marks []string
+		for _, mark := range []struct {
+			on   bool
+			word string
+		}{{skill.Tended, "managed by the curator"}, {skill.Pinned, "pinned"}, {skill.Locked, "locked"},
+			{skill.Needed, "loaded by name by a job, bundle or setting"}} {
+			if mark.on {
+				marks = append(marks, mark.word)
+			}
+		}
+		line := fmt.Sprintf("- `%s` %s, from %s, used %s", skill.Name, cmp.Or(skill.State, skills.StateActive), cmp.Or(skill.Provenance,
+			"an unknown source"), strs.Count(int(skill.Uses), "time"))
+		if !skill.LastActive.IsZero() {
+			line += ", last " + strs.Relative(skill.LastActive)
+		}
+		if len(marks) > 0 {
+			line += ". " + strs.Capital(strs.And(marks))
+		}
+		lines = append(lines, line+".")
+	}
+	return strings.Join(append(lines, "", "/curator pin, lock, adopt or archive <skill> changes what the curator does with a skill."),
+		"\n"), nil
+}
+
+// compare words what changed since a snapshot, against the next newer snapshot or the current skills.
+func (c commands) compare(cfg *config.Config, id string) (string, error) {
+	diff, err := c.curator.Compare(cfg, id)
+	if err != nil {
+		return "", err
+	}
+	against := "the current skills"
+	if other := diff.GetAgainst(); other != "" {
+		against = "snapshot " + other
+	}
+	if len(diff.GetChanges()) == 0 {
+		return "Nothing changed between snapshot " + id + " and " + against + ".", nil
+	}
+	lines := []string{fmt.Sprintf("**%s changed between snapshot %s and %s**", strs.Count(len(diff.GetChanges()), "file"), id, against)}
+	if folders := diff.GetSkills(); len(folders) > 0 {
+		lines = append(lines, "Skills: "+strings.Join(folders, ", ")+".")
+	}
+	for _, change := range diff.GetChanges() {
+		line := fmt.Sprintf("- `%s` %s", change.GetPath(), change.GetKind())
+		if text := strings.TrimRight(change.GetDiff(), "\n"); text != "" {
+			line += "\n```diff\n" + text + "\n```"
+		}
+		lines = append(lines, line)
+	}
+	return strings.Join(append(lines, "", "/curator rollback "+id+" [folder] restores the skills, or one skill folder, to this snapshot."),
+		"\n"), nil
 }
 
 // status returns the current curator status, last run time, and latest summary.
@@ -294,7 +378,7 @@ func (c commands) act(ctx context.Context, cfg *config.Config, verb, name string
 	return c.curator.Restore(ctx, cfg, name)
 }
 
-// locks holds a client running a /curator subcommand that changes a skill lock or can change a locked skill to CanLock (server.Demand),
+// locks holds a client running a /curator verb that changes a skill lock or can change a locked skill to CanLock (server.Demand),
 // as CuratorService holds the procedure doing the same, so a client nothing proves is the user waits for /confirm here too. Chat senders,
 // clients connected with the server's password and the windows and terminals icebath proves are the user's pass.
 func locks(ctx context.Context, verb string) error {

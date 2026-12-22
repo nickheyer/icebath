@@ -1,6 +1,9 @@
 package config
 
-import "github.com/nickheyer/icebath/v2/internal/config"
+import (
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/secrets/v1/secretsv1connect"
+)
 
 // Register adds secret store settings to cfg.
 func Register(cfg *config.Config) {
@@ -16,7 +19,7 @@ func Register(cfg *config.Config) {
 				Ordered: true, Custom: true,
 				Domain: &config.Domain{
 					Domain:  "secrets",
-					Service: "icebath.secrets.v1.SecretService",
+					Service: secretsv1connect.SecretServiceName,
 					RPCs:    []string{"Sources", "Reorder"},
 					Label:   "Secret stores",
 				}},

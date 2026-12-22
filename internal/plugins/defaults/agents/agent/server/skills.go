@@ -8,8 +8,8 @@ import (
 	"connectrpc.com/connect/v2"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
-	agentlaunch "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/launch"
 	"github.com/nickheyer/icebath/v2/internal/skills"
+	agentv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/agent/v1"
 )
 
 // runner adapts Agent for the skills.Registry interface.
@@ -73,7 +73,7 @@ func (a *Agent) submit(ctx context.Context, id string, message queued) error {
 	if r.busy {
 		r.yield.Store(true)
 		if !message.auto {
-			a.notify(r, agentlaunch.Queued)
+			a.noteTaken(r, agentv1.NoticeKind_NOTICE_KIND_QUEUED, "")
 		}
 		return nil
 	}

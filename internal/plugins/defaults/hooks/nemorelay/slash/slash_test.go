@@ -32,12 +32,11 @@ func TestWhatLetsAPluginRunIsKeptToTheUser(t *testing.T) {
 	guarded := tools.WithGuard(context.Background(), unproven)
 	profile := cfg.In("default")
 	for _, line := range []string{"on", "run redactor", "reinstall"} {
-		if said, err := c.run(guarded, &slash.Call{Argument: line, Platform: "tui", Config: profile}); err == nil ||
-			!strings.Contains(err.Error(), unproven) {
+		if said, err := c.run(guarded, &slash.Call{Argument: line, Config: profile}); err == nil || !strings.Contains(err.Error(), unproven) {
 			t.Errorf("/nemorelay %s from a guarded sender = %q, %v, want it refused", line, said, err)
 		}
 	}
-	if said, err := c.run(guarded, &slash.Call{Argument: "keep redactor", Platform: "tui", Config: profile}); err != nil {
+	if said, err := c.run(guarded, &slash.Call{Argument: "keep redactor", Config: profile}); err != nil {
 		t.Errorf("/nemorelay keep from a guarded sender = %q, %v, want it allowed", said, err)
 	}
 	if kept := profile.GetStringSlice(nemorelayconfig.Off); !slices.Equal(kept, []string{"redactor"}) {

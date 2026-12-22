@@ -43,7 +43,7 @@ func (catalog) List(ctx context.Context, env *models.Env) ([]provider.Facts, boo
 	if strings.TrimSpace(route.APIKey) == "" {
 		return nil, false
 	}
-	headers := map[string]string{"anthropic-version": "2023-06-01", "Accept": "application/json", "User-Agent": provider.UserAgent("icebath-cli")}
+	headers := map[string]string{"anthropic-version": "2023-06-01", "Accept": "application/json", "User-Agent": provider.UserAgent("icebath")}
 	var own []string
 	if route.Auth == provider.AuthOAuth {
 		own = signedBetas

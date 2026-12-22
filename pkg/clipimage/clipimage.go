@@ -1,4 +1,9 @@
-// Package clipimage reads images from the system clipboard and converts them to PNG for prompt attachments.
+// Package clipimage reads images from the clipboard of the computer it runs on and converts them to PNG for attachments.
+//
+// The server reads its own computer's clipboard with it when AgentService.Attach asks for the clipboard. A client program reads the
+// clipboard of the computer the person sits at with the same calls (Blocker, Read, Has) and sends what it reads as
+// AttachRequest.data, and it tells pasted text from an image that arrived as text with Usable and DataURL: a data URL goes to the
+// server as AttachRequest.data_url, which the server decodes itself.
 package clipimage
 
 import (
@@ -32,8 +37,10 @@ const (
 	// MaxBytes and MaxPixels bound decoded clipboard image size.
 	MaxBytes  = 20 << 20
 	MaxPixels = 100_000_000
-	// Limit is the maximum duration for reading a clipboard image.
-	Limit = 15 * time.Second
+	// readLimit is the longest Read takes to read a clipboard image.
+	readLimit = 15 * time.Second
+	// hasLimit is the longest Has takes to look for an image on the clipboard.
+	hasLimit = 10 * time.Second
 	// maxSource caps raw clipboard image bytes before PNG conversion because uncompressed or alternate formats
 	// (BMP, TIFF, JPEG, WebP) can be larger than the resulting PNG bounded by MaxBytes. Larger sources are
 	// rejected with their actual size (tooLarge) rather than truncated.
@@ -256,8 +263,12 @@ func Sources(sys System) []string {
 	return append(sources, "xclip")
 }
 
-// Read extracts a clipboard image as a PNG within MaxBytes and MaxPixels, returning ErrNone if no image is present.
+// Read extracts a clipboard image as a PNG within MaxBytes and MaxPixels, returning ErrNone if no image is present. It takes at most
+// 15 seconds.
 func Read(ctx context.Context, sys System, run Runner) (Image, error) {
+	asked := ctx
+	ctx, cancel := context.WithTimeout(ctx, readLimit)
+	defer cancel()
 	dir, err := os.MkdirTemp("", "icebath-clipboard-")
 	if err != nil {
 		return Image{}, err
@@ -285,7 +296,10 @@ func Read(ctx context.Context, sys System, run Runner) (Image, error) {
 				func(mime string) []string { return []string{"xclip", "-selection", "clipboard", "-t", mime, "-o"} })
 		}
 		if ctx.Err() != nil {
-			return Image{}, fmt.Errorf("Reading the clipboard image timed out after %d seconds.", int(Limit/time.Second))
+			if err := asked.Err(); err != nil {
+				return Image{}, err
+			}
+			return Image{}, fmt.Errorf("Reading the clipboard image timed out after %d seconds.", int(readLimit/time.Second))
 		}
 		// Stop probing other clipboard sources once one rejects an oversized image so the user sees its size error directly.
 		if refused != nil {
@@ -300,12 +314,16 @@ func Read(ctx context.Context, sys System, run Runner) (Image, error) {
 	return Image{}, ErrNone
 }
 
-// ErrUnread reports a clipboard that holds an image no source could extract.
+// ErrUnread reports a clipboard that holds an image no source could extract. A client program returns it when Read found no image
+// and Has found one.
 var ErrUnread = errors.New("The clipboard holds an image, but it could not be read. Copy the image again or save it to a file and attach the file.")
 
 // Has reports quickly whether the clipboard holds an image, or a copied image file, without extracting it. It asks the same sources
-// Read uses, in the same order.
+// Read uses, in the same order, takes at most 10 seconds, and counts an image of any type, so after Read found none it tells an
+// image Read could not extract (ErrUnread) from a clipboard without one (ErrNone).
 func Has(ctx context.Context, sys System, run Runner) bool {
+	ctx, cancel := context.WithTimeout(ctx, hasLimit)
+	defer cancel()
 	for _, source := range Sources(sys) {
 		switch source {
 		case "osascript":
@@ -323,12 +341,12 @@ func Has(ctx context.Context, sys System, run Runner) bool {
 			}
 		case "wl-paste":
 			if out, err := run(ctx, []string{"wl-paste", "--list-types"}, 3*time.Second); err == nil && out.Code == 0 &&
-				slices.ContainsFunc(strings.Fields(string(out.Stdout)), func(mime string) bool { return strings.HasPrefix(mime, "image/") }) {
+				typed(string(out.Stdout)) {
 				return true
 			}
 		case "xclip":
 			if out, err := run(ctx, []string{"xclip", "-selection", "clipboard", "-t", "TARGETS", "-o"}, 3*time.Second); err == nil &&
-				out.Code == 0 && Preferred(string(out.Stdout)) != "" {
+				out.Code == 0 && typed(string(out.Stdout)) {
 				return true
 			}
 		}
@@ -337,6 +355,11 @@ func Has(ctx context.Context, sys System, run Runner) bool {
 		}
 	}
 	return false
+}
+
+// typed reports whether a newline- or space-separated list of clipboard types names an image of any type.
+func typed(listed string) bool {
+	return slices.ContainsFunc(strings.Fields(listed), func(mime string) bool { return strings.HasPrefix(mime, "image/") })
 }
 
 // copiedImage returns the path of an image file copied in Finder, or "" when the clipboard does not name one.
@@ -583,10 +606,12 @@ func fromPowershell(ctx context.Context, run Runner, exe string, limit time.Dura
 	return nil, nil
 }
 
-// preferred lists clipboard MIME types in selection priority order.
-var preferred = []string{"image/png", "image/jpeg", "image/bmp", "image/gif", "image/webp"}
+// preferred lists the clipboard MIME types Read takes, in selection priority order: every image type Made converts without
+// ImageMagick.
+var preferred = []string{"image/png", "image/jpeg", "image/bmp", "image/gif", "image/webp", "image/tiff", "image/avif", "image/heic",
+	"image/heif", "image/x-icon", "image/vnd.microsoft.icon"}
 
-// Preferred selects the highest-priority image MIME type from a newline- or space-separated list.
+// Preferred selects the highest-priority image MIME type from a newline- or space-separated list, or "" when it names none Read takes.
 func Preferred(listed string) string {
 	types := strings.Fields(listed)
 	for _, mime := range preferred {
@@ -706,7 +731,8 @@ func magick(ctx context.Context, run Runner, data []byte) ([]byte, error) {
 	return nil, errors.New("ImageMagick could not convert image to PNG")
 }
 
-// DataURL reports whether text is a base64-encoded image data URL.
+// DataURL reports whether text is a base64-encoded image data URL: "data:image/<type>[;<parameter>...];base64,<payload>" with no white
+// space inside. It is for a client program, which sends such a paste as AttachRequest.data_url instead of as message text.
 func DataURL(text string) bool {
 	text = strings.TrimSpace(text)
 	head, _, found := strings.Cut(text, ",")
@@ -714,24 +740,13 @@ func DataURL(text string) bool {
 		!strings.ContainsAny(text, " \t\r\n")
 }
 
-// FromDataURL decodes a base64 image data URL into a bounded PNG Image.
-func FromDataURL(text string) (Image, error) {
-	_, payload, _ := strings.Cut(strings.TrimSpace(text), ",")
-	data, err := base64.StdEncoding.DecodeString(payload)
-	if err != nil {
-		if data, err = base64.RawStdEncoding.DecodeString(payload); err != nil {
-			return Image{}, errors.New("The pasted image could not be read.")
-		}
-	}
-	img, err := Made(context.Background(), nil, data)
-	img.From = "the terminal"
-	return img, err
-}
-
 // byteOrderMark is the UTF-8 BOM stripped when checking for blank clipboard text.
 const byteOrderMark = rune(0xFEFF)
 
-// Usable reports whether clipboard text is non-blank and free of NULs or excessive control characters.
+// Usable reports whether clipboard text is worth pasting as text. Text is not usable when it is blank, holds a NUL, or holds more
+// than two control characters other than tab, line feed and carriage return or replacement characters that are also more than 2
+// percent of its UTF-16 code units. It is for a client program, which takes text that is not usable for the binary noise of an image
+// pasted as text.
 func Usable(text string) bool {
 	if strings.TrimSpace(strings.ReplaceAll(text, string(byteOrderMark), "")) == "" || strings.ContainsRune(text, 0) {
 		return false

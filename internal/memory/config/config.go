@@ -29,9 +29,6 @@ const (
 	PrefetchSpill = Key + ".prefetch_spill_enabled"
 )
 
-// Section returns the config key prefix for an external memory service (memory.<name>).
-func Section(name string) string { return Key + "." + name }
-
 // approvalWords lists case-insensitive string values accepted as true for memory.write_approval.
 var approvalWords = sync.OnceValue(func() map[string]bool {
 	return map[string]bool{"on": true, "true": true, "yes": true, "1": true, "enabled": true}

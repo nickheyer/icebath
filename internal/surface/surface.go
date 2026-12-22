@@ -1,6 +1,6 @@
 // Package surface names the places a person or a program reaches icebath from and answers every question icebath asks about them. A
-// surface is the word a session or a request carries: a client app, the command line, a code editor, an automated source, or the
-// name of a chat platform. A package that has to tell surfaces apart calls a function here and keeps no list of surface names itself.
+// surface is the word a session or a request carries: a client of some kind, a code editor, an automated source, or the name of a chat
+// platform. A package that has to tell surfaces apart calls a function here and keeps no list of surface names itself.
 package surface
 
 import (
@@ -8,10 +8,10 @@ import (
 	"strings"
 )
 
-// Client surfaces: an icebath client app with a person at it. A client names itself with one of these in the surface field of the
-// requests it sends.
+// Client surfaces: an icebath client program with a person at it. A client names itself with one of these in the surface field of the
+// requests it sends, or declares one of Kinds when it says hello.
 const (
-	// TUI is a terminal client.
+	// TUI is a terminal client program.
 	TUI = "tui"
 	// Web and Webapp both name a client that runs in a browser.
 	Web    = "web"
@@ -21,11 +21,12 @@ const (
 	GUI     = "gui"
 	// Mobile is a phone or tablet app.
 	Mobile = "mobile"
-	// Local is a client on this computer that names no kind.
+	// Local is a client that names no kind of program, such as a program that embeds the server or a client generated from the protos.
 	Local = "local"
 )
 
-// Command-line surfaces: a shell session, and a single answer printed to a shell.
+// Command-line client surfaces: a session of a command-line client, and a single answer a client asks for and nobody follows once it is
+// sent.
 const (
 	CLI     = "cli"
 	Oneshot = "oneshot"
@@ -48,7 +49,7 @@ const (
 	MCP            = "mcp"
 )
 
-// Sources of work icebath or a program starts with nobody at a screen.
+// Sources of work icebath or a program starts with nobody at a client.
 const (
 	API            = "api"
 	A2A            = "a2a"
@@ -62,8 +63,9 @@ const (
 	GatewayHygiene = "gateway_hygiene"
 )
 
-// Unstated is the surface a session is recorded under when whoever made it named none and declared no client kind.
-const Unstated = TUI
+// Unstated is the surface a session is recorded under when whoever made it named none and declared no client kind: a client of no
+// stated kind, never a terminal.
+const Unstated = Local
 
 // Kinds returns the client kinds a client declares itself as, in declaration order. Each is also the name of a surface.
 func Kinds() []string {
@@ -116,12 +118,12 @@ func Among(listed []string, surface string) bool {
 	return slices.ContainsFunc(listed, func(each string) bool { return Same(each, surface) })
 }
 
-// Interactive returns every client app surface, for a query that has to list them.
+// Interactive returns every client program surface, for a query that has to list them.
 func Interactive() []string {
 	return []string{TUI, Web, Webapp, Desktop, GUI, Mobile, Local}
 }
 
-// IsInteractive reports whether surface is a client app, where a person watches a window that stays open.
+// IsInteractive reports whether surface is a client program, where a person watches a window that stays open.
 func IsInteractive(surface string) bool {
 	return slices.Contains(Interactive(), Normalize(surface))
 }
@@ -143,8 +145,8 @@ func Names(kind string) []string {
 	return nil
 }
 
-// IsOwn reports whether surface is one of icebath's own named surfaces, a client app or the command line, where the answer appears on
-// the person's own screen.
+// IsOwn reports whether surface is one of icebath's own named surfaces, a client program or a command-line client, where the answer
+// appears in the person's own client.
 func IsOwn(surface string) bool {
 	switch Normalize(surface) {
 	case CLI, Oneshot:
@@ -175,8 +177,8 @@ func IsNative(surface string) bool {
 	return IsDirect(surface) || Normalize(surface) == Subagent
 }
 
-// IsTyped reports whether a session on surface has a person at a keyboard who can stop what they started: a client app, a shell
-// session, a code editor, or no surface at all. A single answer printed to a shell has nobody there once it is sent.
+// IsTyped reports whether a session on surface has a person at a keyboard who can stop what they started: a client program, a session
+// of a command-line client, a code editor, or no surface at all. A single answer has nobody there once it is sent.
 func IsTyped(surface string) bool {
 	s := Normalize(surface)
 	return s != Oneshot && IsDirect(s)
@@ -201,8 +203,8 @@ func IsNonMessaging(surface string) bool {
 	return IsLocal(surface)
 }
 
-// IsReclaimable reports whether a client that connects can take over a session last used on surface: a client app, a shell session,
-// or no surface at all.
+// IsReclaimable reports whether a client that connects can take over a session last used on surface: a client program, a session of a
+// command-line client, or no surface at all.
 func IsReclaimable(surface string) bool {
 	s := Normalize(surface)
 	return s == "" || s == CLI || IsInteractive(s)
@@ -232,7 +234,7 @@ func IsBlind(surface string) bool {
 }
 
 // IsAnswerless reports whether nobody reads the replies on surface as they come and nobody answers: scheduled and background work, the
-// API, webhooks, a single printed answer, other bots and agents.
+// API, webhooks, a single answer, other bots and agents.
 func IsAnswerless(surface string) bool {
 	switch Normalize(surface) {
 	case Cron, APIServer, Background, Batch, Bots, Curator, Heartbeat, Kanban, Loop, MCP, MemoryReview, Oneshot, Webhook:
@@ -250,10 +252,11 @@ func IsMachinePaced(surface string) bool {
 	return false
 }
 
-// Reserved reports whether name is a surface this package names for something other than a chat platform: a client, the command
-// line, a code editor, a subagent, a request or a source of work, or no surface at all. No chat platform may take such a name: the name
-// of a chat platform is the surface of every session and command that comes from it, so a chat platform named "tui" would be answered
-// here as a person at a local terminal and given what only such a person gets. A2A is the one source that is a chat platform itself.
+// Reserved reports whether name is a surface this package names for something other than a chat platform: a client, a command-line
+// client, a code editor, a subagent, a request or a source of work, or no surface at all. No chat platform may take such a name: the
+// name of a chat platform is the surface of every session and command that comes from it, so a chat platform named "tui" would be
+// answered here as a person at a client of their own and given what only such a person gets. A2A is the one source that is a chat
+// platform itself.
 func Reserved(name string) bool {
 	switch Normalize(name) {
 	case "", TUI, Web, Webapp, Desktop, GUI, Mobile, Local, CLI, Oneshot, ACP, Subagent, APIServer, Gateway, Cron, Webhook,
@@ -342,7 +345,7 @@ func Said(kind string) string {
 	case Mobile:
 		return "a mobile app"
 	case CLI:
-		return "the command line"
+		return "a command-line client"
 	}
 	return kind
 }

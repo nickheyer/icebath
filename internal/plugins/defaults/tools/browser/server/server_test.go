@@ -67,7 +67,7 @@ func servedWithHost(t *testing.T) (browserv1connect.BrowserServiceClient, *brows
 	t.Cleanup(func() { cfg.Close() })
 	b := browsertools.Register(&tools.Registry{}, &sessions.Registry{}, &profile.Registry{}, cfg, host, nil, nil, nil, nil)
 	services := connect.NewServer()
-	(&service{config: cfg, browser: b, host: host}).Mount(services)
+	(&service{config: cfg, browser: b, host: host, verbs: &Verbs{browser: b, host: host}}).Mount(services)
 	return browserv1connect.NewBrowserServiceClient(connect.NewClient(connectinprocess.New(services))), b, cfg, host
 }
 
@@ -237,7 +237,7 @@ func TestCodesCapabilityGatingAndDowngrade(t *testing.T) {
 	srv, host := servedWithServer(t)
 
 	// Offers advertises canonical server.RequestBrowserCode.
-	probeConn := client.InProcess(srv.Services, client.NewWindow("default"))
+	probeConn := client.InProcess(srv.Services, client.NewIdentity("default"))
 	caps, err := serverv1connect.NewServerServiceClient(probeConn).Capabilities(t.Context(), &serverv1.CapabilitiesRequest{})
 	if err != nil {
 		t.Fatalf("Capabilities() failed: %v", err)
@@ -248,7 +248,7 @@ func TestCodesCapabilityGatingAndDowngrade(t *testing.T) {
 
 	expectRefused := func(t *testing.T, declare *serverv1.DeclareRequest) {
 		t.Helper()
-		conn := client.InProcess(srv.Services, client.NewWindow("default"))
+		conn := client.InProcess(srv.Services, client.NewIdentity("default"))
 		if _, err := serverv1connect.NewServerServiceClient(conn).Declare(t.Context(), declare); err != nil {
 			t.Fatalf("Declare() failed: %v", err)
 		}
@@ -271,7 +271,7 @@ func TestCodesCapabilityGatingAndDowngrade(t *testing.T) {
 	})
 
 	t.Run("server_requests true allows Codes", func(t *testing.T) {
-		conn := client.InProcess(srv.Services, client.NewWindow("default"))
+		conn := client.InProcess(srv.Services, client.NewIdentity("default"))
 		resp, err := serverv1connect.NewServerServiceClient(conn).Declare(t.Context(), &serverv1.DeclareRequest{ServerRequests: proto.Bool(true)})
 		if err != nil {
 			t.Fatalf("Declare() failed: %v", err)
@@ -316,7 +316,7 @@ func TestCodesCapabilityGatingAndDowngrade(t *testing.T) {
 	})
 
 	t.Run("explicit browser_code allowed and mid-stream downgrade withdraws stream", func(t *testing.T) {
-		conn := client.InProcess(srv.Services, client.NewWindow("default"))
+		conn := client.InProcess(srv.Services, client.NewIdentity("default"))
 		srvClient := serverv1connect.NewServerServiceClient(conn)
 		browserClient := browserv1connect.NewBrowserServiceClient(conn)
 
@@ -379,7 +379,7 @@ func TestADowngradedWindowHandsItsShownCodeRequestOn(t *testing.T) {
 		prompts chan *browserv1.CodeAsk
 	}
 	open := func() *window {
-		conn := client.InProcess(srv.Services, client.NewWindow("default"))
+		conn := client.InProcess(srv.Services, client.NewIdentity("default"))
 		w := &window{server: serverv1connect.NewServerServiceClient(conn), browser: browserv1connect.NewBrowserServiceClient(conn),
 			prompts: make(chan *browserv1.CodeAsk, 4)}
 		if _, err := w.server.Declare(ctx, &serverv1.DeclareRequest{HandledRequests: []string{server.RequestBrowserCode}}); err != nil {

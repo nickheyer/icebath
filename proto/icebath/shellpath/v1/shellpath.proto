@@ -2,61 +2,90 @@ syntax = "proto3";
 
 package icebath.shellpath.v1;
 
-// Audits and repairs shell PATH entries and CLI completions for icebath and profile commands on the server host.
+import "icebath/options/v1/options.proto";
+
+// Audits and repairs how shells on the server's computer find icebath and profile launchers.
 service ShellPathService {
-  // Audits host shell PATH configuration, profile commands, and completions without making changes.
-  rpc Report(ReportRequest) returns (ReportResponse);
-  // Applies shell PATH and completion repairs and returns action logs and reload instructions.
-  rpc SetUp(SetUpRequest) returns (SetUpResponse);
+  // Reports how shells on the server's computer find the icebath program and this settings folder's profile launchers, which
+  // programs the agent's commands find there, and what this computer changes about PATH. It changes nothing. A connection held to one
+  // profile sees only the items about profiles it reaches.
+  rpc Report(ReportRequest) returns (ReportResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Repairs what the report marks repairable and writes only the files in the request: it links icebath into its bin folder, adds
+  // folders to your shells' PATH (the Windows user PATH on Windows), removes icebath's PATH entries for folders that are gone and
+  // removes deleted profiles' launchers. The files belong to every profile, so a connection held to one profile is refused with
+  // PermissionDenied. A client connected for every profile may set the shell path up from any computer.
+  rpc SetUp(SetUpRequest) returns (SetUpResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
 }
 
+// Asks for the report. It takes nothing.
 message ReportRequest {}
 
-// Single audit check result.
+// One check in the report.
 message Item {
-  // Report section: "icebath", "Shells", "Commands of profiles", "Completions", "Programs", or "This computer".
+  // The report section: "icebath", "Shells", "Profile launchers", "Programs" or "This computer".
   string group = 1;
+  // The thing checked, such as "On PATH", a shell's name or a launcher's name.
   string title = 2;
-  // Display target such as a file or directory path.
+  // The finding in a few words: a file or folder path, a path and the program it leads to, or a short state.
   string value = 3;
-  // Check state: "good", "warn", "bad", or "note".
+  // The outcome: "good", "warn", "bad" or "note".
   string state = 4;
-  // Detailed explanation in full sentences.
+  // The finding in full sentences.
   string detail = 5;
-  // Recommended remediation steps; empty when no action is needed.
+  // The way to fix it, in full sentences. Empty when nothing needs doing.
   string fix = 6;
-  // True if SetUp can automatically fix this item.
+  // SetUp repairs the item when every path in files is in the request.
   bool repairs = 7;
-  // Stable item identifier across reports.
+  // The item's identifier, equal in every report: "program", "embedded", "missing", "found", "other", "shadow:<path>", "link",
+  // "userpath", "profile.d", "shell:<shell>", "stale:<file>:<folder>", "aliases", "alias:<launcher>", "programs", "wsl", "container",
+  // "termux" or "checkout".
   string key = 8;
-  // Files modified by SetUp for this item (Windows user PATH is identified by its registry value).
+  // The files SetUp writes to repair the item. On Windows the user PATH is HKEY_CURRENT_USER\Environment\Path.
   repeated string files = 9;
+  // The profile the item is about: a launcher's profile, or the server's active profile for the item "programs". Empty for an item
+  // about no profile. A connection held to one profile sees only the items about profiles it reaches.
+  string profile = 10;
 }
 
+// How shells on the server's computer find icebath.
 message ReportResponse {
+  // Every check, in report order and grouped by group.
   repeated Item items = 1;
-  // Shell reload command for the current shell; empty if already configured.
+  // How a shell already open on the server's computer finds icebath after its PATH changed, in a sentence. Empty when the first
+  // icebath on the server's own PATH is this server's program, or when this server has no icebath program for shells to find.
   string running = 2;
-  // Post-install initialization status; empty when idle.
+  // The server's work once after an icebath install, in a phrase, such as removing the programs left out at install. Empty while
+  // nothing runs.
   string settling = 3;
-  // True if the client runs on the server's computer: in-process, or a local program with a ticket from the control channel.
+  // The client runs on the server's computer: in the server's process, or as a local program with a ticket from the settings
+  // folder's control channel. A client elsewhere offers running as advice for that computer.
   bool here = 4;
 }
 
+// The files SetUp may write.
 message SetUpRequest {
-  // Approved target file paths; SetUp modifies only these files.
+  // The paths SetUp may write, taken from Item.files. SetUp writes only files in this list, and nothing when the list is empty.
   repeated string files = 1;
 }
 
-// Single SetUp outcome line.
+// One step SetUp took.
 message Line {
+  // The step's outcome in a sentence: what was done or what failed.
   string text = 1;
-  // Outcome state: "good", "warn", or "bad".
+  // The outcome: "good", "warn" or "bad".
   string state = 2;
 }
 
+// SetUp's steps.
 message SetUpResponse {
+  // Every step, in the order SetUp took them.
   repeated Line lines = 1;
-  // Shell reload command for the current shell; empty if already configured.
+  // ReportResponse.running, read again after the repair.
   string running = 2;
 }

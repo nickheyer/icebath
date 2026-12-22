@@ -31,7 +31,7 @@ const (
 	Channel = "channel"
 )
 
-// Local reports whether the person reaches icebath directly on source, through a client, the command line or a code editor, rather
+// Local reports whether the person reaches icebath directly on source, through an icebath client or a code editor, rather
 // than through a chat app (surface.IsDirect). Background agents, schedules and custom sources are not local.
 func Local(source string) bool {
 	return surface.IsDirect(source)

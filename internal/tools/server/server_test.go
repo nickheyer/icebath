@@ -11,7 +11,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/tools"
 	toolsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/tools/v1"
 	"github.com/nickheyer/icebath/v2/pkg/lang"
-	"github.com/nickheyer/icebath/v2/pkg/term"
+	"github.com/nickheyer/icebath/v2/pkg/safetext"
 )
 
 type testShelf struct {
@@ -152,13 +152,13 @@ func TestListedPopulatesDisplayAndGroups(t *testing.T) {
 				Title:        "github",
 				Management:   tools.ManageExternal,
 				ManagedState: "Server-managed",
-				ManagedNote:  "Tools from github are managed on its MCP server settings page.",
+				ManagedNote:  "Tools from github are managed with /mcp tools github.",
 				Link: &tools.GroupLink{
 					ConfigSection: "tools.mcp",
 					ResourceID:    "github",
 					Label:         "Manage github",
-					Guidance:      "Open MCP server github (/mcp github).",
-					SlashCommand:  "mcp github",
+					Guidance:      "Choose the tools of MCP server github with /mcp tools github.",
+					SlashCommand:  "mcp tools github",
 				},
 			},
 			{
@@ -196,7 +196,7 @@ func TestListedPopulatesDisplayAndGroups(t *testing.T) {
 	if display == nil {
 		t.Fatal("patch tool missing Display")
 	}
-	if display.GetIcon() != toolsv1.ToolIcon_TOOL_ICON_EDIT || display.GetEmoji() != "✏️" || display.GetBadge() != "edit" ||
+	if display.GetIcon() != toolsv1.ToolIcon_TOOL_ICON_EDIT || display.GetBadge() != "edit" ||
 		display.GetViewKind() != toolsv1.ToolViewKind_TOOL_VIEW_KIND_DIFF || display.GetViewHint() != "patch_view" ||
 		display.GetSubjectArg() != "path" || display.GetLineArg() != "offset" || display.GetLatestOnly() || display.GetCarriesTasks() {
 		t.Errorf("patch Display = %+v", display)
@@ -247,7 +247,7 @@ func TestListedPopulatesDisplayAndGroups(t *testing.T) {
 	}
 	if github.GetManagement() != toolsv1.GroupManagement_GROUP_MANAGEMENT_EXTERNAL ||
 		github.GetManagedState() != "Server-managed" ||
-		github.GetManagedNote() != "Tools from github are managed on its MCP server settings page." ||
+		github.GetManagedNote() != "Tools from github are managed with /mcp tools github." ||
 		github.GetLink().GetConfigSection() != "tools.mcp" ||
 		github.GetLink().GetResourceId() != "github" || github.GetLink().GetLabel() != "Manage github" {
 		t.Errorf("github group = %+v", github)
@@ -263,7 +263,7 @@ func TestListedPopulatesDisplayAndGroups(t *testing.T) {
 		"link.label":    dirty.GetLink().GetLabel(),
 		"link.guidance": dirty.GetLink().GetGuidance(),
 	} {
-		if strings.ContainsAny(value, "\x1b\x07\u202e") || term.StripTags(value) != value || strings.Contains(value, "pwn") {
+		if strings.ContainsAny(value, "\x1b\x07\u202e") || safetext.StripTags(value) != value || strings.Contains(value, "pwn") {
 			t.Errorf("dirty %s was not sanitized: %q", name, value)
 		}
 	}
@@ -331,13 +331,13 @@ func TestListedLocalizesSectionsToolsAndLinks(t *testing.T) {
 				Title:        "github",
 				Management:   tools.ManageExternal,
 				ManagedState: "Server-managed",
-				ManagedNote:  "Tools from github are managed on its MCP server settings page.",
+				ManagedNote:  "Tools from github are managed with /mcp tools github.",
 				Link: &tools.GroupLink{
 					ConfigSection: "tools.mcp",
 					ResourceID:    "github",
 					Label:         "Manage github",
-					Guidance:      "Open MCP server github (/mcp github).",
-					SlashCommand:  "mcp github",
+					Guidance:      "Choose the tools of MCP server github with /mcp tools github.",
+					SlashCommand:  "mcp tools github",
 				},
 			},
 		},
@@ -351,8 +351,8 @@ func TestListedLocalizesSectionsToolsAndLinks(t *testing.T) {
 		"Open terminal settings in /sandbox.": {Text: "Konsoleneinstellungen in /sandbox oeffnen."},
 		"Server-managed":                      {Text: "Vom Server verwaltet"},
 		"Manage %s":                           {Text: "%s verwalten"},
-		"Open MCP server %s (/mcp %s).":       {Text: "MCP-Server %s oeffnen (/mcp %s)."},
-		"Tools from %s are managed on its MCP server settings page.": {Text: "Werkzeuge von %s werden auf der MCP-Serverseite verwaltet."},
+		"Choose the tools of MCP server %s with /mcp tools %s.": {Text: "Werkzeuge des MCP-Servers %s mit /mcp tools %s auswaehlen."},
+		"Tools from %s are managed with /mcp tools %s.":         {Text: "Werkzeuge von %s werden mit /mcp tools %s verwaltet."},
 	})
 	resp := Listed(lang.With(context.Background(), de), host, cfg, nil)
 
@@ -379,9 +379,9 @@ func TestListedLocalizesSectionsToolsAndLinks(t *testing.T) {
 			}
 		case "github":
 			if g.GetManagedState() != "Vom Server verwaltet" ||
-				g.GetManagedNote() != "Werkzeuge von github werden auf der MCP-Serverseite verwaltet." ||
+				g.GetManagedNote() != "Werkzeuge von github werden mit /mcp tools github verwaltet." ||
 				g.GetLink().GetLabel() != "github verwalten" ||
-				g.GetLink().GetGuidance() != "MCP-Server github oeffnen (/mcp github)." {
+				g.GetLink().GetGuidance() != "Werkzeuge des MCP-Servers github mit /mcp tools github auswaehlen." {
 				t.Errorf("localized github group = state:%q note:%q link:%+v", g.GetManagedState(), g.GetManagedNote(), g.GetLink())
 			}
 		}

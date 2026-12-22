@@ -41,14 +41,14 @@ func refuseLiveWork(ctx context.Context, q querier, queued bool, ids []string) e
 			return err
 		}
 		if slices.Contains(statuses, "unknown") {
-			return fault.Refuse(fault.ReasonUnknownExecution, "session_id", "work on session "+id+" stopped without a known outcome")
+			return fault.RefuseSession(fault.ReasonUnknownExecution, "session_id", "work on session "+id+" stopped without a known outcome", id)
 		}
 		if len(statuses) > 0 && busy == "" {
 			busy = id
 		}
 	}
 	if busy != "" {
-		return fault.Refuse(fault.ReasonSessionBusy, "session_id", "session "+busy+" has work running")
+		return fault.RefuseSession(fault.ReasonSessionBusy, "session_id", "session "+busy+" has work running", busy)
 	}
 	return nil
 }

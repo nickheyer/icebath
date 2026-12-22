@@ -2,16 +2,16 @@ package server
 
 import (
 	"github.com/nickheyer/icebath/v2/internal/hooks"
-	agentlaunch "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/launch"
 	agentv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/agent/v1"
+	"github.com/nickheyer/icebath/v2/pkg/lang"
 )
 
 // stoppedTold tells the session its reply was stopped and why. The words are kept with the session's notices like any notice, and
 // watchers get them in a TurnStopped event that names the cause, so no client has to recognize a stop by its words. A reply icebath
-// stopped by shutting down or restarting says so and what to do next; kept reports that the turn's ledger claim stays for /continue.
-// Requires r.mu.
+// stopped by shutting down or restarting says so and what to do next. Kept reports that the turn's ledger claim stays for /continue.
+// The words of any other stop are published in English and handed to each watcher in its own language (worded). Requires r.mu.
 func (a *Agent) stoppedTold(r *run, cause string, kept bool) {
-	stop := &agentv1.TurnStopped{Cause: a.stopCauseOf(cause), Notice: agentlaunch.Stopped}
+	stop := &agentv1.TurnStopped{Cause: a.stopCauseOf(cause), Notice: stoppedWords(lang.English())}
 	if haltedByIcebath(stop.Cause) {
 		stop.Notice = haltedWords(stop.Cause == agentv1.StopCause_STOP_CAUSE_RESTART, r.started != "", kept)
 	}
@@ -19,7 +19,7 @@ func (a *Agent) stoppedTold(r *run, cause string, kept bool) {
 }
 
 // stopCauseOf maps the cause a reply recorded when it was halted to the cause its watchers get. A reply nobody halted that ends while
-// icebath stops was stopped by the shutdown or the restart; a stop someone asked for before that keeps its own cause.
+// icebath stops was stopped by the shutdown or the restart. A stop someone asked for before that keeps its own cause.
 func (a *Agent) stopCauseOf(cause string) agentv1.StopCause {
 	switch cause {
 	case hooks.StopPaused:

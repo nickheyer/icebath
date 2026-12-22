@@ -66,6 +66,13 @@ const (
 	SpeechServiceRemoveProgramProcedure = "/icebath.speech.v1.SpeechService/RemoveProgram"
 	// SpeechServiceMicrophonesProcedure is the procedure name of the SpeechService's Microphones RPC.
 	SpeechServiceMicrophonesProcedure = "/icebath.speech.v1.SpeechService/Microphones"
+	// SpeechServiceSpeakersProcedure is the procedure name of the SpeechService's Speakers RPC.
+	SpeechServiceSpeakersProcedure = "/icebath.speech.v1.SpeechService/Speakers"
+	// SpeechServiceEnvironmentProcedure is the procedure name of the SpeechService's Environment RPC.
+	SpeechServiceEnvironmentProcedure = "/icebath.speech.v1.SpeechService/Environment"
+	// SpeechServiceInstallEngineProcedure is the procedure name of the SpeechService's InstallEngine
+	// RPC.
+	SpeechServiceInstallEngineProcedure = "/icebath.speech.v1.SpeechService/InstallEngine"
 	// SpeechServiceValuesProcedure is the procedure name of the SpeechService's Values RPC.
 	SpeechServiceValuesProcedure = "/icebath.speech.v1.SpeechService/Values"
 	// SpeechServiceChooseProcedure is the procedure name of the SpeechService's Choose RPC.
@@ -77,9 +84,10 @@ const (
 var (
 	speechServiceVoiceSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_speech_v1_speech_proto.Services().ByName("SpeechService").Methods().ByName("Voice"),
-			Procedure:  SpeechServiceVoiceProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_speech_v1_speech_proto.Services().ByName("SpeechService").Methods().ByName("Voice"),
+			Procedure:        SpeechServiceVoiceProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	speechServiceSpeakSpec = sync.OnceValue(func() connect.Spec {
@@ -91,9 +99,10 @@ var (
 	})
 	speechServiceTranscribeSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_speech_v1_speech_proto.Services().ByName("SpeechService").Methods().ByName("Transcribe"),
-			Procedure:  SpeechServiceTranscribeProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_speech_v1_speech_proto.Services().ByName("SpeechService").Methods().ByName("Transcribe"),
+			Procedure:        SpeechServiceTranscribeProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	speechServiceListenSpec = sync.OnceValue(func() connect.Spec {
@@ -112,9 +121,10 @@ var (
 	})
 	speechServiceLeaseSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_speech_v1_speech_proto.Services().ByName("SpeechService").Methods().ByName("Lease"),
-			Procedure:  SpeechServiceLeaseProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_speech_v1_speech_proto.Services().ByName("SpeechService").Methods().ByName("Lease"),
+			Procedure:        SpeechServiceLeaseProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	speechServiceArmSpec = sync.OnceValue(func() connect.Spec {
@@ -126,23 +136,26 @@ var (
 	})
 	speechServiceDisarmSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_speech_v1_speech_proto.Services().ByName("SpeechService").Methods().ByName("Disarm"),
-			Procedure:  SpeechServiceDisarmProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_speech_v1_speech_proto.Services().ByName("SpeechService").Methods().ByName("Disarm"),
+			Procedure:        SpeechServiceDisarmProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	speechServicePauseWakeSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_speech_v1_speech_proto.Services().ByName("SpeechService").Methods().ByName("PauseWake"),
-			Procedure:  SpeechServicePauseWakeProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_speech_v1_speech_proto.Services().ByName("SpeechService").Methods().ByName("PauseWake"),
+			Procedure:        SpeechServicePauseWakeProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	speechServiceResumeWakeSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_speech_v1_speech_proto.Services().ByName("SpeechService").Methods().ByName("ResumeWake"),
-			Procedure:  SpeechServiceResumeWakeProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_speech_v1_speech_proto.Services().ByName("SpeechService").Methods().ByName("ResumeWake"),
+			Procedure:        SpeechServiceResumeWakeProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	speechServiceFeedWakeSpec = sync.OnceValue(func() connect.Spec {
@@ -154,86 +167,122 @@ var (
 	})
 	speechServiceWakeStatusSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_speech_v1_speech_proto.Services().ByName("SpeechService").Methods().ByName("WakeStatus"),
-			Procedure:  SpeechServiceWakeStatusProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_speech_v1_speech_proto.Services().ByName("SpeechService").Methods().ByName("WakeStatus"),
+			Procedure:        SpeechServiceWakeStatusProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	speechServiceDirectSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_speech_v1_speech_proto.Services().ByName("SpeechService").Methods().ByName("Direct"),
-			Procedure:  SpeechServiceDirectProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_speech_v1_speech_proto.Services().ByName("SpeechService").Methods().ByName("Direct"),
+			Procedure:        SpeechServiceDirectProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	speechServiceTalkSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_speech_v1_speech_proto.Services().ByName("SpeechService").Methods().ByName("Talk"),
-			Procedure:  SpeechServiceTalkProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_speech_v1_speech_proto.Services().ByName("SpeechService").Methods().ByName("Talk"),
+			Procedure:        SpeechServiceTalkProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	speechServiceConverseSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_speech_v1_speech_proto.Services().ByName("SpeechService").Methods().ByName("Converse"),
-			Procedure:  SpeechServiceConverseProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_speech_v1_speech_proto.Services().ByName("SpeechService").Methods().ByName("Converse"),
+			Procedure:        SpeechServiceConverseProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	speechServiceServicesSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_speech_v1_speech_proto.Services().ByName("SpeechService").Methods().ByName("Services"),
-			Procedure:  SpeechServiceServicesProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_speech_v1_speech_proto.Services().ByName("SpeechService").Methods().ByName("Services"),
+			Procedure:        SpeechServiceServicesProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	speechServiceAddProgramSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_speech_v1_speech_proto.Services().ByName("SpeechService").Methods().ByName("AddProgram"),
-			Procedure:  SpeechServiceAddProgramProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_speech_v1_speech_proto.Services().ByName("SpeechService").Methods().ByName("AddProgram"),
+			Procedure:        SpeechServiceAddProgramProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	speechServiceChangeProgramSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_speech_v1_speech_proto.Services().ByName("SpeechService").Methods().ByName("ChangeProgram"),
-			Procedure:  SpeechServiceChangeProgramProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_speech_v1_speech_proto.Services().ByName("SpeechService").Methods().ByName("ChangeProgram"),
+			Procedure:        SpeechServiceChangeProgramProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	speechServiceRemoveProgramSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_speech_v1_speech_proto.Services().ByName("SpeechService").Methods().ByName("RemoveProgram"),
-			Procedure:  SpeechServiceRemoveProgramProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_speech_v1_speech_proto.Services().ByName("SpeechService").Methods().ByName("RemoveProgram"),
+			Procedure:        SpeechServiceRemoveProgramProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	speechServiceMicrophonesSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_speech_v1_speech_proto.Services().ByName("SpeechService").Methods().ByName("Microphones"),
-			Procedure:  SpeechServiceMicrophonesProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_speech_v1_speech_proto.Services().ByName("SpeechService").Methods().ByName("Microphones"),
+			Procedure:        SpeechServiceMicrophonesProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
+		}
+	})
+	speechServiceSpeakersSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_speech_v1_speech_proto.Services().ByName("SpeechService").Methods().ByName("Speakers"),
+			Procedure:        SpeechServiceSpeakersProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
+		}
+	})
+	speechServiceEnvironmentSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_speech_v1_speech_proto.Services().ByName("SpeechService").Methods().ByName("Environment"),
+			Procedure:        SpeechServiceEnvironmentProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
+		}
+	})
+	speechServiceInstallEngineSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeServer,
+			Schema:           v1.File_icebath_speech_v1_speech_proto.Services().ByName("SpeechService").Methods().ByName("InstallEngine"),
+			Procedure:        SpeechServiceInstallEngineProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	speechServiceValuesSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_speech_v1_speech_proto.Services().ByName("SpeechService").Methods().ByName("Values"),
-			Procedure:  SpeechServiceValuesProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_speech_v1_speech_proto.Services().ByName("SpeechService").Methods().ByName("Values"),
+			Procedure:        SpeechServiceValuesProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	speechServiceChooseSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_speech_v1_speech_proto.Services().ByName("SpeechService").Methods().ByName("Choose"),
-			Procedure:  SpeechServiceChooseProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_speech_v1_speech_proto.Services().ByName("SpeechService").Methods().ByName("Choose"),
+			Procedure:        SpeechServiceChooseProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	speechServiceSetWakeSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_speech_v1_speech_proto.Services().ByName("SpeechService").Methods().ByName("SetWake"),
-			Procedure:  SpeechServiceSetWakeProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_speech_v1_speech_proto.Services().ByName("SpeechService").Methods().ByName("SetWake"),
+			Procedure:        SpeechServiceSetWakeProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 )
@@ -244,20 +293,25 @@ type SpeechServiceClient interface {
 	Voice(context.Context, *v1.VoiceRequest) (*v1.VoiceReply, error)
 	// Synthesizes text to speech, streaming PCM when live and supported, or returning complete audio files.
 	Speak(context.Context, *v1.SpeakRequest) (SpeechServiceSpeakClientStream, error)
-	// Transcribes an audio recording, filtering known silence hallucinations.
+	// Transcribes an audio recording, filtering known silence hallucinations. A request sent again with the same request_id gets the first
+	// answer and does nothing twice.
 	Transcribe(context.Context, *v1.TranscribeRequest) (*v1.Transcript, error)
-	// Opens a live STT stream, returning an input session ID (if supported), partial transcripts, and the final transcript. A session that
-	// receives no Feed for a minute before its audio ends closes with a final transcript explaining why.
+	// Opens live dictation, returning the input session ID, partial transcripts while the recognizer streams them, and the final
+	// transcript. A recognizer that does not stream, or a live session that could not open, keeps up to two hours of the audio and
+	// transcribes the whole recording once the audio ends. A profile that cannot transcribe is refused with FailedPrecondition, saying
+	// why and what fixes it. A session that receives no Feed for a minute before its audio ends closes with a final transcript
+	// explaining why.
 	Listen(context.Context, *v1.ListenRequest) (SpeechServiceListenClientStream, error)
 	// Feeds PCM audio chunks, end-of-stream signals, or cancellations to an active Listen session.
 	Feed(context.Context, *v1.FeedRequest) (*v1.FeedReply, error)
 	// Acquires or releases a warm-up lease on the voice (pre-loads it for spoken replies) or the recognizer (pre-loads a local model while
-	// the user speaks), reporting the warm-up outcome.
+	// the user speaks), reporting the warm-up outcome. Loading a local engine can take minutes.
 	Lease(context.Context, *v1.LeaseRequest) (*v1.LeaseReply, error)
-	// Arms the server host's wake-word listener for the caller, streaming the start outcome, each detection, and the end; the caller holds
+	// Arms the server host's wake-word listener for the caller, streaming the start outcome, each detection, and the end. The caller holds
 	// the listener until it disarms, the listener fails, or the stream closes.
 	Arm(context.Context, *v1.ArmRequest) (SpeechServiceArmClientStream, error)
-	// Stops the caller's wake-word listener; persist also turns the wake word off in settings.
+	// Stops the caller's wake-word listener. Persist also turns the wake word off in settings. A request sent again with the same
+	// request_id gets the first answer and does nothing twice.
 	Disarm(context.Context, *v1.DisarmRequest) (*v1.WakeReply, error)
 	// Releases the microphone held by the caller's wake-word listener, keeping the engine loaded.
 	PauseWake(context.Context, *v1.WakeHolder) (*v1.WakeReply, error)
@@ -271,18 +325,33 @@ type SpeechServiceClient interface {
 	Direct(context.Context, *v1.DirectRequest) (*v1.DirectReply, error)
 	// Reports the voice chat mode and whether a live voice session can open.
 	Talk(context.Context, *v1.TalkRequest) (*v1.TalkReply, error)
-	// Exchanges a client's WebRTC offer for a live voice session answer, keeping the service credential on the server.
+	// Exchanges a client's WebRTC offer for a live voice session answer, keeping the service credential on the server. A request sent again
+	// with the same request_id gets the first answer and does nothing twice.
 	Converse(context.Context, *v1.ConverseRequest) (*v1.ConverseReply, error)
-	// Lists available TTS voices and STT recognizers, including custom user programs.
+	// Lists the TTS voices, STT recognizers, live voice services and wake-word engines with their standing, including custom user
+	// programs.
 	Services(context.Context, *v1.ServicesRequest) (*v1.ServicesReply, error)
-	// Adds a custom TTS or STT program, validating name uniqueness and command executability.
+	// Adds a custom TTS or STT program, validating name uniqueness and command executability. A request sent again with the same
+	// request_id gets the first answer and does nothing twice.
 	AddProgram(context.Context, *v1.AddProgramRequest) (*v1.ProgramReply, error)
-	// Updates a field or renames a custom TTS or STT program, validating executability.
+	// Updates a field or renames a custom TTS or STT program, validating executability. A request sent again with the same request_id
+	// gets the first answer and does nothing twice.
 	ChangeProgram(context.Context, *v1.ChangeProgramRequest) (*v1.ProgramReply, error)
-	// Removes a custom TTS or STT program and clears any active selection of it.
+	// Removes a custom TTS or STT program and clears any active selection of it. A request sent again with the same request_id gets the
+	// first answer and does nothing twice.
 	RemoveProgram(context.Context, *v1.RemoveProgramRequest) (*v1.ProgramReply, error)
-	// Lists local microphone input devices available for wake-word detection.
+	// Lists the microphones of the server's computer, marking the one a microphone setting of the profile selects and warning about a
+	// selector that matches no device or several devices, or that names a device by index.
 	Microphones(context.Context, *v1.MicrophonesRequest) (*v1.MicrophonesReply, error)
+	// Lists the speakers of the server's computer, marking the one voice.here.output_device selects and warning about its selector the
+	// way Microphones does.
+	Speakers(context.Context, *v1.SpeakersRequest) (*v1.SpeakersReply, error)
+	// Reports whether the server's computer can record and play sound: PortAudio, devices, a reachable sound server over SSH, in a
+	// container or in WSL, Termux:API, and the players found, with the fix for each problem.
+	Environment(context.Context, *v1.EnvironmentRequest) (*v1.EnvironmentReply, error)
+	// Installs what a wake-word engine needs on the server's computer: its model download, or its Python package set, streaming each
+	// step. An install that needs consent asks the session named in the request.
+	InstallEngine(context.Context, *v1.InstallEngineRequest) (SpeechServiceInstallEngineClientStream, error)
 	// Lists selectable option values for a voice or recognizer setting.
 	Values(context.Context, *v1.ValuesRequest) (*v1.ValuesReply, error)
 	// Selects the active voice, recognizer, or live voice service, or Automatic when empty.
@@ -357,26 +426,52 @@ func (s SpeechServiceArmClientStream) Close() error {
 	return s.stream.Close()
 }
 
+// SpeechServiceInstallEngineClientStream is the client stream for the SpeechService's InstallEngine
+// RPC.
+type SpeechServiceInstallEngineClientStream struct {
+	stream connect.ClientStream
+}
+
+// Receive returns the next response message from the server.
+func (s SpeechServiceInstallEngineClientStream) Receive() (*v1.InstallEngineEvent, error) {
+	var res v1.InstallEngineEvent
+	if err := s.stream.Receive(&res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+// Close releases the stream's resources. It is idempotent and is typically deferred to clean up a
+// stream abandoned before io.EOF.
+func (s SpeechServiceInstallEngineClientStream) Close() error {
+	return s.stream.Close()
+}
+
 // SpeechServiceHandler is an implementation of the icebath.speech.v1.SpeechService service.
 type SpeechServiceHandler interface {
 	// Returns voice settings and status for TTS, STT, and wake-word detection.
 	Voice(context.Context, *v1.VoiceRequest) (*v1.VoiceReply, error)
 	// Synthesizes text to speech, streaming PCM when live and supported, or returning complete audio files.
 	Speak(context.Context, *v1.SpeakRequest, SpeechServiceSpeakServerStream) error
-	// Transcribes an audio recording, filtering known silence hallucinations.
+	// Transcribes an audio recording, filtering known silence hallucinations. A request sent again with the same request_id gets the first
+	// answer and does nothing twice.
 	Transcribe(context.Context, *v1.TranscribeRequest) (*v1.Transcript, error)
-	// Opens a live STT stream, returning an input session ID (if supported), partial transcripts, and the final transcript. A session that
-	// receives no Feed for a minute before its audio ends closes with a final transcript explaining why.
+	// Opens live dictation, returning the input session ID, partial transcripts while the recognizer streams them, and the final
+	// transcript. A recognizer that does not stream, or a live session that could not open, keeps up to two hours of the audio and
+	// transcribes the whole recording once the audio ends. A profile that cannot transcribe is refused with FailedPrecondition, saying
+	// why and what fixes it. A session that receives no Feed for a minute before its audio ends closes with a final transcript
+	// explaining why.
 	Listen(context.Context, *v1.ListenRequest, SpeechServiceListenServerStream) error
 	// Feeds PCM audio chunks, end-of-stream signals, or cancellations to an active Listen session.
 	Feed(context.Context, *v1.FeedRequest) (*v1.FeedReply, error)
 	// Acquires or releases a warm-up lease on the voice (pre-loads it for spoken replies) or the recognizer (pre-loads a local model while
-	// the user speaks), reporting the warm-up outcome.
+	// the user speaks), reporting the warm-up outcome. Loading a local engine can take minutes.
 	Lease(context.Context, *v1.LeaseRequest) (*v1.LeaseReply, error)
-	// Arms the server host's wake-word listener for the caller, streaming the start outcome, each detection, and the end; the caller holds
+	// Arms the server host's wake-word listener for the caller, streaming the start outcome, each detection, and the end. The caller holds
 	// the listener until it disarms, the listener fails, or the stream closes.
 	Arm(context.Context, *v1.ArmRequest, SpeechServiceArmServerStream) error
-	// Stops the caller's wake-word listener; persist also turns the wake word off in settings.
+	// Stops the caller's wake-word listener. Persist also turns the wake word off in settings. A request sent again with the same
+	// request_id gets the first answer and does nothing twice.
 	Disarm(context.Context, *v1.DisarmRequest) (*v1.WakeReply, error)
 	// Releases the microphone held by the caller's wake-word listener, keeping the engine loaded.
 	PauseWake(context.Context, *v1.WakeHolder) (*v1.WakeReply, error)
@@ -390,18 +485,33 @@ type SpeechServiceHandler interface {
 	Direct(context.Context, *v1.DirectRequest) (*v1.DirectReply, error)
 	// Reports the voice chat mode and whether a live voice session can open.
 	Talk(context.Context, *v1.TalkRequest) (*v1.TalkReply, error)
-	// Exchanges a client's WebRTC offer for a live voice session answer, keeping the service credential on the server.
+	// Exchanges a client's WebRTC offer for a live voice session answer, keeping the service credential on the server. A request sent again
+	// with the same request_id gets the first answer and does nothing twice.
 	Converse(context.Context, *v1.ConverseRequest) (*v1.ConverseReply, error)
-	// Lists available TTS voices and STT recognizers, including custom user programs.
+	// Lists the TTS voices, STT recognizers, live voice services and wake-word engines with their standing, including custom user
+	// programs.
 	Services(context.Context, *v1.ServicesRequest) (*v1.ServicesReply, error)
-	// Adds a custom TTS or STT program, validating name uniqueness and command executability.
+	// Adds a custom TTS or STT program, validating name uniqueness and command executability. A request sent again with the same
+	// request_id gets the first answer and does nothing twice.
 	AddProgram(context.Context, *v1.AddProgramRequest) (*v1.ProgramReply, error)
-	// Updates a field or renames a custom TTS or STT program, validating executability.
+	// Updates a field or renames a custom TTS or STT program, validating executability. A request sent again with the same request_id
+	// gets the first answer and does nothing twice.
 	ChangeProgram(context.Context, *v1.ChangeProgramRequest) (*v1.ProgramReply, error)
-	// Removes a custom TTS or STT program and clears any active selection of it.
+	// Removes a custom TTS or STT program and clears any active selection of it. A request sent again with the same request_id gets the
+	// first answer and does nothing twice.
 	RemoveProgram(context.Context, *v1.RemoveProgramRequest) (*v1.ProgramReply, error)
-	// Lists local microphone input devices available for wake-word detection.
+	// Lists the microphones of the server's computer, marking the one a microphone setting of the profile selects and warning about a
+	// selector that matches no device or several devices, or that names a device by index.
 	Microphones(context.Context, *v1.MicrophonesRequest) (*v1.MicrophonesReply, error)
+	// Lists the speakers of the server's computer, marking the one voice.here.output_device selects and warning about its selector the
+	// way Microphones does.
+	Speakers(context.Context, *v1.SpeakersRequest) (*v1.SpeakersReply, error)
+	// Reports whether the server's computer can record and play sound: PortAudio, devices, a reachable sound server over SSH, in a
+	// container or in WSL, Termux:API, and the players found, with the fix for each problem.
+	Environment(context.Context, *v1.EnvironmentRequest) (*v1.EnvironmentReply, error)
+	// Installs what a wake-word engine needs on the server's computer: its model download, or its Python package set, streaming each
+	// step. An install that needs consent asks the session named in the request.
+	InstallEngine(context.Context, *v1.InstallEngineRequest, SpeechServiceInstallEngineServerStream) error
 	// Lists selectable option values for a voice or recognizer setting.
 	Values(context.Context, *v1.ValuesRequest) (*v1.ValuesReply, error)
 	// Selects the active voice, recognizer, or live voice service, or Automatic when empty.
@@ -435,6 +545,9 @@ func RegisterSpeechServiceHandler(server *connect.Server, svc SpeechServiceHandl
 		connect.Method{Spec: speechServiceChangeProgramSpec(), Handler: adapter.changeProgram},
 		connect.Method{Spec: speechServiceRemoveProgramSpec(), Handler: adapter.removeProgram},
 		connect.Method{Spec: speechServiceMicrophonesSpec(), Handler: adapter.microphones},
+		connect.Method{Spec: speechServiceSpeakersSpec(), Handler: adapter.speakers},
+		connect.Method{Spec: speechServiceEnvironmentSpec(), Handler: adapter.environment},
+		connect.Method{Spec: speechServiceInstallEngineSpec(), Handler: adapter.installEngine},
 		connect.Method{Spec: speechServiceValuesSpec(), Handler: adapter.values},
 		connect.Method{Spec: speechServiceChooseSpec(), Handler: adapter.choose},
 		connect.Method{Spec: speechServiceSetWakeSpec(), Handler: adapter.setWake},
@@ -483,6 +596,22 @@ func (s SpeechServiceArmServerStream) SendHeaders() error {
 
 // Send sends a response message to the client.
 func (s SpeechServiceArmServerStream) Send(res *v1.Armed) error {
+	return s.stream.Send(res)
+}
+
+// SpeechServiceInstallEngineServerStream is the server stream for the SpeechService's InstallEngine
+// RPC.
+type SpeechServiceInstallEngineServerStream struct {
+	stream connect.ServerStream
+}
+
+// SendHeaders flushes the response headers without a message. The first Send does this implicitly.
+func (s SpeechServiceInstallEngineServerStream) SendHeaders() error {
+	return s.stream.SendHeaders()
+}
+
+// Send sends a response message to the client.
+func (s SpeechServiceInstallEngineServerStream) Send(res *v1.InstallEngineEvent) error {
 	return s.stream.Send(res)
 }
 
@@ -567,6 +696,18 @@ func (UnimplementedSpeechServiceHandler) RemoveProgram(context.Context, *v1.Remo
 
 func (UnimplementedSpeechServiceHandler) Microphones(context.Context, *v1.MicrophonesRequest) (*v1.MicrophonesReply, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.speech.v1.SpeechService.Microphones is not implemented")
+}
+
+func (UnimplementedSpeechServiceHandler) Speakers(context.Context, *v1.SpeakersRequest) (*v1.SpeakersReply, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.speech.v1.SpeechService.Speakers is not implemented")
+}
+
+func (UnimplementedSpeechServiceHandler) Environment(context.Context, *v1.EnvironmentRequest) (*v1.EnvironmentReply, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.speech.v1.SpeechService.Environment is not implemented")
+}
+
+func (UnimplementedSpeechServiceHandler) InstallEngine(context.Context, *v1.InstallEngineRequest, SpeechServiceInstallEngineServerStream) error {
+	return connect.NewError(connect.CodeUnimplemented, "icebath.speech.v1.SpeechService.InstallEngine is not implemented")
 }
 
 func (UnimplementedSpeechServiceHandler) Values(context.Context, *v1.ValuesRequest) (*v1.ValuesReply, error) {
@@ -743,6 +884,30 @@ func (c *speechServiceClient) Microphones(ctx context.Context, req *v1.Microphon
 		return nil, err
 	}
 	return &res, nil
+}
+
+func (c *speechServiceClient) Speakers(ctx context.Context, req *v1.SpeakersRequest) (*v1.SpeakersReply, error) {
+	var res v1.SpeakersReply
+	if err := c.client.CallUnary(ctx, speechServiceSpeakersSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *speechServiceClient) Environment(ctx context.Context, req *v1.EnvironmentRequest) (*v1.EnvironmentReply, error) {
+	var res v1.EnvironmentReply
+	if err := c.client.CallUnary(ctx, speechServiceEnvironmentSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *speechServiceClient) InstallEngine(ctx context.Context, req *v1.InstallEngineRequest) (SpeechServiceInstallEngineClientStream, error) {
+	stream, err := c.client.CallServerStream(ctx, speechServiceInstallEngineSpec(), req)
+	if err != nil {
+		return SpeechServiceInstallEngineClientStream{}, err
+	}
+	return SpeechServiceInstallEngineClientStream{stream: stream}, nil
 }
 
 func (c *speechServiceClient) Values(ctx context.Context, req *v1.ValuesRequest) (*v1.ValuesReply, error) {
@@ -997,6 +1162,38 @@ func (h speechServiceHandler) microphones(ctx context.Context, _ connect.Spec, s
 		return err
 	}
 	return stream.Send(res)
+}
+
+func (h speechServiceHandler) speakers(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.SpeakersRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Speakers(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h speechServiceHandler) environment(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.EnvironmentRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Environment(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h speechServiceHandler) installEngine(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.InstallEngineRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	return h.svc.InstallEngine(ctx, &req, SpeechServiceInstallEngineServerStream{stream: stream})
 }
 
 func (h speechServiceHandler) values(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {

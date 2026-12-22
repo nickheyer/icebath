@@ -21,15 +21,11 @@ const (
 	MaxExportMessages = Key + ".max_export_messages"
 	MaxResumeMessages = Key + ".max_resume_messages"
 	ShowSubagents     = Key + ".show_subagents"
-	// Open session limits per terminal, per profile, server-wide, and for concurrent replies.
-	MaxOpenPerTerminal = Key + ".max_open_per_terminal"
-	MaxLivePerProfile  = Key + ".max_live_per_profile"
-	MaxLive            = Key + ".max_live_sessions"
-	MaxConcurrent      = Key + ".max_concurrent_sessions"
-	// Remember the last session per terminal for continuation.
-	TerminalContinue = Key + ".terminal_continue"
-	// Open the profile's latest session at startup instead of starting a new one.
-	ResumeLast = Key + ".resume_last"
+	// Open session limits per window, per profile, server-wide, and for concurrent replies.
+	MaxOpenPerWindow  = Key + ".max_open_per_window"
+	MaxLivePerProfile = Key + ".max_live_per_profile"
+	MaxLive           = Key + ".max_live_sessions"
+	MaxConcurrent     = Key + ".max_concurrent_sessions"
 )
 
 // Settings for resuming replies interrupted by a server shutdown.

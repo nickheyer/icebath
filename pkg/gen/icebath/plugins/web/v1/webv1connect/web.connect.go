@@ -33,16 +33,18 @@ const (
 var (
 	webServiceListSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_web_v1_web_proto.Services().ByName("WebService").Methods().ByName("List"),
-			Procedure:  WebServiceListProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_web_v1_web_proto.Services().ByName("WebService").Methods().ByName("List"),
+			Procedure:        WebServiceListProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	webServiceChooseSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_web_v1_web_proto.Services().ByName("WebService").Methods().ByName("Choose"),
-			Procedure:  WebServiceChooseProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_web_v1_web_proto.Services().ByName("WebService").Methods().ByName("Choose"),
+			Procedure:        WebServiceChooseProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 )

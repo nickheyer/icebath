@@ -101,7 +101,7 @@ func TestAClientElsewhereSeesTheRecordAndImportsNoFolderOfThisComputer(t *testin
 		t.Errorf("Plan from elsewhere of an export listing the folder %s = %v, looked at %d times, want the item refused unread", secret,
 			items, looked.Load())
 	}
-	local := migratev1connect.NewMigrateServiceClient(client.InProcess(srv.Services, client.NewWindow("default")))
+	local := migratev1connect.NewMigrateServiceClient(client.InProcess(srv.Services, client.NewIdentity("default")))
 	planned, err = local.Plan(t.Context(), &migratev1.PlanRequest{Ask: &migratev1.Ask{Source: "listing", Text: "the export"}})
 	if err != nil {
 		t.Fatalf("Plan of a pasted export on this computer = %v", err)

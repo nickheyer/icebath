@@ -29,7 +29,7 @@ const (
 )
 
 // stalledNote is sent to session watchers when the liveness watchdog cancels a stalled turn.
-const stalledNote = "⚠ This turn made no progress for %s, so icebath stopped it and released the conversation lease so the " +
+const stalledNote = "This turn made no progress for %s, so icebath stopped it and released the conversation lease so the " +
 	"conversation can continue. Send your message again to retry."
 
 // progress tracks turn activity timestamps, event counts, and active requests or tool calls for the liveness watchdog.
@@ -141,7 +141,7 @@ func (w *watchdog) tick(now time.Time) bool {
 	idle := w.idle
 	r.mu.Lock()
 	doing := r.doing
-	w.a.notify(r, fmt.Sprintf(stalledNote, strs.About(idle)))
+	w.a.warned(r, fmt.Sprintf(stalledNote, strs.About(idle)))
 	r.halts(hooks.StopStalled)
 	stopped := time.Now()
 	r.mu.Unlock()

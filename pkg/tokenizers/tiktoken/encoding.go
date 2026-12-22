@@ -134,11 +134,6 @@ func (e *Encoding) ordinary(text string, from, to int, ids []int, where [][2]int
 	return ids, where
 }
 
-// EncodeOrdinary returns the token IDs for text with special tokens treated as ordinary text.
-func (e *Encoding) EncodeOrdinary(text string) []int {
-	return e.Encode(text, false)
-}
-
 // DecodeBytes concatenates the raw byte sequences for ids.
 func (e *Encoding) DecodeBytes(ids []int) []byte {
 	var out []byte

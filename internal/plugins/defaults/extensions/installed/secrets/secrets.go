@@ -99,7 +99,8 @@ func (s store) title() string {
 
 func (s store) Spec() secrets.Spec {
 	return secrets.Spec{Name: s.name(), Label: s.title(), Short: s.title(), Shape: secrets.Bulk, Hints: map[secrets.Failure]string{
-		secrets.NotConfigured: "Enable extension " + s.guest.Extension().Title() + " in /extensions, or restart it there."}}
+		secrets.NotConfigured: "Enable extension " + s.guest.Extension().Title() + " with /extensions on " + s.guest.Extension().Name +
+			", or restart it with /extensions restart " + s.guest.Extension().Name + "."}}
 }
 
 // Fetch queries the running extension for secrets without restarting it if stopped.
@@ -156,7 +157,7 @@ func (s sections) Sections(values *config.Config) []config.Section {
 				{Key: secretsconfig.Of(name, secretsconfig.Override), Title: "Replace", About: "Replace values that your shell or keys file already set.",
 					Default: false},
 				{Key: secretsconfig.Of(name, secretsconfig.Timeout), Title: "Timeout", About: "Wait limit for loading secrets before continuing.",
-					Default: 2 * time.Minute, Min: config.Bound(time.Second), DefaultBelow: true, Advanced: true},
+					Default: 2 * time.Minute, Min: config.Bound(time.Second), Advanced: true},
 				{Key: secretsconfig.Of(name, asked), Title: "Variables", About: "Variables to load from " + title + ".", Default: []string{},
 					Empty: true, Entry: &config.Entry{Noun: "variable"}, Advanced: true},
 			}})

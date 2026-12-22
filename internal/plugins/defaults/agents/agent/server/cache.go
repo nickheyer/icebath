@@ -32,8 +32,13 @@ import (
 // cacheWarmTask is the billing and reporting task name for prompt cache keep-alives.
 const cacheWarmTask = "cache_warm"
 
-// accountWait bounds how long recording a keep-alive's usage and pricing may take.
-var accountWait = 10 * time.Second
+// accountWait bounds how long recording a keep-alive's usage and pricing may take, unless the agent's accounting says otherwise.
+const accountWait = 10 * time.Second
+
+// accountTimeout returns how long recording usage and pricing may take: the agent's accounting, else accountWait.
+func (a *Agent) accountTimeout() time.Duration {
+	return cmp.Or(a.accounting, accountWait)
+}
 
 var (
 	// errCacheReleased indicates the session is no longer active in this process.
@@ -102,7 +107,7 @@ func (o cacheOwner) Replay(ctx context.Context, session string, sent *provider.S
 // Returns the billed amount and whether pricing was known.
 func (o cacheOwner) Account(session string, route provider.Route, usage provider.Usage, tier string, event *promptcache.Event) (float64, bool) {
 	a := o.a
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(a.ctx), accountWait)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(a.ctx), a.accountTimeout())
 	defer cancel()
 	r := a.here(session)
 	store, storeErr := a.store()
@@ -737,7 +742,7 @@ func (a *Agent) cacheHooks(ctx context.Context, r *run, settings *config.Config,
 			event.Chars, event.ToolCalls = utf8.RuneCountInString(response.Message.GetText()), len(response.Message.GetToolCalls())
 			if host := a.models.Host(); host != nil && response.Usage != nil {
 				usage := *response.Usage
-				pricing, cancel := context.WithTimeout(ctx, accountWait)
+				pricing, cancel := context.WithTimeout(ctx, a.accountTimeout())
 				priced := host.Cost(pricing, settings, route, usage.WithWriteTier(promptcache.RequestTier(attempt, a.transports.Ceiling(settings,
 					route), usage.CacheWrite)))
 				cancel()

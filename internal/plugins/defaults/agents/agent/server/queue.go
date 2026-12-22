@@ -231,7 +231,8 @@ func (a *Agent) editQueued(id string, p pick, text string) (string, []*agentv1.P
 				return "", fmt.Errorf("Waiting message %d was not changed because it is a background result. Send it or remove it.", n)
 			}
 			a.settleAdmission(r, item.admission)
-			// A hidden send, a live voice delegation and a quiet wakeup stay what they were; a title preview belonged to the text replaced.
+			// A hidden send stays hidden, a live voice delegation stays live and a quiet wakeup stays quiet. A title preview belongs to
+			// the text replaced.
 			item.text, item.display = text, ""
 			item.byline = byline{author: item.author, unshown: item.unshown, live: item.live, spoken: item.spoken, quietWake: item.quietWake}
 			item.admission = a.admit(r, text, item.byline)
@@ -428,6 +429,23 @@ func (a *Agent) EditQueued(_ context.Context, id string, n int, text string) (st
 	return note, err
 }
 
+// QueuedText says what 1-based waiting message n holds and how to replace it, for /queue edit N given no new text. A client that
+// edits the message in place reads it with ListQueue and sends the new text with EditQueued.
+func (a *Agent) QueuedText(_ context.Context, id string, n int) (string, error) {
+	note, _, err := a.onQueue(id, func(_ *run, listed []*agentv1.Pending) (string, error) {
+		pending, place, err := pick{place: n}.of(listed)
+		if err != nil {
+			return "", err
+		}
+		if pending.GetResult() {
+			return fmt.Sprintf("Waiting message %d is a background result, so its text can't change. Send it or remove it.", place), nil
+		}
+		return fmt.Sprintf("Waiting message %d is “%s”. Send /queue edit %d followed by the new text to replace it.", place,
+			strs.Line(pending.GetText()), place), nil
+	})
+	return note, err
+}
+
 // RemoveQueued deletes 1-based waiting message n.
 func (a *Agent) RemoveQueued(_ context.Context, id string, n int) (string, error) {
 	note, _, err := a.removeQueued(id, pick{place: n})
@@ -569,16 +587,20 @@ func (s *service) EditQueued(ctx context.Context, request *agentv1.EditQueuedReq
 	return &agentv1.EditQueuedResponse{Said: said, Messages: messages}, nil
 }
 
+// RemoveQueued takes a waiting message out of the session's queue, once per request ID.
 func (s *service) RemoveQueued(ctx context.Context, request *agentv1.RemoveQueuedRequest) (*agentv1.RemoveQueuedResponse, error) {
-	r, err := s.agent.gate(ctx, request.GetProfile(), request.GetSessionId())
-	if err != nil {
-		return nil, err
-	}
-	said, messages, err := s.agent.removeQueued(r.sessionID(), pick{id: request.GetId()})
-	if err != nil {
-		return nil, refusal(err)
-	}
-	return &agentv1.RemoveQueuedResponse{Said: said, Messages: messages}, nil
+	return once(ctx, s.agent, &s.keyed.removeQueued, request.GetProfile(), request.GetRequestId(), []string{request.GetSessionId()},
+		func(ctx context.Context) (*agentv1.RemoveQueuedResponse, error) {
+			r, err := s.agent.gate(ctx, request.GetProfile(), request.GetSessionId())
+			if err != nil {
+				return nil, err
+			}
+			said, messages, err := s.agent.removeQueued(r.sessionID(), pick{id: request.GetId()})
+			if err != nil {
+				return nil, refusal(err)
+			}
+			return &agentv1.RemoveQueuedResponse{Said: said, Messages: messages}, nil
+		})
 }
 
 func (s *service) MoveQueued(ctx context.Context, request *agentv1.MoveQueuedRequest) (*agentv1.MoveQueuedResponse, error) {
@@ -593,28 +615,36 @@ func (s *service) MoveQueued(ctx context.Context, request *agentv1.MoveQueuedReq
 	return &agentv1.MoveQueuedResponse{Said: said, Messages: messages}, nil
 }
 
+// SteerQueued hands a waiting message to the running reply, once per request ID.
 func (s *service) SteerQueued(ctx context.Context, request *agentv1.SteerQueuedRequest) (*agentv1.SteerQueuedResponse, error) {
-	r, err := s.agent.gate(ctx, request.GetProfile(), request.GetSessionId())
-	if err != nil {
-		return nil, err
-	}
-	said, messages, err := s.agent.steerQueued(ctx, r.sessionID(), pick{id: request.GetId()})
-	if err != nil {
-		return nil, refusal(err)
-	}
-	return &agentv1.SteerQueuedResponse{Said: said, Messages: messages}, nil
+	return once(ctx, s.agent, &s.keyed.steerQueued, request.GetProfile(), request.GetRequestId(), []string{request.GetSessionId()},
+		func(ctx context.Context) (*agentv1.SteerQueuedResponse, error) {
+			r, err := s.agent.gate(ctx, request.GetProfile(), request.GetSessionId())
+			if err != nil {
+				return nil, err
+			}
+			said, messages, err := s.agent.steerQueued(ctx, r.sessionID(), pick{id: request.GetId()})
+			if err != nil {
+				return nil, refusal(err)
+			}
+			return &agentv1.SteerQueuedResponse{Said: said, Messages: messages}, nil
+		})
 }
 
+// ReleaseQueue sends the session's held messages now, once per request ID.
 func (s *service) ReleaseQueue(ctx context.Context, request *agentv1.ReleaseQueueRequest) (*agentv1.ReleaseQueueResponse, error) {
-	r, err := s.agent.gate(ctx, request.GetProfile(), request.GetSessionId())
-	if err != nil {
-		return nil, err
-	}
-	said, messages, err := s.agent.releaseQueue(r.sessionID())
-	if err != nil {
-		return nil, refusal(err)
-	}
-	return &agentv1.ReleaseQueueResponse{Said: said, Messages: messages}, nil
+	return once(ctx, s.agent, &s.keyed.releaseQueue, request.GetProfile(), request.GetRequestId(), []string{request.GetSessionId()},
+		func(ctx context.Context) (*agentv1.ReleaseQueueResponse, error) {
+			r, err := s.agent.gate(ctx, request.GetProfile(), request.GetSessionId())
+			if err != nil {
+				return nil, err
+			}
+			said, messages, err := s.agent.releaseQueue(r.sessionID())
+			if err != nil {
+				return nil, refusal(err)
+			}
+			return &agentv1.ReleaseQueueResponse{Said: said, Messages: messages}, nil
+		})
 }
 
 func (s *service) ClearQueue(ctx context.Context, request *agentv1.ClearQueueRequest) (*agentv1.ClearQueueResponse, error) {

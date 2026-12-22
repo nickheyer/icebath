@@ -54,7 +54,7 @@ func (s *Service) Keep(ctx context.Context, cfg *config.Config, route runner.Rou
 			return err
 		}
 	}
-	return storeOf(cfg).Change(ctx, func(hooks map[string]*Hook) error {
+	err := storeOf(cfg).Change(ctx, func(hooks map[string]*Hook) error {
 		old := hooks[name]
 		if old != nil && old.Owner != route.Owner {
 			return fmt.Errorf("Webhook %s already exists and is not owned by %s.", name, route.Owner)
@@ -73,9 +73,13 @@ func (s *Service) Keep(ctx context.Context, cfg *config.Config, route runner.Rou
 		hooks[name] = hook
 		return nil
 	})
+	if err == nil {
+		s.raise(cfg.Profile())
+	}
+	return err
 }
 
-// Drop deletes a route, cancels its pending runs, and clears its journal entries; returns false if not found.
+// Drop deletes a route, cancels its pending runs, and clears its journal entries. It returns false if the route is not found.
 func (s *Service) Drop(ctx context.Context, cfg *config.Config, name string) (bool, error) {
 	name = normalName(name)
 	dropped := false
@@ -87,9 +91,10 @@ func (s *Service) Drop(ctx context.Context, cfg *config.Config, name string) (bo
 	if err != nil || !dropped {
 		return false, err
 	}
+	s.raise(cfg.Profile())
 	s.dropHook(cfg.Profile(), name, "The webhook subscription ended before coalesced events ran.")
 	s.host.CancelOf(cfg.Profile(), Source, name, "The webhook subscription ended.")
-	return true, journalOf(cfg).forget(ctx, name)
+	return true, s.journal(cfg).forget(ctx, name)
 }
 
 // Kept returns all routes for the profile owned by owner, sorted by name.

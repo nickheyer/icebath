@@ -35,7 +35,7 @@ func withUnarmed(t *testing.T, fn func()) {
 }
 
 // Verify Keep tracks the union of owners, ignores relative and duplicate paths, leaves Stamp unchanged
-// when the union is unchanged, and behaves as a no-op before Arm.
+// when the union is unchanged, and behaves as a no-op before arm.
 func TestKeepUnionAndStamp(t *testing.T) {
 	dir := t.TempDir()
 	p1 := filepath.Join(dir, "one")
@@ -48,10 +48,10 @@ func TestKeepUnionAndStamp(t *testing.T) {
 	withUnarmed(t, func() {
 		Keep("a", []string{p1, p1, "relative/path"})
 		if got := Kept(); got != nil {
-			t.Fatalf("Kept() before Arm = %v, want nil", got)
+			t.Fatalf("Kept() before arm = %v, want nil", got)
 		}
 		if got := Read().Paths; got != 1 {
-			t.Fatalf("Read().Paths before Arm = %d, want 1", got)
+			t.Fatalf("Read().Paths before arm = %d, want 1", got)
 		}
 		cmd := shellCmd("printf ok", "echo ok")
 		out, err := Output(cmd)
@@ -61,7 +61,7 @@ func TestKeepUnionAndStamp(t *testing.T) {
 		Keep("a", nil)
 	})
 
-	Arm()
+	arm()
 	Keep("a", []string{p1, p1, "relative/path"})
 	Keep("b", []string{p2})
 	if got := Read().Paths; got != 2 {
@@ -94,7 +94,7 @@ func TestKeepUnionAndStamp(t *testing.T) {
 	}
 }
 
-// Verify Arm applies paths kept beforehand and advances Stamp/Moved on non-live mechanisms.
+// Verify arm applies paths kept beforehand and advances Stamp/Moved on non-live mechanisms.
 func TestArmAdvancesStampForPreKeptPaths(t *testing.T) {
 	p1 := filepath.Join(t.TempDir(), "pre")
 	t.Cleanup(func() { Keep("pre-arm", nil) })
@@ -106,16 +106,16 @@ func TestArmAdvancesStampForPreKeptPaths(t *testing.T) {
 		if got := Stamp(); got != stamp {
 			t.Fatalf("unarmed Keep changed Stamp: %d -> %d", stamp, got)
 		}
-		Arm()
+		arm()
 		mode := Read().Mode
 		if mode == Landlock || mode == Sandbox {
 			select {
 			case <-ch:
 			default:
-				t.Fatal("Arm did not close Moved channel for pre-kept paths under non-live mode")
+				t.Fatal("arm did not close Moved channel for pre-kept paths under non-live mode")
 			}
 			if Stamp() == stamp {
-				t.Fatal("Arm did not advance Stamp for pre-kept paths under non-live mode")
+				t.Fatal("arm did not advance Stamp for pre-kept paths under non-live mode")
 			}
 		}
 		Keep("pre-arm", nil)
@@ -124,7 +124,7 @@ func TestArmAdvancesStampForPreKeptPaths(t *testing.T) {
 
 // Verify Moved closes when the kept union changes under non-live mechanisms and stays open under live ones.
 func TestMovedFiresOnChange(t *testing.T) {
-	Arm()
+	arm()
 	dir := t.TempDir()
 	p1 := filepath.Join(dir, "one")
 	p2 := filepath.Join(dir, "two")

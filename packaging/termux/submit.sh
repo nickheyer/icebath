@@ -25,7 +25,7 @@ version=$(recipe_version "$dir/build.sh")
 [ -n "$version" ] || { printf 'submit: missing TERMUX_PKG_VERSION in %s/build.sh\n' "$dir" >&2; exit 1; }
 branch=icebath-$version
 
-# Send a GitHub API request ($1=method, $2=path, [$3=json]); stores response in $body and HTTP status in $code.
+# Send a GitHub API request ($1=method, $2=path, [$3=json]), storing the response in $body and the HTTP status in $code.
 call() {
     if [ $# -eq 2 ]; then
         code=$(curl -sS -o "$body" -w '%{http_code}' -H "Authorization: Bearer $TERMUX_TOKEN" -H 'Accept: application/vnd.github+json' \
@@ -60,7 +60,7 @@ supersede() {
     done < "$work/older"
 }
 
-# Use local build.sh for new packages; for updates, bump upstream version and reset revision.
+# Use the local build.sh for a new package. For an update, bump the upstream version and reset the revision.
 call GET "/repos/$upstream/contents/$path?ref=$base"
 case $code in
     200)
@@ -68,7 +68,7 @@ case $code in
         theirs=$(recipe_version "$work/theirs")
         newest=$(printf '%s\n%s\n' "$theirs" "$version" | sort -V | tail -n 1)
         if [ "$theirs" = "$version" ] || [ "$newest" = "$theirs" ]; then
-            printf 'submit: %s (%s) already has icebath %s; skipping\n' "$upstream" "$base" "$theirs"
+            printf 'submit: %s (%s) already has icebath %s, so there is nothing to submit\n' "$upstream" "$base" "$theirs"
             exit 0
         fi
         sed -e "s/^TERMUX_PKG_VERSION=.*/TERMUX_PKG_VERSION=\"$version\"/" -e '/^TERMUX_PKG_REVISION=/d' "$work/theirs" > "$work/recipe"
@@ -98,7 +98,7 @@ case $code in
             exit 0
         fi
         cp "$dir/build.sh" "$work/recipe"
-        title='addpkg(main/icebath): A tiling agentic harness and netrunner toolkit'
+        title='addpkg(main/icebath): A headless agentic harness and netrunner toolkit'
         ;;
     *) refuse GET "/repos/$upstream/contents/$path" ;;
 esac

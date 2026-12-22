@@ -2,79 +2,158 @@ syntax = "proto3";
 
 package icebath.plugins.securityguidance.v1;
 
+import "icebath/options/v1/options.proto";
+
+// Flags dangerous code patterns in what the agent writes: the status of a profile and its changes, one switch per pattern, file and
+// text scans, and the /security-guidance verbs.
 service SecurityGuidanceService {
   // Returns security guidance status, active mode, and pattern match counts for a profile.
-  rpc Status(StatusRequest) returns (StatusResponse);
-  // Enables or disables a single security pattern for a profile.
-  rpc Rule(RuleRequest) returns (RuleResponse);
-  // Scans a local file or inline text for matching security patterns and returns corresponding reminders.
-  rpc Scan(ScanRequest) returns (ScanResponse);
-  // Executes a /security-guidance slash command line and returns the formatted output.
-  rpc Command(CommandRequest) returns (CommandResponse);
+  rpc Status(StatusRequest) returns (StatusResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Sends the status of a profile at once, and again each time it changes: a security_guidance setting, an environment variable that
+  // overrides one, or a match count. A message is sent only when it differs from the one before. The stream ends when the client
+  // closes it.
+  rpc Watch(StatusRequest) returns (stream StatusResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Enables or disables a single security pattern for a profile and returns the pattern after the change.
+  rpc Rule(RuleRequest) returns (RuleResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Scans a file on the server's computer, or inline text, for matching security patterns and returns corresponding reminders.
+  rpc Scan(ScanRequest) returns (ScanResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Executes the words that follow /security-guidance in a typed slash command, and returns the formatted answer.
+  rpc Command(CommandRequest) returns (CommandResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
 }
 
+// Profile for Status and Watch.
 message StatusRequest {
-  // Target profile name; defaults to the terminal's active profile if empty.
+  // Target profile name, defaults to the active profile when empty.
   string profile = 1;
 }
 
 // Security pattern rule for detecting unsafe code writes.
 message Rule {
+  // Stable name of the pattern, as /security-guidance rule and RuleRequest.name take it, such as "child_process_exec".
   string name = 1;
+  // Short title for showing to a person, such as "Node exec".
   string title = 2;
+  // Short description of the code the pattern catches, with no trailing period.
   string about = 3;
-  // Indicates whether the pattern is active for the profile.
+  // Indicates whether the pattern is switched on for the profile.
   bool on = 4;
-  // Cumulative warnings and blocked writes since icebath started.
+  // Writes the pattern warned about since the server started, in this profile.
   int32 warned = 5;
+  // Writes the pattern refused since the server started, in this profile.
   int32 refused = 6;
   // Pattern compilation error message, or empty if valid.
   string broken = 7;
+  // The pattern checks the agent's writes: security guidance is on for the profile, the pattern is on and it compiled.
+  bool active = 8;
+  // Short state for showing beside the pattern: "Pattern failed to compile", the number of matches such as "3 matches", or
+  // "No matches".
+  string state = 9;
+  // Sentence with the counts since the server started, such as "Since the server started: warned 2, refused 1.", or empty with no
+  // matches.
+  string tally = 10;
 }
 
+// Security guidance in one profile.
 message StatusResponse {
+  // Security guidance checks the agent's writes: the setting is on and no environment variable turns it off.
   bool enabled = 1;
   // Enforcement mode: "warn", "first", or "block".
   string mode = 2;
   // Re-warns on every match rather than once per file per session when true.
   bool repeat = 3;
+  // Every built-in pattern, in the same order as /security-guidance rules.
   repeated Rule rules = 4;
   // Environment variable overrides affecting settings, each with a description of its effect.
   repeated string overrides = 5;
+  // The status in sentences, as /security-guidance status answers.
+  string said = 6;
+  // Number of patterns that check the agent's writes, active ones in rules.
+  int32 active = 7;
+  // Description of the mode's response to a dangerous write, such as "warns the agent and allows the write".
+  string response = 8;
 }
 
+// Switches one pattern on or off.
 message RuleRequest {
+  // Target profile name, defaults to the active profile when empty.
   string profile = 1;
+  // Name of the pattern, matched without regard to letter case.
   string name = 2;
+  // True switches the pattern on, false switches it off.
   bool on = 3;
 }
 
-message RuleResponse {}
+// What switching a pattern did.
+message RuleResponse {
+  // The pattern after the change.
+  Rule rule = 1;
+  // Sentence about the change, such as "Node exec is off for this profile.", followed by anything that still keeps the pattern from
+  // checking writes.
+  string said = 2;
+}
 
+// Asks which patterns a file or a text matches.
 message ScanRequest {
+  // Target profile name, defaults to the active profile when empty.
   string profile = 1;
-  // Local file path to scan, or the destination path when scanning inline text.
+  // File to scan on the server's computer, or the destination path when scanning inline text. A leading ~ is the server's home
+  // folder.
   string path = 2;
-  // Inline text to scan instead of reading from disk; reads the file at path when empty.
+  // Inline text to scan instead of reading from disk. The file at path is read when this is empty.
   string text = 3;
+  // The folder to resolve a relative path against, such as the client's session folder. A relative path to read with no folder is
+  // refused.
+  string cwd = 4;
 }
 
+// One pattern that matched.
 message Finding {
+  // Name of the pattern that matched.
   string name = 1;
+  // Guidance about the pattern, in the words the agent receives.
   string reminder = 2;
+  // Short title of the pattern.
+  string title = 3;
+  // Short description of the code the pattern catches, with no trailing period.
+  string about = 4;
 }
 
+// Patterns that matched a scan.
 message ScanResponse {
+  // Every enabled pattern that matched, in the order of the built-in patterns.
   repeated Finding findings = 1;
   // Formatted guidance message passed to the agent for matched findings, or empty if none.
   string guidance = 2;
+  // Sentence about the scan: which patterns matched the path, or that none did.
+  string said = 3;
+  // The path that was scanned, made absolute.
+  string path = 4;
 }
 
+// A /security-guidance line to run.
 message CommandRequest {
+  // Target profile name, defaults to the active profile when empty. A line that starts with "@profile" acts on that profile instead.
   string profile = 1;
+  // The words after /security-guidance, such as "rule eval_injection off".
   string line = 2;
+  // The folder to resolve relative paths in the line against, such as the path for /security-guidance scan.
+  string cwd = 3;
 }
 
+// Answer to a /security-guidance line.
 message CommandResponse {
+  // The text the command answers with.
   string said = 1;
 }

@@ -12,8 +12,19 @@ import (
 // mention matches an @handle reference.
 var mention = compiled(`(?i)@([A-Za-z0-9][A-Za-z0-9._:-]*)`)
 
-// everyone lists reserved handles that address all room members.
-var everyone = sync.OnceValue(func() map[string]bool { return map[string]bool{"all": true, "everyone": true} })
+// Reserved returns the handles that address every room member at once, which no member can take.
+func Reserved() []string {
+	return []string{"all", "everyone"}
+}
+
+// everyone indexes the reserved handles.
+var everyone = sync.OnceValue(func() map[string]bool {
+	out := map[string]bool{}
+	for _, handle := range Reserved() {
+		out[handle] = true
+	}
+	return out
+})
 
 // pass matches a "(pass)" reply with optional parentheses, trailing period, and surrounding whitespace.
 var pass = compiled(`(?i)^\(?[\s\x{0b}\x{1c}-\x{1f}\x{85}\pZ]*pass[\s\x{0b}\x{1c}-\x{1f}\x{85}\pZ]*\)?\.?$`)

@@ -327,8 +327,14 @@ func (l *Link) Tell(text string) {
 		return
 	}
 	l.mu.Lock()
+	changed := l.note != text
 	l.note = text
+	served := l.served()
 	l.mu.Unlock()
+	// The chat app lists show the note, so a client watching one hears of it.
+	if changed {
+		l.host.platformsMoved(served...)
+	}
 	if text != "" {
 		l.host.sessions.TellIn(l.Profile(), text)
 	}
@@ -337,8 +343,13 @@ func (l *Link) Tell(text string) {
 // Needs marks the link as waiting for an external program to be installed, cleared on next connect.
 func (l *Link) Needs(program string) {
 	l.mu.Lock()
+	changed := l.needs != program
 	l.needs = program
+	served := l.served()
 	l.mu.Unlock()
+	if changed && l.host != nil {
+		l.host.platformsMoved(served...)
+	}
 }
 
 // Remedy describes a configuration toggle offered to resolve a connection failure.
@@ -354,8 +365,13 @@ type Remedy struct {
 // Offers attaches a Remedy to the link status until the next successful connection.
 func (l *Link) Offers(remedy Remedy) {
 	l.mu.Lock()
+	changed := l.remedy == nil || *l.remedy != remedy
 	l.remedy = &remedy
+	served := l.served()
 	l.mu.Unlock()
+	if changed && l.host != nil {
+		l.host.platformsMoved(served...)
+	}
 }
 
 // Admitted returns a channel that closes once the link is connected: the gateway took the account for this profile and attached the
@@ -503,8 +519,8 @@ func (l *Link) Serve(address, written string, handler http.Handler) (string, err
 	}
 	listener, err := net.Listen("tcp", address)
 	if err != nil {
-		return "", fmt.Errorf("%s cannot listen on %s. Stop the conflicting process or change the address in %s settings: %w",
-			l.Platform.Title, strings.TrimSpace(written), l.Platform.Title, httpx.Unaddressed(err))
+		return "", fmt.Errorf("%s cannot listen on %s. Stop the conflicting process or change the address with /settings %s: %w",
+			l.Platform.Title, strings.TrimSpace(written), gatewayconfig.Platform(l.Platform.Name), httpx.Unaddressed(err))
 	}
 	server := &http.Server{Handler: handler, ReadHeaderTimeout: 10 * time.Second, BaseContext: func(net.Listener) context.Context { return l.ctx }}
 	l.mu.Lock()
@@ -1000,8 +1016,8 @@ func (g *Gateway) turnedOff(cfg *config.Config, carrier Platform, off []Platform
 		event = log.Warn()
 	}
 	event.Str("profile", cfg.Profile()).Str("app", carrier.Name).Strs("off", titles).
-		Msg(carrier.Title + " carries every chat of this profile, so " + strs.And(titles) + " stay off. Turn on Direct apps alongside in " +
-			carrier.Title + " settings to keep them.")
+		Msg(carrier.Title + " carries every chat of this profile, so " + strs.And(titles) + " stay off. Turn on Direct apps alongside with " +
+			"/settings " + gatewayconfig.Platform(carrier.Name) + " to keep them.")
 }
 
 // ensure creates, rebuilds (on config change), or retries (after backoff) the connection for key.
@@ -1376,12 +1392,11 @@ func (g *Gateway) Reconnect(profile, platform string) error {
 	if !ok {
 		return fmt.Errorf("No chat app named %s exists.", platform)
 	}
-	if !Wanted(cfg, found) {
-		return fmt.Errorf("%s is not configured or is disabled. Configure it in /settings chat apps.", found.Title)
+	if why := Unready(cfg, found); why != "" {
+		return errors.New(why)
 	}
 	if carrier, carried := g.carrier(cfg); carried && carrier.Name != found.Name {
-		return fmt.Errorf("%s carries every chat of %s, so %s stays off. Turn on Direct apps alongside in %s settings to connect it.",
-			carrier.Title, cfg.Profile(), found.Title, carrier.Title)
+		return errors.New(carriedOff(cfg, carrier, found, "connect it"))
 	}
 	if g.access != nil {
 		if refusal := g.access.RefusesStart(cfg, found.Name, found.Title, found.Access); refusal != nil {

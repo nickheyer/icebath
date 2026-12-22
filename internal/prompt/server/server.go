@@ -1,124 +1,79 @@
 package server
 
 import (
-	"bytes"
-	"cmp"
 	"context"
-	"encoding/json"
 	"errors"
-	"slices"
 	"strings"
-	"unicode/utf8"
 
 	"connectrpc.com/connect/v2"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/prompt"
 	"github.com/nickheyer/icebath/v2/internal/server"
+	"github.com/nickheyer/icebath/v2/internal/surface"
 	promptv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/prompt/v1"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/prompt/v1/promptv1connect"
 )
 
+// service serves the prompt of a new session and the surfaces it can be built for.
 type service struct {
+	host   *server.Server
 	config *config.Config
 	prompt *prompt.Prompt
 }
 
+// Register serves PromptService on host.
 func Register(host *server.Server, cfg *config.Config, p *prompt.Prompt) {
-	host.Register(&service{config: cfg, prompt: p})
+	host.Register(&service{host: host, config: cfg, prompt: p})
 }
 
 func (s *service) Mount(services *connect.Server) {
 	promptv1connect.RegisterPromptServiceHandler(services, s)
 }
 
-// Size computes the system prompt, tool definitions, and context file breakdown for a new session.
+// Surfaces lists the surfaces a session prompt can be built for, the surface of a session whose maker names none, and the surface a
+// session the caller starts runs on.
+func (s *service) Surfaces(ctx context.Context, _ *promptv1.SurfacesRequest) (*promptv1.SurfacesResponse, error) {
+	response := &promptv1.SurfacesResponse{Unstated: surface.Unstated, Caller: s.host.Caller(ctx, "").Stamp()}
+	for _, each := range prompt.Surfaces() {
+		response.Surfaces = append(response.Surfaces, &promptv1.Surface{Name: each.Name, Title: each.Title})
+	}
+	return response, nil
+}
+
+// Size computes the system prompt, tool definitions, and context file breakdown for a new session, on the surface the request names or
+// else on the one a session the caller starts runs on.
 func (s *service) Size(ctx context.Context, request *promptv1.SizeRequest) (*promptv1.SizeResponse, error) {
 	cfg, err := server.Profile(ctx, s.config, "")
 	if err != nil {
 		return nil, err
 	}
-	env, toolsets, err := s.prompt.Preview(ctx, cfg, request.GetDirectory(), request.GetPlatform())
+	platform := s.host.Caller(ctx, strings.TrimSpace(request.GetPlatform())).Stamp()
+	sized, err := s.prompt.Size(ctx, cfg, request.GetDirectory(), platform)
 	if err != nil {
 		return nil, failure(err)
 	}
-	sections, err := s.prompt.Sections(ctx, env)
-	if err != nil {
-		return nil, err
+	response := &promptv1.SizeResponse{Platform: sized.Platform, Model: sized.Model, Chars: sized.Chars, Bytes: sized.Bytes,
+		Tools: sized.Tools, ToolBytes: sized.ToolBytes}
+	for _, section := range sized.Sections {
+		response.Sections = append(response.Sections, part(section))
 	}
-
-	sections = prompt.Sent(sections, env.Unsent)
-	whole := prompt.Join(sections)
-	response := &promptv1.SizeResponse{
-		Platform: env.Platform,
-		Model:    env.Model,
-		Chars:    int64(utf8.RuneCountInString(whole)),
-		Bytes:    int64(len(whole)),
+	for _, tier := range sized.Tiers {
+		response.Tiers = append(response.Tiers, part(tier))
 	}
-	for _, tier := range prompt.Tiers {
-		var in []prompt.Section
-		for _, section := range sections {
-			if section.Tier == tier {
-				in = append(in, section)
-				if text := strings.TrimSpace(section.Text); section.Name != "" && text != "" {
-					response.Sections = append(response.Sections, part(section.Name, tier, text))
-				}
-			}
-		}
-		response.Tiers = append(response.Tiers, part(tier.String(), tier, prompt.Join(in)))
+	for _, toolset := range sized.Toolsets {
+		response.Toolsets = append(response.Toolsets, &promptv1.Toolset{Name: toolset.Name, Tools: toolset.Tools, Bytes: toolset.Bytes})
 	}
-	sources, err := s.prompt.Sources(ctx, env)
-	if err != nil {
-		return nil, err
+	for _, source := range sized.Sources {
+		response.ContextFiles = append(response.ContextFiles, &promptv1.ContextFile{Label: source.Label, Path: source.Path,
+			Chars: int64(source.Chars), Tokens: int64(source.Tokens), Loaded: source.Loaded(), Status: string(source.Status)})
 	}
-	for _, source := range sources {
-		response.ContextFiles = append(response.ContextFiles, &promptv1.ContextFile{Label: source.Label, Path: source.Path, Chars: int64(source.Chars),
-			Tokens: int64(source.Tokens), Loaded: source.Loaded(), Status: string(source.Status)})
-	}
-	// Compute serialized JSON byte size for the tool definitions array.
-	all := int64(len("null"))
-	if env.Definitions != nil {
-		all = int64(len("[]") + max(len(env.Definitions)-1, 0))
-	}
-	sets := map[string]*promptv1.Toolset{}
-	for _, definition := range env.Definitions {
-		function, _ := definition["function"].(map[string]any)
-		name, _ := function["name"].(string)
-		toolset := cmp.Or(toolsets[name], "(unknown)")
-		set := sets[toolset]
-		if set == nil {
-			set = &promptv1.Toolset{Name: toolset}
-			sets[toolset] = set
-			response.Toolsets = append(response.Toolsets, set)
-		}
-		schema, err := encoded(definition)
-		if err != nil {
-			return nil, err
-		}
-		set.Tools++
-		set.Bytes += schema
-		all += schema
-	}
-	response.Tools, response.ToolBytes = int64(len(env.Definitions)), all
-	slices.SortFunc(response.Toolsets, func(a, b *promptv1.Toolset) int {
-		return cmp.Or(cmp.Compare(b.GetBytes(), a.GetBytes()), cmp.Compare(a.GetName(), b.GetName()))
-	})
 	return response, nil
 }
 
-func part(name string, tier prompt.Tier, text string) *promptv1.Part {
-	return &promptv1.Part{Name: name, Tier: tier.String(), Chars: int64(utf8.RuneCountInString(text)), Bytes: int64(len(text))}
-}
-
-// encoded returns the compact JSON byte length of value.
-func encoded(value any) (int64, error) {
-	var out bytes.Buffer
-	encoder := json.NewEncoder(&out)
-	encoder.SetEscapeHTML(false)
-	if err := encoder.Encode(value); err != nil {
-		return 0, err
-	}
-	return int64(out.Len() - 1), nil
+// part returns the wire form of a measured part of the prompt.
+func part(measure prompt.Measure) *promptv1.Part {
+	return &promptv1.Part{Name: measure.Name, Tier: measure.Tier.String(), Chars: measure.Chars, Bytes: measure.Bytes}
 }
 
 // failure maps ErrNoKeeper to Connect CodeFailedPrecondition.

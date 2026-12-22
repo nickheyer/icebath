@@ -198,3 +198,14 @@ func TestTheWordsOfALineSplitAtTheOneBeingTyped(t *testing.T) {
 		t.Errorf("done %q typing %q after a space", done, typing)
 	}
 }
+
+// TestTheUsageSaysWhetherAnArgumentIsNeeded verifies that a usage needs an argument when no way of reading it accepts nothing.
+func TestTheUsageSaysWhetherAnArgumentIsNeeded(t *testing.T) {
+	for usage, want := range map[string]bool{"": false, "[instruction]": false, "<words>": true, "[@profile] <words>": true,
+		"[list|add <name>]": false, "add|remove <name>": true, "on|off": true, "[n | fork n]": false, "[@profile] [list|save ...]": false,
+		"<json|md|html>": true} {
+		if got := Required(usage); got != want {
+			t.Errorf("Required(%q) = %v, want %v", usage, got, want)
+		}
+	}
+}

@@ -9,6 +9,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/checkpoints"
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/checkpoints/server"
+	"github.com/nickheyer/icebath/v2/internal/profile"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 	"github.com/nickheyer/icebath/v2/internal/slash"
 	"github.com/nickheyer/icebath/v2/internal/slash/views"
@@ -20,21 +21,42 @@ import (
 type commands struct {
 	sessions *sessions.Registry
 	terminal *terminal.Terminal
+	// verbs run the /checkpoints verbs that change the store
+	verbs *server.Verbs
+	// told is the plugin's own status, which /checkpoints answers with when it is given no verb
+	told status.Registrant
 }
 
-// Register adds /rollback and /checkpoints to registry. told is the plugin's own status, which /checkpoints answers with.
-func Register(registry *slash.Registry, stores *sessions.Registry, host *terminal.Terminal, told status.Registrant) {
-	registry.Register(commands{sessions: stores, terminal: host})
-	registry.Register(slash.Commands{views.Status("checkpoints", "[@profile]", "Inspect and free file checkpoint storage",
-		"No file checkpoint is stored for this profile.", told)})
+// Register adds /rollback and /checkpoints to registry.
+func Register(registry *slash.Registry, stores *sessions.Registry, host *terminal.Terminal, verbs *server.Verbs, told status.Registrant) {
+	registry.Register(commands{sessions: stores, terminal: host, verbs: verbs, told: told})
 }
 
 // usage is the /rollback syntax shown in help and error messages.
 const usage = "[list | diff [N] | <N> [file] [--all]]"
 
 func (c commands) Commands(*config.Config) []slash.Command {
-	return []slash.Command{{Name: "rollback", UiAction: slash.OpenView("rollback"), Usage: usage, Help: "Restore files from a checkpoint",
-		Run: c.rollback}}
+	return []slash.Command{
+		{Name: "rollback", UiAction: slash.OpenView("rollback"), Usage: usage, Help: "Restore files from a checkpoint", Run: c.rollback},
+		{Name: "checkpoints", Usage: server.Usage, Help: "Inspect and free file checkpoint storage", Sessionless: true, Run: c.checkpoints},
+	}
+}
+
+// checkpoints answers /checkpoints for the profile an "@profile" prefix names, else the caller's: its status with no verb, and the
+// prune and clear verbs through CheckpointService.
+func (c commands) checkpoints(ctx context.Context, call *slash.Call) (string, error) {
+	cfg, rest := call.Config, strings.TrimSpace(call.Argument)
+	if named, after := profile.Split(call.Argument); named != "" {
+		reached, err := views.Profile(ctx, cfg, named)
+		if err != nil {
+			return "", err
+		}
+		cfg, rest = reached, strings.TrimSpace(after)
+	}
+	if verb := strings.ToLower(strings.Fields(rest + " status")[0]); verb == "status" {
+		return views.Told("No file checkpoint is stored for this profile.", c.told)(ctx, cfg, call, "")
+	}
+	return slash.Answered(c.verbs.Run(ctx, cfg, rest))
 }
 
 // rollback lists checkpoints, shows diffs, or restores files for the session's project.

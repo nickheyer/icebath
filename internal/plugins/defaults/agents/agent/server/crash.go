@@ -5,13 +5,13 @@ import (
 	"errors"
 	"fmt"
 	"runtime/debug"
+	"time"
 
 	"github.com/rs/zerolog/log"
 
 	"github.com/nickheyer/icebath/v2/internal/approvals"
 	"github.com/nickheyer/icebath/v2/internal/contexts"
 	agentfailure "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/failure"
-	agentlaunch "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/launch"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 	"github.com/nickheyer/icebath/v2/internal/tools"
 	agentv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/agent/v1"
@@ -35,7 +35,7 @@ func crashed(profile, session, doing string, p any) *agentfailure.Crash {
 	if session != "" {
 		event = event.Str("session", session)
 	}
-	event.Str("doing", doing).Str("panic", fmt.Sprint(p)).Bytes("stack", stack).Msg("Recovered a panic; only the step that hit it failed")
+	event.Str("doing", doing).Str("panic", fmt.Sprint(p)).Bytes("stack", stack).Msg("Recovered a panic, so only the step that hit it failed")
 	return &agentfailure.Crash{Doing: doing, Value: p}
 }
 
@@ -69,7 +69,7 @@ func (a *Agent) guarded(r *run, doing string, fn func() error) (err error) {
 type heldTurn struct {
 	// took is set once the pass has taken its job, so a restarted loop always makes progress.
 	took bool
-	// admission is the job's admission until the turn is entered; enter and finish settle it from then on.
+	// admission is the job's admission until the turn is entered. After that, enter and finish settle it.
 	admission string
 	// stop cancels the job's context.
 	stop context.CancelFunc
@@ -101,15 +101,17 @@ func (a *Agent) rescued(r *run, profile string, held *heldTurn) {
 		a.settledAfter(r, profile, func() { a.unstarted(r, held.admission) })
 	}
 	a.settledAfter(r, profile, func() { a.unwant(r) })
-	told := agentlaunch.Failed + crash.Error() + " Send your message again to continue."
+	told := crash.Error() + " Send your message again to continue."
+	card := agentfailure.Surface{Layer: agentfailure.LayerGateway, Code: string(agentfailure.Crashed), Retryable: true, Message: crash.Error()}
+	settings := a.config.In(profile)
+	zone, _ := settings.Zone()
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.text.Reset()
 	r.reasoning.Reset()
 	r.muted = false
-	a.notify(r, told)
-	r.publish(&agentv1.WatchResponse{Event: &agentv1.WatchResponse_Failure{Failure: &agentv1.Failure{Layer: agentfailure.LayerGateway,
-		Code: string(agentfailure.Crashed), Retryable: true, Message: crash.Error()}}})
+	a.failedNoted(r, told)
+	r.publish(&agentv1.WatchResponse{Event: &agentv1.WatchResponse_Failure{Failure: card.Proto(time.Now(), zone)}})
 	if !r.failed {
 		r.failed = true
 		if r.stir != nil {
@@ -122,6 +124,7 @@ func (a *Agent) rescued(r *run, profile string, held *heldTurn) {
 	r.started, r.asker, r.viewer, r.quiet = "", approvals.Asker{}, false, false
 	r.unattended.Store(false)
 	r.publish(busyEvent(false))
+	a.replied(r)
 	if !held.took || !r.runnable() {
 		return
 	}
@@ -167,7 +170,7 @@ func (a *Agent) sparedFor(r *run, profile, doing string) {
 	}
 }
 
-// shielded runs one tool call like dispatch. The tool's own handler already turns its panics into error results; this covers the
+// shielded runs one tool call like dispatch. The tool's own handler already turns its panics into error results, and this covers the
 // rest of the call (hooks, guards, approval and result handling), so a panic there fails that call alone and the turn carries on.
 func (x *executor) shielded(ctx context.Context, p *pending, env tools.Env, waits *waiting) (result ran) {
 	profile := ""

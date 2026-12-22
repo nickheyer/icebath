@@ -1,10 +1,8 @@
 package doctor
 
 import (
-	"context"
 	"sync"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
 	doctorv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/doctor/v1"
 	"github.com/nickheyer/icebath/v2/pkg/lang"
 )
@@ -32,7 +30,7 @@ func Planned(said *lang.Language, plan []Check) *doctorv1.ChecksResponse {
 
 func checked(said *lang.Language, check Check) *doctorv1.Check {
 	return &doctorv1.Check{Name: check.Name, Title: said.Copy("check:"+check.Name+":title", check.Title), Area: string(check.Area),
-		Reach: reaches()[check.Reach], Window: check.Window, Order: int32(check.Order)}
+		Reach: reaches()[check.Reach], Client: check.Client, Order: int32(check.Order)}
 }
 
 // Resulted converts one check result to its message with titles in the language said.
@@ -52,27 +50,4 @@ func Resulted(said *lang.Language, result Result) *doctorv1.Result {
 		out.Repairs = append(out.Repairs, repair)
 	}
 	return out
-}
-
-// WindowChecks is what a window answers a DoctorWindowService ask with. It plans the window's own checks (Check.Window) that request
-// names in the profile settings cfg and, unless planOnly, runs them and their repairs. An error that stopped the run comes back with
-// the plan and the results gathered so far. A run that stopped because ctx ended is not an error.
-func (d *Doctor) WindowChecks(ctx context.Context, cfg *config.Config, request *doctorv1.RunRequest, planOnly bool) (*doctorv1.ChecksResponse, []*doctorv1.Result, error) {
-	asked := Ask{Only: request.GetOnly(), Live: request.GetLive(), Offline: request.GetOffline(), Repair: request.GetRepair(),
-		Finding: request.GetFinding(), Window: true}
-	plan, err := d.Plan(cfg, asked)
-	if err != nil {
-		return nil, nil, err
-	}
-	said := lang.Of(ctx)
-	planned := Planned(said, plan)
-	if planOnly {
-		return planned, nil, nil
-	}
-	var results []*doctorv1.Result
-	// Run reports one check result at a time.
-	if _, err := d.Run(ctx, cfg, asked, func(result Result) { results = append(results, Resulted(said, result)) }); err != nil && ctx.Err() == nil {
-		return planned, results, err
-	}
-	return planned, results, nil
 }

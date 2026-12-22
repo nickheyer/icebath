@@ -11,7 +11,7 @@ type measures struct {
 	logs *logs.Logs
 }
 
-// Register exposes log write-failure gauge metrics; warning and error events are forwarded via Logs.Watching.
+// Register exposes the gauge of log files whose writes fail. Warning and error records reach monitoring through Logs.Watching.
 func Register(host *monitoring.Monitoring, lg *logs.Logs) {
 	host.Register(measures{logs: lg})
 }

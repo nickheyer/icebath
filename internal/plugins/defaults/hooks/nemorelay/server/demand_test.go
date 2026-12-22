@@ -47,11 +47,11 @@ func TestWhatLetsAPluginRunNeedsCanLower(t *testing.T) {
 		if _, err := svc.Save(ctx, &nemorelayv1.SaveRequest{Profile: "default", Text: "plugins: []\n"}); !held(err) {
 			t.Errorf("NemoRelayService.Save through a ticket without CanLower = %v, want PermissionDenied", err)
 		}
-		if _, err := svc.Keep(ctx, &nemorelayv1.KeepRequest{Profile: "default", Kind: "redactor"}); !held(err) {
+		if _, err := svc.Keep(ctx, &nemorelayv1.KeepRequest{Profile: "default", Name: "redactor"}); !held(err) {
 			t.Errorf("NemoRelayService.Keep letting a plugin run through a ticket without CanLower = %v, want PermissionDenied", err)
 		}
 		if err := went(func() error {
-			_, err := svc.Keep(ctx, &nemorelayv1.KeepRequest{Profile: "default", Kind: "redactor", Off: true})
+			_, err := svc.Keep(ctx, &nemorelayv1.KeepRequest{Profile: "default", Name: "redactor", Off: true})
 			return err
 		}); err != nil {
 			t.Errorf("NemoRelayService.Keep keeping a plugin out through a ticket without CanLower = %v, want it allowed", err)

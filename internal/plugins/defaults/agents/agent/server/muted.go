@@ -1,12 +1,9 @@
 package server
 
 import (
-	"strings"
-
 	"github.com/nickheyer/icebath/v2/internal/config"
 	gatewayconfig "github.com/nickheyer/icebath/v2/internal/gateway/config"
 	agentconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/config"
-	agentlaunch "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/launch"
 	agentv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/agent/v1"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
@@ -36,7 +33,9 @@ func mutes(event *agentv1.WatchResponse) bool {
 	case *agentv1.WatchResponse_Message:
 		return !ownWords(e.Message)
 	case *agentv1.WatchResponse_Notice:
-		return !answersUser(e.Notice)
+		return true
+	case *agentv1.WatchResponse_Noted:
+		return !answersUser(e.Noted)
 	}
 	return false
 }
@@ -44,15 +43,6 @@ func mutes(event *agentv1.WatchResponse) bool {
 // ownWords reports whether message is a user steer input.
 func ownWords(message *sessionsv1.Message) bool {
 	return message.GetRole() == sessionsv1.Role_ROLE_USER && message.GetDisplay() == "steer"
-}
-
-// answersUser reports whether notice acknowledges an explicit user action.
-func answersUser(notice string) bool {
-	switch notice {
-	case agentlaunch.Queued, agentlaunch.Stopping, agentlaunch.Redirected:
-		return true
-	}
-	return strings.HasPrefix(notice, agentlaunch.Steered) || strings.HasPrefix(notice, "`") || strings.HasPrefix(notice, "**/")
 }
 
 // hideMuted marks muted turn messages as hidden for users while retaining them for the model.

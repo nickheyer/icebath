@@ -67,7 +67,7 @@ func (a answered) body(id string) map[string]any {
 // receive authenticates, deduplicates, rate-limits, filters, and dispatches an incoming webhook event.
 func (s *Service) receive(ctx context.Context, cfg *config.Config, name string, header http.Header, body []byte) (int, map[string]any) {
 	id := deliveryID(header)
-	journal := journalOf(cfg)
+	journal := s.journal(cfg)
 	// Persist the delivery outcome even if the sender disconnects.
 	keeping := context.WithoutCancel(ctx)
 	// Refusals made before the sender proved the secret are journaled only up to the rate limit each minute, so forged requests cannot
@@ -102,7 +102,7 @@ func (s *Service) receive(ctx context.Context, cfg *config.Config, name string, 
 	case !hook.Unsigned:
 		verdict, err := verify(cfg.Profile(), hook, header, body)
 		if err != nil {
-			// The sender gets the unknown-route answer, so a forged signature cannot tell which webhook names exist; the journal keeps
+			// The sender gets the unknown-route answer, so a forged signature cannot tell which webhook names exist. The journal keeps
 			// the reason for the person setting up the sender.
 			refuse(hook.Name, event, http.StatusNotFound, strs.Full(err.Error())+" The sender was answered as if the webhook did not exist.")
 			return unknown()
@@ -296,7 +296,7 @@ func (s *Service) script(ctx context.Context, cfg *config.Config, hook *Hook, pa
 	}
 	object, ok := reshaped.(map[string]any)
 	if !ok {
-		return false, nil, "Script output must be a JSON object; event dropped."
+		return false, nil, "Script output must be a JSON object, so the event was dropped."
 	}
 	return true, object, ""
 }
@@ -373,7 +373,7 @@ func (s *Service) request(event *arrival, text string) runner.Request {
 	if hook.Toolsets != nil {
 		request.Toolsets, request.Restricted = *hook.Toolsets, true
 	}
-	// A route opted into mirroring adds each delivered message to the receiving chat's conversation; otherwise each target's own
+	// A route opted into mirroring adds each delivered message to the receiving chat's conversation. Otherwise each target's own
 	// settings decide.
 	if hook.Mirror {
 		mirror := true
@@ -410,7 +410,7 @@ func (s *Service) settle(group *pending) {
 	event, count, superseded := group.event, group.count, group.superseded
 	// The journal keeps the outcome even when icebath is shutting down.
 	keeping := context.Background()
-	journal := journalOf(event.cfg)
+	journal := s.journal(event.cfg)
 	fail := func(code int, status, why string) {
 		for _, entry := range append(slices.Clip(superseded), event.entry) {
 			journal.update(keeping, entry, func(r *Received) { r.Code, r.Status, r.Reason = code, status, why })
@@ -501,7 +501,7 @@ func (s *Service) settle(group *pending) {
 // dropHook cancels pending coalesced groups for one webhook in profile and marks their entries as failed.
 func (s *Service) dropHook(profile, hook, why string) {
 	s.groups.dropHook(profile, hook, func(event *arrival, superseded []string) {
-		journal := journalOf(event.cfg)
+		journal := s.journal(event.cfg)
 		for _, entry := range append(superseded, event.entry) {
 			journal.update(context.Background(), entry, func(r *Received) {
 				r.Status, r.Reason = statusFailed, why
@@ -513,7 +513,7 @@ func (s *Service) dropHook(profile, hook, why string) {
 // drop cancels pending coalesced groups for profile (or all profiles if empty) and marks their entries as failed.
 func (s *Service) drop(profile, why string) {
 	s.groups.stop(profile, func(event *arrival, superseded []string) {
-		journal := journalOf(event.cfg)
+		journal := s.journal(event.cfg)
 		for _, entry := range append(superseded, event.entry) {
 			journal.update(context.Background(), entry, func(r *Received) {
 				r.Status, r.Reason = statusFailed, why

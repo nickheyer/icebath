@@ -85,6 +85,8 @@ type Page struct {
 	Source string
 	// Matching blocklist rule if rejected by website policy
 	Blocked *Block
+	// File holding the whole page, named as the session's tools read it, when Content keeps only part of it
+	Stored string
 }
 
 func Document(url, title, content string) *Page {

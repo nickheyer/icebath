@@ -183,7 +183,8 @@ func (s *signins) signIn(cfg *config.Config, m method, spec string, p *credentia
 			guest.Ask(halt, kind(), m.key, &protocolv1.SignInCancel{Flow: step.GetFlow()}, nil, quick)
 		}
 	}()
-	started := &protocolv1.SignInStart{Provider: spec, Settings: p.Settings, Remote: !p.Browser}
+	// The extension is told that the return of its link reaches no loopback listener unless the browser comes back to the flow.
+	started := &protocolv1.SignInStart{Provider: spec, Settings: p.Settings, Remote: !p.Browsing()}
 	if err := guest.Call(ctx, kind(), m.key, started, &step, stepLimit); err != nil {
 		return credentials.Signed{}, err
 	}
@@ -227,7 +228,7 @@ func (s *signins) signIn(cfg *config.Config, m method, spec string, p *credentia
 			answer.Text = text
 		case back != nil:
 			// The browser comes back to the listener, or the user pastes the address it ended on, which reaches the listener too.
-			p.Pending("Waiting for the sign-in to finish in your browser.")
+			p.Say("%s", "Waiting for the sign-in to finish in your browser.")
 			code, err := back.Wait(ctx, p.Wait(browserWait), state, title)
 			back.Close()
 			back = nil

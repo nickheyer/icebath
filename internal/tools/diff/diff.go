@@ -1,4 +1,5 @@
-// Package diff provides difflib-style sequence matching, unified diff generation, and unified diff parsing.
+// Package diff provides difflib-style sequence matching, unified diff generation, unified diff parsing, and the classification of a
+// unified diff's lines.
 package diff
 
 import (
@@ -550,15 +551,19 @@ const (
 	Header Kind = iota
 	// Head is a @@ hunk header line.
 	Head
-	// Hunk body line kinds.
+	// Context is a hunk line both sides have.
 	Context
+	// Added is a hunk line the change adds.
 	Added
+	// Removed is a hunk line the change removes.
 	Removed
 	// Note is a backslash annotation such as NoNewline.
 	Note
 )
 
-// Kinds classifies each line of a unified diff slice without line breaks.
+// Kinds classifies each line of a unified diff given without line breaks. Inside a hunk whose header counts its lines, a line starting
+// with "---" or "+++" is a removed or added line, and the hunk ends when its counts run out. A hunk whose header carries no counts
+// (a combined diff's "@@@") holds every following signed line until a header line.
 func Kinds(lines []string) []Kind {
 	out := make([]Kind, len(lines))
 	old, updated, loose := 0, 0, false

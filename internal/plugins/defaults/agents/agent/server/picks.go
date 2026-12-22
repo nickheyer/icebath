@@ -25,7 +25,7 @@ type offer struct {
 	label, value string
 }
 
-// marked appends an in-use indicator to label when now is true.
+// marked appends the words "In use" to label when now is true.
 func marked(label string, now bool) string {
 	if now {
 		return label + " · In use"

@@ -36,7 +36,7 @@ const (
 	// Delivery description for sessions that join subagent results synchronously.
 	joinedDelivery = "Parallel children are joined and their results return in this tool call.\n\n"
 	// Delivery description for sessions that receive subagent results asynchronously.
-	backgroundDelivery = "Sessions without a later-result consumer (including one-shot CLI and cron) join parallel children and return results in this " +
+	backgroundDelivery = "Sessions without a later-result consumer (including one-shot runs and cron) join parallel children and return results in this " +
 		"tool call. Otherwise runs in the background: dispatch returns live transcript paths and results re-enter as a new message when subagents " +
 		"finish (%s). Background results are delivered only BETWEEN your turns: finish whatever does not depend on them, then give a one-line " +
 		"status and END YOUR TURN. Never wait or poll on transcripts, artifact files, or CI for a child. While children run, `action` " +
@@ -71,6 +71,7 @@ func (d delegates) Tools() []tools.Def {
 		Group:    "Subagents",
 		Icon:     tools.IconAgent,
 		ViewKind: tools.ViewDelegation,
+		Returns:  delegateReturns(),
 		Subject:  "goal",
 		Schema:   d.schema(nil),
 		Dynamic:  d.schema,
@@ -567,7 +568,7 @@ type combined struct {
 	Results         []*entry `json:"results"`
 	TotalDuration   float64  `json:"total_duration_seconds"`
 	ProcessNotes    []string `json:"process_notes,omitempty"`
-	LiveTranscripts []string `json:"live_transcripts,omitempty"`
+	LiveTranscripts []string `json:"live_transcripts,omitempty" tools:"saved"`
 	Group           *string  `json:"group,omitempty"`
 	Note            string   `json:"note,omitempty"`
 }
@@ -871,4 +872,57 @@ func (d delegates) Groups() []tools.Group {
 			SlashCommand:  "settings " + delegationconfig.Key,
 		},
 	}}
+}
+
+// delegateReturns is the shape of a delegate_task result: the outcome of the tasks it ran (combined), a background delegation it
+// dispatched, or what an action did to running subagents. It is the shape the DELEGATION result kind types.
+func delegateReturns() map[string]any {
+	shape := tools.Shape(combined{})
+	properties, _ := shape["properties"].(map[string]any)
+	texts := map[string]any{"type": "array", "items": map[string]any{"type": "string"}}
+	entries := map[string]any{"type": "array", "items": tools.Shape(entry{})}
+	for name, field := range map[string]any{
+		"action":        tools.Property("string", "Action the call took on running subagents: list, stop, steer or continue."),
+		"subagent_id":   tools.Property("string", "Subagent the action names."),
+		"status":        tools.Property("string", "Status of a dispatch or an action, such as dispatched, queued or interrupt_requested."),
+		"note":          tools.Property("string", "What happens next."),
+		"count":         tools.Property("integer", "Subagents listed, or tasks dispatched."),
+		"mode":          tools.Property("string", "How a dispatch runs: background."),
+		"delegation_id": tools.Property("string", "ID of the background delegation a dispatch started."),
+		"goals":         texts,
+		"units": map[string]any{"type": "array", "description": "Completion units a dispatch split into, each delivering on its own.",
+			"items": tools.Returned("", []string{"delegation_id", "group", "task_indexes"}, map[string]any{
+				"delegation_id": tools.Property("string", "ID of the unit."),
+				"group":         map[string]any{"type": []any{"string", "null"}, "description": "Group name of the unit, or null."},
+				"task_indexes": map[string]any{"type": "array", "items": map[string]any{"type": "integer"},
+					"description": "Tasks of the unit."},
+			})},
+		"subagent_ids":          texts,
+		"control_hint":          tools.Property("string", "How to list, steer or stop the subagents while they run."),
+		"live_transcripts_hint": tools.Property("string", "What the files in live_transcripts hold."),
+		"inline_results": map[string]any{"type": "array", "items": tools.Shape(entry{}),
+			"description": "Outcome of the tasks of a unit the background pool did not take, run while the call waited."},
+		"refused": map[string]any{"anyOf": []any{tools.Property("boolean", "True when delegation was refused before any subagent started."),
+			map[string]any{"type": "array", "items": entries["items"], "description": "Tasks of a dispatch refused before they started."}}},
+		"subagents": map[string]any{"type": "array", "description": "Subagents a list action found, working or waiting to resume.",
+			"items": tools.Returned("", []string{"subagent_id", "goal", "status"}, map[string]any{
+				"subagent_id":     tools.Property("string", "ID the stop, steer and continue actions take."),
+				"parent_id":       map[string]any{"type": []any{"string", "null"}, "description": "Subagent that started it."},
+				"goal":            tools.Property("string", "What it was asked to do."),
+				"model":           map[string]any{"type": []any{"string", "null"}, "description": "Model it runs on."},
+				"status":          tools.Property("string", "Its state."),
+				"running_seconds": tools.Property("number", "Seconds it has been running."),
+				"accepting_steer": tools.Property("boolean", "True when it takes steering now."),
+				"live_transcript": map[string]any{"type": []any{"string", "null"}, "format": tools.SavedFormat,
+					"description": "File its transcript is written to while it runs."},
+				"note": tools.Property("string", "Words about a subagent waiting to resume."),
+				"next_attempt_at": map[string]any{"type": []any{"number", "null"},
+					"description": "When it next tries to resume, in seconds since 1970."},
+				"auto_attempts": tools.Property("integer", "How many times it tried to resume."),
+			})},
+	} {
+		properties[name] = field
+	}
+	shape["required"] = []string{}
+	return shape
 }

@@ -295,6 +295,8 @@ type chatStream struct {
 	wrote     bool
 	// Names of the custom tools whose calls stream as custom tool calls
 	custom map[string]bool
+	// Ends the keepalive comments of the stream, nil until it started
+	quiet func()
 }
 
 func (c *chat) stream(w http.ResponseWriter, model string) streaming {
@@ -310,7 +312,14 @@ func (s *chatStream) start() {
 		return
 	}
 	s.out = httpx.NewEvents(s.w)
+	s.quiet = s.out.Keepalive(httpx.BeatEvery)
 	s.chunk(map[string]any{"role": "assistant", "content": ""}, nil)
+}
+
+func (s *chatStream) stop() {
+	if s.quiet != nil {
+		s.quiet()
+	}
 }
 
 func (s *chatStream) chunk(delta map[string]any, finish any) map[string]any {

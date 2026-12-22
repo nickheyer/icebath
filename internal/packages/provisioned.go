@@ -9,9 +9,13 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// InstallHint returns a user-facing instruction for installing extra in /programs.
+// InstallHint returns a user-facing instruction for installing extra with /programs install.
 func (h *Packages) InstallHint(extra string) string {
-	return "Install " + h.ExtraTitle(extra) + " in /programs."
+	name := extra
+	if e, ok := h.extra(extra); ok {
+		name = e.Name
+	}
+	return "Install " + h.ExtraTitle(extra) + " with /programs install " + name + "."
 }
 
 // ExtraTitle returns the display title for extra name, or name if unknown.

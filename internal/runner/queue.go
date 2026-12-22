@@ -83,6 +83,7 @@ func (r *Runner) enqueue(cfg *config.Config, call *batch) error {
 	}
 	r.mu.Lock()
 	for _, p := range call.parcels {
+		p.sending.State = DeliveryWaiting
 		if p.sending.Held == "" {
 			r.reserved[p.id] = struct{}{}
 		}
@@ -123,6 +124,9 @@ func (r *Runner) claimOwn(cfg *config.Config, p *parcel) bool {
 		return nil
 	})
 	if claimed {
+		r.mu.Lock()
+		p.sending.State = DeliverySending
+		r.mu.Unlock()
 		return true
 	}
 	if err != nil {
@@ -130,6 +134,9 @@ func (r *Runner) claimOwn(cfg *config.Config, p *parcel) bool {
 		r.nudge()
 	}
 	r.mu.Lock()
+	if state != "" {
+		p.sending.State = state
+	}
 	switch {
 	case err != nil, state == DeliveryWaiting, state == DeliverySending:
 		// The row is still to be sent, by the keeper here or by the process that took it, so the batch waits for its outcome.
@@ -325,7 +332,8 @@ func (r *Runner) claimDue(cfg *config.Config) ([]*parcel, error) {
 					if err := summarize(tx, p.run); err != nil {
 						return err
 					}
-					p.sending = &Sending{ID: p.id, Address: p.address, Tries: p.tries, Err: why, Failure: p.delivery.Failure}
+					p.sending = &Sending{ID: p.id, Address: p.address, Tries: p.tries, Err: why, Failure: p.delivery.Failure,
+						State: DeliveryFailed}
 					expired = append(expired, p)
 				}
 				continue
@@ -389,6 +397,9 @@ func (r *Runner) sendDue(ctx context.Context, cfg *config.Config) {
 						p.sending = mine.sending
 					}
 				}
+			}
+			if p.sending != nil {
+				p.sending.State = DeliverySending
 			}
 			r.mu.Unlock()
 			r.tried(cfg, p, r.deliverOne(ctx, cfg, p.address, p.delivery))
@@ -458,7 +469,7 @@ func (r *Runner) orphaned(cfg *config.Config) {
 		if !changed || l.keyed {
 			continue
 		}
-		sending := Sending{ID: l.id, Address: l.address, Err: why, Unknown: true, Failure: l.failure}
+		sending := Sending{ID: l.id, Address: l.address, Err: why, Unknown: true, Failure: l.failure, State: DeliveryUnknown}
 		r.followed(func(follower Follower) { follower.Delivered(l.source, sending) })
 		r.Tell(cfg, "Delivery status for "+strs.Filled(l.title, "a run")+" to "+l.address+" is unknown. "+why)
 	}
@@ -605,7 +616,7 @@ func (r *Runner) Resend(cfg *config.Config, id string) (string, error) {
 	case err != nil:
 		return "", err
 	case !changed:
-		return "", fmt.Errorf("No failed or unconfirmed delivery %s was found. Reopen the delivery list to refresh.", id)
+		return "", fmt.Errorf("No failed or unconfirmed delivery %s was found. List the deliveries again with /runs deliveries.", id)
 	}
 	// Asking to send again to a destination marked gone is asking to try it again.
 	kind, rest, _ := strings.Cut(address, ":")
@@ -627,7 +638,7 @@ func (r *Runner) Drop(cfg *config.Config, id string) (string, error) {
 	case err != nil:
 		return "", err
 	case dropped == 0:
-		return "", fmt.Errorf("No pending delivery %s was found. Reopen the delivery list to refresh.", id)
+		return "", fmt.Errorf("No delivery %s waits for a try. List the deliveries again with /runs deliveries.", id)
 	}
 	return "Delivery dropped.", nil
 }
@@ -702,7 +713,7 @@ func (r *Runner) drop(cfg *config.Config, why, where string, args ...any) (int, 
 		return 0, err
 	}
 	for _, d := range found {
-		sending := Sending{ID: d.id, Address: d.address, Tries: d.tries, Err: why, Failure: d.failure, Dropped: true}
+		sending := Sending{ID: d.id, Address: d.address, Tries: d.tries, Err: why, Failure: d.failure, Dropped: true, State: DeliveryFailed}
 		r.followed(func(follower Follower) { follower.Delivered(d.source, sending) })
 		r.settleWaiting(d.batch, d.id, sending)
 	}
@@ -738,6 +749,7 @@ func (r *Runner) overlay(profile string, records []Record) {
 		if rows.Scan(&run, &s.ID, &s.Address, &s.Failure, &state, &s.Tries, &next, &s.Err) != nil {
 			continue
 		}
+		s.State = state
 		switch state {
 		case DeliveryDelivered:
 			// A delivered row keeps only the note of a part that did not arrive.

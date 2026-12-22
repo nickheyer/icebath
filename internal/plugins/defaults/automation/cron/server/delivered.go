@@ -54,7 +54,7 @@ func (s *Scheduler) settleResult(cfg *config.Config, ran *runner.Run, job *Job, 
 	incident, due := s.refusedResult(cfg, job, lane, reason)
 	if incident == nil || !due || notice == "" {
 		log.Info().Str("profile", cfg.Profile()).Str("job", job.ID).Str("lane", lane).
-			Msg("Job result was not delivered; no notice sent because no other destination exists or its incident was already reported")
+			Msg("Job result was not delivered, and no notice was sent because no other destination exists or its incident was already reported")
 		return
 	}
 	// The incident counts as reported once its notice is queued, so two refusals queued behind each other cannot both notify.
@@ -63,9 +63,9 @@ func (s *Scheduler) settleResult(cfg *config.Config, ran *runner.Run, job *Job, 
 	if uncertain {
 		what = "its result may not have arrived"
 	}
-	text := fmt.Sprintf("%s ran, but %s: %s The result is saved with the job's outputs. Open it on the Jobs screen, or edit the job "+
-		"to change where its results go. Incident %s: run /cron ack %s to stop these notices.", job.Title(), what, strs.Full(reason),
-		incident.ID, incident.ID)
+	text := fmt.Sprintf("%s ran, but %s: %s The result is saved with the job's outputs. Read it with /cron outputs %s, or run /cron edit "+
+		"%s deliver=... to change where its results go. Incident %s: run /cron ack %s to stop these notices.", job.Title(), what,
+		strs.Full(reason), job.ID, job.ID, incident.ID, incident.ID)
 	delivery := runner.Delivery{Title: redact.Egress(cfg.Profile(), job.Title(), false, false), Text: text, Source: Source, Origin: job.ID,
 		Session: result.session, Masked: true}
 	s.host.Deliver(ran, cfg, notice, delivery, nil)
@@ -108,7 +108,7 @@ func (s *Scheduler) refusedResult(cfg *config.Config, job *Job, lane, reason str
 	mask := func(text string) string { return scrubbed(cfg, text, redact.Mode{Force: true}) }
 	var held *incidents.Incident
 	opened, due := false, false
-	err := storeOf(cfg).changeIncidents(context.Background(), func(book *incidents.Book) error {
+	err := s.changeIncidents(context.Background(), cfg, job.ID, func(book *incidents.Book) error {
 		i, fresh := book.Refused(job.ID, lane, reason, now, mask)
 		opened, due = fresh, i.Due(now, gap)
 		copied := *i
@@ -128,7 +128,7 @@ func (s *Scheduler) refusedResult(cfg *config.Config, job *Job, lane, reason str
 // deliveredResult resolves the job's undelivered incidents after its result reached every target.
 func (s *Scheduler) deliveredResult(cfg *config.Config, job *Job) {
 	var resolved []incidents.Incident
-	err := storeOf(cfg).changeIncidents(context.Background(), func(book *incidents.Book) error {
+	err := s.changeIncidents(context.Background(), cfg, job.ID, func(book *incidents.Book) error {
 		for _, i := range book.Delivered(job.ID, time.Now()) {
 			resolved = append(resolved, *i)
 		}

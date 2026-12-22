@@ -159,7 +159,7 @@ func (a *Agent) enter(ctx context.Context, r *run, admission string) (func(outco
 		delete(a.life.turns, r.sessionID())
 		a.mu.Unlock()
 	})
-	// What enter took is let go on every way out but the turn it hands back, a panic included; each release runs once (crash.go).
+	// What enter took is let go on every way out but the turn it hands back, a panic included. Each release runs once (crash.go).
 	var open func()
 	var lease *turnLease
 	handed := false
@@ -235,7 +235,7 @@ func (a *Agent) enter(ctx context.Context, r *run, admission string) (func(outco
 	handed = true
 	return func(outcome string) {
 		unwatch()
-		// A panic while settling still lets go of the lease, the gate and the concurrency slot; each release runs once (crash.go).
+		// A panic while settling still lets go of the lease, the gate and the concurrency slot. Each release runs once (crash.go).
 		defer func() {
 			lease.release()
 			open()
@@ -474,7 +474,7 @@ func (a *Agent) leaseTurn(ctx context.Context, r *run) (*turnLease, error) {
 			r.mu.Unlock()
 		}
 		waited, shown = true, true
-		r.waiting(fmt.Sprintf("⏳ Still waiting for the other turn in this conversation to finish, %s so far.", strs.About(so)))
+		r.waiting(fmt.Sprintf("Still waiting for the other turn in this conversation to finish, %s so far.", strs.About(so)))
 	}
 	// Contended writes without a lease holder may still have advanced the conversation.
 	wait.OnContended = func() { waited = true }

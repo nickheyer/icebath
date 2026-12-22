@@ -233,7 +233,7 @@ func (l landers) land(ctx context.Context, cfg *config.Config, thing migrate.Thi
 		return migrate.Landed{}, errors.New(strs.Sentence(why))
 	}
 	for _, variable := range slices.Sorted(maps.Keys(values)) {
-		// Skip empty secret placeholders so the user can fill them in on the server page.
+		// Skip empty secret placeholders so the user can fill them in later with /mcp.
 		if values[variable] == "" {
 			continue
 		}

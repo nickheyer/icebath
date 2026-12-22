@@ -7,6 +7,7 @@
 package accessv1
 
 import (
+	_ "github.com/nickheyer/icebath/v2/pkg/gen/icebath/options/v1"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	timestamppb "google.golang.org/protobuf/types/known/timestamppb"
@@ -464,7 +465,10 @@ type ApproveRequest struct {
 	Platform string `protobuf:"bytes,2,opt,name=platform,proto3" json:"platform,omitempty"`
 	Id       string `protobuf:"bytes,3,opt,name=id,proto3" json:"id,omitempty"`
 	// Pairing verification code provided by the sender.
-	Code          string `protobuf:"bytes,4,opt,name=code,proto3" json:"code,omitempty"`
+	Code string `protobuf:"bytes,4,opt,name=code,proto3" json:"code,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,5,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -527,6 +531,13 @@ func (x *ApproveRequest) GetCode() string {
 	return ""
 }
 
+func (x *ApproveRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
 type PersonResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Person        *Person                `protobuf:"bytes,1,opt,name=person,proto3" json:"person,omitempty"`
@@ -577,7 +588,10 @@ type DenyRequest struct {
 	Platform string                 `protobuf:"bytes,2,opt,name=platform,proto3" json:"platform,omitempty"`
 	Id       string                 `protobuf:"bytes,3,opt,name=id,proto3" json:"id,omitempty"`
 	// If true, permanently blocks the sender.
-	Block         bool `protobuf:"varint,4,opt,name=block,proto3" json:"block,omitempty"`
+	Block bool `protobuf:"varint,4,opt,name=block,proto3" json:"block,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,5,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -640,6 +654,13 @@ func (x *DenyRequest) GetBlock() bool {
 	return false
 }
 
+func (x *DenyRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
 type DenyResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Pairing       *Pairing               `protobuf:"bytes,1,opt,name=pairing,proto3" json:"pairing,omitempty"`
@@ -691,7 +712,10 @@ type PersonRequest struct {
 	// Platform-specific user ID.
 	User string `protobuf:"bytes,3,opt,name=user,proto3" json:"user,omitempty"`
 	// Display name for manually added or blocked users.
-	Name          string `protobuf:"bytes,4,opt,name=name,proto3" json:"name,omitempty"`
+	Name string `protobuf:"bytes,4,opt,name=name,proto3" json:"name,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,5,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -750,6 +774,13 @@ func (x *PersonRequest) GetUser() string {
 func (x *PersonRequest) GetName() string {
 	if x != nil {
 		return x.Name
+	}
+	return ""
+}
+
+func (x *PersonRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
 	}
 	return ""
 }
@@ -820,7 +851,10 @@ type ClearRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	// Target platform, or empty to clear all platforms.
-	Platform      string `protobuf:"bytes,2,opt,name=platform,proto3" json:"platform,omitempty"`
+	Platform string `protobuf:"bytes,2,opt,name=platform,proto3" json:"platform,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,3,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -865,6 +899,13 @@ func (x *ClearRequest) GetProfile() string {
 func (x *ClearRequest) GetPlatform() string {
 	if x != nil {
 		return x.Platform
+	}
+	return ""
+}
+
+func (x *ClearRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
 	}
 	return ""
 }
@@ -917,7 +958,7 @@ var File_icebath_gateway_access_v1_access_proto protoreflect.FileDescriptor
 
 const file_icebath_gateway_access_v1_access_proto_rawDesc = "" +
 	"\n" +
-	"&icebath/gateway/access/v1/access.proto\x12\x19icebath.gateway.access.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"Y\n" +
+	"&icebath/gateway/access/v1/access.proto\x12\x19icebath.gateway.access.v1\x1a\x1fgoogle/protobuf/timestamp.proto\x1a icebath/options/v1/options.proto\"Y\n" +
 	"\x03App\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x14\n" +
 	"\x05title\x18\x02 \x01(\tR\x05title\x12\x18\n" +
@@ -945,49 +986,57 @@ const file_icebath_gateway_access_v1_access_proto_rawDesc = "" +
 	"\apending\x18\x02 \x03(\v2\".icebath.gateway.access.v1.PairingR\apending\x12=\n" +
 	"\bapproved\x18\x03 \x03(\v2!.icebath.gateway.access.v1.PersonR\bapproved\x12;\n" +
 	"\ablocked\x18\x04 \x03(\v2!.icebath.gateway.access.v1.PersonR\ablocked\x12\x1a\n" +
-	"\blifetime\x18\x05 \x01(\x03R\blifetime\"j\n" +
+	"\blifetime\x18\x05 \x01(\x03R\blifetime\"\x89\x01\n" +
 	"\x0eApproveRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x1a\n" +
 	"\bplatform\x18\x02 \x01(\tR\bplatform\x12\x0e\n" +
 	"\x02id\x18\x03 \x01(\tR\x02id\x12\x12\n" +
-	"\x04code\x18\x04 \x01(\tR\x04code\"K\n" +
+	"\x04code\x18\x04 \x01(\tR\x04code\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x05 \x01(\tR\trequestId\"K\n" +
 	"\x0ePersonResponse\x129\n" +
-	"\x06person\x18\x01 \x01(\v2!.icebath.gateway.access.v1.PersonR\x06person\"i\n" +
+	"\x06person\x18\x01 \x01(\v2!.icebath.gateway.access.v1.PersonR\x06person\"\x88\x01\n" +
 	"\vDenyRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x1a\n" +
 	"\bplatform\x18\x02 \x01(\tR\bplatform\x12\x0e\n" +
 	"\x02id\x18\x03 \x01(\tR\x02id\x12\x14\n" +
-	"\x05block\x18\x04 \x01(\bR\x05block\"L\n" +
+	"\x05block\x18\x04 \x01(\bR\x05block\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x05 \x01(\tR\trequestId\"L\n" +
 	"\fDenyResponse\x12<\n" +
-	"\apairing\x18\x01 \x01(\v2\".icebath.gateway.access.v1.PairingR\apairing\"m\n" +
+	"\apairing\x18\x01 \x01(\v2\".icebath.gateway.access.v1.PairingR\apairing\"\x8c\x01\n" +
 	"\rPersonRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x1a\n" +
 	"\bplatform\x18\x02 \x01(\tR\bplatform\x12\x12\n" +
 	"\x04user\x18\x03 \x01(\tR\x04user\x12\x12\n" +
-	"\x04name\x18\x04 \x01(\tR\x04name\"}\n" +
+	"\x04name\x18\x04 \x01(\tR\x04name\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x05 \x01(\tR\trequestId\"}\n" +
 	"\x0eRevokeResponse\x129\n" +
 	"\x06person\x18\x01 \x01(\v2!.icebath.gateway.access.v1.PersonR\x06person\x12\x1a\n" +
 	"\bsettings\x18\x02 \x03(\tR\bsettings\x12\x14\n" +
-	"\x05still\x18\x03 \x01(\tR\x05still\"D\n" +
+	"\x05still\x18\x03 \x01(\tR\x05still\"c\n" +
 	"\fClearRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x1a\n" +
-	"\bplatform\x18\x02 \x01(\tR\bplatform\")\n" +
+	"\bplatform\x18\x02 \x01(\tR\bplatform\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x03 \x01(\tR\trequestId\")\n" +
 	"\rClearResponse\x12\x18\n" +
 	"\acleared\x18\x01 \x01(\x05R\acleared*[\n" +
 	"\x06Origin\x12\x16\n" +
 	"\x12ORIGIN_UNSPECIFIED\x10\x00\x12\x13\n" +
 	"\x0fORIGIN_APPROVED\x10\x01\x12\x11\n" +
 	"\rORIGIN_LISTED\x10\x02\x12\x11\n" +
-	"\rORIGIN_SHARED\x10\x032\xf7\x05\n" +
-	"\rAccessService\x12W\n" +
-	"\x04List\x12&.icebath.gateway.access.v1.ListRequest\x1a'.icebath.gateway.access.v1.ListResponse\x12_\n" +
-	"\aApprove\x12).icebath.gateway.access.v1.ApproveRequest\x1a).icebath.gateway.access.v1.PersonResponse\x12W\n" +
-	"\x04Deny\x12&.icebath.gateway.access.v1.DenyRequest\x1a'.icebath.gateway.access.v1.DenyResponse\x12Z\n" +
-	"\x03Add\x12(.icebath.gateway.access.v1.PersonRequest\x1a).icebath.gateway.access.v1.PersonResponse\x12]\n" +
-	"\x06Revoke\x12(.icebath.gateway.access.v1.PersonRequest\x1a).icebath.gateway.access.v1.RevokeResponse\x12\\\n" +
-	"\x05Block\x12(.icebath.gateway.access.v1.PersonRequest\x1a).icebath.gateway.access.v1.PersonResponse\x12^\n" +
-	"\aUnblock\x12(.icebath.gateway.access.v1.PersonRequest\x1a).icebath.gateway.access.v1.PersonResponse\x12Z\n" +
-	"\x05Clear\x12'.icebath.gateway.access.v1.ClearRequest\x1a(.icebath.gateway.access.v1.ClearResponseB\xff\x01\n" +
+	"\rORIGIN_SHARED\x10\x032\xaf\x06\n" +
+	"\rAccessService\x12\\\n" +
+	"\x04List\x12&.icebath.gateway.access.v1.ListRequest\x1a'.icebath.gateway.access.v1.ListResponse\"\x03\x90\x02\x01\x12h\n" +
+	"\aApprove\x12).icebath.gateway.access.v1.ApproveRequest\x1a).icebath.gateway.access.v1.PersonResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12\\\n" +
+	"\x04Deny\x12&.icebath.gateway.access.v1.DenyRequest\x1a'.icebath.gateway.access.v1.DenyResponse\"\x03\x90\x02\x02\x12c\n" +
+	"\x03Add\x12(.icebath.gateway.access.v1.PersonRequest\x1a).icebath.gateway.access.v1.PersonResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12b\n" +
+	"\x06Revoke\x12(.icebath.gateway.access.v1.PersonRequest\x1a).icebath.gateway.access.v1.RevokeResponse\"\x03\x90\x02\x02\x12a\n" +
+	"\x05Block\x12(.icebath.gateway.access.v1.PersonRequest\x1a).icebath.gateway.access.v1.PersonResponse\"\x03\x90\x02\x02\x12g\n" +
+	"\aUnblock\x12(.icebath.gateway.access.v1.PersonRequest\x1a).icebath.gateway.access.v1.PersonResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12c\n" +
+	"\x05Clear\x12'.icebath.gateway.access.v1.ClearRequest\x1a(.icebath.gateway.access.v1.ClearResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02B\xff\x01\n" +
 	"\x1dcom.icebath.gateway.access.v1B\vAccessProtoP\x01ZJgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/gateway/access/v1;accessv1\xa2\x02\x03IGA\xaa\x02\x19Icebath.Gateway.Access.V1\xca\x02\x19Icebath\\Gateway\\Access\\V1\xe2\x02%Icebath\\Gateway\\Access\\V1\\GPBMetadata\xea\x02\x1cIcebath::Gateway::Access::V1b\x06proto3"
 
 var (

@@ -14,7 +14,7 @@ import (
 )
 
 // approvalsUsage is the argument syntax for /approvals shown in slash help.
-const approvalsUsage = "[manual|smart|off|default] [--session]"
+const approvalsUsage = "[manual|smart|off|default] [--session] | [@profile] " + approvals.WordsUsage
 
 // approvalsDefault resets an approval mode override (with --session it inherits the profile again, otherwise resets the profile
 // to default). inherit and reset are aliases.
@@ -103,6 +103,9 @@ func (c Chats) Loosens(ctx context.Context, session, text string) bool {
 	case "yolo":
 		return !a.approvals.Skipping(own, session)
 	case "approvals":
+		if words := a.approvals.Words(); words != nil && words.Answers(argument) {
+			return words.Loosens(argument)
+		}
 		// An argument the command refuses changes nothing.
 		ask, ok := readApprovals(argument)
 		return ok && a.asksLess(own, settings, session, ask)

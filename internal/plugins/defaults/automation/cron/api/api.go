@@ -27,13 +27,13 @@ type jobs struct {
 	scheduler *server.Scheduler
 }
 
-// jobSpec specifies requested job fields; nil fields are left unchanged on update.
+// jobSpec specifies requested job fields. Nil fields are left unchanged on update.
 type jobSpec struct {
 	Name, Prompt, Schedule, Deliver *string
 	Skills                          *[]string
 	Repeat                          *int
 	Model, Provider, Speed          *string
-	// Enabled controls whether the job runs on schedule; PausedReason explains why when created paused.
+	// Enabled controls whether the job runs on schedule, and PausedReason explains why when created paused.
 	Enabled      *bool
 	PausedReason string
 	// Pinned locks the job to the current main model or lets it track main model changes again.
@@ -421,7 +421,7 @@ func (j jobs) Run(ctx context.Context, cfg *config.Config, id, extra string) (*s
 	if _, err := j.find(cfg, id); err != nil {
 		return nil, err
 	}
-	// A run queued behind the job's current run is accepted; the job shows it as queued.
+	// A run queued behind the job's current run is accepted, and the job shows it as queued.
 	if err := j.scheduler.Fire(ctx, cfg, id, extra); err != nil && !errors.Is(err, server.Queued) {
 		return nil, err
 	}

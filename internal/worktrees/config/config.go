@@ -12,7 +12,7 @@ const (
 	ArchiveRetention = Key + ".archive_retention_days"
 	// Total GB limit across all worktrees before archiving idle ones
 	MaxTotal = Key + ".max_total_gb"
-	// Run every app launch in its own git worktree
+	// Give every new session its own git worktree when its create request does not choose
 	Own = Key + ".own_tree"
 	// Fetch upstream before branching a new worktree
 	Sync = Key + ".fetch_base"

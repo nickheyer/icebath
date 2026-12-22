@@ -32,7 +32,7 @@ type Command struct {
 
 // Grant returns the grant an exec made under ctx starts with, and how to ask again when the client refused it as unknown: inside a
 // device="user" call the call's own grant, asked again by the call; outside one the route's standing grant, else a fresh one asked for
-// now, before the command's timer starts, because a poll allows seconds while a consent card waits for the person.
+// now, before the command's timer starts, because a poll allows seconds while a consent prompt waits for the user.
 func (r *Route) Grant(ctx context.Context) (string, func(ctx context.Context) string) {
 	if b := bindingOf(ctx); b != nil && b.route == r {
 		if current := b.call.current(); current != "" {

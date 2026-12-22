@@ -36,12 +36,18 @@ const (
 	WorktreeServiceRestoreProcedure = "/icebath.plugins.worktrees.v1.WorktreeService/Restore"
 	// WorktreeServiceCreateProcedure is the procedure name of the WorktreeService's Create RPC.
 	WorktreeServiceCreateProcedure = "/icebath.plugins.worktrees.v1.WorktreeService/Create"
+	// WorktreeServiceOpenProcedure is the procedure name of the WorktreeService's Open RPC.
+	WorktreeServiceOpenProcedure = "/icebath.plugins.worktrees.v1.WorktreeService/Open"
 	// WorktreeServiceEnterProcedure is the procedure name of the WorktreeService's Enter RPC.
 	WorktreeServiceEnterProcedure = "/icebath.plugins.worktrees.v1.WorktreeService/Enter"
 	// WorktreeServiceStateProcedure is the procedure name of the WorktreeService's State RPC.
 	WorktreeServiceStateProcedure = "/icebath.plugins.worktrees.v1.WorktreeService/State"
+	// WorktreeServiceOwnedProcedure is the procedure name of the WorktreeService's Owned RPC.
+	WorktreeServiceOwnedProcedure = "/icebath.plugins.worktrees.v1.WorktreeService/Owned"
 	// WorktreeServiceSettleProcedure is the procedure name of the WorktreeService's Settle RPC.
 	WorktreeServiceSettleProcedure = "/icebath.plugins.worktrees.v1.WorktreeService/Settle"
+	// WorktreeServiceFinishProcedure is the procedure name of the WorktreeService's Finish RPC.
+	WorktreeServiceFinishProcedure = "/icebath.plugins.worktrees.v1.WorktreeService/Finish"
 	// WorktreeServiceRecreateProcedure is the procedure name of the WorktreeService's Recreate RPC.
 	WorktreeServiceRecreateProcedure = "/icebath.plugins.worktrees.v1.WorktreeService/Recreate"
 )
@@ -49,72 +55,106 @@ const (
 var (
 	worktreeServiceStatusSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_worktrees_v1_worktrees_proto.Services().ByName("WorktreeService").Methods().ByName("Status"),
-			Procedure:  WorktreeServiceStatusProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_worktrees_v1_worktrees_proto.Services().ByName("WorktreeService").Methods().ByName("Status"),
+			Procedure:        WorktreeServiceStatusProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	worktreeServiceListSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_worktrees_v1_worktrees_proto.Services().ByName("WorktreeService").Methods().ByName("List"),
-			Procedure:  WorktreeServiceListProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_worktrees_v1_worktrees_proto.Services().ByName("WorktreeService").Methods().ByName("List"),
+			Procedure:        WorktreeServiceListProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	worktreeServiceAuditSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_worktrees_v1_worktrees_proto.Services().ByName("WorktreeService").Methods().ByName("Audit"),
-			Procedure:  WorktreeServiceAuditProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_worktrees_v1_worktrees_proto.Services().ByName("WorktreeService").Methods().ByName("Audit"),
+			Procedure:        WorktreeServiceAuditProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	worktreeServicePruneSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_worktrees_v1_worktrees_proto.Services().ByName("WorktreeService").Methods().ByName("Prune"),
-			Procedure:  WorktreeServicePruneProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_worktrees_v1_worktrees_proto.Services().ByName("WorktreeService").Methods().ByName("Prune"),
+			Procedure:        WorktreeServicePruneProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	worktreeServiceRestoreSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_worktrees_v1_worktrees_proto.Services().ByName("WorktreeService").Methods().ByName("Restore"),
-			Procedure:  WorktreeServiceRestoreProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_worktrees_v1_worktrees_proto.Services().ByName("WorktreeService").Methods().ByName("Restore"),
+			Procedure:        WorktreeServiceRestoreProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	worktreeServiceCreateSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_worktrees_v1_worktrees_proto.Services().ByName("WorktreeService").Methods().ByName("Create"),
-			Procedure:  WorktreeServiceCreateProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_worktrees_v1_worktrees_proto.Services().ByName("WorktreeService").Methods().ByName("Create"),
+			Procedure:        WorktreeServiceCreateProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
+		}
+	})
+	worktreeServiceOpenSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_worktrees_v1_worktrees_proto.Services().ByName("WorktreeService").Methods().ByName("Open"),
+			Procedure:        WorktreeServiceOpenProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	worktreeServiceEnterSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_worktrees_v1_worktrees_proto.Services().ByName("WorktreeService").Methods().ByName("Enter"),
-			Procedure:  WorktreeServiceEnterProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_worktrees_v1_worktrees_proto.Services().ByName("WorktreeService").Methods().ByName("Enter"),
+			Procedure:        WorktreeServiceEnterProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	worktreeServiceStateSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_worktrees_v1_worktrees_proto.Services().ByName("WorktreeService").Methods().ByName("State"),
-			Procedure:  WorktreeServiceStateProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_worktrees_v1_worktrees_proto.Services().ByName("WorktreeService").Methods().ByName("State"),
+			Procedure:        WorktreeServiceStateProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
+		}
+	})
+	worktreeServiceOwnedSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_worktrees_v1_worktrees_proto.Services().ByName("WorktreeService").Methods().ByName("Owned"),
+			Procedure:        WorktreeServiceOwnedProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	worktreeServiceSettleSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_worktrees_v1_worktrees_proto.Services().ByName("WorktreeService").Methods().ByName("Settle"),
-			Procedure:  WorktreeServiceSettleProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_worktrees_v1_worktrees_proto.Services().ByName("WorktreeService").Methods().ByName("Settle"),
+			Procedure:        WorktreeServiceSettleProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
+		}
+	})
+	worktreeServiceFinishSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_worktrees_v1_worktrees_proto.Services().ByName("WorktreeService").Methods().ByName("Finish"),
+			Procedure:        WorktreeServiceFinishProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	worktreeServiceRecreateSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_worktrees_v1_worktrees_proto.Services().ByName("WorktreeService").Methods().ByName("Recreate"),
-			Procedure:  WorktreeServiceRecreateProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_worktrees_v1_worktrees_proto.Services().ByName("WorktreeService").Methods().ByName("Recreate"),
+			Procedure:        WorktreeServiceRecreateProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 )
@@ -123,23 +163,43 @@ var (
 type WorktreeServiceClient interface {
 	// Returns the git repository root containing a directory.
 	Status(context.Context, *v1.StatusRequest) (*v1.StatusResponse, error)
-	// Lists git worktrees for a directory's repository in git output format.
+	// Lists the git worktrees of a directory's repository, one a line as git lists them.
 	List(context.Context, *v1.ListRequest) (*v1.ListResponse, error)
 	// Audits managed .worktrees directories, external worktrees, local branches, and worktree archives.
 	Audit(context.Context, *v1.AuditRequest) (*v1.AuditResponse, error)
-	// Reclaims stale worktrees and branches containing no unmerged work, or previews the plan in dry-run mode.
+	// Reclaims stale worktrees and branches containing no unmerged work, or previews the plan in dry-run mode. A request sent again with
+	// the same request_id gets the first answer and does nothing twice.
 	Prune(context.Context, *v1.PruneRequest) (*v1.PruneResponse, error)
-	// Recreates a git worktree from an archived snapshot.
+	// Recreates a git worktree from an archived snapshot. A request sent again with the same request_id gets the first answer and does
+	// nothing twice.
 	Restore(context.Context, *v1.RestoreRequest) (*v1.RestoreResponse, error)
-	// Creates an isolated git worktree on a dedicated branch.
+	// Creates an isolated git worktree on a dedicated branch, owned by a session when the request names one. A directory outside a git
+	// repository is refused with FailedPrecondition. A request sent again with the same request_id gets the first answer and does nothing
+	// twice.
 	Create(context.Context, *v1.CreateRequest) (*v1.CreateResponse, error)
-	// Switches an active session into a worktree so subsequent commands and file operations execute there.
+	// Creates a worktree from the folder a session works in, moves the session into it, and gives the worktree to the session. When the
+	// move fails, the new worktree is settled again by the server's own rule, so a worktree nobody works in does not stay behind, and the
+	// call fails with what happened. A request sent again with the same request_id gets the first answer and does nothing twice.
+	Open(context.Context, *v1.OpenRequest) (*v1.OpenResponse, error)
+	// Moves a session into a worktree, so its later commands and file operations run there, and gives the worktree to the session when no
+	// other session owns it. A request sent again with the same request_id gets the first answer and does nothing twice.
 	Enter(context.Context, *v1.EnterRequest) (*v1.EnterResponse, error)
-	// Checks worktree cleanliness (dirty, unpushed, or clean) and whether another process is active in it.
+	// Checks worktree cleanliness (dirty, unpushed, or clean) and whether another process or session works in it.
 	State(context.Context, *v1.StateRequest) (*v1.StateResponse, error)
-	// Executes the user's chosen disposition for a finished worktree, or removes it automatically if clean.
+	// Lists the worktrees a session owns, oldest first: where each is, whether it still exists, what it holds, and what became of it the
+	// last time it was settled.
+	Owned(context.Context, *v1.OwnedRequest) (*v1.OwnedResponse, error)
+	// Settles one worktree now with a choice, or by the server's own rule without one, and records what became of it when a session owns
+	// it. A choice other than keep, archive or discard is refused with InvalidArgument. A request sent again with the same request_id gets
+	// the first answer and does nothing twice.
 	Settle(context.Context, *v1.SettleRequest) (*v1.SettleResponse, error)
-	// Recreates a previously removed worktree associated with a resumed session.
+	// Settles every worktree a session owns, newest first, as the end of the session does, with the choices the request makes. A worktree
+	// with uncommitted changes or unpushed commits that no choice covers stays and comes back pending, so a client can ask its user and
+	// finish again with a choice for it. A choice other than keep, archive or discard is refused with InvalidArgument. A request sent
+	// again with the same request_id gets the first answer and does nothing twice.
+	Finish(context.Context, *v1.FinishRequest) (*v1.FinishResponse, error)
+	// Recreates the removed worktree a session works in, at the same path, on its branch when that survived. A request sent again with the
+	// same request_id gets the first answer and does nothing twice.
 	Recreate(context.Context, *v1.RecreateRequest) (*v1.RecreateResponse, error)
 }
 
@@ -154,23 +214,43 @@ func NewWorktreeServiceClient(client *connect.Client) WorktreeServiceClient {
 type WorktreeServiceHandler interface {
 	// Returns the git repository root containing a directory.
 	Status(context.Context, *v1.StatusRequest) (*v1.StatusResponse, error)
-	// Lists git worktrees for a directory's repository in git output format.
+	// Lists the git worktrees of a directory's repository, one a line as git lists them.
 	List(context.Context, *v1.ListRequest) (*v1.ListResponse, error)
 	// Audits managed .worktrees directories, external worktrees, local branches, and worktree archives.
 	Audit(context.Context, *v1.AuditRequest) (*v1.AuditResponse, error)
-	// Reclaims stale worktrees and branches containing no unmerged work, or previews the plan in dry-run mode.
+	// Reclaims stale worktrees and branches containing no unmerged work, or previews the plan in dry-run mode. A request sent again with
+	// the same request_id gets the first answer and does nothing twice.
 	Prune(context.Context, *v1.PruneRequest) (*v1.PruneResponse, error)
-	// Recreates a git worktree from an archived snapshot.
+	// Recreates a git worktree from an archived snapshot. A request sent again with the same request_id gets the first answer and does
+	// nothing twice.
 	Restore(context.Context, *v1.RestoreRequest) (*v1.RestoreResponse, error)
-	// Creates an isolated git worktree on a dedicated branch.
+	// Creates an isolated git worktree on a dedicated branch, owned by a session when the request names one. A directory outside a git
+	// repository is refused with FailedPrecondition. A request sent again with the same request_id gets the first answer and does nothing
+	// twice.
 	Create(context.Context, *v1.CreateRequest) (*v1.CreateResponse, error)
-	// Switches an active session into a worktree so subsequent commands and file operations execute there.
+	// Creates a worktree from the folder a session works in, moves the session into it, and gives the worktree to the session. When the
+	// move fails, the new worktree is settled again by the server's own rule, so a worktree nobody works in does not stay behind, and the
+	// call fails with what happened. A request sent again with the same request_id gets the first answer and does nothing twice.
+	Open(context.Context, *v1.OpenRequest) (*v1.OpenResponse, error)
+	// Moves a session into a worktree, so its later commands and file operations run there, and gives the worktree to the session when no
+	// other session owns it. A request sent again with the same request_id gets the first answer and does nothing twice.
 	Enter(context.Context, *v1.EnterRequest) (*v1.EnterResponse, error)
-	// Checks worktree cleanliness (dirty, unpushed, or clean) and whether another process is active in it.
+	// Checks worktree cleanliness (dirty, unpushed, or clean) and whether another process or session works in it.
 	State(context.Context, *v1.StateRequest) (*v1.StateResponse, error)
-	// Executes the user's chosen disposition for a finished worktree, or removes it automatically if clean.
+	// Lists the worktrees a session owns, oldest first: where each is, whether it still exists, what it holds, and what became of it the
+	// last time it was settled.
+	Owned(context.Context, *v1.OwnedRequest) (*v1.OwnedResponse, error)
+	// Settles one worktree now with a choice, or by the server's own rule without one, and records what became of it when a session owns
+	// it. A choice other than keep, archive or discard is refused with InvalidArgument. A request sent again with the same request_id gets
+	// the first answer and does nothing twice.
 	Settle(context.Context, *v1.SettleRequest) (*v1.SettleResponse, error)
-	// Recreates a previously removed worktree associated with a resumed session.
+	// Settles every worktree a session owns, newest first, as the end of the session does, with the choices the request makes. A worktree
+	// with uncommitted changes or unpushed commits that no choice covers stays and comes back pending, so a client can ask its user and
+	// finish again with a choice for it. A choice other than keep, archive or discard is refused with InvalidArgument. A request sent
+	// again with the same request_id gets the first answer and does nothing twice.
+	Finish(context.Context, *v1.FinishRequest) (*v1.FinishResponse, error)
+	// Recreates the removed worktree a session works in, at the same path, on its branch when that survived. A request sent again with the
+	// same request_id gets the first answer and does nothing twice.
 	Recreate(context.Context, *v1.RecreateRequest) (*v1.RecreateResponse, error)
 }
 
@@ -185,9 +265,12 @@ func RegisterWorktreeServiceHandler(server *connect.Server, svc WorktreeServiceH
 		connect.Method{Spec: worktreeServicePruneSpec(), Handler: adapter.prune},
 		connect.Method{Spec: worktreeServiceRestoreSpec(), Handler: adapter.restore},
 		connect.Method{Spec: worktreeServiceCreateSpec(), Handler: adapter.create},
+		connect.Method{Spec: worktreeServiceOpenSpec(), Handler: adapter.open},
 		connect.Method{Spec: worktreeServiceEnterSpec(), Handler: adapter.enter},
 		connect.Method{Spec: worktreeServiceStateSpec(), Handler: adapter.state},
+		connect.Method{Spec: worktreeServiceOwnedSpec(), Handler: adapter.owned},
 		connect.Method{Spec: worktreeServiceSettleSpec(), Handler: adapter.settle},
+		connect.Method{Spec: worktreeServiceFinishSpec(), Handler: adapter.finish},
 		connect.Method{Spec: worktreeServiceRecreateSpec(), Handler: adapter.recreate},
 	)
 }
@@ -219,6 +302,10 @@ func (UnimplementedWorktreeServiceHandler) Create(context.Context, *v1.CreateReq
 	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.worktrees.v1.WorktreeService.Create is not implemented")
 }
 
+func (UnimplementedWorktreeServiceHandler) Open(context.Context, *v1.OpenRequest) (*v1.OpenResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.worktrees.v1.WorktreeService.Open is not implemented")
+}
+
 func (UnimplementedWorktreeServiceHandler) Enter(context.Context, *v1.EnterRequest) (*v1.EnterResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.worktrees.v1.WorktreeService.Enter is not implemented")
 }
@@ -227,8 +314,16 @@ func (UnimplementedWorktreeServiceHandler) State(context.Context, *v1.StateReque
 	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.worktrees.v1.WorktreeService.State is not implemented")
 }
 
+func (UnimplementedWorktreeServiceHandler) Owned(context.Context, *v1.OwnedRequest) (*v1.OwnedResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.worktrees.v1.WorktreeService.Owned is not implemented")
+}
+
 func (UnimplementedWorktreeServiceHandler) Settle(context.Context, *v1.SettleRequest) (*v1.SettleResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.worktrees.v1.WorktreeService.Settle is not implemented")
+}
+
+func (UnimplementedWorktreeServiceHandler) Finish(context.Context, *v1.FinishRequest) (*v1.FinishResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.worktrees.v1.WorktreeService.Finish is not implemented")
 }
 
 func (UnimplementedWorktreeServiceHandler) Recreate(context.Context, *v1.RecreateRequest) (*v1.RecreateResponse, error) {
@@ -287,6 +382,14 @@ func (c *worktreeServiceClient) Create(ctx context.Context, req *v1.CreateReques
 	return &res, nil
 }
 
+func (c *worktreeServiceClient) Open(ctx context.Context, req *v1.OpenRequest) (*v1.OpenResponse, error) {
+	var res v1.OpenResponse
+	if err := c.client.CallUnary(ctx, worktreeServiceOpenSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
 func (c *worktreeServiceClient) Enter(ctx context.Context, req *v1.EnterRequest) (*v1.EnterResponse, error) {
 	var res v1.EnterResponse
 	if err := c.client.CallUnary(ctx, worktreeServiceEnterSpec(), req, &res); err != nil {
@@ -303,9 +406,25 @@ func (c *worktreeServiceClient) State(ctx context.Context, req *v1.StateRequest)
 	return &res, nil
 }
 
+func (c *worktreeServiceClient) Owned(ctx context.Context, req *v1.OwnedRequest) (*v1.OwnedResponse, error) {
+	var res v1.OwnedResponse
+	if err := c.client.CallUnary(ctx, worktreeServiceOwnedSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
 func (c *worktreeServiceClient) Settle(ctx context.Context, req *v1.SettleRequest) (*v1.SettleResponse, error) {
 	var res v1.SettleResponse
 	if err := c.client.CallUnary(ctx, worktreeServiceSettleSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *worktreeServiceClient) Finish(ctx context.Context, req *v1.FinishRequest) (*v1.FinishResponse, error) {
+	var res v1.FinishResponse
+	if err := c.client.CallUnary(ctx, worktreeServiceFinishSpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
@@ -393,6 +512,18 @@ func (h worktreeServiceHandler) create(ctx context.Context, _ connect.Spec, stre
 	return stream.Send(res)
 }
 
+func (h worktreeServiceHandler) open(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.OpenRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Open(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
 func (h worktreeServiceHandler) enter(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
 	var req v1.EnterRequest
 	if err := stream.Receive(&req); err != nil {
@@ -417,12 +548,36 @@ func (h worktreeServiceHandler) state(ctx context.Context, _ connect.Spec, strea
 	return stream.Send(res)
 }
 
+func (h worktreeServiceHandler) owned(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.OwnedRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Owned(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
 func (h worktreeServiceHandler) settle(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
 	var req v1.SettleRequest
 	if err := stream.Receive(&req); err != nil {
 		return err
 	}
 	res, err := h.svc.Settle(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h worktreeServiceHandler) finish(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.FinishRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Finish(ctx, &req)
 	if err != nil {
 		return err
 	}

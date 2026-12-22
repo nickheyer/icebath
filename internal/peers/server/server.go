@@ -2,10 +2,15 @@ package server
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"net/http"
+	"strings"
 
 	"connectrpc.com/connect/v2"
+	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/peers"
@@ -17,6 +22,35 @@ import (
 type service struct {
 	config *config.Config
 	verbs  *Verbs
+
+	// Answers of the requests that carried a request ID, one Receipts for each call that takes one
+	saved    server.Receipts[*peersv1.SaveResponse]
+	removed  server.Receipts[*peersv1.RemoveResponse]
+	ran      server.Receipts[*peersv1.RunResponse]
+	stopped  server.Receipts[*peersv1.StopResponse]
+	forgot   server.Receipts[*peersv1.ForgetResponse]
+	commands server.Receipts[*peersv1.CommandResponse]
+}
+
+// scoped joins the profile a request acts for and the objects it names into the scope its request ID is kept under.
+func scoped(profile string, named ...string) string {
+	return strings.Join(append([]string{profile}, named...), "\x00")
+}
+
+// lasting returns the context the work of a request runs under: one the caller's leaving does not end when the request carries a
+// request ID, so the first request finishes what it started and its repeat gets the answer.
+func lasting(ctx context.Context, key string) context.Context {
+	if key == "" {
+		return ctx
+	}
+	return context.WithoutCancel(ctx)
+}
+
+// runKey returns the idempotency key a run started with the request ID id sends the peer, so a request sent again after this server
+// restarted, when its answer is no longer kept here, starts no second run on a peer that keeps its keys.
+func runKey(profile, target, id string) string {
+	sum := sha256.Sum256([]byte(scoped(profile, target, id)))
+	return "request-" + hex.EncodeToString(sum[:16])
 }
 
 // Register mounts the PeersService RPC handler and returns a Verbs instance for slash commands.
@@ -92,12 +126,14 @@ func (s *service) Save(ctx context.Context, request *peersv1.SaveRequest) (*peer
 		return nil, err
 	}
 	given := request.GetPeer()
-	saved, added, err := s.verbs.peers.Save(cfg, peers.Peer{Name: given.GetName(), URL: given.GetUrl(), Profile: given.GetProfile(),
-		Note: given.GetNote()}, request.GetKey())
-	if err != nil {
-		return nil, failed(err)
-	}
-	return &peersv1.SaveResponse{Peer: s.told(cfg, saved), Added: added}, nil
+	return s.saved.Once(ctx, scoped(cfg.Profile(), given.GetName()), request.GetRequestId(), func() (*peersv1.SaveResponse, error) {
+		saved, added, err := s.verbs.peers.Save(cfg, peers.Peer{Name: given.GetName(), URL: given.GetUrl(), Profile: given.GetProfile(),
+			Note: given.GetNote()}, request.GetKey())
+		if err != nil {
+			return nil, failed(err)
+		}
+		return &peersv1.SaveResponse{Peer: s.told(cfg, saved), Added: added}, nil
+	})
 }
 
 func (s *service) Remove(ctx context.Context, request *peersv1.RemoveRequest) (*peersv1.RemoveResponse, error) {
@@ -105,10 +141,12 @@ func (s *service) Remove(ctx context.Context, request *peersv1.RemoveRequest) (*
 	if err != nil {
 		return nil, err
 	}
-	if err := s.verbs.peers.Remove(cfg, request.GetName()); err != nil {
-		return nil, failed(err)
-	}
-	return &peersv1.RemoveResponse{}, nil
+	return s.removed.Once(ctx, scoped(cfg.Profile(), request.GetName()), request.GetRequestId(), func() (*peersv1.RemoveResponse, error) {
+		if err := s.verbs.peers.Remove(cfg, request.GetName()); err != nil {
+			return nil, failed(err)
+		}
+		return &peersv1.RemoveResponse{}, nil
+	})
 }
 
 func (s *service) Check(ctx context.Context, request *peersv1.CheckRequest) (*peersv1.CheckResponse, error) {
@@ -129,12 +167,19 @@ func (s *service) Run(ctx context.Context, request *peersv1.RunRequest) (*peersv
 	if err != nil {
 		return nil, err
 	}
-	started, err := s.verbs.peers.Run(ctx, cfg, request.GetTarget(), request.GetText(), request.GetKey(), request.GetSession())
-	if err != nil {
-		return nil, failed(err)
-	}
-	return &peersv1.RunResponse{Run: started.Run, Status: started.Status, Session: started.Session, Key: started.Key,
-		Replayed: started.Replayed, Durable: started.Durable}, nil
+	id := request.GetRequestId()
+	return s.ran.Once(ctx, scoped(cfg.Profile(), request.GetTarget()), id, func() (*peersv1.RunResponse, error) {
+		key := request.GetKey()
+		if key == "" && id != "" {
+			key = runKey(cfg.Profile(), request.GetTarget(), id)
+		}
+		started, err := s.verbs.peers.Run(lasting(ctx, id), cfg, request.GetTarget(), request.GetText(), key, request.GetSession())
+		if err != nil {
+			return nil, failed(err)
+		}
+		return &peersv1.RunResponse{Run: started.Run, Status: started.Status, Session: started.Session, Key: started.Key,
+			Replayed: started.Replayed, Durable: started.Durable}, nil
+	})
 }
 
 // standing converts a peer run status to its protobuf representation.
@@ -160,11 +205,118 @@ func (s *service) Stop(ctx context.Context, request *peersv1.StopRequest) (*peer
 	if err != nil {
 		return nil, err
 	}
-	stood, err := s.verbs.peers.Stop(ctx, cfg, request.GetTarget(), request.GetRun())
+	key := request.GetRequestId()
+	return s.stopped.Once(ctx, scoped(cfg.Profile(), request.GetTarget(), request.GetRun()), key, func() (*peersv1.StopResponse, error) {
+		stood, err := s.verbs.peers.Stop(lasting(ctx, key), cfg, request.GetTarget(), request.GetRun())
+		if err != nil {
+			return nil, failed(err)
+		}
+		return &peersv1.StopResponse{Standing: standing(stood)}, nil
+	})
+}
+
+// startedRun converts a run the profile keeps to its protobuf representation.
+func (s *service) startedRun(profile string, run peers.Kept) *peersv1.StartedRun {
+	out := &peersv1.StartedRun{Target: run.Target, Text: run.Text, Standing: standing(run.Standing), Run: run.Run, Session: run.Session,
+		Key: run.Key, Problem: run.Problem, Finished: run.Finished(), Followed: s.verbs.peers.Followed(profile, run.Target, run.Run)}
+	if !run.Started.IsZero() {
+		out.Started = timestamppb.New(run.Started)
+	}
+	if !run.Read.IsZero() {
+		out.Read = timestamppb.New(run.Read)
+	}
+	return out
+}
+
+func (s *service) Runs(ctx context.Context, request *peersv1.RunsRequest) (*peersv1.RunsResponse, error) {
+	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
+	if err != nil {
+		return nil, err
+	}
+	runs, err := s.verbs.peers.Runs(cfg, request.GetTarget())
 	if err != nil {
 		return nil, failed(err)
 	}
-	return &peersv1.StopResponse{Standing: standing(stood)}, nil
+	response := &peersv1.RunsResponse{}
+	for _, run := range runs {
+		response.Runs = append(response.Runs, s.startedRun(cfg.Profile(), run))
+	}
+	return response, nil
+}
+
+// Watch sends every run Runs lists, then listed, then each run that started or changed and each run the profile no longer keeps, as
+// the kept runs change, until the client disconnects.
+func (s *service) Watch(ctx context.Context, request *peersv1.WatchRunsRequest, out peersv1connect.PeersServiceWatchServerStream) error {
+	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
+	if err != nil {
+		return err
+	}
+	wake := make(chan struct{}, 1)
+	defer s.verbs.peers.Listen(func(profile string) {
+		if profile != cfg.Profile() {
+			return
+		}
+		select {
+		case wake <- struct{}{}:
+		default:
+		}
+	})()
+	sent := map[string]*peersv1.StartedRun{}
+	listed := false
+	for {
+		runs, err := s.verbs.peers.Runs(cfg, request.GetTarget())
+		if err != nil {
+			return failed(err)
+		}
+		held := map[string]bool{}
+		for _, run := range runs {
+			key := run.Target + "\x00" + run.Run
+			held[key] = true
+			told := s.startedRun(cfg.Profile(), run)
+			if before, ok := sent[key]; ok && proto.Equal(before, told) {
+				continue
+			}
+			if err := out.Send(&peersv1.WatchRunsResponse{Event: &peersv1.WatchRunsResponse_Run{Run: told}}); err != nil {
+				return err
+			}
+			sent[key] = told
+		}
+		for key, before := range sent {
+			if held[key] {
+				continue
+			}
+			if err := out.Send(&peersv1.WatchRunsResponse{Event: &peersv1.WatchRunsResponse_Forgotten{Forgotten: before}}); err != nil {
+				return err
+			}
+			delete(sent, key)
+		}
+		if !listed {
+			if err := out.Send(&peersv1.WatchRunsResponse{Event: &peersv1.WatchRunsResponse_Listed{Listed: true}}); err != nil {
+				return err
+			}
+			listed = true
+		}
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-wake:
+		}
+	}
+}
+
+func (s *service) Forget(ctx context.Context, request *peersv1.ForgetRequest) (*peersv1.ForgetResponse, error) {
+	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
+	if err != nil {
+		return nil, err
+	}
+	scope := scoped(cfg.Profile(), request.GetTarget(), request.GetRun())
+	return s.forgot.Once(ctx, scope, request.GetRequestId(), func() (*peersv1.ForgetResponse, error) {
+		forgot, err := s.verbs.peers.Forget(cfg, request.GetTarget(), request.GetRun())
+		if err != nil {
+			return nil, failed(err)
+		}
+		return &peersv1.ForgetResponse{Forgot: forgot}, nil
+	})
 }
 
 func (s *service) Command(ctx context.Context, request *peersv1.CommandRequest) (*peersv1.CommandResponse, error) {
@@ -172,13 +324,16 @@ func (s *service) Command(ctx context.Context, request *peersv1.CommandRequest) 
 	if err != nil {
 		return nil, err
 	}
-	said, ok, err := s.verbs.Run(ctx, From{Config: cfg}, request.GetWords())
-	if refusal, refused := errors.AsType[*connect.Error](err); refused {
-		// A refusal of the caller's standing (server.Demand) says its words without its code.
-		return &peersv1.CommandResponse{Ok: ok, Output: refusal.Message()}, nil
-	}
-	if err != nil {
-		return &peersv1.CommandResponse{Ok: ok, Output: err.Error()}, nil
-	}
-	return &peersv1.CommandResponse{Ok: ok, Output: said}, nil
+	key := request.GetRequestId()
+	return s.commands.Once(ctx, cfg.Profile(), key, func() (*peersv1.CommandResponse, error) {
+		said, ok, err := s.verbs.Run(lasting(ctx, key), From{Config: cfg}, request.GetWords())
+		if refusal, refused := errors.AsType[*connect.Error](err); refused {
+			// A refusal of the caller's standing (server.Demand) says its words without its code.
+			return &peersv1.CommandResponse{Ok: ok, Output: refusal.Message()}, nil
+		}
+		if err != nil {
+			return &peersv1.CommandResponse{Ok: ok, Output: err.Error()}, nil
+		}
+		return &peersv1.CommandResponse{Ok: ok, Output: said}, nil
+	})
 }

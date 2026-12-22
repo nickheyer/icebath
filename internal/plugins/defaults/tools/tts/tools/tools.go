@@ -26,7 +26,7 @@ const configured = "Voice and provider are user-configured (a built-in service, 
 
 // description is the base tool description before appending the audio cache directory.
 const description = "Convert text to speech audio. Returns a MEDIA: path that the platform delivers as native audio. Compatible providers render as a " +
-	"voice bubble on Telegram, and elsewhere audio is sent as a regular attachment. In CLI mode, saves to "
+	"voice bubble on Telegram, and elsewhere audio is sent as a regular attachment. Without output_path, the audio is saved to "
 
 type registrant struct {
 	speech *speech.Speech
@@ -47,6 +47,7 @@ func (r *registrant) Tools() []tools.Def {
 		// Advertised only for voice providers with per-call voice selection, and otherwise the handler returns an explanation.
 		Accepts: []string{"voice_id", "find_voices"},
 		Handler: r.speak,
+		Returns: speakReturns(),
 		// Check readiness without network probes or token renewal; speaking refreshes credentials as needed.
 		Check:     func(env *tools.Env) bool { return r.speech.Reading(env.Config).CanSpeak() },
 		Lacks:     func(*tools.Env) string { return "No configured TTS voice is ready." },
@@ -228,7 +229,7 @@ func (r *registrant) find(ctx context.Context, job *speech.Job, query any) strin
 	}
 	voice, ok := job.Speaker()
 	if !ok {
-		return failure("find_voices requires a configured text-to-speech voice for this profile. Configure a voice in /voice.")
+		return failure("find_voices requires a configured text-to-speech voice for this profile. Ask the user to choose one with /voice.")
 	}
 	if voice.Picker == nil {
 		return failure("find_voices requires a voice provider that supports per-call voice selection and voice listing. The configured voice (" +
@@ -241,6 +242,13 @@ func (r *registrant) find(ctx context.Context, job *speech.Job, query any) strin
 	return tools.JSON(page)
 }
 
+// speakReturns is the shape of a text_to_speech result: the clip it made (speech.Outcome), or the voices find_voices found as the voice
+// service lists them.
+func speakReturns() map[string]any {
+	return map[string]any{"anyOf": []any{tools.Shape(speech.Outcome{}),
+		map[string]any{"type": "object", "description": "The voices find_voices found, as the voice service lists them."}}}
+}
+
 // Groups registers the Text to speech settings group.
 func (r *registrant) Groups() []tools.Group {
 	return []tools.Group{{
@@ -249,7 +257,7 @@ func (r *registrant) Groups() []tools.Group {
 		Link: &tools.GroupLink{
 			ConfigSection: speechconfig.Voice,
 			Label:         "Voice",
-			Guidance:      "Manage voice and text to speech in /voice.",
+			Guidance:      "Choose the voice and text to speech service with /voice.",
 			SlashCommand:  "voice",
 		},
 	}}

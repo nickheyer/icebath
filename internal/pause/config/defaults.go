@@ -14,7 +14,7 @@ func Register(cfg *config.Config) {
 				Help:    "When disabled, let active work finish but block new work. Interrupted tasks are requeued where supported.",
 				Default: true},
 			{Key: Chats, Title: "From chat apps", About: "Allow authorized chat users to pause and resume icebath.",
-				Help:    "Requires permission for all commands or for pause and unpause. When disabled, only the terminal app can pause or resume.",
+				Help:    "Requires permission for all commands or for pause and unpause. When disabled, only your icebath client can pause or resume.",
 				Default: true},
 		},
 	}})

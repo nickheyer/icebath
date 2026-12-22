@@ -11,6 +11,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/rs/zerolog/log"
 	"go.yaml.in/yaml/v3"
@@ -182,72 +183,182 @@ type marked struct {
 func (m marked) Error() string        { return m.text }
 func (m marked) Is(target error) bool { return target == m.target }
 
-// bundlePath returns the existing file path for a bundle slug, or a new path in BundlesDir.
-func (s *Scope) bundlePath(name string) (string, error) {
-	slug := Slug(name)
-	if slug == "" {
-		return "", fmt.Errorf("bundle name %q must contain at least one letter or digit.", name)
+// bundleWait is how long a bundle change waits for another change to the same bundles folder to finish.
+const bundleWait = 10 * time.Second
+
+// holdBundles takes the bundles folder's lock, so a save, rename or delete reads and changes the folder in one step. No other change to
+// the folder, in this process or another, runs during that step.
+func (s *Scope) holdBundles(ctx context.Context) (func(), error) {
+	release, err := fsx.Lock(ctx, filepath.Join(s.BundlesDir(), ".bundles.lock"), bundleWait)
+	if err != nil {
+		return nil, fmt.Errorf("Failed to lock the skill bundles folder %s, so nothing changed: %s", s.BundlesDir(),
+			strs.Sentence(err.Error()))
 	}
-	if bundles, err := s.Bundles(); err == nil {
-		if have, ok := bundles[slug]; ok {
-			return have.Path, nil
-		}
-	}
-	return filepath.Join(s.BundlesDir(), slug+".yaml"), nil
+	return release, nil
 }
 
-// SaveBundle writes a bundle YAML file, refusing to overwrite an existing one unless overwrite is true.
-func (s *Scope) SaveBundle(name string, skills []string, description, instruction string, overwrite bool) (string, error) {
-	if name = strings.TrimSpace(name); name == "" {
-		return "", errors.New("Bundle name is required.")
+// sameFile reports whether paths a and b lead to one file, folding letter case where this computer's file system ignores it.
+func sameFile(a, b string) bool {
+	return fsx.Fold(filepath.Clean(a)) == fsx.Fold(filepath.Clean(b))
+}
+
+// Saving is a bundle to save: what it loads, whether it may replace the bundle that has its slash command, and the bundle it renames.
+type Saving struct {
+	Name   string
+	Skills []string
+	// Description shown with the bundle's slash command. An empty description, or the plain description a skill count gives, is left
+	// out of the file, so the plain description follows the skill count.
+	Description string
+	// Instruction sent to the model alongside the loaded skills.
+	Instruction string
+	// Overwrite lets the bundle replace the bundle or file that has its slash command.
+	Overwrite bool
+	// From is the bundle this save renames, by its name or its slash command, or empty. The save removes that bundle in the same step,
+	// and a rename with an empty skill list keeps the renamed bundle's skills, description and instruction.
+	From string
+}
+
+// SaveBundle writes a bundle YAML file and returns the bundle as saved. It refuses a name with a slash command another bundle already
+// has, unless Overwrite is set. With From set it renames that bundle in the same locked step: it writes the new file, then removes the
+// old file, and puts back what the new file replaced when the old file cannot be removed, so the old bundle stays whole and never sits
+// beside its renamed copy. A missing From is fs.ErrNotExist, a name another bundle has is fs.ErrExist, and a name or skill list that
+// cannot make a bundle is fs.ErrInvalid.
+func (s *Scope) SaveBundle(ctx context.Context, save Saving) (Bundle, error) {
+	name := strings.TrimSpace(save.Name)
+	if name == "" {
+		return Bundle{}, marked{"Give the bundle a name.", fs.ErrInvalid}
+	}
+	slug := Slug(name)
+	if slug == "" {
+		return Bundle{}, marked{fmt.Sprintf("The bundle name %s needs at least one letter or digit.", strs.Typed(name)), fs.ErrInvalid}
+	}
+	release, err := s.holdBundles(ctx)
+	if err != nil {
+		return Bundle{}, err
+	}
+	defer release()
+	bundles, err := s.Bundles()
+	if err != nil {
+		return Bundle{}, err
+	}
+	from, renaming := Bundle{}, strings.TrimSpace(save.From) != ""
+	if renaming {
+		var ok bool
+		if from, ok = bundles[Slug(save.From)]; !ok {
+			return Bundle{}, marked{fmt.Sprintf("No bundle named %s exists, so nothing was renamed. /bundles lists your bundles.",
+				strs.Typed(strings.TrimSpace(save.From))), fs.ErrNotExist}
+		}
+		if len(save.Skills) == 0 {
+			save.Skills, save.Description, save.Instruction = from.Skills, from.Description, from.Instruction
+		}
 	}
 	var members []string
-	for _, skill := range skills {
+	for _, skill := range save.Skills {
 		if skill = strings.TrimSpace(skill); skill != "" {
 			members = append(members, skill)
 		}
 	}
 	if len(members) == 0 {
-		return "", errors.New("A bundle requires at least one skill.")
+		return Bundle{}, marked{"A bundle needs at least one skill.", fs.ErrInvalid}
 	}
-	path, err := s.bundlePath(name)
-	if err != nil {
-		return "", err
+	// The bundle goes into the file that already has its slash command, or into a new file named after the command.
+	path := filepath.Join(s.BundlesDir(), slug+".yaml")
+	holder, held := bundles[slug]
+	if held {
+		path = holder.Path
 	}
-	if fsx.Exists(path) && !overwrite {
-		return "", marked{fmt.Sprintf("A bundle with that name already exists at %s.", path), fs.ErrExist}
+	// A rename that keeps its file, because the slash command stays or the old file already has the new command's name, is a save in
+	// place.
+	inPlace := renaming && sameFile(path, from.Path)
+	if inPlace {
+		path = from.Path
 	}
-	// Omit auto-generated fallback descriptions so they update if the skill count changes.
-	if have, ok, _ := s.Bundle(name); description == plainDescription(len(members)) || ok && description == plainDescription(len(have.Skills)) {
-		description = ""
+	if !inPlace && !save.Overwrite {
+		switch {
+		case held:
+			return Bundle{}, marked{fmt.Sprintf("Bundle %s already uses /%s. Choose another name.", holder.Name, slug), fs.ErrExist}
+		case fsx.Lexists(path):
+			return Bundle{}, marked{fmt.Sprintf("%s is already in the bundles folder, so /%s cannot be saved there. Choose another name.",
+				path, slug), fs.ErrExist}
+		}
 	}
-	content := struct {
+	description := strings.TrimSpace(save.Description)
+	for _, plain := range []int{len(members), len(holder.Skills), len(from.Skills)} {
+		if plain > 0 && description == plainDescription(plain) {
+			description = ""
+		}
+	}
+	data, err := yaml.Marshal(struct {
 		Name        string   `yaml:"name"`
 		Skills      []string `yaml:"skills"`
 		Description string   `yaml:"description,omitempty"`
 		Instruction string   `yaml:"instruction,omitempty"`
-	}{name, members, description, instruction}
-	data, err := yaml.Marshal(content)
+	}{name, members, description, strings.TrimSpace(save.Instruction)})
 	if err != nil {
-		return "", err
+		return Bundle{}, err
 	}
+	// The old content at path, put back when the rename cannot finish.
+	replaced, readErr := os.ReadFile(path)
 	err = fsx.Replace(path, data, 0o644)
 	drop(kept, &kept.bundles, path)
-	return path, err
+	if err != nil {
+		return Bundle{}, fmt.Errorf("Failed to save the bundle /%s to %s: %s", slug, path, strs.Sentence(err.Error()))
+	}
+	if renaming && !inPlace {
+		if err := fsx.Retry(func() error { return os.Remove(from.Path) }); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			drop(kept, &kept.bundles, from.Path)
+			var undo error
+			if readErr == nil {
+				undo = fsx.Replace(path, replaced, 0o644)
+			} else {
+				undo = fsx.Retry(func() error { return os.Remove(path) })
+			}
+			drop(kept, &kept.bundles, path)
+			if undo != nil {
+				return Bundle{}, fmt.Errorf("Failed to remove /%s after saving it as /%s, and failed to undo the save, so both bundles "+
+					"exist: %s %s", from.Slug, slug, strs.Sentence(err.Error()), strs.Sentence(undo.Error()))
+			}
+			return Bundle{}, fmt.Errorf("Failed to remove /%s after saving it as /%s, so the rename was undone and /%s is unchanged: %s",
+				from.Slug, slug, from.Slug, strs.Sentence(err.Error()))
+		}
+		drop(kept, &kept.bundles, from.Path)
+	}
+	saved, ok, err := readBundle(path)
+	switch {
+	case err != nil:
+		return Bundle{}, err
+	case !ok:
+		return Bundle{}, fmt.Errorf("The bundle saved to %s could not be read back.", path)
+	}
+	return saved, nil
 }
 
-// DeleteBundle removes the YAML file for the named bundle.
-func (s *Scope) DeleteBundle(name string) (string, error) {
-	path, err := s.bundlePath(name)
+// DeleteBundle removes a bundle, given by its name or its slash command, while it holds the bundles folder's lock, and returns the
+// removed file's path. A missing bundle is fs.ErrNotExist.
+func (s *Scope) DeleteBundle(ctx context.Context, name string) (string, error) {
+	if Slug(name) == "" {
+		return "", marked{fmt.Sprintf("No bundle named %s exists. /bundles lists your bundles.", strs.Typed(strings.TrimSpace(name))),
+			fs.ErrNotExist}
+	}
+	release, err := s.holdBundles(ctx)
 	if err != nil {
 		return "", err
 	}
-	if !fsx.Exists(path) {
-		return "", marked{fmt.Sprintf("No bundle found at %s. View bundles in /skills.", path), fs.ErrNotExist}
+	defer release()
+	bundle, ok, err := s.Bundle(name)
+	switch {
+	case err != nil:
+		return "", err
+	case !ok:
+		return "", marked{fmt.Sprintf("No bundle named %s exists. /bundles lists your bundles.", strs.Typed(strings.TrimSpace(name))),
+			fs.ErrNotExist}
 	}
-	err = os.Remove(path)
-	drop(kept, &kept.bundles, path)
-	return path, err
+	err = fsx.Retry(func() error { return os.Remove(bundle.Path) })
+	drop(kept, &kept.bundles, bundle.Path)
+	if err != nil {
+		return "", fmt.Errorf("Failed to delete the bundle file %s: %s", bundle.Path, strs.Sentence(err.Error()))
+	}
+	return bundle.Path, nil
 }
 
 // invokeBundle builds an invocation message for a named bundle, returning false if missing or no skills load.

@@ -363,7 +363,7 @@ func (r *registrant) run(ctx context.Context, tc *tools.Call, dev *device) strin
 	if err != nil {
 		if dev == nil && drivers.Selected(cfg) == cuconfig.Cua {
 			return refusal("error", "computer_use backend unavailable: "+err.Error(), "hint", "If cua-driver is missing, ask the user to install "+
-				"it in /programs.")
+				"it with /programs install cua-driver.")
 		}
 		return refusal("error", "computer_use backend unavailable: "+err.Error())
 	}

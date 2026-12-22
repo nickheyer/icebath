@@ -97,7 +97,7 @@ func (a *Agent) attachReferences(ctx context.Context, r *run, settings *config.C
 		told = append(told, expansion.Warning)
 	}
 	if len(told) > 0 {
-		a.tell(r, "⚠ "+strings.Join(told, "\n\n"))
+		a.warn(r, strings.Join(told, "\n\n"))
 	}
 	return expansion.Added, attached, nil
 }

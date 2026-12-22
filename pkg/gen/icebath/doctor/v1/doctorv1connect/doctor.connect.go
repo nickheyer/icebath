@@ -14,8 +14,8 @@ import (
 const (
 	// DoctorServiceName is the fully-qualified name of the DoctorService service.
 	DoctorServiceName = "icebath.doctor.v1.DoctorService"
-	// DoctorWindowServiceName is the fully-qualified name of the DoctorWindowService service.
-	DoctorWindowServiceName = "icebath.doctor.v1.DoctorWindowService"
+	// DoctorClientServiceName is the fully-qualified name of the DoctorClientService service.
+	DoctorClientServiceName = "icebath.doctor.v1.DoctorClientService"
 )
 
 // These constants are the procedure names of the RPCs defined in this package. They're exposed at
@@ -32,18 +32,19 @@ const (
 	DoctorServiceRunProcedure = "/icebath.doctor.v1.DoctorService/Run"
 	// DoctorServiceDismissProcedure is the procedure name of the DoctorService's Dismiss RPC.
 	DoctorServiceDismissProcedure = "/icebath.doctor.v1.DoctorService/Dismiss"
-	// DoctorWindowServiceAsksProcedure is the procedure name of the DoctorWindowService's Asks RPC.
-	DoctorWindowServiceAsksProcedure = "/icebath.doctor.v1.DoctorWindowService/Asks"
-	// DoctorWindowServiceAnswerProcedure is the procedure name of the DoctorWindowService's Answer RPC.
-	DoctorWindowServiceAnswerProcedure = "/icebath.doctor.v1.DoctorWindowService/Answer"
+	// DoctorClientServiceAsksProcedure is the procedure name of the DoctorClientService's Asks RPC.
+	DoctorClientServiceAsksProcedure = "/icebath.doctor.v1.DoctorClientService/Asks"
+	// DoctorClientServiceAnswerProcedure is the procedure name of the DoctorClientService's Answer RPC.
+	DoctorClientServiceAnswerProcedure = "/icebath.doctor.v1.DoctorClientService/Answer"
 )
 
 var (
 	doctorServiceChecksSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_doctor_v1_doctor_proto.Services().ByName("DoctorService").Methods().ByName("Checks"),
-			Procedure:  DoctorServiceChecksProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_doctor_v1_doctor_proto.Services().ByName("DoctorService").Methods().ByName("Checks"),
+			Procedure:        DoctorServiceChecksProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	doctorServiceRunSpec = sync.OnceValue(func() connect.Spec {
@@ -55,9 +56,10 @@ var (
 	})
 	doctorServiceDismissSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_doctor_v1_doctor_proto.Services().ByName("DoctorService").Methods().ByName("Dismiss"),
-			Procedure:  DoctorServiceDismissProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_doctor_v1_doctor_proto.Services().ByName("DoctorService").Methods().ByName("Dismiss"),
+			Procedure:        DoctorServiceDismissProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 )
@@ -68,7 +70,8 @@ type DoctorServiceClient interface {
 	Checks(context.Context, *v1.ChecksRequest) (*v1.ChecksResponse, error)
 	// Runs diagnostic checks, streaming the execution plan, individual check results, and the final summary.
 	Run(context.Context, *v1.RunRequest) (DoctorServiceRunClientStream, error)
-	// Dismisses or restores a finding so it is excluded from or included in future reports.
+	// Dismisses a finding so future reports leave it out of their counts, or restores it. A request sent again with the same request_id
+	// gets the first answer and does nothing twice.
 	Dismiss(context.Context, *v1.DismissRequest) (*v1.DismissResponse, error)
 }
 
@@ -104,7 +107,8 @@ type DoctorServiceHandler interface {
 	Checks(context.Context, *v1.ChecksRequest) (*v1.ChecksResponse, error)
 	// Runs diagnostic checks, streaming the execution plan, individual check results, and the final summary.
 	Run(context.Context, *v1.RunRequest, DoctorServiceRunServerStream) error
-	// Dismisses or restores a finding so it is excluded from or included in future reports.
+	// Dismisses a finding so future reports leave it out of their counts, or restores it. A request sent again with the same request_id
+	// gets the first answer and does nothing twice.
 	Dismiss(context.Context, *v1.DismissRequest) (*v1.DismissResponse, error)
 }
 
@@ -212,44 +216,47 @@ func (h doctorServiceHandler) dismiss(ctx context.Context, _ connect.Spec, strea
 }
 
 var (
-	doctorWindowServiceAsksSpec = sync.OnceValue(func() connect.Spec {
+	doctorClientServiceAsksSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeServer,
-			Schema:     v1.File_icebath_doctor_v1_doctor_proto.Services().ByName("DoctorWindowService").Methods().ByName("Asks"),
-			Procedure:  DoctorWindowServiceAsksProcedure,
+			StreamType:       connect.StreamTypeServer,
+			Schema:           v1.File_icebath_doctor_v1_doctor_proto.Services().ByName("DoctorClientService").Methods().ByName("Asks"),
+			Procedure:        DoctorClientServiceAsksProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
-	doctorWindowServiceAnswerSpec = sync.OnceValue(func() connect.Spec {
+	doctorClientServiceAnswerSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_doctor_v1_doctor_proto.Services().ByName("DoctorWindowService").Methods().ByName("Answer"),
-			Procedure:  DoctorWindowServiceAnswerProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_doctor_v1_doctor_proto.Services().ByName("DoctorClientService").Methods().ByName("Answer"),
+			Procedure:        DoctorClientServiceAnswerProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 )
 
-// DoctorWindowServiceClient is a client for the icebath.doctor.v1.DoctorWindowService service.
-type DoctorWindowServiceClient interface {
-	// Streams the asks the server sends the calling window for as long as the window keeps the stream open. Headers are sent once the
-	// window is registered, so a client may open the stream, wait for them, and then call Run.
-	Asks(context.Context, *v1.AsksRequest) (DoctorWindowServiceAsksClientStream, error)
-	// Returns the plan and results of the checks an Ask asked the calling window to run, with the repairs it made.
+// DoctorClientServiceClient is a client for the icebath.doctor.v1.DoctorClientService service.
+type DoctorClientServiceClient interface {
+	// Streams the asks the server sends the calling client for as long as the client keeps the stream open. Headers are sent once the
+	// server has recorded the stream, so a client may open the stream, wait for them, and then call Run.
+	Asks(context.Context, *v1.AsksRequest) (DoctorClientServiceAsksClientStream, error)
+	// Returns the plan and results of the checks an Ask asked the calling client to run, with the repairs it made. A request sent again
+	// with the same request_id gets the first answer and does nothing twice.
 	Answer(context.Context, *v1.AnswerRequest) (*v1.AnswerResponse, error)
 }
 
-// NewDoctorWindowServiceClient constructs a client for the icebath.doctor.v1.DoctorWindowService
+// NewDoctorClientServiceClient constructs a client for the icebath.doctor.v1.DoctorClientService
 // service. Multiple service clients may share a single connect.Client.
-func NewDoctorWindowServiceClient(client *connect.Client) DoctorWindowServiceClient {
-	return &doctorWindowServiceClient{client: client}
+func NewDoctorClientServiceClient(client *connect.Client) DoctorClientServiceClient {
+	return &doctorClientServiceClient{client: client}
 }
 
-// DoctorWindowServiceAsksClientStream is the client stream for the DoctorWindowService's Asks RPC.
-type DoctorWindowServiceAsksClientStream struct {
+// DoctorClientServiceAsksClientStream is the client stream for the DoctorClientService's Asks RPC.
+type DoctorClientServiceAsksClientStream struct {
 	stream connect.ClientStream
 }
 
 // Receive returns the next response message from the server.
-func (s DoctorWindowServiceAsksClientStream) Receive() (*v1.Ask, error) {
+func (s DoctorClientServiceAsksClientStream) Receive() (*v1.Ask, error) {
 	var res v1.Ask
 	if err := s.stream.Receive(&res); err != nil {
 		return nil, err
@@ -259,87 +266,88 @@ func (s DoctorWindowServiceAsksClientStream) Receive() (*v1.Ask, error) {
 
 // Close releases the stream's resources. It is idempotent and is typically deferred to clean up a
 // stream abandoned before io.EOF.
-func (s DoctorWindowServiceAsksClientStream) Close() error {
+func (s DoctorClientServiceAsksClientStream) Close() error {
 	return s.stream.Close()
 }
 
-// DoctorWindowServiceHandler is an implementation of the icebath.doctor.v1.DoctorWindowService
+// DoctorClientServiceHandler is an implementation of the icebath.doctor.v1.DoctorClientService
 // service.
-type DoctorWindowServiceHandler interface {
-	// Streams the asks the server sends the calling window for as long as the window keeps the stream open. Headers are sent once the
-	// window is registered, so a client may open the stream, wait for them, and then call Run.
-	Asks(context.Context, *v1.AsksRequest, DoctorWindowServiceAsksServerStream) error
-	// Returns the plan and results of the checks an Ask asked the calling window to run, with the repairs it made.
+type DoctorClientServiceHandler interface {
+	// Streams the asks the server sends the calling client for as long as the client keeps the stream open. Headers are sent once the
+	// server has recorded the stream, so a client may open the stream, wait for them, and then call Run.
+	Asks(context.Context, *v1.AsksRequest, DoctorClientServiceAsksServerStream) error
+	// Returns the plan and results of the checks an Ask asked the calling client to run, with the repairs it made. A request sent again
+	// with the same request_id gets the first answer and does nothing twice.
 	Answer(context.Context, *v1.AnswerRequest) (*v1.AnswerResponse, error)
 }
 
-// RegisterDoctorWindowServiceHandler registers svc as the icebath.doctor.v1.DoctorWindowService
+// RegisterDoctorClientServiceHandler registers svc as the icebath.doctor.v1.DoctorClientService
 // implementation on server.
-func RegisterDoctorWindowServiceHandler(server *connect.Server, svc DoctorWindowServiceHandler) {
-	adapter := doctorWindowServiceHandler{svc: svc}
+func RegisterDoctorClientServiceHandler(server *connect.Server, svc DoctorClientServiceHandler) {
+	adapter := doctorClientServiceHandler{svc: svc}
 	server.Register(
-		connect.Method{Spec: doctorWindowServiceAsksSpec(), Handler: adapter.asks},
-		connect.Method{Spec: doctorWindowServiceAnswerSpec(), Handler: adapter.answer},
+		connect.Method{Spec: doctorClientServiceAsksSpec(), Handler: adapter.asks},
+		connect.Method{Spec: doctorClientServiceAnswerSpec(), Handler: adapter.answer},
 	)
 }
 
-// DoctorWindowServiceAsksServerStream is the server stream for the DoctorWindowService's Asks RPC.
-type DoctorWindowServiceAsksServerStream struct {
+// DoctorClientServiceAsksServerStream is the server stream for the DoctorClientService's Asks RPC.
+type DoctorClientServiceAsksServerStream struct {
 	stream connect.ServerStream
 }
 
 // SendHeaders flushes the response headers without a message. The first Send does this implicitly.
-func (s DoctorWindowServiceAsksServerStream) SendHeaders() error {
+func (s DoctorClientServiceAsksServerStream) SendHeaders() error {
 	return s.stream.SendHeaders()
 }
 
 // Send sends a response message to the client.
-func (s DoctorWindowServiceAsksServerStream) Send(res *v1.Ask) error {
+func (s DoctorClientServiceAsksServerStream) Send(res *v1.Ask) error {
 	return s.stream.Send(res)
 }
 
-// UnimplementedDoctorWindowServiceHandler returns CodeUnimplemented from all methods.
-type UnimplementedDoctorWindowServiceHandler struct{}
+// UnimplementedDoctorClientServiceHandler returns CodeUnimplemented from all methods.
+type UnimplementedDoctorClientServiceHandler struct{}
 
-func (UnimplementedDoctorWindowServiceHandler) Asks(context.Context, *v1.AsksRequest, DoctorWindowServiceAsksServerStream) error {
-	return connect.NewError(connect.CodeUnimplemented, "icebath.doctor.v1.DoctorWindowService.Asks is not implemented")
+func (UnimplementedDoctorClientServiceHandler) Asks(context.Context, *v1.AsksRequest, DoctorClientServiceAsksServerStream) error {
+	return connect.NewError(connect.CodeUnimplemented, "icebath.doctor.v1.DoctorClientService.Asks is not implemented")
 }
 
-func (UnimplementedDoctorWindowServiceHandler) Answer(context.Context, *v1.AnswerRequest) (*v1.AnswerResponse, error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.doctor.v1.DoctorWindowService.Answer is not implemented")
+func (UnimplementedDoctorClientServiceHandler) Answer(context.Context, *v1.AnswerRequest) (*v1.AnswerResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.doctor.v1.DoctorClientService.Answer is not implemented")
 }
 
-type doctorWindowServiceClient struct {
+type doctorClientServiceClient struct {
 	client *connect.Client
 }
 
-func (c *doctorWindowServiceClient) Asks(ctx context.Context, req *v1.AsksRequest) (DoctorWindowServiceAsksClientStream, error) {
-	stream, err := c.client.CallServerStream(ctx, doctorWindowServiceAsksSpec(), req)
+func (c *doctorClientServiceClient) Asks(ctx context.Context, req *v1.AsksRequest) (DoctorClientServiceAsksClientStream, error) {
+	stream, err := c.client.CallServerStream(ctx, doctorClientServiceAsksSpec(), req)
 	if err != nil {
-		return DoctorWindowServiceAsksClientStream{}, err
+		return DoctorClientServiceAsksClientStream{}, err
 	}
-	return DoctorWindowServiceAsksClientStream{stream: stream}, nil
+	return DoctorClientServiceAsksClientStream{stream: stream}, nil
 }
 
-func (c *doctorWindowServiceClient) Answer(ctx context.Context, req *v1.AnswerRequest) (*v1.AnswerResponse, error) {
+func (c *doctorClientServiceClient) Answer(ctx context.Context, req *v1.AnswerRequest) (*v1.AnswerResponse, error) {
 	var res v1.AnswerResponse
-	if err := c.client.CallUnary(ctx, doctorWindowServiceAnswerSpec(), req, &res); err != nil {
+	if err := c.client.CallUnary(ctx, doctorClientServiceAnswerSpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
 }
 
-type doctorWindowServiceHandler struct{ svc DoctorWindowServiceHandler }
+type doctorClientServiceHandler struct{ svc DoctorClientServiceHandler }
 
-func (h doctorWindowServiceHandler) asks(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+func (h doctorClientServiceHandler) asks(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
 	var req v1.AsksRequest
 	if err := stream.Receive(&req); err != nil {
 		return err
 	}
-	return h.svc.Asks(ctx, &req, DoctorWindowServiceAsksServerStream{stream: stream})
+	return h.svc.Asks(ctx, &req, DoctorClientServiceAsksServerStream{stream: stream})
 }
 
-func (h doctorWindowServiceHandler) answer(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+func (h doctorClientServiceHandler) answer(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
 	var req v1.AnswerRequest
 	if err := stream.Receive(&req); err != nil {
 		return err

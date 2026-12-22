@@ -6,52 +6,108 @@ import "google/protobuf/any.proto";
 import "google/protobuf/timestamp.proto";
 
 service ServerService {
-  // Checks whether the server is listening and all required services are healthy.
-  rpc Health(HealthRequest) returns (HealthResponse);
+  // Checks whether the server serves, at an address or for the clients of the program it runs in, and all required services are
+  // healthy.
+  rpc Health(HealthRequest) returns (HealthResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
   // Cheapest liveness probe. It answers without consulting any subsystem, even while every session is busy.
-  rpc Ping(PingRequest) returns (PingResponse);
+  rpc Ping(PingRequest) returns (PingResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
   // Reports what this server enforces and serves, so a client uses a feature only when the server offers it.
-  rpc Capabilities(CapabilitiesRequest) returns (CapabilitiesResponse);
+  rpc Capabilities(CapabilitiesRequest) returns (CapabilitiesResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
   // Records what the calling client handles for the life of its window and returns what this server may send it.
-  rpc Declare(DeclareRequest) returns (DeclareResponse);
+  rpc Declare(DeclareRequest) returns (DeclareResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
   // Applies the client's declaration and answers the canonical state a connecting client needs in one response.
-  rpc Hello(HelloRequest) returns (HelloResponse);
+  rpc Hello(HelloRequest) returns (HelloResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
   // Reports whether the user is at the calling client for the sessions it shows. Each report replaces the last one.
-  rpc Activity(ActivityRequest) returns (ActivityResponse);
+  rpc Activity(ActivityRequest) returns (ActivityResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
   // Lists the clients showing a session right now and how recently the user used each of them.
-  rpc Viewers(ViewersRequest) returns (ViewersResponse);
+  rpc Viewers(ViewersRequest) returns (ViewersResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
   // Reports the running work the caller may see on this server: sessions working, sessions waiting for the user, subagents
   // running, and whether a profile folder is locked. A client checks it before it leaves for another server.
-  rpc Busy(BusyRequest) returns (BusyResponse);
+  rpc Busy(BusyRequest) returns (BusyResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
   // Streams which process hosts the settings folder this connection reaches, and ends with a last event once that process stops
-  // hosting it, so a terminal on the same computer attaches to the next host or hosts the folder itself instead of talking to a
-  // process that is gone.
-  rpc Hosting(HostingRequest) returns (stream HostingEvent);
+  // hosting it, so another client on the same computer attaches to the next host, or a program that runs an icebath server in its own
+  // process hosts the folder itself, instead of talking to a process that is gone. A process that hosts no folder for other clients
+  // refuses it with FailedPrecondition.
+  rpc Hosting(HostingRequest) returns (stream HostingEvent) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Builds the link a client on another computer connects to this server with: the address other computers reach it at, from
+  // server.public_url or else the address it listens on, with the password its listener accepts, as one URL. The link carries the
+  // server password, which reaches every profile, so a connection held to one profile is refused. When no other computer can reach
+  // the server, the answer says why instead.
+  rpc Link(LinkRequest) returns (LinkResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
 }
 
+// Asks Link for this server's connection link.
+message LinkRequest {}
+
+// The connection link another computer reaches this server with, or why there is none.
+message LinkResponse {
+  // The connection link with the password as user info, as in http://icebath:PASSWORD@192.168.1.20:7433, which RemoteService.Set
+  // takes whole. Empty when problem is set.
+  string url = 1;
+  // The address other computers reach this server at, without credentials. Empty when there is none.
+  string address = 2;
+  // The listener of the server accepts a password. A server a program runs in its own process with no password set admits the
+  // programs of its own computer alone.
+  bool has_password = 3;
+  // Why no link can be built, in sentences that say what to do: the server listens on no network address, or only on this
+  // computer, this computer has no address another computer reaches, Public address is not an address, or the server has no
+  // password.
+  string problem = 4;
+  // The server password the link carries, for a client that asks for the address and the password apart. Empty when there is none.
+  string password = 5;
+}
+
+// Asks for the process that hosts the settings folder this connection reaches.
 message HostingRequest {}
 
+// The process that hosts the settings folder a connection reaches.
 message HostingEvent {
-  // A terminal window hosts the settings folder's sessions in its own process. False for a server.
-  bool window = 1;
+  // A program that runs an icebath server in its own process hosts the settings folder's sessions, and hands the folder over to an
+  // icebath server that starts for it. False for an icebath server.
+  bool embedded = 1;
   // Process ID of the host.
   int64 pid = 2;
   // Set on the last event: the host stops serving the settings folder.
   bool leaving = 3;
-  // Set on the last event when a server of the settings folder took the folder over from the window that hosted it.
+  // Set on the last event when an icebath server of the settings folder took the folder over from the program that hosted it.
   bool replaced = 4;
 }
 
+// Asks whether the server serves and all required services are healthy.
 message HealthRequest {}
 
+// Whether the server serves, where, since when, and what is unhealthy.
 message HealthResponse {
-  // True if serving and all required services are healthy.
+  // True if the server serves, at an address or for the clients of the program it runs in, and all required services are healthy.
   bool well = 1;
-  // Listen address and startup timestamp; empty when not serving.
+  // Address the server listens on. Empty when it listens on no address.
   string address = 2;
+  // When the server started listening. Absent when it listens on no address.
   google.protobuf.Timestamp since = 3;
-  // Unhealthy components; empty when all services are healthy.
+  // Unhealthy components. Empty when all services are healthy.
   repeated Problem problems = 4;
+  // The server runs inside a program and listens on no address: it serves the clients of that program, which reach it in its process.
+  bool inside = 5;
 }
 
 // Failing or degraded server component.
@@ -88,8 +144,9 @@ message Client {
   string name = 1;
   // 1-64 printable ASCII characters without spaces, or empty.
   string version = 2;
-  // desktop, webapp, tui, mobile or cli, the last for a command of the standard binary that does its work and exits rather than a
-  // window. Empty when the client names no kind. Another kind is kept off the label rather than refused.
+  // desktop, webapp, tui, mobile or cli, the last for a command-line client that does its work and exits rather than keeping a window
+  // open. Empty when the client names no kind, and its sessions are recorded under "local". Another kind is kept off the label rather
+  // than refused.
   string kind = 3;
 }
 
@@ -124,17 +181,21 @@ message Device {
 message DeclareRequest {
   // The client answers server-to-client requests such as approvals and questions. Absent keeps the last declaration.
   optional bool server_requests = 1;
-  // The client is the desktop app on this machine. It counts only on a connection that redeemed a ticket minted over this machine's
-  // private control channel.
+  // The client is the desktop app on this machine. It counts only on a connection that redeemed an interactive ticket that reaches every
+  // profile, minted over this machine's private control channel for a process the agent did not start. DeclareResponse.desktop_local
+  // says whether it counted.
   optional bool desktop_local = 2;
   // Which client this window is, kept for the window's life. A malformed client refuses the whole call before anything applies.
   optional Client client = 3;
-  // The user's computer this window can act on. Absent keeps the last declaration; mode off withdraws it.
+  // The user's computer this window can act on. Absent keeps the last declaration, and mode off withdraws it.
   optional Device device = 4;
   // Specific server-to-client request kinds this window handles. Empty handles every core kind when server_requests is true, and
   // keeps the prior declaration when server_requests is absent. Non-empty lists are refused when server_requests is false.
   repeated string handled_requests = 5;
-  // Named client capabilities this client supports. Empty keeps the prior declaration.
+  // Named client capabilities this client supports. Empty keeps the prior declaration. The names the server reads: "action.<name>" for
+  // each client action the client performs when a slash command asks for it (SlashService, UI_ACTION_KIND_CLIENT_ACTION: the one action
+  // is "open"), and "widgets" for a client that shows the widgets WidgetService serves, whose slash commands then answer it with no text.
+  // DeclareResponse.features lists what this server offers.
   repeated string client_features = 6;
 }
 
@@ -186,7 +247,7 @@ message ActivityRequest {
   repeated string sessions = 1;
   // Seconds since the user's last input, by the client's clock source.
   double idle_seconds = 2;
-  // system for the OS idle clock, page for input inside the client window only.
+  // system for the OS idle clock, window for input inside the client window only.
   string basis = 3;
   // The client can get the user's attention for these sessions itself. Absent means true.
   optional bool can_alert = 4;
@@ -197,7 +258,7 @@ message ActivityRequest {
 message ActivityResponse {}
 
 message ViewersRequest {
-  // Profile owning the session; empty uses the window's profile.
+  // Profile owning the session. Empty uses the window's profile.
   string profile = 1;
   string session_id = 2;
 }
@@ -214,7 +275,7 @@ message Viewer {
   string kind = 2;
   // Seconds since the user's last input there, absent when none was seen for this session.
   optional double idle_seconds = 3;
-  // input for input this server saw, system or page for a client report, empty when none was seen.
+  // input for input this server saw, system or window for a client report, empty when none was seen.
   string basis = 4;
   // Whether that client can get the user's attention itself, absent while no report of that window counts for this session.
   optional bool can_alert = 5;

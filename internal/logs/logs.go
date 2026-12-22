@@ -43,13 +43,17 @@ type Named struct {
 	Held bool
 }
 
+// Logs routes the records of the server's process to the log files of each profile and to the shared ones, and to the console as the
+// settings say. Every process that logs through it is an icebath server: the standalone program or a program that embeds one.
 type Logs struct {
 	config *config.Config
 
-	// serving indicates this process runs as a multi-profile server.
-	serving atomic.Bool
+	// embedded is set when the server runs inside a program that embeds it
+	embedded atomic.Bool
+	// quiet counts the Quiet calls whose back has not run yet. While it is above zero no record reaches the console.
+	quiet atomic.Int32
 
-	// live stores the active router once logs open; read lock-free because config callbacks may hold config locks.
+	// live stores the active router once logs open, read lock-free because config callbacks may hold config locks.
 	live atomic.Pointer[router]
 	// earlyMu guards early, which tracks profiles referenced before logs open so Open asks for their secrets.
 	earlyMu sync.Mutex
@@ -104,6 +108,7 @@ func (l *Logs) Telling(tell func(text string)) {
 // opened stores the currently open Logs instance for emergency flushes such as double-SIGINT.
 var opened atomic.Pointer[Logs]
 
+// New registers the log settings in cfg and returns the logs of the server it configures, which buffer records in memory until Open.
 func New(cfg *config.Config) *Logs {
 	logsconfig.Register(cfg)
 	// Mask buffered pre-open records using credential patterns immediately.
@@ -201,9 +206,9 @@ func (l *Logs) Path(name string) string {
 	return filepath.Join(l.Folder(), name)
 }
 
-// Serves marks this process as a multi-profile server, affecting record routing and console log output.
-func (l *Logs) Serves() {
-	l.serving.Store(true)
+// Embeds marks this process as a program that runs an icebath server in its own process, which the record of the start names.
+func (l *Logs) Embeds() {
+	l.embedded.Store(true)
 }
 
 // Open starts routing logs to disk and console according to settings, replaying buffered startup records. Repeated calls are no-ops.
@@ -215,8 +220,8 @@ func (l *Logs) Open() {
 	if l.router != nil {
 		return
 	}
-	serving := l.serving.Load()
-	r := newRouter(l, serving)
+	// A Quiet that began before logs opened holds the console from the first record the router replays.
+	r := newRouter(l)
 	l.router = r
 	// Store live router before replaying or tracking so concurrent changes queue pending secret refreshes.
 	l.live.Store(r)
@@ -238,7 +243,7 @@ func (l *Logs) Open() {
 	}
 	l.back = r.take()
 	l.started = time.Now()
-	l.begin(serving)
+	l.begin()
 	l.upkeepMu.Lock()
 	if l.upkept && !l.shut {
 		l.keeping(r)
@@ -272,16 +277,39 @@ func (l *Logs) keeping(r *router) {
 	go l.upkeep(ctx, r, done)
 }
 
-// Alone suppresses terminal log output while the terminal app is active, returning a restore callback.
-func (l *Logs) Alone() (back func()) {
+// Quiet stops log records from reaching the console until back runs. It holds before logs open, while they are open and after they
+// close, and it nests: the console hears records again once the back of every Quiet ran.
+func (l *Logs) Quiet() (back func()) {
 	l.mu.Lock()
-	r := l.router
-	l.mu.Unlock()
-	if r == nil {
-		return func() {}
+	defer l.mu.Unlock()
+	l.quiet.Add(1)
+	if l.router != nil {
+		l.router.console.Store(false)
 	}
-	r.terminal.Store(false)
-	return func() { r.terminal.Store(true) }
+	return sync.OnceFunc(func() {
+		l.mu.Lock()
+		defer l.mu.Unlock()
+		if l.quiet.Add(-1) == 0 && l.router != nil {
+			l.router.console.Store(true)
+		}
+	})
+}
+
+// hushed passes records to to unless Quiet holds the console.
+type hushed struct {
+	logs *Logs
+	to   zerolog.LevelWriter
+}
+
+func (h hushed) Write(record []byte) (int, error) {
+	return h.WriteLevel(zerolog.NoLevel, record)
+}
+
+func (h hushed) WriteLevel(level zerolog.Level, record []byte) (int, error) {
+	if h.logs.quiet.Load() > 0 {
+		return len(record), nil
+	}
+	return h.to.WriteLevel(level, record)
 }
 
 // Close flushes queued records, stops file logging, and closes open log files. If called before Open, buffered records are masked and
@@ -296,7 +324,7 @@ func (l *Logs) Close() error {
 	l.stop, l.done, l.shut = nil, nil, true
 	l.upkeepMu.Unlock()
 	if r == nil {
-		logx.Show(showing(l.config.GetString(logsconfig.Level), l.config.GetString(logsconfig.Terminal), l.serving.Load()))
+		logx.Show(showing(l.config.GetString(logsconfig.Level), l.config.GetString(logsconfig.Console)))
 		l.unopened(logx.Out().Held(), known)
 		return nil
 	}
@@ -308,14 +336,14 @@ func (l *Logs) Close() error {
 	// Here the secrets that waiting records need are learned, and the records are written with the times they were logged at. When the
 	// upkeep never ran, this writes every one of them.
 	r.settleAll()
-	logx.Out().Route(r.closing())
+	logx.Out().Route(hushed{logs: l, to: r.closing()})
 	r.settleAll()
 	return r.close()
 }
 
 // unopened flushes pre-open records to the console and installs a masking writer for any subsequent logs when closing before Open.
 func (l *Logs) unopened(held [][]byte, known func(cfg *config.Config) []string) {
-	console := logx.Console()
+	var console zerolog.LevelWriter = hushed{logs: l, to: logx.Console()}
 	learned := map[string][]string{}
 	for _, record := range held {
 		masked, top := rewritten(record, patterns)

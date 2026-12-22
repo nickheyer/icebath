@@ -14,7 +14,7 @@ type tokenKey struct{ profile, backend string }
 type token struct {
 	value string
 	used  time.Time
-	// Session ID that unlocked this token, or empty if unlocked from the UI or CLI.
+	// Session ID that unlocked this token, or empty if unlocked through VaultService.Unlock.
 	owner string
 }
 

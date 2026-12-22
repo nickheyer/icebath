@@ -84,7 +84,7 @@ func (a *Agent) startBackground(ctx context.Context, id, prompt string) (string,
 }
 
 // requestSource returns the surface a session's model requests name. A /bg task runs for the session it came from, so its requests name
-// that session's surface: a provider that keeps an account program to the owner's own terminal, desktop and command line sessions
+// that session's surface: a provider that keeps an account program to the owner's own client and shell sessions
 // treats the task like the session that started it, and a task a chat app started stays a chat's.
 func (a *Agent) requestSource(ctx context.Context, store sessions.Store, session *sessionsv1.Session) string {
 	surface := surfaceOf(session)
@@ -118,7 +118,7 @@ func (a *Agent) backgrounded(run *runs.Run, chat, prompt, shown string) {
 	default:
 		text = strs.Full(cmp.Or(reply.Failure, "It was stopped."))
 	}
-	// The delivery below notes the result in the session; the side event lets a client match it to the task it started (sides.go).
+	// The delivery below notes the result in the session, and the side event lets a client match it to the task it started (sides.go).
 	if r := a.here(chat); r != nil {
 		a.sided(r, &agentv1.SideResult{TaskId: run.ID, Kind: sideBackground, Question: prompt, Text: text, SessionId: reply.Session,
 			Failed: run.State != runs.Done || reply.Waiting}, "")

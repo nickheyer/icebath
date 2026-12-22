@@ -18,22 +18,27 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/install"
 	serverconfig "github.com/nickheyer/icebath/v2/internal/server/config"
+	"github.com/nickheyer/icebath/v2/pkg/httpx"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 const (
-	// yieldWait bounds how long a starting server waits for a hosting window to release the control channel.
+	// yieldWait bounds how long a starting server waits for the embedded server that hosts the settings folder to release the control
+	// channel.
 	yieldWait = 10 * time.Second
-	// hostGrace bounds how long a window that stops hosting waits for the terminals attached to it to leave, and then for its listener
-	// to finish the requests still open.
+	// takeTries bounds how often in a row a starting server tries the control channel again because its holder let it go meanwhile.
+	takeTries = 3
+	// hostGrace bounds how long an embedded server that stops hosting waits for the clients attached to it to leave, and then for its
+	// listener to finish the requests still open.
 	hostGrace = 5 * time.Second
 )
 
-// Tenure is one stretch of this process hosting its settings folder for other terminals: as a server, or as a terminal window that
-// serves the folder's sessions in its own process. It ends once, when the process stops hosting the folder.
+// Tenure is one stretch of this process hosting its settings folder for the other clients of this computer: as an icebath server, or as
+// a program that runs an icebath server in its own process. It ends once, when the process stops hosting the folder.
 type Tenure struct {
-	// Window is set when a terminal window hosts the folder rather than a server.
-	Window bool
+	// Embedded is set when a program that runs an icebath server in its own process hosts the folder through Host, rather than an
+	// icebath server.
+	Embedded bool
 	// PID is the hosting process.
 	PID int
 
@@ -42,14 +47,14 @@ type Tenure struct {
 	replaced atomic.Bool
 
 	mu sync.Mutex
-	// followers counts the terminals following the tenure, and alone is closed when that count falls to zero while someone waits.
+	// followers counts the clients following the tenure, and alone is closed when that count falls to zero while someone waits.
 	followers int
 	alone     chan struct{}
 }
 
-// newTenure starts a tenure of this process.
-func newTenure(window bool) *Tenure {
-	return &Tenure{Window: window, PID: os.Getpid(), gone: make(chan struct{})}
+// newTenure starts a tenure of this process, embedded when Host publishes the folder.
+func newTenure(embedded bool) *Tenure {
+	return &Tenure{Embedded: embedded, PID: os.Getpid(), gone: make(chan struct{})}
 }
 
 // Gone is closed once the tenure ends.
@@ -57,13 +62,13 @@ func (t *Tenure) Gone() <-chan struct{} {
 	return t.gone
 }
 
-// Replaced reports whether a server of the settings folder took the folder over from the window that hosted it, which ended the
-// tenure.
+// Replaced reports whether an icebath server of the settings folder took the folder over from the embedded server that hosted it, which
+// ended the tenure.
 func (t *Tenure) Replaced() bool {
 	return t.replaced.Load()
 }
 
-// Follow counts a terminal following the tenure until the returned function runs.
+// Follow counts a client following the tenure until the returned function runs.
 func (t *Tenure) Follow() func() {
 	t.mu.Lock()
 	t.followers++
@@ -79,14 +84,14 @@ func (t *Tenure) Follow() func() {
 	})
 }
 
-// Followers returns how many terminals follow the tenure now.
+// Followers returns how many clients follow the tenure now.
 func (t *Tenure) Followers() int {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	return t.followers
 }
 
-// end ends the tenure once. replaced records that a server took the folder over.
+// end ends the tenure once. replaced records that an icebath server took the folder over.
 func (t *Tenure) end(replaced bool) {
 	t.ending.Do(func() {
 		t.replaced.Store(replaced)
@@ -94,7 +99,7 @@ func (t *Tenure) end(replaced bool) {
 	})
 }
 
-// settle waits until no terminal follows the tenure any more, or ctx ends.
+// settle waits until no client follows the tenure any more, or ctx ends.
 func (t *Tenure) settle(ctx context.Context) {
 	t.mu.Lock()
 	if t.followers == 0 {
@@ -117,29 +122,32 @@ func (s *Server) Tenure() *Tenure {
 	return s.tenure.Load()
 }
 
-// Hosted is a terminal window publishing its in-process server to the other terminals of its settings folder. It publishes exactly
-// what a server publishes: the folder's control channel, with the same file modes and peer checks, single-use tickets minted over it,
-// and a listener that admits ticketed connections, bound to a loopback port. A second window opened on the folder then attaches to
-// this window and shares its sessions instead of serving the folder a second time.
+// Hosted is a program that runs an icebath server in its own process publishing that server to the other clients of this computer that
+// use its settings folder. It publishes exactly what a server publishes: the folder's control channel, with the same file modes and peer
+// checks, single-use tickets minted over it, and a listener that admits ticketed connections, bound to the address Embed named or to a
+// loopback port. Another program opened on the folder then attaches to this server and shares its sessions instead of serving the
+// folder a second time.
 type Hosted struct {
 	s       *Server
 	tenure  *Tenure
 	tickets *Tickets
 	address string
-	since   time.Time
-	http    *http.Server
+	// The server password the listener accepts, empty when it admits tickets only
+	password string
+	since    time.Time
+	http     *http.Server
 	// stopControl closes the control channel, cancel ends the context of every request the listener serves, and served is closed
 	// once the listener stopped serving.
 	stopControl func()
 	cancel      context.CancelFunc
 	served      chan struct{}
-	// yielded is closed when a server starting for the folder asked this window to hand the folder over, dropped when Drop closed the
-	// control channel, and closed when Close starts.
+	// yielded is closed when an icebath server starting for the folder asked this server to hand the folder over, dropped when Drop
+	// closed the control channel, and closed when Close starts.
 	yielded, dropped, closed chan struct{}
 	// Features and PID from the server that took over, written before yielded closes and read only after
 	successor    []string
 	successorPID int
-	// left is set once Leave notified attached terminals that the window stops hosting, and drained once Drain stopped the listener.
+	// left is set once Leave told the attached clients that this server stops hosting, and drained once Drain stopped the listener.
 	left     atomic.Bool
 	drained  atomic.Bool
 	yielding sync.Once
@@ -149,37 +157,45 @@ type Hosted struct {
 	closing  sync.Once
 }
 
-// Host publishes this process's in-process server as the host of its settings folder for the other terminals of this computer. It
-// fails with ErrControlConflict when another process holds the folder's control channel: a server, or a window that published first,
-// which the caller attaches to instead. The publication lasts until Close, whatever happens to ctx, so the window decides when the
-// next terminal may take the folder over.
+// Host publishes this process's server as the host of its settings folder for the other clients of this computer. It listens on the
+// address Embed named, or on a free loopback port when Embed named none. It fails with ErrControlConflict when another process holds the
+// folder's control channel: an icebath server, or a program that published first, which the caller attaches to instead. The publication
+// lasts until Close, whatever happens to ctx, so the program decides when the next host may take the folder over.
 func (s *Server) Host(ctx context.Context) (*Hosted, error) {
 	// A publication that is closing still holds the control channel, so a new one conflicts with it until it is gone.
 	if current := s.hosted.Load(); current != nil && current.Publishing() {
-		return nil, errors.New("This window already hosts its settings folder.")
+		return nil, errors.New("This server already hosts its settings folder.")
 	}
 	tickets, err := NewTickets(s.control.id(), s.config.Exists)
 	if err != nil {
 		return nil, err
 	}
 	life, cancel := context.WithCancel(context.WithoutCancel(ctx))
-	// The listener and the publication exist before the control channel opens, so whoever reaches the channel finds a window with its
-	// address, and a server starting at the same moment is answered as a window that hands the folder over.
-	listener, err := listenLoopback(life)
+	// The listener and the publication exist before the control channel opens, so whoever reaches the channel finds an embedded server
+	// with its address, and a server starting at the same moment is answered as an embedded server that hands the folder over.
+	listen := s.listen()
+	listener, err := listenHost(life, listen)
 	if err != nil {
 		cancel()
-		return nil, fmt.Errorf("Failed to open a loopback port for local terminals: %w", err)
+		if listen != "" {
+			return nil, fmt.Errorf("The icebath server could not listen on %s for the other programs of this computer: %w. Stop the "+
+				"process using that address, or give the server another address to listen on.", listen, httpx.Unaddressed(err))
+		}
+		return nil, fmt.Errorf("The icebath server could not open a loopback port for the other programs of this computer: %w.",
+			httpx.Unaddressed(err))
 	}
 	// The server password stays the server's: without one, the listener admits tickets only.
-	token := s.config.GetString(serverconfig.Token)
+	password := s.config.GetString(serverconfig.Token)
+	token := password
 	if token == "" {
 		token = strs.Random(32)
 	}
 	protocols := new(http.Protocols)
 	protocols.SetHTTP1(true)
 	protocols.SetUnencryptedHTTP2(true)
-	h := &Hosted{s: s, tenure: newTenure(true), tickets: tickets, address: listener.Addr().String(), since: time.Now(),
-		cancel: cancel, served: make(chan struct{}), yielded: make(chan struct{}), dropped: make(chan struct{}), closed: make(chan struct{})}
+	h := &Hosted{s: s, tenure: newTenure(true), tickets: tickets, address: listener.Addr().String(), password: password,
+		since: time.Now(), cancel: cancel, served: make(chan struct{}), yielded: make(chan struct{}), dropped: make(chan struct{}),
+		closed: make(chan struct{})}
 	h.http = &http.Server{
 		Handler:           s.handler(token),
 		Protocols:         protocols,
@@ -189,7 +205,7 @@ func (s *Server) Host(ctx context.Context) (*Hosted, error) {
 		// Each connection gets its own link, so the ticket redeemed on it authenticates the connection's later requests.
 		ConnContext: func(ctx context.Context, _ net.Conn) context.Context { return linked(ctx) },
 	}
-	tickets.window = h
+	tickets.embedded = h
 	before := struct {
 		tickets *Tickets
 		tenure  *Tenure
@@ -209,29 +225,32 @@ func (s *Server) Host(ctx context.Context) (*Hosted, error) {
 		return nil, err
 	}
 	h.stopControl = stopControl
-	// A server that asked this window to hand the folder over as the channel opened keeps it draining.
+	// A server that asked this one to hand the folder over as the channel opened keeps it draining.
 	s.control.ready()
 	go func() {
 		defer close(h.served)
 		if err := h.http.Serve(listener); !errors.Is(err, http.ErrServerClosed) {
-			log.Warn().Err(err).Msg("Window session-sharing listener stopped")
+			log.Warn().Err(err).Msg("The listener this embedded server shares its sessions on stopped")
 		}
 	}()
 	log.Info().Str("address", h.address).Str("settings", s.config.Dir()).
-		Msg("Window started hosting sessions for this settings folder")
+		Msg("This embedded server started hosting its settings folder for the other clients of this computer")
 	return h, nil
 }
 
-// Hosting returns the publication of this window's in-process server, or nil while this process publishes none.
+// Hosting returns the publication Host made of this embedded server, or nil while this process publishes none.
 func (s *Server) Hosting() *Hosted {
 	return s.hosted.Load()
 }
 
-// listenLoopback listens on a free port of this computer's loopback interface, IPv4 first.
-// It takes the port for itself alone where the system lets another account share a bound port (exclusive), so no other process can
-// bind the same address while the window listens.
-func listenLoopback(ctx context.Context) (net.Listener, error) {
+// listenHost opens the listener of a publication: on listen when it is not empty, and otherwise on a free port of this computer's
+// loopback interface, IPv4 first. It takes the port for itself alone where the system lets another account share a bound port
+// (exclusive), so no other process can bind the same address while the embedded server listens.
+func listenHost(ctx context.Context, listen string) (net.Listener, error) {
 	config := net.ListenConfig{Control: exclusive}
+	if listen != "" {
+		return config.Listen(ctx, "tcp", listen)
+	}
 	listener, err := config.Listen(ctx, "tcp", "127.0.0.1:0")
 	if err == nil {
 		return listener, nil
@@ -242,24 +261,25 @@ func listenLoopback(ctx context.Context) (net.Listener, error) {
 	return nil, err
 }
 
-// Address returns the loopback address the window listens on.
+// Address returns the address the embedded server listens on for the other clients of this computer.
 func (h *Hosted) Address() string {
 	return h.address
 }
 
-// Since returns when the window started hosting.
+// Since returns when the embedded server started hosting.
 func (h *Hosted) Since() time.Time {
 	return h.since
 }
 
-// Attached returns how many terminals follow this window as their host now.
+// Attached returns how many clients follow this embedded server as their host now.
 func (h *Hosted) Attached() int {
 	return h.tenure.Followers()
 }
 
-// Yielded is closed when a server starting for the settings folder asked this window to hand the folder over. The window let go of
-// the control channel then, so new terminals attach to that server, and it keeps serving itself and the terminals already attached to
-// it until it closes: the sessions it created stay writable for them, which they would not be on the server while this window lives.
+// Yielded is closed when an icebath server starting for the settings folder asked this embedded server to hand the folder over. The
+// program let go of the control channel then, so new clients attach to that server, and it keeps serving itself and the clients already
+// attached to it until it closes: the sessions it created stay writable for them, which they would not be on that server while this
+// program lives.
 func (h *Hosted) Yielded() <-chan struct{} {
 	return h.yielded
 }
@@ -279,7 +299,8 @@ func (h *Hosted) Closed() <-chan struct{} {
 	return h.closed
 }
 
-// Publishing reports whether the window still publishes the folder: no server took it over, and neither Leave, Drop nor Close ran.
+// Publishing reports whether the program still publishes the folder: no icebath server took it over, and neither Leave, Drop nor Close
+// ran.
 func (h *Hosted) Publishing() bool {
 	select {
 	case <-h.yielded:
@@ -294,8 +315,8 @@ func (h *Hosted) Publishing() bool {
 }
 
 // yield hands the folder over to the server that asked. The control channel closes once the answer is written, before the connection
-// that asked does, so the server opens it the moment it reads the end of that connection. The terminals attached here stay until this
-// window closes.
+// that asked does, so the server opens it the moment it reads the end of that connection. The clients attached here stay until this
+// publication closes.
 func (h *Hosted) yield(features []string, pid int) {
 	h.yielding.Do(func() {
 		if h.s.hosted.CompareAndSwap(h, nil) {
@@ -316,15 +337,15 @@ func (h *Hosted) Successor() int {
 	}
 }
 
-// Drop stops publishing at once while the process goes on, as when the window moves to another server: it closes the control channel
-// and then tells the attached terminals, so they find the folder free when they look for its next host. Close finishes the rest.
+// Drop stops publishing at once while the program goes on, as when it moves to another server: it closes the control channel and then
+// tells the attached clients, so they find the folder free when they look for its next host. Close finishes the rest.
 func (h *Hosted) Drop() {
 	h.dropping.Do(func() {
 		close(h.dropped)
 		h.stopControl()
 		select {
 		case <-h.yielded:
-			// A server took the folder over from this window.
+			// An icebath server took the folder over from this embedded server.
 			h.tenure.end(true)
 		default:
 			h.tenure.end(false)
@@ -332,11 +353,11 @@ func (h *Hosted) Drop() {
 	})
 }
 
-// Leave tells the terminals attached to this window that it stops hosting the folder, and answers the control channel as draining, so
-// a terminal that looks for the folder's host waits for this window to finish closing instead of attaching to it. Nothing closes yet:
-// the folder stays this window's until Close, so the next host finds no session of this window still owned by it. After a server took
-// the folder over, the terminals would attach to that server at once, so they hear it only at Close, when this window holds none of
-// its sessions any more.
+// Leave tells the clients attached to this embedded server that it stops hosting the folder, and answers the control channel as
+// draining, so a client that looks for the folder's host waits for this server to finish closing instead of attaching to it. Nothing
+// closes yet: the folder stays this program's until Close, so the next host finds no session of this program still owned by it. After an
+// icebath server took the folder over, the clients would attach to that server at once, so they hear it only at Close, when this program
+// holds none of its sessions any more.
 func (h *Hosted) Leave() {
 	h.leaving.Do(func() {
 		select {
@@ -352,9 +373,9 @@ func (h *Hosted) Leave() {
 	})
 }
 
-// Drain notifies attached terminals that hosting is ending, waits up to hostGrace for followers to disconnect, cancels active listener
-// requests, shuts down the HTTP listener and revokes unredeemed tickets while keeping the control channel open in draining state until
-// Close runs.
+// Drain tells the attached clients that hosting is ending, waits up to hostGrace for them to leave, cancels the requests the listener
+// still serves, shuts the listener down and revokes unredeemed tickets, while the control channel stays open and draining until Close
+// runs.
 func (h *Hosted) Drain() {
 	h.draining.Do(func() {
 		close(h.closed)
@@ -380,12 +401,12 @@ func (h *Hosted) Drain() {
 		<-h.served
 		h.s.tenure.CompareAndSwap(h.tenure, nil)
 		h.s.sharing.CompareAndSwap(h, nil)
-		log.Info().Str("address", h.address).Msg("Window stopped hosting sessions for this settings folder")
+		log.Info().Str("address", h.address).Msg("This embedded server stopped hosting its settings folder")
 	})
 }
 
-// Close stops hosting by closing the control channel so the next terminal finds the folder free and draining attached clients and the
-// HTTP listener if Drain has not run yet.
+// Close stops hosting: it closes the control channel so the next client finds the folder free, and drains the attached clients and the
+// listener if Drain has not run yet.
 func (h *Hosted) Close() {
 	h.closing.Do(func() {
 		h.Drop()
@@ -399,9 +420,10 @@ type yieldRequest struct {
 	Features []string `json:"features,omitempty"`
 }
 
-// yield handles VerbYield: a hosting window yields the settings folder to a starting server, while
-// a dedicated server never yields. Only a verified same-account peer registered as an icebath
-// server for this folder can request a takeover.
+// yield handles VerbYield: an embedded server that hosts the settings folder through Host hands it over to an icebath server that starts
+// for it, and a server that serves the folder itself never yields. Only a verified same-account peer registered as an icebath server of
+// this folder can ask for the hand-over: the icebath program, or a program that runs a dedicated embedded server. A program that runs any
+// other embedded server publishes the folder only while nobody holds it, so it never takes it over.
 func (s *Server) yield(peer Peer, params json.RawMessage) (any, error) {
 	hosted := s.hosted.Load()
 	switch {
@@ -411,7 +433,7 @@ func (s *Server) yield(peer Peer, params json.RawMessage) (any, error) {
 		return nil, errors.New("A server started by the agent cannot take over this settings folder. Start the server from a terminal you " +
 			"opened yourself.")
 	case !s.serverPeer(peer.PID):
-		return nil, errors.New("Only an icebath server for this settings folder can take it over from the hosting window.")
+		return nil, errors.New("Only an icebath server of this settings folder can take it over from the program that hosts it.")
 	case hosted == nil:
 		return nil, errors.New("An icebath server already owns this settings folder. Stop that server before starting another one.")
 	}
@@ -425,17 +447,18 @@ func (s *Server) yield(peer Peer, params json.RawMessage) (any, error) {
 	return struct{}{}, nil
 }
 
-// serverPeer reports whether pid is a live icebath server for this settings folder other than this process.
+// serverPeer reports whether pid is a live icebath server of this settings folder other than this process that keeps the folder as the
+// icebath program does: the icebath program, or a program that runs a dedicated embedded server (install.Process.Keeps).
 func (s *Server) serverPeer(pid int) bool {
 	if pid <= 0 || pid == os.Getpid() {
 		return false
 	}
 	return slices.ContainsFunc(install.OfSettings(install.Processes(), s.config.Dir()), func(p install.Process) bool {
-		return p.PID == pid && p.Purpose == install.Server
+		return p.PID == pid && p.Keeps()
 	})
 }
 
-// takenError reports that a hosting window did not hand over the settings folder. It matches ErrControlConflict.
+// takenError reports that the program that hosts the settings folder did not hand it over. It matches ErrControlConflict.
 type takenError struct {
 	text string
 }
@@ -448,29 +471,42 @@ func (e *takenError) Is(target error) bool {
 	return target == ErrControlConflict
 }
 
-// takeOver asks any hosting terminal window to release the control channel and retries opening it
-// until yieldWait expires. Dedicated servers and unidentifiable holders are left untouched so
-// ErrControlConflict is returned.
+// takeOver asks the embedded server that hosts the settings folder to release the control channel and opens the channel again, until
+// yieldWait expires. A server that serves the folder itself, and a holder that cannot be identified, are left alone, so
+// ErrControlConflict is returned. The holder is given the whole of yieldWait to say who it is, as it is to hand the folder over, so a
+// program that answers slowly on a busy computer is not taken for a server that keeps the folder.
 func (s *Server) takeOver(ctx context.Context) (func(), error) {
 	dir := s.config.Dir()
 	bounded, cancel := context.WithTimeout(ctx, yieldWait)
 	defer cancel()
 	asked := map[string]bool{}
+	freed := 0
 	for {
 		stop, err := s.startControl(ctx)
 		if !errors.Is(err, ErrControlConflict) {
 			return stop, err
 		}
 		var holder Identity
-		if err := Query(ctx, dir, VerbIdentify, nil, &holder); err != nil || !holder.Window {
+		err = Query(bounded, dir, VerbIdentify, nil, &holder)
+		switch {
+		case ctx.Err() != nil:
+			return nil, ctx.Err()
+		case errors.Is(err, ErrControlAbsent) && freed < takeTries && bounded.Err() == nil:
+			// The holder let the folder go since the channel was tried, so the next try takes it.
+			freed++
+			continue
+		case errors.Is(err, context.DeadlineExceeded), errors.Is(err, os.ErrDeadlineExceeded):
+			return nil, &takenError{text: fmt.Sprintf("The process that holds this settings folder did not say within %s which server it "+
+				"runs, so this server did not take the folder over. Stop that process, then start the server again.", yieldWait)}
+		case err != nil, !holder.Embedded:
 			return nil, ErrControlConflict
 		}
 		if asked[holder.Instance] {
-			return nil, &takenError{text: fmt.Sprintf("Icebath window (PID %d) still hosts this settings folder after yielding. "+
-				"Close that window, then start the server again.", holder.PID)}
+			return nil, &takenError{text: fmt.Sprintf("The program process %d that runs an icebath server still hosts this settings "+
+				"folder after it was asked to hand it over. Stop that program, then start the server again.", holder.PID)}
 		}
 		asked[holder.Instance] = true
-		log.Info().Int("window", holder.PID).Msg("Asking hosting icebath window to yield settings folder")
+		log.Info().Int("pid", holder.PID).Msg("Asking the program that hosts this settings folder with an embedded server to hand it over")
 		request := yieldRequest{Features: s.offered().Features}
 		if err := query(bounded, dir, VerbYield, request, nil, true); err != nil {
 			why := err.Error()
@@ -478,10 +514,10 @@ func (s *Server) takeOver(ctx context.Context) (func(), error) {
 			case ctx.Err() != nil:
 				return nil, ctx.Err()
 			case bounded.Err() != nil:
-				why = "The window did not release it in time."
+				why = "It did not release the folder in time."
 			}
-			return nil, &takenError{text: fmt.Sprintf("Icebath window (PID %d) hosts this settings folder and did not yield. %s "+
-				"Close that window, then start the server again.", holder.PID, why)}
+			return nil, &takenError{text: fmt.Sprintf("The program process %d that runs an icebath server hosts this settings folder and "+
+				"did not hand it over. %s Stop that program, then start the server again.", holder.PID, why)}
 		}
 	}
 }

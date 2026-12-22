@@ -317,10 +317,10 @@ type Borrowed struct {
 	mu       sync.Mutex
 }
 
-// SignIn imports an external program's local credentials and resolves its Code Assist project.
+// SignIn imports the credentials an external program keeps on the computer icebath runs on and resolves its Code Assist project.
 func (b *Borrowed) SignIn(title, kind string) credentials.SignIn {
 	program := b.Importer.Program
-	return credentials.SignIn{Spec: b.Kind.Client.Spec, Title: title, Type: kind, Run: func(p *credentials.Prompter) (credentials.Signed, error) {
+	return credentials.SignIn{Spec: b.Kind.Client.Spec, Title: title, Type: kind, Local: true, Run: func(p *credentials.Prompter) (credentials.Signed, error) {
 		ctx := context.Background()
 		getenv := os.Getenv
 		say := func(format string, args ...any) {}
@@ -343,7 +343,7 @@ func (b *Borrowed) SignIn(title, kind string) credentials.SignIn {
 				where = " Checked: " + strings.Join(places, ", ") + "."
 			}
 			return credentials.Signed{}, credentials.Failed(b.Kind.Client.Spec, "borrowed_not_found",
-				"No "+program+" sign-in found on this machine."+where+" "+b.Importer.Login, false, nil)
+				"No "+program+" sign-in found on the computer icebath runs on."+where+" "+b.Importer.Login, false, nil)
 		}
 		client := b.Kind.Client
 		var api API
@@ -364,7 +364,7 @@ func (b *Borrowed) SignIn(title, kind string) credentials.SignIn {
 			if err != nil {
 				var failure *credentials.AuthError
 				if errors.As(err, &failure) && failure.Relogin {
-					failure.Message = "Could not refresh the " + program + " sign-in on this machine. " + b.Importer.Login
+					failure.Message = "Could not refresh the " + program + " sign-in on the computer icebath runs on. " + b.Importer.Login
 				}
 				return err
 			}
@@ -485,7 +485,7 @@ func (b *Borrowed) Renew(ctx context.Context, account credentials.Account) (bool
 		if err != nil {
 			var failure *credentials.AuthError
 			if errors.As(err, &failure) && failure.Relogin {
-				failure.Message = "Could not refresh the " + b.Importer.Program + " sign-in on this machine. " + b.Importer.Login
+				failure.Message = "Could not refresh the " + b.Importer.Program + " sign-in on the computer icebath runs on. " + b.Importer.Login
 			}
 			return err
 		}
@@ -545,7 +545,7 @@ func (b *Borrowed) Why(account credentials.Account) (string, bool) {
 		if len(places) > 0 {
 			where = " Checked: " + strings.Join(places, ", ") + "."
 		}
-		return "No " + program + " sign-in found on this machine." + where + " " + b.Importer.Login, true
+		return "No " + program + " sign-in found on the computer icebath runs on." + where + " " + b.Importer.Login, true
 	}
 	return b.Kind.why(account), true
 }

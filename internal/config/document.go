@@ -118,7 +118,7 @@ func heldNames(mapping *yaml.Node) []string {
 }
 
 // keyIn locates the key matching path starting at index i (joining dotted segments if stored as a single key) and returns its index and segment count.
-// Inherited keys from << merges are materialized into mapping first so edits stay local; returns (-1, 1) if not found.
+// Inherited keys from << merges are materialized into mapping first so edits stay local. It returns (-1, 1) if not found.
 func (p keyPath) keyIn(mapping *yaml.Node, i int) (int, int) {
 	held := heldNames(mapping)
 	name, n, ok := p.answer(i, func(text string, how match) (string, bool) { return pick(held, text, how) })
@@ -292,7 +292,7 @@ func (e *UnparsedError) Error() string {
 	if parsing {
 		fault += ": " + details(e.Err)
 	}
-	return "The settings text " + fault + ". Fix it under Settings files in /settings and try again."
+	return "The settings text " + fault + ". Fix the text and try again."
 }
 
 func (e *UnparsedError) Unwrap() error { return e.Err }
@@ -316,7 +316,7 @@ func (e *UnparsedError) fault() (string, bool) {
 // and again states the action to retry after fixing ("export again").
 func (e *UnparsedError) Refusal(file, refused, again string) string {
 	fault, _ := e.fault()
-	return fmt.Sprintf("%s %s, so %s. Fix it under Settings files in /settings and %s.", file, fault, refused, again)
+	return fmt.Sprintf("%s %s, so %s. Open it from /settings files, fix it and %s.", file, fault, refused, again)
 }
 
 // errDocuments is returned when settings text contains trailing content after an empty first YAML document.
@@ -602,7 +602,7 @@ type inList struct {
 	path keyPath
 }
 
-// listOf locates the first sequence along path in tree for editing as a full-list replacement; returns false if none is traversed.
+// listOf locates the first sequence along path in tree for editing as a full-list replacement, and returns false if none is traversed.
 func throughList(tree map[string]any, path keyPath) (inList, bool, error) {
 	var node any = tree
 	for i := 0; i < len(path.parts); i++ {

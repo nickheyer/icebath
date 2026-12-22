@@ -262,7 +262,7 @@ func (t *tasks) check(_ context.Context, cfg *config.Config) ([]doctor.Finding, 
 			case !ok || found.From != from(e):
 				out = append(out, doctor.Finding{Status: doctor.Warn, Text: "Helper task " + name + " from extension " + e.Title() +
 					" was skipped because " + cmp.Or(found.From, "icebath") + " already defines it", Key: e.Name + "/" + name,
-					Fix: "Disable the conflicting extension in /extensions, or ask the author of " + e.Title() + " to rename the task."})
+					Fix: "Disable the conflicting extension with /extensions off <name>, or ask the author of " + e.Title() + " to rename the task."})
 			}
 		}
 	}

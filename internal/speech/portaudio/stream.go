@@ -3,6 +3,7 @@ package portaudio
 import (
 	"fmt"
 	"sync"
+	"time"
 	"unsafe"
 )
 
@@ -18,9 +19,9 @@ const (
 // Stream synchronizes PortAudio stream calls and allows Abort to unblock a concurrent Read or Write.
 type Stream struct {
 	id       uintptr
+	dir      Direction
 	channels int
 	onInput  InputCallback
-	onOutput outputCallback
 
 	mu       sync.Mutex
 	changed  *sync.Cond
@@ -31,8 +32,8 @@ type Stream struct {
 	aborting bool
 }
 
-func newStream(id uintptr, channels int, onInput InputCallback, onOutput outputCallback) *Stream {
-	s := &Stream{id: id, channels: channels, onInput: onInput, onOutput: onOutput}
+func newStream(id uintptr, dir Direction, channels int, onInput InputCallback) *Stream {
+	s := &Stream{id: id, dir: dir, channels: channels, onInput: onInput}
 	s.changed = sync.NewCond(&s.mu)
 	return s
 }
@@ -211,6 +212,28 @@ func (s *Stream) ReadAvailable() (int, error) {
 		return 0, err
 	}
 	return int(code), nil
+}
+
+// Latency returns how long the open stream takes to pass a sample on, as PortAudio reports it: for an output stream, from the write that
+// queues it until it sounds, and for an input stream, from the moment it is heard until a read returns it.
+func (s *Stream) Latency() (time.Duration, error) {
+	ptr, err := s.enter(false)
+	if err != nil {
+		return 0, err
+	}
+	var seconds float64
+	info := paGetStreamInfo(ptr)
+	if info != nil {
+		seconds = info.outputLatency
+		if s.dir == Input {
+			seconds = info.inputLatency
+		}
+	}
+	s.leave(false)
+	if info == nil {
+		return 0, &Error{Op: "query stream latency", Text: "no stream information"}
+	}
+	return time.Duration(seconds * float64(time.Second)), nil
 }
 
 // Write blocks until data is queued, returning underflow status and ErrClosed if closed during the write.

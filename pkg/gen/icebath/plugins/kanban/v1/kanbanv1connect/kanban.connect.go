@@ -26,12 +26,22 @@ const (
 const (
 	// KanbanServiceBoardsProcedure is the procedure name of the KanbanService's Boards RPC.
 	KanbanServiceBoardsProcedure = "/icebath.plugins.kanban.v1.KanbanService/Boards"
+	// KanbanServiceWatchBoardsProcedure is the procedure name of the KanbanService's WatchBoards RPC.
+	KanbanServiceWatchBoardsProcedure = "/icebath.plugins.kanban.v1.KanbanService/WatchBoards"
 	// KanbanServiceSaveBoardProcedure is the procedure name of the KanbanService's SaveBoard RPC.
 	KanbanServiceSaveBoardProcedure = "/icebath.plugins.kanban.v1.KanbanService/SaveBoard"
 	// KanbanServiceUseBoardProcedure is the procedure name of the KanbanService's UseBoard RPC.
 	KanbanServiceUseBoardProcedure = "/icebath.plugins.kanban.v1.KanbanService/UseBoard"
 	// KanbanServiceRemoveBoardProcedure is the procedure name of the KanbanService's RemoveBoard RPC.
 	KanbanServiceRemoveBoardProcedure = "/icebath.plugins.kanban.v1.KanbanService/RemoveBoard"
+	// KanbanServiceShowBoardProcedure is the procedure name of the KanbanService's ShowBoard RPC.
+	KanbanServiceShowBoardProcedure = "/icebath.plugins.kanban.v1.KanbanService/ShowBoard"
+	// KanbanServiceExportBoardProcedure is the procedure name of the KanbanService's ExportBoard RPC.
+	KanbanServiceExportBoardProcedure = "/icebath.plugins.kanban.v1.KanbanService/ExportBoard"
+	// KanbanServiceImportBoardProcedure is the procedure name of the KanbanService's ImportBoard RPC.
+	KanbanServiceImportBoardProcedure = "/icebath.plugins.kanban.v1.KanbanService/ImportBoard"
+	// KanbanServiceInitBoardProcedure is the procedure name of the KanbanService's InitBoard RPC.
+	KanbanServiceInitBoardProcedure = "/icebath.plugins.kanban.v1.KanbanService/InitBoard"
 	// KanbanServiceTasksProcedure is the procedure name of the KanbanService's Tasks RPC.
 	KanbanServiceTasksProcedure = "/icebath.plugins.kanban.v1.KanbanService/Tasks"
 	// KanbanServiceTaskProcedure is the procedure name of the KanbanService's Task RPC.
@@ -46,10 +56,92 @@ const (
 	KanbanServiceAssignProcedure = "/icebath.plugins.kanban.v1.KanbanService/Assign"
 	// KanbanServiceRemoveProcedure is the procedure name of the KanbanService's Remove RPC.
 	KanbanServiceRemoveProcedure = "/icebath.plugins.kanban.v1.KanbanService/Remove"
+	// KanbanServiceReclaimProcedure is the procedure name of the KanbanService's Reclaim RPC.
+	KanbanServiceReclaimProcedure = "/icebath.plugins.kanban.v1.KanbanService/Reclaim"
+	// KanbanServiceSetModelProcedure is the procedure name of the KanbanService's SetModel RPC.
+	KanbanServiceSetModelProcedure = "/icebath.plugins.kanban.v1.KanbanService/SetModel"
+	// KanbanServiceSetWorkspaceProcedure is the procedure name of the KanbanService's SetWorkspace RPC.
+	KanbanServiceSetWorkspaceProcedure = "/icebath.plugins.kanban.v1.KanbanService/SetWorkspace"
+	// KanbanServiceClaimProcedure is the procedure name of the KanbanService's Claim RPC.
+	KanbanServiceClaimProcedure = "/icebath.plugins.kanban.v1.KanbanService/Claim"
+	// KanbanServiceHeartbeatProcedure is the procedure name of the KanbanService's Heartbeat RPC.
+	KanbanServiceHeartbeatProcedure = "/icebath.plugins.kanban.v1.KanbanService/Heartbeat"
+	// KanbanServiceAttachProcedure is the procedure name of the KanbanService's Attach RPC.
+	KanbanServiceAttachProcedure = "/icebath.plugins.kanban.v1.KanbanService/Attach"
+	// KanbanServiceDetachProcedure is the procedure name of the KanbanService's Detach RPC.
+	KanbanServiceDetachProcedure = "/icebath.plugins.kanban.v1.KanbanService/Detach"
+	// KanbanServiceDownloadProcedure is the procedure name of the KanbanService's Download RPC.
+	KanbanServiceDownloadProcedure = "/icebath.plugins.kanban.v1.KanbanService/Download"
+	// KanbanServiceLinkProcedure is the procedure name of the KanbanService's Link RPC.
+	KanbanServiceLinkProcedure = "/icebath.plugins.kanban.v1.KanbanService/Link"
+	// KanbanServiceUnlinkProcedure is the procedure name of the KanbanService's Unlink RPC.
+	KanbanServiceUnlinkProcedure = "/icebath.plugins.kanban.v1.KanbanService/Unlink"
+	// KanbanServiceSpecifyProcedure is the procedure name of the KanbanService's Specify RPC.
+	KanbanServiceSpecifyProcedure = "/icebath.plugins.kanban.v1.KanbanService/Specify"
+	// KanbanServiceDecomposeProcedure is the procedure name of the KanbanService's Decompose RPC.
+	KanbanServiceDecomposeProcedure = "/icebath.plugins.kanban.v1.KanbanService/Decompose"
+	// KanbanServiceBulkProcedure is the procedure name of the KanbanService's Bulk RPC.
+	KanbanServiceBulkProcedure = "/icebath.plugins.kanban.v1.KanbanService/Bulk"
+	// KanbanServiceSwarmProcedure is the procedure name of the KanbanService's Swarm RPC.
+	KanbanServiceSwarmProcedure = "/icebath.plugins.kanban.v1.KanbanService/Swarm"
+	// KanbanServiceBlackboardProcedure is the procedure name of the KanbanService's Blackboard RPC.
+	KanbanServiceBlackboardProcedure = "/icebath.plugins.kanban.v1.KanbanService/Blackboard"
+	// KanbanServicePostProcedure is the procedure name of the KanbanService's Post RPC.
+	KanbanServicePostProcedure = "/icebath.plugins.kanban.v1.KanbanService/Post"
+	// KanbanServiceEstimateProcedure is the procedure name of the KanbanService's Estimate RPC.
+	KanbanServiceEstimateProcedure = "/icebath.plugins.kanban.v1.KanbanService/Estimate"
+	// KanbanServiceContextProcedure is the procedure name of the KanbanService's Context RPC.
+	KanbanServiceContextProcedure = "/icebath.plugins.kanban.v1.KanbanService/Context"
+	// KanbanServiceLogProcedure is the procedure name of the KanbanService's Log RPC.
+	KanbanServiceLogProcedure = "/icebath.plugins.kanban.v1.KanbanService/Log"
+	// KanbanServiceRunsProcedure is the procedure name of the KanbanService's Runs RPC.
+	KanbanServiceRunsProcedure = "/icebath.plugins.kanban.v1.KanbanService/Runs"
+	// KanbanServiceRunProcedure is the procedure name of the KanbanService's Run RPC.
+	KanbanServiceRunProcedure = "/icebath.plugins.kanban.v1.KanbanService/Run"
+	// KanbanServiceWorkersProcedure is the procedure name of the KanbanService's Workers RPC.
+	KanbanServiceWorkersProcedure = "/icebath.plugins.kanban.v1.KanbanService/Workers"
+	// KanbanServiceInspectProcedure is the procedure name of the KanbanService's Inspect RPC.
+	KanbanServiceInspectProcedure = "/icebath.plugins.kanban.v1.KanbanService/Inspect"
+	// KanbanServiceTerminateProcedure is the procedure name of the KanbanService's Terminate RPC.
+	KanbanServiceTerminateProcedure = "/icebath.plugins.kanban.v1.KanbanService/Terminate"
+	// KanbanServiceStatsProcedure is the procedure name of the KanbanService's Stats RPC.
+	KanbanServiceStatsProcedure = "/icebath.plugins.kanban.v1.KanbanService/Stats"
+	// KanbanServiceAssigneesProcedure is the procedure name of the KanbanService's Assignees RPC.
+	KanbanServiceAssigneesProcedure = "/icebath.plugins.kanban.v1.KanbanService/Assignees"
+	// KanbanServiceDiagnosticsProcedure is the procedure name of the KanbanService's Diagnostics RPC.
+	KanbanServiceDiagnosticsProcedure = "/icebath.plugins.kanban.v1.KanbanService/Diagnostics"
+	// KanbanServiceWorkflowProcedure is the procedure name of the KanbanService's Workflow RPC.
+	KanbanServiceWorkflowProcedure = "/icebath.plugins.kanban.v1.KanbanService/Workflow"
+	// KanbanServiceOrchestrationProcedure is the procedure name of the KanbanService's Orchestration
+	// RPC.
+	KanbanServiceOrchestrationProcedure = "/icebath.plugins.kanban.v1.KanbanService/Orchestration"
+	// KanbanServiceSubscribeProcedure is the procedure name of the KanbanService's Subscribe RPC.
+	KanbanServiceSubscribeProcedure = "/icebath.plugins.kanban.v1.KanbanService/Subscribe"
+	// KanbanServiceSubscriptionsProcedure is the procedure name of the KanbanService's Subscriptions
+	// RPC.
+	KanbanServiceSubscriptionsProcedure = "/icebath.plugins.kanban.v1.KanbanService/Subscriptions"
+	// KanbanServiceUnsubscribeProcedure is the procedure name of the KanbanService's Unsubscribe RPC.
+	KanbanServiceUnsubscribeProcedure = "/icebath.plugins.kanban.v1.KanbanService/Unsubscribe"
+	// KanbanServiceHomeChannelsProcedure is the procedure name of the KanbanService's HomeChannels RPC.
+	KanbanServiceHomeChannelsProcedure = "/icebath.plugins.kanban.v1.KanbanService/HomeChannels"
+	// KanbanServiceHomeSubscribeProcedure is the procedure name of the KanbanService's HomeSubscribe
+	// RPC.
+	KanbanServiceHomeSubscribeProcedure = "/icebath.plugins.kanban.v1.KanbanService/HomeSubscribe"
+	// KanbanServiceHomeUnsubscribeProcedure is the procedure name of the KanbanService's
+	// HomeUnsubscribe RPC.
+	KanbanServiceHomeUnsubscribeProcedure = "/icebath.plugins.kanban.v1.KanbanService/HomeUnsubscribe"
+	// KanbanServiceDispatchProcedure is the procedure name of the KanbanService's Dispatch RPC.
+	KanbanServiceDispatchProcedure = "/icebath.plugins.kanban.v1.KanbanService/Dispatch"
+	// KanbanServiceGcProcedure is the procedure name of the KanbanService's Gc RPC.
+	KanbanServiceGcProcedure = "/icebath.plugins.kanban.v1.KanbanService/Gc"
+	// KanbanServiceRepairProcedure is the procedure name of the KanbanService's Repair RPC.
+	KanbanServiceRepairProcedure = "/icebath.plugins.kanban.v1.KanbanService/Repair"
 	// KanbanServiceEventsProcedure is the procedure name of the KanbanService's Events RPC.
 	KanbanServiceEventsProcedure = "/icebath.plugins.kanban.v1.KanbanService/Events"
 	// KanbanServiceWatchEventsProcedure is the procedure name of the KanbanService's WatchEvents RPC.
 	KanbanServiceWatchEventsProcedure = "/icebath.plugins.kanban.v1.KanbanService/WatchEvents"
+	// KanbanServiceEventKindsProcedure is the procedure name of the KanbanService's EventKinds RPC.
+	KanbanServiceEventKindsProcedure = "/icebath.plugins.kanban.v1.KanbanService/EventKinds"
 	// KanbanServiceCommandProcedure is the procedure name of the KanbanService's Command RPC.
 	KanbanServiceCommandProcedure = "/icebath.plugins.kanban.v1.KanbanService/Command"
 )
@@ -57,134 +149,635 @@ const (
 var (
 	kanbanServiceBoardsSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_kanban_v1_kanban_proto.Services().ByName("KanbanService").Methods().ByName("Boards"),
-			Procedure:  KanbanServiceBoardsProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_kanban_v1_kanban_proto.Services().ByName("KanbanService").Methods().ByName("Boards"),
+			Procedure:        KanbanServiceBoardsProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
+		}
+	})
+	kanbanServiceWatchBoardsSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeServer,
+			Schema:           v1.File_icebath_plugins_kanban_v1_kanban_proto.Services().ByName("KanbanService").Methods().ByName("WatchBoards"),
+			Procedure:        KanbanServiceWatchBoardsProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	kanbanServiceSaveBoardSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_kanban_v1_kanban_proto.Services().ByName("KanbanService").Methods().ByName("SaveBoard"),
-			Procedure:  KanbanServiceSaveBoardProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_kanban_v1_kanban_proto.Services().ByName("KanbanService").Methods().ByName("SaveBoard"),
+			Procedure:        KanbanServiceSaveBoardProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	kanbanServiceUseBoardSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_kanban_v1_kanban_proto.Services().ByName("KanbanService").Methods().ByName("UseBoard"),
-			Procedure:  KanbanServiceUseBoardProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_kanban_v1_kanban_proto.Services().ByName("KanbanService").Methods().ByName("UseBoard"),
+			Procedure:        KanbanServiceUseBoardProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	kanbanServiceRemoveBoardSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_kanban_v1_kanban_proto.Services().ByName("KanbanService").Methods().ByName("RemoveBoard"),
-			Procedure:  KanbanServiceRemoveBoardProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_kanban_v1_kanban_proto.Services().ByName("KanbanService").Methods().ByName("RemoveBoard"),
+			Procedure:        KanbanServiceRemoveBoardProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
+		}
+	})
+	kanbanServiceShowBoardSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_kanban_v1_kanban_proto.Services().ByName("KanbanService").Methods().ByName("ShowBoard"),
+			Procedure:        KanbanServiceShowBoardProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
+		}
+	})
+	kanbanServiceExportBoardSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_kanban_v1_kanban_proto.Services().ByName("KanbanService").Methods().ByName("ExportBoard"),
+			Procedure:        KanbanServiceExportBoardProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
+		}
+	})
+	kanbanServiceImportBoardSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_kanban_v1_kanban_proto.Services().ByName("KanbanService").Methods().ByName("ImportBoard"),
+			Procedure:        KanbanServiceImportBoardProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
+		}
+	})
+	kanbanServiceInitBoardSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_kanban_v1_kanban_proto.Services().ByName("KanbanService").Methods().ByName("InitBoard"),
+			Procedure:        KanbanServiceInitBoardProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	kanbanServiceTasksSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_kanban_v1_kanban_proto.Services().ByName("KanbanService").Methods().ByName("Tasks"),
-			Procedure:  KanbanServiceTasksProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_kanban_v1_kanban_proto.Services().ByName("KanbanService").Methods().ByName("Tasks"),
+			Procedure:        KanbanServiceTasksProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	kanbanServiceTaskSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_kanban_v1_kanban_proto.Services().ByName("KanbanService").Methods().ByName("Task"),
-			Procedure:  KanbanServiceTaskProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_kanban_v1_kanban_proto.Services().ByName("KanbanService").Methods().ByName("Task"),
+			Procedure:        KanbanServiceTaskProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	kanbanServiceSaveSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_kanban_v1_kanban_proto.Services().ByName("KanbanService").Methods().ByName("Save"),
-			Procedure:  KanbanServiceSaveProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_kanban_v1_kanban_proto.Services().ByName("KanbanService").Methods().ByName("Save"),
+			Procedure:        KanbanServiceSaveProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	kanbanServiceMoveSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_kanban_v1_kanban_proto.Services().ByName("KanbanService").Methods().ByName("Move"),
-			Procedure:  KanbanServiceMoveProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_kanban_v1_kanban_proto.Services().ByName("KanbanService").Methods().ByName("Move"),
+			Procedure:        KanbanServiceMoveProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	kanbanServiceCommentSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_kanban_v1_kanban_proto.Services().ByName("KanbanService").Methods().ByName("Comment"),
-			Procedure:  KanbanServiceCommentProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_kanban_v1_kanban_proto.Services().ByName("KanbanService").Methods().ByName("Comment"),
+			Procedure:        KanbanServiceCommentProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	kanbanServiceAssignSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_kanban_v1_kanban_proto.Services().ByName("KanbanService").Methods().ByName("Assign"),
-			Procedure:  KanbanServiceAssignProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_kanban_v1_kanban_proto.Services().ByName("KanbanService").Methods().ByName("Assign"),
+			Procedure:        KanbanServiceAssignProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	kanbanServiceRemoveSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_kanban_v1_kanban_proto.Services().ByName("KanbanService").Methods().ByName("Remove"),
-			Procedure:  KanbanServiceRemoveProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_kanban_v1_kanban_proto.Services().ByName("KanbanService").Methods().ByName("Remove"),
+			Procedure:        KanbanServiceRemoveProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
+		}
+	})
+	kanbanServiceReclaimSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_kanban_v1_kanban_proto.Services().ByName("KanbanService").Methods().ByName("Reclaim"),
+			Procedure:        KanbanServiceReclaimProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
+		}
+	})
+	kanbanServiceSetModelSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_kanban_v1_kanban_proto.Services().ByName("KanbanService").Methods().ByName("SetModel"),
+			Procedure:        KanbanServiceSetModelProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
+		}
+	})
+	kanbanServiceSetWorkspaceSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_kanban_v1_kanban_proto.Services().ByName("KanbanService").Methods().ByName("SetWorkspace"),
+			Procedure:        KanbanServiceSetWorkspaceProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
+		}
+	})
+	kanbanServiceClaimSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_kanban_v1_kanban_proto.Services().ByName("KanbanService").Methods().ByName("Claim"),
+			Procedure:        KanbanServiceClaimProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
+		}
+	})
+	kanbanServiceHeartbeatSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_kanban_v1_kanban_proto.Services().ByName("KanbanService").Methods().ByName("Heartbeat"),
+			Procedure:        KanbanServiceHeartbeatProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
+		}
+	})
+	kanbanServiceAttachSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_kanban_v1_kanban_proto.Services().ByName("KanbanService").Methods().ByName("Attach"),
+			Procedure:        KanbanServiceAttachProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
+		}
+	})
+	kanbanServiceDetachSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_kanban_v1_kanban_proto.Services().ByName("KanbanService").Methods().ByName("Detach"),
+			Procedure:        KanbanServiceDetachProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
+		}
+	})
+	kanbanServiceDownloadSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_kanban_v1_kanban_proto.Services().ByName("KanbanService").Methods().ByName("Download"),
+			Procedure:        KanbanServiceDownloadProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
+		}
+	})
+	kanbanServiceLinkSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_kanban_v1_kanban_proto.Services().ByName("KanbanService").Methods().ByName("Link"),
+			Procedure:        KanbanServiceLinkProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
+		}
+	})
+	kanbanServiceUnlinkSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_kanban_v1_kanban_proto.Services().ByName("KanbanService").Methods().ByName("Unlink"),
+			Procedure:        KanbanServiceUnlinkProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
+		}
+	})
+	kanbanServiceSpecifySpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_kanban_v1_kanban_proto.Services().ByName("KanbanService").Methods().ByName("Specify"),
+			Procedure:        KanbanServiceSpecifyProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
+		}
+	})
+	kanbanServiceDecomposeSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_kanban_v1_kanban_proto.Services().ByName("KanbanService").Methods().ByName("Decompose"),
+			Procedure:        KanbanServiceDecomposeProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
+		}
+	})
+	kanbanServiceBulkSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_kanban_v1_kanban_proto.Services().ByName("KanbanService").Methods().ByName("Bulk"),
+			Procedure:        KanbanServiceBulkProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
+		}
+	})
+	kanbanServiceSwarmSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_kanban_v1_kanban_proto.Services().ByName("KanbanService").Methods().ByName("Swarm"),
+			Procedure:        KanbanServiceSwarmProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
+		}
+	})
+	kanbanServiceBlackboardSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_kanban_v1_kanban_proto.Services().ByName("KanbanService").Methods().ByName("Blackboard"),
+			Procedure:        KanbanServiceBlackboardProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
+		}
+	})
+	kanbanServicePostSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_kanban_v1_kanban_proto.Services().ByName("KanbanService").Methods().ByName("Post"),
+			Procedure:        KanbanServicePostProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
+		}
+	})
+	kanbanServiceEstimateSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_kanban_v1_kanban_proto.Services().ByName("KanbanService").Methods().ByName("Estimate"),
+			Procedure:        KanbanServiceEstimateProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
+		}
+	})
+	kanbanServiceContextSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_kanban_v1_kanban_proto.Services().ByName("KanbanService").Methods().ByName("Context"),
+			Procedure:        KanbanServiceContextProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
+		}
+	})
+	kanbanServiceLogSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_kanban_v1_kanban_proto.Services().ByName("KanbanService").Methods().ByName("Log"),
+			Procedure:        KanbanServiceLogProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
+		}
+	})
+	kanbanServiceRunsSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_kanban_v1_kanban_proto.Services().ByName("KanbanService").Methods().ByName("Runs"),
+			Procedure:        KanbanServiceRunsProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
+		}
+	})
+	kanbanServiceRunSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_kanban_v1_kanban_proto.Services().ByName("KanbanService").Methods().ByName("Run"),
+			Procedure:        KanbanServiceRunProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
+		}
+	})
+	kanbanServiceWorkersSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_kanban_v1_kanban_proto.Services().ByName("KanbanService").Methods().ByName("Workers"),
+			Procedure:        KanbanServiceWorkersProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
+		}
+	})
+	kanbanServiceInspectSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_kanban_v1_kanban_proto.Services().ByName("KanbanService").Methods().ByName("Inspect"),
+			Procedure:        KanbanServiceInspectProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
+		}
+	})
+	kanbanServiceTerminateSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_kanban_v1_kanban_proto.Services().ByName("KanbanService").Methods().ByName("Terminate"),
+			Procedure:        KanbanServiceTerminateProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
+		}
+	})
+	kanbanServiceStatsSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_kanban_v1_kanban_proto.Services().ByName("KanbanService").Methods().ByName("Stats"),
+			Procedure:        KanbanServiceStatsProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
+		}
+	})
+	kanbanServiceAssigneesSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_kanban_v1_kanban_proto.Services().ByName("KanbanService").Methods().ByName("Assignees"),
+			Procedure:        KanbanServiceAssigneesProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
+		}
+	})
+	kanbanServiceDiagnosticsSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_kanban_v1_kanban_proto.Services().ByName("KanbanService").Methods().ByName("Diagnostics"),
+			Procedure:        KanbanServiceDiagnosticsProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
+		}
+	})
+	kanbanServiceWorkflowSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_kanban_v1_kanban_proto.Services().ByName("KanbanService").Methods().ByName("Workflow"),
+			Procedure:        KanbanServiceWorkflowProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
+		}
+	})
+	kanbanServiceOrchestrationSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_kanban_v1_kanban_proto.Services().ByName("KanbanService").Methods().ByName("Orchestration"),
+			Procedure:        KanbanServiceOrchestrationProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
+		}
+	})
+	kanbanServiceSubscribeSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_kanban_v1_kanban_proto.Services().ByName("KanbanService").Methods().ByName("Subscribe"),
+			Procedure:        KanbanServiceSubscribeProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
+		}
+	})
+	kanbanServiceSubscriptionsSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_kanban_v1_kanban_proto.Services().ByName("KanbanService").Methods().ByName("Subscriptions"),
+			Procedure:        KanbanServiceSubscriptionsProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
+		}
+	})
+	kanbanServiceUnsubscribeSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_kanban_v1_kanban_proto.Services().ByName("KanbanService").Methods().ByName("Unsubscribe"),
+			Procedure:        KanbanServiceUnsubscribeProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
+		}
+	})
+	kanbanServiceHomeChannelsSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_kanban_v1_kanban_proto.Services().ByName("KanbanService").Methods().ByName("HomeChannels"),
+			Procedure:        KanbanServiceHomeChannelsProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
+		}
+	})
+	kanbanServiceHomeSubscribeSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_kanban_v1_kanban_proto.Services().ByName("KanbanService").Methods().ByName("HomeSubscribe"),
+			Procedure:        KanbanServiceHomeSubscribeProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
+		}
+	})
+	kanbanServiceHomeUnsubscribeSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_kanban_v1_kanban_proto.Services().ByName("KanbanService").Methods().ByName("HomeUnsubscribe"),
+			Procedure:        KanbanServiceHomeUnsubscribeProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
+		}
+	})
+	kanbanServiceDispatchSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_kanban_v1_kanban_proto.Services().ByName("KanbanService").Methods().ByName("Dispatch"),
+			Procedure:        KanbanServiceDispatchProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
+		}
+	})
+	kanbanServiceGcSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_kanban_v1_kanban_proto.Services().ByName("KanbanService").Methods().ByName("Gc"),
+			Procedure:        KanbanServiceGcProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
+		}
+	})
+	kanbanServiceRepairSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_kanban_v1_kanban_proto.Services().ByName("KanbanService").Methods().ByName("Repair"),
+			Procedure:        KanbanServiceRepairProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	kanbanServiceEventsSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_kanban_v1_kanban_proto.Services().ByName("KanbanService").Methods().ByName("Events"),
-			Procedure:  KanbanServiceEventsProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_kanban_v1_kanban_proto.Services().ByName("KanbanService").Methods().ByName("Events"),
+			Procedure:        KanbanServiceEventsProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	kanbanServiceWatchEventsSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeServer,
-			Schema:     v1.File_icebath_plugins_kanban_v1_kanban_proto.Services().ByName("KanbanService").Methods().ByName("WatchEvents"),
-			Procedure:  KanbanServiceWatchEventsProcedure,
+			StreamType:       connect.StreamTypeServer,
+			Schema:           v1.File_icebath_plugins_kanban_v1_kanban_proto.Services().ByName("KanbanService").Methods().ByName("WatchEvents"),
+			Procedure:        KanbanServiceWatchEventsProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
+		}
+	})
+	kanbanServiceEventKindsSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_kanban_v1_kanban_proto.Services().ByName("KanbanService").Methods().ByName("EventKinds"),
+			Procedure:        KanbanServiceEventKindsProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	kanbanServiceCommandSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_kanban_v1_kanban_proto.Services().ByName("KanbanService").Methods().ByName("Command"),
-			Procedure:  KanbanServiceCommandProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_kanban_v1_kanban_proto.Services().ByName("KanbanService").Methods().ByName("Command"),
+			Procedure:        KanbanServiceCommandProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 )
 
 // KanbanServiceClient is a client for the icebath.plugins.kanban.v1.KanbanService service.
 type KanbanServiceClient interface {
-	// Lists all local boards, marking the active board and including per-column task counts.
+	// Lists the boards, marking the active board and including per-column task counts.
 	Boards(context.Context, *v1.BoardsRequest) (*v1.BoardsResponse, error)
-	// Creates a new board or updates an existing board identified by slug.
+	// Streams the boards as Boards lists them: the list at once, then the whole list again each time it changes (a board made, changed,
+	// archived or deleted, its task counts, the active board, or the name of a linked project), whether this server or another icebath
+	// process made the change. A list equal to the last one sent is not sent again, and message is always empty. Every message is the
+	// whole list, so a client that lost the stream opens it again with no cursor and holds the boards as they are.
+	WatchBoards(context.Context, *v1.BoardsRequest) (KanbanServiceWatchBoardsClientStream, error)
+	// Creates a board, restores an archived board with the same slug, or updates an existing board. Creating over an active board is
+	// refused with AlreadyExists and leaves that board unchanged. A request sent again with the same request_id gets the first answer and
+	// does nothing twice.
 	SaveBoard(context.Context, *v1.SaveBoardRequest) (*v1.BoardsResponse, error)
 	// Sets the default active board.
 	UseBoard(context.Context, *v1.UseBoardRequest) (*v1.BoardsResponse, error)
-	// Archives a board (reversible) or permanently deletes it.
+	// Archives a board (reversible) or permanently deletes it. A request sent again with the same request_id gets the first answer and
+	// does nothing twice.
 	RemoveBoard(context.Context, *v1.RemoveBoardRequest) (*v1.BoardsResponse, error)
+	// Returns one board with its database path and task counts including archived tasks.
+	ShowBoard(context.Context, *v1.ShowBoardRequest) (*v1.ShowBoardResponse, error)
+	// Exports a board into a portable archive on the server's computer, and returns the archive bytes when asked. A request sent again
+	// with the same request_id gets the first answer and does nothing twice.
+	ExportBoard(context.Context, *v1.ExportBoardRequest) (*v1.ExportBoardResponse, error)
+	// Creates a board from an exported archive, read from the server's computer or sent as bytes. A request sent again with the same
+	// request_id gets the first answer and does nothing twice.
+	ImportBoard(context.Context, *v1.ImportBoardRequest) (*v1.ImportBoardResponse, error)
+	// Initializes a board's database when needed and reports the profiles that can take tasks and why ready tasks would wait.
+	InitBoard(context.Context, *v1.InitBoardRequest) (*v1.InitBoardResponse, error)
 	// Lists columns and tasks for a board ordered by priority, along with eligible assignee profiles.
 	Tasks(context.Context, *v1.TasksRequest) (*v1.TasksResponse, error)
-	// Returns full task details including dependencies, comments, runs, attachments, warnings, and available transitions.
+	// Returns full task details including dependencies, comments, runs, attachments, warnings, and available moves.
 	Task(context.Context, *v1.TaskRequest) (*v1.TaskResponse, error)
-	// Creates a task or updates the title, body, or priority of an existing task.
+	// Creates a task, or updates the title, details, priority, writable folders or completion record of an existing task. A request
+	// sent again with the same request_id gets the first answer and does nothing twice.
 	Save(context.Context, *v1.SaveRequest) (*v1.TaskResponse, error)
-	// Transitions a task using one of its available move verbs.
+	// Moves a task with one of its available moves. A move's reason, until, kinds, reviewer, result, metadata and dry_run say which
+	// request fields it takes, and a field the move does not take is refused. A verb the task's status has no move for is refused with
+	// InvalidArgument, and a move the task cannot take yet (open parents, no review attempt) or the board refuses with FailedPrecondition.
+	// Completing or sending a goal task to review asks the goal judge, and completing a task with a pull request contract checks the
+	// pull request, so the call can run for minutes. A request sent again with the same request_id gets the first answer and does
+	// nothing twice.
 	Move(context.Context, *v1.MoveRequest) (*v1.TaskResponse, error)
-	// Appends a comment to a task for its assigned worker.
+	// Appends a comment to a task for its assigned worker. A request sent again with the same request_id gets the first answer and does
+	// nothing twice.
 	Comment(context.Context, *v1.CommentRequest) (*v1.TaskResponse, error)
-	// Assigns a task to a profile or unassigns it.
+	// Assigns a task to a profile or unassigns it, stopping a running worker first when reclaim is set. A request sent again with the
+	// same request_id gets the first answer and does nothing twice.
 	Assign(context.Context, *v1.AssignRequest) (*v1.TaskResponse, error)
-	// Archives a task or permanently deletes an already archived task.
+	// Archives a task or permanently deletes an already archived task. A request sent again with the same request_id gets the first
+	// answer and does nothing twice.
 	Remove(context.Context, *v1.RemoveRequest) (*v1.RemoveResponse, error)
-	// Lists board or task events in chronological order after a cursor, or returns the most recent page when unset.
+	// Stops a running task's worker and returns the task to its queue. A request sent again with the same request_id gets the first
+	// answer and does nothing twice.
+	Reclaim(context.Context, *v1.ReclaimRequest) (*v1.TaskResponse, error)
+	// Sets or clears a task's model, provider and reasoning effort for its next attempt. A request sent again with the same request_id
+	// gets the first answer and does nothing twice.
+	SetModel(context.Context, *v1.SetModelRequest) (*v1.TaskResponse, error)
+	// Sets a task's workspace for its next attempt.
+	SetWorkspace(context.Context, *v1.SetWorkspaceRequest) (*v1.TaskResponse, error)
+	// Claims a ready or review task by hand for work done outside icebath and prepares its workspace. Heartbeats renew the claim. A
+	// request sent again with the same request_id gets the first answer and does nothing twice.
+	Claim(context.Context, *v1.ClaimRequest) (*v1.ClaimResponse, error)
+	// Records a heartbeat on a running task, renewing the lease of a hand claim. A request sent again with the same request_id gets the
+	// first answer and does nothing twice.
+	Heartbeat(context.Context, *v1.HeartbeatRequest) (*v1.TaskResponse, error)
+	// Attaches a file to a task, sent as bytes or read from the server's computer. A request sent again with the same request_id gets
+	// the first answer and does nothing twice.
+	Attach(context.Context, *v1.AttachRequest) (*v1.TaskResponse, error)
+	// Deletes an attachment. A request sent again with the same request_id gets the first answer and does nothing twice.
+	Detach(context.Context, *v1.DetachRequest) (*v1.TaskResponse, error)
+	// Returns an attachment with the bytes of its stored file.
+	Download(context.Context, *v1.DownloadRequest) (*v1.DownloadResponse, error)
+	// Adds a dependency: the child starts once the parent is done. A request sent again with the same request_id gets the first answer
+	// and does nothing twice.
+	Link(context.Context, *v1.LinkRequest) (*v1.LinkResponse, error)
+	// Removes a dependency between two tasks. A request sent again with the same request_id gets the first answer and does nothing twice.
+	Unlink(context.Context, *v1.LinkRequest) (*v1.LinkResponse, error)
+	// Has the helper model write up one triage task or every eligible one, then moves each to todo. A request sent again with the same
+	// request_id gets the first answer and does nothing twice.
+	Specify(context.Context, *v1.PlanRequest) (*v1.PlanResponse, error)
+	// Has the helper model split one triage task or every eligible one into routed subtasks. A request sent again with the same
+	// request_id gets the first answer and does nothing twice.
+	Decompose(context.Context, *v1.PlanRequest) (*v1.PlanResponse, error)
+	// Applies the same change to many tasks, each on its own, and reports each outcome. A move to done or review takes each task through
+	// Move, so the call can run for minutes. A request sent again with the same request_id gets the first answer and does nothing twice.
+	Bulk(context.Context, *v1.BulkRequest) (*v1.BulkResponse, error)
+	// Creates a swarm: a root task, parallel worker tasks, a verifier gate and a synthesizer. A request sent again with the same
+	// request_id gets the first answer and does nothing twice.
+	Swarm(context.Context, *v1.SwarmRequest) (*v1.SwarmResponse, error)
+	// Reads the blackboard of a swarm: the latest value of each key posted on its root task, with who posted it.
+	Blackboard(context.Context, *v1.BlackboardRequest) (*v1.BlackboardResponse, error)
+	// Posts a key and its JSON value on the blackboard of a swarm, as a structured comment on its root task. A request sent again with the
+	// same request_id gets the first answer and does nothing twice.
+	Post(context.Context, *v1.PostRequest) (*v1.BlackboardResponse, error)
+	// Asks the helper model for a rough token count and size of a task, by ID or from a title and details before it exists. A request
+	// sent again with the same request_id gets the first answer and does nothing twice.
+	Estimate(context.Context, *v1.EstimateRequest) (*v1.EstimateResponse, error)
+	// Returns the context given to a task's worker.
+	Context(context.Context, *v1.ContextRequest) (*v1.TextResponse, error)
+	// Returns a task's worker log, or its last bytes.
+	Log(context.Context, *v1.LogRequest) (*v1.LogResponse, error)
+	// Lists a task's attempts, oldest first, optionally only those with one outcome.
+	Runs(context.Context, *v1.RunsRequest) (*v1.RunsResponse, error)
+	// Returns one attempt.
+	Run(context.Context, *v1.RunRequest) (*v1.RunResponse, error)
+	// Lists the workers busy right now: the open attempts of running tasks.
+	Workers(context.Context, *v1.WorkersRequest) (*v1.WorkersResponse, error)
+	// Reports whether an attempt's worker is alive and what it is doing.
+	Inspect(context.Context, *v1.RunRequest) (*v1.InspectResponse, error)
+	// Stops an open attempt by reclaiming its task. A request sent again with the same request_id gets the first answer and does nothing
+	// twice.
+	Terminate(context.Context, *v1.TerminateRequest) (*v1.TerminateResponse, error)
+	// Counts a board's tasks by status and by assignee, with the age of the oldest ready task.
+	Stats(context.Context, *v1.StatsRequest) (*v1.StatsResponse, error)
+	// Lists the profiles on this computer and every assignee the board names, with their task counts by status.
+	Assignees(context.Context, *v1.AssigneesRequest) (*v1.AssigneesResponse, error)
+	// Lists the active diagnostics of a board's tasks, grouped by task.
+	Diagnostics(context.Context, *v1.DiagnosticsRequest) (*v1.DiagnosticsResponse, error)
+	// Lists the board columns in display order and every manual move between them, with the fields each move takes.
+	Workflow(context.Context, *v1.WorkflowRequest) (*v1.WorkflowResponse, error)
+	// Returns how the board plans work, and changes each setting the request sets: the planner profile, the default assignee, and
+	// whether rough tasks are split and finished children promoted automatically.
+	Orchestration(context.Context, *v1.OrchestrationRequest) (*v1.OrchestrationResponse, error)
+	// Subscribes a chat or a session to a task's updates.
+	Subscribe(context.Context, *v1.SubscribeRequest) (*v1.SubscriptionsResponse, error)
+	// Lists task subscriptions, for one task or the whole board.
+	Subscriptions(context.Context, *v1.SubscriptionsRequest) (*v1.SubscriptionsResponse, error)
+	// Removes a chat's or a session's subscription to a task. A request sent again with the same request_id gets the first answer and
+	// does nothing twice.
+	Unsubscribe(context.Context, *v1.UnsubscribeRequest) (*v1.SubscriptionsResponse, error)
+	// Lists the home channel of every chat app and, for a task, whether the task notifies it.
+	HomeChannels(context.Context, *v1.HomeChannelsRequest) (*v1.HomeChannelsResponse, error)
+	// Subscribes a task to a chat app's home channel. A request sent again with the same request_id gets the first answer and does
+	// nothing twice.
+	HomeSubscribe(context.Context, *v1.HomeSubscribeRequest) (*v1.HomeChannelsResponse, error)
+	// Removes a task's subscription to a chat app's home channel. A request sent again with the same request_id gets the first answer and
+	// does nothing twice.
+	HomeUnsubscribe(context.Context, *v1.HomeSubscribeRequest) (*v1.HomeChannelsResponse, error)
+	// Runs one dispatch pass on the board now, or a dry run that reports what would start. A request sent again with the same request_id
+	// gets the first answer and does nothing twice.
+	Dispatch(context.Context, *v1.DispatchRequest) (*v1.DispatchResponse, error)
+	// Removes the workspaces of archived tasks, and events and logs older than the retention days. A request sent again with the same
+	// request_id gets the first answer and does nothing twice.
+	Gc(context.Context, *v1.GcRequest) (*v1.GcResponse, error)
+	// Checks the board database and repairs index-only damage after backing the file up. A request sent again with the same request_id
+	// gets the first answer and does nothing twice.
+	Repair(context.Context, *v1.RepairRequest) (*v1.RepairResponse, error)
+	// Lists board or task events in chronological order after a cursor, or returns the most recent page when unset. When the events after
+	// the cursor can no longer all be read, the answer holds no events and says missed (EventsResponse.missed). An unknown event kind is
+	// refused with InvalidArgument.
 	Events(context.Context, *v1.EventsRequest) (*v1.EventsResponse, error)
-	// Streams board events as they are written: first the events after the cursor (or none when the cursor is 0 and recent is false),
-	// then each new batch as it lands. Every message carries the cursor to resume from.
+	// Streams board events as they are written, and resumes from a cursor. With a 0 cursor and resume unset, the first message carries
+	// the most recent page when recent is set and no events otherwise, with the cursor the stream starts from, so a client holds a cursor
+	// before the first event. With a cursor, or with resume set, the first messages carry the events after it, oldest first. Then each
+	// new batch follows as it lands. Every message carries the cursor to resume from and the board's history: a client that lost the
+	// stream opens it again with that cursor and history and resume set, and gets every event written in between first, none twice.
+	// When the events after the cursor can no longer all be read (the board pruned some under its event retention, or the cursor belongs
+	// to another history because the board was deleted and made again or replaced by an import), the first message says missed, carries
+	// no events and the board's newest cursor, and the client reads the board again (Tasks, Task) before it applies the events that
+	// follow. The stream never resumes across a gap without saying so. An unknown event kind is refused with InvalidArgument.
 	WatchEvents(context.Context, *v1.WatchEventsRequest) (KanbanServiceWatchEventsClientStream, error)
-	// Executes a /kanban CLI subcommand and returns its output.
+	// Lists every event kind the board records, in display order, with its title and meaning.
+	EventKinds(context.Context, *v1.EventKindsRequest) (*v1.EventKindsResponse, error)
+	// Runs /kanban words (the text after the slash and the command name) and returns their output. A request sent again with the same
+	// request_id gets the first answer and does nothing twice.
 	Command(context.Context, *v1.CommandRequest) (*v1.CommandResponse, error)
 }
 
@@ -192,6 +785,27 @@ type KanbanServiceClient interface {
 // service. Multiple service clients may share a single connect.Client.
 func NewKanbanServiceClient(client *connect.Client) KanbanServiceClient {
 	return &kanbanServiceClient{client: client}
+}
+
+// KanbanServiceWatchBoardsClientStream is the client stream for the KanbanService's WatchBoards
+// RPC.
+type KanbanServiceWatchBoardsClientStream struct {
+	stream connect.ClientStream
+}
+
+// Receive returns the next response message from the server.
+func (s KanbanServiceWatchBoardsClientStream) Receive() (*v1.BoardsResponse, error) {
+	var res v1.BoardsResponse
+	if err := s.stream.Receive(&res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+// Close releases the stream's resources. It is idempotent and is typically deferred to clean up a
+// stream abandoned before io.EOF.
+func (s KanbanServiceWatchBoardsClientStream) Close() error {
+	return s.stream.Close()
 }
 
 // KanbanServiceWatchEventsClientStream is the client stream for the KanbanService's WatchEvents
@@ -217,34 +831,169 @@ func (s KanbanServiceWatchEventsClientStream) Close() error {
 
 // KanbanServiceHandler is an implementation of the icebath.plugins.kanban.v1.KanbanService service.
 type KanbanServiceHandler interface {
-	// Lists all local boards, marking the active board and including per-column task counts.
+	// Lists the boards, marking the active board and including per-column task counts.
 	Boards(context.Context, *v1.BoardsRequest) (*v1.BoardsResponse, error)
-	// Creates a new board or updates an existing board identified by slug.
+	// Streams the boards as Boards lists them: the list at once, then the whole list again each time it changes (a board made, changed,
+	// archived or deleted, its task counts, the active board, or the name of a linked project), whether this server or another icebath
+	// process made the change. A list equal to the last one sent is not sent again, and message is always empty. Every message is the
+	// whole list, so a client that lost the stream opens it again with no cursor and holds the boards as they are.
+	WatchBoards(context.Context, *v1.BoardsRequest, KanbanServiceWatchBoardsServerStream) error
+	// Creates a board, restores an archived board with the same slug, or updates an existing board. Creating over an active board is
+	// refused with AlreadyExists and leaves that board unchanged. A request sent again with the same request_id gets the first answer and
+	// does nothing twice.
 	SaveBoard(context.Context, *v1.SaveBoardRequest) (*v1.BoardsResponse, error)
 	// Sets the default active board.
 	UseBoard(context.Context, *v1.UseBoardRequest) (*v1.BoardsResponse, error)
-	// Archives a board (reversible) or permanently deletes it.
+	// Archives a board (reversible) or permanently deletes it. A request sent again with the same request_id gets the first answer and
+	// does nothing twice.
 	RemoveBoard(context.Context, *v1.RemoveBoardRequest) (*v1.BoardsResponse, error)
+	// Returns one board with its database path and task counts including archived tasks.
+	ShowBoard(context.Context, *v1.ShowBoardRequest) (*v1.ShowBoardResponse, error)
+	// Exports a board into a portable archive on the server's computer, and returns the archive bytes when asked. A request sent again
+	// with the same request_id gets the first answer and does nothing twice.
+	ExportBoard(context.Context, *v1.ExportBoardRequest) (*v1.ExportBoardResponse, error)
+	// Creates a board from an exported archive, read from the server's computer or sent as bytes. A request sent again with the same
+	// request_id gets the first answer and does nothing twice.
+	ImportBoard(context.Context, *v1.ImportBoardRequest) (*v1.ImportBoardResponse, error)
+	// Initializes a board's database when needed and reports the profiles that can take tasks and why ready tasks would wait.
+	InitBoard(context.Context, *v1.InitBoardRequest) (*v1.InitBoardResponse, error)
 	// Lists columns and tasks for a board ordered by priority, along with eligible assignee profiles.
 	Tasks(context.Context, *v1.TasksRequest) (*v1.TasksResponse, error)
-	// Returns full task details including dependencies, comments, runs, attachments, warnings, and available transitions.
+	// Returns full task details including dependencies, comments, runs, attachments, warnings, and available moves.
 	Task(context.Context, *v1.TaskRequest) (*v1.TaskResponse, error)
-	// Creates a task or updates the title, body, or priority of an existing task.
+	// Creates a task, or updates the title, details, priority, writable folders or completion record of an existing task. A request
+	// sent again with the same request_id gets the first answer and does nothing twice.
 	Save(context.Context, *v1.SaveRequest) (*v1.TaskResponse, error)
-	// Transitions a task using one of its available move verbs.
+	// Moves a task with one of its available moves. A move's reason, until, kinds, reviewer, result, metadata and dry_run say which
+	// request fields it takes, and a field the move does not take is refused. A verb the task's status has no move for is refused with
+	// InvalidArgument, and a move the task cannot take yet (open parents, no review attempt) or the board refuses with FailedPrecondition.
+	// Completing or sending a goal task to review asks the goal judge, and completing a task with a pull request contract checks the
+	// pull request, so the call can run for minutes. A request sent again with the same request_id gets the first answer and does
+	// nothing twice.
 	Move(context.Context, *v1.MoveRequest) (*v1.TaskResponse, error)
-	// Appends a comment to a task for its assigned worker.
+	// Appends a comment to a task for its assigned worker. A request sent again with the same request_id gets the first answer and does
+	// nothing twice.
 	Comment(context.Context, *v1.CommentRequest) (*v1.TaskResponse, error)
-	// Assigns a task to a profile or unassigns it.
+	// Assigns a task to a profile or unassigns it, stopping a running worker first when reclaim is set. A request sent again with the
+	// same request_id gets the first answer and does nothing twice.
 	Assign(context.Context, *v1.AssignRequest) (*v1.TaskResponse, error)
-	// Archives a task or permanently deletes an already archived task.
+	// Archives a task or permanently deletes an already archived task. A request sent again with the same request_id gets the first
+	// answer and does nothing twice.
 	Remove(context.Context, *v1.RemoveRequest) (*v1.RemoveResponse, error)
-	// Lists board or task events in chronological order after a cursor, or returns the most recent page when unset.
+	// Stops a running task's worker and returns the task to its queue. A request sent again with the same request_id gets the first
+	// answer and does nothing twice.
+	Reclaim(context.Context, *v1.ReclaimRequest) (*v1.TaskResponse, error)
+	// Sets or clears a task's model, provider and reasoning effort for its next attempt. A request sent again with the same request_id
+	// gets the first answer and does nothing twice.
+	SetModel(context.Context, *v1.SetModelRequest) (*v1.TaskResponse, error)
+	// Sets a task's workspace for its next attempt.
+	SetWorkspace(context.Context, *v1.SetWorkspaceRequest) (*v1.TaskResponse, error)
+	// Claims a ready or review task by hand for work done outside icebath and prepares its workspace. Heartbeats renew the claim. A
+	// request sent again with the same request_id gets the first answer and does nothing twice.
+	Claim(context.Context, *v1.ClaimRequest) (*v1.ClaimResponse, error)
+	// Records a heartbeat on a running task, renewing the lease of a hand claim. A request sent again with the same request_id gets the
+	// first answer and does nothing twice.
+	Heartbeat(context.Context, *v1.HeartbeatRequest) (*v1.TaskResponse, error)
+	// Attaches a file to a task, sent as bytes or read from the server's computer. A request sent again with the same request_id gets
+	// the first answer and does nothing twice.
+	Attach(context.Context, *v1.AttachRequest) (*v1.TaskResponse, error)
+	// Deletes an attachment. A request sent again with the same request_id gets the first answer and does nothing twice.
+	Detach(context.Context, *v1.DetachRequest) (*v1.TaskResponse, error)
+	// Returns an attachment with the bytes of its stored file.
+	Download(context.Context, *v1.DownloadRequest) (*v1.DownloadResponse, error)
+	// Adds a dependency: the child starts once the parent is done. A request sent again with the same request_id gets the first answer
+	// and does nothing twice.
+	Link(context.Context, *v1.LinkRequest) (*v1.LinkResponse, error)
+	// Removes a dependency between two tasks. A request sent again with the same request_id gets the first answer and does nothing twice.
+	Unlink(context.Context, *v1.LinkRequest) (*v1.LinkResponse, error)
+	// Has the helper model write up one triage task or every eligible one, then moves each to todo. A request sent again with the same
+	// request_id gets the first answer and does nothing twice.
+	Specify(context.Context, *v1.PlanRequest) (*v1.PlanResponse, error)
+	// Has the helper model split one triage task or every eligible one into routed subtasks. A request sent again with the same
+	// request_id gets the first answer and does nothing twice.
+	Decompose(context.Context, *v1.PlanRequest) (*v1.PlanResponse, error)
+	// Applies the same change to many tasks, each on its own, and reports each outcome. A move to done or review takes each task through
+	// Move, so the call can run for minutes. A request sent again with the same request_id gets the first answer and does nothing twice.
+	Bulk(context.Context, *v1.BulkRequest) (*v1.BulkResponse, error)
+	// Creates a swarm: a root task, parallel worker tasks, a verifier gate and a synthesizer. A request sent again with the same
+	// request_id gets the first answer and does nothing twice.
+	Swarm(context.Context, *v1.SwarmRequest) (*v1.SwarmResponse, error)
+	// Reads the blackboard of a swarm: the latest value of each key posted on its root task, with who posted it.
+	Blackboard(context.Context, *v1.BlackboardRequest) (*v1.BlackboardResponse, error)
+	// Posts a key and its JSON value on the blackboard of a swarm, as a structured comment on its root task. A request sent again with the
+	// same request_id gets the first answer and does nothing twice.
+	Post(context.Context, *v1.PostRequest) (*v1.BlackboardResponse, error)
+	// Asks the helper model for a rough token count and size of a task, by ID or from a title and details before it exists. A request
+	// sent again with the same request_id gets the first answer and does nothing twice.
+	Estimate(context.Context, *v1.EstimateRequest) (*v1.EstimateResponse, error)
+	// Returns the context given to a task's worker.
+	Context(context.Context, *v1.ContextRequest) (*v1.TextResponse, error)
+	// Returns a task's worker log, or its last bytes.
+	Log(context.Context, *v1.LogRequest) (*v1.LogResponse, error)
+	// Lists a task's attempts, oldest first, optionally only those with one outcome.
+	Runs(context.Context, *v1.RunsRequest) (*v1.RunsResponse, error)
+	// Returns one attempt.
+	Run(context.Context, *v1.RunRequest) (*v1.RunResponse, error)
+	// Lists the workers busy right now: the open attempts of running tasks.
+	Workers(context.Context, *v1.WorkersRequest) (*v1.WorkersResponse, error)
+	// Reports whether an attempt's worker is alive and what it is doing.
+	Inspect(context.Context, *v1.RunRequest) (*v1.InspectResponse, error)
+	// Stops an open attempt by reclaiming its task. A request sent again with the same request_id gets the first answer and does nothing
+	// twice.
+	Terminate(context.Context, *v1.TerminateRequest) (*v1.TerminateResponse, error)
+	// Counts a board's tasks by status and by assignee, with the age of the oldest ready task.
+	Stats(context.Context, *v1.StatsRequest) (*v1.StatsResponse, error)
+	// Lists the profiles on this computer and every assignee the board names, with their task counts by status.
+	Assignees(context.Context, *v1.AssigneesRequest) (*v1.AssigneesResponse, error)
+	// Lists the active diagnostics of a board's tasks, grouped by task.
+	Diagnostics(context.Context, *v1.DiagnosticsRequest) (*v1.DiagnosticsResponse, error)
+	// Lists the board columns in display order and every manual move between them, with the fields each move takes.
+	Workflow(context.Context, *v1.WorkflowRequest) (*v1.WorkflowResponse, error)
+	// Returns how the board plans work, and changes each setting the request sets: the planner profile, the default assignee, and
+	// whether rough tasks are split and finished children promoted automatically.
+	Orchestration(context.Context, *v1.OrchestrationRequest) (*v1.OrchestrationResponse, error)
+	// Subscribes a chat or a session to a task's updates.
+	Subscribe(context.Context, *v1.SubscribeRequest) (*v1.SubscriptionsResponse, error)
+	// Lists task subscriptions, for one task or the whole board.
+	Subscriptions(context.Context, *v1.SubscriptionsRequest) (*v1.SubscriptionsResponse, error)
+	// Removes a chat's or a session's subscription to a task. A request sent again with the same request_id gets the first answer and
+	// does nothing twice.
+	Unsubscribe(context.Context, *v1.UnsubscribeRequest) (*v1.SubscriptionsResponse, error)
+	// Lists the home channel of every chat app and, for a task, whether the task notifies it.
+	HomeChannels(context.Context, *v1.HomeChannelsRequest) (*v1.HomeChannelsResponse, error)
+	// Subscribes a task to a chat app's home channel. A request sent again with the same request_id gets the first answer and does
+	// nothing twice.
+	HomeSubscribe(context.Context, *v1.HomeSubscribeRequest) (*v1.HomeChannelsResponse, error)
+	// Removes a task's subscription to a chat app's home channel. A request sent again with the same request_id gets the first answer and
+	// does nothing twice.
+	HomeUnsubscribe(context.Context, *v1.HomeSubscribeRequest) (*v1.HomeChannelsResponse, error)
+	// Runs one dispatch pass on the board now, or a dry run that reports what would start. A request sent again with the same request_id
+	// gets the first answer and does nothing twice.
+	Dispatch(context.Context, *v1.DispatchRequest) (*v1.DispatchResponse, error)
+	// Removes the workspaces of archived tasks, and events and logs older than the retention days. A request sent again with the same
+	// request_id gets the first answer and does nothing twice.
+	Gc(context.Context, *v1.GcRequest) (*v1.GcResponse, error)
+	// Checks the board database and repairs index-only damage after backing the file up. A request sent again with the same request_id
+	// gets the first answer and does nothing twice.
+	Repair(context.Context, *v1.RepairRequest) (*v1.RepairResponse, error)
+	// Lists board or task events in chronological order after a cursor, or returns the most recent page when unset. When the events after
+	// the cursor can no longer all be read, the answer holds no events and says missed (EventsResponse.missed). An unknown event kind is
+	// refused with InvalidArgument.
 	Events(context.Context, *v1.EventsRequest) (*v1.EventsResponse, error)
-	// Streams board events as they are written: first the events after the cursor (or none when the cursor is 0 and recent is false),
-	// then each new batch as it lands. Every message carries the cursor to resume from.
+	// Streams board events as they are written, and resumes from a cursor. With a 0 cursor and resume unset, the first message carries
+	// the most recent page when recent is set and no events otherwise, with the cursor the stream starts from, so a client holds a cursor
+	// before the first event. With a cursor, or with resume set, the first messages carry the events after it, oldest first. Then each
+	// new batch follows as it lands. Every message carries the cursor to resume from and the board's history: a client that lost the
+	// stream opens it again with that cursor and history and resume set, and gets every event written in between first, none twice.
+	// When the events after the cursor can no longer all be read (the board pruned some under its event retention, or the cursor belongs
+	// to another history because the board was deleted and made again or replaced by an import), the first message says missed, carries
+	// no events and the board's newest cursor, and the client reads the board again (Tasks, Task) before it applies the events that
+	// follow. The stream never resumes across a gap without saying so. An unknown event kind is refused with InvalidArgument.
 	WatchEvents(context.Context, *v1.WatchEventsRequest, KanbanServiceWatchEventsServerStream) error
-	// Executes a /kanban CLI subcommand and returns its output.
+	// Lists every event kind the board records, in display order, with its title and meaning.
+	EventKinds(context.Context, *v1.EventKindsRequest) (*v1.EventKindsResponse, error)
+	// Runs /kanban words (the text after the slash and the command name) and returns their output. A request sent again with the same
+	// request_id gets the first answer and does nothing twice.
 	Command(context.Context, *v1.CommandRequest) (*v1.CommandResponse, error)
 }
 
@@ -254,9 +1003,14 @@ func RegisterKanbanServiceHandler(server *connect.Server, svc KanbanServiceHandl
 	adapter := kanbanServiceHandler{svc: svc}
 	server.Register(
 		connect.Method{Spec: kanbanServiceBoardsSpec(), Handler: adapter.boards},
+		connect.Method{Spec: kanbanServiceWatchBoardsSpec(), Handler: adapter.watchBoards},
 		connect.Method{Spec: kanbanServiceSaveBoardSpec(), Handler: adapter.saveBoard},
 		connect.Method{Spec: kanbanServiceUseBoardSpec(), Handler: adapter.useBoard},
 		connect.Method{Spec: kanbanServiceRemoveBoardSpec(), Handler: adapter.removeBoard},
+		connect.Method{Spec: kanbanServiceShowBoardSpec(), Handler: adapter.showBoard},
+		connect.Method{Spec: kanbanServiceExportBoardSpec(), Handler: adapter.exportBoard},
+		connect.Method{Spec: kanbanServiceImportBoardSpec(), Handler: adapter.importBoard},
+		connect.Method{Spec: kanbanServiceInitBoardSpec(), Handler: adapter.initBoard},
 		connect.Method{Spec: kanbanServiceTasksSpec(), Handler: adapter.tasks},
 		connect.Method{Spec: kanbanServiceTaskSpec(), Handler: adapter.task},
 		connect.Method{Spec: kanbanServiceSaveSpec(), Handler: adapter.save},
@@ -264,10 +1018,65 @@ func RegisterKanbanServiceHandler(server *connect.Server, svc KanbanServiceHandl
 		connect.Method{Spec: kanbanServiceCommentSpec(), Handler: adapter.comment},
 		connect.Method{Spec: kanbanServiceAssignSpec(), Handler: adapter.assign},
 		connect.Method{Spec: kanbanServiceRemoveSpec(), Handler: adapter.remove},
+		connect.Method{Spec: kanbanServiceReclaimSpec(), Handler: adapter.reclaim},
+		connect.Method{Spec: kanbanServiceSetModelSpec(), Handler: adapter.setModel},
+		connect.Method{Spec: kanbanServiceSetWorkspaceSpec(), Handler: adapter.setWorkspace},
+		connect.Method{Spec: kanbanServiceClaimSpec(), Handler: adapter.claim},
+		connect.Method{Spec: kanbanServiceHeartbeatSpec(), Handler: adapter.heartbeat},
+		connect.Method{Spec: kanbanServiceAttachSpec(), Handler: adapter.attach},
+		connect.Method{Spec: kanbanServiceDetachSpec(), Handler: adapter.detach},
+		connect.Method{Spec: kanbanServiceDownloadSpec(), Handler: adapter.download},
+		connect.Method{Spec: kanbanServiceLinkSpec(), Handler: adapter.link},
+		connect.Method{Spec: kanbanServiceUnlinkSpec(), Handler: adapter.unlink},
+		connect.Method{Spec: kanbanServiceSpecifySpec(), Handler: adapter.specify},
+		connect.Method{Spec: kanbanServiceDecomposeSpec(), Handler: adapter.decompose},
+		connect.Method{Spec: kanbanServiceBulkSpec(), Handler: adapter.bulk},
+		connect.Method{Spec: kanbanServiceSwarmSpec(), Handler: adapter.swarm},
+		connect.Method{Spec: kanbanServiceBlackboardSpec(), Handler: adapter.blackboard},
+		connect.Method{Spec: kanbanServicePostSpec(), Handler: adapter.post},
+		connect.Method{Spec: kanbanServiceEstimateSpec(), Handler: adapter.estimate},
+		connect.Method{Spec: kanbanServiceContextSpec(), Handler: adapter.context},
+		connect.Method{Spec: kanbanServiceLogSpec(), Handler: adapter.log},
+		connect.Method{Spec: kanbanServiceRunsSpec(), Handler: adapter.runs},
+		connect.Method{Spec: kanbanServiceRunSpec(), Handler: adapter.run},
+		connect.Method{Spec: kanbanServiceWorkersSpec(), Handler: adapter.workers},
+		connect.Method{Spec: kanbanServiceInspectSpec(), Handler: adapter.inspect},
+		connect.Method{Spec: kanbanServiceTerminateSpec(), Handler: adapter.terminate},
+		connect.Method{Spec: kanbanServiceStatsSpec(), Handler: adapter.stats},
+		connect.Method{Spec: kanbanServiceAssigneesSpec(), Handler: adapter.assignees},
+		connect.Method{Spec: kanbanServiceDiagnosticsSpec(), Handler: adapter.diagnostics},
+		connect.Method{Spec: kanbanServiceWorkflowSpec(), Handler: adapter.workflow},
+		connect.Method{Spec: kanbanServiceOrchestrationSpec(), Handler: adapter.orchestration},
+		connect.Method{Spec: kanbanServiceSubscribeSpec(), Handler: adapter.subscribe},
+		connect.Method{Spec: kanbanServiceSubscriptionsSpec(), Handler: adapter.subscriptions},
+		connect.Method{Spec: kanbanServiceUnsubscribeSpec(), Handler: adapter.unsubscribe},
+		connect.Method{Spec: kanbanServiceHomeChannelsSpec(), Handler: adapter.homeChannels},
+		connect.Method{Spec: kanbanServiceHomeSubscribeSpec(), Handler: adapter.homeSubscribe},
+		connect.Method{Spec: kanbanServiceHomeUnsubscribeSpec(), Handler: adapter.homeUnsubscribe},
+		connect.Method{Spec: kanbanServiceDispatchSpec(), Handler: adapter.dispatch},
+		connect.Method{Spec: kanbanServiceGcSpec(), Handler: adapter.gc},
+		connect.Method{Spec: kanbanServiceRepairSpec(), Handler: adapter.repair},
 		connect.Method{Spec: kanbanServiceEventsSpec(), Handler: adapter.events},
 		connect.Method{Spec: kanbanServiceWatchEventsSpec(), Handler: adapter.watchEvents},
+		connect.Method{Spec: kanbanServiceEventKindsSpec(), Handler: adapter.eventKinds},
 		connect.Method{Spec: kanbanServiceCommandSpec(), Handler: adapter.command},
 	)
+}
+
+// KanbanServiceWatchBoardsServerStream is the server stream for the KanbanService's WatchBoards
+// RPC.
+type KanbanServiceWatchBoardsServerStream struct {
+	stream connect.ServerStream
+}
+
+// SendHeaders flushes the response headers without a message. The first Send does this implicitly.
+func (s KanbanServiceWatchBoardsServerStream) SendHeaders() error {
+	return s.stream.SendHeaders()
+}
+
+// Send sends a response message to the client.
+func (s KanbanServiceWatchBoardsServerStream) Send(res *v1.BoardsResponse) error {
+	return s.stream.Send(res)
 }
 
 // KanbanServiceWatchEventsServerStream is the server stream for the KanbanService's WatchEvents
@@ -293,6 +1102,10 @@ func (UnimplementedKanbanServiceHandler) Boards(context.Context, *v1.BoardsReque
 	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.kanban.v1.KanbanService.Boards is not implemented")
 }
 
+func (UnimplementedKanbanServiceHandler) WatchBoards(context.Context, *v1.BoardsRequest, KanbanServiceWatchBoardsServerStream) error {
+	return connect.NewError(connect.CodeUnimplemented, "icebath.plugins.kanban.v1.KanbanService.WatchBoards is not implemented")
+}
+
 func (UnimplementedKanbanServiceHandler) SaveBoard(context.Context, *v1.SaveBoardRequest) (*v1.BoardsResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.kanban.v1.KanbanService.SaveBoard is not implemented")
 }
@@ -303,6 +1116,22 @@ func (UnimplementedKanbanServiceHandler) UseBoard(context.Context, *v1.UseBoardR
 
 func (UnimplementedKanbanServiceHandler) RemoveBoard(context.Context, *v1.RemoveBoardRequest) (*v1.BoardsResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.kanban.v1.KanbanService.RemoveBoard is not implemented")
+}
+
+func (UnimplementedKanbanServiceHandler) ShowBoard(context.Context, *v1.ShowBoardRequest) (*v1.ShowBoardResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.kanban.v1.KanbanService.ShowBoard is not implemented")
+}
+
+func (UnimplementedKanbanServiceHandler) ExportBoard(context.Context, *v1.ExportBoardRequest) (*v1.ExportBoardResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.kanban.v1.KanbanService.ExportBoard is not implemented")
+}
+
+func (UnimplementedKanbanServiceHandler) ImportBoard(context.Context, *v1.ImportBoardRequest) (*v1.ImportBoardResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.kanban.v1.KanbanService.ImportBoard is not implemented")
+}
+
+func (UnimplementedKanbanServiceHandler) InitBoard(context.Context, *v1.InitBoardRequest) (*v1.InitBoardResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.kanban.v1.KanbanService.InitBoard is not implemented")
 }
 
 func (UnimplementedKanbanServiceHandler) Tasks(context.Context, *v1.TasksRequest) (*v1.TasksResponse, error) {
@@ -333,12 +1162,168 @@ func (UnimplementedKanbanServiceHandler) Remove(context.Context, *v1.RemoveReque
 	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.kanban.v1.KanbanService.Remove is not implemented")
 }
 
+func (UnimplementedKanbanServiceHandler) Reclaim(context.Context, *v1.ReclaimRequest) (*v1.TaskResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.kanban.v1.KanbanService.Reclaim is not implemented")
+}
+
+func (UnimplementedKanbanServiceHandler) SetModel(context.Context, *v1.SetModelRequest) (*v1.TaskResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.kanban.v1.KanbanService.SetModel is not implemented")
+}
+
+func (UnimplementedKanbanServiceHandler) SetWorkspace(context.Context, *v1.SetWorkspaceRequest) (*v1.TaskResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.kanban.v1.KanbanService.SetWorkspace is not implemented")
+}
+
+func (UnimplementedKanbanServiceHandler) Claim(context.Context, *v1.ClaimRequest) (*v1.ClaimResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.kanban.v1.KanbanService.Claim is not implemented")
+}
+
+func (UnimplementedKanbanServiceHandler) Heartbeat(context.Context, *v1.HeartbeatRequest) (*v1.TaskResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.kanban.v1.KanbanService.Heartbeat is not implemented")
+}
+
+func (UnimplementedKanbanServiceHandler) Attach(context.Context, *v1.AttachRequest) (*v1.TaskResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.kanban.v1.KanbanService.Attach is not implemented")
+}
+
+func (UnimplementedKanbanServiceHandler) Detach(context.Context, *v1.DetachRequest) (*v1.TaskResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.kanban.v1.KanbanService.Detach is not implemented")
+}
+
+func (UnimplementedKanbanServiceHandler) Download(context.Context, *v1.DownloadRequest) (*v1.DownloadResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.kanban.v1.KanbanService.Download is not implemented")
+}
+
+func (UnimplementedKanbanServiceHandler) Link(context.Context, *v1.LinkRequest) (*v1.LinkResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.kanban.v1.KanbanService.Link is not implemented")
+}
+
+func (UnimplementedKanbanServiceHandler) Unlink(context.Context, *v1.LinkRequest) (*v1.LinkResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.kanban.v1.KanbanService.Unlink is not implemented")
+}
+
+func (UnimplementedKanbanServiceHandler) Specify(context.Context, *v1.PlanRequest) (*v1.PlanResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.kanban.v1.KanbanService.Specify is not implemented")
+}
+
+func (UnimplementedKanbanServiceHandler) Decompose(context.Context, *v1.PlanRequest) (*v1.PlanResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.kanban.v1.KanbanService.Decompose is not implemented")
+}
+
+func (UnimplementedKanbanServiceHandler) Bulk(context.Context, *v1.BulkRequest) (*v1.BulkResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.kanban.v1.KanbanService.Bulk is not implemented")
+}
+
+func (UnimplementedKanbanServiceHandler) Swarm(context.Context, *v1.SwarmRequest) (*v1.SwarmResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.kanban.v1.KanbanService.Swarm is not implemented")
+}
+
+func (UnimplementedKanbanServiceHandler) Blackboard(context.Context, *v1.BlackboardRequest) (*v1.BlackboardResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.kanban.v1.KanbanService.Blackboard is not implemented")
+}
+
+func (UnimplementedKanbanServiceHandler) Post(context.Context, *v1.PostRequest) (*v1.BlackboardResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.kanban.v1.KanbanService.Post is not implemented")
+}
+
+func (UnimplementedKanbanServiceHandler) Estimate(context.Context, *v1.EstimateRequest) (*v1.EstimateResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.kanban.v1.KanbanService.Estimate is not implemented")
+}
+
+func (UnimplementedKanbanServiceHandler) Context(context.Context, *v1.ContextRequest) (*v1.TextResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.kanban.v1.KanbanService.Context is not implemented")
+}
+
+func (UnimplementedKanbanServiceHandler) Log(context.Context, *v1.LogRequest) (*v1.LogResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.kanban.v1.KanbanService.Log is not implemented")
+}
+
+func (UnimplementedKanbanServiceHandler) Runs(context.Context, *v1.RunsRequest) (*v1.RunsResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.kanban.v1.KanbanService.Runs is not implemented")
+}
+
+func (UnimplementedKanbanServiceHandler) Run(context.Context, *v1.RunRequest) (*v1.RunResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.kanban.v1.KanbanService.Run is not implemented")
+}
+
+func (UnimplementedKanbanServiceHandler) Workers(context.Context, *v1.WorkersRequest) (*v1.WorkersResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.kanban.v1.KanbanService.Workers is not implemented")
+}
+
+func (UnimplementedKanbanServiceHandler) Inspect(context.Context, *v1.RunRequest) (*v1.InspectResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.kanban.v1.KanbanService.Inspect is not implemented")
+}
+
+func (UnimplementedKanbanServiceHandler) Terminate(context.Context, *v1.TerminateRequest) (*v1.TerminateResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.kanban.v1.KanbanService.Terminate is not implemented")
+}
+
+func (UnimplementedKanbanServiceHandler) Stats(context.Context, *v1.StatsRequest) (*v1.StatsResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.kanban.v1.KanbanService.Stats is not implemented")
+}
+
+func (UnimplementedKanbanServiceHandler) Assignees(context.Context, *v1.AssigneesRequest) (*v1.AssigneesResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.kanban.v1.KanbanService.Assignees is not implemented")
+}
+
+func (UnimplementedKanbanServiceHandler) Diagnostics(context.Context, *v1.DiagnosticsRequest) (*v1.DiagnosticsResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.kanban.v1.KanbanService.Diagnostics is not implemented")
+}
+
+func (UnimplementedKanbanServiceHandler) Workflow(context.Context, *v1.WorkflowRequest) (*v1.WorkflowResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.kanban.v1.KanbanService.Workflow is not implemented")
+}
+
+func (UnimplementedKanbanServiceHandler) Orchestration(context.Context, *v1.OrchestrationRequest) (*v1.OrchestrationResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.kanban.v1.KanbanService.Orchestration is not implemented")
+}
+
+func (UnimplementedKanbanServiceHandler) Subscribe(context.Context, *v1.SubscribeRequest) (*v1.SubscriptionsResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.kanban.v1.KanbanService.Subscribe is not implemented")
+}
+
+func (UnimplementedKanbanServiceHandler) Subscriptions(context.Context, *v1.SubscriptionsRequest) (*v1.SubscriptionsResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.kanban.v1.KanbanService.Subscriptions is not implemented")
+}
+
+func (UnimplementedKanbanServiceHandler) Unsubscribe(context.Context, *v1.UnsubscribeRequest) (*v1.SubscriptionsResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.kanban.v1.KanbanService.Unsubscribe is not implemented")
+}
+
+func (UnimplementedKanbanServiceHandler) HomeChannels(context.Context, *v1.HomeChannelsRequest) (*v1.HomeChannelsResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.kanban.v1.KanbanService.HomeChannels is not implemented")
+}
+
+func (UnimplementedKanbanServiceHandler) HomeSubscribe(context.Context, *v1.HomeSubscribeRequest) (*v1.HomeChannelsResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.kanban.v1.KanbanService.HomeSubscribe is not implemented")
+}
+
+func (UnimplementedKanbanServiceHandler) HomeUnsubscribe(context.Context, *v1.HomeSubscribeRequest) (*v1.HomeChannelsResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.kanban.v1.KanbanService.HomeUnsubscribe is not implemented")
+}
+
+func (UnimplementedKanbanServiceHandler) Dispatch(context.Context, *v1.DispatchRequest) (*v1.DispatchResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.kanban.v1.KanbanService.Dispatch is not implemented")
+}
+
+func (UnimplementedKanbanServiceHandler) Gc(context.Context, *v1.GcRequest) (*v1.GcResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.kanban.v1.KanbanService.Gc is not implemented")
+}
+
+func (UnimplementedKanbanServiceHandler) Repair(context.Context, *v1.RepairRequest) (*v1.RepairResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.kanban.v1.KanbanService.Repair is not implemented")
+}
+
 func (UnimplementedKanbanServiceHandler) Events(context.Context, *v1.EventsRequest) (*v1.EventsResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.kanban.v1.KanbanService.Events is not implemented")
 }
 
 func (UnimplementedKanbanServiceHandler) WatchEvents(context.Context, *v1.WatchEventsRequest, KanbanServiceWatchEventsServerStream) error {
 	return connect.NewError(connect.CodeUnimplemented, "icebath.plugins.kanban.v1.KanbanService.WatchEvents is not implemented")
+}
+
+func (UnimplementedKanbanServiceHandler) EventKinds(context.Context, *v1.EventKindsRequest) (*v1.EventKindsResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.kanban.v1.KanbanService.EventKinds is not implemented")
 }
 
 func (UnimplementedKanbanServiceHandler) Command(context.Context, *v1.CommandRequest) (*v1.CommandResponse, error) {
@@ -355,6 +1340,14 @@ func (c *kanbanServiceClient) Boards(ctx context.Context, req *v1.BoardsRequest)
 		return nil, err
 	}
 	return &res, nil
+}
+
+func (c *kanbanServiceClient) WatchBoards(ctx context.Context, req *v1.BoardsRequest) (KanbanServiceWatchBoardsClientStream, error) {
+	stream, err := c.client.CallServerStream(ctx, kanbanServiceWatchBoardsSpec(), req)
+	if err != nil {
+		return KanbanServiceWatchBoardsClientStream{}, err
+	}
+	return KanbanServiceWatchBoardsClientStream{stream: stream}, nil
 }
 
 func (c *kanbanServiceClient) SaveBoard(ctx context.Context, req *v1.SaveBoardRequest) (*v1.BoardsResponse, error) {
@@ -376,6 +1369,38 @@ func (c *kanbanServiceClient) UseBoard(ctx context.Context, req *v1.UseBoardRequ
 func (c *kanbanServiceClient) RemoveBoard(ctx context.Context, req *v1.RemoveBoardRequest) (*v1.BoardsResponse, error) {
 	var res v1.BoardsResponse
 	if err := c.client.CallUnary(ctx, kanbanServiceRemoveBoardSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *kanbanServiceClient) ShowBoard(ctx context.Context, req *v1.ShowBoardRequest) (*v1.ShowBoardResponse, error) {
+	var res v1.ShowBoardResponse
+	if err := c.client.CallUnary(ctx, kanbanServiceShowBoardSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *kanbanServiceClient) ExportBoard(ctx context.Context, req *v1.ExportBoardRequest) (*v1.ExportBoardResponse, error) {
+	var res v1.ExportBoardResponse
+	if err := c.client.CallUnary(ctx, kanbanServiceExportBoardSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *kanbanServiceClient) ImportBoard(ctx context.Context, req *v1.ImportBoardRequest) (*v1.ImportBoardResponse, error) {
+	var res v1.ImportBoardResponse
+	if err := c.client.CallUnary(ctx, kanbanServiceImportBoardSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *kanbanServiceClient) InitBoard(ctx context.Context, req *v1.InitBoardRequest) (*v1.InitBoardResponse, error) {
+	var res v1.InitBoardResponse
+	if err := c.client.CallUnary(ctx, kanbanServiceInitBoardSpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
@@ -437,6 +1462,310 @@ func (c *kanbanServiceClient) Remove(ctx context.Context, req *v1.RemoveRequest)
 	return &res, nil
 }
 
+func (c *kanbanServiceClient) Reclaim(ctx context.Context, req *v1.ReclaimRequest) (*v1.TaskResponse, error) {
+	var res v1.TaskResponse
+	if err := c.client.CallUnary(ctx, kanbanServiceReclaimSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *kanbanServiceClient) SetModel(ctx context.Context, req *v1.SetModelRequest) (*v1.TaskResponse, error) {
+	var res v1.TaskResponse
+	if err := c.client.CallUnary(ctx, kanbanServiceSetModelSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *kanbanServiceClient) SetWorkspace(ctx context.Context, req *v1.SetWorkspaceRequest) (*v1.TaskResponse, error) {
+	var res v1.TaskResponse
+	if err := c.client.CallUnary(ctx, kanbanServiceSetWorkspaceSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *kanbanServiceClient) Claim(ctx context.Context, req *v1.ClaimRequest) (*v1.ClaimResponse, error) {
+	var res v1.ClaimResponse
+	if err := c.client.CallUnary(ctx, kanbanServiceClaimSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *kanbanServiceClient) Heartbeat(ctx context.Context, req *v1.HeartbeatRequest) (*v1.TaskResponse, error) {
+	var res v1.TaskResponse
+	if err := c.client.CallUnary(ctx, kanbanServiceHeartbeatSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *kanbanServiceClient) Attach(ctx context.Context, req *v1.AttachRequest) (*v1.TaskResponse, error) {
+	var res v1.TaskResponse
+	if err := c.client.CallUnary(ctx, kanbanServiceAttachSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *kanbanServiceClient) Detach(ctx context.Context, req *v1.DetachRequest) (*v1.TaskResponse, error) {
+	var res v1.TaskResponse
+	if err := c.client.CallUnary(ctx, kanbanServiceDetachSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *kanbanServiceClient) Download(ctx context.Context, req *v1.DownloadRequest) (*v1.DownloadResponse, error) {
+	var res v1.DownloadResponse
+	if err := c.client.CallUnary(ctx, kanbanServiceDownloadSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *kanbanServiceClient) Link(ctx context.Context, req *v1.LinkRequest) (*v1.LinkResponse, error) {
+	var res v1.LinkResponse
+	if err := c.client.CallUnary(ctx, kanbanServiceLinkSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *kanbanServiceClient) Unlink(ctx context.Context, req *v1.LinkRequest) (*v1.LinkResponse, error) {
+	var res v1.LinkResponse
+	if err := c.client.CallUnary(ctx, kanbanServiceUnlinkSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *kanbanServiceClient) Specify(ctx context.Context, req *v1.PlanRequest) (*v1.PlanResponse, error) {
+	var res v1.PlanResponse
+	if err := c.client.CallUnary(ctx, kanbanServiceSpecifySpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *kanbanServiceClient) Decompose(ctx context.Context, req *v1.PlanRequest) (*v1.PlanResponse, error) {
+	var res v1.PlanResponse
+	if err := c.client.CallUnary(ctx, kanbanServiceDecomposeSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *kanbanServiceClient) Bulk(ctx context.Context, req *v1.BulkRequest) (*v1.BulkResponse, error) {
+	var res v1.BulkResponse
+	if err := c.client.CallUnary(ctx, kanbanServiceBulkSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *kanbanServiceClient) Swarm(ctx context.Context, req *v1.SwarmRequest) (*v1.SwarmResponse, error) {
+	var res v1.SwarmResponse
+	if err := c.client.CallUnary(ctx, kanbanServiceSwarmSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *kanbanServiceClient) Blackboard(ctx context.Context, req *v1.BlackboardRequest) (*v1.BlackboardResponse, error) {
+	var res v1.BlackboardResponse
+	if err := c.client.CallUnary(ctx, kanbanServiceBlackboardSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *kanbanServiceClient) Post(ctx context.Context, req *v1.PostRequest) (*v1.BlackboardResponse, error) {
+	var res v1.BlackboardResponse
+	if err := c.client.CallUnary(ctx, kanbanServicePostSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *kanbanServiceClient) Estimate(ctx context.Context, req *v1.EstimateRequest) (*v1.EstimateResponse, error) {
+	var res v1.EstimateResponse
+	if err := c.client.CallUnary(ctx, kanbanServiceEstimateSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *kanbanServiceClient) Context(ctx context.Context, req *v1.ContextRequest) (*v1.TextResponse, error) {
+	var res v1.TextResponse
+	if err := c.client.CallUnary(ctx, kanbanServiceContextSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *kanbanServiceClient) Log(ctx context.Context, req *v1.LogRequest) (*v1.LogResponse, error) {
+	var res v1.LogResponse
+	if err := c.client.CallUnary(ctx, kanbanServiceLogSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *kanbanServiceClient) Runs(ctx context.Context, req *v1.RunsRequest) (*v1.RunsResponse, error) {
+	var res v1.RunsResponse
+	if err := c.client.CallUnary(ctx, kanbanServiceRunsSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *kanbanServiceClient) Run(ctx context.Context, req *v1.RunRequest) (*v1.RunResponse, error) {
+	var res v1.RunResponse
+	if err := c.client.CallUnary(ctx, kanbanServiceRunSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *kanbanServiceClient) Workers(ctx context.Context, req *v1.WorkersRequest) (*v1.WorkersResponse, error) {
+	var res v1.WorkersResponse
+	if err := c.client.CallUnary(ctx, kanbanServiceWorkersSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *kanbanServiceClient) Inspect(ctx context.Context, req *v1.RunRequest) (*v1.InspectResponse, error) {
+	var res v1.InspectResponse
+	if err := c.client.CallUnary(ctx, kanbanServiceInspectSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *kanbanServiceClient) Terminate(ctx context.Context, req *v1.TerminateRequest) (*v1.TerminateResponse, error) {
+	var res v1.TerminateResponse
+	if err := c.client.CallUnary(ctx, kanbanServiceTerminateSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *kanbanServiceClient) Stats(ctx context.Context, req *v1.StatsRequest) (*v1.StatsResponse, error) {
+	var res v1.StatsResponse
+	if err := c.client.CallUnary(ctx, kanbanServiceStatsSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *kanbanServiceClient) Assignees(ctx context.Context, req *v1.AssigneesRequest) (*v1.AssigneesResponse, error) {
+	var res v1.AssigneesResponse
+	if err := c.client.CallUnary(ctx, kanbanServiceAssigneesSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *kanbanServiceClient) Diagnostics(ctx context.Context, req *v1.DiagnosticsRequest) (*v1.DiagnosticsResponse, error) {
+	var res v1.DiagnosticsResponse
+	if err := c.client.CallUnary(ctx, kanbanServiceDiagnosticsSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *kanbanServiceClient) Workflow(ctx context.Context, req *v1.WorkflowRequest) (*v1.WorkflowResponse, error) {
+	var res v1.WorkflowResponse
+	if err := c.client.CallUnary(ctx, kanbanServiceWorkflowSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *kanbanServiceClient) Orchestration(ctx context.Context, req *v1.OrchestrationRequest) (*v1.OrchestrationResponse, error) {
+	var res v1.OrchestrationResponse
+	if err := c.client.CallUnary(ctx, kanbanServiceOrchestrationSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *kanbanServiceClient) Subscribe(ctx context.Context, req *v1.SubscribeRequest) (*v1.SubscriptionsResponse, error) {
+	var res v1.SubscriptionsResponse
+	if err := c.client.CallUnary(ctx, kanbanServiceSubscribeSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *kanbanServiceClient) Subscriptions(ctx context.Context, req *v1.SubscriptionsRequest) (*v1.SubscriptionsResponse, error) {
+	var res v1.SubscriptionsResponse
+	if err := c.client.CallUnary(ctx, kanbanServiceSubscriptionsSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *kanbanServiceClient) Unsubscribe(ctx context.Context, req *v1.UnsubscribeRequest) (*v1.SubscriptionsResponse, error) {
+	var res v1.SubscriptionsResponse
+	if err := c.client.CallUnary(ctx, kanbanServiceUnsubscribeSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *kanbanServiceClient) HomeChannels(ctx context.Context, req *v1.HomeChannelsRequest) (*v1.HomeChannelsResponse, error) {
+	var res v1.HomeChannelsResponse
+	if err := c.client.CallUnary(ctx, kanbanServiceHomeChannelsSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *kanbanServiceClient) HomeSubscribe(ctx context.Context, req *v1.HomeSubscribeRequest) (*v1.HomeChannelsResponse, error) {
+	var res v1.HomeChannelsResponse
+	if err := c.client.CallUnary(ctx, kanbanServiceHomeSubscribeSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *kanbanServiceClient) HomeUnsubscribe(ctx context.Context, req *v1.HomeSubscribeRequest) (*v1.HomeChannelsResponse, error) {
+	var res v1.HomeChannelsResponse
+	if err := c.client.CallUnary(ctx, kanbanServiceHomeUnsubscribeSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *kanbanServiceClient) Dispatch(ctx context.Context, req *v1.DispatchRequest) (*v1.DispatchResponse, error) {
+	var res v1.DispatchResponse
+	if err := c.client.CallUnary(ctx, kanbanServiceDispatchSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *kanbanServiceClient) Gc(ctx context.Context, req *v1.GcRequest) (*v1.GcResponse, error) {
+	var res v1.GcResponse
+	if err := c.client.CallUnary(ctx, kanbanServiceGcSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *kanbanServiceClient) Repair(ctx context.Context, req *v1.RepairRequest) (*v1.RepairResponse, error) {
+	var res v1.RepairResponse
+	if err := c.client.CallUnary(ctx, kanbanServiceRepairSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
 func (c *kanbanServiceClient) Events(ctx context.Context, req *v1.EventsRequest) (*v1.EventsResponse, error) {
 	var res v1.EventsResponse
 	if err := c.client.CallUnary(ctx, kanbanServiceEventsSpec(), req, &res); err != nil {
@@ -451,6 +1780,14 @@ func (c *kanbanServiceClient) WatchEvents(ctx context.Context, req *v1.WatchEven
 		return KanbanServiceWatchEventsClientStream{}, err
 	}
 	return KanbanServiceWatchEventsClientStream{stream: stream}, nil
+}
+
+func (c *kanbanServiceClient) EventKinds(ctx context.Context, req *v1.EventKindsRequest) (*v1.EventKindsResponse, error) {
+	var res v1.EventKindsResponse
+	if err := c.client.CallUnary(ctx, kanbanServiceEventKindsSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
 }
 
 func (c *kanbanServiceClient) Command(ctx context.Context, req *v1.CommandRequest) (*v1.CommandResponse, error) {
@@ -473,6 +1810,14 @@ func (h kanbanServiceHandler) boards(ctx context.Context, _ connect.Spec, stream
 		return err
 	}
 	return stream.Send(res)
+}
+
+func (h kanbanServiceHandler) watchBoards(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.BoardsRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	return h.svc.WatchBoards(ctx, &req, KanbanServiceWatchBoardsServerStream{stream: stream})
 }
 
 func (h kanbanServiceHandler) saveBoard(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
@@ -505,6 +1850,54 @@ func (h kanbanServiceHandler) removeBoard(ctx context.Context, _ connect.Spec, s
 		return err
 	}
 	res, err := h.svc.RemoveBoard(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h kanbanServiceHandler) showBoard(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.ShowBoardRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.ShowBoard(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h kanbanServiceHandler) exportBoard(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.ExportBoardRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.ExportBoard(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h kanbanServiceHandler) importBoard(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.ImportBoardRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.ImportBoard(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h kanbanServiceHandler) initBoard(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.InitBoardRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.InitBoard(ctx, &req)
 	if err != nil {
 		return err
 	}
@@ -595,6 +1988,462 @@ func (h kanbanServiceHandler) remove(ctx context.Context, _ connect.Spec, stream
 	return stream.Send(res)
 }
 
+func (h kanbanServiceHandler) reclaim(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.ReclaimRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Reclaim(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h kanbanServiceHandler) setModel(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.SetModelRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.SetModel(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h kanbanServiceHandler) setWorkspace(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.SetWorkspaceRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.SetWorkspace(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h kanbanServiceHandler) claim(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.ClaimRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Claim(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h kanbanServiceHandler) heartbeat(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.HeartbeatRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Heartbeat(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h kanbanServiceHandler) attach(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.AttachRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Attach(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h kanbanServiceHandler) detach(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.DetachRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Detach(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h kanbanServiceHandler) download(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.DownloadRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Download(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h kanbanServiceHandler) link(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.LinkRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Link(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h kanbanServiceHandler) unlink(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.LinkRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Unlink(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h kanbanServiceHandler) specify(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.PlanRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Specify(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h kanbanServiceHandler) decompose(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.PlanRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Decompose(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h kanbanServiceHandler) bulk(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.BulkRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Bulk(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h kanbanServiceHandler) swarm(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.SwarmRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Swarm(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h kanbanServiceHandler) blackboard(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.BlackboardRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Blackboard(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h kanbanServiceHandler) post(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.PostRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Post(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h kanbanServiceHandler) estimate(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.EstimateRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Estimate(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h kanbanServiceHandler) context(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.ContextRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Context(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h kanbanServiceHandler) log(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.LogRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Log(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h kanbanServiceHandler) runs(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.RunsRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Runs(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h kanbanServiceHandler) run(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.RunRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Run(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h kanbanServiceHandler) workers(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.WorkersRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Workers(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h kanbanServiceHandler) inspect(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.RunRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Inspect(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h kanbanServiceHandler) terminate(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.TerminateRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Terminate(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h kanbanServiceHandler) stats(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.StatsRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Stats(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h kanbanServiceHandler) assignees(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.AssigneesRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Assignees(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h kanbanServiceHandler) diagnostics(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.DiagnosticsRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Diagnostics(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h kanbanServiceHandler) workflow(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.WorkflowRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Workflow(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h kanbanServiceHandler) orchestration(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.OrchestrationRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Orchestration(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h kanbanServiceHandler) subscribe(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.SubscribeRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Subscribe(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h kanbanServiceHandler) subscriptions(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.SubscriptionsRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Subscriptions(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h kanbanServiceHandler) unsubscribe(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.UnsubscribeRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Unsubscribe(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h kanbanServiceHandler) homeChannels(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.HomeChannelsRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.HomeChannels(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h kanbanServiceHandler) homeSubscribe(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.HomeSubscribeRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.HomeSubscribe(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h kanbanServiceHandler) homeUnsubscribe(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.HomeSubscribeRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.HomeUnsubscribe(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h kanbanServiceHandler) dispatch(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.DispatchRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Dispatch(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h kanbanServiceHandler) gc(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.GcRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Gc(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h kanbanServiceHandler) repair(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.RepairRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Repair(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
 func (h kanbanServiceHandler) events(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
 	var req v1.EventsRequest
 	if err := stream.Receive(&req); err != nil {
@@ -613,6 +2462,18 @@ func (h kanbanServiceHandler) watchEvents(ctx context.Context, _ connect.Spec, s
 		return err
 	}
 	return h.svc.WatchEvents(ctx, &req, KanbanServiceWatchEventsServerStream{stream: stream})
+}
+
+func (h kanbanServiceHandler) eventKinds(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.EventKindsRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.EventKinds(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
 }
 
 func (h kanbanServiceHandler) command(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {

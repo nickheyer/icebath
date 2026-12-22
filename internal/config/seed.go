@@ -74,7 +74,7 @@ func (c *Config) Seed(defaults, profile string) {
 	path := filepath.Join(c.dir, SeedRecord)
 	if data, err := os.ReadFile(path); err == nil {
 		if json.Unmarshal(data, &record) != nil {
-			log.Warn().Str("path", path).Msg("Image defaults record is unreadable; skipping further seeding")
+			log.Warn().Str("path", path).Msg("Image defaults record is unreadable, so no further defaults are seeded")
 			return
 		}
 		if record.Files == nil {
@@ -97,7 +97,7 @@ func (c *Config) Seed(defaults, profile string) {
 	}
 	data, _ := json.MarshalIndent(record, "", "  ")
 	if err := fsx.Write(path, data, 0o600); err != nil {
-		log.Warn().Err(err).Msg("Failed to write image defaults record; seeding will retry on next startup")
+		log.Warn().Err(err).Msg("Failed to write image defaults record, so seeding runs again at the next start")
 	}
 }
 
@@ -190,7 +190,7 @@ func (c *Config) seedSignins(text, profile string) bool {
 		tree = providers
 	}
 	if len(tree) == 0 {
-		log.Warn().Msg(SigninVariable + " contains no providers; skipping sign-in bootstrap")
+		log.Warn().Msg(SigninVariable + " contains no providers, so no sign-in is seeded")
 		return false
 	}
 	into := c.In(profile)
@@ -240,7 +240,7 @@ func (c *Config) unmark() bool {
 			continue
 		}
 		if err := os.Remove(marker); err != nil {
-			log.Warn().Err(err).Str("path", marker).Msg("Failed to remove stale package manager marker; settings remain locked")
+			log.Warn().Err(err).Str("path", marker).Msg("Failed to remove stale package manager marker, so settings remain locked")
 			clean = false
 			continue
 		}

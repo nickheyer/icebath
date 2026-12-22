@@ -106,7 +106,7 @@ func (a *Agent) ask(ctx context.Context, r *run, settings *config.Config, instan
 		// The switch is announced only while untried fallback models remain in the chain.
 		if a.fallbackLeft(r, settings) {
 			if isEager {
-				a.tell(r, eagerWords(failure, failure != nil && failure.Reason == provider.ReasonUpstreamRateLimit))
+				a.warn(r, eagerWords(failure, failure != nil && failure.Reason == provider.ReasonUpstreamRateLimit))
 			} else {
 				a.tell(r, cmp.Or(failureLabel(err, exhausted), "Provider failed")+". Trying a fallback model.")
 			}
@@ -556,7 +556,7 @@ func (a *Agent) prefixHint(ctx context.Context, r *run, settings *config.Config,
 		return
 	}
 	if hint := a.vendorPrefix(ctx, settings, route, failure); hint != "" {
-		a.tell(r, "⚠ "+hint)
+		a.warn(r, hint)
 	}
 }
 

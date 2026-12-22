@@ -142,13 +142,13 @@ type forkTable struct {
 	byID map[string]*fork
 }
 
-// view returns a snapshot of the fork state; forkTable.mu must be held.
+// view returns a snapshot of the fork state. Requires forkTable.mu.
 func (f *fork) view() Fork {
 	return Fork{ID: f.id, Extension: f.extension, Outcome: f.outcome, Result: f.result, Actions: slices.Clone(f.actions), Session: f.session,
 		Profile: f.profile}
 }
 
-// settle records the fork's final outcome and closes done once; forkTable.mu must be held.
+// settle records the fork's final outcome and closes done once. Requires forkTable.mu.
 func (f *fork) settle(outcome, result string, actions []string) {
 	if !f.ended.IsZero() {
 		return
@@ -157,7 +157,7 @@ func (f *fork) settle(outcome, result string, actions []string) {
 	close(f.done)
 }
 
-// stop cancels the fork with outcome, settling deferred forks immediately; forkTable.mu must be held.
+// stop cancels the fork with outcome, settling deferred forks immediately. Requires forkTable.mu.
 func (f *fork) stop(outcome string) {
 	if !f.ended.IsZero() {
 		return
@@ -412,7 +412,7 @@ func (a *Agent) fenceForks(r *run) {
 const forkWait = 2 * time.Minute
 
 // awaitForks lets the session's running extension forks finish before a turn an integration's message started, instead of cancelling
-// them with the very message that may report on them; the caller fences whatever still runs. The wait lasts at most forkWait over the
+// them with the very message that may report on them. The caller fences whatever still runs. The wait lasts at most forkWait over the
 // whole turn and ends at once when a person's input is queued behind the turn or steered or redirected into it, when the turn is
 // stopped and when icebath stops. A fork deferred until the session goes idle is not waited for, since no turn brings that idle. It
 // returns ctx carrying the wait, so the turn's hooks let other background work of the session finish by the same rule

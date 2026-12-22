@@ -56,7 +56,7 @@ func (c *Config) Items(key string) []Item {
 			return cast.ToString(c.expand(text, c.pinLookup, pinPlace)), true
 		})
 	case FromEnvironment:
-		// Environment variables are not expanded; references inside them are invalid.
+		// Environment variables are not expanded, so references inside them are invalid.
 		return c.itemsFrom(setting, c.Deciding(setting), used, func(text string) (string, bool) { return text, true })
 	case FromFile:
 		return c.ItemsOf(key, c.Deciding(setting))

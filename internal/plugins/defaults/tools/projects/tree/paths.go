@@ -35,7 +35,7 @@ func windows(path string) bool {
 }
 
 // identity returns path segments for identity checks: NFC-normalized, and case-folded for Windows paths.
-// Display paths and emitted IDs keep their original spelling.
+// Returned paths and emitted IDs keep their original spelling.
 func identity(path string) []string {
 	segs := segments(path)
 	fold := windows(path)

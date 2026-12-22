@@ -1,21 +1,37 @@
 package modelproviders
 
 import (
+	"cmp"
+	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
+	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/credentials"
 	"github.com/nickheyer/icebath/v2/internal/models"
+	"github.com/nickheyer/icebath/v2/internal/packages"
 	"github.com/nickheyer/icebath/v2/internal/plugins"
 	actualprovider "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/actual/provider"
+	alibabaconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/alibaba/config"
+	alibabacredentials "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/alibaba/credentials"
 	alibabaprovider "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/alibaba/provider"
+	anthropiccredentials "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/anthropic/credentials"
 	anthropicprovider "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/anthropic/provider"
+	azurefoundrycredentials "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/azurefoundry/credentials"
+	bedrockcredentials "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/bedrock/credentials"
+	githubcopilotcredentials "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/githubcopilot/credentials"
 	githubcopilotprovider "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/githubcopilot/provider"
+	googlecredentials "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/google/credentials"
 	googleprovider "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/google/provider"
 	kimicodingprovider "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/kimicoding/provider"
 	metaaiprovider "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/metaai/provider"
+	minimaxcredentials "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/minimax/credentials"
+	openaicredentials "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/openai/credentials"
 	openaiprovider "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/openai/provider"
+	openroutercredentials "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/openrouter/credentials"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/router"
+	xaicredentials "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/xai/credentials"
 	xaiprovider "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/xai/provider"
 	"github.com/nickheyer/icebath/v2/internal/provider"
 )
@@ -126,6 +142,82 @@ func declaring(reverse bool) *provider.Registry {
 		step()
 	}
 	return registry
+}
+
+// TestEverySignInSaysWhatItNeeds verifies what every sign-in of the provider plugins says it needs of the computer icebath runs on:
+// Local when it signs in with what that computer has (another program's sign-in, a program it runs there, credentials it finds there),
+// Loopback when it may end with the browser coming back to a loopback listener it opens, File when it asks for a file, Key when it asks
+// for a key the user types, and Attended when a person answers it. A sign-in the table leaves out fails, so a new one says what it
+// needs, and no two sign-ins of one kind share the name a client starts them by.
+func TestEverySignInSaysWhatItNeeds(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv(config.ManagedDirEnv, filepath.Join(dir, "managed"))
+	t.Setenv(config.ManagedSystemEnv, "")
+	cfg := config.New(filepath.Join(dir, "icebath"))
+	if err := cfg.Load(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { cfg.Close() })
+	registry := &credentials.Registry{}
+	alibabacredentials.Register(registry)
+	anthropiccredentials.Register(registry)
+	azurefoundrycredentials.Register(registry, cfg, &packages.Registry{})
+	bedrockcredentials.Register(registry)
+	githubcopilotcredentials.Register(registry, cfg)
+	googlecredentials.Register(registry)
+	minimaxcredentials.Register(registry)
+	openaicredentials.Register(registry)
+	openroutercredentials.Register(registry)
+	xaicredentials.Register(registry)
+	type needs struct{ local, loopback, file, key, attended bool }
+	want := map[string]needs{
+		"alibaba/coding-plan":                               {key: true, attended: true},
+		"alibaba/token-plan":                                {key: true, attended: true},
+		"alibaba/qwen-oauth":                                {},
+		"alibaba/" + alibabaconfig.TypeQwenCLI:              {local: true},
+		"anthropic/oauth":                                   {attended: true},
+		"anthropic/setup-token":                             {local: true, attended: true},
+		"anthropic/setup-token-paste":                       {attended: true},
+		"anthropic/" + anthropiccredentials.ClaudeCode.Type: {local: true},
+		"azure-foundry/oauth":                               {local: true, loopback: true, file: true, attended: true},
+		"bedrock/" + bedrockcredentials.ScanAWSType:         {local: true, attended: true},
+		"bedrock/credentials-file":                          {file: true, attended: true},
+		"copilot/oauth":                                     {attended: true},
+		"copilot/program":                                   {local: true},
+		"google/codeassist":                                 {loopback: true, attended: true},
+		"google/antigravity":                                {loopback: true, attended: true},
+		"google/antigravity-local":                          {local: true},
+		"google/service-account":                            {file: true, attended: true},
+		"google/vertex-iam":                                 {local: true, attended: true},
+		"minimax-oauth/oauth":                               {},
+		"minimax-oauth/oauth-cn":                            {},
+		"openai/oauth":                                      {loopback: true},
+		"openai/codex-cli":                                  {local: true},
+		"openrouter/oauth":                                  {loopback: true, attended: true},
+		"xai/oauth":                                         {},
+	}
+	seen := map[string]bool{}
+	for _, way := range registry.SignIns() {
+		name := strings.ToLower(way.Spec + "/" + cmp.Or(strings.TrimSpace(way.Name), strings.TrimSpace(way.Type), strings.TrimSpace(way.Title)))
+		if seen[name] {
+			t.Errorf("two sign-ins are started as %s", name)
+		}
+		seen[name] = true
+		need, ok := want[name]
+		switch {
+		case !ok:
+			t.Errorf("sign-in %s (%q) is missing from the table of what each sign-in needs", name, way.Title)
+		case way.Local != need.local || way.Loopback != need.loopback || way.File != need.file || way.Key != need.key ||
+			way.Attended != need.attended:
+			t.Errorf("sign-in %s has Local %t, Loopback %t, File %t, Key %t, Attended %t, want %t, %t, %t, %t, %t", name, way.Local,
+				way.Loopback, way.File, way.Key, way.Attended, need.local, need.loopback, need.file, need.key, need.attended)
+		}
+	}
+	for name := range want {
+		if !seen[name] {
+			t.Errorf("no plugin registers the sign-in %s", name)
+		}
+	}
 }
 
 // TestOneProviderPerMergedVendor verifies Alibaba, Copilot, and Google each register exactly one provider type.

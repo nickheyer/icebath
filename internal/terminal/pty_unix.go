@@ -14,8 +14,8 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"github.com/nickheyer/icebath/v2/internal/terminal/pty"
 	"github.com/nickheyer/icebath/v2/pkg/fence"
-	"github.com/nickheyer/icebath/v2/pkg/term"
 )
 
 // ptyEnter is the carriage return sequence expected by PTY programs.
@@ -76,14 +76,14 @@ func (p *ptyProc) exited() {
 
 // startPty launches argv in a new session attached to a PTY with the given dimensions.
 func startPty(argv []string, dir string, env []string, rows, cols int) (*ptyProc, error) {
-	master, slave, err := term.OpenPty()
+	master, slave, err := pty.Open()
 	if err != nil {
 		return nil, err
 	}
-	// The master's descriptor is used through term.Control and never through Fd, which would put it into blocking mode, where closing
+	// The master's descriptor is used through pty.Control and never through Fd, which would put it into blocking mode, where closing
 	// it waits for the read on it and so hangs nothing up.
 	size := &unix.Winsize{Row: uint16(rows), Col: uint16(cols)}
-	if err := term.Control(master, func(fd int) error { return unix.IoctlSetWinsize(fd, ptyWinsizeSet, size) }); err != nil {
+	if err := pty.Control(master, func(fd int) error { return unix.IoctlSetWinsize(fd, ptyWinsizeSet, size) }); err != nil {
 		master.Close()
 		slave.Close()
 		return nil, err

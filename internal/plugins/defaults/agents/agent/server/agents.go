@@ -15,6 +15,8 @@ import (
 	delegationconfig "github.com/nickheyer/icebath/v2/internal/delegation/config"
 	"github.com/nickheyer/icebath/v2/internal/server"
 	"github.com/nickheyer/icebath/v2/internal/tools"
+	agentv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/agent/v1"
+	"github.com/nickheyer/icebath/v2/pkg/lang"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
@@ -328,17 +330,37 @@ type sentBy struct {
 	// Where the command's answer goes, which the target of a quick command answers to in place of the quick command, as the target
 	// would have if the sender had typed it (quick.go).
 	answer answerTo
+	// The single-query flags the command runs its prompts under (finite.go).
+	finite, launched bool
+	// True when the command came from a chat app that shows a question as choices to tap (writing.picks), so a bare command offers
+	// its values that way.
+	picks bool
 }
 
 type sentByKey struct{}
 
+// Picks reports whether the command running in ctx came from a chat app that shows a question as choices to tap, so a bare /model,
+// /reasoning, /fast or /personality offers its values as one instead of saying the current value.
+func (a *Agent) Picks(ctx context.Context) bool {
+	by, _ := ctx.Value(sentByKey{}).(sentBy)
+	return by.picks
+}
+
 // standing is what the sender of a command may do to the session as a whole: whether the command came from a chat at all, whether
-// its sender is an admin there (gateway Said.Admin), and why they may not lower a protection of the whole session (gateway
-// Said.Guarded, empty when they may). A command run from inside another one, such as the target of a quick command, keeps the outer
-// command's standing.
+// its sender is an admin there (gateway Said.Admin), whether nobody is there to answer for it (absent: a run scheduled from a chat or a
+// message another bot relayed), and why they may not lower a protection of the whole session (gateway Said.Guarded, scheduledGuard for
+// an absent sender, empty when they may). A command run from inside another one, such as the target of a quick command, keeps the
+// outer command's standing.
 type standing struct {
-	chat, admin bool
-	guarded     string
+	chat, admin, absent bool
+	guarded             string
+}
+
+// absentSender reports whether the command running in ctx was sent for someone who is not there: a run scheduled from a chat or a
+// message another bot relayed (Agent.absent).
+func absentSender(ctx context.Context) bool {
+	by, _ := ctx.Value(sentByKey{}).(sentBy)
+	return by.stand.absent
 }
 
 // SteerMessage handles /steer by injecting guidance into the active reply and subagents, or queuing a new message if idle.
@@ -356,7 +378,7 @@ func (a *Agent) SteerMessage(ctx context.Context, id, text string) (string, erro
 	by, _ := ctx.Value(sentByKey{}).(sentBy)
 	from := byline{author: by.author}
 	if a.steerAll(ctx, r, text, false, by.platform, by.asker.ID, from) {
-		return steeredNote(text), nil
+		return takenWords(lang.Of(ctx), agentv1.NoticeKind_NOTICE_KIND_STEERED, text), nil
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()

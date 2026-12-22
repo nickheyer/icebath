@@ -18,6 +18,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/launch"
 	secretsconfig "github.com/nickheyer/icebath/v2/internal/secrets/config"
+	secretsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/secrets/v1"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
@@ -57,18 +58,62 @@ const (
 // Default remediation hints per failure kind when a store provides none ({name} expands to the store name).
 var remedies = sync.OnceValue(func() map[Failure]string {
 	return map[Failure]string{
-		NotConfigured: "Finish setting it up in /secrets.",
-		BinaryMissing: "Set it up again in /secrets to install the required program.",
-		AuthFailed:    "Set it up again in /secrets to sign in.",
-		AuthExpired:   "Sign-in expired. Set it up again in /secrets to sign in.",
-		Network:       "Check your network connection, then fetch again in /secrets.",
-		Timeout:       "If the store is slow, increase its Timeout in /secrets.",
+		NotConfigured: "Finish setting it up from your icebath client, and see what it lacks with /secrets status {name}.",
+		BinaryMissing: "Set it up again from your icebath client to install the program it needs.",
+		AuthFailed:    "Set it up again from your icebath client to sign in.",
+		AuthExpired:   "The sign-in expired. Set it up again from your icebath client to sign in.",
+		Network:       "Check the network connection, then load the stores again with /secrets reload.",
+		Timeout:       "If the store is slow, raise its timeout with /settings secrets.{name}." + secretsconfig.Timeout + ".",
 	}
 })
 
+// ActionOf returns the typed action and its words for an action Judge returns, or for one a Preview that applies reports for a
+// variable it set (exported, overrode).
+func ActionOf(judged string) (secretsv1.Action, string) {
+	switch judged {
+	case "export":
+		return secretsv1.Action_ACTION_EXPORT, "Sets it"
+	case "override":
+		return secretsv1.Action_ACTION_OVERRIDE, "Replaces the existing value"
+	case "exported":
+		return secretsv1.Action_ACTION_EXPORTED, "Set"
+	case "overrode":
+		return secretsv1.Action_ACTION_OVERRODE, "Replaced the existing value"
+	case "skip_set":
+		return secretsv1.Action_ACTION_SKIP_SET, "Keeps the existing value"
+	case "skip_token":
+		return secretsv1.Action_ACTION_SKIP_TOKEN, "Skipped: it holds a secret store token"
+	case "skip_protected":
+		return secretsv1.Action_ACTION_SKIP_PROTECTED, "Skipped: icebath manages it"
+	case "skip_invalid":
+		return secretsv1.Action_ACTION_SKIP_INVALID, "Skipped: not a valid variable name"
+	case "unresolved":
+		return secretsv1.Action_ACTION_UNRESOLVED, "Not found in the store"
+	}
+	return secretsv1.Action_ACTION_UNSPECIFIED, "Unchanged"
+}
+
+// Fact is one thing a store says about itself, such as the program it runs or the server it reaches.
+type Fact struct{ Label, Value string }
+
+// Describer is implemented by stores that say more about themselves than the state every store shares: the program they run, the
+// account or server they reach and their own settings. Describe loads no secret.
+type Describer interface {
+	Describe(ctx context.Context, fetch Fetch) []Fact
+}
+
+// AsWritten returns the value of key as written in settings when it is a ${NAME} reference, and shown otherwise, so a fact gives a
+// reference the way the person wrote it.
+func AsWritten(cfg *config.Config, key, shown string) string {
+	if written := strings.TrimSpace(cast.ToString(cfg.Written(key))); config.Referencing(written) {
+		return written
+	}
+	return shown
+}
+
 // Spec describes a secret store's metadata and configuration.
 type Spec struct {
-	// Name is the config section key (secrets.<name>) and subcommand name.
+	// Name is the config section key (secrets.<name>) and the store name /secrets and SecretService take.
 	Name string
 	// Label is the display name, and Short is the abbreviated source name.
 	Label, Short string
@@ -77,7 +122,7 @@ type Spec struct {
 	Scheme, Example, Find string
 	// TokenSetting and TokenEnv identify the setting and env var holding the store's credential, which cannot be overwritten.
 	TokenSetting, TokenEnv string
-	// Hints overrides default failure remedies; {name} and {token_env} are expanded.
+	// Hints overrides default failure remedies, with {name} and {token_env} expanded.
 	Hints map[Failure]string
 }
 

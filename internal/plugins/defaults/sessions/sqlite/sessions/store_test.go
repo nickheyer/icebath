@@ -158,7 +158,8 @@ func captureLog(t *testing.T, level zerolog.Level, sessions ...string) *logCaptu
 	return c
 }
 
-// openTestStore opens an isolated store instance configured with dir as the settings directory using TestMain's admin directory.
+// openTestStore opens an isolated store instance configured with dir as the settings directory using TestMain's admin directory. The
+// store writes without waiting for the disk (its Write safety setting is Off), since no test of a store outlives a crash of the computer.
 func openTestStore(t *testing.T, dir string) (*store, *running.Self) {
 	t.Helper()
 	cfg := config.New(dir)
@@ -177,6 +178,9 @@ func openTestStore(t *testing.T, dir string) (*store, *running.Self) {
 		t.Fatal(err)
 	}
 	if err := cfg.Use("default"); err != nil {
+		t.Fatal(err)
+	}
+	if err := cfg.Set(sqliteconfig.Synchronous, "OFF"); err != nil {
 		t.Fatal(err)
 	}
 	st, err := host.Of(cfg)

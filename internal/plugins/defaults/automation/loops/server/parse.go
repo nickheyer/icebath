@@ -37,7 +37,7 @@ func lazyRegexp(expr string) func() *regexp.Regexp {
 	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(expr) })
 }
 
-// LoopHelp describes /loop usage and subcommands.
+// LoopHelp describes /loop usage and verbs.
 const LoopHelp = "/loop [interval] <prompt> [--times N] [--forever] [--later] [--until <condition>]\n" +
 	"  /loop 5m check the deploy status       first run now, then every 5 minutes\n" +
 	"  /loop every 10m /recap                 loops a slash command\n" +
@@ -52,7 +52,7 @@ const LoopHelp = "/loop [interval] <prompt> [--times N] [--forever] [--later] [-
 	"/loop writable shows them. Quote a folder whose name has spaces.\n" +
 	"A loop also ends when the agent ends a reply with " + Complete + "."
 
-// HeartbeatHelp describes /heartbeat usage and subcommands.
+// HeartbeatHelp describes /heartbeat usage and verbs.
 const HeartbeatHelp = "/heartbeat every <interval> <prompt>, such as /heartbeat every 10m check CI or /heartbeat every 2 hours read the inbox.\n" +
 	"The prompt runs once the session has been idle for the interval, and again after each further idle interval.\n" +
 	"/heartbeat status, /heartbeat pause, /heartbeat resume, and /heartbeat stop control it; /loops lists all heartbeats.\n" +

@@ -2,26 +2,43 @@ syntax = "proto3";
 
 package icebath.doctor.v1;
 
+import "google/protobuf/duration.proto";
+import "icebath/options/v1/options.proto";
+
 // Diagnostics service that inspects the installation, reports findings with remediation steps, and runs repairs.
 service DoctorService {
   // Lists all scheduled checks in report order without executing them.
-  rpc Checks(ChecksRequest) returns (ChecksResponse);
+  rpc Checks(ChecksRequest) returns (ChecksResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
   // Runs diagnostic checks, streaming the execution plan, individual check results, and the final summary.
   rpc Run(RunRequest) returns (stream RunResponse);
-  // Dismisses or restores a finding so it is excluded from or included in future reports.
-  rpc Dismiss(DismissRequest) returns (DismissResponse);
+  // Dismisses a finding so future reports leave it out of their counts, or restores it. A request sent again with the same request_id
+  // gets the first answer and does nothing twice.
+  rpc Dismiss(DismissRequest) returns (DismissResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
 }
 
-// Checks a server asks a window to run in the window's own process, for the checks that concern the window's terminal: its shortcuts,
-// notifications and images. A window attached to another process's server opens Asks when its own process registers such checks;
-// every Checks and Run call the server serves for that window, including /doctor, then asks it and merges its checks into the
-// report, and a repair of one of its findings goes back to it the same way.
-service DoctorWindowService {
-  // Streams the asks the server sends the calling window for as long as the window keeps the stream open. Headers are sent once the
-  // window is registered, so a client may open the stream, wait for them, and then call Run.
-  rpc Asks(AsksRequest) returns (stream Ask);
-  // Returns the plan and results of the checks an Ask asked the calling window to run, with the repairs it made.
-  rpc Answer(AnswerRequest) returns (AnswerResponse);
+// Checks a server asks the calling client program to run in its own process, for facts only that program can see: its permissions,
+// its rendering, its own version and its connection. A client that declared the doctor request kind keeps Asks open. Every Checks,
+// Run and Dismiss call that the server serves for that client's window, /doctor included, then asks it for its checks and merges them
+// into the report, and a repair goes back to the client the same way. A client check named like a server check, or with an invalid
+// name, title or area, is refused, and a client that sends an error or does not answer in time shows as one failing finding under the
+// check client.checks.
+service DoctorClientService {
+  // Streams the asks the server sends the calling client for as long as the client keeps the stream open. Headers are sent once the
+  // server has recorded the stream, so a client may open the stream, wait for them, and then call Run.
+  rpc Asks(AsksRequest) returns (stream Ask) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Returns the plan and results of the checks an Ask asked the calling client to run, with the repairs it made. A request sent again
+  // with the same request_id gets the first answer and does nothing twice.
+  rpc Answer(AnswerRequest) returns (AnswerResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
 }
 
 // Status of a diagnostic finding.
@@ -37,14 +54,14 @@ enum Status {
   STATUS_FAIL = 4;
 }
 
-// Execution scope of a diagnostic check.
+// How far a diagnostic check reaches when it runs.
 enum Reach {
   REACH_UNSPECIFIED = 0;
   // Local machine only.
   REACH_LOCAL = 1;
   // Free network check against an external service.
   REACH_ONLINE = 2;
-  // Live request that may incur cost or latency; runs only when live checks are requested.
+  // Live request that may incur cost or latency. It runs only when live checks are requested.
   REACH_LIVE = 3;
 }
 
@@ -57,13 +74,13 @@ message Area {
 message Check {
   string name = 1;
   string title = 2;
-  // ID of the parent report area.
+  // The parent report area's ID.
   string area = 3;
   Reach reach = 4;
-  // True for a check of the calling window's own terminal, which that window ran in its own process and whose repairs it makes.
-  bool window = 5;
-  // Position of the check within its area; lower lists and runs first. A server merging a window's checks into its own plan sorts by
-  // it, so each window check lands where it would on the window's own server.
+  // True for a check the calling client program ran in its own process. That program makes its repairs.
+  bool client = 5;
+  // Position of the check within its area. Lower lists and runs first. A server merging a client's checks into its own plan sorts by
+  // it, so each client check lands among the server's checks where its area and order place it.
   int32 order = 6;
 }
 
@@ -73,7 +90,7 @@ message Finding {
   string text = 2;
   // Supplementary context such as a file path, version, or count.
   string detail = 3;
-  // Recommended remediation step; empty if no action is needed.
+  // Recommended remediation step, or empty if no action is needed.
   string fix = 4;
   // True if an automated repair is available.
   bool repairable = 5;
@@ -83,13 +100,13 @@ message Finding {
   bool dismissed = 7;
 }
 
-// Outcome of an automated finding repair.
+// How an automated finding repair went.
 message Repair {
   // Target finding reference.
   string ref = 1;
   // Summary of the repair action taken.
   string said = 2;
-  // Failure reason; empty if the repair succeeded.
+  // Failure reason, or empty if the repair succeeded.
   string error = 3;
 }
 
@@ -123,9 +140,9 @@ message Summary {
 }
 
 message ChecksRequest {
-  // Profile name; defaults to the active profile when empty.
+  // Profile the checks are about. Empty: the profile the calling client names in its Icebath-Profile header, or the active profile.
   string profile = 1;
-  // Filter by area IDs, check names, or check name prefixes; includes all checks when empty.
+  // Filter by area IDs, check names, or check name prefixes. All checks are listed when empty.
   repeated string only = 2;
   // Include live checks.
   bool live = 3;
@@ -141,9 +158,9 @@ message ChecksResponse {
 }
 
 message RunRequest {
-  // Profile name; defaults to the active profile when empty.
+  // Profile the checks are about. Empty: the profile the calling client names in its Icebath-Profile header, or the active profile.
   string profile = 1;
-  // Filter by area IDs, check names, or check name prefixes; runs all checks when empty.
+  // Filter by area IDs, check names, or check name prefixes. All checks run when empty.
   repeated string only = 2;
   // Include live checks.
   bool live = 3;
@@ -151,7 +168,7 @@ message RunRequest {
   bool offline = 4;
   // Apply available repairs and re-run affected checks afterward.
   bool repair = 5;
-  // Single finding reference to repair; runs only the check containing that finding.
+  // Single finding reference to repair. Only the check that reported that finding runs.
   string finding = 6;
 }
 
@@ -167,48 +184,63 @@ message RunResponse {
 }
 
 message DismissRequest {
-  // Profile name; defaults to the active profile when empty.
+  // Profile the checks are about. Empty: the profile the calling client names in its Icebath-Profile header, or the active profile.
   string profile = 1;
   // Target finding reference.
   string ref = 2;
   // Restore a previously dismissed finding when true.
   bool restore = 3;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 4;
 }
 
 message DismissResponse {}
 
-// Opens the stream of asks the server sends the calling window.
+// Opens the stream of asks the server sends the calling client.
 message AsksRequest {}
 
-// Checks the server asks the window to run in its own process for one Checks or Run call.
+// Checks the server asks the client to run in its own process for one Checks, Run or Dismiss call.
 message Ask {
-  // Identifier the window echoes in its Answer.
+  // Identifier the client echoes in its Answer.
   string id = 1;
-  // The call the window's checks join: profile, filters, live and offline, and the repair or single finding to repair. The window
-  // runs only its own checks, the ones it marks window, and a filter that names none of them leaves its plan empty.
+  // What the client plans or runs, for the profile in profile. A plan ask (plan_only) sets live and no filter, and the client lists
+  // every check of its own. A run ask names one client check in only. A repair ask sets repair and the ref of the finding in finding.
+  // The server applies the filters of the call that asked to the client's checks itself.
   RunRequest run = 2;
-  // True when the server needs only the plan, for Checks, so the window lists its checks without running them.
+  // True when the server needs only the plan, so the client lists its checks without running them.
   bool plan_only = 3;
-  // True when the call that asked ended before the window answered: it was cancelled or passed its deadline. The server sends it as
-  // a further Ask carrying only the id of the earlier one; the window stops work on that ask, a repair included, and sends no answer.
+  // True when the call that asked ended before the client answered: it was cancelled or passed its deadline. The server sends it as
+  // a further Ask with the earlier ask's id and nothing else. The client stops work on that ask, a repair included, and sends no
+  // answer.
   bool ended = 4;
+  // Time limit for one check of local or online reach, the server's doctor.timeout setting. The server waits 5 seconds longer for a
+  // check, so a client that bounds each check by it reports a slow check itself. A plan_only ask gets this long for the whole plan.
+  google.protobuf.Duration timeout = 5;
+  // Time limit for one live check, the server's doctor.live_timeout setting, with the same 5 seconds of grace.
+  google.protobuf.Duration live_timeout = 6;
+  // Time limit for one repair, the server's doctor.repair_timeout setting, with the same 5 seconds of grace.
+  google.protobuf.Duration repair_timeout = 7;
 }
 
-// The window's answer to one ask.
+// The client's answer to one ask.
 message AnswerRequest {
-  // Identifier of the ask answered.
+  // Identifier echoed from the ask answered.
   string id = 1;
-  // Areas and window checks of the window's plan for the ask, in report order.
+  // Areas and client checks in the client's plan for the ask, in report order.
   ChecksResponse plan = 2;
-  // Result of each planned check, with any repairs made before it ran again; empty for a plan_only ask.
+  // Result of each planned check, with any repairs made before it ran again. Empty for a plan_only ask.
   repeated Result results = 3;
-  // Why the window could not run its checks, as a sentence, or empty when it ran them. The server reports it as one failing finding
-  // under a window check named for the window, so the window's checks never go missing without a word.
+  // Why the client could not run its checks, as a sentence, or empty when it ran them. The server reports it as one failing finding
+  // under the check client.checks, so the client's checks never go missing without a word.
   string error = 4;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 5;
 }
 
 // Whether the server still wanted the answer.
 message AnswerResponse {
-  // True when the call that asked already ended or stopped waiting, so the answer was dropped.
+  // True when the call that asked already ended or stopped waiting, so the server dropped the answer.
   bool gone = 1;
 }

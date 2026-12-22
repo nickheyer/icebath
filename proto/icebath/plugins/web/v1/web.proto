@@ -2,11 +2,19 @@ syntax = "proto3";
 
 package icebath.plugins.web.v1;
 
+import "icebath/options/v1/options.proto";
+
 service WebService {
   // Lists available web backends and their current configuration status for a profile.
-  rpc List(ListRequest) returns (ListResponse);
+  rpc List(ListRequest) returns (ListResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
   // Selects a backend and plan for web search/extract, clearing superseded selections, or resets to Automatic if backend is empty.
-  rpc Choose(ChooseRequest) returns (ChooseResponse);
+  rpc Choose(ChooseRequest) returns (ChooseResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
 }
 
 // Usage plan option for a web backend.

@@ -43,12 +43,13 @@ const (
 	causeMemberIdentity
 	causeMemberLead
 	causeMemberPeer
+	causeUncopied
 )
 
 // within returns the parent cause that errors.Is matches a specific cause against, and reports false when the cause has no parent.
 func within(specific cause) (cause, bool) {
 	switch specific {
-	case causeExpired:
+	case causeExpired, causeUncopied:
 		return causeNoRoom, true
 	case causeFiles, causeMembersChanged:
 		return causeChanged, true
@@ -100,6 +101,8 @@ var (
 	ErrNoRoom = &Refusal{cause: causeNoRoom, Message: "Room not found. Use /rooms to list available rooms."}
 	// ErrExpired refuses a request for a disbanded room with a purged log. Counts as ErrNoRoom.
 	ErrExpired = &Refusal{cause: causeExpired, Message: "That room was disbanded and its log has expired. Its ID cannot be reused."}
+	// ErrUncopied refuses a request for a copied room that this icebath removed, with the words that say why. Counts as ErrNoRoom.
+	ErrUncopied = &Refusal{cause: causeUncopied, Message: "This icebath no longer keeps its copy of that room."}
 	// ErrRoomTaken refuses a room ID that belongs to another room, a room on another host, or a disbanded room.
 	ErrRoomTaken = &Refusal{cause: causeRoomTaken, Message: "A room with that ID already exists. Choose another ID."}
 	// ErrEventTaken refuses an event ID that the log already uses for different content.

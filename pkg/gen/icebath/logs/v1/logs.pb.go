@@ -22,20 +22,22 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
-// Log file metadata.
+// A log: one file, or the files of the profile and of the whole server read together as one.
 type File struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Log identifier (e.g., "icebath", "errors", "tool_calls").
-	Name  string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	// Name that identifies the log among the logs of a profile, such as "icebath", "errors" or "tool_calls".
+	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	// Title of the log for a person.
 	Title string `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
-	// Underlying file paths aggregated into this logical log.
+	// Files read together as this log, in the order the offsets of ReadResponse and FollowResponse follow.
 	Paths []string `protobuf:"bytes,3,rep,name=paths,proto3" json:"paths,omitempty"`
-	// True if this is a structured core log.
-	Own  bool  `protobuf:"varint,4,opt,name=own,proto3" json:"own,omitempty"`
+	// True for a log of structured records icebath writes itself.
+	Own bool `protobuf:"varint,4,opt,name=own,proto3" json:"own,omitempty"`
+	// Bytes in the files of the log now, rotated older files left out.
 	Size int64 `protobuf:"varint,5,opt,name=size,proto3" json:"size,omitempty"`
-	// Last modification timestamp; unset if never written.
+	// When a file of the log was last written, unset if none was.
 	Written *timestamppb.Timestamp `protobuf:"bytes,6,opt,name=written,proto3" json:"written,omitempty"`
-	// Number of retained rotated log files.
+	// Number of rotated older files kept for the files of the log.
 	Older         int32 `protobuf:"varint,7,opt,name=older,proto3" json:"older,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -120,7 +122,7 @@ func (x *File) GetOlder() int32 {
 	return 0
 }
 
-// Filter criteria for reading log records.
+// Which records a read or a follow returns. Every field that is set narrows it.
 type Filter struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Minimum log level ("debug", "info", "warn", "error"). Matches all levels when empty.
@@ -131,7 +133,7 @@ type Filter struct {
 	Session string `protobuf:"bytes,3,opt,name=session,proto3" json:"session,omitempty"`
 	// Start time filter: relative duration (e.g., "30m", "2h", "1d"), date, or timestamp (e.g., "2026-12-01 09:30", "09:30").
 	Since string `protobuf:"bytes,4,opt,name=since,proto3" json:"since,omitempty"`
-	// Case-insensitive substring filter.
+	// Words that must all appear in a record, in any letter case.
 	Search        string `protobuf:"bytes,5,opt,name=search,proto3" json:"search,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -202,19 +204,23 @@ func (x *Filter) GetSearch() string {
 	return ""
 }
 
-// Parsed log record.
+// One record of a log: a structured record, or a line of plain text with the lines that continue it.
 type Record struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Record timestamp; unset if the line has no timestamp.
+	// Record timestamp, unset if the line has no timestamp.
 	Time *timestamppb.Timestamp `protobuf:"bytes,1,opt,name=time,proto3" json:"time,omitempty"`
 	// Log level ("trace", "debug", "info", "warn", "error", "fatal", "panic"), or empty if absent.
-	Level   string `protobuf:"bytes,2,opt,name=level,proto3" json:"level,omitempty"`
+	Level string `protobuf:"bytes,2,opt,name=level,proto3" json:"level,omitempty"`
+	// What the record says: the message of a structured record, or the text of a line after its timestamp and level.
 	Message string `protobuf:"bytes,3,opt,name=message,proto3" json:"message,omitempty"`
-	// Source location and component name.
-	Caller    string `protobuf:"bytes,4,opt,name=caller,proto3" json:"caller,omitempty"`
+	// Source file and line that wrote a structured record.
+	Caller string `protobuf:"bytes,4,opt,name=caller,proto3" json:"caller,omitempty"`
+	// Component that wrote the record, taken from its caller: a plugin or a package name.
 	Component string `protobuf:"bytes,5,opt,name=component,proto3" json:"component,omitempty"`
-	Session   string `protobuf:"bytes,6,opt,name=session,proto3" json:"session,omitempty"`
-	Profile   string `protobuf:"bytes,7,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Session the record is about, empty when it names none.
+	Session string `protobuf:"bytes,6,opt,name=session,proto3" json:"session,omitempty"`
+	// Profile the record is about, empty when it names none.
+	Profile string `protobuf:"bytes,7,opt,name=profile,proto3" json:"profile,omitempty"`
 	// Additional structured fields in original order.
 	Fields []*Field `protobuf:"bytes,8,rep,name=fields,proto3" json:"fields,omitempty"`
 	// Raw log lines from the file.
@@ -325,11 +331,13 @@ func (x *Record) GetLine() string {
 	return ""
 }
 
-// Structured log field as a key-value pair.
+// One more field of a structured record.
 type Field struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
-	Value         string                 `protobuf:"bytes,2,opt,name=value,proto3" json:"value,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Name of the field.
+	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	// Value of the field as text.
+	Value         string `protobuf:"bytes,2,opt,name=value,proto3" json:"value,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -378,6 +386,7 @@ func (x *Field) GetValue() string {
 	return ""
 }
 
+// Asks for the logs a profile can read.
 type FilesRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Target profile. Defaults to the active profile when empty.
@@ -423,9 +432,11 @@ func (x *FilesRequest) GetProfile() string {
 	return ""
 }
 
+// The logs a profile can read.
 type FilesResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Files         []*File                `protobuf:"bytes,1,rep,name=files,proto3" json:"files,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Logs, icebath's own first.
+	Files         []*File `protobuf:"bytes,1,rep,name=files,proto3" json:"files,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -467,16 +478,18 @@ func (x *FilesResponse) GetFiles() []*File {
 	return nil
 }
 
+// Asks for the last records of a log.
 type ReadRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Target profile. Defaults to the active profile when empty.
 	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	// Log name. Defaults to "icebath" when empty.
-	File   string  `protobuf:"bytes,2,opt,name=file,proto3" json:"file,omitempty"`
+	File string `protobuf:"bytes,2,opt,name=file,proto3" json:"file,omitempty"`
+	// Which records to return.
 	Filter *Filter `protobuf:"bytes,3,opt,name=filter,proto3" json:"filter,omitempty"`
-	// Maximum records to return. Uses the default page limit when 0.
+	// Maximum records to return, up to 5000. Uses 500 when 0.
 	Count int32 `protobuf:"varint,4,opt,name=count,proto3" json:"count,omitempty"`
-	// Includes rotated older log files before the active file.
+	// Reads the rotated older files of the log too, before its current files.
 	Older bool `protobuf:"varint,5,opt,name=older,proto3" json:"older,omitempty"`
 	// Raw /logs command arguments, overriding file, filter, count, and older.
 	Line          string `protobuf:"bytes,6,opt,name=line,proto3" json:"line,omitempty"`
@@ -556,19 +569,32 @@ func (x *ReadRequest) GetLine() string {
 	return ""
 }
 
+// The last records of a log, the choices among the records that passed the filter, and where a follow of the log goes on.
 type ReadResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	File  *File                  `protobuf:"bytes,1,opt,name=file,proto3" json:"file,omitempty"`
-	// Effective filter after parsing any /logs command line.
-	Filter  *Filter   `protobuf:"bytes,2,opt,name=filter,proto3" json:"filter,omitempty"`
+	// The log read, with its size now.
+	File *File `protobuf:"bytes,1,opt,name=file,proto3" json:"file,omitempty"`
+	// Effective filter after parsing any /logs command arguments.
+	Filter *Filter `protobuf:"bytes,2,opt,name=filter,proto3" json:"filter,omitempty"`
+	// Last records that passed the filter, oldest first.
 	Records []*Record `protobuf:"bytes,3,rep,name=records,proto3" json:"records,omitempty"`
-	// True if older matching records were truncated.
+	// True when more records passed the filter than count returns.
 	Cut bool `protobuf:"varint,4,opt,name=cut,proto3" json:"cut,omitempty"`
-	// Byte offsets for resuming with Follow, ordered to match file.paths.
+	// Where a follow of the log goes on after the last record read, one for each of file.paths. Pass them with marks to
+	// FollowRequest.offsets. A last line still being written is not read: the follow sends it once it ends.
 	Offsets []int64 `protobuf:"varint,5,rep,packed,name=offsets,proto3" json:"offsets,omitempty"`
-	// Effective count and older flags after parsing any /logs command line.
-	Count         int32 `protobuf:"varint,6,opt,name=count,proto3" json:"count,omitempty"`
-	Older         bool  `protobuf:"varint,7,opt,name=older,proto3" json:"older,omitempty"`
+	// Effective count after parsing any /logs command arguments.
+	Count int32 `protobuf:"varint,6,opt,name=count,proto3" json:"count,omitempty"`
+	// Effective older after parsing any /logs command arguments.
+	Older bool `protobuf:"varint,7,opt,name=older,proto3" json:"older,omitempty"`
+	// Distinct components of every record that passed the filter, those count left out included, sorted.
+	Components []string `protobuf:"bytes,8,rep,name=components,proto3" json:"components,omitempty"`
+	// Distinct sessions of every record that passed the filter, those count left out included, sorted.
+	Sessions []string `protobuf:"bytes,9,rep,name=sessions,proto3" json:"sessions,omitempty"`
+	// Distinct levels of every record that passed the filter, those count left out included, from the least to the most severe.
+	Levels []string `protobuf:"bytes,10,rep,name=levels,proto3" json:"levels,omitempty"`
+	// The mark of each offset, in the same order. Pass them to FollowRequest.marks as they came.
+	Marks         []string `protobuf:"bytes,11,rep,name=marks,proto3" json:"marks,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -652,14 +678,61 @@ func (x *ReadResponse) GetOlder() bool {
 	return false
 }
 
+func (x *ReadResponse) GetComponents() []string {
+	if x != nil {
+		return x.Components
+	}
+	return nil
+}
+
+func (x *ReadResponse) GetSessions() []string {
+	if x != nil {
+		return x.Sessions
+	}
+	return nil
+}
+
+func (x *ReadResponse) GetLevels() []string {
+	if x != nil {
+		return x.Levels
+	}
+	return nil
+}
+
+func (x *ReadResponse) GetMarks() []string {
+	if x != nil {
+		return x.Marks
+	}
+	return nil
+}
+
+// Asks to follow a log.
 type FollowRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Target profile. Defaults to the active profile when empty.
-	Profile string  `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	File    string  `protobuf:"bytes,2,opt,name=file,proto3" json:"file,omitempty"`
-	Filter  *Filter `protobuf:"bytes,3,opt,name=filter,proto3" json:"filter,omitempty"`
-	// Starting byte offsets per file from ReadResponse. Defaults to EOF when empty.
-	Offsets       []int64 `protobuf:"varint,4,rep,packed,name=offsets,proto3" json:"offsets,omitempty"`
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Log name. Defaults to "icebath" when empty.
+	File string `protobuf:"bytes,2,opt,name=file,proto3" json:"file,omitempty"`
+	// Which records to send.
+	Filter *Filter `protobuf:"bytes,3,opt,name=filter,proto3" json:"filter,omitempty"`
+	// Where the follow starts, one for each of the log's File.paths, as ReadResponse.offsets or the last FollowResponse.offsets gave them.
+	// With none the follow starts at the end of every file of the log. An offset of 0 with no mark starts before every record the log and
+	// its rotated older files hold, and an offset past 0 with no mark is a byte offset in the file now at that path.
+	//
+	// A client resumes a follow that ended (the stream broke, the server restarted, the client was away) as follows:
+	//  1. It keeps the offsets and marks of every response it receives, a response with no records included.
+	//  2. It opens the follow again with the same file and filter and the offsets and marks of the last response it received. It then gets
+	//     every record written after that response, none twice, also when the files of the log rotated in between.
+	//  3. It waits 1 second before the first new attempt, doubles the wait after each attempt that fails, up to 30 seconds, and goes back to
+	//     1 second once a response arrives.
+	//  4. It stops for good when the follow ends with not_found (the log is gone). A follow that ends with invalid_argument names offsets or
+	//     marks that no longer fit the log: the client reads the log again and follows it from the offsets and marks the read returns, and
+	//     stops for good when that read ends with invalid_argument too (the filter does not fit).
+	//  5. It keeps a bounded number of records, such as the last 5000, and drops the oldest.
+	Offsets []int64 `protobuf:"varint,4,rep,packed,name=offsets,proto3" json:"offsets,omitempty"`
+	// The mark of each offset, in the same order, as the response that gave the offsets has them. With offsets and no marks, each offset
+	// is a byte offset in the file at its path.
+	Marks         []string `protobuf:"bytes,5,rep,name=marks,proto3" json:"marks,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -722,11 +795,25 @@ func (x *FollowRequest) GetOffsets() []int64 {
 	return nil
 }
 
+func (x *FollowRequest) GetMarks() []string {
+	if x != nil {
+		return x.Marks
+	}
+	return nil
+}
+
+// Records that reached a followed log, and where the follow goes on after them.
 type FollowResponse struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Records []*Record              `protobuf:"bytes,1,rep,name=records,proto3" json:"records,omitempty"`
-	// Updated byte offsets after these records for resuming Follow.
-	Offsets       []int64 `protobuf:"varint,2,rep,packed,name=offsets,proto3" json:"offsets,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Records that passed the filter, in the order they were written. The first response, and a response the server sends at most every
+	// 10 seconds while the filter leaves out what it reads, carry none.
+	Records []*Record `protobuf:"bytes,1,rep,name=records,proto3" json:"records,omitempty"`
+	// Where the follow goes on after this response, one for each of the log's File.paths. A client that opens the follow again with these
+	// and marks gets every later record once.
+	Offsets []int64 `protobuf:"varint,2,rep,packed,name=offsets,proto3" json:"offsets,omitempty"`
+	// The mark of each offset, in the same order: it names the file and the line the offset follows, so the follow finds them after the
+	// files rotated. Opaque to a client, which sends it back as it came.
+	Marks         []string `protobuf:"bytes,3,rep,name=marks,proto3" json:"marks,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -775,6 +862,13 @@ func (x *FollowResponse) GetOffsets() []int64 {
 	return nil
 }
 
+func (x *FollowResponse) GetMarks() []string {
+	if x != nil {
+		return x.Marks
+	}
+	return nil
+}
+
 var File_icebath_logs_v1_logs_proto protoreflect.FileDescriptor
 
 const file_icebath_logs_v1_logs_proto_rawDesc = "" +
@@ -819,7 +913,7 @@ const file_icebath_logs_v1_logs_proto_rawDesc = "" +
 	"\x06filter\x18\x03 \x01(\v2\x17.icebath.logs.v1.FilterR\x06filter\x12\x14\n" +
 	"\x05count\x18\x04 \x01(\x05R\x05count\x12\x14\n" +
 	"\x05older\x18\x05 \x01(\bR\x05older\x12\x12\n" +
-	"\x04line\x18\x06 \x01(\tR\x04line\"\xf5\x01\n" +
+	"\x04line\x18\x06 \x01(\tR\x04line\"\xdf\x02\n" +
 	"\fReadResponse\x12)\n" +
 	"\x04file\x18\x01 \x01(\v2\x15.icebath.logs.v1.FileR\x04file\x12/\n" +
 	"\x06filter\x18\x02 \x01(\v2\x17.icebath.logs.v1.FilterR\x06filter\x121\n" +
@@ -827,19 +921,28 @@ const file_icebath_logs_v1_logs_proto_rawDesc = "" +
 	"\x03cut\x18\x04 \x01(\bR\x03cut\x12\x18\n" +
 	"\aoffsets\x18\x05 \x03(\x03R\aoffsets\x12\x14\n" +
 	"\x05count\x18\x06 \x01(\x05R\x05count\x12\x14\n" +
-	"\x05older\x18\a \x01(\bR\x05older\"\x88\x01\n" +
+	"\x05older\x18\a \x01(\bR\x05older\x12\x1e\n" +
+	"\n" +
+	"components\x18\b \x03(\tR\n" +
+	"components\x12\x1a\n" +
+	"\bsessions\x18\t \x03(\tR\bsessions\x12\x16\n" +
+	"\x06levels\x18\n" +
+	" \x03(\tR\x06levels\x12\x14\n" +
+	"\x05marks\x18\v \x03(\tR\x05marks\"\x9e\x01\n" +
 	"\rFollowRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x12\n" +
 	"\x04file\x18\x02 \x01(\tR\x04file\x12/\n" +
 	"\x06filter\x18\x03 \x01(\v2\x17.icebath.logs.v1.FilterR\x06filter\x12\x18\n" +
-	"\aoffsets\x18\x04 \x03(\x03R\aoffsets\"]\n" +
+	"\aoffsets\x18\x04 \x03(\x03R\aoffsets\x12\x14\n" +
+	"\x05marks\x18\x05 \x03(\tR\x05marks\"s\n" +
 	"\x0eFollowResponse\x121\n" +
 	"\arecords\x18\x01 \x03(\v2\x17.icebath.logs.v1.RecordR\arecords\x12\x18\n" +
-	"\aoffsets\x18\x02 \x03(\x03R\aoffsets2\xe7\x01\n" +
-	"\vLogsService\x12F\n" +
-	"\x05Files\x12\x1d.icebath.logs.v1.FilesRequest\x1a\x1e.icebath.logs.v1.FilesResponse\x12C\n" +
-	"\x04Read\x12\x1c.icebath.logs.v1.ReadRequest\x1a\x1d.icebath.logs.v1.ReadResponse\x12K\n" +
-	"\x06Follow\x12\x1e.icebath.logs.v1.FollowRequest\x1a\x1f.icebath.logs.v1.FollowResponse0\x01B\xbe\x01\n" +
+	"\aoffsets\x18\x02 \x03(\x03R\aoffsets\x12\x14\n" +
+	"\x05marks\x18\x03 \x03(\tR\x05marks2\xf6\x01\n" +
+	"\vLogsService\x12K\n" +
+	"\x05Files\x12\x1d.icebath.logs.v1.FilesRequest\x1a\x1e.icebath.logs.v1.FilesResponse\"\x03\x90\x02\x01\x12H\n" +
+	"\x04Read\x12\x1c.icebath.logs.v1.ReadRequest\x1a\x1d.icebath.logs.v1.ReadResponse\"\x03\x90\x02\x01\x12P\n" +
+	"\x06Follow\x12\x1e.icebath.logs.v1.FollowRequest\x1a\x1f.icebath.logs.v1.FollowResponse\"\x03\x90\x02\x010\x01B\xbe\x01\n" +
 	"\x13com.icebath.logs.v1B\tLogsProtoP\x01Z>github.com/nickheyer/icebath/v2/pkg/gen/icebath/logs/v1;logsv1\xa2\x02\x03ILX\xaa\x02\x0fIcebath.Logs.V1\xca\x02\x0fIcebath\\Logs\\V1\xe2\x02\x1bIcebath\\Logs\\V1\\GPBMetadata\xea\x02\x11Icebath::Logs::V1b\x06proto3"
 
 var (

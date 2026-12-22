@@ -7,6 +7,7 @@
 package workspacev1
 
 import (
+	_ "github.com/nickheyer/icebath/v2/pkg/gen/icebath/options/v1"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	reflect "reflect"
@@ -24,7 +25,7 @@ const (
 // Which workspace a request reads: a session's, or a folder in the profile's terminal when no session is given.
 type Scope struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Target profile name; defaults to the terminal's active profile if empty.
+	// Target profile name; defaults to the window's profile, else the server's active profile, if empty.
 	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	// Session whose terminal and folder answer, or empty.
 	SessionId string `protobuf:"bytes,2,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
@@ -882,7 +883,10 @@ type RenameRequest struct {
 	// Absolute path of the file or folder to rename.
 	Path string `protobuf:"bytes,2,opt,name=path,proto3" json:"path,omitempty"`
 	// New name, a single path element.
-	Name          string `protobuf:"bytes,3,opt,name=name,proto3" json:"name,omitempty"`
+	Name string `protobuf:"bytes,3,opt,name=name,proto3" json:"name,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,4,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -934,6 +938,13 @@ func (x *RenameRequest) GetPath() string {
 func (x *RenameRequest) GetName() string {
 	if x != nil {
 		return x.Name
+	}
+	return ""
+}
+
+func (x *RenameRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
 	}
 	return ""
 }
@@ -1093,7 +1104,7 @@ var File_icebath_plugins_workspace_v1_workspace_proto protoreflect.FileDescripto
 
 const file_icebath_plugins_workspace_v1_workspace_proto_rawDesc = "" +
 	"\n" +
-	",icebath/plugins/workspace/v1/workspace.proto\x12\x1cicebath.plugins.workspace.v1\"X\n" +
+	",icebath/plugins/workspace/v1/workspace.proto\x12\x1cicebath.plugins.workspace.v1\x1a icebath/options/v1/options.proto\"X\n" +
 	"\x05Scope\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x1d\n" +
 	"\n" +
@@ -1151,11 +1162,13 @@ const file_icebath_plugins_workspace_v1_workspace_proto_rawDesc = "" +
 	"\x04text\x18\x03 \x01(\tR\x04text\"7\n" +
 	"\rWriteResponse\x12\x12\n" +
 	"\x04path\x18\x01 \x01(\tR\x04path\x12\x12\n" +
-	"\x04size\x18\x02 \x01(\x03R\x04size\"r\n" +
+	"\x04size\x18\x02 \x01(\x03R\x04size\"\x91\x01\n" +
 	"\rRenameRequest\x129\n" +
 	"\x05scope\x18\x01 \x01(\v2#.icebath.plugins.workspace.v1.ScopeR\x05scope\x12\x12\n" +
 	"\x04path\x18\x02 \x01(\tR\x04path\x12\x12\n" +
-	"\x04name\x18\x03 \x01(\tR\x04name\"$\n" +
+	"\x04name\x18\x03 \x01(\tR\x04name\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x04 \x01(\tR\trequestId\"$\n" +
 	"\x0eRenameResponse\x12\x12\n" +
 	"\x04path\x18\x01 \x01(\tR\x04path\"[\n" +
 	"\n" +
@@ -1164,16 +1177,16 @@ const file_icebath_plugins_workspace_v1_workspace_proto_rawDesc = "" +
 	"\x04path\x18\x02 \x01(\tR\x04path\"9\n" +
 	"\vGitResponse\x12\x12\n" +
 	"\x04root\x18\x01 \x01(\tR\x04root\x12\x16\n" +
-	"\x06branch\x18\x02 \x01(\tR\x06branch2\x9b\x06\n" +
-	"\x10WorkspaceService\x12`\n" +
-	"\x05Where\x12*.icebath.plugins.workspace.v1.WhereRequest\x1a+.icebath.plugins.workspace.v1.WhereResponse\x12]\n" +
-	"\x04List\x12).icebath.plugins.workspace.v1.ListRequest\x1a*.icebath.plugins.workspace.v1.ListResponse\x12]\n" +
-	"\x04Read\x12).icebath.plugins.workspace.v1.ReadRequest\x1a*.icebath.plugins.workspace.v1.ReadResponse\x12e\n" +
-	"\x06Stream\x12+.icebath.plugins.workspace.v1.StreamRequest\x1a,.icebath.plugins.workspace.v1.StreamResponse0\x01\x12]\n" +
-	"\x04Stat\x12).icebath.plugins.workspace.v1.StatRequest\x1a*.icebath.plugins.workspace.v1.StatResponse\x12`\n" +
-	"\x05Write\x12*.icebath.plugins.workspace.v1.WriteRequest\x1a+.icebath.plugins.workspace.v1.WriteResponse\x12c\n" +
-	"\x06Rename\x12+.icebath.plugins.workspace.v1.RenameRequest\x1a,.icebath.plugins.workspace.v1.RenameResponse\x12Z\n" +
-	"\x03Git\x12(.icebath.plugins.workspace.v1.GitRequest\x1a).icebath.plugins.workspace.v1.GitResponseB\x97\x02\n" +
+	"\x06branch\x18\x02 \x01(\tR\x06branch2\xdf\x06\n" +
+	"\x10WorkspaceService\x12i\n" +
+	"\x05Where\x12*.icebath.plugins.workspace.v1.WhereRequest\x1a+.icebath.plugins.workspace.v1.WhereResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12f\n" +
+	"\x04List\x12).icebath.plugins.workspace.v1.ListRequest\x1a*.icebath.plugins.workspace.v1.ListResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12f\n" +
+	"\x04Read\x12).icebath.plugins.workspace.v1.ReadRequest\x1a*.icebath.plugins.workspace.v1.ReadResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12j\n" +
+	"\x06Stream\x12+.icebath.plugins.workspace.v1.StreamRequest\x1a,.icebath.plugins.workspace.v1.StreamResponse\"\x03\x90\x02\x020\x01\x12f\n" +
+	"\x04Stat\x12).icebath.plugins.workspace.v1.StatRequest\x1a*.icebath.plugins.workspace.v1.StatResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12i\n" +
+	"\x05Write\x12*.icebath.plugins.workspace.v1.WriteRequest\x1a+.icebath.plugins.workspace.v1.WriteResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12l\n" +
+	"\x06Rename\x12+.icebath.plugins.workspace.v1.RenameRequest\x1a,.icebath.plugins.workspace.v1.RenameResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12c\n" +
+	"\x03Git\x12(.icebath.plugins.workspace.v1.GitRequest\x1a).icebath.plugins.workspace.v1.GitResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02B\x97\x02\n" +
 	" com.icebath.plugins.workspace.v1B\x0eWorkspaceProtoP\x01ZPgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/workspace/v1;workspacev1\xa2\x02\x03IPW\xaa\x02\x1cIcebath.Plugins.Workspace.V1\xca\x02\x1cIcebath\\Plugins\\Workspace\\V1\xe2\x02(Icebath\\Plugins\\Workspace\\V1\\GPBMetadata\xea\x02\x1fIcebath::Plugins::Workspace::V1b\x06proto3"
 
 var (

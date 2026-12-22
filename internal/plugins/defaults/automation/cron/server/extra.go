@@ -80,7 +80,7 @@ func (s *Scheduler) manualRun(ctx context.Context, cfg *config.Config, id string
 	}); err != nil {
 		return err
 	}
-	// The running run may have ended between the lock check and the save; the next check then starts the queued run at once.
+	// The running run may have ended between the lock check and the save, and the next check then starts the queued run at once.
 	s.poke()
 	return Queued
 }
@@ -170,7 +170,7 @@ func (s *Scheduler) reporting(cfg *config.Config, id string, sessions []string) 
 }
 
 // settleExtra keeps the job's pending slot after an extra run and reports a recurring occurrence the run displaced. A slot that came due
-// while the run was in progress fires at once for a one-time job; a recurring job takes its next natural occurrence, as after a scheduled
+// while the run was in progress fires at once for a one-time job. A recurring job takes its next natural occurrence, as after a scheduled
 // run, and the displaced instant is returned so it is booked as missed.
 func settleExtra(job *Job, now time.Time, loc *time.Location) time.Time {
 	if !job.Runnable() || job.NextRunAt.IsZero() || job.NextRunAt.After(now) {

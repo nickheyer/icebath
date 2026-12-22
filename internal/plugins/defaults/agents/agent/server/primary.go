@@ -13,7 +13,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/credentials"
 	agentconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/config"
-	agentlaunch "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/launch"
+	agentfailure "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/failure"
 	"github.com/nickheyer/icebath/v2/internal/profile"
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	providertarget "github.com/nickheyer/icebath/v2/internal/provider/target"
@@ -181,7 +181,7 @@ func (a *Agent) unrouted(r *run, settings *config.Config, err error) provider.Ro
 
 // ledFailure prefixes a fallback failure message with the primary provider's auth error and returns a SignIn prompt when applicable (r.mu held).
 func (a *Agent) ledFailure(r *run, err error) (string, *agentv1.SignIn) {
-	said := maskedFailure(r.profile, strings.TrimPrefix(err.Error(), agentlaunch.Failed))
+	said := maskedFailure(r.profile, err.Error())
 	f := r.failover
 	if f == nil || f.signIn == nil || f.active.Model == "" || r.sent == nil {
 		return said, nil
@@ -196,11 +196,13 @@ func (a *Agent) ledFailure(r *run, err error) (string, *agentv1.SignIn) {
 	if said != "" {
 		words += "\n\nThe fallback reported: " + said
 	}
-	return words, &agentv1.SignIn{SessionId: r.sessionID(), Provider: s.provider, ProviderTitle: s.title, Relogin: s.relogin, Why: s.why,
+	signIn := &agentv1.SignIn{SessionId: r.sessionID(), Provider: s.provider, ProviderTitle: s.title, Relogin: s.relogin, Why: s.why,
 		Fallback: fallback}
+	signIn.Words, signIn.Remedies = agentfailure.SignInWords(signIn), agentfailure.SignInRemedies(signIn)
+	return words, signIn
 }
 
-// lead formats the primary auth failure and fallback failure into a user-facing banner.
+// lead formats the primary auth failure and fallback failure into a user-facing notice.
 func (s *signInFailure) lead(fallback, problem string) string {
 	why := ""
 	if text := strings.TrimSuffix(strings.TrimSpace(s.why), "."); text != "" {
@@ -212,9 +214,9 @@ func (s *signInFailure) lead(fallback, problem string) string {
 		if s.refused {
 			what = s.title + " refused its saved sign-in"
 		}
-		return "⚠ " + what + why + moved + " " + s.remedy + " Adding credit to the fallback only keeps it running."
+		return what + why + moved + " " + s.remedy + " Adding credit to the fallback only keeps it running."
 	}
-	return "⚠ " + s.title + " needs you to sign in again. " + s.relogin + " Its sign-in failed" + why + moved + " Signing in to " + s.title +
+	return s.title + " needs you to sign in again. " + s.relogin + " Its sign-in failed" + why + moved + " Signing in to " + s.title +
 		" again fixes this. Adding credit to the fallback only keeps it running."
 }
 

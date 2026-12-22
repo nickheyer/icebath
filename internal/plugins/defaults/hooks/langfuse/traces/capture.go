@@ -54,7 +54,7 @@ func (c *capturer) value(v any, field string) any {
 	return c.walk(v, 0, false, false)
 }
 
-// walk recursively sanitizes and truncates v; the third parameter marks session content and parse enables JSON string decoding.
+// walk recursively sanitizes and truncates v. The third parameter marks session content, and parse enables JSON string decoding.
 func (c *capturer) walk(v any, depth int, said, parse bool) any {
 	if depth > c.depth {
 		return "<max-depth>"

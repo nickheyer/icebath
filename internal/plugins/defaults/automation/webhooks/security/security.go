@@ -60,13 +60,13 @@ func (c checks) replayable(_ context.Context, cfg *config.Config) ([]security.Fi
 			continue
 		}
 		fix := "Update the sender to include " + hooksig.TimestampHeader + " and sign with " + hooksig.SignatureV2Header +
-			" (see How to sign in /webhooks), then select Generic with timestamp as Signature."
+			", then run /webhooks sign " + hook.Name + " and set scheme=generic with /webhooks edit " + hook.Name + "."
 		switch named.Name {
 		case hooksig.GitLab:
 			fix = "GitLab sends its secret token in plain text. Put the listener behind HTTPS so it cannot be intercepted in transit, " +
-				"and rotate the secret if it ever appeared in a log."
+				"and rotate the secret with /webhooks rotate " + hook.Name + " if it ever appeared in a log."
 		case hooksig.Icebath:
-			fix = "icebath shell hooks can also sign with a timestamp. Set Signature to Generic with timestamp in /webhooks."
+			fix = "icebath shell hooks can also sign with a timestamp. Run /webhooks edit " + hook.Name + " scheme=generic."
 		}
 		out = append(out, security.Finding{Key: hook.Name, Severity: security.Low,
 			Title: "Events for webhook " + hook.Name + " can be replayed",
@@ -98,7 +98,7 @@ func listener(_ context.Context, cfg *config.Config) ([]security.Finding, error)
 			if err := cfg.Set(webhooksconfig.Address, local); err != nil {
 				return "", err
 			}
-			return "Listener will bind to " + local + " after icebath restarts.", nil
+			return "The listener moves to " + local + ".", nil
 		}}}, nil
 }
 
@@ -116,7 +116,7 @@ func (c checks) unsigned(_ context.Context, cfg *config.Config) ([]security.Find
 		out = append(out, security.Finding{Key: hook.Name, Severity: security.Low,
 			Title: "Webhook " + hook.Name + " accepts unsigned events",
 			About: "Any local process, including scripts in a local browser tab, can post an event and trigger an agent run.",
-			Fix:   "Enable signature verification in /webhooks and configure the secret on the sender."})
+			Fix:   "Run /webhooks edit " + hook.Name + " unsigned=no to verify signatures, then configure the secret on the sender."})
 	}
 	return out, nil
 }

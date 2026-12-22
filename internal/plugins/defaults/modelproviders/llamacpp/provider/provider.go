@@ -26,7 +26,6 @@ func (s *specs) Specs() []provider.Spec {
 	return []provider.Spec{{
 		Name:        llamacppconfig.Name,
 		Wording:     wording,
-		Rank:        8,
 		DisplayName: llamacppconfig.Title,
 		Description: "Run by icebath with llama.cpp",
 		BaseURL:     fmt.Sprintf("http://127.0.0.1:%d/v1", llamacppconfig.DefaultPort),
@@ -94,16 +93,19 @@ func hint(status int, _, message string) []string {
 	text := strings.ToLower(message)
 	switch {
 	case strings.Contains(text, "exceeds the available context size") || strings.Contains(text, "exceed_context_size"):
-		return []string{"Session exceeds the model's context window. Run /compress to shorten it, or increase Context size in /llamacpp."}
+		return []string{"Session exceeds the model's context window. Run /compress to shorten it, or increase Context size in /settings " +
+			"llamacpp."}
 	case status == http.StatusServiceUnavailable || strings.Contains(text, "loading model"):
 		return []string{"The local model is still loading into memory. Send your message again in a moment."}
 	case strings.Contains(text, "model") && strings.Contains(text, "not found"):
-		return []string{"Model not found on the local server. Select a model in /llamacpp."}
+		return []string{"Model not found on the local server. Pick a downloaded model from /llamacpp models with /llamacpp use <model>."}
 	case strings.Contains(text, "error parsing grammar") || strings.Contains(text, "json-schema-to-grammar") ||
 		strings.Contains(text, "unable to generate parser"):
-		return []string{"Model chat template failed to parse tool arguments. Select another model in /llamacpp or download a newer version."}
+		return []string{"Model chat template failed to parse tool arguments. Pick another model with /llamacpp use <model>, or download a " +
+			"newer version with /llamacpp download <repository>."}
 	case strings.Contains(text, "failed to load") || strings.Contains(text, "out of memory") || strings.Contains(text, "unable to allocate"):
-		return []string{"Model failed to fit in memory. Close other GPU applications, choose a smaller model in /llamacpp, or lower Context size."}
+		return []string{"Model failed to fit in memory. Close other GPU applications, pick a smaller model from /llamacpp catalog, or lower " +
+			"Context size in /settings llamacpp."}
 	}
 	return nil
 }

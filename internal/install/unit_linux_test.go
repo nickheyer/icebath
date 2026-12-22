@@ -6,11 +6,34 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"testing"
 )
+
+// TestNoAdviceNamesAnArgumentIcebathDoesNotTake verifies that no sentence or comment of this package, for any system, tells a person to
+// run icebath with the word server after it, which the program, taking no arguments, ignores.
+func TestNoAdviceNamesAnArgumentIcebathDoesNotTake(t *testing.T) {
+	files, err := filepath.Glob("*.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	command := regexp.MustCompile(`(?i)\b(command|start|make|add|run|runs) icebath server\b`)
+	for _, file := range files {
+		if strings.HasSuffix(file, "_test.go") {
+			continue
+		}
+		data, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if found := command.Find(data); found != nil {
+			t.Errorf("%s says %q, an argument the icebath program does not take", file, found)
+		}
+	}
+}
 
 func TestServiceCommandPreservesUserBusAndSVDIR(t *testing.T) {
 	runtime := t.TempDir()
@@ -118,7 +141,7 @@ func TestS6ScannedStateRestartAndScanKindIsolation(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(first, "run"),
-		[]byte("#!/bin/sh\nexport ICEBATH_HOME='"+dir1+"'\nexec '/usr/bin/icebath' server\n"), 0o755); err != nil {
+		[]byte("#!/bin/sh\nexport ICEBATH_HOME='"+dir1+"'\nexec '/usr/bin/icebath'\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	second := filepath.Join(svdir, "02-plain")
@@ -126,7 +149,7 @@ func TestS6ScannedStateRestartAndScanKindIsolation(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(second, "run"),
-		[]byte("#!/bin/sh\nexport ICEBATH_HOME='"+dir2+"'\nexec '/usr/bin/icebath' server\n"), 0o755); err != nil {
+		[]byte("#!/bin/sh\nexport ICEBATH_HOME='"+dir2+"'\nexec '/usr/bin/icebath'\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	foundFirst := scannedUnits(t.Context(), dir1)
@@ -153,7 +176,7 @@ func TestEffectiveUnitSettingsFolder(t *testing.T) {
 		}
 	}
 	unitFile := filepath.Join(low, name)
-	write(unitFile, "[Service]\nExecStart=/bin/icebath server\nEnvironment=ICEBATH_HOME=/inline\n")
+	write(unitFile, "[Service]\nExecStart=/bin/icebath\nEnvironment=ICEBATH_HOME=/inline\n")
 	write(filepath.Join(low, name+".d", "20-home.conf"), "[Service]\nEnvironmentFile=/missing\n")
 	first := filepath.Join(low, name+".d", "10-home.conf")
 	last := filepath.Join(high, name+".d", "20-home.conf")
@@ -190,7 +213,7 @@ func TestEffectiveUnitSettingsFolder(t *testing.T) {
 	// Prefix drop-in applies to dashed service names.
 	dashed := "icebath-abc.service"
 	dashedUnit := filepath.Join(shareDir, dashed)
-	write(dashedUnit, "[Service]\nExecStart=/bin/icebath server\n")
+	write(dashedUnit, "[Service]\nExecStart=/bin/icebath\n")
 	prefixEnv := filepath.Join(root, "prefix")
 	write(prefixEnv, "ICEBATH_HOME=/prefix\n")
 	prefixDrop := filepath.Join(etcDir, "icebath-.service.d", "30-home.conf")
@@ -381,19 +404,19 @@ func TestTheLastAssignmentDecidesWhetherAUnitIsOpaque(t *testing.T) {
 		return p
 	}
 
-	dynUnit := write("dyn.service", "[Service]\nExecStart=/bin/icebath server\nDynamicUser=yes\n")
+	dynUnit := write("dyn.service", "[Service]\nExecStart=/bin/icebath\nDynamicUser=yes\n")
 	dynDrop := write("dyn.conf", "[Service]\nDynamicUser=no\n")
 	if def, ok := readUnit(dynUnit, []string{dynDrop}); !ok || def.opaque() {
 		t.Fatalf("DynamicUser=yes overridden by DynamicUser=no: ok=%v opaque=%v", ok, def.opaque())
 	}
 
-	rootUnit := write("root.service", "[Service]\nExecStart=/bin/icebath server\nRootDirectory=/x\n")
+	rootUnit := write("root.service", "[Service]\nExecStart=/bin/icebath\nRootDirectory=/x\n")
 	rootDrop := write("root.conf", "[Service]\nRootDirectory=\n")
 	if def, ok := readUnit(rootUnit, []string{rootDrop}); !ok || def.opaque() {
 		t.Fatalf("RootDirectory=/x cleared by RootDirectory=: ok=%v opaque=%v", ok, def.opaque())
 	}
 
-	pamUnit := write("pam.service", "[Service]\nExecStart=/bin/icebath server\nPAMName=login\n")
+	pamUnit := write("pam.service", "[Service]\nExecStart=/bin/icebath\nPAMName=login\n")
 	if def, ok := readUnit(pamUnit, nil); !ok || !def.opaque() {
 		t.Fatalf("PAMName=login alone: ok=%v opaque=%v, want opaque=true", ok, def.opaque())
 	}
@@ -463,7 +486,7 @@ func TestUnitMadeAndSystemdUnitsMasking(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(cfgHome, "systemd", "user", "icebath-masktest.service"), nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	unitBody := "[Service]\nExecStart=/bin/icebath server\nEnvironment=ICEBATH_HOME=" + targetDir + "\n"
+	unitBody := "[Service]\nExecStart=/bin/icebath\nEnvironment=ICEBATH_HOME=" + targetDir + "\n"
 	if err := os.WriteFile(filepath.Join(dataHome, "systemd", "user", "icebath-masktest.service"), []byte(unitBody), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -516,8 +539,45 @@ func TestEnrollSystemdWritesCgroupReaperAndParsesBack(t *testing.T) {
 	if !ok {
 		t.Fatalf("readUnit(%s) returned false", unit.File)
 	}
-	if !parsed.owned || !slices.Equal(parsed.exec, []string{exe, "server"}) || parsed.stop != defaultStop {
-		t.Fatalf("parsed unit = %+v, want owned=true exec=[%q server] stop=%v", parsed, exe, defaultStop)
+	if !parsed.owned || !slices.Equal(parsed.exec, []string{exe}) || parsed.stop != defaultStop {
+		t.Fatalf("parsed unit = %+v, want owned=true exec=[%q] stop=%v", parsed, exe, defaultStop)
+	}
+}
+
+// TestADefinitionThatPassesArgumentsIsFoundAndToldApart verifies that a service command line whose program is icebath is taken as
+// one that runs the icebath server whether or not it passes arguments, that the arguments, which icebath ignores, are kept on the unit
+// for the report, and that a command line of another program is not taken.
+func TestADefinitionThatPassesArgumentsIsFoundAndToldApart(t *testing.T) {
+	for _, c := range []struct {
+		argv    []string
+		serves  bool
+		ignored []string
+	}{
+		{[]string{"/usr/local/bin/icebath"}, true, nil},
+		{[]string{"/usr/local/bin/icebath", "server"}, true, []string{"server"}},
+		{[]string{"/usr/local/bin/icebath", "-p", "work"}, true, []string{"-p", "work"}},
+		{[]string{"/usr/bin/other"}, false, nil},
+		{nil, false, nil},
+	} {
+		if got := serves(c.argv); got != c.serves {
+			t.Errorf("serves(%q) = %v, want %v", c.argv, got, c.serves)
+		}
+		if got := arguments(c.argv); !slices.Equal(got, c.ignored) {
+			t.Errorf("arguments(%q) = %q, want %q", c.argv, got, c.ignored)
+		}
+	}
+	argued := Unit{Supervisor: Supervisor{Kind: Systemd, Name: "icebath.service", Scope: "user"}, Program: "/usr/local/bin/icebath",
+		Arguments: []string{"server"}, Owned: true}
+	if note := argued.argued(); !strings.Contains(note, "starts icebath with the arguments server, which icebath ignores") ||
+		!strings.Contains(note, "Install the service again to rewrite it.") {
+		t.Fatalf("argued() = %q, want the note that names the arguments and the reinstall", note)
+	}
+	argued.Owned = false
+	if note := argued.argued(); !strings.Contains(note, "Change it where it is defined") {
+		t.Fatalf("argued() of a definition icebath did not write = %q, want it changed where it is defined", note)
+	}
+	if note := (Unit{Program: "/usr/local/bin/icebath", Owned: true}).argued(); note != "" {
+		t.Fatalf("argued() without arguments = %q, want none", note)
 	}
 }
 
@@ -538,7 +598,7 @@ func TestUnitEnvironmentFilesAndSystemManager(t *testing.T) {
 	write(filepath.Join(envDir, "10.conf"), "ICEBATH_HOME=/first\nPATH=/first/bin\n")
 	write(filepath.Join(envDir, "20.conf"), "ICEBATH_HOME=/second\n")
 	globUnit := filepath.Join(root, "glob.service")
-	write(globUnit, "[Service]\nExecStart=/bin/icebath server\nEnvironmentFile="+filepath.Join(envDir, "*.conf")+"\n")
+	write(globUnit, "[Service]\nExecStart=/bin/icebath\nEnvironmentFile="+filepath.Join(envDir, "*.conf")+"\n")
 	def, ok := readUnit(globUnit, nil)
 	if !ok {
 		t.Fatal("readUnit(glob.service) returned false")
@@ -551,7 +611,7 @@ func TestUnitEnvironmentFilesAndSystemManager(t *testing.T) {
 
 	// An unmatched required glob rejects the unit, while an optional glob skips it.
 	unmatched := filepath.Join(root, "unmatched.service")
-	write(unmatched, "[Service]\nExecStart=/bin/icebath server\nEnvironment=ICEBATH_HOME=/inline\nEnvironmentFile="+
+	write(unmatched, "[Service]\nExecStart=/bin/icebath\nEnvironment=ICEBATH_HOME=/inline\nEnvironmentFile="+
 		filepath.Join(root, "missing", "*.conf")+"\n")
 	def, _ = readUnit(unmatched, nil)
 	if _, ok := def.unit(t.Context(), "unmatched.service", unmatched, true, &inherited); ok {
@@ -564,13 +624,13 @@ func TestUnitEnvironmentFilesAndSystemManager(t *testing.T) {
 		t.Fatal(err)
 	}
 	reqBad := filepath.Join(root, "reqbad.service")
-	write(reqBad, "[Service]\nExecStart=/bin/icebath server\nEnvironment=ICEBATH_HOME=/inline\nEnvironmentFile="+notAFile+"\n")
+	write(reqBad, "[Service]\nExecStart=/bin/icebath\nEnvironment=ICEBATH_HOME=/inline\nEnvironmentFile="+notAFile+"\n")
 	def, _ = readUnit(reqBad, nil)
 	if _, ok := def.unit(t.Context(), "reqbad.service", reqBad, true, &inherited); ok {
 		t.Fatal("required unreadable EnvironmentFile unexpectedly succeeded")
 	}
 	optBad := filepath.Join(root, "optbad.service")
-	write(optBad, "[Service]\nExecStart=/bin/icebath server\nEnvironment=ICEBATH_HOME=/inline\nEnvironmentFile=-"+
+	write(optBad, "[Service]\nExecStart=/bin/icebath\nEnvironment=ICEBATH_HOME=/inline\nEnvironmentFile=-"+
 		filepath.Join(root, "missing", "*.conf")+"\nEnvironmentFile=-"+notAFile+"\n")
 	def, _ = readUnit(optBad, nil)
 	u, ok = def.unit(t.Context(), "optbad.service", optBad, true, &inherited)
@@ -592,7 +652,7 @@ func TestUnitEnvironmentFilesAndSystemManager(t *testing.T) {
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 
 	sysUnit := filepath.Join(root, "system.service")
-	write(sysUnit, "[Service]\nUser="+strconv.Itoa(os.Getuid())+"\nExecStart=/bin/icebath server\n")
+	write(sysUnit, "[Service]\nUser="+strconv.Itoa(os.Getuid())+"\nExecStart=/bin/icebath\n")
 	def, ok = readUnit(sysUnit, nil)
 	if !ok {
 		t.Fatal("readUnit(system.service) returned false")

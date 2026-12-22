@@ -38,19 +38,20 @@ func (h *Hub) Search(ctx context.Context, scope *skills.Scope, query, filter str
 	return slices.Clone(head(list.skills, limit)), nil
 }
 
-// Browse returns a paginated list of skills matching filter, invoking done as each source completes.
-func (h *Hub) Browse(ctx context.Context, scope *skills.Scope, page, size int, filter string, screen bool, done func(source string, n int)) (Page, error) {
+// Browse returns a paginated list of skills matching filter, invoking done as each source completes. With sample set, each source
+// contributes a smaller sample instead of its full list.
+func (h *Hub) Browse(ctx context.Context, scope *skills.Scope, page, size int, filter string, sample bool, done func(source string, n int)) (Page, error) {
 	r := h.run(scope, nil)
 	sources, err := r.sources()
 	if err != nil {
 		return Page{}, err
 	}
 	kind := "browse"
-	if screen {
-		kind = "browse-screen"
+	if sample {
+		kind = "browse-sample"
 	}
 	list, asked, err := h.list(ctx, listKey(r, sources, kind, filter, ""), func() *gathered {
-		return r.browsed(ctx, sources, filter, screen, done)
+		return r.browsed(ctx, sources, filter, sample, done)
 	})
 	if err != nil {
 		return Page{}, err
@@ -94,7 +95,7 @@ func (h *Hub) Inspect(ctx context.Context, scope *skills.Scope, identifier strin
 	}
 	meta, bundle, _ := r.resolve(ctx, identifier, sources)
 	if meta == nil {
-		r.fail("No source has %s. Search for it in /skills.", identifier)
+		r.fail("No source has %s. Search for it with /skills search.", identifier)
 		return nil, "", nil
 	}
 	return meta, preview(bundle), nil
@@ -262,8 +263,8 @@ func (h *Hub) Update(ctx context.Context, scope *skills.Scope, name string, forc
 	}
 	if len(skipped) > 0 {
 		slices.Sort(skipped)
-		r.line(Dim, "Preserved local edits in %s: %s.", strs.Count(len(skipped), "skill"), strings.Join(skipped, ", "))
-		r.line(Dim, "Use Update over local changes in /skills to overwrite them.")
+		r.line(Detail, "Preserved local edits in %s: %s.", strs.Count(len(skipped), "skill"), strings.Join(skipped, ", "))
+		r.line(Detail, "Run /skills update --force to overwrite them.")
 	}
 	if len(failed) > 0 {
 		slices.Sort(failed)
@@ -281,7 +282,7 @@ func (h *Hub) Audit(ctx context.Context, scope *skills.Scope, name string, deep 
 		return false, err
 	}
 	if len(lock.Installed) == 0 {
-		r.line(Dim, "No hub skills installed to scan.")
+		r.line(Detail, "No hub skills installed to scan.")
 		return true, nil
 	}
 	targets := slices.DeleteFunc(names(lock), func(n string) bool { return name != "" && n != name || lock.Installed[n] == nil })
@@ -404,7 +405,7 @@ func (h *Hub) Trust(scope *skills.Scope, path string, trust bool, say Say) (skil
 	}
 	switch {
 	case !trust && !result.Changed:
-		r.line(Plain, "%s was not trusted; no changes made.", result.Root)
+		r.line(Plain, "%s was not trusted, so nothing changed.", result.Root)
 		return result, true
 	case !trust:
 		r.line(Good, "Removed trust for %s.", result.Root)
@@ -515,10 +516,10 @@ func (h *Hub) Import(ctx context.Context, scope *skills.Scope, data []byte, forc
 		out.Taps++
 	}
 	if out.Taps > 0 {
-		r.line(Dim, "Added %s.", strs.Count(out.Taps, "skill tap"))
+		r.line(Detail, "Added %s.", strs.Count(out.Taps, "skill tap"))
 	}
 	if len(snap.Skills) == 0 {
-		r.line(Dim, "The snapshot does not list any skills to install.")
+		r.line(Detail, "The snapshot does not list any skills to install.")
 		return out, nil
 	}
 	r.line(Heading, "Installing %s from the snapshot...", strs.Count(len(snap.Skills), "skill"))

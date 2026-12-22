@@ -141,9 +141,10 @@ func (s *Scheduler) Catalog(cfg *config.Config) []runner.Blueprint {
 	return list
 }
 
-// Instantiate creates a job from the blueprint key filled with values. Empty deliver and name use the blueprint's own; origin lets an
-// origin delivery reach the chat the job was set up from; author, when set, is the chat user who created it from the chat app whose tool
-// surface is place, whose limits the job keeps (Job.Author).
+// Instantiate creates a job from the blueprint key filled with values. An empty name uses the blueprint's title, and an empty deliver the
+// blueprint's target, else origin, so a job set up without a target still reports back: origin reaches the chat the job was set up from,
+// or icebath's notices when there is none, and local keeps results in the job's outputs only. author, when set, is the chat user who
+// created it from the chat app whose tool surface is place, whose limits the job keeps (Job.Author).
 func (s *Scheduler) Instantiate(ctx context.Context, cfg *config.Config, key string, given map[string]string, deliver, name string,
 	origin *runner.Origin, author *tools.Author, place string) (*Job, error) {
 	b, err := blueprint(s.host.Blueprints(cfg), key)
@@ -154,7 +155,7 @@ func (s *Scheduler) Instantiate(ctx context.Context, cfg *config.Config, key str
 	if err != nil {
 		return nil, err
 	}
-	name, deliver = strs.Filled(name, b.Title), strs.Filled(deliver, b.Deliver)
+	name, deliver = strs.Filled(name, b.Title), strs.Filled(deliver, b.Deliver, runner.FromOrigin)
 	loaded := slices.Clone(b.Skills)
 	return s.Create(ctx, cfg, Spec{Name: &name, Prompt: &prompt, Schedule: &schedule, Skills: &loaded, Deliver: &deliver, Origin: origin,
 		Author: author, Place: place, FromSuggestion: "blueprint:" + b.Key})

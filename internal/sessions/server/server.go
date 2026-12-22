@@ -19,9 +19,11 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/terminal"
 	"github.com/nickheyer/icebath/v2/internal/tools"
 	"github.com/nickheyer/icebath/v2/internal/transport"
+	"github.com/nickheyer/icebath/v2/internal/worktrees"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1/sessionsv1connect"
 	"github.com/nickheyer/icebath/v2/pkg/lang"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // insightDays is the default day window when InsightsRequest.Days is 0.
@@ -37,17 +39,37 @@ type service struct {
 	transports *transport.Registry
 	// terminal tells whether a profile's commands run on a remote machine, whose folders this machine cannot check.
 	terminal *terminal.Terminal
+	// worktrees makes the git worktree a new session starts in when its create request asks for one, and tells which worktree of its own a
+	// session works in.
+	worktrees *worktrees.Worktrees
 	// host knows what each window declared about its client, which is the surface a session it creates is recorded under.
 	host *server.Server
 	// watching guards hubs so each store has at most one shared subscription.
 	watching sync.Mutex
 	hubs     map[sessions.Store]*hub
+	// The answers of the creates, deletes, archives and imports that carried a request ID, which a request sent again with the same ID
+	// gets instead of doing the work twice
+	created  server.Receipts[*sessionsv1.CreateResponse]
+	removed  server.Receipts[*sessionsv1.DeleteResponse]
+	archived server.Receipts[*sessionsv1.ArchiveResponse]
+	imported server.Receipts[*sessionsv1.ImportResponse]
+	// The answers of the prunes, prompt refreshes and repairs, discards and notice reads that carried a request ID, which a request sent
+	// again with the same ID gets instead of finding the sessions deleted, the turns discarded or the notices read
+	pruned    server.Receipts[*sessionsv1.PruneResponse]
+	refreshed server.Receipts[*sessionsv1.RefreshPromptsResponse]
+	repaired  server.Receipts[*sessionsv1.RepairPromptsResponse]
+	discarded server.Receipts[*sessionsv1.DiscardResponse]
+	noticed   server.Receipts[*sessionsv1.NoticesResponse]
 }
 
+// Register adds SessionService to host and returns the verbs /storage and /search run on the same service. trees makes the worktree a new
+// session asks for.
 func Register(host *server.Server, cfg *config.Config, s *sessions.Sessions, prompts *prompt.Prompt, toolset *tools.Registry,
-	transports *transport.Registry, terminals *terminal.Terminal) {
-	host.Register(&service{host: host, config: cfg, sessions: s, prompts: prompts, tools: toolset, transports: transports, terminal: terminals,
-		hubs: map[sessions.Store]*hub{}})
+	transports *transport.Registry, terminals *terminal.Terminal, trees *worktrees.Worktrees) *Verbs {
+	srv := &service{host: host, config: cfg, sessions: s, prompts: prompts, tools: toolset, transports: transports, terminal: terminals,
+		worktrees: trees, hubs: map[sessions.Store]*hub{}}
+	host.Register(srv)
+	return verbsOf(srv)
 }
 
 func (s *service) Mount(services *connect.Server) {
@@ -61,7 +83,8 @@ func (s *service) Reads() []string {
 		sessionsv1connect.SessionServiceResolveProcedure, sessionsv1connect.SessionServiceSearchProcedure,
 		sessionsv1connect.SessionServicePromptsProcedure, sessionsv1connect.SessionServicePageProcedure,
 		sessionsv1connect.SessionServiceExpandProcedure, sessionsv1connect.SessionServiceTimelineProcedure,
-		sessionsv1connect.SessionServiceStoredProcedure, sessionsv1connect.SessionServiceStatsProcedure}
+		sessionsv1connect.SessionServiceStoredProcedure, sessionsv1connect.SessionServiceStatsProcedure,
+		sessionsv1connect.SessionServiceContinueProcedure}
 }
 
 func (s *service) store() (sessions.Store, error) {
@@ -97,7 +120,15 @@ func (s *service) showMessages(ctx context.Context, cfg *config.Config, messages
 	return out
 }
 
-// failure passes Connect errors through unchanged and wraps other errors as FailedPrecondition.
+// The sentences a request that ran out of time, or was stopped, gets when the session store had not answered it yet.
+const (
+	saidStoreLate    = "The session store did not answer before the request ran out of time. Try again."
+	saidStoreStopped = "The request was stopped before the session store answered it."
+)
+
+// failure passes Connect errors through unchanged. A deadline keeps the code DeadlineExceeded and a cancellation the code Canceled,
+// each with a sentence that says what happened, and any other error is FailedPrecondition with its text as a whole sentence. The
+// error stays the cause in every case.
 func failure(err error) error {
 	if err == nil {
 		return nil
@@ -105,7 +136,29 @@ func failure(err error) error {
 	if _, ok := errors.AsType[*connect.Error](err); ok {
 		return err
 	}
-	return server.Refuse(connect.CodeFailedPrecondition, err)
+	switch {
+	case errors.Is(err, context.DeadlineExceeded):
+		return connect.NewError(connect.CodeDeadlineExceeded, saidStoreLate).WithCause(err)
+	case errors.Is(err, context.Canceled):
+		return connect.NewError(connect.CodeCanceled, saidStoreStopped).WithCause(err)
+	}
+	return server.Refuse(connect.CodeFailedPrecondition, sentenced{err})
+}
+
+// sentenced is an error whose text is the text of the error it holds, written as a whole sentence.
+type sentenced struct{ error }
+
+func (s sentenced) Error() string { return strs.Full(s.error.Error()) }
+
+func (s sentenced) Unwrap() error { return s.error }
+
+// storeSaid returns what failure tells a client about err, as a whole sentence without the code a Connect error's text starts with, for
+// a message that names err among other things.
+func storeSaid(err error) string {
+	if refused, ok := errors.AsType[*connect.Error](failure(err)); ok {
+		return strs.Full(refused.Message())
+	}
+	return strs.Full(err.Error())
 }
 
 // profileConfig resolves name to the active profile if empty and enforces ticket profile scope confinement.
@@ -158,7 +211,8 @@ func (s *service) resolved(ctx context.Context, store sessions.Store, name, ref 
 	return session, failure(err)
 }
 
-// scoped clones filter (or creates a new one) with Profile resolved to the target profile.
+// scoped clones filter (or creates a new one) with Profile resolved to the target profile and a folder read into the workspace key the
+// store matches.
 func (s *service) scoped(ctx context.Context, filter *sessionsv1.Filter) (*sessionsv1.Filter, error) {
 	profile, err := s.profile(ctx, filter.GetProfile())
 	if err != nil {
@@ -169,7 +223,7 @@ func (s *service) scoped(ctx context.Context, filter *sessionsv1.Filter) (*sessi
 		copied = proto.Clone(filter).(*sessionsv1.Filter)
 	}
 	copied.Profile = profile
-	return copied, nil
+	return placed(ctx, copied)
 }
 
 // guardConversation runs registered write guards across session id, its compression chain and tip, and its local conversation members.
@@ -308,7 +362,10 @@ func (s *service) Notices(ctx context.Context, request *sessionsv1.NoticesReques
 	if err != nil {
 		return nil, err
 	}
-	return &sessionsv1.NoticesResponse{Notices: s.sessions.Read(profile, server.WindowID(ctx))}, nil
+	window := server.WindowID(ctx)
+	return s.noticed.Once(ctx, profile+"\x00"+window, request.GetRequestId(), func() (*sessionsv1.NoticesResponse, error) {
+		return &sessionsv1.NoticesResponse{Notices: s.sessions.Read(profile, window)}, nil
+	})
 }
 
 // Insights aggregates session usage and activity for the requested profile, day window, and optional source.
@@ -340,6 +397,15 @@ func (s *service) Watch(ctx context.Context, _ *sessionsv1.WatchRequest, stream 
 	}
 	changes, leave := s.join(store, profile)
 	defer leave()
+	// The first message marks the stream open with no ID, once it joined the hub, so a client fetches the list once from here on and
+	// misses no change made while the stream opened or while it was down.
+	opened := &sessionsv1.WatchResponse{Opened: true}
+	if revision, cookie, kept, err := store.ListRevision(ctx, sessions.ListWait); err == nil && kept {
+		opened.ListRevision, opened.ListCookie = revision, cookie
+	}
+	if err := stream.Send(opened); err != nil {
+		return err
+	}
 	for {
 		select {
 		case <-ctx.Done():

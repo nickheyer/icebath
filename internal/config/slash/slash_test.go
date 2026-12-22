@@ -2,11 +2,17 @@ package slash
 
 import (
 	"context"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"connectrpc.com/connect/v2"
+
 	"github.com/nickheyer/icebath/v2/internal/config"
+	configserver "github.com/nickheyer/icebath/v2/internal/config/server"
+	"github.com/nickheyer/icebath/v2/internal/provider"
+	"github.com/nickheyer/icebath/v2/internal/server"
 	"github.com/nickheyer/icebath/v2/internal/slash"
 )
 
@@ -35,19 +41,98 @@ func heldFixture(t *testing.T) *config.Config {
 	if err := cfg.Load(); err != nil {
 		t.Fatal(err)
 	}
+	// The settings files of a profile are asked of ConfigService, which answers for a profile that has a folder.
+	if err := os.MkdirAll(cfg.ProfileDir("default"), 0o700); err != nil {
+		t.Fatal(err)
+	}
 	if err := cfg.Use("default"); err != nil {
 		t.Fatal(err)
 	}
 	return cfg
 }
 
+// noPlaces reports no problem with place tools.
+type noPlaces struct{}
+
+func (noPlaces) Problems(*config.Config) []string { return nil }
+
+// verbsOf returns the verbs ConfigService shares with /settings for cfg.
+func verbsOf(cfg *config.Config) *configserver.Verbs {
+	return configserver.Register(&server.Server{}, cfg, &provider.Registry{}, nil, nil, noPlaces{})
+}
+
 func run(t *testing.T, cfg *config.Config, argument string) string {
 	t.Helper()
-	said, err := settings(context.Background(), cfg, &slash.Call{Argument: argument, Config: cfg}, argument)
+	said, _ := ran(t, cfg, argument)
+	return said
+}
+
+// ran runs /settings with argument and returns its answer and the call, which holds what the command asked the client to open.
+func ran(t *testing.T, cfg *config.Config, argument string) (string, *slash.Call) {
+	t.Helper()
+	call := &slash.Call{Argument: argument, Config: cfg}
+	said, err := settings(context.Background(), cfg, call, argument, verbsOf(cfg))
 	if err != nil {
 		t.Fatal(err)
 	}
-	return said
+	return said, call
+}
+
+// TestSettingsSearchesTheWordsItIsGiven verifies that words that name no setting or section search the settings, list each hit with its
+// key, and that words nothing holds are refused.
+func TestSettingsSearchesTheWordsItIsGiven(t *testing.T) {
+	cfg := heldFixture(t)
+	said := run(t, cfg, "greeting")
+	if !strings.Contains(said, "Settings that match greeting:") || !strings.Contains(said, "- Greeting (vault.greeting)") {
+		t.Errorf("/settings greeting = %q, want the greeting setting listed", said)
+	}
+	// The value a choice shows is searched too.
+	if said := run(t, cfg, "quick"); !strings.Contains(said, "(vault.mode)") {
+		t.Errorf("/settings quick = %q, want the mode setting whose value shows Quick", said)
+	}
+	if _, err := settings(context.Background(), cfg, &slash.Call{Argument: "zzz nothing", Config: cfg}, "zzz nothing", verbsOf(cfg)); err == nil {
+		t.Error("/settings zzz nothing found something, want it refused")
+	}
+}
+
+// TestSettingsOpensTableEntries verifies that the key of an entry, or of a field of an entry, opens it and says what it holds without
+// printing a secret.
+func TestSettingsOpensTableEntries(t *testing.T) {
+	cfg := heldFixture(t)
+	if err := cfg.Set("vault.values", map[string]any{"API": "entry-secret-value"}); err != nil {
+		t.Fatal(err)
+	}
+	said, call := ran(t, cfg, "vault.values.API")
+	if strings.Contains(said, "entry-secret-value") || !strings.Contains(said, "API") || !strings.Contains(said, "is set") {
+		t.Errorf("/settings vault.values.API = %q, want the entry said to be set and nothing it holds", said)
+	}
+	if call.UiAction == nil || call.UiAction.Kind != slash.UiActionOpenSetting || call.UiAction.Target != "vault.values.API" {
+		t.Errorf("/settings vault.values.API opened %+v, want the entry", call.UiAction)
+	}
+}
+
+// TestSettingsSaysWhereTheFilesAreAndChecksThem verifies the two words /settings keeps for the settings files: files says where they
+// are and check reports what is wrong in them.
+func TestSettingsSaysWhereTheFilesAreAndChecksThem(t *testing.T) {
+	cfg := heldFixture(t)
+	said := run(t, cfg, "files")
+	shared, own := cfg.Files()
+	if !strings.Contains(said, "Settings file: "+own) || !strings.Contains(said, "Shared settings: "+shared) ||
+		!strings.Contains(said, "Keys file: "+cfg.EnvPath()) {
+		t.Errorf("/settings files = %q, want the settings file, the shared file and the keys file", said)
+	}
+	if said := run(t, cfg, "check"); !strings.Contains(said, "No problems found in the settings files.") {
+		t.Errorf("/settings check = %q, want no problems", said)
+	}
+	if err := cfg.Set("vault.greeting", "hello"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(own, []byte("vault:\n  greeting: hello\nstray_key: 1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if said := run(t, cfg, "check"); !strings.Contains(said, "Problems:") || !strings.Contains(said, "stray_key") {
+		t.Errorf("/settings check = %q, want the stray key reported", said)
+	}
 }
 
 func TestSettingsNeverPrintsWhatASecretHolds(t *testing.T) {
@@ -169,6 +254,60 @@ func TestSettingsSaysPatternsWholeAndHidesPasswordsInText(t *testing.T) {
 		if said := run(t, cfg, "vault.mirrors"); strings.Contains(said, "-password") || !strings.Contains(said, want+", Main mirror") {
 			t.Errorf("/settings vault.mirrors for %q = %q, want it to say %q", value, said, want)
 		}
+	}
+}
+
+// pairOwner is a feature that owns the picker kind whose choice of a model sets the provider beside it.
+type pairOwner struct{}
+
+func (pairOwner) Mount(*connect.Server) {}
+
+func (pairOwner) Pickers() []config.Picker {
+	return []config.Picker{{Kind: "pair",
+		Choices: func(context.Context, *config.Config, config.PickerQuery) (config.PickerResult, error) {
+			return config.PickerResult{}, nil
+		},
+		Beside: func(key string) []string {
+			if key == "vault.model" {
+				return []string{"vault.provider"}
+			}
+			return nil
+		}}}
+}
+
+// TestSettingsSaysWhatIsSetTogether verifies that /settings says, for a setting whose picker sets another beside it, the setting it
+// sets as well, and for that other setting, the setting whose choices set it.
+func TestSettingsSaysWhatIsSetTogether(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv(config.ManagedDirEnv, filepath.Join(dir, "managed"))
+	t.Setenv(config.ManagedSystemEnv, "")
+	cfg := config.New(dir)
+	cfg.Register(config.Sections{{Key: "vault", Title: "Vault", Settings: []config.Setting{
+		{Key: "vault.provider", Title: "Provider", Default: ""},
+		{Key: "vault.model", Title: "Model", Default: "", Picks: "pair"},
+	}}})
+	if err := cfg.Load(); err != nil {
+		t.Fatal(err)
+	}
+	if err := cfg.Use("default"); err != nil {
+		t.Fatal(err)
+	}
+	host := &server.Server{}
+	host.Register(pairOwner{})
+	verbs := configserver.Register(host, cfg, &provider.Registry{}, nil, nil, noPlaces{})
+	say := func(target string) string {
+		t.Helper()
+		said, err := settings(context.Background(), cfg, &slash.Call{Argument: target, Config: cfg}, target, verbs)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return said
+	}
+	if said := say("vault.model"); !strings.Contains(said, "Choosing it sets Provider (vault.provider) as well.") {
+		t.Errorf("/settings vault.model = %q, want the provider it sets as well", said)
+	}
+	if said := say("vault.provider"); !strings.Contains(said, "A choice of Model (vault.model) sets it as well, so the two are changed together.") {
+		t.Errorf("/settings vault.provider = %q, want the model whose choices set it", said)
 	}
 }
 

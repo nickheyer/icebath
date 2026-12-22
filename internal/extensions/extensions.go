@@ -49,7 +49,7 @@ type Kind struct {
 	Slash bool
 	// Grant token required under manifest grants.kinds, or empty if unrestricted.
 	Grant string
-	// Single-sentence description of what this kind permits, shown during install, on the extension page, and in audits.
+	// Single-sentence description of what this kind permits, shown in install reviews, in the extension's details, and in audits.
 	Trust string
 	// Vetted restricts registration to official or verified catalog extensions.
 	Vetted bool
@@ -193,13 +193,17 @@ type Extensions struct {
 	updates map[guestKey]Available
 	// Profiles actively managed by background provisioning and update checks.
 	attended map[string]bool
+	// Enabled state of each installed extension of an attended profile as Turn, Install and Remove left it, to tell an edit of the
+	// settings file that turns one on or off.
+	enabled map[string]map[string]bool
+	// Serializes turning an extension on or off with acting on an edit of the settings file that does.
+	toggling sync.Mutex
 	// Active fetch/install counts per profile to prevent concurrent rename or delete.
 	busy map[string]int
 	// Reference count of configs currently used inside an extension load request.
 	askers map[*config.Config]int
-	// File-backed caches for extension folders, styles, and catalog documents.
+	// File-backed caches for extension folders and catalog documents.
 	folders  folders
-	styles   byFile[[]byte]
 	catalogs byFile[document]
 	// Host lifecycle context and background task tracking.
 	ctx    context.Context
@@ -228,11 +232,13 @@ func New(cfg *config.Config, toolset *tools.Registry, sk *skills.Registry, tm *t
 	ctx, cancel := context.WithCancel(context.Background())
 	h := &Extensions{config: cfg, tools: toolset, skills: sk, sessions: stores, terminal: tm, packages: pk, guests: map[guestKey]*Guest{},
 		caches: map[string]*Cache{}, reviews: map[string]*review{}, updates: map[guestKey]Available{}, attended: map[string]bool{},
-		busy: map[string]int{}, askers: map[*config.Config]int{}, listeners: map[int]func(profile string){}, ctx: ctx, cancel: cancel,
-		roused: make(chan struct{}, 1)}
+		enabled: map[string]map[string]bool{}, busy: map[string]int{}, askers: map[*config.Config]int{},
+		listeners: map[int]func(profile string){}, ctx: ctx, cancel: cancel, roused: make(chan struct{}, 1)}
 	h.Registry.host = h
 	h.Registry.Register(Parts{Take: own, Serve: h.hosted()})
 	cfg.Register(sections{host: h})
+	// Writing an extension's enabled setting through a guarded write turns the extension on or off as Turn does.
+	cfg.Guard(extensionsconfig.Key, config.Guard{Write: h.writeEnabled})
 	// Withhold private extension variables from child commands.
 	tm.Register(&keeper{host: h, last: map[string]map[string][]string{}})
 	// Show a skill that needs a desktop application only where an active extension's MCP server finds that application.
@@ -341,7 +347,6 @@ func (h *Extensions) Stop(profile string) error {
 	// Evict cached directory and catalog entries for this profile.
 	cfg := h.Config(profile)
 	h.folders.keep(Folder(cfg), nil)
-	h.styles.keep(Folder(cfg), nil)
 	h.catalogs.keep(cacheFolder(cfg, "catalogs"), nil)
 	var errs []error
 	for _, guest := range guests {

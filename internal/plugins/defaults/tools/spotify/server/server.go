@@ -21,6 +21,10 @@ type service struct {
 	config   *config.Config
 	accounts *account.Accounts
 	verbs    *Verbs
+	// The answers of the requests that carried a request ID, one set per RPC, so a request sent again gets the first answer
+	controlled server.Receipts[*spotifyv1.ControlResponse]
+	pasted     server.Receipts[*spotifyv1.PasteResponse]
+	commanded  server.Receipts[*spotifyv1.CommandResponse]
 }
 
 // Registers the Spotify Connect service and returns the /spotify verb runner
@@ -147,11 +151,14 @@ func (s *service) Control(ctx context.Context, request *spotifyv1.ControlRequest
 	if !slices.Contains(controls, request.GetVerb()) {
 		return nil, server.Refuse(connect.CodeInvalidArgument, errors.New("Unsupported Spotify control: "+request.GetVerb()+"."))
 	}
-	said, err := s.verbs.Control(ctx, cfg, request.GetVerb(), request.GetValue(), request.GetDevice())
-	if err != nil {
-		return nil, refused(err)
-	}
-	return &spotifyv1.ControlResponse{Said: said}, nil
+	return s.controlled.Once(ctx, cfg.Profile(), request.GetRequestId(), func() (*spotifyv1.ControlResponse, error) {
+		// The action goes on when its caller goes away, so the same request sent again reads its answer instead of acting twice.
+		said, err := s.verbs.Control(context.WithoutCancel(ctx), cfg, request.GetVerb(), request.GetValue(), request.GetDevice())
+		if err != nil {
+			return nil, refused(err)
+		}
+		return &spotifyv1.ControlResponse{Said: said}, nil
+	})
 }
 
 // Streams OAuth sign-in progress and completion events, canceling if the client disconnects
@@ -187,14 +194,16 @@ func (s *service) Paste(ctx context.Context, request *spotifyv1.PasteRequest) (*
 	if err != nil {
 		return nil, err
 	}
-	signing, ok := s.accounts.Signing(cfg.Profile(), request.GetId())
-	if !ok {
-		return nil, server.Refuse(connect.CodeNotFound, errors.New("That Spotify sign-in session is no longer active. Start a new one."))
-	}
-	if err := signing.Deliver(request.GetPasted()); err != nil {
-		return nil, server.Refuse(connect.CodeInvalidArgument, err)
-	}
-	return &spotifyv1.PasteResponse{}, nil
+	return s.pasted.Once(ctx, cfg.Profile()+"\x00"+request.GetId(), request.GetRequestId(), func() (*spotifyv1.PasteResponse, error) {
+		signing, ok := s.accounts.Signing(cfg.Profile(), request.GetId())
+		if !ok {
+			return nil, server.Refuse(connect.CodeNotFound, errors.New("That Spotify sign-in session is no longer active. Start a new one."))
+		}
+		if err := signing.Deliver(request.GetPasted()); err != nil {
+			return nil, server.Refuse(connect.CodeInvalidArgument, err)
+		}
+		return &spotifyv1.PasteResponse{}, nil
+	})
 }
 
 func (s *service) CancelSignIn(ctx context.Context, request *spotifyv1.CancelSignInRequest) (*spotifyv1.CancelSignInResponse, error) {
@@ -226,13 +235,16 @@ func (s *service) Command(ctx context.Context, request *spotifyv1.CommandRequest
 	if err != nil {
 		return nil, err
 	}
-	said, err := slash.Answered(s.verbs.Run(ctx, From{Profile: cfg.Profile()}, request.GetLine()))
-	if _, refused := errors.AsType[*connect.Error](err); refused {
-		// A refusal of the caller's standing (server.Demand) keeps its own code and words.
-		return nil, err
-	}
-	if err != nil {
-		return nil, server.Refuse(connect.CodeFailedPrecondition, err)
-	}
-	return &spotifyv1.CommandResponse{Said: said}, nil
+	return s.commanded.Once(ctx, cfg.Profile(), request.GetRequestId(), func() (*spotifyv1.CommandResponse, error) {
+		// The command goes on when its caller goes away, so the same request sent again reads its answer instead of running twice.
+		said, err := slash.Answered(s.verbs.Run(context.WithoutCancel(ctx), From{Profile: cfg.Profile()}, request.GetLine()))
+		if _, refused := errors.AsType[*connect.Error](err); refused {
+			// A refusal of the caller's standing (server.Demand) keeps its own code and words.
+			return nil, err
+		}
+		if err != nil {
+			return nil, server.Refuse(connect.CodeFailedPrecondition, err)
+		}
+		return &spotifyv1.CommandResponse{Said: said}, nil
+	})
 }

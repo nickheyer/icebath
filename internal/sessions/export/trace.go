@@ -220,7 +220,7 @@ func Upload(ctx context.Context, s Sending) (string, sessions.Tone, error) {
 	if token == "" {
 		return "", 0, errors.New("Upload skipped: no Hugging Face token configured. Create a Write token at " +
 			"https://huggingface.co/settings/tokens and save it as " + TokenVariables[0] +
-			" in the profile's keys file, or save it via Export in /storage.")
+			" in the profile's keys file, or upload again with /storage export and its token and keep options.")
 	}
 	if len(data) == 0 {
 		return "Nothing to upload.", sessions.ToneSaid, nil

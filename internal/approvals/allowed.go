@@ -21,18 +21,22 @@ const (
 	KindCommand = "command"
 )
 
-// Entry represents a single allowlist item for display across UI and CLI commands.
+// Entry is one allowlist item as the approvals RPCs and the /approvals verbs give it.
 type Entry struct {
 	// Value is the raw allowlist string, preserving any ${NAME} variable references.
 	Value string
 	// Kind is KindAction, KindPattern, or KindCommand based on the resolved entry text.
 	Kind string
-	// Title is the display label (capitalized for action kinds, otherwise equal to Value).
+	// Title is the kind's title for an action kind, otherwise equal to Value.
 	Title string
 	// Through summarizes what the entry permits.
 	Through string
-	// About describes the action kind or lists any unset variables referenced by the entry.
+	// About describes the action kind an entry names directly, empty otherwise.
 	About string
+	// Referencing is true when the entry refers to environment variables or stored values with ${NAME}.
+	Referencing bool
+	// Unset names the references of the entry that resolve to nothing, empty when every reference resolves.
+	Unset string
 }
 
 // Risky registers the callback returning risky action kinds used in the allowlist.
@@ -180,7 +184,7 @@ func (a *Approvals) Listed(cfg *config.Config, kinds []config.Option) []Entry {
 		}
 		seen[value] = true
 		referring := config.Referencing(value)
-		entry := Entry{Value: value, Kind: kindOfAll(value, uses(held), known), Title: value}
+		entry := Entry{Value: value, Kind: kindOfAll(value, uses(held), known), Title: value, Referencing: referring}
 		switch entry.Kind {
 		case KindAction:
 			entry.Through = "All actions of this kind"
@@ -194,7 +198,7 @@ func (a *Approvals) Listed(cfg *config.Config, kinds []config.Option) []Entry {
 			entry.Through = "Exact command"
 		}
 		if referring {
-			entry.About = cfg.Unset(setting, value)
+			entry.Unset = cfg.Unset(setting, value)
 		}
 		out = append(out, entry)
 	}
@@ -453,7 +457,7 @@ func ModeShown(cfg *config.Config) string {
 	return ModeTitle(cfg, Mode(cfg))
 }
 
-// ModeTitle returns the UI option title for mode.
+// ModeTitle returns the title the options of the approvals.mode setting give mode, or mode itself when none does.
 func ModeTitle(cfg *config.Config, mode string) string {
 	if _, setting, ok := cfg.Setting(approvalsconfig.Mode); ok && setting.Options != nil {
 		for _, option := range setting.Options() {
@@ -581,13 +585,13 @@ func SkipNote(on bool) string {
 	return approvalsconfig.SkipTitle + " is now Off. The agent asks again before risky commands."
 }
 
-// SkipKept returns the banner shown when resuming a session with persisted yolo mode enabled.
+// SkipKept returns the notice the server gives when a session resumes with persisted yolo mode enabled.
 func SkipKept() string {
 	return approvalsconfig.SkipTitle + " is still On. The agent runs every command without asking."
 }
 
-// ModeKept returns the banner shown when loading a session with a stored approval mode: SkipKept for off, the mode title for manual or
-// smart, or "" when no mode is stored.
+// ModeKept returns the notice the server gives when a session with a stored approval mode loads: SkipKept for off, the mode title for
+// manual or smart, or "" when no mode is stored.
 func ModeKept(cfg *config.Config, mode string) string {
 	switch mode {
 	case approvalsconfig.Off:

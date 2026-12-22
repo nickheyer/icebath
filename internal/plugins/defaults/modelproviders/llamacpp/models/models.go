@@ -1,4 +1,3 @@
-// Package models registers the llama.cpp model lister for managed and external servers.
 package models
 
 import (
@@ -169,7 +168,7 @@ func (l lister) List(ctx context.Context, env *models.Env) ([]provider.Facts, bo
 	if !ok {
 		return nil, false
 	}
-	headers := map[string]string{"User-Agent": provider.UserAgent("icebath-cli")}
+	headers := map[string]string{"User-Agent": provider.UserAgent("icebath")}
 	for name, value := range route.ModelsKeyForm().Headers(route.APIKey) {
 		headers[name] = value
 	}

@@ -92,7 +92,7 @@ const deployedKey = "deployed_at"
 
 // credential builds request headers from the route's API key or request signer, returning false if unauthenticated.
 func credential(route provider.Route) (map[string]string, bool) {
-	headers := map[string]string{"Accept": "application/json", "User-Agent": provider.UserAgent("icebath-cli")}
+	headers := map[string]string{"Accept": "application/json", "User-Agent": provider.UserAgent("icebath")}
 	switch {
 	case route.APIKey != "":
 		for name, value := range route.ModelsKeyForm().Headers(route.APIKey) {

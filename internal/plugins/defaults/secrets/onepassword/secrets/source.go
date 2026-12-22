@@ -1,4 +1,3 @@
-// Package secrets integrates 1Password op:// secret references with the secrets registry.
 package secrets
 
 import (
@@ -12,13 +11,17 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 	onepasswordconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/secrets/onepassword/config"
 	"github.com/nickheyer/icebath/v2/internal/secrets"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 const (
-	// InstallHint describes how to install or configure the op CLI.
-	InstallHint = "Install the 1Password CLI from " + onepasswordconfig.Docs + ", or set Program under 1Password in /secrets."
-	authRemedy  = "Replace the 1Password token in /secrets for {token_env}, or run 'op signin' to sign in."
-	emptyHint   = "Add a variable under 1Password Variables in /secrets, such as OPENAI_API_KEY=op://Private/OpenAI/credential."
+	// InstallHint says how to install op, or point the store at it.
+	InstallHint = "Install the 1Password CLI from " + onepasswordconfig.Docs + ", or set " + onepasswordconfig.Binary + " to where op is " +
+		"with /settings."
+	// SignInHint says how to sign op in without a token.
+	SignInHint = "Turn on Integrate with 1Password CLI in the 1Password app, or run op signin on the computer icebath runs on."
+	authRemedy = "Replace the 1Password token in {token_env} from your icebath client, or sign op in. " + SignInHint
+	emptyHint  = "Map a variable with /secrets set " + onepasswordconfig.Name + " OPENAI_API_KEY op://Private/OpenAI/credential."
 )
 
 func Register(registry *secrets.Registry) *Store {
@@ -83,6 +86,28 @@ func (s *Store) Needs(ctx context.Context, f secrets.Fetch) (string, string) {
 		return "Needs variables", "No variables are configured yet."
 	}
 	return "", ""
+}
+
+// Describe says the op program, the account op signs in to and the store's own settings, giving a setting written as a ${NAME}
+// reference as written.
+func (s *Store) Describe(ctx context.Context, f secrets.Fetch) []secrets.Fact {
+	cfg := f.Config
+	pinned, shown := Pinned(cfg)
+	program := Missing(shown)
+	if op := Find(pinned, SearchPath(f.Env)); op != "" {
+		program = op + ", " + secrets.Version(ctx, op, nil)
+	}
+	account := strings.TrimSpace(cfg.GetString(onepasswordconfig.Account))
+	override := "Off"
+	if cfg.GetBool(onepasswordconfig.Override) {
+		override = "On"
+	}
+	return []secrets.Fact{
+		{Label: "Program", Value: program},
+		{Label: "Account", Value: secrets.AsWritten(cfg, onepasswordconfig.Account, cmp.Or(account, "The account op uses by default"))},
+		{Label: "Override existing", Value: secrets.AsWritten(cfg, onepasswordconfig.Override, override)},
+		{Label: "Cache", Value: secrets.AsWritten(cfg, onepasswordconfig.CacheTTL, strs.Span(cfg.GetDuration(onepasswordconfig.CacheTTL)))},
+	}
 }
 
 func (s *Store) Fetch(ctx context.Context, f secrets.Fetch) secrets.Result {

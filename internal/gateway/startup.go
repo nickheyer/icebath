@@ -32,9 +32,9 @@ const backOnlineNotice = "♻️ icebath is back online."
 // Warnings posted to home chats while a profile's session store does not work.
 const (
 	storeBroken = "⚠️ The session database of this profile is damaged, so messages may not be saved, and /resume and session search " +
-		"may not work. Run Repair in /storage, which makes a backup first, or restore a backup of the database."
+		"may not work. Run /storage repair, which makes a backup first, or restore a backup of the database."
 	storeIndexBroken = "⚠️ The session search index of this profile is damaged, so session search may miss messages. The messages " +
-		"are intact: rebuild the index with Repair in /storage, and do not restore a backup for this."
+		"are intact: rebuild the index with /storage repair, and do not restore a backup for this."
 	storeUnavailable = "⚠️ icebath cannot use the session database of this profile, so messages may not be saved, and /resume and " +
 		"session search may not work. "
 	storeThenRestart = " Then restart icebath's server."
@@ -267,7 +267,7 @@ func (g *Gateway) storeFailure(ctx context.Context, cfg *config.Config) error {
 		return fault.ErrCorrupt
 	}
 	if probe.Status == sessions.ProbeDegraded {
-		return fault.ErrUnavailable.With("The session database could not be read (" + strs.Line(probe.Detail) + "). Check it with Repair in /storage.")
+		return fault.ErrUnavailable.With("The session database could not be read (" + strs.Line(probe.Detail) + "). Check it with /storage repair.")
 	}
 	return nil
 }

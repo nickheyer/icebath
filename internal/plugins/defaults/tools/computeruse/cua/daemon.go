@@ -68,7 +68,7 @@ func (d *Driver) verifyApp(ctx context.Context, cfg *config.Config, app string) 
 		return nil
 	}
 	return fmt.Errorf("The CuaDriver app at %s is signed by team %q instead of an official team (4YEC26S9KF or YCK386LBJ7), so icebath refused to "+
-		"start it. Enable Unsigned in /computer only for a locally built driver.", app, team)
+		"start it. Turn on "+cuconfig.AllowUnsignedDriver+" only for a locally built driver.", app, team)
 }
 
 // modeIndependent reports whether a capability manifest is v3 or newer, which applies across all permission modes.
@@ -110,7 +110,7 @@ func newDaemon(d *Driver, cfg *config.Config, mode, manifest string) (*daemon, e
 	}
 	manifest = strings.TrimSpace(manifest)
 	if manifest == "" && mode == cuconfig.Bounded {
-		return nil, errors.New("Bounded access requires a capability manifest file. Set Capabilities in /computer.")
+		return nil, errors.New("Bounded access requires a capability manifest file. Set " + cuconfig.CapabilityManifest + " to one.")
 	}
 	if manifest != "" {
 		abs, err := filepath.Abs(fsx.ExpandHome(manifest))
@@ -119,7 +119,7 @@ func newDaemon(d *Driver, cfg *config.Config, mode, manifest string) (*daemon, e
 		}
 		manifest = abs
 		if !fsx.IsFile(manifest) {
-			return nil, fmt.Errorf("Capability manifest file %s does not exist. Select a valid file for Capabilities in /computer.", manifest)
+			return nil, fmt.Errorf("Capability manifest file %s does not exist. Set %s to a file that exists.", manifest, cuconfig.CapabilityManifest)
 		}
 	}
 	dm := &daemon{driver: d, config: cfg, mode: mode, manifest: manifest, args: []string{"mcp"}, tail: &tail{label: "embedded cua-driver: "}}
@@ -166,9 +166,9 @@ func (dm *daemon) spawnArgv(ctx context.Context) ([]string, error) {
 	}
 	app := appPath(dm.command)
 	if app == "" {
-		hint := "Select Check on the cua-driver page in /programs to reinstall it."
+		hint := "Run /programs check cua-driver to reinstall it."
 		if dm.driver.Override(dm.config) != "" {
-			hint = "Point " + cuconfig.DriverCommandEnv + " at the cua-driver inside a CuaDriver.app, or remove that override."
+			hint = "Set " + cuconfig.DriverCommand + " to the cua-driver inside a CuaDriver.app, or clear that setting."
 		}
 		return nil, errors.New("CuaDriver.app is required for private computer-use sessions on macOS. " + hint)
 	}

@@ -24,25 +24,32 @@ func (s *service) Events(ctx context.Context, request *mcpv1.EventsRequest) (*mc
 	return s.events(cfg), nil
 }
 
+// EventAction pauses, resumes or removes an event subscription, or forgets a lasting approval, once per request ID.
 func (s *service) EventAction(ctx context.Context, request *mcpv1.EventActionRequest) (*mcpv1.EventActionResponse, error) {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {
 		return nil, err
 	}
-	var notice string
-	switch {
-	case request.GetRoute() != "":
-		notice, err = s.manager.EventAction(ctx, cfg, request.GetRoute(), request.GetAction())
-	case request.GetAction() == "forget":
-		// Permanent approvals without an active subscription are identified by server and event.
-		notice, err = s.manager.Revoke(ctx, cfg, request.GetServer(), request.GetEvent())
-	default:
-		err = errors.New("Specify the event subscription to update.")
-	}
-	if err != nil {
-		return nil, connect.NewError(connect.CodeFailedPrecondition, err.Error())
-	}
-	return &mcpv1.EventActionResponse{Said: notice, Events: s.events(cfg)}, nil
+	id := request.GetRequestId()
+	scope := scoped(cfg.Profile(), request.GetRoute(), request.GetServer(), request.GetEvent())
+	return s.eventActions.Once(ctx, scope, id, func() (*mcpv1.EventActionResponse, error) {
+		ctx := detached(ctx, id)
+		var notice string
+		var err error
+		switch {
+		case request.GetRoute() != "":
+			notice, err = s.manager.EventAction(ctx, cfg, request.GetRoute(), request.GetAction())
+		case request.GetAction() == "forget":
+			// Permanent approvals without an active subscription are identified by server and event.
+			notice, err = s.manager.Revoke(ctx, cfg, request.GetServer(), request.GetEvent())
+		default:
+			err = errors.New("Specify the event subscription to update.")
+		}
+		if err != nil {
+			return nil, connect.NewError(connect.CodeFailedPrecondition, err.Error())
+		}
+		return &mcpv1.EventActionResponse{Said: notice, Events: s.events(cfg)}, nil
+	})
 }
 
 // events builds the profile's event subscription, permanent grant, and server-error response.

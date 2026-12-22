@@ -1,10 +1,14 @@
 package tools
 
 import (
+	"encoding/json"
+
+	"google.golang.org/protobuf/types/known/structpb"
+
 	toolsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/tools/v1"
 )
 
-// ViewKind identifies a shared call renderer category for a tool call and its output.
+// ViewKind is the kind of result a tool call returns.
 type ViewKind int
 
 const (
@@ -26,24 +30,24 @@ const (
 type GroupManagement int
 
 const (
-	// Tools are toggled on the Tools screen.
+	// Tools are toggled one by one through ToolService.Turn and /tools.
 	ManageInline GroupManagement = iota
 	// Tools are managed where the group's Link leads.
 	ManageExternal
 )
 
-// GroupLink names where a tool group is managed: a settings section, and within it the one resource the group stands for. A frontend
-// opens the page it shows that section on, and one with no such page shows Guidance and offers SlashCommand.
+// GroupLink names where a tool group is managed: a settings section, and within it the one resource the group stands for. A client
+// shows that section as it shows any settings section, and a client that shows no settings shows Guidance and offers SlashCommand.
 type GroupLink struct {
-	// Settings section key whose page manages the group.
+	// Settings section key that manages the group.
 	ConfigSection string
-	// The one resource on that page the group stands for, such as a server name, or empty for the whole page.
+	// The one resource in that section the group stands for, such as a server name, or empty for the whole section.
 	ResourceID string
 	// Short label for the link, defaulting to the section title.
 	Label string
-	// Sentence that tells where the group is managed, for a frontend that cannot open the page.
+	// Sentence that tells where the group is managed, for a client that shows no settings.
 	Guidance string
-	// Slash command, without the leading slash, that opens the page from chat.
+	// Slash command, without the leading slash, that manages the group from chat.
 	SlashCommand string
 }
 
@@ -92,7 +96,8 @@ func IconProto(icon string) toolsv1.ToolIcon {
 	}
 }
 
-// IconSign returns the emoji fallback for icon, defaulting to a gear icon.
+// IconSign returns the emoji the server puts before a call of icon in its own chat app and API stream output, a gear for an icon that
+// is unset or unknown.
 func IconSign(icon string) string {
 	switch icon {
 	case IconRead:
@@ -185,16 +190,16 @@ func (d Def) EffectiveViewKind() ViewKind {
 	return ViewUnspecified
 }
 
-// EffectiveLatestOnly reports whether clients should render only the latest call result in a reply.
+// EffectiveLatestOnly reports whether each call's result replaces the one before it in a reply, so only the latest one is current.
 func (d Def) EffectiveLatestOnly() bool {
 	return d.LatestOnly || d.Tasks
 }
 
-// ProtoDisplay builds the wire ToolDisplay metadata for d.
+// ProtoDisplay builds the wire ToolDisplay of d: what its calls do, what kind of result they return, which arguments name their
+// target, and the shape of a successful result when the tool declares one.
 func (d Def) ProtoDisplay() *toolsv1.ToolDisplay {
-	return &toolsv1.ToolDisplay{
+	display := &toolsv1.ToolDisplay{
 		Icon:         IconProto(d.Icon),
-		Emoji:        IconSign(d.Icon),
 		Badge:        IconBadge(d.Icon),
 		ViewKind:     ViewKindProto(d.EffectiveViewKind()),
 		ViewHint:     d.View,
@@ -203,4 +208,14 @@ func (d Def) ProtoDisplay() *toolsv1.ToolDisplay {
 		LatestOnly:   d.EffectiveLatestOnly(),
 		CarriesTasks: d.Tasks,
 	}
+	if d.Returns != nil {
+		// A schema built with Go slices such as []string goes through JSON, which structpb reads where it would refuse the slice itself.
+		if encoded, err := json.Marshal(d.Returns); err == nil {
+			returns := &structpb.Struct{}
+			if returns.UnmarshalJSON(encoded) == nil {
+				display.Returns = returns
+			}
+		}
+	}
+	return display
 }

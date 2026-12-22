@@ -422,7 +422,7 @@ func (a *Agent) haltGoal(ctx context.Context, r *run, g *goalState, reason, note
 
 // goalNotKept formats the notice shown when a goal update fails to persist.
 func goalNotKept(err error) string {
-	return "⚠ The goal could not be saved, so the agent stops working on it: " + strs.Sentence(err.Error()) + " Type /goal resume to try again."
+	return "The goal could not be saved, so the agent stops working on it: " + strs.Sentence(err.Error()) + " Type /goal resume to try again."
 }
 
 // evaluateGoal judges the active goal after a turn (ignoring goals created after began) and returns the next step.

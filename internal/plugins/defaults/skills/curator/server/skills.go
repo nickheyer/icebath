@@ -268,7 +268,7 @@ func (c *Curator) Purge(ctx context.Context, cfg *config.Config, days int, dryRu
 		days = int(cfg.GetDuration(curatorconfig.ArchiveTTL) / (24 * time.Hour))
 	}
 	if days < 1 {
-		return nil, "", errors.New("Specify how many days to keep archived skills, or set Archive retention in settings.")
+		return nil, "", errors.New("Specify how many days to keep archived skills, or set " + curatorconfig.ArchiveTTL + ".")
 	}
 	scope := c.scope(cfg)
 	names, err := expired(scope, time.Duration(days)*24*time.Hour)

@@ -9,7 +9,7 @@ source: https://motherduck.com/docs/key-tasks/ai-and-motherduck/mcp-setup/
 # Official vendor-hosted remote MCP (URL-only: icebath never spawns a local
 # process for this entry). Native OAuth 2.1 + Dynamic Client Registration
 # (verified live: RFC 9728 protected-resource metadata -> AS metadata with
-# registration_endpoint); icebath's MCP client + mcp_oauth_manager handle
+# registration_endpoint); icebath's MCP client handles
 # discovery, PKCE, token exchange, and refresh.
 
 transport:
@@ -20,8 +20,8 @@ auth:
   type: oauth
 
 # Curated default: the 9 core catalog/SQL tools. The other 30 (Dive, Flight
-# scheduled-jobs, Guide products + ask_docs_question) stay available via
-# `icebath mcp configure motherduck`.
+# scheduled-jobs, Guide products + ask_docs_question) stay available with
+# `/mcp tools motherduck on <tool>`.
 tools:
   default_enabled:
     - list_columns

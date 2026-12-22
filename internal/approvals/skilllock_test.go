@@ -127,7 +127,8 @@ func TestSkillPathsRefuseALockedSkillAndItsRecord(t *testing.T) {
 	}
 }
 
-// Verify commands modifying a locked skill, editing the lock record, or unlocking a skill are refused while reads and unrelated writes pass.
+// Verify commands modifying a locked skill or editing the lock record are refused while reads and unrelated writes pass. Running icebath
+// to unlock a skill is the self-protection guard's to refuse (TestTheGuardRefusesEveryRouteAnAgentCommandHas).
 func TestSkillLockRefusesWritesIntoALockedSkillButNotReads(t *testing.T) {
 	scope := lockedSkillsProfile(t)
 	home := scope.Home()
@@ -147,8 +148,6 @@ func TestSkillLockRefusesWritesIntoALockedSkillButNotReads(t *testing.T) {
 		"bash -c 'cp /etc/hosts {L}/SKILL.md'":             lock,
 		`python3 -c "open('{L}/SKILL.md','w').write('x')"`: lock,
 		"echo {} > {H}/skills/.usage.json":                 recordRefusal,
-		"icebath curator unlock locked-skill":              unlockRefusal,
-		"work curator unlock locked-skill":                 unlockRefusal,
 		"echo checking\nsed -i s/body/x/ {L}/SKILL.md":     lock,
 		"sudo -u root rm -rf {L}":                          lock,
 		"cd {L} && (cd /) ; echo x > SKILL.md":             lock,
@@ -218,8 +217,7 @@ func TestDamagedLockRecordFailsClosedOverEverySkill(t *testing.T) {
 			}
 			for _, command := range []string{"echo x > " + slashed(free, "SKILL.md"), "rm -fr " + slashed(home, "skills", "ops"),
 				"sed -i s/body/x/ " + slashed(free, "SKILL.md"), "echo {} > " + slashed(record),
-				"find " + slashed(home, "skills") + " -name SKILL.md -exec sed -i s/a/b/ {} +",
-				"icebath curator unlock free-skill"} {
+				"find " + slashed(home, "skills") + " -name SKILL.md -exec sed -i s/a/b/ {} +"} {
 				if got := SkillLock(scope, command, home, nil, hostRead); !unreadableLocks(got) {
 					t.Errorf("%q over a damaged lock record is refused with %q", command, got)
 				}
@@ -789,13 +787,6 @@ func TestSkillLockGuardsWritersOutsideTheFileVerbs(t *testing.T) {
 		{"git diff --output={L}/SKILL.md", lock},
 		{"git config --file {L}/x k v", lock},
 		{"git merge-file {L}/SKILL.md {T}/a {T}/b", lock},
-		{"icebath curator archive locked-skill", cliRefusal},
-		{"icebath curator restore locked-skill", cliRefusal},
-		{"icebath curator undo", cliRefusal},
-		{"icebath curator prune", cliRefusal},
-		{"icebath skills reset locked-skill", cliRefusal},
-		{"icebath skills update", cliRefusal},
-		{"icebath skills snapshot import {T}/snap.json", cliRefusal},
 		{"DESTDIR={L} make install", lock},
 		{"HOME={L} some-tool --init", lock},
 		{"some-tool --output {L}/out.md", lock},
@@ -808,8 +799,6 @@ func TestSkillLockGuardsWritersOutsideTheFileVerbs(t *testing.T) {
 		{"ls {L} | xargs echo", ""},
 		{"find {T} -name x | xargs rm", ""},
 		{"echo {T}/a | xargs rm", ""},
-		{"icebath curator restore free-skill", ""},
-		{"icebath skills update free-skill", ""},
 		{"some-tool {T}/x --verbose", ""},
 		{"PYTHONPATH={L}/scripts some-tool run", ""},
 	} {

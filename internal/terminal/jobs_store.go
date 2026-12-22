@@ -16,8 +16,8 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/running"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	"github.com/nickheyer/icebath/v2/pkg/safetext"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
-	"github.com/nickheyer/icebath/v2/pkg/term"
 )
 
 const (
@@ -59,7 +59,7 @@ func (r *Jobs) saveReceipt(j *Job) {
 	// The caller holds r.mu, which guards the owner fields, and keeps the job tracked until its receipt is written, so a parent never sees
 	// the completion before the result is durable.
 	record := receipt{ID: j.ID, Command: RedactCommand(j.Config, j.Command, true), Cwd: j.Cwd, Session: j.Session, Root: j.root, Started: j.StartedAt,
-		Ended: j.exitedAt, ExitCode: j.code, Reason: j.reason, Source: j.source, Notify: j.notify, Output: term.StripANSI(j.output)}
+		Ended: j.exitedAt, ExitCode: j.code, Reason: j.reason, Source: j.source, Notify: j.notify, Output: safetext.StripANSI(j.output)}
 	j.mu.Unlock()
 	record.Output = Redact(j.Config, record.Output, j.Command, true)
 	dir := receiptsDir(j.Config)

@@ -33,7 +33,7 @@ func TestAChatsFullReportHoldsItsProfilesLogs(t *testing.T) {
 	cfg := config.New(dir)
 	t.Cleanup(func() { cfg.Close() })
 	st := status.New(cfg)
-	c := &commands{debug: debug.New(cfg, st), made: map[string]string{}}
+	c := &commands{debug: debug.New(cfg, st), made: map[string]prepared{}}
 	if err := cfg.Load(); err != nil {
 		t.Fatal(err)
 	}
@@ -66,6 +66,6 @@ func TestAChatsFullReportHoldsItsProfilesLogs(t *testing.T) {
 	}
 	local, err := c.run(ctx, &slash.Call{Platform: "tui", Config: cfg, Argument: "local"})
 	if err != nil || !strings.Contains(local, "own line") || !strings.Contains(local, "every profile line") {
-		t.Errorf("/debug local from the terminal app = %q, %v, want both logs", local, err)
+		t.Errorf("/debug local from one of icebath's own clients = %q, %v, want both logs", local, err)
 	}
 }

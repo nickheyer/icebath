@@ -36,7 +36,7 @@ type Options struct {
 	// Force stops the processes the update closes or restarts at once, interrupting their active work and killing any that do not exit
 	// promptly, instead of waiting for the work to finish.
 	Force bool
-	// By records the trigger source (screen, slash, chat, or service); Profile records the caller profile.
+	// By records the trigger source (client, slash, chat, or service); Profile records the caller profile.
 	By, Profile string
 	// Session is the session the command ran in, so the chat it came from, if any, is told once icebath is back after the restart.
 	Session string
@@ -88,7 +88,7 @@ func (u *Updater) Plan(ctx context.Context, opts Options) (*Plan, error) {
 // again.
 func (u *Updater) plan(ctx context.Context, in install.Install, opts Options) (*Plan, error) {
 	p := &Plan{Install: in, Build: install.Running(), Route: route(in), Checked: install.Checked(), Ahead: -1}
-	if r := refusal(in, u.config); r != nil {
+	if r := u.refusal(in); r != nil {
 		p.Refusal = r.Words
 		return p, nil
 	}

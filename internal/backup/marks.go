@@ -45,7 +45,7 @@ func (b *Backup) markRestored(scope Scope) {
 		err = fsx.Write(b.markPath(), data, 0o600)
 	}
 	if err != nil {
-		log.Warn().Err(err).Msg("Failed to notify other running icebath processes about restore; they will reload files on restart")
+		log.Warn().Err(err).Msg("Failed to notify other running icebath processes about restore, so they reload the files when they restart")
 		return
 	}
 	b.mu.Lock()
@@ -77,7 +77,7 @@ func (b *Backup) restored(scope Scope) {
 	for _, restorer := range capable[Restorer](&b.Registry) {
 		if err := restorer.Restored(scope); err != nil {
 			log.Warn().Err(err).Strs("profiles", scope.Profiles).Bool("shared", scope.Shared).
-				Msg("Feature failed to reload restored files; it will reload them on restart")
+				Msg("Feature failed to reload restored files, and it reloads them when it restarts")
 		}
 	}
 	b.reread(scope)

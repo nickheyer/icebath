@@ -6,9 +6,9 @@
 #   APK_RSA_KEY                          RSA key for APK packages
 #   HOMEBREW_TAP_KEY, SCOOP_BUCKET_KEY   deploy keys for nickheyer/homebrew-tap and nickheyer/scoop-bucket (stable)
 #   AUR_KEY                              SSH key for AUR packages icebath-bin and icebath (stable)
-#   WINGET_TOKEN, CHOCOLATEY_API_KEY     WinGet PRs and Chocolatey push (stable; WINGET_TOKEN also submits Termux PRs unless TERMUX_TOKEN is set)
-#   PYPI_API_TOKEN                       PyPI token for icebath-cli (stable)
-#   CLOUDFLARE_API_TOKEN                 site deployment (stable); SKILLS_INDEX_TOKEN is optional
+#   WINGET_TOKEN, CHOCOLATEY_API_KEY     WinGet PRs and Chocolatey push (stable). WINGET_TOKEN also submits Termux PRs unless TERMUX_TOKEN is set
+#   PYPI_API_TOKEN                       PyPI token for icebath-server (stable)
+#   CLOUDFLARE_API_TOKEN                 site deployment (stable). SKILLS_INDEX_TOKEN is optional
 name: release
 
 on:
@@ -265,7 +265,7 @@ jobs:
           ARCH: ${{ matrix.arch }}
         run: |
           set -euo pipefail
-          # System stage copies no context files; use an empty dir and commit timestamp for reproducibility.
+          # The system stage copies no context files, so an empty dir and the commit timestamp keep it reproducible.
           context="$RUNNER_TEMP/context"
           mkdir -p "$context"
           docker buildx build --platform "linux/$ARCH" --target system -f Dockerfile \

@@ -10,7 +10,9 @@ import (
 	"strings"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/profile"
 	"github.com/nickheyer/icebath/v2/internal/slash"
+	"github.com/nickheyer/icebath/v2/internal/slash/views"
 	"github.com/nickheyer/icebath/v2/internal/tools"
 	toolsconfig "github.com/nickheyer/icebath/v2/internal/tools/config"
 	toolsserver "github.com/nickheyer/icebath/v2/internal/tools/server"
@@ -31,7 +33,7 @@ const (
 )
 
 // usage is the /tools argument syntax shown in help and error messages.
-const usage = "[list | search <words> | enable <tool or group>... | disable <tool or group>... | " +
+const usage = "[@profile] [list | <group or tool> | search <words> | enable <tool or group>... | disable <tool or group>... | " +
 	"place [<place> [enable <toolset>... | disable <toolset>... | base <toolset> | reset]]]"
 
 type filler struct {
@@ -47,32 +49,54 @@ func (f filler) Commands(*config.Config) []slash.Command {
 	return []slash.Command{{Name: command, UiAction: slash.OpenView(command), Usage: usage, Help: "List, search, and turn the agent's tools on or off", Run: f.run}}
 }
 
-// run dispatches /tools to the verb its first word names, showing the session's tools when there is none.
+// run dispatches /tools to the verb its first word names, in the profile an "@profile" prefix names or the session's own, showing
+// the session's tools when there is no verb and a group or a tool when the words name one.
 func (f filler) run(ctx context.Context, call *slash.Call) (string, error) {
-	words := strings.Fields(call.Argument)
+	cfg, rest := call.Config, strings.TrimSpace(call.Argument)
+	if named, after := profile.Split(call.Argument); named != "" {
+		reached, err := views.Profile(ctx, cfg, named)
+		if err != nil {
+			return "", err
+		}
+		cfg, rest = reached, after
+	}
+	words := strings.Fields(rest)
 	verb := ""
 	if len(words) > 0 {
 		verb = strings.ToLower(words[0])
 	}
 	switch verb {
 	case list:
-		return f.listed(ctx, call), nil
+		return f.listed(ctx, call, cfg), nil
 	case search:
-		return f.searched(call, words[1:])
+		return f.searched(cfg, words[1:])
 	case enable, disable:
-		return f.turned(ctx, call, verb, words[1:])
+		return f.turned(ctx, cfg, verb, words[1:])
 	case place:
-		return f.placed(ctx, call, words[1:])
+		return f.placed(ctx, cfg, words[1:])
 	case "":
-		return f.shown(ctx, call), nil
+		return f.shown(ctx, call, cfg), nil
 	}
-	return "", fmt.Errorf("Unknown /tools subcommand %q. Use /tools %s.", words[0], usage)
+	if said, ok := f.detailed(ctx, cfg, strings.Join(words, " "), told(call, cfg)); ok {
+		return said, nil
+	}
+	return "", fmt.Errorf("No tool, tool group or /tools subcommand is called %q. Use /tools %s.", strings.Join(words, " "), usage)
 }
 
-// shown lists the tools the session's place offers, grouped by toolset, each with the first sentence of its description.
-func (f filler) shown(ctx context.Context, call *slash.Call) string {
+// told returns how a /tools command in an answer names the profile of cfg: "/tools " for the session's own profile, and
+// "/tools @<profile> " for another one, so a command the answer suggests changes the profile the answer is about.
+func told(call *slash.Call, cfg *config.Config) string {
+	if call.Config == nil || cfg.Profile() == call.Config.Profile() {
+		return "/" + command + " "
+	}
+	return "/" + command + " @" + cfg.Profile() + " "
+}
+
+// shown lists the tools the session's place offers in the profile of cfg, grouped by toolset, each with the first sentence of its
+// description.
+func (f filler) shown(ctx context.Context, call *slash.Call, cfg *config.Config) string {
 	surface := call.Platform
-	listing := toolsserver.Listed(ctx, f.tools, call.Config, &surface)
+	listing := toolsserver.Listed(ctx, f.tools, cfg, &surface)
 	if len(listing.GetOffered()) == 0 {
 		return "No tools are available in this session."
 	}
@@ -98,10 +122,10 @@ func (f filler) shown(ctx context.Context, call *slash.Call) string {
 	return b.String()
 }
 
-// listed reports each toolset's state in the session's place: built-in, custom, and plugin or server toolsets, the tools the profile's
-// disabled list cuts from an enabled toolset, and any toolset configuration problems.
-func (f filler) listed(ctx context.Context, call *slash.Call) string {
-	listing := toolsserver.Listed(ctx, f.tools, call.Config, nil)
+// listed reports each toolset's state in the session's place in the profile of cfg: built-in, custom, and plugin or server toolsets,
+// the tools the profile's disabled list cuts from an enabled toolset, and any toolset configuration problems.
+func (f filler) listed(ctx context.Context, call *slash.Call, cfg *config.Config) string {
+	listing := toolsserver.Listed(ctx, f.tools, cfg, nil)
 	at := placeOf(listing, call.Platform)
 	held := map[string]bool{}
 	var b strings.Builder
@@ -133,8 +157,8 @@ func (f filler) listed(ctx context.Context, call *slash.Call) string {
 		for _, set := range sets {
 			b.WriteString("\n  " + setLine(set, held, at == nil))
 			if cut := set.GetDisabled(); len(cut) > 0 && len(cut) < len(set.GetTools()) {
-				fmt.Fprintf(&b, "\n      %s turned off in the disabled tools list (run /tools enable %s to restore)", strings.Join(cut, ", "),
-					strings.Join(cut, " "))
+				fmt.Fprintf(&b, "\n      %s turned off in the disabled tools list (run %senable %s to restore)", strings.Join(cut, ", "),
+					told(call, cfg), strings.Join(cut, " "))
 			}
 		}
 	}
@@ -180,12 +204,12 @@ func setLine(set *toolsv1.Set, held map[string]bool, anywhere bool) string {
 	return line
 }
 
-// searched runs one tool_search query made of the remaining words and lists the matches.
-func (f filler) searched(call *slash.Call, words []string) (string, error) {
+// searched runs one tool_search query made of the remaining words against the profile of cfg and lists the matches.
+func (f filler) searched(cfg *config.Config, words []string) (string, error) {
 	if len(words) == 0 {
 		return "Usage: /tools search <words>\n  Example: /tools search github create issue", nil
 	}
-	found, err := toolsserver.Searched(f.tools, call.Config, []string{strings.Join(words, " ")}, 0)
+	found, err := toolsserver.Searched(f.tools, cfg, []string{strings.Join(words, " ")}, 0)
 	if err != nil {
 		return "", err
 	}
@@ -207,8 +231,8 @@ func (f filler) searched(call *slash.Call, words []string) (string, error) {
 	return b.String(), nil
 }
 
-// turned enables or disables the named tools, toolsets, groups, or "server:tool" MCP tools for the session's profile.
-func (f filler) turned(ctx context.Context, call *slash.Call, verb string, names []string) (string, error) {
+// turned enables or disables the named tools, toolsets, groups, or "server:tool" MCP tools for the profile of cfg.
+func (f filler) turned(ctx context.Context, cfg *config.Config, verb string, names []string) (string, error) {
 	if len(names) == 0 {
 		return fmt.Sprintf("Usage: /tools %s <tool or group>...\n  Example: /tools %s web\n  For one MCP server tool: /tools %s github:create_issue",
 			verb, verb, verb), nil
@@ -216,16 +240,17 @@ func (f filler) turned(ctx context.Context, call *slash.Call, verb string, names
 	if err := widening(ctx, verb == enable); err != nil {
 		return "", err
 	}
-	response, err := toolsserver.Turned(f.tools, call.Config, names, verb == enable)
+	response, err := toolsserver.Turned(f.tools, cfg, names, verb == enable)
 	if err != nil {
 		return "", err
 	}
 	return response.GetSaid(), nil
 }
 
-// placed lists places, shows one, or changes its base toolset, toolset additions and exclusions, or defaults.
-func (f filler) placed(ctx context.Context, call *slash.Call, words []string) (string, error) {
-	listing := toolsserver.Listed(ctx, f.tools, call.Config, nil)
+// placed lists the places of the profile of cfg, shows one, or changes its base toolset, toolset additions and exclusions, or
+// defaults.
+func (f filler) placed(ctx context.Context, cfg *config.Config, words []string) (string, error) {
+	listing := toolsserver.Listed(ctx, f.tools, cfg, nil)
 	if len(words) == 0 {
 		if len(listing.GetPlaces()) == 0 {
 			return "No places are configured.", nil
@@ -264,7 +289,142 @@ func (f filler) placed(ctx context.Context, call *slash.Call, words []string) (s
 	if err := widening(ctx, arrangement.On || arrangement.Base != nil || arrangement.Reset); err != nil {
 		return "", err
 	}
-	return toolsserver.Arranged(f.tools, call.Config, at.GetName(), arrangement)
+	return toolsserver.Arranged(f.tools, cfg, at.GetName(), arrangement)
+}
+
+// detailed describes the tool group or the tool that named names in the profile of cfg, matching group titles, tool names and tool
+// titles without regard to letter case. It reports false when nothing is called that.
+func (f filler) detailed(ctx context.Context, cfg *config.Config, named, prefix string) (string, bool) {
+	listing := toolsserver.Listed(ctx, f.tools, cfg, nil)
+	for _, group := range listing.GetGroups() {
+		if strings.EqualFold(group.GetTitle(), named) {
+			return groupDetail(group, listing.GetTools()), true
+		}
+	}
+	for _, tool := range listing.GetTools() {
+		if strings.EqualFold(tool.GetName(), named) || strings.EqualFold(tool.GetTitle(), named) {
+			return toolDetail(tool, prefix), true
+		}
+	}
+	return "", false
+}
+
+// groupDetail describes a tool group: its standing, each of its tools on or off with the reason an enabled one cannot run, where an
+// externally managed group is managed, and the settings sections that hold its options.
+func groupDetail(group *toolsv1.Group, all []*toolsv1.Tool) string {
+	var b strings.Builder
+	b.WriteString(group.GetTitle() + ": " + group.GetState())
+	if note := group.GetNote(); note != "" {
+		b.WriteString(", " + note)
+	}
+	if group.GetManagement() == toolsv1.GroupManagement_GROUP_MANAGEMENT_EXTERNAL {
+		if state := group.GetManagedState(); state != "" {
+			b.WriteString(" (" + state + ")")
+		}
+		if note := group.GetManagedNote(); note != "" {
+			b.WriteString("\n" + note)
+		}
+	}
+	for _, tool := range all {
+		if tool.GetGroup() != group.GetTitle() {
+			continue
+		}
+		fmt.Fprintf(&b, "\n  %-4s %s", toolState(tool), tool.GetName())
+		if about := cmp.Or(tool.GetAbout(), firstSentence(tool.GetDescription())); about != "" {
+			b.WriteString("  " + about)
+		}
+		if lacks := tool.GetLacks(); lacks != "" && !tool.GetDisabled() {
+			b.WriteString("\n       Cannot run: " + lacks)
+		}
+	}
+	if refs := group.GetSectionRefs(); len(refs) > 0 {
+		var keys []string
+		for _, ref := range refs {
+			keys = append(keys, ref.GetKey()+" ("+cmp.Or(ref.GetTitle(), ref.GetKey())+")")
+		}
+		b.WriteString("\nOptions in /settings: " + strings.Join(keys, ", "))
+	}
+	if link := group.GetLink(); link != nil {
+		if guidance := link.GetGuidance(); guidance != "" {
+			b.WriteString("\n" + guidance)
+		}
+		if command := link.GetSlashCommand(); command != "" {
+			b.WriteString("\nManage it with /" + command + ".")
+		}
+	}
+	return b.String()
+}
+
+// toolDetail describes one tool: its title and name, what it does, its toolset and group, whether it is on and can run, how a session
+// loads it, its weight in every request, and the kind and fields of its result. prefix is the /tools command, with its profile, that
+// a suggested change runs.
+func toolDetail(tool *toolsv1.Tool, prefix string) string {
+	var b strings.Builder
+	b.WriteString(cmp.Or(tool.GetTitle(), tool.GetName()) + " (" + tool.GetName() + ")")
+	if about := cmp.Or(tool.GetAbout(), firstSentence(tool.GetDescription())); about != "" {
+		b.WriteString("\n" + about)
+	}
+	fmt.Fprintf(&b, "\nToolset: %s, group: %s", cmp.Or(tool.GetToolset(), "none"), cmp.Or(tool.GetGroup(), "none"))
+	switch {
+	case tool.GetDisabled():
+		b.WriteString("\nOff: turned off in the disabled tools list. Run " + prefix + "enable " + tool.GetName() + " to turn it on.")
+	case tool.GetLacks() != "":
+		b.WriteString("\nOn, but it cannot run: " + tool.GetLacks())
+	default:
+		b.WriteString("\nOn")
+	}
+	if why := tool.GetSearch(); why != "" {
+		b.WriteString("\nLoaded through tool search: " + why)
+	}
+	if tokens := tool.GetTokens(); tokens > 0 {
+		b.WriteString("\nAdds about " + strs.Count(int(tokens), "token") + " to every request that offers it.")
+	}
+	display := tool.GetDisplay()
+	if kind := resultKind(display.GetViewKind()); kind != "" {
+		b.WriteString("\nResult: " + kind)
+	}
+	if properties := display.GetReturns().GetFields()["properties"].GetStructValue().GetFields(); len(properties) > 0 {
+		b.WriteString("\nResult fields: " + strings.Join(slices.Sorted(maps.Keys(properties)), ", "))
+	}
+	return b.String()
+}
+
+// toolState is the state column of a tool in a group: on or off.
+func toolState(tool *toolsv1.Tool) string {
+	if tool.GetDisabled() {
+		return "off"
+	}
+	return "on"
+}
+
+// resultKind names a kind of tool result in words, or returns empty for a tool of no listed kind.
+func resultKind(kind toolsv1.ToolViewKind) string {
+	switch kind {
+	case toolsv1.ToolViewKind_TOOL_VIEW_KIND_DIFF:
+		return "a change to files, as a diff"
+	case toolsv1.ToolViewKind_TOOL_VIEW_KIND_TERMINAL:
+		return "a command's output and exit code"
+	case toolsv1.ToolViewKind_TOOL_VIEW_KIND_CONTENT_BLOCKS:
+		return "content blocks of an MCP server or an extension"
+	case toolsv1.ToolViewKind_TOOL_VIEW_KIND_MEDIA_IMAGE:
+		return "an image"
+	case toolsv1.ToolViewKind_TOOL_VIEW_KIND_MEDIA_VIDEO:
+		return "a video"
+	case toolsv1.ToolViewKind_TOOL_VIEW_KIND_TASK_LIST:
+		return "the session task list"
+	case toolsv1.ToolViewKind_TOOL_VIEW_KIND_SEARCH_RESULTS:
+		return "search results"
+	case toolsv1.ToolViewKind_TOOL_VIEW_KIND_CONNECTIONS:
+		return "connections"
+	case toolsv1.ToolViewKind_TOOL_VIEW_KIND_DELEGATION:
+		return "work handed to subagents"
+	case toolsv1.ToolViewKind_TOOL_VIEW_KIND_CLARIFY:
+		return "a question to you and your answer"
+	case toolsv1.ToolViewKind_TOOL_VIEW_KIND_FILE_READ:
+		return "the contents of a file, a page or a document"
+	default:
+		return ""
+	}
 }
 
 // widening blocks profile-wide changes that enable tools when the sender cannot relax session-wide protections (see tools.GuardOf),
@@ -367,6 +527,13 @@ func (f filler) Fill(_ context.Context, ask slash.Ask) ([]slash.Value, bool) {
 			if !standing.Group.External() {
 				out = append(out, slash.Value{Text: standing.Group.Title, About: standing.State})
 			}
+		}
+	case "group or tool":
+		for _, standing := range f.tools.Standings(ask.Config) {
+			out = append(out, slash.Value{Text: standing.Group.Title, About: standing.State})
+		}
+		for _, def := range f.tools.Of(ask.Config) {
+			out = append(out, slash.Value{Text: def.Name, About: def.Label()})
 		}
 	case "place", "<place>":
 		for _, at := range f.tools.Places() {

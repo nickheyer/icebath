@@ -206,7 +206,7 @@ func TestRepairDeclaredNeverMakesTheHistoryAgainEmpty(t *testing.T) {
 			sum := fileSum(t, path)
 			repaired, err := (admin{st}).RepairDeclared(t.Context(), true)
 			if err != nil || repaired.Repaired || !strings.Contains(repaired.Failure, "the table "+table) ||
-				!strings.Contains(repaired.Failure, "which holds its history") || !strings.Contains(repaired.Failure, "Rescue in /storage") {
+				!strings.Contains(repaired.Failure, "which holds its history") || !strings.Contains(repaired.Failure, "/storage rescue") {
 				t.Fatalf("repair without %s returned %+v, %v", table, repaired, err)
 			}
 			if fileSum(t, path) != sum || fsx.Lexists(path+reconcileScratch) || len(malformedBackups(path)) != 0 {
@@ -356,9 +356,9 @@ func TestReconcileForBrowseLeavesLossAndOtherLayoutsAlone(t *testing.T) {
 		statements []string
 		words      []string
 	}{
-		{"history", []string{`DROP TABLE messages`}, []string{"the table messages, which holds its history", "Rescue in /storage"}},
+		{"history", []string{`DROP TABLE messages`}, []string{"the table messages, which holds its history", "/storage rescue"}},
 		{"layout", []string{`DROP TABLE telegram_topic_modes`, `CREATE TABLE telegram_topic_modes (x TEXT)`},
-			[]string{"incompatible schema", "nothing was changed", "Repair in /storage"}},
+			[]string{"incompatible schema", "nothing was changed", "/storage repair"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			st, path, _ := repairFixture(t)
@@ -427,7 +427,7 @@ func TestReconcileForBrowseNamesAFileItCantWrite(t *testing.T) {
 	}
 }
 
-// Verify timed-out scan signatures are cached across polls, recommend Repair in /storage rather than
+// Verify timed-out scan signatures are cached across polls, recommend /storage repair rather than
 // claiming another process owns the file, and invalidate once the database changes.
 func TestReconcileForBrowseRemembersAScanThatRanPastItsBudget(t *testing.T) {
 	st, path, _ := repairFixture(t)
@@ -451,7 +451,7 @@ func TestReconcileForBrowseRemembersAScanThatRanPastItsBudget(t *testing.T) {
 		caught, err := a.ReconcileForBrowse(t.Context())
 		drift, ok := errors.AsType[*fault.Drift](err)
 		if caught || !ok || drift.Owned || !strings.Contains(err.Error(), "too large to verify") ||
-			!strings.Contains(err.Error(), "Repair in /storage") || !strings.Contains(err.Error(), "Nothing was changed") ||
+			!strings.Contains(err.Error(), "/storage repair") || !strings.Contains(err.Error(), "Nothing was changed") ||
 			strings.Contains(err.Error(), "active icebath process") {
 			t.Fatalf("budget-exceeded ReconcileForBrowse = %v, %v", caught, err)
 		}

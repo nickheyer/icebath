@@ -477,7 +477,7 @@ type edit struct {
 }
 
 // Apply atomically applies changes at the profile level with optimistic concurrency and lock/secret validation.
-// A map value replaces any existing map at that key; patch intent is fixed on first preparation so retries preserve concurrent sibling edits.
+// A map value replaces any existing map at that key. Patch intent is fixed on first preparation so retries preserve concurrent sibling edits.
 func (p *Profile) Apply(ctx context.Context, changes []Change) error {
 	if len(changes) == 0 {
 		return nil
@@ -813,7 +813,7 @@ func (b *Backend) poll() {
 func (b *Backend) tick() (wake time.Time) {
 	defer func() {
 		if r := recover(); r != nil {
-			log.Warn().Str("error", fmt.Sprint(r)).Msg("Remote Config: poll loop error; retrying")
+			log.Warn().Str("error", fmt.Sprint(r)).Msg("Remote Config: the poll loop failed and starts again")
 			wake = time.Now().Add(pollFloor)
 		}
 	}()

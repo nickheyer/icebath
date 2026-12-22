@@ -3,65 +3,140 @@ syntax = "proto3";
 package icebath.plugins.teamspipeline.v1;
 
 import "google/protobuf/timestamp.proto";
+import "icebath/options/v1/options.proto";
 
 service TeamsPipelineService {
   // Returns Microsoft Teams meeting pipeline status and configuration errors.
-  rpc Status(ProfileRequest) returns (StatusResponse);
+  rpc Status(ProfileRequest) returns (StatusResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
   // Lists meeting pipeline jobs, ordered by most recently updated.
-  rpc Jobs(JobsRequest) returns (JobsResponse);
-  // Returns a single meeting job with its summary and delivery results.
-  rpc Job(JobRequest) returns (JobResponse);
-  // Re-runs a meeting pipeline job immediately.
-  rpc Run(JobRequest) returns (JobResponse);
-  // Enables or disables the Teams meeting pipeline.
-  rpc Switch(SwitchRequest) returns (StatusResponse);
+  rpc Jobs(JobsRequest) returns (JobsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Returns a single meeting job with its summary and delivery results. An empty id returns the latest summarized meeting, and
+  // NotFound says "No meeting summaries yet." when there is none.
+  rpc Job(JobRequest) returns (JobResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Re-runs a meeting pipeline job immediately. An empty id retries the latest failed meeting or meeting with a retry pending, and
+  // NotFound says "No failed meetings or pending retries." when there is none.
+  // A request sent again with the same request_id gets the first answer and does nothing twice.
+  rpc Run(RunRequest) returns (JobResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Streams the pipeline status and its jobs: both at once, then again each time either differs from the last answer sent, when a
+  // meeting job changes in this or another icebath instance, a Microsoft Graph subscription changes, the Teams meetings service starts
+  // or stops, or a setting changes. Every message is the whole status and job list, so a client that lost the stream opens it again with
+  // no cursor and holds the pipeline as it is.
+  rpc Watch(JobsRequest) returns (stream WatchResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Enables or disables the Teams meeting pipeline. Enabling needs a connection allowed to lower a protection (CanLower).
+  rpc Switch(SwitchRequest) returns (StatusResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
   // Renews expiring Microsoft Graph subscriptions and creates missing ones.
-  rpc Maintain(ProfileRequest) returns (SaidResponse);
-  // Executes a /teams-pipeline subcommand string on the server.
-  rpc Command(CommandRequest) returns (SaidResponse);
+  // A request sent again with the same request_id gets the first answer and does nothing twice.
+  rpc Maintain(MaintainRequest) returns (SaidResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Executes /teams-pipeline words on the server, as the slash command does.
+  // A request sent again with the same request_id gets the first answer and does nothing twice.
+  rpc Command(CommandRequest) returns (SaidResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
 }
 
+// Names the profile of a call.
 message ProfileRequest {
   // Profile name; defaults to the active profile when empty.
   string profile = 1;
 }
 
+// Asks for meeting jobs (Jobs, Watch).
 message JobsRequest {
+  // Profile name; defaults to the active profile when empty.
   string profile = 1;
-  // Filter by job status; returns all statuses when empty.
-  string status = 2;
+  // Job statuses to list (see Job.status); every status when empty. A status no job can have is refused with InvalidArgument, naming
+  // the known ones.
+  repeated string statuses = 2;
+  // Maximum jobs to return; every job when 0.
   int32 limit = 3;
 }
 
+// Names a meeting job.
 message JobRequest {
+  // Profile name; defaults to the active profile when empty.
   string profile = 1;
-  // Job ID or Teams meeting ID.
+  // Job ID or Teams meeting ID. Empty picks the latest job a call takes: for Job the latest summarized meeting, for Run the latest
+  // failed meeting or meeting with a retry pending.
   string id = 2;
   // Re-send summaries even to targets that already received delivery.
   bool force = 3;
 }
 
-message SwitchRequest {
+// Names the meeting job Run runs again.
+message RunRequest {
+  // Profile name; defaults to the active profile when empty.
   string profile = 1;
+  // Job ID or Teams meeting ID. Empty picks the latest failed meeting or meeting with a retry pending.
+  string id = 2;
+  // Re-send summaries even to targets that already received delivery.
+  bool force = 3;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 4;
+}
+
+// Asks to renew the profile's expiring Microsoft Graph subscriptions and create missing ones.
+message MaintainRequest {
+  // Profile name; defaults to the active profile when empty.
+  string profile = 1;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 2;
+}
+
+// Turns the pipeline on or off.
+message SwitchRequest {
+  // Profile name; defaults to the active profile when empty.
+  string profile = 1;
+  // True enables meeting summaries, false disables them.
   bool on = 2;
 }
 
+// Runs /teams-pipeline words.
 message CommandRequest {
+  // Profile name; defaults to the active profile when empty.
   string profile = 1;
+  // The words after /teams-pipeline, such as "jobs failed".
   string line = 2;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 3;
 }
 
+// A plain answer.
 message SaidResponse {
+  // What happened, in sentences.
   string said = 1;
 }
 
 // Microsoft Graph change-notification subscription.
 message Subscription {
+  // Microsoft Graph subscription ID.
   string id = 1;
+  // Graph resource the subscription watches, and the change types it reports.
   string resource = 2;
   string change = 3;
   // Subscription state: active, expired, or missing_remote.
   string status = 4;
+  // When it expires, when it was last renewed, and when its last notification arrived.
   google.protobuf.Timestamp expires = 5;
   google.protobuf.Timestamp renewed = 6;
   google.protobuf.Timestamp last_notice = 7;
@@ -69,23 +144,30 @@ message Subscription {
 
 // Processing state for a single Teams meeting.
 message Job {
+  // Job ID.
   string id = 1;
-  // Pipeline state: received, resolving_meeting, fetching_transcript, downloading_recording, transcribing_audio, summarizing, delivering, completed, failed, or retry_scheduled.
+  // Pipeline state: received, resolving_meeting, fetching_transcript, downloading_recording, transcribing_audio, summarizing,
+  // delivering, completed, failed, or retry_scheduled.
   string status = 2;
+  // Teams meeting ID, title and join link.
   string meeting_id = 3;
   string title = 4;
   string join_url = 5;
+  // Tries made, and when the next one is due (unset when none is planned).
   int32 tries = 6;
   google.protobuf.Timestamp next = 7;
+  // When the job was created and last changed.
   google.protobuf.Timestamp created = 8;
   google.protobuf.Timestamp updated = 9;
   // Processing strategy: transcript_first or recording_stt_fallback.
   string strategy = 10;
+  // Why the last try failed; empty when it did not.
   string error = 11;
   // Markdown summary text; empty until generated.
   string summary = 12;
   // Delivery results formatted as "<target>: <message>".
   repeated string delivered = 13;
+  // Scheduled start and end of the meeting, and its participants' display names.
   google.protobuf.Timestamp start = 14;
   google.protobuf.Timestamp end = 15;
   repeated string participants = 16;
@@ -93,6 +175,7 @@ message Job {
 
 // Overall Teams pipeline health and configuration state.
 message Standing {
+  // True when meeting summaries are enabled.
   bool enabled = 1;
   // App registration source, Microsoft Graph tenant ID, client ID, and missing fields.
   string from = 2;
@@ -102,26 +185,49 @@ message Standing {
   // Webhook notification URL and whether a client secret is configured.
   string notify = 6;
   bool secret = 7;
+  // Graph resources the pipeline subscribes to.
   repeated string resources = 8;
+  // Delivery targets of the summaries, as a comma-separated address list.
   string deliver = 9;
+  // Graph subscriptions, soonest to expire first.
   repeated Subscription subscriptions = 10;
   // Job counts keyed by status.
   map<string, int32> jobs = 11;
+  // Blocking configuration errors and non-fatal warnings, each a sentence.
   repeated string problems = 12;
   repeated string warnings = 13;
+  // True while the Teams meetings service runs.
   bool running = 14;
+  // The most recently updated job; unset when there is none.
+  Job newest = 15;
 }
 
+// Pipeline status.
 message StatusResponse {
+  // The pipeline's state.
   Standing standing = 1;
+  // The state in sentences, as /teams-pipeline status says it, or what a Switch call did.
   string said = 2;
 }
 
+// Meeting jobs.
 message JobsResponse {
+  // Jobs, most recently updated first.
   repeated Job jobs = 1;
 }
 
+// One meeting job.
 message JobResponse {
+  // The job.
   Job job = 1;
+  // What a Run call did, in sentences.
   string said = 2;
+}
+
+// One answer of a Watch stream.
+message WatchResponse {
+  // The pipeline's state.
+  Standing standing = 1;
+  // The jobs the request asks for, most recently updated first.
+  repeated Job jobs = 2;
 }

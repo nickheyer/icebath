@@ -55,8 +55,8 @@ func (c checks) profile(_ context.Context, cfg *config.Config) ([]doctor.Finding
 	case config.FromManaged:
 		finding.Fix = "Ask your administrator to set CPU profile to a file name such as " + name + "."
 	default:
-		finding.Fix = "Set CPU profile in /settings to a file name such as " + name + ", which is kept in the profiles folder under logs, " +
-			"or let /doctor change it."
+		finding.Fix = "Set /settings " + diagnosticsconfig.CPUProfile + " to a file name such as " + name + ", which is kept in the " +
+			"profiles folder under logs, or let /doctor fix change it."
 		finding.Repair = func(context.Context) (string, error) {
 			if err := cfg.Set(diagnosticsconfig.CPUProfile, name); err != nil {
 				return "", err
@@ -85,14 +85,15 @@ func (c checks) memory(_ context.Context, cfg *config.Config) ([]doctor.Finding,
 	}
 	if !cfg.GetBool(diagnosticsconfig.Watch) {
 		findings = append(findings, doctor.Finding{Status: doctor.Note, Text: "Memory monitor is off", Key: "watch",
-			Fix:    "Enable Memory monitor in /settings so icebath exits cleanly with a dump instead of being killed when memory runs out.",
+			Fix: "Turn on /settings " + diagnosticsconfig.Watch + " so icebath exits cleanly with a dump instead of being killed when " +
+				"memory runs out.",
 			Repair: c.watch(cfg)})
 	} else if levels.Set && levels.Last > levels.Budget {
 		// Check whether Cache limit pushes the final threshold past the live-heap budget.
 		findings = append(findings, doctor.Finding{Status: doctor.Warn, Text: "Cache limit is too high for the memory limit", Key: "level",
 			Detail: strs.Size(float64(levels.High)) + " set, " + strs.Size(float64(levels.Budget)) + " limit",
-			Fix: "Lower Cache limit in /settings, or clear it to use 70% of the memory limit, so icebath exits cleanly before running out " +
-				"of memory.",
+			Fix: "Lower /settings " + diagnosticsconfig.MemoryHigh + ", or clear it to use 70% of the memory limit, so icebath exits " +
+				"cleanly before running out of memory.",
 			Repair: c.level(cfg)})
 	}
 	for _, dump := range c.diagnostics.Dumps() {
@@ -131,10 +132,11 @@ func (c checks) dumps(context.Context, *config.Config) ([]doctor.Finding, error)
 	folder := c.diagnostics.Folder()
 	if info, err := os.Stat(folder); err == nil && !info.IsDir() {
 		return []doctor.Finding{{Status: doctor.Warn, Text: "Memory dump folder is a file", Detail: filepath.Clean(folder), Key: "file",
-			Fix: "Point Dump folder in /settings to a folder, or move the existing file."}}, nil
+			Fix: "Point /settings " + diagnosticsconfig.DumpFolder + " to a folder, or move the existing file."}}, nil
 	} else if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return []doctor.Finding{{Status: doctor.Warn, Text: "Memory dump folder is unreadable", Detail: doctor.Said(err),
-			Key: "unreadable", Fix: "Make the folder readable by the icebath user, or change Dump folder in /settings."}}, nil
+			Key: "unreadable", Fix: "Make the folder readable by the icebath user, or change /settings " + diagnosticsconfig.DumpFolder +
+				"."}}, nil
 	}
 	dumps := c.diagnostics.Dumps()
 	if len(dumps) == 0 {
@@ -176,6 +178,6 @@ func (c checks) stop(context.Context, *config.Config) ([]doctor.Finding, error) 
 		return []doctor.Finding{{Status: doctor.Good, Text: "The systemd stop timeout covers shutdown", Detail: detail}}, nil
 	}
 	return []doctor.Finding{{Status: doctor.Warn, Text: "The systemd stop timeout is shorter than shutdown", Detail: detail, Key: "short",
-		Fix: "Set TimeoutStopSec in " + a.Unit + " to at least " + strs.Rounded(a.Needed) + ", or lower Shutdown watchdog in /settings, " +
-			"so systemd does not kill icebath before it finishes stopping."}}, nil
+		Fix: "Set TimeoutStopSec in " + a.Unit + " to at least " + strs.Rounded(a.Needed) + ", or lower /settings " +
+			diagnosticsconfig.ShutdownGrace + ", so systemd does not kill icebath before it finishes stopping."}}, nil
 }

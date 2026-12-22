@@ -26,9 +26,6 @@ type Spec struct {
 	// Slug identifies the project in commands and branches; derived from Name if empty.
 	Slug        string
 	Description string
-	Icon        string
-	// Color is an optional accent color such as #4f8cff.
-	Color string
 	// Folders are absolute paths (leading ~ allowed), with the first entry as the main folder.
 	Folders []string
 	// Board is an optional task board slug to bind to the created project.
@@ -45,12 +42,6 @@ func (p *Projects) Create(ctx context.Context, spec Spec) (Project, error) {
 		return Project{}, err
 	}
 	if made.Description, err = about(spec.Description); err != nil {
-		return Project{}, err
-	}
-	if made.Icon, err = mark(spec.Icon); err != nil {
-		return Project{}, err
-	}
-	if made.Color, err = colorOf(spec.Color); err != nil {
 		return Project{}, err
 	}
 	slug := ""
@@ -106,7 +97,7 @@ func (p *Projects) Create(ctx context.Context, spec Spec) (Project, error) {
 	var failed error
 	if board != "" {
 		if err := p.Bind(ctx, board, made.ID); err != nil {
-			failed = fmt.Errorf("Failed to bind board %s to project %s: %w", board, made.Title(), err)
+			failed = fmt.Errorf("Failed to bind board %s to project %s: %w", board, made.Name, err)
 		}
 	}
 	p.after(ctx, Project{}, made)
@@ -120,9 +111,9 @@ func shape(projects []Project, made Project, folders []string, slug string, head
 		made.Slug = unique(projects, slugify(made.Name), heads)
 	} else if at := slugged(projects, made.Slug); at >= 0 && projects[at].Archived {
 		return Project{}, fmt.Errorf("The slug %s is already used by archived project %s. Choose another slug or delete that project first.", made.Slug,
-			projects[at].Title())
+			projects[at].Name)
 	} else if at >= 0 {
-		return Project{}, fmt.Errorf("The slug %s is already used by project %s. Choose another slug.", made.Slug, projects[at].Title())
+		return Project{}, fmt.Errorf("The slug %s is already used by project %s. Choose another slug.", made.Slug, projects[at].Name)
 	}
 	now := time.Now().UTC().Truncate(time.Second)
 	made.Created, made.Folders = now, nil
@@ -192,10 +183,10 @@ func admit(projects []Project, project Project, folder string) error {
 		case key(kept.Path) == key(folder):
 			return &Taken{Folder: kept.Path, Project: project}
 		case holds(kept.Path, folder):
-			return fmt.Errorf("Folder %s is inside %s, which already belongs to %s.", filepath.Clean(folder), filepath.Clean(kept.Path), project.Title())
+			return fmt.Errorf("Folder %s is inside %s, which already belongs to %s.", filepath.Clean(folder), filepath.Clean(kept.Path), project.Name)
 		case holds(folder, kept.Path):
 			return fmt.Errorf("Folder %s contains %s, which already belongs to %s. Remove that folder first.", filepath.Clean(folder),
-				filepath.Clean(kept.Path), project.Title())
+				filepath.Clean(kept.Path), project.Name)
 		}
 	}
 	return nil
@@ -203,15 +194,15 @@ func admit(projects []Project, project Project, folder string) error {
 
 // Change specifies project fields to update; nil fields are left unchanged.
 type Change struct {
-	Name, Description, Icon, Color *string
+	Name, Description *string
 }
 
 // Update applies non-nil fields in change to the project with the given ID.
 func (p *Projects) Update(ctx context.Context, id string, change Change) (Project, error) {
-	if change.Name == nil && change.Description == nil && change.Icon == nil && change.Color == nil {
-		return Project{}, errors.New("Specify a name, description, icon, or color to update.")
+	if change.Name == nil && change.Description == nil {
+		return Project{}, errors.New("Specify a name or description to update.")
 	}
-	var name, description, icon, color string
+	var name, description string
 	var err error
 	if change.Name != nil {
 		if name, err = named(*change.Name); err != nil {
@@ -220,16 +211,6 @@ func (p *Projects) Update(ctx context.Context, id string, change Change) (Projec
 	}
 	if change.Description != nil {
 		if description, err = about(*change.Description); err != nil {
-			return Project{}, err
-		}
-	}
-	if change.Icon != nil {
-		if icon, err = mark(*change.Icon); err != nil {
-			return Project{}, err
-		}
-	}
-	if change.Color != nil {
-		if color, err = colorOf(*change.Color); err != nil {
 			return Project{}, err
 		}
 	}
@@ -245,12 +226,6 @@ func (p *Projects) Update(ctx context.Context, id string, change Change) (Projec
 		}
 		if change.Description != nil {
 			projects[at].Description = description
-		}
-		if change.Icon != nil {
-			projects[at].Icon = icon
-		}
-		if change.Color != nil {
-			projects[at].Color = color
 		}
 		changed = projects[at]
 		return projects, nil
@@ -311,7 +286,7 @@ func (p *Projects) RemoveFolder(ctx context.Context, id, path string) (Project, 
 		folders := projects[at].Folders
 		if len(folders) == 1 {
 			return nil, fmt.Errorf("%s is the only folder in %s, and a project requires at least one folder. Archive the project instead.",
-				filepath.Clean(folders[place].Path), projects[at].Title())
+				filepath.Clean(folders[place].Path), projects[at].Name)
 		}
 		projects[at].Folders = slices.Delete(folders, place, place+1)
 		changed = projects[at]
@@ -399,7 +374,7 @@ func matched(project Project, text string) (int, error) {
 	if filepath.IsAbs(written) {
 		said = filepath.Clean(written)
 	}
-	return -1, fmt.Errorf("%s is not a folder in %s. Current folders: %s.", said, project.Title(), strs.And(shown))
+	return -1, fmt.Errorf("%s is not a folder in %s. Current folders: %s.", said, project.Name, strs.And(shown))
 }
 
 // Archived summarizes the project state and unbound resources after archiving or restoring.
@@ -419,9 +394,9 @@ func (p *Projects) Archive(ctx context.Context, id string, archive bool) (Archiv
 		}
 		switch {
 		case archive && projects[at].Archived:
-			return nil, fmt.Errorf("Project %s is already archived.", projects[at].Title())
+			return nil, fmt.Errorf("Project %s is already archived.", projects[at].Name)
 		case !archive && !projects[at].Archived:
-			return nil, fmt.Errorf("Project %s is not archived.", projects[at].Title())
+			return nil, fmt.Errorf("Project %s is not archived.", projects[at].Name)
 		}
 		was = copied(projects[at : at+1])[0]
 		projects[at].Archived = archive
@@ -433,7 +408,7 @@ func (p *Projects) Archive(ctx context.Context, id string, archive bool) (Archiv
 	ctx = context.WithoutCancel(ctx)
 	var err error
 	if archive {
-		done.Boards, err = p.unbind(ctx, done.Project.ID, "the archived project "+done.Project.Title())
+		done.Boards, err = p.unbind(ctx, done.Project.ID, "the archived project "+done.Project.Name)
 		done.Profiles = p.forget(done.Project)
 	}
 	p.after(ctx, was, done.Project)
@@ -449,7 +424,7 @@ func (p *Projects) Delete(ctx context.Context, id string) error {
 			return nil, err
 		}
 		if !projects[at].Archived {
-			return nil, fmt.Errorf("Project %s is not archived. Archive it before deleting.", projects[at].Title())
+			return nil, fmt.Errorf("Project %s is not archived. Archive it before deleting.", projects[at].Name)
 		}
 		gone = projects[at]
 		return slices.Delete(projects, at, at+1), nil
@@ -457,7 +432,7 @@ func (p *Projects) Delete(ctx context.Context, id string) error {
 		return err
 	}
 	ctx = context.WithoutCancel(ctx)
-	_, err := p.unbind(ctx, gone.ID, "the deleted project "+gone.Title())
+	_, err := p.unbind(ctx, gone.ID, "the deleted project "+gone.Name)
 	p.forget(gone)
 	p.after(ctx, gone, Project{})
 	return err

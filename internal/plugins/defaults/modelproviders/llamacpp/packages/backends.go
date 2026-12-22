@@ -36,7 +36,7 @@ func (b Build) infix(toolkit string) string {
 
 // Backend defines a llama.cpp hardware backend package and supported targets.
 type Backend struct {
-	// Config/CLI identifier and package name.
+	// Setting value and package name.
 	Name, Package string
 	// Display title and short option description.
 	Title, About string
@@ -106,7 +106,7 @@ func Named(name string) (Backend, bool) {
 	return all[i], true
 }
 
-// packages.Of looks up a backend by package name.
+// Of looks up a backend by package name.
 func Of(name string) (Backend, bool) {
 	all := Backends()
 	i := slices.IndexFunc(all, func(b Backend) bool { return b.Package == name })

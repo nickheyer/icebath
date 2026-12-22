@@ -2,7 +2,6 @@ package computeruse
 
 import (
 	"github.com/nickheyer/icebath/v2/internal/plugins"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/computeruse/cli"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/computeruse/config"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/computeruse/cua"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/computeruse/doctor"
@@ -21,11 +20,11 @@ func Register(registries *plugins.Registries) {
 	config.Register(registries.Config, catalog.Options)
 	packages.Register(registries.Packages, driver.Settle)
 	tools.Register(registries.Tools, registries.Sessions, driver, catalog, registries.Approvals.Host())
-	server.Register(registries.Server, registries.Config, driver, catalog)
+	verbs := server.NewVerbs(driver, catalog)
+	server.Register(registries.Server, registries.Config, verbs)
 	doctor.Register(registries.Doctor, driver, catalog)
 	security.Register(registries.Security)
 	gateway.Register(registries.Gateway)
-	slash.Register(registries.Slash, driver, catalog)
-	cli.Register(registries.CLI)
+	slash.Register(registries.Slash, verbs)
 	registerUninstall(registries.Uninstall, registries.Packages.Host())
 }

@@ -9,7 +9,7 @@ import (
 	"time"
 )
 
-// clockTick is the unit of the processor times in /proc, which Linux fixes at a hundredth of a second for every architecture.
+// clockTick is the unit for the processor times in /proc, which Linux fixes at a hundredth of a second on every architecture.
 const clockTick = 10 * time.Millisecond
 
 // processorTime returns the processor time the process pid has used, in user and kernel mode together.

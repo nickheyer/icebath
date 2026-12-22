@@ -1,4 +1,3 @@
-// Package server exposes the Connect service backing the icebath camofox CLI commands.
 package server
 
 import (

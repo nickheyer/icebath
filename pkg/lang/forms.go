@@ -12,7 +12,8 @@ import (
 	"golang.org/x/text/number"
 )
 
-// Arg formats a typed value (number, duration, byte size, date, list, toggle state, ordinal, or registry copy) according to the target language.
+// Arg formats a typed value (number, duration, byte size, date, list, toggle state, ordinal, or registry copy) according to the target
+// language. The server and a client program put one in a Text, which says it in the language the Text is said in.
 type Arg struct {
 	kind  string
 	n     float64
@@ -118,6 +119,7 @@ type argOut struct {
 	English string        `json:"english,omitempty"`
 }
 
+// MarshalJSON writes the argument as its kind and value, so a Text that carries it can be kept and said later.
 func (a Arg) MarshalJSON() ([]byte, error) {
 	out := argOut{Kind: a.kind, N: a.n, D: a.d, Items: a.items, On: a.on, Parts: a.parts, Name: a.name, English: a.english}
 	if !a.t.IsZero() {
@@ -126,6 +128,7 @@ func (a Arg) MarshalJSON() ([]byte, error) {
 	return json.Marshal(out)
 }
 
+// UnmarshalJSON reads an argument MarshalJSON wrote.
 func (a *Arg) UnmarshalJSON(data []byte) error {
 	var in argOut
 	if err := json.Unmarshal(data, &in); err != nil {
@@ -324,12 +327,14 @@ func (l *Language) When(t time.Time) string {
 	return l.As("date and time", "%[1]s, %[2]s", l.Date(t), l.Clock(t))
 }
 
-// DayMonth formats a short day and month label for chart axes (for example, "2 Nov").
+// DayMonth formats a short day and month (for example, "2 Nov"). It is for a client program, which says a date of the current year
+// in the person's language.
 func (l *Language) DayMonth(t time.Time) string {
 	return l.As("day and month", "%[1]s %[2]s", l.whole(t.Day()), l.datedMonth(t.Month()))
 }
 
-// MonthYear formats a short month and year label for chart axes (for example, "Nov 2026").
+// MonthYear formats a short month and year (for example, "Nov 2026"). It is for a client program, which says a month in the person's
+// language.
 func (l *Language) MonthYear(t time.Time) string {
 	return l.As("month and year", "%[1]s %[2]s", l.shortMonth(t.Month()), l.whole(t.Year()))
 }

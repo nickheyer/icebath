@@ -259,17 +259,17 @@ func TestCompactSize(t *testing.T) {
 		want int
 	}{{NewObject("a", "é"), 10}, {[]any{new(big.Int).Lsh(big.NewInt(1), 64)}, 22}, {"x", 3}, {math.NaN(), 3}, {[]any{math.Inf(-1)}, 11},
 		{NewObject("a", []any{int64(1), nil}), 14}} {
-		if got, err := CompactSize(c.v); err != nil || got != c.want {
-			t.Errorf("CompactSize gives %d (%v) for %#v, want %d", got, err, c.v, c.want)
+		if got, err := compactSize(c.v); err != nil || got != c.want {
+			t.Errorf("compactSize gives %d (%v) for %#v, want %d", got, err, c.v, c.want)
 		}
 	}
 	for _, v := range []any{NewObject("a", "\xed\xa0\x80"), "\xff", []any{[]byte("x")}} {
-		if _, err := CompactSize(v); err == nil {
-			t.Errorf("CompactSize succeeded for %q, want error", v)
+		if _, err := compactSize(v); err == nil {
+			t.Errorf("compactSize succeeded for %q, want error", v)
 		}
 	}
-	if _, err := CompactSize("\xed\xa0\x80"); !errors.Is(err, ErrValue) {
-		t.Errorf("CompactSize failed on lone surrogate with %v, want ErrValue", err)
+	if _, err := compactSize("\xed\xa0\x80"); !errors.Is(err, ErrValue) {
+		t.Errorf("compactSize failed on lone surrogate with %v, want ErrValue", err)
 	}
 }
 

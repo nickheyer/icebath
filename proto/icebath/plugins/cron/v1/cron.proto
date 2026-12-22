@@ -3,81 +3,190 @@ syntax = "proto3";
 package icebath.plugins.cron.v1;
 
 import "google/protobuf/timestamp.proto";
+import "icebath/options/v1/options.proto";
 
+// Scheduled jobs of a profile: prompts and scripts that run on a schedule, their runs, notepads, incidents and delivery, and the
+// scheduler that checks them.
 service CronService {
-  // Lists profile jobs ordered by next scheduled run.
-  rpc List(ListRequest) returns (ListResponse);
+  // Lists profile jobs ordered by next scheduled run, with the state of the scheduler and the pending suggestions.
+  rpc List(ListRequest) returns (ListResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Streams the List answer: the jobs at once, then the whole answer again each time it differs from the last one sent, when a job is
+  // created, changed, paused, resumed, removed, starts or ends a run, opens, alerts or closes an incident, is delayed by a provider
+  // limit, when a suggestion is made, accepted or dismissed, when the profile's job settings, its chat apps or the health of its
+  // job store change, in this or another icebath process, and when the passing of time alone moves a job's run times or ends a delay.
+  // The stream ends when the client cancels it. Every message is the whole answer, so a client that lost the stream opens it again with
+  // no cursor and holds the jobs as they are.
+  rpc Watch(ListRequest) returns (stream ListResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
   // Creates a new job or updates an existing job by ID.
-  rpc Save(SaveRequest) returns (SaveResponse);
-  rpc Pause(JobRequest) returns (JobResponse);
-  rpc Resume(JobRequest) returns (JobResponse);
-  rpc Remove(JobRequest) returns (JobResponse);
-  // Runs a job immediately in the background with optional one-off context.
-  rpc Run(RunRequest) returns (JobResponse);
+  // A request sent again with the same request_id gets the first answer and does nothing twice.
+  rpc Save(SaveRequest) returns (SaveResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Pauses a scheduled job, indefinitely or until JobRequest.until, keeping its next run for the catch-up rules.
+  rpc Pause(JobRequest) returns (JobResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Resumes a paused job now or at ResumeRequest.until, or arms a completed one-time job for another run at ResumeRequest.until or now.
+  // A request sent again with the same request_id gets the first answer and does nothing twice.
+  rpc Resume(ResumeRequest) returns (JobResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Deletes a job with its outputs, notepad and incidents, and stops a run of it in progress. A request sent again with the same
+  // request_id gets the first answer and does nothing twice.
+  rpc Remove(RemoveRequest) returns (JobResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Runs a job now with optional one-off context. With RunRequest.wait it answers once the run ends, which can take as long as the run.
+  // A request sent again with the same request_id gets the first answer and does nothing twice.
+  rpc Run(RunRequest) returns (JobResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
   // Cancels an active job run on this or another icebath instance.
-  rpc Cancel(JobRequest) returns (JobResponse);
+  rpc Cancel(JobRequest) returns (JobResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
   // Lists saved run outputs for a job, newest first.
-  rpc Outputs(JobRequest) returns (OutputsResponse);
-  rpc Output(OutputRequest) returns (OutputResponse);
-  // Lists or updates persistent key-value notes stored across job runs.
-  rpc Notes(JobRequest) returns (NotesResponse);
-  rpc Note(NoteRequest) returns (NotesResponse);
-  // Lists job blueprints and instantiates a job from one.
-  rpc Blueprints(BlueprintsRequest) returns (BlueprintsResponse);
-  rpc Fill(FillRequest) returns (SaveResponse);
-  // Lists pending job suggestions, accepts one to create a job, or dismisses one permanently.
-  rpc Suggestions(SuggestionsRequest) returns (SuggestionsResponse);
-  rpc Accept(SuggestionRequest) returns (SaveResponse);
-  rpc Dismiss(SuggestionRequest) returns (DismissResponse);
+  rpc Outputs(JobRequest) returns (OutputsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Reads one saved run output of a job, a path Outputs listed.
+  rpc Output(OutputRequest) returns (OutputResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Lists the persistent key-value notes a job's runs read and write.
+  rpc Notes(JobRequest) returns (NotesResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Sets, deletes or renames a note of a job's notepad and returns the notepad.
+  // A request sent again with the same request_id gets the first answer and does nothing twice.
+  rpc Note(NoteRequest) returns (NotesResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Lists the job blueprints built in and offered by extensions.
+  rpc Blueprints(BlueprintsRequest) returns (BlueprintsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Creates a job from a blueprint filled with slot values.
+  // A request sent again with the same request_id gets the first answer and does nothing twice.
+  rpc Fill(FillRequest) returns (SaveResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Lists pending job suggestions.
+  rpc Suggestions(SuggestionsRequest) returns (SuggestionsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Accepts a pending suggestion, creating its job.
+  // A request sent again with the same request_id gets the first answer and does nothing twice.
+  rpc Accept(SuggestionRequest) returns (SaveResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Dismisses a pending suggestion permanently, so it is not offered again.
+  // A request sent again with the same request_id gets the first answer and does nothing twice.
+  rpc Dismiss(SuggestionRequest) returns (DismissResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
   // Parses a schedule expression and returns upcoming run times or validation errors.
-  rpc Preview(PreviewRequest) returns (PreviewResponse);
-  // Lists job incidents for the profile, ordered by most recent activity.
-  rpc Incidents(IncidentsRequest) returns (IncidentsResponse);
-  // Acknowledges an incident to suppress repeat alerts for the same error until a different error occurs.
-  rpc Ack(AckRequest) returns (AckResponse);
+  rpc Preview(PreviewRequest) returns (PreviewResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Lists job incidents for the profile, ordered by most recent activity, and for one job also its failed runs in the run ledger.
+  rpc Incidents(IncidentsRequest) returns (IncidentsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Acknowledges an open incident to suppress repeat alerts for the same error until a different error occurs. An incident that is
+  // resolved or already acknowledged is refused with FAILED_PRECONDITION and left as it is, and an unknown one with NOT_FOUND.
+  // A request sent again with the same request_id gets the first answer and does nothing twice.
+  rpc Ack(AckRequest) returns (AckResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
   // Clears a provider rate-limit or quota hold so blocked jobs resume according to their misfire policy.
-  rpc Lift(LiftRequest) returns (LiftResponse);
+  // A request sent again with the same request_id gets the first answer and does nothing twice.
+  rpc Lift(LiftRequest) returns (LiftResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
   // Lists job runs filed into the profile inbox, newest first, with the unread count.
-  rpc Inbox(InboxRequest) returns (InboxResponse);
+  rpc Inbox(InboxRequest) returns (InboxResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
   // Marks an inbox item read or unread.
-  rpc MarkInbox(MarkInboxRequest) returns (MarkInboxResponse);
+  rpc MarkInbox(MarkInboxRequest) returns (MarkInboxResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
   // Checks the profile's jobs now and starts the runs that are due.
-  rpc Tick(TickRequest) returns (TickResponse);
+  // A request sent again with the same request_id gets the first answer and does nothing twice.
+  rpc Tick(TickRequest) returns (TickResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
   // Reports whether the profile's jobs are being scheduled: the scheduler serving them, its heartbeat, the job store and the next run.
-  rpc Status(StatusRequest) returns (StatusResponse);
+  rpc Status(StatusRequest) returns (StatusResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
   // Lists health problems of the profile's jobs, such as overdue runs, failing deliveries, or missing scripts.
-  rpc Doctor(DoctorRequest) returns (DoctorResponse);
+  rpc Doctor(DoctorRequest) returns (DoctorResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
   // Adds the catalog starter automations not yet offered or answered to the pending suggestions.
-  rpc Catalog(CatalogRequest) returns (CatalogResponse);
-  // Removes accepted suggestion records; dismissed ones are kept so they are not offered again.
-  rpc ClearSuggestions(ClearSuggestionsRequest) returns (ClearSuggestionsResponse);
+  // A request sent again with the same request_id gets the first answer and does nothing twice.
+  rpc Catalog(CatalogRequest) returns (CatalogResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Removes accepted suggestion records. Dismissed ones are kept so they are not offered again.
+  // A request sent again with the same request_id gets the first answer and does nothing twice.
+  rpc ClearSuggestions(ClearSuggestionsRequest) returns (ClearSuggestionsResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
 }
 
+// A scheduled job as it is stored, with its state, its last run, and what a client may do with it.
 message Job {
+  // Stable job ID.
   string id = 1;
+  // Name given to the job, empty when it has none.
   string name = 2;
+  // Display name: the name, else the first line of the prompt, the first skill, or the ID.
   string title = 3;
+  // Prompt each run sends to the agent.
   string prompt = 4;
+  // Schedule as it was written, such as "every 2h" or "0 9 * * 1-5".
   string schedule = 5;
   // Job lifecycle state: "scheduled", "paused", or "completed".
   string state = 6;
-  // Next scheduled execution time; unset if none.
+  // Next scheduled execution time, unset if none.
   google.protobuf.Timestamp next_run = 7;
+  // When the last run started, unset before the first run.
   google.protobuf.Timestamp last_run = 8;
   // Last execution outcome: "ok", "error", "silent", "no_change", "stopped", or "busy".
   string last_status = 9;
+  // Why the last run failed, empty when it did not.
   string last_error = 10;
+  // Why the last result was not delivered, empty when it was.
   string last_delivery_error = 11;
+  // Comma-separated delivery addresses of the job's results, as RunnerService.Check reads them.
   string deliver = 12;
+  // Comma-separated delivery addresses of the job's failure notices. Empty sends them where deliver sends results.
   string failure_deliver = 13;
   // Human-readable repeat description.
   string repeat = 14;
+  // Skills each run loads, in order.
   repeated string skills = 15;
+  // Model and provider the job is pinned to, both empty while it follows the jobs model.
   string model = 16;
   string provider = 17;
+  // Script in the profile's scripts folder that runs before each run, or alone when no_agent is set.
   string script = 18;
   // Explicit interpreter binary when not inferred from the script extension.
   string interpreter = 19;
+  // True when the job delivers its script's output without running the agent.
   bool no_agent = 20;
   // URL or script monitored for output changes that trigger the agent.
   string monitor = 21;
@@ -87,46 +196,55 @@ message Job {
   bool continuity = 23;
   // Allowed toolsets when restricted is true.
   repeated string toolsets = 24;
+  // True when runs may use only the toolsets listed in toolsets, none when it is empty.
   bool restricted = 25;
+  // Folder runs start in, the profile's when empty.
   string workdir = 26;
+  // IANA time zone the schedule is read in, the profile's when empty.
   string timezone = 27;
   // True if currently executing on this or another icebath instance.
   bool running = 28;
+  // Runs that failed in a row since the last one that did not.
   int32 failure_streak = 29;
+  // Why the job is paused, empty when it is not.
   string paused_reason = 30;
+  // Reasoning effort each run asks the model for, the default when empty.
   string effort = 31;
-  // Maximum total runs; zero for unlimited.
+  // Maximum total runs, zero for unlimited.
   int32 repeat_times = 32;
+  // When the job was created.
   google.protobuf.Timestamp created = 33;
-  // Allowed late-start window in seconds; zero uses the profile or schedule default.
+  // Allowed late-start window in seconds, zero for the profile or schedule default.
   int64 grace = 34;
-  // Misfire policy while icebath was offline ("run" or "skip"); empty uses the profile default.
+  // Misfire policy while icebath was offline ("run" or "skip"), the profile default when empty.
   string catch_up = 35;
   // True if all runs share a single persistent, interactive session.
   bool attach = 36;
   // Shared session ID once created.
   string session = 37;
-  // Maximum execution duration in seconds; zero for no limit.
+  // Maximum execution duration in seconds, zero for no limit.
   int64 limit = 38;
   // Short summary of the last run outcome.
   string last_said = 39;
   // Most recent open incident, if any.
   Incident incident = 40;
-  // Scheduled retry time, 1-based attempt number, and total retry steps after model unavailability; unset if no retry is pending.
+  // Scheduled retry time, 1-based attempt number, and total retry steps after model unavailability, unset if no retry is pending.
   google.protobuf.Timestamp retry_at = 41;
   int32 retry_attempt = 42;
   int32 retries = 43;
-  // Provider rate-limit or quota hold expiration and provider name; unset if not blocked.
+  // Provider rate-limit or quota hold expiration and provider name, unset if not blocked.
   google.protobuf.Timestamp held_until = 44;
   string held_by = 45;
-  // Human-readable schedule description and up to three upcoming run times.
+  // Human-readable schedule description and up to three upcoming run times: from the next run of a scheduled job, as its schedule would
+  // run from now for a paused job other than an interval job, and none for a completed job or a paused interval job. No more times are
+  // listed than runs its repeat limit leaves.
   string meaning = 46;
   repeated google.protobuf.Timestamp next_runs = 47;
   // True if the job pins its own model or provider instead of tracking the main model.
   bool pinned = 48;
-  // Automatic resume timestamp for temporary pauses; unset for indefinite pauses.
+  // Automatic resume timestamp for temporary pauses, unset for indefinite pauses.
   google.protobuf.Timestamp resume_at = 49;
-  // Provider execution speed tier ("normal", "slow", "fast", or "ultrafast"); empty uses the jobs default.
+  // Provider execution speed tier ("normal", "slow", "fast", or "ultrafast"), the jobs default when empty.
   string speed = 50;
   // Additional directories writable by job runs without prompting, beyond the session directory.
   repeated string writable = 51;
@@ -135,20 +253,40 @@ message Job {
   // Why the last due run was held without running, such as icebath stopping as it came due, and when.
   string last_fire_error = 53;
   google.protobuf.Timestamp last_fire_error_at = 54;
-  // Scoring stage applied to the job script's output; unset when the script output is used as is.
+  // Scoring stage applied to the job script's output, unset when the script output is used as is.
   Triage triage = 55;
-  // When a run-now was asked for while the job was already running; it starts once that run ends. Unset when none is waiting.
+  // When a run-now was asked for while the job was already running. It starts once that run ends. Unset when none is waiting.
   google.protobuf.Timestamp queued = 56;
-  // Why the pending retry was scheduled: "model_unreachable" or "storage_busy"; empty when no retry is pending.
+  // Why the pending retry was scheduled: "model_unreachable" or "storage_busy", empty when no retry is pending.
   string retry_cause = 57;
   // Whether a chat that receives the result also gets it in its conversation so a reply continues from it: "on", "off", or empty to
   // follow the chat's settings.
   string mirror = 58;
+  // Schedule kind: "once" for a single run at a time, "interval" for a run every fixed length of time measured from each run, or
+  // "cron" for a cron expression or a days-and-times schedule.
+  string kind = 59;
+  // Actions the job offers in its current state, in the order a person looks for them, each answered by the RPC named here:
+  // "edit" (Save with the job's id), "run" (Run, with optional context), "cancel" while a run is in progress (Cancel), "pause" and
+  // "pause_until" while scheduled (Pause, without and with JobRequest.until), "resume" and "resume_at" while paused (Resume, without and
+  // with JobRequest.until), "rearm" for a completed one-time job (Resume, at JobRequest.until or at once when it is empty), "session"
+  // for an attached job with a session (open Job.session with the session service), "ack" with an open incident (Ack with
+  // Job.incident.id), "lift" while a provider delay holds it (Lift with Job.held_by), then always "incidents" (Incidents with the job),
+  // "outputs" (Outputs, then Output), "attempts" (RunnerService.Attempts with the job's id as origin and source "cron"), "notes"
+  // (Notes and Note) and "remove" (Remove).
+  repeated string actions = 60;
+  // Where the job's results go, labelled for a person: one label per address of deliver, joined by ", ", as RunnerService labels
+  // addresses ("Nowhere" for local or no address, "Origin", "Every home chat", a target's title, with its suffix when the address has one).
+  string deliver_shown = 61;
+  // Where the job's failure notices go, labelled the same way: failure_deliver when set, else deliver, and icebath's notices when that
+  // keeps results local.
+  string failure_deliver_shown = 62;
 }
 
 // Active provider hold blocking scheduled jobs until expiration.
 message Hold {
+  // Provider the hold is on.
   string provider = 1;
+  // When the hold ends, and when it began.
   google.protobuf.Timestamp until = 2;
   google.protobuf.Timestamp since = 3;
   // ID of the job that triggered the hold and failure kind ("rate_limit" or "quota").
@@ -162,12 +300,20 @@ message Hold {
   int32 held = 8;
 }
 
+// Clears the hold on a provider.
 message LiftRequest {
+  // Target profile name, the active profile when empty.
   string profile = 1;
+  // Provider whose hold to clear.
   string provider = 2;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 3;
 }
 
+// The hold that was cleared.
 message LiftResponse {
+  // The hold as it was before it was cleared.
   Hold hold = 1;
   // Human-readable summary of the action taken.
   string said = 2;
@@ -175,12 +321,15 @@ message LiftResponse {
 
 // Grouped consecutive failures of the same type for a job, rate-limiting repeat notifications.
 message Incident {
+  // Incident ID, which /cron ack and Ack take.
   string id = 1;
+  // ID of the job that failed.
   string job = 2;
   // Incident lifecycle state: "detected", "alerted", "resolved", or "closed".
   string state = 3;
-  // Failure category: "rate_limit", "timeout", "auth", "delivery", "config", "script", "agent", or "unknown".
+  // Failure category: "rate_limit", "timeout", "auth", "delivery", "config", "script", "agent", "undelivered", or "unknown".
   string kind = 4;
+  // When the first and the latest failure of the incident happened.
   google.protobuf.Timestamp first = 5;
   google.protobuf.Timestamp last = 6;
   // Timestamps for alert notification, user acknowledgment, and resolution or closure.
@@ -195,92 +344,134 @@ message Incident {
   string job_name = 12;
 }
 
+// Lists incidents.
 message IncidentsRequest {
+  // Target profile name, the active profile when empty.
   string profile = 1;
-  // Filter by job ID; includes all jobs if empty.
+  // Job ID to filter by, all jobs when empty.
   string job = 2;
   // Include only open incidents.
   bool open = 3;
 }
 
+// Incidents, and for one job its failed runs.
 message IncidentsResponse {
   // Incidents ordered by most recent activity.
   repeated Incident incidents = 1;
+  // Runs of the job that failed, counted in the run ledger, including the ones no incident still holds. Zero when the request names no
+  // job.
+  int32 failed_runs = 2;
+  // When the newest of those failed runs started, unset when there is none or the request names no job.
+  google.protobuf.Timestamp last_failed_run = 3;
 }
 
+// Acknowledges an incident.
 message AckRequest {
+  // Target profile name, the active profile when empty.
   string profile = 1;
+  // Incident ID.
   string id = 2;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 3;
 }
 
+// The acknowledged incident.
 message AckResponse {
+  // The incident after the acknowledgement, closed.
   Incident incident = 1;
   // Human-readable summary of the acknowledgment.
   string said = 2;
 }
 
+// Lists or watches the jobs of a profile.
 message ListRequest {
-  // Target profile name; defaults to the active profile if empty.
+  // Target profile name, the active profile when empty.
   string profile = 1;
 }
 
+// The jobs of a profile, the state of the scheduler that runs them, and the jobs suggested to it.
 message ListResponse {
+  // Jobs, the runnable ones first by next run.
   repeated Job jobs = 1;
   // Display name of the external scheduler (empty for the built-in scheduler) and any configuration error.
   string scheduler = 2;
   string scheduler_problem = 3;
   // Active provider holds ordered by earliest expiration.
   repeated Hold holds = 4;
-  // Job store health; writable with no error when the store accepts writes.
+  // Job store health, writable with no error when the store accepts writes.
   StoreHealth store = 5;
-  // Warning that no scheduler checks the profile's jobs, so none of them will run; empty when they are served.
+  // Warning that no scheduler checks the profile's jobs, so none of them will run, empty when they are served.
   string notice = 6;
+  // Pending suggestions, the jobs proposed and not scheduled until accepted, in the order Suggestions lists them.
+  repeated Suggestion suggestions = 7;
+  // Why the suggestions could not be read, such as a damaged suggestions file, empty when they were. The jobs are listed either way.
+  string suggestions_problem = 8;
 }
 
 // Optional wrapper for a list of names.
 message Names {
+  // The names. An empty list clears the field it is given for.
   repeated string names = 1;
 }
 
 // Toolset restrictions for job runs.
 message Toolsets {
-  // If true, restrict runs to the listed toolsets (empty list disables all toolsets); if false, use default toolsets.
+  // If true, restrict runs to the listed toolsets (empty list disables all toolsets). If false, use default toolsets.
   bool restricted = 1;
+  // Toolsets runs may use while restricted.
   repeated string names = 2;
 }
 
-// Partial job update; unset fields retain existing values on update or use defaults on creation.
+// Partial job update. Unset fields retain existing values on update or use defaults on creation.
 message Changes {
+  // Name of the job. Empty clears it.
   optional string name = 1;
+  // Prompt each run sends.
   optional string prompt = 2;
+  // Schedule, in any form Preview accepts.
   optional string schedule = 3;
+  // Skills each run loads.
   Names skills = 4;
+  // Model and provider to pin the job to. Empty follows the jobs model.
   optional string model = 5;
   optional string provider = 6;
+  // Reasoning effort each run asks for, the default when empty.
   optional string effort = 7;
+  // Script from the profile's scripts folder that runs before each run. Empty removes it.
   optional string script = 8;
+  // Interpreter of the script when its extension does not imply one.
   optional string interpreter = 9;
+  // Deliver the script's output without running the agent.
   optional bool no_agent = 10;
-  // URL or script to monitor for changes; empty clears it.
+  // URL or script to monitor for changes. Empty clears it.
   optional string monitor = 11;
   // Job IDs providing context to each run, excluding the job itself.
   Names context_from = 12;
+  // Whether each run reads the job's own previous answer.
   optional bool continuity = 13;
-  // Maximum total runs; zero for unlimited.
+  // Maximum total runs, zero for unlimited.
   optional int32 repeat_times = 14;
+  // Delivery addresses of results. On creation, empty or unset uses origin: the chat the job was set up from, or icebath's notices
+  // when there is none. local keeps results in the job's outputs only.
   optional string deliver = 15;
+  // Delivery addresses of failure notices. Empty sends them where results go.
   optional string failure_deliver = 16;
+  // Toolset restriction. A Toolsets with restricted false clears it.
   Toolsets toolsets = 17;
+  // Folder runs start in, the profile's when empty.
   optional string workdir = 18;
+  // IANA time zone of the schedule, the profile's when empty.
   optional string timezone = 19;
-  // Allowed late-start window in seconds; zero uses the profile or schedule default.
+  // Allowed late-start window in seconds, zero for the profile or schedule default.
   optional int64 grace = 20;
   // Misfire policy ("run", "skip", or empty for profile default).
   optional string catch_up = 21;
+  // Share one persistent session across runs. False lets each run start its own.
   optional bool attach = 22;
-  // Maximum execution duration in seconds; zero for no limit.
+  // Maximum execution duration in seconds, zero for no limit.
   optional int64 limit = 23;
-  // Pin to the current main model or restore main-model tracking; an explicit model field takes precedence.
+  // Pin to the current main model or restore main-model tracking. An explicit model field takes precedence.
   optional bool pinned = 24;
   // Creation-only: start the job in a paused state for review, with an optional reason.
   optional bool paused = 25;
@@ -291,160 +482,271 @@ message Changes {
   Names writable = 28;
   // Heading override ("on", "off", or empty to use the jobs setting).
   optional string wrap = 29;
-  // Scoring stage for the script output; a Triage with empty criteria clears it.
+  // Scoring stage for the script output. A Triage with empty criteria clears it.
   Triage triage = 30;
   // Conversation override for chats that receive the result ("on", "off", or empty to follow the chat's settings).
   optional string mirror = 31;
 }
 
+// Creates or changes a job.
 message SaveRequest {
-  // Target profile name; defaults to the active profile if empty.
+  // Target profile name, the active profile when empty.
   string profile = 1;
   // Existing job ID to update, or empty to create a new job.
   string id = 2;
+  // Fields to set.
   Changes changes = 3;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 4;
 }
 
+// The saved job.
 message SaveResponse {
+  // The job as saved.
   Job job = 1;
   // Warnings about the saved job, such as results that stay local or a profile no scheduler serves.
   repeated string notices = 2;
 }
 
+// Names one job, with what Pause and Cancel take.
 message JobRequest {
+  // Target profile name, the active profile when empty.
   string profile = 1;
+  // Job ID, unique name, or ID prefix of at least four characters.
   string id = 2;
-  // For Pause: auto-resume time. For Resume: target start time or next run for a completed one-off job.
+  // For Pause: auto-resume time.
   // Accepts durations ("3h"), times ("9am"), or timestamps ("2026-12-02T09:00").
   string until = 3;
   // For Cancel: why the run is stopped, kept in its run history and notice. For Pause: why the job is paused.
   string reason = 4;
 }
 
+// Names the job Resume resumes, and when.
+message ResumeRequest {
+  // Target profile name, the active profile when empty.
+  string profile = 1;
+  // Job ID, unique name, or ID prefix of at least four characters.
+  string id = 2;
+  // Target start time, or the next run of a completed one-off job. Accepts durations ("3h"), times ("9am"), or timestamps
+  // ("2026-12-02T09:00"). Empty resumes now.
+  string until = 3;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 4;
+}
+
+// Names the job Remove deletes.
+message RemoveRequest {
+  // Target profile name, the active profile when empty.
+  string profile = 1;
+  // Job ID, unique name, or ID prefix of at least four characters.
+  string id = 2;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 3;
+}
+
+// The job after a change, with what happened.
 message JobResponse {
+  // The job after the change.
   Job job = 1;
+  // Human-readable summary of what happened.
   string message = 2;
   // For a Run that waited: the run outcome ("ok", "error", "silent", "no_change", "stopped", or "busy") and why it failed.
   string outcome = 3;
   string failure = 4;
 }
 
+// Runs a job now.
 message RunRequest {
+  // Target profile name, the active profile when empty.
   string profile = 1;
+  // Job ID or name.
   string id = 2;
+  // One-time context for this run only, not saved on the job.
   string context = 3;
   // Wait for the run to finish and report its outcome instead of returning once it starts.
   bool wait = 4;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 5;
 }
 
+// One saved run output.
 message Output {
+  // Path of the output file, which Output reads.
   string path = 1;
+  // When the run started.
   google.protobuf.Timestamp at = 2;
+  // Size of the file in bytes.
   int64 size = 3;
 }
 
+// Saved outputs of a job.
 message OutputsResponse {
+  // Outputs, newest first.
   repeated Output outputs = 1;
 }
 
+// Reads one saved output.
 message OutputRequest {
+  // Target profile name, the active profile when empty.
   string profile = 1;
+  // Job ID or name.
   string id = 2;
+  // Path of the output, as Outputs listed it.
   string path = 3;
 }
 
+// One saved output.
 message OutputResponse {
   // Markdown transcript of the run prompt and response.
   string text = 1;
 }
 
+// Sets, deletes or renames a note.
 message NoteRequest {
+  // Target profile name, the active profile when empty.
   string profile = 1;
+  // Job ID or name.
   string id = 2;
+  // Key of the note to set, or the new key of a rename.
   string key = 3;
-  // Empty value deletes the note.
+  // Value of the note. Without from, an empty value deletes the note. With from, an empty value keeps the value the note has.
   string value = 4;
+  // Existing key to rename to key in one write. Empty sets key in place. A from the notepad does not have, a key another note holds,
+  // and a rename past the notepad's size limit are refused and leave the notepad as it was.
+  string from = 5;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 6;
 }
 
+// A job's notepad.
 message NotesResponse {
+  // Notes by key.
   map<string, string> notes = 1;
   // When each note was last set, by key.
   map<string, google.protobuf.Timestamp> updated = 2;
 }
 
+// One value a blueprint asks for.
 message Slot {
+  // Name of the slot, the key of FillRequest.values.
   string name = 1;
   // Parameter type: "time", "enum", "text", or "weekdays".
   string kind = 2;
+  // Label of the slot for a person.
   string label = 3;
+  // Value used when none is given.
   string default = 4;
+  // Values to choose from.
   repeated string options = 5;
+  // True when the slot may be left empty.
   bool optional = 6;
+  // What the value is for.
   string help = 7;
   // If true, only values from options are accepted.
   bool strict = 8;
 }
 
+// A template a job is created from by filling its slots.
 message Blueprint {
+  // Blueprint key, which FillRequest.key names.
   string key = 1;
+  // Title and description for a person.
   string title = 2;
   string description = 3;
+  // Category the blueprint is listed under, such as "daily".
   string category = 4;
+  // Values the blueprint asks for.
   repeated Slot slots = 5;
+  // Delivery addresses the blueprint's jobs use, origin when empty.
   string deliver = 6;
+  // Skills the blueprint's jobs load.
   repeated string skills = 7;
-  // Providing extension title; empty for built-in blueprints.
+  // Title of the extension that offers it, empty for built-in blueprints.
   string plugin = 8;
 }
 
+// Lists blueprints.
 message BlueprintsRequest {
+  // Target profile name, the active profile when empty.
   string profile = 1;
 }
 
+// The blueprints on offer.
 message BlueprintsResponse {
+  // Blueprints grouped by category.
   repeated Blueprint blueprints = 1;
 }
 
+// Creates a job from a blueprint.
 message FillRequest {
+  // Target profile name, the active profile when empty.
   string profile = 1;
+  // Blueprint key.
   string key = 2;
+  // Slot values by slot name. A slot left out takes its default.
   map<string, string> values = 3;
+  // Delivery addresses of the job's results. Empty uses the blueprint's target, else origin: the chat the job was set up from, or
+  // icebath's notices when there is none. local keeps results in the job's outputs only.
   string deliver = 4;
+  // Name of the job, the blueprint's title when empty.
   string name = 5;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 6;
 }
 
+// A job someone proposed that is not scheduled until accepted.
 message Suggestion {
+  // Suggestion ID, which Accept and Dismiss take.
   string id = 1;
+  // Title and description for a person.
   string title = 2;
   string description = 3;
   // Suggestion origin: "catalog" for built-in starters, "agent" for agent proposals.
   string source = 4;
+  // Schedule and prompt of the job it would create.
   string schedule = 5;
   string prompt = 6;
 }
 
+// Lists pending suggestions.
 message SuggestionsRequest {
+  // Target profile name, the active profile when empty.
   string profile = 1;
 }
 
+// Pending suggestions.
 message SuggestionsResponse {
+  // Suggestions not yet accepted or dismissed.
   repeated Suggestion suggestions = 1;
 }
 
+// Names one suggestion.
 message SuggestionRequest {
+  // Target profile name, the active profile when empty.
   string profile = 1;
+  // Suggestion ID.
   string id = 2;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 3;
 }
 
+// Answer of Dismiss, which carries nothing.
 message DismissResponse {}
 
 // Scoring stage that filters a job script's JSON items down to the ones that matter under a rule.
 message Triage {
-  // Plain-language rule the items are scored against; empty clears the stage.
+  // Plain-language rule the items are scored against. Empty clears the stage.
   string criteria = 1;
-  // Lowest score from 0 to 10 that is kept; zero uses 7.
+  // Lowest score from 0 to 10 that is kept, 7 when zero.
   int32 threshold = 2;
-  // Output shape of the kept items: "text" or "json"; empty uses text.
+  // Output shape of the kept items: "text" or "json", text when empty.
   string format = 3;
 }
 
@@ -460,7 +762,7 @@ message StoreHealth {
   string fix = 4;
   // Distinct scheduled runs held while the store was unwritable.
   int32 skipped = 5;
-  // Bytes this process can still write on the store's disk; zero when unknown.
+  // Bytes this process can still write on the store's disk, zero when unknown.
   int64 free = 6;
   // True when free space is low enough that writes may soon fail.
   bool low = 7;
@@ -470,11 +772,14 @@ message StoreHealth {
 message InboxItem {
   // Session holding the run's transcript and answer.
   string session = 1;
+  // ID and display name of the job that ran.
   string job = 2;
   string job_name = 3;
+  // When the run was filed.
   google.protobuf.Timestamp delivered = 4;
   // Start of the delivered text on one line.
   string preview = 5;
+  // True until the item is marked read.
   bool unread = 6;
   // True while the run session is still replying.
   bool running = 7;
@@ -482,33 +787,48 @@ message InboxItem {
   bool failure = 8;
 }
 
+// Lists the inbox.
 message InboxRequest {
+  // Target profile name, the active profile when empty.
   string profile = 1;
-  // Most items to return, newest first; zero uses 50 and the most is 200.
+  // Most items to return, newest first, 50 when zero and 200 at the most.
   int32 limit = 2;
 }
 
+// Inbox items.
 message InboxResponse {
+  // Items, newest first.
   repeated InboxItem items = 1;
   // Unread items among the newest 200.
   int32 unread = 2;
 }
 
+// Marks one inbox item.
 message MarkInboxRequest {
+  // Target profile name, the active profile when empty.
   string profile = 1;
+  // Session of the item.
   string session = 2;
   // True marks the item read, false marks it unread again.
   bool read = 3;
 }
 
+// The marked item.
 message MarkInboxResponse {
+  // The item after the change.
   InboxItem item = 1;
 }
 
+// Checks the profile's jobs now.
 message TickRequest {
+  // Target profile name, the active profile when empty.
   string profile = 1;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 2;
 }
 
+// What the check started.
 message TickResponse {
   // Due runs the check started.
   int32 started = 1;
@@ -533,24 +853,28 @@ message Ticker {
   bool fresh = 8;
 }
 
+// Asks whether the profile's jobs are scheduled.
 message StatusRequest {
+  // Target profile name, the active profile when empty.
   string profile = 1;
 }
 
+// Whether and how the profile's jobs are scheduled.
 message StatusResponse {
   // True when a scheduler in this or another icebath checks the profile's jobs, so due runs start.
   bool served = 1;
   // Display name of the scheduler serving the profile, and why the built-in one stands in for a configured external scheduler.
   string scheduler = 2;
   string scheduler_problem = 3;
-  // Heartbeat of the built-in scheduler; unset when no check has run for the profile yet or an external scheduler fires its jobs.
+  // Heartbeat of the built-in scheduler, unset when no check has run for the profile yet or an external scheduler fires its jobs.
   Ticker ticker = 4;
+  // Health of the job store.
   StoreHealth store = 5;
   // Enabled jobs, jobs running now, and enabled jobs past their due time that have not run.
   int32 active = 6;
   int32 running = 7;
   int32 overdue = 8;
-  // Enabled job with the earliest next run; unset when no job is scheduled.
+  // Enabled job with the earliest next run, unset when no job is scheduled.
   Job next = 9;
   // Plain-language report of the above, one finding per line.
   repeated string lines = 10;
@@ -558,6 +882,7 @@ message StatusResponse {
 
 // Health problem of one job found by the job doctor.
 message Issue {
+  // ID and display name of the job.
   string job = 1;
   string job_name = 2;
   // What is wrong, and what to do about it.
@@ -567,43 +892,65 @@ message Issue {
   bool severe = 5;
 }
 
+// Asks for the job doctor's findings.
 message DoctorRequest {
+  // Target profile name, the active profile when empty.
   string profile = 1;
 }
 
+// The job doctor's findings.
 message DoctorResponse {
+  // Problems found, by job.
   repeated Issue issues = 1;
   // Jobs checked.
   int32 checked = 2;
 }
 
+// Adds the catalog starters to the suggestions.
 message CatalogRequest {
+  // Target profile name, the active profile when empty.
   string profile = 1;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 2;
 }
 
+// What the catalog added.
 message CatalogResponse {
-  // Catalog starters added to the pending suggestions; empty when each was already offered or answered, or the list is full.
+  // Catalog starters added to the pending suggestions, empty when each was already offered or answered, or the list is full.
   repeated Suggestion added = 1;
 }
 
+// Removes accepted suggestion records.
 message ClearSuggestionsRequest {
+  // Target profile name, the active profile when empty.
   string profile = 1;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 2;
 }
 
+// What was removed.
 message ClearSuggestionsResponse {
   // Accepted suggestion records removed.
   int32 cleared = 1;
 }
 
+// Previews a schedule.
 message PreviewRequest {
+  // Target profile name, the active profile when empty.
   string profile = 1;
+  // Schedule to read, in any form a job takes.
   string schedule = 2;
+  // IANA time zone to read it in, the profile's when empty.
   string timezone = 3;
-  // Target job ID used to compute hash-based schedule fields (H); empty for unsaved jobs.
+  // Target job ID used to compute hash-based schedule fields (H), empty for unsaved jobs.
   string job = 4;
 }
 
+// A schedule as it reads.
 message PreviewResponse {
+  // Schedule as it is shown.
   string display = 1;
   // Up to five upcoming execution timestamps.
   repeated google.protobuf.Timestamp next = 2;

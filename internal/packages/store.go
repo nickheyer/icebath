@@ -223,7 +223,7 @@ func (s *store) discard(name string) {
 		log.Warn().Msgf("could not remove or defer %s: %s", name, err)
 		return
 	}
-	log.Warn().Msgf("%s is in use (%s); deferred deletion until next install or Clean in /programs", name, err)
+	log.Warn().Msgf("%s is in use (%s), so it is deleted at the next install or /programs clean", name, err)
 }
 
 // reclaim deletes deferred setAside entries that are no longer locked and returns the count removed.

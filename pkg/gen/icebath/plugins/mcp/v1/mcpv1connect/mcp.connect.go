@@ -44,6 +44,10 @@ const (
 	McpServiceProbeProcedure = "/icebath.plugins.mcp.v1.McpService/Probe"
 	// McpServiceSetFilterProcedure is the procedure name of the McpService's SetFilter RPC.
 	McpServiceSetFilterProcedure = "/icebath.plugins.mcp.v1.McpService/SetFilter"
+	// McpServiceSetToolsProcedure is the procedure name of the McpService's SetTools RPC.
+	McpServiceSetToolsProcedure = "/icebath.plugins.mcp.v1.McpService/SetTools"
+	// McpServiceReconnectProcedure is the procedure name of the McpService's Reconnect RPC.
+	McpServiceReconnectProcedure = "/icebath.plugins.mcp.v1.McpService/Reconnect"
 	// McpServiceSetValueProcedure is the procedure name of the McpService's SetValue RPC.
 	McpServiceSetValueProcedure = "/icebath.plugins.mcp.v1.McpService/SetValue"
 	// McpServiceHasValueProcedure is the procedure name of the McpService's HasValue RPC.
@@ -56,6 +60,8 @@ const (
 	McpServiceInstallConfigProcedure = "/icebath.plugins.mcp.v1.McpService/InstallConfig"
 	// McpServiceGitInstallProcedure is the procedure name of the McpService's GitInstall RPC.
 	McpServiceGitInstallProcedure = "/icebath.plugins.mcp.v1.McpService/GitInstall"
+	// McpServiceAddProcedure is the procedure name of the McpService's Add RPC.
+	McpServiceAddProcedure = "/icebath.plugins.mcp.v1.McpService/Add"
 	// McpServiceLoginProcedure is the procedure name of the McpService's Login RPC.
 	McpServiceLoginProcedure = "/icebath.plugins.mcp.v1.McpService/Login"
 	// McpServiceCallbackProcedure is the procedure name of the McpService's Callback RPC.
@@ -80,6 +86,10 @@ const (
 	McpServiceServeToolsProcedure = "/icebath.plugins.mcp.v1.McpService/ServeTools"
 	// McpServiceBridgeProcedure is the procedure name of the McpService's Bridge RPC.
 	McpServiceBridgeProcedure = "/icebath.plugins.mcp.v1.McpService/Bridge"
+	// McpServiceServeProcedure is the procedure name of the McpService's Serve RPC.
+	McpServiceServeProcedure = "/icebath.plugins.mcp.v1.McpService/Serve"
+	// McpServiceEndpointProcedure is the procedure name of the McpService's Endpoint RPC.
+	McpServiceEndpointProcedure = "/icebath.plugins.mcp.v1.McpService/Endpoint"
 	// McpServiceEventsProcedure is the procedure name of the McpService's Events RPC.
 	McpServiceEventsProcedure = "/icebath.plugins.mcp.v1.McpService/Events"
 	// McpServiceEventActionProcedure is the procedure name of the McpService's EventAction RPC.
@@ -89,114 +99,153 @@ const (
 var (
 	mcpServiceListSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_mcp_v1_mcp_proto.Services().ByName("McpService").Methods().ByName("List"),
-			Procedure:  McpServiceListProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_mcp_v1_mcp_proto.Services().ByName("McpService").Methods().ByName("List"),
+			Procedure:        McpServiceListProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	mcpServiceCatalogSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_mcp_v1_mcp_proto.Services().ByName("McpService").Methods().ByName("Catalog"),
-			Procedure:  McpServiceCatalogProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_mcp_v1_mcp_proto.Services().ByName("McpService").Methods().ByName("Catalog"),
+			Procedure:        McpServiceCatalogProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	mcpServiceSaveSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_mcp_v1_mcp_proto.Services().ByName("McpService").Methods().ByName("Save"),
-			Procedure:  McpServiceSaveProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_mcp_v1_mcp_proto.Services().ByName("McpService").Methods().ByName("Save"),
+			Procedure:        McpServiceSaveProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	mcpServiceCheckSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_mcp_v1_mcp_proto.Services().ByName("McpService").Methods().ByName("Check"),
-			Procedure:  McpServiceCheckProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_mcp_v1_mcp_proto.Services().ByName("McpService").Methods().ByName("Check"),
+			Procedure:        McpServiceCheckProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	mcpServiceRemoveSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_mcp_v1_mcp_proto.Services().ByName("McpService").Methods().ByName("Remove"),
-			Procedure:  McpServiceRemoveProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_mcp_v1_mcp_proto.Services().ByName("McpService").Methods().ByName("Remove"),
+			Procedure:        McpServiceRemoveProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	mcpServiceEnableSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_mcp_v1_mcp_proto.Services().ByName("McpService").Methods().ByName("Enable"),
-			Procedure:  McpServiceEnableProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_mcp_v1_mcp_proto.Services().ByName("McpService").Methods().ByName("Enable"),
+			Procedure:        McpServiceEnableProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	mcpServiceGetSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_mcp_v1_mcp_proto.Services().ByName("McpService").Methods().ByName("Get"),
-			Procedure:  McpServiceGetProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_mcp_v1_mcp_proto.Services().ByName("McpService").Methods().ByName("Get"),
+			Procedure:        McpServiceGetProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	mcpServiceLogoutSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_mcp_v1_mcp_proto.Services().ByName("McpService").Methods().ByName("Logout"),
-			Procedure:  McpServiceLogoutProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_mcp_v1_mcp_proto.Services().ByName("McpService").Methods().ByName("Logout"),
+			Procedure:        McpServiceLogoutProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	mcpServiceProbeSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_mcp_v1_mcp_proto.Services().ByName("McpService").Methods().ByName("Probe"),
-			Procedure:  McpServiceProbeProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_mcp_v1_mcp_proto.Services().ByName("McpService").Methods().ByName("Probe"),
+			Procedure:        McpServiceProbeProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	mcpServiceSetFilterSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_mcp_v1_mcp_proto.Services().ByName("McpService").Methods().ByName("SetFilter"),
-			Procedure:  McpServiceSetFilterProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_mcp_v1_mcp_proto.Services().ByName("McpService").Methods().ByName("SetFilter"),
+			Procedure:        McpServiceSetFilterProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
+		}
+	})
+	mcpServiceSetToolsSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_mcp_v1_mcp_proto.Services().ByName("McpService").Methods().ByName("SetTools"),
+			Procedure:        McpServiceSetToolsProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
+		}
+	})
+	mcpServiceReconnectSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_mcp_v1_mcp_proto.Services().ByName("McpService").Methods().ByName("Reconnect"),
+			Procedure:        McpServiceReconnectProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	mcpServiceSetValueSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_mcp_v1_mcp_proto.Services().ByName("McpService").Methods().ByName("SetValue"),
-			Procedure:  McpServiceSetValueProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_mcp_v1_mcp_proto.Services().ByName("McpService").Methods().ByName("SetValue"),
+			Procedure:        McpServiceSetValueProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	mcpServiceHasValueSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_mcp_v1_mcp_proto.Services().ByName("McpService").Methods().ByName("HasValue"),
-			Procedure:  McpServiceHasValueProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_mcp_v1_mcp_proto.Services().ByName("McpService").Methods().ByName("HasValue"),
+			Procedure:        McpServiceHasValueProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	mcpServiceSaveBearerSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_mcp_v1_mcp_proto.Services().ByName("McpService").Methods().ByName("SaveBearer"),
-			Procedure:  McpServiceSaveBearerProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_mcp_v1_mcp_proto.Services().ByName("McpService").Methods().ByName("SaveBearer"),
+			Procedure:        McpServiceSaveBearerProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	mcpServiceSaveKeySpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_mcp_v1_mcp_proto.Services().ByName("McpService").Methods().ByName("SaveKey"),
-			Procedure:  McpServiceSaveKeyProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_mcp_v1_mcp_proto.Services().ByName("McpService").Methods().ByName("SaveKey"),
+			Procedure:        McpServiceSaveKeyProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	mcpServiceInstallConfigSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_mcp_v1_mcp_proto.Services().ByName("McpService").Methods().ByName("InstallConfig"),
-			Procedure:  McpServiceInstallConfigProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_mcp_v1_mcp_proto.Services().ByName("McpService").Methods().ByName("InstallConfig"),
+			Procedure:        McpServiceInstallConfigProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	mcpServiceGitInstallSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_mcp_v1_mcp_proto.Services().ByName("McpService").Methods().ByName("GitInstall"),
-			Procedure:  McpServiceGitInstallProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_mcp_v1_mcp_proto.Services().ByName("McpService").Methods().ByName("GitInstall"),
+			Procedure:        McpServiceGitInstallProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
+		}
+	})
+	mcpServiceAddSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeServer,
+			Schema:     v1.File_icebath_plugins_mcp_v1_mcp_proto.Services().ByName("McpService").Methods().ByName("Add"),
+			Procedure:  McpServiceAddProcedure,
 		}
 	})
 	mcpServiceLoginSpec = sync.OnceValue(func() connect.Spec {
@@ -208,156 +257,215 @@ var (
 	})
 	mcpServiceCallbackSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_mcp_v1_mcp_proto.Services().ByName("McpService").Methods().ByName("Callback"),
-			Procedure:  McpServiceCallbackProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_mcp_v1_mcp_proto.Services().ByName("McpService").Methods().ByName("Callback"),
+			Procedure:        McpServiceCallbackProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	mcpServiceCancelLoginSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_mcp_v1_mcp_proto.Services().ByName("McpService").Methods().ByName("CancelLogin"),
-			Procedure:  McpServiceCancelLoginProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_mcp_v1_mcp_proto.Services().ByName("McpService").Methods().ByName("CancelLogin"),
+			Procedure:        McpServiceCancelLoginProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	mcpServiceReloadSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_mcp_v1_mcp_proto.Services().ByName("McpService").Methods().ByName("Reload"),
-			Procedure:  McpServiceReloadProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_mcp_v1_mcp_proto.Services().ByName("McpService").Methods().ByName("Reload"),
+			Procedure:        McpServiceReloadProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	mcpServiceWatchSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeServer,
-			Schema:     v1.File_icebath_plugins_mcp_v1_mcp_proto.Services().ByName("McpService").Methods().ByName("Watch"),
-			Procedure:  McpServiceWatchProcedure,
+			StreamType:       connect.StreamTypeServer,
+			Schema:           v1.File_icebath_plugins_mcp_v1_mcp_proto.Services().ByName("McpService").Methods().ByName("Watch"),
+			Procedure:        McpServiceWatchProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	mcpServiceRespondSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_mcp_v1_mcp_proto.Services().ByName("McpService").Methods().ByName("Respond"),
-			Procedure:  McpServiceRespondProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_mcp_v1_mcp_proto.Services().ByName("McpService").Methods().ByName("Respond"),
+			Procedure:        McpServiceRespondProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	mcpServiceWakeSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_mcp_v1_mcp_proto.Services().ByName("McpService").Methods().ByName("Wake"),
-			Procedure:  McpServiceWakeProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_mcp_v1_mcp_proto.Services().ByName("McpService").Methods().ByName("Wake"),
+			Procedure:        McpServiceWakeProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	mcpServiceRetrySpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_mcp_v1_mcp_proto.Services().ByName("McpService").Methods().ByName("Retry"),
-			Procedure:  McpServiceRetryProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_mcp_v1_mcp_proto.Services().ByName("McpService").Methods().ByName("Retry"),
+			Procedure:        McpServiceRetryProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	mcpServiceSnapshotSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_mcp_v1_mcp_proto.Services().ByName("McpService").Methods().ByName("Snapshot"),
-			Procedure:  McpServiceSnapshotProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_mcp_v1_mcp_proto.Services().ByName("McpService").Methods().ByName("Snapshot"),
+			Procedure:        McpServiceSnapshotProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	mcpServiceCallToolSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_mcp_v1_mcp_proto.Services().ByName("McpService").Methods().ByName("CallTool"),
-			Procedure:  McpServiceCallToolProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_mcp_v1_mcp_proto.Services().ByName("McpService").Methods().ByName("CallTool"),
+			Procedure:        McpServiceCallToolProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	mcpServiceServeToolsSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_mcp_v1_mcp_proto.Services().ByName("McpService").Methods().ByName("ServeTools"),
-			Procedure:  McpServiceServeToolsProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_mcp_v1_mcp_proto.Services().ByName("McpService").Methods().ByName("ServeTools"),
+			Procedure:        McpServiceServeToolsProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	mcpServiceBridgeSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_mcp_v1_mcp_proto.Services().ByName("McpService").Methods().ByName("Bridge"),
-			Procedure:  McpServiceBridgeProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_mcp_v1_mcp_proto.Services().ByName("McpService").Methods().ByName("Bridge"),
+			Procedure:        McpServiceBridgeProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
+		}
+	})
+	mcpServiceServeSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeBidi,
+			Schema:     v1.File_icebath_plugins_mcp_v1_mcp_proto.Services().ByName("McpService").Methods().ByName("Serve"),
+			Procedure:  McpServiceServeProcedure,
+		}
+	})
+	mcpServiceEndpointSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_mcp_v1_mcp_proto.Services().ByName("McpService").Methods().ByName("Endpoint"),
+			Procedure:        McpServiceEndpointProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	mcpServiceEventsSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_mcp_v1_mcp_proto.Services().ByName("McpService").Methods().ByName("Events"),
-			Procedure:  McpServiceEventsProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_mcp_v1_mcp_proto.Services().ByName("McpService").Methods().ByName("Events"),
+			Procedure:        McpServiceEventsProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	mcpServiceEventActionSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_mcp_v1_mcp_proto.Services().ByName("McpService").Methods().ByName("EventAction"),
-			Procedure:  McpServiceEventActionProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_mcp_v1_mcp_proto.Services().ByName("McpService").Methods().ByName("EventAction"),
+			Procedure:        McpServiceEventActionProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 )
 
 // McpServiceClient is a client for the icebath.plugins.mcp.v1.McpService service.
 type McpServiceClient interface {
-	// Lists configured MCP servers and their current status without initiating new connections.
+	// Lists the profile's MCP servers and their state, without connecting to any.
 	List(context.Context, *v1.ListRequest) (*v1.ListResponse, error)
-	// Lists catalog entries, marking installed servers and missing required configuration values.
+	// Lists the catalog, marking the entries installed and the required values each one lacks.
 	Catalog(context.Context, *v1.CatalogRequest) (*v1.CatalogResponse, error)
-	// Validates and saves server settings, rejecting unsafe configurations.
+	// Checks and saves a server's settings, refusing unsafe ones.
 	Save(context.Context, *v1.SaveRequest) (*v1.SaveResponse, error)
-	// Validates server settings and returns any rejection reasons without saving.
+	// Checks a server's settings and says what Save would refuse, without saving.
 	Check(context.Context, *v1.CheckRequest) (*v1.CheckResponse, error)
+	// Removes a server, its sign-in and its event subscriptions, and with purge the folder a catalog install cloned.
 	Remove(context.Context, *v1.RemoveRequest) (*v1.RemoveResponse, error)
+	// Turns a server on or off. Turning on a server the profile does not define copies it from the profile of the connection.
 	Enable(context.Context, *v1.EnableRequest) (*v1.EnableResponse, error)
-	// Returns one configured server, optionally connecting to list its tools.
+	// Returns one server, and with probe connects to it once to list its tools.
 	Get(context.Context, *v1.GetRequest) (*v1.GetResponse, error)
 	// Clears the saved OAuth sign-in of one server or of every server, keeping their settings.
 	Logout(context.Context, *v1.LogoutRequest) (*v1.LogoutResponse, error)
-	// Performs a one-shot connection to list available tools, prompts, and resources.
+	// Connects to a server once to list its tools, prompts and resources, and says which tools its filter lets the agent use.
 	Probe(context.Context, *v1.ProbeRequest) (*v1.ProbeResponse, error)
-	// Updates the tool include/exclude filter for a server.
+	// Replaces a server's include or exclude tool filter with the list given.
 	SetFilter(context.Context, *v1.SetFilterRequest) (*v1.SetFilterResponse, error)
-	// Stores a named secret or configuration variable referenced as ${NAME}.
+	// Turns tools of a server on or off for the agent. It reads the server's tools (connecting when it is not connected) and rewrites the
+	// filter the way the server's own matcher reads it: every tool on clears the filter, otherwise the server keeps its include or exclude
+	// mode and the patterns that catch no tool of the other side, and plain names are added for the rest.
+	SetTools(context.Context, *v1.SetToolsRequest) (*v1.SetToolsResponse, error)
+	// Changes how a server is reached: a command on the server's computer, an address, or an address it signs in to with OAuth. The
+	// fields only the other way uses are dropped before the change is saved as Save saves.
+	Reconnect(context.Context, *v1.ReconnectRequest) (*v1.ReconnectResponse, error)
+	// Saves a value a server's settings reference as ${NAME}, or clears it when the value is empty.
 	SetValue(context.Context, *v1.SetValueRequest) (*v1.SetValueResponse, error)
-	// Checks whether a named variable is set.
+	// Reports whether a value is set, in the profile's MCP values or in the environment.
 	HasValue(context.Context, *v1.HasValueRequest) (*v1.HasValueResponse, error)
-	// Stores a bearer token for a server and returns its header configuration.
+	// Saves a bearer token for a server and returns the headers that send it.
 	SaveBearer(context.Context, *v1.SaveBearerRequest) (*v1.SaveBearerResponse, error)
-	// Stores an API key for a server and points its settings at it: a bearer header for a remote server, an environment variable for a
+	// Saves an API key for a server and points its settings at it: a bearer header for a remote server, an environment variable for a
 	// local one.
 	SaveKey(context.Context, *v1.SaveKeyRequest) (*v1.SaveKeyResponse, error)
-	// Generates default settings JSON for installing a catalog entry.
+	// Builds the settings a catalog entry installs with, without saving them.
 	InstallConfig(context.Context, *v1.InstallConfigRequest) (*v1.InstallConfigResponse, error)
-	// Clones and bootstraps a source-installed catalog entry.
+	// Clones a catalog entry that installs from source and runs its setup steps. A request sent again with the same request_id gets the
+	// first answer and does nothing twice.
 	GitInstall(context.Context, *v1.GitInstallRequest) (*v1.GitInstallResponse, error)
-	// Initiates an OAuth login flow and streams auth URLs, device codes, and final status.
+	// Adds a server in one step: checks the name and the command or address, probes an address and asks for a token when it refuses one,
+	// installs a catalog entry with its values, signs in to a server that signs in with OAuth before anything is saved, turns on the tools
+	// asked for, and saves. A failure, and the end of the stream before the last event, undoes everything the call did, so no half-added
+	// server and no orphaned value stays. A sign-in sends a login event first, which the client finishes through Callback or CancelLogin.
+	Add(context.Context, *v1.AddRequest) (McpServiceAddClientStream, error)
+	// Starts a sign-in to a server and streams its link or device code, then how it ended.
 	Login(context.Context, *v1.LoginRequest) (McpServiceLoginClientStream, error)
-	// Completes an OAuth flow using a pasted redirect URL.
+	// Finishes a sign-in with the address the browser was sent back to. A request sent again with the same request_id gets the first
+	// answer and does nothing twice.
 	Callback(context.Context, *v1.CallbackRequest) (*v1.CallbackResponse, error)
+	// Cancels a sign-in under way.
 	CancelLogin(context.Context, *v1.CancelLoginRequest) (*v1.CancelLoginResponse, error)
-	// Restarts all MCP server connections for the profile.
+	// Reconnects the profile's MCP servers. A request sent again with the same request_id gets the first answer and does nothing twice.
 	Reload(context.Context, *v1.ReloadRequest) (*v1.ReloadResponse, error)
-	// Streams connection card operations for a session (or all sessions) while triggering server connections.
+	// Streams the connection prompts of a session, or of every session, and starts the profile's servers connecting: every prompt open
+	// when the stream begins, then a frame with listed set, then each frame as a prompt changes or opens.
 	Watch(context.Context, *v1.WatchRequest) (McpServiceWatchClientStream, error)
-	// Submits user input or approval for a connection card operation.
+	// Answers a connection prompt: approves or skips its rows, or continues with what is connected. A request sent again with the same
+	// request_id gets the first answer and does nothing twice.
 	Respond(context.Context, *v1.RespondRequest) (*v1.RespondResponse, error)
-	// Re-evaluates a pending connection operation immediately.
+	// Checks a connection prompt again at once.
 	Wake(context.Context, *v1.WakeRequest) (*v1.WakeResponse, error)
-	// Retries failed targets in a connection operation, the card's Try again.
+	// Runs the failed rows of a connection prompt again. A request sent again with the same request_id gets the first answer and does
+	// nothing twice.
 	Retry(context.Context, *v1.RetryRequest) (*v1.RetryResponse, error)
-	// Returns the current snapshot of one open connection operation.
+	// Returns one open connection prompt as it stands.
 	Snapshot(context.Context, *v1.SnapshotRequest) (*v1.Operation, error)
-	// Executes an agent tool when icebath acts as an MCP server.
+	// Runs one of the agent's tools icebath serves over MCP, with no one to approve anything. A request sent again with the same
+	// request_id gets the first answer and does nothing twice.
 	CallTool(context.Context, *v1.CallToolRequest) (*v1.CallToolResponse, error)
-	// Lists tools exposed by icebath over MCP, including messaging bridge tools and optional agent tools.
+	// Lists the tools icebath serves over MCP: the chat app tools, and with tools the agent's web, browser, image, skills and speech tools.
 	ServeTools(context.Context, *v1.ServeToolsRequest) (*v1.ServeToolsResponse, error)
-	// Executes a messaging bridge tool.
+	// Runs one of the chat app tools icebath serves over MCP. A request sent again with the same request_id gets the first answer and
+	// does nothing twice.
 	Bridge(context.Context, *v1.BridgeRequest) (*v1.BridgeResponse, error)
-	// Lists active MCP event subscriptions and persistent event grants for the profile.
+	// Speaks MCP with the caller over this stream, as the endpoint does over HTTP, for a program that relays an MCP client's standard
+	// input and output: each line the MCP client writes goes in ServeRequest.message, and each ServeResponse.message is written to the MCP
+	// client as one line. Requests run at once and in parallel, notifications/cancelled stops the one it names, and the stream carries
+	// notifications/tools/list_changed. The stream ends the session. It serves whether or not tools.mcp.serve.enabled is on.
+	Serve(context.Context) (McpServiceServeClientStream, error)
+	// The address and key another program reaches the profile's MCP endpoint with, and what a session of it gets by default. It makes the
+	// profile's API key when the profile has none and the caller may see it.
+	Endpoint(context.Context, *v1.EndpointRequest) (*v1.EndpointResponse, error)
+	// Lists the profile's MCP event subscriptions and lasting event approvals.
 	Events(context.Context, *v1.EventsRequest) (*v1.EventsResponse, error)
-	// Pauses, resumes, or removes an event subscription, or revokes a persistent event grant.
+	// Pauses, resumes or removes an event subscription, or forgets a lasting event approval. A request sent again with the same
+	// request_id gets the first answer and does nothing twice.
 	EventAction(context.Context, *v1.EventActionRequest) (*v1.EventActionResponse, error)
 }
 
@@ -365,6 +473,26 @@ type McpServiceClient interface {
 // Multiple service clients may share a single connect.Client.
 func NewMcpServiceClient(client *connect.Client) McpServiceClient {
 	return &mcpServiceClient{client: client}
+}
+
+// McpServiceAddClientStream is the client stream for the McpService's Add RPC.
+type McpServiceAddClientStream struct {
+	stream connect.ClientStream
+}
+
+// Receive returns the next response message from the server.
+func (s McpServiceAddClientStream) Receive() (*v1.AddEvent, error) {
+	var res v1.AddEvent
+	if err := s.stream.Receive(&res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+// Close releases the stream's resources. It is idempotent and is typically deferred to clean up a
+// stream abandoned before io.EOF.
+func (s McpServiceAddClientStream) Close() error {
+	return s.stream.Close()
 }
 
 // McpServiceLoginClientStream is the client stream for the McpService's Login RPC.
@@ -407,65 +535,132 @@ func (s McpServiceWatchClientStream) Close() error {
 	return s.stream.Close()
 }
 
+// McpServiceServeClientStream is the client stream for the McpService's Serve RPC.
+type McpServiceServeClientStream struct {
+	stream connect.ClientStream
+}
+
+// SendHeaders opens the stream and flushes the request headers without a message. The first Send or
+// Receive does this implicitly.
+func (s McpServiceServeClientStream) SendHeaders() error {
+	return s.stream.SendHeaders()
+}
+
+// Send sends a request message to the server.
+func (s McpServiceServeClientStream) Send(req *v1.ServeRequest) error {
+	return s.stream.Send(req)
+}
+
+// CloseSend closes the request side of the stream.
+func (s McpServiceServeClientStream) CloseSend() error {
+	return s.stream.CloseSend()
+}
+
+// Receive returns the next response message from the server.
+func (s McpServiceServeClientStream) Receive() (*v1.ServeResponse, error) {
+	var res v1.ServeResponse
+	if err := s.stream.Receive(&res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+// Close releases the stream's resources. It is idempotent and is typically deferred to clean up a
+// stream abandoned before io.EOF.
+func (s McpServiceServeClientStream) Close() error {
+	return s.stream.Close()
+}
+
 // McpServiceHandler is an implementation of the icebath.plugins.mcp.v1.McpService service.
 type McpServiceHandler interface {
-	// Lists configured MCP servers and their current status without initiating new connections.
+	// Lists the profile's MCP servers and their state, without connecting to any.
 	List(context.Context, *v1.ListRequest) (*v1.ListResponse, error)
-	// Lists catalog entries, marking installed servers and missing required configuration values.
+	// Lists the catalog, marking the entries installed and the required values each one lacks.
 	Catalog(context.Context, *v1.CatalogRequest) (*v1.CatalogResponse, error)
-	// Validates and saves server settings, rejecting unsafe configurations.
+	// Checks and saves a server's settings, refusing unsafe ones.
 	Save(context.Context, *v1.SaveRequest) (*v1.SaveResponse, error)
-	// Validates server settings and returns any rejection reasons without saving.
+	// Checks a server's settings and says what Save would refuse, without saving.
 	Check(context.Context, *v1.CheckRequest) (*v1.CheckResponse, error)
+	// Removes a server, its sign-in and its event subscriptions, and with purge the folder a catalog install cloned.
 	Remove(context.Context, *v1.RemoveRequest) (*v1.RemoveResponse, error)
+	// Turns a server on or off. Turning on a server the profile does not define copies it from the profile of the connection.
 	Enable(context.Context, *v1.EnableRequest) (*v1.EnableResponse, error)
-	// Returns one configured server, optionally connecting to list its tools.
+	// Returns one server, and with probe connects to it once to list its tools.
 	Get(context.Context, *v1.GetRequest) (*v1.GetResponse, error)
 	// Clears the saved OAuth sign-in of one server or of every server, keeping their settings.
 	Logout(context.Context, *v1.LogoutRequest) (*v1.LogoutResponse, error)
-	// Performs a one-shot connection to list available tools, prompts, and resources.
+	// Connects to a server once to list its tools, prompts and resources, and says which tools its filter lets the agent use.
 	Probe(context.Context, *v1.ProbeRequest) (*v1.ProbeResponse, error)
-	// Updates the tool include/exclude filter for a server.
+	// Replaces a server's include or exclude tool filter with the list given.
 	SetFilter(context.Context, *v1.SetFilterRequest) (*v1.SetFilterResponse, error)
-	// Stores a named secret or configuration variable referenced as ${NAME}.
+	// Turns tools of a server on or off for the agent. It reads the server's tools (connecting when it is not connected) and rewrites the
+	// filter the way the server's own matcher reads it: every tool on clears the filter, otherwise the server keeps its include or exclude
+	// mode and the patterns that catch no tool of the other side, and plain names are added for the rest.
+	SetTools(context.Context, *v1.SetToolsRequest) (*v1.SetToolsResponse, error)
+	// Changes how a server is reached: a command on the server's computer, an address, or an address it signs in to with OAuth. The
+	// fields only the other way uses are dropped before the change is saved as Save saves.
+	Reconnect(context.Context, *v1.ReconnectRequest) (*v1.ReconnectResponse, error)
+	// Saves a value a server's settings reference as ${NAME}, or clears it when the value is empty.
 	SetValue(context.Context, *v1.SetValueRequest) (*v1.SetValueResponse, error)
-	// Checks whether a named variable is set.
+	// Reports whether a value is set, in the profile's MCP values or in the environment.
 	HasValue(context.Context, *v1.HasValueRequest) (*v1.HasValueResponse, error)
-	// Stores a bearer token for a server and returns its header configuration.
+	// Saves a bearer token for a server and returns the headers that send it.
 	SaveBearer(context.Context, *v1.SaveBearerRequest) (*v1.SaveBearerResponse, error)
-	// Stores an API key for a server and points its settings at it: a bearer header for a remote server, an environment variable for a
+	// Saves an API key for a server and points its settings at it: a bearer header for a remote server, an environment variable for a
 	// local one.
 	SaveKey(context.Context, *v1.SaveKeyRequest) (*v1.SaveKeyResponse, error)
-	// Generates default settings JSON for installing a catalog entry.
+	// Builds the settings a catalog entry installs with, without saving them.
 	InstallConfig(context.Context, *v1.InstallConfigRequest) (*v1.InstallConfigResponse, error)
-	// Clones and bootstraps a source-installed catalog entry.
+	// Clones a catalog entry that installs from source and runs its setup steps. A request sent again with the same request_id gets the
+	// first answer and does nothing twice.
 	GitInstall(context.Context, *v1.GitInstallRequest) (*v1.GitInstallResponse, error)
-	// Initiates an OAuth login flow and streams auth URLs, device codes, and final status.
+	// Adds a server in one step: checks the name and the command or address, probes an address and asks for a token when it refuses one,
+	// installs a catalog entry with its values, signs in to a server that signs in with OAuth before anything is saved, turns on the tools
+	// asked for, and saves. A failure, and the end of the stream before the last event, undoes everything the call did, so no half-added
+	// server and no orphaned value stays. A sign-in sends a login event first, which the client finishes through Callback or CancelLogin.
+	Add(context.Context, *v1.AddRequest, McpServiceAddServerStream) error
+	// Starts a sign-in to a server and streams its link or device code, then how it ended.
 	Login(context.Context, *v1.LoginRequest, McpServiceLoginServerStream) error
-	// Completes an OAuth flow using a pasted redirect URL.
+	// Finishes a sign-in with the address the browser was sent back to. A request sent again with the same request_id gets the first
+	// answer and does nothing twice.
 	Callback(context.Context, *v1.CallbackRequest) (*v1.CallbackResponse, error)
+	// Cancels a sign-in under way.
 	CancelLogin(context.Context, *v1.CancelLoginRequest) (*v1.CancelLoginResponse, error)
-	// Restarts all MCP server connections for the profile.
+	// Reconnects the profile's MCP servers. A request sent again with the same request_id gets the first answer and does nothing twice.
 	Reload(context.Context, *v1.ReloadRequest) (*v1.ReloadResponse, error)
-	// Streams connection card operations for a session (or all sessions) while triggering server connections.
+	// Streams the connection prompts of a session, or of every session, and starts the profile's servers connecting: every prompt open
+	// when the stream begins, then a frame with listed set, then each frame as a prompt changes or opens.
 	Watch(context.Context, *v1.WatchRequest, McpServiceWatchServerStream) error
-	// Submits user input or approval for a connection card operation.
+	// Answers a connection prompt: approves or skips its rows, or continues with what is connected. A request sent again with the same
+	// request_id gets the first answer and does nothing twice.
 	Respond(context.Context, *v1.RespondRequest) (*v1.RespondResponse, error)
-	// Re-evaluates a pending connection operation immediately.
+	// Checks a connection prompt again at once.
 	Wake(context.Context, *v1.WakeRequest) (*v1.WakeResponse, error)
-	// Retries failed targets in a connection operation, the card's Try again.
+	// Runs the failed rows of a connection prompt again. A request sent again with the same request_id gets the first answer and does
+	// nothing twice.
 	Retry(context.Context, *v1.RetryRequest) (*v1.RetryResponse, error)
-	// Returns the current snapshot of one open connection operation.
+	// Returns one open connection prompt as it stands.
 	Snapshot(context.Context, *v1.SnapshotRequest) (*v1.Operation, error)
-	// Executes an agent tool when icebath acts as an MCP server.
+	// Runs one of the agent's tools icebath serves over MCP, with no one to approve anything. A request sent again with the same
+	// request_id gets the first answer and does nothing twice.
 	CallTool(context.Context, *v1.CallToolRequest) (*v1.CallToolResponse, error)
-	// Lists tools exposed by icebath over MCP, including messaging bridge tools and optional agent tools.
+	// Lists the tools icebath serves over MCP: the chat app tools, and with tools the agent's web, browser, image, skills and speech tools.
 	ServeTools(context.Context, *v1.ServeToolsRequest) (*v1.ServeToolsResponse, error)
-	// Executes a messaging bridge tool.
+	// Runs one of the chat app tools icebath serves over MCP. A request sent again with the same request_id gets the first answer and
+	// does nothing twice.
 	Bridge(context.Context, *v1.BridgeRequest) (*v1.BridgeResponse, error)
-	// Lists active MCP event subscriptions and persistent event grants for the profile.
+	// Speaks MCP with the caller over this stream, as the endpoint does over HTTP, for a program that relays an MCP client's standard
+	// input and output: each line the MCP client writes goes in ServeRequest.message, and each ServeResponse.message is written to the MCP
+	// client as one line. Requests run at once and in parallel, notifications/cancelled stops the one it names, and the stream carries
+	// notifications/tools/list_changed. The stream ends the session. It serves whether or not tools.mcp.serve.enabled is on.
+	Serve(context.Context, McpServiceServeServerStream) error
+	// The address and key another program reaches the profile's MCP endpoint with, and what a session of it gets by default. It makes the
+	// profile's API key when the profile has none and the caller may see it.
+	Endpoint(context.Context, *v1.EndpointRequest) (*v1.EndpointResponse, error)
+	// Lists the profile's MCP event subscriptions and lasting event approvals.
 	Events(context.Context, *v1.EventsRequest) (*v1.EventsResponse, error)
-	// Pauses, resumes, or removes an event subscription, or revokes a persistent event grant.
+	// Pauses, resumes or removes an event subscription, or forgets a lasting event approval. A request sent again with the same
+	// request_id gets the first answer and does nothing twice.
 	EventAction(context.Context, *v1.EventActionRequest) (*v1.EventActionResponse, error)
 }
 
@@ -484,12 +679,15 @@ func RegisterMcpServiceHandler(server *connect.Server, svc McpServiceHandler) {
 		connect.Method{Spec: mcpServiceLogoutSpec(), Handler: adapter.logout},
 		connect.Method{Spec: mcpServiceProbeSpec(), Handler: adapter.probe},
 		connect.Method{Spec: mcpServiceSetFilterSpec(), Handler: adapter.setFilter},
+		connect.Method{Spec: mcpServiceSetToolsSpec(), Handler: adapter.setTools},
+		connect.Method{Spec: mcpServiceReconnectSpec(), Handler: adapter.reconnect},
 		connect.Method{Spec: mcpServiceSetValueSpec(), Handler: adapter.setValue},
 		connect.Method{Spec: mcpServiceHasValueSpec(), Handler: adapter.hasValue},
 		connect.Method{Spec: mcpServiceSaveBearerSpec(), Handler: adapter.saveBearer},
 		connect.Method{Spec: mcpServiceSaveKeySpec(), Handler: adapter.saveKey},
 		connect.Method{Spec: mcpServiceInstallConfigSpec(), Handler: adapter.installConfig},
 		connect.Method{Spec: mcpServiceGitInstallSpec(), Handler: adapter.gitInstall},
+		connect.Method{Spec: mcpServiceAddSpec(), Handler: adapter.add},
 		connect.Method{Spec: mcpServiceLoginSpec(), Handler: adapter.login},
 		connect.Method{Spec: mcpServiceCallbackSpec(), Handler: adapter.callback},
 		connect.Method{Spec: mcpServiceCancelLoginSpec(), Handler: adapter.cancelLogin},
@@ -502,9 +700,26 @@ func RegisterMcpServiceHandler(server *connect.Server, svc McpServiceHandler) {
 		connect.Method{Spec: mcpServiceCallToolSpec(), Handler: adapter.callTool},
 		connect.Method{Spec: mcpServiceServeToolsSpec(), Handler: adapter.serveTools},
 		connect.Method{Spec: mcpServiceBridgeSpec(), Handler: adapter.bridge},
+		connect.Method{Spec: mcpServiceServeSpec(), Handler: adapter.serve},
+		connect.Method{Spec: mcpServiceEndpointSpec(), Handler: adapter.endpoint},
 		connect.Method{Spec: mcpServiceEventsSpec(), Handler: adapter.events},
 		connect.Method{Spec: mcpServiceEventActionSpec(), Handler: adapter.eventAction},
 	)
+}
+
+// McpServiceAddServerStream is the server stream for the McpService's Add RPC.
+type McpServiceAddServerStream struct {
+	stream connect.ServerStream
+}
+
+// SendHeaders flushes the response headers without a message. The first Send does this implicitly.
+func (s McpServiceAddServerStream) SendHeaders() error {
+	return s.stream.SendHeaders()
+}
+
+// Send sends a response message to the client.
+func (s McpServiceAddServerStream) Send(res *v1.AddEvent) error {
+	return s.stream.Send(res)
 }
 
 // McpServiceLoginServerStream is the server stream for the McpService's Login RPC.
@@ -534,6 +749,30 @@ func (s McpServiceWatchServerStream) SendHeaders() error {
 
 // Send sends a response message to the client.
 func (s McpServiceWatchServerStream) Send(res *v1.Operation) error {
+	return s.stream.Send(res)
+}
+
+// McpServiceServeServerStream is the server stream for the McpService's Serve RPC.
+type McpServiceServeServerStream struct {
+	stream connect.ServerStream
+}
+
+// Receive returns the next request message from the client.
+func (s McpServiceServeServerStream) Receive() (*v1.ServeRequest, error) {
+	var req v1.ServeRequest
+	if err := s.stream.Receive(&req); err != nil {
+		return nil, err
+	}
+	return &req, nil
+}
+
+// SendHeaders flushes the response headers without a message. The first Send does this implicitly.
+func (s McpServiceServeServerStream) SendHeaders() error {
+	return s.stream.SendHeaders()
+}
+
+// Send sends a response message to the client.
+func (s McpServiceServeServerStream) Send(res *v1.ServeResponse) error {
 	return s.stream.Send(res)
 }
 
@@ -580,6 +819,14 @@ func (UnimplementedMcpServiceHandler) SetFilter(context.Context, *v1.SetFilterRe
 	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.mcp.v1.McpService.SetFilter is not implemented")
 }
 
+func (UnimplementedMcpServiceHandler) SetTools(context.Context, *v1.SetToolsRequest) (*v1.SetToolsResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.mcp.v1.McpService.SetTools is not implemented")
+}
+
+func (UnimplementedMcpServiceHandler) Reconnect(context.Context, *v1.ReconnectRequest) (*v1.ReconnectResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.mcp.v1.McpService.Reconnect is not implemented")
+}
+
 func (UnimplementedMcpServiceHandler) SetValue(context.Context, *v1.SetValueRequest) (*v1.SetValueResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.mcp.v1.McpService.SetValue is not implemented")
 }
@@ -602,6 +849,10 @@ func (UnimplementedMcpServiceHandler) InstallConfig(context.Context, *v1.Install
 
 func (UnimplementedMcpServiceHandler) GitInstall(context.Context, *v1.GitInstallRequest) (*v1.GitInstallResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.mcp.v1.McpService.GitInstall is not implemented")
+}
+
+func (UnimplementedMcpServiceHandler) Add(context.Context, *v1.AddRequest, McpServiceAddServerStream) error {
+	return connect.NewError(connect.CodeUnimplemented, "icebath.plugins.mcp.v1.McpService.Add is not implemented")
 }
 
 func (UnimplementedMcpServiceHandler) Login(context.Context, *v1.LoginRequest, McpServiceLoginServerStream) error {
@@ -650,6 +901,14 @@ func (UnimplementedMcpServiceHandler) ServeTools(context.Context, *v1.ServeTools
 
 func (UnimplementedMcpServiceHandler) Bridge(context.Context, *v1.BridgeRequest) (*v1.BridgeResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.mcp.v1.McpService.Bridge is not implemented")
+}
+
+func (UnimplementedMcpServiceHandler) Serve(context.Context, McpServiceServeServerStream) error {
+	return connect.NewError(connect.CodeUnimplemented, "icebath.plugins.mcp.v1.McpService.Serve is not implemented")
+}
+
+func (UnimplementedMcpServiceHandler) Endpoint(context.Context, *v1.EndpointRequest) (*v1.EndpointResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.mcp.v1.McpService.Endpoint is not implemented")
 }
 
 func (UnimplementedMcpServiceHandler) Events(context.Context, *v1.EventsRequest) (*v1.EventsResponse, error) {
@@ -744,6 +1003,22 @@ func (c *mcpServiceClient) SetFilter(ctx context.Context, req *v1.SetFilterReque
 	return &res, nil
 }
 
+func (c *mcpServiceClient) SetTools(ctx context.Context, req *v1.SetToolsRequest) (*v1.SetToolsResponse, error) {
+	var res v1.SetToolsResponse
+	if err := c.client.CallUnary(ctx, mcpServiceSetToolsSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *mcpServiceClient) Reconnect(ctx context.Context, req *v1.ReconnectRequest) (*v1.ReconnectResponse, error) {
+	var res v1.ReconnectResponse
+	if err := c.client.CallUnary(ctx, mcpServiceReconnectSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
 func (c *mcpServiceClient) SetValue(ctx context.Context, req *v1.SetValueRequest) (*v1.SetValueResponse, error) {
 	var res v1.SetValueResponse
 	if err := c.client.CallUnary(ctx, mcpServiceSetValueSpec(), req, &res); err != nil {
@@ -790,6 +1065,14 @@ func (c *mcpServiceClient) GitInstall(ctx context.Context, req *v1.GitInstallReq
 		return nil, err
 	}
 	return &res, nil
+}
+
+func (c *mcpServiceClient) Add(ctx context.Context, req *v1.AddRequest) (McpServiceAddClientStream, error) {
+	stream, err := c.client.CallServerStream(ctx, mcpServiceAddSpec(), req)
+	if err != nil {
+		return McpServiceAddClientStream{}, err
+	}
+	return McpServiceAddClientStream{stream: stream}, nil
 }
 
 func (c *mcpServiceClient) Login(ctx context.Context, req *v1.LoginRequest) (McpServiceLoginClientStream, error) {
@@ -883,6 +1166,22 @@ func (c *mcpServiceClient) ServeTools(ctx context.Context, req *v1.ServeToolsReq
 func (c *mcpServiceClient) Bridge(ctx context.Context, req *v1.BridgeRequest) (*v1.BridgeResponse, error) {
 	var res v1.BridgeResponse
 	if err := c.client.CallUnary(ctx, mcpServiceBridgeSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *mcpServiceClient) Serve(ctx context.Context) (McpServiceServeClientStream, error) {
+	stream, err := c.client.CallClientStream(ctx, mcpServiceServeSpec())
+	if err != nil {
+		return McpServiceServeClientStream{}, err
+	}
+	return McpServiceServeClientStream{stream: stream}, nil
+}
+
+func (c *mcpServiceClient) Endpoint(ctx context.Context, req *v1.EndpointRequest) (*v1.EndpointResponse, error) {
+	var res v1.EndpointResponse
+	if err := c.client.CallUnary(ctx, mcpServiceEndpointSpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
@@ -1026,6 +1325,30 @@ func (h mcpServiceHandler) setFilter(ctx context.Context, _ connect.Spec, stream
 	return stream.Send(res)
 }
 
+func (h mcpServiceHandler) setTools(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.SetToolsRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.SetTools(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h mcpServiceHandler) reconnect(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.ReconnectRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Reconnect(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
 func (h mcpServiceHandler) setValue(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
 	var req v1.SetValueRequest
 	if err := stream.Receive(&req); err != nil {
@@ -1096,6 +1419,14 @@ func (h mcpServiceHandler) gitInstall(ctx context.Context, _ connect.Spec, strea
 		return err
 	}
 	return stream.Send(res)
+}
+
+func (h mcpServiceHandler) add(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.AddRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	return h.svc.Add(ctx, &req, McpServiceAddServerStream{stream: stream})
 }
 
 func (h mcpServiceHandler) login(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
@@ -1228,6 +1559,22 @@ func (h mcpServiceHandler) bridge(ctx context.Context, _ connect.Spec, stream co
 		return err
 	}
 	res, err := h.svc.Bridge(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h mcpServiceHandler) serve(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	return h.svc.Serve(ctx, McpServiceServeServerStream{stream: stream})
+}
+
+func (h mcpServiceHandler) endpoint(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.EndpointRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Endpoint(ctx, &req)
 	if err != nil {
 		return err
 	}

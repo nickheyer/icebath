@@ -35,6 +35,38 @@ var single = sync.OnceValue(func() map[string][2]string {
 	}
 })
 
+// returns is the JSON Schema for a memory tool result, built on first use.
+var returns = sync.OnceValue(func() map[string]any {
+	field := func(kind, description string) map[string]any {
+		return map[string]any{"type": kind, "description": description}
+	}
+	entries := func(description string) map[string]any {
+		return map[string]any{"type": "array", "description": description, "items": field("string", "One entry.")}
+	}
+	return map[string]any{"type": "object", "properties": map[string]any{
+		"success": field("boolean", "True when the change was saved or staged for approval."),
+		"target":  field("string", "The store the change went to: 'memory' or 'user'."),
+		"usage":   field("string", "How full the store is, as a percentage and characters, worded for the model."),
+		"used":    field("integer", "Characters the store holds after the change, or would hold when the change did not fit."),
+		"limit":   field("integer", "Characters the store may hold."),
+		"message": field("string", "What happened, for the model."),
+		"added":   entries("Entries the change added."),
+		"removed": entries("Entries the change removed."),
+		"patched": map[string]any{"type": "array", "description": "Entries the change rewrote.", "items": map[string]any{
+			"type": "object", "properties": map[string]any{
+				"before": field("string", "The entry before the change."),
+				"after":  field("string", "The entry after the change."),
+			}}},
+		"staged":          field("boolean", "True when the change waits for approval in /memory pending."),
+		"pending_id":      field("string", "The waiting change's ID, for /memory approve and /memory reject."),
+		"error":           field("string", "Why nothing was written."),
+		"done":            field("boolean", "True when the model is told to stop calling the tool this turn."),
+		"current_entries": entries("The entries the store holds, sent when the change needs them to be fixed."),
+		"closest_entries": entries("Entries closest to an old_text that matched none."),
+		"matches":         entries("Entries an old_text matched more than once."),
+	}}
+})
+
 // schema builds the memory tool JSON schema for the enabled targets.
 func schema(on []string) map[string]any {
 	enum := make([]any, len(on))

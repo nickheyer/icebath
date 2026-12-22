@@ -76,9 +76,6 @@ func (unsupported) Unwrap() error { return native.ErrUnsupported }
 // ErrClosed indicates an operation on a closed stream.
 var ErrClosed = errors.New("portaudio stream is closed")
 
-// ErrNoPlayback indicates Playback was called before any Play call.
-var ErrNoPlayback = errors.New("no portaudio playback started")
-
 // ErrChannelMismatch indicates audio data length is not a multiple of the stream channel count.
 var ErrChannelMismatch = errors.New("audio data does not match the stream's channel count")
 
@@ -418,9 +415,6 @@ const (
 // InputCallback receives captured audio blocks; the slice is owned by the caller.
 type InputCallback func(in []int16, frames int, status CallbackFlags) CallbackResult
 
-// outputCallback fills playback audio blocks; out is valid only until the callback returns.
-type outputCallback func(out []int16, frames int, status CallbackFlags) CallbackResult
-
 var (
 	callback    uintptr
 	callbackErr error
@@ -430,18 +424,18 @@ var (
 
 // OpenInput opens a capture stream, using cb for asynchronous callbacks or nil for blocking reads.
 func (Audio) OpenInput(p StreamParams, cb InputCallback) (*Stream, error) {
-	return open(Input, p, cb, nil)
+	return open(Input, p, cb)
 }
 
 // OpenOutput opens a playback stream for blocking writes.
 func (Audio) OpenOutput(p StreamParams) (*Stream, error) {
-	return open(Output, p, nil, nil)
+	return open(Output, p, nil)
 }
 
 // open opens a 16-bit audio stream registered by numeric ID for callback dispatch.
-func open(dir Direction, p StreamParams, onInput InputCallback, onOutput outputCallback) (*Stream, error) {
+func open(dir Direction, p StreamParams, onInput InputCallback) (*Stream, error) {
 	op := "open " + dir.String() + " stream"
-	if (onInput != nil || onOutput != nil) && callback == 0 {
+	if onInput != nil && callback == 0 {
 		return nil, fmt.Errorf("%s with a callback: %w", op, callbackErr)
 	}
 	if p.SampleRate < 0 || p.BlockSize < 0 || p.Channels < 0 {
@@ -465,7 +459,7 @@ func open(dir Direction, p StreamParams, onInput InputCallback, onOutput outputC
 	}
 	params := &paStreamParameters{device: int32(index), channelCount: int32(channels), sampleFormat: paInt16, suggestedLatency: latency.Seconds()}
 	id := nextID.Add(1)
-	s := newStream(id, channels, onInput, onOutput)
+	s := newStream(id, dir, channels, onInput)
 	var in, out *paStreamParameters
 	if dir == Input {
 		in = params
@@ -473,7 +467,7 @@ func open(dir Direction, p StreamParams, onInput InputCallback, onOutput outputC
 		out = params
 	}
 	cb := uintptr(0)
-	if onInput != nil || onOutput != nil {
+	if onInput != nil {
 		cb = callback
 	}
 	streams.Store(id, s)
@@ -499,8 +493,9 @@ func cmpInt(a, b int) int {
 	return b
 }
 
-// dispatch routes PaStreamCallback invocations to the matching stream by ID.
-func dispatch(input, output unsafe.Pointer, frameCount uintptr, _ unsafe.Pointer, statusFlags, userData uintptr) (result uintptr) {
+// dispatch routes PaStreamCallback invocations to the matching capture stream by ID. Output streams take blocking writes, so they have no
+// callback.
+func dispatch(input, _ unsafe.Pointer, frameCount uintptr, _ unsafe.Pointer, statusFlags, userData uintptr) (result uintptr) {
 	v, ok := streams.Load(userData)
 	if !ok {
 		return uintptr(Abort)
@@ -514,98 +509,12 @@ func dispatch(input, output unsafe.Pointer, frameCount uintptr, _ unsafe.Pointer
 			result = uintptr(Abort)
 		}
 	}()
-	if s.onInput != nil {
-		data := make([]int16, n)
-		if input != nil {
-			copy(data, unsafe.Slice((*int16)(input), n))
-		}
-		return uintptr(s.onInput(data, frames, status))
-	}
-	if s.onOutput == nil || output == nil {
+	if s.onInput == nil {
 		return uintptr(Continue)
 	}
-	return uintptr(s.onOutput(unsafe.Slice((*int16)(output), n), frames, status))
-}
-
-// playback tracks a single active output buffer.
-type playback struct {
-	data   []int16
-	frame  int
-	stream *Stream
-}
-
-var (
-	playMu  sync.Mutex
-	playing *playback
-)
-
-func (p *playback) fill(out []int16, frames int, _ CallbackFlags) CallbackResult {
-	n := min(len(p.data)-p.frame, frames, len(out))
-	copy(out[:n], p.data[p.frame:p.frame+n])
-	clear(out[n:])
-	if n == 0 {
-		return Abort
+	data := make([]int16, n)
+	if input != nil {
+		copy(data, unsafe.Slice((*int16)(input), n))
 	}
-	p.frame += n
-	return Continue
-}
-
-// Play stops any active playback and plays a mono buffer on the default output device.
-func (Audio) Play(data []int16, rate float64, blockSize int) error {
-	playMu.Lock()
-	defer playMu.Unlock()
-	stopPlayback()
-	p := &playback{data: data}
-	s, err := open(Output, StreamParams{SampleRate: rate, BlockSize: blockSize, Channels: 1}, nil, p.fill)
-	if err != nil {
-		return err
-	}
-	if err := s.Start(); err != nil {
-		s.Close()
-		return err
-	}
-	p.stream, playing = s, p
-	return nil
-}
-
-// Stop stops and closes the active playback stream.
-func (Audio) Stop() {
-	playMu.Lock()
-	defer playMu.Unlock()
-	stopPlayback()
-}
-
-// Cut immediately aborts and closes the active playback stream without blocking.
-func Cut() {
-	playMu.Lock()
-	cut := playing
-	playing = nil
-	playMu.Unlock()
-	if cut == nil {
-		return
-	}
-	go func() {
-		cut.stream.Abort()
-		cut.stream.Close()
-	}()
-}
-
-// Playback returns the active playback stream, or ErrNoPlayback if none is active.
-func (Audio) Playback() (*Stream, error) {
-	playMu.Lock()
-	defer playMu.Unlock()
-	if playing == nil {
-		return nil, ErrNoPlayback
-	}
-	return playing.stream, nil
-}
-
-func stopPlayback() {
-	if playing == nil {
-		return
-	}
-	p := playing
-	playing = nil
-	p.stream.Stop()
-	p.stream.Close()
+	return uintptr(s.onInput(data, frames, status))
 }

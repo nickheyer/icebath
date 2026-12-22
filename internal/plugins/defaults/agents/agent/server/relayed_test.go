@@ -55,7 +55,7 @@ func TestRelayedCommandsRunOnlyWhatBotsMay(t *testing.T) {
 	t.Cleanup(func() { host.Close() })
 	limits := &botLimits{}
 	host.Register(limits)
-	driver := agent.Drives(host)
+	driver := driving(agent, host)
 	ctx := context.Background()
 	peer := tools.Author{ID: tools.BotID("profile-b", "host-b"), Name: "Bot B", Bot: true}
 	reply, err := driver.Drive(ctx, &runs.Run{Request: runs.Request{Profile: "default", Session: id, Text: "/setup use x", Author: peer}})
@@ -102,7 +102,7 @@ func TestOnlySomeoneThereAnswersAnApprovalPrompt(t *testing.T) {
 	t.Cleanup(func() { host.Close() })
 	host.Register(botLimits{teammate: []string{"approve"}})
 	host.Register(fronting{allowance: runs.Allowance{Platform: "chatapp-a"}})
-	driver := agent.Drives(host)
+	driver := driving(agent, host)
 	ctx := context.Background()
 	const absent, reached = "cannot answer an approval prompt", "No command is waiting for your approval."
 	for who, author := range map[string]tools.Author{

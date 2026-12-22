@@ -19,6 +19,8 @@ const (
 	// JobMirror adds a scheduled job's result to the conversation of the chat it is posted in, so a reply there continues from it, for
 	// results posted to the home chat or back to the chat the job came from. A job's own mirror choice takes precedence.
 	JobMirror = Key + ".mirror_job_results"
+	// Tips ends the notice of a session someone started with a reset word with a tip about a command that chat can run.
+	Tips = Key + ".tips"
 )
 
 // Delay settings applied before sending each attachment in a reply.

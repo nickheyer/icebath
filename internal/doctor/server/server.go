@@ -17,20 +17,24 @@ import (
 type service struct {
 	config *config.Config
 	doctor *doctor.Doctor
-	// windows queries the calling window for its local terminal checks (window.go).
-	windows *windows
+	// clients asks the calling window's client program for its own checks (client.go)
+	clients *clients
+
+	// Answers of the requests that carried a request ID, one Receipts for each call that takes one
+	dismissed server.Receipts[*doctorv1.DismissResponse]
+	answered  server.Receipts[*doctorv1.AnswerResponse]
 }
 
-// Register mounts DoctorService and DoctorWindowService and returns the Verbs slash-command handler.
+// Register mounts DoctorService and DoctorClientService and returns the Verbs slash-command handler.
 func Register(host *server.Server, cfg *config.Config, dr *doctor.Doctor) *Verbs {
-	asked := &windows{doctor: dr, hub: host.Windows}
-	host.Register(&service{config: cfg, doctor: dr, windows: asked})
-	return &Verbs{doctor: dr, windows: asked}
+	asked := &clients{doctor: dr, hub: host.Windows}
+	host.Register(&service{config: cfg, doctor: dr, clients: asked})
+	return &Verbs{doctor: dr, clients: asked}
 }
 
 func (s *service) Mount(services *connect.Server) {
 	doctorv1connect.RegisterDoctorServiceHandler(services, s)
-	doctorv1connect.RegisterDoctorWindowServiceHandler(services, s)
+	doctorv1connect.RegisterDoctorClientServiceHandler(services, s)
 }
 
 func (s *service) Checks(ctx context.Context, request *doctorv1.ChecksRequest) (*doctorv1.ChecksResponse, error) {
@@ -38,7 +42,7 @@ func (s *service) Checks(ctx context.Context, request *doctorv1.ChecksRequest) (
 	if err != nil {
 		return nil, err
 	}
-	plan, err := s.doctor.Plan(cfg, s.windows.join(ctx, cfg, doctor.Ask{Only: request.GetOnly(), Live: request.GetLive(),
+	plan, err := s.doctor.Plan(cfg, s.clients.join(ctx, cfg, doctor.Ask{Only: request.GetOnly(), Live: request.GetLive(),
 		Offline: request.GetOffline()}))
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInvalidArgument, err.Error())
@@ -52,7 +56,7 @@ func (s *service) Run(ctx context.Context, request *doctorv1.RunRequest, stream 
 	if err != nil {
 		return err
 	}
-	ask := s.windows.join(ctx, cfg, doctor.Ask{Only: request.GetOnly(), Live: request.GetLive(), Offline: request.GetOffline(),
+	ask := s.clients.join(ctx, cfg, doctor.Ask{Only: request.GetOnly(), Live: request.GetLive(), Offline: request.GetOffline(),
 		Repair: request.GetRepair(), Finding: request.GetFinding()})
 	plan, err := s.doctor.Plan(cfg, ask)
 	if err != nil {
@@ -97,8 +101,10 @@ func (s *service) Dismiss(ctx context.Context, request *doctorv1.DismissRequest)
 	if err != nil {
 		return nil, err
 	}
-	if err := s.doctor.Dismiss(cfg, request.GetRef(), request.GetRestore(), s.windows.join(ctx, cfg, doctor.Ask{})); err != nil {
-		return nil, connect.NewError(connect.CodeInvalidArgument, err.Error())
-	}
-	return &doctorv1.DismissResponse{}, nil
+	return s.dismissed.Once(ctx, cfg.Profile(), request.GetRequestId(), func() (*doctorv1.DismissResponse, error) {
+		if err := s.doctor.Dismiss(cfg, request.GetRef(), request.GetRestore(), s.clients.join(ctx, cfg, doctor.Ask{})); err != nil {
+			return nil, connect.NewError(connect.CodeInvalidArgument, err.Error())
+		}
+		return &doctorv1.DismissResponse{}, nil
+	})
 }

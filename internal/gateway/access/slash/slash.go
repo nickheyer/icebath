@@ -13,6 +13,7 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/gateway/access"
+	accessconfig "github.com/nickheyer/icebath/v2/internal/gateway/access/config"
 	"github.com/nickheyer/icebath/v2/internal/profile"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 	"github.com/nickheyer/icebath/v2/internal/slash"
@@ -66,8 +67,8 @@ func (c commands) allowed(ctx context.Context, call *slash.Call, named string) (
 	if at.Approver && (named == "" || named == cfg.Profile()) {
 		return cfg, at, nil
 	}
-	return nil, at, errors.New("Only approvers in a direct chat with the bot can change access from a chat app. Open icebath " +
-		"on your computer and run /pairing, or add yourself to Approvers in chat app settings.")
+	return nil, at, errors.New("Only approvers in a direct chat with the bot can change access from a chat app. Run /pairing in " +
+		"your icebath client, or add yourself to the approvers with /settings " + accessconfig.Admins + ".")
 }
 
 func (c commands) run(ctx context.Context, call *slash.Call) (string, error) {

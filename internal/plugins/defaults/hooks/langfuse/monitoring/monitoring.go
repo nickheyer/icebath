@@ -102,7 +102,7 @@ func (m measures) Metrics() []monitoring.Metric {
 			Labels: labels, Read: m.each(func(counts traces.Counts) float64 { return float64(counts.Waiting + counts.Retrying) })},
 		{Name: "icebath.langfuse.open", About: "Currently active traced turns, subagents, and helper calls", Unit: "{observation}", Kind: monitoring.Gauge,
 			Read: func(context.Context) []monitoring.Point {
-				return []monitoring.Point{{Value: float64(m.traces.Open())}}
+				return []monitoring.Point{{Value: float64(m.traces.Open(""))}}
 			}},
 	}
 }

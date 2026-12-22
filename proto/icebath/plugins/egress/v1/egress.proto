@@ -2,94 +2,147 @@ syntax = "proto3";
 
 package icebath.plugins.egress.v1;
 
-// Manages the iron-proxy TLS-intercepting egress firewall that substitutes placeholder tokens for real provider API keys.
+import "icebath/options/v1/options.proto";
+
+// Manages the iron-proxy TLS-intercepting egress firewall that substitutes placeholder tokens for real provider API keys. The slash
+// command /egress runs the same actions.
 service EgressService {
-  // Returns proxy configuration, binary details, process state, token mappings, and uncovered providers.
-  rpc Status(StatusRequest) returns (StatusResponse);
+  // Returns proxy configuration, binary details, process state, token mappings, uncovered providers and the warnings a client shows
+  // before it asks for a token rotation.
+  rpc Status(StatusRequest) returns (StatusResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
   // Enables or disables egress key hiding (bootstrapping and starting or stopping the proxy), streaming progress lines and the final state.
   rpc Turn(TurnRequest) returns (stream TurnEvent);
-  // Starts the egress proxy if the credential source can provide required keys.
-  rpc Start(StartRequest) returns (StartResponse);
-  // Stops the running egress proxy.
-  rpc Stop(StopRequest) returns (StopResponse);
-  // Reloads proxy rules from proxy.yaml without dropping active connections.
-  rpc Reload(ReloadRequest) returns (ReloadResponse);
-  // Returns the plain-text status report shown by /egress.
-  rpc Text(TextRequest) returns (TextResponse);
+  // Starts the egress proxy with its saved configuration once the start checks pass: Hide is on and the credential source can provide
+  // the keys. It may download the iron-proxy program first when proxy.auto_install is on.
+  rpc Start(StartRequest) returns (StartResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Stops the running egress proxy. A request sent again with the same request_id gets the first answer and does nothing twice.
+  rpc Stop(StopRequest) returns (StopResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Stops the running proxy and starts it again with its saved configuration, so it reads changed API keys. The checks Start runs
+  // apply too. A request sent again with the same request_id gets the first answer and does nothing twice.
+  rpc Restart(RestartRequest) returns (RestartResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Reloads proxy rules from proxy.yaml without dropping active connections. New or changed API keys need Restart instead.
+  rpc Reload(ReloadRequest) returns (ReloadResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Returns the plain-text status report /egress shows.
+  rpc Text(TextRequest) returns (TextResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
 }
 
 message StatusRequest {
-  // Target profile name; defaults to the active profile when empty.
+  // Target profile name, the active profile when empty.
   string profile = 1;
 }
 
 // Token-to-credential substitution rule for a provider key.
 message Mapping {
+  // Stand-in token a sandbox sends in place of the real key.
   string token = 1;
+  // Environment variable that holds the real key.
   string env = 2;
+  // Requests to these hosts get the real key in place of the token.
   repeated string hosts = 3;
+  // Request headers the proxy replaces the token in.
   repeated string headers = 4;
+  // Other environment variables that hold the same key inside a sandbox.
   repeated string aliases = 5;
 }
 
 message StatusResponse {
+  // True when key hiding is on for the profile.
   bool enabled = 1;
+  // The iron-proxy program's path, empty when it is not installed.
   string binary = 2;
+  // Version the iron-proxy program reports, empty when unknown.
   string version = 3;
-  // Paths to proxy.yaml and the CA certificate; empty until generated.
+  // Paths to proxy.yaml and the CA certificate, empty until generated.
   string config = 4;
   string authority = 5;
+  // Port sandboxes reach the proxy on. Plain HTTP uses the next port and the management address the one after.
   int32 port = 6;
   // Proxy process ID (0 if not running) and whether it is listening.
   int32 pid = 7;
   bool listening = 8;
+  // Credential source as written in settings: "env", "bitwarden", or a ${NAME} reference.
   string credential_source = 9;
+  // True when Docker sandboxes refuse to start until the proxy is ready.
   bool enforce = 10;
+  // Stand-in tokens the proxy swaps for real keys.
   repeated Mapping mappings = 11;
-  // Configured provider env vars unsupported by the proxy; their real values remain visible inside sandboxes.
+  // Configured provider env vars unsupported by the proxy. Their real values remain visible inside sandboxes.
   repeated string uncovered = 12;
+  // Warning that replacing the stand-in tokens now breaks running Docker sandboxes until they restart, empty when there are no tokens
+  // to replace.
+  string rotate_warning = 13;
+  // Why the providers in uncovered keep their real keys inside sandboxes, empty when uncovered is empty.
+  string uncovered_note = 14;
 }
 
 message TurnRequest {
+  // Target profile name, the active profile when empty.
   string profile = 1;
-  // True to enable egress key hiding; false to disable it.
+  // True to enable egress key hiding, false to disable it.
   bool on = 2;
   // Re-run proxy setup even if already configured, minting tokens for newly added providers.
   bool again = 3;
-  // Override tunnel port; 0 uses the configured setting.
+  // Override tunnel port. 0 keeps the configured setting.
   int32 tunnel_port = 4;
   // Switch credential source to Bitwarden (from_bitwarden) or back to environment variables (no_bitwarden).
   bool from_bitwarden = 5;
   bool no_bitwarden = 6;
-  // Rotate tokens for all providers (requires restarting active sandboxes).
+  // Rotate tokens for all providers (requires restarting active sandboxes). Read StatusResponse.rotate_warning before asking for it.
   bool rotate = 7;
   // Complete setup without starting the proxy.
   bool stopped = 8;
 }
 
-// Display tone for a progress log line.
+// What a progress log line is: a step, an outcome, or a detail.
 enum Tone {
   TONE_UNSPECIFIED = 0;
   // Step heading.
   TONE_STEP = 1;
+  // A step that succeeded.
   TONE_GOOD = 2;
+  // Something the user should know, such as keys the proxy cannot cover.
   TONE_WARN = 3;
+  // A step that failed.
   TONE_BAD = 4;
   // Secondary detail such as a file path.
-  TONE_DIM = 5;
+  TONE_DETAIL = 5;
 }
 
+// One progress line of a turn.
 message TurnLine {
+  // The line, a whole sentence.
   string text = 1;
+  // What the line is.
   Tone tone = 2;
 }
 
 // Newly minted token mappings and uncovered provider variables.
 message Minted {
+  // Stand-in tokens the setup wrote.
   repeated Mapping mappings = 1;
+  // Provider variables the proxy cannot cover.
   repeated string uncovered = 2;
 }
 
+// How a turn ended, always the last event.
 message TurnDone {
   // True if the requested state transition succeeded.
   bool ok = 1;
@@ -102,6 +155,7 @@ message TurnDone {
   int32 port = 6;
 }
 
+// One turn event: progress lines and minted tokens, then how the turn ended.
 message TurnEvent {
   oneof kind {
     TurnLine line = 1;
@@ -111,12 +165,12 @@ message TurnEvent {
 }
 
 message StartRequest {
+  // Target profile name, the active profile when empty.
   string profile = 1;
-  // True when invoked by setup to skip credential source checks and install the binary if permitted by settings.
-  bool setup = 2;
 }
 
 message StartResponse {
+  // The running proxy's process ID and port, and whether it listens.
   int32 pid = 1;
   int32 port = 2;
   bool listening = 3;
@@ -128,7 +182,11 @@ message StartResponse {
 }
 
 message StopRequest {
+  // Target profile name, the active profile when empty.
   string profile = 1;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 2;
 }
 
 message StopResponse {
@@ -136,17 +194,36 @@ message StopResponse {
   bool stopped = 1;
 }
 
+message RestartRequest {
+  // Target profile name, the active profile when empty.
+  string profile = 1;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 2;
+}
+
+message RestartResponse {
+  // True if a running proxy was stopped first.
+  bool stopped = 1;
+  // How the start went, with its refusal and hint when the start checks blocked it.
+  StartResponse started = 2;
+}
+
 message ReloadRequest {
+  // Target profile name, the active profile when empty.
   string profile = 1;
 }
 
 message ReloadResponse {}
 
 message TextRequest {
+  // Target profile name, the active profile when empty.
   string profile = 1;
+  // Show the stand-in tokens whole instead of masked.
   bool show_tokens = 2;
 }
 
 message TextResponse {
+  // The report, plain text in lines.
   string text = 1;
 }

@@ -22,7 +22,7 @@ import (
 // branchWait bounds the git lookup of a session folder's branch.
 const branchWait = 3 * time.Second
 
-// Inventory returns the banner inventory of a session, or of a new session in a folder on a surface. The stable part is cached briefly and
+// Inventory returns the inventory of a session, or of a new session in a folder on a surface. The stable part is cached briefly and
 // shared between concurrent callers; the release, branch, project, and update fields are read fresh every time.
 func (s *service) Inventory(ctx context.Context, request *sessionsv1.InventoryRequest) (*sessionsv1.InventoryResponse, error) {
 	if s.prompts == nil {
@@ -55,7 +55,7 @@ func (s *service) Inventory(ctx context.Context, request *sessionsv1.InventoryRe
 		}
 	}
 	ask.Directory = filepath.Clean(ask.Directory)
-	ask.Platform = cmp.Or(ask.Platform, prompt.Surfaces[0].Name)
+	ask.Platform = cmp.Or(ask.Platform, s.host.Caller(ctx, "").Stamp())
 	if s.tools != nil {
 		ask.Generation = s.tools.Generation()
 		ask.Extra = func(_ context.Context, env *prompt.Env, into *prompt.Inventory) { s.availability(env, into) }

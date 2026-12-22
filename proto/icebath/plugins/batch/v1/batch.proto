@@ -3,27 +3,60 @@ syntax = "proto3";
 package icebath.plugins.batch.v1;
 
 import "google/protobuf/timestamp.proto";
+import "icebath/options/v1/options.proto";
 
 service BatchService {
   // Lists profile batches (newest first), available toolset distributions, and default batch options.
-  rpc List(ListRequest) returns (ListResponse);
+  rpc List(ListRequest) returns (ListResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Streams the List answer: the batches at once, then the whole answer again each time it differs from the last one sent, when a batch
+  // starts, saves its progress, begins or ends a row, ends or is removed in this or another icebath instance, or a setting changes. Every
+  // message is the whole answer, so a client that lost the stream opens it again with no cursor and holds the batches as they are.
+  rpc Watch(ListRequest) returns (stream ListResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
   // Returns a batch's status, aggregated statistics, and trailing log lines.
-  rpc Get(NameRequest) returns (GetResponse);
+  rpc Get(NameRequest) returns (GetResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
   // Returns batch rows, optionally filtered by state.
-  rpc Rows(RowsRequest) returns (RowsResponse);
-  // Starts a new batch job running the agent on each dataset row.
-  rpc Start(StartRequest) returns (BatchResponse);
-  // Stops an active batch while preserving completed rows.
-  rpc Stop(NameRequest) returns (ChangeResponse);
-  // Resumes a stopped or failed batch, skipping completed rows and retrying failed rows.
-  rpc Continue(NameRequest) returns (BatchResponse);
-  // Deletes a batch, its output files, and its row sessions.
-  rpc Remove(NameRequest) returns (ChangeResponse);
+  rpc Rows(RowsRequest) returns (RowsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Starts a new batch job running the agent on each dataset row. A name another batch has is refused with AlreadyExists. A request sent
+  // again with the same request_id gets the first answer and does nothing twice.
+  rpc Start(StartRequest) returns (BatchResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Stops an active batch while preserving completed rows, waiting up to 45 seconds for its active rows to stop. A batch running in
+  // another icebath instance is refused with FailedPrecondition. A request sent again with the same request_id gets the first answer and
+  // does nothing twice.
+  rpc Stop(ChangeRequest) returns (ChangeResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Resumes a stopped, failed or interrupted batch, skipping completed rows and retrying failed rows. A batch that is running, or that
+  // finished with no failed rows (complete), is refused with FailedPrecondition and left unchanged. Batch.actions holds "continue"
+  // exactly when this is accepted. A request sent again with the same request_id gets the first answer and does nothing twice.
+  rpc Continue(ChangeRequest) returns (BatchResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Deletes a batch, its output files, and its row sessions, stopping it first when it runs in this instance. A batch running in another
+  // icebath instance is refused with FailedPrecondition. A request sent again with the same request_id gets the first answer and does
+  // nothing twice.
+  rpc Remove(ChangeRequest) returns (ChangeResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
 }
 
-// Configuration options for a batch run.
+// Configuration options for a batch run. In a StartRequest, a zero number, an empty text and an unset optional field take the profile's
+// batch setting.
 message Options {
-  // Batch name and directory name.
+  // Batch name and directory name. Start names a batch without one after its dataset file, made unique among the profile's batches.
   string name = 1;
   // Path to the input JSONL dataset where each row object has a prompt.
   string dataset = 2;
@@ -47,14 +80,14 @@ message Options {
   string prefill = 13;
   // Maximum number of initial dataset rows to run; 0 runs all rows.
   int32 max_samples = 14;
-  // Per-row timeout in seconds; 0 disables the timeout.
+  // Per-row timeout in seconds; 0 takes the profile's row time limit setting.
   int32 row_timeout = 15;
-  // Number of retries for a failed row before moving on.
-  int32 retries = 16;
-  // Discard rows if no reply contains reasoning content.
-  bool require_reasoning = 17;
-  // Compress output trajectories to the target token budget after batch completion.
-  bool compress = 18;
+  // Number of retries for a failed row before moving on; unset takes the profile's retries setting.
+  optional int32 retries = 16;
+  // Discard rows if no reply contains reasoning content; unset takes the profile's setting.
+  optional bool require_reasoning = 17;
+  // Compress output trajectories to the target token budget after batch completion; unset takes the profile's setting.
+  optional bool compress = 18;
   // Provider speed tier ("normal", "slow", "fast", or "ultrafast"); empty uses the batch settings default.
   string speed = 19;
   // Additional writable directories beyond each row's working directory.
@@ -63,19 +96,25 @@ message Options {
 
 // Token counts, API call count, and cost for a batch or row.
 message Usage {
+  // Input, output, cache read, cache write and reasoning tokens.
   int64 input = 1;
   int64 output = 2;
   int64 cache_read = 3;
   int64 cache_write = 4;
   int64 reasoning = 5;
+  // Model calls made.
   int64 api_calls = 6;
+  // Cost in US dollars.
   double cost = 7;
 }
 
+// One batch run over a dataset.
 message Batch {
+  // Options the batch runs with.
   Options options = 1;
   // Batch state: "running", "stopped", "done", "failed", or "cut".
   string state = 2;
+  // When the current run started, and when it ended (unset while it runs).
   google.protobuf.Timestamp started = 3;
   google.protobuf.Timestamp ended = 4;
   // Stop or failure reason.
@@ -91,6 +130,7 @@ message Batch {
   // Total sub-batches in this run and count completed.
   int32 batches = 12;
   int32 batches_done = 13;
+  // Tokens, model calls and cost of the current run.
   Usage usage = 14;
   // Batch output directory.
   string folder = 15;
@@ -101,6 +141,9 @@ message Batch {
   string compressed = 18;
   // Compression job ID for this batch's trajectories.
   string compression = 19;
+  // What can be done to the batch at the moment, each named after the RPC that does it: "stop" (Stop) while it runs in this instance,
+  // "continue" (Continue) while it is not running and has rows left to run, and "remove" (Remove) unless it runs in another instance.
+  repeated string actions = 20;
 }
 
 // Result state for a single dataset row.
@@ -112,17 +155,21 @@ message Row {
   // Session ID and run ID for the row.
   string session = 3;
   string run = 4;
+  // Attempts made, retries included.
   int32 attempts = 5;
   // Failure or discard reason.
   string error = 6;
+  // When the row started and ended.
   google.protobuf.Timestamp started = 7;
   google.protobuf.Timestamp ended = 8;
+  // Tokens, model calls and cost of the row.
   Usage usage = 9;
   // Toolsets assigned to the row.
   repeated string toolsets = 10;
   // Flags indicating whether the row finished with a final answer or hit the turn limit.
   bool completed = 11;
   bool partial = 12;
+  // Tool calls the row made.
   int32 tool_calls = 13;
   // Truncated prefix of the row prompt.
   string prompt = 14;
@@ -130,7 +177,9 @@ message Row {
 
 // Aggregated call metrics for a single tool.
 message ToolStat {
+  // Tool name.
   string name = 1;
+  // Calls made, and how many succeeded and failed.
   int32 count = 2;
   int32 success = 3;
   int32 failure = 4;
@@ -139,6 +188,7 @@ message ToolStat {
   double failure_rate = 6;
 }
 
+// Statistics of a batch's trajectories.
 message Statistics {
   // Per-tool statistics ordered by call count descending.
   repeated ToolStat tools = 1;
@@ -146,76 +196,118 @@ message Statistics {
   int32 assistant_turns = 2;
   int32 with_reasoning = 3;
   int32 without_reasoning = 4;
+  // Rows discarded for having no reasoning.
   int32 discarded = 5;
+  // Wall time of the batch in seconds.
   double duration_seconds = 6;
+  // Tokens, model calls and cost of every row.
   Usage usage = 7;
 }
 
 // Weighted toolset sampling distribution.
 message Distribution {
+  // Distribution name, as Options.distribution takes it, and what it is for.
   string name = 1;
   string description = 2;
+  // Toolset combinations and their chance of being picked for a row.
   repeated Chance chances = 3;
   // True for user-defined distributions rather than built-in ones.
   bool own = 4;
 }
 
+// One toolset combination of a distribution.
 message Chance {
   // Toolsets or tools combined with "+".
   string toolsets = 1;
+  // Chance of a row getting it, in percent.
   int32 percent = 2;
 }
 
+// Asks for a profile's batches (List, Watch).
 message ListRequest {
   // Target profile name; defaults to the active profile when empty.
   string profile = 1;
 }
 
+// A profile's batches and what starting one offers.
 message ListResponse {
+  // Batches, newest first.
   repeated Batch batches = 1;
+  // Toolset distributions a batch can sample from.
   repeated Distribution distributions = 2;
   // Default batch options from settings.
   Options defaults = 3;
 }
 
+// Names one batch.
 message NameRequest {
+  // Target profile name; defaults to the active profile when empty.
   string profile = 1;
+  // Batch name (Options.name).
   string name = 2;
 }
 
+// Names one batch to stop, continue or remove.
+message ChangeRequest {
+  // Target profile name; defaults to the active profile when empty.
+  string profile = 1;
+  // Batch name (Options.name).
+  string name = 2;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 3;
+}
+
+// One batch in detail.
 message GetResponse {
+  // The batch.
   Batch batch = 1;
+  // Statistics of its trajectories; unset until it has some.
   Statistics statistics = 2;
   // Trailing log lines in chronological order.
   repeated string log = 3;
 }
 
+// Asks for a page of a batch's rows.
 message RowsRequest {
+  // Target profile name; defaults to the active profile when empty.
   string profile = 1;
+  // Batch name (Options.name).
   string name = 2;
   // Optional state filter; empty returns all rows.
   string state = 3;
+  // Matching rows to skip.
   int32 offset = 4;
   // Maximum rows to return; defaults to 200 when 0.
   int32 limit = 5;
 }
 
+// A page of a batch's rows.
 message RowsResponse {
+  // Rows in dataset order.
   repeated Row rows = 1;
   // Total number of matching rows.
   int32 total = 2;
 }
 
+// Asks to start a batch.
 message StartRequest {
+  // Target profile name; defaults to the active profile when empty.
   string profile = 1;
   // Batch options; unset fields fall back to settings defaults.
   Options options = 2;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 3;
 }
 
+// The batch a Start or Continue call started.
 message BatchResponse {
+  // The batch as it stands after the call.
   Batch batch = 1;
 }
 
+// Outcome of a Stop or Remove call.
 message ChangeResponse {
   // Status summary message.
   string message = 1;

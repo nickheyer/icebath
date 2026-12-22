@@ -223,7 +223,7 @@ func vswhere() string {
 
 // Resolve reports where command resolves for the profile: an absolute path as given, then the profile PATH, then the managed store
 // copy of program (by default the program whose binary has the command's name), then the directories where tools install outside
-// PATH. Every place checked is recorded in order; nothing is installed or started.
+// PATH. Every place checked is recorded in order, and nothing is installed or started.
 func (h *Packages) Resolve(cfg *config.Config, command, program string) (Resolution, error) {
 	command = strings.TrimSpace(command)
 	if command == "" {

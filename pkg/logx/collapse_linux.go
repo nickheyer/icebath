@@ -8,11 +8,11 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// collapse removes whole leading filesystem blocks from f (after the first copied bytes have been copied out)
-// and returns the byte count removed, always strictly less than copied. Because FALLOC_FL_COLLAPSE_RANGE shifts
-// trailing bytes atomically, concurrent appends survive at the new end rather than being lost to truncation.
-// Returns 0 unchanged if the filesystem does not support collapsing or copied is at most one block.
-func collapse(f *os.File, copied int64) int64 {
+// collapse removes the whole file system blocks within the first limit bytes of f and returns how many bytes it removed.
+// FALLOC_FL_COLLAPSE_RANGE does it in one step under the lock the kernel takes for every write, so the bytes a writer appends meanwhile
+// move down with the rest and every one of them stays. limit has to be less than the size of f. It returns 0 and changes nothing when
+// the file system cannot collapse a range or limit is less than one block.
+func collapse(f *os.File, limit int64) int64 {
 	conn, err := f.SyscallConn()
 	if err != nil {
 		return 0
@@ -24,7 +24,7 @@ func collapse(f *os.File, copied int64) int64 {
 			return
 		}
 		block := int64(volume.Bsize)
-		whole := (copied - 1) / block * block
+		whole := limit / block * block
 		if whole <= 0 {
 			return
 		}

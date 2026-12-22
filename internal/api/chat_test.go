@@ -115,7 +115,7 @@ func answering(t *testing.T) (*API, *config.Config, *scripted, string) {
 	t.Setenv(config.ManagedSystemEnv, "")
 	cfg := config.New(dir)
 	host := sessions.New(cfg, nil)
-	self, err := running.Join(dir, running.Process{Purpose: running.AsCommand})
+	self, err := running.Join(dir, running.Process{Purpose: running.AsEmbedded})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -278,7 +278,7 @@ func TestChatCompletions(t *testing.T) {
 	if last := agent.runs(); last[len(last)-1].Provider != "" || last[len(last)-1].Model != "big" {
 		t.Errorf("bare direct model resolved to %+v", last[len(last)-1])
 	}
-	// Empty failures return 502; partial failures return 200 with icebath metadata and error headers.
+	// Empty failures return 502, and partial failures return 200 with icebath metadata and error headers.
 	agent.ends["Break"] = runner.Reply{Failure: "The model is down."}
 	status, headers, got = ask(map[string]any{"messages": talk("user", "Break")}, nil)
 	failed, _ := got["error"].(map[string]any)

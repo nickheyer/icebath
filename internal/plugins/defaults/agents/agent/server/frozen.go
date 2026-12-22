@@ -39,7 +39,7 @@ const (
 	freezeCachePrefix = "PYTHONPYCACHEPREFIX"
 )
 
-// freezeSkipped lists cache folders a check rewrites on every run; they are left out of a frozen folder's digest, and a frozen gate
+// freezeSkipped lists cache folders a check rewrites on every run. They are left out of a frozen folder's digest, and a frozen gate
 // never reads them (freezeCachePrefix).
 var freezeSkipped = []string{"__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache"}
 

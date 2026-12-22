@@ -42,77 +42,97 @@ const (
 	ServerServiceBusyProcedure = "/icebath.server.v1.ServerService/Busy"
 	// ServerServiceHostingProcedure is the procedure name of the ServerService's Hosting RPC.
 	ServerServiceHostingProcedure = "/icebath.server.v1.ServerService/Hosting"
+	// ServerServiceLinkProcedure is the procedure name of the ServerService's Link RPC.
+	ServerServiceLinkProcedure = "/icebath.server.v1.ServerService/Link"
 )
 
 var (
 	serverServiceHealthSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_server_v1_server_proto.Services().ByName("ServerService").Methods().ByName("Health"),
-			Procedure:  ServerServiceHealthProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_server_v1_server_proto.Services().ByName("ServerService").Methods().ByName("Health"),
+			Procedure:        ServerServiceHealthProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	serverServicePingSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_server_v1_server_proto.Services().ByName("ServerService").Methods().ByName("Ping"),
-			Procedure:  ServerServicePingProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_server_v1_server_proto.Services().ByName("ServerService").Methods().ByName("Ping"),
+			Procedure:        ServerServicePingProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	serverServiceCapabilitiesSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_server_v1_server_proto.Services().ByName("ServerService").Methods().ByName("Capabilities"),
-			Procedure:  ServerServiceCapabilitiesProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_server_v1_server_proto.Services().ByName("ServerService").Methods().ByName("Capabilities"),
+			Procedure:        ServerServiceCapabilitiesProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	serverServiceDeclareSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_server_v1_server_proto.Services().ByName("ServerService").Methods().ByName("Declare"),
-			Procedure:  ServerServiceDeclareProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_server_v1_server_proto.Services().ByName("ServerService").Methods().ByName("Declare"),
+			Procedure:        ServerServiceDeclareProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	serverServiceHelloSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_server_v1_server_proto.Services().ByName("ServerService").Methods().ByName("Hello"),
-			Procedure:  ServerServiceHelloProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_server_v1_server_proto.Services().ByName("ServerService").Methods().ByName("Hello"),
+			Procedure:        ServerServiceHelloProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	serverServiceActivitySpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_server_v1_server_proto.Services().ByName("ServerService").Methods().ByName("Activity"),
-			Procedure:  ServerServiceActivityProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_server_v1_server_proto.Services().ByName("ServerService").Methods().ByName("Activity"),
+			Procedure:        ServerServiceActivityProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	serverServiceViewersSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_server_v1_server_proto.Services().ByName("ServerService").Methods().ByName("Viewers"),
-			Procedure:  ServerServiceViewersProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_server_v1_server_proto.Services().ByName("ServerService").Methods().ByName("Viewers"),
+			Procedure:        ServerServiceViewersProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	serverServiceBusySpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_server_v1_server_proto.Services().ByName("ServerService").Methods().ByName("Busy"),
-			Procedure:  ServerServiceBusyProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_server_v1_server_proto.Services().ByName("ServerService").Methods().ByName("Busy"),
+			Procedure:        ServerServiceBusyProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	serverServiceHostingSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeServer,
-			Schema:     v1.File_icebath_server_v1_server_proto.Services().ByName("ServerService").Methods().ByName("Hosting"),
-			Procedure:  ServerServiceHostingProcedure,
+			StreamType:       connect.StreamTypeServer,
+			Schema:           v1.File_icebath_server_v1_server_proto.Services().ByName("ServerService").Methods().ByName("Hosting"),
+			Procedure:        ServerServiceHostingProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
+		}
+	})
+	serverServiceLinkSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_server_v1_server_proto.Services().ByName("ServerService").Methods().ByName("Link"),
+			Procedure:        ServerServiceLinkProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 )
 
 // ServerServiceClient is a client for the icebath.server.v1.ServerService service.
 type ServerServiceClient interface {
-	// Checks whether the server is listening and all required services are healthy.
+	// Checks whether the server serves, at an address or for the clients of the program it runs in, and all required services are
+	// healthy.
 	Health(context.Context, *v1.HealthRequest) (*v1.HealthResponse, error)
 	// Cheapest liveness probe. It answers without consulting any subsystem, even while every session is busy.
 	Ping(context.Context, *v1.PingRequest) (*v1.PingResponse, error)
@@ -130,9 +150,15 @@ type ServerServiceClient interface {
 	// running, and whether a profile folder is locked. A client checks it before it leaves for another server.
 	Busy(context.Context, *v1.BusyRequest) (*v1.BusyResponse, error)
 	// Streams which process hosts the settings folder this connection reaches, and ends with a last event once that process stops
-	// hosting it, so a terminal on the same computer attaches to the next host or hosts the folder itself instead of talking to a
-	// process that is gone.
+	// hosting it, so another client on the same computer attaches to the next host, or a program that runs an icebath server in its own
+	// process hosts the folder itself, instead of talking to a process that is gone. A process that hosts no folder for other clients
+	// refuses it with FailedPrecondition.
 	Hosting(context.Context, *v1.HostingRequest) (ServerServiceHostingClientStream, error)
+	// Builds the link a client on another computer connects to this server with: the address other computers reach it at, from
+	// server.public_url or else the address it listens on, with the password its listener accepts, as one URL. The link carries the
+	// server password, which reaches every profile, so a connection held to one profile is refused. When no other computer can reach
+	// the server, the answer says why instead.
+	Link(context.Context, *v1.LinkRequest) (*v1.LinkResponse, error)
 }
 
 // NewServerServiceClient constructs a client for the icebath.server.v1.ServerService service.
@@ -163,7 +189,8 @@ func (s ServerServiceHostingClientStream) Close() error {
 
 // ServerServiceHandler is an implementation of the icebath.server.v1.ServerService service.
 type ServerServiceHandler interface {
-	// Checks whether the server is listening and all required services are healthy.
+	// Checks whether the server serves, at an address or for the clients of the program it runs in, and all required services are
+	// healthy.
 	Health(context.Context, *v1.HealthRequest) (*v1.HealthResponse, error)
 	// Cheapest liveness probe. It answers without consulting any subsystem, even while every session is busy.
 	Ping(context.Context, *v1.PingRequest) (*v1.PingResponse, error)
@@ -181,9 +208,15 @@ type ServerServiceHandler interface {
 	// running, and whether a profile folder is locked. A client checks it before it leaves for another server.
 	Busy(context.Context, *v1.BusyRequest) (*v1.BusyResponse, error)
 	// Streams which process hosts the settings folder this connection reaches, and ends with a last event once that process stops
-	// hosting it, so a terminal on the same computer attaches to the next host or hosts the folder itself instead of talking to a
-	// process that is gone.
+	// hosting it, so another client on the same computer attaches to the next host, or a program that runs an icebath server in its own
+	// process hosts the folder itself, instead of talking to a process that is gone. A process that hosts no folder for other clients
+	// refuses it with FailedPrecondition.
 	Hosting(context.Context, *v1.HostingRequest, ServerServiceHostingServerStream) error
+	// Builds the link a client on another computer connects to this server with: the address other computers reach it at, from
+	// server.public_url or else the address it listens on, with the password its listener accepts, as one URL. The link carries the
+	// server password, which reaches every profile, so a connection held to one profile is refused. When no other computer can reach
+	// the server, the answer says why instead.
+	Link(context.Context, *v1.LinkRequest) (*v1.LinkResponse, error)
 }
 
 // RegisterServerServiceHandler registers svc as the icebath.server.v1.ServerService implementation
@@ -200,6 +233,7 @@ func RegisterServerServiceHandler(server *connect.Server, svc ServerServiceHandl
 		connect.Method{Spec: serverServiceViewersSpec(), Handler: adapter.viewers},
 		connect.Method{Spec: serverServiceBusySpec(), Handler: adapter.busy},
 		connect.Method{Spec: serverServiceHostingSpec(), Handler: adapter.hosting},
+		connect.Method{Spec: serverServiceLinkSpec(), Handler: adapter.link},
 	)
 }
 
@@ -255,6 +289,10 @@ func (UnimplementedServerServiceHandler) Busy(context.Context, *v1.BusyRequest) 
 
 func (UnimplementedServerServiceHandler) Hosting(context.Context, *v1.HostingRequest, ServerServiceHostingServerStream) error {
 	return connect.NewError(connect.CodeUnimplemented, "icebath.server.v1.ServerService.Hosting is not implemented")
+}
+
+func (UnimplementedServerServiceHandler) Link(context.Context, *v1.LinkRequest) (*v1.LinkResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.server.v1.ServerService.Link is not implemented")
 }
 
 type serverServiceClient struct {
@@ -331,6 +369,14 @@ func (c *serverServiceClient) Hosting(ctx context.Context, req *v1.HostingReques
 		return ServerServiceHostingClientStream{}, err
 	}
 	return ServerServiceHostingClientStream{stream: stream}, nil
+}
+
+func (c *serverServiceClient) Link(ctx context.Context, req *v1.LinkRequest) (*v1.LinkResponse, error) {
+	var res v1.LinkResponse
+	if err := c.client.CallUnary(ctx, serverServiceLinkSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
 }
 
 type serverServiceHandler struct{ svc ServerServiceHandler }
@@ -437,4 +483,16 @@ func (h serverServiceHandler) hosting(ctx context.Context, _ connect.Spec, strea
 		return err
 	}
 	return h.svc.Hosting(ctx, &req, ServerServiceHostingServerStream{stream: stream})
+}
+
+func (h serverServiceHandler) link(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.LinkRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Link(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
 }

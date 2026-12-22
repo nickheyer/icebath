@@ -186,12 +186,28 @@ func (s *Store) Delete(ctx context.Context, id, actor string) error {
 		return err
 	}
 	if task.Status != Archived {
-		return &Refusal{Kind: RefusedState, Message: fmt.Sprintf("task %s is %s; only archived tasks can be deleted (run /kanban archive %s first)",
-			id, task.Status, id)}
+		return &Refusal{Kind: RefusedState, Message: fmt.Sprintf("task %s is %s, and only archived tasks can be deleted (run /kanban archive %s "+
+			"first)", id, task.Status, id)}
 	}
 	// Clean up the workspace before deleting the task record so its path and kind remain available.
 	s.cleanup(ctx, id)
 	return s.write(ctx, func(t *tx) error {
+		// The deleted event takes the next event ID and lives on in task_removals once the task's own events go with it, so a client
+		// following the board learns of the deletion. The ID is never given out again.
+		payload := map[string]any{"actor": actor}
+		recorded, err := t.Exec(`INSERT INTO task_events (task_id, run_id, kind, payload, created_at) VALUES (?, NULL, ?, ?, ?)`, id,
+			EventDeleted, jsonText(payload), t.now.Unix())
+		if err != nil {
+			return err
+		}
+		event, err := recorded.LastInsertId()
+		if err != nil {
+			return err
+		}
+		if _, err := t.Exec(`INSERT INTO task_removals (event_id, task_id, title, assignee, tenant, payload, created_at) `+
+			`SELECT ?, id, title, assignee, tenant, ?, ? FROM tasks WHERE id = ?`, event, jsonText(payload), t.now.Unix(), id); err != nil {
+			return err
+		}
 		result, err := t.Exec(`DELETE FROM tasks WHERE id = ? AND status = ?`, id, Archived)
 		if err != nil {
 			return err

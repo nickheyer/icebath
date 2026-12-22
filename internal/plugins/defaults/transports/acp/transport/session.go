@@ -202,7 +202,7 @@ func (r *registrant) speaks(ctx context.Context, l launch) bool {
 	// Bound wait time if a child process leaves stdout open.
 	cmd.WaitDelay = time.Second
 	proc.HideWindow(cmd)
-	help, err := cmd.Output()
+	help, err := fence.Output(cmd)
 	if err != nil {
 		return true
 	}

@@ -43,5 +43,5 @@ func (m *Migrate) Clean(ctx context.Context, cfg *config.Config, name, path stri
 		return cleaned, err
 	}
 	record.Cleaned = append(record.Cleaned, Aside{Source: source.Name, Title: source.Title, From: at.Path, To: cleaned.To, At: time.Now().UTC()})
-	return cleaned, write(cfg, record)
+	return cleaned, m.keep(cfg, record)
 }

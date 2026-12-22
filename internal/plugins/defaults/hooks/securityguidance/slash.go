@@ -18,11 +18,12 @@ func registerSlash(registry *slash.Registry, verbs *server.Verbs) {
 
 func (c commands) Commands(*config.Config) []slash.Command {
 	return []slash.Command{
-		{Name: server.Command, UiAction: slash.OpenView(server.Command), Usage: "[status|on|off|mode|rules|rule|scan ...]", Help: "Warn the agent when writing dangerous code", Run: c.run},
+		{Name: server.Command, UiAction: slash.OpenView(server.Command), Usage: server.Usage, Help: "Warn the agent when writing dangerous code",
+			Run: c.run, Values: c.verbs.Values, Sessionless: true},
 	}
 }
 
-// run dispatches /security-guidance subcommands for the session profile.
+// run dispatches the /security-guidance verbs for the session profile, or the profile an "@profile" names.
 func (c commands) run(ctx context.Context, call *slash.Call) (string, error) {
 	return slash.Answered(c.verbs.Run(ctx, server.From{Profile: call.Config.Profile(), Limited: call.Commands != nil, Cwd: call.Cwd},
 		call.Argument))

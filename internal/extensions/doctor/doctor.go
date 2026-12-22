@@ -32,8 +32,8 @@ func Register(host *doctor.Doctor, ex *extensions.Extensions) {
 func held(ctx context.Context, what string) error {
 	switch {
 	case tools.AuthorOf(ctx) != (tools.Author{}):
-		return errors.New(what + " modifies what runs in this profile and can only run locally in icebath. Run it from a local icebath " +
-			"window instead.")
+		return errors.New(what + " modifies what runs in this profile and can only run locally in icebath. Run it from an icebath client " +
+			"on this computer instead.")
 	case tools.GuardOf(ctx) != "":
 		return errors.New(what + " modifies what runs in this profile, so it was not run. " + tools.GuardOf(ctx))
 	}
@@ -64,7 +64,8 @@ func (c checks) provenance(_ context.Context, cfg *config.Config) ([]doctor.Find
 		case source.Changed != "":
 			out = append(out, doctor.Finding{Status: doctor.Warn, Text: "Extension " + source.Name + " changed since it was installed",
 				Detail: strs.Line(source.Changed), Key: "changed:" + source.Name,
-				Fix: "Reinstall it in /extensions to return to the installed files, or keep the changes and update it by hand."})
+				Fix: "Install it again with /extensions update " + source.Name + " to return to the installed files, or keep the changes " +
+					"and update it by hand."})
 		case source.Cloned:
 			out = append(out, doctor.Finding{Status: doctor.Note, Text: "Extension " + source.Name + " is a checkout you cloned by hand",
 				Detail: source.From + ". Updates leave it alone; pull it yourself to update it.", Key: "cloned:" + source.Name})
@@ -89,7 +90,8 @@ func (c checks) requests(_ context.Context, cfg *config.Config) ([]doctor.Findin
 		}
 		for _, lack := range c.extensions.Lacking(cfg, extension) {
 			out = append(out, doctor.Finding{Status: doctor.Warn, Text: extension.Title() + " allowed targets match nothing configured",
-				Detail: strs.Line(lack), Fix: strs.Full(lack) + " Update Allowed settings in /extensions.",
+				Detail: strs.Line(lack), Fix: strs.Full(lack) + " Change the allowed targets with /settings " +
+					extensionsconfig.Of(extension.Name, extensionsconfig.Allowed) + ".",
 				Key: "lacks:" + extension.Name + ":" + lack})
 		}
 	}
@@ -101,7 +103,7 @@ func (c checks) catalog(ctx context.Context, cfg *config.Config) ([]doctor.Findi
 	address := cfg.GetString(extensionsconfig.CatalogURL)
 	if address == "" {
 		return []doctor.Finding{{Status: doctor.Note, Text: "No extension catalog is set; extensions can only be installed from URLs or " +
-			"folders", Key: "none", Fix: "Set Catalog in Extensions settings to enable a catalog."}}, nil
+			"folders", Key: "none", Fix: "Set a catalog with /settings " + extensionsconfig.CatalogURL + "."}}, nil
 	}
 	entries, _, err := c.extensions.Offered(ctx, cfg, true)
 	switch {
@@ -110,7 +112,7 @@ func (c checks) catalog(ctx context.Context, cfg *config.Config) ([]doctor.Findi
 	case address != extensionsconfig.DefaultCatalog:
 		return []doctor.Finding{{Status: doctor.Warn, Text: "Custom extension catalog is unreachable; using cached copy",
 			Detail: doctor.Said(err), Key: "address",
-			Fix: "Update Catalog in Extensions settings, or clear it to use the default catalog."}}, nil
+			Fix: "Change the catalog with /settings " + extensionsconfig.CatalogURL + ", or clear it to use the default catalog."}}, nil
 	}
 	return []doctor.Finding{{Status: doctor.Note, Text: "Default extension catalog is unreachable; using cached or bundled copy",
 		Detail: doctor.Said(err), Key: "site"}}, nil
@@ -135,7 +137,7 @@ func (c checks) installed(_ context.Context, cfg *config.Config) ([]doctor.Findi
 		}
 		if extension.Problem != "" {
 			out = append(out, doctor.Finding{Status: doctor.Fail, Text: "Extension " + title + " failed to load", Detail: strs.Line(extension.Problem),
-				Fix: strs.Full(extension.Problem) + " Fix or remove it in /extensions.", Key: "problem:" + name})
+				Fix: strs.Full(extension.Problem) + " Fix it, or remove it with /extensions remove " + name + ".", Key: "problem:" + name})
 			continue
 		}
 		if failed := stopped(c.extensions, cfg.Profile(), name); failed != nil {
@@ -144,7 +146,7 @@ func (c checks) installed(_ context.Context, cfg *config.Config) ([]doctor.Findi
 				text = "Extension " + title + " crashed repeatedly; automatic restarts stopped"
 			}
 			out = append(out, doctor.Finding{Status: doctor.Fail, Text: text, Key: "stopped:" + name,
-				Detail: strs.Line(failed.Error()), Fix: "Check its log in /extensions, then restart it there or with Doctor.",
+				Detail: strs.Line(failed.Error()), Fix: extension.Remedy(cfg),
 				Repair: restart(cfg, c.extensions, name, title)})
 			continue
 		}
@@ -152,7 +154,7 @@ func (c checks) installed(_ context.Context, cfg *config.Config) ([]doctor.Findi
 	}
 	if len(waiting) > 0 {
 		out = append(out, doctor.Finding{Status: doctor.Note, Text: "Updates are available for " + strs.And(waiting), Key: "updates",
-			Fix: "Update them in /extensions."})
+			Fix: "Update them with /extensions update all."})
 	}
 	if running > 0 {
 		out = append(out, doctor.Finding{Status: doctor.Good, Text: strs.Agreeing(running, "extension", "is running", "are running")})

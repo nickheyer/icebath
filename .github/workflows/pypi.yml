@@ -114,12 +114,12 @@ jobs:
         run: |
           python -m venv venv
           if [ -d venv/Scripts ]; then bin=venv/Scripts; program=$bin/icebath.exe; else bin=venv/bin; program=$bin/icebath; fi
-          "$bin/python" -m pip install --disable-pip-version-check --no-index --find-links wheels --only-binary :all: "icebath-cli==${TAG#v}"
+          "$bin/python" -m pip install --disable-pip-version-check --no-index --find-links wheels --only-binary :all: "icebath-server==${TAG#v}"
           [ -f "$program" ] || { echo "::error::wheel failed to install $program"; exit 1; }
           [ -x "$program" ] || { echo "::error::$program not executable"; exit 1; }
           go version -m "$program" | grep -Eq "^[[:space:]]*mod[[:space:]]+$MODULE[[:space:]]+$TAG([[:space:]]|$)" \
             || { echo "::error::$program build info mismatch for $TAG"; go version -m "$program"; exit 1; }
-          "$bin/python" -m pip uninstall --disable-pip-version-check -y icebath-cli
+          "$bin/python" -m pip uninstall --disable-pip-version-check -y icebath-server
           [ ! -e "$program" ] || { echo "::error::pip uninstall failed to remove $program"; exit 1; }
 
   sdist:
@@ -142,8 +142,8 @@ jobs:
       - name: Test sdist build and install
         run: |
           python -m venv venv
-          venv/bin/python -m pip wheel --disable-pip-version-check --no-deps -w built "wheels/icebath_cli-${TAG#v}.tar.gz"
-          venv/bin/python -m pip install --disable-pip-version-check --no-index --find-links built "icebath-cli==${TAG#v}"
+          venv/bin/python -m pip wheel --disable-pip-version-check --no-deps -w built "wheels/icebath_server-${TAG#v}.tar.gz"
+          venv/bin/python -m pip install --disable-pip-version-check --no-index --find-links built "icebath-server==${TAG#v}"
           # Build backend embeds version via -X install.built, so check binary strings rather than Go module build info.
           grep -aqF "icebath-build,$TAG," venv/bin/icebath \
             || { echo "::error::sdist binary missing embedded version for $TAG"; go version -m venv/bin/icebath; exit 1; }

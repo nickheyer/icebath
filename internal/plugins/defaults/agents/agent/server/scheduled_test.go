@@ -13,8 +13,8 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/tools"
 )
 
-// scheduledRefusal is the prefix returned when a scheduled chat command tries to relax session protections.
-const scheduledRefusal = "A run scheduled from a chat cannot disable session protections"
+// scheduledRefusal is the prefix returned when a scheduled or relayed command tries to lower a protection of the session.
+const scheduledRefusal = "A scheduled run or a relayed message cannot lower this session's protections."
 
 // TestScheduledCommandsCannotLowerAProtection verifies that a /yolo a chat sender scheduled is refused and leaves approvals on, that a
 // profile switch they scheduled is refused and leaves the session where it was, and that the same /yolo the local user scheduled
@@ -27,7 +27,7 @@ func TestScheduledCommandsCannotLowerAProtection(t *testing.T) {
 	host := runs.New(cfg, nil, &sessions.Registry{}, nil)
 	t.Cleanup(func() { host.Close() })
 	host.Register(fronting{allowance: runs.Allowance{Platform: "chatapp-a"}})
-	driver := agent.Drives(host)
+	driver := driving(agent, host)
 	ctx := context.Background()
 	chats := agent.Chats()
 	sender := tools.Author{ID: "user-a", Name: "User A"}

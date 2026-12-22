@@ -79,7 +79,7 @@ func TestTheAgentAnswersForTheAPI(t *testing.T) {
 	if held := answers.Held(kept()); held != (api.Hold{Provider: "acme", Model: "a2", Effort: "high", Speed: "fast"}) {
 		t.Errorf("Held() after invalid holds = %+v, want unchanged", held)
 	}
-	// Omitting effort or speed clears them; omitting provider and model clears the model pin while keeping effort/speed, and a zero
+	// Omitting effort or speed clears them. Omitting provider and model clears the model pin while keeping effort/speed, and a zero
 	// Hold clears all overrides.
 	if err := answers.Hold(ctx, id, api.Hold{Provider: "acme", Model: "a3"}); err != nil {
 		t.Fatal(err)

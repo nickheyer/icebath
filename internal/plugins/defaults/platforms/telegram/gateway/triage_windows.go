@@ -24,7 +24,7 @@ func triageCommand(ctx context.Context, hosts *Hosts, script string, args []stri
 		bash = hosts.Packages.Bash("", path)
 	}
 	if bash == "" {
-		return nil, errors.New("Gmail triage scripts run with bash, which is not installed. Install Git in /programs or install Git for Windows.")
+		return nil, errors.New("Gmail triage scripts run with bash, which is not installed. Install Git with /programs install git, or install Git for Windows.")
 	}
 	command := exec.CommandContext(ctx, bash, append([]string{script}, args...)...)
 	proc.HideWindow(command)

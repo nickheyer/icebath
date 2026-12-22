@@ -241,14 +241,14 @@ func (s *Store) key() ([]byte, error) {
 
 func (s *Store) missingKey(why string) string {
 	return fmt.Sprintf("Vault key not found. %s The vault file vault.json.enc in %s is untouched.\n", why, s.dir) +
-		"If this profile came from another computer, open Key in /vault there, move the key to a file, and copy vault.key next to " +
-		"vault.json.enc here. If the keychain entry was deleted, restore it from a keychain backup (see Key in /vault for the expected location). " +
+		"If this profile came from another computer, send /vault key move file there, and copy vault.key next to " +
+		"vault.json.enc here. If the keychain entry was deleted, restore it from a keychain backup (/vault key says the expected location). " +
 		"To start over, delete vault.json.enc (this deletes all saved items)."
 }
 
 func (s *Store) conflictingKey() string {
 	return s.keyPath() + " cannot decrypt vault.json.enc, so no changes were made. If the key is in the " +
-		"keychain, move vault.key out of this directory and check Key in /vault."
+		"keychain, move vault.key out of this folder and check where the key is with /vault key."
 }
 
 // newKey generates a vault key in the keychain (if configured and available) or in a 0600 file.
@@ -602,6 +602,9 @@ func build(kind, label, origin string, secret map[string]string) (record, error)
 	if err != nil {
 		return record{}, err
 	}
+	if !strings.HasPrefix(normal, "https://") && !strings.HasPrefix(normal, "http://") {
+		return record{}, &Error{fmt.Sprintf("%q is not a website. A site address starts with https:// or http://, such as https://github.com.", origin)}
+	}
 	rec := record{Kind: kind, Label: label, Origin: &normal}
 	if kind == "login" {
 		idType := secret["identifier_type"]
@@ -706,7 +709,7 @@ func (s *Store) Change(id, field, value string) (Item, error) {
 		case slices.ContainsFunc(KindFields(was.Kind), func(f Field) bool { return f.Key == field }):
 			values[field] = value
 		default:
-			return &Error{fmt.Sprintf("Field %q does not exist on %s items.", field, kindName(was.Kind))}
+			return &Error{fmt.Sprintf("Field %q does not exist on %s items.", field, KindOf(was.Kind).Noun)}
 		}
 		changed, err = build(was.Kind, label, origin, values)
 		if err != nil {
@@ -720,14 +723,6 @@ func (s *Store) Change(id, field, value string) (Item, error) {
 		return Item{}, err
 	}
 	return changed.item(), nil
-}
-
-// kindName returns the display name for an item kind.
-func kindName(kind string) string {
-	if kind == "payment" {
-		return "card"
-	}
-	return kind
 }
 
 // Shown describes a field's display state, hiding secret values behind Set.

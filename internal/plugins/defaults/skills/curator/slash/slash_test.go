@@ -149,3 +149,44 @@ func TestCuratorSubcommandsThatCanChangeALockedSkillAreHeldToCanLock(t *testing.
 		t.Fatalf("after /curator archive notes-a at an icebath window the skill is still in place: %v", err)
 	}
 }
+
+// TestCuratorComparesAndDropsASnapshot verifies that /curator skills lists the profile's skills, /curator compare shows what changed
+// since a snapshot through the same code SnapshotDiff runs, and /curator drop deletes the snapshot through the same code RemoveSnapshot
+// runs, held to CanLock like that procedure.
+func TestCuratorComparesAndDropsASnapshot(t *testing.T) {
+	c, cfg, scope, _, ticketed := curating(t)
+	run := func(ctx context.Context, argument string) (string, error) {
+		return c.answer(ctx, &slash.Call{Platform: "tui", Config: cfg, Argument: argument})
+	}
+	ctx := context.Background()
+	if said, err := run(ctx, "skills"); err != nil || !strings.Contains(said, "`notes-a`") {
+		t.Fatalf("/curator skills = %q, %v, want notes-a listed", said, err)
+	}
+	if said, err := run(ctx, "backup before the edit"); err != nil {
+		t.Fatalf("/curator backup = %q, %v", said, err)
+	}
+	snaps, err := c.curator.Snapshots(cfg)
+	if err != nil || len(snaps) != 1 {
+		t.Fatalf("snapshots after /curator backup = %v, %v, want one", snaps, err)
+	}
+	id := snaps[0].ID
+	if err := os.WriteFile(filepath.Join(scope.Dir(), "notes-a", "SKILL.md"),
+		[]byte("---\nname: notes-a\ndescription: Keeps test notes.\n---\nChanged.\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	said, err := run(ctx, "compare "+id)
+	if err != nil || !strings.Contains(said, "`notes-a/SKILL.md`") || !strings.Contains(said, "snapshot "+id+" and the current skills") {
+		t.Fatalf("/curator compare %s = %q, %v, want notes-a/SKILL.md changed since the snapshot", id, said, err)
+	}
+	ticketed(func(ctx context.Context) {
+		if said, err := run(ctx, "drop "+id); connect.CodeOf(err) != connect.CodePermissionDenied {
+			t.Errorf("/curator drop through a ticket without CanLock = %q, %v, want PermissionDenied", said, err)
+		}
+	})
+	if said, err := run(ctx, "drop "+id); err != nil || said != "Removed snapshot "+id+"." {
+		t.Fatalf("/curator drop %s = %q, %v", id, said, err)
+	}
+	if said, err := run(ctx, "compare "+id); err == nil {
+		t.Errorf("/curator compare after the drop = %q, want it refused", said)
+	}
+}

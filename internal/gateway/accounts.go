@@ -126,17 +126,18 @@ func (g *Gateway) elsewhere(link *Link, account Person, said string) error {
 	if data, err := os.ReadFile(said); err == nil {
 		json.Unmarshal(data, &held)
 	}
-	where := "another terminal"
+	where := "another icebath process"
 	switch {
 	case held.Profile != "" && held.Folder != "" && held.Folder != g.config.Dir():
-		where = "profile " + held.Profile + " in config directory " + filepath.Clean(held.Folder)
+		where = "profile " + held.Profile + " in the settings folder " + filepath.Clean(held.Folder)
 	case held.Profile != "" && held.PID == os.Getpid():
 		where = "profile " + held.Profile
 	case held.Profile != "":
-		where = "profile " + held.Profile + " in another terminal"
+		where = "profile " + held.Profile + " in another icebath process"
 	}
-	return fmt.Errorf("%s account %s is already connected by %s. Only one profile can use an account at a time: disable %s in one "+
-		"profile or use separate accounts. icebath will retry automatically.", title, who, where, title)
+	return fmt.Errorf("%s account %s is already connected by %s. Only one profile can use an account at a time: turn %s off in one "+
+		"profile with /chatapps off %s, or use separate accounts. icebath will retry automatically.", title, who, where, title,
+		link.Platform.Name)
 }
 
 // signed acquires account locks for connected links after identity resolution and disconnects duplicates.

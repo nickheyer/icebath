@@ -73,13 +73,13 @@ func (p prefixes) prefix(e *extensions.Extension, item extensions.Item[*protocol
 		From: "extension " + e.Name, Bare: spec.GetBare(), Lines: spec.GetLines() && !spec.GetBare(), Redacts: true}
 	out.Lacks = func(cfg *config.Config) string {
 		if variable := extensions.Unset(cfg, needs); variable != "" {
-			return fmt.Sprintf("%s must be set for extension %s. Configure it in /settings.", variable, title)
+			return fmt.Sprintf("%s must be set for extension %s. Set it in your keys file.", variable, title)
 		}
 		for _, guest := range p.host.Known(cfg.Profile()) {
 			if guest.Extension().Name == e.Name {
 				if held := guest.Held(); held != nil {
-					return fmt.Sprintf("Extension %s stopped repeatedly and cannot attach references until restarted in /extensions: %s",
-						title, strs.Lower(strs.Full(held.Error())))
+					return fmt.Sprintf("Extension %s stopped repeatedly and cannot attach references until restarted with /extensions restart %s: %s",
+						title, e.Name, strs.Lower(strs.Full(held.Error())))
 				}
 			}
 		}

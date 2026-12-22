@@ -50,8 +50,8 @@ func library(dir string) (*tflite, error) {
 		}
 		platform := filepath.Join(filepath.Dir(filepath.Clean(dir)), "lib", goos+"_"+runtime.GOARCH)
 		if path = first(platform); path == "" {
-			return nil, fmt.Errorf("TensorFlow Lite library not found in %s or %s. Reinstall openWakeWord in %s.", own,
-				platform, place)
+			return nil, fmt.Errorf("TensorFlow Lite library not found in %s or %s. Reinstall openWakeWord with %s.", own,
+				platform, reinstall)
 		}
 	}
 	abs, err := filepath.Abs(path)

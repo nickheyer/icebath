@@ -38,12 +38,15 @@ func TestNoCommandGetsWhatItsOwnersKeep(t *testing.T) {
 	ctx, end := context.WithCancel(t.Context())
 	defer end()
 	cfg := config.New(filepath.Join(root, "icebath"))
-	made := ComposeHeadless(ctx, end, cfg)
-	defer func() {
-		if err := made.Stop(); err != nil {
-			t.Errorf("Stop() failed: %v", err)
-		}
-	}()
+	made := Compose(ctx, end, cfg)
+	// The composed program stops however the test ends, within a bound.
+	t.Cleanup(func() {
+		within(t, "Stop()", func() {
+			if err := made.Stop(); err != nil {
+				t.Errorf("Stop() failed: %v", err)
+			}
+		})
+	})
 	if err := cfg.Load(); err != nil {
 		t.Fatal(err)
 	}
@@ -54,7 +57,7 @@ func TestNoCommandGetsWhatItsOwnersKeep(t *testing.T) {
 	// Environment variables read by icebath, grouped by owning subsystem.
 	kept := map[string][]string{
 		"core packages": {"GH_TOKEN", "GITHUB_TOKEN", "ICEBATH_GITHUB_TOKEN", "OPENAI_API_KEY", "SUDO_PASSWORD",
-			config.SigninVariable, serverconfig.APIKeyVariable, monitoringconfig.TokenVariable},
+			config.SigninVariable, serverconfig.APIKeyVariable, serverconfig.TokenVariable, monitoringconfig.TokenVariable},
 		"model provider": {"OPENAI_BASE_URL", "OPENAI_ORG_ID", "OPENROUTER_API_KEY", "ANTHROPIC_BASE_URL", "ANTHROPIC_API_KEY",
 			"ANTHROPIC_TOKEN", "GOOGLE_API_KEY", "DEEPSEEK_API_KEY", "FIREWORKS_API_KEY", "XAI_API_KEY", "QWEN_API_KEY", "COPILOT_GITHUB_TOKEN",
 			"COPILOT_API_BASE_URL", "AWS_BEARER_TOKEN_BEDROCK"},

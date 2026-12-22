@@ -11,25 +11,41 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/server"
+	"github.com/nickheyer/icebath/v2/internal/sessions"
+	"github.com/nickheyer/icebath/v2/internal/terminal"
 	"github.com/nickheyer/icebath/v2/internal/tools"
 	toolsconfig "github.com/nickheyer/icebath/v2/internal/tools/config"
 	toolsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/tools/v1"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/tools/v1/toolsv1connect"
 	"github.com/nickheyer/icebath/v2/pkg/lang"
-	"github.com/nickheyer/icebath/v2/pkg/term"
+	"github.com/nickheyer/icebath/v2/pkg/safetext"
 )
 
 type service struct {
 	config *config.Config
 	tools  *tools.Tools
+	// Session stores the stored tool results ToolService.Saved reads are looked up in.
+	sessions *sessions.Sessions
+	// Terminal that maps a path a session's sandbox reads to the file on this computer and reads a sandbox's own results folder, or
+	// nil when no terminal is composed and every saved file is on this computer.
+	terminal *terminal.Terminal
 }
 
-func Register(host *server.Server, cfg *config.Config, t *tools.Tools) {
-	host.Register(&service{config: cfg, tools: t})
+// Register adds the ToolService to host. stores holds the sessions whose stored tool results name the files ToolService.Saved reads,
+// and tm reaches the sandboxes those sessions ran in.
+func Register(host *server.Server, cfg *config.Config, t *tools.Tools, stores *sessions.Sessions, tm *terminal.Terminal) {
+	host.Register(&service{config: cfg, tools: t, sessions: stores, terminal: tm})
 }
 
 func (s *service) Mount(services *connect.Server) {
 	toolsv1connect.RegisterToolServiceHandler(services, s)
+}
+
+// Reads opens to an agent process the procedures that only read the profile's tools and the rules of a client's environment. Saved is
+// not among them, because reading a file a sandbox holds can start that sandbox.
+func (s *service) Reads() []string {
+	return []string{toolsv1connect.ToolServiceListProcedure, toolsv1connect.ToolServiceSearchProcedure,
+		toolsv1connect.ToolServiceClientEnvRulesProcedure}
 }
 
 // Guards keeps turning tools on and rearranging them to the user: an agent process never does it, and a program nothing shows to be
@@ -63,7 +79,7 @@ func Listed(ctx context.Context, t *tools.Tools, cfg *config.Config, place *stri
 	sections, english := map[string]string{}, map[string]string{}
 	for _, section := range cfg.Sections() {
 		english[section.Key] = section.Title
-		sections[section.Key] = term.CleanText(said.Copy("section:"+section.Key+":title", section.Title))
+		sections[section.Key] = safetext.CleanText(said.Copy("section:"+section.Key+":title", section.Title))
 	}
 	standings, defs, lacks := t.Listing(cfg)
 	response := &toolsv1.ListResponse{}
@@ -79,8 +95,8 @@ func Listed(ctx context.Context, t *tools.Tools, cfg *config.Config, place *stri
 			Link:       groupLink(said, group.Link, sections, english),
 		}
 		if group.External() {
-			message.ManagedState = term.CleanText(said.Copy("", group.ManagedState))
-			message.ManagedNote = term.CleanText(said.Copy("", group.Note()))
+			message.ManagedState = safetext.CleanText(said.Copy("", group.ManagedState))
+			message.ManagedNote = safetext.CleanText(said.Copy("", group.Note()))
 		}
 		for _, key := range group.Sections {
 			message.SectionRefs = append(message.SectionRefs, &toolsv1.SectionRef{Key: key, Title: cmp.Or(sections[key], key)})
@@ -128,6 +144,19 @@ func Listed(ctx context.Context, t *tools.Tools, cfg *config.Config, place *stri
 			response.Offered = append(response.Offered, def.Name)
 		}
 	}
+	// Steps a transport runs on its own are described, never offered, so a client can show their stored calls.
+	recorded := t.Recorded()
+	recordedGroups := tools.Groups(recorded)
+	for _, def := range recorded {
+		response.Recorded = append(response.Recorded, &toolsv1.Tool{
+			Name:    def.Name,
+			Toolset: def.Toolset,
+			Title:   said.Copy("tool:"+def.Name+":title", def.Label()),
+			About:   said.Copy("tool:"+def.Name+":about", def.About),
+			Group:   recordedGroups[def.Toolset],
+			Display: def.ProtoDisplay(),
+		})
+	}
 	return response
 }
 
@@ -139,13 +168,13 @@ func groupLink(said *lang.Language, link *tools.GroupLink, sections, english map
 	}
 	label := sections[link.ConfigSection]
 	if link.Label != "" && link.Label != english[link.ConfigSection] {
-		label = term.CleanText(said.Copy("", link.Label))
+		label = safetext.CleanText(said.Copy("", link.Label))
 	}
 	return &toolsv1.GroupLink{
 		ConfigSection: link.ConfigSection,
 		ResourceId:    link.ResourceID,
 		Label:         label,
-		Guidance:      term.CleanText(said.Copy("", link.Guidance)),
+		Guidance:      safetext.CleanText(said.Copy("", link.Guidance)),
 		SlashCommand:  link.SlashCommand,
 	}
 }

@@ -48,7 +48,7 @@ type Timeouts struct {
 	First time.Duration
 	// Maximum total stream duration (0 means unlimited).
 	Lifetime time.Duration
-	// Settings UI location of the active stale timeout (empty uses the Connections default).
+	// Where the active stale timeout is set, in words for a person (empty uses the Connections default).
 	Setting string
 }
 
@@ -104,10 +104,10 @@ func (l Limits) model(key string) (time.Duration, bool) {
 // staleSetting returns a user-facing description of where the active provider/model stale timeout is configured.
 func (l Limits) staleSetting() string {
 	if _, ok := l.model(providerconfig.ModelStaleTimeout); ok {
-		return "the model's Idle timeout under Model timeouts in /providers"
+		return "the model's idle timeout with /providers timeouts"
 	}
 	if _, ok := l.provider(providerconfig.ModelStaleTimeout, providerconfig.StaleTimeout); ok {
-		return "the provider's Idle timeout in /providers"
+		return l.Settings.Key(providerconfig.StaleTimeout) + " in /settings"
 	}
 	return ""
 }
@@ -187,7 +187,7 @@ func (l Limits) Stream(ctx context.Context) Timeouts {
 	t := Timeouts{Request: request, Configured: configured, Stale: stale, First: l.first(ctx), Lifetime: lifetime(l.Config.GetDuration(transportconfig.StreamMaxLifetime), stale),
 		Setting: l.staleSetting()}
 	if t.Setting == "" && l.Local && !l.Config.Present(transportconfig.StreamStaleTimeout) {
-		t.Setting = "Local idle timeout under Connections"
+		t.Setting = transportconfig.LocalStaleTimeout + " in /settings"
 	}
 	if configured {
 		t.Read, t.Connect = request, min(request, time.Minute)

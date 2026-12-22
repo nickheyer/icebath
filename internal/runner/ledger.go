@@ -462,7 +462,11 @@ func (r *Runner) write(profile string, work func(tx *sql.Tx) error) error {
 	if err := work(tx); err != nil {
 		return err
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	r.moves.tell()
+	return nil
 }
 
 // ledgered executes work on profile's ledger and logs errors without blocking run execution.
@@ -536,30 +540,56 @@ func readAttempts(ctx context.Context, db *sql.DB, statement string, args ...any
 	return out, rows.Err()
 }
 
+// filters returns the SQL conditions, joined by AND, and their arguments that select the attempts matching the filters of q (Kind, Run,
+// Source, Origin, Status, Session and Event), without its paging.
+func (q Query) filters() ([]string, []any) {
+	var where []string
+	var args []any
+	for _, filter := range []struct{ column, value string }{{"kind", q.Kind}, {"run", q.Run}, {"source", q.Source},
+		{"origin", q.Origin}, {"status", q.Status}, {"session", q.Session}} {
+		if filter.value != "" {
+			where = append(where, filter.column+" = ?")
+			args = append(args, filter.value)
+		}
+	}
+	// SQLite uses the partial index attempts_session only for a query that repeats the index condition
+	if q.Session != "" {
+		where = append(where, "session <> ''")
+	}
+	// The keys are kept one a line, so a key matches as a whole line.
+	if key := eventsText([]string{q.Event}); key != "" {
+		where = append(where, "events <> '' AND instr(char(10) || events || char(10), char(10) || ? || char(10)) > 0")
+		args = append(args, key)
+	}
+	return where, args
+}
+
+// AttemptsTotal counts the attempts that match the filters of query (Kind, Run, Source, Origin, Status, Session and Event) in the ledger
+// for the profile in the settings, ignoring its Before, Limit and Offset.
+func (r *Runner) AttemptsTotal(cfg *config.Config, query Query) (int, error) {
+	db, err := r.ledger(cfg.Profile())
+	if err != nil {
+		return 0, err
+	}
+	where, args := query.filters()
+	statement := "SELECT COUNT(*) FROM attempts"
+	if len(where) > 0 {
+		statement += " WHERE " + strings.Join(where, " AND ")
+	}
+	var total int
+	if err := db.QueryRowContext(context.Background(), statement, args...).Scan(&total); err != nil {
+		return 0, err
+	}
+	return total, nil
+}
+
 // Attempts returns the attempts that match the query in the ledger for the profile in the settings, newest first.
 func (r *Runner) Attempts(cfg *config.Config, query Query) ([]Attempt, error) {
 	db, err := r.ledger(cfg.Profile())
 	if err != nil {
 		return nil, err
 	}
-	var where []string
-	var args []any
-	for column, value := range map[string]string{"kind": query.Kind, "run": query.Run, "source": query.Source, "origin": query.Origin,
-		"status": query.Status, "session": query.Session} {
-		if value != "" {
-			where = append(where, column+" = ?")
-			args = append(args, value)
-		}
-	}
-	// SQLite uses the partial index attempts_session only for a query that repeats the index condition
-	if query.Session != "" {
-		where = append(where, "session <> ''")
-	}
-	// The keys are kept one a line, so a key matches as a whole line.
-	if key := eventsText([]string{query.Event}); key != "" {
-		where = append(where, "events <> '' AND instr(char(10) || events || char(10), char(10) || ? || char(10)) > 0")
-		args = append(args, key)
-	}
+	where, args := query.filters()
 	if !query.Before.IsZero() {
 		where = append(where, "claimed_at < ?")
 		args = append(args, stamp(query.Before))

@@ -30,6 +30,14 @@ const (
 	ConfigServiceGetProcedure = "/icebath.config.v1.ConfigService/Get"
 	// ConfigServiceSetProcedure is the procedure name of the ConfigService's Set RPC.
 	ConfigServiceSetProcedure = "/icebath.config.v1.ConfigService/Set"
+	// ConfigServiceSetAllProcedure is the procedure name of the ConfigService's SetAll RPC.
+	ConfigServiceSetAllProcedure = "/icebath.config.v1.ConfigService/SetAll"
+	// ConfigServiceRenameProcedure is the procedure name of the ConfigService's Rename RPC.
+	ConfigServiceRenameProcedure = "/icebath.config.v1.ConfigService/Rename"
+	// ConfigServiceValidateProcedure is the procedure name of the ConfigService's Validate RPC.
+	ConfigServiceValidateProcedure = "/icebath.config.v1.ConfigService/Validate"
+	// ConfigServiceFindProcedure is the procedure name of the ConfigService's Find RPC.
+	ConfigServiceFindProcedure = "/icebath.config.v1.ConfigService/Find"
 	// ConfigServiceOptionsProcedure is the procedure name of the ConfigService's Options RPC.
 	ConfigServiceOptionsProcedure = "/icebath.config.v1.ConfigService/Options"
 	// ConfigServiceValueProcedure is the procedure name of the ConfigService's Value RPC.
@@ -57,130 +65,203 @@ const (
 var (
 	configServiceListSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_config_v1_config_proto.Services().ByName("ConfigService").Methods().ByName("List"),
-			Procedure:  ConfigServiceListProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_config_v1_config_proto.Services().ByName("ConfigService").Methods().ByName("List"),
+			Procedure:        ConfigServiceListProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	configServiceGetSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_config_v1_config_proto.Services().ByName("ConfigService").Methods().ByName("Get"),
-			Procedure:  ConfigServiceGetProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_config_v1_config_proto.Services().ByName("ConfigService").Methods().ByName("Get"),
+			Procedure:        ConfigServiceGetProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	configServiceSetSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_config_v1_config_proto.Services().ByName("ConfigService").Methods().ByName("Set"),
-			Procedure:  ConfigServiceSetProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_config_v1_config_proto.Services().ByName("ConfigService").Methods().ByName("Set"),
+			Procedure:        ConfigServiceSetProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
+		}
+	})
+	configServiceSetAllSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_config_v1_config_proto.Services().ByName("ConfigService").Methods().ByName("SetAll"),
+			Procedure:        ConfigServiceSetAllProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
+		}
+	})
+	configServiceRenameSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_config_v1_config_proto.Services().ByName("ConfigService").Methods().ByName("Rename"),
+			Procedure:        ConfigServiceRenameProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
+		}
+	})
+	configServiceValidateSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_config_v1_config_proto.Services().ByName("ConfigService").Methods().ByName("Validate"),
+			Procedure:        ConfigServiceValidateProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
+		}
+	})
+	configServiceFindSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_config_v1_config_proto.Services().ByName("ConfigService").Methods().ByName("Find"),
+			Procedure:        ConfigServiceFindProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	configServiceOptionsSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_config_v1_config_proto.Services().ByName("ConfigService").Methods().ByName("Options"),
-			Procedure:  ConfigServiceOptionsProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_config_v1_config_proto.Services().ByName("ConfigService").Methods().ByName("Options"),
+			Procedure:        ConfigServiceOptionsProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	configServiceValueSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_config_v1_config_proto.Services().ByName("ConfigService").Methods().ByName("Value"),
-			Procedure:  ConfigServiceValueProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_config_v1_config_proto.Services().ByName("ConfigService").Methods().ByName("Value"),
+			Procedure:        ConfigServiceValueProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	configServicePutSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_config_v1_config_proto.Services().ByName("ConfigService").Methods().ByName("Put"),
-			Procedure:  ConfigServicePutProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_config_v1_config_proto.Services().ByName("ConfigService").Methods().ByName("Put"),
+			Procedure:        ConfigServicePutProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	configServiceUnsetSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_config_v1_config_proto.Services().ByName("ConfigService").Methods().ByName("Unset"),
-			Procedure:  ConfigServiceUnsetProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_config_v1_config_proto.Services().ByName("ConfigService").Methods().ByName("Unset"),
+			Procedure:        ConfigServiceUnsetProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	configServiceFilesSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_config_v1_config_proto.Services().ByName("ConfigService").Methods().ByName("Files"),
-			Procedure:  ConfigServiceFilesProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_config_v1_config_proto.Services().ByName("ConfigService").Methods().ByName("Files"),
+			Procedure:        ConfigServiceFilesProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	configServiceCheckSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_config_v1_config_proto.Services().ByName("ConfigService").Methods().ByName("Check"),
-			Procedure:  ConfigServiceCheckProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_config_v1_config_proto.Services().ByName("ConfigService").Methods().ByName("Check"),
+			Procedure:        ConfigServiceCheckProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	configServiceShowSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_config_v1_config_proto.Services().ByName("ConfigService").Methods().ByName("Show"),
-			Procedure:  ConfigServiceShowProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_config_v1_config_proto.Services().ByName("ConfigService").Methods().ByName("Show"),
+			Procedure:        ConfigServiceShowProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	configServiceReadSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_config_v1_config_proto.Services().ByName("ConfigService").Methods().ByName("Read"),
-			Procedure:  ConfigServiceReadProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_config_v1_config_proto.Services().ByName("ConfigService").Methods().ByName("Read"),
+			Procedure:        ConfigServiceReadProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	configServiceWriteSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_config_v1_config_proto.Services().ByName("ConfigService").Methods().ByName("Write"),
-			Procedure:  ConfigServiceWriteProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_config_v1_config_proto.Services().ByName("ConfigService").Methods().ByName("Write"),
+			Procedure:        ConfigServiceWriteProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	configServiceSeedSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_config_v1_config_proto.Services().ByName("ConfigService").Methods().ByName("Seed"),
-			Procedure:  ConfigServiceSeedProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_config_v1_config_proto.Services().ByName("ConfigService").Methods().ByName("Seed"),
+			Procedure:        ConfigServiceSeedProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	configServiceWatchSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeServer,
-			Schema:     v1.File_icebath_config_v1_config_proto.Services().ByName("ConfigService").Methods().ByName("Watch"),
-			Procedure:  ConfigServiceWatchProcedure,
+			StreamType:       connect.StreamTypeServer,
+			Schema:           v1.File_icebath_config_v1_config_proto.Services().ByName("ConfigService").Methods().ByName("Watch"),
+			Procedure:        ConfigServiceWatchProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 )
 
 // ConfigServiceClient is a client for the icebath.config.v1.ConfigService service.
 type ConfigServiceClient interface {
+	// Lists the groups, sections and settings of a profile, with each value as written, where it comes from, and the rules it takes, the
+	// titles of the scopes, and the facts about the section tree: where each setting is listed (Setting.place), whether it is changed,
+	// which setting's picker sets it (Setting.covered_by), and the area, the counts and the trail of each section.
 	List(context.Context, *v1.ListRequest) (*v1.ListResponse, error)
+	// Returns one setting, or one declared field of a table entry, as List describes it, with its place, changed and covered_by.
 	Get(context.Context, *v1.GetRequest) (*v1.GetResponse, error)
+	// Saves a single-line YAML value to a setting, a table entry, a field of an entry, every setting of a section at once (a mapping), or
+	// a variable of the profile .env file. The value passes every rule the setting declares (kind, bounds, options, prefixes, the fields
+	// and names of an entry, a required field) and is refused when the setting is custom, locked, or a toggle that needs consent the
+	// request does not give. Answers with the keys read back as Get builds them and a note saying when the change applies.
 	Set(context.Context, *v1.SetRequest) (*v1.SetResponse, error)
+	// Saves several keys in one write: every value passes the rules Set applies, and nothing is saved when one is refused. A client saves a
+	// setting with the settings its picker sets beside it (Picker.beside, Option.sets) this way, and resets them together by sending
+	// "null" for each key.
+	SetAll(context.Context, *v1.SetAllRequest) (*v1.SetAllResponse, error)
+	// Renames an entry of a table setting, keeping every field of the entry, its secrets included. A name another entry holds is refused,
+	// without regard to letter case when the table ignores case. A request sent again with the same request_id gets the first answer and
+	// does nothing twice.
+	Rename(context.Context, *v1.RenameRequest) (*v1.RenameResponse, error)
+	// Checks a value, typed text or a new entry name the way Set, Put or Rename would, and writes nothing.
+	Validate(context.Context, *v1.ValidateRequest) (*v1.ValidateResponse, error)
+	// Searches the sections and settings of a profile for words: sections first, then an exact title, a title that holds the words, a
+	// description that holds them, then the rest.
+	Find(context.Context, *v1.FindRequest) (*v1.FindResponse, error)
 	// Lists the choices for a setting or for a picker kind: the values the setting holds that nothing else lists, the options the
 	// setting declares, and the choices of the feature that owns the picker kind.
 	Options(context.Context, *v1.OptionsRequest) (*v1.OptionsResponse, error)
 	// Resolved value of a setting key, an arbitrary config key, or a profile environment variable.
 	Value(context.Context, *v1.ValueRequest) (*v1.ValueResponse, error)
-	// Saves a CLI-provided value to a setting, or to the profile .env file if the key matches an environment variable name.
+	// Saves typed text to a setting, an entry, a field of one, a section or a variable of the profile .env file, parsing it by the setting's
+	// kind and checking it by every rule Set applies.
 	Put(context.Context, *v1.PutRequest) (*v1.PutResponse, error)
-	// Removes a setting value or a variable from the profile .env file.
+	// Removes a setting value or a variable from the profile .env file. A request sent again with the same request_id gets the first
+	// answer and does nothing twice.
 	Unset(context.Context, *v1.UnsetRequest) (*v1.UnsetResponse, error)
 	// Config file paths, administrator-managed settings, and active config sources.
 	Files(context.Context, *v1.FilesRequest) (*v1.FilesResponse, error)
-	// Checks required/optional variables and reports inactive or stray settings.
+	// Checks required and optional variables and reports inactive or stray settings.
 	Check(context.Context, *v1.CheckRequest) (*v1.CheckResponse, error)
-	// Summary data displayed by config show alongside settings: masked API keys, messaging platforms, and skill values.
+	// Summary of a profile's keys, chat platforms and skill values.
 	Show(context.Context, *v1.ShowRequest) (*v1.ShowResponse, error)
-	// Reads and writes raw config file text.
+	// Reads the raw text of a settings file or of the profile .env file, with the value of each secret variable masked.
 	Read(context.Context, *v1.ReadRequest) (*v1.ReadResponse, error)
+	// Writes the raw text of a settings file or of the profile .env file. A masked secret variable sent back keeps its stored value. A
+	// request sent again with the same request_id gets the first answer and does nothing twice.
 	Write(context.Context, *v1.WriteRequest) (*v1.WriteResponse, error)
-	// Creates a missing profile config file populated with commented-out defaults and descriptions.
+	// Creates a missing profile settings file populated with commented-out defaults and descriptions, or a missing profile .env file. A
+	// request sent again with the same request_id gets the first answer and does nothing twice.
 	Seed(context.Context, *v1.SeedRequest) (*v1.SeedResponse, error)
-	// Streams updated key values whenever any client or manual file edit modifies them. Emits nothing on initial open.
+	// Streams the value of every key once, as the watch starts, then the keys whose values changed whenever any client or manual file
+	// edit modifies them. A client follows from the first message on and misses no change made while the stream opened.
 	Watch(context.Context, *v1.WatchRequest) (ConfigServiceWatchClientStream, error)
 }
 
@@ -212,30 +293,57 @@ func (s ConfigServiceWatchClientStream) Close() error {
 
 // ConfigServiceHandler is an implementation of the icebath.config.v1.ConfigService service.
 type ConfigServiceHandler interface {
+	// Lists the groups, sections and settings of a profile, with each value as written, where it comes from, and the rules it takes, the
+	// titles of the scopes, and the facts about the section tree: where each setting is listed (Setting.place), whether it is changed,
+	// which setting's picker sets it (Setting.covered_by), and the area, the counts and the trail of each section.
 	List(context.Context, *v1.ListRequest) (*v1.ListResponse, error)
+	// Returns one setting, or one declared field of a table entry, as List describes it, with its place, changed and covered_by.
 	Get(context.Context, *v1.GetRequest) (*v1.GetResponse, error)
+	// Saves a single-line YAML value to a setting, a table entry, a field of an entry, every setting of a section at once (a mapping), or
+	// a variable of the profile .env file. The value passes every rule the setting declares (kind, bounds, options, prefixes, the fields
+	// and names of an entry, a required field) and is refused when the setting is custom, locked, or a toggle that needs consent the
+	// request does not give. Answers with the keys read back as Get builds them and a note saying when the change applies.
 	Set(context.Context, *v1.SetRequest) (*v1.SetResponse, error)
+	// Saves several keys in one write: every value passes the rules Set applies, and nothing is saved when one is refused. A client saves a
+	// setting with the settings its picker sets beside it (Picker.beside, Option.sets) this way, and resets them together by sending
+	// "null" for each key.
+	SetAll(context.Context, *v1.SetAllRequest) (*v1.SetAllResponse, error)
+	// Renames an entry of a table setting, keeping every field of the entry, its secrets included. A name another entry holds is refused,
+	// without regard to letter case when the table ignores case. A request sent again with the same request_id gets the first answer and
+	// does nothing twice.
+	Rename(context.Context, *v1.RenameRequest) (*v1.RenameResponse, error)
+	// Checks a value, typed text or a new entry name the way Set, Put or Rename would, and writes nothing.
+	Validate(context.Context, *v1.ValidateRequest) (*v1.ValidateResponse, error)
+	// Searches the sections and settings of a profile for words: sections first, then an exact title, a title that holds the words, a
+	// description that holds them, then the rest.
+	Find(context.Context, *v1.FindRequest) (*v1.FindResponse, error)
 	// Lists the choices for a setting or for a picker kind: the values the setting holds that nothing else lists, the options the
 	// setting declares, and the choices of the feature that owns the picker kind.
 	Options(context.Context, *v1.OptionsRequest) (*v1.OptionsResponse, error)
 	// Resolved value of a setting key, an arbitrary config key, or a profile environment variable.
 	Value(context.Context, *v1.ValueRequest) (*v1.ValueResponse, error)
-	// Saves a CLI-provided value to a setting, or to the profile .env file if the key matches an environment variable name.
+	// Saves typed text to a setting, an entry, a field of one, a section or a variable of the profile .env file, parsing it by the setting's
+	// kind and checking it by every rule Set applies.
 	Put(context.Context, *v1.PutRequest) (*v1.PutResponse, error)
-	// Removes a setting value or a variable from the profile .env file.
+	// Removes a setting value or a variable from the profile .env file. A request sent again with the same request_id gets the first
+	// answer and does nothing twice.
 	Unset(context.Context, *v1.UnsetRequest) (*v1.UnsetResponse, error)
 	// Config file paths, administrator-managed settings, and active config sources.
 	Files(context.Context, *v1.FilesRequest) (*v1.FilesResponse, error)
-	// Checks required/optional variables and reports inactive or stray settings.
+	// Checks required and optional variables and reports inactive or stray settings.
 	Check(context.Context, *v1.CheckRequest) (*v1.CheckResponse, error)
-	// Summary data displayed by config show alongside settings: masked API keys, messaging platforms, and skill values.
+	// Summary of a profile's keys, chat platforms and skill values.
 	Show(context.Context, *v1.ShowRequest) (*v1.ShowResponse, error)
-	// Reads and writes raw config file text.
+	// Reads the raw text of a settings file or of the profile .env file, with the value of each secret variable masked.
 	Read(context.Context, *v1.ReadRequest) (*v1.ReadResponse, error)
+	// Writes the raw text of a settings file or of the profile .env file. A masked secret variable sent back keeps its stored value. A
+	// request sent again with the same request_id gets the first answer and does nothing twice.
 	Write(context.Context, *v1.WriteRequest) (*v1.WriteResponse, error)
-	// Creates a missing profile config file populated with commented-out defaults and descriptions.
+	// Creates a missing profile settings file populated with commented-out defaults and descriptions, or a missing profile .env file. A
+	// request sent again with the same request_id gets the first answer and does nothing twice.
 	Seed(context.Context, *v1.SeedRequest) (*v1.SeedResponse, error)
-	// Streams updated key values whenever any client or manual file edit modifies them. Emits nothing on initial open.
+	// Streams the value of every key once, as the watch starts, then the keys whose values changed whenever any client or manual file
+	// edit modifies them. A client follows from the first message on and misses no change made while the stream opened.
 	Watch(context.Context, *v1.WatchRequest, ConfigServiceWatchServerStream) error
 }
 
@@ -247,6 +355,10 @@ func RegisterConfigServiceHandler(server *connect.Server, svc ConfigServiceHandl
 		connect.Method{Spec: configServiceListSpec(), Handler: adapter.list},
 		connect.Method{Spec: configServiceGetSpec(), Handler: adapter.get},
 		connect.Method{Spec: configServiceSetSpec(), Handler: adapter.set},
+		connect.Method{Spec: configServiceSetAllSpec(), Handler: adapter.setAll},
+		connect.Method{Spec: configServiceRenameSpec(), Handler: adapter.rename},
+		connect.Method{Spec: configServiceValidateSpec(), Handler: adapter.validate},
+		connect.Method{Spec: configServiceFindSpec(), Handler: adapter.find},
 		connect.Method{Spec: configServiceOptionsSpec(), Handler: adapter.options},
 		connect.Method{Spec: configServiceValueSpec(), Handler: adapter.value},
 		connect.Method{Spec: configServicePutSpec(), Handler: adapter.put},
@@ -289,6 +401,22 @@ func (UnimplementedConfigServiceHandler) Get(context.Context, *v1.GetRequest) (*
 
 func (UnimplementedConfigServiceHandler) Set(context.Context, *v1.SetRequest) (*v1.SetResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.config.v1.ConfigService.Set is not implemented")
+}
+
+func (UnimplementedConfigServiceHandler) SetAll(context.Context, *v1.SetAllRequest) (*v1.SetAllResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.config.v1.ConfigService.SetAll is not implemented")
+}
+
+func (UnimplementedConfigServiceHandler) Rename(context.Context, *v1.RenameRequest) (*v1.RenameResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.config.v1.ConfigService.Rename is not implemented")
+}
+
+func (UnimplementedConfigServiceHandler) Validate(context.Context, *v1.ValidateRequest) (*v1.ValidateResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.config.v1.ConfigService.Validate is not implemented")
+}
+
+func (UnimplementedConfigServiceHandler) Find(context.Context, *v1.FindRequest) (*v1.FindResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.config.v1.ConfigService.Find is not implemented")
 }
 
 func (UnimplementedConfigServiceHandler) Options(context.Context, *v1.OptionsRequest) (*v1.OptionsResponse, error) {
@@ -358,6 +486,38 @@ func (c *configServiceClient) Get(ctx context.Context, req *v1.GetRequest) (*v1.
 func (c *configServiceClient) Set(ctx context.Context, req *v1.SetRequest) (*v1.SetResponse, error) {
 	var res v1.SetResponse
 	if err := c.client.CallUnary(ctx, configServiceSetSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *configServiceClient) SetAll(ctx context.Context, req *v1.SetAllRequest) (*v1.SetAllResponse, error) {
+	var res v1.SetAllResponse
+	if err := c.client.CallUnary(ctx, configServiceSetAllSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *configServiceClient) Rename(ctx context.Context, req *v1.RenameRequest) (*v1.RenameResponse, error) {
+	var res v1.RenameResponse
+	if err := c.client.CallUnary(ctx, configServiceRenameSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *configServiceClient) Validate(ctx context.Context, req *v1.ValidateRequest) (*v1.ValidateResponse, error) {
+	var res v1.ValidateResponse
+	if err := c.client.CallUnary(ctx, configServiceValidateSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *configServiceClient) Find(ctx context.Context, req *v1.FindRequest) (*v1.FindResponse, error) {
+	var res v1.FindResponse
+	if err := c.client.CallUnary(ctx, configServiceFindSpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
@@ -483,6 +643,54 @@ func (h configServiceHandler) set(ctx context.Context, _ connect.Spec, stream co
 		return err
 	}
 	res, err := h.svc.Set(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h configServiceHandler) setAll(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.SetAllRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.SetAll(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h configServiceHandler) rename(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.RenameRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Rename(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h configServiceHandler) validate(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.ValidateRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Validate(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h configServiceHandler) find(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.FindRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Find(ctx, &req)
 	if err != nil {
 		return err
 	}

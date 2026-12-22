@@ -74,7 +74,7 @@ var cudaMarks = []string{"libcublas", "libcudnn", "libcudart", "cannot be loaded
 	"CUBLAS_STATUS_NOT_SUPPORTED", "no CUDA-capable device", "CUDA driver version is insufficient"}
 
 // missing is the error message returned when faster-whisper is not installed.
-const missing = "faster-whisper is not installed. Install it in Settings › Voice › Speech to text › faster-whisper."
+const missing = "faster-whisper is not installed. Install it with /programs install " + config.Extra + "."
 
 func Register(registry *speech.Registry) {
 	e := &engine{}

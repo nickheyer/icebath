@@ -92,7 +92,7 @@ func (c checks) Components(ctx context.Context, cfg *config.Config) ([]security.
 	}
 	component := security.Component{Ecosystem: "npm", Name: "@openai/codex", Version: standing.Version, Source: "the Codex app"}
 	if standing.Managed {
-		component.Fix = "Update Codex in /programs."
+		component.Fix, component.Slash = "Update Codex with /programs update "+codexappconfig.Name+".", "/programs update "+codexappconfig.Name
 	} else {
 		component.Fix = "Update Codex with the tool that installed " + standing.Program + "."
 	}

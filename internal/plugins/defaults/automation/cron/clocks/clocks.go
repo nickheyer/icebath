@@ -29,7 +29,7 @@ type Clock struct {
 	Name, Title string
 	// Inside is true when using the built-in in-process clock.
 	Inside bool
-	// Runs is true if the clock actively schedules runs; Lacks and Failing report unavailability or recent errors.
+	// Runs is true if the clock actively schedules runs, and Lacks and Failing report unavailability or recent errors.
 	Runs           bool
 	Lacks, Failing string
 }

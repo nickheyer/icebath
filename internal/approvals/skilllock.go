@@ -26,9 +26,6 @@ import (
 const recordRefusal = "skills/.usage.json and the other skills records (the curator ledger, hub state, archive, restore backups, lock files) " +
 	"store skill locks and their history, so the agent cannot modify them while any skill is locked."
 
-// unlockRefusal is returned when a command tries to run `icebath curator unlock`.
-const unlockRefusal = "Only the user can unlock a skill. Ask them to unlock it themselves on the Curator screen (/curator unlock <skill>)."
-
 // lockUnknownFolder is returned for a relative write once the command has changed directories in a way the check cannot follow.
 const lockUnknownFolder = "This command changes directories in a way icebath cannot follow, so it cannot verify where relative paths write " +
 	"while skills are locked. Use absolute paths instead."
@@ -36,9 +33,6 @@ const lockUnknownFolder = "This command changes directories in a way icebath can
 // lockUnseenInput is returned while any skill is locked for a program that runs a command on paths read from unseen input.
 const lockUnseenInput = "This command runs a program on paths read from standard input that icebath cannot inspect, so it cannot verify " +
 	"them against locked skills. Pass the paths on the command line instead."
-
-// cliRefusal is returned for an icebath command that changes a locked skill.
-const cliRefusal = "Only the user can change a locked skill. Ask them to do this on the Curator screen."
 
 // lockTooComplex is returned when the shell reader cannot fully parse a command, so no part of it can be trusted safely.
 const lockTooComplex = "This command is too complex for icebath to check against locked skills, so it was not run. Split it into simpler " +
@@ -143,8 +137,6 @@ type lockScope struct {
 	inFile bool
 	// True when the lock record is unreadable, causing every skill to be treated as locked.
 	damaged bool
-	// Lowercased binary and profile names used to recognize icebath CLI invocations.
-	names []string
 	// Regular files inside locked skills indexed by device/inode, populated lazily on the first multi-link target.
 	files   map[[2]uint64]string
 	unknown []lockedFile
@@ -982,7 +974,8 @@ func SkillLocked(scope *skills.Scope) bool {
 	return len(dirs) > 0 || unreadable != ""
 }
 
-// SkillLock returns a refusal if command modifies a locked skill or skills record, or attempts to unlock a skill. cwd is the command's
+// SkillLock returns a refusal if command modifies a locked skill or skills record. Starting icebath or calling the server's skill-lock
+// routes is refused for every command by the self-protection guard (LifecycleIn) before this check runs. cwd is the command's
 // starting directory, carried holds shell state restored from earlier commands in the session (variables, aliases, functions, opaque
 // names, statements), and read fetches script contents at an absolute path (or nil to disable file reads).
 func SkillLock(scope *skills.Scope, command, cwd string, carried *shell.Carried, read func(path string) (string, bool)) string {
@@ -1000,12 +993,6 @@ func SkillLockIn(scope *skills.Scope, box *terminal.Exposure, command, cwd strin
 	}
 	s := newLockScope(scope, dirs)
 	s.damaged, s.read = unreadable != "", read
-	if self, err := os.Executable(); err == nil {
-		s.names = append(s.names, strings.TrimSuffix(strings.ToLower(filepath.Base(self)), ".exe"))
-	}
-	for _, profile := range scope.Config.Profiles() {
-		s.names = append(s.names, strings.ToLower(profile))
-	}
 	s.env = maps.Clone(scope.Config.Environ())
 	if s.env == nil {
 		s.env = map[string]string{}

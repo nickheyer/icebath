@@ -32,7 +32,7 @@ type zipped struct {
 func (z *zipped) open(name string) (io.ReadCloser, error) {
 	f, ok := z.files[name]
 	if !ok {
-		return nil, fmt.Errorf("Archive does not contain %s.", name)
+		return nil, fmt.Errorf("Archive does not contain %s.", Shown(name))
 	}
 	return f.Open()
 }
@@ -40,7 +40,7 @@ func (z *zipped) open(name string) (io.ReadCloser, error) {
 func (z *zipped) member(e Entry) (io.ReadCloser, error) {
 	f, ok := z.files[e.Name]
 	if !ok {
-		return nil, fmt.Errorf("Archive does not contain %s.", e.Name)
+		return nil, fmt.Errorf("Archive does not contain %s.", Shown(e.Name))
 	}
 	if held := e.held(); held < 0 || f.UncompressedSize64 != uint64(held) {
 		return nil, &missized{name: e.Name}
@@ -64,7 +64,7 @@ type missized struct {
 }
 
 func (m *missized) Error() string {
-	return m.name + " does not match the size recorded in the backup manifest."
+	return Shown(m.name) + " does not match the size recorded in the backup manifest."
 }
 
 // bounded wraps r to read at most one byte past e.held(). over reports whether that extra byte
@@ -93,14 +93,14 @@ type folder struct {
 
 func (f folder) open(name string) (io.ReadCloser, error) {
 	if !filepath.IsLocal(filepath.FromSlash(name)) {
-		return nil, fmt.Errorf("Snapshot path %s escapes the snapshot directory.", name)
+		return nil, fmt.Errorf("Snapshot path %s escapes the snapshot directory.", Shown(name))
 	}
 	return os.Open(filepath.Join(f.dir, filepath.FromSlash(name)))
 }
 
 func (f folder) member(e Entry) (io.ReadCloser, error) {
 	if !filepath.IsLocal(filepath.FromSlash(e.Name)) {
-		return nil, fmt.Errorf("Snapshot path %s escapes the snapshot directory.", e.Name)
+		return nil, fmt.Errorf("Snapshot path %s escapes the snapshot directory.", Shown(e.Name))
 	}
 	at := f.path(e.Name)
 	info, err := os.Lstat(at)
@@ -108,7 +108,7 @@ func (f folder) member(e Entry) (io.ReadCloser, error) {
 	case err != nil:
 		return nil, err
 	case !info.Mode().IsRegular():
-		return nil, fmt.Errorf("Snapshot member %s is not a file.", e.Name)
+		return nil, fmt.Errorf("Snapshot member %s is not a file.", Shown(e.Name))
 	case info.Size() != e.held():
 		return nil, &missized{name: e.Name}
 	}
@@ -141,7 +141,7 @@ func (folder) close() error {
 func openSource(path string) (source, error) {
 	info, err := os.Stat(path)
 	if errors.Is(err, fs.ErrNotExist) {
-		return nil, fmt.Errorf("Backup not found at %s.", path)
+		return nil, fmt.Errorf("Backup not found at %s.", Shown(path))
 	}
 	if err != nil {
 		return nil, err
@@ -151,7 +151,7 @@ func openSource(path string) (source, error) {
 	}
 	file, err := zip.OpenReader(path)
 	if err != nil {
-		return nil, fmt.Errorf("%s is not a valid backup archive: %s.", path, strings.TrimSuffix(err.Error(), "."))
+		return nil, fmt.Errorf("%s is not a valid backup archive: %s.", Shown(path), Shown(strings.TrimSuffix(err.Error(), ".")))
 	}
 	z := &zipped{file: file, files: map[string]*zip.File{}}
 	for _, f := range file.File {
@@ -179,7 +179,7 @@ func readAll(src source, name string, limit int64) ([]byte, error) {
 		return nil, err
 	}
 	if int64(len(data)) > limit {
-		return nil, fmt.Errorf("Backup member %s exceeds maximum allowed size.", name)
+		return nil, fmt.Errorf("Backup member %s exceeds maximum allowed size.", Shown(name))
 	}
 	return data, nil
 }

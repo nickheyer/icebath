@@ -25,7 +25,7 @@ func (s *Scheduler) Ended(record runner.Record) {
 	s.host.Go(record.Profile, func(ctx context.Context) { s.interrupted(ctx, cfg, record) })
 }
 
-// Delivered ignores delivery settlements; job deliveries report through their own callbacks.
+// Delivered ignores delivery settlements, since job deliveries report through their own callbacks.
 func (s *Scheduler) Delivered(string, runner.Sending) {}
 
 // interrupted books the cut-off run on its job, fenced so it never overwrites a run booked after it began and never counts twice

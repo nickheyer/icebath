@@ -46,7 +46,7 @@ func TestProfileGeneration(t *testing.T) {
 // Verify macOS sandbox enforcement blocks writes to kept folders (including after double fork),
 // kept regular files, and absent kept paths, and restores writes after unkeeping.
 func TestSandboxBlocksKeptWrites(t *testing.T) {
-	Arm()
+	arm()
 	if Read().Mode != Sandbox {
 		t.Skip("sandbox-exec unavailable: " + Read().Why)
 	}

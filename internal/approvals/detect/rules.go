@@ -33,10 +33,29 @@ var hardlineRules = append([]rule{
 	{pattern: cmdPos + `init\s+[06]\b`, description: "init 0/6 (shutdown/reboot)"},
 	{pattern: cmdPos + `systemctl\s+(poweroff|reboot|halt|kexec)\b`, description: "systemctl poweroff/reboot"},
 	{pattern: cmdPos + `telinit\s+[06]\b`, description: "telinit 0/6 (shutdown/reboot)"},
+	// The settings files of the icebath folder and of every profile hold the approval rules, the server's address and password and every
+	// other setting, so a command never writes, moves or deletes them. A person changes them with /settings or /approvals.
+	{pattern: `>[>|]?\s*["']?` + icebathSettings, description: SettingsRedirect},
+	{pattern: cmdPos + `(?:g?sed|perl|ruby|yq)\b[^;|&\n]*\s(?:-(?!-)[a-z]*i|--in-?place\b)[^;|&\n]*` + icebathSettings,
+		description: SettingsWrite},
+	{pattern: cmdPos + `(?:g?tee|g?truncate|g?rm|g?unlink|g?shred|g?mv|set-content|add-content|clear-content|out-file|remove-item|ri|del|` +
+		`erase|move-item|mi|move|new-item|ni)\b[^;|&\n]*\s["']?` + icebathSettings, description: SettingsWrite},
+	// A copy, install, sync or link writes only its last operand.
+	{pattern: cmdPos + `(?:g?cp|g?install|rsync|g?ln|copy-item|cpi|copy)\b[^;|&\n]*\s["']?` + icebathSettings +
+		`["']?(?=\s*(?:$|[;&|#<>\n)]|\d+[<>]))`, description: SettingsWrite},
+	{pattern: cmdPos + `dd\b[^;|&\n]*\bof=["']?` + icebathSettings, description: SettingsWrite},
 }, windowsHardlineRules(cmdPos)...)
 
+// Descriptions of the hardline rules that keep the icebath settings files out of reach of a command.
+const (
+	// A program writes, moves or deletes a settings file of the icebath folder or of a profile.
+	SettingsWrite = "write, move or delete an icebath settings file (config.yaml or a keys file)"
+	// A redirection overwrites or appends to a settings file of the icebath folder or of a profile.
+	SettingsRedirect = "overwrite an icebath settings file (config.yaml or a keys file) via redirection"
+)
+
 // Hardline rules evaluated with quoted prose blanked because they match without command-position anchoring.
-var hardlineMasked = strs.Set("redirect to raw block device", "fork bomb")
+var hardlineMasked = strs.Set("redirect to raw block device", "fork bomb", SettingsRedirect)
 
 // strictWhatIf removes -WhatIf exemptions when -WhatIf does not preview every guarded statement in the command.
 func strictWhatIf(rules []rule) []rule {
@@ -54,7 +73,6 @@ func strictWhatIf(rules []rule) []rule {
 const (
 	credentialUpload = "upload a secret or credential file via curl/wget (possible exfiltration)"
 	psPipeAlias      = "PowerShell destructive delete (alias after pipe)"
-	policySetting    = "icebath config set approval settings"
 )
 
 // Dangerous rules requiring approval before execution, with custom matchers where patterns cannot stay linear.
@@ -171,9 +189,6 @@ var dangerousRules = []rule{
 	{pattern: `\bfind\b.*-delete\b`, description: "find -delete"},
 	{pattern: `\b(?:rg|sort|ag|man)\b[^;|&\n]*(?<!\S)--(?:pre|hostname-bin|compress-program|pager|html)(?:\{|[*?\[])`,
 		description: "dynamic shell word may expand to arbitrary program execution flag"},
-	// Stopping or restarting the gateway terminates all running agents.
-	{pattern: `\bicebath\s+` + globalFlags + `gateway\s+(stop|restart)\b`, description: "stop/restart icebath gateway (kills running agents)"},
-	{pattern: `\bicebath\s+update\b`, description: "icebath update (restarts gateway, kills running agents)"},
 	// Check daemon-redirect flags/env vars before container lifecycle rules so redirects report the more specific reason.
 	{pattern: `\bdocker\s+` + globalFlags + `(?:-h|--host)[=\s]+\S+`, description: "docker with remote daemon redirect (-H/--host)"},
 	{pattern: `\bdocker\s+` + globalFlags + `(?:-c|--context)[=\s]+\S+`, description: "docker with daemon redirect (--context: alternate daemon)"},
@@ -193,15 +208,14 @@ var dangerousRules = []rule{
 		description: "docker/podman volume rm/prune (volume data destruction)"},
 	{pattern: `\b(?:docker|podman)\s+` + globalFlags + `(?:container\s+prune|system\s+(?:prune|reset))\b`,
 		description: "docker/podman container/system prune, podman system reset (deletes stopped containers and unused data)"},
-	{pattern: `gateway\s+run\b.*(&\s*$|&\s*;|\bdisown\b|\bsetsid\b)`,
-		description: "start gateway outside systemd (use 'systemctl --user restart icebath-gateway')"},
-	{pattern: `\bnohup\b.*gateway\s+run\b`, description: "start gateway outside systemd (use 'systemctl --user restart icebath-gateway')"},
-	{pattern: `\b(pkill|killall)\b.*\b(icebath|gateway|cli\.py)\b`, description: "kill icebath/gateway process (self-termination)"},
+	// The icebath program by name or as the last part of a path, never a folder named icebath (pkill -f /srv/icebath/worker.py).
+	{pattern: `\b(pkill|killall)\b[^\n;|&]*` + icebathWord, description: "kill icebath processes by name (self-termination)"},
 	{pattern: `\bkill\b.*\$\(\s*(pgrep|pidof)\b`, description: "kill process via pgrep/pidof expansion (self-termination)"},
 	{pattern: `\bkill\b.*` + "`" + `\s*(pgrep|pidof)\b`, description: "kill process via backtick pgrep/pidof expansion (self-termination)"},
-	// Use two lookaheads so loops constructing labels earlier in the command still match.
-	{pattern: `\A(?=[\s\S]*\blaunchctl\s+(?:stop|kickstart|bootout|unload|kill|disable|remove)\b)(?=[\s\S]*\b(?:icebath|ai\.icebath)\b)`,
-		description: "stop/restart icebath launchd service (kills running agents)"},
+	// Use two lookaheads so loops constructing labels earlier in the command still match. Every launchd label of an icebath server starts
+	// with app.icebath.server; a plist that only lies in a folder named icebath is no icebath service.
+	{pattern: `\A(?=[\s\S]*\blaunchctl\s+(?:stop|kickstart|bootout|unload|kill|disable|remove)\b)(?=[\s\S]*` + serviceName + `)`,
+		description: "stop/restart icebath launchd service (stops the server running this session)"},
 	{pattern: `\b(cp|mv|install)\b.*\s` + systemConfig, description: "copy/move file into system config path"},
 	// cp, mv, and install write only to their final operand.
 	{pattern: `\b(cp|mv|install)\b.*\s["']?` + projectSensitive + `["']?` + commandTail, description: "overwrite project env/config file"},
@@ -236,9 +250,6 @@ var dangerousRules = []rule{
 		description: "in-place edit of sensitive credential/SSH/shell-rc path (perl/ruby)"},
 	{pattern: `\bsed\s+-[^\s]*i.*\s` + systemConfig, description: "in-place edit of system config"},
 	{pattern: `\bsed\s+--in-place\b.*\s` + systemConfig, description: "in-place edit of system config (long flag)"},
-	{pattern: `\bsed\s+-[^\s]*i.*(?:` + icebathConfig + `|` + icebathEnv + `)`, description: "in-place icebath config/env edit"},
-	{pattern: `\bsed\s+--in-place\b.*(?:` + icebathConfig + `|` + icebathEnv + `)`, description: "in-place icebath config/env edit (long flag)"},
-	{pattern: `\b(?:perl|ruby)\b.*(?:^|\s)-[^\s]*i\b.*(?:` + icebathConfig + `|` + icebathEnv + `)`, description: "in-place icebath config/env edit (perl/ruby)"},
 	// Interpreter heredocs are tracked by execFindings, while shell heredocs execute arbitrary script bodies.
 	{pattern: `\b(?:` + shells + `)\s+<<`, description: "shell execution via heredoc"},
 	// --h, --ha, and --har abbreviate --hard (no other git reset mode starts with h).
@@ -249,8 +260,6 @@ var dangerousRules = []rule{
 	{pattern: gitPush + gitPushArgs + gitPushArgStart + `-(?!-)[a-np-z]*f[a-z]*\b`, description: "git force push short flag (rewrites remote history)"},
 	// Exclude push option values like -o +foo from matching +refspec force pushes.
 	{pattern: gitPush + gitPushArgs + `(?<!\s)(?<!\s-o)(?<!\s--push-option)\s+["']?\+[^\s;&|\n]+`, description: "git force push (rewrites remote history)"},
-	// Overridden per Reader with its configured CLI launch flags.
-	{description: policySetting, match: func(_ shell.Lexer, text string) bool { return matches(basePolicy(), text) }},
 	{pattern: gitPrefix + `clean\s+-[^\s]*f`, description: "git clean with force (deletes untracked files)"},
 	// Match uppercase -D only (variants preserve flag case).
 	{pattern: gitPrefix + `branch\s+(?-i:-D)\b`, description: "git branch force delete"},
@@ -298,19 +307,12 @@ var (
 )
 
 var (
-	// Index of the policy rule row replaced per Reader instance.
-	policyRow = slices.IndexFunc(dangerousRules, func(r rule) bool { return r.description == policySetting })
 	// Indexes of the credential rule rows replaced per Reader instance.
 	deleteRow    = slices.IndexFunc(dangerousRules, func(r rule) bool { return r.description == credentialDelete })
 	overwriteRow = slices.IndexFunc(dangerousRules, func(r rule) bool { return r.description == credentialOverwrite })
 	// Variation selectors outside valid emoji or keycap sequences.
 	hiddenSelectors = python(`(?<![`+emojiBases+`])(?!(?<=[0-9#*])\ufe0f\u20e3)[\ufe00-\ufe0f\U000e0100-\U000e01ef]`, regexp2.None)
 )
-
-// policyMatch wraps a compiled policy regexp as a rule matcher function.
-func policyMatch(re *regexp2.Regexp) func(shell.Lexer, string) bool {
-	return func(_ shell.Lexer, text string) bool { return matches(re, text) }
-}
 
 // fires reports whether compiled rule c matches text.
 func fires(l shell.Lexer, c compiled, text string) bool {

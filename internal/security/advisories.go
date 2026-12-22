@@ -21,11 +21,12 @@ const Advisories = "security.advisories"
 // builtin returns Go standard library and module components embedded in icebath itself.
 func builtin() []Component {
 	source := "icebath itself"
-	fix := "Update icebath to a release built with a version that fixes it."
+	fix := "Update icebath with /update to a release built with a version that fixes it."
 	var out []Component
 	add := func(name, version string) {
 		if version != "" {
-			out = append(out, Component{Ecosystem: "Go", Name: name, Version: version, Source: source, Global: true, Fix: fix})
+			out = append(out, Component{Ecosystem: "Go", Name: name, Version: version, Source: source, Global: true, Fix: fix,
+				Slash: "/update"})
 		}
 	}
 	add("stdlib", toolchain(runtime.Version()))
@@ -157,6 +158,7 @@ func flawed(h *asked, advisory osv.Advisory) Finding {
 	}
 	finding.Title = fmt.Sprintf("%s has a known vulnerability, %s", named, advisory.ID)
 	finding.About = strings.Join(about, " ")
+	finding.Slash, finding.Setting = c.Slash, c.Setting
 	switch {
 	case c.Fix != "":
 		finding.Fix = strs.Full(c.Fix)

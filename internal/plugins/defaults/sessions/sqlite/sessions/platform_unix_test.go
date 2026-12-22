@@ -135,7 +135,7 @@ func TestOrphanServerReadsTheRecord(t *testing.T) {
 		want   bool
 	}{
 		{"server with exited starter", orphaned, true},
-		{"a window", running.Process{PID: 4242, Purpose: running.AsWindow, Spawner: "ended"}, false},
+		{"a program with an embedded server", running.Process{PID: 4242, Purpose: running.AsEmbedded, Spawner: "ended"}, false},
 		{"a server that serves a window", windowed, false},
 		{"a server nobody started", running.Process{PID: 4242, Purpose: running.AsServer}, false},
 		{"server with live starter", running.Process{PID: 4242, Purpose: running.AsServer, Spawner: self}, false},

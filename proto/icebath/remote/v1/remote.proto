@@ -1,0 +1,99 @@
+syntax = "proto3";
+
+package icebath.remote.v1;
+
+import "icebath/options/v1/options.proto";
+
+// The server the clients of each profile use on the computer of this server: another icebath server whose address and password the
+// profile saved, or none, when they use this server. Every client program on that computer follows it. The file it lives in is
+// <settings folder>/profiles/<profile>/server.json, a JSON object {"address": "<url>"} readable by its owner alone, which a client reads
+// itself when no server runs.
+service RemoteService {
+  // Reads the server the clients of a profile use on this server's computer. A caller on this computer with host scope gets the whole
+  // address with its password, so it can connect there. Any other caller gets the address without credentials and whether a password
+  // is saved.
+  rpc Get(GetRequest) returns (GetResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Streams what Get answers at once, then again each time the saved server of the profile changes, whichever program on this server's
+  // computer changed it.
+  rpc Watch(GetRequest) returns (stream GetResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Saves the server the clients of a profile use on this server's computer, or clears it so they use this server. Saving changes where
+  // those clients send their work and their credentials, so it needs a caller allowed to lower a protection. Clearing needs no more
+  // than the profile.
+  rpc Set(SetRequest) returns (SetResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Checks whether the saved server of a profile, or the address given, answers and accepts its password. It waits up to 15 seconds for
+  // an answer, the wait a client gives a saved server by default.
+  rpc Check(CheckRequest) returns (CheckResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+}
+
+message GetRequest {
+  // Profile the answer is about. Empty: the calling window's profile.
+  string profile = 1;
+}
+
+// The server the clients of a profile use, in the form the caller may see.
+message GetResponse {
+  // Profile the answer is about.
+  string profile = 1;
+  // URL of the saved server. For a caller on this server's computer with host scope it carries the password as user info, as in
+  // http://icebath:PASSWORD@192.168.1.20:7433, for any other caller it equals shown. Empty when the clients of the profile use this
+  // server, or when problem is set.
+  string address = 2;
+  // URL of the saved server without credentials, for showing to a person. Empty when none is saved.
+  string shown = 3;
+  // The saved address carries a password.
+  bool has_password = 4;
+  // The saved server is on another computer and reached over plain HTTP, so its password and all traffic cross the network unencrypted.
+  bool cleartext = 5;
+  // Why the saved server cannot be read, in a sentence that says what to do. Empty when it can.
+  string problem = 6;
+}
+
+message SetRequest {
+  // Profile whose saved server changes. Empty: the calling window's profile.
+  string profile = 1;
+  // Address of the server: a URL with http or https, taken as written, or a host with an optional port, which means http and port 7433.
+  // A connection link with the password in it, as ServerService.Link builds, is taken whole.
+  string address = 2;
+  // Password of that server, which replaces a password the address carries. Empty keeps the password of the address, or else the saved
+  // password when the address is on the host of the saved server.
+  string password = 3;
+  // Clears the saved server, so the clients of the profile use this server. address and password are not read.
+  bool clear = 4;
+}
+
+message SetResponse {
+  // URL of the saved server without credentials. Empty when cleared.
+  string address = 1;
+  // One sentence that says where the clients of the profile connect from now on.
+  string note = 2;
+}
+
+message CheckRequest {
+  // Profile whose saved server is checked. Empty: the calling window's profile.
+  string profile = 1;
+  // Address to check in place of the saved server, read as SetRequest.address is read. Empty checks the saved server.
+  string address = 2;
+  // Password for the server checked, read as SetRequest.password is read.
+  string password = 3;
+}
+
+message CheckResponse {
+  // The server answered and accepted the password.
+  bool answers = 1;
+  // The server answered and refused the password.
+  bool rejected = 2;
+  // Why the server cannot be used, in sentences that say what failed and what to do. Empty when it answers.
+  string problem = 3;
+  // URL of the server checked, without credentials.
+  string address = 4;
+}

@@ -31,7 +31,7 @@ func (c checks) open(_ context.Context, cfg *config.Config) ([]security.Finding,
 		}
 		finding := security.Finding{Key: o.Key, Severity: security.High, Title: "Open access " + o.Where,
 			About:   "Anyone who messages there can interact with the agent, which can read/write files and run commands with your profile tools.",
-			Fix:     "Allow only specific users (via chat app settings or /pairing), and reset " + title + ".",
+			Fix:     "Allow only specific users with /pairing add, and reset " + title + " with /settings " + o.Key + ".",
 			Repairs: "Resets " + title + " so only listed or approved users have access.",
 			Repair: func(context.Context) (string, error) {
 				if err := cfg.Set(o.Key, o.Closed); err != nil {

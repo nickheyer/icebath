@@ -32,9 +32,10 @@ type Kind struct {
 	About string
 	// Site is the URL for obtaining an account or API key.
 	Site string
-	// Program is the optional package name installed via Programs.
+	// Program is the optional package name of the service's program, which choosing the service installs and /programs install
+	// installs by name.
 	Program string
-	// Settings lists config keys displayed on the Memory screen, with secret keys prompted on selection.
+	// Settings lists the config keys of the service, which its setup asks for, secret keys among them.
 	Settings []string
 	// Lacks returns a user-facing description of missing requirements (such as an API key), or "" when ready.
 	Lacks func(cfg *config.Config) string

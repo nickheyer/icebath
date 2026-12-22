@@ -29,6 +29,10 @@ const (
 	MethodModelYield    = "llm/yield"
 )
 
+// MethodChanged is the notification the bridge sends when it heard plugin events after icebath last called MethodStatus. It sends it
+// once until the next MethodStatus call, so a burst of events costs one notification.
+const MethodChanged = "status/changed"
+
 // SchemaVersion identifies the icebath runtime scope schema.
 const SchemaVersion = "icebath.relay.runtime.v1"
 

@@ -3,120 +3,178 @@ syntax = "proto3";
 package icebath.security.v1;
 
 import "google/protobuf/timestamp.proto";
+import "icebath/options/v1/options.proto";
 
+// Security audit of a profile: every check a feature registers runs against the profile's settings, the server's computer and the
+// packages icebath runs, and each finding says what is wrong, how to fix it, and what its automatic repair does when it has one.
+// Repairing and dismissing change the profile's settings or files on the server's computer, so both are kept to the user of an icebath
+// client: a connection whose ticket does not allow lowering a protection, such as an agent's own, is refused.
 service SecurityService {
-  // Runs a security audit for the profile, saves the report, and returns it.
-  rpc Audit(AuditRequest) returns (AuditResponse);
-  // Returns the most recent saved audit report for the profile.
-  rpc Report(ReportRequest) returns (ReportResponse);
-  // Applies automatic repairs for supported findings, then re-runs the audit.
-  rpc Repair(RepairRequest) returns (RepairResponse);
-  // Dismisses or restores user-accepted security findings.
-  rpc Dismiss(DismissRequest) returns (DismissResponse);
+  // Runs every check the profile does not skip, saves the report, and returns it.
+  rpc Audit(AuditRequest) returns (AuditResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Returns the profile's last saved report, with the dismissals as they are now.
+  rpc Report(ReportRequest) returns (ReportResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Runs the automatic repairs of the named findings, or of every open finding that has one, then audits again.
+  // A request sent again with the same request_id gets the first answer and does nothing twice.
+  rpc Repair(RepairRequest) returns (RepairResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Dismisses findings so they no longer count, or restores dismissed ones. A finding of a check about the server's computer is
+  // dismissed for every profile, any other for the profile alone.
+  rpc Dismiss(DismissRequest) returns (DismissResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
 }
 
+// One issue a check found.
 message Finding {
-  // Unique finding ID ("check/key") used by repair and dismissal requests.
+  // Finding identifier: the check name, a slash and the finding's key within the check, or the check name alone for a check that
+  // reports one finding. It stays the same from one audit to the next, so a dismissal holds.
   string id = 1;
+  // Name of the check that found it.
   string check = 2;
+  // Title of the check that found it.
   string check_title = 3;
-  // Severity level: "critical", "high", "medium", "low", or "unknown".
+  // Severity: "critical", "high", "medium", "low", or "unknown".
   string severity = 4;
-  // Short summary of the issue.
+  // One-line summary of the issue.
   string title = 5;
-  // Explanation of the security risk.
+  // Sentences about the risk.
   string about = 6;
-  // Remediation instructions.
+  // Sentences about how to fix it.
   string fix = 7;
-  // Description of the automated repair action; empty if manual intervention is required.
+  // One sentence about what the automatic repair does, empty when the issue needs a manual fix.
   string repairs = 8;
-  // True if the user dismissed this finding; still listed, but excluded from failure checks.
+  // The finding was dismissed: it stays listed and no longer counts.
   bool dismissed = 9;
-  // True if this check inspects machine-wide or shared state rather than profile-specific state.
+  // The check inspects the server's computer or state every profile shares, so the finding is the same in every profile.
   bool global = 10;
+  // Slash command, with its verb and arguments, that fixes the issue, empty when none does.
+  string slash = 11;
+  // Setting key whose value fixes the issue, empty when no setting does.
+  string setting = 12;
 }
 
+// Outcome of one check in an audit.
 message Check {
+  // Check name, the prefix of its findings' identifiers and what security.skip names.
   string name = 1;
+  // Title of the check.
   string title = 2;
-  // Summary of scanned targets, such as package counts.
+  // Summary of what the check looked at, such as how many packages it compared.
   string looked = 3;
-  // Error message if the check failed to run.
+  // Why the check could not run, empty when it ran.
   string failure = 4;
-  // Reason the check was skipped, if applicable.
+  // Why the check was skipped, empty when it ran.
   string skipped = 5;
+  // How many findings the check reported, dismissed ones included.
   int32 findings = 6;
+  // The check inspects the server's computer or state every profile shares.
   bool global = 7;
-  // True if the check makes network requests.
+  // The check makes network requests, so an offline audit skips it.
   bool online = 8;
 }
 
+// One audit of a profile.
 message Report {
+  // Profile the audit is about.
   string profile = 1;
+  // When the audit ran.
   google.protobuf.Timestamp at = 2;
-  // Active findings ordered by descending severity, followed by dismissed findings.
+  // Open findings by descending severity, then dismissed findings.
   repeated Finding findings = 3;
-  // Executed checks in registration order.
+  // Every check in registration order, the skipped and failed ones included.
   repeated Check checks = 4;
-  // True if any non-dismissed finding meets or exceeds the fail_on severity threshold (defaulting to critical).
+  // An open finding meets or exceeds the fail_on severity of the request, critical when it named none.
   bool failed = 5;
 }
 
+// Asks for an audit.
 message AuditRequest {
-  // Target profile name; defaults to the active profile if empty.
+  // Target profile: the window's profile, else the server's active profile, when empty.
   string profile = 1;
-  // Additional check names or dot-prefixes to skip.
+  // Check names or dot-ended prefixes to skip in this audit, besides security.skip.
   repeated string skip = 2;
-  // Skip checks that require network access.
+  // Skips the checks that make network requests.
   bool offline = 3;
-  // Minimum severity for active findings to fail the audit; defaults to "critical".
+  // Lowest severity of an open finding that fails the audit: critical, high, medium or low. Empty is critical.
   string fail_on = 4;
 }
 
+// The audit that ran.
 message AuditResponse {
+  // The saved report.
   Report report = 1;
 }
 
+// Asks for the last saved report.
 message ReportRequest {
+  // Target profile: the window's profile, else the server's active profile, when empty.
   string profile = 1;
+  // Lowest severity of an open finding that fails the report: critical, high, medium or low. Empty is critical.
   string fail_on = 2;
 }
 
+// The last saved report.
 message ReportResponse {
-  // Most recent audit report; unset if the profile has never been audited.
+  // Last saved report, unset when the profile was never audited.
   Report report = 1;
 }
 
+// Asks for automatic repairs.
 message RepairRequest {
+  // Target profile: the window's profile, else the server's active profile, when empty.
   string profile = 1;
-  // Finding IDs to repair; repairs all auto-fixable findings if empty.
+  // Findings to repair, or every open finding that has a repair when empty.
   repeated string ids = 2;
+  // Lowest severity of an open finding that fails the report audited after the repairs. Empty is critical.
   string fail_on = 3;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 4;
 }
 
+// Outcome of one repair.
 message Repaired {
+  // Finding the repair was for.
   string id = 1;
+  // Title of the finding.
   string title = 2;
-  // Summary of the repair action taken.
+  // Sentences about what the repair did.
   string said = 3;
-  // Failure reason, if the repair failed.
+  // Why the repair did not happen or failed, empty when it worked.
   string failure = 4;
 }
 
+// The repairs and the audit after them.
 message RepairResponse {
+  // One outcome per finding asked for.
   repeated Repaired repaired = 1;
-  // Updated audit report after applying repairs.
+  // Report of the audit run after the repairs.
   Report report = 2;
 }
 
+// Asks to dismiss or restore findings.
 message DismissRequest {
+  // Target profile: the window's profile, else the server's active profile, when empty.
   string profile = 1;
+  // Identifiers of the findings. Each must name a registered check.
   repeated string ids = 2;
-  // If true, restores previously dismissed findings instead of dismissing them.
+  // Restores the findings, so they count again, instead of dismissing them.
   bool restore = 3;
+  // Lowest severity of an open finding that fails the report returned. Empty is critical.
   string fail_on = 4;
 }
 
+// The report after the dismissals.
 message DismissResponse {
+  // Last saved report with the dismissals applied, holding only the profile when the profile was never audited.
   Report report = 1;
 }

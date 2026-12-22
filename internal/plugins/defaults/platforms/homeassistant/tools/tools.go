@@ -696,6 +696,14 @@ func (h home) services(ctx context.Context, domain string) (map[string]any, erro
 	return map[string]any{"count": len(domains), "domains": domains}, nil
 }
 
+// homeReturns is the shape of a Home Assistant tool result: what Home Assistant answered under result.
+func homeReturns() map[string]any {
+	return tools.Returned("", []string{"result"}, map[string]any{
+		"result": map[string]any{"description": "Home Assistant's answer: entities and their states, services, or what a service call did, " +
+			"as it sent it."},
+	})
+}
+
 // failed formats a JSON error response for the model.
 func failed(format string, args ...any) string {
 	return tools.JSON(map[string]any{"error": fmt.Sprintf(format, args...)})
@@ -830,8 +838,8 @@ func (r *registrant) Tools() []tools.Def {
 	}
 	def := func(name, title, about, icon, subject string, effect tools.Effect, schema map[string]any, handler tools.Handler) tools.Def {
 		return tools.Def{Name: name, Toolset: toolset, Title: title, About: about, Group: "Home Assistant", Icon: icon, Subject: subject,
-			Schema: schema, Handler: handler, Check: offered, Effect: effect, Unfocused: true, Parallel: effect == tools.ReadOnly,
-			Lacks: func(*tools.Env) string { return "Requires a Home Assistant access token." }}
+			Schema: schema, Handler: handler, Returns: homeReturns(), Check: offered, Effect: effect, Unfocused: true,
+			Parallel: effect == tools.ReadOnly, Lacks: func(*tools.Env) string { return "Requires a Home Assistant access token." }}
 	}
 	return []tools.Def{
 		def("ha_list_entities", "Home entities", "List Home Assistant entities and their states", tools.IconFind, "area", tools.ReadOnly,

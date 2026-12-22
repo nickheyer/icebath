@@ -14,7 +14,7 @@ source: https://developers.figma.com/docs/figma-mcp-server/remote-server-install
 # oauth block below declares the accepted client name, the mcp:connect scope
 # and a client secret sent in the request body; it applies on install and to
 # any server at this address whose Sign-in settings leave those fields empty.
-# Users can override the name under Advanced > Sign-in if they want Codex.
+# Users can override the name in tools.mcp.servers.figma.oauth.client_name if they want Codex.
 transport:
   type: http
   url: https://mcp.figma.com/mcp
@@ -31,5 +31,5 @@ post_install: >-
   https://www.figma.com/design/<fileKey>/...
 
   To use the Figma desktop app without signing in, press Shift+D in the app,
-  select Inspect, then enable the desktop MCP server. Then on its page in
-  /mcp, set Connection to An address and Address to http://127.0.0.1:3845/mcp.
+  select Inspect, then enable the desktop MCP server. Then send
+  /mcp connect figma address http://127.0.0.1:3845/mcp.

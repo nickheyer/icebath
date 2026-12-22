@@ -159,7 +159,7 @@ func (p *Pending) Stage(ctx context.Context, write Staged, reason string) (Stage
 }
 
 // heldNotice is shown once per profile session when memory writes are waiting for approval.
-const heldNotice = "Pending changes to the agent's notes await your approval. Review them on the Memory screen (/memory pending)."
+const heldNotice = "Pending changes to the agent's notes await your approval. Review them with /memory pending."
 
 // Hold stages a memory write for approval and posts a notice to active sessions in the profile.
 func (m *Memory) Hold(ctx context.Context, cfg *config.Config, write Staged, reason string) (Staged, error) {

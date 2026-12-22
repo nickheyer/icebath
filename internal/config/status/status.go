@@ -45,7 +45,7 @@ func (report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	}
 	env := status.Row{Label: ".env", Mark: status.Off}
 	if away := cfg.Away(); away != nil {
-		// A plugin runs this profile elsewhere, so its keys show as not set here; the line says why.
+		// A plugin runs this profile elsewhere, so its keys show as not set here, and the line says why.
 		env = status.Row{Label: ".env", Value: "Not read on this host", Mark: status.Warn, Notes: []string{away.Keys()}}
 	} else if variables := cfg.Dotenv(); len(variables) > 0 {
 		env = status.Row{Label: ".env", Value: strs.Count(len(variables), "variable") + " in " + cfg.EnvPath()}
@@ -122,7 +122,7 @@ func shown(setting config.Setting, value any) string {
 		return strs.Span(v)
 	case string:
 		// Strip userinfo, query strings, fragments, and long/secret path segments from URLs, also one whose host, port or scheme is a
-		// ${NAME} reference; a path that begins with one keeps every character.
+		// ${NAME} reference. A path that begins with one keeps every character.
 		return strs.Line(security.Addressless(setting, v))
 	case []string:
 		items := make([]string, len(v))

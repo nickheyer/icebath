@@ -23,6 +23,9 @@ type service struct {
 	config     *config.Config
 	monitoring *monitoring.Monitoring
 	server     *server.Server
+
+	// Answers of the Test requests that carried a request ID
+	tested server.Receipts[*monitoringv1.TestResponse]
 }
 
 func Register(host *server.Server, cfg *config.Config, mo *monitoring.Monitoring) {
@@ -151,13 +154,21 @@ func (s *service) Events(context.Context, *monitoringv1.EventsRequest) (*monitor
 	return response, nil
 }
 
-func (s *service) Test(ctx context.Context, _ *monitoringv1.TestRequest) (*monitoringv1.TestResponse, error) {
-	response := &monitoringv1.TestResponse{}
-	for _, tried := range s.monitoring.Test(ctx) {
-		response.Tried = append(response.Tried, &monitoringv1.Tried{Signal: tried.Signal, Where: tried.Where, Protocol: tried.Protocol,
-			Went: tried.Went, Said: tried.Said, Skipped: tried.Skipped, Took: durationpb.New(tried.Took)})
-	}
-	return response, nil
+func (s *service) Test(ctx context.Context, request *monitoringv1.TestRequest) (*monitoringv1.TestResponse, error) {
+	key := request.GetRequestId()
+	return s.tested.Once(ctx, "", key, func() (*monitoringv1.TestResponse, error) {
+		// A test a request with a request ID started sends every signal when its caller leaves, so the request sent again gets the answer.
+		ctx := ctx
+		if key != "" {
+			ctx = context.WithoutCancel(ctx)
+		}
+		response := &monitoringv1.TestResponse{}
+		for _, tried := range s.monitoring.Test(ctx) {
+			response.Tried = append(response.Tried, &monitoringv1.Tried{Signal: tried.Signal, Where: tried.Where, Protocol: tried.Protocol,
+				Went: tried.Went, Said: tried.Said, Skipped: tried.Skipped, Took: durationpb.New(tried.Took)})
+		}
+		return response, nil
+	})
 }
 
 func (s *service) Token(ctx context.Context, _ *monitoringv1.TokenRequest) (*monitoringv1.TokenResponse, error) {

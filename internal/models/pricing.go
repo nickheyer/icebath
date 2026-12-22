@@ -14,7 +14,6 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // IncludedNote explains cost reporting for subscription-included routes.
@@ -361,14 +360,6 @@ func fixed(r *big.Rat, places int) string {
 		digits = "-" + digits
 	}
 	return digits
-}
-
-// Tokens formats a positive token count with thousands separators, or "" otherwise.
-func Tokens(n int64) string {
-	if n <= 0 {
-		return ""
-	}
-	return strs.Thousands(n)
 }
 
 // PerMillion formats a per-million price string as "$...", "free", or "".

@@ -23,8 +23,8 @@ func (a *Agent) backlog() *sessions.Backlog {
 
 // appendHeld writes message to session id through the transcript backlog, after any rows the backlog holds for the session. During a
 // store outage the message waits in the backlog instead of failing the reply: the session is told once, the message is shown without
-// a row ID as a diverted one is, and a later write saves it in order. Rows the store refused for good were set aside by the backlog;
-// the session is told once and the reply goes on. When compression closed the session meanwhile, the run follows the live
+// a row ID as a diverted one is, and a later write saves it in order. Rows the store refused for good were set aside by the backlog.
+// The session is told once and the reply goes on. When compression closed the session meanwhile, the run follows the live
 // continuation the rows went to.
 func (a *Agent) appendHeld(ctx context.Context, store sessions.Store, r *run, id string, message *sessionsv1.Message) error {
 	backlog := a.backlog()
@@ -61,11 +61,11 @@ func (a *Agent) backlogged(r *run, id, target string, err error) error {
 		r.mu.Lock()
 		if !r.life.backlogged {
 			r.life.backlogged = true
-			a.notify(r, "⚠ "+err.Error())
+			a.warned(r, err.Error())
 		}
 		r.mu.Unlock()
 	case errors.Is(err, sessions.ErrNotFound):
-		// A deleted session takes no more of the reply; the backlog kept the refused rows in the set-aside folder.
+		// A deleted session takes no more of the reply. The backlog kept the refused rows in the set-aside folder.
 		return err
 	case errors.Is(err, sessions.ErrSetAside):
 		// The backlog already saved the refused rows to the set-aside folder: the session is told once, as a halted store's diverted
@@ -73,7 +73,7 @@ func (a *Agent) backlogged(r *run, id, target string, err error) error {
 		r.mu.Lock()
 		if !r.life.diverted {
 			r.life.diverted = true
-			a.notify(r, "⚠ "+err.Error())
+			a.warned(r, err.Error())
 		}
 		r.mu.Unlock()
 	case err != nil:

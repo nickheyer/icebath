@@ -185,7 +185,7 @@ func malformed(cfg *config.Config, key string) error {
 	if _, setting, ok := cfg.Setting(key); ok {
 		title, held = cmp.Or(setting.Title, key), cfg.Deciding(setting)
 	}
-	return fmt.Errorf("%s is set to %q, which is not a list or a table. Change it on the Docker page of /sandbox.", title,
+	return fmt.Errorf("%s is set to %q, which is not a list or a table. Change it in the Docker settings of /sandbox.", title,
 		fmt.Sprint(held))
 }
 

@@ -26,7 +26,47 @@ const (
 	refusedKept = time.Hour
 	// maxQueued caps pending outbox changes across all replicated homes.
 	maxQueued = 1000
+	// uncopiedKept is how long this icebath remembers why it removed a copied room.
+	uncopiedKept = 30 * 24 * time.Hour
+	// maxUncopied caps the removed copies this icebath remembers, dropping the oldest first.
+	maxUncopied = 1024
 )
+
+// Reasons this icebath removed its copy of a room, stored in uncopied.cause.
+const (
+	// uncopiedUnshared means the host stopped sharing the room with this icebath.
+	uncopiedUnshared = "unshared"
+	// uncopiedDisbanded means the host disbanded the room and the copy outlived ReplicaDisbandedKept.
+	uncopiedDisbanded = "disbanded"
+)
+
+// remember records why this icebath removes a room copy, before the copy goes, so a later read by room ID says why instead of not
+// found. It drops the oldest records beyond maxUncopied.
+func (t *tx) remember(ctx context.Context, room, cause string) error {
+	if _, err := t.ExecContext(ctx, `INSERT OR REPLACE INTO uncopied (room_id, name, label, cause, uncopied_at) SELECT room_id, name, `+
+		`label, ?, ? FROM replicas WHERE room_id = ?`, cause, t.stamp(), room); err != nil {
+		return err
+	}
+	_, err := t.ExecContext(ctx, `DELETE FROM uncopied WHERE room_id NOT IN (SELECT room_id FROM uncopied ORDER BY uncopied_at DESC, `+
+		`room_id LIMIT ?)`, maxUncopied)
+	return err
+}
+
+// uncopiedOf returns the refusal that says why this icebath removed the room copy, or ErrNoRoom without such a record.
+func uncopiedOf(ctx context.Context, q sqlitex.Querier, room string) error {
+	var name, label, cause string
+	err := q.QueryRowContext(ctx, `SELECT name, label, cause FROM uncopied WHERE room_id = ?`, room).Scan(&name, &label, &cause)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return ErrNoRoom
+	case err != nil:
+		return err
+	case cause == uncopiedDisbanded:
+		return refuse(causeUncopied, "%s disbanded room %s, and this icebath removed its copy after keeping it for %s.", label, name,
+			strs.Count(int(ReplicaDisbandedKept/time.Hour), "hour"))
+	}
+	return refuse(causeUncopied, "%s stopped sharing room %s with this icebath, so its copy here was removed.", label, name)
+}
 
 // Outbox operation kinds queued on a replica for its hosting icebath.
 const (
@@ -168,7 +208,11 @@ func (s *Store) Ingest(ctx context.Context, pushed Pushed) (int64, error) {
 		} else if ok && own.Authority == s.self() {
 			return refuse(causeRegression, "This icebath hosts room %s at epoch %d.", id, own.Epoch)
 		} else if ok {
-			return refuse(causeRoomTaken, "Room %s already exists as a local room.", id)
+			// A room this icebath hosted before another host took it over becomes the replica in this same transaction, so no reader
+			// sees the room missing between the two.
+			if err := t.shed(ctx, id); err != nil {
+				return err
+			}
 		}
 		copied, err := scanReplica(t.QueryRowContext(ctx, `SELECT `+replicaColumns+` FROM replicas WHERE room_id = ?`, id))
 		fresh := errors.Is(err, sql.ErrNoRows)
@@ -182,6 +226,10 @@ func (s *Store) Ingest(ctx context.Context, pushed Pushed) (int64, error) {
 			}
 			if count >= maxReplicas {
 				return refuse(causeFull, "This icebath can store copies of at most %d remote rooms.", maxReplicas)
+			}
+			// Sharing a room again clears its removal record.
+			if _, err := t.ExecContext(ctx, `DELETE FROM uncopied WHERE room_id = ?`, id); err != nil {
+				return err
 			}
 		case copied.Home != pushed.Home:
 			return refuse(causeRoomTaken, "Room %s is already replicated from another host.", id)
@@ -430,7 +478,8 @@ func copiedAuthor(room string, pushed Pushed, event Event, payload Payload) erro
 	return nil
 }
 
-// Replica returns the local replica for room, returning ErrNoRoom if missing or disbanded unless disbanded is true.
+// Replica returns the local replica for room, returning ErrNoRoom if missing or disbanded unless disbanded is true, and the reason as an
+// ErrUncopied refusal for a copy this icebath removed.
 func (s *Store) Replica(ctx context.Context, room string, disbanded bool) (Replica, error) {
 	var copied Replica
 	err := s.read(ctx, func(q sqlitex.Querier) error {
@@ -438,7 +487,7 @@ func (s *Store) Replica(ctx context.Context, room string, disbanded bool) (Repli
 		copied, err = scanReplica(q.QueryRowContext(ctx, `SELECT `+replicaColumns+` FROM replicas WHERE room_id = ? AND (disbanded_at IS `+
 			`NULL OR ?)`, room, flag(disbanded)))
 		if errors.Is(err, sql.ErrNoRows) {
-			return ErrNoRoom
+			return uncopiedOf(ctx, q, room)
 		}
 		return err
 	})
@@ -530,36 +579,34 @@ func (s *Store) DropReplica(ctx context.Context, room, home string) (bool, error
 			return err
 		}
 		dropped = true
+		if err := t.remember(ctx, room, uncopiedUnshared); err != nil {
+			return err
+		}
 		return t.uncopy(ctx, room)
 	})
 	return dropped, err
 }
 
-// Shed removes local hosted-room tables for a room taken over by another host so its ID can be re-created as a replica. Work records from prior epochs stay linked via cascade.
-func (s *Store) Shed(ctx context.Context, room string) error {
-	return s.write(ctx, func(t *tx) error {
-		found, ok, err := roomOf(ctx, t, room)
-		if err != nil || !ok || found.Authority == s.self() {
+// shed removes the local hosted-room rows for a room taken over by another host, within the open transaction that re-creates its ID as
+// a replica. Work records from prior epochs stay linked via cascade.
+func (t *tx) shed(ctx context.Context, room string) error {
+	if err := t.forsake(ctx, room); err != nil {
+		return err
+	}
+	// Remove session transport bindings alongside the room's sessions.
+	if _, err := t.ExecContext(ctx, `DELETE FROM transports WHERE session IN (SELECT session FROM sessions WHERE room_id = ?)`,
+		room); err != nil {
+		return err
+	}
+	for _, table := range dependents {
+		if table[0] == "work" || table[0] == "work_sends" {
+			continue
+		}
+		if _, err := t.ExecContext(ctx, `DELETE FROM `+table[0]+` WHERE `+table[1]+` = ?`, room); err != nil {
 			return err
 		}
-		if err := t.forsake(ctx, room); err != nil {
-			return err
-		}
-		// Remove session transport bindings alongside the room's sessions.
-		if _, err := t.ExecContext(ctx, `DELETE FROM transports WHERE session IN (SELECT session FROM sessions WHERE room_id = ?)`,
-			room); err != nil {
-			return err
-		}
-		for _, table := range dependents {
-			if table[0] == "work" || table[0] == "work_sends" {
-				continue
-			}
-			if _, err := t.ExecContext(ctx, `DELETE FROM `+table[0]+` WHERE `+table[1]+` = ?`, room); err != nil {
-				return err
-			}
-		}
-		return nil
-	})
+	}
+	return nil
 }
 
 // uncopy deletes a replica and all associated rows within an open transaction.
@@ -572,7 +619,8 @@ func (t *tx) uncopy(ctx context.Context, room string) error {
 	return nil
 }
 
-// PruneReplicas removes disbanded replicas older than ReplicaDisbandedKept and expired outbox rejections, returning the count removed.
+// PruneReplicas removes disbanded replicas older than ReplicaDisbandedKept, remembering why for uncopiedKept, and expired outbox
+// rejections and removal records, returning the count of replicas removed.
 func (s *Store) PruneReplicas(ctx context.Context) (int, error) {
 	var gone int
 	err := s.write(ctx, func(t *tx) error {
@@ -583,11 +631,17 @@ func (s *Store) PruneReplicas(ctx context.Context) (int, error) {
 			return err
 		}
 		for _, room := range stale {
+			if err := t.remember(ctx, room, uncopiedDisbanded); err != nil {
+				return err
+			}
 			if err := t.uncopy(ctx, room); err != nil {
 				return err
 			}
 		}
 		gone = len(stale)
+		if _, err := t.ExecContext(ctx, `DELETE FROM uncopied WHERE uncopied_at <= ?`, t.now.Add(-uncopiedKept).UnixMilli()); err != nil {
+			return err
+		}
 		_, err = t.ExecContext(ctx, `DELETE FROM outbox WHERE acked = 1 AND created_at <= ?`, t.now.Add(-refusedKept).UnixMilli())
 		return err
 	})
@@ -734,14 +788,15 @@ func (s *Store) KeepUpload(ctx context.Context, upload Upload) (File, error) {
 		}
 		if _, err := t.ExecContext(ctx, `INSERT OR IGNORE INTO replica_uploads (room_id, file_id, upload_id, kind, name, mime, size, sha256, `+
 			`data, created_at) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE ? < ? AND ? <= ?`, upload.Room, file.ID, upload.ID, file.Kind,
-			file.Name, file.Mime, file.Size, hex.EncodeToString(digest[:]), upload.Data, t.stamp(), count, maxUploads,
-			bytes+file.Size, maxUploadBytes); err != nil {
+			file.Name, file.Mime, file.Size, hex.EncodeToString(digest[:]), upload.Data, t.stamp(), count, MaxUploads,
+			bytes+file.Size, MaxUploadBytes); err != nil {
 			return err
 		}
 		err := t.QueryRowContext(ctx, `SELECT file_id, kind, name, size, mime FROM replica_uploads WHERE room_id = ? AND file_id = ?`,
 			upload.Room, file.ID).Scan(&stored.ID, &stored.Kind, &stored.Name, &stored.Size, &stored.Mime)
 		if errors.Is(err, sql.ErrNoRows) {
-			return refuse(causeQuota, "Upload limit reached for unsent messages. Send a message before uploading more files.")
+			return refuse(causeQuota, "Pending uploads in a room are limited to %s and %s. Send them first, or withdraw some with "+
+				"/rooms withdraw %s <upload>.", strs.Size(MaxUploadBytes), strs.Count(MaxUploads, "file"), upload.Room)
 		}
 		return err
 	})
@@ -970,7 +1025,7 @@ func (s *Store) Promote(ctx context.Context, room, reason, owner string) (Room, 
 			Promoted: true, Reason: reason}, marginReserve); err != nil {
 			return err
 		}
-		for _, table := range []string{"replica_events", "replica_files", "replica_uploads", "replicas"} {
+		for _, table := range []string{"replica_events", "replica_files", "replica_uploads", "replicas", "uncopied"} {
 			if _, err := t.ExecContext(ctx, `DELETE FROM `+table+` WHERE room_id = ?`, room); err != nil {
 				return err
 			}

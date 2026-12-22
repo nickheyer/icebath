@@ -18,6 +18,19 @@ import (
 type service struct {
 	config *config.Config
 	verbs  *Verbs
+	// Answers of the requests that carried a request ID, one Receipts for each call that takes one
+	linked    server.Receipts[*connectorv1.RequestLinkResponse]
+	unlinked  server.Receipts[*connectorv1.UnlinkResponse]
+	commanded server.Receipts[*connectorv1.CommandResponse]
+}
+
+// lasting returns ctx without its cancellation when the request carries a request ID, so a request whose caller went away still
+// finishes what it started at the connector and a repeat of it reads the answer.
+func lasting(ctx context.Context, id string) context.Context {
+	if id == "" {
+		return ctx
+	}
+	return context.WithoutCancel(ctx)
 }
 
 // Register mounts ConnectorService and returns the verbs the /connector slash command shares.
@@ -52,7 +65,7 @@ func (s *service) Status(ctx context.Context, request *connectorv1.StatusRequest
 		d := app.Descriptor
 		shown := &connectorv1.App{Platform: app.Platform, Label: d.Label, BotUrl: app.Bot, Limit: int32(d.Limit), Unit: d.Unit, Ops: d.Ops,
 			Dialect: d.Dialect, Drafts: d.Drafts, Edits: d.Edits, Threads: d.Threads, Context: d.Context, InChannel: d.InChannel,
-			Blocks: d.Blocks, PiiSafe: d.PIISafe, Emoji: d.Emoji, Hint: d.Hint}
+			Blocks: d.Blocks, PiiSafe: d.PIISafe, Hint: d.Hint}
 		for _, account := range app.Accounts {
 			shown.Accounts = append(shown.Accounts, &connectorv1.Account{UserId: account.ID, Name: account.Name, LinkedAt: account.Linked})
 		}
@@ -66,12 +79,15 @@ func (s *service) RequestLink(ctx context.Context, request *connectorv1.RequestL
 	if err != nil {
 		return nil, err
 	}
-	code, err := s.verbs.apps.RequestLink(ctx, cfg, request.GetPlatform())
-	if err != nil {
-		return nil, refused(err)
-	}
-	return &connectorv1.RequestLinkResponse{Platform: code.Platform, Code: code.Code, Command: code.Command, ExpiresAt: code.Expires,
-		BotUrl: code.Bot}, nil
+	id := request.GetRequestId()
+	return s.linked.Once(ctx, cfg.Profile()+"\x00"+request.GetPlatform(), id, func() (*connectorv1.RequestLinkResponse, error) {
+		code, err := s.verbs.apps.RequestLink(lasting(ctx, id), cfg, request.GetPlatform())
+		if err != nil {
+			return nil, refused(err)
+		}
+		return &connectorv1.RequestLinkResponse{Platform: code.Platform, Code: code.Code, Command: code.Command, ExpiresAt: code.Expires,
+			BotUrl: code.Bot}, nil
+	})
 }
 
 func (s *service) LinkState(ctx context.Context, request *connectorv1.LinkStateRequest) (*connectorv1.LinkStateResponse, error) {
@@ -91,10 +107,14 @@ func (s *service) Unlink(ctx context.Context, request *connectorv1.UnlinkRequest
 	if err != nil {
 		return nil, err
 	}
-	if err := s.verbs.apps.Unlink(ctx, cfg, request.GetPlatform(), request.GetUserId()); err != nil {
-		return nil, refused(err)
-	}
-	return &connectorv1.UnlinkResponse{Unlinked: true}, nil
+	id := request.GetRequestId()
+	scope := cfg.Profile() + "\x00" + request.GetPlatform() + "\x00" + request.GetUserId()
+	return s.unlinked.Once(ctx, scope, id, func() (*connectorv1.UnlinkResponse, error) {
+		if err := s.verbs.apps.Unlink(lasting(ctx, id), cfg, request.GetPlatform(), request.GetUserId()); err != nil {
+			return nil, refused(err)
+		}
+		return &connectorv1.UnlinkResponse{Unlinked: true}, nil
+	})
 }
 
 // Command executes a /connector command line for the selected profile.
@@ -103,15 +123,18 @@ func (s *service) Command(ctx context.Context, request *connectorv1.CommandReque
 	if err != nil {
 		return nil, err
 	}
-	said, err := s.verbs.Run(ctx, cfg, request.GetLine())
-	if _, refused := errors.AsType[*connect.Error](err); refused {
-		// A refusal of the caller's standing (server.Demand) keeps its own code and words.
-		return nil, err
-	}
-	if err != nil {
-		return nil, server.Refuse(connect.CodeFailedPrecondition, err)
-	}
-	return &connectorv1.CommandResponse{Said: said}, nil
+	id := request.GetRequestId()
+	return s.commanded.Once(ctx, cfg.Profile(), id, func() (*connectorv1.CommandResponse, error) {
+		said, err := s.verbs.Run(lasting(ctx, id), cfg, request.GetLine())
+		if _, refused := errors.AsType[*connect.Error](err); refused {
+			// A refusal of the caller's standing (server.Demand) keeps its own code and words.
+			return nil, err
+		}
+		if err != nil {
+			return nil, server.Refuse(connect.CodeFailedPrecondition, err)
+		}
+		return &connectorv1.CommandResponse{Said: said}, nil
+	})
 }
 
 // refused maps an account link error to the Connect code a client branches on.

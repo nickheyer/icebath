@@ -120,8 +120,8 @@ func (r *Retry) Fires(fired time.Time, expr string) bool {
 }
 
 // Plan returns the next Retry state and exhausted-rung count after a run ends.
-// Unreachable failures advance the retry ladder when eligible and before next; any other outcome resets the ladder.
-// Unreachable-model and storage-busy failures advance the ladder of their cause; the attempt count carries over from the current retry.
+// Unreachable failures advance the retry ladder when eligible and before next, and any other outcome resets the ladder.
+// Unreachable-model and storage-busy failures advance the ladder of their cause, and the attempt count carries over from the current retry.
 func Plan(current *Retry, failure Failure, may bool, next, now time.Time, expr string) (*Retry, int) {
 	cause := failure.cause()
 	if cause == "" || !may {
@@ -141,7 +141,7 @@ func (r *Retry) Said() string {
 	if r.Of() == CauseBusy {
 		what = "Session storage busy"
 	}
-	return what + "; retrying at " + r.At.Local().Format(time.DateTime) + " (attempt " + strconv.Itoa(r.Attempt) +
+	return what + ", retrying at " + r.At.Local().Format(time.DateTime) + " (attempt " + strconv.Itoa(r.Attempt) +
 		" of " + strconv.Itoa(r.Steps()) + ")."
 }
 

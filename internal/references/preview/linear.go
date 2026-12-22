@@ -20,8 +20,8 @@ type Issue struct {
 	// Workspace and Identifier are canonical: an issue that moved teams answers under its new identifier.
 	Workspace, Identifier string
 	Title                 string
-	// StateName is the workflow state's name, StateType one of the Linear state types and StateColor a hex color or "".
-	StateName, StateType, StateColor string
+	// StateName is the workflow state's name and StateType one of the Linear state types.
+	StateName, StateType string
 	// Priority is 0 for none, then 1 (urgent) to 4 (low).
 	Priority      int
 	PriorityLabel string
@@ -40,9 +40,9 @@ type Issue struct {
 	Stale bool
 }
 
-// Label is one issue label with its hex color, or "" when Linear gave none.
+// Label is one issue label.
 type Label struct {
-	Name, Color string
+	Name string
 }
 
 // Linear lookup settings.
@@ -68,16 +68,15 @@ const (
 // linearBudget is the preview budget of one profile's Linear key.
 var linearBudget = rate{burst: 30, refill: 10.0 / 60}
 
-// linearQuery asks for the issue and the organization the key belongs to, so an issue of another workspace never decorates a link.
+// linearQuery asks for the issue and the organization the key belongs to, so an issue of another workspace never answers for a link.
 const linearQuery = "query LinearIssuePreview($id: String!) { organization { urlKey } issue(id: $id) { identifier title description " +
-	"url priority priorityLabel updatedAt state { name type color } assignee { name displayName } team { key name } project { name } " +
-	"labels(first: 4) { nodes { name color } } } }"
+	"url priority priorityLabel updatedAt state { name type } assignee { name displayName } team { key name } project { name } " +
+	"labels(first: 4) { nodes { name } } } }"
 
-// Workspace keys and identifiers as they appear in https://linear.app/<workspace>/issue/<KEY-N>, and label and state colors.
+// Workspace keys and identifiers as they appear in https://linear.app/<workspace>/issue/<KEY-N>.
 var (
 	workspaceShape  = compiled(`^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`)
 	identifierShape = compiled(`^[A-Za-z][A-Za-z0-9]{0,9}-[1-9][0-9]{0,9}$`)
-	colorShape      = compiled(`^#(?:[0-9A-Fa-f]{3}|[0-9A-Fa-f]{6})$`)
 )
 
 // stateTypes are Linear's workflow state types; settledStates are the ones that no longer move.
@@ -324,9 +323,8 @@ type linearIssue struct {
 	PriorityLabel string   `json:"priorityLabel"`
 	UpdatedAt     string   `json:"updatedAt"`
 	State         *struct {
-		Name  string `json:"name"`
-		Type  string `json:"type"`
-		Color string `json:"color"`
+		Name string `json:"name"`
+		Type string `json:"type"`
 	} `json:"state"`
 	Assignee *struct {
 		Name        string `json:"name"`
@@ -341,8 +339,7 @@ type linearIssue struct {
 	} `json:"project"`
 	Labels *struct {
 		Nodes []struct {
-			Name  string `json:"name"`
-			Color string `json:"color"`
+			Name string `json:"name"`
 		} `json:"nodes"`
 	} `json:"labels"`
 }
@@ -377,7 +374,7 @@ func (d *linearData) card(workspace, identifier string) *Issue {
 		out.Identifier = found
 	}
 	if issue.State != nil {
-		out.StateName, out.StateColor = strings.TrimSpace(issue.State.Name), color(issue.State.Color)
+		out.StateName = strings.TrimSpace(issue.State.Name)
 		if kind := strings.ToLower(strings.TrimSpace(issue.State.Type)); slices.Contains(stateTypes, kind) {
 			out.StateType = kind
 		}
@@ -403,7 +400,7 @@ func (d *linearData) card(workspace, identifier string) *Issue {
 	if issue.Labels != nil {
 		for _, node := range issue.Labels.Nodes {
 			if name := strings.TrimSpace(node.Name); name != "" && len(out.Labels) < labelsMost {
-				out.Labels = append(out.Labels, Label{Name: name, Color: color(node.Color)})
+				out.Labels = append(out.Labels, Label{Name: name})
 			}
 		}
 	}
@@ -415,13 +412,4 @@ func (d *linearData) card(workspace, identifier string) *Issue {
 		out.URL = linearURL + out.Workspace + "/issue/" + out.Identifier
 	}
 	return out
-}
-
-// color returns value when it is a hex color, else "".
-func color(value string) string {
-	value = strings.TrimSpace(value)
-	if colorShape().MatchString(value) {
-		return value
-	}
-	return ""
 }

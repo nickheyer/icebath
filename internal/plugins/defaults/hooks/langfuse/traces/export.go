@@ -80,8 +80,11 @@ func (t *Traces) Service() runner.Service {
 		Limit: lastSend + 5*time.Second, Last: true}
 }
 
-// Start runs the periodic export loop until ctx cancels, then flushes pending spans and spools leftovers to disk.
+// Start runs the periodic export loop until ctx cancels, then flushes pending spans and spools leftovers to disk. Every profile's
+// standing moves when the loop starts and when it ends, since it says whether the export service runs.
 func (t *Traces) Start(ctx context.Context, _ *runner.Runner) error {
+	t.moved("")
+	defer t.moved("")
 	t.restore()
 	for {
 		timer := time.NewTimer(look)
@@ -214,6 +217,7 @@ func (t *Traces) write(cfg *config.Config, target Target, profile string, now bo
 	t.mu.Lock()
 	t.batches[profile] = append(t.batches[profile], batches...)
 	t.mu.Unlock()
+	t.moved(profile)
 }
 
 // due extracts batches ready for export and drops batches that exceeded the retry window.
@@ -244,6 +248,9 @@ func (t *Traces) due(profile string, now bool) []*batch {
 	t.mu.Unlock()
 	for _, b := range expired {
 		forget(b.file)
+	}
+	if len(expired) > 0 {
+		t.moved(profile)
 	}
 	return out
 }
@@ -278,13 +285,18 @@ func (t *Traces) discard(profile string) {
 	for _, file := range files {
 		forget(file)
 	}
-	for _, file := range spooled(t.config.In(profile)) {
+	left := spooled(t.config.In(profile))
+	for _, file := range left {
 		forget(file)
+	}
+	if dropped > 0 || len(files) > 0 || len(left) > 0 {
+		t.moved(profile)
 	}
 }
 
 // post delivers one batch to Langfuse, updates counters, splits oversized payloads, and schedules retries.
 func (t *Traces) post(ctx context.Context, cfg *config.Config, target Target, profile string, b *batch) (int, error) {
+	defer t.moved(profile)
 	rejected, err := deliver(ctx, cfg, target, b.spans)
 	spans := len(b.spans)
 	now := time.Now()
@@ -460,6 +472,8 @@ func (t *Traces) spool() {
 	t.held = 0
 	t.mu.Unlock()
 	for profile, batches := range left {
+		// The profile's retrying batches left memory, whether they reach the disk or are dropped while export is off.
+		t.moved(profile)
 		cfg := t.config.In(profile)
 		target := Of(cfg)
 		if !target.On {
@@ -515,12 +529,23 @@ func (t *Traces) restore() {
 	if err != nil {
 		return
 	}
+	// Restored batches move from the spool count to the retrying count, and expired or broken ones leave the spool.
+	var restored []string
+	defer func() {
+		for _, name := range restored {
+			t.moved(name)
+		}
+	}()
 	for _, name := range names {
 		cfg := t.config.In(name)
 		if !Of(cfg).On {
 			continue
 		}
-		for _, file := range spooled(cfg) {
+		files := spooled(cfg)
+		if len(files) > 0 {
+			restored = append(restored, name)
+		}
+		for _, file := range files {
 			info, err := os.Stat(file)
 			if err != nil || time.Since(info.ModTime()) > spoolAge {
 				forget(file)
@@ -595,5 +620,6 @@ func (t *Traces) Test(ctx context.Context, cfg *config.Config) (time.Duration, e
 		counts.Failure, counts.Keys = err.Error(), failure != nil && (failure.status == http.StatusUnauthorized || failure.status == http.StatusForbidden)
 	}
 	t.mu.Unlock()
+	t.moved(profile)
 	return took, err
 }

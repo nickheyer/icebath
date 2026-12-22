@@ -145,7 +145,7 @@ func (m *Migrate) offer(ctx context.Context, cfg *config.Config) {
 	}
 	// Past the last look at ctx the offer is written and then told, which only adds a notice, so a stop never leaves it written but untold.
 	record.Offered = time.Now().UTC()
-	if err := write(cfg, record); err != nil {
+	if err := m.keep(cfg, record); err != nil {
 		log.Warn().Err(err).Msg("Failed to write import record")
 		return
 	}

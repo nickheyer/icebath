@@ -57,7 +57,7 @@ func (c checks) jobs(_ context.Context, cfg *config.Config) ([]doctor.Finding, e
 		switch job.State {
 		case trajectories.Cut:
 			out = append(out, doctor.Finding{Status: doctor.Warn, Text: "Compression " + id + " was interrupted", Detail: job.Input,
-				Fix: "Resume it on the Trajectories screen, or run /trajectory continue " + id + ".", Key: "cut:" + id,
+				Fix: "Resume it with /trajectory continue " + id + ".", Key: "cut:" + id,
 				Repair: func(context.Context) (string, error) {
 					if _, err := c.trajectories.Continue(cfg, id); err != nil {
 						return "", err
@@ -66,7 +66,8 @@ func (c checks) jobs(_ context.Context, cfg *config.Config) ([]doctor.Finding, e
 				}})
 		case trajectories.Failed:
 			out = append(out, doctor.Finding{Status: doctor.Warn, Text: "Compression " + id + " failed", Detail: job.Reason,
-				Fix: "Resolve the reported error, then resume on the Trajectories screen or run /trajectory continue " + id + ".",
+				Fix: "Resolve the reported error, then resume it with /trajectory continue " + id + ". /trajectory show " + id +
+					" shows the job.",
 				Key: "failed:" + id})
 		}
 	}

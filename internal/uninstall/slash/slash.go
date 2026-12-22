@@ -3,18 +3,19 @@ package slash
 import (
 	"cmp"
 	"context"
-	"errors"
 	"fmt"
 	"strings"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/server"
 	"github.com/nickheyer/icebath/v2/internal/slash"
 	"github.com/nickheyer/icebath/v2/internal/uninstall"
+	uninstallserver "github.com/nickheyer/icebath/v2/internal/uninstall/server"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // usage defines the /uninstall argument syntax.
-const usage = "[program|everything|data] [@profile ...]"
+const usage = "[program|everything|data] [@profile ...] [--confirm <word>]"
 
 type commands struct {
 	uninstall *uninstall.Uninstall
@@ -25,20 +26,19 @@ func Register(registry *slash.Slash, un *uninstall.Uninstall) {
 }
 
 func (c commands) Commands(*config.Config) []slash.Command {
-	return []slash.Command{{Name: "uninstall", UiAction: slash.OpenView("uninstall"), Usage: usage, Help: "Show what an uninstall would remove", Run: c.run}}
+	return []slash.Command{{Name: "uninstall", Usage: usage, Help: "Remove icebath or profile data from the server's computer",
+		Sessionless: true, Run: c.run,
+		// An uninstall removes the server a chat talks to, so a chat gets neither its plan nor the uninstall.
+		Who: []slash.Who{{Callers: slash.Clients, Because: "removes icebath from the server's computer"}}}}
 }
 
-// run returns a text uninstall plan for non-terminal sessions without making changes; interactive uninstallation requires an icebath
-// terminal.
+// run answers /uninstall: the plan of the scope the words name, which the window's next /uninstall with --confirm carries out.
 func (c commands) run(ctx context.Context, call *slash.Call) (string, error) {
-	if call.Commands != nil {
-		return "", errors.New("/uninstall is not available in this chat. Run it in an icebath terminal on this computer.")
-	}
 	words, err := strs.Chat(call.Argument)
 	if err != nil {
 		return slash.Answered("", slash.Wrong("uninstall", usage, strs.Sentence(err.Error())))
 	}
-	given, err := slash.Parse("uninstall", "", usage, slash.Options{}, call.Argument, words)
+	given, err := slash.Parse("uninstall", "", usage, slash.Options{Values: "confirm"}, call.Argument, words)
 	if err != nil {
 		return slash.Answered("", err)
 	}
@@ -60,29 +60,42 @@ func (c commands) run(ctx context.Context, call *slash.Call) (string, error) {
 	if scope.Mode != uninstall.Keep && len(scope.Profiles) == 0 {
 		scope.All = true
 	}
-	plan, err := c.uninstall.Plan(ctx, scope)
+	// The plan is remembered for this window, and a confirmed uninstall runs only the plan this window was shown last.
+	asking := uninstall.Asking(ctx, uninstallserver.Caller(ctx, 0, 0))
+	if !given.Has("confirm") {
+		plan, err := c.uninstall.Review(asking, scope)
+		if err != nil {
+			return "", err
+		}
+		return said(plan, strings.Join(given.Words, " ")), nil
+	}
+	// Held as UninstallService.Run holds the same uninstall.
+	if err := server.Demand(ctx, server.CanLower, "/uninstall"); err != nil {
+		return "", err
+	}
+	account, err := c.uninstall.Run(asking, scope, given.Value("confirm"), func(uninstall.Step) {})
 	if err != nil {
 		return "", err
 	}
-	return said(plan), nil
+	return accounted(account), nil
 }
 
 // help returns the /uninstall command usage and mode descriptions.
 func help() string {
 	var b strings.Builder
 	b.WriteString("/uninstall " + usage + "\n")
-	b.WriteString("Lists what an uninstall would stop, remove and keep. Nothing is removed.\n")
+	b.WriteString("Lists what an uninstall from the server's computer would stop, remove and keep, and removes nothing. Send the same " +
+		"words again with --confirm and the word the list names to carry it out.\n")
 	for _, mode := range uninstall.Modes {
 		b.WriteString("  " + string(mode) + ": " + mode.About() + "\n")
 	}
-	b.WriteString("  @profile: a profile to remove. Default: every profile.\n")
-	b.WriteString("To uninstall, open /uninstall in an icebath terminal on this computer.")
+	b.WriteString("  @profile: a profile to remove. Default: every profile.")
 	return b.String()
 }
 
-// said formats the uninstall plan as plain text.
-func said(plan uninstall.Plan) string {
-	computer := cmp.Or(plan.Computer, "this computer")
+// said formats the uninstall plan as plain text, ending with how to carry it out. words are the words that named the scope.
+func said(plan uninstall.Plan, words string) string {
+	computer := cmp.Or(plan.Computer, "the server's computer")
 	var b strings.Builder
 	fmt.Fprintf(&b, "Uninstall plan for %s: %s. Nothing was removed.\n", computer, plan.Scope.Mode.Title())
 	groups := []struct {
@@ -113,6 +126,33 @@ func said(plan uninstall.Plan) string {
 		}
 		b.WriteString("\n" + group.title + ":\n" + strings.Join(lines, "\n") + "\n")
 	}
-	fmt.Fprintf(&b, "\nTo uninstall, open /uninstall in an icebath terminal on %s and type %s to confirm.", computer, plan.Confirm)
+	fmt.Fprintf(&b, "\nTo uninstall from %s, send %s within the hour.", computer,
+		strings.Join(strings.Fields("/uninstall "+words+" --confirm "+plan.Confirm), " "))
 	return b.String()
+}
+
+// accounted formats what an uninstall did as plain text.
+func accounted(account uninstall.Account) string {
+	var b strings.Builder
+	b.WriteString("Uninstall finished: " + account.Scope.Mode.Title() + ".\n")
+	for _, done := range account.Done {
+		line := "- " + string(done.Outcome) + ": " + done.Title
+		if done.Where != "" {
+			line += ": " + done.Where
+		}
+		if done.Why != "" {
+			line += ". " + done.Why
+		}
+		b.WriteString(line + "\n")
+	}
+	if account.Later != "" {
+		b.WriteString("What stays locked is removed once the server stops, and the cleanup writes its log to " + account.Later + ".\n")
+	}
+	for _, note := range account.Notes {
+		b.WriteString(note + "\n")
+	}
+	if account.Ends {
+		b.WriteString("The icebath server stops now.\n")
+	}
+	return strings.TrimRight(b.String(), "\n")
 }

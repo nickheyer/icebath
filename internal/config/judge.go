@@ -22,7 +22,7 @@ import (
 //  5. Non-blank text and choices keep their written value even if invalid (marking the row invalid). Choices normalize case and trim spaces.
 //  6. Unusable path shapes fall back to defaults.
 //  7. Lists filter out non-strings, unusable paths, and unresolved references item by item. Single-string lists parse JSON arrays or use Split.
-//  8. Bare numbers count in the setting's unit; values with unit suffixes (50%, 2 GiB) convert automatically.
+//  8. Bare numbers count in the setting's unit. Values with unit suffixes (50%, 2 GiB) convert automatically.
 //  9. Invalid reports whether the deciding source had any value rejected or clamped.
 // 10. Readers that cannot fall back to defaults check Unusable and fail closed.
 
@@ -214,7 +214,7 @@ func (s Split) said() string {
 	case SplitLines:
 		return "each line is one item"
 	case SplitArgs:
-		return "its items are split as a shell splits a command line"
+		return "its items are split the way a shell splits the words of a command"
 	case SplitCommas:
 		return "its items are split at commas and new lines"
 	}
@@ -371,6 +371,19 @@ func (s Setting) Taken(value any) (out any, set, whole bool) {
 	return s.judge(value, false)
 }
 
+// EnvTaken validates text, the value of variable, one of the setting's Env, as readers take it. Nothing expands an environment variable,
+// so a ${NAME} reference in one is refused, except in a launch variable (LaunchOnly) of a text setting, which is taken as written: a
+// password the server is started with may hold any characters.
+func (s Setting) EnvTaken(variable, text string) (out any, set, whole bool) {
+	if !Referencing(text) {
+		return s.judge(text, false)
+	}
+	if LaunchOnly(variable) && s.Kind() == Text {
+		return text, true, true
+	}
+	return nil, false, false
+}
+
 // judged validates the highest-priority source for setting, reporting whether it is written, accepted, and fully valid.
 func (c *Config) judged(setting Setting) (written, set, whole bool) {
 	look := c.planner()
@@ -384,11 +397,8 @@ func (c *Config) judged(setting Setting) (written, set, whole bool) {
 	}
 	for _, variable := range setting.Env {
 		if text := c.Getenv(variable); strings.TrimSpace(text) != "" {
-			// Env vars are not expanded, so raw references are invalid.
-			if Referencing(text) {
-				return true, false, false
-			}
-			_, set, whole = setting.judge(text, false)
+			// Env vars are not expanded, so raw references are invalid but in a launch variable of a text setting.
+			_, set, whole = setting.EnvTaken(variable, text)
 			return true, set, whole
 		}
 	}

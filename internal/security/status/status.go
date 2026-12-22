@@ -14,6 +14,7 @@ type report struct {
 	security *security.Security
 }
 
+// Register adds the security audit row to the safety section of host.
 func Register(host *status.Status, audit *security.Security) {
 	host.Register(report{security: audit})
 }

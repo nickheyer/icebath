@@ -293,7 +293,7 @@ func (c *child) recordStart(ctx context.Context, b *batch) {
 			}
 			got, err := subs.StartAutoResumedRun(ctx, d.profile, d.id, started(stored), stored, a.processKey(), time.Time{})
 			if err != nil {
-				log.Warn().Str("subagent", d.id).Err(err).Msg("Failed to record resumed subagent start; aborting run")
+				log.Warn().Str("subagent", d.id).Err(err).Msg("Failed to record resumed subagent start, so the run is aborted")
 				break
 			}
 			if written, cancelled = got.Written, got.Cancelled; written || cancelled != "" {
@@ -323,7 +323,7 @@ func (c *child) recordStart(ctx context.Context, b *batch) {
 			}
 			written, err := subs.PutSubagent(ctx, d.profile, d.id, started(stored), stored, nil, time.Time{})
 			if err != nil {
-				log.Warn().Str("subagent", d.id).Err(err).Msg("Failed to record subagent start; will retry")
+				log.Warn().Str("subagent", d.id).Err(err).Msg("Failed to record subagent start, so it is tried again")
 				return false
 			}
 			if written {
@@ -435,7 +435,7 @@ func (c *child) settle(e *entry) bool {
 		e.AutoResume, d.promised = p, true
 	} else if reason := c.a.gaveUp(cfg, candidate); reason != "" {
 		e.AutoGaveUp, d.gaveUp = reason, reason
-		e.Error = cmp.Or(e.Error, e.Status) + "; " + gaveUpLine(d.id, reason)
+		e.Error = strs.Full(cmp.Or(e.Error, e.Status)) + " " + gaveUpLine(d.id, reason)
 	}
 	return true
 }
@@ -504,7 +504,7 @@ func (c *child) recordStop(e *entry) {
 			return
 		}
 	}
-	log.Warn().Str("subagent", d.id).Msg("Subagent record changed concurrently; skipping outcome write")
+	log.Warn().Str("subagent", d.id).Msg("Subagent record changed concurrently, so the outcome write is skipped")
 }
 
 // handBackClaim restores a claimed record to its prior state when start failed (d.mu held).
@@ -804,7 +804,7 @@ func (a *Agent) handBackNow(h handBack) bool {
 		return false
 	}
 	if err := store.Subagents().HandBackSubagent(context.WithoutCancel(a.ctx), h.profile, h.id, h.state, h.promised, h.owner); err != nil {
-		log.Warn().Str("subagent", h.id).Err(err).Msg("Failed to hand back claimed subagent record; will retry")
+		log.Warn().Str("subagent", h.id).Err(err).Msg("Failed to hand back claimed subagent record, so it is tried again")
 		return false
 	}
 	return true
@@ -885,7 +885,8 @@ func (a *Agent) claimRecord(ctx context.Context, profile, id, session string, li
 	}
 	if !record.State.Finished() {
 		if record.State.Inflight() {
-			return nil, fmt.Sprintf("Subagent '%s' is still running or being continued. Try again shortly; if this persists, spawn a new task.", id)
+			return nil, fmt.Sprintf("Subagent '%s' is still running or being continued. Try again shortly, and if this persists, "+
+				"spawn a new task.", id)
 		}
 		return nil, ""
 	}
@@ -1059,7 +1060,7 @@ func (a *Agent) resumeChild(ctx context.Context, b *batch, p *placement, record 
 		Proof: secret, Process: a.processKey()})
 	if err != nil {
 		log.Warn().Str("session", session).Str("execution", execution).Err(err).
-			Msg("Failed to open worker stream for continued subagent; binding to process lifetime")
+			Msg("Failed to open worker stream for continued subagent, so it is bound to the process lifetime")
 		return nil, err
 	}
 	c.stream = stream

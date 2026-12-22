@@ -68,7 +68,7 @@ var declared = sync.OnceValue(func() map[string]declaration {
 			Type: "overloaded_error", Message: "Overloaded", Error: "529 Overloaded", Tokens: 2048, Window: 200000, Count: 4}, answers: []string{
 			"A plugin returns how to handle the failed request: failure reason and whether to retry, compress, rotate, or fall back."}},
 		SessionStart: {example: SessionStarted{Session: exampleSession, Model: "model-a", Platform: "cli"}},
-		SessionOpen:  {example: SessionOpened{Session: exampleSession, Platform: "tui", Reason: "resume"}},
+		SessionOpen:  {example: SessionOpened{Session: exampleSession, Platform: "desktop", Reason: "resume"}},
 		SessionEnd: {example: TurnEnded{Session: exampleSession, Task: exampleTask, Turn: exampleTurn, Completed: true, Reason: "text_response(stop)",
 			Model: "model-a", Platform: "cli"}},
 		SessionFinalize: {example: Finalized{Session: exampleSession, Platform: "cli", Reason: "shutdown"}, answers: []string{
@@ -120,8 +120,8 @@ var declared = sync.OnceValue(func() map[string]declaration {
 		GatewayPlatformEvent: {example: PlatformEvent{Platform: "telegram", Kind: "reaction", Payload: map[string]any{"chat_id": "6308981865",
 			"thread_id": "", "message_id": "4212", "user_id": "6308981865", "emojis": []any{"👍"}, "removed": false}}},
 		GatewayStartup: {example: GatewayStarted{Platforms: []string{"telegram", "slack"}, Profile: "default"}},
-		PreCommand: {example: Command{Surface: "cli", Name: "status", Alias: "status", Args: "", SessionKey: Optional(exampleSession),
-			Platform: Optional("cli")}, answers: []string{
+		PreCommand: {example: Command{Surface: SurfaceClient, Name: "status", Alias: "status", Args: "", SessionKey: Optional(exampleSession),
+			Platform: Optional("desktop")}, answers: []string{
 			`{"action": "block", "message": "why"} blocks the command ({"decision": "deny"} also blocks).`,
 			`{"decision": "handled", "message": "summary"} marks the command as handled by the hook.`,
 			`{"decision": "rewrite", "command_name": "other", "raw_args": "args"} runs the rewritten command instead.`}},
@@ -167,7 +167,7 @@ func exampleAuxiliary() Auxiliary {
 
 func exampleApproval() Approval {
 	return Approval{Command: "rm -rf build", Description: "Deletes files recursively", Key: "rm_recursive", Keys: []string{"rm_recursive"},
-		SessionKey: exampleSession, Surface: "chat", Session: exampleSession, Turn: exampleTurn, Call: exampleCall}
+		SessionKey: exampleSession, Surface: SurfaceClient, Session: exampleSession, Turn: exampleTurn, Call: exampleCall}
 }
 
 func exampleHumanInput() HumanInput {

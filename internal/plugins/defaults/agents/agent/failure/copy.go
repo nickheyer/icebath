@@ -9,9 +9,12 @@ import (
 	"sync"
 	"time"
 
+	contextsconfig "github.com/nickheyer/icebath/v2/internal/contexts/config"
 	"github.com/nickheyer/icebath/v2/internal/credentials"
+	agentconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/config"
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	"github.com/nickheyer/icebath/v2/internal/transport"
+	transportconfig "github.com/nickheyer/icebath/v2/internal/transport/config"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
@@ -30,8 +33,8 @@ const (
 const Dropping = "The connection kept dropping while the model was writing. This often happens when it writes a very large file in one " +
 	"go. Ask the agent to write the file in smaller parts."
 
-// Exhausted formats the failure message when all retries and fallbacks fail.
-// alone indicates the session has no fallback models configured; said overrides the provider error message if non-empty.
+// Exhausted formats the failure message when all retries and fallbacks fail. alone reports whether the session has no fallback models
+// configured, and said, when not empty, takes the place of the provider error message.
 func Exhausted(reason provider.Reason, label string, tries int, resets time.Time, err error, alone bool, said string) string {
 	label = cmp.Or(strings.TrimSpace(label), "The provider")
 	tries = max(tries, 1)
@@ -40,9 +43,9 @@ func Exhausted(reason provider.Reason, label string, tries int, resets time.Time
 		if tries == 1 {
 			on = "on a single try"
 		}
-		return fmt.Sprintf("The reply was still streaming when the stream duration limit of %s cut it, %s. Raise Stream duration under "+
-			"Connections in /settings, or clear it to turn the limit off, if this model streams this long.", strs.Span(cut.Cap.Round(time.Second)),
-			on)
+		return fmt.Sprintf("The reply was still streaming when the stream duration limit of %s cut it, %s. Raise %s in /settings, or "+
+			"clear it to turn the limit off, if this model streams this long.", strs.Span(cut.Cap.Round(time.Second)), on,
+			transportconfig.StreamMaxLifetime)
 	}
 	failure, _ := errors.AsType[*provider.APIError](err)
 	if reason == "" && failure != nil {
@@ -74,11 +77,11 @@ func Exhausted(reason provider.Reason, label string, tries int, resets time.Time
 	next := "It looks unavailable at the moment. " + nextRetry
 	now := time.Now()
 	if left := resets.Sub(now); !resets.IsZero() && (left >= 2*time.Minute || first && left > 0) {
-		next = "Its limit resets at " + clock(resets, now) + ", in " + wait(left) + ". Send /retry after that, or pick another model with /model."
+		next = "Its limit resets at " + clock(resets, now, nil) + ", in " + wait(left) + ". Send /retry after that, or pick another model with /model."
 	}
 	text := lead + " " + next
 	if alone {
-		text += " Add a fallback model in /settings and it takes over next time."
+		text += " Add a fallback model to " + agentconfig.Fallbacks + " in /settings and it takes over next time."
 	}
 	switch said = strings.TrimSpace(said); {
 	case said != "":
@@ -164,8 +167,8 @@ func limitReset(reason provider.Reason, failure *provider.APIError, now time.Tim
 func refusal(reason provider.Reason, label, model string) (string, bool) {
 	switch reason {
 	case provider.ReasonReasoningConfig:
-		return label + " refused the reasoning effort set for " + model + ". Pick a supported effort with /reasoning, or change the effort " +
-			"for that task in /settings.", true
+		return label + " refused the reasoning effort set for " + model + ". Pick a supported effort with /reasoning, or set one for every " +
+			"session that uses this model with /reasoning <level> --model.", true
 	case provider.ReasonModelNotFound:
 		return label + " does not have the model " + model + ". Pick another model with /model.", true
 	case provider.ReasonFormat:
@@ -263,8 +266,9 @@ func site(code Code, f Fields) (string, bool) {
 		return "This session, including its attachments, is too large to send to " + f.Model + ", and icebath couldn't shrink it enough. " +
 			"Start a new session with /new, which keeps this one, or try /compress again.", true
 	case CompressionOff:
-		return "This session is too long for " + f.Model + ", and Shorten long sessions is disabled (enable it in /settings shorten long " +
-			"sessions). Type /compress to summarize it now, /new to start a new session, or pick a model with a bigger context window.", true
+		return "This session is too long for " + f.Model + ", and icebath does not shorten long sessions because " + contextsconfig.Enabled +
+			" is off. Type /compress to summarize it now, turn " + contextsconfig.Enabled + " on in /settings, start a new session with /new, " +
+			"or pick a model with a bigger context window.", true
 	case ServerRejected:
 		return "The model server refused this request as too large, though the session only uses about " + strs.Thousands(f.Tokens) +
 			" out of the " + strs.Thousands(f.Window) + " tokens that icebath expects " + f.Model + " to read, so summarizing would not " +
@@ -296,7 +300,7 @@ func site(code Code, f Fields) (string, bool) {
 		return "icebath was shutting down and stopped this reply. Your session is saved: reopen it and send your message again.", true
 	case NoSummary:
 		return "I ran out of steps for this reply after " + strs.Count(max(f.Limit, 1), "model call") + " before finishing, and couldn't " +
-			"write a summary. Send “continue” to keep going, or raise Max steps under Agent in /settings.", true
+			"write a summary. Send “continue” to keep going, or raise " + agentconfig.MaxTurns + " in /settings.", true
 	case Busy:
 		return "This session is busy with another reply, so this message did not start. Send it again once that reply ends.", true
 	case Backend:
@@ -315,13 +319,17 @@ func Resets(at, now time.Time) string {
 	if at.IsZero() || at.Sub(now) < time.Second {
 		return ""
 	}
-	return "The limit resets at " + clock(at, now) + ", in " + wait(at.Sub(now)) + "."
+	return "The limit resets at " + clock(at, now, nil) + ", in " + wait(at.Sub(now)) + "."
 }
 
-// clock formats at in local time using time-only today, weekday within 7 days, or date otherwise.
-func clock(at, now time.Time) string {
-	at = at.Local()
-	now = now.In(at.Location())
+// clock formats at in loc, or in the server's local time when loc is nil: the time alone today, with the weekday within 7 days, and
+// with the date otherwise.
+func clock(at, now time.Time, loc *time.Location) string {
+	if loc == nil {
+		loc = time.Local
+	}
+	at = at.In(loc)
+	now = now.In(loc)
 	day := func(t time.Time) time.Time {
 		year, month, date := t.Date()
 		return time.Date(year, month, date, 0, 0, 0, 0, time.UTC)

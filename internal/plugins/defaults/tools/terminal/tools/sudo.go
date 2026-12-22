@@ -167,7 +167,7 @@ func (r *registrant) sudoNotes(call *tools.Call, command, output string, signals
 			output += "\n\n💡 Tip: This session cannot prompt for a sudo password. Set Sudo in /sandbox (or SUDO_PASSWORD in the icebath " +
 				"process environment), or run the command without sudo."
 		case call.Env.Clarify == nil:
-			output += "\n\n💡 Tip: This session cannot prompt for a sudo password, and no icebath terminal provided one. Set Sudo in " +
+			output += "\n\n💡 Tip: This session cannot prompt for a sudo password, and no icebath client provided one. Set Sudo in " +
 				"/sandbox (or SUDO_PASSWORD in the icebath process environment), or run the command without sudo."
 		}
 	}

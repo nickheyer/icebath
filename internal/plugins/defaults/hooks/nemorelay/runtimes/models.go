@@ -23,7 +23,7 @@ type wire struct {
 	name, operation string
 }
 
-// wires maps HTTP transport modes to Relay wire names; Converse bodies pass through without a dedicated codec, built on first use.
+// wires maps HTTP transport modes to Relay wire names, built on first use. Converse bodies pass through without a dedicated codec.
 var wires = sync.OnceValue(func() map[provider.APIMode]wire {
 	return map[provider.APIMode]wire{
 		provider.ModeChatCompletions:   {"openai_chat", "openai.chat_completions"},
@@ -101,7 +101,7 @@ func (r *Runtimes) Exchange(ctx context.Context, ex *transport.Exchange, send fu
 	params := bridge.ModelExecute{Exec: f.id, Session: id, Turn: turn.ID, Request: turn.Request, Operation: w.operation, Wire: w.name, Model: model,
 		Headers: transport.Visible(ex.Call.Header), Content: content, Metadata: map[string]any{"api_mode": string(ex.Route.Mode), "icebath.provider": ex.Route.Provider,
 			"call_role": role, "api_request_id": turn.Request, "auxiliary_task": turn.Helper, "task_id": turn.Task, "turn_id": turn.ID}}
-	// Forward data-use restrictions (such as zero_retention) to plugins; retries without an explicit request inherit the turn's restrictions.
+	// Forward data-use restrictions (such as zero_retention) to plugins. Retries without an explicit request inherit the turn's restrictions.
 	uses := turn.DataUse
 	if ex.Request != nil {
 		uses = ex.Request.DataUse
@@ -113,12 +113,14 @@ func (r *Runtimes) Exchange(ctx context.Context, ex *transport.Exchange, send fu
 		h.mu.Lock()
 		h.counts.Streams++
 		h.mu.Unlock()
+		h.moved()
 		return h.streamed(ctx, f, m, child, params, direct)
 	}
 	defer h.land(f)
 	h.mu.Lock()
 	h.counts.Models++
 	h.mu.Unlock()
+	h.moved()
 	var out bridge.ModelExecuted
 	why, err := h.await(ctx, f, child, func(ctx context.Context) error { return child.Call(ctx, bridge.MethodModelExecute, params, &out) })
 	switch {

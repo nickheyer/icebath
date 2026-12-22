@@ -25,9 +25,9 @@ func (p profiles) Hold(_ []string, _ string, _ bool, work func() error) (int, er
 }
 
 // TestBackupCommandsHoldAChatAndAConnectionHeldToOneProfile verifies that /backup and /snapshot, as a session runs them, tell a chat
-// app from icebath's own clients and the command line: from a chat, restoring, removing, pruning, mending and writing an archive to a
-// chosen path are refused before anything is looked up or written, while icebath's own clients and the command line go on to the
-// archive they name; and that a connection held to one profile uses neither command, as BackupService refuses it.
+// app from icebath's own clients: from a chat, restoring, removing, pruning, mending and writing an archive to a chosen path are
+// refused before anything is looked up or written, while icebath's own clients go on to the archive they name, and that a connection
+// held to one profile uses neither command, as BackupService refuses it.
 func TestBackupCommandsHoldAChatAndAConnectionHeldToOneProfile(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("HOME", dir)
@@ -63,7 +63,7 @@ func TestBackupCommandsHoldAChatAndAConnectionHeldToOneProfile(t *testing.T) {
 	if _, err := os.Stat(archive); !os.IsNotExist(err) {
 		t.Errorf("a refused /backup create --to still wrote the archive: %v", err)
 	}
-	// icebath's own clients and the command line go on to look for the archive or snapshot named, which does not exist.
+	// icebath's own clients go on to look for the archive or snapshot named, which does not exist.
 	for _, platform := range []string{"tui", "cli", "desktop"} {
 		for _, line := range []string{"restore 1", "remove 1"} {
 			for _, command := range []string{backupserver.Command, backupserver.SnapshotCommand} {

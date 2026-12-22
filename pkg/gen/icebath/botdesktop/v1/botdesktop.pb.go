@@ -7,6 +7,7 @@
 package botdesktopv1
 
 import (
+	_ "github.com/nickheyer/icebath/v2/pkg/gen/icebath/options/v1"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	reflect "reflect"
@@ -21,10 +22,13 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
+// Which desktop to read, and for which viewer.
 type StatusRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Target profile name; defaults to the active profile when empty.
-	Profile       string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Target profile. Empty means the calling window's profile, or the server's active profile when the call comes from no window.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Viewer for the actions and the state sentence. Empty means the calling window.
+	Viewer        string `protobuf:"bytes,2,opt,name=viewer,proto3" json:"viewer,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -66,9 +70,18 @@ func (x *StatusRequest) GetProfile() string {
 	return ""
 }
 
+func (x *StatusRequest) GetViewer() string {
+	if x != nil {
+		return x.Viewer
+	}
+	return ""
+}
+
+// Which desktop to start.
 type StartRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Profile       string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile. Empty means the calling window's profile, or the server's active profile when the call comes from no window.
+	Profile       string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -110,11 +123,16 @@ func (x *StartRequest) GetProfile() string {
 	return ""
 }
 
+// Which desktop to stop, and whether to stop it while a human has control.
 type StopRequest struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Stops the screen even if a user owns the lease.
-	Force         bool `protobuf:"varint,2,opt,name=force,proto3" json:"force,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile. Empty means the calling window's profile, or the server's active profile when the call comes from no window.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Stops the desktop even while a human has control, after giving control back to the agent.
+	Force bool `protobuf:"varint,2,opt,name=force,proto3" json:"force,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,3,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -163,10 +181,19 @@ func (x *StopRequest) GetForce() bool {
 	return false
 }
 
+func (x *StopRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+// A stop's outcome.
 type StopReply struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// True if a running screen was stopped.
-	Stopped       bool    `protobuf:"varint,1,opt,name=stopped,proto3" json:"stopped,omitempty"`
+	// True when a running desktop stopped, false when it was not running.
+	Stopped bool `protobuf:"varint,1,opt,name=stopped,proto3" json:"stopped,omitempty"`
+	// The desktop's state after the stop, for the calling window.
 	Status        *Screen `protobuf:"bytes,2,opt,name=status,proto3" json:"status,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -216,9 +243,14 @@ func (x *StopReply) GetStatus() *Screen {
 	return nil
 }
 
+// Which desktop to capture.
 type ThumbnailRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Profile       string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile. Empty means the calling window's profile, or the server's active profile when the call comes from no window.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,2,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -260,13 +292,21 @@ func (x *ThumbnailRequest) GetProfile() string {
 	return ""
 }
 
+func (x *ThumbnailRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+// A captured screenshot, or why none was captured.
 type ThumbnailReply struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Saved thumbnail path; empty if no screen is running or capture was suppressed.
+	// Where the saved JPEG is on the server's computer. Empty when the desktop is not running or nothing was captured.
 	Path string `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`
-	// Suppression reason (e.g. "human_has_control" while a user owns the lease).
+	// Why nothing was captured: "human_has_control" while a human has control, or empty.
 	Suppressed string `protobuf:"bytes,2,opt,name=suppressed,proto3" json:"suppressed,omitempty"`
-	// JPEG thumbnail bytes for remote terminal rendering.
+	// JPEG bytes of the thumbnail for a client to show.
 	Data          []byte `protobuf:"bytes,3,opt,name=data,proto3" json:"data,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -323,12 +363,14 @@ func (x *ThumbnailReply) GetData() []byte {
 	return nil
 }
 
+// Who takes control of a desktop.
 type TakeRequest struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Stable random client ID acquiring the lease.
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile. Empty means the calling window's profile, or the server's active profile when the call comes from no window.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Viewer that takes control. Empty means the calling window.
 	Viewer string `protobuf:"bytes,2,opt,name=viewer,proto3" json:"viewer,omitempty"`
-	// Reason for taking control.
+	// Why the viewer takes control, shown to the agent and in the state sentence.
 	Reason        string `protobuf:"bytes,3,opt,name=reason,proto3" json:"reason,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -385,11 +427,14 @@ func (x *TakeRequest) GetReason() string {
 	return ""
 }
 
+// Who gives control of a desktop back to the agent.
 type ReleaseRequest struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	Viewer  string                 `protobuf:"bytes,2,opt,name=viewer,proto3" json:"viewer,omitempty"`
-	// Releases the lease regardless of the current holder.
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile. Empty means the calling window's profile, or the server's active profile when the call comes from no window.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Viewer that has control. Empty means the calling window, and with force it is not read.
+	Viewer string `protobuf:"bytes,2,opt,name=viewer,proto3" json:"viewer,omitempty"`
+	// Gives control back to the agent whoever has it.
 	Force         bool `protobuf:"varint,3,opt,name=force,proto3" json:"force,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -446,9 +491,14 @@ func (x *ReleaseRequest) GetForce() bool {
 	return false
 }
 
+// Which desktop needs its packages installed.
 type InstallRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Profile       string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile. Empty means the calling window's profile, or the server's active profile when the call comes from no window.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,2,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -490,8 +540,18 @@ func (x *InstallRequest) GetProfile() string {
 	return ""
 }
 
+func (x *InstallRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+// One event in a running install.
 type InstallEvent struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
+	// The event.
+	//
 	// Types that are valid to be assigned to Kind:
 	//
 	//	*InstallEvent_Command
@@ -581,22 +641,22 @@ type isInstallEvent_Kind interface {
 }
 
 type InstallEvent_Command struct {
-	// Package manager command being executed.
+	// Package manager command the install runs.
 	Command string `protobuf:"bytes,1,opt,name=command,proto3,oneof"`
 }
 
 type InstallEvent_Line struct {
-	// Single output line from the package manager.
+	// One output line from the package manager.
 	Line string `protobuf:"bytes,2,opt,name=line,proto3,oneof"`
 }
 
 type InstallEvent_Password struct {
-	// Prompt ID to pass to the Password RPC.
+	// A sudo password ask's ID, which Password answers.
 	Password string `protobuf:"bytes,3,opt,name=password,proto3,oneof"`
 }
 
 type InstallEvent_Done struct {
-	// Completion status and updated screen state.
+	// The outcome and the desktop's state after it, always the last event.
 	Done *InstallDone `protobuf:"bytes,4,opt,name=done,proto3,oneof"`
 }
 
@@ -608,14 +668,17 @@ func (*InstallEvent_Password) isInstallEvent_Kind() {}
 
 func (*InstallEvent_Done) isInstallEvent_Kind() {}
 
+// An install's outcome.
 type InstallDone struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Exit code (-1 if cancelled, -2 if sudo is unavailable on the host).
-	Code   int32   `protobuf:"varint,1,opt,name=code,proto3" json:"code,omitempty"`
+	// The package manager's exit code: 0 on success, -1 when the install did not run because no sudo password was given or accepted, -2
+	// when it needs root and the computer has no sudo.
+	Code int32 `protobuf:"varint,1,opt,name=code,proto3" json:"code,omitempty"`
+	// The desktop's state after the install, for the calling window.
 	Status *Screen `protobuf:"bytes,2,opt,name=status,proto3" json:"status,omitempty"`
-	// Human-readable failure reason; empty on success.
+	// Why the install failed, a whole sentence. Empty on success.
 	Reason string `protobuf:"bytes,3,opt,name=reason,proto3" json:"reason,omitempty"`
-	// Path to the full package manager log file in the profile logs directory when output was recorded on failure.
+	// Where the package manager's whole output is kept in the profile's logs folder, when the install failed. Empty otherwise.
 	Log           string `protobuf:"bytes,4,opt,name=log,proto3" json:"log,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -679,10 +742,16 @@ func (x *InstallDone) GetLog() string {
 	return ""
 }
 
+// The answer to a running install's sudo password ask.
 type PasswordRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	Password      string                 `protobuf:"bytes,2,opt,name=password,proto3" json:"password,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The ask's ID, from InstallEvent.password.
+	Id string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	// The server computer's sudo password, used once and never stored. Empty cancels the install.
+	Password string `protobuf:"bytes,2,opt,name=password,proto3" json:"password,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,3,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -731,6 +800,14 @@ func (x *PasswordRequest) GetPassword() string {
 	return ""
 }
 
+func (x *PasswordRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+// The answer reached the install.
 type PasswordReply struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	unknownFields protoimpl.UnknownFields
@@ -767,11 +844,16 @@ func (*PasswordReply) Descriptor() ([]byte, []int) {
 	return file_icebath_botdesktop_v1_botdesktop_proto_rawDescGZIP(), []int{12}
 }
 
+// A decision on a pending sandbox image switch.
 type SwitchRequest struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Approves switching to the new desktop image; if false, retains the current sandbox image.
-	Approve       bool `protobuf:"varint,2,opt,name=approve,proto3" json:"approve,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile. Empty means the calling window's profile, or the server's active profile when the call comes from no window.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// True moves the sandbox to the image with a desktop. False keeps its image, which has no desktop.
+	Approve bool `protobuf:"varint,2,opt,name=approve,proto3" json:"approve,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,3,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -820,10 +902,19 @@ func (x *SwitchRequest) GetApprove() bool {
 	return false
 }
 
+func (x *SwitchRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+// A switch decision's outcome.
 type SwitchReply struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Active sandbox image after the operation.
-	Image         string  `protobuf:"bytes,1,opt,name=image,proto3" json:"image,omitempty"`
+	// The image the sandbox uses from its next start.
+	Image string `protobuf:"bytes,1,opt,name=image,proto3" json:"image,omitempty"`
+	// The desktop's state after the decision, for the calling window.
 	Status        *Screen `protobuf:"bytes,2,opt,name=status,proto3" json:"status,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -873,9 +964,13 @@ func (x *SwitchReply) GetStatus() *Screen {
 	return nil
 }
 
+// Which desktop to follow, and for which viewer.
 type WatchRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Profile       string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile. Empty means the calling window's profile, or the server's active profile when the call comes from no window.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Viewer for the actions and the state sentence. Empty means the calling window.
+	Viewer        string `protobuf:"bytes,2,opt,name=viewer,proto3" json:"viewer,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -917,93 +1012,18 @@ func (x *WatchRequest) GetProfile() string {
 	return ""
 }
 
-type Change struct {
-	state protoimpl.MessageState `protogen:"open.v1"`
-	// Types that are valid to be assigned to Kind:
-	//
-	//	*Change_Status
-	//	*Change_Lease
-	Kind          isChange_Kind `protobuf_oneof:"kind"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *Change) Reset() {
-	*x = Change{}
-	mi := &file_icebath_botdesktop_v1_botdesktop_proto_msgTypes[16]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *Change) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*Change) ProtoMessage() {}
-
-func (x *Change) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_botdesktop_v1_botdesktop_proto_msgTypes[16]
+func (x *WatchRequest) GetViewer() string {
 	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
+		return x.Viewer
 	}
-	return mi.MessageOf(x)
+	return ""
 }
-
-// Deprecated: Use Change.ProtoReflect.Descriptor instead.
-func (*Change) Descriptor() ([]byte, []int) {
-	return file_icebath_botdesktop_v1_botdesktop_proto_rawDescGZIP(), []int{16}
-}
-
-func (x *Change) GetKind() isChange_Kind {
-	if x != nil {
-		return x.Kind
-	}
-	return nil
-}
-
-func (x *Change) GetStatus() *Screen {
-	if x != nil {
-		if x, ok := x.Kind.(*Change_Status); ok {
-			return x.Status
-		}
-	}
-	return nil
-}
-
-func (x *Change) GetLease() *Lease {
-	if x != nil {
-		if x, ok := x.Kind.(*Change_Lease); ok {
-			return x.Lease
-		}
-	}
-	return nil
-}
-
-type isChange_Kind interface {
-	isChange_Kind()
-}
-
-type Change_Status struct {
-	// Updated screen state after a start or stop.
-	Status *Screen `protobuf:"bytes,1,opt,name=status,proto3,oneof"`
-}
-
-type Change_Lease struct {
-	// Updated control lease after a takeover or release.
-	Lease *Lease `protobuf:"bytes,2,opt,name=lease,proto3,oneof"`
-}
-
-func (*Change_Status) isChange_Kind() {}
-
-func (*Change_Lease) isChange_Kind() {}
 
 // One message from a viewer on the View stream.
 type ViewInput struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
+	// The viewer's message.
+	//
 	// Types that are valid to be assigned to Kind:
 	//
 	//	*ViewInput_Open
@@ -1016,7 +1036,7 @@ type ViewInput struct {
 
 func (x *ViewInput) Reset() {
 	*x = ViewInput{}
-	mi := &file_icebath_botdesktop_v1_botdesktop_proto_msgTypes[17]
+	mi := &file_icebath_botdesktop_v1_botdesktop_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1028,7 +1048,7 @@ func (x *ViewInput) String() string {
 func (*ViewInput) ProtoMessage() {}
 
 func (x *ViewInput) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_botdesktop_v1_botdesktop_proto_msgTypes[17]
+	mi := &file_icebath_botdesktop_v1_botdesktop_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1041,7 +1061,7 @@ func (x *ViewInput) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ViewInput.ProtoReflect.Descriptor instead.
 func (*ViewInput) Descriptor() ([]byte, []int) {
-	return file_icebath_botdesktop_v1_botdesktop_proto_rawDescGZIP(), []int{17}
+	return file_icebath_botdesktop_v1_botdesktop_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *ViewInput) GetKind() isViewInput_Kind {
@@ -1083,17 +1103,18 @@ type isViewInput_Kind interface {
 }
 
 type ViewInput_Open struct {
-	// First message of the stream: the screen to view and the viewer that may hold the control lease.
+	// The stream's first message: the desktop to view and the viewer that may hold the control lease.
 	Open *ViewOpen `protobuf:"bytes,1,opt,name=open,proto3,oneof"`
 }
 
 type ViewInput_Data struct {
-	// Raw RFB bytes from the viewer. Keyboard, pointer, clipboard and resize messages reach the screen only while this viewer holds the lease.
+	// Raw RFB bytes from the viewer. Keyboard, pointer, clipboard and resize messages reach the desktop only while this viewer holds the
+	// lease.
 	Data []byte `protobuf:"bytes,2,opt,name=data,proto3,oneof"`
 }
 
 type ViewInput_Close struct {
-	// The viewer closed its window on purpose, which returns control to the agent when this viewer holds it.
+	// The viewer closed its window on purpose, which gives control back to the agent when this viewer holds it.
 	Close bool `protobuf:"varint,3,opt,name=close,proto3,oneof"`
 }
 
@@ -1103,11 +1124,12 @@ func (*ViewInput_Data) isViewInput_Kind() {}
 
 func (*ViewInput_Close) isViewInput_Kind() {}
 
+// Opens a View stream on a desktop for a viewer.
 type ViewOpen struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Target profile name; defaults to the active profile when empty.
+	// Target profile. Empty means the calling window's profile, or the server's active profile when the call comes from no window.
 	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Viewer ID used with Take and Release.
+	// Viewer ID to use with Take and Release. Empty means the calling window.
 	Viewer        string `protobuf:"bytes,2,opt,name=viewer,proto3" json:"viewer,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1115,7 +1137,7 @@ type ViewOpen struct {
 
 func (x *ViewOpen) Reset() {
 	*x = ViewOpen{}
-	mi := &file_icebath_botdesktop_v1_botdesktop_proto_msgTypes[18]
+	mi := &file_icebath_botdesktop_v1_botdesktop_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1127,7 +1149,7 @@ func (x *ViewOpen) String() string {
 func (*ViewOpen) ProtoMessage() {}
 
 func (x *ViewOpen) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_botdesktop_v1_botdesktop_proto_msgTypes[18]
+	mi := &file_icebath_botdesktop_v1_botdesktop_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1140,7 +1162,7 @@ func (x *ViewOpen) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ViewOpen.ProtoReflect.Descriptor instead.
 func (*ViewOpen) Descriptor() ([]byte, []int) {
-	return file_icebath_botdesktop_v1_botdesktop_proto_rawDescGZIP(), []int{18}
+	return file_icebath_botdesktop_v1_botdesktop_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *ViewOpen) GetProfile() string {
@@ -1157,9 +1179,11 @@ func (x *ViewOpen) GetViewer() string {
 	return ""
 }
 
-// One message from the screen on the View stream.
+// One message from the desktop on the View stream.
 type ViewOutput struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
+	// The desktop's message.
+	//
 	// Types that are valid to be assigned to Kind:
 	//
 	//	*ViewOutput_Data
@@ -1171,7 +1195,7 @@ type ViewOutput struct {
 
 func (x *ViewOutput) Reset() {
 	*x = ViewOutput{}
-	mi := &file_icebath_botdesktop_v1_botdesktop_proto_msgTypes[19]
+	mi := &file_icebath_botdesktop_v1_botdesktop_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1183,7 +1207,7 @@ func (x *ViewOutput) String() string {
 func (*ViewOutput) ProtoMessage() {}
 
 func (x *ViewOutput) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_botdesktop_v1_botdesktop_proto_msgTypes[19]
+	mi := &file_icebath_botdesktop_v1_botdesktop_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1196,7 +1220,7 @@ func (x *ViewOutput) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ViewOutput.ProtoReflect.Descriptor instead.
 func (*ViewOutput) Descriptor() ([]byte, []int) {
-	return file_icebath_botdesktop_v1_botdesktop_proto_rawDescGZIP(), []int{19}
+	return file_icebath_botdesktop_v1_botdesktop_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *ViewOutput) GetKind() isViewOutput_Kind {
@@ -1229,12 +1253,12 @@ type isViewOutput_Kind interface {
 }
 
 type ViewOutput_Data struct {
-	// Raw RFB bytes from the screen.
+	// Raw RFB bytes from the desktop.
 	Data []byte `protobuf:"bytes,1,opt,name=data,proto3,oneof"`
 }
 
 type ViewOutput_End struct {
-	// Why the server ended the stream; it is the last message.
+	// Why the server ended the stream, always the last message.
 	End *ViewEnd `protobuf:"bytes,2,opt,name=end,proto3,oneof"`
 }
 
@@ -1242,11 +1266,13 @@ func (*ViewOutput_Data) isViewOutput_Kind() {}
 
 func (*ViewOutput_End) isViewOutput_Kind() {}
 
+// Why a View stream ended.
 type ViewEnd struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// "control_taken" when another viewer took control from this one, "desktop_gone" when the screen stopped or cannot be reached, or "protocol" when the viewer sent bytes the input gate cannot frame.
+	// "control_taken" when another viewer took control from this one, "desktop_gone" when the desktop stopped or cannot be reached, or
+	// "protocol" when the viewer sent bytes the input gate cannot frame.
 	Reason string `protobuf:"bytes,1,opt,name=reason,proto3" json:"reason,omitempty"`
-	// Human-readable detail.
+	// What happened, a whole sentence.
 	Detail        string `protobuf:"bytes,2,opt,name=detail,proto3" json:"detail,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1254,7 +1280,7 @@ type ViewEnd struct {
 
 func (x *ViewEnd) Reset() {
 	*x = ViewEnd{}
-	mi := &file_icebath_botdesktop_v1_botdesktop_proto_msgTypes[20]
+	mi := &file_icebath_botdesktop_v1_botdesktop_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1266,7 +1292,7 @@ func (x *ViewEnd) String() string {
 func (*ViewEnd) ProtoMessage() {}
 
 func (x *ViewEnd) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_botdesktop_v1_botdesktop_proto_msgTypes[20]
+	mi := &file_icebath_botdesktop_v1_botdesktop_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1279,7 +1305,7 @@ func (x *ViewEnd) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ViewEnd.ProtoReflect.Descriptor instead.
 func (*ViewEnd) Descriptor() ([]byte, []int) {
-	return file_icebath_botdesktop_v1_botdesktop_proto_rawDescGZIP(), []int{20}
+	return file_icebath_botdesktop_v1_botdesktop_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *ViewEnd) GetReason() string {
@@ -1296,18 +1322,23 @@ func (x *ViewEnd) GetDetail() string {
 	return ""
 }
 
+// Which desktop and viewer a ticket is for.
 type ObserveRequest struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Viewer ID the ticket is bound to; a fresh one is issued when empty.
-	Viewer        string `protobuf:"bytes,2,opt,name=viewer,proto3" json:"viewer,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile. Empty means the calling window's profile, or the server's active profile when the call comes from no window.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Viewer to bind the ticket to. Empty means the calling window, or a fresh viewer when the call comes from no window.
+	Viewer string `protobuf:"bytes,2,opt,name=viewer,proto3" json:"viewer,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,3,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *ObserveRequest) Reset() {
 	*x = ObserveRequest{}
-	mi := &file_icebath_botdesktop_v1_botdesktop_proto_msgTypes[21]
+	mi := &file_icebath_botdesktop_v1_botdesktop_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1319,7 +1350,7 @@ func (x *ObserveRequest) String() string {
 func (*ObserveRequest) ProtoMessage() {}
 
 func (x *ObserveRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_botdesktop_v1_botdesktop_proto_msgTypes[21]
+	mi := &file_icebath_botdesktop_v1_botdesktop_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1332,7 +1363,7 @@ func (x *ObserveRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ObserveRequest.ProtoReflect.Descriptor instead.
 func (*ObserveRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_botdesktop_v1_botdesktop_proto_rawDescGZIP(), []int{21}
+	return file_icebath_botdesktop_v1_botdesktop_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *ObserveRequest) GetProfile() string {
@@ -1349,14 +1380,23 @@ func (x *ObserveRequest) GetViewer() string {
 	return ""
 }
 
+func (x *ObserveRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+// A ticket for the WebSocket viewer route.
 type ObserveReply struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Single-use ticket passed as the ticket query parameter of the WebSocket viewer route.
+	// Single-use ticket for the WebSocket viewer route's ticket query parameter.
 	Ticket string `protobuf:"bytes,1,opt,name=ticket,proto3" json:"ticket,omitempty"`
-	// Path of the WebSocket viewer route.
+	// The WebSocket viewer route's path.
 	Path string `protobuf:"bytes,2,opt,name=path,proto3" json:"path,omitempty"`
-	// Viewer ID the ticket is bound to; pass it to Take and Release.
-	Viewer string  `protobuf:"bytes,3,opt,name=viewer,proto3" json:"viewer,omitempty"`
+	// Viewer bound to the ticket. Pass it to Take and Release.
+	Viewer string `protobuf:"bytes,3,opt,name=viewer,proto3" json:"viewer,omitempty"`
+	// The desktop's state, for that viewer.
 	Status *Screen `protobuf:"bytes,4,opt,name=status,proto3" json:"status,omitempty"`
 	// Seconds until the ticket expires.
 	ExpiresIn     int32 `protobuf:"varint,5,opt,name=expires_in,json=expiresIn,proto3" json:"expires_in,omitempty"`
@@ -1366,7 +1406,7 @@ type ObserveReply struct {
 
 func (x *ObserveReply) Reset() {
 	*x = ObserveReply{}
-	mi := &file_icebath_botdesktop_v1_botdesktop_proto_msgTypes[22]
+	mi := &file_icebath_botdesktop_v1_botdesktop_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1378,7 +1418,7 @@ func (x *ObserveReply) String() string {
 func (*ObserveReply) ProtoMessage() {}
 
 func (x *ObserveReply) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_botdesktop_v1_botdesktop_proto_msgTypes[22]
+	mi := &file_icebath_botdesktop_v1_botdesktop_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1391,7 +1431,7 @@ func (x *ObserveReply) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ObserveReply.ProtoReflect.Descriptor instead.
 func (*ObserveReply) Descriptor() ([]byte, []int) {
-	return file_icebath_botdesktop_v1_botdesktop_proto_rawDescGZIP(), []int{22}
+	return file_icebath_botdesktop_v1_botdesktop_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *ObserveReply) GetTicket() string {
@@ -1429,24 +1469,26 @@ func (x *ObserveReply) GetExpiresIn() int32 {
 	return 0
 }
 
-// Current screen control lease.
+// Who controls a desktop.
 type Lease struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Current lease holder ("agent" or "human").
+	// "agent" or "human".
 	Holder string `protobuf:"bytes,1,opt,name=holder,proto3" json:"holder,omitempty"`
-	// Short hash of the controlling client ID; empty when owned by the agent.
+	// The controlling viewer's ID, hashed with SHA-256 and cut to its first 12 hex digits. Empty while the agent has control.
 	ViewerHash string `protobuf:"bytes,2,opt,name=viewer_hash,json=viewerHash,proto3" json:"viewer_hash,omitempty"`
-	// Unix timestamp in seconds of the last lease transition.
-	Since         float64 `protobuf:"fixed64,3,opt,name=since,proto3" json:"since,omitempty"`
-	Reason        string  `protobuf:"bytes,4,opt,name=reason,proto3" json:"reason,omitempty"`
-	Epoch         int64   `protobuf:"varint,5,opt,name=epoch,proto3" json:"epoch,omitempty"`
+	// When control last changed, in Unix seconds.
+	Since float64 `protobuf:"fixed64,3,opt,name=since,proto3" json:"since,omitempty"`
+	// Why the human took control, in their own words. Empty when the agent has control or the human said nothing.
+	Reason string `protobuf:"bytes,4,opt,name=reason,proto3" json:"reason,omitempty"`
+	// A number that grows with every change of control.
+	Epoch         int64 `protobuf:"varint,5,opt,name=epoch,proto3" json:"epoch,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *Lease) Reset() {
 	*x = Lease{}
-	mi := &file_icebath_botdesktop_v1_botdesktop_proto_msgTypes[23]
+	mi := &file_icebath_botdesktop_v1_botdesktop_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1458,7 +1500,7 @@ func (x *Lease) String() string {
 func (*Lease) ProtoMessage() {}
 
 func (x *Lease) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_botdesktop_v1_botdesktop_proto_msgTypes[23]
+	mi := &file_icebath_botdesktop_v1_botdesktop_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1471,7 +1513,7 @@ func (x *Lease) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Lease.ProtoReflect.Descriptor instead.
 func (*Lease) Descriptor() ([]byte, []int) {
-	return file_icebath_botdesktop_v1_botdesktop_proto_rawDescGZIP(), []int{23}
+	return file_icebath_botdesktop_v1_botdesktop_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *Lease) GetHolder() string {
@@ -1509,19 +1551,22 @@ func (x *Lease) GetEpoch() int64 {
 	return 0
 }
 
-// Pending sandbox container image transition.
+// The sandbox's pending move to an image with a desktop.
 type ImageSwitch struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	CurrentImage  string                 `protobuf:"bytes,1,opt,name=current_image,json=currentImage,proto3" json:"current_image,omitempty"`
-	TargetImage   string                 `protobuf:"bytes,2,opt,name=target_image,json=targetImage,proto3" json:"target_image,omitempty"`
-	Containers    int32                  `protobuf:"varint,3,opt,name=containers,proto3" json:"containers,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The sandbox's image now, which has no desktop.
+	CurrentImage string `protobuf:"bytes,1,opt,name=current_image,json=currentImage,proto3" json:"current_image,omitempty"`
+	// The image with a desktop the sandbox can move to.
+	TargetImage string `protobuf:"bytes,2,opt,name=target_image,json=targetImage,proto3" json:"target_image,omitempty"`
+	// Number of sandboxes still on the current image.
+	Containers    int32 `protobuf:"varint,3,opt,name=containers,proto3" json:"containers,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *ImageSwitch) Reset() {
 	*x = ImageSwitch{}
-	mi := &file_icebath_botdesktop_v1_botdesktop_proto_msgTypes[24]
+	mi := &file_icebath_botdesktop_v1_botdesktop_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1533,7 +1578,7 @@ func (x *ImageSwitch) String() string {
 func (*ImageSwitch) ProtoMessage() {}
 
 func (x *ImageSwitch) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_botdesktop_v1_botdesktop_proto_msgTypes[24]
+	mi := &file_icebath_botdesktop_v1_botdesktop_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1546,7 +1591,7 @@ func (x *ImageSwitch) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ImageSwitch.ProtoReflect.Descriptor instead.
 func (*ImageSwitch) Descriptor() ([]byte, []int) {
-	return file_icebath_botdesktop_v1_botdesktop_proto_rawDescGZIP(), []int{24}
+	return file_icebath_botdesktop_v1_botdesktop_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *ImageSwitch) GetCurrentImage() string {
@@ -1570,42 +1615,67 @@ func (x *ImageSwitch) GetContainers() int32 {
 	return 0
 }
 
+// The state of a profile's agent desktop, the screen the agent works on.
 type Screen struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// True if desktop screens are supported on this host (Linux).
-	Supported bool     `protobuf:"varint,2,opt,name=supported,proto3" json:"supported,omitempty"`
-	Installed bool     `protobuf:"varint,3,opt,name=installed,proto3" json:"installed,omitempty"`
-	Missing   []string `protobuf:"bytes,4,rep,name=missing,proto3" json:"missing,omitempty"`
-	Running   bool     `protobuf:"varint,5,opt,name=running,proto3" json:"running,omitempty"`
-	// Launcher process ID, or 0 if not running.
-	Pid     int32  `protobuf:"varint,6,opt,name=pid,proto3" json:"pid,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Profile that owns the desktop.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// The desktop can run on the server's computer, which needs Linux. It is always true in a sandbox.
+	Supported bool `protobuf:"varint,2,opt,name=supported,proto3" json:"supported,omitempty"`
+	// The server's computer has every package the desktop needs. It is always true in a sandbox.
+	Installed bool `protobuf:"varint,3,opt,name=installed,proto3" json:"installed,omitempty"`
+	// Missing programs the desktop needs, on the server's computer or in the sandbox.
+	Missing []string `protobuf:"bytes,4,rep,name=missing,proto3" json:"missing,omitempty"`
+	// The desktop runs and has published its display.
+	Running bool `protobuf:"varint,5,opt,name=running,proto3" json:"running,omitempty"`
+	// The desktop launcher's process ID on the server's computer, 0 while none runs or in a sandbox.
+	Pid int32 `protobuf:"varint,6,opt,name=pid,proto3" json:"pid,omitempty"`
+	// The running desktop's X display, such as ":20". Empty when stopped.
 	Display string `protobuf:"bytes,7,opt,name=display,proto3" json:"display,omitempty"`
-	// Socket path used by viewers to connect to the screen.
-	Socket   string `protobuf:"bytes,8,opt,name=socket,proto3" json:"socket,omitempty"`
+	// The desktop's RFB socket on the server's computer. Empty when stopped or in a sandbox.
+	Socket string `protobuf:"bytes,8,opt,name=socket,proto3" json:"socket,omitempty"`
+	// The desktop screen's size, width x height in pixels.
 	Geometry string `protobuf:"bytes,9,opt,name=geometry,proto3" json:"geometry,omitempty"`
-	// Command that installs missing dependencies.
+	// The command that installs the missing packages on the server's computer. Empty when nothing is missing or no package manager is
+	// known.
 	InstallCommand string `protobuf:"bytes,10,opt,name=install_command,json=installCommand,proto3" json:"install_command,omitempty"`
-	// Chromium executable used by the screen.
+	// The Chromium executable the desktop's browser icon starts. Empty in a sandbox or when none is found.
 	Browser string `protobuf:"bytes,11,opt,name=browser,proto3" json:"browser,omitempty"`
-	// Reason the screen cannot start.
+	// Why the desktop cannot start now, a whole sentence. Empty when nothing blocks it.
 	Blocker string `protobuf:"bytes,12,opt,name=blocker,proto3" json:"blocker,omitempty"`
-	// Available memory and configured limit in MB (-1 when unknown).
+	// Free memory on the server's computer in MB, -1 when unknown or in a sandbox.
 	MemoryAvailableMb int32 `protobuf:"varint,13,opt,name=memory_available_mb,json=memoryAvailableMb,proto3" json:"memory_available_mb,omitempty"`
-	MemoryLimitMb     int32 `protobuf:"varint,14,opt,name=memory_limit_mb,json=memoryLimitMb,proto3" json:"memory_limit_mb,omitempty"`
-	// Screen placement: "gateway" or "terminal:<backend>".
-	Placement   string       `protobuf:"bytes,15,opt,name=placement,proto3" json:"placement,omitempty"`
+	// The memory limit on the server's computer or in its control group in MB, -1 when unknown or in a sandbox.
+	MemoryLimitMb int32 `protobuf:"varint,14,opt,name=memory_limit_mb,json=memoryLimitMb,proto3" json:"memory_limit_mb,omitempty"`
+	// Where the settings place the desktop: "gateway" on the server's computer, "terminal:<backend>" in the agent's command sandbox, or
+	// "refused:<backend>" nowhere, because that sandbox has no desktop support and bot_desktop.placement keeps the desktop off the server's
+	// computer. A client reads sandboxed and runs instead of parsing it.
+	Placement string `protobuf:"bytes,15,opt,name=placement,proto3" json:"placement,omitempty"`
+	// The sandbox's pending move to an image with a desktop. Unset when none is pending.
 	ImageSwitch *ImageSwitch `protobuf:"bytes,16,opt,name=image_switch,json=imageSwitch,proto3" json:"image_switch,omitempty"`
-	Lease       *Lease       `protobuf:"bytes,17,opt,name=lease,proto3" json:"lease,omitempty"`
-	// Sandbox environment title when the screen runs inside the agent's command sandbox.
-	Sandbox       string `protobuf:"bytes,18,opt,name=sandbox,proto3" json:"sandbox,omitempty"`
+	// Who controls the desktop.
+	Lease *Lease `protobuf:"bytes,17,opt,name=lease,proto3" json:"lease,omitempty"`
+	// The title of the sandbox the desktop runs in, or the title of the sandbox that lacks desktop support. Empty on the server's computer.
+	Sandbox string `protobuf:"bytes,18,opt,name=sandbox,proto3" json:"sandbox,omitempty"`
+	// The verbs that apply to the desktop now for one viewer (StatusRequest.viewer or WatchRequest.viewer, or the calling window when that
+	// is empty), in the order a client offers them, from this vocabulary: "start", "stop", "take", "release", "shot" (Thumbnail),
+	// "install", "switch" and "keep" (Switch with approve set or not). Two more always apply and are never listed: "release" with force,
+	// and "status". /desktop runs the same verbs and refuses a verb this list leaves out.
+	Actions []string `protobuf:"bytes,19,rep,name=actions,proto3" json:"actions,omitempty"`
+	// The state in one or two sentences for the same viewer: whether the desktop runs, who has control and why, or what keeps it from
+	// running.
+	State string `protobuf:"bytes,20,opt,name=state,proto3" json:"state,omitempty"`
+	// The desktop runs in the agent's command sandbox, not on the server's computer.
+	Sandboxed bool `protobuf:"varint,21,opt,name=sandboxed,proto3" json:"sandboxed,omitempty"`
+	// Where the desktop runs, in words for a person, such as "On this computer".
+	Runs          string `protobuf:"bytes,22,opt,name=runs,proto3" json:"runs,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *Screen) Reset() {
 	*x = Screen{}
-	mi := &file_icebath_botdesktop_v1_botdesktop_proto_msgTypes[25]
+	mi := &file_icebath_botdesktop_v1_botdesktop_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1617,7 +1687,7 @@ func (x *Screen) String() string {
 func (*Screen) ProtoMessage() {}
 
 func (x *Screen) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_botdesktop_v1_botdesktop_proto_msgTypes[25]
+	mi := &file_icebath_botdesktop_v1_botdesktop_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1630,7 +1700,7 @@ func (x *Screen) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Screen.ProtoReflect.Descriptor instead.
 func (*Screen) Descriptor() ([]byte, []int) {
-	return file_icebath_botdesktop_v1_botdesktop_proto_rawDescGZIP(), []int{25}
+	return file_icebath_botdesktop_v1_botdesktop_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *Screen) GetProfile() string {
@@ -1759,23 +1829,56 @@ func (x *Screen) GetSandbox() string {
 	return ""
 }
 
+func (x *Screen) GetActions() []string {
+	if x != nil {
+		return x.Actions
+	}
+	return nil
+}
+
+func (x *Screen) GetState() string {
+	if x != nil {
+		return x.State
+	}
+	return ""
+}
+
+func (x *Screen) GetSandboxed() bool {
+	if x != nil {
+		return x.Sandboxed
+	}
+	return false
+}
+
+func (x *Screen) GetRuns() string {
+	if x != nil {
+		return x.Runs
+	}
+	return ""
+}
+
 var File_icebath_botdesktop_v1_botdesktop_proto protoreflect.FileDescriptor
 
 const file_icebath_botdesktop_v1_botdesktop_proto_rawDesc = "" +
 	"\n" +
-	"&icebath/botdesktop/v1/botdesktop.proto\x12\x15icebath.botdesktop.v1\")\n" +
+	"&icebath/botdesktop/v1/botdesktop.proto\x12\x15icebath.botdesktop.v1\x1a icebath/options/v1/options.proto\"A\n" +
 	"\rStatusRequest\x12\x18\n" +
-	"\aprofile\x18\x01 \x01(\tR\aprofile\"(\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x16\n" +
+	"\x06viewer\x18\x02 \x01(\tR\x06viewer\"(\n" +
 	"\fStartRequest\x12\x18\n" +
-	"\aprofile\x18\x01 \x01(\tR\aprofile\"=\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\"\\\n" +
 	"\vStopRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x14\n" +
-	"\x05force\x18\x02 \x01(\bR\x05force\"\\\n" +
+	"\x05force\x18\x02 \x01(\bR\x05force\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x03 \x01(\tR\trequestId\"\\\n" +
 	"\tStopReply\x12\x18\n" +
 	"\astopped\x18\x01 \x01(\bR\astopped\x125\n" +
-	"\x06status\x18\x02 \x01(\v2\x1d.icebath.botdesktop.v1.ScreenR\x06status\",\n" +
+	"\x06status\x18\x02 \x01(\v2\x1d.icebath.botdesktop.v1.ScreenR\x06status\"K\n" +
 	"\x10ThumbnailRequest\x12\x18\n" +
-	"\aprofile\x18\x01 \x01(\tR\aprofile\"X\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x02 \x01(\tR\trequestId\"X\n" +
 	"\x0eThumbnailReply\x12\x12\n" +
 	"\x04path\x18\x01 \x01(\tR\x04path\x12\x1e\n" +
 	"\n" +
@@ -1789,9 +1892,11 @@ const file_icebath_botdesktop_v1_botdesktop_proto_rawDesc = "" +
 	"\x0eReleaseRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x16\n" +
 	"\x06viewer\x18\x02 \x01(\tR\x06viewer\x12\x14\n" +
-	"\x05force\x18\x03 \x01(\bR\x05force\"*\n" +
+	"\x05force\x18\x03 \x01(\bR\x05force\"I\n" +
 	"\x0eInstallRequest\x12\x18\n" +
-	"\aprofile\x18\x01 \x01(\tR\aprofile\"\xa0\x01\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x02 \x01(\tR\trequestId\"\xa0\x01\n" +
 	"\fInstallEvent\x12\x1a\n" +
 	"\acommand\x18\x01 \x01(\tH\x00R\acommand\x12\x14\n" +
 	"\x04line\x18\x02 \x01(\tH\x00R\x04line\x12\x1c\n" +
@@ -1802,23 +1907,24 @@ const file_icebath_botdesktop_v1_botdesktop_proto_rawDesc = "" +
 	"\x04code\x18\x01 \x01(\x05R\x04code\x125\n" +
 	"\x06status\x18\x02 \x01(\v2\x1d.icebath.botdesktop.v1.ScreenR\x06status\x12\x16\n" +
 	"\x06reason\x18\x03 \x01(\tR\x06reason\x12\x10\n" +
-	"\x03log\x18\x04 \x01(\tR\x03log\"=\n" +
+	"\x03log\x18\x04 \x01(\tR\x03log\"\\\n" +
 	"\x0fPasswordRequest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1a\n" +
-	"\bpassword\x18\x02 \x01(\tR\bpassword\"\x0f\n" +
-	"\rPasswordReply\"C\n" +
+	"\bpassword\x18\x02 \x01(\tR\bpassword\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x03 \x01(\tR\trequestId\"\x0f\n" +
+	"\rPasswordReply\"b\n" +
 	"\rSwitchRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x18\n" +
-	"\aapprove\x18\x02 \x01(\bR\aapprove\"Z\n" +
+	"\aapprove\x18\x02 \x01(\bR\aapprove\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x03 \x01(\tR\trequestId\"Z\n" +
 	"\vSwitchReply\x12\x14\n" +
 	"\x05image\x18\x01 \x01(\tR\x05image\x125\n" +
-	"\x06status\x18\x02 \x01(\v2\x1d.icebath.botdesktop.v1.ScreenR\x06status\"(\n" +
+	"\x06status\x18\x02 \x01(\v2\x1d.icebath.botdesktop.v1.ScreenR\x06status\"@\n" +
 	"\fWatchRequest\x12\x18\n" +
-	"\aprofile\x18\x01 \x01(\tR\aprofile\"\x7f\n" +
-	"\x06Change\x127\n" +
-	"\x06status\x18\x01 \x01(\v2\x1d.icebath.botdesktop.v1.ScreenH\x00R\x06status\x124\n" +
-	"\x05lease\x18\x02 \x01(\v2\x1c.icebath.botdesktop.v1.LeaseH\x00R\x05leaseB\x06\n" +
-	"\x04kind\"x\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x16\n" +
+	"\x06viewer\x18\x02 \x01(\tR\x06viewer\"x\n" +
 	"\tViewInput\x125\n" +
 	"\x04open\x18\x01 \x01(\v2\x1f.icebath.botdesktop.v1.ViewOpenH\x00R\x04open\x12\x14\n" +
 	"\x04data\x18\x02 \x01(\fH\x00R\x04data\x12\x16\n" +
@@ -1834,10 +1940,12 @@ const file_icebath_botdesktop_v1_botdesktop_proto_rawDesc = "" +
 	"\x04kind\"9\n" +
 	"\aViewEnd\x12\x16\n" +
 	"\x06reason\x18\x01 \x01(\tR\x06reason\x12\x16\n" +
-	"\x06detail\x18\x02 \x01(\tR\x06detail\"B\n" +
+	"\x06detail\x18\x02 \x01(\tR\x06detail\"a\n" +
 	"\x0eObserveRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x16\n" +
-	"\x06viewer\x18\x02 \x01(\tR\x06viewer\"\xa8\x01\n" +
+	"\x06viewer\x18\x02 \x01(\tR\x06viewer\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x03 \x01(\tR\trequestId\"\xa8\x01\n" +
 	"\fObserveReply\x12\x16\n" +
 	"\x06ticket\x18\x01 \x01(\tR\x06ticket\x12\x12\n" +
 	"\x04path\x18\x02 \x01(\tR\x04path\x12\x16\n" +
@@ -1857,7 +1965,7 @@ const file_icebath_botdesktop_v1_botdesktop_proto_rawDesc = "" +
 	"\ftarget_image\x18\x02 \x01(\tR\vtargetImage\x12\x1e\n" +
 	"\n" +
 	"containers\x18\x03 \x01(\x05R\n" +
-	"containers\"\xda\x04\n" +
+	"containers\"\xbc\x05\n" +
 	"\x06Screen\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x1c\n" +
 	"\tsupported\x18\x02 \x01(\bR\tsupported\x12\x1c\n" +
@@ -1877,20 +1985,24 @@ const file_icebath_botdesktop_v1_botdesktop_proto_rawDesc = "" +
 	"\tplacement\x18\x0f \x01(\tR\tplacement\x12E\n" +
 	"\fimage_switch\x18\x10 \x01(\v2\".icebath.botdesktop.v1.ImageSwitchR\vimageSwitch\x122\n" +
 	"\x05lease\x18\x11 \x01(\v2\x1c.icebath.botdesktop.v1.LeaseR\x05lease\x12\x18\n" +
-	"\asandbox\x18\x12 \x01(\tR\asandbox2\xef\a\n" +
-	"\x0eDesktopService\x12M\n" +
-	"\x06Status\x12$.icebath.botdesktop.v1.StatusRequest\x1a\x1d.icebath.botdesktop.v1.Screen\x12K\n" +
-	"\x05Start\x12#.icebath.botdesktop.v1.StartRequest\x1a\x1d.icebath.botdesktop.v1.Screen\x12L\n" +
-	"\x04Stop\x12\".icebath.botdesktop.v1.StopRequest\x1a .icebath.botdesktop.v1.StopReply\x12[\n" +
-	"\tThumbnail\x12'.icebath.botdesktop.v1.ThumbnailRequest\x1a%.icebath.botdesktop.v1.ThumbnailReply\x12H\n" +
-	"\x04Take\x12\".icebath.botdesktop.v1.TakeRequest\x1a\x1c.icebath.botdesktop.v1.Lease\x12N\n" +
-	"\aRelease\x12%.icebath.botdesktop.v1.ReleaseRequest\x1a\x1c.icebath.botdesktop.v1.Lease\x12W\n" +
-	"\aInstall\x12%.icebath.botdesktop.v1.InstallRequest\x1a#.icebath.botdesktop.v1.InstallEvent0\x01\x12X\n" +
-	"\bPassword\x12&.icebath.botdesktop.v1.PasswordRequest\x1a$.icebath.botdesktop.v1.PasswordReply\x12R\n" +
-	"\x06Switch\x12$.icebath.botdesktop.v1.SwitchRequest\x1a\".icebath.botdesktop.v1.SwitchReply\x12M\n" +
-	"\x05Watch\x12#.icebath.botdesktop.v1.WatchRequest\x1a\x1d.icebath.botdesktop.v1.Change0\x01\x12O\n" +
-	"\x04View\x12 .icebath.botdesktop.v1.ViewInput\x1a!.icebath.botdesktop.v1.ViewOutput(\x010\x01\x12U\n" +
-	"\aObserve\x12%.icebath.botdesktop.v1.ObserveRequest\x1a#.icebath.botdesktop.v1.ObserveReplyB\xee\x01\n" +
+	"\asandbox\x18\x12 \x01(\tR\asandbox\x12\x18\n" +
+	"\aactions\x18\x13 \x03(\tR\aactions\x12\x14\n" +
+	"\x05state\x18\x14 \x01(\tR\x05state\x12\x1c\n" +
+	"\tsandboxed\x18\x15 \x01(\bR\tsandboxed\x12\x12\n" +
+	"\x04runs\x18\x16 \x01(\tR\x04runs2\xbe\b\n" +
+	"\x0eDesktopService\x12V\n" +
+	"\x06Status\x12$.icebath.botdesktop.v1.StatusRequest\x1a\x1d.icebath.botdesktop.v1.Screen\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12T\n" +
+	"\x05Start\x12#.icebath.botdesktop.v1.StartRequest\x1a\x1d.icebath.botdesktop.v1.Screen\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12U\n" +
+	"\x04Stop\x12\".icebath.botdesktop.v1.StopRequest\x1a .icebath.botdesktop.v1.StopReply\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12d\n" +
+	"\tThumbnail\x12'.icebath.botdesktop.v1.ThumbnailRequest\x1a%.icebath.botdesktop.v1.ThumbnailReply\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12M\n" +
+	"\x04Take\x12\".icebath.botdesktop.v1.TakeRequest\x1a\x1c.icebath.botdesktop.v1.Lease\"\x03\x90\x02\x02\x12S\n" +
+	"\aRelease\x12%.icebath.botdesktop.v1.ReleaseRequest\x1a\x1c.icebath.botdesktop.v1.Lease\"\x03\x90\x02\x02\x12\\\n" +
+	"\aInstall\x12%.icebath.botdesktop.v1.InstallRequest\x1a#.icebath.botdesktop.v1.InstallEvent\"\x03\x90\x02\x020\x01\x12]\n" +
+	"\bPassword\x12&.icebath.botdesktop.v1.PasswordRequest\x1a$.icebath.botdesktop.v1.PasswordReply\"\x03\x90\x02\x02\x12[\n" +
+	"\x06Switch\x12$.icebath.botdesktop.v1.SwitchRequest\x1a\".icebath.botdesktop.v1.SwitchReply\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12R\n" +
+	"\x05Watch\x12#.icebath.botdesktop.v1.WatchRequest\x1a\x1d.icebath.botdesktop.v1.Screen\"\x03\x90\x02\x020\x01\x12O\n" +
+	"\x04View\x12 .icebath.botdesktop.v1.ViewInput\x1a!.icebath.botdesktop.v1.ViewOutput(\x010\x01\x12^\n" +
+	"\aObserve\x12%.icebath.botdesktop.v1.ObserveRequest\x1a#.icebath.botdesktop.v1.ObserveReply\"\a\xa0\xbb\x18\x02\x90\x02\x02B\xee\x01\n" +
 	"\x19com.icebath.botdesktop.v1B\x0fBotdesktopProtoP\x01ZJgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/botdesktop/v1;botdesktopv1\xa2\x02\x03IBX\xaa\x02\x15Icebath.Botdesktop.V1\xca\x02\x15Icebath\\Botdesktop\\V1\xe2\x02!Icebath\\Botdesktop\\V1\\GPBMetadata\xea\x02\x17Icebath::Botdesktop::V1b\x06proto3"
 
 var (
@@ -1905,7 +2017,7 @@ func file_icebath_botdesktop_v1_botdesktop_proto_rawDescGZIP() []byte {
 	return file_icebath_botdesktop_v1_botdesktop_proto_rawDescData
 }
 
-var file_icebath_botdesktop_v1_botdesktop_proto_msgTypes = make([]protoimpl.MessageInfo, 26)
+var file_icebath_botdesktop_v1_botdesktop_proto_msgTypes = make([]protoimpl.MessageInfo, 25)
 var file_icebath_botdesktop_v1_botdesktop_proto_goTypes = []any{
 	(*StatusRequest)(nil),    // 0: icebath.botdesktop.v1.StatusRequest
 	(*StartRequest)(nil),     // 1: icebath.botdesktop.v1.StartRequest
@@ -1923,58 +2035,55 @@ var file_icebath_botdesktop_v1_botdesktop_proto_goTypes = []any{
 	(*SwitchRequest)(nil),    // 13: icebath.botdesktop.v1.SwitchRequest
 	(*SwitchReply)(nil),      // 14: icebath.botdesktop.v1.SwitchReply
 	(*WatchRequest)(nil),     // 15: icebath.botdesktop.v1.WatchRequest
-	(*Change)(nil),           // 16: icebath.botdesktop.v1.Change
-	(*ViewInput)(nil),        // 17: icebath.botdesktop.v1.ViewInput
-	(*ViewOpen)(nil),         // 18: icebath.botdesktop.v1.ViewOpen
-	(*ViewOutput)(nil),       // 19: icebath.botdesktop.v1.ViewOutput
-	(*ViewEnd)(nil),          // 20: icebath.botdesktop.v1.ViewEnd
-	(*ObserveRequest)(nil),   // 21: icebath.botdesktop.v1.ObserveRequest
-	(*ObserveReply)(nil),     // 22: icebath.botdesktop.v1.ObserveReply
-	(*Lease)(nil),            // 23: icebath.botdesktop.v1.Lease
-	(*ImageSwitch)(nil),      // 24: icebath.botdesktop.v1.ImageSwitch
-	(*Screen)(nil),           // 25: icebath.botdesktop.v1.Screen
+	(*ViewInput)(nil),        // 16: icebath.botdesktop.v1.ViewInput
+	(*ViewOpen)(nil),         // 17: icebath.botdesktop.v1.ViewOpen
+	(*ViewOutput)(nil),       // 18: icebath.botdesktop.v1.ViewOutput
+	(*ViewEnd)(nil),          // 19: icebath.botdesktop.v1.ViewEnd
+	(*ObserveRequest)(nil),   // 20: icebath.botdesktop.v1.ObserveRequest
+	(*ObserveReply)(nil),     // 21: icebath.botdesktop.v1.ObserveReply
+	(*Lease)(nil),            // 22: icebath.botdesktop.v1.Lease
+	(*ImageSwitch)(nil),      // 23: icebath.botdesktop.v1.ImageSwitch
+	(*Screen)(nil),           // 24: icebath.botdesktop.v1.Screen
 }
 var file_icebath_botdesktop_v1_botdesktop_proto_depIdxs = []int32{
-	25, // 0: icebath.botdesktop.v1.StopReply.status:type_name -> icebath.botdesktop.v1.Screen
+	24, // 0: icebath.botdesktop.v1.StopReply.status:type_name -> icebath.botdesktop.v1.Screen
 	10, // 1: icebath.botdesktop.v1.InstallEvent.done:type_name -> icebath.botdesktop.v1.InstallDone
-	25, // 2: icebath.botdesktop.v1.InstallDone.status:type_name -> icebath.botdesktop.v1.Screen
-	25, // 3: icebath.botdesktop.v1.SwitchReply.status:type_name -> icebath.botdesktop.v1.Screen
-	25, // 4: icebath.botdesktop.v1.Change.status:type_name -> icebath.botdesktop.v1.Screen
-	23, // 5: icebath.botdesktop.v1.Change.lease:type_name -> icebath.botdesktop.v1.Lease
-	18, // 6: icebath.botdesktop.v1.ViewInput.open:type_name -> icebath.botdesktop.v1.ViewOpen
-	20, // 7: icebath.botdesktop.v1.ViewOutput.end:type_name -> icebath.botdesktop.v1.ViewEnd
-	25, // 8: icebath.botdesktop.v1.ObserveReply.status:type_name -> icebath.botdesktop.v1.Screen
-	24, // 9: icebath.botdesktop.v1.Screen.image_switch:type_name -> icebath.botdesktop.v1.ImageSwitch
-	23, // 10: icebath.botdesktop.v1.Screen.lease:type_name -> icebath.botdesktop.v1.Lease
-	0,  // 11: icebath.botdesktop.v1.DesktopService.Status:input_type -> icebath.botdesktop.v1.StatusRequest
-	1,  // 12: icebath.botdesktop.v1.DesktopService.Start:input_type -> icebath.botdesktop.v1.StartRequest
-	2,  // 13: icebath.botdesktop.v1.DesktopService.Stop:input_type -> icebath.botdesktop.v1.StopRequest
-	4,  // 14: icebath.botdesktop.v1.DesktopService.Thumbnail:input_type -> icebath.botdesktop.v1.ThumbnailRequest
-	6,  // 15: icebath.botdesktop.v1.DesktopService.Take:input_type -> icebath.botdesktop.v1.TakeRequest
-	7,  // 16: icebath.botdesktop.v1.DesktopService.Release:input_type -> icebath.botdesktop.v1.ReleaseRequest
-	8,  // 17: icebath.botdesktop.v1.DesktopService.Install:input_type -> icebath.botdesktop.v1.InstallRequest
-	11, // 18: icebath.botdesktop.v1.DesktopService.Password:input_type -> icebath.botdesktop.v1.PasswordRequest
-	13, // 19: icebath.botdesktop.v1.DesktopService.Switch:input_type -> icebath.botdesktop.v1.SwitchRequest
-	15, // 20: icebath.botdesktop.v1.DesktopService.Watch:input_type -> icebath.botdesktop.v1.WatchRequest
-	17, // 21: icebath.botdesktop.v1.DesktopService.View:input_type -> icebath.botdesktop.v1.ViewInput
-	21, // 22: icebath.botdesktop.v1.DesktopService.Observe:input_type -> icebath.botdesktop.v1.ObserveRequest
-	25, // 23: icebath.botdesktop.v1.DesktopService.Status:output_type -> icebath.botdesktop.v1.Screen
-	25, // 24: icebath.botdesktop.v1.DesktopService.Start:output_type -> icebath.botdesktop.v1.Screen
-	3,  // 25: icebath.botdesktop.v1.DesktopService.Stop:output_type -> icebath.botdesktop.v1.StopReply
-	5,  // 26: icebath.botdesktop.v1.DesktopService.Thumbnail:output_type -> icebath.botdesktop.v1.ThumbnailReply
-	23, // 27: icebath.botdesktop.v1.DesktopService.Take:output_type -> icebath.botdesktop.v1.Lease
-	23, // 28: icebath.botdesktop.v1.DesktopService.Release:output_type -> icebath.botdesktop.v1.Lease
-	9,  // 29: icebath.botdesktop.v1.DesktopService.Install:output_type -> icebath.botdesktop.v1.InstallEvent
-	12, // 30: icebath.botdesktop.v1.DesktopService.Password:output_type -> icebath.botdesktop.v1.PasswordReply
-	14, // 31: icebath.botdesktop.v1.DesktopService.Switch:output_type -> icebath.botdesktop.v1.SwitchReply
-	16, // 32: icebath.botdesktop.v1.DesktopService.Watch:output_type -> icebath.botdesktop.v1.Change
-	19, // 33: icebath.botdesktop.v1.DesktopService.View:output_type -> icebath.botdesktop.v1.ViewOutput
-	22, // 34: icebath.botdesktop.v1.DesktopService.Observe:output_type -> icebath.botdesktop.v1.ObserveReply
-	23, // [23:35] is the sub-list for method output_type
-	11, // [11:23] is the sub-list for method input_type
-	11, // [11:11] is the sub-list for extension type_name
-	11, // [11:11] is the sub-list for extension extendee
-	0,  // [0:11] is the sub-list for field type_name
+	24, // 2: icebath.botdesktop.v1.InstallDone.status:type_name -> icebath.botdesktop.v1.Screen
+	24, // 3: icebath.botdesktop.v1.SwitchReply.status:type_name -> icebath.botdesktop.v1.Screen
+	17, // 4: icebath.botdesktop.v1.ViewInput.open:type_name -> icebath.botdesktop.v1.ViewOpen
+	19, // 5: icebath.botdesktop.v1.ViewOutput.end:type_name -> icebath.botdesktop.v1.ViewEnd
+	24, // 6: icebath.botdesktop.v1.ObserveReply.status:type_name -> icebath.botdesktop.v1.Screen
+	23, // 7: icebath.botdesktop.v1.Screen.image_switch:type_name -> icebath.botdesktop.v1.ImageSwitch
+	22, // 8: icebath.botdesktop.v1.Screen.lease:type_name -> icebath.botdesktop.v1.Lease
+	0,  // 9: icebath.botdesktop.v1.DesktopService.Status:input_type -> icebath.botdesktop.v1.StatusRequest
+	1,  // 10: icebath.botdesktop.v1.DesktopService.Start:input_type -> icebath.botdesktop.v1.StartRequest
+	2,  // 11: icebath.botdesktop.v1.DesktopService.Stop:input_type -> icebath.botdesktop.v1.StopRequest
+	4,  // 12: icebath.botdesktop.v1.DesktopService.Thumbnail:input_type -> icebath.botdesktop.v1.ThumbnailRequest
+	6,  // 13: icebath.botdesktop.v1.DesktopService.Take:input_type -> icebath.botdesktop.v1.TakeRequest
+	7,  // 14: icebath.botdesktop.v1.DesktopService.Release:input_type -> icebath.botdesktop.v1.ReleaseRequest
+	8,  // 15: icebath.botdesktop.v1.DesktopService.Install:input_type -> icebath.botdesktop.v1.InstallRequest
+	11, // 16: icebath.botdesktop.v1.DesktopService.Password:input_type -> icebath.botdesktop.v1.PasswordRequest
+	13, // 17: icebath.botdesktop.v1.DesktopService.Switch:input_type -> icebath.botdesktop.v1.SwitchRequest
+	15, // 18: icebath.botdesktop.v1.DesktopService.Watch:input_type -> icebath.botdesktop.v1.WatchRequest
+	16, // 19: icebath.botdesktop.v1.DesktopService.View:input_type -> icebath.botdesktop.v1.ViewInput
+	20, // 20: icebath.botdesktop.v1.DesktopService.Observe:input_type -> icebath.botdesktop.v1.ObserveRequest
+	24, // 21: icebath.botdesktop.v1.DesktopService.Status:output_type -> icebath.botdesktop.v1.Screen
+	24, // 22: icebath.botdesktop.v1.DesktopService.Start:output_type -> icebath.botdesktop.v1.Screen
+	3,  // 23: icebath.botdesktop.v1.DesktopService.Stop:output_type -> icebath.botdesktop.v1.StopReply
+	5,  // 24: icebath.botdesktop.v1.DesktopService.Thumbnail:output_type -> icebath.botdesktop.v1.ThumbnailReply
+	22, // 25: icebath.botdesktop.v1.DesktopService.Take:output_type -> icebath.botdesktop.v1.Lease
+	22, // 26: icebath.botdesktop.v1.DesktopService.Release:output_type -> icebath.botdesktop.v1.Lease
+	9,  // 27: icebath.botdesktop.v1.DesktopService.Install:output_type -> icebath.botdesktop.v1.InstallEvent
+	12, // 28: icebath.botdesktop.v1.DesktopService.Password:output_type -> icebath.botdesktop.v1.PasswordReply
+	14, // 29: icebath.botdesktop.v1.DesktopService.Switch:output_type -> icebath.botdesktop.v1.SwitchReply
+	24, // 30: icebath.botdesktop.v1.DesktopService.Watch:output_type -> icebath.botdesktop.v1.Screen
+	18, // 31: icebath.botdesktop.v1.DesktopService.View:output_type -> icebath.botdesktop.v1.ViewOutput
+	21, // 32: icebath.botdesktop.v1.DesktopService.Observe:output_type -> icebath.botdesktop.v1.ObserveReply
+	21, // [21:33] is the sub-list for method output_type
+	9,  // [9:21] is the sub-list for method input_type
+	9,  // [9:9] is the sub-list for extension type_name
+	9,  // [9:9] is the sub-list for extension extendee
+	0,  // [0:9] is the sub-list for field type_name
 }
 
 func init() { file_icebath_botdesktop_v1_botdesktop_proto_init() }
@@ -1989,15 +2098,11 @@ func file_icebath_botdesktop_v1_botdesktop_proto_init() {
 		(*InstallEvent_Done)(nil),
 	}
 	file_icebath_botdesktop_v1_botdesktop_proto_msgTypes[16].OneofWrappers = []any{
-		(*Change_Status)(nil),
-		(*Change_Lease)(nil),
-	}
-	file_icebath_botdesktop_v1_botdesktop_proto_msgTypes[17].OneofWrappers = []any{
 		(*ViewInput_Open)(nil),
 		(*ViewInput_Data)(nil),
 		(*ViewInput_Close)(nil),
 	}
-	file_icebath_botdesktop_v1_botdesktop_proto_msgTypes[19].OneofWrappers = []any{
+	file_icebath_botdesktop_v1_botdesktop_proto_msgTypes[18].OneofWrappers = []any{
 		(*ViewOutput_Data)(nil),
 		(*ViewOutput_End)(nil),
 	}
@@ -2007,7 +2112,7 @@ func file_icebath_botdesktop_v1_botdesktop_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_icebath_botdesktop_v1_botdesktop_proto_rawDesc), len(file_icebath_botdesktop_v1_botdesktop_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   26,
+			NumMessages:   25,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

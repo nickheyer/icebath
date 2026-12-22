@@ -46,7 +46,7 @@ func off(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 	}
 	return []security.Finding{{Key: "left_out", Severity: security.Low, Title: "Disabled security guidance rules",
 		About:   "Security guidance skips " + strings.Join(left, ", ") + ", so matching code is not flagged.",
-		Fix:     "Re-enable them in Security guidance settings or on the Security guidance screen.",
+		Fix:     "Re-enable them with /security-guidance rule <name> on or in Security guidance settings.",
 		Repairs: "Re-enables all rules.", Repair: func(context.Context) (string, error) {
 			if err := cfg.Set(securityguidanceconfig.RulesOff, []string{}); err != nil {
 				return "", err

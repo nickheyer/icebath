@@ -17,7 +17,7 @@ type PrincipalKind string
 
 // Input sender kinds. Singleton kinds form a complete Principal without a subject; others append ":<subject>".
 const (
-	// PrincipalLocal identifies a terminal app or CLI client by its running process key.
+	// PrincipalLocal identifies a client of this server by the key of the server process it reaches.
 	PrincipalLocal PrincipalKind = "local"
 	// PrincipalMessaging identifies a chat platform by platform name.
 	PrincipalMessaging PrincipalKind = "messaging"

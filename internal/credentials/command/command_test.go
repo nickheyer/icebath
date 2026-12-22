@@ -285,16 +285,21 @@ func TestCommandRunsInTheEnvironmentGiven(t *testing.T) {
 	}
 }
 
-// TestSlowHelperIsStopped verifies hanging helpers and background children are terminated after mintLimit.
+// TestSlowHelperIsStopped verifies hanging helpers and background children are terminated after the mint limit, which the error names.
 func TestSlowHelperIsStopped(t *testing.T) {
 	t.Parallel()
 	line := helper(t, "sleep 120 &\nsleep 120\n", "start /b \"\" ping -n 121 127.0.0.1\nping -n 121 127.0.0.1 >nul\n")
+	limit := 300 * time.Millisecond
 	began := time.Now()
-	_, _, err := Mint(context.Background(), line, "dbx", nil)
-	failed(t, err, "timed out after 15 seconds and was stopped.")
-	if took := time.Since(began); took < mintLimit || took > time.Minute {
+	_, _, err := mint(context.Background(), line, "dbx", nil, limit, drain)
+	failed(t, err, "timed out after 300 milliseconds and was stopped.")
+	if took := time.Since(began); took < limit || took > time.Minute {
 		t.Fatalf("Mint returned after %v", took)
 	}
+	ended, cancel := context.WithDeadline(context.Background(), time.Time{})
+	defer cancel()
+	failed(t, failure(context.Background(), ended, nil, "dbx", mintLimit, context.DeadlineExceeded),
+		"timed out after 15 seconds and was stopped.")
 }
 
 // TestLeftoverProcessDoesNotHoldTheMint verifies Mint returns promptly once the helper exits even if a background child keeps stdout open.
@@ -302,8 +307,9 @@ func TestLeftoverProcessDoesNotHoldTheMint(t *testing.T) {
 	t.Parallel()
 	line := helper(t, "sleep 20 &\nprintf tok\n", "start /b \"\" ping -n 21 127.0.0.1 >nul\necho tok\n")
 	began := time.Now()
-	if token, _ := minted(t, line); token != "tok" {
-		t.Fatalf("got %q, want tok", token)
+	token, _, err := mint(context.Background(), line, "dbx", nil, mintLimit, 50*time.Millisecond)
+	if err != nil || token != "tok" {
+		t.Fatalf("got (%q, %v), want tok", token, err)
 	}
 	if took := time.Since(began); took >= mintLimit {
 		t.Fatalf("Mint returned after %v", took)
@@ -391,9 +397,13 @@ func TestTokenThatExpiredWhileMintingIsNotKept(t *testing.T) {
 	t.Parallel()
 	marker := filepath.Join(t.TempDir(), "slept")
 	out := quoted(file(t, "out", []byte(`{"access_token":"t","expires_in":1}`)))
-	line := helper(t, "if [ ! -e "+quoted(marker)+" ]; then : > "+quoted(marker)+"; sleep 7; fi\ncat "+out+"\n",
-		"if not exist "+quoted(marker)+" (\n  type nul > "+quoted(marker)+"\n  ping -n 8 127.0.0.1 >nul\n)\ntype "+out+"\n")
+	line := helper(t, "if [ ! -e "+quoted(marker)+" ]; then : > "+quoted(marker)+"; sleep 0.5; fi\ncat "+out+"\n",
+		"if not exist "+quoted(marker)+" (\n  type nul > "+quoted(marker)+"\n  ping -n 2 127.0.0.1 >nul\n)\ntype "+out+"\n")
 	s := New(line, "dbx", nil, nil)
+	if s.least != floor {
+		t.Fatalf("New keeps tokens at least %v, want %v", s.least, floor)
+	}
+	s.least = 100 * time.Millisecond
 	_, err := s.Token(context.Background())
 	failed(t, err, "returned a token that expired before finishing.")
 	s.mu.Lock()
@@ -402,6 +412,7 @@ func TestTokenThatExpiredWhileMintingIsNotKept(t *testing.T) {
 	if kept != "" {
 		t.Fatalf("unexpected cached token %q", kept)
 	}
+	s.least = floor
 	if token, err := s.Token(context.Background()); err != nil || token != "t" {
 		t.Fatalf("subsequent Token = (%q, %v)", token, err)
 	}

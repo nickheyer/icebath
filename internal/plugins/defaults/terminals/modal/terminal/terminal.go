@@ -249,7 +249,7 @@ func check(cfg *config.Config) error {
 // unready validates Modal credentials and sandbox resource limits.
 func unready(cfg *config.Config, signed bool) error {
 	if !signed {
-		return fmt.Errorf("No Modal token is set and none was found in %s. Set ID and Secret on the Modal page of /sandbox, or choose another "+
+		return fmt.Errorf("No Modal token is set and none was found in %s. Set ID and Secret in the Modal settings of /sandbox, or choose another "+
 			"place to run commands.", shownFile(cfg))
 	}
 	_, err := terminal.SandboxResources(cfg)

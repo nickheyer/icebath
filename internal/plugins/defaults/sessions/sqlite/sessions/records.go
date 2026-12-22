@@ -399,8 +399,8 @@ func fillSession(ctx context.Context, tx *sql.Tx, id string, fill sessionFill) e
 }
 
 func (s *store) Get(ctx context.Context, id string) (*sessionsv1.Session, error) {
-	// Flush pending usage deltas before reading so usage totals are current.
-	s.FlushUsage(ctx, sessions.UsageFlushWait)
+	// Flush the session's own pending usage deltas before reading so its usage totals are current.
+	s.flushUsageOf(ctx, id, sessions.UsageFlushWait)
 	db, done, err := s.read(ctx)
 	if err != nil {
 		return nil, err

@@ -67,6 +67,7 @@ func (r *registrant) Tools() []tools.Def {
 				"category": tools.Property("string", "Optional category filter to narrow results"),
 			}),
 			Handler:  tools.Bind(r.list),
+			Returns:  listReturns(),
 			Effect:   tools.ReadOnly,
 			Parallel: true,
 			Search:   tools.Listed,
@@ -86,6 +87,7 @@ func (r *registrant) Tools() []tools.Def {
 				"file_path": tools.Property("string", "OPTIONAL: Path to a linked file within the skill (e.g., 'references/api.md', 'templates/config.yaml', 'scripts/validate.py'). Omit to get the main SKILL.md content."),
 			}),
 			Handler:  r.view,
+			Returns:  viewReturns(),
 			Effect:   tools.ReadOnly,
 			Parallel: true,
 			Search:   tools.Listed,
@@ -116,6 +118,7 @@ func (r *registrant) Tools() []tools.Def {
 			// The handler answers a missing operations array with an example of its shape.
 			Guides:      []string{"operations"},
 			Handler:     r.manage,
+			Returns:     manageReturns(),
 			Effect:      tools.Mutates,
 			WritesFiles: true,
 			Search:      tools.Listed,
@@ -424,13 +427,13 @@ func (r *registrant) Replaced(_ *config.Config, session, call, delivered string)
 	}
 }
 
-// hostedRefusal explains why a hosted agent cannot use tool, or returns "" when the profile runs on this computer.
+// hostedRefusal explains why a hosted agent cannot use tool, or returns "" when the profile runs on the server's computer.
 func hostedRefusal(cfg *config.Config, tool string) string {
 	if _, hosted := terminal.Hosted(cfg); !hosted {
 		return ""
 	}
-	return tool + " is not available to a hosted agent because it uses this computer's skill files. A hosted agent's tools run only in " +
-		"its own sandbox."
+	return tool + " is not available to a hosted agent because it uses the skill files on the server's computer. A hosted agent's tools " +
+		"run only in its own sandbox."
 }
 
 // Compacted clears cached view digests for session after context compaction so subsequent calls return full content.
@@ -545,6 +548,102 @@ func manageSchema(width int) map[string]any {
 			"description": "Ordered ops; each specifies its target skill (lowercase, hyphens/underscores, max 64 chars). Each action has its own shape; fields from another action are invalid.",
 			"items":       items,
 		},
+	})
+}
+
+// listReturns is the shape of a skills_list result.
+func listReturns() map[string]any {
+	return tools.Returned("", []string{"success"}, map[string]any{
+		"success":    tools.Property("boolean", "True when the skills were listed."),
+		"skills":     map[string]any{"type": "array", "items": tools.Shape(listed{}), "description": "Each skill with its name, description and category."},
+		"categories": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Categories of the skills."},
+		"count":      tools.Property("integer", "Number of skills."),
+		"hint":       tools.Property("string", "What to do next."),
+		"message":    tools.Property("string", "Words about the list."),
+		"error":      tools.Property("string", "Why the skills could not be listed."),
+	})
+}
+
+// viewReturns is the shape of a skill_view result (skills.Scope.View): a skill with what it needs to be ready, one of its files, the
+// answer to a view of a skill already read unchanged in this session, or why it could not be read.
+func viewReturns() map[string]any {
+	names := map[string]any{"type": "array", "items": map[string]any{"type": "string"}}
+	files := map[string]any{"type": []any{"object", "null"}, "additionalProperties": names,
+		"description": "Files of the skill by folder, such as references and templates."}
+	variable := tools.Returned("", []string{"name", "prompt"}, map[string]any{
+		"name":         tools.Property("string", "Name of the variable."),
+		"prompt":       tools.Property("string", "What to ask the person for."),
+		"help":         tools.Property("string", "Where to get its value."),
+		"required_for": tools.Property("string", "What needs it."),
+		"optional":     tools.Property("boolean", "True when the skill works without it."),
+	})
+	return tools.Returned("", []string{"success"}, map[string]any{
+		"success":                                tools.Property("boolean", "True when the skill was read."),
+		"name":                                   tools.Property("string", "Name of the skill."),
+		"description":                            map[string]any{"description": "What the skill is for, as its front matter gives it."},
+		"content":                                tools.Property("string", "The skill's file, or the file asked for."),
+		"path":                                   tools.Property("string", "File read, relative to the skills folder where it can be."),
+		"skill_dir":                              map[string]any{"type": []any{"string", "null"}, "description": "Folder of the skill."},
+		"tags":                                   names,
+		"related_skills":                         names,
+		"linked_files":                           files,
+		"usage_hint":                             map[string]any{"type": []any{"string", "null"}, "description": "How to read the linked files."},
+		"python":                                 tools.Property("string", "Python the skill's scripts run with."),
+		"deps_note":                              tools.Property("string", "What installing the skill's dependencies did."),
+		"compatibility":                          map[string]any{"description": "What the skill works with, as its front matter gives it."},
+		"metadata":                               map[string]any{"type": "object", "description": "Other data of the skill's front matter."},
+		"readiness_status":                       tools.Property("string", "Whether what the skill needs is in place."),
+		"setup_needed":                           tools.Property("boolean", "True when something the skill needs is missing."),
+		"setup_skipped":                          tools.Property("boolean", "True when the person skipped giving what it needs."),
+		"setup_note":                             tools.Property("string", "What is missing before the skill can be used."),
+		"setup_help":                             tools.Property("string", "Where to get what is missing."),
+		"setup_hint":                             tools.Property("string", "How to give what is missing."),
+		"required_environment_variables":         map[string]any{"type": "array", "items": variable, "description": "Variables the skill needs."},
+		"required_commands":                      names,
+		"missing_required_environment_variables": names,
+		"missing_credential_files":               names,
+		"missing_required_commands":              names,
+		"env_passthrough_refused":                tools.Property("string", "Credentials icebath never passes to the skill's commands."),
+		"file":                                   tools.Property("string", "File of the skill the answer is about."),
+		"file_type":                              tools.Property("string", "Extension of the file read."),
+		"is_binary":                              tools.Property("boolean", "True when the file is binary and content only describes it."),
+		"status":                                 tools.Property("string", "unchanged when the file was already read in this session."),
+		"dedup":                                  tools.Property("boolean", "True when the content was left out because it was already read."),
+		"content_returned":                       tools.Property("boolean", "False when the content was left out."),
+		"message":                                tools.Property("string", "Words about the view."),
+		"hint":                                   tools.Property("string", "What to do next."),
+		"available_skills":                       map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Skills that can be read, when the one asked for was not found."},
+		"available_files":                        files,
+		"error":                                  tools.Property("string", "Why the skill could not be read."),
+	})
+}
+
+// manageReturns is the shape of a skill_manage result (skills.Scope.Batch): the operations applied, a delete, a change staged for
+// review, or the operation that failed and why, with what that operation answered.
+func manageReturns() map[string]any {
+	row := tools.Returned("", []string{"name", "action", "file_path", "success"}, map[string]any{
+		"name":          tools.Property("string", "Skill the operation changed."),
+		"action":        tools.Property("string", "The operation."),
+		"file_path":     map[string]any{"type": []any{"string", "null"}, "description": "File of the skill it changed."},
+		"success":       tools.Property("boolean", "True: the operation was applied."),
+		"lint_warnings": map[string]any{"description": "What checking the skill's file found."},
+		"lint_hint":     tools.Property("string", "How to fix what the check found."),
+	})
+	return tools.Returned("", []string{"success"}, map[string]any{
+		"success":                  tools.Property("boolean", "True when the change was made or staged."),
+		"operations_applied":       tools.Property("integer", "Operations of the batch that were applied."),
+		"results":                  map[string]any{"type": "array", "items": row, "description": "Each operation applied."},
+		"message":                  tools.Property("string", "Words about the change."),
+		"staged":                   tools.Property("boolean", "True when the change waits for review in /skills pending."),
+		"pending_id":               tools.Property("string", "ID of the staged change."),
+		"_archived":                tools.Property("boolean", "True when a deleted skill was archived."),
+		"_locked":                  tools.Property("boolean", "True when the skill is locked and was not changed."),
+		"failed_index":             tools.Property("integer", "Index of the operation that failed."),
+		"completed_before_failure": tools.Property("integer", "Operations done, then rolled back, before the one that failed."),
+		"file_preview":             tools.Property("string", "Beginning of the file a patch did not match."),
+		"available_files":          map[string]any{"type": []any{"array", "null"}, "items": map[string]any{"type": "string"}, "description": "Files of the skill."},
+		"hint":                     tools.Property("string", "What to do next."),
+		"error":                    tools.Property("string", "Why the change was not made."),
 	})
 }
 

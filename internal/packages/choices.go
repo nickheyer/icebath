@@ -32,7 +32,7 @@ func (h *Packages) choicesPath(profile string) string {
 	return filepath.Join(h.own(profile), "choices.json")
 }
 
-// Memoized choices.json records; callers must clone maps before mutating.
+// Memoized choices.json records. Callers must clone maps before mutating.
 var keptChoices kept[choices]
 
 // choicesOf loads a profile's choices, returning an error if the file is corrupt.
@@ -141,7 +141,7 @@ func (h *Packages) usedWith(c choices, name string) bool {
 	return !p.optionalOn(CurrentTarget()) || p.Default && !c.removed[name]
 }
 
-// elsewhere loads choices for all other profiles; unreadable files set blind=true so shared packages are preserved.
+// elsewhere loads choices for all other profiles. Unreadable files set blind=true so shared packages are preserved.
 func (h *Packages) elsewhere(profile string) ([]choices, bool) {
 	var out []choices
 	blind := false

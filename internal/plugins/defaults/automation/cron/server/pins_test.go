@@ -59,7 +59,7 @@ func jobPins(t *testing.T, cfg *config.Config) (map[string][2]string, []string) 
 }
 
 // A job pinned to a provider the profile renames is pinned to it under its new name, and the delay its rate limit put on jobs stays on
-// it; one pinned to a provider the profile removes is unpinned, model and provider both, and the delay goes. A job pinned to another
+// it. One pinned to a provider the profile removes is unpinned, model and provider both, and the delay goes. A job pinned to another
 // provider, or to a model alone, is left as it is, and following the same change again changes nothing.
 func TestAJobPinnedToAProviderFollowsItsRenameAndRemoval(t *testing.T) {
 	ctx := t.Context()

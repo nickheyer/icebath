@@ -45,58 +45,66 @@ const (
 var (
 	workspaceServiceWhereSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_workspace_v1_workspace_proto.Services().ByName("WorkspaceService").Methods().ByName("Where"),
-			Procedure:  WorkspaceServiceWhereProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_workspace_v1_workspace_proto.Services().ByName("WorkspaceService").Methods().ByName("Where"),
+			Procedure:        WorkspaceServiceWhereProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	workspaceServiceListSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_workspace_v1_workspace_proto.Services().ByName("WorkspaceService").Methods().ByName("List"),
-			Procedure:  WorkspaceServiceListProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_workspace_v1_workspace_proto.Services().ByName("WorkspaceService").Methods().ByName("List"),
+			Procedure:        WorkspaceServiceListProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	workspaceServiceReadSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_workspace_v1_workspace_proto.Services().ByName("WorkspaceService").Methods().ByName("Read"),
-			Procedure:  WorkspaceServiceReadProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_workspace_v1_workspace_proto.Services().ByName("WorkspaceService").Methods().ByName("Read"),
+			Procedure:        WorkspaceServiceReadProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	workspaceServiceStreamSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeServer,
-			Schema:     v1.File_icebath_plugins_workspace_v1_workspace_proto.Services().ByName("WorkspaceService").Methods().ByName("Stream"),
-			Procedure:  WorkspaceServiceStreamProcedure,
+			StreamType:       connect.StreamTypeServer,
+			Schema:           v1.File_icebath_plugins_workspace_v1_workspace_proto.Services().ByName("WorkspaceService").Methods().ByName("Stream"),
+			Procedure:        WorkspaceServiceStreamProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	workspaceServiceStatSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_workspace_v1_workspace_proto.Services().ByName("WorkspaceService").Methods().ByName("Stat"),
-			Procedure:  WorkspaceServiceStatProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_workspace_v1_workspace_proto.Services().ByName("WorkspaceService").Methods().ByName("Stat"),
+			Procedure:        WorkspaceServiceStatProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	workspaceServiceWriteSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_workspace_v1_workspace_proto.Services().ByName("WorkspaceService").Methods().ByName("Write"),
-			Procedure:  WorkspaceServiceWriteProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_workspace_v1_workspace_proto.Services().ByName("WorkspaceService").Methods().ByName("Write"),
+			Procedure:        WorkspaceServiceWriteProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	workspaceServiceRenameSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_workspace_v1_workspace_proto.Services().ByName("WorkspaceService").Methods().ByName("Rename"),
-			Procedure:  WorkspaceServiceRenameProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_workspace_v1_workspace_proto.Services().ByName("WorkspaceService").Methods().ByName("Rename"),
+			Procedure:        WorkspaceServiceRenameProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	workspaceServiceGitSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_workspace_v1_workspace_proto.Services().ByName("WorkspaceService").Methods().ByName("Git"),
-			Procedure:  WorkspaceServiceGitProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_workspace_v1_workspace_proto.Services().ByName("WorkspaceService").Methods().ByName("Git"),
+			Procedure:        WorkspaceServiceGitProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 )
@@ -116,6 +124,7 @@ type WorkspaceServiceClient interface {
 	// Replaces a file's text atomically, creating the file when it is missing.
 	Write(context.Context, *v1.WriteRequest) (*v1.WriteResponse, error)
 	// Renames a file or folder within its parent folder, refusing to replace an existing name.
+	// A request sent again with the same request_id gets the first answer and does nothing twice.
 	Rename(context.Context, *v1.RenameRequest) (*v1.RenameResponse, error)
 	// Finds the git repository holding a path and its current branch.
 	Git(context.Context, *v1.GitRequest) (*v1.GitResponse, error)
@@ -164,6 +173,7 @@ type WorkspaceServiceHandler interface {
 	// Replaces a file's text atomically, creating the file when it is missing.
 	Write(context.Context, *v1.WriteRequest) (*v1.WriteResponse, error)
 	// Renames a file or folder within its parent folder, refusing to replace an existing name.
+	// A request sent again with the same request_id gets the first answer and does nothing twice.
 	Rename(context.Context, *v1.RenameRequest) (*v1.RenameResponse, error)
 	// Finds the git repository holding a path and its current branch.
 	Git(context.Context, *v1.GitRequest) (*v1.GitResponse, error)

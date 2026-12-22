@@ -1,11 +1,11 @@
 # syntax=docker/dockerfile:1
 # Entrypoint starts as root to remap UID/GID and configure /opt/data and Docker socket access, then drops privileges to user icebath.
 # Build: docker build .
-# Run:   docker run -p 127.0.0.1:7433:7433 -v icebath:/opt/data -e ICEBATH_UID=$(id -u) -e ICEBATH_GID=$(id -g) <image>
+# Run:   docker run -d -p 127.0.0.1:7433:7433 -e ICEBATH_SERVER_ADDRESS=0.0.0.0:7433 -e ICEBATH_SERVER_TOKEN=<password> -v icebath:/opt/data -e ICEBATH_UID=$(id -u) -e ICEBATH_GID=$(id -g) <image>
 # Set BINARY_SOURCE=release to copy a prebuilt goreleaser binary from <context>/<os>/<arch>/icebath.
 ARG BINARY_SOURCE=source
 
-# Cross-compile from source with CGO disabled; bind-mount .git for VCS stamping or pass VERSION, REVISION, and COMMITTED.
+# Cross-compile from source with CGO disabled. Bind-mount .git for VCS stamping, or pass VERSION, REVISION, and COMMITTED.
 FROM --platform=$BUILDPLATFORM golang:1.27.4-trixie@sha256:0265811751813d84b20ece57dc7af6c2f9832595c5e8dc3d138f05aca9f9bf28 AS build-source
 ARG TARGETOS
 ARG TARGETARCH
@@ -109,7 +109,7 @@ FROM debian:trixie-20261123-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e7436
 # Include TigerVNC and minimal Xfce desktop packages (set ICEBATH_DESKTOP=0 to omit).
 ARG ICEBATH_DESKTOP=1
 ARG DEBIAN_FRONTEND=noninteractive
-# Install CLI utilities, Chrome for Testing shared library dependencies, fonts, and optional Xfce/TigerVNC desktop.
+# Install the shell tools the agent's commands use, Chrome for Testing shared library dependencies, fonts, and optional Xfce/TigerVNC desktop.
 RUN <<'EOF'
 set -eu
 desktop=""
@@ -145,7 +145,7 @@ RUN groupadd --gid 10000 icebath \
 
 # Default configuration copied to /opt/data on first boot if missing.
 COPY --chmod=0644 <<'EOF' /opt/icebath/defaults/config.yaml
-# Bind all interfaces inside the container so Docker port publishing works; restrict exposure via host publish bindings.
+# Bind all interfaces inside the container so Docker port publishing works. The host's publish bindings restrict who reaches it.
 server:
   address: 0.0.0.0:7433
 EOF
@@ -191,7 +191,7 @@ COPY --chmod=0644 LICENSE THIRD_PARTY_NOTICES /usr/share/licenses/icebath/
 
 ARG CREATED=
 LABEL org.opencontainers.image.title="icebath" \
-      org.opencontainers.image.description="A tiling agentic harness and netrunner toolkit for a deep dive beyond the blackwall" \
+      org.opencontainers.image.description="A headless agentic harness and netrunner toolkit for a deep dive beyond the blackwall" \
       org.opencontainers.image.url="https://icebath.app" \
       org.opencontainers.image.documentation="https://icebath.app" \
       org.opencontainers.image.source="https://github.com/nickheyer/icebath" \
@@ -213,4 +213,3 @@ EXPOSE 7433
 STOPSIGNAL SIGTERM
 HEALTHCHECK --interval=30s --timeout=10s --start-period=60s --retries=3 CMD ["curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:7433/healthz"]
 ENTRYPOINT ["/usr/local/bin/icebath"]
-CMD ["server"]

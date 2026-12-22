@@ -113,7 +113,7 @@ func (s *store) Mark(ctx context.Context, mark *sessionsv1.MarkRequest) (*sessio
 func (s *store) Update(ctx context.Context, id string, change sessions.Change) error {
 	// Flush queued usage deltas before changing model or billing route so prior usage accounts against previous settings.
 	if change.Model != nil || change.Provider != nil || change.BaseURL != nil {
-		s.FlushUsage(ctx, sessions.UsageFlushWait)
+		s.flushUsageOf(ctx, id, sessions.UsageFlushWait)
 	}
 	if change.ApprovalMode != nil {
 		if err := approvalMode(*change.ApprovalMode); err != nil {

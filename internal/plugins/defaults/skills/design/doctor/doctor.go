@@ -66,8 +66,8 @@ func (c checks) node(_ context.Context, cfg *config.Config) ([]doctor.Finding, e
 	if cfg.GetBool(designconfig.HallmarkLint) || len(cfg.GetStringSlice(designconfig.HallmarkLintProjects)) > 0 {
 		status = doctor.Warn
 	}
-	return []doctor.Finding{{Status: status, Text: "Node is missing; Hallmark scripts and lint require it",
-		Fix: "Install Node in /programs, or run /hallmark-install.", Key: "missing",
+	return []doctor.Finding{{Status: status, Text: "Node is missing, and Hallmark scripts and lint require it",
+		Fix: "Run /hallmark-install, which installs Node, or install Node with your icebath client.", Key: "missing",
 		Repair: func(ctx context.Context) (string, error) {
 			if _, err := c.packs.Hallmark(ctx, cfg, true, "theme"); err != nil {
 				return "", err
@@ -96,9 +96,9 @@ func (c checks) engine(ctx context.Context, cfg *config.Config) ([]doctor.Findin
 	if !packs.HooksOff(cfg) {
 		status = doctor.Warn
 	}
-	return append(out, doctor.Finding{Status: status, Text: "Impeccable engine " + resolver.Pinned() + " is not installed; edit checks " +
-		"are skipped until installed", Detail: err.Error(), Fix: "Run /design engine install, or configure Engine executable in " +
-		"Design skills settings.", Key: "missing",
+	return append(out, doctor.Finding{Status: status, Text: "Impeccable engine " + resolver.Pinned() + " is not installed, so edit checks " +
+		"are skipped until it is", Detail: err.Error(), Fix: "Run /design engine install, or set " + designconfig.ImpeccableEngine +
+		" to an Impeccable executable.", Key: "missing",
 		Repair: func(ctx context.Context) (string, error) {
 			_, found, _, err := c.packs.Engine(ctx, cfg, true)
 			if err != nil {

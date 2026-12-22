@@ -6,8 +6,10 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"connectrpc.com/connect/v2"
+	"connectrpc.com/connect/v2/connectinprocess"
 
 	"github.com/nickheyer/icebath/v2/internal/auxiliary"
 	"github.com/nickheyer/icebath/v2/internal/config"
@@ -25,6 +27,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/transport"
 	speechv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/speech/v1"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/speech/v1/speechv1connect"
+	"github.com/nickheyer/icebath/v2/pkg/vad"
 )
 
 func TestServicesAndVoiceReportChosenAndResolvedVoice(t *testing.T) {
@@ -55,7 +58,7 @@ func TestServicesAndVoiceReportChosenAndResolvedVoice(t *testing.T) {
 		{Name: "cloud", Title: "Cloud Voice", Ready: func(*speech.Job) bool { return true }},
 	}})
 
-	srv := &service{config: cfg, speech: sp, profiles: pr, lives: map[string]*live{}, host: voice.NewHost(sp)}
+	srv := &service{config: cfg, speech: sp, profiles: pr, lives: map[string]*live{}, voice: voice.New(sp, cfg, pr, nil)}
 
 	// Under auto, Services reports Voice="" and Speaking="herald", and Voice mirrors Chosen="" with Title="Herald Voice".
 	listed, err := srv.Services(context.Background(), &speechv1.ServicesRequest{Profile: "default"})
@@ -139,7 +142,9 @@ func newTestService(t *testing.T) (*service, *config.Config, *speech.Speech, *pr
 			{Name: "openwakeword", Aliases: []string{"oww"}, Title: "openWakeWord"},
 		},
 	})
-	srv := &service{config: cfg, speech: sp, profiles: pr, lives: map[string]*live{}, host: voice.NewHost(sp)}
+	vo := voice.New(sp, cfg, pr, nil)
+	t.Cleanup(func() { _ = vo.Close() })
+	srv := &service{config: cfg, speech: sp, profiles: pr, lives: map[string]*live{}, voice: vo}
 	return srv, cfg, sp, pr
 }
 
@@ -304,9 +309,148 @@ func TestSpeechGuardsProtectMutatingProcedures(t *testing.T) {
 		speechv1connect.SpeechServiceRemoveProgramProcedure,
 		speechv1connect.SpeechServiceChooseProcedure,
 		speechv1connect.SpeechServiceSetWakeProcedure,
+		speechv1connect.SpeechServiceInstallEngineProcedure,
 	} {
 		if guards[procedure] != server.CanLower {
 			t.Errorf("Guards()[%s] = %q, want %q", procedure, guards[procedure], server.CanLower)
+		}
+	}
+	voiceGuards := (&voiceService{}).Guards()
+	for _, procedure := range []string{speechv1connect.VoiceServiceStartHereProcedure, speechv1connect.VoiceServiceStopHereProcedure} {
+		if voiceGuards[procedure] != server.CanLower {
+			t.Errorf("Guards()[%s] = %q, want %q", procedure, voiceGuards[procedure], server.CanLower)
+		}
+	}
+}
+
+func TestListenTranscribesTheWholeRecordingOfARecognizerThatDoesNotStream(t *testing.T) {
+	srv, cfg, sp, _ := newTestService(t)
+	recordings := make(chan *speech.Wave, 1)
+	sp.Register(speech.Services{Recognizing: []speech.Recognizer{{Name: "scribe", Title: "Scribe", Local: true, Rank: 1,
+		Transcribe: func(_ context.Context, _ *speech.Job, path string, _ speech.Hints) speech.Transcript {
+			w, err := speech.ReadWave(path)
+			if err != nil {
+				return speech.Failure(err.Error())
+			}
+			recordings <- w
+			return speech.Recognizer{Name: "scribe"}.Heard("take a note")
+		}}}})
+	if err := cfg.Set(speechconfig.STTProvider, "scribe"); err != nil {
+		t.Fatal(err)
+	}
+	services := connect.NewServer()
+	srv.Mount(services)
+	client := speechv1connect.NewSpeechServiceClient(connect.NewClient(connectinprocess.New(services)))
+	ctx := t.Context()
+	scratch := terminal.Scratch(cfg.ProfileDir(profile.Default))
+	kept := func() []string {
+		found, err := filepath.Glob(filepath.Join(scratch, "icebath-dictation-*"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return found
+	}
+	open := func() (speechv1connect.SpeechServiceListenClientStream, string) {
+		t.Helper()
+		stream, err := client.Listen(ctx, &speechv1.ListenRequest{Profile: profile.Default, Rate: speech.LiveRate, Endpoint: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { stream.Close() })
+		first, err := stream.Receive()
+		if opened := first.GetOpened(); err != nil || opened.GetId() == "" || opened.GetProvider() != "scribe" {
+			t.Fatalf("the first event = (%v, %v), want a session to feed, opened with the scribe", first, err)
+		}
+		return stream, first.GetOpened().GetId()
+	}
+	feed := func(id string, level int16, length time.Duration) {
+		t.Helper()
+		piece := make([]int16, speech.LiveRate/10)
+		for i := range piece {
+			piece[i] = level
+		}
+		for range int(length / (100 * time.Millisecond)) {
+			if _, err := client.Feed(ctx, &speechv1.FeedRequest{Id: id, Pcm: vad.Bytes(piece)}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+
+	// The server ends the audio once the user went quiet, and the end transcribes all of it at once.
+	stream, id := open()
+	feed(id, 1000, time.Second)
+	feed(id, 0, 4*time.Second)
+	if ended, err := stream.Receive(); err != nil || !ended.GetEnded() {
+		t.Fatalf("after the user went quiet = (%v, %v), want the server's end of speech", ended, err)
+	}
+	if _, err := client.Feed(ctx, &speechv1.FeedRequest{Id: id, End: true}); err != nil {
+		t.Fatal(err)
+	}
+	last, err := stream.Receive()
+	if final := last.GetFinal(); err != nil || !final.GetSuccess() || final.GetText() != "take a note" || final.GetProvider() != "scribe" {
+		t.Fatalf("the last event = (%v, %v), want the scribe's transcript of the recording", last, err)
+	}
+	select {
+	case w := <-recordings:
+		if w.Rate != speech.LiveRate || w.Channels != 1 || w.Width != 2 || len(w.Frames) != 5*speech.LiveRate*2 {
+			t.Fatalf("the recording is %d Hz, %d channels, %d bytes per sample and %d bytes long, want all 5 seconds fed as 16 kHz mono PCM",
+				w.Rate, w.Channels, w.Width, len(w.Frames))
+		}
+	default:
+		t.Fatal("the recognizer was given no recording")
+	}
+	if found := kept(); len(found) != 0 {
+		t.Fatalf("recordings left behind: %v", found)
+	}
+
+	// A cancelled dictation drops its recording.
+	stream, id = open()
+	feed(id, 1000, 500*time.Millisecond)
+	if _, err := client.Feed(ctx, &speechv1.FeedRequest{Id: id, Cancel: true}); err != nil {
+		t.Fatal(err)
+	}
+	if last, err := stream.Receive(); err != nil || last.GetFinal().GetError() != "cancelled" {
+		t.Fatalf("after a cancel = (%v, %v), want the cancelled transcript", last, err)
+	}
+	if found := kept(); len(found) != 0 {
+		t.Fatalf("a cancelled recording was left behind: %v", found)
+	}
+
+	// A profile that cannot transcribe is refused at once, with why and what fixes it.
+	if err := cfg.Set(speechconfig.STTEnabled, false); err != nil {
+		t.Fatal(err)
+	}
+	refused, err := client.Listen(ctx, &speechv1.ListenRequest{Profile: profile.Default, Rate: speech.LiveRate})
+	if err == nil {
+		t.Cleanup(func() { refused.Close() })
+		_, err = refused.Receive()
+	}
+	if connect.CodeOf(err) != connect.CodeFailedPrecondition || !strings.Contains(err.Error(), "Transcribe is off") {
+		t.Fatalf("Listen with transcription off = %v, want FailedPrecondition saying that Transcribe is off", err)
+	}
+}
+
+func TestMicrophonesAndSpeakersSelectTheSettingsDevice(t *testing.T) {
+	found := []voice.AudioDevice{
+		{Name: "USB Mic", Host: "ALSA", Value: "USB Mic, ALSA", Index: 3},
+		{Name: "USB Mic", Host: "PulseAudio", Value: "USB Mic, PulseAudio", Index: 4},
+		{Name: "Built-in", Host: "ALSA", Default: true, Value: "Built-in", Index: 5},
+	}
+	for _, c := range []struct {
+		held    string
+		at      int
+		warning string
+	}{
+		{"", 2, ""},
+		{"built-in", 2, ""},
+		{"usb pulse", 1, ""},
+		{"USB Mic", -1, "matches 2 devices"},
+		{"nothing here", -1, "does not match any listed device"},
+		{"4", 1, "uses device index 4"},
+	} {
+		picked := voice.Select(found, c.held, c.held, "Microphone (wake_word.input_device)", "Wake word detection")
+		if picked.At != c.at || !strings.Contains(picked.Warning, c.warning) || c.warning == "" && picked.Warning != "" {
+			t.Errorf("Select(%q) = %+v, want device %d and a warning with %q", c.held, picked, c.at, c.warning)
 		}
 	}
 }

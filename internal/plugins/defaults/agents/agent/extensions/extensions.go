@@ -72,7 +72,7 @@ func (a answers) Answers() []extensions.Answer {
 			Trust: "Asks you questions in your sessions and reads your answers, including secrets.", Limit: 5 * time.Minute,
 			Most: time.Hour, Often: 30, Together: 2, Serve: a.ask},
 		{Request: &protocolv1.SideQuestion{}, Name: "side_question", Grant: "side_questions", Noun: "side questions to your agent",
-			Trust:  "Asks your agent questions about your sessions; the model reads the full conversation and spends main-model tokens.",
+			Trust:  "Asks your agent questions about your sessions. The model reads the full conversation and spends main-model tokens.",
 			Starts: true, Limit: time.Minute, Most: 3 * time.Minute, Often: 10, Together: 1, Serve: a.side},
 		{Request: &protocolv1.SessionFork{}, Name: "session_fork", Grant: "session_forks", Noun: forks, Trust: forking, Starts: true,
 			Limit: time.Minute, Often: 10, Together: 1, Serve: a.fork},
@@ -538,12 +538,12 @@ func (a answers) NoteOpen(ctx context.Context, cfg *config.Config, text string) 
 	return a.agent.NoteOpen(ctx, cfg, text)
 }
 
-// PostMessage shows an extension message in a session with no chat link (extensions.Poster); from is the posting extension's name.
+// PostMessage shows an extension message in a session with no chat link (extensions.Poster). From is the posting extension's name.
 func (a answers) PostMessage(ctx context.Context, cfg *config.Config, session, from, text string) (extensions.Post, bool, error) {
 	return a.agent.PostMessage(ctx, cfg, session, from, text)
 }
 
-// EditMessage replaces a message PostMessage showed (extensions.Poster); from is the posting extension's name.
+// EditMessage replaces a message PostMessage showed (extensions.Poster). From is the posting extension's name.
 func (a answers) EditMessage(ctx context.Context, cfg *config.Config, session, from, message, text string) (extensions.Post, error) {
 	return a.agent.EditMessage(ctx, cfg, session, from, message, text)
 }

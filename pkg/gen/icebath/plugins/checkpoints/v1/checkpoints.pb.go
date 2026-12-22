@@ -7,6 +7,8 @@
 package checkpointsv1
 
 import (
+	_ "github.com/nickheyer/icebath/v2/pkg/gen/icebath/options/v1"
+	v1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/tools/v1"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	timestamppb "google.golang.org/protobuf/types/known/timestamppb"
@@ -22,16 +24,22 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
+// One checkpoint of a project.
 type Checkpoint struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Hash  string                 `protobuf:"bytes,1,opt,name=hash,proto3" json:"hash,omitempty"`
-	Short string                 `protobuf:"bytes,2,opt,name=short,proto3" json:"short,omitempty"`
-	When  *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=when,proto3" json:"when,omitempty"`
+	// Full commit hash of the checkpoint.
+	Hash string `protobuf:"bytes,1,opt,name=hash,proto3" json:"hash,omitempty"`
+	// Short hash a restore accepts.
+	Short string `protobuf:"bytes,2,opt,name=short,proto3" json:"short,omitempty"`
+	// When the checkpoint was saved.
+	When *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=when,proto3" json:"when,omitempty"`
 	// Snapshot trigger reason, such as "before patch".
 	Reason string `protobuf:"bytes,4,opt,name=reason,proto3" json:"reason,omitempty"`
 	// Diff summary relative to the preceding checkpoint.
-	Files         int32 `protobuf:"varint,5,opt,name=files,proto3" json:"files,omitempty"`
-	Insertions    int32 `protobuf:"varint,6,opt,name=insertions,proto3" json:"insertions,omitempty"`
+	Files int32 `protobuf:"varint,5,opt,name=files,proto3" json:"files,omitempty"`
+	// Lines added since the preceding checkpoint.
+	Insertions int32 `protobuf:"varint,6,opt,name=insertions,proto3" json:"insertions,omitempty"`
+	// Lines removed since the preceding checkpoint.
 	Deletions     int32 `protobuf:"varint,7,opt,name=deletions,proto3" json:"deletions,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -117,8 +125,9 @@ func (x *Checkpoint) GetDeletions() int32 {
 }
 
 type ListRequest struct {
-	state     protoimpl.MessageState `protogen:"open.v1"`
-	SessionId string                 `protobuf:"bytes,1,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Session whose project's checkpoints are listed.
+	SessionId string `protobuf:"bytes,1,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
 	// Target profile name; defaults to the active profile if empty. Sessions in other profiles are not matched.
 	Profile       string `protobuf:"bytes,2,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -173,10 +182,11 @@ type ListResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Indicates whether checkpoints are enabled for the session's profile.
 	Enabled bool `protobuf:"varint,1,opt,name=enabled,proto3" json:"enabled,omitempty"`
-	// Reason local checkpoints cannot serve the session's terminal backend, or empty if supported.
+	// Reason local checkpoints cannot serve the session's command backend, or empty if supported.
 	Refusal string `protobuf:"bytes,2,opt,name=refusal,proto3" json:"refusal,omitempty"`
 	// Project directory path covered by the checkpoints.
-	Directory   string        `protobuf:"bytes,3,opt,name=directory,proto3" json:"directory,omitempty"`
+	Directory string `protobuf:"bytes,3,opt,name=directory,proto3" json:"directory,omitempty"`
+	// The project's checkpoints, newest first.
 	Checkpoints []*Checkpoint `protobuf:"bytes,4,rep,name=checkpoints,proto3" json:"checkpoints,omitempty"`
 	// Session profile name governing checkpoint settings.
 	Profile       string `protobuf:"bytes,5,opt,name=profile,proto3" json:"profile,omitempty"`
@@ -250,8 +260,9 @@ func (x *ListResponse) GetProfile() string {
 }
 
 type DiffRequest struct {
-	state     protoimpl.MessageState `protogen:"open.v1"`
-	SessionId string                 `protobuf:"bytes,1,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Session whose project is compared.
+	SessionId string `protobuf:"bytes,1,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
 	// 1-based list index or commit hash of the target checkpoint.
 	Checkpoint string `protobuf:"bytes,2,opt,name=checkpoint,proto3" json:"checkpoint,omitempty"`
 	// Target profile name; defaults to the active profile if empty. Sessions in other profiles are not matched.
@@ -312,10 +323,16 @@ func (x *DiffRequest) GetProfile() string {
 }
 
 type DiffResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Hash          string                 `protobuf:"bytes,1,opt,name=hash,proto3" json:"hash,omitempty"`
-	Stat          string                 `protobuf:"bytes,2,opt,name=stat,proto3" json:"stat,omitempty"`
-	Diff          string                 `protobuf:"bytes,3,opt,name=diff,proto3" json:"diff,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Full hash of the checkpoint compared against.
+	Hash string `protobuf:"bytes,1,opt,name=hash,proto3" json:"hash,omitempty"`
+	// Summary of the changed files, as `git diff --stat` prints it.
+	Stat string `protobuf:"bytes,2,opt,name=stat,proto3" json:"stat,omitempty"`
+	// The changes as a unified diff.
+	Diff string `protobuf:"bytes,3,opt,name=diff,proto3" json:"diff,omitempty"`
+	// Every line of diff with its kind, classified with the hunk counts taken into account, so a "---" or "+++" line inside a hunk is a
+	// removed or added line and not a file header.
+	Lines         []*v1.DiffLine `protobuf:"bytes,4,rep,name=lines,proto3" json:"lines,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -371,9 +388,17 @@ func (x *DiffResponse) GetDiff() string {
 	return ""
 }
 
+func (x *DiffResponse) GetLines() []*v1.DiffLine {
+	if x != nil {
+		return x.Lines
+	}
+	return nil
+}
+
 type RestoreRequest struct {
-	state     protoimpl.MessageState `protogen:"open.v1"`
-	SessionId string                 `protobuf:"bytes,1,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Session whose project is restored.
+	SessionId string `protobuf:"bytes,1,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
 	// 1-based list index or commit hash of the target checkpoint.
 	Checkpoint string `protobuf:"bytes,2,opt,name=checkpoint,proto3" json:"checkpoint,omitempty"`
 	// Relative path of a single file to restore, or empty to restore all files.
@@ -381,7 +406,10 @@ type RestoreRequest struct {
 	// Overwrites user modifications made since the checkpoint when true.
 	All bool `protobuf:"varint,4,opt,name=all,proto3" json:"all,omitempty"`
 	// Target profile name; defaults to the active profile if empty. Sessions in other profiles are not matched.
-	Profile       string `protobuf:"bytes,5,opt,name=profile,proto3" json:"profile,omitempty"`
+	Profile string `protobuf:"bytes,5,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,6,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -451,18 +479,32 @@ func (x *RestoreRequest) GetProfile() string {
 	return ""
 }
 
+func (x *RestoreRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
 type RestoreResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Short hash of the restored checkpoint and its trigger reason.
+	// Short hash of the restored checkpoint.
 	RestoredTo string `protobuf:"bytes,1,opt,name=restored_to,json=restoredTo,proto3" json:"restored_to,omitempty"`
-	Reason     string `protobuf:"bytes,2,opt,name=reason,proto3" json:"reason,omitempty"`
-	Directory  string `protobuf:"bytes,3,opt,name=directory,proto3" json:"directory,omitempty"`
-	File       string `protobuf:"bytes,4,opt,name=file,proto3" json:"file,omitempty"`
+	// Trigger reason of the restored checkpoint.
+	Reason string `protobuf:"bytes,2,opt,name=reason,proto3" json:"reason,omitempty"`
+	// Project directory the restore wrote to.
+	Directory string `protobuf:"bytes,3,opt,name=directory,proto3" json:"directory,omitempty"`
+	// Relative path of the single file restored, or empty when the whole project was.
+	File string `protobuf:"bytes,4,opt,name=file,proto3" json:"file,omitempty"`
 	// Indicates whether user edits made since the checkpoint were preserved.
-	Safe          bool     `protobuf:"varint,5,opt,name=safe,proto3" json:"safe,omitempty"`
-	Restored      []string `protobuf:"bytes,6,rep,name=restored,proto3" json:"restored,omitempty"`
-	KeptEdits     []string `protobuf:"bytes,7,rep,name=kept_edits,json=keptEdits,proto3" json:"kept_edits,omitempty"`
-	KeptOversize  []string `protobuf:"bytes,8,rep,name=kept_oversize,json=keptOversize,proto3" json:"kept_oversize,omitempty"`
+	Safe bool `protobuf:"varint,5,opt,name=safe,proto3" json:"safe,omitempty"`
+	// Relative paths the restore wrote.
+	Restored []string `protobuf:"bytes,6,rep,name=restored,proto3" json:"restored,omitempty"`
+	// Relative paths left as they are because the user changed them since the checkpoint.
+	KeptEdits []string `protobuf:"bytes,7,rep,name=kept_edits,json=keptEdits,proto3" json:"kept_edits,omitempty"`
+	// Relative paths left as they are because they were too large or unreadable when the checkpoint was saved.
+	KeptOversize []string `protobuf:"bytes,8,rep,name=kept_oversize,json=keptOversize,proto3" json:"kept_oversize,omitempty"`
+	// Relative paths the restore could not delete.
 	FailedDeletes []string `protobuf:"bytes,9,rep,name=failed_deletes,json=failedDeletes,proto3" json:"failed_deletes,omitempty"`
 	// Short hash of the checkpoint that holds the files as they were right before this restore, which undoing the rollback returns to.
 	// Empty when no such checkpoint exists, in which case the rollback cannot be undone.
@@ -635,15 +677,21 @@ func (x *StatusRequest) GetProfile() string {
 	return ""
 }
 
+// A project the checkpoint store keeps checkpoints for.
 type Project struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Hash    string                 `protobuf:"bytes,1,opt,name=hash,proto3" json:"hash,omitempty"`
-	Workdir string                 `protobuf:"bytes,2,opt,name=workdir,proto3" json:"workdir,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Key of the project in the store, which PruneRequest.confirmed names.
+	Hash string `protobuf:"bytes,1,opt,name=hash,proto3" json:"hash,omitempty"`
+	// Folder of the project.
+	Workdir string `protobuf:"bytes,2,opt,name=workdir,proto3" json:"workdir,omitempty"`
 	// Indicates whether the project directory currently exists on disk.
-	Exists        bool                   `protobuf:"varint,3,opt,name=exists,proto3" json:"exists,omitempty"`
-	Created       *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=created,proto3" json:"created,omitempty"`
-	Touched       *timestamppb.Timestamp `protobuf:"bytes,5,opt,name=touched,proto3" json:"touched,omitempty"`
-	Commits       int32                  `protobuf:"varint,6,opt,name=commits,proto3" json:"commits,omitempty"`
+	Exists bool `protobuf:"varint,3,opt,name=exists,proto3" json:"exists,omitempty"`
+	// When the first checkpoint of the project was saved.
+	Created *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=created,proto3" json:"created,omitempty"`
+	// When the last checkpoint of the project was saved.
+	Touched *timestamppb.Timestamp `protobuf:"bytes,5,opt,name=touched,proto3" json:"touched,omitempty"`
+	// Number of checkpoints the project has.
+	Commits       int32 `protobuf:"varint,6,opt,name=commits,proto3" json:"commits,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -720,10 +768,14 @@ func (x *Project) GetCommits() int32 {
 	return 0
 }
 
+// A folder left from the checkpoint format before the current store.
 type Archive struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
-	Bytes         int64                  `protobuf:"varint,2,opt,name=bytes,proto3" json:"bytes,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Folder name.
+	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	// Disk use in bytes.
+	Bytes int64 `protobuf:"varint,2,opt,name=bytes,proto3" json:"bytes,omitempty"`
+	// When the folder last changed.
 	Modified      *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=modified,proto3" json:"modified,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -781,14 +833,21 @@ func (x *Archive) GetModified() *timestamppb.Timestamp {
 }
 
 type StatusResponse struct {
-	state       protoimpl.MessageState `protogen:"open.v1"`
-	Base        string                 `protobuf:"bytes,1,opt,name=base,proto3" json:"base,omitempty"`
-	Exists      bool                   `protobuf:"varint,2,opt,name=exists,proto3" json:"exists,omitempty"`
-	StoreBytes  int64                  `protobuf:"varint,3,opt,name=store_bytes,json=storeBytes,proto3" json:"store_bytes,omitempty"`
-	LegacyBytes int64                  `protobuf:"varint,4,opt,name=legacy_bytes,json=legacyBytes,proto3" json:"legacy_bytes,omitempty"`
-	TotalBytes  int64                  `protobuf:"varint,5,opt,name=total_bytes,json=totalBytes,proto3" json:"total_bytes,omitempty"`
-	Projects    []*Project             `protobuf:"bytes,6,rep,name=projects,proto3" json:"projects,omitempty"`
-	Archives    []*Archive             `protobuf:"bytes,7,rep,name=archives,proto3" json:"archives,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Folder of the profile's checkpoint store.
+	Base string `protobuf:"bytes,1,opt,name=base,proto3" json:"base,omitempty"`
+	// True when the store folder exists.
+	Exists bool `protobuf:"varint,2,opt,name=exists,proto3" json:"exists,omitempty"`
+	// Bytes the current store takes.
+	StoreBytes int64 `protobuf:"varint,3,opt,name=store_bytes,json=storeBytes,proto3" json:"store_bytes,omitempty"`
+	// Bytes the legacy archives take.
+	LegacyBytes int64 `protobuf:"varint,4,opt,name=legacy_bytes,json=legacyBytes,proto3" json:"legacy_bytes,omitempty"`
+	// Bytes the whole checkpoint folder takes.
+	TotalBytes int64 `protobuf:"varint,5,opt,name=total_bytes,json=totalBytes,proto3" json:"total_bytes,omitempty"`
+	// Projects with checkpoints.
+	Projects []*Project `protobuf:"bytes,6,rep,name=projects,proto3" json:"projects,omitempty"`
+	// Legacy archives ClearLegacy deletes.
+	Archives []*Archive `protobuf:"bytes,7,rep,name=archives,proto3" json:"archives,omitempty"`
 	// Cleanup guidance when checkpoints are enabled and store size meets or exceeds its limit, or empty otherwise.
 	Footprint string `protobuf:"bytes,8,opt,name=footprint,proto3" json:"footprint,omitempty"`
 	// Profile name owning the checkpoint store.
@@ -892,17 +951,23 @@ func (x *StatusResponse) GetProfile() string {
 
 type PruneRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Removes projects without snapshots in this many days; disabled when zero.
-	RetentionDays int32 `protobuf:"varint,1,opt,name=retention_days,json=retentionDays,proto3" json:"retention_days,omitempty"`
-	// Target maximum store size in megabytes; disabled when zero.
-	MaxSizeMb int32 `protobuf:"varint,2,opt,name=max_size_mb,json=maxSizeMb,proto3" json:"max_size_mb,omitempty"`
-	// Removes projects with missing directories on disk.
-	Orphans bool `protobuf:"varint,3,opt,name=orphans,proto3" json:"orphans,omitempty"`
-	// Restricts orphan pruning to project hashes listed in allow.
-	AllowListed bool     `protobuf:"varint,4,opt,name=allow_listed,json=allowListed,proto3" json:"allow_listed,omitempty"`
-	Allow       []string `protobuf:"bytes,5,rep,name=allow,proto3" json:"allow,omitempty"`
+	// Deletes projects with no checkpoint saved in this many days. Unset uses the profile's tools.checkpoints.retention_days with its
+	// references resolved, and zero keeps projects whatever their age. Negative is refused with InvalidArgument.
+	RetentionDays *int32 `protobuf:"varint,1,opt,name=retention_days,json=retentionDays,proto3,oneof" json:"retention_days,omitempty"`
+	// Drops the oldest checkpoints until the store takes at most this many megabytes, always keeping each project's newest. Unset uses
+	// the profile's tools.checkpoints.max_total_size_mb with its references resolved, and zero sets no limit. Negative is refused with
+	// InvalidArgument.
+	MaxSizeMb *int32 `protobuf:"varint,2,opt,name=max_size_mb,json=maxSizeMb,proto3,oneof" json:"max_size_mb,omitempty"`
 	// Target profile name; defaults to the active profile if empty.
-	Profile       string `protobuf:"bytes,6,opt,name=profile,proto3" json:"profile,omitempty"`
+	Profile string `protobuf:"bytes,6,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Hashes of projects whose folder is gone that may be deleted, as PruneResponse.missing lists them. Only those are deleted for a
+	// missing folder; a hash of a project whose folder exists, or of no project, deletes nothing.
+	Confirmed []string `protobuf:"bytes,7,rep,name=confirmed,proto3" json:"confirmed,omitempty"`
+	// If true, deletes nothing and reports what a prune with the same request would delete.
+	DryRun bool `protobuf:"varint,8,opt,name=dry_run,json=dryRun,proto3" json:"dry_run,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,9,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -938,38 +1003,17 @@ func (*PruneRequest) Descriptor() ([]byte, []int) {
 }
 
 func (x *PruneRequest) GetRetentionDays() int32 {
-	if x != nil {
-		return x.RetentionDays
+	if x != nil && x.RetentionDays != nil {
+		return *x.RetentionDays
 	}
 	return 0
 }
 
 func (x *PruneRequest) GetMaxSizeMb() int32 {
-	if x != nil {
-		return x.MaxSizeMb
+	if x != nil && x.MaxSizeMb != nil {
+		return *x.MaxSizeMb
 	}
 	return 0
-}
-
-func (x *PruneRequest) GetOrphans() bool {
-	if x != nil {
-		return x.Orphans
-	}
-	return false
-}
-
-func (x *PruneRequest) GetAllowListed() bool {
-	if x != nil {
-		return x.AllowListed
-	}
-	return false
-}
-
-func (x *PruneRequest) GetAllow() []string {
-	if x != nil {
-		return x.Allow
-	}
-	return nil
 }
 
 func (x *PruneRequest) GetProfile() string {
@@ -979,13 +1023,50 @@ func (x *PruneRequest) GetProfile() string {
 	return ""
 }
 
+func (x *PruneRequest) GetConfirmed() []string {
+	if x != nil {
+		return x.Confirmed
+	}
+	return nil
+}
+
+func (x *PruneRequest) GetDryRun() bool {
+	if x != nil {
+		return x.DryRun
+	}
+	return false
+}
+
+func (x *PruneRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
 type PruneResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Scanned       int32                  `protobuf:"varint,1,opt,name=scanned,proto3" json:"scanned,omitempty"`
-	Orphans       int32                  `protobuf:"varint,2,opt,name=orphans,proto3" json:"orphans,omitempty"`
-	Stale         int32                  `protobuf:"varint,3,opt,name=stale,proto3" json:"stale,omitempty"`
-	Errors        int32                  `protobuf:"varint,4,opt,name=errors,proto3" json:"errors,omitempty"`
-	Freed         int64                  `protobuf:"varint,5,opt,name=freed,proto3" json:"freed,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Projects looked at.
+	Scanned int32 `protobuf:"varint,1,opt,name=scanned,proto3" json:"scanned,omitempty"`
+	// Projects deleted, or in a dry run that would be, because their folder is gone and the request confirmed them.
+	Orphans int32 `protobuf:"varint,2,opt,name=orphans,proto3" json:"orphans,omitempty"`
+	// Projects and legacy archives deleted, or in a dry run that would be, because nothing was saved in them for the retention period.
+	Stale int32 `protobuf:"varint,3,opt,name=stale,proto3" json:"stale,omitempty"`
+	// Deletions that failed. The server log says why.
+	Errors int32 `protobuf:"varint,4,opt,name=errors,proto3" json:"errors,omitempty"`
+	// Bytes freed. In a dry run, the bytes the legacy archives that would go take.
+	Freed int64 `protobuf:"varint,5,opt,name=freed,proto3" json:"freed,omitempty"`
+	// Projects whose folder is gone that were kept because the request did not confirm them. Prune again with their hashes in confirmed
+	// to delete them.
+	Missing []*Project `protobuf:"bytes,6,rep,name=missing,proto3" json:"missing,omitempty"`
+	// Projects deleted, or in a dry run the ones that would be.
+	Deleted []*Project `protobuf:"bytes,7,rep,name=deleted,proto3" json:"deleted,omitempty"`
+	// Retention in days the prune used: the request's, or the profile's setting.
+	RetentionDays int32 `protobuf:"varint,8,opt,name=retention_days,json=retentionDays,proto3" json:"retention_days,omitempty"`
+	// Size limit in megabytes the prune used: the request's, or the profile's setting. Zero is no limit.
+	MaxSizeMb int32 `protobuf:"varint,9,opt,name=max_size_mb,json=maxSizeMb,proto3" json:"max_size_mb,omitempty"`
+	// In a dry run, how many bytes the store is over its size limit, which the prune would free by dropping the oldest checkpoints.
+	Over          int64 `protobuf:"varint,10,opt,name=over,proto3" json:"over,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1055,10 +1136,48 @@ func (x *PruneResponse) GetFreed() int64 {
 	return 0
 }
 
+func (x *PruneResponse) GetMissing() []*Project {
+	if x != nil {
+		return x.Missing
+	}
+	return nil
+}
+
+func (x *PruneResponse) GetDeleted() []*Project {
+	if x != nil {
+		return x.Deleted
+	}
+	return nil
+}
+
+func (x *PruneResponse) GetRetentionDays() int32 {
+	if x != nil {
+		return x.RetentionDays
+	}
+	return 0
+}
+
+func (x *PruneResponse) GetMaxSizeMb() int32 {
+	if x != nil {
+		return x.MaxSizeMb
+	}
+	return 0
+}
+
+func (x *PruneResponse) GetOver() int64 {
+	if x != nil {
+		return x.Over
+	}
+	return 0
+}
+
 type ClearRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Target profile name; defaults to the active profile if empty.
-	Profile       string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,2,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1100,9 +1219,17 @@ func (x *ClearRequest) GetProfile() string {
 	return ""
 }
 
+func (x *ClearRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
 type ClearResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Freed         int64                  `protobuf:"varint,1,opt,name=freed,proto3" json:"freed,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Bytes freed.
+	Freed         int64 `protobuf:"varint,1,opt,name=freed,proto3" json:"freed,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1147,7 +1274,10 @@ func (x *ClearResponse) GetFreed() int64 {
 type ClearLegacyRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Target profile name; defaults to the active profile if empty.
-	Profile       string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,2,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1189,11 +1319,21 @@ func (x *ClearLegacyRequest) GetProfile() string {
 	return ""
 }
 
+func (x *ClearLegacyRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
 type ClearLegacyResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Deleted       int32                  `protobuf:"varint,1,opt,name=deleted,proto3" json:"deleted,omitempty"`
-	Freed         int64                  `protobuf:"varint,2,opt,name=freed,proto3" json:"freed,omitempty"`
-	Errors        int32                  `protobuf:"varint,3,opt,name=errors,proto3" json:"errors,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Legacy archives deleted.
+	Deleted int32 `protobuf:"varint,1,opt,name=deleted,proto3" json:"deleted,omitempty"`
+	// Bytes freed.
+	Freed int64 `protobuf:"varint,2,opt,name=freed,proto3" json:"freed,omitempty"`
+	// Archives that could not be deleted.
+	Errors        int32 `protobuf:"varint,3,opt,name=errors,proto3" json:"errors,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1253,7 +1393,7 @@ var File_icebath_plugins_checkpoints_v1_checkpoints_proto protoreflect.FileDescr
 
 const file_icebath_plugins_checkpoints_v1_checkpoints_proto_rawDesc = "" +
 	"\n" +
-	"0icebath/plugins/checkpoints/v1/checkpoints.proto\x12\x1eicebath.plugins.checkpoints.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"\xd2\x01\n" +
+	"0icebath/plugins/checkpoints/v1/checkpoints.proto\x12\x1eicebath.plugins.checkpoints.v1\x1a\x1fgoogle/protobuf/timestamp.proto\x1a icebath/options/v1/options.proto\x1a\x1cicebath/tools/v1/tools.proto\"\xd2\x01\n" +
 	"\n" +
 	"Checkpoint\x12\x12\n" +
 	"\x04hash\x18\x01 \x01(\tR\x04hash\x12\x14\n" +
@@ -1281,11 +1421,12 @@ const file_icebath_plugins_checkpoints_v1_checkpoints_proto_rawDesc = "" +
 	"\n" +
 	"checkpoint\x18\x02 \x01(\tR\n" +
 	"checkpoint\x12\x18\n" +
-	"\aprofile\x18\x03 \x01(\tR\aprofile\"J\n" +
+	"\aprofile\x18\x03 \x01(\tR\aprofile\"|\n" +
 	"\fDiffResponse\x12\x12\n" +
 	"\x04hash\x18\x01 \x01(\tR\x04hash\x12\x12\n" +
 	"\x04stat\x18\x02 \x01(\tR\x04stat\x12\x12\n" +
-	"\x04diff\x18\x03 \x01(\tR\x04diff\"\x8f\x01\n" +
+	"\x04diff\x18\x03 \x01(\tR\x04diff\x120\n" +
+	"\x05lines\x18\x04 \x03(\v2\x1a.icebath.tools.v1.DiffLineR\x05lines\"\xae\x01\n" +
 	"\x0eRestoreRequest\x12\x1d\n" +
 	"\n" +
 	"session_id\x18\x01 \x01(\tR\tsessionId\x12\x1e\n" +
@@ -1294,7 +1435,9 @@ const file_icebath_plugins_checkpoints_v1_checkpoints_proto_rawDesc = "" +
 	"checkpoint\x12\x12\n" +
 	"\x04file\x18\x03 \x01(\tR\x04file\x12\x10\n" +
 	"\x03all\x18\x04 \x01(\bR\x03all\x12\x18\n" +
-	"\aprofile\x18\x05 \x01(\tR\aprofile\"\xe1\x02\n" +
+	"\aprofile\x18\x05 \x01(\tR\aprofile\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x06 \x01(\tR\trequestId\"\xe1\x02\n" +
 	"\x0fRestoreResponse\x12\x1f\n" +
 	"\vrestored_to\x18\x01 \x01(\tR\n" +
 	"restoredTo\x12\x16\n" +
@@ -1335,38 +1478,51 @@ const file_icebath_plugins_checkpoints_v1_checkpoints_proto_rawDesc = "" +
 	"\bprojects\x18\x06 \x03(\v2'.icebath.plugins.checkpoints.v1.ProjectR\bprojects\x12C\n" +
 	"\barchives\x18\a \x03(\v2'.icebath.plugins.checkpoints.v1.ArchiveR\barchives\x12\x1c\n" +
 	"\tfootprint\x18\b \x01(\tR\tfootprint\x12\x18\n" +
-	"\aprofile\x18\t \x01(\tR\aprofile\"\xc2\x01\n" +
-	"\fPruneRequest\x12%\n" +
-	"\x0eretention_days\x18\x01 \x01(\x05R\rretentionDays\x12\x1e\n" +
-	"\vmax_size_mb\x18\x02 \x01(\x05R\tmaxSizeMb\x12\x18\n" +
-	"\aorphans\x18\x03 \x01(\bR\aorphans\x12!\n" +
-	"\fallow_listed\x18\x04 \x01(\bR\vallowListed\x12\x14\n" +
-	"\x05allow\x18\x05 \x03(\tR\x05allow\x12\x18\n" +
-	"\aprofile\x18\x06 \x01(\tR\aprofile\"\x87\x01\n" +
+	"\aprofile\x18\t \x01(\tR\aprofile\"\xf2\x01\n" +
+	"\fPruneRequest\x12*\n" +
+	"\x0eretention_days\x18\x01 \x01(\x05H\x00R\rretentionDays\x88\x01\x01\x12#\n" +
+	"\vmax_size_mb\x18\x02 \x01(\x05H\x01R\tmaxSizeMb\x88\x01\x01\x12\x18\n" +
+	"\aprofile\x18\x06 \x01(\tR\aprofile\x12\x1c\n" +
+	"\tconfirmed\x18\a \x03(\tR\tconfirmed\x12\x17\n" +
+	"\adry_run\x18\b \x01(\bR\x06dryRun\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\t \x01(\tR\trequestIdB\x11\n" +
+	"\x0f_retention_daysB\x0e\n" +
+	"\f_max_size_mb\"\xe8\x02\n" +
 	"\rPruneResponse\x12\x18\n" +
 	"\ascanned\x18\x01 \x01(\x05R\ascanned\x12\x18\n" +
 	"\aorphans\x18\x02 \x01(\x05R\aorphans\x12\x14\n" +
 	"\x05stale\x18\x03 \x01(\x05R\x05stale\x12\x16\n" +
 	"\x06errors\x18\x04 \x01(\x05R\x06errors\x12\x14\n" +
-	"\x05freed\x18\x05 \x01(\x03R\x05freed\"(\n" +
+	"\x05freed\x18\x05 \x01(\x03R\x05freed\x12A\n" +
+	"\amissing\x18\x06 \x03(\v2'.icebath.plugins.checkpoints.v1.ProjectR\amissing\x12A\n" +
+	"\adeleted\x18\a \x03(\v2'.icebath.plugins.checkpoints.v1.ProjectR\adeleted\x12%\n" +
+	"\x0eretention_days\x18\b \x01(\x05R\rretentionDays\x12\x1e\n" +
+	"\vmax_size_mb\x18\t \x01(\x05R\tmaxSizeMb\x12\x12\n" +
+	"\x04over\x18\n" +
+	" \x01(\x03R\x04over\"G\n" +
 	"\fClearRequest\x12\x18\n" +
-	"\aprofile\x18\x01 \x01(\tR\aprofile\"%\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x02 \x01(\tR\trequestId\"%\n" +
 	"\rClearResponse\x12\x14\n" +
-	"\x05freed\x18\x01 \x01(\x03R\x05freed\".\n" +
+	"\x05freed\x18\x01 \x01(\x03R\x05freed\"M\n" +
 	"\x12ClearLegacyRequest\x12\x18\n" +
-	"\aprofile\x18\x01 \x01(\tR\aprofile\"]\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x02 \x01(\tR\trequestId\"]\n" +
 	"\x13ClearLegacyResponse\x12\x18\n" +
 	"\adeleted\x18\x01 \x01(\x05R\adeleted\x12\x14\n" +
 	"\x05freed\x18\x02 \x01(\x03R\x05freed\x12\x16\n" +
-	"\x06errors\x18\x03 \x01(\x05R\x06errors2\xf2\x05\n" +
-	"\x11CheckpointService\x12a\n" +
-	"\x04List\x12+.icebath.plugins.checkpoints.v1.ListRequest\x1a,.icebath.plugins.checkpoints.v1.ListResponse\x12a\n" +
-	"\x04Diff\x12+.icebath.plugins.checkpoints.v1.DiffRequest\x1a,.icebath.plugins.checkpoints.v1.DiffResponse\x12j\n" +
-	"\aRestore\x12..icebath.plugins.checkpoints.v1.RestoreRequest\x1a/.icebath.plugins.checkpoints.v1.RestoreResponse\x12g\n" +
-	"\x06Status\x12-.icebath.plugins.checkpoints.v1.StatusRequest\x1a..icebath.plugins.checkpoints.v1.StatusResponse\x12d\n" +
-	"\x05Prune\x12,.icebath.plugins.checkpoints.v1.PruneRequest\x1a-.icebath.plugins.checkpoints.v1.PruneResponse\x12d\n" +
-	"\x05Clear\x12,.icebath.plugins.checkpoints.v1.ClearRequest\x1a-.icebath.plugins.checkpoints.v1.ClearResponse\x12v\n" +
-	"\vClearLegacy\x122.icebath.plugins.checkpoints.v1.ClearLegacyRequest\x1a3.icebath.plugins.checkpoints.v1.ClearLegacyResponseB\xa7\x02\n" +
+	"\x06errors\x18\x03 \x01(\x05R\x06errors2\xb1\x06\n" +
+	"\x11CheckpointService\x12j\n" +
+	"\x04List\x12+.icebath.plugins.checkpoints.v1.ListRequest\x1a,.icebath.plugins.checkpoints.v1.ListResponse\"\a\xa0\xbb\x18\x02\x90\x02\x01\x12j\n" +
+	"\x04Diff\x12+.icebath.plugins.checkpoints.v1.DiffRequest\x1a,.icebath.plugins.checkpoints.v1.DiffResponse\"\a\xa0\xbb\x18\x02\x90\x02\x01\x12s\n" +
+	"\aRestore\x12..icebath.plugins.checkpoints.v1.RestoreRequest\x1a/.icebath.plugins.checkpoints.v1.RestoreResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12p\n" +
+	"\x06Status\x12-.icebath.plugins.checkpoints.v1.StatusRequest\x1a..icebath.plugins.checkpoints.v1.StatusResponse\"\a\xa0\xbb\x18\x02\x90\x02\x01\x12m\n" +
+	"\x05Prune\x12,.icebath.plugins.checkpoints.v1.PruneRequest\x1a-.icebath.plugins.checkpoints.v1.PruneResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12m\n" +
+	"\x05Clear\x12,.icebath.plugins.checkpoints.v1.ClearRequest\x1a-.icebath.plugins.checkpoints.v1.ClearResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12\x7f\n" +
+	"\vClearLegacy\x122.icebath.plugins.checkpoints.v1.ClearLegacyRequest\x1a3.icebath.plugins.checkpoints.v1.ClearLegacyResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02B\xa7\x02\n" +
 	"\"com.icebath.plugins.checkpoints.v1B\x10CheckpointsProtoP\x01ZTgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/checkpoints/v1;checkpointsv1\xa2\x02\x03IPC\xaa\x02\x1eIcebath.Plugins.Checkpoints.V1\xca\x02\x1eIcebath\\Plugins\\Checkpoints\\V1\xe2\x02*Icebath\\Plugins\\Checkpoints\\V1\\GPBMetadata\xea\x02!Icebath::Plugins::Checkpoints::V1b\x06proto3"
 
 var (
@@ -1401,34 +1557,38 @@ var file_icebath_plugins_checkpoints_v1_checkpoints_proto_goTypes = []any{
 	(*ClearLegacyRequest)(nil),    // 15: icebath.plugins.checkpoints.v1.ClearLegacyRequest
 	(*ClearLegacyResponse)(nil),   // 16: icebath.plugins.checkpoints.v1.ClearLegacyResponse
 	(*timestamppb.Timestamp)(nil), // 17: google.protobuf.Timestamp
+	(*v1.DiffLine)(nil),           // 18: icebath.tools.v1.DiffLine
 }
 var file_icebath_plugins_checkpoints_v1_checkpoints_proto_depIdxs = []int32{
 	17, // 0: icebath.plugins.checkpoints.v1.Checkpoint.when:type_name -> google.protobuf.Timestamp
 	0,  // 1: icebath.plugins.checkpoints.v1.ListResponse.checkpoints:type_name -> icebath.plugins.checkpoints.v1.Checkpoint
-	17, // 2: icebath.plugins.checkpoints.v1.Project.created:type_name -> google.protobuf.Timestamp
-	17, // 3: icebath.plugins.checkpoints.v1.Project.touched:type_name -> google.protobuf.Timestamp
-	17, // 4: icebath.plugins.checkpoints.v1.Archive.modified:type_name -> google.protobuf.Timestamp
-	8,  // 5: icebath.plugins.checkpoints.v1.StatusResponse.projects:type_name -> icebath.plugins.checkpoints.v1.Project
-	9,  // 6: icebath.plugins.checkpoints.v1.StatusResponse.archives:type_name -> icebath.plugins.checkpoints.v1.Archive
-	1,  // 7: icebath.plugins.checkpoints.v1.CheckpointService.List:input_type -> icebath.plugins.checkpoints.v1.ListRequest
-	3,  // 8: icebath.plugins.checkpoints.v1.CheckpointService.Diff:input_type -> icebath.plugins.checkpoints.v1.DiffRequest
-	5,  // 9: icebath.plugins.checkpoints.v1.CheckpointService.Restore:input_type -> icebath.plugins.checkpoints.v1.RestoreRequest
-	7,  // 10: icebath.plugins.checkpoints.v1.CheckpointService.Status:input_type -> icebath.plugins.checkpoints.v1.StatusRequest
-	11, // 11: icebath.plugins.checkpoints.v1.CheckpointService.Prune:input_type -> icebath.plugins.checkpoints.v1.PruneRequest
-	13, // 12: icebath.plugins.checkpoints.v1.CheckpointService.Clear:input_type -> icebath.plugins.checkpoints.v1.ClearRequest
-	15, // 13: icebath.plugins.checkpoints.v1.CheckpointService.ClearLegacy:input_type -> icebath.plugins.checkpoints.v1.ClearLegacyRequest
-	2,  // 14: icebath.plugins.checkpoints.v1.CheckpointService.List:output_type -> icebath.plugins.checkpoints.v1.ListResponse
-	4,  // 15: icebath.plugins.checkpoints.v1.CheckpointService.Diff:output_type -> icebath.plugins.checkpoints.v1.DiffResponse
-	6,  // 16: icebath.plugins.checkpoints.v1.CheckpointService.Restore:output_type -> icebath.plugins.checkpoints.v1.RestoreResponse
-	10, // 17: icebath.plugins.checkpoints.v1.CheckpointService.Status:output_type -> icebath.plugins.checkpoints.v1.StatusResponse
-	12, // 18: icebath.plugins.checkpoints.v1.CheckpointService.Prune:output_type -> icebath.plugins.checkpoints.v1.PruneResponse
-	14, // 19: icebath.plugins.checkpoints.v1.CheckpointService.Clear:output_type -> icebath.plugins.checkpoints.v1.ClearResponse
-	16, // 20: icebath.plugins.checkpoints.v1.CheckpointService.ClearLegacy:output_type -> icebath.plugins.checkpoints.v1.ClearLegacyResponse
-	14, // [14:21] is the sub-list for method output_type
-	7,  // [7:14] is the sub-list for method input_type
-	7,  // [7:7] is the sub-list for extension type_name
-	7,  // [7:7] is the sub-list for extension extendee
-	0,  // [0:7] is the sub-list for field type_name
+	18, // 2: icebath.plugins.checkpoints.v1.DiffResponse.lines:type_name -> icebath.tools.v1.DiffLine
+	17, // 3: icebath.plugins.checkpoints.v1.Project.created:type_name -> google.protobuf.Timestamp
+	17, // 4: icebath.plugins.checkpoints.v1.Project.touched:type_name -> google.protobuf.Timestamp
+	17, // 5: icebath.plugins.checkpoints.v1.Archive.modified:type_name -> google.protobuf.Timestamp
+	8,  // 6: icebath.plugins.checkpoints.v1.StatusResponse.projects:type_name -> icebath.plugins.checkpoints.v1.Project
+	9,  // 7: icebath.plugins.checkpoints.v1.StatusResponse.archives:type_name -> icebath.plugins.checkpoints.v1.Archive
+	8,  // 8: icebath.plugins.checkpoints.v1.PruneResponse.missing:type_name -> icebath.plugins.checkpoints.v1.Project
+	8,  // 9: icebath.plugins.checkpoints.v1.PruneResponse.deleted:type_name -> icebath.plugins.checkpoints.v1.Project
+	1,  // 10: icebath.plugins.checkpoints.v1.CheckpointService.List:input_type -> icebath.plugins.checkpoints.v1.ListRequest
+	3,  // 11: icebath.plugins.checkpoints.v1.CheckpointService.Diff:input_type -> icebath.plugins.checkpoints.v1.DiffRequest
+	5,  // 12: icebath.plugins.checkpoints.v1.CheckpointService.Restore:input_type -> icebath.plugins.checkpoints.v1.RestoreRequest
+	7,  // 13: icebath.plugins.checkpoints.v1.CheckpointService.Status:input_type -> icebath.plugins.checkpoints.v1.StatusRequest
+	11, // 14: icebath.plugins.checkpoints.v1.CheckpointService.Prune:input_type -> icebath.plugins.checkpoints.v1.PruneRequest
+	13, // 15: icebath.plugins.checkpoints.v1.CheckpointService.Clear:input_type -> icebath.plugins.checkpoints.v1.ClearRequest
+	15, // 16: icebath.plugins.checkpoints.v1.CheckpointService.ClearLegacy:input_type -> icebath.plugins.checkpoints.v1.ClearLegacyRequest
+	2,  // 17: icebath.plugins.checkpoints.v1.CheckpointService.List:output_type -> icebath.plugins.checkpoints.v1.ListResponse
+	4,  // 18: icebath.plugins.checkpoints.v1.CheckpointService.Diff:output_type -> icebath.plugins.checkpoints.v1.DiffResponse
+	6,  // 19: icebath.plugins.checkpoints.v1.CheckpointService.Restore:output_type -> icebath.plugins.checkpoints.v1.RestoreResponse
+	10, // 20: icebath.plugins.checkpoints.v1.CheckpointService.Status:output_type -> icebath.plugins.checkpoints.v1.StatusResponse
+	12, // 21: icebath.plugins.checkpoints.v1.CheckpointService.Prune:output_type -> icebath.plugins.checkpoints.v1.PruneResponse
+	14, // 22: icebath.plugins.checkpoints.v1.CheckpointService.Clear:output_type -> icebath.plugins.checkpoints.v1.ClearResponse
+	16, // 23: icebath.plugins.checkpoints.v1.CheckpointService.ClearLegacy:output_type -> icebath.plugins.checkpoints.v1.ClearLegacyResponse
+	17, // [17:24] is the sub-list for method output_type
+	10, // [10:17] is the sub-list for method input_type
+	10, // [10:10] is the sub-list for extension type_name
+	10, // [10:10] is the sub-list for extension extendee
+	0,  // [0:10] is the sub-list for field type_name
 }
 
 func init() { file_icebath_plugins_checkpoints_v1_checkpoints_proto_init() }
@@ -1436,6 +1596,7 @@ func file_icebath_plugins_checkpoints_v1_checkpoints_proto_init() {
 	if File_icebath_plugins_checkpoints_v1_checkpoints_proto != nil {
 		return
 	}
+	file_icebath_plugins_checkpoints_v1_checkpoints_proto_msgTypes[11].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{

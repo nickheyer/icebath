@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -18,34 +19,39 @@ import (
 // logCount is the default number of events displayed by /rooms log.
 const logCount = 20
 
-// overview is the usage summary shown on invalid /rooms subcommands.
-const overview = "[list|show|log|new|send|stop|continue|retry|discard|approve|deny|rename|settings|members|disband|peers|share|unshare|" +
-	"replica|promote|demote|work|help] ..."
+// Usage is the /rooms usage summary: every subcommand in help order, shown with the command and on invalid subcommands.
+const Usage = "[list|show|log|files|uploads|withdraw|limits|new|send|stop|continue|retry|discard|approve|deny|rename|settings|" +
+	"members|disband|peers|share|unshare|replica|promote|demote|work|help] ..."
 
 // guide is the /rooms help text listing every subcommand and how to inspect syntax.
 const guide = "**/rooms**: chat with several profiles in one room.\n" +
 	"\n" +
-	"  `list [--all]`             List rooms by latest activity (--all includes disbanded rooms)\n" +
+	"  `list [--all] [page]`      List rooms by latest activity (--all includes disbanded rooms)\n" +
 	"  `show <room>`              Show members, active replies and pending requests\n" +
 	"  `log <room> [count]`       Show recent events\n" +
+	"  `files <room> [count]`     List the newest files the room messages carry\n" +
+	"  `uploads <room>`           List uploads waiting for a message\n" +
+	"  `withdraw <room> <upload>` Delete an upload waiting for a message\n" +
+	"  `limits`                   Show room limits and the profiles a new room can seat\n" +
 	"  `new <name> <profile>...`  Create a room (use peer/profile for remote members)\n" +
 	"  `send <room> <text>`       Send a message for members to answer in turn\n" +
 	"  `stop <room>`              Stop active and queued replies and end current discussions\n" +
 	"  `continue <room>`          Resume a paused discussion for another round of replies\n" +
 	"  `retry <room> [member]`    Retry a deferred reply or a stalled room\n" +
 	"  `discard <room> <member>`  Discard a deferred reply or a reply with an unknown outcome\n" +
-	"  `approve <room> [member]`  Approve a member's action (use deny to reject it)\n" +
+	"  `approve <room> [member]`  Approve a member's action once\n" +
+	"  `deny <room> [member]`     Deny a member's action\n" +
 	"  `rename <room> <name>`     Rename a room\n" +
 	"  `settings <room> [what]`   Show or change the purpose, notes, routing, or lead\n" +
 	"  `members <room> add|remove <profile>...`  Change the members of an idle room\n" +
 	"  `disband <room>`           Permanently disband a room\n" +
 	"  `peers [room]`             List peers and room sharing status\n" +
-	"  `share <room> <peer>`      Let a peer's users read and participate in the room\n" +
+	"  `share <room> <peer>`      Let the users of a peer read and take part in the room\n" +
 	"  `unshare <room> <peer>`    Stop sharing with a peer\n" +
-	"  `replica <room>`           Show a shared room's sync status and pending work\n" +
+	"  `replica <room>`           Show sync status and pending work for a shared room\n" +
 	"  `promote <room> [reason]`  Take over hosting a room shared by another icebath\n" +
-	"  `demote <room> <host> <epoch>`  Hand a room to the icebath that took it over\n" +
-	"  `work <room>`              Show hosting history and each host's work\n" +
+	"  `demote <room> <host> <epoch>`  Yield a room to the icebath that took it over\n" +
+	"  `work <room>`              Show hosting history and the work each host reported\n" +
 	"\n" +
 	"Identify rooms by ID or a unique name. Use /rooms help <command> for syntax."
 
@@ -74,9 +80,13 @@ type call struct {
 // catalog returns all /rooms subcommands in help display order.
 func (v *Verbs) catalog() []verb {
 	return []verb{
-		{name: "list", aliases: []string{"ls"}, usage: "list [--all]", flags: "all", reads: true, run: v.listed},
+		{name: "list", aliases: []string{"ls"}, usage: "list [--all] [page]", flags: "all", reads: true, run: v.listed},
 		{name: "show", usage: "show <room>", reads: true, run: v.shown},
 		{name: "log", usage: "log <room> [count]", reads: true, run: v.logged},
+		{name: "files", usage: "files <room> [count]", reads: true, run: v.filed},
+		{name: "uploads", usage: "uploads <room>", reads: true, run: v.staged},
+		{name: "withdraw", usage: "withdraw <room> <upload>", run: v.withdrawn},
+		{name: "limits", aliases: []string{"capabilities"}, usage: "limits", reads: true, run: v.limited},
 		{name: "new", aliases: []string{"create"}, usage: "new <name> <profile> <profile> [profile...]", run: v.made},
 		{name: "send", usage: "send <room> <text>", raw: 1, run: v.sent},
 		{name: "stop", usage: "stop <room>", run: v.halted},
@@ -109,11 +119,11 @@ func (v *Verbs) Run(ctx context.Context, from From, words string) (string, bool,
 	return said, ok, err
 }
 
-// answered parses and dispatches one /rooms command line.
+// answered parses and dispatches one /rooms command.
 func (v *Verbs) answered(ctx context.Context, from From, line string) (string, bool, error) {
 	words, err := strs.Chat(line)
 	if err != nil {
-		return wrong(overview, err.Error())
+		return wrong(Usage, err.Error())
 	}
 	if len(words) > 0 && slash.Helping(words[0].Text) {
 		if len(words) == 1 {
@@ -160,7 +170,7 @@ func wrong(usage, why string) (string, bool, error) {
 
 // unknown reports an unrecognized /rooms subcommand.
 func unknown(word string) (string, bool, error) {
-	return wrong(overview, fmt.Sprintf("Unknown command %s. Run /rooms help to list commands.", strs.Typed(word)))
+	return wrong(Usage, fmt.Sprintf("Unknown command %s. Run /rooms help to list commands.", strs.Typed(word)))
 }
 
 // find looks up a subcommand by name or alias (case-insensitive).
@@ -233,6 +243,42 @@ func (v *Verbs) pick(ctx context.Context, word string, disbanded bool) (room.Roo
 		strs.Or(ids))
 }
 
+// identified returns the ID of the room word names in a request that takes a room ID or a unique room name: word itself when this
+// icebath has a room, a copy, or the record of one under that ID, disbanded ones included, and otherwise the ID of the one live room or
+// copy the caller owns that is named word. A word that names no room comes back as it is, for the read of the room to refuse, and a
+// name several rooms share is refused with their IDs.
+func (v *Verbs) identified(ctx context.Context, word string) (string, error) {
+	word = strings.TrimSpace(word)
+	_, err := v.store.Room(ctx, word, true)
+	switch {
+	case err == nil, errors.Is(err, room.ErrExpired), errors.Is(err, room.ErrUncopied):
+		return word, nil
+	case !errors.Is(err, room.ErrNoRoom) && !errors.Is(err, room.ErrInvalid):
+		return "", err
+	}
+	switch _, err := v.store.Replica(ctx, word, true); {
+	case err == nil, errors.Is(err, room.ErrUncopied):
+		return word, nil
+	case !errors.Is(err, room.ErrNoRoom):
+		return "", err
+	}
+	matches, err := v.called(ctx, word)
+	if err != nil {
+		return "", err
+	}
+	switch len(matches) {
+	case 0:
+		return word, nil
+	case 1:
+		return matches[0].ID, nil
+	}
+	ids := make([]string, len(matches))
+	for i, each := range matches {
+		ids[i] = each.ID
+	}
+	return "", refuse(room.ErrInvalid, "%d rooms match %s. Specify an ID: %s.", len(matches), word, strs.Or(ids))
+}
+
 // called returns owned live rooms and replicas matching name (preferring exact case matches over case-insensitive matches).
 func (v *Verbs) called(ctx context.Context, name string) ([]room.Room, error) {
 	var exact, folded []room.Room
@@ -288,14 +334,6 @@ func seated(found room.Room, word string) (room.Member, error) {
 		strs.And(handles))
 }
 
-// bare returns a usage error if positional arguments were passed to a flag-only command.
-func (c *call) bare() error {
-	if len(c.Words) == 0 {
-		return nil
-	}
-	return c.Wrong(fmt.Sprintf("/rooms %s accepts flags only; %s is not recognized.", c.verb.name, strs.Typed(c.Words[0])))
-}
-
 // target resolves the room identified by all remaining command words.
 func (v *Verbs) target(c *call, disbanded bool) (room.Room, error) {
 	if len(c.Words) == 0 {
@@ -304,16 +342,25 @@ func (v *Verbs) target(c *call, disbanded bool) (room.Room, error) {
 	return v.pick(c.ctx, c.Rest(0), disbanded)
 }
 
-// listed handles /rooms list.
+// listed handles /rooms list: one page of rooms by latest activity, the first unless the command names another.
 func (v *Verbs) listed(c *call) (string, error) {
-	if err := c.bare(); err != nil {
-		return "", err
+	page := 1
+	switch len(c.Words) {
+	case 0:
+	case 1:
+		n, err := strconv.Atoi(c.Words[0])
+		if err != nil || n < 1 || n > math.MaxInt/room.PageLimit {
+			return "", c.Wrong(fmt.Sprintf("The page to list must be a number of 1 or more, and %s is not.", strs.Typed(c.Words[0])))
+		}
+		page = n
+	default:
+		return "", c.Wrong("Name at most one page to list, such as /rooms list 2.")
 	}
-	states, more, err := v.List(c.ctx, c.from, c.Has("all"), room.PageLimit, 0)
+	states, more, err := v.List(c.ctx, c.from, c.Has("all"), room.PageLimit, (page-1)*room.PageLimit)
 	if err != nil {
 		return "", err
 	}
-	return roster(states, more, c.Has("all")), nil
+	return roster(states, more, c.Has("all"), page), nil
 }
 
 // shown handles /rooms show.
@@ -428,7 +475,7 @@ func (v *Verbs) sent(c *call) (string, error) {
 	if _, _, err := v.Send(c.ctx, c.from, found.ID, "", "", "", c.Text(1), nil); err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("Sent to %s. Members reply in turn; run /rooms log %s to view replies.", found.Name, found.ID), nil
+	return fmt.Sprintf("Sent to %s. Members reply in turn. Run /rooms log %s to read their replies.", found.Name, found.ID), nil
 }
 
 // halted handles /rooms stop.
@@ -495,7 +542,7 @@ func (v *Verbs) discarded(c *call) (string, error) {
 			if _, err := v.Discard(c.ctx, c.from, found.ID, waiting.Task, waiting.Generation, waiting.Cancels); err != nil {
 				return "", err
 			}
-			return "Discarded reply from " + memberOf(found, waiting.Member) + "; discussion will continue.", nil
+			return "Discarded the reply from " + memberOf(found, waiting.Member) + ", and the discussion continues.", nil
 		})
 }
 

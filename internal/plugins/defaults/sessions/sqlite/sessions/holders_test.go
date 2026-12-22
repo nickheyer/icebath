@@ -101,7 +101,7 @@ func TestHoldScopeWeighsTheEvidence(t *testing.T) {
 func TestHeldScopeReadsTheRecords(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
-	self, err := running.Join(dir, running.Process{Purpose: running.AsCommand})
+	self, err := running.Join(dir, running.Process{Purpose: running.AsEmbedded})
 	if err != nil {
 		t.Fatal(err)
 	}

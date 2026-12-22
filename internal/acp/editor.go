@@ -289,7 +289,7 @@ func changed(ctx context.Context, store sessions.Store, session *sessionsv1.Sess
 // refused maps store refusal errors to localized ACP internal errors.
 func refused(ctx context.Context, err error) error {
 	if _, ok := fault.Refused(err); ok {
-		return acp.InternalError(strs.Full(sessions.Told(lang.Of(ctx), err, nil)))
+		return acp.InternalError(strs.Full(sessions.Told(lang.Of(ctx), err)))
 	}
 	return err
 }
@@ -305,7 +305,7 @@ func resent(store sessions.Store, id string, option Option) Option {
 			return set(ctx, value)
 		})
 		if _, ok := fault.Refused(err); ok {
-			return "", errors.New(sessions.Told(lang.Of(ctx), err, nil))
+			return "", errors.New(sessions.Told(lang.Of(ctx), err))
 		}
 		return note, err
 	}

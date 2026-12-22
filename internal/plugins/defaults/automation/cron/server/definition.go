@@ -14,7 +14,7 @@ import (
 )
 
 // A job store can be merged from an authored one, such as the jobs.json a profile distribution ships. The authored store owns each job's
-// definition (its prompt, schedule, delivery and settings); the scheduler owns the rest (run counts, next and last runs, failures,
+// definition (its prompt, schedule, delivery and settings), and the scheduler owns the rest (run counts, next and last runs, failures,
 // pauses, claims), so a merge refreshes the definition and keeps the state.
 
 // define copies the authored definition fields of from onto to: the fields a job's author sets, as opposed to the ones the scheduler
@@ -173,7 +173,7 @@ var distributed = []string{"cron", "jobs.json"}
 // Distributes reports whether the distribution file at rel is the job store.
 func (d Distributor) Distributes(rel []string) bool { return slices.Equal(rel, distributed) }
 
-// Distribute merges the shipped job store src into the job store dest of profile; jobs new to the profile are paused with reason.
+// Distribute merges the shipped job store src into the job store dest of profile. Jobs new to the profile are paused with reason.
 func (d Distributor) Distribute(ctx context.Context, profile, src, dest, reason string) error {
 	data, err := os.ReadFile(src)
 	if err != nil {
@@ -236,7 +236,7 @@ func HealPrompts(ctx context.Context, cfg *config.Config, earlier []byte) ([]str
 	if len(prompts) == 0 {
 		return nil, nil
 	}
-	// A read without the lock keeps the healthy path free of lock files; the restore decides again under the lock.
+	// A read without the lock keeps the healthy path free of lock files, and the restore decides again under the lock.
 	live, err := store.Load()
 	if err != nil || !slices.ContainsFunc(live, func(job *Job) bool { _, ok := prompts[job.ID]; return ok && degraded(job) }) {
 		return nil, err

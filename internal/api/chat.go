@@ -233,7 +233,7 @@ func (a *API) chatCompletions(w http.ResponseWriter, r *http.Request, cfg *confi
 	if err != nil {
 		return err
 	}
-	// Resume a named session if provided; otherwise derive or match the conversation session.
+	// Resume a named session if provided, and otherwise derive or match the conversation session.
 	place := func() (string, error) {
 		store, err := a.runner.Store(cfg)
 		if err != nil {
@@ -338,7 +338,7 @@ type claim struct {
 	ended   bool
 }
 
-// settle stores a 2xx reply for exact retries and releases the reservation; a failed request leaves the key free for a retry.
+// settle stores a 2xx reply for exact retries and releases the reservation. A failed request leaves the key free for a retry.
 func (c *claim) settle(status int, headers map[string]string, body []byte) {
 	if c == nil || c.ended {
 		return

@@ -168,7 +168,7 @@ func TestARemovedProviderDropsALoadedSessionsPick(t *testing.T) {
 }
 
 // A session that continued after compression is loaded from the last segment of its chain, so that is the record a change of
-// provider is followed in, also when it is asked for by an earlier segment; the earlier segment stays as it was.
+// provider is followed in, also when it is asked for by an earlier segment. The earlier segment stays unchanged.
 func TestAProviderChangeIsFollowedAtTheTipOfACompressedSession(t *testing.T) {
 	ctx := t.Context()
 	w := followRig(t)

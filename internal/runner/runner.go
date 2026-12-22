@@ -505,6 +505,8 @@ type Runner struct {
 	// ending marks that the runner began to wind down for the process stop, from which point it takes no schedule claim it does not hold
 	// already.
 	ending bool
+	// moves wakes FollowRuns when this process changes a run, with its own lock so it can be told under r.mu or without it
+	moves moves
 }
 
 // Notices hands over how the service watch loop opens its file and database watchers. The loop opens them when the runner starts its
@@ -876,7 +878,7 @@ func (r *Runner) Unsendable(cfg *config.Config, path string) (Sendable, string) 
 	return check(cfg, path)
 }
 
-// Tell displays text in windows viewing cfg's profile, or as a toast if no window is active on that profile.
+// Tell queues text as a one-time notice of cfg's profile, which every client on the profile reads.
 func (r *Runner) Tell(cfg *config.Config, text string) {
 	r.sessions.TellIn(cfg.Profile(), text)
 }

@@ -225,12 +225,12 @@ func (g *guardrails) tracksReplay(tool string, args map[string]any) bool {
 	return !slices.Contains(readOnlyActions, strings.ToLower(strings.TrimSpace(action)))
 }
 
-// replayed reports whether sig has exceeded the consecutive identical success threshold; g.mu must be held.
+// replayed reports whether sig has exceeded the consecutive identical success threshold. Requires g.mu.
 func (g *guardrails) replayed(tool string, args map[string]any, sig signature) bool {
 	return g.succeeded != nil && *g.succeeded == sig && g.tracksReplay(tool, args) && g.succeededCount >= g.noProgressBlock
 }
 
-// failures returns consecutive failure count for sig, resetting to 0 after a mutating call succeeds; g.mu must be held.
+// failures returns consecutive failure count for sig, resetting to 0 after a mutating call succeeds. Requires g.mu.
 func (g *guardrails) failures(sig signature) int {
 	if g.progressed[sig] {
 		return 0
@@ -238,13 +238,13 @@ func (g *guardrails) failures(sig signature) int {
 	return g.exact[sig]
 }
 
-// unchanged returns the no-progress record for sig and whether it reached the block threshold; g.mu must be held.
+// unchanged returns the no-progress record for sig and whether it reached the block threshold. Requires g.mu.
 func (g *guardrails) unchanged(tool string, sig signature) (noProgress, bool) {
 	record, ok := g.stuck[sig]
 	return record, ok && g.idempotent(tool) && record.count >= g.noProgressBlock
 }
 
-// capOf returns the error code, call weight, turn limit, and counter pointer for capped tools, or nil counter; g.mu must be held.
+// capOf returns the error code, call weight, turn limit, and counter pointer for capped tools, or nil counter. Requires g.mu.
 func (g *guardrails) capOf(tool string, args map[string]any) (string, int, int, *int) {
 	counted := g.defs[tool].Counted
 	if counted == nil {
@@ -318,7 +318,7 @@ func (g *guardrails) refuses(tool string, args map[string]any) bool {
 	return counter != nil && n > 0 && limit > 0 && *counter >= limit
 }
 
-// after updates failure, replay, and no-progress state from a completed call and returns any warning or halt; g.mu must be held.
+// after updates failure, replay, and no-progress state from a completed call and returns any warning or halt. Requires g.mu.
 func (g *guardrails) after(tool string, args map[string]any, result string, failed bool) verdict {
 	sig := signatureOf(tool, args)
 	def := g.defs[tool]
@@ -387,7 +387,8 @@ func (g *guardrails) after(tool string, args map[string]any, result string, fail
 	return verdict{action: "allow", code: "allow", tool: tool, count: repeat, hash: sig.args}
 }
 
-// observe tracks identical call streaks, cycles, and replays, returning any appended notice and duplicate-output reference; g.mu must be held.
+// observe tracks identical call streaks, cycles, and replays, returning any appended notice and duplicate-output reference. Requires
+// g.mu.
 func (g *guardrails) observe(tool string, args map[string]any, result, id string, failed, media bool) (notice, reference string) {
 	sig := signatureOf(tool, args)
 	def := g.defs[tool]
@@ -452,7 +453,7 @@ func (g *guardrails) observe(tool string, args map[string]any, result, id string
 	return notice, reference
 }
 
-// cycle detects repeating call-and-result sequences of length 2..cyclePeriod; g.mu must be held.
+// cycle detects repeating call-and-result sequences of length 2..cyclePeriod. Requires g.mu.
 func (g *guardrails) cycle() (int, int, bool) {
 	h := g.history
 	n := len(h)

@@ -6,50 +6,24 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
-	"maps"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	cuconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/computeruse/config"
+	computerusev1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/computeruse/v1"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 var (
 	// versionRe takes the first x.y.z version, with any pre-release or build suffix, from cua-driver --version output.
 	versionRe = lazyRegexp(`(\p{Nd}+\.\p{Nd}+\.\p{Nd}+(?:[-+][\p{L}\p{N}_.]+)?)`)
-	// versionToken takes the first x.y or x.y.z version, with any suffix, used to compare the CLI with the health report.
+	// versionToken takes the first x.y or x.y.z version, with any suffix, used to compare the program with its health report.
 	versionToken = lazyRegexp(`(\p{Nd}+\.\p{Nd}+(?:\.\p{Nd}+)?(?:[-+][\p{L}\p{N}_.]+)?)`)
 )
-
-// statusTone returns the display tone for a check status and whether the status has a tone.
-func statusTone(status string) (Tone, bool) {
-	switch status {
-	case "pass":
-		return Good, true
-	case "fail":
-		return Bad, true
-	case "skip":
-		return Dim, true
-	}
-	return Plain, false
-}
-
-// overallSaid returns the summary text and display tone for an overall report verdict and whether the verdict has them.
-func overallSaid(overall string) (string, Tone, bool) {
-	switch overall {
-	case "ok":
-		return "is working", Good, true
-	case "degraded":
-		return "is partially working", Warn, true
-	case "failed":
-		return "is not working", Bad, true
-	}
-	return "", Plain, false
-}
 
 // tccField returns the check_permissions field a macOS TCC health check reports, or "" for any other check.
 func tccField(check string) string {
@@ -141,9 +115,9 @@ func reportOf(result map[string]any) (map[string]any, error) {
 		}
 	}
 	if sc, ok := result["structuredContent"].(map[string]any); ok {
-		return nil, &unavailable{"cua-driver health report is missing required fields; found keys: " + keysOf(sc)}
+		return nil, &unavailable{"cua-driver health report is missing required fields. Found keys: " + keysOf(sc)}
 	}
-	return nil, &exchangeError{"cua-driver returned an unreadable health report; response keys: " + keysOf(result)}
+	return nil, &exchangeError{"cua-driver returned an unreadable health report. Response keys: " + keysOf(result)}
 }
 
 // step wraps a single MCP request with timeout and error formatting.
@@ -272,10 +246,7 @@ func (d *Driver) versionCheck(ctx context.Context, cfg *config.Config, binary st
 	if out.code != 0 {
 		status = "fail"
 	}
-	if m := versionRe().FindStringSubmatch(text); m != nil {
-		return status, m[1]
-	}
-	return status, firstLine(text)
+	return status, versionOf(text)
 }
 
 // grantRow formats a health check row for a macOS permission reported by check_permissions.
@@ -289,7 +260,7 @@ func grantRow(p *probes, platform, field, label string, bound bool) check {
 	granted, ok := p.permissions[field].(bool)
 	if !ok {
 		if bound && platform != "darwin" {
-			return check{"status": "skip", "message": "Not required on " + system(platform) + "."}
+			return check{"status": "skip", "message": "Not required on " + System(platform) + "."}
 		}
 		return check{"status": "skip", "message": "cua-driver did not report whether " + label + " is granted."}
 	}
@@ -326,12 +297,39 @@ func axRow(p *probes) check {
 		}
 		return check{"status": "fail", "message": message}
 	case granted:
-		return check{"status": "pass", "message": "Accessibility is granted; listing open applications was skipped."}
+		return check{"status": "pass", "message": "Accessibility is granted, and listing open applications was skipped."}
 	}
 	return check{"status": "skip", "message": "Not checked."}
 }
 
-// fallback builds a schema v1 health report from CLI and MCP probes when health_report is unavailable.
+// selfCheck is one check the driver's own doctor command reports.
+type selfCheck struct{ label, status, message string }
+
+// selfChecks runs the driver's doctor command with JSON output and returns its ok flag, its checks, and whether the output was
+// readable.
+func (d *Driver) selfChecks(ctx context.Context, cfg *config.Config, binary string) (bool, []selfCheck, bool) {
+	out, err := d.run(ctx, cfg, binary, 12*time.Second, "doctor", "--json")
+	if err != nil {
+		return false, nil, false
+	}
+	obj := object(out.stdout)
+	if obj == nil {
+		return false, nil, false
+	}
+	var checks []selfCheck
+	listed, _ := obj["probes"].([]any)
+	for _, raw := range listed {
+		p, ok := raw.(map[string]any)
+		if !ok {
+			continue
+		}
+		checks = append(checks, selfCheck{label: textField(p, "label"), status: textField(p, "status"), message: textField(p, "message")})
+	}
+	return config.Truthy(obj["ok"]), checks, true
+}
+
+// fallback builds a schema v1 health report from the driver's other answers when the driver has no readable health report: its
+// version, its MCP permission and app listing tools, and its own doctor command.
 func (d *Driver) fallback(ctx context.Context, cfg *config.Config, binary, reason string) (map[string]any, error) {
 	platform := runtime.GOOS
 	status, version := d.versionCheck(ctx, cfg, binary)
@@ -349,14 +347,15 @@ func (d *Driver) fallback(ctx context.Context, cfg *config.Config, binary, reaso
 	} else if message == "" {
 		message = "Version unknown."
 	}
-	platformRow := check{"status": "pass", "message": system(platform) + "."}
+	platformRow := check{"status": "pass", "message": System(platform) + "."}
 	if !slices.Contains([]string{"darwin", "linux", "windows"}, platform) {
-		platformRow = check{"status": "fail", "message": "Computer use does not work on " + system(platform) + "."}
+		platformRow = check{"status": "fail", "message": "Computer use does not work on " + System(platform) + "."}
 	}
-	rows := []struct {
-		name string
-		row  check
-	}{
+	type row struct {
+		name  string
+		found check
+	}
+	rows := []row{
 		{"binary_version", check{"status": status, "message": message}},
 		{"platform_supported", platformRow},
 		{"session_active", check{"status": "skip", "message": "Skipped because health checks do not start a cua-driver session."}},
@@ -366,32 +365,39 @@ func (d *Driver) fallback(ctx context.Context, cfg *config.Config, binary, reaso
 		{"health_report_path", check{"status": "skip", "message": "Synthesized checks because this driver version does not provide a readable " +
 			"health report. " + strs.Full(short)}},
 	}
-	if out, err := d.run(ctx, cfg, binary, 8*time.Second, "doctor"); err == nil {
-		if text := strings.TrimSpace(out.stdout + out.stderr); text != "" {
-			row := check{"status": "skip", "message": strings.TrimSpace(strings.Split(text, "\n")[0]), "data": map[string]any{"output": text}}
-			if strings.Contains(strings.ToLower(text), "[ok") || strings.Contains(text, "ok  ]") {
-				row["status"] = "pass"
+	selfOK, listed, selfRead := d.selfChecks(ctx, cfg, binary)
+	for _, c := range listed {
+		verdict := "pass"
+		if c.status != "ok" {
+			verdict = "warn"
+		}
+		rows = append(rows, row{"doctor " + c.label, check{"status": verdict, "message": c.message}})
+	}
+	if !selfRead {
+		if out, err := d.run(ctx, cfg, binary, 8*time.Second, "doctor"); err == nil {
+			if text := strings.TrimSpace(out.stdout + out.stderr); text != "" {
+				said := check{"status": "skip", "message": strings.TrimSpace(strings.Split(text, "\n")[0]), "data": map[string]any{"output": text}}
+				if strings.Contains(strings.ToLower(text), "[ok") || strings.Contains(text, "ok  ]") {
+					said["status"] = "pass"
+				}
+				rows = append(rows, row{"cli_doctor", said})
 			}
-			rows = append(rows, struct {
-				name string
-				row  check
-			}{"cli_doctor", row})
 		}
 	}
 	checks := []any{}
 	statuses := map[string]any{}
 	failed := false
 	for _, r := range rows {
-		r.row["name"] = r.name
-		checks = append(checks, r.row)
-		statuses[r.name] = r.row["status"]
-		failed = failed || r.row["status"] == "fail"
+		r.found["name"] = r.name
+		checks = append(checks, r.found)
+		statuses[r.name] = r.found["status"]
+		failed = failed || r.found["status"] == "fail"
 	}
 	overall := "degraded"
 	switch tcc := statuses["tcc_accessibility"]; {
 	case statuses["binary_version"] != "pass":
 		overall = "failed"
-	case (tcc == "pass" || tcc == "skip" || tcc == nil) && !failed:
+	case (tcc == "pass" || tcc == "skip" || tcc == nil) && !failed && (!selfRead || selfOK):
 		overall = "ok"
 	}
 	driver := version
@@ -466,18 +472,15 @@ func (d *Driver) daemonGuard(ctx context.Context, cfg *config.Config, r map[stri
 		if !u.serve {
 			continue
 		}
-		listening, known := d.listening(ctx, cfg, binary, u.socket)
-		if !known {
-			continue
-		}
 		shown := cmp.Or(u.socket, "the default socket")
-		if listening {
+		switch d.serving(ctx, cfg, binary, u.socket) {
+		case computerusev1.Serving_SERVING_UP:
 			checks = append(checks, map[string]any{"name": "service " + u.unit, "status": "pass", "message": "cua-driver serve is listening on " + shown + "."})
-			continue
+		case computerusev1.Serving_SERVING_DOWN:
+			checks = append(checks, map[string]any{"name": "service " + u.unit, "status": "fail", "message": fmt.Sprintf(deadDaemonMsg, u.unit, shown),
+				"hint": fmt.Sprintf(deadDaemonHint, u.unit, u.unit)})
+			degrade(r)
 		}
-		checks = append(checks, map[string]any{"name": "service " + u.unit, "status": "fail", "message": fmt.Sprintf(deadDaemonMsg, u.unit, shown),
-			"hint": fmt.Sprintf(deadDaemonHint, u.unit, u.unit)})
-		degrade(r)
 	}
 	r["checks"] = checks
 }
@@ -489,21 +492,6 @@ func tokenOf(text string) string {
 	return strings.ToLower(strings.TrimSpace(text))
 }
 
-// identity compares the driver binary's CLI version against the version in its health report.
-func (d *Driver) identity(ctx context.Context, cfg *config.Config, binary string, r map[string]any) map[string]any {
-	cli := ""
-	if out, err := d.run(ctx, cfg, binary, 5*time.Second, "--version"); err == nil {
-		cli = firstLine(cmp.Or(out.stdout, out.stderr))
-	}
-	reported := ""
-	if v := r["driver_version"]; config.Truthy(v) {
-		reported = show(v)
-	}
-	tc, tr := tokenOf(cli), tokenOf(reported)
-	return map[string]any{"resolved_binary": binary, "cli_version": strs.Nullable(cli), "health_report_driver_version": strs.Nullable(reported),
-		"version_mismatch": tc != "" && tr != "" && tc != tr}
-}
-
 func or(m map[string]any, k string, def any) any {
 	if v, ok := m[k]; ok && v != nil {
 		return v
@@ -511,193 +499,157 @@ func or(m map[string]any, k string, def any) any {
 	return def
 }
 
-// sayReport prints the formatted health report summary, identity details, and individual checks.
-func sayReport(say Say, r map[string]any, identity, environment map[string]any) {
-	platform, reported, overall := system(show(or(r, "platform", ""))), or(r, "driver_version", ""), show(or(r, "overall", ""))
-	cli := ""
-	if v := identity["cli_version"]; config.Truthy(v) {
-		cli = show(v)
-	}
-	driver := strings.TrimSpace("cua-driver " + cmp.Or(cli, show(reported)))
-	if platform != "" {
-		driver += " on " + platform
-	}
-	if said, tone, known := overallSaid(overall); known {
-		say(driver+" "+said+".", tone)
-	} else {
-		say(driver+" reported status "+overall+".", Plain)
-	}
-	if b := identity["resolved_binary"]; config.Truthy(b) {
-		say("  Program: "+show(b), Dim)
-	}
-	if rv := show(reported); cli != "" && config.Truthy(reported) && !strings.Contains(cli, rv) && !strings.Contains(rv, cli) {
-		say("  CLI version: "+cli, Dim)
-		say("  Health report version: "+rv, Dim)
-	}
-	sayEnvironment(say, environment)
-	if identity["version_mismatch"] == true {
-		say(fmt.Sprintf("  Version mismatch: health report reports %s, CLI reports %s.", show(reported), cli), Warn)
-		say("    Trust the CLI version; on Windows the health report can report a cached version.", Dim)
-	}
-	for _, c := range checksOf(r) {
-		status := show(or(c, "status", ""))
-		message := ""
-		if m := c["message"]; config.Truthy(m) {
-			message = show(m)
-		}
-		name := show(or(c, "name", "check"))
-		switch tone, known := statusTone(status); {
-		case status == "skip":
-			say(fmt.Sprintf("  Skipped %s: %s", name, message), tone)
-		case known:
-			say(fmt.Sprintf("  %s: %s", name, message), tone)
-		default:
-			say(fmt.Sprintf("  %s: %s", name, message), Plain)
-		}
-		if h := c["hint"]; config.Truthy(h) {
-			say("    "+show(h), Dim)
-		}
-		if data, ok := c["data"].(map[string]any); ok {
-			for _, k := range slices.Sorted(maps.Keys(data)) {
-				value := ""
-				switch v := data[k].(type) {
-				case nil:
-					// Omit nil fields from report output.
-					continue
-				case bool:
-					value = map[bool]string{true: "Yes", false: "No"}[v]
-				default:
-					value = show(v)
-				}
-				say("    "+k+": "+value, Dim)
-			}
-		}
-	}
+// unhealthy is why the driver could not give a health report, and the steps that fix it.
+type unhealthy struct {
+	text string
+	fix  []string
 }
 
-// Unhealthy describes why the driver could not produce a health report and how to fix it.
-type Unhealthy struct {
-	Text string
-	Fix  []string
-}
+func (e *unhealthy) Error() string { return e.text }
 
-func (e *Unhealthy) Error() string { return e.Text }
-
-// environment describes where the health checks ran when the driver sees a Wayland display on Linux. The checks run inside the icebath
-// server with the driver's own environment, the same one computer use sessions use, which can differ from the shell a client runs in.
-func (d *Driver) environment(cfg *config.Config, r map[string]any) map[string]any {
-	env := d.Env(cfg)
-	if r["platform"] != "linux" || env["WAYLAND_DISPLAY"] == "" {
-		return nil
-	}
-	return map[string]any{"scope": "server_process", "sessions_share_environment": true, "wayland_display": env["WAYLAND_DISPLAY"],
-		"display": strs.Nullable(env["DISPLAY"]), "native_wayland": env[waylandVar] == "1"}
-}
-
-// sayEnvironment prints where the health checks ran.
-func sayEnvironment(say Say, environment map[string]any) {
-	if environment == nil {
-		return
-	}
-	say("  Environment: the icebath server, which computer use sessions also use, not the shell this command ran from.", Dim)
-	line := "  Wayland display: " + show(environment["wayland_display"])
-	if display := environment["display"]; display != nil {
-		line += ", X11 display: " + show(display)
-	}
-	if environment["native_wayland"] == true {
-		line += ", connecting to Wayland directly"
-	}
-	say(line, Dim)
-}
-
-// Health runs driver health checks (or fallback probes) and augments them with display, TCC, and service checks.
-func (d *Driver) Health(ctx context.Context, cfg *config.Config, include, skip []string) (map[string]any, map[string]any, error) {
+// health runs the driver's health report, or builds one from its other answers when the driver has no readable report, and adds
+// icebath's own checks of displays, macOS grants and Linux services. It returns the report and the program that gave it.
+func (d *Driver) health(ctx context.Context, cfg *config.Config, include, skip []string) (map[string]any, string, error) {
 	binary, err := d.Command(cfg, "")
 	if err != nil {
-		return nil, nil, err
+		return nil, "", err
 	}
 	if binary == "" {
-		return nil, nil, &Unhealthy{Text: "cua-driver is not installed on PATH or in standard package locations.",
-			Fix: []string{"Install it in /programs."}}
+		return nil, "", &unhealthy{text: "cua-driver is not installed on PATH or in standard package locations.",
+			fix: []string{"Install it with /programs install cua-driver."}}
 	}
 	r, err := d.healthReport(ctx, cfg, binary, include, skip)
 	if denied, ok := errors.AsType[*unavailable](err); ok {
 		r, err = d.fallback(ctx, cfg, binary, denied.msg)
 	}
 	if spawn, ok := errors.AsType[*spawnError](err); ok {
-		// Display the configured reference rather than the expanded path in user-facing output.
+		// User-facing output shows the configured reference rather than the expanded path.
 		shown := d.Shown(cfg, binary)
-		return nil, nil, &Unhealthy{Text: strings.ReplaceAll(fmt.Sprintf("cua-driver at %s could not be started: %v.", binary, spawn), binary, shown),
-			Fix: []string{"Computer use may still work if your shell finds another copy on PATH.",
-				"Install cua-driver in a user-writable location or set " + cuconfig.DriverCommandEnv + " to an executable copy.",
-				"Then run Health in /computer again."}}
+		return nil, "", &unhealthy{text: strings.ReplaceAll(fmt.Sprintf("cua-driver at %s could not be started: %v.", binary, spawn), binary, shown),
+			fix: []string{"Computer use may still work if your shell finds another copy on PATH.",
+				"Install cua-driver in a user-writable location or set " + cuconfig.DriverCommand + " to an executable copy.",
+				"Then run /computer health again."}}
 	}
 	if exchange, ok := errors.AsType[*exchangeError](err); ok {
-		return nil, nil, &Unhealthy{Text: "cua-driver did not return a health report. " + strs.Full(exchange.Error())}
+		return nil, "", &unhealthy{text: "cua-driver did not return a health report. " + strs.Full(exchange.Error())}
 	}
 	if err != nil {
-		return nil, nil, err
+		return nil, "", err
 	}
 	displayGuard(r)
 	staleGrantGuard(r)
 	staleUnitGuard(r)
 	d.daemonGuard(ctx, cfg, r, binary)
-	return r, d.identity(ctx, cfg, binary, r), nil
+	return r, binary, nil
 }
 
-// Checked represents a single parsed health report check.
-type Checked struct {
-	Name, Status, Message, Hint string
-}
-
-// Checks extracts ordered check results and the overall verdict from a health report.
-func Checks(report map[string]any) ([]Checked, string) {
-	var out []Checked
-	for _, c := range checksOf(report) {
-		checked := Checked{Name: show(or(c, "name", "check")), Status: show(or(c, "status", ""))}
-		if m := c["message"]; config.Truthy(m) {
-			checked.Message = show(m)
-		}
-		if h := c["hint"]; config.Truthy(h) {
-			checked.Hint = show(h)
-		}
-		out = append(out, checked)
+// identify fills in the program the checks ran and the versions it and its health report give, flagging two different versions.
+func (d *Driver) identify(ctx context.Context, cfg *config.Config, binary string, r map[string]any, response *computerusev1.DoctorResponse) {
+	if out, err := d.run(ctx, cfg, binary, 5*time.Second, "--version"); err == nil {
+		response.ProgramVersion = versionOf(cmp.Or(out.stdout, out.stderr))
 	}
-	return out, show(or(report, "overall", ""))
+	if v := r["driver_version"]; config.Truthy(v) {
+		response.ReportVersion = show(v)
+	}
+	program, reported := tokenOf(response.ProgramVersion), tokenOf(response.ReportVersion)
+	response.Program, response.VersionMismatch = d.Shown(cfg, binary), program != "" && reported != "" && program != reported
 }
 
-// Doctor runs driver health checks and outputs the report, returning 0 if ok, 1 if degraded/failed, or 2 if unavailable.
-func (d *Driver) Doctor(ctx context.Context, cfg *config.Config, say Say, out io.Writer, include, skip []string, asJSON bool) (int, error) {
-	r, identity, err := d.Health(ctx, cfg, include, skip)
-	if unhealthy, ok := errors.AsType[*Unhealthy](err); ok {
-		say(unhealthy.Text, Bad)
-		for _, line := range unhealthy.Fix {
-			say("  "+line, Dim)
-		}
-		return 2, nil
+// environment says where the health checks ran when the driver sees a Wayland display on Linux. The checks run inside the icebath
+// server with the driver's own environment, the same one computer use sessions use, which can differ from a client's shell.
+func (d *Driver) environment(cfg *config.Config, platform string) *computerusev1.Environment {
+	if platform != "linux" {
+		return nil
+	}
+	env := d.Env(cfg)
+	if env["WAYLAND_DISPLAY"] == "" {
+		return nil
+	}
+	return &computerusev1.Environment{WaylandDisplay: env["WAYLAND_DISPLAY"], X11Display: env["DISPLAY"], NativeWayland: env[waylandVar] == "1"}
+}
+
+// Doctor runs the driver's health checks, limited to the checks include names when it names any and without those skip names, and
+// adds icebath's own checks of displays, macOS grants and Linux services. A driver without a readable health report is checked through
+// its other answers. Checks that cannot run at all give VERDICT_UNAVAILABLE with the reason and the steps that fix it.
+func (d *Driver) Doctor(ctx context.Context, cfg *config.Config, include, skip []string) (*computerusev1.DoctorResponse, error) {
+	response := &computerusev1.DoctorResponse{Driver: cuconfig.Cua}
+	r, binary, err := d.health(ctx, cfg, include, skip)
+	if sick, ok := errors.AsType[*unhealthy](err); ok {
+		response.Verdict, response.Problem, response.Fixes = computerusev1.Verdict_VERDICT_UNAVAILABLE, sick.text, sick.fix
+		return response, nil
 	}
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
-	environment := d.environment(cfg, r)
-	if asJSON {
-		// The driver's report keys stay as they are, and icebath's own keys are added on top.
-		payload := map[string]any{}
-		maps.Copy(payload, r)
-		payload["icebath_identity"] = identity
-		if environment != nil {
-			payload["icebath_environment"] = environment
+	overall := textField(r, "overall")
+	response.Verdict, response.Reported, response.Platform = verdictOf(overall), overall, textField(r, "platform")
+	response.Synthesized, response.SynthesizedReason = r["fallback"] == true, textField(r, "fallback_reason")
+	response.Environment = d.environment(cfg, response.Platform)
+	d.identify(ctx, cfg, binary, r, response)
+	for _, c := range checksOf(r) {
+		response.Checks = append(response.Checks, checkOf(c))
+	}
+	return response, nil
+}
+
+// textField returns the value under key as text, or "" when it is missing or null.
+func textField(m map[string]any, key string) string {
+	if v, ok := m[key]; ok && v != nil {
+		return show(v)
+	}
+	return ""
+}
+
+// word writes a value a check measured as text: a boolean as true or false, a number or a string as itself, and anything else as JSON.
+func word(v any) string {
+	if b, ok := v.(bool); ok {
+		return strconv.FormatBool(b)
+	}
+	return show(v)
+}
+
+// checkOf returns the typed form of one health report check.
+func checkOf(c map[string]any) *computerusev1.Check {
+	status := textField(c, "status")
+	out := &computerusev1.Check{Name: show(or(c, "name", "check")), Status: statusOf(status), Reported: status, Detail: textField(c, "message"),
+		Fix: textField(c, "hint")}
+	data, _ := c["data"].(map[string]any)
+	for key, value := range data {
+		if value == nil {
+			continue
 		}
-		text, err := json.MarshalIndent(payload, "", "  ")
-		if err != nil {
-			return 0, err
+		if out.Data == nil {
+			out.Data = map[string]string{}
 		}
-		fmt.Fprintln(out, string(text))
-	} else {
-		sayReport(say, r, identity, environment)
+		out.Data[key] = word(value)
 	}
-	if r["overall"] == "ok" {
-		return 0, nil
+	return out
+}
+
+// statusOf returns the status a check's word gives: pass, warn, fail or skip, and unspecified for any other word.
+func statusOf(status string) computerusev1.CheckStatus {
+	switch status {
+	case "pass":
+		return computerusev1.CheckStatus_CHECK_STATUS_PASS
+	case "warn":
+		return computerusev1.CheckStatus_CHECK_STATUS_WARN
+	case "fail":
+		return computerusev1.CheckStatus_CHECK_STATUS_FAIL
+	case "skip":
+		return computerusev1.CheckStatus_CHECK_STATUS_SKIP
 	}
-	return 1, nil
+	return computerusev1.CheckStatus_CHECK_STATUS_UNSPECIFIED
+}
+
+// verdictOf returns the verdict a health report's overall word gives.
+func verdictOf(overall string) computerusev1.Verdict {
+	switch overall {
+	case "ok":
+		return computerusev1.Verdict_VERDICT_OK
+	case "degraded":
+		return computerusev1.Verdict_VERDICT_DEGRADED
+	case "failed":
+		return computerusev1.Verdict_VERDICT_FAILED
+	}
+	return computerusev1.Verdict_VERDICT_UNSPECIFIED
 }

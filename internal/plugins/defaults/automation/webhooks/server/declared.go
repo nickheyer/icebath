@@ -50,6 +50,10 @@ func (s *Service) declared(ctx context.Context, cfg *config.Config, made map[str
 		if r.Filters != "" {
 			hook.Filters = json.RawMessage(r.Filters)
 		}
+		// A declared route reads an empty destination the way Save does: a route that runs the agent delivers to icebath's notices.
+		if hook.Deliver == "" && !hook.DeliverOnly && hook.CronJob == "" {
+			hook.Deliver = noticeTarget
+		}
 		if r.CoalesceKey != "" {
 			hook.Coalesce = &Coalesce{Key: r.CoalesceKey, Window: r.CoalesceWindow, MaxWait: r.CoalesceMaxWait}
 		}
@@ -75,7 +79,7 @@ func (s *Service) declared(ctx context.Context, cfg *config.Config, made map[str
 			hook.Secret = secret
 		}
 		if len(problems) == 0 {
-			// Validate using the same rules as UI-created webhooks, resolving cron jobs by name.
+			// Validate using the same rules as saved webhooks, resolving cron jobs by name.
 			if err := (service{hooks: s}).check(ctx, cfg, hook); err != nil {
 				problems = append(problems, r.Key+": "+strs.Full(err.Error()))
 			}
@@ -131,7 +135,8 @@ func (s *Service) declaredAs(ctx context.Context, cfg *config.Config, name strin
 	return nil
 }
 
-// unchangeable explains why a declared route cannot be edited in the UI, or returns "" if an editable local hook exists or no declared route matches.
+// unchangeable explains why a declared route cannot be changed with Save, Rotate or Remove, or returns "" if an editable saved hook
+// exists or no declared route matches.
 func (s *Service) unchangeable(ctx context.Context, cfg *config.Config, name string) string {
 	if made, err := storeOf(cfg).Load(); err == nil && made[name] != nil {
 		return ""
@@ -141,9 +146,9 @@ func (s *Service) unchangeable(ctx context.Context, cfg *config.Config, name str
 	case hook == nil:
 		return ""
 	case hook.Managed != "":
-		return "The webhook " + name + " is declared by your administrator, so it can't be changed or removed here. " + hook.Managed
+		return "The webhook " + name + " is declared by your administrator, so it cannot be changed or removed. " + hook.Managed
 	}
-	return "The webhook " + name + " is configured in settings at " + hook.Setting + ". Edit it under Settings, Webhooks, Declared routes."
+	return "The webhook " + name + " is configured in settings at " + hook.Setting + ". Change it under Webhooks, Declared routes in /settings."
 }
 
 // declaredSecret derives the deterministic HMAC secret for an internal declared route from the profile key.

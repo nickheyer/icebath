@@ -20,22 +20,82 @@ func Register(registry *status.Registry, shell *hooks.Registrant) {
 	registry.Register(report{shell: shell})
 }
 
-// Sections reports status summaries and per-folder details for configured hook folders.
+// Sections reports status summaries for configured shell hooks, and summaries and per-folder details for configured hook folders.
 func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
+	var rows []status.Row
+	if row, ok := r.hooks(ask); ok {
+		rows = append(rows, row)
+	}
+	if row, ok := r.folders(ask); ok {
+		rows = append(rows, row)
+	}
+	if len(rows) == 0 {
+		return nil
+	}
+	return []status.Section{{Name: status.Extensions, Rows: rows}}
+}
+
+// hooks summarizes the shell hooks of the profile: how many run, wait for approval, and keep failing.
+func (r report) hooks(ask status.Ask) (status.Row, bool) {
+	cfg := ask.Config
+	views, _, err := r.shell.Overview(cfg)
+	if err != nil {
+		return status.Row{Label: "Shell hooks", Value: "Can't be read", Mark: status.Bad, Notes: []string{strs.Full(err.Error())}}, true
+	}
+	if len(views) == 0 {
+		return status.Row{}, false
+	}
+	accept := cfg.GetBool(shellconfig.AutoAccept)
+	runs := r.shell.Runs(cfg)
+	running, waiting, failing := 0, 0, 0
+	for _, view := range views {
+		switch {
+		case view.Pending(accept):
+			waiting++
+		default:
+			running++
+			if ran, ok := runs[hooks.HookKey(view.Spec)]; ok && hooks.Failing(ran) {
+				failing++
+			}
+		}
+	}
+	parts := []string{strs.Count(len(views), "hook"), strconv.Itoa(running) + " running"}
+	row := status.Row{Label: "Shell hooks", Mark: status.Good}
+	if waiting > 0 {
+		parts = append(parts, strconv.Itoa(waiting)+" pending approval")
+		row.Notes = append(row.Notes, "Approve a hook with "+hooks.Slash("allow", "<event>", "<command>")+", or every one with "+
+			hooks.Slash("accept")+".")
+	}
+	if failing > 0 {
+		parts = append(parts, strconv.Itoa(failing)+" failing")
+		row.Notes = append(row.Notes, "See why with "+hooks.Slash("check")+".")
+	}
+	if accept {
+		parts = append(parts, "automatic approval on")
+	}
+	row.Value = strings.Join(parts, ", ")
+	if waiting+failing > 0 {
+		row.Mark = status.Warn
+	}
+	return row, true
+}
+
+// folders summarizes the hook folders of the profile, with a row for each one beyond a brief report.
+func (r report) folders(ask status.Ask) (status.Row, bool) {
 	cfg := ask.Config
 	if !cfg.GetBool(shellconfig.Folders) {
 		if ask.Depth == status.Brief {
-			return nil
+			return status.Row{}, false
 		}
-		return []status.Section{{Name: status.Extensions, Rows: []status.Row{{Label: "Hook folders", Value: "Turned off", Mark: status.Off}}}}
+		return status.Row{Label: "Hook folders", Value: "Turned off", Mark: status.Off}, true
 	}
 	found := r.shell.Folders(cfg)
 	if len(found) == 0 {
 		if ask.Depth == status.Brief {
-			return nil
+			return status.Row{}, false
 		}
-		return []status.Section{{Name: status.Extensions, Rows: []status.Row{{Label: "Hook folders", Value: strs.Count(0, "folder"), Mark: status.Off,
-			Notes: []string{"Place a folder containing HOOK.yaml in " + strings.Join(hooks.Roots(cfg), " or ") + " and approve it to run."}}}}}
+		return status.Row{Label: "Hook folders", Value: strs.Count(0, "folder"), Mark: status.Off,
+			Notes: []string{"Place a folder containing HOOK.yaml in " + strings.Join(hooks.Roots(cfg), " or ") + " and approve it to run."}}, true
 	}
 	runs := r.shell.Runs(cfg)
 	running, waiting, broken, failing, unfired := 0, 0, 0, 0, 0
@@ -51,11 +111,11 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 		case f.Err != nil:
 			broken++
 		case f.Off:
-		case !f.Runs():
+		case f.Pending():
 			waiting++
 		default:
 			running++
-			if ok && ran.Failures >= hooks.Late {
+			if ok && hooks.Failing(ran) {
 				failing++
 			}
 		}
@@ -65,6 +125,9 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 		item := status.Row{Label: f.Folder.Name, Value: f.State(), Mark: mark(f, ran, ok)}
 		if f.Err != nil {
 			item.Label, item.Notes = f.Base, []string{f.Err.Error()}
+		}
+		if f.Pending() {
+			item.Notes = append(item.Notes, "Approve it with "+hooks.Slash("folder", f.Base, "allow")+".")
 		}
 		where := f.Dir
 		if f.From == hooks.FromShared {
@@ -110,17 +173,17 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	if waiting+broken+failing+unfired > 0 {
 		row.Mark = status.Warn
 	}
-	return []status.Section{{Name: status.Extensions, Rows: []status.Row{row}}}
+	return row, true
 }
 
 // mark maps folder state and recent failures to a status indicator.
 func mark(f hooks.Folder, ran hooks.Ran, ok bool) status.Mark {
 	switch {
-	case f.Err != nil, ok && ran.Failures >= hooks.Late:
+	case f.Err != nil, ok && hooks.Failing(ran):
 		return status.Bad
 	case f.Off:
 		return status.Off
-	case !f.Runs():
+	case f.Pending():
 		return status.Warn
 	}
 	return status.Good

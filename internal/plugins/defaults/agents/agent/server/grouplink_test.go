@@ -11,12 +11,12 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/surface"
 )
 
-// A client that cannot show the page where the subagent tools are managed offers the link's slash command instead. That command has
+// A client that cannot show the settings where the subagent tools are managed offers the link's slash command instead. That command has
 // to be one the server runs for such a client, and it has to open the section the link names.
 func TestTheSubagentToolLinkOffersACommandThatOpensItsSection(t *testing.T) {
 	w := newWindowRig(t)
 	commands := slash.New()
-	configslash.Register(&commands.Registry)
+	configslash.Register(&commands.Registry, nil)
 	w.cfg.Register(config.Sections{{Key: delegationconfig.Key, Title: "Subagents", About: "Subagent models and limits"}})
 	cfg := w.cfg.In("default")
 	groups := delegates{w.a}.Groups()

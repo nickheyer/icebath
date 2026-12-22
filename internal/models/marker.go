@@ -146,7 +146,8 @@ func (m *Models) warnPin(cfg *config.Config, route provider.Route, pin, advertis
 	s.mu.Unlock()
 	if !seen {
 		log.Warn().Str("model", route.Model).Str("provider", route.Provider).
-			Msgf("Context window is overridden to %s tokens for %s, while the provider advertises %s. Clear Context window under "+
-				"model limits in /providers to use the provider's value.", strs.Thousands(pin), route.Model, strs.Thousands(advertised))
+			Msgf("Context window is overridden to %s tokens for %s, while the provider advertises %s. Run /providers limits %s %s "+
+				"context_window=auto to use the provider's value.", strs.Thousands(pin), route.Model, strs.Thousands(advertised), route.Provider,
+				route.Model)
 	}
 }

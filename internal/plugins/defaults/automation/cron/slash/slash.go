@@ -26,15 +26,16 @@ func Register(registry *slash.Registry, cfg *config.Config, scheduler *server.Sc
 	registry.Register(commands{config: cfg, scheduler: scheduler, sessions: stores})
 }
 
-// usage lists accepted /cron subcommands.
+// usage lists the verbs /cron accepts.
 const usage = "[list|status|doctor|tick|create <schedule> <prompt> [key=value...]|edit <job> key=value...|run <job> [context]|" +
-	"stop <job> [<reason>]|remove <job>|runs <job> [count]|notepad <job> [list|get|set|delete]|incidents [<job>]|ack <incident>|" +
-	"pause <job> [until <time>]|resume <job> [at <time>]|delays|lift <provider>|explain <schedule>]"
+	"stop <job> [<reason>]|remove <job>|runs <job> [count]|outputs <job> [number]|notepad <job> [list|get|set|delete|rename]|" +
+	"incidents [<job>]|ack <incident>|inbox [count|read <session>|unread <session>]|pause <job> [until <time>]|resume <job> [at <time>]|" +
+	"delays|lift <provider>|explain <schedule>]"
 
 func (c commands) Commands(*config.Config) []slash.Command {
 	return []slash.Command{{Name: "cron", UiAction: slash.OpenView("cron"), Usage: usage,
-		Help: "Create, edit, run, stop, pause, resume and remove jobs; list them with their runs, notepads, incidents and delays; " +
-			"check, report on and diagnose the scheduler",
+		Help: "Create, edit, run, stop, pause, resume and remove jobs, list them with their runs, outputs, notepads, incidents and " +
+			"delays, read and mark the inbox, and check, report on and diagnose the scheduler",
 		Run: c.run}, {Name: "blueprint", Aliases: []string{"bp"}, Usage: blueprintUsage,
 		Help: "List automation blueprints, set one up with the agent asking for its values, or create it at once with slot=value pairs",
 		Run:  c.blueprint, Values: c.blueprintValues}, {Name: "suggestions", Aliases: []string{"suggest"}, Usage: suggestionsUsage,
@@ -64,7 +65,7 @@ func (c commands) run(ctx context.Context, call *slash.Call) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		return "Acknowledged incident " + i.ID + ". Repeated failures with the same error will not be reported. A different error opens a new incident.", nil
+		return server.AckSaid(i), nil
 	case "delays":
 		return c.holds(cfg), nil
 	case "explain":
@@ -217,9 +218,10 @@ func (c commands) holds(cfg *config.Config) string {
 	return strings.Join(append(lines, "", "/cron lift <provider> resumes its jobs before the provider delay expires."), "\n")
 }
 
-// incidents lists open and recent closed incidents for the profile or a specified job.
+// incidents lists open and recent closed incidents for the profile or a specified job, and for a job also the failed runs the run ledger
+// records, including the ones no incident still holds.
 func (c commands) incidents(cfg *config.Config, ref string) (string, error) {
-	job := ""
+	job, ledger := "", ""
 	if ref != "" {
 		jobs, err := c.scheduler.List(cfg)
 		if err != nil {
@@ -230,15 +232,26 @@ func (c commands) incidents(cfg *config.Config, ref string) (string, error) {
 			return "", err
 		}
 		job = found.ID
+		total, latest, err := c.scheduler.FailedRuns(cfg, job)
+		if err != nil {
+			return "", err
+		}
+		if total > 0 {
+			ledger = "The run ledger records " + strs.Count(total, "failed run") + " of " + found.Title() + ", the newest at " +
+				latest.Local().Format(time.DateTime) + ". /cron runs " + job + " lists them."
+		}
 	}
 	book := c.scheduler.Incidents(cfg)
 	listed := append(book.Of(job, true), closedOf(book, job)...)
 	if len(listed) == 0 {
-		return "No incidents.", nil
+		return strings.TrimSpace("No incidents. " + ledger), nil
 	}
 	lines := []string{strs.Count(len(listed), "incident") + ", open first:", ""}
 	for _, i := range listed {
 		lines = append(lines, incidentLine(i))
+	}
+	if ledger != "" {
+		lines = append(lines, "", ledger)
 	}
 	return strings.Join(append(lines, "", "/cron ack <incident> stops failure alerts for an incident."), "\n"), nil
 }

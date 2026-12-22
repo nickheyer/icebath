@@ -1,6 +1,10 @@
 package config
 
-import hooksconfig "github.com/nickheyer/icebath/v2/internal/hooks/config"
+import (
+	"strings"
+
+	hooksconfig "github.com/nickheyer/icebath/v2/internal/hooks/config"
+)
 
 const (
 	Key = hooksconfig.Key + ".shell"
@@ -45,5 +49,44 @@ const (
 	Secret    = "secret"
 )
 
-// Picker key registered by the Hooks screen for tool patterns.
+// Picker kind that lists the tools a hook or webhook matcher can name.
 const PickTools = "tool-pattern"
+
+// All is the matcher that names every tool, the same as no matcher.
+const All = "*"
+
+// Every reports whether a written matcher names every tool: nothing, or All.
+func Every(matcher string) bool {
+	matcher = strings.TrimSpace(matcher)
+	return matcher == "" || matcher == All
+}
+
+// Parts splits a tool matcher at each | outside parentheses and brackets, skipping escaped characters, and drops blank alternatives.
+// An alternative keeps its spaces, as the pattern matches them.
+func Parts(matcher string) []string {
+	var out []string
+	depth, start, escaped := 0, 0, false
+	for i, r := range matcher {
+		switch {
+		case escaped:
+			escaped = false
+		case r == '\\':
+			escaped = true
+		case r == '(' || r == '[':
+			depth++
+		case r == ')' || r == ']':
+			depth = max(0, depth-1)
+		case r == '|' && depth == 0:
+			out = append(out, matcher[start:i])
+			start = i + 1
+		}
+	}
+	out = append(out, matcher[start:])
+	kept := out[:0]
+	for _, part := range out {
+		if strings.TrimSpace(part) != "" {
+			kept = append(kept, part)
+		}
+	}
+	return kept
+}

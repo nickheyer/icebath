@@ -181,7 +181,7 @@ func TestSetupServicePlanMarkProveBlankResetAndSkip(t *testing.T) {
 	}
 
 	// Local in-process client sees host steps, here=true, and local backup paths.
-	win := client.NewWindow("default")
+	win := client.NewIdentity("default")
 	localClient := setupv1connect.NewSetupServiceClient(client.InProcess(srv.Services, win))
 	localPlan, err := localClient.Plan(ctx, &setupv1.PlanRequest{})
 	if err != nil {
@@ -237,6 +237,60 @@ func TestSetupServicePlanMarkProveBlankResetAndSkip(t *testing.T) {
 	}
 }
 
+// TestTheAnswersCarryWhatAClientCannotWorkOut verifies that State says what setup needs from the person, and that a plan names the
+// step the chosen mode starts with, the step after the one a client stands on, and every mode with its words.
+func TestTheAnswersCarryWhatAClientCannotWorkOut(t *testing.T) {
+	svc, _, _, st := testSetupService(t)
+	st.Register(testRegistrant{
+		steps: []setup.Step{
+			{Step: firstrun.Step{ID: "model", Title: "Model", Order: 20, Needed: true, Setting: "test.note"},
+				Look: func(context.Context, *config.Config, setup.Caller) firstrun.Found {
+					return firstrun.Found{Said: "No model set."}
+				}},
+			{Step: firstrun.Step{ID: "web", Title: "Web", Order: 30, Ways: []string{firstrun.Quick}},
+				Look: func(context.Context, *config.Config, setup.Caller) firstrun.Found {
+					return firstrun.Found{Said: "Search is off."}
+				}},
+		},
+		blanks: []setup.Blank{{Key: "test.feature", To: false, Title: "Test feature", Said: "off"}},
+	})
+	ctx := context.Background()
+	if _, err := svc.Mark(ctx, &setupv1.MarkRequest{Action: setupv1.MarkAction_MARK_ACTION_FINISH}); err != nil {
+		t.Fatal(err)
+	}
+	state, err := svc.State(ctx, &setupv1.StateRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state.GetAttention() != setupv1.Attention_ATTENTION_STEP || state.GetAttentionStep() != "model" || state.GetDue() {
+		t.Fatalf("State of a finished run missing its model = %v, want the model step alone and setup not due", state)
+	}
+	plan, err := svc.Plan(ctx, &setupv1.PlanRequest{After: "model"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plan.GetNext() != "web" || plan.GetWayStep() != "" || len(plan.GetWays()) != len(firstrun.Ways) {
+		t.Fatalf("Plan after model = next %q, way step %q, %d modes, want web, none and every mode", plan.GetNext(), plan.GetWayStep(),
+			len(plan.GetWays()))
+	}
+	for i, way := range plan.GetWays() {
+		if way.GetId() != firstrun.Ways[i] || way.GetTitle() == "" || way.GetAbout() == "" {
+			t.Errorf("mode %d = %v, want %s with its words", i, way, firstrun.Ways[i])
+		}
+	}
+	chosen, err := svc.Mark(ctx, &setupv1.MarkRequest{Action: setupv1.MarkAction_MARK_ACTION_WAY, About: firstrun.Blank})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if chosen.GetWayStep() != setup.Blanked {
+		t.Fatalf("Mark(way blank) way step = %q, want %q", chosen.GetWayStep(), setup.Blanked)
+	}
+	if _, err := svc.Mark(ctx, &setupv1.MarkRequest{Action: setupv1.MarkAction_MARK_ACTION_UNSPECIFIED}); connect.CodeOf(err) !=
+		connect.CodeInvalidArgument {
+		t.Fatalf("Mark with no action = %v, want InvalidArgument", err)
+	}
+}
+
 func TestSetupServiceWatchEmitsRevisionAndProtectsActiveWatcher(t *testing.T) {
 	_, srv, cfg, st := testSetupService(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -266,9 +320,9 @@ func TestSetupServiceWatchEmitsRevisionAndProtectsActiveWatcher(t *testing.T) {
 		},
 	})
 
-	winA := client.NewWindow("default")
+	winA := client.NewIdentity("default")
 	clientA := setupv1connect.NewSetupServiceClient(client.InProcess(srv.Services, winA))
-	winB := client.NewWindow("default")
+	winB := client.NewIdentity("default")
 	clientB := setupv1connect.NewSetupServiceClient(client.InProcess(srv.Services, winB))
 
 	stream, err := clientA.Watch(ctx, &setupv1.WatchRequest{})

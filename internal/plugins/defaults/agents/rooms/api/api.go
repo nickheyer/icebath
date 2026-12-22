@@ -1,9 +1,12 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"mime"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -40,6 +43,12 @@ func (s served) Routes() []api.Route {
 		{Name: "rooms_settings", Method: http.MethodGet, Path: "/api/rooms/{room_id}/settings", Handle: s.answer(s.settling)},
 		{Name: "rooms_configure", Method: http.MethodPost, Path: "/api/rooms/{room_id}/settings", Handle: s.answer(s.configuring)},
 		{Name: "rooms_members", Method: http.MethodPost, Path: "/api/rooms/{room_id}/members", Handle: s.answer(s.reseating)},
+		{Name: "rooms_uploads", Method: http.MethodGet, Path: "/api/rooms/{room_id}/uploads", Handle: s.answer(s.staging)},
+		{Name: "rooms_upload", Method: http.MethodPost, Path: "/api/rooms/{room_id}/uploads", Handle: s.answer(s.uploading)},
+		{Name: "rooms_withdraw", Method: http.MethodDelete, Path: "/api/rooms/{room_id}/uploads/{upload_id}",
+			Handle: s.answer(s.withdrawing)},
+		{Name: "rooms_files", Method: http.MethodGet, Path: "/api/rooms/{room_id}/files", Handle: s.answer(s.filing)},
+		{Name: "rooms_download", Method: http.MethodGet, Path: "/api/rooms/{room_id}/files/{file_id}", Handle: s.answer(s.downloading)},
 		{Name: "rooms_command", Method: http.MethodPost, Path: "/api/rooms/command", Handle: s.answer(s.commanding)},
 	}
 }
@@ -56,7 +65,7 @@ func refused(status int, message string, args ...any) *refusal {
 	return &refusal{status: status, message: fmt.Sprintf(message, args...)}
 }
 
-// Maps store errors to HTTP status codes; narrower errors must precede broader ones.
+// Maps store errors to HTTP status codes. Narrower errors come before broader ones.
 var statuses = []struct {
 	kind   error
 	status int
@@ -77,6 +86,7 @@ var statuses = []struct {
 	{room.ErrQuota, http.StatusInsufficientStorage},
 	{room.ErrDamaged, http.StatusInternalServerError},
 	{room.ErrExpired, http.StatusGone},
+	{room.ErrUncopied, http.StatusGone},
 	{room.ErrNoRoom, http.StatusNotFound},
 	{room.ErrNoTask, http.StatusNotFound},
 	{room.ErrNoAsk, http.StatusNotFound},
@@ -112,7 +122,7 @@ func status(err error) (int, bool) {
 	return 0, false
 }
 
-// Converts a mapped rooms error into a *refusal with its HTTP status; other errors pass through unchanged.
+// Converts a mapped rooms error into a *refusal with its HTTP status. Other errors pass through unchanged.
 func plain(err error) error {
 	if code, ok := status(err); ok {
 		return refused(code, "%s", err.Error())
@@ -153,8 +163,9 @@ func seconds(at time.Time) any {
 	return float64(at.UnixMilli()) / 1000
 }
 
-// Serializes room metadata and work status for JSON responses, optionally including active tasks, approvals, pending items, and pause state.
-func roomOf(state server.State, whole bool) map[string]any {
+// Serializes room metadata and work status for JSON responses, optionally including active tasks, approvals, pending items, and pause state,
+// with reasons in the caller's language.
+func roomOf(ctx context.Context, state server.State, whole bool) map[string]any {
 	found := state.Room
 	counts := make(map[string]int, len(state.Standing.Counts))
 	for standing, n := range state.Standing.Counts {
@@ -165,7 +176,7 @@ func roomOf(state server.State, whole bool) map[string]any {
 	if whole {
 		tasks := make([]map[string]any, len(state.Tasks))
 		for i, task := range state.Tasks {
-			tasks[i] = taskOf(task)
+			tasks[i] = taskOf(ctx, task)
 		}
 		asks := make([]map[string]any, len(state.Asks))
 		for i, ask := range state.Asks {
@@ -178,8 +189,9 @@ func roomOf(state server.State, whole bool) map[string]any {
 		pending := make([]map[string]any, len(waiting))
 		for i, item := range waiting {
 			pending[i] = map[string]any{"task": item.Task, "member": strs.Nullable(item.Member), "status": item.Status,
-				"reason": strs.Nullable(item.Reason), "retry": item.Retry, "discard": item.Discard, "generation": item.Generation,
-				"cancels": item.Cancels, "since": seconds(item.Since)}
+				"reason": strs.Nullable(item.Reason), "reason_words": strs.Nullable(server.ReasonWords(ctx, item.Reason)),
+				"retry": item.Retry, "discard": item.Discard, "generation": item.Generation, "cancels": item.Cancels,
+				"since": seconds(item.Since)}
 		}
 		standing["tasks"], standing["approvals"], standing["pending"] = tasks, asks, pending
 		standing["pause"] = map[string]any{"discussion": strs.Nullable(state.Pause.Discussion), "thread": strs.Nullable(state.Pause.Thread),
@@ -204,8 +216,9 @@ func roomOf(state server.State, whole bool) map[string]any {
 	return out
 }
 
-// Serializes an active or pending task, including generation and cancel count used to fence Retry and Discard requests.
-func taskOf(task room.Task) map[string]any {
+// Serializes an active or pending task, including generation and cancel count used to fence Retry and Discard requests, with its reason
+// in the caller's language.
+func taskOf(ctx context.Context, task room.Task) map[string]any {
 	reason, failure, retryable := "", "", false
 	if task.Result != nil {
 		reason, failure, retryable = task.Result.Reason, task.Result.Error, task.Result.Retryable
@@ -214,13 +227,41 @@ func taskOf(task room.Task) map[string]any {
 		"status": task.Status, "generation": task.Generation, "cancels": task.Cancels, "source": task.Work.Source,
 		"created_at": seconds(task.Created), "updated_at": seconds(task.Updated), "started_at": seconds(task.Started),
 		"ended_at": seconds(task.Finished), "lost_at": seconds(task.Lost), "reason": strs.Nullable(reason),
-		"error": strs.Nullable(failure), "retryable": retryable}
+		"reason_words": strs.Nullable(server.ReasonWords(ctx, reason)), "error": strs.Nullable(failure), "retryable": retryable}
 }
 
-// Serializes a room log event for JSON responses.
-func eventOf(event room.Event) map[string]any {
-	return map[string]any{"room": event.Room, "seq": event.Seq, "id": event.ID, "kind": event.Kind(), "actor": event.Actor,
+// Serializes a room log event for JSON responses. An event with a payload reason code also carries reason_words, the reason in the
+// caller's language.
+func eventOf(ctx context.Context, event room.Event) map[string]any {
+	out := map[string]any{"room": event.Room, "seq": event.Seq, "id": event.ID, "kind": event.Kind(), "actor": event.Actor,
 		"epoch": event.Epoch, "at": seconds(event.At), "payload": event.Payload}
+	var reason string
+	switch payload := event.Payload.(type) {
+	case room.Failure:
+		reason = payload.Reason
+	case room.Cancellation:
+		reason = payload.Reason
+	case room.Deferral:
+		reason = payload.Reason
+	case room.Activity:
+		reason = payload.Reason
+	case room.Outage:
+		reason = payload.Reason
+	}
+	if reason != "" {
+		out["reason_words"] = server.ReasonWords(ctx, reason)
+	}
+	return out
+}
+
+// Serializes pending room uploads.
+func uploadsOf(staged []room.Staged) []map[string]any {
+	out := make([]map[string]any, len(staged))
+	for i, kept := range staged {
+		out[i] = map[string]any{"upload": kept.Upload, "file": kept.File, "uploaded_at": seconds(kept.Uploaded),
+			"expires_at": seconds(kept.Expires)}
+	}
+	return out
 }
 
 // Lists rooms ordered by recent update, supporting limit, offset, and disbanded query parameters.
@@ -240,7 +281,7 @@ func (s served) listing(w http.ResponseWriter, r *http.Request, from server.From
 	}
 	listed := make([]map[string]any, len(states))
 	for i, state := range states {
-		listed[i] = roomOf(state, false)
+		listed[i] = roomOf(r.Context(), state, false)
 	}
 	api.Write(w, http.StatusOK, map[string]any{"rooms": listed, "more": more})
 	return nil
@@ -261,7 +302,7 @@ func (s served) making(w http.ResponseWriter, r *http.Request, from server.From)
 		var profile string
 		if json.Unmarshal(raw, &profile) == nil {
 			members[i] = room.Member{Profile: profile}
-			// Slash syntax denotes a remote peer profile (peer/profile); an empty suffix selects the peer's default profile
+			// Slash syntax denotes a remote peer profile (peer/profile). An empty suffix selects the default profile on the peer.
 			if peer, there, remote := strings.Cut(strings.TrimSpace(profile), "/"); remote {
 				members[i] = room.Member{Peer: &room.Peer{Name: peer, Profile: there}}
 			}
@@ -279,7 +320,7 @@ func (s served) making(w http.ResponseWriter, r *http.Request, from server.From)
 	if err != nil {
 		return plain(err)
 	}
-	api.Write(w, http.StatusOK, map[string]any{"room": roomOf(state, false), "existed": !fresh})
+	api.Write(w, http.StatusOK, map[string]any{"room": roomOf(r.Context(), state, false), "existed": !fresh})
 	return nil
 }
 
@@ -289,7 +330,7 @@ func (s served) reading(w http.ResponseWriter, r *http.Request, from server.From
 	if err != nil {
 		return plain(err)
 	}
-	api.Write(w, http.StatusOK, map[string]any{"room": roomOf(state, true)})
+	api.Write(w, http.StatusOK, map[string]any{"room": roomOf(r.Context(), state, true)})
 	return nil
 }
 
@@ -311,7 +352,7 @@ func (s served) logging(w http.ResponseWriter, r *http.Request, from server.From
 	}
 	events := make([]map[string]any, len(page.Events))
 	for i, event := range page.Events {
-		events[i] = eventOf(event)
+		events[i] = eventOf(r.Context(), event)
 	}
 	api.Write(w, http.StatusOK, map[string]any{"events": events, "cursor": page.Cursor, "latest": page.Latest, "more": page.More,
 		"authority": page.Authority, "epoch": page.Epoch})
@@ -334,7 +375,7 @@ func (s served) sending(w http.ResponseWriter, r *http.Request, from server.From
 	if err != nil {
 		return plain(err)
 	}
-	api.Write(w, http.StatusOK, map[string]any{"event": eventOf(event), "existed": replayed})
+	api.Write(w, http.StatusOK, map[string]any{"event": eventOf(r.Context(), event), "existed": replayed})
 	return nil
 }
 
@@ -352,7 +393,7 @@ func (s served) stopping(w http.ResponseWriter, r *http.Request, from server.Fro
 	if err != nil {
 		return plain(err)
 	}
-	api.Write(w, http.StatusOK, map[string]any{"event": eventOf(event), "stopped": stopped, "existed": replayed})
+	api.Write(w, http.StatusOK, map[string]any{"event": eventOf(r.Context(), event), "stopped": stopped, "existed": replayed})
 	return nil
 }
 
@@ -372,7 +413,7 @@ func (s served) settling(w http.ResponseWriter, r *http.Request, from server.Fro
 	return nil
 }
 
-// Updates room settings idempotently; omitted routing/lead pointers preserve existing values while empty purpose/notes clear them.
+// Updates room settings idempotently. Omitted routing and lead keep their values, while empty purpose and notes clear them.
 func (s served) configuring(w http.ResponseWriter, r *http.Request, from server.From) error {
 	var body struct {
 		ID      string  `json:"id"`
@@ -389,7 +430,8 @@ func (s served) configuring(w http.ResponseWriter, r *http.Request, from server.
 	if err != nil {
 		return plain(err)
 	}
-	api.Write(w, http.StatusOK, map[string]any{"settings": settingsOf(saved), "event": eventOf(event), "existed": replayed})
+	api.Write(w, http.StatusOK, map[string]any{"settings": settingsOf(saved), "event": eventOf(r.Context(), event),
+		"existed": replayed})
 	return nil
 }
 
@@ -411,7 +453,103 @@ func (s served) reseating(w http.ResponseWriter, r *http.Request, from server.Fr
 	if err != nil {
 		return plain(err)
 	}
-	api.Write(w, http.StatusOK, map[string]any{"room": roomOf(state, false), "existed": replayed})
+	api.Write(w, http.StatusOK, map[string]any{"room": roomOf(r.Context(), state, false), "existed": replayed})
+	return nil
+}
+
+// Lists pending room uploads, newest first.
+func (s served) staging(w http.ResponseWriter, r *http.Request, from server.From) error {
+	staged, err := s.verbs.Uploads(r.Context(), from, r.PathValue("room_id"), false)
+	if err != nil {
+		return plain(err)
+	}
+	api.Write(w, http.StatusOK, map[string]any{"uploads": uploadsOf(staged)})
+	return nil
+}
+
+// Stores the request body as a file for a later message. The query gives the file name (name), its upload ID (upload) and its claimed
+// media type (mime, or the Content-Type header without it). The server checks the file in the same way RoomsService.Upload does.
+func (s served) uploading(w http.ResponseWriter, r *http.Request, from server.From) error {
+	data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, room.MaxFileBytes+1))
+	if err != nil {
+		if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
+			return refused(http.StatusRequestEntityTooLarge, "A room file can be at most %s. Send a smaller file.",
+				strs.Bytes(room.MaxFileBytes))
+		}
+		return refused(http.StatusBadRequest, "The file could not be read from the request: %s", strs.Full(err.Error()))
+	}
+	query := r.URL.Query()
+	kept, err := s.verbs.Upload(r.Context(), from, room.Upload{Room: r.PathValue("room_id"), ID: query.Get("upload"),
+		Name: query.Get("name"), Mime: strs.Filled(query.Get("mime"), r.Header.Get("Content-Type")), Data: data})
+	if err != nil {
+		return plain(err)
+	}
+	staged, err := s.verbs.Uploads(r.Context(), from, r.PathValue("room_id"), false)
+	if err != nil {
+		return plain(err)
+	}
+	api.Write(w, http.StatusOK, map[string]any{"file": kept, "uploads": uploadsOf(staged)})
+	return nil
+}
+
+// Deletes an upload that waits for a message.
+func (s served) withdrawing(w http.ResponseWriter, r *http.Request, from server.From) error {
+	gone, existed, err := s.verbs.Withdraw(r.Context(), from, r.PathValue("room_id"), r.PathValue("upload_id"))
+	if err != nil {
+		return plain(err)
+	}
+	staged, err := s.verbs.Uploads(r.Context(), from, r.PathValue("room_id"), false)
+	if err != nil {
+		return plain(err)
+	}
+	out := map[string]any{"existed": existed, "file": nil, "uploads": uploadsOf(staged)}
+	if existed {
+		out["file"] = gone
+	}
+	api.Write(w, http.StatusOK, out)
+	return nil
+}
+
+// Lists the files room messages and replies carry, newest first, with before, limit, and disbanded query parameters.
+func (s served) filing(w http.ResponseWriter, r *http.Request, from server.From) error {
+	query := r.URL.Query()
+	before, err := number(query, "before")
+	if err != nil {
+		return err
+	}
+	limit, err := number(query, "limit")
+	if err != nil {
+		return err
+	}
+	carried, cursor, more, err := s.verbs.Files(r.Context(), from, r.PathValue("room_id"), before, int(limit),
+		api.Flag(query.Get("disbanded"), false))
+	if err != nil {
+		return plain(err)
+	}
+	files := make([]map[string]any, len(carried))
+	for i, file := range carried {
+		files[i] = map[string]any{"file": file.File, "seq": file.Seq, "event": file.Event, "actor": file.Actor, "at": seconds(file.At),
+			"to": strs.List(file.To)}
+	}
+	api.Write(w, http.StatusOK, map[string]any{"files": files, "cursor": cursor, "more": more})
+	return nil
+}
+
+// Returns the bytes of a file a room message carries, with its media type and name in the response headers.
+func (s served) downloading(w http.ResponseWriter, r *http.Request, from server.From) error {
+	kept, data, err := s.verbs.Download(r.Context(), from, r.PathValue("room_id"), r.PathValue("file_id"))
+	if err != nil {
+		return plain(err)
+	}
+	w.Header().Set("Content-Type", kept.Mime)
+	w.Header().Set("Content-Length", strconv.Itoa(len(data)))
+	if disposition := mime.FormatMediaType("attachment", map[string]string{"filename": kept.Name}); disposition != "" {
+		w.Header().Set("Content-Disposition", disposition)
+	}
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.WriteHeader(http.StatusOK)
+	// The status line is out, so a client that left during the body cannot get an error any more.
+	_, _ = w.Write(data)
 	return nil
 }
 

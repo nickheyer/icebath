@@ -96,13 +96,16 @@ const HeldExit = 69
 // ownedMark starts the first line of every service definition icebath writes, so icebath rewrites and removes only its own.
 const ownedMark = "Written by icebath"
 
-// Unit is an OS service definition that runs icebath server for one settings folder.
+// Unit is an OS service definition that runs the icebath server for one settings folder.
 type Unit struct {
 	Supervisor
 	// Definition file, empty where the service manager keeps the definition itself.
 	File string
 	// Program the definition starts, and the settings folder that program serves.
 	Program, Folder string
+	// Arguments the definition passes the program after its path, which icebath ignores, since it takes none. A definition icebath
+	// writes passes none.
+	Arguments []string
 	// Account the service runs as, empty for the account of this process.
 	Account string
 	// One of the Unit states.
@@ -169,11 +172,11 @@ func (u Unit) Outdated() bool {
 	return u.outdated
 }
 
-// Stale reports whether the definition starts another program than the running icebath, which an update that moved the binary or a
-// second installation leaves behind.
+// Stale reports whether the definition starts another program than this icebath, which an update that moved the binary or a second
+// installation leaves behind.
 func (u Unit) Stale() bool {
-	here := program()
-	return u.Program != "" && here != "" && folded(u.Program) != folded(here)
+	here, err := starter()
+	return u.Program != "" && err == nil && folded(u.Program) != folded(here)
 }
 
 // Codes of a Refusal.
@@ -241,8 +244,8 @@ var unitLooks struct {
 	byDir map[string]*unitLook
 }
 
-// UnitOf finds the installed OS service that runs icebath server for the settings folder dir. It returns false when none serves the
-// folder, and a *Refusal when one does but cannot be used: the service manager does not answer, the service is masked or runs as
+// UnitOf finds the installed OS service that runs the icebath server for the settings folder dir. It returns false when none serves
+// the folder, and a *Refusal when one does but cannot be used: the service manager does not answer, the service is masked or runs as
 // another account, or two services claim the folder. Callers that ask about the same folder while a query that began after this
 // process last changed a service is still running share its answer, so one start that asks in several places at once asks the service
 // manager once. A caller stops waiting when its context ends first, and a caller that waited on a query that its runner abandoned asks
@@ -363,9 +366,9 @@ func Backend() (kind, why string) {
 // and boot instead, so it runs only when started, and overrides boot. It returns the unit and what was done, one sentence a line, and
 // does not start the service. stop is how long the service manager lets the server stop before it kills it, zero for defaultStop.
 func Enroll(ctx context.Context, dir string, boot, manual bool, stop time.Duration) (Unit, []string, error) {
-	exe := program()
-	if exe == "" {
-		return Unit{}, nil, refused(ServiceUnsupported, "The path of the running icebath program is unknown, so no service can be written for it.")
+	exe, err := starter()
+	if err != nil {
+		return Unit{}, nil, refused(ServiceUnsupported, err.Error()+" No service was written.")
 	}
 	unitChanges.Add(1)
 	// A service manager this account has but that is not running yet, such as a systemd manager after a remote sign-in, is brought up.
@@ -657,22 +660,33 @@ func unitName(dir string) string {
 	return "icebath-" + hex.EncodeToString(sum[:4])
 }
 
-// serves reports whether a service command line runs icebath as a server: the program is icebath and the first word that is neither a
-// flag nor a profile choice is server.
+// serves reports whether a service command line starts the icebath program, which runs the icebath server. The program takes no
+// arguments, so a command line that passes some still serves, and arguments keeps them for the report.
 func serves(argv []string) bool {
-	if len(argv) < 2 || strings.TrimSuffix(strings.ToLower(filepath.Base(argv[0])), ".exe") != "icebath" {
-		return false
+	return len(argv) > 0 && strings.TrimSuffix(strings.ToLower(filepath.Base(argv[0])), ".exe") == "icebath"
+}
+
+// arguments returns the words a service command line passes the icebath program after its path, which the program ignores, or nil when
+// it passes none.
+func arguments(argv []string) []string {
+	if len(argv) < 2 {
+		return nil
 	}
-	for i := 1; i < len(argv); i++ {
-		switch arg := argv[i]; {
-		case arg == "-p" || arg == "--profile":
-			i++
-		case strings.HasPrefix(arg, "-"):
-		default:
-			return arg == "server"
-		}
+	return append([]string(nil), argv[1:]...)
+}
+
+// argued says that the definition passes the icebath program arguments, which it ignores, and how to be rid of them, or "" when it
+// passes none. An install rewrites a definition icebath wrote without them.
+func (u Unit) argued() string {
+	if len(u.Arguments) == 0 {
+		return ""
 	}
-	return false
+	said := capital(u.Said()) + " starts icebath with the arguments " + strings.Join(u.Arguments, " ") + ", which icebath ignores, " +
+		"since it takes none."
+	if u.Owned {
+		return said + " Install the service again to rewrite it."
+	}
+	return said + " Change it where it is defined, since icebath did not write it."
 }
 
 // folderOf returns the settings folder an icebath serves when it starts with getenv as its environment under the account whose home

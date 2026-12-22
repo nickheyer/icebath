@@ -3,25 +3,51 @@ syntax = "proto3";
 package icebath.plugins.relay.v1;
 
 import "google/protobuf/timestamp.proto";
+import "icebath/options/v1/options.proto";
 
+// The relay serves a profile's providers to other applications over OpenAI and Anthropic compatible routes, each application with its
+// own key. The slash command /relay runs the same actions.
 service RelayService {
   // Returns relay status, listen address, clients with usage totals, and available providers.
-  rpc Status(StatusRequest) returns (StatusResponse);
-  // Creates a relay client and returns its API key (shown only once).
-  rpc AddClient(AddClientRequest) returns (KeyResponse);
-  // Rotates a client's API key, invalidating the previous key immediately.
-  rpc RenewClient(ClientRequest) returns (KeyResponse);
-  // Deletes a client and invalidates its API key.
-  rpc RemoveClient(ClientRequest) returns (RemoveClientResponse);
+  rpc Status(StatusRequest) returns (StatusResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Creates a relay client and returns its API key (shown only once). A request sent again with the same request_id gets the first
+  // answer and does nothing twice.
+  rpc AddClient(AddClientRequest) returns (KeyResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Rotates a client's API key, invalidating the previous key immediately. A request sent again with the same request_id gets the first
+  // answer and does nothing twice.
+  rpc RenewClient(ClientRequest) returns (KeyResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Changes a client's requests-per-minute limit, its allowed providers, or both, and starts its rate window over. The key stays.
+  rpc UpdateClient(UpdateClientRequest) returns (UpdateClientResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Deletes a client and invalidates its API key. A request sent again with the same request_id gets the first answer and does nothing
+  // twice.
+  rpc RemoveClient(ClientRequest) returns (RemoveClientResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
   // Lists model identifiers exposed by the relay.
-  rpc Models(ModelsRequest) returns (ModelsResponse);
+  rpc Models(ModelsRequest) returns (ModelsResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
 }
 
 message StatusRequest {
+  // Target profile name, the active profile when empty.
   string profile = 1;
 }
 
 message StatusResponse {
+  // True when the relay is turned on for the profile.
   bool enabled = 1;
   // Configured listen address and whether it is restricted to loopback.
   string address = 2;
@@ -29,64 +55,107 @@ message StatusResponse {
   // True if a relay instance is listening at the address, and whether it belongs to this process.
   bool listening = 4;
   bool here = 5;
-  // Startup or binding error while enabled; empty when healthy.
+  // Startup or binding error while enabled, empty when healthy.
   string problem = 6;
+  // Applications that hold a relay key.
   repeated Client clients = 7;
+  // The profile's providers and whether the relay offers each.
   repeated Provider providers = 8;
-  // Provider terms notice applicable to relay usage.
+  // Provider terms notice applicable to relay usage. The user confirms it before the relay turns on (relay.enabled).
   string notice = 9;
   // Path to the relay log file.
   string log = 10;
+  // Base URL an application is configured with, such as http://127.0.0.1:8652/v1, built from the expanded address.
+  string base_url = 11;
 }
 
 // Registered external client using a relay API key.
 message Client {
+  // Name of the client, unique in the profile in any letter case.
   string name = 1;
+  // When the client was added.
   google.protobuf.Timestamp made = 2;
   // Allowed provider IDs (empty allows all) and requests-per-minute limit (0 disables rate limiting).
   repeated string providers = 3;
   int32 limit = 4;
+  // Requests sent and requests refused, by the rate limit or a provider.
   int64 requests = 5;
   int64 refused = 6;
+  // Tokens read, written, read from a prompt cache and spent on reasoning, over every request.
   int64 input = 7;
   int64 output = 8;
   int64 cache_read = 9;
   int64 reasoning = 10;
   // Estimated request cost in USD for models with known pricing.
   double cost = 11;
-  // Timestamp of the last request; unset if unused.
+  // When the client sent its last request, unset if unused.
   google.protobuf.Timestamp last = 12;
 }
 
 // Profile provider and whether the relay exposes it.
 message Provider {
+  // Provider ID and its title.
   string name = 1;
   string title = 2;
+  // True when relay.providers allows it (an empty list allows every provider).
   bool offered = 3;
 }
 
 message AddClientRequest {
+  // Target profile name, the active profile when empty.
   string profile = 1;
+  // Name of the new client: up to 40 letters, digits, dots, dashes or underscores.
   string name = 2;
+  // Providers the client may use. An empty list allows all.
   repeated string providers = 3;
+  // Requests per minute the client may send. 0 leaves the client unlimited.
   int32 limit = 4;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 5;
 }
 
 message ClientRequest {
+  // Target profile name, the active profile when empty.
   string profile = 1;
+  // Name of the client.
   string name = 2;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 3;
 }
 
 message KeyResponse {
+  // The client's API key. The relay keeps only its hash, so this is the one time it is shown.
   string key = 1;
+}
+
+message UpdateClientRequest {
+  // Target profile name, the active profile when empty.
+  string profile = 1;
+  // Name of the client.
+  string name = 2;
+  // New requests-per-minute limit, where 0 lifts the limit. Unset leaves the limit as it is.
+  optional int32 limit = 3;
+  // True to replace the allowed providers with providers. False leaves them as they are.
+  bool replace_providers = 4;
+  // The providers the client may use from now on when replace_providers is true. An empty list allows all.
+  repeated string providers = 5;
+}
+
+message UpdateClientResponse {
+  // The client as saved.
+  Client client = 1;
 }
 
 message RemoveClientResponse {}
 
 message ModelsRequest {
+  // Target profile name, the active profile when empty.
   string profile = 1;
 }
 
 message ModelsResponse {
+  // Model IDs an application sends, formatted as provider/model.
   repeated string models = 1;
 }

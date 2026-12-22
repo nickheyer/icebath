@@ -23,6 +23,7 @@ const runsKept = 30
 // Kind identifies the package operation recorded in a Receipt.
 type Kind string
 
+// Kinds of package operation a Receipt records.
 const (
 	KindInstall Kind = "install"
 	KindRemove  Kind = "remove"
@@ -47,6 +48,8 @@ type Receipt struct {
 	// Refusal reason if on-demand installation was blocked.
 	Refusal string `json:"refusal,omitempty"`
 	mu      sync.Mutex
+	// The receiver of the run, told each step, warning and refusal as they are recorded when it is a Recorder
+	told Recorder
 }
 
 // Step records the outcome of one package or Python set within a Receipt.
@@ -63,9 +66,10 @@ type Step struct {
 
 type receiptKey struct{}
 
-// beginReceipt creates a Receipt and attaches it to ctx.
-func beginReceipt(ctx context.Context, kind Kind, names []string) (context.Context, *Receipt) {
+// beginReceipt creates a Receipt and attaches it to ctx. A reporter that is a Recorder is told what the receipt records as it does.
+func beginReceipt(ctx context.Context, kind Kind, names []string, rep Reporter) (context.Context, *Receipt) {
 	r := &Receipt{Schema: 2, Kind: kind, Started: time.Now().UTC(), Names: slices.Clone(names), Steps: []Step{}, Warnings: []string{}}
+	r.told, _ = rep.(Recorder)
 	return context.WithValue(ctx, receiptKey{}, r), r
 }
 
@@ -75,13 +79,18 @@ func receiptOf(ctx context.Context) *Receipt {
 	return r
 }
 
+// step records the outcome of one program or Python set, and tells the receiver of the run.
 func (r *Receipt) step(name string, ok bool, detail, log string) {
 	if r == nil {
 		return
 	}
+	step := Step{Name: name, OK: ok, Detail: detail, Log: log, At: time.Now().UTC()}
 	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.Steps = append(r.Steps, Step{Name: name, OK: ok, Detail: detail, Log: log, At: time.Now().UTC()})
+	r.Steps = append(r.Steps, step)
+	r.mu.Unlock()
+	if r.told != nil {
+		r.told.Stepped(step)
+	}
 }
 
 // failed records a failed step and its associated log path if err is an InstallError.
@@ -93,22 +102,30 @@ func (r *Receipt) failed(name string, err error) {
 	r.step(name, false, err.Error(), log)
 }
 
+// warn records a problem that did not fail the run, and tells the receiver of the run.
 func (r *Receipt) warn(message string) {
 	if r == nil {
 		return
 	}
 	r.mu.Lock()
-	defer r.mu.Unlock()
 	r.Warnings = append(r.Warnings, message)
+	r.mu.Unlock()
+	if r.told != nil {
+		r.told.Warned(message)
+	}
 }
 
+// refuse records why the run refused to install a program, and tells the receiver of the run.
 func (r *Receipt) refuse(detail string) {
 	if r == nil {
 		return
 	}
 	r.mu.Lock()
-	defer r.mu.Unlock()
 	r.Refusal = detail
+	r.mu.Unlock()
+	if r.told != nil {
+		r.told.Refused(detail)
+	}
 }
 
 // receiptsDir returns the directory storing run receipts for the active profile.

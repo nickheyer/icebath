@@ -266,7 +266,7 @@ func (b *extractBudget) take(member string, size int64) error {
 	}
 	b.written += size
 	if b.free >= 0 && b.written > b.free {
-		return fmt.Errorf("unpacking needs more than the %s free on the disk holding %s; free disk space, then try again", strs.Size(float64(b.free)),
+		return fmt.Errorf("Unpacking needs more than the %s free on the disk holding %s. Free disk space, then try again.", strs.Size(float64(b.free)),
 			b.dest)
 	}
 	return nil

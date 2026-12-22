@@ -52,7 +52,8 @@ type Hindrance struct {
 	Lack  Lack
 	// Affected service ID, or empty if general.
 	Service string
-	// Package manager install command when Lack is LacksProgram.
+	// How to install what is missing: the package manager command when Lack is LacksProgram, and the /programs command that installs
+	// the Python extra when Lack is LacksInstall.
 	Install string
 }
 
@@ -68,7 +69,10 @@ func (h *Hindrance) Sentence() string {
 func (h *Hindrance) Remedy(place string) string {
 	switch h.Lack {
 	case LacksInstall:
-		return "Install it in " + place + "."
+		if h.Install != "" {
+			return "Install it with " + h.Install + "."
+		}
+		return "Install what it needs with /programs install <program>."
 	case LacksKey:
 		return "Give it an API key in " + place + "."
 	case LacksSignIn:
@@ -215,7 +219,9 @@ func (j *Job) standing(o offer) Standing {
 			s.Missing = reason
 			return s
 		}
-		return hinder(NotInstalled, "is not installed", LacksInstall)
+		s := hinder(NotInstalled, "is not installed", LacksInstall)
+		s.Hindrance.Install = "/programs install " + setup.Extra
+		return s
 	}
 	if absent := j.AbsentPrograms(setup.Programs); len(absent) > 0 {
 		names := make([]string, len(absent))

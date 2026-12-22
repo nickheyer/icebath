@@ -16,18 +16,19 @@ func lazyRegexp(expr string) func() *regexp.Regexp {
 	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(expr) })
 }
 
-// system returns the user's primary macOS language from global defaults.
-func system() string {
+// systems returns the user's macOS languages from global defaults, most preferred first.
+func systems() []string {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	out, err := exec.CommandContext(ctx, "/usr/bin/defaults", "read", "-g", "AppleLanguages").Output()
 	if err != nil {
-		return ""
+		return nil
 	}
-	if found := appleLanguage().FindSubmatch(out); found != nil {
-		return string(found[1])
+	var all []string
+	for _, found := range appleLanguage().FindAllSubmatch(out, -1) {
+		all = append(all, string(found[1]))
 	}
-	return ""
+	return all
 }
 
 // direct returns "" on macOS because reading AppleLanguages requires running defaults.

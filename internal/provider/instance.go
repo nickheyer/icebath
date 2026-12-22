@@ -5,18 +5,21 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
+	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/rs/zerolog/log"
 	"github.com/spf13/cast"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	providerconfig "github.com/nickheyer/icebath/v2/internal/provider/config"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
-	providerv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/provider/v1"
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
@@ -33,7 +36,7 @@ type Instance struct {
 	Models []string
 	// Hidden reports whether NoModels hides this provider's models from the model list.
 	Hidden bool
-	// Disabled reports whether the provider is turned off (Instances skips it, while Every includes it for management screens).
+	// Disabled reports whether the provider is turned off (Instances skips it, while Every includes it for listing and management).
 	Disabled bool
 	// Address and Model hold raw user-written values (preserving ${NAME}) alongside their expanded values.
 	Address, Model Written
@@ -256,6 +259,8 @@ func (r *Registry) Add(cfg *config.Config, kind, id, title, address string) (Ins
 	address = strings.TrimRight(strings.TrimSpace(address), "/")
 	taken := func(name string) bool { return providers(cfg).View(name).Exists() }
 	switch {
+	case address == "" && spec.BaseURL == "" && (spec.BaseURLEnv == "" || strings.TrimSpace(cfg.Getenv(spec.BaseURLEnv)) == ""):
+		return Instance{}, fmt.Errorf("%s needs the address of its server. Give base_url, such as http://127.0.0.1:8080/v1.", spec.Label())
 	case id != "" && !config.Named(id):
 		return Instance{}, fmt.Errorf("%q is not a valid provider name. Use lowercase letters, digits, dashes, or underscores.", id)
 	case id != "" && taken(id):
@@ -480,9 +485,11 @@ func (r *Registry) Remove(ctx context.Context, cfg *config.Config, id string) (R
 		return Removed{}, noProvider(id)
 	}
 	var linked []string
+	var entries []map[string]any
 	for _, account := range instance.Accounts {
 		entry, _ := instance.AccountFields(account).Stored("").(map[string]any)
 		linked = append(linked, instance.keyVariables(entry)...)
+		entries = append(entries, entry)
 	}
 	own, _ := instance.Settings.Stored("").(map[string]any)
 	linked = append(linked, instance.boundVariables(own)...)
@@ -492,6 +499,7 @@ func (r *Registry) Remove(ctx context.Context, cfg *config.Config, id string) (R
 	if err := inherited(cfg, providers(cfg).Key(instance.ID)); err != nil {
 		return Removed{}, err
 	}
+	r.forget(cfg, entries...)
 	var removed Removed
 	if err := r.unlink(cfg, &removed, linked...); err != nil {
 		return removed, err
@@ -527,6 +535,7 @@ func (r *Registry) RemoveAccount(ctx context.Context, cfg *config.Config, id, na
 	if err != nil {
 		return Removed{}, err
 	}
+	r.forget(cfg, entry)
 	var removed Removed
 	if err := r.unlink(cfg, &removed, linked...); err != nil {
 		return removed, err
@@ -534,6 +543,65 @@ func (r *Registry) RemoveAccount(ctx context.Context, cfg *config.Config, id, na
 	named, err := r.follow(ctx, cfg, Change{Provider: instance.ID, Account: name})
 	removed.Named = named
 	return removed, err
+}
+
+// Keys is the folder under a profile's folder that holds the files sign-ins keep for its accounts, such as key files the user handed
+// over.
+const Keys = "keys"
+
+// KeptKey reports whether path is a file that a sign-in kept in the keys folder of the profile folder dir.
+func KeptKey(dir, path string) bool {
+	path = strings.TrimSpace(path)
+	if dir == "" || path == "" || !filepath.IsAbs(path) {
+		return false
+	}
+	rel, err := filepath.Rel(filepath.Join(dir, Keys), filepath.Clean(path))
+	return err == nil && rel != "." && !strings.HasPrefix(rel, "..") && !strings.ContainsRune(rel, filepath.Separator)
+}
+
+// forget deletes the key files that sign-ins kept for the removed account entries, unless an account still in the profile names them.
+func (r *Registry) forget(cfg *config.Config, entries ...map[string]any) {
+	dir := cfg.ProfileDir(cfg.Profile())
+	var files []string
+	for _, entry := range entries {
+		files = append(files, keptFiles(dir, entry)...)
+	}
+	if len(files) == 0 {
+		return
+	}
+	held := map[string]bool{}
+	for _, instance := range r.Every(cfg) {
+		for _, account := range instance.Accounts {
+			entry, _ := instance.AccountFields(account).Stored("").(map[string]any)
+			for _, file := range keptFiles(dir, entry) {
+				held[file] = true
+			}
+		}
+	}
+	for _, file := range files {
+		if held[file] {
+			continue
+		}
+		if err := os.Remove(file); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			log.Warn().Str("file", file).Err(err).Msg("Failed to delete the key file of a removed account")
+		}
+	}
+}
+
+// keptFiles returns the files under the keys folder of dir that the values of entry name, nested tables included.
+func keptFiles(dir string, entry map[string]any) []string {
+	var files []string
+	for _, value := range entry {
+		switch typed := value.(type) {
+		case string:
+			if KeptKey(dir, typed) {
+				files = append(files, filepath.Clean(strings.TrimSpace(typed)))
+			}
+		case map[string]any:
+			files = append(files, keptFiles(dir, typed)...)
+		}
+	}
+	return files
 }
 
 // unlink removes unused environment variables from the profile .env file.
@@ -1001,16 +1069,6 @@ func tried(accounts config.View, names []string) []string {
 // noAccount returns a not-found error for an unknown account.
 func noAccount(instance Instance, id, name string) error {
 	return fmt.Errorf("%s has no account named %s.", cmp.Or(instance.Label(), id), name)
-}
-
-// AccountTitle returns the display title for name in a proto Provider, or name if not found.
-func AccountTitle(entry *providerv1.Provider, name string) string {
-	for _, account := range entry.GetAccounts() {
-		if account.GetName() == name {
-			return account.GetTitle()
-		}
-	}
-	return name
 }
 
 // Clock formats a timestamp as HH:MM if today, otherwise "Jan 2 at 15:04".

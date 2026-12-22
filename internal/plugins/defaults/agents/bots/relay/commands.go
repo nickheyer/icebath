@@ -37,7 +37,7 @@ func (c Commands) Allows(_ context.Context, cfg *config.Config, _ string, author
 }
 
 // botGuard explains why another bot cannot relax protections in a target profile regardless of allowed teammate commands.
-const botGuard = "Another bot cannot disable protections in this profile. Change the setting directly in icebath."
+const botGuard = "Another bot cannot lower the protections of this profile. Send the command yourself from your icebath client."
 
 // allowed returns the deduplicated list of commands a bot may run under cfg, always non-nil so empty config permits only skill commands.
 func (c Commands) allowed(cfg *config.Config) []string {

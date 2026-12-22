@@ -42,6 +42,7 @@ func TestStreamForwardsRateLimitHeaders(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			rec := httptest.NewRecorder()
 			stream := tc.d.stream(rec, "vendor/model-a")
+			defer stream.stop()
 			headers := http.Header{
 				"X-Ratelimit-Remaining-Requests": {"42"},
 				"Retry-After":                    {"7"},
@@ -235,7 +236,9 @@ func TestResponsesAnswersCustomToolCalls(t *testing.T) {
 	}
 
 	rec = httptest.NewRecorder()
-	rs.stream(rec, "vendor/model-a").end(reply)
+	streamed := rs.stream(rec, "vendor/model-a")
+	streamed.end(reply)
+	streamed.stop()
 	var kinds []string
 	var events []map[string]any
 	for frame := range strings.SplitSeq(strings.TrimSpace(rec.Body.String()), "\n\n") {
@@ -358,7 +361,9 @@ func TestChatRelaysCustomTools(t *testing.T) {
 	}
 
 	rec = httptest.NewRecorder()
-	c.stream(rec, "vendor/model-a").end(reply)
+	out := c.stream(rec, "vendor/model-a")
+	out.end(reply)
+	out.stop()
 	if streamed := rec.Body.String(); !strings.Contains(streamed, `"custom":{"input":"diff","name":"apply_patch"}`) ||
 		!strings.Contains(streamed, `"type":"custom"`) || !strings.Contains(streamed, `"function":{"arguments":"{}","name":"read"}`) {
 		t.Errorf("streamed tool calls = %s, want a custom tool call and a function call", streamed)

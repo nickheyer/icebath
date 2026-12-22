@@ -30,6 +30,16 @@ const (
 	AgentServiceStopProcedure = "/icebath.plugins.agent.v1.AgentService/Stop"
 	// AgentServiceWatchProcedure is the procedure name of the AgentService's Watch RPC.
 	AgentServiceWatchProcedure = "/icebath.plugins.agent.v1.AgentService/Watch"
+	// AgentServiceRunProcedure is the procedure name of the AgentService's Run RPC.
+	AgentServiceRunProcedure = "/icebath.plugins.agent.v1.AgentService/Run"
+	// AgentServiceDepartProcedure is the procedure name of the AgentService's Depart RPC.
+	AgentServiceDepartProcedure = "/icebath.plugins.agent.v1.AgentService/Depart"
+	// AgentServicePartingProcedure is the procedure name of the AgentService's Parting RPC.
+	AgentServicePartingProcedure = "/icebath.plugins.agent.v1.AgentService/Parting"
+	// AgentServiceVisitProcedure is the procedure name of the AgentService's Visit RPC.
+	AgentServiceVisitProcedure = "/icebath.plugins.agent.v1.AgentService/Visit"
+	// AgentServiceCompareTreesProcedure is the procedure name of the AgentService's CompareTrees RPC.
+	AgentServiceCompareTreesProcedure = "/icebath.plugins.agent.v1.AgentService/CompareTrees"
 	// AgentServiceLiveProcedure is the procedure name of the AgentService's Live RPC.
 	AgentServiceLiveProcedure = "/icebath.plugins.agent.v1.AgentService/Live"
 	// AgentServiceShutProcedure is the procedure name of the AgentService's Shut RPC.
@@ -62,8 +72,6 @@ const (
 	AgentServicePauseProcedure = "/icebath.plugins.agent.v1.AgentService/Pause"
 	// AgentServiceTailProcedure is the procedure name of the AgentService's Tail RPC.
 	AgentServiceTailProcedure = "/icebath.plugins.agent.v1.AgentService/Tail"
-	// AgentServiceSaveTreeProcedure is the procedure name of the AgentService's SaveTree RPC.
-	AgentServiceSaveTreeProcedure = "/icebath.plugins.agent.v1.AgentService/SaveTree"
 	// AgentServiceTreesProcedure is the procedure name of the AgentService's Trees RPC.
 	AgentServiceTreesProcedure = "/icebath.plugins.agent.v1.AgentService/Trees"
 	// AgentServiceLoadTreeProcedure is the procedure name of the AgentService's LoadTree RPC.
@@ -214,644 +222,807 @@ const (
 var (
 	agentServiceSendSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("Send"),
-			Procedure:  AgentServiceSendProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("Send"),
+			Procedure:        AgentServiceSendProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	agentServiceStopSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("Stop"),
-			Procedure:  AgentServiceStopProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("Stop"),
+			Procedure:        AgentServiceStopProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	agentServiceWatchSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeServer,
-			Schema:     v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("Watch"),
-			Procedure:  AgentServiceWatchProcedure,
+			StreamType:       connect.StreamTypeServer,
+			Schema:           v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("Watch"),
+			Procedure:        AgentServiceWatchProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
+		}
+	})
+	agentServiceRunSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeServer,
+			Schema:           v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("Run"),
+			Procedure:        AgentServiceRunProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
+		}
+	})
+	agentServiceDepartSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("Depart"),
+			Procedure:        AgentServiceDepartProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
+		}
+	})
+	agentServicePartingSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("Parting"),
+			Procedure:        AgentServicePartingProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
+		}
+	})
+	agentServiceVisitSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("Visit"),
+			Procedure:        AgentServiceVisitProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
+		}
+	})
+	agentServiceCompareTreesSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("CompareTrees"),
+			Procedure:        AgentServiceCompareTreesProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	agentServiceLiveSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("Live"),
-			Procedure:  AgentServiceLiveProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("Live"),
+			Procedure:        AgentServiceLiveProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	agentServiceShutSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("Shut"),
-			Procedure:  AgentServiceShutProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("Shut"),
+			Procedure:        AgentServiceShutProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	agentServiceEndSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("End"),
-			Procedure:  AgentServiceEndProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("End"),
+			Procedure:        AgentServiceEndProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	agentServiceRenewSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("Renew"),
-			Procedure:  AgentServiceRenewProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("Renew"),
+			Procedure:        AgentServiceRenewProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	agentServiceLeaveSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("Leave"),
-			Procedure:  AgentServiceLeaveProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("Leave"),
+			Procedure:        AgentServiceLeaveProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	agentServiceEditSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("Edit"),
-			Procedure:  AgentServiceEditProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("Edit"),
+			Procedure:        AgentServiceEditProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	agentServiceApproveSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("Approve"),
-			Procedure:  AgentServiceApproveProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("Approve"),
+			Procedure:        AgentServiceApproveProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	agentServiceDenySpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("Deny"),
-			Procedure:  AgentServiceDenyProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("Deny"),
+			Procedure:        AgentServiceDenyProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	agentServiceConfirmSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("Confirm"),
-			Procedure:  AgentServiceConfirmProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("Confirm"),
+			Procedure:        AgentServiceConfirmProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	agentServiceAnswerSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("Answer"),
-			Procedure:  AgentServiceAnswerProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("Answer"),
+			Procedure:        AgentServiceAnswerProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	agentServiceDismissSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("Dismiss"),
-			Procedure:  AgentServiceDismissProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("Dismiss"),
+			Procedure:        AgentServiceDismissProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	agentServiceSubagentsSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("Subagents"),
-			Procedure:  AgentServiceSubagentsProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("Subagents"),
+			Procedure:        AgentServiceSubagentsProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	agentServiceInterruptSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("Interrupt"),
-			Procedure:  AgentServiceInterruptProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("Interrupt"),
+			Procedure:        AgentServiceInterruptProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	agentServiceSteerSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("Steer"),
-			Procedure:  AgentServiceSteerProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("Steer"),
+			Procedure:        AgentServiceSteerProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	agentServicePauseSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("Pause"),
-			Procedure:  AgentServicePauseProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("Pause"),
+			Procedure:        AgentServicePauseProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	agentServiceTailSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("Tail"),
-			Procedure:  AgentServiceTailProcedure,
-		}
-	})
-	agentServiceSaveTreeSpec = sync.OnceValue(func() connect.Spec {
-		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("SaveTree"),
-			Procedure:  AgentServiceSaveTreeProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("Tail"),
+			Procedure:        AgentServiceTailProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	agentServiceTreesSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("Trees"),
-			Procedure:  AgentServiceTreesProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("Trees"),
+			Procedure:        AgentServiceTreesProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	agentServiceLoadTreeSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("LoadTree"),
-			Procedure:  AgentServiceLoadTreeProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("LoadTree"),
+			Procedure:        AgentServiceLoadTreeProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	agentServiceSetAccountSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("SetAccount"),
-			Procedure:  AgentServiceSetAccountProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("SetAccount"),
+			Procedure:        AgentServiceSetAccountProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	agentServiceWaitAccountSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("WaitAccount"),
-			Procedure:  AgentServiceWaitAccountProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("WaitAccount"),
+			Procedure:        AgentServiceWaitAccountProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	agentServiceFinalizeSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("Finalize"),
-			Procedure:  AgentServiceFinalizeProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("Finalize"),
+			Procedure:        AgentServiceFinalizeProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	agentServiceObserveSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("Observe"),
-			Procedure:  AgentServiceObserveProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("Observe"),
+			Procedure:        AgentServiceObserveProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	agentServiceChatSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("Chat"),
-			Procedure:  AgentServiceChatProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("Chat"),
+			Procedure:        AgentServiceChatProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	agentServiceSetModelSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("SetModel"),
-			Procedure:  AgentServiceSetModelProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("SetModel"),
+			Procedure:        AgentServiceSetModelProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	agentServiceSetEffortSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("SetEffort"),
-			Procedure:  AgentServiceSetEffortProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("SetEffort"),
+			Procedure:        AgentServiceSetEffortProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	agentServiceSetBusySpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("SetBusy"),
-			Procedure:  AgentServiceSetBusyProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("SetBusy"),
+			Procedure:        AgentServiceSetBusyProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	agentServiceSetSpeedSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("SetSpeed"),
-			Procedure:  AgentServiceSetSpeedProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("SetSpeed"),
+			Procedure:        AgentServiceSetSpeedProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	agentServiceSetMixtureSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("SetMixture"),
-			Procedure:  AgentServiceSetMixtureProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("SetMixture"),
+			Procedure:        AgentServiceSetMixtureProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	agentServiceGoalsSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("Goals"),
-			Procedure:  AgentServiceGoalsProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("Goals"),
+			Procedure:        AgentServiceGoalsProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	agentServiceSetGoalSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("SetGoal"),
-			Procedure:  AgentServiceSetGoalProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("SetGoal"),
+			Procedure:        AgentServiceSetGoalProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	agentServicePauseGoalSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("PauseGoal"),
-			Procedure:  AgentServicePauseGoalProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("PauseGoal"),
+			Procedure:        AgentServicePauseGoalProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	agentServiceResumeGoalSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("ResumeGoal"),
-			Procedure:  AgentServiceResumeGoalProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("ResumeGoal"),
+			Procedure:        AgentServiceResumeGoalProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	agentServiceClearGoalSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("ClearGoal"),
-			Procedure:  AgentServiceClearGoalProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("ClearGoal"),
+			Procedure:        AgentServiceClearGoalProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	agentServiceUnwaitGoalSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("UnwaitGoal"),
-			Procedure:  AgentServiceUnwaitGoalProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("UnwaitGoal"),
+			Procedure:        AgentServiceUnwaitGoalProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	agentServiceAddSubgoalSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("AddSubgoal"),
-			Procedure:  AgentServiceAddSubgoalProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("AddSubgoal"),
+			Procedure:        AgentServiceAddSubgoalProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	agentServiceRemoveSubgoalSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("RemoveSubgoal"),
-			Procedure:  AgentServiceRemoveSubgoalProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("RemoveSubgoal"),
+			Procedure:        AgentServiceRemoveSubgoalProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	agentServiceClearSubgoalsSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("ClearSubgoals"),
-			Procedure:  AgentServiceClearSubgoalsProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("ClearSubgoals"),
+			Procedure:        AgentServiceClearSubgoalsProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	agentServiceCheckFallbacksSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("CheckFallbacks"),
-			Procedure:  AgentServiceCheckFallbacksProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("CheckFallbacks"),
+			Procedure:        AgentServiceCheckFallbacksProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	agentServiceAddGateSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("AddGate"),
-			Procedure:  AgentServiceAddGateProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("AddGate"),
+			Procedure:        AgentServiceAddGateProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	agentServiceRemoveGateSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("RemoveGate"),
-			Procedure:  AgentServiceRemoveGateProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("RemoveGate"),
+			Procedure:        AgentServiceRemoveGateProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	agentServiceClearGatesSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("ClearGates"),
-			Procedure:  AgentServiceClearGatesProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("ClearGates"),
+			Procedure:        AgentServiceClearGatesProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	agentServiceListQueueSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("ListQueue"),
-			Procedure:  AgentServiceListQueueProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("ListQueue"),
+			Procedure:        AgentServiceListQueueProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	agentServiceEditQueuedSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("EditQueued"),
-			Procedure:  AgentServiceEditQueuedProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("EditQueued"),
+			Procedure:        AgentServiceEditQueuedProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	agentServiceRemoveQueuedSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("RemoveQueued"),
-			Procedure:  AgentServiceRemoveQueuedProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("RemoveQueued"),
+			Procedure:        AgentServiceRemoveQueuedProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	agentServiceMoveQueuedSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("MoveQueued"),
-			Procedure:  AgentServiceMoveQueuedProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("MoveQueued"),
+			Procedure:        AgentServiceMoveQueuedProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	agentServiceSteerQueuedSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("SteerQueued"),
-			Procedure:  AgentServiceSteerQueuedProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("SteerQueued"),
+			Procedure:        AgentServiceSteerQueuedProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	agentServiceReleaseQueueSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("ReleaseQueue"),
-			Procedure:  AgentServiceReleaseQueueProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("ReleaseQueue"),
+			Procedure:        AgentServiceReleaseQueueProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	agentServiceClearQueueSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("ClearQueue"),
-			Procedure:  AgentServiceClearQueueProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("ClearQueue"),
+			Procedure:        AgentServiceClearQueueProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	agentServiceOngoingSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeServer,
-			Schema:     v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("Ongoing"),
-			Procedure:  AgentServiceOngoingProcedure,
+			StreamType:       connect.StreamTypeServer,
+			Schema:           v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("Ongoing"),
+			Procedure:        AgentServiceOngoingProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	agentServiceOneShotSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("OneShot"),
-			Procedure:  AgentServiceOneShotProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("OneShot"),
+			Procedure:        AgentServiceOneShotProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	agentServiceContextViewSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("ContextView"),
-			Procedure:  AgentServiceContextViewProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("ContextView"),
+			Procedure:        AgentServiceContextViewProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	agentServiceWorktreesSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("Worktrees"),
-			Procedure:  AgentServiceWorktreesProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("Worktrees"),
+			Procedure:        AgentServiceWorktreesProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	agentServiceAttachSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("Attach"),
-			Procedure:  AgentServiceAttachProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("Attach"),
+			Procedure:        AgentServiceAttachProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	agentServiceDetachSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("Detach"),
-			Procedure:  AgentServiceDetachProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("Detach"),
+			Procedure:        AgentServiceDetachProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	agentServiceAttachedSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("Attached"),
-			Procedure:  AgentServiceAttachedProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("Attached"),
+			Procedure:        AgentServiceAttachedProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	agentServiceDetectDropSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("DetectDrop"),
-			Procedure:  AgentServiceDetectDropProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("DetectDrop"),
+			Procedure:        AgentServiceDetectDropProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	agentServiceReactSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("React"),
-			Procedure:  AgentServiceReactProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("React"),
+			Procedure:        AgentServiceReactProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	agentServiceRedirectSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("Redirect"),
-			Procedure:  AgentServiceRedirectProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("Redirect"),
+			Procedure:        AgentServiceRedirectProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	agentServiceResizeSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("Resize"),
-			Procedure:  AgentServiceResizeProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("Resize"),
+			Procedure:        AgentServiceResizeProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	agentServiceEventsSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("Events"),
-			Procedure:  AgentServiceEventsProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("Events"),
+			Procedure:        AgentServiceEventsProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	agentServiceEventStatsSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("EventStats"),
-			Procedure:  AgentServiceEventStatsProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("EventStats"),
+			Procedure:        AgentServiceEventStatsProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	agentServiceControlsSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("Controls"),
-			Procedure:  AgentServiceControlsProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("Controls"),
+			Procedure:        AgentServiceControlsProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	agentServiceControlSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("Control"),
-			Procedure:  AgentServiceControlProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("Control"),
+			Procedure:        AgentServiceControlProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	agentServiceAcknowledgeSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("Acknowledge"),
-			Procedure:  AgentServiceAcknowledgeProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("Acknowledge"),
+			Procedure:        AgentServiceAcknowledgeProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	agentServiceRosterSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("Roster"),
-			Procedure:  AgentServiceRosterProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("Roster"),
+			Procedure:        AgentServiceRosterProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	agentServiceCommandSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("Command"),
-			Procedure:  AgentServiceCommandProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("Command"),
+			Procedure:        AgentServiceCommandProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	agentServiceInjectSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("Inject"),
-			Procedure:  AgentServiceInjectProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("Inject"),
+			Procedure:        AgentServiceInjectProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	agentServiceMethodsSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("Methods"),
-			Procedure:  AgentServiceMethodsProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("Methods"),
+			Procedure:        AgentServiceMethodsProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	agentServiceCallSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("Call"),
-			Procedure:  AgentServiceCallProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("Call"),
+			Procedure:        AgentServiceCallProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	agentServiceChangesSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeServer,
-			Schema:     v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("Changes"),
-			Procedure:  AgentServiceChangesProcedure,
+			StreamType:       connect.StreamTypeServer,
+			Schema:           v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("Changes"),
+			Procedure:        AgentServiceChangesProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	agentServiceTodosSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("Todos"),
-			Procedure:  AgentServiceTodosProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("Todos"),
+			Procedure:        AgentServiceTodosProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	agentServiceBatterySpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("Battery"),
-			Procedure:  AgentServiceBatteryProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("Battery"),
+			Procedure:        AgentServiceBatteryProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	agentServiceReloadEnvSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("ReloadEnv"),
-			Procedure:  AgentServiceReloadEnvProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("ReloadEnv"),
+			Procedure:        AgentServiceReloadEnvProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	agentServiceSetEditsSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("SetEdits"),
-			Procedure:  AgentServiceSetEditsProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("SetEdits"),
+			Procedure:        AgentServiceSetEditsProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	agentServiceWorkdirSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("Workdir"),
-			Procedure:  AgentServiceWorkdirProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("Workdir"),
+			Procedure:        AgentServiceWorkdirProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	agentServiceBtwSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("Btw"),
-			Procedure:  AgentServiceBtwProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("Btw"),
+			Procedure:        AgentServiceBtwProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	agentServiceBackgroundSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("Background"),
-			Procedure:  AgentServiceBackgroundProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("Background"),
+			Procedure:        AgentServiceBackgroundProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	agentServiceAliasesSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("Aliases"),
-			Procedure:  AgentServiceAliasesProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("Aliases"),
+			Procedure:        AgentServiceAliasesProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	agentServiceSaveAliasSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("SaveAlias"),
-			Procedure:  AgentServiceSaveAliasProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("SaveAlias"),
+			Procedure:        AgentServiceSaveAliasProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	agentServiceRemoveAliasSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("RemoveAlias"),
-			Procedure:  AgentServiceRemoveAliasProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("RemoveAlias"),
+			Procedure:        AgentServiceRemoveAliasProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	agentServiceQuickCommandsSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("QuickCommands"),
-			Procedure:  AgentServiceQuickCommandsProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("QuickCommands"),
+			Procedure:        AgentServiceQuickCommandsProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	agentServiceSaveQuickCommandSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("SaveQuickCommand"),
-			Procedure:  AgentServiceSaveQuickCommandProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("SaveQuickCommand"),
+			Procedure:        AgentServiceSaveQuickCommandProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	agentServiceRemoveQuickCommandSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("RemoveQuickCommand"),
-			Procedure:  AgentServiceRemoveQuickCommandProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("RemoveQuickCommand"),
+			Procedure:        AgentServiceRemoveQuickCommandProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	agentServicePersonalitiesSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("Personalities"),
-			Procedure:  AgentServicePersonalitiesProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("Personalities"),
+			Procedure:        AgentServicePersonalitiesProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	agentServiceSavePersonalitySpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("SavePersonality"),
-			Procedure:  AgentServiceSavePersonalityProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("SavePersonality"),
+			Procedure:        AgentServiceSavePersonalityProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	agentServiceRemovePersonalitySpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("RemovePersonality"),
-			Procedure:  AgentServiceRemovePersonalityProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("RemovePersonality"),
+			Procedure:        AgentServiceRemovePersonalityProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 )
 
 // AgentServiceClient is a client for the icebath.plugins.agent.v1.AgentService service.
 type AgentServiceClient interface {
+	// Sends a message, a slash command, or both kinds of input a person types, to a session. With an empty session_id it starts
+	// the session first, as SessionService.Create would with SendRequest.start, and answers with its ID: the first message of a new
+	// session is one call. A message sent while a reply runs is handled by the session's busy input mode and acknowledged on Watch with
+	// a taken notice. A slash command answers with its UI action, if any, and what it said arrives on Watch as a notice. Refusals carry an
+	// error detail a client branches on: icebath.agent.NeedsModel (no model is configured: pick one with /model or SetModel),
+	// icebath.agent.ProviderNotConfigured (connect the provider with /providers), icebath.agent.ProviderSignIn (sign in to the provider
+	// again), icebath.agent.ProviderCredentialsExhausted (every account of the provider is spent) and icebath.agent.ProviderRateLimited
+	// (the provider limits requests: send again later).
 	Send(context.Context, *v1.SendRequest) (*v1.SendResponse, error)
+	// Stops the reply running in a session. The reply's watchers receive a stopped event. A request sent again with the same request_id
+	// gets the first answer and does nothing twice.
 	Stop(context.Context, *v1.StopRequest) (*v1.StopResponse, error)
+	// Streams a session to a client. The stream opens with a Cursor (only continued may come before it), then the opening snapshot (the
+	// state, the title, the transcript with the notices kept between its messages, and whatever is live: busy, the queue, the reply's
+	// draft, the prompts waiting for an answer, staged attachments, an exhausted account, the activity, the task list and the whole
+	// subagent fan-out of the reply), then a snapshot_end event, then live events as they happen. Anything the snapshot did not send
+	// is empty at snapshot_end: a client clears busy, prompts, the queue and the draft it held from before. A stream that moves from a
+	// stored session to its live run sends a second Cursor, a second snapshot and a second snapshot_end. A stream that continues after
+	// the client's cursor (WatchRequest.after_sequence and epoch) sends no snapshot and its snapshot_end at once. End codes: Aborted
+	// means this server released the session (open the stream again), Unavailable means the server is stopping or the store stopped
+	// reporting changes (open it again after a pause), ResourceExhausted means the window has as many sessions open as it may (close
+	// one), and NotFound means the session was deleted or moved where this connection cannot follow (stop).
 	Watch(context.Context, *v1.WatchRequest) (AgentServiceWatchClientStream, error)
+	// Runs one message to completion in a new, resumed or continued session and streams the events of its turn, ending with the run's
+	// result. It finds the session (session_id, ref, continue_latest, continue_title with create_if_missing, else a new session in
+	// directory), sets the model, provider and effort the request names on the session, sends the message as a single-turn message,
+	// follows the turn across context compaction, and ends with a RunResult. When the reply asks for an approval or an answer the run
+	// ends with verdict WAITING_FOR_INPUT and leaves the session open for a client to answer it. Cancelling the stream stops the reply:
+	// the server asks it to stop, waits launch.signal_grace for it, then cuts it, and the run ends INTERRUPTED. Once the run ends, a
+	// session it made is left as Leave leaves one, unless the run waits for input. A stream takes no deadline.
+	Run(context.Context, *v1.RunRequest) (AgentServiceRunClientStream, error)
+	// Tells the server the calling window is closing for good: every session the window holds or wrote to is left as Leave leaves it,
+	// and the answer carries what the sessions' end hooks said. A window that goes away without calling it is a window that vanished:
+	// its sessions end after agent.orphan_end_grace unless a client comes back to them.
+	Depart(context.Context, *v1.DepartRequest) (*v1.DepartResponse, error)
+	// Says, for each session the calling window holds or wrote to, what keeps running if the window departs now and what happened in
+	// it since the window first wrote to it.
+	Parting(context.Context, *v1.PartingRequest) (*v1.PartingResponse, error)
+	// Sums up what happened in a session since a time, from its stored transcript: messages, the person's messages, tool calls, tokens
+	// and cost, and the files edited with their changed lines.
+	Visit(context.Context, *v1.VisitRequest) (*v1.VisitResponse, error)
+	// Compares two saved spawn trees of a session, measure by measure, as /replay-diff does.
+	CompareTrees(context.Context, *v1.CompareTreesRequest) (*v1.CompareTreesResponse, error)
 	// Lists active sessions managed by the server for a profile and their current status.
 	Live(context.Context, *v1.LiveRequest) (*v1.LiveResponse, error)
-	// Stops running a session in memory and cancels any active turn while keeping stored history.
+	// Stops running a session in memory and cancels any active turn while keeping stored history. A request sent again with the same
+	// request_id gets the first answer and does nothing twice.
 	Shut(context.Context, *v1.ShutRequest) (*v1.ShutResponse, error)
 	// Terminates a session when replacing it with a new one: stops replies, removes it from memory, marks it ended in storage, and fires end hooks.
 	End(context.Context, *v1.EndRequest) (*v1.EndResponse, error)
@@ -859,45 +1030,58 @@ type AgentServiceClient interface {
 	// watching the ended session receive the new session ID before their stream closes.
 	Renew(context.Context, *v1.RenewRequest) (*v1.RenewResponse, error)
 	// Tells the server a client is done with a session: the session is ended when no other client watches it and nothing in it is
-	// running or waiting. A later message to the session opens it again.
+	// running or waiting, and the answer carries what its end hooks said. A later message to the session opens it again.
 	Leave(context.Context, *v1.LeaveRequest) (*v1.LeaveResponse, error)
-	// Rewinds a user message and all subsequent messages, then submits replacement text.
+	// Rewinds a user message and all subsequent messages, then submits replacement text. A request sent again with the same request_id
+	// gets the first answer and does nothing twice.
 	Edit(context.Context, *v1.EditRequest) (*v1.EditResponse, error)
-	// Grants an approval prompt once, for the session, or permanently.
+	// Grants an approval prompt once, for the session, or permanently. A request sent again with the same request_id gets the first
+	// answer and does nothing twice.
 	Approve(context.Context, *v1.ApproveRequest) (*v1.ApproveResponse, error)
-	// Denies an approval prompt with an explanation passed to the agent.
+	// Denies an approval prompt with an explanation passed to the agent. A request sent again with the same request_id gets the first
+	// answer and does nothing twice.
 	Deny(context.Context, *v1.DenyRequest) (*v1.DenyResponse, error)
-	// Prompts for user confirmation before executing destructive slash commands unless confirmations are disabled.
+	// Prompts for user confirmation before executing destructive slash commands unless confirmations are disabled. A request sent again
+	// with the same request_id gets the first answer and does nothing twice.
 	Confirm(context.Context, *v1.ConfirmRequest) (*v1.ConfirmResponse, error)
-	// Records the answer to a single agent question, resolving the question set when all questions are answered.
+	// Records the answer to a single agent question, resolving the question set when all questions are answered. A request sent again
+	// with the same request_id gets the first answer and does nothing twice.
 	Answer(context.Context, *v1.AnswerRequest) (*v1.AnswerResponse, error)
-	// Dismisses an active question set while preserving answers recorded so far.
+	// Dismisses an active question set while preserving answers recorded so far. A request sent again with the same request_id gets
+	// the first answer and does nothing twice.
 	Dismiss(context.Context, *v1.DismissRequest) (*v1.DismissResponse, error)
-	// Lists live subagents in a session's spawn tree, pause state, delegation limits, and failed background tasks.
+	// Lists live subagents in a session's spawn tree, the reply's whole fan-out with the subagents that finished, pause state,
+	// delegation limits, and failed background tasks.
 	Subagents(context.Context, *v1.SubagentsRequest) (*v1.SubagentsResponse, error)
-	// Stops a subagent in the session's spawn tree at its next step and cancels its running tools.
+	// Stops a subagent in the session's spawn tree at its next step and cancels its running tools. A request sent again with the same
+	// request_id gets the first answer and does nothing twice.
 	Interrupt(context.Context, *v1.InterruptRequest) (*v1.InterruptResponse, error)
-	// Sends steering instructions read at the next step of the active reply (all agents or a specific subagent).
+	// Sends steering instructions read at the next step of the active reply (all agents or a specific subagent). A request sent again
+	// with the same request_id gets the first answer and does nothing twice.
 	Steer(context.Context, *v1.SteerRequest) (*v1.SteerResponse, error)
 	// Pauses or resumes spawning new subagents in the session's spawn tree without stopping running ones.
 	Pause(context.Context, *v1.PauseRequest) (*v1.PauseResponse, error)
 	// Returns the trailing portion of a subagent's live transcript.
 	Tail(context.Context, *v1.TailRequest) (*v1.TailResponse, error)
-	// Persists a completed session spawn tree for /replay.
-	SaveTree(context.Context, *v1.SaveTreeRequest) (*v1.SaveTreeResponse, error)
-	// Lists saved spawn trees for a session or all sessions, ordered newest first.
+	// Lists saved spawn trees for a session or all sessions, ordered newest first. The server saves a reply's fan-out of subagents
+	// itself: once the reply ends with no subagent in flight, or when the last background subagent of a reply that ended finishes.
 	Trees(context.Context, *v1.TreesRequest) (*v1.TreesResponse, error)
 	// Loads a saved spawn tree by file path.
 	LoadTree(context.Context, *v1.LoadTreeRequest) (*v1.LoadTreeResponse, error)
-	// Pins a session to a provider account or rotation mode and configures exhaustion behavior.
+	// Pins a session to a provider account or rotation mode and configures exhaustion behavior. A request sent again with the same
+	// request_id gets the first answer and does nothing twice.
 	SetAccount(context.Context, *v1.SetAccountRequest) (*v1.SetAccountResponse, error)
-	// Triggers immediate retry, scheduled reset retry, or cancellation of a pending account limit retry.
+	// Triggers immediate retry, scheduled reset retry, or cancellation of a pending account limit retry. A request sent again with the
+	// same request_id gets the first answer and does nothing twice.
 	WaitAccount(context.Context, *v1.WaitAccountRequest) (*v1.WaitAccountResponse, error)
-	// Ends sessions and runs lifecycle hooks (e.g., on app exit), returning any hook messages for the user.
+	// Ends sessions and runs lifecycle hooks (for example when a client exits), returning any hook messages for the user.
 	Finalize(context.Context, *v1.FinalizeRequest) (*v1.FinalizeResponse, error)
-	// Notifies pre_command hooks about a slash command handled directly by the client app.
+	// Notifies pre_command hooks about a slash command a client performed itself. A request sent again with the same request_id gets
+	// the first answer and does nothing twice.
 	Observe(context.Context, *v1.ObserveRequest) (*v1.ObserveResponse, error)
-	// Returns session-level setting overrides and effective settings for a session.
+	// Returns session-level setting overrides and effective settings for a session, with whether its next message can be answered and
+	// the reasoning efforts its model offers. With an empty session_id it answers for a new session of the profile, as a client shows
+	// before the first message is sent.
 	Chat(context.Context, *v1.ChatRequest) (*v1.ChatResponse, error)
 	// Overrides the session's model or resets it to the default for new sessions.
 	SetModel(context.Context, *v1.SetModelRequest) (*v1.SetModelResponse, error)
@@ -911,62 +1095,84 @@ type AgentServiceClient interface {
 	SetMixture(context.Context, *v1.SetMixtureRequest) (*v1.SetMixtureResponse, error)
 	// Lists active, paused, and completed standing goals across profile sessions.
 	Goals(context.Context, *v1.GoalsRequest) (*v1.GoalsResponse, error)
-	// Assigns or replaces a session's standing goal and starts agent execution toward it.
+	// Assigns or replaces a session's standing goal and starts agent execution toward it. A request sent again with the same request_id
+	// gets the first answer and does nothing twice.
 	SetGoal(context.Context, *v1.SetGoalRequest) (*v1.SetGoalResponse, error)
 	// Pauses a session's standing goal until resumed.
 	PauseGoal(context.Context, *v1.PauseGoalRequest) (*v1.PauseGoalResponse, error)
-	// Resumes a paused standing goal with a refreshed turn budget.
+	// Resumes a paused standing goal with a refreshed turn budget. A request sent again with the same request_id gets the first answer
+	// and does nothing twice.
 	ResumeGoal(context.Context, *v1.ResumeGoalRequest) (*v1.ResumeGoalResponse, error)
 	// Clears a session's standing goal.
 	ClearGoal(context.Context, *v1.ClearGoalRequest) (*v1.ClearGoalResponse, error)
-	// Wakes a parked standing goal immediately without waiting for its scheduled condition.
+	// Wakes a parked standing goal immediately without waiting for its scheduled condition. A request sent again with the same
+	// request_id gets the first answer and does nothing twice.
 	UnwaitGoal(context.Context, *v1.UnwaitGoalRequest) (*v1.UnwaitGoalResponse, error)
-	// Adds, removes, or clears subgoal criteria on a session's standing goal.
+	// Adds a subgoal criterion to a session's standing goal. The goal completes only once the criterion is met as well. A request sent
+	// again with the same request_id gets the first answer and does nothing twice.
 	AddSubgoal(context.Context, *v1.AddSubgoalRequest) (*v1.AddSubgoalResponse, error)
+	// Removes one subgoal criterion from a session's standing goal. A request sent again with the same request_id gets the first answer
+	// and does nothing twice.
 	RemoveSubgoal(context.Context, *v1.RemoveSubgoalRequest) (*v1.RemoveSubgoalResponse, error)
+	// Clears every subgoal criterion from a session's standing goal.
 	ClearSubgoals(context.Context, *v1.ClearSubgoalsRequest) (*v1.ClearSubgoalsResponse, error)
 	// Checks every fallback model of a profile: whether it resolves and has a credential, and with live, whether it answers as the
-	// model it names.
+	// model it names. A request sent again with the same request_id gets the first answer and does nothing twice.
 	CheckFallbacks(context.Context, *v1.CheckFallbacksRequest) (*v1.CheckFallbacksResponse, error)
-	// Adds, removes, or clears shell command verification gates on a session's standing goal.
+	// Adds a shell command verification gate to a session's standing goal. The goal completes only once the command passes, and a later
+	// change to a path the gate freezes fails the gate. A request sent again with the same request_id gets the first answer and does
+	// nothing twice.
 	AddGate(context.Context, *v1.AddGateRequest) (*v1.AddGateResponse, error)
+	// Removes one shell command verification gate from a session's standing goal. A request sent again with the same request_id gets
+	// the first answer and does nothing twice.
 	RemoveGate(context.Context, *v1.RemoveGateRequest) (*v1.RemoveGateResponse, error)
+	// Clears every shell command verification gate from a session's standing goal.
 	ClearGates(context.Context, *v1.ClearGatesRequest) (*v1.ClearGatesResponse, error)
 	// Lists unread queued, steering, and held messages in processing order.
 	ListQueue(context.Context, *v1.ListQueueRequest) (*v1.ListQueueResponse, error)
 	// Updates the text of a queued message while preserving its attachments.
 	EditQueued(context.Context, *v1.EditQueuedRequest) (*v1.EditQueuedResponse, error)
-	// Removes a pending message from the queue.
+	// Removes a pending message from the queue. A request sent again with the same request_id gets the first answer and does nothing
+	// twice.
 	RemoveQueued(context.Context, *v1.RemoveQueuedRequest) (*v1.RemoveQueuedResponse, error)
 	// Reorders a queued or held message within the queue.
 	MoveQueued(context.Context, *v1.MoveQueuedRequest) (*v1.MoveQueuedResponse, error)
-	// Promotes a queued message to steer the active reply at its next step.
+	// Promotes a queued message to steer the active reply at its next step. A request sent again with the same request_id gets the
+	// first answer and does nothing twice.
 	SteerQueued(context.Context, *v1.SteerQueuedRequest) (*v1.SteerQueuedResponse, error)
-	// Immediately dispatches all held messages in order.
+	// Immediately dispatches all held messages in order. A request sent again with the same request_id gets the first answer and does
+	// nothing twice.
 	ReleaseQueue(context.Context, *v1.ReleaseQueueRequest) (*v1.ReleaseQueueResponse, error)
 	// Removes all pending messages from the queue.
 	ClearQueue(context.Context, *v1.ClearQueueRequest) (*v1.ClearQueueResponse, error)
 	// Streams live server sessions initially and on every list or state change.
 	Ongoing(context.Context, *v1.OngoingRequest) (AgentServiceOngoingClientStream, error)
-	// Executes a standalone model completion outside any conversation from direct inputs or a named prompt template.
+	// Executes a standalone model completion outside any conversation from direct inputs or a named prompt template. A request sent
+	// again with the same request_id gets the first answer and does nothing twice.
 	OneShot(context.Context, *v1.OneShotRequest) (*v1.OneShotResponse, error)
 	// Returns a breakdown of session context token usage, window limits, and context files.
 	ContextView(context.Context, *v1.ContextViewRequest) (*v1.ContextViewResponse, error)
 	// Lists Git worktrees used by the session and its subagents.
 	Worktrees(context.Context, *v1.WorktreesRequest) (*v1.WorktreesResponse, error)
-	// Stages an image, PDF pages, or a file on the server so the session's next message carries it.
+	// Stages an image, PDF pages, or a file on the server so the session's next message carries it. A request sent again with the same
+	// request_id gets the first answer and does nothing twice.
 	Attach(context.Context, *v1.AttachRequest) (*v1.AttachResponse, error)
 	// Removes one staged attachment, or all of them, before the message is sent.
 	Detach(context.Context, *v1.DetachRequest) (*v1.DetachResponse, error)
 	// Lists the attachments staged for the session's next message.
 	Attached(context.Context, *v1.AttachedRequest) (*v1.AttachedResponse, error)
-	// Recognizes file paths dropped at the start of typed text and stages the images among them.
+	// Recognizes file paths dropped at the start of typed text and stages the images among them. A request sent again with the same
+	// request_id gets the first answer and does nothing twice.
 	DetectDrop(context.Context, *v1.DetectDropRequest) (*v1.DetectDropResponse, error)
-	// Sets or clears one author's emoji reaction on a session message.
+	// Sets or clears one author's emoji reaction on a session message. A request sent again with the same request_id gets the first
+	// answer and does nothing twice.
 	React(context.Context, *v1.ReactRequest) (*v1.ReactResponse, error)
 	// Corrects the running reply in one step: restarts the active model call with the correction, or queues it when the reply cannot take it yet.
+	// A request sent again with the same request_id gets the first answer and does nothing twice.
 	Redirect(context.Context, *v1.RedirectRequest) (*v1.RedirectResponse, error)
-	// Records the watching terminal's size so commands run for the session format their output for it.
+	// Records the width and height in characters of the view where the client holding the session shows command output, passed to the
+	// session's commands as COLUMNS and LINES. Only the holding window's size is kept: a client sends it again after it takes the
+	// session over.
 	Resize(context.Context, *v1.ResizeRequest) (*v1.ResizeResponse, error)
 	// Returns session events after a sequence cursor together with the prompts still waiting for an answer.
 	Events(context.Context, *v1.EventsRequest) (*v1.EventsResponse, error)
@@ -974,7 +1180,8 @@ type AgentServiceClient interface {
 	EventStats(context.Context, *v1.EventStatsRequest) (*v1.EventStatsResponse, error)
 	// Returns the session's goal and automations as one revisioned snapshot.
 	Controls(context.Context, *v1.ControlsRequest) (*v1.ControlsResponse, error)
-	// Applies one control action to the session and returns the resulting snapshot.
+	// Applies one control action to the session and returns the resulting snapshot. A request sent again with the same request_id gets
+	// the first answer and does nothing twice.
 	Control(context.Context, *v1.ControlRequest) (*v1.ControlResponse, error)
 	// Confirms that a client received a prompt and reports whether it is still waiting for an answer.
 	Acknowledge(context.Context, *v1.AcknowledgeRequest) (*v1.AcknowledgeResponse, error)
@@ -982,11 +1189,13 @@ type AgentServiceClient interface {
 	Roster(context.Context, *v1.RosterRequest) (*v1.RosterResponse, error)
 	// Runs one registered slash command for a session and returns what it said instead of posting it to the session.
 	Command(context.Context, *v1.CommandRequest) (*v1.CommandResponse, error)
-	// Queues a message on a running session the caller may write, for a named sender, without the user typing a prompt.
+	// Queues a message on a running session the caller may write, for a named sender, without the user typing a prompt. A request sent
+	// again with the same request_id gets the first answer and does nothing twice.
 	Inject(context.Context, *v1.InjectRequest) (*v1.InjectResponse, error)
 	// Lists the methods running extensions registered for clients to call.
 	Methods(context.Context, *v1.MethodsRequest) (*v1.MethodsResponse, error)
-	// Calls a method an extension registered and returns the JSON value it answered.
+	// Calls a method an extension registered and returns the JSON value it answered. A request sent again with the same request_id gets
+	// the first answer and does nothing twice.
 	Call(context.Context, *v1.CallRequest) (*v1.CallResponse, error)
 	// Streams a signal each time something a client lists changed, so the client fetches it again instead of polling.
 	Changes(context.Context, *v1.ChangesRequest) (AgentServiceChangesClientStream, error)
@@ -994,17 +1203,20 @@ type AgentServiceClient interface {
 	Todos(context.Context, *v1.TodosRequest) (*v1.TodosResponse, error)
 	// Reports the battery of the machine the server runs on.
 	Battery(context.Context, *v1.BatteryRequest) (*v1.BatteryResponse, error)
-	// Reads the profile's .env file again and reports the names of the variables it sets.
+	// Reads the profile's .env file again and reports the names of the variables it sets. A request sent again with the same request_id
+	// gets the first answer and does nothing twice.
 	ReloadEnv(context.Context, *v1.ReloadEnvRequest) (*v1.ReloadEnvResponse, error)
 	// Sets or clears the session's file edit approval policy, refusing a change made against a stale session revision.
 	SetEdits(context.Context, *v1.SetEditsRequest) (*v1.SetEditsResponse, error)
 	// Reports the session's working directory on its terminal backend, and repairs one that is gone or left behind.
 	Workdir(context.Context, *v1.WorkdirRequest) (*v1.WorkdirResponse, error)
 	// Asks a side question about the session without adding it to the conversation or waiting behind its reply. It answers at once
-	// with a task ID; the answer arrives on Watch as a side event with that ID.
+	// with a task ID, and the answer arrives on Watch as a side event with that ID. A request sent again with the same request_id gets
+	// the first answer and does nothing twice.
 	Btw(context.Context, *v1.BtwRequest) (*v1.BtwResponse, error)
 	// Starts a background task on the session's model, folder and settings, in a session of its own. It answers at once with the
-	// task ID; the result arrives on Watch as a side event with that ID.
+	// task ID, and the result arrives on Watch as a side event with that ID. A request sent again with the same request_id gets the
+	// first answer and does nothing twice.
 	Background(context.Context, *v1.BackgroundRequest) (*v1.BackgroundResponse, error)
 	// Lists configured model aliases for a profile.
 	Aliases(context.Context, *v1.AliasesRequest) (*v1.AliasesResponse, error)
@@ -1022,7 +1234,8 @@ type AgentServiceClient interface {
 	Personalities(context.Context, *v1.PersonalitiesRequest) (*v1.PersonalitiesResponse, error)
 	// Creates or updates an agent personality in a profile.
 	SavePersonality(context.Context, *v1.SavePersonalityRequest) (*v1.SavePersonalityResponse, error)
-	// Removes a named agent personality from a profile.
+	// Removes a named agent personality from a profile. The personality setting goes back to empty when it named the personality
+	// directly, and stays as written when it reads the personality from a variable.
 	RemovePersonality(context.Context, *v1.RemovePersonalityRequest) (*v1.RemovePersonalityResponse, error)
 }
 
@@ -1049,6 +1262,26 @@ func (s AgentServiceWatchClientStream) Receive() (*v1.WatchResponse, error) {
 // Close releases the stream's resources. It is idempotent and is typically deferred to clean up a
 // stream abandoned before io.EOF.
 func (s AgentServiceWatchClientStream) Close() error {
+	return s.stream.Close()
+}
+
+// AgentServiceRunClientStream is the client stream for the AgentService's Run RPC.
+type AgentServiceRunClientStream struct {
+	stream connect.ClientStream
+}
+
+// Receive returns the next response message from the server.
+func (s AgentServiceRunClientStream) Receive() (*v1.RunEvent, error) {
+	var res v1.RunEvent
+	if err := s.stream.Receive(&res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+// Close releases the stream's resources. It is idempotent and is typically deferred to clean up a
+// stream abandoned before io.EOF.
+func (s AgentServiceRunClientStream) Close() error {
 	return s.stream.Close()
 }
 
@@ -1094,12 +1327,53 @@ func (s AgentServiceChangesClientStream) Close() error {
 
 // AgentServiceHandler is an implementation of the icebath.plugins.agent.v1.AgentService service.
 type AgentServiceHandler interface {
+	// Sends a message, a slash command, or both kinds of input a person types, to a session. With an empty session_id it starts
+	// the session first, as SessionService.Create would with SendRequest.start, and answers with its ID: the first message of a new
+	// session is one call. A message sent while a reply runs is handled by the session's busy input mode and acknowledged on Watch with
+	// a taken notice. A slash command answers with its UI action, if any, and what it said arrives on Watch as a notice. Refusals carry an
+	// error detail a client branches on: icebath.agent.NeedsModel (no model is configured: pick one with /model or SetModel),
+	// icebath.agent.ProviderNotConfigured (connect the provider with /providers), icebath.agent.ProviderSignIn (sign in to the provider
+	// again), icebath.agent.ProviderCredentialsExhausted (every account of the provider is spent) and icebath.agent.ProviderRateLimited
+	// (the provider limits requests: send again later).
 	Send(context.Context, *v1.SendRequest) (*v1.SendResponse, error)
+	// Stops the reply running in a session. The reply's watchers receive a stopped event. A request sent again with the same request_id
+	// gets the first answer and does nothing twice.
 	Stop(context.Context, *v1.StopRequest) (*v1.StopResponse, error)
+	// Streams a session to a client. The stream opens with a Cursor (only continued may come before it), then the opening snapshot (the
+	// state, the title, the transcript with the notices kept between its messages, and whatever is live: busy, the queue, the reply's
+	// draft, the prompts waiting for an answer, staged attachments, an exhausted account, the activity, the task list and the whole
+	// subagent fan-out of the reply), then a snapshot_end event, then live events as they happen. Anything the snapshot did not send
+	// is empty at snapshot_end: a client clears busy, prompts, the queue and the draft it held from before. A stream that moves from a
+	// stored session to its live run sends a second Cursor, a second snapshot and a second snapshot_end. A stream that continues after
+	// the client's cursor (WatchRequest.after_sequence and epoch) sends no snapshot and its snapshot_end at once. End codes: Aborted
+	// means this server released the session (open the stream again), Unavailable means the server is stopping or the store stopped
+	// reporting changes (open it again after a pause), ResourceExhausted means the window has as many sessions open as it may (close
+	// one), and NotFound means the session was deleted or moved where this connection cannot follow (stop).
 	Watch(context.Context, *v1.WatchRequest, AgentServiceWatchServerStream) error
+	// Runs one message to completion in a new, resumed or continued session and streams the events of its turn, ending with the run's
+	// result. It finds the session (session_id, ref, continue_latest, continue_title with create_if_missing, else a new session in
+	// directory), sets the model, provider and effort the request names on the session, sends the message as a single-turn message,
+	// follows the turn across context compaction, and ends with a RunResult. When the reply asks for an approval or an answer the run
+	// ends with verdict WAITING_FOR_INPUT and leaves the session open for a client to answer it. Cancelling the stream stops the reply:
+	// the server asks it to stop, waits launch.signal_grace for it, then cuts it, and the run ends INTERRUPTED. Once the run ends, a
+	// session it made is left as Leave leaves one, unless the run waits for input. A stream takes no deadline.
+	Run(context.Context, *v1.RunRequest, AgentServiceRunServerStream) error
+	// Tells the server the calling window is closing for good: every session the window holds or wrote to is left as Leave leaves it,
+	// and the answer carries what the sessions' end hooks said. A window that goes away without calling it is a window that vanished:
+	// its sessions end after agent.orphan_end_grace unless a client comes back to them.
+	Depart(context.Context, *v1.DepartRequest) (*v1.DepartResponse, error)
+	// Says, for each session the calling window holds or wrote to, what keeps running if the window departs now and what happened in
+	// it since the window first wrote to it.
+	Parting(context.Context, *v1.PartingRequest) (*v1.PartingResponse, error)
+	// Sums up what happened in a session since a time, from its stored transcript: messages, the person's messages, tool calls, tokens
+	// and cost, and the files edited with their changed lines.
+	Visit(context.Context, *v1.VisitRequest) (*v1.VisitResponse, error)
+	// Compares two saved spawn trees of a session, measure by measure, as /replay-diff does.
+	CompareTrees(context.Context, *v1.CompareTreesRequest) (*v1.CompareTreesResponse, error)
 	// Lists active sessions managed by the server for a profile and their current status.
 	Live(context.Context, *v1.LiveRequest) (*v1.LiveResponse, error)
-	// Stops running a session in memory and cancels any active turn while keeping stored history.
+	// Stops running a session in memory and cancels any active turn while keeping stored history. A request sent again with the same
+	// request_id gets the first answer and does nothing twice.
 	Shut(context.Context, *v1.ShutRequest) (*v1.ShutResponse, error)
 	// Terminates a session when replacing it with a new one: stops replies, removes it from memory, marks it ended in storage, and fires end hooks.
 	End(context.Context, *v1.EndRequest) (*v1.EndResponse, error)
@@ -1107,45 +1381,58 @@ type AgentServiceHandler interface {
 	// watching the ended session receive the new session ID before their stream closes.
 	Renew(context.Context, *v1.RenewRequest) (*v1.RenewResponse, error)
 	// Tells the server a client is done with a session: the session is ended when no other client watches it and nothing in it is
-	// running or waiting. A later message to the session opens it again.
+	// running or waiting, and the answer carries what its end hooks said. A later message to the session opens it again.
 	Leave(context.Context, *v1.LeaveRequest) (*v1.LeaveResponse, error)
-	// Rewinds a user message and all subsequent messages, then submits replacement text.
+	// Rewinds a user message and all subsequent messages, then submits replacement text. A request sent again with the same request_id
+	// gets the first answer and does nothing twice.
 	Edit(context.Context, *v1.EditRequest) (*v1.EditResponse, error)
-	// Grants an approval prompt once, for the session, or permanently.
+	// Grants an approval prompt once, for the session, or permanently. A request sent again with the same request_id gets the first
+	// answer and does nothing twice.
 	Approve(context.Context, *v1.ApproveRequest) (*v1.ApproveResponse, error)
-	// Denies an approval prompt with an explanation passed to the agent.
+	// Denies an approval prompt with an explanation passed to the agent. A request sent again with the same request_id gets the first
+	// answer and does nothing twice.
 	Deny(context.Context, *v1.DenyRequest) (*v1.DenyResponse, error)
-	// Prompts for user confirmation before executing destructive slash commands unless confirmations are disabled.
+	// Prompts for user confirmation before executing destructive slash commands unless confirmations are disabled. A request sent again
+	// with the same request_id gets the first answer and does nothing twice.
 	Confirm(context.Context, *v1.ConfirmRequest) (*v1.ConfirmResponse, error)
-	// Records the answer to a single agent question, resolving the question set when all questions are answered.
+	// Records the answer to a single agent question, resolving the question set when all questions are answered. A request sent again
+	// with the same request_id gets the first answer and does nothing twice.
 	Answer(context.Context, *v1.AnswerRequest) (*v1.AnswerResponse, error)
-	// Dismisses an active question set while preserving answers recorded so far.
+	// Dismisses an active question set while preserving answers recorded so far. A request sent again with the same request_id gets
+	// the first answer and does nothing twice.
 	Dismiss(context.Context, *v1.DismissRequest) (*v1.DismissResponse, error)
-	// Lists live subagents in a session's spawn tree, pause state, delegation limits, and failed background tasks.
+	// Lists live subagents in a session's spawn tree, the reply's whole fan-out with the subagents that finished, pause state,
+	// delegation limits, and failed background tasks.
 	Subagents(context.Context, *v1.SubagentsRequest) (*v1.SubagentsResponse, error)
-	// Stops a subagent in the session's spawn tree at its next step and cancels its running tools.
+	// Stops a subagent in the session's spawn tree at its next step and cancels its running tools. A request sent again with the same
+	// request_id gets the first answer and does nothing twice.
 	Interrupt(context.Context, *v1.InterruptRequest) (*v1.InterruptResponse, error)
-	// Sends steering instructions read at the next step of the active reply (all agents or a specific subagent).
+	// Sends steering instructions read at the next step of the active reply (all agents or a specific subagent). A request sent again
+	// with the same request_id gets the first answer and does nothing twice.
 	Steer(context.Context, *v1.SteerRequest) (*v1.SteerResponse, error)
 	// Pauses or resumes spawning new subagents in the session's spawn tree without stopping running ones.
 	Pause(context.Context, *v1.PauseRequest) (*v1.PauseResponse, error)
 	// Returns the trailing portion of a subagent's live transcript.
 	Tail(context.Context, *v1.TailRequest) (*v1.TailResponse, error)
-	// Persists a completed session spawn tree for /replay.
-	SaveTree(context.Context, *v1.SaveTreeRequest) (*v1.SaveTreeResponse, error)
-	// Lists saved spawn trees for a session or all sessions, ordered newest first.
+	// Lists saved spawn trees for a session or all sessions, ordered newest first. The server saves a reply's fan-out of subagents
+	// itself: once the reply ends with no subagent in flight, or when the last background subagent of a reply that ended finishes.
 	Trees(context.Context, *v1.TreesRequest) (*v1.TreesResponse, error)
 	// Loads a saved spawn tree by file path.
 	LoadTree(context.Context, *v1.LoadTreeRequest) (*v1.LoadTreeResponse, error)
-	// Pins a session to a provider account or rotation mode and configures exhaustion behavior.
+	// Pins a session to a provider account or rotation mode and configures exhaustion behavior. A request sent again with the same
+	// request_id gets the first answer and does nothing twice.
 	SetAccount(context.Context, *v1.SetAccountRequest) (*v1.SetAccountResponse, error)
-	// Triggers immediate retry, scheduled reset retry, or cancellation of a pending account limit retry.
+	// Triggers immediate retry, scheduled reset retry, or cancellation of a pending account limit retry. A request sent again with the
+	// same request_id gets the first answer and does nothing twice.
 	WaitAccount(context.Context, *v1.WaitAccountRequest) (*v1.WaitAccountResponse, error)
-	// Ends sessions and runs lifecycle hooks (e.g., on app exit), returning any hook messages for the user.
+	// Ends sessions and runs lifecycle hooks (for example when a client exits), returning any hook messages for the user.
 	Finalize(context.Context, *v1.FinalizeRequest) (*v1.FinalizeResponse, error)
-	// Notifies pre_command hooks about a slash command handled directly by the client app.
+	// Notifies pre_command hooks about a slash command a client performed itself. A request sent again with the same request_id gets
+	// the first answer and does nothing twice.
 	Observe(context.Context, *v1.ObserveRequest) (*v1.ObserveResponse, error)
-	// Returns session-level setting overrides and effective settings for a session.
+	// Returns session-level setting overrides and effective settings for a session, with whether its next message can be answered and
+	// the reasoning efforts its model offers. With an empty session_id it answers for a new session of the profile, as a client shows
+	// before the first message is sent.
 	Chat(context.Context, *v1.ChatRequest) (*v1.ChatResponse, error)
 	// Overrides the session's model or resets it to the default for new sessions.
 	SetModel(context.Context, *v1.SetModelRequest) (*v1.SetModelResponse, error)
@@ -1159,62 +1446,84 @@ type AgentServiceHandler interface {
 	SetMixture(context.Context, *v1.SetMixtureRequest) (*v1.SetMixtureResponse, error)
 	// Lists active, paused, and completed standing goals across profile sessions.
 	Goals(context.Context, *v1.GoalsRequest) (*v1.GoalsResponse, error)
-	// Assigns or replaces a session's standing goal and starts agent execution toward it.
+	// Assigns or replaces a session's standing goal and starts agent execution toward it. A request sent again with the same request_id
+	// gets the first answer and does nothing twice.
 	SetGoal(context.Context, *v1.SetGoalRequest) (*v1.SetGoalResponse, error)
 	// Pauses a session's standing goal until resumed.
 	PauseGoal(context.Context, *v1.PauseGoalRequest) (*v1.PauseGoalResponse, error)
-	// Resumes a paused standing goal with a refreshed turn budget.
+	// Resumes a paused standing goal with a refreshed turn budget. A request sent again with the same request_id gets the first answer
+	// and does nothing twice.
 	ResumeGoal(context.Context, *v1.ResumeGoalRequest) (*v1.ResumeGoalResponse, error)
 	// Clears a session's standing goal.
 	ClearGoal(context.Context, *v1.ClearGoalRequest) (*v1.ClearGoalResponse, error)
-	// Wakes a parked standing goal immediately without waiting for its scheduled condition.
+	// Wakes a parked standing goal immediately without waiting for its scheduled condition. A request sent again with the same
+	// request_id gets the first answer and does nothing twice.
 	UnwaitGoal(context.Context, *v1.UnwaitGoalRequest) (*v1.UnwaitGoalResponse, error)
-	// Adds, removes, or clears subgoal criteria on a session's standing goal.
+	// Adds a subgoal criterion to a session's standing goal. The goal completes only once the criterion is met as well. A request sent
+	// again with the same request_id gets the first answer and does nothing twice.
 	AddSubgoal(context.Context, *v1.AddSubgoalRequest) (*v1.AddSubgoalResponse, error)
+	// Removes one subgoal criterion from a session's standing goal. A request sent again with the same request_id gets the first answer
+	// and does nothing twice.
 	RemoveSubgoal(context.Context, *v1.RemoveSubgoalRequest) (*v1.RemoveSubgoalResponse, error)
+	// Clears every subgoal criterion from a session's standing goal.
 	ClearSubgoals(context.Context, *v1.ClearSubgoalsRequest) (*v1.ClearSubgoalsResponse, error)
 	// Checks every fallback model of a profile: whether it resolves and has a credential, and with live, whether it answers as the
-	// model it names.
+	// model it names. A request sent again with the same request_id gets the first answer and does nothing twice.
 	CheckFallbacks(context.Context, *v1.CheckFallbacksRequest) (*v1.CheckFallbacksResponse, error)
-	// Adds, removes, or clears shell command verification gates on a session's standing goal.
+	// Adds a shell command verification gate to a session's standing goal. The goal completes only once the command passes, and a later
+	// change to a path the gate freezes fails the gate. A request sent again with the same request_id gets the first answer and does
+	// nothing twice.
 	AddGate(context.Context, *v1.AddGateRequest) (*v1.AddGateResponse, error)
+	// Removes one shell command verification gate from a session's standing goal. A request sent again with the same request_id gets
+	// the first answer and does nothing twice.
 	RemoveGate(context.Context, *v1.RemoveGateRequest) (*v1.RemoveGateResponse, error)
+	// Clears every shell command verification gate from a session's standing goal.
 	ClearGates(context.Context, *v1.ClearGatesRequest) (*v1.ClearGatesResponse, error)
 	// Lists unread queued, steering, and held messages in processing order.
 	ListQueue(context.Context, *v1.ListQueueRequest) (*v1.ListQueueResponse, error)
 	// Updates the text of a queued message while preserving its attachments.
 	EditQueued(context.Context, *v1.EditQueuedRequest) (*v1.EditQueuedResponse, error)
-	// Removes a pending message from the queue.
+	// Removes a pending message from the queue. A request sent again with the same request_id gets the first answer and does nothing
+	// twice.
 	RemoveQueued(context.Context, *v1.RemoveQueuedRequest) (*v1.RemoveQueuedResponse, error)
 	// Reorders a queued or held message within the queue.
 	MoveQueued(context.Context, *v1.MoveQueuedRequest) (*v1.MoveQueuedResponse, error)
-	// Promotes a queued message to steer the active reply at its next step.
+	// Promotes a queued message to steer the active reply at its next step. A request sent again with the same request_id gets the
+	// first answer and does nothing twice.
 	SteerQueued(context.Context, *v1.SteerQueuedRequest) (*v1.SteerQueuedResponse, error)
-	// Immediately dispatches all held messages in order.
+	// Immediately dispatches all held messages in order. A request sent again with the same request_id gets the first answer and does
+	// nothing twice.
 	ReleaseQueue(context.Context, *v1.ReleaseQueueRequest) (*v1.ReleaseQueueResponse, error)
 	// Removes all pending messages from the queue.
 	ClearQueue(context.Context, *v1.ClearQueueRequest) (*v1.ClearQueueResponse, error)
 	// Streams live server sessions initially and on every list or state change.
 	Ongoing(context.Context, *v1.OngoingRequest, AgentServiceOngoingServerStream) error
-	// Executes a standalone model completion outside any conversation from direct inputs or a named prompt template.
+	// Executes a standalone model completion outside any conversation from direct inputs or a named prompt template. A request sent
+	// again with the same request_id gets the first answer and does nothing twice.
 	OneShot(context.Context, *v1.OneShotRequest) (*v1.OneShotResponse, error)
 	// Returns a breakdown of session context token usage, window limits, and context files.
 	ContextView(context.Context, *v1.ContextViewRequest) (*v1.ContextViewResponse, error)
 	// Lists Git worktrees used by the session and its subagents.
 	Worktrees(context.Context, *v1.WorktreesRequest) (*v1.WorktreesResponse, error)
-	// Stages an image, PDF pages, or a file on the server so the session's next message carries it.
+	// Stages an image, PDF pages, or a file on the server so the session's next message carries it. A request sent again with the same
+	// request_id gets the first answer and does nothing twice.
 	Attach(context.Context, *v1.AttachRequest) (*v1.AttachResponse, error)
 	// Removes one staged attachment, or all of them, before the message is sent.
 	Detach(context.Context, *v1.DetachRequest) (*v1.DetachResponse, error)
 	// Lists the attachments staged for the session's next message.
 	Attached(context.Context, *v1.AttachedRequest) (*v1.AttachedResponse, error)
-	// Recognizes file paths dropped at the start of typed text and stages the images among them.
+	// Recognizes file paths dropped at the start of typed text and stages the images among them. A request sent again with the same
+	// request_id gets the first answer and does nothing twice.
 	DetectDrop(context.Context, *v1.DetectDropRequest) (*v1.DetectDropResponse, error)
-	// Sets or clears one author's emoji reaction on a session message.
+	// Sets or clears one author's emoji reaction on a session message. A request sent again with the same request_id gets the first
+	// answer and does nothing twice.
 	React(context.Context, *v1.ReactRequest) (*v1.ReactResponse, error)
 	// Corrects the running reply in one step: restarts the active model call with the correction, or queues it when the reply cannot take it yet.
+	// A request sent again with the same request_id gets the first answer and does nothing twice.
 	Redirect(context.Context, *v1.RedirectRequest) (*v1.RedirectResponse, error)
-	// Records the watching terminal's size so commands run for the session format their output for it.
+	// Records the width and height in characters of the view where the client holding the session shows command output, passed to the
+	// session's commands as COLUMNS and LINES. Only the holding window's size is kept: a client sends it again after it takes the
+	// session over.
 	Resize(context.Context, *v1.ResizeRequest) (*v1.ResizeResponse, error)
 	// Returns session events after a sequence cursor together with the prompts still waiting for an answer.
 	Events(context.Context, *v1.EventsRequest) (*v1.EventsResponse, error)
@@ -1222,7 +1531,8 @@ type AgentServiceHandler interface {
 	EventStats(context.Context, *v1.EventStatsRequest) (*v1.EventStatsResponse, error)
 	// Returns the session's goal and automations as one revisioned snapshot.
 	Controls(context.Context, *v1.ControlsRequest) (*v1.ControlsResponse, error)
-	// Applies one control action to the session and returns the resulting snapshot.
+	// Applies one control action to the session and returns the resulting snapshot. A request sent again with the same request_id gets
+	// the first answer and does nothing twice.
 	Control(context.Context, *v1.ControlRequest) (*v1.ControlResponse, error)
 	// Confirms that a client received a prompt and reports whether it is still waiting for an answer.
 	Acknowledge(context.Context, *v1.AcknowledgeRequest) (*v1.AcknowledgeResponse, error)
@@ -1230,11 +1540,13 @@ type AgentServiceHandler interface {
 	Roster(context.Context, *v1.RosterRequest) (*v1.RosterResponse, error)
 	// Runs one registered slash command for a session and returns what it said instead of posting it to the session.
 	Command(context.Context, *v1.CommandRequest) (*v1.CommandResponse, error)
-	// Queues a message on a running session the caller may write, for a named sender, without the user typing a prompt.
+	// Queues a message on a running session the caller may write, for a named sender, without the user typing a prompt. A request sent
+	// again with the same request_id gets the first answer and does nothing twice.
 	Inject(context.Context, *v1.InjectRequest) (*v1.InjectResponse, error)
 	// Lists the methods running extensions registered for clients to call.
 	Methods(context.Context, *v1.MethodsRequest) (*v1.MethodsResponse, error)
-	// Calls a method an extension registered and returns the JSON value it answered.
+	// Calls a method an extension registered and returns the JSON value it answered. A request sent again with the same request_id gets
+	// the first answer and does nothing twice.
 	Call(context.Context, *v1.CallRequest) (*v1.CallResponse, error)
 	// Streams a signal each time something a client lists changed, so the client fetches it again instead of polling.
 	Changes(context.Context, *v1.ChangesRequest, AgentServiceChangesServerStream) error
@@ -1242,17 +1554,20 @@ type AgentServiceHandler interface {
 	Todos(context.Context, *v1.TodosRequest) (*v1.TodosResponse, error)
 	// Reports the battery of the machine the server runs on.
 	Battery(context.Context, *v1.BatteryRequest) (*v1.BatteryResponse, error)
-	// Reads the profile's .env file again and reports the names of the variables it sets.
+	// Reads the profile's .env file again and reports the names of the variables it sets. A request sent again with the same request_id
+	// gets the first answer and does nothing twice.
 	ReloadEnv(context.Context, *v1.ReloadEnvRequest) (*v1.ReloadEnvResponse, error)
 	// Sets or clears the session's file edit approval policy, refusing a change made against a stale session revision.
 	SetEdits(context.Context, *v1.SetEditsRequest) (*v1.SetEditsResponse, error)
 	// Reports the session's working directory on its terminal backend, and repairs one that is gone or left behind.
 	Workdir(context.Context, *v1.WorkdirRequest) (*v1.WorkdirResponse, error)
 	// Asks a side question about the session without adding it to the conversation or waiting behind its reply. It answers at once
-	// with a task ID; the answer arrives on Watch as a side event with that ID.
+	// with a task ID, and the answer arrives on Watch as a side event with that ID. A request sent again with the same request_id gets
+	// the first answer and does nothing twice.
 	Btw(context.Context, *v1.BtwRequest) (*v1.BtwResponse, error)
 	// Starts a background task on the session's model, folder and settings, in a session of its own. It answers at once with the
-	// task ID; the result arrives on Watch as a side event with that ID.
+	// task ID, and the result arrives on Watch as a side event with that ID. A request sent again with the same request_id gets the
+	// first answer and does nothing twice.
 	Background(context.Context, *v1.BackgroundRequest) (*v1.BackgroundResponse, error)
 	// Lists configured model aliases for a profile.
 	Aliases(context.Context, *v1.AliasesRequest) (*v1.AliasesResponse, error)
@@ -1270,7 +1585,8 @@ type AgentServiceHandler interface {
 	Personalities(context.Context, *v1.PersonalitiesRequest) (*v1.PersonalitiesResponse, error)
 	// Creates or updates an agent personality in a profile.
 	SavePersonality(context.Context, *v1.SavePersonalityRequest) (*v1.SavePersonalityResponse, error)
-	// Removes a named agent personality from a profile.
+	// Removes a named agent personality from a profile. The personality setting goes back to empty when it named the personality
+	// directly, and stays as written when it reads the personality from a variable.
 	RemovePersonality(context.Context, *v1.RemovePersonalityRequest) (*v1.RemovePersonalityResponse, error)
 }
 
@@ -1282,6 +1598,11 @@ func RegisterAgentServiceHandler(server *connect.Server, svc AgentServiceHandler
 		connect.Method{Spec: agentServiceSendSpec(), Handler: adapter.send},
 		connect.Method{Spec: agentServiceStopSpec(), Handler: adapter.stop},
 		connect.Method{Spec: agentServiceWatchSpec(), Handler: adapter.watch},
+		connect.Method{Spec: agentServiceRunSpec(), Handler: adapter.run},
+		connect.Method{Spec: agentServiceDepartSpec(), Handler: adapter.depart},
+		connect.Method{Spec: agentServicePartingSpec(), Handler: adapter.parting},
+		connect.Method{Spec: agentServiceVisitSpec(), Handler: adapter.visit},
+		connect.Method{Spec: agentServiceCompareTreesSpec(), Handler: adapter.compareTrees},
 		connect.Method{Spec: agentServiceLiveSpec(), Handler: adapter.live},
 		connect.Method{Spec: agentServiceShutSpec(), Handler: adapter.shut},
 		connect.Method{Spec: agentServiceEndSpec(), Handler: adapter.end},
@@ -1298,7 +1619,6 @@ func RegisterAgentServiceHandler(server *connect.Server, svc AgentServiceHandler
 		connect.Method{Spec: agentServiceSteerSpec(), Handler: adapter.steer},
 		connect.Method{Spec: agentServicePauseSpec(), Handler: adapter.pause},
 		connect.Method{Spec: agentServiceTailSpec(), Handler: adapter.tail},
-		connect.Method{Spec: agentServiceSaveTreeSpec(), Handler: adapter.saveTree},
 		connect.Method{Spec: agentServiceTreesSpec(), Handler: adapter.trees},
 		connect.Method{Spec: agentServiceLoadTreeSpec(), Handler: adapter.loadTree},
 		connect.Method{Spec: agentServiceSetAccountSpec(), Handler: adapter.setAccount},
@@ -1387,6 +1707,21 @@ func (s AgentServiceWatchServerStream) Send(res *v1.WatchResponse) error {
 	return s.stream.Send(res)
 }
 
+// AgentServiceRunServerStream is the server stream for the AgentService's Run RPC.
+type AgentServiceRunServerStream struct {
+	stream connect.ServerStream
+}
+
+// SendHeaders flushes the response headers without a message. The first Send does this implicitly.
+func (s AgentServiceRunServerStream) SendHeaders() error {
+	return s.stream.SendHeaders()
+}
+
+// Send sends a response message to the client.
+func (s AgentServiceRunServerStream) Send(res *v1.RunEvent) error {
+	return s.stream.Send(res)
+}
+
 // AgentServiceOngoingServerStream is the server stream for the AgentService's Ongoing RPC.
 type AgentServiceOngoingServerStream struct {
 	stream connect.ServerStream
@@ -1430,6 +1765,26 @@ func (UnimplementedAgentServiceHandler) Stop(context.Context, *v1.StopRequest) (
 
 func (UnimplementedAgentServiceHandler) Watch(context.Context, *v1.WatchRequest, AgentServiceWatchServerStream) error {
 	return connect.NewError(connect.CodeUnimplemented, "icebath.plugins.agent.v1.AgentService.Watch is not implemented")
+}
+
+func (UnimplementedAgentServiceHandler) Run(context.Context, *v1.RunRequest, AgentServiceRunServerStream) error {
+	return connect.NewError(connect.CodeUnimplemented, "icebath.plugins.agent.v1.AgentService.Run is not implemented")
+}
+
+func (UnimplementedAgentServiceHandler) Depart(context.Context, *v1.DepartRequest) (*v1.DepartResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.agent.v1.AgentService.Depart is not implemented")
+}
+
+func (UnimplementedAgentServiceHandler) Parting(context.Context, *v1.PartingRequest) (*v1.PartingResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.agent.v1.AgentService.Parting is not implemented")
+}
+
+func (UnimplementedAgentServiceHandler) Visit(context.Context, *v1.VisitRequest) (*v1.VisitResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.agent.v1.AgentService.Visit is not implemented")
+}
+
+func (UnimplementedAgentServiceHandler) CompareTrees(context.Context, *v1.CompareTreesRequest) (*v1.CompareTreesResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.agent.v1.AgentService.CompareTrees is not implemented")
 }
 
 func (UnimplementedAgentServiceHandler) Live(context.Context, *v1.LiveRequest) (*v1.LiveResponse, error) {
@@ -1494,10 +1849,6 @@ func (UnimplementedAgentServiceHandler) Pause(context.Context, *v1.PauseRequest)
 
 func (UnimplementedAgentServiceHandler) Tail(context.Context, *v1.TailRequest) (*v1.TailResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.agent.v1.AgentService.Tail is not implemented")
-}
-
-func (UnimplementedAgentServiceHandler) SaveTree(context.Context, *v1.SaveTreeRequest) (*v1.SaveTreeResponse, error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.agent.v1.AgentService.SaveTree is not implemented")
 }
 
 func (UnimplementedAgentServiceHandler) Trees(context.Context, *v1.TreesRequest) (*v1.TreesResponse, error) {
@@ -1808,6 +2159,46 @@ func (c *agentServiceClient) Watch(ctx context.Context, req *v1.WatchRequest) (A
 	return AgentServiceWatchClientStream{stream: stream}, nil
 }
 
+func (c *agentServiceClient) Run(ctx context.Context, req *v1.RunRequest) (AgentServiceRunClientStream, error) {
+	stream, err := c.client.CallServerStream(ctx, agentServiceRunSpec(), req)
+	if err != nil {
+		return AgentServiceRunClientStream{}, err
+	}
+	return AgentServiceRunClientStream{stream: stream}, nil
+}
+
+func (c *agentServiceClient) Depart(ctx context.Context, req *v1.DepartRequest) (*v1.DepartResponse, error) {
+	var res v1.DepartResponse
+	if err := c.client.CallUnary(ctx, agentServiceDepartSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *agentServiceClient) Parting(ctx context.Context, req *v1.PartingRequest) (*v1.PartingResponse, error) {
+	var res v1.PartingResponse
+	if err := c.client.CallUnary(ctx, agentServicePartingSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *agentServiceClient) Visit(ctx context.Context, req *v1.VisitRequest) (*v1.VisitResponse, error) {
+	var res v1.VisitResponse
+	if err := c.client.CallUnary(ctx, agentServiceVisitSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *agentServiceClient) CompareTrees(ctx context.Context, req *v1.CompareTreesRequest) (*v1.CompareTreesResponse, error) {
+	var res v1.CompareTreesResponse
+	if err := c.client.CallUnary(ctx, agentServiceCompareTreesSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
 func (c *agentServiceClient) Live(ctx context.Context, req *v1.LiveRequest) (*v1.LiveResponse, error) {
 	var res v1.LiveResponse
 	if err := c.client.CallUnary(ctx, agentServiceLiveSpec(), req, &res); err != nil {
@@ -1931,14 +2322,6 @@ func (c *agentServiceClient) Pause(ctx context.Context, req *v1.PauseRequest) (*
 func (c *agentServiceClient) Tail(ctx context.Context, req *v1.TailRequest) (*v1.TailResponse, error) {
 	var res v1.TailResponse
 	if err := c.client.CallUnary(ctx, agentServiceTailSpec(), req, &res); err != nil {
-		return nil, err
-	}
-	return &res, nil
-}
-
-func (c *agentServiceClient) SaveTree(ctx context.Context, req *v1.SaveTreeRequest) (*v1.SaveTreeResponse, error) {
-	var res v1.SaveTreeResponse
-	if err := c.client.CallUnary(ctx, agentServiceSaveTreeSpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
@@ -2538,6 +2921,62 @@ func (h agentServiceHandler) watch(ctx context.Context, _ connect.Spec, stream c
 	return h.svc.Watch(ctx, &req, AgentServiceWatchServerStream{stream: stream})
 }
 
+func (h agentServiceHandler) run(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.RunRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	return h.svc.Run(ctx, &req, AgentServiceRunServerStream{stream: stream})
+}
+
+func (h agentServiceHandler) depart(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.DepartRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Depart(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h agentServiceHandler) parting(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.PartingRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Parting(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h agentServiceHandler) visit(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.VisitRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Visit(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h agentServiceHandler) compareTrees(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.CompareTreesRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.CompareTrees(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
 func (h agentServiceHandler) live(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
 	var req v1.LiveRequest
 	if err := stream.Receive(&req); err != nil {
@@ -2724,18 +3163,6 @@ func (h agentServiceHandler) tail(ctx context.Context, _ connect.Spec, stream co
 		return err
 	}
 	res, err := h.svc.Tail(ctx, &req)
-	if err != nil {
-		return err
-	}
-	return stream.Send(res)
-}
-
-func (h agentServiceHandler) saveTree(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
-	var req v1.SaveTreeRequest
-	if err := stream.Receive(&req); err != nil {
-		return err
-	}
-	res, err := h.svc.SaveTree(ctx, &req)
 	if err != nil {
 		return err
 	}

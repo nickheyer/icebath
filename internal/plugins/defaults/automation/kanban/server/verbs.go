@@ -20,7 +20,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Verbs implements /kanban slash commands and HTTP/screen command handlers against board stores.
+// Verbs implements /kanban slash commands and RPC command handlers against board stores.
 type Verbs struct {
 	config     *config.Config
 	boards     *board.Boards
@@ -35,22 +35,22 @@ type From struct {
 	Profile, Session string
 	// True when a gateway user is restricted to read-only verbs.
 	Limited bool
-	// True when invoked from a session or chat app rather than the Kanban screen or HTTP API.
+	// True when invoked from a session or chat app rather than an RPC client or the HTTP API.
 	Chat bool
 }
 
-// Summary of common /kanban subcommands shown by /kanban help.
+// Summary of common /kanban verbs shown by /kanban help.
 const guide = "**/kanban**: manage the shared task board.\n" +
 	"\n" +
 	"  `list` (alias ls)       List tasks on the current board\n" +
 	"  `show <id>`             Show task details, comments and events\n" +
 	"  `stats`                 Show counts by status and assignee\n" +
-	"  `create <title>...`       Add a task and follow it in this session\n" +
+	"  `create <title>...`     Add a task and follow it in this session\n" +
 	"  `comment <id> <msg>`    Add a comment\n" +
-	"  `attach <id> <path>`    Attach a local file; attachments <id> lists files\n" +
-	"  `complete <id>...`        Mark tasks complete\n" +
-	"  `request-review <id>`  Submit for review; request-changes <id> <reason> returns it for changes\n" +
-	"  `block <id> [reason]`   Block a task; schedule <id> [--until T] [reason] defers it; unblock <id> resumes it\n" +
+	"  `attach <id> <path>`    Attach a file on the server's computer, and attachments <id> lists them\n" +
+	"  `complete <id>...`      Mark tasks complete\n" +
+	"  `request-review <id>`   Submit for review, and request-changes <id> <reason> returns it for changes\n" +
+	"  `block <id> [reason]`   Block a task, schedule <id> [--until T] [reason] defers it, and unblock <id> resumes it\n" +
 	"  `assign <id> <profile>` Assign a task to a profile\n" +
 	"  `boards`                List boards\n" +
 	"  `assignees`             List profiles and their tasks\n" +
@@ -61,17 +61,12 @@ const guide = "**/kanban**: manage the shared task board.\n" +
 	"\n" +
 	"Use /kanban help <command> for syntax. Read-only commands are safe while workers run."
 
-// Help returns the /kanban command guide.
-func (v *Verbs) Help() string {
-	return guide
-}
-
-// verb describes a /kanban subcommand, its options, permissions, and handler.
+// verb describes a /kanban verb, its options, permissions, and handler.
 type verb struct {
 	name    string
 	aliases []string
 	usage   string
-	// Space-separated flag names for boolean flags, single-value flags, and repeatable list flags.
+	// Space-separated option names for options without a value, single-value options, and repeatable list options.
 	flags, values, lists string
 	// Number of leading positional words before the remaining line is captured verbatim; 0 disables raw capture.
 	raw int
@@ -79,7 +74,7 @@ type verb struct {
 	reads bool
 	// Open the target board store before invoking run.
 	open bool
-	// Nested subcommands (such as "boards <subverb>").
+	// Nested verbs (such as "boards <verb>").
 	subs []verb
 	run  func(c *call) (string, error)
 }
@@ -94,7 +89,7 @@ type call struct {
 	slash.Given
 }
 
-// Run executes a /kanban command line on the given board slug (or --board / current board) and returns the output.
+// Run executes /kanban words on the given board slug (or the --board option, else the current board) and returns the output.
 func (v *Verbs) Run(ctx context.Context, from From, slug, line string) (string, error) {
 	said, err := v.answered(ctx, from, slug, line)
 	if !from.Chat || err != nil {
@@ -103,13 +98,13 @@ func (v *Verbs) Run(ctx context.Context, from From, slug, line string) (string, 
 	return cmp.Or(strings.TrimSpace(said), "(no output)"), nil
 }
 
-// answered parses and executes a /kanban command line without chat empty-output fallback.
+// answered parses and executes /kanban words without chat empty-output fallback.
 func (v *Verbs) answered(ctx context.Context, from From, slug, line string) (string, error) {
 	words, err := strs.Chat(line)
 	if err != nil {
 		return "", err
 	}
-	// Accept leading --board flags before the subcommand name.
+	// Accept leading --board options before the verb name.
 	picked := ""
 	for len(words) > 0 && (words[0].Text == "--board" || strings.HasPrefix(words[0].Text, "--board=")) {
 		value, valued := strings.CutPrefix(words[0].Text, "--board=")
@@ -136,7 +131,7 @@ func (v *Verbs) answered(ctx context.Context, from From, slug, line string) (str
 		return "", unknown(words[0].Text)
 	}
 	rest := words[1:]
-	// For parent commands with subverbs, check help flags on the immediate next token only.
+	// For parent verbs with nested verbs, check help options on the immediate next token only.
 	if len(found.subs) > 0 && slash.Asked(rest[:min(len(rest), 1)], 0) || len(found.subs) == 0 && slash.Asked(rest, found.raw) {
 		return found.synopsis(), nil
 	}
@@ -147,7 +142,7 @@ func (v *Verbs) answered(ctx context.Context, from From, slug, line string) (str
 		}
 		sub, ok := found.sub(word)
 		if !ok {
-			return "", slash.Wrong("kanban", found.usage, fmt.Sprintf("Unknown boards subcommand %s. Use list, create, use, rename, workdir, "+
+			return "", slash.Wrong("kanban", found.usage, fmt.Sprintf("/kanban boards has no verb %s. Use list, create, use, rename, workdir, "+
 				"project, remove, show, export, or import.", strs.Typed(word)))
 		}
 		if found = sub; slash.Asked(rest, found.raw) {
@@ -181,10 +176,10 @@ func (v *Verbs) answered(ctx context.Context, from From, slug, line string) (str
 	if refusal, ok := errors.AsType[*board.Refusal](err); ok {
 		return "", errors.New(strs.Full(refusal.Message))
 	}
-	return said, err
+	return said, c.usage(err)
 }
 
-// synopsis returns help text for a verb, a help keyword, or a streaming or daemon subcommand name.
+// synopsis returns help text for a verb, a help keyword, or a streaming or daemon verb name.
 func (v *Verbs) synopsis(word string) (string, error) {
 	word = strings.ToLower(word)
 	if slash.Helping(word) {
@@ -200,23 +195,23 @@ func (v *Verbs) synopsis(word string) (string, error) {
 	return found.synopsis(), nil
 }
 
-// absent returns guidance for subcommands that cannot answer with one reply (watch, tail) or have no separate process (daemon).
+// absent returns guidance for verbs that cannot answer with one reply (watch, tail) or have no separate process (daemon).
 func absent(word string) string {
 	switch word {
 	case "watch":
-		return "/kanban watch runs continuously, so it cannot return a single reply here. Use /kanban events for recent activity, or the " +
-			"Kanban screen in the terminal app for live updates."
+		return "/kanban watch runs continuously, so it cannot return a single reply here. Use /kanban events for recent activity, or a " +
+			"client that follows KanbanService.WatchEvents for live updates."
 	case "tail":
 		return "/kanban tail runs continuously, so it cannot return a single reply here. Use /kanban events <id> for recent task activity, " +
-			"or open the task on the Kanban screen in the terminal app for live updates."
+			"or a client that follows KanbanService.WatchEvents for the task for live updates."
 	case "daemon":
-		return "There is no separate dispatcher daemon to start. Every icebath instance dispatches ready tasks automatically while Start " +
+		return "There is no separate dispatcher daemon to start. Every icebath server dispatches ready tasks automatically while Start " +
 			"tasks is enabled under Task board in /settings. Run /kanban dispatch to check now."
 	}
 	return ""
 }
 
-// unknown formats the error for an unrecognized /kanban subcommand.
+// unknown formats the error for an unrecognized /kanban verb.
 func unknown(word string) error {
 	return fmt.Errorf("/kanban has no command %s. Run /kanban help to list commands.", strs.Typed(word))
 }
@@ -263,12 +258,12 @@ func (v *Verbs) open(slug string) (*board.Store, error) {
 		return store, err
 	}
 	if found, err := v.boards.Board(slug); err == nil && found.Archived {
-		return nil, fmt.Errorf("Board %s is archived. Restore it with `/kanban boards create %s`.", slug, slug)
+		return nil, &lost{text: fmt.Sprintf("Board %s is archived. Restore it with `/kanban boards create %s`.", slug, slug)}
 	}
-	return nil, fmt.Errorf("kanban: board '%s' does not exist. Create it with `/kanban boards create %s`.", slug, slug)
+	return nil, &lost{text: fmt.Sprintf("Board %s does not exist. Create it with `/kanban boards create %s`.", slug, slug)}
 }
 
-// sub finds a child subverb under spec by name or alias.
+// sub finds a nested verb under spec by name or alias.
 func (spec verb) sub(word string) (verb, bool) {
 	for _, found := range spec.subs {
 		if found.name == spec.name+" "+word || slices.Contains(found.aliases, word) {
@@ -290,20 +285,20 @@ func (spec verb) synopsis() string {
 	return strings.Join(lines, "\n")
 }
 
-// actor resolves the audit actor name from flags, profile, or "user".
+// actor resolves the audit actor name from the --author or --created-by option, the profile, or "user".
 func (c *call) actor() string {
 	return cmp.Or(c.Value("author"), c.Value("created-by"), strings.TrimSpace(c.from.Profile), "user")
 }
 
-// bare returns a usage error if a flag-only verb received positional arguments.
+// bare returns a usage error if a verb that takes only options received positional arguments.
 func (c *call) bare() error {
 	if len(c.Words) == 0 {
 		return nil
 	}
-	return c.Wrong(fmt.Sprintf("/kanban %s takes only flags, not %s.", c.verb.name, strs.Typed(c.Words[0])))
+	return c.Wrong(fmt.Sprintf("/kanban %s takes only options, not %s.", c.verb.name, strs.Typed(c.Words[0])))
 }
 
-// number parses an integer flag value and reports whether it was provided.
+// number parses an integer option value and reports whether it was provided.
 func (c *call) number(name string) (int, bool, error) {
 	if !c.Has(name) {
 		return 0, false, nil
@@ -315,7 +310,7 @@ func (c *call) number(name string) (int, bool, error) {
 	return n, true, nil
 }
 
-// targets collects deduplicated task IDs from positional words and --ids flags in order.
+// targets collects deduplicated task IDs from positional words and --ids options in order.
 func (c *call) targets(words []string) []string {
 	var out []string
 	for _, word := range append(slices.Clone(words), c.All("ids")...) {
@@ -351,11 +346,11 @@ func (v *Verbs) path(c *call, typed string) (string, error) {
 	case !c.from.Chat:
 		return path, nil
 	case folder == "":
-		return "", errors.New("This session has no working directory, so /kanban cannot access local files from it. Pick the file on the " +
-			"Kanban screen in the terminal app.")
+		return "", errors.New("This session has no working directory, so /kanban cannot access local files from it. Attach the file from " +
+			"a client with KanbanService.Attach.")
 	case !fsx.Inside(path, folder):
-		return "", fmt.Errorf("From a session, /kanban can only access files inside the session working directory (%s), and %s is outside it. Pick "+
-			"the file on the Kanban screen in the terminal app.", folder, path)
+		return "", fmt.Errorf("From a session, /kanban can only access files inside the session working directory (%s), and %s is outside it. "+
+			"Attach the file from a client with KanbanService.Attach.", folder, path)
 	}
 	return path, nil
 }
@@ -375,9 +370,11 @@ func (v *Verbs) catalog() []verb {
 			lists: "parent skill", open: true, run: v.create, values: "body body-file assignee workspace branch project tenant priority key " +
 				"max-runtime max-retries model provider effort contract goal-turns created-by"},
 		{name: "swarm", usage: "swarm <goal> --worker profile:title[:skill,skill]... --verifier P --synthesizer P [--title T] " +
-			"[--workspace W] [--project P|none] [--tenant T] [--priority N] [--key K] [--effort E] [--created-by N] [--json]", flags: "json",
-			lists: "worker", open: true, run: v.swarm, values: "verifier synthesizer title workspace project tenant priority key effort " +
-				"created-by"},
+			"[--workspace W] [--branch B] [--project P|none] [--tenant T] [--priority N] [--key K] [--effort E] [--created-by N] [--json]",
+			flags: "json", lists: "worker", open: true, run: v.swarm, values: "verifier synthesizer title workspace branch project tenant " +
+				"priority key effort created-by"},
+		{name: "blackboard", usage: "blackboard <root> [--json]", flags: "json", reads: true, open: true, run: v.blackboard},
+		{name: "post", usage: "post [--author A] <root> <key> <value>", values: "author", raw: 2, open: true, run: v.post},
 		{name: "assign", usage: "assign <id> <profile|none>", open: true, run: v.assign},
 		{name: "reassign", usage: "reassign <id> <profile> [--reclaim] [--reason T]", flags: "reclaim", values: "reason", open: true,
 			run: v.reassign},
@@ -452,20 +449,20 @@ func (v *Verbs) catalog() []verb {
 			values: "max failure-limit", open: true, run: v.dispatch},
 		{name: "gc", usage: "gc [--events DAYS] [--logs DAYS]", values: "events logs", open: true, run: v.gc},
 		{name: "repair", usage: "repair [--json]", flags: "json", run: v.repair},
-		{name: "boards", usage: "boards [list] [--json] [--all], boards create <slug> [--name N] [--description D] [--icon I] [--color C] " +
+		{name: "boards", usage: "boards [list] [--json] [--all], boards create <slug> [--name N] [--description D] " +
 			"[--workdir PATH] [--project P] [--use], boards use <slug>, boards rename <slug> <name>, boards workdir <slug> [path], " +
 			"boards project <slug> [project], boards remove <slug> [--delete], boards show, boards export [<slug>] [--to PATH] " +
 			"[--no-attachments] [--logs] [--json], boards import <archive> [--as SLUG] [--use] [--json]", subs: v.shelves()},
 	}
 }
 
-// Subcommands under /kanban boards.
+// Verbs nested under /kanban boards.
 func (v *Verbs) shelves() []verb {
 	return []verb{
 		{name: "boards list", aliases: []string{"ls"}, usage: "boards [list] [--json] [--all]", flags: "json all", reads: true,
 			run: v.boardsList},
-		{name: "boards create", usage: "boards create <slug> [--name N] [--description D] [--icon I] [--color C] [--workdir PATH] " +
-			"[--project P] [--use]", flags: "use", values: "name description icon color workdir project", run: v.boardsCreate},
+		{name: "boards create", usage: "boards create <slug> [--name N] [--description D] [--workdir PATH] [--project P] [--use]",
+			flags: "use", values: "name description workdir project", run: v.boardsCreate},
 		{name: "boards use", aliases: []string{"switch"}, usage: "boards use <slug>", run: v.boardsUse},
 		{name: "boards rename", usage: "boards rename <slug> <name>", run: v.boardsRename},
 		{name: "boards workdir", usage: "boards workdir <slug> [path]", run: v.boardsWorkdir},

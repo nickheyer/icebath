@@ -68,6 +68,7 @@ func (r *registrant) Tools() []tools.Def {
 		// Scripts run in the session's terminal environment, so a hosted agent's code stays in its sandbox.
 		Sandboxed: true,
 		Handler:   r.execute,
+		Returns:   tools.Shape(result{}),
 		Check:     func(env *tools.Env) bool { return r.host.CheckFor(env) == nil },
 		Lacks: func(env *tools.Env) string {
 			if err := r.host.CheckFor(env); err != nil {

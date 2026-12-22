@@ -9,6 +9,7 @@ import (
 	approvalsconfig "github.com/nickheyer/icebath/v2/internal/approvals/config"
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/server"
+	"github.com/nickheyer/icebath/v2/internal/surface"
 	"github.com/nickheyer/icebath/v2/internal/tools"
 	agentv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/agent/v1"
 	"github.com/nickheyer/icebath/v2/pkg/jsonx"
@@ -18,13 +19,14 @@ import (
 // another client sends meanwhile neither inherits them nor clears them, and they are committed with the admission so a turn resumed
 // after a restart runs under the same ones.
 type turnFlags struct {
-	// sent marks a client send, whose flags bind its turn. A turn no client sent keeps the session's single-query state.
+	// sent marks a client send, whose flags bind its turn. A turn no client sent keeps the session's single-answer state.
 	sent bool
-	// finite marks a single query nobody comes back to: prompts are not shown and background work stays within the turn.
+	// finite marks a single answer nobody comes back to: prompts are not shown and background work stays within the turn.
 	finite bool
-	// unattended approves every prompt of the turn, as a command-line run nobody watches does. It needs finite.
+	// unattended approves every prompt of the turn, as a run nobody watches does. Only the message AgentService.Run sends has it, and it
+	// needs finite.
 	unattended bool
-	// launched marks a single query an icebath turn started, not a person, which lowers the trust its prompts get.
+	// launched marks a single answer an icebath turn started, not a person, which lowers the trust its prompts get.
 	launched bool
 }
 
@@ -48,14 +50,14 @@ func flagsIn(payload *jsonx.Object) turnFlags {
 	f := turnFlags{sent: true}
 	f.finite, _ = stored.Value("finite").(bool)
 	f.launched, _ = stored.Value("launched").(bool)
-	// An unattended turn is a finite one; a payload that says otherwise approves nothing.
+	// An unattended turn is a finite one, and a payload that says otherwise approves nothing.
 	unattended, _ := stored.Value("unattended").(bool)
 	f.unattended = unattended && f.finite
 	return f
 }
 
-// bindFlags applies the turn flags of the turn starting now. A client send sets the session's single-query state for its turn; any
-// other turn keeps it, so the work a single query started still runs as part of it. No turn but an unattended send approves its
+// bindFlags applies the turn flags of the turn starting now. A client send sets the session's single-answer state for its turn, and any
+// other turn keeps it, so the work a single answer started still runs as part of it. No turn but an unattended run approves its
 // prompts. Requires r.mu.
 func (r *run) bindFlags(f turnFlags) {
 	if f.sent {
@@ -65,13 +67,13 @@ func (r *run) bindFlags(f turnFlags) {
 	r.unattended.Store(f.sent && f.unattended)
 }
 
-// unattending returns settings with the prompts of a single-query turn approved while the turn runs unattended, as a command-line
-// run nobody watches approves them. The floor rules and the user's deny rules still refuse what they refuse.
+// unattending returns settings with the prompts of a single-answer turn approved while the turn runs unattended, as a run nobody watches
+// approves them. The floor rules and the user's deny rules still refuse what they refuse.
 func (r *run) unattending(settings *config.Config) *config.Config {
 	return approving(settings, r.unattended.Load())
 }
 
-// approving returns settings with single-query prompts approved when on, and settings unchanged otherwise.
+// approving returns settings with single-answer prompts approved when on, and settings unchanged otherwise.
 func approving(settings *config.Config, on bool) *config.Config {
 	if !on || settings == nil {
 		return settings
@@ -79,7 +81,7 @@ func approving(settings *config.Config, on bool) *config.Config {
 	return settings.With(&config.Layer{Values: map[string]any{approvalsconfig.SingleQueryMode: approvalsconfig.Allow}})
 }
 
-// consenting returns the single-query state a command a client sent runs its prompts under: the send's own flags, or for any other
+// consenting returns the single-answer state a command a client sent runs its prompts under: the send's own flags, or for any other
 // command the state of the session's last turn.
 func (r *run) consenting(f turnFlags, settings *config.Config) (finite, launched bool, approved *config.Config) {
 	if !f.sent {
@@ -88,60 +90,71 @@ func (r *run) consenting(f turnFlags, settings *config.Config) (finite, launched
 	return f.finite, f.launched, approving(settings, f.unattended)
 }
 
-// cliSurface reports whether surface is a command-line client's: a single query or a one-shot run.
-func cliSurface(surface string) bool {
-	surface = strings.ToLower(strings.TrimSpace(surface))
-	return surface == querySource || surface == oneshotSource
+// singleSurface reports whether a session surface is one made for single answers: a client that asks one question and exits, or a
+// single answer nobody follows once it is sent.
+func singleSurface(on string) bool {
+	on = strings.ToLower(strings.TrimSpace(on))
+	return on == surface.CLI || on == surface.Oneshot
 }
 
-// sendFlags validates the single-turn flags of a send to r and returns them. Only a finite send may be unattended or launched. An
-// unattended turn approves every prompt, so it is allowed only to this machine's own client (this process, or a connection that
-// redeemed a ticket from the private control channel for this account, never the server password a dashboard or another machine
-// signs in with, nor a ticket minted for a signed-in person) sending as a command line to a command-line session it holds, never
-// to a session a window, an editor or a chat app shows others. The gate already made the sender the session's holder.
+// sendFlags validates the single-turn flags of a send to r and returns them. Only a finite send may be launched or unattended. An
+// unattended turn approves every prompt, so only the message AgentService.Run sends is ever one (single.go), for a caller on this
+// computer's own account and a session made for it (unattendedRun). The gate already made the sender the session's holder.
 func (s *service) sendFlags(ctx context.Context, r *run, request *agentv1.SendRequest) (turnFlags, error) {
-	f := turnFlags{sent: true, finite: request.GetFinite(), unattended: request.GetUnattended(), launched: request.GetLaunched()}
+	single := singleOf(ctx)
+	f := turnFlags{sent: true, finite: request.GetFinite(), launched: request.GetLaunched()}
+	f.unattended = single != nil && single.unattended && f.finite
 	switch {
-	case f.unattended && !f.finite:
-		return f, connect.NewError(connect.CodeInvalidArgument, "Only a single-query message can run without asking. Mark it finite or "+
-			"leave unattended out.")
 	case f.launched && !f.finite:
-		return f, connect.NewError(connect.CodeInvalidArgument, "Only a single-query message can say an icebath turn started it. Mark it "+
+		return f, connect.NewError(connect.CodeInvalidArgument, "Only a single-answer message can say an icebath turn started it. Mark it "+
 			"finite or leave launched out.")
 	case !f.unattended:
 		return f, nil
 	}
+	return f, s.unattendedRun(ctx, r, single.made)
+}
+
+// unattendedRun returns nil when the caller in ctx may run the next reply of r without asking, and the refusal otherwise. Only a caller
+// on this computer's own account may (this process, or a connection that redeemed a ticket from the private control channel for this
+// account, never the server password a dashboard or another computer signs in with, nor a ticket minted for a signed-in person), and only
+// for a session the run made itself or one made for single answers, never for a session a window, an editor or a chat app shows others.
+func (s *service) unattendedRun(ctx context.Context, r *run, made bool) error {
 	if !nativeOwner(ctx) {
-		return f, connect.NewError(connect.CodePermissionDenied, "Only a client on the server's own machine can run a turn without asking. "+
-			"Send the message without unattended.")
+		return foreignUnattended()
 	}
-	if !cliSurface(request.GetSurface()) {
-		return f, connect.NewError(connect.CodePermissionDenied, "Only a command-line client can run a turn without asking. Send the "+
-			"message without unattended.")
+	if made {
+		return nil
 	}
 	r.mu.Lock()
-	surface := r.surface
+	on := r.surface
 	r.mu.Unlock()
-	if cliSurface(surface) {
-		return f, nil
+	if singleSurface(on) {
+		return nil
 	}
-	// A session made for this command that no client has taken up yet is the command line's own, whatever label its maker gave it.
+	// A session nobody wrote to yet and nobody labelled is the run's own, whoever made it.
 	store, err := s.agent.store()
 	if err != nil {
-		return f, err
+		return err
 	}
 	session, err := store.Get(ctx, r.sessionID())
 	if err != nil {
-		return f, err
+		return err
 	}
-	if strings.TrimSpace(session.GetSurface()) == "" && session.GetMessages() == 0 {
-		return f, nil
+	if strings.TrimSpace(session.GetSurface()) == "" && strings.TrimSpace(session.GetSource()) == "" && session.GetMessages() == 0 {
+		return nil
 	}
-	return f, connect.NewError(connect.CodePermissionDenied, "Only a command-line session can run a turn without asking, and this one "+
-		"is shown in "+surfaceName(surface)+". Send the message without unattended.")
+	return connect.NewError(connect.CodePermissionDenied, "Only a session the run makes, or one made for single answers, can run a reply "+
+		"without asking, and this one is shown in "+surfaceName(on)+". Run the message without unattended, or let the run make its own "+
+		"session.")
 }
 
-// nativeOwner reports whether the request comes from this machine's own account: this process, or a connection that redeemed an
+// foreignUnattended refuses an unattended run to a caller that is not on the server's own computer.
+func foreignUnattended() error {
+	return connect.NewError(connect.CodePermissionDenied, "Only a client on the server's own computer can run a reply without asking. "+
+		"Run the message without unattended.")
+}
+
+// nativeOwner reports whether the request comes from this computer's own account: this process, or a connection that redeemed an
 // interactive ticket from the private control channel for itself rather than for a person a web front end signed in.
 func nativeOwner(ctx context.Context) bool {
 	if server.Own(ctx) {
@@ -152,18 +165,18 @@ func nativeOwner(ctx context.Context) bool {
 }
 
 // surfaceName names a session surface for a refusal, or says that none is known.
-func surfaceName(surface string) string {
-	if surface = strings.TrimSpace(surface); surface != "" {
-		return surface
+func surfaceName(on string) string {
+	if on = strings.TrimSpace(on); on != "" {
+		return on
 	}
 	return "an unknown client"
 }
 
-// finiteClarifyNotice tells the model of a single-query turn that nobody is there to answer its question.
+// finiteClarifyNotice tells the model of a single-answer turn that nobody is there to answer its question.
 const finiteClarifyNotice = "Single-query mode: no user is available to answer. Pick the best choices using your own judgment, or " +
 	"make the most reasonable assumption you can, and continue."
 
-// finiteClarify is the answer to a question a single-query turn asks: nobody would see it, so it is never shown and the model goes on.
+// finiteClarify is the answer to a question a single-answer turn asks: nobody would see it, so it is never shown and the model goes on.
 func finiteClarify() tools.Reply {
 	return tools.Reply{Answers: map[string][]string{}, Outcome: tools.Undelivered, Notice: finiteClarifyNotice}
 }

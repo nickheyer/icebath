@@ -25,7 +25,7 @@ func Register(cfg *config.Config) {
 				{Key: Scan, Title: "Scan", About: "Check extensions for risky code when they are installed or updated.", Default: true,
 					Advanced: true},
 				{Key: DownloadLimit, Title: "Download timeout", About: "Maximum time to download or build an extension.", Default: 5 * time.Minute,
-					Min: config.Bound(time.Second), Max: config.Bound(time.Hour), DefaultBelow: true, Advanced: true},
+					Min: config.Bound(time.Second), Max: config.Bound(time.Hour), Advanced: true},
 				{Key: LoadLimit, Title: "Startup timeout", About: "Maximum time for an extension to start.", Default: DefaultLoadLimit,
 					Empty: true, Max: config.Bound(10 * time.Minute), Advanced: true},
 				{Key: Launcher, Title: "Launcher", About: "Command used to launch extensions.",

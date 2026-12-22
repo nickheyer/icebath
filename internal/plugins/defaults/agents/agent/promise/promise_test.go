@@ -71,7 +71,7 @@ func TestAck(t *testing.T) {
 	for _, reply := range []string{
 		"Should I launch it now?",
 		"Nothing to do here.",
-		"Interesting result; no action is needed.",
+		"Interesting result, and no action is needed.",
 		"Done. The deployment succeeded.",
 		"Testing completed successfully.",
 		"Checking finished with no issues.",

@@ -187,7 +187,7 @@ func (l landers) landSetting(_ context.Context, cfg *config.Config, thing migrat
 	return landed, nil
 }
 
-// undoSetting reverts an imported setting unless it was modified after the import; list merges remove only the added items.
+// undoSetting reverts an imported setting unless it was modified after the import. A list merge removes only the items it added.
 func (l landers) undoSetting(_ context.Context, cfg *config.Config, landed migrate.Landed, _ migrate.Earlier) (string, error) {
 	if landed.Did == migrate.Merged {
 		if len(landed.Parts) == 0 {

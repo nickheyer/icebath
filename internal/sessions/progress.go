@@ -1,10 +1,5 @@
 package sessions
 
-import "errors"
-
-// ErrCut indicates a task stream ended before its final message (for example, if the server stopped mid-task).
-var ErrCut = errors.New("The server stopped before it finished. Try again.")
-
 // Tone classifies the severity of a task progress line for display.
 type Tone int
 

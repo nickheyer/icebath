@@ -39,7 +39,7 @@ var errRetainedChanged = errors.New("the retained attachment no longer matches i
 // bytes for as long as the message waits, and where the message came from.
 type chatInput struct {
 	retained []gateway.Retained
-	// images names the retained copies the live message gave the model as images; the others reached it by path only.
+	// images names the retained copies the live message gave the model as images. The others reached it by path only.
 	images []string
 	source chatSource
 }

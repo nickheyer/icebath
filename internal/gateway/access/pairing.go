@@ -140,8 +140,8 @@ func (a *Access) stranger(ctx context.Context, p policy, request Request, who na
 	}
 	// Nothing goes to the sender, so the owner, who can fix a mistyped allowlist, learns who was dropped and how to let them in.
 	hint := fmt.Sprintf("%s messaged you on %s and received no reply because they are not approved. To let them in, run /pairing add %s %s, "+
-		"or set Unknown users to Pairing code in the chat app settings.", called(request.Name, request.User), a.Title(p.cfg, p.app), p.app,
-		strings.TrimSpace(request.User))
+		"or set /settings %s to %s so unknown users get a pairing code.", called(request.Name, request.User), a.Title(p.cfg, p.app), p.app,
+		strings.TrimSpace(request.User), accessconfig.Of(gatewayconfig.Platform(p.app), accessconfig.AppStrangers), accessconfig.Pair)
 	log.Warn().Str("profile", p.cfg.Profile()).Str("app", p.app).Str("user", request.User).Msg(hint)
 	a.notice(ctx, p.cfg, p.app, request.Chat, who, hint)
 	return Decision{Verdict: Ignore, Why: "sender is not approved"}
@@ -726,9 +726,11 @@ func (a *Access) lingers(p policy, who names) string {
 	case len(who.among(p.list(accessconfig.AllowFrom))) > 0, len(who.among(p.list(accessconfig.GroupAllowFrom))) > 0:
 		return "The " + title + " settings still list them in a read-only source, such as an environment variable. Remove them there."
 	case len(who.among(entries(p.cfg.Get(accessconfig.AllowedUsers)))) > 0:
-		return "They remain on the global allowlist for all chat apps. Remove them in Settings to revoke access on " + title + "."
+		return "They remain on the global allowlist for all chat apps. Remove them with /settings " + accessconfig.AllowedUsers +
+			" to revoke access on " + title + "."
 	case p.approver(who):
-		return "They are an approver and retain access. Remove them from Approvers in Settings to revoke access on " + title + "."
+		return "They are an approver and retain access. Remove them with /settings " + accessconfig.Admins + " to revoke access on " +
+			title + "."
 	}
 	return ""
 }

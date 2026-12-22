@@ -216,11 +216,11 @@ func TestTheFactsOfTheComputerReadAsEverySystemWritesThem(t *testing.T) {
 				t.Fatalf("%d%% plugged %v gave %q, want %q", c.percent, c.plugged, got, c.want)
 			}
 		}
-		if none, has := settled(Battery{Percent: 0}, false); has || none.Category() != BatteryDim {
-			t.Fatalf("absent battery should categorize as dim: %+v", none)
+		if none, has := settled(Battery{Percent: 0}, false); has || none.Category() != BatteryUnknown {
+			t.Fatalf("absent battery should categorize as unknown: %+v", none)
 		}
-		if (Battery{Percent: -1, Plugged: true}).Category() != BatteryDim {
-			t.Fatal("unknown charge should categorize as dim")
+		if (Battery{Percent: -1, Plugged: true}).Category() != BatteryUnknown {
+			t.Fatal("unknown charge should categorize as unknown")
 		}
 	})
 

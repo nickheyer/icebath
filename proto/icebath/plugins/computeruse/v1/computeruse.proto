@@ -2,94 +2,313 @@ syntax = "proto3";
 
 package icebath.plugins.computeruse.v1;
 
-// Manages the host computer-use driver installed by Programs: status, diagnostics, and macOS privacy permissions. Each RPC streams styled output lines followed by an exit code.
+import "icebath/options/v1/options.proto";
+
+// A profile's computer use driver on the server's computer: which driver the profile selected, whether it can run, what its health
+// checks find, and the macOS privacy permissions the built-in cua-driver has. /computer answers from the same calls. Grant needs the
+// grant protections:lower. An agent's ticket never carries it, and a caller not known to be the user waits for /confirm.
 service ComputerUseService {
-  // Streams the selected driver and its runtime contract.
-  rpc Status(StatusRequest) returns (stream Event);
-  // Streams the driver health report including icebath-specific checks.
-  rpc Doctor(DoctorRequest) returns (stream Event);
-  // Streams read-only Accessibility and Screen Recording permission states.
-  rpc Permissions(PermissionsRequest) returns (stream Event);
-  // Requests missing macOS privacy permissions (attributed to CuaDriver).
-  rpc Grant(GrantRequest) returns (stream Event);
+  // Returns the selected driver: whether its program is installed, the version and runtime contract the program reports, whether its
+  // servers answer, its macOS privacy permissions, and whether it is ready.
+  rpc Status(StatusRequest) returns (DriverStatus) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Runs the selected driver's health checks and returns what each one found.
+  rpc Doctor(DoctorRequest) returns (DoctorResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Returns whether the selected driver has the macOS Accessibility and Screen Recording permissions. It asks for nothing.
+  rpc Permissions(PermissionsRequest) returns (DriverPermissions) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Asks macOS for each privacy permission the built-in driver lacks, which shows the system's prompt on the server's computer, and
+  // returns the permissions the driver has once the request ends.
+  // A request sent again with the same request_id gets the first answer and does nothing twice.
+  rpc Grant(GrantRequest) returns (DriverPermissions) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
   // Lists the computer use drivers a profile can select: the built-in cua-driver and drivers provided by extensions.
-  rpc Drivers(DriversRequest) returns (DriversResponse);
+  rpc Drivers(DriversRequest) returns (DriversResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
 }
 
+// Asks for the computer use drivers a profile can select.
 message DriversRequest {
+  // Target profile. Empty means the calling window's profile, or the server's active profile when the caller has no window.
   string profile = 1;
 }
 
+// The computer use drivers a profile can select.
 message DriversResponse {
+  // Every driver the profile can select.
   repeated DriverInfo drivers = 1;
-  // Configured driver name, and why it cannot be used when it is not installed or failed to load.
+  // Configured driver name.
   string selected = 2;
+  // Why the configured driver cannot be used when it is not installed or failed to load, or empty.
   string problem = 3;
 }
 
+// One computer use driver.
 message DriverInfo {
+  // Value of the Driver setting that selects the driver.
   string name = 1;
+  // Human-readable name of the driver.
   string title = 2;
+  // One-line summary of the driver.
   string about = 3;
-  // True if the driver can run on this computer right now.
+  // True if the driver can run on the server's computer right now.
   bool available = 4;
-  // True for the driver built into icebath, false for one provided by an extension.
+  // True if icebath has the driver built in, false if an extension provides it.
   bool builtin = 5;
-  // Name of the extension providing the driver, empty for the built-in driver.
+  // Name of the extension providing the driver. Empty means the built-in driver.
   string extension = 6;
-  // True if the driver ships its own health checks.
+  // True if the driver ships health checks that Doctor runs. The built-in driver always has them.
   bool doctor = 7;
 }
 
+// Asks for the selected driver and whether it can run.
 message StatusRequest {
+  // Target profile. Empty means the calling window's profile, or the server's active profile when the caller has no window.
   string profile = 1;
 }
 
+// The driver a profile selected for computer use, and whether it can run on the server's computer.
+message DriverStatus {
+  // Value of the Driver setting that selects the driver, such as "cua".
+  string name = 1;
+  // Human-readable name of the driver, empty when the selected driver was not found.
+  string title = 2;
+  // True if icebath has the driver built in, false if an extension provides it.
+  bool builtin = 3;
+  // Name of the extension that provides the driver. Empty means the built-in driver.
+  string extension = 4;
+  // Title of the extension that provides the driver. Empty means the built-in driver.
+  string extension_title = 5;
+  // Why the selected driver cannot be found, such as an extension that is not installed or failed to start. Empty when it was found.
+  string problem = 6;
+  // The server's operating system in Go's spelling, such as "darwin", "linux" or "windows".
+  string platform = 7;
+  // True if the selected driver works on the server's operating system. An extension driver always counts as supported.
+  bool supported = 8;
+  // True if the driver's program is on the server's computer. An extension driver that was found counts as installed.
+  bool installed = 9;
+  // Path to the driver's program, written the way the profile's settings write it, keeping any variable reference. Empty when the
+  // program is not installed or the driver comes from an extension.
+  string program = 10;
+  // True when the profile's settings choose a custom program, which icebath does not update. False when icebath manages the program.
+  bool custom = 11;
+  // The version the program reports, or empty when unknown.
+  string version = 12;
+  // Whether the program meets icebath's runtime contract. Unset for an extension driver or a program that is not installed.
+  Contract contract = 13;
+  // Whether a driver server answers: for the built-in driver, a cua-driver server on the driver's default socket, and for an
+  // extension driver, the extension's own process.
+  Serving running = 14;
+  // Background services on the server's computer that run a cua-driver server, and whether each answers. Only Linux has them.
+  repeated Daemon daemons = 15;
+  // True when the profile's sessions run the driver inside the profile's sandboxed desktop, which brings its own cua-driver. The
+  // program fields then describe the server's computer and not the program the sessions use.
+  bool sandboxed = 16;
+  // True if the driver can be used now. The built-in driver needs a supported operating system, and then either the profile's sandboxed
+  // desktop, which brings the program, or a program on the server's computer that is installed, meets the contract, has every
+  // background service answering, and on macOS has the Accessibility and Screen Recording permissions. An extension driver is ready
+  // when the extension says it can run.
+  bool ready = 17;
+  // True if the driver ships health checks that Doctor runs. The built-in driver always has them.
+  bool doctor = 18;
+  // The built-in driver's macOS privacy permissions, in the form Permissions returns, given when its program is installed. On Linux and
+  // Windows every state is PERMISSION_STATE_NOT_NEEDED. Unset for an extension driver.
+  DriverPermissions permissions = 19;
+}
+
+// Whether a cua-driver program meets icebath's runtime contract: a version icebath supports and every command option icebath uses.
+message Contract {
+  // True if the program meets the contract.
+  bool met = 1;
+  // The version the program's manifest gives, or empty when the manifest has no version.
+  string version = 2;
+  // The minimum version the contract accepts, such as "0.20.0".
+  string minimum = 3;
+  // Why the program does not meet the contract, such as an option it lacks. Empty when it meets the contract.
+  string reason = 4;
+}
+
+// A background service on the server's computer that runs a cua-driver server.
+message Daemon {
+  // File name of the service, such as "cua-driver.service".
+  string unit = 1;
+  // Kind of service: "systemd user unit" or "XDG autostart entry".
+  string kind = 2;
+  // Path to the file that defines the service.
+  string path = 3;
+  // Socket path the server listens at. Empty means the driver's default socket.
+  string socket = 4;
+  // Whether a server answers on the socket.
+  Serving state = 5;
+}
+
+// Whether a driver server answers.
+enum Serving {
+  // Not checked, such as when the driver's program is not installed.
+  SERVING_UNSPECIFIED = 0;
+  // A server answers.
+  SERVING_UP = 1;
+  // No server answers.
+  SERVING_DOWN = 2;
+  // The driver could not tell, such as when its status command failed or ran out of time.
+  SERVING_UNKNOWN = 3;
+}
+
+// Asks for the selected driver's health checks.
 message DoctorRequest {
+  // Target profile. Empty means the calling window's profile, or the server's active profile when the caller has no window.
   string profile = 1;
-  // Health report checks to include or exclude.
+  // Names of the checks to run. Empty runs every check.
   repeated string include = 2;
+  // Names of the checks to leave out.
   repeated string skip = 3;
-  // If true, emits the report as JSON via Event.out instead of styled lines.
-  bool json = 4;
-  reserved 5;
 }
 
+// The selected driver's health report: the verdict, every check, and the program and versions the checks ran with.
+message DoctorResponse {
+  // Value of the Driver setting that selects the checked driver.
+  string driver = 1;
+  // Overall verdict, VERDICT_UNAVAILABLE when the checks could not run.
+  Verdict verdict = 2;
+  // The verdict word the driver gave, such as "ok", kept for a verdict icebath does not know.
+  string reported = 3;
+  // Every check in the order the driver ran them.
+  repeated Check checks = 4;
+  // Why the checks could not run, given with VERDICT_UNAVAILABLE.
+  string problem = 5;
+  // Steps that fix the problem, one sentence each.
+  repeated string fixes = 6;
+  // The operating system the driver reported, in Go's spelling, such as "linux".
+  string platform = 7;
+  // The version the program prints, or empty when unknown.
+  string program_version = 8;
+  // The version the driver's health report gives. On Windows it can be a cached version that differs from the program version.
+  string report_version = 9;
+  // Path to the program the checks ran, written the way the profile's settings write it.
+  string program = 10;
+  // True when program_version and report_version are different versions. The program version wins over the report version.
+  bool version_mismatch = 11;
+  // True when the driver did not give a health report, so icebath built the checks from the driver's other answers.
+  bool synthesized = 12;
+  // Why the driver did not give a health report, given with synthesized.
+  string synthesized_reason = 13;
+  // Where the checks ran, given on Linux when the driver sees a Wayland display.
+  Environment environment = 14;
+}
+
+// Where a driver's health checks ran on Linux with a Wayland display: inside the icebath server, with the environment computer use
+// sessions use, which can differ from a client's shell.
+message Environment {
+  // Wayland display the driver sees, such as "wayland-0".
+  string wayland_display = 1;
+  // X11 display the driver sees, such as ":0", or empty when none is set.
+  string x11_display = 2;
+  // True when the driver connects to Wayland directly instead of through X11.
+  bool native_wayland = 3;
+}
+
+// How a driver fares across its health checks.
+enum Verdict {
+  // Not stated, such as a verdict word icebath does not know.
+  VERDICT_UNSPECIFIED = 0;
+  // The driver works.
+  VERDICT_OK = 1;
+  // The driver works in part: some checks failed.
+  VERDICT_DEGRADED = 2;
+  // The driver does not work.
+  VERDICT_FAILED = 3;
+  // The checks could not run.
+  VERDICT_UNAVAILABLE = 4;
+}
+
+// One health check.
+message Check {
+  // Name of the check, such as "tcc_accessibility" or "service cua-driver.service".
+  string name = 1;
+  // The check's outcome.
+  CheckStatus status = 2;
+  // The status word the driver gave, such as "pass", kept for a status icebath does not know.
+  string reported = 3;
+  // The check's findings in words.
+  string detail = 4;
+  // How to fix a failed check, or empty.
+  string fix = 5;
+  // Measurements the check took, by name, as text, such as "display_count".
+  map<string, string> data = 6;
+}
+
+// How one health check came out.
+enum CheckStatus {
+  // A status word icebath does not know, which Check.reported keeps.
+  CHECK_STATUS_UNSPECIFIED = 0;
+  // The check passed.
+  CHECK_STATUS_PASS = 1;
+  // A problem that does not stop the driver.
+  CHECK_STATUS_WARN = 2;
+  // The check failed.
+  CHECK_STATUS_FAIL = 3;
+  // The check did not run, and detail says why.
+  CHECK_STATUS_SKIP = 4;
+}
+
+// Asks for the selected driver's macOS privacy permissions.
 message PermissionsRequest {
+  // Target profile. Empty means the calling window's profile, or the server's active profile when the caller has no window.
   string profile = 1;
-  // If true, emits permissions as JSON via Event.out instead of styled lines.
-  bool json = 2;
 }
 
+// Asks macOS for each privacy permission the built-in driver lacks.
 message GrantRequest {
+  // Target profile. Empty means the calling window's profile, or the server's active profile when the caller has no window.
   string profile = 1;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 2;
 }
 
-// Display style for a streamed output line.
-enum Tone {
-  TONE_UNSPECIFIED = 0;
-  // Section heading, such as a health report verdict.
-  TONE_STEP = 1;
-  TONE_GOOD = 2;
-  TONE_WARN = 3;
-  TONE_BAD = 4;
-  // Secondary text, such as hints or binary paths.
-  TONE_DIM = 5;
+// Whether a driver has one macOS privacy permission.
+enum PermissionState {
+  // Not stated.
+  PERMISSION_STATE_UNSPECIFIED = 0;
+  // macOS granted the permission.
+  PERMISSION_STATE_GRANTED = 1;
+  // macOS has not granted the permission.
+  PERMISSION_STATE_DENIED = 2;
+  // Not known, such as when the driver is not installed or did not report the permission.
+  PERMISSION_STATE_UNKNOWN = 3;
+  // Not used on the server's operating system: Linux and Windows have no such permission.
+  PERMISSION_STATE_NOT_NEEDED = 4;
 }
 
-message Line {
-  string text = 1;
-  Tone tone = 2;
-}
-
-// Streamed output line, raw stdout/stderr chunk, or final process exit code.
-message Event {
-  oneof kind {
-    // Raw stdout text, such as JSON output or direct driver output.
-    string out = 1;
-    // Raw stderr text.
-    string err = 2;
-    int32 exit_code = 3;
-    Line line = 4;
-  }
+// The selected driver's macOS privacy permissions.
+message DriverPermissions {
+  // Value of the Driver setting that selects the driver.
+  string driver = 1;
+  // Whether the driver has Accessibility, which lets it read and operate the controls in other apps.
+  PermissionState accessibility = 2;
+  // Whether the driver has Screen Recording, which lets it capture windows.
+  PermissionState screen_recording = 3;
+  // Whether macOS lets the driver capture windows under its Screen Recording grant. macOS can refuse captures while the grant shows as
+  // given, until the driver restarts.
+  PermissionState capture = 4;
+  // Where the driver read the permissions, by key, such as the app the grants belong to. Empty when the driver reports nothing.
+  map<string, string> source = 5;
+  // The macOS bundle ID that receives the grants, "com.trycua.driver". Empty on other systems.
+  string app = 6;
+  // Why the permissions are not known, such as a driver that is not installed or comes from an extension, or why a request for them
+  // failed. Empty otherwise.
+  string problem = 7;
+  // Steps that get the missing permissions, one sentence each.
+  repeated string fixes = 8;
 }

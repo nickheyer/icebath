@@ -30,7 +30,7 @@ const (
 )
 
 // Hold claims a ready or review task by hand for someone working it outside icebath, such as a person or an external worker. The run
-// carries a lease that each heartbeat renews; when the lease runs out the dispatcher releases the task as a failed attempt. The claim
+// carries a lease that each heartbeat renews, and when the lease runs out the dispatcher releases the task as a failed attempt. The claim
 // names the holder so the run shows who took it.
 func (s *Store) Hold(ctx context.Context, id, holder string, lease time.Duration) (Run, error) {
 	if lease <= 0 {

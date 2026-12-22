@@ -78,7 +78,7 @@ func (f *flight) begin() *acp.Error {
 	case f.gone:
 		return callbackFailure("icebath fell back without NeMo Relay for this call.", map[string]any{"gone": true})
 	case f.begun():
-		return callbackFailure("icebath runs each call once; a NeMo Relay plugin requested it again.", map[string]any{"again": true})
+		return callbackFailure("A NeMo Relay plugin asked to run a call again, and icebath runs each call once.", map[string]any{"again": true})
 	}
 	f.start.Do(func() { close(f.began) })
 	return nil
@@ -98,7 +98,7 @@ func (f *flight) begun() bool {
 	}
 }
 
-// abandon detaches Relay before execution starts; returns false once started.
+// abandon detaches Relay before execution starts, and reports false once execution started.
 func (f *flight) abandon() bool {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -190,6 +190,7 @@ func (h *Host) refused(kind, message string) {
 	h.mu.Lock()
 	h.counts.Refusals++
 	h.mu.Unlock()
+	h.moved()
 	log.Info().Str("profile", h.Profile).Str("kind", kind).Msg("NeMo Relay plugin refused a call: " + message)
 	h.runtimes.tell(monitoring.Event{Name: HappeningRefused, Cause: monitoring.Refused, Labels: map[string]string{"kind": kind,
 		"profile": h.Profile}})
@@ -242,6 +243,7 @@ func (r *Runtimes) Tool(ctx context.Context, def tools.Def, call *tools.Call, ne
 	h.mu.Lock()
 	h.counts.Tools++
 	h.mu.Unlock()
+	h.moved()
 	var out bridge.ToolExecuted
 	why, err := h.await(ctx, f, child, func(ctx context.Context) error { return child.Call(ctx, bridge.MethodToolExecute, params, &out) })
 	ran := func() string {
@@ -350,4 +352,9 @@ func (c *callbacks) Request(ctx context.Context, method string, params json.RawM
 	return nil, acp.MethodNotFound(method)
 }
 
-func (c *callbacks) Notification(context.Context, string, json.RawMessage) {}
+// Notification tells the Runtimes listeners that the runtime heard plugin events since icebath last read its status.
+func (c *callbacks) Notification(_ context.Context, method string, _ json.RawMessage) {
+	if method == bridge.MethodChanged {
+		c.host.moved()
+	}
+}

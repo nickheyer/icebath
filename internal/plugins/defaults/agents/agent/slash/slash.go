@@ -12,6 +12,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/approvals"
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/reach"
+	"github.com/nickheyer/icebath/v2/internal/server"
 	"github.com/nickheyer/icebath/v2/internal/slash"
 	"github.com/nickheyer/icebath/v2/internal/tools"
 	"github.com/nickheyer/icebath/v2/internal/update"
@@ -23,6 +24,7 @@ type Agent interface {
 	Title(sessionID, title string) (string, error)
 	Retry(ctx context.Context, sessionID string) error
 	Undo(sessionID string, count int) (string, error)
+	Undoable(sessionID string, count int) error
 	Approve(ctx context.Context, sessionID string, answer approvals.Answer) (int, error)
 	Deny(sessionID string, answer approvals.Answer) (int, error)
 	Yolo(ctx context.Context, sessionID string) (string, error)
@@ -39,13 +41,16 @@ type Agent interface {
 	SetAccount(ctx context.Context, sessionID, provider, account, onExhausted string, retry, clear bool) (*agentv1.SetAccountResponse, error)
 	ModelNow(ctx context.Context, sessionID string) (string, error)
 	EffortNow(sessionID string) (string, error)
+	// Picks reports whether the command running in ctx came from a chat app that shows a question as choices to tap, where a bare
+	// command opens one of the pickers below.
+	Picks(ctx context.Context) bool
 	// Interactive pickers for chat platforms when a command is invoked without arguments.
 	PickModel(ctx context.Context, sessionID string) (string, error)
 	PickEffort(ctx context.Context, sessionID string) (string, error)
 	PickSpeed(ctx context.Context, sessionID string) (string, error)
 	PickPersonality(ctx context.Context, sessionID string) (string, error)
 	BusyNow(sessionID string) (string, error)
-	// Status describes the session; local is false for a chat sender, who is not shown where the session's files are on the host.
+	// Status describes the session. Local is false for a chat sender, who is not shown where the session's files are on the host.
 	Status(sessionID string, local bool) (string, error)
 	Approvals(ctx context.Context, sessionID, argument string) (string, error)
 	Profile(ctx context.Context, sessionID, name string) (string, error)
@@ -64,6 +69,21 @@ type Agent interface {
 	QueueMessage(ctx context.Context, sessionID, text string) (string, error)
 	QueueList(sessionID string) (string, error)
 	EditQueued(ctx context.Context, sessionID string, n int, text string) (string, error)
+	// QueuedText says what waiting message n holds and how to replace it.
+	QueuedText(ctx context.Context, sessionID string, n int) (string, error)
+	// Rewind lists the session's messages by number, rewinds to before message n and sends new text in its place, or starts a branch
+	// of the session before it (/rewind).
+	Rewind(ctx context.Context, sessionID, argument string) (string, string, error)
+	// History lists the messages the person sent in the session, numbered as /rewind numbers them.
+	History(ctx context.Context, sessionID string) (string, error)
+	// Replay lists, shows or loads the saved subagent fan-outs of the session's replies (/replay).
+	Replay(ctx context.Context, sessionID, argument string) (string, error)
+	// ReplayDiff compares two saved subagent fan-outs of the session (/replay-diff).
+	ReplayDiff(ctx context.Context, sessionID, argument string) (string, error)
+	// Image stages an image, PDF pages or a file from the server's computer for the session's next message (/image).
+	Image(ctx context.Context, sessionID, argument string) (string, error)
+	// DeleteSession deletes the session, after the person confirms, and starts a new one in its place (/delete).
+	DeleteSession(ctx context.Context, sessionID string) (string, string, error)
 	RemoveQueued(ctx context.Context, sessionID string, n int) (string, error)
 	MoveQueued(ctx context.Context, sessionID string, n, to int) (string, error)
 	SteerQueued(ctx context.Context, sessionID string, n int) (string, error)
@@ -89,7 +109,7 @@ type Agent interface {
 	WaitGoal(ctx context.Context, sessionID string, pid int, reason string) (string, error)
 	UnwaitGoal(ctx context.Context, sessionID string) (string, *agentv1.Goal, error)
 	Gates(ctx context.Context, sessionID string) (string, error)
-	// AddGate adds a quality gate; freeze names files or folders whose content is fixed from now on.
+	// AddGate adds a quality gate. Freeze names files or folders whose content must not change after the gate is added.
 	AddGate(ctx context.Context, sessionID, command string, freeze []string) (string, *agentv1.Goal, error)
 	// FallbackReport checks the fallback models of the session's profile, and with live sends each ready one a short request.
 	FallbackReport(ctx context.Context, sessionID string, live bool) (string, error)
@@ -145,9 +165,8 @@ func (r recalls) Recall(ctx context.Context, cfg *config.Config, session string)
 // Register adds the agent's commands to registry. chat answers /verbose sent from a chat app.
 func Register(registry *slash.Registry, agent Agent, chat ChatVerbose) {
 	registry.Register(commands{registry: registry, agent: agent})
-	registry.Register(displayCommands{agent: agent, chat: chat})
+	registry.Register(statusCommands{agent: agent, chat: chat})
 	registry.Register(viewCommands{agent: agent})
-	registry.Register(clientCommands{})
 	registry.Register(quicks{agent: agent})
 	registry.Register(recalls{agent: agent})
 	// Register path argument completion across all slash commands (values.go).
@@ -161,14 +180,31 @@ func (c commands) Commands(*config.Config) []slash.Command {
 		{Name: "title", Aliases: []string{"rename"}, Usage: "[title]", Help: "Show or set the title of the session", Run: c.title},
 		{Name: "retry", Help: "Send your last message again for a new reply", Run: c.retry, Steers: true, Busy: slash.BusyIdle},
 		{Name: "undo", Usage: "[n]", Help: "Take back your last n messages and their replies", Run: c.undo, Steers: true, Busy: slash.BusyIdle},
-		{Name: "approve", Usage: "[session|always] [all]", Help: "Approve the pending risky command", Run: c.approve, Steers: true},
-		{Name: "deny", Usage: "[all] [reason]", Help: "Deny the pending risky command", Run: c.deny, Steers: true},
+		{Name: "rewind", Usage: RewindUsage, Help: "Take back one of your messages with everything after it and send new text in its place",
+			Run: c.rewind, Steers: true, Busy: slash.BusyIdle},
+		{Name: "history", Help: "List the messages you sent in this session, numbered as /rewind numbers them", Run: c.history,
+			ReadOnly: true},
+		{Name: "replay", Usage: ReplayUsage, Help: "Show the subagents a reply started, saved when the reply ended", Run: c.replay,
+			ReadOnly: true, UiAction: slash.OpenView("agents")},
+		{Name: "replay-diff", Usage: ReplayDiffUsage, Help: "Compare the subagents of two replies", Run: c.replayDiff, ReadOnly: true},
+		// A chat sender reaches the server's files only through the agent's tools, under the chat's tool limits and its approvals, so
+		// attaching one directly is kept to icebath's clients.
+		{Name: "image", Usage: ImageUsage, Help: "Attach an image, PDF pages or a file from the server's computer to your next message",
+			Run: c.image, Who: []slash.Who{{Callers: slash.Clients, Because: "attaches a file from the server's computer"}}},
+		{Name: "delete", Help: "Delete this session and start a new one in its place", Run: c.deleteSession, Steers: true,
+			Busy: slash.BusyStop},
+		// Answering a prompt is held to the grant AgentService.Approve and Deny hold. An answer for the session or for good is held to the
+		// grant of ApprovalsService.Allow by Approve itself, after the check that refuses a scheduled or relayed sender any answer.
+		{Name: "approve", Usage: "[session|always] [all]", Help: "Approve the pending risky command", Run: c.approve, Steers: true,
+			Who: []slash.Who{{Grant: server.CanApprove}}},
+		{Name: "deny", Usage: "[all] [reason]", Help: "Deny the pending risky command", Run: c.deny, Steers: true,
+			Who: []slash.Who{{Grant: server.CanApprove}}},
 		{Name: "yolo", Help: "Skip approvals in this session, or ask again", Run: c.yolo},
 		{Name: "status", Help: "Show the state of this session (/system shows the full install)", Run: c.status, ReadOnly: true},
 		{Name: "reasoning", Usage: ReasoningUsage, Help: "Set reasoning effort for this session or for this model globally",
 			Run: c.reasoning, Values: c.efforts},
 		{Name: "approvals", Usage: ApprovalsUsage,
-			Help: "Choose when the agent asks before risky commands, for the profile or just this session", Run: c.approvals,
+			Help: "Choose when the agent asks before risky commands, edit what runs without asking, and check a command", Run: c.approvals,
 			UiAction: slash.OpenView("approvals")},
 		{Name: "diff", Usage: "[staged|all|session] [--stat] [path...]",
 			Help: "Show git changes in this directory", Run: c.diff, ReadOnly: true},
@@ -188,11 +224,13 @@ func (c commands) Commands(*config.Config) []slash.Command {
 		{Name: "delegation", Usage: DelegationUsage, Help: "Choose where subagents run", Run: c.delegation, Values: c.places},
 		{Name: "review", Usage: "[instructions]", Help: "Have a subagent review the work just discussed", Run: c.review},
 		{Name: "steer", Aliases: []string{"s"}, Usage: "<message>", Help: "Steer the agent and its subagents at their next step", Run: c.steer},
-		{Name: "busy", Usage: BusyUsage, Help: "Choose what Enter does while the agent is replying", Run: c.busy},
+		{Name: "busy", Usage: BusyUsage, Help: "Choose what happens to messages you send while the agent is replying", Run: c.busy},
 		{Name: "queue", Aliases: []string{"q"}, Usage: QueueUsage, Help: "Queue a message for after the current reply, or manage queued messages",
 			Run: c.queue, Steers: true, UiAction: slash.OpenView("queue")},
+		// A gate is held to the grant AgentService.AddGate holds, since its shell command runs at every turn boundary without asking.
 		{Name: "goal", Usage: GoalUsage, Help: "Set a persistent goal that runs until verified complete", Run: c.goal,
-			Forms: goalForms(), UiAction: slash.OpenView("goals")},
+			Forms: goalForms(), UiAction: slash.OpenView("goals"), Who: []slash.Who{{Verbs: []string{"gate add"}, Grant: server.CanLower,
+				Because: "adds a shell command that runs at every turn boundary without asking"}}},
 		{Name: "subgoal", Usage: SubgoalUsage, Help: "Add or manage extra criteria on the active goal", Run: c.subgoal},
 		{Name: "continue", Help: "Resume a reply interrupted when icebath stopped", Run: c.continueCut},
 		{Name: "moa", Usage: MoaUsage, Help: "Send a message through a mixture of agents", Run: c.moa},
@@ -308,18 +346,22 @@ func (c commands) steer(ctx context.Context, call *slash.Call) (string, error) {
 const (
 	ModelUsage      = "[model|reset] [--provider name] [--reasoning level] [--account name] [--global|--session|--once] [--refresh]"
 	ReasoningUsage  = "[level|reset] [--model|--global]"
-	ApprovalsUsage  = "[manual|smart|off|default] [--session]"
+	ApprovalsUsage  = "[manual|smart|off|default] [--session] | [@profile] " + approvals.WordsUsage
 	DelegationUsage = "[name] [now]"
 	BusyUsage       = "[queue|steer|interrupt|status|reset]"
 	ReloadUsage     = "[what]"
 	FastUsage       = "[normal|fast|ultrafast|auto|cold|slow|on|off|toggle|status|reset] [--global]"
 	MoaUsage        = "[<message> | list | use <name> | off | reset]"
-	QueueUsage      = "[<message> | add <message> | list | edit N <message> | rm N | move A B | steer N | send | clear]"
+	QueueUsage      = "[<message> | add <message> | list | edit N [message] | rm N | move A B | steer N | send | clear]"
 	GoalUsage       = "[<text> | -- <text> | draft <text> | status | show | add <criterion> | remove <N|all> | subgoals | pause | resume | " +
 		"clear | gate [list | add [--freeze <path>] <command> | rm N | clear] | wait <pid> [reason] | unwait]"
-	SubgoalUsage   = "[<text> | -- <text> | add <criterion> | remove N | clear]"
-	gateUsage      = "[list | add [--freeze <path>] <command> | rm N | clear]"
-	FallbacksUsage = "[--live]"
+	SubgoalUsage    = "[<text> | -- <text> | add <criterion> | remove N | clear]"
+	gateUsage       = "[list | add [--freeze <path>] <command> | rm N | clear]"
+	FallbacksUsage  = "[--live]"
+	RewindUsage     = "[N [new text] | clone N]"
+	ReplayUsage     = "[N | last | list | all | load <path>]"
+	ReplayDiffUsage = "<A> <B>"
+	ImageUsage      = "<path> [pages]"
 )
 
 // goalForms returns the /goal forms that manage the extra criteria of the goal. Command permissions know them by the name of
@@ -332,7 +374,7 @@ func goalForms() []slash.Form {
 	}
 }
 
-// Handles /busy: sets or displays Enter behavior while the agent is replying.
+// Handles /busy: sets or shows what happens to messages sent while the agent is replying.
 func (c commands) busy(ctx context.Context, call *slash.Call) (string, error) {
 	switch word := strings.ToLower(strings.TrimSpace(call.Argument)); word {
 	case "", "status":
@@ -373,7 +415,7 @@ func (c commands) fast(ctx context.Context, call *slash.Call) (string, error) {
 	speed, known := speedWord(word)
 	switch {
 	case len(words) > 1:
-	case word == "" && call.Picks && !global:
+	case word == "" && c.agent.Picks(ctx) && !global:
 		return c.agent.PickSpeed(ctx, call.SessionID)
 	case word == "" || word == "status":
 		return c.agent.SpeedNow(call.SessionID)
@@ -410,7 +452,7 @@ func (c commands) usage(ctx context.Context, call *slash.Call) (string, error) {
 
 // Handles /personality: sets the profile personality, lists options, or opens a chat picker.
 func (c commands) personality(ctx context.Context, call *slash.Call) (string, error) {
-	if call.Picks && strings.TrimSpace(call.Argument) == "" {
+	if c.agent.Picks(ctx) && strings.TrimSpace(call.Argument) == "" {
 		return c.agent.PickPersonality(ctx, call.SessionID)
 	}
 	return c.agent.Personality(ctx, call.SessionID, call.Argument)
@@ -434,7 +476,7 @@ func runnable(command slash.Command, named []string) (slash.Command, bool) {
 	return command, false
 }
 
-func (c commands) help(_ context.Context, call *slash.Call) (string, error) {
+func (c commands) help(ctx context.Context, call *slash.Call) (string, error) {
 	filter := strings.TrimSpace(call.Argument)
 	var out strings.Builder
 	line := func(command slash.Command) string {
@@ -449,7 +491,7 @@ func (c commands) help(_ context.Context, call *slash.Call) (string, error) {
 	listed := slices.Clone(call.Answered)
 	for _, command := range c.registry.Commands(call.Config) {
 		// Only the commands this caller is offered are listed, by the rule that decides what it can run.
-		if !own(command.Name) && command.Visible(call.Config, call.Caller(), call.Cwd) {
+		if !own(command.Name) && command.Shown(call.Config, call.From(ctx), call.Cwd) {
 			command.Aliases = slices.DeleteFunc(slices.Clone(command.Aliases), own)
 			listed = append(listed, command)
 		}
@@ -521,6 +563,10 @@ func (c commands) undo(ctx context.Context, call *slash.Call) (string, error) {
 			return "", errors.New("Usage: /undo [n]")
 		}
 	}
+	// Nothing is asked while there is nothing to undo: the confirmation is about a change that can happen.
+	if err := c.agent.Undoable(call.SessionID, count); err != nil {
+		return "", err
+	}
 	detail := "This removes your last message and the agent's reply."
 	if count != 1 {
 		detail = fmt.Sprintf("This removes your last %s and the agent's replies.", strs.Count(count, "message"))
@@ -574,9 +620,9 @@ func (c commands) approve(ctx context.Context, call *slash.Call) (string, error)
 	scope := map[string]string{approvals.Once: " The agent continues.", approvals.Session: " Matching commands will run without prompting for this session.",
 		approvals.Always: " Matching commands will run without prompting permanently."}[answer.Choice]
 	if count == 1 {
-		return "✓ Command approved." + scope, nil
+		return "Command approved." + scope, nil
 	}
-	return "✓ " + strs.Count(count, "command") + " approved." + scope, nil
+	return strs.Count(count, "command") + " approved." + scope, nil
 }
 
 func (c commands) deny(_ context.Context, call *slash.Call) (string, error) {
@@ -591,13 +637,13 @@ func (c commands) deny(_ context.Context, call *slash.Call) (string, error) {
 	case err != nil:
 		return "", err
 	case count == 1 && reason != "":
-		return "✗ Command denied. Reason given to the agent: “" + reason + "”.", nil
+		return "Command denied. Reason given to the agent: “" + reason + "”.", nil
 	case reason != "":
-		return "✗ " + strs.Count(count, "command") + " denied. Reason given to the agent: “" + reason + "”.", nil
+		return strs.Count(count, "command") + " denied. Reason given to the agent: “" + reason + "”.", nil
 	case count == 1:
-		return "✗ Command denied.", nil
+		return "Command denied.", nil
 	}
-	return "✗ " + strs.Count(count, "command") + " denied.", nil
+	return strs.Count(count, "command") + " denied.", nil
 }
 
 func (c commands) yolo(ctx context.Context, call *slash.Call) (string, error) {
@@ -623,7 +669,7 @@ func (c commands) reasoning(ctx context.Context, call *slash.Call) (string, erro
 		return c.agent.SetProfileEffort(ctx, call.SessionID, "", true)
 	case global:
 		return c.agent.SetProfileEffort(ctx, call.SessionID, word, false)
-	case word == "" && call.Picks:
+	case word == "" && c.agent.Picks(ctx):
 		return c.agent.PickEffort(ctx, call.SessionID)
 	case word == "":
 		return c.agent.EffortNow(call.SessionID)
@@ -720,7 +766,7 @@ func (c commands) model(ctx context.Context, call *slash.Call) (string, error) {
 		said = append(said, held.GetSaid())
 	}
 	switch {
-	case len(said) == 0 && call.Picks:
+	case len(said) == 0 && c.agent.Picks(ctx):
 		return c.agent.PickModel(ctx, call.SessionID)
 	case len(said) == 0:
 		return c.agent.ModelNow(ctx, call.SessionID)

@@ -127,7 +127,7 @@ func (c checks) partial(cfg *config.Config, sets *tools.Sets) []doctor.Finding {
 	return out
 }
 
-// where returns the settings UI path for key.
+// where names the setting key in the words /settings uses: its title, its section and /settings.
 func where(cfg *config.Config, key string) string {
 	section, setting, _ := cfg.Setting(key)
 	return cmp.Or(setting.Title, key) + " under " + cmp.Or(section.Title, toolsconfig.Key) + " in /settings"

@@ -8,9 +8,7 @@ import (
 	"os"
 	"slices"
 	"strings"
-	"sync"
 
-	"github.com/dlclark/regexp2/v2"
 	"github.com/rs/zerolog/log"
 
 	approvalsconfig "github.com/nickheyer/icebath/v2/internal/approvals/config"
@@ -18,7 +16,9 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/approvals/shell"
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/hooks"
-	"github.com/nickheyer/icebath/v2/internal/launch"
+	installer "github.com/nickheyer/icebath/v2/internal/install"
+	"github.com/nickheyer/icebath/v2/internal/server"
+	"github.com/nickheyer/icebath/v2/internal/surface"
 	terminalconfig "github.com/nickheyer/icebath/v2/internal/terminal/config"
 	"github.com/nickheyer/icebath/v2/internal/tools"
 	"github.com/nickheyer/icebath/v2/internal/tools/redact"
@@ -26,40 +26,23 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// SetLaunch registers the CLI launch flags that take a value so policy detection can skip them when scanning commands.
-func (a *Approvals) SetLaunch(r *launch.Registry) {
-	rule := sync.OnceValue(func() *regexp2.Regexp { return detect.PolicyRule(r.Flags()) })
-	a.rule.Store(&rule)
-}
-
-// policy returns the compiled launch-flag policy regex, or nil if SetLaunch has not been called.
-func (a *Approvals) policy() *regexp2.Regexp {
-	if a == nil {
-		return nil
-	}
-	if rule := a.rule.Load(); rule != nil {
-		return (*rule)()
-	}
-	return nil
-}
-
-// reader creates a command detector configured for cfg and launch policy flags, for commands that start in a fresh shell.
+// reader creates a command detector configured for cfg, for commands that start in a fresh shell.
 func (a *Approvals) reader(cfg *config.Config) *detect.Reader {
 	return a.readerIn(cfg, nil)
 }
 
-// readerIn creates a command detector configured for cfg, launch policy flags, and optional carried shell state (nil when starting fresh).
+// readerIn creates a command detector configured for cfg and optional carried shell state (nil when starting fresh).
 func (a *Approvals) readerIn(cfg *config.Config, carried *shell.Carried) *detect.Reader {
-	return newReader(cfg, a.policy(), carried)
+	return newReader(cfg, carried)
 }
 
-// newReader builds a command detector for cfg, policy, and optional carried shell state (nil when starting fresh).
-func newReader(cfg *config.Config, policy *regexp2.Regexp, carried *shell.Carried) *detect.Reader {
+// newReader builds a command detector for cfg and optional carried shell state (nil when starting fresh).
+func newReader(cfg *config.Config, carried *shell.Carried) *detect.Reader {
 	homes := []string{cfg.Dir(), cfg.ProfileDir(cfg.Profile())}
 	for _, dir := range homes[:2] {
 		homes = append(homes, fsx.Resolved(dir))
 	}
-	return detect.New(detect.Options{Profile: cfg.Profile(), Homes: homes, Policy: policy, Secrets: cfg.Secrets(), Carried: carried})
+	return detect.New(detect.Options{Profile: cfg.Profile(), Homes: homes, Secrets: cfg.Secrets(), Carried: carried})
 }
 
 // display redacts secrets and reveals hidden characters in text before showing it in an approval prompt.
@@ -81,7 +64,7 @@ func approval(ctx context.Context, c Context, p Prompt, surface string) hooks.Ap
 // humanInput constructs a hooks.HumanInput payload for p.
 func humanInput(ctx context.Context, c Context, p Prompt) hooks.HumanInput {
 	return hooks.HumanInput{Kind: "approval", ID: strs.Random(16), Session: cmp.Or(hooks.TurnOf(ctx).Session, c.Session), SessionKey: c.Session,
-		Platform: cmp.Or(c.platform(), "cli"), Prompt: display(c.Config, p.Command), Turn: hooks.TurnOf(ctx).ID, Call: hooks.CallOf(ctx),
+		Platform: cmp.Or(c.platform(), surface.Unstated), Prompt: display(c.Config, p.Command), Turn: hooks.TurnOf(ctx).ID, Call: hooks.CallOf(ctx),
 		DataUse: hooks.TurnOf(ctx).DataUse}
 }
 
@@ -811,14 +794,14 @@ func (a *Approvals) Bind(env *tools.Env, c Context) {
 func (a *Approvals) Recipe(ctx context.Context, c Context, command, cwd string, local bool, read func(path string) (string, bool)) tools.Verdict {
 	if refusal := a.LifecycleIn(c.Config, command, cwd, local, read, nil); refusal != "" {
 		return tools.Verdict{Refusal: &tools.Refusal{Message: refusal, Outcome: "blocked",
-			Summary: "It would stop or restart icebath itself, or runs a script icebath could not read."}}
+			Summary: "It would stop, restart or go around the icebath server running it, or runs a script icebath could not read."}}
 	}
 	return a.Command(ctx, c, command, cwd, false)
 }
 
 // Identity returns a canonical JSON key covering every rule input for command so equivalent commands share the same identity.
 func Identity(cfg *config.Config, command string) string {
-	r := newReader(cfg, nil, nil)
+	r := newReader(cfg, nil)
 	key, _ := json.Marshal([]any{r.Hardline(command), r.Dangerous(command), r.Contents(command), r.ScanIncomplete(command),
 		r.RemoteWrites(command), r.SudoStdin(command, cfg.GetString(terminalconfig.SudoPassword) != ""), deletesRuntime(cfg, command, ""),
 		userDeny(r, cfg, command), allowlistEntry(cfg, command)})
@@ -827,18 +810,21 @@ func Identity(cfg *config.Config, command string) string {
 
 // Evaluation describes the dry-run approval verdict for a command.
 type Evaluation struct {
+	// Command as it was given
 	Command string
+	// Name of the command backend the command was evaluated for
 	Backend string
 	// Verdict is allow, ask-approval, hardline-deny, or user-deny.
 	Verdict string
-	// Code is the CLI exit code: 0 (allow), 2 (ask), or 3 (deny).
-	Code     int
-	Rule     string
-	Detail   string
+	// Rule that decided the verdict, empty when none matched
+	Rule string
+	// Sentence explaining the verdict
+	Detail string
+	// Normalized spellings of the command the rules read
 	Variants []string
 }
 
-// Dry-run verdict strings and corresponding exit codes.
+// Dry-run verdict strings.
 const (
 	Allowed  = "allow"
 	Asks     = "ask-approval"
@@ -846,14 +832,16 @@ const (
 	UserDeny = "user-deny"
 )
 
-var exits = map[string]int{Allowed: 0, Asks: 2, Hardline: 3, UserDeny: 3}
-
-// Evaluate performs a dry-run evaluation of command for session and backend without executing or modifying state. Its callers
-// (the approvals test RPC and verify recipe checks) always evaluate commands starting in a fresh shell.
+// Evaluate performs a dry-run evaluation of command for session and backend without executing or modifying state, as the command
+// tool would read it starting in a fresh shell. The approvals test RPC and the /approvals test verb are its callers.
 func (a *Approvals) Evaluate(cfg *config.Config, session, command, backend string, isolated bool) Evaluation {
 	r := a.reader(cfg)
 	result := func(verdict, rule, detail string) Evaluation {
-		return Evaluation{Command: command, Backend: backend, Verdict: verdict, Code: exits[verdict], Rule: rule, Detail: detail, Variants: r.Variants(command)}
+		return Evaluation{Command: command, Backend: backend, Verdict: verdict, Rule: rule, Detail: detail, Variants: r.Variants(command)}
+	}
+	// The self-protection guard refuses before any approval rule is read, on every backend that can reach this server.
+	if rule, refusal := a.guarded(command, "", !isolated, nil, nil); refusal != "" {
+		return result(Hardline, rule, refusal)
 	}
 	if isolated {
 		switch pattern := userDeny(r, cfg, command); {
@@ -901,91 +889,136 @@ func (a *Approvals) Evaluate(cfg *config.Config, session, command, backend strin
 	return result(Allowed, "", "No approval rule matched, runs without prompting.")
 }
 
-const hostKillRefusal = "Blocked: this command kills every process with an image/name matching the interpreter hosting this gateway (and this command). " +
-	"Stop only the process you own instead: process(action=\"kill\", session_id=\"proc_...\") for a background job icebath started, or kill/taskkill " +
-	"by its explicit PID."
-
-// Script returns a refusal message if code would stop, restart, or uninstall the running gateway server, or kill its host process.
-func (a *Approvals) Script(cfg *config.Config, code string) string {
-	// A cell that only mentions a lifecycle command (a printed runbook, a file it writes) cannot start or signal a process.
-	if !a.serving.Load() || !detect.ContainsLifecycle(code, cfg.Profile()) || detect.InertPython(code) {
-		return ""
-	}
-	if detect.WithinBudget(code) && detect.ContainsHostKill(code) {
-		return hostKillRefusal
-	}
-	trigger := ""
-	if matched := detect.FirstLifecycle(code); matched != "" {
-		trigger = " Matched `" + strs.Head(matched, scriptMatchChars) + "` in the script."
-	}
-	return "Blocked: cannot restart or stop the gateway from inside the gateway process. The gateway would kill this script before it could " +
-		"complete (SIGTERM propagates to child processes)." + trigger + " Run the lifecycle command from a shell outside the gateway. If the " +
-		"script only prints or writes that text as documentation, write it as straight-line top-level code (no def, lambda, class, loop, if, " +
-		"try or comprehension) that imports only pure stdlib modules (json, pathlib, re, textwrap, ...) and calls no process, shell or " +
-		"dynamic-code API (os, subprocess, exec, terminal, helpers from earlier cells); it is then treated as inert data."
+// Routes hands over the procedures the server holds to the user's own standing, by capability: answering its asks, lowering a protection
+// and changing a skill lock. The self-protection guard refuses an agent command or code that calls one of them.
+func (a *Approvals) Routes(guarding func(capabilities ...string) []string) {
+	a.guarding.Store(&guarding)
 }
 
-// CronJob returns a refusal when a scheduled job's prompt or script would stop, restart, or uninstall the gateway, or when its script
-// cannot be scanned, and "" when the job may be saved. script is the resolved path of the job's script ("" when it has none). Jobs
-// always run inside the server, so the check applies whether or not this process is serving chats.
+// guard returns what the self-protection guard reads commands against: the control routes of the core services, the routes the server
+// holds to the user's own standing, and the folder of the profile launchers.
+func (a *Approvals) guard() detect.Guard {
+	var held []string
+	if guarding := a.guarding.Load(); guarding != nil {
+		held = (*guarding)(server.CanApprove, server.CanLower, server.CanLock)
+	}
+	return detect.Guard{Routes: detect.ControlRoutes(held...), Launchers: installer.Bin(false)}
+}
+
+// Longest command span quoted in a refusal.
+const scriptMatchChars = 120
+
+// protection returns the rule and the refusal of the self-protection guard for what what (a command, a script, a scheduled job) would
+// do to the server running it. matched is the service command span the guard keyed on, or "".
+func protection(hit detect.Target, what, matched string) (rule, refusal string) {
+	quoted := ""
+	if matched != "" {
+		quoted = " Matched `" + strs.Head(matched, scriptMatchChars) + "`."
+	}
+	switch hit {
+	case detect.TargetService:
+		return "stops, restarts or edits an icebath service", "Blocked: " + what + " stops, restarts, disables, removes or edits the " +
+			"service of an icebath server, which would end the server running this session and everything it runs." + quoted + " Ask the " +
+			"user to manage the service from their icebath client."
+	case detect.TargetKill:
+		return "kills the icebath server", "Blocked: " + what + " kills the icebath server running this session, by its process name or " +
+			"its process ID. Stop only a process you started: process(action=\"kill\", session_id=\"proc_...\") for a background job " +
+			"icebath started, or kill or taskkill with that process's own ID."
+	case detect.TargetStart:
+		return "starts another icebath server", "Blocked: " + what + " starts an icebath server (the icebath program, a profile " +
+			"launcher, an icebath service or container, or a service, scheduled job or task whose command runs the icebath program). A " +
+			"second server on these settings would compete with this one for them, " +
+			"and a server on other settings would run agents outside these approvals." + quoted + " Ask the user to start it themselves."
+	case detect.TargetRoute:
+		return "calls a protected route of the icebath server", "Blocked: " + what + " calls a route of the icebath server that " +
+			"loosens approvals, changes settings or credentials, answers the server's own requests, or stops, updates, moves or removes " +
+			"the server. Agent commands never call these routes: use your tools, or ask the user to do it from their icebath client."
+	case detect.TargetJob:
+		return "submits a launchd job", "Blocked: " + what + " runs launchctl submit or launchctl bootstrap, which are refused " +
+			"whatever the job while an icebath server runs this session, because a job outside the server can stop or restart it. Ask " +
+			"the user to manage launchd jobs themselves."
+	}
+	return "", ""
+}
+
+// Script returns a refusal message if code would stop, restart, remove or edit the server running it or its service, kill its
+// process, start another icebath server, or call a protected route of the server.
+func (a *Approvals) Script(cfg *config.Config, code string) string {
+	// A cell that only mentions a command (a printed runbook, a file it writes) cannot start or signal a process.
+	if !a.serving.Load() || detect.InertPython(code) {
+		return ""
+	}
+	hit := a.guard().Aimed(code)
+	if hit == "" {
+		return ""
+	}
+	_, refusal := protection(hit, "this code", detect.FirstLifecycle(code))
+	return refusal + " If the code only prints or writes that text as documentation, write it as straight-line top-level code (no def, " +
+		"lambda, class, loop, if, try or comprehension) that imports only pure stdlib modules (json, pathlib, re, textwrap and their kind) " +
+		"and calls no process, shell or dynamic-code API (os, subprocess, exec, terminal, helpers from earlier cells), and it is then " +
+		"treated as inert data."
+}
+
+// CronJob returns a refusal when a scheduled job's prompt or script would stop, restart, remove or edit the server or its service,
+// kill its process, start another icebath server or call a protected route of the server, or when its script cannot be scanned, and ""
+// when the job may be saved. script is the resolved path of the job's script ("" when it has none). Jobs always run inside the server,
+// so the check applies whether or not this process is serving chats.
 func (a *Approvals) CronJob(cfg *config.Config, prompt, script string) string {
 	if script != "" && detect.Cloud(script) {
-		return "Blocked: the cron script lives on a cloud-synced path (iCloud Drive / ~/Library/CloudStorage). Opening an evicted FileProvider " +
-			"placeholder can hang the guard's scan indefinitely, so it is refused without being read. Move the script to a local, non-cloud " +
-			"path and save the job again."
+		return "Blocked: the job's script lives on a cloud-synced path (iCloud Drive or ~/Library/CloudStorage). Opening an evicted " +
+			"FileProvider placeholder can hang the guard's scan indefinitely, so it is refused without being read. Move the script to a " +
+			"local path and save the job again."
 	}
-	unsafe, why := detect.ScanJob(prompt, script, cfg.Profile())
+	hit, why := a.guard().ScanJob(prompt, script)
 	switch {
-	case unsafe && why != "":
-		return fmt.Sprintf("Blocked: the lifecycle guard could not scan this cron job or referenced script: %s. ", why) +
-			"Nothing in the job is known to contain a gateway lifecycle command, but a script the job executes must be scannable (a regular " +
-			"text file under 1 MiB) before it can run."
-	case unsafe:
-		return "Blocked: the cron job contains a gateway lifecycle command or a persistent launchctl submit operation. It is refused to " +
-			"prevent agent-driven restart loops under launchd or systemd supervision. Restart icebath's server from a shell outside the " +
-			"running gateway instead."
+	case why != "":
+		return fmt.Sprintf("Blocked: the self-protection guard could not read this scheduled job or a script it runs: %s. ", why) +
+			"Nothing in the job is known to touch the icebath server, but a script the job runs must be a regular text file under 1 MiB, " +
+			"so the guard can read it before it runs."
+	case hit != "":
+		_, refusal := protection(hit, "this scheduled job", detect.FirstLifecycle(prompt))
+		return refusal
 	}
 	return ""
 }
-
-// Longest lifecycle match quoted in a script refusal.
-const scriptMatchChars = 120
 
 // Lifecycle is LifecycleIn for a command that runs on this computer, in this process's process table, in a fresh shell.
 func (a *Approvals) Lifecycle(cfg *config.Config, command, cwd string, read func(path string) (string, bool)) string {
 	return a.LifecycleIn(cfg, command, cwd, true, read, nil)
 }
 
-// LifecycleIn returns a refusal message if command or any referenced script would stop, restart, or uninstall the gateway server, or
-// cannot be scanned safely. local is true when running in this process's PID namespace (blocking literal kills targeting the gateway PID),
-// while sandboxes and remote hosts have independent PID tables. carried supplies prior session shell state, or nil when starting fresh.
+// LifecycleIn returns a refusal message if command or any script it runs would stop, restart, remove or edit the server running it or
+// its service, kill its process, start another icebath server or call a protected route of the server, or cannot be scanned safely.
+// local is true when running in this process's PID namespace (blocking literal kills targeting the server's PID), while sandboxes and
+// remote hosts have independent PID tables. carried supplies prior session shell state, or nil when starting fresh.
 func (a *Approvals) LifecycleIn(cfg *config.Config, command, cwd string, local bool, read func(path string) (string, bool),
 	carried *shell.Carried) string {
 	if !a.serving.Load() {
 		return ""
 	}
+	_, refusal := a.guarded(command, cwd, local, read, carried)
+	return refusal
+}
+
+// guarded returns the self-protection rule command breaks and the refusal that says so, or two empty strings. It runs whether or not
+// this process serves sessions, so a dry run reads the guard the way the server applies it.
+func (a *Approvals) guarded(command, cwd string, local bool, read func(path string) (string, bool), carried *shell.Carried) (rule,
+	refusal string) {
 	pid := 0
 	if local {
 		pid = os.Getpid()
 	}
 	if detect.WithinBudget(command) && detect.ContainsLaunchctlSubmit(command) {
-		return "Blocked: launchctl submit/bootstrap is restricted inside a supervised gateway regardless of the job label, to prevent indirect " +
-			"gateway restart loops. This guard does not inspect the job's KeepAlive settings or determine whether it is independent of icebath. " +
-			"Perform authorized LaunchAgent maintenance from a separate shell outside the gateway, not by switching launchctl verbs to bypass " +
-			"this rejection."
+		return protection(detect.TargetJob, "this command", "")
 	}
-	unsafe, why := detect.ScanLifecycle(command, cwd, cfg.Profile(), pid, read, carried)
+	hit, why := a.guard().Scan(command, cwd, pid, read, carried)
 	switch {
-	case unsafe && why != "":
-		return fmt.Sprintf("Blocked: the lifecycle guard could not scan this command or referenced script: %s. ", why) +
-			"The command is not known to contain a gateway lifecycle call, but any script it runs must be scannable (a " +
-			"regular text file under 1 MiB) before it can run inside the gateway process."
-	case unsafe && detect.WithinBudget(command) && detect.ContainsHostKill(command):
-		return hostKillRefusal
-	case unsafe:
-		return "Blocked: command or referenced script cannot restart, stop, or uninstall the gateway from inside the gateway process. The " +
-			"gateway would kill this command before it could complete (SIGTERM propagates to child processes). Restart icebath's server from " +
-			"a separate shell outside the running gateway."
+	case why != "":
+		return detect.ScanIncomplete, fmt.Sprintf("Blocked: the self-protection guard could not read this "+
+			"command or a script it runs: %s. A script the command runs must be a regular text file under 1 MiB, so the guard can read it "+
+			"before it runs.", why)
+	case hit != "":
+		return protection(hit, "this command", detect.FirstLifecycle(command))
 	}
-	return ""
+	return "", ""
 }

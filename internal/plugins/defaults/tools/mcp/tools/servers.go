@@ -29,7 +29,7 @@ func (m *Manager) Logout(cfg *config.Config, name string, all bool) ([]string, e
 			names = append(names, status.Name)
 		}
 	case m.base(cfg, name) == nil:
-		return nil, fmt.Errorf("No MCP server named %q exists. Check your servers in /mcp.", name)
+		return nil, fmt.Errorf("No MCP server named %q exists. Send /mcp to list this profile's servers.", name)
 	default:
 		names = []string{name}
 	}
@@ -63,7 +63,7 @@ func (m *Manager) Logout(cfg *config.Config, name string, all bool) ([]string, e
 func (m *Manager) SaveKey(cfg *config.Config, name, value, variable string) (string, error) {
 	raw := m.base(cfg, name)
 	if raw == nil {
-		return "", fmt.Errorf("No MCP server named %q exists. Check your servers in /mcp.", name)
+		return "", fmt.Errorf("No MCP server named %q exists. Send /mcp to list this profile's servers.", name)
 	}
 	variable = strings.TrimSpace(variable)
 	if variable == "" {
@@ -139,21 +139,21 @@ func (m *Manager) Link(ctx context.Context, cfg *config.Config, extension string
 		linked := Linked{Name: name, Prefix: Prefix + sanitize(name) + "__"}
 		switch at := slices.IndexFunc(statuses, func(status Status) bool { return status.Name == name }); {
 		case at < 0:
-			linked.Error = "The server is not set up in this profile, or its settings were refused. Check it in /mcp."
+			linked.Error = "The server is not set up in this profile, or its settings were refused. Send /mcp to list this profile's servers."
 		case statuses[at].Extension == "":
 			linked.Error = "This profile sets up its own MCP server named " + name + ", which runs in place of the extension's. Remove " +
-				"or rename that server in /mcp to use the extension's."
+				"that server with /mcp remove " + name + " to use the extension's."
 		case statuses[at].Extension != extension:
 			linked.Error = "Extension " + statuses[at].Extension + " already brings an MCP server named " + name + ", so this one is " +
 				"left out. Remove one of the two extensions in /extensions."
 		case statuses[at].State == "connected":
 			linked.Connected, linked.Tools = true, len(m.Offers(cfg, name))
 		case slices.Contains(statuses[at].Missing, mcp.ExtensionKeyEnv(name, statuses[at].Extension)):
-			linked.Error = "The server needs an API key. Save it on the server's page in /mcp."
+			linked.Error = "The server needs an API key. Save it with /mcp value " + mcp.ExtensionKeyEnv(name, statuses[at].Extension) +
+				" <key>."
 		case statuses[at].NeedsAuth || statuses[at].OAuth && !statuses[at].SignedIn:
 			// A server that signs in waits for the person, which is the next step to name rather than a failure.
-			linked.Error = "The server needs you to sign in. Run /mcp-servers sign-in " + name + " in icebath on this computer, or sign in " +
-				"from /mcp."
+			linked.Error = "The server needs you to sign in. Sign in with /mcp sign-in " + name + " from your icebath client."
 		case statuses[at].Error != "":
 			linked.Error = statuses[at].Error
 		case ctx.Err() != nil:
@@ -362,14 +362,14 @@ func (m *Manager) Target(cfg *config.Config, word string, on bool) (bool, error)
 	case included:
 		mode, values = mcpconfig.Include, slices.DeleteFunc(slices.Clone(include), func(name string) bool { return name == tool })
 		if pattern := covering(values); pattern != "" {
-			return true, fmt.Errorf("The tool filter of %s lets %s through with the pattern %q. Change that pattern in /mcp to turn %s off.",
-				server, tool, pattern, tool)
+			return true, fmt.Errorf("The tool filter of %s lets %s through with the pattern %q. Turn %s off with /mcp tools %s off %s, "+
+				"which rewrites the pattern.", server, tool, pattern, tool, server, tool)
 		}
 	case on:
 		values = slices.DeleteFunc(slices.Clone(exclude), func(name string) bool { return name == tool })
 		if pattern := covering(values); pattern != "" {
-			return true, fmt.Errorf("The tool filter of %s leaves out %s with the pattern %q. Change that pattern in /mcp to turn %s on.",
-				server, tool, pattern, tool)
+			return true, fmt.Errorf("The tool filter of %s leaves out %s with the pattern %q. Turn %s on with /mcp tools %s on %s, "+
+				"which rewrites the pattern.", server, tool, pattern, tool, server, tool)
 		}
 	case !matches(tool, exclude):
 		values = append(slices.Clone(exclude), tool)

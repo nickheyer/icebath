@@ -116,14 +116,17 @@ func secretEvent(event skills.SecretEvent) *skillsv1.SecretsResponse {
 		RequiredFor: ask.Variable.For, At: ask.At.UnixMilli(), Expires: ask.Expires.UnixMilli()}}}
 }
 
-// AnswerSecret delivers a value, or an empty value to skip, to an open skill secret prompt.
+// AnswerSecret delivers a value, or an empty value to skip, to an open skill secret prompt, once per request ID.
 func (s *service) AnswerSecret(ctx context.Context, request *skillsv1.AnswerSecretRequest) (*skillsv1.AnswerSecretResponse, error) {
 	cfg, err := s.profile(ctx, request.GetScope())
 	if err != nil {
 		return nil, err
 	}
-	if !s.acceptsSecrets(server.WindowID(ctx)) {
-		return &skillsv1.AnswerSecretResponse{Gone: true}, nil
-	}
-	return &skillsv1.AnswerSecretResponse{Gone: !s.skills.AnswerSecret(cfg.Profile(), request.GetId(), request.GetValue())}, nil
+	scope := scoped(cfg.Profile(), request.GetId())
+	return s.secretAnswers.Once(ctx, scope, request.GetRequestId(), func() (*skillsv1.AnswerSecretResponse, error) {
+		if !s.acceptsSecrets(server.WindowID(ctx)) {
+			return &skillsv1.AnswerSecretResponse{Gone: true}, nil
+		}
+		return &skillsv1.AnswerSecretResponse{Gone: !s.skills.AnswerSecret(cfg.Profile(), request.GetId(), request.GetValue())}, nil
+	})
 }

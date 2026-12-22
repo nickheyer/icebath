@@ -18,7 +18,7 @@ func Register(cfg *config.Config) {
 		Global: true,
 		Settings: []config.Setting{
 			{Key: Enabled, Title: "Autostart", About: "Start the llama.cpp server whenever a session uses it.",
-				Help:    "Disable to start the server manually from Providers -> llama.cpp or /llamacpp.",
+				Help:    "Disable to start the server manually from /llamacpp start.",
 				Default: false},
 			{Key: Backend, Title: "Engine", About: "Select the llama.cpp runtime for local models.",
 				Help: "Automatic selects the best supported runtime and falls back if it fails to start.", Default: llamacpppackages.Auto,

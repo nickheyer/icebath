@@ -51,9 +51,9 @@ const (
 	ggufMaxSkip       = 4 << 30
 )
 
-// ggufWantedKey reports whether a GGUF metadata key is needed for tokenizer construction or context length lookup.
+// ggufWantedKey reports whether a GGUF metadata key is needed for tokenizer construction or for naming the model and its repositories.
 func ggufWantedKey(key string) bool {
-	return strings.HasPrefix(key, "general.") || strings.HasPrefix(key, "tokenizer.") || strings.HasSuffix(key, ".context_length")
+	return strings.HasPrefix(key, "general.") || strings.HasPrefix(key, "tokenizer.")
 }
 
 // ggufScalarSize returns the wire byte width for fixed-size GGUF scalar types.
@@ -588,12 +588,6 @@ func (g *GGUF) floats(key string) []float64 {
 // Architecture returns the model architecture under general.architecture.
 func (g *GGUF) Architecture() string { return g.String("general.architecture") }
 
-// ContextLength returns the model context length, or 0 if unset.
-func (g *GGUF) ContextLength() int {
-	n, _ := g.Int(g.Architecture() + ".context_length")
-	return n
-}
-
 // ChatTemplate returns the template stored at tokenizer.chat_template, or "".
 func (g *GGUF) ChatTemplate() string { return g.String("tokenizer.chat_template") }
 
@@ -658,9 +652,6 @@ const (
 	ggufByteBPE          = "gpt2"
 	ggufWordPiece        = "bert"
 )
-
-// GGUFByteBPE is the tokenizer.ggml.model value of a GGUF file whose tokenizer is byte-level BPE.
-const GGUFByteBPE = ggufByteBPE
 
 // GGUF SentencePiece token types.
 const (

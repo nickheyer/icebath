@@ -7,6 +7,7 @@
 package hooksv1
 
 import (
+	_ "github.com/nickheyer/icebath/v2/pkg/gen/icebath/options/v1"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	durationpb "google.golang.org/protobuf/types/known/durationpb"
@@ -23,19 +24,92 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
+// Whether a shell hook or hook folder may run, and why.
+type Approval int32
+
+const (
+	// Not reported.
+	Approval_APPROVAL_UNSPECIFIED Approval = 0
+	// Approved for what it runs now.
+	Approval_APPROVAL_ALLOWED Approval = 1
+	// Not approved, so it does not run until approved or until automatic approval is on.
+	Approval_APPROVAL_NOT_ALLOWED Approval = 2
+	// Approved, and its script or HOOK.yaml changed since. A shell hook still runs. A hook folder does not run until approved again.
+	Approval_APPROVAL_CHANGED Approval = 3
+	// Not approved, and runs because automatic approval is on.
+	Approval_APPROVAL_AUTOMATIC Approval = 4
+	// A hook folder turned off for the profile.
+	Approval_APPROVAL_OFF Approval = 5
+	// A hook folder whose HOOK.yaml cannot be read.
+	Approval_APPROVAL_UNREADABLE Approval = 6
+)
+
+// Enum value maps for Approval.
+var (
+	Approval_name = map[int32]string{
+		0: "APPROVAL_UNSPECIFIED",
+		1: "APPROVAL_ALLOWED",
+		2: "APPROVAL_NOT_ALLOWED",
+		3: "APPROVAL_CHANGED",
+		4: "APPROVAL_AUTOMATIC",
+		5: "APPROVAL_OFF",
+		6: "APPROVAL_UNREADABLE",
+	}
+	Approval_value = map[string]int32{
+		"APPROVAL_UNSPECIFIED": 0,
+		"APPROVAL_ALLOWED":     1,
+		"APPROVAL_NOT_ALLOWED": 2,
+		"APPROVAL_CHANGED":     3,
+		"APPROVAL_AUTOMATIC":   4,
+		"APPROVAL_OFF":         5,
+		"APPROVAL_UNREADABLE":  6,
+	}
+)
+
+func (x Approval) Enum() *Approval {
+	p := new(Approval)
+	*p = x
+	return p
+}
+
+func (x Approval) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (Approval) Descriptor() protoreflect.EnumDescriptor {
+	return file_icebath_plugins_hooks_v1_hooks_proto_enumTypes[0].Descriptor()
+}
+
+func (Approval) Type() protoreflect.EnumType {
+	return &file_icebath_plugins_hooks_v1_hooks_proto_enumTypes[0]
+}
+
+func (x Approval) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use Approval.Descriptor instead.
+func (Approval) EnumDescriptor() ([]byte, []int) {
+	return file_icebath_plugins_hooks_v1_hooks_proto_rawDescGZIP(), []int{0}
+}
+
 // Execution telemetry from the most recent hook invocation.
 type LastRun struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	At    *timestamppb.Timestamp `protobuf:"bytes,1,opt,name=at,proto3" json:"at,omitempty"`
-	Took  *durationpb.Duration   `protobuf:"bytes,2,opt,name=took,proto3" json:"took,omitempty"`
+	// When the last run started.
+	At *timestamppb.Timestamp `protobuf:"bytes,1,opt,name=at,proto3" json:"at,omitempty"`
+	// How long the last run took.
+	Took *durationpb.Duration `protobuf:"bytes,2,opt,name=took,proto3" json:"took,omitempty"`
 	// Outcome status: ok, failed, or timed_out.
 	Outcome string `protobuf:"bytes,3,opt,name=outcome,proto3" json:"outcome,omitempty"`
-	// Timestamp and single-line summary of the most recent failure or timeout; unset if never failed.
+	// When the most recent failure or timeout happened; unset if it never failed.
 	FailedAt *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=failed_at,json=failedAt,proto3" json:"failed_at,omitempty"`
-	Failure  string                 `protobuf:"bytes,5,opt,name=failure,proto3" json:"failure,omitempty"`
-	// Consecutive failures and timeouts leading up to the latest failure.
+	// Single-line summary of the most recent failure or timeout; empty if it never failed.
+	Failure string `protobuf:"bytes,5,opt,name=failure,proto3" json:"failure,omitempty"`
+	// Consecutive failures and timeouts leading up to the latest run.
 	Failures int32 `protobuf:"varint,6,opt,name=failures,proto3" json:"failures,omitempty"`
-	Lates    int32 `protobuf:"varint,7,opt,name=lates,proto3" json:"lates,omitempty"`
+	// Consecutive timeouts leading up to the latest run.
+	Lates int32 `protobuf:"varint,7,opt,name=lates,proto3" json:"lates,omitempty"`
 	// Total execution count.
 	Runs          int32 `protobuf:"varint,8,opt,name=runs,proto3" json:"runs,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -133,26 +207,31 @@ type Folder struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Directory name used to identify the hook folder in mutations.
 	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
-	// Display title and description from HOOK.yaml.
-	Title       string `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
+	// Display title from HOOK.yaml, or the directory name when HOOK.yaml cannot be read.
+	Title string `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
+	// Description from HOOK.yaml.
 	Description string `protobuf:"bytes,3,opt,name=description,proto3" json:"description,omitempty"`
-	Path        string `protobuf:"bytes,4,opt,name=path,proto3" json:"path,omitempty"`
+	// Absolute path of the folder.
+	Path string `protobuf:"bytes,4,opt,name=path,proto3" json:"path,omitempty"`
 	// Source scope: "profile" or "shared".
 	From string `protobuf:"bytes,5,opt,name=from,proto3" json:"from,omitempty"`
 	// Event names declared in HOOK.yaml.
-	Events  []string `protobuf:"bytes,6,rep,name=events,proto3" json:"events,omitempty"`
-	Command string   `protobuf:"bytes,7,opt,name=command,proto3" json:"command,omitempty"`
+	Events []string `protobuf:"bytes,6,rep,name=events,proto3" json:"events,omitempty"`
+	// Command HOOK.yaml runs.
+	Command string `protobuf:"bytes,7,opt,name=command,proto3" json:"command,omitempty"`
 	// Execution timeout in seconds.
 	Timeout int32 `protobuf:"varint,8,opt,name=timeout,proto3" json:"timeout,omitempty"`
 	// True if disabled in profile settings.
 	Off bool `protobuf:"varint,9,opt,name=off,proto3" json:"off,omitempty"`
-	// Approval state: allowed for current contents, modified since prior approval, or running unapproved via auto-accept.
+	// True if approved for its current contents.
 	Allowed bool `protobuf:"varint,10,opt,name=allowed,proto3" json:"allowed,omitempty"`
+	// True if it was approved and HOOK.yaml or a file it names changed since.
 	Changed bool `protobuf:"varint,11,opt,name=changed,proto3" json:"changed,omitempty"`
+	// True if it runs without approval because automatic approval is on.
 	Unasked bool `protobuf:"varint,12,opt,name=unasked,proto3" json:"unasked,omitempty"`
 	// Approval timestamp; unset if unknown.
 	ApprovedAt *timestamppb.Timestamp `protobuf:"bytes,13,opt,name=approved_at,json=approvedAt,proto3" json:"approved_at,omitempty"`
-	// Human-readable status label: "Allowed", "Not allowed", "Changed since you allowed it", "Off", or "Can't be read".
+	// Label of approval: "Allowed", "Not allowed", "Changed since you allowed it", "Allowed automatically", "Off", or "Can't be read".
 	State string `protobuf:"bytes,14,opt,name=state,proto3" json:"state,omitempty"`
 	// Validation error preventing HOOK.yaml from loading; empty when valid.
 	Problem string `protobuf:"bytes,15,opt,name=problem,proto3" json:"problem,omitempty"`
@@ -161,7 +240,17 @@ type Folder struct {
 	// Most recent execution record; unset if never run.
 	Last *LastRun `protobuf:"bytes,17,opt,name=last,proto3" json:"last,omitempty"`
 	// Declared events that are never emitted by this runtime.
-	Unfired       []string `protobuf:"bytes,18,rep,name=unfired,proto3" json:"unfired,omitempty"`
+	Unfired []string `protobuf:"bytes,18,rep,name=unfired,proto3" json:"unfired,omitempty"`
+	// Whether the folder may run, and why.
+	Approval Approval `protobuf:"varint,19,opt,name=approval,proto3,enum=icebath.plugins.hooks.v1.Approval" json:"approval,omitempty"`
+	// True if the folder runs when its events fire: readable, on, and approved or approved automatically.
+	Runs bool `protobuf:"varint,20,opt,name=runs,proto3" json:"runs,omitempty"`
+	// True if the folder waits for approval: readable, on, and neither approved nor approved automatically.
+	Pending bool `protobuf:"varint,21,opt,name=pending,proto3" json:"pending,omitempty"`
+	// True if its last runs failed or timed out three times or more in a row.
+	Failing bool `protobuf:"varint,22,opt,name=failing,proto3" json:"failing,omitempty"`
+	// True if the command HOOK.yaml names exists and can be executed.
+	Present       bool `protobuf:"varint,23,opt,name=present,proto3" json:"present,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -322,11 +411,48 @@ func (x *Folder) GetUnfired() []string {
 	return nil
 }
 
+func (x *Folder) GetApproval() Approval {
+	if x != nil {
+		return x.Approval
+	}
+	return Approval_APPROVAL_UNSPECIFIED
+}
+
+func (x *Folder) GetRuns() bool {
+	if x != nil {
+		return x.Runs
+	}
+	return false
+}
+
+func (x *Folder) GetPending() bool {
+	if x != nil {
+		return x.Pending
+	}
+	return false
+}
+
+func (x *Folder) GetFailing() bool {
+	if x != nil {
+		return x.Failing
+	}
+	return false
+}
+
+func (x *Folder) GetPresent() bool {
+	if x != nil {
+		return x.Present
+	}
+	return false
+}
+
 // Runtime emission site for a hook point.
 type Site struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	By            string                 `protobuf:"bytes,1,opt,name=by,proto3" json:"by,omitempty"`
-	When          string                 `protobuf:"bytes,2,opt,name=when,proto3" json:"when,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Component that fires the point.
+	By string `protobuf:"bytes,1,opt,name=by,proto3" json:"by,omitempty"`
+	// When that component fires it.
+	When          string `protobuf:"bytes,2,opt,name=when,proto3" json:"when,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -378,13 +504,26 @@ func (x *Site) GetWhen() string {
 // Documentation and schema details for a hook point.
 type Point struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Name  string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	// Event name, such as pre_tool_call.
+	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
 	// Example JSON payload delivered to hooks.
 	Example string `protobuf:"bytes,2,opt,name=example,proto3" json:"example,omitempty"`
 	// Supported directive responses with example JSON output; empty for notification-only points.
 	Answers []string `protobuf:"bytes,3,rep,name=answers,proto3" json:"answers,omitempty"`
 	// Runtime sites that emit this event; empty if nothing fires this hook point.
-	Sites         []*Site `protobuf:"bytes,4,rep,name=sites,proto3" json:"sites,omitempty"`
+	Sites []*Site `protobuf:"bytes,4,rep,name=sites,proto3" json:"sites,omitempty"`
+	// Display title, such as "Before tool call"; the event name when the event has no title.
+	Title string `protobuf:"bytes,5,opt,name=title,proto3" json:"title,omitempty"`
+	// One-line description of when the event fires and what a hook can do there.
+	About string `protobuf:"bytes,6,opt,name=about,proto3" json:"about,omitempty"`
+	// Heading of the group the event is listed under, such as "Tools"; empty for an event outside every group.
+	Group string `protobuf:"bytes,7,opt,name=group,proto3" json:"group,omitempty"`
+	// True if the event fires per tool call and a hook or webhook on it can name tools with a matcher.
+	Tool bool `protobuf:"varint,8,opt,name=tool,proto3" json:"tool,omitempty"`
+	// True if a hook on the event can block the guarded operation.
+	Blocking bool `protobuf:"varint,9,opt,name=blocking,proto3" json:"blocking,omitempty"`
+	// True if shell hooks can run on the event; false for an event only a plugin can answer.
+	Shell         bool `protobuf:"varint,10,opt,name=shell,proto3" json:"shell,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -447,6 +586,49 @@ func (x *Point) GetSites() []*Site {
 	return nil
 }
 
+func (x *Point) GetTitle() string {
+	if x != nil {
+		return x.Title
+	}
+	return ""
+}
+
+func (x *Point) GetAbout() string {
+	if x != nil {
+		return x.About
+	}
+	return ""
+}
+
+func (x *Point) GetGroup() string {
+	if x != nil {
+		return x.Group
+	}
+	return ""
+}
+
+func (x *Point) GetTool() bool {
+	if x != nil {
+		return x.Tool
+	}
+	return false
+}
+
+func (x *Point) GetBlocking() bool {
+	if x != nil {
+		return x.Blocking
+	}
+	return false
+}
+
+func (x *Point) GetShell() bool {
+	if x != nil {
+		return x.Shell
+	}
+	return false
+}
+
+// Hook folder to approve, revoke or test.
 type FolderRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Profile name; defaults to the active profile when empty.
@@ -501,12 +683,15 @@ func (x *FolderRequest) GetName() string {
 	return ""
 }
 
+// Hook folder to turn on or off.
 type SwitchFolderRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Profile name; defaults to the active profile when empty.
-	Profile       string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	Name          string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
-	On            bool   `protobuf:"varint,3,opt,name=on,proto3" json:"on,omitempty"`
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Hook folder directory name.
+	Name string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	// True turns the folder on, false turns it off.
+	On            bool `protobuf:"varint,3,opt,name=on,proto3" json:"on,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -562,12 +747,18 @@ func (x *SwitchFolderRequest) GetOn() bool {
 	return false
 }
 
+// Hook folder to run against a sample event.
 type TestFolderRequest struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	Name    string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Profile name; defaults to the active profile when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Hook folder directory name.
+	Name string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
 	// Event name from HOOK.yaml; defaults to the first declared event when empty.
-	Event         string `protobuf:"bytes,3,opt,name=event,proto3" json:"event,omitempty"`
+	Event string `protobuf:"bytes,3,opt,name=event,proto3" json:"event,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,4,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -623,6 +814,14 @@ func (x *TestFolderRequest) GetEvent() string {
 	return ""
 }
 
+func (x *TestFolderRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+// Profile whose hooks to list or watch.
 type ListRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Profile name; defaults to the active profile when empty.
@@ -670,34 +869,51 @@ func (x *ListRequest) GetProfile() string {
 
 // Configured shell hook entry.
 type Hook struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Event   string                 `protobuf:"bytes,1,opt,name=event,proto3" json:"event,omitempty"`
-	Command string                 `protobuf:"bytes,2,opt,name=command,proto3" json:"command,omitempty"`
-	// Tool name matcher pattern; empty for all tools or non-tool events.
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Event the hook runs on.
+	Event string `protobuf:"bytes,1,opt,name=event,proto3" json:"event,omitempty"`
+	// Command as written in settings, with ${NAME} references unexpanded.
+	Command string `protobuf:"bytes,2,opt,name=command,proto3" json:"command,omitempty"`
+	// Tool name pattern as written; empty or * for every tool, and empty for events that are not tool calls.
 	Matcher string `protobuf:"bytes,3,opt,name=matcher,proto3" json:"matcher,omitempty"`
 	// Execution timeout in seconds.
 	Timeout int32 `protobuf:"varint,4,opt,name=timeout,proto3" json:"timeout,omitempty"`
 	// True if command failure blocks the guarded operation.
 	FailClosed bool `protobuf:"varint,5,opt,name=fail_closed,json=failClosed,proto3" json:"fail_closed,omitempty"`
-	Allowed    bool `protobuf:"varint,6,opt,name=allowed,proto3" json:"allowed,omitempty"`
+	// True if the command is approved, in the allowlist or held in memory until the server restarts.
+	Allowed bool `protobuf:"varint,6,opt,name=allowed,proto3" json:"allowed,omitempty"`
 	// Approval timestamp; unset if unknown.
 	ApprovedAt *timestamppb.Timestamp `protobuf:"bytes,7,opt,name=approved_at,json=approvedAt,proto3" json:"approved_at,omitempty"`
-	// Script modification tracking relative to the approved version.
-	Changed    bool                   `protobuf:"varint,8,opt,name=changed,proto3" json:"changed,omitempty"`
+	// True if the script changed since it was approved.
+	Changed bool `protobuf:"varint,8,opt,name=changed,proto3" json:"changed,omitempty"`
+	// Script modification time recorded at approval; unset if unknown.
 	ChangedWas *timestamppb.Timestamp `protobuf:"bytes,9,opt,name=changed_was,json=changedWas,proto3" json:"changed_was,omitempty"`
+	// Script modification time now; unset if unknown.
 	ChangedNow *timestamppb.Timestamp `protobuf:"bytes,10,opt,name=changed_now,json=changedNow,proto3" json:"changed_now,omitempty"`
-	// Human-readable status label: "Allowed", "Not allowed", or "Changed since you allowed it".
+	// Label of approval: "Allowed", "Not allowed", "Changed since you allowed it", or "Allowed automatically".
 	State string `protobuf:"bytes,11,opt,name=state,proto3" json:"state,omitempty"`
 	// True if this event fires per tool call and supports a tool matcher.
 	Tool bool `protobuf:"varint,12,opt,name=tool,proto3" json:"tool,omitempty"`
 	// True if this event guards a blockable operation.
 	Blocking bool `protobuf:"varint,13,opt,name=blocking,proto3" json:"blocking,omitempty"`
-	// True if running without explicit approval under auto-accept.
+	// True if running without explicit approval under automatic approval.
 	Unasked bool `protobuf:"varint,14,opt,name=unasked,proto3" json:"unasked,omitempty"`
 	// Most recent execution record; unset if never run.
 	Last *LastRun `protobuf:"bytes,15,opt,name=last,proto3" json:"last,omitempty"`
 	// True if nothing in this runtime emits the hook's event.
-	Unfired       bool `protobuf:"varint,16,opt,name=unfired,proto3" json:"unfired,omitempty"`
+	Unfired bool `protobuf:"varint,16,opt,name=unfired,proto3" json:"unfired,omitempty"`
+	// The tools the matcher names in words, such as "Shell and Write file" or "every tool"; empty for events that are not tool calls.
+	MatcherWords string `protobuf:"bytes,17,opt,name=matcher_words,json=matcherWords,proto3" json:"matcher_words,omitempty"`
+	// Whether the hook may run, and why.
+	Approval Approval `protobuf:"varint,18,opt,name=approval,proto3,enum=icebath.plugins.hooks.v1.Approval" json:"approval,omitempty"`
+	// True if the hook runs when its event fires: approved, or approved automatically.
+	Runs bool `protobuf:"varint,19,opt,name=runs,proto3" json:"runs,omitempty"`
+	// True if the hook waits for approval: neither approved nor approved automatically.
+	Pending bool `protobuf:"varint,20,opt,name=pending,proto3" json:"pending,omitempty"`
+	// True if its last runs failed or timed out three times or more in a row.
+	Failing bool `protobuf:"varint,21,opt,name=failing,proto3" json:"failing,omitempty"`
+	// True if the script the command runs exists and has the permissions it needs.
+	Runnable      bool `protobuf:"varint,22,opt,name=runnable,proto3" json:"runnable,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -844,31 +1060,81 @@ func (x *Hook) GetUnfired() bool {
 	return false
 }
 
+func (x *Hook) GetMatcherWords() string {
+	if x != nil {
+		return x.MatcherWords
+	}
+	return ""
+}
+
+func (x *Hook) GetApproval() Approval {
+	if x != nil {
+		return x.Approval
+	}
+	return Approval_APPROVAL_UNSPECIFIED
+}
+
+func (x *Hook) GetRuns() bool {
+	if x != nil {
+		return x.Runs
+	}
+	return false
+}
+
+func (x *Hook) GetPending() bool {
+	if x != nil {
+		return x.Pending
+	}
+	return false
+}
+
+func (x *Hook) GetFailing() bool {
+	if x != nil {
+		return x.Failing
+	}
+	return false
+}
+
+func (x *Hook) GetRunnable() bool {
+	if x != nil {
+		return x.Runnable
+	}
+	return false
+}
+
 // Configured outbound webhook destination.
 type Webhook struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Display name, falling back to the URL when unnamed.
-	Label   string   `protobuf:"bytes,1,opt,name=label,proto3" json:"label,omitempty"`
-	Url     string   `protobuf:"bytes,2,opt,name=url,proto3" json:"url,omitempty"`
-	Events  []string `protobuf:"bytes,3,rep,name=events,proto3" json:"events,omitempty"`
-	Matcher string   `protobuf:"bytes,4,opt,name=matcher,proto3" json:"matcher,omitempty"`
-	Timeout int32    `protobuf:"varint,5,opt,name=timeout,proto3" json:"timeout,omitempty"`
+	Label string `protobuf:"bytes,1,opt,name=label,proto3" json:"label,omitempty"`
+	// Address as written in settings, with ${NAME} references unexpanded.
+	Url string `protobuf:"bytes,2,opt,name=url,proto3" json:"url,omitempty"`
+	// Subscribed event names.
+	Events []string `protobuf:"bytes,3,rep,name=events,proto3" json:"events,omitempty"`
+	// Tool name pattern as written; empty or * for every tool.
+	Matcher string `protobuf:"bytes,4,opt,name=matcher,proto3" json:"matcher,omitempty"`
+	// Request timeout in seconds.
+	Timeout int32 `protobuf:"varint,5,opt,name=timeout,proto3" json:"timeout,omitempty"`
 	// True if requests are signed with a configured secret.
 	Signed bool `protobuf:"varint,6,opt,name=signed,proto3" json:"signed,omitempty"`
-	// Internal configuration key identifying this webhook.
+	// Configuration key identifying this webhook.
 	Key string `protobuf:"bytes,7,opt,name=key,proto3" json:"key,omitempty"`
 	// Explicit display name; empty if unnamed.
 	Name string `protobuf:"bytes,8,opt,name=name,proto3" json:"name,omitempty"`
-	// Environment variable name storing the signing secret; empty if unset.
+	// Environment variable name storing the signing secret; empty if none is named.
 	SecretEnv string `protobuf:"bytes,9,opt,name=secret_env,json=secretEnv,proto3" json:"secret_env,omitempty"`
-	// Human-readable status label: "Signed" or "Not signed".
+	// Label of delivery: "Signed", "Not signed", or "Paused".
 	State string `protobuf:"bytes,10,opt,name=state,proto3" json:"state,omitempty"`
 	// True if any subscribed event fires per tool call.
 	Tool bool `protobuf:"varint,11,opt,name=tool,proto3" json:"tool,omitempty"`
-	// Reason signatures are disabled (for example, referenced environment variable is unset).
-	Unsigned string `protobuf:"bytes,12,opt,name=unsigned,proto3" json:"unsigned,omitempty"`
+	// Why no event is posted while paused, such as "HOOK_SECRET is not set"; empty while not paused.
+	PausedBy string `protobuf:"bytes,12,opt,name=paused_by,json=pausedBy,proto3" json:"paused_by,omitempty"`
 	// Subscribed events never emitted by this runtime.
-	Unfired       []string `protobuf:"bytes,13,rep,name=unfired,proto3" json:"unfired,omitempty"`
+	Unfired []string `protobuf:"bytes,13,rep,name=unfired,proto3" json:"unfired,omitempty"`
+	// The tools the matcher names in words, such as "Shell and Write file" or "every tool"; empty when no subscribed event is a tool call.
+	MatcherWords string `protobuf:"bytes,14,opt,name=matcher_words,json=matcherWords,proto3" json:"matcher_words,omitempty"`
+	// True if no event is posted because the environment variable that holds the signing secret is not set.
+	Paused        bool `protobuf:"varint,15,opt,name=paused,proto3" json:"paused,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -980,9 +1246,9 @@ func (x *Webhook) GetTool() bool {
 	return false
 }
 
-func (x *Webhook) GetUnsigned() string {
+func (x *Webhook) GetPausedBy() string {
 	if x != nil {
-		return x.Unsigned
+		return x.PausedBy
 	}
 	return ""
 }
@@ -994,15 +1260,32 @@ func (x *Webhook) GetUnfired() []string {
 	return nil
 }
 
+func (x *Webhook) GetMatcherWords() string {
+	if x != nil {
+		return x.MatcherWords
+	}
+	return ""
+}
+
+func (x *Webhook) GetPaused() bool {
+	if x != nil {
+		return x.Paused
+	}
+	return false
+}
+
+// Shell hooks, hook folders, webhooks and the events they can run on, for one profile.
 type ListResponse struct {
-	state    protoimpl.MessageState `protogen:"open.v1"`
-	Hooks    []*Hook                `protobuf:"bytes,1,rep,name=hooks,proto3" json:"hooks,omitempty"`
-	Webhooks []*Webhook             `protobuf:"bytes,2,rep,name=webhooks,proto3" json:"webhooks,omitempty"`
-	// Events supported by shell hooks.
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Configured shell hooks, ordered by event as in points, then as written within an event.
+	Hooks []*Hook `protobuf:"bytes,1,rep,name=hooks,proto3" json:"hooks,omitempty"`
+	// Configured webhooks, ordered by key.
+	Webhooks []*Webhook `protobuf:"bytes,2,rep,name=webhooks,proto3" json:"webhooks,omitempty"`
+	// Events that support shell hooks, in display order: grouped as Point.group lists them, events outside every group last.
 	Events []string `protobuf:"bytes,3,rep,name=events,proto3" json:"events,omitempty"`
-	// All registered hook points.
+	// All registered hook points, in the display order of events.
 	Points []string `protobuf:"bytes,4,rep,name=points,proto3" json:"points,omitempty"`
-	// True if auto-accept or ICEBATH_ACCEPT_HOOKS approves all hooks automatically.
+	// True if automatic approval or ICEBATH_ACCEPT_HOOKS approves all hooks automatically.
 	AcceptAll bool `protobuf:"varint,5,opt,name=accept_all,json=acceptAll,proto3" json:"accept_all,omitempty"`
 	// Settings keys containing ignored hooks that never execute.
 	Ignored []string `protobuf:"bytes,6,rep,name=ignored,proto3" json:"ignored,omitempty"`
@@ -1012,8 +1295,10 @@ type ListResponse struct {
 	FoldersOn bool `protobuf:"varint,8,opt,name=folders_on,json=foldersOn,proto3" json:"folders_on,omitempty"`
 	// Search roots for hook folders: profile root followed by shared root.
 	Roots []string `protobuf:"bytes,9,rep,name=roots,proto3" json:"roots,omitempty"`
-	// Detailed metadata for every hook point, matching the order of points.
-	Described     []*Point `protobuf:"bytes,10,rep,name=described,proto3" json:"described,omitempty"`
+	// Detailed metadata for every hook point, in the order of points.
+	Described []*Point `protobuf:"bytes,10,rep,name=described,proto3" json:"described,omitempty"`
+	// Number of shell hooks and hook folders waiting for approval.
+	Pending       int32 `protobuf:"varint,11,opt,name=pending,proto3" json:"pending,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1118,18 +1403,33 @@ func (x *ListResponse) GetDescribed() []*Point {
 	return nil
 }
 
+func (x *ListResponse) GetPending() int32 {
+	if x != nil {
+		return x.Pending
+	}
+	return 0
+}
+
+// Shell hook to add.
 type AddRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Profile name; defaults to the active profile when empty.
 	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	Event   string `protobuf:"bytes,2,opt,name=event,proto3" json:"event,omitempty"`
+	// Event to run on.
+	Event string `protobuf:"bytes,2,opt,name=event,proto3" json:"event,omitempty"`
+	// Command to run.
 	Command string `protobuf:"bytes,3,opt,name=command,proto3" json:"command,omitempty"`
-	// Optional tool matcher, timeout in seconds, and fail-closed flag; uses defaults when unset.
-	Matcher    string `protobuf:"bytes,4,opt,name=matcher,proto3" json:"matcher,omitempty"`
-	Timeout    int32  `protobuf:"varint,5,opt,name=timeout,proto3" json:"timeout,omitempty"`
-	FailClosed bool   `protobuf:"varint,6,opt,name=fail_closed,json=failClosed,proto3" json:"fail_closed,omitempty"`
+	// Tool name pattern for tool events; empty or * for every tool.
+	Matcher string `protobuf:"bytes,4,opt,name=matcher,proto3" json:"matcher,omitempty"`
+	// Timeout in seconds; 0 uses the default.
+	Timeout int32 `protobuf:"varint,5,opt,name=timeout,proto3" json:"timeout,omitempty"`
+	// True blocks the tool call when the command fails or runs out of time.
+	FailClosed bool `protobuf:"varint,6,opt,name=fail_closed,json=failClosed,proto3" json:"fail_closed,omitempty"`
 	// Also add the command to the allowlist.
-	Allow         bool `protobuf:"varint,7,opt,name=allow,proto3" json:"allow,omitempty"`
+	Allow bool `protobuf:"varint,7,opt,name=allow,proto3" json:"allow,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,8,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1213,20 +1513,37 @@ func (x *AddRequest) GetAllow() bool {
 	return false
 }
 
+func (x *AddRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+// Shell hook to change or move.
 type EditRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Profile name; defaults to the active profile when empty.
 	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Target hook identified by current event and command.
-	Event   string `protobuf:"bytes,2,opt,name=event,proto3" json:"event,omitempty"`
+	// Event the hook runs on now.
+	Event string `protobuf:"bytes,2,opt,name=event,proto3" json:"event,omitempty"`
+	// Command of the hook as written, as typed with ${NAME} references expanded, or with ~ expanded.
 	Command string `protobuf:"bytes,3,opt,name=command,proto3" json:"command,omitempty"`
-	// Field names to update (command, matcher, timeout, fail_closed); empty values reset fields to defaults.
+	// Field names to update (command, matcher, timeout, fail_closed); an empty value resets a field to its default.
 	Fields []string `protobuf:"bytes,4,rep,name=fields,proto3" json:"fields,omitempty"`
-	// Replacement command string.
-	To            string `protobuf:"bytes,5,opt,name=to,proto3" json:"to,omitempty"`
-	Matcher       string `protobuf:"bytes,6,opt,name=matcher,proto3" json:"matcher,omitempty"`
-	Timeout       int32  `protobuf:"varint,7,opt,name=timeout,proto3" json:"timeout,omitempty"`
-	FailClosed    bool   `protobuf:"varint,8,opt,name=fail_closed,json=failClosed,proto3" json:"fail_closed,omitempty"`
+	// Replacement command when fields names command.
+	To string `protobuf:"bytes,5,opt,name=to,proto3" json:"to,omitempty"`
+	// Replacement tool name pattern when fields names matcher; empty or * matches every tool.
+	Matcher string `protobuf:"bytes,6,opt,name=matcher,proto3" json:"matcher,omitempty"`
+	// Replacement timeout in seconds when fields names timeout; 0 resets it.
+	Timeout int32 `protobuf:"varint,7,opt,name=timeout,proto3" json:"timeout,omitempty"`
+	// Replacement fail-closed choice when fields names fail_closed.
+	FailClosed bool `protobuf:"varint,8,opt,name=fail_closed,json=failClosed,proto3" json:"fail_closed,omitempty"`
+	// Event to move the hook to, keeping its approval; empty keeps it on its event.
+	EventTo string `protobuf:"bytes,9,opt,name=event_to,json=eventTo,proto3" json:"event_to,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,10,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1317,12 +1634,32 @@ func (x *EditRequest) GetFailClosed() bool {
 	return false
 }
 
+func (x *EditRequest) GetEventTo() string {
+	if x != nil {
+		return x.EventTo
+	}
+	return ""
+}
+
+func (x *EditRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+// Shell hook to remove.
 type RemoveRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Profile name; defaults to the active profile when empty.
-	Profile       string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	Event         string `protobuf:"bytes,2,opt,name=event,proto3" json:"event,omitempty"`
-	Command       string `protobuf:"bytes,3,opt,name=command,proto3" json:"command,omitempty"`
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Event the hook runs on.
+	Event string `protobuf:"bytes,2,opt,name=event,proto3" json:"event,omitempty"`
+	// Command of the hook.
+	Command string `protobuf:"bytes,3,opt,name=command,proto3" json:"command,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,4,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1378,11 +1715,21 @@ func (x *RemoveRequest) GetCommand() string {
 	return ""
 }
 
+func (x *RemoveRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+// Shell hook to approve.
 type AllowRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Profile name; defaults to the active profile when empty.
-	Profile       string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	Event         string `protobuf:"bytes,2,opt,name=event,proto3" json:"event,omitempty"`
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Event the hook runs on.
+	Event string `protobuf:"bytes,2,opt,name=event,proto3" json:"event,omitempty"`
+	// Command of the hook.
 	Command       string `protobuf:"bytes,3,opt,name=command,proto3" json:"command,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1439,12 +1786,14 @@ func (x *AllowRequest) GetCommand() string {
 	return ""
 }
 
+// Shell hook approval to take back.
 type RevokeRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Profile name; defaults to the active profile when empty.
 	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Target event; revokes matching command across all events when empty.
-	Event         string `protobuf:"bytes,2,opt,name=event,proto3" json:"event,omitempty"`
+	// Event whose approval to revoke; empty revokes the command on every event.
+	Event string `protobuf:"bytes,2,opt,name=event,proto3" json:"event,omitempty"`
+	// Command of the hook.
 	Command       string `protobuf:"bytes,3,opt,name=command,proto3" json:"command,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1501,15 +1850,21 @@ func (x *RevokeRequest) GetCommand() string {
 	return ""
 }
 
+// Outcome of a change to hooks, hook folders or webhooks.
 type ChangeResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Hooks *ListResponse          `protobuf:"bytes,1,opt,name=hooks,proto3" json:"hooks,omitempty"`
-	// Number of entries removed from settings or the allowlist.
+	// Listing after the change.
+	Hooks *ListResponse `protobuf:"bytes,1,opt,name=hooks,proto3" json:"hooks,omitempty"`
+	// Number of entries removed from settings or the allowlist, approvals held in memory included.
 	Removed int32 `protobuf:"varint,2,opt,name=removed,proto3" json:"removed,omitempty"`
 	// User-facing summary of the change.
 	Said string `protobuf:"bytes,3,opt,name=said,proto3" json:"said,omitempty"`
 	// Key of the added or updated webhook.
-	Key           string `protobuf:"bytes,4,opt,name=key,proto3" json:"key,omitempty"`
+	Key string `protobuf:"bytes,4,opt,name=key,proto3" json:"key,omitempty"`
+	// True if the hook or hook folder still runs after a revoke, because automatic approval is on.
+	Runs bool `protobuf:"varint,5,opt,name=runs,proto3" json:"runs,omitempty"`
+	// True if an approval holds only until the server restarts, because the allowlist could not be written.
+	Unsaved       bool `protobuf:"varint,6,opt,name=unsaved,proto3" json:"unsaved,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1572,19 +1927,37 @@ func (x *ChangeResponse) GetKey() string {
 	return ""
 }
 
+func (x *ChangeResponse) GetRuns() bool {
+	if x != nil {
+		return x.Runs
+	}
+	return false
+}
+
+func (x *ChangeResponse) GetUnsaved() bool {
+	if x != nil {
+		return x.Unsaved
+	}
+	return false
+}
+
 // Result of a single hook command execution.
 type Run struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Launch error message; empty if the command started.
-	Error    string `protobuf:"bytes,1,opt,name=error,proto3" json:"error,omitempty"`
-	TimedOut bool   `protobuf:"varint,2,opt,name=timed_out,json=timedOut,proto3" json:"timed_out,omitempty"`
+	Error string `protobuf:"bytes,1,opt,name=error,proto3" json:"error,omitempty"`
+	// True if the command ran out of time.
+	TimedOut bool `protobuf:"varint,2,opt,name=timed_out,json=timedOut,proto3" json:"timed_out,omitempty"`
 	// True if the process exited normally with exit_code.
-	Exited   bool  `protobuf:"varint,3,opt,name=exited,proto3" json:"exited,omitempty"`
+	Exited bool `protobuf:"varint,3,opt,name=exited,proto3" json:"exited,omitempty"`
+	// Exit status of the process when exited is true.
 	ExitCode int32 `protobuf:"varint,4,opt,name=exit_code,json=exitCode,proto3" json:"exit_code,omitempty"`
 	// Execution duration.
-	Took   *durationpb.Duration `protobuf:"bytes,5,opt,name=took,proto3" json:"took,omitempty"`
-	Stdout string               `protobuf:"bytes,6,opt,name=stdout,proto3" json:"stdout,omitempty"`
-	Stderr string               `protobuf:"bytes,7,opt,name=stderr,proto3" json:"stderr,omitempty"`
+	Took *durationpb.Duration `protobuf:"bytes,5,opt,name=took,proto3" json:"took,omitempty"`
+	// Captured standard output.
+	Stdout string `protobuf:"bytes,6,opt,name=stdout,proto3" json:"stdout,omitempty"`
+	// Captured standard error.
+	Stderr string `protobuf:"bytes,7,opt,name=stderr,proto3" json:"stderr,omitempty"`
 	// Parsed directive JSON returned by the hook; empty if none.
 	Directive string `protobuf:"bytes,8,opt,name=directive,proto3" json:"directive,omitempty"`
 	// True if stdout or stderr exceeded the 1 MB capture limit.
@@ -1686,16 +2059,23 @@ func (x *Run) GetTruncated() bool {
 	return false
 }
 
+// Hooks of an event to run against a sample payload.
 type TestRequest struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	Event   string                 `protobuf:"bytes,2,opt,name=event,proto3" json:"event,omitempty"`
-	// Specific command to run; runs all hooks for the event when empty.
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Profile name; defaults to the active profile when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Event to test; an event that takes no shell hook is refused with the list of valid events.
+	Event string `protobuf:"bytes,2,opt,name=event,proto3" json:"event,omitempty"`
+	// Command of one hook to run; empty runs every hook of the event.
 	Command string `protobuf:"bytes,3,opt,name=command,proto3" json:"command,omitempty"`
-	// Tool name included in the sample event; filters matching tool hooks when command is empty.
+	// Tool name of the sample call for tool events; a hook whose matcher excludes it is refused when command is given and skipped
+	// otherwise. When empty, each hook gets terminal when its matcher covers it, else the first tool of the profile its matcher covers.
 	Tool string `protobuf:"bytes,4,opt,name=tool,proto3" json:"tool,omitempty"`
-	// JSON object merged onto the sample event payload; ignored when empty.
-	Payload       string `protobuf:"bytes,5,opt,name=payload,proto3" json:"payload,omitempty"`
+	// JSON object whose fields replace those of the sample event payload; ignored when empty.
+	Payload string `protobuf:"bytes,5,opt,name=payload,proto3" json:"payload,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,6,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1765,10 +2145,24 @@ func (x *TestRequest) GetPayload() string {
 	return ""
 }
 
+func (x *TestRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+// One hook a test ran, or skipped.
 type Tested struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Command       string                 `protobuf:"bytes,1,opt,name=command,proto3" json:"command,omitempty"`
-	Run           *Run                   `protobuf:"bytes,2,opt,name=run,proto3" json:"run,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Command of the hook as written.
+	Command string `protobuf:"bytes,1,opt,name=command,proto3" json:"command,omitempty"`
+	// Result of the run; unset when the hook was skipped.
+	Run *Run `protobuf:"bytes,2,opt,name=run,proto3" json:"run,omitempty"`
+	// Tool name of the sample call the hook received; empty for events that are not tool calls.
+	Tool string `protobuf:"bytes,3,opt,name=tool,proto3" json:"tool,omitempty"`
+	// Why the hook did not run, such as a matcher that covers no tool of the profile; empty when it ran.
+	Skipped       string `protobuf:"bytes,4,opt,name=skipped,proto3" json:"skipped,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1817,9 +2211,27 @@ func (x *Tested) GetRun() *Run {
 	return nil
 }
 
+func (x *Tested) GetTool() string {
+	if x != nil {
+		return x.Tool
+	}
+	return ""
+}
+
+func (x *Tested) GetSkipped() string {
+	if x != nil {
+		return x.Skipped
+	}
+	return ""
+}
+
+// Hooks a test ran.
 type TestResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Runs          []*Tested              `protobuf:"bytes,1,rep,name=runs,proto3" json:"runs,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// One entry per hook of the event, in listing order.
+	Runs []*Tested `protobuf:"bytes,1,rep,name=runs,proto3" json:"runs,omitempty"`
+	// Tool name of the sample call when the request named a command or a tool; empty otherwise.
+	Tool          string `protobuf:"bytes,2,opt,name=tool,proto3" json:"tool,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1861,12 +2273,25 @@ func (x *TestResponse) GetRuns() []*Tested {
 	return nil
 }
 
+func (x *TestResponse) GetTool() string {
+	if x != nil {
+		return x.Tool
+	}
+	return ""
+}
+
+// Hooks to check.
 type CheckRequest struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Target hook filter; checks all hooks when both event and command are empty.
-	Event         string `protobuf:"bytes,2,opt,name=event,proto3" json:"event,omitempty"`
-	Command       string `protobuf:"bytes,3,opt,name=command,proto3" json:"command,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Profile name; defaults to the active profile when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Event of the hook to check; checks all hooks when both event and command are empty.
+	Event string `protobuf:"bytes,2,opt,name=event,proto3" json:"event,omitempty"`
+	// Command of the hook to check.
+	Command string `protobuf:"bytes,3,opt,name=command,proto3" json:"command,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,4,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1922,28 +2347,43 @@ func (x *CheckRequest) GetCommand() string {
 	return ""
 }
 
+func (x *CheckRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
 // Diagnostic check result for a single hook.
 type Checked struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Event   string                 `protobuf:"bytes,1,opt,name=event,proto3" json:"event,omitempty"`
-	Command string                 `protobuf:"bytes,2,opt,name=command,proto3" json:"command,omitempty"`
-	Timeout int32                  `protobuf:"varint,3,opt,name=timeout,proto3" json:"timeout,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Event the hook runs on.
+	Event string `protobuf:"bytes,1,opt,name=event,proto3" json:"event,omitempty"`
+	// Command of the hook as written.
+	Command string `protobuf:"bytes,2,opt,name=command,proto3" json:"command,omitempty"`
+	// Timeout in seconds.
+	Timeout int32 `protobuf:"varint,3,opt,name=timeout,proto3" json:"timeout,omitempty"`
 	// True if the referenced script exists and is executable.
 	Runnable bool `protobuf:"varint,4,opt,name=runnable,proto3" json:"runnable,omitempty"`
-	Allowed  bool `protobuf:"varint,5,opt,name=allowed,proto3" json:"allowed,omitempty"`
+	// True if the hook may run: approved, held in memory, or approved automatically.
+	Allowed bool `protobuf:"varint,5,opt,name=allowed,proto3" json:"allowed,omitempty"`
 	// Approval timestamp; unset if unknown or auto-approved.
 	ApprovedAt *timestamppb.Timestamp `protobuf:"bytes,6,opt,name=approved_at,json=approvedAt,proto3" json:"approved_at,omitempty"`
-	// Script comparison state against the approved version and modification timestamps.
-	Compared   bool                   `protobuf:"varint,7,opt,name=compared,proto3" json:"compared,omitempty"`
-	Changed    bool                   `protobuf:"varint,8,opt,name=changed,proto3" json:"changed,omitempty"`
+	// True if the allowlist recorded what the script was, so a change could be looked for.
+	Compared bool `protobuf:"varint,7,opt,name=compared,proto3" json:"compared,omitempty"`
+	// True if the script changed since approval.
+	Changed bool `protobuf:"varint,8,opt,name=changed,proto3" json:"changed,omitempty"`
+	// Script modification time recorded at approval; unset if unknown.
 	ChangedWas *timestamppb.Timestamp `protobuf:"bytes,9,opt,name=changed_was,json=changedWas,proto3" json:"changed_was,omitempty"`
+	// Script modification time now; unset if unknown.
 	ChangedNow *timestamppb.Timestamp `protobuf:"bytes,10,opt,name=changed_now,json=changedNow,proto3" json:"changed_now,omitempty"`
 	// Sample event test execution; unset if not allowed or not runnable.
 	Run *Run `protobuf:"bytes,11,opt,name=run,proto3" json:"run,omitempty"`
 	// Output classification from a finished run: empty, json, or invalid.
-	Output   string `protobuf:"bytes,12,opt,name=output,proto3" json:"output,omitempty"`
-	Problems int32  `protobuf:"varint,13,opt,name=problems,proto3" json:"problems,omitempty"`
-	// True if explicitly listed on the allowlist; false when running via global acceptance or auto-accept.
+	Output string `protobuf:"bytes,12,opt,name=output,proto3" json:"output,omitempty"`
+	// Number of problems found.
+	Problems int32 `protobuf:"varint,13,opt,name=problems,proto3" json:"problems,omitempty"`
+	// True if explicitly listed on the allowlist; false when running via automatic approval or an approval held in memory.
 	Listed        bool `protobuf:"varint,14,opt,name=listed,proto3" json:"listed,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2077,9 +2517,11 @@ func (x *Checked) GetListed() bool {
 	return false
 }
 
+// Hooks checked.
 type CheckResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Checks        []*Checked             `protobuf:"bytes,1,rep,name=checks,proto3" json:"checks,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// One entry per checked hook.
+	Checks        []*Checked `protobuf:"bytes,1,rep,name=checks,proto3" json:"checks,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2121,9 +2563,11 @@ func (x *CheckResponse) GetChecks() []*Checked {
 	return nil
 }
 
+// Profile whose hooks to approve.
 type AcceptRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Profile       string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Profile name; defaults to the active profile when empty.
+	Profile       string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2165,10 +2609,15 @@ func (x *AcceptRequest) GetProfile() string {
 	return ""
 }
 
+// Hooks approved by Accept.
 type AcceptResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Number of hooks and hook folders approved.
-	Allowed       int32 `protobuf:"varint,1,opt,name=allowed,proto3" json:"allowed,omitempty"`
+	Allowed int32 `protobuf:"varint,1,opt,name=allowed,proto3" json:"allowed,omitempty"`
+	// True if some approvals hold only until the server restarts, because the allowlist could not be written.
+	Unsaved bool `protobuf:"varint,2,opt,name=unsaved,proto3" json:"unsaved,omitempty"`
+	// User-facing summary of what was approved.
+	Said          string `protobuf:"bytes,3,opt,name=said,proto3" json:"said,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2210,20 +2659,287 @@ func (x *AcceptResponse) GetAllowed() int32 {
 	return 0
 }
 
+func (x *AcceptResponse) GetUnsaved() bool {
+	if x != nil {
+		return x.Unsaved
+	}
+	return false
+}
+
+func (x *AcceptResponse) GetSaid() string {
+	if x != nil {
+		return x.Said
+	}
+	return ""
+}
+
+// Tool matcher pattern to evaluate.
+type MatchRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Profile name; defaults to the active profile when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Event the matcher is for; a pattern on an event that is not a tool call is reported invalid. Empty evaluates the pattern as for
+	// a tool event.
+	Event string `protobuf:"bytes,2,opt,name=event,proto3" json:"event,omitempty"`
+	// Tool name pattern: tool names joined by |, or a regular expression a whole tool name must match. Empty or * matches every tool.
+	Matcher       string `protobuf:"bytes,3,opt,name=matcher,proto3" json:"matcher,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *MatchRequest) Reset() {
+	*x = MatchRequest{}
+	mi := &file_icebath_plugins_hooks_v1_hooks_proto_msgTypes[26]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *MatchRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*MatchRequest) ProtoMessage() {}
+
+func (x *MatchRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_hooks_v1_hooks_proto_msgTypes[26]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use MatchRequest.ProtoReflect.Descriptor instead.
+func (*MatchRequest) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_hooks_v1_hooks_proto_rawDescGZIP(), []int{26}
+}
+
+func (x *MatchRequest) GetProfile() string {
+	if x != nil {
+		return x.Profile
+	}
+	return ""
+}
+
+func (x *MatchRequest) GetEvent() string {
+	if x != nil {
+		return x.Event
+	}
+	return ""
+}
+
+func (x *MatchRequest) GetMatcher() string {
+	if x != nil {
+		return x.Matcher
+	}
+	return ""
+}
+
+// Evaluation of a tool matcher pattern against the tools of a profile.
+type MatchResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// True if the pattern can be saved for the event.
+	Valid bool `protobuf:"varint,1,opt,name=valid,proto3" json:"valid,omitempty"`
+	// Why the pattern cannot be saved, as a full sentence; empty when valid.
+	Problem string `protobuf:"bytes,2,opt,name=problem,proto3" json:"problem,omitempty"`
+	// Alternatives of the pattern, split at each | outside parentheses and brackets.
+	Named []string `protobuf:"bytes,3,rep,name=named,proto3" json:"named,omitempty"`
+	// Every tool a session of the profile can call, ordered by group then title.
+	Tools []*MatchedTool `protobuf:"bytes,4,rep,name=tools,proto3" json:"tools,omitempty"`
+	// The tools the pattern names in words, such as "Shell and Write file" or "every tool".
+	Words         string `protobuf:"bytes,5,opt,name=words,proto3" json:"words,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *MatchResponse) Reset() {
+	*x = MatchResponse{}
+	mi := &file_icebath_plugins_hooks_v1_hooks_proto_msgTypes[27]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *MatchResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*MatchResponse) ProtoMessage() {}
+
+func (x *MatchResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_hooks_v1_hooks_proto_msgTypes[27]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use MatchResponse.ProtoReflect.Descriptor instead.
+func (*MatchResponse) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_hooks_v1_hooks_proto_rawDescGZIP(), []int{27}
+}
+
+func (x *MatchResponse) GetValid() bool {
+	if x != nil {
+		return x.Valid
+	}
+	return false
+}
+
+func (x *MatchResponse) GetProblem() string {
+	if x != nil {
+		return x.Problem
+	}
+	return ""
+}
+
+func (x *MatchResponse) GetNamed() []string {
+	if x != nil {
+		return x.Named
+	}
+	return nil
+}
+
+func (x *MatchResponse) GetTools() []*MatchedTool {
+	if x != nil {
+		return x.Tools
+	}
+	return nil
+}
+
+func (x *MatchResponse) GetWords() string {
+	if x != nil {
+		return x.Words
+	}
+	return ""
+}
+
+// A tool and how a matcher pattern covers it.
+type MatchedTool struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Tool name, the value a matcher names.
+	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	// Display title.
+	Title string `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
+	// One-line description.
+	About string `protobuf:"bytes,3,opt,name=about,proto3" json:"about,omitempty"`
+	// Group heading the tool is listed under.
+	Group string `protobuf:"bytes,4,opt,name=group,proto3" json:"group,omitempty"`
+	// True if one alternative of the pattern is exactly this tool name.
+	Named bool `protobuf:"varint,5,opt,name=named,proto3" json:"named,omitempty"`
+	// True if the pattern matches this tool without naming it, such as web_search for web_.*.
+	Covered       bool `protobuf:"varint,6,opt,name=covered,proto3" json:"covered,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *MatchedTool) Reset() {
+	*x = MatchedTool{}
+	mi := &file_icebath_plugins_hooks_v1_hooks_proto_msgTypes[28]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *MatchedTool) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*MatchedTool) ProtoMessage() {}
+
+func (x *MatchedTool) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_hooks_v1_hooks_proto_msgTypes[28]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use MatchedTool.ProtoReflect.Descriptor instead.
+func (*MatchedTool) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_hooks_v1_hooks_proto_rawDescGZIP(), []int{28}
+}
+
+func (x *MatchedTool) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *MatchedTool) GetTitle() string {
+	if x != nil {
+		return x.Title
+	}
+	return ""
+}
+
+func (x *MatchedTool) GetAbout() string {
+	if x != nil {
+		return x.About
+	}
+	return ""
+}
+
+func (x *MatchedTool) GetGroup() string {
+	if x != nil {
+		return x.Group
+	}
+	return ""
+}
+
+func (x *MatchedTool) GetNamed() bool {
+	if x != nil {
+		return x.Named
+	}
+	return false
+}
+
+func (x *MatchedTool) GetCovered() bool {
+	if x != nil {
+		return x.Covered
+	}
+	return false
+}
+
+// Outbound webhook to add.
 type AddWebhookRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Profile name; defaults to the active profile when empty.
 	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Target webhook URL and subscribed event names.
-	Url           string   `protobuf:"bytes,2,opt,name=url,proto3" json:"url,omitempty"`
-	Events        []string `protobuf:"bytes,3,rep,name=events,proto3" json:"events,omitempty"`
+	// Target webhook URL.
+	Url string `protobuf:"bytes,2,opt,name=url,proto3" json:"url,omitempty"`
+	// Subscribed event names.
+	Events []string `protobuf:"bytes,3,rep,name=events,proto3" json:"events,omitempty"`
+	// Display name; empty leaves it unnamed.
+	Name string `protobuf:"bytes,4,opt,name=name,proto3" json:"name,omitempty"`
+	// Tool name pattern for tool events; empty or * for every tool.
+	Matcher string `protobuf:"bytes,5,opt,name=matcher,proto3" json:"matcher,omitempty"`
+	// Request timeout in seconds; 0 uses the default.
+	Timeout int32 `protobuf:"varint,6,opt,name=timeout,proto3" json:"timeout,omitempty"`
+	// Signing secret; empty sends unsigned requests unless secret_env names a variable.
+	Secret string `protobuf:"bytes,7,opt,name=secret,proto3" json:"secret,omitempty"`
+	// Environment variable that holds the signing secret; it takes precedence over secret.
+	SecretEnv string `protobuf:"bytes,8,opt,name=secret_env,json=secretEnv,proto3" json:"secret_env,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,9,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *AddWebhookRequest) Reset() {
 	*x = AddWebhookRequest{}
-	mi := &file_icebath_plugins_hooks_v1_hooks_proto_msgTypes[26]
+	mi := &file_icebath_plugins_hooks_v1_hooks_proto_msgTypes[29]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2235,7 +2951,7 @@ func (x *AddWebhookRequest) String() string {
 func (*AddWebhookRequest) ProtoMessage() {}
 
 func (x *AddWebhookRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_hooks_v1_hooks_proto_msgTypes[26]
+	mi := &file_icebath_plugins_hooks_v1_hooks_proto_msgTypes[29]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2248,7 +2964,7 @@ func (x *AddWebhookRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AddWebhookRequest.ProtoReflect.Descriptor instead.
 func (*AddWebhookRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_hooks_v1_hooks_proto_rawDescGZIP(), []int{26}
+	return file_icebath_plugins_hooks_v1_hooks_proto_rawDescGZIP(), []int{29}
 }
 
 func (x *AddWebhookRequest) GetProfile() string {
@@ -2272,22 +2988,81 @@ func (x *AddWebhookRequest) GetEvents() []string {
 	return nil
 }
 
+func (x *AddWebhookRequest) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *AddWebhookRequest) GetMatcher() string {
+	if x != nil {
+		return x.Matcher
+	}
+	return ""
+}
+
+func (x *AddWebhookRequest) GetTimeout() int32 {
+	if x != nil {
+		return x.Timeout
+	}
+	return 0
+}
+
+func (x *AddWebhookRequest) GetSecret() string {
+	if x != nil {
+		return x.Secret
+	}
+	return ""
+}
+
+func (x *AddWebhookRequest) GetSecretEnv() string {
+	if x != nil {
+		return x.SecretEnv
+	}
+	return ""
+}
+
+func (x *AddWebhookRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+// Outbound webhook to change.
 type EditWebhookRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Profile name; defaults to the active profile when empty.
 	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Target webhook key.
+	// Webhook key, name or URL as written; a name or URL that several webhooks share is refused with their keys.
 	Key string `protobuf:"bytes,2,opt,name=key,proto3" json:"key,omitempty"`
-	// Field name and YAML-encoded replacement value; "null" resets to default.
-	Field         string `protobuf:"bytes,3,opt,name=field,proto3" json:"field,omitempty"`
-	Value         string `protobuf:"bytes,4,opt,name=value,proto3" json:"value,omitempty"`
+	// Field names to update (url, events, name, matcher, timeout, secret, secret_env); an empty value resets a field to its default.
+	Fields []string `protobuf:"bytes,3,rep,name=fields,proto3" json:"fields,omitempty"`
+	// Replacement URL when fields names url.
+	Url string `protobuf:"bytes,4,opt,name=url,proto3" json:"url,omitempty"`
+	// Replacement subscribed events when fields names events.
+	Events []string `protobuf:"bytes,5,rep,name=events,proto3" json:"events,omitempty"`
+	// Replacement display name when fields names name.
+	Name string `protobuf:"bytes,6,opt,name=name,proto3" json:"name,omitempty"`
+	// Replacement tool name pattern when fields names matcher; empty or * matches every tool.
+	Matcher string `protobuf:"bytes,7,opt,name=matcher,proto3" json:"matcher,omitempty"`
+	// Replacement timeout in seconds when fields names timeout; 0 resets it.
+	Timeout int32 `protobuf:"varint,8,opt,name=timeout,proto3" json:"timeout,omitempty"`
+	// Replacement signing secret when fields names secret; the masked placeholder keeps the stored secret.
+	Secret string `protobuf:"bytes,9,opt,name=secret,proto3" json:"secret,omitempty"`
+	// Replacement environment variable for the signing secret when fields names secret_env.
+	SecretEnv string `protobuf:"bytes,10,opt,name=secret_env,json=secretEnv,proto3" json:"secret_env,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,11,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *EditWebhookRequest) Reset() {
 	*x = EditWebhookRequest{}
-	mi := &file_icebath_plugins_hooks_v1_hooks_proto_msgTypes[27]
+	mi := &file_icebath_plugins_hooks_v1_hooks_proto_msgTypes[30]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2299,7 +3074,7 @@ func (x *EditWebhookRequest) String() string {
 func (*EditWebhookRequest) ProtoMessage() {}
 
 func (x *EditWebhookRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_hooks_v1_hooks_proto_msgTypes[27]
+	mi := &file_icebath_plugins_hooks_v1_hooks_proto_msgTypes[30]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2312,7 +3087,7 @@ func (x *EditWebhookRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EditWebhookRequest.ProtoReflect.Descriptor instead.
 func (*EditWebhookRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_hooks_v1_hooks_proto_rawDescGZIP(), []int{27}
+	return file_icebath_plugins_hooks_v1_hooks_proto_rawDescGZIP(), []int{30}
 }
 
 func (x *EditWebhookRequest) GetProfile() string {
@@ -2329,33 +3104,86 @@ func (x *EditWebhookRequest) GetKey() string {
 	return ""
 }
 
-func (x *EditWebhookRequest) GetField() string {
+func (x *EditWebhookRequest) GetFields() []string {
 	if x != nil {
-		return x.Field
+		return x.Fields
+	}
+	return nil
+}
+
+func (x *EditWebhookRequest) GetUrl() string {
+	if x != nil {
+		return x.Url
 	}
 	return ""
 }
 
-func (x *EditWebhookRequest) GetValue() string {
+func (x *EditWebhookRequest) GetEvents() []string {
 	if x != nil {
-		return x.Value
+		return x.Events
+	}
+	return nil
+}
+
+func (x *EditWebhookRequest) GetName() string {
+	if x != nil {
+		return x.Name
 	}
 	return ""
 }
 
+func (x *EditWebhookRequest) GetMatcher() string {
+	if x != nil {
+		return x.Matcher
+	}
+	return ""
+}
+
+func (x *EditWebhookRequest) GetTimeout() int32 {
+	if x != nil {
+		return x.Timeout
+	}
+	return 0
+}
+
+func (x *EditWebhookRequest) GetSecret() string {
+	if x != nil {
+		return x.Secret
+	}
+	return ""
+}
+
+func (x *EditWebhookRequest) GetSecretEnv() string {
+	if x != nil {
+		return x.SecretEnv
+	}
+	return ""
+}
+
+func (x *EditWebhookRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+// Outbound webhook to remove.
 type RemoveWebhookRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Profile name; defaults to the active profile when empty.
 	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Target webhook key.
-	Key           string `protobuf:"bytes,2,opt,name=key,proto3" json:"key,omitempty"`
+	// Webhook key, name or URL as written.
+	Key string `protobuf:"bytes,2,opt,name=key,proto3" json:"key,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,3,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *RemoveWebhookRequest) Reset() {
 	*x = RemoveWebhookRequest{}
-	mi := &file_icebath_plugins_hooks_v1_hooks_proto_msgTypes[28]
+	mi := &file_icebath_plugins_hooks_v1_hooks_proto_msgTypes[31]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2367,7 +3195,7 @@ func (x *RemoveWebhookRequest) String() string {
 func (*RemoveWebhookRequest) ProtoMessage() {}
 
 func (x *RemoveWebhookRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_hooks_v1_hooks_proto_msgTypes[28]
+	mi := &file_icebath_plugins_hooks_v1_hooks_proto_msgTypes[31]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2380,7 +3208,7 @@ func (x *RemoveWebhookRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RemoveWebhookRequest.ProtoReflect.Descriptor instead.
 func (*RemoveWebhookRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_hooks_v1_hooks_proto_rawDescGZIP(), []int{28}
+	return file_icebath_plugins_hooks_v1_hooks_proto_rawDescGZIP(), []int{31}
 }
 
 func (x *RemoveWebhookRequest) GetProfile() string {
@@ -2397,17 +3225,32 @@ func (x *RemoveWebhookRequest) GetKey() string {
 	return ""
 }
 
+func (x *RemoveWebhookRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+// Outbound webhook to send a sample event to.
 type TestWebhookRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Profile       string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	Key           string                 `protobuf:"bytes,2,opt,name=key,proto3" json:"key,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Profile name; defaults to the active profile when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Webhook key, name or URL as written.
+	Key string `protobuf:"bytes,2,opt,name=key,proto3" json:"key,omitempty"`
+	// Subscribed event to send a sample of; empty sends the first subscribed event.
+	Event string `protobuf:"bytes,3,opt,name=event,proto3" json:"event,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,4,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *TestWebhookRequest) Reset() {
 	*x = TestWebhookRequest{}
-	mi := &file_icebath_plugins_hooks_v1_hooks_proto_msgTypes[29]
+	mi := &file_icebath_plugins_hooks_v1_hooks_proto_msgTypes[32]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2419,7 +3262,7 @@ func (x *TestWebhookRequest) String() string {
 func (*TestWebhookRequest) ProtoMessage() {}
 
 func (x *TestWebhookRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_hooks_v1_hooks_proto_msgTypes[29]
+	mi := &file_icebath_plugins_hooks_v1_hooks_proto_msgTypes[32]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2432,7 +3275,7 @@ func (x *TestWebhookRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TestWebhookRequest.ProtoReflect.Descriptor instead.
 func (*TestWebhookRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_hooks_v1_hooks_proto_rawDescGZIP(), []int{29}
+	return file_icebath_plugins_hooks_v1_hooks_proto_rawDescGZIP(), []int{32}
 }
 
 func (x *TestWebhookRequest) GetProfile() string {
@@ -2449,21 +3292,38 @@ func (x *TestWebhookRequest) GetKey() string {
 	return ""
 }
 
+func (x *TestWebhookRequest) GetEvent() string {
+	if x != nil {
+		return x.Event
+	}
+	return ""
+}
+
+func (x *TestWebhookRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+// Outcome of a webhook test.
 type TestWebhookResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// True if the webhook endpoint accepted the sample request.
 	Ok bool `protobuf:"varint,1,opt,name=ok,proto3" json:"ok,omitempty"`
-	// HTTP response status code; 0 if unreachable.
+	// HTTP response status code; 0 if unreachable or paused.
 	Status int32 `protobuf:"varint,2,opt,name=status,proto3" json:"status,omitempty"`
 	// User-facing result summary.
-	Said          string `protobuf:"bytes,3,opt,name=said,proto3" json:"said,omitempty"`
+	Said string `protobuf:"bytes,3,opt,name=said,proto3" json:"said,omitempty"`
+	// True if nothing was sent because the webhook is paused.
+	Paused        bool `protobuf:"varint,4,opt,name=paused,proto3" json:"paused,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *TestWebhookResponse) Reset() {
 	*x = TestWebhookResponse{}
-	mi := &file_icebath_plugins_hooks_v1_hooks_proto_msgTypes[30]
+	mi := &file_icebath_plugins_hooks_v1_hooks_proto_msgTypes[33]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2475,7 +3335,7 @@ func (x *TestWebhookResponse) String() string {
 func (*TestWebhookResponse) ProtoMessage() {}
 
 func (x *TestWebhookResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_hooks_v1_hooks_proto_msgTypes[30]
+	mi := &file_icebath_plugins_hooks_v1_hooks_proto_msgTypes[33]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2488,7 +3348,7 @@ func (x *TestWebhookResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TestWebhookResponse.ProtoReflect.Descriptor instead.
 func (*TestWebhookResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_hooks_v1_hooks_proto_rawDescGZIP(), []int{30}
+	return file_icebath_plugins_hooks_v1_hooks_proto_rawDescGZIP(), []int{33}
 }
 
 func (x *TestWebhookResponse) GetOk() bool {
@@ -2512,11 +3372,18 @@ func (x *TestWebhookResponse) GetSaid() string {
 	return ""
 }
 
+func (x *TestWebhookResponse) GetPaused() bool {
+	if x != nil {
+		return x.Paused
+	}
+	return false
+}
+
 var File_icebath_plugins_hooks_v1_hooks_proto protoreflect.FileDescriptor
 
 const file_icebath_plugins_hooks_v1_hooks_proto_rawDesc = "" +
 	"\n" +
-	"$icebath/plugins/hooks/v1/hooks.proto\x12\x18icebath.plugins.hooks.v1\x1a\x1egoogle/protobuf/duration.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\x97\x02\n" +
+	"$icebath/plugins/hooks/v1/hooks.proto\x12\x18icebath.plugins.hooks.v1\x1a\x1egoogle/protobuf/duration.proto\x1a\x1fgoogle/protobuf/timestamp.proto\x1a icebath/options/v1/options.proto\"\x97\x02\n" +
 	"\aLastRun\x12*\n" +
 	"\x02at\x18\x01 \x01(\v2\x1a.google.protobuf.TimestampR\x02at\x12-\n" +
 	"\x04took\x18\x02 \x01(\v2\x19.google.protobuf.DurationR\x04took\x12\x18\n" +
@@ -2525,7 +3392,7 @@ const file_icebath_plugins_hooks_v1_hooks_proto_rawDesc = "" +
 	"\afailure\x18\x05 \x01(\tR\afailure\x12\x1a\n" +
 	"\bfailures\x18\x06 \x01(\x05R\bfailures\x12\x14\n" +
 	"\x05lates\x18\a \x01(\x05R\x05lates\x12\x12\n" +
-	"\x04runs\x18\b \x01(\x05R\x04runs\"\xfc\x03\n" +
+	"\x04runs\x18\b \x01(\x05R\x04runs\"\x9e\x05\n" +
 	"\x06Folder\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x14\n" +
 	"\x05title\x18\x02 \x01(\tR\x05title\x12 \n" +
@@ -2546,28 +3413,42 @@ const file_icebath_plugins_hooks_v1_hooks_proto_rawDesc = "" +
 	"\aproblem\x18\x0f \x01(\tR\aproblem\x12\x14\n" +
 	"\x05notes\x18\x10 \x03(\tR\x05notes\x125\n" +
 	"\x04last\x18\x11 \x01(\v2!.icebath.plugins.hooks.v1.LastRunR\x04last\x12\x18\n" +
-	"\aunfired\x18\x12 \x03(\tR\aunfired\"*\n" +
+	"\aunfired\x18\x12 \x03(\tR\aunfired\x12>\n" +
+	"\bapproval\x18\x13 \x01(\x0e2\".icebath.plugins.hooks.v1.ApprovalR\bapproval\x12\x12\n" +
+	"\x04runs\x18\x14 \x01(\bR\x04runs\x12\x18\n" +
+	"\apending\x18\x15 \x01(\bR\apending\x12\x18\n" +
+	"\afailing\x18\x16 \x01(\bR\afailing\x12\x18\n" +
+	"\apresent\x18\x17 \x01(\bR\apresent\"*\n" +
 	"\x04Site\x12\x0e\n" +
 	"\x02by\x18\x01 \x01(\tR\x02by\x12\x12\n" +
-	"\x04when\x18\x02 \x01(\tR\x04when\"\x85\x01\n" +
+	"\x04when\x18\x02 \x01(\tR\x04when\"\x8d\x02\n" +
 	"\x05Point\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x18\n" +
 	"\aexample\x18\x02 \x01(\tR\aexample\x12\x18\n" +
 	"\aanswers\x18\x03 \x03(\tR\aanswers\x124\n" +
-	"\x05sites\x18\x04 \x03(\v2\x1e.icebath.plugins.hooks.v1.SiteR\x05sites\"=\n" +
+	"\x05sites\x18\x04 \x03(\v2\x1e.icebath.plugins.hooks.v1.SiteR\x05sites\x12\x14\n" +
+	"\x05title\x18\x05 \x01(\tR\x05title\x12\x14\n" +
+	"\x05about\x18\x06 \x01(\tR\x05about\x12\x14\n" +
+	"\x05group\x18\a \x01(\tR\x05group\x12\x12\n" +
+	"\x04tool\x18\b \x01(\bR\x04tool\x12\x1a\n" +
+	"\bblocking\x18\t \x01(\bR\bblocking\x12\x14\n" +
+	"\x05shell\x18\n" +
+	" \x01(\bR\x05shell\"=\n" +
 	"\rFolderRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\"S\n" +
 	"\x13SwitchFolderRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x0e\n" +
-	"\x02on\x18\x03 \x01(\bR\x02on\"W\n" +
+	"\x02on\x18\x03 \x01(\bR\x02on\"v\n" +
 	"\x11TestFolderRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x14\n" +
-	"\x05event\x18\x03 \x01(\tR\x05event\"'\n" +
+	"\x05event\x18\x03 \x01(\tR\x05event\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x04 \x01(\tR\trequestId\"'\n" +
 	"\vListRequest\x12\x18\n" +
-	"\aprofile\x18\x01 \x01(\tR\aprofile\"\xa7\x04\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\"\xf0\x05\n" +
 	"\x04Hook\x12\x14\n" +
 	"\x05event\x18\x01 \x01(\tR\x05event\x12\x18\n" +
 	"\acommand\x18\x02 \x01(\tR\acommand\x12\x18\n" +
@@ -2589,7 +3470,13 @@ const file_icebath_plugins_hooks_v1_hooks_proto_rawDesc = "" +
 	"\bblocking\x18\r \x01(\bR\bblocking\x12\x18\n" +
 	"\aunasked\x18\x0e \x01(\bR\aunasked\x125\n" +
 	"\x04last\x18\x0f \x01(\v2!.icebath.plugins.hooks.v1.LastRunR\x04last\x12\x18\n" +
-	"\aunfired\x18\x10 \x01(\bR\aunfired\"\xba\x02\n" +
+	"\aunfired\x18\x10 \x01(\bR\aunfired\x12#\n" +
+	"\rmatcher_words\x18\x11 \x01(\tR\fmatcherWords\x12>\n" +
+	"\bapproval\x18\x12 \x01(\x0e2\".icebath.plugins.hooks.v1.ApprovalR\bapproval\x12\x12\n" +
+	"\x04runs\x18\x13 \x01(\bR\x04runs\x12\x18\n" +
+	"\apending\x18\x14 \x01(\bR\apending\x12\x18\n" +
+	"\afailing\x18\x15 \x01(\bR\afailing\x12\x1a\n" +
+	"\brunnable\x18\x16 \x01(\bR\brunnable\"\xf8\x02\n" +
 	"\aWebhook\x12\x14\n" +
 	"\x05label\x18\x01 \x01(\tR\x05label\x12\x10\n" +
 	"\x03url\x18\x02 \x01(\tR\x03url\x12\x16\n" +
@@ -2603,9 +3490,11 @@ const file_icebath_plugins_hooks_v1_hooks_proto_rawDesc = "" +
 	"secret_env\x18\t \x01(\tR\tsecretEnv\x12\x14\n" +
 	"\x05state\x18\n" +
 	" \x01(\tR\x05state\x12\x12\n" +
-	"\x04tool\x18\v \x01(\bR\x04tool\x12\x1a\n" +
-	"\bunsigned\x18\f \x01(\tR\bunsigned\x12\x18\n" +
-	"\aunfired\x18\r \x03(\tR\aunfired\"\x9c\x03\n" +
+	"\x04tool\x18\v \x01(\bR\x04tool\x12\x1b\n" +
+	"\tpaused_by\x18\f \x01(\tR\bpausedBy\x12\x18\n" +
+	"\aunfired\x18\r \x03(\tR\aunfired\x12#\n" +
+	"\rmatcher_words\x18\x0e \x01(\tR\fmatcherWords\x12\x16\n" +
+	"\x06paused\x18\x0f \x01(\bR\x06paused\"\xb6\x03\n" +
 	"\fListResponse\x124\n" +
 	"\x05hooks\x18\x01 \x03(\v2\x1e.icebath.plugins.hooks.v1.HookR\x05hooks\x12=\n" +
 	"\bwebhooks\x18\x02 \x03(\v2!.icebath.plugins.hooks.v1.WebhookR\bwebhooks\x12\x16\n" +
@@ -2619,7 +3508,8 @@ const file_icebath_plugins_hooks_v1_hooks_proto_rawDesc = "" +
 	"folders_on\x18\b \x01(\bR\tfoldersOn\x12\x14\n" +
 	"\x05roots\x18\t \x03(\tR\x05roots\x12=\n" +
 	"\tdescribed\x18\n" +
-	" \x03(\v2\x1f.icebath.plugins.hooks.v1.PointR\tdescribed\"\xc1\x01\n" +
+	" \x03(\v2\x1f.icebath.plugins.hooks.v1.PointR\tdescribed\x12\x18\n" +
+	"\apending\x18\v \x01(\x05R\apending\"\xe0\x01\n" +
 	"\n" +
 	"AddRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x14\n" +
@@ -2629,7 +3519,9 @@ const file_icebath_plugins_hooks_v1_hooks_proto_rawDesc = "" +
 	"\atimeout\x18\x05 \x01(\x05R\atimeout\x12\x1f\n" +
 	"\vfail_closed\x18\x06 \x01(\bR\n" +
 	"failClosed\x12\x14\n" +
-	"\x05allow\x18\a \x01(\bR\x05allow\"\xd4\x01\n" +
+	"\x05allow\x18\a \x01(\bR\x05allow\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\b \x01(\tR\trequestId\"\x8e\x02\n" +
 	"\vEditRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x14\n" +
 	"\x05event\x18\x02 \x01(\tR\x05event\x12\x18\n" +
@@ -2639,11 +3531,17 @@ const file_icebath_plugins_hooks_v1_hooks_proto_rawDesc = "" +
 	"\amatcher\x18\x06 \x01(\tR\amatcher\x12\x18\n" +
 	"\atimeout\x18\a \x01(\x05R\atimeout\x12\x1f\n" +
 	"\vfail_closed\x18\b \x01(\bR\n" +
-	"failClosed\"Y\n" +
+	"failClosed\x12\x19\n" +
+	"\bevent_to\x18\t \x01(\tR\aeventTo\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\n" +
+	" \x01(\tR\trequestId\"x\n" +
 	"\rRemoveRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x14\n" +
 	"\x05event\x18\x02 \x01(\tR\x05event\x12\x18\n" +
-	"\acommand\x18\x03 \x01(\tR\acommand\"X\n" +
+	"\acommand\x18\x03 \x01(\tR\acommand\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x04 \x01(\tR\trequestId\"X\n" +
 	"\fAllowRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x14\n" +
 	"\x05event\x18\x02 \x01(\tR\x05event\x12\x18\n" +
@@ -2651,12 +3549,14 @@ const file_icebath_plugins_hooks_v1_hooks_proto_rawDesc = "" +
 	"\rRevokeRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x14\n" +
 	"\x05event\x18\x02 \x01(\tR\x05event\x12\x18\n" +
-	"\acommand\x18\x03 \x01(\tR\acommand\"\x8e\x01\n" +
+	"\acommand\x18\x03 \x01(\tR\acommand\"\xbc\x01\n" +
 	"\x0eChangeResponse\x12<\n" +
 	"\x05hooks\x18\x01 \x01(\v2&.icebath.plugins.hooks.v1.ListResponseR\x05hooks\x12\x18\n" +
 	"\aremoved\x18\x02 \x01(\x05R\aremoved\x12\x12\n" +
 	"\x04said\x18\x03 \x01(\tR\x04said\x12\x10\n" +
-	"\x03key\x18\x04 \x01(\tR\x03key\"\x88\x02\n" +
+	"\x03key\x18\x04 \x01(\tR\x03key\x12\x12\n" +
+	"\x04runs\x18\x05 \x01(\bR\x04runs\x12\x18\n" +
+	"\aunsaved\x18\x06 \x01(\bR\aunsaved\"\x88\x02\n" +
 	"\x03Run\x12\x14\n" +
 	"\x05error\x18\x01 \x01(\tR\x05error\x12\x1b\n" +
 	"\ttimed_out\x18\x02 \x01(\bR\btimedOut\x12\x16\n" +
@@ -2666,22 +3566,29 @@ const file_icebath_plugins_hooks_v1_hooks_proto_rawDesc = "" +
 	"\x06stdout\x18\x06 \x01(\tR\x06stdout\x12\x16\n" +
 	"\x06stderr\x18\a \x01(\tR\x06stderr\x12\x1c\n" +
 	"\tdirective\x18\b \x01(\tR\tdirective\x12\x1c\n" +
-	"\ttruncated\x18\t \x01(\bR\ttruncated\"\x85\x01\n" +
+	"\ttruncated\x18\t \x01(\bR\ttruncated\"\xa4\x01\n" +
 	"\vTestRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x14\n" +
 	"\x05event\x18\x02 \x01(\tR\x05event\x12\x18\n" +
 	"\acommand\x18\x03 \x01(\tR\acommand\x12\x12\n" +
 	"\x04tool\x18\x04 \x01(\tR\x04tool\x12\x18\n" +
-	"\apayload\x18\x05 \x01(\tR\apayload\"S\n" +
+	"\apayload\x18\x05 \x01(\tR\apayload\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x06 \x01(\tR\trequestId\"\x81\x01\n" +
 	"\x06Tested\x12\x18\n" +
 	"\acommand\x18\x01 \x01(\tR\acommand\x12/\n" +
-	"\x03run\x18\x02 \x01(\v2\x1d.icebath.plugins.hooks.v1.RunR\x03run\"D\n" +
+	"\x03run\x18\x02 \x01(\v2\x1d.icebath.plugins.hooks.v1.RunR\x03run\x12\x12\n" +
+	"\x04tool\x18\x03 \x01(\tR\x04tool\x12\x18\n" +
+	"\askipped\x18\x04 \x01(\tR\askipped\"X\n" +
 	"\fTestResponse\x124\n" +
-	"\x04runs\x18\x01 \x03(\v2 .icebath.plugins.hooks.v1.TestedR\x04runs\"X\n" +
+	"\x04runs\x18\x01 \x03(\v2 .icebath.plugins.hooks.v1.TestedR\x04runs\x12\x12\n" +
+	"\x04tool\x18\x02 \x01(\tR\x04tool\"w\n" +
 	"\fCheckRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x14\n" +
 	"\x05event\x18\x02 \x01(\tR\x05event\x12\x18\n" +
-	"\acommand\x18\x03 \x01(\tR\acommand\"\xf3\x03\n" +
+	"\acommand\x18\x03 \x01(\tR\acommand\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x04 \x01(\tR\trequestId\"\xf3\x03\n" +
 	"\aChecked\x12\x14\n" +
 	"\x05event\x18\x01 \x01(\tR\x05event\x12\x18\n" +
 	"\acommand\x18\x02 \x01(\tR\acommand\x12\x18\n" +
@@ -2704,48 +3611,101 @@ const file_icebath_plugins_hooks_v1_hooks_proto_rawDesc = "" +
 	"\rCheckResponse\x129\n" +
 	"\x06checks\x18\x01 \x03(\v2!.icebath.plugins.hooks.v1.CheckedR\x06checks\")\n" +
 	"\rAcceptRequest\x12\x18\n" +
-	"\aprofile\x18\x01 \x01(\tR\aprofile\"*\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\"X\n" +
 	"\x0eAcceptResponse\x12\x18\n" +
-	"\aallowed\x18\x01 \x01(\x05R\aallowed\"W\n" +
+	"\aallowed\x18\x01 \x01(\x05R\aallowed\x12\x18\n" +
+	"\aunsaved\x18\x02 \x01(\bR\aunsaved\x12\x12\n" +
+	"\x04said\x18\x03 \x01(\tR\x04said\"X\n" +
+	"\fMatchRequest\x12\x18\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x14\n" +
+	"\x05event\x18\x02 \x01(\tR\x05event\x12\x18\n" +
+	"\amatcher\x18\x03 \x01(\tR\amatcher\"\xa8\x01\n" +
+	"\rMatchResponse\x12\x14\n" +
+	"\x05valid\x18\x01 \x01(\bR\x05valid\x12\x18\n" +
+	"\aproblem\x18\x02 \x01(\tR\aproblem\x12\x14\n" +
+	"\x05named\x18\x03 \x03(\tR\x05named\x12;\n" +
+	"\x05tools\x18\x04 \x03(\v2%.icebath.plugins.hooks.v1.MatchedToolR\x05tools\x12\x14\n" +
+	"\x05words\x18\x05 \x01(\tR\x05words\"\x93\x01\n" +
+	"\vMatchedTool\x12\x12\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name\x12\x14\n" +
+	"\x05title\x18\x02 \x01(\tR\x05title\x12\x14\n" +
+	"\x05about\x18\x03 \x01(\tR\x05about\x12\x14\n" +
+	"\x05group\x18\x04 \x01(\tR\x05group\x12\x14\n" +
+	"\x05named\x18\x05 \x01(\bR\x05named\x12\x18\n" +
+	"\acovered\x18\x06 \x01(\bR\acovered\"\xf5\x01\n" +
 	"\x11AddWebhookRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x10\n" +
 	"\x03url\x18\x02 \x01(\tR\x03url\x12\x16\n" +
-	"\x06events\x18\x03 \x03(\tR\x06events\"l\n" +
+	"\x06events\x18\x03 \x03(\tR\x06events\x12\x12\n" +
+	"\x04name\x18\x04 \x01(\tR\x04name\x12\x18\n" +
+	"\amatcher\x18\x05 \x01(\tR\amatcher\x12\x18\n" +
+	"\atimeout\x18\x06 \x01(\x05R\atimeout\x12\x16\n" +
+	"\x06secret\x18\a \x01(\tR\x06secret\x12\x1d\n" +
+	"\n" +
+	"secret_env\x18\b \x01(\tR\tsecretEnv\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\t \x01(\tR\trequestId\"\xa0\x02\n" +
 	"\x12EditWebhookRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x10\n" +
-	"\x03key\x18\x02 \x01(\tR\x03key\x12\x14\n" +
-	"\x05field\x18\x03 \x01(\tR\x05field\x12\x14\n" +
-	"\x05value\x18\x04 \x01(\tR\x05value\"B\n" +
+	"\x03key\x18\x02 \x01(\tR\x03key\x12\x16\n" +
+	"\x06fields\x18\x03 \x03(\tR\x06fields\x12\x10\n" +
+	"\x03url\x18\x04 \x01(\tR\x03url\x12\x16\n" +
+	"\x06events\x18\x05 \x03(\tR\x06events\x12\x12\n" +
+	"\x04name\x18\x06 \x01(\tR\x04name\x12\x18\n" +
+	"\amatcher\x18\a \x01(\tR\amatcher\x12\x18\n" +
+	"\atimeout\x18\b \x01(\x05R\atimeout\x12\x16\n" +
+	"\x06secret\x18\t \x01(\tR\x06secret\x12\x1d\n" +
+	"\n" +
+	"secret_env\x18\n" +
+	" \x01(\tR\tsecretEnv\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\v \x01(\tR\trequestId\"a\n" +
 	"\x14RemoveWebhookRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x10\n" +
-	"\x03key\x18\x02 \x01(\tR\x03key\"@\n" +
+	"\x03key\x18\x02 \x01(\tR\x03key\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x03 \x01(\tR\trequestId\"u\n" +
 	"\x12TestWebhookRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x10\n" +
-	"\x03key\x18\x02 \x01(\tR\x03key\"Q\n" +
+	"\x03key\x18\x02 \x01(\tR\x03key\x12\x14\n" +
+	"\x05event\x18\x03 \x01(\tR\x05event\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x04 \x01(\tR\trequestId\"i\n" +
 	"\x13TestWebhookResponse\x12\x0e\n" +
 	"\x02ok\x18\x01 \x01(\bR\x02ok\x12\x16\n" +
 	"\x06status\x18\x02 \x01(\x05R\x06status\x12\x12\n" +
-	"\x04said\x18\x03 \x01(\tR\x04said2\xec\f\n" +
-	"\fHooksService\x12U\n" +
-	"\x04List\x12%.icebath.plugins.hooks.v1.ListRequest\x1a&.icebath.plugins.hooks.v1.ListResponse\x12U\n" +
-	"\x03Add\x12$.icebath.plugins.hooks.v1.AddRequest\x1a(.icebath.plugins.hooks.v1.ChangeResponse\x12W\n" +
-	"\x04Edit\x12%.icebath.plugins.hooks.v1.EditRequest\x1a(.icebath.plugins.hooks.v1.ChangeResponse\x12[\n" +
-	"\x06Remove\x12'.icebath.plugins.hooks.v1.RemoveRequest\x1a(.icebath.plugins.hooks.v1.ChangeResponse\x12Y\n" +
-	"\x05Allow\x12&.icebath.plugins.hooks.v1.AllowRequest\x1a(.icebath.plugins.hooks.v1.ChangeResponse\x12[\n" +
-	"\x06Revoke\x12'.icebath.plugins.hooks.v1.RevokeRequest\x1a(.icebath.plugins.hooks.v1.ChangeResponse\x12U\n" +
-	"\x04Test\x12%.icebath.plugins.hooks.v1.TestRequest\x1a&.icebath.plugins.hooks.v1.TestResponse\x12X\n" +
-	"\x05Check\x12&.icebath.plugins.hooks.v1.CheckRequest\x1a'.icebath.plugins.hooks.v1.CheckResponse\x12[\n" +
-	"\x06Accept\x12'.icebath.plugins.hooks.v1.AcceptRequest\x1a(.icebath.plugins.hooks.v1.AcceptResponse\x12c\n" +
+	"\x04said\x18\x03 \x01(\tR\x04said\x12\x16\n" +
+	"\x06paused\x18\x04 \x01(\bR\x06paused*\xad\x01\n" +
+	"\bApproval\x12\x18\n" +
+	"\x14APPROVAL_UNSPECIFIED\x10\x00\x12\x14\n" +
+	"\x10APPROVAL_ALLOWED\x10\x01\x12\x18\n" +
+	"\x14APPROVAL_NOT_ALLOWED\x10\x02\x12\x14\n" +
+	"\x10APPROVAL_CHANGED\x10\x03\x12\x16\n" +
+	"\x12APPROVAL_AUTOMATIC\x10\x04\x12\x10\n" +
+	"\fAPPROVAL_OFF\x10\x05\x12\x17\n" +
+	"\x13APPROVAL_UNREADABLE\x10\x062\xaf\x0f\n" +
+	"\fHooksService\x12Z\n" +
+	"\x04List\x12%.icebath.plugins.hooks.v1.ListRequest\x1a&.icebath.plugins.hooks.v1.ListResponse\"\x03\x90\x02\x01\x12]\n" +
+	"\x05Watch\x12%.icebath.plugins.hooks.v1.ListRequest\x1a&.icebath.plugins.hooks.v1.ListResponse\"\x03\x90\x02\x010\x01\x12^\n" +
+	"\x03Add\x12$.icebath.plugins.hooks.v1.AddRequest\x1a(.icebath.plugins.hooks.v1.ChangeResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12`\n" +
+	"\x04Edit\x12%.icebath.plugins.hooks.v1.EditRequest\x1a(.icebath.plugins.hooks.v1.ChangeResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12`\n" +
+	"\x06Remove\x12'.icebath.plugins.hooks.v1.RemoveRequest\x1a(.icebath.plugins.hooks.v1.ChangeResponse\"\x03\x90\x02\x02\x12b\n" +
+	"\x05Allow\x12&.icebath.plugins.hooks.v1.AllowRequest\x1a(.icebath.plugins.hooks.v1.ChangeResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12`\n" +
+	"\x06Revoke\x12'.icebath.plugins.hooks.v1.RevokeRequest\x1a(.icebath.plugins.hooks.v1.ChangeResponse\"\x03\x90\x02\x02\x12^\n" +
+	"\x04Test\x12%.icebath.plugins.hooks.v1.TestRequest\x1a&.icebath.plugins.hooks.v1.TestResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12a\n" +
+	"\x05Check\x12&.icebath.plugins.hooks.v1.CheckRequest\x1a'.icebath.plugins.hooks.v1.CheckResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12d\n" +
+	"\x06Accept\x12'.icebath.plugins.hooks.v1.AcceptRequest\x1a(.icebath.plugins.hooks.v1.AcceptResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12]\n" +
+	"\x05Match\x12&.icebath.plugins.hooks.v1.MatchRequest\x1a'.icebath.plugins.hooks.v1.MatchResponse\"\x03\x90\x02\x01\x12l\n" +
 	"\n" +
-	"AddWebhook\x12+.icebath.plugins.hooks.v1.AddWebhookRequest\x1a(.icebath.plugins.hooks.v1.ChangeResponse\x12e\n" +
-	"\vEditWebhook\x12,.icebath.plugins.hooks.v1.EditWebhookRequest\x1a(.icebath.plugins.hooks.v1.ChangeResponse\x12i\n" +
-	"\rRemoveWebhook\x12..icebath.plugins.hooks.v1.RemoveWebhookRequest\x1a(.icebath.plugins.hooks.v1.ChangeResponse\x12j\n" +
-	"\vTestWebhook\x12,.icebath.plugins.hooks.v1.TestWebhookRequest\x1a-.icebath.plugins.hooks.v1.TestWebhookResponse\x12`\n" +
-	"\vAllowFolder\x12'.icebath.plugins.hooks.v1.FolderRequest\x1a(.icebath.plugins.hooks.v1.ChangeResponse\x12a\n" +
-	"\fRevokeFolder\x12'.icebath.plugins.hooks.v1.FolderRequest\x1a(.icebath.plugins.hooks.v1.ChangeResponse\x12g\n" +
-	"\fSwitchFolder\x12-.icebath.plugins.hooks.v1.SwitchFolderRequest\x1a(.icebath.plugins.hooks.v1.ChangeResponse\x12a\n" +
+	"AddWebhook\x12+.icebath.plugins.hooks.v1.AddWebhookRequest\x1a(.icebath.plugins.hooks.v1.ChangeResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12n\n" +
+	"\vEditWebhook\x12,.icebath.plugins.hooks.v1.EditWebhookRequest\x1a(.icebath.plugins.hooks.v1.ChangeResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12n\n" +
+	"\rRemoveWebhook\x12..icebath.plugins.hooks.v1.RemoveWebhookRequest\x1a(.icebath.plugins.hooks.v1.ChangeResponse\"\x03\x90\x02\x02\x12s\n" +
+	"\vTestWebhook\x12,.icebath.plugins.hooks.v1.TestWebhookRequest\x1a-.icebath.plugins.hooks.v1.TestWebhookResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12i\n" +
+	"\vAllowFolder\x12'.icebath.plugins.hooks.v1.FolderRequest\x1a(.icebath.plugins.hooks.v1.ChangeResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12f\n" +
+	"\fRevokeFolder\x12'.icebath.plugins.hooks.v1.FolderRequest\x1a(.icebath.plugins.hooks.v1.ChangeResponse\"\x03\x90\x02\x02\x12p\n" +
+	"\fSwitchFolder\x12-.icebath.plugins.hooks.v1.SwitchFolderRequest\x1a(.icebath.plugins.hooks.v1.ChangeResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12j\n" +
 	"\n" +
-	"TestFolder\x12+.icebath.plugins.hooks.v1.TestFolderRequest\x1a&.icebath.plugins.hooks.v1.TestResponseB\xf7\x01\n" +
+	"TestFolder\x12+.icebath.plugins.hooks.v1.TestFolderRequest\x1a&.icebath.plugins.hooks.v1.TestResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02B\xf7\x01\n" +
 	"\x1ccom.icebath.plugins.hooks.v1B\n" +
 	"HooksProtoP\x01ZHgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/hooks/v1;hooksv1\xa2\x02\x03IPH\xaa\x02\x18Icebath.Plugins.Hooks.V1\xca\x02\x18Icebath\\Plugins\\Hooks\\V1\xe2\x02$Icebath\\Plugins\\Hooks\\V1\\GPBMetadata\xea\x02\x1bIcebath::Plugins::Hooks::V1b\x06proto3"
 
@@ -2761,105 +3721,117 @@ func file_icebath_plugins_hooks_v1_hooks_proto_rawDescGZIP() []byte {
 	return file_icebath_plugins_hooks_v1_hooks_proto_rawDescData
 }
 
-var file_icebath_plugins_hooks_v1_hooks_proto_msgTypes = make([]protoimpl.MessageInfo, 31)
+var file_icebath_plugins_hooks_v1_hooks_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
+var file_icebath_plugins_hooks_v1_hooks_proto_msgTypes = make([]protoimpl.MessageInfo, 34)
 var file_icebath_plugins_hooks_v1_hooks_proto_goTypes = []any{
-	(*LastRun)(nil),               // 0: icebath.plugins.hooks.v1.LastRun
-	(*Folder)(nil),                // 1: icebath.plugins.hooks.v1.Folder
-	(*Site)(nil),                  // 2: icebath.plugins.hooks.v1.Site
-	(*Point)(nil),                 // 3: icebath.plugins.hooks.v1.Point
-	(*FolderRequest)(nil),         // 4: icebath.plugins.hooks.v1.FolderRequest
-	(*SwitchFolderRequest)(nil),   // 5: icebath.plugins.hooks.v1.SwitchFolderRequest
-	(*TestFolderRequest)(nil),     // 6: icebath.plugins.hooks.v1.TestFolderRequest
-	(*ListRequest)(nil),           // 7: icebath.plugins.hooks.v1.ListRequest
-	(*Hook)(nil),                  // 8: icebath.plugins.hooks.v1.Hook
-	(*Webhook)(nil),               // 9: icebath.plugins.hooks.v1.Webhook
-	(*ListResponse)(nil),          // 10: icebath.plugins.hooks.v1.ListResponse
-	(*AddRequest)(nil),            // 11: icebath.plugins.hooks.v1.AddRequest
-	(*EditRequest)(nil),           // 12: icebath.plugins.hooks.v1.EditRequest
-	(*RemoveRequest)(nil),         // 13: icebath.plugins.hooks.v1.RemoveRequest
-	(*AllowRequest)(nil),          // 14: icebath.plugins.hooks.v1.AllowRequest
-	(*RevokeRequest)(nil),         // 15: icebath.plugins.hooks.v1.RevokeRequest
-	(*ChangeResponse)(nil),        // 16: icebath.plugins.hooks.v1.ChangeResponse
-	(*Run)(nil),                   // 17: icebath.plugins.hooks.v1.Run
-	(*TestRequest)(nil),           // 18: icebath.plugins.hooks.v1.TestRequest
-	(*Tested)(nil),                // 19: icebath.plugins.hooks.v1.Tested
-	(*TestResponse)(nil),          // 20: icebath.plugins.hooks.v1.TestResponse
-	(*CheckRequest)(nil),          // 21: icebath.plugins.hooks.v1.CheckRequest
-	(*Checked)(nil),               // 22: icebath.plugins.hooks.v1.Checked
-	(*CheckResponse)(nil),         // 23: icebath.plugins.hooks.v1.CheckResponse
-	(*AcceptRequest)(nil),         // 24: icebath.plugins.hooks.v1.AcceptRequest
-	(*AcceptResponse)(nil),        // 25: icebath.plugins.hooks.v1.AcceptResponse
-	(*AddWebhookRequest)(nil),     // 26: icebath.plugins.hooks.v1.AddWebhookRequest
-	(*EditWebhookRequest)(nil),    // 27: icebath.plugins.hooks.v1.EditWebhookRequest
-	(*RemoveWebhookRequest)(nil),  // 28: icebath.plugins.hooks.v1.RemoveWebhookRequest
-	(*TestWebhookRequest)(nil),    // 29: icebath.plugins.hooks.v1.TestWebhookRequest
-	(*TestWebhookResponse)(nil),   // 30: icebath.plugins.hooks.v1.TestWebhookResponse
-	(*timestamppb.Timestamp)(nil), // 31: google.protobuf.Timestamp
-	(*durationpb.Duration)(nil),   // 32: google.protobuf.Duration
+	(Approval)(0),                 // 0: icebath.plugins.hooks.v1.Approval
+	(*LastRun)(nil),               // 1: icebath.plugins.hooks.v1.LastRun
+	(*Folder)(nil),                // 2: icebath.plugins.hooks.v1.Folder
+	(*Site)(nil),                  // 3: icebath.plugins.hooks.v1.Site
+	(*Point)(nil),                 // 4: icebath.plugins.hooks.v1.Point
+	(*FolderRequest)(nil),         // 5: icebath.plugins.hooks.v1.FolderRequest
+	(*SwitchFolderRequest)(nil),   // 6: icebath.plugins.hooks.v1.SwitchFolderRequest
+	(*TestFolderRequest)(nil),     // 7: icebath.plugins.hooks.v1.TestFolderRequest
+	(*ListRequest)(nil),           // 8: icebath.plugins.hooks.v1.ListRequest
+	(*Hook)(nil),                  // 9: icebath.plugins.hooks.v1.Hook
+	(*Webhook)(nil),               // 10: icebath.plugins.hooks.v1.Webhook
+	(*ListResponse)(nil),          // 11: icebath.plugins.hooks.v1.ListResponse
+	(*AddRequest)(nil),            // 12: icebath.plugins.hooks.v1.AddRequest
+	(*EditRequest)(nil),           // 13: icebath.plugins.hooks.v1.EditRequest
+	(*RemoveRequest)(nil),         // 14: icebath.plugins.hooks.v1.RemoveRequest
+	(*AllowRequest)(nil),          // 15: icebath.plugins.hooks.v1.AllowRequest
+	(*RevokeRequest)(nil),         // 16: icebath.plugins.hooks.v1.RevokeRequest
+	(*ChangeResponse)(nil),        // 17: icebath.plugins.hooks.v1.ChangeResponse
+	(*Run)(nil),                   // 18: icebath.plugins.hooks.v1.Run
+	(*TestRequest)(nil),           // 19: icebath.plugins.hooks.v1.TestRequest
+	(*Tested)(nil),                // 20: icebath.plugins.hooks.v1.Tested
+	(*TestResponse)(nil),          // 21: icebath.plugins.hooks.v1.TestResponse
+	(*CheckRequest)(nil),          // 22: icebath.plugins.hooks.v1.CheckRequest
+	(*Checked)(nil),               // 23: icebath.plugins.hooks.v1.Checked
+	(*CheckResponse)(nil),         // 24: icebath.plugins.hooks.v1.CheckResponse
+	(*AcceptRequest)(nil),         // 25: icebath.plugins.hooks.v1.AcceptRequest
+	(*AcceptResponse)(nil),        // 26: icebath.plugins.hooks.v1.AcceptResponse
+	(*MatchRequest)(nil),          // 27: icebath.plugins.hooks.v1.MatchRequest
+	(*MatchResponse)(nil),         // 28: icebath.plugins.hooks.v1.MatchResponse
+	(*MatchedTool)(nil),           // 29: icebath.plugins.hooks.v1.MatchedTool
+	(*AddWebhookRequest)(nil),     // 30: icebath.plugins.hooks.v1.AddWebhookRequest
+	(*EditWebhookRequest)(nil),    // 31: icebath.plugins.hooks.v1.EditWebhookRequest
+	(*RemoveWebhookRequest)(nil),  // 32: icebath.plugins.hooks.v1.RemoveWebhookRequest
+	(*TestWebhookRequest)(nil),    // 33: icebath.plugins.hooks.v1.TestWebhookRequest
+	(*TestWebhookResponse)(nil),   // 34: icebath.plugins.hooks.v1.TestWebhookResponse
+	(*timestamppb.Timestamp)(nil), // 35: google.protobuf.Timestamp
+	(*durationpb.Duration)(nil),   // 36: google.protobuf.Duration
 }
 var file_icebath_plugins_hooks_v1_hooks_proto_depIdxs = []int32{
-	31, // 0: icebath.plugins.hooks.v1.LastRun.at:type_name -> google.protobuf.Timestamp
-	32, // 1: icebath.plugins.hooks.v1.LastRun.took:type_name -> google.protobuf.Duration
-	31, // 2: icebath.plugins.hooks.v1.LastRun.failed_at:type_name -> google.protobuf.Timestamp
-	31, // 3: icebath.plugins.hooks.v1.Folder.approved_at:type_name -> google.protobuf.Timestamp
-	0,  // 4: icebath.plugins.hooks.v1.Folder.last:type_name -> icebath.plugins.hooks.v1.LastRun
-	2,  // 5: icebath.plugins.hooks.v1.Point.sites:type_name -> icebath.plugins.hooks.v1.Site
-	31, // 6: icebath.plugins.hooks.v1.Hook.approved_at:type_name -> google.protobuf.Timestamp
-	31, // 7: icebath.plugins.hooks.v1.Hook.changed_was:type_name -> google.protobuf.Timestamp
-	31, // 8: icebath.plugins.hooks.v1.Hook.changed_now:type_name -> google.protobuf.Timestamp
-	0,  // 9: icebath.plugins.hooks.v1.Hook.last:type_name -> icebath.plugins.hooks.v1.LastRun
-	8,  // 10: icebath.plugins.hooks.v1.ListResponse.hooks:type_name -> icebath.plugins.hooks.v1.Hook
-	9,  // 11: icebath.plugins.hooks.v1.ListResponse.webhooks:type_name -> icebath.plugins.hooks.v1.Webhook
-	1,  // 12: icebath.plugins.hooks.v1.ListResponse.folders:type_name -> icebath.plugins.hooks.v1.Folder
-	3,  // 13: icebath.plugins.hooks.v1.ListResponse.described:type_name -> icebath.plugins.hooks.v1.Point
-	10, // 14: icebath.plugins.hooks.v1.ChangeResponse.hooks:type_name -> icebath.plugins.hooks.v1.ListResponse
-	32, // 15: icebath.plugins.hooks.v1.Run.took:type_name -> google.protobuf.Duration
-	17, // 16: icebath.plugins.hooks.v1.Tested.run:type_name -> icebath.plugins.hooks.v1.Run
-	19, // 17: icebath.plugins.hooks.v1.TestResponse.runs:type_name -> icebath.plugins.hooks.v1.Tested
-	31, // 18: icebath.plugins.hooks.v1.Checked.approved_at:type_name -> google.protobuf.Timestamp
-	31, // 19: icebath.plugins.hooks.v1.Checked.changed_was:type_name -> google.protobuf.Timestamp
-	31, // 20: icebath.plugins.hooks.v1.Checked.changed_now:type_name -> google.protobuf.Timestamp
-	17, // 21: icebath.plugins.hooks.v1.Checked.run:type_name -> icebath.plugins.hooks.v1.Run
-	22, // 22: icebath.plugins.hooks.v1.CheckResponse.checks:type_name -> icebath.plugins.hooks.v1.Checked
-	7,  // 23: icebath.plugins.hooks.v1.HooksService.List:input_type -> icebath.plugins.hooks.v1.ListRequest
-	11, // 24: icebath.plugins.hooks.v1.HooksService.Add:input_type -> icebath.plugins.hooks.v1.AddRequest
-	12, // 25: icebath.plugins.hooks.v1.HooksService.Edit:input_type -> icebath.plugins.hooks.v1.EditRequest
-	13, // 26: icebath.plugins.hooks.v1.HooksService.Remove:input_type -> icebath.plugins.hooks.v1.RemoveRequest
-	14, // 27: icebath.plugins.hooks.v1.HooksService.Allow:input_type -> icebath.plugins.hooks.v1.AllowRequest
-	15, // 28: icebath.plugins.hooks.v1.HooksService.Revoke:input_type -> icebath.plugins.hooks.v1.RevokeRequest
-	18, // 29: icebath.plugins.hooks.v1.HooksService.Test:input_type -> icebath.plugins.hooks.v1.TestRequest
-	21, // 30: icebath.plugins.hooks.v1.HooksService.Check:input_type -> icebath.plugins.hooks.v1.CheckRequest
-	24, // 31: icebath.plugins.hooks.v1.HooksService.Accept:input_type -> icebath.plugins.hooks.v1.AcceptRequest
-	26, // 32: icebath.plugins.hooks.v1.HooksService.AddWebhook:input_type -> icebath.plugins.hooks.v1.AddWebhookRequest
-	27, // 33: icebath.plugins.hooks.v1.HooksService.EditWebhook:input_type -> icebath.plugins.hooks.v1.EditWebhookRequest
-	28, // 34: icebath.plugins.hooks.v1.HooksService.RemoveWebhook:input_type -> icebath.plugins.hooks.v1.RemoveWebhookRequest
-	29, // 35: icebath.plugins.hooks.v1.HooksService.TestWebhook:input_type -> icebath.plugins.hooks.v1.TestWebhookRequest
-	4,  // 36: icebath.plugins.hooks.v1.HooksService.AllowFolder:input_type -> icebath.plugins.hooks.v1.FolderRequest
-	4,  // 37: icebath.plugins.hooks.v1.HooksService.RevokeFolder:input_type -> icebath.plugins.hooks.v1.FolderRequest
-	5,  // 38: icebath.plugins.hooks.v1.HooksService.SwitchFolder:input_type -> icebath.plugins.hooks.v1.SwitchFolderRequest
-	6,  // 39: icebath.plugins.hooks.v1.HooksService.TestFolder:input_type -> icebath.plugins.hooks.v1.TestFolderRequest
-	10, // 40: icebath.plugins.hooks.v1.HooksService.List:output_type -> icebath.plugins.hooks.v1.ListResponse
-	16, // 41: icebath.plugins.hooks.v1.HooksService.Add:output_type -> icebath.plugins.hooks.v1.ChangeResponse
-	16, // 42: icebath.plugins.hooks.v1.HooksService.Edit:output_type -> icebath.plugins.hooks.v1.ChangeResponse
-	16, // 43: icebath.plugins.hooks.v1.HooksService.Remove:output_type -> icebath.plugins.hooks.v1.ChangeResponse
-	16, // 44: icebath.plugins.hooks.v1.HooksService.Allow:output_type -> icebath.plugins.hooks.v1.ChangeResponse
-	16, // 45: icebath.plugins.hooks.v1.HooksService.Revoke:output_type -> icebath.plugins.hooks.v1.ChangeResponse
-	20, // 46: icebath.plugins.hooks.v1.HooksService.Test:output_type -> icebath.plugins.hooks.v1.TestResponse
-	23, // 47: icebath.plugins.hooks.v1.HooksService.Check:output_type -> icebath.plugins.hooks.v1.CheckResponse
-	25, // 48: icebath.plugins.hooks.v1.HooksService.Accept:output_type -> icebath.plugins.hooks.v1.AcceptResponse
-	16, // 49: icebath.plugins.hooks.v1.HooksService.AddWebhook:output_type -> icebath.plugins.hooks.v1.ChangeResponse
-	16, // 50: icebath.plugins.hooks.v1.HooksService.EditWebhook:output_type -> icebath.plugins.hooks.v1.ChangeResponse
-	16, // 51: icebath.plugins.hooks.v1.HooksService.RemoveWebhook:output_type -> icebath.plugins.hooks.v1.ChangeResponse
-	30, // 52: icebath.plugins.hooks.v1.HooksService.TestWebhook:output_type -> icebath.plugins.hooks.v1.TestWebhookResponse
-	16, // 53: icebath.plugins.hooks.v1.HooksService.AllowFolder:output_type -> icebath.plugins.hooks.v1.ChangeResponse
-	16, // 54: icebath.plugins.hooks.v1.HooksService.RevokeFolder:output_type -> icebath.plugins.hooks.v1.ChangeResponse
-	16, // 55: icebath.plugins.hooks.v1.HooksService.SwitchFolder:output_type -> icebath.plugins.hooks.v1.ChangeResponse
-	20, // 56: icebath.plugins.hooks.v1.HooksService.TestFolder:output_type -> icebath.plugins.hooks.v1.TestResponse
-	40, // [40:57] is the sub-list for method output_type
-	23, // [23:40] is the sub-list for method input_type
-	23, // [23:23] is the sub-list for extension type_name
-	23, // [23:23] is the sub-list for extension extendee
-	0,  // [0:23] is the sub-list for field type_name
+	35, // 0: icebath.plugins.hooks.v1.LastRun.at:type_name -> google.protobuf.Timestamp
+	36, // 1: icebath.plugins.hooks.v1.LastRun.took:type_name -> google.protobuf.Duration
+	35, // 2: icebath.plugins.hooks.v1.LastRun.failed_at:type_name -> google.protobuf.Timestamp
+	35, // 3: icebath.plugins.hooks.v1.Folder.approved_at:type_name -> google.protobuf.Timestamp
+	1,  // 4: icebath.plugins.hooks.v1.Folder.last:type_name -> icebath.plugins.hooks.v1.LastRun
+	0,  // 5: icebath.plugins.hooks.v1.Folder.approval:type_name -> icebath.plugins.hooks.v1.Approval
+	3,  // 6: icebath.plugins.hooks.v1.Point.sites:type_name -> icebath.plugins.hooks.v1.Site
+	35, // 7: icebath.plugins.hooks.v1.Hook.approved_at:type_name -> google.protobuf.Timestamp
+	35, // 8: icebath.plugins.hooks.v1.Hook.changed_was:type_name -> google.protobuf.Timestamp
+	35, // 9: icebath.plugins.hooks.v1.Hook.changed_now:type_name -> google.protobuf.Timestamp
+	1,  // 10: icebath.plugins.hooks.v1.Hook.last:type_name -> icebath.plugins.hooks.v1.LastRun
+	0,  // 11: icebath.plugins.hooks.v1.Hook.approval:type_name -> icebath.plugins.hooks.v1.Approval
+	9,  // 12: icebath.plugins.hooks.v1.ListResponse.hooks:type_name -> icebath.plugins.hooks.v1.Hook
+	10, // 13: icebath.plugins.hooks.v1.ListResponse.webhooks:type_name -> icebath.plugins.hooks.v1.Webhook
+	2,  // 14: icebath.plugins.hooks.v1.ListResponse.folders:type_name -> icebath.plugins.hooks.v1.Folder
+	4,  // 15: icebath.plugins.hooks.v1.ListResponse.described:type_name -> icebath.plugins.hooks.v1.Point
+	11, // 16: icebath.plugins.hooks.v1.ChangeResponse.hooks:type_name -> icebath.plugins.hooks.v1.ListResponse
+	36, // 17: icebath.plugins.hooks.v1.Run.took:type_name -> google.protobuf.Duration
+	18, // 18: icebath.plugins.hooks.v1.Tested.run:type_name -> icebath.plugins.hooks.v1.Run
+	20, // 19: icebath.plugins.hooks.v1.TestResponse.runs:type_name -> icebath.plugins.hooks.v1.Tested
+	35, // 20: icebath.plugins.hooks.v1.Checked.approved_at:type_name -> google.protobuf.Timestamp
+	35, // 21: icebath.plugins.hooks.v1.Checked.changed_was:type_name -> google.protobuf.Timestamp
+	35, // 22: icebath.plugins.hooks.v1.Checked.changed_now:type_name -> google.protobuf.Timestamp
+	18, // 23: icebath.plugins.hooks.v1.Checked.run:type_name -> icebath.plugins.hooks.v1.Run
+	23, // 24: icebath.plugins.hooks.v1.CheckResponse.checks:type_name -> icebath.plugins.hooks.v1.Checked
+	29, // 25: icebath.plugins.hooks.v1.MatchResponse.tools:type_name -> icebath.plugins.hooks.v1.MatchedTool
+	8,  // 26: icebath.plugins.hooks.v1.HooksService.List:input_type -> icebath.plugins.hooks.v1.ListRequest
+	8,  // 27: icebath.plugins.hooks.v1.HooksService.Watch:input_type -> icebath.plugins.hooks.v1.ListRequest
+	12, // 28: icebath.plugins.hooks.v1.HooksService.Add:input_type -> icebath.plugins.hooks.v1.AddRequest
+	13, // 29: icebath.plugins.hooks.v1.HooksService.Edit:input_type -> icebath.plugins.hooks.v1.EditRequest
+	14, // 30: icebath.plugins.hooks.v1.HooksService.Remove:input_type -> icebath.plugins.hooks.v1.RemoveRequest
+	15, // 31: icebath.plugins.hooks.v1.HooksService.Allow:input_type -> icebath.plugins.hooks.v1.AllowRequest
+	16, // 32: icebath.plugins.hooks.v1.HooksService.Revoke:input_type -> icebath.plugins.hooks.v1.RevokeRequest
+	19, // 33: icebath.plugins.hooks.v1.HooksService.Test:input_type -> icebath.plugins.hooks.v1.TestRequest
+	22, // 34: icebath.plugins.hooks.v1.HooksService.Check:input_type -> icebath.plugins.hooks.v1.CheckRequest
+	25, // 35: icebath.plugins.hooks.v1.HooksService.Accept:input_type -> icebath.plugins.hooks.v1.AcceptRequest
+	27, // 36: icebath.plugins.hooks.v1.HooksService.Match:input_type -> icebath.plugins.hooks.v1.MatchRequest
+	30, // 37: icebath.plugins.hooks.v1.HooksService.AddWebhook:input_type -> icebath.plugins.hooks.v1.AddWebhookRequest
+	31, // 38: icebath.plugins.hooks.v1.HooksService.EditWebhook:input_type -> icebath.plugins.hooks.v1.EditWebhookRequest
+	32, // 39: icebath.plugins.hooks.v1.HooksService.RemoveWebhook:input_type -> icebath.plugins.hooks.v1.RemoveWebhookRequest
+	33, // 40: icebath.plugins.hooks.v1.HooksService.TestWebhook:input_type -> icebath.plugins.hooks.v1.TestWebhookRequest
+	5,  // 41: icebath.plugins.hooks.v1.HooksService.AllowFolder:input_type -> icebath.plugins.hooks.v1.FolderRequest
+	5,  // 42: icebath.plugins.hooks.v1.HooksService.RevokeFolder:input_type -> icebath.plugins.hooks.v1.FolderRequest
+	6,  // 43: icebath.plugins.hooks.v1.HooksService.SwitchFolder:input_type -> icebath.plugins.hooks.v1.SwitchFolderRequest
+	7,  // 44: icebath.plugins.hooks.v1.HooksService.TestFolder:input_type -> icebath.plugins.hooks.v1.TestFolderRequest
+	11, // 45: icebath.plugins.hooks.v1.HooksService.List:output_type -> icebath.plugins.hooks.v1.ListResponse
+	11, // 46: icebath.plugins.hooks.v1.HooksService.Watch:output_type -> icebath.plugins.hooks.v1.ListResponse
+	17, // 47: icebath.plugins.hooks.v1.HooksService.Add:output_type -> icebath.plugins.hooks.v1.ChangeResponse
+	17, // 48: icebath.plugins.hooks.v1.HooksService.Edit:output_type -> icebath.plugins.hooks.v1.ChangeResponse
+	17, // 49: icebath.plugins.hooks.v1.HooksService.Remove:output_type -> icebath.plugins.hooks.v1.ChangeResponse
+	17, // 50: icebath.plugins.hooks.v1.HooksService.Allow:output_type -> icebath.plugins.hooks.v1.ChangeResponse
+	17, // 51: icebath.plugins.hooks.v1.HooksService.Revoke:output_type -> icebath.plugins.hooks.v1.ChangeResponse
+	21, // 52: icebath.plugins.hooks.v1.HooksService.Test:output_type -> icebath.plugins.hooks.v1.TestResponse
+	24, // 53: icebath.plugins.hooks.v1.HooksService.Check:output_type -> icebath.plugins.hooks.v1.CheckResponse
+	26, // 54: icebath.plugins.hooks.v1.HooksService.Accept:output_type -> icebath.plugins.hooks.v1.AcceptResponse
+	28, // 55: icebath.plugins.hooks.v1.HooksService.Match:output_type -> icebath.plugins.hooks.v1.MatchResponse
+	17, // 56: icebath.plugins.hooks.v1.HooksService.AddWebhook:output_type -> icebath.plugins.hooks.v1.ChangeResponse
+	17, // 57: icebath.plugins.hooks.v1.HooksService.EditWebhook:output_type -> icebath.plugins.hooks.v1.ChangeResponse
+	17, // 58: icebath.plugins.hooks.v1.HooksService.RemoveWebhook:output_type -> icebath.plugins.hooks.v1.ChangeResponse
+	34, // 59: icebath.plugins.hooks.v1.HooksService.TestWebhook:output_type -> icebath.plugins.hooks.v1.TestWebhookResponse
+	17, // 60: icebath.plugins.hooks.v1.HooksService.AllowFolder:output_type -> icebath.plugins.hooks.v1.ChangeResponse
+	17, // 61: icebath.plugins.hooks.v1.HooksService.RevokeFolder:output_type -> icebath.plugins.hooks.v1.ChangeResponse
+	17, // 62: icebath.plugins.hooks.v1.HooksService.SwitchFolder:output_type -> icebath.plugins.hooks.v1.ChangeResponse
+	21, // 63: icebath.plugins.hooks.v1.HooksService.TestFolder:output_type -> icebath.plugins.hooks.v1.TestResponse
+	45, // [45:64] is the sub-list for method output_type
+	26, // [26:45] is the sub-list for method input_type
+	26, // [26:26] is the sub-list for extension type_name
+	26, // [26:26] is the sub-list for extension extendee
+	0,  // [0:26] is the sub-list for field type_name
 }
 
 func init() { file_icebath_plugins_hooks_v1_hooks_proto_init() }
@@ -2872,13 +3844,14 @@ func file_icebath_plugins_hooks_v1_hooks_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_icebath_plugins_hooks_v1_hooks_proto_rawDesc), len(file_icebath_plugins_hooks_v1_hooks_proto_rawDesc)),
-			NumEnums:      0,
-			NumMessages:   31,
+			NumEnums:      1,
+			NumMessages:   34,
 			NumExtensions: 0,
 			NumServices:   1,
 		},
 		GoTypes:           file_icebath_plugins_hooks_v1_hooks_proto_goTypes,
 		DependencyIndexes: file_icebath_plugins_hooks_v1_hooks_proto_depIdxs,
+		EnumInfos:         file_icebath_plugins_hooks_v1_hooks_proto_enumTypes,
 		MessageInfos:      file_icebath_plugins_hooks_v1_hooks_proto_msgTypes,
 	}.Build()
 	File_icebath_plugins_hooks_v1_hooks_proto = out.File

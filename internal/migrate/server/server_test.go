@@ -178,7 +178,7 @@ func TestImportsNeedAClientOnThisComputer(t *testing.T) {
 	}
 
 	// A client on this computer is shown the folders found and plans an import from them.
-	local := migratev1connect.NewMigrateServiceClient(client.InProcess(srv.Services, client.NewWindow("default")))
+	local := migratev1connect.NewMigrateServiceClient(client.InProcess(srv.Services, client.NewIdentity("default")))
 	listed, err = local.Sources(t.Context(), &migratev1.SourcesRequest{})
 	if err != nil || len(listed.GetSources()) != 2 || len(listed.GetSources()[0].GetPlaces()) != 1 {
 		t.Fatalf("Sources on this computer = %v, %v, want the folder found", listed, err)

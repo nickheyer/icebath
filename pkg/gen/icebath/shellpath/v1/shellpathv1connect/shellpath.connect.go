@@ -33,25 +33,32 @@ const (
 var (
 	shellPathServiceReportSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_shellpath_v1_shellpath_proto.Services().ByName("ShellPathService").Methods().ByName("Report"),
-			Procedure:  ShellPathServiceReportProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_shellpath_v1_shellpath_proto.Services().ByName("ShellPathService").Methods().ByName("Report"),
+			Procedure:        ShellPathServiceReportProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	shellPathServiceSetUpSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_shellpath_v1_shellpath_proto.Services().ByName("ShellPathService").Methods().ByName("SetUp"),
-			Procedure:  ShellPathServiceSetUpProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_shellpath_v1_shellpath_proto.Services().ByName("ShellPathService").Methods().ByName("SetUp"),
+			Procedure:        ShellPathServiceSetUpProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 )
 
 // ShellPathServiceClient is a client for the icebath.shellpath.v1.ShellPathService service.
 type ShellPathServiceClient interface {
-	// Audits host shell PATH configuration, profile commands, and completions without making changes.
+	// Reports how shells on the server's computer find the icebath program and this settings folder's profile launchers, which
+	// programs the agent's commands find there, and what this computer changes about PATH. It changes nothing. A connection held to one
+	// profile sees only the items about profiles it reaches.
 	Report(context.Context, *v1.ReportRequest) (*v1.ReportResponse, error)
-	// Applies shell PATH and completion repairs and returns action logs and reload instructions.
+	// Repairs what the report marks repairable and writes only the files in the request: it links icebath into its bin folder, adds
+	// folders to your shells' PATH (the Windows user PATH on Windows), removes icebath's PATH entries for folders that are gone and
+	// removes deleted profiles' launchers. The files belong to every profile, so a connection held to one profile is refused with
+	// PermissionDenied. A client connected for every profile may set the shell path up from any computer.
 	SetUp(context.Context, *v1.SetUpRequest) (*v1.SetUpResponse, error)
 }
 
@@ -64,9 +71,14 @@ func NewShellPathServiceClient(client *connect.Client) ShellPathServiceClient {
 // ShellPathServiceHandler is an implementation of the icebath.shellpath.v1.ShellPathService
 // service.
 type ShellPathServiceHandler interface {
-	// Audits host shell PATH configuration, profile commands, and completions without making changes.
+	// Reports how shells on the server's computer find the icebath program and this settings folder's profile launchers, which
+	// programs the agent's commands find there, and what this computer changes about PATH. It changes nothing. A connection held to one
+	// profile sees only the items about profiles it reaches.
 	Report(context.Context, *v1.ReportRequest) (*v1.ReportResponse, error)
-	// Applies shell PATH and completion repairs and returns action logs and reload instructions.
+	// Repairs what the report marks repairable and writes only the files in the request: it links icebath into its bin folder, adds
+	// folders to your shells' PATH (the Windows user PATH on Windows), removes icebath's PATH entries for folders that are gone and
+	// removes deleted profiles' launchers. The files belong to every profile, so a connection held to one profile is refused with
+	// PermissionDenied. A client connected for every profile may set the shell path up from any computer.
 	SetUp(context.Context, *v1.SetUpRequest) (*v1.SetUpResponse, error)
 }
 

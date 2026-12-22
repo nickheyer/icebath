@@ -23,8 +23,8 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/tools"
 	"github.com/nickheyer/icebath/v2/pkg/fence"
+	"github.com/nickheyer/icebath/v2/pkg/safetext"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
-	"github.com/nickheyer/icebath/v2/pkg/term"
 )
 
 const (
@@ -124,7 +124,7 @@ type Job struct {
 	handoff string
 	// Timestamp when final drain was first requested after child exit.
 	drainAsked time.Time
-	// Cached ANSI-stripped output for the processes screen, invalidated on change.
+	// Cached ANSI-stripped output for job snapshots (View.Tail), invalidated on change.
 	shown      string
 	shownTotal int
 	shownLen   int
@@ -284,7 +284,7 @@ func (j *Job) finalizing() bool {
 
 // tailLocked returns the last n ANSI-stripped characters under j.mu.
 func (j *Job) tailLocked(n int) string {
-	return term.StripANSI(strs.Tail(j.output, n))
+	return safetext.StripANSI(strs.Tail(j.output, n))
 }
 
 // tailNoted returns the last n ANSI-stripped characters under j.mu, prepending an omission count when truncated.
@@ -299,7 +299,7 @@ func (j *Job) tailNoted(n int) string {
 // shownLocked returns the cached ANSI-stripped retained output under j.mu.
 func (j *Job) shownLocked() string {
 	if j.total != j.shownTotal || len(j.output) != j.shownLen {
-		j.shown, j.shownTotal, j.shownLen = strings.Clone(term.StripANSI(j.output)), j.total, len(j.output)
+		j.shown, j.shownTotal, j.shownLen = strings.Clone(safetext.StripANSI(j.output)), j.total, len(j.output)
 	}
 	return j.shown
 }
@@ -345,6 +345,8 @@ type Jobs struct {
 	ending     []exit
 	delivering bool
 	told       *sync.Cond
+	// Clients that watch the process list for changes (Watching)
+	subscribers subscribers
 }
 
 // Exiter is implemented by Registrants notified whenever a background job ends (normal exit, kill, session or icebath shutdown, or
@@ -489,14 +491,17 @@ func (r *Jobs) insertRunning(j *Job) {
 		j.runSeq = r.seq
 	}
 	r.running[j.ID] = j
+	r.changed()
 }
 
+// insertFinished registers j in r.finished with an assigned sequence number under r.mu.
 func (r *Jobs) insertFinished(j *Job) {
 	if j.finSeq == 0 {
 		r.seq++
 		j.finSeq = r.seq
 	}
 	r.finished[j.ID] = j
+	r.changed()
 }
 
 // Launch specifies parameters for starting a background job.
@@ -1094,6 +1099,9 @@ func (r *Jobs) pruneLocked() {
 		r.releaseHandles(r.finished[id], false)
 		delete(r.finished, id)
 	}
+	if len(expired) > 0 {
+		r.changed()
+	}
 	r.marks.Lock()
 	for _, marks := range []map[string]bool{r.consumed, r.observed} {
 		for id := range marks {
@@ -1190,6 +1198,7 @@ func (r *Jobs) Transfer(cfg *config.Config, from, id, to string, deliver Deliver
 	}
 	r.mu.Lock()
 	j.Session, j.root = to, r.t.aliasOf(cfg, to)
+	r.changed()
 	r.mu.Unlock()
 	j.mu.Lock()
 	j.deliver, j.handoff = deliver, note
@@ -1299,6 +1308,7 @@ func (r *Jobs) refresh(j *Job) *Job {
 			if j.unit != "" {
 				r.insertFinished(j)
 			}
+			r.changed()
 			r.mu.Unlock()
 			r.checkpoint(j.Config)
 			j.completed.set()

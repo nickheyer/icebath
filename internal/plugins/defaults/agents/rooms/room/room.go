@@ -176,7 +176,8 @@ func retired(ctx context.Context, q sqlitex.Querier, id string) (bool, error) {
 	return found, err
 }
 
-// wanted fetches a live room (or a disbanded room when disbanded is true), returning ErrExpired if purged or ErrNoRoom if missing.
+// wanted fetches a live room (or a disbanded room when disbanded is true), returning ErrExpired if purged, an ErrUncopied refusal with
+// its reason for a copy this icebath removed, or ErrNoRoom if missing.
 func wanted(ctx context.Context, q sqlitex.Querier, id string, disbanded bool) (Room, error) {
 	found, ok, err := roomOf(ctx, q, id)
 	if err != nil {
@@ -193,6 +194,7 @@ func wanted(ctx context.Context, q sqlitex.Querier, id string, disbanded bool) (
 		if gone {
 			return Room{}, ErrExpired
 		}
+		return Room{}, uncopiedOf(ctx, q, id)
 	}
 	return Room{}, ErrNoRoom
 }
@@ -342,6 +344,10 @@ func (s *Store) Create(ctx context.Context, spec Spec) (Room, bool, error) {
 		}
 		if _, err := t.ExecContext(ctx, `INSERT INTO rooms (id, name, members, authority, epoch, next_seq, event_bytes, revision, created_at, `+
 			`updated_at) VALUES (?, ?, ?, ?, 1, 1, 0, 1, ?, ?)`, id, name, encoded, authority, t.stamp(), t.stamp()); err != nil {
+			return err
+		}
+		// A room made here clears the removal record that an earlier copy with the same ID left.
+		if _, err := t.ExecContext(ctx, `DELETE FROM uncopied WHERE room_id = ?`, id); err != nil {
 			return err
 		}
 		empty := Room{ID: id, Name: name, Members: members, Authority: authority, Epoch: 1, Revision: 1}

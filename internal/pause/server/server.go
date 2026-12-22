@@ -18,6 +18,10 @@ import (
 type service struct {
 	config *config.Config
 	pause  *pause.Pause
+
+	// Answers of the requests that carried a request ID, one Receipts for each call that takes one
+	paused   server.Receipts[*pausev1.PauseResponse]
+	unpaused server.Receipts[*pausev1.UnpauseResponse]
 }
 
 // Register mounts the PauseService RPC handler and reports active stops as health remarks.
@@ -104,12 +108,14 @@ func (s *service) Pause(ctx context.Context, request *pausev1.PauseRequest) (*pa
 	if request.GetEverything() {
 		profile = ""
 	}
-	stop, already, stopped, err := s.pause.Engage(ctx, profile, who(ctx), request.GetReason())
-	if err != nil {
-		return nil, connect.NewError(connect.CodeFailedPrecondition, err.Error())
-	}
-	return &pausev1.PauseResponse{Stop: message(stop), Already: already,
-		Said: pause.Engaged(stop, already && request.GetReason() == "", stopped > 0)}, nil
+	return s.paused.Once(ctx, cfg.Profile()+"\x00"+profile, request.GetRequestId(), func() (*pausev1.PauseResponse, error) {
+		stop, already, stopped, err := s.pause.Engage(ctx, profile, who(ctx), request.GetReason())
+		if err != nil {
+			return nil, connect.NewError(connect.CodeFailedPrecondition, err.Error())
+		}
+		return &pausev1.PauseResponse{Stop: message(stop), Already: already,
+			Said: pause.Engaged(stop, already && request.GetReason() == "", stopped > 0)}, nil
+	})
 }
 
 // Unpause lifts the requested stops, or both global and profile stops when no scope is specified.
@@ -125,17 +131,19 @@ func (s *service) Unpause(ctx context.Context, request *pausev1.UnpauseRequest) 
 	case request.GetOnlyProfile():
 		scopes = []string{cfg.Profile()}
 	}
-	lifted, err := s.pause.Lift(ctx, scopes...)
-	if err != nil {
-		return nil, connect.NewError(connect.CodeFailedPrecondition, err.Error())
-	}
-	response := &pausev1.UnpauseResponse{}
-	for _, stop := range lifted {
-		response.Lifted = append(response.Lifted, message(stop))
-	}
-	still, held := s.pause.Paused(cfg.Profile())
-	response.Said = pause.Lifted(lifted, still, held)
-	return response, nil
+	return s.unpaused.Once(ctx, cfg.Profile(), request.GetRequestId(), func() (*pausev1.UnpauseResponse, error) {
+		lifted, err := s.pause.Lift(ctx, scopes...)
+		if err != nil {
+			return nil, connect.NewError(connect.CodeFailedPrecondition, err.Error())
+		}
+		response := &pausev1.UnpauseResponse{}
+		for _, stop := range lifted {
+			response.Lifted = append(response.Lifted, message(stop))
+		}
+		still, held := s.pause.Paused(cfg.Profile())
+		response.Said = pause.Lifted(lifted, still, held)
+		return response, nil
+	})
 }
 
 // Remarks reports active stops for server health checks.
@@ -149,10 +157,10 @@ func (s *service) Remarks(context.Context) []server.Remark {
 
 // who describes the local or remote caller for stop metadata.
 func who(ctx context.Context) string {
-	if server.Remote(ctx) {
-		return "an app window on another computer"
+	if server.Elsewhere(ctx) {
+		return "an icebath client on another computer"
 	}
-	return "you in the app"
+	return "you in your icebath client"
 }
 
 func message(stop pause.Stop) *pausev1.Stop {

@@ -2,17 +2,24 @@ syntax = "proto3";
 
 package icebath.plugins.verify.v1;
 
-// Verifies that a project builds, passes tests, and starts on the server host.
+// Verifies that a project builds, passes tests, and starts on the server host. /verify runs the same verbs.
 service VerifyService {
-  // Detects or loads a project verification recipe, executes its phases, and streams progress and the final report.
+  // Detects or loads a project verification recipe, executes its phases, and streams progress and the final report. Only a client on
+  // the server's computer runs it, for a profile that is not hosted and runs its commands on that computer outside a sandbox; any other
+  // caller is refused with PermissionDenied, and a sandboxed or remote terminal backend with FailedPrecondition. Each recipe command
+  // runs through the approvals of the session named, or is answered by the caller's yolo setting outside a session.
   rpc Run(RunRequest) returns (stream RunEvent);
   // Reports the best known verification evidence for a working directory or session. Read-only: never runs a check.
-  rpc Status(StatusRequest) returns (StatusResponse);
+  rpc Status(StatusRequest) returns (StatusResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
 }
 
+// Verifies the project in a folder.
 message RunRequest {
   // Profile for settings. Defaults to the active profile when empty.
   string profile = 1;
+  // Absolute path of the project folder on the server's computer.
   string folder = 2;
   // Phases to run ("bootstrap", "build", "test", "start"). Runs all phases when empty.
   repeated string phases = 3;
@@ -26,23 +33,29 @@ message RunRequest {
   string session_id = 7;
   // Readiness check port override. Uses the recipe port when 0.
   int32 port = 8;
-  // Per-command timeout and readiness wait timeout in seconds. Uses defaults when 0.
+  // Time limit of each command in seconds. Uses the default when 0.
   double timeout = 9;
+  // Time limit of the wait for the started app to answer, in seconds. Uses the default when 0.
   double ready_timeout = 10;
 }
 
 // Project verification recipe.
 message Recipe {
+  // Name of the kind of project, such as "Go module".
   string name = 1;
   // Project type (e.g., "node", "go").
   string kind = 2;
-  // Shell commands for each phase, run in the project directory.
+  // Shell commands of the bootstrap phase, run in the project directory.
   repeated string bootstrap = 3;
+  // Shell commands of the build phase, run in the project directory.
   repeated string build = 4;
+  // Shell commands of the test phase, run in the project directory.
   repeated string test = 5;
-  // Foreground start command (empty if none), plus readiness check port and path.
+  // Foreground start command (empty if none).
   string start = 6;
+  // Port the readiness check polls after the start command.
   int32 port = 7;
+  // Path the readiness check asks for.
   string readiness_path = 8;
   // Detection evidence lines.
   repeated string evidence = 9;
@@ -54,12 +67,17 @@ message Recipe {
 
 // Execution result of a single phase command.
 message Phase {
+  // Phase the command belongs to.
   string phase = 1;
+  // Command as run.
   string command = 2;
+  // True if the command succeeded.
   bool ok = 3;
+  // True if the command ran out of time.
   bool timed_out = 4;
   // Process exit code; unset on timeout.
   optional int32 exit_code = 5;
+  // How long the command ran, in seconds.
   double seconds = 6;
   // Trailing output lines.
   string tail = 7;
@@ -67,10 +85,13 @@ message Phase {
 
 // Readiness check result for the started application.
 message Readiness {
+  // Address the check polled.
   string url = 1;
+  // True if the app answered.
   bool ready = 2;
   // HTTP status code; unset if no response was received.
   optional int32 status = 3;
+  // How long the check waited, in seconds.
   double seconds = 4;
   // Last connection error, or empty if ready or timed out.
   string error = 5;
@@ -78,9 +99,11 @@ message Readiness {
   string tail = 6;
 }
 
-// Final verification report.
+// What a verification found.
 message Report {
+  // Recipe the verification ran.
   Recipe recipe = 1;
+  // Each command that ran, in order.
   repeated Phase phases = 2;
   // Readiness check result; unset if the start phase was skipped.
   Readiness readiness = 3;
@@ -93,7 +116,9 @@ message Report {
   repeated string notes = 6;
 }
 
+// One message of a Run stream.
 message RunEvent {
+  // What the event carries.
   oneof kind {
     // Progress status message (e.g., the currently running command).
     string status = 1;
@@ -102,6 +127,7 @@ message RunEvent {
   }
 }
 
+// Asks for the verification evidence of a workspace.
 message StatusRequest {
   // Profile for settings. Defaults to the active profile when empty.
   string profile = 1;
@@ -111,17 +137,21 @@ message StatusRequest {
   string cwd = 3;
 }
 
-// Recorded verification event: a check command, ad-hoc check script, or verify run with its outcome.
+// One recorded check of a workspace.
 message Evidence {
+  // Row ID of the record.
   int64 id = 1;
   // Record time as an RFC 3339 UTC timestamp with microseconds.
   string created_at = 2;
+  // Session the check ran in.
   string session_id = 3;
-  // Directory the check ran in and the workspace root it counts for.
+  // Directory the check ran in.
   string cwd = 4;
+  // Workspace root the check counts for.
   string root = 5;
-  // Command as run, and the project's canonical check it matched.
+  // Command as run.
   string command = 6;
+  // The project's canonical check the command matched.
   string canonical_command = 7;
   // "verify", "test", "lint", "typecheck", "build", "format", "check", or "ad_hoc".
   string kind = 8;
@@ -129,19 +159,22 @@ message Evidence {
   string scope = 9;
   // "passed" or "failed".
   string status = 10;
+  // Exit code of the command.
   int32 exit_code = 11;
   // Trailing output excerpt.
   string output_summary = 12;
 }
 
+// The verification evidence of a workspace.
 message StatusResponse {
   // "disabled" (verification tracking is off), "not_applicable" (no project workspace), "unverified", "stale" (edited since the
   // last check), or the latest event's own status ("passed" or "failed").
   string status = 1;
   // Latest verification event that counts for the workspace; unset when there is none.
   Evidence evidence = 2;
-  // Workspace root and session key; set once a workspace was identified.
+  // Workspace root; set once a workspace was identified.
   string root = 3;
+  // Session key; set once a workspace was identified.
   string session_id = 4;
   // Paths changed since the last check, sorted.
   repeated string changed_paths = 5;

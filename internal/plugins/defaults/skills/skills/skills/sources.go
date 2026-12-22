@@ -371,13 +371,13 @@ func (r *run) searched(ctx context.Context, sources []Source, query, filter stri
 	return listOf(results, got, began)
 }
 
-// Per-source item limits for CLI browsing and interactive screen browsing.
+// Per-source item limits for a full browse and for a sampled browse.
 var (
 	browseLimits = sync.OnceValue(func() map[string]int {
 		return map[string]int{"skills-index": 1_000_000, "official": 200, "skills-sh": 200, "well-known": 50, "github": 200, "clawhub": 500,
 			"lobehub": 500, "browse-sh": 500}
 	})
-	screenLimits = sync.OnceValue(func() map[string]int {
+	sampleLimits = sync.OnceValue(func() map[string]int {
 		return map[string]int{"skills-index": 5000, "official": 100, "skills-sh": 100, "well-known": 25, "github": 100, "clawhub": 50,
 			"lobehub": 50, "browse-sh": 500}
 	})
@@ -400,11 +400,11 @@ type Page struct {
 
 // browsed collects and sorts all skills from matching sources (deduplicated, ordered by trust,
 // official before non-official, then alphabetically by name). done receives progress per source.
-func (r *run) browsed(ctx context.Context, sources []Source, filter string, screen bool, done func(source string, n int)) *gathered {
+func (r *run) browsed(ctx context.Context, sources []Source, filter string, sample bool, done func(source string, n int)) *gathered {
 	began := time.Now()
 	limits := browseLimits()
-	if screen {
-		limits = screenLimits()
+	if sample {
+		limits = sampleLimits()
 	}
 	got := r.parallel(ctx, sources, "", limits, filter, 30*time.Second, done)
 	all := dedupe(got.results)

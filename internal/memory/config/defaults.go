@@ -37,7 +37,7 @@ func Register(cfg *config.Config, services func(values *config.Config) []config.
 					Label:   "Memory",
 				}},
 			{Key: WriteApproval, Title: "Approval", About: "Ask before the agent changes notes.",
-				Help: "Unattended changes wait for approval on the Memory screen.", Default: false},
+				Help: "Unattended changes wait for approval in /memory.", Default: false},
 			{Key: PendingExpiry, Title: "Approval expiry", About: "Time to approve a memory change before it expires.",
 				Default: 30 * 24 * time.Hour, Unit: 24 * time.Hour, Empty: true, Advanced: true},
 			{Key: NudgeInterval, Title: "Interval", About: "Messages between memory reviews.",

@@ -2,6 +2,8 @@ package provider_test
 
 import (
 	"context"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
@@ -118,5 +120,50 @@ func TestAccounts(t *testing.T) {
 	instance, _ = p.Instance(cfg, "acme")
 	if instance.Account != "work" {
 		t.Fatalf("active account after removal = %q, want work", instance.Account)
+	}
+}
+
+// ownSpecs declares a kind whose providers each name a server of their own.
+type ownSpecs struct{}
+
+func (ownSpecs) Specs() []provider.Spec {
+	return []provider.Spec{{Name: "selfhost", DisplayName: "Self-hosted", Mode: provider.ModeChatCompletions, Auth: provider.AuthAPIKey,
+		BaseURLEnv: "ICEBATH_TEST_SELFHOST_URL"}}
+}
+
+// TestAddRefusesAServerKindWithoutItsAddress verifies that a kind with no address of its own is added only with an address, or while the
+// variable that names its address is set, and that the refusal says what to give.
+func TestAddRefusesAServerKindWithoutItsAddress(t *testing.T) {
+	cfg, p, _ := setup(t)
+	p.Register(ownSpecs{})
+	t.Setenv("ICEBATH_TEST_SELFHOST_URL", "")
+	if _, err := p.Add(cfg, "selfhost", "", "", ""); err == nil || !strings.Contains(err.Error(), "needs the address of its server") {
+		t.Fatalf("Add without an address err = %v, want it refused", err)
+	}
+	if _, err := p.Add(cfg, "selfhost", "", "", "http://127.0.0.1:8080/v1"); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("ICEBATH_TEST_SELFHOST_URL", "http://127.0.0.1:8081/v1")
+	if _, err := p.Add(cfg, "selfhost", "second", "", ""); err != nil {
+		t.Fatalf("Add with the address variable set: %v", err)
+	}
+}
+
+// TestKeptNamesOnlyFilesOfTheKeysFolder verifies that Kept takes a file directly in the keys folder of a profile, and nothing outside it.
+func TestKeptNamesOnlyFilesOfTheKeysFolder(t *testing.T) {
+	dir := t.TempDir()
+	keys := filepath.Join(dir, provider.Keys)
+	for path, want := range map[string]bool{
+		filepath.Join(keys, "cloud-1.json"):         true,
+		filepath.Join(keys, "nested", "cloud.json"): false,
+		keys:                                     false,
+		filepath.Join(dir, "cloud.json"):         false,
+		filepath.Join(keys, "..", "escape.json"): false,
+		"cloud.json":                             false,
+		filepath.Join(t.TempDir(), provider.Keys, "x"): false,
+	} {
+		if got := provider.KeptKey(dir, path); got != want {
+			t.Errorf("KeptKey(%q) = %v, want %v", path, got, want)
+		}
 	}
 }

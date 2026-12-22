@@ -382,8 +382,8 @@ func (l *Login) receive(back Callback) (func(), error) {
 	}
 	listener, err := listen(host, back.Port)
 	if err != nil {
-		return nil, fmt.Errorf("The sign-in callback port %d is already in use. Close any other sign-in in progress, or set a free Port "+
-			"under Advanced > Sign-in in /mcp, then try again.", back.Port)
+		return nil, fmt.Errorf("The sign-in callback port %d is already in use. Close any other sign-in in progress, or set a free port in "+
+			"the server's redirect_port sign-in setting (tools.mcp.servers.<name>.oauth.redirect_port), then try again.", back.Port)
 	}
 	server := &http.Server{ReadHeaderTimeout: 10 * time.Second, Handler: http.HandlerFunc(l.returned)}
 	go server.Serve(listener)

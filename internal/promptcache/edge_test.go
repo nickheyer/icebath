@@ -475,12 +475,6 @@ func TestTheContextLineNamesTheWindowsState(t *testing.T) {
 	if UsageLine(time.Time{}, Unknown, refreshed) != "" {
 		t.Fatal("expected empty UsageLine for Unknown state")
 	}
-	for d, want := range map[time.Duration]string{59 * time.Second: "<1m", 2*time.Minute + 59*time.Second: "2m", time.Hour: "1h",
-		time.Hour + 5*time.Minute: "1h 5m"} {
-		if got := TimeLeft(refreshed.Add(d), refreshed); got != want {
-			t.Errorf("TimeLeft(%s) = %q, want %q", d, got, want)
-		}
-	}
 	for d, want := range map[time.Duration]string{-time.Second: "0s", 59 * time.Second: "59s", 2 * time.Minute: "2m", 61 * time.Minute: "1h 1m",
 		2 * time.Hour: "2h"} {
 		if got := Duration(d); got != want {

@@ -114,7 +114,8 @@ func (c *Config) heldOf(setting Setting) any {
 }
 
 // Restored replaces Hidden mask placeholders in sent (at setting or optional sub-path) with stored secrets from the active layer.
-// It pairs renamed table entries (one added and one removed) so preserved secrets carry over; returns false when sent is an unset mask.
+// It pairs renamed table entries (one added and one removed) so preserved secrets carry over, and returns false when sent is an unset
+// mask.
 func (c *Config) Restored(setting Setting, path string, sent any) (any, bool) {
 	if !Secretive(setting) {
 		return sent, true
@@ -125,7 +126,8 @@ func (c *Config) Restored(setting Setting, path string, sent any) (any, bool) {
 	}
 	at := restore{setting: setting, shown: c.Listed(setting), held: c.heldOf(setting)}
 	if path != "" {
-		for name := range strings.SplitSeq(path, ".") {
+		// An entry name that holds a dot is written "\." in path, and stays one segment.
+		for _, name := range splitKey(path) {
 			next, declared := at.step(name)
 			if !declared {
 				return sent, true
@@ -157,7 +159,7 @@ func (p restore) secret() bool {
 	return p.inside || !p.entry && p.setting.Secret
 }
 
-// step advances into child field, group, table entry, or secret sub-map by name; returns false if undeclared.
+// step advances into child field, group, table entry, or secret sub-map by name, and returns false if undeclared.
 func (p restore) step(name string) (restore, bool) {
 	switch {
 	case p.secret():
@@ -312,7 +314,8 @@ func recordPlaces(sent, shown []any, held int) []int {
 	return places
 }
 
-// entryRestored restores masked secrets across a table entry, list record, or field group; returns false if a sole-field secret is an unset mask.
+// entryRestored restores masked secrets across a table entry, list record, or field group, and returns false if a sole-field secret is
+// an unset mask.
 func entryRestored(table Setting, sent, shown, held any) (any, bool) {
 	if field, one := table.Entry.single(); one {
 		return valueRestored(field, sent, shown, held)
@@ -465,7 +468,8 @@ type change struct {
 	key   string
 	value any
 	to    string
-	// Set for renames inferred from whole-table edits; falls back to writing kept + deleting old key if Guard.Rename rejects.
+	// Set for renames inferred from whole-table edits. When Guard.Rename rejects one, the write keeps the entry under its new name and
+	// deletes the old key instead.
 	inferred bool
 	kept     any
 	keep     bool
@@ -670,7 +674,8 @@ func edits(r reach, key string, sent any) []change {
 	return append(out, change{key: key, value: value})
 }
 
-// tableEdits diffs table entries into renames, per-entry updates, and removals; returns false if any entry name is invalid as a key segment.
+// tableEdits diffs table entries into renames, per-entry updates, and removals, and returns false if any entry name is invalid as a key
+// segment.
 func tableEdits(r reach, key string, sent, held map[string]any) ([]change, bool) {
 	shown, _ := r.shown.(map[string]any)
 	caseless := r.setting.Entry != nil && r.setting.Entry.IgnoreCase
@@ -708,7 +713,7 @@ func tableEdits(r reach, key string, sent, held map[string]any) ([]change, bool)
 	return out, keyed(names)
 }
 
-// entryEdits diffs fields, groups, and free keys inside an entry; returns false if any key segment is invalid.
+// entryEdits diffs fields, groups, and free keys inside an entry, and returns false if any key segment is invalid.
 func entryEdits(r reach, key string, sent, held map[string]any) ([]change, bool) {
 	answered := make(map[string]bool, len(sent))
 	var out []change
@@ -802,7 +807,8 @@ func (c *Config) planned(whole Setting, inside, key string, sent, checked, kept 
 	top.filed = top.held != nil
 	r := top
 	if inside != "" {
-		for name := range strings.SplitSeq(inside, ".") {
+		// An entry name that holds a dot is written "\." in inside, and stays one segment.
+		for _, name := range splitKey(inside) {
 			r = r.step(name)
 		}
 	}
@@ -825,7 +831,7 @@ func (c *Config) planned(whole Setting, inside, key string, sent, checked, kept 
 	}
 	// Materialize the default-backed table when editing inside a table that has default entries without a stored value yet.
 	if !inFile && inside != "" && filled(whole.DefaultValue()) {
-		value, keep := composed(top, replacedIn(top, strings.Split(inside, "."), part))
+		value, keep := composed(top, replacedIn(top, splitKey(inside), part))
 		if !keep {
 			return nil
 		}
@@ -856,6 +862,21 @@ func (c *Config) planned(whole Setting, inside, key string, sent, checked, kept 
 // Empty reports whether the plan produces no changes.
 func (p *Plan) Empty() bool {
 	return len(p.changes) == 0
+}
+
+// Refusal says why Keep would refuse the plan, keeping nothing: user settings ignored for this run, a lock or a pin on a key it changes
+// or renames into, or a guard that refuses the whole value or one of its writes. It is nil for a plan that changes nothing.
+func (p *Plan) Refusal() error {
+	if p == nil || len(p.changes) == 0 {
+		return nil
+	}
+	if p.config.Ignored() {
+		return &IgnoredError{}
+	}
+	if err := p.unlocked(); err != nil {
+		return err
+	}
+	return p.refused(p.config)
 }
 
 // Keep applies the plan atomically through guards and locks (renames first, then updates, then removals) and rolls back on failure.

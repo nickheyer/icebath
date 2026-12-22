@@ -21,7 +21,6 @@ func (specs) Specs() []provider.Spec {
 	return []provider.Spec{{
 		Name:               xaiconfig.Name,
 		Wording:            wording,
-		Rank:               6,
 		SignIn:             true,
 		ReservedTools:      []string{"tool_search"},
 		RejectionHint:      rejectionHint,

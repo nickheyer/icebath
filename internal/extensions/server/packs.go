@@ -20,11 +20,14 @@ func (s *service) ShowPack(ctx context.Context, request *extensionsv1.ShowPackRe
 	if err != nil {
 		return nil, err
 	}
-	r, err := s.host.Pack(ctx, cfg, request.GetSource())
-	if err != nil {
-		return nil, failed(err)
-	}
-	return packReview(r), nil
+	id := request.GetRequestId()
+	return s.shown.Once(ctx, whose(cfg, request.GetSource()), id, func() (*extensionsv1.PackReview, error) {
+		r, err := s.host.Pack(lasting(ctx, id), cfg, request.GetSource())
+		if err != nil {
+			return nil, failed(err)
+		}
+		return packReview(r), nil
+	})
 }
 
 // packReview converts an internal pack review into the protobuf response.
@@ -59,11 +62,14 @@ func (s *service) InstallPack(ctx context.Context, request *extensionsv1.Install
 	for name, values := range request.GetValues() {
 		answer.Values[name] = values.GetValues()
 	}
-	steps, err := s.host.InstallPack(ctx, cfg, request.GetToken(), answer)
-	if err != nil {
-		return nil, failed(err)
-	}
-	return &extensionsv1.InstallPackResponse{Steps: packSteps(steps)}, nil
+	id := request.GetRequestId()
+	return s.packed.Once(ctx, whose(cfg, request.GetToken()), id, func() (*extensionsv1.InstallPackResponse, error) {
+		steps, err := s.host.InstallPack(lasting(ctx, id), cfg, request.GetToken(), answer)
+		if err != nil {
+			return nil, failed(err)
+		}
+		return &extensionsv1.InstallPackResponse{Steps: packSteps(steps)}, nil
+	})
 }
 
 func packSteps(steps []extensions.PackStep) []*extensionsv1.PackStep {
@@ -141,9 +147,12 @@ func (s *service) RemovePack(ctx context.Context, request *extensionsv1.RemovePa
 	if err != nil {
 		return nil, err
 	}
-	steps, err := s.host.RemovePack(ctx, cfg, request.GetName(), request.GetTake())
-	if err != nil {
-		return nil, failed(err)
-	}
-	return &extensionsv1.RemovePackResponse{Steps: packSteps(steps)}, nil
+	id := request.GetRequestId()
+	return s.unpacked.Once(ctx, whose(cfg, request.GetName()), id, func() (*extensionsv1.RemovePackResponse, error) {
+		steps, err := s.host.RemovePack(lasting(ctx, id), cfg, request.GetName(), request.GetTake())
+		if err != nil {
+			return nil, failed(err)
+		}
+		return &extensionsv1.RemovePackResponse{Steps: packSteps(steps)}, nil
+	})
 }

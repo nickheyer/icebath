@@ -3,93 +3,159 @@ syntax = "proto3";
 package icebath.plugins.bots.v1;
 
 import "google/protobuf/timestamp.proto";
+import "icebath/options/v1/options.proto";
 
+// Bots are profiles that other profiles and people message by handle, here, on peer icebaths, or on other connections that a relaying
+// client keeps.
+// Each request carries a profile in `profile`. An empty profile acts for the profile the calling window sends in Icebath-Profile, or for
+// the server's active profile without one. Each `reason` field holds a reason code, and its `reason_words` sibling gives whole sentences
+// in the caller's language (Icebath-Language) for a client to show unchanged.
 service BotsService {
-  // Lists local and peer bots for the profile along with their bot sessions and message status.
-  rpc Roster(RosterRequest) returns (RosterResponse);
-  // Returns details, recent messages, and queue status for a single bot.
-  rpc Bot(BotRequest) returns (BotResponse);
-  // Registers a local profile as a bot or updates its title.
-  rpc Add(AddRequest) returns (AddResponse);
-  // Removes a local profile from the bot roster while preserving its bot session.
-  rpc Remove(RemoveRequest) returns (RemoveResponse);
-  // Returns or creates the active bot session for a local bot.
-  rpc Chat(ChatRequest) returns (ChatResponse);
-  // Archives the bot's current session so the next message starts a fresh session.
-  rpc Fresh(FreshRequest) returns (FreshResponse);
-  // Sends a message to a bot and optionally waits for the reply.
-  rpc Send(SendRequest) returns (SendResponse);
-  // Lists messages to and from local bots, newest first.
-  rpc Messages(MessagesRequest) returns (MessagesResponse);
-  // Retrieves a message, optionally waiting for completion.
-  rpc Message(MessageRequest) returns (MessageResponse);
-  // Cancels a queued or running message.
-  rpc Stop(StopRequest) returns (StopResponse);
-  // Retries an undelivered message under a new ID.
-  rpc Resend(ResendRequest) returns (ResendResponse);
-  // Clears a bot's loop-guard pause so bot messages can be delivered immediately.
-  rpc Unpause(UnpauseRequest) returns (UnpauseResponse);
-  // Executes a /bots slash command and returns its output.
-  rpc Command(CommandRequest) returns (CommandResponse);
-  // Lists the unsettled messages a bot sent to its local teammates, newest first, with what each teammate is doing with them.
-  rpc Deliveries(DeliveriesRequest) returns (DeliveriesResponse);
-  // Replaces the bots a relaying client reaches on its other connections so bots here can message them.
-  rpc Sync(SyncRequest) returns (SyncResponse);
-  // Claims every relayed message waiting for the client, replaying claimed messages that have no reply yet, oldest first.
-  rpc Drain(DrainRequest) returns (DrainResponse);
-  // Streams the number of relayed messages waiting for the client and of claimed ones to stop, once at start and again whenever they
-  // change.
-  rpc Outbox(OutboxRequest) returns (stream OutboxResponse);
-  // Records the reply or error a relaying client got for a relayed message; the first answer stands.
-  rpc Reply(ReplyRequest) returns (ReplyResponse);
-  // Admits a message a relaying client carries from a bot on another connection and returns its receipt.
-  rpc Deliver(DeliverRequest) returns (DeliverResponse);
+  // Lists local, peer and relayed bots with their bot sessions and message status, the peers that did not answer, and the local
+  // profiles Add can make bots.
+  rpc Roster(RosterRequest) returns (RosterResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Returns one bot with its bot session, queue status and newest messages.
+  rpc Bot(BotRequest) returns (BotResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Makes a local profile a bot, or changes the title of a bot.
+  rpc Add(AddRequest) returns (AddResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Takes a local profile off the bot roster and keeps its profile and bot session. A request sent again with the same request_id gets
+  // the first answer and does nothing twice.
+  rpc Remove(RemoveRequest) returns (RemoveResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Returns the session for a local bot, and creates that session on first use.
+  rpc Chat(ChatRequest) returns (ChatResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Archives the session for a local bot, and the next message starts a new session.
+  rpc Fresh(FreshRequest) returns (FreshResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Sends a message to a bot, and waits for the reply when asked to.
+  rpc Send(SendRequest) returns (SendResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Lists messages to and from bots, newest first.
+  rpc Messages(MessagesRequest) returns (MessagesResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Returns one message, and waits for it to end when asked to.
+  rpc Message(MessageRequest) returns (MessageResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Stops a queued or running message. A request sent again with the same request_id gets the first answer and does nothing twice.
+  rpc Stop(StopRequest) returns (StopResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Sends an undelivered message again under a new ID. A request sent again with the same request_id gets the first answer and does
+  // nothing twice.
+  rpc Resend(ResendRequest) returns (ResendResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Lifts the loop guard pause for a local bot, so messages from other bots reach it again at once.
+  rpc Unpause(UnpauseRequest) returns (UnpauseResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Runs a /bots slash command and returns its output. A request sent again with the same request_id gets the first answer and does
+  // nothing twice.
+  rpc Command(CommandRequest) returns (CommandResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Lists the unsettled messages a bot sent to its local teammates, newest first, with the state of each teammate.
+  rpc Deliveries(DeliveriesRequest) returns (DeliveriesResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Replaces the bots a relaying client reaches on its other connections, so bots here can message them.
+  rpc Sync(SyncRequest) returns (SyncResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Claims every relayed message waiting for the client, and repeats the claimed messages still without a reply, oldest first.
+  rpc Drain(DrainRequest) returns (DrainResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Streams the count of relayed messages waiting for the client and of claimed messages to stop, once at the start and again after
+  // each change.
+  rpc Outbox(OutboxRequest) returns (stream OutboxResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Records the reply or error a relaying client got for a relayed message. Only the first answer counts.
+  rpc Reply(ReplyRequest) returns (ReplyResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Admits a message a relaying client carries from a bot on another connection, and returns its receipt.
+  rpc Deliver(DeliverRequest) returns (DeliverResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Streams the bot roster and, with bot set, one bot with its newest messages. The first message carries both and sets snapshot_end.
+  // After it, the roster comes again after any change in it, and the bot after any change in the bot or its messages. Changes on this
+  // icebath wake the stream at once, and peer rosters come again when their cache of 30 seconds ends. A bot list stays current without
+  // polling.
+  rpc Watch(WatchRequest) returns (stream WatchResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
 }
 
-// Roster entry representing a local or peer bot.
+// Roster entry for a local, peer, or relayed bot.
 message Bot {
-  // Mention handle: "icebath" for the default profile, profile name for others, or "peer/handle" for peer bots.
+  // Mention handle: "icebath" for the default profile, the profile name for other local bots, "peer/handle" for peer bots, or
+  // "handle@connection" for relayed bots.
   string handle = 1;
-  // Local profile name; empty for peer bots.
+  // Local profile name, empty for peer and relayed bots.
   string profile = 2;
-  // Peer name hosting the bot; empty for local bots.
+  // Peer hosting the bot, empty for local and relayed bots.
   string peer = 3;
-  // Effective display name: title, profile display name, or handle.
+  // Display name: the title, the profile display name, or the handle.
   string name = 4;
+  // Bot title.
   string title = 5;
-  // Single-line role summary visible to teammate bots.
+  // Role summary on one line, shown to teammate bots.
   string role = 6;
+  // Description of what the bot is good at.
   string description = 7;
-  // True if this is the peer's primary bot, addressable by the peer name alone.
+  // True for the primary bot on a peer, which the peer name alone reaches.
   bool own = 8;
-  // True if the bot session includes teammate awareness and messaging permissions.
+  // True when the bot session knows its teammates and can message them.
   bool teammate = 9;
-  // Active bot session; unset if uninitialized or for peer bots.
+  // Current bot session, unset before the first message and for peer and relayed bots.
   Chat chat = 10;
-  // Current message queue and status; unset for peer bots.
+  // Queue and loop guard state, unset for peer and relayed bots.
   Standing standing = 11;
-  // True if this bot belongs to the requesting profile.
+  // True when the bot belongs to the acting profile.
   bool self = 12;
-  // Most recent profile session available to resume; unset if none or for peer bots.
+  // Newest session in the bot profile, unset without one and for peer and relayed bots.
   Chat newest = 13;
-  // Relaying client connection that reaches this bot; empty for local and peer bots.
+  // Relaying client connection for a relayed bot, empty for local and peer bots.
   string link = 14;
-  // Display label of the relaying client connection.
+  // Display label for the relaying client connection.
   string link_label = 15;
-  // Whether the relaying client last reported this bot online; unset when unknown.
+  // Liveness last reported by the relaying client, unset when unknown.
   optional bool online = 16;
 }
 
-// Bot session metadata.
+// Bot session summary.
 message Chat {
+  // Session ID.
   string session = 1;
-  // Last activity timestamp.
+  // Time of the latest session activity.
   google.protobuf.Timestamp active = 2;
   // Visible message count.
   int64 messages = 3;
-  // True if a reply is running or queued.
+  // True while a reply runs or waits in the queue.
   bool busy = 4;
-  // Single-line preview of the latest message (populated by Bot for bot sessions, or initial message for newest session).
+  // Latest message on one line for a bot session in Bot, or the first message for the newest session.
   string preview = 5;
   // Session title.
   string title = 6;
@@ -97,360 +163,506 @@ message Chat {
   string state = 7;
 }
 
-// Message queue and loop-guard state for a bot.
+// Message queue and loop guard state for a bot.
 message Standing {
-  // Counts of queued and currently executing messages.
+  // Queued messages.
   int32 queued = 1;
+  // Running messages.
   int32 running = 2;
-  // Timestamp until which loop-guard pauses incoming bot messages; unset if not paused.
+  // End of a loop guard pause for messages from other bots, unset without a pause.
   google.protobuf.Timestamp paused = 3;
-  // Most recent message sent to or by this bot, if any.
+  // Latest message to or from the bot, unset without one.
   Message last = 4;
-  // Title of an active non-interactive background task, such as a scheduled job; empty if idle.
+  // Title of a background run on the bot profile, such as a scheduled job, empty while none runs.
   string working = 5;
 }
 
-// Message exchanged with a bot and its delivery status.
+// Message exchanged with a bot, and its delivery status.
 message Message {
+  // Message ID.
   string id = 1;
   // Recipient bot handle.
   string to = 2;
-  // Sender identifier: bot handle, "peer/handle", user name, or job name.
+  // Sender: a bot handle, "peer/handle", a user name, or a job name.
   string from = 3;
-  // Sender type: "bot", "person", "job", or "peer".
+  // Sender kind: "bot", "person", "job", or "peer".
   string from_kind = 4;
-  // Message category: "message", "result", "failure", "answer", or "note".
+  // Message kind: "message", "result", "failure", "answer", or "note".
   string category = 5;
-  // Message body text.
+  // Message text.
   string text = 6;
   // Delivery status: "queued", "running", "settled", "failed", "cancelled", "refused", or "ambiguous".
   string status = 7;
-  // Machine-readable reason code for refusal, failure, cancellation, or unknown state.
+  // Reason code for a refusal, failure, cancellation, or unknown outcome, such as "target_busy", "loop_guard", or "unknown_outcome".
   string reason = 8;
-  // User-facing error summary.
+  // Error summary in words.
   string error = 9;
-  // Bot reply text and whether the bot suppressed output.
+  // Bot reply text.
   string reply = 10;
+  // True when the bot chose not to reply.
   bool silent = 11;
-  // Number of execution attempts.
+  // Delivery attempts.
   int32 tries = 12;
-  // Target session ID; empty before delivery.
+  // Target session ID, empty before delivery.
   string session = 13;
-  // Local target profile; empty for peer bots.
+  // Local target profile, empty for peer bots.
   string target = 14;
-  // Target peer name; empty for local bots.
+  // Target peer name, empty for local bots.
   string peer = 15;
-  // Local sender profile; empty for peer bots.
+  // Local sender profile, empty when the sender is on a peer.
   string author = 16;
-  // ID of the reply message sent back to the sender, if any.
+  // Message ID for the reply sent back to the sender, empty without one.
   string answered = 17;
-  // Reason cancellation was requested, if any.
+  // Reason given for a stop request, empty without one.
   string stop = 18;
+  // Creation time.
   google.protobuf.Timestamp created = 19;
+  // Start time, unset before the start.
   google.protobuf.Timestamp started = 20;
+  // End time, unset before the end.
   google.protobuf.Timestamp ended = 21;
-  // Expiration deadline after which undelivered messages are refused; unset for no limit.
+  // Expiry time after which an undelivered message is refused, unset without a limit.
   google.protobuf.Timestamp until = 22;
-  // Live state of the target Bot Session while a local message is unsettled: "idle", "working", "waiting_approval",
-  // "waiting_clarify", or "paused"; empty once settled and for messages to peer or relayed bots.
+  // Live state of the target bot session while a local message is unsettled: "idle", "working", "waiting_approval", "waiting_clarify",
+  // or "paused". Empty once settled, and for messages to peer or relayed bots.
   string state = 23;
-  // Group shared by the messages one message_agent call sent to several bots, answered together; empty otherwise.
+  // Group ID shared by the messages one message_agent call sent to several bots and answered together, empty otherwise.
   string fan = 24;
-  // Relaying client connection of the target bot; empty for local and peer bots.
+  // Relaying client connection for the target bot, empty for local and peer bots.
   string link = 25;
-  // Relaying client connection of the sending bot; empty unless a client relayed the message here.
+  // Relaying client connection for the sending bot, empty unless a client relayed the message here.
   string via = 26;
+  // Reason in sentences, empty without a reason.
+  string reason_words = 27;
 }
 
-// Teammate delivery strip state: "queued", "claimed", "working", "waiting_on_you", or "failed".
+// Teammate delivery state: "queued", "claimed", "working", "waiting_on_you", or "failed".
 message Delivery {
+  // Message ID.
   string id = 1;
-  // Target local profile and its mention handle.
+  // Target local profile.
   string target = 2;
+  // Target mention handle.
   string target_handle = 3;
+  // Delivery state, with the values listed for the message.
   string state = 4;
-  // Last time the message record changed.
+  // Time of the latest message change.
   google.protobuf.Timestamp since = 5;
-  // Single-line preview of the message body.
+  // Message text on one line.
   string preview = 6;
-  // Prompt kind the target waits on in "waiting_on_you": "approval" or "clarify".
+  // Prompt kind in "waiting_on_you": "approval" or "clarify".
   string waiting_on = 7;
-  // Reason code for "failed"; "unknown_outcome" means the target may have acted, so never resend it.
+  // Reason code for "failed". The code "unknown_outcome" means the target may have acted, so the message must never go again.
   string reason = 8;
+  // Error summary in words.
   string error = 9;
+  // Reason in sentences, empty without a reason.
+  string reason_words = 10;
 }
 
+// Request for the unsettled messages a bot sent to its teammates.
 message DeliveriesRequest {
+  // Acting profile.
   string profile = 1;
-  // Sending bot handle, title, or profile name; the requesting profile's bot when empty.
+  // Sending bot handle, title, or profile name. Empty text asks about the bot that the acting profile runs.
   string bot = 2;
 }
 
+// Unsettled messages a bot sent to its teammates.
 message DeliveriesResponse {
-  // Sending bot's profile.
+  // Sending bot profile.
   string sender = 1;
+  // Messages, newest first.
   repeated Delivery deliveries = 2;
 }
 
-// Bot on another connection of a relaying client.
+// Bot on another connection that a relaying client keeps.
 message Agent {
-  // Remote profile name and mention handle.
+  // Remote profile name.
   string profile = 1;
+  // Remote mention handle.
   string handle = 2;
-  // Connection ID and display label assigned by the relaying client.
+  // Connection ID assigned by the relaying client.
   string connection = 3;
+  // Connection display label assigned by the relaying client.
   string connection_label = 4;
+  // Bot title.
   string title = 5;
+  // Bot description.
   string description = 6;
-  // Liveness reported by the client; unset when unknown.
+  // Liveness reported by the client, unset when unknown.
   optional bool online = 7;
 }
 
+// Request for replacing the relayed bots that a client reaches.
 message SyncRequest {
+  // Acting profile.
   string profile = 1;
+  // Reachable bots on the other client connections.
   repeated Agent agents = 2;
 }
 
+// The stored relayed bots.
 message SyncResponse {
-  // Rows accepted after dropping invalid and duplicate rows.
+  // Rows accepted after invalid and repeated rows were dropped.
   int32 count = 1;
 }
 
-// Message waiting for a relaying client to carry it to a bot on another connection.
+// Message waiting for a relaying client, which takes it to a bot on another connection.
 message Envelope {
+  // Message ID.
   string id = 1;
+  // Creation time.
   google.protobuf.Timestamp created = 2;
-  // Sending local profile, its handle, and display name.
+  // Sending local profile.
   string from_profile = 3;
+  // Sender handle.
   string from_handle = 4;
+  // Sender display name.
   string from_name = 5;
-  // Target connection, remote profile, and remote handle.
+  // Target connection.
   string target_connection = 6;
+  // Target remote profile.
   string target_profile = 7;
+  // Target remote handle.
   string target_handle = 8;
-  // Body the sender wrote, without the sender stamp.
+  // Original message text from the sender, without the sender stamp.
   string message = 9;
   // Exchange hop count the target must carry into its own replies.
   int32 hops = 10;
-  // True when the sender expects no reply.
+  // True when the sender does not expect a reply.
   bool quiet = 11;
-  // Stop reason when the sender asked to cancel; the client forwards it to the target.
+  // Stop reason when the sender asked to cancel. The client forwards it to the target.
   string stop = 12;
-  // True when the envelope was claimed by an earlier drain and has no reply yet.
+  // True for an envelope an earlier drain claimed and still without a reply.
   bool replayed = 13;
 }
 
+// Request for claiming relayed messages.
 message DrainRequest {
+  // Acting profile.
   string profile = 1;
 }
 
+// Claimed relayed messages.
 message DrainResponse {
+  // Envelopes, oldest first.
   repeated Envelope envelopes = 1;
 }
 
+// Request for following the relayed message counts.
 message OutboxRequest {
+  // Acting profile.
   string profile = 1;
 }
 
+// Relayed message counts.
 message OutboxResponse {
-  // Relayed messages waiting to be claimed.
+  // Relayed messages waiting for a claim.
   int32 pending = 1;
   // Claimed relayed messages still waiting for a reply.
   int32 claimed = 2;
-  // Claimed relayed messages whose sender asked to stop them; a drain returns each with its stop reason for the client to forward.
+  // Claimed relayed messages with a stop request from the sender. A drain returns each with its stop reason for the client to forward.
   int32 stopping = 3;
 }
 
+// Request for recording the answer to a relayed message.
 message ReplyRequest {
+  // Acting profile.
   string profile = 1;
   // Envelope ID.
   string id = 2;
+  // Reply text.
   string reply = 3;
+  // Error in words.
   string error = 4;
-  // Machine-readable reason code for the error.
+  // Reason code for the error.
   string reason = 5;
 }
 
+// The answered relayed message.
 message ReplyResponse {
+  // Message after the answer.
   Message message = 1;
 }
 
+// Request for admitting a message a relaying client carries.
 message DeliverRequest {
+  // Acting profile.
   string profile = 1;
-  // Envelope ID, reused as the delivery ID so a replayed envelope never runs twice.
+  // Envelope ID, also the message ID here, so a repeated envelope never runs twice.
   string id = 2;
   // Target bot handle or profile name on this icebath.
   string bot = 3;
-  // Body the sender wrote.
+  // Original message text from the sender.
   string text = 4;
-  // Sender handle, display name, and the connection ID the relaying client uses for the sender's icebath.
+  // Sender handle.
   string from_handle = 5;
+  // Sender display name.
   string from_name = 6;
+  // Connection ID the relaying client uses for the sender icebath.
   string from_connection = 7;
+  // Exchange hop count.
   int32 hops = 8;
-  // Seconds to wait for the reply (0 for immediate return, maximum 600).
+  // Seconds to wait for the reply, up to 600. Zero answers at once.
   int32 wait = 9;
 }
 
+// The admitted message.
 message DeliverResponse {
+  // Message with its current status.
   Message message = 1;
   // True if a message with this ID already existed.
   bool existed = 2;
 }
 
-// Unreachable peer and the reason its bot roster could not be fetched.
+// Peer that did not return its bots.
 message Unreached {
+  // Peer name.
   string peer = 1;
+  // Failure in words.
   string why = 2;
 }
 
+// Request for the bot roster.
 message RosterRequest {
+  // Acting profile.
   string profile = 1;
 }
 
+// The bot roster.
 message RosterResponse {
+  // Local bots first, then peer bots, then relayed bots.
   repeated Bot bots = 1;
+  // Peers that did not return their bots.
   repeated Unreached unreached = 2;
-  // Local profiles not yet registered as bots, which Add can register.
+  // Local profiles without a bot, which Add can make bots.
   repeated string others = 3;
 }
 
+// Request for one bot.
 message BotRequest {
+  // Acting profile.
   string profile = 1;
   // Bot handle, title, or profile name.
   string bot = 2;
-  // Maximum recent messages to return; defaults to 20 if zero.
+  // Message limit for the newest messages, or 20 when zero.
   int32 messages = 3;
 }
 
+// One bot with its newest messages.
 message BotResponse {
+  // The bot.
   Bot bot = 1;
+  // Newest messages first.
   repeated Message messages = 2;
 }
 
+// Request for making a local profile a bot.
 message AddRequest {
+  // Acting profile.
   string profile = 1;
-  // Local profile name to register as a bot.
+  // Local profile name for the bot.
   string name = 2;
-  // Display title; preserves existing title if unset, or clears it if empty.
+  // Display title. Unset keeps the current title, and empty text clears it.
   optional string title = 3;
 }
 
+// The added bot.
 message AddResponse {
+  // The bot.
   Bot bot = 1;
-  // True if the profile was already registered as a bot.
+  // True if the profile was already a bot.
   bool existed = 2;
 }
 
+// Request for taking a bot off the roster.
 message RemoveRequest {
+  // Acting profile.
   string profile = 1;
+  // Bot handle, title, or profile name.
   string bot = 2;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 3;
 }
 
+// The bot is off the roster.
 message RemoveResponse {}
 
+// Request for the session that a local bot uses.
 message ChatRequest {
+  // Acting profile.
   string profile = 1;
+  // Bot handle, title, or profile name.
   string bot = 2;
 }
 
+// The bot session.
 message ChatResponse {
+  // Session ID.
   string session = 1;
-  // Profile hosting the bot session.
+  // Bot session profile.
   string profile = 2;
 }
 
+// Request for archiving the session for a local bot.
 message FreshRequest {
+  // Acting profile.
   string profile = 1;
+  // Bot handle, title, or profile name.
   string bot = 2;
 }
 
+// The archived bot session.
 message FreshResponse {
-  // True if an active bot session existed and was archived.
+  // True if the bot had a session and it is archived now.
   bool existed = 1;
 }
 
+// Request for sending a message to a bot.
 message SendRequest {
+  // Acting profile.
   string profile = 1;
+  // Bot handle, title, or profile name.
   string bot = 2;
+  // Message text.
   string text = 3;
-  // Idempotency key (32-64 lowercase hex digits); auto-generated if empty.
+  // Message ID of 32 to 64 lowercase hex digits, picked by the server when empty. Sending the same ID again sends only once.
   string id = 4;
-  // Seconds to wait for a reply (0 for immediate return, maximum 600).
+  // Seconds to wait for the reply, up to 600. Zero answers at once.
   int32 wait = 5;
 }
 
+// The sent message.
 message SendResponse {
+  // Message with its current status.
   Message message = 1;
   // True if a message with this ID already existed.
   bool existed = 2;
 }
 
+// Request for a page of bot messages.
 message MessagesRequest {
+  // Acting profile.
   string profile = 1;
-  // Filter by bot handle; includes all local bots if empty.
+  // Bot handle filter. Empty text lists every local bot.
   string bot = 2;
-  // Filter by status; includes all statuses if empty.
+  // Status filter. An empty list keeps every status.
   repeated string statuses = 3;
-  // Maximum messages to return; defaults to 100 if zero, maximum 500.
+  // Message limit, from 1 to 500, or 100 when zero.
   int32 limit = 4;
-  // Pagination cursor returning messages created before this timestamp.
+  // Page cursor. Messages created before this time come back.
   google.protobuf.Timestamp before = 5;
 }
 
+// A page of bot messages.
 message MessagesResponse {
+  // Messages, newest first.
   repeated Message messages = 1;
 }
 
+// Request for one message.
 message MessageRequest {
+  // Acting profile.
   string profile = 1;
+  // Message ID.
   string id = 2;
-  // Seconds to wait for completion (0 for immediate return, maximum 600).
+  // Seconds to wait for the message to end, up to 600. Zero answers at once.
   int32 wait = 3;
 }
 
+// One message.
 message MessageResponse {
+  // Message with its current status.
   Message message = 1;
 }
 
+// Request for stopping a message.
 message StopRequest {
+  // Acting profile.
   string profile = 1;
+  // Message ID.
   string id = 2;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 3;
 }
 
+// The stopped message.
 message StopResponse {
+  // Message after the stop request.
   Message message = 1;
 }
 
+// Request for sending an undelivered message again.
 message ResendRequest {
+  // Acting profile.
   string profile = 1;
+  // Message ID.
   string id = 2;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 3;
 }
 
+// The new message.
 message ResendResponse {
-  // Newly created retry message.
+  // Message sent again under a new ID.
   Message message = 1;
 }
 
+// Request for lifting a loop guard pause.
 message UnpauseRequest {
+  // Acting profile.
   string profile = 1;
+  // Bot handle, title, or profile name.
   string bot = 2;
 }
 
+// The lifted pause.
 message UnpauseResponse {
-  // True if a loop-guard pause was active and has been cleared.
+  // True if a loop guard pause was active and is lifted now.
   bool paused = 1;
 }
 
+// Request for running a /bots slash command.
 message CommandRequest {
+  // Acting profile.
   string profile = 1;
-  // Active UI session ID providing the target profile context.
+  // Caller session ID, which provides the target profile context.
   string session = 2;
+  // Words after /bots.
   string words = 3;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 4;
 }
 
+// Output from a /bots slash command.
 message CommandResponse {
   // True if the command syntax was valid.
   bool ok = 1;
+  // Command output, or the refusal in words.
   string output = 2;
+}
+
+// Request for watching the bot roster.
+message WatchRequest {
+  // Acting profile.
+  string profile = 1;
+  // Bot handle, title, or profile name to follow with its messages. Empty text follows only the roster.
+  string bot = 2;
+  // Message limit for the followed bot, or 20 when zero.
+  int32 messages = 3;
+}
+
+// One step in a bot watch. Each message sets one or more fields among roster, bot, and snapshot_end.
+message WatchResponse {
+  // The roster, in the snapshot and again after any change in it.
+  RosterResponse roster = 1;
+  // The followed bot with its newest messages, in the snapshot and again after any change in them.
+  BotResponse bot = 2;
+  // True on the first message, which carries the whole snapshot.
+  bool snapshot_end = 3;
 }

@@ -7,8 +7,16 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// Line builds the summary line from a turn's messages, or returns an empty string if none is warranted.
+// Line builds the summary line a chat app shows from a turn's messages, or returns an empty string if none is warranted.
 func Line(messages []*sessionsv1.Message) string {
+	if words := Words(messages); words != "" {
+		return summary.Prefix + " " + words
+	}
+	return ""
+}
+
+// Words sums up a turn from its messages in one line, as summary.Words does, or returns an empty string if none is warranted.
+func Words(messages []*sessionsv1.Message) string {
 	if len(messages) == 0 {
 		return ""
 	}
@@ -17,7 +25,7 @@ func Line(messages []*sessionsv1.Message) string {
 	if first == nil || last == nil {
 		return ""
 	}
-	return summary.Line(last.AsTime().Sub(first.AsTime()), tally, spent)
+	return summary.Words(last.AsTime().Sub(first.AsTime()), tally, spent)
 }
 
 // Tallied aggregates completed tool calls, token counts, costs, and the fastest service tier across messages.

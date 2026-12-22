@@ -37,7 +37,6 @@ func (specs) Specs() []provider.Spec {
 	return []provider.Spec{{
 		Name:                      googleconfig.Name,
 		Wording:                   wording,
-		Rank:                      3,
 		SignIn:                    true,
 		ExtraBody:                 extraBody,
 		RequestHeaders:            requestHeaders,
@@ -75,10 +74,10 @@ func (specs) Specs() []provider.Spec {
 				Help: "Global lets Google route requests to an available region.", Default: googleconfig.DefaultRegion,
 				Env: []string{googleconfig.RegionEnv}, Options: regions},
 			{Key: googleconfig.SignInFlow, Title: "Sign-in method", About: "How to sign in to your Google account.",
-				Help:    "Automatic opens a local browser when possible and falls back to pasting the redirect URL.",
+				Help:    "Automatic opens your browser when it can come back to icebath and falls back to pasting the redirect URL.",
 				Default: codeassist.FlowAuto, Options: config.Options(
-					config.Option{Value: codeassist.FlowAuto, Title: "Automatic", About: "Open local browser when available"},
-					config.Option{Value: codeassist.FlowBrowser, Title: "Browser", About: "Open local browser and redirect back"},
+					config.Option{Value: codeassist.FlowAuto, Title: "Automatic", About: "Open your browser when it can come back to icebath"},
+					config.Option{Value: codeassist.FlowBrowser, Title: "Browser", About: "Open your browser and wait for it to come back"},
 					config.Option{Value: codeassist.FlowPaste, Title: "Paste", About: "Sign in elsewhere and paste the redirect URL"})},
 			{Key: googleconfig.UseCredits, Title: "AI credits", About: "Spend Google AI credits when a model quota runs out.",
 				Help: "Applies only to models eligible for Google AI credit billing.", Default: false},

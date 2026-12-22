@@ -651,7 +651,7 @@ func TestARunGivenUpAtTheCeilingLetsGoOfTheLockAfterOneLifetime(t *testing.T) {
 		t.Errorf("lock still held by %q after TTL expiration", after)
 	}
 	if returned.Load() {
-		t.Fatal("worker returned unexpectedly; lock should have released via TTL")
+		t.Fatal("worker returned unexpectedly, though the lock should have been released via TTL")
 	}
 	if n := len(rig.a.slots); n != 1 {
 		t.Errorf("got %d busy pool slots, want 1", n)

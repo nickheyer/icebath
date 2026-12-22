@@ -68,11 +68,11 @@ func New() *Service {
 func (s *Service) Off(cfg *config.Config, id string) error {
 	switch {
 	case id == WeatherID && !cfg.GetBool(widgetsconfig.WeatherOn):
-		return errors.New("The weather widget is disabled (it queries Open-Meteo for the requested location). Enable Weather in " +
-			"/settings under Widgets.")
+		return errors.New("The weather widget is disabled (it queries Open-Meteo for the requested location). Turn it on with " +
+			"/settings " + widgetsconfig.WeatherOn + ".")
 	case id == TickerID && !cfg.GetBool(widgetsconfig.TickerOn):
-		return errors.New("The ticker widget is disabled (it queries configured sources for symbol prices). Enable Ticker in " +
-			"/settings under Widgets.")
+		return errors.New("The ticker widget is disabled (it queries configured sources for symbol prices). Turn it on with " +
+			"/settings " + widgetsconfig.TickerOn + ".")
 	}
 	return nil
 }
@@ -114,7 +114,7 @@ func (s *Service) weather(ctx context.Context, cfg *config.Config, named string,
 			return feeds.Weather{}, err
 		}
 	default:
-		return feeds.Weather{}, errors.New("Specify a location with /weather Paris, or set Weather location in /settings under Widgets.")
+		return feeds.Weather{}, errors.New("Specify a location with /weather Paris, or set a default with /settings " + widgetsconfig.Place + ".")
 	}
 	body, err := s.body(ctx, cfg, "Open-Meteo", feeds.Customer(feeds.Forecast+"?"+feeds.ForecastQuery(place, imperial).Encode(), key), fresh)
 	if err != nil {
@@ -130,7 +130,7 @@ func (s *Service) body(ctx context.Context, cfg *config.Config, service, address
 		return nil, err
 	}
 	if service == "Open-Meteo" && answer.Status == http.StatusUnauthorized {
-		return nil, feeds.BadKey{Said: "Open-Meteo rejected the configured API key. Update Open-Meteo key in /settings under Widgets."}
+		return nil, feeds.BadKey{Said: "Open-Meteo rejected the configured API key. Change it with /settings " + widgetsconfig.WeatherKey + "."}
 	}
 	if err := feeds.Turned(service, answer.Status); err != nil {
 		return nil, err
@@ -214,7 +214,7 @@ func (a Asked) Why() error {
 		}
 		said := "No enabled source covers " + a.Symbol + "."
 		if len(keyed) > 0 {
-			said = a.Symbol + " requires an API key from " + strs.Or(keyed) + ". Set it in /settings under Widgets."
+			said = a.Symbol + " requires an API key from " + strs.Or(keyed) + ". Set it with /settings " + widgetsconfig.Ticker + "."
 		}
 		if len(off) > 0 {
 			said += " " + strs.And(off) + " would cover it if enabled there, though their terms prohibit automation."
@@ -238,7 +238,7 @@ func (a Asked) Why() error {
 // Quotes fetches quotes for each symbol from the highest-priority active source that supports it, respecting refresh and rate limits.
 func (s *Service) Quotes(ctx context.Context, cfg *config.Config, symbols []string, anew bool) ([]Asked, error) {
 	if len(symbols) == 0 {
-		err := errors.New("Specify a symbol with /ticker AAPL, or set Ticker symbols in /settings under Widgets.")
+		err := errors.New("Specify a symbol with /ticker AAPL, or set defaults with /settings " + widgetsconfig.Symbols + ".")
 		s.record(cfg, TickerID, "", err)
 		return nil, err
 	}

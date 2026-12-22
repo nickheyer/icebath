@@ -49,72 +49,82 @@ const (
 var (
 	meetServiceStatusSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_googlemeet_v1_googlemeet_proto.Services().ByName("MeetService").Methods().ByName("Status"),
-			Procedure:  MeetServiceStatusProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_googlemeet_v1_googlemeet_proto.Services().ByName("MeetService").Methods().ByName("Status"),
+			Procedure:        MeetServiceStatusProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	meetServiceJoinSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_googlemeet_v1_googlemeet_proto.Services().ByName("MeetService").Methods().ByName("Join"),
-			Procedure:  MeetServiceJoinProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_googlemeet_v1_googlemeet_proto.Services().ByName("MeetService").Methods().ByName("Join"),
+			Procedure:        MeetServiceJoinProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	meetServiceLeaveSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_googlemeet_v1_googlemeet_proto.Services().ByName("MeetService").Methods().ByName("Leave"),
-			Procedure:  MeetServiceLeaveProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_googlemeet_v1_googlemeet_proto.Services().ByName("MeetService").Methods().ByName("Leave"),
+			Procedure:        MeetServiceLeaveProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	meetServiceSaySpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_googlemeet_v1_googlemeet_proto.Services().ByName("MeetService").Methods().ByName("Say"),
-			Procedure:  MeetServiceSayProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_googlemeet_v1_googlemeet_proto.Services().ByName("MeetService").Methods().ByName("Say"),
+			Procedure:        MeetServiceSayProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	meetServiceTranscriptSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_googlemeet_v1_googlemeet_proto.Services().ByName("MeetService").Methods().ByName("Transcript"),
-			Procedure:  MeetServiceTranscriptProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_googlemeet_v1_googlemeet_proto.Services().ByName("MeetService").Methods().ByName("Transcript"),
+			Procedure:        MeetServiceTranscriptProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	meetServiceCallsSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_googlemeet_v1_googlemeet_proto.Services().ByName("MeetService").Methods().ByName("Calls"),
-			Procedure:  MeetServiceCallsProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_googlemeet_v1_googlemeet_proto.Services().ByName("MeetService").Methods().ByName("Calls"),
+			Procedure:        MeetServiceCallsProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	meetServiceSignInSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_googlemeet_v1_googlemeet_proto.Services().ByName("MeetService").Methods().ByName("SignIn"),
-			Procedure:  MeetServiceSignInProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_googlemeet_v1_googlemeet_proto.Services().ByName("MeetService").Methods().ByName("SignIn"),
+			Procedure:        MeetServiceSignInProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	meetServiceSignedInSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_googlemeet_v1_googlemeet_proto.Services().ByName("MeetService").Methods().ByName("SignedIn"),
-			Procedure:  MeetServiceSignedInProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_googlemeet_v1_googlemeet_proto.Services().ByName("MeetService").Methods().ByName("SignedIn"),
+			Procedure:        MeetServiceSignedInProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	meetServiceSignOutSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_googlemeet_v1_googlemeet_proto.Services().ByName("MeetService").Methods().ByName("SignOut"),
-			Procedure:  MeetServiceSignOutProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_googlemeet_v1_googlemeet_proto.Services().ByName("MeetService").Methods().ByName("SignOut"),
+			Procedure:        MeetServiceSignOutProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	meetServiceCommandSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_googlemeet_v1_googlemeet_proto.Services().ByName("MeetService").Methods().ByName("Command"),
-			Procedure:  MeetServiceCommandProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_googlemeet_v1_googlemeet_proto.Services().ByName("MeetService").Methods().ByName("Command"),
+			Procedure:        MeetServiceCommandProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 )
@@ -124,22 +134,29 @@ type MeetServiceClient interface {
 	// Returns current or latest call status and bot state for the profile.
 	Status(context.Context, *v1.NodeRequest) (*v1.StatusResponse, error)
 	// Instructs the bot to join a call locally or on a peer node.
+	// A request sent again with the same request_id gets the first answer and does nothing twice.
 	Join(context.Context, *v1.JoinRequest) (*v1.CallResponse, error)
 	// Instructs the bot to leave the active call.
-	Leave(context.Context, *v1.NodeRequest) (*v1.CallResponse, error)
+	// A request sent again with the same request_id gets the first answer and does nothing twice.
+	Leave(context.Context, *v1.LeaveRequest) (*v1.CallResponse, error)
 	// Converts text to speech and plays it in the active call.
+	// A request sent again with the same request_id gets the first answer and does nothing twice.
 	Say(context.Context, *v1.SayRequest) (*v1.SaidResponse, error)
 	// Returns the transcript for a call.
 	Transcript(context.Context, *v1.TranscriptRequest) (*v1.TranscriptResponse, error)
 	// Lists recorded calls for the profile, newest first.
 	Calls(context.Context, *v1.NodeRequest) (*v1.CallsResponse, error)
 	// Opens the bot browser to the Google sign-in page for manual authentication.
+	// A request sent again with the same request_id gets the first answer and does nothing twice.
 	SignIn(context.Context, *v1.ProfileRequest) (*v1.SignInResponse, error)
 	// Closes the sign-in browser and reports whether Google authentication succeeded.
+	// A request sent again with the same request_id gets the first answer and does nothing twice.
 	SignedIn(context.Context, *v1.ProfileRequest) (*v1.SignInResponse, error)
 	// Clears the bot's Google credentials so subsequent joins run as a guest.
+	// A request sent again with the same request_id gets the first answer and does nothing twice.
 	SignOut(context.Context, *v1.ProfileRequest) (*v1.SignInResponse, error)
 	// Executes a local /meet slash command and returns its output.
+	// A request sent again with the same request_id gets the first answer and does nothing twice.
 	Command(context.Context, *v1.CommandRequest) (*v1.CommandResponse, error)
 }
 
@@ -154,22 +171,29 @@ type MeetServiceHandler interface {
 	// Returns current or latest call status and bot state for the profile.
 	Status(context.Context, *v1.NodeRequest) (*v1.StatusResponse, error)
 	// Instructs the bot to join a call locally or on a peer node.
+	// A request sent again with the same request_id gets the first answer and does nothing twice.
 	Join(context.Context, *v1.JoinRequest) (*v1.CallResponse, error)
 	// Instructs the bot to leave the active call.
-	Leave(context.Context, *v1.NodeRequest) (*v1.CallResponse, error)
+	// A request sent again with the same request_id gets the first answer and does nothing twice.
+	Leave(context.Context, *v1.LeaveRequest) (*v1.CallResponse, error)
 	// Converts text to speech and plays it in the active call.
+	// A request sent again with the same request_id gets the first answer and does nothing twice.
 	Say(context.Context, *v1.SayRequest) (*v1.SaidResponse, error)
 	// Returns the transcript for a call.
 	Transcript(context.Context, *v1.TranscriptRequest) (*v1.TranscriptResponse, error)
 	// Lists recorded calls for the profile, newest first.
 	Calls(context.Context, *v1.NodeRequest) (*v1.CallsResponse, error)
 	// Opens the bot browser to the Google sign-in page for manual authentication.
+	// A request sent again with the same request_id gets the first answer and does nothing twice.
 	SignIn(context.Context, *v1.ProfileRequest) (*v1.SignInResponse, error)
 	// Closes the sign-in browser and reports whether Google authentication succeeded.
+	// A request sent again with the same request_id gets the first answer and does nothing twice.
 	SignedIn(context.Context, *v1.ProfileRequest) (*v1.SignInResponse, error)
 	// Clears the bot's Google credentials so subsequent joins run as a guest.
+	// A request sent again with the same request_id gets the first answer and does nothing twice.
 	SignOut(context.Context, *v1.ProfileRequest) (*v1.SignInResponse, error)
 	// Executes a local /meet slash command and returns its output.
+	// A request sent again with the same request_id gets the first answer and does nothing twice.
 	Command(context.Context, *v1.CommandRequest) (*v1.CommandResponse, error)
 }
 
@@ -202,7 +226,7 @@ func (UnimplementedMeetServiceHandler) Join(context.Context, *v1.JoinRequest) (*
 	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.googlemeet.v1.MeetService.Join is not implemented")
 }
 
-func (UnimplementedMeetServiceHandler) Leave(context.Context, *v1.NodeRequest) (*v1.CallResponse, error) {
+func (UnimplementedMeetServiceHandler) Leave(context.Context, *v1.LeaveRequest) (*v1.CallResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.googlemeet.v1.MeetService.Leave is not implemented")
 }
 
@@ -254,7 +278,7 @@ func (c *meetServiceClient) Join(ctx context.Context, req *v1.JoinRequest) (*v1.
 	return &res, nil
 }
 
-func (c *meetServiceClient) Leave(ctx context.Context, req *v1.NodeRequest) (*v1.CallResponse, error) {
+func (c *meetServiceClient) Leave(ctx context.Context, req *v1.LeaveRequest) (*v1.CallResponse, error) {
 	var res v1.CallResponse
 	if err := c.client.CallUnary(ctx, meetServiceLeaveSpec(), req, &res); err != nil {
 		return nil, err
@@ -345,7 +369,7 @@ func (h meetServiceHandler) join(ctx context.Context, _ connect.Spec, stream con
 }
 
 func (h meetServiceHandler) leave(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
-	var req v1.NodeRequest
+	var req v1.LeaveRequest
 	if err := stream.Receive(&req); err != nil {
 		return err
 	}

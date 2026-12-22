@@ -11,8 +11,9 @@ func Register(cfg *config.Config, profiles func() []config.Option) {
 		Group:  config.GroupApp,
 		Order:  30,
 		Settings: []config.Setting{
-			{Key: Start, Title: "Default profile", About: "Default profile for new terminals.", Default: "default", Options: profiles,
-				Custom: true,
+			{Key: Start, Title: "Start profile", About: "Profile the server starts on and calls use by default.", Default: "default",
+				Options: profiles,
+				Custom:  true,
 				Domain: &config.Domain{
 					Domain:  "profiles",
 					Service: "icebath.profile.v1.ProfileService",

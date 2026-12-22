@@ -4,29 +4,68 @@ package icebath.gateway.v1;
 
 import "google/protobuf/duration.proto";
 import "google/protobuf/timestamp.proto";
+import "icebath/options/v1/options.proto";
 
 // Manages chat app connections and configuration status for a profile.
 service GatewayService {
-  // Lists all configured chat apps and their connection status.
-  rpc List(ListRequest) returns (ListResponse);
-  // Triggers an immediate reconnection attempt for a chat app.
-  rpc Reconnect(ReconnectRequest) returns (ReconnectResponse);
-  // Enables or disables a chat app for the profile while preserving its configuration.
-  rpc Turn(TurnRequest) returns (TurnResponse);
+  // Lists every chat app of the profile with its connection status, in the order a person reads them: the apps that need the
+  // person first, then the apps turned on, then the apps turned off, each group in the order the server registered them.
+  rpc List(ListRequest) returns (ListResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Sends the List answer when the stream begins, then the whole answer again each time anything in it changes: a connection comes
+  // up, fails, is retried or dropped, a chat app asks the person for something, a setting of the profile is written, or a failing app
+  // passes the reconnect alert time. An answer equal to the last one sent is never sent again. The stream runs until the client
+  // disconnects.
+  rpc Watch(ListRequest) returns (stream ListResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Drops and opens again the connection of a chat app at once. A chat app that is turned off or misses required settings is refused
+  // with FailedPrecondition and a sentence that says what to do. A request sent again with the same request_id gets the first answer and
+  // does nothing twice.
+  rpc Reconnect(ReconnectRequest) returns (ReconnectResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Enables or disables a chat app for the profile while preserving its configuration. Turning on an app that misses required
+  // settings is refused with FailedPrecondition and a sentence naming its settings section.
+  rpc Turn(TurnRequest) returns (TurnResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Applies what the state of a chat app asks for, then reconnects it: installs the program it needs (App.needs), streaming the
+  // install's progress lines, or turns on the setting its remedy names (App.remedy). It reconnects only when the install or the write
+  // succeeded. The last message says what was done. An app with nothing to fix, or one turned off, is refused with FailedPrecondition.
+  rpc Fix(FixRequest) returns (stream FixResponse);
   // Lists known chats for an app (home chat, active conversations, and connection-listed chats) that can be referenced in settings.
-  rpc Chats(ChatsRequest) returns (ChatsResponse);
-  // Queues a move of a local session to a chat app's home chat. An icebath process connected to the app claims it within seconds;
-  // poll HandoffState to follow it.
-  rpc Handoff(HandoffRequest) returns (HandoffResponse);
+  rpc Chats(ChatsRequest) returns (ChatsResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Queues a move of a local session to a chat app's home chat. An icebath process connected to the app claims it within seconds.
+  // A client polls HandoffState to follow it. A request sent again with the same request_id gets the first answer and does nothing twice.
+  rpc Handoff(HandoffRequest) returns (HandoffResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
   // Reports where a session's latest handoff stands.
-  rpc HandoffState(HandoffStateRequest) returns (HandoffStateResponse);
+  rpc HandoffState(HandoffStateRequest) returns (HandoffStateResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
   // Fails a handoff no process has claimed yet, such as when a client stops waiting for it. A claimed handoff is left to its process.
-  rpc HandoffFail(HandoffFailRequest) returns (HandoffFailResponse);
+  rpc HandoffFail(HandoffFailRequest) returns (HandoffFailResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
   // Mutes or unmutes a chat for the profile's bot. While muted, people's ordinary messages there are dropped without a reply or an
-  // agent run; slash commands still run.
-  rpc Mute(MuteRequest) returns (MuteResponse);
-  // Pauses or resumes reconnection attempts for a chat app whose connection failed, without changing its settings.
-  rpc Pause(PauseRequest) returns (PauseResponse);
+  // agent run, and slash commands still run.
+  rpc Mute(MuteRequest) returns (MuteResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Pauses or resumes reconnection attempts for a chat app whose connection failed, without changing its settings. A request sent again
+  // with the same request_id gets the first answer and does nothing twice.
+  rpc Pause(PauseRequest) returns (PauseResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
 }
 
 // Stage of a session's handoff to a chat app.
@@ -39,7 +78,7 @@ enum HandoffStatus {
   HANDOFF_STATUS_RUNNING = 2;
   // The session continues in the app's home chat.
   HANDOFF_STATUS_COMPLETED = 3;
-  // The handoff failed; error says why.
+  // The handoff failed, and error says why.
   HANDOFF_STATUS_FAILED = 4;
 }
 
@@ -49,6 +88,9 @@ message HandoffRequest {
   string session = 2;
   // Chat app name.
   string app = 3;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 4;
 }
 
 message HandoffResponse {
@@ -80,7 +122,7 @@ message HandoffStateResponse {
 message HandoffFailRequest {
   string profile = 1;
   string session = 2;
-  // Reason recorded on the handoff; a generic reason is used when empty.
+  // Reason recorded on the handoff. Empty records a generic reason.
   string error = 3;
 }
 
@@ -97,7 +139,7 @@ message MuteRequest {
   string app = 2;
   // Chat address ("chat" or "chat:thread"). A chat address without a thread also mutes every thread of the chat.
   string chat = 3;
-  // Mute length; zero mutes until unmuted.
+  // Mute length. Zero mutes until unmuted.
   google.protobuf.Duration duration = 4;
   // True to unmute instead.
   bool off = 5;
@@ -118,6 +160,9 @@ message PauseRequest {
   string app = 2;
   // True to pause reconnection attempts, false to resume them.
   bool paused = 3;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 4;
 }
 
 message PauseResponse {
@@ -135,7 +180,7 @@ enum State {
   // Connection attempt in progress.
   STATE_CONNECTING = 3;
   STATE_CONNECTED = 4;
-  // Last connection attempt failed; retry is scheduled.
+  // Last connection attempt failed, and a retry is scheduled.
   STATE_FAILED = 5;
   // Configured, but managed by another icebath instance on this machine.
   STATE_ELSEWHERE = 6;
@@ -161,7 +206,7 @@ message App {
   string section = 10;
   // Required program that must be installed before connecting, if any.
   string needs = 11;
-  // Optional settings toggle offered in the UI to resolve a connection issue.
+  // Optional setting whose change resolves a connection issue, for a client to offer.
   Remedy remedy = 12;
   // True when reconnection attempts after a failure are paused (Pause), and the failed attempts since the last connection.
   bool paused = 13;
@@ -173,6 +218,30 @@ message App {
   // Address the chat app's console must call for its webhooks, on the shared webhook listener under /p/<profile>/ or on the app's own
   // listener. Empty for an app that receives no webhooks or is not connected.
   string webhook = 17;
+  // True when the app needs the person: its last connection attempt failed, it is turned on but misses required settings, or a note
+  // asks the person to act. An app turned off never needs the person. List puts these apps first.
+  bool waits = 18;
+  // Short status of the app, such as "Connected", "Connecting", "Action needed", "Not connected", "Not set up", "Running elsewhere",
+  // "Needs <program>", the state of its remedy, or "Off".
+  string standing = 19;
+  // What a person can do with the app in its state, in the order a client offers them.
+  repeated AppAction actions = 20;
+  // Question to ask the person before Fix, saying what the fix does, with the consent text of the remedy's setting when it has one.
+  // Empty when the app has nothing to fix.
+  string fix_ask = 21;
+}
+
+// Something a person can do with a chat app, given its state.
+enum AppAction {
+  APP_ACTION_UNSPECIFIED = 0;
+  // Turn the app on (Turn with on set).
+  APP_ACTION_TURN_ON = 1;
+  // Turn the app off (Turn with on unset).
+  APP_ACTION_TURN_OFF = 2;
+  // Drop and open the connection again (Reconnect).
+  APP_ACTION_RECONNECT = 3;
+  // Install the program it needs or turn on the setting its remedy names, then reconnect (Fix).
+  APP_ACTION_FIX = 4;
 }
 
 // Settings toggle offered to resolve a connection issue after user confirmation.
@@ -186,18 +255,27 @@ message Remedy {
 }
 
 message ListRequest {
-  // Target profile name; defaults to the active profile if empty.
+  // Target profile name. Empty names the calling window's profile, then the active profile.
   string profile = 1;
 }
 
 message ListResponse {
+  // Chat apps in the order a person reads them: the apps that need the person (App.waits), then the apps turned on, then the apps
+  // turned off, each group in the order the server registered them.
   repeated App apps = 1;
+  // Number of apps connected.
+  int32 connected = 2;
+  // Number of apps not turned off.
+  int32 enabled = 3;
 }
 
 message ReconnectRequest {
   string profile = 1;
   // Chat app name.
   string app = 2;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 3;
 }
 
 message ReconnectResponse {}
@@ -210,6 +288,26 @@ message TurnRequest {
 }
 
 message TurnResponse {}
+
+// The chat app Fix repairs, and whether the user agreed to its fix_ask.
+message FixRequest {
+  // Target profile name. Empty names the calling window's profile, then the active profile.
+  string profile = 1;
+  // Chat app name.
+  string app = 2;
+  // The person agreed to the app's fix_ask. Needed when the fix turns on a setting that asks for consent before it turns on.
+  bool consented = 3;
+}
+
+// One message of a Fix stream.
+message FixResponse {
+  oneof part {
+    // A progress line of the program install.
+    string progress = 1;
+    // What the fix did, sent last.
+    string said = 2;
+  }
+}
 
 // Chat target within an app that can be referenced in settings.
 message Chat {

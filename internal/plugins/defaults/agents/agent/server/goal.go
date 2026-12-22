@@ -275,12 +275,12 @@ func (a *Agent) loadGoal(ctx context.Context, id string) (*goalState, error) {
 	return g, nil
 }
 
-// saveGoal writes g atomically at the chain tip, failing with errGoalMoved if modified since read; r.goalMu must be held.
+// saveGoal writes g atomically at the chain tip, failing with errGoalMoved if modified since read. Requires r.goalMu.
 func (a *Agent) saveGoal(ctx context.Context, r *run, g *goalState) error {
 	return a.swapGoal(ctx, r, g, g)
 }
 
-// swapGoal atomically replaces read with g at the chain tip and notifies watchers; r.goalMu must be held.
+// swapGoal atomically replaces read with g at the chain tip and notifies watchers. Requires r.goalMu.
 func (a *Agent) swapGoal(ctx context.Context, r *run, read, g *goalState) error {
 	store, err := a.store()
 	if err != nil {
@@ -595,7 +595,7 @@ func (a *Agent) clearGoal(ctx context.Context, r *run) (string, error) {
 	if !g.held() {
 		return "No goal is set.", nil
 	}
-	// This keeps GoalCleared records in the store for the Goals screen history list.
+	// This keeps GoalCleared records in the store, so /goals all and the Goals RPC still list the cleared goal.
 	g.Status, g.PausedReason = agentconfig.GoalCleared, ""
 	if err := a.saveGoal(ctx, r, g); err != nil {
 		return "", err
@@ -935,16 +935,20 @@ func (s *service) Goals(ctx context.Context, request *agentv1.GoalsRequest) (*ag
 	return &agentv1.GoalsResponse{Goals: goals}, nil
 }
 
+// SetGoal sets the session's standing goal and starts work toward it, once per request ID.
 func (s *service) SetGoal(ctx context.Context, request *agentv1.SetGoalRequest) (*agentv1.SetGoalResponse, error) {
-	r, err := s.agent.gate(ctx, request.GetProfile(), request.GetSessionId())
-	if err != nil {
-		return nil, err
-	}
-	said, goal, err := s.agent.SetGoal(ctx, r.sessionID(), request.GetText(), request.GetDraft(), request.GetKeep())
-	if err != nil {
-		return nil, refusal(err)
-	}
-	return &agentv1.SetGoalResponse{Said: said, Goal: goal}, nil
+	return once(ctx, s.agent, &s.keyed.setGoal, request.GetProfile(), request.GetRequestId(), []string{request.GetSessionId()},
+		func(ctx context.Context) (*agentv1.SetGoalResponse, error) {
+			r, err := s.agent.gate(ctx, request.GetProfile(), request.GetSessionId())
+			if err != nil {
+				return nil, err
+			}
+			said, goal, err := s.agent.SetGoal(ctx, r.sessionID(), request.GetText(), request.GetDraft(), request.GetKeep())
+			if err != nil {
+				return nil, refusal(err)
+			}
+			return &agentv1.SetGoalResponse{Said: said, Goal: goal}, nil
+		})
 }
 
 func (s *service) PauseGoal(ctx context.Context, request *agentv1.PauseGoalRequest) (*agentv1.PauseGoalResponse, error) {
@@ -959,16 +963,20 @@ func (s *service) PauseGoal(ctx context.Context, request *agentv1.PauseGoalReque
 	return &agentv1.PauseGoalResponse{Said: said, Goal: goal}, nil
 }
 
+// ResumeGoal resumes the session's paused goal and starts work toward it, once per request ID.
 func (s *service) ResumeGoal(ctx context.Context, request *agentv1.ResumeGoalRequest) (*agentv1.ResumeGoalResponse, error) {
-	r, err := s.agent.gate(ctx, request.GetProfile(), request.GetSessionId())
-	if err != nil {
-		return nil, err
-	}
-	said, goal, err := s.agent.ResumeGoal(ctx, r.sessionID())
-	if err != nil {
-		return nil, refusal(err)
-	}
-	return &agentv1.ResumeGoalResponse{Said: said, Goal: goal}, nil
+	return once(ctx, s.agent, &s.keyed.resumeGoal, request.GetProfile(), request.GetRequestId(), []string{request.GetSessionId()},
+		func(ctx context.Context) (*agentv1.ResumeGoalResponse, error) {
+			r, err := s.agent.gate(ctx, request.GetProfile(), request.GetSessionId())
+			if err != nil {
+				return nil, err
+			}
+			said, goal, err := s.agent.ResumeGoal(ctx, r.sessionID())
+			if err != nil {
+				return nil, refusal(err)
+			}
+			return &agentv1.ResumeGoalResponse{Said: said, Goal: goal}, nil
+		})
 }
 
 func (s *service) ClearGoal(ctx context.Context, request *agentv1.ClearGoalRequest) (*agentv1.ClearGoalResponse, error) {
@@ -983,40 +991,52 @@ func (s *service) ClearGoal(ctx context.Context, request *agentv1.ClearGoalReque
 	return &agentv1.ClearGoalResponse{Said: said}, nil
 }
 
+// UnwaitGoal wakes the session's parked goal and starts work toward it, once per request ID.
 func (s *service) UnwaitGoal(ctx context.Context, request *agentv1.UnwaitGoalRequest) (*agentv1.UnwaitGoalResponse, error) {
-	r, err := s.agent.gate(ctx, request.GetProfile(), request.GetSessionId())
-	if err != nil {
-		return nil, err
-	}
-	said, goal, err := s.agent.UnwaitGoal(ctx, r.sessionID())
-	if err != nil {
-		return nil, refusal(err)
-	}
-	return &agentv1.UnwaitGoalResponse{Said: said, Goal: goal}, nil
+	return once(ctx, s.agent, &s.keyed.unwaitGoal, request.GetProfile(), request.GetRequestId(), []string{request.GetSessionId()},
+		func(ctx context.Context) (*agentv1.UnwaitGoalResponse, error) {
+			r, err := s.agent.gate(ctx, request.GetProfile(), request.GetSessionId())
+			if err != nil {
+				return nil, err
+			}
+			said, goal, err := s.agent.UnwaitGoal(ctx, r.sessionID())
+			if err != nil {
+				return nil, refusal(err)
+			}
+			return &agentv1.UnwaitGoalResponse{Said: said, Goal: goal}, nil
+		})
 }
 
+// AddSubgoal adds a criterion to the session's goal, once per request ID.
 func (s *service) AddSubgoal(ctx context.Context, request *agentv1.AddSubgoalRequest) (*agentv1.AddSubgoalResponse, error) {
-	r, err := s.agent.gate(ctx, request.GetProfile(), request.GetSessionId())
-	if err != nil {
-		return nil, err
-	}
-	said, goal, err := s.agent.AddSubgoal(ctx, r.sessionID(), request.GetText())
-	if err != nil {
-		return nil, refusal(err)
-	}
-	return &agentv1.AddSubgoalResponse{Said: said, Goal: goal}, nil
+	return once(ctx, s.agent, &s.keyed.addSubgoal, request.GetProfile(), request.GetRequestId(), []string{request.GetSessionId()},
+		func(ctx context.Context) (*agentv1.AddSubgoalResponse, error) {
+			r, err := s.agent.gate(ctx, request.GetProfile(), request.GetSessionId())
+			if err != nil {
+				return nil, err
+			}
+			said, goal, err := s.agent.AddSubgoal(ctx, r.sessionID(), request.GetText())
+			if err != nil {
+				return nil, refusal(err)
+			}
+			return &agentv1.AddSubgoalResponse{Said: said, Goal: goal}, nil
+		})
 }
 
+// RemoveSubgoal removes the criterion at a place of the session's goal, once per request ID.
 func (s *service) RemoveSubgoal(ctx context.Context, request *agentv1.RemoveSubgoalRequest) (*agentv1.RemoveSubgoalResponse, error) {
-	r, err := s.agent.gate(ctx, request.GetProfile(), request.GetSessionId())
-	if err != nil {
-		return nil, err
-	}
-	said, goal, err := s.agent.RemoveSubgoal(ctx, r.sessionID(), int(request.GetIndex()))
-	if err != nil {
-		return nil, refusal(err)
-	}
-	return &agentv1.RemoveSubgoalResponse{Said: said, Goal: goal}, nil
+	return once(ctx, s.agent, &s.keyed.removeSubgoal, request.GetProfile(), request.GetRequestId(), []string{request.GetSessionId()},
+		func(ctx context.Context) (*agentv1.RemoveSubgoalResponse, error) {
+			r, err := s.agent.gate(ctx, request.GetProfile(), request.GetSessionId())
+			if err != nil {
+				return nil, err
+			}
+			said, goal, err := s.agent.RemoveSubgoal(ctx, r.sessionID(), int(request.GetIndex()))
+			if err != nil {
+				return nil, refusal(err)
+			}
+			return &agentv1.RemoveSubgoalResponse{Said: said, Goal: goal}, nil
+		})
 }
 
 func (s *service) ClearSubgoals(ctx context.Context, request *agentv1.ClearSubgoalsRequest) (*agentv1.ClearSubgoalsResponse, error) {
@@ -1031,28 +1051,36 @@ func (s *service) ClearSubgoals(ctx context.Context, request *agentv1.ClearSubgo
 	return &agentv1.ClearSubgoalsResponse{Said: said, Goal: goal}, nil
 }
 
+// AddGate adds a quality gate to the session's goal, once per request ID.
 func (s *service) AddGate(ctx context.Context, request *agentv1.AddGateRequest) (*agentv1.AddGateResponse, error) {
-	r, err := s.agent.gate(ctx, request.GetProfile(), request.GetSessionId())
-	if err != nil {
-		return nil, err
-	}
-	said, goal, err := s.agent.AddGate(ctx, r.sessionID(), request.GetCommand(), request.GetFreeze())
-	if err != nil {
-		return nil, refusal(err)
-	}
-	return &agentv1.AddGateResponse{Said: said, Goal: goal}, nil
+	return once(ctx, s.agent, &s.keyed.addGate, request.GetProfile(), request.GetRequestId(), []string{request.GetSessionId()},
+		func(ctx context.Context) (*agentv1.AddGateResponse, error) {
+			r, err := s.agent.gate(ctx, request.GetProfile(), request.GetSessionId())
+			if err != nil {
+				return nil, err
+			}
+			said, goal, err := s.agent.AddGate(ctx, r.sessionID(), request.GetCommand(), request.GetFreeze())
+			if err != nil {
+				return nil, refusal(err)
+			}
+			return &agentv1.AddGateResponse{Said: said, Goal: goal}, nil
+		})
 }
 
+// RemoveGate removes the quality gate at a place of the session's goal, once per request ID.
 func (s *service) RemoveGate(ctx context.Context, request *agentv1.RemoveGateRequest) (*agentv1.RemoveGateResponse, error) {
-	r, err := s.agent.gate(ctx, request.GetProfile(), request.GetSessionId())
-	if err != nil {
-		return nil, err
-	}
-	said, goal, err := s.agent.RemoveGate(ctx, r.sessionID(), int(request.GetIndex()))
-	if err != nil {
-		return nil, refusal(err)
-	}
-	return &agentv1.RemoveGateResponse{Said: said, Goal: goal}, nil
+	return once(ctx, s.agent, &s.keyed.removeGate, request.GetProfile(), request.GetRequestId(), []string{request.GetSessionId()},
+		func(ctx context.Context) (*agentv1.RemoveGateResponse, error) {
+			r, err := s.agent.gate(ctx, request.GetProfile(), request.GetSessionId())
+			if err != nil {
+				return nil, err
+			}
+			said, goal, err := s.agent.RemoveGate(ctx, r.sessionID(), int(request.GetIndex()))
+			if err != nil {
+				return nil, refusal(err)
+			}
+			return &agentv1.RemoveGateResponse{Said: said, Goal: goal}, nil
+		})
 }
 
 func (s *service) ClearGates(ctx context.Context, request *agentv1.ClearGatesRequest) (*agentv1.ClearGatesResponse, error) {

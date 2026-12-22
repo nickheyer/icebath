@@ -3,7 +3,6 @@ package checkpoints
 import (
 	checkpointsconfig "github.com/nickheyer/icebath/v2/internal/checkpoints/config"
 	"github.com/nickheyer/icebath/v2/internal/plugins"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/checkpoints/cli"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/checkpoints/server"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/checkpoints/slash"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/checkpoints/tools"
@@ -14,10 +13,8 @@ func Register(registries *plugins.Registries) {
 	checkpointsconfig.Register(registries.Config)
 	forget := tools.Register(registries.Tools, host)
 	registerSessions(registries.Sessions, registries.Config, forget)
-	slash.Register(registries.Slash, registries.Sessions, host, report{})
-	server.Register(registries.Server, registries.Config, registries.Sessions, host)
-	cli.Register(registries.CLI)
-	registerLaunch(registries.Launch)
+	verbs := server.Register(registries.Server, registries.Config, registries.Sessions, host)
+	slash.Register(registries.Slash, registries.Sessions, host, verbs, report{})
 	registerProfile(registries.Profile, registries.Config)
 	registerStatus(registries.Status)
 }

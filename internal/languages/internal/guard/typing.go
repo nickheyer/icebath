@@ -1009,7 +1009,7 @@ func (w *world) read(n *node, info *types.Info, language types.Type) {
 		}
 		d, known := w.t.domainOf(f.dir)
 		r := &reading{t: w.t, fset: w.fset, f: f, info: info, language: language, why: why, domain: d, known: known,
-			forwards: w.t.library(n.path), dotted: w.t.dotted(f)}
+			forwards: n.path == Library, dotted: dotted(f)}
 		r.walk()
 		w.t.add(r)
 	}

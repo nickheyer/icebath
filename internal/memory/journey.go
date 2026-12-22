@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -46,10 +47,94 @@ const (
 	NodeMemory = "memory"
 )
 
+// NodeKinds returns the kinds of journey node in the order the server lists them: skills, then notes.
+func NodeKinds() []string {
+	return []string{NodeSkill, NodeMemory}
+}
+
+// NodeKindTitle returns the server's name for the nodes of kind, "Skills" or "Notes", or the kind itself with a capital letter for a
+// kind the server does not know.
+func NodeKindTitle(kind string) string {
+	switch kind {
+	case NodeSkill:
+		return "Skills"
+	case NodeMemory:
+		return "Notes"
+	}
+	return strs.Capital(kind)
+}
+
+// KindTitle returns the server's name for what n is: "Skill" for a skill, and the title of its note file for a note entry.
+func (n Node) KindTitle() string {
+	if n.Kind == NodeSkill {
+		return "Skill"
+	}
+	return Title(n.Category)
+}
+
 // Category summarizes the skill count for a category in the journey.
 type Category struct {
 	Name  string
 	Count int
+}
+
+// Title returns the server's name for the category.
+func (c Category) Title() string {
+	return skills.CategoryTitle(c.Name)
+}
+
+// Only returns the part of j that holds nodes of kind (NodeSkill or NodeMemory, or every kind when empty) whose name, text, category
+// and linked skills hold every word of query in any letter case (every node when query is blank), with the links, categories and
+// events of those nodes alone. An event of a skill no longer on the journey stays when its kind and its own words match. A kind the
+// journey does not have is refused.
+func (j Journey) Only(kind, query string) (Journey, error) {
+	kind = strings.ToLower(strings.TrimSpace(kind))
+	if kind != "" && !slices.Contains(NodeKinds(), kind) {
+		return Journey{}, fmt.Errorf("The journey has no kind %s. Name %s, or none for every kind.", strs.Typed(kind),
+			strs.Or(NodeKinds()))
+	}
+	words := strings.Fields(strings.ToLower(query))
+	if kind == "" && len(words) == 0 {
+		return j, nil
+	}
+	holds := func(text string) bool {
+		text = strings.ToLower(text)
+		return !slices.ContainsFunc(words, func(word string) bool { return !strings.Contains(text, word) })
+	}
+	var out Journey
+	kept := map[string]bool{}
+	counted := map[string]int{}
+	for _, node := range j.Nodes {
+		if kind != "" && node.Kind != kind || !holds(strings.Join(append([]string{node.Name, node.Detail, node.Category}, node.Related...), " ")) {
+			continue
+		}
+		kept[node.ID] = true
+		out.Nodes = append(out.Nodes, node)
+		out.Edges += len(node.Related)
+		if node.Kind == NodeSkill {
+			counted[node.Category]++
+		}
+	}
+	for name, count := range counted {
+		out.Categories = append(out.Categories, Category{Name: name, Count: count})
+	}
+	slices.SortFunc(out.Categories, func(a, b Category) int {
+		return cmp.Or(cmp.Compare(b.Count, a.Count), cmp.Compare(a.Name, b.Name))
+	})
+	for _, event := range j.Events {
+		of := NodeSkill
+		if event.Kind == Remembered {
+			of = NodeMemory
+		}
+		switch {
+		case event.Node != "" && kept[event.Node]:
+		case event.Node == "" && (kind == "" || kind == of) && holds(event.Name+" "+event.What):
+		default:
+			continue
+		}
+		out.Events = append(out.Events, event)
+	}
+	return out, nil
 }
 
 // Journey aggregates learned skills and memory entries with links and timeline events.
@@ -272,12 +357,12 @@ func (m *Memory) DeleteNode(ctx context.Context, cfg *config.Config, id string) 
 		}
 		scope := m.skills.Scope(cfg, "")
 		if record, _ := scope.Record(name); record != nil && record.Pinned {
-			return "", Result{}, errors.New(name + " is pinned. Unpin it on the Curator screen first.")
+			return "", Result{}, errors.New(name + " is pinned. Unpin it with /curator unpin " + name + " first.")
 		}
 		if _, err := scope.Archive(skills.As(ctx, skills.ActorUser), name); err != nil {
 			return "", Result{}, errors.New(strs.Sentence(err.Error()))
 		}
-		return name + " is archived. Restore it on the Curator screen any time.", Result{}, nil
+		return name + " is archived. Restore it with /curator restore " + name + " any time.", Result{}, nil
 	}
 	target, entry, err := m.entryOf(cfg, id)
 	if err != nil {

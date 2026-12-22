@@ -43,8 +43,9 @@ post_install: >-
   3. In Edit > Editor Preferences > General > Model Context Protocol, enable
   Auto Start Server, or run ModelContextProtocol.StartServer in the editor
   console. The server listens at http://127.0.0.1:8000/mcp. If you change
-  that URL in-editor, update Address on this server's page in /mcp to match.
+  that URL in-editor, send /mcp connect unreal-engine address <url> with the
+  new URL.
 
-  If the editor starts after icebath, use Reconnect in /mcp. The plugin is
+  If the editor starts after icebath, send /reload-mcp. The plugin is
   experimental and executes tool calls sequentially on the game thread, so
-  leave Parallel off under Advanced on this server's page.
+  leave tools.mcp.servers.unreal-engine.supports_parallel_tool_calls off.

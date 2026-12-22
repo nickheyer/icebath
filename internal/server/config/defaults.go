@@ -18,8 +18,10 @@ func Register(cfg *config.Config) {
 			{Key: Address, Title: "Address", About: "Address and port to listen on.",
 				Help: "Addresses starting with 127 are accessible only from this computer.", Default: "127.0.0.1:" + Port,
 				Env: []string{AddressVariable}, Apply: config.Restart},
-			{Key: Token, Title: "Password", About: "Password required for client connections.", Help: "Generated when the server first starts.", Default: "",
-				Secret: true, Apply: config.Restart},
+			{Key: Token, Title: "Password", About: "Password a client on another computer connects with.",
+				Help: "Generated and saved when the server first starts. ICEBATH_SERVER_TOKEN in the server's environment, as in a " +
+					"container, sets it instead and is never saved.", Default: "",
+				Env: []string{TokenVariable}, Secret: true, Apply: config.Restart},
 			{Key: PublicURL, Title: "Public address", About: "Public URL for connections from other icebath instances.",
 				Help: "Remote rooms use this URL to reach your profiles. HTTPS is required except on localhost.", Default: "",
 				Empty: true, Starts: []string{"https://", "http://"}},

@@ -28,7 +28,7 @@ type Leaf struct {
 }
 
 // Leaves returns all credential leaves under prefix in doc, ordered deterministically with map keys sorted.
-// secret determines whether a path is a credential; when nil, the last non-index segment is checked via Secret.
+// secret determines whether a path is a credential. When nil, the last non-index segment is checked via Secret.
 func Leaves(doc any, prefix []string, secret func(path []string) bool) []Leaf {
 	if secret == nil {
 		secret = named
@@ -46,7 +46,7 @@ func Leaves(doc any, prefix []string, secret func(path []string) bool) []Leaf {
 }
 
 // Refuse rejects a settings write if it replaces a credential with a masked copy, returning *MaskError or nil.
-// Existing masks at the same stable location are preserved; passwords only reject markers or masks of their stored value.
+// Existing masks at the same stable location are preserved, and passwords only reject markers or masks of their stored value.
 func Refuse(written any, held func() any, prefix []string, secret func(path []string) bool) error {
 	var masked []Leaf
 	for _, leaf := range Leaves(written, prefix, secret) {

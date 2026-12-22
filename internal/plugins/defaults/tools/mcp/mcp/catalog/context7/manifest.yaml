@@ -19,6 +19,7 @@ auth:
 
 post_install: >-
   It works without an account, with rate limits. For higher limits, create
-  an API key at context7.com/dashboard. Then on its page in /mcp, add the
-  header Authorization under Headers with the value Bearer
-  ${CONTEXT7_API_KEY}, and set CONTEXT7_API_KEY under Values.
+  an API key at context7.com/dashboard. Then add the header Authorization
+  with the value Bearer ${CONTEXT7_API_KEY} to
+  tools.mcp.servers.context7.headers, and save the key with
+  /mcp value CONTEXT7_API_KEY <key>.

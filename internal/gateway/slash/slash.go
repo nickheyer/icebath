@@ -10,6 +10,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/gateway"
 	"github.com/nickheyer/icebath/v2/internal/gateway/access"
 	gatewayconfig "github.com/nickheyer/icebath/v2/internal/gateway/config"
+	"github.com/nickheyer/icebath/v2/internal/server"
 	"github.com/nickheyer/icebath/v2/internal/slash"
 	"github.com/nickheyer/icebath/v2/internal/surface"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
@@ -27,7 +28,7 @@ func (c commands) Commands(*config.Config) []slash.Command {
 	return []slash.Command{
 		{Name: "handoff", Usage: "<app>", Help: "Continue this session in a chat app's home chat", Run: c.handoff, Values: c.apps,
 			Busy: slash.BusyIdle},
-		// A client or the command line lists and opens sessions before it has one, so the command runs without a session.
+		// A client lists and opens sessions before it has one, so the command runs without a session.
 		{Name: "resume", Aliases: []string{"sessions", "switch", "session"}, Usage: "[number|title|id|all]",
 			Help: "List earlier sessions or switch to one", Run: c.resume, Values: c.sessions, UiAction: slash.OpenView("resume"),
 			Sessionless: true},
@@ -97,6 +98,15 @@ func (c commands) platforms(ctx context.Context, call *slash.Call) (string, erro
 }
 
 func (c commands) restart(ctx context.Context, call *slash.Call) (string, error) {
+	// A restart stops the server of every profile, held as UpdateService.RestartServer holds it: a connection a ticket authenticated
+	// needs the server's computer and every profile, and one nothing proves the user started waits for /confirm.
+	if _, ticketed := server.Granted(ctx); ticketed && !server.Here(ctx) {
+		return "", errors.New("This connection cannot restart the icebath server, which serves every profile. Send /restart from an " +
+			"icebath client on the server's computer that is connected for every profile.")
+	}
+	if err := server.Demand(ctx, server.CanLower, "/restart"); err != nil {
+		return "", err
+	}
 	return c.gateway.RestartWith(ctx, call.Config, call.SessionID, call.Argument)
 }
 
@@ -140,7 +150,7 @@ func (c commands) sessions(ctx context.Context, ask slash.Ask) []slash.Value {
 
 // resume writes its response directly to the chat.
 func (c commands) resume(ctx context.Context, call *slash.Call) (string, error) {
-	// A client or the command line has no chat to switch. It gets the sessions listed, or the one it named for its client to open.
+	// An icebath client has no chat to switch. It gets the sessions listed, or the one it named for the client to open.
 	if surface.IsLocal(call.Platform) {
 		said, found, err := c.gateway.ResumeApart(ctx, call.Config, call.SessionID, call.Argument)
 		if err == nil && found != "" {

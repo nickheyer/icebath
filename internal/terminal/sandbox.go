@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"path"
 	"strconv"
 	"strings"
@@ -110,6 +111,43 @@ func (s *sandbox) Store(ctx context.Context, name, content string) (string, erro
 		return "", fmt.Errorf("The sandbox holds %d of the %d bytes written to %s, so the file was removed.", size, len(content), target)
 	}
 	return target, nil
+}
+
+// Fetch copies the regular file at named, which has to lie directly in the sandbox's private results folder where Store writes, to local
+// on this computer, at most max bytes. A path anywhere else, a path the sandbox resolves through a link and a withheld file are refused,
+// and a file that is not there answers an error that matches fs.ErrNotExist. The copy is read as the sandbox's own user, so it never
+// holds what a command in the sandbox could not print.
+func (s *sandbox) Fetch(ctx context.Context, named, local string, max int) error {
+	ctx, cancel := context.WithTimeout(ctx, sandboxStore)
+	defer cancel()
+	lease, err := s.t.Acquire(ctx, s.cfg, s.session, s.cwd)
+	if err != nil {
+		return err
+	}
+	defer lease.Release()
+	dir := strings.TrimRight(lease.Env.TempDir(), "/") + "/" + sandboxResults
+	at := path.Clean(strings.ReplaceAll(named, `\`, "/"))
+	if !strings.HasPrefix(at, "/") || path.Dir(at) != dir {
+		return errors.New("Only a file in the sandbox's results folder can be read, and " + named + " is not one.")
+	}
+	probe, err := lease.Env.Execute(ctx, "[ -e "+strs.Quote(at)+" ]", Exec{Cwd: "/", Timeout: sandboxProbe, Raw: true})
+	if err != nil {
+		return err
+	}
+	if probe.Code != 0 {
+		return fmt.Errorf("%s is not in the sandbox: %w", named, fs.ErrNotExist)
+	}
+	real, kept := lease.Resolved(ctx, s.cfg.Secrets(), at)
+	switch {
+	case kept:
+		return errors.New(named + " is a file icebath withholds from tool output, so it was not read.")
+	case real == "":
+		return fmt.Errorf("%s is not in the sandbox: %w", named, fs.ErrNotExist)
+	}
+	if folder := strings.TrimRight(lease.Env.FetchRealpath(ctx, dir), "/"); folder == "" || real != folder+"/"+path.Base(at) {
+		return errors.New(named + " leads out of the sandbox's results folder through a link, so it was not read.")
+	}
+	return lease.Env.FetchFile(ctx, real, local, max)
 }
 
 // measured returns the byte count wc printed on the last line of output that holds only a number.

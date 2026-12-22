@@ -19,23 +19,25 @@ type Surface struct {
 	Also        []string
 }
 
-// Surfaces lists the apps a skill can be turned off in by itself: every client kind, under the usual surface name of the kind, with
-// the other names of the kind as Also (surface.Names).
+// Surfaces lists the apps where a skill can be turned off alone: every client kind, under the usual surface name of the kind, with
+// the other names of the kind as Also (surface.Names), and last surface.Unstated, the surface a client of no stated kind is on.
 var Surfaces = apps()
 
-// apps builds Surfaces from the client kinds.
+// apps builds Surfaces from the client kinds and surface.Unstated.
 func apps() []Surface {
-	titled := []Surface{{Name: surfaces.TUI, Title: "Terminal app"}, {Name: surfaces.CLI, Title: "Command line"},
+	titled := []Surface{{Name: surfaces.TUI, Title: "Terminal programs"}, {Name: surfaces.CLI, Title: "Shell sessions"},
 		{Name: surfaces.Webapp, Title: "Web app"}, {Name: surfaces.Desktop, Title: "Desktop app"}, {Name: surfaces.Mobile, Title: "Mobile app"}}
 	for i, app := range titled {
 		names := surfaces.Names(app.Name)
 		titled[i].Name, titled[i].Also = names[0], names[1:]
 	}
-	return titled
+	return append(titled, Surface{Name: surfaces.Unstated, Title: "Other clients"})
 }
 
-// appOf maps a session surface or alias to its canonical Surface name.
-func appOf(surface string) string {
+// SurfaceOf returns the name Surfaces lists surface under, given that name or another name of the same client kind in any letter case,
+// or surface trimmed and lowercased when Surfaces does not list it.
+func SurfaceOf(surface string) string {
+	surface = surfaces.Normalize(surface)
 	for _, app := range Surfaces {
 		if app.Name == surface || slices.Contains(app.Also, surface) {
 			return app.Name
@@ -76,10 +78,10 @@ type Standing struct {
 	everywhere, here map[string]bool
 }
 
-// Standing loads global and per-app disabled skill sets for surface.
+// Standing loads global and per-app disabled skill sets for surface, given by any name SurfaceOf accepts.
 func (s *Scope) Standing(surface string) Standing {
 	out := Standing{everywhere: namesOf(s.Config.Get(skillsconfig.Disabled))}
-	if surface != "" {
+	if surface = SurfaceOf(surface); surface != "" {
 		table, _ := s.Config.Get(skillsconfig.PlatformDisabled).(map[string]any)
 		out.here = namesOf(table[surface])
 	}
@@ -197,7 +199,8 @@ func alwaysOn(name string) error {
 	return fmt.Errorf("%s is always on because the agent's instructions rely on it.", name)
 }
 
-// KeepOff saves deduplicated disabled skill names globally or for surface and invalidates catalog caches.
+// KeepOff saves deduplicated disabled skill names globally or for surface, given by any name SurfaceOf accepts, and invalidates catalog
+// caches.
 func (s *Scope) KeepOff(names []string, surface string) error {
 	set := map[string]bool{}
 	for _, name := range names {
@@ -209,7 +212,7 @@ func (s *Scope) KeepOff(names []string, surface string) error {
 		}
 		set[name] = true
 	}
-	if surface != "" && !known(surface) {
+	if surface = SurfaceOf(surface); surface != "" && !known(surface) {
 		return unknownApp(surface)
 	}
 	list := sorted(set)
@@ -238,12 +241,13 @@ func unknownApp(surface string) error {
 	for _, known := range Surfaces {
 		names = append(names, known.Name+" for "+strs.Lower(known.Title))
 	}
-	return fmt.Errorf("Cannot disable skills for %q individually. Valid apps: %s.", surface, strs.And(names))
+	return fmt.Errorf("Skills cannot be turned on or off for %q alone, because it is not one of the apps that keep their own list: %s.",
+		surface, strs.And(names))
 }
 
-// SetDisabled enables or disables skills globally or for surface, returning modified names.
+// SetDisabled enables or disables skills globally or for surface, given by any name SurfaceOf accepts, returning modified names.
 func (s *Scope) SetDisabled(names []string, enabled bool, surface string) ([]string, error) {
-	if surface != "" && !known(surface) {
+	if surface = SurfaceOf(surface); surface != "" && !known(surface) {
 		return nil, unknownApp(surface)
 	}
 	current := namesOf(s.Config.Get(skillsconfig.Disabled))
@@ -331,7 +335,7 @@ func (r *Registry) checkApps(_ *config.Config, key string, value any) error {
 		tables, _ = value.(map[string]any)
 	}
 	for app, names := range tables {
-		if !known(app) {
+		if !known(SurfaceOf(app)) {
 			return unknownApp(app)
 		}
 		for _, name := range listed(names) {
@@ -353,8 +357,13 @@ func (r *Registry) writeApps(cfg *config.Config, key string, value any) (bool, e
 		return true, scope.KeepOff(listed(value), surface)
 	}
 	tables, _ := value.(map[string]any)
+	// Lists given under another name of an app join the app's own list.
+	off := map[string][]string{}
+	for app, names := range tables {
+		off[SurfaceOf(app)] = append(off[SurfaceOf(app)], listed(names)...)
+	}
 	for _, known := range Surfaces {
-		if err := scope.KeepOff(listed(tables[known.Name]), known.Name); err != nil {
+		if err := scope.KeepOff(off[known.Name], known.Name); err != nil {
 			return true, err
 		}
 	}

@@ -244,6 +244,94 @@ func TestASignInPastesWhatTheBrowserEndsOn(t *testing.T) {
 	}
 }
 
+// TestAPastedAddressOfAnotherSignInIsRefused verifies that a pasted address with another sign-in's state, or with none, is refused
+// before its code or error is used, that the sign-in asks again and signs in with the address of its own, and that it ends refused
+// when every pasted address belongs elsewhere. An address of the code page with another state is refused the same way.
+func TestAPastedAddressOfAnotherSignInIsRefused(t *testing.T) {
+	server := (&fake{}).serve(t)
+	signinAt(t, server)
+	for _, stray := range []string{"?state=other&code=the-code", "?code=the-code", "?state=other&error=access_denied"} {
+		answers := 0
+		tokens, err := SignIn(prompter(func(shown string) string {
+			answers++
+			link, _ := url.Parse(shown)
+			if answers == 1 {
+				return link.Query().Get("redirect_uri") + stray
+			}
+			return link.Query().Get("redirect_uri") + "?state=" + link.Query().Get("state") + "&code=the-code"
+		}), client, FlowPaste)
+		if err != nil || tokens.Access != "access" || answers != 2 {
+			t.Fatalf("after the stray address %s the sign-in returned %+v, %v after %d answers, want it to ask again and sign in", stray,
+				tokens, err, answers)
+		}
+		_, err = SignIn(prompter(func(shown string) string {
+			link, _ := url.Parse(shown)
+			return link.Query().Get("redirect_uri") + stray
+		}), client, FlowPaste)
+		var failure *credentials.AuthError
+		if !errors.As(err, &failure) || failure.Code != "state_mismatch" {
+			t.Errorf("only stray addresses %s gave %v, want state_mismatch", stray, err)
+		}
+	}
+	paged := client
+	paged.CodePage = "https://codeassist.google.com/authcode"
+	_, err := SignIn(prompter(func(string) string { return "https://codeassist.google.com/authcode?code=the-code&state=other" }), paged,
+		FlowPaste)
+	var failure *credentials.AuthError
+	if !errors.As(err, &failure) || failure.Code != "state_mismatch" {
+		t.Errorf("a code page address of another sign-in gave %v, want state_mismatch", err)
+	}
+}
+
+// TestAnAutomaticSignInFollowsWhereTheBrowserIs verifies that a sign-in left to choose its flow listens for the browser and sends the
+// link to open when the browser's return reaches the flow, and asks for the address the browser ends on when the user's browser is on
+// another computer and nothing relays its return.
+func TestAnAutomaticSignInFollowsWhereTheBrowserIs(t *testing.T) {
+	server := (&fake{}).serve(t)
+	signinAt(t, server)
+	local := client
+	local.Port = 0
+	opened := ""
+	here := &credentials.Prompter{Ctx: t.Context(), Out: io.Discard, Env: os.Getenv,
+		Ask: func(label string, _ bool) (string, bool) {
+			t.Errorf("the browser flow asked %q", label)
+			return "", false
+		},
+		Open: func(link string) error {
+			opened = link
+			address, err := url.Parse(link)
+			if err != nil {
+				return err
+			}
+			back, err := url.Parse(address.Query().Get("redirect_uri"))
+			if err != nil {
+				return err
+			}
+			back.Host = "127.0.0.1:" + back.Port()
+			back.RawQuery = url.Values{"state": {address.Query().Get("state")}, "code": {"the-code"}}.Encode()
+			go func() {
+				if reply, err := http.Get(back.String()); err == nil {
+					reply.Body.Close()
+				}
+			}()
+			return nil
+		}}
+	tokens, err := SignIn(here, local, FlowAuto)
+	if err != nil || tokens.Access != "access" || opened == "" {
+		t.Fatalf("browser sign-in returned %+v, %v (opened %q)", tokens, err, opened)
+	}
+	asked := false
+	elsewhere := prompter(func(shown string) string {
+		asked = true
+		link, _ := url.Parse(shown)
+		return link.Query().Get("redirect_uri") + "?state=" + link.Query().Get("state") + "&code=the-code"
+	})
+	elsewhere.Remote = true
+	if tokens, err := SignIn(elsewhere, client, FlowAuto); err != nil || tokens.Access != "access" || !asked {
+		t.Fatalf("sign-in for a browser elsewhere returned %+v, %v (asked for the address %t)", tokens, err, asked)
+	}
+}
+
 func TestARenewalKeepsItsRefreshTokenAndTellsADeadOne(t *testing.T) {
 	f := &fake{}
 	server := f.serve(t)

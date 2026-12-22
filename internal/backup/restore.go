@@ -18,6 +18,7 @@ import (
 
 	"github.com/rs/zerolog/log"
 
+	backupconfig "github.com/nickheyer/icebath/v2/internal/backup/config"
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/sqlitex"
@@ -36,9 +37,9 @@ type Restoring struct {
 	As string
 	// Trust confirms restoring an unsigned backup or one signed by another installation.
 	Trust bool
-	// Others permits overwriting files while other terminals have the target profiles active.
+	// Others permits overwriting files while windows of other clients have the target profiles open.
 	Others bool
-	// Window identifies the requesting terminal so it is excluded from active-window checks.
+	// Window is the window that asked for the restore, which the count of other windows that have the target profiles open leaves out.
 	Window string
 }
 
@@ -50,19 +51,40 @@ type Outcome struct {
 	Scope Scope
 	// Written is the number of files successfully restored.
 	Written int
-	// Kept lists preserved local files and fallback link entries (copies or junctions) as "<member>: <status>" lines
-	// parsed by Relinked. Failed lists members that failed to restore.
-	Kept   []string
+	// Kept lists the members the restore did not write as the backup holds them: local files it left as they were, and links it
+	// replaced with a copy or a junction.
+	Kept []KeptFile
+	// Failed lists the members that failed to restore, one line each, as Shown makes them.
 	Failed []string
 	// Undo is the pre-restore snapshot ID created before modifying files.
 	Undo string
 	// Fewer lists warnings for databases with decreased record counts after restore.
 	Fewer []string
-	// Windows is the count of active terminals blocking the restore until Others is set.
+	// Windows counts the windows of other clients that have the target profiles open, which kept the restore from writing anything
+	// until Others is set.
 	Windows int
 	// Parked lists files from outside the icebath folder that the restore staged under restored-outside instead of putting in place.
 	Parked []Parked
 }
+
+// KeptFile is a member a restore did not write as the backup holds it.
+type KeptFile struct {
+	// Member is the member's name in the backup, as the archive gives it: Shown makes it safe to show.
+	Member string
+	// How is what the restore did instead: KeptLocal, KeptCopy or KeptJunction.
+	How string
+}
+
+// What a restore did with a member it did not write as the backup holds it, the values of KeptFile.How.
+const (
+	// KeptLocal leaves the file on this computer as it was: it is one this computer keeps as its own (a lock, a key of this
+	// installation, a file no backup carries).
+	KeptLocal = "local"
+	// KeptCopy replaces a link that cannot be made on this computer with a copy of the file it leads to.
+	KeptCopy = "copy"
+	// KeptJunction replaces a link to a folder that cannot be made on this computer with a folder junction.
+	KeptJunction = "junction"
+)
 
 // Parked is a file from outside the icebath folder that a restore staged instead of writing to its path on this computer.
 type Parked struct {
@@ -87,9 +109,10 @@ func Staging(n int) string {
 		"staged file by hand, move it to its path:"
 }
 
-// Staged describes one file a restore staged at staged instead of writing it to path, with the reason that says how to place it.
+// Staged describes one file a restore staged at staged instead of writing it to path, with the reason that says how to place it, as one
+// line Shown makes safe to show: the archive chose both paths.
 func Staged(path, staged, reason string) string {
-	return path + " is staged at " + staged + ". " + strs.Sentence(reason)
+	return Shown(path + " is staged at " + staged + ". " + strs.Sentence(reason))
 }
 
 // UntrustedError indicates a backup requires explicit user confirmation because it is unsigned
@@ -104,8 +127,8 @@ func (e *UntrustedError) Error() string {
 		return "This backup is not signed, so its origin and integrity cannot be verified. Restore it only if you trust its source, " +
 			"and confirm to continue."
 	}
-	return "This backup was signed by another installation (key " + e.Key + "). Restore it only if you created it there, and confirm to " +
-		"continue. Add the key to Trusted keys in /settings to restore without asking."
+	return "This backup was signed by another installation (key " + Shown(e.Key) + "). Restore it only if you created it there, and " +
+		"confirm to continue. Add the key to /settings " + backupconfig.Trusted + " to restore without asking."
 }
 
 // Floorer prevents monotonic sequence numbers or process epochs in restored databases from moving backward.
@@ -215,7 +238,7 @@ func (b *Backup) restore(ctx context.Context, path string, r Restoring, progress
 	}
 	out.Scope, out.Kept = scope, kept
 	if len(writes) == 0 {
-		return out, errors.New("The backup contains none of the requested parts; nothing was restored.")
+		return out, errors.New("The backup contains none of the requested parts, so nothing was restored.")
 	}
 	// Verify every member checksum and database integrity before modifying any files.
 	progress("Checking backup...", 0, len(writes))
@@ -239,7 +262,7 @@ func (b *Backup) restore(ctx context.Context, path string, r Restoring, progress
 		}
 	}
 	if len(damaged) > 0 {
-		return out, errors.New("The backup is damaged; nothing was restored. " + problems(damaged))
+		return out, errors.New("The backup is damaged, so nothing was restored. " + problems(damaged))
 	}
 	if short := room(writes); short != "" {
 		return out, errors.New(short)
@@ -262,7 +285,7 @@ func (b *Backup) restore(ctx context.Context, path string, r Restoring, progress
 // writings resolves target paths, excluded local files, and affected scope for a restore request.
 // External files outside the icebath folder are written directly only when the backup is signed by a trusted key
 // and an active feature uses that path. Otherwise they are staged under restored-outside so the rest of the restore succeeds.
-func (b *Backup) writings(m *Manifest, r Restoring, signer Signer) ([]writing, []string, Scope, error) {
+func (b *Backup) writings(m *Manifest, r Restoring, signer Signer) ([]writing, []KeptFile, Scope, error) {
 	trusted := signer >= Trusted
 	held := heldProfiles(m)
 	asked := r.Profiles
@@ -301,12 +324,12 @@ func (b *Backup) writings(m *Manifest, r Restoring, signer Signer) ([]writing, [
 	parts, outside := b.rules(scope)
 	every := listed(parts)
 	var out []writing
-	var kept []string
+	var kept []KeptFile
 	seen := map[string]bool{}
 	groups := map[string]*group{}
 	for _, e := range m.Members {
 		if seen[e.Name] {
-			return nil, nil, Scope{}, fmt.Errorf("Backup manifest lists duplicate member %q; nothing was restored.", e.Name)
+			return nil, nil, Scope{}, fmt.Errorf("The backup manifest lists duplicate member %q, so nothing was restored.", e.Name)
 		}
 		seen[e.Name] = true
 		w := writing{entry: e, every: every}
@@ -322,27 +345,29 @@ func (b *Backup) writings(m *Manifest, r Restoring, signer Signer) ([]writing, [
 		case strings.HasPrefix(e.Name, profilesPart+"/"):
 			name, rest, ok := strings.Cut(strings.TrimPrefix(e.Name, profilesPart+"/"), "/")
 			if !ok || !config.Named(name) {
-				return nil, nil, Scope{}, fmt.Errorf("Invalid profile name %q in backup member %s; nothing was restored.", name, e.Name)
+				return nil, nil, Scope{}, fmt.Errorf("Backup member %s names the profile %q, which is not a valid profile name, so nothing "+
+					"was restored.", Shown(e.Name), name)
 			}
 			if !slices.Contains(asked, name) {
 				continue
 			}
 			w.profile = target(name)
 			if !config.Named(w.profile) {
-				return nil, nil, Scope{}, fmt.Errorf("Invalid target profile name %q; nothing was restored.", w.profile)
+				return nil, nil, Scope{}, fmt.Errorf("%q is not a valid profile name to restore into, so nothing was restored.", w.profile)
 			}
 			rel, w.part, w.own = rest, b.config.ProfileDir(w.profile), parts[profilesPart+"/"+w.profile]
 		default:
 			at, ok := outsidePath(e.Name)
 			if !ok {
-				return nil, nil, Scope{}, fmt.Errorf("Invalid external member path %s; nothing was restored.", e.Name)
+				return nil, nil, Scope{}, fmt.Errorf("Backup member %s names no valid path outside the icebath folder, so nothing was "+
+					"restored.", Shown(e.Name))
 			}
 			if r.Alone {
 				continue
 			}
 			own, allowed := b.allowedOutside(outside, at)
 			if passing(filepath.Base(at), e.Size) || lockRecord(at) || (allowed && !direct(&w, own, at)) {
-				kept = append(kept, e.Name+": preserved local file")
+				kept = append(kept, KeptFile{Member: e.Name, How: KeptLocal})
 				continue
 			}
 			if !trusted || !allowed {
@@ -358,10 +383,11 @@ func (b *Backup) writings(m *Manifest, r Restoring, signer Signer) ([]writing, [
 		}
 		local := filepath.FromSlash(rel)
 		if rel == "" || rel == "." || !filepath.IsLocal(local) {
-			return nil, nil, Scope{}, fmt.Errorf("Invalid member path %s escapes its backup root; nothing was restored.", e.Name)
+			return nil, nil, Scope{}, fmt.Errorf("Backup member %s leads outside the folder it belongs in, so nothing was restored.",
+				Shown(e.Name))
 		}
 		if keepsOwn(w.own, rel, e.Size, filepath.Join(w.part, local)) {
-			kept = append(kept, e.Name+": preserved local file")
+			kept = append(kept, KeptFile{Member: e.Name, How: KeptLocal})
 			continue
 		}
 		w.at = filepath.Join(w.part, local)
@@ -459,11 +485,11 @@ func (b *Backup) allowedOutside(outside []*part, target string) (*part, bool) {
 }
 
 // parkedDir returns the folder where a restore of m stages files from outside the icebath folder, named for the backup's ID when that is
-// a plain file name and for the time the backup was made otherwise, since an untrusted manifest chooses its own ID.
+// a plain file name that shows as itself and for the time the backup was made otherwise, since an untrusted manifest chooses its own ID.
 func (b *Backup) parkedDir(m *Manifest) string {
 	name := m.ID
 	if name == "" || name != filepath.Base(name) || !filepath.IsLocal(name) || strings.ContainsAny(name, `/\:`) ||
-		strings.HasPrefix(name, ".") {
+		strings.HasPrefix(name, ".") || Shown(name) != name {
 		name = m.Made.UTC().Format(stamp)
 	}
 	return filepath.Join(b.root(), parkedPart, name)
@@ -483,7 +509,7 @@ func parkedWhy(signer Signer, allowed bool) string {
 		return "The backup is not signed, so files outside the icebath folder are not moved into place automatically. Move the file " +
 			"into place manually if you trust the backup source."
 	}
-	return "The backup is not signed by a trusted key. Add its key to Trusted keys in /settings and restore again to place the file " +
+	return "The backup is not signed by a trusted key. Add its key to /settings " + backupconfig.Trusted + " and restore again to place the file " +
 		"automatically, or move it there manually."
 }
 
@@ -567,8 +593,8 @@ type putting struct {
 	manifest *Manifest
 	// after maps database member names to record counts captured from the restored copy.
 	after map[string][]Tally
-	// Fallback entries (copies or junctions created when symlinks are unavailable) for Outcome.Kept.
-	stood []string
+	// Links replaced with a copy or a junction because symbolic links cannot be made here, for Outcome.Kept.
+	stood []KeptFile
 }
 
 // putBack creates a pre-restore snapshot, releases open handles, writes all members, and notifies processes to reload.
@@ -591,9 +617,9 @@ func (b *Backup) putBack(ctx context.Context, src source, m *Manifest, writes []
 		prior[g.key] = why
 	}
 	progress("Taking pre-restore snapshot...", -1, -1)
-	undo, err := b.snapshotHeld(ctx, "before restoring "+m.ID, ByRestore, scope, prior)
+	undo, err := b.snapshotHeld(ctx, "before restoring "+Shown(m.ID), ByRestore, scope, prior)
 	if err != nil {
-		return fmt.Errorf("Failed to take pre-restore snapshot; nothing was restored: %s", strs.Sentence(err.Error()))
+		return fmt.Errorf("The pre-restore snapshot could not be taken, so nothing was restored: %s", strs.Sentence(err.Error()))
 	}
 	out.Undo = undo
 	u := &putting{undo: b.snapshotDir(undo), after: map[string][]Tally{}}
@@ -603,7 +629,7 @@ func (b *Backup) putBack(ctx context.Context, src source, m *Manifest, writes []
 		}
 	}
 	if err := b.release(scope); err != nil {
-		log.Warn().Err(err).Msg("Feature failed to release files before restore; it will reload afterwards")
+		log.Warn().Err(err).Msg("Feature failed to release files before restore, and it reloads them afterwards")
 	}
 	defer func() {
 		b.restored(scope)
@@ -622,9 +648,9 @@ func (b *Backup) putBack(ctx context.Context, src source, m *Manifest, writes []
 	before := b.counts(ctx, writes)
 	// Always include fallback link entries in Outcome.Kept, deduplicating links that were staged and then moved into place.
 	defer func() {
-		for _, line := range u.stood {
-			if !slices.Contains(out.Kept, line) {
-				out.Kept = append(out.Kept, line)
+		for _, stood := range u.stood {
+			if !slices.Contains(out.Kept, stood) {
+				out.Kept = append(out.Kept, stood)
 			}
 		}
 	}()
@@ -645,9 +671,9 @@ func (b *Backup) putBack(ctx context.Context, src source, m *Manifest, writes []
 		held.settled(w)
 		switch {
 		case why != "":
-			out.Failed = append(out.Failed, w.entry.Name+": "+why)
+			out.Failed = append(out.Failed, Shown(w.entry.Name+": "+why))
 		case w.park != nil:
-			if slices.Contains(u.stood, w.entry.Name+": "+asJunction) {
+			if slices.Contains(u.stood, KeptFile{Member: w.entry.Name, How: KeptJunction}) {
 				w.park.Reason = strs.Sentence(w.park.Reason) + " " + stagedJunction
 			}
 			out.Parked = append(out.Parked, *w.park)
@@ -683,7 +709,7 @@ func (b *Backup) putBack(ctx context.Context, src source, m *Manifest, writes []
 		}
 	}
 	slices.Sort(out.Fewer)
-	log.Info().Str("backup", m.ID).Int("written", out.Written).Int("failed", len(out.Failed)).Int("parked", len(out.Parked)).
+	log.Info().Str("backup", Shown(m.ID)).Int("written", out.Written).Int("failed", len(out.Failed)).Int("parked", len(out.Parked)).
 		Strs("profiles", scope.Profiles).Bool("shared", scope.Shared).Msg("Restored backup")
 	return nil
 }
@@ -709,7 +735,7 @@ func (b *Backup) unpark(ctx context.Context, src source, m *Manifest, staged []w
 		to := writing{entry: w.entry, every: every}
 		if !direct(&to, own, w.park.Path) {
 			b.unstage(w.park.Staged)
-			out.Kept = append(out.Kept, w.entry.Name+": preserved local file")
+			out.Kept = append(out.Kept, KeptFile{Member: w.entry.Name, How: KeptLocal})
 			continue
 		}
 		to.held = heldAt(groups, own, own.dir, fsx.Resolved(w.park.Path))
@@ -740,9 +766,10 @@ func (b *Backup) unpark(ctx context.Context, src source, m *Manifest, staged []w
 	// A file is replaced only once the snapshot holds it, so a file that could not be saved keeps its place and the staged one waits.
 	unsaved := ""
 	if len(coverWrites) > 0 {
-		if err := b.cover(ctx, "before restoring "+m.ID, coverWrites, u, out); err != nil {
+		if err := b.cover(ctx, "before restoring "+Shown(m.ID), coverWrites, u, out); err != nil {
 			unsaved = "The file at this path could not be saved before replacing it: " + strs.Sentence(err.Error()) + again
-			log.Warn().Err(err).Str("backup", m.ID).Msg("Failed to save files outside the icebath folder before restore, leaving them in place")
+			log.Warn().Err(err).Str("backup", Shown(m.ID)).Msg("Failed to save files outside the icebath folder before restore, leaving " +
+				"them in place")
 		}
 	}
 	swept := map[string]bool{}
@@ -778,7 +805,7 @@ func (b *Backup) unpark(ctx context.Context, src source, m *Manifest, staged []w
 		settled++
 		held.settled(w)
 		if why != "" {
-			out.Failed = append(out.Failed, w.entry.Name+": "+why)
+			out.Failed = append(out.Failed, Shown(w.entry.Name+": "+why))
 			from[i].Reason = "The file could not be put in place: " + strs.Sentence(why) + again
 			left = append(left, from[i])
 			return true
@@ -854,7 +881,7 @@ func shrunk(name string, was, now []Tally) string {
 	if !fewer {
 		return ""
 	}
-	return fmt.Sprintf("%s has %s now, %s before.", name, strs.And(nows), strs.And(befores))
+	return fmt.Sprintf("%s has %s now, %s before.", Shown(name), strs.And(nows), strs.And(befores))
 }
 
 // put extracts and installs a single backup member, returning an error description or "" on success.
@@ -1107,7 +1134,8 @@ func (b *Backup) retake(ctx context.Context, u *putting, live string) error {
 	if err := sqlitex.Copy(ctx, live, fresh, copyWait); err != nil {
 		// If live is corrupt, leave the earlier snapshot copy intact so restore can replace it.
 		if ctx.Err() == nil && sqlitex.Check(ctx, live, true, true, checkLimit).Valid == sqlitex.Bad {
-			log.Warn().Err(err).Str("database", live).Msg("Failed to recopy damaged database into pre-restore snapshot; keeping initial snapshot copy")
+			log.Warn().Err(err).Str("database", live).Msg("Failed to recopy damaged database into pre-restore snapshot, keeping the " +
+				"initial snapshot copy")
 			return nil
 		}
 		return fmt.Errorf("Failed to recopy %s into snapshot %s: %s", live, filepath.Base(u.undo), strs.Sentence(err.Error()))
@@ -1144,8 +1172,8 @@ func (b *Backup) retake(ctx context.Context, u *putting, live string) error {
 	}
 	back := func() {
 		if err := fsx.Retry(func() error { return os.Rename(aside, dst) }); err != nil {
-			log.Error().Err(err).Str("snapshot", u.undo).Str("copy", aside).Msg("Failed to restore previous snapshot copy after recopy error; " +
-				"leaving backup copy beside target")
+			log.Error().Err(err).Str("snapshot", u.undo).Str("copy", aside).Msg("Failed to restore previous snapshot copy after recopy " +
+				"error, leaving the backup copy beside the target")
 		}
 	}
 	if err := fsx.Retry(func() error { return os.Rename(fresh, dst) }); err != nil {
@@ -1256,9 +1284,9 @@ func link(w writing, trusted bool, u *putting) string {
 	case !fsx.LinkRefused(err):
 		return strs.Sentence(err.Error())
 	}
-	note, why := stand(w, err)
+	how, why := stand(w, err)
 	if why == "" {
-		u.stood = append(u.stood, w.entry.Name+": "+note)
+		u.stood = append(u.stood, KeptFile{Member: w.entry.Name, How: how})
 	}
 	return why
 }
@@ -1362,12 +1390,6 @@ func replacePath(staged, dst string, stagedIsDir bool) error {
 	return nil
 }
 
-// Status suffixes appended to member names in Outcome.Kept when a fallback copy or junction replaces a symlink.
-const (
-	asCopy     = "linked as a copy"
-	asJunction = "linked as a junction"
-)
-
 // stagedJunction is appended to a staged link's reason when replaced by a Windows junction.
 // Because a junction stores an absolute target path pointing into the staging directory, moving it directly
 // to its destination would leave it pointing back at the staging directory.
@@ -1378,10 +1400,10 @@ const stagedJunction = "This entry is a junction to a folder staged beside it. D
 // Links pointing to other backup links receive this error until their target is restored, triggering a retry pass.
 const absentTarget = "symlink cannot be created here and its target does not exist, so no fallback copy could be made"
 
-// Creates a fallback directory junction or file copy when symlink creation fails with refused.
+// stand creates a fallback directory junction or file copy when symlink creation fails with refused.
 // Only targets inside the restored part are eligible, and protected local files are never copied (to prevent
-// later backups from including them). Returns the Outcome.Kept status suffix or a failure reason.
-func stand(w writing, refused error) (note, why string) {
+// later backups from including them). It returns KeptCopy or KeptJunction, or a failure reason.
+func stand(w writing, refused error) (how, why string) {
 	// Unwrapping os.LinkError avoids repeating the link paths.
 	if linking, ok := errors.AsType[*os.LinkError](refused); ok {
 		refused = linking.Err
@@ -1417,7 +1439,7 @@ func stand(w writing, refused error) (note, why string) {
 			os.Remove(staged)
 			return "", cannot + "no junction to the target folder could be created: " + strs.Sentence(err.Error())
 		}
-		return asJunction, ""
+		return KeptJunction, ""
 	case !info.Mode().IsRegular():
 		return "", cannot + "its target is neither a file nor a folder, so no fallback copy can be made"
 	}
@@ -1470,7 +1492,7 @@ func stand(w writing, refused error) (note, why string) {
 		os.Remove(stagedPath)
 		return "", cannot + "its target could not be copied instead: " + strs.Sentence(err.Error())
 	}
-	return asCopy, ""
+	return KeptCopy, ""
 }
 
 // rounds invokes place for each entry in writes, running regular files before symlinks so fallback copies
@@ -1502,19 +1524,20 @@ func rounds(ctx context.Context, writes []writing, place func(i int, final bool)
 	return nil
 }
 
-// Relinked summarizes Outcome.Kept entries. It returns the count of preserved local files and a user-facing
-// summary for any symlinks replaced with fallback copies or junctions (or "" if none).
-func Relinked(kept []string) (int, string) {
-	copies, junctions := 0, 0
-	for _, line := range kept {
-		switch {
-		case strings.HasSuffix(line, ": "+asCopy):
+// Relinked summarizes Outcome.Kept. It returns the count of local files the restore left as they were and the sentence that says which
+// links it replaced with copies or junctions, and why, or "" when it replaced none.
+func Relinked(kept []KeptFile) (int, string) {
+	local, copies, junctions := 0, 0, 0
+	for _, one := range kept {
+		switch one.How {
+		case KeptCopy:
 			copies++
-		case strings.HasSuffix(line, ": "+asJunction):
+		case KeptJunction:
 			junctions++
+		default:
+			local++
 		}
 	}
-	local := len(kept) - copies - junctions
 	var made []string
 	switch {
 	case copies == 1:

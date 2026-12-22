@@ -42,7 +42,19 @@ func (s *service) Limits(ctx context.Context, request *providerv1.LimitsRequest)
 			response.Limits = append(response.Limits, limit)
 		}
 	}
+	for _, field := range models.OverrideFields() {
+		response.Fields = append(response.Fields, &providerv1.LimitField{Name: field.Name, Title: field.Title, About: field.About,
+			Kind: limitKinds[field.Kind], Choices: field.Choices})
+	}
 	return response, nil
+}
+
+// limitKinds maps what an override field holds to its wire kind.
+var limitKinds = map[models.OverrideKind]providerv1.LimitFieldKind{
+	models.OverrideToggle: providerv1.LimitFieldKind_LIMIT_FIELD_KIND_TOGGLE,
+	models.OverrideTokens: providerv1.LimitFieldKind_LIMIT_FIELD_KIND_TOKENS,
+	models.OverrideText:   providerv1.LimitFieldKind_LIMIT_FIELD_KIND_TEXT,
+	models.OverrideList:   providerv1.LimitFieldKind_LIMIT_FIELD_KIND_LIST,
 }
 
 // limitOf converts a config override map into a Limit proto.

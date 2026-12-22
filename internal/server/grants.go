@@ -27,7 +27,7 @@ type (
 type link struct {
 	mu    sync.Mutex
 	grant *Grant
-	// judged tracks whether loopback socket ownership was checked, and agent holds the matched agent PID or 0.
+	// judged tracks whether socket ownership was checked, and agent holds the matched agent PID or 0.
 	judged bool
 	agent  int
 }
@@ -111,6 +111,13 @@ func Local(ctx context.Context) bool {
 	return ticketed && !grant.Agent && !strings.HasPrefix(grant.Subject, LoginSubjectPrefix)
 }
 
+// Elsewhere reports whether nothing shows the caller is on the server's computer: it is neither in-process nor authenticated by a
+// ticket minted over this computer's control channel for itself. A password says nothing of where its client runs, so a password
+// connection counts as elsewhere.
+func Elsewhere(ctx context.Context) bool {
+	return !Local(ctx)
+}
+
 // Here reports whether ctx is a local, host-scoped interactive caller (in-process or a local
 // interactive host-scope ticket). Host-level operations such as managing the background service
 // or installing packages require Here. Password logins, profile-scoped connections, web login
@@ -144,6 +151,17 @@ func (s *Server) guards() map[string]string {
 		}
 	}
 	return all
+}
+
+// Guarding lists the procedures the server holds to one of capabilities. The approvals guard refuses an agent command that calls one.
+func (s *Server) Guarding(capabilities ...string) []string {
+	var out []string
+	for procedure, capability := range s.guards() {
+		if slices.Contains(capabilities, capability) {
+			out = append(out, procedure)
+		}
+	}
+	return out
 }
 
 // procedureName formats a Connect procedure path as "Service.Method" for error messages.
@@ -208,9 +226,10 @@ func (s *Server) demand(ctx context.Context, grant Grant, capability, path, name
 	case s != nil && s.proven(ctx, grant):
 		return nil
 	case capability == CanApprove:
-		// Only a proven local terminal or icebath window can answer interactive session prompts.
+		// Only a proven local terminal or a client that answers server requests can answer interactive session prompts.
 		return connect.NewError(connect.CodePermissionDenied, name+" responds to a session prompt, and icebath cannot verify that you "+
-			"started this client because it is not running in a local terminal or icebath window. Answer in an icebath window.")
+			"started this client because it has no controlling terminal and does not answer server requests. Answer from a client "+
+			"that answers server requests.")
 	case s == nil:
 		return connect.NewError(connect.CodePermissionDenied, name+" lowers a protection, and "+unprovenGuard)
 	}

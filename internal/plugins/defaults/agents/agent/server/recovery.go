@@ -84,7 +84,7 @@ func (a *Agent) salvage(r *run, settings *config.Config, failure *provider.APIEr
 		return &provider.Response{Message: &sessionsv1.Message{Role: sessionsv1.Role_ROLE_ASSISTANT}, FinishReason: "length", Cut: cut}
 	}
 	if names := partial.tools; len(names) > 0 {
-		warn := fmt.Sprintf("\n\n⚠ The reply broke off while the model wrote a call to %s, so it did not run.", strs.And(names))
+		warn := fmt.Sprintf("\n\nThe reply broke off while the model wrote a call to %s, so it did not run.", strs.And(names))
 		text += warn
 		r.delta(warn, "")
 		log.Warn().Msgf("Partial stream dropped %s %q after %d chars of text, surfaced warning to user: %v",

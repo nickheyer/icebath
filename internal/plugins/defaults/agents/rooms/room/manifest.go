@@ -19,8 +19,8 @@ const (
 	// MaxTaskFiles and MaxTaskBytes cap attachments passed to a member for one reply task.
 	MaxTaskFiles = 16
 	MaxTaskBytes = 50_000_000
-	// maxFileName and maxFileType cap filename and MIME type rune lengths.
-	maxFileName = 255
+	// MaxFileName and maxFileType cap filename and MIME type rune lengths.
+	MaxFileName = 255
 	maxFileType = 127
 )
 
@@ -71,9 +71,9 @@ func (f File) Check() error {
 		return refuse(causeFile, "Image file %s must use an image/* media type.", f.Name)
 	case f.Kind == FilePDF && f.Mime != "application/pdf":
 		return refuse(causeFile, "PDF file %s must use media type application/pdf.", f.Name)
-	case name != f.Name || name == "" || !utf8.ValidString(name) || utf8.RuneCountInString(name) > maxFileName || name == "." ||
+	case name != f.Name || name == "" || !utf8.ValidString(name) || utf8.RuneCountInString(name) > MaxFileName || name == "." ||
 		name == ".." || strings.ContainsAny(name, "/\\\x00\n\r"):
-		return refuse(causeFile, "Attachment name must be a non-empty filename up to %d characters with no path separators.", maxFileName)
+		return refuse(causeFile, "Attachment name must be a non-empty filename up to %d characters with no path separators.", MaxFileName)
 	}
 	return nil
 }

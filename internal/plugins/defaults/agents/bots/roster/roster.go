@@ -24,8 +24,8 @@ import (
 // TitleChars is the maximum length of a bot's title.
 const TitleChars = 80
 
-// Cache duration for peer bot rosters before re-querying the peer
-const peerFresh = 30 * time.Second
+// PeerFresh is how long a peer bot roster stays cached before the peer is asked again.
+const PeerFresh = 30 * time.Second
 
 // Timeout for querying a peer's bot roster
 const peerWait = 10 * time.Second
@@ -128,7 +128,7 @@ func Role(parts ...string) string {
 			kept = append(kept, part)
 		}
 	}
-	return strs.Line(strings.Join(kept, " — "))
+	return strs.Line(strings.Join(kept, ", "))
 }
 
 // Local returns all local bots, with the default profile first followed by the remaining profiles in name order.
@@ -153,7 +153,7 @@ func (r *Roster) Profiles() ([]string, error) {
 }
 
 // Abroad returns all bots advertised by the profile's peers and any peers that could not be reached.
-// Results are cached for peerFresh and each peer query times out after peerWait.
+// Results are cached for PeerFresh and each peer query times out after peerWait.
 func (r *Roster) Abroad(ctx context.Context, cfg *config.Config) ([]Bot, []Unreached) {
 	if r.peers == nil {
 		return nil, nil
@@ -214,13 +214,13 @@ type Roll struct {
 	Bots    []Told `json:"bots"`
 }
 
-// Fetches and caches a peer's bot list for peerFresh, recording its icebath instance ID for sender attribution.
+// Fetches and caches a peer's bot list for PeerFresh, recording its icebath instance ID for sender attribution.
 func (r *Roster) ask(ctx context.Context, cfg *config.Config, name string) telling {
 	key := cfg.Profile() + "\x00" + name
 	r.mu.Lock()
 	kept, ok := r.told[key]
 	r.mu.Unlock()
-	if ok && time.Since(kept.at) < peerFresh {
+	if ok && time.Since(kept.at) < PeerFresh {
 		return kept
 	}
 	fresh := telling{at: time.Now()}

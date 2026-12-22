@@ -2,9 +2,10 @@ package server
 
 import (
 	"context"
-	"slices"
+	"errors"
 
 	"connectrpc.com/connect/v2"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	securityguidanceconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/securityguidance/config"
@@ -40,24 +41,80 @@ func (s *service) Guards() map[string]string {
 	}
 }
 
+// code returns the Connect code an RPC answers with for an error from Verbs.
+func code(err error) connect.Code {
+	if _, ok := errors.AsType[invalid](err); ok {
+		return connect.CodeInvalidArgument
+	}
+	return connect.CodeFailedPrecondition
+}
+
 func (s *service) Status(ctx context.Context, request *securityguidancev1.StatusRequest) (*securityguidancev1.StatusResponse, error) {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {
 		return nil, err
 	}
-	off := cfg.GetStringSlice(securityguidanceconfig.RulesOff)
-	counts := map[[2]string]int{}
-	for _, t := range s.guidance.Tallies() {
-		counts[[2]string{t.Rule, t.Outcome}] += t.Count
+	return s.status(cfg), nil
+}
+
+// status builds the status of cfg's profile.
+func (s *service) status(cfg *config.Config) *securityguidancev1.StatusResponse {
+	standings := s.guidance.Standings(cfg)
+	active, _ := guidance.Counted(standings)
+	mode := guidance.Mode(cfg)
+	response := &securityguidancev1.StatusResponse{Enabled: guidance.On(cfg), Mode: mode, Repeat: cfg.GetBool(securityguidanceconfig.Repeat),
+		Overrides: guidance.Overrides(cfg), Said: s.verbs.said(cfg, standings), Active: int32(active), Response: modes()[mode]}
+	for _, standing := range standings {
+		response.Rules = append(response.Rules, rule(standing))
 	}
-	response := &securityguidancev1.StatusResponse{Enabled: guidance.On(cfg), Mode: guidance.Mode(cfg),
-		Repeat: cfg.GetBool(securityguidanceconfig.Repeat), Overrides: guidance.Overrides(cfg)}
-	for _, rule := range guidance.Rules {
-		response.Rules = append(response.Rules, &securityguidancev1.Rule{Name: rule.Name, Title: rule.Title, About: rule.About,
-			On: !slices.Contains(off, rule.Name), Warned: int32(counts[[2]string{rule.Name, guidance.Warned}]),
-			Refused: int32(counts[[2]string{rule.Name, guidance.Refused}]), Broken: s.guidance.Broken()[rule.Name]})
+	return response
+}
+
+// rule converts what a pattern does in a profile into its protobuf representation.
+func rule(standing guidance.Standing) *securityguidancev1.Rule {
+	return &securityguidancev1.Rule{Name: standing.Name, Title: standing.Title, About: standing.About, On: standing.On,
+		Warned: int32(standing.Warned), Refused: int32(standing.Refused), Broken: standing.Broken, Active: standing.Active,
+		State: standing.State(), Tally: standing.Tally()}
+}
+
+// Watch sends the status of the profile at once and again whenever it differs: one of the profile's settings or environment overrides
+// changed, or a pattern matched a write, until the client closes the stream.
+func (s *service) Watch(ctx context.Context, request *securityguidancev1.StatusRequest,
+	out securityguidancev1connect.SecurityGuidanceServiceWatchServerStream) error {
+	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
+	if err != nil {
+		return err
 	}
-	return response, nil
+	name := cfg.Profile()
+	changes := make(chan struct{}, 1)
+	tell := func() {
+		select {
+		case changes <- struct{}{}:
+		default:
+		}
+	}
+	mine := func(profile string) {
+		if profile == "" || profile == name {
+			tell()
+		}
+	}
+	defer s.guidance.Listen(mine)()
+	defer cfg.Fresh(mine)()
+	defer cfg.Follow(tell)()
+	var last *securityguidancev1.StatusResponse
+	for {
+		if status := s.status(cfg); !proto.Equal(status, last) {
+			if err := out.Send(status); err != nil {
+				return err
+			}
+			last = status
+		}
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-changes:
+		}
+	}
 }
 
 func (s *service) Rule(ctx context.Context, request *securityguidancev1.RuleRequest) (*securityguidancev1.RuleResponse, error) {
@@ -65,10 +122,11 @@ func (s *service) Rule(ctx context.Context, request *securityguidancev1.RuleRequ
 	if err != nil {
 		return nil, err
 	}
-	if err := s.verbs.Rule(cfg, request.GetName(), request.GetOn()); err != nil {
-		return nil, server.Refuse(connect.CodeInvalidArgument, err)
+	standing, said, err := s.verbs.Rule(cfg, request.GetName(), request.GetOn())
+	if err != nil {
+		return nil, server.Refuse(code(err), err)
 	}
-	return &securityguidancev1.RuleResponse{}, nil
+	return &securityguidancev1.RuleResponse{Rule: rule(standing), Said: said}, nil
 }
 
 func (s *service) Scan(ctx context.Context, request *securityguidancev1.ScanRequest) (*securityguidancev1.ScanResponse, error) {
@@ -76,16 +134,20 @@ func (s *service) Scan(ctx context.Context, request *securityguidancev1.ScanRequ
 	if err != nil {
 		return nil, err
 	}
-	findings, err := s.verbs.Scan(cfg, request.GetPath(), request.GetText())
+	scanned, err := s.verbs.Scan(cfg, request.GetPath(), request.GetText(), request.GetCwd())
 	if err != nil {
-		return nil, server.Refuse(connect.CodeFailedPrecondition, err)
+		return nil, server.Refuse(code(err), err)
 	}
-	response := &securityguidancev1.ScanResponse{}
-	for _, f := range findings {
-		response.Findings = append(response.Findings, &securityguidancev1.Finding{Name: f.Name, Reminder: f.Reminder})
+	response := &securityguidancev1.ScanResponse{Said: scanned.Said, Path: scanned.Path}
+	for _, f := range scanned.Findings {
+		finding := &securityguidancev1.Finding{Name: f.Name, Reminder: f.Reminder}
+		if found, ok := guidance.Find(f.Name); ok {
+			finding.Title, finding.About = found.Title, found.About
+		}
+		response.Findings = append(response.Findings, finding)
 	}
-	if len(findings) > 0 {
-		response.Guidance = guidance.Text(findings)
+	if len(scanned.Findings) > 0 {
+		response.Guidance = guidance.Text(scanned.Findings)
 	}
 	return response, nil
 }
@@ -96,9 +158,9 @@ func (s *service) Command(ctx context.Context, request *securityguidancev1.Comma
 	if err != nil {
 		return nil, err
 	}
-	said, err := slash.Answered(s.verbs.Run(ctx, From{Profile: cfg.Profile()}, request.GetLine()))
+	said, err := slash.Answered(s.verbs.Run(ctx, From{Profile: cfg.Profile(), Cwd: request.GetCwd()}, request.GetLine()))
 	if err != nil {
-		return nil, server.Refuse(connect.CodeFailedPrecondition, err)
+		return nil, server.Refuse(code(err), err)
 	}
 	return &securityguidancev1.CommandResponse{Said: said}, nil
 }

@@ -198,7 +198,7 @@ func BotThings(product, category string, bots []Bot, ask Ask) Setup {
 	}
 	if !run {
 		setup.Notes = append(setup.Notes, "Scheduled routines import as paused jobs to avoid duplicate runs while "+product+" is still "+
-			"active. Resume each on the Scheduled jobs page after disabling it in "+product+".")
+			"active. Resume each with /cron resume <job> after disabling it in "+product+".")
 	}
 	return setup
 }

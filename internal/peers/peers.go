@@ -2,6 +2,7 @@
 package peers
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/url"
@@ -97,15 +98,27 @@ func (r *Registry) Routes() map[string]string {
 	return out
 }
 
-// Peers manages remote peer connections for all profiles.
+// Peers manages remote peer connections for all profiles, and the runs this server started on peers.
 type Peers struct {
 	Registry
 	config *config.Config
+	// runs guards what follows: the stop of every followed run keyed by followKey, the listeners of changes to kept runs and the
+	// number the last one got, and whether the peers closed.
+	runs      sync.Mutex
+	followed  map[string]context.CancelFunc
+	listeners map[int]func(profile string)
+	listened  int
+	closed    bool
+	// ctx ends every follower when the peers close (cancel), and following counts the followers Close waits for.
+	ctx       context.Context
+	cancel    context.CancelFunc
+	following sync.WaitGroup
 }
 
 func New(cfg *config.Config) *Peers {
 	peersconfig.Register(cfg)
 	p := &Peers{config: cfg}
+	p.ctx, p.cancel = context.WithCancel(context.Background())
 	p.Registry.host = p
 	return p
 }

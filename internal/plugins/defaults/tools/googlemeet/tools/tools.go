@@ -50,12 +50,12 @@ func (r registrant) Tools() []tools.Def {
 		"Use auto for the sole peer that can join calls. Defaults to the local host.")
 	def := func(name, title, about, icon string, effect tools.Effect, schema map[string]any, handler tools.Handler) tools.Def {
 		return tools.Def{Name: name, Toolset: toolset, Title: title, About: about, Group: "Google Meet", Icon: icon, Schema: schema,
-			Handler: handler, Check: r.ready, Lacks: lacks, MaxResultChars: maxResult, Effect: effect, Unfocused: true,
+			Handler: handler, Returns: meetReturns(), Check: r.ready, Lacks: lacks, MaxResultChars: maxResult, Effect: effect, Unfocused: true,
 			Parallel: effect == tools.ReadOnly}
 	}
 	join := def(Join, "Join a Meet call", "Join a Google Meet call and transcribe live captions", tools.IconRecord, tools.Mutates,
 		tools.Schema("Join a Google Meet call and write live captions to a transcript with speakers and timestamps. Only "+
-			"https://meet.google.com/ URLs are accepted; the bot never joins calls automatically. Returns immediately while a browser "+
+			"https://meet.google.com/ URLs are accepted, and the bot never joins calls automatically. Returns immediately while a browser "+
 			"opens the call and requests entry: check progress with meet_status, read the transcript with meet_transcript, and disconnect with meet_leave. "+
 			"Once admitted, the bot introduces itself in chat unless announcements are disabled (in that case inform participants yourself or via meet_say). "+
 			"Generates and delivers a summary when the call ends.", []string{"url"}, map[string]any{
@@ -89,7 +89,7 @@ func (r registrant) Tools() []tools.Def {
 		read,
 		def(Say, "Say in a Meet call", "Speak text aloud in the active Google Meet call", tools.IconOutput, tools.Mutates,
 			tools.Schema("Speak text aloud in the active Google Meet call using the profile's voice. Requires speak mode. "+
-				"Returns immediately; speech queues after active playback and stops if a participant speaks over it.",
+				"Returns immediately. Speech queues after active playback and stops if a participant speaks over it.",
 				[]string{"text"}, map[string]any{"text": tools.Property("string", "Text to speak aloud."), "node": node}), tools.Bind(r.say)),
 		def(Leave, "Leave a Meet call", "Disconnect the bot from its active Google Meet call", tools.IconKill, tools.Mutates,
 			tools.Schema("Disconnect the bot from its active Google Meet call, stop caption transcription, and finalize the transcript. "+
@@ -261,7 +261,53 @@ func (r registrant) leave(ctx context.Context, call *tools.Call, args nodeArgs) 
 	out["note"] = "The bot will leave the call within a few seconds."
 	// Calls without an active runner are marked ended immediately.
 	if told.Status.State == meet.Left {
-		out["note"] = "The bot was no longer active in that call; marked call as ended."
+		out["note"] = "The bot was no longer active in that call, so the call is marked as ended."
 	}
 	return tools.JSON(out), nil
 }
+
+// meetReturns is the shape every Google Meet tool's result shares: the call, its state and transcript, and what an action did.
+func meetReturns() map[string]any {
+	at := func(description string) map[string]any {
+		return map[string]any{"type": "string", "format": "date-time", "description": description}
+	}
+	return tools.Returned("", []string{"success"}, map[string]any{
+		"success":         tools.Property("boolean", "True when the action was done."),
+		"error":           tools.Property("string", "Why it was not, or the last error of the call."),
+		"id":              tools.Property("string", "ID of the call."),
+		"url":             tools.Property("string", "Address of the call."),
+		"mode":            tools.Property("string", "How the bot takes part: transcribe or speak."),
+		"name":            tools.Property("string", "Name the bot joined under."),
+		"state":           tools.Property("string", "State of the bot in the call, or none when it was never in one."),
+		"in_call":         tools.Property("boolean", "True while the bot is in the call."),
+		"in_lobby":        tools.Property("boolean", "True while the bot waits to be let in."),
+		"captioning":      tools.Property("boolean", "True while captions are written down."),
+		"announced":       tools.Property("boolean", "True when the bot introduced itself in the chat of the call."),
+		"mic":             tools.Property("string", "State of the bot's microphone: off, on or unknown."),
+		"live":            tools.Property("boolean", "True while the call goes on."),
+		"total":           tools.Property("integer", "Transcript lines in all."),
+		"lines":           map[string]any{"description": "Transcript lines written so far, or for meet_transcript the lines read."},
+		"transcript":      tools.Property("string", "The transcript lines read, one a line."),
+		"transcript_path": tools.SavedFile("File the call's transcript is written to."),
+		"path":            tools.SavedFile("File the transcript was read from."),
+		"summary":         map[string]any{"description": "Whether a summary is made when the call ends, or what became of the summary."},
+		"duration":        tools.Property("string", "Longest the bot stays in the call."),
+		"asked":           at("When the bot was asked to join."),
+		"joined":          at("When the bot was let in."),
+		"last_caption":    at("When the last caption was written down."),
+		"ended":           at("When the call ended for the bot."),
+		"last_spoke":      at("When the bot last spoke."),
+		"talked_over":     at("When someone last spoke over the bot, which stops its speech."),
+		"node":            tools.Property("string", "Peer the bot runs on."),
+		"resumed":         tools.Property("integer", "How many times another process took the call up again."),
+		"speak_ready":     tools.Property("boolean", "True when the bot can speak in the call."),
+		"spoken":          tools.Property("integer", "How many times the bot spoke in the call."),
+		"voice_route":     tools.Property("string", "How the bot's voice reaches the call."),
+		"note":            tools.Property("string", "Words about the call or the action."),
+		"reason":          tools.Property("string", "Why the call ended."),
+	})
+}
+
+// SavedFolders names the folder of the profile the call transcripts are written in, which transcript_path and path name. It is the
+// calls folder and not the whole Meet folder, which also holds the signed-in browser profile of the bot.
+func (registrant) SavedFolders() []string { return []string{"meet/calls"} }

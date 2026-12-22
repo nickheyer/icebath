@@ -130,17 +130,17 @@ func memoryWords(class string) string {
 // Exit describes an icebath process that terminated unexpectedly.
 type Exit struct {
 	PID int `json:"pid"`
-	// Purpose is "server", "window", or "command".
+	// Purpose is running.AsServer or running.AsEmbedded.
 	Purpose string `json:"purpose"`
 	Version string `json:"version"`
-	// Profile lists profiles used by windows in this process, or is empty for servers.
+	// Profile lists the profiles the client windows attending the process used, or is empty when none attended it.
 	Profile string    `json:"profile,omitempty"`
 	Started time.Time `json:"started"`
 	// Found is when another process detected this process missing without a clean shutdown.
 	Found time.Time `json:"found,omitzero"`
 	// Crashed reports whether crash.log was written after this process started.
 	Crashed bool `json:"crashed,omitempty"`
-	// Code and Reason record self-exit details such as launch.RestartExit and launch.StartupStalled; zero and empty otherwise.
+	// Code and Reason record self-exit details such as launch.RestartExit and launch.StartupStalled, zero and empty otherwise.
 	Code   int    `json:"exit_code,omitempty"`
 	Reason string `json:"exit_reason,omitempty"`
 	// Exited is when the process recorded its self-exit, or zero if unrecorded.
@@ -169,12 +169,16 @@ func (m Memory) Words() string {
 		strs.Bytes(m.Available) + " of " + strs.Bytes(m.Total) + " memory free and " + strs.Bytes(m.Swap) + " of swap in use"
 }
 
-// Kind returns the user-facing process type ("terminal", "server", or "command").
+// Kind names the process for user-facing text in lower case, which strs.Capital turns into the start of a sentence: "icebath server" for
+// the icebath program, and "program with an embedded icebath server" for a program that runs an icebath server in its own process.
 func (e Exit) Kind() string {
-	if e.Purpose == running.AsWindow {
-		return "terminal"
+	switch e.Purpose {
+	case running.AsServer:
+		return "icebath server"
+	case running.AsEmbedded:
+		return "program with an embedded icebath server"
 	}
-	return e.Purpose
+	return "icebath process"
 }
 
 // Why returns an explanation of a recorded exit reason without a trailing period, or empty string if unrecorded.
@@ -199,10 +203,10 @@ func (e Exit) Why() string {
 }
 
 // begin logs process startup and reports any prior processes that exited unexpectedly.
-func (l *Logs) begin(serving bool) {
-	purpose := running.AsWindow
-	if serving {
-		purpose = running.AsServer
+func (l *Logs) begin() {
+	purpose := running.AsServer
+	if l.embedded.Load() {
+		purpose = running.AsEmbedded
 	}
 	log.Info().Int("pid", os.Getpid()).Str("as", purpose).Msg("icebath started")
 	l.ended()
@@ -213,13 +217,9 @@ func (l *Logs) end(started time.Time) {
 	log.Info().Int("pid", os.Getpid()).Dur("ran", time.Since(started).Round(time.Second)).Msg("icebath stopped")
 }
 
-// ended detects prior processes that disappeared without closing their records, logs and reports them, persists them to exits.json,
-// and computes the previous server exit class.
+// ended detects prior processes that disappeared without closing their records, logs them, tells them to whoever Telling named, persists
+// them to exits.json, and computes the previous server exit class. Callers hold l.mu.
 func (l *Logs) ended() {
-	// Skip reporting in non-interactive runs like shell completion so interactive runs report the exits.
-	if l.tell == nil {
-		return
-	}
 	var crashed time.Time
 	if info, err := os.Stat(l.Path(Crashes)); err == nil && info.Size() > 0 {
 		crashed = info.ModTime()
@@ -242,14 +242,14 @@ func (l *Logs) ended() {
 		}
 		found = append(found, exit)
 		started := exit.Started.Local().Format(time.DateTime)
-		said := "icebath " + exit.Kind() + " started at " + started + " exited unexpectedly (killed or host shutdown)" +
-			memoryWords(class)
+		kind := strs.Capital(exit.Kind())
+		said := kind + " started at " + started + " exited unexpectedly (killed or host shutdown)" + memoryWords(class)
 		switch {
 		case exit.Reason != "":
-			said = "icebath " + exit.Kind() + " started at " + started + " exited at " +
-				cmp.Or(exit.Exited, exit.Found).Local().Format(time.DateTime) + ". " + exit.Why()
+			said = kind + " started at " + started + " exited at " + cmp.Or(exit.Exited, exit.Found).Local().Format(time.DateTime) + ". " +
+				exit.Why()
 		case exit.Crashed:
-			said = "icebath " + exit.Kind() + " started at " + started + " crashed; see crash.log for output"
+			said = kind + " started at " + started + " crashed. Its output is in crash.log"
 		}
 		// Missing marker means queued records were never flushed before exit.
 		mark := waitingMark(l.Folder(), dead.PID)
@@ -274,7 +274,9 @@ func (l *Logs) ended() {
 			said += ". " + m.Words()
 		}
 		event.Msg(said)
-		l.tell(said + ".")
+		if l.tell != nil {
+			l.tell(said + ".")
+		}
 	}
 	if len(found) > 0 {
 		l.keep(found)

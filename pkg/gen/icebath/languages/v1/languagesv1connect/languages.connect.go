@@ -30,6 +30,10 @@ const (
 	LanguageServiceCatalogProcedure = "/icebath.languages.v1.LanguageService/Catalog"
 	// LanguageServiceResolveProcedure is the procedure name of the LanguageService's Resolve RPC.
 	LanguageServiceResolveProcedure = "/icebath.languages.v1.LanguageService/Resolve"
+	// LanguageServicePickProcedure is the procedure name of the LanguageService's Pick RPC.
+	LanguageServicePickProcedure = "/icebath.languages.v1.LanguageService/Pick"
+	// LanguageServiceCarryProcedure is the procedure name of the LanguageService's Carry RPC.
+	LanguageServiceCarryProcedure = "/icebath.languages.v1.LanguageService/Carry"
 	// LanguageServiceExportProcedure is the procedure name of the LanguageService's Export RPC.
 	LanguageServiceExportProcedure = "/icebath.languages.v1.LanguageService/Export"
 )
@@ -37,43 +41,80 @@ const (
 var (
 	languageServiceListSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_languages_v1_languages_proto.Services().ByName("LanguageService").Methods().ByName("List"),
-			Procedure:  LanguageServiceListProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_languages_v1_languages_proto.Services().ByName("LanguageService").Methods().ByName("List"),
+			Procedure:        LanguageServiceListProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	languageServiceCatalogSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_languages_v1_languages_proto.Services().ByName("LanguageService").Methods().ByName("Catalog"),
-			Procedure:  LanguageServiceCatalogProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_languages_v1_languages_proto.Services().ByName("LanguageService").Methods().ByName("Catalog"),
+			Procedure:        LanguageServiceCatalogProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	languageServiceResolveSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_languages_v1_languages_proto.Services().ByName("LanguageService").Methods().ByName("Resolve"),
-			Procedure:  LanguageServiceResolveProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_languages_v1_languages_proto.Services().ByName("LanguageService").Methods().ByName("Resolve"),
+			Procedure:        LanguageServiceResolveProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
+		}
+	})
+	languageServicePickSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_languages_v1_languages_proto.Services().ByName("LanguageService").Methods().ByName("Pick"),
+			Procedure:        LanguageServicePickProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
+		}
+	})
+	languageServiceCarrySpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_languages_v1_languages_proto.Services().ByName("LanguageService").Methods().ByName("Carry"),
+			Procedure:        LanguageServiceCarryProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	languageServiceExportSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_languages_v1_languages_proto.Services().ByName("LanguageService").Methods().ByName("Export"),
-			Procedure:  LanguageServiceExportProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_languages_v1_languages_proto.Services().ByName("LanguageService").Methods().ByName("Export"),
+			Procedure:        LanguageServiceExportProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 )
 
 // LanguageServiceClient is a client for the icebath.languages.v1.LanguageService service.
 type LanguageServiceClient interface {
-	// Lists available languages for a profile, with English first.
+	// Lists the languages of a profile, English first, with how many texts each translates.
 	List(context.Context, *v1.ListRequest) (*v1.ListResponse, error)
-	// Returns the merged translation catalog across all catalog layers for a language.
+	// Returns the merged catalog of a language: the extension language packs first, then the profile's catalogs, then the catalogs icebath
+	// bundles, those of the program running the server and those the calling client carries.
 	Catalog(context.Context, *v1.CatalogRequest) (*v1.CatalogResponse, error)
-	// Resolves an ID, name, BCP-47 tag, or locale string to a profile language ID.
+	// Resolves a language ID, name, BCP 47 tag or locale string to a language of the profile.
 	Resolve(context.Context, *v1.ResolveRequest) (*v1.ResolveResponse, error)
-	// Exports untranslated strings for a language to a blank catalog file in the profile's catalogs directory.
+	// Picks the language a client window speaks: the window's own choice when the profile has it, else the language the profile's
+	// language.use setting names, else the first of the client computer's languages the profile has, else English. A client sends the
+	// answer as its Icebath-Language header on every later call, so the server speaks it too, and builds its own words from Catalog in
+	// that language. It asks again when language.use changes (ConfigService.Watch) and when a languages change arrives
+	// (AgentService.Changes).
+	Pick(context.Context, *v1.PickRequest) (*v1.PickResponse, error)
+	// Carries the translation catalogs the calling client brings for its own words. The window must have declared its client name in
+	// Hello. The server holds the catalogs in memory under that name, in place of what an earlier call under the name carried, until no
+	// window that carried them is left, and stores nothing. Every later List, Catalog, Resolve, Pick and Export from a window of that
+	// client covers them: the languages only they translate, the coverage List counts, the texts Export writes for a translator, and the
+	// profile catalogs and extension packs Catalog layers over them. An extension language pack never overrides a text a carried catalog
+	// translates, and the bundled catalogs win where a carried catalog translates one of icebath's own texts. A call that carries no
+	// language and no text drops what the client carried. Each change raises the change topic "languages" with the client name as its
+	// id on AgentService.Changes.
+	Carry(context.Context, *v1.CarryRequest) (*v1.CarryResponse, error)
+	// Writes the texts a language does not translate yet to untranslated.yaml in the profile's locales folder, for a translator to fill
+	// in, and returns where it wrote them.
 	Export(context.Context, *v1.ExportRequest) (*v1.ExportResponse, error)
 }
 
@@ -85,13 +126,30 @@ func NewLanguageServiceClient(client *connect.Client) LanguageServiceClient {
 
 // LanguageServiceHandler is an implementation of the icebath.languages.v1.LanguageService service.
 type LanguageServiceHandler interface {
-	// Lists available languages for a profile, with English first.
+	// Lists the languages of a profile, English first, with how many texts each translates.
 	List(context.Context, *v1.ListRequest) (*v1.ListResponse, error)
-	// Returns the merged translation catalog across all catalog layers for a language.
+	// Returns the merged catalog of a language: the extension language packs first, then the profile's catalogs, then the catalogs icebath
+	// bundles, those of the program running the server and those the calling client carries.
 	Catalog(context.Context, *v1.CatalogRequest) (*v1.CatalogResponse, error)
-	// Resolves an ID, name, BCP-47 tag, or locale string to a profile language ID.
+	// Resolves a language ID, name, BCP 47 tag or locale string to a language of the profile.
 	Resolve(context.Context, *v1.ResolveRequest) (*v1.ResolveResponse, error)
-	// Exports untranslated strings for a language to a blank catalog file in the profile's catalogs directory.
+	// Picks the language a client window speaks: the window's own choice when the profile has it, else the language the profile's
+	// language.use setting names, else the first of the client computer's languages the profile has, else English. A client sends the
+	// answer as its Icebath-Language header on every later call, so the server speaks it too, and builds its own words from Catalog in
+	// that language. It asks again when language.use changes (ConfigService.Watch) and when a languages change arrives
+	// (AgentService.Changes).
+	Pick(context.Context, *v1.PickRequest) (*v1.PickResponse, error)
+	// Carries the translation catalogs the calling client brings for its own words. The window must have declared its client name in
+	// Hello. The server holds the catalogs in memory under that name, in place of what an earlier call under the name carried, until no
+	// window that carried them is left, and stores nothing. Every later List, Catalog, Resolve, Pick and Export from a window of that
+	// client covers them: the languages only they translate, the coverage List counts, the texts Export writes for a translator, and the
+	// profile catalogs and extension packs Catalog layers over them. An extension language pack never overrides a text a carried catalog
+	// translates, and the bundled catalogs win where a carried catalog translates one of icebath's own texts. A call that carries no
+	// language and no text drops what the client carried. Each change raises the change topic "languages" with the client name as its
+	// id on AgentService.Changes.
+	Carry(context.Context, *v1.CarryRequest) (*v1.CarryResponse, error)
+	// Writes the texts a language does not translate yet to untranslated.yaml in the profile's locales folder, for a translator to fill
+	// in, and returns where it wrote them.
 	Export(context.Context, *v1.ExportRequest) (*v1.ExportResponse, error)
 }
 
@@ -103,6 +161,8 @@ func RegisterLanguageServiceHandler(server *connect.Server, svc LanguageServiceH
 		connect.Method{Spec: languageServiceListSpec(), Handler: adapter.list},
 		connect.Method{Spec: languageServiceCatalogSpec(), Handler: adapter.catalog},
 		connect.Method{Spec: languageServiceResolveSpec(), Handler: adapter.resolve},
+		connect.Method{Spec: languageServicePickSpec(), Handler: adapter.pick},
+		connect.Method{Spec: languageServiceCarrySpec(), Handler: adapter.carry},
 		connect.Method{Spec: languageServiceExportSpec(), Handler: adapter.export},
 	)
 }
@@ -120,6 +180,14 @@ func (UnimplementedLanguageServiceHandler) Catalog(context.Context, *v1.CatalogR
 
 func (UnimplementedLanguageServiceHandler) Resolve(context.Context, *v1.ResolveRequest) (*v1.ResolveResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.languages.v1.LanguageService.Resolve is not implemented")
+}
+
+func (UnimplementedLanguageServiceHandler) Pick(context.Context, *v1.PickRequest) (*v1.PickResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.languages.v1.LanguageService.Pick is not implemented")
+}
+
+func (UnimplementedLanguageServiceHandler) Carry(context.Context, *v1.CarryRequest) (*v1.CarryResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.languages.v1.LanguageService.Carry is not implemented")
 }
 
 func (UnimplementedLanguageServiceHandler) Export(context.Context, *v1.ExportRequest) (*v1.ExportResponse, error) {
@@ -149,6 +217,22 @@ func (c *languageServiceClient) Catalog(ctx context.Context, req *v1.CatalogRequ
 func (c *languageServiceClient) Resolve(ctx context.Context, req *v1.ResolveRequest) (*v1.ResolveResponse, error) {
 	var res v1.ResolveResponse
 	if err := c.client.CallUnary(ctx, languageServiceResolveSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *languageServiceClient) Pick(ctx context.Context, req *v1.PickRequest) (*v1.PickResponse, error) {
+	var res v1.PickResponse
+	if err := c.client.CallUnary(ctx, languageServicePickSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *languageServiceClient) Carry(ctx context.Context, req *v1.CarryRequest) (*v1.CarryResponse, error) {
+	var res v1.CarryResponse
+	if err := c.client.CallUnary(ctx, languageServiceCarrySpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
@@ -194,6 +278,30 @@ func (h languageServiceHandler) resolve(ctx context.Context, _ connect.Spec, str
 		return err
 	}
 	res, err := h.svc.Resolve(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h languageServiceHandler) pick(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.PickRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Pick(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h languageServiceHandler) carry(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.CarryRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Carry(ctx, &req)
 	if err != nil {
 		return err
 	}

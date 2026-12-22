@@ -7,6 +7,7 @@
 package updatev1
 
 import (
+	_ "github.com/nickheyer/icebath/v2/pkg/gen/icebath/options/v1"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	timestamppb "google.golang.org/protobuf/types/known/timestamppb"
@@ -591,7 +592,7 @@ func (x *Followup) GetAt() *timestamppb.Timestamp {
 type Process struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Pid   int32                  `protobuf:"varint,1,opt,name=pid,proto3" json:"pid,omitempty"`
-	// Process role: "server" or "window".
+	// Process role: "server" for the icebath program, or "embedded" for a program that runs an icebath server in its own process.
 	Purpose string `protobuf:"bytes,2,opt,name=purpose,proto3" json:"purpose,omitempty"`
 	Profile string `protobuf:"bytes,3,opt,name=profile,proto3" json:"profile,omitempty"`
 	// Service manager supervising this process, if any.
@@ -687,7 +688,7 @@ func (x *Process) GetOutcome() string {
 type Receipt struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Id    string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	// Trigger source ("screen", "slash", "chat", or "service") and requesting profile.
+	// Trigger source ("client" for an RPC caller, "slash", "chat", or "service" for the automatic update) and requesting profile.
 	By       string                 `protobuf:"bytes,2,opt,name=by,proto3" json:"by,omitempty"`
 	Profile  string                 `protobuf:"bytes,3,opt,name=profile,proto3" json:"profile,omitempty"`
 	Started  *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=started,proto3" json:"started,omitempty"`
@@ -1208,7 +1209,7 @@ type Options struct {
 	SwitchBranch bool `protobuf:"varint,6,opt,name=switch_branch,json=switchBranch,proto3" json:"switch_branch,omitempty"`
 	// Preserve git stash entries created during a checkout update.
 	KeepStash bool `protobuf:"varint,7,opt,name=keep_stash,json=keepStash,proto3" json:"keep_stash,omitempty"`
-	// Request origin (for example, "screen"); empty for direct RPC callers.
+	// Request origin ("slash" or "chat"); empty for an RPC caller, which the receipt records as "client".
 	By string `protobuf:"bytes,8,opt,name=by,proto3" json:"by,omitempty"`
 	// Stop the processes the update closes or restarts at once, interrupting their active work, instead of waiting for it to finish.
 	Force         bool `protobuf:"varint,9,opt,name=force,proto3" json:"force,omitempty"`
@@ -1471,8 +1472,11 @@ func (x *PlanResponse) GetAhead() int32 {
 }
 
 type ApplyRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Options       *Options               `protobuf:"bytes,1,opt,name=options,proto3" json:"options,omitempty"`
+	state   protoimpl.MessageState `protogen:"open.v1"`
+	Options *Options               `protobuf:"bytes,1,opt,name=options,proto3" json:"options,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,2,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1512,6 +1516,13 @@ func (x *ApplyRequest) GetOptions() *Options {
 		return x.Options
 	}
 	return nil
+}
+
+func (x *ApplyRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
 }
 
 type ApplyResponse struct {
@@ -2056,9 +2067,10 @@ func (x *ReceiptResponse) GetReceipt() *Receipt {
 	return nil
 }
 
+// Which update events to stream.
 type WatchRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// If true, stream only cross-process notifications intended for this process.
+	// If true, stream only the notices the update another process runs sends the server's own process ("heard").
 	Mine          bool `protobuf:"varint,1,opt,name=mine,proto3" json:"mine,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2101,16 +2113,23 @@ func (x *WatchRequest) GetMine() bool {
 	return false
 }
 
+// One update event.
 type WatchResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Event type: "offered", "started", "step", "status" (transient progress such as a download), "changed", "done", "failed", "heard", or
-	// "completed".
-	Kind    string `protobuf:"bytes,1,opt,name=kind,proto3" json:"kind,omitempty"`
-	Text    string `protobuf:"bytes,2,opt,name=text,proto3" json:"text,omitempty"`
+	// Event type: "offered", "started", "step", "status" (transient progress such as a download), "changed", "done", "failed", "heard",
+	// "completed", or "none": nothing stands (no newer version for a stream that is not mine, no notice of another process for a mine
+	// stream), sent as the first message when nothing stands and when an offer that stood is gone.
+	Kind string `protobuf:"bytes,1,opt,name=kind,proto3" json:"kind,omitempty"`
+	// The server's sentence about the event; for "none" on a stream that is not mine, what the last check found, or that none ran.
+	Text string `protobuf:"bytes,2,opt,name=text,proto3" json:"text,omitempty"`
+	// Version of icebath the event is about, empty when it names none.
 	Version string `protobuf:"bytes,3,opt,name=version,proto3" json:"version,omitempty"`
-	Update  string `protobuf:"bytes,4,opt,name=update,proto3" json:"update,omitempty"`
-	// Associated deadline, such as when this terminal closes.
-	Until         *timestamppb.Timestamp `protobuf:"bytes,5,opt,name=until,proto3" json:"until,omitempty"`
+	// ID of the update the event belongs to, as Receipt takes it, empty when it belongs to none.
+	Update string `protobuf:"bytes,4,opt,name=update,proto3" json:"update,omitempty"`
+	// Associated deadline, such as when the update stops this process.
+	Until *timestamppb.Timestamp `protobuf:"bytes,5,opt,name=until,proto3" json:"until,omitempty"`
+	// When the event happened, or for a standing offer when the check that found it ran; unset when the server does not know, as for the
+	// standing notice of another process.
 	At            *timestamppb.Timestamp `protobuf:"bytes,6,opt,name=at,proto3" json:"at,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2189,7 +2208,10 @@ func (x *WatchResponse) GetAt() *timestamppb.Timestamp {
 }
 
 type SettleRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,1,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2222,6 +2244,13 @@ func (x *SettleRequest) ProtoReflect() protoreflect.Message {
 // Deprecated: Use SettleRequest.ProtoReflect.Descriptor instead.
 func (*SettleRequest) Descriptor() ([]byte, []int) {
 	return file_icebath_update_v1_update_proto_rawDescGZIP(), []int{27}
+}
+
+func (x *SettleRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
 }
 
 type SettleResponse struct {
@@ -2270,8 +2299,11 @@ func (x *SettleResponse) GetSaid() []string {
 }
 
 type CommandRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Line          string                 `protobuf:"bytes,1,opt,name=line,proto3" json:"line,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Line  string                 `protobuf:"bytes,1,opt,name=line,proto3" json:"line,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,2,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2309,6 +2341,13 @@ func (*CommandRequest) Descriptor() ([]byte, []int) {
 func (x *CommandRequest) GetLine() string {
 	if x != nil {
 		return x.Line
+	}
+	return ""
+}
+
+func (x *CommandRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
 	}
 	return ""
 }
@@ -2361,7 +2400,7 @@ func (x *CommandResponse) GetSaid() string {
 type Member struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Pid   int32                  `protobuf:"varint,1,opt,name=pid,proto3" json:"pid,omitempty"`
-	// Process role: "server" or "window".
+	// Process role: "server" for the icebath program, or "embedded" for a program that runs an icebath server in its own process.
 	Purpose string `protobuf:"bytes,2,opt,name=purpose,proto3" json:"purpose,omitempty"`
 	Profile string `protobuf:"bytes,3,opt,name=profile,proto3" json:"profile,omitempty"`
 	// Service manager supervising this process, if any.
@@ -2561,7 +2600,10 @@ func (x *FleetResponse) GetMembers() []*Member {
 }
 
 type RestartRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,1,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2594,6 +2636,13 @@ func (x *RestartRequest) ProtoReflect() protoreflect.Message {
 // Deprecated: Use RestartRequest.ProtoReflect.Descriptor instead.
 func (*RestartRequest) Descriptor() ([]byte, []int) {
 	return file_icebath_update_v1_update_proto_rawDescGZIP(), []int{34}
+}
+
+func (x *RestartRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
 }
 
 type RestartResponse struct {
@@ -2642,8 +2691,11 @@ func (x *RestartResponse) GetSaid() []string {
 }
 
 type RestartServerRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	How           ServerRestart          `protobuf:"varint,1,opt,name=how,proto3,enum=icebath.update.v1.ServerRestart" json:"how,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	How   ServerRestart          `protobuf:"varint,1,opt,name=how,proto3,enum=icebath.update.v1.ServerRestart" json:"how,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,2,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2683,6 +2735,13 @@ func (x *RestartServerRequest) GetHow() ServerRestart {
 		return x.How
 	}
 	return ServerRestart_SERVER_RESTART_WHEN_IDLE
+}
+
+func (x *RestartServerRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
 }
 
 type RestartServerResponse struct {
@@ -2752,7 +2811,7 @@ var File_icebath_update_v1_update_proto protoreflect.FileDescriptor
 
 const file_icebath_update_v1_update_proto_rawDesc = "" +
 	"\n" +
-	"\x1eicebath/update/v1/update.proto\x12\x11icebath.update.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"\xf9\x01\n" +
+	"\x1eicebath/update/v1/update.proto\x12\x11icebath.update.v1\x1a\x1fgoogle/protobuf/timestamp.proto\x1a icebath/options/v1/options.proto\"\xf9\x01\n" +
 	"\x05Build\x12\x14\n" +
 	"\x05shown\x18\x01 \x01(\tR\x05shown\x12\x18\n" +
 	"\aversion\x18\x02 \x01(\tR\aversion\x12\x16\n" +
@@ -2883,9 +2942,11 @@ const file_icebath_update_v1_update_proto_rawDesc = "" +
 	"\achecked\x18\b \x01(\tR\achecked\x12\x12\n" +
 	"\x04page\x18\t \x01(\tR\x04page\x12\x14\n" +
 	"\x05ahead\x18\n" +
-	" \x01(\x05R\x05ahead\"D\n" +
+	" \x01(\x05R\x05ahead\"c\n" +
 	"\fApplyRequest\x124\n" +
-	"\aoptions\x18\x01 \x01(\v2\x1a.icebath.update.v1.OptionsR\aoptions\"\x9e\x01\n" +
+	"\aoptions\x18\x01 \x01(\v2\x1a.icebath.update.v1.OptionsR\aoptions\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x02 \x01(\tR\trequestId\"\x9e\x01\n" +
 	"\rApplyResponse\x12\x14\n" +
 	"\x04line\x18\x01 \x01(\tH\x00R\x04line\x12\x18\n" +
 	"\x06status\x18\x02 \x01(\tH\x00R\x06status\x12\x1c\n" +
@@ -2921,12 +2982,16 @@ const file_icebath_update_v1_update_proto_rawDesc = "" +
 	"\aversion\x18\x03 \x01(\tR\aversion\x12\x16\n" +
 	"\x06update\x18\x04 \x01(\tR\x06update\x120\n" +
 	"\x05until\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\x05until\x12*\n" +
-	"\x02at\x18\x06 \x01(\v2\x1a.google.protobuf.TimestampR\x02at\"\x0f\n" +
-	"\rSettleRequest\"$\n" +
+	"\x02at\x18\x06 \x01(\v2\x1a.google.protobuf.TimestampR\x02at\".\n" +
+	"\rSettleRequest\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x01 \x01(\tR\trequestId\"$\n" +
 	"\x0eSettleResponse\x12\x12\n" +
-	"\x04said\x18\x01 \x03(\tR\x04said\"$\n" +
+	"\x04said\x18\x01 \x03(\tR\x04said\"C\n" +
 	"\x0eCommandRequest\x12\x12\n" +
-	"\x04line\x18\x01 \x01(\tR\x04line\"%\n" +
+	"\x04line\x18\x01 \x01(\tR\x04line\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x02 \x01(\tR\trequestId\"%\n" +
 	"\x0fCommandResponse\x12\x12\n" +
 	"\x04said\x18\x01 \x01(\tR\x04said\"\x94\x02\n" +
 	"\x06Member\x12\x10\n" +
@@ -2944,12 +3009,16 @@ const file_icebath_update_v1_update_proto_rawDesc = "" +
 	"\fFleetRequest\"|\n" +
 	"\rFleetResponse\x126\n" +
 	"\tinstalled\x18\x01 \x01(\v2\x18.icebath.update.v1.BuildR\tinstalled\x123\n" +
-	"\amembers\x18\x02 \x03(\v2\x19.icebath.update.v1.MemberR\amembers\"\x10\n" +
-	"\x0eRestartRequest\"%\n" +
+	"\amembers\x18\x02 \x03(\v2\x19.icebath.update.v1.MemberR\amembers\"/\n" +
+	"\x0eRestartRequest\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x01 \x01(\tR\trequestId\"%\n" +
 	"\x0fRestartResponse\x12\x12\n" +
-	"\x04said\x18\x01 \x03(\tR\x04said\"J\n" +
+	"\x04said\x18\x01 \x03(\tR\x04said\"i\n" +
 	"\x14RestartServerRequest\x122\n" +
-	"\x03how\x18\x01 \x01(\x0e2 .icebath.update.v1.ServerRestartR\x03how\"b\n" +
+	"\x03how\x18\x01 \x01(\x0e2 .icebath.update.v1.ServerRestartR\x03how\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x02 \x01(\tR\trequestId\"b\n" +
 	"\x15RestartServerResponse\x12\x12\n" +
 	"\x04said\x18\x01 \x01(\tR\x04said\x12\x18\n" +
 	"\awaiting\x18\x02 \x01(\bR\awaiting\x12\x1b\n" +
@@ -2957,22 +3026,22 @@ const file_icebath_update_v1_update_proto_rawDesc = "" +
 	"\rServerRestart\x12\x1c\n" +
 	"\x18SERVER_RESTART_WHEN_IDLE\x10\x00\x12\x16\n" +
 	"\x12SERVER_RESTART_NOW\x10\x01\x12\x19\n" +
-	"\x15SERVER_RESTART_CANCEL\x10\x022\xfd\b\n" +
-	"\rUpdateService\x12M\n" +
-	"\x06Status\x12 .icebath.update.v1.StatusRequest\x1a!.icebath.update.v1.StatusResponse\x12J\n" +
-	"\x05Check\x12\x1f.icebath.update.v1.CheckRequest\x1a .icebath.update.v1.CheckResponse\x12G\n" +
-	"\x04Plan\x12\x1e.icebath.update.v1.PlanRequest\x1a\x1f.icebath.update.v1.PlanResponse\x12L\n" +
-	"\x05Apply\x12\x1f.icebath.update.v1.ApplyRequest\x1a .icebath.update.v1.ApplyResponse0\x01\x12P\n" +
-	"\aChannel\x12!.icebath.update.v1.ChannelRequest\x1a\".icebath.update.v1.ChannelResponse\x12S\n" +
-	"\bChannels\x12\".icebath.update.v1.ChannelsRequest\x1a#.icebath.update.v1.ChannelsResponse\x12P\n" +
-	"\aHistory\x12!.icebath.update.v1.HistoryRequest\x1a\".icebath.update.v1.HistoryResponse\x12P\n" +
-	"\aReceipt\x12!.icebath.update.v1.ReceiptRequest\x1a\".icebath.update.v1.ReceiptResponse\x12L\n" +
-	"\x05Watch\x12\x1f.icebath.update.v1.WatchRequest\x1a .icebath.update.v1.WatchResponse0\x01\x12M\n" +
-	"\x06Settle\x12 .icebath.update.v1.SettleRequest\x1a!.icebath.update.v1.SettleResponse\x12P\n" +
-	"\aCommand\x12!.icebath.update.v1.CommandRequest\x1a\".icebath.update.v1.CommandResponse\x12J\n" +
-	"\x05Fleet\x12\x1f.icebath.update.v1.FleetRequest\x1a .icebath.update.v1.FleetResponse\x12P\n" +
-	"\aRestart\x12!.icebath.update.v1.RestartRequest\x1a\".icebath.update.v1.RestartResponse\x12b\n" +
-	"\rRestartServer\x12'.icebath.update.v1.RestartServerRequest\x1a(.icebath.update.v1.RestartServerResponseB\xce\x01\n" +
+	"\x15SERVER_RESTART_CANCEL\x10\x022\xeb\t\n" +
+	"\rUpdateService\x12V\n" +
+	"\x06Status\x12 .icebath.update.v1.StatusRequest\x1a!.icebath.update.v1.StatusResponse\"\a\xa0\xbb\x18\x02\x90\x02\x01\x12S\n" +
+	"\x05Check\x12\x1f.icebath.update.v1.CheckRequest\x1a .icebath.update.v1.CheckResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12P\n" +
+	"\x04Plan\x12\x1e.icebath.update.v1.PlanRequest\x1a\x1f.icebath.update.v1.PlanResponse\"\a\xa0\xbb\x18\x02\x90\x02\x01\x12Q\n" +
+	"\x05Apply\x12\x1f.icebath.update.v1.ApplyRequest\x1a .icebath.update.v1.ApplyResponse\"\x03\x90\x02\x020\x01\x12Y\n" +
+	"\aChannel\x12!.icebath.update.v1.ChannelRequest\x1a\".icebath.update.v1.ChannelResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12\\\n" +
+	"\bChannels\x12\".icebath.update.v1.ChannelsRequest\x1a#.icebath.update.v1.ChannelsResponse\"\a\xa0\xbb\x18\x02\x90\x02\x01\x12U\n" +
+	"\aHistory\x12!.icebath.update.v1.HistoryRequest\x1a\".icebath.update.v1.HistoryResponse\"\x03\x90\x02\x01\x12U\n" +
+	"\aReceipt\x12!.icebath.update.v1.ReceiptRequest\x1a\".icebath.update.v1.ReceiptResponse\"\x03\x90\x02\x01\x12Q\n" +
+	"\x05Watch\x12\x1f.icebath.update.v1.WatchRequest\x1a .icebath.update.v1.WatchResponse\"\x03\x90\x02\x010\x01\x12V\n" +
+	"\x06Settle\x12 .icebath.update.v1.SettleRequest\x1a!.icebath.update.v1.SettleResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12Y\n" +
+	"\aCommand\x12!.icebath.update.v1.CommandRequest\x1a\".icebath.update.v1.CommandResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12S\n" +
+	"\x05Fleet\x12\x1f.icebath.update.v1.FleetRequest\x1a .icebath.update.v1.FleetResponse\"\a\xa0\xbb\x18\x02\x90\x02\x01\x12Y\n" +
+	"\aRestart\x12!.icebath.update.v1.RestartRequest\x1a\".icebath.update.v1.RestartResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12k\n" +
+	"\rRestartServer\x12'.icebath.update.v1.RestartServerRequest\x1a(.icebath.update.v1.RestartServerResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02B\xce\x01\n" +
 	"\x15com.icebath.update.v1B\vUpdateProtoP\x01ZBgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/update/v1;updatev1\xa2\x02\x03IUX\xaa\x02\x11Icebath.Update.V1\xca\x02\x11Icebath\\Update\\V1\xe2\x02\x1dIcebath\\Update\\V1\\GPBMetadata\xea\x02\x13Icebath::Update::V1b\x06proto3"
 
 var (

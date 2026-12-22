@@ -1,42 +1,40 @@
 package proc
 
 import (
-	"bufio"
-	"os"
 	"path/filepath"
-	"slices"
 	"strings"
-
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// loginless names the programs /etc/shells lists that give no interactive shell.
-var loginless = []string{"nologin", "false", "true", "rbash", "rzsh", "rksh", "rssh", "scponly"}
+// How a shell takes the command line it runs.
+const (
+	// A POSIX-like shell (sh, bash, zsh, fish and their kind) runs the command after -c.
+	ShellPosix = "posix"
+	// PowerShell runs the command after -Command.
+	ShellPowerShell = "powershell"
+	// The Windows command interpreter runs the command after /C.
+	ShellCmd = "cmd"
+)
 
-// Shells returns the interactive shells /etc/shells lists on this computer, sorted by name, each once. It is empty on a computer
-// without that file.
-func Shells() []string {
-	f, err := os.Open("/etc/shells")
-	if err != nil {
-		return nil
+// ShellKind returns how the shell at path takes a command line to run: ShellCmd, ShellPowerShell, or ShellPosix for any other shell.
+func ShellKind(path string) string {
+	name := strings.TrimSuffix(strings.ToLower(filepath.Base(strings.ReplaceAll(path, `\`, "/"))), ".exe")
+	switch name {
+	case "cmd":
+		return ShellCmd
+	case "pwsh", "pwsh-preview", "powershell":
+		return ShellPowerShell
 	}
-	defer f.Close()
-	var out []string
-	seen := map[string]bool{}
-	scanner := bufio.NewScanner(f)
-	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
-		name := filepath.Base(line)
-		if line == "" || strings.HasPrefix(line, "#") || !fsx.IsFile(line) || slices.Contains(loginless, name) ||
-			strings.HasSuffix(name, "-shell") {
-			continue
-		}
-		// A folder linked under two names, such as /bin and /usr/bin, lists a shell once, and two shells of different names both stay.
-		if at := filepath.Join(fsx.Resolved(filepath.Dir(line)), name); !seen[at] {
-			seen[at] = true
-			out = append(out, line)
-		}
+	return ShellPosix
+}
+
+// ShellArgs returns the arguments that make the shell at path run line and exit, without reading a profile of its own where it has
+// one to skip.
+func ShellArgs(path, line string) []string {
+	switch ShellKind(path) {
+	case ShellCmd:
+		return []string{"/C", line}
+	case ShellPowerShell:
+		return []string{"-NoLogo", "-NoProfile", "-NonInteractive", "-Command", line}
 	}
-	slices.SortStableFunc(out, func(a, b string) int { return strings.Compare(filepath.Base(a), filepath.Base(b)) })
-	return out
+	return []string{"-c", line}
 }

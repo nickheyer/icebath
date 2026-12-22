@@ -13,7 +13,7 @@ import (
 const (
 	// Background process heartbeat, hidden from transcripts.
 	noticeBeat = "heartbeat"
-	// Completion of one or more background processes; the key names them as "process_complete:<id>,<id>".
+	// Completion of one or more background processes. The key names them as "process_complete:<id>,<id>".
 	noticeCompletion = "process_complete"
 	// Completion or early failure of a background delegation.
 	noticeDelegation = "async_delegation_complete"
@@ -23,7 +23,7 @@ const (
 
 // foldHead opens a notice that holds every background process result that arrived while the session was busy.
 const foldHead = "[IMPORTANT: %d background process results arrived while this session was busy. Treat them as one batch and give one " +
-	"consolidated response; preserve failures and actionable results.]"
+	"consolidated response. Preserve failures and actionable results.]"
 
 // foldMark matches the head of a notice folded earlier, so folding again keeps one head.
 var foldMark = lazyRegexp(`^\[IMPORTANT: \d+ background process results arrived while this session was busy\.[^\]]*\]\n\n`)
@@ -41,8 +41,8 @@ func noticeDisplay(kind, title string) string {
 }
 
 // pushNotice appends a notice to r.queue (r.mu held), coalescing or replacing any matching queued notice with the same key. A
-// heartbeat of a process whose completion already waits is dropped, because it would run after it as a stale "still running" turn;
-// a completion withdraws the waiting heartbeats of its processes and joins a completion waiting at the end of the queue, so a busy
+// heartbeat of a process whose completion already waits is dropped, because it would run after it as a stale "still running" turn.
+// A completion withdraws the waiting heartbeats of its processes and joins a completion waiting at the end of the queue, so a busy
 // session answers every result that piled up in one turn. A notice keeps the kind its producer gave it, none when the producer named
 // none: whether an unwatched session keeps it as a note is decided by that kind (notes.go), and noticeDisplay draws a notice without
 // one as a machinery notice.

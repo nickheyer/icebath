@@ -135,8 +135,27 @@ func TestClient(t *testing.T) {
 		t.Error("Unnamed does not tell a caller with no surface from one with a surface")
 	}
 	declared := Client{Features: []string{"action.redraw"}}
-	if !declared.Has("action.redraw") || declared.Has("action.palette") || (Client{}).Has("") {
+	if !declared.Has("action.redraw") || declared.Has("action.copy") || (Client{}).Has("") {
 		t.Error("Has does not report exactly the declared features")
+	}
+	// A session is recorded under the surface its maker named, else the kind its window declared, else Unstated, which is no terminal.
+	stamps := []struct {
+		client Client
+		want   string
+	}{
+		{Client{}, Local},
+		{Client{Surface: " ACP "}, ACP},
+		{Client{Kind: Desktop}, Desktop},
+		{Client{Kind: "toaster"}, Local},
+		{Client{Surface: Cron, Kind: Mobile}, Cron},
+	}
+	for _, tc := range stamps {
+		if got := tc.client.Stamp(); got != tc.want {
+			t.Errorf("%+v.Stamp() = %q, want %q", tc.client, got, tc.want)
+		}
+	}
+	if Unstated != Local || IsKind(Unstated) || Kind(Unstated) != "" {
+		t.Errorf("Unstated = %q, want the surface of a client that names no kind", Unstated)
 	}
 	for _, kind := range Kinds() {
 		if Said(kind) == kind {

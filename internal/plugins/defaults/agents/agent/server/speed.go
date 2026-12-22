@@ -215,7 +215,7 @@ func (a *Agent) served(r *run, route provider.Route, request *provider.Request, 
 		until := time.Now().Add(provider.FastAgain)
 		a.learn(settings, route, func(learned *provider.Facts) { learned.Refuse(provider.TierRefusal(asked), provider.Until(until)) })
 		log.Warn().Str("session", r.sessionID()).Str("model", route.Model).
-			Msgf("Provider refused faster tier for this account; using normal tier until %s", until.Format(time.TimeOnly))
+			Msgf("Provider refused faster tier for this account, so the normal tier is used until %s", until.Format(time.TimeOnly))
 		go a.changedSpared(r)
 	case tier != nil && tier.Tier != "" && tier.Tier != "default" && tier.Tier != "standard":
 		outcome = SpeedServed

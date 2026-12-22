@@ -1,8 +1,11 @@
 package config
 
-import "github.com/nickheyer/icebath/v2/internal/config"
+import (
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/vault/v1/vaultv1connect"
+)
 
-// Register adds vault configuration settings. Key storage changes through key migration in /vault or the CLI.
+// Register adds vault configuration settings. Key storage changes through key migration in /vault or VaultService.MoveKey.
 func Register(cfg *config.Config) {
 	cfg.Register(config.Sections{{
 		Key:   Key,
@@ -18,7 +21,7 @@ func Register(cfg *config.Config) {
 				), Custom: true,
 				Domain: &config.Domain{
 					Domain:  "vault",
-					Service: "icebath.vault.v1.VaultService",
+					Service: vaultv1connect.VaultServiceName,
 					RPCs:    []string{"List", "MoveKey"},
 					Label:   "Autofill vault",
 				}},

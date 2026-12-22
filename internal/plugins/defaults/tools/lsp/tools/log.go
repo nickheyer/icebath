@@ -9,6 +9,7 @@ import (
 	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
 
+	lspconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/lsp/config"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
@@ -118,7 +119,8 @@ func (m *Manager) logNoRoot(server, path string) {
 
 func (m *Manager) logUnavailable(server string) {
 	m.emitOnce(announceUnavailable, [2]string{server, server}, server, zerolog.WarnLevel, "server unavailable: "+server+
-		" not found (install it in /lsp, or set its command there)", "server still unavailable: "+server)
+		" not found (install it with /lsp install "+server+", or set "+lspconfig.Servers+"."+server+"."+lspconfig.Command+")",
+		"server still unavailable: "+server)
 }
 
 func (m *Manager) logTimeout(server, path, kind string) {
@@ -140,9 +142,9 @@ func (m *Manager) logSkippedBroken(server, root, path string, retryIn float64, r
 }
 
 func (m *Manager) logExcluded(server, root, path string, invalid bool) {
-	why := "matches Skipped in /lsp"
+	why := "matches " + lspconfig.ExcludeRoots
 	if invalid {
-		why = "because Skipped in /lsp is not a list of folders"
+		why = "because " + lspconfig.ExcludeRoots + " is not a list of folders"
 	}
 	m.emitOnce(announceExcluded, [2]string{server, root}, server, zerolog.InfoLevel, "skipping "+fsx.Tilde(path)+": "+root+" "+why,
 		"skipping "+fsx.Tilde(path)+": "+root+" excluded")
@@ -150,7 +152,7 @@ func (m *Manager) logExcluded(server, root, path string, invalid bool) {
 
 func (m *Manager) logUntrusted(server, root, path string) {
 	m.emitOnce(announceUntrusted, [2]string{server, root}, server, zerolog.InfoLevel, "skipped: untrusted workspace "+root+" ("+fsx.Tilde(path)+
-		"). Trust in /lsp lets this server run there", "skipped: untrusted workspace "+root)
+		"). /lsp trust lets this server run there", "skipped: untrusted workspace "+root)
 }
 
 // forget clears active announcements for removed clients and returns a formatted summary.

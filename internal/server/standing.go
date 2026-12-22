@@ -29,12 +29,13 @@ import (
 //     grant limited strictly to procedures listed in Readable. It cannot answer pending prompts,
 //     send input into sessions, or modify settings, locks, or protections.
 //   - Any other process receives a normal grant. If nothing proves a human launched it (no live
-//     controlling terminal and no active icebath window, such as a daemon or detached job), it
-//     cannot answer pending prompts and any protection-lowering RPC waits for /confirm in a window.
+//     controlling terminal, and no live window of a client that answers server requests, such as a
+//     daemon or detached job), it cannot answer pending prompts and any protection-lowering RPC
+//     waits for /confirm from a connected client.
 //
 // Process-tree evidence can be bypassed by hopping through another same-account service
-// (such as a service manager or cron), which is why unproven processes must still confirm
-// protection-lowering actions in a window.
+// (such as a service manager or cron), which is why unproven processes must still have
+// protection-lowering actions confirmed from a client.
 
 // Readable is implemented by registrants that expose read-only procedures an agent process may call.
 type Readable interface {
@@ -59,7 +60,7 @@ func (s *Server) reads() map[string]bool {
 // agentRefusal returns the PermissionDenied error sent when an agent process calls a non-Readable RPC.
 func agentRefusal(procedure string) error {
 	return connect.NewError(connect.CodePermissionDenied, "Processes started by the agent can only read sessions through this server, "+
-		"so "+procedure+" was not run. Run this in an icebath window or from a terminal you opened outside icebath.")
+		"so "+procedure+" was not run. Run this from a client that answers server requests, or from a terminal you opened yourself.")
 }
 
 // Spawns registers a callback that identifies agent-spawned processes outside this process's direct
@@ -101,15 +102,15 @@ func (s *Server) judged(peer Peer) Peer {
 	return peer
 }
 
-// agentHTTP is returned when an agent process calls the HTTP API over loopback with a password or API key.
+// agentHTTP is returned when an agent process calls the HTTP API with its ticket, or from this computer with a password or API key.
 const agentHTTP = "Processes started by the agent cannot access this server's HTTP API, even with a valid key. " +
 	"Call it from a terminal you opened outside icebath."
 
-// agentConnection checks whether a loopback HTTP/Connect request comes from an agent process and
-// caches the result per connection. It returns 0 for non-loopback connections and verified non-agent
-// local processes, the agent PID when an agent process owns the client socket, and -1 when loopback
-// socket ownership cannot be determined (failing closed so half-closed sockets or unsupported OSes
-// cannot bypass agent restrictions over loopback).
+// agentConnection checks whether an HTTP/Connect request from this computer (a loopback address or an address of one of its own
+// interfaces) comes from an agent process and caches the result per connection. It returns 0 for connections from other computers and
+// verified non-agent local processes, the agent PID when an agent process owns the client socket, and -1 when the socket ownership of
+// a connection from this computer cannot be determined (failing closed so half-closed sockets or unsupported OSes cannot bypass agent
+// restrictions).
 func (s *Server) agentConnection(r *http.Request) int {
 	conn, _ := r.Context().Value(linkKey{}).(*link)
 	if conn == nil {
@@ -123,7 +124,8 @@ func (s *Server) agentConnection(r *http.Request) int {
 	conn.judged = true
 	remote, err := netip.ParseAddrPort(r.RemoteAddr)
 	local, _ := r.Context().Value(http.LocalAddrContextKey).(net.Addr)
-	if err != nil || !remote.Addr().Unmap().IsLoopback() || local == nil {
+	// A process of this computer that dials one of the computer's own network addresses is as local as one that dials loopback.
+	if err != nil || local == nil || !remote.Addr().Unmap().IsLoopback() && !proc.HasInterfaceAddress(remote.Addr().Unmap().String()) {
 		return 0
 	}
 	here, err := netip.ParseAddrPort(local.String())
@@ -132,7 +134,7 @@ func (s *Server) agentConnection(r *http.Request) int {
 	}
 	pids, known := proc.SocketOwners(remote, here)
 	if !known {
-		// Fail closed when loopback socket ownership cannot be verified.
+		// Fail closed when the ownership of a socket from this computer cannot be verified.
 		conn.agent = -1
 		return conn.agent
 	}
@@ -149,17 +151,17 @@ func (s *Server) agentConnection(r *http.Request) int {
 	return conn.agent
 }
 
-// agentGrant builds the read-only grant applied when an agent process authenticates over loopback with the server password.
+// agentGrant builds the read-only grant applied when an agent process on this computer authenticates with the server password.
 func agentGrant(instance string, pid int) Grant {
 	return Grant{Instance: instance, Subject: "password", Purpose: PurposeInteractive, Scope: ScopeHost, Capabilities: []string{CanRead},
 		Agent: true, PID: max(pid, 0)}
 }
 
 // Enclose places this process in a Windows job object that every process it starts afterwards joins and cannot leave, so the control
-// channel and the loopback listener tell those processes from the user's own programs even after the parents between them exit. A
-// process that will serve or may open a window calls it before it starts any process, and a command that opens no window never needs
-// it, because only a server and a window judge the processes that reach them. Elsewhere it does nothing and parent processes tell the
-// process tree.
+// channel and the loopback listener tell those processes from the user's own programs even after the parents between them exit. The
+// icebath program calls it before it starts any process. A program that runs an icebath server in its own process does not: the job
+// object would hold every process that program starts, so its server tells agent processes by their parent processes instead, as it
+// does on every other system, where Enclose does nothing.
 func Enclose() {
 	if how, err := proc.Enclose(); err != nil {
 		log.Warn().Err(err).Msg("Failed to enclose process in a Windows Job Object, falling back to parent PID tracking for agent children")
@@ -168,7 +170,7 @@ func Enclose() {
 	}
 }
 
-// proven reports whether ctx comes from a seated terminal peer or a live icebath window that answers server requests.
+// proven reports whether ctx comes from a seated terminal peer or from the live window of a client that answers server requests.
 func (s *Server) proven(ctx context.Context, grant Grant) bool {
 	if grant.Agent {
 		return false
@@ -180,9 +182,9 @@ func (s *Server) proven(ctx context.Context, grant Grant) bool {
 	return window != "" && s.Windows.Live(window) && s.Windows.Answers(window)
 }
 
-// unprovenGuard explains why an unseated, windowless client cannot lower protections.
-const unprovenGuard = "icebath cannot verify that you started this client because it has no controlling terminal and is not an icebath window. " +
-	"Run it in an icebath window or from a terminal you opened."
+// unprovenGuard explains why a client with no controlling terminal that answers no server requests cannot lower protections.
+const unprovenGuard = "icebath cannot verify that you started this client because it has no controlling terminal and does not answer " +
+	"server requests. Run this from a client that answers server requests, or from a terminal you opened yourself."
 
 // Held returns a refusal reason if the caller in ctx cannot lower protections directly, or "" when allowed.
 // Password-authenticated and in-process callers return "". Ticketed callers must satisfy proven.
@@ -198,7 +200,7 @@ func Held(ctx context.Context) string {
 	return unprovenGuard
 }
 
-// confirmWait is the timeout for a user to answer a /confirm prompt in a window.
+// confirmWait is the timeout for a user to answer a /confirm prompt.
 const confirmWait = 2 * time.Minute
 
 // asking represents one pending confirmation prompt.
@@ -224,8 +226,8 @@ func confirmCode() string {
 	return string(raw)
 }
 
-// confirm pauses a protection-lowering RPC from an unproven client until the user approves it
-// with /confirm <code> in an attached icebath window, or refuses it if no window is open or it times out.
+// confirm pauses a protection-lowering RPC from an unproven client until the user approves it with /confirm <code> from a connected
+// client, or refuses it when no client is connected or it times out.
 func (s *Server) confirm(ctx context.Context, grant Grant, procedure string) error {
 	profile := cmp.Or(Window(ctx), grant.Profile)
 	who := "A local program"
@@ -235,10 +237,11 @@ func (s *Server) confirm(ctx context.Context, grant Grant, procedure string) err
 			who = fmt.Sprintf("A local program (%s, process %d)", name, grant.PID)
 		}
 	}
-	if attached, _ := s.Windows.Attached(); attached == 0 {
+	if !s.Windows.present() {
 		return connect.NewError(connect.CodePermissionDenied, procedure+" lowers a protection, and icebath cannot verify that you "+
-			"started the requesting client (no controlling terminal and not an icebath window). No icebath window is open to "+
-			"confirm this request. Open a window and try again, or run it from a terminal you opened.")
+			"started the requesting client because it has no controlling terminal and does not answer server requests. No client "+
+			"that answers server requests is connected to confirm this request. Connect one and try again, or run this from a "+
+			"terminal you opened yourself.")
 	}
 	ask := &asking{profile: profile, procedure: procedure, who: who, answer: make(chan bool, 1)}
 	code := ""
@@ -267,14 +270,30 @@ func (s *Server) confirm(ctx context.Context, grant Grant, procedure string) err
 		if allowed {
 			return nil
 		}
-		return connect.NewError(connect.CodePermissionDenied, procedure+" was refused in an icebath window.")
+		return connect.NewError(connect.CodePermissionDenied, procedure+" was refused with /refuse.")
 	case <-ctx.Done():
 		return ctx.Err()
 	case <-wait.C:
 		return connect.NewError(connect.CodePermissionDenied, procedure+" lowers a protection, and icebath cannot verify that you "+
-			"started the requesting client. The confirmation request timed out in your icebath windows. Run it again and enter the "+
-			"/confirm command shown there, or run it from a terminal you opened.")
+			"started the requesting client. The confirmation request timed out before anyone answered it. Run it again and send the "+
+			"/confirm command your icebath client shows, or run this from a terminal you opened yourself.")
 	}
+}
+
+// present reports whether a client is connected that can confirm a request: a window of another process that holds a stream to this
+// server or may still reconnect within its grace, or a window of this process that holds a stream.
+func (w *Windows) present() bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if len(w.leaving) > 0 {
+		return true
+	}
+	for _, streams := range w.open {
+		if streams > 0 {
+			return true
+		}
+	}
+	return false
 }
 
 // Confirm resolves the pending confirmation for profile and code, returning a description of the request and true if found.

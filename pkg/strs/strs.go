@@ -141,6 +141,21 @@ func OnOff(on bool) string {
 	return "Off"
 }
 
+// Toggle reads the switch word of a slash command against the current state now: an empty word or "toggle" flips now, "on", "yes",
+// "true" and "show" turn it on, "off", "no", "false" and "hide" turn it off, case and surrounding space aside. Any other word keeps now
+// and reports false.
+func Toggle(word string, now bool) (bool, bool) {
+	switch strings.ToLower(strings.TrimSpace(word)) {
+	case "", "toggle":
+		return !now, true
+	case "on", "yes", "true", "show":
+		return true, true
+	case "off", "no", "false", "hide":
+		return false, true
+	}
+	return now, false
+}
+
 // And joins items with commas and a final "and".
 func And(items []string) string { return joined(items, "and") }
 

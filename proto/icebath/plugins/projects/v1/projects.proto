@@ -3,50 +3,106 @@ syntax = "proto3";
 package icebath.plugins.projects.v1;
 
 import "google/protobuf/timestamp.proto";
+import "icebath/options/v1/options.proto";
 import "icebath/sessions/v1/sessions.proto";
 
+// Manages projects: named groups of folders shared across profiles, with the sessions, repositories, and task boards that belong to them.
 service ProjectService {
   // Lists local projects, active profile/session projects, and bindable task boards.
-  rpc List(ListRequest) returns (ListResponse);
-  // Creates a project and optionally activates it for the profile and session.
-  rpc Create(CreateRequest) returns (ChangeResponse);
-  // Updates a project's name, description, or icon.
-  rpc Change(ChangeRequest) returns (ChangeResponse);
-  // Adds a folder to a project, optionally setting it as the main folder.
-  rpc AddFolder(FolderRequest) returns (ChangeResponse);
-  // Removes a folder association from a project without deleting the directory on disk.
-  rpc RemoveFolder(FolderRequest) returns (ChangeResponse);
-  // Promotes an existing project folder to be the main folder.
-  rpc MainFolder(FolderRequest) returns (ChangeResponse);
-  // Sets or clears a label on a project folder.
-  rpc Label(FolderRequest) returns (ChangeResponse);
-  // Archives or restores a project.
-  rpc Archive(ArchiveRequest) returns (ChangeResponse);
-  // Permanently deletes an archived project.
-  rpc Delete(DeleteRequest) returns (ChangeResponse);
-  // Sets the default project for new profile sessions and moves the given session into it.
-  rpc Use(UseRequest) returns (ChangeResponse);
-  // Moves a session into a project's main folder.
-  rpc Enter(EnterRequest) returns (ChangeResponse);
+  rpc List(ListRequest) returns (ListResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Creates a project and optionally activates it for the profile and session. A request sent again with the same request_id gets the
+  // first answer and does nothing twice.
+  rpc Create(CreateRequest) returns (ChangeResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Updates a project's name or description.
+  rpc Change(ChangeRequest) returns (ChangeResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Adds a folder to a project, optionally setting it as the main folder. A request sent again with the same request_id gets the first
+  // answer and does nothing twice.
+  rpc AddFolder(FolderRequest) returns (ChangeResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Removes a folder association from a project without deleting the directory on disk. A request sent again with the same request_id
+  // gets the first answer and does nothing twice.
+  rpc RemoveFolder(FolderRequest) returns (ChangeResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Promotes an existing project folder to be the main folder. A request sent again with the same request_id gets the first answer and
+  // does nothing twice.
+  rpc MainFolder(FolderRequest) returns (ChangeResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Sets or clears a label on a project folder. A request sent again with the same request_id gets the first answer and does nothing
+  // twice.
+  rpc Label(FolderRequest) returns (ChangeResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Archives or restores a project. A request sent again with the same request_id gets the first answer and does nothing twice.
+  rpc Archive(ArchiveRequest) returns (ChangeResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Permanently deletes an archived project. A request sent again with the same request_id gets the first answer and does nothing twice.
+  rpc Delete(DeleteRequest) returns (ChangeResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Sets the default project for new profile sessions and moves the given session into it. A request sent again with the same
+  // request_id gets the first answer and does nothing twice.
+  rpc Use(UseRequest) returns (ChangeResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Moves a session into a project's main folder. A request sent again with the same request_id gets the first answer and does nothing
+  // twice.
+  rpc Enter(EnterRequest) returns (ChangeResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
   // Associates or disassociates a task board with a project.
-  rpc Bind(BindRequest) returns (ChangeResponse);
-  // Executes a /projects slash command and returns its output.
-  rpc Command(CommandRequest) returns (CommandResponse);
-  // Builds the project, repository, lane, and session tree for sidebars, optionally paging each project's sessions.
-  rpc Tree(TreeRequest) returns (TreeResponse);
+  rpc Bind(BindRequest) returns (ChangeResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Executes a /projects slash command and returns its output. A request sent again with the same request_id gets the first answer and
+  // does nothing twice.
+  rpc Command(CommandRequest) returns (CommandResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Builds the tree of projects, repositories, lanes, and sessions, optionally paging each project's sessions.
+  rpc Tree(TreeRequest) returns (TreeResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
   // Returns one project's tree node with every lane filled, paged with a cursor when a page size or cursor is given.
-  rpc Sessions(SessionsRequest) returns (SessionsResponse);
+  rpc Sessions(SessionsRequest) returns (SessionsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
   // Reports the project owning a folder together with the folder and its git branch.
-  rpc Locate(LocateRequest) returns (LocateResponse);
+  rpc Locate(LocateRequest) returns (LocateResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
   // Reports the manifests, package managers, verify commands, and context files detected for a folder.
-  rpc Facts(FactsRequest) returns (FactsResponse);
+  rpc Facts(FactsRequest) returns (FactsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
   // Lists repositories found on disk and in session history, optionally scanning the configured roots on the server.
-  rpc Repos(ReposRequest) returns (ReposResponse);
+  rpc Repos(ReposRequest) returns (ReposResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
   // Records repositories found by a client-side scan and returns the merged repository list.
-  rpc Record(RecordRequest) returns (RecordResponse);
+  rpc Record(RecordRequest) returns (RecordResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
 }
 
+// One folder of a project.
 message Folder {
+  // Resolved absolute directory path.
   string path = 1;
   // Role label within the project, such as "web".
   string label = 2;
@@ -54,34 +110,39 @@ message Folder {
   bool missing = 3;
 }
 
+// A named group of folders.
 message Project {
+  // Project ID: p_ followed by eight hex digits.
   string id = 1;
+  // Immutable lowercase identifier used in commands, branches, and boards.
   string slug = 2;
+  // Project name.
   string name = 3;
-  // Display title prefixed with the project icon.
-  string title = 4;
   // Project summary.
   string description = 5;
-  // Icon prefix shown before the name.
-  string icon = 6;
   // Project folders, with the main folder first followed by others in insertion order.
   repeated Folder folders = 7;
+  // When the project was created.
   google.protobuf.Timestamp created = 8;
+  // True if the project is archived: its folders no longer match and new sessions cannot start in it.
   bool archived = 9;
   // Slugs of task boards bound to this project.
   repeated string boards = 10;
-  // Accent color shown for the project, such as "#4f8cff".
-  string color = 11;
 }
 
+// A task board that can be bound to a project.
 message Board {
+  // Board slug.
   string slug = 1;
+  // Board name.
   string name = 2;
   // Bound project ID, if any.
   string project = 3;
 }
 
+// Asks for the projects and task boards of a profile.
 message ListRequest {
+  // Target profile; defaults to the window's profile, else the server's active profile, if empty.
   string profile = 1;
   // Include archived projects.
   bool archived = 2;
@@ -89,7 +150,9 @@ message ListRequest {
   string session = 3;
 }
 
+// The projects and task boards of a profile.
 message ListResponse {
+  // Projects, with archived ones only when asked for.
   repeated Project projects = 1;
   // Active project ID for the profile, if any.
   string active = 2;
@@ -101,6 +164,7 @@ message ListResponse {
   repeated Board boards = 5;
 }
 
+// Outcome of a project change.
 message ChangeResponse {
   // Updated project state matching ListResponse.
   ListResponse list = 1;
@@ -112,101 +176,162 @@ message ChangeResponse {
   string folder = 4;
 }
 
+// Asks to create a project.
 message CreateRequest {
+  // Target profile; defaults to the window's profile, else the server's active profile, if empty.
   string profile = 1;
+  // Project name.
   string name = 2;
   // Project slug; derived from name if empty.
   string slug = 3;
+  // Project summary.
   string description = 4;
-  string icon = 5;
   // Full directory paths; the first entry becomes the main folder.
   repeated string folders = 6;
   // Task board slug to bind on creation, if any.
   string board = 7;
   // If true, activate the project for the profile and move the specified session into it.
   bool use = 8;
+  // Session the request acts from, moved into the project when use is true.
   string session = 9;
   // Include archived projects in the response list.
   bool archived = 10;
-  // Accent color, such as "#4f8cff".
-  string color = 11;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 11;
 }
 
+// Asks to change a project's name or description.
 message ChangeRequest {
+  // Target profile; defaults to the window's profile, else the server's active profile, if empty.
   string profile = 1;
+  // Project name, slug, or ID.
   string project = 2;
+  // New name, left unchanged when unset.
   optional string name = 3;
+  // New description, left unchanged when unset; empty clears it.
   optional string description = 4;
-  optional string icon = 5;
+  // Session the request acts from, whose folder and project the response list reports.
   string session = 6;
+  // Include archived projects in the response list.
   bool archived = 7;
-  optional string color = 8;
 }
 
+// Asks to add, remove, promote, or label a project folder.
 message FolderRequest {
+  // Target profile; defaults to the window's profile, else the server's active profile, if empty.
   string profile = 1;
+  // Project name, slug, or ID.
   string project = 2;
   // Full directory path.
   string path = 3;
-  // Role label for AddFolder or Label; main promotes the folder on AddFolder.
+  // Role label for AddFolder or Label; empty clears the label.
   string label = 4;
+  // True to make the added folder the main folder, for AddFolder.
   bool main = 5;
+  // Session the request acts from, whose folder and project the response list reports.
   string session = 6;
+  // Include archived projects in the response list.
   bool archived = 7;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 8;
 }
 
+// Asks to archive or restore a project.
 message ArchiveRequest {
+  // Target profile; defaults to the window's profile, else the server's active profile, if empty.
   string profile = 1;
+  // Project name, slug, or ID.
   string project = 2;
   // If true, unarchives the project instead of archiving it.
   bool restore = 3;
+  // Session the request acts from, whose folder and project the response list reports.
   string session = 4;
+  // Include archived projects in the response list.
   bool archived = 5;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 6;
 }
 
+// Asks to delete an archived project.
 message DeleteRequest {
+  // Target profile; defaults to the window's profile, else the server's active profile, if empty.
   string profile = 1;
+  // Project name, slug, or ID.
   string project = 2;
+  // Session the request acts from, whose folder and project the response list reports.
   string session = 3;
+  // Include archived projects in the response list.
   bool archived = 4;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 5;
 }
 
+// Asks to set the default project for new sessions of a profile.
 message UseRequest {
+  // Target profile; defaults to the window's profile, else the server's active profile, if empty.
   string profile = 1;
   // Target project ID; empty clears the active project for the profile.
   string project = 2;
   // Session ID to move into the project, if any.
   string session = 3;
+  // Include archived projects in the response list.
   bool archived = 4;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 5;
 }
 
+// Asks to move a session into a project's main folder.
 message EnterRequest {
+  // Target profile; defaults to the window's profile, else the server's active profile, if empty.
   string profile = 1;
+  // Project name, slug, or ID.
   string project = 2;
+  // Session to move.
   string session = 3;
+  // Include archived projects in the response list.
   bool archived = 4;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 5;
 }
 
+// Asks to bind a task board to a project, or to unbind it.
 message BindRequest {
+  // Target profile; defaults to the window's profile, else the server's active profile, if empty.
   string profile = 1;
   // Target project ID; empty unbinds the board.
   string project = 2;
+  // Task board slug.
   string board = 3;
+  // Session the request acts from, whose folder and project the response list reports.
   string session = 4;
+  // Include archived projects in the response list.
   bool archived = 5;
 }
 
+// Asks to run a /projects slash command.
 message CommandRequest {
+  // Target profile; defaults to the window's profile, else the server's active profile, if empty.
   string profile = 1;
   // Originating session ID, if any.
   string session = 2;
   // Arguments following /projects.
   string words = 3;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 4;
 }
 
+// Output of a /projects slash command.
 message CommandResponse {
   // Command output or error message.
   string output = 1;
+  // True if the command succeeded.
   bool ok = 2;
   // New working directory if the session moved.
   string folder = 3;
@@ -216,6 +341,7 @@ message CommandResponse {
 message TreeLane {
   // Stable lane ID: "<repo>::branch::<branch>" for the main checkout, "<repo>::kanban" for task board worktrees, or the worktree path.
   string id = 1;
+  // Name of the lane: the branch, "kanban", the worktree or folder name, or "Home" for the folderless lane.
   string label = 2;
   // Folder of the lane, or empty for the folderless lane.
   string path = 3;
@@ -235,8 +361,11 @@ message TreeLane {
 message TreeRepo {
   // Repository root path, or "__no_project__" for the folderless group.
   string id = 1;
+  // Folder name of the repository root, or "Home" for the folderless group.
   string label = 2;
+  // Repository root path, or empty for the folderless group.
   string path = 3;
+  // Lanes of the repository.
   repeated TreeLane lanes = 4;
   // Number of sessions across the repository's lanes.
   int32 count = 5;
@@ -246,11 +375,10 @@ message TreeRepo {
 message TreeNode {
   // Project ID, repository root for automatic projects, or "__no_project__" for the home bucket.
   string id = 1;
+  // Project name, the folder name of an automatic project, or "Home" for the home bucket.
   string label = 2;
   // Main folder of the project, or empty for the home bucket.
   string path = 3;
-  string color = 4;
-  string icon = 5;
   // True for automatic projects built from session folders or discovered repositories.
   bool auto = 6;
   // True for the home bucket holding sessions no project claims.
@@ -259,9 +387,11 @@ message TreeNode {
   int32 count = 8;
   // Latest activity among the project's sessions.
   google.protobuf.Timestamp active = 9;
-  // Input plus output tokens and billed or estimated cost across the project's sessions.
+  // Input plus output tokens across the project's sessions.
   int64 tokens = 10;
+  // Billed or estimated cost across the project's sessions.
   double cost = 11;
+  // Repositories of the project.
   repeated TreeRepo repos = 12;
   // Newest sessions of the project, or the current page of sessions in paged trees.
   repeated icebath.sessions.v1.Session previews = 13;
@@ -271,11 +401,13 @@ message TreeNode {
   optional bool more = 15;
   // Cursor for the next page of sessions, or empty on the last page.
   string cursor = 16;
-  // Pinned or running sessions outside the first page, kept visible beside it.
+  // Pinned or running sessions outside the first page, returned beside it.
   repeated icebath.sessions.v1.Session shelf = 17;
 }
 
+// Asks for the project tree of a profile.
 message TreeRequest {
+  // Target profile; defaults to the window's profile, else the server's active profile, if empty.
   string profile = 1;
   // Newest sessions per project carried as previews; defaults to 3.
   optional int32 previews = 2;
@@ -287,16 +419,19 @@ message TreeRequest {
   repeated string pinned = 5;
 }
 
+// The project tree of a profile.
 message TreeResponse {
   // Home bucket first when present, then explicit projects, then automatic projects.
   repeated TreeNode projects = 1;
   // Active project ID for the profile, if any.
   string active = 2;
-  // IDs of every session placed in a project, so flat recent lists can leave them out.
+  // IDs of every session placed in a project, so a list of sessions outside projects can leave them out.
   repeated string scoped = 3;
 }
 
+// Asks for one project's sessions.
 message SessionsRequest {
+  // Target profile; defaults to the window's profile, else the server's active profile, if empty.
   string profile = 1;
   // Project node ID from the tree.
   string project = 2;
@@ -310,42 +445,55 @@ message SessionsRequest {
   repeated string pinned = 6;
 }
 
+// One project's sessions.
 message SessionsResponse {
   // The project's node, or unset when no project has this ID.
   TreeNode project = 1;
 }
 
+// Asks which project owns a folder.
 message LocateRequest {
+  // Target profile; defaults to the window's profile, else the server's active profile, if empty.
   string profile = 1;
-  // Folder to resolve; defaults to the session's folder, then the profile's working folder.
+  // Folder to resolve; defaults to the session's folder, then the active project's main folder, then the profile's working folder.
   string folder = 2;
+  // Session whose folder is resolved when folder is empty.
   string session = 3;
 }
 
+// The project that owns a folder.
 message LocateResponse {
   // Explicit project owning the folder, if any.
   Project project = 1;
-  // Resolved folder and its checked-out git branch, if any.
+  // Resolved folder.
   string folder = 2;
+  // Checked-out git branch of the folder, if any.
   string branch = 3;
 }
 
+// Asks for the project markers of a folder.
 message FactsRequest {
+  // Target profile; defaults to the window's profile, else the server's active profile, if empty.
   string profile = 1;
-  // Folder to inspect; defaults to the session's folder, then the profile's working folder.
+  // Folder to inspect; defaults to the session's folder, then the active project's main folder, then the profile's working folder.
   string folder = 2;
+  // Session whose folder is inspected when folder is empty.
   string session = 3;
 }
 
+// The project markers found for a folder.
 message FactsResponse {
   // False outside any git checkout or folder with project markers.
   bool found = 1;
   // Project root found by walking up from the folder.
   string root = 2;
-  // Build manifests, package managers, suggested verify commands, and agent context files found at the root.
+  // Build manifests found at the root.
   repeated string manifests = 3;
+  // Package managers found at the root.
   repeated string managers = 4;
+  // Suggested verify commands for the root.
   repeated string verify = 5;
+  // Agent context files found at the root.
   repeated string context_files = 6;
 }
 
@@ -353,33 +501,43 @@ message FactsResponse {
 message Discovery {
   // Whether repository scanning and the scan cache are enabled.
   bool enabled = 1;
-  // Folders scanned for repositories and folders excluded from scans, as written in settings.
+  // Folders scanned for repositories, as written in settings.
   repeated string roots = 2;
+  // Folders excluded from scans, as written in settings.
   repeated string excluded = 3;
 }
 
 // Repository found on disk or in session history.
 message Found {
+  // Repository root path.
   string root = 1;
+  // Name of the repository, such as its folder name.
   string label = 2;
-  // Number of sessions started inside the repository and their latest activity.
+  // Number of sessions started inside the repository.
   int64 sessions = 3;
+  // Latest activity among those sessions.
   google.protobuf.Timestamp active = 4;
 }
 
+// Asks for the repositories of a profile.
 message ReposRequest {
+  // Target profile; defaults to the window's profile, else the server's active profile, if empty.
   string profile = 1;
   // Scans the policy roots on the server before answering, for clients whose own scan cannot see the server's disk.
   bool scan = 2;
 }
 
+// The repositories of a profile.
 message ReposResponse {
   // Repositories ordered by latest session activity.
   repeated Found repos = 1;
+  // Scan policy of the profile.
   Discovery policy = 2;
 }
 
+// Records the repositories a client found on its own disk.
 message RecordRequest {
+  // Target profile; defaults to the window's profile, else the server's active profile, if empty.
   string profile = 1;
   // Repository roots and optional labels found by the client's scan.
   repeated Found repos = 2;
@@ -387,9 +545,12 @@ message RecordRequest {
   Discovery policy = 3;
 }
 
+// The repositories of a profile after a client's scan.
 message RecordResponse {
+  // Repositories ordered by latest session activity.
   repeated Found repos = 1;
   // Whether the client's scan replaced the cached scan.
   bool accepted = 2;
+  // Scan policy of the profile.
   Discovery policy = 3;
 }

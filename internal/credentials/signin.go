@@ -13,26 +13,32 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/provider"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Prompter connects interactive sign-in flows with the UI or CLI terminal.
+// Prompter connects a sign-in flow with whoever drives it. The server runs the flow and hands each step to the client that asked: the
+// client shows what the flow says, answers its questions, and opens the links it is sent in the user's browser.
 type Prompter struct {
 	Ctx context.Context
 	// Output writer for status lines during sign-in.
 	Out io.Writer
 	// Prompts for a line of input (masked when secret is true); returns false if canceled.
 	Ask func(label string, secret bool) (string, bool)
+	// File asks for a file: the answer is the file's whole contents, or a path on the computer the flow runs on. Nil asks with Ask.
+	File func(label string) (string, bool)
 	// Displays the verification URL and optional device code.
 	Show func(link, code string)
-	// Opens a URL in the local browser.
+	// Open asks for link to be opened in the user's browser now. Nil when nobody can open one, such as for a person in a chat.
 	Open func(link string) error
 	// Listening is told the loopback address where the flow awaits the browser's return, and an empty address once it stops. A flow
 	// calls it when its link may leave that address out. Nil when nobody asks.
@@ -41,25 +47,75 @@ type Prompter struct {
 	// goes to: the flow's own, found by what it is and never by the address it listens at, which another sign-in can hold too. Nil
 	// when nobody asks.
 	Opened func(back *Callback)
-	// Whether the flow may open a browser automatically.
-	Browser bool
+	// Remote is true when the user's browser is on another computer than the flow and its return to a loopback address of the flow's
+	// computer reaches the flow only when the user pastes it, so the flow gives the steps for that.
+	Remote bool
+	// Relayed is true when the user's browser is on another computer than the flow and the client catches the browser's return there
+	// and hands it to the flow, so a callback listener whose port another program holds on the flow's computer still waits for it.
+	Relayed bool
 	// Step timeout override; zero uses the flow default.
 	Timeout time.Duration
 	// Named flow options (such as browser, key, or provider-specific options declared in For).
 	Options map[string]string
-	// True when running in an interactive CLI terminal rather than a GUI page.
-	Terminal bool
-	// Provider settings read by the frontend before sign-in begins.
+	// Provider settings the flow starts with.
 	Settings map[string]string
-	// Environment lookup on the client host for proxy, CA, and system variables.
+	// Environment lookup for proxy, certificate and system variables: the target profile's environment on the server.
 	Env httpx.Env
-	// Target profile name; if empty, uses the active window's profile.
+	// Target profile name.
 	Profile string
+	// Folder of the target profile. A file the user hands over, such as a key file, is kept in its keys folder (KeepFile).
+	Folder string
 }
 
 // Option returns the trimmed sign-in option value for name.
 func (p *Prompter) Option(name string) string {
 	return strings.TrimSpace(p.Options[name])
+}
+
+// Browsing reports whether the flow can send the user's browser to a link and have it come back to a loopback listener of the flow:
+// links reach the browser, and the browser either shares the flow's computer or its client relays the return.
+func (p *Prompter) Browsing() bool {
+	return p.Open != nil && !p.Remote
+}
+
+// Elsewhere reports whether the user is at another computer than the one the flow runs on, whether or not the client relays the
+// browser's return. What the flow finds on its own computer, another program's sign-in or a credential file, is then not the user's.
+func (p *Prompter) Elsewhere() bool {
+	return p.Remote || p.Relayed
+}
+
+// AskFile asks for a file with File, or with Ask when nobody asks for files apart. The answer is the file's whole contents, or a path
+// on the computer the flow runs on.
+func (p *Prompter) AskFile(label string) (string, bool) {
+	if p.File != nil {
+		return p.File(label)
+	}
+	return p.Ask(label, false)
+}
+
+// Keys is the folder under a profile's folder that holds the files sign-ins keep for its accounts, such as key files the user handed
+// over. Removing the account that names such a file deletes it.
+const Keys = provider.Keys
+
+// KeepFile keeps contents a user handed over as a file of the target profile's keys folder, readable by this user alone, and returns
+// its path. spec names the provider kind the file is for and ext its file type, such as "json".
+func (p *Prompter) KeepFile(spec, ext string, contents []byte) (string, error) {
+	if strings.TrimSpace(p.Folder) == "" {
+		return "", errors.New("This sign-in has no profile folder to keep the file in, so give a path to the file instead.")
+	}
+	path := filepath.Join(p.Folder, Keys, strings.ToLower(strings.TrimSpace(spec))+"-"+strs.Random(8)+"."+strings.TrimPrefix(ext, "."))
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return "", fmt.Errorf("Could not create the folder for the key file: %s.", strings.TrimSuffix(err.Error(), "."))
+	}
+	if err := fsx.Write(path, contents, 0o600); err != nil {
+		return "", fmt.Errorf("Could not save the key file: %s.", strings.TrimSuffix(err.Error(), "."))
+	}
+	return path, nil
+}
+
+// Kept reports whether path is a file that a sign-in kept in the keys folder of the profile folder dir.
+func Kept(dir, path string) bool {
+	return provider.KeptKey(dir, path)
 }
 
 // Wait returns the configured sign-in timeout, or fallback if unset.
@@ -82,31 +138,41 @@ type Signed struct {
 	Identity string
 }
 
-// SignIn defines an interactive authentication flow exposed in connectors and auth add.
+// SignIn defines an interactive sign-in flow.
 type SignIn struct {
 	// Provider spec name.
 	Spec string
-	// Display label for the connector option (e.g., "Subscription account").
+	// Name shown for the method, such as "Subscription account".
 	Title string
-	// Optional short description shown next to Title in the /providers connection menu.
+	// Short description shown with Title.
 	About string
-	// Flow type selector for auth add --type (e.g., oauth or api-key).
+	// Flow type the method is chosen by, such as oauth or api-key.
 	Type string
 	// Name the flow is started by where several flows of one kind share a type. Empty starts it by its type, or its title without one.
 	Name string
 	Run  func(p *Prompter) (Signed, error)
 	// Additional provider specs that authenticate via this OAuth flow with preset options.
 	For map[string]map[string]string
-	// Help text for the --browser flow when offered alongside device code.
+	// What the flow's browser variant does, for a flow that signs in with a device code unless its "browser" option is "true".
 	Browser string
-	// Requires an interactive terminal when auth add runs without --type.
+	// True when the flow needs a person to answer it.
 	Attended bool
 	// True if signing in with an identity invalidates existing sessions for that identity.
 	Exclusive bool
 	// Instructions shown when a provider signs in externally rather than via OAuth.
 	Elsewhere string
-	// Env vars shared with external tools, mapped to status descriptions for auth list.
+	// Env vars shared with other programs, each with what to say about it.
 	Shared map[string]string
+	// Local is true when the flow signs in with what the computer it runs on has: another program's sign-in, a program it runs there,
+	// or credential files it finds there.
+	Local bool
+	// Loopback is true when the flow may end with the browser coming back to a loopback listener of the flow.
+	Loopback bool
+	// File is true when the flow asks for a file, such as a key file, with AskFile.
+	File bool
+	// Key is true when the flow asks for a key the user types rather than signing in. The server checks such a key with the provider
+	// before it keeps it, and lists the flow among the ways that connect an account with a key.
+	Key bool
 }
 
 // SignerIn is implemented by a credential source whose provider kind has sign-in flows.
@@ -144,16 +210,18 @@ func (r *Registry) SignInsIn(ctx context.Context, cfg *config.Config) []SignIn {
 	return ways
 }
 
-// Standard sign-in type names accepted by auth add --type.
+// Standard sign-in type names: a browser sign-in, an API key the user pastes, and an environment variable that holds the key.
 const (
 	OAuth  = "oauth"
 	APIKey = "api-key"
+	KeyEnv = "key-env"
 )
 
 // remote lists environment variables indicating an SSH or remote workspace without a local browser.
 var remote = []string{"SSH_CLIENT", "SSH_TTY", "CLOUD_SHELL", "CODESPACES", "CODESPACE_NAME", "GITPOD_WORKSPACE_ID", "REPL_ID", "STACKBLITZ"}
 
-// Remote reports whether the current process is running in a remote session without a local browser.
+// Remote reports whether this process runs in a remote session with no browser of its own, such as one reached over SSH. A program
+// decides with it whether the user's browser is on its own computer.
 func Remote() bool {
 	for _, name := range remote {
 		if os.Getenv(name) != "" {
@@ -163,48 +231,36 @@ func Remote() bool {
 	return false
 }
 
-// Pending prints a status message and appends a Ctrl+C hint in terminal sessions.
-func (p *Prompter) Pending(text string) {
-	if p.Terminal {
-		text += " Press ctrl+c to stop."
-	}
-	p.Say("%s", text)
-}
-
-// Instructions displays the verification URL and optional code, then opens the browser if allowed.
+// Instructions shows the verification URL and optional code, then asks for the link to be opened in the user's browser.
 func (p *Prompter) Instructions(link, code string) {
 	if p.Show != nil {
 		p.Show(link, code)
-	} else {
-		p.Say("")
-		p.Say("To continue:")
-		p.Say("  1. Open this URL in your browser: %s", link)
-		if code != "" {
-			p.Say("  2. Enter this code when prompted: %s", code)
-		}
 	}
-	p.OpenBrowser(link, "  Opened in your browser.", "  Could not open browser automatically; open the URL manually.")
+	p.OpenBrowser(link)
 }
 
-// OpenBrowser opens link in the local browser when enabled and not remote, printing opened or failed.
-func (p *Prompter) OpenBrowser(link, opened, failed string) {
-	if !p.Browser || Remote() || p.Open == nil {
+// OpenBrowser asks for link to be opened in the user's browser when someone can open it there, and says so.
+func (p *Prompter) OpenBrowser(link string) {
+	if p.Open == nil {
 		return
 	}
 	if err := p.Open(link); err != nil {
-		p.Say("%s", failed)
+		p.Say("Open the link in your browser.")
 		return
 	}
-	p.Say("%s", opened)
+	p.Say("Sent the link to open in your browser.")
 }
 
-// Callback runs a temporary local HTTP server to receive OAuth redirect responses.
+// Callback runs a temporary local HTTP server to receive OAuth redirect responses. The callback of a flow whose client relays the
+// browser's return has no listener of its own, and takes that return only through Returned.
 type Callback struct {
 	// Redirect URI registered with the OAuth provider.
 	Redirect string
-	listener net.Listener
-	server   *http.Server
-	answer   chan url.Values
+	// name is who the sign-in is for, as the pages the browser is answered with say it, and path the path the browser comes back to.
+	name, path string
+	listener   net.Listener
+	server     *http.Server
+	answer     chan url.Values
 	// mu guards the fields below. An answer is taken under mu (take), and put on answer before mu is let go.
 	mu sync.Mutex
 	// closed is set by the end of the wait (settle) and by Close, so that neither a pasted address nor the browser's return that comes
@@ -214,6 +270,9 @@ type Callback struct {
 	// and cleared when a cancelled flow drops the answer it had not received (settle). refused says that answer carries the provider's
 	// error, so a browser that comes back afterwards is shown the sign-in failed, whatever it carries itself.
 	taken, refused bool
+	// state is the state the browser's return carries when it belongs to this flow, as the link that sends the browser here gives it
+	// (Expect), and empty while nothing gave one. A return or a pasted address that carries another state, or none, is never taken.
+	state string
 }
 
 // leastWait is the shortest wait for the browser a callback listener holds, whatever wait its flow asks for (Wait).
@@ -230,15 +289,40 @@ func Listen(host string, port int, path, name, busy string) (*Callback, error) {
 }
 
 // Listen starts the flow's callback server as the package's Listen does, and tells Opened of it, so that an address the user pastes
-// reaches this listener. A flow whose browser may come back to a listener opens it here.
+// reaches this listener. A flow whose browser may come back to a listener opens it here. While the client relays the browser's return,
+// the browser runs on another computer and comes back through the client, so the callback holds no port of this computer, where the
+// browser can never reach it, and waits only for the relayed return: at the port the flow asks for, or at a port free on this computer
+// now for a flow that asks for any port. A client that relays from this very computer can then listen at that port itself.
 func (p *Prompter) Listen(host string, port int, path, name, busy string) (*Callback, error) {
-	return p.opened(Listen(host, port, path, name, busy))
+	if !p.Relayed {
+		back, err := Listen(host, port, path, name, busy)
+		return p.opened(back, err)
+	}
+	if port == 0 {
+		free, err := net.Listen("tcp", net.JoinHostPort(host, "0"))
+		if err != nil {
+			return p.opened(nil, &AuthError{Code: busy, Message: fmt.Sprintf("Cannot find a free port on %s for the sign-in callback. "+
+				"Try again.", host), Err: err})
+		}
+		port = free.Addr().(*net.TCPAddr).Port
+		free.Close()
+	}
+	return p.opened(detached(fmt.Sprintf("http://localhost:%d%s", port, path), path, name), nil)
 }
 
 // ListenOn starts the flow's callback listener at redirect as the package's ListenOn does, and tells Opened of it, so that an address
-// the user pastes reaches this listener.
+// the user pastes reaches this listener. While the client relays the browser's return, the callback holds no port of this computer and
+// waits at redirect only for the relayed return, as for Listen.
 func (p *Prompter) ListenOn(redirect, name, busy, certs string) (*Callback, error) {
-	return p.opened(ListenOn(redirect, name, busy, certs))
+	if !p.Relayed {
+		back, err := ListenOn(redirect, name, busy, certs)
+		return p.opened(back, err)
+	}
+	_, _, _, path, err := aimed(redirect)
+	if err != nil {
+		return p.opened(nil, err)
+	}
+	return p.opened(detached(strings.TrimSpace(redirect), path, name), nil)
 }
 
 // opened tells Opened of back, a listener the flow just opened, and hands back what opening it returned.
@@ -249,6 +333,11 @@ func (p *Prompter) opened(back *Callback, err error) (*Callback, error) {
 	return back, err
 }
 
+// detached returns a callback with no listener of its own, for a flow whose client relays the browser's return to redirect.
+func detached(redirect, path, name string) *Callback {
+	return &Callback{Redirect: redirect, name: name, path: path, answer: make(chan url.Values, 1)}
+}
+
 // listen starts the local callback server, optionally over TLS.
 func listen(host string, port int, path, name, busy string, secure *tls.Config) (*Callback, error) {
 	listener, err := net.Listen("tcp", net.JoinHostPort(host, strconv.Itoa(port)))
@@ -256,30 +345,15 @@ func listen(host string, port int, path, name, busy string, secure *tls.Config) 
 		return nil, &AuthError{Code: busy, Message: fmt.Sprintf("Cannot listen for sign-in callback on %s:%d because another program "+
 			"is using that port. Close it and try again.", host, port), Err: err}
 	}
-	c := &Callback{listener: listener, answer: make(chan url.Values, 1)}
+	c := &Callback{name: name, path: path, listener: listener, answer: make(chan url.Values, 1)}
 	c.server = &http.Server{ReadHeaderTimeout: 10 * time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet || r.URL.Path != path {
 			http.Error(w, "Not found.", http.StatusNotFound)
 			return
 		}
-		query := r.URL.Query()
-		// The browser's return answers the flow only while its wait goes on, as a pasted address does (Deliver): one that comes as the
-		// wait ends, the request already on its way, is not taken, so taken never says the flow has an answer it did not use. The page
-		// says what the flow goes on with, this answer or one taken before: the provider's error, or a code; once the wait ended with
-		// none, or the flow was cancelled (settle), it says the sign-in stopped waiting.
-		c.mu.Lock()
-		c.take(query)
-		answered, refused := c.taken, c.refused
-		c.mu.Unlock()
-		page := "<h1>You are signed in to %s.</h1>You can close this tab and return to icebath."
-		switch {
-		case !answered:
-			page = "<h1>The sign-in to %s is no longer waiting for the browser.</h1>Close this tab and return to icebath for details."
-		case refused:
-			page = "<h1>Sign-in to %s failed.</h1>Close this tab and return to icebath for details."
-		}
+		page, _ := c.Returned(r.URL.Query())
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		fmt.Fprintf(w, "<html><body>"+page+"</body></html>", html.EscapeString(name))
+		fmt.Fprint(w, page)
 	})}
 	served := listener
 	if secure != nil {
@@ -291,9 +365,88 @@ func listen(host string, port int, path, name, busy string, secure *tls.Config) 
 	return c, nil
 }
 
-// Wait blocks until the browser redirects back, timeout elapses, or ctx is canceled, and validates state and code.
+// Returned takes query as the browser's return to the callback, whether it reached the listener or a client relayed it, and gives the
+// page the browser is answered with and whether this return became the flow's answer. The return answers the flow only while its wait
+// goes on, as a pasted address does (Deliver): one that comes as the wait ends, the request already on its way, is not taken, so taken
+// never says the flow has an answer it did not use. The page says what the flow goes on with, this answer or one taken before: the
+// provider's error, or a code. Once the wait ended with none, or the flow was cancelled (settle), it says the sign-in stopped waiting.
+// A return that carries another state than the one the flow's link gave (Expect), or none, belongs to another sign-in: it is answered
+// with the page that says so (Stray) before anything else and never taken, and the flow goes on waiting for its own.
+func (c *Callback) Returned(query url.Values) (string, bool) {
+	c.mu.Lock()
+	if c.stray(query) {
+		c.mu.Unlock()
+		return Stray(c.name), false
+	}
+	took := c.take(query)
+	answered, refused := c.taken, c.refused
+	c.mu.Unlock()
+	return Page(c.name, answered, refused), took
+}
+
+// Path returns the path the browser comes back to at the end of the sign-in.
+func (c *Callback) Path() string {
+	return c.path
+}
+
+// Page returns the page a browser coming back from a sign-in to name is answered with: signed in once the flow has its answer, failed
+// when that answer carries the provider's error, and no longer waiting when the flow has none. An empty name stands for a sign-in that
+// is gone.
+func Page(name string, answered, refused bool) string {
+	name = html.EscapeString(strings.TrimSpace(name))
+	page := "<h1>You are signed in to " + name + ".</h1>You can close this tab and return to icebath."
+	switch {
+	case name == "":
+		page = "<h1>This sign-in is no longer waiting for the browser.</h1>Close this tab and return to icebath for details."
+	case !answered:
+		page = "<h1>The sign-in to " + name + " is no longer waiting for the browser.</h1>Close this tab and return to icebath for details."
+	case refused:
+		page = "<h1>Sign-in to " + name + " failed.</h1>Close this tab and return to icebath for details."
+	}
+	return "<html><body>" + page + "</body></html>"
+}
+
+// Stray returns the page a browser coming back from a sign-in to name is answered with when it carries the state of another sign-in, or
+// none.
+func Stray(name string) string {
+	name = html.EscapeString(strings.TrimSpace(name))
+	return "<html><body><h1>This browser return belongs to another sign-in to " + name + ", so it was not used.</h1>Close this tab " +
+		"and return to icebath for details.</body></html>"
+}
+
+// Expect makes state the state the browser's return must carry to answer the flow, as the link that sends the browser here gives it.
+// A return or a pasted address that carries another state, or none, belongs to another sign-in: it is answered as such and not taken,
+// so the return of this sign-in still answers it. An empty state leaves the expectation as it is.
+func (c *Callback) Expect(state string) {
+	state = strings.TrimSpace(state)
+	if state == "" {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.state = state
+}
+
+// stray reports whether values, a return of the browser or a pasted address, carries another state than the one the flow expects, or
+// none. c.mu is held.
+func (c *Callback) stray(values url.Values) bool {
+	return c.state != "" && !SameState(values.Get("state"), c.state)
+}
+
+// SameState reports whether got, the state a browser's return or a pasted address carries, is want, the state of the sign-in's own link,
+// compared in constant time. An empty want matches nothing, so a flow that checks the state always has one. A flow that reads a return
+// itself checks it with SameState before it uses anything else the return carries.
+func SameState(got, want string) bool {
+	want = strings.TrimSpace(want)
+	return want != "" && subtle.ConstantTimeCompare([]byte(strings.TrimSpace(got)), []byte(want)) == 1
+}
+
+// Wait blocks until the browser redirects back, timeout elapses, or ctx is canceled, and validates state and code. A return or a pasted
+// address that carries another state than state, or none, is refused as another sign-in's from now on (Expect) and leaves the wait
+// going for this sign-in's own.
 func (c *Callback) Wait(ctx context.Context, timeout time.Duration, state, provider string) (string, error) {
 	defer c.Close()
+	c.Expect(state)
 	timer := time.NewTimer(max(timeout, leastWait))
 	defer timer.Stop()
 	var query url.Values
@@ -350,7 +503,7 @@ func (c *Callback) settle(use bool) (url.Values, bool) {
 // the answer is on answer before the lock is let go. Nothing is taken once the flow has an answer or its wait ended, so answer holds
 // one answer at most and the send never blocks.
 func (c *Callback) take(values url.Values) bool {
-	if c.closed || c.taken {
+	if c.closed || c.taken || c.stray(values) {
 		return false
 	}
 	c.taken, c.refused = true, values.Get("error") != ""
@@ -364,15 +517,19 @@ func (c *Callback) Close() {
 	c.mu.Lock()
 	c.closed = true
 	c.mu.Unlock()
+	if c.listener == nil {
+		return
+	}
 	c.listener.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
 	c.server.Shutdown(ctx)
 }
 
-// Tunnel prints SSH port-forwarding instructions for remote sessions before opening the sign-in URL.
+// Tunnel says how the browser's return to redirect reaches the flow when the user's browser is on another computer and nothing relays
+// that return: paste the address the browser ends on, or forward the port over SSH before opening the link.
 func (p *Prompter) Tunnel(redirect string) {
-	if !Remote() {
+	if !p.Remote {
 		return
 	}
 	parsed, err := url.Parse(redirect)
@@ -383,16 +540,12 @@ func (p *Prompter) Tunnel(redirect string) {
 	user := strs.Filled(os.Getenv("USER"), os.Getenv("LOGNAME"), "<user>")
 	target := user + "@" + strs.Filled(host, "<this-host>")
 	port := parsed.Port()
-	p.Say("")
-	p.Say("Your browser is on another computer, so forward the callback port over SSH before opening the URL.")
-	p.Say("icebath is listening on %s. Run this in a new terminal on your local machine:", redirect)
-	p.Say("")
+	p.Say("Your browser is on another computer, so its return to %s does not reach icebath by itself.", redirect)
+	p.Say("Paste the address the browser ends on, even if that page does not load. Or forward the port over SSH from your computer " +
+		"before you open the link:")
 	p.Say("  ssh -N -L %s:127.0.0.1:%s %s", port, port, target)
-	p.Say("")
-	p.Say("Through a jump host, run this instead:")
+	p.Say("Through a jump host:")
 	p.Say("  ssh -N -L %s:127.0.0.1:%s -J <jump-user>@<jump-host> %s", port, port, target)
-	p.Say("")
-	p.Say("Then open the URL in your browser.")
 }
 
 // Poll configures an RFC 8628 device-code token polling loop.

@@ -13,11 +13,11 @@ import (
 	serverconfig "github.com/nickheyer/icebath/v2/internal/server/config"
 	"github.com/nickheyer/icebath/v2/internal/slash"
 	"github.com/nickheyer/icebath/v2/internal/tools"
+	"github.com/nickheyer/icebath/v2/pkg/safetext"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
-	"github.com/nickheyer/icebath/v2/pkg/term"
 )
 
-// Verbs implements /peers commands and RPC command execution, sanitizing all remote text with term.SanitizeDisplay.
+// Verbs implements /peers commands and RPC command execution, sanitizing all remote text with safetext.SanitizeDisplay.
 type Verbs struct {
 	config *config.Config
 	peers  *peers.Peers
@@ -36,21 +36,24 @@ func (v *Verbs) List(cfg *config.Config) ([]peers.Peer, string, error) {
 }
 
 // overview is the usage summary shown on invalid /peers syntax
-const overview = "[list|add|set|remove|check|run|status|stop|help] ..."
+const overview = "[list|add|set|remove|check|run|runs|status|stop|forget|help] ..."
 
 // guide is the /peers help output
 const guide = "**/peers**: connect this profile to other icebath instances.\n" +
 	"\n" +
 	"  `list`                            List peers, addresses and saved key status\n" +
-	"  `add <name> <address> [options]`   Add a peer; --profile selects its profile, --note adds a description\n" +
-	"  `set <name> [options]`             Edit a peer with --address, --profile or --note\n" +
+	"  `add <name> <address> [options]`   Add a peer. --profile selects its profile, --key saves its key, --note adds a description\n" +
+	"  `set <name> [options]`             Edit a peer with --address, --profile, --key or --note\n" +
 	"  `remove <name>`                    Remove a peer and its key\n" +
 	"  `check <peer>`                     Check connectivity and authentication\n" +
 	"  `run [options] <peer> <text>`      Start a remote run in the background\n" +
+	"  `runs [<peer>]`                    List the runs started on peers and how each stands\n" +
 	"  `status <peer> <run>`              Show a remote run's status\n" +
 	"  `stop <peer> <run>`                Stop a remote run\n" +
+	"  `forget <peer> <run>`              Forget a run started on a peer\n" +
 	"\n" +
-	"Add keys on the Peers screen or in the profile's .env file as ICEBATH_PEER_ followed by the peer name in uppercase. Use /peers help <command> for syntax."
+	"Save a peer's key with /peers set <name> --key <key> in your icebath client, or in the profile's .env file as ICEBATH_PEER_ " +
+	"followed by the peer name in uppercase and _KEY. Use /peers help <command> for syntax."
 
 // verb defines a /peers subcommand
 type verb struct {
@@ -86,12 +89,14 @@ func (v *Verbs) catalog() []verb {
 		{name: "check", usage: "check <peer>[/profile]", reads: true, run: v.checked},
 		{name: "run", usage: "run [--key <key>] [--session <remote-session>] <peer>[/profile] <text>", values: "key session", raw: 1,
 			run: v.started},
+		{name: "runs", usage: "runs [<peer>[/profile]]", reads: true, run: v.ran},
 		{name: "status", usage: "status <peer>[/profile] <run>", reads: true, run: v.polled},
 		{name: "stop", usage: "stop <peer>[/profile] <run>", run: v.stopped},
+		{name: "forget", usage: "forget <peer>[/profile] <run>", run: v.forgot},
 	}
 }
 
-// Run parses and executes a /peers command line, returning output, whether syntax matched, and any execution error.
+// Run parses and executes the words of a /peers command, returning output, whether syntax matched, and any execution error.
 func (v *Verbs) Run(ctx context.Context, from From, line string) (string, bool, error) {
 	words, err := strs.Chat(line)
 	if err != nil {
@@ -171,8 +176,12 @@ func (c *call) key() (string, error) {
 		return "", nil
 	}
 	if c.from.Chat {
-		return "", errors.New("Keys cannot be passed in chat because they stay in the transcript. Enter the key on the Peers " +
-			"screen or in the profile .env file.")
+		variable := "ICEBATH_PEER_<NAME>_KEY"
+		if len(c.Words) > 0 {
+			variable = peers.KeyVariable(strings.ToLower(c.Words[0]))
+		}
+		return "", errors.New("Keys cannot be passed in chat because they stay in the transcript. Save the key with /peers set <name> " +
+			"--key <key> in your icebath client, or in the profile's .env file as " + variable + ".")
 	}
 	key := c.Value("key")
 	if key == "" {
@@ -254,8 +263,8 @@ func (v *Verbs) added(c *call) (string, error) {
 func kept(what string, peer peers.Peer) string {
 	said := fmt.Sprintf("%s peer %s (%s).", what, peer.Name, peer.URL)
 	if !peer.Keyed {
-		said += " Enter its profile key on the Peers screen, or add " +
-			peers.KeyVariable(peer.Name) + " to .env."
+		said += " Save its profile key with /peers set " + peer.Name + " --key <key> in your icebath client, or add " +
+			peers.KeyVariable(peer.Name) + " to the profile's .env file."
 	}
 	return said
 }
@@ -376,6 +385,61 @@ func (v *Verbs) polled(c *call) (string, error) {
 	return standingSaid(standing), nil
 }
 
+// ran lists the runs started on peers, newest first, those of one peer when the words name it, with how each stands.
+func (v *Verbs) ran(c *call) (string, error) {
+	if len(c.Words) > 1 {
+		return "", c.Wrong("Name at most one peer, such as /peers runs spark.")
+	}
+	target := ""
+	if len(c.Words) == 1 {
+		target = c.Words[0]
+	}
+	runs, err := v.peers.Runs(c.from.Config, target)
+	if err != nil {
+		return "", err
+	}
+	if len(runs) == 0 {
+		if target != "" {
+			return "No run was started on " + strings.ToLower(target) + " yet. Start one with /peers run " + target + " <text>.", nil
+		}
+		return "No run was started on a peer yet. Start one with /peers run <peer> <text>.", nil
+	}
+	lines := make([]string, 0, len(runs)+2)
+	for _, run := range runs {
+		status := strings.ReplaceAll(shownLine(run.Standing.Status), "_", " ")
+		if status == "" {
+			status = "not read yet"
+		}
+		line := fmt.Sprintf("• %s on %s: %s, started %s. %s", shownLine(run.Run), run.Target, status,
+			run.Started.Local().Format("2006-01-02 15:04"), strs.Sentence(strs.Clip(shownLine(run.Text), 80)))
+		if run.Standing.Waiting > 0 {
+			line += " Waiting on " + strs.Count(run.Standing.Waiting, "approval") + "."
+		}
+		if run.Problem != "" {
+			line += " Last read failed: " + strs.Sentence(shownLine(run.Problem))
+		}
+		lines = append(lines, line)
+	}
+	return strings.Join(append(lines, "", "/peers status <peer> <run> reads a run again, and /peers forget <peer> <run> forgets one."),
+		"\n"), nil
+}
+
+// forgot forgets a run started on a peer.
+func (v *Verbs) forgot(c *call) (string, error) {
+	target, run, err := c.run()
+	if err != nil {
+		return "", err
+	}
+	forgot, err := v.peers.Forget(c.from.Config, target, run)
+	if err != nil {
+		return "", err
+	}
+	if !forgot {
+		return "", fmt.Errorf("No run %s was started on %s from this profile. /peers runs lists the runs it keeps.", shownLine(run), target)
+	}
+	return "Forgot run " + shownLine(run) + " on " + target + ". It goes on on the peer.", nil
+}
+
 // stopped cancels a remote run and returns its updated status.
 func (v *Verbs) stopped(c *call) (string, error) {
 	target, run, err := c.run()
@@ -396,10 +460,10 @@ func standingSaid(standing peers.Standing) string {
 	if standing.Waiting > 0 {
 		lines = append(lines, fmt.Sprintf("Waiting on %s.", strs.Count(standing.Waiting, "approval")))
 	}
-	if output := term.SanitizeDisplay(standing.Output); output != "" {
+	if output := safetext.SanitizeDisplay(standing.Output); output != "" {
 		lines = append(lines, output)
 	}
-	if failure := term.SanitizeDisplay(standing.Error); failure != "" {
+	if failure := safetext.SanitizeDisplay(standing.Error); failure != "" {
 		lines = append(lines, strs.Full(failure))
 	}
 	return strings.Join(lines, "\n")
@@ -407,5 +471,5 @@ func standingSaid(standing peers.Standing) string {
 
 // shownLine sanitizes remote text into a single display-safe line.
 func shownLine(text string) string {
-	return strs.Line(term.SanitizeDisplay(text))
+	return strs.Line(safetext.SanitizeDisplay(text))
 }

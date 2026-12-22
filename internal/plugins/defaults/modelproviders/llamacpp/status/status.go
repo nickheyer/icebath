@@ -54,7 +54,7 @@ func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 	}
 	rows := []status.Row{server}
 	engineRow := status.Row{Label: "llama.cpp engine", Value: "None installed", Mark: status.Warn,
-		Notes: []string{"Install a compatible engine in /llamacpp."}}
+		Notes: []string{"Run /llamacpp install to install a compatible engine."}}
 	if o.Picked {
 		engineRow = status.Row{Label: "llama.cpp engine", Value: fmt.Sprintf("%s, build %s", o.Pick.Backend.Title, o.Pick.Version),
 			Mark: status.Good}

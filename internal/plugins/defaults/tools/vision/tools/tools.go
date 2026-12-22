@@ -180,6 +180,7 @@ func (r *registrant) Tools() []tools.Def {
 			// Loading an image natively needs no question.
 			Guides:   []string{"question"},
 			Handler:  r.vision,
+			Returns:  lookReturns(),
 			Effect:   tools.ReadOnly,
 			Parallel: true,
 			// A hosted profile reads its media only inside its own sandbox and only into memory.
@@ -215,6 +216,7 @@ func (r *registrant) Tools() []tools.Def {
 			// Without a question the video is described in full.
 			Guides:    []string{"question"},
 			Handler:   r.video,
+			Returns:   lookReturns(),
 			Sandboxed: true,
 			Check: func(env *tools.Env) bool {
 				return env.Config.GetBool(visionconfig.Video) && (env.Aux == nil || env.Aux.Resolves(context.Background(), visionconfig.VideoTask))
@@ -606,6 +608,17 @@ func thumbnail(data []byte) string {
 		return ""
 	}
 	return generation.DataURL(mime, small)
+}
+
+// lookReturns is the shape of a vision_analyze or video_analyze result when a vision model looked for the session's model. A model
+// that sees images itself gets the image with a text note instead, which is not JSON.
+func lookReturns() map[string]any {
+	return tools.Returned("", []string{"success", "analysis"}, map[string]any{
+		"success":    tools.Property("boolean", "True when the vision model answered."),
+		"analysis":   tools.Property("string", "The vision model's answer, or why it could not answer."),
+		"scale_note": tools.Property("string", "How the image was scaled or cut before it was looked at."),
+		"error":      tools.Property("string", "Why the vision model could not answer."),
+	})
 }
 
 // failure formats a JSON tool error response.

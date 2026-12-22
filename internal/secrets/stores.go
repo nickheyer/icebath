@@ -23,6 +23,8 @@ type State struct {
 	// TokenEnv is the unexpanded credential variable name, and TokenSet reports whether it is non-empty.
 	TokenEnv string
 	TokenSet bool
+	// Facts is what a Describer store says about itself
+	Facts []Fact
 }
 
 // Needer is implemented by stores that report missing prerequisites such as binaries or sign-in state.
@@ -71,6 +73,9 @@ func (h *Secrets) standing(ctx context.Context, cfg, plain *config.Config, env m
 	}
 	if needer, ok := source.(Needer); ok {
 		state.Needs, state.Lacks = needer.Needs(ctx, Fetch{Config: plain, Env: maps.Clone(env), Fresh: fresh})
+	}
+	if describer, ok := source.(Describer); ok {
+		state.Facts = describer.Describe(ctx, Fetch{Config: plain, Env: maps.Clone(env), Fresh: fresh})
 	}
 	if spec.Shape == Mapped {
 		state.Fills = len(valid(spec, h.Bindings(cfg, spec.Name)))
@@ -183,6 +188,44 @@ func (h *Secrets) Bind(cfg *config.Config, name, variable, reference string) err
 	}
 	h.Reset(cfg)
 	return nil
+}
+
+// Add maps a variable the store does not map yet, as Bind does, and refuses one it maps, so adding a variable never replaces a mapping.
+func (h *Secrets) Add(cfg *config.Config, name, variable, reference string) error {
+	spec, err := h.mapped(cfg, name)
+	if err != nil {
+		return err
+	}
+	if variable = strings.TrimSpace(variable); variable != "" {
+		if _, bound := h.WrittenBindings(cfg, name)[variable]; bound {
+			return fmt.Errorf("%s already maps %s. Change its reference instead of adding it again.", spec.Label, variable)
+		}
+	}
+	return h.Bind(cfg, name, variable, reference)
+}
+
+// Rename renames a variable a mapped store fills to to, keeping its reference as written, and resets the cache. It refuses a variable
+// the store does not map and a name it maps already.
+func (h *Secrets) Rename(cfg *config.Config, name, variable, to string) error {
+	spec, err := h.mapped(cfg, name)
+	if err != nil {
+		return err
+	}
+	variable, to = strings.TrimSpace(variable), strings.TrimSpace(to)
+	bindings := h.WrittenBindings(cfg, name)
+	if _, bound := bindings[variable]; !bound {
+		return fmt.Errorf("%s does not map %s.", spec.Label, variable)
+	}
+	if err := checkVariable(to); err != nil {
+		return err
+	}
+	if to == variable {
+		return nil
+	}
+	if _, taken := bindings[to]; taken {
+		return fmt.Errorf("%s already maps %s.", spec.Label, to)
+	}
+	return cfg.Rename(secretsconfig.Of(name, secretsconfig.Env)+"."+variable, to)
 }
 
 // Unbind removes a variable mapping from a mapped store and resets the cache.

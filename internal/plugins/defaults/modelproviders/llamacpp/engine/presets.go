@@ -112,7 +112,9 @@ func (e *Engine) setWindow(model string, window int) {
 	if data, err := json.MarshalIndent(all, "", "  "); err == nil {
 		if err := fsx.Write(filepath.Join(e.Dir(), "windows.json"), data, 0o644); err != nil {
 			log.Warn().Err(err).Msg("Failed to save model context window override")
+			return
 		}
+		e.shift()
 	}
 }
 
@@ -226,7 +228,7 @@ func (e *Engine) preset(model Model, b Budget, live *Budget, residents, build in
 
 // needsText formats the engine update prompt for a model with a rejected architecture.
 func needsText(model Model) string {
-	return fmt.Sprintf("%s requires llama.cpp %s or newer for the %s architecture. Update the engine in Programs.", model.ID, model.Needs,
+	return fmt.Sprintf("%s requires llama.cpp %s or newer for the %s architecture. Update the engine with /programs update.", model.ID, model.Needs,
 		model.Facts.Architecture)
 }
 
@@ -423,6 +425,7 @@ func (e *Engine) writePresets(build, residents int, backend string) (string, err
 	if err := fsx.Write(path, []byte(render(presets)), 0o600); err != nil {
 		return "", fmt.Errorf("Failed to write model presets to %s: %w", path, err)
 	}
+	e.shift()
 	for _, p := range presets {
 		if p.Refusal != "" {
 			log.Warn().Str("model", p.ID).Msg(p.Refusal)
@@ -480,6 +483,7 @@ func (e *Engine) refit(ctx context.Context, r Record) bool {
 		log.Warn().Err(err).Msg("Failed to write updated model presets")
 		return false
 	}
+	e.shift()
 	if err := e.reload(ctx, r); err != nil {
 		log.Warn().Err(err).Msg("Failed to reload updated model presets")
 		return false
@@ -516,6 +520,7 @@ func (e *Engine) grow(ctx context.Context, r Record, model Model, tokens int, te
 	if err := fsx.Write(e.PresetsPath(), []byte(text), 0o600); err != nil {
 		return err
 	}
+	e.shift()
 	granted, ok := e.Decisions()[model.ID]
 	if !ok || granted.Window < growth.Next {
 		e.setWindow(model.ID, decision.Window)

@@ -7,6 +7,7 @@
 package runnerv1
 
 import (
+	_ "github.com/nickheyer/icebath/v2/pkg/gen/icebath/options/v1"
 	v1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
@@ -66,7 +67,15 @@ type Service struct {
 	Said   string `protobuf:"bytes,24,opt,name=said,proto3" json:"said,omitempty"`
 	Unwell string `protobuf:"bytes,25,opt,name=unwell,proto3" json:"unwell,omitempty"`
 	// Maximum graceful shutdown duration.
-	Limit         *durationpb.Duration `protobuf:"bytes,26,opt,name=limit,proto3" json:"limit,omitempty"`
+	Limit *durationpb.Duration `protobuf:"bytes,26,opt,name=limit,proto3" json:"limit,omitempty"`
+	// Health verdict: "failed" when it stopped for good, went past its stop timeout or ended three runs in a row within ten seconds each,
+	// "stopped" when the user stopped it or nothing wants it running, "unwell" when unwell says why it does not work as wanted, and "well"
+	// otherwise.
+	Health string `protobuf:"bytes,27,opt,name=health,proto3" json:"health,omitempty"`
+	// Control verbs (ControlRequest.verb) that change the service as it stands: "restart" and "down" while it is wanted, "up" while it is
+	// not, and "once" unless it already runs once. A service of another instance (elsewhere) takes them with ControlRequest.pid set to its
+	// pid.
+	Verbs         []string `protobuf:"bytes,28,rep,name=verbs,proto3" json:"verbs,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -283,10 +292,25 @@ func (x *Service) GetLimit() *durationpb.Duration {
 	return nil
 }
 
+func (x *Service) GetHealth() string {
+	if x != nil {
+		return x.Health
+	}
+	return ""
+}
+
+func (x *Service) GetVerbs() []string {
+	if x != nil {
+		return x.Verbs
+	}
+	return nil
+}
+
 // Termination summary for a service run.
 type End struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	At    *timestamppb.Timestamp `protobuf:"bytes,1,opt,name=at,proto3" json:"at,omitempty"`
+	// When the run ended.
+	At *timestamppb.Timestamp `protobuf:"bytes,1,opt,name=at,proto3" json:"at,omitempty"`
 	// Run duration.
 	Ran *durationpb.Duration `protobuf:"bytes,2,opt,name=ran,proto3" json:"ran,omitempty"`
 	// Termination kind: "stopped", "returned", "failed", "panicked", or "down".
@@ -355,6 +379,8 @@ func (x *End) GetCause() string {
 	return ""
 }
 
+// Asks for the background services (Services, WatchServices). A profile-scoped connection sees only the services that work on its
+// profile.
 type ServicesRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	unknownFields protoimpl.UnknownFields
@@ -391,6 +417,7 @@ func (*ServicesRequest) Descriptor() ([]byte, []int) {
 	return file_icebath_runner_v1_runner_proto_rawDescGZIP(), []int{2}
 }
 
+// Background services of this instance and its peers.
 type ServicesResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Services in this instance (registration order) followed by services in peer instances.
@@ -436,13 +463,18 @@ func (x *ServicesResponse) GetServices() []*Service {
 	return nil
 }
 
+// Asks a background service to change state.
 type ControlRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Name  string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	// Service identifier (Service.name).
+	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
 	// Action verb: "up", "down", "once", or "restart".
 	Verb string `protobuf:"bytes,2,opt,name=verb,proto3" json:"verb,omitempty"`
 	// Target icebath PID (0 targets the responding instance; "up" and "down" apply across all local instances).
-	Pid           int32 `protobuf:"varint,3,opt,name=pid,proto3" json:"pid,omitempty"`
+	Pid int32 `protobuf:"varint,3,opt,name=pid,proto3" json:"pid,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,4,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -498,6 +530,14 @@ func (x *ControlRequest) GetPid() int32 {
 	return 0
 }
 
+func (x *ControlRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+// Outcome of a Control call.
 type ControlResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// One-sentence action summary.
@@ -543,6 +583,7 @@ func (x *ControlResponse) GetDone() string {
 	return ""
 }
 
+// Asks to wait until services reach a state.
 type WaitRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Service names to wait for; empty waits for all services in the target instance.
@@ -624,10 +665,12 @@ func (x *WaitRequest) GetPid() int32 {
 	return 0
 }
 
+// Outcome of a Wait call.
 type WaitResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// True if the wait condition was satisfied before the timeout.
-	Met           bool       `protobuf:"varint,1,opt,name=met,proto3" json:"met,omitempty"`
+	Met bool `protobuf:"varint,1,opt,name=met,proto3" json:"met,omitempty"`
+	// The waited-for services as they stood when the wait ended.
 	Services      []*Service `protobuf:"bytes,2,rep,name=services,proto3" json:"services,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -677,20 +720,25 @@ func (x *WaitResponse) GetServices() []*Service {
 	return nil
 }
 
+// One unattended run, such as a scheduled job's run or a webhook's.
 type Run struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Id    string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	// Run ID, passed to Cancel.
+	Id string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
 	// Trigger source identifier and display title.
 	Source      string `protobuf:"bytes,2,opt,name=source,proto3" json:"source,omitempty"`
 	SourceTitle string `protobuf:"bytes,3,opt,name=source_title,json=sourceTitle,proto3" json:"source_title,omitempty"`
-	Title       string `protobuf:"bytes,4,opt,name=title,proto3" json:"title,omitempty"`
+	// Run title, such as the job name.
+	Title string `protobuf:"bytes,4,opt,name=title,proto3" json:"title,omitempty"`
 	// Session ID; empty before a session is assigned.
 	Session string `protobuf:"bytes,5,opt,name=session,proto3" json:"session,omitempty"`
 	// Run state: "waiting", "running", "left" (orphaned and awaiting pickup), "done", "failed", "stopped", or "interrupted".
-	State   string                 `protobuf:"bytes,6,opt,name=state,proto3" json:"state,omitempty"`
+	State string `protobuf:"bytes,6,opt,name=state,proto3" json:"state,omitempty"`
+	// When the run was queued, and when it ended (unset while it is active).
 	Started *timestamppb.Timestamp `protobuf:"bytes,7,opt,name=started,proto3" json:"started,omitempty"`
 	Ended   *timestamppb.Timestamp `protobuf:"bytes,8,opt,name=ended,proto3" json:"ended,omitempty"`
-	Failure string                 `protobuf:"bytes,9,opt,name=failure,proto3" json:"failure,omitempty"`
+	// Why the run failed or stopped; empty for a run that is active or finished well.
+	Failure string `protobuf:"bytes,9,opt,name=failure,proto3" json:"failure,omitempty"`
 	// Truncated prefix of the run reply.
 	Reply string `protobuf:"bytes,10,opt,name=reply,proto3" json:"reply,omitempty"`
 	// Comma-separated delivery target addresses.
@@ -700,7 +748,10 @@ type Run struct {
 	// True if the run belongs to another local instance (cancellation propagates within seconds).
 	Elsewhere bool `protobuf:"varint,13,opt,name=elsewhere,proto3" json:"elsewhere,omitempty"`
 	// 1-based attempt number (increments when resumed after a process restart).
-	Attempt       int32 `protobuf:"varint,14,opt,name=attempt,proto3" json:"attempt,omitempty"`
+	Attempt int32 `protobuf:"varint,14,opt,name=attempt,proto3" json:"attempt,omitempty"`
+	// Delivery targets of deliver labelled for a person, one label per address joined by ", ": "Nowhere" for local or no address,
+	// "Origin", "Every home chat" for all, a target's title followed by the address suffix, or the address itself for an unknown kind.
+	DeliverShown  string `protobuf:"bytes,15,opt,name=deliver_shown,json=deliverShown,proto3" json:"deliver_shown,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -833,16 +884,27 @@ func (x *Run) GetAttempt() int32 {
 	return 0
 }
 
+func (x *Run) GetDeliverShown() string {
+	if x != nil {
+		return x.DeliverShown
+	}
+	return ""
+}
+
+// Delivery of a run's result to one target address.
 type Sending struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Address string                 `protobuf:"bytes,1,opt,name=address,proto3" json:"address,omitempty"`
-	Tries   int32                  `protobuf:"varint,2,opt,name=tries,proto3" json:"tries,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Delivery target address, such as "telegram" or "file:~/digest.md".
+	Address string `protobuf:"bytes,1,opt,name=address,proto3" json:"address,omitempty"`
+	// Delivery tries made so far.
+	Tries int32 `protobuf:"varint,2,opt,name=tries,proto3" json:"tries,omitempty"`
 	// Error from the last failed attempt, empty once delivered; a delivered payload keeps the note for a part that did not arrive, such as
 	// a withheld attachment.
 	Error string `protobuf:"bytes,3,opt,name=error,proto3" json:"error,omitempty"`
 	// Next scheduled retry time; unset if no retry is planned.
-	Next      *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=next,proto3" json:"next,omitempty"`
-	Delivered bool                   `protobuf:"varint,5,opt,name=delivered,proto3" json:"delivered,omitempty"`
+	Next *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=next,proto3" json:"next,omitempty"`
+	// True once the payload reached the target.
+	Delivered bool `protobuf:"varint,5,opt,name=delivered,proto3" json:"delivered,omitempty"`
 	// Delivery ID passed to Resend and Drop.
 	Id string `protobuf:"bytes,6,opt,name=id,proto3" json:"id,omitempty"`
 	// True if delivery status is uncertain because the process exited mid-send.
@@ -850,7 +912,13 @@ type Sending struct {
 	// Reason delivery is paused without retry (e.g. icebath paused); empty when active.
 	Held string `protobuf:"bytes,8,opt,name=held,proto3" json:"held,omitempty"`
 	// True if the payload is a run-failure notification.
-	Failure       bool `protobuf:"varint,9,opt,name=failure,proto3" json:"failure,omitempty"`
+	Failure bool `protobuf:"varint,9,opt,name=failure,proto3" json:"failure,omitempty"`
+	// True when Resend accepts the delivery: the delivery queue holds it as failed or as of unknown outcome.
+	Resendable bool `protobuf:"varint,10,opt,name=resendable,proto3" json:"resendable,omitempty"`
+	// True when Drop accepts the delivery: the delivery queue holds it waiting for a try.
+	Droppable bool `protobuf:"varint,11,opt,name=droppable,proto3" json:"droppable,omitempty"`
+	// Address labelled for a person, as Run.deliver_shown labels each address.
+	Shown         string `protobuf:"bytes,12,opt,name=shown,proto3" json:"shown,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -948,10 +1016,32 @@ func (x *Sending) GetFailure() bool {
 	return false
 }
 
+func (x *Sending) GetResendable() bool {
+	if x != nil {
+		return x.Resendable
+	}
+	return false
+}
+
+func (x *Sending) GetDroppable() bool {
+	if x != nil {
+		return x.Droppable
+	}
+	return false
+}
+
+func (x *Sending) GetShown() string {
+	if x != nil {
+		return x.Shown
+	}
+	return ""
+}
+
 // Ledger record for a single run attempt or delivery try.
 type Attempt struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Id    string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	// Ledger record ID.
+	Id string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
 	// Record kind: "run" or "delivery".
 	Kind string `protobuf:"bytes,2,opt,name=kind,proto3" json:"kind,omitempty"`
 	// Run ID (empty for standalone deliveries), trigger source/origin identifiers, and display title.
@@ -967,18 +1057,21 @@ type Attempt struct {
 	Status string `protobuf:"bytes,9,opt,name=status,proto3" json:"status,omitempty"`
 	// Scheduled occurrence timestamp; unset for non-scheduled runs.
 	Scheduled *timestamppb.Timestamp `protobuf:"bytes,10,opt,name=scheduled,proto3" json:"scheduled,omitempty"`
-	Claimed   *timestamppb.Timestamp `protobuf:"bytes,11,opt,name=claimed,proto3" json:"claimed,omitempty"`
-	Started   *timestamppb.Timestamp `protobuf:"bytes,12,opt,name=started,proto3" json:"started,omitempty"`
-	Finished  *timestamppb.Timestamp `protobuf:"bytes,13,opt,name=finished,proto3" json:"finished,omitempty"`
+	// When the attempt was claimed, started and finished; unset until each happens.
+	Claimed  *timestamppb.Timestamp `protobuf:"bytes,11,opt,name=claimed,proto3" json:"claimed,omitempty"`
+	Started  *timestamppb.Timestamp `protobuf:"bytes,12,opt,name=started,proto3" json:"started,omitempty"`
+	Finished *timestamppb.Timestamp `protobuf:"bytes,13,opt,name=finished,proto3" json:"finished,omitempty"`
 	// Timestamp of the last recorded progress.
 	Progress *timestamppb.Timestamp `protobuf:"bytes,14,opt,name=progress,proto3" json:"progress,omitempty"`
-	Error    string                 `protobuf:"bytes,15,opt,name=error,proto3" json:"error,omitempty"`
+	// Why the attempt failed; empty when it did not.
+	Error string `protobuf:"bytes,15,opt,name=error,proto3" json:"error,omitempty"`
 	// Host-initiated halt reason and provider failure classification.
 	Halt  string `protobuf:"bytes,16,opt,name=halt,proto3" json:"halt,omitempty"`
 	Cause string `protobuf:"bytes,17,opt,name=cause,proto3" json:"cause,omitempty"`
 	// Whether a subprocess ran and its exit code.
-	Exited       bool    `protobuf:"varint,18,opt,name=exited,proto3" json:"exited,omitempty"`
-	Exit         int32   `protobuf:"varint,19,opt,name=exit,proto3" json:"exit,omitempty"`
+	Exited bool  `protobuf:"varint,18,opt,name=exited,proto3" json:"exited,omitempty"`
+	Exit   int32 `protobuf:"varint,19,opt,name=exit,proto3" json:"exit,omitempty"`
+	// Tokens the attempt sent and received, and what they cost.
 	InputTokens  int64   `protobuf:"varint,20,opt,name=input_tokens,json=inputTokens,proto3" json:"input_tokens,omitempty"`
 	OutputTokens int64   `protobuf:"varint,21,opt,name=output_tokens,json=outputTokens,proto3" json:"output_tokens,omitempty"`
 	Cost         float64 `protobuf:"fixed64,22,opt,name=cost,proto3" json:"cost,omitempty"`
@@ -1216,6 +1309,7 @@ func (x *Attempt) GetReason() string {
 	return ""
 }
 
+// Asks the run ledger for attempts.
 type AttemptsRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Target profile name; defaults to the active profile when empty.
@@ -1339,9 +1433,14 @@ func (x *AttemptsRequest) GetStatus() string {
 	return ""
 }
 
+// One page of ledger attempts.
 type AttemptsResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Attempts      []*Attempt             `protobuf:"bytes,1,rep,name=attempts,proto3" json:"attempts,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Matching attempts, newest first, one page of at most the request's limit.
+	Attempts []*Attempt `protobuf:"bytes,1,rep,name=attempts,proto3" json:"attempts,omitempty"`
+	// Number of attempts matching the request's filters across every page, ignoring before, limit and offset, so a client knows whether
+	// more pages exist.
+	Total         int32 `protobuf:"varint,2,opt,name=total,proto3" json:"total,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1383,6 +1482,14 @@ func (x *AttemptsResponse) GetAttempts() []*Attempt {
 	return nil
 }
 
+func (x *AttemptsResponse) GetTotal() int32 {
+	if x != nil {
+		return x.Total
+	}
+	return 0
+}
+
+// Asks which run made a session.
 type RunOfRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Target profile name; defaults to the active profile when empty.
@@ -1437,6 +1544,7 @@ func (x *RunOfRequest) GetSession() string {
 	return ""
 }
 
+// The run attempt behind a session.
 type RunOfResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// False if no run attempt matches the session or its compression chain.
@@ -1491,6 +1599,7 @@ func (x *RunOfResponse) GetAttempt() *Attempt {
 	return nil
 }
 
+// Asks for the runs of a source and origin.
 type RunsRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Target profile name; defaults to the active profile when empty.
@@ -1625,9 +1734,11 @@ func (x *RunSession) GetSession() *v1.Session {
 	return nil
 }
 
+// Runs of a source and origin.
 type RunsResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Runs          []*RunSession          `protobuf:"bytes,1,rep,name=runs,proto3" json:"runs,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Runs, newest first.
+	Runs          []*RunSession `protobuf:"bytes,1,rep,name=runs,proto3" json:"runs,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1671,25 +1782,37 @@ func (x *RunsResponse) GetRuns() []*RunSession {
 
 // Queued delivery record for a single target.
 type Queued struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Id      string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	Run     string                 `protobuf:"bytes,2,opt,name=run,proto3" json:"run,omitempty"`
-	Source  string                 `protobuf:"bytes,3,opt,name=source,proto3" json:"source,omitempty"`
-	Origin  string                 `protobuf:"bytes,4,opt,name=origin,proto3" json:"origin,omitempty"`
-	Title   string                 `protobuf:"bytes,5,opt,name=title,proto3" json:"title,omitempty"`
-	Address string                 `protobuf:"bytes,6,opt,name=address,proto3" json:"address,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Delivery ID passed to Resend and Drop.
+	Id string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	// Run ID (empty for a standalone delivery), trigger source and origin identifiers, and display title.
+	Run    string `protobuf:"bytes,2,opt,name=run,proto3" json:"run,omitempty"`
+	Source string `protobuf:"bytes,3,opt,name=source,proto3" json:"source,omitempty"`
+	Origin string `protobuf:"bytes,4,opt,name=origin,proto3" json:"origin,omitempty"`
+	Title  string `protobuf:"bytes,5,opt,name=title,proto3" json:"title,omitempty"`
+	// Delivery target address.
+	Address string `protobuf:"bytes,6,opt,name=address,proto3" json:"address,omitempty"`
 	// Whether the payload is a failure notification and whether the target deduplicates deliveries.
 	Failure bool `protobuf:"varint,7,opt,name=failure,proto3" json:"failure,omitempty"`
 	Keyed   bool `protobuf:"varint,8,opt,name=keyed,proto3" json:"keyed,omitempty"`
 	// Delivery state: "waiting", "sending", "delivered", "failed", or "unknown".
-	State string                 `protobuf:"bytes,9,opt,name=state,proto3" json:"state,omitempty"`
+	State string `protobuf:"bytes,9,opt,name=state,proto3" json:"state,omitempty"`
+	// Tries made so far, and when the next try is due (unset when none is planned).
 	Tries int32                  `protobuf:"varint,10,opt,name=tries,proto3" json:"tries,omitempty"`
 	Next  *timestamppb.Timestamp `protobuf:"bytes,11,opt,name=next,proto3" json:"next,omitempty"`
-	Error string                 `protobuf:"bytes,12,opt,name=error,proto3" json:"error,omitempty"`
+	// Error from the last failed try.
+	Error string `protobuf:"bytes,12,opt,name=error,proto3" json:"error,omitempty"`
 	// Pause reason when paused without retry; empty when active.
-	Held          string                 `protobuf:"bytes,13,opt,name=held,proto3" json:"held,omitempty"`
-	Created       *timestamppb.Timestamp `protobuf:"bytes,14,opt,name=created,proto3" json:"created,omitempty"`
-	Updated       *timestamppb.Timestamp `protobuf:"bytes,15,opt,name=updated,proto3" json:"updated,omitempty"`
+	Held string `protobuf:"bytes,13,opt,name=held,proto3" json:"held,omitempty"`
+	// When the delivery was queued and last changed.
+	Created *timestamppb.Timestamp `protobuf:"bytes,14,opt,name=created,proto3" json:"created,omitempty"`
+	Updated *timestamppb.Timestamp `protobuf:"bytes,15,opt,name=updated,proto3" json:"updated,omitempty"`
+	// True when Resend accepts the delivery: its state is "failed" or "unknown".
+	Resendable bool `protobuf:"varint,16,opt,name=resendable,proto3" json:"resendable,omitempty"`
+	// True when Drop accepts the delivery: its state is "waiting".
+	Droppable bool `protobuf:"varint,17,opt,name=droppable,proto3" json:"droppable,omitempty"`
+	// Address labelled for a person, as Run.deliver_shown labels each address.
+	Shown         string `protobuf:"bytes,18,opt,name=shown,proto3" json:"shown,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1829,6 +1952,28 @@ func (x *Queued) GetUpdated() *timestamppb.Timestamp {
 	return nil
 }
 
+func (x *Queued) GetResendable() bool {
+	if x != nil {
+		return x.Resendable
+	}
+	return false
+}
+
+func (x *Queued) GetDroppable() bool {
+	if x != nil {
+		return x.Droppable
+	}
+	return false
+}
+
+func (x *Queued) GetShown() string {
+	if x != nil {
+		return x.Shown
+	}
+	return ""
+}
+
+// Asks for a profile's queued deliveries.
 type DeliveriesRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Target profile name; defaults to the active profile when empty.
@@ -1901,9 +2046,11 @@ func (x *DeliveriesRequest) GetLimit() int32 {
 	return 0
 }
 
+// Queued deliveries of a profile.
 type DeliveriesResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Deliveries    []*Queued              `protobuf:"bytes,1,rep,name=deliveries,proto3" json:"deliveries,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Deliveries, newest first.
+	Deliveries    []*Queued `protobuf:"bytes,1,rep,name=deliveries,proto3" json:"deliveries,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1945,10 +2092,16 @@ func (x *DeliveriesResponse) GetDeliveries() []*Queued {
 	return nil
 }
 
+// Asks to send a delivery again.
 type ResendRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Profile       string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	Id            string                 `protobuf:"bytes,2,opt,name=id,proto3" json:"id,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile name; defaults to the active profile when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Delivery ID (Sending.id or Queued.id).
+	Id string `protobuf:"bytes,2,opt,name=id,proto3" json:"id,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,3,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1997,6 +2150,14 @@ func (x *ResendRequest) GetId() string {
 	return ""
 }
 
+func (x *ResendRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+// Outcome of a Resend call.
 type ResendResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// One-sentence action summary.
@@ -2042,10 +2203,16 @@ func (x *ResendResponse) GetDone() string {
 	return ""
 }
 
+// Asks to discard a delivery that waits for a try.
 type DropRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Profile       string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	Id            string                 `protobuf:"bytes,2,opt,name=id,proto3" json:"id,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile name; defaults to the active profile when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Delivery ID (Sending.id or Queued.id).
+	Id string `protobuf:"bytes,2,opt,name=id,proto3" json:"id,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,3,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2094,6 +2261,14 @@ func (x *DropRequest) GetId() string {
 	return ""
 }
 
+func (x *DropRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+// Outcome of a Drop call.
 type DropResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// One-sentence action summary.
@@ -2139,6 +2314,7 @@ func (x *DropResponse) GetDone() string {
 	return ""
 }
 
+// Asks for a profile's runs (List, Watch).
 type ListRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Target profile name; defaults to the active profile when empty.
@@ -2184,10 +2360,13 @@ func (x *ListRequest) GetProfile() string {
 	return ""
 }
 
+// A profile's runs.
 type ListResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Live          []*Run                 `protobuf:"bytes,1,rep,name=live,proto3" json:"live,omitempty"`
-	Recent        []*Run                 `protobuf:"bytes,2,rep,name=recent,proto3" json:"recent,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Active runs across all icebath instances, oldest first.
+	Live []*Run `protobuf:"bytes,1,rep,name=live,proto3" json:"live,omitempty"`
+	// Recently finished runs, newest first, up to the profile's history limit.
+	Recent        []*Run `protobuf:"bytes,2,rep,name=recent,proto3" json:"recent,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2236,14 +2415,19 @@ func (x *ListResponse) GetRecent() []*Run {
 	return nil
 }
 
+// Asks to stop a run.
 type CancelRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Target profile name; defaults to the active profile when empty.
 	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	Id      string `protobuf:"bytes,2,opt,name=id,proto3" json:"id,omitempty"`
+	// Run ID (Run.id).
+	Id string `protobuf:"bytes,2,opt,name=id,proto3" json:"id,omitempty"`
 	// Why the run is stopped, shown in its history and failure notice; a generic reason is used when empty. A second request for a run
 	// already asked to stop keeps the first reason.
-	Reason        string `protobuf:"bytes,3,opt,name=reason,proto3" json:"reason,omitempty"`
+	Reason string `protobuf:"bytes,3,opt,name=reason,proto3" json:"reason,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,4,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2299,6 +2483,14 @@ func (x *CancelRequest) GetReason() string {
 	return ""
 }
 
+func (x *CancelRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+// Outcome of a Cancel call.
 type CancelResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// One-sentence summary of what happened.
@@ -2364,7 +2556,8 @@ type DeadTarget struct {
 	// Delivery address that was refused.
 	Address string `protobuf:"bytes,4,opt,name=address,proto3" json:"address,omitempty"`
 	// Refusal reported by the target.
-	Reason string                 `protobuf:"bytes,5,opt,name=reason,proto3" json:"reason,omitempty"`
+	Reason string `protobuf:"bytes,5,opt,name=reason,proto3" json:"reason,omitempty"`
+	// When the destination was marked gone.
 	Marked *timestamppb.Timestamp `protobuf:"bytes,6,opt,name=marked,proto3" json:"marked,omitempty"`
 	// When deliveries try the target again even without a revive.
 	Expires       *timestamppb.Timestamp `protobuf:"bytes,7,opt,name=expires,proto3" json:"expires,omitempty"`
@@ -2451,6 +2644,7 @@ func (x *DeadTarget) GetExpires() *timestamppb.Timestamp {
 	return nil
 }
 
+// Asks for the delivery destinations marked gone.
 type DeadTargetsRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Target profile name; defaults to the active profile when empty.
@@ -2496,9 +2690,11 @@ func (x *DeadTargetsRequest) GetProfile() string {
 	return ""
 }
 
+// Delivery destinations marked gone.
 type DeadTargetsResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Targets       []*DeadTarget          `protobuf:"bytes,1,rep,name=targets,proto3" json:"targets,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Destinations, most recently marked first.
+	Targets       []*DeadTarget `protobuf:"bytes,1,rep,name=targets,proto3" json:"targets,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2540,11 +2736,16 @@ func (x *DeadTargetsResponse) GetTargets() []*DeadTarget {
 	return nil
 }
 
+// Asks to clear the gone mark of a delivery destination.
 type ReviveRequest struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile name; defaults to the active profile when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	// Registry key, or a delivery address that resolves to it.
-	Target        string `protobuf:"bytes,2,opt,name=target,proto3" json:"target,omitempty"`
+	Target string `protobuf:"bytes,2,opt,name=target,proto3" json:"target,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,3,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2593,6 +2794,14 @@ func (x *ReviveRequest) GetTarget() string {
 	return ""
 }
 
+func (x *ReviveRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+// Outcome of a Revive call.
 type ReviveResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// One-sentence action summary.
@@ -2638,11 +2847,14 @@ func (x *ReviveResponse) GetDone() string {
 	return ""
 }
 
+// A kind of delivery destination, the part of an address before ":".
 type Target struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Kind  string                 `protobuf:"bytes,1,opt,name=kind,proto3" json:"kind,omitempty"`
-	Title string                 `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
-	About string                 `protobuf:"bytes,3,opt,name=about,proto3" json:"about,omitempty"`
+	// Address prefix that names the target, such as "telegram" or "file".
+	Kind string `protobuf:"bytes,1,opt,name=kind,proto3" json:"kind,omitempty"`
+	// Display title and one-line description.
+	Title string `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
+	About string `protobuf:"bytes,3,opt,name=about,proto3" json:"about,omitempty"`
 	// Syntax description for the suffix after "<kind>:"; empty if the kind takes no suffix.
 	Rest          string `protobuf:"bytes,4,opt,name=rest,proto3" json:"rest,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -2707,6 +2919,7 @@ func (x *Target) GetRest() string {
 	return ""
 }
 
+// Asks for the delivery target kinds.
 type TargetsRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Target profile name; defaults to the active profile when empty.
@@ -2752,9 +2965,11 @@ func (x *TargetsRequest) GetProfile() string {
 	return ""
 }
 
+// Delivery target kinds a profile can deliver to.
 type TargetsResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Targets       []*Target              `protobuf:"bytes,1,rep,name=targets,proto3" json:"targets,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Targets, in registration order.
+	Targets       []*Target `protobuf:"bytes,1,rep,name=targets,proto3" json:"targets,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2796,10 +3011,13 @@ func (x *TargetsResponse) GetTargets() []*Target {
 	return nil
 }
 
+// Asks to check delivery addresses.
 type CheckRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Profile       string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	Addresses     string                 `protobuf:"bytes,2,opt,name=addresses,proto3" json:"addresses,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile name; defaults to the active profile when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Comma-separated delivery addresses, such as the value a delivery setting holds.
+	Addresses     string `protobuf:"bytes,2,opt,name=addresses,proto3" json:"addresses,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2848,10 +3066,18 @@ func (x *CheckRequest) GetAddresses() string {
 	return ""
 }
 
+// Outcome of a Check call.
 type CheckResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Validation error message; empty when all addresses are valid.
-	Problem       string `protobuf:"bytes,1,opt,name=problem,proto3" json:"problem,omitempty"`
+	// Validation error message of the first invalid address; empty when all addresses are valid.
+	Problem string `protobuf:"bytes,1,opt,name=problem,proto3" json:"problem,omitempty"`
+	// Each address of the request, in order, parsed, labelled and validated. A client completing an address of a target starts from
+	// rest when this list holds exactly one address of that target's kind.
+	Addresses []*Address `protobuf:"bytes,2,rep,name=addresses,proto3" json:"addresses,omitempty"`
+	// Option value of the "deliver" settings picker (ConfigService options of that picker kind) that the addresses select: the listed
+	// address they are, else the listed address ending in ":" that they complete. Empty when the request holds no address, several
+	// addresses, or one no listed value covers, so a client offers to type the addresses.
+	Marks         string `protobuf:"bytes,3,opt,name=marks,proto3" json:"marks,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2893,11 +3119,108 @@ func (x *CheckResponse) GetProblem() string {
 	return ""
 }
 
+func (x *CheckResponse) GetAddresses() []*Address {
+	if x != nil {
+		return x.Addresses
+	}
+	return nil
+}
+
+func (x *CheckResponse) GetMarks() string {
+	if x != nil {
+		return x.Marks
+	}
+	return ""
+}
+
+// One delivery address of a comma-separated list, parsed and labelled.
+type Address struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target kind as the target registers it, the reserved word itself ("local", "origin" or "all"), or the kind as written when no
+	// target has it.
+	Kind string `protobuf:"bytes,1,opt,name=kind,proto3" json:"kind,omitempty"`
+	// What follows "<kind>:", empty for a bare kind or a reserved word.
+	Rest string `protobuf:"bytes,2,opt,name=rest,proto3" json:"rest,omitempty"`
+	// Address labelled for a person, as Run.deliver_shown labels each address.
+	Shown string `protobuf:"bytes,3,opt,name=shown,proto3" json:"shown,omitempty"`
+	// The address as the list holds it, trimmed.
+	Address string `protobuf:"bytes,4,opt,name=address,proto3" json:"address,omitempty"`
+	// Why the address cannot be delivered to; empty when it is valid.
+	Problem       string `protobuf:"bytes,5,opt,name=problem,proto3" json:"problem,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Address) Reset() {
+	*x = Address{}
+	mi := &file_icebath_runner_v1_runner_proto_msgTypes[39]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Address) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Address) ProtoMessage() {}
+
+func (x *Address) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_runner_v1_runner_proto_msgTypes[39]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Address.ProtoReflect.Descriptor instead.
+func (*Address) Descriptor() ([]byte, []int) {
+	return file_icebath_runner_v1_runner_proto_rawDescGZIP(), []int{39}
+}
+
+func (x *Address) GetKind() string {
+	if x != nil {
+		return x.Kind
+	}
+	return ""
+}
+
+func (x *Address) GetRest() string {
+	if x != nil {
+		return x.Rest
+	}
+	return ""
+}
+
+func (x *Address) GetShown() string {
+	if x != nil {
+		return x.Shown
+	}
+	return ""
+}
+
+func (x *Address) GetAddress() string {
+	if x != nil {
+		return x.Address
+	}
+	return ""
+}
+
+func (x *Address) GetProblem() string {
+	if x != nil {
+		return x.Problem
+	}
+	return ""
+}
+
 var File_icebath_runner_v1_runner_proto protoreflect.FileDescriptor
 
 const file_icebath_runner_v1_runner_proto_rawDesc = "" +
 	"\n" +
-	"\x1eicebath/runner/v1/runner.proto\x12\x11icebath.runner.v1\x1a\x1egoogle/protobuf/duration.proto\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\"icebath/sessions/v1/sessions.proto\"\xe3\x05\n" +
+	"\x1eicebath/runner/v1/runner.proto\x12\x11icebath.runner.v1\x1a\x1egoogle/protobuf/duration.proto\x1a\x1fgoogle/protobuf/timestamp.proto\x1a icebath/options/v1/options.proto\x1a\"icebath/sessions/v1/sessions.proto\"\x91\x06\n" +
 	"\aService\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x14\n" +
 	"\x05title\x18\x02 \x01(\tR\x05title\x12\x14\n" +
@@ -2926,7 +3249,9 @@ const file_icebath_runner_v1_runner_proto_rawDesc = "" +
 	"\bprofiles\x18\x17 \x03(\tR\bprofiles\x12\x12\n" +
 	"\x04said\x18\x18 \x01(\tR\x04said\x12\x16\n" +
 	"\x06unwell\x18\x19 \x01(\tR\x06unwell\x12/\n" +
-	"\x05limit\x18\x1a \x01(\v2\x19.google.protobuf.DurationR\x05limit\"\x88\x01\n" +
+	"\x05limit\x18\x1a \x01(\v2\x19.google.protobuf.DurationR\x05limit\x12\x16\n" +
+	"\x06health\x18\x1b \x01(\tR\x06health\x12\x14\n" +
+	"\x05verbs\x18\x1c \x03(\tR\x05verbs\"\x88\x01\n" +
 	"\x03End\x12*\n" +
 	"\x02at\x18\x01 \x01(\v2\x1a.google.protobuf.TimestampR\x02at\x12+\n" +
 	"\x03ran\x18\x02 \x01(\v2\x19.google.protobuf.DurationR\x03ran\x12\x12\n" +
@@ -2934,11 +3259,13 @@ const file_icebath_runner_v1_runner_proto_rawDesc = "" +
 	"\x05cause\x18\x04 \x01(\tR\x05cause\"\x11\n" +
 	"\x0fServicesRequest\"J\n" +
 	"\x10ServicesResponse\x126\n" +
-	"\bservices\x18\x01 \x03(\v2\x1a.icebath.runner.v1.ServiceR\bservices\"J\n" +
+	"\bservices\x18\x01 \x03(\v2\x1a.icebath.runner.v1.ServiceR\bservices\"i\n" +
 	"\x0eControlRequest\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x12\n" +
 	"\x04verb\x18\x02 \x01(\tR\x04verb\x12\x10\n" +
-	"\x03pid\x18\x03 \x01(\x05R\x03pid\"%\n" +
+	"\x03pid\x18\x03 \x01(\x05R\x03pid\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x04 \x01(\tR\trequestId\"%\n" +
 	"\x0fControlResponse\x12\x12\n" +
 	"\x04done\x18\x01 \x01(\tR\x04done\"\x8e\x01\n" +
 	"\vWaitRequest\x12\x14\n" +
@@ -2949,7 +3276,7 @@ const file_icebath_runner_v1_runner_proto_rawDesc = "" +
 	"\x03pid\x18\x05 \x01(\x05R\x03pid\"X\n" +
 	"\fWaitResponse\x12\x10\n" +
 	"\x03met\x18\x01 \x01(\bR\x03met\x126\n" +
-	"\bservices\x18\x02 \x03(\v2\x1a.icebath.runner.v1.ServiceR\bservices\"\xb0\x03\n" +
+	"\bservices\x18\x02 \x03(\v2\x1a.icebath.runner.v1.ServiceR\bservices\"\xd5\x03\n" +
 	"\x03Run\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x16\n" +
 	"\x06source\x18\x02 \x01(\tR\x06source\x12!\n" +
@@ -2965,7 +3292,8 @@ const file_icebath_runner_v1_runner_proto_rawDesc = "" +
 	"\adeliver\x18\v \x01(\tR\adeliver\x12.\n" +
 	"\x04sent\x18\f \x03(\v2\x1a.icebath.runner.v1.SendingR\x04sent\x12\x1c\n" +
 	"\telsewhere\x18\r \x01(\bR\telsewhere\x12\x18\n" +
-	"\aattempt\x18\x0e \x01(\x05R\aattempt\"\xf5\x01\n" +
+	"\aattempt\x18\x0e \x01(\x05R\aattempt\x12#\n" +
+	"\rdeliver_shown\x18\x0f \x01(\tR\fdeliverShown\"\xc9\x02\n" +
 	"\aSending\x12\x18\n" +
 	"\aaddress\x18\x01 \x01(\tR\aaddress\x12\x14\n" +
 	"\x05tries\x18\x02 \x01(\x05R\x05tries\x12\x14\n" +
@@ -2975,7 +3303,13 @@ const file_icebath_runner_v1_runner_proto_rawDesc = "" +
 	"\x02id\x18\x06 \x01(\tR\x02id\x12\x18\n" +
 	"\aunknown\x18\a \x01(\bR\aunknown\x12\x12\n" +
 	"\x04held\x18\b \x01(\tR\x04held\x12\x18\n" +
-	"\afailure\x18\t \x01(\bR\afailure\"\xa7\x06\n" +
+	"\afailure\x18\t \x01(\bR\afailure\x12\x1e\n" +
+	"\n" +
+	"resendable\x18\n" +
+	" \x01(\bR\n" +
+	"resendable\x12\x1c\n" +
+	"\tdroppable\x18\v \x01(\bR\tdroppable\x12\x14\n" +
+	"\x05shown\x18\f \x01(\tR\x05shown\"\xa7\x06\n" +
 	"\aAttempt\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04kind\x18\x02 \x01(\tR\x04kind\x12\x10\n" +
@@ -3016,9 +3350,10 @@ const file_icebath_runner_v1_runner_proto_rawDesc = "" +
 	"\asession\x18\b \x01(\tR\asession\x12\x16\n" +
 	"\x06offset\x18\t \x01(\x05R\x06offset\x12\x16\n" +
 	"\x06status\x18\n" +
-	" \x01(\tR\x06status\"J\n" +
+	" \x01(\tR\x06status\"`\n" +
 	"\x10AttemptsResponse\x126\n" +
-	"\battempts\x18\x01 \x03(\v2\x1a.icebath.runner.v1.AttemptR\battempts\"B\n" +
+	"\battempts\x18\x01 \x03(\v2\x1a.icebath.runner.v1.AttemptR\battempts\x12\x14\n" +
+	"\x05total\x18\x02 \x01(\x05R\x05total\"B\n" +
 	"\fRunOfRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x18\n" +
 	"\asession\x18\x02 \x01(\tR\asession\"[\n" +
@@ -3036,7 +3371,7 @@ const file_icebath_runner_v1_runner_proto_rawDesc = "" +
 	"\aattempt\x18\x01 \x01(\v2\x1a.icebath.runner.v1.AttemptR\aattempt\x126\n" +
 	"\asession\x18\x02 \x01(\v2\x1c.icebath.sessions.v1.SessionR\asession\"A\n" +
 	"\fRunsResponse\x121\n" +
-	"\x04runs\x18\x01 \x03(\v2\x1d.icebath.runner.v1.RunSessionR\x04runs\"\xac\x03\n" +
+	"\x04runs\x18\x01 \x03(\v2\x1d.icebath.runner.v1.RunSessionR\x04runs\"\x80\x04\n" +
 	"\x06Queued\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x10\n" +
 	"\x03run\x18\x02 \x01(\tR\x03run\x12\x16\n" +
@@ -3053,7 +3388,12 @@ const file_icebath_runner_v1_runner_proto_rawDesc = "" +
 	"\x05error\x18\f \x01(\tR\x05error\x12\x12\n" +
 	"\x04held\x18\r \x01(\tR\x04held\x124\n" +
 	"\acreated\x18\x0e \x01(\v2\x1a.google.protobuf.TimestampR\acreated\x124\n" +
-	"\aupdated\x18\x0f \x01(\v2\x1a.google.protobuf.TimestampR\aupdated\"m\n" +
+	"\aupdated\x18\x0f \x01(\v2\x1a.google.protobuf.TimestampR\aupdated\x12\x1e\n" +
+	"\n" +
+	"resendable\x18\x10 \x01(\bR\n" +
+	"resendable\x12\x1c\n" +
+	"\tdroppable\x18\x11 \x01(\bR\tdroppable\x12\x14\n" +
+	"\x05shown\x18\x12 \x01(\tR\x05shown\"m\n" +
 	"\x11DeliveriesRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x10\n" +
 	"\x03run\x18\x02 \x01(\tR\x03run\x12\x16\n" +
@@ -3062,26 +3402,32 @@ const file_icebath_runner_v1_runner_proto_rawDesc = "" +
 	"\x12DeliveriesResponse\x129\n" +
 	"\n" +
 	"deliveries\x18\x01 \x03(\v2\x19.icebath.runner.v1.QueuedR\n" +
-	"deliveries\"9\n" +
+	"deliveries\"X\n" +
 	"\rResendRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x0e\n" +
-	"\x02id\x18\x02 \x01(\tR\x02id\"$\n" +
+	"\x02id\x18\x02 \x01(\tR\x02id\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x03 \x01(\tR\trequestId\"$\n" +
 	"\x0eResendResponse\x12\x12\n" +
-	"\x04done\x18\x01 \x01(\tR\x04done\"7\n" +
+	"\x04done\x18\x01 \x01(\tR\x04done\"V\n" +
 	"\vDropRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x0e\n" +
-	"\x02id\x18\x02 \x01(\tR\x02id\"\"\n" +
+	"\x02id\x18\x02 \x01(\tR\x02id\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x03 \x01(\tR\trequestId\"\"\n" +
 	"\fDropResponse\x12\x12\n" +
 	"\x04done\x18\x01 \x01(\tR\x04done\"'\n" +
 	"\vListRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\"j\n" +
 	"\fListResponse\x12*\n" +
 	"\x04live\x18\x01 \x03(\v2\x16.icebath.runner.v1.RunR\x04live\x12.\n" +
-	"\x06recent\x18\x02 \x03(\v2\x16.icebath.runner.v1.RunR\x06recent\"Q\n" +
+	"\x06recent\x18\x02 \x03(\v2\x16.icebath.runner.v1.RunR\x06recent\"p\n" +
 	"\rCancelRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x0e\n" +
 	"\x02id\x18\x02 \x01(\tR\x02id\x12\x16\n" +
-	"\x06reason\x18\x03 \x01(\tR\x06reason\"T\n" +
+	"\x06reason\x18\x03 \x01(\tR\x06reason\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x04 \x01(\tR\trequestId\"T\n" +
 	"\x0eCancelResponse\x12\x18\n" +
 	"\amessage\x18\x01 \x01(\tR\amessage\x12(\n" +
 	"\x03run\x18\x02 \x01(\v2\x16.icebath.runner.v1.RunR\x03run\"\xe2\x01\n" +
@@ -3097,10 +3443,12 @@ const file_icebath_runner_v1_runner_proto_rawDesc = "" +
 	"\x12DeadTargetsRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\"N\n" +
 	"\x13DeadTargetsResponse\x127\n" +
-	"\atargets\x18\x01 \x03(\v2\x1d.icebath.runner.v1.DeadTargetR\atargets\"A\n" +
+	"\atargets\x18\x01 \x03(\v2\x1d.icebath.runner.v1.DeadTargetR\atargets\"`\n" +
 	"\rReviveRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x16\n" +
-	"\x06target\x18\x02 \x01(\tR\x06target\"$\n" +
+	"\x06target\x18\x02 \x01(\tR\x06target\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x03 \x01(\tR\trequestId\"$\n" +
 	"\x0eReviveResponse\x12\x12\n" +
 	"\x04done\x18\x01 \x01(\tR\x04done\"\\\n" +
 	"\x06Target\x12\x12\n" +
@@ -3114,26 +3462,36 @@ const file_icebath_runner_v1_runner_proto_rawDesc = "" +
 	"\atargets\x18\x01 \x03(\v2\x19.icebath.runner.v1.TargetR\atargets\"F\n" +
 	"\fCheckRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x1c\n" +
-	"\taddresses\x18\x02 \x01(\tR\taddresses\")\n" +
+	"\taddresses\x18\x02 \x01(\tR\taddresses\"y\n" +
 	"\rCheckResponse\x12\x18\n" +
-	"\aproblem\x18\x01 \x01(\tR\aproblem2\xbf\t\n" +
-	"\rRunnerService\x12G\n" +
-	"\x04List\x12\x1e.icebath.runner.v1.ListRequest\x1a\x1f.icebath.runner.v1.ListResponse\x12M\n" +
-	"\x06Cancel\x12 .icebath.runner.v1.CancelRequest\x1a!.icebath.runner.v1.CancelResponse\x12P\n" +
-	"\aTargets\x12!.icebath.runner.v1.TargetsRequest\x1a\".icebath.runner.v1.TargetsResponse\x12J\n" +
-	"\x05Check\x12\x1f.icebath.runner.v1.CheckRequest\x1a .icebath.runner.v1.CheckResponse\x12S\n" +
-	"\bServices\x12\".icebath.runner.v1.ServicesRequest\x1a#.icebath.runner.v1.ServicesResponse\x12P\n" +
-	"\aControl\x12!.icebath.runner.v1.ControlRequest\x1a\".icebath.runner.v1.ControlResponse\x12G\n" +
-	"\x04Wait\x12\x1e.icebath.runner.v1.WaitRequest\x1a\x1f.icebath.runner.v1.WaitResponse\x12S\n" +
-	"\bAttempts\x12\".icebath.runner.v1.AttemptsRequest\x1a#.icebath.runner.v1.AttemptsResponse\x12J\n" +
-	"\x05RunOf\x12\x1f.icebath.runner.v1.RunOfRequest\x1a .icebath.runner.v1.RunOfResponse\x12G\n" +
-	"\x04Runs\x12\x1e.icebath.runner.v1.RunsRequest\x1a\x1f.icebath.runner.v1.RunsResponse\x12Y\n" +
+	"\aproblem\x18\x01 \x01(\tR\aproblem\x128\n" +
+	"\taddresses\x18\x02 \x03(\v2\x1a.icebath.runner.v1.AddressR\taddresses\x12\x14\n" +
+	"\x05marks\x18\x03 \x01(\tR\x05marks\"{\n" +
+	"\aAddress\x12\x12\n" +
+	"\x04kind\x18\x01 \x01(\tR\x04kind\x12\x12\n" +
+	"\x04rest\x18\x02 \x01(\tR\x04rest\x12\x14\n" +
+	"\x05shown\x18\x03 \x01(\tR\x05shown\x12\x18\n" +
+	"\aaddress\x18\x04 \x01(\tR\aaddress\x12\x18\n" +
+	"\aproblem\x18\x05 \x01(\tR\aproblem2\xc8\v\n" +
+	"\rRunnerService\x12L\n" +
+	"\x04List\x12\x1e.icebath.runner.v1.ListRequest\x1a\x1f.icebath.runner.v1.ListResponse\"\x03\x90\x02\x01\x12O\n" +
+	"\x05Watch\x12\x1e.icebath.runner.v1.ListRequest\x1a\x1f.icebath.runner.v1.ListResponse\"\x03\x90\x02\x010\x01\x12R\n" +
+	"\x06Cancel\x12 .icebath.runner.v1.CancelRequest\x1a!.icebath.runner.v1.CancelResponse\"\x03\x90\x02\x02\x12U\n" +
+	"\aTargets\x12!.icebath.runner.v1.TargetsRequest\x1a\".icebath.runner.v1.TargetsResponse\"\x03\x90\x02\x01\x12S\n" +
+	"\x05Check\x12\x1f.icebath.runner.v1.CheckRequest\x1a .icebath.runner.v1.CheckResponse\"\a\xa0\xbb\x18\x02\x90\x02\x01\x12X\n" +
+	"\bServices\x12\".icebath.runner.v1.ServicesRequest\x1a#.icebath.runner.v1.ServicesResponse\"\x03\x90\x02\x01\x12_\n" +
+	"\rWatchServices\x12\".icebath.runner.v1.ServicesRequest\x1a#.icebath.runner.v1.ServicesResponse\"\x03\x90\x02\x010\x01\x12Y\n" +
+	"\aControl\x12!.icebath.runner.v1.ControlRequest\x1a\".icebath.runner.v1.ControlResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12P\n" +
+	"\x04Wait\x12\x1e.icebath.runner.v1.WaitRequest\x1a\x1f.icebath.runner.v1.WaitResponse\"\a\xa0\xbb\x18\x02\x90\x02\x01\x12X\n" +
+	"\bAttempts\x12\".icebath.runner.v1.AttemptsRequest\x1a#.icebath.runner.v1.AttemptsResponse\"\x03\x90\x02\x01\x12O\n" +
+	"\x05RunOf\x12\x1f.icebath.runner.v1.RunOfRequest\x1a .icebath.runner.v1.RunOfResponse\"\x03\x90\x02\x01\x12L\n" +
+	"\x04Runs\x12\x1e.icebath.runner.v1.RunsRequest\x1a\x1f.icebath.runner.v1.RunsResponse\"\x03\x90\x02\x01\x12^\n" +
 	"\n" +
-	"Deliveries\x12$.icebath.runner.v1.DeliveriesRequest\x1a%.icebath.runner.v1.DeliveriesResponse\x12M\n" +
-	"\x06Resend\x12 .icebath.runner.v1.ResendRequest\x1a!.icebath.runner.v1.ResendResponse\x12G\n" +
-	"\x04Drop\x12\x1e.icebath.runner.v1.DropRequest\x1a\x1f.icebath.runner.v1.DropResponse\x12\\\n" +
-	"\vDeadTargets\x12%.icebath.runner.v1.DeadTargetsRequest\x1a&.icebath.runner.v1.DeadTargetsResponse\x12M\n" +
-	"\x06Revive\x12 .icebath.runner.v1.ReviveRequest\x1a!.icebath.runner.v1.ReviveResponseB\xce\x01\n" +
+	"Deliveries\x12$.icebath.runner.v1.DeliveriesRequest\x1a%.icebath.runner.v1.DeliveriesResponse\"\x03\x90\x02\x01\x12R\n" +
+	"\x06Resend\x12 .icebath.runner.v1.ResendRequest\x1a!.icebath.runner.v1.ResendResponse\"\x03\x90\x02\x02\x12L\n" +
+	"\x04Drop\x12\x1e.icebath.runner.v1.DropRequest\x1a\x1f.icebath.runner.v1.DropResponse\"\x03\x90\x02\x02\x12a\n" +
+	"\vDeadTargets\x12%.icebath.runner.v1.DeadTargetsRequest\x1a&.icebath.runner.v1.DeadTargetsResponse\"\x03\x90\x02\x01\x12R\n" +
+	"\x06Revive\x12 .icebath.runner.v1.ReviveRequest\x1a!.icebath.runner.v1.ReviveResponse\"\x03\x90\x02\x02B\xce\x01\n" +
 	"\x15com.icebath.runner.v1B\vRunnerProtoP\x01ZBgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/runner/v1;runnerv1\xa2\x02\x03IRX\xaa\x02\x11Icebath.Runner.V1\xca\x02\x11Icebath\\Runner\\V1\xe2\x02\x1dIcebath\\Runner\\V1\\GPBMetadata\xea\x02\x13Icebath::Runner::V1b\x06proto3"
 
 var (
@@ -3148,7 +3506,7 @@ func file_icebath_runner_v1_runner_proto_rawDescGZIP() []byte {
 	return file_icebath_runner_v1_runner_proto_rawDescData
 }
 
-var file_icebath_runner_v1_runner_proto_msgTypes = make([]protoimpl.MessageInfo, 39)
+var file_icebath_runner_v1_runner_proto_msgTypes = make([]protoimpl.MessageInfo, 40)
 var file_icebath_runner_v1_runner_proto_goTypes = []any{
 	(*Service)(nil),               // 0: icebath.runner.v1.Service
 	(*End)(nil),                   // 1: icebath.runner.v1.End
@@ -3189,82 +3547,88 @@ var file_icebath_runner_v1_runner_proto_goTypes = []any{
 	(*TargetsResponse)(nil),       // 36: icebath.runner.v1.TargetsResponse
 	(*CheckRequest)(nil),          // 37: icebath.runner.v1.CheckRequest
 	(*CheckResponse)(nil),         // 38: icebath.runner.v1.CheckResponse
-	(*timestamppb.Timestamp)(nil), // 39: google.protobuf.Timestamp
-	(*durationpb.Duration)(nil),   // 40: google.protobuf.Duration
-	(*v1.Session)(nil),            // 41: icebath.sessions.v1.Session
+	(*Address)(nil),               // 39: icebath.runner.v1.Address
+	(*timestamppb.Timestamp)(nil), // 40: google.protobuf.Timestamp
+	(*durationpb.Duration)(nil),   // 41: google.protobuf.Duration
+	(*v1.Session)(nil),            // 42: icebath.sessions.v1.Session
 }
 var file_icebath_runner_v1_runner_proto_depIdxs = []int32{
-	39, // 0: icebath.runner.v1.Service.since:type_name -> google.protobuf.Timestamp
-	39, // 1: icebath.runner.v1.Service.ready_since:type_name -> google.protobuf.Timestamp
+	40, // 0: icebath.runner.v1.Service.since:type_name -> google.protobuf.Timestamp
+	40, // 1: icebath.runner.v1.Service.ready_since:type_name -> google.protobuf.Timestamp
 	1,  // 2: icebath.runner.v1.Service.last:type_name -> icebath.runner.v1.End
-	39, // 3: icebath.runner.v1.Service.next:type_name -> google.protobuf.Timestamp
-	40, // 4: icebath.runner.v1.Service.limit:type_name -> google.protobuf.Duration
-	39, // 5: icebath.runner.v1.End.at:type_name -> google.protobuf.Timestamp
-	40, // 6: icebath.runner.v1.End.ran:type_name -> google.protobuf.Duration
+	40, // 3: icebath.runner.v1.Service.next:type_name -> google.protobuf.Timestamp
+	41, // 4: icebath.runner.v1.Service.limit:type_name -> google.protobuf.Duration
+	40, // 5: icebath.runner.v1.End.at:type_name -> google.protobuf.Timestamp
+	41, // 6: icebath.runner.v1.End.ran:type_name -> google.protobuf.Duration
 	0,  // 7: icebath.runner.v1.ServicesResponse.services:type_name -> icebath.runner.v1.Service
-	40, // 8: icebath.runner.v1.WaitRequest.limit:type_name -> google.protobuf.Duration
+	41, // 8: icebath.runner.v1.WaitRequest.limit:type_name -> google.protobuf.Duration
 	0,  // 9: icebath.runner.v1.WaitResponse.services:type_name -> icebath.runner.v1.Service
-	39, // 10: icebath.runner.v1.Run.started:type_name -> google.protobuf.Timestamp
-	39, // 11: icebath.runner.v1.Run.ended:type_name -> google.protobuf.Timestamp
+	40, // 10: icebath.runner.v1.Run.started:type_name -> google.protobuf.Timestamp
+	40, // 11: icebath.runner.v1.Run.ended:type_name -> google.protobuf.Timestamp
 	9,  // 12: icebath.runner.v1.Run.sent:type_name -> icebath.runner.v1.Sending
-	39, // 13: icebath.runner.v1.Sending.next:type_name -> google.protobuf.Timestamp
-	39, // 14: icebath.runner.v1.Attempt.scheduled:type_name -> google.protobuf.Timestamp
-	39, // 15: icebath.runner.v1.Attempt.claimed:type_name -> google.protobuf.Timestamp
-	39, // 16: icebath.runner.v1.Attempt.started:type_name -> google.protobuf.Timestamp
-	39, // 17: icebath.runner.v1.Attempt.finished:type_name -> google.protobuf.Timestamp
-	39, // 18: icebath.runner.v1.Attempt.progress:type_name -> google.protobuf.Timestamp
-	39, // 19: icebath.runner.v1.AttemptsRequest.before:type_name -> google.protobuf.Timestamp
+	40, // 13: icebath.runner.v1.Sending.next:type_name -> google.protobuf.Timestamp
+	40, // 14: icebath.runner.v1.Attempt.scheduled:type_name -> google.protobuf.Timestamp
+	40, // 15: icebath.runner.v1.Attempt.claimed:type_name -> google.protobuf.Timestamp
+	40, // 16: icebath.runner.v1.Attempt.started:type_name -> google.protobuf.Timestamp
+	40, // 17: icebath.runner.v1.Attempt.finished:type_name -> google.protobuf.Timestamp
+	40, // 18: icebath.runner.v1.Attempt.progress:type_name -> google.protobuf.Timestamp
+	40, // 19: icebath.runner.v1.AttemptsRequest.before:type_name -> google.protobuf.Timestamp
 	10, // 20: icebath.runner.v1.AttemptsResponse.attempts:type_name -> icebath.runner.v1.Attempt
 	10, // 21: icebath.runner.v1.RunOfResponse.attempt:type_name -> icebath.runner.v1.Attempt
 	10, // 22: icebath.runner.v1.RunSession.attempt:type_name -> icebath.runner.v1.Attempt
-	41, // 23: icebath.runner.v1.RunSession.session:type_name -> icebath.sessions.v1.Session
+	42, // 23: icebath.runner.v1.RunSession.session:type_name -> icebath.sessions.v1.Session
 	16, // 24: icebath.runner.v1.RunsResponse.runs:type_name -> icebath.runner.v1.RunSession
-	39, // 25: icebath.runner.v1.Queued.next:type_name -> google.protobuf.Timestamp
-	39, // 26: icebath.runner.v1.Queued.created:type_name -> google.protobuf.Timestamp
-	39, // 27: icebath.runner.v1.Queued.updated:type_name -> google.protobuf.Timestamp
+	40, // 25: icebath.runner.v1.Queued.next:type_name -> google.protobuf.Timestamp
+	40, // 26: icebath.runner.v1.Queued.created:type_name -> google.protobuf.Timestamp
+	40, // 27: icebath.runner.v1.Queued.updated:type_name -> google.protobuf.Timestamp
 	18, // 28: icebath.runner.v1.DeliveriesResponse.deliveries:type_name -> icebath.runner.v1.Queued
 	8,  // 29: icebath.runner.v1.ListResponse.live:type_name -> icebath.runner.v1.Run
 	8,  // 30: icebath.runner.v1.ListResponse.recent:type_name -> icebath.runner.v1.Run
 	8,  // 31: icebath.runner.v1.CancelResponse.run:type_name -> icebath.runner.v1.Run
-	39, // 32: icebath.runner.v1.DeadTarget.marked:type_name -> google.protobuf.Timestamp
-	39, // 33: icebath.runner.v1.DeadTarget.expires:type_name -> google.protobuf.Timestamp
+	40, // 32: icebath.runner.v1.DeadTarget.marked:type_name -> google.protobuf.Timestamp
+	40, // 33: icebath.runner.v1.DeadTarget.expires:type_name -> google.protobuf.Timestamp
 	29, // 34: icebath.runner.v1.DeadTargetsResponse.targets:type_name -> icebath.runner.v1.DeadTarget
 	34, // 35: icebath.runner.v1.TargetsResponse.targets:type_name -> icebath.runner.v1.Target
-	25, // 36: icebath.runner.v1.RunnerService.List:input_type -> icebath.runner.v1.ListRequest
-	27, // 37: icebath.runner.v1.RunnerService.Cancel:input_type -> icebath.runner.v1.CancelRequest
-	35, // 38: icebath.runner.v1.RunnerService.Targets:input_type -> icebath.runner.v1.TargetsRequest
-	37, // 39: icebath.runner.v1.RunnerService.Check:input_type -> icebath.runner.v1.CheckRequest
-	2,  // 40: icebath.runner.v1.RunnerService.Services:input_type -> icebath.runner.v1.ServicesRequest
-	4,  // 41: icebath.runner.v1.RunnerService.Control:input_type -> icebath.runner.v1.ControlRequest
-	6,  // 42: icebath.runner.v1.RunnerService.Wait:input_type -> icebath.runner.v1.WaitRequest
-	11, // 43: icebath.runner.v1.RunnerService.Attempts:input_type -> icebath.runner.v1.AttemptsRequest
-	13, // 44: icebath.runner.v1.RunnerService.RunOf:input_type -> icebath.runner.v1.RunOfRequest
-	15, // 45: icebath.runner.v1.RunnerService.Runs:input_type -> icebath.runner.v1.RunsRequest
-	19, // 46: icebath.runner.v1.RunnerService.Deliveries:input_type -> icebath.runner.v1.DeliveriesRequest
-	21, // 47: icebath.runner.v1.RunnerService.Resend:input_type -> icebath.runner.v1.ResendRequest
-	23, // 48: icebath.runner.v1.RunnerService.Drop:input_type -> icebath.runner.v1.DropRequest
-	30, // 49: icebath.runner.v1.RunnerService.DeadTargets:input_type -> icebath.runner.v1.DeadTargetsRequest
-	32, // 50: icebath.runner.v1.RunnerService.Revive:input_type -> icebath.runner.v1.ReviveRequest
-	26, // 51: icebath.runner.v1.RunnerService.List:output_type -> icebath.runner.v1.ListResponse
-	28, // 52: icebath.runner.v1.RunnerService.Cancel:output_type -> icebath.runner.v1.CancelResponse
-	36, // 53: icebath.runner.v1.RunnerService.Targets:output_type -> icebath.runner.v1.TargetsResponse
-	38, // 54: icebath.runner.v1.RunnerService.Check:output_type -> icebath.runner.v1.CheckResponse
-	3,  // 55: icebath.runner.v1.RunnerService.Services:output_type -> icebath.runner.v1.ServicesResponse
-	5,  // 56: icebath.runner.v1.RunnerService.Control:output_type -> icebath.runner.v1.ControlResponse
-	7,  // 57: icebath.runner.v1.RunnerService.Wait:output_type -> icebath.runner.v1.WaitResponse
-	12, // 58: icebath.runner.v1.RunnerService.Attempts:output_type -> icebath.runner.v1.AttemptsResponse
-	14, // 59: icebath.runner.v1.RunnerService.RunOf:output_type -> icebath.runner.v1.RunOfResponse
-	17, // 60: icebath.runner.v1.RunnerService.Runs:output_type -> icebath.runner.v1.RunsResponse
-	20, // 61: icebath.runner.v1.RunnerService.Deliveries:output_type -> icebath.runner.v1.DeliveriesResponse
-	22, // 62: icebath.runner.v1.RunnerService.Resend:output_type -> icebath.runner.v1.ResendResponse
-	24, // 63: icebath.runner.v1.RunnerService.Drop:output_type -> icebath.runner.v1.DropResponse
-	31, // 64: icebath.runner.v1.RunnerService.DeadTargets:output_type -> icebath.runner.v1.DeadTargetsResponse
-	33, // 65: icebath.runner.v1.RunnerService.Revive:output_type -> icebath.runner.v1.ReviveResponse
-	51, // [51:66] is the sub-list for method output_type
-	36, // [36:51] is the sub-list for method input_type
-	36, // [36:36] is the sub-list for extension type_name
-	36, // [36:36] is the sub-list for extension extendee
-	0,  // [0:36] is the sub-list for field type_name
+	39, // 36: icebath.runner.v1.CheckResponse.addresses:type_name -> icebath.runner.v1.Address
+	25, // 37: icebath.runner.v1.RunnerService.List:input_type -> icebath.runner.v1.ListRequest
+	25, // 38: icebath.runner.v1.RunnerService.Watch:input_type -> icebath.runner.v1.ListRequest
+	27, // 39: icebath.runner.v1.RunnerService.Cancel:input_type -> icebath.runner.v1.CancelRequest
+	35, // 40: icebath.runner.v1.RunnerService.Targets:input_type -> icebath.runner.v1.TargetsRequest
+	37, // 41: icebath.runner.v1.RunnerService.Check:input_type -> icebath.runner.v1.CheckRequest
+	2,  // 42: icebath.runner.v1.RunnerService.Services:input_type -> icebath.runner.v1.ServicesRequest
+	2,  // 43: icebath.runner.v1.RunnerService.WatchServices:input_type -> icebath.runner.v1.ServicesRequest
+	4,  // 44: icebath.runner.v1.RunnerService.Control:input_type -> icebath.runner.v1.ControlRequest
+	6,  // 45: icebath.runner.v1.RunnerService.Wait:input_type -> icebath.runner.v1.WaitRequest
+	11, // 46: icebath.runner.v1.RunnerService.Attempts:input_type -> icebath.runner.v1.AttemptsRequest
+	13, // 47: icebath.runner.v1.RunnerService.RunOf:input_type -> icebath.runner.v1.RunOfRequest
+	15, // 48: icebath.runner.v1.RunnerService.Runs:input_type -> icebath.runner.v1.RunsRequest
+	19, // 49: icebath.runner.v1.RunnerService.Deliveries:input_type -> icebath.runner.v1.DeliveriesRequest
+	21, // 50: icebath.runner.v1.RunnerService.Resend:input_type -> icebath.runner.v1.ResendRequest
+	23, // 51: icebath.runner.v1.RunnerService.Drop:input_type -> icebath.runner.v1.DropRequest
+	30, // 52: icebath.runner.v1.RunnerService.DeadTargets:input_type -> icebath.runner.v1.DeadTargetsRequest
+	32, // 53: icebath.runner.v1.RunnerService.Revive:input_type -> icebath.runner.v1.ReviveRequest
+	26, // 54: icebath.runner.v1.RunnerService.List:output_type -> icebath.runner.v1.ListResponse
+	26, // 55: icebath.runner.v1.RunnerService.Watch:output_type -> icebath.runner.v1.ListResponse
+	28, // 56: icebath.runner.v1.RunnerService.Cancel:output_type -> icebath.runner.v1.CancelResponse
+	36, // 57: icebath.runner.v1.RunnerService.Targets:output_type -> icebath.runner.v1.TargetsResponse
+	38, // 58: icebath.runner.v1.RunnerService.Check:output_type -> icebath.runner.v1.CheckResponse
+	3,  // 59: icebath.runner.v1.RunnerService.Services:output_type -> icebath.runner.v1.ServicesResponse
+	3,  // 60: icebath.runner.v1.RunnerService.WatchServices:output_type -> icebath.runner.v1.ServicesResponse
+	5,  // 61: icebath.runner.v1.RunnerService.Control:output_type -> icebath.runner.v1.ControlResponse
+	7,  // 62: icebath.runner.v1.RunnerService.Wait:output_type -> icebath.runner.v1.WaitResponse
+	12, // 63: icebath.runner.v1.RunnerService.Attempts:output_type -> icebath.runner.v1.AttemptsResponse
+	14, // 64: icebath.runner.v1.RunnerService.RunOf:output_type -> icebath.runner.v1.RunOfResponse
+	17, // 65: icebath.runner.v1.RunnerService.Runs:output_type -> icebath.runner.v1.RunsResponse
+	20, // 66: icebath.runner.v1.RunnerService.Deliveries:output_type -> icebath.runner.v1.DeliveriesResponse
+	22, // 67: icebath.runner.v1.RunnerService.Resend:output_type -> icebath.runner.v1.ResendResponse
+	24, // 68: icebath.runner.v1.RunnerService.Drop:output_type -> icebath.runner.v1.DropResponse
+	31, // 69: icebath.runner.v1.RunnerService.DeadTargets:output_type -> icebath.runner.v1.DeadTargetsResponse
+	33, // 70: icebath.runner.v1.RunnerService.Revive:output_type -> icebath.runner.v1.ReviveResponse
+	54, // [54:71] is the sub-list for method output_type
+	37, // [37:54] is the sub-list for method input_type
+	37, // [37:37] is the sub-list for extension type_name
+	37, // [37:37] is the sub-list for extension extendee
+	0,  // [0:37] is the sub-list for field type_name
 }
 
 func init() { file_icebath_runner_v1_runner_proto_init() }
@@ -3278,7 +3642,7 @@ func file_icebath_runner_v1_runner_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_icebath_runner_v1_runner_proto_rawDesc), len(file_icebath_runner_v1_runner_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   39,
+			NumMessages:   40,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

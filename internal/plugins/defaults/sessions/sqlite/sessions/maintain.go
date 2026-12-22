@@ -56,7 +56,7 @@ func (s *store) optimize(ctx context.Context, r *sessionsv1.MaintainRequest, pro
 	if !r.GetForce() && s.writerElsewhere(ctx) {
 		return &sessions.HeldError{Text: fmt.Sprintf("Freeing space did not start because another connection is writing to %s.\n"+
 			"Modifying the database while another process writes to it can interrupt active agents. No data was lost.\n"+
-			"Quit the other icebath terminals and servers first, then try again.", path)}
+			"Stop the other icebath servers and the programs that embed one first, then try again.", path)}
 	}
 	before := size(path)
 	progress("Merging the search index and compacting the session database...", sessions.ToneSaid)
@@ -222,7 +222,7 @@ func (s *store) optimizeStorage(ctx context.Context, r *sessionsv1.MaintainReque
 	progress("Rebuilt the search index.", sessions.ToneGood)
 	progress(fmt.Sprintf("  Database size changed from %s to %s.", bytesOf(current), bytesOf(after)), sessions.ToneSaid)
 	if r.GetNoVacuum() {
-		progress("  Database was not compacted. Use Free space in /storage later to reclaim disk space.", sessions.ToneSaid)
+		progress("  Database was not compacted. Run /storage optimize later to reclaim disk space.", sessions.ToneSaid)
 	}
 	return nil
 }
@@ -298,7 +298,7 @@ func (s *store) optimizeSearch(ctx context.Context, vacuum bool, progress sessio
 	// VACUUM holds the write lock long enough to time out concurrent writers.
 	if len(s.vacuumBlockers(path)) > 0 || s.writerElsewhere(ctx) {
 		log.Info().Str("path", path).Msg("Skipped VACUUM after search index rebuild because another process is using the database")
-		progress("  Database was not compacted because another process is using it. Use Free space in /storage once closed to "+
+		progress("  Database was not compacted because another process is using it. Run /storage optimize once closed to "+
 			"reclaim disk space.", sessions.ToneWarn)
 		return nil
 	}

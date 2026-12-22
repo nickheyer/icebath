@@ -3,63 +3,119 @@ syntax = "proto3";
 package icebath.plugins.pet.v1;
 
 import "google/protobuf/timestamp.proto";
+import "icebath/options/v1/options.proto";
 
+// The companion pets this server stores and hatches: the installed pets, shared by every profile, with their sprite sheets and the
+// layout facts a client needs to cut frames from them, the catalog they come from, and hatching new pets from a description. Which pet
+// a client shows, and how, is the client's own. A pet change (topic "pet" of the agent's Changes stream) is raised when a pet is
+// installed, renamed, removed or downloaded again, and when a sprite sheet changes on disk, naming the pets that moved. A hatch change
+// (topic "hatches") is raised when a hatch is created, moves to another state, or is removed.
 service PetService {
-  // Lists installed pets, the active profile pet, and visibility state.
-  rpc List(ListRequest) returns (ListResponse);
+  // Lists the installed pets and the pet folders that could not be loaded.
+  rpc List(ListRequest) returns (ListResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
   // Lists pets from the configured index, marking already-installed entries.
-  rpc Index(IndexRequest) returns (IndexResponse);
+  rpc Index(IndexRequest) returns (IndexResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
   // Installs a pet from an index entry name, a URL, or uploaded file bytes.
-  rpc Install(InstallRequest) returns (PetResponse);
-  // Selects a pet for the profile, installing it from the index first if not already installed.
-  rpc Choose(NameRequest) returns (PetResponse);
-  // Shows or hides the profile's selected pet.
-  rpc Show(ShowRequest) returns (ShowResponse);
-  // Uninstalls a pet and clears it from the profile if active.
-  rpc Remove(NameRequest) returns (RemoveResponse);
-  // Updates an installed pet's display title and renames its directory if the slug is unused.
-  rpc Rename(RenameRequest) returns (PetResponse);
-  // Exports an installed pet directory as a zip archive.
-  rpc Export(NameRequest) returns (ExportResponse);
-  // Returns a pet's sprite sheet bytes unless the client already caches the current revision.
-  rpc Sheet(SheetRequest) returns (SheetResponse);
-  // Reports client pet rendering mode and terminal capabilities for diagnostics.
-  rpc Drawn(DrawnRequest) returns (DrawnResponse);
+  // A request sent again with the same request_id gets the first answer and does nothing twice.
+  rpc Install(InstallRequest) returns (PetResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Uninstalls a pet.
+  rpc Remove(NameRequest) returns (RemoveResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Updates an installed pet's display title and renames its folder if the slug is unused.
+  // A request sent again with the same request_id gets the first answer and does nothing twice.
+  rpc Rename(RenameRequest) returns (PetResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Exports an installed pet folder as a zip archive.
+  rpc Export(NameRequest) returns (ExportResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Returns a pet's sprite sheet bytes unless the client already caches the current revision. The cell size, the grid, the row each
+  // state plays, the frame time and the opaque box a client cuts the sheet by are in Pet.
+  rpc Sheet(SheetRequest) returns (SheetResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
   // Re-downloads previously installed remote pets with missing local files (such as after a restore).
-  rpc Refetch(RefetchRequest) returns (RefetchResponse);
+  // A request sent again with the same request_id gets the first answer and does nothing twice.
+  rpc Refetch(RefetchRequest) returns (RefetchResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
   // Estimates image generation cost and counts for hatching a pet with current profile settings.
-  rpc Quote(QuoteRequest) returns (QuoteResponse);
+  rpc Quote(QuoteRequest) returns (QuoteResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
   // Starts hatching a new pet from a text concept, generating initial candidate looks on the server.
-  rpc Hatch(HatchRequest) returns (HatchResponse);
+  // A request sent again with the same request_id gets the first answer and does nothing twice.
+  rpc Hatch(HatchRequest) returns (HatchResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
   // Lists profile hatches ordered newest first.
-  rpc Hatches(HatchesRequest) returns (HatchesResponse);
-  // Streams the current hatch state and subsequent updates until completion.
-  rpc Follow(HatchIdRequest) returns (stream HatchResponse);
-  // Returns a candidate look image as PNG or the final sprite sheet as WebP.
-  rpc Look(LookRequest) returns (LookResponse);
+  rpc Hatches(HatchesRequest) returns (HatchesResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Streams the current hatch state and subsequent updates until the hatch ends. A stream that breaks before the hatch ended is opened
+  // again after two seconds, until the hatch ended or the server answers NotFound, which means the hatch is gone.
+  rpc Follow(HatchIdRequest) returns (stream HatchResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Returns a candidate look as PNG, whole with its opaque part or cropped to it, or the final sprite sheet as WebP.
+  rpc Look(LookRequest) returns (LookResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
   // Selects a candidate look and generates the full animation sprite sheet.
-  rpc Pick(PickRequest) returns (HatchResponse);
+  // A request sent again with the same request_id gets the first answer and does nothing twice.
+  rpc Pick(PickRequest) returns (HatchResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
   // Generates an additional candidate look for an active hatch.
-  rpc Another(HatchIdRequest) returns (HatchResponse);
-  // Saves a completed hatch as an installed user pet and optionally selects it.
-  rpc Keep(KeepRequest) returns (KeepResponse);
+  // A request sent again with the same request_id gets the first answer and does nothing twice.
+  rpc Another(HatchRunRequest) returns (HatchResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Saves a completed hatch as an installed user pet.
+  // A request sent again with the same request_id gets the first answer and does nothing twice.
+  rpc Keep(KeepRequest) returns (KeepResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
   // Discards a hatched pet or cancels an in-progress hatch.
-  rpc Discard(HatchIdRequest) returns (HatchResponse);
+  rpc Discard(HatchIdRequest) returns (HatchResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
   // Resumes a stopped or failed hatch from saved intermediate state.
-  rpc Resume(HatchIdRequest) returns (HatchResponse);
-  // Sets the profile's pet size, clamped to the supported range.
-  rpc Scale(ScaleRequest) returns (ScaleResponse);
-  // Renders one animation state of the profile's pet as colored half-block cells, or as kitty placeholder frames when asked.
-  rpc Cells(CellsRequest) returns (CellsResponse);
+  // A request sent again with the same request_id gets the first answer and does nothing twice.
+  rpc Resume(HatchRunRequest) returns (HatchResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
   // Returns a small PNG of a pet's first idle frame, from the installed pet or from its sprite sheet on the catalog host.
-  rpc Thumb(ThumbRequest) returns (ThumbResponse);
+  rpc Thumb(ThumbRequest) returns (ThumbResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
 }
 
 message QuoteRequest {
+  // Profile whose hatching settings apply. Empty: the calling window's profile.
   string profile = 1;
-  // Number of initial looks to generate; defaults to the configured setting when zero.
+  // Number of initial looks to generate. Zero: the configured setting.
   int32 looks = 2;
-  // Whether to generate 16-direction gaze frames; defaults to the configured setting when unset.
+  // Whether to generate 16-direction gaze frames. Unset: the configured setting.
   optional bool looking = 3;
 }
 
@@ -78,6 +134,7 @@ message QuoteResponse {
 
 // Current state of a pet hatch job.
 message Hatching {
+  // Identifier of the hatch, 16 hexadecimal characters.
   string id = 1;
   // Concept prompt, art style, requested candidate look count, and target pet title.
   string concept = 2;
@@ -106,116 +163,202 @@ message Hatching {
   int32 images = 18;
   // Installed pet slug once kept.
   string pet = 19;
+  // When the hatch started and when its record last changed.
   google.protobuf.Timestamp created = 20;
   google.protobuf.Timestamp updated = 21;
   // True if generating 16-direction gaze frames.
   bool looking = 22;
+  // True once the hatch reached a state it never leaves on its own: failed, cancelled, kept or discarded. A failed hatch can still be
+  // resumed, which starts it again.
+  bool ended = 23;
+  // Progress of the current phase: looks drawn of the looks asked before a look is picked, moves drawn of the moves to draw after.
+  int32 phase_done = 24;
+  int32 phase_total = 25;
+  // One sentence that says where the hatch stands and which /hatch verb comes next, ending with the pictures drawn so far.
+  string summary = 26;
 }
 
 message HatchRequest {
+  // Profile the pet is hatched for. Empty: the calling window's profile.
   string profile = 1;
+  // Description of the pet to hatch, such as "a sleepy fox in a scarf".
   string concept = 2;
   // Art style, candidate look count, and pet title (defaults to settings or concept-derived title when empty/zero).
   string style = 3;
   int32 looks = 4;
   string title = 5;
-  // Whether to generate 16-direction gaze frames; defaults to the configured setting when unset.
+  // Whether to generate 16-direction gaze frames. Unset: the configured setting.
   optional bool looking = 6;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 7;
 }
 
 message HatchResponse {
+  // The hatch after the call.
   Hatching hatch = 1;
 }
 
 message HatchesRequest {
+  // Profile whose hatches to list. Empty: the calling window's profile.
   string profile = 1;
+  // True to list only the hatches that have not ended, newest first.
+  bool active = 2;
 }
 
 message HatchesResponse {
+  // Hatches of the profile, newest first.
   repeated Hatching hatches = 1;
 }
 
 message HatchIdRequest {
+  // Profile the hatch belongs to. Empty: the calling window's profile.
   string profile = 1;
+  // Identifier of the hatch.
   string id = 2;
+}
+
+// Names a hatch to draw more for: Another draws one more candidate look, Resume continues a stopped or failed hatch.
+message HatchRunRequest {
+  // Profile the hatch belongs to. Empty: the calling window's profile.
+  string profile = 1;
+  // Identifier of the hatch.
+  string id = 2;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 3;
 }
 
 message LookRequest {
+  // Profile the hatch belongs to. Empty: the calling window's profile.
   string profile = 1;
+  // Identifier of the hatch.
   string id = 2;
   // Candidate look index (ignored when sheet is true).
   int32 look = 3;
+  // True for the hatched sprite sheet instead of a candidate look.
   bool sheet = 4;
+  // True to get a candidate look cropped to its opaque part, as PNG. Ignored when sheet is true.
+  bool crop = 5;
 }
 
 message LookResponse {
+  // The candidate look as PNG, or the sprite sheet as WebP.
   bytes data = 1;
+  // Opaque part of the candidate look in its pixels, the box its visible pixels fill: the whole picture when crop was asked, unset for
+  // the sheet.
+  Rect opaque = 2;
+  // Size of the picture in data, in pixels.
+  int32 width = 3;
+  int32 height = 4;
 }
 
 message PickRequest {
+  // Profile the hatch belongs to. Empty: the calling window's profile.
   string profile = 1;
+  // Identifier of the hatch.
   string id = 2;
+  // Index of the candidate look to hatch, one of Hatching.drawn.
   int32 look = 3;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 4;
 }
 
 message KeepRequest {
+  // Profile the hatch belongs to. Empty: the calling window's profile.
   string profile = 1;
+  // Identifier of the hatch.
   string id = 2;
-  // Pet title override; defaults to the hatch's title when empty.
+  // Title of the pet. Empty: the hatch's title.
   string title = 3;
-  // If true, selects the pet immediately after keeping it.
-  bool choose = 4;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 4;
 }
 
 message KeepResponse {
+  // The hatch after keeping, in state kept.
   Hatching hatch = 1;
+  // The pet it was installed as.
   Pet pet = 2;
 }
 
 // Installed pet metadata.
 message Pet {
-  // Directory name used as the unique pet identifier.
+  // Folder name used as the unique pet identifier.
   string name = 1;
+  // Title a person reads and the description from pet.json.
   string title = 2;
   string description = 3;
   // True if created via /hatch.
   bool hatched = 4;
-  // True if downloaded from an index or URL and eligible for re-fetching; false for local user pets.
+  // True if downloaded from an index or URL and eligible for re-fetching, false for local user pets.
   bool downloaded = 5;
   // Source URL and index entry name (for index-installed pets).
   string from = 6;
   string entry = 7;
-  // Revision identifier updated whenever the sprite sheet changes.
+  // Revision identifier updated whenever the sprite sheet changes. It ends with ":changing" while the file was written less than two
+  // seconds ago, and a pet change follows once it settled.
   string revision = 8;
   // Frame count per animation row and ordered animation row names.
   map<string, int32> frames = 9;
   repeated string rows = 10;
-  // True if the sprite sheet includes 16-direction gaze frames.
+  // True if the sprite sheet includes the 16 looking poses: rows 9 and 10 (look-1-8 and look-9-16), columns 0 to 7. The pose of
+  // direction d is at row 9 + d / 8, column d % 8, where direction 0 faces up and each next one turns 22.5 degrees clockwise, so 4
+  // faces right, 8 down toward the person and 12 left.
   bool looks = 11;
+  // Size in pixels of one cell of the sprite sheet. Empty, as every layout fact below, when the sheet could not be read.
+  int32 frame_width = 12;
+  int32 frame_height = 13;
+  // Cells across and down the sprite sheet.
+  int32 columns = 14;
+  int32 sheet_rows = 15;
+  // Milliseconds each animation frame plays.
+  int32 frame_ms = 16;
+  // Sheet row each state plays, by state name: idle, wave, run, failed, review, jump, waiting and asleep. A state plays the cells of
+  // its row from column 0 up to the first blank cell, asleep only the first of them, and on a sheet with looks the idle row stops
+  // before column 6. A cell is blank when no pixel has an alpha above 8. A state whose row has no frames plays the idle row.
+  map<string, int32> states = 17;
+  // Opaque box of the sheet in cell pixels: the union of the visible pixels of every frame, a box every frame can be cropped to.
+  Rect bounds = 18;
+  // True when the sheet has the neutral pose facing the person, at row 0, column 6, after the 16 looking poses.
+  bool front = 19;
+}
+
+// A rectangle in pixels.
+message Rect {
+  // Column and row of its top left pixel.
+  int32 x = 1;
+  int32 y = 2;
+  // Its size.
+  int32 width = 3;
+  int32 height = 4;
 }
 
 message ListRequest {
-  // Target profile name; defaults to the active profile when empty.
+  // Profile whose settings apply. Empty: the calling window's profile. Installed pets are shared by every profile.
   string profile = 1;
 }
 
 message ListResponse {
+  // Installed pets, sorted by name.
   repeated Pet pets = 1;
-  // Active pet identifier (empty if none installed) and whether it is currently shown.
-  string chosen = 2;
-  bool shown = 3;
-  // Unusable pet directories with failure reasons.
-  repeated Broken broken = 4;
-  // Server-side directory storing installed pets.
-  string folder = 5;
+  // Unusable pet folders with failure reasons.
+  repeated Broken broken = 2;
+  // Server-side folder storing installed pets.
+  string folder = 3;
 }
 
+// A pet folder that could not be loaded.
 message Broken {
+  // Folder name and why it could not be loaded.
   string name = 1;
   string why = 2;
 }
 
 message IndexRequest {
+  // Profile whose index setting applies. Empty: the calling window's profile.
   string profile = 1;
   // If true, bypasses the 5-minute cache and fetches the index fresh.
   bool fresh = 2;
@@ -225,6 +368,7 @@ message IndexRequest {
 
 // Pet catalog entry in the remote index.
 message Entry {
+  // Entry name, the name Install takes, and the title a person reads.
   string name = 1;
   string title = 2;
   // Pet category and author attribution.
@@ -232,18 +376,21 @@ message Entry {
   string by = 4;
   // True if curated by petdex.
   bool curated = 5;
+  // True if a pet of this name is installed.
   bool installed = 6;
 }
 
 message IndexResponse {
+  // Catalog entries, filtered by the query.
   repeated Entry entries = 1;
   // URL of the fetched index.
   string index = 2;
 }
 
 message InstallRequest {
+  // Profile whose index and network settings apply. Empty: the calling window's profile.
   string profile = 1;
-  // Source input: index entry name, download URL (zip, pet.json, or sprite sheet), or uploaded file bytes.
+  // Source input: index entry name, download URL (zip, pet.json, or sprite sheet), or uploaded file bytes of at most 32 MiB.
   string entry = 2;
   string address = 3;
   bytes data = 4;
@@ -251,27 +398,21 @@ message InstallRequest {
   string file = 5;
   // If true, reinstalls an already-installed index pet.
   bool force = 6;
-  // If true, selects the pet immediately after installation.
-  bool choose = 7;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 7;
 }
 
 message PetResponse {
+  // The pet after the call.
   Pet pet = 1;
 }
 
 message NameRequest {
+  // Profile the call acts for. Empty: the calling window's profile.
   string profile = 1;
+  // Name of the installed pet.
   string name = 2;
-}
-
-message ShowRequest {
-  string profile = 1;
-  bool shown = 2;
-}
-
-message ShowResponse {
-  // Currently visible pet name, or empty if hidden or none installed.
-  string name = 1;
 }
 
 message RemoveResponse {
@@ -280,9 +421,14 @@ message RemoveResponse {
 }
 
 message RenameRequest {
+  // Profile the call acts for. Empty: the calling window's profile.
   string profile = 1;
+  // Name of the installed pet and its new title.
   string name = 2;
   string title = 3;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 4;
 }
 
 message ExportResponse {
@@ -292,34 +438,27 @@ message ExportResponse {
 }
 
 message SheetRequest {
+  // Profile the call acts for. Empty: the calling window's profile.
   string profile = 1;
-  // Target pet name; defaults to the profile's selected pet when empty.
+  // Name of the installed pet.
   string name = 2;
   // Client's cached sheet revision, or empty if uncached.
   string known = 3;
 }
 
 message SheetResponse {
+  // The pet the sheet belongs to.
   Pet pet = 1;
-  // Sprite sheet bytes; empty if the client already matches the current revision.
+  // Sprite sheet bytes, empty when the client already has the current revision.
   bytes data = 2;
 }
 
-message DrawnRequest {
-  string profile = 1;
-  // Rendered pet name, configured rendering mode, active rendering mode, and detected terminal capabilities.
-  string name = 2;
-  string asked = 3;
-  string drawn = 4;
-  repeated string draws = 5;
-  // Detected terminal emulator name.
-  string terminal = 6;
-}
-
-message DrawnResponse {}
-
 message RefetchRequest {
+  // Profile whose index and network settings apply. Empty: the calling window's profile.
   string profile = 1;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 2;
 }
 
 message RefetchResponse {
@@ -328,78 +467,19 @@ message RefetchResponse {
   repeated Broken failed = 2;
 }
 
-message ScaleRequest {
-  string profile = 1;
-  // Requested size, such as 0.5 for half size.
-  double scale = 2;
-}
-
-message ScaleResponse {
-  // Size applied after clamping.
-  double scale = 1;
-}
-
-// One terminal cell drawn with the upper half block: the top pixel as foreground and the bottom pixel as background.
-message Cell {
-  // Colors packed as 0xRRGGBBAA; an alpha of zero is transparent.
-  fixed32 top = 1;
-  fixed32 bottom = 2;
-}
-
-message CellRow {
-  repeated Cell cells = 1;
-}
-
-// One animation frame: cell rows for half-block drawing, or a kitty transmit sequence.
-message CellFrame {
-  repeated CellRow rows = 1;
-  // Kitty graphics escape that transmits the frame as a virtual placement replacing the previous frame.
-  string kitty = 2;
-}
-
-message CellsRequest {
-  string profile = 1;
-  // Animation state, such as "idle", "run", or "review"; defaults to idle.
-  string state = 2;
-  // Width in columns for half-block frames; defaults to the width derived from the pet size.
-  int32 cols = 3;
-  // Asks for kitty placeholder frames when the terminal supports them.
-  bool graphics = 4;
-  // Terminal emulator the client detected, used when the rendering setting is automatic.
-  string terminal = 5;
-}
-
-message CellsResponse {
-  // False when the pet is hidden or none is installed.
-  bool enabled = 1;
-  string name = 2;
-  string title = 3;
-  string state = 4;
-  // Grid size of every frame in columns and rows.
-  int32 cols = 5;
-  int32 rows = 6;
-  // Milliseconds each frame stays on screen.
-  int32 frame_ms = 7;
-  repeated CellFrame frames = 8;
-  double scale = 9;
-  // "kitty" when frames carry kitty sequences, or empty for half-block cells.
-  string graphics = 10;
-  // Kitty image ID, the foreground color that selects it, and the placeholder text rows to print in that color.
-  uint32 image_id = 11;
-  string color = 12;
-  repeated string placeholder = 13;
-}
-
 message ThumbRequest {
+  // Profile whose index setting applies. Empty: the calling window's profile.
   string profile = 1;
+  // Name of the pet, installed or in the catalog.
   string name = 2;
-  // Sprite sheet URL of a pet that is not installed; only addresses on the catalog host are fetched.
+  // Sprite sheet URL of a pet that is not installed. Only addresses on the catalog host are fetched.
   string address = 3;
 }
 
 message ThumbResponse {
   // False when no sprite sheet could be read for the pet.
   bool ok = 1;
+  // Name of the pet and its thumbnail, a PNG 96 pixels wide.
   string name = 2;
   bytes png = 3;
 }

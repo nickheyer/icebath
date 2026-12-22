@@ -43,14 +43,14 @@ const (
 	otherVersionText = "Your session database was created by another version of icebath, so a new one was started. The previous database " +
 		"was moved to %s."
 	damagedText = "Your session database was empty or damaged, so a new one was started. Check which sessions can be recovered from %s " +
-		"with Rescue in /storage."
+		"with /storage rescue."
 )
 
 const settingUpText = "The session database at %s was created by another version of icebath, and another instance is initializing it. " +
 	"Try again in a moment."
 
 const movingAsideText = "The session database at %s is empty or damaged, and another instance owns the lock required to quarantine it, so " +
-	"icebath left the file untouched. Try again in a moment, or check Rescue in /storage."
+	"icebath left the file untouched. Try again in a moment, or check /storage rescue."
 
 // lostKind suffixes quarantined database files missing their history tables.
 const lostKind = "lost-history"
@@ -61,7 +61,7 @@ const schemaLease = 10 * time.Minute
 // Messages for databases that contain store tables without history tables.
 const (
 	lostText = "Your session database lost its history tables, so a new one was started. Check which sessions can be recovered from %s " +
-		"with Rescue in /storage."
+		"with /storage rescue."
 	lostKeptText = "The session database at %s is missing %s, so icebath refused to recreate empty history tables and did not open it. %s"
 )
 
@@ -155,7 +155,7 @@ func (s *store) shut() error {
 		}
 	default:
 		log.Warn().Str("path", s.path).AnErr("reason", s.halted).Msg("Closing session database without checkpoint because the file " +
-			"was damaged or replaced. Copy the database with its -wal and -shm files before restarting, then check Rescue in /storage")
+			"was damaged or replaced. Copy the database with its -wal and -shm files before restarting, then check /storage rescue")
 	}
 	if err := s.guard.Release(); err != nil {
 		log.Debug().Str("path", s.path).Err(err).Msg("Session database WAL guard retained locks on close")
@@ -302,7 +302,7 @@ func (s *store) first(ctx context.Context, path string) (*sql.DB, error) {
 	}
 	// Reopening after catalog repair can still reveal missing history tables.
 	if lost, gone := errors.AsType[*historyLost](err); gone {
-		err = lost.kept(path, "Repair it in /storage, or see what can be rescued with Rescue there.", nil)
+		err = lost.kept(path, "Repair it with /storage repair, or see what can be rescued with /storage rescue.", nil)
 	}
 	if err != nil {
 		return nil, translate(path, err)
@@ -652,7 +652,8 @@ func (s *store) lostAside(ctx context.Context, path string, lost *historyLost) (
 	_, release, err := exclusiveRepair(ctx, path)
 	if err != nil {
 		// Another holder is contention, not a failure of the file: the next use tries again at once instead of waiting out a backoff.
-		why := "Another connection has it open, so it could not be moved aside. Close other icebath terminals and servers, then try again."
+		why := "Another connection has it open, so it could not be moved aside. Stop the other icebath servers and the programs that " +
+			"embed one, then try again."
 		return nil, lost.kept(path, why, fault.Contention(why, err))
 	}
 	release()

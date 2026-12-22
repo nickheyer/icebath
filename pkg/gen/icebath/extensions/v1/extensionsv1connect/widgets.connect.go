@@ -26,6 +26,8 @@ const (
 const (
 	// WidgetServiceListProcedure is the procedure name of the WidgetService's List RPC.
 	WidgetServiceListProcedure = "/icebath.extensions.v1.WidgetService/List"
+	// WidgetServiceWatchProcedure is the procedure name of the WidgetService's Watch RPC.
+	WidgetServiceWatchProcedure = "/icebath.extensions.v1.WidgetService/Watch"
 	// WidgetServiceOpenProcedure is the procedure name of the WidgetService's Open RPC.
 	WidgetServiceOpenProcedure = "/icebath.extensions.v1.WidgetService/Open"
 	// WidgetServicePressProcedure is the procedure name of the WidgetService's Press RPC.
@@ -39,52 +41,73 @@ const (
 var (
 	widgetServiceListSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_extensions_v1_widgets_proto.Services().ByName("WidgetService").Methods().ByName("List"),
-			Procedure:  WidgetServiceListProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_extensions_v1_widgets_proto.Services().ByName("WidgetService").Methods().ByName("List"),
+			Procedure:        WidgetServiceListProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
+		}
+	})
+	widgetServiceWatchSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeServer,
+			Schema:           v1.File_icebath_extensions_v1_widgets_proto.Services().ByName("WidgetService").Methods().ByName("Watch"),
+			Procedure:        WidgetServiceWatchProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	widgetServiceOpenSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_extensions_v1_widgets_proto.Services().ByName("WidgetService").Methods().ByName("Open"),
-			Procedure:  WidgetServiceOpenProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_extensions_v1_widgets_proto.Services().ByName("WidgetService").Methods().ByName("Open"),
+			Procedure:        WidgetServiceOpenProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	widgetServicePressSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_extensions_v1_widgets_proto.Services().ByName("WidgetService").Methods().ByName("Press"),
-			Procedure:  WidgetServicePressProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_extensions_v1_widgets_proto.Services().ByName("WidgetService").Methods().ByName("Press"),
+			Procedure:        WidgetServicePressProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	widgetServiceTickSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_extensions_v1_widgets_proto.Services().ByName("WidgetService").Methods().ByName("Tick"),
-			Procedure:  WidgetServiceTickProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_extensions_v1_widgets_proto.Services().ByName("WidgetService").Methods().ByName("Tick"),
+			Procedure:        WidgetServiceTickProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	widgetServiceRenderSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_extensions_v1_widgets_proto.Services().ByName("WidgetService").Methods().ByName("Render"),
-			Procedure:  WidgetServiceRenderProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_extensions_v1_widgets_proto.Services().ByName("WidgetService").Methods().ByName("Render"),
+			Procedure:        WidgetServiceRenderProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 )
 
 // WidgetServiceClient is a client for the icebath.extensions.v1.WidgetService service.
 type WidgetServiceClient interface {
-	// Lists widgets registered by built-in providers and enabled profile extensions.
+	// Lists the widgets of the profile: the built-in ones first, then those of each enabled extension that has started, starting the
+	// enabled extensions that run code and waiting for them up to the profile's extension load limit. An extension still starting is
+	// left out, and Watch says when it is ready.
 	List(context.Context, *v1.WidgetsRequest) (*v1.WidgetsResponse, error)
-	// Opens a widget with an optional command argument and returns its initial opaque state.
+	// Streams the widget list List returns once on subscribe and again each time it changes: an extension starts, stops, is turned on
+	// or off, installed, updated or removed, or the built-in widgets change. A list equal to the last one sent is not sent again.
+	Watch(context.Context, *v1.WidgetsRequest) (WidgetServiceWatchClientStream, error)
+	// Opens a widget with the argument its slash command was given and returns its first state. A closed state says the argument was
+	// not one the widget takes, and usage says what it takes.
 	Open(context.Context, *v1.OpenWidgetRequest) (*v1.OpenWidgetResponse, error)
-	// Sends a key press event to an open modal widget and returns its updated state.
+	// Sends a key to an open widget whose spec sets input and returns its next state. A widget that takes no keys answers
+	// FAILED_PRECONDITION, and a key name outside the protocol vocabulary INVALID_ARGUMENT.
 	Press(context.Context, *v1.PressWidgetRequest) (*v1.PressWidgetResponse, error)
-	// Runs one periodic tick for an open ticking widget and returns its updated state.
+	// Runs one periodic tick of an open widget whose spec sets tick and returns its next state. A widget that does not tick answers
+	// FAILED_PRECONDITION.
 	Tick(context.Context, *v1.TickWidgetRequest) (*v1.TickWidgetResponse, error)
-	// Renders an open widget for the given character-grid dimensions.
+	// Renders an open widget at the size, in character cells, the client shows it at. Cols and rows must both be at least 1.
 	Render(context.Context, *v1.RenderWidgetRequest) (*v1.RenderWidgetResponse, error)
 }
 
@@ -94,17 +117,45 @@ func NewWidgetServiceClient(client *connect.Client) WidgetServiceClient {
 	return &widgetServiceClient{client: client}
 }
 
+// WidgetServiceWatchClientStream is the client stream for the WidgetService's Watch RPC.
+type WidgetServiceWatchClientStream struct {
+	stream connect.ClientStream
+}
+
+// Receive returns the next response message from the server.
+func (s WidgetServiceWatchClientStream) Receive() (*v1.WidgetsResponse, error) {
+	var res v1.WidgetsResponse
+	if err := s.stream.Receive(&res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+// Close releases the stream's resources. It is idempotent and is typically deferred to clean up a
+// stream abandoned before io.EOF.
+func (s WidgetServiceWatchClientStream) Close() error {
+	return s.stream.Close()
+}
+
 // WidgetServiceHandler is an implementation of the icebath.extensions.v1.WidgetService service.
 type WidgetServiceHandler interface {
-	// Lists widgets registered by built-in providers and enabled profile extensions.
+	// Lists the widgets of the profile: the built-in ones first, then those of each enabled extension that has started, starting the
+	// enabled extensions that run code and waiting for them up to the profile's extension load limit. An extension still starting is
+	// left out, and Watch says when it is ready.
 	List(context.Context, *v1.WidgetsRequest) (*v1.WidgetsResponse, error)
-	// Opens a widget with an optional command argument and returns its initial opaque state.
+	// Streams the widget list List returns once on subscribe and again each time it changes: an extension starts, stops, is turned on
+	// or off, installed, updated or removed, or the built-in widgets change. A list equal to the last one sent is not sent again.
+	Watch(context.Context, *v1.WidgetsRequest, WidgetServiceWatchServerStream) error
+	// Opens a widget with the argument its slash command was given and returns its first state. A closed state says the argument was
+	// not one the widget takes, and usage says what it takes.
 	Open(context.Context, *v1.OpenWidgetRequest) (*v1.OpenWidgetResponse, error)
-	// Sends a key press event to an open modal widget and returns its updated state.
+	// Sends a key to an open widget whose spec sets input and returns its next state. A widget that takes no keys answers
+	// FAILED_PRECONDITION, and a key name outside the protocol vocabulary INVALID_ARGUMENT.
 	Press(context.Context, *v1.PressWidgetRequest) (*v1.PressWidgetResponse, error)
-	// Runs one periodic tick for an open ticking widget and returns its updated state.
+	// Runs one periodic tick of an open widget whose spec sets tick and returns its next state. A widget that does not tick answers
+	// FAILED_PRECONDITION.
 	Tick(context.Context, *v1.TickWidgetRequest) (*v1.TickWidgetResponse, error)
-	// Renders an open widget for the given character-grid dimensions.
+	// Renders an open widget at the size, in character cells, the client shows it at. Cols and rows must both be at least 1.
 	Render(context.Context, *v1.RenderWidgetRequest) (*v1.RenderWidgetResponse, error)
 }
 
@@ -114,6 +165,7 @@ func RegisterWidgetServiceHandler(server *connect.Server, svc WidgetServiceHandl
 	adapter := widgetServiceHandler{svc: svc}
 	server.Register(
 		connect.Method{Spec: widgetServiceListSpec(), Handler: adapter.list},
+		connect.Method{Spec: widgetServiceWatchSpec(), Handler: adapter.watch},
 		connect.Method{Spec: widgetServiceOpenSpec(), Handler: adapter.open},
 		connect.Method{Spec: widgetServicePressSpec(), Handler: adapter.press},
 		connect.Method{Spec: widgetServiceTickSpec(), Handler: adapter.tick},
@@ -121,11 +173,30 @@ func RegisterWidgetServiceHandler(server *connect.Server, svc WidgetServiceHandl
 	)
 }
 
+// WidgetServiceWatchServerStream is the server stream for the WidgetService's Watch RPC.
+type WidgetServiceWatchServerStream struct {
+	stream connect.ServerStream
+}
+
+// SendHeaders flushes the response headers without a message. The first Send does this implicitly.
+func (s WidgetServiceWatchServerStream) SendHeaders() error {
+	return s.stream.SendHeaders()
+}
+
+// Send sends a response message to the client.
+func (s WidgetServiceWatchServerStream) Send(res *v1.WidgetsResponse) error {
+	return s.stream.Send(res)
+}
+
 // UnimplementedWidgetServiceHandler returns CodeUnimplemented from all methods.
 type UnimplementedWidgetServiceHandler struct{}
 
 func (UnimplementedWidgetServiceHandler) List(context.Context, *v1.WidgetsRequest) (*v1.WidgetsResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.extensions.v1.WidgetService.List is not implemented")
+}
+
+func (UnimplementedWidgetServiceHandler) Watch(context.Context, *v1.WidgetsRequest, WidgetServiceWatchServerStream) error {
+	return connect.NewError(connect.CodeUnimplemented, "icebath.extensions.v1.WidgetService.Watch is not implemented")
 }
 
 func (UnimplementedWidgetServiceHandler) Open(context.Context, *v1.OpenWidgetRequest) (*v1.OpenWidgetResponse, error) {
@@ -154,6 +225,14 @@ func (c *widgetServiceClient) List(ctx context.Context, req *v1.WidgetsRequest) 
 		return nil, err
 	}
 	return &res, nil
+}
+
+func (c *widgetServiceClient) Watch(ctx context.Context, req *v1.WidgetsRequest) (WidgetServiceWatchClientStream, error) {
+	stream, err := c.client.CallServerStream(ctx, widgetServiceWatchSpec(), req)
+	if err != nil {
+		return WidgetServiceWatchClientStream{}, err
+	}
+	return WidgetServiceWatchClientStream{stream: stream}, nil
 }
 
 func (c *widgetServiceClient) Open(ctx context.Context, req *v1.OpenWidgetRequest) (*v1.OpenWidgetResponse, error) {
@@ -200,6 +279,14 @@ func (h widgetServiceHandler) list(ctx context.Context, _ connect.Spec, stream c
 		return err
 	}
 	return stream.Send(res)
+}
+
+func (h widgetServiceHandler) watch(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.WidgetsRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	return h.svc.Watch(ctx, &req, WidgetServiceWatchServerStream{stream: stream})
 }
 
 func (h widgetServiceHandler) open(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {

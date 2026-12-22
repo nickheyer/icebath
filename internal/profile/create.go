@@ -20,7 +20,7 @@ import (
 )
 
 // Subdirectories created in every new profile so commands have standard paths before first write.
-var layout = []string{"memories", "skills", "styles", "logs", "home"}
+var layout = []string{"memories", "skills", "logs", "home"}
 
 // Files copied when cloning a profile's settings.
 var cloneFiles = []string{"config.yaml", ".env", "SOUL.md", "memories/MEMORY.md", "memories/USER.md"}
@@ -87,6 +87,26 @@ type Made struct {
 	Warnings []string
 	// Whether API keys were copied from Launch's .env file.
 	Keys bool
+	// Extensions the new profile holds, by folder name, sorted.
+	Extensions []string
+	// ImportSync is true when the new profile keeps its imported agent configurations in sync with their sources.
+	ImportSync bool
+}
+
+// extensionsIn returns the folder names in the extensions folder of the profile folder dir, leaving out hidden entries, sorted.
+func extensionsIn(dir string) []string {
+	entries, err := os.ReadDir(filepath.Join(dir, "extensions"))
+	if err != nil {
+		return nil
+	}
+	var out []string
+	for _, entry := range entries {
+		if !strings.HasPrefix(entry.Name(), ".") && (entry.IsDir() || entry.Type()&fs.ModeSymlink != 0) {
+			out = append(out, entry.Name())
+		}
+	}
+	slices.Sort(out)
+	return out
 }
 
 // source resolves the source profile name and directory for cloning.
@@ -215,7 +235,8 @@ func (p *Profiles) create(canon string, r Request) (Made, error) {
 	rejoined(dir, staging)
 	published = true
 	p.secureProfile(canon)
-	made := Made{Name: canon, Path: dir, Source: label, Launch: r.Launch}
+	made := Made{Name: canon, Path: dir, Source: label, Launch: r.Launch, Extensions: extensionsIn(dir),
+		ImportSync: syncing(dir)}
 	// Create is not given a request context, so seeding runs under the process context the User hooks use.
 	life, _ := p.hooked()
 	seeded, err := p.Seed(life, making)
@@ -232,6 +253,9 @@ func (p *Profiles) create(canon string, r Request) (Made, error) {
 	notes, err := p.Made(making)
 	if len(gone) > 0 {
 		notes = append([]string{fmt.Sprintf("Excluded %s from profile %s.", strs.And(gone), label)}, notes...)
+	}
+	if r.SyncImports && !made.ImportSync {
+		notes = append(notes, "Profile "+label+" has no "+ImportRecord+", so "+canon+" keeps no imported agent configurations in sync.")
 	}
 	made.Notes = notes
 	made.Warnings = append(made.Warnings, warnings(err)...)

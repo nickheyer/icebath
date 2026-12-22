@@ -18,10 +18,9 @@ type report struct {
 	packages *packages.Packages
 }
 
-func Register(host *status.Status, pk *packages.Packages) status.Registrant {
-	told := report{packages: pk}
-	host.Register(told)
-	return told
+// Register adds the programs rows to the tools section of host.
+func Register(host *status.Status, pk *packages.Packages) {
+	host.Register(report{packages: pk})
 }
 
 // Sections reports installed programs, PATH links, pinned image programs, and Termux closures.
@@ -48,7 +47,7 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 		case packages.Broken:
 			broken++
 			item.Mark, item.Value = status.Bad, "Broken"
-			item.Notes = []string{"Files are missing or broken. Reinstall in /programs."}
+			item.Notes = []string{"Files are missing or broken. /programs check " + program.Name + " reinstalls it."}
 		}
 		installed++
 		if program.Python {

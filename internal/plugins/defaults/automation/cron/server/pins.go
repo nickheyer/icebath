@@ -79,7 +79,7 @@ func (JobPins) Specs() []provider.Spec { return nil }
 
 // Follow makes the jobs of the profile cfg is for follow change, under the store's locks, so no edit a client makes meanwhile is lost: a
 // job pinned to a renamed provider is pinned to it under its new name, and one pinned to a removed provider is unpinned, model and
-// provider both, so it runs on the jobs' default model, as a session's pick of a removed provider is dropped; the job is otherwise left as
+// provider both, so it runs on the jobs' default model, as a session's pick of a removed provider is dropped. The job is otherwise left as
 // it is. A delay a renamed provider's rate limit put on jobs stays on it under its new name, and one a removed provider's put goes, since
 // no job runs on it any more. Following the same change again changes nothing, so a change a crash interrupted is followed once more
 // safely (provider.Registry.Changes). A change of an account changes nothing here: jobs pin no account.
@@ -161,6 +161,6 @@ func pinnedNote(job *Job, ran *runner.Run) string {
 	case job.Provider != "":
 		held += " on " + job.Provider
 	}
-	return "This job is pinned to " + held + ", so it does not use fallback models. Unpin it on the Jobs screen, " +
-		"or ask the agent to unpin it, to follow the main model."
+	return "This job is pinned to " + held + ", so it does not use fallback models. Unpin it with /cron edit " + job.ID +
+		" pinned=false, or ask the agent to unpin it, to follow the main model."
 }

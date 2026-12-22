@@ -21,11 +21,13 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
+// Verifies the project in a folder.
 type RunRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Profile for settings. Defaults to the active profile when empty.
 	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	Folder  string `protobuf:"bytes,2,opt,name=folder,proto3" json:"folder,omitempty"`
+	// Absolute path of the project folder on the server's computer.
+	Folder string `protobuf:"bytes,2,opt,name=folder,proto3" json:"folder,omitempty"`
 	// Phases to run ("bootstrap", "build", "test", "start"). Runs all phases when empty.
 	Phases []string `protobuf:"bytes,3,rep,name=phases,proto3" json:"phases,omitempty"`
 	// Skips the start phase.
@@ -38,8 +40,9 @@ type RunRequest struct {
 	SessionId string `protobuf:"bytes,7,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
 	// Readiness check port override. Uses the recipe port when 0.
 	Port int32 `protobuf:"varint,8,opt,name=port,proto3" json:"port,omitempty"`
-	// Per-command timeout and readiness wait timeout in seconds. Uses defaults when 0.
-	Timeout       float64 `protobuf:"fixed64,9,opt,name=timeout,proto3" json:"timeout,omitempty"`
+	// Time limit of each command in seconds. Uses the default when 0.
+	Timeout float64 `protobuf:"fixed64,9,opt,name=timeout,proto3" json:"timeout,omitempty"`
+	// Time limit of the wait for the started app to answer, in seconds. Uses the default when 0.
 	ReadyTimeout  float64 `protobuf:"fixed64,10,opt,name=ready_timeout,json=readyTimeout,proto3" json:"ready_timeout,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -148,16 +151,21 @@ func (x *RunRequest) GetReadyTimeout() float64 {
 // Project verification recipe.
 type Recipe struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Name  string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	// Name of the kind of project, such as "Go module".
+	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
 	// Project type (e.g., "node", "go").
 	Kind string `protobuf:"bytes,2,opt,name=kind,proto3" json:"kind,omitempty"`
-	// Shell commands for each phase, run in the project directory.
+	// Shell commands of the bootstrap phase, run in the project directory.
 	Bootstrap []string `protobuf:"bytes,3,rep,name=bootstrap,proto3" json:"bootstrap,omitempty"`
-	Build     []string `protobuf:"bytes,4,rep,name=build,proto3" json:"build,omitempty"`
-	Test      []string `protobuf:"bytes,5,rep,name=test,proto3" json:"test,omitempty"`
-	// Foreground start command (empty if none), plus readiness check port and path.
-	Start         string `protobuf:"bytes,6,opt,name=start,proto3" json:"start,omitempty"`
-	Port          int32  `protobuf:"varint,7,opt,name=port,proto3" json:"port,omitempty"`
+	// Shell commands of the build phase, run in the project directory.
+	Build []string `protobuf:"bytes,4,rep,name=build,proto3" json:"build,omitempty"`
+	// Shell commands of the test phase, run in the project directory.
+	Test []string `protobuf:"bytes,5,rep,name=test,proto3" json:"test,omitempty"`
+	// Foreground start command (empty if none).
+	Start string `protobuf:"bytes,6,opt,name=start,proto3" json:"start,omitempty"`
+	// Port the readiness check polls after the start command.
+	Port int32 `protobuf:"varint,7,opt,name=port,proto3" json:"port,omitempty"`
+	// Path the readiness check asks for.
 	ReadinessPath string `protobuf:"bytes,8,opt,name=readiness_path,json=readinessPath,proto3" json:"readiness_path,omitempty"`
 	// Detection evidence lines.
 	Evidence []string `protobuf:"bytes,9,rep,name=evidence,proto3" json:"evidence,omitempty"`
@@ -278,14 +286,19 @@ func (x *Recipe) GetSaved() string {
 
 // Execution result of a single phase command.
 type Phase struct {
-	state    protoimpl.MessageState `protogen:"open.v1"`
-	Phase    string                 `protobuf:"bytes,1,opt,name=phase,proto3" json:"phase,omitempty"`
-	Command  string                 `protobuf:"bytes,2,opt,name=command,proto3" json:"command,omitempty"`
-	Ok       bool                   `protobuf:"varint,3,opt,name=ok,proto3" json:"ok,omitempty"`
-	TimedOut bool                   `protobuf:"varint,4,opt,name=timed_out,json=timedOut,proto3" json:"timed_out,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Phase the command belongs to.
+	Phase string `protobuf:"bytes,1,opt,name=phase,proto3" json:"phase,omitempty"`
+	// Command as run.
+	Command string `protobuf:"bytes,2,opt,name=command,proto3" json:"command,omitempty"`
+	// True if the command succeeded.
+	Ok bool `protobuf:"varint,3,opt,name=ok,proto3" json:"ok,omitempty"`
+	// True if the command ran out of time.
+	TimedOut bool `protobuf:"varint,4,opt,name=timed_out,json=timedOut,proto3" json:"timed_out,omitempty"`
 	// Process exit code; unset on timeout.
-	ExitCode *int32  `protobuf:"varint,5,opt,name=exit_code,json=exitCode,proto3,oneof" json:"exit_code,omitempty"`
-	Seconds  float64 `protobuf:"fixed64,6,opt,name=seconds,proto3" json:"seconds,omitempty"`
+	ExitCode *int32 `protobuf:"varint,5,opt,name=exit_code,json=exitCode,proto3,oneof" json:"exit_code,omitempty"`
+	// How long the command ran, in seconds.
+	Seconds float64 `protobuf:"fixed64,6,opt,name=seconds,proto3" json:"seconds,omitempty"`
 	// Trailing output lines.
 	Tail          string `protobuf:"bytes,7,opt,name=tail,proto3" json:"tail,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -374,10 +387,13 @@ func (x *Phase) GetTail() string {
 // Readiness check result for the started application.
 type Readiness struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Url   string                 `protobuf:"bytes,1,opt,name=url,proto3" json:"url,omitempty"`
-	Ready bool                   `protobuf:"varint,2,opt,name=ready,proto3" json:"ready,omitempty"`
+	// Address the check polled.
+	Url string `protobuf:"bytes,1,opt,name=url,proto3" json:"url,omitempty"`
+	// True if the app answered.
+	Ready bool `protobuf:"varint,2,opt,name=ready,proto3" json:"ready,omitempty"`
 	// HTTP status code; unset if no response was received.
-	Status  *int32  `protobuf:"varint,3,opt,name=status,proto3,oneof" json:"status,omitempty"`
+	Status *int32 `protobuf:"varint,3,opt,name=status,proto3,oneof" json:"status,omitempty"`
+	// How long the check waited, in seconds.
 	Seconds float64 `protobuf:"fixed64,4,opt,name=seconds,proto3" json:"seconds,omitempty"`
 	// Last connection error, or empty if ready or timed out.
 	Error string `protobuf:"bytes,5,opt,name=error,proto3" json:"error,omitempty"`
@@ -459,11 +475,13 @@ func (x *Readiness) GetTail() string {
 	return ""
 }
 
-// Final verification report.
+// What a verification found.
 type Report struct {
-	state  protoimpl.MessageState `protogen:"open.v1"`
-	Recipe *Recipe                `protobuf:"bytes,1,opt,name=recipe,proto3" json:"recipe,omitempty"`
-	Phases []*Phase               `protobuf:"bytes,2,rep,name=phases,proto3" json:"phases,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Recipe the verification ran.
+	Recipe *Recipe `protobuf:"bytes,1,opt,name=recipe,proto3" json:"recipe,omitempty"`
+	// Each command that ran, in order.
+	Phases []*Phase `protobuf:"bytes,2,rep,name=phases,proto3" json:"phases,omitempty"`
 	// Readiness check result; unset if the start phase was skipped.
 	Readiness *Readiness `protobuf:"bytes,3,opt,name=readiness,proto3" json:"readiness,omitempty"`
 	// True if all executed phases passed and readiness succeeded (if started).
@@ -549,8 +567,11 @@ func (x *Report) GetNotes() []string {
 	return nil
 }
 
+// One message of a Run stream.
 type RunEvent struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
+	// What the event carries.
+	//
 	// Types that are valid to be assigned to Kind:
 	//
 	//	*RunEvent_Status
@@ -633,6 +654,7 @@ func (*RunEvent_Status) isRunEvent_Kind() {}
 
 func (*RunEvent_Report) isRunEvent_Kind() {}
 
+// Asks for the verification evidence of a workspace.
 type StatusRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Profile for settings. Defaults to the active profile when empty.
@@ -696,26 +718,31 @@ func (x *StatusRequest) GetCwd() string {
 	return ""
 }
 
-// Recorded verification event: a check command, ad-hoc check script, or verify run with its outcome.
+// One recorded check of a workspace.
 type Evidence struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Id    int64                  `protobuf:"varint,1,opt,name=id,proto3" json:"id,omitempty"`
+	// Row ID of the record.
+	Id int64 `protobuf:"varint,1,opt,name=id,proto3" json:"id,omitempty"`
 	// Record time as an RFC 3339 UTC timestamp with microseconds.
 	CreatedAt string `protobuf:"bytes,2,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
+	// Session the check ran in.
 	SessionId string `protobuf:"bytes,3,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
-	// Directory the check ran in and the workspace root it counts for.
-	Cwd  string `protobuf:"bytes,4,opt,name=cwd,proto3" json:"cwd,omitempty"`
+	// Directory the check ran in.
+	Cwd string `protobuf:"bytes,4,opt,name=cwd,proto3" json:"cwd,omitempty"`
+	// Workspace root the check counts for.
 	Root string `protobuf:"bytes,5,opt,name=root,proto3" json:"root,omitempty"`
-	// Command as run, and the project's canonical check it matched.
-	Command          string `protobuf:"bytes,6,opt,name=command,proto3" json:"command,omitempty"`
+	// Command as run.
+	Command string `protobuf:"bytes,6,opt,name=command,proto3" json:"command,omitempty"`
+	// The project's canonical check the command matched.
 	CanonicalCommand string `protobuf:"bytes,7,opt,name=canonical_command,json=canonicalCommand,proto3" json:"canonical_command,omitempty"`
 	// "verify", "test", "lint", "typecheck", "build", "format", "check", or "ad_hoc".
 	Kind string `protobuf:"bytes,8,opt,name=kind,proto3" json:"kind,omitempty"`
 	// "full" or "targeted".
 	Scope string `protobuf:"bytes,9,opt,name=scope,proto3" json:"scope,omitempty"`
 	// "passed" or "failed".
-	Status   string `protobuf:"bytes,10,opt,name=status,proto3" json:"status,omitempty"`
-	ExitCode int32  `protobuf:"varint,11,opt,name=exit_code,json=exitCode,proto3" json:"exit_code,omitempty"`
+	Status string `protobuf:"bytes,10,opt,name=status,proto3" json:"status,omitempty"`
+	// Exit code of the command.
+	ExitCode int32 `protobuf:"varint,11,opt,name=exit_code,json=exitCode,proto3" json:"exit_code,omitempty"`
 	// Trailing output excerpt.
 	OutputSummary string `protobuf:"bytes,12,opt,name=output_summary,json=outputSummary,proto3" json:"output_summary,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -836,6 +863,7 @@ func (x *Evidence) GetOutputSummary() string {
 	return ""
 }
 
+// The verification evidence of a workspace.
 type StatusResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// "disabled" (verification tracking is off), "not_applicable" (no project workspace), "unverified", "stale" (edited since the
@@ -843,8 +871,9 @@ type StatusResponse struct {
 	Status string `protobuf:"bytes,1,opt,name=status,proto3" json:"status,omitempty"`
 	// Latest verification event that counts for the workspace; unset when there is none.
 	Evidence *Evidence `protobuf:"bytes,2,opt,name=evidence,proto3" json:"evidence,omitempty"`
-	// Workspace root and session key; set once a workspace was identified.
-	Root      string `protobuf:"bytes,3,opt,name=root,proto3" json:"root,omitempty"`
+	// Workspace root; set once a workspace was identified.
+	Root string `protobuf:"bytes,3,opt,name=root,proto3" json:"root,omitempty"`
+	// Session key; set once a workspace was identified.
 	SessionId string `protobuf:"bytes,4,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
 	// Paths changed since the last check, sorted.
 	ChangedPaths  []string `protobuf:"bytes,5,rep,name=changed_paths,json=changedPaths,proto3" json:"changed_paths,omitempty"`
@@ -1007,10 +1036,10 @@ const file_icebath_plugins_verify_v1_verify_proto_rawDesc = "" +
 	"\x04root\x18\x03 \x01(\tR\x04root\x12\x1d\n" +
 	"\n" +
 	"session_id\x18\x04 \x01(\tR\tsessionId\x12#\n" +
-	"\rchanged_paths\x18\x05 \x03(\tR\fchangedPaths2\xc3\x01\n" +
+	"\rchanged_paths\x18\x05 \x03(\tR\fchangedPaths2\xc8\x01\n" +
 	"\rVerifyService\x12S\n" +
-	"\x03Run\x12%.icebath.plugins.verify.v1.RunRequest\x1a#.icebath.plugins.verify.v1.RunEvent0\x01\x12]\n" +
-	"\x06Status\x12(.icebath.plugins.verify.v1.StatusRequest\x1a).icebath.plugins.verify.v1.StatusResponseB\xff\x01\n" +
+	"\x03Run\x12%.icebath.plugins.verify.v1.RunRequest\x1a#.icebath.plugins.verify.v1.RunEvent0\x01\x12b\n" +
+	"\x06Status\x12(.icebath.plugins.verify.v1.StatusRequest\x1a).icebath.plugins.verify.v1.StatusResponse\"\x03\x90\x02\x01B\xff\x01\n" +
 	"\x1dcom.icebath.plugins.verify.v1B\vVerifyProtoP\x01ZJgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/verify/v1;verifyv1\xa2\x02\x03IPV\xaa\x02\x19Icebath.Plugins.Verify.V1\xca\x02\x19Icebath\\Plugins\\Verify\\V1\xe2\x02%Icebath\\Plugins\\Verify\\V1\\GPBMetadata\xea\x02\x1cIcebath::Plugins::Verify::V1b\x06proto3"
 
 var (

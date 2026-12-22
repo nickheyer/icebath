@@ -17,7 +17,7 @@ func (v *Verbs) Stop(ctx context.Context, from From, id, cancel string) (room.Ev
 	if copied, ok, err := v.copyOf(ctx, id, false); err != nil {
 		return room.Event{}, 0, false, err
 	} else if ok {
-		if _, err := v.queue(ctx, copied, room.OpStop, queuedChange{Cancel: cancel}); err != nil {
+		if _, err := v.queueOnce(ctx, copied, room.OpStop, cancel, queuedChange{Cancel: cancel}); err != nil {
 			return room.Event{}, 0, false, err
 		}
 		return room.Event{Room: copied.Room.ID, Payload: room.Halt{Cancel: cancel}}, 0, false, nil

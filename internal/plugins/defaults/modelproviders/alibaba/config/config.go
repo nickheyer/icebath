@@ -50,7 +50,7 @@ const (
 	Expiry = "expiry"
 )
 
-// Account type values and auth add --type identifiers.
+// Account type values.
 const (
 	TypeAPIKey     = "api-key"
 	TypeCodingPlan = "coding-plan"

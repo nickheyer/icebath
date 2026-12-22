@@ -2,6 +2,7 @@ package extensions
 
 import (
 	"cmp"
+	"fmt"
 	"strings"
 	"time"
 
@@ -28,7 +29,7 @@ func (s sections) Sections(values *config.Config) []config.Section {
 		section := config.Section{Key: extensionsconfig.Section(e.Name), Parent: extensionsconfig.Key, Title: e.Title(),
 			About: e.Title() + " extension settings", Into: extensionsconfig.Key,
 			Settings: []config.Setting{{Key: extensionsconfig.Of(e.Name, extensionsconfig.Enabled), Title: "On",
-				About: "Whether the extension is enabled.", Default: false, Custom: true,
+				About: "Whether the extension is enabled.", Default: false, Custom: true, Slash: "extensions",
 				Domain: &config.Domain{
 					Domain:  "extensions",
 					Service: "icebath.extensions.v1.ExtensionService",
@@ -47,6 +48,35 @@ func (s sections) Sections(values *config.Config) []config.Section {
 		}
 	}
 	return out
+}
+
+// writeEnabled turns an installed extension on or off when a guarded write (Config.Change, such as a pack seeding its settings) sets
+// its enabled setting, so the write refuses what Turn refuses and stops, announces and tells watchers what Turn does. It leaves every
+// other key under the extensions section, and the enabled setting of an extension that is not installed, to the plain write.
+func (h *Extensions) writeEnabled(cfg *config.Config, key string, value any) (bool, error) {
+	name, ok := strings.CutPrefix(key, extensionsconfig.Key+".")
+	if !ok {
+		return false, nil
+	}
+	if name, ok = strings.CutSuffix(name, "."+extensionsconfig.Enabled); !ok || !ValidName(name) || !h.Has(cfg, name) {
+		return false, nil
+	}
+	on := false
+	if value != nil {
+		if _, declared, found := cfg.Setting(key); found {
+			checked, err := declared.Check(value)
+			if err != nil {
+				return true, err
+			}
+			value = checked
+		}
+		turned, isBool := value.(bool)
+		if !isBool {
+			return true, fmt.Errorf("%s takes on or off.", key)
+		}
+		on = turned
+	}
+	return true, h.Turn(cfg, name, on)
 }
 
 // Configurable reports whether e declares custom settings beyond its enabled toggle.

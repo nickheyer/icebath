@@ -2,6 +2,7 @@ package sessions
 
 import (
 	"context"
+	"database/sql"
 	"slices"
 	"sync"
 
@@ -346,6 +347,22 @@ func declare(ctx context.Context, keys ...string) (*sqlitex.Schema, error) {
 		return nil, err
 	}
 	return sqlitex.Declare(ctx, slices.Concat(tableFragments(), keyIndexes(keys...), searchFragments())...)
+}
+
+// laySchema creates every table, key index and search index of the declared schema in the new database db in one transaction, so the
+// file takes a single commit instead of one per statement and nobody sees it half made.
+func laySchema(ctx context.Context, db *sql.DB, keys ...string) error {
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for _, ddl := range slices.Concat(tableFragments(), keyIndexes(keys...), searchFragments()) {
+		if _, err := tx.ExecContext(ctx, ddl); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 // shadowSuffixes lists FTS5 shadow table suffixes.

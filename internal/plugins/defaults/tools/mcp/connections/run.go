@@ -10,8 +10,9 @@ import (
 // Tick is how long the driving loop sleeps between reads when nothing wakes it.
 const Tick = 5 * time.Second
 
-// Runner carries the per-kind work of an operation. Prepare runs once before the card is drawn, Observe runs on every tick and may move
-// targets, Answer folds the card's answer in, Retry runs failed or expired targets again, and Close runs once the operation is over.
+// Runner carries the per-kind work of an operation. Prepare runs once before a client shows the prompt, Observe runs on every tick and
+// may move targets, Answer folds the user's answer in, Retry runs failed or expired targets again, and Close runs once the operation is
+// over.
 type Runner interface {
 	Prepare(ctx context.Context, op *Operation)
 	Observe(ctx context.Context, op *Operation)
@@ -20,14 +21,15 @@ type Runner interface {
 	Close(op *Operation)
 }
 
-// Answer is the card's reply: per-target outcomes, an optional Continue, and on a display card the words the user typed instead.
+// Answer is the user's reply to the prompt: per-target outcomes, an optional Continue, and on a prompt that offers servers the words
+// the user typed instead.
 type Answer struct {
 	Targets  []TargetAnswer
 	Continue bool
 	Said     string
 }
 
-// TargetAnswer is the card's reply for one row. Env carries the credential values an install asked for through Required.
+// TargetAnswer is the user's reply for one row. Env carries the credential values an install asked for through Required.
 type TargetAnswer struct {
 	Name   string
 	Status string
@@ -35,7 +37,7 @@ type TargetAnswer struct {
 	Env    map[string]string
 }
 
-// Card answer statuses.
+// Statuses of a row's answer.
 const (
 	Approved = "approved"
 	Skip     = "skipped"
@@ -44,12 +46,12 @@ const (
 // Surface is how a turn can reach the user for a connection.
 type Surface string
 
-// Surfaces. A card is drawn where a client watches the session, a side agent such as a background fork cannot run connections at all,
-// and everywhere else the result carries links for the user to open.
+// Surfaces. A client that watches the session shows the user the connection prompt, a side agent such as a background fork cannot run
+// connections at all, and everywhere else the result carries links for the user to open.
 const (
-	Card Surface = "card"
-	Side Surface = "side"
-	Link Surface = "link"
+	Prompt Surface = "prompt"
+	Side   Surface = "side"
+	Link   Surface = "link"
 )
 
 // Reasons a connection operation request is refused.
@@ -112,7 +114,7 @@ func drive(ctx context.Context, op *Operation, r Runner) {
 			return
 		}
 		r.Observe(ctx, op)
-		// The card or the clock may have settled the operation during the read; its result is frozen.
+		// The user or the clock may have settled the operation during the read, and its result is frozen.
 		if op.Done() || op.SettleIfResolved() {
 			return
 		}
@@ -133,7 +135,7 @@ func (op *Operation) Runner() Runner {
 	return op.runner
 }
 
-// Respond hands the card's answer to the runner and settles the operation once every target is resolved. It reports whether the
+// Respond hands the user's answer to the runner and settles the operation once every target is resolved. It reports whether the
 // operation has settled and refuses an answer the operation cannot take with a *Refusal.
 func Respond(op *Operation, answer Answer) (bool, error) {
 	r := op.Runner()
@@ -152,7 +154,7 @@ func Respond(op *Operation, answer Answer) (bool, error) {
 	return op.Done(), nil
 }
 
-// Reissue runs the named targets again for the card's Try again. Every named target must exist, share one kind, sit in failed, and have
+// Reissue runs the named targets again when the user asks to try them again. Every named target must exist, share one kind, sit in failed, and have
 // a user edge back to initiated; the operation must still be open.
 func Reissue(op *Operation, names []string) error {
 	snap := op.Snapshot()

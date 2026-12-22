@@ -50,7 +50,7 @@ func (c checks) trust(_ context.Context, cfg *config.Config) ([]security.Finding
 				Title: "Extension " + e.Title() + " is trusted as " + article(kind.Noun) + " " + kind.Noun,
 				About: strs.Full(kind.Trust) + " Installed from " + strs.Filled(e.Record.URL, e.Record.Entry, "a local directory") +
 					" without catalog review, so its author has the same access.",
-				Fix:     "Remove the extension in /extensions unless you trust the author, or dismiss this finding.",
+				Fix:     "Remove the extension with /extensions remove " + e.Name + " unless you trust the author, or dismiss this finding.",
 				Repairs: "Disables extension " + e.Title() + ".", Repair: off(cfg, c.extensions, e.Name)}
 			if e.Vetted() {
 				finding.Severity = security.Low
@@ -71,7 +71,7 @@ func (c checks) requests(cfg *config.Config, e *extensions.Extension) []security
 			Title: "Extension " + e.Title() + " can request " + answer.Noun,
 			About: strs.Full(answer.Trust) + " Installed from " + strs.Filled(e.Record.URL, e.Record.Entry, "a local directory") +
 				" without catalog review, so its author has the same access.",
-			Fix:     "Remove the extension in /extensions unless you trust the author, or dismiss this finding.",
+			Fix:     "Remove the extension with /extensions remove " + e.Name + " unless you trust the author, or dismiss this finding.",
 			Repairs: "Disables extension " + e.Title() + ".", Repair: off(cfg, c.extensions, e.Name)}
 		if answer.Strong {
 			finding.Severity = security.High
@@ -92,7 +92,7 @@ func off(cfg *config.Config, host *extensions.Extensions, name string) func(cont
 		if err := host.Turn(cfg, name, false); err != nil {
 			return "", err
 		}
-		return "Disabled extension " + name + ". Remove it in /extensions unless you trust its source.", nil
+		return "Disabled extension " + name + ". Remove it with /extensions remove " + name + " unless you trust its source.", nil
 	}
 }
 
@@ -116,9 +116,10 @@ func (c checks) code(ctx context.Context, cfg *config.Config) ([]security.Findin
 		title := e.Title()
 		if same, why, err := c.extensions.Check(cfg, e.Name); err == nil && !same && why != "" && e.Record.Digest != "" {
 			out = append(out, security.Finding{Key: e.Name + "/changed", Severity: security.High,
-				Title:   "Extension " + title + " has modified files since install",
-				About:   strs.Full(why) + " Its current code differs from the version you approved and was modified locally.",
-				Fix:     "Reinstall the extension from its original source in /extensions, or remove it.",
+				Title: "Extension " + title + " has modified files since install",
+				About: strs.Full(why) + " Its current code differs from the version you approved and was modified locally.",
+				Fix: "Install it again from its original source with /extensions update " + e.Name + ", or remove it with /extensions remove " +
+					e.Name + ".",
 				Repairs: "Disables extension " + title + ".", Repair: off(cfg, c.extensions, e.Name)})
 		}
 		trust := "community"
@@ -136,7 +137,7 @@ func (c checks) code(ctx context.Context, cfg *config.Config) ([]security.Findin
 		out = append(out, security.Finding{Key: e.Name + "/scan", Severity: security.High,
 			Title:   "Security scan flagged extension " + title + " as dangerous",
 			About:   strs.Full(cmp.Or(verdict.Reason, "The scan detected dangerous code.")) + " " + verdict.Report,
-			Fix:     "Remove the extension in /extensions unless you have reviewed and trust its code.",
+			Fix:     "Remove the extension with /extensions remove " + e.Name + " unless you have reviewed and trust its code.",
 			Repairs: "Disables extension " + title + ".", Repair: off(cfg, c.extensions, e.Name)})
 	}
 	if scanned > 0 {
@@ -156,7 +157,7 @@ func (c checks) Components(_ context.Context, cfg *config.Config) ([]security.Co
 		add := func(ecosystem string, found [][2]string) {
 			for _, pin := range found {
 				out = append(out, security.Component{Ecosystem: ecosystem, Name: pin[0], Version: pin[1], Source: source,
-					Fix: "Update extension " + e.Title() + " in /extensions when a fixed version is released."})
+					Fix: "Update extension " + e.Title() + " with /extensions update " + e.Name + " when a fixed version is released."})
 			}
 		}
 		add("Go", modules(filepath.Join(e.Dir, "go.mod")))
@@ -234,7 +235,7 @@ func scan(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 	}
 	return []security.Finding{{Severity: security.Medium, Title: "Extension install scanning is disabled",
 		About:   "Install scanning is off, so malicious extensions will not be flagged before installation.",
-		Fix:     "Enable Scan under Advanced in /extensions.",
+		Fix:     "Turn scanning on with /settings " + extensionsconfig.Scan + ".",
 		Repairs: "Enables extension install scanning.",
 		Repair: func(context.Context) (string, error) {
 			if err := cfg.Set(extensionsconfig.Scan, true); err != nil {

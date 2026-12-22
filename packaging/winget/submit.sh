@@ -22,7 +22,7 @@ trap 'rm -rf "$work"' EXIT
 body=$work/body
 request=$work/request
 
-# Send a GitHub API request ($1=method, $2=path, [$3=json]); stores response in $body and HTTP status in $code.
+# Send a GitHub API request ($1=method, $2=path, [$3=json]), storing the response in $body and the HTTP status in $code.
 call() {
     if [ $# -eq 2 ]; then
         code=$(curl -sS -o "$body" -w '%{http_code}' -H "Authorization: Bearer $WINGET_TOKEN" -H 'Accept: application/vnd.github+json' \
@@ -61,7 +61,7 @@ supersede() {
 
 call GET "/repos/$upstream/contents/$path?ref=$base"
 case $code in
-    200) printf 'submit: %s (%s) already contains %s; skipping\n' "$upstream" "$base" "$path"; exit 0 ;;
+    200) printf 'submit: %s (%s) already contains %s, so there is nothing to submit\n' "$upstream" "$base" "$path"; exit 0 ;;
     404) ;;
     *) refuse GET "/repos/$upstream/contents/$path" ;;
 esac

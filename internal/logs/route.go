@@ -22,7 +22,7 @@ import (
 	logsconfig "github.com/nickheyer/icebath/v2/internal/logs/config"
 	"github.com/nickheyer/icebath/v2/internal/tools/redact"
 	"github.com/nickheyer/icebath/v2/pkg/logx"
-	"github.com/nickheyer/icebath/v2/pkg/term"
+	"github.com/nickheyer/icebath/v2/pkg/safetext"
 )
 
 // holdFor bounds how long a profile's logs route to the shared logs directory while the profile directory moves.
@@ -76,24 +76,21 @@ func kept(said string) zerolog.Level {
 	return zerolog.InfoLevel
 }
 
-// showing returns the minimum console log level: explicit terminal setting if valid, full detail at debug/trace, warnings and errors for
-// servers, or disabled otherwise.
-func showing(detail, terminal string, serving bool) zerolog.Level {
-	if level, ok := leastOf(terminal); ok {
+// showing returns the minimum level of the records the server prints to its console: the console setting when it names a level or off,
+// and otherwise every record the files keep at debug or trace, and warnings and errors at any other file level.
+func showing(detail, console string) zerolog.Level {
+	if level, ok := leastOf(console); ok {
 		return level
 	}
-	switch level := kept(detail); {
-	case level <= zerolog.DebugLevel:
+	if level := kept(detail); level <= zerolog.DebugLevel {
 		return level
-	case serving:
-		return zerolog.WarnLevel
 	}
-	return zerolog.Disabled
+	return zerolog.WarnLevel
 }
 
-// Shown reports whether any or all log records are printed to the terminal for cfg.
+// Shown reports whether any or all log records are printed to the console for cfg.
 func (l *Logs) Shown(cfg *config.Config) (some, all bool) {
-	least := showing(cfg.GetString(logsconfig.Level), cfg.GetString(logsconfig.Terminal), l.serving.Load())
+	least := showing(cfg.GetString(logsconfig.Level), cfg.GetString(logsconfig.Console))
 	return least != zerolog.Disabled, least <= kept(cfg.GetString(logsconfig.Level))
 }
 
@@ -120,7 +117,7 @@ type settings struct {
 
 // patterns strips Unicode TAG characters (which can split tokens or hide instructions) and masks credential patterns and URL secrets.
 func patterns(text string) string {
-	return redact.LogURLs(redact.Text("", term.StripTags(text), redact.Mode{Force: true}), false)
+	return redact.LogURLs(redact.Text("", safetext.StripTags(text), redact.Mode{Force: true}), false)
 }
 
 // tagLead is the UTF-8 two-byte prefix for Unicode TAG characters (U+E0000..U+E007F).
@@ -132,14 +129,14 @@ func same(text string) string {
 }
 
 // rewritten applies rewrite to every string in a JSON record, strips TAG characters from field names, and sanitizes control characters
-// and line breaks so records cannot forge log entries or terminal escapes. Non-JSON lines are sanitized as plain text.
+// and line breaks so records cannot forge log entries or carry escape sequences. Non-JSON lines are sanitized as plain text.
 func rewritten(record []byte, rewrite func(text string) string) ([]byte, map[string]string) {
 	masked, top := logx.Rewrite(record, func(text string) string { return unbroken(rewrite(text)) })
 	if top == nil {
 		return []byte(redact.LogText(string(masked))), nil
 	}
 	if bytes.Contains(masked, tagLead) {
-		if named := term.StripTags(string(masked)); len(named) != len(masked) {
+		if named := safetext.StripTags(string(masked)); len(named) != len(masked) {
 			masked, top = logx.Rewrite([]byte(named), same)
 		}
 	}
@@ -297,10 +294,10 @@ func keyLike(run string) bool {
 
 // router masks, buffers until secrets load, and routes log records to profile files, shared files, and the console.
 type router struct {
-	logs     *Logs
-	serving  bool
-	console  zerolog.LevelWriter
-	terminal atomic.Bool
+	logs *Logs
+	// out prints records on the console, and console is set while a record may reach it, which it may not while a Quiet holds
+	out      zerolog.LevelWriter
+	console  atomic.Bool
 	settings atomic.Pointer[settings]
 	known    atomic.Pointer[func(cfg *config.Config) []string]
 	mark     string
@@ -323,12 +320,12 @@ type router struct {
 	changed atomic.Bool
 }
 
-// newRouter creates an active log router. Callers must hold l.mu.
-func newRouter(l *Logs, serving bool) *router {
-	r := &router{logs: l, serving: serving, console: logx.Console(), mark: waitingMark(l.Folder(), os.Getpid()), files: map[string]*logx.File{},
+// newRouter creates an active log router, silent on the console while a Quiet of l holds. Callers must hold l.mu.
+func newRouter(l *Logs) *router {
+	r := &router{logs: l, out: logx.Console(), mark: waitingMark(l.Folder(), os.Getpid()), files: map[string]*logx.File{},
 		held: map[string]time.Time{}, exist: map[string]bool{}, asked: map[string]int{}, learned: map[string]int{}, secrets: map[string]*masks{},
 		waiting: map[string][]waitingRecord{}, dropped: map[string]int{}, flushing: map[string]bool{}, wake: make(chan struct{}, 1)}
-	r.terminal.Store(true)
+	r.console.Store(l.quiet.Load() == 0)
 	r.know(l.known)
 	r.read()
 	return r
@@ -401,7 +398,7 @@ func (r *router) recount() {
 func (r *router) read() {
 	cfg := r.logs.config
 	now := &settings{size: int64(cfg.GetInt(logsconfig.MaxSize)), keep: max(cfg.GetInt(logsconfig.Backups), 0),
-		levelSaid: cfg.GetString(logsconfig.Level), shownSaid: cfg.GetString(logsconfig.Terminal), profile: cfg.Profile()}
+		levelSaid: cfg.GetString(logsconfig.Level), shownSaid: cfg.GetString(logsconfig.Console), profile: cfg.Profile()}
 	now.level = kept(now.levelSaid)
 	for _, part := range cfg.GetStringSlice(logsconfig.Apart) {
 		if part = strings.ToLower(strings.TrimSpace(part)); part != "" && !strings.ContainsAny(part, `/\.`) && !slices.Contains(now.apart, part) {
@@ -417,9 +414,9 @@ func (r *router) read() {
 	if was == nil || was.least != now.least {
 		logx.SetLevel(now.least)
 	}
-	// Update terminal threshold when either Terminal or Level changes (for Auto mode).
+	// The console threshold follows the Console setting and, when that is Auto, the Level setting.
 	if was == nil || was.shownSaid != now.shownSaid || was.levelSaid != now.levelSaid {
-		logx.Show(showing(now.levelSaid, now.shownSaid, r.serving))
+		logx.Show(showing(now.levelSaid, now.shownSaid))
 	}
 	if was != nil && (was.size != now.size || was.keep != now.keep) {
 		r.mu.Lock()
@@ -435,7 +432,7 @@ func (r *router) Write(record []byte) (int, error) {
 }
 
 func (r *router) WriteLevel(level zerolog.Level, record []byte) (int, error) {
-	r.route(level, record, r.terminal.Load())
+	r.route(level, record, r.console.Load())
 	return len(record), nil
 }
 
@@ -448,9 +445,9 @@ func (r *router) take() (back func()) {
 	return back
 }
 
-// replay routes a buffered pre-open record with the current terminal visibility.
+// replay routes a buffered pre-open record to the console as well unless a Quiet holds it.
 func (r *router) replay(record []byte) {
-	r.route(zerolog.NoLevel, record, r.terminal.Load())
+	r.route(zerolog.NoLevel, record, r.console.Load())
 }
 
 // closing returns a console-only writer used after file logging closes during shutdown.
@@ -481,7 +478,7 @@ func (r *router) route(level zerolog.Level, record []byte, shown bool) {
 	s := r.settings.Load()
 	masked, top := rewritten(record, patterns)
 	level = levelOf(level, top)
-	profile, named := r.profileOf(top["profile"], s)
+	profile, named := r.profileOf(top["profile"])
 	if r.unlearned(profile, level, record, shown) {
 		return
 	}
@@ -603,7 +600,7 @@ func (r *router) note(profile, text string, records int) {
 		return
 	}
 	masked, top := rewritten(built.Bytes(), patterns)
-	r.deliver(zerolog.WarnLevel, masked, top, profile, profile != "", r.terminal.Load(), r.settings.Load())
+	r.deliver(zerolog.WarnLevel, masked, top, profile, profile != "", r.console.Load(), r.settings.Load())
 }
 
 // catchUp learns pending secrets for all profiles behind on updates without holding locks during config reads.
@@ -629,7 +626,8 @@ func (r *router) catchUp() {
 	}
 }
 
-// learn loads and merges secrets for profile from plain settings, published sources, and runtime secrets without holding locks during reads.
+// learn loads and merges secrets for profile from plain settings, published sources, and runtime secrets without holding locks during
+// reads.
 func (r *router) learn(known func(cfg *config.Config) []string, profile string) {
 	r.mu.Lock()
 	asked := r.asked[profile]
@@ -692,7 +690,8 @@ func (r *router) everySecret() *masks {
 	return r.every
 }
 
-// deliver masks profile secrets in masked and top, forwards warnings/errors to listeners, and writes to target log files and console.
+// deliver masks profile secrets in masked and top, forwards warnings/errors to listeners, and writes to target log files, and to the
+// console when shown says it was routed while the console heard records and no Quiet holds the console now.
 func (r *router) deliver(level zerolog.Level, masked []byte, top map[string]string, profile string, named, shown bool, s *settings) {
 	caller := top[zerolog.CallerFieldName]
 	masked = r.secret(profile, masked)
@@ -714,20 +713,19 @@ func (r *router) deliver(level zerolog.Level, masked []byte, top map[string]stri
 		// Fall back to the shared logs folder if the profile directory is unavailable.
 		r.file(own, name, "", s).Write(masked)
 	}
-	if shown {
-		r.console.WriteLevel(level, masked)
+	if shown && r.console.Load() {
+		r.out.WriteLevel(level, masked)
 	}
 }
 
-// profileOf determines the target profile for a record and whether the record already contains an explicit profile field.
-func (r *router) profileOf(field string, s *settings) (profile string, named bool) {
+// profileOf determines the target profile for a record and whether the record already contains an explicit profile field. A record that
+// names no profile, or one that does not exist, belongs to the server and goes to the shared logs.
+func (r *router) profileOf(field string) (profile string, named bool) {
 	switch {
 	case field != "" && r.there(field):
 		profile, named = field, true
 	case field != "":
 		return "", true
-	case !r.serving:
-		profile = s.profile
 	}
 	r.track(profile)
 	return profile, named
@@ -873,7 +871,7 @@ func (r *router) outward(profile, text string) string {
 // lines catches up pending profile secrets, strips TAG characters (re-running pattern masking if changed), and masks outward secrets.
 func (r *router) lines(text string) string {
 	r.catchUp()
-	if stripped := term.StripTags(text); len(stripped) != len(text) {
+	if stripped := safetext.StripTags(text); len(stripped) != len(text) {
 		text = redact.LogText(patterns(stripped))
 	}
 	return r.outward("", text)
@@ -933,7 +931,7 @@ func (r *router) spill() {
 	values, s := r.everySecret().list(), r.settings.Load()
 	for profile, records := range waiting {
 		for _, w := range records {
-			masked, top := rewritten(w.record, func(text string) string { return strictly(fill(profile, term.StripTags(text)), values) })
+			masked, top := rewritten(w.record, func(text string) string { return strictly(fill(profile, safetext.StripTags(text)), values) })
 			if top != nil {
 				masked = with(masked, spilledField, spilledSaid)
 			}

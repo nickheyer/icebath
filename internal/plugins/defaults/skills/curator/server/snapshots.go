@@ -134,26 +134,23 @@ func (s *service) Snapshots(ctx context.Context, request *curatorv1.SnapshotsReq
 	return out, nil
 }
 
-// SnapshotDiff compares a snapshot against the next newer snapshot or the current skill tree.
-func (s *service) SnapshotDiff(ctx context.Context, request *curatorv1.SnapshotRequest) (*curatorv1.SnapshotDiffResponse, error) {
-	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
+// Compare compares the snapshot id against the next newer snapshot, or against the current skill tree when it is the newest, for
+// SnapshotDiff and /curator compare alike. Its errors come from the snapshot store, such as snapshots.ErrGone.
+func (c *Curator) Compare(cfg *config.Config, id string) (*curatorv1.SnapshotDiffResponse, error) {
+	scope := c.scope(cfg)
+	store := scope.Snapshots()
+	snap, err := store.Get(id)
 	if err != nil {
 		return nil, err
 	}
-	scope := s.curator.scope(cfg)
-	store := scope.Snapshots()
-	snap, err := store.Get(request.GetId())
-	if err != nil {
-		return nil, unkept(err)
-	}
 	before, err := snapshots.Files(snap)
 	if err != nil {
-		return nil, unkept(err)
+		return nil, err
 	}
 	out := &curatorv1.SnapshotDiffResponse{}
 	listed, err := store.List()
 	if err != nil {
-		return nil, unkept(err)
+		return nil, err
 	}
 	var after map[string][]byte
 	// List is newest first, so index at-1 is the next newer snapshot.
@@ -164,7 +161,7 @@ func (s *service) SnapshotDiff(ctx context.Context, request *curatorv1.SnapshotR
 		after, err = snapshots.TreeFiles(scope.Dir())
 	}
 	if err != nil {
-		return nil, unkept(err)
+		return nil, err
 	}
 	var folders []string
 	for _, change := range snapshots.Compare(before, after) {
@@ -175,6 +172,27 @@ func (s *service) SnapshotDiff(ctx context.Context, request *curatorv1.SnapshotR
 	}
 	slices.Sort(folders)
 	out.Skills = folders
+	return out, nil
+}
+
+// Drop deletes the snapshot id for RemoveSnapshot and /curator drop alike, and returns the sentence that reports it.
+func (c *Curator) Drop(cfg *config.Config, id string) (string, error) {
+	if err := c.scope(cfg).Snapshots().Remove(id); err != nil {
+		return "", err
+	}
+	return "Removed snapshot " + id + ".", nil
+}
+
+// SnapshotDiff compares a snapshot against the next newer snapshot or the current skill tree.
+func (s *service) SnapshotDiff(ctx context.Context, request *curatorv1.SnapshotRequest) (*curatorv1.SnapshotDiffResponse, error) {
+	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
+	if err != nil {
+		return nil, err
+	}
+	out, err := s.curator.Compare(cfg, request.GetId())
+	if err != nil {
+		return nil, unkept(err)
+	}
 	return out, nil
 }
 
@@ -195,14 +213,19 @@ func (s *service) RestoreSnapshot(ctx context.Context, request *curatorv1.Restor
 	if err != nil {
 		return nil, err
 	}
-	said, err := s.curator.Rollback(ctx, cfg, request.GetId(), strings.TrimSpace(request.GetFolder()))
-	if errors.Is(err, ErrRunning) {
-		return nil, connect.NewError(connect.CodeFailedPrecondition, ErrRunning.Error()+" Restore skills after it finishes.")
-	}
-	if err != nil {
-		return nil, unkept(err)
-	}
-	return &curatorv1.ChangeResponse{Message: said}, nil
+	folder := strings.TrimSpace(request.GetFolder())
+	scope := cfg.Profile() + "\x00" + request.GetId() + "\x00" + folder
+	return s.rolled.Once(ctx, scope, request.GetRequestId(), func() (*curatorv1.ChangeResponse, error) {
+		// The restore goes on when its caller goes away, so the same request sent again reads its answer instead of restoring again.
+		said, err := s.curator.Rollback(context.WithoutCancel(ctx), cfg, request.GetId(), folder)
+		if errors.Is(err, ErrRunning) {
+			return nil, connect.NewError(connect.CodeFailedPrecondition, ErrRunning.Error()+" Restore skills after it finishes.")
+		}
+		if err != nil {
+			return nil, unkept(err)
+		}
+		return &curatorv1.ChangeResponse{Message: said}, nil
+	})
 }
 
 func (s *service) TakeSnapshot(ctx context.Context, request *curatorv1.TakeSnapshotRequest) (*curatorv1.ChangeResponse, error) {
@@ -210,23 +233,28 @@ func (s *service) TakeSnapshot(ctx context.Context, request *curatorv1.TakeSnaps
 	if err != nil {
 		return nil, err
 	}
-	said, err := s.curator.Backup(cfg, request.GetReason())
-	if errors.Is(err, ErrRunning) {
-		return nil, connect.NewError(connect.CodeFailedPrecondition, ErrRunning.Error()+" Take the snapshot after it finishes.")
-	}
-	if err != nil {
-		return nil, connect.NewError(connect.CodeFailedPrecondition, "Failed to take snapshot. "+strs.Full(err.Error()))
-	}
-	return &curatorv1.ChangeResponse{Message: said}, nil
+	return s.taken.Once(ctx, cfg.Profile(), request.GetRequestId(), func() (*curatorv1.ChangeResponse, error) {
+		said, err := s.curator.Backup(cfg, request.GetReason())
+		if errors.Is(err, ErrRunning) {
+			return nil, connect.NewError(connect.CodeFailedPrecondition, ErrRunning.Error()+" Take the snapshot after it finishes.")
+		}
+		if err != nil {
+			return nil, connect.NewError(connect.CodeFailedPrecondition, "Failed to take snapshot. "+strs.Full(err.Error()))
+		}
+		return &curatorv1.ChangeResponse{Message: said}, nil
+	})
 }
 
-func (s *service) RemoveSnapshot(ctx context.Context, request *curatorv1.SnapshotRequest) (*curatorv1.ChangeResponse, error) {
+func (s *service) RemoveSnapshot(ctx context.Context, request *curatorv1.RemoveSnapshotRequest) (*curatorv1.ChangeResponse, error) {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {
 		return nil, err
 	}
-	if err := s.curator.scope(cfg).Snapshots().Remove(request.GetId()); err != nil {
-		return nil, unkept(err)
-	}
-	return &curatorv1.ChangeResponse{Message: "Removed snapshot " + request.GetId() + "."}, nil
+	return s.dropped.Once(ctx, cfg.Profile()+"\x00"+request.GetId(), request.GetRequestId(), func() (*curatorv1.ChangeResponse, error) {
+		said, err := s.curator.Drop(cfg, request.GetId())
+		if err != nil {
+			return nil, unkept(err)
+		}
+		return &curatorv1.ChangeResponse{Message: said}, nil
+	})
 }

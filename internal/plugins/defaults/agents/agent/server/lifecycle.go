@@ -286,11 +286,11 @@ func (a *Agent) take(store sessions.Store, session *sessionsv1.Session) (*run, b
 	// Restore any persisted session approval mode and notify the user if it overrides the profile default.
 	if mode := session.GetApprovalMode(); a.approvals.Restore(a.settings(r), id, mode) {
 		if kept := approvals.ModeKept(a.settings(r), mode); kept != "" {
-			a.tell(r, "⚠ "+kept)
+			a.warn(r, kept)
 		}
 	}
 	if said != "" {
-		a.tell(r, "✓ "+said)
+		a.tell(r, said)
 	}
 	// Re-queue pending messages and recover interrupted turn admissions.
 	a.pickUp(a.ctx, store, r)
@@ -415,7 +415,7 @@ func (a *Agent) gate(ctx context.Context, profile, id string) (*run, error) {
 }
 
 // gateSend is gate for a message a client sends. A message is the one write that continues a finished scheduled run filed in the
-// inbox as the client's chat; a stop, an answer or a setting leaves the run as it is.
+// inbox as the client's chat. A stop, an answer or a setting leaves the run as it is.
 func (a *Agent) gateSend(ctx context.Context, profile, id string) (*run, error) {
 	return a.gated(ctx, profile, id, true)
 }
@@ -468,16 +468,16 @@ func (a *Agent) gated(ctx context.Context, profile, id string, sending bool) (*r
 	// Only the board's dispatcher continues a kanban worker's transcript, through the runner and never through a client. A client
 	// writing to it would make a second writer in the task's workspace that the board can neither see nor supervise. The check covers
 	// the session a resume of it loads and every compression segment that resume reads.
-	// A lineage read that fails must never lock an ordinary session out, so the write goes on unclassified and the failure is logged;
-	// only a found kanban source refuses.
+	// A lineage read that fails must never lock an ordinary session out, so the write goes on unclassified and the failure is logged.
+	// Only a found kanban source refuses.
 	if owned, err := sessions.KanbanOwned(ctx, store, session.GetId()); err != nil {
-		log.Warn().Str("session", session.GetId()).Err(err).Msg("Could not tell whether the session is a kanban worker's transcript; " +
-			"continuing unclassified")
+		log.Warn().Str("session", session.GetId()).Err(err).Msg("Could not tell whether the session is a kanban worker's transcript, " +
+			"so the write goes on unclassified")
 	} else if owned {
 		return nil, connect.NewError(connect.CodeFailedPrecondition, sessions.KanbanRefusal(session.GetId()).Error())
 	}
-	// A finished scheduled run filed in the inbox becomes an ordinary chat of the client that sends a message to it, once; the run
-	// still replying stays read-only.
+	// A finished scheduled run filed in the inbox becomes an ordinary chat of the client that sends a message to it, once. A run that
+	// is still replying stays read-only.
 	if sending && (window != "" || own) {
 		continued, err := a.continueInbox(ctx, store, session, window)
 		if err != nil {
@@ -491,7 +491,7 @@ func (a *Agent) gated(ctx context.Context, profile, id string, sending bool) (*r
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	const another = "This session is open in another terminal. Clone it to continue here."
+	const another = "This session is open in another window. Clone it to continue here."
 	switch {
 	case made && (window != "" || own):
 		// A window never steals a session claimed by a connected window. Server-internal callers without a window
@@ -503,7 +503,7 @@ func (a *Agent) gated(ctx context.Context, profile, id string, sending bool) (*r
 			r.holder, r.life.gone = window, ""
 		}
 	case made:
-		return nil, connect.NewError(connect.CodeFailedPrecondition, "This session belongs to another terminal. Clone it to continue here.")
+		return nil, connect.NewError(connect.CodeFailedPrecondition, "This session belongs to another window. Clone it to continue here.")
 	case r.holder == window && (window != "" || own):
 	case r.holder == "" && a.claimed(r.life.gone, window):
 		return nil, connect.NewError(connect.CodeFailedPrecondition, another)
@@ -539,7 +539,7 @@ func surfaceOf(session *sessionsv1.Session) string {
 	return sessions.Surface(session)
 }
 
-// leftBehind reports whether surf belongs to an interactive client or CLI that can be reclaimed by a window.
+// leftBehind reports whether surf belongs to an interactive client or a shell session that can be reclaimed by a window.
 func leftBehind(surf string) bool {
 	return surface.IsReclaimable(surf)
 }
@@ -626,8 +626,10 @@ func (a *Agent) mayEndUnheld(ctx context.Context, tip, window string) error {
 	return nil
 }
 
-// windowGone clears holder on runs owned by disconnected window id and schedules idle release if unwatched.
+// windowGone forgets the sessions disconnected window id wrote to, clears holder on runs it owned and schedules idle release if
+// unwatched.
 func (a *Agent) windowGone(id string) {
+	a.untouch(id)
 	for _, r := range a.held() {
 		r.mu.Lock()
 		gone := r.holder == id
@@ -785,8 +787,8 @@ func (a *Agent) closed(r *run, id, reason string) {
 	unlock := a.life.owning.lock(id)
 	r.mu.Lock()
 	left := runRemains{failed: r.failed, spent: r.spent, holder: cmp.Or(r.holder, r.life.gone)}
-	// Only interactive terminal sessions preserve state for window reconnection.
-	terminal := leftBehind(r.surface) && !r.delegated
+	// Only sessions of an interactive client preserve state for window reconnection.
+	reclaimable := leftBehind(r.surface) && !r.delegated
 	r.mu.Unlock()
 	a.mu.Lock()
 	_, again := a.runs[id]
@@ -797,7 +799,7 @@ func (a *Agent) closed(r *run, id, reason string) {
 	// Preserve ephemeral state only for idle releases without ending the session.
 	switch {
 	case again:
-	case reason == "" && terminal && a.ctx.Err() == nil:
+	case reason == "" && reclaimable && a.ctx.Err() == nil:
 		a.life.remains[id] = left
 	default:
 		delete(a.life.remains, id)
@@ -895,7 +897,7 @@ func (a *Agent) letGo(r *run, id, reason string) {
 	}
 }
 
-// attach registers a client watcher on r, enforcing per-terminal and per-profile live session limits.
+// attach registers a client watcher on r, enforcing per-window and per-profile live session limits.
 func (a *Agent) attach(r *run, client string) error {
 	return a.attaching(r, client, false)
 }
@@ -924,15 +926,15 @@ func (a *Agent) attaching(r *run, client string, opening bool) error {
 	profile := r.profile
 	r.mu.Unlock()
 	if !mine && !held {
-		perTerminal, perProfile := a.config.GetInt(sessionsconfig.MaxOpenPerTerminal), a.config.GetInt(sessionsconfig.MaxLivePerProfile)
-		terminalCount, profileCount := 0, 0
+		perWindow, perProfile := a.config.GetInt(sessionsconfig.MaxOpenPerWindow), a.config.GetInt(sessionsconfig.MaxLivePerProfile)
+		windowCount, profileCount := 0, 0
 		for _, other := range a.held() {
 			if other == r {
 				continue
 			}
 			other.mu.Lock()
 			if other.life.clients[client] > 0 {
-				terminalCount++
+				windowCount++
 			}
 			// Only count non-subagent profile sessions to match OwnedElsewhere semantics.
 			if other.profile == profile && !other.delegated {
@@ -947,10 +949,11 @@ func (a *Agent) attaching(r *run, client string, opening bool) error {
 			}
 		}
 		switch {
-		case terminalCount >= perTerminal:
-			return fmt.Errorf("This terminal has %s open, which is its limit.", strs.Count(terminalCount, "session"))
+		case windowCount >= perWindow:
+			return fmt.Errorf("This window has %s open, which is its limit. Close one of them first.", strs.Count(windowCount, "session"))
 		case !watched && profileCount >= perProfile:
-			return fmt.Errorf("Profile %s has %s open, which is its limit.", profile, strs.Count(profileCount, "session"))
+			return fmt.Errorf("Profile %s has %s open, which is its limit. Close one of them first.", profile,
+				strs.Count(profileCount, "session"))
 		}
 	}
 	r.mu.Lock()
@@ -1007,7 +1010,7 @@ func (a *Agent) advise(r *run) {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	a.notify(r, "⚠ "+strings.Join(lines, "\n\n"))
+	a.warned(r, strings.Join(lines, "\n\n"))
 }
 
 // named returns the quoted session title, or fallback if untitled.
@@ -1029,9 +1032,15 @@ func (a *Agent) detach(r *run, client string) {
 		client = "-"
 	}
 	r.mu.Lock()
+	closed := false
 	if r.life.clients[client]--; r.life.clients[client] <= 0 {
 		delete(r.life.clients, client)
 		r.openings.leave(client, time.Now())
+		closed = true
+	}
+	// A window that closed its last view of the session while it stays connected releases the session's run (parting.go).
+	if closed {
+		defer a.viewClosed(r, client)
 	}
 	a.stir()
 	a.withdrawUndeliverableQuestionsLocked(r)
@@ -1070,7 +1079,7 @@ func (a *Agent) park(r *run, after time.Duration) {
 		r.mu.Lock()
 		r.life.closing = nil
 		r.mu.Unlock()
-		// A session whose idle summary is due when it would be released is summarized first; the job parks it again when it ends.
+		// A session whose idle summary is due when it would be released is summarized first, and the job parks it again when it ends.
 		if a.idleCheck(r) {
 			return
 		}
@@ -1090,7 +1099,9 @@ func (a *Agent) park(r *run, after time.Duration) {
 
 // shutdown finalizes and disowns all active sessions when the server stops.
 func (a *Agent) shutdown() {
-	// Terminal sessions nobody closed end after the next start unless a client comes back to them (closes.go).
+	// The subagents of every reply are saved with their statuses as they stand (spawntrees.go).
+	a.archiveAll(a.held())
+	// Sessions of interactive clients nobody closed end after the next start unless a client comes back to them (closes.go).
 	a.keepOrphans(a.held())
 	// Queued messages the session store never recorded are kept in files and recorded at the next start (flush.go).
 	a.spoolInputs(a.held())
@@ -1229,14 +1240,14 @@ func (a *Agent) divert(r *run, err error, message *sessionsv1.Message) error {
 	defer r.mu.Unlock()
 	if !r.life.diverted {
 		r.life.diverted = true
-		a.notify(r, "⚠ "+err.Error()+"\n\nThis session's messages are saved to "+path+" until the database is fixed.")
+		a.warned(r, err.Error()+"\n\nThis session's messages are saved to "+path+" until the database is fixed.")
 	}
 	return nil
 }
 
-// continueInbox turns a finished inbox run into a chat of the client writing to it and returns the session as it is now. A window
-// continues it as a session of the client kind it declared and an in-process client as a command-line one. Two first writes at once both proceed: the second
-// finds the surface already moved.
+// continueInbox turns a finished inbox run into a chat of the client writing to it and returns the session as it is now, on the
+// surface of the client kind the writer's window declared. Two first writes at once both proceed: the second finds the surface already
+// moved.
 func (a *Agent) continueInbox(ctx context.Context, store sessions.Store, session *sessionsv1.Session, window string) (*sessionsv1.Session,
 	error) {
 	if a.sessions == nil || session.GetSource() != sessions.SourceCron || sessions.Surface(session) != sessions.SourceCron {
@@ -1255,12 +1266,9 @@ func (a *Agent) continueInbox(ctx context.Context, store sessions.Store, session
 			return nil, connect.NewError(connect.CodeFailedPrecondition, sessions.ErrInboxRunning.Error())
 		}
 	}
-	// The chat takes the surface of the client that continues it, by what its window declared. A caller with no window is the command
-	// line.
-	surf := surface.CLI
-	if window != "" {
-		surf = a.caller(ctx, "").Stamp()
-	}
+	// The chat takes the surface of the client that continues it, by what its window declared, as SessionService.Create stamps a
+	// session it makes. A caller with no window declared no kind and gets the unstated surface.
+	surf := a.caller(ctx, "").Stamp()
 	if _, err := sessions.ContinueInbox(ctx, store, session, surf); err != nil {
 		return nil, err
 	}

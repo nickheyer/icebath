@@ -7,6 +7,7 @@
 package spotifyv1
 
 import (
+	_ "github.com/nickheyer/icebath/v2/pkg/gen/icebath/options/v1"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	timestamppb "google.golang.org/protobuf/types/known/timestamppb"
@@ -631,7 +632,10 @@ type ControlRequest struct {
 	// Action parameter: volume level, boolean state, repeat mode, seek position, or media query.
 	Value string `protobuf:"bytes,3,opt,name=value,proto3" json:"value,omitempty"`
 	// Target device; uses the active device if empty, or specifies the destination device for transfer.
-	Device        string `protobuf:"bytes,4,opt,name=device,proto3" json:"device,omitempty"`
+	Device string `protobuf:"bytes,4,opt,name=device,proto3" json:"device,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,5,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -690,6 +694,13 @@ func (x *ControlRequest) GetValue() string {
 func (x *ControlRequest) GetDevice() string {
 	if x != nil {
 		return x.Device
+	}
+	return ""
+}
+
+func (x *ControlRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
 	}
 	return ""
 }
@@ -871,10 +882,13 @@ func (x *SignInEvent) GetName() string {
 }
 
 type PasteRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Profile       string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	Id            string                 `protobuf:"bytes,2,opt,name=id,proto3" json:"id,omitempty"`
-	Pasted        string                 `protobuf:"bytes,3,opt,name=pasted,proto3" json:"pasted,omitempty"`
+	state   protoimpl.MessageState `protogen:"open.v1"`
+	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	Id      string                 `protobuf:"bytes,2,opt,name=id,proto3" json:"id,omitempty"`
+	Pasted  string                 `protobuf:"bytes,3,opt,name=pasted,proto3" json:"pasted,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,4,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -926,6 +940,13 @@ func (x *PasteRequest) GetId() string {
 func (x *PasteRequest) GetPasted() string {
 	if x != nil {
 		return x.Pasted
+	}
+	return ""
+}
+
+func (x *PasteRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
 	}
 	return ""
 }
@@ -1144,9 +1165,12 @@ func (x *SignOutResponse) GetRemoved() bool {
 }
 
 type CommandRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Profile       string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	Line          string                 `protobuf:"bytes,2,opt,name=line,proto3" json:"line,omitempty"`
+	state   protoimpl.MessageState `protogen:"open.v1"`
+	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	Line    string                 `protobuf:"bytes,2,opt,name=line,proto3" json:"line,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,3,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1191,6 +1215,13 @@ func (x *CommandRequest) GetProfile() string {
 func (x *CommandRequest) GetLine() string {
 	if x != nil {
 		return x.Line
+	}
+	return ""
+}
+
+func (x *CommandRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
 	}
 	return ""
 }
@@ -1243,7 +1274,7 @@ var File_icebath_plugins_spotify_v1_spotify_proto protoreflect.FileDescriptor
 
 const file_icebath_plugins_spotify_v1_spotify_proto_rawDesc = "" +
 	"\n" +
-	"(icebath/plugins/spotify/v1/spotify.proto\x12\x1aicebath.plugins.spotify.v1\x1a\x1fgoogle/protobuf/timestamp.proto\")\n" +
+	"(icebath/plugins/spotify/v1/spotify.proto\x12\x1aicebath.plugins.spotify.v1\x1a\x1fgoogle/protobuf/timestamp.proto\x1a icebath/options/v1/options.proto\")\n" +
 	"\rStatusRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\"\xdc\x02\n" +
 	"\x0eStatusResponse\x12\x1b\n" +
@@ -1293,12 +1324,14 @@ const file_icebath_plugins_spotify_v1_spotify_proto_rawDesc = "" +
 	"\x0eDevicesRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\"O\n" +
 	"\x0fDevicesResponse\x12<\n" +
-	"\adevices\x18\x01 \x03(\v2\".icebath.plugins.spotify.v1.DeviceR\adevices\"l\n" +
+	"\adevices\x18\x01 \x03(\v2\".icebath.plugins.spotify.v1.DeviceR\adevices\"\x8b\x01\n" +
 	"\x0eControlRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x12\n" +
 	"\x04verb\x18\x02 \x01(\tR\x04verb\x12\x14\n" +
 	"\x05value\x18\x03 \x01(\tR\x05value\x12\x16\n" +
-	"\x06device\x18\x04 \x01(\tR\x06device\"%\n" +
+	"\x06device\x18\x04 \x01(\tR\x06device\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x05 \x01(\tR\trequestId\"%\n" +
 	"\x0fControlResponse\x12\x12\n" +
 	"\x04said\x18\x01 \x01(\tR\x04said\")\n" +
 	"\rSignInRequest\x12\x18\n" +
@@ -1309,11 +1342,13 @@ const file_icebath_plugins_spotify_v1_spotify_proto_rawDesc = "" +
 	"\bredirect\x18\x03 \x01(\tR\bredirect\x12\x12\n" +
 	"\x04done\x18\x04 \x01(\bR\x04done\x12\x14\n" +
 	"\x05error\x18\x05 \x01(\tR\x05error\x12\x12\n" +
-	"\x04name\x18\x06 \x01(\tR\x04name\"P\n" +
+	"\x04name\x18\x06 \x01(\tR\x04name\"o\n" +
 	"\fPasteRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x0e\n" +
 	"\x02id\x18\x02 \x01(\tR\x02id\x12\x16\n" +
-	"\x06pasted\x18\x03 \x01(\tR\x06pasted\"\x0f\n" +
+	"\x06pasted\x18\x03 \x01(\tR\x06pasted\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x04 \x01(\tR\trequestId\"\x0f\n" +
 	"\rPasteResponse\"?\n" +
 	"\x13CancelSignInRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x0e\n" +
@@ -1322,22 +1357,24 @@ const file_icebath_plugins_spotify_v1_spotify_proto_rawDesc = "" +
 	"\x0eSignOutRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\"+\n" +
 	"\x0fSignOutResponse\x12\x18\n" +
-	"\aremoved\x18\x01 \x01(\bR\aremoved\">\n" +
+	"\aremoved\x18\x01 \x01(\bR\aremoved\"]\n" +
 	"\x0eCommandRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x12\n" +
-	"\x04line\x18\x02 \x01(\tR\x04line\"%\n" +
+	"\x04line\x18\x02 \x01(\tR\x04line\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x03 \x01(\tR\trequestId\"%\n" +
 	"\x0fCommandResponse\x12\x12\n" +
-	"\x04said\x18\x01 \x01(\tR\x04said2\x93\a\n" +
-	"\x0eSpotifyService\x12_\n" +
-	"\x06Status\x12).icebath.plugins.spotify.v1.StatusRequest\x1a*.icebath.plugins.spotify.v1.StatusResponse\x12_\n" +
-	"\x06Player\x12).icebath.plugins.spotify.v1.PlayerRequest\x1a*.icebath.plugins.spotify.v1.PlayerResponse\x12b\n" +
-	"\aDevices\x12*.icebath.plugins.spotify.v1.DevicesRequest\x1a+.icebath.plugins.spotify.v1.DevicesResponse\x12b\n" +
-	"\aControl\x12*.icebath.plugins.spotify.v1.ControlRequest\x1a+.icebath.plugins.spotify.v1.ControlResponse\x12^\n" +
-	"\x06SignIn\x12).icebath.plugins.spotify.v1.SignInRequest\x1a'.icebath.plugins.spotify.v1.SignInEvent0\x01\x12\\\n" +
-	"\x05Paste\x12(.icebath.plugins.spotify.v1.PasteRequest\x1a).icebath.plugins.spotify.v1.PasteResponse\x12q\n" +
-	"\fCancelSignIn\x12/.icebath.plugins.spotify.v1.CancelSignInRequest\x1a0.icebath.plugins.spotify.v1.CancelSignInResponse\x12b\n" +
-	"\aSignOut\x12*.icebath.plugins.spotify.v1.SignOutRequest\x1a+.icebath.plugins.spotify.v1.SignOutResponse\x12b\n" +
-	"\aCommand\x12*.icebath.plugins.spotify.v1.CommandRequest\x1a+.icebath.plugins.spotify.v1.CommandResponseB\x87\x02\n" +
+	"\x04said\x18\x01 \x01(\tR\x04said2\xd3\a\n" +
+	"\x0eSpotifyService\x12d\n" +
+	"\x06Status\x12).icebath.plugins.spotify.v1.StatusRequest\x1a*.icebath.plugins.spotify.v1.StatusResponse\"\x03\x90\x02\x01\x12h\n" +
+	"\x06Player\x12).icebath.plugins.spotify.v1.PlayerRequest\x1a*.icebath.plugins.spotify.v1.PlayerResponse\"\a\xa0\xbb\x18\x02\x90\x02\x01\x12k\n" +
+	"\aDevices\x12*.icebath.plugins.spotify.v1.DevicesRequest\x1a+.icebath.plugins.spotify.v1.DevicesResponse\"\a\xa0\xbb\x18\x02\x90\x02\x01\x12k\n" +
+	"\aControl\x12*.icebath.plugins.spotify.v1.ControlRequest\x1a+.icebath.plugins.spotify.v1.ControlResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12^\n" +
+	"\x06SignIn\x12).icebath.plugins.spotify.v1.SignInRequest\x1a'.icebath.plugins.spotify.v1.SignInEvent0\x01\x12e\n" +
+	"\x05Paste\x12(.icebath.plugins.spotify.v1.PasteRequest\x1a).icebath.plugins.spotify.v1.PasteResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12v\n" +
+	"\fCancelSignIn\x12/.icebath.plugins.spotify.v1.CancelSignInRequest\x1a0.icebath.plugins.spotify.v1.CancelSignInResponse\"\x03\x90\x02\x02\x12k\n" +
+	"\aSignOut\x12*.icebath.plugins.spotify.v1.SignOutRequest\x1a+.icebath.plugins.spotify.v1.SignOutResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12k\n" +
+	"\aCommand\x12*.icebath.plugins.spotify.v1.CommandRequest\x1a+.icebath.plugins.spotify.v1.CommandResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02B\x87\x02\n" +
 	"\x1ecom.icebath.plugins.spotify.v1B\fSpotifyProtoP\x01ZLgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/spotify/v1;spotifyv1\xa2\x02\x03IPS\xaa\x02\x1aIcebath.Plugins.Spotify.V1\xca\x02\x1aIcebath\\Plugins\\Spotify\\V1\xe2\x02&Icebath\\Plugins\\Spotify\\V1\\GPBMetadata\xea\x02\x1dIcebath::Plugins::Spotify::V1b\x06proto3"
 
 var (

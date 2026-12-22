@@ -20,7 +20,7 @@ import (
 )
 
 // Usage documents the /teams-pipeline command syntax.
-const Usage = "/teams-pipeline [status | token [refresh] | jobs [<status>] | job <id> | run <id> [force] | ask <meeting> | " +
+const Usage = "/teams-pipeline [status | token [refresh] | jobs [<status>...] | job [<id>] | run [<id>] [force] | ask <meeting> | " +
 	"fetch <meeting> [organizer <id>] | subscriptions | subscribe [<resource>] | renew <id> [<hours>] | unsubscribe <id> | " +
 	"maintain [dry] | on | off]"
 
@@ -40,8 +40,8 @@ func meetingOf(word string) pipeline.Meeting {
 	return pipeline.Meeting{ID: word}
 }
 
-// Run executes a /teams-pipeline subcommand for cfg. Read-only subcommands work from any platform;
-// mutating or Microsoft Graph commands require a local session.
+// Run executes a /teams-pipeline verb for cfg. Read-only verbs work from any platform; mutating or Microsoft Graph verbs require a local
+// session.
 func Run(ctx context.Context, teams *pipeline.Pipeline, cfg *config.Config, line, platform string) (string, error) {
 	fields := strings.Fields(line)
 	verb := "status"
@@ -51,17 +51,17 @@ func Run(ctx context.Context, teams *pipeline.Pipeline, cfg *config.Config, line
 	}
 	if slash.Helping(verb) {
 		return "Usage: " + Usage + "\nWithout arguments, /teams-pipeline shows the Teams meeting summary status and any errors. " +
-			"token checks the app sign-in, jobs lists meetings (optionally filtered by status, such as failed), job shows a meeting, run " +
-			"retries a meeting (force resends its summary to destinations that already received it), ask summarizes a meeting by ID or " +
-			"join URL, fetch inspects a meeting without saving anything, subscriptions lists Microsoft subscriptions, subscribe, " +
-			"renew, and unsubscribe manage them, maintain renews expiring subscriptions (dry only lists them), and on or off enables or " +
-			"disables summaries.", nil
+			"token checks the app sign-in, jobs lists meetings (optionally filtered by one or more statuses, such as failed), job shows " +
+			"a meeting (the latest summary without an ID), run retries a meeting (the latest failed one without an ID, and force " +
+			"resends its summary to destinations that already received it), ask summarizes a meeting by ID or join URL, fetch inspects " +
+			"a meeting without saving anything, subscriptions lists Microsoft subscriptions, subscribe, renew, and unsubscribe manage " +
+			"them, maintain renews expiring subscriptions (dry only lists them), and on or off enables or disables summaries.", nil
 	}
 	switch verb {
 	case "status", "show", "validate", "jobs", "list", "job":
 	default:
 		if !access.Local(platform) {
-			return "", errors.New("Teams meeting commands must be run locally. Run /teams-pipeline " + verb + " in icebath.")
+			return "", errors.New("Teams meeting commands must be run locally. Run /teams-pipeline " + verb + " from your icebath client.")
 		}
 	}
 	// Replay/run jobs need the full pipeline run timeout for download, transcription, and summarization.
@@ -107,11 +107,14 @@ func Run(ctx context.Context, teams *pipeline.Pipeline, cfg *config.Config, line
 		}
 		return msg, nil
 	case "jobs", "list":
-		status := ""
-		if len(fields) > 0 {
-			status = strings.ToLower(fields[0])
+		var statuses []string
+		for _, field := range fields {
+			statuses = append(statuses, strings.ToLower(field))
 		}
-		jobs, err := pipeline.Jobs(cfg, status, 20)
+		if err := pipeline.CheckStatuses(statuses); err != nil {
+			return "", err
+		}
+		jobs, err := pipeline.Jobs(cfg, statuses, 20)
 		if err != nil {
 			return "", err
 		}
@@ -124,23 +127,27 @@ func Run(ctx context.Context, teams *pipeline.Pipeline, cfg *config.Config, line
 		}
 		return strings.Join(lines, "\n"), nil
 	case "job":
-		if len(fields) != 1 {
-			return wrong("job requires a job ID.")
+		if len(fields) > 1 {
+			return wrong("job takes one job ID, or none for the latest summary.")
 		}
-		job, ok := pipeline.Find(cfg, fields[0])
-		if !ok {
-			return "", fmt.Errorf("Job %s not found.", strs.Typed(fields[0]))
+		job, err := pipeline.Summarized(cfg, strings.Join(fields, ""))
+		if err != nil {
+			return "", err
 		}
 		return Detail(job), nil
 	case "run", "replay":
-		if len(fields) == 0 {
-			return wrong("run requires a job ID.")
+		force := len(fields) > 0 && strings.EqualFold(fields[len(fields)-1], "force")
+		if force {
+			fields = fields[:len(fields)-1]
 		}
-		job, ok := pipeline.Find(cfg, fields[0])
-		if !ok {
-			return "", fmt.Errorf("Job %s not found.", strs.Typed(fields[0]))
+		if len(fields) > 1 {
+			return wrong("run takes one job ID, or none for the latest failed meeting, and then force.")
 		}
-		ran, err := teams.Run(ctx, cfg, job.ID, len(fields) > 1 && strings.EqualFold(fields[1], "force"))
+		job, err := pipeline.Retried(cfg, strings.Join(fields, ""))
+		if err != nil {
+			return "", err
+		}
+		ran, err := teams.Run(ctx, cfg, job.ID, force)
 		if err != nil && ran.ID == "" {
 			return "", err
 		}
@@ -235,7 +242,7 @@ func Run(ctx context.Context, teams *pipeline.Pipeline, cfg *config.Config, line
 		}
 		return Upkept(upkept, dryRun), nil
 	}
-	return wrong("Unknown subcommand: " + verb + ".")
+	return wrong("Unknown /teams-pipeline verb: " + verb + ".")
 }
 
 // Line formats a single-line summary of a pipeline job.

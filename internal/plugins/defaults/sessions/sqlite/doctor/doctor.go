@@ -40,12 +40,12 @@ const integrityDeadline = 30
 const diagnosisLimit = 10 * time.Minute
 
 // rescueFix advises how to recover from structural corruption outside the FTS index.
-const rescueFix = "Rebuilding the search index cannot fix this. Stop all other icebath processes, then use Rescue in /storage to " +
+const rescueFix = "Rebuilding the search index cannot fix this. Stop all other icebath processes, then run /storage rescue to " +
 	"preview and copy recoverable sessions into a new database without modifying this file. Do not restore a malformed-backup copy " +
 	"because it contains the same corruption."
 
 // repairFix advises how to repair FTS or non-structural damage.
-const repairFix = "Run doctor repair or use Repair in /storage. A backup is created before any changes."
+const repairFix = "Run /doctor fix or /storage repair. A backup is created before any changes."
 
 type checks struct {
 	stores *sessions.Registry
@@ -132,7 +132,7 @@ func statsFindings(stats *sessionsv1.StatsResponse) []doctor.Finding {
 	if n := stats.LogicalSizeBytes; n != nil && *n > largeStore {
 		fix := "Enable Automatic cleanup in /settings under Session storage to remove old sessions and limit growth."
 		if stats.GetRebuild().GetPending() || stats.GetSearchTeardownPending() {
-			fix += " Then stop all other icebath processes and run Rebuild search in /storage to compact the search index."
+			fix += " Then stop all other icebath processes and run /storage rebuild to compact the search index."
 		}
 		out = append(out, doctor.Finding{Status: doctor.Warn, Text: "Session database is large", Detail: strs.Size(float64(*n)),
 			Key: "large-store", Fix: fix})
@@ -165,8 +165,8 @@ func (c checks) health(ctx context.Context, cfg *config.Config) ([]doctor.Findin
 	switch {
 	case health.State() == sessions.StateCorrupt || probe.Detail == sessions.DetailCorrupt:
 		return []doctor.Finding{{Status: doctor.Fail, Text: "Session database has structural corruption", Detail: path,
-			Key: "damaged", Fix: "Stop all other icebath processes, then run doctor repair or use Repair in /storage (a backup is created " +
-				"first). If repair fails, use Rescue in /storage or restore a backup.",
+			Key: "damaged", Fix: "Stop all other icebath processes, then run /doctor fix or /storage repair, which make a backup first. If " +
+				"repair fails, run /storage rescue or restore a backup.",
 			Repair: func(ctx context.Context) (string, error) { return mend(ctx, found) }}}, nil
 	case probe.Status == sessions.ProbeDegraded:
 		return []doctor.Finding{{Status: doctor.Warn, Text: "Session database is currently unreadable", Detail: probe.Detail,
@@ -208,8 +208,8 @@ func (c checks) place(_ context.Context, cfg *config.Config) ([]doctor.Finding, 
 	}
 	return []doctor.Finding{{Status: doctor.Warn, Text: "Session database uses WAL mode on a " + kind + " filesystem",
 		Detail: path, Key: "shared-wal",
-		Fix: "Set Journal mode to Delete in /settings under Session storage › SQLite and convert the database with Journal mode in " +
-			"/storage, or move the file to a local disk. WAL mode is unsafe across hosts.",
+		Fix: "Set Journal mode to Delete in /settings under Session storage › SQLite and convert the database with /storage journal " +
+			"delete, or move the file to a local disk. WAL mode is unsafe across hosts.",
 		Repair: func(ctx context.Context) (string, error) {
 			if err := cfg.Set(sqliteconfig.JournalMode, sqliteconfig.Delete); err != nil {
 				return "", err
@@ -336,7 +336,7 @@ func integrity(d *sessionsv1.Diagnosis, found sessions.Store) doctor.Finding {
 		return doctor.Finding{Status: doctor.Good, Text: "Quick integrity check passed", Key: "integrity"}
 	case strings.HasPrefix(check, sessions.IntegrityIncomplete):
 		return doctor.Finding{Status: doctor.Note, Text: "Quick integrity check timed out after " + strconv.Itoa(integrityDeadline) +
-			" seconds", Detail: check, Key: "integrity-incomplete", Fix: "Large databases take longer to check. Repair in /storage runs " +
+			" seconds", Detail: check, Key: "integrity-incomplete", Fix: "Large databases take longer to check. /storage repair runs " +
 			"a full check before making changes."}
 	case strings.HasPrefix(check, sessions.IntegrityFailed):
 		return doctor.Finding{Status: doctor.Warn, Text: "Quick integrity check could not run", Detail: check, Key: "integrity-unavailable",
@@ -735,11 +735,11 @@ func rebuild(ctx context.Context, path string, found sessions.Store) []doctor.Fi
 		}
 		return []doctor.Finding{{Status: doctor.Warn, Text: "Other processes blocked the search index rebuild " +
 			strs.Count(int(deferred.Attempts), "time"), Detail: named, Key: "rebuild-blocked", Fix: "Quit the listed processes so the " +
-			"icebath server can retry, or quit all of them and run Rebuild search in /storage."}}
+			"icebath server can retry, or quit all of them and run /storage rebuild."}}
 	case detached:
 		return []doctor.Finding{{Status: doctor.Warn, Text: "Session search index is detached after corruption; searches scan all messages",
-			Key: "search-detached", Fix: "The icebath server rebuilds it in the background. Run doctor repair to rebuild it now, or use " +
-				"Rebuild search in /storage.",
+			Key: "search-detached", Fix: "The icebath server rebuilds it in the background. Run /doctor fix to rebuild it now, or run " +
+				"/storage rebuild.",
 			Repair: func(ctx context.Context) (string, error) {
 				var lines []string
 				err := found.Maintain(ctx, &sessionsv1.MaintainRequest{Task: sessionsv1.Task_TASK_OPTIMIZE_STORAGE},

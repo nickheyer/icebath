@@ -11,7 +11,7 @@ func image() []status.Row {
 	switch {
 	case !there:
 		return []status.Row{{Label: "Image", Value: "Custom container (no official provenance)", Mark: status.Warn,
-			Notes: []string{"Missing image provenance marker; updates and uninstalls are managed by the image builder."}}}
+			Notes: []string{"The image carries no provenance marker, so whoever built the image updates and removes icebath in it."}}}
 	case err != nil:
 		return []status.Row{{Label: "Image", Value: "Unreadable provenance marker", Mark: status.Warn, Notes: []string{err.Error()}}}
 	}

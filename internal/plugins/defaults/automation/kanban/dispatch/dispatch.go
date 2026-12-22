@@ -121,9 +121,9 @@ func (d *Dispatcher) tick(ctx context.Context) error {
 	d.mu.Unlock()
 	switch {
 	case changed && !on:
-		log.Info().Msg("Task starting is disabled in settings; skipping board dispatch")
+		log.Info().Msg("Task starting is disabled in settings, skipping board dispatch")
 	case changed:
-		log.Info().Msg("Task starting is enabled in settings; resuming board dispatch")
+		log.Info().Msg("Task starting is enabled in settings, resuming board dispatch")
 	}
 	if !on {
 		return nil
@@ -186,7 +186,7 @@ func (d *Dispatcher) open(slug string) *board.Store {
 			d.mu.Lock()
 			delete(d.broken, slug)
 			d.mu.Unlock()
-			log.Info().Str("board", slug).Msg("Previously unreadable board reopened")
+			log.Info().Str("board", slug).Msg("Unreadable board is readable again and reopened")
 		}
 		return store
 	case errors.Is(err, board.ErrNoBoard):

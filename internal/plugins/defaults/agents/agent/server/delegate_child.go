@@ -33,6 +33,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/hooks"
 	"github.com/nickheyer/icebath/v2/internal/logs"
 	agentconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/config"
+	agentfailure "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/failure"
 	agentprompt "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/prompt"
 	"github.com/nickheyer/icebath/v2/internal/prompt"
 	"github.com/nickheyer/icebath/v2/internal/provider"
@@ -231,11 +232,16 @@ func (c *child) event(kind string) *agentv1.Subagent {
 		Status: c.status, Started: timestamppb.New(c.started), Transcript: c.transcript.path}
 }
 
-// publish emits a Subagent watch event to the root session.
+// publish emits a Subagent watch event to the root session, merged into the fan-out of the root's reply first (spawntrees.go). A
+// subagent that failed or ran out of time says so in words.
 func (c *child) publish(event *agentv1.Subagent) {
+	if event.GetKind() == "complete" {
+		event.FailureWords = agentfailure.SubagentWords(event)
+	}
 	top := c.root()
 	top.mu.Lock()
 	defer top.mu.Unlock()
+	c.a.fanned(top, event)
 	top.publish(&agentv1.WatchResponse{Event: &agentv1.WatchResponse_Subagent{Subagent: event}})
 }
 
@@ -883,7 +889,7 @@ func (a *Agent) created(ctx context.Context, session string, stream *workers.Str
 	answered, err := workers.CreateSession(ctx, stream, create)
 	if err == nil && answered != session {
 		err = &fault.StoreError{Kind: fault.ErrPermanent, Text: "The session store created a different session than expected, so the " +
-			"subagent did not start. Run Repair in /storage to check the store.", Err: fmt.Errorf("session create for %s returned %s", session,
+			"subagent did not start. Run /storage repair to check the store.", Err: fmt.Errorf("session create for %s returned %s", session,
 			answered)}
 	}
 	if err != nil {
@@ -1289,7 +1295,7 @@ func (c *child) await(ctx context.Context, text string, media []*sessionsv1.Medi
 		func() {
 			defer func() {
 				if p := recover(); p != nil {
-					// The stack goes to the profile's error log; the parent reads the failure (crash.go).
+					// The stack goes to the profile's error log, and the parent reads the failure (crash.go).
 					err = crashed(profile, session, "running a subagent", p)
 				}
 			}()

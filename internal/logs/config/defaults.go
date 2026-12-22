@@ -22,10 +22,10 @@ func Register(cfg *config.Config) {
 					config.Option{Value: Error, Title: "Errors"},
 					config.Option{Value: Critical, Title: "Critical", About: "Only failures that stop icebath or a component"},
 				)},
-			{Key: Terminal, Title: "Terminal output", About: "Minimum log severity to show in the terminal when the app is closed.",
+			{Key: Console, Title: "Console output", About: "Minimum log severity the server prints to its console.",
 				Help: "Automatic shows full output at Debug/Trace, warnings and errors otherwise.", Default: Auto, Advanced: true,
 				Options: config.Options(
-					config.Option{Value: Auto, Title: "Automatic", About: "Full output at Debug or Trace, server warnings and errors otherwise"},
+					config.Option{Value: Auto, Title: "Automatic", About: "Full output at Debug or Trace, warnings and errors otherwise"},
 					config.Option{Value: Trace, Title: "Trace", About: "All messages, including detailed library traces"},
 					config.Option{Value: Debug, Title: "Debug", About: "Detailed messages for troubleshooting"},
 					config.Option{Value: Info, Title: "Info", About: "Lifecycle events, warnings, and errors"},
@@ -45,7 +45,7 @@ func Register(cfg *config.Config) {
 			{Key: Chats, Title: "Remote access", About: "Who can read logs through chat apps, editors, or the API.",
 				Help: "Access is limited to profile logs, with secrets, email addresses, and phone numbers masked.", Default: Admins,
 				Options: config.Options(
-					config.Option{Value: Nobody, Title: "Nobody", About: "Allow access only through the terminal app"},
+					config.Option{Value: Nobody, Title: "Nobody", About: "Allow access only from icebath clients"},
 					config.Option{Value: Admins, Title: "Command admins", About: "Users with full command access in that context"},
 				)},
 		},

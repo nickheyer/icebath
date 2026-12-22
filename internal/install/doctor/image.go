@@ -47,8 +47,8 @@ func image(_ context.Context, _ *config.Config) ([]doctor.Finding, error) {
 		return []doctor.Finding{{Status: doctor.Good, Text: "icebath matches container image " + named(marker), Detail: marker.Program}}, nil
 	}
 	return []doctor.Finding{{Status: doctor.Warn, Text: "Container binary was replaced", Key: "replaced",
-		Detail: "Image built with " + built + "; running " + running.Line(),
-		Fix:    "Changes inside a container are lost on recreation; container updates arrive as new images. " + pullAgain}}, nil
+		Detail: "Image built with " + built + ", running " + running.Line(),
+		Fix:    "Changes inside a container are lost when it is recreated, and container updates arrive as new images. " + pullAgain}}, nil
 }
 
 // named formats the image name and version for display.

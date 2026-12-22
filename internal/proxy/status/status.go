@@ -6,6 +6,7 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/proxy"
 	proxyconfig "github.com/nickheyer/icebath/v2/internal/proxy/config"
+	proxyserver "github.com/nickheyer/icebath/v2/internal/proxy/server"
 	"github.com/nickheyer/icebath/v2/internal/status"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
@@ -26,7 +27,7 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 		return nil
 	}
 	offers := r.proxy.Offers(cfg)
-	row := status.Row{Label: "Sign-in proxy", Value: "Listening at http://" + standing.Address + "/v1 for " + standing.Upstream.Title,
+	row := status.Row{Label: "Sign-in proxy", Value: "Listening at " + proxyserver.BaseURL(standing.Address) + " for " + standing.Upstream.Title,
 		Mark: status.Good, Notes: []string{proxyconfig.Notice}}
 	switch {
 	case !standing.Listening:

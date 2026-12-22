@@ -291,7 +291,7 @@ func (d *Dispatcher) tidy(ctx context.Context, store *board.Store) {
 
 // budget bounds task starts within a dispatch pass.
 type budget struct {
-	// Remaining starts in this pass (0 stops starts; negative is uncapped).
+	// Remaining starts in this pass, where 0 stops starts and a negative count is uncapped.
 	left int
 	// True when memory pressure reduced available starts to zero.
 	pressed bool
@@ -440,7 +440,7 @@ func (d *Dispatcher) lanes(ctx context.Context, store *board.Store, plan *budget
 			if !dry {
 				if _, err := store.Assign(ctx, task.ID, fallback, dispatcher, kanbanconfig.DefaultAssignee); err != nil {
 					if _, refused := errors.AsType[*board.Refusal](err); refused {
-						// Task changed concurrently; defer to the next pass.
+						// The task changed concurrently, so the next pass takes it.
 						log.Debug().Str("board", store.Slug()).Str("task", task.ID).Err(err).
 							Msg("Unassigned ready task changed before default assignee could be set")
 						continue
@@ -586,7 +586,7 @@ func (d *Dispatcher) start(ctx context.Context, store *board.Store, task board.T
 	release, free, err := fsx.TryLock(lockOf(store, task.ID))
 	if err != nil {
 		log.Warn().Str("board", store.Slug()).Str("task", task.ID).Err(err).
-			Msg("Failed to acquire attempt lock for task; leaving queued")
+			Msg("Failed to acquire attempt lock for task, leaving queued")
 		return board.Workspace{}, false
 	}
 	if !free {
@@ -611,7 +611,7 @@ func (d *Dispatcher) start(ctx context.Context, store *board.Store, task board.T
 		d.settle(ctx, store, task, run, board.Ending{Outcome: board.OutcomeSpawnFailed, Error: err.Error(), Infrastructure: true, Limit: limit})
 		return board.Workspace{}, false
 	case claimed.Status != board.Running || claimed.Run != run.ID:
-		// Another actor closed the run immediately after claim; nothing left to settle.
+		// Another actor closed the run immediately after claim, so nothing is left to settle.
 		return board.Workspace{}, false
 	case run.Profile != task.Assignee:
 		d.settle(ctx, store, claimed, run, board.Ending{Outcome: board.OutcomeReclaimed, Error: reassignedWords, Limit: limit})

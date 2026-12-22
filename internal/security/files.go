@@ -185,7 +185,7 @@ func Shown(address string) string {
 // shown says address as Shown does, and with queried keeps its query as unkeyed says it. The host and the path are said as written,
 // not as net/url escapes them again, so a placeholder such as {token} or a letter outside ASCII keeps its spelling. Without queried, a
 // path segment of an address net/url parses is masked as the owner's Shown masked one, by its length as net/url escapes it (see
-// tokenless); the owner's status showed any other text whole.
+// tokenless). The owner's status showed any other text whole.
 func shown(address string, queried bool) string {
 	// Temporarily replace ${NAME} references with unique placeholders before URL parsing and redaction.
 	text, written := stood(strings.TrimSpace(address))
@@ -216,7 +216,7 @@ func shown(address string, queried bool) string {
 			head, rest = "", text
 		}
 		// Prefer stripping userinfo before "?"/"#" so an "@" inside a query parameter (e.g. ?email=a@b.com) does not truncate host and
-		// path; fall back to the full remainder only if the password itself contained "?" or "#".
+		// path. The full remainder is used only if the password itself contained "?" or "#".
 		before := rest
 		if end := strings.IndexAny(rest, "?#"); end >= 0 {
 			before = rest[:end]
@@ -263,7 +263,7 @@ func stood(text string) (string, *strings.Replacer) {
 // unkeyed says tail, the query and fragment of an address (its text from the first "?" or "#"), as a person may be shown it: the
 // query as written but for the value of each parameter whose name names a credential (redact.Param), which is masked unless it is
 // only ${NAME} references, which name a secret without holding it, and without the fragment. A query is sent to the server the
-// address names and changes what it answers (an API version, a format, a channel), so a person needs to see it; a fragment never
+// address names and changes what it answers (an API version, a format, a channel), so a person needs to see it. A fragment never
 // leaves the browser, so the program never uses one, and it is where a shared link keeps its key.
 func unkeyed(tail string) string {
 	if end := strings.IndexByte(tail, '#'); end >= 0 {
@@ -283,7 +283,7 @@ func unkeyed(tail string) string {
 		// word, which redact judges as it judges the reference: by a whole known name or a credential word after a word's start.
 		if name, _, valued := strings.Cut(pair, "="); valued && redact.Param(name) {
 			// The value of a credential runs on over a "?", as redact reads it, to the next "&" or ";", or to where ending ends it, so
-			// none of it is shown as a parameter of its own; what follows it is read on as the rest of the query.
+			// none of it is shown as a parameter of its own. What follows it is read on as the rest of the query.
 			value := text[1+len(name)+1:]
 			if end := strings.IndexAny(value, "&;"); end >= 0 {
 				value = value[:end]
@@ -337,9 +337,10 @@ func referenced(text string) bool {
 //
 // Text is an address when it parses as one with a host once each ${NAME} reference stands for a plain word (a letter where the
 // reference stands right before "://", as a scheme, and a number anywhere else), so a reference as the scheme, the host, the port or
-// the password leaves it one; when it is a single word with a scheme right before a "://", as an address too malformed to parse can
-// still carry a password; and when it is a single word that begins with a reference standing for an address's scheme and host and
-// goes on to a query or a fragment, which is said without them, unless setting holds paths, as ${HOME}/logs/app-?.log is a path. A
+// the password leaves it one. It is also an address when it is a single word with a scheme right before a "://", as an address too
+// malformed to parse can still carry a password, and when it is a single word that begins with a reference standing for an address's
+// scheme and host and goes on to a query or a fragment, which is said without them, unless setting holds paths, as
+// ${HOME}/logs/app-?.log is a path. A
 // pattern is never an address: text that holds what only a pattern holds (see patterned) keeps its quantifiers, groups, anchors and
 // any userinfo it matches, which an address would lose as a query, a fragment or credentials, and only a password or key redact
 // recognizes in it is masked, unless the text is an address all the same (see keyed). All of the text of a setting that holds addresses
@@ -349,15 +350,15 @@ func Addressless(setting config.Setting, text string) string {
 }
 
 // Keyless returns text, the value of setting or an item of its list, as Addressless says it, but an address keeps its query, as unkeyed
-// says it: each parameter whose name names a credential masked and every other one as written. /settings, the settings screen, the
-// command line's settings listing and the doctor say a value this way, where the owner's code showed it whole, query and all.
+// says it: each parameter whose name names a credential masked and every other one as written. /settings, ConfigService and the doctor
+// say a value this way, where the owner's code showed it whole, query and all.
 func Keyless(setting config.Setting, text string) string {
 	return addressless(text, true, setting.Path != nil, addressed(setting, text))
 }
 
 // addressed reports whether text, the value of setting or an item of its list, is one address: setting allows only text that begins
 // with a scheme and "://" (Starts), so what it holds is never a pattern or a sentence, however much an address too malformed to parse
-// looks like one or holds a space; but a list's items written as one text are several addresses, each said on its own.
+// looks like one or holds a space. A list's items written as one text are several addresses, each said on its own.
 func addressed(setting config.Setting, text string) bool {
 	if len(setting.Starts) == 0 || slices.ContainsFunc(setting.Starts, func(start string) bool { return !strings.HasSuffix(start, "://") }) {
 		return false
@@ -447,7 +448,7 @@ func keyed(plain string, parts []string) bool {
 // parameter matches a parameter as redact reads one in any text: a "?", "#", "&" or ";", a name, and an "=".
 var parameter = lazyRegexp(`[?#&;][A-Za-z0-9_.~+%\-]+=`)
 
-// parameterized reports whether text holds a parameter in a query, from its first "?" on; one after a "#" is in a fragment, and one
+// parameterized reports whether text holds a parameter in a query, from its first "?" on. One after a "#" is in a fragment, and one
 // before the "?" in a path, which the settings status keeps as the owner's status did.
 func parameterized(text string) bool {
 	at := strings.IndexByte(text, '?')
@@ -478,7 +479,7 @@ func patterned(text string) bool {
 
 // Said says value as setting.Say says it, with what it holds said as Keyless says it, so a setting's value is shown the same way
 // wherever it is shown in full (/settings, the doctor, the server-formatted text ConfigService hands every client). A list of texts is
-// said item by item, as its items joined in one text neither parse as one address nor stay apart when they do; a list of records and a
+// said item by item, as its items joined in one text neither parse as one address nor stay apart when they do. A list of records and a
 // table are said by their count, and a secret masked or as its reference, as Say says them.
 func Said(setting config.Setting, value any) string {
 	// A setting's default is the program's own text, which holds nothing of a person's, and a secret's is said masked as any value of it.
@@ -505,7 +506,7 @@ func Said(setting config.Setting, value any) string {
 // a count, a length of time, the title of a choice or a name, Unlimited, a count of entries, or a secret's mask, none of which holds a
 // credential, so Said need not look for one in it. ConfigService says every setting in every List, so this spares the redactor most of
 // them. Say hands back a text a person wrote as written but for the space around it, and so any text that holds a reference, whatever
-// the setting's kind (a toggle, a table or a list of records included); what Say writes itself differs from the value it says, and an
+// the setting's kind (a toggle, a table or a list of records included). What Say writes itself differs from the value it says, and an
 // empty text Say makes of a value with nothing to say in it is said as empty either way. No kind of setting is taken for one whose
 // text Say always writes itself, as Say says a text with a reference as written in every kind.
 func typed(value any, said string) bool {

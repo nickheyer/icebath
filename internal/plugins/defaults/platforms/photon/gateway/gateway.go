@@ -325,8 +325,8 @@ func (b *bridge) node(ctx context.Context) (string, map[string]string, error) {
 	}
 	found, err := b.packages.Installed(packages.Node, false)
 	if err != nil || found == nil || found.Binary == "" {
-		return "", nil, errors.New("Failed to set up Node for Photon iMessage. Install it in /programs or set Node executable in " +
-			"settings.")
+		return "", nil, errors.New("Failed to set up Node for Photon iMessage. Install it with /programs install " + packages.Node +
+			", or set " + photonconfig.Node + " to a Node executable.")
 	}
 	return found.Binary, runner.Env, nil
 }

@@ -7,6 +7,7 @@
 package diagnosticsv1
 
 import (
+	_ "github.com/nickheyer/icebath/v2/pkg/gen/icebath/options/v1"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	durationpb "google.golang.org/protobuf/types/known/durationpb"
@@ -169,7 +170,10 @@ func (x *Dump) GetFacts() string {
 }
 
 type HeapDumpRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,1,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -202,6 +206,13 @@ func (x *HeapDumpRequest) ProtoReflect() protoreflect.Message {
 // Deprecated: Use HeapDumpRequest.ProtoReflect.Descriptor instead.
 func (*HeapDumpRequest) Descriptor() ([]byte, []int) {
 	return file_icebath_diagnostics_v1_diagnostics_proto_rawDescGZIP(), []int{1}
+}
+
+func (x *HeapDumpRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
 }
 
 type HeapDumpResponse struct {
@@ -340,7 +351,10 @@ func (x *DumpsResponse) GetDumps() []*Dump {
 type CpuProfileRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// How long to record; zero records for 30 seconds. Capped at 10 minutes.
-	Duration      *durationpb.Duration `protobuf:"bytes,1,opt,name=duration,proto3" json:"duration,omitempty"`
+	Duration *durationpb.Duration `protobuf:"bytes,1,opt,name=duration,proto3" json:"duration,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,2,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -380,6 +394,13 @@ func (x *CpuProfileRequest) GetDuration() *durationpb.Duration {
 		return x.Duration
 	}
 	return nil
+}
+
+func (x *CpuProfileRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
 }
 
 // One function's share of the sampled CPU time.
@@ -548,23 +569,27 @@ var File_icebath_diagnostics_v1_diagnostics_proto protoreflect.FileDescriptor
 
 const file_icebath_diagnostics_v1_diagnostics_proto_rawDesc = "" +
 	"\n" +
-	"(icebath/diagnostics/v1/diagnostics.proto\x12\x16icebath.diagnostics.v1\x1a\x1egoogle/protobuf/duration.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\xc3\x01\n" +
+	"(icebath/diagnostics/v1/diagnostics.proto\x12\x16icebath.diagnostics.v1\x1a\x1egoogle/protobuf/duration.proto\x1a\x1fgoogle/protobuf/timestamp.proto\x1a icebath/options/v1/options.proto\"\xc3\x01\n" +
 	"\x04Dump\x12*\n" +
 	"\x02at\x18\x01 \x01(\v2\x1a.google.protobuf.TimestampR\x02at\x129\n" +
 	"\atrigger\x18\x02 \x01(\x0e2\x1f.icebath.diagnostics.v1.TriggerR\atrigger\x12\x10\n" +
 	"\x03pid\x18\x03 \x01(\x05R\x03pid\x12\x12\n" +
 	"\x04size\x18\x04 \x01(\x03R\x04size\x12\x18\n" +
 	"\aprofile\x18\x05 \x01(\tR\aprofile\x12\x14\n" +
-	"\x05facts\x18\x06 \x01(\tR\x05facts\"\x11\n" +
-	"\x0fHeapDumpRequest\"D\n" +
+	"\x05facts\x18\x06 \x01(\tR\x05facts\"0\n" +
+	"\x0fHeapDumpRequest\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x01 \x01(\tR\trequestId\"D\n" +
 	"\x10HeapDumpResponse\x120\n" +
 	"\x04dump\x18\x01 \x01(\v2\x1c.icebath.diagnostics.v1.DumpR\x04dump\"\x0e\n" +
 	"\fDumpsRequest\"[\n" +
 	"\rDumpsResponse\x12\x16\n" +
 	"\x06folder\x18\x01 \x01(\tR\x06folder\x122\n" +
-	"\x05dumps\x18\x02 \x03(\v2\x1c.icebath.diagnostics.v1.DumpR\x05dumps\"J\n" +
+	"\x05dumps\x18\x02 \x03(\v2\x1c.icebath.diagnostics.v1.DumpR\x05dumps\"i\n" +
 	"\x11CpuProfileRequest\x125\n" +
-	"\bduration\x18\x01 \x01(\v2\x19.google.protobuf.DurationR\bduration\"\x9e\x01\n" +
+	"\bduration\x18\x01 \x01(\v2\x19.google.protobuf.DurationR\bduration\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x02 \x01(\tR\trequestId\"\x9e\x01\n" +
 	"\bFunction\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x14\n" +
 	"\x05place\x18\x02 \x01(\tR\x05place\x12-\n" +
@@ -585,12 +610,12 @@ const file_icebath_diagnostics_v1_diagnostics_proto_rawDesc = "" +
 	"\x13TRIGGER_UNSPECIFIED\x10\x00\x12\x12\n" +
 	"\x0eTRIGGER_MANUAL\x10\x01\x12\x10\n" +
 	"\fTRIGGER_HIGH\x10\x02\x12\x10\n" +
-	"\fTRIGGER_LAST\x10\x032\xae\x02\n" +
-	"\x12DiagnosticsService\x12]\n" +
-	"\bHeapDump\x12'.icebath.diagnostics.v1.HeapDumpRequest\x1a(.icebath.diagnostics.v1.HeapDumpResponse\x12T\n" +
-	"\x05Dumps\x12$.icebath.diagnostics.v1.DumpsRequest\x1a%.icebath.diagnostics.v1.DumpsResponse\x12c\n" +
+	"\fTRIGGER_LAST\x10\x032\xc1\x02\n" +
+	"\x12DiagnosticsService\x12b\n" +
+	"\bHeapDump\x12'.icebath.diagnostics.v1.HeapDumpRequest\x1a(.icebath.diagnostics.v1.HeapDumpResponse\"\x03\x90\x02\x02\x12Y\n" +
+	"\x05Dumps\x12$.icebath.diagnostics.v1.DumpsRequest\x1a%.icebath.diagnostics.v1.DumpsResponse\"\x03\x90\x02\x01\x12l\n" +
 	"\n" +
-	"CpuProfile\x12).icebath.diagnostics.v1.CpuProfileRequest\x1a*.icebath.diagnostics.v1.CpuProfileResponseB\xf6\x01\n" +
+	"CpuProfile\x12).icebath.diagnostics.v1.CpuProfileRequest\x1a*.icebath.diagnostics.v1.CpuProfileResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02B\xf6\x01\n" +
 	"\x1acom.icebath.diagnostics.v1B\x10DiagnosticsProtoP\x01ZLgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/diagnostics/v1;diagnosticsv1\xa2\x02\x03IDX\xaa\x02\x16Icebath.Diagnostics.V1\xca\x02\x16Icebath\\Diagnostics\\V1\xe2\x02\"Icebath\\Diagnostics\\V1\\GPBMetadata\xea\x02\x18Icebath::Diagnostics::V1b\x06proto3"
 
 var (

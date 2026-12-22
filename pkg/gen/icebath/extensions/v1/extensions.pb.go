@@ -8,6 +8,7 @@ package extensionsv1
 
 import (
 	v1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/extensions/protocol/v1"
+	_ "github.com/nickheyer/icebath/v2/pkg/gen/icebath/options/v1"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	structpb "google.golang.org/protobuf/types/known/structpb"
@@ -23,6 +24,199 @@ const (
 	// Verify that runtime/protoimpl is sufficiently up-to-date.
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
+
+// How an installed extension stands. The server picks the first that applies, in the order broken, off, safe mode, failed, needs
+// values, outdated, running, on.
+type Standing int32
+
+const (
+	Standing_STANDING_UNSPECIFIED Standing = 0
+	// Enabled and loadable, with no process of its own running: an extension with no code, or code not started yet.
+	Standing_STANDING_ON Standing = 1
+	// Enabled, with its process running.
+	Standing_STANDING_RUNNING Standing = 2
+	// Turned off in the profile.
+	Standing_STANDING_OFF Standing = 3
+	// Enabled, but the profile runs in safe mode, so no extension loads.
+	Standing_STANDING_SAFE_MODE Standing = 4
+	// Enabled, with an update available.
+	Standing_STANDING_OUTDATED Standing = 5
+	// Enabled, but a value it requires is not set (missing lists them).
+	Standing_STANDING_NEEDS_VALUES Standing = 6
+	// Enabled, but its process failed to start or stopped with an error (failed says why).
+	Standing_STANDING_FAILED Standing = 7
+	// Cannot load at all (problem says why).
+	Standing_STANDING_BROKEN Standing = 8
+)
+
+// Enum value maps for Standing.
+var (
+	Standing_name = map[int32]string{
+		0: "STANDING_UNSPECIFIED",
+		1: "STANDING_ON",
+		2: "STANDING_RUNNING",
+		3: "STANDING_OFF",
+		4: "STANDING_SAFE_MODE",
+		5: "STANDING_OUTDATED",
+		6: "STANDING_NEEDS_VALUES",
+		7: "STANDING_FAILED",
+		8: "STANDING_BROKEN",
+	}
+	Standing_value = map[string]int32{
+		"STANDING_UNSPECIFIED":  0,
+		"STANDING_ON":           1,
+		"STANDING_RUNNING":      2,
+		"STANDING_OFF":          3,
+		"STANDING_SAFE_MODE":    4,
+		"STANDING_OUTDATED":     5,
+		"STANDING_NEEDS_VALUES": 6,
+		"STANDING_FAILED":       7,
+		"STANDING_BROKEN":       8,
+	}
+)
+
+func (x Standing) Enum() *Standing {
+	p := new(Standing)
+	*p = x
+	return p
+}
+
+func (x Standing) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (Standing) Descriptor() protoreflect.EnumDescriptor {
+	return file_icebath_extensions_v1_extensions_proto_enumTypes[0].Descriptor()
+}
+
+func (Standing) Type() protoreflect.EnumType {
+	return &file_icebath_extensions_v1_extensions_proto_enumTypes[0]
+}
+
+func (x Standing) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use Standing.Descriptor instead.
+func (Standing) EnumDescriptor() ([]byte, []int) {
+	return file_icebath_extensions_v1_extensions_proto_rawDescGZIP(), []int{0}
+}
+
+// How serious a standing is.
+type Severity int32
+
+const (
+	Severity_SEVERITY_UNSPECIFIED Severity = 0
+	// Works as asked: on or running.
+	Severity_SEVERITY_FINE Severity = 1
+	// Does not run, as asked: off, or safe mode.
+	Severity_SEVERITY_IDLE Severity = 2
+	// Runs, but wants attention: it needs values or is outdated.
+	Severity_SEVERITY_HEED Severity = 3
+	// Does not run when it should: broken or failed.
+	Severity_SEVERITY_BROKEN Severity = 4
+)
+
+// Enum value maps for Severity.
+var (
+	Severity_name = map[int32]string{
+		0: "SEVERITY_UNSPECIFIED",
+		1: "SEVERITY_FINE",
+		2: "SEVERITY_IDLE",
+		3: "SEVERITY_HEED",
+		4: "SEVERITY_BROKEN",
+	}
+	Severity_value = map[string]int32{
+		"SEVERITY_UNSPECIFIED": 0,
+		"SEVERITY_FINE":        1,
+		"SEVERITY_IDLE":        2,
+		"SEVERITY_HEED":        3,
+		"SEVERITY_BROKEN":      4,
+	}
+)
+
+func (x Severity) Enum() *Severity {
+	p := new(Severity)
+	*p = x
+	return p
+}
+
+func (x Severity) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (Severity) Descriptor() protoreflect.EnumDescriptor {
+	return file_icebath_extensions_v1_extensions_proto_enumTypes[1].Descriptor()
+}
+
+func (Severity) Type() protoreflect.EnumType {
+	return &file_icebath_extensions_v1_extensions_proto_enumTypes[1]
+}
+
+func (x Severity) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use Severity.Descriptor instead.
+func (Severity) EnumDescriptor() ([]byte, []int) {
+	return file_icebath_extensions_v1_extensions_proto_rawDescGZIP(), []int{1}
+}
+
+// Whether an install of what was validated would go ahead.
+type Verdict int32
+
+const (
+	Verdict_VERDICT_UNSPECIFIED Verdict = 0
+	// Installable, with no warning or error.
+	Verdict_VERDICT_VALID Verdict = 1
+	// Installable, with warnings to review.
+	Verdict_VERDICT_WARNED Verdict = 2
+	// An install would be refused because of the refused findings.
+	Verdict_VERDICT_REFUSED Verdict = 3
+)
+
+// Enum value maps for Verdict.
+var (
+	Verdict_name = map[int32]string{
+		0: "VERDICT_UNSPECIFIED",
+		1: "VERDICT_VALID",
+		2: "VERDICT_WARNED",
+		3: "VERDICT_REFUSED",
+	}
+	Verdict_value = map[string]int32{
+		"VERDICT_UNSPECIFIED": 0,
+		"VERDICT_VALID":       1,
+		"VERDICT_WARNED":      2,
+		"VERDICT_REFUSED":     3,
+	}
+)
+
+func (x Verdict) Enum() *Verdict {
+	p := new(Verdict)
+	*p = x
+	return p
+}
+
+func (x Verdict) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (Verdict) Descriptor() protoreflect.EnumDescriptor {
+	return file_icebath_extensions_v1_extensions_proto_enumTypes[2].Descriptor()
+}
+
+func (Verdict) Type() protoreflect.EnumType {
+	return &file_icebath_extensions_v1_extensions_proto_enumTypes[2]
+}
+
+func (x Verdict) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use Verdict.Descriptor instead.
+func (Verdict) EnumDescriptor() ([]byte, []int) {
+	return file_icebath_extensions_v1_extensions_proto_rawDescGZIP(), []int{2}
+}
 
 // Severity of a validation finding.
 type FindingLevel int32
@@ -64,11 +258,11 @@ func (x FindingLevel) String() string {
 }
 
 func (FindingLevel) Descriptor() protoreflect.EnumDescriptor {
-	return file_icebath_extensions_v1_extensions_proto_enumTypes[0].Descriptor()
+	return file_icebath_extensions_v1_extensions_proto_enumTypes[3].Descriptor()
 }
 
 func (FindingLevel) Type() protoreflect.EnumType {
-	return &file_icebath_extensions_v1_extensions_proto_enumTypes[0]
+	return &file_icebath_extensions_v1_extensions_proto_enumTypes[3]
 }
 
 func (x FindingLevel) Number() protoreflect.EnumNumber {
@@ -77,7 +271,7 @@ func (x FindingLevel) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use FindingLevel.Descriptor instead.
 func (FindingLevel) EnumDescriptor() ([]byte, []int) {
-	return file_icebath_extensions_v1_extensions_proto_rawDescGZIP(), []int{0}
+	return file_icebath_extensions_v1_extensions_proto_rawDescGZIP(), []int{3}
 }
 
 type ListRequest struct {
@@ -263,7 +457,13 @@ type Extension struct {
 	// True if loaded from an Agent Plugins format manifest.
 	Portable bool `protobuf:"varint,26,opt,name=portable,proto3" json:"portable,omitempty"`
 	// Names of installed packs that reference this extension.
-	Packs         []string `protobuf:"bytes,27,rep,name=packs,proto3" json:"packs,omitempty"`
+	Packs []string `protobuf:"bytes,27,rep,name=packs,proto3" json:"packs,omitempty"`
+	// How the extension stands, by the first that applies: broken, off, safe mode, failed, needs values, outdated, running, on.
+	Standing Standing `protobuf:"varint,28,opt,name=standing,proto3,enum=icebath.extensions.v1.Standing" json:"standing,omitempty"`
+	// Words for the standing, such as "Needs values".
+	StandingLabel string `protobuf:"bytes,29,opt,name=standing_label,json=standingLabel,proto3" json:"standing_label,omitempty"`
+	// How serious the standing is.
+	Severity      Severity `protobuf:"varint,30,opt,name=severity,proto3,enum=icebath.extensions.v1.Severity" json:"severity,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -485,6 +685,27 @@ func (x *Extension) GetPacks() []string {
 		return x.Packs
 	}
 	return nil
+}
+
+func (x *Extension) GetStanding() Standing {
+	if x != nil {
+		return x.Standing
+	}
+	return Standing_STANDING_UNSPECIFIED
+}
+
+func (x *Extension) GetStandingLabel() string {
+	if x != nil {
+		return x.StandingLabel
+	}
+	return ""
+}
+
+func (x *Extension) GetSeverity() Severity {
+	if x != nil {
+		return x.Severity
+	}
+	return Severity_SEVERITY_UNSPECIFIED
 }
 
 // Group of capabilities of a single kind added by an extension.
@@ -990,8 +1211,11 @@ type InspectRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	// Catalog name, owner/repo, git URL, or local server directory (#subdir and @ref suffixes supported).
-	Source        string `protobuf:"bytes,2,opt,name=source,proto3" json:"source,omitempty"`
-	Ref           string `protobuf:"bytes,3,opt,name=ref,proto3" json:"ref,omitempty"`
+	Source string `protobuf:"bytes,2,opt,name=source,proto3" json:"source,omitempty"`
+	Ref    string `protobuf:"bytes,3,opt,name=ref,proto3" json:"ref,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,4,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1047,10 +1271,20 @@ func (x *InspectRequest) GetRef() string {
 	return ""
 }
 
+func (x *InspectRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
 type UpdateRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Profile       string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	Name          string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	state   protoimpl.MessageState `protogen:"open.v1"`
+	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	Name    string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,3,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1095,6 +1329,13 @@ func (x *UpdateRequest) GetProfile() string {
 func (x *UpdateRequest) GetName() string {
 	if x != nil {
 		return x.Name
+	}
+	return ""
+}
+
+func (x *UpdateRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
 	}
 	return ""
 }
@@ -1417,7 +1658,10 @@ type InstallRequest struct {
 	// Required environment variable values, saved in the profile's keys file.
 	Values map[string]string `protobuf:"bytes,3,rep,name=values,proto3" json:"values,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
 	// Proceed with installation despite dangerous scan findings.
-	Anyway        bool `protobuf:"varint,4,opt,name=anyway,proto3" json:"anyway,omitempty"`
+	Anyway bool `protobuf:"varint,4,opt,name=anyway,proto3" json:"anyway,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,5,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1478,6 +1722,13 @@ func (x *InstallRequest) GetAnyway() bool {
 		return x.Anyway
 	}
 	return false
+}
+
+func (x *InstallRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
 }
 
 type InstallResponse struct {
@@ -1823,10 +2074,13 @@ func (*CancelResponse) Descriptor() ([]byte, []int) {
 }
 
 type TurnRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Profile       string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	Name          string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
-	On            bool                   `protobuf:"varint,3,opt,name=on,proto3" json:"on,omitempty"`
+	state   protoimpl.MessageState `protogen:"open.v1"`
+	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	Name    string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	On      bool                   `protobuf:"varint,3,opt,name=on,proto3" json:"on,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,4,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1882,6 +2136,13 @@ func (x *TurnRequest) GetOn() bool {
 	return false
 }
 
+func (x *TurnRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
 type TurnResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// What the extension does now that it is on; unset when it was turned off.
@@ -1928,10 +2189,13 @@ func (x *TurnResponse) GetActivation() *Activation {
 }
 
 type RemoveRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Profile       string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	Name          string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
-	Purge         bool                   `protobuf:"varint,3,opt,name=purge,proto3" json:"purge,omitempty"`
+	state   protoimpl.MessageState `protogen:"open.v1"`
+	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	Name    string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	Purge   bool                   `protobuf:"varint,3,opt,name=purge,proto3" json:"purge,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,4,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1985,6 +2249,13 @@ func (x *RemoveRequest) GetPurge() bool {
 		return x.Purge
 	}
 	return false
+}
+
+func (x *RemoveRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
 }
 
 type RemoveResponse struct {
@@ -2277,9 +2548,12 @@ func (x *Update) GetAvailable() *Available {
 }
 
 type RestartRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Profile       string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	Name          string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	state   protoimpl.MessageState `protogen:"open.v1"`
+	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	Name    string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,3,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2328,6 +2602,13 @@ func (x *RestartRequest) GetName() string {
 	return ""
 }
 
+func (x *RestartRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
 type RestartResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	unknownFields protoimpl.UnknownFields
@@ -2365,8 +2646,9 @@ func (*RestartResponse) Descriptor() ([]byte, []int) {
 }
 
 type WidgetsRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Profile       string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile name; defaults to the caller's profile when empty.
+	Profile       string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2408,6 +2690,8 @@ func (x *WidgetsRequest) GetProfile() string {
 	return ""
 }
 
+// Widgets of a profile: the built-in ones first, under the extension name "icebath", then those of each running extension in the
+// order the extensions are listed.
 type WidgetsResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Widgets       []*Widget              `protobuf:"bytes,1,rep,name=widgets,proto3" json:"widgets,omitempty"`
@@ -2452,11 +2736,13 @@ func (x *WidgetsResponse) GetWidgets() []*Widget {
 	return nil
 }
 
+// Widget of an extension, with the slash command that opens it.
 type Widget struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Owning extension name.
-	Extension string     `protobuf:"bytes,1,opt,name=extension,proto3" json:"extension,omitempty"`
-	Spec      *v1.Widget `protobuf:"bytes,2,opt,name=spec,proto3" json:"spec,omitempty"`
+	// Owning extension name, or "icebath" for a built-in widget.
+	Extension string `protobuf:"bytes,1,opt,name=extension,proto3" json:"extension,omitempty"`
+	// What the widget is, normalized by the server (see icebath.extensions.protocol.v1.Widget).
+	Spec *v1.Widget `protobuf:"bytes,2,opt,name=spec,proto3" json:"spec,omitempty"`
 	// Registration key distinguishing this widget from others in the same extension; passed as id in widget RPCs.
 	Key           string `protobuf:"bytes,3,opt,name=key,proto3" json:"key,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -2515,11 +2801,13 @@ func (x *Widget) GetKey() string {
 }
 
 type OpenWidgetRequest struct {
-	state     protoimpl.MessageState `protogen:"open.v1"`
-	Profile   string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	Extension string                 `protobuf:"bytes,2,opt,name=extension,proto3" json:"extension,omitempty"`
-	// Registered widget key.
-	Id            string `protobuf:"bytes,3,opt,name=id,proto3" json:"id,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile name; defaults to the caller's profile when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Owning extension name and registered widget key, as Widget gives them.
+	Extension string `protobuf:"bytes,2,opt,name=extension,proto3" json:"extension,omitempty"`
+	Id        string `protobuf:"bytes,3,opt,name=id,proto3" json:"id,omitempty"`
+	// What the widget's slash command was given after its name, whole.
 	Argument      string `protobuf:"bytes,4,opt,name=argument,proto3" json:"argument,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2584,8 +2872,11 @@ func (x *OpenWidgetRequest) GetArgument() string {
 }
 
 type OpenWidgetResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	State         *v1.WidgetState        `protobuf:"bytes,1,opt,name=state,proto3" json:"state,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// First state of the widget. Open false means the argument was not one the widget takes.
+	State *v1.WidgetState `protobuf:"bytes,1,opt,name=state,proto3" json:"state,omitempty"`
+	// When state.open is false, the line telling the person what the widget takes, such as "Usage: /weather [place]". Empty otherwise.
+	Usage         string `protobuf:"bytes,2,opt,name=usage,proto3" json:"usage,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2627,13 +2918,23 @@ func (x *OpenWidgetResponse) GetState() *v1.WidgetState {
 	return nil
 }
 
+func (x *OpenWidgetResponse) GetUsage() string {
+	if x != nil {
+		return x.Usage
+	}
+	return ""
+}
+
 type PressWidgetRequest struct {
-	state     protoimpl.MessageState `protogen:"open.v1"`
-	Profile   string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	Extension string                 `protobuf:"bytes,2,opt,name=extension,proto3" json:"extension,omitempty"`
-	// Registered widget key.
-	Id            string  `protobuf:"bytes,3,opt,name=id,proto3" json:"id,omitempty"`
-	State         []byte  `protobuf:"bytes,4,opt,name=state,proto3" json:"state,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile name; defaults to the caller's profile when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Owning extension name and registered widget key, as Widget gives them.
+	Extension string `protobuf:"bytes,2,opt,name=extension,proto3" json:"extension,omitempty"`
+	Id        string `protobuf:"bytes,3,opt,name=id,proto3" json:"id,omitempty"`
+	// State the last call for this widget returned.
+	State []byte `protobuf:"bytes,4,opt,name=state,proto3" json:"state,omitempty"`
+	// Key pressed or text pasted. The server names it in the protocol vocabulary before the widget sees it.
 	Key           *v1.Key `protobuf:"bytes,5,opt,name=key,proto3" json:"key,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2705,8 +3006,9 @@ func (x *PressWidgetRequest) GetKey() *v1.Key {
 }
 
 type PressWidgetResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	State         *v1.WidgetState        `protobuf:"bytes,1,opt,name=state,proto3" json:"state,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Next state of the widget. Open false closes it.
+	State         *v1.WidgetState `protobuf:"bytes,1,opt,name=state,proto3" json:"state,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2749,11 +3051,13 @@ func (x *PressWidgetResponse) GetState() *v1.WidgetState {
 }
 
 type TickWidgetRequest struct {
-	state     protoimpl.MessageState `protogen:"open.v1"`
-	Profile   string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	Extension string                 `protobuf:"bytes,2,opt,name=extension,proto3" json:"extension,omitempty"`
-	// Registered widget key.
-	Id            string `protobuf:"bytes,3,opt,name=id,proto3" json:"id,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile name; defaults to the caller's profile when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Owning extension name and registered widget key, as Widget gives them.
+	Extension string `protobuf:"bytes,2,opt,name=extension,proto3" json:"extension,omitempty"`
+	Id        string `protobuf:"bytes,3,opt,name=id,proto3" json:"id,omitempty"`
+	// State the last call for this widget returned.
 	State         []byte `protobuf:"bytes,4,opt,name=state,proto3" json:"state,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2818,8 +3122,9 @@ func (x *TickWidgetRequest) GetState() []byte {
 }
 
 type TickWidgetResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	State         *v1.WidgetState        `protobuf:"bytes,1,opt,name=state,proto3" json:"state,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Next state of the widget. Open false closes it.
+	State         *v1.WidgetState `protobuf:"bytes,1,opt,name=state,proto3" json:"state,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2862,14 +3167,17 @@ func (x *TickWidgetResponse) GetState() *v1.WidgetState {
 }
 
 type RenderWidgetRequest struct {
-	state     protoimpl.MessageState `protogen:"open.v1"`
-	Profile   string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	Extension string                 `protobuf:"bytes,2,opt,name=extension,proto3" json:"extension,omitempty"`
-	// Registered widget key.
-	Id            string `protobuf:"bytes,3,opt,name=id,proto3" json:"id,omitempty"`
-	State         []byte `protobuf:"bytes,4,opt,name=state,proto3" json:"state,omitempty"`
-	Cols          int32  `protobuf:"varint,5,opt,name=cols,proto3" json:"cols,omitempty"`
-	Rows          int32  `protobuf:"varint,6,opt,name=rows,proto3" json:"rows,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile name; defaults to the caller's profile when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Owning extension name and registered widget key, as Widget gives them.
+	Extension string `protobuf:"bytes,2,opt,name=extension,proto3" json:"extension,omitempty"`
+	Id        string `protobuf:"bytes,3,opt,name=id,proto3" json:"id,omitempty"`
+	// State the last call for this widget returned.
+	State []byte `protobuf:"bytes,4,opt,name=state,proto3" json:"state,omitempty"`
+	// Size, in character cells, the client shows the widget at. Both at least 1.
+	Cols          int32 `protobuf:"varint,5,opt,name=cols,proto3" json:"cols,omitempty"`
+	Rows          int32 `protobuf:"varint,6,opt,name=rows,proto3" json:"rows,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2947,8 +3255,10 @@ func (x *RenderWidgetRequest) GetRows() int32 {
 }
 
 type RenderWidgetResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	View          *v1.WidgetView         `protobuf:"bytes,1,opt,name=view,proto3" json:"view,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Lines of the widget, with span text on one line and stripped of escape sequences and control characters, and each picture's
+	// MIME type filled in.
+	View          *v1.WidgetView `protobuf:"bytes,1,opt,name=view,proto3" json:"view,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2990,168 +3300,21 @@ func (x *RenderWidgetResponse) GetView() *v1.WidgetView {
 	return nil
 }
 
-type SkinsRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Profile       string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *SkinsRequest) Reset() {
-	*x = SkinsRequest{}
-	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[42]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *SkinsRequest) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*SkinsRequest) ProtoMessage() {}
-
-func (x *SkinsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[42]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use SkinsRequest.ProtoReflect.Descriptor instead.
-func (*SkinsRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_extensions_v1_extensions_proto_rawDescGZIP(), []int{42}
-}
-
-func (x *SkinsRequest) GetProfile() string {
-	if x != nil {
-		return x.Profile
-	}
-	return ""
-}
-
-type SkinsResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Skins         []*Skin                `protobuf:"bytes,1,rep,name=skins,proto3" json:"skins,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *SkinsResponse) Reset() {
-	*x = SkinsResponse{}
-	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[43]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *SkinsResponse) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*SkinsResponse) ProtoMessage() {}
-
-func (x *SkinsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[43]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use SkinsResponse.ProtoReflect.Descriptor instead.
-func (*SkinsResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_extensions_v1_extensions_proto_rawDescGZIP(), []int{43}
-}
-
-func (x *SkinsResponse) GetSkins() []*Skin {
-	if x != nil {
-		return x.Skins
-	}
-	return nil
-}
-
-type Skin struct {
-	state protoimpl.MessageState `protogen:"open.v1"`
-	// Owning extension name.
-	Extension string `protobuf:"bytes,1,opt,name=extension,proto3" json:"extension,omitempty"`
-	Name      string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
-	// Raw theme file contents.
-	Data          string `protobuf:"bytes,3,opt,name=data,proto3" json:"data,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *Skin) Reset() {
-	*x = Skin{}
-	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[44]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *Skin) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*Skin) ProtoMessage() {}
-
-func (x *Skin) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[44]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use Skin.ProtoReflect.Descriptor instead.
-func (*Skin) Descriptor() ([]byte, []int) {
-	return file_icebath_extensions_v1_extensions_proto_rawDescGZIP(), []int{44}
-}
-
-func (x *Skin) GetExtension() string {
-	if x != nil {
-		return x.Extension
-	}
-	return ""
-}
-
-func (x *Skin) GetName() string {
-	if x != nil {
-		return x.Name
-	}
-	return ""
-}
-
-func (x *Skin) GetData() string {
-	if x != nil {
-		return x.Data
-	}
-	return ""
-}
-
 type ShowPackRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	// Full local server file path (supports ~) or HTTPS URL of the pack file.
-	Source        string `protobuf:"bytes,2,opt,name=source,proto3" json:"source,omitempty"`
+	Source string `protobuf:"bytes,2,opt,name=source,proto3" json:"source,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,3,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *ShowPackRequest) Reset() {
 	*x = ShowPackRequest{}
-	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[45]
+	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[42]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3163,7 +3326,7 @@ func (x *ShowPackRequest) String() string {
 func (*ShowPackRequest) ProtoMessage() {}
 
 func (x *ShowPackRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[45]
+	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[42]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3176,7 +3339,7 @@ func (x *ShowPackRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ShowPackRequest.ProtoReflect.Descriptor instead.
 func (*ShowPackRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_extensions_v1_extensions_proto_rawDescGZIP(), []int{45}
+	return file_icebath_extensions_v1_extensions_proto_rawDescGZIP(), []int{42}
 }
 
 func (x *ShowPackRequest) GetProfile() string {
@@ -3189,6 +3352,13 @@ func (x *ShowPackRequest) GetProfile() string {
 func (x *ShowPackRequest) GetSource() string {
 	if x != nil {
 		return x.Source
+	}
+	return ""
+}
+
+func (x *ShowPackRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
 	}
 	return ""
 }
@@ -3213,7 +3383,7 @@ type PackReview struct {
 
 func (x *PackReview) Reset() {
 	*x = PackReview{}
-	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[46]
+	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[43]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3225,7 +3395,7 @@ func (x *PackReview) String() string {
 func (*PackReview) ProtoMessage() {}
 
 func (x *PackReview) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[46]
+	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[43]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3238,7 +3408,7 @@ func (x *PackReview) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PackReview.ProtoReflect.Descriptor instead.
 func (*PackReview) Descriptor() ([]byte, []int) {
-	return file_icebath_extensions_v1_extensions_proto_rawDescGZIP(), []int{46}
+	return file_icebath_extensions_v1_extensions_proto_rawDescGZIP(), []int{43}
 }
 
 func (x *PackReview) GetToken() string {
@@ -3327,7 +3497,7 @@ type PackPart struct {
 
 func (x *PackPart) Reset() {
 	*x = PackPart{}
-	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[47]
+	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[44]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3339,7 +3509,7 @@ func (x *PackPart) String() string {
 func (*PackPart) ProtoMessage() {}
 
 func (x *PackPart) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[47]
+	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[44]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3352,7 +3522,7 @@ func (x *PackPart) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PackPart.ProtoReflect.Descriptor instead.
 func (*PackPart) Descriptor() ([]byte, []int) {
-	return file_icebath_extensions_v1_extensions_proto_rawDescGZIP(), []int{47}
+	return file_icebath_extensions_v1_extensions_proto_rawDescGZIP(), []int{44}
 }
 
 func (x *PackPart) GetShown() string {
@@ -3431,7 +3601,7 @@ type PackSetting struct {
 
 func (x *PackSetting) Reset() {
 	*x = PackSetting{}
-	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[48]
+	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[45]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3443,7 +3613,7 @@ func (x *PackSetting) String() string {
 func (*PackSetting) ProtoMessage() {}
 
 func (x *PackSetting) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[48]
+	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[45]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3456,7 +3626,7 @@ func (x *PackSetting) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PackSetting.ProtoReflect.Descriptor instead.
 func (*PackSetting) Descriptor() ([]byte, []int) {
-	return file_icebath_extensions_v1_extensions_proto_rawDescGZIP(), []int{48}
+	return file_icebath_extensions_v1_extensions_proto_rawDescGZIP(), []int{45}
 }
 
 func (x *PackSetting) GetExtension() string {
@@ -3526,7 +3696,7 @@ type PackSkill struct {
 
 func (x *PackSkill) Reset() {
 	*x = PackSkill{}
-	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[49]
+	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[46]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3538,7 +3708,7 @@ func (x *PackSkill) String() string {
 func (*PackSkill) ProtoMessage() {}
 
 func (x *PackSkill) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[49]
+	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[46]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3551,7 +3721,7 @@ func (x *PackSkill) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PackSkill.ProtoReflect.Descriptor instead.
 func (*PackSkill) Descriptor() ([]byte, []int) {
-	return file_icebath_extensions_v1_extensions_proto_rawDescGZIP(), []int{49}
+	return file_icebath_extensions_v1_extensions_proto_rawDescGZIP(), []int{46}
 }
 
 func (x *PackSkill) GetId() string {
@@ -3605,14 +3775,17 @@ type InstallPackRequest struct {
 	// Extension names explicitly approved when additional confirmation was requested.
 	Agreed []string `protobuf:"bytes,4,rep,name=agreed,proto3" json:"agreed,omitempty"`
 	// Extension names approved for installation despite dangerous scan findings.
-	Anyway        []string `protobuf:"bytes,5,rep,name=anyway,proto3" json:"anyway,omitempty"`
+	Anyway []string `protobuf:"bytes,5,rep,name=anyway,proto3" json:"anyway,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,6,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *InstallPackRequest) Reset() {
 	*x = InstallPackRequest{}
-	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[50]
+	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[47]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3624,7 +3797,7 @@ func (x *InstallPackRequest) String() string {
 func (*InstallPackRequest) ProtoMessage() {}
 
 func (x *InstallPackRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[50]
+	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[47]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3637,7 +3810,7 @@ func (x *InstallPackRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use InstallPackRequest.ProtoReflect.Descriptor instead.
 func (*InstallPackRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_extensions_v1_extensions_proto_rawDescGZIP(), []int{50}
+	return file_icebath_extensions_v1_extensions_proto_rawDescGZIP(), []int{47}
 }
 
 func (x *InstallPackRequest) GetProfile() string {
@@ -3675,6 +3848,13 @@ func (x *InstallPackRequest) GetAnyway() []string {
 	return nil
 }
 
+func (x *InstallPackRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
 // Environment variable values keyed by variable name for a single extension.
 type PackValues struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
@@ -3685,7 +3865,7 @@ type PackValues struct {
 
 func (x *PackValues) Reset() {
 	*x = PackValues{}
-	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[51]
+	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[48]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3697,7 +3877,7 @@ func (x *PackValues) String() string {
 func (*PackValues) ProtoMessage() {}
 
 func (x *PackValues) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[51]
+	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[48]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3710,7 +3890,7 @@ func (x *PackValues) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PackValues.ProtoReflect.Descriptor instead.
 func (*PackValues) Descriptor() ([]byte, []int) {
-	return file_icebath_extensions_v1_extensions_proto_rawDescGZIP(), []int{51}
+	return file_icebath_extensions_v1_extensions_proto_rawDescGZIP(), []int{48}
 }
 
 func (x *PackValues) GetValues() map[string]string {
@@ -3729,7 +3909,7 @@ type InstallPackResponse struct {
 
 func (x *InstallPackResponse) Reset() {
 	*x = InstallPackResponse{}
-	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[52]
+	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[49]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3741,7 +3921,7 @@ func (x *InstallPackResponse) String() string {
 func (*InstallPackResponse) ProtoMessage() {}
 
 func (x *InstallPackResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[52]
+	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[49]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3754,7 +3934,7 @@ func (x *InstallPackResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use InstallPackResponse.ProtoReflect.Descriptor instead.
 func (*InstallPackResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_extensions_v1_extensions_proto_rawDescGZIP(), []int{52}
+	return file_icebath_extensions_v1_extensions_proto_rawDescGZIP(), []int{49}
 }
 
 func (x *InstallPackResponse) GetSteps() []*PackStep {
@@ -3779,7 +3959,7 @@ type PackStep struct {
 
 func (x *PackStep) Reset() {
 	*x = PackStep{}
-	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[53]
+	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[50]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3791,7 +3971,7 @@ func (x *PackStep) String() string {
 func (*PackStep) ProtoMessage() {}
 
 func (x *PackStep) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[53]
+	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[50]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3804,7 +3984,7 @@ func (x *PackStep) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PackStep.ProtoReflect.Descriptor instead.
 func (*PackStep) Descriptor() ([]byte, []int) {
-	return file_icebath_extensions_v1_extensions_proto_rawDescGZIP(), []int{53}
+	return file_icebath_extensions_v1_extensions_proto_rawDescGZIP(), []int{50}
 }
 
 func (x *PackStep) GetPart() string {
@@ -3838,7 +4018,7 @@ type CancelPackRequest struct {
 
 func (x *CancelPackRequest) Reset() {
 	*x = CancelPackRequest{}
-	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[54]
+	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[51]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3850,7 +4030,7 @@ func (x *CancelPackRequest) String() string {
 func (*CancelPackRequest) ProtoMessage() {}
 
 func (x *CancelPackRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[54]
+	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[51]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3863,7 +4043,7 @@ func (x *CancelPackRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CancelPackRequest.ProtoReflect.Descriptor instead.
 func (*CancelPackRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_extensions_v1_extensions_proto_rawDescGZIP(), []int{54}
+	return file_icebath_extensions_v1_extensions_proto_rawDescGZIP(), []int{51}
 }
 
 func (x *CancelPackRequest) GetProfile() string {
@@ -3888,7 +4068,7 @@ type CancelPackResponse struct {
 
 func (x *CancelPackResponse) Reset() {
 	*x = CancelPackResponse{}
-	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[55]
+	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[52]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3900,7 +4080,7 @@ func (x *CancelPackResponse) String() string {
 func (*CancelPackResponse) ProtoMessage() {}
 
 func (x *CancelPackResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[55]
+	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[52]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3913,7 +4093,7 @@ func (x *CancelPackResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CancelPackResponse.ProtoReflect.Descriptor instead.
 func (*CancelPackResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_extensions_v1_extensions_proto_rawDescGZIP(), []int{55}
+	return file_icebath_extensions_v1_extensions_proto_rawDescGZIP(), []int{52}
 }
 
 type ExportPackRequest struct {
@@ -3931,7 +4111,7 @@ type ExportPackRequest struct {
 
 func (x *ExportPackRequest) Reset() {
 	*x = ExportPackRequest{}
-	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[56]
+	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[53]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3943,7 +4123,7 @@ func (x *ExportPackRequest) String() string {
 func (*ExportPackRequest) ProtoMessage() {}
 
 func (x *ExportPackRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[56]
+	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[53]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3956,7 +4136,7 @@ func (x *ExportPackRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ExportPackRequest.ProtoReflect.Descriptor instead.
 func (*ExportPackRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_extensions_v1_extensions_proto_rawDescGZIP(), []int{56}
+	return file_icebath_extensions_v1_extensions_proto_rawDescGZIP(), []int{53}
 }
 
 func (x *ExportPackRequest) GetProfile() string {
@@ -4001,7 +4181,7 @@ type ExportPackResponse struct {
 
 func (x *ExportPackResponse) Reset() {
 	*x = ExportPackResponse{}
-	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[57]
+	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[54]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4013,7 +4193,7 @@ func (x *ExportPackResponse) String() string {
 func (*ExportPackResponse) ProtoMessage() {}
 
 func (x *ExportPackResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[57]
+	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[54]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4026,7 +4206,7 @@ func (x *ExportPackResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ExportPackResponse.ProtoReflect.Descriptor instead.
 func (*ExportPackResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_extensions_v1_extensions_proto_rawDescGZIP(), []int{57}
+	return file_icebath_extensions_v1_extensions_proto_rawDescGZIP(), []int{54}
 }
 
 func (x *ExportPackResponse) GetText() string {
@@ -4059,7 +4239,7 @@ type PacksRequest struct {
 
 func (x *PacksRequest) Reset() {
 	*x = PacksRequest{}
-	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[58]
+	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[55]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4071,7 +4251,7 @@ func (x *PacksRequest) String() string {
 func (*PacksRequest) ProtoMessage() {}
 
 func (x *PacksRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[58]
+	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[55]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4084,7 +4264,7 @@ func (x *PacksRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PacksRequest.ProtoReflect.Descriptor instead.
 func (*PacksRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_extensions_v1_extensions_proto_rawDescGZIP(), []int{58}
+	return file_icebath_extensions_v1_extensions_proto_rawDescGZIP(), []int{55}
 }
 
 func (x *PacksRequest) GetProfile() string {
@@ -4103,7 +4283,7 @@ type PacksResponse struct {
 
 func (x *PacksResponse) Reset() {
 	*x = PacksResponse{}
-	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[59]
+	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[56]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4115,7 +4295,7 @@ func (x *PacksResponse) String() string {
 func (*PacksResponse) ProtoMessage() {}
 
 func (x *PacksResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[59]
+	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[56]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4128,7 +4308,7 @@ func (x *PacksResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PacksResponse.ProtoReflect.Descriptor instead.
 func (*PacksResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_extensions_v1_extensions_proto_rawDescGZIP(), []int{59}
+	return file_icebath_extensions_v1_extensions_proto_rawDescGZIP(), []int{56}
 }
 
 func (x *PacksResponse) GetPacks() []*Pack {
@@ -4164,7 +4344,7 @@ type Pack struct {
 
 func (x *Pack) Reset() {
 	*x = Pack{}
-	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[60]
+	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[57]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4176,7 +4356,7 @@ func (x *Pack) String() string {
 func (*Pack) ProtoMessage() {}
 
 func (x *Pack) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[60]
+	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[57]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4189,7 +4369,7 @@ func (x *Pack) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Pack.ProtoReflect.Descriptor instead.
 func (*Pack) Descriptor() ([]byte, []int) {
-	return file_icebath_extensions_v1_extensions_proto_rawDescGZIP(), []int{60}
+	return file_icebath_extensions_v1_extensions_proto_rawDescGZIP(), []int{57}
 }
 
 func (x *Pack) GetName() string {
@@ -4281,14 +4461,17 @@ type RemovePackRequest struct {
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	Name    string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
 	// Uninstall extensions and skills exclusive to this pack in addition to removing the pack record.
-	Take          bool `protobuf:"varint,3,opt,name=take,proto3" json:"take,omitempty"`
+	Take bool `protobuf:"varint,3,opt,name=take,proto3" json:"take,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,4,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *RemovePackRequest) Reset() {
 	*x = RemovePackRequest{}
-	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[61]
+	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[58]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4300,7 +4483,7 @@ func (x *RemovePackRequest) String() string {
 func (*RemovePackRequest) ProtoMessage() {}
 
 func (x *RemovePackRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[61]
+	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[58]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4313,7 +4496,7 @@ func (x *RemovePackRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RemovePackRequest.ProtoReflect.Descriptor instead.
 func (*RemovePackRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_extensions_v1_extensions_proto_rawDescGZIP(), []int{61}
+	return file_icebath_extensions_v1_extensions_proto_rawDescGZIP(), []int{58}
 }
 
 func (x *RemovePackRequest) GetProfile() string {
@@ -4337,6 +4520,13 @@ func (x *RemovePackRequest) GetTake() bool {
 	return false
 }
 
+func (x *RemovePackRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
 type RemovePackResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Steps         []*PackStep            `protobuf:"bytes,1,rep,name=steps,proto3" json:"steps,omitempty"`
@@ -4346,7 +4536,7 @@ type RemovePackResponse struct {
 
 func (x *RemovePackResponse) Reset() {
 	*x = RemovePackResponse{}
-	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[62]
+	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[59]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4358,7 +4548,7 @@ func (x *RemovePackResponse) String() string {
 func (*RemovePackResponse) ProtoMessage() {}
 
 func (x *RemovePackResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[62]
+	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[59]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4371,7 +4561,7 @@ func (x *RemovePackResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RemovePackResponse.ProtoReflect.Descriptor instead.
 func (*RemovePackResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_extensions_v1_extensions_proto_rawDescGZIP(), []int{62}
+	return file_icebath_extensions_v1_extensions_proto_rawDescGZIP(), []int{59}
 }
 
 func (x *RemovePackResponse) GetSteps() []*PackStep {
@@ -4392,7 +4582,7 @@ type ValidateRequest struct {
 
 func (x *ValidateRequest) Reset() {
 	*x = ValidateRequest{}
-	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[63]
+	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[60]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4404,7 +4594,7 @@ func (x *ValidateRequest) String() string {
 func (*ValidateRequest) ProtoMessage() {}
 
 func (x *ValidateRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[63]
+	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[60]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4417,7 +4607,7 @@ func (x *ValidateRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ValidateRequest.ProtoReflect.Descriptor instead.
 func (*ValidateRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_extensions_v1_extensions_proto_rawDescGZIP(), []int{63}
+	return file_icebath_extensions_v1_extensions_proto_rawDescGZIP(), []int{60}
 }
 
 func (x *ValidateRequest) GetProfile() string {
@@ -4445,16 +4635,17 @@ type ValidateResponse struct {
 	Allows []string `protobuf:"bytes,5,rep,name=allows,proto3" json:"allows,omitempty"`
 	// Capabilities registered during the trial load, grouped by kind.
 	Registered []*Registered `protobuf:"bytes,6,rep,name=registered,proto3" json:"registered,omitempty"`
-	Findings   []*Finding    `protobuf:"bytes,7,rep,name=findings,proto3" json:"findings,omitempty"`
-	// True if installation would be rejected.
-	Refused       bool `protobuf:"varint,8,opt,name=refused,proto3" json:"refused,omitempty"`
+	// Findings, most serious first: refused, then warned, then noted, each level in the order the checks found them.
+	Findings []*Finding `protobuf:"bytes,7,rep,name=findings,proto3" json:"findings,omitempty"`
+	// Whether an install would go ahead.
+	Verdict       Verdict `protobuf:"varint,8,opt,name=verdict,proto3,enum=icebath.extensions.v1.Verdict" json:"verdict,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *ValidateResponse) Reset() {
 	*x = ValidateResponse{}
-	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[64]
+	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[61]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4466,7 +4657,7 @@ func (x *ValidateResponse) String() string {
 func (*ValidateResponse) ProtoMessage() {}
 
 func (x *ValidateResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[64]
+	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[61]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4479,7 +4670,7 @@ func (x *ValidateResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ValidateResponse.ProtoReflect.Descriptor instead.
 func (*ValidateResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_extensions_v1_extensions_proto_rawDescGZIP(), []int{64}
+	return file_icebath_extensions_v1_extensions_proto_rawDescGZIP(), []int{61}
 }
 
 func (x *ValidateResponse) GetPath() string {
@@ -4531,11 +4722,11 @@ func (x *ValidateResponse) GetFindings() []*Finding {
 	return nil
 }
 
-func (x *ValidateResponse) GetRefused() bool {
+func (x *ValidateResponse) GetVerdict() Verdict {
 	if x != nil {
-		return x.Refused
+		return x.Verdict
 	}
-	return false
+	return Verdict_VERDICT_UNSPECIFIED
 }
 
 // Capabilities of a single kind registered during trial load.
@@ -4550,7 +4741,7 @@ type Registered struct {
 
 func (x *Registered) Reset() {
 	*x = Registered{}
-	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[65]
+	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[62]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4562,7 +4753,7 @@ func (x *Registered) String() string {
 func (*Registered) ProtoMessage() {}
 
 func (x *Registered) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[65]
+	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[62]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4575,7 +4766,7 @@ func (x *Registered) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Registered.ProtoReflect.Descriptor instead.
 func (*Registered) Descriptor() ([]byte, []int) {
-	return file_icebath_extensions_v1_extensions_proto_rawDescGZIP(), []int{65}
+	return file_icebath_extensions_v1_extensions_proto_rawDescGZIP(), []int{62}
 }
 
 func (x *Registered) GetNoun() string {
@@ -4605,7 +4796,7 @@ type Finding struct {
 
 func (x *Finding) Reset() {
 	*x = Finding{}
-	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[66]
+	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[63]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4617,7 +4808,7 @@ func (x *Finding) String() string {
 func (*Finding) ProtoMessage() {}
 
 func (x *Finding) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[66]
+	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[63]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4630,7 +4821,7 @@ func (x *Finding) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Finding.ProtoReflect.Descriptor instead.
 func (*Finding) Descriptor() ([]byte, []int) {
-	return file_icebath_extensions_v1_extensions_proto_rawDescGZIP(), []int{66}
+	return file_icebath_extensions_v1_extensions_proto_rawDescGZIP(), []int{63}
 }
 
 func (x *Finding) GetFile() string {
@@ -4672,7 +4863,7 @@ type ProjectsRequest struct {
 
 func (x *ProjectsRequest) Reset() {
 	*x = ProjectsRequest{}
-	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[67]
+	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[64]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4684,7 +4875,7 @@ func (x *ProjectsRequest) String() string {
 func (*ProjectsRequest) ProtoMessage() {}
 
 func (x *ProjectsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[67]
+	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[64]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4697,7 +4888,7 @@ func (x *ProjectsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProjectsRequest.ProtoReflect.Descriptor instead.
 func (*ProjectsRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_extensions_v1_extensions_proto_rawDescGZIP(), []int{67}
+	return file_icebath_extensions_v1_extensions_proto_rawDescGZIP(), []int{64}
 }
 
 func (x *ProjectsRequest) GetProfile() string {
@@ -4731,7 +4922,7 @@ type ProjectsResponse struct {
 
 func (x *ProjectsResponse) Reset() {
 	*x = ProjectsResponse{}
-	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[68]
+	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[65]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4743,7 +4934,7 @@ func (x *ProjectsResponse) String() string {
 func (*ProjectsResponse) ProtoMessage() {}
 
 func (x *ProjectsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[68]
+	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[65]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4756,7 +4947,7 @@ func (x *ProjectsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProjectsResponse.ProtoReflect.Descriptor instead.
 func (*ProjectsResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_extensions_v1_extensions_proto_rawDescGZIP(), []int{68}
+	return file_icebath_extensions_v1_extensions_proto_rawDescGZIP(), []int{65}
 }
 
 func (x *ProjectsResponse) GetOn() bool {
@@ -4819,7 +5010,7 @@ type ProjectExtension struct {
 
 func (x *ProjectExtension) Reset() {
 	*x = ProjectExtension{}
-	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[69]
+	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[66]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4831,7 +5022,7 @@ func (x *ProjectExtension) String() string {
 func (*ProjectExtension) ProtoMessage() {}
 
 func (x *ProjectExtension) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[69]
+	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[66]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4844,7 +5035,7 @@ func (x *ProjectExtension) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProjectExtension.ProtoReflect.Descriptor instead.
 func (*ProjectExtension) Descriptor() ([]byte, []int) {
-	return file_icebath_extensions_v1_extensions_proto_rawDescGZIP(), []int{69}
+	return file_icebath_extensions_v1_extensions_proto_rawDescGZIP(), []int{66}
 }
 
 func (x *ProjectExtension) GetName() string {
@@ -4948,7 +5139,7 @@ type ProjectSetting struct {
 
 func (x *ProjectSetting) Reset() {
 	*x = ProjectSetting{}
-	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[70]
+	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[67]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4960,7 +5151,7 @@ func (x *ProjectSetting) String() string {
 func (*ProjectSetting) ProtoMessage() {}
 
 func (x *ProjectSetting) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[70]
+	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[67]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4973,7 +5164,7 @@ func (x *ProjectSetting) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProjectSetting.ProtoReflect.Descriptor instead.
 func (*ProjectSetting) Descriptor() ([]byte, []int) {
-	return file_icebath_extensions_v1_extensions_proto_rawDescGZIP(), []int{70}
+	return file_icebath_extensions_v1_extensions_proto_rawDescGZIP(), []int{67}
 }
 
 func (x *ProjectSetting) GetKey() string {
@@ -5029,7 +5220,7 @@ type ProjectRefused struct {
 
 func (x *ProjectRefused) Reset() {
 	*x = ProjectRefused{}
-	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[71]
+	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[68]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5041,7 +5232,7 @@ func (x *ProjectRefused) String() string {
 func (*ProjectRefused) ProtoMessage() {}
 
 func (x *ProjectRefused) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[71]
+	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[68]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5054,7 +5245,7 @@ func (x *ProjectRefused) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProjectRefused.ProtoReflect.Descriptor instead.
 func (*ProjectRefused) Descriptor() ([]byte, []int) {
-	return file_icebath_extensions_v1_extensions_proto_rawDescGZIP(), []int{71}
+	return file_icebath_extensions_v1_extensions_proto_rawDescGZIP(), []int{68}
 }
 
 func (x *ProjectRefused) GetDir() string {
@@ -5085,7 +5276,7 @@ type ProjectExtensionRequest struct {
 
 func (x *ProjectExtensionRequest) Reset() {
 	*x = ProjectExtensionRequest{}
-	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[72]
+	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[69]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5097,7 +5288,7 @@ func (x *ProjectExtensionRequest) String() string {
 func (*ProjectExtensionRequest) ProtoMessage() {}
 
 func (x *ProjectExtensionRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[72]
+	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[69]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5110,7 +5301,7 @@ func (x *ProjectExtensionRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProjectExtensionRequest.ProtoReflect.Descriptor instead.
 func (*ProjectExtensionRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_extensions_v1_extensions_proto_rawDescGZIP(), []int{72}
+	return file_icebath_extensions_v1_extensions_proto_rawDescGZIP(), []int{69}
 }
 
 func (x *ProjectExtensionRequest) GetProfile() string {
@@ -5152,7 +5343,7 @@ type TurnProjectRequest struct {
 
 func (x *TurnProjectRequest) Reset() {
 	*x = TurnProjectRequest{}
-	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[73]
+	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[70]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5164,7 +5355,7 @@ func (x *TurnProjectRequest) String() string {
 func (*TurnProjectRequest) ProtoMessage() {}
 
 func (x *TurnProjectRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[73]
+	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[70]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5177,7 +5368,7 @@ func (x *TurnProjectRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TurnProjectRequest.ProtoReflect.Descriptor instead.
 func (*TurnProjectRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_extensions_v1_extensions_proto_rawDescGZIP(), []int{73}
+	return file_icebath_extensions_v1_extensions_proto_rawDescGZIP(), []int{70}
 }
 
 func (x *TurnProjectRequest) GetProfile() string {
@@ -5215,7 +5406,7 @@ type SetProjectSettingRequest struct {
 
 func (x *SetProjectSettingRequest) Reset() {
 	*x = SetProjectSettingRequest{}
-	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[74]
+	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[71]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5227,7 +5418,7 @@ func (x *SetProjectSettingRequest) String() string {
 func (*SetProjectSettingRequest) ProtoMessage() {}
 
 func (x *SetProjectSettingRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[74]
+	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[71]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5240,7 +5431,7 @@ func (x *SetProjectSettingRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetProjectSettingRequest.ProtoReflect.Descriptor instead.
 func (*SetProjectSettingRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_extensions_v1_extensions_proto_rawDescGZIP(), []int{74}
+	return file_icebath_extensions_v1_extensions_proto_rawDescGZIP(), []int{71}
 }
 
 func (x *SetProjectSettingRequest) GetProfile() string {
@@ -5286,7 +5477,7 @@ type ProjectExtensionResponse struct {
 
 func (x *ProjectExtensionResponse) Reset() {
 	*x = ProjectExtensionResponse{}
-	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[75]
+	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[72]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5298,7 +5489,7 @@ func (x *ProjectExtensionResponse) String() string {
 func (*ProjectExtensionResponse) ProtoMessage() {}
 
 func (x *ProjectExtensionResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[75]
+	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[72]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5311,21 +5502,24 @@ func (x *ProjectExtensionResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProjectExtensionResponse.ProtoReflect.Descriptor instead.
 func (*ProjectExtensionResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_extensions_v1_extensions_proto_rawDescGZIP(), []int{75}
+	return file_icebath_extensions_v1_extensions_proto_rawDescGZIP(), []int{72}
 }
 
 type UpdateAllRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	// False only plans; true applies every update the plan can move.
-	Apply         bool `protobuf:"varint,2,opt,name=apply,proto3" json:"apply,omitempty"`
+	Apply bool `protobuf:"varint,2,opt,name=apply,proto3" json:"apply,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,3,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *UpdateAllRequest) Reset() {
 	*x = UpdateAllRequest{}
-	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[76]
+	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[73]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5337,7 +5531,7 @@ func (x *UpdateAllRequest) String() string {
 func (*UpdateAllRequest) ProtoMessage() {}
 
 func (x *UpdateAllRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[76]
+	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[73]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5350,7 +5544,7 @@ func (x *UpdateAllRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpdateAllRequest.ProtoReflect.Descriptor instead.
 func (*UpdateAllRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_extensions_v1_extensions_proto_rawDescGZIP(), []int{76}
+	return file_icebath_extensions_v1_extensions_proto_rawDescGZIP(), []int{73}
 }
 
 func (x *UpdateAllRequest) GetProfile() string {
@@ -5365,6 +5559,13 @@ func (x *UpdateAllRequest) GetApply() bool {
 		return x.Apply
 	}
 	return false
+}
+
+func (x *UpdateAllRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
 }
 
 type UpdateAllResponse struct {
@@ -5385,7 +5586,7 @@ type UpdateAllResponse struct {
 
 func (x *UpdateAllResponse) Reset() {
 	*x = UpdateAllResponse{}
-	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[77]
+	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[74]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5397,7 +5598,7 @@ func (x *UpdateAllResponse) String() string {
 func (*UpdateAllResponse) ProtoMessage() {}
 
 func (x *UpdateAllResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[77]
+	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[74]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5410,7 +5611,7 @@ func (x *UpdateAllResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpdateAllResponse.ProtoReflect.Descriptor instead.
 func (*UpdateAllResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_extensions_v1_extensions_proto_rawDescGZIP(), []int{77}
+	return file_icebath_extensions_v1_extensions_proto_rawDescGZIP(), []int{74}
 }
 
 func (x *UpdateAllResponse) GetMovable() []*PlannedUpdate {
@@ -5462,7 +5663,7 @@ type PlannedUpdate struct {
 
 func (x *PlannedUpdate) Reset() {
 	*x = PlannedUpdate{}
-	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[78]
+	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[75]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5474,7 +5675,7 @@ func (x *PlannedUpdate) String() string {
 func (*PlannedUpdate) ProtoMessage() {}
 
 func (x *PlannedUpdate) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[78]
+	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[75]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5487,7 +5688,7 @@ func (x *PlannedUpdate) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PlannedUpdate.ProtoReflect.Descriptor instead.
 func (*PlannedUpdate) Descriptor() ([]byte, []int) {
-	return file_icebath_extensions_v1_extensions_proto_rawDescGZIP(), []int{78}
+	return file_icebath_extensions_v1_extensions_proto_rawDescGZIP(), []int{75}
 }
 
 func (x *PlannedUpdate) GetName() string {
@@ -5528,7 +5729,7 @@ type SkippedUpdate struct {
 
 func (x *SkippedUpdate) Reset() {
 	*x = SkippedUpdate{}
-	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[79]
+	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[76]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5540,7 +5741,7 @@ func (x *SkippedUpdate) String() string {
 func (*SkippedUpdate) ProtoMessage() {}
 
 func (x *SkippedUpdate) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[79]
+	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[76]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5553,7 +5754,7 @@ func (x *SkippedUpdate) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SkippedUpdate.ProtoReflect.Descriptor instead.
 func (*SkippedUpdate) Descriptor() ([]byte, []int) {
-	return file_icebath_extensions_v1_extensions_proto_rawDescGZIP(), []int{79}
+	return file_icebath_extensions_v1_extensions_proto_rawDescGZIP(), []int{76}
 }
 
 func (x *SkippedUpdate) GetName() string {
@@ -5585,7 +5786,7 @@ type UpdateOutcome struct {
 
 func (x *UpdateOutcome) Reset() {
 	*x = UpdateOutcome{}
-	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[80]
+	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[77]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5597,7 +5798,7 @@ func (x *UpdateOutcome) String() string {
 func (*UpdateOutcome) ProtoMessage() {}
 
 func (x *UpdateOutcome) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[80]
+	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[77]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5610,7 +5811,7 @@ func (x *UpdateOutcome) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpdateOutcome.ProtoReflect.Descriptor instead.
 func (*UpdateOutcome) Descriptor() ([]byte, []int) {
-	return file_icebath_extensions_v1_extensions_proto_rawDescGZIP(), []int{80}
+	return file_icebath_extensions_v1_extensions_proto_rawDescGZIP(), []int{77}
 }
 
 func (x *UpdateOutcome) GetName() string {
@@ -5652,7 +5853,7 @@ type IdleTasksRequest struct {
 
 func (x *IdleTasksRequest) Reset() {
 	*x = IdleTasksRequest{}
-	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[81]
+	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[78]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5664,7 +5865,7 @@ func (x *IdleTasksRequest) String() string {
 func (*IdleTasksRequest) ProtoMessage() {}
 
 func (x *IdleTasksRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[81]
+	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[78]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5677,7 +5878,7 @@ func (x *IdleTasksRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use IdleTasksRequest.ProtoReflect.Descriptor instead.
 func (*IdleTasksRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_extensions_v1_extensions_proto_rawDescGZIP(), []int{81}
+	return file_icebath_extensions_v1_extensions_proto_rawDescGZIP(), []int{78}
 }
 
 func (x *IdleTasksRequest) GetProfile() string {
@@ -5703,7 +5904,7 @@ type IdleTasksResponse struct {
 
 func (x *IdleTasksResponse) Reset() {
 	*x = IdleTasksResponse{}
-	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[82]
+	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[79]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5715,7 +5916,7 @@ func (x *IdleTasksResponse) String() string {
 func (*IdleTasksResponse) ProtoMessage() {}
 
 func (x *IdleTasksResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[82]
+	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[79]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5728,7 +5929,7 @@ func (x *IdleTasksResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use IdleTasksResponse.ProtoReflect.Descriptor instead.
 func (*IdleTasksResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_extensions_v1_extensions_proto_rawDescGZIP(), []int{82}
+	return file_icebath_extensions_v1_extensions_proto_rawDescGZIP(), []int{79}
 }
 
 func (x *IdleTasksResponse) GetTasks() []*IdleTaskState {
@@ -5762,7 +5963,7 @@ type IdleTaskState struct {
 
 func (x *IdleTaskState) Reset() {
 	*x = IdleTaskState{}
-	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[83]
+	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[80]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5774,7 +5975,7 @@ func (x *IdleTaskState) String() string {
 func (*IdleTaskState) ProtoMessage() {}
 
 func (x *IdleTaskState) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[83]
+	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[80]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5787,7 +5988,7 @@ func (x *IdleTaskState) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use IdleTaskState.ProtoReflect.Descriptor instead.
 func (*IdleTaskState) Descriptor() ([]byte, []int) {
-	return file_icebath_extensions_v1_extensions_proto_rawDescGZIP(), []int{83}
+	return file_icebath_extensions_v1_extensions_proto_rawDescGZIP(), []int{80}
 }
 
 func (x *IdleTaskState) GetExtension() string {
@@ -5887,7 +6088,7 @@ type PauseIdleTaskRequest struct {
 
 func (x *PauseIdleTaskRequest) Reset() {
 	*x = PauseIdleTaskRequest{}
-	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[84]
+	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[81]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5899,7 +6100,7 @@ func (x *PauseIdleTaskRequest) String() string {
 func (*PauseIdleTaskRequest) ProtoMessage() {}
 
 func (x *PauseIdleTaskRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[84]
+	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[81]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5912,7 +6113,7 @@ func (x *PauseIdleTaskRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PauseIdleTaskRequest.ProtoReflect.Descriptor instead.
 func (*PauseIdleTaskRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_extensions_v1_extensions_proto_rawDescGZIP(), []int{84}
+	return file_icebath_extensions_v1_extensions_proto_rawDescGZIP(), []int{81}
 }
 
 func (x *PauseIdleTaskRequest) GetProfile() string {
@@ -5954,7 +6155,7 @@ type SignInsRequest struct {
 
 func (x *SignInsRequest) Reset() {
 	*x = SignInsRequest{}
-	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[85]
+	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[82]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5966,7 +6167,7 @@ func (x *SignInsRequest) String() string {
 func (*SignInsRequest) ProtoMessage() {}
 
 func (x *SignInsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[85]
+	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[82]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5979,7 +6180,7 @@ func (x *SignInsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SignInsRequest.ProtoReflect.Descriptor instead.
 func (*SignInsRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_extensions_v1_extensions_proto_rawDescGZIP(), []int{85}
+	return file_icebath_extensions_v1_extensions_proto_rawDescGZIP(), []int{82}
 }
 
 func (x *SignInsRequest) GetProfile() string {
@@ -6005,7 +6206,7 @@ type SignInsResponse struct {
 
 func (x *SignInsResponse) Reset() {
 	*x = SignInsResponse{}
-	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[86]
+	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[83]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6017,7 +6218,7 @@ func (x *SignInsResponse) String() string {
 func (*SignInsResponse) ProtoMessage() {}
 
 func (x *SignInsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[86]
+	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[83]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6030,7 +6231,7 @@ func (x *SignInsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SignInsResponse.ProtoReflect.Descriptor instead.
 func (*SignInsResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_extensions_v1_extensions_proto_rawDescGZIP(), []int{86}
+	return file_icebath_extensions_v1_extensions_proto_rawDescGZIP(), []int{83}
 }
 
 func (x *SignInsResponse) GetSignIns() []*ExtensionSignIn {
@@ -6063,7 +6264,7 @@ type ExtensionSignIn struct {
 
 func (x *ExtensionSignIn) Reset() {
 	*x = ExtensionSignIn{}
-	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[87]
+	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[84]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6075,7 +6276,7 @@ func (x *ExtensionSignIn) String() string {
 func (*ExtensionSignIn) ProtoMessage() {}
 
 func (x *ExtensionSignIn) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[87]
+	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[84]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6088,7 +6289,7 @@ func (x *ExtensionSignIn) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ExtensionSignIn.ProtoReflect.Descriptor instead.
 func (*ExtensionSignIn) Descriptor() ([]byte, []int) {
-	return file_icebath_extensions_v1_extensions_proto_rawDescGZIP(), []int{87}
+	return file_icebath_extensions_v1_extensions_proto_rawDescGZIP(), []int{84}
 }
 
 func (x *ExtensionSignIn) GetExtension() string {
@@ -6167,7 +6368,7 @@ type SignInRequest struct {
 
 func (x *SignInRequest) Reset() {
 	*x = SignInRequest{}
-	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[88]
+	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[85]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6179,7 +6380,7 @@ func (x *SignInRequest) String() string {
 func (*SignInRequest) ProtoMessage() {}
 
 func (x *SignInRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[88]
+	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[85]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6192,7 +6393,7 @@ func (x *SignInRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SignInRequest.ProtoReflect.Descriptor instead.
 func (*SignInRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_extensions_v1_extensions_proto_rawDescGZIP(), []int{88}
+	return file_icebath_extensions_v1_extensions_proto_rawDescGZIP(), []int{85}
 }
 
 func (x *SignInRequest) GetProfile() string {
@@ -6234,7 +6435,7 @@ type SignInGrantRequest struct {
 
 func (x *SignInGrantRequest) Reset() {
 	*x = SignInGrantRequest{}
-	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[89]
+	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[86]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6246,7 +6447,7 @@ func (x *SignInGrantRequest) String() string {
 func (*SignInGrantRequest) ProtoMessage() {}
 
 func (x *SignInGrantRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[89]
+	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[86]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6259,7 +6460,7 @@ func (x *SignInGrantRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SignInGrantRequest.ProtoReflect.Descriptor instead.
 func (*SignInGrantRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_extensions_v1_extensions_proto_rawDescGZIP(), []int{89}
+	return file_icebath_extensions_v1_extensions_proto_rawDescGZIP(), []int{86}
 }
 
 func (x *SignInGrantRequest) GetProfile() string {
@@ -6298,7 +6499,7 @@ type SignInStep struct {
 
 func (x *SignInStep) Reset() {
 	*x = SignInStep{}
-	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[90]
+	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[87]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6310,7 +6511,7 @@ func (x *SignInStep) String() string {
 func (*SignInStep) ProtoMessage() {}
 
 func (x *SignInStep) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[90]
+	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[87]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6323,7 +6524,7 @@ func (x *SignInStep) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SignInStep.ProtoReflect.Descriptor instead.
 func (*SignInStep) Descriptor() ([]byte, []int) {
-	return file_icebath_extensions_v1_extensions_proto_rawDescGZIP(), []int{90}
+	return file_icebath_extensions_v1_extensions_proto_rawDescGZIP(), []int{87}
 }
 
 func (x *SignInStep) GetStep() isSignInStep_Step {
@@ -6399,7 +6600,7 @@ type SignInOpen struct {
 
 func (x *SignInOpen) Reset() {
 	*x = SignInOpen{}
-	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[91]
+	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[88]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6411,7 +6612,7 @@ func (x *SignInOpen) String() string {
 func (*SignInOpen) ProtoMessage() {}
 
 func (x *SignInOpen) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[91]
+	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[88]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6424,7 +6625,7 @@ func (x *SignInOpen) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SignInOpen.ProtoReflect.Descriptor instead.
 func (*SignInOpen) Descriptor() ([]byte, []int) {
-	return file_icebath_extensions_v1_extensions_proto_rawDescGZIP(), []int{91}
+	return file_icebath_extensions_v1_extensions_proto_rawDescGZIP(), []int{88}
 }
 
 func (x *SignInOpen) GetUrl() string {
@@ -6462,14 +6663,17 @@ type CompleteSignInRequest struct {
 	FlowId string `protobuf:"bytes,2,opt,name=flow_id,json=flowId,proto3" json:"flow_id,omitempty"`
 	// Callback URL, or its query string, pasted by the user. It must carry a code or error parameter; a bare authorization code is
 	// refused.
-	Pasted        string `protobuf:"bytes,3,opt,name=pasted,proto3" json:"pasted,omitempty"`
+	Pasted string `protobuf:"bytes,3,opt,name=pasted,proto3" json:"pasted,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,4,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *CompleteSignInRequest) Reset() {
 	*x = CompleteSignInRequest{}
-	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[92]
+	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[89]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6481,7 +6685,7 @@ func (x *CompleteSignInRequest) String() string {
 func (*CompleteSignInRequest) ProtoMessage() {}
 
 func (x *CompleteSignInRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[92]
+	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[89]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6494,7 +6698,7 @@ func (x *CompleteSignInRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CompleteSignInRequest.ProtoReflect.Descriptor instead.
 func (*CompleteSignInRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_extensions_v1_extensions_proto_rawDescGZIP(), []int{92}
+	return file_icebath_extensions_v1_extensions_proto_rawDescGZIP(), []int{89}
 }
 
 func (x *CompleteSignInRequest) GetProfile() string {
@@ -6518,6 +6722,13 @@ func (x *CompleteSignInRequest) GetPasted() string {
 	return ""
 }
 
+func (x *CompleteSignInRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
 type CompleteSignInResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	unknownFields protoimpl.UnknownFields
@@ -6526,7 +6737,7 @@ type CompleteSignInResponse struct {
 
 func (x *CompleteSignInResponse) Reset() {
 	*x = CompleteSignInResponse{}
-	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[93]
+	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[90]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6538,7 +6749,7 @@ func (x *CompleteSignInResponse) String() string {
 func (*CompleteSignInResponse) ProtoMessage() {}
 
 func (x *CompleteSignInResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[93]
+	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[90]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6551,7 +6762,7 @@ func (x *CompleteSignInResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CompleteSignInResponse.ProtoReflect.Descriptor instead.
 func (*CompleteSignInResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_extensions_v1_extensions_proto_rawDescGZIP(), []int{93}
+	return file_icebath_extensions_v1_extensions_proto_rawDescGZIP(), []int{90}
 }
 
 type CancelSignInRequest struct {
@@ -6565,7 +6776,7 @@ type CancelSignInRequest struct {
 
 func (x *CancelSignInRequest) Reset() {
 	*x = CancelSignInRequest{}
-	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[94]
+	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[91]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6577,7 +6788,7 @@ func (x *CancelSignInRequest) String() string {
 func (*CancelSignInRequest) ProtoMessage() {}
 
 func (x *CancelSignInRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[94]
+	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[91]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6590,7 +6801,7 @@ func (x *CancelSignInRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CancelSignInRequest.ProtoReflect.Descriptor instead.
 func (*CancelSignInRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_extensions_v1_extensions_proto_rawDescGZIP(), []int{94}
+	return file_icebath_extensions_v1_extensions_proto_rawDescGZIP(), []int{91}
 }
 
 func (x *CancelSignInRequest) GetProfile() string {
@@ -6615,7 +6826,7 @@ type CancelSignInResponse struct {
 
 func (x *CancelSignInResponse) Reset() {
 	*x = CancelSignInResponse{}
-	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[95]
+	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[92]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6627,7 +6838,7 @@ func (x *CancelSignInResponse) String() string {
 func (*CancelSignInResponse) ProtoMessage() {}
 
 func (x *CancelSignInResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[95]
+	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[92]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6640,7 +6851,7 @@ func (x *CancelSignInResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CancelSignInResponse.ProtoReflect.Descriptor instead.
 func (*CancelSignInResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_extensions_v1_extensions_proto_rawDescGZIP(), []int{95}
+	return file_icebath_extensions_v1_extensions_proto_rawDescGZIP(), []int{92}
 }
 
 type EventsRequest struct {
@@ -6654,7 +6865,7 @@ type EventsRequest struct {
 
 func (x *EventsRequest) Reset() {
 	*x = EventsRequest{}
-	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[96]
+	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[93]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6666,7 +6877,7 @@ func (x *EventsRequest) String() string {
 func (*EventsRequest) ProtoMessage() {}
 
 func (x *EventsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[96]
+	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[93]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6679,7 +6890,7 @@ func (x *EventsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EventsRequest.ProtoReflect.Descriptor instead.
 func (*EventsRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_extensions_v1_extensions_proto_rawDescGZIP(), []int{96}
+	return file_icebath_extensions_v1_extensions_proto_rawDescGZIP(), []int{93}
 }
 
 func (x *EventsRequest) GetProfile() string {
@@ -6715,7 +6926,7 @@ type ExtensionEvent struct {
 
 func (x *ExtensionEvent) Reset() {
 	*x = ExtensionEvent{}
-	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[97]
+	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[94]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6727,7 +6938,7 @@ func (x *ExtensionEvent) String() string {
 func (*ExtensionEvent) ProtoMessage() {}
 
 func (x *ExtensionEvent) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[97]
+	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[94]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6740,7 +6951,7 @@ func (x *ExtensionEvent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ExtensionEvent.ProtoReflect.Descriptor instead.
 func (*ExtensionEvent) Descriptor() ([]byte, []int) {
-	return file_icebath_extensions_v1_extensions_proto_rawDescGZIP(), []int{97}
+	return file_icebath_extensions_v1_extensions_proto_rawDescGZIP(), []int{94}
 }
 
 func (x *ExtensionEvent) GetName() string {
@@ -6803,7 +7014,7 @@ type PresenceRequest struct {
 
 func (x *PresenceRequest) Reset() {
 	*x = PresenceRequest{}
-	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[98]
+	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[95]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6815,7 +7026,7 @@ func (x *PresenceRequest) String() string {
 func (*PresenceRequest) ProtoMessage() {}
 
 func (x *PresenceRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[98]
+	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[95]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6828,7 +7039,7 @@ func (x *PresenceRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PresenceRequest.ProtoReflect.Descriptor instead.
 func (*PresenceRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_extensions_v1_extensions_proto_rawDescGZIP(), []int{98}
+	return file_icebath_extensions_v1_extensions_proto_rawDescGZIP(), []int{95}
 }
 
 func (x *PresenceRequest) GetProfile() string {
@@ -6854,7 +7065,7 @@ type OnboardingRequest struct {
 
 func (x *OnboardingRequest) Reset() {
 	*x = OnboardingRequest{}
-	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[99]
+	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[96]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6866,7 +7077,7 @@ func (x *OnboardingRequest) String() string {
 func (*OnboardingRequest) ProtoMessage() {}
 
 func (x *OnboardingRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[99]
+	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[96]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6879,7 +7090,7 @@ func (x *OnboardingRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OnboardingRequest.ProtoReflect.Descriptor instead.
 func (*OnboardingRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_extensions_v1_extensions_proto_rawDescGZIP(), []int{99}
+	return file_icebath_extensions_v1_extensions_proto_rawDescGZIP(), []int{96}
 }
 
 func (x *OnboardingRequest) GetProfile() string {
@@ -6898,7 +7109,7 @@ type PresenceResponse struct {
 
 func (x *PresenceResponse) Reset() {
 	*x = PresenceResponse{}
-	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[100]
+	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[97]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6910,7 +7121,7 @@ func (x *PresenceResponse) String() string {
 func (*PresenceResponse) ProtoMessage() {}
 
 func (x *PresenceResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[100]
+	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[97]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6923,7 +7134,7 @@ func (x *PresenceResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PresenceResponse.ProtoReflect.Descriptor instead.
 func (*PresenceResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_extensions_v1_extensions_proto_rawDescGZIP(), []int{100}
+	return file_icebath_extensions_v1_extensions_proto_rawDescGZIP(), []int{97}
 }
 
 func (x *PresenceResponse) GetEntries() []*Presence {
@@ -6954,7 +7165,7 @@ type Presence struct {
 
 func (x *Presence) Reset() {
 	*x = Presence{}
-	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[101]
+	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[98]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6966,7 +7177,7 @@ func (x *Presence) String() string {
 func (*Presence) ProtoMessage() {}
 
 func (x *Presence) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[101]
+	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[98]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6979,7 +7190,7 @@ func (x *Presence) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Presence.ProtoReflect.Descriptor instead.
 func (*Presence) Descriptor() ([]byte, []int) {
-	return file_icebath_extensions_v1_extensions_proto_rawDescGZIP(), []int{101}
+	return file_icebath_extensions_v1_extensions_proto_rawDescGZIP(), []int{98}
 }
 
 func (x *Presence) GetName() string {
@@ -7042,7 +7253,7 @@ var File_icebath_extensions_v1_extensions_proto protoreflect.FileDescriptor
 
 const file_icebath_extensions_v1_extensions_proto_rawDesc = "" +
 	"\n" +
-	"&icebath/extensions/v1/extensions.proto\x12\x15icebath.extensions.v1\x1a\x1cgoogle/protobuf/struct.proto\x1a\x1fgoogle/protobuf/timestamp.proto\x1a*icebath/extensions/protocol/v1/kinds.proto\"'\n" +
+	"&icebath/extensions/v1/extensions.proto\x12\x15icebath.extensions.v1\x1a\x1cgoogle/protobuf/struct.proto\x1a\x1fgoogle/protobuf/timestamp.proto\x1a*icebath/extensions/protocol/v1/kinds.proto\x1a icebath/options/v1/options.proto\"'\n" +
 	"\vListRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\"(\n" +
 	"\fWatchRequest\x12\x18\n" +
@@ -7051,7 +7262,7 @@ const file_icebath_extensions_v1_extensions_proto_rawDesc = "" +
 	"\n" +
 	"extensions\x18\x01 \x03(\v2 .icebath.extensions.v1.ExtensionR\n" +
 	"extensions\x12\x12\n" +
-	"\x04safe\x18\x02 \x01(\bR\x04safe\"\x8e\x06\n" +
+	"\x04safe\x18\x02 \x01(\bR\x04safe\"\xaf\a\n" +
 	"\tExtension\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x14\n" +
 	"\x05title\x18\x02 \x01(\tR\x05title\x12\x18\n" +
@@ -7080,7 +7291,10 @@ const file_icebath_extensions_v1_extensions_proto_rawDesc = "" +
 	"\x04tags\x18\x18 \x03(\tR\x04tags\x12\x14\n" +
 	"\x05works\x18\x19 \x03(\tR\x05works\x12\x1a\n" +
 	"\bportable\x18\x1a \x01(\bR\bportable\x12\x14\n" +
-	"\x05packs\x18\x1b \x03(\tR\x05packs\"F\n" +
+	"\x05packs\x18\x1b \x03(\tR\x05packs\x12;\n" +
+	"\bstanding\x18\x1c \x01(\x0e2\x1f.icebath.extensions.v1.StandingR\bstanding\x12%\n" +
+	"\x0estanding_label\x18\x1d \x01(\tR\rstandingLabel\x12;\n" +
+	"\bseverity\x18\x1e \x01(\x0e2\x1f.icebath.extensions.v1.SeverityR\bseverity\"F\n" +
 	"\x04Adds\x12\x12\n" +
 	"\x04noun\x18\x01 \x01(\tR\x04noun\x12\x14\n" +
 	"\x05names\x18\x02 \x03(\tR\x05names\x12\x14\n" +
@@ -7125,14 +7339,18 @@ const file_icebath_extensions_v1_extensions_proto_rawDesc = "" +
 	"\aRemoved\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x16\n" +
 	"\x06reason\x18\x02 \x01(\tR\x06reason\x12\x12\n" +
-	"\x04date\x18\x03 \x01(\tR\x04date\"T\n" +
+	"\x04date\x18\x03 \x01(\tR\x04date\"s\n" +
 	"\x0eInspectRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x16\n" +
 	"\x06source\x18\x02 \x01(\tR\x06source\x12\x10\n" +
-	"\x03ref\x18\x03 \x01(\tR\x03ref\"=\n" +
+	"\x03ref\x18\x03 \x01(\tR\x03ref\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x04 \x01(\tR\trequestId\"\\\n" +
 	"\rUpdateRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x12\n" +
-	"\x04name\x18\x02 \x01(\tR\x04name\"\x9a\x05\n" +
+	"\x04name\x18\x02 \x01(\tR\x04name\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x03 \x01(\tR\trequestId\"\x9a\x05\n" +
 	"\x06Review\x12\x14\n" +
 	"\x05token\x18\x01 \x01(\tR\x05token\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x14\n" +
@@ -7164,12 +7382,14 @@ const file_icebath_extensions_v1_extensions_proto_rawDesc = "" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12 \n" +
 	"\vdescription\x18\x02 \x01(\tR\vdescription\x12\x10\n" +
 	"\x03url\x18\x03 \x01(\tR\x03url\x12\x16\n" +
-	"\x06secret\x18\x04 \x01(\bR\x06secret\"\xde\x01\n" +
+	"\x06secret\x18\x04 \x01(\bR\x06secret\"\xfd\x01\n" +
 	"\x0eInstallRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x14\n" +
 	"\x05token\x18\x02 \x01(\tR\x05token\x12I\n" +
 	"\x06values\x18\x03 \x03(\v21.icebath.extensions.v1.InstallRequest.ValuesEntryR\x06values\x12\x16\n" +
-	"\x06anyway\x18\x04 \x01(\bR\x06anyway\x1a9\n" +
+	"\x06anyway\x18\x04 \x01(\bR\x06anyway\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x05 \x01(\tR\trequestId\x1a9\n" +
 	"\vValuesEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\x94\x01\n" +
@@ -7200,19 +7420,23 @@ const file_icebath_extensions_v1_extensions_proto_rawDesc = "" +
 	"\rCancelRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x14\n" +
 	"\x05token\x18\x02 \x01(\tR\x05token\"\x10\n" +
-	"\x0eCancelResponse\"K\n" +
+	"\x0eCancelResponse\"j\n" +
 	"\vTurnRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x0e\n" +
-	"\x02on\x18\x03 \x01(\bR\x02on\"Q\n" +
+	"\x02on\x18\x03 \x01(\bR\x02on\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x04 \x01(\tR\trequestId\"Q\n" +
 	"\fTurnResponse\x12A\n" +
 	"\n" +
 	"activation\x18\x01 \x01(\v2!.icebath.extensions.v1.ActivationR\n" +
-	"activation\"S\n" +
+	"activation\"r\n" +
 	"\rRemoveRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x14\n" +
-	"\x05purge\x18\x03 \x01(\bR\x05purge\"\x10\n" +
+	"\x05purge\x18\x03 \x01(\bR\x05purge\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x04 \x01(\tR\trequestId\"\x10\n" +
 	"\x0eRemoveResponse\"=\n" +
 	"\rVerifyRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x12\n" +
@@ -7227,10 +7451,12 @@ const file_icebath_extensions_v1_extensions_proto_rawDesc = "" +
 	"\x05error\x18\x02 \x01(\tR\x05error\"\\\n" +
 	"\x06Update\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12>\n" +
-	"\tavailable\x18\x02 \x01(\v2 .icebath.extensions.v1.AvailableR\tavailable\">\n" +
+	"\tavailable\x18\x02 \x01(\v2 .icebath.extensions.v1.AvailableR\tavailable\"]\n" +
 	"\x0eRestartRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x12\n" +
-	"\x04name\x18\x02 \x01(\tR\x04name\"\x11\n" +
+	"\x04name\x18\x02 \x01(\tR\x04name\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x03 \x01(\tR\trequestId\"\x11\n" +
 	"\x0fRestartResponse\"*\n" +
 	"\x0eWidgetsRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\"J\n" +
@@ -7244,9 +7470,10 @@ const file_icebath_extensions_v1_extensions_proto_rawDesc = "" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x1c\n" +
 	"\textension\x18\x02 \x01(\tR\textension\x12\x0e\n" +
 	"\x02id\x18\x03 \x01(\tR\x02id\x12\x1a\n" +
-	"\bargument\x18\x04 \x01(\tR\bargument\"W\n" +
+	"\bargument\x18\x04 \x01(\tR\bargument\"m\n" +
 	"\x12OpenWidgetResponse\x12A\n" +
-	"\x05state\x18\x01 \x01(\v2+.icebath.extensions.protocol.v1.WidgetStateR\x05state\"\xa9\x01\n" +
+	"\x05state\x18\x01 \x01(\v2+.icebath.extensions.protocol.v1.WidgetStateR\x05state\x12\x14\n" +
+	"\x05usage\x18\x02 \x01(\tR\x05usage\"\xa9\x01\n" +
 	"\x12PressWidgetRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x1c\n" +
 	"\textension\x18\x02 \x01(\tR\textension\x12\x0e\n" +
@@ -7270,18 +7497,12 @@ const file_icebath_extensions_v1_extensions_proto_rawDesc = "" +
 	"\x04cols\x18\x05 \x01(\x05R\x04cols\x12\x12\n" +
 	"\x04rows\x18\x06 \x01(\x05R\x04rows\"V\n" +
 	"\x14RenderWidgetResponse\x12>\n" +
-	"\x04view\x18\x01 \x01(\v2*.icebath.extensions.protocol.v1.WidgetViewR\x04view\"(\n" +
-	"\fSkinsRequest\x12\x18\n" +
-	"\aprofile\x18\x01 \x01(\tR\aprofile\"B\n" +
-	"\rSkinsResponse\x121\n" +
-	"\x05skins\x18\x01 \x03(\v2\x1b.icebath.extensions.v1.SkinR\x05skins\"L\n" +
-	"\x04Skin\x12\x1c\n" +
-	"\textension\x18\x01 \x01(\tR\textension\x12\x12\n" +
-	"\x04name\x18\x02 \x01(\tR\x04name\x12\x12\n" +
-	"\x04data\x18\x03 \x01(\tR\x04data\"C\n" +
+	"\x04view\x18\x01 \x01(\v2*.icebath.extensions.protocol.v1.WidgetViewR\x04view\"b\n" +
 	"\x0fShowPackRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x16\n" +
-	"\x06source\x18\x02 \x01(\tR\x06source\"\xd3\x02\n" +
+	"\x06source\x18\x02 \x01(\tR\x06source\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x03 \x01(\tR\trequestId\"\xd3\x02\n" +
 	"\n" +
 	"PackReview\x12\x14\n" +
 	"\x05token\x18\x01 \x01(\tR\x05token\x12\x12\n" +
@@ -7316,13 +7537,15 @@ const file_icebath_extensions_v1_extensions_proto_rawDesc = "" +
 	"\x06source\x18\x03 \x01(\tR\x06source\x12\x14\n" +
 	"\x05trust\x18\x04 \x01(\tR\x05trust\x12\x1c\n" +
 	"\tinstalled\x18\x05 \x01(\bR\tinstalled\x12\x18\n" +
-	"\aproblem\x18\x06 \x01(\tR\aproblem\"\xa1\x02\n" +
+	"\aproblem\x18\x06 \x01(\tR\aproblem\"\xc0\x02\n" +
 	"\x12InstallPackRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x14\n" +
 	"\x05token\x18\x02 \x01(\tR\x05token\x12M\n" +
 	"\x06values\x18\x03 \x03(\v25.icebath.extensions.v1.InstallPackRequest.ValuesEntryR\x06values\x12\x16\n" +
 	"\x06agreed\x18\x04 \x03(\tR\x06agreed\x12\x16\n" +
-	"\x06anyway\x18\x05 \x03(\tR\x06anyway\x1a\\\n" +
+	"\x06anyway\x18\x05 \x03(\tR\x06anyway\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x06 \x01(\tR\trequestId\x1a\\\n" +
 	"\vValuesEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x127\n" +
 	"\x05value\x18\x02 \x01(\v2!.icebath.extensions.v1.PackValuesR\x05value:\x028\x01\"\x8e\x01\n" +
@@ -7369,16 +7592,18 @@ const file_icebath_extensions_v1_extensions_proto_rawDesc = "" +
 	" \x03(\tR\x04gaps\x12\x12\n" +
 	"\x04only\x18\v \x03(\tR\x04only\x12\x1f\n" +
 	"\vonly_skills\x18\f \x03(\tR\n" +
-	"onlySkills\"U\n" +
+	"onlySkills\"t\n" +
 	"\x11RemovePackRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x12\n" +
-	"\x04take\x18\x03 \x01(\bR\x04take\"K\n" +
+	"\x04take\x18\x03 \x01(\bR\x04take\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x04 \x01(\tR\trequestId\"K\n" +
 	"\x12RemovePackResponse\x125\n" +
 	"\x05steps\x18\x01 \x03(\v2\x1f.icebath.extensions.v1.PackStepR\x05steps\"?\n" +
 	"\x0fValidateRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x12\n" +
-	"\x04path\x18\x02 \x01(\tR\x04path\"\x95\x02\n" +
+	"\x04path\x18\x02 \x01(\tR\x04path\"\xb5\x02\n" +
 	"\x10ValidateResponse\x12\x12\n" +
 	"\x04path\x18\x01 \x01(\tR\x04path\x12\x12\n" +
 	"\x04pack\x18\x02 \x01(\bR\x04pack\x12\x12\n" +
@@ -7388,8 +7613,8 @@ const file_icebath_extensions_v1_extensions_proto_rawDesc = "" +
 	"\n" +
 	"registered\x18\x06 \x03(\v2!.icebath.extensions.v1.RegisteredR\n" +
 	"registered\x12:\n" +
-	"\bfindings\x18\a \x03(\v2\x1e.icebath.extensions.v1.FindingR\bfindings\x12\x18\n" +
-	"\arefused\x18\b \x01(\bR\arefused\"6\n" +
+	"\bfindings\x18\a \x03(\v2\x1e.icebath.extensions.v1.FindingR\bfindings\x128\n" +
+	"\averdict\x18\b \x01(\x0e2\x1e.icebath.extensions.v1.VerdictR\averdict\"6\n" +
 	"\n" +
 	"Registered\x12\x12\n" +
 	"\x04noun\x18\x01 \x01(\tR\x04noun\x12\x14\n" +
@@ -7449,10 +7674,12 @@ const file_icebath_extensions_v1_extensions_proto_rawDesc = "" +
 	"\x03dir\x18\x03 \x01(\tR\x03dir\x12\x10\n" +
 	"\x03key\x18\x04 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x05 \x01(\tR\x05value\"\x1a\n" +
-	"\x18ProjectExtensionResponse\"B\n" +
+	"\x18ProjectExtensionResponse\"a\n" +
 	"\x10UpdateAllRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x14\n" +
-	"\x05apply\x18\x02 \x01(\bR\x05apply\"\x85\x02\n" +
+	"\x05apply\x18\x02 \x01(\bR\x05apply\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x03 \x01(\tR\trequestId\"\x85\x02\n" +
 	"\x11UpdateAllResponse\x12>\n" +
 	"\amovable\x18\x01 \x03(\v2$.icebath.extensions.v1.PlannedUpdateR\amovable\x12>\n" +
 	"\askipped\x18\x02 \x03(\v2$.icebath.extensions.v1.SkippedUpdateR\askipped\x12\x18\n" +
@@ -7536,11 +7763,13 @@ const file_icebath_extensions_v1_extensions_proto_rawDesc = "" +
 	"\x03url\x18\x01 \x01(\tR\x03url\x12\x12\n" +
 	"\x04text\x18\x02 \x01(\tR\x04text\x12\x17\n" +
 	"\aflow_id\x18\x03 \x01(\tR\x06flowId\x12!\n" +
-	"\fredirect_uri\x18\x04 \x01(\tR\vredirectUri\"b\n" +
+	"\fredirect_uri\x18\x04 \x01(\tR\vredirectUri\"\x81\x01\n" +
 	"\x15CompleteSignInRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x17\n" +
 	"\aflow_id\x18\x02 \x01(\tR\x06flowId\x12\x16\n" +
-	"\x06pasted\x18\x03 \x01(\tR\x06pasted\"\x18\n" +
+	"\x06pasted\x18\x03 \x01(\tR\x06pasted\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x04 \x01(\tR\trequestId\"\x18\n" +
 	"\x16CompleteSignInResponse\"H\n" +
 	"\x13CancelSignInRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x17\n" +
@@ -7574,54 +7803,74 @@ const file_icebath_extensions_v1_extensions_proto_rawDesc = "" +
 	"\bsentence\x18\a \x01(\tR\bsentence\x12\x1e\n" +
 	"\n" +
 	"disclosure\x18\b \x01(\tR\n" +
-	"disclosure*{\n" +
+	"disclosure*\xd1\x01\n" +
+	"\bStanding\x12\x18\n" +
+	"\x14STANDING_UNSPECIFIED\x10\x00\x12\x0f\n" +
+	"\vSTANDING_ON\x10\x01\x12\x14\n" +
+	"\x10STANDING_RUNNING\x10\x02\x12\x10\n" +
+	"\fSTANDING_OFF\x10\x03\x12\x16\n" +
+	"\x12STANDING_SAFE_MODE\x10\x04\x12\x15\n" +
+	"\x11STANDING_OUTDATED\x10\x05\x12\x19\n" +
+	"\x15STANDING_NEEDS_VALUES\x10\x06\x12\x13\n" +
+	"\x0fSTANDING_FAILED\x10\a\x12\x13\n" +
+	"\x0fSTANDING_BROKEN\x10\b*r\n" +
+	"\bSeverity\x12\x18\n" +
+	"\x14SEVERITY_UNSPECIFIED\x10\x00\x12\x11\n" +
+	"\rSEVERITY_FINE\x10\x01\x12\x11\n" +
+	"\rSEVERITY_IDLE\x10\x02\x12\x11\n" +
+	"\rSEVERITY_HEED\x10\x03\x12\x13\n" +
+	"\x0fSEVERITY_BROKEN\x10\x04*^\n" +
+	"\aVerdict\x12\x17\n" +
+	"\x13VERDICT_UNSPECIFIED\x10\x00\x12\x11\n" +
+	"\rVERDICT_VALID\x10\x01\x12\x12\n" +
+	"\x0eVERDICT_WARNED\x10\x02\x12\x13\n" +
+	"\x0fVERDICT_REFUSED\x10\x03*{\n" +
 	"\fFindingLevel\x12\x1d\n" +
 	"\x19FINDING_LEVEL_UNSPECIFIED\x10\x00\x12\x17\n" +
 	"\x13FINDING_LEVEL_NOTED\x10\x01\x12\x18\n" +
 	"\x14FINDING_LEVEL_WARNED\x10\x02\x12\x19\n" +
-	"\x15FINDING_LEVEL_REFUSED\x10\x032\xb6\x1b\n" +
-	"\x10ExtensionService\x12O\n" +
-	"\x04List\x12\".icebath.extensions.v1.ListRequest\x1a#.icebath.extensions.v1.ListResponse\x12X\n" +
-	"\aCatalog\x12%.icebath.extensions.v1.CatalogRequest\x1a&.icebath.extensions.v1.CatalogResponse\x12O\n" +
-	"\aInspect\x12%.icebath.extensions.v1.InspectRequest\x1a\x1d.icebath.extensions.v1.Review\x12M\n" +
-	"\x06Update\x12$.icebath.extensions.v1.UpdateRequest\x1a\x1d.icebath.extensions.v1.Review\x12X\n" +
-	"\aInstall\x12%.icebath.extensions.v1.InstallRequest\x1a&.icebath.extensions.v1.InstallResponse\x12U\n" +
-	"\x06Cancel\x12$.icebath.extensions.v1.CancelRequest\x1a%.icebath.extensions.v1.CancelResponse\x12O\n" +
-	"\x04Turn\x12\".icebath.extensions.v1.TurnRequest\x1a#.icebath.extensions.v1.TurnResponse\x12U\n" +
-	"\x06Remove\x12$.icebath.extensions.v1.RemoveRequest\x1a%.icebath.extensions.v1.RemoveResponse\x12U\n" +
-	"\x06Verify\x12$.icebath.extensions.v1.VerifyRequest\x1a%.icebath.extensions.v1.VerifyResponse\x12g\n" +
-	"\fCheckUpdates\x12*.icebath.extensions.v1.CheckUpdatesRequest\x1a+.icebath.extensions.v1.CheckUpdatesResponse\x12X\n" +
-	"\aRestart\x12%.icebath.extensions.v1.RestartRequest\x1a&.icebath.extensions.v1.RestartResponse\x12R\n" +
-	"\x05Skins\x12#.icebath.extensions.v1.SkinsRequest\x1a$.icebath.extensions.v1.SkinsResponse\x12S\n" +
-	"\x05Watch\x12#.icebath.extensions.v1.WatchRequest\x1a#.icebath.extensions.v1.ListResponse0\x01\x12U\n" +
-	"\bShowPack\x12&.icebath.extensions.v1.ShowPackRequest\x1a!.icebath.extensions.v1.PackReview\x12d\n" +
-	"\vInstallPack\x12).icebath.extensions.v1.InstallPackRequest\x1a*.icebath.extensions.v1.InstallPackResponse\x12a\n" +
+	"\x15FINDING_LEVEL_REFUSED\x10\x032\xf9\x1c\n" +
+	"\x10ExtensionService\x12T\n" +
+	"\x04List\x12\".icebath.extensions.v1.ListRequest\x1a#.icebath.extensions.v1.ListResponse\"\x03\x90\x02\x01\x12a\n" +
+	"\aCatalog\x12%.icebath.extensions.v1.CatalogRequest\x1a&.icebath.extensions.v1.CatalogResponse\"\a\xa0\xbb\x18\x02\x90\x02\x01\x12X\n" +
+	"\aInspect\x12%.icebath.extensions.v1.InspectRequest\x1a\x1d.icebath.extensions.v1.Review\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12V\n" +
+	"\x06Update\x12$.icebath.extensions.v1.UpdateRequest\x1a\x1d.icebath.extensions.v1.Review\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12a\n" +
+	"\aInstall\x12%.icebath.extensions.v1.InstallRequest\x1a&.icebath.extensions.v1.InstallResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12Z\n" +
+	"\x06Cancel\x12$.icebath.extensions.v1.CancelRequest\x1a%.icebath.extensions.v1.CancelResponse\"\x03\x90\x02\x02\x12X\n" +
+	"\x04Turn\x12\".icebath.extensions.v1.TurnRequest\x1a#.icebath.extensions.v1.TurnResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12^\n" +
+	"\x06Remove\x12$.icebath.extensions.v1.RemoveRequest\x1a%.icebath.extensions.v1.RemoveResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12Z\n" +
+	"\x06Verify\x12$.icebath.extensions.v1.VerifyRequest\x1a%.icebath.extensions.v1.VerifyResponse\"\x03\x90\x02\x01\x12p\n" +
+	"\fCheckUpdates\x12*.icebath.extensions.v1.CheckUpdatesRequest\x1a+.icebath.extensions.v1.CheckUpdatesResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12a\n" +
+	"\aRestart\x12%.icebath.extensions.v1.RestartRequest\x1a&.icebath.extensions.v1.RestartResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12X\n" +
+	"\x05Watch\x12#.icebath.extensions.v1.WatchRequest\x1a#.icebath.extensions.v1.ListResponse\"\x03\x90\x02\x010\x01\x12^\n" +
+	"\bShowPack\x12&.icebath.extensions.v1.ShowPackRequest\x1a!.icebath.extensions.v1.PackReview\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12m\n" +
+	"\vInstallPack\x12).icebath.extensions.v1.InstallPackRequest\x1a*.icebath.extensions.v1.InstallPackResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12f\n" +
 	"\n" +
-	"CancelPack\x12(.icebath.extensions.v1.CancelPackRequest\x1a).icebath.extensions.v1.CancelPackResponse\x12a\n" +
+	"CancelPack\x12(.icebath.extensions.v1.CancelPackRequest\x1a).icebath.extensions.v1.CancelPackResponse\"\x03\x90\x02\x02\x12j\n" +
 	"\n" +
-	"ExportPack\x12(.icebath.extensions.v1.ExportPackRequest\x1a).icebath.extensions.v1.ExportPackResponse\x12R\n" +
-	"\x05Packs\x12#.icebath.extensions.v1.PacksRequest\x1a$.icebath.extensions.v1.PacksResponse\x12a\n" +
+	"ExportPack\x12(.icebath.extensions.v1.ExportPackRequest\x1a).icebath.extensions.v1.ExportPackResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12W\n" +
+	"\x05Packs\x12#.icebath.extensions.v1.PacksRequest\x1a$.icebath.extensions.v1.PacksResponse\"\x03\x90\x02\x01\x12j\n" +
 	"\n" +
-	"RemovePack\x12(.icebath.extensions.v1.RemovePackRequest\x1a).icebath.extensions.v1.RemovePackResponse\x12[\n" +
-	"\bValidate\x12&.icebath.extensions.v1.ValidateRequest\x1a'.icebath.extensions.v1.ValidateResponse\x12[\n" +
-	"\bProjects\x12&.icebath.extensions.v1.ProjectsRequest\x1a'.icebath.extensions.v1.ProjectsResponse\x12o\n" +
-	"\fAllowProject\x12..icebath.extensions.v1.ProjectExtensionRequest\x1a/.icebath.extensions.v1.ProjectExtensionResponse\x12i\n" +
-	"\vTurnProject\x12).icebath.extensions.v1.TurnProjectRequest\x1a/.icebath.extensions.v1.ProjectExtensionResponse\x12p\n" +
-	"\rForgetProject\x12..icebath.extensions.v1.ProjectExtensionRequest\x1a/.icebath.extensions.v1.ProjectExtensionResponse\x12u\n" +
-	"\x11SetProjectSetting\x12/.icebath.extensions.v1.SetProjectSettingRequest\x1a/.icebath.extensions.v1.ProjectExtensionResponse\x12^\n" +
-	"\tUpdateAll\x12'.icebath.extensions.v1.UpdateAllRequest\x1a(.icebath.extensions.v1.UpdateAllResponse\x12^\n" +
-	"\tIdleTasks\x12'.icebath.extensions.v1.IdleTasksRequest\x1a(.icebath.extensions.v1.IdleTasksResponse\x12b\n" +
-	"\rPauseIdleTask\x12+.icebath.extensions.v1.PauseIdleTaskRequest\x1a$.icebath.extensions.v1.IdleTaskState\x12X\n" +
-	"\aSignIns\x12%.icebath.extensions.v1.SignInsRequest\x1a&.icebath.extensions.v1.SignInsResponse\x12S\n" +
-	"\x06SignIn\x12$.icebath.extensions.v1.SignInRequest\x1a!.icebath.extensions.v1.SignInStep0\x01\x12m\n" +
-	"\x0eCompleteSignIn\x12,.icebath.extensions.v1.CompleteSignInRequest\x1a-.icebath.extensions.v1.CompleteSignInResponse\x12g\n" +
-	"\fCancelSignIn\x12*.icebath.extensions.v1.CancelSignInRequest\x1a+.icebath.extensions.v1.CancelSignInResponse\x12b\n" +
-	"\rRefreshSignIn\x12).icebath.extensions.v1.SignInGrantRequest\x1a&.icebath.extensions.v1.ExtensionSignIn\x12\\\n" +
-	"\aSignOut\x12).icebath.extensions.v1.SignInGrantRequest\x1a&.icebath.extensions.v1.ExtensionSignIn\x12W\n" +
-	"\x06Events\x12$.icebath.extensions.v1.EventsRequest\x1a%.icebath.extensions.v1.ExtensionEvent0\x01\x12[\n" +
-	"\bPresence\x12&.icebath.extensions.v1.PresenceRequest\x1a'.icebath.extensions.v1.PresenceResponse\x12_\n" +
+	"RemovePack\x12(.icebath.extensions.v1.RemovePackRequest\x1a).icebath.extensions.v1.RemovePackResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12d\n" +
+	"\bValidate\x12&.icebath.extensions.v1.ValidateRequest\x1a'.icebath.extensions.v1.ValidateResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12d\n" +
+	"\bProjects\x12&.icebath.extensions.v1.ProjectsRequest\x1a'.icebath.extensions.v1.ProjectsResponse\"\a\xa0\xbb\x18\x02\x90\x02\x01\x12x\n" +
+	"\fAllowProject\x12..icebath.extensions.v1.ProjectExtensionRequest\x1a/.icebath.extensions.v1.ProjectExtensionResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12r\n" +
+	"\vTurnProject\x12).icebath.extensions.v1.TurnProjectRequest\x1a/.icebath.extensions.v1.ProjectExtensionResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12y\n" +
+	"\rForgetProject\x12..icebath.extensions.v1.ProjectExtensionRequest\x1a/.icebath.extensions.v1.ProjectExtensionResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12~\n" +
+	"\x11SetProjectSetting\x12/.icebath.extensions.v1.SetProjectSettingRequest\x1a/.icebath.extensions.v1.ProjectExtensionResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12g\n" +
+	"\tUpdateAll\x12'.icebath.extensions.v1.UpdateAllRequest\x1a(.icebath.extensions.v1.UpdateAllResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12c\n" +
+	"\tIdleTasks\x12'.icebath.extensions.v1.IdleTasksRequest\x1a(.icebath.extensions.v1.IdleTasksResponse\"\x03\x90\x02\x01\x12k\n" +
+	"\rPauseIdleTask\x12+.icebath.extensions.v1.PauseIdleTaskRequest\x1a$.icebath.extensions.v1.IdleTaskState\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12]\n" +
+	"\aSignIns\x12%.icebath.extensions.v1.SignInsRequest\x1a&.icebath.extensions.v1.SignInsResponse\"\x03\x90\x02\x01\x12S\n" +
+	"\x06SignIn\x12$.icebath.extensions.v1.SignInRequest\x1a!.icebath.extensions.v1.SignInStep0\x01\x12v\n" +
+	"\x0eCompleteSignIn\x12,.icebath.extensions.v1.CompleteSignInRequest\x1a-.icebath.extensions.v1.CompleteSignInResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12p\n" +
+	"\fCancelSignIn\x12*.icebath.extensions.v1.CancelSignInRequest\x1a+.icebath.extensions.v1.CancelSignInResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12k\n" +
+	"\rRefreshSignIn\x12).icebath.extensions.v1.SignInGrantRequest\x1a&.icebath.extensions.v1.ExtensionSignIn\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12e\n" +
+	"\aSignOut\x12).icebath.extensions.v1.SignInGrantRequest\x1a&.icebath.extensions.v1.ExtensionSignIn\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12\\\n" +
+	"\x06Events\x12$.icebath.extensions.v1.EventsRequest\x1a%.icebath.extensions.v1.ExtensionEvent\"\x03\x90\x02\x010\x01\x12d\n" +
+	"\bPresence\x12&.icebath.extensions.v1.PresenceRequest\x1a'.icebath.extensions.v1.PresenceResponse\"\a\xa0\xbb\x18\x02\x90\x02\x01\x12h\n" +
 	"\n" +
-	"Onboarding\x12(.icebath.extensions.v1.OnboardingRequest\x1a'.icebath.extensions.v1.PresenceResponseB\xee\x01\n" +
+	"Onboarding\x12(.icebath.extensions.v1.OnboardingRequest\x1a'.icebath.extensions.v1.PresenceResponse\"\a\xa0\xbb\x18\x02\x90\x02\x01B\xee\x01\n" +
 	"\x19com.icebath.extensions.v1B\x0fExtensionsProtoP\x01ZJgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/extensions/v1;extensionsv1\xa2\x02\x03IEX\xaa\x02\x15Icebath.Extensions.V1\xca\x02\x15Icebath\\Extensions\\V1\xe2\x02!Icebath\\Extensions\\V1\\GPBMetadata\xea\x02\x17Icebath::Extensions::V1b\x06proto3"
 
 var (
@@ -7636,55 +7885,55 @@ func file_icebath_extensions_v1_extensions_proto_rawDescGZIP() []byte {
 	return file_icebath_extensions_v1_extensions_proto_rawDescData
 }
 
-var file_icebath_extensions_v1_extensions_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_icebath_extensions_v1_extensions_proto_msgTypes = make([]protoimpl.MessageInfo, 105)
+var file_icebath_extensions_v1_extensions_proto_enumTypes = make([]protoimpl.EnumInfo, 4)
+var file_icebath_extensions_v1_extensions_proto_msgTypes = make([]protoimpl.MessageInfo, 102)
 var file_icebath_extensions_v1_extensions_proto_goTypes = []any{
-	(FindingLevel)(0),                // 0: icebath.extensions.v1.FindingLevel
-	(*ListRequest)(nil),              // 1: icebath.extensions.v1.ListRequest
-	(*WatchRequest)(nil),             // 2: icebath.extensions.v1.WatchRequest
-	(*ListResponse)(nil),             // 3: icebath.extensions.v1.ListResponse
-	(*Extension)(nil),                // 4: icebath.extensions.v1.Extension
-	(*Adds)(nil),                     // 5: icebath.extensions.v1.Adds
-	(*Available)(nil),                // 6: icebath.extensions.v1.Available
-	(*CatalogRequest)(nil),           // 7: icebath.extensions.v1.CatalogRequest
-	(*CatalogResponse)(nil),          // 8: icebath.extensions.v1.CatalogResponse
-	(*Entry)(nil),                    // 9: icebath.extensions.v1.Entry
-	(*Removed)(nil),                  // 10: icebath.extensions.v1.Removed
-	(*InspectRequest)(nil),           // 11: icebath.extensions.v1.InspectRequest
-	(*UpdateRequest)(nil),            // 12: icebath.extensions.v1.UpdateRequest
-	(*Review)(nil),                   // 13: icebath.extensions.v1.Review
-	(*Need)(nil),                     // 14: icebath.extensions.v1.Need
-	(*InstallRequest)(nil),           // 15: icebath.extensions.v1.InstallRequest
-	(*InstallResponse)(nil),          // 16: icebath.extensions.v1.InstallResponse
-	(*Activation)(nil),               // 17: icebath.extensions.v1.Activation
-	(*ActivatedServer)(nil),          // 18: icebath.extensions.v1.ActivatedServer
-	(*CancelRequest)(nil),            // 19: icebath.extensions.v1.CancelRequest
-	(*CancelResponse)(nil),           // 20: icebath.extensions.v1.CancelResponse
-	(*TurnRequest)(nil),              // 21: icebath.extensions.v1.TurnRequest
-	(*TurnResponse)(nil),             // 22: icebath.extensions.v1.TurnResponse
-	(*RemoveRequest)(nil),            // 23: icebath.extensions.v1.RemoveRequest
-	(*RemoveResponse)(nil),           // 24: icebath.extensions.v1.RemoveResponse
-	(*VerifyRequest)(nil),            // 25: icebath.extensions.v1.VerifyRequest
-	(*VerifyResponse)(nil),           // 26: icebath.extensions.v1.VerifyResponse
-	(*CheckUpdatesRequest)(nil),      // 27: icebath.extensions.v1.CheckUpdatesRequest
-	(*CheckUpdatesResponse)(nil),     // 28: icebath.extensions.v1.CheckUpdatesResponse
-	(*Update)(nil),                   // 29: icebath.extensions.v1.Update
-	(*RestartRequest)(nil),           // 30: icebath.extensions.v1.RestartRequest
-	(*RestartResponse)(nil),          // 31: icebath.extensions.v1.RestartResponse
-	(*WidgetsRequest)(nil),           // 32: icebath.extensions.v1.WidgetsRequest
-	(*WidgetsResponse)(nil),          // 33: icebath.extensions.v1.WidgetsResponse
-	(*Widget)(nil),                   // 34: icebath.extensions.v1.Widget
-	(*OpenWidgetRequest)(nil),        // 35: icebath.extensions.v1.OpenWidgetRequest
-	(*OpenWidgetResponse)(nil),       // 36: icebath.extensions.v1.OpenWidgetResponse
-	(*PressWidgetRequest)(nil),       // 37: icebath.extensions.v1.PressWidgetRequest
-	(*PressWidgetResponse)(nil),      // 38: icebath.extensions.v1.PressWidgetResponse
-	(*TickWidgetRequest)(nil),        // 39: icebath.extensions.v1.TickWidgetRequest
-	(*TickWidgetResponse)(nil),       // 40: icebath.extensions.v1.TickWidgetResponse
-	(*RenderWidgetRequest)(nil),      // 41: icebath.extensions.v1.RenderWidgetRequest
-	(*RenderWidgetResponse)(nil),     // 42: icebath.extensions.v1.RenderWidgetResponse
-	(*SkinsRequest)(nil),             // 43: icebath.extensions.v1.SkinsRequest
-	(*SkinsResponse)(nil),            // 44: icebath.extensions.v1.SkinsResponse
-	(*Skin)(nil),                     // 45: icebath.extensions.v1.Skin
+	(Standing)(0),                    // 0: icebath.extensions.v1.Standing
+	(Severity)(0),                    // 1: icebath.extensions.v1.Severity
+	(Verdict)(0),                     // 2: icebath.extensions.v1.Verdict
+	(FindingLevel)(0),                // 3: icebath.extensions.v1.FindingLevel
+	(*ListRequest)(nil),              // 4: icebath.extensions.v1.ListRequest
+	(*WatchRequest)(nil),             // 5: icebath.extensions.v1.WatchRequest
+	(*ListResponse)(nil),             // 6: icebath.extensions.v1.ListResponse
+	(*Extension)(nil),                // 7: icebath.extensions.v1.Extension
+	(*Adds)(nil),                     // 8: icebath.extensions.v1.Adds
+	(*Available)(nil),                // 9: icebath.extensions.v1.Available
+	(*CatalogRequest)(nil),           // 10: icebath.extensions.v1.CatalogRequest
+	(*CatalogResponse)(nil),          // 11: icebath.extensions.v1.CatalogResponse
+	(*Entry)(nil),                    // 12: icebath.extensions.v1.Entry
+	(*Removed)(nil),                  // 13: icebath.extensions.v1.Removed
+	(*InspectRequest)(nil),           // 14: icebath.extensions.v1.InspectRequest
+	(*UpdateRequest)(nil),            // 15: icebath.extensions.v1.UpdateRequest
+	(*Review)(nil),                   // 16: icebath.extensions.v1.Review
+	(*Need)(nil),                     // 17: icebath.extensions.v1.Need
+	(*InstallRequest)(nil),           // 18: icebath.extensions.v1.InstallRequest
+	(*InstallResponse)(nil),          // 19: icebath.extensions.v1.InstallResponse
+	(*Activation)(nil),               // 20: icebath.extensions.v1.Activation
+	(*ActivatedServer)(nil),          // 21: icebath.extensions.v1.ActivatedServer
+	(*CancelRequest)(nil),            // 22: icebath.extensions.v1.CancelRequest
+	(*CancelResponse)(nil),           // 23: icebath.extensions.v1.CancelResponse
+	(*TurnRequest)(nil),              // 24: icebath.extensions.v1.TurnRequest
+	(*TurnResponse)(nil),             // 25: icebath.extensions.v1.TurnResponse
+	(*RemoveRequest)(nil),            // 26: icebath.extensions.v1.RemoveRequest
+	(*RemoveResponse)(nil),           // 27: icebath.extensions.v1.RemoveResponse
+	(*VerifyRequest)(nil),            // 28: icebath.extensions.v1.VerifyRequest
+	(*VerifyResponse)(nil),           // 29: icebath.extensions.v1.VerifyResponse
+	(*CheckUpdatesRequest)(nil),      // 30: icebath.extensions.v1.CheckUpdatesRequest
+	(*CheckUpdatesResponse)(nil),     // 31: icebath.extensions.v1.CheckUpdatesResponse
+	(*Update)(nil),                   // 32: icebath.extensions.v1.Update
+	(*RestartRequest)(nil),           // 33: icebath.extensions.v1.RestartRequest
+	(*RestartResponse)(nil),          // 34: icebath.extensions.v1.RestartResponse
+	(*WidgetsRequest)(nil),           // 35: icebath.extensions.v1.WidgetsRequest
+	(*WidgetsResponse)(nil),          // 36: icebath.extensions.v1.WidgetsResponse
+	(*Widget)(nil),                   // 37: icebath.extensions.v1.Widget
+	(*OpenWidgetRequest)(nil),        // 38: icebath.extensions.v1.OpenWidgetRequest
+	(*OpenWidgetResponse)(nil),       // 39: icebath.extensions.v1.OpenWidgetResponse
+	(*PressWidgetRequest)(nil),       // 40: icebath.extensions.v1.PressWidgetRequest
+	(*PressWidgetResponse)(nil),      // 41: icebath.extensions.v1.PressWidgetResponse
+	(*TickWidgetRequest)(nil),        // 42: icebath.extensions.v1.TickWidgetRequest
+	(*TickWidgetResponse)(nil),       // 43: icebath.extensions.v1.TickWidgetResponse
+	(*RenderWidgetRequest)(nil),      // 44: icebath.extensions.v1.RenderWidgetRequest
+	(*RenderWidgetResponse)(nil),     // 45: icebath.extensions.v1.RenderWidgetResponse
 	(*ShowPackRequest)(nil),          // 46: icebath.extensions.v1.ShowPackRequest
 	(*PackReview)(nil),               // 47: icebath.extensions.v1.PackReview
 	(*PackPart)(nil),                 // 48: icebath.extensions.v1.PackPart
@@ -7753,112 +8002,112 @@ var file_icebath_extensions_v1_extensions_proto_goTypes = []any{
 	(*structpb.Struct)(nil),          // 111: google.protobuf.Struct
 }
 var file_icebath_extensions_v1_extensions_proto_depIdxs = []int32{
-	4,   // 0: icebath.extensions.v1.ListResponse.extensions:type_name -> icebath.extensions.v1.Extension
+	7,   // 0: icebath.extensions.v1.ListResponse.extensions:type_name -> icebath.extensions.v1.Extension
 	106, // 1: icebath.extensions.v1.Extension.installed:type_name -> google.protobuf.Timestamp
 	106, // 2: icebath.extensions.v1.Extension.updated:type_name -> google.protobuf.Timestamp
-	6,   // 3: icebath.extensions.v1.Extension.update:type_name -> icebath.extensions.v1.Available
-	5,   // 4: icebath.extensions.v1.Extension.adds:type_name -> icebath.extensions.v1.Adds
-	106, // 5: icebath.extensions.v1.Available.checked:type_name -> google.protobuf.Timestamp
-	9,   // 6: icebath.extensions.v1.CatalogResponse.entries:type_name -> icebath.extensions.v1.Entry
-	10,  // 7: icebath.extensions.v1.CatalogResponse.removed:type_name -> icebath.extensions.v1.Removed
-	14,  // 8: icebath.extensions.v1.Review.missing:type_name -> icebath.extensions.v1.Need
-	103, // 9: icebath.extensions.v1.InstallRequest.values:type_name -> icebath.extensions.v1.InstallRequest.ValuesEntry
-	4,   // 10: icebath.extensions.v1.InstallResponse.extension:type_name -> icebath.extensions.v1.Extension
-	17,  // 11: icebath.extensions.v1.InstallResponse.activation:type_name -> icebath.extensions.v1.Activation
-	18,  // 12: icebath.extensions.v1.Activation.servers:type_name -> icebath.extensions.v1.ActivatedServer
-	17,  // 13: icebath.extensions.v1.TurnResponse.activation:type_name -> icebath.extensions.v1.Activation
-	29,  // 14: icebath.extensions.v1.CheckUpdatesResponse.updates:type_name -> icebath.extensions.v1.Update
-	6,   // 15: icebath.extensions.v1.Update.available:type_name -> icebath.extensions.v1.Available
-	34,  // 16: icebath.extensions.v1.WidgetsResponse.widgets:type_name -> icebath.extensions.v1.Widget
-	107, // 17: icebath.extensions.v1.Widget.spec:type_name -> icebath.extensions.protocol.v1.Widget
-	108, // 18: icebath.extensions.v1.OpenWidgetResponse.state:type_name -> icebath.extensions.protocol.v1.WidgetState
-	109, // 19: icebath.extensions.v1.PressWidgetRequest.key:type_name -> icebath.extensions.protocol.v1.Key
-	108, // 20: icebath.extensions.v1.PressWidgetResponse.state:type_name -> icebath.extensions.protocol.v1.WidgetState
-	108, // 21: icebath.extensions.v1.TickWidgetResponse.state:type_name -> icebath.extensions.protocol.v1.WidgetState
-	110, // 22: icebath.extensions.v1.RenderWidgetResponse.view:type_name -> icebath.extensions.protocol.v1.WidgetView
-	45,  // 23: icebath.extensions.v1.SkinsResponse.skins:type_name -> icebath.extensions.v1.Skin
-	48,  // 24: icebath.extensions.v1.PackReview.parts:type_name -> icebath.extensions.v1.PackPart
-	49,  // 25: icebath.extensions.v1.PackReview.settings:type_name -> icebath.extensions.v1.PackSetting
-	50,  // 26: icebath.extensions.v1.PackReview.skills:type_name -> icebath.extensions.v1.PackSkill
-	13,  // 27: icebath.extensions.v1.PackPart.review:type_name -> icebath.extensions.v1.Review
-	104, // 28: icebath.extensions.v1.InstallPackRequest.values:type_name -> icebath.extensions.v1.InstallPackRequest.ValuesEntry
-	105, // 29: icebath.extensions.v1.PackValues.values:type_name -> icebath.extensions.v1.PackValues.ValuesEntry
-	54,  // 30: icebath.extensions.v1.InstallPackResponse.steps:type_name -> icebath.extensions.v1.PackStep
-	61,  // 31: icebath.extensions.v1.PacksResponse.packs:type_name -> icebath.extensions.v1.Pack
-	106, // 32: icebath.extensions.v1.Pack.installed:type_name -> google.protobuf.Timestamp
-	54,  // 33: icebath.extensions.v1.RemovePackResponse.steps:type_name -> icebath.extensions.v1.PackStep
-	66,  // 34: icebath.extensions.v1.ValidateResponse.registered:type_name -> icebath.extensions.v1.Registered
-	67,  // 35: icebath.extensions.v1.ValidateResponse.findings:type_name -> icebath.extensions.v1.Finding
-	0,   // 36: icebath.extensions.v1.Finding.level:type_name -> icebath.extensions.v1.FindingLevel
-	70,  // 37: icebath.extensions.v1.ProjectsResponse.extensions:type_name -> icebath.extensions.v1.ProjectExtension
-	72,  // 38: icebath.extensions.v1.ProjectsResponse.refused:type_name -> icebath.extensions.v1.ProjectRefused
-	70,  // 39: icebath.extensions.v1.ProjectsResponse.agreed:type_name -> icebath.extensions.v1.ProjectExtension
-	71,  // 40: icebath.extensions.v1.ProjectExtension.settings:type_name -> icebath.extensions.v1.ProjectSetting
-	79,  // 41: icebath.extensions.v1.UpdateAllResponse.movable:type_name -> icebath.extensions.v1.PlannedUpdate
-	80,  // 42: icebath.extensions.v1.UpdateAllResponse.skipped:type_name -> icebath.extensions.v1.SkippedUpdate
-	81,  // 43: icebath.extensions.v1.UpdateAllResponse.outcomes:type_name -> icebath.extensions.v1.UpdateOutcome
-	17,  // 44: icebath.extensions.v1.UpdateOutcome.activation:type_name -> icebath.extensions.v1.Activation
-	84,  // 45: icebath.extensions.v1.IdleTasksResponse.tasks:type_name -> icebath.extensions.v1.IdleTaskState
-	106, // 46: icebath.extensions.v1.IdleTaskState.last:type_name -> google.protobuf.Timestamp
-	106, // 47: icebath.extensions.v1.IdleTaskState.next:type_name -> google.protobuf.Timestamp
-	88,  // 48: icebath.extensions.v1.SignInsResponse.sign_ins:type_name -> icebath.extensions.v1.ExtensionSignIn
-	106, // 49: icebath.extensions.v1.ExtensionSignIn.expires:type_name -> google.protobuf.Timestamp
-	92,  // 50: icebath.extensions.v1.SignInStep.open:type_name -> icebath.extensions.v1.SignInOpen
-	88,  // 51: icebath.extensions.v1.SignInStep.done:type_name -> icebath.extensions.v1.ExtensionSignIn
-	111, // 52: icebath.extensions.v1.ExtensionEvent.payload:type_name -> google.protobuf.Struct
-	106, // 53: icebath.extensions.v1.ExtensionEvent.at:type_name -> google.protobuf.Timestamp
-	102, // 54: icebath.extensions.v1.PresenceResponse.entries:type_name -> icebath.extensions.v1.Presence
-	52,  // 55: icebath.extensions.v1.InstallPackRequest.ValuesEntry.value:type_name -> icebath.extensions.v1.PackValues
-	1,   // 56: icebath.extensions.v1.ExtensionService.List:input_type -> icebath.extensions.v1.ListRequest
-	7,   // 57: icebath.extensions.v1.ExtensionService.Catalog:input_type -> icebath.extensions.v1.CatalogRequest
-	11,  // 58: icebath.extensions.v1.ExtensionService.Inspect:input_type -> icebath.extensions.v1.InspectRequest
-	12,  // 59: icebath.extensions.v1.ExtensionService.Update:input_type -> icebath.extensions.v1.UpdateRequest
-	15,  // 60: icebath.extensions.v1.ExtensionService.Install:input_type -> icebath.extensions.v1.InstallRequest
-	19,  // 61: icebath.extensions.v1.ExtensionService.Cancel:input_type -> icebath.extensions.v1.CancelRequest
-	21,  // 62: icebath.extensions.v1.ExtensionService.Turn:input_type -> icebath.extensions.v1.TurnRequest
-	23,  // 63: icebath.extensions.v1.ExtensionService.Remove:input_type -> icebath.extensions.v1.RemoveRequest
-	25,  // 64: icebath.extensions.v1.ExtensionService.Verify:input_type -> icebath.extensions.v1.VerifyRequest
-	27,  // 65: icebath.extensions.v1.ExtensionService.CheckUpdates:input_type -> icebath.extensions.v1.CheckUpdatesRequest
-	30,  // 66: icebath.extensions.v1.ExtensionService.Restart:input_type -> icebath.extensions.v1.RestartRequest
-	43,  // 67: icebath.extensions.v1.ExtensionService.Skins:input_type -> icebath.extensions.v1.SkinsRequest
-	2,   // 68: icebath.extensions.v1.ExtensionService.Watch:input_type -> icebath.extensions.v1.WatchRequest
-	46,  // 69: icebath.extensions.v1.ExtensionService.ShowPack:input_type -> icebath.extensions.v1.ShowPackRequest
-	51,  // 70: icebath.extensions.v1.ExtensionService.InstallPack:input_type -> icebath.extensions.v1.InstallPackRequest
-	55,  // 71: icebath.extensions.v1.ExtensionService.CancelPack:input_type -> icebath.extensions.v1.CancelPackRequest
-	57,  // 72: icebath.extensions.v1.ExtensionService.ExportPack:input_type -> icebath.extensions.v1.ExportPackRequest
-	59,  // 73: icebath.extensions.v1.ExtensionService.Packs:input_type -> icebath.extensions.v1.PacksRequest
-	62,  // 74: icebath.extensions.v1.ExtensionService.RemovePack:input_type -> icebath.extensions.v1.RemovePackRequest
-	64,  // 75: icebath.extensions.v1.ExtensionService.Validate:input_type -> icebath.extensions.v1.ValidateRequest
-	68,  // 76: icebath.extensions.v1.ExtensionService.Projects:input_type -> icebath.extensions.v1.ProjectsRequest
-	73,  // 77: icebath.extensions.v1.ExtensionService.AllowProject:input_type -> icebath.extensions.v1.ProjectExtensionRequest
-	74,  // 78: icebath.extensions.v1.ExtensionService.TurnProject:input_type -> icebath.extensions.v1.TurnProjectRequest
-	73,  // 79: icebath.extensions.v1.ExtensionService.ForgetProject:input_type -> icebath.extensions.v1.ProjectExtensionRequest
-	75,  // 80: icebath.extensions.v1.ExtensionService.SetProjectSetting:input_type -> icebath.extensions.v1.SetProjectSettingRequest
-	77,  // 81: icebath.extensions.v1.ExtensionService.UpdateAll:input_type -> icebath.extensions.v1.UpdateAllRequest
-	82,  // 82: icebath.extensions.v1.ExtensionService.IdleTasks:input_type -> icebath.extensions.v1.IdleTasksRequest
-	85,  // 83: icebath.extensions.v1.ExtensionService.PauseIdleTask:input_type -> icebath.extensions.v1.PauseIdleTaskRequest
-	86,  // 84: icebath.extensions.v1.ExtensionService.SignIns:input_type -> icebath.extensions.v1.SignInsRequest
-	89,  // 85: icebath.extensions.v1.ExtensionService.SignIn:input_type -> icebath.extensions.v1.SignInRequest
-	93,  // 86: icebath.extensions.v1.ExtensionService.CompleteSignIn:input_type -> icebath.extensions.v1.CompleteSignInRequest
-	95,  // 87: icebath.extensions.v1.ExtensionService.CancelSignIn:input_type -> icebath.extensions.v1.CancelSignInRequest
-	90,  // 88: icebath.extensions.v1.ExtensionService.RefreshSignIn:input_type -> icebath.extensions.v1.SignInGrantRequest
-	90,  // 89: icebath.extensions.v1.ExtensionService.SignOut:input_type -> icebath.extensions.v1.SignInGrantRequest
-	97,  // 90: icebath.extensions.v1.ExtensionService.Events:input_type -> icebath.extensions.v1.EventsRequest
-	99,  // 91: icebath.extensions.v1.ExtensionService.Presence:input_type -> icebath.extensions.v1.PresenceRequest
-	100, // 92: icebath.extensions.v1.ExtensionService.Onboarding:input_type -> icebath.extensions.v1.OnboardingRequest
-	3,   // 93: icebath.extensions.v1.ExtensionService.List:output_type -> icebath.extensions.v1.ListResponse
-	8,   // 94: icebath.extensions.v1.ExtensionService.Catalog:output_type -> icebath.extensions.v1.CatalogResponse
-	13,  // 95: icebath.extensions.v1.ExtensionService.Inspect:output_type -> icebath.extensions.v1.Review
-	13,  // 96: icebath.extensions.v1.ExtensionService.Update:output_type -> icebath.extensions.v1.Review
-	16,  // 97: icebath.extensions.v1.ExtensionService.Install:output_type -> icebath.extensions.v1.InstallResponse
-	20,  // 98: icebath.extensions.v1.ExtensionService.Cancel:output_type -> icebath.extensions.v1.CancelResponse
-	22,  // 99: icebath.extensions.v1.ExtensionService.Turn:output_type -> icebath.extensions.v1.TurnResponse
-	24,  // 100: icebath.extensions.v1.ExtensionService.Remove:output_type -> icebath.extensions.v1.RemoveResponse
-	26,  // 101: icebath.extensions.v1.ExtensionService.Verify:output_type -> icebath.extensions.v1.VerifyResponse
-	28,  // 102: icebath.extensions.v1.ExtensionService.CheckUpdates:output_type -> icebath.extensions.v1.CheckUpdatesResponse
-	31,  // 103: icebath.extensions.v1.ExtensionService.Restart:output_type -> icebath.extensions.v1.RestartResponse
-	44,  // 104: icebath.extensions.v1.ExtensionService.Skins:output_type -> icebath.extensions.v1.SkinsResponse
-	3,   // 105: icebath.extensions.v1.ExtensionService.Watch:output_type -> icebath.extensions.v1.ListResponse
+	9,   // 3: icebath.extensions.v1.Extension.update:type_name -> icebath.extensions.v1.Available
+	8,   // 4: icebath.extensions.v1.Extension.adds:type_name -> icebath.extensions.v1.Adds
+	0,   // 5: icebath.extensions.v1.Extension.standing:type_name -> icebath.extensions.v1.Standing
+	1,   // 6: icebath.extensions.v1.Extension.severity:type_name -> icebath.extensions.v1.Severity
+	106, // 7: icebath.extensions.v1.Available.checked:type_name -> google.protobuf.Timestamp
+	12,  // 8: icebath.extensions.v1.CatalogResponse.entries:type_name -> icebath.extensions.v1.Entry
+	13,  // 9: icebath.extensions.v1.CatalogResponse.removed:type_name -> icebath.extensions.v1.Removed
+	17,  // 10: icebath.extensions.v1.Review.missing:type_name -> icebath.extensions.v1.Need
+	103, // 11: icebath.extensions.v1.InstallRequest.values:type_name -> icebath.extensions.v1.InstallRequest.ValuesEntry
+	7,   // 12: icebath.extensions.v1.InstallResponse.extension:type_name -> icebath.extensions.v1.Extension
+	20,  // 13: icebath.extensions.v1.InstallResponse.activation:type_name -> icebath.extensions.v1.Activation
+	21,  // 14: icebath.extensions.v1.Activation.servers:type_name -> icebath.extensions.v1.ActivatedServer
+	20,  // 15: icebath.extensions.v1.TurnResponse.activation:type_name -> icebath.extensions.v1.Activation
+	32,  // 16: icebath.extensions.v1.CheckUpdatesResponse.updates:type_name -> icebath.extensions.v1.Update
+	9,   // 17: icebath.extensions.v1.Update.available:type_name -> icebath.extensions.v1.Available
+	37,  // 18: icebath.extensions.v1.WidgetsResponse.widgets:type_name -> icebath.extensions.v1.Widget
+	107, // 19: icebath.extensions.v1.Widget.spec:type_name -> icebath.extensions.protocol.v1.Widget
+	108, // 20: icebath.extensions.v1.OpenWidgetResponse.state:type_name -> icebath.extensions.protocol.v1.WidgetState
+	109, // 21: icebath.extensions.v1.PressWidgetRequest.key:type_name -> icebath.extensions.protocol.v1.Key
+	108, // 22: icebath.extensions.v1.PressWidgetResponse.state:type_name -> icebath.extensions.protocol.v1.WidgetState
+	108, // 23: icebath.extensions.v1.TickWidgetResponse.state:type_name -> icebath.extensions.protocol.v1.WidgetState
+	110, // 24: icebath.extensions.v1.RenderWidgetResponse.view:type_name -> icebath.extensions.protocol.v1.WidgetView
+	48,  // 25: icebath.extensions.v1.PackReview.parts:type_name -> icebath.extensions.v1.PackPart
+	49,  // 26: icebath.extensions.v1.PackReview.settings:type_name -> icebath.extensions.v1.PackSetting
+	50,  // 27: icebath.extensions.v1.PackReview.skills:type_name -> icebath.extensions.v1.PackSkill
+	16,  // 28: icebath.extensions.v1.PackPart.review:type_name -> icebath.extensions.v1.Review
+	104, // 29: icebath.extensions.v1.InstallPackRequest.values:type_name -> icebath.extensions.v1.InstallPackRequest.ValuesEntry
+	105, // 30: icebath.extensions.v1.PackValues.values:type_name -> icebath.extensions.v1.PackValues.ValuesEntry
+	54,  // 31: icebath.extensions.v1.InstallPackResponse.steps:type_name -> icebath.extensions.v1.PackStep
+	61,  // 32: icebath.extensions.v1.PacksResponse.packs:type_name -> icebath.extensions.v1.Pack
+	106, // 33: icebath.extensions.v1.Pack.installed:type_name -> google.protobuf.Timestamp
+	54,  // 34: icebath.extensions.v1.RemovePackResponse.steps:type_name -> icebath.extensions.v1.PackStep
+	66,  // 35: icebath.extensions.v1.ValidateResponse.registered:type_name -> icebath.extensions.v1.Registered
+	67,  // 36: icebath.extensions.v1.ValidateResponse.findings:type_name -> icebath.extensions.v1.Finding
+	2,   // 37: icebath.extensions.v1.ValidateResponse.verdict:type_name -> icebath.extensions.v1.Verdict
+	3,   // 38: icebath.extensions.v1.Finding.level:type_name -> icebath.extensions.v1.FindingLevel
+	70,  // 39: icebath.extensions.v1.ProjectsResponse.extensions:type_name -> icebath.extensions.v1.ProjectExtension
+	72,  // 40: icebath.extensions.v1.ProjectsResponse.refused:type_name -> icebath.extensions.v1.ProjectRefused
+	70,  // 41: icebath.extensions.v1.ProjectsResponse.agreed:type_name -> icebath.extensions.v1.ProjectExtension
+	71,  // 42: icebath.extensions.v1.ProjectExtension.settings:type_name -> icebath.extensions.v1.ProjectSetting
+	79,  // 43: icebath.extensions.v1.UpdateAllResponse.movable:type_name -> icebath.extensions.v1.PlannedUpdate
+	80,  // 44: icebath.extensions.v1.UpdateAllResponse.skipped:type_name -> icebath.extensions.v1.SkippedUpdate
+	81,  // 45: icebath.extensions.v1.UpdateAllResponse.outcomes:type_name -> icebath.extensions.v1.UpdateOutcome
+	20,  // 46: icebath.extensions.v1.UpdateOutcome.activation:type_name -> icebath.extensions.v1.Activation
+	84,  // 47: icebath.extensions.v1.IdleTasksResponse.tasks:type_name -> icebath.extensions.v1.IdleTaskState
+	106, // 48: icebath.extensions.v1.IdleTaskState.last:type_name -> google.protobuf.Timestamp
+	106, // 49: icebath.extensions.v1.IdleTaskState.next:type_name -> google.protobuf.Timestamp
+	88,  // 50: icebath.extensions.v1.SignInsResponse.sign_ins:type_name -> icebath.extensions.v1.ExtensionSignIn
+	106, // 51: icebath.extensions.v1.ExtensionSignIn.expires:type_name -> google.protobuf.Timestamp
+	92,  // 52: icebath.extensions.v1.SignInStep.open:type_name -> icebath.extensions.v1.SignInOpen
+	88,  // 53: icebath.extensions.v1.SignInStep.done:type_name -> icebath.extensions.v1.ExtensionSignIn
+	111, // 54: icebath.extensions.v1.ExtensionEvent.payload:type_name -> google.protobuf.Struct
+	106, // 55: icebath.extensions.v1.ExtensionEvent.at:type_name -> google.protobuf.Timestamp
+	102, // 56: icebath.extensions.v1.PresenceResponse.entries:type_name -> icebath.extensions.v1.Presence
+	52,  // 57: icebath.extensions.v1.InstallPackRequest.ValuesEntry.value:type_name -> icebath.extensions.v1.PackValues
+	4,   // 58: icebath.extensions.v1.ExtensionService.List:input_type -> icebath.extensions.v1.ListRequest
+	10,  // 59: icebath.extensions.v1.ExtensionService.Catalog:input_type -> icebath.extensions.v1.CatalogRequest
+	14,  // 60: icebath.extensions.v1.ExtensionService.Inspect:input_type -> icebath.extensions.v1.InspectRequest
+	15,  // 61: icebath.extensions.v1.ExtensionService.Update:input_type -> icebath.extensions.v1.UpdateRequest
+	18,  // 62: icebath.extensions.v1.ExtensionService.Install:input_type -> icebath.extensions.v1.InstallRequest
+	22,  // 63: icebath.extensions.v1.ExtensionService.Cancel:input_type -> icebath.extensions.v1.CancelRequest
+	24,  // 64: icebath.extensions.v1.ExtensionService.Turn:input_type -> icebath.extensions.v1.TurnRequest
+	26,  // 65: icebath.extensions.v1.ExtensionService.Remove:input_type -> icebath.extensions.v1.RemoveRequest
+	28,  // 66: icebath.extensions.v1.ExtensionService.Verify:input_type -> icebath.extensions.v1.VerifyRequest
+	30,  // 67: icebath.extensions.v1.ExtensionService.CheckUpdates:input_type -> icebath.extensions.v1.CheckUpdatesRequest
+	33,  // 68: icebath.extensions.v1.ExtensionService.Restart:input_type -> icebath.extensions.v1.RestartRequest
+	5,   // 69: icebath.extensions.v1.ExtensionService.Watch:input_type -> icebath.extensions.v1.WatchRequest
+	46,  // 70: icebath.extensions.v1.ExtensionService.ShowPack:input_type -> icebath.extensions.v1.ShowPackRequest
+	51,  // 71: icebath.extensions.v1.ExtensionService.InstallPack:input_type -> icebath.extensions.v1.InstallPackRequest
+	55,  // 72: icebath.extensions.v1.ExtensionService.CancelPack:input_type -> icebath.extensions.v1.CancelPackRequest
+	57,  // 73: icebath.extensions.v1.ExtensionService.ExportPack:input_type -> icebath.extensions.v1.ExportPackRequest
+	59,  // 74: icebath.extensions.v1.ExtensionService.Packs:input_type -> icebath.extensions.v1.PacksRequest
+	62,  // 75: icebath.extensions.v1.ExtensionService.RemovePack:input_type -> icebath.extensions.v1.RemovePackRequest
+	64,  // 76: icebath.extensions.v1.ExtensionService.Validate:input_type -> icebath.extensions.v1.ValidateRequest
+	68,  // 77: icebath.extensions.v1.ExtensionService.Projects:input_type -> icebath.extensions.v1.ProjectsRequest
+	73,  // 78: icebath.extensions.v1.ExtensionService.AllowProject:input_type -> icebath.extensions.v1.ProjectExtensionRequest
+	74,  // 79: icebath.extensions.v1.ExtensionService.TurnProject:input_type -> icebath.extensions.v1.TurnProjectRequest
+	73,  // 80: icebath.extensions.v1.ExtensionService.ForgetProject:input_type -> icebath.extensions.v1.ProjectExtensionRequest
+	75,  // 81: icebath.extensions.v1.ExtensionService.SetProjectSetting:input_type -> icebath.extensions.v1.SetProjectSettingRequest
+	77,  // 82: icebath.extensions.v1.ExtensionService.UpdateAll:input_type -> icebath.extensions.v1.UpdateAllRequest
+	82,  // 83: icebath.extensions.v1.ExtensionService.IdleTasks:input_type -> icebath.extensions.v1.IdleTasksRequest
+	85,  // 84: icebath.extensions.v1.ExtensionService.PauseIdleTask:input_type -> icebath.extensions.v1.PauseIdleTaskRequest
+	86,  // 85: icebath.extensions.v1.ExtensionService.SignIns:input_type -> icebath.extensions.v1.SignInsRequest
+	89,  // 86: icebath.extensions.v1.ExtensionService.SignIn:input_type -> icebath.extensions.v1.SignInRequest
+	93,  // 87: icebath.extensions.v1.ExtensionService.CompleteSignIn:input_type -> icebath.extensions.v1.CompleteSignInRequest
+	95,  // 88: icebath.extensions.v1.ExtensionService.CancelSignIn:input_type -> icebath.extensions.v1.CancelSignInRequest
+	90,  // 89: icebath.extensions.v1.ExtensionService.RefreshSignIn:input_type -> icebath.extensions.v1.SignInGrantRequest
+	90,  // 90: icebath.extensions.v1.ExtensionService.SignOut:input_type -> icebath.extensions.v1.SignInGrantRequest
+	97,  // 91: icebath.extensions.v1.ExtensionService.Events:input_type -> icebath.extensions.v1.EventsRequest
+	99,  // 92: icebath.extensions.v1.ExtensionService.Presence:input_type -> icebath.extensions.v1.PresenceRequest
+	100, // 93: icebath.extensions.v1.ExtensionService.Onboarding:input_type -> icebath.extensions.v1.OnboardingRequest
+	6,   // 94: icebath.extensions.v1.ExtensionService.List:output_type -> icebath.extensions.v1.ListResponse
+	11,  // 95: icebath.extensions.v1.ExtensionService.Catalog:output_type -> icebath.extensions.v1.CatalogResponse
+	16,  // 96: icebath.extensions.v1.ExtensionService.Inspect:output_type -> icebath.extensions.v1.Review
+	16,  // 97: icebath.extensions.v1.ExtensionService.Update:output_type -> icebath.extensions.v1.Review
+	19,  // 98: icebath.extensions.v1.ExtensionService.Install:output_type -> icebath.extensions.v1.InstallResponse
+	23,  // 99: icebath.extensions.v1.ExtensionService.Cancel:output_type -> icebath.extensions.v1.CancelResponse
+	25,  // 100: icebath.extensions.v1.ExtensionService.Turn:output_type -> icebath.extensions.v1.TurnResponse
+	27,  // 101: icebath.extensions.v1.ExtensionService.Remove:output_type -> icebath.extensions.v1.RemoveResponse
+	29,  // 102: icebath.extensions.v1.ExtensionService.Verify:output_type -> icebath.extensions.v1.VerifyResponse
+	31,  // 103: icebath.extensions.v1.ExtensionService.CheckUpdates:output_type -> icebath.extensions.v1.CheckUpdatesResponse
+	34,  // 104: icebath.extensions.v1.ExtensionService.Restart:output_type -> icebath.extensions.v1.RestartResponse
+	6,   // 105: icebath.extensions.v1.ExtensionService.Watch:output_type -> icebath.extensions.v1.ListResponse
 	47,  // 106: icebath.extensions.v1.ExtensionService.ShowPack:output_type -> icebath.extensions.v1.PackReview
 	53,  // 107: icebath.extensions.v1.ExtensionService.InstallPack:output_type -> icebath.extensions.v1.InstallPackResponse
 	56,  // 108: icebath.extensions.v1.ExtensionService.CancelPack:output_type -> icebath.extensions.v1.CancelPackResponse
@@ -7883,11 +8132,11 @@ var file_icebath_extensions_v1_extensions_proto_depIdxs = []int32{
 	98,  // 127: icebath.extensions.v1.ExtensionService.Events:output_type -> icebath.extensions.v1.ExtensionEvent
 	101, // 128: icebath.extensions.v1.ExtensionService.Presence:output_type -> icebath.extensions.v1.PresenceResponse
 	101, // 129: icebath.extensions.v1.ExtensionService.Onboarding:output_type -> icebath.extensions.v1.PresenceResponse
-	93,  // [93:130] is the sub-list for method output_type
-	56,  // [56:93] is the sub-list for method input_type
-	56,  // [56:56] is the sub-list for extension type_name
-	56,  // [56:56] is the sub-list for extension extendee
-	0,   // [0:56] is the sub-list for field type_name
+	94,  // [94:130] is the sub-list for method output_type
+	58,  // [58:94] is the sub-list for method input_type
+	58,  // [58:58] is the sub-list for extension type_name
+	58,  // [58:58] is the sub-list for extension extendee
+	0,   // [0:58] is the sub-list for field type_name
 }
 
 func init() { file_icebath_extensions_v1_extensions_proto_init() }
@@ -7895,7 +8144,7 @@ func file_icebath_extensions_v1_extensions_proto_init() {
 	if File_icebath_extensions_v1_extensions_proto != nil {
 		return
 	}
-	file_icebath_extensions_v1_extensions_proto_msgTypes[90].OneofWrappers = []any{
+	file_icebath_extensions_v1_extensions_proto_msgTypes[87].OneofWrappers = []any{
 		(*SignInStep_Open)(nil),
 		(*SignInStep_Done)(nil),
 		(*SignInStep_Keepalive)(nil),
@@ -7905,8 +8154,8 @@ func file_icebath_extensions_v1_extensions_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_icebath_extensions_v1_extensions_proto_rawDesc), len(file_icebath_extensions_v1_extensions_proto_rawDesc)),
-			NumEnums:      1,
-			NumMessages:   105,
+			NumEnums:      4,
+			NumMessages:   102,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

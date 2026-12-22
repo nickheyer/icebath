@@ -12,7 +12,7 @@ const fillClose = 30 * time.Second
 // fillWindow is the fill window a Login holds open, shared by every copy of that Login.
 type fillWindow struct {
 	mu sync.Mutex
-	// Fill calls running inside the window; the last one to return closes it.
+	// Fill calls running inside the window, the last of which to return closes it.
 	users int
 	// Local store records read when the window opened, nil for a password manager's window.
 	records []record

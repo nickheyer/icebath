@@ -35,9 +35,10 @@ type booting struct {
 // Boot begins asking systemd for more start time when systemd waits for this server to report ready. A server calls it as its start
 // begins, before its profile loads: loading, the container hand-over and the restart-loop backoff can outlast systemd's default start
 // timeout while the startup watchdog still lets the start go on. The requests end when the server reports ready, when ctx ends or at
-// Close, which waits for them. A process that never serves never calls it.
+// Close, which waits for them. A process that never serves never calls it, and a server Embed marked asks nothing: the service manager
+// that started its program is that program's.
 func (s *Server) Boot(ctx context.Context) {
-	if strings.TrimSpace(os.Getenv("NOTIFY_SOCKET")) == "" {
+	if s.Embedded() || strings.TrimSpace(os.Getenv("NOTIFY_SOCKET")) == "" {
 		return
 	}
 	b := &s.boot
@@ -86,7 +87,7 @@ func (s *Server) startupWatched() bool {
 
 // notifyReady tells systemd the server is serving, feeds its watchdog until ctx ends and reports stopping once ctx ends. The returned
 // function, which Serve runs as it returns, ends the feed, reports stopping when ctx has not ended yet and waits for both, so neither
-// outlives Serve.
+// outlives Serve. Serve never calls it for a server Embed marked.
 func (s *Server) notifyReady(ctx context.Context, address net.Addr) (stop func()) {
 	s.boot.end()
 	interval, watched := proc.WatchdogInterval()

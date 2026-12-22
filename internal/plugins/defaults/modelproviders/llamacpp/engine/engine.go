@@ -52,11 +52,70 @@ type Engine struct {
 	spawned chan struct{}
 	// reading tracks cache paths currently refreshing from Hugging Face.
 	reading map[string]bool
+	// changed closes, and a fresh channel takes its place, each time a job starts, moves, pauses or ends.
+	changed chan struct{}
+	// shifted closes, and a fresh channel takes its place, each time something the overview shows changes, apart from the readings of
+	// the computer.
+	shifted chan struct{}
+	// restocked closes, and a fresh channel takes its place, each time the catalog or what its fits are judged by changes.
+	restocked chan struct{}
 }
 
 func New(cfg *config.Config, pk *packages.Packages, tm *terminal.Terminal, providers *provider.Registry, tk *tokenizers.Tokenizers) *Engine {
 	return &Engine{config: cfg, packages: pk, terminal: tm, providers: providers, tokenizers: tk, facts: map[string]facts{},
-		loading: map[string]Progress{}, used: map[string]time.Time{}, spawned: make(chan struct{}, 1), reading: map[string]bool{}}
+		loading: map[string]Progress{}, used: map[string]time.Time{}, spawned: make(chan struct{}, 1), reading: map[string]bool{},
+		changed: make(chan struct{}), shifted: make(chan struct{}), restocked: make(chan struct{})}
+}
+
+// wake closes signal and puts a fresh channel in its place, which wakes every watcher waiting on it. The caller holds e.mu.
+func wake(signal *chan struct{}) {
+	close(*signal)
+	*signal = make(chan struct{})
+}
+
+// notify wakes the watchers of jobs. The caller holds e.mu.
+func (e *Engine) notify() {
+	wake(&e.changed)
+}
+
+// shift wakes the watchers of the overview.
+func (e *Engine) shift() {
+	e.mu.Lock()
+	wake(&e.shifted)
+	e.mu.Unlock()
+}
+
+// restock wakes the watchers of the catalog.
+func (e *Engine) restock() {
+	e.mu.Lock()
+	wake(&e.restocked)
+	e.mu.Unlock()
+}
+
+// JobsChanged returns a channel that closes the next time a job starts, moves, pauses or ends. A watcher takes the channel before it
+// reads the jobs, so no change between the read and the wait goes unseen.
+func (e *Engine) JobsChanged() <-chan struct{} {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.changed
+}
+
+// OverviewChanged returns a channel that closes the next time something Overview reports changes in this process: the server starts
+// or stops, a model loads, unloads, is used, downloaded or deleted, a preset or a learned fact changes, an engine fails or is cleared,
+// or supervision changes. Jobs have JobsChanged, and the readings of the computer change without a signal.
+func (e *Engine) OverviewChanged() <-chan struct{} {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.shifted
+}
+
+// CatalogChanged returns a channel that closes the next time something Fits depends on changes in this process: the catalog is
+// refreshed, a model is downloaded or deleted, an engine is installed, fails or is cleared, the server starts or stops, a speed is
+// measured or an architecture's needs are learned.
+func (e *Engine) CatalogChanged() <-chan struct{} {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.restocked
 }
 
 // Dir returns the shared localmodels state directory for the settings root.
@@ -138,6 +197,10 @@ func (e *Engine) IdleUnload() time.Duration {
 	return e.config.GetDuration(llamacppconfig.IdleUnload)
 }
 
+// onBattery says why local models do not run while the computer runs on battery power.
+const onBattery = "This computer runs on battery power, and On battery in /settings llamacpp is set to pause local models until it is " +
+	"plugged in."
+
 // refused returns a non-retriable API error with fallback enabled.
 func refused(model, text string, kind provider.ErrorKind) error {
 	no, yes := false, true
@@ -157,24 +220,24 @@ func (e *Engine) Prepare(ctx context.Context, cfg *config.Config, route provider
 	wait := func(text string) { _ = emit(provider.StreamEvent{Kind: provider.EventWait, Text: text}) }
 	defer wait("")
 	if e.battery() == llamacppconfig.BatteryPause {
-		return route, refused(model, "This computer is on battery power, and On battery in /llamacpp is set to pause local models until plugged in.",
-			provider.ErrServer)
+		return route, refused(model, onBattery, provider.ErrServer)
 	}
 	found, ok := e.Model(model)
 	switch {
 	case !ok:
-		return route, refused(model, fmt.Sprintf("llama.cpp model %s is not downloaded. Download it in /llamacpp or select an existing model.", model),
-			provider.ErrModelNotFound)
+		return route, refused(model, fmt.Sprintf("llama.cpp model %s is not downloaded. Download it with /llamacpp download <repository>, or "+
+			"pick a downloaded model from /llamacpp models.", model), provider.ErrModelNotFound)
 	case found.Problem != "":
-		return route, refused(model, fmt.Sprintf("Cannot load llama.cpp model %s: %s Re-download it in /llamacpp.", model, found.Problem),
-			provider.ErrModelNotFound)
+		return route, refused(model, fmt.Sprintf("Cannot load llama.cpp model %s: %s Run /llamacpp delete %s and download it again.", model,
+			found.Problem, model), provider.ErrModelNotFound)
 	case found.Needs != "":
 		return route, refused(model, needsText(found), provider.ErrServer)
 	}
 	record, running := e.Running()
 	if !running {
 		if !e.Enabled() {
-			return route, refused(model, "The llama.cpp server is not running and Autostart is off. Start it in /llamacpp or enable Autostart.", provider.ErrServer)
+			return route, refused(model, "The llama.cpp server is not running and Autostart is off. Run /llamacpp start, or turn on Autostart "+
+				"in /settings llamacpp.", provider.ErrServer)
 		}
 		wait("Starting the local model server.")
 		var err error

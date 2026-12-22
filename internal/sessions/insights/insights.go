@@ -39,7 +39,8 @@ const negligible = 1e-9
 // Session represents a session record used as input to insights aggregation.
 type Session struct {
 	ID, Title string
-	// Source surface (e.g., tui, telegram, cron) and Created origin when displayed under another source.
+	// Source surface (a client kind, a chat platform such as telegram, or a source of work such as cron) and Created origin when
+	// counted under another source.
 	Source, Created string
 	// Model and provider used in the session's latest turns.
 	Model, Provider string

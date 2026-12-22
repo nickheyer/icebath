@@ -71,8 +71,9 @@ func Answer(plan Plan, progress Progress) *setupv1.PlanResponse {
 	return response
 }
 
-// Read rebuilds the plan and the progress a SetupService plan message carries, taking every state as the server worked it out. A
-// frontend shows the plan from it and never works one out itself.
+// Read rebuilds the plan and the progress a SetupService plan message carries, taking every state as the server worked it out. It is
+// for a client program: a client shows the plan from it and never works one out itself, and the Digest of what it reads equals the
+// revision the message carries.
 func Read(response *setupv1.PlanResponse) (Plan, Progress) {
 	sent := response.GetProgress()
 	progress := Progress{

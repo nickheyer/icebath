@@ -17,7 +17,6 @@ import (
 	"golang.org/x/sys/windows"
 
 	"github.com/nickheyer/icebath/v2/pkg/proc"
-	"github.com/nickheyer/icebath/v2/pkg/term"
 )
 
 // Windows does not use POSIX process groups; trees are terminated via job objects or descendant enumeration.
@@ -164,7 +163,7 @@ func killTree(p *HostProc) error {
 	if endTree(pid, 0) == nil {
 		return nil
 	}
-	descendants := term.Descendants(pid)
+	descendants := proc.Descendants(pid)
 	if err := taskkill(true, true, pid); err != nil {
 		p.Kill()
 	}

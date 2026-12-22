@@ -139,16 +139,21 @@ type Status struct {
 	Geometry string
 	// Command to install missing dependencies.
 	Install string
-	// Resolved Chromium binary for the desktop.
+	// Chromium binary resolved for the desktop.
 	Browser string
 	// Startup blocker reason, if any.
 	Blocker string
 	// Available and limit memory in MB (-1 if unknown).
 	Available, Limit int
-	// Placement target ("gateway" or "terminal:<backend>").
+	// Placement target: "gateway", "terminal:<backend>" or "refused:<backend>".
 	Placement string
-	// Sandbox backend title when running inside a sandbox.
+	// Title of the sandbox the desktop runs in. With Nowhere set, the title of the sandbox without desktop support
 	Sandbox string
+	// The desktop runs in the agent's command sandbox, not on this computer
+	Sandboxed bool
+	// The settings let the desktop run nowhere: the agent's command sandbox has no desktop support and bot_desktop.placement keeps the
+	// desktop off this computer. Blocker says why
+	Nowhere bool
 	// Pending sandbox image switch prompt, if any.
 	Switch *terminal.Switch
 	Lease  Lease
@@ -247,7 +252,8 @@ func reapOrphan(cfg *config.Config, dir string) bool {
 	if !ownGroup && !ours(terminal.Cmdline(pid)) {
 		return false
 	}
-	log.Warn().Msgf("Agent desktop launcher exited, but X server (pid %d) is still running on :%s; stopping it", pid, cmp.Or(display, "?"))
+	log.Warn().Msgf("Agent desktop launcher exited, but X server (pid %d) is still running on :%s, so icebath stops it", pid,
+		cmp.Or(display, "?"))
 	if !ownGroup {
 		group = 0
 	}
@@ -595,7 +601,19 @@ func (d *Desktop) Status(ctx context.Context, cfg *config.Config) (Status, error
 	if !running && len(missing) == 0 && supported {
 		st.Blocker = blocker(mem, minFree(cfg))
 	}
+	if where.Where == Refused && !alive {
+		// No launcher runs here, and the settings keep the desktop off this computer, so it runs nowhere until they change.
+		st.Nowhere, st.Placement, st.Sandbox, st.Blocker = true, Refused+":"+where.Backend, d.title(cfg, where.Backend), where.Reason
+	}
 	return st, nil
+}
+
+// title returns the title of the terminal backend named name, or name when no backend has that name.
+func (d *Desktop) title(cfg *config.Config, name string) string {
+	if backend, ok := d.terminal.Named(cfg, name); ok && backend.Title != "" {
+		return backend.Title
+	}
+	return name
 }
 
 // sandboxStatus returns the status of a desktop placed in a sandbox.
@@ -615,20 +633,18 @@ func (d *Desktop) sandboxStatus(ctx context.Context, cfg *config.Config, where P
 	if err != nil {
 		return Status{}, err
 	}
+	// A sandbox desktop left running while the agent's commands moved back to this computer still reads as on this computer.
 	st := Status{Profile: cfg.Profile(), Supported: true, Installed: true, Missing: missing, Running: published["DISPLAY"] != "",
 		Display: published["DISPLAY"], Geometry: geometry(cfg), Available: -1, Limit: -1, Placement: Terminal + ":" + where.Backend,
-		Sandbox: where.Backend, Lease: d.Lease(cfg)}
-	if backend, ok := d.terminal.Named(cfg, where.Backend); ok {
-		st.Sandbox = backend.Title
-	}
+		Sandbox: d.title(cfg, where.Backend), Sandboxed: where.Backend != "local", Lease: d.Lease(cfg)}
 	if len(missing) > 0 {
-		st.Blocker = fmt.Sprintf("The command sandbox is missing %s. %s Or set Location in /desktop to Local.",
-			strings.Join(missing, ", "), d.imageAdvice(cfg, where.Backend))
+		st.Blocker = fmt.Sprintf("The command sandbox is missing %s. %s Or set %s to %s to run the desktop on the server's computer.",
+			strings.Join(missing, ", "), d.imageAdvice(cfg, where.Backend), bdconfig.Placement, bdconfig.Gateway)
 		if backend, ok := d.terminal.Named(cfg, where.Backend); ok && backend.Switch != nil {
 			if sw := backend.Switch(cfg); sw != nil {
 				st.Switch = sw
-				st.Blocker = fmt.Sprintf("Your sandbox is still using %s, which does not include a desktop. Switch to %s. Files in /root and /workspace "+
-					"are preserved, and installed packages will reinstall when needed.", sw.Current, sw.Target)
+				st.Blocker = fmt.Sprintf("Your sandbox still uses %s, which has no desktop. Move it to %s with /desktop switch, or keep it with "+
+					"/desktop keep. Files in /root and /workspace are preserved, and installed packages reinstall when needed.", sw.Current, sw.Target)
 			}
 		}
 	}
@@ -677,8 +693,8 @@ func (d *Desktop) Start(ctx context.Context, cfg *config.Config, wait time.Durat
 		} else if published["DISPLAY"] != "" {
 			return d.Status(ctx, cfg)
 		}
-		// The launcher is still starting, as one is when the icebath that started it ended while it waited: a second launcher would take
-		// over the files the first one uses, so it is waited for.
+		// The launcher is still starting, like one an icebath left behind when it ended while it waited. A second launcher would take
+		// over the files the first one uses, so the start waits for the first one.
 		if st, settled, err := d.await(ctx, cfg, dir, l, wait); settled {
 			return st, err
 		}
@@ -689,7 +705,7 @@ func (d *Desktop) Start(ctx context.Context, cfg *config.Config, wait time.Durat
 		return Status{}, errors.New(reason)
 	}
 	if mem.Available >= 0 && mem.Available < tight(floor) {
-		log.Warn().Msgf("Agent desktop starting with %d MB available; opening browser tabs may consume most of it.", mem.Available)
+		log.Warn().Msgf("Agent desktop starting with %d MB available. Opening browser tabs may consume most of it.", mem.Available)
 	}
 	if _, ok := live(cfg); !ok {
 		reapOrphan(cfg, dir)
@@ -799,8 +815,8 @@ func (d *Desktop) spawn(ctx context.Context, cfg *config.Config, dir string, wai
 	if err != nil {
 		return Status{}, err
 	}
-	// Both files are replaced whole, never rewritten in place: bash reads a script from its file as it runs it, and the desktop reads
-	// the wallpaper whenever it draws it.
+	// Both files are replaced in one step, never rewritten in place: bash reads a script from its file while running it, and the desktop
+	// reads the wallpaper whenever it draws it.
 	script := filepath.Join(dir, "launcher.sh")
 	if err := fsx.Publish(script, launcherScript, 0o700); err != nil {
 		logFile.Close()
@@ -950,7 +966,7 @@ func (d *Desktop) Stop(ctx context.Context, cfg *config.Config, still func() boo
 	}
 	defer unlock()
 	if still != nil && !still() {
-		log.Info().Msgf("Agent desktop for profile %s changed while idle stop waited; keeping it running", cfg.Profile())
+		log.Info().Msgf("Agent desktop for profile %s changed while the idle stop waited, so it keeps running", cfg.Profile())
 		return false, nil
 	}
 	return stopLocked(cfg, dir), nil

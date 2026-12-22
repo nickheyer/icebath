@@ -26,8 +26,8 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/jsonx"
 	"github.com/nickheyer/icebath/v2/pkg/proc"
+	"github.com/nickheyer/icebath/v2/pkg/safetext"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
-	"github.com/nickheyer/icebath/v2/pkg/term"
 )
 
 // shellLinter returns the shell linter command for a file extension. It reports false when no shell linter checks the extension, and
@@ -359,7 +359,7 @@ func (o *ops) lint(path string, content *string) *lintResult {
 
 // notUsable formats an unusable-linter message from the first non-blank stripped line (up to 200 chars).
 func notUsable(program, output string) string {
-	cleaned := jsonx.PyStrip(term.StripANSI(output))
+	cleaned := jsonx.PyStrip(safetext.StripANSI(output))
 	line := cleaned
 	for _, l := range diff.Split(cleaned) {
 		if t := jsonx.PyStrip(l); t != "" {

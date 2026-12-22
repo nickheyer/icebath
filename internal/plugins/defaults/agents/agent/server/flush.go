@@ -53,7 +53,7 @@ func (a *Agent) inputsDir() string {
 func (q queued) admittedText() string {
 	text := q.text
 	if q.cut {
-		text = strings.TrimPrefix(text, speechInterrupted+"\n\n")
+		text, _ = cutBarge(text)
 	}
 	if q.live {
 		text = strings.TrimPrefix(text, speech.LiveTurnNote(q.spoken)+"\n\n")
@@ -144,7 +144,7 @@ func (a *Agent) spoolInput(input spooledInput, seq int) error {
 }
 
 // replayInputs records in the admission ledger, at start and before queued work resumes, the messages an earlier server kept in files,
-// oldest first. A file is removed once its message is recorded; recording one twice is harmless, as the ledger takes a request once.
+// oldest first. A file is removed once its message is recorded. Recording one twice is harmless, as the ledger takes a request once.
 // The first failure for a session keeps that file and every later one of the session for the next start, so its messages keep their
 // order. A file that does not parse, and a message the store refuses for good, are set aside for manual recovery and do not hold their
 // session back.

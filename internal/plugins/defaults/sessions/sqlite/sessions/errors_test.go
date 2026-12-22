@@ -32,11 +32,11 @@ func raisedBy(t *testing.T, db *sql.DB, query string) error {
 	return err
 }
 
-// scratch creates a new temporary database file initialized by the given SQL statements.
+// scratch creates a new temporary database file initialized by the given SQL statements, written without waiting for the disk.
 func scratch(t *testing.T, statements ...string) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "scratch.db")
-	db := openDB(t, "file:"+path)
+	db := openDB(t, unsynced("file:"+path))
 	run := execer(t, db)
 	for _, statement := range statements {
 		run(statement)

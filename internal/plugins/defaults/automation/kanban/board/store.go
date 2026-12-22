@@ -189,7 +189,7 @@ func (s *Store) read(ctx context.Context, look func(q sqlitex.Querier) error) er
 	return plainly(s.slug, filepath.Join(s.folder, "kanban.db"), look(conn))
 }
 
-// unchanged reports whether kanban.db on disk still matches the opened file; caller must hold b.mu.
+// unchanged reports whether kanban.db on disk still matches the opened file. The caller holds b.mu.
 func (s *Store) unchanged() bool {
 	info, err := os.Stat(filepath.Join(s.folder, "kanban.db"))
 	return err == nil && os.SameFile(info, s.file)
@@ -318,7 +318,7 @@ func jsonText(value any) string {
 	}
 	data, err := json.Marshal(value)
 	if err != nil {
-		log.Warn().Err(err).Msg("Failed to marshal board JSON value; storing {}")
+		log.Warn().Err(err).Msg("Failed to marshal board JSON value, storing {}")
 		return "{}"
 	}
 	return string(data)
@@ -350,9 +350,9 @@ func (b *Boards) openStore(ctx context.Context, slug, folder string) (*Store, er
 	return s, nil
 }
 
-// reopen replaces the Store's database pool after the underlying file changed on disk; caller must hold b.mu.
+// reopen replaces the Store's database pool after the underlying file changed on disk. The caller holds b.mu.
 func (s *Store) reopen(ctx context.Context) error {
-	log.Warn().Str("board", s.slug).Msg("Board database replaced or removed on disk; reopening")
+	log.Warn().Str("board", s.slug).Msg("Board database replaced or removed on disk, reopening")
 	db, file, err := s.boards.openFile(ctx, s.slug, s.folder)
 	if err != nil {
 		return err
@@ -386,8 +386,9 @@ func (b *Boards) openFile(ctx context.Context, slug, folder string) (*sql.DB, os
 					slug, strs.Sentence(err.Error()), path)
 			}
 			log.Error().Str("board", slug).Int64("bytes", size).Str("backup", backup).
-				Msg("Corrupt board database backed up; starting fresh")
-			b.host.Tell(b.config, fmt.Sprintf("Board %s database was corrupt; moved to %s and starting empty.", slug, backup))
+				Msg("Corrupt board database backed up, starting fresh")
+			b.host.Tell(b.config, fmt.Sprintf("Board %s database was corrupt, so it was moved to %s and the board starts empty.", slug,
+				backup))
 		}
 		var err error
 		db, err = b.connect(ctx, slug, path)
@@ -404,9 +405,9 @@ func (b *Boards) openFile(ctx context.Context, slug, folder string) (*sql.DB, os
 				"reopen the board.", slug, strs.Sentence(err.Error()), path)
 		}
 		log.Warn().Str("board", slug).Str("backup", backup).
-			Msg("Incompatible board database layout backed up; starting fresh")
-		b.host.Tell(b.config, fmt.Sprintf("Board %s was created by another icebath version; moved to %s and starting empty.", slug,
-			backup))
+			Msg("Incompatible board database layout backed up, starting fresh")
+		b.host.Tell(b.config, fmt.Sprintf("Board %s was created by another icebath version, so it was moved to %s and the board starts "+
+			"empty.", slug, backup))
 		db, err = b.connect(ctx, slug, path)
 		return err
 	})
@@ -499,6 +500,12 @@ func (b *Boards) prepare(ctx context.Context, db *sql.DB, path string) error {
 	if _, err := begun.ExecContext(ctx, schema); err != nil {
 		return err
 	}
+	// The history names the event IDs of this database, so a cursor of another database once kept under the same slug is never read in
+	// this one.
+	if _, err := begun.ExecContext(ctx, `INSERT OR IGNORE INTO board_meta (key, value) VALUES (?, ?)`, metaHistory,
+		strs.Random(16)); err != nil {
+		return err
+	}
 	if id == 0 {
 		if _, err := begun.ExecContext(ctx, fmt.Sprintf("PRAGMA application_id = %d", application)); err != nil {
 			return err
@@ -518,13 +525,13 @@ func (b *Boards) journal(ctx context.Context, db *sql.DB, path string) error {
 	case err == nil && strings.EqualFold(mode, "wal"):
 		return nil
 	case err != nil && contended(err):
-		log.Debug().Str("path", path).Msg("Board database is in DELETE mode in another process; preserving DELETE mode")
+		log.Debug().Str("path", path).Msg("Board database is in DELETE mode in another process, preserving DELETE mode")
 		return nil
 	}
 	if !b.warned[path] {
 		b.warned[path] = true
 		log.Warn().Str("path", path).Str("mode", mode).Err(err).
-			Msg("WAL mode unsupported for board database; falling back to DELETE journal")
+			Msg("WAL mode unsupported for board database, falling back to DELETE journal")
 	}
 	if _, err := db.ExecContext(ctx, "PRAGMA journal_mode=DELETE"); err != nil && !contended(err) {
 		return err
@@ -532,7 +539,8 @@ func (b *Boards) journal(ctx context.Context, db *sql.DB, path string) error {
 	return nil
 }
 
-// examine validates an existing database via integrity_check, reindexing index-only corruption or caching non-repairable failures; caller must hold b.mu.
+// examine validates an existing database via integrity_check, reindexing index-only corruption or caching non-repairable failures. The
+// caller holds b.mu.
 func (b *Boards) examine(ctx context.Context, slug, path string) error {
 	found, known := b.refused[path]
 	known = known && found.still(path)
@@ -546,7 +554,7 @@ func (b *Boards) examine(ctx context.Context, slug, path string) error {
 			b.refused[path] = kept
 		}
 		log.Error().Str("board", slug).Str("backup", backup).Err(err).
-			Msg("Board database failed integrity check; refusing to open")
+			Msg("Board database failed integrity check, refusing to open")
 		return err
 	}
 	// Re-cache previously detected corruption without creating duplicate backups.
@@ -597,7 +605,7 @@ func (b *Boards) examine(ctx context.Context, slug, path string) error {
 		return refuse(backup, messages)
 	}
 	log.Warn().Str("board", slug).Strs("indexes", names).Str("backup", backup).
-		Msg("Board database has index-only corruption; repairing with REINDEX")
+		Msg("Board database has index-only corruption, repairing with REINDEX")
 	probe, err = sql.Open("sqlite", uri)
 	if err != nil {
 		return err
@@ -613,7 +621,7 @@ func (b *Boards) examine(ctx context.Context, slug, path string) error {
 		return refuse(backup, after)
 	}
 	log.Warn().Str("board", slug).Strs("indexes", names).Str("backup", backup).
-		Msg("Repaired board indexes with REINDEX; integrity check passed")
+		Msg("Repaired board indexes with REINDEX, integrity check passed")
 	return nil
 }
 
@@ -646,7 +654,7 @@ func damage(slug, backup string, messages []string) error {
 		return fmt.Errorf("Board %s is corrupt (%s). Run /kanban --board %s repair to check and back it up.", slug,
 			what, slug)
 	}
-	return fmt.Errorf("Board %s is corrupt (%s); backup saved at %s. Run /kanban --board %s repair to re-check.",
+	return fmt.Errorf("Board %s is corrupt (%s). A backup is saved at %s. Run /kanban --board %s repair to check it again.",
 		slug, what, backup, slug)
 }
 

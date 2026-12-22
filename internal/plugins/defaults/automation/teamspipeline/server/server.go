@@ -22,6 +22,19 @@ import (
 type service struct {
 	config *config.Config
 	teams  *pipeline.Pipeline
+	// Answers of the requests that carried a request ID, one Receipts for each call that takes one
+	ran       server.Receipts[*teamspipelinev1.JobResponse]
+	kept      server.Receipts[*teamspipelinev1.SaidResponse]
+	commanded server.Receipts[*teamspipelinev1.SaidResponse]
+}
+
+// lasting returns ctx without its cancellation when the request carries a request ID, so a request whose caller went away still
+// finishes what it started and a repeat of it reads the answer.
+func lasting(ctx context.Context, id string) context.Context {
+	if id == "" {
+		return ctx
+	}
+	return context.WithoutCancel(ctx)
 }
 
 func Register(registry *server.Registry, cfg *config.Config, teams *pipeline.Pipeline) {
@@ -30,6 +43,12 @@ func Register(registry *server.Registry, cfg *config.Config, teams *pipeline.Pip
 
 func (s *service) Mount(services *connect.Server) {
 	teamspipelinev1connect.RegisterTeamsPipelineServiceHandler(services, s)
+}
+
+// Reads lists the calls that only read the pipeline, which an agent process may make.
+func (s *service) Reads() []string {
+	return []string{teamspipelinev1connect.TeamsPipelineServiceStatusProcedure, teamspipelinev1connect.TeamsPipelineServiceJobsProcedure,
+		teamspipelinev1connect.TeamsPipelineServiceJobProcedure, teamspipelinev1connect.TeamsPipelineServiceWatchProcedure}
 }
 
 // stamp converts t to a protobuf Timestamp, returning nil for zero times.
@@ -69,6 +88,9 @@ func Standing(standing pipeline.Standing) *teamspipelinev1.Standing {
 		out.Subscriptions = append(out.Subscriptions, &teamspipelinev1.Subscription{Id: sub.ID, Resource: sub.Resource, Change: sub.Change,
 			Status: sub.Status, Expires: stamp(sub.Expires), Renewed: stamp(sub.Renewed), LastNotice: stamp(sub.LastNotice)})
 	}
+	if standing.Newest != nil {
+		out.Newest = Job(*standing.Newest)
+	}
 	return out
 }
 
@@ -77,7 +99,8 @@ func (s *service) Status(ctx context.Context, request *teamspipelinev1.ProfileRe
 	if err != nil {
 		return nil, err
 	}
-	return &teamspipelinev1.StatusResponse{Standing: Standing(s.teams.Standing(cfg))}, nil
+	standing := s.teams.Standing(cfg)
+	return &teamspipelinev1.StatusResponse{Standing: Standing(standing), Said: words.Said(standing)}, nil
 }
 
 func (s *service) Jobs(ctx context.Context, request *teamspipelinev1.JobsRequest) (*teamspipelinev1.JobsResponse, error) {
@@ -85,15 +108,27 @@ func (s *service) Jobs(ctx context.Context, request *teamspipelinev1.JobsRequest
 	if err != nil {
 		return nil, err
 	}
-	jobs, err := pipeline.Jobs(cfg, request.GetStatus(), int(request.GetLimit()))
+	jobs, err := jobsOf(cfg, request)
+	if err != nil {
+		return nil, err
+	}
+	return &teamspipelinev1.JobsResponse{Jobs: jobs}, nil
+}
+
+// jobsOf reads the jobs request asks for, refusing a status no job can have with InvalidArgument.
+func jobsOf(cfg *config.Config, request *teamspipelinev1.JobsRequest) ([]*teamspipelinev1.Job, error) {
+	if err := pipeline.CheckStatuses(request.GetStatuses()); err != nil {
+		return nil, server.Refuse(connect.CodeInvalidArgument, err)
+	}
+	jobs, err := pipeline.Jobs(cfg, request.GetStatuses(), int(request.GetLimit()))
 	if err != nil {
 		return nil, server.Refuse(connect.CodeFailedPrecondition, err)
 	}
-	response := &teamspipelinev1.JobsResponse{}
+	out := make([]*teamspipelinev1.Job, 0, len(jobs))
 	for _, job := range jobs {
-		response.Jobs = append(response.Jobs, Job(job))
+		out = append(out, Job(job))
 	}
-	return response, nil
+	return out, nil
 }
 
 func (s *service) Job(ctx context.Context, request *teamspipelinev1.JobRequest) (*teamspipelinev1.JobResponse, error) {
@@ -101,33 +136,36 @@ func (s *service) Job(ctx context.Context, request *teamspipelinev1.JobRequest) 
 	if err != nil {
 		return nil, err
 	}
-	job, ok := pipeline.Find(cfg, request.GetId())
-	if !ok {
-		return nil, server.Refuse(connect.CodeNotFound, errors.New("Job "+request.GetId()+" not found."))
+	job, err := pipeline.Summarized(cfg, request.GetId())
+	if err != nil {
+		return nil, server.Refuse(connect.CodeNotFound, err)
 	}
 	return &teamspipelinev1.JobResponse{Job: Job(job)}, nil
 }
 
-func (s *service) Run(ctx context.Context, request *teamspipelinev1.JobRequest) (*teamspipelinev1.JobResponse, error) {
+func (s *service) Run(ctx context.Context, request *teamspipelinev1.RunRequest) (*teamspipelinev1.JobResponse, error) {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {
 		return nil, err
 	}
-	job, ok := pipeline.Find(cfg, request.GetId())
-	if !ok {
-		return nil, server.Refuse(connect.CodeNotFound, errors.New("Job "+request.GetId()+" not found."))
-	}
-	ctx, cancel := context.WithTimeout(ctx, pipeline.RunLimit)
-	defer cancel()
-	ran, err := s.teams.Run(ctx, cfg, job.ID, request.GetForce())
-	if err != nil && ran.ID == "" {
-		return nil, server.Refuse(connect.CodeFailedPrecondition, err)
-	}
-	msg := "Meeting summarized."
-	if err != nil {
-		msg = err.Error()
-	}
-	return &teamspipelinev1.JobResponse{Job: Job(ran), Said: msg}, nil
+	id := request.GetRequestId()
+	return s.ran.Once(ctx, cfg.Profile()+"\x00"+request.GetId(), id, func() (*teamspipelinev1.JobResponse, error) {
+		job, err := pipeline.Retried(cfg, request.GetId())
+		if err != nil {
+			return nil, server.Refuse(connect.CodeNotFound, err)
+		}
+		ctx, cancel := context.WithTimeout(lasting(ctx, id), pipeline.RunLimit)
+		defer cancel()
+		ran, err := s.teams.Run(ctx, cfg, job.ID, request.GetForce())
+		if err != nil && ran.ID == "" {
+			return nil, server.Refuse(connect.CodeFailedPrecondition, err)
+		}
+		msg := "Meeting summarized."
+		if err != nil {
+			msg = err.Error()
+		}
+		return &teamspipelinev1.JobResponse{Job: Job(ran), Said: msg}, nil
+	})
 }
 
 func (s *service) Switch(ctx context.Context, request *teamspipelinev1.SwitchRequest) (*teamspipelinev1.StatusResponse, error) {
@@ -152,31 +190,37 @@ func (s *service) Switch(ctx context.Context, request *teamspipelinev1.SwitchReq
 	return &teamspipelinev1.StatusResponse{Standing: Standing(s.teams.Standing(cfg)), Said: msg}, nil
 }
 
-func (s *service) Maintain(ctx context.Context, request *teamspipelinev1.ProfileRequest) (*teamspipelinev1.SaidResponse, error) {
+func (s *service) Maintain(ctx context.Context, request *teamspipelinev1.MaintainRequest) (*teamspipelinev1.SaidResponse, error) {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {
 		return nil, err
 	}
-	upkept, err := s.teams.Maintain(ctx, cfg, false)
-	if err != nil {
-		return nil, server.Refuse(connect.CodeFailedPrecondition, err)
-	}
-	return &teamspipelinev1.SaidResponse{Said: words.Upkept(upkept, false)}, nil
+	id := request.GetRequestId()
+	return s.kept.Once(ctx, cfg.Profile(), id, func() (*teamspipelinev1.SaidResponse, error) {
+		upkept, err := s.teams.Maintain(lasting(ctx, id), cfg, false)
+		if err != nil {
+			return nil, server.Refuse(connect.CodeFailedPrecondition, err)
+		}
+		return &teamspipelinev1.SaidResponse{Said: words.Upkept(upkept, false)}, nil
+	})
 }
 
-// Command executes a /teams-pipeline command invoked from the local app.
+// Command executes /teams-pipeline words for a client, as a local session runs them.
 func (s *service) Command(ctx context.Context, request *teamspipelinev1.CommandRequest) (*teamspipelinev1.SaidResponse, error) {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {
 		return nil, err
 	}
-	output, err := words.Run(ctx, s.teams, cfg, request.GetLine(), surface.Local)
-	if _, refused := errors.AsType[*connect.Error](err); refused {
-		// A refusal of the caller's standing (server.Demand) keeps its own code and words.
-		return nil, err
-	}
-	if err != nil {
-		return nil, server.Refuse(connect.CodeFailedPrecondition, err)
-	}
-	return &teamspipelinev1.SaidResponse{Said: output}, nil
+	id := request.GetRequestId()
+	return s.commanded.Once(ctx, cfg.Profile(), id, func() (*teamspipelinev1.SaidResponse, error) {
+		output, err := words.Run(lasting(ctx, id), s.teams, cfg, request.GetLine(), surface.Local)
+		if _, refused := errors.AsType[*connect.Error](err); refused {
+			// A refusal of the caller's standing (server.Demand) keeps its own code and words.
+			return nil, err
+		}
+		if err != nil {
+			return nil, server.Refuse(connect.CodeFailedPrecondition, err)
+		}
+		return &teamspipelinev1.SaidResponse{Said: output}, nil
+	})
 }

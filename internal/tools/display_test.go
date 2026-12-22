@@ -7,8 +7,9 @@ import (
 	toolsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/tools/v1"
 )
 
-// TestIconMappingsCoverEveryIcon verifies that each Icon constant has its own wire ToolIcon, emoji, and ASCII badge, that the wire
-// enum defines no icon without a constant, and that an unset or unknown icon falls back to the gear and "tool".
+// TestIconMappingsCoverEveryIcon verifies that each Icon constant has its own wire ToolIcon, ASCII badge, and the emoji the server's
+// own chat app and API stream output use, that the wire enum defines no icon without a constant, and that an unset or unknown icon
+// falls back to the gear and "tool".
 func TestIconMappingsCoverEveryIcon(t *testing.T) {
 	t.Parallel()
 	icons := []string{
@@ -119,7 +120,7 @@ func TestGroupManagementAndLinkCopies(t *testing.T) {
 func TestDefEffectiveDisplayAndProtoDisplay(t *testing.T) {
 	t.Parallel()
 	blank := (Def{}).ProtoDisplay()
-	if blank.GetIcon() != toolsv1.ToolIcon_TOOL_ICON_UNSPECIFIED || blank.GetEmoji() != "⚙️" || blank.GetBadge() != "tool" ||
+	if blank.GetIcon() != toolsv1.ToolIcon_TOOL_ICON_UNSPECIFIED || blank.GetBadge() != "tool" ||
 		blank.GetViewKind() != toolsv1.ToolViewKind_TOOL_VIEW_KIND_UNSPECIFIED || blank.GetViewHint() != "" ||
 		blank.GetSubjectArg() != "" || blank.GetLineArg() != "" || blank.GetLatestOnly() || blank.GetCarriesTasks() {
 		t.Fatalf("blank ProtoDisplay() = %+v", blank)
@@ -129,7 +130,7 @@ func TestDefEffectiveDisplayAndProtoDisplay(t *testing.T) {
 		t.Fatalf("Tasks def effective display = (%d, %t), want (ViewTaskList, true)", tasks.EffectiveViewKind(), tasks.EffectiveLatestOnly())
 	}
 	tasksDisplay := tasks.ProtoDisplay()
-	if tasksDisplay.GetIcon() != toolsv1.ToolIcon_TOOL_ICON_PLAN || tasksDisplay.GetEmoji() != "📋" || tasksDisplay.GetBadge() != "plan" ||
+	if tasksDisplay.GetIcon() != toolsv1.ToolIcon_TOOL_ICON_PLAN || tasksDisplay.GetBadge() != "plan" ||
 		tasksDisplay.GetViewKind() != toolsv1.ToolViewKind_TOOL_VIEW_KIND_TASK_LIST || !tasksDisplay.GetLatestOnly() || !tasksDisplay.GetCarriesTasks() {
 		t.Fatalf("tasks ProtoDisplay() = %+v", tasksDisplay)
 	}
@@ -150,7 +151,7 @@ func TestDefEffectiveDisplayAndProtoDisplay(t *testing.T) {
 		Action: "Patch file", Interactive: false, ReplacesFile: false, WritesFiles: true,
 	}
 	got := full.ProtoDisplay()
-	if got.GetIcon() != toolsv1.ToolIcon_TOOL_ICON_EDIT || got.GetEmoji() != "✏️" || got.GetBadge() != "edit" ||
+	if got.GetIcon() != toolsv1.ToolIcon_TOOL_ICON_EDIT || got.GetBadge() != "edit" ||
 		got.GetViewKind() != toolsv1.ToolViewKind_TOOL_VIEW_KIND_DIFF || got.GetViewHint() != "custom_diff" ||
 		got.GetSubjectArg() != "path" || got.GetLineArg() != "offset" || got.GetLatestOnly() || got.GetCarriesTasks() {
 		t.Fatalf("full ProtoDisplay() = %+v", got)
@@ -186,7 +187,7 @@ func TestBridgeToolsDisplayMetadata(t *testing.T) {
 	if callDef.Icon != "" || callDef.ViewKind != ViewUnspecified || callDef.Sign() != "⚙️" || callDef.ProtoDisplay().GetBadge() != "tool" {
 		t.Fatalf("tool_call display = icon:%q view:%d sign:%q badge:%q", callDef.Icon, callDef.ViewKind, callDef.Sign(), callDef.ProtoDisplay().GetBadge())
 	}
-	label := &sessionsv1.ToolLabel{Text: "Read file", Name: "read_file", Emoji: "📖"}
+	label := &sessionsv1.ToolLabel{Text: "Read file", Name: "read_file"}
 	wrapped := &sessionsv1.ToolCall{
 		Id:        "call_1",
 		Uid:       "uid_1",
@@ -197,5 +198,41 @@ func TestBridgeToolsDisplayMetadata(t *testing.T) {
 	unwrapped := Shown(wrapped)
 	if unwrapped.GetName() != "read_file" || len(unwrapped.GetLabels()) != 1 || unwrapped.GetLabels()[0] != label {
 		t.Fatalf("Shown() = name:%q labels:%v, want read_file with preserved label", unwrapped.GetName(), unwrapped.GetLabels())
+	}
+}
+
+// TestProtoDisplayCarriesTheResultSchema verifies that a tool's declared result schema reaches clients in ToolDisplay.returns, with Go
+// slices in it read as JSON arrays, and that a tool without one sends none.
+func TestProtoDisplayCarriesTheResultSchema(t *testing.T) {
+	t.Parallel()
+	if (Def{}).ProtoDisplay().GetReturns() != nil {
+		t.Error("a tool without a result schema sends one")
+	}
+	def := Def{Returns: map[string]any{"type": "object", "required": []string{"result"},
+		"properties": map[string]any{"result": map[string]any{"type": "string"}}}}
+	returns := def.ProtoDisplay().GetReturns().AsMap()
+	if required, _ := returns["required"].([]any); returns["type"] != "object" || len(required) != 1 {
+		t.Errorf("returns = %v", returns)
+	}
+}
+
+// recording describes one recorded step and offers nothing.
+type recording struct{}
+
+func (recording) Tools() []Def    { return nil }
+func (recording) Recorded() []Def { return []Def{{Name: "step_a", Title: "Step A"}} }
+
+// TestRecordedToolsAreDescribedButNeverOffered verifies that Def finds a recorded definition through a nested registry and Recorded lists
+// it, while Tools, and so every offered and listed set, leaves it out.
+func TestRecordedToolsAreDescribedButNeverOffered(t *testing.T) {
+	t.Parallel()
+	registry, nested := &Registry{}, &Registry{}
+	registry.Register(nested)
+	nested.Register(recording{})
+	if def, ok := registry.Def("step_a"); !ok || def.Title != "Step A" {
+		t.Fatalf("Def(step_a) = %+v, %v, want the recorded definition", def, ok)
+	}
+	if len(registry.Tools()) != 0 || len(registry.Recorded()) != 1 {
+		t.Errorf("Tools() = %d, Recorded() = %d, want 0 and 1", len(registry.Tools()), len(registry.Recorded()))
 	}
 }

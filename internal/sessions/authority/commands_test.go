@@ -78,7 +78,7 @@ func cmdValidCases() []struct {
 		{"rewind", `{"target_message_id": 4, "preserve_compaction_handoff": false}`, Rewind{Target: 4, PreserveHandoff: new(false)}},
 		{"rename", `{"title": "t"}`, Rename{Title: "t"}},
 		{"archive", `{"archived": true}`, Archive{Archived: true}},
-		{"sidebar", `{"pinned": true, "unread": false}`, Sidebar{Pinned: new(true), Unread: new(false)}},
+		{"mark", `{"pinned": true, "unread": false}`, Mark{Pinned: new(true), Unread: new(false)}},
 		{"model", `{"model": " model-a ", "confirm": "token"}`, ModelPick{Model: " model-a ", Confirm: "token"}},
 		{"model", `{"model": "vendor/model-b", "reasoning": " OFF "}`, ModelPick{Model: "vendor/model-b", Reasoning: " OFF "}},
 		{"branch", `{}`, Branch{}},
@@ -100,12 +100,12 @@ func cmdValidCases() []struct {
 		{"rewind", `{"target_message_id": 7}`, Rewind{Target: 7}},
 		{"rename", `{"title": ""}`, Rename{Title: ""}},
 		{"archive", `{"archived": false}`, Archive{Archived: false}},
-		{"sidebar", `{"title": "t", "archived": true, "hidden": false}`, Sidebar{Title: new("t"), Archived: new(true), Hidden: new(false)}},
-		{"sidebar", `{"project_membership": {"state": "assigned", "project_id": "p-1"}}`,
-			Sidebar{Project: &ProjectMembership{State: ProjectAssigned, Project: "p-1"}}},
-		{"sidebar", `{"pinned": false, "project_membership": {"state": "detached"}}`,
-			Sidebar{Pinned: new(false), Project: &ProjectMembership{State: ProjectDetached}}},
-		{"sidebar", `{"project_membership": {"state": "auto"}}`, Sidebar{Project: &ProjectMembership{State: ProjectAuto}}},
+		{"mark", `{"title": "t", "archived": true, "hidden": false}`, Mark{Title: new("t"), Archived: new(true), Hidden: new(false)}},
+		{"mark", `{"project_membership": {"state": "assigned", "project_id": "p-1"}}`,
+			Mark{Project: &ProjectMembership{State: ProjectAssigned, Project: "p-1"}}},
+		{"mark", `{"pinned": false, "project_membership": {"state": "detached"}}`,
+			Mark{Pinned: new(false), Project: &ProjectMembership{State: ProjectDetached}}},
+		{"mark", `{"project_membership": {"state": "auto"}}`, Mark{Project: &ProjectMembership{State: ProjectAuto}}},
 	}
 }
 
@@ -181,8 +181,8 @@ func TestParseMutationRefuses(t *testing.T) {
 		{"rewind", `{"target_message_id": true}`, "target_message_id"},
 		{"rename", `{"title": 1}`, "title"},
 		{"archive", `{"archived": 1}`, "archived"},
-		{"sidebar", `{}`, "payload"},
-		{"sidebar", `{"color": "red"}`, "color"},
+		{"mark", `{}`, "payload"},
+		{"mark", `{"color": "red"}`, "color"},
 		{"unknown", `{}`, "operation"},
 		{"", `{}`, "operation"},
 		{"rename", `["title"]`, "payload"},
@@ -226,16 +226,16 @@ func TestParseMutationRefuses(t *testing.T) {
 		{"rename", `{"title": "t", "x": 1}`, "x"},
 		{"rename", `{}`, "title"},
 		{"archive", `{}`, "archived"},
-		{"sidebar", `{"pinned": 1}`, "pinned"},
-		{"sidebar", `{"title": null}`, "title"},
-		{"sidebar", `{"title": "t", "unread": "yes"}`, "unread"},
-		{"sidebar", `{"project_membership": null}`, "project_membership"},
-		{"sidebar", `{"project_membership": {"state": "assigned"}}`, "project_membership"},
-		{"sidebar", `{"project_membership": {"state": "assigned", "project_id": "  "}}`, "project_membership"},
-		{"sidebar", `{"project_membership": {"state": "assigned", "project_id": 1}}`, "project_membership"},
-		{"sidebar", `{"project_membership": {"state": "auto", "project_id": "p"}}`, "project_membership"},
-		{"sidebar", `{"project_membership": {"state": "detached", "project_id": null}}`, "project_membership"},
-		{"sidebar", `{"project_membership": {"state": "other"}}`, "project_membership"},
+		{"mark", `{"pinned": 1}`, "pinned"},
+		{"mark", `{"title": null}`, "title"},
+		{"mark", `{"title": "t", "unread": "yes"}`, "unread"},
+		{"mark", `{"project_membership": null}`, "project_membership"},
+		{"mark", `{"project_membership": {"state": "assigned"}}`, "project_membership"},
+		{"mark", `{"project_membership": {"state": "assigned", "project_id": "  "}}`, "project_membership"},
+		{"mark", `{"project_membership": {"state": "assigned", "project_id": 1}}`, "project_membership"},
+		{"mark", `{"project_membership": {"state": "auto", "project_id": "p"}}`, "project_membership"},
+		{"mark", `{"project_membership": {"state": "detached", "project_id": null}}`, "project_membership"},
+		{"mark", `{"project_membership": {"state": "other"}}`, "project_membership"},
 		{"model", `"text"`, "payload"},
 		{"reset", `null`, "payload"},
 		{"reset", `1`, "payload"},
@@ -370,7 +370,7 @@ func TestProjectMembership(t *testing.T) {
 // TestCommandVocabulary pins shared operation names, edit policies, project states, metadata fields, and rewind detail strings.
 func TestCommandVocabulary(t *testing.T) {
 	if !slices.Equal(Operations(), []string{"model", "branch", "reasoning", "workspace", "editor_mcp", "edit_policy", "compress",
-		"delete", "reset", "import", "rewind", "rename", "archive", "sidebar"}) {
+		"delete", "reset", "import", "rewind", "rename", "archive", "mark"}) {
 		t.Errorf("Operations() = %v", Operations())
 	}
 	if EditAsk != "ask" || EditWorkspaceSession != "workspace_session" || EditSession != "session" {
@@ -390,31 +390,31 @@ func TestCommandVocabulary(t *testing.T) {
 
 // TestMutationKey verifies receipt key and digest fingerprinting for MutationKey.
 func TestMutationKey(t *testing.T) {
-	key, digest, err := MutationKey("principal-a", "s-key", "req-key", OperationSidebar, map[string]any{"pinned": true}, 0, nil)
+	key, digest, err := MutationKey("principal-a", "s-key", "req-key", OperationMark, map[string]any{"pinned": true}, 0, nil)
 	if err != nil {
 		t.Fatalf("MutationKey: %v", err)
 	}
 	if want := sha256Hex(`{"payload":{"principal":"principal-a","request":"req-key"},"target":"s-key"}`); key != want {
 		t.Errorf("receipt key = %s, want %s", key, want)
 	}
-	want := sha256Hex(`{"payload":{"expected_revision":0,"operation":"sidebar","payload":{"pinned":true}},"target":"s-key"}`)
+	want := sha256Hex(`{"payload":{"expected_revision":0,"operation":"mark","payload":{"pinned":true}},"target":"s-key"}`)
 	if digest != want {
 		t.Errorf("receipt digest = %s, want %s", digest, want)
 	}
 	if len(key) != 64 || len(digest) != 64 || strings.ToLower(key) != key || strings.ToLower(digest) != digest {
 		t.Errorf("key=%s digest=%s must be 64 lowercase hex chars", key, digest)
 	}
-	_, fenced, err := MutationKey("principal-a", "s-key", "req-key", OperationSidebar, map[string]any{"pinned": true}, 0,
+	_, fenced, err := MutationKey("principal-a", "s-key", "req-key", OperationMark, map[string]any{"pinned": true}, 0,
 		new(Generation(3)))
 	if err != nil {
 		t.Fatalf("MutationKey with generation: %v", err)
 	}
-	want = sha256Hex(`{"payload":{"expected_generation":3,"expected_revision":0,"operation":"sidebar","payload":{"pinned":true}},` +
+	want = sha256Hex(`{"payload":{"expected_generation":3,"expected_revision":0,"operation":"mark","payload":{"pinned":true}},` +
 		`"target":"s-key"}`)
 	if fenced != want {
 		t.Errorf("fenced digest = %s, want %s", fenced, want)
 	}
-	otherKey, other, err := MutationKey("principal-a", "s-key", "req-key", OperationSidebar, map[string]any{"pinned": false}, 0, nil)
+	otherKey, other, err := MutationKey("principal-a", "s-key", "req-key", OperationMark, map[string]any{"pinned": false}, 0, nil)
 	if err != nil || otherKey != key || other == digest {
 		t.Errorf("mismatched payload under same key: key=%s digest=%s err=%v", otherKey, other, err)
 	}
@@ -433,7 +433,7 @@ func TestMutationKey(t *testing.T) {
 	if err != nil || fromCommand != fromObject {
 		t.Errorf("command vs payload digest mismatch: %s vs %s (%v)", fromCommand, fromObject, err)
 	}
-	if _, _, err := MutationKey("p", "s", "r", OperationSidebar, map[string]any{"x": math.NaN()}, 0, nil); !invalidParams(err) {
+	if _, _, err := MutationKey("p", "s", "r", OperationMark, map[string]any{"x": math.NaN()}, 0, nil); !invalidParams(err) {
 		t.Errorf("NaN payload = %v, want invalid_params", err)
 	}
 }
@@ -441,7 +441,7 @@ func TestMutationKey(t *testing.T) {
 // TestReceiptKey verifies identity validation order and key parity with MutationKey.
 func TestReceiptKey(t *testing.T) {
 	key, err := ReceiptKey("principal-a", "s-key", "req-key")
-	want, _, _ := MutationKey("principal-a", "s-key", "req-key", OperationSidebar, map[string]any{"pinned": true}, 0, nil)
+	want, _, _ := MutationKey("principal-a", "s-key", "req-key", OperationMark, map[string]any{"pinned": true}, 0, nil)
 	if err != nil || key != want {
 		t.Errorf("ReceiptKey = %s, %v; want %s", key, err, want)
 	}

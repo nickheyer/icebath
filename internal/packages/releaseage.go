@@ -34,7 +34,7 @@ func releaseCutoff(cfg *config.Config, now time.Time) time.Time {
 }
 
 // ReleaseAge returns the npm arguments that hold back versions newer than the profile's minimum release age, for features that
-// install Node packages themselves; it returns nil when the hold is off.
+// install Node packages themselves. It returns nil when the hold is off.
 func (h *Packages) ReleaseAge(cfg *config.Config) []string {
 	if cutoff := releaseCutoff(cfg, time.Now()); !cutoff.IsZero() {
 		return []string{"--before=" + cutoff.UTC().Format(time.RFC3339)}
@@ -48,7 +48,7 @@ type exemption struct {
 	versions []string
 }
 
-// parseExemption splits name@v1 || v2 into its package and versions; other shapes are not exemptions.
+// parseExemption splits name@v1 || v2 into its package and versions. Other shapes are not exemptions.
 func parseExemption(entry string) (exemption, bool) {
 	entry = strings.TrimSpace(entry)
 	at := strings.LastIndex(entry, "@")
@@ -245,7 +245,7 @@ func (h *Packages) updateTree(ctx context.Context, cfg *config.Config, runner *R
 				newest = at
 			}
 		}
-		// Only an exempt version younger than the hold needs the exception; the update above already reached older ones.
+		// Only an exempt version younger than the hold needs the exception, since the update above already reached older ones.
 		if newest.IsZero() || !newest.After(cutoff) {
 			continue
 		}
@@ -309,7 +309,7 @@ func (h *Packages) applyExemption(ctx context.Context, cfg *config.Config, runne
 		}
 	}
 	if len(young) == 0 {
-		r.Line(fmt.Sprintf("Updated %s within its release age exception in %s.", e.name, tree), ToneDim)
+		r.Line(fmt.Sprintf("Updated %s within its release age exception in %s.", e.name, tree), ToneDetail)
 		return
 	}
 	slices.Sort(young)

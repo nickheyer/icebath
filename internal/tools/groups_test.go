@@ -157,12 +157,12 @@ func TestRegistryGroupsMergeOrderPrecedence(t *testing.T) {
 // declared sentence, finished with a period, or the plain sentence every external group falls back to.
 func TestGroupNoteTellsWhereAnExternalGroupIsManaged(t *testing.T) {
 	t.Parallel()
-	declared := Group{Title: "sample", Management: ManageExternal, ManagedNote: "Tools from sample are managed on its server settings page."}
-	if !declared.External() || declared.Note() != "Tools from sample are managed on its server settings page." {
+	declared := Group{Title: "sample", Management: ManageExternal, ManagedNote: "Tools from sample are managed with /mcp tools sample."}
+	if !declared.External() || declared.Note() != "Tools from sample are managed with /mcp tools sample." {
 		t.Errorf("declared group = external:%t note:%q", declared.External(), declared.Note())
 	}
 	plain := Group{Title: "remote", Management: ManageExternal}
-	if got := plain.Note(); got != "Tools from remote are managed outside the Tools screen." {
+	if got := plain.Note(); got != "Tools from remote are managed outside /tools." {
 		t.Errorf("Note() with none declared = %q", got)
 	}
 	if inline := (Group{Title: "inline", Sections: []string{"tools.files"}, Link: &GroupLink{ConfigSection: "tools.files"}}); inline.External() {
@@ -189,7 +189,7 @@ func TestTurnUsesGroupManagedNote(t *testing.T) {
 			{Title: "Files", Order: 10, Sections: []string{"tools.files"}},
 			{Title: "Files", Profile: "locked", Order: 10, Management: ManageExternal, ManagedNote: "Files are locked for this profile."},
 			{Title: "github", Management: ManageExternal, ManagedState: "Server-managed",
-				ManagedNote: "Tools from github are managed on its MCP server settings page."},
+				ManagedNote: "Tools from github are managed with /mcp tools github."},
 			{Title: "remote", Management: ManageExternal},
 			{Title: "ext", Management: ManageExternal, ManagedNote: "Manage ext in /extensions"},
 		},
@@ -204,7 +204,7 @@ func TestTurnUsesGroupManagedNote(t *testing.T) {
 	if len(turned.Tools) != 0 || !slices.Equal(turned.Elsewhere, []string{"github"}) {
 		t.Fatalf("Turn(github) tools=%v elsewhere=%v", turned.Tools, turned.Elsewhere)
 	}
-	wantGitHub := "Tools from github are managed on its MCP server settings page."
+	wantGitHub := "Tools from github are managed with /mcp tools github."
 	if turned.Said != wantGitHub || !slices.Equal(turned.Notes, []string{wantGitHub}) {
 		t.Errorf("Turn(github) said=%q notes=%v, want %q", turned.Said, turned.Notes, wantGitHub)
 	}
@@ -216,11 +216,11 @@ func TestTurnUsesGroupManagedNote(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Turn(remote) error = %v", err)
 	}
-	wantRemote := "Tools from remote are managed outside the Tools screen."
+	wantRemote := "Tools from remote are managed outside /tools."
 	if turned.Said != wantRemote {
 		t.Errorf("Turn(remote) said = %q, want %q", turned.Said, wantRemote)
 	}
-	if strings.Contains(turned.Said, "server's settings page") {
+	if strings.Contains(turned.Said, "/mcp") {
 		t.Errorf("Turn(remote) leaked hardcoded MCP copy: %q", turned.Said)
 	}
 

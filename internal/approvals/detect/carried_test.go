@@ -9,15 +9,16 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Verify the lifecycle guard reads a command with the shell state the session's earlier commands left: a kill named through an exported
-// variable (on the line and in a shell's -c string), a function the state defines, and the startup file an exported BASH_ENV names for
-// every shell the command starts are read as the command's own; a line of builtins that start no shell does not read the startup file.
+// Verify the self-protection guard reads a command with the shell state the session's earlier commands left: a kill named through an
+// exported variable (on the line and in a shell's -c string), a function the state defines, and the startup file an exported BASH_ENV
+// names for every shell the command starts are read as the command's own; a line of builtins that start no shell does not read the
+// startup file.
 func TestLifecycleReadsTheCarriedShellState(t *testing.T) {
 	const pid = 424242
 	state := shell.ReadCarried(`declare -x K="kill"` + "\n" + `declare -x SIG="-9"` + "\n" + "stop () \n{ \n    kill -9 424242\n}\n")
 	for _, cmd := range []string{"$K -9 424242", "${K} -TERM 424242", `"$K" $SIG 424242`, "stop", "sh -c '$K -9 424242'"} {
-		if unsafe, _ := ScanLifecycle(cmd, "", "default", pid, nil, state); !unsafe {
-			t.Errorf("ScanLifecycle(%q) with K=kill exported let the kill of the gateway through", cmd)
+		if hit, reason := (Guard{}).Scan(cmd, "", pid, nil, state); hit == "" && reason == "" {
+			t.Errorf("Scan(%q) with K=kill exported let the kill of the server through", cmd)
 		}
 	}
 	dir := t.TempDir()
@@ -26,11 +27,11 @@ func TestLifecycleReadsTheCarriedShellState(t *testing.T) {
 		t.Fatal(err)
 	}
 	state = shell.ReadCarried("declare -x BASH_ENV=" + strs.Quote(startup) + "\n")
-	if unsafe, _ := ScanLifecycle("bash -c 'echo hi'", dir, "default", pid, nil, state); !unsafe {
-		t.Error("a shell the command starts sources the carried BASH_ENV, which kills the gateway, and the guard let it through")
+	if hit, reason := (Guard{}).Scan("bash -c 'echo hi'", dir, pid, nil, state); hit == "" && reason == "" {
+		t.Error("a shell the command starts sources the carried BASH_ENV, which kills the server, and the guard let it through")
 	}
-	if unsafe, reason := ScanLifecycle("cd /tmp && echo hi", dir, "default", pid, nil, state); unsafe {
-		t.Errorf("a line of builtins that start no shell read the carried BASH_ENV: %q", reason)
+	if hit, reason := (Guard{}).Scan("cd /tmp && echo hi", dir, pid, nil, state); hit != "" || reason != "" {
+		t.Errorf("a line of builtins that start no shell read the carried BASH_ENV: %q %q", hit, reason)
 	}
 }
 

@@ -21,6 +21,14 @@ import (
 type service struct {
 	config *config.Config
 	calls  *meet.Meet
+	// The answers of the requests that carried a request ID, one set per RPC, so a request sent again gets the first answer
+	joined  server.Receipts[*googlemeetv1.CallResponse]
+	left    server.Receipts[*googlemeetv1.CallResponse]
+	spoke   server.Receipts[*googlemeetv1.SaidResponse]
+	opened  server.Receipts[*googlemeetv1.SignInResponse]
+	checked server.Receipts[*googlemeetv1.SignInResponse]
+	cleared server.Receipts[*googlemeetv1.SignInResponse]
+	ran     server.Receipts[*googlemeetv1.CommandResponse]
 }
 
 func Register(registry *server.Registry, cfg *config.Config, calls *meet.Meet) {
@@ -120,23 +128,29 @@ func (s *service) Join(ctx context.Context, request *googlemeetv1.JoinRequest) (
 		}
 		joining.Duration = length
 	}
-	told, err := s.calls.JoinAt(ctx, cfg, request.GetNode(), joining)
-	if err != nil {
-		return nil, refused(err)
-	}
-	return &googlemeetv1.CallResponse{Call: Call(cfg, told.Status, told.Node == ""), Said: told.Said, Node: told.Node}, nil
+	return s.joined.Once(ctx, cfg.Profile()+"\x00"+request.GetNode(), request.GetRequestId(), func() (*googlemeetv1.CallResponse, error) {
+		// The join goes on when its caller goes away, so the same request sent again reads the call it asked for instead of a second.
+		told, err := s.calls.JoinAt(context.WithoutCancel(ctx), cfg, request.GetNode(), joining)
+		if err != nil {
+			return nil, refused(err)
+		}
+		return &googlemeetv1.CallResponse{Call: Call(cfg, told.Status, told.Node == ""), Said: told.Said, Node: told.Node}, nil
+	})
 }
 
-func (s *service) Leave(ctx context.Context, request *googlemeetv1.NodeRequest) (*googlemeetv1.CallResponse, error) {
+func (s *service) Leave(ctx context.Context, request *googlemeetv1.LeaveRequest) (*googlemeetv1.CallResponse, error) {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {
 		return nil, err
 	}
-	told, err := s.calls.LeaveAt(ctx, cfg, request.GetNode())
-	if err != nil {
-		return nil, refused(err)
-	}
-	return &googlemeetv1.CallResponse{Call: Call(cfg, told.Status, told.Node == ""), Said: told.Said, Node: told.Node}, nil
+	return s.left.Once(ctx, cfg.Profile()+"\x00"+request.GetNode(), request.GetRequestId(), func() (*googlemeetv1.CallResponse, error) {
+		// The bot leaves when its caller goes away, so the same request sent again reads its answer instead of finding no call.
+		told, err := s.calls.LeaveAt(context.WithoutCancel(ctx), cfg, request.GetNode())
+		if err != nil {
+			return nil, refused(err)
+		}
+		return &googlemeetv1.CallResponse{Call: Call(cfg, told.Status, told.Node == ""), Said: told.Said, Node: told.Node}, nil
+	})
 }
 
 func (s *service) Say(ctx context.Context, request *googlemeetv1.SayRequest) (*googlemeetv1.SaidResponse, error) {
@@ -144,11 +158,14 @@ func (s *service) Say(ctx context.Context, request *googlemeetv1.SayRequest) (*g
 	if err != nil {
 		return nil, err
 	}
-	said, err := s.calls.SayAt(ctx, cfg, request.GetNode(), request.GetText())
-	if err != nil {
-		return nil, refused(err)
-	}
-	return &googlemeetv1.SaidResponse{Said: said}, nil
+	return s.spoke.Once(ctx, cfg.Profile()+"\x00"+request.GetNode(), request.GetRequestId(), func() (*googlemeetv1.SaidResponse, error) {
+		// The text is queued when its caller goes away, so the same request sent again reads its answer instead of queuing it twice.
+		said, err := s.calls.SayAt(context.WithoutCancel(ctx), cfg, request.GetNode(), request.GetText())
+		if err != nil {
+			return nil, refused(err)
+		}
+		return &googlemeetv1.SaidResponse{Said: said}, nil
+	})
 }
 
 func (s *service) Transcript(ctx context.Context, request *googlemeetv1.TranscriptRequest) (*googlemeetv1.TranscriptResponse, error) {
@@ -185,11 +202,15 @@ func (s *service) SignIn(ctx context.Context, request *googlemeetv1.ProfileReque
 	if err != nil {
 		return nil, err
 	}
-	if err := s.calls.SignIn(ctx, cfg); err != nil {
-		return nil, refused(err)
-	}
-	signed, _ := meet.Signed(cfg)
-	return &googlemeetv1.SignInResponse{SignedIn: signed, Said: meet.SigningSaid, Standing: Standing(s.calls.Standing(ctx, cfg))}, nil
+	return s.opened.Once(ctx, cfg.Profile(), request.GetRequestId(), func() (*googlemeetv1.SignInResponse, error) {
+		// The browser opens when its caller goes away, so the same request sent again reads its answer instead of opening another page.
+		ctx := context.WithoutCancel(ctx)
+		if err := s.calls.SignIn(ctx, cfg); err != nil {
+			return nil, refused(err)
+		}
+		signed, _ := meet.Signed(cfg)
+		return &googlemeetv1.SignInResponse{SignedIn: signed, Said: meet.SigningSaid, Standing: Standing(s.calls.Standing(ctx, cfg))}, nil
+	})
 }
 
 func (s *service) SignedIn(ctx context.Context, request *googlemeetv1.ProfileRequest) (*googlemeetv1.SignInResponse, error) {
@@ -197,11 +218,14 @@ func (s *service) SignedIn(ctx context.Context, request *googlemeetv1.ProfileReq
 	if err != nil {
 		return nil, err
 	}
-	signed, err := s.calls.SignedIn(ctx, cfg)
-	if err != nil {
-		return nil, refused(err)
-	}
-	return &googlemeetv1.SignInResponse{SignedIn: signed, Said: meet.SignedSaid(signed), Standing: Standing(s.calls.Standing(ctx, cfg))}, nil
+	return s.checked.Once(ctx, cfg.Profile(), request.GetRequestId(), func() (*googlemeetv1.SignInResponse, error) {
+		ctx := context.WithoutCancel(ctx)
+		signed, err := s.calls.SignedIn(ctx, cfg)
+		if err != nil {
+			return nil, refused(err)
+		}
+		return &googlemeetv1.SignInResponse{SignedIn: signed, Said: meet.SignedSaid(signed), Standing: Standing(s.calls.Standing(ctx, cfg))}, nil
+	})
 }
 
 func (s *service) SignOut(ctx context.Context, request *googlemeetv1.ProfileRequest) (*googlemeetv1.SignInResponse, error) {
@@ -209,10 +233,12 @@ func (s *service) SignOut(ctx context.Context, request *googlemeetv1.ProfileRequ
 	if err != nil {
 		return nil, err
 	}
-	if err := s.calls.SignOut(cfg); err != nil {
-		return nil, refused(err)
-	}
-	return &googlemeetv1.SignInResponse{Said: meet.SignedOutSaid, Standing: Standing(s.calls.Standing(ctx, cfg))}, nil
+	return s.cleared.Once(ctx, cfg.Profile(), request.GetRequestId(), func() (*googlemeetv1.SignInResponse, error) {
+		if err := s.calls.SignOut(cfg); err != nil {
+			return nil, refused(err)
+		}
+		return &googlemeetv1.SignInResponse{Said: meet.SignedOutSaid, Standing: Standing(s.calls.Standing(context.WithoutCancel(ctx), cfg))}, nil
+	})
 }
 
 // Executes a /meet command invoked from the local app.
@@ -221,9 +247,12 @@ func (s *service) Command(ctx context.Context, request *googlemeetv1.CommandRequ
 	if err != nil {
 		return nil, err
 	}
-	said, err := words.Run(ctx, s.calls, cfg, request.GetLine(), surface.Local, request.GetSession())
-	if err != nil {
-		return nil, refused(err)
-	}
-	return &googlemeetv1.CommandResponse{Said: said}, nil
+	return s.ran.Once(ctx, cfg.Profile(), request.GetRequestId(), func() (*googlemeetv1.CommandResponse, error) {
+		// The command goes on when its caller goes away, so the same request sent again reads its answer instead of running twice.
+		said, err := words.Run(context.WithoutCancel(ctx), s.calls, cfg, request.GetLine(), surface.Local, request.GetSession())
+		if err != nil {
+			return nil, refused(err)
+		}
+		return &googlemeetv1.CommandResponse{Said: said}, nil
+	})
 }

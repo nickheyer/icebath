@@ -229,11 +229,6 @@ func nvidiaFromAdapters(adapters []GPU) []NvidiaGPU {
 	return out
 }
 
-// NvidiaN1X reports whether an NVML-packed PCI ID is in NVIDIA's N1X range.
-func NvidiaN1X(id uint32) bool {
-	return n1x(id)
-}
-
 // Markers in CPU, device-tree and GPU names that identify NVIDIA Spark systems.
 const rtxSparkMarker = "N1X"
 

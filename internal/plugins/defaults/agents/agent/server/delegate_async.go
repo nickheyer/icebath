@@ -1409,14 +1409,7 @@ func (a *Agent) unitLines(cfg *config.Config, r *record, results []*entry, total
 			goal = r.Goals[i]
 		}
 		truncated := e.Truncated || e.ExitReason == "max_iterations"
-		icon := "✗"
-		switch {
-		case truncated:
-			icon = "⚠"
-		case done(e.Status):
-			icon = "✓"
-		}
-		header := fmt.Sprintf("--- %s TASK %d/%d", icon, e.TaskIndex+1, max(n, e.TaskIndex+1))
+		header := fmt.Sprintf("--- TASK %d/%d", e.TaskIndex+1, max(n, e.TaskIndex+1))
 		if goal != "" {
 			header += ": " + goal
 		}

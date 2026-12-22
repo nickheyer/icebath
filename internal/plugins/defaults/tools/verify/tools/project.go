@@ -52,6 +52,7 @@ func (r *registrant) project() tools.Def {
 			"ready_timeout": tools.Property("number", "Maximum wait time for the started app to respond, in seconds"),
 		}),
 		Handler:  r.verify,
+		Returns:  tools.Shape(verified{}),
 		Check:    func(env *tools.Env) bool { return r.lacks(env) == "" },
 		Lacks:    r.lacks,
 		Effect:   tools.MayChange,
@@ -190,22 +191,25 @@ func (r *registrant) verify(ctx context.Context, call *tools.Call) string {
 	return tools.JSON(answer(report, notes))
 }
 
+// verified is the result of verify_project: the project root, where its recipe came from, the recipe and what running it did.
+type verified struct {
+	Root     string          `json:"root"`
+	Source   string          `json:"source"`
+	Saved    string          `json:"saved,omitempty"`
+	Recipe   *recipes.Recipe `json:"recipe"`
+	OK       bool            `json:"ok"`
+	Result   *recipes.Result `json:"result,omitempty"`
+	Note     string          `json:"note,omitempty"`
+	Approval string          `json:"approval,omitempty"`
+}
+
 // answer formats a Run report and approval notes as the JSON tool response.
-func answer(report *Report, notes []string) any {
+func answer(report *Report, notes []string) verified {
 	source := "detected"
 	if report.Manifest {
 		source = "manifest"
 	}
-	out := struct {
-		Root     string          `json:"root"`
-		Source   string          `json:"source"`
-		Saved    string          `json:"saved,omitempty"`
-		Recipe   *recipes.Recipe `json:"recipe"`
-		OK       bool            `json:"ok"`
-		Result   *recipes.Result `json:"result,omitempty"`
-		Note     string          `json:"note,omitempty"`
-		Approval string          `json:"approval,omitempty"`
-	}{Root: report.Root, Source: source, Saved: report.Saved, Recipe: report.Recipe, OK: report.OK(), Result: report.Result,
+	out := verified{Root: report.Root, Source: source, Saved: report.Saved, Recipe: report.Recipe, OK: report.OK(), Result: report.Result,
 		Approval: strings.Join(notes, " ")}
 	if !report.OK() {
 		out.Note = fmt.Sprintf("Not every step passed. Read the outputTail for %s, repair the code, and run it again.", failed(report.Result))

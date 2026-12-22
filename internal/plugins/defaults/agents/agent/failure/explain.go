@@ -4,11 +4,12 @@ import (
 	"cmp"
 	"strings"
 
+	agentconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/config"
 	"github.com/nickheyer/icebath/v2/internal/sessions/fault"
 )
 
 // noReply prefixes explanations appended when a turn ends without an answer.
-const noReply = "⚠ No reply: "
+const noReply = "No reply: "
 
 // explained returns the explainer for an exact turn exit reason, naming model, and reports whether the exit has an explainer.
 func explained(exit, model string) (string, bool) {
@@ -46,7 +47,8 @@ var prefixed = []struct {
 	words  string
 }{
 	{ExitInterrupted, "the request was interrupted before a reply came. Send “continue” to try again."},
-	{ExitSteps, "the step limit was reached before a final answer. Send “continue” to keep going, or raise Max steps under Agent in /settings."},
+	{ExitSteps, "the step limit was reached before a final answer. Send “continue” to keep going, or raise " + agentconfig.MaxTurns +
+		" in /settings."},
 	{ExitErrorNearSteps, "an error came up near the step limit before a final answer. Check the tool output above, then send “continue”."},
 	{ExitRepeated, "the reply kept failing with repeated errors and was stopped instead of retrying forever. Check the errors above, then " +
 		"send “continue” to try again."},
@@ -81,11 +83,11 @@ func unsaved(cause fault.Cause) string {
 			"any database files while processes are running."
 	case fault.CauseCorrupt:
 		return "the reply stopped because the session database reported damage, and the session would be lost at the next " +
-			"start. Freeing disk space will not help. Repair the database in /storage, or restore a backup in /backups, then send your " +
-			"message again."
+			"start. Freeing disk space will not help. Repair the database with /storage repair, or restore a backup with /backups restore, " +
+			"then send your message again."
 	case fault.CauseIndex:
 		return "the reply stopped because the session search index is damaged and could not be quarantined, so this message was " +
-			"not saved. The messages themselves are intact, so do not restore a backup. Rebuild the index with Repair in /storage, or " +
+			"not saved. The messages themselves are intact, so do not restore a backup. Rebuild the index with /storage repair, or " +
 			"restart icebath, which rebuilds it when it opens the store, then send your message again."
 	case fault.CauseDisk:
 		return "icebath couldn't save this session to disk, so it stopped rather than lose your messages. The disk is probably full: " +
@@ -96,8 +98,8 @@ func unsaved(cause fault.Cause) string {
 
 // Default persistence failure explanation when no specific fault cause is known.
 const unsavedDefault = "icebath couldn't save this session, so it stopped rather than lose your messages. The drive may be out of space, " +
-	"or another icebath process may lock the database. Close other icebath windows and run /doctor to check storage, then send your " +
-	"message again."
+	"or another icebath process may lock the database. Stop the other icebath processes that use this profile and run /doctor to check " +
+	"storage, then send your message again."
 
 // Explain returns an explanatory note for an incomplete or failed turn, or "" for normal text responses or self-explanatory exits.
 func Explain(exit string, cause fault.Cause, model string) string {

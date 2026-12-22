@@ -62,13 +62,14 @@ func Run(ctx context.Context, calls *meet.Meet, profile *config.Config, line, pl
 	switch verb {
 	case "signin", "signed", "done", "signout":
 		if !local {
-			return "", errors.New("Google sign-in must be configured locally. Run /meet " + verb + " in icebath.")
+			return "", errors.New("The meeting bot's Google sign-in is managed from an icebath client, never from a chat app. Send /meet " +
+				verb + " from your icebath client.")
 		}
 	case "status", "show":
 	default:
 		if !local && !profile.GetBool(meetconfig.FromChats) {
-			return "", errors.New("Controlling calls from chat apps is disabled for this profile. Enable Join from chat apps in local " +
-				"Google Meet settings.")
+			return "", errors.New("Controlling calls from chat apps is turned off for this profile. Turn on " + meetconfig.FromChats +
+				" from your icebath client to allow it.")
 		}
 	}
 	switch verb {
@@ -121,7 +122,7 @@ func Run(ctx context.Context, calls *meet.Meet, profile *config.Config, line, pl
 			return "", err
 		}
 		if told.Status.State == meet.Left {
-			return "The bot is no longer active in that call; marked call as ended.", nil
+			return "The bot is no longer active in that call, so the call is marked as ended.", nil
 		}
 		return "Leaving the call shortly (" + strs.Count(told.Status.Lines, "line") + " transcribed).", nil
 	case "calls", "list":

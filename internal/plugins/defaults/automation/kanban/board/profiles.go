@@ -127,7 +127,7 @@ func (p Pins) Follow(ctx context.Context, cfg *config.Config, change provider.Ch
 // removed, with to empty: a pin naming the provider takes its new name, or is cleared, model and provider both, so the task runs on its
 // assignee's default model, as a session's pick of a removed provider is dropped. Its other settings stay as they are. It covers active
 // and archived boards, as Rename does, records the change in each task's log and tells the task's hooks of it, and reports how many
-// tasks of active boards changed; following the same change again changes nothing.
+// tasks of active boards changed. Following the same change again changes nothing.
 func (b *Boards) FollowProvider(ctx context.Context, profile, from, to string) (int, error) {
 	if profile == "" || from == "" || from == to {
 		return 0, nil

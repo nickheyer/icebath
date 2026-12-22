@@ -11,7 +11,6 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/gateway"
 	"github.com/nickheyer/icebath/v2/internal/models"
 	agentconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/config"
-	agentlaunch "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/launch"
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	sessionsserver "github.com/nickheyer/icebath/v2/internal/sessions/server"
 	"github.com/nickheyer/icebath/v2/internal/tools"
@@ -58,7 +57,7 @@ func TestChoicesOfTheChatAreSaidAsWritten(t *testing.T) {
 	cfg := config.New(t.TempDir())
 	cfg.Register(config.Sections{{Key: agentconfig.Key, Title: "Agent", Settings: []config.Setting{
 		{Key: agentconfig.ReasoningEffort, Title: "Reasoning effort", Default: ""},
-		{Key: agentconfig.BusyInputMode, Title: "Enter while busy", Default: agentconfig.BusySteer},
+		{Key: agentconfig.BusyInputMode, Title: "Messages while busy", Default: agentconfig.BusySteer},
 	}}})
 	// Wire minimal registries so ownEffort can resolve session routes.
 	providers := &provider.Registry{}
@@ -100,24 +99,43 @@ func TestChoicesOfTheChatAreSaidAsWritten(t *testing.T) {
 // Verify that a busy notice becomes the chat event with the tip for its outcome, that an editor's own commands get its answer, and
 // that the /diff mode words, the nudge kinds, and the compaction triggers read as written.
 func TestBusyTipsEditorActionsAndWords(t *testing.T) {
-	for notice, want := range map[string]gateway.Event{
-		agentlaunch.Queued:                   {Taken: gateway.TakenQueued, Tip: queuedTip},
-		agentlaunch.Stopping:                 {Taken: gateway.TakenStopping, Tip: stoppingTip},
-		agentlaunch.Redirected:               {Taken: gateway.TakenRedirected, Tip: redirectedTip},
-		agentlaunch.Steered + "fix the test": {Taken: gateway.TakenSteered, Tip: steeredTip},
+	for kind, want := range map[agentv1.NoticeKind]gateway.Event{
+		agentv1.NoticeKind_NOTICE_KIND_QUEUED:     {Taken: gateway.TakenQueued, Tip: queuedTip},
+		agentv1.NoticeKind_NOTICE_KIND_STOPPING:   {Taken: gateway.TakenStopping, Tip: stoppingTip},
+		agentv1.NoticeKind_NOTICE_KIND_REDIRECTED: {Taken: gateway.TakenRedirected, Tip: redirectedTip},
+		agentv1.NoticeKind_NOTICE_KIND_STEERED:    {Taken: gateway.TakenSteered, Tip: steeredTip},
 	} {
-		got, shown := chatEvent(&agentv1.WatchResponse{Event: &agentv1.WatchResponse_Notice{Notice: notice}})
+		notice := &agentv1.Notice{Kind: kind, Text: takenWords(lang.English(), kind, "fix the test"), Steered: "fix the test"}
+		got, shown := chatEvent(notedEvent(notice))
 		if !shown || got.Taken != want.Taken || got.Tip != want.Tip {
-			t.Errorf("chatEvent(%q) = %q with the tip %q, shown %v, want %q with the tip %q", notice, got.Taken, got.Tip, shown, want.Taken,
+			t.Errorf("chatEvent(%s) = %q with the tip %q, shown %v, want %q with the tip %q", kind, got.Taken, got.Tip, shown, want.Taken,
 				want.Tip)
 		}
+	}
+	// A failure and a warning reach a chat marked as the server's own words there, and a command's answer is short.
+	for notice, want := range map[*agentv1.Notice]gateway.Event{
+		{Kind: agentv1.NoticeKind_NOTICE_KIND_FAILED, Text: "The provider failed."}: {Notice: "✗ The provider failed.", Failed: true, Warning: true},
+		{Kind: agentv1.NoticeKind_NOTICE_KIND_WARNING, Text: "A fallback answers."}: {Notice: "⚠ A fallback answers.", Warning: true},
+		{Kind: agentv1.NoticeKind_NOTICE_KIND_ANSWERED, Text: answeredText("/x", "Done."), Command: "/x"}: {Notice: answeredText("/x", "Done."),
+			Short: true},
+		{Kind: agentv1.NoticeKind_NOTICE_KIND_REFUSED, Text: answeredText("/x", "No."), Command: "/x"}: {Notice: answeredText("/x", "✗ No."),
+			Short: true},
+	} {
+		got, shown := chatEvent(notedEvent(notice))
+		if !shown || got.Notice != want.Notice || got.Failed != want.Failed || got.Warning != want.Warning || got.Short != want.Short {
+			t.Errorf("chatEvent(%s %q) = %+v, want %+v", notice.GetKind(), notice.GetText(), got, want)
+		}
+	}
+	if words := takenWords(lang.English(), agentv1.NoticeKind_NOTICE_KIND_STEERED, "fix the test"); words != "The agent reads your message at "+
+		"its next step: “fix the test”." {
+		t.Errorf("steered words = %q", words)
 	}
 	if want := "💡 Tip: your message was queued rather than interrupting the reply. Send /busy interrupt to make new messages interrupt " +
 		"the reply right away, or /busy status to see the current mode. This tip shows once."; queuedTip != want {
 		t.Errorf("queued tip = %q, want %q", queuedTip, want)
 	}
 	answer, own := editorAnswer("  /Fork now")
-	if want := "✗ /fork is your editor's action here: use its fork session action to continue in a copy of this session."; !own || answer != want {
+	if want := "/fork is your editor's action here: use its fork session action to continue in a copy of this session."; !own || answer != want {
 		t.Errorf("editorAnswer(/Fork now) = %q, %v, want %q", answer, own, want)
 	}
 	for _, text := range []string{"/model", "fork", "/branches"} {

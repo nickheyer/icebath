@@ -16,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
@@ -26,6 +27,7 @@ import (
 	sessionsserver "github.com/nickheyer/icebath/v2/internal/sessions/server"
 	"github.com/nickheyer/icebath/v2/internal/tools"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
+	toolsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/tools/v1"
 	"github.com/nickheyer/icebath/v2/pkg/lang"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
@@ -174,6 +176,19 @@ func counted(r *http.Request, name string, otherwise, most int) int {
 		return otherwise
 	}
 	return min(n, most)
+}
+
+// typedResult is a typed tool result in its protobuf JSON form, with the field names of icebath.tools.v1.ToolResult, or nil when
+// there is none.
+func typedResult(result *toolsv1.ToolResult) json.RawMessage {
+	if result == nil {
+		return nil
+	}
+	encoded, err := (protojson.MarshalOptions{UseProtoNames: true}).Marshal(result)
+	if err != nil {
+		return nil
+	}
+	return encoded
 }
 
 // registry returns the tool registry, or nil when tools are unconfigured.
@@ -621,7 +636,7 @@ func (a *API) patchSession(w http.ResponseWriter, r *http.Request, cfg *config.C
 }
 
 // deleteSession deletes a session lineage with optional receipted idempotency and keep_pinned checks.
-// Deleting an already absent session returns already_absent: true; sessions in other profiles return 404.
+// Deleting an already absent session returns already_absent: true, and sessions in other profiles return 404.
 func (a *API) deleteSession(w http.ResponseWriter, r *http.Request, cfg *config.Config) error {
 	fenced, err := queryFences(r)
 	if err != nil {
@@ -698,6 +713,9 @@ func messageTold(session string, message *sessionsv1.Message) map[string]any {
 	if message.GetToolCallId() != "" {
 		out["tool_call_id"], out["tool_name"] = message.GetToolCallId(), message.GetToolName()
 	}
+	if result := typedResult(message.GetResult()); result != nil {
+		out["tool_result"] = result
+	}
 	if calls := message.GetToolCalls(); len(calls) > 0 {
 		told := make([]any, 0, len(calls))
 		for _, call := range calls {
@@ -710,7 +728,6 @@ func messageTold(session string, message *sessionsv1.Message) map[string]any {
 						"origin":        enumName(label.GetOrigin().String(), "TOOL_ORIGIN_"),
 						"app":           label.GetApp(),
 						"action":        label.GetAction(),
-						"emoji":         label.GetEmoji(),
 						"icon":          enumName(label.GetIcon().String(), "TOOL_ICON_"),
 						"badge":         label.GetBadge(),
 						"text":          label.GetText(),
@@ -1222,8 +1239,13 @@ func (a *API) sessionChatStream(w http.ResponseWriter, r *http.Request, cfg *con
 					if step.Message.GetFailed() {
 						name = "tool.failed"
 					}
-					out.send(name, map[string]any{"message_id": message, "tool_name": step.Message.GetToolName(),
-						"tool_call_id": step.Message.GetToolCallId(), "failed": step.Message.GetFailed()})
+					done := map[string]any{"message_id": message, "tool_name": step.Message.GetToolName(),
+						"tool_call_id": step.Message.GetToolCallId(), "failed": step.Message.GetFailed()}
+					// The event carries the result typed as the stored message is, so a client shows it without reading the transcript.
+					if result := typedResult(said.GetResult()); result != nil {
+						done["tool_result"] = result
+					}
+					out.send(name, done)
 				}
 			}
 		}

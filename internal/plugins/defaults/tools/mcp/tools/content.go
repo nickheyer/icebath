@@ -25,8 +25,8 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/tools"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
+	"github.com/nickheyer/icebath/v2/pkg/safetext"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
-	"github.com/nickheyer/icebath/v2/pkg/term"
 )
 
 const (
@@ -218,9 +218,9 @@ func resourceName(uri, mimeType string) string {
 
 // details formats metadata for a content block notice, preserving exact URIs while stripping TAG characters elsewhere.
 func details(block *mcp.ContentBlock, kind string) string {
-	parts := []string{"type=" + term.StripTags(kind)}
+	parts := []string{"type=" + safetext.StripTags(kind)}
 	if block.MimeType != "" {
-		parts = append(parts, "mimeType="+term.StripTags(block.MimeType))
+		parts = append(parts, "mimeType="+safetext.StripTags(block.MimeType))
 	}
 	uri := block.URI
 	if uri == "" && block.Resource != nil {
@@ -233,7 +233,7 @@ func details(block *mcp.ContentBlock, kind string) string {
 		parts = append(parts, fmt.Sprintf("size=%d", *block.Size))
 	}
 	if block.Name != "" {
-		parts = append(parts, "name="+term.StripTags(block.Name))
+		parts = append(parts, "name="+safetext.StripTags(block.Name))
 	}
 	return strings.Join(parts, ", ")
 }
@@ -245,10 +245,10 @@ func (r *rendering) resource(block *mcp.ContentBlock) string {
 			return ""
 		}
 		detail := "uri=" + exact(block.URI, "resource uri")
-		if name := term.StripTags(block.Name); name != "" {
+		if name := safetext.StripTags(block.Name); name != "" {
 			detail += ", name=" + name
 		}
-		if mimeType := term.StripTags(block.MimeType); mimeType != "" {
+		if mimeType := safetext.StripTags(block.MimeType); mimeType != "" {
 			detail += ", mimeType=" + mimeType
 		}
 		return fmt.Sprintf("[MCP resource link: %s. Fetch it with %s]", detail, ToolName(r.server, "read_resource"))
@@ -259,12 +259,12 @@ func (r *rendering) resource(block *mcp.ContentBlock) string {
 	}
 	r.used(res.Meta)
 	if res.Text != nil {
-		return term.StripTags(*res.Text)
+		return safetext.StripTags(*res.Text)
 	}
 	if res.Blob == nil {
 		return ""
 	}
-	uri, mimeType := term.StripTags(res.URI), term.StripTags(res.MimeType)
+	uri, mimeType := safetext.StripTags(res.URI), safetext.StripTags(res.MimeType)
 	label := cmp.Or(mimeType, uri)
 	raw, notice := r.decode(*res.Blob, "embedded resource")
 	if raw == nil {
@@ -290,7 +290,7 @@ func (r *rendering) blocks(content []*mcp.ContentBlock, attach bool) (string, in
 			continue
 		}
 		if block.Text != "" {
-			parts = append(parts, term.StripTags(block.Text))
+			parts = append(parts, safetext.StripTags(block.Text))
 			if strings.TrimSpace(block.Text) != "" {
 				usable++
 			}
@@ -334,9 +334,9 @@ func (r *rendering) result(ctx context.Context, env *tools.Env, result *mcp.Call
 			switch {
 			case block == nil:
 			case block.Text != "":
-				b.WriteString(term.StripTags(block.Text))
+				b.WriteString(safetext.StripTags(block.Text))
 			case block.Resource != nil && block.Resource.Text != nil:
-				b.WriteString(term.StripTags(*block.Resource.Text))
+				b.WriteString(safetext.StripTags(*block.Resource.Text))
 			}
 		}
 		return tools.ErrorResult(errors.New(mcp.Redact(r.truncate(cmp.Or(b.String(), "MCP tool returned an error")))))

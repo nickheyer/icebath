@@ -401,7 +401,7 @@ func TestALongPathSegmentIsMaskedUniformly(t *testing.T) {
 		"https://hooks.example.com/sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdefXY": {"https://hooks.example.com/***",
 			"https://hooks.example.com/***"},
 		"https://example.org/a b/" + strings.Repeat("%41", 11): {"https://example.org/a b/***", "https://example.org/a b/***"},
-		"${BASE}/日本語の記事の名前?x=1":                               {"${BASE}/日本語の記事の名前", "${BASE}/日本語の記事の名前?x=1"},
+		"${BASE}/日本語の記事の名前?x=1":                                {"${BASE}/日本語の記事の名前", "${BASE}/日本語の記事の名前?x=1"},
 		"https://example.org/wiki/Go_(lang)/abcdefghijklmnopqrstuvwxyz0123456789|x": {"https://example.org/wiki/Go_(lang)/***",
 			"https://example.org/wiki/Go_(lang)/***"},
 		// Regression: malformed URL with "/" in password and regex metacharacter "$" must still strip credentials.

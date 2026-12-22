@@ -2,19 +2,39 @@ syntax = "proto3";
 
 package icebath.references.v1;
 
+import "icebath/options/v1/options.proto";
+
+// Completes @-references in session prompts and previews the pull requests and issues that links point to.
 service ReferencesService {
   // Autocompletes an @-reference token in a session prompt with matching prefixes or prefix values (e.g., workspace paths after @file:).
-  rpc Complete(CompleteRequest) returns (CompleteResponse);
-  // Lists supported @-reference prefixes for a profile in display order along with descriptions.
-  rpc Prefixes(PrefixesRequest) returns (PrefixesResponse);
-  // Previews a GitHub pull request for a link card: title, state, branches, author, change counts and a short excerpt.
-  rpc PullRequest(PullRequestRequest) returns (PullRequestResponse);
-  // Previews a Linear issue for a link card: title, state, priority, team, assignee, labels and a short excerpt.
-  rpc Issue(IssueRequest) returns (IssueResponse);
+  rpc Complete(CompleteRequest) returns (CompleteResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Lists supported @-reference prefixes for a profile in registration order along with descriptions.
+  rpc Prefixes(PrefixesRequest) returns (PrefixesResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Writes a path as the reference that attaches it, quoted the way references are read back, for a client that inserts a dropped
+  // or picked file or folder into a message.
+  rpc Reference(ReferenceRequest) returns (ReferenceResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Previews a GitHub pull request a link points to: title, state, branches, author, change counts and a short excerpt.
+  rpc PullRequest(PullRequestRequest) returns (PullRequestResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Previews a Linear issue a link points to: title, state, priority, team, assignee, labels and a short excerpt.
+  rpc Issue(IssueRequest) returns (IssueResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
 }
 
+// Asks for completions of an @-reference token.
 message CompleteRequest {
-  // Target profile name; defaults to the terminal's active profile if empty.
+  // Target profile name. Empty means the window's profile, or else the server's active profile.
   string profile = 1;
   // Target session ID, or empty for a new unsaved session.
   string session_id = 2;
@@ -22,7 +42,7 @@ message CompleteRequest {
   string word = 3;
   // Working directory path used when session_id is unknown to the server.
   string directory = 4;
-  // Maximum number of completion suggestions; defaults to 30 when zero.
+  // Maximum number of completion suggestions. Zero means 30.
   int32 limit = 5;
 }
 
@@ -30,17 +50,21 @@ message CompleteRequest {
 message Offer {
   // Replacement text inserted for the token, such as "@file:src/main.go".
   string text = 1;
-  // Display label in the completion list; defaults to text if empty.
+  // The candidate's short label, such as a prefix's example syntax. Empty when it is the same as text.
   string display = 2;
-  // Secondary metadata shown alongside the label, such as file size or commit subject.
+  // Secondary detail about the candidate, such as file size or commit subject.
   string meta = 3;
 }
 
+// Completions of an @-reference token.
 message CompleteResponse {
+  // Candidates for the token.
   repeated Offer offers = 1;
 }
 
+// Asks for the @-reference prefixes of a profile.
 message PrefixesRequest {
+  // Target profile name. Empty means the window's profile, or else the server's active profile.
   string profile = 1;
 }
 
@@ -58,34 +82,43 @@ message Prefix {
   string from = 5;
 }
 
+// The @-reference prefixes of a profile.
 message PrefixesResponse {
+  // Prefixes in registration order.
   repeated Prefix prefixes = 1;
   // Indicates whether @-reference expansion is enabled in profile settings.
   bool enabled = 2;
 }
 
+// Asks for the preview of a GitHub pull request.
 message PullRequestRequest {
-  // Target profile name, whose GitHub credentials answer; defaults to the terminal's active profile if empty.
+  // Target profile, which lends its GitHub credentials. Empty means the window's profile, or else the server's active profile.
   string profile = 1;
   // Repository owner, such as "octocat".
   string owner = 2;
   // Repository name, such as "hello-world".
   string repo = 3;
+  // Pull request number.
   int64 number = 4;
-  // Pasted pull request link, such as "https://github.com/octocat/hello-world/pull/12"; read when owner, repo and number are empty.
+  // Pasted pull request link, such as "https://github.com/octocat/hello-world/pull/12". It is read when owner, repo and number are empty.
   string link = 5;
 }
 
-// Pull request preview for a link card.
+// Preview of a GitHub pull request.
 message PullRequestResponse {
-  // Canonical owner and repository, which differ from the request when the repository moved.
+  // Canonical repository owner, which differs from the request when the repository moved.
   string owner = 1;
+  // Canonical repository name, which differs from the request when the repository moved.
   string repo = 2;
+  // Pull request number.
   int64 number = 3;
+  // Pull request title.
   string title = 4;
   // One of "open", "draft", "merged" or "closed".
   string state = 5;
+  // True for a draft pull request.
   bool draft = 6;
+  // True once the pull request was merged.
   bool merged = 7;
   // Branch the changes come from.
   string head_ref = 8;
@@ -95,12 +128,15 @@ message PullRequestResponse {
   string author = 10;
   // Plain-text excerpt of the description with markup removed, at most 280 characters.
   string excerpt = 11;
+  // Link to the pull request on GitHub.
   string url = 12;
   // True when the repository is private.
   bool private = 13;
-  // Lines added and removed and files changed, absent when GitHub did not report them.
+  // Lines added, absent when GitHub did not report them.
   optional int64 additions = 14;
+  // Lines removed, absent when GitHub did not report them.
   optional int64 deletions = 15;
+  // Files changed, absent when GitHub did not report them.
   optional int64 changed_files = 16;
   // Last update time as GitHub reported it (RFC 3339).
   string updated_at = 17;
@@ -108,49 +144,70 @@ message PullRequestResponse {
   bool stale = 18;
 }
 
+// Asks for the preview of a Linear issue.
 message IssueRequest {
-  // Target profile name, whose LINEAR_API_KEY answers; defaults to the terminal's active profile if empty.
+  // Target profile, which lends its LINEAR_API_KEY. Empty means the window's profile, or else the server's active profile.
   string profile = 1;
   // Linear workspace URL key, such as "acme" in https://linear.app/acme/issue/ENG-12.
   string workspace = 2;
   // Issue identifier, such as "ENG-12".
   string identifier = 3;
-  // Pasted issue link, such as "https://linear.app/acme/issue/ENG-12/title"; read when workspace and identifier are empty.
+  // Pasted issue link, such as "https://linear.app/acme/issue/ENG-12/title". It is read when workspace and identifier are empty.
   string link = 4;
 }
 
-// Label shown on an issue preview.
+// Label of an issue.
 message IssueLabel {
+  // Label name.
   string name = 1;
-  // Hex color such as "#5e6ad2", or empty when Linear gave none.
-  string color = 2;
 }
 
-// Linear issue preview for a link card.
+// Preview of a Linear issue.
 message IssueResponse {
-  // Canonical workspace URL key and identifier, which differ from the request when the issue moved teams.
+  // Canonical workspace URL key, which differs from the request when the issue moved teams.
   string workspace = 1;
+  // Canonical issue identifier, which differs from the request when the issue moved teams.
   string identifier = 2;
+  // Issue title.
   string title = 3;
   // Workflow state name, such as "In Progress".
   string state_name = 4;
   // One of "triage", "backlog", "unstarted", "started", "completed" or "canceled".
   string state_type = 5;
-  string state_color = 6;
   // 0 for no priority, then 1 (urgent) to 4 (low).
   int32 priority = 7;
+  // Name of the priority, such as "Urgent".
   string priority_label = 8;
+  // Name of the assignee, or empty when unassigned.
   string assignee = 9;
+  // Key of the issue's team, such as "ENG".
   string team_key = 10;
+  // Name of the issue's team.
   string team_name = 11;
+  // Name of the project the issue belongs to, or empty.
   string project_name = 12;
   // At most three labels.
   repeated IssueLabel labels = 13;
   // Plain-text excerpt of the description with markup removed, at most 280 characters.
   string excerpt = 14;
+  // Link to the issue on Linear.
   string url = 15;
   // Last update time as Linear reported it (RFC 3339).
   string updated_at = 16;
   // True when Linear's rate limit kept the lookup from going out and the last known preview answered instead.
   bool stale = 17;
+}
+
+// Asks for the reference text of a path.
+message ReferenceRequest {
+  // Path as the client has it, absolute or relative to the session's folder.
+  string path = 1;
+  // True for a folder, written as an @folder reference ending in "/", else an @file reference.
+  bool folder = 2;
+}
+
+// The reference text of a path.
+message ReferenceResponse {
+  // The reference, such as @file:notes/a.txt or @folder:`My Notes/`.
+  string text = 1;
 }

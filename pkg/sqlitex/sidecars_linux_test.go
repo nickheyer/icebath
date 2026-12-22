@@ -40,9 +40,9 @@ func TestDeletedSidecarHoldersFindsThisProcess(t *testing.T) {
 		t.Errorf("OwnDeletedSidecars = (%v, %v); expected current process only", own, err)
 	}
 	var held *HeldGeneration
-	if err := RefuseDeletedGeneration(path); !errors.As(err, &held) || held.Path != path || !heldBy(held.Holders) ||
+	if err := refuseDeletedGeneration(path); !errors.As(err, &held) || held.Path != path || !heldBy(held.Holders) ||
 		!strings.Contains(err.Error(), strconv.Itoa(os.Getpid())) {
-		t.Errorf("RefuseDeletedGeneration = %v; expected *HeldGeneration naming current process", err)
+		t.Errorf("refuseDeletedGeneration = %v; expected *HeldGeneration naming current process", err)
 	}
 	if now, ok := IdentityAt(path + "-wal"); ok && now == before {
 		t.Errorf("unlinked WAL %v reappeared at path", before)
@@ -64,8 +64,8 @@ func TestDeletedSidecarHoldersThroughALinkedFolder(t *testing.T) {
 	if err != nil || !heldBy(holders) {
 		t.Fatalf("DeletedSidecarHolders via %s = (%v, %v); expected current process", alias, holders, err)
 	}
-	if err := RefuseDeletedGeneration(path); !errors.As(err, new(*HeldGeneration)) {
-		t.Errorf("RefuseDeletedGeneration via symlinked dir = %v; expected *HeldGeneration", err)
+	if err := refuseDeletedGeneration(path); !errors.As(err, new(*HeldGeneration)) {
+		t.Errorf("refuseDeletedGeneration via symlinked dir = %v; expected *HeldGeneration", err)
 	}
 }
 

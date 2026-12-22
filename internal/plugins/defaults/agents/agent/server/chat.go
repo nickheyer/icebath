@@ -94,7 +94,7 @@ func (a *Agent) storeOwn(ctx context.Context, r *run, values map[string]any) (*s
 		return nil, err
 	}
 	if said != "" {
-		a.tell(r, "✓ "+said)
+		a.tell(r, said)
 	}
 	return stored, nil
 }
@@ -294,7 +294,7 @@ func (a *Agent) SetBusy(ctx context.Context, id, mode string, clear bool) (strin
 		case agentconfig.BusyQueue, agentconfig.BusySteer, agentconfig.BusyInterrupt:
 			value = mode
 		default:
-			return "", errors.New("Enter while busy must be queue, steer or interrupt.")
+			return "", errors.New("Messages while busy must be queue, steer or interrupt.")
 		}
 	}
 	if err := a.keepOwn(ctx, r, map[string]any{agentconfig.BusyInputMode: value}); err != nil {
@@ -302,9 +302,9 @@ func (a *Agent) SetBusy(ctx context.Context, id, mode string, clear bool) (strin
 	}
 	now := a.shownBusy(r)
 	if clear {
-		return "Enter while busy reset to " + now + " in this session (same as new sessions).", nil
+		return "Messages while busy reset to " + now + " in this session (same as new sessions).", nil
 	}
-	return "Enter while busy is now " + now + " in this session.", nil
+	return "Messages while busy is now " + now + " in this session.", nil
 }
 
 // SetSpeed updates or clears the session's service tier override.
@@ -416,6 +416,8 @@ func (a *Agent) Chat(ctx context.Context, id, profile string) (*agentv1.ChatResp
 		out.Held = int64(held)
 	}
 	out.Provider, out.ProviderTitle, out.Model = instance.ID, instance.Label(), route.Model
+	out.Ready, out.Unready, out.UnreadyProvider = a.readiness(settings, instance, route, routeErr)
+	out.Efforts, out.NoneAllowed = a.efforts(ctx, settings, route)
 	if instance.ID == "" {
 		return out, nil
 	}
@@ -441,6 +443,12 @@ func (a *Agent) newChat(ctx context.Context, profile string) (*agentv1.ChatRespo
 	if err != nil {
 		return nil, err
 	}
+	return a.chatFor(ctx, settings), nil
+}
+
+// chatFor previews the settings and route a new session of the profile of settings would start with, and whether it can be answered,
+// which it records for the readiness change signal (readiness.go).
+func (a *Agent) chatFor(ctx context.Context, settings *config.Config) *agentv1.ChatResponse {
 	values, said := a.sessionValues(settings)
 	if said != "" {
 		a.mu.Lock()
@@ -458,14 +466,17 @@ func (a *Agent) newChat(ctx context.Context, profile string) (*agentv1.ChatRespo
 	out.Speed, out.Tier = a.speedOn(a.ctx, settings, route, routeErr)
 	_, out.FastUntil = a.speedState(r)
 	out.Provider, out.ProviderTitle, out.Model = instance.ID, instance.Label(), route.Model
+	out.Ready, out.Unready, out.UnreadyProvider = a.readiness(settings, instance, route, routeErr)
+	out.Efforts, out.NoneAllowed = a.efforts(ctx, settings, route)
+	a.readyFor(r.profile, out.Ready)
 	if instance.ID == "" {
-		return out, nil
+		return out
 	}
 	out.Accounts = int32(len(instance.Accounts))
 	if route.Account != "" {
 		out.AccountTitle = accountTitle(instance, route.Account)
 	}
-	return out, nil
+	return out
 }
 
 // providerTitle returns the display label for a provider ID, falling back to the raw ID.

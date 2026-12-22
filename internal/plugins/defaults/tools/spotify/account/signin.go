@@ -57,7 +57,7 @@ func Unusable(redirect string) string {
 	address, err := url.Parse(strings.TrimSpace(redirect))
 	switch {
 	case strings.TrimSpace(redirect) == "":
-		return "No redirect address is configured. Set Redirect address to " + spotifyconfig.DefaultRedirect + " in /spotify."
+		return "No redirect address is configured. Set " + spotifyconfig.Redirect + " to " + spotifyconfig.DefaultRedirect + "."
 	case err != nil || address.Host == "":
 		return "The redirect address " + redirect + " is invalid. Use " + spotifyconfig.DefaultRedirect + "."
 	case strings.EqualFold(address.Hostname(), "localhost"):
@@ -77,7 +77,7 @@ func Unready(cfg *config.Config) string {
 	redirect := strings.TrimSpace(cfg.GetString(spotifyconfig.Redirect))
 	if strings.TrimSpace(cfg.GetString(spotifyconfig.ClientID)) == "" {
 		return "Spotify requires your own app credentials. Create an app at " + spotifyconfig.Dashboard + " with redirect address " +
-			cmp.Or(redirect, spotifyconfig.DefaultRedirect) + " and Web API checked, then set its Client ID in /spotify."
+			cmp.Or(redirect, spotifyconfig.DefaultRedirect) + " and Web API checked, then set its Client ID in " + spotifyconfig.ClientID + "."
 	}
 	return Unusable(redirect)
 }
@@ -108,6 +108,8 @@ func (a *Accounts) SignIn(cfg *config.Config) (*Signing, error) {
 	}
 	verifier, challenge := credentials.PKCE(64)
 	state := strs.Token(24)
+	// The listener refuses a return or a pasted address with another sign-in's state, or none, from before the link is handed out.
+	callback.Expect(state)
 	scopes := strings.Join(Scopes(cfg), " ")
 	accounts := accountsBase(cfg)
 	query := url.Values{"client_id": {clientID}, "response_type": {"code"}, "redirect_uri": {redirect}, "scope": {scopes}, "state": {state},

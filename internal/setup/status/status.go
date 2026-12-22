@@ -15,6 +15,7 @@ type report struct {
 	setup *setup.Setup
 }
 
+// Register adds the first-run row to the icebath section of host.
 func Register(host *status.Status, st *setup.Setup) {
 	host.Register(report{setup: st})
 }
@@ -37,7 +38,7 @@ func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 		row.Value, row.Mark = "Finished "+progress.Finished.Local().Format("2 Jan 2006"), status.Good
 	case !progress.Started.IsZero():
 		row.Value, row.Mark = "Incomplete", status.Warn
-		row.Notes = []string{"Run /setup to continue."}
+		row.Notes = []string{"Run /setup start to continue."}
 	default:
 		row.Value, row.Mark = "Not started", status.Off
 	}
@@ -66,7 +67,7 @@ func standing(row firstrun.Row) string {
 	return said
 }
 
-// marked maps a setup step row state to its status indicator.
+// marked maps a setup step row state to its status mark.
 func marked(row firstrun.Row) status.Mark {
 	switch row.State {
 	case firstrun.Done, firstrun.Gone:

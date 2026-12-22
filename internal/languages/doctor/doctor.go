@@ -38,7 +38,8 @@ func (c checks) use(ctx context.Context, cfg *config.Config) ([]doctor.Finding, 
 		c.languages.For(cfg).Endonym()), Key: "spoken"}}, nil
 }
 
-// catalogs validates the profile's custom catalogs, override folder, and extension packs.
+// catalogs validates the profile's custom catalogs, the override folder, the catalogs a program that embeds the server carries, and
+// extension packs, judging unknown texts against icebath's own and those of the clients that carry catalogs now.
 func (c checks) catalogs(ctx context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	said := lang.Of(ctx)
 	var findings []doctor.Finding

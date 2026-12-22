@@ -8,8 +8,8 @@ description: Find, create, and update Linear issues, projects, and comments.
 source: https://linear.app/docs/mcp
 
 # Linear ships a remote MCP server with native OAuth 2.1 + Dynamic Client
-# Registration over Streamable HTTP. icebath's MCP client + mcp_oauth_manager
-# handle discovery, PKCE, token exchange, and refresh, with nothing to
+# Registration over Streamable HTTP. icebath's MCP client handles
+# discovery, PKCE, token exchange, and refresh, with nothing to
 # install locally.
 transport:
   type: http

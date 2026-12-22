@@ -43,7 +43,8 @@ const cardNote = "Settled once. Do not re-ask on your own for any target the use
 	"target with discovery_error is authorized, but its tools are unavailable. Retry discovery with manage_connections using that target's " +
 	"authorize, enable or install action without asking for consent again."
 
-const noCardNote = "No connection card is drawn for this turn. Show any connect_url to the user so they open it in a browser, then ask them " +
+const unpromptedNote = "No client shows the user a connection prompt for this turn. Show any connect_url to the user so they open it in a " +
+	"browser, then ask them " +
 	"to say when they are done. Connected targets' tools are callable now and are named under tools_listing. A target with discovery_error " +
 	"is authorized, but its tools are unavailable. Retry discovery with manage_connections using that target's authorize, enable or install " +
 	"action without asking for consent again. Do not re-ask on your own for skipped or timed-out targets, though a later request from the " +
@@ -52,10 +53,10 @@ const noCardNote = "No connection card is drawn for this turn. Show any connect_
 const statusNote = "Connected servers' tools are callable now. Use install for a catalog entry, enable for a disabled server, and authorize " +
 	"for a server that needs sign-in."
 
-const offCardNote = "No connection card can be drawn for this turn, so this is the status of the MCP servers instead. Tell the user to " +
-	"open /mcp to browse and connect servers."
+const unshownNote = "No client can show the user a connection prompt for this turn, so this is the status of the MCP servers instead. " +
+	"Tell the user to browse the catalog with /mcp catalog and to add servers with /mcp install <entry> or /mcp add."
 
-const sideRefusal = "manage_connections needs the user to answer a connection card, which a background fork or side question cannot " +
+const sideRefusal = "manage_connections needs the user to answer a connection prompt, which a background fork or side question cannot " +
 	"show. Continue without the server, or ask for it in the main chat."
 
 // keptNote is the detail of a target skipped after its authorization had already committed.
@@ -159,19 +160,20 @@ func (m *Manager) validNames(cfg *config.Config, action string, names []string) 
 	return out
 }
 
-// surface decides how this turn can reach the user: a side agent cannot run connections, a watched session gets a card, and every
-// other turn gets links in the result.
+// surface decides how this turn can reach the user: a side agent cannot run connections, a watched session gets a connection prompt,
+// and every other turn gets links in the result.
 func (m *Manager) surface(ctx context.Context, profile, session string) connections.Surface {
 	switch {
 	case hooks.TurnOf(ctx).Fork != "":
 		return connections.Side
 	case m.ops.Watched(profile, session):
-		return connections.Card
+		return connections.Prompt
 	}
 	return connections.Link
 }
 
-// manage handles a manage_connections tool call, driving an interactive card when watched or running at once otherwise.
+// manage handles a manage_connections tool call, holding a connection prompt open when the session is watched or running at once
+// otherwise.
 func (m *Manager) manage(ctx context.Context, call *tools.Call) string {
 	action := cmp.Or(strings.ToLower(strings.TrimSpace(fmt.Sprint(orNil(call.Args["action"])))), "status")
 	names, problem := targetNames(call.Args["connectors"])
@@ -191,8 +193,8 @@ func (m *Manager) manage(ctx context.Context, call *tools.Call) string {
 	case "status":
 		return tools.JSON(m.status(cfg, names, statusNote))
 	case "display":
-		if surface != connections.Card {
-			return tools.JSON(m.status(cfg, nil, offCardNote))
+		if surface != connections.Prompt {
+			return tools.JSON(m.status(cfg, nil, unshownNote))
 		}
 		return m.display(ctx, call, names)
 	}
@@ -209,7 +211,7 @@ func (m *Manager) manage(ctx context.Context, call *tools.Call) string {
 	}
 	op := connections.New(call.SessionID, cfg.Profile(), call.ToolCallID, action, targets)
 	r := &serverRunner{m: m, action: action, cfg: cfg, env: call.Env, work: map[string]*work{}, approved: map[string]map[string]string{}}
-	if surface != connections.Card {
+	if surface != connections.Prompt {
 		return m.detached(ctx, r, op)
 	}
 	if err := m.ops.Run(ctx, op, r); err != nil {
@@ -282,8 +284,9 @@ func (m *Manager) connectedNames(cfg *config.Config) []string {
 	return out
 }
 
-// display draws the directory card, with names pinned as suggested, and holds the call until the user continues, types an answer, the
-// deadline passes or the turn ends. Connecting happens from the card through the MCP page's own flows, never through this operation.
+// display offers the user the servers to browse, with names suggested first, and holds the call until the user continues, types an
+// answer, the deadline passes or the turn ends. Connecting happens through the user's own /mcp commands and McpService calls, never
+// through this operation.
 func (m *Manager) display(ctx context.Context, call *tools.Call, suggested []string) string {
 	cfg := call.Env.Config
 	before := m.connectedNames(cfg)
@@ -307,7 +310,7 @@ func (m *Manager) display(ctx context.Context, call *tools.Call, suggested []str
 	return tools.JSON(out)
 }
 
-// displayRunner drives the directory card, which has no targets: only Continue, the user's typed words, the deadline or the turn's end
+// displayRunner drives the prompt that offers servers, which has no targets: only Continue, the user's typed words, the deadline or the turn's end
 // settle it.
 type displayRunner struct{}
 
@@ -327,7 +330,7 @@ func (displayRunner) Answer(op *connections.Operation, answer connections.Answer
 }
 
 func (displayRunner) Retry(*connections.Operation, []string) error {
-	return &connections.Refusal{Reason: connections.UnknownTarget, Message: "The directory card has no targets to run again."}
+	return &connections.Refusal{Reason: connections.UnknownTarget, Message: "A prompt that offers servers has no targets to run again."}
 }
 
 func (displayRunner) Close(*connections.Operation) {}
@@ -434,7 +437,7 @@ func (r *serverRunner) Observe(ctx context.Context, op *connections.Operation) {
 	}
 }
 
-// Answer folds the card's reply in: a skip, an approval that starts the backend's work, and Continue. The card never reports an
+// Answer folds the user's reply in: a skip, an approval that starts the backend's work, and Continue. A client never reports an
 // outcome, so any other claim moves nothing.
 func (r *serverRunner) Answer(op *connections.Operation, answer connections.Answer) error {
 	for _, a := range answer.Targets {
@@ -485,7 +488,7 @@ func (r *serverRunner) Retry(op *connections.Operation, names []string) error {
 	return nil
 }
 
-// Close stops sign-ins still waiting on the browser when the user ended the turn. Otherwise they are left to finish: the card closed,
+// Close stops sign-ins still waiting on the browser when the user ended the turn. Otherwise they are left to finish: the prompt ended,
 // not the authorization, and a sign-in that commits later reconnects its server so the tools are there on the next turn.
 func (r *serverRunner) Close(op *connections.Operation) {
 	r.mu.Lock()
@@ -509,7 +512,7 @@ func (r *serverRunner) cancel(name string) bool {
 	return w != nil && w.signin != nil && w.signin.Cancel(ErrSkippedTarget)
 }
 
-// ErrSkippedTarget indicates the user skipped the server in the connection card.
+// ErrSkippedTarget indicates the user skipped the server in the connection prompt.
 var ErrSkippedTarget = errors.New("You skipped this server.")
 
 // actorFor returns who causes a move out of state: running a failed row again is the user's move, a first attempt the backend's.
@@ -553,7 +556,7 @@ func (r *serverRunner) fail(op *connections.Operation, name, detail string) {
 	r.move(op, name, connections.Failed, connections.Watcher, clean)
 }
 
-// failInstall restores the credential prompts on an install failure so the card draws the form again.
+// failInstall restores the credential prompts on an install failure so the user is asked for them again.
 func (r *serverRunner) failInstall(op *connections.Operation, name, detail string) {
 	if entry, ok := r.m.Entry(r.cfg, name); ok {
 		r.refresh(op, name, func(t *connections.Target) { t.Required = entry.Auth.Env })
@@ -573,7 +576,7 @@ func detailOf(err error) string {
 }
 
 // approve starts a target's work once the user approves it, or runs a failed row again: a sign-in, an enable, or a catalog install.
-// Authorize needs no approval for a pending row, because its link was minted in Prepare and the card's verb opens it.
+// Authorize needs no approval for a pending row, because its link was minted in Prepare and the user opens it.
 func (r *serverRunner) approve(op *connections.Operation, name string, state connections.State, values map[string]string) {
 	ctx := r.m.ctx
 	actor := actorFor(state)
@@ -840,7 +843,7 @@ func (r *serverRunner) install(ctx context.Context, op *connections.Operation, e
 	}()
 }
 
-// detached runs every target at once without a card and returns any sign-in links in the result for the user to open.
+// detached runs every target at once without a prompt and returns any sign-in links in the result for the user to open.
 func (m *Manager) detached(ctx context.Context, r *serverRunner, op *connections.Operation) string {
 	for _, t := range op.Snapshot().Targets {
 		switch r.action {
@@ -873,7 +876,7 @@ func (m *Manager) detached(ctx context.Context, r *serverRunner, op *connections
 				}
 			}
 			if len(missing) > 0 {
-				r.fail(op, t.Name, fmt.Sprintf("%s is not set. Configure it under Values in /mcp, then install the server again.",
+				r.fail(op, t.Name, fmt.Sprintf("%s is not set. Set it with /mcp value <NAME> <value>, then install the server again.",
 					strings.Join(missing, ", ")))
 				continue
 			}
@@ -892,7 +895,7 @@ func (m *Manager) detached(ctx context.Context, r *serverRunner, op *connections
 	if slices.ContainsFunc(op.Snapshot().Targets, func(t *connections.Target) bool { return t.State == connections.Initiated }) {
 		status = "initiated"
 	}
-	return m.result(r.env, op, true, noCardNote, status)
+	return m.result(r.env, op, true, unpromptedNote, status)
 }
 
 // result formats the operation outcome for the model, with each connected target's tools listed within a token budget.

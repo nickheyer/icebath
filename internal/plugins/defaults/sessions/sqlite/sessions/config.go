@@ -108,8 +108,8 @@ func setSetting(merged map[string]json.RawMessage, key string, value any) error 
 }
 
 func (s *store) ReplaceConfig(ctx context.Context, id string, config map[string]any, model string) error {
-	// Flush queued usage deltas first so a pending write cannot restore the replaced model as the first accounted route.
-	s.FlushUsage(ctx, sessions.UsageFlushWait)
+	// Flush the session's queued usage deltas first so a pending write cannot restore the replaced model as the first accounted route.
+	s.flushUsageOf(ctx, id, sessions.UsageFlushWait)
 	var text any
 	if len(config) > 0 {
 		data, err := json.Marshal(config)
@@ -184,8 +184,8 @@ func (s *store) UpdateAtTip(ctx context.Context, id, key string, edit func(curre
 }
 
 func (s *store) ConfigValue(ctx context.Context, id, key string) (json.RawMessage, error) {
-	// Flush queued usage deltas before reading committed state.
-	s.FlushUsage(ctx, sessions.UsageFlushWait)
+	// Flush the session's queued usage deltas before reading committed state.
+	s.flushUsageOf(ctx, id, sessions.UsageFlushWait)
 	db, done, err := s.read(ctx)
 	if err != nil {
 		return nil, err
@@ -250,8 +250,8 @@ func (s *store) keyedIDs(ctx context.Context, query string, args ...any) ([]stri
 }
 
 func (s *store) SetModel(ctx context.Context, id string, route sessions.Route) error {
-	// Flush queued usage deltas first so a pending write cannot restore the prior route as the first accounted route.
-	s.FlushUsage(ctx, sessions.UsageFlushWait)
+	// Flush the session's queued usage deltas first so a pending write cannot restore the prior route as the first accounted route.
+	s.flushUsageOf(ctx, id, sessions.UsageFlushWait)
 	sets, args := []string{"model = NULLIF(?, '')"}, []any{route.Model}
 	// Overwrite or clear billing_base_url when switching providers so a prior address is never reused.
 	if route.Provider != "" {
@@ -282,9 +282,9 @@ func (s *store) SetModel(ctx context.Context, id string, route sessions.Route) e
 }
 
 func (s *store) SetLock(ctx context.Context, id string, lock sessions.RuntimeLock) error {
-	// Flush queued usage deltas before replacing the session model.
+	// Flush the session's queued usage deltas before replacing the session model.
 	if lock.Model != "" {
-		s.FlushUsage(ctx, sessions.UsageFlushWait)
+		s.flushUsageOf(ctx, id, sessions.UsageFlushWait)
 	}
 	lock.Updated = now()
 	if lock.Options == nil {

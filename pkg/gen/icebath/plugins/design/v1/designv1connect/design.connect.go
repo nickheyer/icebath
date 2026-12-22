@@ -39,37 +39,42 @@ const (
 var (
 	designServiceStatusSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_design_v1_design_proto.Services().ByName("DesignService").Methods().ByName("Status"),
-			Procedure:  DesignServiceStatusProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_design_v1_design_proto.Services().ByName("DesignService").Methods().ByName("Status"),
+			Procedure:        DesignServiceStatusProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	designServicePackSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_design_v1_design_proto.Services().ByName("DesignService").Methods().ByName("Pack"),
-			Procedure:  DesignServicePackProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_design_v1_design_proto.Services().ByName("DesignService").Methods().ByName("Pack"),
+			Procedure:        DesignServicePackProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	designServiceEngineSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_design_v1_design_proto.Services().ByName("DesignService").Methods().ByName("Engine"),
-			Procedure:  DesignServiceEngineProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_design_v1_design_proto.Services().ByName("DesignService").Methods().ByName("Engine"),
+			Procedure:        DesignServiceEngineProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	designServiceLintSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_design_v1_design_proto.Services().ByName("DesignService").Methods().ByName("Lint"),
-			Procedure:  DesignServiceLintProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_design_v1_design_proto.Services().ByName("DesignService").Methods().ByName("Lint"),
+			Procedure:        DesignServiceLintProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	designServiceCommandSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_design_v1_design_proto.Services().ByName("DesignService").Methods().ByName("Command"),
-			Procedure:  DesignServiceCommandProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_design_v1_design_proto.Services().ByName("DesignService").Methods().ByName("Command"),
+			Procedure:        DesignServiceCommandProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 )
@@ -81,10 +86,12 @@ type DesignServiceClient interface {
 	// Enables or disables a design pack for the profile.
 	Pack(context.Context, *v1.PackRequest) (*v1.PackResponse, error)
 	// Locates the Impeccable engine binary, optionally downloading and verifying it.
+	// A request sent again with the same request_id gets the first answer and does nothing twice.
 	Engine(context.Context, *v1.EngineRequest) (*v1.EngineResponse, error)
 	// Configures where Hallmark lint runs (globally or per project).
 	Lint(context.Context, *v1.LintRequest) (*v1.LintResponse, error)
 	// Executes a /design, /hallmark-install, or /hallmark-install-hook command and returns its output.
+	// A request sent again with the same request_id gets the first answer and does nothing twice.
 	Command(context.Context, *v1.CommandRequest) (*v1.CommandResponse, error)
 }
 
@@ -101,10 +108,12 @@ type DesignServiceHandler interface {
 	// Enables or disables a design pack for the profile.
 	Pack(context.Context, *v1.PackRequest) (*v1.PackResponse, error)
 	// Locates the Impeccable engine binary, optionally downloading and verifying it.
+	// A request sent again with the same request_id gets the first answer and does nothing twice.
 	Engine(context.Context, *v1.EngineRequest) (*v1.EngineResponse, error)
 	// Configures where Hallmark lint runs (globally or per project).
 	Lint(context.Context, *v1.LintRequest) (*v1.LintResponse, error)
 	// Executes a /design, /hallmark-install, or /hallmark-install-hook command and returns its output.
+	// A request sent again with the same request_id gets the first answer and does nothing twice.
 	Command(context.Context, *v1.CommandRequest) (*v1.CommandResponse, error)
 }
 

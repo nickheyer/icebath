@@ -42,7 +42,7 @@ const (
 // OpenAI invalidates prior sessions when the same account signs in again, so the sign-in is exclusive. It is built on first use.
 var SignIn = sync.OnceValue(func() credentials.SignIn {
 	return credentials.SignIn{Spec: openaiconfig.Name, Title: "ChatGPT account", Type: credentials.OAuth, Run: signIn, Exclusive: true,
-		Browser: fmt.Sprintf("redirects back to http://localhost:%d%s and falls back to device code if that port is busy "+
+		Loopback: true, Browser: fmt.Sprintf("redirects back to http://localhost:%d%s and falls back to device code if that port is busy "+
 			"(also configurable via providers.<name>.%s).", callbackPort, callbackPath, openaiconfig.LoginFlow)}
 })
 
@@ -64,12 +64,13 @@ func signIn(p *credentials.Prompter) (credentials.Signed, error) {
 	if p.Option("browser") == "true" || strings.EqualFold(settingString(p.Settings[openaiconfig.LoginFlow]), openaiconfig.Browser) {
 		tokens, err = browser(p)
 		if failure, ok := errors.AsType[*credentials.AuthError](err); ok && failure.Code == portBusy {
-			p.Say("Port %d is busy (possibly used by Codex CLI), and OpenAI only redirects to that port. Falling back to device code.\n", callbackPort)
+			p.Say("Port %d of the computer icebath runs on is busy, perhaps with Codex CLI, and OpenAI only redirects to that port, so the "+
+				"sign-in goes on with a device code.", callbackPort)
 			tokens, err = device(p)
 		}
 	} else {
 		p.Say("Signing in to your ChatGPT account.")
-		p.Say("This sign-in is independent and does not affect Codex CLI or VS Code.\n")
+		p.Say("This sign-in is independent and does not affect Codex CLI or VS Code.")
 		tokens, err = device(p)
 	}
 	if err != nil {
@@ -87,7 +88,7 @@ func device(p *credentials.Prompter) (Tokens, error) {
 	}
 	link := Issuer + "/codex/device"
 	p.Instructions(link, code.user)
-	p.Pending("Waiting for you to approve the sign-in.")
+	p.Say("Waiting for you to approve the sign-in.")
 	granted, err := poll(p, code)
 	if err != nil {
 		return Tokens{}, err
@@ -227,16 +228,15 @@ func browser(p *credentials.Prompter) (Tokens, error) {
 	query := url.Values{"response_type": {"code"}, "client_id": {ClientID}, "redirect_uri": {callback.Redirect}, "scope": {browserScope},
 		"code_challenge": {challenge}, "code_challenge_method": {"S256"}, "id_token_add_organizations": {"true"}, "state": {state}}
 	link := Authorize + "?" + query.Encode()
-	p.Say("\nSigning in to your ChatGPT account in the browser.")
-	p.Say("This sign-in is independent and does not affect Codex CLI or VS Code.\n")
-	p.Say("Open this URL in your browser to authorize icebath: %s\n", link)
+	p.Say("Signing in to your ChatGPT account in the browser.")
+	p.Say("This sign-in is independent and does not affect Codex CLI or VS Code.")
 	if p.Show != nil {
 		p.Show(link, "")
 	}
 	p.Tunnel(callback.Redirect)
-	p.OpenBrowser(link, "Opened the URL in your browser.", "Could not open your browser automatically; open the URL manually.")
+	p.OpenBrowser(link)
 	wait := p.Wait(callbackWait)
-	p.Pending(fmt.Sprintf("Waiting up to %s for the browser callback at %s.", strs.Span(wait), callback.Redirect))
+	p.Say("Waiting up to %s for the browser to come back to %s.", strs.Span(wait), callback.Redirect)
 	code, err := callback.Wait(p.Ctx, wait, state, openaiconfig.Name)
 	if err != nil {
 		return Tokens{}, err
@@ -341,7 +341,7 @@ func hint(err error, compact bool) string {
 	switch {
 	case certificate(err):
 		return " OpenAI's TLS certificate could not be verified, which can happen behind an intercepting proxy or firewall. " +
-			"Trust the proxy's certificate on this machine, then sign in again in /providers."
+			"Trust the proxy's certificate on the computer icebath runs on, then sign in again in /providers."
 	case handshake(err) && compact:
 		return " The network refused the TLS connection even with the fallback configuration. Check any proxy or firewall, then sign in again in /providers."
 	case handshake(err):

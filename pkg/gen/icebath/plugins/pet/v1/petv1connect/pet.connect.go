@@ -30,10 +30,6 @@ const (
 	PetServiceIndexProcedure = "/icebath.plugins.pet.v1.PetService/Index"
 	// PetServiceInstallProcedure is the procedure name of the PetService's Install RPC.
 	PetServiceInstallProcedure = "/icebath.plugins.pet.v1.PetService/Install"
-	// PetServiceChooseProcedure is the procedure name of the PetService's Choose RPC.
-	PetServiceChooseProcedure = "/icebath.plugins.pet.v1.PetService/Choose"
-	// PetServiceShowProcedure is the procedure name of the PetService's Show RPC.
-	PetServiceShowProcedure = "/icebath.plugins.pet.v1.PetService/Show"
 	// PetServiceRemoveProcedure is the procedure name of the PetService's Remove RPC.
 	PetServiceRemoveProcedure = "/icebath.plugins.pet.v1.PetService/Remove"
 	// PetServiceRenameProcedure is the procedure name of the PetService's Rename RPC.
@@ -42,8 +38,6 @@ const (
 	PetServiceExportProcedure = "/icebath.plugins.pet.v1.PetService/Export"
 	// PetServiceSheetProcedure is the procedure name of the PetService's Sheet RPC.
 	PetServiceSheetProcedure = "/icebath.plugins.pet.v1.PetService/Sheet"
-	// PetServiceDrawnProcedure is the procedure name of the PetService's Drawn RPC.
-	PetServiceDrawnProcedure = "/icebath.plugins.pet.v1.PetService/Drawn"
 	// PetServiceRefetchProcedure is the procedure name of the PetService's Refetch RPC.
 	PetServiceRefetchProcedure = "/icebath.plugins.pet.v1.PetService/Refetch"
 	// PetServiceQuoteProcedure is the procedure name of the PetService's Quote RPC.
@@ -66,10 +60,6 @@ const (
 	PetServiceDiscardProcedure = "/icebath.plugins.pet.v1.PetService/Discard"
 	// PetServiceResumeProcedure is the procedure name of the PetService's Resume RPC.
 	PetServiceResumeProcedure = "/icebath.plugins.pet.v1.PetService/Resume"
-	// PetServiceScaleProcedure is the procedure name of the PetService's Scale RPC.
-	PetServiceScaleProcedure = "/icebath.plugins.pet.v1.PetService/Scale"
-	// PetServiceCellsProcedure is the procedure name of the PetService's Cells RPC.
-	PetServiceCellsProcedure = "/icebath.plugins.pet.v1.PetService/Cells"
 	// PetServiceThumbProcedure is the procedure name of the PetService's Thumb RPC.
 	PetServiceThumbProcedure = "/icebath.plugins.pet.v1.PetService/Thumb"
 )
@@ -77,222 +67,206 @@ const (
 var (
 	petServiceListSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_pet_v1_pet_proto.Services().ByName("PetService").Methods().ByName("List"),
-			Procedure:  PetServiceListProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_pet_v1_pet_proto.Services().ByName("PetService").Methods().ByName("List"),
+			Procedure:        PetServiceListProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	petServiceIndexSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_pet_v1_pet_proto.Services().ByName("PetService").Methods().ByName("Index"),
-			Procedure:  PetServiceIndexProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_pet_v1_pet_proto.Services().ByName("PetService").Methods().ByName("Index"),
+			Procedure:        PetServiceIndexProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	petServiceInstallSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_pet_v1_pet_proto.Services().ByName("PetService").Methods().ByName("Install"),
-			Procedure:  PetServiceInstallProcedure,
-		}
-	})
-	petServiceChooseSpec = sync.OnceValue(func() connect.Spec {
-		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_pet_v1_pet_proto.Services().ByName("PetService").Methods().ByName("Choose"),
-			Procedure:  PetServiceChooseProcedure,
-		}
-	})
-	petServiceShowSpec = sync.OnceValue(func() connect.Spec {
-		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_pet_v1_pet_proto.Services().ByName("PetService").Methods().ByName("Show"),
-			Procedure:  PetServiceShowProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_pet_v1_pet_proto.Services().ByName("PetService").Methods().ByName("Install"),
+			Procedure:        PetServiceInstallProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	petServiceRemoveSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_pet_v1_pet_proto.Services().ByName("PetService").Methods().ByName("Remove"),
-			Procedure:  PetServiceRemoveProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_pet_v1_pet_proto.Services().ByName("PetService").Methods().ByName("Remove"),
+			Procedure:        PetServiceRemoveProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	petServiceRenameSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_pet_v1_pet_proto.Services().ByName("PetService").Methods().ByName("Rename"),
-			Procedure:  PetServiceRenameProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_pet_v1_pet_proto.Services().ByName("PetService").Methods().ByName("Rename"),
+			Procedure:        PetServiceRenameProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	petServiceExportSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_pet_v1_pet_proto.Services().ByName("PetService").Methods().ByName("Export"),
-			Procedure:  PetServiceExportProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_pet_v1_pet_proto.Services().ByName("PetService").Methods().ByName("Export"),
+			Procedure:        PetServiceExportProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	petServiceSheetSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_pet_v1_pet_proto.Services().ByName("PetService").Methods().ByName("Sheet"),
-			Procedure:  PetServiceSheetProcedure,
-		}
-	})
-	petServiceDrawnSpec = sync.OnceValue(func() connect.Spec {
-		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_pet_v1_pet_proto.Services().ByName("PetService").Methods().ByName("Drawn"),
-			Procedure:  PetServiceDrawnProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_pet_v1_pet_proto.Services().ByName("PetService").Methods().ByName("Sheet"),
+			Procedure:        PetServiceSheetProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	petServiceRefetchSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_pet_v1_pet_proto.Services().ByName("PetService").Methods().ByName("Refetch"),
-			Procedure:  PetServiceRefetchProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_pet_v1_pet_proto.Services().ByName("PetService").Methods().ByName("Refetch"),
+			Procedure:        PetServiceRefetchProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	petServiceQuoteSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_pet_v1_pet_proto.Services().ByName("PetService").Methods().ByName("Quote"),
-			Procedure:  PetServiceQuoteProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_pet_v1_pet_proto.Services().ByName("PetService").Methods().ByName("Quote"),
+			Procedure:        PetServiceQuoteProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	petServiceHatchSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_pet_v1_pet_proto.Services().ByName("PetService").Methods().ByName("Hatch"),
-			Procedure:  PetServiceHatchProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_pet_v1_pet_proto.Services().ByName("PetService").Methods().ByName("Hatch"),
+			Procedure:        PetServiceHatchProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	petServiceHatchesSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_pet_v1_pet_proto.Services().ByName("PetService").Methods().ByName("Hatches"),
-			Procedure:  PetServiceHatchesProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_pet_v1_pet_proto.Services().ByName("PetService").Methods().ByName("Hatches"),
+			Procedure:        PetServiceHatchesProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	petServiceFollowSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeServer,
-			Schema:     v1.File_icebath_plugins_pet_v1_pet_proto.Services().ByName("PetService").Methods().ByName("Follow"),
-			Procedure:  PetServiceFollowProcedure,
+			StreamType:       connect.StreamTypeServer,
+			Schema:           v1.File_icebath_plugins_pet_v1_pet_proto.Services().ByName("PetService").Methods().ByName("Follow"),
+			Procedure:        PetServiceFollowProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	petServiceLookSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_pet_v1_pet_proto.Services().ByName("PetService").Methods().ByName("Look"),
-			Procedure:  PetServiceLookProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_pet_v1_pet_proto.Services().ByName("PetService").Methods().ByName("Look"),
+			Procedure:        PetServiceLookProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	petServicePickSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_pet_v1_pet_proto.Services().ByName("PetService").Methods().ByName("Pick"),
-			Procedure:  PetServicePickProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_pet_v1_pet_proto.Services().ByName("PetService").Methods().ByName("Pick"),
+			Procedure:        PetServicePickProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	petServiceAnotherSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_pet_v1_pet_proto.Services().ByName("PetService").Methods().ByName("Another"),
-			Procedure:  PetServiceAnotherProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_pet_v1_pet_proto.Services().ByName("PetService").Methods().ByName("Another"),
+			Procedure:        PetServiceAnotherProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	petServiceKeepSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_pet_v1_pet_proto.Services().ByName("PetService").Methods().ByName("Keep"),
-			Procedure:  PetServiceKeepProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_pet_v1_pet_proto.Services().ByName("PetService").Methods().ByName("Keep"),
+			Procedure:        PetServiceKeepProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	petServiceDiscardSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_pet_v1_pet_proto.Services().ByName("PetService").Methods().ByName("Discard"),
-			Procedure:  PetServiceDiscardProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_pet_v1_pet_proto.Services().ByName("PetService").Methods().ByName("Discard"),
+			Procedure:        PetServiceDiscardProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	petServiceResumeSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_pet_v1_pet_proto.Services().ByName("PetService").Methods().ByName("Resume"),
-			Procedure:  PetServiceResumeProcedure,
-		}
-	})
-	petServiceScaleSpec = sync.OnceValue(func() connect.Spec {
-		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_pet_v1_pet_proto.Services().ByName("PetService").Methods().ByName("Scale"),
-			Procedure:  PetServiceScaleProcedure,
-		}
-	})
-	petServiceCellsSpec = sync.OnceValue(func() connect.Spec {
-		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_pet_v1_pet_proto.Services().ByName("PetService").Methods().ByName("Cells"),
-			Procedure:  PetServiceCellsProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_pet_v1_pet_proto.Services().ByName("PetService").Methods().ByName("Resume"),
+			Procedure:        PetServiceResumeProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	petServiceThumbSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_pet_v1_pet_proto.Services().ByName("PetService").Methods().ByName("Thumb"),
-			Procedure:  PetServiceThumbProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_pet_v1_pet_proto.Services().ByName("PetService").Methods().ByName("Thumb"),
+			Procedure:        PetServiceThumbProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 )
 
 // PetServiceClient is a client for the icebath.plugins.pet.v1.PetService service.
 type PetServiceClient interface {
-	// Lists installed pets, the active profile pet, and visibility state.
+	// Lists the installed pets and the pet folders that could not be loaded.
 	List(context.Context, *v1.ListRequest) (*v1.ListResponse, error)
 	// Lists pets from the configured index, marking already-installed entries.
 	Index(context.Context, *v1.IndexRequest) (*v1.IndexResponse, error)
 	// Installs a pet from an index entry name, a URL, or uploaded file bytes.
+	// A request sent again with the same request_id gets the first answer and does nothing twice.
 	Install(context.Context, *v1.InstallRequest) (*v1.PetResponse, error)
-	// Selects a pet for the profile, installing it from the index first if not already installed.
-	Choose(context.Context, *v1.NameRequest) (*v1.PetResponse, error)
-	// Shows or hides the profile's selected pet.
-	Show(context.Context, *v1.ShowRequest) (*v1.ShowResponse, error)
-	// Uninstalls a pet and clears it from the profile if active.
+	// Uninstalls a pet.
 	Remove(context.Context, *v1.NameRequest) (*v1.RemoveResponse, error)
-	// Updates an installed pet's display title and renames its directory if the slug is unused.
+	// Updates an installed pet's display title and renames its folder if the slug is unused.
+	// A request sent again with the same request_id gets the first answer and does nothing twice.
 	Rename(context.Context, *v1.RenameRequest) (*v1.PetResponse, error)
-	// Exports an installed pet directory as a zip archive.
+	// Exports an installed pet folder as a zip archive.
 	Export(context.Context, *v1.NameRequest) (*v1.ExportResponse, error)
-	// Returns a pet's sprite sheet bytes unless the client already caches the current revision.
+	// Returns a pet's sprite sheet bytes unless the client already caches the current revision. The cell size, the grid, the row each
+	// state plays, the frame time and the opaque box a client cuts the sheet by are in Pet.
 	Sheet(context.Context, *v1.SheetRequest) (*v1.SheetResponse, error)
-	// Reports client pet rendering mode and terminal capabilities for diagnostics.
-	Drawn(context.Context, *v1.DrawnRequest) (*v1.DrawnResponse, error)
 	// Re-downloads previously installed remote pets with missing local files (such as after a restore).
+	// A request sent again with the same request_id gets the first answer and does nothing twice.
 	Refetch(context.Context, *v1.RefetchRequest) (*v1.RefetchResponse, error)
 	// Estimates image generation cost and counts for hatching a pet with current profile settings.
 	Quote(context.Context, *v1.QuoteRequest) (*v1.QuoteResponse, error)
 	// Starts hatching a new pet from a text concept, generating initial candidate looks on the server.
+	// A request sent again with the same request_id gets the first answer and does nothing twice.
 	Hatch(context.Context, *v1.HatchRequest) (*v1.HatchResponse, error)
 	// Lists profile hatches ordered newest first.
 	Hatches(context.Context, *v1.HatchesRequest) (*v1.HatchesResponse, error)
-	// Streams the current hatch state and subsequent updates until completion.
+	// Streams the current hatch state and subsequent updates until the hatch ends. A stream that breaks before the hatch ended is opened
+	// again after two seconds, until the hatch ended or the server answers NotFound, which means the hatch is gone.
 	Follow(context.Context, *v1.HatchIdRequest) (PetServiceFollowClientStream, error)
-	// Returns a candidate look image as PNG or the final sprite sheet as WebP.
+	// Returns a candidate look as PNG, whole with its opaque part or cropped to it, or the final sprite sheet as WebP.
 	Look(context.Context, *v1.LookRequest) (*v1.LookResponse, error)
 	// Selects a candidate look and generates the full animation sprite sheet.
+	// A request sent again with the same request_id gets the first answer and does nothing twice.
 	Pick(context.Context, *v1.PickRequest) (*v1.HatchResponse, error)
 	// Generates an additional candidate look for an active hatch.
-	Another(context.Context, *v1.HatchIdRequest) (*v1.HatchResponse, error)
-	// Saves a completed hatch as an installed user pet and optionally selects it.
+	// A request sent again with the same request_id gets the first answer and does nothing twice.
+	Another(context.Context, *v1.HatchRunRequest) (*v1.HatchResponse, error)
+	// Saves a completed hatch as an installed user pet.
+	// A request sent again with the same request_id gets the first answer and does nothing twice.
 	Keep(context.Context, *v1.KeepRequest) (*v1.KeepResponse, error)
 	// Discards a hatched pet or cancels an in-progress hatch.
 	Discard(context.Context, *v1.HatchIdRequest) (*v1.HatchResponse, error)
 	// Resumes a stopped or failed hatch from saved intermediate state.
-	Resume(context.Context, *v1.HatchIdRequest) (*v1.HatchResponse, error)
-	// Sets the profile's pet size, clamped to the supported range.
-	Scale(context.Context, *v1.ScaleRequest) (*v1.ScaleResponse, error)
-	// Renders one animation state of the profile's pet as colored half-block cells, or as kitty placeholder frames when asked.
-	Cells(context.Context, *v1.CellsRequest) (*v1.CellsResponse, error)
+	// A request sent again with the same request_id gets the first answer and does nothing twice.
+	Resume(context.Context, *v1.HatchRunRequest) (*v1.HatchResponse, error)
 	// Returns a small PNG of a pet's first idle frame, from the installed pet or from its sprite sheet on the catalog host.
 	Thumb(context.Context, *v1.ThumbRequest) (*v1.ThumbResponse, error)
 }
@@ -325,52 +299,52 @@ func (s PetServiceFollowClientStream) Close() error {
 
 // PetServiceHandler is an implementation of the icebath.plugins.pet.v1.PetService service.
 type PetServiceHandler interface {
-	// Lists installed pets, the active profile pet, and visibility state.
+	// Lists the installed pets and the pet folders that could not be loaded.
 	List(context.Context, *v1.ListRequest) (*v1.ListResponse, error)
 	// Lists pets from the configured index, marking already-installed entries.
 	Index(context.Context, *v1.IndexRequest) (*v1.IndexResponse, error)
 	// Installs a pet from an index entry name, a URL, or uploaded file bytes.
+	// A request sent again with the same request_id gets the first answer and does nothing twice.
 	Install(context.Context, *v1.InstallRequest) (*v1.PetResponse, error)
-	// Selects a pet for the profile, installing it from the index first if not already installed.
-	Choose(context.Context, *v1.NameRequest) (*v1.PetResponse, error)
-	// Shows or hides the profile's selected pet.
-	Show(context.Context, *v1.ShowRequest) (*v1.ShowResponse, error)
-	// Uninstalls a pet and clears it from the profile if active.
+	// Uninstalls a pet.
 	Remove(context.Context, *v1.NameRequest) (*v1.RemoveResponse, error)
-	// Updates an installed pet's display title and renames its directory if the slug is unused.
+	// Updates an installed pet's display title and renames its folder if the slug is unused.
+	// A request sent again with the same request_id gets the first answer and does nothing twice.
 	Rename(context.Context, *v1.RenameRequest) (*v1.PetResponse, error)
-	// Exports an installed pet directory as a zip archive.
+	// Exports an installed pet folder as a zip archive.
 	Export(context.Context, *v1.NameRequest) (*v1.ExportResponse, error)
-	// Returns a pet's sprite sheet bytes unless the client already caches the current revision.
+	// Returns a pet's sprite sheet bytes unless the client already caches the current revision. The cell size, the grid, the row each
+	// state plays, the frame time and the opaque box a client cuts the sheet by are in Pet.
 	Sheet(context.Context, *v1.SheetRequest) (*v1.SheetResponse, error)
-	// Reports client pet rendering mode and terminal capabilities for diagnostics.
-	Drawn(context.Context, *v1.DrawnRequest) (*v1.DrawnResponse, error)
 	// Re-downloads previously installed remote pets with missing local files (such as after a restore).
+	// A request sent again with the same request_id gets the first answer and does nothing twice.
 	Refetch(context.Context, *v1.RefetchRequest) (*v1.RefetchResponse, error)
 	// Estimates image generation cost and counts for hatching a pet with current profile settings.
 	Quote(context.Context, *v1.QuoteRequest) (*v1.QuoteResponse, error)
 	// Starts hatching a new pet from a text concept, generating initial candidate looks on the server.
+	// A request sent again with the same request_id gets the first answer and does nothing twice.
 	Hatch(context.Context, *v1.HatchRequest) (*v1.HatchResponse, error)
 	// Lists profile hatches ordered newest first.
 	Hatches(context.Context, *v1.HatchesRequest) (*v1.HatchesResponse, error)
-	// Streams the current hatch state and subsequent updates until completion.
+	// Streams the current hatch state and subsequent updates until the hatch ends. A stream that breaks before the hatch ended is opened
+	// again after two seconds, until the hatch ended or the server answers NotFound, which means the hatch is gone.
 	Follow(context.Context, *v1.HatchIdRequest, PetServiceFollowServerStream) error
-	// Returns a candidate look image as PNG or the final sprite sheet as WebP.
+	// Returns a candidate look as PNG, whole with its opaque part or cropped to it, or the final sprite sheet as WebP.
 	Look(context.Context, *v1.LookRequest) (*v1.LookResponse, error)
 	// Selects a candidate look and generates the full animation sprite sheet.
+	// A request sent again with the same request_id gets the first answer and does nothing twice.
 	Pick(context.Context, *v1.PickRequest) (*v1.HatchResponse, error)
 	// Generates an additional candidate look for an active hatch.
-	Another(context.Context, *v1.HatchIdRequest) (*v1.HatchResponse, error)
-	// Saves a completed hatch as an installed user pet and optionally selects it.
+	// A request sent again with the same request_id gets the first answer and does nothing twice.
+	Another(context.Context, *v1.HatchRunRequest) (*v1.HatchResponse, error)
+	// Saves a completed hatch as an installed user pet.
+	// A request sent again with the same request_id gets the first answer and does nothing twice.
 	Keep(context.Context, *v1.KeepRequest) (*v1.KeepResponse, error)
 	// Discards a hatched pet or cancels an in-progress hatch.
 	Discard(context.Context, *v1.HatchIdRequest) (*v1.HatchResponse, error)
 	// Resumes a stopped or failed hatch from saved intermediate state.
-	Resume(context.Context, *v1.HatchIdRequest) (*v1.HatchResponse, error)
-	// Sets the profile's pet size, clamped to the supported range.
-	Scale(context.Context, *v1.ScaleRequest) (*v1.ScaleResponse, error)
-	// Renders one animation state of the profile's pet as colored half-block cells, or as kitty placeholder frames when asked.
-	Cells(context.Context, *v1.CellsRequest) (*v1.CellsResponse, error)
+	// A request sent again with the same request_id gets the first answer and does nothing twice.
+	Resume(context.Context, *v1.HatchRunRequest) (*v1.HatchResponse, error)
 	// Returns a small PNG of a pet's first idle frame, from the installed pet or from its sprite sheet on the catalog host.
 	Thumb(context.Context, *v1.ThumbRequest) (*v1.ThumbResponse, error)
 }
@@ -383,13 +357,10 @@ func RegisterPetServiceHandler(server *connect.Server, svc PetServiceHandler) {
 		connect.Method{Spec: petServiceListSpec(), Handler: adapter.list},
 		connect.Method{Spec: petServiceIndexSpec(), Handler: adapter.index},
 		connect.Method{Spec: petServiceInstallSpec(), Handler: adapter.install},
-		connect.Method{Spec: petServiceChooseSpec(), Handler: adapter.choose},
-		connect.Method{Spec: petServiceShowSpec(), Handler: adapter.show},
 		connect.Method{Spec: petServiceRemoveSpec(), Handler: adapter.remove},
 		connect.Method{Spec: petServiceRenameSpec(), Handler: adapter.rename},
 		connect.Method{Spec: petServiceExportSpec(), Handler: adapter.export},
 		connect.Method{Spec: petServiceSheetSpec(), Handler: adapter.sheet},
-		connect.Method{Spec: petServiceDrawnSpec(), Handler: adapter.drawn},
 		connect.Method{Spec: petServiceRefetchSpec(), Handler: adapter.refetch},
 		connect.Method{Spec: petServiceQuoteSpec(), Handler: adapter.quote},
 		connect.Method{Spec: petServiceHatchSpec(), Handler: adapter.hatch},
@@ -401,8 +372,6 @@ func RegisterPetServiceHandler(server *connect.Server, svc PetServiceHandler) {
 		connect.Method{Spec: petServiceKeepSpec(), Handler: adapter.keep},
 		connect.Method{Spec: petServiceDiscardSpec(), Handler: adapter.discard},
 		connect.Method{Spec: petServiceResumeSpec(), Handler: adapter.resume},
-		connect.Method{Spec: petServiceScaleSpec(), Handler: adapter.scale},
-		connect.Method{Spec: petServiceCellsSpec(), Handler: adapter.cells},
 		connect.Method{Spec: petServiceThumbSpec(), Handler: adapter.thumb},
 	)
 }
@@ -437,14 +406,6 @@ func (UnimplementedPetServiceHandler) Install(context.Context, *v1.InstallReques
 	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.pet.v1.PetService.Install is not implemented")
 }
 
-func (UnimplementedPetServiceHandler) Choose(context.Context, *v1.NameRequest) (*v1.PetResponse, error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.pet.v1.PetService.Choose is not implemented")
-}
-
-func (UnimplementedPetServiceHandler) Show(context.Context, *v1.ShowRequest) (*v1.ShowResponse, error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.pet.v1.PetService.Show is not implemented")
-}
-
 func (UnimplementedPetServiceHandler) Remove(context.Context, *v1.NameRequest) (*v1.RemoveResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.pet.v1.PetService.Remove is not implemented")
 }
@@ -459,10 +420,6 @@ func (UnimplementedPetServiceHandler) Export(context.Context, *v1.NameRequest) (
 
 func (UnimplementedPetServiceHandler) Sheet(context.Context, *v1.SheetRequest) (*v1.SheetResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.pet.v1.PetService.Sheet is not implemented")
-}
-
-func (UnimplementedPetServiceHandler) Drawn(context.Context, *v1.DrawnRequest) (*v1.DrawnResponse, error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.pet.v1.PetService.Drawn is not implemented")
 }
 
 func (UnimplementedPetServiceHandler) Refetch(context.Context, *v1.RefetchRequest) (*v1.RefetchResponse, error) {
@@ -493,7 +450,7 @@ func (UnimplementedPetServiceHandler) Pick(context.Context, *v1.PickRequest) (*v
 	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.pet.v1.PetService.Pick is not implemented")
 }
 
-func (UnimplementedPetServiceHandler) Another(context.Context, *v1.HatchIdRequest) (*v1.HatchResponse, error) {
+func (UnimplementedPetServiceHandler) Another(context.Context, *v1.HatchRunRequest) (*v1.HatchResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.pet.v1.PetService.Another is not implemented")
 }
 
@@ -505,16 +462,8 @@ func (UnimplementedPetServiceHandler) Discard(context.Context, *v1.HatchIdReques
 	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.pet.v1.PetService.Discard is not implemented")
 }
 
-func (UnimplementedPetServiceHandler) Resume(context.Context, *v1.HatchIdRequest) (*v1.HatchResponse, error) {
+func (UnimplementedPetServiceHandler) Resume(context.Context, *v1.HatchRunRequest) (*v1.HatchResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.pet.v1.PetService.Resume is not implemented")
-}
-
-func (UnimplementedPetServiceHandler) Scale(context.Context, *v1.ScaleRequest) (*v1.ScaleResponse, error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.pet.v1.PetService.Scale is not implemented")
-}
-
-func (UnimplementedPetServiceHandler) Cells(context.Context, *v1.CellsRequest) (*v1.CellsResponse, error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.pet.v1.PetService.Cells is not implemented")
 }
 
 func (UnimplementedPetServiceHandler) Thumb(context.Context, *v1.ThumbRequest) (*v1.ThumbResponse, error) {
@@ -549,22 +498,6 @@ func (c *petServiceClient) Install(ctx context.Context, req *v1.InstallRequest) 
 	return &res, nil
 }
 
-func (c *petServiceClient) Choose(ctx context.Context, req *v1.NameRequest) (*v1.PetResponse, error) {
-	var res v1.PetResponse
-	if err := c.client.CallUnary(ctx, petServiceChooseSpec(), req, &res); err != nil {
-		return nil, err
-	}
-	return &res, nil
-}
-
-func (c *petServiceClient) Show(ctx context.Context, req *v1.ShowRequest) (*v1.ShowResponse, error) {
-	var res v1.ShowResponse
-	if err := c.client.CallUnary(ctx, petServiceShowSpec(), req, &res); err != nil {
-		return nil, err
-	}
-	return &res, nil
-}
-
 func (c *petServiceClient) Remove(ctx context.Context, req *v1.NameRequest) (*v1.RemoveResponse, error) {
 	var res v1.RemoveResponse
 	if err := c.client.CallUnary(ctx, petServiceRemoveSpec(), req, &res); err != nil {
@@ -592,14 +525,6 @@ func (c *petServiceClient) Export(ctx context.Context, req *v1.NameRequest) (*v1
 func (c *petServiceClient) Sheet(ctx context.Context, req *v1.SheetRequest) (*v1.SheetResponse, error) {
 	var res v1.SheetResponse
 	if err := c.client.CallUnary(ctx, petServiceSheetSpec(), req, &res); err != nil {
-		return nil, err
-	}
-	return &res, nil
-}
-
-func (c *petServiceClient) Drawn(ctx context.Context, req *v1.DrawnRequest) (*v1.DrawnResponse, error) {
-	var res v1.DrawnResponse
-	if err := c.client.CallUnary(ctx, petServiceDrawnSpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
@@ -661,7 +586,7 @@ func (c *petServiceClient) Pick(ctx context.Context, req *v1.PickRequest) (*v1.H
 	return &res, nil
 }
 
-func (c *petServiceClient) Another(ctx context.Context, req *v1.HatchIdRequest) (*v1.HatchResponse, error) {
+func (c *petServiceClient) Another(ctx context.Context, req *v1.HatchRunRequest) (*v1.HatchResponse, error) {
 	var res v1.HatchResponse
 	if err := c.client.CallUnary(ctx, petServiceAnotherSpec(), req, &res); err != nil {
 		return nil, err
@@ -685,25 +610,9 @@ func (c *petServiceClient) Discard(ctx context.Context, req *v1.HatchIdRequest) 
 	return &res, nil
 }
 
-func (c *petServiceClient) Resume(ctx context.Context, req *v1.HatchIdRequest) (*v1.HatchResponse, error) {
+func (c *petServiceClient) Resume(ctx context.Context, req *v1.HatchRunRequest) (*v1.HatchResponse, error) {
 	var res v1.HatchResponse
 	if err := c.client.CallUnary(ctx, petServiceResumeSpec(), req, &res); err != nil {
-		return nil, err
-	}
-	return &res, nil
-}
-
-func (c *petServiceClient) Scale(ctx context.Context, req *v1.ScaleRequest) (*v1.ScaleResponse, error) {
-	var res v1.ScaleResponse
-	if err := c.client.CallUnary(ctx, petServiceScaleSpec(), req, &res); err != nil {
-		return nil, err
-	}
-	return &res, nil
-}
-
-func (c *petServiceClient) Cells(ctx context.Context, req *v1.CellsRequest) (*v1.CellsResponse, error) {
-	var res v1.CellsResponse
-	if err := c.client.CallUnary(ctx, petServiceCellsSpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
@@ -755,30 +664,6 @@ func (h petServiceHandler) install(ctx context.Context, _ connect.Spec, stream c
 	return stream.Send(res)
 }
 
-func (h petServiceHandler) choose(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
-	var req v1.NameRequest
-	if err := stream.Receive(&req); err != nil {
-		return err
-	}
-	res, err := h.svc.Choose(ctx, &req)
-	if err != nil {
-		return err
-	}
-	return stream.Send(res)
-}
-
-func (h petServiceHandler) show(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
-	var req v1.ShowRequest
-	if err := stream.Receive(&req); err != nil {
-		return err
-	}
-	res, err := h.svc.Show(ctx, &req)
-	if err != nil {
-		return err
-	}
-	return stream.Send(res)
-}
-
 func (h petServiceHandler) remove(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
 	var req v1.NameRequest
 	if err := stream.Receive(&req); err != nil {
@@ -821,18 +706,6 @@ func (h petServiceHandler) sheet(ctx context.Context, _ connect.Spec, stream con
 		return err
 	}
 	res, err := h.svc.Sheet(ctx, &req)
-	if err != nil {
-		return err
-	}
-	return stream.Send(res)
-}
-
-func (h petServiceHandler) drawn(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
-	var req v1.DrawnRequest
-	if err := stream.Receive(&req); err != nil {
-		return err
-	}
-	res, err := h.svc.Drawn(ctx, &req)
 	if err != nil {
 		return err
 	}
@@ -920,7 +793,7 @@ func (h petServiceHandler) pick(ctx context.Context, _ connect.Spec, stream conn
 }
 
 func (h petServiceHandler) another(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
-	var req v1.HatchIdRequest
+	var req v1.HatchRunRequest
 	if err := stream.Receive(&req); err != nil {
 		return err
 	}
@@ -956,35 +829,11 @@ func (h petServiceHandler) discard(ctx context.Context, _ connect.Spec, stream c
 }
 
 func (h petServiceHandler) resume(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
-	var req v1.HatchIdRequest
+	var req v1.HatchRunRequest
 	if err := stream.Receive(&req); err != nil {
 		return err
 	}
 	res, err := h.svc.Resume(ctx, &req)
-	if err != nil {
-		return err
-	}
-	return stream.Send(res)
-}
-
-func (h petServiceHandler) scale(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
-	var req v1.ScaleRequest
-	if err := stream.Receive(&req); err != nil {
-		return err
-	}
-	res, err := h.svc.Scale(ctx, &req)
-	if err != nil {
-		return err
-	}
-	return stream.Send(res)
-}
-
-func (h petServiceHandler) cells(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
-	var req v1.CellsRequest
-	if err := stream.Receive(&req); err != nil {
-		return err
-	}
-	res, err := h.svc.Cells(ctx, &req)
 	if err != nil {
 		return err
 	}

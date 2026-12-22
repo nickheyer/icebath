@@ -154,7 +154,6 @@ func TestWidgetServiceLifecycleValidationSanitizationAndMIME(t *testing.T) {
 			Id:    "sample",
 			Help:  "Sample widget",
 			Mode:  protocolv1.Mode_MODE_AMBIENT,
-			Width: 38,
 			Tick:  true,
 			Input: true,
 		},
@@ -285,7 +284,7 @@ func TestWidgetServiceLifecycleValidationSanitizationAndMIME(t *testing.T) {
 		t.Errorf("widget state = %+v, want {Arg:hello Keys:1 Ticks:1}", st)
 	}
 
-	// Negative cols or rows must be rejected with CodeInvalidArgument.
+	// A size below one cell either way must be rejected with CodeInvalidArgument.
 	for _, tc := range []struct {
 		name string
 		cols int32
@@ -293,6 +292,8 @@ func TestWidgetServiceLifecycleValidationSanitizationAndMIME(t *testing.T) {
 	}{
 		{"negative cols", -1, 10},
 		{"negative rows", 10, -2},
+		{"zero cols", 0, 10},
+		{"zero rows", 10, 0},
 	} {
 		if _, err := widgetClient.Render(ctx, &extensionsv1.RenderWidgetRequest{
 			Profile:   "default",
@@ -310,14 +311,14 @@ func TestWidgetServiceLifecycleValidationSanitizationAndMIME(t *testing.T) {
 		t.Errorf("Open(empty) code = %v, want CodeInvalidArgument", connect.CodeOf(err))
 	}
 
-	// Zero cols and rows default to spec.Width (38) and defaultWidgetRows (24), sanitize text, and sniff image MIME types.
+	// The size the client names reaches the widget unchanged, and the view comes back with sanitized text and sniffed image MIME types.
 	rendered, err := widgetClient.Render(ctx, &extensionsv1.RenderWidgetRequest{
 		Profile:   "default",
 		Extension: extensions.Itself,
 		Id:        "sample",
 		State:     ticked.GetState().GetState(),
-		Cols:      0,
-		Rows:      0,
+		Cols:      38,
+		Rows:      12,
 	})
 	if err != nil {
 		t.Fatalf("WidgetService.Render error: %v", err)
@@ -325,16 +326,17 @@ func TestWidgetServiceLifecycleValidationSanitizationAndMIME(t *testing.T) {
 	mu.Lock()
 	c, r := gotCols, gotRows
 	mu.Unlock()
-	if c != 38 || r != 24 {
-		t.Errorf("defaulted builtin dimensions = (%d, %d), want (38, 24)", c, r)
+	if c != 38 || r != 12 {
+		t.Errorf("builtin render size = (%d, %d), want the asked (38, 12)", c, r)
 	}
 
 	lines := rendered.GetView().GetLines()
 	if len(lines) != 7 {
 		t.Fatalf("rendered line count = %d, want 7", len(lines))
 	}
-	if got := lines[0].GetSpans()[0].GetText(); got != "red link\nok" {
-		t.Errorf("sanitized span text = %q, want %q", got, "red link\nok")
+	// A span never breaks its line: escape sequences and control characters go, and a line break becomes a space.
+	if got := lines[0].GetSpans()[0].GetText(); got != "red link ok" {
+		t.Errorf("sanitized span text = %q, want %q", got, "red link ok")
 	}
 	wantMIMEs := []string{"image/png", "image/jpeg", "image/gif", "image/webp", "image/tiff", "image/custom"}
 	for i, want := range wantMIMEs {
@@ -343,13 +345,13 @@ func TestWidgetServiceLifecycleValidationSanitizationAndMIME(t *testing.T) {
 		}
 	}
 
-	// Guest modal widget defaults zero cols to 80 and rows to 24 and sanitizes ANSI escapes in spans.
+	// A guest widget renders at the size asked too, with ANSI escapes taken out of its spans.
 	guestView, err := widgetClient.Render(ctx, &extensionsv1.RenderWidgetRequest{
 		Profile:   "default",
 		Extension: "demo-ext",
 		Id:        "panel-key",
-		Cols:      0,
-		Rows:      0,
+		Cols:      80,
+		Rows:      24,
 	})
 	if err != nil {
 		t.Fatalf("WidgetService.Render(guest) error: %v", err)
@@ -358,7 +360,7 @@ func TestWidgetServiceLifecycleValidationSanitizationAndMIME(t *testing.T) {
 	gc, gr := rt.lastCols, rt.lastRows
 	rt.mu.Unlock()
 	if gc != 80 || gr != 24 {
-		t.Errorf("defaulted guest modal dimensions = (%d, %d), want (80, 24)", gc, gr)
+		t.Errorf("guest render size = (%d, %d), want the asked (80, 24)", gc, gr)
 	}
 	if got := guestView.GetView().GetLines()[0].GetSpans()[0].GetText(); got != "guest" {
 		t.Errorf("guest sanitized span text = %q, want %q", got, "guest")

@@ -3,39 +3,316 @@ syntax = "proto3";
 package icebath.plugins.kanban.v1;
 
 import "google/protobuf/timestamp.proto";
+import "icebath/options/v1/options.proto";
 
+// KanbanService runs the shared task board: boards, tasks and their moves, worker attempts, subscriptions, dispatch and upkeep. Every
+// /kanban verb has a typed RPC here, and Command runs /kanban words for clients that pass slash text through.
 service KanbanService {
-  // Lists all local boards, marking the active board and including per-column task counts.
-  rpc Boards(BoardsRequest) returns (BoardsResponse);
-  // Creates a new board or updates an existing board identified by slug.
-  rpc SaveBoard(SaveBoardRequest) returns (BoardsResponse);
+  // Lists the boards, marking the active board and including per-column task counts.
+  rpc Boards(BoardsRequest) returns (BoardsResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Streams the boards as Boards lists them: the list at once, then the whole list again each time it changes (a board made, changed,
+  // archived or deleted, its task counts, the active board, or the name of a linked project), whether this server or another icebath
+  // process made the change. A list equal to the last one sent is not sent again, and message is always empty. Every message is the
+  // whole list, so a client that lost the stream opens it again with no cursor and holds the boards as they are.
+  rpc WatchBoards(BoardsRequest) returns (stream BoardsResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Creates a board, restores an archived board with the same slug, or updates an existing board. Creating over an active board is
+  // refused with AlreadyExists and leaves that board unchanged. A request sent again with the same request_id gets the first answer and
+  // does nothing twice.
+  rpc SaveBoard(SaveBoardRequest) returns (BoardsResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
   // Sets the default active board.
-  rpc UseBoard(UseBoardRequest) returns (BoardsResponse);
-  // Archives a board (reversible) or permanently deletes it.
-  rpc RemoveBoard(RemoveBoardRequest) returns (BoardsResponse);
+  rpc UseBoard(UseBoardRequest) returns (BoardsResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Archives a board (reversible) or permanently deletes it. A request sent again with the same request_id gets the first answer and
+  // does nothing twice.
+  rpc RemoveBoard(RemoveBoardRequest) returns (BoardsResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Returns one board with its database path and task counts including archived tasks.
+  rpc ShowBoard(ShowBoardRequest) returns (ShowBoardResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Exports a board into a portable archive on the server's computer, and returns the archive bytes when asked. A request sent again
+  // with the same request_id gets the first answer and does nothing twice.
+  rpc ExportBoard(ExportBoardRequest) returns (ExportBoardResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Creates a board from an exported archive, read from the server's computer or sent as bytes. A request sent again with the same
+  // request_id gets the first answer and does nothing twice.
+  rpc ImportBoard(ImportBoardRequest) returns (ImportBoardResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Initializes a board's database when needed and reports the profiles that can take tasks and why ready tasks would wait.
+  rpc InitBoard(InitBoardRequest) returns (InitBoardResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
   // Lists columns and tasks for a board ordered by priority, along with eligible assignee profiles.
-  rpc Tasks(TasksRequest) returns (TasksResponse);
-  // Returns full task details including dependencies, comments, runs, attachments, warnings, and available transitions.
-  rpc Task(TaskRequest) returns (TaskResponse);
-  // Creates a task or updates the title, body, or priority of an existing task.
-  rpc Save(SaveRequest) returns (TaskResponse);
-  // Transitions a task using one of its available move verbs.
-  rpc Move(MoveRequest) returns (TaskResponse);
-  // Appends a comment to a task for its assigned worker.
-  rpc Comment(CommentRequest) returns (TaskResponse);
-  // Assigns a task to a profile or unassigns it.
-  rpc Assign(AssignRequest) returns (TaskResponse);
-  // Archives a task or permanently deletes an already archived task.
-  rpc Remove(RemoveRequest) returns (RemoveResponse);
-  // Lists board or task events in chronological order after a cursor, or returns the most recent page when unset.
-  rpc Events(EventsRequest) returns (EventsResponse);
-  // Streams board events as they are written: first the events after the cursor (or none when the cursor is 0 and recent is false),
-  // then each new batch as it lands. Every message carries the cursor to resume from.
-  rpc WatchEvents(WatchEventsRequest) returns (stream EventsResponse);
-  // Executes a /kanban CLI subcommand and returns its output.
-  rpc Command(CommandRequest) returns (CommandResponse);
+  rpc Tasks(TasksRequest) returns (TasksResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Returns full task details including dependencies, comments, runs, attachments, warnings, and available moves.
+  rpc Task(TaskRequest) returns (TaskResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Creates a task, or updates the title, details, priority, writable folders or completion record of an existing task. A request
+  // sent again with the same request_id gets the first answer and does nothing twice.
+  rpc Save(SaveRequest) returns (TaskResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Moves a task with one of its available moves. A move's reason, until, kinds, reviewer, result, metadata and dry_run say which
+  // request fields it takes, and a field the move does not take is refused. A verb the task's status has no move for is refused with
+  // InvalidArgument, and a move the task cannot take yet (open parents, no review attempt) or the board refuses with FailedPrecondition.
+  // Completing or sending a goal task to review asks the goal judge, and completing a task with a pull request contract checks the
+  // pull request, so the call can run for minutes. A request sent again with the same request_id gets the first answer and does
+  // nothing twice.
+  rpc Move(MoveRequest) returns (TaskResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Appends a comment to a task for its assigned worker. A request sent again with the same request_id gets the first answer and does
+  // nothing twice.
+  rpc Comment(CommentRequest) returns (TaskResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Assigns a task to a profile or unassigns it, stopping a running worker first when reclaim is set. A request sent again with the
+  // same request_id gets the first answer and does nothing twice.
+  rpc Assign(AssignRequest) returns (TaskResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Archives a task or permanently deletes an already archived task. A request sent again with the same request_id gets the first
+  // answer and does nothing twice.
+  rpc Remove(RemoveRequest) returns (RemoveResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Stops a running task's worker and returns the task to its queue. A request sent again with the same request_id gets the first
+  // answer and does nothing twice.
+  rpc Reclaim(ReclaimRequest) returns (TaskResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Sets or clears a task's model, provider and reasoning effort for its next attempt. A request sent again with the same request_id
+  // gets the first answer and does nothing twice.
+  rpc SetModel(SetModelRequest) returns (TaskResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Sets a task's workspace for its next attempt.
+  rpc SetWorkspace(SetWorkspaceRequest) returns (TaskResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Claims a ready or review task by hand for work done outside icebath and prepares its workspace. Heartbeats renew the claim. A
+  // request sent again with the same request_id gets the first answer and does nothing twice.
+  rpc Claim(ClaimRequest) returns (ClaimResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Records a heartbeat on a running task, renewing the lease of a hand claim. A request sent again with the same request_id gets the
+  // first answer and does nothing twice.
+  rpc Heartbeat(HeartbeatRequest) returns (TaskResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Attaches a file to a task, sent as bytes or read from the server's computer. A request sent again with the same request_id gets
+  // the first answer and does nothing twice.
+  rpc Attach(AttachRequest) returns (TaskResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Deletes an attachment. A request sent again with the same request_id gets the first answer and does nothing twice.
+  rpc Detach(DetachRequest) returns (TaskResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Returns an attachment with the bytes of its stored file.
+  rpc Download(DownloadRequest) returns (DownloadResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Adds a dependency: the child starts once the parent is done. A request sent again with the same request_id gets the first answer
+  // and does nothing twice.
+  rpc Link(LinkRequest) returns (LinkResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Removes a dependency between two tasks. A request sent again with the same request_id gets the first answer and does nothing twice.
+  rpc Unlink(LinkRequest) returns (LinkResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Has the helper model write up one triage task or every eligible one, then moves each to todo. A request sent again with the same
+  // request_id gets the first answer and does nothing twice.
+  rpc Specify(PlanRequest) returns (PlanResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Has the helper model split one triage task or every eligible one into routed subtasks. A request sent again with the same
+  // request_id gets the first answer and does nothing twice.
+  rpc Decompose(PlanRequest) returns (PlanResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Applies the same change to many tasks, each on its own, and reports each outcome. A move to done or review takes each task through
+  // Move, so the call can run for minutes. A request sent again with the same request_id gets the first answer and does nothing twice.
+  rpc Bulk(BulkRequest) returns (BulkResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Creates a swarm: a root task, parallel worker tasks, a verifier gate and a synthesizer. A request sent again with the same
+  // request_id gets the first answer and does nothing twice.
+  rpc Swarm(SwarmRequest) returns (SwarmResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Reads the blackboard of a swarm: the latest value of each key posted on its root task, with who posted it.
+  rpc Blackboard(BlackboardRequest) returns (BlackboardResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Posts a key and its JSON value on the blackboard of a swarm, as a structured comment on its root task. A request sent again with the
+  // same request_id gets the first answer and does nothing twice.
+  rpc Post(PostRequest) returns (BlackboardResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Asks the helper model for a rough token count and size of a task, by ID or from a title and details before it exists. A request
+  // sent again with the same request_id gets the first answer and does nothing twice.
+  rpc Estimate(EstimateRequest) returns (EstimateResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Returns the context given to a task's worker.
+  rpc Context(ContextRequest) returns (TextResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Returns a task's worker log, or its last bytes.
+  rpc Log(LogRequest) returns (LogResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Lists a task's attempts, oldest first, optionally only those with one outcome.
+  rpc Runs(RunsRequest) returns (RunsResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Returns one attempt.
+  rpc Run(RunRequest) returns (RunResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Lists the workers busy right now: the open attempts of running tasks.
+  rpc Workers(WorkersRequest) returns (WorkersResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Reports whether an attempt's worker is alive and what it is doing.
+  rpc Inspect(RunRequest) returns (InspectResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Stops an open attempt by reclaiming its task. A request sent again with the same request_id gets the first answer and does nothing
+  // twice.
+  rpc Terminate(TerminateRequest) returns (TerminateResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Counts a board's tasks by status and by assignee, with the age of the oldest ready task.
+  rpc Stats(StatsRequest) returns (StatsResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Lists the profiles on this computer and every assignee the board names, with their task counts by status.
+  rpc Assignees(AssigneesRequest) returns (AssigneesResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Lists the active diagnostics of a board's tasks, grouped by task.
+  rpc Diagnostics(DiagnosticsRequest) returns (DiagnosticsResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Lists the board columns in display order and every manual move between them, with the fields each move takes.
+  rpc Workflow(WorkflowRequest) returns (WorkflowResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Returns how the board plans work, and changes each setting the request sets: the planner profile, the default assignee, and
+  // whether rough tasks are split and finished children promoted automatically.
+  rpc Orchestration(OrchestrationRequest) returns (OrchestrationResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Subscribes a chat or a session to a task's updates.
+  rpc Subscribe(SubscribeRequest) returns (SubscriptionsResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Lists task subscriptions, for one task or the whole board.
+  rpc Subscriptions(SubscriptionsRequest) returns (SubscriptionsResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Removes a chat's or a session's subscription to a task. A request sent again with the same request_id gets the first answer and
+  // does nothing twice.
+  rpc Unsubscribe(UnsubscribeRequest) returns (SubscriptionsResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Lists the home channel of every chat app and, for a task, whether the task notifies it.
+  rpc HomeChannels(HomeChannelsRequest) returns (HomeChannelsResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Subscribes a task to a chat app's home channel. A request sent again with the same request_id gets the first answer and does
+  // nothing twice.
+  rpc HomeSubscribe(HomeSubscribeRequest) returns (HomeChannelsResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Removes a task's subscription to a chat app's home channel. A request sent again with the same request_id gets the first answer and
+  // does nothing twice.
+  rpc HomeUnsubscribe(HomeSubscribeRequest) returns (HomeChannelsResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Runs one dispatch pass on the board now, or a dry run that reports what would start. A request sent again with the same request_id
+  // gets the first answer and does nothing twice.
+  rpc Dispatch(DispatchRequest) returns (DispatchResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Removes the workspaces of archived tasks, and events and logs older than the retention days. A request sent again with the same
+  // request_id gets the first answer and does nothing twice.
+  rpc Gc(GcRequest) returns (GcResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Checks the board database and repairs index-only damage after backing the file up. A request sent again with the same request_id
+  // gets the first answer and does nothing twice.
+  rpc Repair(RepairRequest) returns (RepairResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Lists board or task events in chronological order after a cursor, or returns the most recent page when unset. When the events after
+  // the cursor can no longer all be read, the answer holds no events and says missed (EventsResponse.missed). An unknown event kind is
+  // refused with InvalidArgument.
+  rpc Events(EventsRequest) returns (EventsResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Streams board events as they are written, and resumes from a cursor. With a 0 cursor and resume unset, the first message carries
+  // the most recent page when recent is set and no events otherwise, with the cursor the stream starts from, so a client holds a cursor
+  // before the first event. With a cursor, or with resume set, the first messages carry the events after it, oldest first. Then each
+  // new batch follows as it lands. Every message carries the cursor to resume from and the board's history: a client that lost the
+  // stream opens it again with that cursor and history and resume set, and gets every event written in between first, none twice.
+  // When the events after the cursor can no longer all be read (the board pruned some under its event retention, or the cursor belongs
+  // to another history because the board was deleted and made again or replaced by an import), the first message says missed, carries
+  // no events and the board's newest cursor, and the client reads the board again (Tasks, Task) before it applies the events that
+  // follow. The stream never resumes across a gap without saying so. An unknown event kind is refused with InvalidArgument.
+  rpc WatchEvents(WatchEventsRequest) returns (stream EventsResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Lists every event kind the board records, in display order, with its title and meaning.
+  rpc EventKinds(EventKindsRequest) returns (EventKindsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Runs /kanban words (the text after the slash and the command name) and returns their output. A request sent again with the same
+  // request_id gets the first answer and does nothing twice.
+  rpc Command(CommandRequest) returns (CommandResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
 }
 
+// Asks for the boards of a profile.
 message BoardsRequest {
   // Target profile. Defaults to the active profile when empty.
   string profile = 1;
@@ -43,38 +320,49 @@ message BoardsRequest {
   bool archived = 2;
 }
 
+// A board and its task counts.
 message Board {
+  // Short name used in commands and requests.
   string slug = 1;
+  // Display name.
   string name = 2;
+  // What the board is for.
   string description = 3;
-  // Leading emoji or icon character.
-  string icon = 4;
-  // Hex color code (e.g., "#8b5cf6").
-  string color = 5;
   // Repository path where worktree tasks are created.
   string workdir = 6;
   // True if this is the default active board.
   bool current = 7;
+  // True when the board is archived and can be restored with SaveBoard create.
   bool archived = 8;
-  // Task counts by status (excluding archived) and total active count.
+  // Task counts by status, excluding archived tasks.
   map<string, int32> counts = 9;
+  // Number of tasks that are not archived.
   int32 total = 10;
-  // Default project ID for new tasks (empty if none) and its title.
+  // Default project ID for new tasks, or empty if none.
   string project = 11;
-  string project_title = 12;
+  // Name of the default project, or its ID when the project is gone.
+  string project_name = 12;
   // Default writable directories for workers when not overridden by a task.
   repeated string writable = 13;
+  // Path of the board's database file on the server's computer.
+  string file = 14;
+  // When the board was created.
+  google.protobuf.Timestamp created = 15;
 }
 
 // Local project representing a named group of working directories.
 message Project {
+  // Project ID.
   string id = 1;
+  // Short name of the project.
   string slug = 2;
-  // Display title with leading icon.
-  string title = 3;
+  // Name of the project.
+  string name = 3;
 }
 
+// The boards and the outcome of a board change.
 message BoardsResponse {
+  // Boards in display order: the default board first, then by name.
   repeated Board boards = 1;
   // Slug of the active default board.
   string current = 2;
@@ -82,105 +370,314 @@ message BoardsResponse {
   string message = 3;
   // Active projects available for linking to a board.
   repeated Project projects = 4;
+  // True when SaveBoard created a new board.
+  bool created = 5;
+  // True when SaveBoard restored an archived board.
+  bool restored = 6;
 }
 
+// Creates, restores or updates a board.
 message SaveBoardRequest {
+  // Target profile. Defaults to the active profile when empty.
   string profile = 1;
+  // Board slug.
   string slug = 2;
-  // Creates a new board or restores an archived board with the same slug.
+  // Creates a new board or restores an archived board with the same slug. An active board with the slug is refused with AlreadyExists.
   bool create = 3;
+  // Display name. Unset keeps it.
   optional string name = 4;
+  // Description. Unset keeps it.
   optional string description = 5;
-  optional string icon = 6;
-  optional string color = 7;
+  // Absolute repository path for worktree tasks. Empty clears it, and unset keeps it.
   optional string workdir = 8;
   // Also sets this board as the active default.
   bool use = 9;
-  // Linked project ID, slug, or name; empty or "none" unlinks.
+  // Linked project ID, slug, or name. Empty or "none" unlinks.
   optional string project = 10;
-  // Default writable directories; unset preserves existing settings.
+  // Default writable directories. Unset preserves existing settings.
   Folders writable = 11;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 12;
 }
 
+// Names the board to make the default.
 message UseBoardRequest {
+  // Target profile. Defaults to the active profile when empty.
   string profile = 1;
+  // Board slug.
   string slug = 2;
 }
 
+// Names the board to archive or delete.
 message RemoveBoardRequest {
+  // Target profile. Defaults to the active profile when empty.
   string profile = 1;
+  // Board slug.
   string slug = 2;
   // Permanently deletes the board instead of archiving.
   bool delete = 3;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 4;
 }
 
+// Names the board to show.
+message ShowBoardRequest {
+  // Target profile. Defaults to the active profile when empty.
+  string profile = 1;
+  // Board slug. Empty uses the active board.
+  string slug = 2;
+}
+
+// One board in full.
+message ShowBoardResponse {
+  // The board.
+  Board board = 1;
+  // Task counts by status, including archived tasks.
+  map<string, int32> counts = 2;
+}
+
+// Exports a board.
+message ExportBoardRequest {
+  // Target profile. Defaults to the active profile when empty.
+  string profile = 1;
+  // Board slug. Empty uses the active board.
+  string slug = 2;
+  // Absolute archive path or target folder on the server's computer. Empty writes into the boards folder.
+  string to = 3;
+  // Leaves attachments out of the archive.
+  bool skip_attachments = 4;
+  // Includes worker logs in the archive.
+  bool logs = 5;
+  // Returns the archive bytes in the response.
+  bool content = 6;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 7;
+}
+
+// The archive an export wrote.
+message ExportBoardResponse {
+  // Exported board slug.
+  string board = 1;
+  // Archive path on the server's computer.
+  string archive = 2;
+  // Archive size in bytes.
+  int64 size = 3;
+  // Exported rows and files by table: tasks, task_links, task_comments, task_events, task_runs, task_attachments, attachment_files and
+  // log_files.
+  map<string, int32> counts = 4;
+  // Archive bytes, when the request asked for them.
+  bytes content = 5;
+  // Human-readable summary of the export.
+  string message = 6;
+}
+
+// Imports a board archive.
+message ImportBoardRequest {
+  // Target profile. Defaults to the active profile when empty.
+  string profile = 1;
+  // Absolute archive path on the server's computer, ignored when content is set.
+  string path = 2;
+  // Archive bytes sent by the client.
+  bytes content = 3;
+  // Slug for the imported board. Empty uses the slug the archive names, renamed when taken.
+  string slug = 4;
+  // Also sets the imported board as the active default.
+  bool use = 5;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 6;
+}
+
+// The board an import created.
+message ImportBoardResponse {
+  // Slug of the imported board.
+  string board = 1;
+  // Slug that was asked for or named by the archive.
+  string requested = 2;
+  // True when the requested slug was taken and another was chosen.
+  bool renamed = 3;
+  // Display name of the imported board.
+  string name = 4;
+  // Folder of the imported board on the server's computer.
+  string folder = 5;
+  // Database path of the imported board.
+  string file = 6;
+  // Where the archive came from: board, exported_at (Unix seconds) and icebath_version.
+  map<string, string> source = 7;
+  // Imported rows and files by table.
+  map<string, int32> counts = 8;
+  // Attachment files restored.
+  int32 restored = 9;
+  // Tasks parked in triage because their workspace paths belong to another computer.
+  int32 parked = 10;
+  // Notes about what the import changed.
+  repeated string warnings = 11;
+  // True when the imported board became the active default.
+  bool used = 12;
+  // Human-readable summary of the import.
+  string message = 13;
+}
+
+// Names the board to initialize.
+message InitBoardRequest {
+  // Target profile. Defaults to the active profile when empty.
+  string profile = 1;
+  // Board slug. Empty uses the active board.
+  string board = 2;
+}
+
+// The initialized board and who can work its tasks.
+message InitBoardResponse {
+  // Database path of the board.
+  string file = 1;
+  // Profiles on this computer that can be assigned tasks.
+  repeated string profiles = 2;
+  // True when Start tasks is enabled, so this server starts ready tasks.
+  bool dispatching = 3;
+  // How often ready tasks are checked, as the setting is written.
+  string interval = 4;
+  // Reasons ready tasks of these profiles would wait instead of starting.
+  repeated string waits = 5;
+  // Human-readable summary.
+  string message = 6;
+}
+
+// A board column.
 message Column {
-  // Column status key and display label.
+  // Column status key.
   string key = 1;
+  // Display label.
   string label = 2;
   // Number of tasks in this column.
   int32 count = 3;
 }
 
+// A task as the board lists it.
 message Row {
+  // Task ID.
   string id = 1;
+  // Task title.
   string title = 2;
+  // Status: triage, todo, scheduled, ready, running, blocked, review, done or archived.
   string status = 3;
   // Assigned profile name, or empty if unassigned.
   string assignee = 4;
+  // Priority. Higher numbers go first.
   int32 priority = 5;
   // Creator profile or worker identifier.
   string created_by = 6;
+  // When the task was created.
   google.protobuf.Timestamp created = 7;
+  // When its latest attempt started.
   google.protobuf.Timestamp started = 8;
+  // When it was completed.
   google.protobuf.Timestamp completed = 9;
   // Skill names loaded by the worker.
   repeated string skills = 10;
-  // Worker overrides for model, provider, and reasoning effort; empty values use profile defaults.
+  // Worker model override. Empty uses the profile default.
   string model = 11;
+  // Worker provider override. Empty uses the profile default.
   string provider = 12;
+  // Worker reasoning effort override. Empty uses the profile default.
   string effort = 13;
+  // Completion result.
   string result = 14;
+  // Most recent failure message.
   string last_error = 15;
   // Block reason: "dependency", "needs_input", "capability", "transient", or empty.
   string block_kind = 16;
+  // Tenant the task belongs to.
   string tenant = 17;
   // Consecutive failed run count.
   int32 failures = 18;
-  // Whether an execution attempt is active anywhere (live) or in this process (here).
+  // Whether an attempt is active anywhere.
   bool live = 19;
+  // Whether this server's dispatcher drives the attempt.
   bool here = 20;
-  // Upstream dependency count (parents) and downstream dependent count (children).
+  // Upstream dependency count.
   int32 parents = 21;
+  // Downstream dependent count.
   int32 children = 22;
+  // Task details.
   string body = 23;
-  // Workspace type or path, and git branch for worktrees.
+  // Workspace kind, followed by " @ " and its path when it has one.
   string workspace = 24;
+  // Git branch for worktrees.
   string branch = 25;
-  // Scheduled resume timestamp; unset if waiting on a manual unblock.
+  // Scheduled resume timestamp, unset while waiting on a manual unblock.
   google.protobuf.Timestamp until = 26;
-  // Linked project title (falls back to ID if deleted), or empty if unlinked.
+  // Name of the linked project (its ID when the project is gone), or empty if unlinked.
   string project = 27;
   // Additional directories the worker may edit without prompting.
   repeated string writable = 28;
+  // Moves the task can take now, with the fields each one takes.
+  repeated Move moves = 29;
+  // Longest an attempt may run, in seconds; 0 has no limit.
+  int64 max_runtime_seconds = 30;
+  // Consecutive failures that block the task; 0 uses the Failure limit setting.
+  int32 max_retries = 31;
+  // Whether the task runs in a goal loop.
+  bool goal = 32;
+  // Most goal turns; 0 has no limit.
+  int32 goal_turns = 33;
+  // Completion contract: local-only, OWNER/REPO, or a pull request link.
+  string contract = 34;
+  // Swarm role: swarm_root, swarm_worker, swarm_verifier, swarm_synthesizer, or empty.
+  string role = 35;
+  // Idempotency key that keeps a create from adding the task twice.
+  string key = 36;
+  // Originating session ID.
+  string session = 37;
+  // Linked project ID, or empty if unlinked.
+  string project_id = 38;
+  // Latest worker heartbeat.
+  google.protobuf.Timestamp heartbeat = 39;
+  // Open attempt ID, or 0 without one.
+  int64 run = 40;
+  // Lane of the open attempt: "ready" or "review", or empty without one.
+  string lane = 41;
+  // Workspace kind: scratch, worktree or dir.
+  string workspace_kind = 42;
+  // Workspace path, or empty until one is made.
+  string workspace_path = 43;
 }
 
+// Asks for a board's tasks.
 message TasksRequest {
+  // Target profile. Defaults to the active profile when empty.
   string profile = 1;
   // Target board slug. Uses the active board when empty.
   string board = 2;
   // Includes archived tasks in a dedicated column.
   bool archived = 3;
-  // Optional filters by assignee profile and tenant.
+  // Only tasks assigned to this profile.
   string assignee = 4;
+  // Only tasks of this tenant.
   string tenant = 5;
+  // Only tasks with this status.
+  string status = 6;
+  // Only tasks created from this session.
+  string session = 7;
+  // Only tasks linked to this project ID, slug, or name. "none" lists tasks without a project.
+  string project = 8;
+  // Sort order: assignee, completed-desc, created, created-desc, priority, priority-desc (the default), status, title, or updated.
+  string sort = 9;
+  // Only tasks assigned to the profile the request acts as, when assignee is empty.
+  bool mine = 10;
 }
 
+// A board's columns and tasks.
 message TasksResponse {
-  // Board slug and display name.
+  // Board slug.
   string board = 1;
+  // Board display name.
   string name = 2;
+  // Columns in display order with their counts.
   repeated Column columns = 3;
+  // Tasks in the requested order.
   repeated Row tasks = 4;
   // Eligible assignee profile names.
   repeated string assignees = 5;
@@ -188,187 +685,1425 @@ message TasksResponse {
   repeated string waits = 6;
   // Warning message if ready tasks stalled across multiple dispatch passes.
   string stuck = 7;
-  // Active projects available for linking, plus the board's default project ID.
+  // Active projects available for linking.
   repeated Project projects = 8;
+  // The board's default project ID.
   string project = 9;
-  // Title of the board's linked project (including archived; falls back to ID if deleted).
-  string project_title = 10;
+  // Name of the board's linked project, archived ones included, or its ID when the project is gone.
+  string project_name = 10;
 }
 
+// Names a task to read.
 message TaskRequest {
+  // Target profile. Defaults to the active profile when empty.
   string profile = 1;
+  // Board slug. Empty uses the active board.
   string board = 2;
+  // Task ID.
+  string id = 3;
+  // Keeps only the attempts with this outcome in runs. "running" keeps open attempts, and empty keeps them all.
+  string outcome = 4;
+}
+
+// Names the task whose worker context to read.
+message ContextRequest {
+  // Target profile. Defaults to the active profile when empty.
+  string profile = 1;
+  // Board slug. Empty uses the active board.
+  string board = 2;
+  // Task ID.
   string id = 3;
 }
 
+// A comment on a task.
 message Comment {
+  // Comment ID.
   int64 id = 1;
+  // Who wrote it.
   string author = 2;
+  // Comment text.
   string body = 3;
+  // When it was written.
   google.protobuf.Timestamp at = 4;
 }
 
+// One attempt at a task.
 message Run {
+  // Attempt ID.
   int64 id = 1;
+  // Profile that worked it.
   string profile = 2;
-  // Run outcome; empty while in progress.
+  // Run outcome, empty while in progress.
   string outcome = 3;
+  // Handoff summary.
   string summary = 4;
+  // Failure message.
   string error = 5;
+  // When the attempt started.
   google.protobuf.Timestamp started = 6;
+  // When it ended, unset while open.
   google.protobuf.Timestamp ended = 7;
   // Worker session ID, or empty before assignment.
   string session = 8;
   // Execution lane: "ready" or "review".
   string lane = 9;
+  // Handoff metadata as a JSON object, or empty.
+  string metadata = 10;
+  // Who holds a hand claim.
+  string claim = 11;
+  // When a hand claim's lease runs out unless a heartbeat renews it.
+  google.protobuf.Timestamp expires = 12;
+  // Latest heartbeat.
+  google.protobuf.Timestamp heartbeat = 13;
+  // Times the worker session was resumed.
+  int32 resumes = 14;
+  // Completed goal turns.
+  int32 turns = 15;
+  // Longest the attempt may run, in seconds; 0 has no limit.
+  int64 max_runtime_seconds = 16;
+  // Task ID.
+  string task = 17;
+  // Lease of a hand claim in seconds, renewed by each heartbeat; 0 for attempts icebath started.
+  int64 lease_seconds = 18;
 }
 
+// A file attached to a task.
 message Attachment {
+  // Attachment ID.
   int64 id = 1;
+  // File name.
   string name = 2;
+  // MIME type, or empty.
   string content_type = 3;
   // File size in bytes.
   int64 size = 4;
   // Author who uploaded the attachment.
   string by = 5;
-  // Local file path to the stored copy.
+  // Path of the stored copy on the server's computer. A client on another computer reads the bytes with Download.
   string path = 6;
+  // When it was attached.
   google.protobuf.Timestamp at = 7;
+  // Task the file is attached to.
+  string task = 8;
 }
 
+// A suggested remedy for a warning.
 message Action {
+  // What the remedy does, for a person.
   string label = 1;
-  // /kanban subcommand string, or empty for UI-only actions.
+  // /kanban words to run, or empty when the kind names a typed action (reclaim: Reclaim, reassign: Assign, comment: Comment, workspace:
+  // SetWorkspace) or slash holds another command.
   string command = 2;
-  // Action type: "command", "reclaim", "reassign", or "comment".
+  // Action type: "command", "reclaim", "reassign", "comment", or "workspace".
   string kind = 3;
   // True if this is the recommended action.
   bool suggested = 4;
+  // Slash command outside /kanban the remedy runs, such as "/providers" or "/settings kanban_dispatch", or empty.
+  string slash = 5;
+  // Workspace kind a workspace action sets (dir or worktree) once the person picks a path.
+  string workspace = 6;
 }
 
+// A diagnostic warning on a task.
 message Warning {
   // Warning type identifier.
   string kind = 1;
   // Severity level: "warning", "error", or "critical".
   string severity = 2;
+  // One-line summary.
   string title = 3;
+  // What happened and what to do.
   string detail = 4;
+  // Suggested remedies.
   repeated Action actions = 5;
+  // First time the symptom was seen.
+  google.protobuf.Timestamp first = 6;
+  // Latest time it was seen.
+  google.protobuf.Timestamp last = 7;
+  // Times it was seen.
+  int32 count = 8;
+  // Attempt the warning is about, or 0.
+  int64 run = 9;
+  // Facts behind the warning as a JSON object.
+  string data = 10;
 }
 
+// One value a move field takes.
+message Choice {
+  // Value to send.
+  string value = 1;
+  // Label for a person.
+  string title = 2;
+  // What the value means.
+  string about = 3;
+}
+
+// A manual move and the fields its request takes.
 message Move {
+  // Verb sent in MoveRequest.verb.
   string verb = 1;
   // Target status column.
   string to = 2;
   // Description of the transition effect.
   string about = 3;
-  // True if this transition prompts for a reason.
+  // True if this move takes a reason.
   bool asks = 4;
+  // Label of the reason field (such as "Why", "Answer", "Summary", "Changes" or "Resolution"), or empty when the move takes none.
+  string reason = 5;
+  // True if the move takes a wake time in MoveRequest.until.
+  bool until = 6;
+  // Block kinds the move takes in MoveRequest.kind, empty when it takes none.
+  repeated Choice kinds = 7;
+  // True when taking the move stops the worker running the task.
+  bool stops = 8;
+  // True when the reason is required.
+  bool reason_required = 9;
+  // True if the move takes a reviewer profile in MoveRequest.reviewer.
+  bool reviewer = 10;
+  // True if the move takes a result in MoveRequest.result.
+  bool result = 11;
+  // True if the move takes JSON metadata in MoveRequest.metadata.
+  bool metadata = 12;
+  // True if the move can be checked without changing the task, with MoveRequest.dry_run.
+  bool dry_run = 13;
+  // Statuses the move leaves.
+  repeated string sources = 14;
 }
 
+// A task in full, and the outcome of a change to it.
 message TaskResponse {
+  // Board slug.
   string board = 1;
+  // The task.
   Row task = 2;
+  // Tasks this one waits on.
   repeated Row parents = 3;
+  // Tasks waiting on this one.
   repeated Row children = 4;
+  // Comments, oldest first.
   repeated Comment comments = 5;
+  // Attempts, oldest first.
   repeated Run runs = 6;
+  // Attached files.
   repeated Attachment attachments = 7;
+  // Active diagnostics.
   repeated Warning warnings = 8;
+  // Moves the task can take now.
   repeated Move moves = 9;
   // Human-readable summary of the applied change.
   string message = 10;
+  // Summary of the newest attempt that left one.
+  string latest_summary = 11;
+  // Consecutive failures that block the task.
+  int32 retries = 12;
+  // Where that limit comes from: "task", "setting", or "default".
+  string retries_from = 13;
 }
 
+// Creates a task, or edits one when id is set.
 message SaveRequest {
+  // Target profile. Defaults to the active profile when empty.
   string profile = 1;
+  // Board slug. Empty uses the active board.
   string board = 2;
-  // Task ID; empty creates a new task.
+  // Task ID. Empty creates a new task.
   string id = 3;
+  // Title, required on create. Unset keeps it on edit.
   optional string title = 4;
+  // Details. Unset keeps them on edit.
   optional string body = 5;
+  // Priority. Unset keeps it on edit.
   optional int32 priority = 6;
-  // Creation-only options: assignee, skills, reasoning effort, initial triage flag, and parent dependency IDs.
+  // Creation-only assignee profile. Empty or "none" leaves the task unassigned.
   string assignee = 7;
+  // Creation-only skill names for the worker.
   repeated string skills = 8;
+  // Creation-only reasoning effort.
   string effort = 9;
+  // Creation-only: holds the task in triage for the helper model to specify.
   bool triage = 10;
+  // Creation-only parent task IDs the task waits on.
   repeated string parents = 11;
   // Originating session ID for tracking.
   string session = 12;
   // Creation-only project ID; "none" leaves unlinked, empty uses the board default.
   string project = 13;
-  // Writable directory overrides; unset preserves existing settings.
+  // Writable directory overrides. Unset preserves existing settings.
   Folders writable = 14;
+  // Creation-only workspace: scratch, worktree, worktree:<path>, dir or dir:<path>, with an absolute path.
+  string workspace = 15;
+  // Creation-only git branch for a worktree workspace.
+  string branch = 16;
+  // Creation-only tenant.
+  string tenant = 17;
+  // Creation-only idempotency key. A create with the key of an active task returns that task.
+  string key = 18;
+  // Creation-only longest an attempt may run, in seconds; 0 has no limit.
+  int64 max_runtime_seconds = 19;
+  // Creation-only consecutive failures that block the task; 0 uses the Failure limit setting.
+  int32 max_retries = 20;
+  // Creation-only model override.
+  string model = 21;
+  // Creation-only provider override, set with model.
+  string provider = 22;
+  // Creation-only completion contract: local-only, OWNER/REPO, or a pull request link.
+  string contract = 23;
+  // Creation-only: runs the task in a goal loop.
+  bool goal = 24;
+  // Creation-only most goal turns; 0 has no limit.
+  int32 goal_turns = 25;
+  // Creation-only: creates the task blocked, waiting for a manual unblock.
+  bool blocked = 26;
+  // Creation-only creator name recorded on the task. Empty uses the profile.
+  string created_by = 27;
+  // Edit-only new result of a done task.
+  optional string result = 28;
+  // Edit-only new summary of a done task, set with result.
+  optional string summary = 29;
+  // Edit-only new metadata of a done task as a JSON object, set with result.
+  optional string metadata = 30;
+  // Creation-only absolute path of a text file on the server's computer whose text becomes the details. It cannot be set with body.
+  string body_path = 31;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 32;
 }
 
+// Moves a task. Verbs that take until: schedule. Verbs that take kind: block. Verbs that take result: complete. Verbs that take
+// metadata: complete and request-review. Verbs that take reviewer: request-review. Verbs that take dry_run: promote. A field set for a
+// verb that does not take it is refused.
 message MoveRequest {
+  // Target profile. Defaults to the active profile when empty.
   string profile = 1;
+  // Board slug. Empty uses the active board.
   string board = 2;
+  // Task ID.
   string id = 3;
   // Transition verb from the task's available moves.
   string verb = 4;
   // Transition reason or summary, recorded as a task comment.
   string reason = 5;
-  // Scheduled resume timestamp; unset if waiting on a manual unblock.
+  // Scheduled resume timestamp in the future. Unset waits on a manual unblock.
   google.protobuf.Timestamp until = 6;
   // Block reason: "dependency", "needs_input", "capability", "transient", or empty.
   string kind = 7;
+  // Checks whether the task can be promoted without changing it.
+  bool dry_run = 8;
+  // Completion result.
+  string result = 9;
+  // Handoff metadata as a JSON object.
+  string metadata = 10;
+  // Reviewer profile. Empty uses the task's previous reviewer.
+  string reviewer = 11;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 12;
 }
 
+// Comments on a task.
 message CommentRequest {
+  // Target profile. Defaults to the active profile when empty.
   string profile = 1;
+  // Board slug. Empty uses the active board.
   string board = 2;
+  // Task ID.
   string id = 3;
+  // Comment text.
   string text = 4;
+  // Author name. Empty uses the profile.
+  string author = 5;
+  // Most characters kept. A longer comment is trimmed with a note, and 0 keeps it whole.
+  int32 max_len = 6;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 7;
 }
 
+// Assigns a task.
 message AssignRequest {
+  // Target profile. Defaults to the active profile when empty.
   string profile = 1;
+  // Board slug. Empty uses the active board.
   string board = 2;
+  // Task ID.
   string id = 3;
   // Target assignee profile, or empty to unassign.
   string assignee = 4;
   // Stops any currently running worker before reassigning.
   bool reclaim = 5;
+  // Why the running worker is stopped, recorded on its attempt.
+  string reason = 6;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 7;
 }
 
+// Archives or deletes a task.
 message RemoveRequest {
+  // Target profile. Defaults to the active profile when empty.
   string profile = 1;
+  // Board slug. Empty uses the active board.
   string board = 2;
+  // Task ID.
   string id = 3;
   // Permanently deletes an already archived task instead of archiving.
   bool delete = 4;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 5;
 }
 
+// The outcome of removing a task.
 message RemoveResponse {
   // Human-readable summary of the applied change.
   string message = 1;
+  // True when archiving stopped the task's running worker.
+  bool stopped = 2;
 }
 
-message EventsRequest {
+// Reclaims a running task.
+message ReclaimRequest {
+  // Target profile. Defaults to the active profile when empty.
   string profile = 1;
+  // Board slug. Empty uses the active board.
   string board = 2;
-  // Filter by task ID; returns events for all tasks when empty.
+  // Task ID.
+  string id = 3;
+  // Why the worker is stopped, recorded on its attempt.
+  string reason = 4;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 5;
+}
+
+// Changes a task's model. With none of the fields set, the model and provider overrides are cleared. Setting model without provider
+// clears the provider override.
+message SetModelRequest {
+  // Target profile. Defaults to the active profile when empty.
+  string profile = 1;
+  // Board slug. Empty uses the active board.
+  string board = 2;
+  // Task ID.
+  string id = 3;
+  // Model override. Empty or "none" clears it.
+  optional string model = 4;
+  // Provider override. Empty or "none" clears it. A provider needs a model.
+  optional string provider = 5;
+  // Reasoning effort: none, minimal, low, medium, high, xhigh or max. Empty clears the override.
+  optional string effort = 6;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 7;
+}
+
+// Sets a task's workspace.
+message SetWorkspaceRequest {
+  // Target profile. Defaults to the active profile when empty.
+  string profile = 1;
+  // Board slug. Empty uses the active board.
+  string board = 2;
+  // Task ID.
+  string id = 3;
+  // Workspace: scratch, worktree, worktree:<path>, dir or dir:<path>, with an absolute path on the server's computer.
+  string workspace = 4;
+  // Git branch for a worktree workspace. Empty keeps the derived branch.
+  string branch = 5;
+}
+
+// Claims a task by hand.
+message ClaimRequest {
+  // Target profile. Defaults to the active profile when empty.
+  string profile = 1;
+  // Board slug. Empty uses the active board.
+  string board = 2;
+  // Task ID.
+  string id = 3;
+  // Lease in seconds that heartbeats renew; 0 uses the default lease.
+  int64 ttl_seconds = 4;
+  // Who holds the claim. Empty uses the profile.
+  string author = 5;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 6;
+}
+
+// A hand claim.
+message ClaimResponse {
+  // The attempt the claim opened, with its holder and lease.
+  Run run = 1;
+  // Prepared workspace path, or empty.
+  string workspace = 2;
+  // Human-readable summary.
+  string message = 3;
+}
+
+// Records a heartbeat.
+message HeartbeatRequest {
+  // Target profile. Defaults to the active profile when empty.
+  string profile = 1;
+  // Board slug. Empty uses the active board.
+  string board = 2;
+  // Task ID.
+  string id = 3;
+  // Progress note recorded with the heartbeat.
+  string note = 4;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 5;
+}
+
+// Attaches a file to a task.
+message AttachRequest {
+  // Target profile. Defaults to the active profile when empty.
+  string profile = 1;
+  // Board slug. Empty uses the active board.
+  string board = 2;
+  // Task ID.
+  string id = 3;
+  // File name. Empty uses the base name of path.
+  string name = 4;
+  // MIME type, or empty.
+  string content_type = 5;
+  // File bytes sent by the client.
+  bytes content = 6;
+  // Author name. Empty uses the profile.
+  string author = 7;
+  // Absolute path of a file on the server's computer to attach when content is empty.
+  string path = 8;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 9;
+}
+
+// Deletes an attachment.
+message DetachRequest {
+  // Target profile. Defaults to the active profile when empty.
+  string profile = 1;
+  // Board slug. Empty uses the active board.
+  string board = 2;
+  // Attachment ID.
+  int64 attachment = 3;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 4;
+}
+
+// Names the attachment to download.
+message DownloadRequest {
+  // Target profile. Defaults to the active profile when empty.
+  string profile = 1;
+  // Board slug. Empty uses the active board.
+  string board = 2;
+  // Attachment ID.
+  int64 attachment = 3;
+}
+
+// An attachment and its bytes.
+message DownloadResponse {
+  // The attachment.
+  Attachment attachment = 1;
+  // Bytes of the stored file.
+  bytes content = 2;
+}
+
+// Names a dependency.
+message LinkRequest {
+  // Target profile. Defaults to the active profile when empty.
+  string profile = 1;
+  // Board slug. Empty uses the active board.
+  string board = 2;
+  // Task that must finish first.
+  string parent = 3;
+  // Task that waits on the parent.
+  string child = 4;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 5;
+}
+
+// The outcome of a dependency change.
+message LinkResponse {
+  // Parent task ID.
+  string parent = 1;
+  // Child task ID.
+  string child = 2;
+  // True when the child was ready and went back to todo because the parent is not done.
+  bool demoted = 3;
+  // True when the new dependency holds the child back now.
+  bool gated = 4;
+  // Human-readable summary.
+  string message = 5;
+}
+
+// Specifies or decomposes triage tasks.
+message PlanRequest {
+  // Target profile. Defaults to the active profile when empty.
+  string profile = 1;
+  // Board slug. Empty uses the active board.
+  string board = 2;
+  // Task ID. Empty with all set takes every eligible triage task.
+  string id = 3;
+  // Takes every triage task that is not parked by an import.
+  bool all = 4;
+  // With all, only tasks of this tenant.
+  string tenant = 5;
+  // Author recorded on the change. Empty uses the profile.
+  string author = 6;
+  // Starts the work and returns at once. The outcomes are sent to session, or noted for the profile.
+  bool background = 7;
+  // Session told of background outcomes.
+  string session = 8;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 9;
+}
+
+// The outcome of specifying or decomposing one task.
+message PlanOutcome {
+  // Task ID.
+  string task = 1;
+  // True when the helper model's work was applied.
+  bool ok = 2;
+  // Why it was not applied, or the helper model's note.
+  string reason = 3;
+  // New title, when the helper model retitled the task.
+  string title = 4;
+  // Subtasks a decomposition created.
+  repeated string children = 5;
+}
+
+// The outcome of specifying or decomposing.
+message PlanResponse {
+  // Outcomes in task order, empty for background work.
+  repeated PlanOutcome outcomes = 1;
+  // Triage tasks left alone because an import parked them with a workspace path of another computer.
+  repeated string parked = 2;
+  // Tasks handed to background work.
+  repeated string pending = 3;
+  // Human-readable summary.
+  string message = 4;
+}
+
+// Changes many tasks.
+message BulkRequest {
+  // Target profile. Defaults to the active profile when empty.
+  string profile = 1;
+  // Board slug. Empty uses the active board.
+  string board = 2;
+  // Task IDs.
+  repeated string ids = 3;
+  // Status to move each task to, through the move that reaches it.
+  optional string status = 4;
+  // Archives each task.
+  bool archive = 5;
+  // Assignee profile. Empty or "none" unassigns.
+  optional string assignee = 6;
+  // Stops a running worker before reassigning.
+  bool reclaim = 7;
+  // Priority.
+  optional int32 priority = 8;
+  // Completion result, when the status is done.
+  optional string result = 9;
+  // Handoff summary, when the status is done or review.
+  optional string summary = 10;
+  // Handoff metadata as a JSON object, when the status is done.
+  optional string metadata = 11;
+  // Model override. Empty or "none" clears it.
+  optional string model = 12;
+  // Provider override, with model.
+  optional string provider = 13;
+  // Reasoning effort: none, minimal, low, medium, high, xhigh or max. Empty clears the override.
+  optional string effort = 14;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 15;
+}
+
+// The outcome of one task in a bulk change.
+message BulkOutcome {
+  // Task ID.
+  string id = 1;
+  // True when every requested change applied.
+  bool ok = 2;
+  // The first refusal, when one did not.
+  string error = 3;
+}
+
+// The outcomes of a bulk change.
+message BulkResponse {
+  // Outcomes in task order.
+  repeated BulkOutcome results = 1;
+  // Human-readable summary.
+  string message = 2;
+}
+
+// One parallel worker task of a swarm.
+message SwarmWorker {
+  // Profile that works the task.
+  string profile = 1;
+  // Task title.
+  string title = 2;
+  // Task details. Empty uses the title.
+  string body = 3;
+  // Skill names for the worker.
+  repeated string skills = 4;
+  // Priority of the worker task.
+  int32 priority = 5;
+  // Longest an attempt may run, in seconds; 0 has no limit.
+  int64 max_runtime_seconds = 6;
+}
+
+// Creates a swarm.
+message SwarmRequest {
+  // Target profile. Defaults to the active profile when empty.
+  string profile = 1;
+  // Board slug. Empty uses the active board.
+  string board = 2;
+  // What the swarm should achieve.
+  string goal = 3;
+  // Worker tasks, at least one.
+  repeated SwarmWorker workers = 4;
+  // Profile of the verifier gate.
+  string verifier = 5;
+  // Profile of the synthesizer.
+  string synthesizer = 6;
+  // Title of the root task. Empty derives one from the goal.
+  string title = 7;
+  // Workspace for every swarm task: scratch, worktree, worktree:<path>, dir or dir:<path>.
+  string workspace = 8;
+  // Git branch for a worktree workspace.
+  string branch = 9;
+  // Project ID, slug or name for every swarm task; "none" leaves them unlinked.
+  string project = 10;
+  // Tenant.
+  string tenant = 11;
+  // Priority.
+  int32 priority = 12;
+  // Idempotency key. A swarm with the key of an existing swarm returns that swarm.
+  string key = 13;
+  // Reasoning effort for every swarm task.
+  string effort = 14;
+  // Creator name. Empty uses the profile.
+  string created_by = 15;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 16;
+}
+
+// The tasks of a swarm.
+message SwarmResponse {
+  // Root task ID, the shared blackboard.
+  string root = 1;
+  // Worker task IDs.
+  repeated string workers = 2;
+  // Verifier task ID.
+  string verifier = 3;
+  // Synthesizer task ID.
+  string synthesizer = 4;
+  // Human-readable summary.
+  string message = 5;
+}
+
+// Names the swarm whose blackboard to read.
+message BlackboardRequest {
+  // Target profile. Defaults to the active profile when empty.
+  string profile = 1;
+  // Board slug. Empty uses the active board.
+  string board = 2;
+  // Root task ID of the swarm.
+  string root = 3;
+}
+
+// One value on the blackboard of a swarm.
+message BlackboardEntry {
+  // Key the value was posted under.
+  string key = 1;
+  // Latest value, as JSON.
+  string value = 2;
+  // Who posted the latest value.
+  string author = 3;
+}
+
+// The blackboard of a swarm, and the outcome of a post.
+message BlackboardResponse {
+  // Values sorted by key. The topology key holds the task IDs of the swarm as the board laid them out.
+  repeated BlackboardEntry entries = 1;
+  // Human-readable summary of the applied change.
+  string message = 2;
+}
+
+// Posts a value on the blackboard of a swarm.
+message PostRequest {
+  // Target profile. Defaults to the active profile when empty.
+  string profile = 1;
+  // Board slug. Empty uses the active board.
+  string board = 2;
+  // Root task ID of the swarm.
+  string root = 3;
+  // Key to post under. The board keeps topology and _authors for itself.
+  string key = 4;
+  // Value as JSON, such as "done", 3 or {"files": 2}. Text that is not JSON is posted as a string.
+  string value = 5;
+  // Author name. Empty uses the profile.
+  string author = 6;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 7;
+}
+
+// Asks for an estimate.
+message EstimateRequest {
+  // Target profile. Defaults to the active profile when empty.
+  string profile = 1;
+  // Board slug. Empty uses the active board.
+  string board = 2;
+  // Task ID. Empty estimates title and body instead.
+  string id = 3;
+  // Title of a task that does not exist yet.
+  string title = 4;
+  // Details of a task that does not exist yet.
+  string body = 5;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 6;
+}
+
+// A rough estimate.
+message EstimateResponse {
+  // True when the helper model gave an estimate.
+  bool ok = 1;
+  // Why there is no estimate.
+  string reason = 2;
+  // Task ID, when one was estimated.
+  string task = 3;
+  // Rough total tokens across a whole run.
+  int64 tokens = 4;
+  // Size: "S", "M", "L", or empty.
+  string complexity = 5;
+  // One sentence explaining the estimate.
+  string rationale = 6;
+}
+
+// Plain text.
+message TextResponse {
+  // The text.
+  string text = 1;
+}
+
+// Asks for a worker log.
+message LogRequest {
+  // Target profile. Defaults to the active profile when empty.
+  string profile = 1;
+  // Board slug. Empty uses the active board.
+  string board = 2;
+  // Task ID.
+  string id = 3;
+  // Returns only the last tail bytes; 0 returns the whole log.
+  int64 tail = 4;
+}
+
+// A worker log.
+message LogResponse {
+  // Log text.
+  string text = 1;
+  // Size of the whole log in bytes.
+  int64 size = 2;
+  // True when text is only the end of the log.
+  bool truncated = 3;
+}
+
+// Asks for a task's attempts.
+message RunsRequest {
+  // Target profile. Defaults to the active profile when empty.
+  string profile = 1;
+  // Board slug. Empty uses the active board.
+  string board = 2;
+  // Task ID.
+  string id = 3;
+  // Only attempts with this outcome; "running" lists open attempts.
+  string outcome = 4;
+}
+
+// A task's attempts.
+message RunsResponse {
+  // Attempts, oldest first.
+  repeated Run runs = 1;
+}
+
+// Names an attempt.
+message RunRequest {
+  // Target profile. Defaults to the active profile when empty.
+  string profile = 1;
+  // Board slug. Empty uses the active board.
+  string board = 2;
+  // Attempt ID.
+  int64 run = 3;
+}
+
+// One attempt.
+message RunResponse {
+  // The attempt.
+  Run run = 1;
+}
+
+// Asks for the busy workers of a board.
+message WorkersRequest {
+  // Target profile. Defaults to the active profile when empty.
+  string profile = 1;
+  // Board slug. Empty uses the active board.
+  string board = 2;
+}
+
+// A busy worker.
+message Worker {
+  // Its open attempt.
+  Run run = 1;
+  // Title of the task.
+  string title = 2;
+  // Status of the task.
+  string status = 3;
+  // Assignee of the task.
+  string assignee = 4;
+  // True when this server's dispatcher drives the worker.
+  bool live = 5;
+}
+
+// The busy workers of a board.
+message WorkersResponse {
+  // Workers, oldest attempt first.
+  repeated Worker workers = 1;
+  // When the list was read.
+  google.protobuf.Timestamp checked = 2;
+}
+
+// Whether an attempt's worker is alive.
+message InspectResponse {
+  // Attempt ID.
+  int64 run = 1;
+  // Task ID.
+  string task = 2;
+  // True when this server's dispatcher still drives the worker.
+  bool alive = 3;
+  // Why the worker is not alive.
+  string reason = 4;
+  // Worker session ID.
+  string session = 5;
+  // Profile of the worker.
+  string profile = 6;
+  // Completed goal turns.
+  int32 turns = 7;
+  // Times the session was resumed.
+  int32 resumes = 8;
+  // How long the attempt has run, in seconds.
+  int64 runtime_seconds = 9;
+  // Longest the attempt may run, in seconds; 0 has no limit.
+  int64 max_runtime_seconds = 10;
+  // Latest heartbeat.
+  google.protobuf.Timestamp heartbeat = 11;
+  // Seconds since the latest heartbeat.
+  int64 heartbeat_age_seconds = 12;
+}
+
+// Stops an attempt.
+message TerminateRequest {
+  // Target profile. Defaults to the active profile when empty.
+  string profile = 1;
+  // Board slug. Empty uses the active board.
+  string board = 2;
+  // Attempt ID.
+  int64 run = 3;
+  // Why it is stopped, recorded on the attempt.
+  string reason = 4;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 5;
+}
+
+// A stopped attempt.
+message TerminateResponse {
+  // Attempt ID.
+  int64 run = 1;
+  // Task ID.
+  string task = 2;
+  // Human-readable summary.
+  string message = 3;
+}
+
+// Asks for board counts.
+message StatsRequest {
+  // Target profile. Defaults to the active profile when empty.
+  string profile = 1;
+  // Board slug. Empty uses the active board.
+  string board = 2;
+}
+
+// Task counts by status.
+message Counts {
+  // Count per status.
+  map<string, int32> counts = 1;
+}
+
+// Board counts.
+message StatsResponse {
+  // Tasks by status, excluding archived tasks.
+  map<string, int32> by_status = 1;
+  // Tasks by assignee and status, excluding archived and unassigned tasks.
+  map<string, Counts> by_assignee = 2;
+  // Age of the oldest ready task in seconds; 0 without one.
+  int64 oldest_ready_seconds = 3;
+  // When the counts were read.
+  google.protobuf.Timestamp at = 4;
+}
+
+// Asks for the board's assignees.
+message AssigneesRequest {
+  // Target profile. Defaults to the active profile when empty.
+  string profile = 1;
+  // Board slug. Empty uses the active board.
+  string board = 2;
+}
+
+// A profile that can take tasks, or an assignee the board names.
+message Assignee {
+  // Profile name.
+  string name = 1;
+  // True when the profile exists on this computer.
+  bool on_disk = 2;
+  // Its tasks by status, excluding archived tasks.
+  map<string, int32> counts = 3;
+}
+
+// The board's assignees.
+message AssigneesResponse {
+  // Assignees by name.
+  repeated Assignee assignees = 1;
+}
+
+// Asks for board diagnostics.
+message DiagnosticsRequest {
+  // Target profile. Defaults to the active profile when empty.
+  string profile = 1;
+  // Board slug. Empty uses the active board.
+  string board = 2;
+  // Lowest severity listed: "warning", "error", or "critical". Empty lists all.
+  string severity = 3;
+  // Only this task.
+  string task = 4;
+}
+
+// The diagnostics of one task.
+message TaskDiagnostics {
+  // Task ID.
+  string task = 1;
+  // Task title.
+  string title = 2;
+  // Task status.
+  string status = 3;
+  // Task assignee.
+  string assignee = 4;
+  // Its diagnostics, most urgent first.
+  repeated Warning warnings = 5;
+}
+
+// Board diagnostics.
+message DiagnosticsResponse {
+  // Tasks with diagnostics, most urgent first. A requested task is listed even without diagnostics when no severity is set.
+  repeated TaskDiagnostics tasks = 1;
+  // Profiles allowed to take tasks, as written in the setting, or "any".
+  string allowed = 2;
+  // Number of diagnostics listed.
+  int32 count = 3;
+}
+
+// Asks for the workflow.
+message WorkflowRequest {
+  // Target profile. Defaults to the active profile when empty.
+  string profile = 1;
+}
+
+// The board workflow.
+message WorkflowResponse {
+  // Columns in display order.
+  repeated Column columns = 1;
+  // Every manual move.
+  repeated Move moves = 2;
+}
+
+// Reads, and changes when a field is set, how the board plans work.
+message OrchestrationRequest {
+  // Target profile. Defaults to the active profile when empty.
+  string profile = 1;
+  // Planner profile that splits tasks. Empty clears it.
+  optional string planner = 2;
+  // Profile that takes unassigned tasks. Empty clears it.
+  optional string default_assignee = 3;
+  // Splits rough tasks automatically.
+  optional bool auto_decompose = 4;
+  // Promotes finished children automatically.
+  optional bool auto_promote = 5;
+}
+
+// How the board plans work.
+message OrchestrationResponse {
+  // Planner profile as set, or empty.
+  string planner = 1;
+  // Default assignee as set, or empty.
+  string default_assignee = 2;
+  // Whether rough tasks are split automatically.
+  bool auto_decompose = 3;
+  // Whether finished children are promoted automatically.
+  bool auto_promote = 4;
+  // Planner profile in effect: the setting when the profile exists, else the active profile.
+  string resolved_planner = 5;
+  // Default assignee in effect: the setting when the profile exists, else the active profile.
+  string resolved_default_assignee = 6;
+  // Profile the request acted as.
+  string active_profile = 7;
+}
+
+// A chat or session that follows a task.
+message Subscription {
+  // Task ID.
+  string task = 1;
+  // Chat app name, or "session".
+  string app = 2;
+  // Chat ID or session ID.
+  string chat = 3;
+  // Thread ID, or empty.
+  string thread = 4;
+  // Chat kind: dm, group, channel, or thread.
+  string kind = 5;
+  // Subscriber user ID.
+  string user = 6;
+  // Server or workspace scope of the chat.
+  string scope = 7;
+  // Profile that owns the chat app or session.
+  string owner = 8;
+  // Delivery mode: notify, notify+wake, or wake.
+  string mode = 9;
+  // When it was created.
+  google.protobuf.Timestamp created = 10;
+  // Latest event delivered.
+  int64 seen = 11;
+  // Latest event pinged.
+  int64 pinged = 12;
+  // Consecutive delivery failures.
+  int32 failures = 13;
+}
+
+// Subscribes a chat or session to a task.
+message SubscribeRequest {
+  // Target profile. Defaults to the active profile when empty.
+  string profile = 1;
+  // Board slug. Empty uses the active board.
+  string board = 2;
+  // Task ID.
+  string id = 3;
+  // Delivery mode: notify, notify+wake, or wake. Empty uses notify.
+  string mode = 4;
+  // Chat app name, with chat.
+  string app = 5;
+  // Chat ID, with app.
+  string chat = 6;
+  // Thread ID.
+  string thread = 7;
+  // Chat kind: dm, group, channel, or thread.
+  string kind = 8;
+  // Subscriber user ID.
+  string user = 9;
+  // Server or workspace scope of the chat.
+  string scope = 10;
+  // Session ID to subscribe instead of a chat.
+  string session = 11;
+  // Profile that owns the chat app or session. Empty uses the profile.
+  string owner = 12;
+}
+
+// Asks for subscriptions.
+message SubscriptionsRequest {
+  // Target profile. Defaults to the active profile when empty.
+  string profile = 1;
+  // Board slug. Empty uses the active board.
+  string board = 2;
+  // Task ID. Empty lists the whole board.
+  string id = 3;
+}
+
+// Subscriptions, and the outcome of a change to them.
+message SubscriptionsResponse {
+  // Subscriptions of the task, or of the board.
+  repeated Subscription subscriptions = 1;
+  // Human-readable summary of the applied change.
+  string message = 2;
+}
+
+// Unsubscribes a chat or session from a task.
+message UnsubscribeRequest {
+  // Target profile. Defaults to the active profile when empty.
+  string profile = 1;
+  // Board slug. Empty uses the active board.
+  string board = 2;
+  // Task ID.
+  string id = 3;
+  // Chat app name, with chat.
+  string app = 4;
+  // Chat ID, with app.
+  string chat = 5;
+  // Thread ID.
+  string thread = 6;
+  // Session ID instead of a chat.
+  string session = 7;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 8;
+}
+
+// Asks for the home channels.
+message HomeChannelsRequest {
+  // Target profile. Defaults to the active profile when empty.
+  string profile = 1;
+  // Board slug. Empty uses the active board.
+  string board = 2;
+  // Task ID whose subscriptions mark the channels it notifies. Empty marks none.
+  string id = 3;
+}
+
+// The home channel of a chat app.
+message HomeChannel {
+  // Chat app name.
+  string app = 1;
+  // Chat app title.
+  string app_title = 2;
+  // Chat ID.
+  string chat = 3;
+  // Thread ID, or empty.
+  string thread = 4;
+  // Chat title, or "Home".
+  string name = 5;
+  // Delivery address as app:chat or app:chat:thread.
+  string target = 6;
+  // True when the task notifies this channel.
+  bool subscribed = 7;
+}
+
+// The home channels.
+message HomeChannelsResponse {
+  // Home channels by app.
+  repeated HomeChannel channels = 1;
+  // Human-readable summary of the applied change.
+  string message = 2;
+}
+
+// Subscribes or unsubscribes a task to a chat app's home channel.
+message HomeSubscribeRequest {
+  // Target profile. Defaults to the active profile when empty.
+  string profile = 1;
+  // Board slug. Empty uses the active board.
+  string board = 2;
+  // Task ID.
+  string id = 3;
+  // Chat app name.
+  string app = 4;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 5;
+}
+
+// Runs a dispatch pass.
+message DispatchRequest {
+  // Target profile. Defaults to the active profile when empty.
+  string profile = 1;
+  // Board slug. Empty uses the active board.
+  string board = 2;
+  // Reports what would start without starting it.
+  bool dry_run = 3;
+  // Most tasks started; 0 uses the settings.
+  int32 max = 4;
+  // Consecutive failures that block a task in this pass; 0 uses the Failure limit setting.
+  int32 failure_limit = 5;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 6;
+}
+
+// A task a dispatch pass started.
+message DispatchStart {
+  // Task ID.
+  string task = 1;
+  // Profile that works it.
+  string assignee = 2;
+  // Workspace path.
+  string workspace = 3;
+}
+
+// A task deferred because its assignee reached the per-profile limit.
+message DispatchCapped {
+  // Task ID.
+  string task = 1;
+  // Its assignee.
+  string assignee = 2;
+  // Tasks the assignee is running.
+  int32 running = 3;
+}
+
+// A task held back by a respawn guard.
+message DispatchGuarded {
+  // Task ID.
+  string task = 1;
+  // The guard: infrastructure_cooldown, rate_limit_cooldown, blocker_auth, recent_success, or active_pr.
+  string reason = 2;
+}
+
+// What a dispatch pass did.
+message DispatchResponse {
+  // Open attempts reclaimed.
+  int32 reclaimed = 1;
+  // Tasks promoted to ready.
+  int32 promoted = 2;
+  // Scheduled tasks woken.
+  int32 woke = 3;
+  // Running tasks without a live attempt sent back to their queue.
+  int32 reconciled = 4;
+  // Attempts interrupted.
+  int32 interrupted = 5;
+  // Attempts that crashed.
+  int32 crashed = 6;
+  // Attempts that timed out.
+  int32 timed_out = 7;
+  // Attempts that went stale.
+  int32 stale = 8;
+  // Tasks blocked after too many failures.
+  int32 gave_up = 9;
+  // Attempts rate limited.
+  int32 rate_limited = 10;
+  // Tasks whose attempts crashed.
+  repeated string crashed_tasks = 11;
+  // Tasks whose attempts timed out.
+  repeated string timed_out_tasks = 12;
+  // Tasks whose attempts went stale.
+  repeated string stale_tasks = 13;
+  // Tasks blocked after too many failures.
+  repeated string gave_up_tasks = 14;
+  // Tasks released to ready after a rate limit, with no failure counted.
+  repeated string rate_limited_tasks = 15;
+  // Tasks started, or that would start in a dry run.
+  repeated DispatchStart started = 16;
+  // Ready tasks skipped because they have no assignee.
+  repeated string unassigned = 17;
+  // Ready tasks skipped because their assignee cannot run workers.
+  repeated string nonspawnable = 18;
+  // Unassigned ready tasks given to the fallback profile.
+  repeated string defaulted = 19;
+  // Fallback profile as written in the setting.
+  string fallback = 20;
+  // Tasks deferred by the per-profile limit.
+  repeated DispatchCapped capped = 21;
+  // Tasks held back by respawn guards.
+  repeated DispatchGuarded guarded = 22;
+  // True when another icebath server was dispatching the board.
+  bool waited = 23;
+  // Memory pressure level that restricted new workers, or empty.
+  string pressure = 24;
+  // Warning when ready tasks stalled across several passes.
+  string stuck = 25;
+  // True for a dry run.
+  bool dry_run = 26;
+  // Human-readable summary of the pass.
+  string message = 27;
+}
+
+// Cleans a board up.
+message GcRequest {
+  // Target profile. Defaults to the active profile when empty.
+  string profile = 1;
+  // Board slug. Empty uses the active board.
+  string board = 2;
+  // Days events of finished tasks are kept. Unset keeps 30, and 0 keeps all.
+  optional int32 event_days = 3;
+  // Days worker logs are kept. Unset keeps 30, and 0 keeps all.
+  optional int32 log_days = 4;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 5;
+}
+
+// What a cleanup removed.
+message GcResponse {
+  // Workspaces removed.
+  int32 workspaces = 1;
+  // Event rows removed.
+  int32 events = 2;
+  // Log files removed.
+  int32 logs = 3;
+  // Human-readable summary.
+  string message = 4;
+}
+
+// Checks and repairs a board database.
+message RepairRequest {
+  // Target profile. Defaults to the active profile when empty.
+  string profile = 1;
+  // Board slug. Empty uses the active board.
+  string board = 2;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 3;
+}
+
+// The outcome of a check or repair.
+message RepairResponse {
+  // "ok", "repaired", "missing", or "corrupt".
+  string status = 1;
+  // Database path.
+  string file = 2;
+  // Integrity check messages before repair.
+  repeated string messages = 3;
+  // Integrity check messages after repair.
+  repeated string after = 4;
+  // Backup of the database made before repair, or of the corrupt file set aside.
+  string backup = 5;
+  // Indexes rebuilt.
+  repeated string reindexed = 6;
+  // Human-readable summary, with recovery steps for a corrupt file.
+  string message = 7;
+}
+
+// Asks for board events.
+message EventsRequest {
+  // Target profile. Defaults to the active profile when empty.
+  string profile = 1;
+  // Board slug. Empty uses the active board.
+  string board = 2;
+  // Only events of this task ID. Empty returns events of every task.
   string task = 3;
   // Exclusive event ID cursor; 0 returns the most recent page.
   int64 after = 4;
-  // Optional filters by assignee, tenant, and event kind.
+  // Only events of tasks assigned to this profile.
   string assignee = 5;
+  // Only events of tasks of this tenant.
   string tenant = 6;
+  // Only events of these kinds, from EventKinds. An unknown kind is refused.
   repeated string kinds = 7;
   // Maximum events to return. Defaults to 200 when 0.
   int32 limit = 8;
+  // History the cursor counts in, as EventsResponse.history gave it. Empty takes the cursor as one of the board's own history.
+  string history = 9;
 }
 
+// A board event. A task deleted from the board takes its events with it and leaves one event of kind deleted, with its title and
+// assignee, so a client following the board removes the task.
 message Event {
+  // Event ID, which cursors count.
   int64 id = 1;
+  // Task ID.
   string task = 2;
   // Task title.
   string title = 3;
+  // Event kind, from EventKinds.
   string kind = 4;
   // JSON-encoded event payload.
   string payload = 5;
+  // When it was recorded.
   google.protobuf.Timestamp at = 6;
   // Assigned profile.
   string assignee = 7;
@@ -376,37 +2111,85 @@ message Event {
   int64 run = 8;
 }
 
+// Follows board events.
 message WatchEventsRequest {
+  // Target profile. Defaults to the active profile when empty.
   string profile = 1;
+  // Board slug. Empty uses the active board.
   string board = 2;
-  // Filter by task ID; streams events for all tasks when empty.
+  // Only events of this task ID. Empty streams events of every task.
   string task = 3;
-  // Exclusive event ID cursor to resume from; 0 starts at the newest event.
+  // Exclusive event ID cursor to resume from. 0 starts at the newest event unless resume is set.
   int64 after = 4;
-  // Optional filters by assignee, tenant, and event kind.
+  // Only events of tasks assigned to this profile.
   string assignee = 5;
+  // Only events of tasks of this tenant.
   string tenant = 6;
+  // Only events of these kinds, from EventKinds. An unknown kind is refused.
   repeated string kinds = 7;
-  // With a 0 cursor, sends the most recent page first instead of starting empty; with a task filter, sends that task's whole history.
+  // With a 0 cursor, sends the most recent page first instead of starting empty. With a task filter it sends that task's whole history.
   bool recent = 8;
+  // Set when after is a cursor this stream sent: the events after it come oldest first also when it is 0, the cursor of a board that had
+  // no events, instead of the stream starting at the newest event.
+  bool resume = 9;
+  // History the cursor counts in, as EventsResponse.history sent it. A history other than the board's answers missed. Empty takes the
+  // cursor as one of the board's own history.
+  string history = 10;
 }
 
+// A batch of events.
 message EventsResponse {
+  // Events in ID order.
   repeated Event events = 1;
-  // Cursor for fetching the next page of events.
+  // Cursor for fetching the next page of events, and for resuming a stream.
   int64 cursor = 2;
+  // History the cursor counts in: an identity of the board database, minted when it is made, made again under the same slug, or
+  // imported. A cursor means nothing in another history.
+  string history = 3;
+  // Set when the events after the requested cursor can no longer all be read: the board pruned some of them under its event retention,
+  // the cursor lies past the newest event the board ever wrote, or it belongs to another history. Such an answer holds no events and
+  // the board's newest cursor. The client reads the board again (Tasks, Task), then goes on from this cursor.
+  bool missed = 4;
 }
 
-message CommandRequest {
+// Asks for the event kinds.
+message EventKindsRequest {
+  // Target profile. Defaults to the active profile when empty.
   string profile = 1;
-  // Target board slug. Uses --board or the active board when empty.
+}
+
+// An event kind.
+message EventKind {
+  // Kind as events carry it.
+  string kind = 1;
+  // Title for a person.
+  string title = 2;
+  // What the event means.
+  string about = 3;
+}
+
+// Every event kind.
+message EventKindsResponse {
+  // Kinds in display order.
+  repeated EventKind kinds = 1;
+}
+
+// Runs /kanban words.
+message CommandRequest {
+  // Target profile. Defaults to the active profile when empty.
+  string profile = 1;
+  // Target board slug. Empty uses the board a --board option in words names, else the active board.
   string board = 2;
-  // Raw arguments following /kanban.
+  // Words following /kanban.
   string words = 3;
   // Originating session ID.
   string session = 4;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 5;
 }
 
+// The output of /kanban words.
 message CommandResponse {
   // True if the command succeeded.
   bool ok = 1;
@@ -416,5 +2199,6 @@ message CommandResponse {
 
 // Writable directory list.
 message Folders {
+  // Absolute folder paths.
   repeated string folders = 1;
 }

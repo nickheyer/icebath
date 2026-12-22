@@ -35,7 +35,7 @@ func Register(registry *extensions.Registry, manager *mcptools.Manager, toolset 
 	allow := []config.Setting{{Key: word, Title: "MCP servers", About: "MCP servers with tools it can call, or server/tool for a single tool.",
 		Help:    "An extension can only call the listed entries. The server's trust and spending limit still apply.",
 		Default: []string{}, Entry: &config.Entry{Noun: "server"}}}
-	trust := "Calls tools on the MCP servers listed under Allowed in its settings, with the agent's level of access."
+	trust := "Calls tools on the MCP servers its MCP servers setting lists, with the agent's level of access."
 	registry.Register(extensions.Parts{Serve: []extensions.Answer{
 		{Request: &protocolv1.McpCall{}, Name: "mcp_call", Grant: "mcp", Noun: "calls to your MCP servers", Trust: trust,
 			Starts: true, Limit: 30 * time.Second, Most: 10 * time.Minute, Often: 120, Together: 4, Allow: allow, Lacks: a.lacks, Serve: a.call},
@@ -84,8 +84,8 @@ func (a answers) call(ctx context.Context, asker extensions.Asker, request proto
 		return nil, errors.New("Specify both the MCP server and the tool to call.")
 	}
 	if !allowed(asker.Allowed(word), server, tool) {
-		return nil, wire.Denied("%s is not allowed to call %s on the MCP server %s. Allow %s, or only %s/%s, under Allowed in its settings in "+
-			"/extensions.", asker.Title(), tool, server, server, server, tool)
+		return nil, wire.Denied("%s is not allowed to call %s on the MCP server %s. List %s, or only %s/%s, in the extension's MCP servers "+
+			"setting (its %s setting).", asker.Title(), tool, server, server, server, tool, word)
 	}
 	session := asked.GetSession()
 	if session != "" {

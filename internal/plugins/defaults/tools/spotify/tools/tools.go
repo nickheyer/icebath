@@ -71,7 +71,7 @@ func list(description string) map[string]any {
 func (r registrant) Tools() []tools.Def {
 	def := func(name, title, about, icon string, effect tools.Effect, schema map[string]any, handler tools.Handler) tools.Def {
 		return tools.Def{Name: name, Toolset: toolset, Title: title, About: about, Group: "Spotify", Icon: icon, Subject: "action", Schema: schema,
-			Handler: handler, Check: r.ready, Lacks: lacks, MaxResultChars: maxResult, Effect: effect, Unfocused: true,
+			Handler: handler, Returns: spotifyReturns(), Check: r.ready, Lacks: lacks, MaxResultChars: maxResult, Effect: effect, Unfocused: true,
 			Parallel: effect == tools.ReadOnly}
 	}
 	search := def(Search, "Spotify search", "Search Spotify tracks, albums, artists, playlists, and shows", tools.IconSearch,
@@ -161,6 +161,29 @@ func (r registrant) Tools() []tools.Def {
 					"items":  list("Item identifiers (alias for uris)."),
 				}), tools.Bind(r.library)),
 	}
+}
+
+// spotifyReturns is the shape of a Spotify tool result: what a change did, the answer to a check of saved items, the empty state of
+// playback, or the Spotify Web API's own answer to a read.
+func spotifyReturns() map[string]any {
+	texts := map[string]any{"type": "array", "items": map[string]any{"type": "string"}}
+	return map[string]any{"anyOf": []any{tools.Returned("What a change did.", []string{"success", "action"}, map[string]any{
+		"success":           tools.Property("boolean", "True when Spotify took the change."),
+		"action":            tools.Property("string", "The action done."),
+		"result":            map[string]any{"description": "Spotify's answer as it sent it, or for contains each item with whether it is saved."},
+		"kind":              tools.Property("string", "Library category acted on."),
+		"uris":              texts,
+		"uri":               tools.Property("string", "Item added to the queue."),
+		"started":           tools.Property("string", "Track playback started with, in its album."),
+		"context_uri":       tools.Property("string", "Album the track plays in."),
+		"queued":            texts,
+		"track":             tools.Property("string", "The track that started, in words."),
+		"status_code":       tools.Property("integer", "HTTP status Spotify answered with when nothing plays."),
+		"message":           tools.Property("string", "Words about the empty playback."),
+		"has_active_device": tools.Property("boolean", "False when no device plays."),
+		"is_playing":        tools.Property("boolean", "False when nothing plays."),
+	}), map[string]any{"type": "object", "description": "The Spotify Web API's answer to a read as it sent it, or success with " +
+		"status_code and empty when it sent nothing, or with text when it sent no JSON."}}}
 }
 
 // Cancels any active browser sign-in flows on shutdown

@@ -39,13 +39,15 @@ func (p projects) run(_ context.Context, cfg *config.Config) ([]security.Finding
 			return "Disabled project extension " + name + " for " + a.Root + ".", nil
 		}
 		finding := security.Finding{Key: "allowed:" + dir, Severity: security.Low, Title: "Project extension " + name + " runs in project sessions",
-			About: about, Fix: "Disable or remove it in /extensions projects unless you trust the project.",
+			About: about, Fix: "Unless you trust the project, disable it with /extensions project off " + name + " from a session in the " +
+				"project, or remove its folder.",
 			Repairs: "Disables project extension " + name + ".", Repair: turnOff}
 		if who, err := places.Others(dir); err == nil && who != "" {
 			finding.Key, finding.Severity = "open:"+dir, security.High
 			finding.Title = strs.Capital(who) + " can modify approved project extension " + name
 			finding.About = about + " " + strs.Capital(who) + " can add untrusted code to this directory, which runs with your permissions."
-			finding.Fix = "Restrict write permissions on " + dir + ", or disable the extension in /extensions projects."
+			finding.Fix = "Restrict write permissions on " + dir + ", or disable the extension with /extensions project off " + name +
+				" from a session in the project."
 			finding.Repairs = "Restricts directory write permissions to the owner."
 			finding.Repair = func(context.Context) (string, error) {
 				return "Restricted " + dir + " to owner-only write permissions.", security.Unwritable(dir)

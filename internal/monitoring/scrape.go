@@ -165,7 +165,8 @@ func (m *Monitoring) Admits(r *http.Request) (bool, int, string) {
 		_, given, _ = r.BasicAuth()
 	}
 	if subtle.ConstantTimeCompare([]byte(strings.TrimSpace(given)), []byte(token)) != 1 {
-		return false, http.StatusUnauthorized, "Invalid token. Provide " + monitoringconfig.TokenVariable + " (shown in /monitoring)."
+		return false, http.StatusUnauthorized, "Invalid token. Send the token stored as " + monitoringconfig.TokenVariable +
+			", which /monitoring token gives."
 	}
 	return true, 0, ""
 }

@@ -3,87 +3,169 @@ syntax = "proto3";
 package icebath.plugins.skills.v1;
 
 import "google/protobuf/timestamp.proto";
+import "icebath/options/v1/options.proto";
 
+// Manages a profile's skills: the skills the agent loads, the hub registries they install from, bundles, approvals of skill writes,
+// and the secrets skills ask for.
 service SkillsService {
   // Lists profile skills with provenance, enabled status, and usage metrics.
-  rpc List(ListRequest) returns (ListResponse);
+  rpc List(ListRequest) returns (ListResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
   // Returns a single skill as loaded by the agent, including files, dependencies, usage metrics, and advisory findings.
-  rpc Show(ShowRequest) returns (ShowResponse);
+  rpc Show(ShowRequest) returns (ShowResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
   // Enables or disables skills globally or on a single surface. Rejects essential skills that are always enabled.
-  rpc Toggle(ToggleRequest) returns (ToggleResponse);
+  rpc Toggle(ToggleRequest) returns (ToggleResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
   // Resets a built-in skill to track its shipped source or restores the shipped copy.
-  rpc Reset(ResetRequest) returns (ResetResponse);
+  rpc Reset(ResetRequest) returns (ResetResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
   // Lists built-in skills modified by the user.
-  rpc Modified(ModifiedRequest) returns (ModifiedResponse);
+  rpc Modified(ModifiedRequest) returns (ModifiedResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
   // Returns per-file diffs between the profile's copy of a built-in skill and the shipped version.
-  rpc Diff(DiffRequest) returns (DiffResponse);
+  rpc Diff(DiffRequest) returns (DiffResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
   // Opts a profile in or out of automatic built-in skill seeding.
-  rpc OptOut(OptOutRequest) returns (OptOutResponse);
+  rpc OptOut(OptOutRequest) returns (OptOutResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
   // Records official optional skills present in the profile as hub-installed, or restores their official copies.
-  rpc Repair(RepairRequest) returns (RepairResponse);
+  rpc Repair(RepairRequest) returns (RepairResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
   // Rescans skills and reports added or removed slash commands.
-  rpc Reload(ReloadRequest) returns (ReloadResponse);
-  // Lists, saves, and deletes skill bundles that group multiple skills under a single slash command.
-  rpc Bundles(BundlesRequest) returns (BundlesResponse);
-  rpc SaveBundle(SaveBundleRequest) returns (SaveBundleResponse);
-  rpc DeleteBundle(DeleteBundleRequest) returns (DeleteBundleResponse);
+  rpc Reload(ReloadRequest) returns (ReloadResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Lists skill bundles, which group multiple skills under a single slash command.
+  rpc Bundles(BundlesRequest) returns (BundlesResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Saves a skill bundle, creating it, replacing the bundle that holds its slash command when asked to, or renaming another bundle to
+  // it in the same step. Refuses a slash command another bundle holds with ALREADY_EXISTS and a missing bundle to rename with NOT_FOUND.
+  // A request sent again with the same request_id gets the first answer and does nothing twice.
+  rpc SaveBundle(SaveBundleRequest) returns (SaveBundleResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Deletes a skill bundle. Refuses a missing bundle with NOT_FOUND. A request sent again with the same request_id gets the first answer
+  // and does nothing twice.
+  rpc DeleteBundle(DeleteBundleRequest) returns (DeleteBundleResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
 
   // Searches hub registries for skills matching a query, ordered by trust level.
-  rpc Search(SearchRequest) returns (SearchResponse);
+  rpc Search(SearchRequest) returns (SearchResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
   // Streams a paginated listing of registry skills (official first), emitting per-registry counts before the final page.
-  rpc Browse(BrowseRequest) returns (stream BrowseResponse);
+  rpc Browse(BrowseRequest) returns (stream BrowseResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
   // Streams discovery logs and returns metadata plus a SKILL.md preview without installing the skill.
-  rpc Inspect(InspectRequest) returns (stream InspectResponse);
+  rpc Inspect(InspectRequest) returns (stream InspectResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
   // Downloads and scans a skill in quarantine, installing immediately if auto-approved or staging for user confirmation.
   rpc Stage(StageRequest) returns (stream StageResponse);
   // Installs a previously staged skill awaiting confirmation.
   rpc Commit(CommitRequest) returns (stream CommitResponse);
   // Discards a previously staged skill awaiting confirmation.
-  rpc Discard(DiscardRequest) returns (DiscardResponse);
+  rpc Discard(DiscardRequest) returns (DiscardResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
   // Checks installed hub skills for updates against their upstream sources.
-  rpc Check(CheckRequest) returns (CheckResponse);
+  rpc Check(CheckRequest) returns (CheckResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
   // Updates installed hub skills that have newer versions available.
-  rpc Update(UpdateRequest) returns (stream UpdateResponse);
+  rpc Update(UpdateRequest) returns (stream UpdateResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
   // Re-scans installed hub skills for security and policy issues.
-  rpc Audit(AuditRequest) returns (stream AuditResponse);
-  // Uninstalls a hub-installed skill.
-  rpc Uninstall(UninstallRequest) returns (UninstallResponse);
+  rpc Audit(AuditRequest) returns (stream AuditResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Uninstalls a hub-installed skill. A request sent again with the same request_id gets the first answer and does nothing twice.
+  rpc Uninstall(UninstallRequest) returns (UninstallResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
   // Publishes a local skill to ClawHub or as a GitHub pull request.
   rpc Publish(PublishRequest) returns (stream PublishResponse);
   // Exports installed hub skills and taps for portable reinstallation.
-  rpc Export(ExportRequest) returns (ExportResponse);
+  rpc Export(ExportRequest) returns (ExportResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
   // Lists custom GitHub skill tap repositories configured for the profile.
-  rpc Taps(TapsRequest) returns (TapsResponse);
+  rpc Taps(TapsRequest) returns (TapsResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
   // Adds or removes a GitHub skill tap repository.
-  rpc Tap(TapRequest) returns (TapResponse);
+  rpc Tap(TapRequest) returns (TapResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
   // Marks or unmarks a project directory as trusted for loading project-local skills.
-  rpc Trust(TrustRequest) returns (TrustResponse);
+  rpc Trust(TrustRequest) returns (TrustResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
   // Lists queued skill write operations awaiting user approval.
-  rpc Waiting(WaitingRequest) returns (WaitingResponse);
-  // Approves (applying the write and any preceding writes to the same skills) or rejects a queued skill write.
-  rpc Answer(AnswerRequest) returns (AnswerResponse);
+  rpc Waiting(WaitingRequest) returns (WaitingResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Approves (applying the write and any preceding writes to the same skills) or rejects a queued skill write. A request sent again with
+  // the same request_id gets the first answer and does nothing twice.
+  rpc Answer(AnswerRequest) returns (AnswerResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
   // Replaces the operations JSON of a queued skill write before approval.
-  rpc Revise(ReviseRequest) returns (ReviseResponse);
+  rpc Revise(ReviseRequest) returns (ReviseResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
   // Adds the taps and installs the skills a snapshot lists, streaming progress lines.
   rpc Import(ImportRequest) returns (stream ImportResponse);
   // Streams pending and incoming skill secret prompts for the profile until the client disconnects, marking settled prompts.
-  rpc Secrets(SecretsRequest) returns (stream SecretsResponse);
-  // Answers a pending skill secret prompt with a value, or an empty value to skip it.
-  rpc AnswerSecret(AnswerSecretRequest) returns (AnswerSecretResponse);
+  rpc Secrets(SecretsRequest) returns (stream SecretsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Answers a pending skill secret prompt with a value, or an empty value to skip it. A request sent again with the same request_id gets
+  // the first answer and does nothing twice.
+  rpc AnswerSecret(AnswerSecretRequest) returns (AnswerSecretResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
 }
 
 // Queued skill write operation awaiting approval because the originating context lacked interactive approval.
 message Waiting {
+  // Write ID.
   string id = 1;
   // Operation type, such as create, patch, or batch.
   string action = 2;
+  // One-line summary of the write.
   string summary = 3;
   // Originator: foreground, background_review, or curator.
   string origin = 4;
+  // When the write was queued.
   google.protobuf.Timestamp created = 5;
+  // Session the write came from, or empty outside a session.
   string session = 6;
-  // Originating surface (such as cron or telegram) and reason approval was deferred.
+  // Originating surface, such as cron or telegram.
   string source = 7;
+  // Why approval was deferred.
   string reason = 8;
   // Target skill names.
   repeated string skills = 9;
@@ -95,10 +177,13 @@ message Waiting {
   bool revised = 12;
 }
 
+// Asks for the queued skill writes of a profile.
 message WaitingRequest {
+  // Profile and working directory to act in.
   Scope scope = 1;
 }
 
+// The queued skill writes of a profile.
 message WaitingResponse {
   // Queued writes ordered oldest first.
   repeated Waiting writes = 1;
@@ -106,57 +191,82 @@ message WaitingResponse {
   bool approval = 2;
 }
 
+// Approves or rejects a queued skill write.
 message AnswerRequest {
+  // Profile and working directory to act in.
   Scope scope = 1;
+  // ID of the queued write.
   string id = 2;
   // True to approve and apply; false to reject.
   bool approve = 3;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 4;
 }
 
+// Outcome of approving or rejecting a queued skill write.
 message AnswerResponse {
   // Human-readable outcome summary.
   string message = 1;
 }
 
+// Replaces the operations of a queued skill write.
 message ReviseRequest {
+  // Profile and working directory to act in.
   Scope scope = 1;
+  // ID of the queued write.
   string id = 2;
   // JSON payload of one or more skill_manage operations.
   string operations = 3;
 }
 
+// The revised queued skill write.
 message ReviseResponse {
+  // The write with its new operations.
   Waiting write = 1;
 }
 
-// Display style for streamed hub log lines.
+// What a streamed hub log line is.
 enum Tone {
+  // A plain line with no particular role.
   TONE_UNSPECIFIED = 0;
-  TONE_DIM = 1;
+  // A detail of the step before it, such as a path or a source.
+  TONE_DETAIL = 1;
+  // A step that succeeded.
   TONE_GOOD = 2;
+  // A problem that did not stop the operation.
   TONE_WARN = 3;
+  // A failure.
   TONE_BAD = 4;
+  // Heading of a group of lines that follow.
   TONE_HEADING = 5;
-  TONE_ACCENT = 6;
+  // An outcome worth noticing among the details, such as a job that was suggested.
+  TONE_NOTE = 6;
 }
 
 // Streamed output line emitted during hub operations.
 message Line {
+  // Text of the line.
   string text = 1;
+  // What the line is.
   Tone tone = 2;
 }
 
 // Skill entry returned by a hub registry.
 message HubSkill {
+  // Skill name.
   string name = 1;
+  // One-line description of the skill.
   string description = 2;
   // Source registry identifier, such as official, skills.sh, or clawhub.
   string source = 3;
+  // Identifier that installs the skill.
   string identifier = 4;
   // Trust tier: builtin, trusted, or community.
   string trust = 5;
-  // Display source label (uses the tap provider name instead of "github").
+  // Name of the source, using the tap provider name instead of "github".
   string label = 6;
+  // Tags the registry gives the skill.
   repeated string tags = 7;
   // Additional labeled metadata lines from the registry.
   repeated string details = 8;
@@ -166,42 +276,57 @@ message HubSkill {
   string category = 10;
 }
 
+// Searches the hub registries.
 message SearchRequest {
+  // Profile and working directory to act in.
   Scope scope = 1;
+  // Search text.
   string query = 2;
   // Filter: "all", a registry source (such as official or clawhub), or a provider (such as openai).
   string source = 3;
+  // Maximum number of results.
   int32 limit = 4;
 }
 
+// Hub skills matching a search.
 message SearchResponse {
+  // Matches ordered by trust level.
   repeated HubSkill skills = 1;
 }
 
+// Asks for one page of the hub registries' skills.
 message BrowseRequest {
+  // Profile and working directory to act in.
   Scope scope = 1;
   // 1-based page number.
   int32 page = 2;
+  // Skills per page; defaults to 20 when zero.
   int32 size = 3;
   // Filter: "all", a registry source, or a provider.
   string source = 4;
-  // If true, requests a smaller per-registry sample suitable for interactive screens.
-  bool screen = 5;
+  // If true, asks each registry for a smaller sample instead of its full list, which answers sooner.
+  bool sample = 5;
 }
 
 // Skill count returned by a single registry.
 message SourceCount {
+  // Registry identifier.
   string source = 1;
+  // Number of skills the registry returned.
   int32 count = 2;
 }
 
+// One page of the hub registries' skills.
 message BrowsePage {
+  // Skills on this page.
   repeated HubSkill skills = 1;
-  // 1-based current page number and total page count.
+  // 1-based current page number.
   int32 page = 2;
+  // Total page count.
   int32 pages = 3;
-  // Total matching skills across all pages and the 1-based offset of the first item on this page.
+  // Total matching skills across all pages.
   int32 total = 4;
+  // 1-based offset of the first item on this page.
   int32 start = 5;
   // Per-registry result counts in response order.
   repeated SourceCount counts = 6;
@@ -211,6 +336,7 @@ message BrowsePage {
   int32 official = 8;
 }
 
+// One message of a Browse stream.
 message BrowseResponse {
   // Incremental per-registry count emitted as each registry responds.
   SourceCount answered = 1;
@@ -218,15 +344,21 @@ message BrowseResponse {
   BrowsePage page = 2;
 }
 
+// Asks for a hub skill's details without installing it.
 message InspectRequest {
+  // Profile and working directory to act in.
   Scope scope = 1;
+  // Skill identifier or short name.
   string identifier = 2;
 }
 
+// One message of an Inspect stream.
 message InspectResponse {
+  // Discovery log line.
   Line line = 1;
   // True on the final message; skill is unset if not found.
   bool done = 2;
+  // The skill found, on the final message.
   HubSkill skill = 3;
   // Leading excerpt of the skill's SKILL.md.
   string preview = 4;
@@ -236,40 +368,50 @@ message InspectResponse {
 enum Outcome {
   // No change occurred (for example, already installed).
   OUTCOME_UNSPECIFIED = 0;
+  // Installed.
   OUTCOME_INSTALLED = 1;
   // Downloaded and scanned; awaiting user confirmation.
   OUTCOME_STAGED = 2;
   // URL-sourced skill lacks a valid name and requires user input.
   OUTCOME_NEEDS_NAME = 3;
+  // Not installed, for the reason the log lines give.
   OUTCOME_FAILED = 4;
 }
 
 // Details for a staged installation awaiting user confirmation.
 message Pending {
+  // ID that Commit and Discard take.
   string id = 1;
+  // Skill name.
   string name = 2;
+  // Source registry of the skill.
   string source = 3;
   // True if this is an official bundled icebath skill.
   bool official = 4;
   // True if prompting for a target category from existing categories.
   bool ask_category = 5;
+  // Existing categories to choose from.
   repeated string categories = 6;
   // Default target category if none is specified.
   string category = 7;
-  // Display path to the target skills directory.
+  // Path of the target skills directory.
   string skills_dir = 8;
   // Source URL when prompting for a missing skill name.
   string url = 9;
 }
 
+// Downloads, scans, and installs or stages a hub skill.
 message StageRequest {
+  // Profile and working directory to act in.
   Scope scope = 1;
   // Skill identifier, short name, or direct SKILL.md URL.
   string identifier = 2;
+  // Target category, or empty for the default.
   string category = 3;
   // Explicit name for URL-sourced skills that lack one.
   string name = 4;
-  // If true, overwrites existing installs and bypasses trust-policy warnings without prompting (dangerous verdicts on community/trusted sources still fail).
+  // If true, overwrites existing installs and bypasses trust-policy warnings without prompting (dangerous verdicts on community or
+  // trusted sources still fail).
   bool force = 5;
   // If true, skips confirmation prompts.
   bool yes = 6;
@@ -279,93 +421,139 @@ message StageRequest {
   bool reinstall = 8;
 }
 
+// One message of a Stage stream.
 message StageResponse {
+  // Progress line.
   Line line = 1;
   // True on the final message.
   bool done = 2;
+  // Result, on the final message.
   Outcome outcome = 3;
+  // The staged install, when the outcome is staged or needs a name.
   Pending pending = 4;
   // True if retrying with reinstall (for existing installs) or force (for trust-policy blocks) can override the failure.
   bool forceable = 5;
 }
 
+// Installs a staged skill.
 message CommitRequest {
+  // Profile and working directory to act in.
   Scope scope = 1;
+  // ID of the staged install.
   string id = 2;
   // Target category override; uses the staged category when empty.
   string category = 3;
 }
 
+// One message of a Commit stream.
 message CommitResponse {
+  // Progress line.
   Line line = 1;
+  // True on the final message.
   bool done = 2;
+  // Result, on the final message.
   Outcome outcome = 3;
 }
 
+// Drops a staged skill.
 message DiscardRequest {
   // Profile scope that staged the install (only the originating profile can discard it).
   Scope scope = 1;
+  // ID of the staged install.
   string id = 2;
 }
 
+// Answer to Discard.
 message DiscardResponse {}
 
+// Asks which hub skills have updates.
 message CheckRequest {
+  // Profile and working directory to act in.
   Scope scope = 1;
   // Skill name to check, or empty to check all installed hub skills.
   string name = 2;
 }
 
+// Update state of one installed hub skill.
 message UpdateCheck {
+  // Skill name.
   string name = 1;
+  // Identifier the skill was installed from.
   string identifier = 2;
+  // Source registry of the skill.
   string source = 3;
   // Status: up_to_date, update_available, unavailable, orphaned, or invalid_install.
   string status = 4;
 }
 
+// Update state of the installed hub skills.
 message CheckResponse {
+  // One entry per checked skill.
   repeated UpdateCheck skills = 1;
 }
 
+// Updates installed hub skills.
 message UpdateRequest {
+  // Profile and working directory to act in.
   Scope scope = 1;
+  // Skill to update, or empty for every skill with an update.
   string name = 2;
   // If true, overwrites user-modified skills.
   bool force = 3;
 }
 
+// One message of an Update stream.
 message UpdateResponse {
+  // Progress line.
   Line line = 1;
+  // True on the final message.
   bool done = 2;
   // True if all attempted updates succeeded.
   bool ok = 3;
 }
 
+// Re-scans installed hub skills.
 message AuditRequest {
+  // Profile and working directory to act in.
   Scope scope = 1;
+  // Skill to scan, or empty for every hub skill.
   string name = 2;
   // If true, analyzes Python scripts for dynamic imports and computed code loading.
   bool deep = 3;
 }
 
+// One message of an Audit stream.
 message AuditResponse {
+  // Progress line.
   Line line = 1;
+  // True on the final message.
   bool done = 2;
+  // True if the audit ran; the log lines report what each scan found.
   bool ok = 3;
 }
 
+// Uninstalls a hub skill.
 message UninstallRequest {
+  // Profile and working directory to act in.
   Scope scope = 1;
+  // Skill name.
   string name = 2;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 3;
 }
 
+// Outcome of an uninstall.
 message UninstallResponse {
+  // True if the skill was uninstalled.
   bool ok = 1;
+  // What happened.
   string message = 2;
 }
 
+// Publishes a local skill.
 message PublishRequest {
+  // Profile and working directory to act in.
   Scope scope = 1;
   // Skill directory path (relative to the skills directory or absolute).
   string path = 2;
@@ -375,75 +563,105 @@ message PublishRequest {
   string repo = 4;
 }
 
+// One message of a Publish stream.
 message PublishResponse {
+  // Progress line.
   Line line = 1;
+  // True on the final message.
   bool done = 2;
+  // True if the skill was published.
   bool ok = 3;
 }
 
+// Asks for a snapshot of the installed hub skills and taps.
 message ExportRequest {
+  // Profile and working directory to act in.
   Scope scope = 1;
 }
 
+// A snapshot of the installed hub skills and taps.
 message ExportResponse {
   // JSON-encoded export snapshot.
   string snapshot = 1;
+  // Number of skills in the snapshot.
   int32 skills = 2;
+  // Number of taps in the snapshot.
   int32 taps = 3;
 }
 
+// Asks for the skill taps of a profile.
 message TapsRequest {
+  // Profile and working directory to act in.
   Scope scope = 1;
 }
 
+// A GitHub repository that skills install from.
 message SkillTap {
+  // Repository, as owner/name.
   string repo = 1;
   // Subdirectory path containing skills within the repository.
   string path = 2;
 }
 
+// The skill taps of a profile.
 message TapsResponse {
+  // Configured taps.
   repeated SkillTap taps = 1;
 }
 
+// Adds or removes a skill tap.
 message TapRequest {
+  // Profile and working directory to act in.
   Scope scope = 1;
+  // Repository, as owner/name.
   string repo = 2;
+  // True to remove the tap instead of adding it.
   bool remove = 3;
   // Skills subdirectory path; defaults to "skills/" for new taps when empty and preserves existing paths.
   string path = 4;
 }
 
+// Outcome of adding or removing a tap.
 message TapResponse {
   // True if the tap list changed (false for duplicate adds or missing removals).
   bool changed = 1;
 }
 
+// Trusts or untrusts a project directory for project-local skills.
 message TrustRequest {
+  // Profile and working directory to act in.
   Scope scope = 1;
   // Project directory path; defaults to the git repository containing scope.directory when empty.
   string path = 2;
+  // True to remove the trust instead of adding it.
   bool untrust = 3;
 }
 
+// Outcome of trusting or untrusting a project directory.
 message TrustResponse {
+  // Lines describing what was found and done.
   repeated Line lines = 1;
+  // True if the request succeeded, including when nothing needed to change.
   bool ok = 2;
   // One- or two-sentence summary of the action taken.
   string said = 3;
+  // True if the trusted project folders changed.
+  bool changed = 4;
 }
 
 // Target profile and working directory for resolving project-local skills.
 message Scope {
-  // Target profile name; defaults to the active profile when empty.
+  // Target profile name; defaults to the window's profile, else the server's active profile, if empty.
   string profile = 1;
   // Working directory for detecting trusted project skills; omit when not inside a project.
   string directory = 2;
 }
 
+// A skill the agent can load.
 message Skill {
   // Skill identifier used by the agent to load it.
   string name = 1;
+  // One-line description of the skill.
   string description = 2;
   // Category subdirectory, or empty if uncategorized.
   string category = 3;
@@ -453,7 +671,7 @@ message Skill {
   string trust = 5;
   // True if enabled across all surfaces.
   bool enabled = 6;
-  // Specific surfaces where this skill is disabled.
+  // Surfaces that turn this skill off in their own list, by the names ListResponse.surfaces gives them.
   repeated string disabled_on = 7;
   // Path to the skill's SKILL.md file.
   string path = 8;
@@ -465,17 +683,21 @@ message Skill {
   string command = 11;
   // Reason the slash command is unavailable, or empty if available or unexpected.
   string command_note = 12;
+  // Times the agent used the skill.
   int64 use_count = 13;
+  // Times the agent viewed the skill.
   int64 view_count = 14;
+  // Times the agent patched the skill.
   int64 patch_count = 15;
   // Timestamp of last use, view, or patch; unset if never accessed.
   google.protobuf.Timestamp last_activity = 16;
   // Lifecycle state: active, stale, or archived.
   string state = 17;
+  // True if protected from automatic curator archiving and deletion.
   bool pinned = 18;
   // True if locked against agent edits.
   bool locked = 19;
-  // Standardized UI status label: On, Off, Off in this app, or Always on.
+  // Availability on the surface asked about: On, Off, Off in this app (turned off for that surface only), or Always on (essential).
   string shown = 20;
   // Human-readable category title ("Other" if uncategorized).
   string category_title = 21;
@@ -483,9 +705,12 @@ message Skill {
   repeated PythonSet python_sets = 22;
 }
 
+// Asks for the skills of a profile.
 message ListRequest {
+  // Profile and working directory to act in.
   Scope scope = 1;
-  // UI surface (such as tui) used to compute surface-specific "Off in this app" state; checks global state only when empty.
+  // Surface for the "Off in this app" states, by any name of a surface the response lists, or empty to check the global state only.
+  // Web and webapp, gui and desktop, and cli and oneshot are two names for one client kind.
   string surface = 2;
 }
 
@@ -495,61 +720,83 @@ message Category {
   string name = 1;
   // Human-readable category title.
   string title = 2;
-  // Standardized status label: "On", "Off", or "<on> of <total> on".
+  // Summary of the category's availability: "On", "Off", or "<on> of <total> on".
   string state = 3;
+  // Number of the category's skills that are on.
   int32 on = 4;
+  // Number of skills in the category.
   int32 total = 5;
   // Category description from directory metadata, or empty if unset.
   string about = 6;
 }
 
+// The skills of a profile.
 message ListResponse {
+  // Every skill the profile can load.
   repeated Skill skills = 1;
   // Surfaces supporting per-surface skill toggles.
   repeated Surface surfaces = 2;
-  // Display path where new skills are created.
+  // Path where new skills are created.
   string create_dir = 3;
   // Profile skills directory path.
   string skills_dir = 4;
-  reserved 5, 6;
   // True if the profile opted out of bundled skill seeding.
   bool opted_out = 7;
-  // Skill categories in display order with enabled counts.
+  // Skill categories ordered by title, uncategorized last, with enabled counts.
   repeated Category categories = 8;
   // Configured trusted project directories.
   repeated string trusted = 9;
-  // Git project root for scope.directory (empty if none or disabled), trust flag, and project skill count.
+  // Git project root for scope.directory, or empty if none or disabled.
   string project = 10;
+  // True if that project root is trusted.
   bool project_trusted = 11;
+  // Number of skills the project root holds.
   int32 project_skills = 12;
-  // Counts of declared skill secrets and config settings.
+  // Number of declared skill secrets.
   int32 secrets = 13;
+  // Number of declared skill config settings.
   int32 values = 14;
-  // Remote execution environment description when commands run off-host (out of reach of local Python sets), or empty if running locally.
+  // Remote execution environment description when commands run off-host (out of reach of local Python sets), or empty if running
+  // locally.
   string remote = 15;
   // Number of queued skill writes awaiting approval.
   int32 waiting = 16;
 }
 
+// A surface with its own list of skills that are off.
 message Surface {
+  // Surface name: tui, cli, webapp, desktop or mobile, each a client kind, or local for any other client.
   string name = 1;
+  // Human-readable name of the surface.
   string title = 2;
 }
 
+// Asks for one skill.
 message ShowRequest {
+  // Profile and working directory to act in.
   Scope scope = 1;
+  // Skill name.
   string name = 2;
+  // Surface for the "Off in this app" state in skill.shown, by any name of a surface ListResponse.surfaces lists, or empty to check the
+  // global state only.
+  string surface = 3;
 }
 
+// Advisory lint or quality finding about a skill.
 message Finding {
+  // Severity of the finding.
   string severity = 1;
+  // Rule that found it.
   string rule = 2;
+  // What the finding is.
   string message = 3;
 }
 
+// One skill as the agent loads it.
 message ShowResponse {
+  // The skill.
   Skill skill = 1;
-  // Rendered SKILL.md content as seen by the agent.
+  // SKILL.md content after template expansion, as the agent sees it.
   string content = 2;
   // Skill directory path, or empty for single-file markdown skills.
   string dir = 3;
@@ -559,7 +806,9 @@ message ShowResponse {
   string readiness = 5;
   // Missing setup requirements, or empty if ready.
   string setup_note = 6;
+  // Tags the skill declares.
   repeated string tags = 7;
+  // Related skills the skill names.
   repeated string related = 8;
   // Advisory lint or quality findings.
   repeated Finding findings = 9;
@@ -571,6 +820,7 @@ message ShowResponse {
 
 // Scheduled automation template declared by a skill.
 message Blueprint {
+  // Schedule of the job, as written in the skill.
   string schedule = 1;
   // Delivery destination ("origin" uses the setup channel).
   string deliver = 2;
@@ -578,70 +828,108 @@ message Blueprint {
   string prompt = 3;
   // If true, runs the skill script directly without invoking the agent.
   bool no_agent = 4;
+  // Model the job runs with, or empty for the profile default.
   string model = 5;
+  // Provider the job runs with, or empty for the profile default.
   string provider = 6;
+  // Toolsets the job may use.
   repeated string toolsets = 7;
 }
 
+// Turns skills on or off.
 message ToggleRequest {
+  // Profile and working directory to act in.
   Scope scope = 1;
+  // Skill names.
   repeated string names = 2;
+  // True to turn the skills on, false to turn them off.
   bool enabled = 3;
-  // Target UI surface for per-surface toggle, or empty to toggle globally.
+  // The only surface to toggle the skills for, by any name of a surface ListResponse.surfaces lists, such as webapp or local, or empty
+  // to toggle them everywhere.
   string surface = 4;
 }
 
+// Outcome of turning skills on or off.
 message ToggleResponse {
   // Skill names actually modified (essential skills are never modified).
   repeated string changed = 1;
+  // Number of loadable skills now on.
   int32 enabled = 2;
+  // Number of loadable skills now off.
   int32 disabled = 3;
   // One-sentence summary of the toggle result.
   string said = 4;
 }
 
+// Results of syncing built-in skills into a profile.
 message Synced {
+  // Newly copied skills.
   repeated string copied = 1;
+  // Unmodified tracked skills updated to a newer bundled version.
   repeated string updated = 2;
+  // Number of skills left unchanged or skipped.
   int32 skipped = 3;
+  // User-modified skills preserved as they are.
   repeated string modified = 4;
+  // Skills removed upstream and pruned from the manifest.
   repeated string cleaned = 5;
+  // Skills the curator suppressed, so they were skipped.
   repeated string suppressed = 6;
+  // Unmodified skills moved to match new bundled paths.
   repeated string relocated = 7;
+  // Skills deferred to external directories.
   repeated string deferred = 8;
+  // Hand-installed optional skills recorded in the hub lock.
   repeated string backfilled = 9;
+  // Number of bundled skills evaluated.
   int32 total = 10;
+  // True if the profile opted out of non-essential bundled skills.
   bool opted_out = 11;
   // Errors or manual follow-up items, one sentence each.
   repeated string problems = 12;
 }
 
+// Resets a built-in skill.
 message ResetRequest {
+  // Profile and working directory to act in.
   Scope scope = 1;
+  // Skill name.
   string name = 2;
   // If true, overwrites the profile copy with the shipped version.
   bool restore = 3;
 }
 
+// Outcome of resetting a built-in skill.
 message ResetResponse {
+  // What happened.
   string message = 1;
+  // Results of the sync the reset ran.
   Synced synced = 2;
 }
 
+// Asks for the built-in skills the user modified.
 message ModifiedRequest {
+  // Profile and working directory to act in.
   Scope scope = 1;
 }
 
+// The built-in skills the user modified.
 message ModifiedResponse {
+  // Skill names.
   repeated string names = 1;
 }
 
+// Asks for the differences between a built-in skill and its shipped version.
 message DiffRequest {
+  // Profile and working directory to act in.
   Scope scope = 1;
+  // Skill name.
   string name = 2;
 }
 
+// Difference of one file of a skill.
 message FileDiff {
+  // File path relative to the skill directory.
   string path = 1;
   // Change type: added, removed, modified, or binary.
   string status = 2;
@@ -649,11 +937,15 @@ message FileDiff {
   string diff = 3;
 }
 
+// The differences between a built-in skill and its shipped version.
 message DiffResponse {
+  // One entry per changed file.
   repeated FileDiff files = 1;
 }
 
+// Opts a profile in or out of built-in skill seeding.
 message OptOutRequest {
+  // Profile and working directory to act in.
   Scope scope = 1;
   // True to opt out of built-in skill seeding; false to opt back in.
   bool out = 2;
@@ -665,92 +957,149 @@ message OptOutRequest {
   bool sync = 5;
 }
 
+// A built-in skill that opting out kept.
 message KeptSkill {
+  // Skill name.
   string name = 1;
+  // Why it was kept, such as user modifications or a failed delete.
   string reason = 2;
 }
 
+// Outcome of opting in or out of built-in skill seeding.
 message OptOutResponse {
   // One-sentence summary of the state change (or no-op).
   string message = 1;
   // Path to the opt-out marker file.
   string marker = 2;
+  // Built-in skills removed, or that would be removed in a dry run.
   repeated string removed = 3;
+  // Built-in skills kept.
   repeated KeptSkill kept = 4;
+  // Results of the sync that opting back in ran.
   Synced synced = 5;
   // True if the opt-out state changed.
   bool changed = 6;
 }
 
+// Repairs official optional skills.
 message RepairRequest {
+  // Profile and working directory to act in.
   Scope scope = 1;
   // Official optional skill name, or empty for all.
   string name = 2;
+  // True to restore the official copies, backing up conflicting ones first.
   bool restore = 3;
 }
 
+// Outcome of repairing official optional skills.
 message RepairResponse {
+  // Skills restored from their official copies.
   repeated string restored = 1;
+  // Skills recorded in the hub lock.
   repeated string backfilled = 2;
+  // Relative paths of conflicting copies moved aside to backups.
   repeated string backed_up = 3;
+  // Backup directory path, or empty if no backups were created.
   string backup_dir = 4;
 }
 
+// Rescans the skills of a profile.
 message ReloadRequest {
+  // Profile and working directory to act in.
   Scope scope = 1;
 }
 
+// A skill or bundle slash command.
 message Command {
+  // Command name without the leading slash.
   string name = 1;
+  // What the command does.
   string description = 2;
 }
 
+// Slash commands that a rescan added or removed.
 message ReloadResponse {
+  // Commands added.
   repeated Command added = 1;
+  // Commands removed.
   repeated Command removed = 2;
   // Total active skill and bundle slash commands after reload.
   int32 total = 3;
 }
 
+// Asks for the skill bundles of a profile.
 message BundlesRequest {
+  // Profile and working directory to act in.
   Scope scope = 1;
 }
 
+// Skills grouped under one slash command.
 message Bundle {
+  // Bundle name.
   string name = 1;
   // Slash command name without the leading slash.
   string slug = 2;
+  // Skills the bundle loads.
   repeated string skills = 3;
+  // Path of the bundle's definition file.
   string path = 4;
+  // What the bundle is for.
   string description = 5;
+  // Instruction sent to the model alongside the loaded skills.
   string instruction = 6;
+  // Why the bundle's slash command does not run, because a built-in command or a skill holds the same name, or empty when it runs.
+  string command_note = 7;
 }
 
+// The skill bundles of a profile.
 message BundlesResponse {
+  // Every bundle.
   repeated Bundle bundles = 1;
   // Directory storing bundle definitions.
   string dir = 2;
 }
 
+// Saves a skill bundle.
 message SaveBundleRequest {
+  // Profile and working directory to act in.
   Scope scope = 1;
+  // Bundle name. Its slash command is the name in lower case with hyphens.
   string name = 2;
+  // Skills the bundle loads. A rename with an empty list keeps the renamed bundle's skills, description and instruction.
   repeated string skills = 3;
+  // What the bundle is for.
   string description = 4;
+  // Instruction sent to the model alongside the loaded skills.
   string instruction = 5;
-  // If true, replaces an existing bundle with the same name.
+  // If true, replaces the bundle that already holds the same slash command.
   bool overwrite = 6;
+  // The bundle this save renames, by its name or its slash command, or empty. The server saves the new bundle and removes the old
+  // bundle in one step: when the old bundle cannot be removed, the save is undone, so the two never both exist and the old bundle is
+  // never lost.
+  string rename_from = 7;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 8;
 }
 
+// The saved skill bundle.
 message SaveBundleResponse {
+  // The bundle as saved.
   Bundle bundle = 1;
 }
 
+// Deletes a skill bundle.
 message DeleteBundleRequest {
+  // Profile and working directory to act in.
   Scope scope = 1;
+  // Bundle name.
   string name = 2;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 3;
 }
 
+// Outcome of deleting a skill bundle.
 message DeleteBundleResponse {
   // Path of the deleted bundle file.
   string path = 1;
@@ -762,12 +1111,15 @@ message PythonSet {
   string name = 1;
   // Human-readable title.
   string title = 2;
+  // True if the set is installed.
   bool installed = 3;
   // Host incompatibility reason, or empty if installable.
   string unsupported = 4;
 }
 
+// Installs the skills and taps a snapshot lists.
 message ImportRequest {
+  // Profile and working directory to act in.
   Scope scope = 1;
   // Snapshot JSON text in the format Export returns.
   string snapshot = 2;
@@ -777,7 +1129,9 @@ message ImportRequest {
   bool yes = 4;
 }
 
+// One message of an Import stream.
 message ImportResponse {
+  // Progress line.
   Line line = 1;
   // True on the final message.
   bool done = 2;
@@ -795,7 +1149,9 @@ message ImportResponse {
 
 // Masked prompt for a secret that a skill being loaded needs, broadcast to listening clients of the profile.
 message SecretAsk {
+  // Prompt ID that AnswerSecret takes.
   string id = 1;
+  // Profile the secret is stored in.
   string profile = 2;
   // Session whose skill load is waiting, or empty outside a session.
   string session = 3;
@@ -809,32 +1165,45 @@ message SecretAsk {
   string help = 7;
   // What the skill needs the value for, or empty.
   string required_for = 8;
-  // Unix milliseconds when the prompt opened and when it expires unanswered.
+  // Unix milliseconds when the prompt opened.
   int64 at = 9;
+  // Unix milliseconds when the prompt expires unanswered.
   int64 expires = 10;
 }
 
+// Follows the skill secret prompts of a profile.
 message SecretsRequest {
+  // Profile and working directory to act in.
   Scope scope = 1;
   // Prompt IDs the client is still showing, so prompts settled while it was away are dismissed.
   repeated string shown = 2;
 }
 
+// One message of a Secrets stream.
 message SecretsResponse {
+  // What the message carries.
   oneof event {
+    // A prompt that opened or is still open.
     SecretAsk ask = 1;
     // ID of a prompt that was answered, skipped, or expired.
     string settled = 2;
   }
 }
 
+// Answers a skill secret prompt.
 message AnswerSecretRequest {
+  // Profile and working directory to act in.
   Scope scope = 1;
+  // Prompt ID.
   string id = 2;
   // Secret value, or empty to skip the prompt.
   string value = 3;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 4;
 }
 
+// Outcome of answering a skill secret prompt.
 message AnswerSecretResponse {
   // True if the prompt was already settled or does not exist.
   bool gone = 1;

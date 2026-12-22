@@ -253,7 +253,7 @@ func (a *Agent) turn(ctx context.Context, r *run, q queued) (err error) {
 	a.cacheTurnStart(r)
 	cacheTurn = true
 	surface := platformOf(session)
-	// Model requests name the surface the reply serves; a /bg task serves the session that started it (background.go).
+	// Model requests name the surface the reply serves. A /bg task serves the session that started it (background.go).
 	requested := a.requestSource(ctx, store, session)
 	// Emit turn start/end lifecycle hooks for this turn.
 	ctx, th := a.beginTurn(ctx, r, settings, session, surface, cmp.Or(q.display, q.text))
@@ -342,7 +342,7 @@ func (a *Agent) turn(ctx context.Context, r *run, q queued) (err error) {
 		defer origin.end()
 		ctx = context.WithValue(ctx, originKey{}, origin)
 	} else {
-		// Subagents inherit delegator platform/peer context, disable interactive UI prompts, and route background notices upstream.
+		// Subagents inherit delegator platform/peer context, disable interactive prompts, and route background notices upstream.
 		env.Platform, env.Peer, env.Delegated, env.Clarify, env.Notify = c.platform, c.peer, c.delegated(), nil, c.notice
 		c.asks(&asking)
 	}
@@ -412,7 +412,7 @@ func (a *Agent) turn(ctx context.Context, r *run, q queued) (err error) {
 		if q.hidden {
 			message.Display = "hidden"
 		}
-		// Render notices by kind and title, skipping heartbeats; a notice whose producer named no kind is a machinery notice (notices.go).
+		// Render notices by kind and title, skipping heartbeats. A notice whose producer named no kind is a machinery notice (notices.go).
 		if q.notice {
 			message.Display, message.Shown = noticeDisplay(q.kind, q.title), q.title
 		}
@@ -716,7 +716,7 @@ func (a *Agent) turn(ctx context.Context, r *run, q queued) (err error) {
 			}
 			return ctx.Err()
 		}
-		// Expose step progress for chat progress indicators.
+		// Record the step the reply is on and its step limit, which chat progress and the step budget read.
 		r.mu.Lock()
 		r.step, r.steps = step+1, limit
 		r.mu.Unlock()
@@ -1008,7 +1008,7 @@ func (a *Agent) turn(ctx context.Context, r *run, q queued) (err error) {
 			log.Warn().Str("session", r.sessionID()).Str("model", route.Model).Str("provider", route.Provider).Str("finish", response.FinishReason).
 				Str("declined", strs.Head(declined, 500)).Msgf("Provider safety filter refused reply: %s", strs.Head(refusal.Message, 500))
 			if a.fallbackLeft(r, settings) {
-				a.tell(r, "⚠ The provider's safety filter refused the reply, so a fallback model takes over.")
+				a.warn(r, "The provider's safety filter refused the reply, so a fallback model takes over.")
 				if a.failover(ctx, r, settings, route, refusal, safetyReason) {
 					r.recovery.refiled = true
 					r.restart()
@@ -1278,7 +1278,7 @@ func (a *Agent) turn(ctx context.Context, r *run, q queued) (err error) {
 				return a.ending(r, reply)
 			}
 		}
-		// Update progress indicator after tool results are persisted.
+		// Record liveness progress after tool results are persisted.
 		r.touch(fmt.Sprintf("tool results posted, continuing iteration #%d", th.calls))
 	}
 }
@@ -1668,7 +1668,7 @@ func (a *Agent) searching(settings *config.Config, offered map[string]tools.Def)
 	return backend.Name
 }
 
-// platformOf returns the active session interface for prompt hints, surface.Unstated for a session that records none.
+// platformOf returns the surface a session runs on, for prompt hints, or surface.Unstated for a session that records none.
 func platformOf(session *sessionsv1.Session) string {
 	return cmp.Or(surfaceOf(session), surface.Unstated)
 }

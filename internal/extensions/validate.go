@@ -29,8 +29,8 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/extensionsdk/wire"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	protocolv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/extensions/protocol/v1"
+	extensionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/extensions/v1"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
-	"github.com/nickheyer/icebath/v2/pkg/stylefile"
 )
 
 // Go module path required by Go extensions using the extensionsdk.
@@ -53,6 +53,25 @@ type Report struct {
 // Refused reports whether any finding has level manifests.Refused.
 func (r *Report) Refused() bool {
 	return slices.ContainsFunc(r.Findings, func(f manifests.Finding) bool { return f.Level == manifests.Refused })
+}
+
+// Verdict says whether an install of what was validated would go ahead: refused when a finding refuses it, warned when a finding
+// warns, and valid otherwise.
+func (r *Report) Verdict() extensionsv1.Verdict {
+	switch {
+	case r.Refused():
+		return extensionsv1.Verdict_VERDICT_REFUSED
+	case slices.ContainsFunc(r.Findings, func(f manifests.Finding) bool { return f.Level == manifests.Warned }):
+		return extensionsv1.Verdict_VERDICT_WARNED
+	}
+	return extensionsv1.Verdict_VERDICT_VALID
+}
+
+// Sorted returns the findings most serious first (refused, then warned, then noted), each level in the order the checks found them.
+func (r *Report) Sorted() []manifests.Finding {
+	findings := slices.Clone(r.Findings)
+	slices.SortStableFunc(findings, func(a, b manifests.Finding) int { return cmp.Compare(b.Level, a.Level) })
+	return findings
 }
 
 // Commanding registers a callback returning profile slash commands so validation can detect command name conflicts.
@@ -116,7 +135,8 @@ func (h *Extensions) manifestRules() manifests.Rules {
 		Roots:    []string{"$ICEBATH_HOME", "$EXTENSION_DIR", "$EXTENSION_DATA"}, Version: provider.Version()}
 }
 
-// validateFolder validates an extension directory's manifest, styles, skills, examiners, binaries/SDK, security scan, name collisions, and trial run.
+// validateFolder validates an extension directory's manifest, ignored parts, skills, examiners, binaries/SDK, security scan, name collisions,
+// and trial run.
 func (h *Extensions) validateFolder(ctx context.Context, cfg *config.Config, dir string) (*Report, error) {
 	r := &Report{Path: dir}
 	add := func(file string, line int, level manifests.Level, format string, args ...any) {
@@ -137,25 +157,13 @@ func (h *Extensions) validateFolder(ctx context.Context, cfg *config.Config, dir
 		return r, nil
 	}
 	r.Name, r.Title, r.Allows = m.Name, cmp.Or(m.Title, m.Name), h.Allows(m)
-	if !m.Code() && len(m.Commands)+len(m.Skills)+len(m.Styles)+len(m.Locales)+len(m.Servers)+len(m.Jobs) == 0 {
-		add(ManifestFile, 0, manifests.Warned, "Extension has no code, commands, skills, styles, locales, MCP servers, or jobs.")
+	if !m.Code() && len(m.Commands)+len(m.Skills)+len(m.Locales)+len(m.Servers)+len(m.Jobs) == 0 {
+		add(ManifestFile, 0, manifests.Warned, "Extension has no code, commands, skills, locales, MCP servers, or jobs.")
 	}
-	for _, file := range m.Styles {
-		style, err := readStyle(dir, file)
-		if err != nil {
-			line := 0
-			if refusal, ok := errors.AsType[*stylefile.Error](err); ok {
-				line = refusal.Line
-			}
-			add(file, line, manifests.Refused, "Invalid style %s: %s", file, strs.Full(err.Error()))
-			continue
-		}
-		for _, unread := range style.Unread {
-			said := fmt.Sprintf("Style %s sets unknown key %s, which will be ignored.", file, unread.Key)
-			if near := manifests.Nearest(unread.Key, unread.Known); near != "" {
-				said += " Did you mean " + near + "?"
-			}
-			add(file, unread.Line, manifests.Warned, "%s", said)
+	// A warning the manifest check already gave with its line is not repeated.
+	for _, said := range m.Ignored {
+		if !slices.ContainsFunc(r.Findings, func(f manifests.Finding) bool { return f.Text == said }) {
+			add(ManifestFile, 0, manifests.Warned, "%s", said)
 		}
 	}
 	for _, folder := range m.Skills {

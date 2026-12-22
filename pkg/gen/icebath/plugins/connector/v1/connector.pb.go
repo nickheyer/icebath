@@ -7,6 +7,7 @@
 package connectorv1
 
 import (
+	_ "github.com/nickheyer/icebath/v2/pkg/gen/icebath/options/v1"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	reflect "reflect"
@@ -23,7 +24,7 @@ const (
 
 type StatusRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Target profile name; defaults to the terminal's active profile if empty.
+	// Target profile name; defaults to the window's profile, else the server's active profile, if empty.
 	Profile       string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -160,8 +161,7 @@ type App struct {
 	Blocks bool `protobuf:"varint,14,opt,name=blocks,proto3" json:"blocks,omitempty"`
 	// Reports that personal details are redacted from session descriptions for this chat app.
 	PiiSafe bool `protobuf:"varint,15,opt,name=pii_safe,json=piiSafe,proto3" json:"pii_safe,omitempty"`
-	// Display emoji and the formatting hint the connector advertised for the chat app.
-	Emoji         string `protobuf:"bytes,16,opt,name=emoji,proto3" json:"emoji,omitempty"`
+	// Formatting hint the connector advertised for the chat app, which the agent's prompt carries.
 	Hint          string `protobuf:"bytes,17,opt,name=hint,proto3" json:"hint,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -302,13 +302,6 @@ func (x *App) GetPiiSafe() bool {
 	return false
 }
 
-func (x *App) GetEmoji() string {
-	if x != nil {
-		return x.Emoji
-	}
-	return ""
-}
-
 func (x *App) GetHint() string {
 	if x != nil {
 		return x.Hint
@@ -429,7 +422,10 @@ type RequestLinkRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	// Fronted chat app the code links an account on.
-	Platform      string `protobuf:"bytes,2,opt,name=platform,proto3" json:"platform,omitempty"`
+	Platform string `protobuf:"bytes,2,opt,name=platform,proto3" json:"platform,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,3,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -474,6 +470,13 @@ func (x *RequestLinkRequest) GetProfile() string {
 func (x *RequestLinkRequest) GetPlatform() string {
 	if x != nil {
 		return x.Platform
+	}
+	return ""
+}
+
+func (x *RequestLinkRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
 	}
 	return ""
 }
@@ -668,7 +671,10 @@ type UnlinkRequest struct {
 	Profile  string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	Platform string                 `protobuf:"bytes,2,opt,name=platform,proto3" json:"platform,omitempty"`
 	// Chat app user ID of the account to unlink.
-	UserId        string `protobuf:"bytes,3,opt,name=user_id,json=userId,proto3" json:"user_id,omitempty"`
+	UserId string `protobuf:"bytes,3,opt,name=user_id,json=userId,proto3" json:"user_id,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,4,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -724,6 +730,13 @@ func (x *UnlinkRequest) GetUserId() string {
 	return ""
 }
 
+func (x *UnlinkRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
 type UnlinkResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Unlinked      bool                   `protobuf:"varint,1,opt,name=unlinked,proto3" json:"unlinked,omitempty"`
@@ -772,7 +785,10 @@ type CommandRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	// Command arguments after /connector.
-	Line          string `protobuf:"bytes,2,opt,name=line,proto3" json:"line,omitempty"`
+	Line string `protobuf:"bytes,2,opt,name=line,proto3" json:"line,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,3,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -817,6 +833,13 @@ func (x *CommandRequest) GetProfile() string {
 func (x *CommandRequest) GetLine() string {
 	if x != nil {
 		return x.Line
+	}
+	return ""
+}
+
+func (x *CommandRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
 	}
 	return ""
 }
@@ -869,13 +892,13 @@ var File_icebath_plugins_connector_v1_connector_proto protoreflect.FileDescripto
 
 const file_icebath_plugins_connector_v1_connector_proto_rawDesc = "" +
 	"\n" +
-	",icebath/plugins/connector/v1/connector.proto\x12\x1cicebath.plugins.connector.v1\")\n" +
+	",icebath/plugins/connector/v1/connector.proto\x12\x1cicebath.plugins.connector.v1\x1a icebath/options/v1/options.proto\")\n" +
 	"\rStatusRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\"S\n" +
 	"\aAccount\x12\x17\n" +
 	"\auser_id\x18\x01 \x01(\tR\x06userId\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x1b\n" +
-	"\tlinked_at\x18\x03 \x01(\tR\blinkedAt\"\xc7\x03\n" +
+	"\tlinked_at\x18\x03 \x01(\tR\blinkedAt\"\xb1\x03\n" +
 	"\x03App\x12\x1a\n" +
 	"\bplatform\x18\x01 \x01(\tR\bplatform\x12\x14\n" +
 	"\x05label\x18\x02 \x01(\tR\x05label\x12\x17\n" +
@@ -893,8 +916,7 @@ const file_icebath_plugins_connector_v1_connector_proto_rawDesc = "" +
 	"\n" +
 	"in_channel\x18\r \x01(\bR\tinChannel\x12\x16\n" +
 	"\x06blocks\x18\x0e \x01(\bR\x06blocks\x12\x19\n" +
-	"\bpii_safe\x18\x0f \x01(\bR\apiiSafe\x12\x14\n" +
-	"\x05emoji\x18\x10 \x01(\tR\x05emoji\x12\x12\n" +
+	"\bpii_safe\x18\x0f \x01(\bR\apiiSafe\x12\x12\n" +
 	"\x04hint\x18\x11 \x01(\tR\x04hint\"\x90\x02\n" +
 	"\x0eStatusResponse\x12\x1e\n" +
 	"\n" +
@@ -907,10 +929,12 @@ const file_icebath_plugins_connector_v1_connector_proto_rawDesc = "" +
 	"\x04apps\x18\x05 \x03(\v2!.icebath.plugins.connector.v1.AppR\x04apps\x12\x1c\n" +
 	"\texclusive\x18\x06 \x01(\bR\texclusive\x12\x18\n" +
 	"\arevoked\x18\a \x01(\bR\arevoked\x12\x18\n" +
-	"\apending\x18\b \x01(\bR\apending\"J\n" +
+	"\apending\x18\b \x01(\bR\apending\"i\n" +
 	"\x12RequestLinkRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x1a\n" +
-	"\bplatform\x18\x02 \x01(\tR\bplatform\"\x97\x01\n" +
+	"\bplatform\x18\x02 \x01(\tR\bplatform\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x03 \x01(\tR\trequestId\"\x97\x01\n" +
 	"\x13RequestLinkResponse\x12\x1a\n" +
 	"\bplatform\x18\x01 \x01(\tR\bplatform\x12\x12\n" +
 	"\x04code\x18\x02 \x01(\tR\x04code\x12\x18\n" +
@@ -923,24 +947,28 @@ const file_icebath_plugins_connector_v1_connector_proto_rawDesc = "" +
 	"\x04code\x18\x02 \x01(\tR\x04code\"A\n" +
 	"\x11LinkStateResponse\x12\x14\n" +
 	"\x05state\x18\x01 \x01(\tR\x05state\x12\x16\n" +
-	"\x06reason\x18\x02 \x01(\tR\x06reason\"^\n" +
+	"\x06reason\x18\x02 \x01(\tR\x06reason\"}\n" +
 	"\rUnlinkRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x1a\n" +
 	"\bplatform\x18\x02 \x01(\tR\bplatform\x12\x17\n" +
-	"\auser_id\x18\x03 \x01(\tR\x06userId\",\n" +
+	"\auser_id\x18\x03 \x01(\tR\x06userId\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x04 \x01(\tR\trequestId\",\n" +
 	"\x0eUnlinkResponse\x12\x1a\n" +
-	"\bunlinked\x18\x01 \x01(\bR\bunlinked\">\n" +
+	"\bunlinked\x18\x01 \x01(\bR\bunlinked\"]\n" +
 	"\x0eCommandRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x12\n" +
-	"\x04line\x18\x02 \x01(\tR\x04line\"%\n" +
+	"\x04line\x18\x02 \x01(\tR\x04line\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x03 \x01(\tR\trequestId\"%\n" +
 	"\x0fCommandResponse\x12\x12\n" +
-	"\x04said\x18\x01 \x01(\tR\x04said2\xa6\x04\n" +
-	"\x10ConnectorService\x12c\n" +
-	"\x06Status\x12+.icebath.plugins.connector.v1.StatusRequest\x1a,.icebath.plugins.connector.v1.StatusResponse\x12r\n" +
-	"\vRequestLink\x120.icebath.plugins.connector.v1.RequestLinkRequest\x1a1.icebath.plugins.connector.v1.RequestLinkResponse\x12l\n" +
-	"\tLinkState\x12..icebath.plugins.connector.v1.LinkStateRequest\x1a/.icebath.plugins.connector.v1.LinkStateResponse\x12c\n" +
-	"\x06Unlink\x12+.icebath.plugins.connector.v1.UnlinkRequest\x1a,.icebath.plugins.connector.v1.UnlinkResponse\x12f\n" +
-	"\aCommand\x12,.icebath.plugins.connector.v1.CommandRequest\x1a-.icebath.plugins.connector.v1.CommandResponseB\x97\x02\n" +
+	"\x04said\x18\x01 \x01(\tR\x04said2\xd3\x04\n" +
+	"\x10ConnectorService\x12l\n" +
+	"\x06Status\x12+.icebath.plugins.connector.v1.StatusRequest\x1a,.icebath.plugins.connector.v1.StatusResponse\"\a\xa0\xbb\x18\x02\x90\x02\x01\x12{\n" +
+	"\vRequestLink\x120.icebath.plugins.connector.v1.RequestLinkRequest\x1a1.icebath.plugins.connector.v1.RequestLinkResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12u\n" +
+	"\tLinkState\x12..icebath.plugins.connector.v1.LinkStateRequest\x1a/.icebath.plugins.connector.v1.LinkStateResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12l\n" +
+	"\x06Unlink\x12+.icebath.plugins.connector.v1.UnlinkRequest\x1a,.icebath.plugins.connector.v1.UnlinkResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12o\n" +
+	"\aCommand\x12,.icebath.plugins.connector.v1.CommandRequest\x1a-.icebath.plugins.connector.v1.CommandResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02B\x97\x02\n" +
 	" com.icebath.plugins.connector.v1B\x0eConnectorProtoP\x01ZPgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/connector/v1;connectorv1\xa2\x02\x03IPC\xaa\x02\x1cIcebath.Plugins.Connector.V1\xca\x02\x1cIcebath\\Plugins\\Connector\\V1\xe2\x02(Icebath\\Plugins\\Connector\\V1\\GPBMetadata\xea\x02\x1fIcebath::Plugins::Connector::V1b\x06proto3"
 
 var (

@@ -31,9 +31,10 @@ const (
 var (
 	machineServiceFactsSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_machine_v1_machine_proto.Services().ByName("MachineService").Methods().ByName("Facts"),
-			Procedure:  MachineServiceFactsProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_machine_v1_machine_proto.Services().ByName("MachineService").Methods().ByName("Facts"),
+			Procedure:        MachineServiceFactsProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 )

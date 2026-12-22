@@ -238,7 +238,7 @@ func (n *Notifier) failed(ctx context.Context, store *board.Store, sub board.Sub
 	if ctx.Err() != nil || held || errors.Is(cause, runner.ErrBusy) || errors.Is(cause, runner.ErrStopping) ||
 		errors.Is(cause, gateway.ErrOffline) || !n.reached(sub) {
 		log.Debug().Str("board", store.Slug()).Str("task", sub.Task).Str("place", sub.Place).Err(cause).
-			Msg("Deferred subscription delivery; requeuing updates")
+			Msg("Deferred subscription delivery, requeuing updates")
 		n.handBack(ctx, store, sub)
 		return
 	}
@@ -259,7 +259,7 @@ func (n *Notifier) failed(ctx context.Context, store *board.Store, sub board.Sub
 			Int("failures", sub.Failures+1).Err(cause).Msg("Dropped subscription after repeated delivery failures")
 	default:
 		log.Debug().Str("board", store.Slug()).Str("task", sub.Task).Str("place", sub.Place).Int("failures", sub.Failures+1).Err(cause).
-			Msg("Subscription delivery failed; retrying")
+			Msg("Subscription delivery failed, retrying")
 	}
 }
 
@@ -299,7 +299,7 @@ func cached(cfg *config.Config, f file) string {
 	kept, err := mediacache.Keep(cfg, mediacache.Source{Name: f.name}, body, sendLimit)
 	if err != nil {
 		log.Debug().Str("path", f.path).Err(err).
-			Msg("Failed to copy handoff file to media cache; sending original path")
+			Msg("Failed to copy handoff file to media cache, sending original path")
 		return f.path
 	}
 	return kept.Path

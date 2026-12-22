@@ -5,7 +5,7 @@ import (
 	vaultconfig "github.com/nickheyer/icebath/v2/internal/vault/config"
 )
 
-// Name identifies the 1Password secret store, config section, and subcommand.
+// Name identifies the 1Password secret store and its config section.
 const Name = "onepassword"
 
 // Config keys of the store settings: secrets.<Name> and the settings under it.
@@ -30,8 +30,11 @@ const (
 // Accounts is the picker kind registered for 1Password account settings.
 const Accounts = "onepassword-account"
 
-// Docs links to the 1Password CLI installation guide.
+// Docs links to the guide to installing op, the 1Password CLI, and signing it in.
 const Docs = "https://developer.1password.com/docs/cli/get-started/"
+
+// TokenHelp says where to make a service account token.
+const TokenHelp = "A service account token, made at 1Password.com under Developer › Service accounts."
 
 // Vault configuration keys for 1Password autofill.
 var (

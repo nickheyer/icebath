@@ -86,7 +86,7 @@ func (a *Agent) recover(ctx context.Context, r *run, settings *config.Config, en
 	}
 	// With compression disabled, still allow output-cap clamping when the refusal is for reply length.
 	if pressure(refusal) && !settings.GetBool(contextsconfig.Enabled) && !outputRefusal(message) {
-		a.tell(r, "⚠ The session is too long for the model, and Shorten long sessions is off, so it is not summarized.\nType /compress to summarize "+
+		a.warn(r, "The session is too long for the model, and Shorten long sessions is off, so it is not summarized.\nType /compress to summarize "+
 			"it now, /new to start a new session, pick a model with a bigger context window, or remove attachments.")
 		log.Error().Str("session", r.sessionID()).Str("refusal", string(refusal)).
 			Msg("Provider refused request size while automatic compression is disabled")
@@ -110,7 +110,7 @@ func (a *Agent) recover(ctx context.Context, r *run, settings *config.Config, en
 				return retried, "", nil
 			}
 			log.Info().Str("session", r.sessionID()).
-				Msg("Image-shrink recovery made no changes; trying fallback models")
+				Msg("Image-shrink recovery made no changes, so fallback models are tried")
 		}
 		// No further image shrinkage is possible, so fail over.
 		return a.fallBack(ctx, r, settings, env.Route, failure, refusedAgain), "", nil
@@ -175,7 +175,7 @@ func (a *Agent) recoverTier(ctx context.Context, r *run, settings *config.Config
 		env.Window = limit
 		engine.Bind(env)
 		log.Warn().Str("session", r.sessionID()).Int("from", old).Int("to", limit).
-			Msg("Long-context tier requires extra usage; clamping session window")
+			Msg("Long-context tier requires extra usage, so the session window is clamped")
 	}
 	r.mu.Lock()
 	r.cx.attempts++
@@ -209,7 +209,7 @@ func (a *Agent) recoverTier(ctx context.Context, r *run, settings *config.Config
 		return retried, "", nil
 	}
 	log.Warn().Str("session", r.sessionID()).Int("messages", len(request)).Int("tokens", tokens).
-		Msg("Clamping session to long-context tier made no room; trying fallback models")
+		Msg("Clamping session to long-context tier made no room, so fallback models are tried")
 	return a.fallBack(ctx, r, settings, env.Route, failure, "the account's tier does not cover requests this long"), "", nil
 }
 
@@ -230,7 +230,7 @@ func (a *Agent) fallBack(ctx context.Context, r *run, settings *config.Config, r
 	if th := turningOf(ctx); th != nil && !th.restarts.again(limit) {
 		th.exit = agentfailure.ExitRebuilt
 		log.Warn().Str("session", r.sessionID()).Int("limit", limit).
-			Msg("Turn exceeded fallback retry limit; ending")
+			Msg("Turn exceeded fallback retry limit, so it ends")
 		return unrecovered
 	}
 	return retried
@@ -255,11 +255,11 @@ func (a *Agent) spend(r *run, settings *config.Config, tooLarge bool, model stri
 		return "", false
 	}
 	if tooLarge {
-		a.tell(r, fmt.Sprintf("⚠ Summarizing was tried %s and the request is still too large to send.\n%s", strs.Count(limit, "time"), overflowRetryHint))
+		a.warn(r, fmt.Sprintf("Summarizing was tried %s and the request is still too large to send.\n%s", strs.Count(limit, "time"), overflowRetryHint))
 		log.Error().Msgf("413 compression failed after %d attempts.", limit)
 		return agentfailure.Site(agentfailure.TooLarge, agentfailure.Fields{Model: model}), true
 	}
-	a.tell(r, fmt.Sprintf("⚠ Summarizing was tried %s and the session still does not fit the model.\n%s", strs.Count(limit, "time"), overflowRetryHint))
+	a.warn(r, fmt.Sprintf("Summarizing was tried %s and the session still does not fit the model.\n%s", strs.Count(limit, "time"), overflowRetryHint))
 	log.Error().Msgf("Context compression failed after %d attempts.", limit)
 	return agentfailure.Site(agentfailure.Overflow, agentfailure.Fields{Model: model}), true
 }
@@ -342,7 +342,7 @@ func (a *Agent) recoverTooLarge(ctx context.Context, r *run, settings *config.Co
 		a.tell(r, "Summarizing could not shrink the request further, so images from tool results are left out. Trying again.")
 		return retried, "", nil
 	}
-	a.tell(r, "⚠ The request is too large to send and can't be made smaller.\n"+overflowRetryHint)
+	a.warn(r, "The request is too large to send and can't be made smaller.\n"+overflowRetryHint)
 	log.Error().Msg("413 payload too large. Cannot compress further.")
 	return unfit(ctx, agentfailure.ExitCompressionSpent, agentfailure.Site(agentfailure.TooLarge, agentfailure.Fields{Model: model}))
 }
@@ -394,15 +394,15 @@ func (a *Agent) recoverLength(ctx context.Context, r *run, settings *config.Conf
 		if env.Route.Mode == provider.ModeAnthropicMessages {
 			hint = "Lower Max output with /settings max output."
 		}
-		a.tell(r, "⚠ The provider refused the reply length asked for as more than it allows for this model, and did not say how much it allows. "+
+		a.warn(r, "The provider refused the reply length asked for as more than it allows for this model, and did not say how much it allows. "+
 			"Summarizing can't fix this, because the limit is on the reply.\n"+hint)
 		log.Error().Msg("Output-cap error not routed into compression (max_tokens over provider cap): " + strs.Head(message, 200))
 		return ended, "The provider refused the reply length asked for as more than it allows for this model, and did not say how much it allows.", nil
 	}
 	adopted := 0
 	if lower, ok := models.LowerContextLimit(message, window); ok {
-		a.tell(r, fmt.Sprintf("The provider reports a context window of %s tokens instead of %s; updating assumed size.", strs.Thousands(lower),
-			strs.Thousands(window)))
+		a.tell(r, fmt.Sprintf("The provider reports a context window of %s tokens instead of %s, so the assumed size is updated.",
+			strs.Thousands(lower), strs.Thousands(window)))
 		// Apply the lower window immediately. confirmWindow persists it after a successful reply.
 		r.mu.Lock()
 		r.boundTo(env.Route)
@@ -414,13 +414,13 @@ func (a *Agent) recoverLength(ctx context.Context, r *run, settings *config.Conf
 		a.tell(r, fmt.Sprintf("The provider reports a context limit of %s tokens, which is not below the assumed %s.",
 			strs.Thousands(quoted), strs.Thousands(window)))
 	} else {
-		a.tell(r, fmt.Sprintf("The request exceeded the model's context limit without a reported size; keeping assumed %s tokens.",
+		a.tell(r, fmt.Sprintf("The request exceeded the model's context limit without a reported size, so the assumed %s tokens are kept.",
 			strs.Thousands(window)))
 	}
 	// Include reserved output tokens in the total server request size check.
 	asked := tokens + max(0, r.outputCap(env.Reserve))
 	if models.Local(env.Route.BaseURL) && !quotedCount().MatchString(message) && env.Window > 0 && float64(asked) < float64(env.Window)*unexplainedShare {
-		a.tell(r, fmt.Sprintf("⚠ The model server refused the request as too large, though it only uses about %s out of %s tokens, so the session is "+
+		a.warn(r, fmt.Sprintf("The model server refused the request as too large, though it only uses about %s out of %s tokens, so the session is "+
 			"not summarized.", strs.Thousands(asked), strs.Thousands(env.Window)))
 		log.Error().Msgf("Provider context rejection not explained by request size (~%s of %s tokens), skipping compression: %s",
 			strs.Thousands(asked), strs.Thousands(env.Window), strs.Head(message, 200))
@@ -458,7 +458,7 @@ func (a *Agent) recoverLength(ctx context.Context, r *run, settings *config.Conf
 		r.mu.Unlock()
 		return retried, "", nil
 	}
-	a.tell(r, fmt.Sprintf("⚠ The session, at about %s tokens, is too long for the model and can't be made smaller.\n%s", strs.Thousands(after),
+	a.warn(r, fmt.Sprintf("The session, at about %s tokens, is too long for the model and can't be made smaller.\n%s", strs.Thousands(after),
 		overflowRetryHint))
 	log.Error().Msgf("Context length exceeded: %s tokens. Cannot compress further.", strs.Thousands(after))
 	return unfit(ctx, agentfailure.ExitCompressionSpent, agentfailure.Site(agentfailure.Overflow, agentfailure.Fields{Model: model}))

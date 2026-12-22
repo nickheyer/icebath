@@ -26,6 +26,8 @@ const (
 const (
 	// CronServiceListProcedure is the procedure name of the CronService's List RPC.
 	CronServiceListProcedure = "/icebath.plugins.cron.v1.CronService/List"
+	// CronServiceWatchProcedure is the procedure name of the CronService's Watch RPC.
+	CronServiceWatchProcedure = "/icebath.plugins.cron.v1.CronService/Watch"
 	// CronServiceSaveProcedure is the procedure name of the CronService's Save RPC.
 	CronServiceSaveProcedure = "/icebath.plugins.cron.v1.CronService/Save"
 	// CronServicePauseProcedure is the procedure name of the CronService's Pause RPC.
@@ -84,242 +86,306 @@ const (
 var (
 	cronServiceListSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_cron_v1_cron_proto.Services().ByName("CronService").Methods().ByName("List"),
-			Procedure:  CronServiceListProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_cron_v1_cron_proto.Services().ByName("CronService").Methods().ByName("List"),
+			Procedure:        CronServiceListProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
+		}
+	})
+	cronServiceWatchSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeServer,
+			Schema:           v1.File_icebath_plugins_cron_v1_cron_proto.Services().ByName("CronService").Methods().ByName("Watch"),
+			Procedure:        CronServiceWatchProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	cronServiceSaveSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_cron_v1_cron_proto.Services().ByName("CronService").Methods().ByName("Save"),
-			Procedure:  CronServiceSaveProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_cron_v1_cron_proto.Services().ByName("CronService").Methods().ByName("Save"),
+			Procedure:        CronServiceSaveProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	cronServicePauseSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_cron_v1_cron_proto.Services().ByName("CronService").Methods().ByName("Pause"),
-			Procedure:  CronServicePauseProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_cron_v1_cron_proto.Services().ByName("CronService").Methods().ByName("Pause"),
+			Procedure:        CronServicePauseProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	cronServiceResumeSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_cron_v1_cron_proto.Services().ByName("CronService").Methods().ByName("Resume"),
-			Procedure:  CronServiceResumeProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_cron_v1_cron_proto.Services().ByName("CronService").Methods().ByName("Resume"),
+			Procedure:        CronServiceResumeProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	cronServiceRemoveSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_cron_v1_cron_proto.Services().ByName("CronService").Methods().ByName("Remove"),
-			Procedure:  CronServiceRemoveProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_cron_v1_cron_proto.Services().ByName("CronService").Methods().ByName("Remove"),
+			Procedure:        CronServiceRemoveProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	cronServiceRunSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_cron_v1_cron_proto.Services().ByName("CronService").Methods().ByName("Run"),
-			Procedure:  CronServiceRunProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_cron_v1_cron_proto.Services().ByName("CronService").Methods().ByName("Run"),
+			Procedure:        CronServiceRunProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	cronServiceCancelSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_cron_v1_cron_proto.Services().ByName("CronService").Methods().ByName("Cancel"),
-			Procedure:  CronServiceCancelProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_cron_v1_cron_proto.Services().ByName("CronService").Methods().ByName("Cancel"),
+			Procedure:        CronServiceCancelProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	cronServiceOutputsSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_cron_v1_cron_proto.Services().ByName("CronService").Methods().ByName("Outputs"),
-			Procedure:  CronServiceOutputsProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_cron_v1_cron_proto.Services().ByName("CronService").Methods().ByName("Outputs"),
+			Procedure:        CronServiceOutputsProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	cronServiceOutputSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_cron_v1_cron_proto.Services().ByName("CronService").Methods().ByName("Output"),
-			Procedure:  CronServiceOutputProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_cron_v1_cron_proto.Services().ByName("CronService").Methods().ByName("Output"),
+			Procedure:        CronServiceOutputProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	cronServiceNotesSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_cron_v1_cron_proto.Services().ByName("CronService").Methods().ByName("Notes"),
-			Procedure:  CronServiceNotesProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_cron_v1_cron_proto.Services().ByName("CronService").Methods().ByName("Notes"),
+			Procedure:        CronServiceNotesProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	cronServiceNoteSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_cron_v1_cron_proto.Services().ByName("CronService").Methods().ByName("Note"),
-			Procedure:  CronServiceNoteProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_cron_v1_cron_proto.Services().ByName("CronService").Methods().ByName("Note"),
+			Procedure:        CronServiceNoteProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	cronServiceBlueprintsSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_cron_v1_cron_proto.Services().ByName("CronService").Methods().ByName("Blueprints"),
-			Procedure:  CronServiceBlueprintsProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_cron_v1_cron_proto.Services().ByName("CronService").Methods().ByName("Blueprints"),
+			Procedure:        CronServiceBlueprintsProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	cronServiceFillSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_cron_v1_cron_proto.Services().ByName("CronService").Methods().ByName("Fill"),
-			Procedure:  CronServiceFillProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_cron_v1_cron_proto.Services().ByName("CronService").Methods().ByName("Fill"),
+			Procedure:        CronServiceFillProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	cronServiceSuggestionsSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_cron_v1_cron_proto.Services().ByName("CronService").Methods().ByName("Suggestions"),
-			Procedure:  CronServiceSuggestionsProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_cron_v1_cron_proto.Services().ByName("CronService").Methods().ByName("Suggestions"),
+			Procedure:        CronServiceSuggestionsProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	cronServiceAcceptSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_cron_v1_cron_proto.Services().ByName("CronService").Methods().ByName("Accept"),
-			Procedure:  CronServiceAcceptProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_cron_v1_cron_proto.Services().ByName("CronService").Methods().ByName("Accept"),
+			Procedure:        CronServiceAcceptProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	cronServiceDismissSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_cron_v1_cron_proto.Services().ByName("CronService").Methods().ByName("Dismiss"),
-			Procedure:  CronServiceDismissProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_cron_v1_cron_proto.Services().ByName("CronService").Methods().ByName("Dismiss"),
+			Procedure:        CronServiceDismissProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	cronServicePreviewSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_cron_v1_cron_proto.Services().ByName("CronService").Methods().ByName("Preview"),
-			Procedure:  CronServicePreviewProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_cron_v1_cron_proto.Services().ByName("CronService").Methods().ByName("Preview"),
+			Procedure:        CronServicePreviewProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	cronServiceIncidentsSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_cron_v1_cron_proto.Services().ByName("CronService").Methods().ByName("Incidents"),
-			Procedure:  CronServiceIncidentsProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_cron_v1_cron_proto.Services().ByName("CronService").Methods().ByName("Incidents"),
+			Procedure:        CronServiceIncidentsProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	cronServiceAckSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_cron_v1_cron_proto.Services().ByName("CronService").Methods().ByName("Ack"),
-			Procedure:  CronServiceAckProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_cron_v1_cron_proto.Services().ByName("CronService").Methods().ByName("Ack"),
+			Procedure:        CronServiceAckProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	cronServiceLiftSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_cron_v1_cron_proto.Services().ByName("CronService").Methods().ByName("Lift"),
-			Procedure:  CronServiceLiftProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_cron_v1_cron_proto.Services().ByName("CronService").Methods().ByName("Lift"),
+			Procedure:        CronServiceLiftProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	cronServiceInboxSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_cron_v1_cron_proto.Services().ByName("CronService").Methods().ByName("Inbox"),
-			Procedure:  CronServiceInboxProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_cron_v1_cron_proto.Services().ByName("CronService").Methods().ByName("Inbox"),
+			Procedure:        CronServiceInboxProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	cronServiceMarkInboxSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_cron_v1_cron_proto.Services().ByName("CronService").Methods().ByName("MarkInbox"),
-			Procedure:  CronServiceMarkInboxProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_cron_v1_cron_proto.Services().ByName("CronService").Methods().ByName("MarkInbox"),
+			Procedure:        CronServiceMarkInboxProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	cronServiceTickSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_cron_v1_cron_proto.Services().ByName("CronService").Methods().ByName("Tick"),
-			Procedure:  CronServiceTickProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_cron_v1_cron_proto.Services().ByName("CronService").Methods().ByName("Tick"),
+			Procedure:        CronServiceTickProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	cronServiceStatusSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_cron_v1_cron_proto.Services().ByName("CronService").Methods().ByName("Status"),
-			Procedure:  CronServiceStatusProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_cron_v1_cron_proto.Services().ByName("CronService").Methods().ByName("Status"),
+			Procedure:        CronServiceStatusProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	cronServiceDoctorSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_cron_v1_cron_proto.Services().ByName("CronService").Methods().ByName("Doctor"),
-			Procedure:  CronServiceDoctorProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_cron_v1_cron_proto.Services().ByName("CronService").Methods().ByName("Doctor"),
+			Procedure:        CronServiceDoctorProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	cronServiceCatalogSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_cron_v1_cron_proto.Services().ByName("CronService").Methods().ByName("Catalog"),
-			Procedure:  CronServiceCatalogProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_cron_v1_cron_proto.Services().ByName("CronService").Methods().ByName("Catalog"),
+			Procedure:        CronServiceCatalogProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	cronServiceClearSuggestionsSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_cron_v1_cron_proto.Services().ByName("CronService").Methods().ByName("ClearSuggestions"),
-			Procedure:  CronServiceClearSuggestionsProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_cron_v1_cron_proto.Services().ByName("CronService").Methods().ByName("ClearSuggestions"),
+			Procedure:        CronServiceClearSuggestionsProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 )
 
 // CronServiceClient is a client for the icebath.plugins.cron.v1.CronService service.
 type CronServiceClient interface {
-	// Lists profile jobs ordered by next scheduled run.
+	// Lists profile jobs ordered by next scheduled run, with the state of the scheduler and the pending suggestions.
 	List(context.Context, *v1.ListRequest) (*v1.ListResponse, error)
+	// Streams the List answer: the jobs at once, then the whole answer again each time it differs from the last one sent, when a job is
+	// created, changed, paused, resumed, removed, starts or ends a run, opens, alerts or closes an incident, is delayed by a provider
+	// limit, when a suggestion is made, accepted or dismissed, when the profile's job settings, its chat apps or the health of its
+	// job store change, in this or another icebath process, and when the passing of time alone moves a job's run times or ends a delay.
+	// The stream ends when the client cancels it. Every message is the whole answer, so a client that lost the stream opens it again with
+	// no cursor and holds the jobs as they are.
+	Watch(context.Context, *v1.ListRequest) (CronServiceWatchClientStream, error)
 	// Creates a new job or updates an existing job by ID.
+	// A request sent again with the same request_id gets the first answer and does nothing twice.
 	Save(context.Context, *v1.SaveRequest) (*v1.SaveResponse, error)
+	// Pauses a scheduled job, indefinitely or until JobRequest.until, keeping its next run for the catch-up rules.
 	Pause(context.Context, *v1.JobRequest) (*v1.JobResponse, error)
-	Resume(context.Context, *v1.JobRequest) (*v1.JobResponse, error)
-	Remove(context.Context, *v1.JobRequest) (*v1.JobResponse, error)
-	// Runs a job immediately in the background with optional one-off context.
+	// Resumes a paused job now or at ResumeRequest.until, or arms a completed one-time job for another run at ResumeRequest.until or now.
+	// A request sent again with the same request_id gets the first answer and does nothing twice.
+	Resume(context.Context, *v1.ResumeRequest) (*v1.JobResponse, error)
+	// Deletes a job with its outputs, notepad and incidents, and stops a run of it in progress. A request sent again with the same
+	// request_id gets the first answer and does nothing twice.
+	Remove(context.Context, *v1.RemoveRequest) (*v1.JobResponse, error)
+	// Runs a job now with optional one-off context. With RunRequest.wait it answers once the run ends, which can take as long as the run.
+	// A request sent again with the same request_id gets the first answer and does nothing twice.
 	Run(context.Context, *v1.RunRequest) (*v1.JobResponse, error)
 	// Cancels an active job run on this or another icebath instance.
 	Cancel(context.Context, *v1.JobRequest) (*v1.JobResponse, error)
 	// Lists saved run outputs for a job, newest first.
 	Outputs(context.Context, *v1.JobRequest) (*v1.OutputsResponse, error)
+	// Reads one saved run output of a job, a path Outputs listed.
 	Output(context.Context, *v1.OutputRequest) (*v1.OutputResponse, error)
-	// Lists or updates persistent key-value notes stored across job runs.
+	// Lists the persistent key-value notes a job's runs read and write.
 	Notes(context.Context, *v1.JobRequest) (*v1.NotesResponse, error)
+	// Sets, deletes or renames a note of a job's notepad and returns the notepad.
+	// A request sent again with the same request_id gets the first answer and does nothing twice.
 	Note(context.Context, *v1.NoteRequest) (*v1.NotesResponse, error)
-	// Lists job blueprints and instantiates a job from one.
+	// Lists the job blueprints built in and offered by extensions.
 	Blueprints(context.Context, *v1.BlueprintsRequest) (*v1.BlueprintsResponse, error)
+	// Creates a job from a blueprint filled with slot values.
+	// A request sent again with the same request_id gets the first answer and does nothing twice.
 	Fill(context.Context, *v1.FillRequest) (*v1.SaveResponse, error)
-	// Lists pending job suggestions, accepts one to create a job, or dismisses one permanently.
+	// Lists pending job suggestions.
 	Suggestions(context.Context, *v1.SuggestionsRequest) (*v1.SuggestionsResponse, error)
+	// Accepts a pending suggestion, creating its job.
+	// A request sent again with the same request_id gets the first answer and does nothing twice.
 	Accept(context.Context, *v1.SuggestionRequest) (*v1.SaveResponse, error)
+	// Dismisses a pending suggestion permanently, so it is not offered again.
+	// A request sent again with the same request_id gets the first answer and does nothing twice.
 	Dismiss(context.Context, *v1.SuggestionRequest) (*v1.DismissResponse, error)
 	// Parses a schedule expression and returns upcoming run times or validation errors.
 	Preview(context.Context, *v1.PreviewRequest) (*v1.PreviewResponse, error)
-	// Lists job incidents for the profile, ordered by most recent activity.
+	// Lists job incidents for the profile, ordered by most recent activity, and for one job also its failed runs in the run ledger.
 	Incidents(context.Context, *v1.IncidentsRequest) (*v1.IncidentsResponse, error)
-	// Acknowledges an incident to suppress repeat alerts for the same error until a different error occurs.
+	// Acknowledges an open incident to suppress repeat alerts for the same error until a different error occurs. An incident that is
+	// resolved or already acknowledged is refused with FAILED_PRECONDITION and left as it is, and an unknown one with NOT_FOUND.
+	// A request sent again with the same request_id gets the first answer and does nothing twice.
 	Ack(context.Context, *v1.AckRequest) (*v1.AckResponse, error)
 	// Clears a provider rate-limit or quota hold so blocked jobs resume according to their misfire policy.
+	// A request sent again with the same request_id gets the first answer and does nothing twice.
 	Lift(context.Context, *v1.LiftRequest) (*v1.LiftResponse, error)
 	// Lists job runs filed into the profile inbox, newest first, with the unread count.
 	Inbox(context.Context, *v1.InboxRequest) (*v1.InboxResponse, error)
 	// Marks an inbox item read or unread.
 	MarkInbox(context.Context, *v1.MarkInboxRequest) (*v1.MarkInboxResponse, error)
 	// Checks the profile's jobs now and starts the runs that are due.
+	// A request sent again with the same request_id gets the first answer and does nothing twice.
 	Tick(context.Context, *v1.TickRequest) (*v1.TickResponse, error)
 	// Reports whether the profile's jobs are being scheduled: the scheduler serving them, its heartbeat, the job store and the next run.
 	Status(context.Context, *v1.StatusRequest) (*v1.StatusResponse, error)
 	// Lists health problems of the profile's jobs, such as overdue runs, failing deliveries, or missing scripts.
 	Doctor(context.Context, *v1.DoctorRequest) (*v1.DoctorResponse, error)
 	// Adds the catalog starter automations not yet offered or answered to the pending suggestions.
+	// A request sent again with the same request_id gets the first answer and does nothing twice.
 	Catalog(context.Context, *v1.CatalogRequest) (*v1.CatalogResponse, error)
-	// Removes accepted suggestion records; dismissed ones are kept so they are not offered again.
+	// Removes accepted suggestion records. Dismissed ones are kept so they are not offered again.
+	// A request sent again with the same request_id gets the first answer and does nothing twice.
 	ClearSuggestions(context.Context, *v1.ClearSuggestionsRequest) (*v1.ClearSuggestionsResponse, error)
 }
 
@@ -329,53 +395,102 @@ func NewCronServiceClient(client *connect.Client) CronServiceClient {
 	return &cronServiceClient{client: client}
 }
 
+// CronServiceWatchClientStream is the client stream for the CronService's Watch RPC.
+type CronServiceWatchClientStream struct {
+	stream connect.ClientStream
+}
+
+// Receive returns the next response message from the server.
+func (s CronServiceWatchClientStream) Receive() (*v1.ListResponse, error) {
+	var res v1.ListResponse
+	if err := s.stream.Receive(&res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+// Close releases the stream's resources. It is idempotent and is typically deferred to clean up a
+// stream abandoned before io.EOF.
+func (s CronServiceWatchClientStream) Close() error {
+	return s.stream.Close()
+}
+
 // CronServiceHandler is an implementation of the icebath.plugins.cron.v1.CronService service.
 type CronServiceHandler interface {
-	// Lists profile jobs ordered by next scheduled run.
+	// Lists profile jobs ordered by next scheduled run, with the state of the scheduler and the pending suggestions.
 	List(context.Context, *v1.ListRequest) (*v1.ListResponse, error)
+	// Streams the List answer: the jobs at once, then the whole answer again each time it differs from the last one sent, when a job is
+	// created, changed, paused, resumed, removed, starts or ends a run, opens, alerts or closes an incident, is delayed by a provider
+	// limit, when a suggestion is made, accepted or dismissed, when the profile's job settings, its chat apps or the health of its
+	// job store change, in this or another icebath process, and when the passing of time alone moves a job's run times or ends a delay.
+	// The stream ends when the client cancels it. Every message is the whole answer, so a client that lost the stream opens it again with
+	// no cursor and holds the jobs as they are.
+	Watch(context.Context, *v1.ListRequest, CronServiceWatchServerStream) error
 	// Creates a new job or updates an existing job by ID.
+	// A request sent again with the same request_id gets the first answer and does nothing twice.
 	Save(context.Context, *v1.SaveRequest) (*v1.SaveResponse, error)
+	// Pauses a scheduled job, indefinitely or until JobRequest.until, keeping its next run for the catch-up rules.
 	Pause(context.Context, *v1.JobRequest) (*v1.JobResponse, error)
-	Resume(context.Context, *v1.JobRequest) (*v1.JobResponse, error)
-	Remove(context.Context, *v1.JobRequest) (*v1.JobResponse, error)
-	// Runs a job immediately in the background with optional one-off context.
+	// Resumes a paused job now or at ResumeRequest.until, or arms a completed one-time job for another run at ResumeRequest.until or now.
+	// A request sent again with the same request_id gets the first answer and does nothing twice.
+	Resume(context.Context, *v1.ResumeRequest) (*v1.JobResponse, error)
+	// Deletes a job with its outputs, notepad and incidents, and stops a run of it in progress. A request sent again with the same
+	// request_id gets the first answer and does nothing twice.
+	Remove(context.Context, *v1.RemoveRequest) (*v1.JobResponse, error)
+	// Runs a job now with optional one-off context. With RunRequest.wait it answers once the run ends, which can take as long as the run.
+	// A request sent again with the same request_id gets the first answer and does nothing twice.
 	Run(context.Context, *v1.RunRequest) (*v1.JobResponse, error)
 	// Cancels an active job run on this or another icebath instance.
 	Cancel(context.Context, *v1.JobRequest) (*v1.JobResponse, error)
 	// Lists saved run outputs for a job, newest first.
 	Outputs(context.Context, *v1.JobRequest) (*v1.OutputsResponse, error)
+	// Reads one saved run output of a job, a path Outputs listed.
 	Output(context.Context, *v1.OutputRequest) (*v1.OutputResponse, error)
-	// Lists or updates persistent key-value notes stored across job runs.
+	// Lists the persistent key-value notes a job's runs read and write.
 	Notes(context.Context, *v1.JobRequest) (*v1.NotesResponse, error)
+	// Sets, deletes or renames a note of a job's notepad and returns the notepad.
+	// A request sent again with the same request_id gets the first answer and does nothing twice.
 	Note(context.Context, *v1.NoteRequest) (*v1.NotesResponse, error)
-	// Lists job blueprints and instantiates a job from one.
+	// Lists the job blueprints built in and offered by extensions.
 	Blueprints(context.Context, *v1.BlueprintsRequest) (*v1.BlueprintsResponse, error)
+	// Creates a job from a blueprint filled with slot values.
+	// A request sent again with the same request_id gets the first answer and does nothing twice.
 	Fill(context.Context, *v1.FillRequest) (*v1.SaveResponse, error)
-	// Lists pending job suggestions, accepts one to create a job, or dismisses one permanently.
+	// Lists pending job suggestions.
 	Suggestions(context.Context, *v1.SuggestionsRequest) (*v1.SuggestionsResponse, error)
+	// Accepts a pending suggestion, creating its job.
+	// A request sent again with the same request_id gets the first answer and does nothing twice.
 	Accept(context.Context, *v1.SuggestionRequest) (*v1.SaveResponse, error)
+	// Dismisses a pending suggestion permanently, so it is not offered again.
+	// A request sent again with the same request_id gets the first answer and does nothing twice.
 	Dismiss(context.Context, *v1.SuggestionRequest) (*v1.DismissResponse, error)
 	// Parses a schedule expression and returns upcoming run times or validation errors.
 	Preview(context.Context, *v1.PreviewRequest) (*v1.PreviewResponse, error)
-	// Lists job incidents for the profile, ordered by most recent activity.
+	// Lists job incidents for the profile, ordered by most recent activity, and for one job also its failed runs in the run ledger.
 	Incidents(context.Context, *v1.IncidentsRequest) (*v1.IncidentsResponse, error)
-	// Acknowledges an incident to suppress repeat alerts for the same error until a different error occurs.
+	// Acknowledges an open incident to suppress repeat alerts for the same error until a different error occurs. An incident that is
+	// resolved or already acknowledged is refused with FAILED_PRECONDITION and left as it is, and an unknown one with NOT_FOUND.
+	// A request sent again with the same request_id gets the first answer and does nothing twice.
 	Ack(context.Context, *v1.AckRequest) (*v1.AckResponse, error)
 	// Clears a provider rate-limit or quota hold so blocked jobs resume according to their misfire policy.
+	// A request sent again with the same request_id gets the first answer and does nothing twice.
 	Lift(context.Context, *v1.LiftRequest) (*v1.LiftResponse, error)
 	// Lists job runs filed into the profile inbox, newest first, with the unread count.
 	Inbox(context.Context, *v1.InboxRequest) (*v1.InboxResponse, error)
 	// Marks an inbox item read or unread.
 	MarkInbox(context.Context, *v1.MarkInboxRequest) (*v1.MarkInboxResponse, error)
 	// Checks the profile's jobs now and starts the runs that are due.
+	// A request sent again with the same request_id gets the first answer and does nothing twice.
 	Tick(context.Context, *v1.TickRequest) (*v1.TickResponse, error)
 	// Reports whether the profile's jobs are being scheduled: the scheduler serving them, its heartbeat, the job store and the next run.
 	Status(context.Context, *v1.StatusRequest) (*v1.StatusResponse, error)
 	// Lists health problems of the profile's jobs, such as overdue runs, failing deliveries, or missing scripts.
 	Doctor(context.Context, *v1.DoctorRequest) (*v1.DoctorResponse, error)
 	// Adds the catalog starter automations not yet offered or answered to the pending suggestions.
+	// A request sent again with the same request_id gets the first answer and does nothing twice.
 	Catalog(context.Context, *v1.CatalogRequest) (*v1.CatalogResponse, error)
-	// Removes accepted suggestion records; dismissed ones are kept so they are not offered again.
+	// Removes accepted suggestion records. Dismissed ones are kept so they are not offered again.
+	// A request sent again with the same request_id gets the first answer and does nothing twice.
 	ClearSuggestions(context.Context, *v1.ClearSuggestionsRequest) (*v1.ClearSuggestionsResponse, error)
 }
 
@@ -385,6 +500,7 @@ func RegisterCronServiceHandler(server *connect.Server, svc CronServiceHandler) 
 	adapter := cronServiceHandler{svc: svc}
 	server.Register(
 		connect.Method{Spec: cronServiceListSpec(), Handler: adapter.list},
+		connect.Method{Spec: cronServiceWatchSpec(), Handler: adapter.watch},
 		connect.Method{Spec: cronServiceSaveSpec(), Handler: adapter.save},
 		connect.Method{Spec: cronServicePauseSpec(), Handler: adapter.pause},
 		connect.Method{Spec: cronServiceResumeSpec(), Handler: adapter.resume},
@@ -414,11 +530,30 @@ func RegisterCronServiceHandler(server *connect.Server, svc CronServiceHandler) 
 	)
 }
 
+// CronServiceWatchServerStream is the server stream for the CronService's Watch RPC.
+type CronServiceWatchServerStream struct {
+	stream connect.ServerStream
+}
+
+// SendHeaders flushes the response headers without a message. The first Send does this implicitly.
+func (s CronServiceWatchServerStream) SendHeaders() error {
+	return s.stream.SendHeaders()
+}
+
+// Send sends a response message to the client.
+func (s CronServiceWatchServerStream) Send(res *v1.ListResponse) error {
+	return s.stream.Send(res)
+}
+
 // UnimplementedCronServiceHandler returns CodeUnimplemented from all methods.
 type UnimplementedCronServiceHandler struct{}
 
 func (UnimplementedCronServiceHandler) List(context.Context, *v1.ListRequest) (*v1.ListResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.cron.v1.CronService.List is not implemented")
+}
+
+func (UnimplementedCronServiceHandler) Watch(context.Context, *v1.ListRequest, CronServiceWatchServerStream) error {
+	return connect.NewError(connect.CodeUnimplemented, "icebath.plugins.cron.v1.CronService.Watch is not implemented")
 }
 
 func (UnimplementedCronServiceHandler) Save(context.Context, *v1.SaveRequest) (*v1.SaveResponse, error) {
@@ -429,11 +564,11 @@ func (UnimplementedCronServiceHandler) Pause(context.Context, *v1.JobRequest) (*
 	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.cron.v1.CronService.Pause is not implemented")
 }
 
-func (UnimplementedCronServiceHandler) Resume(context.Context, *v1.JobRequest) (*v1.JobResponse, error) {
+func (UnimplementedCronServiceHandler) Resume(context.Context, *v1.ResumeRequest) (*v1.JobResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.cron.v1.CronService.Resume is not implemented")
 }
 
-func (UnimplementedCronServiceHandler) Remove(context.Context, *v1.JobRequest) (*v1.JobResponse, error) {
+func (UnimplementedCronServiceHandler) Remove(context.Context, *v1.RemoveRequest) (*v1.JobResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.cron.v1.CronService.Remove is not implemented")
 }
 
@@ -537,6 +672,14 @@ func (c *cronServiceClient) List(ctx context.Context, req *v1.ListRequest) (*v1.
 	return &res, nil
 }
 
+func (c *cronServiceClient) Watch(ctx context.Context, req *v1.ListRequest) (CronServiceWatchClientStream, error) {
+	stream, err := c.client.CallServerStream(ctx, cronServiceWatchSpec(), req)
+	if err != nil {
+		return CronServiceWatchClientStream{}, err
+	}
+	return CronServiceWatchClientStream{stream: stream}, nil
+}
+
 func (c *cronServiceClient) Save(ctx context.Context, req *v1.SaveRequest) (*v1.SaveResponse, error) {
 	var res v1.SaveResponse
 	if err := c.client.CallUnary(ctx, cronServiceSaveSpec(), req, &res); err != nil {
@@ -553,7 +696,7 @@ func (c *cronServiceClient) Pause(ctx context.Context, req *v1.JobRequest) (*v1.
 	return &res, nil
 }
 
-func (c *cronServiceClient) Resume(ctx context.Context, req *v1.JobRequest) (*v1.JobResponse, error) {
+func (c *cronServiceClient) Resume(ctx context.Context, req *v1.ResumeRequest) (*v1.JobResponse, error) {
 	var res v1.JobResponse
 	if err := c.client.CallUnary(ctx, cronServiceResumeSpec(), req, &res); err != nil {
 		return nil, err
@@ -561,7 +704,7 @@ func (c *cronServiceClient) Resume(ctx context.Context, req *v1.JobRequest) (*v1
 	return &res, nil
 }
 
-func (c *cronServiceClient) Remove(ctx context.Context, req *v1.JobRequest) (*v1.JobResponse, error) {
+func (c *cronServiceClient) Remove(ctx context.Context, req *v1.RemoveRequest) (*v1.JobResponse, error) {
 	var res v1.JobResponse
 	if err := c.client.CallUnary(ctx, cronServiceRemoveSpec(), req, &res); err != nil {
 		return nil, err
@@ -759,6 +902,14 @@ func (h cronServiceHandler) list(ctx context.Context, _ connect.Spec, stream con
 	return stream.Send(res)
 }
 
+func (h cronServiceHandler) watch(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.ListRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	return h.svc.Watch(ctx, &req, CronServiceWatchServerStream{stream: stream})
+}
+
 func (h cronServiceHandler) save(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
 	var req v1.SaveRequest
 	if err := stream.Receive(&req); err != nil {
@@ -784,7 +935,7 @@ func (h cronServiceHandler) pause(ctx context.Context, _ connect.Spec, stream co
 }
 
 func (h cronServiceHandler) resume(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
-	var req v1.JobRequest
+	var req v1.ResumeRequest
 	if err := stream.Receive(&req); err != nil {
 		return err
 	}
@@ -796,7 +947,7 @@ func (h cronServiceHandler) resume(ctx context.Context, _ connect.Spec, stream c
 }
 
 func (h cronServiceHandler) remove(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
-	var req v1.JobRequest
+	var req v1.RemoveRequest
 	if err := stream.Receive(&req); err != nil {
 		return err
 	}

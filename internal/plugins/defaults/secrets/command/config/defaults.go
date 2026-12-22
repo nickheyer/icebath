@@ -28,9 +28,9 @@ func Register(cfg *config.Config) {
 				Help: "Must run without prompts and print only NAME=value lines. Error output is hidden.", Default: ""},
 			{Key: Override, Title: "Override existing", About: "Override values from your shell or keys file.", Default: false},
 			{Key: Helper, Title: "Command timeout", About: "Maximum time for one command invocation.", Default: 3 * time.Second,
-				Min: config.Bound(100 * time.Millisecond), DefaultBelow: true, Advanced: true},
+				Min: config.Bound(100 * time.Millisecond), Advanced: true},
 			{Key: Timeout, Title: "Load timeout", About: "Maximum total time to load secrets before continuing without them.", Default: 2 * time.Minute,
-				Min: config.Bound(time.Second), DefaultBelow: true, Advanced: true},
+				Min: config.Bound(time.Second), Advanced: true},
 		},
 	}})
 }

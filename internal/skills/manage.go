@@ -685,7 +685,7 @@ func (s *Scope) pinnedError(name string) string {
 		return fmt.Sprintf("Skill '%s' is essential to icebath (the agent's own operating manual referenced by the system prompt) and cannot be deleted. Patches and edits are still allowed.", name)
 	}
 	if record, err := s.Record(name); err == nil && record.Pinned {
-		return fmt.Sprintf("Skill '%s' is pinned and cannot be deleted by skill_manage. Ask the user to unpin it on the Curator screen (/curator unpin %s) if they want to delete it. Patches and edits are allowed on pinned skills, only deletion is blocked.", name, name)
+		return fmt.Sprintf("Skill '%s' is pinned and cannot be deleted by skill_manage. Ask the user to unpin it with /curator unpin %s if they want to delete it. Patches and edits are allowed on pinned skills, only deletion is blocked.", name, name)
 	}
 	return ""
 }

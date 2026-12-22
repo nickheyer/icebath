@@ -91,8 +91,8 @@ func worked(t *testing.T, d *Dispatcher, store *board.Store, cfg *config.Config,
 	return <-runs
 }
 
-// Verify that a task a chat sender creates is theirs and its worker runs as them, while one the local user creates at the terminal runs
-// as before with no sender.
+// Verify that a task a chat sender creates is theirs and its worker runs as them, while one the local user creates from a client runs
+// with no sender.
 func TestWorkersRunAsTheChatSenderWhoseTaskTheyWork(t *testing.T) {
 	d, store, cfg, runs := dispatcherAt(t)
 	sender := tools.Author{ID: "user-a", Name: "User A"}
@@ -106,7 +106,7 @@ func TestWorkersRunAsTheChatSenderWhoseTaskTheyWork(t *testing.T) {
 	if run := worked(t, d, store, cfg, runs, theirs.Task.ID); run.Author != sender || run.Worker != "kanban" {
 		t.Fatalf("worker of a chat task ran as %+v (%s), want %+v", run.Author, run.Worker, sender)
 	}
-	mine, err := store.Create(t.Context(), board.Spec{Title: "Task from the terminal", Assignee: "default"})
+	mine, err := store.Create(t.Context(), board.Spec{Title: "Task from a client", Assignee: "default"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -121,13 +121,13 @@ func TestChatWordsATaskWorkerReadsMakeTheTaskTheirs(t *testing.T) {
 	d, store, cfg, runs := dispatcherAt(t)
 	ctx := t.Context()
 	first, second := tools.Author{ID: "user-a", Name: "User A"}, tools.Author{ID: "user-b", Name: "User B"}
-	made, err := store.Create(ctx, board.Spec{Title: "Task from the terminal", Assignee: "default"})
+	made, err := store.Create(ctx, board.Spec{Title: "Task from a client", Assignee: "default"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	id := made.Task.ID
 	body := "Rewritten by the local user."
-	if _, err := store.Comment(ctx, id, "user", tools.Author{}, "", "A note from the terminal."); err != nil {
+	if _, err := store.Comment(ctx, id, "user", tools.Author{}, "", "A note from a client."); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := store.Edit(ctx, id, board.Edit{Body: &body}, "user"); err != nil {
@@ -337,7 +337,7 @@ func TestWorkersWaitWhileTheirTasksSenderMayNotWrite(t *testing.T) {
 		t.Fatalf("turn after the sender may write again ran as %+v, want %+v", run.Author, sender)
 	}
 	why = "The person who set it is no longer allowed to use this chat."
-	mine, err := store.Create(ctx, board.Spec{Title: "Task from the terminal", Assignee: "default", Session: "session-a", CreatedBy: "default"})
+	mine, err := store.Create(ctx, board.Spec{Title: "Task from a client", Assignee: "default", Session: "session-a", CreatedBy: "default"})
 	if err != nil {
 		t.Fatal(err)
 	}

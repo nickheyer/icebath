@@ -70,14 +70,13 @@ const orphansFile = "orphans.json"
 // lastFile stores the most recent exited server record per host.
 const lastFile = "last_server.json"
 
-// Process purpose constants.
+// Process purposes: a program that runs an icebath server in its own process, and the icebath program serving a settings folder.
 const (
-	AsWindow  = "window"
-	AsServer  = "server"
-	AsCommand = "command"
+	AsEmbedded = "embedded"
+	AsServer   = "server"
 )
 
-// Window identifies a UI window and its active profile.
+// Window identifies a client window and its active profile.
 type Window struct {
 	ID      string `json:"id"`
 	Profile string `json:"profile"`

@@ -7,6 +7,7 @@
 package onepasswordv1
 
 import (
+	_ "github.com/nickheyer/icebath/v2/pkg/gen/icebath/options/v1"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	reflect "reflect"
@@ -22,8 +23,9 @@ const (
 )
 
 type AccountsRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Profile       string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Profile whose program and environment are used; the caller's profile when empty.
+	Profile       string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -65,11 +67,13 @@ func (x *AccountsRequest) GetProfile() string {
 	return ""
 }
 
-// Local 1Password account entry (sign-in address for --account and account email).
+// A 1Password account op knows.
 type Account struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Address       string                 `protobuf:"bytes,1,opt,name=address,proto3" json:"address,omitempty"`
-	Email         string                 `protobuf:"bytes,2,opt,name=email,proto3" json:"email,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Sign-in address op takes as --account, such as my.1password.com.
+	Address string `protobuf:"bytes,1,opt,name=address,proto3" json:"address,omitempty"`
+	// Email of the account.
+	Email         string `protobuf:"bytes,2,opt,name=email,proto3" json:"email,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -119,11 +123,15 @@ func (x *Account) GetEmail() string {
 }
 
 type AccountsResponse struct {
-	state    protoimpl.MessageState `protogen:"open.v1"`
-	Accounts []*Account             `protobuf:"bytes,1,rep,name=accounts,proto3" json:"accounts,omitempty"`
-	// Flags whether op is missing and any error returned while listing accounts.
-	BinaryMissing bool   `protobuf:"varint,2,opt,name=binary_missing,json=binaryMissing,proto3" json:"binary_missing,omitempty"`
-	Error         string `protobuf:"bytes,3,opt,name=error,proto3" json:"error,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Accounts op knows.
+	Accounts []*Account `protobuf:"bytes,1,rep,name=accounts,proto3" json:"accounts,omitempty"`
+	// op is not installed or the program in settings cannot run.
+	BinaryMissing bool `protobuf:"varint,2,opt,name=binary_missing,json=binaryMissing,proto3" json:"binary_missing,omitempty"`
+	// What op said when it could not list the accounts.
+	Error string `protobuf:"bytes,3,opt,name=error,proto3" json:"error,omitempty"`
+	// What to do when op is missing or knows no account; empty otherwise.
+	Remedy        string `protobuf:"bytes,4,opt,name=remedy,proto3" json:"remedy,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -179,9 +187,16 @@ func (x *AccountsResponse) GetError() string {
 	return ""
 }
 
+func (x *AccountsResponse) GetRemedy() string {
+	if x != nil {
+		return x.Remedy
+	}
+	return ""
+}
+
 type StateRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Target profile name; defaults to the active profile when empty.
+	// Profile to read; the caller's profile when empty.
 	Profile       string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -224,10 +239,13 @@ func (x *StateRequest) GetProfile() string {
 	return ""
 }
 
+// A variable the store fills and the reference it reads.
 type Reference struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Env           string                 `protobuf:"bytes,1,opt,name=env,proto3" json:"env,omitempty"`
-	Reference     string                 `protobuf:"bytes,2,opt,name=reference,proto3" json:"reference,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Variable name.
+	Env string `protobuf:"bytes,1,opt,name=env,proto3" json:"env,omitempty"`
+	// op:// reference as written, ${NAME} references kept.
+	Reference     string `protobuf:"bytes,2,opt,name=reference,proto3" json:"reference,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -277,24 +295,35 @@ func (x *Reference) GetReference() string {
 }
 
 type StateResponse struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Enabled bool                   `protobuf:"varint,1,opt,name=enabled,proto3" json:"enabled,omitempty"`
-	Account string                 `protobuf:"bytes,2,opt,name=account,proto3" json:"account,omitempty"`
-	// Environment variable name for the service account token and whether a value is set.
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The store is on for the profile.
+	Enabled bool `protobuf:"varint,1,opt,name=enabled,proto3" json:"enabled,omitempty"`
+	// Account op signs in to, as written; empty for op's default account.
+	Account string `protobuf:"bytes,2,opt,name=account,proto3" json:"account,omitempty"`
+	// Name of the variable the service account token is read from, as written.
 	TokenEnv string `protobuf:"bytes,3,opt,name=token_env,json=tokenEnv,proto3" json:"token_env,omitempty"`
-	TokenSet bool   `protobuf:"varint,4,opt,name=token_set,json=tokenSet,proto3" json:"token_set,omitempty"`
-	Override bool   `protobuf:"varint,5,opt,name=override,proto3" json:"override,omitempty"`
-	// Cache TTL in seconds for resolved secret values.
+	// That variable has a value.
+	TokenSet bool `protobuf:"varint,4,opt,name=token_set,json=tokenSet,proto3" json:"token_set,omitempty"`
+	// Loaded secrets replace values the shell or the keys file set.
+	Override bool `protobuf:"varint,5,opt,name=override,proto3" json:"override,omitempty"`
+	// Seconds a value is kept before op is asked again.
 	CacheTtl int64 `protobuf:"varint,6,opt,name=cache_ttl,json=cacheTtl,proto3" json:"cache_ttl,omitempty"`
-	// Resolved op binary path and version; empty when not found.
-	Binary  string `protobuf:"bytes,7,opt,name=binary,proto3" json:"binary,omitempty"`
+	// Path of the op program found; empty when none is found.
+	Binary string `protobuf:"bytes,7,opt,name=binary,proto3" json:"binary,omitempty"`
+	// Version op reports.
 	Version string `protobuf:"bytes,8,opt,name=version,proto3" json:"version,omitempty"`
-	// Pinned op binary path from settings; empty when resolved via PATH.
-	BinaryPath string       `protobuf:"bytes,9,opt,name=binary_path,json=binaryPath,proto3" json:"binary_path,omitempty"`
+	// op program set in settings, as written; empty when op is found on PATH.
+	BinaryPath string `protobuf:"bytes,9,opt,name=binary_path,json=binaryPath,proto3" json:"binary_path,omitempty"`
+	// Variables the store fills, by name.
 	References []*Reference `protobuf:"bytes,10,rep,name=references,proto3" json:"references,omitempty"`
-	// Signed-in identity when using interactive CLI auth; empty if signed out or using a token.
-	Session       string `protobuf:"bytes,11,opt,name=session,proto3" json:"session,omitempty"`
-	EnvPath       string `protobuf:"bytes,12,opt,name=env_path,json=envPath,proto3" json:"env_path,omitempty"`
+	// Account op is signed in to without a token; empty when it is signed out or a token is set.
+	Session string `protobuf:"bytes,11,opt,name=session,proto3" json:"session,omitempty"`
+	// Keys file the token is saved in.
+	EnvPath string `protobuf:"bytes,12,opt,name=env_path,json=envPath,proto3" json:"env_path,omitempty"`
+	// Where to make a service account token.
+	TokenHelp string `protobuf:"bytes,13,opt,name=token_help,json=tokenHelp,proto3" json:"token_help,omitempty"`
+	// Address of the guide to installing op and signing it in.
+	Docs          string `protobuf:"bytes,14,opt,name=docs,proto3" json:"docs,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -413,14 +442,31 @@ func (x *StateResponse) GetEnvPath() string {
 	return ""
 }
 
+func (x *StateResponse) GetTokenHelp() string {
+	if x != nil {
+		return x.TokenHelp
+	}
+	return ""
+}
+
+func (x *StateResponse) GetDocs() string {
+	if x != nil {
+		return x.Docs
+	}
+	return ""
+}
+
 type SetupRequest struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Account address used when authenticating without a token; empty uses the default account.
-	Account  string `protobuf:"bytes,2,opt,name=account,proto3" json:"account,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Profile to set up; the caller's profile when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Account op signs in to without a token; empty for op's default account. A token clears it.
+	Account string `protobuf:"bytes,2,opt,name=account,proto3" json:"account,omitempty"`
+	// Variable to read the token from, or a ${NAME} reference; the setting's value when empty.
 	TokenEnv string `protobuf:"bytes,3,opt,name=token_env,json=tokenEnv,proto3" json:"token_env,omitempty"`
-	// Service account token to save in the keys file; empty reuses the stored token or CLI session.
-	Token         string `protobuf:"bytes,4,opt,name=token,proto3" json:"token,omitempty"`
+	// Service account token to sign in with and save; empty uses the saved token, or else op's own sign-in.
+	Token string `protobuf:"bytes,4,opt,name=token,proto3" json:"token,omitempty"`
+	// op program to use, or a ${NAME} reference; the setting's value, or op on PATH, when empty.
 	BinaryPath    string `protobuf:"bytes,5,opt,name=binary_path,json=binaryPath,proto3" json:"binary_path,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -492,22 +538,31 @@ func (x *SetupRequest) GetBinaryPath() string {
 }
 
 type SetupResponse struct {
-	state    protoimpl.MessageState `protogen:"open.v1"`
-	Binary   string                 `protobuf:"bytes,1,opt,name=binary,proto3" json:"binary,omitempty"`
-	Version  string                 `protobuf:"bytes,2,opt,name=version,proto3" json:"version,omitempty"`
-	Account  string                 `protobuf:"bytes,3,opt,name=account,proto3" json:"account,omitempty"`
-	TokenEnv string                 `protobuf:"bytes,4,opt,name=token_env,json=tokenEnv,proto3" json:"token_env,omitempty"`
-	// Flags indicating whether a new token was written to .env or an existing environment token was used.
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Path of the op program used.
+	Binary string `protobuf:"bytes,1,opt,name=binary,proto3" json:"binary,omitempty"`
+	// Version op reports.
+	Version string `protobuf:"bytes,2,opt,name=version,proto3" json:"version,omitempty"`
+	// Account saved; empty for op's default account or a token.
+	Account string `protobuf:"bytes,3,opt,name=account,proto3" json:"account,omitempty"`
+	// Variable the token is read from, as written.
+	TokenEnv string `protobuf:"bytes,4,opt,name=token_env,json=tokenEnv,proto3" json:"token_env,omitempty"`
+	// A new token was saved in the keys file.
 	SavedToken bool `protobuf:"varint,5,opt,name=saved_token,json=savedToken,proto3" json:"saved_token,omitempty"`
-	EnvToken   bool `protobuf:"varint,6,opt,name=env_token,json=envToken,proto3" json:"env_token,omitempty"`
-	// Verified identity string; empty when not signed in.
+	// A token already in the environment was used.
+	EnvToken bool `protobuf:"varint,6,opt,name=env_token,json=envToken,proto3" json:"env_token,omitempty"`
+	// Who op signed in as; empty when it did not sign in.
 	Identity string `protobuf:"bytes,7,opt,name=identity,proto3" json:"identity,omitempty"`
-	EnvPath  string `protobuf:"bytes,8,opt,name=env_path,json=envPath,proto3" json:"env_path,omitempty"`
-	// True if op was not found (no changes were applied).
-	BinaryMissing bool   `protobuf:"varint,9,opt,name=binary_missing,json=binaryMissing,proto3" json:"binary_missing,omitempty"`
-	BinaryPath    string `protobuf:"bytes,10,opt,name=binary_path,json=binaryPath,proto3" json:"binary_path,omitempty"`
-	// True if authentication failed for the token or account (no changes were applied).
-	NotSignedIn   bool `protobuf:"varint,11,opt,name=not_signed_in,json=notSignedIn,proto3" json:"not_signed_in,omitempty"`
+	// Keys file the token is saved in.
+	EnvPath string `protobuf:"bytes,8,opt,name=env_path,json=envPath,proto3" json:"env_path,omitempty"`
+	// op was not found, so nothing was saved.
+	BinaryMissing bool `protobuf:"varint,9,opt,name=binary_missing,json=binaryMissing,proto3" json:"binary_missing,omitempty"`
+	// op program asked for, as written.
+	BinaryPath string `protobuf:"bytes,10,opt,name=binary_path,json=binaryPath,proto3" json:"binary_path,omitempty"`
+	// op did not sign in with the token or the account, so nothing was saved.
+	NotSignedIn bool `protobuf:"varint,11,opt,name=not_signed_in,json=notSignedIn,proto3" json:"not_signed_in,omitempty"`
+	// What to do when op is missing or did not sign in; empty when the store is set up.
+	Remedy        string `protobuf:"bytes,12,opt,name=remedy,proto3" json:"remedy,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -619,11 +674,21 @@ func (x *SetupResponse) GetNotSignedIn() bool {
 	return false
 }
 
+func (x *SetupResponse) GetRemedy() string {
+	if x != nil {
+		return x.Remedy
+	}
+	return ""
+}
+
 type TokenRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Profile       string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	Token         string                 `protobuf:"bytes,2,opt,name=token,proto3" json:"token,omitempty"`
-	Verify        bool                   `protobuf:"varint,3,opt,name=verify,proto3" json:"verify,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Profile to change; the caller's profile when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// New service account token.
+	Token string `protobuf:"bytes,2,opt,name=token,proto3" json:"token,omitempty"`
+	// Ask op to sign in with the token before saving it.
+	Verify        bool `protobuf:"varint,3,opt,name=verify,proto3" json:"verify,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -681,14 +746,20 @@ func (x *TokenRequest) GetVerify() bool {
 
 type TokenResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Verified identity for the token when verification ran.
+	// Who op signed in as with the token, when it was verified.
 	Identity string `protobuf:"bytes,1,opt,name=identity,proto3" json:"identity,omitempty"`
-	// Flags indicating whether op rejected the token or was missing (no changes were applied).
-	Rejected      bool   `protobuf:"varint,2,opt,name=rejected,proto3" json:"rejected,omitempty"`
-	BinaryMissing bool   `protobuf:"varint,3,opt,name=binary_missing,json=binaryMissing,proto3" json:"binary_missing,omitempty"`
-	EnvPath       string `protobuf:"bytes,4,opt,name=env_path,json=envPath,proto3" json:"env_path,omitempty"`
-	TokenEnv      string `protobuf:"bytes,5,opt,name=token_env,json=tokenEnv,proto3" json:"token_env,omitempty"`
-	Disabled      bool   `protobuf:"varint,6,opt,name=disabled,proto3" json:"disabled,omitempty"`
+	// op refused the token, or could not run, so nothing was saved.
+	Rejected bool `protobuf:"varint,2,opt,name=rejected,proto3" json:"rejected,omitempty"`
+	// op was not found, so the token was neither verified nor saved.
+	BinaryMissing bool `protobuf:"varint,3,opt,name=binary_missing,json=binaryMissing,proto3" json:"binary_missing,omitempty"`
+	// Keys file the token was saved in.
+	EnvPath string `protobuf:"bytes,4,opt,name=env_path,json=envPath,proto3" json:"env_path,omitempty"`
+	// Variable the token was saved as, as written.
+	TokenEnv string `protobuf:"bytes,5,opt,name=token_env,json=tokenEnv,proto3" json:"token_env,omitempty"`
+	// The store is off, so the token is used once it is turned on.
+	Disabled bool `protobuf:"varint,6,opt,name=disabled,proto3" json:"disabled,omitempty"`
+	// What to do next: install op, check the token, or turn the store on. Empty when nothing is left to do.
+	Remedy        string `protobuf:"bytes,7,opt,name=remedy,proto3" json:"remedy,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -765,25 +836,33 @@ func (x *TokenResponse) GetDisabled() bool {
 	return false
 }
 
+func (x *TokenResponse) GetRemedy() string {
+	if x != nil {
+		return x.Remedy
+	}
+	return ""
+}
+
 var File_icebath_plugins_onepassword_v1_onepassword_proto protoreflect.FileDescriptor
 
 const file_icebath_plugins_onepassword_v1_onepassword_proto_rawDesc = "" +
 	"\n" +
-	"0icebath/plugins/onepassword/v1/onepassword.proto\x12\x1eicebath.plugins.onepassword.v1\"+\n" +
+	"0icebath/plugins/onepassword/v1/onepassword.proto\x12\x1eicebath.plugins.onepassword.v1\x1a icebath/options/v1/options.proto\"+\n" +
 	"\x0fAccountsRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\"9\n" +
 	"\aAccount\x12\x18\n" +
 	"\aaddress\x18\x01 \x01(\tR\aaddress\x12\x14\n" +
-	"\x05email\x18\x02 \x01(\tR\x05email\"\x94\x01\n" +
+	"\x05email\x18\x02 \x01(\tR\x05email\"\xac\x01\n" +
 	"\x10AccountsResponse\x12C\n" +
 	"\baccounts\x18\x01 \x03(\v2'.icebath.plugins.onepassword.v1.AccountR\baccounts\x12%\n" +
 	"\x0ebinary_missing\x18\x02 \x01(\bR\rbinaryMissing\x12\x14\n" +
-	"\x05error\x18\x03 \x01(\tR\x05error\"(\n" +
+	"\x05error\x18\x03 \x01(\tR\x05error\x12\x16\n" +
+	"\x06remedy\x18\x04 \x01(\tR\x06remedy\"(\n" +
 	"\fStateRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\";\n" +
 	"\tReference\x12\x10\n" +
 	"\x03env\x18\x01 \x01(\tR\x03env\x12\x1c\n" +
-	"\treference\x18\x02 \x01(\tR\treference\"\x89\x03\n" +
+	"\treference\x18\x02 \x01(\tR\treference\"\xbc\x03\n" +
 	"\rStateResponse\x12\x18\n" +
 	"\aenabled\x18\x01 \x01(\bR\aenabled\x12\x18\n" +
 	"\aaccount\x18\x02 \x01(\tR\aaccount\x12\x1b\n" +
@@ -800,14 +879,17 @@ const file_icebath_plugins_onepassword_v1_onepassword_proto_rawDesc = "" +
 	" \x03(\v2).icebath.plugins.onepassword.v1.ReferenceR\n" +
 	"references\x12\x18\n" +
 	"\asession\x18\v \x01(\tR\asession\x12\x19\n" +
-	"\benv_path\x18\f \x01(\tR\aenvPath\"\x96\x01\n" +
+	"\benv_path\x18\f \x01(\tR\aenvPath\x12\x1d\n" +
+	"\n" +
+	"token_help\x18\r \x01(\tR\ttokenHelp\x12\x12\n" +
+	"\x04docs\x18\x0e \x01(\tR\x04docs\"\x96\x01\n" +
 	"\fSetupRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x18\n" +
 	"\aaccount\x18\x02 \x01(\tR\aaccount\x12\x1b\n" +
 	"\ttoken_env\x18\x03 \x01(\tR\btokenEnv\x12\x14\n" +
 	"\x05token\x18\x04 \x01(\tR\x05token\x12\x1f\n" +
 	"\vbinary_path\x18\x05 \x01(\tR\n" +
-	"binaryPath\"\xd9\x02\n" +
+	"binaryPath\"\xf1\x02\n" +
 	"\rSetupResponse\x12\x16\n" +
 	"\x06binary\x18\x01 \x01(\tR\x06binary\x12\x18\n" +
 	"\aversion\x18\x02 \x01(\tR\aversion\x12\x18\n" +
@@ -822,23 +904,25 @@ const file_icebath_plugins_onepassword_v1_onepassword_proto_rawDesc = "" +
 	"\vbinary_path\x18\n" +
 	" \x01(\tR\n" +
 	"binaryPath\x12\"\n" +
-	"\rnot_signed_in\x18\v \x01(\bR\vnotSignedIn\"V\n" +
+	"\rnot_signed_in\x18\v \x01(\bR\vnotSignedIn\x12\x16\n" +
+	"\x06remedy\x18\f \x01(\tR\x06remedy\"V\n" +
 	"\fTokenRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x14\n" +
 	"\x05token\x18\x02 \x01(\tR\x05token\x12\x16\n" +
-	"\x06verify\x18\x03 \x01(\bR\x06verify\"\xc2\x01\n" +
+	"\x06verify\x18\x03 \x01(\bR\x06verify\"\xda\x01\n" +
 	"\rTokenResponse\x12\x1a\n" +
 	"\bidentity\x18\x01 \x01(\tR\bidentity\x12\x1a\n" +
 	"\brejected\x18\x02 \x01(\bR\brejected\x12%\n" +
 	"\x0ebinary_missing\x18\x03 \x01(\bR\rbinaryMissing\x12\x19\n" +
 	"\benv_path\x18\x04 \x01(\tR\aenvPath\x12\x1b\n" +
 	"\ttoken_env\x18\x05 \x01(\tR\btokenEnv\x12\x1a\n" +
-	"\bdisabled\x18\x06 \x01(\bR\bdisabled2\xb5\x03\n" +
-	"\x12OnePasswordService\x12d\n" +
-	"\x05State\x12,.icebath.plugins.onepassword.v1.StateRequest\x1a-.icebath.plugins.onepassword.v1.StateResponse\x12m\n" +
-	"\bAccounts\x12/.icebath.plugins.onepassword.v1.AccountsRequest\x1a0.icebath.plugins.onepassword.v1.AccountsResponse\x12d\n" +
-	"\x05Setup\x12,.icebath.plugins.onepassword.v1.SetupRequest\x1a-.icebath.plugins.onepassword.v1.SetupResponse\x12d\n" +
-	"\x05Token\x12,.icebath.plugins.onepassword.v1.TokenRequest\x1a-.icebath.plugins.onepassword.v1.TokenResponseB\xa7\x02\n" +
+	"\bdisabled\x18\x06 \x01(\bR\bdisabled\x12\x16\n" +
+	"\x06remedy\x18\a \x01(\tR\x06remedy2\xd9\x03\n" +
+	"\x12OnePasswordService\x12m\n" +
+	"\x05State\x12,.icebath.plugins.onepassword.v1.StateRequest\x1a-.icebath.plugins.onepassword.v1.StateResponse\"\a\xa0\xbb\x18\x02\x90\x02\x01\x12v\n" +
+	"\bAccounts\x12/.icebath.plugins.onepassword.v1.AccountsRequest\x1a0.icebath.plugins.onepassword.v1.AccountsResponse\"\a\xa0\xbb\x18\x02\x90\x02\x01\x12m\n" +
+	"\x05Setup\x12,.icebath.plugins.onepassword.v1.SetupRequest\x1a-.icebath.plugins.onepassword.v1.SetupResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12m\n" +
+	"\x05Token\x12,.icebath.plugins.onepassword.v1.TokenRequest\x1a-.icebath.plugins.onepassword.v1.TokenResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02B\xa7\x02\n" +
 	"\"com.icebath.plugins.onepassword.v1B\x10OnepasswordProtoP\x01ZTgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/onepassword/v1;onepasswordv1\xa2\x02\x03IPO\xaa\x02\x1eIcebath.Plugins.Onepassword.V1\xca\x02\x1eIcebath\\Plugins\\Onepassword\\V1\xe2\x02*Icebath\\Plugins\\Onepassword\\V1\\GPBMetadata\xea\x02!Icebath::Plugins::Onepassword::V1b\x06proto3"
 
 var (

@@ -20,6 +20,54 @@ import (
 // speechInterrupted notifies the model when a voice turn follows an interrupted spoken reply.
 const speechInterrupted = "[Note: the user interrupted your previous spoken reply before it finished.]"
 
+// speechHeard opens the note that also tells the model what the user had heard of the reply they cut off: the words follow it, then
+// speechHeardEnd.
+const (
+	speechHeard    = "[Note: the user interrupted your previous spoken reply before it finished. They had heard this much of it: “"
+	speechHeardEnd = "”]"
+)
+
+// heardMost bounds how much of the heard reply the note carries: the words heard last are kept.
+const heardMost = 4000
+
+// bargeNote returns the note a message sent after the user cut off a spoken reply opens with, naming what they had heard of it when
+// heard is not empty.
+func bargeNote(heard string) string {
+	heard = strings.ReplaceAll(strs.Line(heard), speechHeardEnd, "”")
+	if heard == "" {
+		return speechInterrupted
+	}
+	if runes := []rune(heard); len(runes) > heardMost {
+		heard = "..." + string(runes[len(runes)-heardMost:])
+	}
+	return speechHeard + heard + speechHeardEnd
+}
+
+// cutBarge returns text without the barge-in note and the blank line it opens with, and whether it opened with one.
+func cutBarge(text string) (string, bool) {
+	if rest, ok := strings.CutPrefix(text, speechInterrupted+"\n\n"); ok {
+		return rest, true
+	}
+	if rest, ok := strings.CutPrefix(text, speechHeard); ok {
+		if _, after, found := strings.Cut(rest, speechHeardEnd+"\n\n"); found {
+			return after, true
+		}
+	}
+	return text, false
+}
+
+// cutBy marks the session's next message as sent after the user cut off a spoken reply when message says it was, keeping the words
+// they had heard. Requires r.mu.
+func (r *run) cutBy(message writing) {
+	if !message.interrupted {
+		return
+	}
+	r.cut = true
+	if message.cutHeard != "" {
+		r.heard = message.cutHeard
+	}
+}
+
 // floorEffort is the minimum reasoning effort substituted when disabling reasoning is unsupported.
 const floorEffort = "low"
 
@@ -32,12 +80,12 @@ type voiceTurn struct {
 	prior    *failover
 }
 
-// said builds a queued message, prepending speechInterrupted if the previous spoken reply was cut off (caller holds r.mu).
+// said builds a queued message, prepending the barge-in note if the previous spoken reply was cut off (caller holds r.mu).
 func (r *run) said(text string, voice bool) queued {
 	q := queued{text: text, voice: voice}
 	if r.cut {
-		r.cut = false
-		q.text, q.display = speechInterrupted+"\n\n"+text, text
+		q.text, q.display = bargeNote(r.heard)+"\n\n"+text, text
+		r.cut, r.heard = false, ""
 	}
 	return q
 }
@@ -51,8 +99,8 @@ func (q queued) voiced() queued {
 	}
 	q.display = cmp.Or(q.display, q.text)
 	cut, text := "", q.text
-	if rest, ok := strings.CutPrefix(text, speechInterrupted+"\n\n"); ok {
-		cut, text = speechInterrupted+"\n\n", rest
+	if rest, ok := cutBarge(text); ok {
+		cut, text = strings.TrimSuffix(text, rest), rest
 	}
 	q.text = cut + speech.LiveTurnNote(q.spoken) + "\n\n" + text
 	return q
@@ -188,7 +236,7 @@ func (a *Agent) warnVoice(r *run, name, model string, live provider.Route, reaso
 		return
 	}
 	r.warnedVoice = true
-	a.notify(r, fmt.Sprintf("⚠ The voice mode model %s on %s can't be used, so what you say is answered by %s. %s Check its model "+
+	a.warned(r, fmt.Sprintf("The voice mode model %s on %s can't be used, so what you say is answered by %s. %s Check its model "+
 		"with /settings voice mode.", model, title, live.Model, strs.Full(reason)))
 }
 

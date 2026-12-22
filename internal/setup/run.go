@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -33,18 +34,93 @@ const bootTries = 2
 // State is the first-run answer a client asks on every launch.
 type State struct {
 	Profile string
-	// Due is true when setup should open: a run is in progress, a required step is not configured, or no run was ever started or
-	// finished and this OS user has never used icebath on this computer.
+	// Due is true when setup is due: a run is in progress, a required step is not configured, or no run was ever started or finished
+	// and this operating system user never used icebath on this computer.
 	Due bool
 	// Ready is true when no required step is missing, so the agent can reply.
 	Ready bool
 	// Current is the step the run shows next, or empty when nothing waits.
 	Current string
-	Way     string
+	// Way is the chosen mode.
+	Way string
 	// Started and Finished are when the run started and finished, zero when not reached.
 	Started, Finished time.Time
 	// Revision is a deterministic digest of progress and visible step states.
 	Revision string
+	// Attention is what setup needs from the person now, and Alone the one required step to take by itself when it is AttendStep.
+	Attention Attention
+	Alone     string
+}
+
+// Attention says what setup needs from the person now.
+type Attention int
+
+const (
+	// Nothing: setup finished, or no required step needs the person.
+	AttendNothing Attention = iota
+	// One required step needs the person while setup is not due, and taking that step alone is enough.
+	AttendStep
+	// The run: setup is due and no run finished, or more than one required step needs the person.
+	AttendRun
+)
+
+// Attending works out what setup needs from the person for plan and progress, where due says whether setup is due for the caller. A
+// required step the person skipped in a run that finished needs them no more. One required step that needs them while setup is not due
+// is taken alone, and step names it. The run is needed when setup is due and no run finished, or when required steps still need the
+// person otherwise. A finished plan needs nothing.
+func Attending(plan firstrun.Plan, progress firstrun.Progress, due bool) (attention Attention, step string) {
+	if plan.Finished {
+		return AttendNothing, ""
+	}
+	finished := !progress.Finished.IsZero()
+	var needs []string
+	for _, need := range plan.Needs {
+		if !finished || !slices.Contains(progress.Skipped, need.ID) {
+			needs = append(needs, need.ID)
+		}
+	}
+	switch {
+	case !due && len(needs) == 1:
+		return AttendStep, needs[0]
+	case due && !finished, len(needs) > 0:
+		return AttendRun, ""
+	}
+	return AttendNothing, ""
+}
+
+// Way is one mode of the run with its words.
+type Way struct {
+	ID, Title, About string
+}
+
+// Ways lists every mode of the run in the order a client offers them.
+func Ways() []Way {
+	return []Way{
+		{ID: firstrun.Quick, Title: "Quick", About: "Set your language and model, then finish configuring enabled features"},
+		{ID: firstrun.Full, Title: "Full", About: "Review every setup step, including completed steps"},
+		{ID: firstrun.Blank, Title: "Blank", About: "Set up the essentials and turn off optional features"},
+		{ID: firstrun.Import, Title: "Import", About: "Set up the essentials and import settings from another agent"},
+	}
+}
+
+// WayStep returns the step a run in way starts with: the blank-slate step for the blank mode, and the last import step that applies on
+// this computer for the import mode. It is empty for the other modes, and when the plan holds no such step.
+func WayStep(plan firstrun.Plan, way string) string {
+	id := ""
+	switch way {
+	case firstrun.Blank:
+		id = Blanked
+	case firstrun.Import:
+		for _, row := range plan.Rows {
+			if slices.Contains(row.Step.Ways, firstrun.Import) && !row.Step.Found.Absent {
+				id = row.Step.ID
+			}
+		}
+	}
+	if row, ok := plan.Row(id); ok && !row.Step.Found.Absent {
+		return id
+	}
+	return ""
 }
 
 // Change notifies listeners that first-run state may have moved. An empty Profile covers all profiles.
@@ -322,19 +398,20 @@ func (s *Setup) work(ctx context.Context, cfg *config.Config, caller Caller, key
 		Finished: progress.Finished,
 		Revision: firstrun.Digest(plan, progress),
 	}
+	state.Attention, state.Alone = Attending(plan, progress, state.Due)
 	if !ok || ctx.Err() != nil || looked != generation {
 		return state, false
 	}
 	return state, s.dues.store(key, state, generation, before, stamp(cfg))
 }
 
-// Due reports whether first-run setup should open for plan, progress, and caller.
+// Due reports whether first-run setup is due for plan, progress, and caller.
 func Due(plan firstrun.Plan, progress firstrun.Progress, caller Caller) bool {
 	return due(plan, progress, caller.Here)
 }
 
-// due reports whether setup should open: a run is in progress, a required step is not configured, or, when here is true with no choice
-// made yet (no run started or finished), this OS user has never used icebath on this computer.
+// due reports whether setup is due: a run is in progress, a required step is not configured, or, when here is true with no choice made
+// yet (no run started or finished), this operating system user never used icebath on this computer.
 func due(plan firstrun.Plan, progress firstrun.Progress, here bool) bool {
 	if plan.Due {
 		return true
@@ -363,7 +440,8 @@ func (s *Setup) Start(ctx context.Context, cfg *config.Config, caller Caller, fr
 	firstrun.Progress, bool, error) {
 	way = strings.ToLower(strings.TrimSpace(way))
 	if way != "" && !firstrun.Way(way) {
-		return nil, firstrun.Progress{}, false, fmt.Errorf("Setup mode %q is invalid. Available modes: %s.", way, strs.And(firstrun.Ways))
+		return nil, firstrun.Progress{}, false, fmt.Errorf("Setup mode %s is not one of the modes. The modes are %s.", strs.Typed(way),
+			strs.And(firstrun.Ways))
 	}
 	steps := s.Look(ctx, cfg, caller)
 	s.mu.Lock()

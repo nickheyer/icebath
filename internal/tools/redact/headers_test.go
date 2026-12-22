@@ -36,12 +36,12 @@ func TestCarriedTakesHeaderSecrets(t *testing.T) {
 	got := Carried(map[string][]string{
 		"Authorization":       {"Bearer opaqueBearerValue1234"},
 		"Proxy-Authorization": {"AWS4-HMAC-SHA256 Credential=x"},
-		"Cookie":              {"sid=abc123; theme=dark"},
+		"Cookie":              {"sid=abc123; lang=dutch"},
 		"X-Api-Key":           {" key-value-5678 "},
 		"Content-Type":        {"application/json"},
 	})
 	slices.Sort(got)
-	if want := []string{"abc123", "dark", "key-value-5678", "opaqueBearerValue1234"}; !slices.Equal(got, want) {
+	if want := []string{"abc123", "dutch", "key-value-5678", "opaqueBearerValue1234"}; !slices.Equal(got, want) {
 		t.Errorf("Carried took %q, not %q", got, want)
 	}
 }
@@ -171,7 +171,7 @@ func TestHeaderValuesKeepContinuationsMarksAndEmptyHeaders(t *testing.T) {
 // Inline Cookie and API key headers in log lines mask up to trailing shell operators while preserving prose.
 func TestHeaderValuesMaskInlineHeaders(t *testing.T) {
 	for text, want := range map[string]string{
-		"INFO upstream Cookie: a=1; sid=opaqueSessionValue1234567890; theme=dark user=bob": "INFO upstream Cookie: *** user=bob",
+		"INFO upstream Cookie: a=1; sid=opaqueSessionValue1234567890; lang=dutch user=bob": "INFO upstream Cookie: *** user=bob",
 		"Set-Cookie: opaqueSessionValue1234567890":                                         "Set-Cookie: ***",
 		`INFO upstream Cookie: sid="opaqueSessionValue1234567890"`:                         "INFO upstream Cookie: ***",
 		"INFO upstream Cookie: sid=pre'opaqueSessionValue1234567890":                       "INFO upstream Cookie: ***",
@@ -301,7 +301,7 @@ func TestCookieAssignments(t *testing.T) {
 		`{"output":"cookie=opaqueSessionValue1234567890","model":"m"}`:      `{"output":"cookie=MASK","model":"m"}`,
 		"SESSION_COOKIE=opaqueSessionValue1234567890;echo done":             "SESSION_COOKIE=MASK;echo done",
 		"SESSION_COOKIE=opaqueSessionValue1234567890&& echo done":           "SESSION_COOKIE=MASK&& echo done",
-		"cookie=sid=opaqueSessionValue1234567890;theme=dark, next":          "cookie=MASK, next",
+		"cookie=sid=opaqueSessionValue1234567890;lang=dutch, next":          "cookie=MASK, next",
 		"SESSION_COOKIE=short":                         "SESSION_COOKIE=MASK",
 		"cookie=«redacted-secret»":                     "cookie=«redacted-secret»",
 		"cookie_policy=strict":                         "cookie_policy=strict",
@@ -324,7 +324,7 @@ func TestCookieCredentialsThroughShapes(t *testing.T) {
 	for _, text := range []string{
 		"cookie=opaque-session-value-1234567890; Path=/",
 		"export SESSION_COOKIE=opaqueSessionValue1234567890",
-		"INFO upstream Cookie: a=1; sid=opaqueSessionValue1234567890; theme=dark user=bob",
+		"INFO upstream Cookie: a=1; sid=opaqueSessionValue1234567890; lang=dutch user=bob",
 		"Set-Cookie: opaqueSessionValue1234567890",
 		`export SESSION_COOKIE="a=1; sid=opaqueSessionValue1234567890"`,
 		`INFO upstream Cookie: sid="opaqueSessionValue1234567890"`,

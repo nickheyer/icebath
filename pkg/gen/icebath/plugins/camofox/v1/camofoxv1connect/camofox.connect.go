@@ -33,16 +33,18 @@ const (
 var (
 	camofoxServiceStatusSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_camofox_v1_camofox_proto.Services().ByName("CamofoxService").Methods().ByName("Status"),
-			Procedure:  CamofoxServiceStatusProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_camofox_v1_camofox_proto.Services().ByName("CamofoxService").Methods().ByName("Status"),
+			Procedure:        CamofoxServiceStatusProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	camofoxServiceSetupSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_camofox_v1_camofox_proto.Services().ByName("CamofoxService").Methods().ByName("Setup"),
-			Procedure:  CamofoxServiceSetupProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_camofox_v1_camofox_proto.Services().ByName("CamofoxService").Methods().ByName("Setup"),
+			Procedure:        CamofoxServiceSetupProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 )
@@ -51,7 +53,7 @@ var (
 type CamofoxServiceClient interface {
 	// Returns the configured server URL, session user identity mapping, and reachability.
 	Status(context.Context, *v1.StatusRequest) (*v1.StatusResponse, error)
-	// Saves the server URL and optional API key to the profile.
+	// Saves the server URL and optional API key to the profile. icebath does not install or start Camofox.
 	Setup(context.Context, *v1.SetupRequest) (*v1.SetupResponse, error)
 }
 
@@ -66,7 +68,7 @@ func NewCamofoxServiceClient(client *connect.Client) CamofoxServiceClient {
 type CamofoxServiceHandler interface {
 	// Returns the configured server URL, session user identity mapping, and reachability.
 	Status(context.Context, *v1.StatusRequest) (*v1.StatusResponse, error)
-	// Saves the server URL and optional API key to the profile.
+	// Saves the server URL and optional API key to the profile. icebath does not install or start Camofox.
 	Setup(context.Context, *v1.SetupRequest) (*v1.SetupResponse, error)
 }
 

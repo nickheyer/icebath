@@ -1,6 +1,7 @@
 package turns
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -177,11 +178,13 @@ func (r *Runtime) Retry(ctx context.Context, binding room.Binding, task string, 
 	member, _ := found.Member(current.Work.Member)
 	switch {
 	case current.Status == room.Indeterminate:
-		return nil, refuse(room.ErrTransition, "It is not known yet whether that reply finished, so it cannot be retried. Wait for recovery or discard it.")
+		return nil, refuse(room.ErrTransition, "It is not known yet whether that reply finished, so it cannot be retried. Wait for icebath "+
+			"to recover it, or run /rooms discard %s %s to drop it.", found.ID, cmp.Or(member.Handle, current.Work.Member))
 	case current.Status != room.Deferred:
 		return nil, refuse(room.ErrTransition, "That reply is %s and cannot be retried.", current.Status)
 	case current.Generation > 0 && r.live(member.Profile, room.Origin(current.Identity, current.Generation)):
-		return nil, refuse(room.ErrTransition, "The member is still running its deferred attempt. Stop room work or wait for it to finish, then retry.")
+		return nil, refuse(room.ErrTransition, "The member is still running its deferred attempt. Run /rooms stop %s or wait for the "+
+			"attempt to finish, then retry.", found.ID)
 	}
 	generation, cancels = fence(current, generation, cancels)
 	retried, err := r.store.RequeueDeferred(ctx, current.Identity, binding, generation, cancels)

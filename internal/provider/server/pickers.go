@@ -14,14 +14,24 @@ import (
 	providerv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/provider/v1"
 )
 
-// Pickers lists the models and the providers of a profile for settings that pick one.
+// Pickers lists the models and the providers of a profile for settings that pick one. A model or an account setting beside a provider
+// setting sets that provider setting with it.
 func (s *service) Pickers() []config.Picker {
 	return []config.Picker{
-		{Kind: providerconfig.PickModel, Custom: true, Search: true, Choices: s.pickModels},
+		{Kind: providerconfig.PickModel, Custom: true, Search: true, Choices: s.pickModels, Beside: besideProvider},
 		{Kind: providerconfig.PickProvider, Search: true, Choices: s.pickProviders},
-		{Kind: providerconfig.PickAccount, Search: true, Choices: s.pickAccounts},
+		{Kind: providerconfig.PickAccount, Search: true, Choices: s.pickAccounts, Beside: besideProvider},
 		{Kind: auxiliaryconfig.PickEffort, Sole: true, Choices: s.pickEfforts},
 	}
+}
+
+// besideProvider returns the provider setting a model or account setting at key is set together with, or nothing for a setting inside
+// a provider's own section or one with no provider setting beside it.
+func besideProvider(key string) []string {
+	if beside := providerconfig.Beside(key); beside != "" {
+		return []string{beside}
+	}
+	return nil
 }
 
 // pickAccounts lists the accounts of the provider an account setting belongs to, each with its state, after the ways of choosing
@@ -137,8 +147,8 @@ func (s *service) modelDetail(ctx context.Context, profile, name, model string) 
 func (s *service) pickModels(ctx context.Context, cfg *config.Config, asked config.PickerQuery) (config.PickerResult, error) {
 	var result config.PickerResult
 	allowed := providerconfig.Of(strings.ToLower(asked.Param))
-	owner := providerconfig.Owner(asked.Key)
-	if beside := providerconfig.Beside(asked.Key); owner == "" && beside != "" {
+	owner, beside := providerconfig.Owner(asked.Key), providerconfig.Beside(asked.Key)
+	if owner == "" && beside != "" {
 		if chosen := strings.TrimSpace(cfg.GetString(beside)); chosen != "" {
 			if _, known := s.providers.Instance(cfg, chosen); known {
 				owner = chosen
@@ -173,14 +183,19 @@ func (s *service) pickModels(ctx context.Context, cfg *config.Config, asked conf
 			case id == standard:
 				badge = "Default"
 			}
-			result.Options = append(result.Options, config.PickerOption{
+			option := config.PickerOption{
 				Value:       value,
 				Title:       cmp.Or(strings.TrimSpace(title), id),
 				About:       cmp.Or(strings.TrimSpace(about), instance.Label()),
 				Group:       instance.Label(),
 				Badge:       badge,
 				Unavailable: instance.Disabled,
-			})
+			}
+			// A model of a setting beside a provider setting belongs to its provider, which the provider setting takes with it.
+			if beside != "" && !paired {
+				option.Sets = map[string]any{beside: instance.ID}
+			}
+			result.Options = append(result.Options, option)
 		}
 		viewed, unready := look.View(instance, "", "", wired)
 		if route := viewed.Route; route.Spec != "" {

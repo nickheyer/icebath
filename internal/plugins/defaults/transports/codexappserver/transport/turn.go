@@ -230,7 +230,7 @@ type pass struct {
 	// Actual serving model after rerouting and any turn error.
 	served  string
 	failure *appserver.TurnError
-	// Timestamp of the last received event for silence detection.
+	// When the last event arrived, for silence detection.
 	heard time.Time
 	// True when running thread/compact rather than a user turn.
 	compacting bool
@@ -807,7 +807,7 @@ func (p *pass) drive(ctx context.Context) (*provider.Response, error) {
 				p.stop()
 				p.flush()
 				p.settle("failed")
-				return nil, own(p.route, provider.ErrNetwork, fmt.Sprintf("Codex produced zero output for %s, so the turn was stopped. Adjust Response timeout in Codex app settings in /providers.",
+				return nil, own(p.route, provider.ErrNetwork, fmt.Sprintf("Codex produced zero output for %s, so the turn was stopped. Change the response timeout with /settings codex_app.silence.",
 					strs.Span(silence)))
 			}
 		}
@@ -1068,7 +1068,15 @@ func (p *pass) note(method string, params json.RawMessage) (bool, error) {
 		if json.Unmarshal(params, &plan) == nil {
 			p.flush()
 			p.plans++
-			call, answer := planned(p.turn, p.plans, plan)
+			var history []*sessionsv1.Message
+			if p.request != nil {
+				history = p.request.Messages
+			}
+			p.t.mu.Lock()
+			p.t.planned = planRevision(history, p.t.planned)
+			revision := p.t.planned
+			p.t.mu.Unlock()
+			call, answer := planned(p.turn, p.plans, revision, plan)
 			if err := p.emit(provider.StreamEvent{Kind: provider.EventStep, Message: &sessionsv1.Message{Role: sessionsv1.Role_ROLE_ASSISTANT,
 				ToolCalls: []*sessionsv1.ToolCall{call}, Reasoning: p.reasoning()}}); err != nil {
 				return false, err

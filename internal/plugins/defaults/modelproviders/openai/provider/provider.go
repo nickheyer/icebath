@@ -27,7 +27,6 @@ func (specs) Specs() []provider.Spec {
 	return []provider.Spec{{
 		Name:               openaiconfig.Name,
 		Wording:            wording,
-		Rank:               2,
 		SignIn:             true,
 		DisplayName:        openaiconfig.Title,
 		Description:        "OpenAI's models, with an API key or your ChatGPT plan",
@@ -72,7 +71,7 @@ func (specs) Specs() []provider.Spec {
 				Help: "Leave blank to use OPENAI_PROJECT_ID with api.openai.com. Setting this sends the project header to all addresses.", Default: ""},
 			{Key: openaiconfig.LoginFlow, Title: "Sign-in method", About: "How you sign in to ChatGPT for Codex.", Default: openaiconfig.DeviceCode,
 				Options: config.Options(config.Option{Value: openaiconfig.DeviceCode, Title: "Device code", About: "Enter a code on another device"},
-					config.Option{Value: openaiconfig.Browser, Title: "Browser", About: "Sign in through a browser window on this computer"})},
+					config.Option{Value: openaiconfig.Browser, Title: "Browser", About: "Sign in through your browser and come back to icebath"})},
 			{Key: openaiconfig.Daybreak, Title: "Security research access", About: "Request Codex security research access in interactive sessions.",
 				Help: "Applies only to interactive sessions on eligible Codex plans.", Default: false},
 			{Key: openaiconfig.LargerWindow, Title: "Larger context window", About: "Use the expanded context window on supported models.",

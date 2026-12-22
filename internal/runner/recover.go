@@ -129,6 +129,8 @@ type asked struct {
 	Quiet        bool                `json:"quiet,omitempty"`
 	RequestID    string              `json:"request_id,omitempty"`
 	Events       []string            `json:"events,omitempty"`
+	Launch       Launch              `json:"launch,omitzero"`
+	Yolo         bool                `json:"yolo,omitempty"`
 }
 
 // askedOf extracts the serializable fields from request.
@@ -143,7 +145,7 @@ func askedOf(request Request) *asked {
 		Hidden: request.Hidden, WhenIdle: request.WhenIdle, Deliver: request.Deliver, Failure: request.Failure, Mirror: request.Mirror,
 		Promised: request.Promised, Limit: request.Limit, Idle: request.Idle, Rerun: request.Rerun, Pinned: request.Pinned,
 		Attempt: request.Attempt, Occurrence: request.Occurrence, Worker: request.Worker, Quiet: request.Quiet, RequestID: request.RequestID,
-		Events: slices.Clone(request.Events)}
+		Events: slices.Clone(request.Events), Launch: request.Launch, Yolo: request.Yolo}
 }
 
 // request reconstructs a Request from the persisted snapshot, or an empty Request if nil.
@@ -158,7 +160,7 @@ func (a *asked) request() Request {
 		Settings: a.Settings, Steps: a.Steps, Unattended: a.Unattended, Finite: a.Finite, Hidden: a.Hidden, WhenIdle: a.WhenIdle,
 		Deliver: a.Deliver, Failure: a.Failure, Mirror: a.Mirror, Promised: a.Promised, Limit: a.Limit, Idle: a.Idle, Rerun: a.Rerun,
 		Pinned: a.Pinned, Attempt: a.Attempt, Occurrence: a.Occurrence, Worker: a.Worker, Quiet: a.Quiet, RequestID: a.RequestID,
-		Events: a.Events}
+		Events: a.Events, Launch: a.Launch, Yolo: a.Yolo}
 }
 
 // sweep is the background polling interval for recovery and queued deliveries.

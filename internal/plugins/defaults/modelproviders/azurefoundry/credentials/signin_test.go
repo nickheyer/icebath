@@ -151,23 +151,26 @@ func TestEntraBrowserSignInTakesAPastedAddress(t *testing.T) {
 	if code != "pasted-code" || grant != "authorization_code" {
 		t.Fatalf("token request carried grant %q and code %q, want the pasted code", grant, code)
 	}
-	if said := out.String(); !strings.Contains(said, "(timeout: "+strs.Span(browserWait)+")") {
+	if said := out.String(); !strings.Contains(said, "for up to "+strs.Span(browserWait)+".") {
 		t.Fatalf("the sign-in said %q, want it to wait %s for the browser", said, strs.Span(browserWait))
 	}
 }
 
 // TestEntraBrowserSignInAsksToSaveOnlyOnceItStoppedListening verifies that the interactive browser member of a Microsoft Entra ID
-// sign-in waits for the browser as long as the client asked each wait of the sign-in to last, and that the sign-in waits for the member
-// longer than that: "Save these Entra ID settings anyway?" comes only once the member's listener closed, so an address the user pastes
-// while it listens reaches the listener and is never taken as the answer to that question.
+// sign-in is given the wait the client asked each wait of the sign-in to last, that the sign-in waits for the member longer than that,
+// and that "Save these Entra ID settings anyway?" comes only once the member's listener closed, so an address the user pastes while it
+// listens reaches the listener and is never taken as the answer to that question. The member's wait ends when the browser comes back
+// with the provider's refusal, at once, rather than on a timer: the timer of a callback listener is proven in internal/credentials,
+// whose tests set its least wait.
 func TestEntraBrowserSignInAsksToSaveOnlyOnceItStoppedListening(t *testing.T) {
 	authority := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		http.Error(w, "no browser came back, so nothing asks for a token", http.StatusTeapot)
+		http.Error(w, "the browser came back refused, so nothing asks for a token", http.StatusTeapot)
 	}))
 	t.Cleanup(authority.Close)
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
-	opened := make(chan *credentials.Callback, 1)
+	// back is the member's listener, which the flow opens and tells of on its own goroutine before it shows its link.
+	var back *credentials.Callback
 	// listening says, for the question to save anyway, whether the member's listener still took a pasted address when it was asked.
 	listening := make(chan bool, 1)
 	var out lockedBuffer
@@ -182,24 +185,23 @@ func TestEntraBrowserSignInAsksToSaveOnlyOnceItStoppedListening(t *testing.T) {
 			case strings.HasPrefix(label, "Tenant ID"):
 				return "", true
 			case strings.HasPrefix(label, "Save these Entra ID settings anyway"):
-				took := false
-				select {
-				case back := <-opened:
-					took = back.Deliver(back.Redirect+"?code=late&state=late") == nil
-				default:
-				}
+				took := back != nil && back.Deliver(back.Redirect+"?code=late&state=late") == nil
 				listening <- took
 				return "n", true
 			}
 			return "", false
 		},
-		Show: func(string, string) {},
-		Opened: func(back *credentials.Callback) {
-			select {
-			case opened <- back:
-			default:
+		Show: func(link, _ string) {
+			// The browser comes back with the provider's refusal, as when the user declines the sign-in.
+			if back == nil {
+				t.Error("the link was shown before the prompter was told of the listener it leads back to")
+				return
+			}
+			if err := back.Deliver(back.Redirect + "?error=access_denied&error_description=declined"); err != nil {
+				t.Errorf("the browser's return was refused: %v", err)
 			}
 		},
+		Opened:   func(listener *credentials.Callback) { back = listener },
 		Settings: map[string]string{},
 		Env:      func(name string) string { return values[name] },
 	}
@@ -216,11 +218,35 @@ func TestEntraBrowserSignInAsksToSaveOnlyOnceItStoppedListening(t *testing.T) {
 		t.Fatalf("the sign-in never asked whether to save anyway (said %q)", out.String())
 	}
 	said := out.String()
-	if !strings.Contains(said, "(timeout: "+strs.Span(wait+exchangeWait)+")") {
+	if !strings.Contains(said, "for up to "+strs.Span(wait+exchangeWait)+".") {
 		t.Fatalf("the sign-in said %q, want it to wait %s for the browser and its token", said, strs.Span(wait+exchangeWait))
 	}
-	if !strings.Contains(said, "Browser sign-in timed out after "+strs.Span(max(wait, 5*time.Second))+".") {
-		t.Fatalf("the sign-in said %q, want the member timeout message", said)
+	if !strings.Contains(said, "Provider denied sign-in: declined.") {
+		t.Fatalf("the sign-in said %q, want the refusal the browser came back with", said)
+	}
+}
+
+// TestTheBrowserMemberIsGivenTheWaitTheClientAsked verifies that the interactive browser member of a sign-in's chain waits for the
+// browser as long as the client asked each wait of the sign-in to last, and a runtime member as long as it always has.
+func TestTheBrowserMemberIsGivenTheWaitTheClientAsked(t *testing.T) {
+	env := environment(func(name string) (string, bool) {
+		if name == "AZURE_TOKEN_CREDENTIALS" {
+			return "interactivebrowsercredential", true
+		}
+		return "", false
+	})
+	for _, want := range []time.Duration{time.Second, callbackWait} {
+		built, err := defaultChain(env, machine{vars: func() map[string]string { return nil }}, false, func(string) error { return nil },
+			credentials.Listen, want, func(string) bool { return false })
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(built.members) != 1 {
+			t.Fatalf("the chain holds %d members, want the interactive browser member alone", len(built.members))
+		}
+		if member, ok := built.members[0].(*browser); !ok || member.wait != want {
+			t.Fatalf("the chain holds %#v, want the interactive browser member waiting %s", built.members[0], want)
+		}
 	}
 }
 

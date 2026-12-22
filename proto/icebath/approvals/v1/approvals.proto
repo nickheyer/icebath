@@ -2,125 +2,206 @@ syntax = "proto3";
 
 package icebath.approvals.v1;
 
+import "icebath/options/v1/options.proto";
+
+// Command approval rules of a profile: the allowlist, the approval mode of the profile and of each session, suggestions from past
+// approvals, and a dry run of the rules against a command. What loosens the rules (Allow, Change, Mode, Skip) is held to the user's own
+// standing: an agent process never calls it, and a program not known to be the user's waits for the user's word.
 service ApprovalsService {
-  // Evaluates approval rules for a command without executing it.
-  rpc Test(TestRequest) returns (TestResponse);
-  // Proposes allowlist entries based on frequently approved flagged commands.
-  rpc Suggest(SuggestRequest) returns (SuggestResponse);
-  // Returns the allowlist entries, supported risky action classes, and session skip status.
-  rpc List(ListRequest) returns (ListResponse);
-  // Adds entries to the allowlist.
-  rpc Allow(AllowRequest) returns (AllowResponse);
-  // Removes entries from the allowlist.
-  rpc Disallow(DisallowRequest) returns (DisallowResponse);
-  // Replaces an existing allowlist entry with a new command or pattern.
-  rpc Change(ChangeRequest) returns (ChangeResponse);
-  // Sets the approval mode for all sessions in the profile.
-  rpc Mode(ModeRequest) returns (ModeResponse);
-  // Enables or disables approval prompts for a single session.
-  rpc Skip(SkipRequest) returns (SkipResponse);
+  // Evaluates the approval rules, the self-protection guard included, for a command without running it.
+  rpc Test(TestRequest) returns (TestResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Proposes allowlist entries from the risky commands the user approved most often in the session history.
+  rpc Suggest(SuggestRequest) returns (SuggestResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Returns the allowlist entries, the risky action kinds, the profile's and the session's approval modes, and the modes a session may
+  // take.
+  rpc List(ListRequest) returns (ListResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Adds entries to the allowlist. An entry already on it is left as it is. A request sent again with the same request_id gets the first
+  // answer and does nothing twice.
+  rpc Allow(AllowRequest) returns (AllowResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Removes entries from the allowlist, and fails when none of them is on it. A request sent again with the same request_id gets the
+  // first answer and does nothing twice.
+  rpc Disallow(DisallowRequest) returns (DisallowResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Replaces an existing allowlist entry with a new command or pattern. A request sent again with the same request_id gets the first
+  // answer and does nothing twice.
+  rpc Change(ChangeRequest) returns (ChangeResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Sets the approval mode of the profile, which every session follows unless it has a mode of its own.
+  rpc Mode(ModeRequest) returns (ModeResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Sets a session's own approval mode, or turns approval prompts off or on for it.
+  rpc Skip(SkipRequest) returns (SkipResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
 }
 
 message TestRequest {
-  // Target profile. Defaults to the active profile when empty.
+  // Target profile. Defaults to the profile the calling client names in its Icebath-Profile header, or the active profile, when empty.
   string profile = 1;
+  // Command to evaluate, as the agent would run it in a fresh shell.
   string command = 2;
-  // Terminal backend for rule evaluation. Defaults to the profile backend when empty.
+  // Name of the command backend to evaluate for. Defaults to the profile's configured backend when empty.
   string backend = 3;
+  // Session whose own approval mode applies, which must belong to the profile. The profile's mode applies when empty.
+  string session = 4;
 }
 
 message TestResponse {
+  // Command as it was evaluated.
   string command = 1;
+  // Name of the command backend it was evaluated for.
   string backend = 2;
   // Verdict: "allow", "ask-approval", "hardline-deny", or "user-deny".
   string verdict = 3;
-  // Exit code: 0 (allow), 2 (ask), or 3 (deny).
-  int32 exit_code = 4;
-  // Matched rule name.
+  reserved 4;
+  reserved "exit_code";
+  // Rule that decided the verdict, empty when none matched.
   string rule = 5;
+  // Sentence explaining the verdict.
   string detail = 6;
   // Normalized command variants evaluated by the rules.
   repeated string variants = 7;
+  // Title of the command backend, as the backend declares it.
+  string backend_title = 8;
+  // True when the backend is an isolated sandbox, where only the Blocked rules and the self-protection guard apply.
+  bool isolated = 9;
 }
 
 message SuggestRequest {
+  // Target profile. Defaults to the profile the calling client names in its Icebath-Profile header, or the active profile, when empty.
   string profile = 1;
-  // Number of history days to scan. Defaults to 90 when unset; 0 scans all history.
+  // Number of history days to scan. Defaults to 90 when unset, and 0 scans all history.
   optional int32 days = 2;
   // Minimum approval count required to propose a pattern. Defaults to 2 when 0.
   int32 min_count = 3;
   // Maximum proposals to return. Defaults to 20 when 0.
   int32 limit = 4;
-  // Session store path. Defaults to the profile store when empty.
+  // Session store to read. Defaults to the profile's session store when empty.
   string store = 5;
 }
 
 // Proposed allowlist entry.
 message Proposal {
+  // Allowlist entry proposed: a command pattern or a risky action kind.
   string pattern = 1;
-  // Entry type: "glob" for a command pattern or "class" for a risky action class.
+  // Entry type: "glob" for a command pattern or "class" for a risky action kind.
   string kind = 2;
+  // How many times the user approved commands this entry covers.
   int32 count = 3;
-  // Risky action classes associated with the matched commands.
+  // Risky action kinds of the approved commands.
   repeated string classes = 4;
-  // Sample approved commands matching this pattern.
+  // Approved commands this entry covers, as examples.
   repeated string examples = 5;
 }
 
 message SuggestResponse {
+  // Proposals, the most often approved first.
   repeated Proposal proposals = 1;
   // History days scanned (0 means all history).
   int32 days = 2;
   // Current number of entries in the allowlist.
   int32 allowed = 3;
+  // Minimum approval count a proposal needed.
+  int32 min_count = 4;
+  // Maximum number of proposals returned.
+  int32 limit = 5;
 }
 
 message ListRequest {
+  // Target profile. Defaults to the profile the calling client names in its Icebath-Profile header, or the active profile, when empty.
   string profile = 1;
-  // Session ID to check for skip status, or empty if not checking.
+  // Session to report the own mode and the skip status of, which must belong to the profile, or empty for the profile alone.
   string session = 2;
 }
 
-// Risky action class and its associated tool or rule description.
+// Risky action kind an allowlist entry can allow as a whole.
 message Kind {
+  // Kind value as an allowlist entry names it.
   string value = 1;
+  // What actions of this kind do.
   string about = 2;
+  // Title of the kind.
+  string title = 3;
+  // True when the allowlist allows this kind as a whole.
+  bool allowed = 4;
 }
 
-// Formatted allowlist entry.
+// Allowlist entry as written, with what it allows.
 message Entry {
+  // Entry as written in the allowlist, ${NAME} references kept.
   string value = 1;
   // Entry type: "kind", "pattern", or "command".
   string kind = 2;
-  // Human-readable title.
+  // Title: the kind's title for a kind entry, otherwise the entry itself.
   string title = 3;
   // Concise summary of what the entry permits.
   string through = 4;
-  // Description of the associated prompt trigger for "kind" entries.
+  // What actions of the kind do, for a kind entry the allowlist names directly, empty otherwise.
   string about = 5;
+  // True when the entry refers to environment variables or stored values with ${NAME}.
+  bool referencing = 6;
+  // Sentence naming the references of the entry that resolve to nothing, empty when every reference resolves.
+  string unset = 7;
+}
+
+// A mode a session may take.
+message ModeChoice {
+  // Mode: "manual", "smart" or "off", or empty for following the profile's mode.
+  string value = 1;
+  // Title of the mode, from the options of the approvals.mode setting.
+  string title = 2;
+  // What choosing the mode does for the session.
+  string about = 3;
 }
 
 message ListResponse {
-  // Allowlist entries ordered by kinds, then patterns, then commands.
+  // Allowlist entries ordered by kinds, then patterns, then commands, as written.
   repeated string allowed = 1;
+  // Risky action kinds the allowlist can allow as a whole.
   repeated Kind kinds = 2;
+  // Allowlist entries with what each allows, in the order of allowed.
   repeated Entry entries = 3;
   // True if prompts are skipped for the queried session.
   bool skipped = 4;
   // Active override taking precedence over the configured mode, or empty if none.
   string winning = 5;
-  // True if ICEBATH_YOLO_MODE is set globally, bypassing all prompts.
+  // True if ICEBATH_YOLO_MODE was set when the server started, bypassing all prompts.
   bool launched = 6;
   // Active per-session approval mode override ("manual", "smart", or "off"), or empty when inheriting the profile mode.
   string session_mode = 7;
   // Approval mode the administrator's managed policy pins for the profile ("manual", "smart", or "off"), or empty when the mode is not
   // pinned. A session override that asks less than it is refused, and a session holding one runs under the pinned mode.
   string pinned_mode = 8;
+  // Modes the queried session, or any session of the profile, may take, strictest first, starting with following the profile's mode.
+  // A mode that asks less than the pinned one is left out, and the list is empty while ICEBATH_YOLO_MODE governs every session.
+  repeated ModeChoice session_choices = 9;
+  // Mode that governs the queried session, or a session of the profile with no mode of its own: "manual", "smart" or "off".
+  string effective_mode = 10;
 }
 
 message AllowRequest {
+  // Target profile. Defaults to the profile the calling client names in its Icebath-Profile header, or the active profile, when empty.
   string profile = 1;
+  // Commands, patterns or risky action kinds to allow without asking.
   repeated string patterns = 2;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 3;
 }
 
 message AllowResponse {
@@ -131,23 +212,35 @@ message AllowResponse {
 }
 
 message DisallowRequest {
+  // Target profile. Defaults to the profile the calling client names in its Icebath-Profile header, or the active profile, when empty.
   string profile = 1;
+  // Entries to remove, as written or as their references resolve.
   repeated string patterns = 2;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 3;
 }
 
 message DisallowResponse {}
 
 message ChangeRequest {
+  // Target profile. Defaults to the profile the calling client names in its Icebath-Profile header, or the active profile, when empty.
   string profile = 1;
+  // Entry to replace, as written.
   string old = 2;
+  // Command, pattern or risky action kind that replaces it.
   string new = 3;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 4;
 }
 
 message ChangeResponse {}
 
 message ModeRequest {
+  // Target profile. Defaults to the profile the calling client names in its Icebath-Profile header, or the active profile, when empty.
   string profile = 1;
-  // Approval mode: "manual", "smart", or "off".
+  // Approval mode: "manual", "smart", or "off", or "default" for the default mode.
   string mode = 2;
 }
 
@@ -157,14 +250,17 @@ message ModeResponse {
 }
 
 message SkipRequest {
+  // Session to change, which must belong to the profile.
   string session = 1;
+  // True turns approval prompts off for the session, false makes it follow the profile's mode again. Ignored when mode is set.
   bool on = 2;
-  // Session profile. Defaults to the terminal profile or active profile when empty.
+  // Session profile. Defaults to the profile the calling client names in its Icebath-Profile header, or the active profile, when empty.
   string profile = 3;
   // Explicit per-session approval mode ("manual", "smart", or "off"). Overrides `on` when non-empty.
   string mode = 4;
 }
 
 message SkipResponse {
+  // Status summary of the session's mode.
   string note = 1;
 }

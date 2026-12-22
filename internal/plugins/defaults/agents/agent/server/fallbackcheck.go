@@ -118,7 +118,7 @@ func (a *Agent) checkFallbacks(ctx context.Context, cfg *config.Config, live boo
 		id, model := resolver.Split(cfg, entry)
 		head, tail, colon := strings.Cut(entry, ":")
 		if !colon || strings.TrimSpace(head) == "" || strings.TrimSpace(tail) == "" {
-			// The chain skips it, so it is named beside the results rather than counted in them; its value is never repeated.
+			// The chain skips it, so it is named beside the results rather than counted in them. Its value is never repeated.
 			out.Dropped = append(out.Dropped, fmt.Sprintf("Entry %d is not written as <provider id>:<model>, so the chain skips it.", i+1))
 			continue
 		}
@@ -237,7 +237,7 @@ func (a *Agent) probeFallback(ctx context.Context, cfg *config.Config, route pro
 }
 
 // answeredBy reports whether returned, the model a provider reported as the one that answered, is requested or a dated snapshot of
-// it. A namespace counts only when both carry one, since a router may drop it; a tag the provider reports must equal the requested
+// it. A namespace counts only when both carry one, since a router may drop it. A tag the provider reports must equal the requested
 // tag, though a router may drop it. An empty report matches, as some providers leave it out. An empty request matches nothing.
 func answeredBy(requested, returned string) bool {
 	if returned == "" {
@@ -325,14 +325,18 @@ func (a *Agent) FallbackReport(ctx context.Context, id string, live bool) (strin
 	return strings.Join(lines, "\n"), nil
 }
 
-// CheckFallbacks is the RPC form of Agent.CheckFallbacks for a profile the caller may reach.
+// CheckFallbacks is the RPC form of Agent.CheckFallbacks for a profile the caller may reach. A request sent again with the same request
+// ID gets the verdicts of the first, so a live check pays for its requests once.
 func (s *service) CheckFallbacks(ctx context.Context, request *agentv1.CheckFallbacksRequest) (*agentv1.CheckFallbacksResponse, error) {
-	settings, err := server.Profile(ctx, s.agent.config, request.GetProfile())
-	if err != nil {
-		return nil, err
-	}
-	if s.agent.transports == nil {
-		return nil, connect.NewError(connect.CodeUnavailable, "Fallback models cannot be checked because no model transports are loaded.")
-	}
-	return s.agent.CheckFallbacks(ctx, settings, request.GetLive()), nil
+	return once(ctx, s.agent, &s.keyed.checkFallbacks, request.GetProfile(), request.GetRequestId(), nil,
+		func(ctx context.Context) (*agentv1.CheckFallbacksResponse, error) {
+			settings, err := server.Profile(ctx, s.agent.config, request.GetProfile())
+			if err != nil {
+				return nil, err
+			}
+			if s.agent.transports == nil {
+				return nil, connect.NewError(connect.CodeUnavailable, "Fallback models cannot be checked because no model transports are loaded.")
+			}
+			return s.agent.CheckFallbacks(ctx, settings, request.GetLive()), nil
+		})
 }

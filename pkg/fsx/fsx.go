@@ -397,13 +397,13 @@ func Inside(path, root string) bool {
 	return Within(Resolved(path), Resolved(root))
 }
 
-// Covers reports whether path equals or lies beneath root in any equivalent form (raw, resolved,
+// covers reports whether path equals or lies beneath root in any equivalent form (raw, resolved,
 // or dangling creation target), using case-folded comparison and directory identity so
 // case-insensitive volumes, 8.3 short names, bind mounts, and dangling links are handled accurately.
 // Non-existent paths compare from their deepest existing ancestor directory. Links are resolved
-// upfront without re-following during identity checks. Equivalent to Place(path).In(Place(root)),
-// and callers testing multiple paths against one root can precompute Place(root) once.
-func Covers(path, root string) bool {
+// upfront without re-following during identity checks. It is Place(path).In(Place(root)), which
+// callers testing several paths against one root use with Place(root) worked out once.
+func covers(path, root string) bool {
 	return Place(path).In(Place(root))
 }
 

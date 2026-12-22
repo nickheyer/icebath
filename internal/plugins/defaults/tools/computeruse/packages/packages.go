@@ -11,6 +11,7 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/packages"
+	computeruseconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/computeruse/config"
 	"github.com/nickheyer/icebath/v2/pkg/proc"
 )
 
@@ -41,7 +42,7 @@ func cuaDriver(pin packages.Pin) packages.Package {
 		gaps[target] = "cua-driver does not provide builds for musl-based Linux (such as Alpine)"
 	}
 	return packages.Package{
-		Name: CuaDriver, About: "Lets the agent use the apps on your screen", Feature: "Computer use", Optional: true, Default: true, Gaps: gaps, Pin: pin,
+		Name: CuaDriver, About: "Lets the agent use the apps on your screen", Feature: "Computer use", Section: computeruseconfig.Key, Optional: true, Default: true, Gaps: gaps, Pin: pin,
 		Binary: map[string]string{
 			"darwin-arm64": "CuaDriver.app/Contents/MacOS/cua-driver",
 			"darwin-x64":   "CuaDriver.app/Contents/MacOS/cua-driver",

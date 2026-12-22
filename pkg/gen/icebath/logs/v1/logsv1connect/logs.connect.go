@@ -35,34 +35,39 @@ const (
 var (
 	logsServiceFilesSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_logs_v1_logs_proto.Services().ByName("LogsService").Methods().ByName("Files"),
-			Procedure:  LogsServiceFilesProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_logs_v1_logs_proto.Services().ByName("LogsService").Methods().ByName("Files"),
+			Procedure:        LogsServiceFilesProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	logsServiceReadSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_logs_v1_logs_proto.Services().ByName("LogsService").Methods().ByName("Read"),
-			Procedure:  LogsServiceReadProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_logs_v1_logs_proto.Services().ByName("LogsService").Methods().ByName("Read"),
+			Procedure:        LogsServiceReadProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	logsServiceFollowSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeServer,
-			Schema:     v1.File_icebath_logs_v1_logs_proto.Services().ByName("LogsService").Methods().ByName("Follow"),
-			Procedure:  LogsServiceFollowProcedure,
+			StreamType:       connect.StreamTypeServer,
+			Schema:           v1.File_icebath_logs_v1_logs_proto.Services().ByName("LogsService").Methods().ByName("Follow"),
+			Procedure:        LogsServiceFollowProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 )
 
 // LogsServiceClient is a client for the icebath.logs.v1.LogsService service.
 type LogsServiceClient interface {
-	// Lists available log files for a profile, including core logs, crash reports, and feature logs, with size and modification time.
+	// Lists the logs a profile can read, with the files of each, their size and when they were last written.
 	Files(context.Context, *v1.FilesRequest) (*v1.FilesResponse, error)
-	// Returns the most recent filtered log records and file offsets for tailing, optionally parsed from a /logs command string.
+	// Returns the last records of a log that pass a filter, the choices of component, session and level among every record that passed,
+	// and where a follow of the log goes on. The query can come as the arguments of a /logs command instead.
 	Read(context.Context, *v1.ReadRequest) (*v1.ReadResponse, error)
-	// Streams new filtered log records starting from the given file offsets.
+	// Streams the records that pass a filter as they reach a log, after the offsets a client gives or after the end of the log. The first
+	// response carries no records and the offsets the follow starts from. FollowRequest.offsets says how a client resumes a follow.
 	Follow(context.Context, *v1.FollowRequest) (LogsServiceFollowClientStream, error)
 }
 
@@ -94,11 +99,13 @@ func (s LogsServiceFollowClientStream) Close() error {
 
 // LogsServiceHandler is an implementation of the icebath.logs.v1.LogsService service.
 type LogsServiceHandler interface {
-	// Lists available log files for a profile, including core logs, crash reports, and feature logs, with size and modification time.
+	// Lists the logs a profile can read, with the files of each, their size and when they were last written.
 	Files(context.Context, *v1.FilesRequest) (*v1.FilesResponse, error)
-	// Returns the most recent filtered log records and file offsets for tailing, optionally parsed from a /logs command string.
+	// Returns the last records of a log that pass a filter, the choices of component, session and level among every record that passed,
+	// and where a follow of the log goes on. The query can come as the arguments of a /logs command instead.
 	Read(context.Context, *v1.ReadRequest) (*v1.ReadResponse, error)
-	// Streams new filtered log records starting from the given file offsets.
+	// Streams the records that pass a filter as they reach a log, after the offsets a client gives or after the end of the log. The first
+	// response carries no records and the offsets the follow starts from. FollowRequest.offsets says how a client resumes a follow.
 	Follow(context.Context, *v1.FollowRequest, LogsServiceFollowServerStream) error
 }
 

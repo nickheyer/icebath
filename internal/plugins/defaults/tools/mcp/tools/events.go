@@ -22,8 +22,8 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/runner"
 	"github.com/nickheyer/icebath/v2/internal/tools"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	"github.com/nickheyer/icebath/v2/pkg/safetext"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
-	"github.com/nickheyer/icebath/v2/pkg/term"
 )
 
 // Owner and Source identify MCP event subscription routes and triggered runs.
@@ -330,9 +330,9 @@ func (p *pool) listEventTypes(ctx context.Context, session *mcp.Session, server 
 func eventType(event any) any {
 	fields, ok := event.(map[string]any)
 	if !ok || fields == nil {
-		return term.StripTagsDeep(event)
+		return safetext.StripTagsDeep(event)
 	}
-	out := term.StripTagsDeep(fields).(map[string]any)
+	out := safetext.StripTagsDeep(fields).(map[string]any)
 	name, named := fields["name"].(string)
 	if named {
 		out["name"] = exact(name, "event name")
@@ -412,7 +412,7 @@ func (p *pool) subscribe(ctx context.Context, session *mcp.Session, server strin
 	// Strip Unicode TAG characters from server-supplied refreshBefore before returning it.
 	refresh := any(nil)
 	if answer.RefreshBefore != "" {
-		refresh = term.StripTags(answer.RefreshBefore)
+		refresh = safetext.StripTags(answer.RefreshBefore)
 	}
 	return map[string]any{"subscribed": map[string]any{"name": name, "arguments": arguments, "deliver": sub.Deliver, "refreshBefore": refresh}}, nil
 }

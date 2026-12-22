@@ -35,23 +35,26 @@ const (
 var (
 	chatAppsServiceListSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_setup_v1_chatapps_proto.Services().ByName("ChatAppsService").Methods().ByName("List"),
-			Procedure:  ChatAppsServiceListProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_setup_v1_chatapps_proto.Services().ByName("ChatAppsService").Methods().ByName("List"),
+			Procedure:        ChatAppsServiceListProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	chatAppsServiceInstallSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_setup_v1_chatapps_proto.Services().ByName("ChatAppsService").Methods().ByName("Install"),
-			Procedure:  ChatAppsServiceInstallProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_setup_v1_chatapps_proto.Services().ByName("ChatAppsService").Methods().ByName("Install"),
+			Procedure:        ChatAppsServiceInstallProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	chatAppsServiceWatchSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeServer,
-			Schema:     v1.File_icebath_setup_v1_chatapps_proto.Services().ByName("ChatAppsService").Methods().ByName("Watch"),
-			Procedure:  ChatAppsServiceWatchProcedure,
+			StreamType:       connect.StreamTypeServer,
+			Schema:           v1.File_icebath_setup_v1_chatapps_proto.Services().ByName("ChatAppsService").Methods().ByName("Watch"),
+			Procedure:        ChatAppsServiceWatchProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 )
@@ -61,9 +64,11 @@ type ChatAppsServiceClient interface {
 	// Lists every chat app this profile can connect with its setup status, then the catalog chat apps that are not installed or are
 	// turned off.
 	List(context.Context, *v1.ChatAppsRequest) (*v1.ChatAppsResponse, error)
-	// Installs and turns on a catalog chat app, then names the chat apps it added.
+	// Installs and turns on a catalog chat app, then names the chat apps it added. Installing one already installed and on changes
+	// nothing and says so.
+	// A request sent again with the same request_id gets the first answer and does nothing twice.
 	Install(context.Context, *v1.InstallAppRequest) (*v1.InstallAppResponse, error)
-	// Streams the list now and again each time what it shows changes.
+	// Streams the list at once and again each time what it shows changes.
 	Watch(context.Context, *v1.ChatAppsRequest) (ChatAppsServiceWatchClientStream, error)
 }
 
@@ -98,9 +103,11 @@ type ChatAppsServiceHandler interface {
 	// Lists every chat app this profile can connect with its setup status, then the catalog chat apps that are not installed or are
 	// turned off.
 	List(context.Context, *v1.ChatAppsRequest) (*v1.ChatAppsResponse, error)
-	// Installs and turns on a catalog chat app, then names the chat apps it added.
+	// Installs and turns on a catalog chat app, then names the chat apps it added. Installing one already installed and on changes
+	// nothing and says so.
+	// A request sent again with the same request_id gets the first answer and does nothing twice.
 	Install(context.Context, *v1.InstallAppRequest) (*v1.InstallAppResponse, error)
-	// Streams the list now and again each time what it shows changes.
+	// Streams the list at once and again each time what it shows changes.
 	Watch(context.Context, *v1.ChatAppsRequest, ChatAppsServiceWatchServerStream) error
 }
 

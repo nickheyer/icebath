@@ -790,7 +790,7 @@ func (o *ops) applyNotes(target, resolved, text string) notesOutcome {
 	case err != nil:
 		return notesOutcome{err: strs.Full(err.Error()), file: file}
 	case gated.Held != nil:
-		return notesOutcome{staged: gated.Held, stagedMsg: gated.Message, display: "Change staged for review on the Memory screen.", file: file}
+		return notesOutcome{staged: gated.Held, stagedMsg: gated.Message, display: "Change staged for review in /memory pending.", file: file}
 	case gated.Refused != "":
 		return notesOutcome{refused: gated.Refused, display: gated.Message, file: file}
 	}
@@ -917,7 +917,7 @@ func (o *ops) patchNotes(t *trial) string {
 	}
 	if staged {
 		if o.call != nil {
-			o.call.Display = "Change staged for review on the Memory screen."
+			o.call.Display = "Change staged for review in /memory pending."
 		}
 		return tools.JSON(map[string]any{"success": true, "staged": true, "pending_id": stagedID, "message": strings.Join(messages, "\n")})
 	}

@@ -107,7 +107,7 @@ func TestUnknownVoiceFailsWithoutASubstitute(t *testing.T) {
 	if out.Success {
 		t.Fatalf("TextToSpeech succeeded for unknown voice: %+v", out)
 	}
-	want := "Unknown text-to-speech service nobody. Choose a service in /voice."
+	want := "Unknown text-to-speech service nobody. Choose a service with /speech <service>."
 	if !strings.Contains(out.Error, want) {
 		t.Fatalf("TextToSpeech error = %q, want substring %q", out.Error, want)
 	}
@@ -146,7 +146,7 @@ func TestAutomaticVoicePrefersAReadyLocalVoice(t *testing.T) {
 		t.Fatal("AutomaticVoice() returned ok=true when no voice is ready")
 	}
 	out := job.TextToSpeech(context.Background(), Call{Text: "hi"})
-	if out.Success || !strings.Contains(out.Error, "No text-to-speech service is ready. Configure a service in /voice.") {
+	if out.Success || !strings.Contains(out.Error, "No text-to-speech service is ready. Configure a service in /settings tts.") {
 		t.Fatalf("TextToSpeech with no ready voice = %+v", out)
 	}
 }

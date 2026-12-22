@@ -23,8 +23,8 @@ func TestAWatchdogExitIsListedWithItsReason(t *testing.T) {
 	started := now.Add(-time.Hour)
 	stalled := logs.Exit{PID: 11, Purpose: running.AsServer, Version: "1.0.0", Started: started, Found: now, Code: launch.RestartExit,
 		Reason: launch.StartupStalled, Exited: started.Add(5 * time.Minute)}
-	crashed := logs.Exit{PID: 13, Purpose: running.AsWindow, Version: "1.0.0", Started: started, Found: now, Crashed: true}
-	ended := logs.Exit{PID: 14, Purpose: running.AsCommand, Version: "1.0.0", Started: started, Found: now}
+	crashed := logs.Exit{PID: 13, Purpose: running.AsEmbedded, Version: "1.0.0", Started: started, Found: now, Crashed: true}
+	ended := logs.Exit{PID: 14, Purpose: running.AsEmbedded, Version: "1.0.0", Started: started, Found: now}
 	old := logs.Exit{PID: 15, Purpose: running.AsServer, Version: "1.0.0", Started: now.Add(-30 * 24 * time.Hour),
 		Found: now.Add(-20 * 24 * time.Hour), Code: launch.RestartExit, Reason: launch.StartupStalled}
 	cfg := config.New(t.TempDir())
@@ -52,8 +52,9 @@ func TestAWatchdogExitIsListedWithItsReason(t *testing.T) {
 		t.Errorf("unexpected exits row = %q %q %v", unexpected.Label, unexpected.Value, unexpected.Mark)
 	}
 	wanted := []status.Row{
-		{Label: "icebath terminal 1.0.0", Value: "started " + at + ", found gone " + found + " (crash details in crash.log)"},
-		{Label: "icebath command 1.0.0", Value: "started " + at + ", found gone " + found},
+		{Label: "Program with an embedded icebath server 1.0.0", Value: "started " + at + ", found gone " + found +
+			" (crash details in crash.log)"},
+		{Label: "Program with an embedded icebath server 1.0.0", Value: "started " + at + ", found gone " + found},
 	}
 	if !slices.EqualFunc(unexpected.Rows, wanted, func(a, b status.Row) bool { return a.Label == b.Label && a.Value == b.Value }) {
 		t.Errorf("unexpected exits = %+v, want %+v", unexpected.Rows, wanted)

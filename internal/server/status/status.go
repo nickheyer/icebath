@@ -36,38 +36,54 @@ func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 	address := r.config.GetString(serverconfig.Address)
 	at, since := r.server.Serving()
 	row := status.Row{Label: "Server", Mark: status.Good}
-	hosted := r.server.Hosting()
+	hosted, tenure := r.server.Hosting(), r.server.Tenure()
+	program := strconv.Itoa(os.Getpid())
 	switch {
+	case hosted != nil:
+		row.Value = "Hosted by the program process " + program + " that embeds an icebath server at " + hosted.Address() + " for " +
+			strs.Rounded(time.Since(hosted.Since()))
+		row.Notes = []string{"No icebath server runs for this settings folder, so the other programs of this computer that use it attach " +
+			"to this program and share its sessions: " + strs.Count(hosted.Attached(), "client") + " now. An icebath server that starts " +
+			"for the folder takes it over."}
+	case tenure != nil && tenure.Embedded:
+		// The publication handed the folder over and still serves the clients that attached to it before.
+		row.Value = "Handed over to the icebath server of this settings folder"
+		row.Notes = []string{"The program process " + program + " keeps serving the " + strs.Count(tenure.Followers(), "client") +
+			" that attached to it before, until it stops. New clients attach to that icebath server."}
 	case at != "":
 		row.Value = "Serving at " + at + " for " + strs.Rounded(time.Since(since))
-	case hosted != nil:
-		row.Value = "Hosted by the icebath window process " + strconv.Itoa(os.Getpid()) + " at " + hosted.Address() + " for " +
-			strs.Rounded(time.Since(hosted.Since()))
-		row.Notes = []string{"No icebath server runs, so the other terminals of this settings folder attach to that window and share its " +
-			"sessions: " + strs.Count(hosted.Attached(), "terminal") + " now. When it closes, the next terminal hosts them."}
+		if r.server.Embedded() {
+			row.Notes = []string{"It runs inside the program process " + program + ", which keeps this settings folder as an icebath " +
+				"server does."}
+		}
+	case r.server.Embedded():
+		row.Value = "Running inside the program process " + program + " for its own clients"
+		row.Notes = []string{"It opens no port and no control channel, so no other program of this computer reaches it."}
 	default:
 		switch answers(ctx, r.config, address) {
 		case ours:
 			row.Value = "Running at " + address
 			row.Notes = []string{"Running chat apps and schedules for all profiles in the background."}
 		case theirs:
-			row.Value, row.Mark = "Another icebath instance (different config directory) is running at "+address, status.Warn
-			row.Notes = []string{"It serves different profiles. Configure a different address in /server to run both."}
+			row.Value, row.Mark = "Another icebath server, of another settings folder, is running at "+address, status.Warn
+			row.Notes = []string{"It serves other profiles. Change " + serverconfig.Address + " to run both."}
 		case stranger:
 			row.Value, row.Mark = "Port in use by another program at "+address, status.Warn
-			row.Notes = []string{"The server cannot bind this address. Change the address in /server."}
+			row.Notes = []string{"The server cannot bind this address. Change " + serverconfig.Address + "."}
 		default:
 			row.Value, row.Mark = "Not running", status.Off
-			row.Notes = []string{"Chat apps and schedules for a profile run only while a client is connected."}
+			row.Notes = []string{"This server is not listening, so no client can reach it. Check " + serverconfig.Address + " and the " +
+				"server logs."}
 		}
 	}
-	// Report overall /healthz readiness.
+	// Report overall /healthz readiness. A server that listens nowhere is checked only when it runs inside a program, for that program's
+	// own clients.
 	health := r.server.Health(ctx)
 	well := status.Row{Label: "Health", Value: "Healthy: serving and all required services are ready", Mark: status.Good}
 	switch {
-	case at == "":
+	case at == "" && !r.server.Embedded():
 		well.Value, well.Mark = "Not checked: server is not listening", status.Off
-	case !health.Well():
+	case len(health.Problems) > 0:
 		well.Value, well.Mark = strs.Count(len(health.Problems), "service")+" unhealthy", status.Bad
 		for _, problem := range health.Problems {
 			well.Notes = append(well.Notes, problem.Title+": "+problem.Why)
@@ -80,12 +96,12 @@ func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 		}
 		return []status.Section{{Name: status.Server, Rows: rows}}
 	}
-	rows := []status.Row{row, well, {Label: "Address", Value: cast.ToString(r.config.Written(serverconfig.Address))}}
-	password := status.Row{Label: "Password", Value: "Generated on first server start", Mark: status.Off}
-	if token := r.config.GetString(serverconfig.Token); token != "" {
-		password = status.Row{Label: "Password", Secret: token, Notes: []string{"View the full password and client connection link in /server."}}
+	setting := status.Row{Label: "Address", Value: cast.ToString(r.config.Written(serverconfig.Address))}
+	if r.server.Embedded() {
+		setting.Notes = []string{"The program that runs this server decides where it listens. It uses this address only when it keeps " +
+			"the folder as an icebath server does and names no other."}
 	}
-	rows = append(rows, password)
+	rows := []status.Row{row, well, setting, r.password(at)}
 	key := status.Row{Label: "API key", Value: "Not generated yet (created on first HTTP API request)", Mark: status.Off}
 	if found := ask.Config.Getenv(serverconfig.APIKeyVariable); found != "" {
 		key = status.Row{Label: "API key", Value: "in " + serverconfig.APIKeyVariable, Secret: found}
@@ -97,10 +113,46 @@ func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 	rows = append(rows, key)
 	rows = append(rows, limited(r.server.Limits())...)
 	sections := []status.Section{{Name: status.Server, Rows: rows}}
-	if computer := orphaned(); len(computer) > 0 {
+	if computer := orphaned(r.server.Adopted()); len(computer) > 0 {
 		sections = append(sections, status.Section{Name: status.Computer, Rows: computer})
 	}
 	return sections
+}
+
+// password says the server password: the password its listener accepts while the server listens at address, and with address empty the
+// password the server takes when it starts. The row says which environment variable gives the password in place of a saved one, and
+// keeps the password as its secret, which a report shows in part or as set.
+func (r report) password(address string) status.Row {
+	row := status.Row{Label: "Password"}
+	given, taken := r.config.GetString(serverconfig.Token), r.server.Password()
+	switch {
+	case address != "" && taken == "":
+		row.Value, row.Mark = "None, so only clients on this computer reach the server, with tickets", status.Off
+		return row
+	case address != "":
+		row.Secret = taken
+	case given != "":
+		row.Secret = given
+	default:
+		row.Value, row.Mark = "Generated on first server start", status.Off
+		return row
+	}
+	if _, setting, ok := r.config.Setting(serverconfig.Token); ok {
+		if source, variable := r.config.Source(setting); source == config.FromEnvironment {
+			row.Value = "in " + variable
+			row.Notes = append(row.Notes, variable+" in the server's environment sets it, and it is never saved. Change or remove "+
+				variable+" there, then start the server again.")
+		}
+	}
+	if server.Weak(row.Secret) {
+		row.Mark = status.Warn
+		row.Notes = append(row.Notes, "It is easy to guess. /security show server.password says how to make it stronger.")
+	}
+	if address != "" && given != taken {
+		row.Notes = append(row.Notes, "The password changed after the server started. The server takes the new one once it starts again.")
+	}
+	row.Notes = append(row.Notes, "/server shows the whole password and the link a client on another computer connects with.")
+	return row
 }
 
 // limited formats OS open-file and glibc memory-arena status rows.
@@ -134,9 +186,13 @@ func limited(limits server.Limits) []status.Row {
 	return append(rows, arenas)
 }
 
-// orphaned formats process-reaping status rows for the Computer section.
-func orphaned() []status.Row {
+// orphaned formats process-reaping status rows for the Computer section. adopted says whether the server made this process collect
+// orphans: the reaping of a program that runs an icebath server in its own process is that program's, never the server's.
+func orphaned(adopted bool) []status.Row {
 	as, reaped := proc.Adopted()
+	if !adopted {
+		as = proc.Unadopted
+	}
 	count := strs.Count(int(reaped), "process") + " reaped"
 	switch {
 	case as == proc.First:

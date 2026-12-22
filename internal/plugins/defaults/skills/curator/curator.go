@@ -3,7 +3,6 @@ package curator
 
 import (
 	"github.com/nickheyer/icebath/v2/internal/plugins"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/skills/curator/cli"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/skills/curator/config"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/skills/curator/doctor"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/skills/curator/server"
@@ -21,7 +20,6 @@ func Register(registries *plugins.Registries) {
 	status.Register(registries.Status, curator)
 	doctor.Register(registries.Doctor, registries.Skills)
 	slash.Register(registries.Slash, curator)
-	cli.Register(registries.CLI)
 	registerBackup(registries.Backup)
 	registerPause(registries.Pause, curator)
 }

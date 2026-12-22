@@ -7,8 +7,10 @@
 package doctorv1
 
 import (
+	_ "github.com/nickheyer/icebath/v2/pkg/gen/icebath/options/v1"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
+	durationpb "google.golang.org/protobuf/types/known/durationpb"
 	reflect "reflect"
 	sync "sync"
 	unsafe "unsafe"
@@ -81,7 +83,7 @@ func (Status) EnumDescriptor() ([]byte, []int) {
 	return file_icebath_doctor_v1_doctor_proto_rawDescGZIP(), []int{0}
 }
 
-// Execution scope of a diagnostic check.
+// How far a diagnostic check reaches when it runs.
 type Reach int32
 
 const (
@@ -90,7 +92,7 @@ const (
 	Reach_REACH_LOCAL Reach = 1
 	// Free network check against an external service.
 	Reach_REACH_ONLINE Reach = 2
-	// Live request that may incur cost or latency; runs only when live checks are requested.
+	// Live request that may incur cost or latency. It runs only when live checks are requested.
 	Reach_REACH_LIVE Reach = 3
 )
 
@@ -194,13 +196,13 @@ type Check struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Name  string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
 	Title string                 `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
-	// ID of the parent report area.
+	// The parent report area's ID.
 	Area  string `protobuf:"bytes,3,opt,name=area,proto3" json:"area,omitempty"`
 	Reach Reach  `protobuf:"varint,4,opt,name=reach,proto3,enum=icebath.doctor.v1.Reach" json:"reach,omitempty"`
-	// True for a check of the calling window's own terminal, which that window ran in its own process and whose repairs it makes.
-	Window bool `protobuf:"varint,5,opt,name=window,proto3" json:"window,omitempty"`
-	// Position of the check within its area; lower lists and runs first. A server merging a window's checks into its own plan sorts by
-	// it, so each window check lands where it would on the window's own server.
+	// True for a check the calling client program ran in its own process. That program makes its repairs.
+	Client bool `protobuf:"varint,5,opt,name=client,proto3" json:"client,omitempty"`
+	// Position of the check within its area. Lower lists and runs first. A server merging a client's checks into its own plan sorts by
+	// it, so each client check lands among the server's checks where its area and order place it.
 	Order         int32 `protobuf:"varint,6,opt,name=order,proto3" json:"order,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -264,9 +266,9 @@ func (x *Check) GetReach() Reach {
 	return Reach_REACH_UNSPECIFIED
 }
 
-func (x *Check) GetWindow() bool {
+func (x *Check) GetClient() bool {
 	if x != nil {
-		return x.Window
+		return x.Client
 	}
 	return false
 }
@@ -285,7 +287,7 @@ type Finding struct {
 	Text   string                 `protobuf:"bytes,2,opt,name=text,proto3" json:"text,omitempty"`
 	// Supplementary context such as a file path, version, or count.
 	Detail string `protobuf:"bytes,3,opt,name=detail,proto3" json:"detail,omitempty"`
-	// Recommended remediation step; empty if no action is needed.
+	// Recommended remediation step, or empty if no action is needed.
 	Fix string `protobuf:"bytes,4,opt,name=fix,proto3" json:"fix,omitempty"`
 	// True if an automated repair is available.
 	Repairable bool `protobuf:"varint,5,opt,name=repairable,proto3" json:"repairable,omitempty"`
@@ -376,14 +378,14 @@ func (x *Finding) GetDismissed() bool {
 	return false
 }
 
-// Outcome of an automated finding repair.
+// How an automated finding repair went.
 type Repair struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Target finding reference.
 	Ref string `protobuf:"bytes,1,opt,name=ref,proto3" json:"ref,omitempty"`
 	// Summary of the repair action taken.
 	Said string `protobuf:"bytes,2,opt,name=said,proto3" json:"said,omitempty"`
-	// Failure reason; empty if the repair succeeded.
+	// Failure reason, or empty if the repair succeeded.
 	Error         string `protobuf:"bytes,3,opt,name=error,proto3" json:"error,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -642,9 +644,9 @@ func (x *Summary) GetTook() int64 {
 
 type ChecksRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Profile name; defaults to the active profile when empty.
+	// Profile the checks are about. Empty: the profile the calling client names in its Icebath-Profile header, or the active profile.
 	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Filter by area IDs, check names, or check name prefixes; includes all checks when empty.
+	// Filter by area IDs, check names, or check name prefixes. All checks are listed when empty.
 	Only []string `protobuf:"bytes,2,rep,name=only,proto3" json:"only,omitempty"`
 	// Include live checks.
 	Live bool `protobuf:"varint,3,opt,name=live,proto3" json:"live,omitempty"`
@@ -768,9 +770,9 @@ func (x *ChecksResponse) GetChecks() []*Check {
 
 type RunRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Profile name; defaults to the active profile when empty.
+	// Profile the checks are about. Empty: the profile the calling client names in its Icebath-Profile header, or the active profile.
 	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Filter by area IDs, check names, or check name prefixes; runs all checks when empty.
+	// Filter by area IDs, check names, or check name prefixes. All checks run when empty.
 	Only []string `protobuf:"bytes,2,rep,name=only,proto3" json:"only,omitempty"`
 	// Include live checks.
 	Live bool `protobuf:"varint,3,opt,name=live,proto3" json:"live,omitempty"`
@@ -778,7 +780,7 @@ type RunRequest struct {
 	Offline bool `protobuf:"varint,4,opt,name=offline,proto3" json:"offline,omitempty"`
 	// Apply available repairs and re-run affected checks afterward.
 	Repair bool `protobuf:"varint,5,opt,name=repair,proto3" json:"repair,omitempty"`
-	// Single finding reference to repair; runs only the check containing that finding.
+	// Single finding reference to repair. Only the check that reported that finding runs.
 	Finding       string `protobuf:"bytes,6,opt,name=finding,proto3" json:"finding,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -959,12 +961,15 @@ func (*RunResponse_Summary) isRunResponse_Kind() {}
 
 type DismissRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Profile name; defaults to the active profile when empty.
+	// Profile the checks are about. Empty: the profile the calling client names in its Icebath-Profile header, or the active profile.
 	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	// Target finding reference.
 	Ref string `protobuf:"bytes,2,opt,name=ref,proto3" json:"ref,omitempty"`
 	// Restore a previously dismissed finding when true.
-	Restore       bool `protobuf:"varint,3,opt,name=restore,proto3" json:"restore,omitempty"`
+	Restore bool `protobuf:"varint,3,opt,name=restore,proto3" json:"restore,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,4,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1020,6 +1025,13 @@ func (x *DismissRequest) GetRestore() bool {
 	return false
 }
 
+func (x *DismissRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
 type DismissResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	unknownFields protoimpl.UnknownFields
@@ -1056,7 +1068,7 @@ func (*DismissResponse) Descriptor() ([]byte, []int) {
 	return file_icebath_doctor_v1_doctor_proto_rawDescGZIP(), []int{11}
 }
 
-// Opens the stream of asks the server sends the calling window.
+// Opens the stream of asks the server sends the calling client.
 type AsksRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	unknownFields protoimpl.UnknownFields
@@ -1093,19 +1105,28 @@ func (*AsksRequest) Descriptor() ([]byte, []int) {
 	return file_icebath_doctor_v1_doctor_proto_rawDescGZIP(), []int{12}
 }
 
-// Checks the server asks the window to run in its own process for one Checks or Run call.
+// Checks the server asks the client to run in its own process for one Checks, Run or Dismiss call.
 type Ask struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Identifier the window echoes in its Answer.
+	// Identifier the client echoes in its Answer.
 	Id string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	// The call the window's checks join: profile, filters, live and offline, and the repair or single finding to repair. The window
-	// runs only its own checks, the ones it marks window, and a filter that names none of them leaves its plan empty.
+	// What the client plans or runs, for the profile in profile. A plan ask (plan_only) sets live and no filter, and the client lists
+	// every check of its own. A run ask names one client check in only. A repair ask sets repair and the ref of the finding in finding.
+	// The server applies the filters of the call that asked to the client's checks itself.
 	Run *RunRequest `protobuf:"bytes,2,opt,name=run,proto3" json:"run,omitempty"`
-	// True when the server needs only the plan, for Checks, so the window lists its checks without running them.
+	// True when the server needs only the plan, so the client lists its checks without running them.
 	PlanOnly bool `protobuf:"varint,3,opt,name=plan_only,json=planOnly,proto3" json:"plan_only,omitempty"`
-	// True when the call that asked ended before the window answered: it was cancelled or passed its deadline. The server sends it as
-	// a further Ask carrying only the id of the earlier one; the window stops work on that ask, a repair included, and sends no answer.
-	Ended         bool `protobuf:"varint,4,opt,name=ended,proto3" json:"ended,omitempty"`
+	// True when the call that asked ended before the client answered: it was cancelled or passed its deadline. The server sends it as
+	// a further Ask with the earlier ask's id and nothing else. The client stops work on that ask, a repair included, and sends no
+	// answer.
+	Ended bool `protobuf:"varint,4,opt,name=ended,proto3" json:"ended,omitempty"`
+	// Time limit for one check of local or online reach, the server's doctor.timeout setting. The server waits 5 seconds longer for a
+	// check, so a client that bounds each check by it reports a slow check itself. A plan_only ask gets this long for the whole plan.
+	Timeout *durationpb.Duration `protobuf:"bytes,5,opt,name=timeout,proto3" json:"timeout,omitempty"`
+	// Time limit for one live check, the server's doctor.live_timeout setting, with the same 5 seconds of grace.
+	LiveTimeout *durationpb.Duration `protobuf:"bytes,6,opt,name=live_timeout,json=liveTimeout,proto3" json:"live_timeout,omitempty"`
+	// Time limit for one repair, the server's doctor.repair_timeout setting, with the same 5 seconds of grace.
+	RepairTimeout *durationpb.Duration `protobuf:"bytes,7,opt,name=repair_timeout,json=repairTimeout,proto3" json:"repair_timeout,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1168,18 +1189,42 @@ func (x *Ask) GetEnded() bool {
 	return false
 }
 
-// The window's answer to one ask.
+func (x *Ask) GetTimeout() *durationpb.Duration {
+	if x != nil {
+		return x.Timeout
+	}
+	return nil
+}
+
+func (x *Ask) GetLiveTimeout() *durationpb.Duration {
+	if x != nil {
+		return x.LiveTimeout
+	}
+	return nil
+}
+
+func (x *Ask) GetRepairTimeout() *durationpb.Duration {
+	if x != nil {
+		return x.RepairTimeout
+	}
+	return nil
+}
+
+// The client's answer to one ask.
 type AnswerRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Identifier of the ask answered.
+	// Identifier echoed from the ask answered.
 	Id string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	// Areas and window checks of the window's plan for the ask, in report order.
+	// Areas and client checks in the client's plan for the ask, in report order.
 	Plan *ChecksResponse `protobuf:"bytes,2,opt,name=plan,proto3" json:"plan,omitempty"`
-	// Result of each planned check, with any repairs made before it ran again; empty for a plan_only ask.
+	// Result of each planned check, with any repairs made before it ran again. Empty for a plan_only ask.
 	Results []*Result `protobuf:"bytes,3,rep,name=results,proto3" json:"results,omitempty"`
-	// Why the window could not run its checks, as a sentence, or empty when it ran them. The server reports it as one failing finding
-	// under a window check named for the window, so the window's checks never go missing without a word.
-	Error         string `protobuf:"bytes,4,opt,name=error,proto3" json:"error,omitempty"`
+	// Why the client could not run its checks, as a sentence, or empty when it ran them. The server reports it as one failing finding
+	// under the check client.checks, so the client's checks never go missing without a word.
+	Error string `protobuf:"bytes,4,opt,name=error,proto3" json:"error,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,5,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1242,10 +1287,17 @@ func (x *AnswerRequest) GetError() string {
 	return ""
 }
 
+func (x *AnswerRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
 // Whether the server still wanted the answer.
 type AnswerResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// True when the call that asked already ended or stopped waiting, so the answer was dropped.
+	// True when the call that asked already ended or stopped waiting, so the server dropped the answer.
 	Gone          bool `protobuf:"varint,1,opt,name=gone,proto3" json:"gone,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1292,7 +1344,7 @@ var File_icebath_doctor_v1_doctor_proto protoreflect.FileDescriptor
 
 const file_icebath_doctor_v1_doctor_proto_rawDesc = "" +
 	"\n" +
-	"\x1eicebath/doctor/v1/doctor.proto\x12\x11icebath.doctor.v1\",\n" +
+	"\x1eicebath/doctor/v1/doctor.proto\x12\x11icebath.doctor.v1\x1a\x1egoogle/protobuf/duration.proto\x1a icebath/options/v1/options.proto\",\n" +
 	"\x04Area\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x14\n" +
 	"\x05title\x18\x02 \x01(\tR\x05title\"\xa3\x01\n" +
@@ -1301,7 +1353,7 @@ const file_icebath_doctor_v1_doctor_proto_rawDesc = "" +
 	"\x05title\x18\x02 \x01(\tR\x05title\x12\x12\n" +
 	"\x04area\x18\x03 \x01(\tR\x04area\x12.\n" +
 	"\x05reach\x18\x04 \x01(\x0e2\x18.icebath.doctor.v1.ReachR\x05reach\x12\x16\n" +
-	"\x06window\x18\x05 \x01(\bR\x06window\x12\x14\n" +
+	"\x06client\x18\x05 \x01(\bR\x06client\x12\x14\n" +
 	"\x05order\x18\x06 \x01(\x05R\x05order\"\xca\x01\n" +
 	"\aFinding\x121\n" +
 	"\x06status\x18\x01 \x01(\x0e2\x19.icebath.doctor.v1.StatusR\x06status\x12\x12\n" +
@@ -1359,23 +1411,30 @@ const file_icebath_doctor_v1_doctor_proto_rawDesc = "" +
 	"\x04plan\x18\x01 \x01(\v2!.icebath.doctor.v1.ChecksResponseH\x00R\x04plan\x123\n" +
 	"\x06result\x18\x02 \x01(\v2\x19.icebath.doctor.v1.ResultH\x00R\x06result\x126\n" +
 	"\asummary\x18\x03 \x01(\v2\x1a.icebath.doctor.v1.SummaryH\x00R\asummaryB\x06\n" +
-	"\x04kind\"V\n" +
+	"\x04kind\"u\n" +
 	"\x0eDismissRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x10\n" +
 	"\x03ref\x18\x02 \x01(\tR\x03ref\x12\x18\n" +
-	"\arestore\x18\x03 \x01(\bR\arestore\"\x11\n" +
+	"\arestore\x18\x03 \x01(\bR\arestore\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x04 \x01(\tR\trequestId\"\x11\n" +
 	"\x0fDismissResponse\"\r\n" +
-	"\vAsksRequest\"y\n" +
+	"\vAsksRequest\"\xae\x02\n" +
 	"\x03Ask\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12/\n" +
 	"\x03run\x18\x02 \x01(\v2\x1d.icebath.doctor.v1.RunRequestR\x03run\x12\x1b\n" +
 	"\tplan_only\x18\x03 \x01(\bR\bplanOnly\x12\x14\n" +
-	"\x05ended\x18\x04 \x01(\bR\x05ended\"\xa1\x01\n" +
+	"\x05ended\x18\x04 \x01(\bR\x05ended\x123\n" +
+	"\atimeout\x18\x05 \x01(\v2\x19.google.protobuf.DurationR\atimeout\x12<\n" +
+	"\flive_timeout\x18\x06 \x01(\v2\x19.google.protobuf.DurationR\vliveTimeout\x12@\n" +
+	"\x0erepair_timeout\x18\a \x01(\v2\x19.google.protobuf.DurationR\rrepairTimeout\"\xc0\x01\n" +
 	"\rAnswerRequest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x125\n" +
 	"\x04plan\x18\x02 \x01(\v2!.icebath.doctor.v1.ChecksResponseR\x04plan\x123\n" +
 	"\aresults\x18\x03 \x03(\v2\x19.icebath.doctor.v1.ResultR\aresults\x12\x14\n" +
-	"\x05error\x18\x04 \x01(\tR\x05error\"$\n" +
+	"\x05error\x18\x04 \x01(\tR\x05error\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x05 \x01(\tR\trequestId\"$\n" +
 	"\x0eAnswerResponse\x12\x12\n" +
 	"\x04gone\x18\x01 \x01(\bR\x04gone*d\n" +
 	"\x06Status\x12\x16\n" +
@@ -1389,14 +1448,14 @@ const file_icebath_doctor_v1_doctor_proto_rawDesc = "" +
 	"\vREACH_LOCAL\x10\x01\x12\x10\n" +
 	"\fREACH_ONLINE\x10\x02\x12\x0e\n" +
 	"\n" +
-	"REACH_LIVE\x10\x032\xf8\x01\n" +
-	"\rDoctorService\x12M\n" +
-	"\x06Checks\x12 .icebath.doctor.v1.ChecksRequest\x1a!.icebath.doctor.v1.ChecksResponse\x12F\n" +
-	"\x03Run\x12\x1d.icebath.doctor.v1.RunRequest\x1a\x1e.icebath.doctor.v1.RunResponse0\x01\x12P\n" +
-	"\aDismiss\x12!.icebath.doctor.v1.DismissRequest\x1a\".icebath.doctor.v1.DismissResponse2\xa6\x01\n" +
-	"\x13DoctorWindowService\x12@\n" +
-	"\x04Asks\x12\x1e.icebath.doctor.v1.AsksRequest\x1a\x16.icebath.doctor.v1.Ask0\x01\x12M\n" +
-	"\x06Answer\x12 .icebath.doctor.v1.AnswerRequest\x1a!.icebath.doctor.v1.AnswerResponseB\xce\x01\n" +
+	"REACH_LIVE\x10\x032\x8a\x02\n" +
+	"\rDoctorService\x12V\n" +
+	"\x06Checks\x12 .icebath.doctor.v1.ChecksRequest\x1a!.icebath.doctor.v1.ChecksResponse\"\a\xa0\xbb\x18\x02\x90\x02\x01\x12F\n" +
+	"\x03Run\x12\x1d.icebath.doctor.v1.RunRequest\x1a\x1e.icebath.doctor.v1.RunResponse0\x01\x12Y\n" +
+	"\aDismiss\x12!.icebath.doctor.v1.DismissRequest\x1a\".icebath.doctor.v1.DismissResponse\"\a\xa0\xbb\x18\x02\x90\x02\x022\xb0\x01\n" +
+	"\x13DoctorClientService\x12E\n" +
+	"\x04Asks\x12\x1e.icebath.doctor.v1.AsksRequest\x1a\x16.icebath.doctor.v1.Ask\"\x03\x90\x02\x020\x01\x12R\n" +
+	"\x06Answer\x12 .icebath.doctor.v1.AnswerRequest\x1a!.icebath.doctor.v1.AnswerResponse\"\x03\x90\x02\x02B\xce\x01\n" +
 	"\x15com.icebath.doctor.v1B\vDoctorProtoP\x01ZBgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/doctor/v1;doctorv1\xa2\x02\x03IDX\xaa\x02\x11Icebath.Doctor.V1\xca\x02\x11Icebath\\Doctor\\V1\xe2\x02\x1dIcebath\\Doctor\\V1\\GPBMetadata\xea\x02\x13Icebath::Doctor::V1b\x06proto3"
 
 var (
@@ -1414,24 +1473,25 @@ func file_icebath_doctor_v1_doctor_proto_rawDescGZIP() []byte {
 var file_icebath_doctor_v1_doctor_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
 var file_icebath_doctor_v1_doctor_proto_msgTypes = make([]protoimpl.MessageInfo, 16)
 var file_icebath_doctor_v1_doctor_proto_goTypes = []any{
-	(Status)(0),             // 0: icebath.doctor.v1.Status
-	(Reach)(0),              // 1: icebath.doctor.v1.Reach
-	(*Area)(nil),            // 2: icebath.doctor.v1.Area
-	(*Check)(nil),           // 3: icebath.doctor.v1.Check
-	(*Finding)(nil),         // 4: icebath.doctor.v1.Finding
-	(*Repair)(nil),          // 5: icebath.doctor.v1.Repair
-	(*Result)(nil),          // 6: icebath.doctor.v1.Result
-	(*Summary)(nil),         // 7: icebath.doctor.v1.Summary
-	(*ChecksRequest)(nil),   // 8: icebath.doctor.v1.ChecksRequest
-	(*ChecksResponse)(nil),  // 9: icebath.doctor.v1.ChecksResponse
-	(*RunRequest)(nil),      // 10: icebath.doctor.v1.RunRequest
-	(*RunResponse)(nil),     // 11: icebath.doctor.v1.RunResponse
-	(*DismissRequest)(nil),  // 12: icebath.doctor.v1.DismissRequest
-	(*DismissResponse)(nil), // 13: icebath.doctor.v1.DismissResponse
-	(*AsksRequest)(nil),     // 14: icebath.doctor.v1.AsksRequest
-	(*Ask)(nil),             // 15: icebath.doctor.v1.Ask
-	(*AnswerRequest)(nil),   // 16: icebath.doctor.v1.AnswerRequest
-	(*AnswerResponse)(nil),  // 17: icebath.doctor.v1.AnswerResponse
+	(Status)(0),                 // 0: icebath.doctor.v1.Status
+	(Reach)(0),                  // 1: icebath.doctor.v1.Reach
+	(*Area)(nil),                // 2: icebath.doctor.v1.Area
+	(*Check)(nil),               // 3: icebath.doctor.v1.Check
+	(*Finding)(nil),             // 4: icebath.doctor.v1.Finding
+	(*Repair)(nil),              // 5: icebath.doctor.v1.Repair
+	(*Result)(nil),              // 6: icebath.doctor.v1.Result
+	(*Summary)(nil),             // 7: icebath.doctor.v1.Summary
+	(*ChecksRequest)(nil),       // 8: icebath.doctor.v1.ChecksRequest
+	(*ChecksResponse)(nil),      // 9: icebath.doctor.v1.ChecksResponse
+	(*RunRequest)(nil),          // 10: icebath.doctor.v1.RunRequest
+	(*RunResponse)(nil),         // 11: icebath.doctor.v1.RunResponse
+	(*DismissRequest)(nil),      // 12: icebath.doctor.v1.DismissRequest
+	(*DismissResponse)(nil),     // 13: icebath.doctor.v1.DismissResponse
+	(*AsksRequest)(nil),         // 14: icebath.doctor.v1.AsksRequest
+	(*Ask)(nil),                 // 15: icebath.doctor.v1.Ask
+	(*AnswerRequest)(nil),       // 16: icebath.doctor.v1.AnswerRequest
+	(*AnswerResponse)(nil),      // 17: icebath.doctor.v1.AnswerResponse
+	(*durationpb.Duration)(nil), // 18: google.protobuf.Duration
 }
 var file_icebath_doctor_v1_doctor_proto_depIdxs = []int32{
 	1,  // 0: icebath.doctor.v1.Check.reach:type_name -> icebath.doctor.v1.Reach
@@ -1445,23 +1505,26 @@ var file_icebath_doctor_v1_doctor_proto_depIdxs = []int32{
 	6,  // 8: icebath.doctor.v1.RunResponse.result:type_name -> icebath.doctor.v1.Result
 	7,  // 9: icebath.doctor.v1.RunResponse.summary:type_name -> icebath.doctor.v1.Summary
 	10, // 10: icebath.doctor.v1.Ask.run:type_name -> icebath.doctor.v1.RunRequest
-	9,  // 11: icebath.doctor.v1.AnswerRequest.plan:type_name -> icebath.doctor.v1.ChecksResponse
-	6,  // 12: icebath.doctor.v1.AnswerRequest.results:type_name -> icebath.doctor.v1.Result
-	8,  // 13: icebath.doctor.v1.DoctorService.Checks:input_type -> icebath.doctor.v1.ChecksRequest
-	10, // 14: icebath.doctor.v1.DoctorService.Run:input_type -> icebath.doctor.v1.RunRequest
-	12, // 15: icebath.doctor.v1.DoctorService.Dismiss:input_type -> icebath.doctor.v1.DismissRequest
-	14, // 16: icebath.doctor.v1.DoctorWindowService.Asks:input_type -> icebath.doctor.v1.AsksRequest
-	16, // 17: icebath.doctor.v1.DoctorWindowService.Answer:input_type -> icebath.doctor.v1.AnswerRequest
-	9,  // 18: icebath.doctor.v1.DoctorService.Checks:output_type -> icebath.doctor.v1.ChecksResponse
-	11, // 19: icebath.doctor.v1.DoctorService.Run:output_type -> icebath.doctor.v1.RunResponse
-	13, // 20: icebath.doctor.v1.DoctorService.Dismiss:output_type -> icebath.doctor.v1.DismissResponse
-	15, // 21: icebath.doctor.v1.DoctorWindowService.Asks:output_type -> icebath.doctor.v1.Ask
-	17, // 22: icebath.doctor.v1.DoctorWindowService.Answer:output_type -> icebath.doctor.v1.AnswerResponse
-	18, // [18:23] is the sub-list for method output_type
-	13, // [13:18] is the sub-list for method input_type
-	13, // [13:13] is the sub-list for extension type_name
-	13, // [13:13] is the sub-list for extension extendee
-	0,  // [0:13] is the sub-list for field type_name
+	18, // 11: icebath.doctor.v1.Ask.timeout:type_name -> google.protobuf.Duration
+	18, // 12: icebath.doctor.v1.Ask.live_timeout:type_name -> google.protobuf.Duration
+	18, // 13: icebath.doctor.v1.Ask.repair_timeout:type_name -> google.protobuf.Duration
+	9,  // 14: icebath.doctor.v1.AnswerRequest.plan:type_name -> icebath.doctor.v1.ChecksResponse
+	6,  // 15: icebath.doctor.v1.AnswerRequest.results:type_name -> icebath.doctor.v1.Result
+	8,  // 16: icebath.doctor.v1.DoctorService.Checks:input_type -> icebath.doctor.v1.ChecksRequest
+	10, // 17: icebath.doctor.v1.DoctorService.Run:input_type -> icebath.doctor.v1.RunRequest
+	12, // 18: icebath.doctor.v1.DoctorService.Dismiss:input_type -> icebath.doctor.v1.DismissRequest
+	14, // 19: icebath.doctor.v1.DoctorClientService.Asks:input_type -> icebath.doctor.v1.AsksRequest
+	16, // 20: icebath.doctor.v1.DoctorClientService.Answer:input_type -> icebath.doctor.v1.AnswerRequest
+	9,  // 21: icebath.doctor.v1.DoctorService.Checks:output_type -> icebath.doctor.v1.ChecksResponse
+	11, // 22: icebath.doctor.v1.DoctorService.Run:output_type -> icebath.doctor.v1.RunResponse
+	13, // 23: icebath.doctor.v1.DoctorService.Dismiss:output_type -> icebath.doctor.v1.DismissResponse
+	15, // 24: icebath.doctor.v1.DoctorClientService.Asks:output_type -> icebath.doctor.v1.Ask
+	17, // 25: icebath.doctor.v1.DoctorClientService.Answer:output_type -> icebath.doctor.v1.AnswerResponse
+	21, // [21:26] is the sub-list for method output_type
+	16, // [16:21] is the sub-list for method input_type
+	16, // [16:16] is the sub-list for extension type_name
+	16, // [16:16] is the sub-list for extension extendee
+	0,  // [0:16] is the sub-list for field type_name
 }
 
 func init() { file_icebath_doctor_v1_doctor_proto_init() }

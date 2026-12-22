@@ -146,8 +146,8 @@ func (s services) kind(e *extensions.Extension, profile string, item extensions.
 		for _, guest := range s.host.Known(profile) {
 			if guest.Extension().Name == e.Name {
 				if held := guest.Held(); held != nil {
-					return fmt.Sprintf("Extension %s crashed too often and is disabled until restarted in /extensions: %s",
-						title, strs.Lower(strs.Full(held.Error())))
+					return fmt.Sprintf("Extension %s crashed too often and is disabled until restarted with /extensions restart %s: %s",
+						title, e.Name, strs.Lower(strs.Full(held.Error())))
 				}
 			}
 		}

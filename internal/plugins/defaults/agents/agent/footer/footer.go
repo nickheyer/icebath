@@ -13,6 +13,7 @@ import (
 	"github.com/dlclark/regexp2/v2"
 
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Stat captures a file's disk version (fsx.Version) to detect out-of-band modifications.
@@ -158,8 +159,8 @@ func Text(failed *Record) string {
 	if failed == nil || failed.Len() == 0 {
 		return ""
 	}
-	lines := []string{fmt.Sprintf("⚠️ File-mutation verifier: %d file edit(s) FAILED this turn despite any wording above that may suggest "+
-		"otherwise. Run `git status` or `read_file` to confirm what actually landed.", failed.Len())}
+	lines := []string{fmt.Sprintf("File-mutation verifier: %s FAILED this turn despite any wording above that may suggest otherwise. "+
+		"Run `git status` or `read_file` to confirm what actually landed.", strs.Count(failed.Len(), "file edit"))}
 	paths := failed.Paths()
 	for _, path := range paths {
 		failure, _ := failed.Get(path)
@@ -170,7 +171,7 @@ func Text(failed *Record) string {
 		if preview == "" {
 			preview = "failed"
 		}
-		lines = append(lines, fmt.Sprintf("  • `%s`: [%s] %s", path, tool, preview))
+		lines = append(lines, fmt.Sprintf("- `%s`: [%s] %s", path, tool, preview))
 	}
 	return Neutral(strings.Join(lines, "\n"))
 }

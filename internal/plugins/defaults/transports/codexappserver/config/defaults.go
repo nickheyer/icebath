@@ -5,6 +5,7 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	transportconfig "github.com/nickheyer/icebath/v2/internal/transport/config"
+	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/codexappserver/v1/codexappserverv1connect"
 )
 
 func Register(cfg *config.Config) {
@@ -14,6 +15,12 @@ func Register(cfg *config.Config) {
 		About: "Run agent sessions through Codex",
 		Into:  transportconfig.Key,
 		Order: 70,
+		Domain: &config.Domain{
+			Domain:  "codex",
+			Service: codexappserverv1connect.CodexAppServiceName,
+			RPCs:    []string{"Status", "Use", "Install", "Account", "SignIn", "SignOut", "Extras"},
+			Label:   "Codex app",
+		},
 		Settings: []config.Setting{
 			{Key: SignIn, Title: "Sign-in", About: "Account source for Codex authentication.", Default: ByIcebath, Apply: config.NextMessage,
 				Help: "icebath manages provider credentials and gives Codex a short-lived token.",
@@ -55,7 +62,7 @@ func Register(cfg *config.Config) {
 					config.Option{Value: Early, Title: "Early", About: "Use the configured session compaction threshold"},
 					config.Option{Value: Off, Title: "Manual", About: "Compact only with /compress"},
 				)},
-			{Key: Summary, Title: "Reasoning display", About: "Level of reasoning detail to display.", Default: SummaryAuto,
+			{Key: Summary, Title: "Reasoning summary", About: "How much reasoning detail Codex returns with each reply.", Default: SummaryAuto,
 				Apply: config.NextMessage, Options: config.Options(
 					config.Option{Value: SummaryAuto, Title: "Auto"},
 					config.Option{Value: SummaryConcise, Title: "Short"},

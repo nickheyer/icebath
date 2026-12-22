@@ -18,6 +18,8 @@ const (
 	CodeUnsupportedProtocolVersion = -32022
 	// Transport closed while a request was pending.
 	CodeConnectionClosed = -32000
+	// The Mcp-Session-Id a request names is unknown or ended, so the client starts a new session.
+	CodeSessionNotFound = -32001
 	// Request blocked until the user completes a URL-mode elicitation in a browser.
 	CodeURLElicitationRequired = -32042
 )

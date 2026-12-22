@@ -7,7 +7,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 
 	"github.com/dlclark/regexp2/v2"
 	"golang.org/x/text/unicode/norm"
@@ -29,15 +28,15 @@ const (
 	// Suffix appended when a fallback scan matches a hardline rule on an incomplete scan.
 	FallbackSuffix   = " (fallback scan of a command too complex to scan fully: quoted text can match)"
 	InvisibleUnicode = "invisible or bidirectional Unicode control character (possible obfuscation)"
-	lifecycleSplice  = "stop/restart icebath gateway via shell-spliced verb (kills running agents)"
+	lifecycleSplice  = "stop, restart or start an icebath server, or call its protected routes, via a shell-spliced command"
 )
 
-// Options configures a Reader for a specific profile, icebath home directories, and CLI policy flag rule.
+// Options configures a Reader for a specific profile and the icebath folders it reads commands against.
 type Options struct {
+	// Profile the commands run for
 	Profile string
-	Homes   []string
-	// Pattern matching icebath CLI commands that modify approval settings, or nil for basePolicy (-p/--profile only).
-	Policy *regexp2.Regexp
+	// The icebath folder and the profile folder, as configured and resolved, which every spelling of them folds to
+	Homes []string
 	// Credential locations whose deletion, move or overwrite needs approval; the zero value holds the locations core names itself.
 	Secrets config.Secrets
 	// Shell state the commands start in from the session's earlier commands (exported variables, functions, aliases), or nil
@@ -46,14 +45,15 @@ type Options struct {
 
 // Reader evaluates shell commands against hardline, dangerous, and guard rules for a single profile.
 type Reader struct {
-	// Target profile (lifecycle commands targeting another profile are ignored).
+	// Target profile
 	profile string
+	// Folds of the icebath folders to ~/.icebath
 	icebath []fold
-	user    []fold
-	policy  *regexp2.Regexp
+	// Folds of the user's home folder to ~
+	user []fold
 	// Patterns of this reader's credential rules.
 	credentials []string
-	// Compiled dangerous rules configured with this reader's policy and credential rules, nil until the reader first walks them
+	// Compiled dangerous rules configured with this reader's credential rules, nil until the reader first walks them
 	rules []compiled
 	// Cache mapping commands to whether their hardline scan completed within budget.
 	scans map[string]bool
@@ -63,33 +63,21 @@ type Reader struct {
 	carried *shell.Carried
 }
 
-// Default policy rule matching -p and --profile without plugin-specific launch flags.
-var basePolicy = sync.OnceValue(func() *regexp2.Regexp { return PolicyRule(nil) })
-
 // New returns a Reader configured with o. Rules compile when the reader first reads a command, never here.
 func New(o Options) *Reader {
-	return &Reader{profile: o.Profile, icebath: icebathFolds(o.Homes), user: userFolds(), policy: o.Policy,
+	return &Reader{profile: o.Profile, icebath: icebathFolds(o.Homes), user: userFolds(),
 		credentials: []string{credentialDeleting(o.Secrets), credentialOverwriting(o.Secrets)}, scans: map[string]bool{}, denials: map[string]string{},
 		carried: o.Carried}
 }
 
-// table returns the dangerous rules with the reader's policy and credential rules in their rows.
+// table returns the dangerous rules with the reader's credential rules in their rows.
 func (r *Reader) table() []compiled {
 	if r.rules == nil {
 		r.rules = slices.Clone(dangerous())
-		r.rules[policyRow].match = policyMatch(r.policyRule())
 		r.rules[deleteRow].match = credentialMatch(r.credentials[0])
 		r.rules[overwriteRow].match = credentialMatch(r.credentials[1])
 	}
 	return r.rules
-}
-
-// policyRule returns the policy rule the reader was given, or the default one.
-func (r *Reader) policyRule() *regexp2.Regexp {
-	if r.policy == nil {
-		return basePolicy()
-	}
-	return r.policy
 }
 
 // Kinds returns every unique dangerous rule description eligible for the allowlist.
@@ -108,9 +96,9 @@ func RemoteKinds() []string {
 	return []string{GhPrMerge, GhRelease, GhReleaseEdit, GhApiWrite, GitPushDefault, GitPushAll}
 }
 
-// Key returns a cache key capturing the reader's profile, policy pattern, and home-directory folds.
+// Key returns a cache key capturing the reader's profile, credential rules, and home-directory folds.
 func (r *Reader) Key() string {
-	parts := append([]string{r.profile, r.policyRule().String()}, r.credentials...)
+	parts := append([]string{r.profile}, r.credentials...)
 	for _, f := range slices.Concat(r.icebath, r.user) {
 		parts = append(parts, f.replacement, f.re.String(), strconv.FormatBool(f.bare), strconv.FormatBool(f.spelled))
 	}
@@ -356,7 +344,7 @@ func (r *Reader) walkDangerous(l shell.Lexer, command string, only map[string]bo
 		}
 	}
 	// Run lifecycle splice last so specific dangerous rules take precedence over quote-spliced matches.
-	if ContainsLifecycle(command, r.profile) && !each(lifecycleSplice) {
+	if (Guard{Routes: coreRoutes()}).Contains(command) && !each(lifecycleSplice) {
 		return
 	}
 	if matches(hiddenSelectors(), command) {

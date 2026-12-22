@@ -15,7 +15,6 @@ func (specs) Specs() []provider.Spec {
 	return []provider.Spec{{
 		Name:                       deepseekconfig.Name,
 		Wording:                    wording,
-		Rank:                       7,
 		Shape:                      shape,
 		EchoesReasoning:            true,
 		DisplayName:                deepseekconfig.Title,

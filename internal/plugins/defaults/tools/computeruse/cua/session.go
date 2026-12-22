@@ -204,7 +204,7 @@ func (s *session) open(ctx context.Context) error {
 		mu.Lock()
 		stuck := phase
 		mu.Unlock()
-		return fmt.Errorf("cua-driver session was not ready after %ds (stuck at %s). Run Health in /computer and check "+
+		return fmt.Errorf("cua-driver session was not ready after %ds (stuck at %s). Run /computer health and check "+
 			"the icebath log for phase timings.", int(readyTimeout.Seconds()), cmp.Or(stuck, "unknown"))
 	}
 	if got.err != nil {

@@ -1,5 +1,5 @@
 TERMUX_PKG_HOMEPAGE=https://icebath.app
-TERMUX_PKG_DESCRIPTION="A tiling agentic harness and netrunner toolkit"
+TERMUX_PKG_DESCRIPTION="A headless agentic harness and netrunner toolkit"
 TERMUX_PKG_LICENSE="MIT"
 # The package ships the notices of the third-party code the binary contains beside its own license.
 TERMUX_PKG_LICENSE_FILE="LICENSE, THIRD_PARTY_NOTICES"

@@ -15,23 +15,28 @@
     <projectSourceUrl>https://github.com/nickheyer/icebath</projectSourceUrl>
     <docsUrl>https://icebath.app</docsUrl>
     <bugTrackerUrl>https://github.com/nickheyer/icebath/issues</bugTrackerUrl>
-    <tags>agent ai cli coding-agent llm terminal tui foss cross-platform</tags>
-    <summary>A tiling agentic harness and netrunner toolkit</summary>
-    <description><![CDATA[A tiling agentic harness and netrunner toolkit for a deep dive beyond the blackwall.
+    <tags>agent ai coding-agent llm server foss cross-platform</tags>
+    <summary>A headless agentic harness and netrunner toolkit</summary>
+    <description><![CDATA[A headless agentic harness and netrunner toolkit for a deep dive beyond the blackwall.
 
-icebath runs coding and research agents in tiled terminal windows, exposes them to chat apps and external clients, and stores
-their sessions, schedules, and memory locally.
+icebath is a server that runs coding and research agents, connects them to chat apps, serves them to client programs over typed
+Connect RPCs, and stores their sessions, schedules, and memory locally.
 
 ## Installation
 
 - Downloads the Windows release archive (x64 or ARM64) from GitHub and verifies its SHA-256 checksum before extracting.
-- Adds `icebath` to `PATH` via a Chocolatey shim.
-- Run `icebath` in a new terminal; the first run configures a model.
+- Adds `icebath` to `PATH` with a Chocolatey shim.
+- Run `icebath` in a new shell to start the icebath server. It takes no arguments, serves the settings folder `%APPDATA%\icebath`
+  (or the one `ICEBATH_HOME` names), and listens on `127.0.0.1:7433` unless its `server.address` setting gives another address.
+- Connect your icebath client to it and choose a model. `/server` shows the password and the link a client on another computer
+  connects with.
+- To keep the server running in the background, send `/service install --start` from a client on this computer.
 
 ## Updating and removing
 
-Close all icebath terminals and stop the server before upgrading or uninstalling because Windows locks running executables.
-User data (settings, sessions, and keys) persists after Chocolatey uninstalls the package; run `/uninstall` inside icebath to remove it.
+Upgrading and uninstalling stop the icebath server that runs from this package, because Windows locks a running program. Uninstalling
+also removes the background service that starts this package's program. Settings, sessions, and keys stay after Chocolatey uninstalls
+the package. To remove them too, send `/uninstall data` from your icebath client before uninstalling.
 ]]></description>
     <releaseNotes>https://github.com/nickheyer/icebath/releases/tag/@TAG@</releaseNotes>
   </metadata>

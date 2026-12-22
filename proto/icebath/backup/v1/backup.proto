@@ -3,80 +3,154 @@ syntax = "proto3";
 package icebath.backup.v1;
 
 import "google/protobuf/timestamp.proto";
+import "icebath/options/v1/options.proto";
 
 // Installation backup service for signed profile archives, quick snapshots, verification, restoration, and database checks.
+//
+// Every text this service sends that can carry a name an archive chose (member names, the paths members map to, a manifest's ID,
+// version, host or key, and every sentence built around one) is one line with no escape sequences, control characters, bidirectional
+// controls or hidden tags, because an archive can come from anywhere. The fields that name a file on the server's computer for a later
+// call (Archive.path, Parked.path, Parked.staged) are sent as they are, and a client removes control characters before it shows them.
 service BackupService {
   // Lists archives in the archive directory (newest first), along with storage location and schedule status.
-  rpc Archives(ArchivesRequest) returns (ArchivesResponse);
+  rpc Archives(ArchivesRequest) returns (ArchivesResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
   // Creates a full signed backup archive, streaming progress events and ending with the resulting archive.
   rpc Create(CreateRequest) returns (stream Event);
-  // Verifies an archive or snapshot signature, file digests, and database integrity.
-  rpc Verify(VerifyRequest) returns (stream Event);
-  // Restores an archive or snapshot into the current installation after taking a safety snapshot of overwritten files.
+  // Verifies an archive, an upload or a snapshot: its signature, file digests, and database integrity.
+  rpc Verify(VerifyRequest) returns (stream Event) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Restores an archive, an upload or a snapshot into the current installation after taking a safety snapshot of overwritten files.
   rpc Restore(RestoreRequest) returns (stream Event);
-  // Deletes a backup archive created by icebath.
-  rpc Remove(RemoveRequest) returns (RemoveResponse);
-  // Deletes the oldest archives exceeding the retention count.
-  rpc Prune(PruneRequest) returns (PruneResponse);
+  // Deletes a backup archive created by icebath. A request sent again with the same request_id gets the first answer and does nothing
+  // twice.
+  rpc Remove(RemoveRequest) returns (RemoveResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Deletes the oldest archives exceeding the retention count. A request sent again with the same request_id gets the first answer and
+  // does nothing twice.
+  rpc Prune(PruneRequest) returns (PruneResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
   // Lists quick snapshots, newest first.
-  rpc Snapshots(SnapshotsRequest) returns (SnapshotsResponse);
-  // Creates a quick snapshot of all profiles and shared state.
-  rpc Snapshot(SnapshotRequest) returns (SnapshotResponse);
-  // Deletes a snapshot.
-  rpc RemoveSnapshot(RemoveSnapshotRequest) returns (RemoveSnapshotResponse);
-  // Deletes the oldest snapshots exceeding the retention count.
-  rpc PruneSnapshots(PruneSnapshotsRequest) returns (PruneSnapshotsResponse);
+  rpc Snapshots(SnapshotsRequest) returns (SnapshotsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Creates a quick snapshot of all profiles and shared state. A request sent again with the same request_id gets the first answer and
+  // does nothing twice.
+  rpc Snapshot(SnapshotRequest) returns (SnapshotResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Deletes a snapshot. A request sent again with the same request_id gets the first answer and does nothing twice.
+  rpc RemoveSnapshot(RemoveSnapshotRequest) returns (RemoveSnapshotResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Deletes the oldest snapshots exceeding the retention count. A request sent again with the same request_id gets the first answer and
+  // does nothing twice.
+  rpc PruneSnapshots(PruneSnapshotsRequest) returns (PruneSnapshotsResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
   // Previews the parts and sizes that a full backup would currently include.
-  rpc Contents(ContentsRequest) returns (ContentsResponse);
+  rpc Contents(ContentsRequest) returns (ContentsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
   // Checks feature databases for corruption and optionally repairs them from the newest valid snapshot.
   rpc Check(CheckRequest) returns (stream Event);
+  // Sends an archive on the server's computer to the client, so a client elsewhere keeps an archive it made. The first message names
+  // the file and describes the archive and carries no bytes, every following message carries the archive's next bytes (at most 1 MiB
+  // each, in order), and the last message carries the size and SHA-256 of every byte sent and no bytes. Only that last message marks
+  // the archive complete: a stream that ends without it, or with an error, left a partial file, which the client discards. The archive
+  // holds every profile's settings and, unless it was made bare, their keys, so a client saves it with mode 0600.
+  rpc Download(DownloadRequest) returns (stream DownloadResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Stores an archive a client sends from its own computer, so a client elsewhere restores an archive it holds. The client sends the
+  // archive's bytes in order (1 MiB pieces are a good size) and closes the stream, and the answer names the upload a later Verify or
+  // Restore takes in its upload field. The upload lives until expires (an hour), or until a Restore that names it succeeds, and is
+  // never backed up. At most 8 GiB, and not beyond the free space of the server's disk. A file that is not an icebath backup archive is
+  // refused and nothing of it is kept. Refusals: invalid_argument (empty, too large, not a backup archive), permission_denied (a
+  // connection held to one profile). A client that cannot send a client stream (a browser) uses UploadPart. A stream sent again with the
+  // same request_id in its first message gets the first answer and does nothing twice.
+  rpc Upload(stream UploadRequest) returns (UploadResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Stores an archive a client sends in unary calls, for a client that cannot send a client stream (a browser), with the limits and
+  // the life Upload gives an upload. The first call leaves upload empty and its answer names the upload. Every call carries the next
+  // bytes of the archive at offset, the number of bytes sent before them, and the call with last set ends the upload and answers as
+  // Upload does. A call sent again after its answer was lost is answered as it was: a part that ends where the stored bytes end is not
+  // stored twice. Any other offset is refused with invalid_argument, and an upload that is gone or expired with not_found. A request
+  // sent again with the same request_id gets the first answer and does nothing twice.
+  rpc UploadPart(UploadPartRequest) returns (UploadResponse) {
+    // The last part reads the whole archive back to check it.
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
 }
 
 message Archive {
+  // Path of the archive on the server's computer, as stored, which Verify, Restore, Remove and Download take in their path field.
   string path = 1;
+  // File name of the archive, safe to show.
   string name = 2;
   // Archive size in bytes.
   int64 size = 3;
+  // When the archive was made, from its manifest, or the file's modification time when the manifest is unreadable.
   google.protobuf.Timestamp made = 4;
   // Backup trigger reason: "hand", "schedule", or "update".
   string reason = 5;
-  // Included profile names, plus flags indicating shared state and secrets inclusion.
+  // Included profile names.
   repeated string profiles = 6;
+  // Whether the archive holds the shared state of the settings folder.
   bool shared = 7;
+  // Whether the archive holds keys and passwords.
   bool secrets = 8;
-  // Number of files and total uncompressed bytes in the archive.
+  // Number of files in the archive.
   int32 files = 9;
+  // Total uncompressed bytes in the archive.
   int64 bytes = 10;
   // Signature status: "own", "trusted", "other", "unsigned", or "forged".
   string signer = 11;
-  // Files that failed to archive (with reasons) and titles excluded by settings.
+  // Files that failed to archive, one line each with its reason.
   repeated string failed = 12;
+  // Titles of the parts the settings left out.
   repeated string left = 13;
   // Read error description, or empty if readable.
   string problem = 14;
-  // Source icebath version, host name, and signing key identifier.
+  // Version of icebath that made the archive.
   string version = 15;
+  // Name of the computer that made the archive.
   string host = 16;
+  // Public key that signed the archive, empty when it is not signed.
   string key = 17;
 }
 
 message Snapshot {
+  // Snapshot ID, the name of its folder, which Verify, Restore and RemoveSnapshot take.
   string id = 1;
+  // Label given when the snapshot was taken.
   string label = 2;
+  // When the snapshot was taken.
   google.protobuf.Timestamp made = 3;
   // Snapshot trigger reason: "snapshot" (user-requested), "schedule", "update", or "restore".
   string reason = 4;
+  // Number of files in the snapshot.
   int32 files = 5;
+  // Total bytes in the snapshot.
   int64 bytes = 6;
-  // Files that failed to snapshot (with reasons) and files skipped due to size limits.
+  // Files that failed to snapshot, one line each with its reason.
   repeated string failed = 7;
+  // Files skipped because of size limits.
   repeated string skipped = 8;
   // Signature status: "own", "trusted", "other", "unsigned", or "forged".
   string signer = 9;
   // Read error description, or empty if readable.
   string problem = 10;
-  // Included profile names and whether shared state is included.
+  // Included profile names.
   repeated string profiles = 11;
+  // Whether the snapshot holds the shared state of the settings folder.
   bool shared = 12;
 }
 
@@ -108,12 +182,26 @@ message Damage {
 
 // File from outside the icebath folder that a restore staged inside it instead of writing it to its place on this computer.
 message Parked {
-  // Path the file would take on this computer, mapped from the path it had where the backup was made.
+  // Path the file would take on the server's computer, mapped from the path it had where the backup was made, as it is: the archive
+  // chose it, so a client removes control characters before it shows it, and shows said instead.
   string path = 1;
-  // Path the restore wrote the file to instead, under restored-outside in the icebath folder, from where it can be moved by hand.
+  // Path the restore wrote the file to instead, under restored-outside in the icebath folder, from where it can be moved by hand, as it
+  // is, like path.
   string staged = 2;
   // Why the file was not put in place, as a sentence that says what to do to place it.
   string reason = 3;
+  // Where the file belongs, where it is staged and why, as one line safe to show.
+  string said = 4;
+}
+
+// Member a restore did not write as the backup holds it.
+message Kept {
+  // Member name in the backup, safe to show.
+  string member = 1;
+  // What the restore did instead: "local" (the file on this computer is one it keeps as its own, such as a lock or a key of this
+  // installation, and stayed as it was), "copy" (a symbolic link that cannot be made on this computer was replaced with a copy of the
+  // file it leads to) or "junction" (a symbolic link to a folder was replaced with a folder junction).
+  string how = 2;
 }
 
 // Streaming progress or completion event for a long-running backup operation.
@@ -128,8 +216,11 @@ message Event {
   }
 }
 
+// Count of the files a backup task has settled.
 message Progress {
+  // Files settled so far.
   int32 done = 1;
+  // Files the task settles in all.
   int32 total = 2;
 }
 
@@ -138,19 +229,22 @@ message Done {
   Archive archive = 1;
   // Signature status of the verified or restored backup: "own", "trusted", "other", "unsigned", or "forged".
   string signer = 2;
-  // Verification errors or restore write failures, one sentence per item.
+  // Verification errors or restore write failures, one line per item, each safe to show.
   repeated string problems = 3;
-  // Count of restored files and list of existing local files preserved (with reasons).
+  // Count of restored files.
   int32 written = 4;
-  repeated string kept = 5;
+  // Members the restore did not write as the backup holds them: local files it left as they were, and links it replaced.
+  repeated Kept kept = 5;
   // Pre-restore safety snapshot ID created for rollback.
   string undo = 6;
   // Descriptions of stores containing fewer records after restoration.
   repeated string fewer = 7;
-  // Active terminal sessions on target profiles that blocked restoration until retried with others=true.
+  // Windows of other clients that have the target profiles open, which kept the restore from writing anything until it is sent again
+  // with others set.
   int32 windows = 8;
-  // Indicates restoration stopped due to an untrusted or missing signature until retried with trust=true; key is empty if unsigned.
+  // Indicates restoration stopped due to an untrusted or missing signature until retried with trust=true.
   bool untrusted = 9;
+  // Public key that signed the untrusted backup, safe to show, or empty when it is not signed.
   string key = 10;
   // Corrupted databases detected and their repair results.
   repeated Damage damage = 11;
@@ -159,6 +253,11 @@ message Done {
   // Files from outside the icebath folder that the restore staged instead of putting in place, because the backup is not signed by a
   // trusted key or no feature on this computer uses that path.
   repeated Parked parked = 13;
+  // Sentence that says which links the restore replaced with copies or junctions because symbolic links cannot be made on this
+  // computer, and what to do about it, or empty when it replaced none.
+  string relinked = 14;
+  // Sentence that heads the list of parked files and says how to place one by hand, or empty when nothing was parked.
+  string staging = 15;
 }
 
 message ArchivesRequest {}
@@ -186,17 +285,23 @@ message CreateRequest {
   string output = 4;
 }
 
+// What to verify: exactly one of path, snapshot and upload, else invalid_argument.
 message VerifyRequest {
-  // Archive file path or snapshot ID.
+  // Archive on the server's computer: a path, a file name in the archive folder, or its number in the Archives list.
   string path = 1;
+  // Snapshot ID or its number in the Snapshots list.
   string snapshot = 2;
+  // Upload ID that Upload or UploadPart answered. Verifying an upload keeps it.
+  string upload = 3;
 }
 
+// What to restore, exactly one of path, snapshot and upload (else invalid_argument), and how.
 message RestoreRequest {
-  // Archive file path or snapshot ID.
+  // Archive on the server's computer: a path, a file name in the archive folder, or its number in the Archives list.
   string path = 1;
+  // Snapshot ID or its number in the Snapshots list.
   string snapshot = 2;
-  // Profile names to restore; defaults to all profiles in the backup if empty.
+  // Profile names to restore. Empty: all profiles in the backup.
   repeated string profiles = 3;
   // Skips restoring shared state when true.
   bool alone = 4;
@@ -204,14 +309,79 @@ message RestoreRequest {
   string as = 5;
   // Confirms restoring an unsigned backup or one signed by another installation.
   bool trust = 6;
-  // Allows overwriting profile files while terminal sessions are active on those profiles.
+  // Allows overwriting profile files while windows of other clients have those profiles open.
   bool others = 7;
   // Restores only shared state and skips individual profile directories.
   bool common = 8;
+  // Upload ID that Upload or UploadPart answered. A restore that writes the backup removes the upload, and one that stops to ask for
+  // trust or others keeps it for the request sent again.
+  string upload = 9;
+}
+
+// Which archive Download sends.
+message DownloadRequest {
+  // Archive on the server's computer: a path, a file name in the archive folder, or its number in the Archives list. It must be an
+  // icebath backup archive.
+  string path = 1;
+}
+
+// One message of a Download stream.
+message DownloadResponse {
+  // Next bytes of the archive, at most 1 MiB, in order. Empty in the first and the last message.
+  bytes chunk = 1;
+  // Base name of the archive file, ending in .zip, set in the first message only.
+  string file_name = 2;
+  // The archive as Archives describes it, set in the first message only.
+  Archive archive = 3;
+  // Number of bytes sent, set in the last message only, which alone marks the archive complete.
+  int64 size = 4;
+  // Lowercase hexadecimal SHA-256 of the bytes sent, set in the last message only.
+  string sha256 = 5;
+}
+
+// One message of an Upload stream.
+message UploadRequest {
+  // Next bytes of the archive, in order.
+  bytes chunk = 1;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 2;
+}
+
+// One part of an archive a client sends with UploadPart.
+message UploadPartRequest {
+  // Upload ID the first call answered. Empty in the first call, which starts the upload.
+  string upload = 1;
+  // Number of the archive's bytes sent before chunk.
+  int64 offset = 2;
+  // Next bytes of the archive.
+  bytes chunk = 3;
+  // Ends the upload: the server checks that the stored bytes are an icebath backup archive and answers as Upload does.
+  bool last = 4;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 5;
+}
+
+// An archive a client sent, stored on the server's computer for a later Verify or Restore.
+message UploadResponse {
+  // Upload ID that VerifyRequest.upload and RestoreRequest.upload take.
+  string upload = 1;
+  // Bytes stored. A client compares it with what it sent.
+  int64 size = 2;
+  // Lowercase hexadecimal SHA-256 of the bytes stored, set once the upload ended. A client compares it with what it sent.
+  string sha256 = 3;
+  // Unix time in seconds after which the upload is removed if no Restore used it.
+  int64 expires = 4;
+  // The uploaded archive as Archives describes it (its profiles, signer and any problem reading it), set once the upload ended.
+  Archive archive = 5;
 }
 
 message RemoveRequest {
   string path = 1;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 2;
 }
 
 message RemoveResponse {}
@@ -219,6 +389,9 @@ message RemoveResponse {}
 message PruneRequest {
   // Archives to retain per trigger reason; uses configured retention count when zero.
   int32 keep = 1;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 2;
 }
 
 message PruneResponse {
@@ -235,6 +408,9 @@ message SnapshotsResponse {
 
 message SnapshotRequest {
   string label = 1;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 2;
 }
 
 message SnapshotResponse {
@@ -244,6 +420,9 @@ message SnapshotResponse {
 
 message RemoveSnapshotRequest {
   string id = 1;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 2;
 }
 
 message RemoveSnapshotResponse {}
@@ -251,6 +430,9 @@ message RemoveSnapshotResponse {}
 message PruneSnapshotsRequest {
   // Snapshots to retain; uses configured retention count when zero.
   int32 keep = 1;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 2;
 }
 
 message PruneSnapshotsResponse {

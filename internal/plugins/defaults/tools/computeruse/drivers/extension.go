@@ -6,7 +6,6 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
-	"io"
 	"strings"
 	"sync"
 	"time"
@@ -81,45 +80,27 @@ func (c *Catalog) extension(e *extensions.Extension, key, name string, spec *com
 		},
 		Open: func(cfg *config.Config, session, mode string) (Backend, error) {
 			if unset := extensions.Unset(cfg, needs); unset != "" {
-				return nil, fmt.Errorf("The %s computer use driver from the %s extension needs %s to be set. Set it on the extension's page in "+
-					"/extensions.", title, e.Title(), unset)
+				return nil, fmt.Errorf("The %s computer use driver from the %s extension needs %s to be set. Set it in the profile's .env, or "+
+					"fill it from a secret store with /secrets set.", title, e.Title(), unset)
 			}
 			return &remote{site: at, config: cfg, session: session, mode: mode}, nil
+		},
+		Running: func(cfg *config.Config) bool {
+			_, running := at.running(cfg)
+			return running
 		}}
 	if spec.GetDoctor() {
-		d.Doctor = func(ctx context.Context, cfg *config.Config, say cua.Say, out io.Writer, include, skip []string, asJSON bool) (int, error) {
+		d.Doctor = func(ctx context.Context, cfg *config.Config, include, skip []string) (*computerusev1.DoctorResponse, error) {
 			var report computerusev1.DriverReport
-			if err := at.call(ctx, cfg, &computerusev1.DriverDoctor{Include: include, Skip: skip, Json: asJSON}, &report, openLimit); err != nil {
-				say(fmt.Sprintf("The %s driver could not run its health checks: %v", d.Title, err), cua.Bad)
-				return 2, nil
+			if err := at.call(ctx, cfg, &computerusev1.DriverDoctor{Include: include, Skip: skip}, &report, openLimit); err != nil {
+				return &computerusev1.DoctorResponse{Driver: name, Verdict: computerusev1.Verdict_VERDICT_UNAVAILABLE,
+					Problem: "The " + title + " driver could not run its health checks. " + strs.Full(err.Error())}, nil
 			}
-			for _, line := range report.GetLines() {
-				say(line.GetText(), toneOf(line.GetTone()))
-			}
-			if text := report.GetOut(); text != "" {
-				fmt.Fprint(out, text)
-			}
-			return int(report.GetExitCode()), nil
+			return &computerusev1.DoctorResponse{Driver: name, Verdict: report.GetVerdict(), Checks: report.GetChecks(),
+				Problem: report.GetProblem(), Fixes: report.GetFixes(), ProgramVersion: report.GetVersion()}, nil
 		}
 	}
 	return d
-}
-
-// toneOf returns the display tone of a driver report line.
-func toneOf(tone computerusev1.Tone) cua.Tone {
-	switch tone {
-	case computerusev1.Tone_TONE_STEP:
-		return cua.Step
-	case computerusev1.Tone_TONE_GOOD:
-		return cua.Good
-	case computerusev1.Tone_TONE_WARN:
-		return cua.Warn
-	case computerusev1.Tone_TONE_BAD:
-		return cua.Bad
-	case computerusev1.Tone_TONE_DIM:
-		return cua.Dim
-	}
-	return cua.Plain
 }
 
 // site locates one driver registration of an extension.

@@ -67,8 +67,8 @@ func TestEndedSkipsSweepWhileProfileIsHeld(t *testing.T) {
 	if err := os.WriteFile(testFile, []byte("scratch"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, tracked, err := tidy.Track(t.Context(), cfg, testFile, cleanup.Test, "test", "s1", ""); err != nil || !tracked {
-		t.Fatalf("Track() = (tracked=%v, err=%v), want true, nil", tracked, err)
+	if tracked, err := tidy.Track(t.Context(), cfg, testFile, cleanup.Test, "test", "s1", ""); err != nil || !tracked.Fresh {
+		t.Fatalf("Track() = (tracked=%v, err=%v), want true, nil", tracked.Fresh, err)
 	}
 
 	p := &points{cleanup: tidy, runs: nested, calls: map[call]before{}, tested: map[string]bool{"s1": true}, kinds: map[string]kind{}}

@@ -90,3 +90,11 @@ func (p *Profiles) Boot() Boot {
 	defer p.mu.Unlock()
 	return p.boot
 }
+
+// Keep records what the process found out about the account it runs as for a server that prepares and switches nothing, such as one a
+// program runs in its own process, so its doctor check and status report tell the container facts as Hand records them.
+func (p *Profiles) Keep(boot Boot) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.boot = boot
+}

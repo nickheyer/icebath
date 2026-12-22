@@ -8,6 +8,7 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/gateway/access"
+	accessconfig "github.com/nickheyer/icebath/v2/internal/gateway/access/config"
 	connectorserver "github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/connector/server"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 	"github.com/nickheyer/icebath/v2/internal/slash"
@@ -65,6 +66,6 @@ func (c commands) admits(ctx context.Context, call *slash.Call, verb string) err
 		return nil
 	}
 	return errors.New("/connector " + verb + " changes which chat accounts reach this agent, so from a chat app only approvers in a " +
-		"direct chat with the bot can run it. Open icebath on your computer and run /connector " + verb + ", or add yourself to " +
-		"Approvers in chat app settings.")
+		"direct chat with the bot can run it. Run /connector " + verb + " in your icebath client, or add yourself to the approvers " +
+		"with /settings " + accessconfig.Admins + ".")
 }

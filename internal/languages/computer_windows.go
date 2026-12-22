@@ -2,14 +2,14 @@ package languages
 
 import "golang.org/x/sys/windows"
 
-// system returns the user's primary Windows UI language.
-func system() string {
+// systems returns the user's Windows UI languages, most preferred first.
+func systems() []string {
 	languages, err := windows.GetUserPreferredUILanguages(windows.MUI_LANGUAGE_NAME)
-	if err != nil || len(languages) == 0 {
-		return ""
+	if err != nil {
+		return nil
 	}
-	return languages[0]
+	return languages
 }
 
 // direct queries the Windows UI language API without spawning an external process.
-func direct() string { return system() }
+func direct() string { return first(systems()) }

@@ -22,6 +22,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/rs/zerolog/log"
 
+	speechconfig "github.com/nickheyer/icebath/v2/internal/speech/config"
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
 
@@ -185,7 +186,8 @@ func (c OpenAI) Transcription(ctx context.Context, path string, fields [][2]stri
 func (c OpenAI) send(ctx context.Context, path, kind, accept string, payload []byte, headers map[string]string) (*http.Response, error) {
 	base := strings.TrimRight(strings.TrimSpace(c.BaseURL), "/")
 	if base == "" {
-		return nil, errors.New("This speech service has no address. Set its Address in Settings › Voice.")
+		return nil, errors.New("This speech service has no address. Set its base_url in /settings " + speechconfig.TTS + " or /settings " +
+			speechconfig.STT + ".")
 	}
 	endpoint := base + "/" + path
 	timeout := cmp.Or(c.Timeout, 600*time.Second)

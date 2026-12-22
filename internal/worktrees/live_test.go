@@ -22,7 +22,7 @@ func TestTreesAreKeptForTheInputsOfTheirSessions(t *testing.T) {
 	dir := t.TempDir()
 	cfg := config.New(dir)
 	host := sessions.New(cfg, nil)
-	self, err := running.Join(dir, running.Process{Purpose: running.AsCommand})
+	self, err := running.Join(dir, running.Process{Purpose: running.AsEmbedded})
 	if err != nil {
 		t.Fatal(err)
 	}

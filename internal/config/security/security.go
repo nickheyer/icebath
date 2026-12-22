@@ -285,15 +285,16 @@ func report(cfg *config.Config, w written, source config.Source, decides string)
 	}
 	out := security.Finding{Key: w.key, Severity: security.Medium,
 		Title: "A key is stored in " + where + ", which is not a secret setting",
-		About: "Non-secret settings appear in the UI and /settings, are included in exports and backups, and can be read by agent " +
-			"tools."}
+		About: "Settings that are not secret are shown unmasked by /settings and every icebath client, are included in exports and " +
+			"backups, and can be read by agent tools."}
 	if w.declared {
 		out.Severity = security.Low
 		out.Title = "The key for " + where + " is stored in " + place
-		out.About = carried + "; keys belong in the keys file."
+		out.About = carried + ", so keys belong in the keys file."
 	}
 	via := cfg
-	if source == config.FromEnvironment {
+	// A launch variable overrides the copy only while it is set, and the copy applies again once the variable is removed.
+	if source == config.FromEnvironment && !config.LaunchOnly(decides) {
 		out.About += " " + decides + " overrides " + w.setting.Title + " for this profile, so the copy in " + place + " is unused."
 		readers := reading(cfg, w.setting)
 		if len(readers) == 0 {
@@ -315,8 +316,9 @@ func report(cfg *config.Config, w written, source config.Source, decides string)
 		}
 		via = cfg.In(readers[0])
 	}
-	// Whole settings with a declared env variable use that variable; all others derive one via credential.Variable.
-	reads := len(w.path) == 0 && len(w.setting.Env) > 0 && config.EnvName(w.setting.Env[0])
+	// A whole setting with a declared env variable uses that variable, and every other one derives one with credential.Variable.
+	// A launch variable is never written to a keys file, so the setting it names gets a variable of its own, as Hold gives it.
+	reads := len(w.path) == 0 && len(w.setting.Env) > 0 && config.EnvName(w.setting.Env[0]) && !config.LaunchOnly(w.setting.Env[0])
 	name := credential.Variable(via.Key(w.key))
 	if reads {
 		name = w.setting.Env[0]
@@ -393,7 +395,8 @@ func move(via *config.Config, w written, place string) (string, error) {
 	if err := replace(via, w, held.Kept); err != nil {
 		return "", errors.Join(err, restore(via, held, before))
 	}
-	said := fmt.Sprintf("Saved key in %s as %s; %s now references ${%s}.", envs(via, held.Profiles), held.Variable, w.key, held.Variable)
+	said := fmt.Sprintf("Saved key in %s as %s, and %s references ${%s} in its place.", envs(via, held.Profiles), held.Variable, w.key,
+		held.Variable)
 	if held.Kept == nil {
 		said = fmt.Sprintf("Saved key in %s as %s (for %s) and removed it from %s.", envs(via, held.Profiles), held.Variable,
 			w.setting.Title, place)
@@ -410,7 +413,7 @@ func drop(cfg *config.Config, w written, place, decides string) (string, error) 
 	if err := replace(cfg, w, nil); err != nil {
 		return "", err
 	}
-	return "Removed the key from " + place + "; " + decides + " still sets " + w.setting.Title + ".", nil
+	return "Removed the key from " + place + ", and " + decides + " still sets " + w.setting.Title + ".", nil
 }
 
 // replace atomically updates w.key to with if its stored value still matches w.text.

@@ -16,16 +16,16 @@ var ProtectedStores = []string{"sessions.db", "state.db", "sessions"}
 
 // ownStores lists icebath's own credential stores in a profile or icebath folder, as slash-separated paths relative to it: sign-ins and
 // their lock, the keys files, webhook secrets, a credentials file, MCP sign-in tokens, paired chat users, the credential vault and its
-// files, the egress proxy's key and token, the copied browser profile, the web app's sign-ins, the server's state, and the records icebath
-// keeps about each extension, such as its sign-ins.
+// files, the egress proxy's key and token, the copied browser profile, the web app's sign-ins, the server each profile's clients use on
+// this computer with its password (internal/remote), and the records icebath keeps about each extension, such as its sign-ins.
 var ownStores = []string{"auth.json", "auth.lock", ".env", ".op.env", "webhook_subscriptions.json", "credentials", "mcp-tokens", "pairing",
 	"vault", "vault/vault.key", "vault/vault.json.enc", "vault/vault.keyref", "proxy/ca.key", "proxy/management.token", "browser-profile",
-	"webapp", "server.bin", "extension-state"}
+	"webapp", "server.json", "extension-state"}
 
 // placedStores are the stores of ownStores whose names are common outside icebath (a vault, webapp or browser profile folder in a
-// project, a server.bin build output, an extension's state folder in a project that makes one), so only their place in an icebath folder
-// makes them stores. The vault's own files mark it wherever it sits.
-var placedStores = []string{"vault", "browser-profile", "webapp", "server.bin", "extension-state"}
+// project, the server.json another program keeps, an extension's state folder in a project that makes one), so only their place in an
+// icebath folder makes them stores. The vault's own files mark it wherever it sits.
+var placedStores = []string{"vault", "browser-profile", "webapp", "server.json", "extension-state"}
 
 // homeStores lists where command-line tools keep credentials in a home folder, on every system, as slash-separated paths relative to
 // it: SSH and GPG keys, password files of network tools and databases, git and package registry tokens, the folders of cloud,

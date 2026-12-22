@@ -133,6 +133,6 @@ func blocker(m Memory, need int) string {
 	if m.Limit > 0 {
 		limit = " of " + strs.Counted(float64(m.Limit), "MB")
 	}
-	return fmt.Sprintf("Not enough free memory for the agent desktop: %s free%s, %s required. Free some memory or lower Memory in /desktop.",
-		strs.Counted(float64(m.Available), "MB"), limit, strs.Counted(float64(need), "MB"))
+	return fmt.Sprintf("Not enough free memory for the agent desktop: %s free%s, %s required. Free some memory, or lower %s.",
+		strs.Counted(float64(m.Available), "MB"), limit, strs.Counted(float64(need), "MB"), bdconfig.MinFreeMemory)
 }

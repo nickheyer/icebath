@@ -30,7 +30,7 @@ const (
 	CloseView = "close_terminal"
 )
 
-// Group heading for terminal tools in the UI.
+// Group the terminal tools are listed under.
 const group = "Terminal"
 
 type registrant struct {
@@ -90,6 +90,7 @@ func (r *registrant) Tools() []tools.Def {
 			Fit:            fit,
 			Sandboxed:      true,
 			Handler:        r.terminal,
+			Returns:        tools.Shape(result{}),
 			Check:          func(env *tools.Env) bool { return r.host.CheckFor(env) == nil },
 			Lacks:          r.lacks,
 			MaxResultChars: 100_000,
@@ -125,6 +126,7 @@ func (r *registrant) Tools() []tools.Def {
 			Schema:    processSchema(),
 			Sandboxed: true,
 			Handler:   r.process,
+			Returns:   processReturns(),
 			Effect:    tools.Mutates,
 			Fallible:  true,
 			Polls:     true,
@@ -148,6 +150,7 @@ func (r *registrant) Tools() []tools.Def {
 			Schema:    closeViewSchema(),
 			Sandboxed: true,
 			Handler:   r.closeView,
+			Returns:   tools.Shape(terminal.Report{}),
 			// Offered only while a client follows a background process of the profile, since there is no view to close otherwise, and
 			// from the moment one does.
 			Check:  func(env *tools.Env) bool { return r.host.Jobs.Shown(env.Config) },
@@ -311,6 +314,16 @@ func (r *registrant) lacks(env *tools.Env) string {
 		return err.Error()
 	}
 	return ""
+}
+
+// processReturns is the shape of a process_manage result: the report on one background process (terminal.Report, which also holds the
+// handoff action's fields), or every background process of the session under processes for the list action.
+func processReturns() map[string]any {
+	shape := tools.Shape(terminal.Report{})
+	properties, _ := shape["properties"].(map[string]any)
+	properties["processes"] = map[string]any{"type": "array", "items": tools.Shape(terminal.Report{}),
+		"description": "Every background process the session may act on, for the list action."}
+	return shape
 }
 
 // Groups registers the Terminal settings group.

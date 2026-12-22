@@ -1536,3 +1536,45 @@ func TestFollowSwitchesDatabaseWithoutStallingUsageWrites(t *testing.T) {
 		}
 	})
 }
+
+// A read of one session waits only for the usage queued for that session: a session with nothing queued is read at once while
+// another session's usage cannot land, and that usage lands once the queue drains. A listing that names its sessions waits for theirs.
+func TestASessionWaitsOnlyForItsOwnUsage(t *testing.T) {
+	t.Parallel()
+	st := usageStore(t)
+	held, other := usageSession(t, st, ""), usageSession(t, st, "")
+	parkUsage(t, st)
+	queue(t, st, held, usageCall(routeA, 5, 1, 1, 0.01))
+	// A batch in flight keeps the queue from draining until the test lets it.
+	st.usage.mu.Lock()
+	st.usage.busy = true
+	st.usage.mu.Unlock()
+	if !st.flushUsageOf(t.Context(), other, time.Hour) {
+		t.Error("a session with no usage queued waited for another session's usage")
+	}
+	if !st.flushUsageOfSessions(t.Context(), []string{other}, time.Hour) {
+		t.Error("a listing of a session with no usage queued waited for another session's usage")
+	}
+	if st.flushUsageOf(t.Context(), held, time.Millisecond) {
+		t.Error("a session's queued usage landed while the queue could not drain")
+	}
+	if st.flushUsageOfSessions(t.Context(), []string{other, held}, time.Millisecond) {
+		t.Error("a listing named a session whose usage was queued and did not wait for it")
+	}
+	st.usage.mu.Lock()
+	st.usage.busy = false
+	st.usage.wake()
+	st.usage.mu.Unlock()
+	if !st.flushUsageOf(t.Context(), held, time.Minute) {
+		t.Fatal("a session's queued usage did not land once the queue drained")
+	}
+	if got := accountOf(t, st, held); !strings.HasPrefix(got, "5|1|0|0|0|1|") {
+		t.Errorf("the session's usage after the drain = %s", got)
+	}
+	st.usage.mu.Lock()
+	left := len(st.usage.pending)
+	st.usage.mu.Unlock()
+	if left != 0 {
+		t.Errorf("%d sessions are still listed as having usage queued after the drain", left)
+	}
+}

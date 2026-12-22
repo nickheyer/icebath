@@ -12,7 +12,7 @@ import (
 )
 
 // icebathNpmrc returns icebath's own npmrc in home when it exists, or "". As npm's user configuration it replaces ~/.npmrc for the npm
-// icebath runs; the two never merge.
+// icebath runs, and the two never merge.
 func icebathNpmrc(home string) string {
 	if home == "" {
 		return ""
@@ -90,7 +90,7 @@ func iniUnsafe(raw string) string {
 	return strings.TrimSpace(b.String())
 }
 
-// npmrcExpand expands ${VAR} in text; ${VAR?} of an unset variable is empty. It reports false when a plain ${VAR} is unset, because npm
+// npmrcExpand expands ${VAR} in text, where ${VAR?} of an unset variable is empty. It reports false when a plain ${VAR} is unset, because npm
 // would keep the literal reference, which nothing can use.
 func npmrcExpand(text string, env httpx.Env) (string, bool) {
 	unset := false
@@ -116,7 +116,7 @@ func npmrcExpand(text string, env httpx.Env) (string, bool) {
 
 // readNpmrc returns the top-level settings of an npmrc as npm hands them to scripts: everything under a [section] is ignored, true,
 // false, null, and a bare key read as "true", "", "", and "true", and ${VAR} references are expanded. Array lines (key[]=), entries
-// naming an unset variable, and entries no child environment can carry are left out; a missing or unreadable file reads as empty.
+// naming an unset variable, and entries no child environment can carry are left out. A missing or unreadable file reads as empty.
 func readNpmrc(path string, env httpx.Env) map[string]string {
 	data, err := os.ReadFile(path)
 	if err != nil {

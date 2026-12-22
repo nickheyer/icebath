@@ -45,6 +45,20 @@ func (s *Sessions) Naming(places func() []tools.Place) {
 	s.insight.named = places
 }
 
+// SourceTitle returns the title of the source the server runs work from under the name source, such as a chat platform, or "" when no
+// such source has that name.
+func (s *Sessions) SourceTitle(source string) string {
+	if s.insight.named == nil {
+		return ""
+	}
+	for _, place := range s.insight.named() {
+		if strings.EqualFold(place.Name, source) {
+			return place.Title
+		}
+	}
+	return ""
+}
+
 // Insights aggregates usage, cost, tool, skill, and timing statistics for profile sessions started within the last days (optionally filtered by source).
 func (s *Sessions) Insights(ctx context.Context, store Store, cfg *config.Config, days int, source string) (insights.Report, error) {
 	days, source = max(days, 1), s.placeOf(source)

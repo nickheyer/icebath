@@ -350,7 +350,7 @@ func evaluate(spec Spec, run *Run) map[string]any {
 		return map[string]any{"action": hooks.Block, "message": message}
 	}
 	if code != 0 {
-		log.Warn().Msgf("shell hook exited %d (event=%s command=%s); stderr=%s", code, spec.Event, spec.Written, limited)
+		log.Warn().Msgf("shell hook exited %d (event=%s command=%s stderr=%s)", code, spec.Event, spec.Written, limited)
 	}
 	stdout := strings.TrimSpace(run.Stdout)
 	var parsed map[string]any

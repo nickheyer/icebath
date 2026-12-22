@@ -866,7 +866,7 @@ func (p *pool) managedLauncher(ctx context.Context, command string) (string, []s
 	dirs = slices.DeleteFunc(dirs, func(dir string) bool { return dir == "" })
 	executable := packages.Which(command, strings.Join(dirs, string(os.PathListSeparator)))
 	if executable == "" {
-		return "", nil, false, fmt.Errorf("Managed %s binary is missing from %s. Run Check in /programs to reinstall it.", command,
+		return "", nil, false, fmt.Errorf("Managed %s binary is missing from %s. /programs check %s reinstalls it.", command, name,
 			name)
 	}
 	return executable, dirs, true, nil

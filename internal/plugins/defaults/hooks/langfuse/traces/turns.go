@@ -89,6 +89,7 @@ func (t *Traces) begin(ctx context.Context, cfg *config.Config, target Target, b
 		open.root = sub.obs.child("Subagent turn", "chain", input, metadata)
 		open.trace = sub.obs.trace
 		t.turns[key] = open
+		t.moved(profile)
 		return open
 	}
 	tags, attributes := t.tagged(ctx, profile, b.session, b.platform)
@@ -106,6 +107,7 @@ func (t *Traces) begin(ctx context.Context, cfg *config.Config, target Target, b
 	open.root = &observation{profile: profile, trace: tr, id: spanID(), parent: spanID(), name: turnName, kind: "chain", start: now, root: true,
 		input: input, metadata: metadata}
 	t.turns[key] = open
+	t.moved(profile)
 	say(target, profile, "started trace for turn "+key)
 	return open
 }
@@ -519,6 +521,7 @@ func (t *Traces) SubagentStarted(ctx context.Context, cfg *config.Config, target
 			input: content{s.Goal}, metadata: metadata}
 	}
 	t.subagents[child] = &subagent{obs: o, started: time.Now()}
+	t.moved(o.profile)
 }
 
 // SubagentStopped closes a subagent observation and any remaining child turns.
@@ -593,6 +596,7 @@ func (t *Traces) HelperAsked(ctx context.Context, cfg *config.Config, target Tar
 		o.start = started
 	}
 	t.helpers[key] = o
+	t.moved(o.profile)
 }
 
 // HelperAnswered closes an auxiliary model generation span.

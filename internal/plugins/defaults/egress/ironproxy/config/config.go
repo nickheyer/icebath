@@ -51,9 +51,3 @@ const (
 
 // DefaultTunnelPort is the default proxy tunnel port (plain HTTP uses port+1, management uses port+2).
 const DefaultTunnelPort = 9090
-
-// Proxy identifies the key proxy picker.
-const Proxy = "proxy"
-
-// Options lists key proxy settings besides Enabled.
-var Options = []string{Enforce, Source, Fallback, AutoInstall, TunnelPort, ExtraHosts, DenyCIDRs}

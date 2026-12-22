@@ -1,6 +1,7 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -287,6 +288,13 @@ func (a *Agent) subagentsOf(ctx context.Context, r *run, session string) *agentv
 		out.Subagents = append(out.Subagents, c.listed())
 		live[c.id] = true
 	}
+	// Running subagents come before queued ones, each in spawn order.
+	slices.SortStableFunc(out.Subagents, func(x, y *agentv1.LiveSubagent) int {
+		return cmp.Compare(rankOf(x.GetStatus()), rankOf(y.GetStatus()))
+	})
+	r.mu.Lock()
+	out.Current = r.fanout.current(r.sessionID())
+	r.mu.Unlock()
 	out.Failed = a.async.failed(ctx, settings, session, lineage)
 	for _, w := range a.waitingChildren(ctx, settings.Profile(), session, lineage) {
 		if !live[w.id] {
@@ -442,17 +450,15 @@ func (treeFolders) Leaves(cfg *config.Config) []sessions.Artifacts {
 	return []sessions.Artifacts{{Dir: treesRoot(cfg, cfg.Profile()), Folders: []sessions.Filename{treeFolder}}}
 }
 
-// SaveTree persists a finished spawn tree for session, updating any existing entry with the same timestamp.
-func (a *Agent) SaveTree(session string, tree *agentv1.SpawnTree) (string, error) {
-	r, err := a.run(session)
-	if err != nil {
-		return "", err
-	}
-	return a.saveTree(r, session, tree)
+// saveTree writes the finished spawn tree to the session's current profile directory, falling back to r's profile if the store is unreadable.
+// Only the server writes spawn trees: the fan-out of each reply is saved when it ends (spawntrees.go).
+func (a *Agent) saveTree(r *run, session string, tree *agentv1.SpawnTree) (string, error) {
+	// Read r's profile before taking the write lock so profile moves serialize cleanly.
+	return a.saveTreeIn(r.profileName(), session, tree)
 }
 
-// saveTree writes the finished spawn tree to the session's current profile directory, falling back to r's profile if the store is unreadable.
-func (a *Agent) saveTree(r *run, session string, tree *agentv1.SpawnTree) (string, error) {
+// saveTreeIn is saveTree for a caller that already read the profile of the session's run, such as one holding the run's lock.
+func (a *Agent) saveTreeIn(profile, session string, tree *agentv1.SpawnTree) (string, error) {
 	if len(tree.GetSubagents()) == 0 {
 		return "", connect.NewError(connect.CodeInvalidArgument, "There were no subagents, so nothing was saved.")
 	}
@@ -460,8 +466,6 @@ func (a *Agent) saveTree(r *run, session string, tree *agentv1.SpawnTree) (strin
 		return "", connect.NewError(connect.CodeInvalidArgument, "This session id can't be a folder name in the spawn-trees folder, so the subagent "+
 			"tree was not saved.")
 	}
-	// Read r's profile before taking the write lock so profile moves serialize cleanly.
-	profile := r.profileName()
 	// Serialize against profile moves and write into the session's latest profile directory.
 	defer a.sessions.Writing()()
 	if store, err := a.store(); err == nil {
@@ -750,7 +754,7 @@ func (a *Agent) LoadTree(profile, path string) (*agentv1.SpawnTree, error) {
 func maxSpawnDepth(settings *config.Config) int {
 	n := settings.GetInt(delegationconfig.MaxSpawnDepth)
 	if n < 1 {
-		log.Warn().Msgf("subagent depth %d is below the floor 1; using 1", n)
+		log.Warn().Msgf("Subagent depth %d is below the floor 1, so 1 is used", n)
 		return 1
 	}
 	return n
@@ -769,63 +773,73 @@ func (s *service) Subagents(ctx context.Context, request *agentv1.SubagentsReque
 	return s.agent.subagentsOf(ctx, r, r.sessionID()), nil
 }
 
-// Interrupt stops a live subagent or dismisses a waiting auto-resume, using the store when another process owns the session.
+// Interrupt stops a live subagent or dismisses a waiting auto-resume, using the store when another process owns the session, once per
+// request ID.
 func (s *service) Interrupt(ctx context.Context, request *agentv1.InterruptRequest) (*agentv1.InterruptResponse, error) {
-	session, crossed, err := s.agent.currentSession(ctx, request.GetProfile(), request.GetSessionId())
-	if err != nil {
-		return nil, err
-	}
-	if crossed {
-		return nil, continuedElsewhere()
-	}
-	id := session.GetId()
-	r := s.agent.serving(ctx, id)
-	if r == nil {
-		// Stopping a subagent or dismissing a pending resume for an unheld session follows the same ownership checks as ending it.
-		if err := s.agent.mayEndUnheld(ctx, id, server.WindowID(ctx)); err != nil {
-			return nil, err
-		}
-		found, outcome := s.agent.dismissSubagent(ctx, session.GetProfile(), id, s.agent.ancestry(ctx, id), request.GetSubagentId())
-		return &agentv1.InterruptResponse{Found: found, Outcome: outcome}, nil
-	}
-	if r.profileName() != session.GetProfile() {
-		return nil, continuedElsewhere()
-	}
-	r, err = s.agent.gate(ctx, request.GetProfile(), r.sessionID())
-	if err != nil {
-		return nil, err
-	}
-	found, outcome := s.agent.interruptRun(ctx, r, request.GetSubagentId())
-	return &agentv1.InterruptResponse{Found: found, Outcome: outcome}, nil
+	return once(ctx, s.agent, &s.keyed.interrupt, request.GetProfile(), request.GetRequestId(),
+		[]string{request.GetSessionId(), request.GetSubagentId()}, func(ctx context.Context) (*agentv1.InterruptResponse, error) {
+			session, crossed, err := s.agent.currentSession(ctx, request.GetProfile(), request.GetSessionId())
+			if err != nil {
+				return nil, err
+			}
+			if crossed {
+				return nil, continuedElsewhere()
+			}
+			id := session.GetId()
+			r := s.agent.serving(ctx, id)
+			if r == nil {
+				// Stopping a subagent or dismissing a pending resume for an unheld session follows the same ownership checks as ending it.
+				if err := s.agent.mayEndUnheld(ctx, id, server.WindowID(ctx)); err != nil {
+					return nil, err
+				}
+				found, outcome := s.agent.dismissSubagent(ctx, session.GetProfile(), id, s.agent.ancestry(ctx, id), request.GetSubagentId())
+				return &agentv1.InterruptResponse{Found: found, Outcome: outcome}, nil
+			}
+			if r.profileName() != session.GetProfile() {
+				return nil, continuedElsewhere()
+			}
+			r, err = s.agent.gate(ctx, request.GetProfile(), r.sessionID())
+			if err != nil {
+				return nil, err
+			}
+			found, outcome := s.agent.interruptRun(ctx, r, request.GetSubagentId())
+			return &agentv1.InterruptResponse{Found: found, Outcome: outcome}, nil
+		})
 }
 
-// Steer sends steering guidance to the active reply, rejecting the call when another process owns the session.
+// Steer sends steering guidance to the active reply, rejecting the call when another process owns the session, once per request ID.
 func (s *service) Steer(ctx context.Context, request *agentv1.SteerRequest) (*agentv1.SteerResponse, error) {
 	request.Text = pasted.Sanitize(request.GetText())
-	session, crossed, err := s.agent.currentSession(ctx, request.GetProfile(), request.GetSessionId())
-	if err != nil {
-		return nil, err
-	}
-	if crossed {
-		return nil, continuedElsewhere()
-	}
-	id := session.GetId()
-	r := s.agent.serving(ctx, id)
-	if r == nil {
-		if err := s.agent.elsewhere(id); err != nil {
-			return nil, err
-		}
-		return &agentv1.SteerResponse{Reason: "No reply is running, so there is nothing to steer. Send the text as a message instead."}, nil
-	}
-	if r.profileName() != session.GetProfile() {
-		return nil, continuedElsewhere()
-	}
-	r, err = s.agent.gate(ctx, request.GetProfile(), r.sessionID())
-	if err != nil {
-		return nil, err
-	}
-	queued, reason := s.agent.steerRun(ctx, r, request.GetSubagentId(), request.GetText())
-	return &agentv1.SteerResponse{Queued: queued, Reason: reason}, nil
+	return once(ctx, s.agent, &s.keyed.steer, request.GetProfile(), request.GetRequestId(), []string{request.GetSessionId()},
+		func(ctx context.Context) (*agentv1.SteerResponse, error) {
+			session, crossed, err := s.agent.currentSession(ctx, request.GetProfile(), request.GetSessionId())
+			if err != nil {
+				return nil, err
+			}
+			if crossed {
+				return nil, continuedElsewhere()
+			}
+			id := session.GetId()
+			r := s.agent.serving(ctx, id)
+			if r == nil {
+				if err := s.agent.elsewhere(id); err != nil {
+					return nil, err
+				}
+				return &agentv1.SteerResponse{Reason: "No reply is running, so there is nothing to steer. Send the text as a message instead."}, nil
+			}
+			if r.profileName() != session.GetProfile() {
+				return nil, continuedElsewhere()
+			}
+			r, err = s.agent.gate(ctx, request.GetProfile(), r.sessionID())
+			if err != nil {
+				return nil, err
+			}
+			queued, reason := s.agent.steerRun(ctx, r, request.GetSubagentId(), request.GetText())
+			if queued {
+				s.agent.touch(server.WindowID(ctx), r.sessionID())
+			}
+			return &agentv1.SteerResponse{Queued: queued, Reason: reason}, nil
+		})
 }
 
 func (s *service) Pause(ctx context.Context, request *agentv1.PauseRequest) (*agentv1.PauseResponse, error) {
@@ -851,18 +865,6 @@ func (s *service) Tail(ctx context.Context, request *agentv1.TailRequest) (*agen
 		return nil, err
 	}
 	return &agentv1.TailResponse{Available: ok, Text: text, ChildSessionId: child, Running: running}, nil
-}
-
-func (s *service) SaveTree(ctx context.Context, request *agentv1.SaveTreeRequest) (*agentv1.SaveTreeResponse, error) {
-	r, err := s.agent.gate(ctx, request.GetProfile(), request.GetTree().GetSessionId())
-	if err != nil {
-		return nil, err
-	}
-	path, err := s.agent.saveTree(r, r.sessionID(), request.GetTree())
-	if err != nil {
-		return nil, err
-	}
-	return &agentv1.SaveTreeResponse{Path: path}, nil
 }
 
 func (s *service) Trees(ctx context.Context, request *agentv1.TreesRequest) (*agentv1.TreesResponse, error) {

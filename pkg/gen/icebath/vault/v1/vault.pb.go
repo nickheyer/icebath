@@ -7,6 +7,7 @@
 package vaultv1
 
 import (
+	_ "github.com/nickheyer/icebath/v2/pkg/gen/icebath/options/v1"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	reflect "reflect"
@@ -23,9 +24,10 @@ const (
 
 type ListRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Profile name; defaults to the active profile when empty.
+	// Profile to read; the caller's profile when empty.
 	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Return only local vault items and source names, skipping slow external queries, source states, and key info.
+	// Return only the items of the profile's own vault and the names of the password managers, without asking any password manager,
+	// reading the key or listing the kinds.
 	Bare          bool `protobuf:"varint,2,opt,name=bare,proto3" json:"bare,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -75,19 +77,24 @@ func (x *ListRequest) GetBare() bool {
 	return false
 }
 
-// Autofill item metadata without secret values.
+// An item of the vault without any secret.
 type Item struct {
-	state  protoimpl.MessageState `protogen:"open.v1"`
-	Handle string                 `protobuf:"bytes,1,opt,name=handle,proto3" json:"handle,omitempty"`
-	// Originating source name.
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Handle the agent and the calls of this service name the item by.
+	Handle string `protobuf:"bytes,1,opt,name=handle,proto3" json:"handle,omitempty"`
+	// Name of the source the item is in: the profile's own vault or a password manager.
 	Source string `protobuf:"bytes,2,opt,name=source,proto3" json:"source,omitempty"`
-	// Item category: login, payment, or address.
-	Kind       string `protobuf:"bytes,3,opt,name=kind,proto3" json:"kind,omitempty"`
-	Label      string `protobuf:"bytes,4,opt,name=label,proto3" json:"label,omitempty"`
+	// Kind of item: login, payment or address.
+	Kind string `protobuf:"bytes,3,opt,name=kind,proto3" json:"kind,omitempty"`
+	// Name of the item, such as "GitHub work account".
+	Label string `protobuf:"bytes,4,opt,name=label,proto3" json:"label,omitempty"`
+	// Email, phone number or username a login signs in with; empty for other kinds.
 	Identifier string `protobuf:"bytes,5,opt,name=identifier,proto3" json:"identifier,omitempty"`
-	Origin     string `protobuf:"bytes,6,opt,name=origin,proto3" json:"origin,omitempty"`
-	// True if stored in the local profile vault and editable here.
-	Local         bool `protobuf:"varint,7,opt,name=local,proto3" json:"local,omitempty"`
+	// Site the item may be filled on, such as https://github.com.
+	Origin string `protobuf:"bytes,6,opt,name=origin,proto3" json:"origin,omitempty"`
+	// The item is in the profile's own vault, so this service can change and remove it.
+	Local bool `protobuf:"varint,7,opt,name=local,proto3" json:"local,omitempty"`
+	// The login has an authenticator key, so its one-time codes are filled too.
 	Otp           bool `protobuf:"varint,8,opt,name=otp,proto3" json:"otp,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -179,15 +186,20 @@ func (x *Item) GetOtp() bool {
 	return false
 }
 
-// External password manager integration status.
+// A password manager the vault can read website accounts from.
 type Source struct {
-	state       protoimpl.MessageState `protogen:"open.v1"`
-	Name        string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
-	DisplayName string                 `protobuf:"bytes,2,opt,name=display_name,json=displayName,proto3" json:"display_name,omitempty"`
-	State       string                 `protobuf:"bytes,3,opt,name=state,proto3" json:"state,omitempty"`
-	Locked      bool                   `protobuf:"varint,4,opt,name=locked,proto3" json:"locked,omitempty"`
-	Ready       bool                   `protobuf:"varint,5,opt,name=ready,proto3" json:"ready,omitempty"`
-	// Unavailability reason and setup instructions; empty when available or using default guidance.
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Name the calls of this service take, such as onepassword.
+	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	// Name for people, such as 1Password.
+	DisplayName string `protobuf:"bytes,2,opt,name=display_name,json=displayName,proto3" json:"display_name,omitempty"`
+	// on (in use), off (turned off) or missing (its program is not installed).
+	State string `protobuf:"bytes,3,opt,name=state,proto3" json:"state,omitempty"`
+	// In use and locked: it has to be unlocked before the agent signs in with it.
+	Locked bool `protobuf:"varint,4,opt,name=locked,proto3" json:"locked,omitempty"`
+	// In use without any unlock, such as with a service account token.
+	Ready bool `protobuf:"varint,5,opt,name=ready,proto3" json:"ready,omitempty"`
+	// Why it is missing and how to install it; empty when it is not missing.
 	Missing       string `protobuf:"bytes,6,opt,name=missing,proto3" json:"missing,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -265,19 +277,25 @@ func (x *Source) GetMissing() string {
 	return ""
 }
 
-// Encryption key storage location: file, keychain, or none before the first item is created.
+// Where the vault key is.
 type Key struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Storage string                 `protobuf:"bytes,1,opt,name=storage,proto3" json:"storage,omitempty"`
-	Path    string                 `protobuf:"bytes,2,opt,name=path,proto3" json:"path,omitempty"`
-	Service string                 `protobuf:"bytes,3,opt,name=service,proto3" json:"service,omitempty"`
-	Account string                 `protobuf:"bytes,4,opt,name=account,proto3" json:"account,omitempty"`
-	// Configured default target for new keys: file or keychain.
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// file, keychain, or none before the first item is saved.
+	Storage string `protobuf:"bytes,1,opt,name=storage,proto3" json:"storage,omitempty"`
+	// Key file beside the vault.
+	Path string `protobuf:"bytes,2,opt,name=path,proto3" json:"path,omitempty"`
+	// Keychain service the key is saved under, when it is in the keychain.
+	Service string `protobuf:"bytes,3,opt,name=service,proto3" json:"service,omitempty"`
+	// Keychain account the key is saved under, when it is in the keychain.
+	Account string `protobuf:"bytes,4,opt,name=account,proto3" json:"account,omitempty"`
+	// Where a new key is made: file or keychain.
 	Configured string `protobuf:"bytes,5,opt,name=configured,proto3" json:"configured,omitempty"`
-	// OS keychain backend name, or an unavailability reason.
+	// Name of this computer's keychain, or why it cannot be used.
 	Keychain string `protobuf:"bytes,6,opt,name=keychain,proto3" json:"keychain,omitempty"`
-	// Keychain entry remaining if deletion failed during migration back to file storage.
-	KeychainLeft  string `protobuf:"bytes,7,opt,name=keychain_left,json=keychainLeft,proto3" json:"keychain_left,omitempty"`
+	// Keychain account of a copy a move to a file could not delete; empty when none is left.
+	KeychainLeft string `protobuf:"bytes,7,opt,name=keychain_left,json=keychainLeft,proto3" json:"keychain_left,omitempty"`
+	// Places MoveKey can move the key to now: keychain, file, or both.
+	Moves         []string `protobuf:"bytes,8,rep,name=moves,proto3" json:"moves,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -361,21 +379,90 @@ func (x *Key) GetKeychainLeft() string {
 	return ""
 }
 
-// Schema definition for an item field beyond label and origin.
+func (x *Key) GetMoves() []string {
+	if x != nil {
+		return x.Moves
+	}
+	return nil
+}
+
+// A value a field takes.
+type Choice struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The value, such as email.
+	Value string `protobuf:"bytes,1,opt,name=value,proto3" json:"value,omitempty"`
+	// The value for people, such as "Email address". The identifier field of a login takes the title of the identifier_type chosen.
+	Title         string `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Choice) Reset() {
+	*x = Choice{}
+	mi := &file_icebath_vault_v1_vault_proto_msgTypes[4]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Choice) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Choice) ProtoMessage() {}
+
+func (x *Choice) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_vault_v1_vault_proto_msgTypes[4]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Choice.ProtoReflect.Descriptor instead.
+func (*Choice) Descriptor() ([]byte, []int) {
+	return file_icebath_vault_v1_vault_proto_rawDescGZIP(), []int{4}
+}
+
+func (x *Choice) GetValue() string {
+	if x != nil {
+		return x.Value
+	}
+	return ""
+}
+
+func (x *Choice) GetTitle() string {
+	if x != nil {
+		return x.Title
+	}
+	return ""
+}
+
+// A field of an item.
 type Field struct {
-	state    protoimpl.MessageState `protogen:"open.v1"`
-	Key      string                 `protobuf:"bytes,1,opt,name=key,proto3" json:"key,omitempty"`
-	Required bool                   `protobuf:"varint,2,opt,name=required,proto3" json:"required,omitempty"`
-	Secret   bool                   `protobuf:"varint,3,opt,name=secret,proto3" json:"secret,omitempty"`
-	// Allowed enum values; empty for free-form text.
-	Choices       []string `protobuf:"bytes,4,rep,name=choices,proto3" json:"choices,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Field key, such as card_number, or label and origin for the name and the site every item has.
+	Key string `protobuf:"bytes,1,opt,name=key,proto3" json:"key,omitempty"`
+	// The item cannot be saved without it.
+	Required bool `protobuf:"varint,2,opt,name=required,proto3" json:"required,omitempty"`
+	// Its value is never shown again once saved.
+	Secret bool `protobuf:"varint,3,opt,name=secret,proto3" json:"secret,omitempty"`
+	// Field name for people, such as "Card number".
+	Title string `protobuf:"bytes,5,opt,name=title,proto3" json:"title,omitempty"`
+	// What to enter, such as "Enter the three- or four-digit code on your card."; empty when the title says it all.
+	About string `protobuf:"bytes,6,opt,name=about,proto3" json:"about,omitempty"`
+	// Values the field takes; empty for free text.
+	Choices       []*Choice `protobuf:"bytes,7,rep,name=choices,proto3" json:"choices,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *Field) Reset() {
 	*x = Field{}
-	mi := &file_icebath_vault_v1_vault_proto_msgTypes[4]
+	mi := &file_icebath_vault_v1_vault_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -387,7 +474,7 @@ func (x *Field) String() string {
 func (*Field) ProtoMessage() {}
 
 func (x *Field) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_vault_v1_vault_proto_msgTypes[4]
+	mi := &file_icebath_vault_v1_vault_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -400,7 +487,7 @@ func (x *Field) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Field.ProtoReflect.Descriptor instead.
 func (*Field) Descriptor() ([]byte, []int) {
-	return file_icebath_vault_v1_vault_proto_rawDescGZIP(), []int{4}
+	return file_icebath_vault_v1_vault_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *Field) GetKey() string {
@@ -424,24 +511,105 @@ func (x *Field) GetSecret() bool {
 	return false
 }
 
-func (x *Field) GetChoices() []string {
+func (x *Field) GetTitle() string {
+	if x != nil {
+		return x.Title
+	}
+	return ""
+}
+
+func (x *Field) GetAbout() string {
+	if x != nil {
+		return x.About
+	}
+	return ""
+}
+
+func (x *Field) GetChoices() []*Choice {
 	if x != nil {
 		return x.Choices
 	}
 	return nil
 }
 
+// One step of adding an item: a few fields asked together.
+type Step struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Sentence shown above the fields.
+	Intro string `protobuf:"bytes,1,opt,name=intro,proto3" json:"intro,omitempty"`
+	// Keys of the fields asked in this step, in order.
+	Keys          []string `protobuf:"bytes,2,rep,name=keys,proto3" json:"keys,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Step) Reset() {
+	*x = Step{}
+	mi := &file_icebath_vault_v1_vault_proto_msgTypes[6]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Step) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Step) ProtoMessage() {}
+
+func (x *Step) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_vault_v1_vault_proto_msgTypes[6]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Step.ProtoReflect.Descriptor instead.
+func (*Step) Descriptor() ([]byte, []int) {
+	return file_icebath_vault_v1_vault_proto_rawDescGZIP(), []int{6}
+}
+
+func (x *Step) GetIntro() string {
+	if x != nil {
+		return x.Intro
+	}
+	return ""
+}
+
+func (x *Step) GetKeys() []string {
+	if x != nil {
+		return x.Keys
+	}
+	return nil
+}
+
+// A kind of item and how to add one.
 type Kind struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Kind          string                 `protobuf:"bytes,1,opt,name=kind,proto3" json:"kind,omitempty"`
-	Fields        []*Field               `protobuf:"bytes,2,rep,name=fields,proto3" json:"fields,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Kind key: login, payment or address.
+	Kind string `protobuf:"bytes,1,opt,name=kind,proto3" json:"kind,omitempty"`
+	// Fields of the kind beyond the name and the site, in order.
+	Fields []*Field `protobuf:"bytes,2,rep,name=fields,proto3" json:"fields,omitempty"`
+	// Kind name for people, such as "Card".
+	Title string `protobuf:"bytes,3,opt,name=title,proto3" json:"title,omitempty"`
+	// Steps that ask for everything an item of the kind holds, in order: the name and the site (the keys label and origin), then, for a
+	// login, how it signs in (identifier_type), then every field of the kind.
+	Steps []*Step `protobuf:"bytes,4,rep,name=steps,proto3" json:"steps,omitempty"`
+	// What the kind is for, such as "Fill in card details at checkout".
+	About string `protobuf:"bytes,5,opt,name=about,proto3" json:"about,omitempty"`
+	// The kind as a noun in a sentence, such as "card".
+	Noun          string `protobuf:"bytes,6,opt,name=noun,proto3" json:"noun,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *Kind) Reset() {
 	*x = Kind{}
-	mi := &file_icebath_vault_v1_vault_proto_msgTypes[5]
+	mi := &file_icebath_vault_v1_vault_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -453,7 +621,7 @@ func (x *Kind) String() string {
 func (*Kind) ProtoMessage() {}
 
 func (x *Kind) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_vault_v1_vault_proto_msgTypes[5]
+	mi := &file_icebath_vault_v1_vault_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -466,7 +634,7 @@ func (x *Kind) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Kind.ProtoReflect.Descriptor instead.
 func (*Kind) Descriptor() ([]byte, []int) {
-	return file_icebath_vault_v1_vault_proto_rawDescGZIP(), []int{5}
+	return file_icebath_vault_v1_vault_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *Kind) GetKind() string {
@@ -483,21 +651,56 @@ func (x *Kind) GetFields() []*Field {
 	return nil
 }
 
+func (x *Kind) GetTitle() string {
+	if x != nil {
+		return x.Title
+	}
+	return ""
+}
+
+func (x *Kind) GetSteps() []*Step {
+	if x != nil {
+		return x.Steps
+	}
+	return nil
+}
+
+func (x *Kind) GetAbout() string {
+	if x != nil {
+		return x.About
+	}
+	return ""
+}
+
+func (x *Kind) GetNoun() string {
+	if x != nil {
+		return x.Noun
+	}
+	return ""
+}
+
 type ListResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Items []*Item                `protobuf:"bytes,1,rep,name=items,proto3" json:"items,omitempty"`
-	// Display names of password managers currently locked.
-	Locked        []string  `protobuf:"bytes,2,rep,name=locked,proto3" json:"locked,omitempty"`
-	Sources       []*Source `protobuf:"bytes,3,rep,name=sources,proto3" json:"sources,omitempty"`
-	Key           *Key      `protobuf:"bytes,4,opt,name=key,proto3" json:"key,omitempty"`
-	Kinds         []*Kind   `protobuf:"bytes,5,rep,name=kinds,proto3" json:"kinds,omitempty"`
+	// Items in kind order (logins, cards, addresses), each source in its own order.
+	Items []*Item `protobuf:"bytes,1,rep,name=items,proto3" json:"items,omitempty"`
+	// Names of the password managers in use and locked.
+	Locked []string `protobuf:"bytes,2,rep,name=locked,proto3" json:"locked,omitempty"`
+	// Every password manager the vault can read.
+	Sources []*Source `protobuf:"bytes,3,rep,name=sources,proto3" json:"sources,omitempty"`
+	// Where the vault key is.
+	Key *Key `protobuf:"bytes,4,opt,name=key,proto3" json:"key,omitempty"`
+	// Kinds of item, in the order a client offers them.
+	Kinds []*Kind `protobuf:"bytes,5,rep,name=kinds,proto3" json:"kinds,omitempty"`
+	// Fields every item has, whatever its kind: label (its name) and origin (its site). Add takes them as label and origin, Change by
+	// these keys.
+	ItemFields    []*Field `protobuf:"bytes,6,rep,name=item_fields,json=itemFields,proto3" json:"item_fields,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *ListResponse) Reset() {
 	*x = ListResponse{}
-	mi := &file_icebath_vault_v1_vault_proto_msgTypes[6]
+	mi := &file_icebath_vault_v1_vault_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -509,7 +712,7 @@ func (x *ListResponse) String() string {
 func (*ListResponse) ProtoMessage() {}
 
 func (x *ListResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_vault_v1_vault_proto_msgTypes[6]
+	mi := &file_icebath_vault_v1_vault_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -522,7 +725,7 @@ func (x *ListResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListResponse.ProtoReflect.Descriptor instead.
 func (*ListResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_vault_v1_vault_proto_rawDescGZIP(), []int{6}
+	return file_icebath_vault_v1_vault_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *ListResponse) GetItems() []*Item {
@@ -560,20 +763,35 @@ func (x *ListResponse) GetKinds() []*Kind {
 	return nil
 }
 
+func (x *ListResponse) GetItemFields() []*Field {
+	if x != nil {
+		return x.ItemFields
+	}
+	return nil
+}
+
 type AddRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Profile       string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	Kind          string                 `protobuf:"bytes,2,opt,name=kind,proto3" json:"kind,omitempty"`
-	Label         string                 `protobuf:"bytes,3,opt,name=label,proto3" json:"label,omitempty"`
-	Origin        string                 `protobuf:"bytes,4,opt,name=origin,proto3" json:"origin,omitempty"`
-	Values        map[string]string      `protobuf:"bytes,5,rep,name=values,proto3" json:"values,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Profile to change; the caller's profile when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Kind of item: login, payment or address.
+	Kind string `protobuf:"bytes,2,opt,name=kind,proto3" json:"kind,omitempty"`
+	// Name of the item.
+	Label string `protobuf:"bytes,3,opt,name=label,proto3" json:"label,omitempty"`
+	// Site the item may be filled on, starting with https:// or http://.
+	Origin string `protobuf:"bytes,4,opt,name=origin,proto3" json:"origin,omitempty"`
+	// Field values by field key.
+	Values map[string]string `protobuf:"bytes,5,rep,name=values,proto3" json:"values,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,6,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *AddRequest) Reset() {
 	*x = AddRequest{}
-	mi := &file_icebath_vault_v1_vault_proto_msgTypes[7]
+	mi := &file_icebath_vault_v1_vault_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -585,7 +803,7 @@ func (x *AddRequest) String() string {
 func (*AddRequest) ProtoMessage() {}
 
 func (x *AddRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_vault_v1_vault_proto_msgTypes[7]
+	mi := &file_icebath_vault_v1_vault_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -598,7 +816,7 @@ func (x *AddRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AddRequest.ProtoReflect.Descriptor instead.
 func (*AddRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_vault_v1_vault_proto_rawDescGZIP(), []int{7}
+	return file_icebath_vault_v1_vault_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *AddRequest) GetProfile() string {
@@ -636,16 +854,26 @@ func (x *AddRequest) GetValues() map[string]string {
 	return nil
 }
 
+func (x *AddRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
 type AddResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Item          *Item                  `protobuf:"bytes,1,opt,name=item,proto3" json:"item,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The item saved or changed.
+	Item *Item `protobuf:"bytes,1,opt,name=item,proto3" json:"item,omitempty"`
+	// What was done, in one sentence.
+	Note          string `protobuf:"bytes,2,opt,name=note,proto3" json:"note,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *AddResponse) Reset() {
 	*x = AddResponse{}
-	mi := &file_icebath_vault_v1_vault_proto_msgTypes[8]
+	mi := &file_icebath_vault_v1_vault_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -657,7 +885,7 @@ func (x *AddResponse) String() string {
 func (*AddResponse) ProtoMessage() {}
 
 func (x *AddResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_vault_v1_vault_proto_msgTypes[8]
+	mi := &file_icebath_vault_v1_vault_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -670,7 +898,7 @@ func (x *AddResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AddResponse.ProtoReflect.Descriptor instead.
 func (*AddResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_vault_v1_vault_proto_rawDescGZIP(), []int{8}
+	return file_icebath_vault_v1_vault_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *AddResponse) GetItem() *Item {
@@ -680,17 +908,26 @@ func (x *AddResponse) GetItem() *Item {
 	return nil
 }
 
+func (x *AddResponse) GetNote() string {
+	if x != nil {
+		return x.Note
+	}
+	return ""
+}
+
 type ItemRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Profile       string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	Handle        string                 `protobuf:"bytes,2,opt,name=handle,proto3" json:"handle,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Profile to read; the caller's profile when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Handle of the item.
+	Handle        string `protobuf:"bytes,2,opt,name=handle,proto3" json:"handle,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *ItemRequest) Reset() {
 	*x = ItemRequest{}
-	mi := &file_icebath_vault_v1_vault_proto_msgTypes[9]
+	mi := &file_icebath_vault_v1_vault_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -702,7 +939,7 @@ func (x *ItemRequest) String() string {
 func (*ItemRequest) ProtoMessage() {}
 
 func (x *ItemRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_vault_v1_vault_proto_msgTypes[9]
+	mi := &file_icebath_vault_v1_vault_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -715,7 +952,7 @@ func (x *ItemRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ItemRequest.ProtoReflect.Descriptor instead.
 func (*ItemRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_vault_v1_vault_proto_rawDescGZIP(), []int{9}
+	return file_icebath_vault_v1_vault_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *ItemRequest) GetProfile() string {
@@ -732,19 +969,22 @@ func (x *ItemRequest) GetHandle() string {
 	return ""
 }
 
-// Field state for display: plaintext value for non-secrets, or presence flag for secrets.
+// One field of an item.
 type Value struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Field         *Field                 `protobuf:"bytes,1,opt,name=field,proto3" json:"field,omitempty"`
-	Value         string                 `protobuf:"bytes,2,opt,name=value,proto3" json:"value,omitempty"`
-	Set           bool                   `protobuf:"varint,3,opt,name=set,proto3" json:"set,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The field.
+	Field *Field `protobuf:"bytes,1,opt,name=field,proto3" json:"field,omitempty"`
+	// Value of a field that is not secret; always empty for a secret field.
+	Value string `protobuf:"bytes,2,opt,name=value,proto3" json:"value,omitempty"`
+	// The field has a value.
+	Set           bool `protobuf:"varint,3,opt,name=set,proto3" json:"set,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *Value) Reset() {
 	*x = Value{}
-	mi := &file_icebath_vault_v1_vault_proto_msgTypes[10]
+	mi := &file_icebath_vault_v1_vault_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -756,7 +996,7 @@ func (x *Value) String() string {
 func (*Value) ProtoMessage() {}
 
 func (x *Value) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_vault_v1_vault_proto_msgTypes[10]
+	mi := &file_icebath_vault_v1_vault_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -769,7 +1009,7 @@ func (x *Value) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Value.ProtoReflect.Descriptor instead.
 func (*Value) Descriptor() ([]byte, []int) {
-	return file_icebath_vault_v1_vault_proto_rawDescGZIP(), []int{10}
+	return file_icebath_vault_v1_vault_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *Value) GetField() *Field {
@@ -795,8 +1035,9 @@ func (x *Value) GetSet() bool {
 
 type ItemResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Item  *Item                  `protobuf:"bytes,1,opt,name=item,proto3" json:"item,omitempty"`
-	// All schema fields for local items; empty for external password manager items.
+	// The item.
+	Item *Item `protobuf:"bytes,1,opt,name=item,proto3" json:"item,omitempty"`
+	// Every field of an item of the profile's own vault; empty for an item of a password manager.
 	Values        []*Value `protobuf:"bytes,2,rep,name=values,proto3" json:"values,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -804,7 +1045,7 @@ type ItemResponse struct {
 
 func (x *ItemResponse) Reset() {
 	*x = ItemResponse{}
-	mi := &file_icebath_vault_v1_vault_proto_msgTypes[11]
+	mi := &file_icebath_vault_v1_vault_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -816,7 +1057,7 @@ func (x *ItemResponse) String() string {
 func (*ItemResponse) ProtoMessage() {}
 
 func (x *ItemResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_vault_v1_vault_proto_msgTypes[11]
+	mi := &file_icebath_vault_v1_vault_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -829,7 +1070,7 @@ func (x *ItemResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ItemResponse.ProtoReflect.Descriptor instead.
 func (*ItemResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_vault_v1_vault_proto_rawDescGZIP(), []int{11}
+	return file_icebath_vault_v1_vault_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *ItemResponse) GetItem() *Item {
@@ -847,12 +1088,14 @@ func (x *ItemResponse) GetValues() []*Value {
 }
 
 type ChangeRequest struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	Handle  string                 `protobuf:"bytes,2,opt,name=handle,proto3" json:"handle,omitempty"`
-	// Field name ("label", "origin", or a schema field key).
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Profile to change; the caller's profile when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Handle of the item.
+	Handle string `protobuf:"bytes,2,opt,name=handle,proto3" json:"handle,omitempty"`
+	// Field to change: label, origin, or a field key of the item's kind.
 	Field string `protobuf:"bytes,3,opt,name=field,proto3" json:"field,omitempty"`
-	// Empty string clears an optional field.
+	// New value. An empty value clears a field that is not required.
 	Value         string `protobuf:"bytes,4,opt,name=value,proto3" json:"value,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -860,7 +1103,7 @@ type ChangeRequest struct {
 
 func (x *ChangeRequest) Reset() {
 	*x = ChangeRequest{}
-	mi := &file_icebath_vault_v1_vault_proto_msgTypes[12]
+	mi := &file_icebath_vault_v1_vault_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -872,7 +1115,7 @@ func (x *ChangeRequest) String() string {
 func (*ChangeRequest) ProtoMessage() {}
 
 func (x *ChangeRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_vault_v1_vault_proto_msgTypes[12]
+	mi := &file_icebath_vault_v1_vault_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -885,7 +1128,7 @@ func (x *ChangeRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ChangeRequest.ProtoReflect.Descriptor instead.
 func (*ChangeRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_vault_v1_vault_proto_rawDescGZIP(), []int{12}
+	return file_icebath_vault_v1_vault_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *ChangeRequest) GetProfile() string {
@@ -917,16 +1160,21 @@ func (x *ChangeRequest) GetValue() string {
 }
 
 type RemoveRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Profile       string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	Handle        string                 `protobuf:"bytes,2,opt,name=handle,proto3" json:"handle,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Profile to change; the caller's profile when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Handle of the item.
+	Handle string `protobuf:"bytes,2,opt,name=handle,proto3" json:"handle,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,3,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *RemoveRequest) Reset() {
 	*x = RemoveRequest{}
-	mi := &file_icebath_vault_v1_vault_proto_msgTypes[13]
+	mi := &file_icebath_vault_v1_vault_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -938,7 +1186,7 @@ func (x *RemoveRequest) String() string {
 func (*RemoveRequest) ProtoMessage() {}
 
 func (x *RemoveRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_vault_v1_vault_proto_msgTypes[13]
+	mi := &file_icebath_vault_v1_vault_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -951,7 +1199,7 @@ func (x *RemoveRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RemoveRequest.ProtoReflect.Descriptor instead.
 func (*RemoveRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_vault_v1_vault_proto_rawDescGZIP(), []int{13}
+	return file_icebath_vault_v1_vault_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *RemoveRequest) GetProfile() string {
@@ -968,16 +1216,26 @@ func (x *RemoveRequest) GetHandle() string {
 	return ""
 }
 
+func (x *RemoveRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
 type RemoveResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Removed       bool                   `protobuf:"varint,1,opt,name=removed,proto3" json:"removed,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The item was found and removed.
+	Removed bool `protobuf:"varint,1,opt,name=removed,proto3" json:"removed,omitempty"`
+	// What was done, in one sentence.
+	Note          string `protobuf:"bytes,2,opt,name=note,proto3" json:"note,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *RemoveResponse) Reset() {
 	*x = RemoveResponse{}
-	mi := &file_icebath_vault_v1_vault_proto_msgTypes[14]
+	mi := &file_icebath_vault_v1_vault_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -989,7 +1247,7 @@ func (x *RemoveResponse) String() string {
 func (*RemoveResponse) ProtoMessage() {}
 
 func (x *RemoveResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_vault_v1_vault_proto_msgTypes[14]
+	mi := &file_icebath_vault_v1_vault_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1002,7 +1260,7 @@ func (x *RemoveResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RemoveResponse.ProtoReflect.Descriptor instead.
 func (*RemoveResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_vault_v1_vault_proto_rawDescGZIP(), []int{14}
+	return file_icebath_vault_v1_vault_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *RemoveResponse) GetRemoved() bool {
@@ -1012,18 +1270,28 @@ func (x *RemoveResponse) GetRemoved() bool {
 	return false
 }
 
+func (x *RemoveResponse) GetNote() string {
+	if x != nil {
+		return x.Note
+	}
+	return ""
+}
+
 type SetSourceRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Profile       string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	Name          string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
-	On            bool                   `protobuf:"varint,3,opt,name=on,proto3" json:"on,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Profile to change; the caller's profile when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Password manager name.
+	Name string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	// Use it, or stop using it when false.
+	On            bool `protobuf:"varint,3,opt,name=on,proto3" json:"on,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *SetSourceRequest) Reset() {
 	*x = SetSourceRequest{}
-	mi := &file_icebath_vault_v1_vault_proto_msgTypes[15]
+	mi := &file_icebath_vault_v1_vault_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1035,7 +1303,7 @@ func (x *SetSourceRequest) String() string {
 func (*SetSourceRequest) ProtoMessage() {}
 
 func (x *SetSourceRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_vault_v1_vault_proto_msgTypes[15]
+	mi := &file_icebath_vault_v1_vault_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1048,7 +1316,7 @@ func (x *SetSourceRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetSourceRequest.ProtoReflect.Descriptor instead.
 func (*SetSourceRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_vault_v1_vault_proto_rawDescGZIP(), []int{15}
+	return file_icebath_vault_v1_vault_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *SetSourceRequest) GetProfile() string {
@@ -1073,15 +1341,18 @@ func (x *SetSourceRequest) GetOn() bool {
 }
 
 type SetSourceResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	DisplayName   string                 `protobuf:"bytes,1,opt,name=display_name,json=displayName,proto3" json:"display_name,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Password manager name for people.
+	DisplayName string `protobuf:"bytes,1,opt,name=display_name,json=displayName,proto3" json:"display_name,omitempty"`
+	// What was done, in one sentence.
+	Note          string `protobuf:"bytes,2,opt,name=note,proto3" json:"note,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *SetSourceResponse) Reset() {
 	*x = SetSourceResponse{}
-	mi := &file_icebath_vault_v1_vault_proto_msgTypes[16]
+	mi := &file_icebath_vault_v1_vault_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1093,7 +1364,7 @@ func (x *SetSourceResponse) String() string {
 func (*SetSourceResponse) ProtoMessage() {}
 
 func (x *SetSourceResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_vault_v1_vault_proto_msgTypes[16]
+	mi := &file_icebath_vault_v1_vault_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1106,7 +1377,7 @@ func (x *SetSourceResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetSourceResponse.ProtoReflect.Descriptor instead.
 func (*SetSourceResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_vault_v1_vault_proto_rawDescGZIP(), []int{16}
+	return file_icebath_vault_v1_vault_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *SetSourceResponse) GetDisplayName() string {
@@ -1116,10 +1387,18 @@ func (x *SetSourceResponse) GetDisplayName() string {
 	return ""
 }
 
+func (x *SetSourceResponse) GetNote() string {
+	if x != nil {
+		return x.Note
+	}
+	return ""
+}
+
 type MoveKeyRequest struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Target storage backend: "keychain" or "file".
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Profile to change; the caller's profile when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Where to keep the key: keychain or file.
 	To            string `protobuf:"bytes,2,opt,name=to,proto3" json:"to,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1127,7 +1406,7 @@ type MoveKeyRequest struct {
 
 func (x *MoveKeyRequest) Reset() {
 	*x = MoveKeyRequest{}
-	mi := &file_icebath_vault_v1_vault_proto_msgTypes[17]
+	mi := &file_icebath_vault_v1_vault_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1139,7 +1418,7 @@ func (x *MoveKeyRequest) String() string {
 func (*MoveKeyRequest) ProtoMessage() {}
 
 func (x *MoveKeyRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_vault_v1_vault_proto_msgTypes[17]
+	mi := &file_icebath_vault_v1_vault_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1152,7 +1431,7 @@ func (x *MoveKeyRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MoveKeyRequest.ProtoReflect.Descriptor instead.
 func (*MoveKeyRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_vault_v1_vault_proto_rawDescGZIP(), []int{17}
+	return file_icebath_vault_v1_vault_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *MoveKeyRequest) GetProfile() string {
@@ -1169,18 +1448,75 @@ func (x *MoveKeyRequest) GetTo() string {
 	return ""
 }
 
+type MoveKeyResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Where the key is now.
+	Key *Key `protobuf:"bytes,1,opt,name=key,proto3" json:"key,omitempty"`
+	// What was done and what to know about it, such as what backups hold.
+	Note          string `protobuf:"bytes,2,opt,name=note,proto3" json:"note,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *MoveKeyResponse) Reset() {
+	*x = MoveKeyResponse{}
+	mi := &file_icebath_vault_v1_vault_proto_msgTypes[20]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *MoveKeyResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*MoveKeyResponse) ProtoMessage() {}
+
+func (x *MoveKeyResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_vault_v1_vault_proto_msgTypes[20]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use MoveKeyResponse.ProtoReflect.Descriptor instead.
+func (*MoveKeyResponse) Descriptor() ([]byte, []int) {
+	return file_icebath_vault_v1_vault_proto_rawDescGZIP(), []int{20}
+}
+
+func (x *MoveKeyResponse) GetKey() *Key {
+	if x != nil {
+		return x.Key
+	}
+	return nil
+}
+
+func (x *MoveKeyResponse) GetNote() string {
+	if x != nil {
+		return x.Note
+	}
+	return ""
+}
+
 type UnlockRequest struct {
-	state          protoimpl.MessageState `protogen:"open.v1"`
-	Profile        string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	Name           string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
-	MasterPassword string                 `protobuf:"bytes,3,opt,name=master_password,json=masterPassword,proto3" json:"master_password,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Profile whose password manager is unlocked; the caller's profile when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Password manager name.
+	Name string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	// Master password. It is kept in memory only, until icebath stops or the unlock times out.
+	MasterPassword string `protobuf:"bytes,3,opt,name=master_password,json=masterPassword,proto3" json:"master_password,omitempty"`
 	unknownFields  protoimpl.UnknownFields
 	sizeCache      protoimpl.SizeCache
 }
 
 func (x *UnlockRequest) Reset() {
 	*x = UnlockRequest{}
-	mi := &file_icebath_vault_v1_vault_proto_msgTypes[18]
+	mi := &file_icebath_vault_v1_vault_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1192,7 +1528,7 @@ func (x *UnlockRequest) String() string {
 func (*UnlockRequest) ProtoMessage() {}
 
 func (x *UnlockRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_vault_v1_vault_proto_msgTypes[18]
+	mi := &file_icebath_vault_v1_vault_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1205,7 +1541,7 @@ func (x *UnlockRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UnlockRequest.ProtoReflect.Descriptor instead.
 func (*UnlockRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_vault_v1_vault_proto_rawDescGZIP(), []int{18}
+	return file_icebath_vault_v1_vault_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *UnlockRequest) GetProfile() string {
@@ -1230,14 +1566,16 @@ func (x *UnlockRequest) GetMasterPassword() string {
 }
 
 type UnlockResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// What was done, in one sentence.
+	Note          string `protobuf:"bytes,1,opt,name=note,proto3" json:"note,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *UnlockResponse) Reset() {
 	*x = UnlockResponse{}
-	mi := &file_icebath_vault_v1_vault_proto_msgTypes[19]
+	mi := &file_icebath_vault_v1_vault_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1249,7 +1587,7 @@ func (x *UnlockResponse) String() string {
 func (*UnlockResponse) ProtoMessage() {}
 
 func (x *UnlockResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_vault_v1_vault_proto_msgTypes[19]
+	mi := &file_icebath_vault_v1_vault_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1262,20 +1600,29 @@ func (x *UnlockResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UnlockResponse.ProtoReflect.Descriptor instead.
 func (*UnlockResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_vault_v1_vault_proto_rawDescGZIP(), []int{19}
+	return file_icebath_vault_v1_vault_proto_rawDescGZIP(), []int{22}
+}
+
+func (x *UnlockResponse) GetNote() string {
+	if x != nil {
+		return x.Note
+	}
+	return ""
 }
 
 type LockRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Profile       string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	Name          string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Profile whose password managers are locked; the caller's profile when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Password manager name; empty locks every password manager.
+	Name          string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *LockRequest) Reset() {
 	*x = LockRequest{}
-	mi := &file_icebath_vault_v1_vault_proto_msgTypes[20]
+	mi := &file_icebath_vault_v1_vault_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1287,7 +1634,7 @@ func (x *LockRequest) String() string {
 func (*LockRequest) ProtoMessage() {}
 
 func (x *LockRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_vault_v1_vault_proto_msgTypes[20]
+	mi := &file_icebath_vault_v1_vault_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1300,7 +1647,7 @@ func (x *LockRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LockRequest.ProtoReflect.Descriptor instead.
 func (*LockRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_vault_v1_vault_proto_rawDescGZIP(), []int{20}
+	return file_icebath_vault_v1_vault_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *LockRequest) GetProfile() string {
@@ -1318,14 +1665,16 @@ func (x *LockRequest) GetName() string {
 }
 
 type LockResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// What was done, in one sentence.
+	Note          string `protobuf:"bytes,1,opt,name=note,proto3" json:"note,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *LockResponse) Reset() {
 	*x = LockResponse{}
-	mi := &file_icebath_vault_v1_vault_proto_msgTypes[21]
+	mi := &file_icebath_vault_v1_vault_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1337,7 +1686,7 @@ func (x *LockResponse) String() string {
 func (*LockResponse) ProtoMessage() {}
 
 func (x *LockResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_vault_v1_vault_proto_msgTypes[21]
+	mi := &file_icebath_vault_v1_vault_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1350,14 +1699,21 @@ func (x *LockResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LockResponse.ProtoReflect.Descriptor instead.
 func (*LockResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_vault_v1_vault_proto_rawDescGZIP(), []int{21}
+	return file_icebath_vault_v1_vault_proto_rawDescGZIP(), []int{24}
+}
+
+func (x *LockResponse) GetNote() string {
+	if x != nil {
+		return x.Note
+	}
+	return ""
 }
 
 var File_icebath_vault_v1_vault_proto protoreflect.FileDescriptor
 
 const file_icebath_vault_v1_vault_proto_rawDesc = "" +
 	"\n" +
-	"\x1cicebath/vault/v1/vault.proto\x12\x10icebath.vault.v1\";\n" +
+	"\x1cicebath/vault/v1/vault.proto\x12\x10icebath.vault.v1\x1a icebath/options/v1/options.proto\";\n" +
 	"\vListRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x12\n" +
 	"\x04bare\x18\x02 \x01(\bR\x04bare\"\xc0\x01\n" +
@@ -1378,7 +1734,7 @@ const file_icebath_vault_v1_vault_proto_rawDesc = "" +
 	"\x05state\x18\x03 \x01(\tR\x05state\x12\x16\n" +
 	"\x06locked\x18\x04 \x01(\bR\x06locked\x12\x14\n" +
 	"\x05ready\x18\x05 \x01(\bR\x05ready\x12\x18\n" +
-	"\amissing\x18\x06 \x01(\tR\amissing\"\xc8\x01\n" +
+	"\amissing\x18\x06 \x01(\tR\amissing\"\xde\x01\n" +
 	"\x03Key\x12\x18\n" +
 	"\astorage\x18\x01 \x01(\tR\astorage\x12\x12\n" +
 	"\x04path\x18\x02 \x01(\tR\x04path\x12\x18\n" +
@@ -1388,33 +1744,51 @@ const file_icebath_vault_v1_vault_proto_rawDesc = "" +
 	"configured\x18\x05 \x01(\tR\n" +
 	"configured\x12\x1a\n" +
 	"\bkeychain\x18\x06 \x01(\tR\bkeychain\x12#\n" +
-	"\rkeychain_left\x18\a \x01(\tR\fkeychainLeft\"g\n" +
+	"\rkeychain_left\x18\a \x01(\tR\fkeychainLeft\x12\x14\n" +
+	"\x05moves\x18\b \x03(\tR\x05moves\"4\n" +
+	"\x06Choice\x12\x14\n" +
+	"\x05value\x18\x01 \x01(\tR\x05value\x12\x14\n" +
+	"\x05title\x18\x02 \x01(\tR\x05title\"\xad\x01\n" +
 	"\x05Field\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x1a\n" +
 	"\brequired\x18\x02 \x01(\bR\brequired\x12\x16\n" +
-	"\x06secret\x18\x03 \x01(\bR\x06secret\x12\x18\n" +
-	"\achoices\x18\x04 \x03(\tR\achoices\"K\n" +
+	"\x06secret\x18\x03 \x01(\bR\x06secret\x12\x14\n" +
+	"\x05title\x18\x05 \x01(\tR\x05title\x12\x14\n" +
+	"\x05about\x18\x06 \x01(\tR\x05about\x122\n" +
+	"\achoices\x18\a \x03(\v2\x18.icebath.vault.v1.ChoiceR\achoices\"0\n" +
+	"\x04Step\x12\x14\n" +
+	"\x05intro\x18\x01 \x01(\tR\x05intro\x12\x12\n" +
+	"\x04keys\x18\x02 \x03(\tR\x04keys\"\xb9\x01\n" +
 	"\x04Kind\x12\x12\n" +
 	"\x04kind\x18\x01 \x01(\tR\x04kind\x12/\n" +
-	"\x06fields\x18\x02 \x03(\v2\x17.icebath.vault.v1.FieldR\x06fields\"\xdf\x01\n" +
+	"\x06fields\x18\x02 \x03(\v2\x17.icebath.vault.v1.FieldR\x06fields\x12\x14\n" +
+	"\x05title\x18\x03 \x01(\tR\x05title\x12,\n" +
+	"\x05steps\x18\x04 \x03(\v2\x16.icebath.vault.v1.StepR\x05steps\x12\x14\n" +
+	"\x05about\x18\x05 \x01(\tR\x05about\x12\x12\n" +
+	"\x04noun\x18\x06 \x01(\tR\x04noun\"\x99\x02\n" +
 	"\fListResponse\x12,\n" +
 	"\x05items\x18\x01 \x03(\v2\x16.icebath.vault.v1.ItemR\x05items\x12\x16\n" +
 	"\x06locked\x18\x02 \x03(\tR\x06locked\x122\n" +
 	"\asources\x18\x03 \x03(\v2\x18.icebath.vault.v1.SourceR\asources\x12'\n" +
 	"\x03key\x18\x04 \x01(\v2\x15.icebath.vault.v1.KeyR\x03key\x12,\n" +
-	"\x05kinds\x18\x05 \x03(\v2\x16.icebath.vault.v1.KindR\x05kinds\"\xe5\x01\n" +
+	"\x05kinds\x18\x05 \x03(\v2\x16.icebath.vault.v1.KindR\x05kinds\x128\n" +
+	"\vitem_fields\x18\x06 \x03(\v2\x17.icebath.vault.v1.FieldR\n" +
+	"itemFields\"\x84\x02\n" +
 	"\n" +
 	"AddRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x12\n" +
 	"\x04kind\x18\x02 \x01(\tR\x04kind\x12\x14\n" +
 	"\x05label\x18\x03 \x01(\tR\x05label\x12\x16\n" +
 	"\x06origin\x18\x04 \x01(\tR\x06origin\x12@\n" +
-	"\x06values\x18\x05 \x03(\v2(.icebath.vault.v1.AddRequest.ValuesEntryR\x06values\x1a9\n" +
+	"\x06values\x18\x05 \x03(\v2(.icebath.vault.v1.AddRequest.ValuesEntryR\x06values\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x06 \x01(\tR\trequestId\x1a9\n" +
 	"\vValuesEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"9\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"M\n" +
 	"\vAddResponse\x12*\n" +
-	"\x04item\x18\x01 \x01(\v2\x16.icebath.vault.v1.ItemR\x04item\"?\n" +
+	"\x04item\x18\x01 \x01(\v2\x16.icebath.vault.v1.ItemR\x04item\x12\x12\n" +
+	"\x04note\x18\x02 \x01(\tR\x04note\"?\n" +
 	"\vItemRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x16\n" +
 	"\x06handle\x18\x02 \x01(\tR\x06handle\"^\n" +
@@ -1429,40 +1803,49 @@ const file_icebath_vault_v1_vault_proto_rawDesc = "" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x16\n" +
 	"\x06handle\x18\x02 \x01(\tR\x06handle\x12\x14\n" +
 	"\x05field\x18\x03 \x01(\tR\x05field\x12\x14\n" +
-	"\x05value\x18\x04 \x01(\tR\x05value\"A\n" +
+	"\x05value\x18\x04 \x01(\tR\x05value\"`\n" +
 	"\rRemoveRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x16\n" +
-	"\x06handle\x18\x02 \x01(\tR\x06handle\"*\n" +
+	"\x06handle\x18\x02 \x01(\tR\x06handle\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x03 \x01(\tR\trequestId\">\n" +
 	"\x0eRemoveResponse\x12\x18\n" +
-	"\aremoved\x18\x01 \x01(\bR\aremoved\"P\n" +
+	"\aremoved\x18\x01 \x01(\bR\aremoved\x12\x12\n" +
+	"\x04note\x18\x02 \x01(\tR\x04note\"P\n" +
 	"\x10SetSourceRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x0e\n" +
-	"\x02on\x18\x03 \x01(\bR\x02on\"6\n" +
+	"\x02on\x18\x03 \x01(\bR\x02on\"J\n" +
 	"\x11SetSourceResponse\x12!\n" +
-	"\fdisplay_name\x18\x01 \x01(\tR\vdisplayName\":\n" +
+	"\fdisplay_name\x18\x01 \x01(\tR\vdisplayName\x12\x12\n" +
+	"\x04note\x18\x02 \x01(\tR\x04note\":\n" +
 	"\x0eMoveKeyRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x0e\n" +
-	"\x02to\x18\x02 \x01(\tR\x02to\"f\n" +
+	"\x02to\x18\x02 \x01(\tR\x02to\"N\n" +
+	"\x0fMoveKeyResponse\x12'\n" +
+	"\x03key\x18\x01 \x01(\v2\x15.icebath.vault.v1.KeyR\x03key\x12\x12\n" +
+	"\x04note\x18\x02 \x01(\tR\x04note\"f\n" +
 	"\rUnlockRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12'\n" +
-	"\x0fmaster_password\x18\x03 \x01(\tR\x0emasterPassword\"\x10\n" +
-	"\x0eUnlockResponse\";\n" +
+	"\x0fmaster_password\x18\x03 \x01(\tR\x0emasterPassword\"$\n" +
+	"\x0eUnlockResponse\x12\x12\n" +
+	"\x04note\x18\x01 \x01(\tR\x04note\";\n" +
 	"\vLockRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x12\n" +
-	"\x04name\x18\x02 \x01(\tR\x04name\"\x0e\n" +
-	"\fLockResponse2\xa5\x05\n" +
-	"\fVaultService\x12E\n" +
-	"\x04List\x12\x1d.icebath.vault.v1.ListRequest\x1a\x1e.icebath.vault.v1.ListResponse\x12B\n" +
-	"\x03Add\x12\x1c.icebath.vault.v1.AddRequest\x1a\x1d.icebath.vault.v1.AddResponse\x12E\n" +
-	"\x04Item\x12\x1d.icebath.vault.v1.ItemRequest\x1a\x1e.icebath.vault.v1.ItemResponse\x12H\n" +
-	"\x06Change\x12\x1f.icebath.vault.v1.ChangeRequest\x1a\x1d.icebath.vault.v1.AddResponse\x12K\n" +
-	"\x06Remove\x12\x1f.icebath.vault.v1.RemoveRequest\x1a .icebath.vault.v1.RemoveResponse\x12T\n" +
-	"\tSetSource\x12\".icebath.vault.v1.SetSourceRequest\x1a#.icebath.vault.v1.SetSourceResponse\x12B\n" +
-	"\aMoveKey\x12 .icebath.vault.v1.MoveKeyRequest\x1a\x15.icebath.vault.v1.Key\x12K\n" +
-	"\x06Unlock\x12\x1f.icebath.vault.v1.UnlockRequest\x1a .icebath.vault.v1.UnlockResponse\x12E\n" +
-	"\x04Lock\x12\x1d.icebath.vault.v1.LockRequest\x1a\x1e.icebath.vault.v1.LockResponseB\xc6\x01\n" +
+	"\x04name\x18\x02 \x01(\tR\x04name\"\"\n" +
+	"\fLockResponse\x12\x12\n" +
+	"\x04note\x18\x01 \x01(\tR\x04note2\xfe\x05\n" +
+	"\fVaultService\x12N\n" +
+	"\x04List\x12\x1d.icebath.vault.v1.ListRequest\x1a\x1e.icebath.vault.v1.ListResponse\"\a\xa0\xbb\x18\x02\x90\x02\x01\x12K\n" +
+	"\x03Add\x12\x1c.icebath.vault.v1.AddRequest\x1a\x1d.icebath.vault.v1.AddResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12N\n" +
+	"\x04Item\x12\x1d.icebath.vault.v1.ItemRequest\x1a\x1e.icebath.vault.v1.ItemResponse\"\a\xa0\xbb\x18\x02\x90\x02\x01\x12Q\n" +
+	"\x06Change\x12\x1f.icebath.vault.v1.ChangeRequest\x1a\x1d.icebath.vault.v1.AddResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12T\n" +
+	"\x06Remove\x12\x1f.icebath.vault.v1.RemoveRequest\x1a .icebath.vault.v1.RemoveResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12]\n" +
+	"\tSetSource\x12\".icebath.vault.v1.SetSourceRequest\x1a#.icebath.vault.v1.SetSourceResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12W\n" +
+	"\aMoveKey\x12 .icebath.vault.v1.MoveKeyRequest\x1a!.icebath.vault.v1.MoveKeyResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12T\n" +
+	"\x06Unlock\x12\x1f.icebath.vault.v1.UnlockRequest\x1a .icebath.vault.v1.UnlockResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12J\n" +
+	"\x04Lock\x12\x1d.icebath.vault.v1.LockRequest\x1a\x1e.icebath.vault.v1.LockResponse\"\x03\x90\x02\x02B\xc6\x01\n" +
 	"\x14com.icebath.vault.v1B\n" +
 	"VaultProtoP\x01Z@github.com/nickheyer/icebath/v2/pkg/gen/icebath/vault/v1;vaultv1\xa2\x02\x03IVX\xaa\x02\x10Icebath.Vault.V1\xca\x02\x10Icebath\\Vault\\V1\xe2\x02\x1cIcebath\\Vault\\V1\\GPBMetadata\xea\x02\x12Icebath::Vault::V1b\x06proto3"
 
@@ -1478,66 +1861,73 @@ func file_icebath_vault_v1_vault_proto_rawDescGZIP() []byte {
 	return file_icebath_vault_v1_vault_proto_rawDescData
 }
 
-var file_icebath_vault_v1_vault_proto_msgTypes = make([]protoimpl.MessageInfo, 23)
+var file_icebath_vault_v1_vault_proto_msgTypes = make([]protoimpl.MessageInfo, 26)
 var file_icebath_vault_v1_vault_proto_goTypes = []any{
 	(*ListRequest)(nil),       // 0: icebath.vault.v1.ListRequest
 	(*Item)(nil),              // 1: icebath.vault.v1.Item
 	(*Source)(nil),            // 2: icebath.vault.v1.Source
 	(*Key)(nil),               // 3: icebath.vault.v1.Key
-	(*Field)(nil),             // 4: icebath.vault.v1.Field
-	(*Kind)(nil),              // 5: icebath.vault.v1.Kind
-	(*ListResponse)(nil),      // 6: icebath.vault.v1.ListResponse
-	(*AddRequest)(nil),        // 7: icebath.vault.v1.AddRequest
-	(*AddResponse)(nil),       // 8: icebath.vault.v1.AddResponse
-	(*ItemRequest)(nil),       // 9: icebath.vault.v1.ItemRequest
-	(*Value)(nil),             // 10: icebath.vault.v1.Value
-	(*ItemResponse)(nil),      // 11: icebath.vault.v1.ItemResponse
-	(*ChangeRequest)(nil),     // 12: icebath.vault.v1.ChangeRequest
-	(*RemoveRequest)(nil),     // 13: icebath.vault.v1.RemoveRequest
-	(*RemoveResponse)(nil),    // 14: icebath.vault.v1.RemoveResponse
-	(*SetSourceRequest)(nil),  // 15: icebath.vault.v1.SetSourceRequest
-	(*SetSourceResponse)(nil), // 16: icebath.vault.v1.SetSourceResponse
-	(*MoveKeyRequest)(nil),    // 17: icebath.vault.v1.MoveKeyRequest
-	(*UnlockRequest)(nil),     // 18: icebath.vault.v1.UnlockRequest
-	(*UnlockResponse)(nil),    // 19: icebath.vault.v1.UnlockResponse
-	(*LockRequest)(nil),       // 20: icebath.vault.v1.LockRequest
-	(*LockResponse)(nil),      // 21: icebath.vault.v1.LockResponse
-	nil,                       // 22: icebath.vault.v1.AddRequest.ValuesEntry
+	(*Choice)(nil),            // 4: icebath.vault.v1.Choice
+	(*Field)(nil),             // 5: icebath.vault.v1.Field
+	(*Step)(nil),              // 6: icebath.vault.v1.Step
+	(*Kind)(nil),              // 7: icebath.vault.v1.Kind
+	(*ListResponse)(nil),      // 8: icebath.vault.v1.ListResponse
+	(*AddRequest)(nil),        // 9: icebath.vault.v1.AddRequest
+	(*AddResponse)(nil),       // 10: icebath.vault.v1.AddResponse
+	(*ItemRequest)(nil),       // 11: icebath.vault.v1.ItemRequest
+	(*Value)(nil),             // 12: icebath.vault.v1.Value
+	(*ItemResponse)(nil),      // 13: icebath.vault.v1.ItemResponse
+	(*ChangeRequest)(nil),     // 14: icebath.vault.v1.ChangeRequest
+	(*RemoveRequest)(nil),     // 15: icebath.vault.v1.RemoveRequest
+	(*RemoveResponse)(nil),    // 16: icebath.vault.v1.RemoveResponse
+	(*SetSourceRequest)(nil),  // 17: icebath.vault.v1.SetSourceRequest
+	(*SetSourceResponse)(nil), // 18: icebath.vault.v1.SetSourceResponse
+	(*MoveKeyRequest)(nil),    // 19: icebath.vault.v1.MoveKeyRequest
+	(*MoveKeyResponse)(nil),   // 20: icebath.vault.v1.MoveKeyResponse
+	(*UnlockRequest)(nil),     // 21: icebath.vault.v1.UnlockRequest
+	(*UnlockResponse)(nil),    // 22: icebath.vault.v1.UnlockResponse
+	(*LockRequest)(nil),       // 23: icebath.vault.v1.LockRequest
+	(*LockResponse)(nil),      // 24: icebath.vault.v1.LockResponse
+	nil,                       // 25: icebath.vault.v1.AddRequest.ValuesEntry
 }
 var file_icebath_vault_v1_vault_proto_depIdxs = []int32{
-	4,  // 0: icebath.vault.v1.Kind.fields:type_name -> icebath.vault.v1.Field
-	1,  // 1: icebath.vault.v1.ListResponse.items:type_name -> icebath.vault.v1.Item
-	2,  // 2: icebath.vault.v1.ListResponse.sources:type_name -> icebath.vault.v1.Source
-	3,  // 3: icebath.vault.v1.ListResponse.key:type_name -> icebath.vault.v1.Key
-	5,  // 4: icebath.vault.v1.ListResponse.kinds:type_name -> icebath.vault.v1.Kind
-	22, // 5: icebath.vault.v1.AddRequest.values:type_name -> icebath.vault.v1.AddRequest.ValuesEntry
-	1,  // 6: icebath.vault.v1.AddResponse.item:type_name -> icebath.vault.v1.Item
-	4,  // 7: icebath.vault.v1.Value.field:type_name -> icebath.vault.v1.Field
-	1,  // 8: icebath.vault.v1.ItemResponse.item:type_name -> icebath.vault.v1.Item
-	10, // 9: icebath.vault.v1.ItemResponse.values:type_name -> icebath.vault.v1.Value
-	0,  // 10: icebath.vault.v1.VaultService.List:input_type -> icebath.vault.v1.ListRequest
-	7,  // 11: icebath.vault.v1.VaultService.Add:input_type -> icebath.vault.v1.AddRequest
-	9,  // 12: icebath.vault.v1.VaultService.Item:input_type -> icebath.vault.v1.ItemRequest
-	12, // 13: icebath.vault.v1.VaultService.Change:input_type -> icebath.vault.v1.ChangeRequest
-	13, // 14: icebath.vault.v1.VaultService.Remove:input_type -> icebath.vault.v1.RemoveRequest
-	15, // 15: icebath.vault.v1.VaultService.SetSource:input_type -> icebath.vault.v1.SetSourceRequest
-	17, // 16: icebath.vault.v1.VaultService.MoveKey:input_type -> icebath.vault.v1.MoveKeyRequest
-	18, // 17: icebath.vault.v1.VaultService.Unlock:input_type -> icebath.vault.v1.UnlockRequest
-	20, // 18: icebath.vault.v1.VaultService.Lock:input_type -> icebath.vault.v1.LockRequest
-	6,  // 19: icebath.vault.v1.VaultService.List:output_type -> icebath.vault.v1.ListResponse
-	8,  // 20: icebath.vault.v1.VaultService.Add:output_type -> icebath.vault.v1.AddResponse
-	11, // 21: icebath.vault.v1.VaultService.Item:output_type -> icebath.vault.v1.ItemResponse
-	8,  // 22: icebath.vault.v1.VaultService.Change:output_type -> icebath.vault.v1.AddResponse
-	14, // 23: icebath.vault.v1.VaultService.Remove:output_type -> icebath.vault.v1.RemoveResponse
-	16, // 24: icebath.vault.v1.VaultService.SetSource:output_type -> icebath.vault.v1.SetSourceResponse
-	3,  // 25: icebath.vault.v1.VaultService.MoveKey:output_type -> icebath.vault.v1.Key
-	19, // 26: icebath.vault.v1.VaultService.Unlock:output_type -> icebath.vault.v1.UnlockResponse
-	21, // 27: icebath.vault.v1.VaultService.Lock:output_type -> icebath.vault.v1.LockResponse
-	19, // [19:28] is the sub-list for method output_type
-	10, // [10:19] is the sub-list for method input_type
-	10, // [10:10] is the sub-list for extension type_name
-	10, // [10:10] is the sub-list for extension extendee
-	0,  // [0:10] is the sub-list for field type_name
+	4,  // 0: icebath.vault.v1.Field.choices:type_name -> icebath.vault.v1.Choice
+	5,  // 1: icebath.vault.v1.Kind.fields:type_name -> icebath.vault.v1.Field
+	6,  // 2: icebath.vault.v1.Kind.steps:type_name -> icebath.vault.v1.Step
+	1,  // 3: icebath.vault.v1.ListResponse.items:type_name -> icebath.vault.v1.Item
+	2,  // 4: icebath.vault.v1.ListResponse.sources:type_name -> icebath.vault.v1.Source
+	3,  // 5: icebath.vault.v1.ListResponse.key:type_name -> icebath.vault.v1.Key
+	7,  // 6: icebath.vault.v1.ListResponse.kinds:type_name -> icebath.vault.v1.Kind
+	5,  // 7: icebath.vault.v1.ListResponse.item_fields:type_name -> icebath.vault.v1.Field
+	25, // 8: icebath.vault.v1.AddRequest.values:type_name -> icebath.vault.v1.AddRequest.ValuesEntry
+	1,  // 9: icebath.vault.v1.AddResponse.item:type_name -> icebath.vault.v1.Item
+	5,  // 10: icebath.vault.v1.Value.field:type_name -> icebath.vault.v1.Field
+	1,  // 11: icebath.vault.v1.ItemResponse.item:type_name -> icebath.vault.v1.Item
+	12, // 12: icebath.vault.v1.ItemResponse.values:type_name -> icebath.vault.v1.Value
+	3,  // 13: icebath.vault.v1.MoveKeyResponse.key:type_name -> icebath.vault.v1.Key
+	0,  // 14: icebath.vault.v1.VaultService.List:input_type -> icebath.vault.v1.ListRequest
+	9,  // 15: icebath.vault.v1.VaultService.Add:input_type -> icebath.vault.v1.AddRequest
+	11, // 16: icebath.vault.v1.VaultService.Item:input_type -> icebath.vault.v1.ItemRequest
+	14, // 17: icebath.vault.v1.VaultService.Change:input_type -> icebath.vault.v1.ChangeRequest
+	15, // 18: icebath.vault.v1.VaultService.Remove:input_type -> icebath.vault.v1.RemoveRequest
+	17, // 19: icebath.vault.v1.VaultService.SetSource:input_type -> icebath.vault.v1.SetSourceRequest
+	19, // 20: icebath.vault.v1.VaultService.MoveKey:input_type -> icebath.vault.v1.MoveKeyRequest
+	21, // 21: icebath.vault.v1.VaultService.Unlock:input_type -> icebath.vault.v1.UnlockRequest
+	23, // 22: icebath.vault.v1.VaultService.Lock:input_type -> icebath.vault.v1.LockRequest
+	8,  // 23: icebath.vault.v1.VaultService.List:output_type -> icebath.vault.v1.ListResponse
+	10, // 24: icebath.vault.v1.VaultService.Add:output_type -> icebath.vault.v1.AddResponse
+	13, // 25: icebath.vault.v1.VaultService.Item:output_type -> icebath.vault.v1.ItemResponse
+	10, // 26: icebath.vault.v1.VaultService.Change:output_type -> icebath.vault.v1.AddResponse
+	16, // 27: icebath.vault.v1.VaultService.Remove:output_type -> icebath.vault.v1.RemoveResponse
+	18, // 28: icebath.vault.v1.VaultService.SetSource:output_type -> icebath.vault.v1.SetSourceResponse
+	20, // 29: icebath.vault.v1.VaultService.MoveKey:output_type -> icebath.vault.v1.MoveKeyResponse
+	22, // 30: icebath.vault.v1.VaultService.Unlock:output_type -> icebath.vault.v1.UnlockResponse
+	24, // 31: icebath.vault.v1.VaultService.Lock:output_type -> icebath.vault.v1.LockResponse
+	23, // [23:32] is the sub-list for method output_type
+	14, // [14:23] is the sub-list for method input_type
+	14, // [14:14] is the sub-list for extension type_name
+	14, // [14:14] is the sub-list for extension extendee
+	0,  // [0:14] is the sub-list for field type_name
 }
 
 func init() { file_icebath_vault_v1_vault_proto_init() }
@@ -1551,7 +1941,7 @@ func file_icebath_vault_v1_vault_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_icebath_vault_v1_vault_proto_rawDesc), len(file_icebath_vault_v1_vault_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   23,
+			NumMessages:   26,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

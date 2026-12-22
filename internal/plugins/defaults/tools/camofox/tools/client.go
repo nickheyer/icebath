@@ -399,11 +399,11 @@ func (s *scope) statusText(r *reply) string {
 // unfollowed formats an error message for an unfollowed 3xx redirect response.
 func (s *scope) unfollowed(r *reply) string {
 	if r.moved == "" {
-		return fmt.Sprintf("Camofox at %s returned %d %s without a redirect address. Check the address on the Camofox page in /browser.",
+		return fmt.Sprintf("Camofox at %s returned %d %s without a redirect address. Check the address with /camofox.",
 			s.said(r.url), r.status, http.StatusText(r.status))
 	}
-	return fmt.Sprintf("Camofox at %s returned %d %s redirecting to %s, which icebath did not follow. If the server moved, update "+
-		"the address on the Camofox page in /browser.", s.said(r.url), r.status, http.StatusText(r.status), r.moved)
+	return fmt.Sprintf("Camofox at %s returned %d %s redirecting to %s, which icebath did not follow. If the server moved, save "+
+		"its address with /camofox setup <address>.", s.said(r.url), r.status, http.StatusText(r.status), r.moved)
 }
 
 // request sends an authenticated HTTP request and returns *httpError on 3xx, 4xx, or 5xx responses.
@@ -745,7 +745,7 @@ func (s *scope) cleanupTask(task string) {
 func (s *scope) identityMode() string {
 	switch {
 	case s.identityOverride("") != nil:
-		return "Configured user from /browser (Camofox) or CAMOFOX_USER_ID"
+		return "Configured user from " + camofoxconfig.UserID + " or CAMOFOX_USER_ID"
 	case s.managed():
 		return "Shared user across sessions in this profile (persistent sign-ins)"
 	}

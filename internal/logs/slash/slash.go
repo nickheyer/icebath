@@ -24,8 +24,8 @@ func (c commands) Commands(*config.Config) []slash.Command {
 	}
 }
 
-// logs handles /logs commands, granting full log access from a client app and profile-scoped admin access elsewhere. A client app on a
-// connection held to one profile reads that profile's logs alone, as LogsService gives it.
+// logs handles /logs commands, granting full log access from an icebath client and profile-scoped admin access elsewhere. An icebath
+// client on a connection held to one profile reads that profile's logs alone, as LogsService gives it.
 func (c commands) logs(ctx context.Context, call *slash.Call) (string, error) {
 	return slash.Answered(c.verbs.Run(ctx, server.From{Config: call.Config, Here: surface.IsInteractive(call.Platform),
 		Profiled: !server.Shared(ctx), Limited: call.Commands != nil}, call.Argument))

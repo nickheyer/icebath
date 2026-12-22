@@ -19,7 +19,7 @@ import (
 const heldFile = "dispatch_held.json"
 
 const (
-	// holdSlack is how much longer a hold may have lasted than its last stamp; a held profile is stamped again at least this often.
+	// holdSlack is how much longer a hold may have lasted than its last stamp. A held profile is stamped again at least this often.
 	holdSlack = time.Minute
 	// holdMost bounds the extension: only a one-time job due within this long of the hold's end is extended, because a pause has no
 	// time limit and a reminder due hours into it is stale.
@@ -57,7 +57,7 @@ func writeHold(dir string, held dispatchHold) {
 	}
 }
 
-// noteHeld records that dispatch for cfg's store is held at now. A hold another process was still stamping continues; anything older
+// noteHeld records that dispatch for cfg's store is held at now. A hold another process was still stamping continues, and anything older
 // starts a new hold. The start is kept in memory so a failed write mid-hold cannot reset it.
 func (s *Scheduler) noteHeld(cfg *config.Config, now time.Time) {
 	dir := storeOf(cfg).dir

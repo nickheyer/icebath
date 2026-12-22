@@ -36,7 +36,7 @@ import (
 )
 
 const (
-	// runTimeout caps short CLI invocations such as iron-proxy --version.
+	// runTimeout caps short iron-proxy runs, such as asking the program for its version.
 	runTimeout = 30 * time.Second
 	// startupGrace is how long Start waits for the daemon to accept connections.
 	startupGrace = 5 * time.Second
@@ -402,7 +402,7 @@ func reloadErrors(status int) (string, bool) {
 	case 422:
 		return "iron-proxy rejected the new rules and kept the current rules active: {body}", true
 	case 401:
-		return "iron-proxy rejected the management key because it started with a different key. Restart it in /proxy.", true
+		return "iron-proxy rejected the management key because it started with a different key. Run /egress restart.", true
 	}
 	return "", false
 }
@@ -410,15 +410,15 @@ func reloadErrors(status int) (string, bool) {
 // Reload asks the running daemon via its management API to reload proxy.yaml rules.
 func (e *Egress) Reload(ctx context.Context, cfg *config.Config) error {
 	if pid := e.pid(cfg); pid == 0 || !e.alive(cfg, pid) {
-		return errors.New("Key proxy is not running, so there is nothing to reload. Start it in /proxy.")
+		return errors.New("Key proxy is not running, so there is nothing to reload. Run /egress start.")
 	}
 	host, port, ok := e.configListen(e.configPath(cfg), "management", "listen")
 	if !ok {
-		return errors.New("proxy.yaml predates reload support. Re-run proxy setup in /proxy and restart it once.")
+		return errors.New("proxy.yaml has no management address, so the proxy cannot reload its rules. Run /egress setup, then /egress restart.")
 	}
 	token := textOf(e.managementPath(cfg))
 	if token == "" {
-		return errors.New("Management key is missing. Re-run proxy setup in /proxy and restart it.")
+		return errors.New("Management key is missing. Run /egress setup, then /egress restart.")
 	}
 	return reload(ctx, host, port, token)
 }
@@ -437,7 +437,7 @@ func reload(ctx context.Context, host string, port int, token string) error {
 	defer client.CloseIdleConnections()
 	response, err := client.Do(request)
 	if err != nil {
-		return fmt.Errorf("key proxy did not respond at %s:%d: %v (if started before reload support, restart once in /proxy)", host, port, err)
+		return fmt.Errorf("Key proxy did not respond at %s (%v). Run /egress restart, then reload again.", net.JoinHostPort(host, strconv.Itoa(port)), err)
 	}
 	defer response.Body.Close()
 	if response.StatusCode == http.StatusOK {
@@ -893,7 +893,7 @@ type Start struct {
 func PlanStart(cfg *config.Config, sources *secrets.Registry) (start Start, refusal, hint string, notes []string) {
 	start = Start{Install: cfg.GetBool(ironconfig.AutoInstall)}
 	if !cfg.GetBool(ironconfig.Enabled) {
-		return Start{}, "Hide is disabled. Enable it in /proxy first.", "", nil
+		return Start{}, "Hide is off. Run /egress on first.", "", nil
 	}
 	fallback := cfg.GetBool(ironconfig.Fallback)
 	fromBitwarden := strings.EqualFold(strings.TrimSpace(cfg.GetString(ironconfig.Source)), ironconfig.FromBitwarden)
@@ -910,9 +910,9 @@ func PlanStart(cfg *config.Config, sources *secrets.Registry) (start Start, refu
 	if fromBitwarden && !refresh {
 		if !fallback {
 			return Start{}, "Source is set to Bitwarden, but Bitwarden is disabled or not configured.",
-				"Enable Bitwarden in /secrets, set Source to Environment in /proxy, or enable Fallback.", nil
+				"Turn on Bitwarden with /secrets on bitwarden, run /egress source env, or turn on Fallback with /settings proxy.allow_env_fallback.", nil
 		}
-		notes = append(notes, "⚠ Source is set to Bitwarden, but Bitwarden is disabled or not configured. Reading keys from the "+
+		notes = append(notes, "Source is set to Bitwarden, but Bitwarden is disabled or not configured. Reading keys from the "+
 			"environment because Fallback is enabled. Changes in Bitwarden will not apply.")
 	}
 	if refresh {
@@ -920,14 +920,14 @@ func PlanStart(cfg *config.Config, sources *secrets.Registry) (start Start, refu
 		if tokenEnv := host.TokenEnv(cfg, src.Spec()); strings.TrimSpace(host.Existing(cfg)[tokenEnv]) == "" {
 			shown := host.WrittenTokenEnv(cfg, src.Spec())
 			return Start{}, fmt.Sprintf("Source is set to Bitwarden, but %s is not set in the environment.", shown),
-				"Export the Bitwarden access token as " + shown + ", or set Source to Environment in /proxy.", nil
+				"Export the Bitwarden access token as " + shown + ", or run /egress source env.", nil
 		}
 		if configured, missing := host.Configured(cfg, src); !configured {
 			if _, setting, ok := cfg.Setting(missing); ok && setting.Title != "" {
 				missing = "Bitwarden " + setting.Title
 			}
 			return Start{}, "Source is set to Bitwarden, but " + missing + " is not set.",
-				"Configure it in /secrets, or set Source to Environment in /proxy.", nil
+				"Set Bitwarden up with /bitwarden setup <project>, or run /egress source env.", nil
 		}
 	}
 	start.Bitwarden, start.Fallback = refresh, fallback
@@ -946,11 +946,11 @@ func (e *Egress) Start(ctx context.Context, cfg *config.Config, start Start) (St
 	}
 	binary := e.Find(ctx, cfg, start.Install)
 	if binary == "" {
-		return Status{}, errors.New("iron-proxy is not installed. Enable Hide in /proxy to install it.")
+		return Status{}, errors.New("iron-proxy is not installed. Run /egress setup to install it.")
 	}
 	path := e.configPath(cfg)
 	if !fsx.IsFile(path) {
-		return Status{}, fmt.Errorf("proxy.yaml is missing at %s. Enable Hide in /proxy first", path)
+		return Status{}, fmt.Errorf("proxy.yaml is missing at %s. Run /egress setup first.", path)
 	}
 	env, err := e.daemonEnv(ctx, cfg, start)
 	if err != nil {
@@ -1025,7 +1025,7 @@ func (e *Egress) writePid(cfg *config.Config, pidfile string, pid int, nonce str
 	f, err := openNoFollow(pidfile, flags, 0o600)
 	if errors.Is(err, os.ErrExist) {
 		if existing := e.pid(cfg); existing != 0 && e.alive(cfg, existing) {
-			return fmt.Errorf("iron-proxy appears to be running as PID %d (%s). Stop it in /proxy if stuck", existing, pidfile)
+			return fmt.Errorf("iron-proxy appears to be running as PID %d (%s). Run /egress stop if it is stuck.", existing, pidfile)
 		}
 		_ = os.Remove(pidfile)
 		f, err = openNoFollow(pidfile, flags, 0o600)
@@ -1110,12 +1110,14 @@ func (e *Egress) refresh(ctx context.Context, cfg *config.Config, env map[string
 	host := e.secrets.Host()
 	source, ok := host.Source(cfg, Bitwarden)
 	if !ok {
-		return shortfall(fallback, "Bitwarden is unavailable and Fallback is disabled. Set Source to Environment or enable Fallback in /proxy.",
+		return shortfall(fallback, "Bitwarden is unavailable and Fallback is off. Run /egress source env, or turn on Fallback with "+
+			"/settings proxy.allow_env_fallback.",
 			"Bitwarden unavailable, falling back to profile environment (allow_env_fallback=true).")
 	}
 	token := strings.TrimSpace(host.Existing(cfg)[host.TokenEnv(cfg, source.Spec())])
 	if configured, _ := host.Configured(cfg, source); token == "" || !configured {
-		return shortfall(fallback, "Source is set to Bitwarden, but its access token variable or project is unset. Configure both, or switch to Environment or enable Fallback in /proxy.",
+		return shortfall(fallback, "Source is set to Bitwarden, but its access token variable or project is not set. Save the token from your icebath client and choose the project with /bitwarden setup <project>, "+
+			"run /egress source env, or turn on Fallback with /settings proxy.allow_env_fallback.",
 			"credential_source=bitwarden but access token or project_id is empty, falling back to parent environment (allow_env_fallback=true).")
 	}
 	result := host.Fetch(ctx, cfg, source, true)
@@ -1132,13 +1134,14 @@ func (e *Egress) refresh(ctx context.Context, cfg *config.Config, env map[string
 	}
 	slices.Sort(missing)
 	if len(missing) > 0 {
-		if err := shortfall(fallback, fmt.Sprintf("Bitwarden is missing secrets for %s. Add them to Bitwarden, switch to Environment, or enable Fallback in /proxy.", strings.Join(missing, ", ")),
+		if err := shortfall(fallback, fmt.Sprintf("Bitwarden is missing secrets for %s. Add them to Bitwarden, run /egress source env, or "+
+			"turn on Fallback with /settings proxy.allow_env_fallback.", strings.Join(missing, ", ")),
 			fmt.Sprintf("Bitwarden is missing secrets for %v, falling back to host environment (allow_env_fallback=true).", missing)); err != nil {
 			return err
 		}
 	}
 	if len(result.Warnings) > 0 {
-		log.Warn().Msgf("Bitwarden returned %d warnings while refreshing keys. Fetch from Bitwarden in /secrets to inspect.",
+		log.Warn().Msgf("Bitwarden returned %d warnings while refreshing keys. See them with /secrets sync bitwarden.",
 			len(result.Warnings))
 	}
 	return nil

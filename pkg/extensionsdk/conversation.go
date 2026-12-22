@@ -377,7 +377,8 @@ type IdleRun struct {
 
 // IdleTask registers a background job over the extension's own state that icebath runs while the profile has been idle, at most once
 // per Every (floored to one hour) and only after Idle without session activity (two hours when zero). The first run waits one interval
-// unless Immediate is set. Keep a run short and safe to repeat; the summary it returns is shown in /extensions idle.
+// unless Immediate is set. Keep a run short and safe to repeat. /extensions idle and ExtensionService.IdleTasks report the summary
+// it returns.
 //
 //	host.Register(extensionsdk.IdleTask{Name: "compact-index", About: "Compacts the search index.", Every: 24 * time.Hour,
 //		Run: func(ctx context.Context, run extensionsdk.IdleRun) (string, error) { return compact(ctx) }})

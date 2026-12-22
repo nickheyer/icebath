@@ -20,10 +20,21 @@ import (
 
 const CodexCLI = "Codex CLI"
 
-// Borrowed reuses the ChatGPT sign-in stored by Codex CLI.
-var Borrowed = credentials.SignIn{Spec: openaiconfig.Name, Title: "Codex CLI sign-in on this computer", Type: "codex-cli", Run: borrow}
+// Borrowed reuses the ChatGPT sign-in Codex CLI stores on the computer icebath runs on.
+var Borrowed = credentials.SignIn{Spec: openaiconfig.Name, Title: "Codex CLI sign-in on the icebath computer",
+	About: "Use the ChatGPT sign-in Codex CLI keeps on the computer icebath runs on", Type: "codex-cli", Run: borrow, Local: true}
 
-func borrow(*credentials.Prompter) (credentials.Signed, error) {
+// borrow saves an account that borrows the Codex CLI sign-in of the computer icebath runs on, once that computer has one.
+func borrow(p *credentials.Prompter) (credentials.Signed, error) {
+	getenv := os.Getenv
+	if p.Env != nil {
+		getenv = p.Env
+	}
+	path := AuthPath(getenv)
+	if auth := readAuth(path); token(auth, "access_token") == "" && token(auth, "refresh_token") == "" {
+		return credentials.Signed{}, credentials.Failed(openaiconfig.Name, "codex_cli_missing", "No Codex CLI sign-in was found at "+path+
+			" on the computer icebath runs on. Sign in with codex login there, or choose another way.", false, nil)
+	}
 	return credentials.Signed{Fields: map[string]any{providerconfig.Program: CodexCLI}}, nil
 }
 

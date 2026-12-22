@@ -17,7 +17,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
 
-// SetOutside enables or disables an external credential source (env var or external CLI sign-in) in the provider's Ignored list,
+// SetOutside enables or disables an external credential source (env var or another program's sign-in) in the provider's Ignored list,
 // preserving raw references on other items. It reports whether the list changed.
 func (r *Registry) SetOutside(cfg *config.Config, id, source string, on bool) (bool, error) {
 	instance, ok := r.Instance(cfg, id)

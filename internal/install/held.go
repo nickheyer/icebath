@@ -84,7 +84,7 @@ func (i Install) chocolatey() Held {
 	}
 	elevated := ""
 	if h.Machine {
-		elevated = " from an administrator terminal"
+		elevated = " in a shell run as administrator"
 	}
 	h.Repair = "Reinstall with choco install icebath --force" + elevated + ", " + closed
 	return h
@@ -135,7 +135,7 @@ func (i Install) winget() Held {
 	}
 	scope, elevated := "", ""
 	if h.Machine {
-		scope, elevated = " --scope machine", " from an administrator terminal"
+		scope, elevated = " --scope machine", " in a shell run as administrator"
 	}
 	h.Repair = "Reinstall with winget install --id " + WinGetID + " --exact --force" + scope + elevated + ", " + closed
 	return h

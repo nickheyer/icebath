@@ -259,7 +259,7 @@ func startHold(t *testing.T, tj *Trajectories, host *fakeHost) {
 
 func writeResumableJob(t *testing.T, cfg *config.Config, id, input, tok string) {
 	t.Helper()
-	dir := filepath.Join(jobsFolder(cfg), id)
+	dir := filepath.Join(JobsFolder(cfg), id)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -408,7 +408,7 @@ func TestContinueAfterAProfileRename(t *testing.T) {
 	if strings.Contains(finished.Reason, filepath.Join("profiles", "alpha")) {
 		t.Fatalf("finished reason still names old profile: %q", finished.Reason)
 	}
-	raw, err := os.ReadFile(filepath.Join(jobsFolder(betaCfg), id, jobFile))
+	raw, err := os.ReadFile(filepath.Join(JobsFolder(betaCfg), id, jobFile))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -623,7 +623,7 @@ func TestHoldRetriesAJobThatCouldNotContinue(t *testing.T) {
 	}
 	writeResumableJob(t, cfg, "job-locked", inPath, tok)
 
-	lockPath := filepath.Join(jobsFolder(cfg), "job-locked", jobLock)
+	lockPath := filepath.Join(JobsFolder(cfg), "job-locked", jobLock)
 	release, ok, err := fsx.TryLock(lockPath)
 	if err != nil || !ok {
 		t.Fatalf("TryLock(%s) = (%v, %v)", lockPath, ok, err)

@@ -42,14 +42,14 @@ type Hook struct {
 	Name        string   `json:"-"`
 	Description string   `json:"description,omitempty"`
 	Events      []string `json:"events,omitempty"`
-	// Signing secret; omitted when returned over RPC after creation.
+	// Signing secret, left out of what the RPC returns after creation.
 	Secret string `json:"secret,omitempty"`
 	// Signature scheme name from pkg/hooksig, or empty to accept any scheme.
 	Scheme string `json:"scheme,omitempty"`
 	// Previous secret accepted during the post-rotation overlap window.
 	Previous      string    `json:"previous_secret,omitempty"`
 	PreviousUntil time.Time `json:"previous_until,omitzero"`
-	// Allow unsigned requests; only permitted on loopback-only listeners.
+	// Allow unsigned requests, only permitted on loopback-only listeners.
 	Unsigned bool     `json:"unsigned,omitempty"`
 	Prompt   string   `json:"prompt,omitempty"`
 	Skills   []string `json:"skills,omitempty"`
@@ -64,15 +64,15 @@ type Hook struct {
 	// JSON filter object or array of filter objects that incoming events must satisfy.
 	Filters  json.RawMessage `json:"filters,omitempty"`
 	Coalesce *Coalesce       `json:"coalesce,omitempty"`
-	// Allowed toolset names; nil uses defaults and an empty slice disables all toolsets.
+	// Allowed toolset names. Nil uses defaults and an empty slice disables all toolsets.
 	Toolsets *[]string `json:"toolsets,omitempty"`
 	Disabled bool      `json:"disabled,omitempty"`
 	Created  time.Time `json:"created_at"`
-	// Plugin name for plugin-owned routes (for example, MCP subscriptions); empty for user-created hooks.
+	// Plugin name for plugin-owned routes (for example, MCP subscriptions), empty for saved hooks a person made.
 	Owner string `json:"owner,omitempty"`
-	// Session of the agent that created the hook with its webhook tool; empty when a person or a plugin made it.
+	// Session of the agent that created the hook with its webhook tool, empty when a person or a plugin made it.
 	Agent string `json:"agent_session,omitempty"`
-	// Webhook kind name; defaults to signed HTTP POST events when empty.
+	// Webhook kind name, signed HTTP POST events when empty.
 	Kind string `json:"kind,omitempty"`
 	// Microsoft Graph subscription settings: target resources, change types, and whether to include resource data.
 	Resources []string `json:"resources,omitempty"`

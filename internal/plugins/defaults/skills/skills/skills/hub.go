@@ -111,17 +111,24 @@ func (h *Hub) Withheld(cfg *config.Config, names []string) []string {
 	return host.Consumed(cfg, names)
 }
 
-// Tone indicates the semantic severity of a hub output line.
+// Tone says what a hub output line is. The values match the numbers of the skills proto Tone.
 type Tone int
 
 const (
+	// A plain line with no particular role.
 	Plain Tone = iota
-	Dim
+	// A detail of the step before it, such as a path or a source.
+	Detail
+	// A step that succeeded.
 	Good
+	// A problem that did not stop the operation.
 	Warn
+	// A failure.
 	Bad
+	// Heading of a group of lines that follow.
 	Heading
-	Accent
+	// An outcome worth noticing among the details, such as a job that was suggested.
+	Note
 )
 
 // Line represents a single status line emitted during a hub operation.

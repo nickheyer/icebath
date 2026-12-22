@@ -133,7 +133,11 @@ func (e *Engine) RefreshOffers(ctx context.Context, cfg *config.Config) error {
 	if err != nil {
 		return err
 	}
-	return fsx.Write(offersPath(cfg), data, 0o644)
+	if err := fsx.Write(offersPath(cfg), data, 0o644); err != nil {
+		return err
+	}
+	e.restock()
+	return nil
 }
 
 // offers returns cached catalog entries, refreshing in the background when stale (or blocking on initial fetch).
@@ -208,6 +212,7 @@ func (e *Engine) noteSpeed(model string, speed float64) {
 	if speed <= 0 || math.IsNaN(speed) || math.IsInf(speed, 0) {
 		return
 	}
+	moved := false
 	err := fsx.UpdateJSON(filepath.Join(e.Dir(), "speeds.json"), 0o644, func(all *map[string]float64) error {
 		if *all == nil {
 			*all = map[string]float64{}
@@ -215,11 +220,15 @@ func (e *Engine) noteSpeed(model string, speed float64) {
 		if math.Abs((*all)[model]-speed) < 0.05 {
 			return nil
 		}
-		(*all)[model] = speed
+		(*all)[model], moved = speed, true
 		return nil
 	})
-	if err != nil {
+	switch {
+	case err != nil:
 		log.Debug().Err(err).Str("model", model).Msg("Failed to save measured model speed")
+	case moved:
+		// Catalog fits of a downloaded model show its measured speed.
+		e.restock()
 	}
 }
 

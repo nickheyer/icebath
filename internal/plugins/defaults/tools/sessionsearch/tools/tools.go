@@ -27,8 +27,8 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/tools/redact"
 	"github.com/nickheyer/icebath/v2/internal/transport"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
+	"github.com/nickheyer/icebath/v2/pkg/safetext"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
-	"github.com/nickheyer/icebath/v2/pkg/term"
 	"github.com/nickheyer/icebath/v2/pkg/toolsearch"
 )
 
@@ -141,6 +141,7 @@ func (r registrant) Tools() []tools.Def {
 			return ""
 		},
 		Handler:  r.handle,
+		Returns:  map[string]any{"anyOf": []any{tools.Shape(discovery{}), tools.Shape(read{}), tools.Shape(scrolled{}), tools.Shape(browsed{})}},
 		Effect:   tools.ReadOnly,
 		Parallel: true,
 		Search:   tools.Rare,
@@ -189,7 +190,7 @@ func (r registrant) handle(ctx context.Context, call *tools.Call) string {
 	store, err := r.store(call.Env)
 	if err != nil {
 		return failure("The session history can't be opened right now.", "Sessions will not be saved until this is fixed. The user can check "+
-			"it with Check in /storage.")
+			"it with /storage check.")
 	}
 	cfg := call.Env.Config
 	zone, err := cfg.Zone()
@@ -537,7 +538,7 @@ func (s search) derive(text string) string {
 func (s search) shape(m *sessionsv1.Message, anchor int64, limit int, how shaping) shaped {
 	content := m.GetText()
 	if strings.Contains(content, "\x1b") {
-		content = term.StripANSI(content)
+		content = safetext.StripANSI(content)
 	}
 	if how.derived {
 		content = s.derive(content)
@@ -1343,13 +1344,7 @@ func (s search) browse(ctx context.Context, limit int) string {
 			Source: session.GetSource(), Started: unix(session.GetCreated()), Active: unix(cmpTime(session.GetUpdated(), session.GetCreated())),
 			Messages: session.GetMessages(), Preview: s.preview(session.GetPreview())})
 	}
-	return tools.JSON(struct {
-		Success bool     `json:"success"`
-		Mode    string   `json:"mode"`
-		Results []recent `json:"results"`
-		Count   int      `json:"count"`
-		Message string   `json:"message"`
-	}{true, "browse", results, len(results), fmt.Sprintf("Showing %d most recent sessions. Pass a query= to search, or session_id+around_message_id "+
+	return tools.JSON(browsed{true, "browse", results, len(results), fmt.Sprintf("Showing %d most recent sessions. Pass a query= to search, or session_id+around_message_id "+
 		"to scroll. %s", len(results), resumeHint)})
 }
 
@@ -1360,6 +1355,16 @@ func cmpTime(a, b *timestamppb.Timestamp) *timestamppb.Timestamp {
 	return b
 }
 
+// browsed is the result of session_search with no query: the most recent sessions.
+type browsed struct {
+	Success bool     `json:"success"`
+	Mode    string   `json:"mode"`
+	Results []recent `json:"results"`
+	Count   int      `json:"count"`
+	Message string   `json:"message"`
+}
+
+// scrolled is the result of session_search with session_id and around_message_id: the messages around one message of a session.
 type scrolled struct {
 	Success  bool     `json:"success"`
 	Mode     string   `json:"mode"`

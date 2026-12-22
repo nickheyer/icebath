@@ -35,7 +35,7 @@ func loopsAt(t *testing.T) (*Loops, *config.Config, string) {
 	cfg := config.New(dir)
 	stores := sessions.New(cfg, nil)
 	// The process joins the settings folder's process list, as every icebath process does, so it can own the sessions it writes to.
-	self, err := running.Join(dir, running.Process{Purpose: running.AsCommand})
+	self, err := running.Join(dir, running.Process{Purpose: running.AsEmbedded})
 	if err != nil {
 		t.Fatal(err)
 	}

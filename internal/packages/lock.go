@@ -139,7 +139,7 @@ func (l *lockfile) save() error {
 	for _, name := range slices.Sorted(maps.Keys(l.touched)) {
 		intended, kept := l.user[name]
 		if now, ok := current[name]; ok && !reflect.DeepEqual(now, l.base[name]) && !reflect.DeepEqual(now, intended) {
-			return &StaleError{Message: fmt.Sprintf("Another icebath process modified the %s pin; retry the operation.", name)}
+			return &StaleError{Message: fmt.Sprintf("Another icebath process changed the %s pin meanwhile. Try again.", name)}
 		}
 		if kept {
 			updated[name] = intended
@@ -174,7 +174,7 @@ func writeJSON(path string, doc any) error {
 
 // fact records the installed store entry, version, environment, and tree digest for a package. Every icebath installation on the
 // machine shares one store, so the top-level row is the last writer's selection and Previous holds the entries other installations
-// still pin; each row names the installations that pinned it.
+// still pin. Each row names the installations that pinned it.
 type fact struct {
 	Entry     string   `json:"entry"`
 	Version   string   `json:"version"`
@@ -301,7 +301,7 @@ type facts struct {
 	self, state string
 }
 
-// readFacts loads facts.json from root; when strict is true, corrupt files return an error.
+// readFacts loads facts.json from root. When strict is true, corrupt files return an error.
 func readFacts(root string, strict bool) (*facts, error) {
 	f := &facts{path: filepath.Join(root, "facts.json"), state: root}
 	return f, f.reload(strict)
@@ -344,7 +344,7 @@ func (f *facts) reload(strict bool) error {
 	}
 	if read.damaged {
 		if strict {
-			return fmt.Errorf("could not read installed program record %s; delete it and run Install in /programs to rebuild", f.path)
+			return fmt.Errorf("Could not read the installed program record %s. Delete it, then run /programs install to rebuild it.", f.path)
 		}
 		if len(bytes.TrimSpace(read.data)) > 0 {
 			_ = os.WriteFile(strings.TrimSuffix(f.path, ".json")+".corrupt", read.data, 0o666)
@@ -438,7 +438,7 @@ func (f *facts) pinned(name string, version *string, id *identity) *facts {
 	return f
 }
 
-// release drops installation self's claim on name's rows; a row no other installation claims leaves, and the first remaining row
+// release drops installation self's claim on name's rows. A row no other installation claims leaves, and the first remaining row
 // becomes the selection. Rows written without owners belong to nobody and leave too.
 func (f *facts) release(name, self string) error {
 	if err := f.reload(true); err != nil {

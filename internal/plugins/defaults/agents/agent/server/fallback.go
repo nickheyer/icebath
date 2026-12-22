@@ -82,7 +82,7 @@ func (a *Agent) routeBy(r *run, settings *config.Config, read routing) (provider
 				return provider.Instance{}, provider.Route{}, err
 			}
 			if said != "" {
-				a.tell(r, "✓ "+said)
+				a.tell(r, said)
 			}
 			t.Provider = first
 		}
@@ -182,7 +182,8 @@ func (r *run) noteTrigger(failure *provider.APIError, secrets ...string) {
 	r.failover.trigger, r.failover.said = reason, said
 }
 
-// quoted returns and clears the stored provider message if err matches the recorded trigger reason; r.mu must be held (upstream fallback_trigger_text).
+// quoted returns and clears the stored provider message if err matches the recorded trigger reason (upstream fallback_trigger_text).
+// Requires r.mu.
 func (f *failover) quoted(err error) string {
 	reason, said := f.trigger, f.said
 	f.trigger, f.said = "", ""
@@ -193,7 +194,7 @@ func (f *failover) quoted(err error) string {
 	return said
 }
 
-// woken reports whether the current turn was initiated automatically rather than by a user; r.mu must be held.
+// woken reports whether the current turn was initiated automatically rather than by a user. Requires r.mu.
 func (r *run) woken(ctx context.Context) bool {
 	if r.started != "" {
 		return true
@@ -227,7 +228,7 @@ func (a *Agent) discloseFallback(ctx context.Context, r *run, settings *config.C
 	if left := time.Until(f.until); cools && left > 0 {
 		line += retriedIn(left)
 	}
-	a.notify(r, line)
+	a.warned(r, line)
 }
 
 // fresh returns a copy of f with tried entries and backoff preserved, but no active fallback.
@@ -289,7 +290,7 @@ func (a *Agent) currentBy(r *run, read routing) (provider.Instance, provider.Rou
 	return a.routeBy(r, a.settings(r), read)
 }
 
-// Override indicators describing why a session is using a non-primary route.
+// Reasons a session is using a non-primary route.
 const (
 	StandsFallback = "fallback"
 	StandsMixture  = "mixture"
@@ -426,7 +427,7 @@ func (a *Agent) failover(ctx context.Context, r *run, settings *config.Config, f
 			log.Info().Str("session", r.sessionID()).Msgf("Suppressed notice on automated turn: %s", line)
 			return
 		}
-		a.tell(r, line)
+		a.warn(r, line)
 	}
 	for _, next := range chain {
 		r.mu.Lock()
@@ -446,11 +447,11 @@ func (a *Agent) failover(ctx context.Context, r *run, settings *config.Config, f
 				log.Warn().Str("session", r.sessionID()).Err(err).Msgf("Fallback entry %s/%s is misconfigured and was skipped", next.Provider,
 					next.Model)
 			}
-			skipped("⚠ Skipped the fallback model " + next.Model + " on " + a.providerTitle(settings, next.Provider) + ": " + strs.Full(err.Error()))
+			skipped("Skipped the fallback model " + next.Model + " on " + a.providerTitle(settings, next.Provider) + ": " + strs.Full(err.Error()))
 			continue
 		}
 		if provider.Skip(backendOf(route, instance, true), backend, scope) {
-			skipped("⚠ Skipped the fallback model " + route.Model + " on " + instance.Label() + ": " + repeats(scope, named) + ".")
+			skipped("Skipped the fallback model " + route.Model + " on " + instance.Label() + ": " + repeats(scope, named) + ".")
 			continue
 		}
 		said := a.fallbackGuard(r, settings, route, failed)
@@ -459,7 +460,7 @@ func (a *Agent) failover(ctx context.Context, r *run, settings *config.Config, f
 			continue
 		}
 		plan := a.providers.Billing(route).Plan != ""
-		line := fmt.Sprintf("⚠ Using the fallback model %s on %s, because %s can't be used: %s%s", route.Model, instance.Label(), named,
+		line := fmt.Sprintf("Using the fallback model %s on %s, because %s can't be used: %s%s", route.Model, instance.Label(), named,
 			strs.Sentence(clause), said.note)
 		r.mu.Lock()
 		f.active, f.instance, f.plan = route, instance, plan
@@ -472,7 +473,7 @@ func (a *Agent) failover(ctx context.Context, r *run, settings *config.Config, f
 			f.held, f.heldCools = line, cooled != ""
 			log.Info().Str("session", r.sessionID()).Msgf("Fallback switch held until next user turn: %s", line)
 		} else {
-			a.notify(r, line+cooled)
+			a.warned(r, line+cooled)
 		}
 		r.mu.Unlock()
 		// Clear transport state associated with the previous route.
@@ -607,7 +608,7 @@ func (a *Agent) restore(ctx context.Context, r *run) {
 		log.Info().Str("session", r.sessionID()).Bool("unseen", unseen).Msgf("Restored main model %s/%s from fallback %s/%s (notice suppressed)",
 			primary.Provider, primary.Model, f.active.Provider, f.active.Model)
 	default:
-		a.notify(r, fmt.Sprintf("✓ Back on your main model %s on %s, instead of the fallback %s on %s.", primary.Model, instance.Label(),
+		a.notify(r, fmt.Sprintf("Back on your main model %s on %s, instead of the fallback %s on %s.", primary.Model, instance.Label(),
 			f.active.Model, f.instance.Label()))
 	}
 	r.mu.Unlock()

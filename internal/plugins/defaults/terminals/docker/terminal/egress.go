@@ -68,13 +68,13 @@ func proxyReady(proxy terminal.Proxy) (bool, error) {
 	}
 	switch {
 	case !proxy.Configured:
-		return degraded("The key proxy is enabled but not configured. Configure it in /proxy.")
+		return degraded("The key proxy is enabled but not configured. Run /egress setup.")
 	case !proxy.Running:
-		return degraded(fmt.Sprintf("The key proxy is enabled but not running on port %d. Start it in /proxy.", proxy.Port))
+		return degraded(fmt.Sprintf("The key proxy is enabled but not running on port %d. Run /egress start.", proxy.Port))
 	case proxy.CA == "" || !fsx.IsFile(proxy.CA):
-		return degraded(fmt.Sprintf("The key proxy CA certificate is missing at %s. Reconfigure the proxy in /proxy.", proxy.CA))
+		return degraded(fmt.Sprintf("The key proxy CA certificate is missing at %s. Run /egress setup.", proxy.CA))
 	case len(proxy.Tokens) == 0:
-		return degraded("The key proxy is configured, but mappings.json is empty or invalid. Reconfigure it in /proxy before starting a sandbox.")
+		return degraded("The key proxy is configured, but mappings.json is empty or invalid. Run /egress setup before starting a sandbox.")
 	}
 	return true, nil
 }
@@ -148,7 +148,7 @@ func collision(text string, enforce bool, remedy, consequence string) error {
 	if enforce {
 		return errors.New(text + " " + remedy)
 	}
-	log.Warn().Bool("enforce_on_docker", false).Msg(text + " Required is off in /proxy. " + consequence)
+	log.Warn().Bool("enforce_on_docker", false).Msg(text + " proxy.enforce_on_docker is off. " + consequence)
 	return nil
 }
 
@@ -165,9 +165,9 @@ func (e egress) checkForward(forward []string, words terminal.Said) error {
 		return nil
 	}
 	slices.Sort(hit)
-	return collision(fmt.Sprintf("Forwarded on the Docker page of /sandbox would expose real values for %s, bypassing the key proxy.",
+	return collision(fmt.Sprintf("Forwarded in the Docker settings of /sandbox would expose real values for %s, bypassing the key proxy.",
 		listOf(words.All(hit))), e.enforce,
-		"Remove them from Forwarded, or disable Required in /proxy.",
+		"Remove them from Forwarded, or turn off proxy.enforce_on_docker in /settings.",
 		"Forwarded values override proxy tokens.")
 }
 
@@ -203,8 +203,8 @@ func (e egress) checkEnv(env map[string]string) error {
 		return nil
 	}
 	slices.Sort(hit)
-	return collision(fmt.Sprintf("Variables on the Docker page of /sandbox set %s, which the key proxy manages.", listOf(hit)), e.enforce,
-		"Remove them from Variables, or disable Required in /proxy, to use your values.",
+	return collision(fmt.Sprintf("Variables in the Docker settings of /sandbox set %s, which the key proxy manages.", listOf(hit)), e.enforce,
+		"Remove them from Variables, or turn off proxy.enforce_on_docker in /settings to use your values.",
 		"Configured values override the proxy and bypass it.")
 }
 
@@ -285,9 +285,9 @@ func (e egress) checkExtra(extra []string, words terminal.Said) error {
 		hit = append(hit, name)
 	}
 	slices.Sort(hit)
-	return collision(fmt.Sprintf("Flags on the Docker page of /sandbox set %s, which the key proxy controls.", listOf(words.All(hit))),
+	return collision(fmt.Sprintf("Flags in the Docker settings of /sandbox set %s, which the key proxy controls.", listOf(words.All(hit))),
 		e.enforce,
-		"Remove those flags, or disable Required in /proxy.",
+		"Remove those flags, or turn off proxy.enforce_on_docker in /settings.",
 		"Extra flags may bypass the proxy.")
 }
 

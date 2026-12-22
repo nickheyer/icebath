@@ -50,7 +50,7 @@ func (c checks) reach(_ context.Context, cfg *config.Config) ([]security.Finding
 				out = append(out, security.Finding{Key: "unlimited/" + client.Name, Severity: security.Low,
 					Title: "Unlimited relay client exposed on network",
 					About: "Anyone holding the key for " + client.Name + " can send unlimited requests through your providers.",
-					Fix:   "Set a rate limit for " + client.Name + " on the Relay page, or disable Remote access."})
+					Fix:   "Set a rate limit with /relay limit " + client.Name + " <requests per minute>, or turn off Remote access."})
 			}
 		}
 	}

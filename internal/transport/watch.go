@@ -13,6 +13,7 @@ import (
 	"github.com/rs/zerolog/log"
 
 	"github.com/nickheyer/icebath/v2/internal/provider"
+	transportconfig "github.com/nickheyer/icebath/v2/internal/transport/config"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
@@ -73,16 +74,17 @@ type StallError struct {
 	Limit time.Duration
 	// True if no response events were received before the timeout.
 	Unanswered bool
-	// Settings UI location of the active timeout, or empty for Connections defaults.
+	// Where the active timeout is set, in words for a person, or empty for the shared transports settings.
 	Setting string
 }
 
 func (e *StallError) Error() string {
 	if e.Limit == 0 {
 		return unheard(fmt.Sprintf("%s produced no output for %s, so icebath closed the connection. Raise %s to allow more time.",
-			cmp.Or(e.Model, "The model"), strs.Span(seconds(e.Silence)), cmp.Or(e.Setting, "Stream idle timeout under Connections")), e.Unanswered)
+			cmp.Or(e.Model, "The model"), strs.Span(seconds(e.Silence)), cmp.Or(e.Setting, transportconfig.StreamStaleTimeout+" in /settings")),
+			e.Unanswered)
 	}
-	setting := cmp.Or(e.Setting, "Response timeout under Connections")
+	setting := cmp.Or(e.Setting, transportconfig.CallStaleTimeout+" in /settings")
 	if !e.Unanswered {
 		return fmt.Sprintf("The provider was still generating after %s, exceeding the %s response limit, and the request stopped. Raise "+
 			"%s to allow more time.", strs.Span(seconds(e.Silence)), strs.Span(seconds(e.Limit)), setting)

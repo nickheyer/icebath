@@ -44,7 +44,7 @@ func TestSpawnTreesFollowTheirSessions(t *testing.T) {
 	dir := t.TempDir()
 	cfg := config.New(dir)
 	host := sessions.New(cfg, nil)
-	self, err := running.Join(dir, running.Process{Purpose: running.AsCommand})
+	self, err := running.Join(dir, running.Process{Purpose: running.AsEmbedded})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -127,7 +127,7 @@ func TestSpawnTreesFollowTheirSessions(t *testing.T) {
 			t.Fatal(err)
 		}
 		id := session.GetId()
-		path, err := agent.SaveTree(id, &agentv1.SpawnTree{Subagents: []*agentv1.Subagent{{Kind: "complete", Id: "child-1"}}})
+		path, err := agent.SaveTreeIn("default", id, &agentv1.SpawnTree{Subagents: []*agentv1.Subagent{{Kind: "complete", Id: "child-1"}}})
 		if err != nil {
 			t.Fatal(err)
 		}

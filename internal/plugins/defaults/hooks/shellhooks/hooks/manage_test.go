@@ -20,6 +20,7 @@ import (
 	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
 
+	"github.com/nickheyer/icebath/v2/internal/approvals"
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/hooks"
 	hooksconfig "github.com/nickheyer/icebath/v2/internal/hooks/config"
@@ -207,7 +208,7 @@ func TestHookChangesKeepWhatIsWritten(t *testing.T) {
 
 func TestConsentIsOfWhatRuns(t *testing.T) {
 	r, cfg, _ := managed(t, settings)
-	if err := r.Approve(cfg, hooks.PreToolCall, checkWritten); err != nil {
+	if _, err := r.Approve(cfg, hooks.PreToolCall, checkWritten); err != nil {
 		t.Fatal(err)
 	}
 	// Allowlist stores the raw command and expanded command digest without leaking env values.
@@ -235,7 +236,7 @@ func TestConsentIsOfWhatRuns(t *testing.T) {
 	if strings.Contains(file(t, Allowlist(cfg)), checkWritten) {
 		t.Fatal("stale approval for old command remained in allowlist")
 	}
-	if n, err := r.Revoke(cfg, "${HOOK_DIR}/lint.sh"); err != nil || n != 1 {
+	if n, err := r.Revoke(cfg, "", "${HOOK_DIR}/lint.sh"); err != nil || n != 1 {
 		t.Fatalf("revoked %d: %v", n, err)
 	}
 	if viewOf(t, r, cfg, hooks.PreToolCall, "${HOOK_DIR}/lint.sh").Allowed {
@@ -331,7 +332,7 @@ func TestWebhookChangesKeepWhatIsWritten(t *testing.T) {
 	}
 	// Adding and removing a webhook with an env-referenced URL preserves the placeholder in storage and output.
 	t.Setenv("HOOK_SLACK", "https://hooks.slack.test/services/path-never-shown")
-	key, said, err := r.AddWebhook(cfg, "${HOOK_SLACK}", []string{hooks.PostToolCall})
+	key, said, err := r.AddWebhook(cfg, Webhook{URL: "${HOOK_SLACK}", Events: []string{hooks.PostToolCall}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -390,7 +391,7 @@ func TestRenamedWebhookKeepsItsPlace(t *testing.T) {
 
 func TestRenamedEventTakesItsHooksAndConsent(t *testing.T) {
 	r, cfg, path := managed(t, settings)
-	if err := r.Approve(cfg, hooks.PostToolCall, "~/hooks/log.sh"); err != nil {
+	if _, err := r.Approve(cfg, hooks.PostToolCall, "~/hooks/log.sh"); err != nil {
 		t.Fatal(err)
 	}
 	allowed := viewOf(t, r, cfg, hooks.PostToolCall, "~/hooks/log.sh")
@@ -489,14 +490,14 @@ func TestFailuresNameWhatIsWritten(t *testing.T) {
 	if _, err := r.EditWebhook(cfg, "bot", shellconfig.URL, "https://${HOOK_HOST}/in/${HOOK_KEY}"); err != nil {
 		t.Fatal(err)
 	}
-	ok, _, said, err := r.TestWebhook(context.Background(), cfg, "bot")
-	if err != nil || ok || !strings.Contains(said, "https://${HOOK_HOST}/in/${HOOK_KEY}") || strings.Contains(said, "key-never-shown") ||
-		strings.Contains(said, "bad host") {
-		t.Fatalf("TestWebhook() = (ok=%v, said=%q, err=%v)", ok, said, err)
+	tried, err := r.TestWebhook(context.Background(), cfg, "bot", "")
+	if err != nil || tried.OK || !strings.Contains(tried.Said, "https://${HOOK_HOST}/in/${HOOK_KEY}") ||
+		strings.Contains(tried.Said, "key-never-shown") || strings.Contains(tried.Said, "bad host") {
+		t.Fatalf("TestWebhook() = (%+v, err=%v)", tried, err)
 	}
 }
 
-// TestFlushKeepsInMemoryConsentWhenAllowlistUnwritable verifies profile Stop (Flush) preserves launch-accepted consent and guards,
+// TestFlushKeepsInMemoryConsentWhenAllowlistUnwritable verifies profile Stop (Flush) preserves approvals held in memory and guards,
 // while Forget drops them on profile deletion.
 func TestFlushKeepsInMemoryConsentWhenAllowlistUnwritable(t *testing.T) {
 	r, cfg, _ := managed(t, settings)
@@ -552,7 +553,7 @@ func TestRenameKeepsProfileFolderApproval(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := r.AllowFolder(cfg.In("a"), "notify"); err != nil {
+	if _, err := r.AllowFolder(cfg.In("a"), "notify"); err != nil {
 		t.Fatalf("AllowFolder(a) error = %v", err)
 	}
 	before := r.Folders(cfg.In("a"))
@@ -887,5 +888,275 @@ func TestRenameKeepsUnsavedRunsAndRetriesTheMigration(t *testing.T) {
 	}
 	if got := onDisk[FolderKey(newDir)]; got.Runs != 2 || got.Outcome != RanFailed {
 		t.Errorf("runs file after the retry = %v, want the failed run counted twice under the new folder key", onDisk)
+	}
+}
+
+// unwritable puts a folder where the allowlist of cfg goes, so every write of the allowlist fails as a read-only one does.
+func unwritable(t *testing.T, cfg *config.Config) {
+	t.Helper()
+	if err := os.MkdirAll(Allowlist(cfg), 0o700); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestEveryToolIsNoMatcher verifies that * names every tool as no matcher does: Add, Edit and a webhook accept it, store it as no
+// matcher, and the hook it leaves runs for any tool.
+func TestEveryToolIsNoMatcher(t *testing.T) {
+	r, cfg, path := managed(t, settings)
+	if _, err := r.AddHook(cfg, Hook{Event: hooks.PreToolCall, Command: "~/hooks/all.sh", Matcher: " * "}, false); err != nil {
+		t.Fatalf("AddHook with * = %v", err)
+	}
+	if strings.Contains(file(t, path), "matcher: '*'") || strings.Contains(file(t, path), "matcher: \"*\"") {
+		t.Fatalf("AddHook stored * instead of no matcher:\n%s", file(t, path))
+	}
+	all := viewOf(t, r, cfg, hooks.PreToolCall, "~/hooks/all.sh")
+	if ok, err := all.Matcher.Matches("write_file"); !ok || err != nil {
+		t.Fatalf("a hook added with * does not run for write_file: %v %v", ok, err)
+	}
+	if _, err := r.EditHook(cfg, hooks.PreToolCall, checkWritten, map[string]any{shellconfig.Matcher: shellconfig.All}); err != nil {
+		t.Fatalf("EditHook to * = %v", err)
+	}
+	if edited := viewOf(t, r, cfg, hooks.PreToolCall, checkWritten); edited.Matcher.Text != "" {
+		t.Fatalf("EditHook to * kept the matcher %q", edited.Matcher.Text)
+	}
+	if strings.Contains(file(t, path), "${HOOK_TOOLS}") {
+		t.Fatalf("EditHook to * left the matcher in the file:\n%s", file(t, path))
+	}
+	key, _, err := r.AddWebhook(cfg, Webhook{URL: "https://all.test/in", Events: []string{hooks.PostToolCall}, Matcher: "*"})
+	if err != nil {
+		t.Fatalf("AddWebhook with * = %v", err)
+	}
+	if target := r.Target(cfg, key); target == nil || target.Matcher.Text != "" {
+		t.Fatalf("AddWebhook with * = %+v, want no matcher", target)
+	}
+	if _, err := r.EditWebhook(cfg, "team", shellconfig.Matcher, "*"); err != nil {
+		t.Fatalf("EditWebhook to * = %v", err)
+	}
+	if err := cfg.Change(shellconfig.Events+"."+hooks.PostToolCall, []any{map[string]any{shellconfig.Command: "~/hooks/log.sh",
+		shellconfig.Matcher: "*"}}); err != nil {
+		t.Fatalf("writing * through the settings = %v", err)
+	}
+	if err := CheckMatcher(cfg, hooks.SessionStart, "*"); err != nil {
+		t.Fatalf("* on an event that is not a tool call = %v, want it taken as no matcher", err)
+	}
+	if err := CheckMatcher(cfg, hooks.SessionStart, "terminal"); err == nil {
+		t.Fatal("a matcher on an event that is not a tool call was accepted")
+	}
+}
+
+// TestRevokeTakesBackWhatItNames verifies that Revoke takes back the approval of one event or of every event, the approvals held in
+// memory with those in the allowlist.
+func TestRevokeTakesBackWhatItNames(t *testing.T) {
+	r, cfg, _ := managed(t, settings)
+	for _, event := range []string{hooks.PreToolCall, hooks.SessionEnd} {
+		if _, err := r.AddHook(cfg, Hook{Event: event, Command: "~/hooks/both.sh"}, true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n, err := r.Revoke(cfg, hooks.SessionEnd, "~/hooks/both.sh"); err != nil || n != 1 {
+		t.Fatalf("Revoke on one event = %d, %v, want 1", n, err)
+	}
+	if !viewOf(t, r, cfg, hooks.PreToolCall, "~/hooks/both.sh").Allowed {
+		t.Fatal("revoking one event revoked the same command on another event")
+	}
+	if viewOf(t, r, cfg, hooks.SessionEnd, "~/hooks/both.sh").Allowed {
+		t.Fatal("the revoked event stayed approved")
+	}
+	if n, err := r.Revoke(cfg, "", "~/hooks/both.sh"); err != nil || n != 1 {
+		t.Fatalf("Revoke on every event = %d, %v, want 1", n, err)
+	}
+	if viewOf(t, r, cfg, hooks.PreToolCall, "~/hooks/both.sh").Allowed {
+		t.Fatal("revoking every event left the command approved")
+	}
+
+	// An approval Accept could only hold in memory is revoked like any other.
+	held, heldCfg, _ := managed(t, settings)
+	t.Cleanup(func() {
+		_ = held.Close()
+		heldCfg.Close()
+	})
+	unwritable(t, heldCfg)
+	count, unsaved, err := held.Accepted(t.Context(), heldCfg)
+	if err != nil || count != 2 || !unsaved {
+		t.Fatalf("Accepted on an unwritable allowlist = %d, %v, %v, want 2 held in memory", count, unsaved, err)
+	}
+	if n, err := held.Revoke(heldCfg, hooks.PreToolCall, checkWritten); err != nil || n != 1 {
+		t.Fatalf("Revoke of an approval held in memory = %d, %v, want 1", n, err)
+	}
+	if viewOf(t, held, heldCfg, hooks.PreToolCall, checkWritten).Allowed {
+		t.Fatal("a revoked approval held in memory still lets the hook run")
+	}
+}
+
+// TestApprovalsHoldInMemoryWhenTheAllowlistCannotBeWritten verifies that Approve reports an approval the allowlist could not keep and
+// holds it in memory, so the hook runs.
+func TestApprovalsHoldInMemoryWhenTheAllowlistCannotBeWritten(t *testing.T) {
+	r, cfg, _ := managed(t, settings)
+	t.Cleanup(func() {
+		_ = r.Close()
+		cfg.Close()
+	})
+	unwritable(t, cfg)
+	saved, err := r.Approve(cfg, hooks.PreToolCall, checkWritten)
+	if err != nil || saved {
+		t.Fatalf("Approve on an unwritable allowlist = %v, %v, want held in memory", saved, err)
+	}
+	if !viewOf(t, r, cfg, hooks.PreToolCall, checkWritten).Allowed {
+		t.Fatal("an approval held in memory does not let the hook run")
+	}
+	if !slices.ContainsFunc(r.Hooks(cfg), func(h hooks.Hook) bool { return strings.Contains(h.Name, checkWritten) }) {
+		t.Fatal("an approval held in memory registers no callback")
+	}
+}
+
+// TestMoveHookCarriesItsApproval verifies that MoveHook moves a hook after the hooks of another event in one write, with its approval,
+// and refuses a target that cannot take it.
+func TestMoveHookCarriesItsApproval(t *testing.T) {
+	r, cfg, _ := managed(t, settings)
+	if _, err := r.Approve(cfg, hooks.PostToolCall, "~/hooks/log.sh"); err != nil {
+		t.Fatal(err)
+	}
+	said, err := r.MoveHook(cfg, hooks.PostToolCall, "~/hooks/log.sh", hooks.SessionEnd)
+	if err != nil || !strings.Contains(said, "Moved") {
+		t.Fatalf("MoveHook = %q, %v", said, err)
+	}
+	if _, ok := r.Find(cfg, hooks.PostToolCall, "~/hooks/log.sh"); ok {
+		t.Fatal("the moved hook stayed on its old event")
+	}
+	if !viewOf(t, r, cfg, hooks.SessionEnd, "~/hooks/log.sh").Allowed {
+		t.Fatal("the moved hook lost its approval")
+	}
+	if strings.Contains(file(t, Allowlist(cfg)), hooks.PostToolCall) {
+		t.Fatalf("the approval of the old event stayed in the allowlist:\n%s", file(t, Allowlist(cfg)))
+	}
+	for _, refused := range []string{"nothing_of_the_kind", hooks.TransformAPIErrorClassification} {
+		if _, err := r.MoveHook(cfg, hooks.SessionEnd, "~/hooks/log.sh", refused); err == nil {
+			t.Fatalf("MoveHook to %s was accepted", refused)
+		}
+	}
+	// A hook naming tools cannot move to an event that is not a tool call.
+	if _, err := r.MoveHook(cfg, hooks.PreToolCall, checkWritten, hooks.SessionStart); err == nil {
+		t.Fatal("a hook with a tool matcher moved to an event that is not a tool call")
+	}
+}
+
+// TestWebhooksAreNamedByKeyNameOrAddress verifies that a webhook is found by its key, its name or its address as written, that a name
+// two webhooks share is refused with their keys, and that a webhook added with every field keeps them.
+func TestWebhooksAreNamedByKeyNameOrAddress(t *testing.T) {
+	r, cfg, _ := managed(t, settings)
+	for ref, want := range map[string]string{"team": "team", "Team": "team", "https://example.test/hooks/${HOOK_KEY}": "team",
+		"https://bot.test/in": "bot"} {
+		if key, err := r.WebhookKey(cfg, ref); err != nil || key != want {
+			t.Errorf("WebhookKey(%q) = %q, %v, want %q", ref, key, err, want)
+		}
+	}
+	if _, err := r.WebhookKey(cfg, "nobody"); err == nil {
+		t.Error("WebhookKey found a webhook nothing names")
+	}
+	key, _, err := r.AddWebhook(cfg, Webhook{URL: "https://crew.test/in", Events: []string{hooks.PostToolCall, hooks.SessionEnd}, Name: "Team",
+		Matcher: "terminal", Timeout: 20, SecretEnv: "HOOK_CREW_SECRET"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := r.Target(cfg, key)
+	if target == nil || target.Name != "Team" || target.Matcher.Text != "terminal" || target.Timeout != 20 || target.Variable != "HOOK_CREW_SECRET" ||
+		!target.Missing || target.State() != "Paused" {
+		t.Fatalf("added webhook = %+v", target)
+	}
+	if _, err := r.WebhookKey(cfg, "Team"); err == nil || !strings.Contains(err.Error(), "team") || !strings.Contains(err.Error(), key) {
+		t.Fatalf("WebhookKey of a shared name = %v, want it refused with both keys", err)
+	}
+	tried, err := r.TestWebhook(t.Context(), cfg, key, "")
+	if err != nil || !tried.Paused || tried.OK || !strings.Contains(tried.Said, "HOOK_CREW_SECRET") {
+		t.Fatalf("TestWebhook of a paused webhook = %+v, %v, want nothing sent", tried, err)
+	}
+	if _, err := r.TestWebhook(t.Context(), cfg, key, hooks.PreToolCall); err == nil {
+		t.Fatal("TestWebhook sent an event the webhook is not subscribed to")
+	}
+	said, err := r.EditWebhookFields(cfg, key, map[string]any{shellconfig.Name: "Crew", shellconfig.Timeout: 0,
+		shellconfig.SecretEnv: nil})
+	if err != nil || !strings.Contains(said, "Name") {
+		t.Fatalf("EditWebhookFields = %q, %v", said, err)
+	}
+	if target := r.Target(cfg, key); target == nil || target.Name != "Crew" || target.Timeout != shellconfig.PostTimeout || target.Missing {
+		t.Fatalf("edited webhook = %+v", target)
+	}
+}
+
+// TestEventsAreInDisplayOrder verifies that events, points and configured hooks follow the display order of shellconfig.Points, the
+// events it does not list last.
+func TestEventsAreInDisplayOrder(t *testing.T) {
+	points := Points()
+	for i := 1; i < len(points); i++ {
+		if shellconfig.Place(points[i-1]) > shellconfig.Place(points[i]) {
+			t.Fatalf("Points() puts %s before %s", points[i-1], points[i])
+		}
+	}
+	if points[len(points)-1] != hooks.TransformAPIErrorClassification {
+		t.Fatalf("Points() ends with %s, want the event with no title last", points[len(points)-1])
+	}
+	if events := Events(); events[0] != hooks.PreToolCall || slices.Contains(events, hooks.TransformAPIErrorClassification) {
+		t.Fatalf("Events() = %v", events)
+	}
+	r, cfg, _ := managed(t, "hooks:\n  shell:\n    events:\n      on_session_start:\n        - command: ~/a.sh\n      pre_tool_call:\n"+
+		"        - command: ~/b.sh\n        - command: ~/c.sh\n")
+	var order []string
+	for _, spec := range r.Configured(cfg) {
+		order = append(order, spec.Written)
+	}
+	if !slices.Equal(order, []string{"~/b.sh", "~/c.sh", "~/a.sh"}) {
+		t.Fatalf("Configured() = %v, want pre_tool_call hooks as written, then on_session_start", order)
+	}
+}
+
+// TestASessionOpeningAsksAboutWhatWaits verifies that a session opening has a consent callback while a hook waits for approval and none
+// was asked about, none once it was, none under automatic approval, and that an answer approves for the server alone or in the
+// allowlist.
+func TestASessionOpeningAsksAboutWhatWaits(t *testing.T) {
+	r, cfg, _ := managed(t, settings)
+	asks := func() bool {
+		return slices.ContainsFunc(r.Hooks(cfg), func(h hooks.Hook) bool { return h.Point == hooks.SessionOpen && h.Name == "shell_hook_consent" })
+	}
+	if asks() {
+		t.Fatal("a registrant with no approvals host asks")
+	}
+	r.Asking(&approvals.Approvals{})
+	if !asks() {
+		t.Fatal("hooks wait for approval and a session opening does not ask")
+	}
+	waiting := r.unasked(cfg, true)
+	if len(waiting) != 2 {
+		t.Fatalf("unasked = %+v, want the two configured hooks", waiting)
+	}
+	if asks() {
+		t.Fatal("a session opening asks again about what it already asked")
+	}
+	listed := func() string {
+		data, _ := os.ReadFile(Allowlist(cfg))
+		return string(data)
+	}
+	r.grant(cfg, waiting[0], false)
+	if !viewOf(t, r, cfg, waiting[0].spec.Event, waiting[0].spec.Written).Allowed || strings.Contains(listed(), waiting[0].spec.Written) {
+		t.Fatal("approving until the server restarts did not hold the approval in memory alone")
+	}
+	r.grant(cfg, waiting[1], true)
+	if !strings.Contains(listed(), waiting[1].spec.Written) {
+		t.Fatal("approving did not record the approval in the allowlist")
+	}
+	r.unmark(cfg, waiting)
+	if asks() {
+		t.Fatal("a session opening asks about hooks already approved")
+	}
+	if _, err := r.AddHook(cfg, Hook{Event: hooks.SessionEnd, Command: "~/hooks/new.sh"}, false); err != nil {
+		t.Fatal(err)
+	}
+	if !asks() {
+		t.Fatal("a hook added after the last question is not asked about")
+	}
+	if err := cfg.Set(shellconfig.AutoAccept, true); err != nil {
+		t.Fatal(err)
+	}
+	if asks() {
+		t.Fatal("a session opening asks while automatic approval is on")
 	}
 }

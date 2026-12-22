@@ -22,7 +22,7 @@ const (
 	missingGuidance = "Missing guidance for configured tools: Use tool-a with care."
 	unreadableTools = "Saved tool list is missing or unreadable"
 	serverRuns      = "The server runs this session for chat-a. Clone it to change it here."
-	otherProcess    = "This session is running in another terminal. Clone it to continue here."
+	otherProcess    = "This session is running in another program. Clone it to continue here."
 )
 
 // prompted is an in-memory prompt store. A profile check finds damaged prompts in a and b and cannot check c; an apply for one named

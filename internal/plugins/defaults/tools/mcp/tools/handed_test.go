@@ -236,10 +236,11 @@ func TestHandKeepsWhatOnlyIcebathDoes(t *testing.T) {
 		"resourceless": "icebath hides its resources from the agent.",
 		"promptless":   "icebath hides its prompts from the agent.",
 		"patterned":    "Its tool filter uses patterns, and no cached or live tool list is available to expand them.",
-		"nothing":      "MCP server nothing has neither a command nor a URL. Configure a command or URL in /mcp.",
-		"unreached":    "Address for MCP server unreached references MCP_HAND_NEVER_SET, which is not set. Set it, or update the server in /mcp.",
-		"ftp":          "The URL for the MCP server ftp cannot be used because “ftp://example.test/mcp” does not start with http:// or https://.",
-		"absent":       "The program “icebath-hand-absent” was not found on this computer.",
+		"nothing":      "MCP server nothing has neither a command nor a URL. Give it one with /mcp connect nothing.",
+		"unreached": "Address for MCP server unreached references MCP_HAND_NEVER_SET, which is not set. Set it with /mcp value <NAME> " +
+			"<value>, or change the server's settings.",
+		"ftp":    "The URL for the MCP server ftp cannot be used because “ftp://example.test/mcp” does not start with http:// or https://.",
+		"absent": "The program “icebath-hand-absent” was not found on this computer.",
 	}
 	byName := handedNamed(m.Hand(context.Background(), cfg, t.TempDir()))
 	for name, reason := range want {

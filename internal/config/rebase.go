@@ -33,7 +33,7 @@ func shapeOf(value any) shape {
 }
 
 // threeWay merges desired (written from base) onto live using frozen as the original operator value.
-// Unchanged values keep live; operator-deleted or replaced branches stay deleted/replaced unless neither live nor frozen owned them.
+// Unchanged values keep live. Operator-deleted or replaced branches stay deleted or replaced unless neither live nor frozen owned them.
 func threeWay(live, desired, base, frozen any) any {
 	live, desired, base, frozen = branched(live), branched(desired), branched(base), branched(frozen)
 	if !equal(desired, base) {

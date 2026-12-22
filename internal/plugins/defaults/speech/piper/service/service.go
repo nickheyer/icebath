@@ -72,7 +72,7 @@ func resolve(ctx context.Context, job *speech.Job, name string) (voice, error) {
 // acquire resolves and loads the configured Piper voice into sherpa-onnx with any configured scale overrides, returning a release callback.
 func (p *piper) acquire(ctx context.Context, job *speech.Job) (*sherpa.Voice, bool, func(), error) {
 	if !sherpa.Supported() {
-		return nil, false, nil, speech.Absent("Piper is unsupported on this platform. Choose another service in Settings › Voice › Text to speech.")
+		return nil, false, nil, speech.Absent("Piper is unsupported on this computer. Choose another service with /speech <service>.")
 	}
 	name, err := job.Choose(ctx, config.Voice, voices(job.Config.Getenv), fitting(job), "Piper voice")
 	if err != nil {

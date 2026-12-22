@@ -110,6 +110,8 @@ func (r *Runner) save(run *Run) {
 		// Skip re-saving if the record was already pruned from history.
 		return
 	}
+	// Followers are told last, once the cached reading of the record is forgotten, so what they read again is what was written.
+	defer r.moves.tell()
 	defer r.readings.forget(path)
 	if err := fsx.Write(path, data, 0o600); err != nil {
 		log.Warn().Str("run", record.ID).Str("profile", record.Profile).Err(err).Msg("Failed to save run record")

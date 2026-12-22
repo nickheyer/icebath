@@ -202,6 +202,10 @@ func (h *Extensions) Start(ctx context.Context) {
 				if follows[profile] == nil {
 					follows[profile] = cfg.Follow(h.rouse)
 				}
+				// A settings file edit that turned an extension on or off acts as Turn does.
+				if ctx.Err() == nil && h.config.Exists(profile) {
+					h.reconcile(cfg)
+				}
 				every := cfg.GetDuration(extensionsconfig.UpdateCheck)
 				if ctx.Err() != nil || every <= 0 || Safe(cfg) || !h.config.Exists(profile) || len(h.Installed(cfg)) == 0 {
 					continue

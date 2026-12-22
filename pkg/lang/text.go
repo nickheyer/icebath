@@ -276,6 +276,7 @@ func (a argJSON) value() any {
 	return nil
 }
 
+// MarshalJSON writes the message with its plural, context and typed arguments, so it can be kept and said later in any language.
 func (t Text) MarshalJSON() ([]byte, error) {
 	out := textJSON{English: t.english, One: t.one, Plural: t.plural, Context: t.context, Plain: t.plain}
 	if t.plural {
@@ -288,6 +289,7 @@ func (t Text) MarshalJSON() ([]byte, error) {
 	return json.Marshal(out)
 }
 
+// UnmarshalJSON reads a message MarshalJSON wrote, or a plain JSON string as text that is never translated.
 func (t *Text) UnmarshalJSON(data []byte) error {
 	// Plain JSON strings decode as untranslatable literal text.
 	var plain string

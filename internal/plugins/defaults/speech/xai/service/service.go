@@ -34,7 +34,8 @@ func lazyRegexp(expr string) func() *regexp.Regexp {
 }
 
 // Message displayed when xAI credentials are missing.
-const noCredentials = "xAI requires an API key or Grok sign-in. Configure credentials in Settings › Voice under Speech to text or Text to speech."
+const noCredentials = "xAI requires an API key or Grok sign-in. Add an API key in /settings " + config.TTS + " or /settings " + config.STT +
+	", or sign in to xAI with /providers."
 
 // Supported xAI playback speed bounds.
 const (

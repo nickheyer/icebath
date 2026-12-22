@@ -438,8 +438,8 @@ func signedPath(cfg *config.Config) string {
 // Returns the browser launch key for interactive sign-in.
 func signinKey(cfg *config.Config) string { return "meet-signin-" + cfg.Profile() }
 
-// SigningSaid is shown after opening the Google sign-in browser window.
-const SigningSaid = "Opened Google sign-in in a browser window. Sign in to the bot's account, then run /meet signed or click Done on the Google Meet screen."
+// SigningSaid tells the user what to do after the Google sign-in browser window opened on the server's computer.
+const SigningSaid = "Opened Google sign-in in a browser window on the server's computer. Sign in to the bot's account, then run /meet signed."
 
 // SignedSaid formats the message returned after checking sign-in status.
 func SignedSaid(signed bool) string {

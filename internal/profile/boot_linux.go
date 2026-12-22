@@ -28,7 +28,8 @@ import (
 
 // Booted inspects container image configuration before initialization.
 // When prepares is true and running as root, it remaps the image account UID/GID from environment variables
-// and prepares the login environment before dropping privileges in Hand.
+// and prepares the login environment before dropping privileges in Hand. When prepares is false it only reads, and changes neither the
+// accounts nor the environment of the process.
 func Booted(prepares bool) (Boot, error) {
 	if !imaged() {
 		return Boot{}, nil
@@ -74,7 +75,11 @@ func Booted(prepares bool) (Boot, error) {
 			boot.Account = again
 		}
 	}
-	login(boot.Account)
+	if prepares {
+		// Only a process that prepares the account takes its login environment. A program that runs an icebath server in its own
+		// process keeps its own environment.
+		login(boot.Account)
+	}
 	return boot, nil
 }
 
@@ -352,7 +357,8 @@ func (b *Boot) unrooted() error {
 	return nil
 }
 
-// asked parses the first set ID variable in names, returning a warning if out of range or invalid.
+// asked parses the first set ID variable in names, returning a warning if out of range or invalid. The warning names the variable and
+// not its value, because the profile doctor and status report it to clients that may be on another computer.
 func asked(names []string) (int, string) {
 	for _, name := range names {
 		text := strings.TrimSpace(os.Getenv(name))
@@ -361,8 +367,8 @@ func asked(names []string) (int, string) {
 		}
 		id, err := strconv.Atoi(text)
 		if err != nil || strings.Trim(text, "0123456789") != "" || id < leastID || id > mostID {
-			return 0, fmt.Sprintf("%s=%q is invalid; account IDs must be integers between %d and %d, ignoring.", name, text, leastID,
-				mostID)
+			return 0, fmt.Sprintf("%s holds no account ID between %d and %d, so it is ignored. Set it to a whole number in that range.", name,
+				leastID, mostID)
 		}
 		return id, ""
 	}

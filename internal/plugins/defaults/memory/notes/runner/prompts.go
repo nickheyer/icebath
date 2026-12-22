@@ -93,7 +93,7 @@ const notSkills = "Never write these into a skill, because they become brittle r
 // Priority order for choosing which skill to update.
 const skillOrder = "Pick the first option that fits:\n" +
 	"1. A skill loaded in this conversation via /skill-name or skill_view. If it covers the lesson, patch it regardless of author. The only " +
-	"exception is a skill locked by the user on the Curator screen: skill_manage refuses it, so do not retry or recreate it under another " +
+	"exception is a skill locked by the user with /curator lock: skill_manage refuses it, so do not retry or recreate it under another " +
 	"name; put your proposed change in your reply instead.\n" +
 	"2. An existing skill for the broader task class, found with skills_list and skill_view. Patch it by adding a section, adding a pitfall, " +
 	"or widening its scope.\n" +

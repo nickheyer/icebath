@@ -35,7 +35,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// envShape matches uppercase environment variable names accepted by config set.
+// envShape matches the uppercase variable names Put and Set accept as variables of the profile .env file.
 var envShape = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[A-Z][A-Z0-9_]*$`) })
 
 // namesShown caps how many setting names are listed before summarizing the remainder.
@@ -443,7 +443,7 @@ func (s *service) Value(ctx context.Context, request *configv1.ValueRequest) (*c
 		stale := cfg.Stored(key)
 		if _, table := stale.(map[string]any); !found && stale != nil && !table {
 			value, found = fmt.Sprint(stale), true
-			note = fmt.Sprintf("%s comes from a legacy copy in the settings file rather than the keys file. Setting it moves it into the keys file, and "+
+			note = fmt.Sprintf("%s comes from a copy in the settings file rather than the keys file. Setting it moves it into the keys file, and "+
 				"unsetting it removes the copy.", key)
 		}
 		secret = s.secretVariable(cfg, name)
@@ -541,7 +541,7 @@ func structured(text string) bool {
 	return strings.HasPrefix(trimmed, "[") || strings.HasPrefix(trimmed, "{")
 }
 
-// typed parses CLI text input according to setting's kind (verbatim for Text/Choice, YAML/Split for List, or YAML scalars/containers).
+// typed parses Put text input by setting's kind (verbatim for Text/Choice, YAML/Split for List, or YAML scalars/containers).
 func typed(setting config.Setting, known bool, text string) (any, error) {
 	if known && (setting.Kind() == config.Text || setting.Kind() == config.Choice) {
 		return text, nil
@@ -566,8 +566,8 @@ func typed(setting config.Setting, known bool, text string) (any, error) {
 	var parsed any
 	if err := yaml.Unmarshal([]byte(text), &parsed); err != nil {
 		detail, _, _ := strings.Cut(strings.TrimPrefix(err.Error(), "yaml: "), "\n")
-		return nil, fmt.Errorf("Cannot parse value for %s as a list or map: %s. Nothing was changed; fix the syntax or quote it to "+
-			"save as plain text.", setting.Key, detail)
+		return nil, fmt.Errorf("Cannot parse value for %s as a list or map: %s. Nothing was changed. Fix the syntax, or quote the value "+
+			"to save it as plain text.", setting.Key, detail)
 	}
 	switch parsed.(type) {
 	case []any, map[string]any:
@@ -581,7 +581,9 @@ type write struct {
 	setting config.Setting
 	whole   config.Setting
 	inside  string
-	// known indicates a registered setting or declared entry field eligible for UI input normalization and validation.
+	// section is the section whole sits in, which its domain and the domains of its fields resolve against
+	section config.Section
+	// known indicates a registered setting, or a declared field or value of a table entry, whose input is normalized and checked
 	known                         bool
 	sent, value, checked, located any
 	changes                       bool
@@ -591,44 +593,27 @@ type write struct {
 
 // target resolves key to a write descriptor and reports whether string input should be preserved verbatim.
 func target(cfg *config.Config, key string) (write, bool, bool) {
-	_, setting, known := cfg.Setting(key)
+	section, setting, known := cfg.Setting(key)
 	if known {
-		return write{setting: setting, whole: setting, known: true}, true, true
+		return write{setting: setting, whole: setting, known: true, section: section}, true, true
 	}
 	table, path, under := cfg.Under(key)
 	if !under {
 		return write{}, false, false
 	}
-	w := write{whole: table, inside: path}
+	section, _, _ = cfg.Setting(table.Key)
+	w := write{whole: table, inside: path, section: section}
 	if part, declared := table.Part(path); declared {
-		// Declared entry values and fields use their field schema; declared entry fields also run full input validation.
+		// A declared entry value or field takes the schema the table declares for it, and its input is normalized and checked.
 		part.Secret = part.Secret || table.Secret
 		part.Empty = part.Empty || part.Blank()
-		_, w.known = table.EntryField(path)
-		w.setting = part
+		w.setting, w.known = part, true
 		return w, true, true
 	}
 	// Undeclared table keys accept arbitrary values, keeping string input verbatim when the default is a string.
 	w.setting = config.Setting{Key: cfg.Key(key), Default: config.Dig(table.DefaultValue(), path), Secret: table.Secret}
 	_, verbatim := w.setting.Default.(string)
 	return w, verbatim, true
-}
-
-// prepare normalizes value, restores any preserved secret masks, and validates the resulting write.
-func (w *write) prepare(cfg *config.Config, value any) error {
-	if w.known {
-		input, err := w.setting.Input(value)
-		if err != nil {
-			return connect.NewError(connect.CodeInvalidArgument, err.Error())
-		}
-		value = input
-	}
-	w.sent = value
-	w.value, w.changes = cfg.Restored(w.whole, w.inside, value)
-	if !w.changes {
-		return nil
-	}
-	return w.check()
 }
 
 // check validates w.value against setting rules and resolves path values.
@@ -639,14 +624,19 @@ func (w *write) check() error {
 	}
 	checked, err := w.setting.Check(w.value)
 	if err != nil {
-		return connect.NewError(connect.CodeInvalidArgument, err.Error())
+		return invalid(err)
 	}
 	located, err := w.setting.Located(checked)
 	if err != nil {
-		return connect.NewError(connect.CodeInvalidArgument, err.Error())
+		return invalid(err)
 	}
 	w.checked, w.located = checked, located
 	return nil
+}
+
+// invalid turns the reason a value is refused into an InvalidArgument error said as a whole sentence.
+func invalid(err error) error {
+	return connect.NewError(connect.CodeInvalidArgument, sentence(err.Error()))
 }
 
 // heldAt returns the raw value stored in the target scope's config file under key, or nil.
@@ -830,7 +820,7 @@ func heldNote(cfg *config.Config, h holding) string {
 	}
 	note := fmt.Sprintf("Saved key in %s as %s (used by %s).", where, h.held.Variable, h.key)
 	if h.held.Kept != nil {
-		note = fmt.Sprintf("Saved key in %s as %s; %s now references ${%s}.", where, h.held.Variable, h.key, h.held.Variable)
+		note = fmt.Sprintf("Saved key in %s as %s, and %s references ${%s} in its place.", where, h.held.Variable, h.key, h.held.Variable)
 		if _, own := cfg.Files(); own == "" && !cfg.Global(h.key) {
 			note += fmt.Sprintf(" Remote Config stores only the reference, so set %s on every other machine using these settings.",
 				h.held.Variable)
@@ -924,8 +914,12 @@ func writeAll(cfg *config.Config, writes []*write) ([]string, error) {
 	return notes, nil
 }
 
-// sectionWrites expands a map update for section key into validated leaf writes, rejecting unknown or duplicate keys.
-func (s *service) sectionWrites(cfg *config.Config, key string, sent map[string]any) ([]*write, error) {
+// sectionWrites expands a map update for section key into validated leaf writes, rejecting unknown or duplicate keys. A unit tag names
+// the unit of one setting, so the leaves of a section take none.
+func (g *writing) sectionWrites(key string, sent map[string]any) ([]*write, error) {
+	leaf := *g
+	leaf.tag = ""
+	cfg := g.cfg
 	var writes []*write
 	seen := map[string]bool{}
 	var walk func(key string, sent map[string]any) error
@@ -936,7 +930,7 @@ func (s *service) sectionWrites(cfg *config.Config, key string, sent map[string]
 			if !ok {
 				section, isSection := cfg.Section(at)
 				if !isSection {
-					return s.unknown(cfg, at, true)
+					return g.s.unknown(cfg, at, true)
 				}
 				inner, mapping := item.(map[string]any)
 				if !mapping {
@@ -948,11 +942,11 @@ func (s *service) sectionWrites(cfg *config.Config, key string, sent map[string]
 				continue
 			}
 			if seen[strings.ToLower(w.setting.Key)] {
-				return connect.NewError(connect.CodeInvalidArgument, fmt.Sprintf("Duplicate key %s in input. Nothing was changed; specify it only once.",
+				return connect.NewError(connect.CodeInvalidArgument, fmt.Sprintf("%s is given twice. Nothing was changed. Give each key once.",
 					w.setting.Key))
 			}
 			seen[strings.ToLower(w.setting.Key)] = true
-			if err := w.prepare(cfg, item); err != nil {
+			if err := leaf.prepare(&w, item); err != nil {
 				return err
 			}
 			writes = append(writes, &w)
@@ -965,35 +959,76 @@ func (s *service) sectionWrites(cfg *config.Config, key string, sent map[string]
 	return writes, nil
 }
 
-// putEnv saves a .env variable after mask validation, sanitizes the value, drops stale config file copies, and notifies credential hooks.
-func (s *service) putEnv(cfg *config.Config, key, text string) (*configv1.PutResponse, error) {
+// envChange is a value for a variable of the profile .env file, checked as putEnv saves it and not saved yet.
+type envChange struct {
+	// key is the key as the request named it, name the variable it names
+	key, name string
+	// value is the text saved, old the text the file held, had whether it held the variable at all
+	value, old string
+	had        bool
+	// warning says which characters the value lost because a key cannot hold them, or is empty
+	warning string
+}
+
+// envChecked checks text as the new value of the .env variable key and returns what saving it writes, without writing anything: a
+// variable an administrator or a package manager holds, a masked copy of a key, a variable that controls how icebath starts, and
+// settings files that do not parse are refused.
+func (s *service) envChecked(cfg *config.Config, key, text string) (envChange, error) {
 	name := strings.ToUpper(key)
+	if locked := cfg.EnvLock(name); locked != nil {
+		return envChange{}, refusal(locked, connect.CodePermissionDenied)
+	}
 	declared := s.providerKey(name) || settingSecret(cfg, name)
-	old := cfg.Dotenv()[name]
+	old, had := cfg.Dotenv()[name]
 	if err := credential.EnvRefusal(name, text, declared, old, cfg.Getenv(name)); err != nil {
-		return nil, refusal(err, connect.CodeInvalidArgument)
+		return envChange{}, refusal(err, connect.CodeInvalidArgument)
+	}
+	if err := cfg.EnvWritable(name); err != nil {
+		return envChange{}, refusal(err, connect.CodeInvalidArgument)
 	}
 	// Verify config files are writable before mutating .env so broken YAML blocks the operation atomically.
 	if err := cfg.Writable(key); err != nil {
-		return nil, refusal(err, connect.CodeFailedPrecondition)
+		return envChange{}, refusal(err, connect.CodeFailedPrecondition)
 	}
 	value, warning := credential.EnvValue(name, text, declared)
-	if err := cfg.SaveEnv(name, value); err != nil {
-		return nil, refusal(err, connect.CodeInvalidArgument)
-	}
-	if _, err := dropCopies(cfg, key); err != nil {
-		return nil, refusal(err, connect.CodeFailedPrecondition)
-	}
-	shown := name
-	if s.credentialKey(cfg, key) {
-		if err := s.credentials.Saved(cfg, name, old, value); err != nil {
-			return nil, connect.NewError(connect.CodeInvalidArgument, err.Error())
-		}
-		shown = key
-	}
-	return &configv1.PutResponse{Key: shown, Destination: cfg.EnvPath(), Env: true, Warning: warning}, nil
+	return envChange{key: key, name: name, value: value, old: old, had: had, warning: warning}, nil
 }
 
+// settled finishes a saved .env change: it drops the copies of the variable the settings files still hold and hands the new value to
+// the settings and provider state that read it.
+func (s *service) settled(cfg *config.Config, change envChange) error {
+	if _, err := dropCopies(cfg, change.key); err != nil {
+		return refusal(err, connect.CodeFailedPrecondition)
+	}
+	if s.credentialKey(cfg, change.key) {
+		if err := s.credentials.Saved(cfg, change.name, change.old, change.value); err != nil {
+			return connect.NewError(connect.CodeInvalidArgument, sentence(err.Error()))
+		}
+	}
+	return nil
+}
+
+// putEnv saves a .env variable after mask validation, sanitizes the value, drops stale config file copies, and notifies credential hooks.
+func (s *service) putEnv(cfg *config.Config, key, text string) (*configv1.PutResponse, error) {
+	change, err := s.envChecked(cfg, key, text)
+	if err != nil {
+		return nil, err
+	}
+	if err := cfg.SaveEnv(change.name, change.value); err != nil {
+		return nil, refusal(err, connect.CodeInvalidArgument)
+	}
+	if err := s.settled(cfg, change); err != nil {
+		return nil, err
+	}
+	shown := change.name
+	if s.credentialKey(cfg, key) {
+		shown = key
+	}
+	return &configv1.PutResponse{Key: shown, Destination: cfg.EnvPath(), Env: true, Warning: change.warning}, nil
+}
+
+// Put saves typed text to a setting, an entry, a field of one, a section or a variable of the profile .env file, parsing it by the
+// setting's kind and checking it by every rule Set applies.
 func (s *service) Put(ctx context.Context, request *configv1.PutRequest) (*configv1.PutResponse, error) {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {
@@ -1015,19 +1050,20 @@ func (s *service) Put(ctx context.Context, request *configv1.PutRequest) (*confi
 	// Collect warnings emitted by key owners during the write.
 	var notes []string
 	noted := cfg.Noting(func(note string) { notes = append(notes, note) })
+	g := s.writes(ctx, cfg, request.GetTag(), request.GetConsented())
 	w, verbatim, ok := target(cfg, key)
 	if !ok {
 		section, isSection := cfg.Section(key)
 		if !isSection {
 			return nil, s.unknown(cfg, key, true)
 		}
-		return s.putSection(noted, &notes, section, key, text)
+		return g.putSection(noted, &notes, section, key, text)
 	}
 	value, err := typed(w.setting, verbatim, text)
 	if err != nil {
-		return nil, connect.NewError(connect.CodeInvalidArgument, err.Error())
+		return nil, invalid(err)
 	}
-	if err := w.prepare(cfg, value); err != nil {
+	if err := g.prepare(&w, value); err != nil {
 		return nil, err
 	}
 	held, err := writeAll(noted, []*write{&w})
@@ -1050,17 +1086,18 @@ func (s *service) Put(ctx context.Context, request *configv1.PutRequest) (*confi
 		Warning: strings.Join(notes, " ")}, nil
 }
 
-// putSection parses and applies a YAML/JSON map update to a section and returns the masked section state.
-func (s *service) putSection(cfg *config.Config, notes *[]string, section config.Section, key, text string) (*configv1.PutResponse, error) {
+// putSection parses and applies a YAML/JSON map update to a section and returns the masked section state. cfg is the profile with the
+// notes of the features that own the keys collected.
+func (g *writing) putSection(cfg *config.Config, notes *[]string, section config.Section, key, text string) (*configv1.PutResponse, error) {
 	value, err := typed(config.Setting{Key: section.Key}, false, text)
 	if err != nil {
-		return nil, connect.NewError(connect.CodeInvalidArgument, err.Error())
+		return nil, invalid(err)
 	}
 	sent, mapping := value.(map[string]any)
 	if !mapping {
 		return nil, sectionRefusal(cfg, section, key)
 	}
-	writes, err := s.sectionWrites(cfg, section.Key, sent)
+	writes, err := g.sectionWrites(section.Key, sent)
 	if err != nil {
 		return nil, err
 	}
@@ -1194,11 +1231,11 @@ func release(cfg *config.Config, routed []routedVariable) []string {
 			}
 		}
 		if len(failed) > 0 {
-			said = append(said, fmt.Sprintf("Failed to remove %s (previously used by %s) from %s: %s", r.name, r.key, where,
+			said = append(said, fmt.Sprintf("Failed to remove %s, which %s used, from %s: %s", r.name, r.key, where,
 				strings.Join(failed, " ")))
 			continue
 		}
-		said = append(said, fmt.Sprintf("Removed %s (previously used by %s) from %s because nothing else reads it.", r.name, r.key, where))
+		said = append(said, fmt.Sprintf("Removed %s, which %s used, from %s because nothing else reads it.", r.name, r.key, where))
 	}
 	return said
 }
@@ -1217,7 +1254,13 @@ func (s *service) Unset(ctx context.Context, request *configv1.UnsetRequest) (*c
 	if err != nil {
 		return nil, err
 	}
-	key := request.GetKey()
+	return s.unset.Once(ctx, requested(cfg.Profile(), request), request.GetRequestId(), func() (*configv1.UnsetResponse, error) {
+		return s.unsetting(cfg, request.GetKey())
+	})
+}
+
+// unsetting removes key, a setting value or a variable of the profile .env file, from cfg's profile and says what it removed.
+func (s *service) unsetting(cfg *config.Config, key string) (*configv1.UnsetResponse, error) {
 	if system := cfg.ManagedSystem(); system != "" {
 		return nil, refusal(&config.LockedError{By: config.ByPackageManager, Source: system}, connect.CodePermissionDenied)
 	}
@@ -1309,21 +1352,26 @@ func (s *service) Files(ctx context.Context, request *configv1.FilesRequest) (*c
 	return response, nil
 }
 
-// file verifies that path belongs to the active profile's shared or own config files.
-func (s *service) file(cfg *config.Config, path string) (string, error) {
+// file verifies that path is one of the files Files names for the profile: the shared or own settings file, or the profile .env file,
+// and reports whether it is the .env file.
+func (s *service) file(cfg *config.Config, path string) (string, bool, error) {
 	shared, own := cfg.Files()
-	if path != shared && (own == "" || path != own) {
-		return "", connect.NewError(connect.CodePermissionDenied, path+" is not one of this profile's settings files.")
+	if env := cfg.EnvPath(); env != "" && path == env {
+		return path, true, nil
 	}
-	return path, nil
+	if path != shared && (own == "" || path != own) {
+		return "", false, connect.NewError(connect.CodePermissionDenied, path+" is not one of this profile's settings files.")
+	}
+	return path, false, nil
 }
 
+// Read returns the text of a settings file, or of the profile .env file with the value of each secret variable masked.
 func (s *service) Read(ctx context.Context, request *configv1.ReadRequest) (*configv1.ReadResponse, error) {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {
 		return nil, err
 	}
-	path, err := s.file(cfg, request.GetPath())
+	path, env, err := s.file(cfg, request.GetPath())
 	if err != nil {
 		return nil, err
 	}
@@ -1332,7 +1380,10 @@ func (s *service) Read(ctx context.Context, request *configv1.ReadRequest) (*con
 		return &configv1.ReadResponse{}, nil
 	}
 	if err != nil {
-		return nil, err
+		return nil, server.Refuse(connect.CodeFailedPrecondition, fmt.Errorf("Cannot read %s: %v.", path, err))
+	}
+	if env {
+		return &configv1.ReadResponse{Text: s.envMasked(cfg, data), Exists: true}, nil
 	}
 	return &configv1.ReadResponse{Text: string(data), Exists: true}, nil
 }
@@ -1350,23 +1401,33 @@ func parsedFile(path string) any {
 	return tree
 }
 
-// Write saves raw YAML text to a profile config file after rejecting newly introduced masked credentials.
+// Write saves raw YAML text to a profile config file after rejecting newly introduced masked credentials, or the whole text of the
+// profile .env file with each masked secret sent back keeping its stored value.
 func (s *service) Write(ctx context.Context, request *configv1.WriteRequest) (*configv1.WriteResponse, error) {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {
 		return nil, err
 	}
+	return s.written.Once(ctx, requested(cfg.Profile(), request), request.GetRequestId(), func() (*configv1.WriteResponse, error) {
+		return s.writeFile(cfg, request.GetPath(), []byte(request.GetText()))
+	})
+}
+
+// writeFile saves text as the whole text of named, a settings file of cfg's profile or its .env file, as Write describes.
+func (s *service) writeFile(cfg *config.Config, named string, text []byte) (*configv1.WriteResponse, error) {
 	if locked := cfg.EditLock(); locked != nil {
 		return nil, refusal(locked, connect.CodePermissionDenied)
 	}
 	if cfg.Ignored() {
 		return nil, refusal(&config.IgnoredError{}, connect.CodeFailedPrecondition)
 	}
-	path, err := s.file(cfg, request.GetPath())
+	path, env, err := s.file(cfg, named)
 	if err != nil {
 		return nil, err
 	}
-	text := []byte(request.GetText())
+	if env {
+		return s.writeEnv(cfg, text)
+	}
 	var tree any
 	if yaml.Unmarshal(text, &tree) == nil {
 		if err := credential.Refuse(tree, func() any { return parsedFile(path) }, nil, credentialAt(cfg, true)); err != nil {
@@ -1380,21 +1441,32 @@ func (s *service) Write(ctx context.Context, request *configv1.WriteRequest) (*c
 	return &configv1.WriteResponse{Problem: problem(text)}, nil
 }
 
-// Seed creates a missing config file from its example template unless locked or ignored.
+// Seed creates a missing config file from its example template, or a missing profile .env file empty with mode 0600, unless locked or
+// ignored.
 func (s *service) Seed(ctx context.Context, request *configv1.SeedRequest) (*configv1.SeedResponse, error) {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {
 		return nil, err
 	}
+	return s.seeded.Once(ctx, requested(cfg.Profile(), request), request.GetRequestId(), func() (*configv1.SeedResponse, error) {
+		return s.seedFile(cfg, request.GetPath())
+	})
+}
+
+// seedFile creates named, a settings file of cfg's profile or its .env file, when it is missing, as Seed describes.
+func (s *service) seedFile(cfg *config.Config, named string) (*configv1.SeedResponse, error) {
 	if locked := cfg.EditLock(); locked != nil {
 		return nil, refusal(locked, connect.CodePermissionDenied)
 	}
 	if cfg.Ignored() {
 		return nil, refusal(&config.IgnoredError{}, connect.CodeFailedPrecondition)
 	}
-	path, err := s.file(cfg, request.GetPath())
+	path, env, err := s.file(cfg, named)
 	if err != nil {
 		return nil, err
+	}
+	if env {
+		return seedEnv(cfg)
 	}
 	if fsx.Exists(path) {
 		return &configv1.SeedResponse{}, nil
@@ -1540,11 +1612,10 @@ func (s *service) Show(ctx context.Context, request *configv1.ShowRequest) (*con
 // It also returns unknown remote config leaf keys in strays for cleanup.
 func (s *service) inactive(cfg *config.Config) (out, strays []string) {
 	shared, own := cfg.Files()
-	inFile := [2]string{"Remove it under Settings files in /settings.", "Remove them under Settings files in /settings."}
+	inFile := [2]string{"Remove it from the file, or let /doctor remove it.", "Remove them from the file, or let /doctor remove them."}
 	ownPlace, ownEdit := own, inFile
 	if ownPlace == "" {
-		ownPlace, ownEdit = "Remote settings", [2]string{"Run Check under Settings files in /settings to remove it.",
-			"Run Check under Settings files in /settings to remove them."}
+		ownPlace, ownEdit = "Remote settings", [2]string{"Let /doctor remove it.", "Let /doctor remove them."}
 	}
 	for _, scope := range []struct {
 		global bool
@@ -1592,7 +1663,7 @@ func variableLines(cfg *config.Config) []string {
 				detail = cfg.Unusable(setting)
 			} else {
 				// Validate the environment value through setting.Check and owner refusal hooks.
-				taken, _, _ := setting.Taken(cfg.Getenv(variable))
+				taken, _, _ := setting.EnvTaken(variable, cfg.Getenv(variable))
 				checked, err := setting.Check(taken)
 				if err == nil {
 					err = cfg.Refused(setting.Key, checked)
@@ -1792,6 +1863,9 @@ func entryLines(cfg *config.Config, place string, table config.Setting, value an
 		if field, single := one(table); single {
 			field.Key = at
 			out = append(out, judged(cfg, place, at, field, item)...)
+			if item != nil {
+				out = append(out, neededLines(place, table, at, item)...)
+			}
 			continue
 		}
 		if len(fields) == 0 || item == nil {
@@ -1804,6 +1878,22 @@ func entryLines(cfg *config.Config, place string, table config.Setting, value an
 			continue
 		}
 		out = append(out, fieldLines(cfg, place, table, config.Escape(name), entry, group)...)
+		out = append(out, neededLines(place, table, at, group)...)
+	}
+	return out
+}
+
+// neededLines reports each field every entry of table needs that item, the entry at key at, leaves blank.
+func neededLines(place string, table config.Setting, at string, item any) []string {
+	noun := cmp.Or(table.Entry.Noun, "entry")
+	var out []string
+	for _, field := range table.Needed(item) {
+		set := at
+		if field.Key != "" {
+			set = at + "." + field.Key
+		}
+		out = append(out, fmt.Sprintf("%s sets %s without %s, which every %s needs. Set %s, or remove the %s.", place, at,
+			cmp.Or(field.Title, field.Key), noun, set, noun))
 	}
 	return out
 }
@@ -1829,6 +1919,10 @@ func fieldLines(cfg *config.Config, place string, table config.Setting, path str
 			continue
 		}
 		out = append(out, judged(cfg, place, field.Key, field, item)...)
+		// A field that is a table of its own has entries whose names and fields its schema rules as well.
+		if field.Kind() == config.Table && field.Entry != nil {
+			out = append(out, entryLines(cfg, place, field, item)...)
+		}
 	}
 	return out
 }

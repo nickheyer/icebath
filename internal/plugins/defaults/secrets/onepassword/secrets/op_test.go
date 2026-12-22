@@ -120,7 +120,7 @@ func TestSettingsAreReadAndShown(t *testing.T) {
 	if got := WrittenReferences(cfg); !reflect.DeepEqual(got, map[string]string{"API_KEY": "op://${OP_TEST_VAULT}/OpenAI/credential"}) {
 		t.Fatalf("WrittenReferences = %v", got)
 	}
-	// Resolve uses the expanded path, while UI and errors display the raw written value.
+	// Resolve uses the expanded path, while states, facts and errors give the raw written value.
 	if read, written := Pinned(cfg); read != filepath.Join(dir, "no-such-op") || written != "${OP_TEST_PROGRAM}" {
 		t.Fatalf("Pinned = (%q, %q)", read, written)
 	}

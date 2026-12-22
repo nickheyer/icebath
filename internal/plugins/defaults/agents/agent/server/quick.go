@@ -62,7 +62,7 @@ func (a *Agent) quick(ctx context.Context, call *slash.Call, name, kind, command
 		// as that command would have, which claimed nothing itself: only when it runs and changes the session.
 		by, _ := ctx.Value(sentByKey{}).(sentBy)
 		return "", a.wrote(ctx, call.SessionID, writing{text: target, derived: true, commands: call.Commands, answered: call.Answered,
-			picks: call.Picks, platform: by.platform, asker: by.asker, stand: by.stand, byline: byline{author: by.author}, app: call.Platform,
+			picks: by.picks, platform: by.platform, asker: by.asker, stand: by.stand, byline: byline{author: by.author}, app: call.Platform,
 			outcome: by.answer.outcome, uiAction: by.answer.uiAction, notify: by.answer.notify, folder: by.answer.folder,
 			known: by.answer.known, claims: by.surface})
 	case agentconfig.QuickExec:
@@ -71,7 +71,8 @@ func (a *Agent) quick(ctx context.Context, call *slash.Call, name, kind, command
 		}
 		line := strings.TrimSpace(word + " " + call.Argument)
 		started := a.aside(func() {
-			a.tell(r, echo(line)+"\n\n"+a.runQuick(r, command))
+			said, failed := a.runQuick(r, command)
+			a.postAnswer(r, line, said, failed)
 		})
 		if !started {
 			return "", errors.New("icebath is closing, so the quick command did not run.")
@@ -114,31 +115,32 @@ func (a *Agent) quickTarget(settings *config.Config, word, command string) (stri
 	}
 }
 
-// runQuick executes a quick shell command in the session environment and redacts secrets.
-func (a *Agent) runQuick(r *run, command string) string {
+// runQuick executes a quick shell command in the session environment and redacts secrets. It returns what the command said, and
+// whether it failed to run or ended with nothing but a failing exit code.
+func (a *Agent) runQuick(r *run, command string) (string, bool) {
 	// A process that started before the profile was marked still answers its slash commands, so the marker is read here.
 	if refused := profile.RunsElsewhere(a.config.In(r.profileName())); refused != "" {
-		return refusedMark + refused
+		return refused, true
 	}
 	ran, err := a.sessionCommand(a.ctx, r, command, quickTimeout)
 	switch {
 	case err != nil:
-		return "✗ The quick command could not run: " + terminal.RedactError(strings.TrimSuffix(err.Error(), "."))
+		return "The quick command could not run: " + terminal.RedactError(strings.TrimSuffix(err.Error(), ".")), true
 	case ran.TimedOut:
-		return "✗ The quick command did not finish within " + strs.Span(quickTimeout) + " and was stopped."
+		return "The quick command did not finish within " + strs.Span(quickTimeout) + " and was stopped.", true
 	}
 	output := strings.TrimSpace(ran.Output)
 	if output == "" {
 		if ran.Code != 0 {
-			return fmt.Sprintf("✗ The quick command exited with code %d and printed nothing.", ran.Code)
+			return fmt.Sprintf("The quick command exited with code %d and printed nothing.", ran.Code), true
 		}
-		return "The quick command printed nothing."
+		return "The quick command printed nothing.", false
 	}
 	note := "```\n" + output + "\n```"
 	if ran.Code != 0 {
 		note += fmt.Sprintf("\n\nIt exited with code %d.", ran.Code)
 	}
-	return note
+	return note, false
 }
 
 // Quicks returns the profile's custom quick commands as slash.Command entries.

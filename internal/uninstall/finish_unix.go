@@ -67,7 +67,7 @@ fi
 // probeWait limits how long the systemd scope check may run.
 const probeWait = 5 * time.Second
 
-// launch starts the cleanup script in a new session so closing the terminal does not terminate it. Inside a systemd unit, it uses a
+// launch starts the cleanup script in a new session so stopping the server does not end it. Inside a systemd unit, it uses a
 // transient scope if supported.
 func launch(work finish, stdin *os.File) error {
 	shell := proc.Shell()

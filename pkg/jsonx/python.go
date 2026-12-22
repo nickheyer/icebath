@@ -690,8 +690,8 @@ func Dumps(v any, style Style) ([]byte, error) {
 	return d.b, nil
 }
 
-// CompactSize returns the UTF-8 byte length of compact Unicode Dumps output, failing with ErrValue on lone surrogates.
-func CompactSize(v any) (int, error) {
+// compactSize returns the UTF-8 byte length of compact Unicode Dumps output, failing with ErrValue on lone surrogates.
+func compactSize(v any) (int, error) {
 	data, err := Dumps(v, Style{Compact: true, Unicode: true})
 	if err != nil {
 		return 0, err

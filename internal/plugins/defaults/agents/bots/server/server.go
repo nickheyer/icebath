@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"errors"
+	"strings"
 	"time"
 
 	"connectrpc.com/connect/v2"
@@ -15,6 +16,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/server"
 	botsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/bots/v1"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/bots/v1/botsv1connect"
+	"github.com/nickheyer/icebath/v2/pkg/lang"
 )
 
 // ConnectRPC handler for bot roster and message operations
@@ -22,6 +24,14 @@ type service struct {
 	config *config.Config
 	store  *mail.Store
 	verbs  *Verbs
+	// Answers of the Resend and Command requests that carried a request ID, so a request sent again gets the first answer instead of
+	// acting twice
+	resent    server.Receipts[*botsv1.ResendResponse]
+	commanded server.Receipts[*botsv1.CommandResponse]
+	// Answers of the Remove and Stop requests that carried a request ID, so a request sent again gets the first answer instead of
+	// finding the bot gone or the message ended
+	removed server.Receipts[*botsv1.RemoveResponse]
+	stopped server.Receipts[*botsv1.StopResponse]
 }
 
 // Register mounts the BotsService ConnectRPC handler and returns the shared Verbs layer for /bots and HTTP routes.
@@ -110,14 +120,7 @@ func (s *service) Roster(ctx context.Context, request *botsv1.RosterRequest) (*b
 	if err != nil {
 		return nil, failure(err)
 	}
-	response := &botsv1.RosterResponse{Bots: make([]*botsv1.Bot, len(listed)), Others: others}
-	for i, bot := range listed {
-		response.Bots[i] = toBot(bot)
-	}
-	for _, peer := range unreached {
-		response.Unreached = append(response.Unreached, &botsv1.Unreached{Peer: peer.Peer, Why: peer.Why})
-	}
-	return response, nil
+	return toRoster(lang.Of(ctx), listed, unreached, others), nil
 }
 
 func (s *service) Bot(ctx context.Context, request *botsv1.BotRequest) (*botsv1.BotResponse, error) {
@@ -125,11 +128,16 @@ func (s *service) Bot(ctx context.Context, request *botsv1.BotRequest) (*botsv1.
 	if err != nil {
 		return nil, err
 	}
-	listed, messages, err := s.verbs.Bot(ctx, from, request.GetBot(), int(request.GetMessages()))
+	return s.bot(ctx, from, lang.Of(ctx), request.GetBot(), int(request.GetMessages()))
+}
+
+// bot reads one bot and its newest messages, up to count (20 when 0), with reasons in said's language.
+func (s *service) bot(ctx context.Context, from From, said *lang.Language, words string, count int) (*botsv1.BotResponse, error) {
+	listed, messages, err := s.verbs.Bot(ctx, from, words, count)
 	if err != nil {
 		return nil, failure(err)
 	}
-	return &botsv1.BotResponse{Bot: toBot(listed), Messages: toMessages(messages, s.verbs.States(ctx, messages...))}, nil
+	return &botsv1.BotResponse{Bot: toBot(said, listed), Messages: toMessages(said, messages, s.verbs.States(ctx, messages...))}, nil
 }
 
 func (s *service) Add(ctx context.Context, request *botsv1.AddRequest) (*botsv1.AddResponse, error) {
@@ -141,7 +149,7 @@ func (s *service) Add(ctx context.Context, request *botsv1.AddRequest) (*botsv1.
 	if err != nil {
 		return nil, failure(err)
 	}
-	return &botsv1.AddResponse{Bot: toBot(listed), Existed: existed}, nil
+	return &botsv1.AddResponse{Bot: toBot(lang.Of(ctx), listed), Existed: existed}, nil
 }
 
 func (s *service) Remove(ctx context.Context, request *botsv1.RemoveRequest) (*botsv1.RemoveResponse, error) {
@@ -149,10 +157,17 @@ func (s *service) Remove(ctx context.Context, request *botsv1.RemoveRequest) (*b
 	if err != nil {
 		return nil, err
 	}
-	if _, err := s.verbs.Remove(ctx, from, request.GetBot()); err != nil {
-		return nil, failure(err)
-	}
-	return &botsv1.RemoveResponse{}, nil
+	key := request.GetRequestId()
+	return s.removed.Once(ctx, from.Profile+"\x00"+strings.TrimSpace(request.GetBot()), key, func() (*botsv1.RemoveResponse, error) {
+		working := ctx
+		if key != "" {
+			working = context.WithoutCancel(ctx)
+		}
+		if _, err := s.verbs.Remove(working, from, request.GetBot()); err != nil {
+			return nil, failure(err)
+		}
+		return &botsv1.RemoveResponse{}, nil
+	})
 }
 
 func (s *service) Chat(ctx context.Context, request *botsv1.ChatRequest) (*botsv1.ChatResponse, error) {
@@ -188,7 +203,7 @@ func (s *service) Send(ctx context.Context, request *botsv1.SendRequest) (*botsv
 	if err != nil {
 		return nil, failure(err)
 	}
-	return &botsv1.SendResponse{Message: toStated(sent, s.verbs.States(ctx, sent)), Existed: replayed}, nil
+	return &botsv1.SendResponse{Message: toStated(lang.Of(ctx), sent, s.verbs.States(ctx, sent)), Existed: replayed}, nil
 }
 
 func (s *service) Messages(ctx context.Context, request *botsv1.MessagesRequest) (*botsv1.MessagesResponse, error) {
@@ -204,7 +219,7 @@ func (s *service) Messages(ctx context.Context, request *botsv1.MessagesRequest)
 	if err != nil {
 		return nil, failure(err)
 	}
-	return &botsv1.MessagesResponse{Messages: toMessages(messages, s.verbs.States(ctx, messages...))}, nil
+	return &botsv1.MessagesResponse{Messages: toMessages(lang.Of(ctx), messages, s.verbs.States(ctx, messages...))}, nil
 }
 
 func (s *service) Message(ctx context.Context, request *botsv1.MessageRequest) (*botsv1.MessageResponse, error) {
@@ -216,7 +231,7 @@ func (s *service) Message(ctx context.Context, request *botsv1.MessageRequest) (
 	if err != nil {
 		return nil, failure(err)
 	}
-	return &botsv1.MessageResponse{Message: toStated(found, s.verbs.States(ctx, found))}, nil
+	return &botsv1.MessageResponse{Message: toStated(lang.Of(ctx), found, s.verbs.States(ctx, found))}, nil
 }
 
 func (s *service) Stop(ctx context.Context, request *botsv1.StopRequest) (*botsv1.StopResponse, error) {
@@ -224,23 +239,35 @@ func (s *service) Stop(ctx context.Context, request *botsv1.StopRequest) (*botsv
 	if err != nil {
 		return nil, err
 	}
-	stopped, err := s.verbs.Stop(ctx, from, request.GetId(), "")
-	if err != nil {
-		return nil, failure(err)
-	}
-	return &botsv1.StopResponse{Message: toStated(stopped, s.verbs.States(ctx, stopped))}, nil
+	key := request.GetRequestId()
+	return s.stopped.Once(ctx, from.Profile+"\x00"+strings.TrimSpace(request.GetId()), key, func() (*botsv1.StopResponse, error) {
+		working := ctx
+		if key != "" {
+			working = context.WithoutCancel(ctx)
+		}
+		stopped, err := s.verbs.Stop(working, from, request.GetId(), "")
+		if err != nil {
+			return nil, failure(err)
+		}
+		return &botsv1.StopResponse{Message: toStated(lang.Of(ctx), stopped, s.verbs.States(working, stopped))}, nil
+	})
 }
 
+// Resend runs once per request ID, and to its end even when the caller stops waiting, so a request sent again reads its answer.
 func (s *service) Resend(ctx context.Context, request *botsv1.ResendRequest) (*botsv1.ResendResponse, error) {
 	from, err := s.from(ctx, request.GetProfile())
 	if err != nil {
 		return nil, err
 	}
-	sent, err := s.verbs.Resend(ctx, from, request.GetId())
-	if err != nil {
-		return nil, failure(err)
-	}
-	return &botsv1.ResendResponse{Message: toStated(sent, s.verbs.States(ctx, sent))}, nil
+	asked := from.Profile + "\x00" + strings.TrimSpace(request.GetId())
+	return s.resent.Once(ctx, asked, request.GetRequestId(), func() (*botsv1.ResendResponse, error) {
+		working := context.WithoutCancel(ctx)
+		sent, err := s.verbs.Resend(working, from, request.GetId())
+		if err != nil {
+			return nil, failure(err)
+		}
+		return &botsv1.ResendResponse{Message: toStated(lang.Of(ctx), sent, s.verbs.States(working, sent))}, nil
+	})
 }
 
 func (s *service) Unpause(ctx context.Context, request *botsv1.UnpauseRequest) (*botsv1.UnpauseResponse, error) {
@@ -255,17 +282,22 @@ func (s *service) Unpause(ctx context.Context, request *botsv1.UnpauseRequest) (
 	return &botsv1.UnpauseResponse{Paused: paused}, nil
 }
 
-// Command executes a /bots command string and returns its formatted output without failing the RPC on command errors.
+// Command executes a /bots command string and returns its formatted output without failing the RPC on command errors. A command runs
+// once per request ID and to its end even when the caller stops waiting, so a request sent again gets the first output.
 func (s *service) Command(ctx context.Context, request *botsv1.CommandRequest) (*botsv1.CommandResponse, error) {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {
 		return nil, err
 	}
-	said, ok, err := s.verbs.Run(ctx, From{Profile: cfg.Profile(), Session: request.GetSession(), Scoped: confined(ctx)}, request.GetWords())
-	if err != nil {
-		return &botsv1.CommandResponse{Output: err.Error()}, nil
-	}
-	return &botsv1.CommandResponse{Ok: ok, Output: said}, nil
+	asked := cfg.Profile() + "\x00" + strings.TrimSpace(request.GetSession())
+	return s.commanded.Once(ctx, asked, request.GetRequestId(), func() (*botsv1.CommandResponse, error) {
+		said, ok, err := s.verbs.Run(context.WithoutCancel(ctx), From{Profile: cfg.Profile(), Session: request.GetSession(),
+			Scoped: confined(ctx)}, request.GetWords())
+		if err != nil {
+			return &botsv1.CommandResponse{Output: err.Error()}, nil
+		}
+		return &botsv1.CommandResponse{Ok: ok, Output: said}, nil
+	})
 }
 
 func (s *service) Deliveries(ctx context.Context, request *botsv1.DeliveriesRequest) (*botsv1.DeliveriesResponse, error) {
@@ -277,9 +309,10 @@ func (s *service) Deliveries(ctx context.Context, request *botsv1.DeliveriesRequ
 	if err != nil {
 		return nil, failure(err)
 	}
+	said := lang.Of(ctx)
 	response := &botsv1.DeliveriesResponse{Sender: bot.Profile, Deliveries: make([]*botsv1.Delivery, len(rows))}
 	for i, row := range rows {
-		response.Deliveries[i] = toDelivery(row)
+		response.Deliveries[i] = toDelivery(said, row)
 	}
 	return response, nil
 }
@@ -337,7 +370,7 @@ func (s *service) Reply(ctx context.Context, request *botsv1.ReplyRequest) (*bot
 	if err != nil {
 		return nil, failure(err)
 	}
-	return &botsv1.ReplyResponse{Message: toMessage(done)}, nil
+	return &botsv1.ReplyResponse{Message: toMessage(lang.Of(ctx), done)}, nil
 }
 
 func (s *service) Deliver(ctx context.Context, request *botsv1.DeliverRequest) (*botsv1.DeliverResponse, error) {
@@ -351,5 +384,5 @@ func (s *service) Deliver(ctx context.Context, request *botsv1.DeliverRequest) (
 	if err != nil {
 		return nil, failure(err)
 	}
-	return &botsv1.DeliverResponse{Message: toStated(sent, s.verbs.States(ctx, sent)), Existed: replayed}, nil
+	return &botsv1.DeliverResponse{Message: toStated(lang.Of(ctx), sent, s.verbs.States(ctx, sent)), Existed: replayed}, nil
 }

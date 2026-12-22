@@ -44,51 +44,58 @@ const (
 var (
 	checkpointServiceListSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_checkpoints_v1_checkpoints_proto.Services().ByName("CheckpointService").Methods().ByName("List"),
-			Procedure:  CheckpointServiceListProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_checkpoints_v1_checkpoints_proto.Services().ByName("CheckpointService").Methods().ByName("List"),
+			Procedure:        CheckpointServiceListProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	checkpointServiceDiffSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_checkpoints_v1_checkpoints_proto.Services().ByName("CheckpointService").Methods().ByName("Diff"),
-			Procedure:  CheckpointServiceDiffProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_checkpoints_v1_checkpoints_proto.Services().ByName("CheckpointService").Methods().ByName("Diff"),
+			Procedure:        CheckpointServiceDiffProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	checkpointServiceRestoreSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_checkpoints_v1_checkpoints_proto.Services().ByName("CheckpointService").Methods().ByName("Restore"),
-			Procedure:  CheckpointServiceRestoreProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_checkpoints_v1_checkpoints_proto.Services().ByName("CheckpointService").Methods().ByName("Restore"),
+			Procedure:        CheckpointServiceRestoreProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	checkpointServiceStatusSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_checkpoints_v1_checkpoints_proto.Services().ByName("CheckpointService").Methods().ByName("Status"),
-			Procedure:  CheckpointServiceStatusProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_checkpoints_v1_checkpoints_proto.Services().ByName("CheckpointService").Methods().ByName("Status"),
+			Procedure:        CheckpointServiceStatusProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	checkpointServicePruneSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_checkpoints_v1_checkpoints_proto.Services().ByName("CheckpointService").Methods().ByName("Prune"),
-			Procedure:  CheckpointServicePruneProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_checkpoints_v1_checkpoints_proto.Services().ByName("CheckpointService").Methods().ByName("Prune"),
+			Procedure:        CheckpointServicePruneProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	checkpointServiceClearSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_checkpoints_v1_checkpoints_proto.Services().ByName("CheckpointService").Methods().ByName("Clear"),
-			Procedure:  CheckpointServiceClearProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_checkpoints_v1_checkpoints_proto.Services().ByName("CheckpointService").Methods().ByName("Clear"),
+			Procedure:        CheckpointServiceClearProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	checkpointServiceClearLegacySpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_checkpoints_v1_checkpoints_proto.Services().ByName("CheckpointService").Methods().ByName("ClearLegacy"),
-			Procedure:  CheckpointServiceClearLegacyProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_checkpoints_v1_checkpoints_proto.Services().ByName("CheckpointService").Methods().ByName("ClearLegacy"),
+			Procedure:        CheckpointServiceClearLegacyProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 )
@@ -100,15 +107,22 @@ type CheckpointServiceClient interface {
 	List(context.Context, *v1.ListRequest) (*v1.ListResponse, error)
 	// Returns the diff in the session's project since a given checkpoint.
 	Diff(context.Context, *v1.DiffRequest) (*v1.DiffResponse, error)
-	// Restores a session's project or a single file to the state recorded in a checkpoint.
+	// Restores a session's project or a single file to the state recorded in a checkpoint. A request sent again with the same request_id
+	// gets the first answer and does nothing twice.
 	Restore(context.Context, *v1.RestoreRequest) (*v1.RestoreResponse, error)
 	// Returns disk usage and project status for a profile's checkpoint store.
 	Status(context.Context, *v1.StatusRequest) (*v1.StatusResponse, error)
-	// Removes orphaned and stale project stores, then enforces the maximum store size.
+	// Deletes the checkpoints of projects unchanged for the retention period and of projects whose folder is gone that the request
+	// confirms, then drops the oldest checkpoints until the store fits its size limit, always keeping each project's newest. The retention
+	// period and the size limit are the profile's settings unless the request gives its own. A project whose folder is gone is never
+	// deleted for that unless the request names it, because a folder looks gone while its drive, network share or VPN is disconnected: the
+	// response lists the ones left, so a client can ask its user and prune again naming them. A dry run deletes nothing and reports what
+	// would go. A request sent again with the same request_id gets the first answer and does nothing twice.
 	Prune(context.Context, *v1.PruneRequest) (*v1.PruneResponse, error)
-	// Deletes all checkpoints for a profile.
+	// Deletes all checkpoints for a profile. A request sent again with the same request_id gets the first answer and does nothing twice.
 	Clear(context.Context, *v1.ClearRequest) (*v1.ClearResponse, error)
-	// Deletes legacy checkpoint archives created before the current store format.
+	// Deletes legacy checkpoint archives created before the current store format. A request sent again with the same request_id gets the
+	// first answer and does nothing twice.
 	ClearLegacy(context.Context, *v1.ClearLegacyRequest) (*v1.ClearLegacyResponse, error)
 }
 
@@ -126,15 +140,22 @@ type CheckpointServiceHandler interface {
 	List(context.Context, *v1.ListRequest) (*v1.ListResponse, error)
 	// Returns the diff in the session's project since a given checkpoint.
 	Diff(context.Context, *v1.DiffRequest) (*v1.DiffResponse, error)
-	// Restores a session's project or a single file to the state recorded in a checkpoint.
+	// Restores a session's project or a single file to the state recorded in a checkpoint. A request sent again with the same request_id
+	// gets the first answer and does nothing twice.
 	Restore(context.Context, *v1.RestoreRequest) (*v1.RestoreResponse, error)
 	// Returns disk usage and project status for a profile's checkpoint store.
 	Status(context.Context, *v1.StatusRequest) (*v1.StatusResponse, error)
-	// Removes orphaned and stale project stores, then enforces the maximum store size.
+	// Deletes the checkpoints of projects unchanged for the retention period and of projects whose folder is gone that the request
+	// confirms, then drops the oldest checkpoints until the store fits its size limit, always keeping each project's newest. The retention
+	// period and the size limit are the profile's settings unless the request gives its own. A project whose folder is gone is never
+	// deleted for that unless the request names it, because a folder looks gone while its drive, network share or VPN is disconnected: the
+	// response lists the ones left, so a client can ask its user and prune again naming them. A dry run deletes nothing and reports what
+	// would go. A request sent again with the same request_id gets the first answer and does nothing twice.
 	Prune(context.Context, *v1.PruneRequest) (*v1.PruneResponse, error)
-	// Deletes all checkpoints for a profile.
+	// Deletes all checkpoints for a profile. A request sent again with the same request_id gets the first answer and does nothing twice.
 	Clear(context.Context, *v1.ClearRequest) (*v1.ClearResponse, error)
-	// Deletes legacy checkpoint archives created before the current store format.
+	// Deletes legacy checkpoint archives created before the current store format. A request sent again with the same request_id gets the
+	// first answer and does nothing twice.
 	ClearLegacy(context.Context, *v1.ClearLegacyRequest) (*v1.ClearLegacyResponse, error)
 }
 

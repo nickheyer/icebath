@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/nemorelay/v1/nemorelayv1connect"
 )
 
 func Register(cfg *config.Config) {
@@ -13,6 +14,12 @@ func Register(cfg *config.Config) {
 		About: "Plugins that observe and modify agent activity",
 		Group: config.GroupSessions,
 		Order: 75,
+		Domain: &config.Domain{
+			Domain:  Name,
+			Service: nemorelayv1connect.NemoRelayServiceName,
+			RPCs:    []string{"Status", "Watch", "Switch", "Plugins", "Save", "Keep", "Restart", "Reinstall", "Log"},
+			Label:   "NeMo Relay",
+		},
 		Settings: []config.Setting{
 			{Key: Enabled, Title: "Enabled", About: "Run your NeMo Relay plugins on every prompt, reply and tool call.",
 				Help: "Plugins can read and modify prompts, replies, and tool calls. Enabling installs the runtime first.", Default: false,

@@ -37,7 +37,7 @@ const (
 	VerbStatus = "status"
 	// VerbTicket mints a single-use ticket for a verified same-user peer.
 	VerbTicket = "ticket"
-	// VerbYield asks the terminal window that hosts this settings folder to hand it over to the server starting for it.
+	// VerbYield asks the embedded server that hosts this settings folder to hand it over to the icebath server starting for it.
 	VerbYield = "yield"
 )
 
@@ -100,9 +100,9 @@ type Identity struct {
 	Since      time.Time `json:"since,omitzero"`
 	Supervisor string    `json:"supervisor,omitempty"`
 	Profiles   []string  `json:"profiles"`
-	// Window is set when a terminal window hosts the folder's sessions in its own process instead of a server. Its Address is then a
-	// loopback port only terminals of this computer reach.
-	Window bool `json:"window,omitempty"`
+	// Embedded is set when a program that runs an icebath server in its own process hosts the folder (Server.Host) and hands it over to
+	// an icebath server that starts for it. Its Address is then where that program listens for the other clients of this computer.
+	Embedded bool `json:"embedded,omitempty"`
 }
 
 // Status answers VerbStatus.
@@ -177,7 +177,8 @@ type controlState struct {
 }
 
 // id returns the random ID of this server run, which the control channel reports and tickets bind. It is made the first time it is
-// read, which a server does when it starts serving and a window when it starts hosting, so a process that does neither makes none.
+// read, which a server does when it starts serving and an embedded server when it starts hosting, so a process that does neither makes
+// none.
 func (c *controlState) id() string {
 	c.made.Do(func() { c.instance = strs.Random(32) })
 	return c.instance
@@ -242,7 +243,7 @@ func (s *Server) answer(raw []byte, peer Peer) (reply []byte, release bool) {
 		response.ID = request.ID
 		switch request.Verb {
 		case VerbIdentify:
-			return s.identity(), nil
+			return s.Identity(), nil
 		case VerbStatus:
 			var health Health
 			if hosted := s.hosted.Load(); hosted == nil || !hosted.drained.Load() {
@@ -276,20 +277,25 @@ func (s *Server) answer(raw []byte, peer Peer) (reply []byte, release bool) {
 	return append(encoded, '\n'), response.OK && request.Verb == VerbYield
 }
 
-// identity builds the VerbIdentify answer.
-func (s *Server) identity() Identity {
-	at, since := s.Serving()
-	window := false
+// Identity says which server run this is, where it listens and what it serves. It is the VerbIdentify answer.
+func (s *Server) Identity() Identity {
+	at, since := s.bound()
+	embedded := false
 	if hosted := s.hosted.Load(); hosted != nil && at == "" {
-		window = true
+		embedded = true
 		if !hosted.drained.Load() {
 			at, since = hosted.address, hosted.since
 		}
 	}
+	// The service manager of a program that runs this server is that program's, never this server's.
+	supervisor := install.Supervised().Kind
+	if s.Embedded() {
+		supervisor = ""
+	}
 	build := install.Running()
 	return Identity{Protocol: ControlProtocol, Instance: s.control.id(), PID: os.Getpid(), State: s.control.get(), Version: build.Version,
-		Commit: build.Commit, Folder: Folder(s.config.Dir()), Address: at, Since: since, Supervisor: install.Supervised().Kind,
-		Profiles: slices.Clone(s.config.Profiles()), Window: window}
+		Commit: build.Commit, Folder: Folder(s.config.Dir()), Address: at, Since: since, Supervisor: supervisor,
+		Profiles: slices.Clone(s.config.Profiles()), Embedded: embedded}
 }
 
 // strict decodes data into v, refusing unknown keys and trailing data.
@@ -348,6 +354,28 @@ func (s *Server) ticket(raw []byte, peer Peer) (any, error) {
 		return nil, err
 	}
 	return TicketAnswer{Ticket: text, Expires: int(TicketLife / time.Second), Instance: tickets.Instance(), Profile: ask.Profile,
+		Protocol: ControlProtocol}, nil
+}
+
+// Mint mints a single-use ticket for a helper of the client whose ticket authenticated the request in ctx, for profile, purpose and
+// scope as the control channel mints one (Tickets.Mint). The ticket carries that client's standing and never more: its subject, its
+// process, its agent mark and its seat. A ticket this process asked its own control channel for would carry the seat of this process.
+// A request no ticket authenticated is refused with ErrTicketBinding.
+func (s *Server) Mint(ctx context.Context, profile, purpose, scope string) (TicketAnswer, error) {
+	grant, ticketed := Granted(ctx)
+	tickets := s.tickets.Load()
+	switch {
+	case !ticketed:
+		return TicketAnswer{}, ErrTicketBinding
+	case tickets == nil:
+		return TicketAnswer{}, ErrTicketDisabled
+	}
+	text, err := tickets.Mint(profile, grant.Subject, purpose, scope, false, Peer{Subject: grant.Subject, PID: grant.PID,
+		Agent: grant.Agent, Seated: grant.Seated})
+	if err != nil {
+		return TicketAnswer{}, err
+	}
+	return TicketAnswer{Ticket: text, Expires: int(TicketLife / time.Second), Instance: tickets.Instance(), Profile: profile,
 		Protocol: ControlProtocol}, nil
 }
 

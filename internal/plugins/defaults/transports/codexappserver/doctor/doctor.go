@@ -60,15 +60,15 @@ func (c checks) servers(ctx context.Context, cfg *config.Config) ([]doctor.Findi
 	switch cfg.GetString(codexappconfig.Servers) {
 	case codexappconfig.ServersIcebath:
 		finding := doctor.Finding{Status: doctor.Note, Text: "icebath runs profile MCP servers for Codex", Key: "icebath",
-			Detail: "configured via MCP servers in Codex app settings in /providers"}
+			Detail: "set by codex_app.servers"}
 		if !offered {
 			finding.Status, finding.Text = doctor.Warn, "Codex does not receive any profile MCP server tools"
-			finding.Fix = "Set Available tools in Codex app settings in /providers to Extras only or All, or set MCP servers to Codex."
+			finding.Fix = "Set /settings codex_app.tools to Extras only or All, or set /settings codex_app.servers to Codex."
 		}
 		findings = append(findings, finding)
 	case codexappconfig.ServersOff:
 		findings = append(findings, doctor.Finding{Status: doctor.Note, Text: "Profile MCP servers are not passed to Codex", Key: "off",
-			Detail: "configured via MCP servers in Codex app settings in /providers"})
+			Detail: "set by codex_app.servers"})
 	default:
 		if len(handover.Handed) > 0 {
 			names := make([]string, len(handover.Handed))
@@ -93,15 +93,15 @@ func (c checks) servers(ctx context.Context, cfg *config.Config) ([]doctor.Findi
 			if !offered {
 				finding.Status, finding.Text = doctor.Warn, "Codex does not receive tools from "+kept.Name+", which icebath manages"
 				finding.Detail = kept.Reason
-				finding.Fix = "Set Available tools in Codex app settings in /providers to Extras only or All to expose its tools."
+				finding.Fix = "Set /settings codex_app.tools to Extras only or All to expose its tools."
 			}
 			findings = append(findings, finding)
 		}
 		for _, name := range handover.Owned {
 			findings = append(findings, doctor.Finding{Status: doctor.Warn, Text: "Codex runs its own " + name + " MCP server instead of the profile server",
 				Detail: settings, Key: "owned/" + name,
-				Fix: "Rename profile server " + name + " in /mcp, or remove " + name + " from " + settings +
-					" so Codex uses the profile server."})
+				Fix: "Give the profile server " + name + " another name (add it again with /mcp add or /mcp install --name, then /mcp " +
+					"remove " + name + "), or remove " + name + " from " + settings + " so Codex uses the profile server."})
 		}
 		if len(handover.Handed)+len(handover.Kept)+len(handover.Owned) == 0 {
 			findings = append(findings, doctor.Finding{Status: doctor.Good, Text: "No profile MCP servers are configured for Codex"})
@@ -130,7 +130,7 @@ func (c checks) threads(ctx context.Context, cfg *config.Config) ([]doctor.Findi
 	}
 	return []doctor.Finding{{Status: doctor.Warn, Text: "Codex still stores threads from deleted sessions", Key: "orphans",
 		Detail: strs.Count(len(orphans), "thread") + " in " + c.codex.Folder(cfg),
-		Fix:    "Run doctor repair to delete these orphaned conversation transcripts.",
+		Fix:    "Run /doctor fix to delete these orphaned conversation transcripts.",
 		Repair: func(ctx context.Context) (string, error) {
 			gone, err := c.codex.Forget(ctx, cfg, orphans)
 			if err != nil {
@@ -156,10 +156,10 @@ func (c checks) program(ctx context.Context, cfg *config.Config) ([]doctor.Findi
 	finding := doctor.Finding{Status: doctor.Fail, Text: "Codex binary is unavailable for configured providers", Key: "missing",
 		Detail: strs.Full(standing.Problem)}
 	if strings.TrimSpace(cfg.GetString(codexappconfig.Program)) != "" {
-		finding.Fix = "Set Program in Codex app settings in /providers to Codex " + appserver.Least.String() + " or later, or clear it so icebath installs Codex."
+		finding.Fix = "Point /settings codex_app.program at Codex " + appserver.Least.String() + " or later, or clear it so icebath installs Codex."
 		return []doctor.Finding{finding}, nil
 	}
-	finding.Fix = "Install Codex in Codex app settings in /providers, or run doctor repair to install it."
+	finding.Fix = "Run /codex install, or /doctor fix to install it."
 	finding.Repair = func(ctx context.Context) (string, error) {
 		program, err := c.codex.Install(ctx, cfg)
 		if err != nil {
@@ -184,7 +184,7 @@ func (c checks) signIn(ctx context.Context, cfg *config.Config) ([]doctor.Findin
 				Detail: strs.Full(err.Error()), Fix: "Verify Codex runs using the Codex binary check."}}, nil
 		case !account.Signed:
 			return []doctor.Finding{{Status: doctor.Fail, Text: "Codex is not signed in", Key: "signedout",
-				Fix: "Run /codex signin, or set Sign-in in Codex app settings in /providers to Provider account."}}, nil
+				Fix: "Run /codex signin, or set /settings codex_app.signin to Provider account."}}, nil
 		case account.Kind == "":
 			return []doctor.Finding{{Status: doctor.Good, Text: "Codex requires no separate sign-in",
 				Detail: "its configured provider requires no OpenAI authentication"}}, nil
@@ -204,7 +204,7 @@ func (c checks) signIn(ctx context.Context, cfg *config.Config) ([]doctor.Findin
 		}
 		if err != nil {
 			findings = append(findings, doctor.Finding{Status: doctor.Fail, Text: title + " lacks valid credentials for Codex", Key: "account/" + name,
-				Detail: strs.Full(err.Error()), Fix: "Authenticate " + title + " in /providers, or set Sign-in in Codex app settings in /providers to Codex account."})
+				Detail: strs.Full(err.Error()), Fix: "Sign in to " + title + " in /providers, or set /settings codex_app.signin to Codex account."})
 			continue
 		}
 		findings = append(findings, doctor.Finding{Status: doctor.Good, Text: title + " credentials are valid for Codex", Key: "account/" + name})
@@ -223,20 +223,20 @@ func (c checks) folder(_ context.Context, cfg *config.Config) ([]doctor.Finding,
 	case errors.Is(err, fs.ErrNotExist) && strings.TrimSpace(cfg.GetString(codexappconfig.Folder)) == "" &&
 		strings.TrimSpace(cfg.Getenv("CODEX_HOME")) != "":
 		return []doctor.Finding{{Status: doctor.Fail, Text: "Directory configured by CODEX_HOME does not exist", Key: "missing", Detail: folder,
-			Fix: "Create " + folder + ", or configure another directory under Folder in Codex app settings in /providers."}}, nil
+			Fix: "Create " + folder + ", or choose another folder with /settings codex_app.folder."}}, nil
 	case errors.Is(err, fs.ErrNotExist):
 		return []doctor.Finding{{Status: doctor.Good, Text: "Codex will create its directory on first run", Detail: folder}}, nil
 	case err != nil:
 		return []doctor.Finding{{Status: doctor.Fail, Text: "Codex directory is unreadable", Key: "unreadable", Detail: strs.Full(err.Error()),
-			Fix: "Grant read/write permissions on " + folder + ", or choose another Folder in Codex app settings in /providers."}}, nil
+			Fix: "Grant read/write permissions on " + folder + ", or choose another folder with /settings codex_app.folder."}}, nil
 	case !info.IsDir():
 		return []doctor.Finding{{Status: doctor.Fail, Text: "Codex directory path is a file", Key: "file", Detail: folder,
-			Fix: "Move or remove the file, or choose another Folder in Codex app settings in /providers."}}, nil
+			Fix: "Move or remove the file, or choose another folder with /settings codex_app.folder."}}, nil
 	}
 	var findings []doctor.Finding
 	if probe, err := os.CreateTemp(folder, ".icebath-*"); err != nil {
 		findings = append(findings, doctor.Finding{Status: doctor.Fail, Text: "Codex directory is not writable", Key: "unwritable",
-			Detail: strs.Full(err.Error()), Fix: "Grant write permissions on " + folder + ", or choose another Folder in Codex app settings in /providers."})
+			Detail: strs.Full(err.Error()), Fix: "Grant write permissions on " + folder + ", or choose another folder with /settings codex_app.folder."})
 	} else {
 		probe.Close()
 		os.Remove(probe.Name())

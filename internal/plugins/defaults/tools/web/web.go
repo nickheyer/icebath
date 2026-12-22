@@ -2,7 +2,6 @@ package web
 
 import (
 	"github.com/nickheyer/icebath/v2/internal/plugins"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/web/cli"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/web/config"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/web/server"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/web/slash"
@@ -16,5 +15,4 @@ func Register(registries *plugins.Registries) {
 	web.Register(registries.Web, reader)
 	server.Register(registries.Server, registries.Config, registries.Web)
 	slash.Register(registries.Slash, registries.Web)
-	cli.Register(registries.CLI)
 }

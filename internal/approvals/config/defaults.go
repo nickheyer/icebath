@@ -84,16 +84,3 @@ func Modes() []config.Option {
 		{Value: Off, Title: "Never", About: "Skip approval requests. Blocked commands still cannot run"},
 	}
 }
-
-// ModeBadge returns the short badge shown for a session with an explicit approval mode override, or "" when following the profile.
-func ModeBadge(mode string) string {
-	if mode == Off {
-		return "Approvals skipped"
-	}
-	for _, option := range Modes() {
-		if option.Value == mode {
-			return "Approvals: " + option.Title
-		}
-	}
-	return ""
-}

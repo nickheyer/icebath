@@ -54,7 +54,8 @@ func ownSoul(dir string) bool {
 	})
 }
 
-// Loads the profile's SOUL.md (seeding it with defaultIdentity if missing). User-owned threats are flagged and kept; distribution-owned threats are blocked.
+// Loads the profile's SOUL.md (seeding it with defaultIdentity if missing). User-owned threats are flagged and kept, while
+// distribution-owned threats are blocked.
 func identity(ctx context.Context, env *prompt.Env) string {
 	if env.IgnoreRules {
 		return defaultIdentity
@@ -64,7 +65,7 @@ func identity(ctx context.Context, env *prompt.Env) string {
 	if _, err := os.Stat(soul); errors.Is(err, fs.ErrNotExist) || err != nil && fsx.Loops(soul) {
 		if fsx.IsDir(filepath.Dir(soul)) {
 			if err := fsx.Write(soul, []byte(defaultIdentity), 0o600); err != nil {
-				env.Notify("⚠ Could not write default " + soulFile + " to " + soul + "; using default identity. " +
+				env.Notify("Could not write the default " + soulFile + " to " + soul + ", so the default identity is used. " +
 					Cause(err, "write"))
 			}
 		}

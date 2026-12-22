@@ -49,7 +49,7 @@ func listStudio(ctx context.Context, env *models.Env) ([]provider.Facts, bool) {
 	base = strings.TrimSuffix(base, "/openai")
 	headers := map[string]string{
 		"Accept":            "application/json",
-		"User-Agent":        provider.UserAgent("icebath-cli"),
+		"User-Agent":        provider.UserAgent("icebath"),
 		"X-Goog-Api-Client": provider.UserAgent("icebath-agent"),
 	}
 	maps.Copy(headers, route.ModelsKeyForm().Headers(route.APIKey))

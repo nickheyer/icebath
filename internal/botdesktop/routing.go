@@ -7,8 +7,8 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/terminal"
 )
 
-// Variables a running local desktop hands to terminal commands so the GUI programs they start open on its screen. The desktop's XDG
-// folders stay out: they hold its private settings store, and every command line tool would read its configuration from there.
+// Variables a running local desktop gives the agent's commands so the GUI programs they start open on its screen. The desktop's XDG
+// folders stay out: they hold its private settings store, and any program started from a shell would read its configuration there.
 var routedVariables = []string{"DISPLAY", "XAUTHORITY", "DBUS_SESSION_BUS_ADDRESS"}
 
 // waylandDisplay is withheld from commands while the desktop supplies its X11 display, because a leaked Wayland socket flips GTK and

@@ -1,3 +1,6 @@
+// Package pictures reads the image formats icebath takes (PNG, JPEG, GIF, WebP, BMP, TIFF, ICO, AVIF and HEIC). It measures an image
+// from its header, decodes it only when the memory the decode takes fits a budget, turns it upright by its EXIF orientation, and scales
+// it.
 package pictures
 
 import (
@@ -21,10 +24,10 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/images"
 )
 
-// maxDecodeBytes caps working memory for decoding at 40 megapixels (4 bytes per pixel).
+// maxDecodeBytes caps the working memory of a Decode at 40 megapixels of 4 bytes each.
 const maxDecodeBytes = 4 * 40_000_000
 
-// decoding serializes image decoding to bound peak memory across concurrent layouts.
+// decoding serializes image decoding to bound peak memory across concurrent decodes.
 var decoding sync.Mutex
 
 // Decode errors returned for invalid or oversized images.
@@ -32,7 +35,7 @@ var (
 	ErrFormat  = errors.New("Unsupported image format. Use PNG, JPEG, GIF, WebP, BMP, TIFF, ICO, AVIF, or HEIC.")
 	ErrDamaged = errors.New("The image file is damaged and cannot be read. Save it again as PNG or JPEG and retry.")
 	ErrEmpty   = errors.New("The image has no pixels.")
-	ErrTooBig  = errors.New("The image exceeds the 40-megapixel limit.")
+	ErrTooBig  = errors.New("The image takes more memory to decode than 40 megapixels do. Use a smaller image.")
 	ErrNoIcon  = errors.New("The icon file contains no image.")
 	ErrIconCut = errors.New("The icon file is truncated.")
 )
@@ -282,7 +285,7 @@ func jpegCost(data []byte) float64 {
 	return 4
 }
 
-// tiffOrientation reads the EXIF orientation tag (1-8) from a TIFF IFD, defaulting to 1.
+// tiffOrientation reads the EXIF orientation tag (1 to 8) from a TIFF IFD, defaulting to 1.
 func tiffOrientation(block []byte) int {
 	if len(block) < 8 {
 		return 1
@@ -312,7 +315,8 @@ func tiffOrientation(block []byte) int {
 	return 1
 }
 
-// orientation extracts the EXIF orientation tag from image metadata, defaulting to 1.
+// orientation extracts the EXIF orientation tag (1 to 8) from the metadata of a TIFF, JPEG, PNG or WebP image, defaulting to 1. AVIF
+// and HEIC carry their rotation in the container, which their decoder applies.
 func orientation(kind string, data []byte) int {
 	exif := func(block []byte) int { return tiffOrientation(bytes.TrimPrefix(block, []byte("Exif\x00\x00"))) }
 	switch kind {
@@ -407,7 +411,7 @@ func Resampled(src image.Image, w, h int) *image.NRGBA {
 	return out
 }
 
-// upright rotates and flips img according to EXIF orientation turn (1-8).
+// upright rotates and flips img according to EXIF orientation turn (1 to 8).
 func upright(img *image.NRGBA, turn int) *image.NRGBA {
 	if turn <= 1 || turn > 8 {
 		return img
@@ -443,7 +447,8 @@ func upright(img *image.NRGBA, turn int) *image.NRGBA {
 	return out
 }
 
-// Dimensions parses upright image dimensions from header bytes without decoding full pixels.
+// Dimensions returns the upright size of an image, its EXIF orientation applied, read from its header without decoding pixels. An
+// image whose decode would take more memory than 40 megapixels of 4 bytes is refused with ErrTooBig.
 func Dimensions(data []byte) (int, int, error) {
 	kind := format(data)
 	width, height, cost, err := configOf(kind, data)
@@ -459,7 +464,9 @@ func Dimensions(data []byte) (int, int, error) {
 	return width, height, nil
 }
 
-// Decode decodes and orients an image to straight alpha, fitting within w by h pixels without upscaling.
+// Decode decodes an image, turns it upright by its EXIF orientation and scales it to straight alpha within w by h pixels without
+// enlarging it. w or h at 0 keeps its own size. An image whose decode would take more memory than 40 megapixels of 4 bytes is refused
+// with ErrTooBig before any pixel is decoded.
 func Decode(data []byte, w, h int) (*image.NRGBA, error) {
 	kind := format(data)
 	width, height, cost, err := configOf(kind, data)
@@ -503,16 +510,22 @@ func Probe(data []byte) (string, int, int, error) {
 	return kind, width, height, nil
 }
 
-// Read decodes data at its stored size (first animation frame or largest icon entry, without EXIF orientation)
-// after checking that the header pixel count does not exceed limit, returning the image and Probe format name.
-// Use Read to keep native image dimensions, and Decode to scale for display.
+// Read decodes data at its stored size (first animation frame or largest icon entry, without EXIF orientation), returning the image
+// and Probe format name. It decodes nothing when the header counts more pixels than limit, or when the memory the decode takes, which
+// a 16-bit image or a progressive JPEG needs more of per pixel, is more than limit pixels of 4 bytes take. Use Read to keep native
+// image dimensions, and Decode to turn an image upright and scale it.
 func Read(data []byte, limit int64) (image.Image, string, error) {
-	kind, width, height, err := Probe(data)
+	kind := format(data)
+	width, height, cost, err := configOf(kind, data)
 	if err != nil {
 		return nil, "", err
 	}
 	if int64(width)*int64(height) > limit {
 		return nil, "", fmt.Errorf("The image is %d by %d pixels, more than the %d-pixel limit. Use a smaller image.", width, height, limit)
+	}
+	if float64(width)*float64(height)*cost > float64(limit)*4 {
+		return nil, "", fmt.Errorf("The image is %d by %d pixels, and decoding it takes more memory than %d pixels may. Use a smaller image, "+
+			"or save it again as an 8-bit PNG or a baseline JPEG.", width, height, limit)
 	}
 	decoding.Lock()
 	defer decoding.Unlock()

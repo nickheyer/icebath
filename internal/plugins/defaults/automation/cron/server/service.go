@@ -26,6 +26,20 @@ import (
 type service struct {
 	config    *config.Config
 	scheduler *Scheduler
+	// The answers of the requests that carried a request ID, one set per RPC, so a request sent again gets the first answer
+	saved     server.Receipts[*cronv1.SaveResponse]
+	ran       server.Receipts[*cronv1.JobResponse]
+	noted     server.Receipts[*cronv1.NotesResponse]
+	filled    server.Receipts[*cronv1.SaveResponse]
+	accepted  server.Receipts[*cronv1.SaveResponse]
+	dismissed server.Receipts[*cronv1.DismissResponse]
+	acked     server.Receipts[*cronv1.AckResponse]
+	lifted    server.Receipts[*cronv1.LiftResponse]
+	ticked    server.Receipts[*cronv1.TickResponse]
+	offered   server.Receipts[*cronv1.CatalogResponse]
+	cleared   server.Receipts[*cronv1.ClearSuggestionsResponse]
+	resumed   server.Receipts[*cronv1.JobResponse]
+	removed   server.Receipts[*cronv1.JobResponse]
 }
 
 // Register creates the cron Scheduler, registers its Connect service, and returns it.
@@ -68,16 +82,18 @@ func stamp(at time.Time) *timestamppb.Timestamp {
 
 // record converts a Job into its protobuf representation.
 func (s *service) record(cfg *config.Config, job *Job) *cronv1.Job {
+	running := s.scheduler.Running(cfg, job.ID)
 	out := &cronv1.Job{Id: job.ID, Name: job.Name, Title: job.Title(), Prompt: job.Prompt, Schedule: job.Schedule.Display, State: job.Effective(),
 		NextRun: stamp(job.NextRunAt), LastRun: stamp(job.LastRunAt), LastStatus: job.LastStatus, LastError: job.LastError,
 		LastDeliveryError: job.LastDeliveryError, Deliver: job.Deliver, FailureDeliver: job.FailureDeliver, Repeat: job.RepeatDisplay(),
 		Skills: job.Skills, Model: job.Model, Provider: job.Provider, Script: job.Script, Interpreter: job.Interpreter, NoAgent: job.NoAgent,
 		Monitor: job.MonitorURL + job.MonitorScript, ContextFrom: job.Reads(), Continuity: job.Continuity(), Workdir: job.Workdir,
-		Timezone: job.Timezone, Running: s.scheduler.Running(cfg, job.ID), FailureStreak: int32(job.FailureStreak),
+		Timezone: job.Timezone, Running: running, FailureStreak: int32(job.FailureStreak),
 		PausedReason: job.PausedReason, Effort: job.ReasoningEffort, Created: stamp(job.CreatedAt), Grace: int64(job.Grace / time.Second),
 		CatchUp: job.CatchUpWord(), Attach: job.Attach, Session: job.Session, Limit: int64(job.Limit / time.Second),
-		LastSaid: statusWords(job.LastStatus), Speed: job.Speed, Writable: job.Writable, Wrap: job.WrapWord(), Mirror: job.MirrorWord(), LastFireError: job.LastFireError,
-		LastFireErrorAt: stamp(job.LastFireErrorAt)}
+		LastSaid: statusWords(job.LastStatus), Speed: job.Speed, Writable: job.Writable, Wrap: job.WrapWord(), Mirror: job.MirrorWord(),
+		LastFireError: job.LastFireError, LastFireErrorAt: stamp(job.LastFireErrorAt), Queued: stamp(job.Queued), Kind: job.Schedule.Kind,
+		DeliverShown: s.scheduler.host.Said(cfg, job.Deliver), FailureDeliverShown: s.scheduler.host.Said(cfg, failureAddresses(job))}
 	if job.Triage != nil {
 		out.Triage = &cronv1.Triage{Criteria: job.Triage.Criteria, Threshold: int32(job.Triage.Threshold), Format: job.Triage.Format}
 	}
@@ -97,6 +113,7 @@ func (s *service) record(cfg *config.Config, job *Job) *cronv1.Job {
 	for _, next := range explained.Next {
 		out.NextRuns = append(out.NextRuns, timestamppb.New(next))
 	}
+	out.Actions = actions(job, running, out.Incident != nil, out.HeldBy != "")
 	return out
 }
 
@@ -105,6 +122,11 @@ func (s *service) List(ctx context.Context, request *cronv1.ListRequest) (*cronv
 	if err != nil {
 		return nil, err
 	}
+	return s.list(cfg, s.scheduler.StoreHealth)
+}
+
+// list builds the List answer for cfg's profile, with health telling the health of its job store.
+func (s *service) list(cfg *config.Config, health func(cfg *config.Config) StoreReport) (*cronv1.ListResponse, error) {
 	jobs, err := s.scheduler.List(cfg)
 	if err != nil {
 		return nil, err
@@ -119,9 +141,14 @@ func (s *service) List(ctx context.Context, request *cronv1.ListRequest) (*cronv
 	}
 	response.SchedulerProblem = why
 	response.Holds = s.holds(cfg, jobs)
-	report := s.scheduler.StoreHealth(cfg)
-	response.Store = storeRecord(report)
+	response.Store = storeRecord(health(cfg))
 	response.Notice = s.scheduler.Unscheduled(cfg, jobs)
+	// A damaged suggestions file does not keep the jobs from being listed.
+	if suggested, err := s.scheduler.Pending(cfg); err != nil {
+		response.SuggestionsProblem = strs.Full(err.Error())
+	} else {
+		response.Suggestions = suggestionRecords(suggested)
+	}
 	return response, nil
 }
 
@@ -188,9 +215,12 @@ func spec(changes *cronv1.Changes, job *Job) Spec {
 		times := int(changes.GetRepeatTimes())
 		out.Repeat = &times
 	}
-	if changes.Toolsets != nil && changes.GetToolsets().GetRestricted() {
+	switch {
+	case changes.Toolsets != nil && changes.GetToolsets().GetRestricted():
 		toolsets := strs.List(changes.GetToolsets().GetNames())
 		out.Toolsets = &toolsets
+	case changes.Toolsets != nil:
+		out.Unrestricted = true
 	}
 	if changes.ContextFrom != nil || changes.Continuity != nil {
 		from, continuity := []string{}, false
@@ -220,28 +250,39 @@ func (s *service) Save(ctx context.Context, request *cronv1.SaveRequest) (*cronv
 	if err != nil {
 		return nil, err
 	}
-	changes := request.GetChanges()
-	if changes == nil {
-		changes = &cronv1.Changes{}
-	}
-	var job *Job
-	if request.GetId() == "" {
-		job, err = s.scheduler.Create(ctx, cfg, spec(changes, nil))
-	} else {
-		var found *Job
-		if found, err = s.find(cfg, request.GetId()); err != nil {
-			return nil, err
+	return s.saved.Once(ctx, cfg.Profile()+"\x00"+request.GetId(), request.GetRequestId(), func() (*cronv1.SaveResponse, error) {
+		// The save goes on when its caller goes away, so the same request sent again reads the job it made.
+		ctx := context.WithoutCancel(ctx)
+		changes := request.GetChanges()
+		if changes == nil {
+			changes = &cronv1.Changes{}
 		}
-		job, err = s.scheduler.Edit(ctx, cfg, found.ID, spec(changes, found))
-		if err == nil && changes.Toolsets != nil && !changes.GetToolsets().GetRestricted() {
-			job, err = s.scheduler.change(ctx, cfg, job.ID, func(j *Job) error { j.EnabledToolsets = nil; return nil })
+		var job *Job
+		var err error
+		if request.GetId() == "" {
+			job, err = s.scheduler.Create(ctx, cfg, spec(changes, nil))
+		} else {
+			var found *Job
+			if found, err = s.find(cfg, request.GetId()); err != nil {
+				return nil, err
+			}
+			job, err = s.scheduler.Edit(ctx, cfg, found.ID, spec(changes, found))
 		}
+		if job == nil {
+			return nil, invalid(err)
+		}
+		return s.savedJob(cfg, job, err, s.scheduler.Notices(cfg, job, changes.GetDeliver(), request.GetId() == "")), nil
+	})
+}
+
+// savedJob answers a save of job, which is stored. unregistered is why the profile's external scheduler could not register the job yet,
+// nil when it did or none takes registrations: the job is saved either way, so the answer carries it with the reason as a notice, and a
+// request sent again with its request ID reads that answer instead of saving another job.
+func (s *service) savedJob(cfg *config.Config, job *Job, unregistered error, notices []string) *cronv1.SaveResponse {
+	if unregistered != nil {
+		notices = append(notices, strs.Full(unregistered.Error()))
 	}
-	if err != nil {
-		return nil, invalid(err)
-	}
-	return &cronv1.SaveResponse{Job: s.record(cfg, job), Notices: s.scheduler.Notices(cfg, job, changes.GetDeliver(), request.GetId() == "")},
-		nil
+	return &cronv1.SaveResponse{Job: s.record(cfg, job), Notices: notices}
 }
 
 // notes returns the job's notepad with each entry's update time.
@@ -284,7 +325,7 @@ func (s *service) Pause(ctx context.Context, request *cronv1.JobRequest) (*cronv
 	return s.respond(cfg, job, err, "Paused.")
 }
 
-func (s *service) Resume(ctx context.Context, request *cronv1.JobRequest) (*cronv1.JobResponse, error) {
+func (s *service) Resume(ctx context.Context, request *cronv1.ResumeRequest) (*cronv1.JobResponse, error) {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {
 		return nil, err
@@ -293,11 +334,20 @@ func (s *service) Resume(ctx context.Context, request *cronv1.JobRequest) (*cron
 	if err != nil {
 		return nil, invalid(err)
 	}
-	job, err := s.scheduler.ResumeAt(ctx, cfg, request.GetId(), at)
-	if err == nil && !job.ResumeAt.IsZero() {
-		return s.respond(cfg, job, err, "Resumes "+job.ResumeAt.Local().Format("Mon 2 Jan 15:04")+".")
-	}
-	return s.respond(cfg, job, err, "Resumed.")
+	key := request.GetRequestId()
+	return s.resumed.Once(ctx, cfg.Profile()+"\x00"+request.GetId(), key, func() (*cronv1.JobResponse, error) {
+		// A resume asked for with a request ID registers the job with its clock even when its caller goes away, so the same request
+		// sent again reads its answer instead of finding the job resumed.
+		work := ctx
+		if key != "" {
+			work = context.WithoutCancel(ctx)
+		}
+		job, err := s.scheduler.ResumeAt(work, cfg, request.GetId(), at)
+		if err == nil && !job.ResumeAt.IsZero() {
+			return s.respond(cfg, job, err, "Resumes "+job.ResumeAt.Local().Format("Mon 2 Jan 15:04")+".")
+		}
+		return s.respond(cfg, job, err, "Resumed.")
+	})
 }
 
 // untilIn parses an optional pause or resume timestamp in the profile's timezone.
@@ -308,13 +358,20 @@ func untilIn(cfg *config.Config, text string) (time.Time, error) {
 	return ParseUntil(text, time.Now().In(zone(cfg)))
 }
 
-func (s *service) Remove(ctx context.Context, request *cronv1.JobRequest) (*cronv1.JobResponse, error) {
+func (s *service) Remove(ctx context.Context, request *cronv1.RemoveRequest) (*cronv1.JobResponse, error) {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {
 		return nil, err
 	}
-	job, err := s.scheduler.Remove(ctx, cfg, request.GetId())
-	return s.respond(cfg, job, err, "Removed.")
+	key := request.GetRequestId()
+	return s.removed.Once(ctx, cfg.Profile()+"\x00"+request.GetId(), key, func() (*cronv1.JobResponse, error) {
+		work := ctx
+		if key != "" {
+			work = context.WithoutCancel(ctx)
+		}
+		job, err := s.scheduler.Remove(work, cfg, request.GetId())
+		return s.respond(cfg, job, err, "Removed.")
+	})
 }
 
 func (s *service) find(cfg *config.Config, id string) (*Job, error) {
@@ -340,26 +397,35 @@ func (s *service) Run(ctx context.Context, request *cronv1.RunRequest) (*cronv1.
 			return nil, err
 		}
 	}
-	message := "Running now. Results will be sent to the job's delivery target."
-	var done Done
-	if request.GetWait() {
-		done, err = s.scheduler.FireWaiting(ctx, cfg, request.GetId(), request.GetContext())
-		message = "Ran now: " + doneWords(done) + "."
-	} else {
-		err = s.scheduler.Fire(ctx, cfg, request.GetId(), request.GetContext())
+	// A run asked for with a request ID is started, and waited for, even when its caller goes away, so the same request sent again
+	// reads its answer instead of starting another run.
+	work := ctx
+	if request.GetRequestId() != "" {
+		work = context.WithoutCancel(ctx)
 	}
-	switch {
-	case errors.Is(err, Queued):
-		message = Queued.Error()
-	case err != nil:
-		return nil, invalid(err)
-	}
-	job, err := s.find(cfg, request.GetId())
-	out, err := s.respond(cfg, job, err, message)
-	if out != nil && done.Status != "" {
-		out.Outcome, out.Failure = done.Status, done.Failure
-	}
-	return out, err
+	return s.ran.Once(ctx, cfg.Profile()+"\x00"+request.GetId(), request.GetRequestId(), func() (*cronv1.JobResponse, error) {
+		message := "Running now. Results will be sent to the job's delivery target."
+		var done Done
+		var err error
+		if request.GetWait() {
+			done, err = s.scheduler.FireWaiting(work, cfg, request.GetId(), request.GetContext())
+			message = "Ran now: " + doneWords(done) + "."
+		} else {
+			err = s.scheduler.Fire(work, cfg, request.GetId(), request.GetContext())
+		}
+		switch {
+		case errors.Is(err, Queued):
+			message = Queued.Error()
+		case err != nil:
+			return nil, invalid(err)
+		}
+		job, err := s.find(cfg, request.GetId())
+		out, err := s.respond(cfg, job, err, message)
+		if out != nil && done.Status != "" {
+			out.Outcome, out.Failure = done.Status, done.Failure
+		}
+		return out, err
+	})
 }
 
 func (s *service) Cancel(ctx context.Context, request *cronv1.JobRequest) (*cronv1.JobResponse, error) {
@@ -414,7 +480,7 @@ func (s *service) Output(ctx context.Context, request *cronv1.OutputRequest) (*c
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return nil, connect.NewError(connect.CodeNotFound, "Output file no longer exists. Refresh the runs list to see available outputs.")
+		return nil, connect.NewError(connect.CodeNotFound, "Output file no longer exists. List the job's outputs again to see the ones kept.")
 	}
 	return &cronv1.OutputResponse{Text: string(data)}, nil
 }
@@ -443,10 +509,20 @@ func (s *service) Note(ctx context.Context, request *cronv1.NoteRequest) (*cronv
 	if err := held(ctx, job, "Changing the notepad of"); err != nil {
 		return nil, err
 	}
-	if err := s.scheduler.Note(ctx, cfg, job.ID, request.GetKey(), request.GetValue()); err != nil {
-		return nil, invalid(err)
-	}
-	return s.notes(ctx, cfg, job.ID)
+	return s.noted.Once(ctx, cfg.Profile()+"\x00"+job.ID, request.GetRequestId(), func() (*cronv1.NotesResponse, error) {
+		// The write goes on when its caller goes away, so the same request sent again reads the notepad it left.
+		ctx := context.WithoutCancel(ctx)
+		var err error
+		if from := strings.TrimSpace(request.GetFrom()); from != "" {
+			err = s.scheduler.Rename(ctx, cfg, job.ID, from, request.GetKey(), request.GetValue())
+		} else {
+			err = s.scheduler.Note(ctx, cfg, job.ID, request.GetKey(), request.GetValue())
+		}
+		if err != nil {
+			return nil, invalid(err)
+		}
+		return s.notes(ctx, cfg, job.ID)
+	})
 }
 
 func (s *service) Blueprints(ctx context.Context, request *cronv1.BlueprintsRequest) (*cronv1.BlueprintsResponse, error) {
@@ -476,11 +552,15 @@ func (s *service) Fill(ctx context.Context, request *cronv1.FillRequest) (*cronv
 	if err != nil {
 		return nil, err
 	}
-	job, err := s.scheduler.Instantiate(ctx, cfg, request.GetKey(), request.GetValues(), request.GetDeliver(), request.GetName(), nil, nil, "")
-	if err != nil {
-		return nil, invalid(err)
-	}
-	return &cronv1.SaveResponse{Job: s.record(cfg, job)}, nil
+	return s.filled.Once(ctx, cfg.Profile(), request.GetRequestId(), func() (*cronv1.SaveResponse, error) {
+		// The job is made when its caller goes away, so the same request sent again reads it instead of making another.
+		job, err := s.scheduler.Instantiate(context.WithoutCancel(ctx), cfg, request.GetKey(), request.GetValues(), request.GetDeliver(),
+			request.GetName(), nil, nil, "")
+		if job == nil {
+			return nil, invalid(err)
+		}
+		return s.savedJob(cfg, job, err, nil), nil
+	})
 }
 
 func (s *service) Suggestions(ctx context.Context, request *cronv1.SuggestionsRequest) (*cronv1.SuggestionsResponse, error) {
@@ -488,17 +568,20 @@ func (s *service) Suggestions(ctx context.Context, request *cronv1.SuggestionsRe
 	if err != nil {
 		return nil, err
 	}
-	all, err := storeOf(cfg).Suggestions()
+	listed, err := s.scheduler.Pending(cfg)
 	if err != nil {
 		return nil, err
 	}
-	response := &cronv1.SuggestionsResponse{}
-	for _, g := range all {
-		if g.Status == Pending {
-			response.Suggestions = append(response.Suggestions, suggestionRecord(g))
-		}
+	return &cronv1.SuggestionsResponse{Suggestions: suggestionRecords(listed)}, nil
+}
+
+// suggestionRecords converts suggestions to protobuf, in their order.
+func suggestionRecords(listed []*Suggestion) []*cronv1.Suggestion {
+	var out []*cronv1.Suggestion
+	for _, g := range listed {
+		out = append(out, suggestionRecord(g))
 	}
-	return response, nil
+	return out
 }
 
 // suggestionRecord converts a suggestion to protobuf.
@@ -511,11 +594,14 @@ func (s *service) Accept(ctx context.Context, request *cronv1.SuggestionRequest)
 	if err != nil {
 		return nil, err
 	}
-	job, err := s.scheduler.Accept(ctx, cfg, request.GetId(), nil, nil, "")
-	if err != nil {
-		return nil, invalid(err)
-	}
-	return &cronv1.SaveResponse{Job: s.record(cfg, job), Notices: s.scheduler.Notices(cfg, job, "", true)}, nil
+	return s.accepted.Once(ctx, cfg.Profile()+"\x00"+request.GetId(), request.GetRequestId(), func() (*cronv1.SaveResponse, error) {
+		// The job is made when its caller goes away, so the same request sent again reads it instead of being told it was accepted.
+		job, err := s.scheduler.Accept(context.WithoutCancel(ctx), cfg, request.GetId(), nil, nil, "")
+		if job == nil {
+			return nil, invalid(err)
+		}
+		return s.savedJob(cfg, job, err, s.scheduler.Notices(cfg, job, "", true)), nil
+	})
 }
 
 func (s *service) Catalog(ctx context.Context, request *cronv1.CatalogRequest) (*cronv1.CatalogResponse, error) {
@@ -523,15 +609,13 @@ func (s *service) Catalog(ctx context.Context, request *cronv1.CatalogRequest) (
 	if err != nil {
 		return nil, err
 	}
-	added, err := storeOf(cfg).Catalog(ctx)
-	if err != nil {
-		return nil, err
-	}
-	response := &cronv1.CatalogResponse{}
-	for _, g := range added {
-		response.Added = append(response.Added, suggestionRecord(g))
-	}
-	return response, nil
+	return s.offered.Once(ctx, cfg.Profile(), request.GetRequestId(), func() (*cronv1.CatalogResponse, error) {
+		added, err := s.scheduler.Starters(context.WithoutCancel(ctx), cfg)
+		if err != nil {
+			return nil, err
+		}
+		return &cronv1.CatalogResponse{Added: suggestionRecords(added)}, nil
+	})
 }
 
 func (s *service) ClearSuggestions(ctx context.Context, request *cronv1.ClearSuggestionsRequest) (*cronv1.ClearSuggestionsResponse, error) {
@@ -539,11 +623,13 @@ func (s *service) ClearSuggestions(ctx context.Context, request *cronv1.ClearSug
 	if err != nil {
 		return nil, err
 	}
-	cleared, err := storeOf(cfg).ClearSuggestions(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return &cronv1.ClearSuggestionsResponse{Cleared: int32(cleared)}, nil
+	return s.cleared.Once(ctx, cfg.Profile(), request.GetRequestId(), func() (*cronv1.ClearSuggestionsResponse, error) {
+		cleared, err := s.scheduler.ClearSuggestions(context.WithoutCancel(ctx), cfg)
+		if err != nil {
+			return nil, err
+		}
+		return &cronv1.ClearSuggestionsResponse{Cleared: int32(cleared)}, nil
+	})
 }
 
 func (s *service) Tick(ctx context.Context, request *cronv1.TickRequest) (*cronv1.TickResponse, error) {
@@ -551,11 +637,14 @@ func (s *service) Tick(ctx context.Context, request *cronv1.TickRequest) (*cronv
 	if err != nil {
 		return nil, err
 	}
-	started, err := s.scheduler.Tick(ctx, cfg)
-	if err != nil {
-		return nil, connect.NewError(connect.CodeFailedPrecondition, err.Error())
-	}
-	return &cronv1.TickResponse{Started: int32(started), Said: TickWords(started)}, nil
+	return s.ticked.Once(ctx, cfg.Profile(), request.GetRequestId(), func() (*cronv1.TickResponse, error) {
+		// The check goes on when its caller goes away, so the same request sent again reads the runs it started.
+		started, err := s.scheduler.Tick(context.WithoutCancel(ctx), cfg)
+		if err != nil {
+			return nil, connect.NewError(connect.CodeFailedPrecondition, err.Error())
+		}
+		return &cronv1.TickResponse{Started: int32(started), Said: TickWords(started)}, nil
+	})
 }
 
 func (s *service) Status(ctx context.Context, request *cronv1.StatusRequest) (*cronv1.StatusResponse, error) {
@@ -605,10 +694,12 @@ func (s *service) Dismiss(ctx context.Context, request *cronv1.SuggestionRequest
 	if err != nil {
 		return nil, err
 	}
-	if _, err := storeOf(cfg).Answer(ctx, request.GetId(), Dismissed, ""); err != nil {
-		return nil, invalid(err)
-	}
-	return &cronv1.DismissResponse{}, nil
+	return s.dismissed.Once(ctx, cfg.Profile()+"\x00"+request.GetId(), request.GetRequestId(), func() (*cronv1.DismissResponse, error) {
+		if _, err := s.scheduler.Dismiss(context.WithoutCancel(ctx), cfg, request.GetId()); err != nil {
+			return nil, invalid(err)
+		}
+		return &cronv1.DismissResponse{}, nil
+	})
 }
 
 func (s *service) Preview(ctx context.Context, request *cronv1.PreviewRequest) (*cronv1.PreviewResponse, error) {

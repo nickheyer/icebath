@@ -9,7 +9,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/runner"
 )
 
-// look is the runtime health check interval; limit is the shutdown timeout.
+// look is the runtime health check interval, and limit is the shutdown timeout.
 const (
 	look  = 5 * time.Second
 	limit = 20 * time.Second

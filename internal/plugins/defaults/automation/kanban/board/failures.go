@@ -21,11 +21,11 @@ type Ending struct {
 	Outcome string
 	// Error message saved on the run and task.
 	Error string
-	// Counts increments the consecutive failure count; Trip forces an immediate sticky block.
+	// Counts increments the consecutive failure count, and Trip forces an immediate sticky block.
 	Counts, Trip bool
 	// Infrastructure marks host/internal failures that never increment failure counts.
 	Infrastructure bool
-	// Lapsed marks a hand claim whose lease ran out; it counts as a failed attempt although its outcome is reclaimed, so an external
+	// Lapsed marks a hand claim whose lease ran out. It counts as a failed attempt although its outcome is reclaimed, so an external
 	// worker that keeps claiming and vanishing trips the failure limit.
 	Lapsed bool
 	// Default consecutive failure limit when the task has no limit set.

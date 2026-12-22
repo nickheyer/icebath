@@ -8,11 +8,13 @@ import (
 
 type kept struct{}
 
+// Register adds settled.json to host as a file no backup takes.
 func Register(host *backup.Backup) {
 	host.Register(kept{})
 }
 
-// Keeps excludes the per-machine first-start install record from backups so restores elsewhere run local post-install steps.
+// Keeps leaves settled.json out of every backup. It records which tasks after an install finished on this computer, so a restore on
+// another computer runs that computer's own tasks after its install.
 func (kept) Keeps(*config.Config) []backup.Kept {
 	return []backup.Kept{{Path: install.SettledName, Shared: true, Kind: backup.Never}}
 }

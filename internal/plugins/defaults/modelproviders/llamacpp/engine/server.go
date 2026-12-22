@@ -102,8 +102,15 @@ func (e *Engine) Running() (Record, bool) {
 // forget deletes server.json if the recorded process is no longer alive.
 func (e *Engine) forget() {
 	if r, ok := e.record(); ok && !r.Live() {
-		_ = os.Remove(e.recordPath())
+		e.unrecord()
 	}
+}
+
+// unrecord deletes server.json and wakes the watchers of the overview and the catalog, which both read the server's state.
+func (e *Engine) unrecord() {
+	_ = os.Remove(e.recordPath())
+	e.shift()
+	e.restock()
 }
 
 // key returns or generates the persistent owner-only server API key.
@@ -183,7 +190,11 @@ func (e *Engine) noteFailure(backend, version, reason string) {
 	}
 	if err != nil {
 		log.Warn().Err(err).Msg("Failed to save backend startup failure record")
+		return
 	}
+	// The ladder and the engine a server starts on follow the failures, and the catalog judges fits by that engine's build.
+	e.shift()
+	e.restock()
 }
 
 // Retry clears any recorded startup failure for backend so it will be tried again.
@@ -270,7 +281,7 @@ func (e *Engine) Start(ctx context.Context, cfg *config.Config, tell func(string
 	}
 	e.forget()
 	if e.battery() == llamacppconfig.BatteryPause {
-		return Record{}, errors.New("This computer is on battery power, and On battery in /llamacpp is set to pause local models until plugged in.")
+		return Record{}, errors.New(onBattery)
 	}
 	var reasons []string
 	for _, step := range e.Ladder() {
@@ -295,10 +306,10 @@ func (e *Engine) Start(ctx context.Context, cfg *config.Config, tell func(string
 		tell(fmt.Sprintf("%s engine failed to start, trying next backend.", pick.Backend.Title))
 	}
 	if len(reasons) > 0 {
-		return Record{}, fmt.Errorf("No installed llama.cpp engine could start. %s Install another engine in /llamacpp.",
-			strings.Join(reasons, " "))
+		return Record{}, fmt.Errorf("No installed llama.cpp engine could start. %s Choose another engine with /llamacpp engine <name>, "+
+			"then run /llamacpp install.", strings.Join(reasons, " "))
 	}
-	return Record{}, errors.New("No llama.cpp engine is installed. Install an engine in /llamacpp.")
+	return Record{}, errors.New("No llama.cpp engine is installed. Run /llamacpp install to install one.")
 }
 
 // freePort returns the configured port if available, or an ephemeral loopback port.
@@ -446,21 +457,23 @@ func (e *Engine) spawn(ctx context.Context, cfg *config.Config, pick Pick, tell 
 	deadline := time.Now().Add(startWait)
 	for {
 		if e.healthy(ctx, r) {
+			e.shift()
+			e.restock()
 			return r, nil
 		}
 		select {
 		case <-ended:
-			_ = os.Remove(e.recordPath())
+			e.unrecord()
 			return Record{}, &startFailure{reason: "Server exited during startup" + e.tail()}
 		case <-ctx.Done():
 			e.terminal.Terminate(cfg, r.PID, r.Start, true)
-			_ = os.Remove(e.recordPath())
+			e.unrecord()
 			return Record{}, ctx.Err()
 		case <-time.After(500 * time.Millisecond):
 		}
 		if time.Now().After(deadline) {
 			e.terminal.Terminate(cfg, r.PID, r.Start, true)
-			_ = os.Remove(e.recordPath())
+			e.unrecord()
 			return Record{}, &startFailure{reason: "Server did not become healthy within two minutes" + e.tail()}
 		}
 	}
@@ -491,10 +504,10 @@ func (e *Engine) Stop(cfg *config.Config) bool {
 	if running {
 		e.terminal.Terminate(cfg, r.PID, r.Start, true)
 	}
-	_ = os.Remove(e.recordPath())
 	e.mu.Lock()
 	clear(e.loading)
 	e.mu.Unlock()
+	e.unrecord()
 	if running {
 		log.Info().Int("pid", r.PID).Msg("Local model server stopped")
 	}

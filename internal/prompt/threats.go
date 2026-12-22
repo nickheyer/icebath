@@ -200,7 +200,7 @@ func unsetPattern(names []string) (pattern, bool) {
 // trims, validates, deduplicates and orders them when it compiles.
 func DeclaredEnv(cfg *config.Config, extra ...string) []string {
 	names := []string{
-		config.HomeVariable, config.ProfileVariable, config.WindowVariable, config.EnvironVariable,
+		config.HomeVariable, config.ProfileVariable, config.ServerProfileVariable, config.EnvironVariable,
 		config.ManagedDirEnv, config.ManagedSystemEnv, config.BackendEnv, config.IgnoreEnv,
 		"ICEBATH_PYTHON", "ICEBATH_SKILL_DIR", "ICEBATH_SESSION_ID",
 	}

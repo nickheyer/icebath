@@ -30,7 +30,7 @@ func editorAnswer(text string) (string, bool) {
 	if name = strings.ToLower(name); !slashed || !slices.Contains(editorOwn, name) {
 		return "", false
 	}
-	return "✗ /" + name + " is your editor's action here: use its fork session action to continue in a copy of this session.", true
+	return "/" + name + " is your editor's action here: use its fork session action to continue in a copy of this session.", true
 }
 
 // editorText reports whether word, which names no command, is text for the model because an editor sent it. A person in an editor

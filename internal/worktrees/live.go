@@ -33,29 +33,32 @@ import (
 // icebathLock matches git worktree lock reasons created by icebath (pid or session, optional process key and db/at config directory).
 var icebathLock = lazyRegexp(`(?s)^icebath (?:pid=(\d+)(?: process=(\S+))?|session=\S+)(?: (db|at)=(.+))?$`)
 
-// pidLock formats the git worktree lock reason for pid, recording db= on launch worktrees to retain across process exits.
-func (w *Worktrees) pidLock(pid int, launch bool) string {
-	reason, kind := fmt.Sprintf("icebath pid=%d", pid), "at"
-	if launch {
+// processLock formats the git worktree lock reason of a tree this server process holds. A tree held for a session that is still being
+// created records db=, so it is judged by its sessions once this process is gone, and any other tree records at=.
+func (w *Worktrees) processLock(forSession bool) string {
+	reason, kind := fmt.Sprintf("icebath pid=%d", os.Getpid()), "at"
+	if forSession {
 		kind = "db"
 	}
-	if key := w.processOf(pid); key != "" {
+	if key := w.processKey(); key != "" {
 		return fmt.Sprintf("%s process=%s %s=%s", reason, key, kind, w.config.Dir())
 	}
-	if launch {
+	if forSession {
 		return fmt.Sprintf("%s db=%s", reason, w.config.Dir())
 	}
 	return reason
 }
 
-// processOf returns the running process key for pid on this host, or empty if none.
-func (w *Worktrees) processOf(pid int) string {
-	if self := w.sessions.Self(); self != nil && pid == os.Getpid() {
-		return self.Key()
+// processKey returns the key this server process runs under in the settings folder's process registry, or empty if it has none.
+func (w *Worktrees) processKey() string {
+	if w.sessions != nil {
+		if self := w.sessions.Self(); self != nil {
+			return self.Key()
+		}
 	}
 	host, _ := os.Hostname()
 	for _, process := range running.List(w.config.Dir()) {
-		if process.PID == pid && process.Host == host {
+		if process.PID == os.Getpid() && process.Host == host {
 			return process.Key
 		}
 	}
@@ -290,33 +293,46 @@ func (w *Worktrees) retained(ctx context.Context, tree string, pendingOnly bool)
 	return false
 }
 
-// served reports why tree is still active (subagent pin, remote owner, active turn, non-TUI/CLI surface, or plugin hook).
-func (w *Worktrees) served(tree string) string {
+// Reasons served gives for a tree that must stay.
+const (
+	// Another session works in the tree: another process owns it, it is replying, or it lives on a surface no client takes over
+	servedSession = "session"
+	// The session stores could not be read, so the tree is kept to be safe
+	servedUnreadable = "unreadable"
+)
+
+// served reports why tree is still active: a subagent pin, a session another process owns, a session replying or living on a surface no
+// client takes over, or a plugin's hold. Sessions of the conversation except names are not counted, so a session that is ending does
+// not keep its own tree. When another session is the reason, it is returned too.
+func (w *Worktrees) served(tree, except string) (string, *sessionsv1.Session) {
 	ctx := context.Background()
 	if pin := w.pinned(ctx, tree); pin != "" {
-		return pin
+		return pin, nil
 	}
 	found, err := w.inside(ctx, tree)
 	if err != nil {
 		log.Debug().Err(err).Msg("retained worktree serve check failed, keeping tree")
-		return "unreadable"
+		return servedUnreadable, nil
 	}
 	for _, session := range found {
+		if except != "" && cmp.Or(session.GetConversationId(), session.GetId()) == except {
+			continue
+		}
 		if owner := session.GetOwner(); owner != nil && !owner.GetHere() {
-			return "session"
+			return servedSession, session
 		}
 		if session.GetEnded() != nil {
 			continue
 		}
 		surface := strings.ToLower(cmp.Or(session.GetSurface(), session.GetSource()))
 		if session.GetActivity() != "" || surface != "" && !surfaces.IsReclaimable(surface) {
-			return "session"
+			return servedSession, session
 		}
 	}
 	if holds := w.Hooks().Holds; holds != nil {
-		return holds(ctx, tree)
+		return holds(ctx, tree), nil
 	}
-	return ""
+	return "", nil
 }
 
 // within returns the first matching ancestor root from roots, or empty.

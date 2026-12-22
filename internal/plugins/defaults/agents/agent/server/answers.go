@@ -90,7 +90,7 @@ func mixturePick(settings *config.Config, name string) (string, error) {
 	return "", fmt.Errorf("There is no enabled mixture named %s. Pick one of: %s.", name, strings.Join(enabled, ", "))
 }
 
-// Hold updates a session's provider, model, effort, and speed overrides; empty fields clear those overrides, and a zero Hold clears
+// Hold updates a session's provider, model, effort, and speed overrides. Empty fields clear those overrides, and a zero Hold clears
 // all overrides. The mixture provider locks the session to the named mixture preset instead of a model.
 func (n Answers) Hold(ctx context.Context, session string, to api.Hold) error {
 	if to.Provider == api.MixtureProvider {

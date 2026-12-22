@@ -28,6 +28,9 @@ const (
 	ReferencesServiceCompleteProcedure = "/icebath.references.v1.ReferencesService/Complete"
 	// ReferencesServicePrefixesProcedure is the procedure name of the ReferencesService's Prefixes RPC.
 	ReferencesServicePrefixesProcedure = "/icebath.references.v1.ReferencesService/Prefixes"
+	// ReferencesServiceReferenceProcedure is the procedure name of the ReferencesService's Reference
+	// RPC.
+	ReferencesServiceReferenceProcedure = "/icebath.references.v1.ReferencesService/Reference"
 	// ReferencesServicePullRequestProcedure is the procedure name of the ReferencesService's
 	// PullRequest RPC.
 	ReferencesServicePullRequestProcedure = "/icebath.references.v1.ReferencesService/PullRequest"
@@ -38,30 +41,42 @@ const (
 var (
 	referencesServiceCompleteSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_references_v1_references_proto.Services().ByName("ReferencesService").Methods().ByName("Complete"),
-			Procedure:  ReferencesServiceCompleteProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_references_v1_references_proto.Services().ByName("ReferencesService").Methods().ByName("Complete"),
+			Procedure:        ReferencesServiceCompleteProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	referencesServicePrefixesSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_references_v1_references_proto.Services().ByName("ReferencesService").Methods().ByName("Prefixes"),
-			Procedure:  ReferencesServicePrefixesProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_references_v1_references_proto.Services().ByName("ReferencesService").Methods().ByName("Prefixes"),
+			Procedure:        ReferencesServicePrefixesProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
+		}
+	})
+	referencesServiceReferenceSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_references_v1_references_proto.Services().ByName("ReferencesService").Methods().ByName("Reference"),
+			Procedure:        ReferencesServiceReferenceProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	referencesServicePullRequestSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_references_v1_references_proto.Services().ByName("ReferencesService").Methods().ByName("PullRequest"),
-			Procedure:  ReferencesServicePullRequestProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_references_v1_references_proto.Services().ByName("ReferencesService").Methods().ByName("PullRequest"),
+			Procedure:        ReferencesServicePullRequestProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	referencesServiceIssueSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_references_v1_references_proto.Services().ByName("ReferencesService").Methods().ByName("Issue"),
-			Procedure:  ReferencesServiceIssueProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_references_v1_references_proto.Services().ByName("ReferencesService").Methods().ByName("Issue"),
+			Procedure:        ReferencesServiceIssueProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 )
@@ -70,11 +85,14 @@ var (
 type ReferencesServiceClient interface {
 	// Autocompletes an @-reference token in a session prompt with matching prefixes or prefix values (e.g., workspace paths after @file:).
 	Complete(context.Context, *v1.CompleteRequest) (*v1.CompleteResponse, error)
-	// Lists supported @-reference prefixes for a profile in display order along with descriptions.
+	// Lists supported @-reference prefixes for a profile in registration order along with descriptions.
 	Prefixes(context.Context, *v1.PrefixesRequest) (*v1.PrefixesResponse, error)
-	// Previews a GitHub pull request for a link card: title, state, branches, author, change counts and a short excerpt.
+	// Writes a path as the reference that attaches it, quoted the way references are read back, for a client that inserts a dropped
+	// or picked file or folder into a message.
+	Reference(context.Context, *v1.ReferenceRequest) (*v1.ReferenceResponse, error)
+	// Previews a GitHub pull request a link points to: title, state, branches, author, change counts and a short excerpt.
 	PullRequest(context.Context, *v1.PullRequestRequest) (*v1.PullRequestResponse, error)
-	// Previews a Linear issue for a link card: title, state, priority, team, assignee, labels and a short excerpt.
+	// Previews a Linear issue a link points to: title, state, priority, team, assignee, labels and a short excerpt.
 	Issue(context.Context, *v1.IssueRequest) (*v1.IssueResponse, error)
 }
 
@@ -89,11 +107,14 @@ func NewReferencesServiceClient(client *connect.Client) ReferencesServiceClient 
 type ReferencesServiceHandler interface {
 	// Autocompletes an @-reference token in a session prompt with matching prefixes or prefix values (e.g., workspace paths after @file:).
 	Complete(context.Context, *v1.CompleteRequest) (*v1.CompleteResponse, error)
-	// Lists supported @-reference prefixes for a profile in display order along with descriptions.
+	// Lists supported @-reference prefixes for a profile in registration order along with descriptions.
 	Prefixes(context.Context, *v1.PrefixesRequest) (*v1.PrefixesResponse, error)
-	// Previews a GitHub pull request for a link card: title, state, branches, author, change counts and a short excerpt.
+	// Writes a path as the reference that attaches it, quoted the way references are read back, for a client that inserts a dropped
+	// or picked file or folder into a message.
+	Reference(context.Context, *v1.ReferenceRequest) (*v1.ReferenceResponse, error)
+	// Previews a GitHub pull request a link points to: title, state, branches, author, change counts and a short excerpt.
 	PullRequest(context.Context, *v1.PullRequestRequest) (*v1.PullRequestResponse, error)
-	// Previews a Linear issue for a link card: title, state, priority, team, assignee, labels and a short excerpt.
+	// Previews a Linear issue a link points to: title, state, priority, team, assignee, labels and a short excerpt.
 	Issue(context.Context, *v1.IssueRequest) (*v1.IssueResponse, error)
 }
 
@@ -104,6 +125,7 @@ func RegisterReferencesServiceHandler(server *connect.Server, svc ReferencesServ
 	server.Register(
 		connect.Method{Spec: referencesServiceCompleteSpec(), Handler: adapter.complete},
 		connect.Method{Spec: referencesServicePrefixesSpec(), Handler: adapter.prefixes},
+		connect.Method{Spec: referencesServiceReferenceSpec(), Handler: adapter.reference},
 		connect.Method{Spec: referencesServicePullRequestSpec(), Handler: adapter.pullRequest},
 		connect.Method{Spec: referencesServiceIssueSpec(), Handler: adapter.issue},
 	)
@@ -118,6 +140,10 @@ func (UnimplementedReferencesServiceHandler) Complete(context.Context, *v1.Compl
 
 func (UnimplementedReferencesServiceHandler) Prefixes(context.Context, *v1.PrefixesRequest) (*v1.PrefixesResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.references.v1.ReferencesService.Prefixes is not implemented")
+}
+
+func (UnimplementedReferencesServiceHandler) Reference(context.Context, *v1.ReferenceRequest) (*v1.ReferenceResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.references.v1.ReferencesService.Reference is not implemented")
 }
 
 func (UnimplementedReferencesServiceHandler) PullRequest(context.Context, *v1.PullRequestRequest) (*v1.PullRequestResponse, error) {
@@ -143,6 +169,14 @@ func (c *referencesServiceClient) Complete(ctx context.Context, req *v1.Complete
 func (c *referencesServiceClient) Prefixes(ctx context.Context, req *v1.PrefixesRequest) (*v1.PrefixesResponse, error) {
 	var res v1.PrefixesResponse
 	if err := c.client.CallUnary(ctx, referencesServicePrefixesSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *referencesServiceClient) Reference(ctx context.Context, req *v1.ReferenceRequest) (*v1.ReferenceResponse, error) {
+	var res v1.ReferenceResponse
+	if err := c.client.CallUnary(ctx, referencesServiceReferenceSpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
@@ -184,6 +218,18 @@ func (h referencesServiceHandler) prefixes(ctx context.Context, _ connect.Spec, 
 		return err
 	}
 	res, err := h.svc.Prefixes(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h referencesServiceHandler) reference(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.ReferenceRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Reference(ctx, &req)
 	if err != nil {
 		return err
 	}

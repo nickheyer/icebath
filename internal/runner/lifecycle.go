@@ -325,7 +325,7 @@ func (r *Runner) Holds(profile string) string {
 	defer r.mu.Unlock()
 	for _, run := range r.live {
 		if run.Profile == profile {
-			return "The profile has active runs. Stop them in Runs, or wait for them to finish."
+			return "The profile has active runs. Stop them with /runs stop <run>, or wait for them to finish."
 		}
 	}
 	if r.busy[profile] > 0 {
@@ -337,8 +337,8 @@ func (r *Runner) Holds(profile string) string {
 // Elsewhere returns a message if another icebath process is running jobs for profile, or empty otherwise.
 func (r *Runner) Elsewhere(profile string) string {
 	if r.runsElsewhere(profile) {
-		return "Another terminal or the server is running jobs for the " + profile + " profile. Stop them in Runs there, or wait for them to " +
-			"finish."
+		return "Another icebath process is running jobs for the " + profile + " profile. Stop them with /runs stop <run>, or wait for " +
+			"them to finish."
 	}
 	return ""
 }

@@ -102,7 +102,7 @@ func read(_ context.Context, cfg *config.Config, place migrate.Place, ask migrat
 	r.logging()
 	r.sessions()
 	r.setup.Notes = append(r.setup.Notes, "Process managers such as PM2 running OpenClaw are left untouched.",
-		"After importing, archive the OpenClaw directory from the Migrate page or with /migrate clean openclaw so neither OpenClaw nor "+
+		"After importing, archive the OpenClaw directory with /migrate clean openclaw so neither OpenClaw nor "+
 			"the agent reuses it by mistake (it is renamed, never deleted).")
 	return r.setup, nil
 }
@@ -368,7 +368,7 @@ func (r *reading) channels() {
 	r.people("whatsapp", "whatsapp-settings", field(table(r.settings, "channels", "whatsapp"), "allowFrom"),
 		r.from("channels", "whatsapp", "allowFrom"))
 	if len(table(r.settings, "channels", "whatsapp")) > 0 {
-		r.setup.Notes = append(r.setup.Notes, "WhatsApp links via QR pairing code rather than a bot token; pair it again on the Chat apps page.")
+		r.setup.Notes = append(r.setup.Notes, "WhatsApp links with a QR pairing code rather than a bot token. Pair it again once /chatapps on whatsapp turns it on.")
 	}
 	r.variable("signal-settings", "signal", "account", "SIGNAL_ACCOUNT", false)
 	r.variable("signal-settings", "signal", "httpUrl", "SIGNAL_HTTP_URL", false)
@@ -420,7 +420,7 @@ func (r *reading) keys() {
 		if key == "" {
 			if kept == "file" || kept == "exec" {
 				r.setup.Left = append(r.setup.Left, "API key for provider "+name+" uses an OpenClaw "+kept+
-					" secret source; configure it on the Providers page.")
+					" secret source. Configure it with /providers.")
 			}
 			continue
 		}

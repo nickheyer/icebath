@@ -26,7 +26,7 @@ const (
 // MaxCutText caps a viewer's clipboard message at TigerVNC's default, the same bound launcher.sh passes to Xvnc as -MaxCutText.
 const MaxCutText = 256 * 1024
 
-// ErrCutTextTooLarge refuses a clipboard message whose declared length exceeds MaxCutText before its payload is buffered.
+// ErrCutTextTooLarge refuses a clipboard message that declares a length over MaxCutText, before its payload is buffered.
 var ErrCutTextTooLarge = errors.New("The clipboard message is too large.")
 
 // rfbFixed holds the total length of each fixed-size client message, type byte included.
@@ -38,7 +38,7 @@ var rfbInput = [256]bool{rfbKeyEvent: true, rfbPointerEvent: true, rfbClientCutT
 
 // RFBFilter parses the viewer-to-screen RFB stream and keeps only what a viewer may send. Xvnc runs with SecurityTypes None, so the
 // handshake is a fixed 12-byte version, a 1-byte security choice and the 1-byte ClientInit. After it, every input message passes only
-// while allow reports true; allow is asked per message, so a lease change applies to the very next key or pointer event. RFB messages
+// while allow reports true. allow is asked per message, so a lease change applies to the very next key or pointer event. RFB messages
 // do not align with transport frames, so Feed accepts arbitrary chunks.
 type RFBFilter struct {
 	allow     func() bool
@@ -62,7 +62,7 @@ func (f *RFBFilter) Feed(chunk []byte) ([]byte, error) {
 		if take > 0 {
 			out = append(out, rest[:take]...)
 			f.handshake -= take
-			// Force the ClientInit shared flag so a human viewer never disconnects the agent's watcher or another observer.
+			// The ClientInit shared flag is forced on, so a human viewer never disconnects the agent's watcher or another observer.
 			if f.handshake == 0 {
 				out[len(out)-1] = 1
 			}

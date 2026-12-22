@@ -26,9 +26,9 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// starting is a profile whose desktop launcher is alive and has not published yet, as the launcher of an icebath that ended while it
-// waited for it is: the desktop, its configuration, its state folder, and the stand-in launcher, a process in a session of its own like
-// a real launcher.
+// starting is a profile with a desktop launcher that is alive and has not published yet, like the launcher an icebath left behind when it
+// ended while it waited: the desktop, its configuration, its state folder, and the stand-in launcher, a process in its own session like a
+// real launcher.
 type starting struct {
 	desktop  *Desktop
 	cfg      *config.Config
@@ -36,8 +36,8 @@ type starting struct {
 	launcher *exec.Cmd
 }
 
-// startingDesktop makes a starting profile. Every binary the desktop needs is a stub on PATH, bash among them, so a launcher the desktop
-// itself starts ends at once.
+// startingDesktop makes a starting profile. PATH has a stub for every binary the desktop needs, bash among them, so a launcher the
+// desktop itself starts ends at once.
 func startingDesktop(t *testing.T) *starting {
 	t.Helper()
 	sleep, err := exec.LookPath("sleep")
@@ -119,11 +119,12 @@ func (s *starting) publish(t *testing.T) {
 	}
 }
 
-// Verify starting a desktop whose launcher is alive but has not published yet waits for that launcher and returns its desktop once it
-// publishes, and starts no second launcher: no second launcher takes over its files, and its bash keeps reading the script it runs.
+// TestStartingADesktopWhoseLauncherIsStillStartingWaitsForIt verifies starting a desktop with a launcher that is alive but has not
+// published yet waits for that launcher and returns its desktop once it publishes. It starts a single launcher, so another never takes
+// over its files, and its bash keeps reading the script it runs.
 func TestStartingADesktopWhoseLauncherIsStillStartingWaitsForIt(t *testing.T) {
 	s := startingDesktop(t)
-	// Closed, the desktop runs no watcher of its state files, which would hold the bubble's clock.
+	// A closed desktop runs without a state file watcher, which would hold the bubble's clock.
 	s.desktop.Close()
 	synctest.Test(t, func(t *testing.T) {
 		published := make(chan struct{})
@@ -155,8 +156,9 @@ func TestStartingADesktopWhoseLauncherIsStillStartingWaitsForIt(t *testing.T) {
 	}
 }
 
-// Verify a launcher still starting that does not publish within the wait, with its environment or its socket and not both, is stopped
-// and its files removed, and the start fails the way a launcher the desktop starts itself fails, without starting another launcher.
+// TestALauncherThatNeverPublishesIsStopped verifies a launcher still starting that does not publish within the wait, with its
+// environment or its socket and not both, is stopped and its files removed. The start fails the way it fails for a launcher the desktop
+// starts itself, and never starts another launcher.
 func TestALauncherThatNeverPublishesIsStopped(t *testing.T) {
 	for _, half := range []string{"env", "rfb.sock"} {
 		s := startingDesktop(t)
@@ -174,7 +176,8 @@ func TestALauncherThatNeverPublishesIsStopped(t *testing.T) {
 		}
 		s.launcher.Wait()
 		if status, ok := s.launcher.ProcessState.Sys().(syscall.WaitStatus); !ok || !status.Signaled() {
-			t.Errorf("with only %s, the launcher that never published ended with %v, want it stopped by a signal", half, s.launcher.ProcessState)
+			t.Errorf("with only %s, the launcher ended with %v without publishing, want it stopped by a signal", half,
+				s.launcher.ProcessState)
 		}
 		for _, name := range []string{"launcher.pid", "env", "rfb.sock", "display", "launcher.sh"} {
 			if fsx.Lexists(filepath.Join(s.dir, name)) {
@@ -184,10 +187,10 @@ func TestALauncherThatNeverPublishesIsStopped(t *testing.T) {
 	}
 }
 
-// Verify a launcher still starting that ends while the start waits for it leaves the start to a new launcher, which the desktop starts
-// and reaps itself (here a stub that ends at once), and that the new launcher's script replaces the old one whole: a bash still reading
-// the old script, which is how bash runs a script, keeps reading the old one. The new launcher runs outside a synctest bubble, since
-// starting it touches the terminal's own goroutines; the stand-in ends whether the start is already waiting for it or not, and either
+// TestALauncherThatEndsWhileWaitedForIsReplaced verifies a launcher still starting that ends while the start waits for it leaves the start
+// to a new launcher, which the desktop starts and reaps itself (here a stub that ends at once). The new launcher's script replaces the old
+// one in one step: a bash still reading the old script, which is how bash runs a script, keeps reading the old one. The new launcher runs outside a synctest bubble, since
+// starting it touches the terminal's own goroutines. The stand-in ends whether the start is already waiting for it or not, and either
 // way a new launcher starts.
 func TestALauncherThatEndsWhileWaitedForIsReplaced(t *testing.T) {
 	s := startingDesktop(t)

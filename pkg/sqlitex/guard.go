@@ -66,7 +66,8 @@ func Hold(path string, g *Guard) (*Guard, error) {
 	return g, err
 }
 
-// Held reports whether g currently has any active file locks.
+// Held reports whether g currently has any active file locks. Tests of the stores that own a guard read it to check that the store
+// keeps its write-ahead log guarded.
 func (g *Guard) Held() bool {
 	if g == nil {
 		return false
@@ -115,7 +116,7 @@ type Contended struct {
 
 func (e *Contended) Error() string {
 	return fmt.Sprintf("Another connection has %s open, so icebath could not acquire exclusive access for repair. Quit other "+
-		"icebath terminals and servers, then try again.", e.Path)
+		"icebath processes, then try again.", e.Path)
 }
 
 // Unwrap returns the underlying SQLite error.

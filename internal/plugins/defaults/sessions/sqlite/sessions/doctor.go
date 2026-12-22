@@ -947,7 +947,7 @@ func raiseSequences(ctx context.Context, path string, raise map[string]int64) er
 		return copyFailed(path, err)
 	}
 	if present == 0 {
-		return permanent("The snapshot has no epoch/admission sequence table, so restoring it could reuse already-issued sequence numbers. Nothing changed. Use Rescue in /storage to copy its sessions into a separate database.", nil)
+		return permanent("The snapshot has no epoch/admission sequence table, so restoring it could reuse already-issued sequence numbers. Nothing changed. Use /storage rescue to copy its sessions into a separate database.", nil)
 	}
 	tx, err := conn.BeginTx(ctx, nil)
 	if err != nil {
@@ -979,7 +979,7 @@ func floorRefused(path string, err error) error {
 	if translated, ok := errors.AsType[*fault.StoreError](translate(path, err)); ok && translated.Kind != nil {
 		kind, reason = translated.Kind, translated.Reason
 	}
-	return &fault.StoreError{Kind: kind, Text: fmt.Sprintf("Cannot read epoch numbers from %s, so an in-place restore is refused to avoid reusing epoch numbers. Use Rescue in /storage to copy its sessions into a new database instead.", path), Reason: reason, Err: err}
+	return &fault.StoreError{Kind: kind, Text: fmt.Sprintf("Cannot read epoch numbers from %s, so an in-place restore is refused to avoid reusing epoch numbers. Use /storage rescue to copy its sessions into a new database instead.", path), Reason: reason, Err: err}
 }
 
 // EpochFloor returns the highest runtime epoch recorded in sqlite_sequence, or 0 if missing.

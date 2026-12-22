@@ -144,6 +144,8 @@ func TestManifestFindings(t *testing.T) {
 		{"invalid name", "name: My Clock\n", Refused, 1, "Invalid name My Clock"},
 		{"unknown key", "name: clock\nruntme: wasm\n", Warned, 2, "The manifest has unknown key runtme; ignored. Did you mean runtime?"},
 		{"unknown nested key", "name: clock\ngrants:\n  netw: [a.example]\n", Warned, 3, "Grants has unknown key netw; ignored. Did you mean net?"},
+		{"styles", "name: clock\nstyles: [styles/dusk.yaml]\n", Warned, 2, NoStyles},
+		{"styles outside", "name: clock\nstyles: ../shared\n", Warned, 2, NoStyles},
 		{"wrong kind", "name: clock\nentry: {a: b}\n", Refused, 2, "Entry must be text or a list, not a mapping."},
 		{"no list", "name: clock\nsettings: zone\n", Refused, 2, "Settings must be a list, not text."},
 		{"format", "format: 2\nname: clock\n", Refused, 1, "Manifest format 2 exceeds the maximum supported format 1."},
@@ -196,6 +198,33 @@ func TestManifestFindings(t *testing.T) {
 		}
 		if !found {
 			t.Errorf("%s: want %q at line %d (level %d), got %+v", c.name, c.says, c.line, c.level, told)
+		}
+	}
+}
+
+// Verify that the key styles at the top of a manifest, wherever its paths point, is warned about once with the sentence that extensions
+// carry no styles and never refuses the manifest, and that styles nested elsewhere is an ordinary unknown key.
+func TestStylesAreIgnored(t *testing.T) {
+	for _, text := range []string{"name: clock\nstyles: [styles/dusk.yaml, ../shared/dawn.yaml, /etc/noon.yaml]\n", "name: clock\nstyles:\n"} {
+		told := 0
+		for _, f := range checked(t, text) {
+			if f.Level == Refused {
+				t.Errorf("%q: a manifest naming styles is refused: %+v", text, f)
+			}
+			if strings.Contains(strings.ToLower(f.Text), "style") {
+				told++
+				if f.Text != NoStyles || f.Level != Warned || f.Line != 2 {
+					t.Errorf("%q: styles finding = %+v, want %q warned at line 2", text, f, NoStyles)
+				}
+			}
+		}
+		if told != 1 {
+			t.Errorf("%q: %d findings about styles, want 1", text, told)
+		}
+	}
+	for _, f := range checked(t, "name: clock\ngrants:\n  styles: [a]\n") {
+		if f.Text == NoStyles {
+			t.Errorf("a nested styles key got the top-level styles warning: %+v", f)
 		}
 	}
 }

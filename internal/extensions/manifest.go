@@ -20,6 +20,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/extensions/apps"
 	extensionsconfig "github.com/nickheyer/icebath/v2/internal/extensions/config"
+	"github.com/nickheyer/icebath/v2/internal/extensions/manifests"
 	"github.com/nickheyer/icebath/v2/internal/mcp"
 	"github.com/nickheyer/icebath/v2/internal/runner"
 	"github.com/nickheyer/icebath/v2/internal/skills"
@@ -73,9 +74,8 @@ type Manifest struct {
 	Optional []EnvSpec `yaml:"optional"`
 	// Extension-specific settings stored under extensions.<name>.
 	Settings []SettingSpec `yaml:"settings"`
-	// Relative paths to skill directories, theme files, prompt commands, and locale directories.
+	// Relative paths to skill directories and locale directories, and the prompt commands.
 	Skills   words           `yaml:"skills"`
-	Styles   words           `yaml:"styles"`
 	Commands []PromptCommand `yaml:"commands"`
 	Locales  words           `yaml:"locales"`
 	// Scheduled job blueprints offered by this extension.
@@ -92,6 +92,8 @@ type Manifest struct {
 	OAuth []OAuthClient `yaml:"oauth"`
 	// True when loaded from an Agent Plugins plugin.json manifest.
 	Portable bool `yaml:"-"`
+	// Warnings about parts of the extension folder icebath reads nothing from, shown in the install review and by validation.
+	Ignored []string `yaml:"-"`
 }
 
 // Limits configures memory and call timeout caps for extension modules.
@@ -236,8 +238,8 @@ func (s Server) Declaration(name string) (apps.Declaration, error) {
 	return apps.Parse(name, s.App, s.Requires, s.Liveness)
 }
 
-// ServerOAuth is the OAuth client a package declares for its MCP server: what a person would otherwise enter under Advanced, then Sign-in,
-// in /mcp.
+// ServerOAuth is the OAuth client a package declares for its MCP server: what a person would otherwise set as the sign-in settings of
+// the server.
 type ServerOAuth struct {
 	ClientID     string `yaml:"client_id" json:"client_id"`
 	ClientSecret string `yaml:"client_secret" json:"client_secret"`
@@ -834,21 +836,27 @@ func readManifest(files fs.FS, dir string) (*Manifest, error) {
 		slices.Sort(*items)
 		*items = slices.Compact(*items)
 	}
+	var top map[string]any
+	if yaml.Unmarshal(data, &top) == nil {
+		if _, named := top[manifests.StylesKey]; named {
+			m.Ignored = append(m.Ignored, manifests.NoStyles)
+		}
+	}
 	m.fill(files)
 	return m, m.check()
 }
 
-// fill auto-discovers conventional skills, styles, and locales directories when omitted from the manifest.
+// fill auto-discovers conventional skills and locales directories when omitted from the manifest, and notes a styles folder of style
+// files, which icebath reads nothing from.
 func (m *Manifest) fill(files fs.FS) {
 	if len(m.Skills) == 0 {
 		if info, err := fs.Stat(files, "skills"); err == nil && info.IsDir() {
 			m.Skills = words{"skills"}
 		}
 	}
-	if len(m.Styles) == 0 {
-		if found, err := fs.Glob(files, "styles/*.yaml"); err == nil {
-			m.Styles = found
-		}
+	found, err := fs.Glob(files, manifests.StylesKey+"/*.yaml")
+	if err == nil && len(found) > 0 && !slices.Contains(m.Ignored, manifests.NoStyles) {
+		m.Ignored = append(m.Ignored, manifests.NoStyles)
 	}
 	if len(m.Locales) == 0 {
 		if info, err := fs.Stat(files, "locales"); err == nil && info.IsDir() {
@@ -883,7 +891,7 @@ func (m *Manifest) check() error {
 	if m.Limits.CallSeconds < 0 {
 		return fmt.Errorf("%s limits.call_seconds is %d; must be 0 or greater", m.Name, m.Limits.CallSeconds)
 	}
-	for _, dir := range slices.Concat(m.Skills, m.Styles, m.Locales) {
+	for _, dir := range slices.Concat(m.Skills, m.Locales) {
 		if !local(dir) {
 			return fmt.Errorf("%s path %q must be inside the extension folder", m.Name, dir)
 		}

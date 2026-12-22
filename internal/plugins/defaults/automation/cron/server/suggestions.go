@@ -51,7 +51,7 @@ func (s *Store) suggestions() string { return filepath.Join(s.dir, "suggestions.
 // maxPending caps the pending suggestions: past it, new ones wait until some are accepted or dismissed.
 const maxPending = 5
 
-// Suggestions loads stored suggestions. A profile that never stored any is offered the catalog starters; afterwards starters are added only
+// Suggestions loads stored suggestions. A profile that never stored any is offered the catalog starters. Afterwards starters are added only
 // by Catalog, so clearing an accepted one does not bring it back on its own.
 func (s *Store) Suggestions() ([]*Suggestion, error) {
 	data, err := os.ReadFile(s.suggestions())
@@ -196,7 +196,8 @@ func (s *Store) Answer(ctx context.Context, id, status, job string) (*Suggestion
 
 // Accept creates a scheduled job from suggestion id and marks the suggestion accepted. origin, when set, is the chat that accepted it, so
 // the job delivers its results back there; author, when set, is the chat user who accepted it from the chat app whose tool surface is
-// place, whose limits the job keeps (Job.Author).
+// place, whose limits the job keeps (Job.Author). A job the profile's external scheduler could not register yet is saved and returned
+// with that error, as Create returns it.
 func (s *Scheduler) Accept(ctx context.Context, cfg *config.Config, id string, origin *runner.Origin, author *tools.Author,
 	place string) (*Job, error) {
 	store := storeOf(cfg)
@@ -215,13 +216,15 @@ func (s *Scheduler) Accept(ctx context.Context, cfg *config.Config, id string, o
 	name, deliver := strs.Filled(g.Name, g.Title), strs.Filled(g.Deliver, runner.FromOrigin)
 	job, err := s.Create(ctx, cfg, Spec{Name: &name, Prompt: &g.Prompt, Schedule: &g.Schedule, Skills: &g.Skills, Deliver: &deliver,
 		FromSuggestion: g.ID, Origin: origin, Author: author, Place: place})
-	if err != nil {
+	if job == nil {
 		return nil, err
 	}
-	if _, err := store.Answer(ctx, id, Accepted, job.ID); err != nil {
-		return job, err
+	// A job its external scheduler could not register yet is saved all the same, so the suggestion is answered and is not accepted twice.
+	if _, answered := store.Answer(ctx, id, Accepted, job.ID); answered != nil {
+		return job, answered
 	}
-	return job, nil
+	s.raise(cfg, job.ID)
+	return job, err
 }
 
 // Pending returns the pending suggestions in the order they are listed.
@@ -254,22 +257,35 @@ func (s *Scheduler) Suggested(cfg *config.Config, ref string) (*Suggestion, erro
 // TickWords summarizes a manual job check that started started runs.
 func TickWords(started int) string {
 	if started == 0 {
-		return "Checked the jobs; none was due."
+		return "Checked the jobs, and none was due."
 	}
 	return "Checked the jobs and started " + strs.Count(started, "due run") + "."
 }
 
 // Dismiss marks pending suggestion id dismissed, so it is not offered again.
 func (s *Scheduler) Dismiss(ctx context.Context, cfg *config.Config, id string) (*Suggestion, error) {
-	return storeOf(cfg).Answer(ctx, id, Dismissed, "")
+	dismissed, err := storeOf(cfg).Answer(ctx, id, Dismissed, "")
+	if err != nil {
+		return nil, err
+	}
+	s.raise(cfg)
+	return dismissed, nil
 }
 
 // Starters adds the catalog starters not yet offered or answered to cfg's pending suggestions and returns the ones added.
 func (s *Scheduler) Starters(ctx context.Context, cfg *config.Config) ([]*Suggestion, error) {
-	return storeOf(cfg).Catalog(ctx)
+	added, err := storeOf(cfg).Catalog(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if len(added) > 0 {
+		s.raise(cfg)
+	}
+	return added, nil
 }
 
-// ClearSuggestions removes cfg's accepted suggestion records and returns how many it removed.
+// ClearSuggestions removes cfg's accepted suggestion records and returns how many it removed. The pending suggestions a client lists do
+// not change, so nothing is raised.
 func (s *Scheduler) ClearSuggestions(ctx context.Context, cfg *config.Config) (int, error) {
 	return storeOf(cfg).ClearSuggestions(ctx)
 }

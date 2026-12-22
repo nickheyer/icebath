@@ -3,38 +3,61 @@ syntax = "proto3";
 package icebath.debug.v1;
 
 import "google/protobuf/timestamp.proto";
+import "icebath/options/v1/options.proto";
 
+// Debug reports a person shares with support: the allowlisted summary or the masked full report, the paste services they go to, and
+// the pastes still online.
 service DebugService {
   // Collects a debug report for the profile, stores it under a share token, and returns the user disclosure notice. The default is
   // the allowlisted public summary (versions, names icebath ships, setting names and error counts, never log or message text); full
-  // asks for the masked report with log tails and full logs instead.
-  rpc Collect(CollectRequest) returns (CollectResponse);
-  // Uploads the collected report parts for a token to the first available paste service.
-  rpc Share(ShareRequest) returns (ShareResponse);
-  // Deletes shared pastes by address.
-  rpc Delete(DeleteRequest) returns (DeleteResponse);
+  // asks for the masked report with log tails and full logs instead. A request sent again with the same request_id gets the first answer
+  // and does nothing twice.
+  rpc Collect(CollectRequest) returns (CollectResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Uploads the collected report parts for a token to the first available paste service. A request sent again with the same request_id
+  // gets the first answer and does nothing twice.
+  rpc Share(ShareRequest) returns (ShareResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Deletes shared pastes by address. A request sent again with the same request_id gets the first answer and does nothing twice.
+  rpc Delete(DeleteRequest) returns (DeleteResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
   // Lists shared pastes scheduled for deletion.
-  rpc Pending(PendingRequest) returns (PendingResponse);
+  rpc Pending(PendingRequest) returns (PendingResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
 }
 
 // A single text section of an uploaded debug report.
 message Part {
+  // Title of the section, such as the report or the name of a log.
   string title = 1;
+  // Text of the section.
   string text = 2;
 }
 
 message CollectRequest {
-  // Target profile name; defaults to the active profile if empty.
+  // Profile the report is about. Empty: the profile the calling client names in its Icebath-Profile header, or the active profile.
   string profile = 1;
-  // Trailing lines to include from each log; defaults to the configured count if zero.
+  // Trailing lines to include from each log, at most 5000. Zero: the debug.lines setting.
   int32 lines = 2;
   // Include only the main report without full log attachments. Applies to the full report only.
   bool alone = 3;
   // Collect the masked report with setup details, log tails and full logs instead of the allowlisted public summary.
   bool full = 4;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 5;
 }
 
 message CollectResponse {
+  // Token that ShareRequest.token names to upload this report, valid for 15 minutes.
   string token = 1;
   // Report sections, starting with the main report followed by full logs.
   repeated Part parts = 2;
@@ -46,7 +69,9 @@ message CollectResponse {
 
 // Uploaded paste link for a report part.
 message Link {
+  // Title of the report part the paste holds.
   string title = 1;
+  // Address of the paste.
   string address = 2;
   // Display name of the hosting paste service.
   string service = 3;
@@ -57,36 +82,52 @@ message Link {
 }
 
 message ShareRequest {
-  // Target profile name; defaults to the active profile if empty.
+  // Profile whose paste settings the upload uses. Empty: the profile the calling client names in its Icebath-Profile header, or the
+  // active profile.
   string profile = 1;
+  // Token that CollectResponse.token gave.
   string token = 2;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 3;
 }
 
 message ShareResponse {
+  // Paste of each report part that was uploaded.
   repeated Link links = 1;
   // Parts that failed to upload to any service, with failure reasons.
   repeated string failures = 2;
 }
 
 message DeleteRequest {
-  // Profile environment used for deletion requests; defaults to the active profile if empty.
+  // Profile whose paste settings the deletion requests use. Empty: the profile the calling client names in its Icebath-Profile
+  // header, or the active profile.
   string profile = 1;
+  // Addresses of the pastes to delete.
   repeated string addresses = 2;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 3;
 }
 
 // Deletion outcome for a single paste.
 message Deleted {
+  // Address of the paste.
   string address = 1;
+  // Whether the paste was deleted.
   bool done = 2;
+  // What happened, as a sentence.
   string said = 3;
 }
 
 message DeleteResponse {
+  // Outcome for each address, in the order asked.
   repeated Deleted deleted = 1;
 }
 
 message PendingRequest {}
 
 message PendingResponse {
+  // Shared pastes still online, which icebath deletes when they expire.
   repeated Link links = 1;
 }

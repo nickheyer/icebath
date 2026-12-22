@@ -118,22 +118,20 @@ func (u *Updater) Apply(ctx context.Context, opts Options, tell func(Progress)) 
 	r := &run{u: u, id: install.ID(), opts: opts, tell: tell}
 	r.receipt = &Receipt{ID: updateID(), Install: r.id, Program: in.Program, PID: os.Getpid(), By: cmp.Or(opts.By, "service"),
 		Profile: opts.Profile, Started: time.Now(), Outcome: Going, From: b, Route: route(in)}
-	if refused := refusal(in, u.config); refused != nil {
+	if refused := u.refusal(in); refused != nil {
 		r.receipt.step("admission", false, refused.Words)
 		r.receipt.finish(Refused, refused.Words)
 		u.keep(r.receipt)
 		return r.receipt, refused
 	}
-	r.holder = holder{PID: os.Getpid(), Profile: opts.Profile, Update: r.receipt.ID, Doing: "planning an update", Since: time.Now()}
-	if here := u.presence(); here != nil {
-		r.holder.Purpose = string(here.Self().Purpose)
-	}
+	r.holder = u.holding("planning an update")
+	r.holder.Profile, r.holder.Update = opts.Profile, r.receipt.ID
 	release, other, err := lockUpdate(r.id, r.holder)
 	if err != nil {
 		return nil, err
 	}
 	if other != nil {
-		return nil, errors.New("Another update is already running: " + other.said() + " Follow progress on the Update page.")
+		return nil, errors.New("Another update is already running: " + other.said() + " Follow its progress with /update.")
 	}
 	defer release()
 	u.mu.Lock()
@@ -277,7 +275,7 @@ func (r *run) apply(ctx context.Context) (err error) {
 	r.save(func(rec *Receipt) {
 		if h.stopsSelf() {
 			rec.ask(stepStart, fmt.Sprintf("This icebath server (process %d) was started by hand and stops once its active work finishes, so "+
-				"it does not keep running %s. Start it again with icebath server to run %s.", h.self.PID, p.Build.Shown(), built.Shown()))
+				"it does not keep running %s. Start the icebath server again to run %s.", h.self.PID, p.Build.Shown(), built.Shown()))
 		}
 		rec.finish(Success, "")
 	})
@@ -419,29 +417,30 @@ func (r *run) close(h *handover, built install.Build) {
 		u.restartSelf(h.self.Supervisor, r.receipt.ID, h.force, ask, built)
 	case h.endSelf:
 		words := "icebath updated to " + built.Shown() + ", which uses an incompatible data format, so this " +
-			purposeSaid(h.self.Purpose) + " exited. Restart icebath or icebath server to run the new version."
+			purposeSaid(h.self.Purpose) + " exited. Start the icebath server again to run the new version."
 		r.say("This " + purposeSaid(h.self.Purpose) + " will exit shortly because " + built.Shown() + " uses an incompatible data format.")
 		u.endAfter(5*time.Second, words)
 	case h.stopsSelf() && h.force:
 		words := "icebath updated to " + built.Shown() + ". This server was started by hand, so it stopped instead of running the old " +
-			"version. Start it again with icebath server to run " + built.Shown() + "."
-		r.say("Updated icebath to " + built.Shown() + ". This server stops shortly because the update was forced. Start it again with " +
-			"icebath server to run the new version.")
+			"version. Start the icebath server again to run " + built.Shown() + "."
+		r.say("Updated icebath to " + built.Shown() + ". This server stops shortly because the update was forced. Start the icebath " +
+			"server again to run the new version.")
 		u.endAfter(5*time.Second, words)
 	case h.stopsSelf():
 		// No service manager would start this server again on the new binary, so it stops at its first idle moment instead of serving
 		// the old version, as the other servers started by hand do.
 		words := "icebath updated to " + built.Shown() + ". This server was started by hand, so it stopped once its work finished instead of " +
-			"running the old version. Start it again with icebath server to run " + built.Shown() + "."
-		r.say("Updated icebath to " + built.Shown() + ". This server stops once its active work finishes. Start it again with icebath " +
-			"server to run the new version.")
+			"running the old version. Start the icebath server again to run " + built.Shown() + "."
+		r.say("Updated icebath to " + built.Shown() + ". This server stops once its active work finishes. Start the icebath " +
+			"server again to run the new version.")
 		if here := u.presence(); here != nil {
 			here.EndIdle(words)
 		}
 	case h.self.Purpose == install.Server:
 		r.say("Updated icebath to " + built.Shown() + ". Restart this server to run the new version.")
 	default:
-		r.say("Updated icebath to " + built.Shown() + ". Restart icebath to run the new version.")
+		r.say("Updated icebath to " + built.Shown() + ". This program runs an embedded icebath server, which keeps running until whoever " +
+			"runs the program restarts it.")
 	}
 	u.emit(Event{Kind: Done, Text: "Updated icebath to " + built.Shown() + ".", Version: built.Shown(), Update: r.receipt.ID})
 }

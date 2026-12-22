@@ -42,7 +42,7 @@ func TestProfileHostHoldsAndStop(t *testing.T) {
 		t.Fatalf("Holds(idle) = %q, want empty", got)
 	}
 
-	// Trigger a mend record so we can confirm Stop evicts profile state after halting.
+	// A corrupt tracking file leaves a mend record, so the test can confirm Stop evicts profile state after halting.
 	if err := os.MkdirAll(cleanup.Dir(cfg), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -83,7 +83,7 @@ func TestProfileHostHoldsAndStop(t *testing.T) {
 	go func() {
 		stopDone <- host.Stop("default")
 	}()
-	// Release Freeze after a brief yield so Halt cancels the sweep while blocked in change, then lets it finish and Evict.
+	// Freeze is released after a brief yield, so Halt cancels the sweep while it is blocked in change and then lets it finish and Evict.
 	time.Sleep(15 * time.Millisecond)
 	unfreeze()
 

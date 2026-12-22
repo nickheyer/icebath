@@ -713,7 +713,7 @@ func tellDeferral(record deferral, holders []holder) {
 			"Also reported by doctor", strs.Rounded(retryFirst))
 	case record.escalated():
 		log.Error().Int64("deferrals", record.Attempts).Strs("holders", describeBlockers(holders)).Msg("External processes are still blocking " +
-			"the session search index rebuild. Stop them for automatic recovery, or stop all instances and run Rebuild search in /storage. " +
+			"the session search index rebuild. Stop them for automatic recovery, or stop all instances and run /storage rebuild." +
 			"Also reported by doctor")
 	}
 	log.Warn().Int64("deferral", record.Attempts).Strs("holders", describeBlockers(holders)).Msg("Deferred detached session search index " +
@@ -924,7 +924,7 @@ func (s *store) RebuildSearch(ctx context.Context) (int, error) {
 		}
 		if structural(err) || indexScoped(err) || schemaMalformed(err) {
 			log.Error().Str("index", i.table).Err(err).Msg("Failed to rebuild session search index due to database corruption. " +
-				"Run Repair in /storage")
+				"Run /storage repair")
 		} else {
 			log.Warn().Str("index", i.table).Err(err).Msg("Failed to rebuild session search index")
 		}

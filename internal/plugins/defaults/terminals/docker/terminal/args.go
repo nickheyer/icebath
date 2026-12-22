@@ -136,14 +136,14 @@ func (r *registrant) resourceArgs(ctx context.Context, docker engine, o *options
 		case mode != "none":
 			// Report the flag using the raw unexpanded setting value.
 			told, _ := networkMode(o.said.All(o.extra))
-			return nil, fmt.Errorf("Network is disabled on the Docker page of /sandbox, but Flags specifies --network=%s. Remove "+
+			return nil, fmt.Errorf("Network is disabled in the Docker settings of /sandbox, but Flags specifies --network=%s. Remove "+
 				"that flag or enable Network.", strconv.Quote(told))
 		}
 	case networkProxyOnly:
 		if _, set := networkMode(o.extra); set {
 			told, _ := networkMode(o.said.All(o.extra))
-			return nil, fmt.Errorf("The key proxy requires the %s network, but Flags specifies --network=%s. Remove that flag or disable "+
-				"Required in /proxy.", egressNetwork, strconv.Quote(told))
+			return nil, fmt.Errorf("The key proxy requires the %s network, but Flags specifies --network=%s. Remove that flag or turn off "+
+				"proxy.enforce_on_docker in /settings.", egressNetwork, strconv.Quote(told))
 		}
 		args = append(args, "--network", egressNetwork)
 	case networkOn:

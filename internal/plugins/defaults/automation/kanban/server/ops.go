@@ -19,6 +19,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/gateway/access"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/kanban/board"
 	kanbanconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/kanban/config"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/kanban/dispatch"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/kanban/triage"
 	"github.com/nickheyer/icebath/v2/internal/profile"
 	"github.com/nickheyer/icebath/v2/internal/runner"
@@ -37,6 +38,9 @@ const telling = time.Minute
 
 // Supported chat kind values for subscription targets.
 var chatKinds = []string{"dm", "group", "channel", "thread"}
+
+// Days of events and logs a cleanup keeps when it is not told otherwise.
+const keptDays = 30
 
 // planner returns the configured planner profile if present locally, or profile.Default otherwise.
 func (v *Verbs) planner() string {
@@ -117,7 +121,7 @@ func (v *Verbs) follow(ctx context.Context, from From, store *board.Store, task 
 	return ok
 }
 
-// tell reports asynchronous command output back to the originating chat, session, or profile UI.
+// tell reports asynchronous command output back to the originating chat, session, or profile notices.
 func (v *Verbs) tell(ctx context.Context, from From, text string) {
 	sub, ok, err := v.place(ctx, from)
 	switch {
@@ -149,112 +153,208 @@ func (v *Verbs) tell(ctx context.Context, from From, text string) {
 	v.host.Tell(v.boards.Settings(from.Profile), text)
 }
 
+// initialized describes a board whose database is ready: the file, the profiles that can take tasks, whether this server starts ready
+// tasks and how often, and why ready tasks of those profiles would wait.
+type initialized struct {
+	file        string
+	profiles    []string
+	dispatching bool
+	interval    string
+	waits       []string
+}
+
+// initializedOf describes board slug, whose store the caller opened.
+func (v *Verbs) initializedOf(slug string) initialized {
+	out := initialized{file: v.file(slug), profiles: v.boards.Profiles(), dispatching: v.config.GetBool(kanbanconfig.Enabled),
+		interval: v.said(kanbanconfig.Interval)}
+	for _, name := range out.profiles {
+		if why := v.dispatcher.Presence(name); why != "" && !slices.Contains(out.waits, why) {
+			out.waits = append(out.waits, why)
+		}
+	}
+	return out
+}
+
+// initText describes an initialized board.
+func initText(ready initialized) string {
+	lines := []string{"Kanban DB initialized at " + ready.file, "",
+		fmt.Sprintf("Discovered %d profile(s) on disk. Any of these can be an --assignee:", len(ready.profiles))}
+	for _, name := range ready.profiles {
+		lines = append(lines, "  "+name)
+	}
+	if ready.dispatching {
+		lines = append(lines, "", fmt.Sprintf("Every icebath server starts ready tasks for its profiles every %s. "+
+			"Run /kanban dispatch to check now.", ready.interval))
+	}
+	for _, why := range ready.waits {
+		lines = append(lines, "", "⚠ "+why)
+	}
+	return strings.Join(lines, "\n")
+}
+
 // prepare initializes the board database if needed and reports available assignee profiles and dispatch status.
 func (v *Verbs) prepare(c *call) (string, error) {
 	if err := c.bare(); err != nil {
 		return "", err
 	}
-	names := v.boards.Profiles()
-	lines := []string{"Kanban DB initialized at " + v.file(c.slug), "",
-		fmt.Sprintf("Discovered %d profile(s) on disk. Any of these can be an --assignee:", len(names))}
-	for _, name := range names {
-		lines = append(lines, "  "+name)
-	}
-	if v.config.GetBool(kanbanconfig.Enabled) {
-		lines = append(lines, "", fmt.Sprintf("Every icebath instance starts ready tasks for its profiles every %s. "+
-			"Run /kanban dispatch to check now.", v.said(kanbanconfig.Interval)))
-	}
-	var waits []string
-	for _, name := range names {
-		if why := v.dispatcher.Presence(name); why != "" && !slices.Contains(waits, why) {
-			waits = append(waits, why)
-		}
-	}
-	for _, why := range waits {
-		lines = append(lines, "", "⚠ "+why)
-	}
-	return strings.Join(lines, "\n"), nil
+	return initText(v.initializedOf(c.slug)), nil
 }
 
-// specify runs helper specification on one or all eligible triage tasks.
-func (v *Verbs) specify(c *call) (string, error) {
-	return v.sweep(c, "specify")
+// swept is the outcome of specifying or decomposing triage tasks: the outcomes when the caller waited, with each task's title before,
+// the tasks handed to background work otherwise, and the triage tasks left alone because an import parked them.
+type swept struct {
+	outcomes []triage.Outcome
+	before   map[string]string
+	pending  []string
+	parked   []string
 }
 
-// decompose runs helper decomposition on one or all eligible triage tasks.
-func (v *Verbs) decompose(c *call) (string, error) {
-	return v.sweep(c, "decompose")
-}
-
-// sweep runs specify or decompose on a single triage task or all non-parked triage tasks, synchronously for --json or asynchronously otherwise.
-func (v *Verbs) sweep(c *call, work string) (string, error) {
-	all, tenant := c.Has("all"), c.Value("tenant")
+// sweep specifies or decomposes (work) triage task ids, or with all every triage task (of tenant when it is set) an import did not
+// park. With wait it returns the outcomes, and otherwise it starts the work in the background and tells from of the outcomes.
+func (v *Verbs) sweep(ctx context.Context, from From, store *board.Store, work string, ids []string, all bool, tenant, author string,
+	wait bool) (swept, error) {
 	switch {
-	case all && len(c.Words) > 0:
-		return "", c.Wrong("Pass either a task id OR --all, not both.")
-	case !all && len(c.Words) != 1:
-		return "", c.Wrong(fmt.Sprintf("/kanban %s takes a task id or --all.", work))
+	case all && len(ids) > 0:
+		return swept{}, misuse("Name one task or every triage task, not both.")
+	case !all && len(ids) != 1:
+		return swept{}, misuse("Name one task, or every triage task.")
 	}
-	pending := c.Words
-	// Imported tasks with unmapped remote paths wait for a local workspace assignment.
-	var parked []string
+	var out swept
+	pending := ids
 	if all {
-		triaged, err := v.plans.Pending(c.ctx, c.store, tenant)
+		triaged, err := v.plans.Pending(ctx, store, tenant)
 		if err != nil {
-			return "", err
+			return swept{}, err
 		}
 		pending = nil
+		// Imported tasks with unmapped remote paths wait for a local workspace assignment.
 		for _, id := range triaged {
-			if held, err := c.store.Parked(c.ctx, id); err == nil && held {
-				parked = append(parked, id)
+			if held, err := store.Parked(ctx, id); err == nil && held {
+				out.parked = append(out.parked, id)
 				continue
 			}
 			pending = append(pending, id)
 		}
-		switch {
-		case len(pending) == 0 && c.Has("json"):
-			counted := "specified"
-			if work == "decompose" {
-				counted = "decomposed"
-			}
-			return jsonText(object{{counted, 0}, {"total", 0}})
-		case len(pending) == 0 && len(parked) > 0:
-			return parkedText(parked), nil
-		case len(pending) == 0 && tenant != "":
-			return fmt.Sprintf("No triage tasks for tenant '%s'.", tenant), nil
-		case len(pending) == 0:
-			return "No triage tasks.", nil
-		}
 	}
-	if c.Has("json") {
-		return v.planning(c, work, pending, all)
+	if len(pending) == 0 {
+		return out, nil
+	}
+	if wait {
+		out.before = map[string]string{}
+		for i, id := range pending {
+			outcome, title, err := v.plan(ctx, store, work, id, author)
+			if err != nil {
+				return swept{}, errors.New(left(work, pending[i:], unlocked(ctx, err, "the request ended first")))
+			}
+			outcome.Task = cmp.Or(outcome.Task, id)
+			out.outcomes, out.before[id] = append(out.outcomes, outcome), title
+		}
+		return out, nil
 	}
 	if !all {
-		task, err := c.store.Task(c.ctx, pending[0])
+		task, err := store.Task(ctx, pending[0])
 		switch {
 		case errors.Is(err, board.ErrNoTask):
-			return "", errors.New(v.missing(c.ctx, c.store, "no such task: "+pending[0], pending[0]))
+			return swept{}, v.gone(ctx, store, "no such task: "+pending[0], pending[0])
 		case err != nil:
-			return "", err
+			return swept{}, err
 		case task.Status != board.Triage:
-			return "", fmt.Errorf("kanban: %s %s: task is %s; only triage tasks can be specified or decomposed.", work, task.ID,
-				task.Status)
+			return swept{}, &declined{text: fmt.Sprintf("Task %s is %s. Only triage tasks can be specified or decomposed.", task.ID,
+				task.Status), cause: &board.Refusal{Kind: board.RefusedState, Message: "task is not in triage"}}
 		}
 	}
-	v.start(c.from, c.store, work, pending, c.actor())
+	v.start(from, store, work, pending, author)
+	out.pending = pending
+	return out, nil
+}
+
+// sweepText describes a sweep for its caller. tenant is the tenant asked for.
+func sweepText(work, tenant string, all bool, out swept) string {
+	if len(out.outcomes) > 0 {
+		lines := make([]string, len(out.outcomes))
+		for i, outcome := range out.outcomes {
+			lines[i] = outcomeOf(work, outcome.Task, out.before[outcome.Task], outcome)
+		}
+		if len(out.parked) > 0 {
+			lines = append(lines, parkedText(out.parked))
+		}
+		return strings.Join(lines, "\n")
+	}
+	if len(out.pending) == 0 {
+		switch {
+		case len(out.parked) > 0:
+			return parkedText(out.parked)
+		case tenant != "":
+			return fmt.Sprintf("No triage tasks for tenant '%s'.", tenant)
+		}
+		return "No triage tasks."
+	}
 	more := ""
-	if len(parked) > 0 {
-		more = "\n" + parkedText(parked)
+	if len(out.parked) > 0 {
+		more = "\n" + parkedText(out.parked)
 	}
 	switch {
 	case work == "specify" && all:
-		return fmt.Sprintf("Specifying %d task(s)...", len(pending)) + more, nil
+		return fmt.Sprintf("Specifying %d task(s)...", len(out.pending)) + more
 	case work == "specify":
-		return fmt.Sprintf("Specifying %s. It moves automatically when done.", pending[0]), nil
+		return fmt.Sprintf("Specifying %s. It moves automatically when done.", out.pending[0])
 	case all:
-		return fmt.Sprintf("Decomposing %d task(s)...", len(pending)) + more, nil
+		return fmt.Sprintf("Decomposing %d task(s)...", len(out.pending)) + more
 	}
-	return fmt.Sprintf("Decomposing %s. Its subtasks appear on the board when created.", pending[0]), nil
+	return fmt.Sprintf("Decomposing %s. Its subtasks appear on the board when created.", out.pending[0])
+}
+
+// specify runs helper specification on one or all eligible triage tasks.
+func (v *Verbs) specify(c *call) (string, error) {
+	return v.sweeping(c, "specify")
+}
+
+// decompose runs helper decomposition on one or all eligible triage tasks.
+func (v *Verbs) decompose(c *call) (string, error) {
+	return v.sweeping(c, "decompose")
+}
+
+// sweeping runs specify or decompose for a slash verb, synchronously for --json and in the background otherwise.
+func (v *Verbs) sweeping(c *call, work string) (string, error) {
+	all, tenant := c.Has("all"), c.Value("tenant")
+	out, err := v.sweep(c.ctx, c.from, c.store, work, c.Words, all, tenant, c.actor(), c.Has("json"))
+	if err != nil {
+		return "", c.usage(err)
+	}
+	if !c.Has("json") {
+		return sweepText(work, tenant, all, out), nil
+	}
+	if len(out.outcomes) == 0 {
+		counted := "specified"
+		if work == "decompose" {
+			counted = "decomposed"
+		}
+		return jsonText(object{{counted, 0}, {"total", 0}})
+	}
+	var results []object
+	done := 0
+	for _, outcome := range out.outcomes {
+		if outcome.OK {
+			done++
+		}
+		result := object{{"task_id", outcome.Task}, {"ok", outcome.OK}, {"reason", outcome.Reason}}
+		if work == "decompose" {
+			var children any
+			if len(outcome.Children) > 0 {
+				children = outcome.Children
+			}
+			result = append(result, pair{"fanout", outcome.OK && len(outcome.Children) > 0}, pair{"child_ids", children})
+		}
+		results = append(results, append(result, pair{"new_title", strs.Nullable(outcome.Title)}))
+	}
+	text, err := jsonText(oneOrMany(results))
+	switch {
+	case err != nil:
+		return "", err
+	case done == 0 || !all && done < len(out.outcomes):
+		return "", errors.New(text)
+	}
+	return text, nil
 }
 
 // parkedText formats the operator message for imported tasks skipped because their workspace paths belong to another host.
@@ -281,38 +381,6 @@ func (v *Verbs) start(from From, store *board.Store, work string, pending []stri
 	})
 }
 
-// planning executes specify or decompose synchronously for --json output, returning an error with JSON if all tasks (or the single target) fail.
-func (v *Verbs) planning(c *call, work string, pending []string, all bool) (string, error) {
-	var results []object
-	done := 0
-	for i, id := range pending {
-		outcome, _, err := v.plan(c.ctx, c.store, work, id, c.actor())
-		if err != nil {
-			return "", errors.New(left(work, pending[i:], unlocked(c.ctx, err, "the request ended first")))
-		}
-		if outcome.OK {
-			done++
-		}
-		result := object{{"task_id", id}, {"ok", outcome.OK}, {"reason", outcome.Reason}}
-		if work == "decompose" {
-			var children any
-			if len(outcome.Children) > 0 {
-				children = outcome.Children
-			}
-			result = append(result, pair{"fanout", outcome.OK && len(outcome.Children) > 0}, pair{"child_ids", children})
-		}
-		results = append(results, append(result, pair{"new_title", strs.Nullable(outcome.Title)}))
-	}
-	text, err := jsonText(oneOrMany(results))
-	switch {
-	case err != nil:
-		return "", err
-	case done == 0 || !all && done < len(pending):
-		return "", errors.New(text)
-	}
-	return text, nil
-}
-
 // plan runs specify or decompose for one task under the board's triage lock and returns the outcome and initial title.
 func (v *Verbs) plan(ctx context.Context, store *board.Store, work, id, author string) (triage.Outcome, string, error) {
 	release, err := fsx.Lock(ctx, filepath.Join(store.Folder(), "triage.lock"), -1)
@@ -320,7 +388,7 @@ func (v *Verbs) plan(ctx context.Context, store *board.Store, work, id, author s
 		return triage.Outcome{}, "", err
 	}
 	defer release()
-	// Best-effort read of the original title for retitle reporting; the helper validates the task itself.
+	// Read the original title for retitle reporting. The helper validates the task itself.
 	before, _ := store.Task(ctx, id)
 	if work == "decompose" {
 		return v.plans.Decompose(ctx, store, id, author), before.Title, nil
@@ -429,50 +497,70 @@ func (v *Verbs) assignees(c *call) (string, error) {
 	return strings.Join(lines, "\n"), nil
 }
 
+// diagnosed holds the active diagnostics of a board grouped by task in urgency order, with the tasks read for them and the count.
+type diagnosed struct {
+	order   []string
+	grouped map[string][]board.Diagnosis
+	tasks   map[string]board.Task
+	count   int
+}
+
+// diagnosedOf returns the active diagnostics of the board, or of task when it is set, at severity or above. named is the field or option
+// a refusal names.
+func (v *Verbs) diagnosedOf(ctx context.Context, store *board.Store, task, severity, named string) (diagnosed, error) {
+	severity = strings.ToLower(strings.TrimSpace(severity))
+	floor := slices.Index(severities, severity)
+	if severity != "" && floor < 0 {
+		return diagnosed{}, misuse("%s must be %s, not %s.", named, strs.Or(severities), strs.Typed(severity))
+	}
+	diagnoses, err := store.Diagnose(ctx, task, v.plans.Health())
+	switch {
+	case errors.Is(err, board.ErrNoTask):
+		return diagnosed{}, v.gone(ctx, store, "no such task: "+task, task)
+	case err != nil:
+		return diagnosed{}, err
+	}
+	out := diagnosed{grouped: map[string][]board.Diagnosis{}, tasks: map[string]board.Task{}}
+	for _, diagnosis := range diagnoses {
+		if slices.Index(severities, diagnosis.Severity) < floor {
+			continue
+		}
+		if _, seen := out.grouped[diagnosis.Task]; !seen {
+			out.order = append(out.order, diagnosis.Task)
+		}
+		out.grouped[diagnosis.Task] = append(out.grouped[diagnosis.Task], diagnosis)
+		out.count++
+	}
+	// List the queried task even without diagnostics, unless a severity filtered them out.
+	if task != "" && severity == "" && len(out.order) == 0 {
+		out.order = []string{task}
+	}
+	for _, id := range out.order {
+		if found, err := store.Task(ctx, id); err == nil {
+			out.tasks[id] = found
+		}
+	}
+	return out, nil
+}
+
 // diagnostics lists board task diagnostics filtered by optional severity and task ID.
 func (v *Verbs) diagnostics(c *call) (string, error) {
 	if err := c.bare(); err != nil {
 		return "", err
 	}
-	severity := strings.ToLower(c.Value("severity"))
-	floor := slices.Index(severities, severity)
-	if severity != "" && floor < 0 {
-		return "", c.Wrong(fmt.Sprintf("--severity must be %s, not %s.", strs.Or(severities), strs.Typed(severity)))
-	}
-	task := c.Value("task")
-	diagnoses, err := c.store.Diagnose(c.ctx, task, v.plans.Health())
-	switch {
-	case errors.Is(err, board.ErrNoTask):
-		return "", errors.New(v.missing(c.ctx, c.store, "no such task: "+task, task))
-	case err != nil:
-		return "", err
-	}
-	var order []string
-	grouped := map[string][]board.Diagnosis{}
-	count := 0
-	for _, diagnosis := range diagnoses {
-		if slices.Index(severities, diagnosis.Severity) < floor {
-			continue
-		}
-		if _, seen := grouped[diagnosis.Task]; !seen {
-			order = append(order, diagnosis.Task)
-		}
-		grouped[diagnosis.Task] = append(grouped[diagnosis.Task], diagnosis)
-		count++
+	found, err := v.diagnosedOf(c.ctx, c.store, c.Value("task"), c.Value("severity"), "--severity")
+	if err != nil {
+		return "", c.usage(err)
 	}
 	if c.Has("json") {
-		// Include the queried task even when it has no diagnostics (unless filtered by severity), followed by dispatch_profiles.
-		if task != "" && severity == "" && len(order) == 0 {
-			order = []string{task}
-		}
-		rows := make([]object, 0, len(order)+1)
-		for _, id := range order {
+		rows := make([]object, 0, len(found.order)+1)
+		for _, id := range found.order {
 			row := object{{"task_id", id}}
-			if found, err := c.store.Task(c.ctx, id); err == nil {
-				row = append(row, pair{"title", found.Title}, pair{"status", found.Status}, pair{"assignee", strs.Nullable(found.Assignee)})
+			if task, ok := found.tasks[id]; ok {
+				row = append(row, pair{"title", task.Title}, pair{"status", task.Status}, pair{"assignee", strs.Nullable(task.Assignee)})
 			}
-			warnings := make([]object, len(grouped[id]))
-			for i, diagnosis := range grouped[id] {
+			warnings := make([]object, len(found.grouped[id]))
+			for i, diagnosis := range found.grouped[id] {
 				warnings[i] = diagnosisDict(diagnosis)
 			}
 			rows = append(rows, append(row, pair{"diagnostics", warnings}))
@@ -480,19 +568,38 @@ func (v *Verbs) diagnostics(c *call) (string, error) {
 		return jsonText(append(rows, object{{"task_id", nil}, {"dispatch_profiles", v.allowed()}, {"diagnostics", []object{}}}))
 	}
 	lines := []string{"Allowed profiles: " + v.allowed()}
-	if len(order) == 0 {
+	if found.count == 0 {
 		return strings.Join(append(lines, "No active diagnostics on this board."), "\n"), nil
 	}
-	lines = append(lines, fmt.Sprintf("%d active diagnostic(s) across %d task(s):", count, len(order)))
-	for _, id := range order {
+	lines = append(lines, fmt.Sprintf("%d active diagnostic(s) across %d task(s):", found.count, len(found.order)))
+	for _, id := range found.order {
 		status, assignee, title := "?", "(unassigned)", "(untitled)"
-		if found, err := c.store.Task(c.ctx, id); err == nil {
-			status, assignee, title = cmp.Or(found.Status, status), cmp.Or(found.Assignee, assignee), cmp.Or(found.Title, title)
+		if task, ok := found.tasks[id]; ok {
+			status, assignee, title = cmp.Or(task.Status, status), cmp.Or(task.Assignee, assignee), cmp.Or(task.Title, title)
 		}
 		lines = append(lines, "", fmt.Sprintf("  %s  %-8s  @%-18s  %s", id, status, assignee, title))
-		lines = append(lines, warned(grouped[id], "    ", true)...)
+		lines = append(lines, warned(found.grouped[id], "    ", true)...)
 	}
 	return strings.Join(lines, "\n"), nil
+}
+
+// runsOf returns every attempt of task id and those with outcome (all of them when outcome is empty). named is the field or option a
+// refusal names.
+func (v *Verbs) runsOf(ctx context.Context, store *board.Store, id, outcome, named string) ([]board.Run, []board.Run, error) {
+	if _, err := store.Task(ctx, id); errors.Is(err, board.ErrNoTask) {
+		return nil, nil, v.gone(ctx, store, "no such task: "+id, id)
+	} else if err != nil {
+		return nil, nil, err
+	}
+	every, err := store.Runs(ctx, id)
+	if err != nil {
+		return nil, nil, err
+	}
+	kept, err := outcomesOf(every, outcome, named)
+	if err != nil {
+		return nil, nil, err
+	}
+	return every, kept, nil
 }
 
 // runs lists attempt runs for a task, optionally filtered by outcome.
@@ -501,18 +608,9 @@ func (v *Verbs) runs(c *call) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if _, err := c.store.Task(c.ctx, id); errors.Is(err, board.ErrNoTask) {
-		return "", errors.New(v.missing(c.ctx, c.store, "no such task: "+id, id))
-	} else if err != nil {
-		return "", err
-	}
-	every, err := c.store.Runs(c.ctx, id)
+	every, attempts, err := v.runsOf(c.ctx, c.store, id, c.Value("outcome"), "--outcome")
 	if err != nil {
-		return "", err
-	}
-	attempts, err := c.outcomes(every)
-	if err != nil {
-		return "", err
+		return "", c.usage(err)
 	}
 	if c.Has("json") {
 		out := make([]object, len(attempts))
@@ -543,6 +641,38 @@ func (v *Verbs) runs(c *call) (string, error) {
 	return strings.Join(lines, "\n"), nil
 }
 
+// logged is a worker log: its text, the size of the whole log in bytes, and whether the text is only its end.
+type logged struct {
+	text      string
+	size      int64
+	truncated bool
+}
+
+// logOf returns the worker log of task id, only its last tail bytes when tail is positive.
+func (v *Verbs) logOf(ctx context.Context, store *board.Store, id string, tail int) (logged, error) {
+	if tail < 0 {
+		return logged{}, misuse("The tail must be 0 (the whole log) or a positive byte count.")
+	}
+	if _, err := store.Task(ctx, id); errors.Is(err, board.ErrNoTask) {
+		return logged{}, v.gone(ctx, store, "no such task: "+id, id)
+	} else if err != nil {
+		return logged{}, err
+	}
+	text, err := store.Log(id, tail)
+	switch {
+	case err != nil:
+		return logged{}, err
+	case text == "":
+		return logged{}, &lost{text: fmt.Sprintf("Task %s has no log yet because it has not started.", id)}
+	}
+	out := logged{text: text}
+	if info, err := os.Stat(store.LogPath(id)); err == nil {
+		out.size = info.Size()
+	}
+	out.truncated = tail > 0 && out.size > int64(tail)
+	return out, nil
+}
+
 // log returns the worker log for a task, defaulting to the last chatTail bytes in chat or session contexts.
 func (v *Verbs) log(c *call) (string, error) {
 	id, err := c.One("Specify the task to read the log for.")
@@ -558,23 +688,24 @@ func (v *Verbs) log(c *call) (string, error) {
 	case !given && c.from.Chat:
 		tail = chatTail
 	}
-	if _, err := c.store.Task(c.ctx, id); errors.Is(err, board.ErrNoTask) {
-		return "", errors.New(v.missing(c.ctx, c.store, "no such task: "+id, id))
-	} else if err != nil {
-		return "", err
+	read, err := v.logOf(c.ctx, c.store, id, tail)
+	if err != nil {
+		return "", c.usage(err)
 	}
-	text, err := c.store.Log(id, tail)
-	switch {
-	case err != nil:
-		return "", err
-	case text == "":
-		return "", fmt.Errorf("(no log for %s; it has not started yet)", id)
+	if !given && c.from.Chat && read.truncated {
+		return fmt.Sprintf("(log tail for %s, run /kanban log %s --tail N to show the last N bytes)\n%s", id, id,
+			strings.TrimRight(read.text, "\n")), nil
 	}
-	if info, err := os.Stat(c.store.LogPath(id)); err == nil && !given && c.from.Chat && info.Size() > chatTail {
-		return fmt.Sprintf("(log tail for %s; run /kanban log %s --tail N to show the last N bytes)\n%s", id, id,
-			strings.TrimRight(text, "\n")), nil
+	return strings.TrimRight(read.text, "\n"), nil
+}
+
+// contextOf returns the context given to the worker of task id.
+func (v *Verbs) contextOf(ctx context.Context, store *board.Store, id string) (string, error) {
+	text, err := store.Context(ctx, id)
+	if errors.Is(err, board.ErrNoTask) {
+		return "", v.gone(ctx, store, "no such task: "+id, id)
 	}
-	return strings.TrimRight(text, "\n"), nil
+	return text, err
 }
 
 // context prints the pre-rendered worker context for a task.
@@ -583,14 +714,7 @@ func (v *Verbs) context(c *call) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	text, err := c.store.Context(c.ctx, id)
-	switch {
-	case errors.Is(err, board.ErrNoTask):
-		return "", errors.New(v.missing(c.ctx, c.store, "no such task: "+id, id))
-	case err != nil:
-		return "", err
-	}
-	return text, nil
+	return v.contextOf(c.ctx, c.store, id)
 }
 
 // events lists board or task events filtered by kind, assignee, tenant, cursor, and limit.
@@ -602,16 +726,16 @@ func (v *Verbs) events(c *call) (string, error) {
 	if len(c.Words) == 1 {
 		query.Task = c.Words[0]
 		if _, err := c.store.Task(c.ctx, query.Task); errors.Is(err, board.ErrNoTask) {
-			return "", errors.New(v.missing(c.ctx, c.store, "no such task: "+query.Task, query.Task))
+			return "", v.gone(c.ctx, c.store, "no such task: "+query.Task, query.Task)
 		} else if err != nil {
 			return "", err
 		}
 	}
-	for kind := range strings.SplitSeq(c.Value("kinds"), ",") {
-		if kind = strings.TrimSpace(kind); kind != "" && !slices.Contains(query.Kinds, kind) {
-			query.Kinds = append(query.Kinds, kind)
-		}
+	kinds, err := board.KindsOf(strings.Split(c.Value("kinds"), ","))
+	if err != nil {
+		return "", c.Wrong(err.Error())
 	}
+	query.Kinds = kinds
 	after, since, err := c.number("after")
 	switch {
 	case err != nil:
@@ -645,16 +769,31 @@ func (v *Verbs) events(c *call) (string, error) {
 	return strings.Join(lines, "\n"), nil
 }
 
-// target resolves the chat or session subscription target from command flags or the caller's current origin.
-func (v *Verbs) target(c *call) (board.Subscription, string, error) {
-	app, chat, session, thread := strings.ToLower(c.Value("app")), c.Value("chat"), c.Value("session"), c.Value("thread")
-	person, scope := strings.TrimSpace(c.Value("user")), strings.TrimSpace(c.Value("scope"))
-	as := cmp.Or(strings.TrimSpace(c.Value("owner")), strings.TrimSpace(c.from.Profile), profile.Default)
+// aim names where a subscription delivers: a chat (app and chat, with thread, kind, user and scope) or a session, owned by owner. An
+// aim with nothing set names the caller's own chat or session.
+type aim struct {
+	app, chat, thread, kind, user, scope, session, owner string
+}
+
+// aimOf reads the subscription target options of a slash verb.
+func (c *call) aimOf() aim {
+	return aim{app: c.Value("app"), chat: c.Value("chat"), thread: c.Value("thread"), kind: c.Value("kind"), user: c.Value("user"),
+		scope: c.Value("scope"), session: c.Value("session"), owner: c.Value("owner")}
+}
+
+// target resolves the chat or session a names, or the caller's own chat or session when a names nothing, with where it is for a
+// sentence. An empty where means the caller has no chat or session of its own.
+func (v *Verbs) target(ctx context.Context, from From, a aim) (board.Subscription, string, error) {
+	app, chat, session, thread := strings.ToLower(strings.TrimSpace(a.app)), strings.TrimSpace(a.chat), strings.TrimSpace(a.session),
+		strings.TrimSpace(a.thread)
+	kind, person, scope, owner := strings.ToLower(strings.TrimSpace(a.kind)), strings.TrimSpace(a.user), strings.TrimSpace(a.scope),
+		strings.TrimSpace(a.owner)
+	as := cmp.Or(owner, strings.TrimSpace(from.Profile), profile.Default)
 	switch {
-	case c.Has("owner") && !v.config.Exists(as):
-		return board.Subscription{}, "", c.Wrong(fmt.Sprintf("--owner names profile %s, which does not exist. Manage profiles in /profiles.", as))
-	case app == "" && chat == "" && session == "" && thread == "" && !c.Has("kind") && person == "" && scope == "" && !c.Has("owner"):
-		sub, ok, err := v.place(c.ctx, c.from)
+	case owner != "" && !v.config.Exists(as):
+		return board.Subscription{}, "", misuse("The owner names profile %s, which does not exist. Manage profiles in /profiles.", as)
+	case app == "" && chat == "" && session == "" && thread == "" && kind == "" && person == "" && scope == "" && owner == "":
+		sub, ok, err := v.place(ctx, from)
 		switch {
 		case err != nil:
 			return board.Subscription{}, "", err
@@ -662,11 +801,11 @@ func (v *Verbs) target(c *call) (board.Subscription, string, error) {
 			return board.Subscription{}, "", nil
 		}
 		return sub, "here", nil
-	case c.from.Chat:
+	case from.Chat:
 		return board.Subscription{}, "", errors.New("In a session or chat, /kanban can only subscribe the current target and rejects " +
 			"--app, --chat, --thread, --kind, --user, --scope, --owner, and --session.")
-	case session != "" && (app != "" || chat != "" || thread != "" || c.Has("kind") || person != "" || scope != ""):
-		return board.Subscription{}, "", c.Wrong("Specify either --app and --chat, or --session, not both. --user and --scope apply to " +
+	case session != "" && (app != "" || chat != "" || thread != "" || kind != "" || person != "" || scope != ""):
+		return board.Subscription{}, "", misuse("Name either an app and a chat, or a session, not both. A user and a scope apply to " +
 			"chat targets only.")
 	case session != "":
 		if err := v.host.Check(v.boards.Settings(as), "session:"+session); err != nil {
@@ -675,11 +814,11 @@ func (v *Verbs) target(c *call) (board.Subscription, string, error) {
 		sub := board.Subscription{Place: board.PlaceSession, Chat: session, Profile: as, Mode: board.ModeNotify}
 		return sub, "in session " + session, nil
 	case app == "" || chat == "":
-		return board.Subscription{}, "", c.Wrong("Specify --app and --chat, such as --app telegram --chat 123456.")
+		return board.Subscription{}, "", misuse("Name an app and a chat, such as --app telegram --chat 123456.")
 	case app == board.PlaceSession:
-		return board.Subscription{}, "", c.Wrong("Use --session instead of --app session.")
-	case c.Has("kind") && !slices.Contains(chatKinds, strings.ToLower(c.Value("kind"))):
-		return board.Subscription{}, "", c.Wrong(fmt.Sprintf("--kind must be %s, not %s.", strs.Or(chatKinds), strs.Typed(c.Value("kind"))))
+		return board.Subscription{}, "", misuse("Name a session instead of the app session.")
+	case kind != "" && !slices.Contains(chatKinds, kind):
+		return board.Subscription{}, "", misuse("The chat kind must be %s, not %s.", strs.Or(chatKinds), strs.Typed(kind))
 	}
 	address := app + ":" + chat
 	if thread != "" {
@@ -688,8 +827,33 @@ func (v *Verbs) target(c *call) (board.Subscription, string, error) {
 	if err := v.host.Check(v.boards.Settings(as), address); err != nil {
 		return board.Subscription{}, "", err
 	}
-	return board.Subscription{Place: app, Chat: chat, Thread: thread, Kind: strings.ToLower(c.Value("kind")), Person: person, Scope: scope,
-		Profile: as, Mode: board.ModeNotify}, fmt.Sprintf("in %s chat %s", app, chat), nil
+	return board.Subscription{Place: app, Chat: chat, Thread: thread, Kind: kind, Person: person, Scope: scope, Profile: as,
+		Mode: board.ModeNotify}, fmt.Sprintf("in %s chat %s", app, chat), nil
+}
+
+// subscribed subscribes the target a names (the caller's own chat or session when a names nothing) to task id, delivering with mode
+// (notify when empty).
+func (v *Verbs) subscribed(ctx context.Context, from From, store *board.Store, id string, a aim, mode string) (string, error) {
+	sub, where, err := v.target(ctx, from, a)
+	switch {
+	case err != nil:
+		return "", err
+	case where == "":
+		return "", misuse("No active chat or session to subscribe. Run /kanban subscribe in the target chat or session, or name an app " +
+			"and a chat, or a session.")
+	}
+	sub.Task, sub.By = id, tools.AuthorOf(ctx)
+	if mode = strings.TrimSpace(mode); mode != "" {
+		sub.Mode = mode
+	}
+	_, err = store.Subscribe(ctx, sub)
+	switch {
+	case errors.Is(err, board.ErrNoTask):
+		return "", v.gone(ctx, store, "no such task: "+id, id)
+	case err != nil:
+		return "", err
+	}
+	return fmt.Sprintf("Subscribed to %s %s.", id, where), nil
 }
 
 // subscribe subscribes a chat or session to updates for a task.
@@ -698,26 +862,27 @@ func (v *Verbs) subscribe(c *call) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	sub, where, err := v.target(c)
-	switch {
-	case err != nil:
-		return "", err
-	case where == "":
-		return "", errors.New("No active chat or session to subscribe. Run /kanban subscribe in the target chat/session, or " +
-			"pass --app and --chat, or --session.")
+	said, err := v.subscribed(c.ctx, c.from, c.store, id, c.aimOf(), c.Value("mode"))
+	return said, c.usage(err)
+}
+
+// subscriptionsOf lists the subscriptions of task id, or of the whole board when id is empty, keeping only the caller's own chat for a
+// limited caller.
+func (v *Verbs) subscriptionsOf(ctx context.Context, from From, store *board.Store, id string) ([]board.Subscription, error) {
+	follows, err := store.Subscriptions(ctx, id, nil)
+	if err != nil {
+		return nil, err
 	}
-	sub.Task, sub.By = id, tools.AuthorOf(c.ctx)
-	if mode := c.Value("mode"); mode != "" {
-		sub.Mode = mode
+	if from.Limited {
+		here, ok, err := v.place(ctx, from)
+		if err != nil {
+			return nil, err
+		}
+		follows = slices.DeleteFunc(follows, func(sub board.Subscription) bool {
+			return !ok || sub.Place != here.Place || sub.Chat != here.Chat || sub.Thread != here.Thread
+		})
 	}
-	_, err = c.store.Subscribe(c.ctx, sub)
-	switch {
-	case errors.Is(err, board.ErrNoTask):
-		return "", errors.New(v.missing(c.ctx, c.store, "no such task: "+id, id))
-	case err != nil:
-		return "", err
-	}
-	return fmt.Sprintf("Subscribed to %s %s.", id, where), nil
+	return follows, nil
 }
 
 // subscriptions lists task subscriptions, restricting gateway-limited callers to their own chat.
@@ -729,18 +894,9 @@ func (v *Verbs) subscriptions(c *call) (string, error) {
 	if len(c.Words) == 1 {
 		task = c.Words[0]
 	}
-	follows, err := c.store.Subscriptions(c.ctx, task, nil)
+	follows, err := v.subscriptionsOf(c.ctx, c.from, c.store, task)
 	if err != nil {
 		return "", err
-	}
-	if c.from.Limited {
-		here, ok, err := v.place(c.ctx, c.from)
-		if err != nil {
-			return "", err
-		}
-		follows = slices.DeleteFunc(follows, func(sub board.Subscription) bool {
-			return !ok || sub.Place != here.Place || sub.Chat != here.Chat || sub.Thread != here.Thread
-		})
 	}
 	if c.Has("json") {
 		out := make([]object, len(follows))
@@ -775,78 +931,60 @@ func (v *Verbs) subscriptions(c *call) (string, error) {
 	return strings.Join(lines, "\n"), nil
 }
 
+// unsubscribed removes the subscription of the target a names (the caller's own chat or session when a names nothing) to task id.
+func (v *Verbs) unsubscribed(ctx context.Context, from From, store *board.Store, id string, a aim) (string, error) {
+	sub, where, err := v.target(ctx, from, a)
+	switch {
+	case err != nil:
+		return "", err
+	case where == "":
+		return "", &lost{text: fmt.Sprintf("This target is not subscribed to %s.", id)}
+	}
+	removed, err := store.Unsubscribe(ctx, id, sub.Place, sub.Chat, sub.Thread)
+	switch {
+	case err != nil:
+		return "", err
+	case !removed && where == "here":
+		return "", &lost{text: fmt.Sprintf("This target is not subscribed to %s.", id)}
+	case !removed:
+		return "", &lost{text: fmt.Sprintf("Task %s has no subscription %s.", id, where)}
+	}
+	return fmt.Sprintf("Unsubscribed from %s %s.", id, where), nil
+}
+
 // unsubscribe removes a task subscription for the current or specified chat or session.
 func (v *Verbs) unsubscribe(c *call) (string, error) {
 	id, err := c.One("Specify the task to unsubscribe from.")
 	if err != nil {
 		return "", err
 	}
-	sub, where, err := v.target(c)
-	switch {
-	case err != nil:
-		return "", err
-	case where == "":
-		return "", fmt.Errorf("(this target is not subscribed to %s)", id)
-	}
-	removed, err := c.store.Unsubscribe(c.ctx, id, sub.Place, sub.Chat, sub.Thread)
-	switch {
-	case err != nil:
-		return "", err
-	case !removed && where == "here":
-		return "", fmt.Errorf("(this target is not subscribed to %s)", id)
-	case !removed:
-		return "", fmt.Errorf("(no subscription for %s %s)", id, where)
-	}
-	return fmt.Sprintf("Unsubscribed from %s %s.", id, where), nil
+	said, err := v.unsubscribed(c.ctx, c.from, c.store, id, c.aimOf())
+	return said, c.usage(err)
 }
 
-// dispatch runs an immediate dispatch pass (or dry run) on the board and reports counts and wait reasons.
-func (v *Verbs) dispatch(c *call) (string, error) {
-	if err := c.bare(); err != nil {
-		return "", err
-	}
-	most, given, err := c.number("max")
+// dispatched runs one dispatch pass on board slug, or a dry run, starting at most most tasks (0 uses the settings) and blocking a task
+// after limit consecutive failures (0 uses the Failure limit setting). It returns what the pass did and the stalled-board warning.
+func (v *Verbs) dispatched(ctx context.Context, slug string, dry bool, most, limit int) (dispatch.Result, string, error) {
 	switch {
-	case err != nil:
-		return "", err
-	case given && most < 1:
-		return "", c.Wrong("--max requires a positive task count.")
+	case most < 0:
+		return dispatch.Result{}, "", misuse("The most tasks a pass starts must be 0 (the settings) or more.")
+	case limit < 0:
+		return dispatch.Result{}, "", misuse("The failure limit must be 0 (the Failure limit setting) or more.")
 	}
-	limit, limited, err := c.number("failure-limit")
-	switch {
-	case err != nil:
-		return "", err
-	case limited && limit < 1:
-		return "", c.Wrong("--failure-limit requires a positive attempt count; 1 blocks a task on its first failure.")
-	}
-	dry := c.Has("dry-run")
-	result, err := v.dispatcher.Pass(c.ctx, c.slug, dry, most, limit)
+	result, err := v.dispatcher.Pass(ctx, slug, dry, most, limit)
 	if err != nil {
-		return "", err
+		return dispatch.Result{}, "", err
 	}
-	stuck := v.dispatcher.Stuck(c.slug)
-	if c.Has("json") {
-		started := make([]object, len(result.Started))
-		for i, task := range result.Started {
-			started[i] = object{{"task_id", task.Task}, {"assignee", task.Assignee}, {"workspace", task.Workspace}}
-		}
-		capped := make([]object, len(result.Capped))
-		for i, task := range result.Capped {
-			capped[i] = object{{"task_id", task.Task}, {"assignee", task.Assignee}, {"current", task.Running}}
-		}
-		guarded := make([]object, len(result.Guarded))
-		for i, task := range result.Guarded {
-			guarded[i] = object{{"task_id", task.Task}, {"reason", task.Reason}}
-		}
-		return jsonText(object{{"reclaimed", result.Reclaimed}, {"crashed", strs.List(result.Ended[board.OutcomeCrashed])},
-			{"timed_out", strs.List(result.Ended[board.OutcomeTimedOut])}, {"stale", strs.List(result.Ended[board.OutcomeStale])},
-			{"auto_blocked", strs.List(result.Ended[board.OutcomeGaveUp])}, {"promoted", result.Promoted}, {"spawned", started},
-			{"skipped_unassigned", strs.List(result.Unassigned)}, {"skipped_nonspawnable", strs.List(result.Nonspawnable)},
-			{"skipped_per_profile_capped", capped}, {"auto_assigned_default", strs.List(result.Defaulted)}, {"respawn_guarded", guarded},
-			{"rate_limited", strs.List(result.Ended[board.OutcomeRateLimited])}, {"skipped_locked", result.Waited},
-			{"memory_pressure", strs.Nullable(result.Pressure)}, {"woke", result.Woke}, {"reconciled", result.Reconciled},
-			{"interrupted", result.Interrupted}, {"stuck", strs.Nullable(stuck)}})
-	}
+	return result, v.dispatcher.Stuck(slug), nil
+}
+
+// fallback returns the Fallback profile setting as written.
+func (v *Verbs) fallback() string {
+	return strings.TrimSpace(cast.ToString(v.config.Written(kanbanconfig.DefaultAssignee)))
+}
+
+// dispatchText describes a dispatch pass.
+func (v *Verbs) dispatchText(result dispatch.Result, stuck string, dry bool) string {
 	var lines []string
 	count := func(label string, n int) {
 		lines = append(lines, fmt.Sprintf("%-13s %d", label, n))
@@ -881,8 +1019,7 @@ func (v *Verbs) dispatch(c *call) (string, error) {
 		lines = append(lines, fmt.Sprintf("  - %s  ->  %s  @ %s%s", started.Task, started.Assignee, cmp.Or(started.Workspace, "-"), tag))
 	}
 	if len(result.Defaulted) > 0 {
-		lines = append(lines, fmt.Sprintf("Auto-assigned to %s (setting Fallback profile): %s",
-			strings.TrimSpace(cast.ToString(v.config.Written(kanbanconfig.DefaultAssignee))),
+		lines = append(lines, fmt.Sprintf("Auto-assigned to %s (setting Fallback profile): %s", v.fallback(),
 			strings.Join(result.Defaulted, ", ")))
 	}
 	if len(result.Unassigned) > 0 {
@@ -901,7 +1038,7 @@ func (v *Verbs) dispatch(c *call) (string, error) {
 		lines = append(lines, "Rate-limited (released to ready, no failure counted): "+strings.Join(ended, ", "))
 	}
 	if result.Waited {
-		lines = append(lines, "Skipped: another icebath instance is dispatching this board")
+		lines = append(lines, "Skipped: another icebath server is dispatching this board")
 	}
 	if result.Pressure != "" {
 		lines = append(lines, fmt.Sprintf("Memory pressure %s: new workers restricted this tick", result.Pressure))
@@ -909,7 +1046,70 @@ func (v *Verbs) dispatch(c *call) (string, error) {
 	if stuck != "" {
 		lines = append(lines, "", "⚠ "+stuck)
 	}
-	return strings.Join(lines, "\n"), nil
+	return strings.Join(lines, "\n")
+}
+
+// dispatch runs an immediate dispatch pass (or dry run) on the board and reports counts and wait reasons.
+func (v *Verbs) dispatch(c *call) (string, error) {
+	if err := c.bare(); err != nil {
+		return "", err
+	}
+	most, given, err := c.number("max")
+	switch {
+	case err != nil:
+		return "", err
+	case given && most < 1:
+		return "", c.Wrong("--max requires a positive task count.")
+	}
+	limit, limited, err := c.number("failure-limit")
+	switch {
+	case err != nil:
+		return "", err
+	case limited && limit < 1:
+		return "", c.Wrong("--failure-limit requires a positive attempt count, where 1 blocks a task on its first failure.")
+	}
+	dry := c.Has("dry-run")
+	result, stuck, err := v.dispatched(c.ctx, c.slug, dry, most, limit)
+	if err != nil {
+		return "", c.usage(err)
+	}
+	if !c.Has("json") {
+		return v.dispatchText(result, stuck, dry), nil
+	}
+	started := make([]object, len(result.Started))
+	for i, task := range result.Started {
+		started[i] = object{{"task_id", task.Task}, {"assignee", task.Assignee}, {"workspace", task.Workspace}}
+	}
+	capped := make([]object, len(result.Capped))
+	for i, task := range result.Capped {
+		capped[i] = object{{"task_id", task.Task}, {"assignee", task.Assignee}, {"current", task.Running}}
+	}
+	guarded := make([]object, len(result.Guarded))
+	for i, task := range result.Guarded {
+		guarded[i] = object{{"task_id", task.Task}, {"reason", task.Reason}}
+	}
+	return jsonText(object{{"reclaimed", result.Reclaimed}, {"crashed", strs.List(result.Ended[board.OutcomeCrashed])},
+		{"timed_out", strs.List(result.Ended[board.OutcomeTimedOut])}, {"stale", strs.List(result.Ended[board.OutcomeStale])},
+		{"auto_blocked", strs.List(result.Ended[board.OutcomeGaveUp])}, {"promoted", result.Promoted}, {"spawned", started},
+		{"skipped_unassigned", strs.List(result.Unassigned)}, {"skipped_nonspawnable", strs.List(result.Nonspawnable)},
+		{"skipped_per_profile_capped", capped}, {"auto_assigned_default", strs.List(result.Defaulted)}, {"respawn_guarded", guarded},
+		{"rate_limited", strs.List(result.Ended[board.OutcomeRateLimited])}, {"skipped_locked", result.Waited},
+		{"memory_pressure", strs.Nullable(result.Pressure)}, {"woke", result.Woke}, {"reconciled", result.Reconciled},
+		{"interrupted", result.Interrupted}, {"stuck", strs.Nullable(stuck)}})
+}
+
+// collected removes the workspaces of archived tasks, events of finished tasks older than events days, and logs older than logs days,
+// where 0 keeps them all.
+func collected(ctx context.Context, store *board.Store, events, logs int) (board.Swept, error) {
+	if events < 0 || logs < 0 {
+		return board.Swept{}, misuse("Retention days must be 0 (keep everything) or more.")
+	}
+	return store.GC(ctx, time.Duration(events)*24*time.Hour, time.Duration(logs)*24*time.Hour)
+}
+
+// gcText describes a cleanup.
+func gcText(swept board.Swept) string {
+	return fmt.Sprintf("GC complete: %d workspace(s), %d event row(s), %d log file(s) removed", swept.Workspaces, swept.Events, swept.Logs)
 }
 
 // gc removes workspaces of archived tasks, plus events and logs older than the specified retention days (default 30, 0 disables).
@@ -917,23 +1117,56 @@ func (v *Verbs) gc(c *call) (string, error) {
 	if err := c.bare(); err != nil {
 		return "", err
 	}
-	days := map[string]int{"events": 30, "logs": 30}
+	days := map[string]int{"events": keptDays, "logs": keptDays}
 	for _, name := range []string{"events", "logs"} {
 		n, given, err := c.number(name)
 		switch {
 		case err != nil:
 			return "", err
-		case given && n < 0:
-			return "", c.Wrong("Retention days must be >= 0 (0 disables that sweep).")
 		case given:
 			days[name] = n
 		}
 	}
-	swept, err := c.store.GC(c.ctx, time.Duration(days["events"])*24*time.Hour, time.Duration(days["logs"])*24*time.Hour)
+	swept, err := collected(c.ctx, c.store, days["events"], days["logs"])
 	if err != nil {
-		return "", err
+		return "", c.usage(err)
 	}
-	return fmt.Sprintf("GC complete: %d workspace(s), %d event row(s), %d log file(s) removed", swept.Workspaces, swept.Events, swept.Logs), nil
+	return gcText(swept), nil
+}
+
+// repairText describes a check or repair of a board database and reports whether the database is usable.
+func repairText(report board.Repair) (string, bool) {
+	switch report.Status {
+	case "missing":
+		return fmt.Sprintf("No kanban DB at %s, nothing to repair.", report.File), true
+	case "ok":
+		return fmt.Sprintf("%s: integrity_check ok, no repair needed.", report.File), true
+	case "repaired":
+		lines := []string{report.File + ": repaired.", "  reindexed: " + strings.Join(report.Reindexed, ", ")}
+		if report.Backup != "" {
+			lines = append(lines, "  pre-repair backup: "+report.Backup)
+		}
+		return strings.Join(append(lines, "  integrity_check now ok."), "\n"), true
+	}
+	lines := []string{report.File + ": CORRUPT."}
+	for _, message := range report.Messages {
+		lines = append(lines, "  "+message)
+	}
+	if len(report.Reindexed) > 0 {
+		lines = append(lines, "  REINDEX ("+strings.Join(report.Reindexed, ", ")+") attempted but integrity_check is still failing:")
+		for _, message := range report.After {
+			lines = append(lines, "    "+message)
+		}
+	} else {
+		lines = append(lines, "  Not an index-only failure, so automatic REINDEX repair does not apply (fail-closed).")
+	}
+	if report.Backup != "" {
+		lines = append(lines, "  corrupt copy quarantined at: "+report.Backup)
+	}
+	lines = append(lines, "  Recover manually: copy kanban.db aside first, then run `sqlite3 <copy> \".recover\"` into a fresh file, never "+
+		"against the live path (a sqlite3 program open to the WAL-reset bug can corrupt it further), or move the file aside to start a new "+
+		"board.")
+	return strings.Join(lines, "\n"), false
 }
 
 // repair checks the board database and reindexes index-only corruption after creating a backup.
@@ -957,34 +1190,9 @@ func (v *Verbs) repair(c *call) (string, error) {
 		}
 		return "", errors.New(text)
 	}
-	switch report.Status {
-	case "missing":
-		return fmt.Sprintf("No kanban DB at %s, nothing to repair.", report.File), nil
-	case "ok":
-		return fmt.Sprintf("%s: integrity_check ok, no repair needed.", report.File), nil
-	case "repaired":
-		lines := []string{report.File + ": repaired.", "  reindexed: " + strings.Join(report.Reindexed, ", ")}
-		if report.Backup != "" {
-			lines = append(lines, "  pre-repair backup: "+report.Backup)
-		}
-		return strings.Join(append(lines, "  integrity_check now ok."), "\n"), nil
+	text, ok := repairText(report)
+	if !ok {
+		return "", errors.New(text)
 	}
-	lines := []string{report.File + ": CORRUPT."}
-	for _, message := range report.Messages {
-		lines = append(lines, "  "+message)
-	}
-	if len(report.Reindexed) > 0 {
-		lines = append(lines, "  REINDEX ("+strings.Join(report.Reindexed, ", ")+") attempted but integrity_check is still failing:")
-		for _, message := range report.After {
-			lines = append(lines, "    "+message)
-		}
-	} else {
-		lines = append(lines, "  Not an index-only failure, so automatic REINDEX repair does not apply (fail-closed).")
-	}
-	if report.Backup != "" {
-		lines = append(lines, "  corrupt copy quarantined at: "+report.Backup)
-	}
-	lines = append(lines, "  Recover manually (copy kanban.db aside FIRST, then run `sqlite3 <copy> \".recover\"` into a fresh file, never "+
-		"against the live path, a WAL-reset-vulnerable sqlite3 CLI can corrupt it further) or move the file aside to start a new board.")
-	return "", errors.New(strings.Join(lines, "\n"))
+	return text, nil
 }

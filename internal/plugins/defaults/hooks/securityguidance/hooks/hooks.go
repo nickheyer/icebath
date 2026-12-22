@@ -116,7 +116,7 @@ func (p *points) writes(cfg *config.Config, c hooks.Call, cwd string) (bool, []s
 	return true, out
 }
 
-// content reads path if it is a regular file within MaxSize; returns nil otherwise.
+// content reads path if it is a regular file within MaxSize, and returns nil otherwise.
 func content(cfg *config.Config, path string) *string {
 	info, err := os.Stat(path)
 	if err != nil || !info.Mode().IsRegular() || info.Size() > int64(cfg.GetInt(securityguidanceconfig.MaxSize)) {
@@ -233,10 +233,10 @@ func (p *points) before(ctx context.Context, cfg *config.Config, c hooks.Call) *
 	if len(refused) == 0 {
 		return nil
 	}
-	p.guidance.Count(refused, guidance.Refused)
+	p.guidance.Count(cfg.Profile(), refused, guidance.Refused)
 	message := "security-guidance refused this write: " + guidance.Text(refused)
 	if mode == guidance.First {
-		message += "\n\nThis warning is shown once per file and pattern in a session; retrying the same write will succeed."
+		message += "\n\nThis warning is shown once per file and pattern in a session. Retrying the same write succeeds."
 	} else {
 		message += "\n\nTo allow these writes, set Response to Warn in Security guidance settings and unset SECURITY_GUIDANCE_BLOCK."
 	}
@@ -258,7 +258,7 @@ func (p *points) after(cfg *config.Config, o hooks.Outcome) *hooks.Result {
 	for path, was := range snap.files {
 		now := content(cfg, path)
 		if now == nil || was != nil && *was == *now {
-			// File is unreadable or unchanged locally; fall back to scanning carried payloads.
+			// The file is unreadable or unchanged here, so the call's payloads are scanned instead.
 			if texts, ok := snap.texts[path]; ok {
 				fallback[path] = texts
 			}
@@ -289,7 +289,7 @@ func (p *points) after(cfg *config.Config, o hooks.Outcome) *hooks.Result {
 	if len(shown) == 0 {
 		return nil
 	}
-	p.guidance.Count(shown, guidance.Warned)
+	p.guidance.Count(cfg.Profile(), shown, guidance.Warned)
 	text := o.Result + "\n\n" + guidance.Text(shown)
 	return &hooks.Result{Replace: &text}
 }

@@ -2,7 +2,6 @@ package skills
 
 import (
 	"github.com/nickheyer/icebath/v2/internal/plugins"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/skills/skills/cli"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/skills/skills/config"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/skills/skills/doctor"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/skills/skills/extensions"
@@ -20,11 +19,11 @@ func Register(registries *plugins.Registries) {
 	hub := skills.Register(registries.Skills, registries.Terminal)
 	tools.Register(registries.Tools, registries.Skills)
 	prompt.Register(registries.Prompt, registries.Skills)
-	taken := slash.Register(registries.Slash, registries.Skills, hub, registries.Prompt)
-	server.Register(registries.Server, registries.Config, registries.Skills, taken, hub, registries.Terminal, registries.Windows)
+	verbs := server.NewVerbs(hub, registries.Terminal)
+	taken := slash.Register(registries.Slash, registries.Skills, hub, registries.Prompt, verbs)
+	server.Register(registries.Server, registries.Config, registries.Skills, taken, verbs, registries.Windows)
 	profile.Register(registries.Profile, registries.Config, registries.Skills)
 	doctor.Register(registries.Doctor, registries.Skills, hub)
 	migrate.Register(registries.Migrate, registries.Skills, hub)
 	extensions.Register(registries.Extensions, registries.Skills, hub)
-	cli.Register(registries.CLI)
 }

@@ -26,8 +26,8 @@ func Register(cfg *config.Config) {
 			{Key: Programs, Title: "Refresh programs", About: "Update installed programs to the versions required by the new release.",
 				Help:    "Runs on first startup of the new version.",
 				Default: false, Advanced: true},
-			{Key: Drain, Title: "Wait for work", About: "How long other windows and servers get to finish active work before an update stops them.",
-				Help: "Windows close only when the new data format is incompatible. Servers started by hand also stop, so they do not keep " +
+			{Key: Drain, Title: "Wait for work", About: "How long other icebath processes get to finish active work before an update stops them.",
+				Help: "Every process stops when the new data format is incompatible. Servers started by hand also stop, so they do not keep " +
 					"running the old version.", Default: 2 * time.Minute, Min: config.Bound(10 * time.Second), Max: config.Bound(time.Hour),
 				Advanced: true},
 			{Key: RestartWarning, Title: "Restart wait warning", About: "Time a restart waits for work in progress before it logs what it waits for.",

@@ -15,8 +15,8 @@ import (
 
 // PyPI package and distribution metadata prefix.
 const (
-	PyPIName  = "icebath-cli"
-	pypiFiles = "icebath_cli"
+	PyPIName  = "icebath-server"
+	pypiFiles = "icebath_server"
 )
 
 // Python installer tool names.
@@ -161,7 +161,7 @@ func installer(prefix, info string) string {
 	}
 }
 
-// toolEnvironments returns candidate pipx and uv tool virtualenv paths for icebath-cli.
+// toolEnvironments returns candidate pipx and uv tool virtualenv paths for icebath-server.
 func toolEnvironments() []string {
 	home, err := os.UserHomeDir()
 	if err != nil {
@@ -264,7 +264,7 @@ func (p python) interpreter() string {
 func (p python) typed(command string) string {
 	if !p.venv && !p.user && p.tool == pip && !proc.Termux() {
 		if runtime.GOOS == "windows" {
-			command += " from an administrator terminal"
+			command += " in a shell run as administrator"
 		} else {
 			command = "sudo " + command
 		}

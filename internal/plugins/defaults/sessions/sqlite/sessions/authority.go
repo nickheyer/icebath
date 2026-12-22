@@ -53,7 +53,7 @@ func typed(err error, session string) error {
 	case fault.ReasonStaleEpoch, fault.ReasonStaleGeneration, fault.ReasonRevisionConflict:
 		return &fault.Stale{Kind: fault.StaleKind(refusal.Reason), Entity: "authority", Field: refusal.Field, Detail: refusal.Detail}
 	case fault.ReasonUnknownExecution:
-		return &fault.UnknownExecution{Entity: "session", ID: session, Field: refusal.Field, Detail: refusal.Detail}
+		return &fault.UnknownExecution{Entity: "session", ID: session, Field: refusal.Field, Detail: refusal.Detail, Session: refusal.Session}
 	case fault.ReasonPermissionDenied:
 		return &fault.ProofRejected{Entity: "authority", Field: refusal.Field, Detail: refusal.Detail}
 	}

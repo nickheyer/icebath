@@ -258,7 +258,7 @@ func TestSweepEmptyRemovesGhostsAndStaleOpenSessions(t *testing.T) {
 	if err := st.SweepEmpty(ctx, &sessionsv1.MaintainRequest{DryRun: true}, progress); err != nil {
 		t.Fatal(err)
 	}
-	if len(said) != 1 || !strings.Contains(said[0], "1 session ended with no messages from the terminal app") || sessionCount(t, st, "ghost") != 1 {
+	if len(said) != 1 || !strings.Contains(said[0], "1 session of client apps that ended with no messages") || sessionCount(t, st, "ghost") != 1 {
 		t.Fatalf("dry run output = %v, or modified ghost session", said)
 	}
 	found, err := st.sweepEmpty(ctx, "", false)

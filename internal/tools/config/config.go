@@ -22,10 +22,6 @@ const (
 	RedactPhones = Key + ".redact_phone_numbers"
 	// TrustedWorkspaces lists directories where linters and checkers may run project-local toolchains.
 	TrustedWorkspaces = Key + ".trusted_workspaces"
-	// InlineDiffs controls whether file edits render as diffs in the transcript.
-	InlineDiffs = Key + ".inline_diffs"
-	// InlineImages selects the inline image rendering protocol (see pkg/pictures).
-	InlineImages = Key + ".inline_images"
 	// BudgetMCPResult sets the maximum MCP result size in characters before spilling to disk.
 	BudgetMCPResult = Key + ".budget.mcp_result_size_chars"
 	// EditApproval controls when the agent prompts before modifying files.

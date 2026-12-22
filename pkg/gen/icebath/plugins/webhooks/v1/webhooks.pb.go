@@ -7,6 +7,7 @@
 package webhooksv1
 
 import (
+	_ "github.com/nickheyer/icebath/v2/pkg/gen/icebath/options/v1"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	timestamppb "google.golang.org/protobuf/types/known/timestamppb"
@@ -24,15 +25,21 @@ const (
 
 // Webhook configuration and status (secret is always omitted).
 type Hook struct {
-	state       protoimpl.MessageState `protogen:"open.v1"`
-	Name        string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
-	Description string                 `protobuf:"bytes,2,opt,name=description,proto3" json:"description,omitempty"`
-	// Accepted event types; empty accepts all event types.
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Webhook name, part of its URL: lowercase letters, digits, hyphens and underscores.
+	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	// What the webhook is for.
+	Description string `protobuf:"bytes,2,opt,name=description,proto3" json:"description,omitempty"`
+	// Accepted event types. Empty accepts all event types.
 	Events []string `protobuf:"bytes,3,rep,name=events,proto3" json:"events,omitempty"`
-	// Prompt template sent to the agent; defaults to the full event payload when empty.
-	Prompt string   `protobuf:"bytes,4,opt,name=prompt,proto3" json:"prompt,omitempty"`
+	// Prompt template sent to the agent, the full event payload when empty.
+	Prompt string `protobuf:"bytes,4,opt,name=prompt,proto3" json:"prompt,omitempty"`
+	// Skills each run loads.
 	Skills []string `protobuf:"bytes,5,rep,name=skills,proto3" json:"skills,omitempty"`
-	// Comma-separated delivery target addresses; targets may template fields from the event.
+	// Comma-separated delivery target addresses, as RunnerService.Check reads them. Targets may template fields from the event, such as
+	// github:{repository.full_name}#1. Left empty on a save, a webhook that runs the agent delivers to "notice" (icebath's notices), and
+	// one the agent's webhook tool makes to the session that made it. "local" is the explicit target that keeps answers in the run
+	// history only. A webhook that fires a scheduled job delivers where the job does, and keeps its deliver empty.
 	Deliver string `protobuf:"bytes,6,opt,name=deliver,proto3" json:"deliver,omitempty"`
 	// Deliver the rendered template directly without invoking the agent.
 	DeliverOnly bool `protobuf:"varint,7,opt,name=deliver_only,json=deliverOnly,proto3" json:"deliver_only,omitempty"`
@@ -42,18 +49,21 @@ type Hook struct {
 	Script string `protobuf:"bytes,9,opt,name=script,proto3" json:"script,omitempty"`
 	// JSON-encoded event filter rules.
 	Filters string `protobuf:"bytes,10,opt,name=filters,proto3" json:"filters,omitempty"`
-	// Grouping key field or template for event coalescing; empty disables coalescing.
+	// Grouping key field or template for event coalescing. Empty disables coalescing.
 	CoalesceKey string `protobuf:"bytes,11,opt,name=coalesce_key,json=coalesceKey,proto3" json:"coalesce_key,omitempty"`
 	// Quiet period in seconds after the last grouped event and maximum total wait from the first event.
 	CoalesceWindow  int32 `protobuf:"varint,12,opt,name=coalesce_window,json=coalesceWindow,proto3" json:"coalesce_window,omitempty"`
 	CoalesceMaxWait int32 `protobuf:"varint,13,opt,name=coalesce_max_wait,json=coalesceMaxWait,proto3" json:"coalesce_max_wait,omitempty"`
-	// Allowed toolsets when restricted is true; empty denies all toolsets.
-	Toolsets   []string `protobuf:"bytes,14,rep,name=toolsets,proto3" json:"toolsets,omitempty"`
-	Restricted bool     `protobuf:"varint,15,opt,name=restricted,proto3" json:"restricted,omitempty"`
-	Enabled    bool     `protobuf:"varint,16,opt,name=enabled,proto3" json:"enabled,omitempty"`
+	// Allowed toolsets when restricted is true. Empty denies all toolsets.
+	Toolsets []string `protobuf:"bytes,14,rep,name=toolsets,proto3" json:"toolsets,omitempty"`
+	// True when runs may use only the toolsets listed in toolsets.
+	Restricted bool `protobuf:"varint,15,opt,name=restricted,proto3" json:"restricted,omitempty"`
+	// True when the webhook refuses events. The zero value accepts them, so a webhook saved without it is on.
+	Disabled bool `protobuf:"varint,16,opt,name=disabled,proto3" json:"disabled,omitempty"`
 	// Accept unsigned events from localhost only.
-	Unsigned bool                   `protobuf:"varint,17,opt,name=unsigned,proto3" json:"unsigned,omitempty"`
-	Created  *timestamppb.Timestamp `protobuf:"bytes,18,opt,name=created,proto3" json:"created,omitempty"`
+	Unsigned bool `protobuf:"varint,17,opt,name=unsigned,proto3" json:"unsigned,omitempty"`
+	// When the webhook was created.
+	Created *timestamppb.Timestamp `protobuf:"bytes,18,opt,name=created,proto3" json:"created,omitempty"`
 	// Public ingress URL for external senders.
 	Url string `protobuf:"bytes,19,opt,name=url,proto3" json:"url,omitempty"`
 	// Display title of the triggered scheduled job.
@@ -69,27 +79,32 @@ type Hook struct {
 	// Signature verification scheme from pkg/hooksig, or "auto" to accept any supported scheme. Left empty on a save, an existing webhook
 	// keeps its scheme and a new signed webhook is pinned to "generic".
 	Scheme string `protobuf:"bytes,26,opt,name=scheme,proto3" json:"scheme,omitempty"`
-	// Expiration timestamp of the previous secret during rotation overlap; unset otherwise.
+	// Expiration timestamp of the previous secret during rotation overlap, unset otherwise.
 	PreviousUntil *timestamppb.Timestamp `protobuf:"bytes,27,opt,name=previous_until,json=previousUntil,proto3" json:"previous_until,omitempty"`
 	// Signing instructions for senders integrating with this webhook.
 	Sender []string `protobuf:"bytes,28,rep,name=sender,proto3" json:"sender,omitempty"`
 	// True if declared statically in settings (identified by the setting key) and immutable via this API.
 	Declared bool `protobuf:"varint,29,opt,name=declared,proto3" json:"declared,omitempty"`
-	// Human-readable reason an admin-declared webhook cannot be modified; empty when editable.
+	// Human-readable reason an admin-declared webhook cannot be modified, empty when editable.
 	Managed string `protobuf:"bytes,30,opt,name=managed,proto3" json:"managed,omitempty"`
 	// Configuration error that keeps the route from accepting events until resolved: an invalid declared route (referencing its setting
 	// key), or a saved route whose delivery destination no longer exists.
 	Problem string `protobuf:"bytes,31,opt,name=problem,proto3" json:"problem,omitempty"`
+	// Setting key a declared route is defined at, empty for a saved webhook.
 	Setting string `protobuf:"bytes,32,opt,name=setting,proto3" json:"setting,omitempty"`
 	// Additional writable directories beyond the session working directory.
 	Writable []string `protobuf:"bytes,33,rep,name=writable,proto3" json:"writable,omitempty"`
 	// Also adds each delivered message to the receiving chat's conversation, so a reply there continues from it.
 	Mirror bool `protobuf:"varint,34,opt,name=mirror,proto3" json:"mirror,omitempty"`
-	// Version of the stored route; pass it back in SaveRequest.revision so a save made from a stale copy is refused.
+	// Version of the stored route. Pass it back in SaveRequest.revision so a save made from a stale copy is refused.
 	Revision string `protobuf:"bytes,35,opt,name=revision,proto3" json:"revision,omitempty"`
-	// Session of the agent that created the webhook with its webhook tool; empty when a person or a plugin made it. The agent may change,
+	// Session of the agent that created the webhook with its webhook tool, empty when a person or a plugin made it. The agent may change,
 	// test, or remove only the webhooks an agent made, and they deliver only to the session that made them.
-	Agent         string `protobuf:"bytes,36,opt,name=agent,proto3" json:"agent,omitempty"`
+	Agent string `protobuf:"bytes,36,opt,name=agent,proto3" json:"agent,omitempty"`
+	// Where the webhook's answers go, labelled for a person: one label per address of deliver, joined by ", ", as RunnerService labels
+	// addresses ("Nowhere" for local, "Origin", "Every home chat", a target's title, with its suffix when the address has one), and
+	// "Scheduled job" with the job's title for a webhook that fires a scheduled job.
+	DeliverShown  string `protobuf:"bytes,37,opt,name=deliver_shown,json=deliverShown,proto3" json:"deliver_shown,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -229,9 +244,9 @@ func (x *Hook) GetRestricted() bool {
 	return false
 }
 
-func (x *Hook) GetEnabled() bool {
+func (x *Hook) GetDisabled() bool {
 	if x != nil {
-		return x.Enabled
+		return x.Disabled
 	}
 	return false
 }
@@ -376,12 +391,21 @@ func (x *Hook) GetAgent() string {
 	return ""
 }
 
+func (x *Hook) GetDeliverShown() string {
+	if x != nil {
+		return x.DeliverShown
+	}
+	return ""
+}
+
 // Supported webhook signature scheme.
 type Scheme struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Name  string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
-	Title string                 `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
-	About string                 `protobuf:"bytes,3,opt,name=about,proto3" json:"about,omitempty"`
+	// Scheme name, which Hook.scheme takes.
+	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	// Title and description for a person.
+	Title string `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
+	About string `protobuf:"bytes,3,opt,name=about,proto3" json:"about,omitempty"`
 	// True if users configure custom senders using displayed signing instructions.
 	Written bool `protobuf:"varint,4,opt,name=written,proto3" json:"written,omitempty"`
 	// True if the scheme signs only the request body without timestamp replay protection.
@@ -458,11 +482,18 @@ func (x *Scheme) GetReplayable() bool {
 // Webhook ingress kind.
 type Kind struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Name  string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
-	Title string                 `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
-	About string                 `protobuf:"bytes,3,opt,name=about,proto3" json:"about,omitempty"`
+	// Kind name, which Hook.kind takes.
+	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	// Title and description for a person.
+	Title string `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
+	About string `protobuf:"bytes,3,opt,name=about,proto3" json:"about,omitempty"`
 	// True if the user configures the shared secret on the external sender.
-	Posted        bool `protobuf:"varint,4,opt,name=posted,proto3" json:"posted,omitempty"`
+	Posted bool `protobuf:"varint,4,opt,name=posted,proto3" json:"posted,omitempty"`
+	// Change types a webhook of this kind may limit itself to with Hook.changes, such as Microsoft Graph's created, updated and deleted,
+	// empty when the kind takes none.
+	Changes []string `protobuf:"bytes,5,rep,name=changes,proto3" json:"changes,omitempty"`
+	// True when the kind keeps external subscriptions that Renew refreshes.
+	Renews        bool `protobuf:"varint,6,opt,name=renews,proto3" json:"renews,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -525,9 +556,25 @@ func (x *Kind) GetPosted() bool {
 	return false
 }
 
+func (x *Kind) GetChanges() []string {
+	if x != nil {
+		return x.Changes
+	}
+	return nil
+}
+
+func (x *Kind) GetRenews() bool {
+	if x != nil {
+		return x.Renews
+	}
+	return false
+}
+
+// The listener shared by every profile, which receives webhook events.
 type Listener struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Enabled bool                   `protobuf:"varint,1,opt,name=enabled,proto3" json:"enabled,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// True when the listener is turned on in settings.
+	Enabled bool `protobuf:"varint,1,opt,name=enabled,proto3" json:"enabled,omitempty"`
 	// True if a local icebath process is listening for events, and whether it is this process.
 	Listening bool `protobuf:"varint,2,opt,name=listening,proto3" json:"listening,omitempty"`
 	Here      bool `protobuf:"varint,3,opt,name=here,proto3" json:"here,omitempty"`
@@ -621,9 +668,10 @@ func (x *Listener) GetServed() bool {
 	return false
 }
 
+// Lists or watches the webhooks of a profile.
 type ListRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Target profile name; defaults to the active profile when empty.
+	// Target profile name, the active profile when empty.
 	Profile       string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -668,10 +716,12 @@ func (x *ListRequest) GetProfile() string {
 
 // Schedulable profile job summary.
 type Job struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	Name          string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
-	Schedule      string                 `protobuf:"bytes,3,opt,name=schedule,proto3" json:"schedule,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Job ID, which Hook.cron_job takes.
+	Id string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	// Display name and schedule of the job.
+	Name          string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	Schedule      string `protobuf:"bytes,3,opt,name=schedule,proto3" json:"schedule,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -727,11 +777,14 @@ func (x *Job) GetSchedule() string {
 	return ""
 }
 
+// The webhooks of a profile with what a client needs to make another.
 type ListResponse struct {
-	state    protoimpl.MessageState `protogen:"open.v1"`
-	Hooks    []*Hook                `protobuf:"bytes,1,rep,name=hooks,proto3" json:"hooks,omitempty"`
-	Listener *Listener              `protobuf:"bytes,2,opt,name=listener,proto3" json:"listener,omitempty"`
-	// Schedulable jobs in the profile; empty if scheduling is disabled.
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Webhooks sorted by name, saved and declared.
+	Hooks []*Hook `protobuf:"bytes,1,rep,name=hooks,proto3" json:"hooks,omitempty"`
+	// State of the shared listener.
+	Listener *Listener `protobuf:"bytes,2,opt,name=listener,proto3" json:"listener,omitempty"`
+	// Schedulable jobs in the profile, empty if scheduling is disabled.
 	Jobs []*Job `protobuf:"bytes,3,rep,name=jobs,proto3" json:"jobs,omitempty"`
 	// Available webhook kinds.
 	Kinds []*Kind `protobuf:"bytes,4,rep,name=kinds,proto3" json:"kinds,omitempty"`
@@ -806,17 +859,23 @@ func (x *ListResponse) GetSchemes() []*Scheme {
 	return nil
 }
 
+// Creates or changes a webhook.
 type SaveRequest struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Existing webhook name when updating; empty when creating a new webhook.
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile name, the active profile when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Existing webhook name when updating, empty when creating a new webhook.
 	Original string `protobuf:"bytes,2,opt,name=original,proto3" json:"original,omitempty"`
-	Hook     *Hook  `protobuf:"bytes,3,opt,name=hook,proto3" json:"hook,omitempty"`
-	// Initial secret for a new webhook (auto-generated when empty); ignored on updates.
+	// The webhook as it should be stored. Every field is replaced.
+	Hook *Hook `protobuf:"bytes,3,opt,name=hook,proto3" json:"hook,omitempty"`
+	// Initial secret for a new webhook (auto-generated when empty), ignored on updates.
 	Secret string `protobuf:"bytes,4,opt,name=secret,proto3" json:"secret,omitempty"`
-	// Revision of the route the caller edited (Hook.revision); when set and the stored route has changed since, the save is refused with
+	// Revision of the route the caller edited (Hook.revision). When set and the stored route has changed since, the save is refused with
 	// ABORTED so a stale edit cannot recreate, re-enable, or overwrite a route someone else changed.
-	Revision      string `protobuf:"bytes,5,opt,name=revision,proto3" json:"revision,omitempty"`
+	Revision string `protobuf:"bytes,5,opt,name=revision,proto3" json:"revision,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,6,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -886,10 +945,19 @@ func (x *SaveRequest) GetRevision() string {
 	return ""
 }
 
+func (x *SaveRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+// The saved webhook.
 type SaveResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Hook  *Hook                  `protobuf:"bytes,1,opt,name=hook,proto3" json:"hook,omitempty"`
-	// Newly created or rotated secret returned once; empty on regular updates.
+	// The webhook as saved.
+	Hook *Hook `protobuf:"bytes,1,opt,name=hook,proto3" json:"hook,omitempty"`
+	// Newly created or rotated secret returned once, empty on regular updates.
 	Secret        string `protobuf:"bytes,2,opt,name=secret,proto3" json:"secret,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -939,10 +1007,16 @@ func (x *SaveResponse) GetSecret() string {
 	return ""
 }
 
+// Names one webhook.
 type NameRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Profile       string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	Name          string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile name, the active profile when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Webhook name.
+	Name string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,3,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -991,6 +1065,14 @@ func (x *NameRequest) GetName() string {
 	return ""
 }
 
+func (x *NameRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+// Answer of Remove, which carries nothing.
 type RemoveResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	unknownFields protoimpl.UnknownFields
@@ -1027,14 +1109,20 @@ func (*RemoveResponse) Descriptor() ([]byte, []int) {
 	return file_icebath_plugins_webhooks_v1_webhooks_proto_rawDescGZIP(), []int{10}
 }
 
+// Sends a test event.
 type TestRequest struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	Name    string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
-	// JSON event payload; defaults to a minimal test payload when empty.
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile name, the active profile when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Webhook name.
+	Name string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	// JSON event payload, a minimal test payload when empty.
 	Payload string `protobuf:"bytes,3,opt,name=payload,proto3" json:"payload,omitempty"`
-	// Event type header/name; defaults to "test" when empty.
-	Event         string `protobuf:"bytes,4,opt,name=event,proto3" json:"event,omitempty"`
+	// Event type header or name. Empty sends the webhook's first accepted event type, or "test" when it accepts all event types.
+	Event string `protobuf:"bytes,4,opt,name=event,proto3" json:"event,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,5,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1097,9 +1185,18 @@ func (x *TestRequest) GetEvent() string {
 	return ""
 }
 
+func (x *TestRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+// How the webhook answered the test event.
 type TestResponse struct {
-	state  protoimpl.MessageState `protogen:"open.v1"`
-	Status int32                  `protobuf:"varint,1,opt,name=status,proto3" json:"status,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// HTTP status the webhook answered with.
+	Status int32 `protobuf:"varint,1,opt,name=status,proto3" json:"status,omitempty"`
 	// Response body text from the webhook.
 	Answer string `protobuf:"bytes,2,opt,name=answer,proto3" json:"answer,omitempty"`
 	// Delivery trace summary.
@@ -1159,19 +1256,24 @@ func (x *TestResponse) GetNote() string {
 	return ""
 }
 
+// One event a webhook received.
 type Delivery struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Id    string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	Hook  string                 `protobuf:"bytes,2,opt,name=hook,proto3" json:"hook,omitempty"`
-	Event string                 `protobuf:"bytes,3,opt,name=event,proto3" json:"event,omitempty"`
-	At    *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=at,proto3" json:"at,omitempty"`
-	// Delivery status: "received", "accepted", "delivered", "coalesced", "ignored", "duplicate", "refused", or "failed".
+	// Delivery ID, and the webhook and event type it was for.
+	Id    string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	Hook  string `protobuf:"bytes,2,opt,name=hook,proto3" json:"hook,omitempty"`
+	Event string `protobuf:"bytes,3,opt,name=event,proto3" json:"event,omitempty"`
+	// When it arrived.
+	At *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=at,proto3" json:"at,omitempty"`
+	// Delivery status: "received", "accepted", "delivered", "coalesced", "held" (queued while icebath is paused), "ignored",
+	// "duplicate", "refused", or "failed".
 	Status string `protobuf:"bytes,5,opt,name=status,proto3" json:"status,omitempty"`
 	// Human-readable reason for ignored, refused, or failed deliveries.
 	Reason string `protobuf:"bytes,6,opt,name=reason,proto3" json:"reason,omitempty"`
-	// Triggered run ID; empty if no run was started.
-	Run  string `protobuf:"bytes,7,opt,name=run,proto3" json:"run,omitempty"`
-	Code int32  `protobuf:"varint,8,opt,name=code,proto3" json:"code,omitempty"`
+	// Triggered run ID, empty if no run was started.
+	Run string `protobuf:"bytes,7,opt,name=run,proto3" json:"run,omitempty"`
+	// HTTP status the sender was answered with.
+	Code int32 `protobuf:"varint,8,opt,name=code,proto3" json:"code,omitempty"`
 	// Matched signature scheme (empty if unsigned) and whether the previous rotated secret was used.
 	Scheme        string `protobuf:"bytes,9,opt,name=scheme,proto3" json:"scheme,omitempty"`
 	Previous      bool   `protobuf:"varint,10,opt,name=previous,proto3" json:"previous,omitempty"`
@@ -1279,10 +1381,13 @@ func (x *Delivery) GetPrevious() bool {
 	return false
 }
 
+// Lists or watches recent deliveries.
 type DeliveriesRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Profile       string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	Name          string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile name, the active profile when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Webhook name. Empty lists every webhook's deliveries.
+	Name          string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1331,9 +1436,11 @@ func (x *DeliveriesRequest) GetName() string {
 	return ""
 }
 
+// Recent deliveries.
 type DeliveriesResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Deliveries    []*Delivery            `protobuf:"bytes,1,rep,name=deliveries,proto3" json:"deliveries,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Deliveries, newest first.
+	Deliveries    []*Delivery `protobuf:"bytes,1,rep,name=deliveries,proto3" json:"deliveries,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1375,9 +1482,11 @@ func (x *DeliveriesResponse) GetDeliveries() []*Delivery {
 	return nil
 }
 
+// The renewed webhook.
 type RenewResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Hook  *Hook                  `protobuf:"bytes,1,opt,name=hook,proto3" json:"hook,omitempty"`
+	// The webhook after the renewal.
+	Hook *Hook `protobuf:"bytes,1,opt,name=hook,proto3" json:"hook,omitempty"`
 	// Human-readable renewal summary.
 	Said          string `protobuf:"bytes,2,opt,name=said,proto3" json:"said,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -1432,7 +1541,7 @@ var File_icebath_plugins_webhooks_v1_webhooks_proto protoreflect.FileDescriptor
 
 const file_icebath_plugins_webhooks_v1_webhooks_proto_rawDesc = "" +
 	"\n" +
-	"*icebath/plugins/webhooks/v1/webhooks.proto\x12\x1bicebath.plugins.webhooks.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"\xad\b\n" +
+	"*icebath/plugins/webhooks/v1/webhooks.proto\x12\x1bicebath.plugins.webhooks.v1\x1a\x1fgoogle/protobuf/timestamp.proto\x1a icebath/options/v1/options.proto\"\xd4\b\n" +
 	"\x04Hook\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12 \n" +
 	"\vdescription\x18\x02 \x01(\tR\vdescription\x12\x16\n" +
@@ -1451,8 +1560,8 @@ const file_icebath_plugins_webhooks_v1_webhooks_proto_rawDesc = "" +
 	"\btoolsets\x18\x0e \x03(\tR\btoolsets\x12\x1e\n" +
 	"\n" +
 	"restricted\x18\x0f \x01(\bR\n" +
-	"restricted\x12\x18\n" +
-	"\aenabled\x18\x10 \x01(\bR\aenabled\x12\x1a\n" +
+	"restricted\x12\x1a\n" +
+	"\bdisabled\x18\x10 \x01(\bR\bdisabled\x12\x1a\n" +
 	"\bunsigned\x18\x11 \x01(\bR\bunsigned\x124\n" +
 	"\acreated\x18\x12 \x01(\v2\x1a.google.protobuf.TimestampR\acreated\x12\x10\n" +
 	"\x03url\x18\x13 \x01(\tR\x03url\x12\x1d\n" +
@@ -1473,7 +1582,8 @@ const file_icebath_plugins_webhooks_v1_webhooks_proto_rawDesc = "" +
 	"\bwritable\x18! \x03(\tR\bwritable\x12\x16\n" +
 	"\x06mirror\x18\" \x01(\bR\x06mirror\x12\x1a\n" +
 	"\brevision\x18# \x01(\tR\brevision\x12\x14\n" +
-	"\x05agent\x18$ \x01(\tR\x05agent\"\x82\x01\n" +
+	"\x05agent\x18$ \x01(\tR\x05agent\x12#\n" +
+	"\rdeliver_shown\x18% \x01(\tR\fdeliverShown\"\x82\x01\n" +
 	"\x06Scheme\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x14\n" +
 	"\x05title\x18\x02 \x01(\tR\x05title\x12\x14\n" +
@@ -1481,12 +1591,14 @@ const file_icebath_plugins_webhooks_v1_webhooks_proto_rawDesc = "" +
 	"\awritten\x18\x04 \x01(\bR\awritten\x12\x1e\n" +
 	"\n" +
 	"replayable\x18\x05 \x01(\bR\n" +
-	"replayable\"^\n" +
+	"replayable\"\x90\x01\n" +
 	"\x04Kind\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x14\n" +
 	"\x05title\x18\x02 \x01(\tR\x05title\x12\x14\n" +
 	"\x05about\x18\x03 \x01(\tR\x05about\x12\x16\n" +
-	"\x06posted\x18\x04 \x01(\bR\x06posted\"\xb6\x01\n" +
+	"\x06posted\x18\x04 \x01(\bR\x06posted\x12\x18\n" +
+	"\achanges\x18\x05 \x03(\tR\achanges\x12\x16\n" +
+	"\x06renews\x18\x06 \x01(\bR\x06renews\"\xb6\x01\n" +
 	"\bListener\x12\x18\n" +
 	"\aenabled\x18\x01 \x01(\bR\aenabled\x12\x1c\n" +
 	"\tlistening\x18\x02 \x01(\bR\tlistening\x12\x12\n" +
@@ -1506,25 +1618,31 @@ const file_icebath_plugins_webhooks_v1_webhooks_proto_rawDesc = "" +
 	"\blistener\x18\x02 \x01(\v2%.icebath.plugins.webhooks.v1.ListenerR\blistener\x124\n" +
 	"\x04jobs\x18\x03 \x03(\v2 .icebath.plugins.webhooks.v1.JobR\x04jobs\x127\n" +
 	"\x05kinds\x18\x04 \x03(\v2!.icebath.plugins.webhooks.v1.KindR\x05kinds\x12=\n" +
-	"\aschemes\x18\x05 \x03(\v2#.icebath.plugins.webhooks.v1.SchemeR\aschemes\"\xae\x01\n" +
+	"\aschemes\x18\x05 \x03(\v2#.icebath.plugins.webhooks.v1.SchemeR\aschemes\"\xcd\x01\n" +
 	"\vSaveRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x1a\n" +
 	"\boriginal\x18\x02 \x01(\tR\boriginal\x125\n" +
 	"\x04hook\x18\x03 \x01(\v2!.icebath.plugins.webhooks.v1.HookR\x04hook\x12\x16\n" +
 	"\x06secret\x18\x04 \x01(\tR\x06secret\x12\x1a\n" +
-	"\brevision\x18\x05 \x01(\tR\brevision\"]\n" +
+	"\brevision\x18\x05 \x01(\tR\brevision\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x06 \x01(\tR\trequestId\"]\n" +
 	"\fSaveResponse\x125\n" +
 	"\x04hook\x18\x01 \x01(\v2!.icebath.plugins.webhooks.v1.HookR\x04hook\x12\x16\n" +
-	"\x06secret\x18\x02 \x01(\tR\x06secret\";\n" +
+	"\x06secret\x18\x02 \x01(\tR\x06secret\"Z\n" +
 	"\vNameRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x12\n" +
-	"\x04name\x18\x02 \x01(\tR\x04name\"\x10\n" +
-	"\x0eRemoveResponse\"k\n" +
+	"\x04name\x18\x02 \x01(\tR\x04name\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x03 \x01(\tR\trequestId\"\x10\n" +
+	"\x0eRemoveResponse\"\x8a\x01\n" +
 	"\vTestRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x18\n" +
 	"\apayload\x18\x03 \x01(\tR\apayload\x12\x14\n" +
-	"\x05event\x18\x04 \x01(\tR\x05event\"R\n" +
+	"\x05event\x18\x04 \x01(\tR\x05event\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x05 \x01(\tR\trequestId\"R\n" +
 	"\fTestResponse\x12\x16\n" +
 	"\x06status\x18\x01 \x01(\x05R\x06status\x12\x16\n" +
 	"\x06answer\x18\x02 \x01(\tR\x06answer\x12\x12\n" +
@@ -1550,16 +1668,18 @@ const file_icebath_plugins_webhooks_v1_webhooks_proto_rawDesc = "" +
 	"deliveries\"Z\n" +
 	"\rRenewResponse\x125\n" +
 	"\x04hook\x18\x01 \x01(\v2!.icebath.plugins.webhooks.v1.HookR\x04hook\x12\x12\n" +
-	"\x04said\x18\x02 \x01(\tR\x04said2\xb6\x05\n" +
-	"\x0fWebhooksService\x12[\n" +
-	"\x04List\x12(.icebath.plugins.webhooks.v1.ListRequest\x1a).icebath.plugins.webhooks.v1.ListResponse\x12[\n" +
-	"\x04Save\x12(.icebath.plugins.webhooks.v1.SaveRequest\x1a).icebath.plugins.webhooks.v1.SaveResponse\x12_\n" +
-	"\x06Remove\x12(.icebath.plugins.webhooks.v1.NameRequest\x1a+.icebath.plugins.webhooks.v1.RemoveResponse\x12]\n" +
-	"\x06Rotate\x12(.icebath.plugins.webhooks.v1.NameRequest\x1a).icebath.plugins.webhooks.v1.SaveResponse\x12[\n" +
-	"\x04Test\x12(.icebath.plugins.webhooks.v1.TestRequest\x1a).icebath.plugins.webhooks.v1.TestResponse\x12m\n" +
+	"\x04said\x18\x02 \x01(\tR\x04said2\xc5\a\n" +
+	"\x0fWebhooksService\x12`\n" +
+	"\x04List\x12(.icebath.plugins.webhooks.v1.ListRequest\x1a).icebath.plugins.webhooks.v1.ListResponse\"\x03\x90\x02\x01\x12c\n" +
+	"\x05Watch\x12(.icebath.plugins.webhooks.v1.ListRequest\x1a).icebath.plugins.webhooks.v1.ListResponse\"\x03\x90\x02\x010\x01\x12y\n" +
+	"\x0fWatchDeliveries\x12..icebath.plugins.webhooks.v1.DeliveriesRequest\x1a/.icebath.plugins.webhooks.v1.DeliveriesResponse\"\x03\x90\x02\x010\x01\x12d\n" +
+	"\x04Save\x12(.icebath.plugins.webhooks.v1.SaveRequest\x1a).icebath.plugins.webhooks.v1.SaveResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12d\n" +
+	"\x06Remove\x12(.icebath.plugins.webhooks.v1.NameRequest\x1a+.icebath.plugins.webhooks.v1.RemoveResponse\"\x03\x90\x02\x02\x12b\n" +
+	"\x06Rotate\x12(.icebath.plugins.webhooks.v1.NameRequest\x1a).icebath.plugins.webhooks.v1.SaveResponse\"\x03\x90\x02\x02\x12d\n" +
+	"\x04Test\x12(.icebath.plugins.webhooks.v1.TestRequest\x1a).icebath.plugins.webhooks.v1.TestResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12r\n" +
 	"\n" +
-	"Deliveries\x12..icebath.plugins.webhooks.v1.DeliveriesRequest\x1a/.icebath.plugins.webhooks.v1.DeliveriesResponse\x12]\n" +
-	"\x05Renew\x12(.icebath.plugins.webhooks.v1.NameRequest\x1a*.icebath.plugins.webhooks.v1.RenewResponseB\x8f\x02\n" +
+	"Deliveries\x12..icebath.plugins.webhooks.v1.DeliveriesRequest\x1a/.icebath.plugins.webhooks.v1.DeliveriesResponse\"\x03\x90\x02\x01\x12f\n" +
+	"\x05Renew\x12(.icebath.plugins.webhooks.v1.NameRequest\x1a*.icebath.plugins.webhooks.v1.RenewResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02B\x8f\x02\n" +
 	"\x1fcom.icebath.plugins.webhooks.v1B\rWebhooksProtoP\x01ZNgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/webhooks/v1;webhooksv1\xa2\x02\x03IPW\xaa\x02\x1bIcebath.Plugins.Webhooks.V1\xca\x02\x1bIcebath\\Plugins\\Webhooks\\V1\xe2\x02'Icebath\\Plugins\\Webhooks\\V1\\GPBMetadata\xea\x02\x1eIcebath::Plugins::Webhooks::V1b\x06proto3"
 
 var (
@@ -1609,21 +1729,25 @@ var file_icebath_plugins_webhooks_v1_webhooks_proto_depIdxs = []int32{
 	13, // 10: icebath.plugins.webhooks.v1.DeliveriesResponse.deliveries:type_name -> icebath.plugins.webhooks.v1.Delivery
 	0,  // 11: icebath.plugins.webhooks.v1.RenewResponse.hook:type_name -> icebath.plugins.webhooks.v1.Hook
 	4,  // 12: icebath.plugins.webhooks.v1.WebhooksService.List:input_type -> icebath.plugins.webhooks.v1.ListRequest
-	7,  // 13: icebath.plugins.webhooks.v1.WebhooksService.Save:input_type -> icebath.plugins.webhooks.v1.SaveRequest
-	9,  // 14: icebath.plugins.webhooks.v1.WebhooksService.Remove:input_type -> icebath.plugins.webhooks.v1.NameRequest
-	9,  // 15: icebath.plugins.webhooks.v1.WebhooksService.Rotate:input_type -> icebath.plugins.webhooks.v1.NameRequest
-	11, // 16: icebath.plugins.webhooks.v1.WebhooksService.Test:input_type -> icebath.plugins.webhooks.v1.TestRequest
-	14, // 17: icebath.plugins.webhooks.v1.WebhooksService.Deliveries:input_type -> icebath.plugins.webhooks.v1.DeliveriesRequest
-	9,  // 18: icebath.plugins.webhooks.v1.WebhooksService.Renew:input_type -> icebath.plugins.webhooks.v1.NameRequest
-	6,  // 19: icebath.plugins.webhooks.v1.WebhooksService.List:output_type -> icebath.plugins.webhooks.v1.ListResponse
-	8,  // 20: icebath.plugins.webhooks.v1.WebhooksService.Save:output_type -> icebath.plugins.webhooks.v1.SaveResponse
-	10, // 21: icebath.plugins.webhooks.v1.WebhooksService.Remove:output_type -> icebath.plugins.webhooks.v1.RemoveResponse
-	8,  // 22: icebath.plugins.webhooks.v1.WebhooksService.Rotate:output_type -> icebath.plugins.webhooks.v1.SaveResponse
-	12, // 23: icebath.plugins.webhooks.v1.WebhooksService.Test:output_type -> icebath.plugins.webhooks.v1.TestResponse
-	15, // 24: icebath.plugins.webhooks.v1.WebhooksService.Deliveries:output_type -> icebath.plugins.webhooks.v1.DeliveriesResponse
-	16, // 25: icebath.plugins.webhooks.v1.WebhooksService.Renew:output_type -> icebath.plugins.webhooks.v1.RenewResponse
-	19, // [19:26] is the sub-list for method output_type
-	12, // [12:19] is the sub-list for method input_type
+	4,  // 13: icebath.plugins.webhooks.v1.WebhooksService.Watch:input_type -> icebath.plugins.webhooks.v1.ListRequest
+	14, // 14: icebath.plugins.webhooks.v1.WebhooksService.WatchDeliveries:input_type -> icebath.plugins.webhooks.v1.DeliveriesRequest
+	7,  // 15: icebath.plugins.webhooks.v1.WebhooksService.Save:input_type -> icebath.plugins.webhooks.v1.SaveRequest
+	9,  // 16: icebath.plugins.webhooks.v1.WebhooksService.Remove:input_type -> icebath.plugins.webhooks.v1.NameRequest
+	9,  // 17: icebath.plugins.webhooks.v1.WebhooksService.Rotate:input_type -> icebath.plugins.webhooks.v1.NameRequest
+	11, // 18: icebath.plugins.webhooks.v1.WebhooksService.Test:input_type -> icebath.plugins.webhooks.v1.TestRequest
+	14, // 19: icebath.plugins.webhooks.v1.WebhooksService.Deliveries:input_type -> icebath.plugins.webhooks.v1.DeliveriesRequest
+	9,  // 20: icebath.plugins.webhooks.v1.WebhooksService.Renew:input_type -> icebath.plugins.webhooks.v1.NameRequest
+	6,  // 21: icebath.plugins.webhooks.v1.WebhooksService.List:output_type -> icebath.plugins.webhooks.v1.ListResponse
+	6,  // 22: icebath.plugins.webhooks.v1.WebhooksService.Watch:output_type -> icebath.plugins.webhooks.v1.ListResponse
+	15, // 23: icebath.plugins.webhooks.v1.WebhooksService.WatchDeliveries:output_type -> icebath.plugins.webhooks.v1.DeliveriesResponse
+	8,  // 24: icebath.plugins.webhooks.v1.WebhooksService.Save:output_type -> icebath.plugins.webhooks.v1.SaveResponse
+	10, // 25: icebath.plugins.webhooks.v1.WebhooksService.Remove:output_type -> icebath.plugins.webhooks.v1.RemoveResponse
+	8,  // 26: icebath.plugins.webhooks.v1.WebhooksService.Rotate:output_type -> icebath.plugins.webhooks.v1.SaveResponse
+	12, // 27: icebath.plugins.webhooks.v1.WebhooksService.Test:output_type -> icebath.plugins.webhooks.v1.TestResponse
+	15, // 28: icebath.plugins.webhooks.v1.WebhooksService.Deliveries:output_type -> icebath.plugins.webhooks.v1.DeliveriesResponse
+	16, // 29: icebath.plugins.webhooks.v1.WebhooksService.Renew:output_type -> icebath.plugins.webhooks.v1.RenewResponse
+	21, // [21:30] is the sub-list for method output_type
+	12, // [12:21] is the sub-list for method input_type
 	12, // [12:12] is the sub-list for extension type_name
 	12, // [12:12] is the sub-list for extension extendee
 	0,  // [0:12] is the sub-list for field type_name

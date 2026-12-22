@@ -7,6 +7,7 @@
 package roomsv1
 
 import (
+	_ "github.com/nickheyer/icebath/v2/pkg/gen/icebath/options/v1"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	timestamppb "google.golang.org/protobuf/types/known/timestamppb"
@@ -22,23 +23,26 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
-// Participant seat in a room, backed by a local or remote profile.
+// Seat in a room, held by a local profile or a profile on a peer icebath.
 type Member struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Seat ID within the room; derived from handle if empty during creation.
+	// Seat ID within the room. Creation uses the handle when it is empty.
 	Id string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	// Local profile name, or empty for a remote peer member.
+	// Local profile answering in the seat, empty when the member is on a peer.
 	Profile string `protobuf:"bytes,2,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Mention handle (used with @); defaults to profile name if empty during creation.
+	// Handle for addressing the member after @. Creation uses the profile name when it is empty.
 	Handle string `protobuf:"bytes,3,opt,name=handle,proto3" json:"handle,omitempty"`
-	// Display name; defaults to handle if empty.
+	// Display name, or the handle when empty.
 	Name string `protobuf:"bytes,4,opt,name=name,proto3" json:"name,omitempty"`
-	// Remote peer configuration: peer name, remote profile (defaults to peer default), and remote installation ID.
-	Peer         string `protobuf:"bytes,5,opt,name=peer,proto3" json:"peer,omitempty"`
-	PeerProfile  string `protobuf:"bytes,6,opt,name=peer_profile,json=peerProfile,proto3" json:"peer_profile,omitempty"`
+	// Peer hosting the member, empty when the member is local.
+	Peer string `protobuf:"bytes,5,opt,name=peer,proto3" json:"peer,omitempty"`
+	// Profile on the peer, or empty to use the default profile there.
+	PeerProfile string `protobuf:"bytes,6,opt,name=peer_profile,json=peerProfile,proto3" json:"peer_profile,omitempty"`
+	// Peer installation ID, recorded at the seat grant.
 	Installation string `protobuf:"bytes,7,opt,name=installation,proto3" json:"installation,omitempty"`
-	// Remote member link status ("ready", "unavailable", or "reauthorize") and last error message.
-	Link          string `protobuf:"bytes,8,opt,name=link,proto3" json:"link,omitempty"`
+	// Link state for a member on a peer: "ready", "unavailable" (unreachable), or "reauthorize" (the seat needs a new grant).
+	Link string `protobuf:"bytes,8,opt,name=link,proto3" json:"link,omitempty"`
+	// Last link error in words, empty while the link works.
 	LinkError     string `protobuf:"bytes,9,opt,name=link_error,json=linkError,proto3" json:"link_error,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -137,33 +141,42 @@ func (x *Member) GetLinkError() string {
 	return ""
 }
 
+// A room and its summary.
 type Room struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Id      string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	Name    string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
-	Members []*Member              `protobuf:"bytes,3,rep,name=members,proto3" json:"members,omitempty"`
-	// Authoritative host installation ID and monotonically increasing epoch (1-based).
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Room ID.
+	Id string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	// Room name.
+	Name string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	// Members in seat order.
+	Members []*Member `protobuf:"bytes,3,rep,name=members,proto3" json:"members,omitempty"`
+	// Host installation ID.
 	Authority string `protobuf:"bytes,4,opt,name=authority,proto3" json:"authority,omitempty"`
-	Epoch     int64  `protobuf:"varint,5,opt,name=epoch,proto3" json:"epoch,omitempty"`
-	// Revision counter incremented on name, member, or status changes (1-based).
+	// Hosting epoch, 1 at creation and one more at each change of host.
+	Epoch int64 `protobuf:"varint,5,opt,name=epoch,proto3" json:"epoch,omitempty"`
+	// Room revision, 1 at creation and one more at each change in name, members, or room status.
 	Revision int64 `protobuf:"varint,6,opt,name=revision,proto3" json:"revision,omitempty"`
-	// Sequence number of the latest log event (0 if empty).
-	Latest  int64                  `protobuf:"varint,7,opt,name=latest,proto3" json:"latest,omitempty"`
+	// Sequence number of the latest room log event, or 0 with an empty log.
+	Latest int64 `protobuf:"varint,7,opt,name=latest,proto3" json:"latest,omitempty"`
+	// Creation time.
 	Created *timestamppb.Timestamp `protobuf:"bytes,8,opt,name=created,proto3" json:"created,omitempty"`
+	// Time of the latest room change.
 	Updated *timestamppb.Timestamp `protobuf:"bytes,9,opt,name=updated,proto3" json:"updated,omitempty"`
-	// Disband timestamp; unset while active.
+	// Disbanding time, unset while the room is live.
 	Disbanded *timestamppb.Timestamp `protobuf:"bytes,10,opt,name=disbanded,proto3" json:"disbanded,omitempty"`
-	// True if hosted by this icebath instance.
+	// True when this icebath hosts the room.
 	Here bool `protobuf:"varint,11,opt,name=here,proto3" json:"here,omitempty"`
-	// Summary status of room execution.
+	// Room work status.
 	Status *Status `protobuf:"bytes,12,opt,name=status,proto3" json:"status,omitempty"`
-	// Replica metadata: true if mirrored from another host, host display name, and last sync timestamp.
-	Replica bool                   `protobuf:"varint,13,opt,name=replica,proto3" json:"replica,omitempty"`
-	Home    string                 `protobuf:"bytes,14,opt,name=home,proto3" json:"home,omitempty"`
-	Synced  *timestamppb.Timestamp `protobuf:"bytes,15,opt,name=synced,proto3" json:"synced,omitempty"`
-	// Number of local mutations queued for delivery to the authoritative host.
+	// True for a copy of a room another icebath hosts and shares with this icebath.
+	Replica bool `protobuf:"varint,13,opt,name=replica,proto3" json:"replica,omitempty"`
+	// Host name for a copied room.
+	Home string `protobuf:"bytes,14,opt,name=home,proto3" json:"home,omitempty"`
+	// Time of the latest sync with the host for a copied room.
+	Synced *timestamppb.Timestamp `protobuf:"bytes,15,opt,name=synced,proto3" json:"synced,omitempty"`
+	// Changes to a copied room made here and waiting for delivery to its host.
 	Queued int32 `protobuf:"varint,16,opt,name=queued,proto3" json:"queued,omitempty"`
-	// Active peer shares for a locally hosted room.
+	// Peers with a copy of a room hosted here.
 	Shares        []*Share `protobuf:"bytes,17,rep,name=shares,proto3" json:"shares,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -318,18 +331,20 @@ func (x *Room) GetShares() []*Share {
 	return nil
 }
 
-// Replication target for a locally hosted room.
+// Peer with a copy of a room hosted here.
 type Share struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Target peer name and the local profile that shared the room.
-	Peer    string `protobuf:"bytes,1,opt,name=peer,proto3" json:"peer,omitempty"`
+	// Peer name.
+	Peer string `protobuf:"bytes,1,opt,name=peer,proto3" json:"peer,omitempty"`
+	// Local profile that shared the room.
 	Profile string `protobuf:"bytes,2,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Sequence number of the latest event replicated to this peer.
+	// Sequence number of the latest event sent to the peer.
 	Pushed int64 `protobuf:"varint,3,opt,name=pushed,proto3" json:"pushed,omitempty"`
-	// True if pending deletion on the peer before removing the share record.
+	// True while the peer copy waits for removal.
 	Removing bool `protobuf:"varint,4,opt,name=removing,proto3" json:"removing,omitempty"`
-	// Last sync error message, or empty on success.
-	Error         string                 `protobuf:"bytes,5,opt,name=error,proto3" json:"error,omitempty"`
+	// Last sync error in words, empty after a successful sync.
+	Error string `protobuf:"bytes,5,opt,name=error,proto3" json:"error,omitempty"`
+	// Time of the latest sync with the peer.
 	Synced        *timestamppb.Timestamp `protobuf:"bytes,6,opt,name=synced,proto3" json:"synced,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -407,15 +422,18 @@ func (x *Share) GetSynced() *timestamppb.Timestamp {
 	return nil
 }
 
-// Remote icebath peer available for room sharing or remote membership.
+// A peer icebath for room sharing and remote members.
 type Peer struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Name  string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
-	Url   string                 `protobuf:"bytes,2,opt,name=url,proto3" json:"url,omitempty"`
-	// Remote profile name, or empty for the server default.
+	// Peer name.
+	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	// Peer address.
+	Url string `protobuf:"bytes,2,opt,name=url,proto3" json:"url,omitempty"`
+	// Profile on the peer for requests, or empty to use the default profile there.
 	Profile string `protobuf:"bytes,3,opt,name=profile,proto3" json:"profile,omitempty"`
-	Note    string `protobuf:"bytes,4,opt,name=note,proto3" json:"note,omitempty"`
-	// True if an API key is configured for this peer.
+	// Note about the peer.
+	Note string `protobuf:"bytes,4,opt,name=note,proto3" json:"note,omitempty"`
+	// True when a stored API key exists for the peer. Sharing and remote seats need that key.
 	Keyed         bool `protobuf:"varint,5,opt,name=keyed,proto3" json:"keyed,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -486,12 +504,14 @@ func (x *Peer) GetKeyed() bool {
 	return false
 }
 
-// Authority tenure record for a room epoch.
+// Epoch during which one icebath hosted a room.
 type Span struct {
-	state     protoimpl.MessageState `protogen:"open.v1"`
-	Authority string                 `protobuf:"bytes,1,opt,name=authority,proto3" json:"authority,omitempty"`
-	Epoch     int64                  `protobuf:"varint,2,opt,name=epoch,proto3" json:"epoch,omitempty"`
-	// Starting log sequence number for this epoch.
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Host installation ID.
+	Authority string `protobuf:"bytes,1,opt,name=authority,proto3" json:"authority,omitempty"`
+	// Hosting epoch.
+	Epoch int64 `protobuf:"varint,2,opt,name=epoch,proto3" json:"epoch,omitempty"`
+	// Sequence number of the first log event in the epoch.
 	From          int64 `protobuf:"varint,3,opt,name=from,proto3" json:"from,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -548,25 +568,33 @@ func (x *Span) GetFrom() int64 {
 	return 0
 }
 
-// Snapshot of active host execution state during an epoch.
+// Room work reported by one host during an epoch.
 type Evidence struct {
-	state     protoimpl.MessageState `protogen:"open.v1"`
-	Authority string                 `protobuf:"bytes,1,opt,name=authority,proto3" json:"authority,omitempty"`
-	Epoch     int64                  `protobuf:"varint,2,opt,name=epoch,proto3" json:"epoch,omitempty"`
-	// Room revision, latest processed log sequence number, and capture timestamp.
-	Revision int64                  `protobuf:"varint,3,opt,name=revision,proto3" json:"revision,omitempty"`
-	Through  int64                  `protobuf:"varint,4,opt,name=through,proto3" json:"through,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Host installation ID.
+	Authority string `protobuf:"bytes,1,opt,name=authority,proto3" json:"authority,omitempty"`
+	// Hosting epoch.
+	Epoch int64 `protobuf:"varint,2,opt,name=epoch,proto3" json:"epoch,omitempty"`
+	// Room revision at the report.
+	Revision int64 `protobuf:"varint,3,opt,name=revision,proto3" json:"revision,omitempty"`
+	// Sequence number of the newest log event processed by the host.
+	Through int64 `protobuf:"varint,4,opt,name=through,proto3" json:"through,omitempty"`
+	// Report time.
 	Captured *timestamppb.Timestamp `protobuf:"bytes,5,opt,name=captured,proto3" json:"captured,omitempty"`
-	// Reason if the snapshot is incomplete, or empty if complete.
+	// Code for an incomplete report ("too_much_work", "tasks_missing", or "unreadable_work"), empty with a complete report.
 	Partial string `protobuf:"bytes,6,opt,name=partial,proto3" json:"partial,omitempty"`
-	// In-flight or unresolved tasks and associated remote peer runs.
+	// Unfinished or unresolved replies at the host.
 	Tasks []*EvidenceTask `protobuf:"bytes,7,rep,name=tasks,proto3" json:"tasks,omitempty"`
-	Runs  []*EvidenceRun  `protobuf:"bytes,8,rep,name=runs,proto3" json:"runs,omitempty"`
-	// Sequence number and ID of the most recent stop request (0 if none).
-	StopSeq int64  `protobuf:"varint,9,opt,name=stop_seq,json=stopSeq,proto3" json:"stop_seq,omitempty"`
-	Stop    string `protobuf:"bytes,10,opt,name=stop,proto3" json:"stop,omitempty"`
-	// Limitations explaining omitted data in this record.
-	Limits        []string `protobuf:"bytes,11,rep,name=limits,proto3" json:"limits,omitempty"`
+	// Member runs on peer icebaths started by the host for those replies.
+	Runs []*EvidenceRun `protobuf:"bytes,8,rep,name=runs,proto3" json:"runs,omitempty"`
+	// Sequence number of the latest stop request, or 0 without one.
+	StopSeq int64 `protobuf:"varint,9,opt,name=stop_seq,json=stopSeq,proto3" json:"stop_seq,omitempty"`
+	// Latest stop request ID.
+	Stop string `protobuf:"bytes,10,opt,name=stop,proto3" json:"stop,omitempty"`
+	// Sentences about data the report leaves out.
+	Limits []string `protobuf:"bytes,11,rep,name=limits,proto3" json:"limits,omitempty"`
+	// Sentences about an incomplete report, empty with a complete report.
+	PartialWords  string `protobuf:"bytes,12,opt,name=partial_words,json=partialWords,proto3" json:"partial_words,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -678,15 +706,28 @@ func (x *Evidence) GetLimits() []string {
 	return nil
 }
 
+func (x *Evidence) GetPartialWords() string {
+	if x != nil {
+		return x.PartialWords
+	}
+	return ""
+}
+
+// Reply listed in a host report.
 type EvidenceTask struct {
-	state  protoimpl.MessageState `protogen:"open.v1"`
-	Task   string                 `protobuf:"bytes,1,opt,name=task,proto3" json:"task,omitempty"`
-	Member string                 `protobuf:"bytes,2,opt,name=member,proto3" json:"member,omitempty"`
-	// Executing profile (local or remote).
-	Answers       string `protobuf:"bytes,3,opt,name=answers,proto3" json:"answers,omitempty"`
-	Status        string `protobuf:"bytes,4,opt,name=status,proto3" json:"status,omitempty"`
-	Generation    int64  `protobuf:"varint,5,opt,name=generation,proto3" json:"generation,omitempty"`
-	Source        int64  `protobuf:"varint,6,opt,name=source,proto3" json:"source,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Task ID.
+	Task string `protobuf:"bytes,1,opt,name=task,proto3" json:"task,omitempty"`
+	// Member ID.
+	Member string `protobuf:"bytes,2,opt,name=member,proto3" json:"member,omitempty"`
+	// Answering profile, local or on a peer.
+	Answers string `protobuf:"bytes,3,opt,name=answers,proto3" json:"answers,omitempty"`
+	// Task status, with the values of Task.status.
+	Status string `protobuf:"bytes,4,opt,name=status,proto3" json:"status,omitempty"`
+	// Attempt number.
+	Generation int64 `protobuf:"varint,5,opt,name=generation,proto3" json:"generation,omitempty"`
+	// Sequence number of the answered message.
+	Source        int64 `protobuf:"varint,6,opt,name=source,proto3" json:"source,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -763,14 +804,21 @@ func (x *EvidenceTask) GetSource() int64 {
 	return 0
 }
 
+// Member run on a peer icebath listed in a host report.
 type EvidenceRun struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Task          string                 `protobuf:"bytes,1,opt,name=task,proto3" json:"task,omitempty"`
-	Generation    int64                  `protobuf:"varint,2,opt,name=generation,proto3" json:"generation,omitempty"`
-	Member        string                 `protobuf:"bytes,3,opt,name=member,proto3" json:"member,omitempty"`
-	Installation  string                 `protobuf:"bytes,4,opt,name=installation,proto3" json:"installation,omitempty"`
-	Profile       string                 `protobuf:"bytes,5,opt,name=profile,proto3" json:"profile,omitempty"`
-	Run           string                 `protobuf:"bytes,6,opt,name=run,proto3" json:"run,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Task ID.
+	Task string `protobuf:"bytes,1,opt,name=task,proto3" json:"task,omitempty"`
+	// Attempt number.
+	Generation int64 `protobuf:"varint,2,opt,name=generation,proto3" json:"generation,omitempty"`
+	// Member ID.
+	Member string `protobuf:"bytes,3,opt,name=member,proto3" json:"member,omitempty"`
+	// Running peer installation ID.
+	Installation string `protobuf:"bytes,4,opt,name=installation,proto3" json:"installation,omitempty"`
+	// Profile on the peer.
+	Profile string `protobuf:"bytes,5,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Run ID on the peer.
+	Run           string `protobuf:"bytes,6,opt,name=run,proto3" json:"run,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -847,16 +895,19 @@ func (x *EvidenceRun) GetRun() string {
 	return ""
 }
 
-// Outbound mutation queued on a replica for delivery to the authoritative host.
+// Change to a copied room made here and queued for its host.
 type Queued struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Id    string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	// Operation type: "send", "rename", "stop", "continue", "approve", "retry", "discard", "disband", "fetch", "configure", or
-	// "members".
-	Op     string                 `protobuf:"bytes,2,opt,name=op,proto3" json:"op,omitempty"`
+	// Change ID.
+	Id string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	// Change kind: "send", "rename", "stop", "continue", "approve", "retry", "discard", "disband", "fetch", "configure", or "members".
+	Op string `protobuf:"bytes,2,opt,name=op,proto3" json:"op,omitempty"`
+	// Queue time.
 	Queued *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=queued,proto3" json:"queued,omitempty"`
-	// Rejection error from the host, or empty while pending.
-	Error         string `protobuf:"bytes,4,opt,name=error,proto3" json:"error,omitempty"`
+	// Host refusal in words, empty while the change waits.
+	Error string `protobuf:"bytes,4,opt,name=error,proto3" json:"error,omitempty"`
+	// Change kind as a phrase in the caller's language, such as "A rename".
+	OpWords       string `protobuf:"bytes,5,opt,name=op_words,json=opWords,proto3" json:"op_words,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -919,39 +970,58 @@ func (x *Queued) GetError() string {
 	return ""
 }
 
-// Pending, active, or completed member reply task.
+func (x *Queued) GetOpWords() string {
+	if x != nil {
+		return x.OpWords
+	}
+	return ""
+}
+
+// Member reply, queued, running, or ended.
 type Task struct {
-	state  protoimpl.MessageState `protogen:"open.v1"`
-	Id     string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	Room   string                 `protobuf:"bytes,2,opt,name=room,proto3" json:"room,omitempty"`
-	Thread string                 `protobuf:"bytes,3,opt,name=thread,proto3" json:"thread,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Task ID.
+	Id string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	// Room ID.
+	Room string `protobuf:"bytes,2,opt,name=room,proto3" json:"room,omitempty"`
+	// Reply thread.
+	Thread string `protobuf:"bytes,3,opt,name=thread,proto3" json:"thread,omitempty"`
 	// Reply ID within its thread.
-	Turn   string `protobuf:"bytes,4,opt,name=turn,proto3" json:"turn,omitempty"`
+	Turn string `protobuf:"bytes,4,opt,name=turn,proto3" json:"turn,omitempty"`
+	// Member ID.
 	Member string `protobuf:"bytes,5,opt,name=member,proto3" json:"member,omitempty"`
-	// Task state: "queued", "running", "stopping", "indeterminate", "deferred", "settled", "failed", or "cancelled".
+	// Reply status: "queued", "running", "stopping", "indeterminate" (unknown outcome), "deferred", "settled", "failed", or "cancelled".
 	Status string `protobuf:"bytes,6,opt,name=status,proto3" json:"status,omitempty"`
-	// Attempt counter and cancellation count used as fencing tokens for Retry and Discard.
+	// Attempt number. Retry and Discard take it with cancels as a fencing token.
 	Generation int64 `protobuf:"varint,7,opt,name=generation,proto3" json:"generation,omitempty"`
-	Cancels    int64 `protobuf:"varint,8,opt,name=cancels,proto3" json:"cancels,omitempty"`
-	// Log sequence number of the triggering user message.
-	Source  int64                  `protobuf:"varint,9,opt,name=source,proto3" json:"source,omitempty"`
+	// Cancellation count. Retry and Discard take it with generation as a fencing token.
+	Cancels int64 `protobuf:"varint,8,opt,name=cancels,proto3" json:"cancels,omitempty"`
+	// Sequence number of the answered message.
+	Source int64 `protobuf:"varint,9,opt,name=source,proto3" json:"source,omitempty"`
+	// Queue time.
 	Created *timestamppb.Timestamp `protobuf:"bytes,10,opt,name=created,proto3" json:"created,omitempty"`
+	// Time of the latest reply change.
 	Updated *timestamppb.Timestamp `protobuf:"bytes,11,opt,name=updated,proto3" json:"updated,omitempty"`
-	// Execution timestamps (start, completion/deferral, and loss detection); unset if not applicable.
+	// Start time of the current attempt, unset before the start.
 	Started *timestamppb.Timestamp `protobuf:"bytes,12,opt,name=started,proto3" json:"started,omitempty"`
-	Ended   *timestamppb.Timestamp `protobuf:"bytes,13,opt,name=ended,proto3" json:"ended,omitempty"`
-	Lost    *timestamppb.Timestamp `protobuf:"bytes,14,opt,name=lost,proto3" json:"lost,omitempty"`
-	// Deferral/failure reason category and detailed error message.
+	// End or deferral time, unset before either.
+	Ended *timestamppb.Timestamp `protobuf:"bytes,13,opt,name=ended,proto3" json:"ended,omitempty"`
+	// Loss time for an unknown outcome, unset otherwise.
+	Lost *timestamppb.Timestamp `protobuf:"bytes,14,opt,name=lost,proto3" json:"lost,omitempty"`
+	// Failure or deferral reason, as a reason code or in words.
 	Reason string `protobuf:"bytes,15,opt,name=reason,proto3" json:"reason,omitempty"`
-	Error  string `protobuf:"bytes,16,opt,name=error,proto3" json:"error,omitempty"`
-	// True if the user can retry this task.
+	// Failure error in words.
+	Error string `protobuf:"bytes,16,opt,name=error,proto3" json:"error,omitempty"`
+	// True when Retry can run the reply again.
 	Retryable bool `protobuf:"varint,17,opt,name=retryable,proto3" json:"retryable,omitempty"`
-	// Discussion round the reply belongs to (0-based).
+	// Discussion round, from 0.
 	Round int32 `protobuf:"varint,18,opt,name=round,proto3" json:"round,omitempty"`
-	// Tool the member is running now, or empty; known only on the icebath running the reply.
+	// Running tool name, or empty. Only the icebath running the reply knows it.
 	Tool string `protobuf:"bytes,19,opt,name=tool,proto3" json:"tool,omitempty"`
-	// Time of the reply's latest progress, unset until it reports any.
-	Progressed    *timestamppb.Timestamp `protobuf:"bytes,20,opt,name=progressed,proto3" json:"progressed,omitempty"`
+	// Time of the latest reply progress, unset before any progress.
+	Progressed *timestamppb.Timestamp `protobuf:"bytes,20,opt,name=progressed,proto3" json:"progressed,omitempty"`
+	// Failure or deferral reason in sentences, empty without a reason.
+	ReasonWords   string `protobuf:"bytes,21,opt,name=reason_words,json=reasonWords,proto3" json:"reason_words,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1126,24 +1196,37 @@ func (x *Task) GetProgressed() *timestamppb.Timestamp {
 	return nil
 }
 
-// Pending approval prompt blocking a member's reply.
+func (x *Task) GetReasonWords() string {
+	if x != nil {
+		return x.ReasonWords
+	}
+	return ""
+}
+
+// Approval prompt holding up a member reply.
 type Approval struct {
-	state  protoimpl.MessageState `protogen:"open.v1"`
-	Member string                 `protobuf:"bytes,1,opt,name=member,proto3" json:"member,omitempty"`
-	// Originating task ID, generation, and approval request ID passed to Approve.
-	Task       string `protobuf:"bytes,2,opt,name=task,proto3" json:"task,omitempty"`
-	Generation int64  `protobuf:"varint,3,opt,name=generation,proto3" json:"generation,omitempty"`
-	Request    string `protobuf:"bytes,4,opt,name=request,proto3" json:"request,omitempty"`
-	// Command or action details, risk classification reason, and prompt title.
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Member ID.
+	Member string `protobuf:"bytes,1,opt,name=member,proto3" json:"member,omitempty"`
+	// Reply task ID, for Approve.
+	Task string `protobuf:"bytes,2,opt,name=task,proto3" json:"task,omitempty"`
+	// Reply attempt number, for Approve.
+	Generation int64 `protobuf:"varint,3,opt,name=generation,proto3" json:"generation,omitempty"`
+	// Approval request ID, for Approve.
+	Request string `protobuf:"bytes,4,opt,name=request,proto3" json:"request,omitempty"`
+	// Requested command.
 	Command string `protobuf:"bytes,5,opt,name=command,proto3" json:"command,omitempty"`
-	Reason  string `protobuf:"bytes,6,opt,name=reason,proto3" json:"reason,omitempty"`
-	Title   string `protobuf:"bytes,7,opt,name=title,proto3" json:"title,omitempty"`
-	// Valid response choices.
-	Choices []string               `protobuf:"bytes,8,rep,name=choices,proto3" json:"choices,omitempty"`
-	Asked   *timestamppb.Timestamp `protobuf:"bytes,9,opt,name=asked,proto3" json:"asked,omitempty"`
-	// Expiration timestamp; unset if there is no deadline.
+	// Approval reason in words.
+	Reason string `protobuf:"bytes,6,opt,name=reason,proto3" json:"reason,omitempty"`
+	// Prompt title.
+	Title string `protobuf:"bytes,7,opt,name=title,proto3" json:"title,omitempty"`
+	// Accepted choices for Approve.
+	Choices []string `protobuf:"bytes,8,rep,name=choices,proto3" json:"choices,omitempty"`
+	// Request time.
+	Asked *timestamppb.Timestamp `protobuf:"bytes,9,opt,name=asked,proto3" json:"asked,omitempty"`
+	// Prompt deadline, unset without one.
 	Deadline *timestamppb.Timestamp `protobuf:"bytes,10,opt,name=deadline,proto3" json:"deadline,omitempty"`
-	// Submitted choice awaiting pickup by the reply task, or empty while pending.
+	// Given choice the reply has not picked up yet, empty while the prompt waits.
 	Choice        string `protobuf:"bytes,11,opt,name=choice,proto3" json:"choice,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1256,24 +1339,29 @@ func (x *Approval) GetChoice() string {
 	return ""
 }
 
-// Deferred task or stalled room preparation awaiting user action.
+// Deferred reply, reply with an unknown outcome, or stalled room preparation waiting for the user.
 type Pending struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Target task ID, or "prepare:<seq>" for a stalled room preparation step.
+	// Task ID, or "prepare:<seq>" for a stalled room preparation.
 	Task string `protobuf:"bytes,1,opt,name=task,proto3" json:"task,omitempty"`
-	// Target member ID, or empty for room preparation.
+	// Member ID, empty for room preparation.
 	Member string `protobuf:"bytes,2,opt,name=member,proto3" json:"member,omitempty"`
-	// Status: "deferred", "indeterminate", or "stalled".
+	// Item status: "deferred", "indeterminate", or "stalled".
 	Status string `protobuf:"bytes,3,opt,name=status,proto3" json:"status,omitempty"`
-	// Wait reason.
+	// Wait reason, as a reason code or in words.
 	Reason string `protobuf:"bytes,4,opt,name=reason,proto3" json:"reason,omitempty"`
-	// Supported resolution actions (Retry and/or Discard).
-	Retry   bool `protobuf:"varint,5,opt,name=retry,proto3" json:"retry,omitempty"`
+	// True when Retry accepts the item.
+	Retry bool `protobuf:"varint,5,opt,name=retry,proto3" json:"retry,omitempty"`
+	// True when Discard accepts the item.
 	Discard bool `protobuf:"varint,6,opt,name=discard,proto3" json:"discard,omitempty"`
-	// Fencing tokens for Retry and Discard.
-	Generation    int64                  `protobuf:"varint,7,opt,name=generation,proto3" json:"generation,omitempty"`
-	Cancels       int64                  `protobuf:"varint,8,opt,name=cancels,proto3" json:"cancels,omitempty"`
-	Since         *timestamppb.Timestamp `protobuf:"bytes,9,opt,name=since,proto3" json:"since,omitempty"`
+	// Attempt number, a fencing token for Retry and Discard.
+	Generation int64 `protobuf:"varint,7,opt,name=generation,proto3" json:"generation,omitempty"`
+	// Cancellation count, a fencing token for Retry and Discard.
+	Cancels int64 `protobuf:"varint,8,opt,name=cancels,proto3" json:"cancels,omitempty"`
+	// Start of the wait.
+	Since *timestamppb.Timestamp `protobuf:"bytes,9,opt,name=since,proto3" json:"since,omitempty"`
+	// Wait reason in sentences, empty without a reason.
+	ReasonWords   string `protobuf:"bytes,10,opt,name=reason_words,json=reasonWords,proto3" json:"reason_words,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1371,16 +1459,25 @@ func (x *Pending) GetSince() *timestamppb.Timestamp {
 	return nil
 }
 
-// Continuation state for a discussion paused at its round or message limit.
+func (x *Pending) GetReasonWords() string {
+	if x != nil {
+		return x.ReasonWords
+	}
+	return ""
+}
+
+// Discussion paused at its round or reply limit.
 type Pause struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Discussion ID passed to Continue and its thread ID.
+	// Discussion ID, for Continue.
 	Discussion string `protobuf:"bytes,1,opt,name=discussion,proto3" json:"discussion,omitempty"`
-	Thread     string `protobuf:"bytes,2,opt,name=thread,proto3" json:"thread,omitempty"`
-	// Number of continuations already granted and maximum allowed.
+	// Discussion thread.
+	Thread string `protobuf:"bytes,2,opt,name=thread,proto3" json:"thread,omitempty"`
+	// Continuations already granted.
 	Grants int32 `protobuf:"varint,3,opt,name=grants,proto3" json:"grants,omitempty"`
-	Most   int32 `protobuf:"varint,4,opt,name=most,proto3" json:"most,omitempty"`
-	// True if currently paused at the limit with no subsequent stop or replacement.
+	// Continuation limit for one discussion.
+	Most int32 `protobuf:"varint,4,opt,name=most,proto3" json:"most,omitempty"`
+	// True while the discussion waits at its limit with no later stop or message.
 	Paused        bool `protobuf:"varint,5,opt,name=paused,proto3" json:"paused,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1451,28 +1548,31 @@ func (x *Pause) GetPaused() bool {
 	return false
 }
 
-// Execution summary of a room.
+// Room work status.
 type Status struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// True if an instance is actively executing replies for this room.
+	// True while an icebath runs room replies.
 	Running bool `protobuf:"varint,1,opt,name=running,proto3" json:"running,omitempty"`
-	// True if at least one member reply is active or queued.
+	// True while some reply runs or waits in the queue.
 	Working bool `protobuf:"varint,2,opt,name=working,proto3" json:"working,omitempty"`
-	// True if subsequent turns are blocked by an indeterminate or stopping reply.
+	// True while a stopping reply or a reply with an unknown outcome holds up the next replies.
 	Blocked bool `protobuf:"varint,3,opt,name=blocked,proto3" json:"blocked,omitempty"`
-	// True if room preparation failed repeatedly and is paused until user intervention.
+	// True after repeated room preparation failures, until a Retry.
 	Stalled bool `protobuf:"varint,4,opt,name=stalled,proto3" json:"stalled,omitempty"`
-	// Count of pending user actions (approvals and retryable/discardable items).
+	// Approval prompts and pending items waiting for the user.
 	Waiting int32 `protobuf:"varint,5,opt,name=waiting,proto3" json:"waiting,omitempty"`
-	// Task counts grouped by status.
+	// Reply count per status.
 	Counts map[string]int32 `protobuf:"bytes,6,rep,name=counts,proto3" json:"counts,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"varint,2,opt,name=value"`
-	// Last preparation error, or empty if healthy.
+	// Last room preparation error in words, empty while preparation works.
 	Error string `protobuf:"bytes,7,opt,name=error,proto3" json:"error,omitempty"`
-	// Unfinished tasks, pending approvals, and pending items in execution order (omitted in List responses).
-	Tasks         []*Task     `protobuf:"bytes,8,rep,name=tasks,proto3" json:"tasks,omitempty"`
-	Approvals     []*Approval `protobuf:"bytes,9,rep,name=approvals,proto3" json:"approvals,omitempty"`
-	Pending       []*Pending  `protobuf:"bytes,10,rep,name=pending,proto3" json:"pending,omitempty"`
-	Pause         *Pause      `protobuf:"bytes,11,opt,name=pause,proto3" json:"pause,omitempty"`
+	// Unfinished replies in run order, empty in List and Watch summaries.
+	Tasks []*Task `protobuf:"bytes,8,rep,name=tasks,proto3" json:"tasks,omitempty"`
+	// Approval prompts, empty in List and Watch summaries.
+	Approvals []*Approval `protobuf:"bytes,9,rep,name=approvals,proto3" json:"approvals,omitempty"`
+	// Pending items, empty in List and Watch summaries.
+	Pending []*Pending `protobuf:"bytes,10,rep,name=pending,proto3" json:"pending,omitempty"`
+	// Latest paused discussion, unset in List and Watch summaries.
+	Pause         *Pause `protobuf:"bytes,11,opt,name=pause,proto3" json:"pause,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1584,15 +1684,16 @@ func (x *Status) GetPause() *Pause {
 	return nil
 }
 
-// Originator of a room event.
+// Room event author.
 type Actor struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Actor type: "user", "member", "host", or "system".
+	// Author kind: "user", "member", "host", or "system".
 	Kind string `protobuf:"bytes,1,opt,name=kind,proto3" json:"kind,omitempty"`
-	// Member ID, host installation ID, or "local" for the local user.
+	// Member ID, host installation ID, or "local" for the user here.
 	Id string `protobuf:"bytes,2,opt,name=id,proto3" json:"id,omitempty"`
-	// Display name and associated profile name.
-	Name          string `protobuf:"bytes,3,opt,name=name,proto3" json:"name,omitempty"`
+	// Display name.
+	Name string `protobuf:"bytes,3,opt,name=name,proto3" json:"name,omitempty"`
+	// Author profile.
 	Profile       string `protobuf:"bytes,4,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1656,16 +1757,18 @@ func (x *Actor) GetProfile() string {
 	return ""
 }
 
-// File attachment metadata in a room event.
+// File carried by a room message or reply.
 type File struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Room-assigned file ID from Upload.
+	// File ID from Upload.
 	Id string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	// File category: "image", "pdf", or "file".
+	// File kind: "image", "pdf", or "file".
 	Kind string `protobuf:"bytes,2,opt,name=kind,proto3" json:"kind,omitempty"`
+	// File name, a single path element.
 	Name string `protobuf:"bytes,3,opt,name=name,proto3" json:"name,omitempty"`
-	Size int64  `protobuf:"varint,4,opt,name=size,proto3" json:"size,omitempty"`
-	// MIME media type (e.g., "image/png").
+	// Size in bytes.
+	Size int64 `protobuf:"varint,4,opt,name=size,proto3" json:"size,omitempty"`
+	// Media type taken from the content by the server, such as "image/png".
 	Mime          string `protobuf:"bytes,5,opt,name=mime,proto3" json:"mime,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1736,18 +1839,232 @@ func (x *File) GetMime() string {
 	return ""
 }
 
-// Position of a reply within a room discussion.
+// Uploaded file waiting for a message.
+type Upload struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Upload ID from UploadRequest, or picked by the server.
+	Upload string `protobuf:"bytes,1,opt,name=upload,proto3" json:"upload,omitempty"`
+	// Stored file. Its ID goes into SendRequest.files.
+	File *File `protobuf:"bytes,2,opt,name=file,proto3" json:"file,omitempty"`
+	// Upload time.
+	Uploaded *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=uploaded,proto3" json:"uploaded,omitempty"`
+	// Deletion time unless a message takes the file first. Unset in a copied room, where the file stays until sent or withdrawn.
+	Expires       *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=expires,proto3" json:"expires,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Upload) Reset() {
+	*x = Upload{}
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[16]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Upload) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Upload) ProtoMessage() {}
+
+func (x *Upload) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[16]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Upload.ProtoReflect.Descriptor instead.
+func (*Upload) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{16}
+}
+
+func (x *Upload) GetUpload() string {
+	if x != nil {
+		return x.Upload
+	}
+	return ""
+}
+
+func (x *Upload) GetFile() *File {
+	if x != nil {
+		return x.File
+	}
+	return nil
+}
+
+func (x *Upload) GetUploaded() *timestamppb.Timestamp {
+	if x != nil {
+		return x.Uploaded
+	}
+	return nil
+}
+
+func (x *Upload) GetExpires() *timestamppb.Timestamp {
+	if x != nil {
+		return x.Expires
+	}
+	return nil
+}
+
+// Pending room uploads, newest first.
+type Uploads struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Uploads waiting for a message.
+	Uploads       []*Upload `protobuf:"bytes,1,rep,name=uploads,proto3" json:"uploads,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Uploads) Reset() {
+	*x = Uploads{}
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[17]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Uploads) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Uploads) ProtoMessage() {}
+
+func (x *Uploads) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[17]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Uploads.ProtoReflect.Descriptor instead.
+func (*Uploads) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{17}
+}
+
+func (x *Uploads) GetUploads() []*Upload {
+	if x != nil {
+		return x.Uploads
+	}
+	return nil
+}
+
+// File carried by a room message or reply, with its place in the log.
+type Attachment struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The file.
+	File *File `protobuf:"bytes,1,opt,name=file,proto3" json:"file,omitempty"`
+	// Sequence number of the carrying event.
+	Seq int64 `protobuf:"varint,2,opt,name=seq,proto3" json:"seq,omitempty"`
+	// Carrying event ID.
+	Event string `protobuf:"bytes,3,opt,name=event,proto3" json:"event,omitempty"`
+	// Event author.
+	Actor *Actor `protobuf:"bytes,4,opt,name=actor,proto3" json:"actor,omitempty"`
+	// Event time.
+	At *timestamppb.Timestamp `protobuf:"bytes,5,opt,name=at,proto3" json:"at,omitempty"`
+	// Recipient member IDs, empty when every member got the file.
+	To            []string `protobuf:"bytes,6,rep,name=to,proto3" json:"to,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Attachment) Reset() {
+	*x = Attachment{}
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[18]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Attachment) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Attachment) ProtoMessage() {}
+
+func (x *Attachment) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[18]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Attachment.ProtoReflect.Descriptor instead.
+func (*Attachment) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{18}
+}
+
+func (x *Attachment) GetFile() *File {
+	if x != nil {
+		return x.File
+	}
+	return nil
+}
+
+func (x *Attachment) GetSeq() int64 {
+	if x != nil {
+		return x.Seq
+	}
+	return 0
+}
+
+func (x *Attachment) GetEvent() string {
+	if x != nil {
+		return x.Event
+	}
+	return ""
+}
+
+func (x *Attachment) GetActor() *Actor {
+	if x != nil {
+		return x.Actor
+	}
+	return nil
+}
+
+func (x *Attachment) GetAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.At
+	}
+	return nil
+}
+
+func (x *Attachment) GetTo() []string {
+	if x != nil {
+		return x.To
+	}
+	return nil
+}
+
+// Reply position in a discussion.
 type Coordinates struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Triggering user message event ID and thread ID.
+	// Opening user message event ID.
 	Discussion string `protobuf:"bytes,1,opt,name=discussion,proto3" json:"discussion,omitempty"`
-	Thread     string `protobuf:"bytes,2,opt,name=thread,proto3" json:"thread,omitempty"`
-	// Replying member ID, zero-based index within the round, and zero-based round number.
+	// Discussion thread.
+	Thread string `protobuf:"bytes,2,opt,name=thread,proto3" json:"thread,omitempty"`
+	// Replying member ID.
 	Member string `protobuf:"bytes,3,opt,name=member,proto3" json:"member,omitempty"`
-	Index  int32  `protobuf:"varint,4,opt,name=index,proto3" json:"index,omitempty"`
-	Round  int32  `protobuf:"varint,5,opt,name=round,proto3" json:"round,omitempty"`
-	// Executing task ID and thread-local reply ID.
-	Task          string `protobuf:"bytes,6,opt,name=task,proto3" json:"task,omitempty"`
+	// Reply position in its round, from 0.
+	Index int32 `protobuf:"varint,4,opt,name=index,proto3" json:"index,omitempty"`
+	// Reply round, from 0.
+	Round int32 `protobuf:"varint,5,opt,name=round,proto3" json:"round,omitempty"`
+	// Reply task ID.
+	Task string `protobuf:"bytes,6,opt,name=task,proto3" json:"task,omitempty"`
+	// Reply ID within its thread.
 	Turn          string `protobuf:"bytes,7,opt,name=turn,proto3" json:"turn,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1755,7 +2072,7 @@ type Coordinates struct {
 
 func (x *Coordinates) Reset() {
 	*x = Coordinates{}
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[16]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1767,7 +2084,7 @@ func (x *Coordinates) String() string {
 func (*Coordinates) ProtoMessage() {}
 
 func (x *Coordinates) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[16]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1780,7 +2097,7 @@ func (x *Coordinates) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Coordinates.ProtoReflect.Descriptor instead.
 func (*Coordinates) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{16}
+	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *Coordinates) GetDiscussion() string {
@@ -1832,19 +2149,23 @@ func (x *Coordinates) GetTurn() string {
 	return ""
 }
 
-// User message event payload (message.user).
+// User message payload (message.user).
 type Message struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Thread        string                 `protobuf:"bytes,1,opt,name=thread,proto3" json:"thread,omitempty"`
-	Text          string                 `protobuf:"bytes,2,opt,name=text,proto3" json:"text,omitempty"`
-	Files         []*File                `protobuf:"bytes,3,rep,name=files,proto3" json:"files,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Thread for the discussion the message opens.
+	Thread string `protobuf:"bytes,1,opt,name=thread,proto3" json:"thread,omitempty"`
+	// Message text. A word "@handle" addresses the member with that handle, matched without regard to case. A word without a matching
+	// handle drops any trailing ".", "_", ":" and "-" before the match. The words "@all" and "@everyone" address every member.
+	Text string `protobuf:"bytes,2,opt,name=text,proto3" json:"text,omitempty"`
+	// Message files.
+	Files         []*File `protobuf:"bytes,3,rep,name=files,proto3" json:"files,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *Message) Reset() {
 	*x = Message{}
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[17]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1856,7 +2177,7 @@ func (x *Message) String() string {
 func (*Message) ProtoMessage() {}
 
 func (x *Message) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[17]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1869,7 +2190,7 @@ func (x *Message) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Message.ProtoReflect.Descriptor instead.
 func (*Message) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{17}
+	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *Message) GetThread() string {
@@ -1893,13 +2214,16 @@ func (x *Message) GetFiles() []*File {
 	return nil
 }
 
-// Member reply event payload (message.member).
+// Member reply payload (message.member).
 type Reply struct {
-	state       protoimpl.MessageState `protogen:"open.v1"`
-	Coordinates *Coordinates           `protobuf:"bytes,1,opt,name=coordinates,proto3" json:"coordinates,omitempty"`
-	Text        string                 `protobuf:"bytes,2,opt,name=text,proto3" json:"text,omitempty"`
-	Files       []*File                `protobuf:"bytes,3,rep,name=files,proto3" json:"files,omitempty"`
-	// Target member IDs for attached files, or empty to share with all members.
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Reply position.
+	Coordinates *Coordinates `protobuf:"bytes,1,opt,name=coordinates,proto3" json:"coordinates,omitempty"`
+	// Reply text.
+	Text string `protobuf:"bytes,2,opt,name=text,proto3" json:"text,omitempty"`
+	// Reply files.
+	Files []*File `protobuf:"bytes,3,rep,name=files,proto3" json:"files,omitempty"`
+	// Recipient member IDs for the files, empty when every member got them.
 	To            []string `protobuf:"bytes,4,rep,name=to,proto3" json:"to,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1907,7 +2231,7 @@ type Reply struct {
 
 func (x *Reply) Reset() {
 	*x = Reply{}
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[18]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1919,7 +2243,7 @@ func (x *Reply) String() string {
 func (*Reply) ProtoMessage() {}
 
 func (x *Reply) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[18]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1932,7 +2256,7 @@ func (x *Reply) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Reply.ProtoReflect.Descriptor instead.
 func (*Reply) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{18}
+	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *Reply) GetCoordinates() *Coordinates {
@@ -1963,11 +2287,12 @@ func (x *Reply) GetTo() []string {
 	return nil
 }
 
-// Turn start event payload (turn.started).
+// Reply attempt start payload (turn.started).
 type Start struct {
-	state       protoimpl.MessageState `protogen:"open.v1"`
-	Coordinates *Coordinates           `protobuf:"bytes,1,opt,name=coordinates,proto3" json:"coordinates,omitempty"`
-	// Attempt number (1-based).
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Reply position.
+	Coordinates *Coordinates `protobuf:"bytes,1,opt,name=coordinates,proto3" json:"coordinates,omitempty"`
+	// Attempt number, from 1.
 	Generation    int64 `protobuf:"varint,2,opt,name=generation,proto3" json:"generation,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1975,7 +2300,7 @@ type Start struct {
 
 func (x *Start) Reset() {
 	*x = Start{}
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[19]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1987,7 +2312,7 @@ func (x *Start) String() string {
 func (*Start) ProtoMessage() {}
 
 func (x *Start) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[19]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2000,7 +2325,7 @@ func (x *Start) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Start.ProtoReflect.Descriptor instead.
 func (*Start) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{19}
+	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *Start) GetCoordinates() *Coordinates {
@@ -2017,22 +2342,24 @@ func (x *Start) GetGeneration() int64 {
 	return 0
 }
 
-// Turn completion event payload (turn.settled).
+// Reply end payload (turn.settled).
 type Settlement struct {
-	state       protoimpl.MessageState `protogen:"open.v1"`
-	Coordinates *Coordinates           `protobuf:"bytes,1,opt,name=coordinates,proto3" json:"coordinates,omitempty"`
-	// Highest event sequence number observed by the member.
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Reply position.
+	Coordinates *Coordinates `protobuf:"bytes,1,opt,name=coordinates,proto3" json:"coordinates,omitempty"`
+	// Sequence number of the newest event seen by the member.
 	Seen int64 `protobuf:"varint,2,opt,name=seen,proto3" json:"seen,omitempty"`
-	// Posted reply event ID, or empty if the member passed.
-	Reply         string `protobuf:"bytes,3,opt,name=reply,proto3" json:"reply,omitempty"`
-	Passed        bool   `protobuf:"varint,4,opt,name=passed,proto3" json:"passed,omitempty"`
+	// Posted reply event ID, empty after a pass.
+	Reply string `protobuf:"bytes,3,opt,name=reply,proto3" json:"reply,omitempty"`
+	// True when the member passed instead of replying.
+	Passed        bool `protobuf:"varint,4,opt,name=passed,proto3" json:"passed,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *Settlement) Reset() {
 	*x = Settlement{}
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[20]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2044,7 +2371,7 @@ func (x *Settlement) String() string {
 func (*Settlement) ProtoMessage() {}
 
 func (x *Settlement) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[20]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2057,7 +2384,7 @@ func (x *Settlement) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Settlement.ProtoReflect.Descriptor instead.
 func (*Settlement) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{20}
+	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *Settlement) GetCoordinates() *Coordinates {
@@ -2088,21 +2415,27 @@ func (x *Settlement) GetPassed() bool {
 	return false
 }
 
-// Turn failure event payload (turn.failed).
+// Failed reply payload (turn.failed).
 type Failure struct {
-	state       protoimpl.MessageState `protogen:"open.v1"`
-	Coordinates *Coordinates           `protobuf:"bytes,1,opt,name=coordinates,proto3" json:"coordinates,omitempty"`
-	Seen        int64                  `protobuf:"varint,2,opt,name=seen,proto3" json:"seen,omitempty"`
-	Error       string                 `protobuf:"bytes,3,opt,name=error,proto3" json:"error,omitempty"`
-	// Failure reason category.
-	Reason        string `protobuf:"bytes,4,opt,name=reason,proto3" json:"reason,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Reply position.
+	Coordinates *Coordinates `protobuf:"bytes,1,opt,name=coordinates,proto3" json:"coordinates,omitempty"`
+	// Sequence number of the newest event seen by the member.
+	Seen int64 `protobuf:"varint,2,opt,name=seen,proto3" json:"seen,omitempty"`
+	// Failure error in words.
+	Error string `protobuf:"bytes,3,opt,name=error,proto3" json:"error,omitempty"`
+	// Failure kind code: "auth", "rate_limit", "quota", "context_overflow", "invalid_request", "model_not_found", "server", "network",
+	// "content_filter", "empty_response", "turn_deadline_exceeded", or "unknown".
+	Reason string `protobuf:"bytes,4,opt,name=reason,proto3" json:"reason,omitempty"`
+	// Failure kind in sentences.
+	ReasonWords   string `protobuf:"bytes,5,opt,name=reason_words,json=reasonWords,proto3" json:"reason_words,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *Failure) Reset() {
 	*x = Failure{}
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[21]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2114,7 +2447,7 @@ func (x *Failure) String() string {
 func (*Failure) ProtoMessage() {}
 
 func (x *Failure) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[21]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2127,7 +2460,7 @@ func (x *Failure) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Failure.ProtoReflect.Descriptor instead.
 func (*Failure) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{21}
+	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *Failure) GetCoordinates() *Coordinates {
@@ -2158,19 +2491,31 @@ func (x *Failure) GetReason() string {
 	return ""
 }
 
-// Turn cancellation event payload (turn.cancelled).
+func (x *Failure) GetReasonWords() string {
+	if x != nil {
+		return x.ReasonWords
+	}
+	return ""
+}
+
+// Stopped reply payload (turn.cancelled).
 type Cancellation struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Coordinates   *Coordinates           `protobuf:"bytes,1,opt,name=coordinates,proto3" json:"coordinates,omitempty"`
-	Seen          int64                  `protobuf:"varint,2,opt,name=seen,proto3" json:"seen,omitempty"`
-	Reason        string                 `protobuf:"bytes,3,opt,name=reason,proto3" json:"reason,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Reply position.
+	Coordinates *Coordinates `protobuf:"bytes,1,opt,name=coordinates,proto3" json:"coordinates,omitempty"`
+	// Sequence number of the newest event seen by the member.
+	Seen int64 `protobuf:"varint,2,opt,name=seen,proto3" json:"seen,omitempty"`
+	// Stop reason code: "stopped" or "superseded_by_newer_message".
+	Reason string `protobuf:"bytes,3,opt,name=reason,proto3" json:"reason,omitempty"`
+	// Stop reason in sentences.
+	ReasonWords   string `protobuf:"bytes,4,opt,name=reason_words,json=reasonWords,proto3" json:"reason_words,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *Cancellation) Reset() {
 	*x = Cancellation{}
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[22]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2182,7 +2527,7 @@ func (x *Cancellation) String() string {
 func (*Cancellation) ProtoMessage() {}
 
 func (x *Cancellation) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[22]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2195,7 +2540,7 @@ func (x *Cancellation) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Cancellation.ProtoReflect.Descriptor instead.
 func (*Cancellation) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{22}
+	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{25}
 }
 
 func (x *Cancellation) GetCoordinates() *Coordinates {
@@ -2219,21 +2564,34 @@ func (x *Cancellation) GetReason() string {
 	return ""
 }
 
-// Turn deferral event payload (turn.deferred).
+func (x *Cancellation) GetReasonWords() string {
+	if x != nil {
+		return x.ReasonWords
+	}
+	return ""
+}
+
+// Deferred reply payload (turn.deferred).
 type Deferral struct {
-	state       protoimpl.MessageState `protogen:"open.v1"`
-	Coordinates *Coordinates           `protobuf:"bytes,1,opt,name=coordinates,proto3" json:"coordinates,omitempty"`
-	Seen        int64                  `protobuf:"varint,2,opt,name=seen,proto3" json:"seen,omitempty"`
-	// Deferred attempt number (1-based).
-	Generation    int64  `protobuf:"varint,3,opt,name=generation,proto3" json:"generation,omitempty"`
-	Reason        string `protobuf:"bytes,4,opt,name=reason,proto3" json:"reason,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Reply position.
+	Coordinates *Coordinates `protobuf:"bytes,1,opt,name=coordinates,proto3" json:"coordinates,omitempty"`
+	// Sequence number of the newest event seen by the member.
+	Seen int64 `protobuf:"varint,2,opt,name=seen,proto3" json:"seen,omitempty"`
+	// Deferred attempt number, from 1.
+	Generation int64 `protobuf:"varint,3,opt,name=generation,proto3" json:"generation,omitempty"`
+	// Deferral reason, as a code ("member_unavailable", "member_unreachable", "member_unseated", "outcome_unknown", or "run_cut_off") or
+	// in words.
+	Reason string `protobuf:"bytes,4,opt,name=reason,proto3" json:"reason,omitempty"`
+	// Deferral reason in sentences.
+	ReasonWords   string `protobuf:"bytes,5,opt,name=reason_words,json=reasonWords,proto3" json:"reason_words,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *Deferral) Reset() {
 	*x = Deferral{}
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[23]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[26]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2245,7 +2603,7 @@ func (x *Deferral) String() string {
 func (*Deferral) ProtoMessage() {}
 
 func (x *Deferral) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[23]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[26]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2258,7 +2616,7 @@ func (x *Deferral) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Deferral.ProtoReflect.Descriptor instead.
 func (*Deferral) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{23}
+	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{26}
 }
 
 func (x *Deferral) GetCoordinates() *Coordinates {
@@ -2289,11 +2647,19 @@ func (x *Deferral) GetReason() string {
 	return ""
 }
 
-// Room creation event payload (room.created).
+func (x *Deferral) GetReasonWords() string {
+	if x != nil {
+		return x.ReasonWords
+	}
+	return ""
+}
+
+// Room creation payload (room.created).
 type Creation struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Name  string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
-	// Initial member IDs.
+	// Room name.
+	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	// First member IDs.
 	Members       []string `protobuf:"bytes,2,rep,name=members,proto3" json:"members,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2301,7 +2667,7 @@ type Creation struct {
 
 func (x *Creation) Reset() {
 	*x = Creation{}
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[24]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[27]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2313,7 +2679,7 @@ func (x *Creation) String() string {
 func (*Creation) ProtoMessage() {}
 
 func (x *Creation) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[24]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[27]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2326,7 +2692,7 @@ func (x *Creation) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Creation.ProtoReflect.Descriptor instead.
 func (*Creation) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{24}
+	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{27}
 }
 
 func (x *Creation) GetName() string {
@@ -2343,17 +2709,18 @@ func (x *Creation) GetMembers() []string {
 	return nil
 }
 
-// Room rename event payload (room.renamed).
+// Rename payload (room.renamed).
 type Renaming struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// New room name.
+	Name          string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *Renaming) Reset() {
 	*x = Renaming{}
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[25]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[28]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2365,7 +2732,7 @@ func (x *Renaming) String() string {
 func (*Renaming) ProtoMessage() {}
 
 func (x *Renaming) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[25]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[28]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2378,7 +2745,7 @@ func (x *Renaming) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Renaming.ProtoReflect.Descriptor instead.
 func (*Renaming) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{25}
+	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{28}
 }
 
 func (x *Renaming) GetName() string {
@@ -2388,7 +2755,7 @@ func (x *Renaming) GetName() string {
 	return ""
 }
 
-// Room disband event payload (room.disbanded).
+// Disbanding payload (room.disbanded).
 type Disbanding struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	unknownFields protoimpl.UnknownFields
@@ -2397,7 +2764,7 @@ type Disbanding struct {
 
 func (x *Disbanding) Reset() {
 	*x = Disbanding{}
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[26]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[29]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2409,7 +2776,7 @@ func (x *Disbanding) String() string {
 func (*Disbanding) ProtoMessage() {}
 
 func (x *Disbanding) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[26]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[29]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2422,13 +2789,13 @@ func (x *Disbanding) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Disbanding.ProtoReflect.Descriptor instead.
 func (*Disbanding) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{26}
+	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{29}
 }
 
-// Stop request event payload (room.stop_requested).
+// Stop request payload (room.stop_requested).
 type Halt struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Cancellation request ID.
+	// Stop request ID.
 	Cancel        string `protobuf:"bytes,1,opt,name=cancel,proto3" json:"cancel,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2436,7 +2803,7 @@ type Halt struct {
 
 func (x *Halt) Reset() {
 	*x = Halt{}
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[27]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[30]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2448,7 +2815,7 @@ func (x *Halt) String() string {
 func (*Halt) ProtoMessage() {}
 
 func (x *Halt) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[27]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[30]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2461,7 +2828,7 @@ func (x *Halt) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Halt.ProtoReflect.Descriptor instead.
 func (*Halt) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{27}
+	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{30}
 }
 
 func (x *Halt) GetCancel() string {
@@ -2471,22 +2838,26 @@ func (x *Halt) GetCancel() string {
 	return ""
 }
 
-// Discussion completion or pause event payload (room.activity).
+// Payload for a discussion that ended or paused (room.activity).
 type Activity struct {
-	state      protoimpl.MessageState `protogen:"open.v1"`
-	Discussion string                 `protobuf:"bytes,1,opt,name=discussion,proto3" json:"discussion,omitempty"`
-	Thread     string                 `protobuf:"bytes,2,opt,name=thread,proto3" json:"thread,omitempty"`
-	// Status: "settled" when all members finished, or "bounded" when paused at round/message limits.
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Discussion ID.
+	Discussion string `protobuf:"bytes,1,opt,name=discussion,proto3" json:"discussion,omitempty"`
+	// Discussion thread.
+	Thread string `protobuf:"bytes,2,opt,name=thread,proto3" json:"thread,omitempty"`
+	// Discussion state: "settled" when every member finished, or "bounded" when the discussion paused at its round or reply limit.
 	Status string `protobuf:"bytes,3,opt,name=status,proto3" json:"status,omitempty"`
-	// Reason code.
-	Reason        string `protobuf:"bytes,4,opt,name=reason,proto3" json:"reason,omitempty"`
+	// Activity reason code: "silent_round", "max_rounds", or "max_messages".
+	Reason string `protobuf:"bytes,4,opt,name=reason,proto3" json:"reason,omitempty"`
+	// Activity reason in sentences.
+	ReasonWords   string `protobuf:"bytes,5,opt,name=reason_words,json=reasonWords,proto3" json:"reason_words,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *Activity) Reset() {
 	*x = Activity{}
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[28]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[31]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2498,7 +2869,7 @@ func (x *Activity) String() string {
 func (*Activity) ProtoMessage() {}
 
 func (x *Activity) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[28]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[31]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2511,7 +2882,7 @@ func (x *Activity) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Activity.ProtoReflect.Descriptor instead.
 func (*Activity) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{28}
+	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{31}
 }
 
 func (x *Activity) GetDiscussion() string {
@@ -2542,12 +2913,21 @@ func (x *Activity) GetReason() string {
 	return ""
 }
 
-// Discussion continuation event payload (room.continued).
+func (x *Activity) GetReasonWords() string {
+	if x != nil {
+		return x.ReasonWords
+	}
+	return ""
+}
+
+// Continued discussion payload (room.continued).
 type Continuation struct {
-	state      protoimpl.MessageState `protogen:"open.v1"`
-	Discussion string                 `protobuf:"bytes,1,opt,name=discussion,proto3" json:"discussion,omitempty"`
-	Thread     string                 `protobuf:"bytes,2,opt,name=thread,proto3" json:"thread,omitempty"`
-	// Continuation grant number for this discussion (1-based).
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Discussion ID.
+	Discussion string `protobuf:"bytes,1,opt,name=discussion,proto3" json:"discussion,omitempty"`
+	// Discussion thread.
+	Thread string `protobuf:"bytes,2,opt,name=thread,proto3" json:"thread,omitempty"`
+	// Continuation number within the discussion, from 1.
 	Grant         int32 `protobuf:"varint,3,opt,name=grant,proto3" json:"grant,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2555,7 +2935,7 @@ type Continuation struct {
 
 func (x *Continuation) Reset() {
 	*x = Continuation{}
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[29]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[32]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2567,7 +2947,7 @@ func (x *Continuation) String() string {
 func (*Continuation) ProtoMessage() {}
 
 func (x *Continuation) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[29]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[32]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2580,7 +2960,7 @@ func (x *Continuation) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Continuation.ProtoReflect.Descriptor instead.
 func (*Continuation) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{29}
+	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{32}
 }
 
 func (x *Continuation) GetDiscussion() string {
@@ -2604,19 +2984,22 @@ func (x *Continuation) GetGrant() int32 {
 	return 0
 }
 
-// Member unavailability event payload (member.unavailable).
+// Payload for a failed room preparation (member.unavailable).
 type Outage struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Error string                 `protobuf:"bytes,1,opt,name=error,proto3" json:"error,omitempty"`
-	// Failure reason code.
-	Reason        string `protobuf:"bytes,2,opt,name=reason,proto3" json:"reason,omitempty"`
+	// Preparation error in words.
+	Error string `protobuf:"bytes,1,opt,name=error,proto3" json:"error,omitempty"`
+	// Outage reason code: "prepare_failed".
+	Reason string `protobuf:"bytes,2,opt,name=reason,proto3" json:"reason,omitempty"`
+	// Outage reason in sentences.
+	ReasonWords   string `protobuf:"bytes,3,opt,name=reason_words,json=reasonWords,proto3" json:"reason_words,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *Outage) Reset() {
 	*x = Outage{}
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[30]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[33]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2628,7 +3011,7 @@ func (x *Outage) String() string {
 func (*Outage) ProtoMessage() {}
 
 func (x *Outage) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[30]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[33]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2641,7 +3024,7 @@ func (x *Outage) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Outage.ProtoReflect.Descriptor instead.
 func (*Outage) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{30}
+	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{33}
 }
 
 func (x *Outage) GetError() string {
@@ -2658,15 +3041,25 @@ func (x *Outage) GetReason() string {
 	return ""
 }
 
-// Host takeover event payload (authority.claimed).
+func (x *Outage) GetReasonWords() string {
+	if x != nil {
+		return x.ReasonWords
+	}
+	return ""
+}
+
+// Host change payload (authority.claimed).
 type Claim struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Prior host installation ID, new host installation ID, and new epoch.
-	Previous  string `protobuf:"bytes,1,opt,name=previous,proto3" json:"previous,omitempty"`
+	// Earlier host installation ID.
+	Previous string `protobuf:"bytes,1,opt,name=previous,proto3" json:"previous,omitempty"`
+	// New host installation ID.
 	Authority string `protobuf:"bytes,2,opt,name=authority,proto3" json:"authority,omitempty"`
-	Epoch     int64  `protobuf:"varint,3,opt,name=epoch,proto3" json:"epoch,omitempty"`
-	// True if promoted from a local replica.
-	Promoted      bool   `protobuf:"varint,4,opt,name=promoted,proto3" json:"promoted,omitempty"`
+	// New hosting epoch.
+	Epoch int64 `protobuf:"varint,3,opt,name=epoch,proto3" json:"epoch,omitempty"`
+	// True when the new host promoted its copy.
+	Promoted bool `protobuf:"varint,4,opt,name=promoted,proto3" json:"promoted,omitempty"`
+	// Promotion reason from the user, in user words.
 	Reason        string `protobuf:"bytes,5,opt,name=reason,proto3" json:"reason,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2674,7 +3067,7 @@ type Claim struct {
 
 func (x *Claim) Reset() {
 	*x = Claim{}
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[31]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[34]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2686,7 +3079,7 @@ func (x *Claim) String() string {
 func (*Claim) ProtoMessage() {}
 
 func (x *Claim) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[31]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[34]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2699,7 +3092,7 @@ func (x *Claim) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Claim.ProtoReflect.Descriptor instead.
 func (*Claim) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{31}
+	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{34}
 }
 
 func (x *Claim) GetPrevious() string {
@@ -2737,19 +3130,22 @@ func (x *Claim) GetReason() string {
 	return ""
 }
 
-// Host loss event payload (authority.lost).
+// Host loss payload (authority.lost).
 type Loss struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Previous      string                 `protobuf:"bytes,1,opt,name=previous,proto3" json:"previous,omitempty"`
-	Authority     string                 `protobuf:"bytes,2,opt,name=authority,proto3" json:"authority,omitempty"`
-	Epoch         int64                  `protobuf:"varint,3,opt,name=epoch,proto3" json:"epoch,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Earlier host installation ID.
+	Previous string `protobuf:"bytes,1,opt,name=previous,proto3" json:"previous,omitempty"`
+	// New host installation ID.
+	Authority string `protobuf:"bytes,2,opt,name=authority,proto3" json:"authority,omitempty"`
+	// New hosting epoch.
+	Epoch         int64 `protobuf:"varint,3,opt,name=epoch,proto3" json:"epoch,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *Loss) Reset() {
 	*x = Loss{}
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[32]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[35]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2761,7 +3157,7 @@ func (x *Loss) String() string {
 func (*Loss) ProtoMessage() {}
 
 func (x *Loss) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[32]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[35]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2774,7 +3170,7 @@ func (x *Loss) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Loss.ProtoReflect.Descriptor instead.
 func (*Loss) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{32}
+	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{35}
 }
 
 func (x *Loss) GetPrevious() string {
@@ -2798,15 +3194,16 @@ func (x *Loss) GetEpoch() int64 {
 	return 0
 }
 
-// Room context settings and update event payload (room.context_set).
+// Room settings, and the settings change payload (room.context_set).
 type ContextSet struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Room purpose and shared notes injected into member context.
+	// Room purpose in member context.
 	Purpose string `protobuf:"bytes,1,opt,name=purpose,proto3" json:"purpose,omitempty"`
-	Notes   string `protobuf:"bytes,2,opt,name=notes,proto3" json:"notes,omitempty"`
-	// Unaddressed message routing policy: "everyone", "lead", or "auto".
+	// Shared notes in member context.
+	Notes string `protobuf:"bytes,2,opt,name=notes,proto3" json:"notes,omitempty"`
+	// Answering rule for a message without addressed members: "everyone", "lead", or "auto".
 	Routing string `protobuf:"bytes,3,opt,name=routing,proto3" json:"routing,omitempty"`
-	// Lead member ID used under "lead" routing.
+	// Lead member ID under "lead" routing.
 	Lead          string `protobuf:"bytes,4,opt,name=lead,proto3" json:"lead,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2814,7 +3211,7 @@ type ContextSet struct {
 
 func (x *ContextSet) Reset() {
 	*x = ContextSet{}
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[33]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[36]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2826,7 +3223,7 @@ func (x *ContextSet) String() string {
 func (*ContextSet) ProtoMessage() {}
 
 func (x *ContextSet) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[33]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[36]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2839,7 +3236,7 @@ func (x *ContextSet) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ContextSet.ProtoReflect.Descriptor instead.
 func (*ContextSet) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{33}
+	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{36}
 }
 
 func (x *ContextSet) GetPurpose() string {
@@ -2870,12 +3267,14 @@ func (x *ContextSet) GetLead() string {
 	return ""
 }
 
-// Membership update event payload (room.members_changed).
+// Member change payload (room.members_changed).
 type MembersChanged struct {
-	state    protoimpl.MessageState `protogen:"open.v1"`
-	Previous []*Member              `protobuf:"bytes,1,rep,name=previous,proto3" json:"previous,omitempty"`
-	Members  []*Member              `protobuf:"bytes,2,rep,name=members,proto3" json:"members,omitempty"`
-	// Base room revision against which this change was applied.
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Members before the change.
+	Previous []*Member `protobuf:"bytes,1,rep,name=previous,proto3" json:"previous,omitempty"`
+	// Members after the change.
+	Members []*Member `protobuf:"bytes,2,rep,name=members,proto3" json:"members,omitempty"`
+	// Base room revision for the change.
 	Revision      int64 `protobuf:"varint,3,opt,name=revision,proto3" json:"revision,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2883,7 +3282,7 @@ type MembersChanged struct {
 
 func (x *MembersChanged) Reset() {
 	*x = MembersChanged{}
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[34]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[37]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2895,7 +3294,7 @@ func (x *MembersChanged) String() string {
 func (*MembersChanged) ProtoMessage() {}
 
 func (x *MembersChanged) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[34]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[37]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2908,7 +3307,7 @@ func (x *MembersChanged) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MembersChanged.ProtoReflect.Descriptor instead.
 func (*MembersChanged) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{34}
+	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{37}
 }
 
 func (x *MembersChanged) GetPrevious() []*Member {
@@ -2932,15 +3331,18 @@ func (x *MembersChanged) GetRevision() int64 {
 	return 0
 }
 
-// Automatic routing decision event payload (room.routed).
+// Automatic routing payload (room.routed).
 type Routed struct {
-	state      protoimpl.MessageState `protogen:"open.v1"`
-	Discussion string                 `protobuf:"bytes,1,opt,name=discussion,proto3" json:"discussion,omitempty"`
-	Thread     string                 `protobuf:"bytes,2,opt,name=thread,proto3" json:"thread,omitempty"`
-	// Selected member IDs, or empty when everyone is true.
-	Members  []string `protobuf:"bytes,3,rep,name=members,proto3" json:"members,omitempty"`
-	Everyone bool     `protobuf:"varint,4,opt,name=everyone,proto3" json:"everyone,omitempty"`
-	// True if routing reverted to broadcasting to all members.
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Discussion ID.
+	Discussion string `protobuf:"bytes,1,opt,name=discussion,proto3" json:"discussion,omitempty"`
+	// Discussion thread.
+	Thread string `protobuf:"bytes,2,opt,name=thread,proto3" json:"thread,omitempty"`
+	// Chosen member IDs, empty when everyone is set.
+	Members []string `protobuf:"bytes,3,rep,name=members,proto3" json:"members,omitempty"`
+	// True when every member answers.
+	Everyone bool `protobuf:"varint,4,opt,name=everyone,proto3" json:"everyone,omitempty"`
+	// True when routing failed and every member answers instead.
 	Fallback      bool `protobuf:"varint,5,opt,name=fallback,proto3" json:"fallback,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2948,7 +3350,7 @@ type Routed struct {
 
 func (x *Routed) Reset() {
 	*x = Routed{}
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[35]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[38]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2960,7 +3362,7 @@ func (x *Routed) String() string {
 func (*Routed) ProtoMessage() {}
 
 func (x *Routed) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[35]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[38]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2973,7 +3375,7 @@ func (x *Routed) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Routed.ProtoReflect.Descriptor instead.
 func (*Routed) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{35}
+	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{38}
 }
 
 func (x *Routed) GetDiscussion() string {
@@ -3011,17 +3413,20 @@ func (x *Routed) GetFallback() bool {
 	return false
 }
 
-// Lead member routing assignment event payload (room.assignment).
+// Lead assignment payload (room.assignment).
 type Assignment struct {
-	state      protoimpl.MessageState `protogen:"open.v1"`
-	Discussion string                 `protobuf:"bytes,1,opt,name=discussion,proto3" json:"discussion,omitempty"`
-	Thread     string                 `protobuf:"bytes,2,opt,name=thread,proto3" json:"thread,omitempty"`
-	// Executing task ID and lead member ID.
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Discussion ID.
+	Discussion string `protobuf:"bytes,1,opt,name=discussion,proto3" json:"discussion,omitempty"`
+	// Discussion thread.
+	Thread string `protobuf:"bytes,2,opt,name=thread,proto3" json:"thread,omitempty"`
+	// Task ID for the lead routing reply.
 	Task string `protobuf:"bytes,3,opt,name=task,proto3" json:"task,omitempty"`
+	// Lead member ID.
 	Lead string `protobuf:"bytes,4,opt,name=lead,proto3" json:"lead,omitempty"`
 	// Assigned member IDs.
 	Members []string `protobuf:"bytes,5,rep,name=members,proto3" json:"members,omitempty"`
-	// True if the lead defaulted to handling the message itself.
+	// True when the lead answers the message directly.
 	Fallback      bool `protobuf:"varint,6,opt,name=fallback,proto3" json:"fallback,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -3029,7 +3434,7 @@ type Assignment struct {
 
 func (x *Assignment) Reset() {
 	*x = Assignment{}
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[36]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[39]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3041,7 +3446,7 @@ func (x *Assignment) String() string {
 func (*Assignment) ProtoMessage() {}
 
 func (x *Assignment) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[36]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[39]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3054,7 +3459,7 @@ func (x *Assignment) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Assignment.ProtoReflect.Descriptor instead.
 func (*Assignment) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{36}
+	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{39}
 }
 
 func (x *Assignment) GetDiscussion() string {
@@ -3114,7 +3519,7 @@ type ToolUse struct {
 
 func (x *ToolUse) Reset() {
 	*x = ToolUse{}
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[37]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[40]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3126,7 +3531,7 @@ func (x *ToolUse) String() string {
 func (*ToolUse) ProtoMessage() {}
 
 func (x *ToolUse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[37]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[40]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3139,7 +3544,7 @@ func (x *ToolUse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ToolUse.ProtoReflect.Descriptor instead.
 func (*ToolUse) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{37}
+	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{40}
 }
 
 func (x *ToolUse) GetName() string {
@@ -3163,14 +3568,16 @@ func (x *ToolUse) GetSeconds() float64 {
 	return 0
 }
 
-// Tool record event payload for a posted reply (turn.tools).
+// Tool record payload for a posted reply (turn.tools).
 type Tools struct {
-	state  protoimpl.MessageState `protogen:"open.v1"`
-	Member string                 `protobuf:"bytes,1,opt,name=member,proto3" json:"member,omitempty"`
-	// Event ID of the reply the tool calls produced.
-	Reply string     `protobuf:"bytes,2,opt,name=reply,proto3" json:"reply,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Member ID.
+	Member string `protobuf:"bytes,1,opt,name=member,proto3" json:"member,omitempty"`
+	// Event ID for the reply produced with these tool calls.
+	Reply string `protobuf:"bytes,2,opt,name=reply,proto3" json:"reply,omitempty"`
+	// Tool calls in order.
 	Tools []*ToolUse `protobuf:"bytes,3,rep,name=tools,proto3" json:"tools,omitempty"`
-	// Number of further tool calls left out of the record.
+	// Count of further tool calls left out of the record.
 	Omitted       int32 `protobuf:"varint,4,opt,name=omitted,proto3" json:"omitted,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -3178,7 +3585,7 @@ type Tools struct {
 
 func (x *Tools) Reset() {
 	*x = Tools{}
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[38]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[41]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3190,7 +3597,7 @@ func (x *Tools) String() string {
 func (*Tools) ProtoMessage() {}
 
 func (x *Tools) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[38]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[41]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3203,7 +3610,7 @@ func (x *Tools) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Tools.ProtoReflect.Descriptor instead.
 func (*Tools) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{38}
+	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{41}
 }
 
 func (x *Tools) GetMember() string {
@@ -3234,19 +3641,28 @@ func (x *Tools) GetOmitted() int32 {
 	return 0
 }
 
-// Single event in a room's append-only log.
+// Event in a room log, which only grows.
 type Event struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Room  string                 `protobuf:"bytes,1,opt,name=room,proto3" json:"room,omitempty"`
-	// Contiguous 1-based sequence number.
-	Seq int64  `protobuf:"varint,2,opt,name=seq,proto3" json:"seq,omitempty"`
-	Id  string `protobuf:"bytes,3,opt,name=id,proto3" json:"id,omitempty"`
-	// Event type name matching the populated payload field.
-	Kind  string `protobuf:"bytes,4,opt,name=kind,proto3" json:"kind,omitempty"`
+	// Room ID.
+	Room string `protobuf:"bytes,1,opt,name=room,proto3" json:"room,omitempty"`
+	// Sequence number, from 1 with no gaps.
+	Seq int64 `protobuf:"varint,2,opt,name=seq,proto3" json:"seq,omitempty"`
+	// Event ID.
+	Id string `protobuf:"bytes,3,opt,name=id,proto3" json:"id,omitempty"`
+	// Event kind, matching the payload: "message.user", "message.member", "turn.started", "turn.settled", "turn.failed", "turn.cancelled",
+	// "turn.deferred", "turn.tools", "room.created", "room.renamed", "room.disbanded", "room.stop_requested", "room.activity",
+	// "room.continued", "room.context_set", "room.members_changed", "room.routed", "room.assignment", "member.unavailable",
+	// "authority.claimed", or "authority.lost".
+	Kind string `protobuf:"bytes,4,opt,name=kind,proto3" json:"kind,omitempty"`
+	// Event author.
 	Actor *Actor `protobuf:"bytes,5,opt,name=actor,proto3" json:"actor,omitempty"`
-	// Host epoch when this event was written.
-	Epoch int64                  `protobuf:"varint,6,opt,name=epoch,proto3" json:"epoch,omitempty"`
-	At    *timestamppb.Timestamp `protobuf:"bytes,7,opt,name=at,proto3" json:"at,omitempty"`
+	// Hosting epoch at writing time.
+	Epoch int64 `protobuf:"varint,6,opt,name=epoch,proto3" json:"epoch,omitempty"`
+	// Writing time.
+	At *timestamppb.Timestamp `protobuf:"bytes,7,opt,name=at,proto3" json:"at,omitempty"`
+	// Event payload.
+	//
 	// Types that are valid to be assigned to Payload:
 	//
 	//	*Event_Message
@@ -3277,7 +3693,7 @@ type Event struct {
 
 func (x *Event) Reset() {
 	*x = Event{}
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[39]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[42]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3289,7 +3705,7 @@ func (x *Event) String() string {
 func (*Event) ProtoMessage() {}
 
 func (x *Event) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[39]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[42]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3302,7 +3718,7 @@ func (x *Event) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Event.ProtoReflect.Descriptor instead.
 func (*Event) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{39}
+	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{42}
 }
 
 func (x *Event) GetRoom() string {
@@ -3555,86 +3971,107 @@ type isEvent_Payload interface {
 }
 
 type Event_Message struct {
+	// User message.
 	Message *Message `protobuf:"bytes,10,opt,name=message,proto3,oneof"`
 }
 
 type Event_Reply struct {
+	// Member reply.
 	Reply *Reply `protobuf:"bytes,11,opt,name=reply,proto3,oneof"`
 }
 
 type Event_Start struct {
+	// Reply attempt start.
 	Start *Start `protobuf:"bytes,12,opt,name=start,proto3,oneof"`
 }
 
 type Event_Settlement struct {
+	// Reply end.
 	Settlement *Settlement `protobuf:"bytes,13,opt,name=settlement,proto3,oneof"`
 }
 
 type Event_Failure struct {
+	// Failed reply.
 	Failure *Failure `protobuf:"bytes,14,opt,name=failure,proto3,oneof"`
 }
 
 type Event_Cancellation struct {
+	// Stopped reply.
 	Cancellation *Cancellation `protobuf:"bytes,15,opt,name=cancellation,proto3,oneof"`
 }
 
 type Event_Deferral struct {
+	// Deferred reply.
 	Deferral *Deferral `protobuf:"bytes,16,opt,name=deferral,proto3,oneof"`
 }
 
 type Event_Creation struct {
+	// Room creation.
 	Creation *Creation `protobuf:"bytes,17,opt,name=creation,proto3,oneof"`
 }
 
 type Event_Renaming struct {
+	// Rename.
 	Renaming *Renaming `protobuf:"bytes,18,opt,name=renaming,proto3,oneof"`
 }
 
 type Event_Disbanding struct {
+	// Disbanding.
 	Disbanding *Disbanding `protobuf:"bytes,19,opt,name=disbanding,proto3,oneof"`
 }
 
 type Event_Halt struct {
+	// Stop request.
 	Halt *Halt `protobuf:"bytes,20,opt,name=halt,proto3,oneof"`
 }
 
 type Event_Activity struct {
+	// Discussion end or pause.
 	Activity *Activity `protobuf:"bytes,21,opt,name=activity,proto3,oneof"`
 }
 
 type Event_Continuation struct {
+	// Continued discussion.
 	Continuation *Continuation `protobuf:"bytes,22,opt,name=continuation,proto3,oneof"`
 }
 
 type Event_Outage struct {
+	// Failed room preparation.
 	Outage *Outage `protobuf:"bytes,23,opt,name=outage,proto3,oneof"`
 }
 
 type Event_Claim struct {
+	// Host change.
 	Claim *Claim `protobuf:"bytes,24,opt,name=claim,proto3,oneof"`
 }
 
 type Event_Loss struct {
+	// Host loss.
 	Loss *Loss `protobuf:"bytes,25,opt,name=loss,proto3,oneof"`
 }
 
 type Event_Settings struct {
+	// Settings change.
 	Settings *ContextSet `protobuf:"bytes,26,opt,name=settings,proto3,oneof"`
 }
 
 type Event_Membership struct {
+	// Member change.
 	Membership *MembersChanged `protobuf:"bytes,27,opt,name=membership,proto3,oneof"`
 }
 
 type Event_Routed struct {
+	// Automatic routing decision.
 	Routed *Routed `protobuf:"bytes,28,opt,name=routed,proto3,oneof"`
 }
 
 type Event_Assignment struct {
+	// Lead assignment.
 	Assignment *Assignment `protobuf:"bytes,29,opt,name=assignment,proto3,oneof"`
 }
 
 type Event_Tools struct {
+	// Tool record for a reply.
 	Tools *Tools `protobuf:"bytes,30,opt,name=tools,proto3,oneof"`
 }
 
@@ -3680,9 +4117,10 @@ func (*Event_Assignment) isEvent_Payload() {}
 
 func (*Event_Tools) isEvent_Payload() {}
 
+// Request for the room limits.
 type CapabilitiesRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Target profile. Defaults to the active profile when empty.
+	// Acting profile.
 	Profile       string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -3690,7 +4128,7 @@ type CapabilitiesRequest struct {
 
 func (x *CapabilitiesRequest) Reset() {
 	*x = CapabilitiesRequest{}
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[40]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[43]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3702,7 +4140,7 @@ func (x *CapabilitiesRequest) String() string {
 func (*CapabilitiesRequest) ProtoMessage() {}
 
 func (x *CapabilitiesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[40]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[43]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3715,7 +4153,7 @@ func (x *CapabilitiesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CapabilitiesRequest.ProtoReflect.Descriptor instead.
 func (*CapabilitiesRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{40}
+	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{43}
 }
 
 func (x *CapabilitiesRequest) GetProfile() string {
@@ -3725,12 +4163,12 @@ func (x *CapabilitiesRequest) GetProfile() string {
 	return ""
 }
 
-// Whether rooms on other icebaths can seat the requested profile of this icebath as a member.
+// Whether rooms on other icebaths can seat the requested local profile as a member.
 type RoomLink struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// True when the profile has an address other icebaths can reach and runs commands behind approvals.
 	Enabled bool `protobuf:"varint,1,opt,name=enabled,proto3" json:"enabled,omitempty"`
-	// Profile the answer is for.
+	// Requested profile.
 	Profile string `protobuf:"bytes,2,opt,name=profile,proto3" json:"profile,omitempty"`
 	// Address other icebaths reach the profile at, set when enabled.
 	Url string `protobuf:"bytes,3,opt,name=url,proto3" json:"url,omitempty"`
@@ -3738,15 +4176,17 @@ type RoomLink struct {
 	Security string `protobuf:"bytes,4,opt,name=security,proto3" json:"security,omitempty"`
 	// Why the profile cannot be seated elsewhere, set when not enabled: "not_configured", "invalid_configuration", or "approvals_off".
 	Reason string `protobuf:"bytes,5,opt,name=reason,proto3" json:"reason,omitempty"`
-	// What to change so the profile can be seated elsewhere, set when not enabled.
-	Advice        string `protobuf:"bytes,6,opt,name=advice,proto3" json:"advice,omitempty"`
+	// The change, with its setting key, that lets other icebaths seat the profile, set when not enabled.
+	Advice string `protobuf:"bytes,6,opt,name=advice,proto3" json:"advice,omitempty"`
+	// Why the profile cannot be seated elsewhere in sentences, set when not enabled.
+	ReasonWords   string `protobuf:"bytes,7,opt,name=reason_words,json=reasonWords,proto3" json:"reason_words,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *RoomLink) Reset() {
 	*x = RoomLink{}
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[41]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[44]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3758,7 +4198,7 @@ func (x *RoomLink) String() string {
 func (*RoomLink) ProtoMessage() {}
 
 func (x *RoomLink) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[41]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[44]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3771,7 +4211,7 @@ func (x *RoomLink) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RoomLink.ProtoReflect.Descriptor instead.
 func (*RoomLink) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{41}
+	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{44}
 }
 
 func (x *RoomLink) GetEnabled() bool {
@@ -3816,42 +4256,76 @@ func (x *RoomLink) GetAdvice() string {
 	return ""
 }
 
+func (x *RoomLink) GetReasonWords() string {
+	if x != nil {
+		return x.ReasonWords
+	}
+	return ""
+}
+
+// Room limits and settings.
 type CapabilitiesResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Installation ID of this host.
+	// Local installation ID.
 	Authority string `protobuf:"bytes,1,opt,name=authority,proto3" json:"authority,omitempty"`
-	// Minimum and maximum member counts allowed when creating a room.
+	// Member minimum for a room.
 	LeastMembers int32 `protobuf:"varint,2,opt,name=least_members,json=leastMembers,proto3" json:"least_members,omitempty"`
-	MostMembers  int32 `protobuf:"varint,3,opt,name=most_members,json=mostMembers,proto3" json:"most_members,omitempty"`
-	// Configured discussion limits: max rounds, max messages, and max continuations.
-	MaxRounds    int32 `protobuf:"varint,4,opt,name=max_rounds,json=maxRounds,proto3" json:"max_rounds,omitempty"`
-	MaxMessages  int32 `protobuf:"varint,5,opt,name=max_messages,json=maxMessages,proto3" json:"max_messages,omitempty"`
+	// Member maximum for a room.
+	MostMembers int32 `protobuf:"varint,3,opt,name=most_members,json=mostMembers,proto3" json:"most_members,omitempty"`
+	// Round limit after each message before a pause (setting rooms.discussion.max_rounds).
+	MaxRounds int32 `protobuf:"varint,4,opt,name=max_rounds,json=maxRounds,proto3" json:"max_rounds,omitempty"`
+	// Reply limit after each message before a pause (setting rooms.discussion.max_messages).
+	MaxMessages int32 `protobuf:"varint,5,opt,name=max_messages,json=maxMessages,proto3" json:"max_messages,omitempty"`
+	// Continuation limit for one discussion.
 	MaxContinues int32 `protobuf:"varint,6,opt,name=max_continues,json=maxContinues,proto3" json:"max_continues,omitempty"`
-	// Maximum page sizes for Log and List RPCs.
+	// Page limit for List, Log and Files, and the event limit for one Follow message.
 	PageLimit int32 `protobuf:"varint,7,opt,name=page_limit,json=pageLimit,proto3" json:"page_limit,omitempty"`
-	// Size limits for single files and per-message attachments.
-	FileBytes    int64 `protobuf:"varint,8,opt,name=file_bytes,json=fileBytes,proto3" json:"file_bytes,omitempty"`
+	// Size limit in bytes for one file.
+	FileBytes int64 `protobuf:"varint,8,opt,name=file_bytes,json=fileBytes,proto3" json:"file_bytes,omitempty"`
+	// File limit for one message.
 	MessageFiles int32 `protobuf:"varint,9,opt,name=message_files,json=messageFiles,proto3" json:"message_files,omitempty"`
+	// Size limit in bytes for all files on one message.
 	MessageBytes int64 `protobuf:"varint,10,opt,name=message_bytes,json=messageBytes,proto3" json:"message_bytes,omitempty"`
-	// Eligible local profile names for new rooms.
+	// Local profiles a new room can seat.
 	Profiles []string `protobuf:"bytes,11,rep,name=profiles,proto3" json:"profiles,omitempty"`
-	// Maximum length of a room name in characters.
+	// Character limit for a room name or a member name.
 	NameChars int32 `protobuf:"varint,12,opt,name=name_chars,json=nameChars,proto3" json:"name_chars,omitempty"`
-	// Routing modes accepted for unaddressed messages: "everyone", "lead", and "auto".
+	// Routing modes for a message without addressed members: "everyone", "lead", and "auto".
 	Routing []string `protobuf:"bytes,13,rep,name=routing,proto3" json:"routing,omitempty"`
 	// True while this icebath runs member replies for the rooms it hosts, with or without a client connected.
 	Driver bool `protobuf:"varint,14,opt,name=driver,proto3" json:"driver,omitempty"`
 	// True if rooms here can seat members from peer icebaths.
 	Peers bool `protobuf:"varint,15,opt,name=peers,proto3" json:"peers,omitempty"`
 	// Whether rooms on other icebaths can seat the requested profile as a member.
-	Link          *RoomLink `protobuf:"bytes,16,opt,name=link,proto3" json:"link,omitempty"`
+	Link *RoomLink `protobuf:"bytes,16,opt,name=link,proto3" json:"link,omitempty"`
+	// Character limit for a member handle, a member ID, or a thread name.
+	HandleChars int32 `protobuf:"varint,17,opt,name=handle_chars,json=handleChars,proto3" json:"handle_chars,omitempty"`
+	// Regular expression for a member handle, a member ID, and a thread name: a letter or digit, then letters, digits, ".", "_", ":" or
+	// "-".
+	HandlePattern string `protobuf:"bytes,18,opt,name=handle_pattern,json=handlePattern,proto3" json:"handle_pattern,omitempty"`
+	// Handles for addressing every member, which no member can take: "all" and "everyone".
+	ReservedHandles []string `protobuf:"bytes,19,rep,name=reserved_handles,json=reservedHandles,proto3" json:"reserved_handles,omitempty"`
+	// Size limit in bytes for message text.
+	TextBytes int32 `protobuf:"varint,20,opt,name=text_bytes,json=textBytes,proto3" json:"text_bytes,omitempty"`
+	// Upload lifetime in seconds. The server deletes an upload without a message after this time.
+	UploadSeconds int32 `protobuf:"varint,21,opt,name=upload_seconds,json=uploadSeconds,proto3" json:"upload_seconds,omitempty"`
+	// Limit on pending uploads in a room.
+	PendingFiles int32 `protobuf:"varint,22,opt,name=pending_files,json=pendingFiles,proto3" json:"pending_files,omitempty"`
+	// Size limit in bytes for all pending uploads in a room.
+	PendingBytes int64 `protobuf:"varint,23,opt,name=pending_bytes,json=pendingBytes,proto3" json:"pending_bytes,omitempty"`
+	// File limit for all messages in a room.
+	RoomFiles int32 `protobuf:"varint,24,opt,name=room_files,json=roomFiles,proto3" json:"room_files,omitempty"`
+	// Size limit in bytes for all message files in a room.
+	RoomBytes int64 `protobuf:"varint,25,opt,name=room_bytes,json=roomBytes,proto3" json:"room_bytes,omitempty"`
+	// Character limit for a file name. A longer name gets shortened and keeps its extension.
+	FileNameChars int32 `protobuf:"varint,26,opt,name=file_name_chars,json=fileNameChars,proto3" json:"file_name_chars,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *CapabilitiesResponse) Reset() {
 	*x = CapabilitiesResponse{}
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[42]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[45]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3863,7 +4337,7 @@ func (x *CapabilitiesResponse) String() string {
 func (*CapabilitiesResponse) ProtoMessage() {}
 
 func (x *CapabilitiesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[42]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[45]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3876,7 +4350,7 @@ func (x *CapabilitiesResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CapabilitiesResponse.ProtoReflect.Descriptor instead.
 func (*CapabilitiesResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{42}
+	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{45}
 }
 
 func (x *CapabilitiesResponse) GetAuthority() string {
@@ -3991,13 +4465,86 @@ func (x *CapabilitiesResponse) GetLink() *RoomLink {
 	return nil
 }
 
+func (x *CapabilitiesResponse) GetHandleChars() int32 {
+	if x != nil {
+		return x.HandleChars
+	}
+	return 0
+}
+
+func (x *CapabilitiesResponse) GetHandlePattern() string {
+	if x != nil {
+		return x.HandlePattern
+	}
+	return ""
+}
+
+func (x *CapabilitiesResponse) GetReservedHandles() []string {
+	if x != nil {
+		return x.ReservedHandles
+	}
+	return nil
+}
+
+func (x *CapabilitiesResponse) GetTextBytes() int32 {
+	if x != nil {
+		return x.TextBytes
+	}
+	return 0
+}
+
+func (x *CapabilitiesResponse) GetUploadSeconds() int32 {
+	if x != nil {
+		return x.UploadSeconds
+	}
+	return 0
+}
+
+func (x *CapabilitiesResponse) GetPendingFiles() int32 {
+	if x != nil {
+		return x.PendingFiles
+	}
+	return 0
+}
+
+func (x *CapabilitiesResponse) GetPendingBytes() int64 {
+	if x != nil {
+		return x.PendingBytes
+	}
+	return 0
+}
+
+func (x *CapabilitiesResponse) GetRoomFiles() int32 {
+	if x != nil {
+		return x.RoomFiles
+	}
+	return 0
+}
+
+func (x *CapabilitiesResponse) GetRoomBytes() int64 {
+	if x != nil {
+		return x.RoomBytes
+	}
+	return 0
+}
+
+func (x *CapabilitiesResponse) GetFileNameChars() int32 {
+	if x != nil {
+		return x.FileNameChars
+	}
+	return 0
+}
+
+// Request for a page of rooms.
 type ListRequest struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Includes disbanded rooms with retained logs.
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Acting profile.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Adds disbanded rooms with kept logs, after the live rooms.
 	Disbanded bool `protobuf:"varint,2,opt,name=disbanded,proto3" json:"disbanded,omitempty"`
-	// Pagination limit (uses default page size when 0) and offset.
-	Limit         int32 `protobuf:"varint,3,opt,name=limit,proto3" json:"limit,omitempty"`
+	// Room limit for the page, from 1 to page_limit. Zero asks for page_limit rooms.
+	Limit int32 `protobuf:"varint,3,opt,name=limit,proto3" json:"limit,omitempty"`
+	// Rooms to skip, from 0.
 	Offset        int32 `protobuf:"varint,4,opt,name=offset,proto3" json:"offset,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -4005,7 +4552,7 @@ type ListRequest struct {
 
 func (x *ListRequest) Reset() {
 	*x = ListRequest{}
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[43]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[46]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4017,7 +4564,7 @@ func (x *ListRequest) String() string {
 func (*ListRequest) ProtoMessage() {}
 
 func (x *ListRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[43]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[46]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4030,7 +4577,7 @@ func (x *ListRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListRequest.ProtoReflect.Descriptor instead.
 func (*ListRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{43}
+	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{46}
 }
 
 func (x *ListRequest) GetProfile() string {
@@ -4061,10 +4608,12 @@ func (x *ListRequest) GetOffset() int32 {
 	return 0
 }
 
+// A page of rooms.
 type ListResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Rooms []*Room                `protobuf:"bytes,1,rep,name=rooms,proto3" json:"rooms,omitempty"`
-	// True if additional rooms exist beyond this page.
+	// Rooms in list order, with summary status.
+	Rooms []*Room `protobuf:"bytes,1,rep,name=rooms,proto3" json:"rooms,omitempty"`
+	// True if more rooms follow this page.
 	More          bool `protobuf:"varint,2,opt,name=more,proto3" json:"more,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -4072,7 +4621,7 @@ type ListResponse struct {
 
 func (x *ListResponse) Reset() {
 	*x = ListResponse{}
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[44]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[47]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4084,7 +4633,7 @@ func (x *ListResponse) String() string {
 func (*ListResponse) ProtoMessage() {}
 
 func (x *ListResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[44]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[47]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4097,7 +4646,7 @@ func (x *ListResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListResponse.ProtoReflect.Descriptor instead.
 func (*ListResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{44}
+	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{47}
 }
 
 func (x *ListResponse) GetRooms() []*Room {
@@ -4114,11 +4663,14 @@ func (x *ListResponse) GetMore() bool {
 	return false
 }
 
+// Request for a room state.
 type StateRequest struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	Room    string                 `protobuf:"bytes,2,opt,name=room,proto3" json:"room,omitempty"`
-	// Allows reading a disbanded room with a retained log.
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Acting profile.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Room ID, or a unique room name.
+	Room string `protobuf:"bytes,2,opt,name=room,proto3" json:"room,omitempty"`
+	// Allows a disbanded room with a kept log.
 	Disbanded     bool `protobuf:"varint,3,opt,name=disbanded,proto3" json:"disbanded,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -4126,7 +4678,7 @@ type StateRequest struct {
 
 func (x *StateRequest) Reset() {
 	*x = StateRequest{}
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[45]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[48]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4138,7 +4690,7 @@ func (x *StateRequest) String() string {
 func (*StateRequest) ProtoMessage() {}
 
 func (x *StateRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[45]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[48]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4151,7 +4703,7 @@ func (x *StateRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StateRequest.ProtoReflect.Descriptor instead.
 func (*StateRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{45}
+	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{48}
 }
 
 func (x *StateRequest) GetProfile() string {
@@ -4175,10 +4727,12 @@ func (x *StateRequest) GetDisbanded() bool {
 	return false
 }
 
+// Full room state.
 type StateResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Room  *Room                  `protobuf:"bytes,1,opt,name=room,proto3" json:"room,omitempty"`
-	// Purpose, notes, and routing in force for the next message; unset for a disbanded room.
+	// The room with full status.
+	Room *Room `protobuf:"bytes,1,opt,name=room,proto3" json:"room,omitempty"`
+	// Purpose, notes, and routing for the next message, unset after disbanding.
 	Settings      *ContextSet `protobuf:"bytes,2,opt,name=settings,proto3" json:"settings,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -4186,7 +4740,7 @@ type StateResponse struct {
 
 func (x *StateResponse) Reset() {
 	*x = StateResponse{}
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[46]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[49]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4198,7 +4752,7 @@ func (x *StateResponse) String() string {
 func (*StateResponse) ProtoMessage() {}
 
 func (x *StateResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[46]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[49]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4211,7 +4765,7 @@ func (x *StateResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StateResponse.ProtoReflect.Descriptor instead.
 func (*StateResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{46}
+	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{49}
 }
 
 func (x *StateResponse) GetRoom() *Room {
@@ -4228,17 +4782,20 @@ func (x *StateResponse) GetSettings() *ContextSet {
 	return nil
 }
 
+// Request for a room log page.
 type LogRequest struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	Room    string                 `protobuf:"bytes,2,opt,name=room,proto3" json:"room,omitempty"`
-	// Sequence number cursor; 0 starts from the beginning.
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Acting profile.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Room ID.
+	Room string `protobuf:"bytes,2,opt,name=room,proto3" json:"room,omitempty"`
+	// Sequence number cursor. Events after it come back, and 0 starts at the beginning.
 	After int64 `protobuf:"varint,3,opt,name=after,proto3" json:"after,omitempty"`
-	// Maximum events to return; uses default page size when 0.
+	// Event limit for the page, from 1 to page_limit. Zero asks for page_limit events. Large events make a page shorter.
 	Limit int32 `protobuf:"varint,4,opt,name=limit,proto3" json:"limit,omitempty"`
 	// Returns the newest events instead of reading forward from after.
 	Newest bool `protobuf:"varint,5,opt,name=newest,proto3" json:"newest,omitempty"`
-	// Allows reading a disbanded room with a retained log.
+	// Allows a disbanded room with a kept log.
 	Disbanded     bool `protobuf:"varint,6,opt,name=disbanded,proto3" json:"disbanded,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -4246,7 +4803,7 @@ type LogRequest struct {
 
 func (x *LogRequest) Reset() {
 	*x = LogRequest{}
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[47]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[50]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4258,7 +4815,7 @@ func (x *LogRequest) String() string {
 func (*LogRequest) ProtoMessage() {}
 
 func (x *LogRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[47]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[50]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4271,7 +4828,7 @@ func (x *LogRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LogRequest.ProtoReflect.Descriptor instead.
 func (*LogRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{47}
+	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{50}
 }
 
 func (x *LogRequest) GetProfile() string {
@@ -4316,24 +4873,28 @@ func (x *LogRequest) GetDisbanded() bool {
 	return false
 }
 
+// A room log page.
 type LogResponse struct {
-	state  protoimpl.MessageState `protogen:"open.v1"`
-	Events []*Event               `protobuf:"bytes,1,rep,name=events,proto3" json:"events,omitempty"`
-	// Sequence number of the last returned event (for pagination) and the latest event in the log.
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Events in sequence order.
+	Events []*Event `protobuf:"bytes,1,rep,name=events,proto3" json:"events,omitempty"`
+	// Sequence number of the last returned event, the after for the next page.
 	Cursor int64 `protobuf:"varint,2,opt,name=cursor,proto3" json:"cursor,omitempty"`
+	// Sequence number of the latest log event.
 	Latest int64 `protobuf:"varint,3,opt,name=latest,proto3" json:"latest,omitempty"`
-	// True if more events exist after cursor.
+	// True if events after cursor exist.
 	More bool `protobuf:"varint,4,opt,name=more,proto3" json:"more,omitempty"`
-	// Authoritative host installation ID and epoch.
-	Authority     string `protobuf:"bytes,5,opt,name=authority,proto3" json:"authority,omitempty"`
-	Epoch         int64  `protobuf:"varint,6,opt,name=epoch,proto3" json:"epoch,omitempty"`
+	// Host installation ID.
+	Authority string `protobuf:"bytes,5,opt,name=authority,proto3" json:"authority,omitempty"`
+	// Hosting epoch.
+	Epoch         int64 `protobuf:"varint,6,opt,name=epoch,proto3" json:"epoch,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *LogResponse) Reset() {
 	*x = LogResponse{}
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[48]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[51]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4345,7 +4906,7 @@ func (x *LogResponse) String() string {
 func (*LogResponse) ProtoMessage() {}
 
 func (x *LogResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[48]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[51]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4358,7 +4919,7 @@ func (x *LogResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LogResponse.ProtoReflect.Descriptor instead.
 func (*LogResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{48}
+	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{51}
 }
 
 func (x *LogResponse) GetEvents() []*Event {
@@ -4403,12 +4964,16 @@ func (x *LogResponse) GetEpoch() int64 {
 	return 0
 }
 
+// Request for a new room.
 type CreateRequest struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Idempotency room ID; generated if empty. Reusing an ID returns the existing room.
-	Id            string    `protobuf:"bytes,2,opt,name=id,proto3" json:"id,omitempty"`
-	Name          string    `protobuf:"bytes,3,opt,name=name,proto3" json:"name,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Acting profile.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Room ID, picked by the server when empty. Sending the same ID again returns the room created earlier.
+	Id string `protobuf:"bytes,2,opt,name=id,proto3" json:"id,omitempty"`
+	// Room name.
+	Name string `protobuf:"bytes,3,opt,name=name,proto3" json:"name,omitempty"`
+	// Members in seat order. A member with peer set comes from that peer.
 	Members       []*Member `protobuf:"bytes,4,rep,name=members,proto3" json:"members,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -4416,7 +4981,7 @@ type CreateRequest struct {
 
 func (x *CreateRequest) Reset() {
 	*x = CreateRequest{}
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[49]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[52]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4428,7 +4993,7 @@ func (x *CreateRequest) String() string {
 func (*CreateRequest) ProtoMessage() {}
 
 func (x *CreateRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[49]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[52]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4441,7 +5006,7 @@ func (x *CreateRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateRequest.ProtoReflect.Descriptor instead.
 func (*CreateRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{49}
+	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{52}
 }
 
 func (x *CreateRequest) GetProfile() string {
@@ -4472,10 +5037,12 @@ func (x *CreateRequest) GetMembers() []*Member {
 	return nil
 }
 
+// The created room.
 type CreateResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Room  *Room                  `protobuf:"bytes,1,opt,name=room,proto3" json:"room,omitempty"`
-	// True if the room already existed for this ID.
+	// The room with summary status.
+	Room *Room `protobuf:"bytes,1,opt,name=room,proto3" json:"room,omitempty"`
+	// True if the room already existed under this ID.
 	Existed       bool `protobuf:"varint,2,opt,name=existed,proto3" json:"existed,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -4483,7 +5050,7 @@ type CreateResponse struct {
 
 func (x *CreateResponse) Reset() {
 	*x = CreateResponse{}
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[50]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[53]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4495,7 +5062,7 @@ func (x *CreateResponse) String() string {
 func (*CreateResponse) ProtoMessage() {}
 
 func (x *CreateResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[50]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[53]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4508,7 +5075,7 @@ func (x *CreateResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateResponse.ProtoReflect.Descriptor instead.
 func (*CreateResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{50}
+	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{53}
 }
 
 func (x *CreateResponse) GetRoom() *Room {
@@ -4525,12 +5092,16 @@ func (x *CreateResponse) GetExisted() bool {
 	return false
 }
 
+// Request for a rename.
 type RenameRequest struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	Room    string                 `protobuf:"bytes,2,opt,name=room,proto3" json:"room,omitempty"`
-	Name    string                 `protobuf:"bytes,3,opt,name=name,proto3" json:"name,omitempty"`
-	// Idempotency operation ID; generated if empty.
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Acting profile.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Room ID.
+	Room string `protobuf:"bytes,2,opt,name=room,proto3" json:"room,omitempty"`
+	// New name.
+	Name string `protobuf:"bytes,3,opt,name=name,proto3" json:"name,omitempty"`
+	// Rename ID, picked by the server when empty. Sending the same ID again renames only once.
 	Id            string `protobuf:"bytes,4,opt,name=id,proto3" json:"id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -4538,7 +5109,7 @@ type RenameRequest struct {
 
 func (x *RenameRequest) Reset() {
 	*x = RenameRequest{}
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[51]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[54]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4550,7 +5121,7 @@ func (x *RenameRequest) String() string {
 func (*RenameRequest) ProtoMessage() {}
 
 func (x *RenameRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[51]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[54]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4563,7 +5134,7 @@ func (x *RenameRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RenameRequest.ProtoReflect.Descriptor instead.
 func (*RenameRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{51}
+	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{54}
 }
 
 func (x *RenameRequest) GetProfile() string {
@@ -4594,11 +5165,14 @@ func (x *RenameRequest) GetId() string {
 	return ""
 }
 
+// The renamed room.
 type RenameResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Room  *Room                  `protobuf:"bytes,1,opt,name=room,proto3" json:"room,omitempty"`
-	Event *Event                 `protobuf:"bytes,2,opt,name=event,proto3" json:"event,omitempty"`
-	// True if this rename was already applied under the same ID.
+	// The room with summary status.
+	Room *Room `protobuf:"bytes,1,opt,name=room,proto3" json:"room,omitempty"`
+	// Rename event.
+	Event *Event `protobuf:"bytes,2,opt,name=event,proto3" json:"event,omitempty"`
+	// True if this rename already happened under the same ID.
 	Existed       bool `protobuf:"varint,3,opt,name=existed,proto3" json:"existed,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -4606,7 +5180,7 @@ type RenameResponse struct {
 
 func (x *RenameResponse) Reset() {
 	*x = RenameResponse{}
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[52]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[55]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4618,7 +5192,7 @@ func (x *RenameResponse) String() string {
 func (*RenameResponse) ProtoMessage() {}
 
 func (x *RenameResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[52]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[55]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4631,7 +5205,7 @@ func (x *RenameResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RenameResponse.ProtoReflect.Descriptor instead.
 func (*RenameResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{52}
+	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{55}
 }
 
 func (x *RenameResponse) GetRoom() *Room {
@@ -4655,17 +5229,20 @@ func (x *RenameResponse) GetExisted() bool {
 	return false
 }
 
+// Request for disbanding a room.
 type DisbandRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Profile       string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	Room          string                 `protobuf:"bytes,2,opt,name=room,proto3" json:"room,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Acting profile.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Room ID.
+	Room          string `protobuf:"bytes,2,opt,name=room,proto3" json:"room,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *DisbandRequest) Reset() {
 	*x = DisbandRequest{}
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[53]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[56]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4677,7 +5254,7 @@ func (x *DisbandRequest) String() string {
 func (*DisbandRequest) ProtoMessage() {}
 
 func (x *DisbandRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[53]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[56]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4690,7 +5267,7 @@ func (x *DisbandRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DisbandRequest.ProtoReflect.Descriptor instead.
 func (*DisbandRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{53}
+	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{56}
 }
 
 func (x *DisbandRequest) GetProfile() string {
@@ -4707,17 +5284,20 @@ func (x *DisbandRequest) GetRoom() string {
 	return ""
 }
 
+// The disbanded room.
 type DisbandResponse struct {
-	state     protoimpl.MessageState `protogen:"open.v1"`
-	Room      string                 `protobuf:"bytes,1,opt,name=room,proto3" json:"room,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Room ID.
+	Room string `protobuf:"bytes,1,opt,name=room,proto3" json:"room,omitempty"`
+	// Disbanding time.
 	Disbanded *timestamppb.Timestamp `protobuf:"bytes,2,opt,name=disbanded,proto3" json:"disbanded,omitempty"`
-	// True if the room log has already expired and been purged.
+	// True if the room log had already expired and is gone.
 	Expired bool `protobuf:"varint,3,opt,name=expired,proto3" json:"expired,omitempty"`
-	// Disbanding event; unset if the log has expired.
+	// Disbanding event, unset after the log expired.
 	Event *Event `protobuf:"bytes,4,opt,name=event,proto3" json:"event,omitempty"`
 	// True if the room was already disbanded.
 	Existed bool `protobuf:"varint,5,opt,name=existed,proto3" json:"existed,omitempty"`
-	// Number of active replies stopped by disbanding.
+	// Replies stopped by the disbanding.
 	Stopped       int32 `protobuf:"varint,6,opt,name=stopped,proto3" json:"stopped,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -4725,7 +5305,7 @@ type DisbandResponse struct {
 
 func (x *DisbandResponse) Reset() {
 	*x = DisbandResponse{}
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[54]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[57]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4737,7 +5317,7 @@ func (x *DisbandResponse) String() string {
 func (*DisbandResponse) ProtoMessage() {}
 
 func (x *DisbandResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[54]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[57]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4750,7 +5330,7 @@ func (x *DisbandResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DisbandResponse.ProtoReflect.Descriptor instead.
 func (*DisbandResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{54}
+	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{57}
 }
 
 func (x *DisbandResponse) GetRoom() string {
@@ -4795,18 +5375,22 @@ func (x *DisbandResponse) GetStopped() int32 {
 	return 0
 }
 
+// Request for posting a user message.
 type SendRequest struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	Room    string                 `protobuf:"bytes,2,opt,name=room,proto3" json:"room,omitempty"`
-	Text    string                 `protobuf:"bytes,3,opt,name=text,proto3" json:"text,omitempty"`
-	// File attachments previously uploaded via Upload.
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Acting profile.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Room ID.
+	Room string `protobuf:"bytes,2,opt,name=room,proto3" json:"room,omitempty"`
+	// Message text, up to text_bytes bytes.
+	Text string `protobuf:"bytes,3,opt,name=text,proto3" json:"text,omitempty"`
+	// Files from earlier Upload calls, as returned there.
 	Files []*File `protobuf:"bytes,4,rep,name=files,proto3" json:"files,omitempty"`
-	// Idempotency message ID; generated if empty.
+	// Message ID, picked by the server when empty. Sending the same ID again posts only once.
 	Id string `protobuf:"bytes,5,opt,name=id,proto3" json:"id,omitempty"`
-	// Target thread ID; uses the main thread when empty.
+	// Thread, or the main thread when empty.
 	Thread string `protobuf:"bytes,6,opt,name=thread,proto3" json:"thread,omitempty"`
-	// Sender display name; defaults to the profile name when empty.
+	// Sender name, or the profile name when empty.
 	Name          string `protobuf:"bytes,7,opt,name=name,proto3" json:"name,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -4814,7 +5398,7 @@ type SendRequest struct {
 
 func (x *SendRequest) Reset() {
 	*x = SendRequest{}
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[55]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[58]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4826,7 +5410,7 @@ func (x *SendRequest) String() string {
 func (*SendRequest) ProtoMessage() {}
 
 func (x *SendRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[55]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[58]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4839,7 +5423,7 @@ func (x *SendRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SendRequest.ProtoReflect.Descriptor instead.
 func (*SendRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{55}
+	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{58}
 }
 
 func (x *SendRequest) GetProfile() string {
@@ -4891,9 +5475,11 @@ func (x *SendRequest) GetName() string {
 	return ""
 }
 
+// The posted message.
 type SendResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Event *Event                 `protobuf:"bytes,1,opt,name=event,proto3" json:"event,omitempty"`
+	// Message event. A copied room returns the message queued for its host, with seq 0.
+	Event *Event `protobuf:"bytes,1,opt,name=event,proto3" json:"event,omitempty"`
 	// True if this message was already sent under the same ID.
 	Existed       bool `protobuf:"varint,2,opt,name=existed,proto3" json:"existed,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -4902,7 +5488,7 @@ type SendResponse struct {
 
 func (x *SendResponse) Reset() {
 	*x = SendResponse{}
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[56]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[59]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4914,7 +5500,7 @@ func (x *SendResponse) String() string {
 func (*SendResponse) ProtoMessage() {}
 
 func (x *SendResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[56]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[59]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4927,7 +5513,7 @@ func (x *SendResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SendResponse.ProtoReflect.Descriptor instead.
 func (*SendResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{56}
+	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{59}
 }
 
 func (x *SendResponse) GetEvent() *Event {
@@ -4944,16 +5530,20 @@ func (x *SendResponse) GetExisted() bool {
 	return false
 }
 
+// Request for storing a file for a later message.
 type UploadRequest struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	Room    string                 `protobuf:"bytes,2,opt,name=room,proto3" json:"room,omitempty"`
-	// Idempotency upload ID; reusing it returns the previously stored file metadata.
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Acting profile.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Room ID.
+	Room string `protobuf:"bytes,2,opt,name=room,proto3" json:"room,omitempty"`
+	// Upload ID, picked by the server when empty. Sending the same ID with the same file again returns the stored file.
 	Upload string `protobuf:"bytes,3,opt,name=upload,proto3" json:"upload,omitempty"`
-	// Base filename without directory components.
+	// File name. Only the last path element stays.
 	Name string `protobuf:"bytes,4,opt,name=name,proto3" json:"name,omitempty"`
-	// MIME media type; inferred from bytes when empty.
-	Mime          string `protobuf:"bytes,5,opt,name=mime,proto3" json:"mime,omitempty"`
+	// Media type claimed by the client. The server reads the type from the content where possible, then from the name extension.
+	Mime string `protobuf:"bytes,5,opt,name=mime,proto3" json:"mime,omitempty"`
+	// File bytes, from 1 to file_bytes.
 	Data          []byte `protobuf:"bytes,6,opt,name=data,proto3" json:"data,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -4961,7 +5551,7 @@ type UploadRequest struct {
 
 func (x *UploadRequest) Reset() {
 	*x = UploadRequest{}
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[57]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[60]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4973,7 +5563,7 @@ func (x *UploadRequest) String() string {
 func (*UploadRequest) ProtoMessage() {}
 
 func (x *UploadRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[57]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[60]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4986,7 +5576,7 @@ func (x *UploadRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UploadRequest.ProtoReflect.Descriptor instead.
 func (*UploadRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{57}
+	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{60}
 }
 
 func (x *UploadRequest) GetProfile() string {
@@ -5031,16 +5621,20 @@ func (x *UploadRequest) GetData() []byte {
 	return nil
 }
 
+// The stored file.
 type UploadResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	File          *File                  `protobuf:"bytes,1,opt,name=file,proto3" json:"file,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The file for SendRequest.files.
+	File *File `protobuf:"bytes,1,opt,name=file,proto3" json:"file,omitempty"`
+	// Pending room uploads after this upload.
+	Uploads       *Uploads `protobuf:"bytes,2,opt,name=uploads,proto3" json:"uploads,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *UploadResponse) Reset() {
 	*x = UploadResponse{}
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[58]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[61]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5052,7 +5646,7 @@ func (x *UploadResponse) String() string {
 func (*UploadResponse) ProtoMessage() {}
 
 func (x *UploadResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[58]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[61]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5065,7 +5659,7 @@ func (x *UploadResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UploadResponse.ProtoReflect.Descriptor instead.
 func (*UploadResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{58}
+	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{61}
 }
 
 func (x *UploadResponse) GetFile() *File {
@@ -5075,10 +5669,148 @@ func (x *UploadResponse) GetFile() *File {
 	return nil
 }
 
+func (x *UploadResponse) GetUploads() *Uploads {
+	if x != nil {
+		return x.Uploads
+	}
+	return nil
+}
+
+// Request for deleting a pending upload.
+type WithdrawRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Acting profile.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Room ID.
+	Room string `protobuf:"bytes,2,opt,name=room,proto3" json:"room,omitempty"`
+	// Upload ID from the upload.
+	Upload        string `protobuf:"bytes,3,opt,name=upload,proto3" json:"upload,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *WithdrawRequest) Reset() {
+	*x = WithdrawRequest{}
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[62]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *WithdrawRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*WithdrawRequest) ProtoMessage() {}
+
+func (x *WithdrawRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[62]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use WithdrawRequest.ProtoReflect.Descriptor instead.
+func (*WithdrawRequest) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{62}
+}
+
+func (x *WithdrawRequest) GetProfile() string {
+	if x != nil {
+		return x.Profile
+	}
+	return ""
+}
+
+func (x *WithdrawRequest) GetRoom() string {
+	if x != nil {
+		return x.Room
+	}
+	return ""
+}
+
+func (x *WithdrawRequest) GetUpload() string {
+	if x != nil {
+		return x.Upload
+	}
+	return ""
+}
+
+// The withdrawn upload.
+type WithdrawResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// True if the upload existed and got deleted.
+	Existed bool `protobuf:"varint,1,opt,name=existed,proto3" json:"existed,omitempty"`
+	// Deleted file, unset when the upload was already gone.
+	File *File `protobuf:"bytes,2,opt,name=file,proto3" json:"file,omitempty"`
+	// Pending room uploads after the withdrawal.
+	Uploads       *Uploads `protobuf:"bytes,3,opt,name=uploads,proto3" json:"uploads,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *WithdrawResponse) Reset() {
+	*x = WithdrawResponse{}
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[63]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *WithdrawResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*WithdrawResponse) ProtoMessage() {}
+
+func (x *WithdrawResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[63]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use WithdrawResponse.ProtoReflect.Descriptor instead.
+func (*WithdrawResponse) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{63}
+}
+
+func (x *WithdrawResponse) GetExisted() bool {
+	if x != nil {
+		return x.Existed
+	}
+	return false
+}
+
+func (x *WithdrawResponse) GetFile() *File {
+	if x != nil {
+		return x.File
+	}
+	return nil
+}
+
+func (x *WithdrawResponse) GetUploads() *Uploads {
+	if x != nil {
+		return x.Uploads
+	}
+	return nil
+}
+
+// Request for file bytes.
 type DownloadRequest struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	Room    string                 `protobuf:"bytes,2,opt,name=room,proto3" json:"room,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Acting profile.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Room ID.
+	Room string `protobuf:"bytes,2,opt,name=room,proto3" json:"room,omitempty"`
 	// File ID.
 	File          string `protobuf:"bytes,3,opt,name=file,proto3" json:"file,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -5087,7 +5819,7 @@ type DownloadRequest struct {
 
 func (x *DownloadRequest) Reset() {
 	*x = DownloadRequest{}
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[59]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[64]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5099,7 +5831,7 @@ func (x *DownloadRequest) String() string {
 func (*DownloadRequest) ProtoMessage() {}
 
 func (x *DownloadRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[59]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[64]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5112,7 +5844,7 @@ func (x *DownloadRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DownloadRequest.ProtoReflect.Descriptor instead.
 func (*DownloadRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{59}
+	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{64}
 }
 
 func (x *DownloadRequest) GetProfile() string {
@@ -5136,17 +5868,20 @@ func (x *DownloadRequest) GetFile() string {
 	return ""
 }
 
+// A file and its bytes.
 type DownloadResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	File          *File                  `protobuf:"bytes,1,opt,name=file,proto3" json:"file,omitempty"`
-	Data          []byte                 `protobuf:"bytes,2,opt,name=data,proto3" json:"data,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The file.
+	File *File `protobuf:"bytes,1,opt,name=file,proto3" json:"file,omitempty"`
+	// File bytes.
+	Data          []byte `protobuf:"bytes,2,opt,name=data,proto3" json:"data,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *DownloadResponse) Reset() {
 	*x = DownloadResponse{}
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[60]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[65]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5158,7 +5893,7 @@ func (x *DownloadResponse) String() string {
 func (*DownloadResponse) ProtoMessage() {}
 
 func (x *DownloadResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[60]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[65]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5171,7 +5906,7 @@ func (x *DownloadResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DownloadResponse.ProtoReflect.Descriptor instead.
 func (*DownloadResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{60}
+	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{65}
 }
 
 func (x *DownloadResponse) GetFile() *File {
@@ -5188,11 +5923,161 @@ func (x *DownloadResponse) GetData() []byte {
 	return nil
 }
 
+// Request for a page of room message files.
+type FilesRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Acting profile.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Room ID.
+	Room string `protobuf:"bytes,2,opt,name=room,proto3" json:"room,omitempty"`
+	// Sequence number cursor. Files from earlier events come back, and 0 reads every event.
+	Before int64 `protobuf:"varint,3,opt,name=before,proto3" json:"before,omitempty"`
+	// File limit for the page, from 1 to page_limit. Zero asks for page_limit files. A page ends between two events, so an event with
+	// more files than the limit makes a whole page alone.
+	Limit int32 `protobuf:"varint,4,opt,name=limit,proto3" json:"limit,omitempty"`
+	// Allows a disbanded room with a kept log.
+	Disbanded     bool `protobuf:"varint,5,opt,name=disbanded,proto3" json:"disbanded,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *FilesRequest) Reset() {
+	*x = FilesRequest{}
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[66]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *FilesRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*FilesRequest) ProtoMessage() {}
+
+func (x *FilesRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[66]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use FilesRequest.ProtoReflect.Descriptor instead.
+func (*FilesRequest) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{66}
+}
+
+func (x *FilesRequest) GetProfile() string {
+	if x != nil {
+		return x.Profile
+	}
+	return ""
+}
+
+func (x *FilesRequest) GetRoom() string {
+	if x != nil {
+		return x.Room
+	}
+	return ""
+}
+
+func (x *FilesRequest) GetBefore() int64 {
+	if x != nil {
+		return x.Before
+	}
+	return 0
+}
+
+func (x *FilesRequest) GetLimit() int32 {
+	if x != nil {
+		return x.Limit
+	}
+	return 0
+}
+
+func (x *FilesRequest) GetDisbanded() bool {
+	if x != nil {
+		return x.Disbanded
+	}
+	return false
+}
+
+// A page of room message files.
+type FilesResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Files, newest first. Files from one event keep event order.
+	Files []*Attachment `protobuf:"bytes,1,rep,name=files,proto3" json:"files,omitempty"`
+	// Sequence number for before on the next page, or 0 after the last page.
+	Cursor int64 `protobuf:"varint,2,opt,name=cursor,proto3" json:"cursor,omitempty"`
+	// True if earlier events may carry more files.
+	More          bool `protobuf:"varint,3,opt,name=more,proto3" json:"more,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *FilesResponse) Reset() {
+	*x = FilesResponse{}
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[67]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *FilesResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*FilesResponse) ProtoMessage() {}
+
+func (x *FilesResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[67]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use FilesResponse.ProtoReflect.Descriptor instead.
+func (*FilesResponse) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{67}
+}
+
+func (x *FilesResponse) GetFiles() []*Attachment {
+	if x != nil {
+		return x.Files
+	}
+	return nil
+}
+
+func (x *FilesResponse) GetCursor() int64 {
+	if x != nil {
+		return x.Cursor
+	}
+	return 0
+}
+
+func (x *FilesResponse) GetMore() bool {
+	if x != nil {
+		return x.More
+	}
+	return false
+}
+
+// Request for stopping room work.
 type StopRequest struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	Room    string                 `protobuf:"bytes,2,opt,name=room,proto3" json:"room,omitempty"`
-	// Idempotency stop ID; generated if empty.
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Acting profile.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Room ID.
+	Room string `protobuf:"bytes,2,opt,name=room,proto3" json:"room,omitempty"`
+	// Stop ID, picked by the server when empty. Sending the same ID again stops only once.
 	Id            string `protobuf:"bytes,3,opt,name=id,proto3" json:"id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -5200,7 +6085,7 @@ type StopRequest struct {
 
 func (x *StopRequest) Reset() {
 	*x = StopRequest{}
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[61]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[68]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5212,7 +6097,7 @@ func (x *StopRequest) String() string {
 func (*StopRequest) ProtoMessage() {}
 
 func (x *StopRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[61]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[68]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5225,7 +6110,7 @@ func (x *StopRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StopRequest.ProtoReflect.Descriptor instead.
 func (*StopRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{61}
+	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{68}
 }
 
 func (x *StopRequest) GetProfile() string {
@@ -5249,12 +6134,14 @@ func (x *StopRequest) GetId() string {
 	return ""
 }
 
+// The stop.
 type StopResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Event *Event                 `protobuf:"bytes,1,opt,name=event,proto3" json:"event,omitempty"`
-	// Number of replies stopped or stopping.
+	// Stop event. A copied room returns the stop queued for its host, with seq 0.
+	Event *Event `protobuf:"bytes,1,opt,name=event,proto3" json:"event,omitempty"`
+	// Replies stopped or stopping.
 	Stopped int32 `protobuf:"varint,2,opt,name=stopped,proto3" json:"stopped,omitempty"`
-	// True if this stop request was already processed under the same ID.
+	// True if this stop already happened under the same ID.
 	Existed       bool `protobuf:"varint,3,opt,name=existed,proto3" json:"existed,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -5262,7 +6149,7 @@ type StopResponse struct {
 
 func (x *StopResponse) Reset() {
 	*x = StopResponse{}
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[62]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[69]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5274,7 +6161,7 @@ func (x *StopResponse) String() string {
 func (*StopResponse) ProtoMessage() {}
 
 func (x *StopResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[62]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[69]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5287,7 +6174,7 @@ func (x *StopResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StopResponse.ProtoReflect.Descriptor instead.
 func (*StopResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{62}
+	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{69}
 }
 
 func (x *StopResponse) GetEvent() *Event {
@@ -5311,19 +6198,25 @@ func (x *StopResponse) GetExisted() bool {
 	return false
 }
 
+// Request for continuing a paused discussion.
 type ContinueRequest struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	Room    string                 `protobuf:"bytes,2,opt,name=room,proto3" json:"room,omitempty"`
-	// Target discussion ID; defaults to the most recently paused discussion when empty.
-	Discussion    string `protobuf:"bytes,3,opt,name=discussion,proto3" json:"discussion,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Acting profile.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Room ID.
+	Room string `protobuf:"bytes,2,opt,name=room,proto3" json:"room,omitempty"`
+	// Discussion ID, or the latest paused discussion when empty.
+	Discussion string `protobuf:"bytes,3,opt,name=discussion,proto3" json:"discussion,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,4,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *ContinueRequest) Reset() {
 	*x = ContinueRequest{}
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[63]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[70]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5335,7 +6228,7 @@ func (x *ContinueRequest) String() string {
 func (*ContinueRequest) ProtoMessage() {}
 
 func (x *ContinueRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[63]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[70]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5348,7 +6241,7 @@ func (x *ContinueRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ContinueRequest.ProtoReflect.Descriptor instead.
 func (*ContinueRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{63}
+	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{70}
 }
 
 func (x *ContinueRequest) GetProfile() string {
@@ -5372,16 +6265,25 @@ func (x *ContinueRequest) GetDiscussion() string {
 	return ""
 }
 
+func (x *ContinueRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+// The continuation.
 type ContinueResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Event         *Event                 `protobuf:"bytes,1,opt,name=event,proto3" json:"event,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Continuation event. A copied room returns the continuation queued for its host, with seq 0.
+	Event         *Event `protobuf:"bytes,1,opt,name=event,proto3" json:"event,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *ContinueResponse) Reset() {
 	*x = ContinueResponse{}
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[64]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[71]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5393,7 +6295,7 @@ func (x *ContinueResponse) String() string {
 func (*ContinueResponse) ProtoMessage() {}
 
 func (x *ContinueResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[64]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[71]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5406,7 +6308,7 @@ func (x *ContinueResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ContinueResponse.ProtoReflect.Descriptor instead.
 func (*ContinueResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{64}
+	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{71}
 }
 
 func (x *ContinueResponse) GetEvent() *Event {
@@ -5416,22 +6318,29 @@ func (x *ContinueResponse) GetEvent() *Event {
 	return nil
 }
 
+// Request for retrying a deferred reply or a stalled room preparation.
 type RetryRequest struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	Room    string                 `protobuf:"bytes,2,opt,name=room,proto3" json:"room,omitempty"`
-	// Task ID or "prepare:<seq>" from Pending.
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Acting profile.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Room ID.
+	Room string `protobuf:"bytes,2,opt,name=room,proto3" json:"room,omitempty"`
+	// Task ID, or "prepare:<seq>" from Pending.task.
 	Task string `protobuf:"bytes,3,opt,name=task,proto3" json:"task,omitempty"`
-	// Expected generation and cancellation counts from the client view, or 0 to match current state.
-	Generation    int64 `protobuf:"varint,4,opt,name=generation,proto3" json:"generation,omitempty"`
-	Cancels       int64 `protobuf:"varint,5,opt,name=cancels,proto3" json:"cancels,omitempty"`
+	// Attempt number seen by the client. Zero matches the current attempt.
+	Generation int64 `protobuf:"varint,4,opt,name=generation,proto3" json:"generation,omitempty"`
+	// Cancellation count seen by the client. Zero matches the current count.
+	Cancels int64 `protobuf:"varint,5,opt,name=cancels,proto3" json:"cancels,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,6,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *RetryRequest) Reset() {
 	*x = RetryRequest{}
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[65]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[72]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5443,7 +6352,7 @@ func (x *RetryRequest) String() string {
 func (*RetryRequest) ProtoMessage() {}
 
 func (x *RetryRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[65]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[72]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5456,7 +6365,7 @@ func (x *RetryRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RetryRequest.ProtoReflect.Descriptor instead.
 func (*RetryRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{65}
+	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{72}
 }
 
 func (x *RetryRequest) GetProfile() string {
@@ -5494,9 +6403,17 @@ func (x *RetryRequest) GetCancels() int64 {
 	return 0
 }
 
+func (x *RetryRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+// The retried reply.
 type RetryResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Updated task state; unset for room preparation retries.
+	// Reply queued again, unset after a room preparation retry.
 	Task          *Task `protobuf:"bytes,1,opt,name=task,proto3" json:"task,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -5504,7 +6421,7 @@ type RetryResponse struct {
 
 func (x *RetryResponse) Reset() {
 	*x = RetryResponse{}
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[66]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[73]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5516,7 +6433,7 @@ func (x *RetryResponse) String() string {
 func (*RetryResponse) ProtoMessage() {}
 
 func (x *RetryResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[66]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[73]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5529,7 +6446,7 @@ func (x *RetryResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RetryResponse.ProtoReflect.Descriptor instead.
 func (*RetryResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{66}
+	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{73}
 }
 
 func (x *RetryResponse) GetTask() *Task {
@@ -5539,21 +6456,29 @@ func (x *RetryResponse) GetTask() *Task {
 	return nil
 }
 
+// Request for discarding a pending reply.
 type DiscardRequest struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	Room    string                 `protobuf:"bytes,2,opt,name=room,proto3" json:"room,omitempty"`
-	Task    string                 `protobuf:"bytes,3,opt,name=task,proto3" json:"task,omitempty"`
-	// Expected generation and cancellation counts from the client view, or 0 to match current state.
-	Generation    int64 `protobuf:"varint,4,opt,name=generation,proto3" json:"generation,omitempty"`
-	Cancels       int64 `protobuf:"varint,5,opt,name=cancels,proto3" json:"cancels,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Acting profile.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Room ID.
+	Room string `protobuf:"bytes,2,opt,name=room,proto3" json:"room,omitempty"`
+	// Task ID from Pending.task.
+	Task string `protobuf:"bytes,3,opt,name=task,proto3" json:"task,omitempty"`
+	// Attempt number seen by the client. Zero matches the current attempt.
+	Generation int64 `protobuf:"varint,4,opt,name=generation,proto3" json:"generation,omitempty"`
+	// Cancellation count seen by the client. Zero matches the current count.
+	Cancels int64 `protobuf:"varint,5,opt,name=cancels,proto3" json:"cancels,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,6,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *DiscardRequest) Reset() {
 	*x = DiscardRequest{}
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[67]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[74]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5565,7 +6490,7 @@ func (x *DiscardRequest) String() string {
 func (*DiscardRequest) ProtoMessage() {}
 
 func (x *DiscardRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[67]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[74]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5578,7 +6503,7 @@ func (x *DiscardRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DiscardRequest.ProtoReflect.Descriptor instead.
 func (*DiscardRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{67}
+	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{74}
 }
 
 func (x *DiscardRequest) GetProfile() string {
@@ -5616,16 +6541,25 @@ func (x *DiscardRequest) GetCancels() int64 {
 	return 0
 }
 
+func (x *DiscardRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+// The discarded reply.
 type DiscardResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Task          *Task                  `protobuf:"bytes,1,opt,name=task,proto3" json:"task,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Reply after the discard.
+	Task          *Task `protobuf:"bytes,1,opt,name=task,proto3" json:"task,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *DiscardResponse) Reset() {
 	*x = DiscardResponse{}
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[68]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[75]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5637,7 +6571,7 @@ func (x *DiscardResponse) String() string {
 func (*DiscardResponse) ProtoMessage() {}
 
 func (x *DiscardResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[68]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[75]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5650,7 +6584,7 @@ func (x *DiscardResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DiscardResponse.ProtoReflect.Descriptor instead.
 func (*DiscardResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{68}
+	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{75}
 }
 
 func (x *DiscardResponse) GetTask() *Task {
@@ -5660,24 +6594,33 @@ func (x *DiscardResponse) GetTask() *Task {
 	return nil
 }
 
+// Request for answering an approval prompt.
 type ApproveRequest struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	Room    string                 `protobuf:"bytes,2,opt,name=room,proto3" json:"room,omitempty"`
-	Member  string                 `protobuf:"bytes,3,opt,name=member,proto3" json:"member,omitempty"`
-	// Target task ID, generation, and approval request ID.
-	Task       string `protobuf:"bytes,4,opt,name=task,proto3" json:"task,omitempty"`
-	Generation int64  `protobuf:"varint,5,opt,name=generation,proto3" json:"generation,omitempty"`
-	Request    string `protobuf:"bytes,6,opt,name=request,proto3" json:"request,omitempty"`
-	// Selected approval choice.
-	Choice        string `protobuf:"bytes,7,opt,name=choice,proto3" json:"choice,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Acting profile.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Room ID.
+	Room string `protobuf:"bytes,2,opt,name=room,proto3" json:"room,omitempty"`
+	// Member ID.
+	Member string `protobuf:"bytes,3,opt,name=member,proto3" json:"member,omitempty"`
+	// Task ID from Approval.task.
+	Task string `protobuf:"bytes,4,opt,name=task,proto3" json:"task,omitempty"`
+	// Attempt number from Approval.generation.
+	Generation int64 `protobuf:"varint,5,opt,name=generation,proto3" json:"generation,omitempty"`
+	// Approval request ID from Approval.request.
+	Request string `protobuf:"bytes,6,opt,name=request,proto3" json:"request,omitempty"`
+	// Choice from Approval.choices.
+	Choice string `protobuf:"bytes,7,opt,name=choice,proto3" json:"choice,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,8,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *ApproveRequest) Reset() {
 	*x = ApproveRequest{}
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[69]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[76]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5689,7 +6632,7 @@ func (x *ApproveRequest) String() string {
 func (*ApproveRequest) ProtoMessage() {}
 
 func (x *ApproveRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[69]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[76]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5702,7 +6645,7 @@ func (x *ApproveRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ApproveRequest.ProtoReflect.Descriptor instead.
 func (*ApproveRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{69}
+	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{76}
 }
 
 func (x *ApproveRequest) GetProfile() string {
@@ -5754,16 +6697,25 @@ func (x *ApproveRequest) GetChoice() string {
 	return ""
 }
 
+func (x *ApproveRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+// The answered prompt.
 type ApproveResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Approval      *Approval              `protobuf:"bytes,1,opt,name=approval,proto3" json:"approval,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Prompt with the given choice.
+	Approval      *Approval `protobuf:"bytes,1,opt,name=approval,proto3" json:"approval,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *ApproveResponse) Reset() {
 	*x = ApproveResponse{}
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[70]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[77]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5775,7 +6727,7 @@ func (x *ApproveResponse) String() string {
 func (*ApproveResponse) ProtoMessage() {}
 
 func (x *ApproveResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[70]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[77]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5788,7 +6740,7 @@ func (x *ApproveResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ApproveResponse.ProtoReflect.Descriptor instead.
 func (*ApproveResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{70}
+	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{77}
 }
 
 func (x *ApproveResponse) GetApproval() *Approval {
@@ -5798,20 +6750,25 @@ func (x *ApproveResponse) GetApproval() *Approval {
 	return nil
 }
 
+// Request for running a /rooms slash command.
 type CommandRequest struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Raw arguments following /rooms.
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Acting profile.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Words after /rooms.
 	Words string `protobuf:"bytes,2,opt,name=words,proto3" json:"words,omitempty"`
-	// Originating session ID.
-	Session       string `protobuf:"bytes,3,opt,name=session,proto3" json:"session,omitempty"`
+	// Caller session ID.
+	Session string `protobuf:"bytes,3,opt,name=session,proto3" json:"session,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,4,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *CommandRequest) Reset() {
 	*x = CommandRequest{}
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[71]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[78]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5823,7 +6780,7 @@ func (x *CommandRequest) String() string {
 func (*CommandRequest) ProtoMessage() {}
 
 func (x *CommandRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[71]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[78]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5836,7 +6793,7 @@ func (x *CommandRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CommandRequest.ProtoReflect.Descriptor instead.
 func (*CommandRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{71}
+	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{78}
 }
 
 func (x *CommandRequest) GetProfile() string {
@@ -5860,11 +6817,19 @@ func (x *CommandRequest) GetSession() string {
 	return ""
 }
 
+func (x *CommandRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+// Output from a /rooms slash command.
 type CommandResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// True if the command succeeded.
+	// True if the command ran, and false after a usage error.
 	Ok bool `protobuf:"varint,1,opt,name=ok,proto3" json:"ok,omitempty"`
-	// Command output or error message.
+	// Command output, or the refusal in words.
 	Output        string `protobuf:"bytes,2,opt,name=output,proto3" json:"output,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -5872,7 +6837,7 @@ type CommandResponse struct {
 
 func (x *CommandResponse) Reset() {
 	*x = CommandResponse{}
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[72]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[79]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5884,7 +6849,7 @@ func (x *CommandResponse) String() string {
 func (*CommandResponse) ProtoMessage() {}
 
 func (x *CommandResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[72]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[79]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5897,7 +6862,7 @@ func (x *CommandResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CommandResponse.ProtoReflect.Descriptor instead.
 func (*CommandResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{72}
+	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{79}
 }
 
 func (x *CommandResponse) GetOk() bool {
@@ -5914,10 +6879,12 @@ func (x *CommandResponse) GetOutput() string {
 	return ""
 }
 
+// Request for peers available to a room.
 type PeersRequest struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Optional room ID to also return active shares.
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Acting profile.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Room ID for share details, or empty to skip them.
 	Room          string `protobuf:"bytes,2,opt,name=room,proto3" json:"room,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -5925,7 +6892,7 @@ type PeersRequest struct {
 
 func (x *PeersRequest) Reset() {
 	*x = PeersRequest{}
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[73]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[80]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5937,7 +6904,7 @@ func (x *PeersRequest) String() string {
 func (*PeersRequest) ProtoMessage() {}
 
 func (x *PeersRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[73]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[80]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5950,7 +6917,7 @@ func (x *PeersRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PeersRequest.ProtoReflect.Descriptor instead.
 func (*PeersRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{73}
+	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{80}
 }
 
 func (x *PeersRequest) GetProfile() string {
@@ -5967,13 +6934,14 @@ func (x *PeersRequest) GetRoom() string {
 	return ""
 }
 
+// Peers and room shares.
 type PeersResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Configured peers for the profile.
 	Peers []*Peer `protobuf:"bytes,1,rep,name=peers,proto3" json:"peers,omitempty"`
-	// Peers currently sharing the requested room.
+	// Shares of the requested room.
 	Shares []*Share `protobuf:"bytes,2,rep,name=shares,proto3" json:"shares,omitempty"`
-	// Public URL where peers reach this instance, or empty if unset.
+	// Public address for peers to reach this icebath (setting server.public_url), empty when unset.
 	ReachedAt     string `protobuf:"bytes,3,opt,name=reached_at,json=reachedAt,proto3" json:"reached_at,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -5981,7 +6949,7 @@ type PeersResponse struct {
 
 func (x *PeersResponse) Reset() {
 	*x = PeersResponse{}
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[74]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[81]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5993,7 +6961,7 @@ func (x *PeersResponse) String() string {
 func (*PeersResponse) ProtoMessage() {}
 
 func (x *PeersResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[74]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[81]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6006,7 +6974,7 @@ func (x *PeersResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PeersResponse.ProtoReflect.Descriptor instead.
 func (*PeersResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{74}
+	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{81}
 }
 
 func (x *PeersResponse) GetPeers() []*Peer {
@@ -6030,11 +6998,14 @@ func (x *PeersResponse) GetReachedAt() string {
 	return ""
 }
 
+// Request for sharing a room with a peer.
 type ShareRequest struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	Room    string                 `protobuf:"bytes,2,opt,name=room,proto3" json:"room,omitempty"`
-	// Target peer name.
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Acting profile.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Room ID.
+	Room string `protobuf:"bytes,2,opt,name=room,proto3" json:"room,omitempty"`
+	// Peer name.
 	Peer          string `protobuf:"bytes,3,opt,name=peer,proto3" json:"peer,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -6042,7 +7013,7 @@ type ShareRequest struct {
 
 func (x *ShareRequest) Reset() {
 	*x = ShareRequest{}
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[75]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[82]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6054,7 +7025,7 @@ func (x *ShareRequest) String() string {
 func (*ShareRequest) ProtoMessage() {}
 
 func (x *ShareRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[75]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[82]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6067,7 +7038,7 @@ func (x *ShareRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ShareRequest.ProtoReflect.Descriptor instead.
 func (*ShareRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{75}
+	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{82}
 }
 
 func (x *ShareRequest) GetProfile() string {
@@ -6091,16 +7062,18 @@ func (x *ShareRequest) GetPeer() string {
 	return ""
 }
 
+// The share.
 type ShareResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Share         *Share                 `protobuf:"bytes,1,opt,name=share,proto3" json:"share,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// New or existing share.
+	Share         *Share `protobuf:"bytes,1,opt,name=share,proto3" json:"share,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *ShareResponse) Reset() {
 	*x = ShareResponse{}
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[76]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[83]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6112,7 +7085,7 @@ func (x *ShareResponse) String() string {
 func (*ShareResponse) ProtoMessage() {}
 
 func (x *ShareResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[76]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[83]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6125,7 +7098,7 @@ func (x *ShareResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ShareResponse.ProtoReflect.Descriptor instead.
 func (*ShareResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{76}
+	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{83}
 }
 
 func (x *ShareResponse) GetShare() *Share {
@@ -6135,18 +7108,25 @@ func (x *ShareResponse) GetShare() *Share {
 	return nil
 }
 
+// Request for ending a share.
 type UnshareRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Profile       string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	Room          string                 `protobuf:"bytes,2,opt,name=room,proto3" json:"room,omitempty"`
-	Peer          string                 `protobuf:"bytes,3,opt,name=peer,proto3" json:"peer,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Acting profile.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Room ID.
+	Room string `protobuf:"bytes,2,opt,name=room,proto3" json:"room,omitempty"`
+	// Peer name.
+	Peer string `protobuf:"bytes,3,opt,name=peer,proto3" json:"peer,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,4,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *UnshareRequest) Reset() {
 	*x = UnshareRequest{}
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[77]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[84]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6158,7 +7138,7 @@ func (x *UnshareRequest) String() string {
 func (*UnshareRequest) ProtoMessage() {}
 
 func (x *UnshareRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[77]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[84]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6171,7 +7151,7 @@ func (x *UnshareRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UnshareRequest.ProtoReflect.Descriptor instead.
 func (*UnshareRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{77}
+	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{84}
 }
 
 func (x *UnshareRequest) GetProfile() string {
@@ -6195,16 +7175,25 @@ func (x *UnshareRequest) GetPeer() string {
 	return ""
 }
 
+func (x *UnshareRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+// The share in removal.
 type UnshareResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Share         *Share                 `protobuf:"bytes,1,opt,name=share,proto3" json:"share,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Share marked for removal.
+	Share         *Share `protobuf:"bytes,1,opt,name=share,proto3" json:"share,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *UnshareResponse) Reset() {
 	*x = UnshareResponse{}
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[78]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[85]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6216,7 +7205,7 @@ func (x *UnshareResponse) String() string {
 func (*UnshareResponse) ProtoMessage() {}
 
 func (x *UnshareResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[78]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[85]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6229,7 +7218,7 @@ func (x *UnshareResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UnshareResponse.ProtoReflect.Descriptor instead.
 func (*UnshareResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{78}
+	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{85}
 }
 
 func (x *UnshareResponse) GetShare() *Share {
@@ -6239,17 +7228,20 @@ func (x *UnshareResponse) GetShare() *Share {
 	return nil
 }
 
+// Request for the sync state of a copied room.
 type ReplicaStateRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Profile       string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	Room          string                 `protobuf:"bytes,2,opt,name=room,proto3" json:"room,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Acting profile.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Room ID.
+	Room          string `protobuf:"bytes,2,opt,name=room,proto3" json:"room,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *ReplicaStateRequest) Reset() {
 	*x = ReplicaStateRequest{}
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[79]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[86]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6261,7 +7253,7 @@ func (x *ReplicaStateRequest) String() string {
 func (*ReplicaStateRequest) ProtoMessage() {}
 
 func (x *ReplicaStateRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[79]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[86]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6274,7 +7266,7 @@ func (x *ReplicaStateRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReplicaStateRequest.ProtoReflect.Descriptor instead.
 func (*ReplicaStateRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{79}
+	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{86}
 }
 
 func (x *ReplicaStateRequest) GetProfile() string {
@@ -6291,21 +7283,28 @@ func (x *ReplicaStateRequest) GetRoom() string {
 	return ""
 }
 
+// Sync state of a copied room.
 type ReplicaStateResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Room  *Room                  `protobuf:"bytes,1,opt,name=room,proto3" json:"room,omitempty"`
-	// Authoritative host ID, display name, URL, latest known sequence number, and locally synced sequence number.
-	Authority string                 `protobuf:"bytes,2,opt,name=authority,proto3" json:"authority,omitempty"`
-	Home      string                 `protobuf:"bytes,3,opt,name=home,proto3" json:"home,omitempty"`
-	Url       string                 `protobuf:"bytes,4,opt,name=url,proto3" json:"url,omitempty"`
-	Known     int64                  `protobuf:"varint,5,opt,name=known,proto3" json:"known,omitempty"`
-	Kept      int64                  `protobuf:"varint,6,opt,name=kept,proto3" json:"kept,omitempty"`
-	Synced    *timestamppb.Timestamp `protobuf:"bytes,7,opt,name=synced,proto3" json:"synced,omitempty"`
-	// Local profile receiving the shared room.
+	// The room with full status, from the latest host report.
+	Room *Room `protobuf:"bytes,1,opt,name=room,proto3" json:"room,omitempty"`
+	// Host installation ID.
+	Authority string `protobuf:"bytes,2,opt,name=authority,proto3" json:"authority,omitempty"`
+	// Host name.
+	Home string `protobuf:"bytes,3,opt,name=home,proto3" json:"home,omitempty"`
+	// Host address.
+	Url string `protobuf:"bytes,4,opt,name=url,proto3" json:"url,omitempty"`
+	// Sequence number of the latest event reported by the host.
+	Known int64 `protobuf:"varint,5,opt,name=known,proto3" json:"known,omitempty"`
+	// Sequence number of the latest event kept here.
+	Kept int64 `protobuf:"varint,6,opt,name=kept,proto3" json:"kept,omitempty"`
+	// Time of the latest sync.
+	Synced *timestamppb.Timestamp `protobuf:"bytes,7,opt,name=synced,proto3" json:"synced,omitempty"`
+	// Local profile with access to the shared room.
 	Through string `protobuf:"bytes,8,opt,name=through,proto3" json:"through,omitempty"`
-	// Queued and rejected mutations pending delivery to the host.
+	// Changes queued for the host, including refused changes.
 	Queued []*Queued `protobuf:"bytes,9,rep,name=queued,proto3" json:"queued,omitempty"`
-	// Last reported host execution state.
+	// Latest host work report.
 	Work          *Evidence `protobuf:"bytes,10,opt,name=work,proto3" json:"work,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -6313,7 +7312,7 @@ type ReplicaStateResponse struct {
 
 func (x *ReplicaStateResponse) Reset() {
 	*x = ReplicaStateResponse{}
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[80]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[87]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6325,7 +7324,7 @@ func (x *ReplicaStateResponse) String() string {
 func (*ReplicaStateResponse) ProtoMessage() {}
 
 func (x *ReplicaStateResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[80]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[87]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6338,7 +7337,7 @@ func (x *ReplicaStateResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReplicaStateResponse.ProtoReflect.Descriptor instead.
 func (*ReplicaStateResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{80}
+	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{87}
 }
 
 func (x *ReplicaStateResponse) GetRoom() *Room {
@@ -6411,19 +7410,25 @@ func (x *ReplicaStateResponse) GetWork() *Evidence {
 	return nil
 }
 
+// Request for hosting a copied room here.
 type PromoteRequest struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	Room    string                 `protobuf:"bytes,2,opt,name=room,proto3" json:"room,omitempty"`
-	// Reason for promoting this replica, recorded in the room log.
-	Reason        string `protobuf:"bytes,3,opt,name=reason,proto3" json:"reason,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Acting profile.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Room ID.
+	Room string `protobuf:"bytes,2,opt,name=room,proto3" json:"room,omitempty"`
+	// Takeover reason for the room log.
+	Reason string `protobuf:"bytes,3,opt,name=reason,proto3" json:"reason,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,4,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *PromoteRequest) Reset() {
 	*x = PromoteRequest{}
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[81]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[88]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6435,7 +7440,7 @@ func (x *PromoteRequest) String() string {
 func (*PromoteRequest) ProtoMessage() {}
 
 func (x *PromoteRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[81]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[88]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6448,7 +7453,7 @@ func (x *PromoteRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PromoteRequest.ProtoReflect.Descriptor instead.
 func (*PromoteRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{81}
+	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{88}
 }
 
 func (x *PromoteRequest) GetProfile() string {
@@ -6472,14 +7477,25 @@ func (x *PromoteRequest) GetReason() string {
 	return ""
 }
 
+func (x *PromoteRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+// The promoted room.
 type PromoteResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Room  *Room                  `protobuf:"bytes,1,opt,name=room,proto3" json:"room,omitempty"`
-	// Prior host installation ID and new local epoch.
+	// The room, hosted here now.
+	Room *Room `protobuf:"bytes,1,opt,name=room,proto3" json:"room,omitempty"`
+	// Earlier host installation ID.
 	Previous string `protobuf:"bytes,2,opt,name=previous,proto3" json:"previous,omitempty"`
-	Epoch    int64  `protobuf:"varint,3,opt,name=epoch,proto3" json:"epoch,omitempty"`
-	// Number of queued replica mutations applied during promotion, and any that failed with errors.
-	Applied       int32    `protobuf:"varint,4,opt,name=applied,proto3" json:"applied,omitempty"`
+	// New hosting epoch.
+	Epoch int64 `protobuf:"varint,3,opt,name=epoch,proto3" json:"epoch,omitempty"`
+	// Queued changes applied during the promotion.
+	Applied int32 `protobuf:"varint,4,opt,name=applied,proto3" json:"applied,omitempty"`
+	// Failed queued changes, each in words.
 	Failed        []string `protobuf:"bytes,5,rep,name=failed,proto3" json:"failed,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -6487,7 +7503,7 @@ type PromoteResponse struct {
 
 func (x *PromoteResponse) Reset() {
 	*x = PromoteResponse{}
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[82]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[89]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6499,7 +7515,7 @@ func (x *PromoteResponse) String() string {
 func (*PromoteResponse) ProtoMessage() {}
 
 func (x *PromoteResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[82]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[89]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6512,7 +7528,7 @@ func (x *PromoteResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PromoteResponse.ProtoReflect.Descriptor instead.
 func (*PromoteResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{82}
+	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{89}
 }
 
 func (x *PromoteResponse) GetRoom() *Room {
@@ -6550,17 +7566,20 @@ func (x *PromoteResponse) GetFailed() []string {
 	return nil
 }
 
+// Request for the hosting history of a room.
 type WorkRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Profile       string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	Room          string                 `protobuf:"bytes,2,opt,name=room,proto3" json:"room,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Acting profile.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Room ID.
+	Room          string `protobuf:"bytes,2,opt,name=room,proto3" json:"room,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *WorkRequest) Reset() {
 	*x = WorkRequest{}
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[83]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[90]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6572,7 +7591,7 @@ func (x *WorkRequest) String() string {
 func (*WorkRequest) ProtoMessage() {}
 
 func (x *WorkRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[83]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[90]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6585,7 +7604,7 @@ func (x *WorkRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WorkRequest.ProtoReflect.Descriptor instead.
 func (*WorkRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{83}
+	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{90}
 }
 
 func (x *WorkRequest) GetProfile() string {
@@ -6602,11 +7621,12 @@ func (x *WorkRequest) GetRoom() string {
 	return ""
 }
 
+// Hosting history of a room.
 type WorkResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Chronological authority tenure spans.
+	// Hosting epochs, oldest first.
 	Spans []*Span `protobuf:"bytes,1,rep,name=spans,proto3" json:"spans,omitempty"`
-	// Execution evidence records, starting with the current host.
+	// Host work reports, the current host first.
 	Records       []*Evidence `protobuf:"bytes,2,rep,name=records,proto3" json:"records,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -6614,7 +7634,7 @@ type WorkResponse struct {
 
 func (x *WorkResponse) Reset() {
 	*x = WorkResponse{}
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[84]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[91]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6626,7 +7646,7 @@ func (x *WorkResponse) String() string {
 func (*WorkResponse) ProtoMessage() {}
 
 func (x *WorkResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[84]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[91]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6639,7 +7659,7 @@ func (x *WorkResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WorkResponse.ProtoReflect.Descriptor instead.
 func (*WorkResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{84}
+	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{91}
 }
 
 func (x *WorkResponse) GetSpans() []*Span {
@@ -6656,17 +7676,20 @@ func (x *WorkResponse) GetRecords() []*Evidence {
 	return nil
 }
 
+// Request for room settings.
 type SettingsRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Profile       string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	Room          string                 `protobuf:"bytes,2,opt,name=room,proto3" json:"room,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Acting profile.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Room ID.
+	Room          string `protobuf:"bytes,2,opt,name=room,proto3" json:"room,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *SettingsRequest) Reset() {
 	*x = SettingsRequest{}
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[85]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[92]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6678,7 +7701,7 @@ func (x *SettingsRequest) String() string {
 func (*SettingsRequest) ProtoMessage() {}
 
 func (x *SettingsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[85]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[92]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6691,7 +7714,7 @@ func (x *SettingsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SettingsRequest.ProtoReflect.Descriptor instead.
 func (*SettingsRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{85}
+	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{92}
 }
 
 func (x *SettingsRequest) GetProfile() string {
@@ -6708,9 +7731,10 @@ func (x *SettingsRequest) GetRoom() string {
 	return ""
 }
 
+// Room settings.
 type SettingsResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Current room settings, or defaults if never configured.
+	// Current settings, or the defaults without any change.
 	Settings      *ContextSet `protobuf:"bytes,1,opt,name=settings,proto3" json:"settings,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -6718,7 +7742,7 @@ type SettingsResponse struct {
 
 func (x *SettingsResponse) Reset() {
 	*x = SettingsResponse{}
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[86]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[93]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6730,7 +7754,7 @@ func (x *SettingsResponse) String() string {
 func (*SettingsResponse) ProtoMessage() {}
 
 func (x *SettingsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[86]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[93]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6743,7 +7767,7 @@ func (x *SettingsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SettingsResponse.ProtoReflect.Descriptor instead.
 func (*SettingsResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{86}
+	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{93}
 }
 
 func (x *SettingsResponse) GetSettings() *ContextSet {
@@ -6753,17 +7777,22 @@ func (x *SettingsResponse) GetSettings() *ContextSet {
 	return nil
 }
 
+// Request for a settings change.
 type ConfigureRequest struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	Room    string                 `protobuf:"bytes,2,opt,name=room,proto3" json:"room,omitempty"`
-	// Idempotency save ID; generated if empty.
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Acting profile.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Room ID.
+	Room string `protobuf:"bytes,2,opt,name=room,proto3" json:"room,omitempty"`
+	// Change ID, picked by the server when empty. Sending the same ID again changes only once.
 	Id string `protobuf:"bytes,3,opt,name=id,proto3" json:"id,omitempty"`
-	// Empty string clears purpose or notes.
+	// New purpose. Empty text clears the purpose.
 	Purpose string `protobuf:"bytes,4,opt,name=purpose,proto3" json:"purpose,omitempty"`
-	Notes   string `protobuf:"bytes,5,opt,name=notes,proto3" json:"notes,omitempty"`
-	// Unset preserves the existing routing or lead value.
-	Routing       *string `protobuf:"bytes,6,opt,name=routing,proto3,oneof" json:"routing,omitempty"`
+	// New notes. Empty text clears the notes.
+	Notes string `protobuf:"bytes,5,opt,name=notes,proto3" json:"notes,omitempty"`
+	// New routing. Unset routing keeps the current value.
+	Routing *string `protobuf:"bytes,6,opt,name=routing,proto3,oneof" json:"routing,omitempty"`
+	// New lead member ID. An unset lead keeps the current value.
 	Lead          *string `protobuf:"bytes,7,opt,name=lead,proto3,oneof" json:"lead,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -6771,7 +7800,7 @@ type ConfigureRequest struct {
 
 func (x *ConfigureRequest) Reset() {
 	*x = ConfigureRequest{}
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[87]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[94]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6783,7 +7812,7 @@ func (x *ConfigureRequest) String() string {
 func (*ConfigureRequest) ProtoMessage() {}
 
 func (x *ConfigureRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[87]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[94]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6796,7 +7825,7 @@ func (x *ConfigureRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ConfigureRequest.ProtoReflect.Descriptor instead.
 func (*ConfigureRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{87}
+	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{94}
 }
 
 func (x *ConfigureRequest) GetProfile() string {
@@ -6848,10 +7877,13 @@ func (x *ConfigureRequest) GetLead() string {
 	return ""
 }
 
+// The changed settings.
 type ConfigureResponse struct {
-	state    protoimpl.MessageState `protogen:"open.v1"`
-	Settings *ContextSet            `protobuf:"bytes,1,opt,name=settings,proto3" json:"settings,omitempty"`
-	Event    *Event                 `protobuf:"bytes,2,opt,name=event,proto3" json:"event,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Settings after the change.
+	Settings *ContextSet `protobuf:"bytes,1,opt,name=settings,proto3" json:"settings,omitempty"`
+	// Settings event. A copied room returns the change queued for its host, with seq 0.
+	Event *Event `protobuf:"bytes,2,opt,name=event,proto3" json:"event,omitempty"`
 	// True if these settings were already saved under the same ID.
 	Existed       bool `protobuf:"varint,3,opt,name=existed,proto3" json:"existed,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -6860,7 +7892,7 @@ type ConfigureResponse struct {
 
 func (x *ConfigureResponse) Reset() {
 	*x = ConfigureResponse{}
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[88]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[95]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6872,7 +7904,7 @@ func (x *ConfigureResponse) String() string {
 func (*ConfigureResponse) ProtoMessage() {}
 
 func (x *ConfigureResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[88]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[95]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6885,7 +7917,7 @@ func (x *ConfigureResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ConfigureResponse.ProtoReflect.Descriptor instead.
 func (*ConfigureResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{88}
+	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{95}
 }
 
 func (x *ConfigureResponse) GetSettings() *ContextSet {
@@ -6909,15 +7941,18 @@ func (x *ConfigureResponse) GetExisted() bool {
 	return false
 }
 
+// Request for replacing room members.
 type EditMembersRequest struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	Room    string                 `protobuf:"bytes,2,opt,name=room,proto3" json:"room,omitempty"`
-	// Idempotency change ID; generated if empty.
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Acting profile.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Room ID.
+	Room string `protobuf:"bytes,2,opt,name=room,proto3" json:"room,omitempty"`
+	// Change ID, picked by the server when empty. Sending the same ID again changes only once.
 	Id string `protobuf:"bytes,3,opt,name=id,proto3" json:"id,omitempty"`
-	// Expected room revision for optimistic concurrency.
+	// Room revision seen by the client. A room with a newer revision refuses the change.
 	Revision int64 `protobuf:"varint,4,opt,name=revision,proto3" json:"revision,omitempty"`
-	// Complete replacement member list in order; existing remote members are preserved without adding new ones.
+	// Complete new member list in seat order. Seated members on peers keep their seats, and this request cannot add a new remote member.
 	Members       []*Member `protobuf:"bytes,5,rep,name=members,proto3" json:"members,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -6925,7 +7960,7 @@ type EditMembersRequest struct {
 
 func (x *EditMembersRequest) Reset() {
 	*x = EditMembersRequest{}
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[89]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[96]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6937,7 +7972,7 @@ func (x *EditMembersRequest) String() string {
 func (*EditMembersRequest) ProtoMessage() {}
 
 func (x *EditMembersRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[89]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[96]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6950,7 +7985,7 @@ func (x *EditMembersRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EditMembersRequest.ProtoReflect.Descriptor instead.
 func (*EditMembersRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{89}
+	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{96}
 }
 
 func (x *EditMembersRequest) GetProfile() string {
@@ -6988,10 +8023,12 @@ func (x *EditMembersRequest) GetMembers() []*Member {
 	return nil
 }
 
+// The room after the change.
 type EditMembersResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Room  *Room                  `protobuf:"bytes,1,opt,name=room,proto3" json:"room,omitempty"`
-	// True if this edit was already applied under the same ID.
+	// The room with summary status.
+	Room *Room `protobuf:"bytes,1,opt,name=room,proto3" json:"room,omitempty"`
+	// True if this change already happened under the same ID.
 	Existed       bool `protobuf:"varint,2,opt,name=existed,proto3" json:"existed,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -6999,7 +8036,7 @@ type EditMembersResponse struct {
 
 func (x *EditMembersResponse) Reset() {
 	*x = EditMembersResponse{}
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[90]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[97]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7011,7 +8048,7 @@ func (x *EditMembersResponse) String() string {
 func (*EditMembersResponse) ProtoMessage() {}
 
 func (x *EditMembersResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[90]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[97]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7024,7 +8061,7 @@ func (x *EditMembersResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EditMembersResponse.ProtoReflect.Descriptor instead.
 func (*EditMembersResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{90}
+	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{97}
 }
 
 func (x *EditMembersResponse) GetRoom() *Room {
@@ -7041,20 +8078,24 @@ func (x *EditMembersResponse) GetExisted() bool {
 	return false
 }
 
+// Request for yielding a room to the icebath that took it over.
 type DemoteRequest struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	Room    string                 `protobuf:"bytes,2,opt,name=room,proto3" json:"room,omitempty"`
-	// Installation ID of the icebath observed hosting the room, and the newer epoch it hosts it at.
-	Authority     string `protobuf:"bytes,3,opt,name=authority,proto3" json:"authority,omitempty"`
-	Epoch         int64  `protobuf:"varint,4,opt,name=epoch,proto3" json:"epoch,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Acting profile.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Room ID.
+	Room string `protobuf:"bytes,2,opt,name=room,proto3" json:"room,omitempty"`
+	// Installation ID for the icebath seen hosting the room.
+	Authority string `protobuf:"bytes,3,opt,name=authority,proto3" json:"authority,omitempty"`
+	// Newer hosting epoch there.
+	Epoch         int64 `protobuf:"varint,4,opt,name=epoch,proto3" json:"epoch,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *DemoteRequest) Reset() {
 	*x = DemoteRequest{}
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[91]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[98]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7066,7 +8107,7 @@ func (x *DemoteRequest) String() string {
 func (*DemoteRequest) ProtoMessage() {}
 
 func (x *DemoteRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[91]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[98]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7079,7 +8120,7 @@ func (x *DemoteRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DemoteRequest.ProtoReflect.Descriptor instead.
 func (*DemoteRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{91}
+	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{98}
 }
 
 func (x *DemoteRequest) GetProfile() string {
@@ -7110,10 +8151,12 @@ func (x *DemoteRequest) GetEpoch() int64 {
 	return 0
 }
 
+// The yielded room.
 type DemoteResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Room  *Room                  `protobuf:"bytes,1,opt,name=room,proto3" json:"room,omitempty"`
-	// True if the room was already fenced against this authority and epoch.
+	// The room with summary status.
+	Room *Room `protobuf:"bytes,1,opt,name=room,proto3" json:"room,omitempty"`
+	// True if the room already yielded to this host and epoch.
 	Existed       bool `protobuf:"varint,2,opt,name=existed,proto3" json:"existed,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -7121,7 +8164,7 @@ type DemoteResponse struct {
 
 func (x *DemoteResponse) Reset() {
 	*x = DemoteResponse{}
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[92]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[99]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7133,7 +8176,7 @@ func (x *DemoteResponse) String() string {
 func (*DemoteResponse) ProtoMessage() {}
 
 func (x *DemoteResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[92]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[99]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7146,7 +8189,7 @@ func (x *DemoteResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DemoteResponse.ProtoReflect.Descriptor instead.
 func (*DemoteResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{92}
+	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{99}
 }
 
 func (x *DemoteResponse) GetRoom() *Room {
@@ -7163,12 +8206,12 @@ func (x *DemoteResponse) GetExisted() bool {
 	return false
 }
 
+// Request for watching every room the caller can list.
 type WatchRequest struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Room to watch, or empty to watch every room the caller can list.
-	Room string `protobuf:"bytes,2,opt,name=room,proto3" json:"room,omitempty"`
-	// Includes disbanded rooms with retained logs.
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Acting profile.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Adds disbanded rooms with kept logs.
 	Disbanded     bool `protobuf:"varint,3,opt,name=disbanded,proto3" json:"disbanded,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -7176,7 +8219,7 @@ type WatchRequest struct {
 
 func (x *WatchRequest) Reset() {
 	*x = WatchRequest{}
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[93]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[100]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7188,7 +8231,7 @@ func (x *WatchRequest) String() string {
 func (*WatchRequest) ProtoMessage() {}
 
 func (x *WatchRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[93]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[100]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7201,19 +8244,12 @@ func (x *WatchRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WatchRequest.ProtoReflect.Descriptor instead.
 func (*WatchRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{93}
+	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{100}
 }
 
 func (x *WatchRequest) GetProfile() string {
 	if x != nil {
 		return x.Profile
-	}
-	return ""
-}
-
-func (x *WatchRequest) GetRoom() string {
-	if x != nil {
-		return x.Room
 	}
 	return ""
 }
@@ -7225,22 +8261,22 @@ func (x *WatchRequest) GetDisbanded() bool {
 	return false
 }
 
-// Room whose log, revision, or live work changed.
+// A room with a changed summary.
 type Change struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Room  string                 `protobuf:"bytes,1,opt,name=room,proto3" json:"room,omitempty"`
-	// Sequence number of the latest log event and the room revision after the change.
-	Latest   int64 `protobuf:"varint,2,opt,name=latest,proto3" json:"latest,omitempty"`
-	Revision int64 `protobuf:"varint,3,opt,name=revision,proto3" json:"revision,omitempty"`
-	// True once the room is disbanded or no longer readable here.
-	Gone          bool `protobuf:"varint,4,opt,name=gone,proto3" json:"gone,omitempty"`
+	// Room ID.
+	Room string `protobuf:"bytes,1,opt,name=room,proto3" json:"room,omitempty"`
+	// True once the room stops being readable here. A gone room never comes again.
+	Gone bool `protobuf:"varint,4,opt,name=gone,proto3" json:"gone,omitempty"`
+	// Room summary in List form, unset when gone.
+	Summary       *Room `protobuf:"bytes,5,opt,name=summary,proto3" json:"summary,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *Change) Reset() {
 	*x = Change{}
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[94]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[101]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7252,7 +8288,7 @@ func (x *Change) String() string {
 func (*Change) ProtoMessage() {}
 
 func (x *Change) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[94]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[101]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7265,7 +8301,7 @@ func (x *Change) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Change.ProtoReflect.Descriptor instead.
 func (*Change) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{94}
+	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{101}
 }
 
 func (x *Change) GetRoom() string {
@@ -7275,20 +8311,6 @@ func (x *Change) GetRoom() string {
 	return ""
 }
 
-func (x *Change) GetLatest() int64 {
-	if x != nil {
-		return x.Latest
-	}
-	return 0
-}
-
-func (x *Change) GetRevision() int64 {
-	if x != nil {
-		return x.Revision
-	}
-	return 0
-}
-
 func (x *Change) GetGone() bool {
 	if x != nil {
 		return x.Gone
@@ -7296,17 +8318,27 @@ func (x *Change) GetGone() bool {
 	return false
 }
 
+func (x *Change) GetSummary() *Room {
+	if x != nil {
+		return x.Summary
+	}
+	return nil
+}
+
+// Rooms with changed summaries.
 type WatchResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Rooms that changed since the previous message; the first message lists every watched room.
-	Changes       []*Change `protobuf:"bytes,1,rep,name=changes,proto3" json:"changes,omitempty"`
+	// Rooms with a summary change since the previous message, by room ID. The first message lists every watched room.
+	Changes []*Change `protobuf:"bytes,1,rep,name=changes,proto3" json:"changes,omitempty"`
+	// True on the first message, which lists every watched room.
+	SnapshotEnd   bool `protobuf:"varint,2,opt,name=snapshot_end,json=snapshotEnd,proto3" json:"snapshot_end,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *WatchResponse) Reset() {
 	*x = WatchResponse{}
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[95]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[102]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7318,7 +8350,7 @@ func (x *WatchResponse) String() string {
 func (*WatchResponse) ProtoMessage() {}
 
 func (x *WatchResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[95]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[102]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7331,7 +8363,7 @@ func (x *WatchResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WatchResponse.ProtoReflect.Descriptor instead.
 func (*WatchResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{95}
+	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{102}
 }
 
 func (x *WatchResponse) GetChanges() []*Change {
@@ -7341,11 +8373,210 @@ func (x *WatchResponse) GetChanges() []*Change {
 	return nil
 }
 
+func (x *WatchResponse) GetSnapshotEnd() bool {
+	if x != nil {
+		return x.SnapshotEnd
+	}
+	return false
+}
+
+// Request for following one room.
+type FollowRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Acting profile.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Room ID, or a unique room name.
+	Room string `protobuf:"bytes,2,opt,name=room,proto3" json:"room,omitempty"`
+	// Sequence number of the last event the client has. Later events come in the snapshot. Zero with tail 0 sends the full log.
+	After int64 `protobuf:"varint,3,opt,name=after,proto3" json:"after,omitempty"`
+	// With after 0, sends only this many newest events. A client reads earlier events with Log.
+	Tail int32 `protobuf:"varint,4,opt,name=tail,proto3" json:"tail,omitempty"`
+	// Allows a disbanded room with a kept log. A room disbanded during the stream, or before a resume with after above 0, streams either
+	// way.
+	Disbanded     bool `protobuf:"varint,5,opt,name=disbanded,proto3" json:"disbanded,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *FollowRequest) Reset() {
+	*x = FollowRequest{}
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[103]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *FollowRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*FollowRequest) ProtoMessage() {}
+
+func (x *FollowRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[103]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use FollowRequest.ProtoReflect.Descriptor instead.
+func (*FollowRequest) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{103}
+}
+
+func (x *FollowRequest) GetProfile() string {
+	if x != nil {
+		return x.Profile
+	}
+	return ""
+}
+
+func (x *FollowRequest) GetRoom() string {
+	if x != nil {
+		return x.Room
+	}
+	return ""
+}
+
+func (x *FollowRequest) GetAfter() int64 {
+	if x != nil {
+		return x.After
+	}
+	return 0
+}
+
+func (x *FollowRequest) GetTail() int32 {
+	if x != nil {
+		return x.Tail
+	}
+	return 0
+}
+
+func (x *FollowRequest) GetDisbanded() bool {
+	if x != nil {
+		return x.Disbanded
+	}
+	return false
+}
+
+// One step in a followed room. Each message sets one or more of state, events, uploads, snapshot_end, and gone.
+type FollowResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Full room state, in the snapshot and again after any change in it.
+	State *StateResponse `protobuf:"bytes,1,opt,name=state,proto3" json:"state,omitempty"`
+	// New log events in sequence order, right after the previous message cursor, up to page_limit events.
+	Events []*Event `protobuf:"bytes,2,rep,name=events,proto3" json:"events,omitempty"`
+	// Sequence number of the last event sent so far, the after for a reconnect.
+	Cursor int64 `protobuf:"varint,3,opt,name=cursor,proto3" json:"cursor,omitempty"`
+	// Sequence number of the latest log event at message time.
+	Latest int64 `protobuf:"varint,4,opt,name=latest,proto3" json:"latest,omitempty"`
+	// Pending room uploads, in the snapshot and again after any change in them.
+	Uploads *Uploads `protobuf:"bytes,5,opt,name=uploads,proto3" json:"uploads,omitempty"`
+	// True on the message that closes the snapshot. Every earlier message belongs to the snapshot.
+	SnapshotEnd bool `protobuf:"varint,6,opt,name=snapshot_end,json=snapshotEnd,proto3" json:"snapshot_end,omitempty"`
+	// True on the last message, when the room stopped being readable here.
+	Gone bool `protobuf:"varint,7,opt,name=gone,proto3" json:"gone,omitempty"`
+	// Sentences on why the room stopped being readable, set with gone.
+	GoneWords     string `protobuf:"bytes,8,opt,name=gone_words,json=goneWords,proto3" json:"gone_words,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *FollowResponse) Reset() {
+	*x = FollowResponse{}
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[104]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *FollowResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*FollowResponse) ProtoMessage() {}
+
+func (x *FollowResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[104]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use FollowResponse.ProtoReflect.Descriptor instead.
+func (*FollowResponse) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{104}
+}
+
+func (x *FollowResponse) GetState() *StateResponse {
+	if x != nil {
+		return x.State
+	}
+	return nil
+}
+
+func (x *FollowResponse) GetEvents() []*Event {
+	if x != nil {
+		return x.Events
+	}
+	return nil
+}
+
+func (x *FollowResponse) GetCursor() int64 {
+	if x != nil {
+		return x.Cursor
+	}
+	return 0
+}
+
+func (x *FollowResponse) GetLatest() int64 {
+	if x != nil {
+		return x.Latest
+	}
+	return 0
+}
+
+func (x *FollowResponse) GetUploads() *Uploads {
+	if x != nil {
+		return x.Uploads
+	}
+	return nil
+}
+
+func (x *FollowResponse) GetSnapshotEnd() bool {
+	if x != nil {
+		return x.SnapshotEnd
+	}
+	return false
+}
+
+func (x *FollowResponse) GetGone() bool {
+	if x != nil {
+		return x.Gone
+	}
+	return false
+}
+
+func (x *FollowResponse) GetGoneWords() string {
+	if x != nil {
+		return x.GoneWords
+	}
+	return ""
+}
+
 var File_icebath_plugins_rooms_v1_rooms_proto protoreflect.FileDescriptor
 
 const file_icebath_plugins_rooms_v1_rooms_proto_rawDesc = "" +
 	"\n" +
-	"$icebath/plugins/rooms/v1/rooms.proto\x12\x18icebath.plugins.rooms.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"\xec\x01\n" +
+	"$icebath/plugins/rooms/v1/rooms.proto\x12\x18icebath.plugins.rooms.v1\x1a\x1fgoogle/protobuf/timestamp.proto\x1a icebath/options/v1/options.proto\"\xec\x01\n" +
 	"\x06Member\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x18\n" +
 	"\aprofile\x18\x02 \x01(\tR\aprofile\x12\x16\n" +
@@ -7392,7 +8623,7 @@ const file_icebath_plugins_rooms_v1_rooms_proto_rawDesc = "" +
 	"\x04Span\x12\x1c\n" +
 	"\tauthority\x18\x01 \x01(\tR\tauthority\x12\x14\n" +
 	"\x05epoch\x18\x02 \x01(\x03R\x05epoch\x12\x12\n" +
-	"\x04from\x18\x03 \x01(\x03R\x04from\"\x86\x03\n" +
+	"\x04from\x18\x03 \x01(\x03R\x04from\"\xab\x03\n" +
 	"\bEvidence\x12\x1c\n" +
 	"\tauthority\x18\x01 \x01(\tR\tauthority\x12\x14\n" +
 	"\x05epoch\x18\x02 \x01(\x03R\x05epoch\x12\x1a\n" +
@@ -7405,7 +8636,8 @@ const file_icebath_plugins_rooms_v1_rooms_proto_rawDesc = "" +
 	"\bstop_seq\x18\t \x01(\x03R\astopSeq\x12\x12\n" +
 	"\x04stop\x18\n" +
 	" \x01(\tR\x04stop\x12\x16\n" +
-	"\x06limits\x18\v \x03(\tR\x06limits\"\xa4\x01\n" +
+	"\x06limits\x18\v \x03(\tR\x06limits\x12#\n" +
+	"\rpartial_words\x18\f \x01(\tR\fpartialWords\"\xa4\x01\n" +
 	"\fEvidenceTask\x12\x12\n" +
 	"\x04task\x18\x01 \x01(\tR\x04task\x12\x16\n" +
 	"\x06member\x18\x02 \x01(\tR\x06member\x12\x18\n" +
@@ -7423,12 +8655,13 @@ const file_icebath_plugins_rooms_v1_rooms_proto_rawDesc = "" +
 	"\x06member\x18\x03 \x01(\tR\x06member\x12\"\n" +
 	"\finstallation\x18\x04 \x01(\tR\finstallation\x12\x18\n" +
 	"\aprofile\x18\x05 \x01(\tR\aprofile\x12\x10\n" +
-	"\x03run\x18\x06 \x01(\tR\x03run\"r\n" +
+	"\x03run\x18\x06 \x01(\tR\x03run\"\x8d\x01\n" +
 	"\x06Queued\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x0e\n" +
 	"\x02op\x18\x02 \x01(\tR\x02op\x122\n" +
 	"\x06queued\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\x06queued\x12\x14\n" +
-	"\x05error\x18\x04 \x01(\tR\x05error\"\x8e\x05\n" +
+	"\x05error\x18\x04 \x01(\tR\x05error\x12\x19\n" +
+	"\bop_words\x18\x05 \x01(\tR\aopWords\"\xb1\x05\n" +
 	"\x04Task\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04room\x18\x02 \x01(\tR\x04room\x12\x16\n" +
@@ -7454,7 +8687,8 @@ const file_icebath_plugins_rooms_v1_rooms_proto_rawDesc = "" +
 	"\x04tool\x18\x13 \x01(\tR\x04tool\x12:\n" +
 	"\n" +
 	"progressed\x18\x14 \x01(\v2\x1a.google.protobuf.TimestampR\n" +
-	"progressed\"\xd4\x02\n" +
+	"progressed\x12!\n" +
+	"\freason_words\x18\x15 \x01(\tR\vreasonWords\"\xd4\x02\n" +
 	"\bApproval\x12\x16\n" +
 	"\x06member\x18\x01 \x01(\tR\x06member\x12\x12\n" +
 	"\x04task\x18\x02 \x01(\tR\x04task\x12\x1e\n" +
@@ -7469,7 +8703,7 @@ const file_icebath_plugins_rooms_v1_rooms_proto_rawDesc = "" +
 	"\x05asked\x18\t \x01(\v2\x1a.google.protobuf.TimestampR\x05asked\x126\n" +
 	"\bdeadline\x18\n" +
 	" \x01(\v2\x1a.google.protobuf.TimestampR\bdeadline\x12\x16\n" +
-	"\x06choice\x18\v \x01(\tR\x06choice\"\x81\x02\n" +
+	"\x06choice\x18\v \x01(\tR\x06choice\"\xa4\x02\n" +
 	"\aPending\x12\x12\n" +
 	"\x04task\x18\x01 \x01(\tR\x04task\x12\x16\n" +
 	"\x06member\x18\x02 \x01(\tR\x06member\x12\x16\n" +
@@ -7481,7 +8715,9 @@ const file_icebath_plugins_rooms_v1_rooms_proto_rawDesc = "" +
 	"generation\x18\a \x01(\x03R\n" +
 	"generation\x12\x18\n" +
 	"\acancels\x18\b \x01(\x03R\acancels\x120\n" +
-	"\x05since\x18\t \x01(\v2\x1a.google.protobuf.TimestampR\x05since\"\x83\x01\n" +
+	"\x05since\x18\t \x01(\v2\x1a.google.protobuf.TimestampR\x05since\x12!\n" +
+	"\freason_words\x18\n" +
+	" \x01(\tR\vreasonWords\"\x83\x01\n" +
 	"\x05Pause\x12\x1e\n" +
 	"\n" +
 	"discussion\x18\x01 \x01(\tR\n" +
@@ -7516,7 +8752,22 @@ const file_icebath_plugins_rooms_v1_rooms_proto_rawDesc = "" +
 	"\x04kind\x18\x02 \x01(\tR\x04kind\x12\x12\n" +
 	"\x04name\x18\x03 \x01(\tR\x04name\x12\x12\n" +
 	"\x04size\x18\x04 \x01(\x03R\x04size\x12\x12\n" +
-	"\x04mime\x18\x05 \x01(\tR\x04mime\"\xb1\x01\n" +
+	"\x04mime\x18\x05 \x01(\tR\x04mime\"\xc2\x01\n" +
+	"\x06Upload\x12\x16\n" +
+	"\x06upload\x18\x01 \x01(\tR\x06upload\x122\n" +
+	"\x04file\x18\x02 \x01(\v2\x1e.icebath.plugins.rooms.v1.FileR\x04file\x126\n" +
+	"\buploaded\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\buploaded\x124\n" +
+	"\aexpires\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\aexpires\"E\n" +
+	"\aUploads\x12:\n" +
+	"\auploads\x18\x01 \x03(\v2 .icebath.plugins.rooms.v1.UploadR\auploads\"\xdb\x01\n" +
+	"\n" +
+	"Attachment\x122\n" +
+	"\x04file\x18\x01 \x01(\v2\x1e.icebath.plugins.rooms.v1.FileR\x04file\x12\x10\n" +
+	"\x03seq\x18\x02 \x01(\x03R\x03seq\x12\x14\n" +
+	"\x05event\x18\x03 \x01(\tR\x05event\x125\n" +
+	"\x05actor\x18\x04 \x01(\v2\x1f.icebath.plugins.rooms.v1.ActorR\x05actor\x12*\n" +
+	"\x02at\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\x02at\x12\x0e\n" +
+	"\x02to\x18\x06 \x03(\tR\x02to\"\xb1\x01\n" +
 	"\vCoordinates\x12\x1e\n" +
 	"\n" +
 	"discussion\x18\x01 \x01(\tR\n" +
@@ -7546,23 +8797,26 @@ const file_icebath_plugins_rooms_v1_rooms_proto_rawDesc = "" +
 	"\vcoordinates\x18\x01 \x01(\v2%.icebath.plugins.rooms.v1.CoordinatesR\vcoordinates\x12\x12\n" +
 	"\x04seen\x18\x02 \x01(\x03R\x04seen\x12\x14\n" +
 	"\x05reply\x18\x03 \x01(\tR\x05reply\x12\x16\n" +
-	"\x06passed\x18\x04 \x01(\bR\x06passed\"\x94\x01\n" +
+	"\x06passed\x18\x04 \x01(\bR\x06passed\"\xb7\x01\n" +
 	"\aFailure\x12G\n" +
 	"\vcoordinates\x18\x01 \x01(\v2%.icebath.plugins.rooms.v1.CoordinatesR\vcoordinates\x12\x12\n" +
 	"\x04seen\x18\x02 \x01(\x03R\x04seen\x12\x14\n" +
 	"\x05error\x18\x03 \x01(\tR\x05error\x12\x16\n" +
-	"\x06reason\x18\x04 \x01(\tR\x06reason\"\x83\x01\n" +
+	"\x06reason\x18\x04 \x01(\tR\x06reason\x12!\n" +
+	"\freason_words\x18\x05 \x01(\tR\vreasonWords\"\xa6\x01\n" +
 	"\fCancellation\x12G\n" +
 	"\vcoordinates\x18\x01 \x01(\v2%.icebath.plugins.rooms.v1.CoordinatesR\vcoordinates\x12\x12\n" +
 	"\x04seen\x18\x02 \x01(\x03R\x04seen\x12\x16\n" +
-	"\x06reason\x18\x03 \x01(\tR\x06reason\"\x9f\x01\n" +
+	"\x06reason\x18\x03 \x01(\tR\x06reason\x12!\n" +
+	"\freason_words\x18\x04 \x01(\tR\vreasonWords\"\xc2\x01\n" +
 	"\bDeferral\x12G\n" +
 	"\vcoordinates\x18\x01 \x01(\v2%.icebath.plugins.rooms.v1.CoordinatesR\vcoordinates\x12\x12\n" +
 	"\x04seen\x18\x02 \x01(\x03R\x04seen\x12\x1e\n" +
 	"\n" +
 	"generation\x18\x03 \x01(\x03R\n" +
 	"generation\x12\x16\n" +
-	"\x06reason\x18\x04 \x01(\tR\x06reason\"8\n" +
+	"\x06reason\x18\x04 \x01(\tR\x06reason\x12!\n" +
+	"\freason_words\x18\x05 \x01(\tR\vreasonWords\"8\n" +
 	"\bCreation\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x18\n" +
 	"\amembers\x18\x02 \x03(\tR\amembers\"\x1e\n" +
@@ -7571,23 +8825,25 @@ const file_icebath_plugins_rooms_v1_rooms_proto_rawDesc = "" +
 	"\n" +
 	"Disbanding\"\x1e\n" +
 	"\x04Halt\x12\x16\n" +
-	"\x06cancel\x18\x01 \x01(\tR\x06cancel\"r\n" +
+	"\x06cancel\x18\x01 \x01(\tR\x06cancel\"\x95\x01\n" +
 	"\bActivity\x12\x1e\n" +
 	"\n" +
 	"discussion\x18\x01 \x01(\tR\n" +
 	"discussion\x12\x16\n" +
 	"\x06thread\x18\x02 \x01(\tR\x06thread\x12\x16\n" +
 	"\x06status\x18\x03 \x01(\tR\x06status\x12\x16\n" +
-	"\x06reason\x18\x04 \x01(\tR\x06reason\"\\\n" +
+	"\x06reason\x18\x04 \x01(\tR\x06reason\x12!\n" +
+	"\freason_words\x18\x05 \x01(\tR\vreasonWords\"\\\n" +
 	"\fContinuation\x12\x1e\n" +
 	"\n" +
 	"discussion\x18\x01 \x01(\tR\n" +
 	"discussion\x12\x16\n" +
 	"\x06thread\x18\x02 \x01(\tR\x06thread\x12\x14\n" +
-	"\x05grant\x18\x03 \x01(\x05R\x05grant\"6\n" +
+	"\x05grant\x18\x03 \x01(\x05R\x05grant\"Y\n" +
 	"\x06Outage\x12\x14\n" +
 	"\x05error\x18\x01 \x01(\tR\x05error\x12\x16\n" +
-	"\x06reason\x18\x02 \x01(\tR\x06reason\"\x8b\x01\n" +
+	"\x06reason\x18\x02 \x01(\tR\x06reason\x12!\n" +
+	"\freason_words\x18\x03 \x01(\tR\vreasonWords\"\x8b\x01\n" +
 	"\x05Claim\x12\x1a\n" +
 	"\bprevious\x18\x01 \x01(\tR\bprevious\x12\x1c\n" +
 	"\tauthority\x18\x02 \x01(\tR\tauthority\x12\x14\n" +
@@ -7677,14 +8933,15 @@ const file_icebath_plugins_rooms_v1_rooms_proto_rawDesc = "" +
 	"\x05tools\x18\x1e \x01(\v2\x1f.icebath.plugins.rooms.v1.ToolsH\x00R\x05toolsB\t\n" +
 	"\apayload\"/\n" +
 	"\x13CapabilitiesRequest\x12\x18\n" +
-	"\aprofile\x18\x01 \x01(\tR\aprofile\"\x9c\x01\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\"\xbf\x01\n" +
 	"\bRoomLink\x12\x18\n" +
 	"\aenabled\x18\x01 \x01(\bR\aenabled\x12\x18\n" +
 	"\aprofile\x18\x02 \x01(\tR\aprofile\x12\x10\n" +
 	"\x03url\x18\x03 \x01(\tR\x03url\x12\x1a\n" +
 	"\bsecurity\x18\x04 \x01(\tR\bsecurity\x12\x16\n" +
 	"\x06reason\x18\x05 \x01(\tR\x06reason\x12\x16\n" +
-	"\x06advice\x18\x06 \x01(\tR\x06advice\"\xa6\x04\n" +
+	"\x06advice\x18\x06 \x01(\tR\x06advice\x12!\n" +
+	"\freason_words\x18\a \x01(\tR\vreasonWords\"\x91\a\n" +
 	"\x14CapabilitiesResponse\x12\x1c\n" +
 	"\tauthority\x18\x01 \x01(\tR\tauthority\x12#\n" +
 	"\rleast_members\x18\x02 \x01(\x05R\fleastMembers\x12!\n" +
@@ -7706,7 +8963,20 @@ const file_icebath_plugins_rooms_v1_rooms_proto_rawDesc = "" +
 	"\arouting\x18\r \x03(\tR\arouting\x12\x16\n" +
 	"\x06driver\x18\x0e \x01(\bR\x06driver\x12\x14\n" +
 	"\x05peers\x18\x0f \x01(\bR\x05peers\x126\n" +
-	"\x04link\x18\x10 \x01(\v2\".icebath.plugins.rooms.v1.RoomLinkR\x04link\"s\n" +
+	"\x04link\x18\x10 \x01(\v2\".icebath.plugins.rooms.v1.RoomLinkR\x04link\x12!\n" +
+	"\fhandle_chars\x18\x11 \x01(\x05R\vhandleChars\x12%\n" +
+	"\x0ehandle_pattern\x18\x12 \x01(\tR\rhandlePattern\x12)\n" +
+	"\x10reserved_handles\x18\x13 \x03(\tR\x0freservedHandles\x12\x1d\n" +
+	"\n" +
+	"text_bytes\x18\x14 \x01(\x05R\ttextBytes\x12%\n" +
+	"\x0eupload_seconds\x18\x15 \x01(\x05R\ruploadSeconds\x12#\n" +
+	"\rpending_files\x18\x16 \x01(\x05R\fpendingFiles\x12#\n" +
+	"\rpending_bytes\x18\x17 \x01(\x03R\fpendingBytes\x12\x1d\n" +
+	"\n" +
+	"room_files\x18\x18 \x01(\x05R\troomFiles\x12\x1d\n" +
+	"\n" +
+	"room_bytes\x18\x19 \x01(\x03R\troomBytes\x12&\n" +
+	"\x0ffile_name_chars\x18\x1a \x01(\x05R\rfileNameChars\"s\n" +
 	"\vListRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x1c\n" +
 	"\tdisbanded\x18\x02 \x01(\bR\tdisbanded\x12\x14\n" +
@@ -7781,16 +9051,35 @@ const file_icebath_plugins_rooms_v1_rooms_proto_rawDesc = "" +
 	"\x06upload\x18\x03 \x01(\tR\x06upload\x12\x12\n" +
 	"\x04name\x18\x04 \x01(\tR\x04name\x12\x12\n" +
 	"\x04mime\x18\x05 \x01(\tR\x04mime\x12\x12\n" +
-	"\x04data\x18\x06 \x01(\fR\x04data\"D\n" +
+	"\x04data\x18\x06 \x01(\fR\x04data\"\x81\x01\n" +
 	"\x0eUploadResponse\x122\n" +
-	"\x04file\x18\x01 \x01(\v2\x1e.icebath.plugins.rooms.v1.FileR\x04file\"S\n" +
+	"\x04file\x18\x01 \x01(\v2\x1e.icebath.plugins.rooms.v1.FileR\x04file\x12;\n" +
+	"\auploads\x18\x02 \x01(\v2!.icebath.plugins.rooms.v1.UploadsR\auploads\"W\n" +
+	"\x0fWithdrawRequest\x12\x18\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x12\n" +
+	"\x04room\x18\x02 \x01(\tR\x04room\x12\x16\n" +
+	"\x06upload\x18\x03 \x01(\tR\x06upload\"\x9d\x01\n" +
+	"\x10WithdrawResponse\x12\x18\n" +
+	"\aexisted\x18\x01 \x01(\bR\aexisted\x122\n" +
+	"\x04file\x18\x02 \x01(\v2\x1e.icebath.plugins.rooms.v1.FileR\x04file\x12;\n" +
+	"\auploads\x18\x03 \x01(\v2!.icebath.plugins.rooms.v1.UploadsR\auploads\"S\n" +
 	"\x0fDownloadRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x12\n" +
 	"\x04room\x18\x02 \x01(\tR\x04room\x12\x12\n" +
 	"\x04file\x18\x03 \x01(\tR\x04file\"Z\n" +
 	"\x10DownloadResponse\x122\n" +
 	"\x04file\x18\x01 \x01(\v2\x1e.icebath.plugins.rooms.v1.FileR\x04file\x12\x12\n" +
-	"\x04data\x18\x02 \x01(\fR\x04data\"K\n" +
+	"\x04data\x18\x02 \x01(\fR\x04data\"\x88\x01\n" +
+	"\fFilesRequest\x12\x18\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x12\n" +
+	"\x04room\x18\x02 \x01(\tR\x04room\x12\x16\n" +
+	"\x06before\x18\x03 \x01(\x03R\x06before\x12\x14\n" +
+	"\x05limit\x18\x04 \x01(\x05R\x05limit\x12\x1c\n" +
+	"\tdisbanded\x18\x05 \x01(\bR\tdisbanded\"w\n" +
+	"\rFilesResponse\x12:\n" +
+	"\x05files\x18\x01 \x03(\v2$.icebath.plugins.rooms.v1.AttachmentR\x05files\x12\x16\n" +
+	"\x06cursor\x18\x02 \x01(\x03R\x06cursor\x12\x12\n" +
+	"\x04more\x18\x03 \x01(\bR\x04more\"K\n" +
 	"\vStopRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x12\n" +
 	"\x04room\x18\x02 \x01(\tR\x04room\x12\x0e\n" +
@@ -7798,15 +9087,17 @@ const file_icebath_plugins_rooms_v1_rooms_proto_rawDesc = "" +
 	"\fStopResponse\x125\n" +
 	"\x05event\x18\x01 \x01(\v2\x1f.icebath.plugins.rooms.v1.EventR\x05event\x12\x18\n" +
 	"\astopped\x18\x02 \x01(\x05R\astopped\x12\x18\n" +
-	"\aexisted\x18\x03 \x01(\bR\aexisted\"_\n" +
+	"\aexisted\x18\x03 \x01(\bR\aexisted\"~\n" +
 	"\x0fContinueRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x12\n" +
 	"\x04room\x18\x02 \x01(\tR\x04room\x12\x1e\n" +
 	"\n" +
 	"discussion\x18\x03 \x01(\tR\n" +
-	"discussion\"I\n" +
+	"discussion\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x04 \x01(\tR\trequestId\"I\n" +
 	"\x10ContinueResponse\x125\n" +
-	"\x05event\x18\x01 \x01(\v2\x1f.icebath.plugins.rooms.v1.EventR\x05event\"\x8a\x01\n" +
+	"\x05event\x18\x01 \x01(\v2\x1f.icebath.plugins.rooms.v1.EventR\x05event\"\xa9\x01\n" +
 	"\fRetryRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x12\n" +
 	"\x04room\x18\x02 \x01(\tR\x04room\x12\x12\n" +
@@ -7814,9 +9105,11 @@ const file_icebath_plugins_rooms_v1_rooms_proto_rawDesc = "" +
 	"\n" +
 	"generation\x18\x04 \x01(\x03R\n" +
 	"generation\x12\x18\n" +
-	"\acancels\x18\x05 \x01(\x03R\acancels\"C\n" +
+	"\acancels\x18\x05 \x01(\x03R\acancels\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x06 \x01(\tR\trequestId\"C\n" +
 	"\rRetryResponse\x122\n" +
-	"\x04task\x18\x01 \x01(\v2\x1e.icebath.plugins.rooms.v1.TaskR\x04task\"\x8c\x01\n" +
+	"\x04task\x18\x01 \x01(\v2\x1e.icebath.plugins.rooms.v1.TaskR\x04task\"\xab\x01\n" +
 	"\x0eDiscardRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x12\n" +
 	"\x04room\x18\x02 \x01(\tR\x04room\x12\x12\n" +
@@ -7824,9 +9117,11 @@ const file_icebath_plugins_rooms_v1_rooms_proto_rawDesc = "" +
 	"\n" +
 	"generation\x18\x04 \x01(\x03R\n" +
 	"generation\x12\x18\n" +
-	"\acancels\x18\x05 \x01(\x03R\acancels\"E\n" +
+	"\acancels\x18\x05 \x01(\x03R\acancels\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x06 \x01(\tR\trequestId\"E\n" +
 	"\x0fDiscardResponse\x122\n" +
-	"\x04task\x18\x01 \x01(\v2\x1e.icebath.plugins.rooms.v1.TaskR\x04task\"\xbc\x01\n" +
+	"\x04task\x18\x01 \x01(\v2\x1e.icebath.plugins.rooms.v1.TaskR\x04task\"\xdb\x01\n" +
 	"\x0eApproveRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x12\n" +
 	"\x04room\x18\x02 \x01(\tR\x04room\x12\x16\n" +
@@ -7836,13 +9131,17 @@ const file_icebath_plugins_rooms_v1_rooms_proto_rawDesc = "" +
 	"generation\x18\x05 \x01(\x03R\n" +
 	"generation\x12\x18\n" +
 	"\arequest\x18\x06 \x01(\tR\arequest\x12\x16\n" +
-	"\x06choice\x18\a \x01(\tR\x06choice\"Q\n" +
+	"\x06choice\x18\a \x01(\tR\x06choice\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\b \x01(\tR\trequestId\"Q\n" +
 	"\x0fApproveResponse\x12>\n" +
-	"\bapproval\x18\x01 \x01(\v2\".icebath.plugins.rooms.v1.ApprovalR\bapproval\"Z\n" +
+	"\bapproval\x18\x01 \x01(\v2\".icebath.plugins.rooms.v1.ApprovalR\bapproval\"y\n" +
 	"\x0eCommandRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x14\n" +
 	"\x05words\x18\x02 \x01(\tR\x05words\x12\x18\n" +
-	"\asession\x18\x03 \x01(\tR\asession\"9\n" +
+	"\asession\x18\x03 \x01(\tR\asession\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x04 \x01(\tR\trequestId\"9\n" +
 	"\x0fCommandResponse\x12\x0e\n" +
 	"\x02ok\x18\x01 \x01(\bR\x02ok\x12\x16\n" +
 	"\x06output\x18\x02 \x01(\tR\x06output\"<\n" +
@@ -7859,11 +9158,13 @@ const file_icebath_plugins_rooms_v1_rooms_proto_rawDesc = "" +
 	"\x04room\x18\x02 \x01(\tR\x04room\x12\x12\n" +
 	"\x04peer\x18\x03 \x01(\tR\x04peer\"F\n" +
 	"\rShareResponse\x125\n" +
-	"\x05share\x18\x01 \x01(\v2\x1f.icebath.plugins.rooms.v1.ShareR\x05share\"R\n" +
+	"\x05share\x18\x01 \x01(\v2\x1f.icebath.plugins.rooms.v1.ShareR\x05share\"q\n" +
 	"\x0eUnshareRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x12\n" +
 	"\x04room\x18\x02 \x01(\tR\x04room\x12\x12\n" +
-	"\x04peer\x18\x03 \x01(\tR\x04peer\"H\n" +
+	"\x04peer\x18\x03 \x01(\tR\x04peer\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x04 \x01(\tR\trequestId\"H\n" +
 	"\x0fUnshareResponse\x125\n" +
 	"\x05share\x18\x01 \x01(\v2\x1f.icebath.plugins.rooms.v1.ShareR\x05share\"C\n" +
 	"\x13ReplicaStateRequest\x12\x18\n" +
@@ -7880,11 +9181,13 @@ const file_icebath_plugins_rooms_v1_rooms_proto_rawDesc = "" +
 	"\athrough\x18\b \x01(\tR\athrough\x128\n" +
 	"\x06queued\x18\t \x03(\v2 .icebath.plugins.rooms.v1.QueuedR\x06queued\x126\n" +
 	"\x04work\x18\n" +
-	" \x01(\v2\".icebath.plugins.rooms.v1.EvidenceR\x04work\"V\n" +
+	" \x01(\v2\".icebath.plugins.rooms.v1.EvidenceR\x04work\"u\n" +
 	"\x0ePromoteRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x12\n" +
 	"\x04room\x18\x02 \x01(\tR\x04room\x12\x16\n" +
-	"\x06reason\x18\x03 \x01(\tR\x06reason\"\xa9\x01\n" +
+	"\x06reason\x18\x03 \x01(\tR\x06reason\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x04 \x01(\tR\trequestId\"\xa9\x01\n" +
 	"\x0fPromoteResponse\x122\n" +
 	"\x04room\x18\x01 \x01(\v2\x1e.icebath.plugins.rooms.v1.RoomR\x04room\x12\x1a\n" +
 	"\bprevious\x18\x02 \x01(\tR\bprevious\x12\x14\n" +
@@ -7933,46 +9236,64 @@ const file_icebath_plugins_rooms_v1_rooms_proto_rawDesc = "" +
 	"\x05epoch\x18\x04 \x01(\x03R\x05epoch\"^\n" +
 	"\x0eDemoteResponse\x122\n" +
 	"\x04room\x18\x01 \x01(\v2\x1e.icebath.plugins.rooms.v1.RoomR\x04room\x12\x18\n" +
-	"\aexisted\x18\x02 \x01(\bR\aexisted\"Z\n" +
+	"\aexisted\x18\x02 \x01(\bR\aexisted\"F\n" +
 	"\fWatchRequest\x12\x18\n" +
-	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x12\n" +
-	"\x04room\x18\x02 \x01(\tR\x04room\x12\x1c\n" +
-	"\tdisbanded\x18\x03 \x01(\bR\tdisbanded\"d\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x1c\n" +
+	"\tdisbanded\x18\x03 \x01(\bR\tdisbanded\"j\n" +
 	"\x06Change\x12\x12\n" +
-	"\x04room\x18\x01 \x01(\tR\x04room\x12\x16\n" +
-	"\x06latest\x18\x02 \x01(\x03R\x06latest\x12\x1a\n" +
-	"\brevision\x18\x03 \x01(\x03R\brevision\x12\x12\n" +
-	"\x04gone\x18\x04 \x01(\bR\x04gone\"K\n" +
+	"\x04room\x18\x01 \x01(\tR\x04room\x12\x12\n" +
+	"\x04gone\x18\x04 \x01(\bR\x04gone\x128\n" +
+	"\asummary\x18\x05 \x01(\v2\x1e.icebath.plugins.rooms.v1.RoomR\asummary\"n\n" +
 	"\rWatchResponse\x12:\n" +
-	"\achanges\x18\x01 \x03(\v2 .icebath.plugins.rooms.v1.ChangeR\achanges2\x8f\x14\n" +
-	"\fRoomsService\x12m\n" +
-	"\fCapabilities\x12-.icebath.plugins.rooms.v1.CapabilitiesRequest\x1a..icebath.plugins.rooms.v1.CapabilitiesResponse\x12U\n" +
-	"\x04List\x12%.icebath.plugins.rooms.v1.ListRequest\x1a&.icebath.plugins.rooms.v1.ListResponse\x12X\n" +
-	"\x05State\x12&.icebath.plugins.rooms.v1.StateRequest\x1a'.icebath.plugins.rooms.v1.StateResponse\x12R\n" +
-	"\x03Log\x12$.icebath.plugins.rooms.v1.LogRequest\x1a%.icebath.plugins.rooms.v1.LogResponse\x12[\n" +
-	"\x06Create\x12'.icebath.plugins.rooms.v1.CreateRequest\x1a(.icebath.plugins.rooms.v1.CreateResponse\x12[\n" +
-	"\x06Rename\x12'.icebath.plugins.rooms.v1.RenameRequest\x1a(.icebath.plugins.rooms.v1.RenameResponse\x12^\n" +
-	"\aDisband\x12(.icebath.plugins.rooms.v1.DisbandRequest\x1a).icebath.plugins.rooms.v1.DisbandResponse\x12U\n" +
-	"\x04Send\x12%.icebath.plugins.rooms.v1.SendRequest\x1a&.icebath.plugins.rooms.v1.SendResponse\x12[\n" +
-	"\x06Upload\x12'.icebath.plugins.rooms.v1.UploadRequest\x1a(.icebath.plugins.rooms.v1.UploadResponse\x12a\n" +
-	"\bDownload\x12).icebath.plugins.rooms.v1.DownloadRequest\x1a*.icebath.plugins.rooms.v1.DownloadResponse\x12U\n" +
-	"\x04Stop\x12%.icebath.plugins.rooms.v1.StopRequest\x1a&.icebath.plugins.rooms.v1.StopResponse\x12a\n" +
-	"\bContinue\x12).icebath.plugins.rooms.v1.ContinueRequest\x1a*.icebath.plugins.rooms.v1.ContinueResponse\x12X\n" +
-	"\x05Retry\x12&.icebath.plugins.rooms.v1.RetryRequest\x1a'.icebath.plugins.rooms.v1.RetryResponse\x12^\n" +
-	"\aDiscard\x12(.icebath.plugins.rooms.v1.DiscardRequest\x1a).icebath.plugins.rooms.v1.DiscardResponse\x12^\n" +
-	"\aApprove\x12(.icebath.plugins.rooms.v1.ApproveRequest\x1a).icebath.plugins.rooms.v1.ApproveResponse\x12^\n" +
-	"\aCommand\x12(.icebath.plugins.rooms.v1.CommandRequest\x1a).icebath.plugins.rooms.v1.CommandResponse\x12X\n" +
-	"\x05Peers\x12&.icebath.plugins.rooms.v1.PeersRequest\x1a'.icebath.plugins.rooms.v1.PeersResponse\x12X\n" +
-	"\x05Share\x12&.icebath.plugins.rooms.v1.ShareRequest\x1a'.icebath.plugins.rooms.v1.ShareResponse\x12^\n" +
-	"\aUnshare\x12(.icebath.plugins.rooms.v1.UnshareRequest\x1a).icebath.plugins.rooms.v1.UnshareResponse\x12m\n" +
-	"\fReplicaState\x12-.icebath.plugins.rooms.v1.ReplicaStateRequest\x1a..icebath.plugins.rooms.v1.ReplicaStateResponse\x12^\n" +
-	"\aPromote\x12(.icebath.plugins.rooms.v1.PromoteRequest\x1a).icebath.plugins.rooms.v1.PromoteResponse\x12U\n" +
-	"\x04Work\x12%.icebath.plugins.rooms.v1.WorkRequest\x1a&.icebath.plugins.rooms.v1.WorkResponse\x12a\n" +
-	"\bSettings\x12).icebath.plugins.rooms.v1.SettingsRequest\x1a*.icebath.plugins.rooms.v1.SettingsResponse\x12d\n" +
-	"\tConfigure\x12*.icebath.plugins.rooms.v1.ConfigureRequest\x1a+.icebath.plugins.rooms.v1.ConfigureResponse\x12j\n" +
-	"\vEditMembers\x12,.icebath.plugins.rooms.v1.EditMembersRequest\x1a-.icebath.plugins.rooms.v1.EditMembersResponse\x12[\n" +
-	"\x06Demote\x12'.icebath.plugins.rooms.v1.DemoteRequest\x1a(.icebath.plugins.rooms.v1.DemoteResponse\x12Z\n" +
-	"\x05Watch\x12&.icebath.plugins.rooms.v1.WatchRequest\x1a'.icebath.plugins.rooms.v1.WatchResponse0\x01B\xf7\x01\n" +
+	"\achanges\x18\x01 \x03(\v2 .icebath.plugins.rooms.v1.ChangeR\achanges\x12!\n" +
+	"\fsnapshot_end\x18\x02 \x01(\bR\vsnapshotEnd\"\x85\x01\n" +
+	"\rFollowRequest\x12\x18\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x12\n" +
+	"\x04room\x18\x02 \x01(\tR\x04room\x12\x14\n" +
+	"\x05after\x18\x03 \x01(\x03R\x05after\x12\x12\n" +
+	"\x04tail\x18\x04 \x01(\x05R\x04tail\x12\x1c\n" +
+	"\tdisbanded\x18\x05 \x01(\bR\tdisbanded\"\xcb\x02\n" +
+	"\x0eFollowResponse\x12=\n" +
+	"\x05state\x18\x01 \x01(\v2'.icebath.plugins.rooms.v1.StateResponseR\x05state\x127\n" +
+	"\x06events\x18\x02 \x03(\v2\x1f.icebath.plugins.rooms.v1.EventR\x06events\x12\x16\n" +
+	"\x06cursor\x18\x03 \x01(\x03R\x06cursor\x12\x16\n" +
+	"\x06latest\x18\x04 \x01(\x03R\x06latest\x12;\n" +
+	"\auploads\x18\x05 \x01(\v2!.icebath.plugins.rooms.v1.UploadsR\auploads\x12!\n" +
+	"\fsnapshot_end\x18\x06 \x01(\bR\vsnapshotEnd\x12\x12\n" +
+	"\x04gone\x18\a \x01(\bR\x04gone\x12\x1d\n" +
+	"\n" +
+	"gone_words\x18\b \x01(\tR\tgoneWords2\xd9\x17\n" +
+	"\fRoomsService\x12r\n" +
+	"\fCapabilities\x12-.icebath.plugins.rooms.v1.CapabilitiesRequest\x1a..icebath.plugins.rooms.v1.CapabilitiesResponse\"\x03\x90\x02\x01\x12Z\n" +
+	"\x04List\x12%.icebath.plugins.rooms.v1.ListRequest\x1a&.icebath.plugins.rooms.v1.ListResponse\"\x03\x90\x02\x01\x12]\n" +
+	"\x05State\x12&.icebath.plugins.rooms.v1.StateRequest\x1a'.icebath.plugins.rooms.v1.StateResponse\"\x03\x90\x02\x01\x12W\n" +
+	"\x03Log\x12$.icebath.plugins.rooms.v1.LogRequest\x1a%.icebath.plugins.rooms.v1.LogResponse\"\x03\x90\x02\x01\x12d\n" +
+	"\x06Create\x12'.icebath.plugins.rooms.v1.CreateRequest\x1a(.icebath.plugins.rooms.v1.CreateResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12`\n" +
+	"\x06Rename\x12'.icebath.plugins.rooms.v1.RenameRequest\x1a(.icebath.plugins.rooms.v1.RenameResponse\"\x03\x90\x02\x02\x12g\n" +
+	"\aDisband\x12(.icebath.plugins.rooms.v1.DisbandRequest\x1a).icebath.plugins.rooms.v1.DisbandResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12Z\n" +
+	"\x04Send\x12%.icebath.plugins.rooms.v1.SendRequest\x1a&.icebath.plugins.rooms.v1.SendResponse\"\x03\x90\x02\x02\x12`\n" +
+	"\x06Upload\x12'.icebath.plugins.rooms.v1.UploadRequest\x1a(.icebath.plugins.rooms.v1.UploadResponse\"\x03\x90\x02\x02\x12f\n" +
+	"\bWithdraw\x12).icebath.plugins.rooms.v1.WithdrawRequest\x1a*.icebath.plugins.rooms.v1.WithdrawResponse\"\x03\x90\x02\x02\x12f\n" +
+	"\bDownload\x12).icebath.plugins.rooms.v1.DownloadRequest\x1a*.icebath.plugins.rooms.v1.DownloadResponse\"\x03\x90\x02\x02\x12]\n" +
+	"\x05Files\x12&.icebath.plugins.rooms.v1.FilesRequest\x1a'.icebath.plugins.rooms.v1.FilesResponse\"\x03\x90\x02\x01\x12Z\n" +
+	"\x04Stop\x12%.icebath.plugins.rooms.v1.StopRequest\x1a&.icebath.plugins.rooms.v1.StopResponse\"\x03\x90\x02\x02\x12f\n" +
+	"\bContinue\x12).icebath.plugins.rooms.v1.ContinueRequest\x1a*.icebath.plugins.rooms.v1.ContinueResponse\"\x03\x90\x02\x02\x12]\n" +
+	"\x05Retry\x12&.icebath.plugins.rooms.v1.RetryRequest\x1a'.icebath.plugins.rooms.v1.RetryResponse\"\x03\x90\x02\x02\x12g\n" +
+	"\aDiscard\x12(.icebath.plugins.rooms.v1.DiscardRequest\x1a).icebath.plugins.rooms.v1.DiscardResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12c\n" +
+	"\aApprove\x12(.icebath.plugins.rooms.v1.ApproveRequest\x1a).icebath.plugins.rooms.v1.ApproveResponse\"\x03\x90\x02\x02\x12g\n" +
+	"\aCommand\x12(.icebath.plugins.rooms.v1.CommandRequest\x1a).icebath.plugins.rooms.v1.CommandResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12]\n" +
+	"\x05Peers\x12&.icebath.plugins.rooms.v1.PeersRequest\x1a'.icebath.plugins.rooms.v1.PeersResponse\"\x03\x90\x02\x01\x12]\n" +
+	"\x05Share\x12&.icebath.plugins.rooms.v1.ShareRequest\x1a'.icebath.plugins.rooms.v1.ShareResponse\"\x03\x90\x02\x02\x12c\n" +
+	"\aUnshare\x12(.icebath.plugins.rooms.v1.UnshareRequest\x1a).icebath.plugins.rooms.v1.UnshareResponse\"\x03\x90\x02\x02\x12r\n" +
+	"\fReplicaState\x12-.icebath.plugins.rooms.v1.ReplicaStateRequest\x1a..icebath.plugins.rooms.v1.ReplicaStateResponse\"\x03\x90\x02\x01\x12g\n" +
+	"\aPromote\x12(.icebath.plugins.rooms.v1.PromoteRequest\x1a).icebath.plugins.rooms.v1.PromoteResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12Z\n" +
+	"\x04Work\x12%.icebath.plugins.rooms.v1.WorkRequest\x1a&.icebath.plugins.rooms.v1.WorkResponse\"\x03\x90\x02\x01\x12f\n" +
+	"\bSettings\x12).icebath.plugins.rooms.v1.SettingsRequest\x1a*.icebath.plugins.rooms.v1.SettingsResponse\"\x03\x90\x02\x01\x12i\n" +
+	"\tConfigure\x12*.icebath.plugins.rooms.v1.ConfigureRequest\x1a+.icebath.plugins.rooms.v1.ConfigureResponse\"\x03\x90\x02\x02\x12o\n" +
+	"\vEditMembers\x12,.icebath.plugins.rooms.v1.EditMembersRequest\x1a-.icebath.plugins.rooms.v1.EditMembersResponse\"\x03\x90\x02\x02\x12d\n" +
+	"\x06Demote\x12'.icebath.plugins.rooms.v1.DemoteRequest\x1a(.icebath.plugins.rooms.v1.DemoteResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12_\n" +
+	"\x05Watch\x12&.icebath.plugins.rooms.v1.WatchRequest\x1a'.icebath.plugins.rooms.v1.WatchResponse\"\x03\x90\x02\x010\x01\x12b\n" +
+	"\x06Follow\x12'.icebath.plugins.rooms.v1.FollowRequest\x1a(.icebath.plugins.rooms.v1.FollowResponse\"\x03\x90\x02\x010\x01B\xf7\x01\n" +
 	"\x1ccom.icebath.plugins.rooms.v1B\n" +
 	"RoomsProtoP\x01ZHgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/rooms/v1;roomsv1\xa2\x02\x03IPR\xaa\x02\x18Icebath.Plugins.Rooms.V1\xca\x02\x18Icebath\\Plugins\\Rooms\\V1\xe2\x02$Icebath\\Plugins\\Rooms\\V1\\GPBMetadata\xea\x02\x1bIcebath::Plugins::Rooms::V1b\x06proto3"
 
@@ -7988,7 +9309,7 @@ func file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP() []byte {
 	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescData
 }
 
-var file_icebath_plugins_rooms_v1_rooms_proto_msgTypes = make([]protoimpl.MessageInfo, 97)
+var file_icebath_plugins_rooms_v1_rooms_proto_msgTypes = make([]protoimpl.MessageInfo, 106)
 var file_icebath_plugins_rooms_v1_rooms_proto_goTypes = []any{
 	(*Member)(nil),                // 0: icebath.plugins.rooms.v1.Member
 	(*Room)(nil),                  // 1: icebath.plugins.rooms.v1.Room
@@ -8006,247 +9327,277 @@ var file_icebath_plugins_rooms_v1_rooms_proto_goTypes = []any{
 	(*Status)(nil),                // 13: icebath.plugins.rooms.v1.Status
 	(*Actor)(nil),                 // 14: icebath.plugins.rooms.v1.Actor
 	(*File)(nil),                  // 15: icebath.plugins.rooms.v1.File
-	(*Coordinates)(nil),           // 16: icebath.plugins.rooms.v1.Coordinates
-	(*Message)(nil),               // 17: icebath.plugins.rooms.v1.Message
-	(*Reply)(nil),                 // 18: icebath.plugins.rooms.v1.Reply
-	(*Start)(nil),                 // 19: icebath.plugins.rooms.v1.Start
-	(*Settlement)(nil),            // 20: icebath.plugins.rooms.v1.Settlement
-	(*Failure)(nil),               // 21: icebath.plugins.rooms.v1.Failure
-	(*Cancellation)(nil),          // 22: icebath.plugins.rooms.v1.Cancellation
-	(*Deferral)(nil),              // 23: icebath.plugins.rooms.v1.Deferral
-	(*Creation)(nil),              // 24: icebath.plugins.rooms.v1.Creation
-	(*Renaming)(nil),              // 25: icebath.plugins.rooms.v1.Renaming
-	(*Disbanding)(nil),            // 26: icebath.plugins.rooms.v1.Disbanding
-	(*Halt)(nil),                  // 27: icebath.plugins.rooms.v1.Halt
-	(*Activity)(nil),              // 28: icebath.plugins.rooms.v1.Activity
-	(*Continuation)(nil),          // 29: icebath.plugins.rooms.v1.Continuation
-	(*Outage)(nil),                // 30: icebath.plugins.rooms.v1.Outage
-	(*Claim)(nil),                 // 31: icebath.plugins.rooms.v1.Claim
-	(*Loss)(nil),                  // 32: icebath.plugins.rooms.v1.Loss
-	(*ContextSet)(nil),            // 33: icebath.plugins.rooms.v1.ContextSet
-	(*MembersChanged)(nil),        // 34: icebath.plugins.rooms.v1.MembersChanged
-	(*Routed)(nil),                // 35: icebath.plugins.rooms.v1.Routed
-	(*Assignment)(nil),            // 36: icebath.plugins.rooms.v1.Assignment
-	(*ToolUse)(nil),               // 37: icebath.plugins.rooms.v1.ToolUse
-	(*Tools)(nil),                 // 38: icebath.plugins.rooms.v1.Tools
-	(*Event)(nil),                 // 39: icebath.plugins.rooms.v1.Event
-	(*CapabilitiesRequest)(nil),   // 40: icebath.plugins.rooms.v1.CapabilitiesRequest
-	(*RoomLink)(nil),              // 41: icebath.plugins.rooms.v1.RoomLink
-	(*CapabilitiesResponse)(nil),  // 42: icebath.plugins.rooms.v1.CapabilitiesResponse
-	(*ListRequest)(nil),           // 43: icebath.plugins.rooms.v1.ListRequest
-	(*ListResponse)(nil),          // 44: icebath.plugins.rooms.v1.ListResponse
-	(*StateRequest)(nil),          // 45: icebath.plugins.rooms.v1.StateRequest
-	(*StateResponse)(nil),         // 46: icebath.plugins.rooms.v1.StateResponse
-	(*LogRequest)(nil),            // 47: icebath.plugins.rooms.v1.LogRequest
-	(*LogResponse)(nil),           // 48: icebath.plugins.rooms.v1.LogResponse
-	(*CreateRequest)(nil),         // 49: icebath.plugins.rooms.v1.CreateRequest
-	(*CreateResponse)(nil),        // 50: icebath.plugins.rooms.v1.CreateResponse
-	(*RenameRequest)(nil),         // 51: icebath.plugins.rooms.v1.RenameRequest
-	(*RenameResponse)(nil),        // 52: icebath.plugins.rooms.v1.RenameResponse
-	(*DisbandRequest)(nil),        // 53: icebath.plugins.rooms.v1.DisbandRequest
-	(*DisbandResponse)(nil),       // 54: icebath.plugins.rooms.v1.DisbandResponse
-	(*SendRequest)(nil),           // 55: icebath.plugins.rooms.v1.SendRequest
-	(*SendResponse)(nil),          // 56: icebath.plugins.rooms.v1.SendResponse
-	(*UploadRequest)(nil),         // 57: icebath.plugins.rooms.v1.UploadRequest
-	(*UploadResponse)(nil),        // 58: icebath.plugins.rooms.v1.UploadResponse
-	(*DownloadRequest)(nil),       // 59: icebath.plugins.rooms.v1.DownloadRequest
-	(*DownloadResponse)(nil),      // 60: icebath.plugins.rooms.v1.DownloadResponse
-	(*StopRequest)(nil),           // 61: icebath.plugins.rooms.v1.StopRequest
-	(*StopResponse)(nil),          // 62: icebath.plugins.rooms.v1.StopResponse
-	(*ContinueRequest)(nil),       // 63: icebath.plugins.rooms.v1.ContinueRequest
-	(*ContinueResponse)(nil),      // 64: icebath.plugins.rooms.v1.ContinueResponse
-	(*RetryRequest)(nil),          // 65: icebath.plugins.rooms.v1.RetryRequest
-	(*RetryResponse)(nil),         // 66: icebath.plugins.rooms.v1.RetryResponse
-	(*DiscardRequest)(nil),        // 67: icebath.plugins.rooms.v1.DiscardRequest
-	(*DiscardResponse)(nil),       // 68: icebath.plugins.rooms.v1.DiscardResponse
-	(*ApproveRequest)(nil),        // 69: icebath.plugins.rooms.v1.ApproveRequest
-	(*ApproveResponse)(nil),       // 70: icebath.plugins.rooms.v1.ApproveResponse
-	(*CommandRequest)(nil),        // 71: icebath.plugins.rooms.v1.CommandRequest
-	(*CommandResponse)(nil),       // 72: icebath.plugins.rooms.v1.CommandResponse
-	(*PeersRequest)(nil),          // 73: icebath.plugins.rooms.v1.PeersRequest
-	(*PeersResponse)(nil),         // 74: icebath.plugins.rooms.v1.PeersResponse
-	(*ShareRequest)(nil),          // 75: icebath.plugins.rooms.v1.ShareRequest
-	(*ShareResponse)(nil),         // 76: icebath.plugins.rooms.v1.ShareResponse
-	(*UnshareRequest)(nil),        // 77: icebath.plugins.rooms.v1.UnshareRequest
-	(*UnshareResponse)(nil),       // 78: icebath.plugins.rooms.v1.UnshareResponse
-	(*ReplicaStateRequest)(nil),   // 79: icebath.plugins.rooms.v1.ReplicaStateRequest
-	(*ReplicaStateResponse)(nil),  // 80: icebath.plugins.rooms.v1.ReplicaStateResponse
-	(*PromoteRequest)(nil),        // 81: icebath.plugins.rooms.v1.PromoteRequest
-	(*PromoteResponse)(nil),       // 82: icebath.plugins.rooms.v1.PromoteResponse
-	(*WorkRequest)(nil),           // 83: icebath.plugins.rooms.v1.WorkRequest
-	(*WorkResponse)(nil),          // 84: icebath.plugins.rooms.v1.WorkResponse
-	(*SettingsRequest)(nil),       // 85: icebath.plugins.rooms.v1.SettingsRequest
-	(*SettingsResponse)(nil),      // 86: icebath.plugins.rooms.v1.SettingsResponse
-	(*ConfigureRequest)(nil),      // 87: icebath.plugins.rooms.v1.ConfigureRequest
-	(*ConfigureResponse)(nil),     // 88: icebath.plugins.rooms.v1.ConfigureResponse
-	(*EditMembersRequest)(nil),    // 89: icebath.plugins.rooms.v1.EditMembersRequest
-	(*EditMembersResponse)(nil),   // 90: icebath.plugins.rooms.v1.EditMembersResponse
-	(*DemoteRequest)(nil),         // 91: icebath.plugins.rooms.v1.DemoteRequest
-	(*DemoteResponse)(nil),        // 92: icebath.plugins.rooms.v1.DemoteResponse
-	(*WatchRequest)(nil),          // 93: icebath.plugins.rooms.v1.WatchRequest
-	(*Change)(nil),                // 94: icebath.plugins.rooms.v1.Change
-	(*WatchResponse)(nil),         // 95: icebath.plugins.rooms.v1.WatchResponse
-	nil,                           // 96: icebath.plugins.rooms.v1.Status.CountsEntry
-	(*timestamppb.Timestamp)(nil), // 97: google.protobuf.Timestamp
+	(*Upload)(nil),                // 16: icebath.plugins.rooms.v1.Upload
+	(*Uploads)(nil),               // 17: icebath.plugins.rooms.v1.Uploads
+	(*Attachment)(nil),            // 18: icebath.plugins.rooms.v1.Attachment
+	(*Coordinates)(nil),           // 19: icebath.plugins.rooms.v1.Coordinates
+	(*Message)(nil),               // 20: icebath.plugins.rooms.v1.Message
+	(*Reply)(nil),                 // 21: icebath.plugins.rooms.v1.Reply
+	(*Start)(nil),                 // 22: icebath.plugins.rooms.v1.Start
+	(*Settlement)(nil),            // 23: icebath.plugins.rooms.v1.Settlement
+	(*Failure)(nil),               // 24: icebath.plugins.rooms.v1.Failure
+	(*Cancellation)(nil),          // 25: icebath.plugins.rooms.v1.Cancellation
+	(*Deferral)(nil),              // 26: icebath.plugins.rooms.v1.Deferral
+	(*Creation)(nil),              // 27: icebath.plugins.rooms.v1.Creation
+	(*Renaming)(nil),              // 28: icebath.plugins.rooms.v1.Renaming
+	(*Disbanding)(nil),            // 29: icebath.plugins.rooms.v1.Disbanding
+	(*Halt)(nil),                  // 30: icebath.plugins.rooms.v1.Halt
+	(*Activity)(nil),              // 31: icebath.plugins.rooms.v1.Activity
+	(*Continuation)(nil),          // 32: icebath.plugins.rooms.v1.Continuation
+	(*Outage)(nil),                // 33: icebath.plugins.rooms.v1.Outage
+	(*Claim)(nil),                 // 34: icebath.plugins.rooms.v1.Claim
+	(*Loss)(nil),                  // 35: icebath.plugins.rooms.v1.Loss
+	(*ContextSet)(nil),            // 36: icebath.plugins.rooms.v1.ContextSet
+	(*MembersChanged)(nil),        // 37: icebath.plugins.rooms.v1.MembersChanged
+	(*Routed)(nil),                // 38: icebath.plugins.rooms.v1.Routed
+	(*Assignment)(nil),            // 39: icebath.plugins.rooms.v1.Assignment
+	(*ToolUse)(nil),               // 40: icebath.plugins.rooms.v1.ToolUse
+	(*Tools)(nil),                 // 41: icebath.plugins.rooms.v1.Tools
+	(*Event)(nil),                 // 42: icebath.plugins.rooms.v1.Event
+	(*CapabilitiesRequest)(nil),   // 43: icebath.plugins.rooms.v1.CapabilitiesRequest
+	(*RoomLink)(nil),              // 44: icebath.plugins.rooms.v1.RoomLink
+	(*CapabilitiesResponse)(nil),  // 45: icebath.plugins.rooms.v1.CapabilitiesResponse
+	(*ListRequest)(nil),           // 46: icebath.plugins.rooms.v1.ListRequest
+	(*ListResponse)(nil),          // 47: icebath.plugins.rooms.v1.ListResponse
+	(*StateRequest)(nil),          // 48: icebath.plugins.rooms.v1.StateRequest
+	(*StateResponse)(nil),         // 49: icebath.plugins.rooms.v1.StateResponse
+	(*LogRequest)(nil),            // 50: icebath.plugins.rooms.v1.LogRequest
+	(*LogResponse)(nil),           // 51: icebath.plugins.rooms.v1.LogResponse
+	(*CreateRequest)(nil),         // 52: icebath.plugins.rooms.v1.CreateRequest
+	(*CreateResponse)(nil),        // 53: icebath.plugins.rooms.v1.CreateResponse
+	(*RenameRequest)(nil),         // 54: icebath.plugins.rooms.v1.RenameRequest
+	(*RenameResponse)(nil),        // 55: icebath.plugins.rooms.v1.RenameResponse
+	(*DisbandRequest)(nil),        // 56: icebath.plugins.rooms.v1.DisbandRequest
+	(*DisbandResponse)(nil),       // 57: icebath.plugins.rooms.v1.DisbandResponse
+	(*SendRequest)(nil),           // 58: icebath.plugins.rooms.v1.SendRequest
+	(*SendResponse)(nil),          // 59: icebath.plugins.rooms.v1.SendResponse
+	(*UploadRequest)(nil),         // 60: icebath.plugins.rooms.v1.UploadRequest
+	(*UploadResponse)(nil),        // 61: icebath.plugins.rooms.v1.UploadResponse
+	(*WithdrawRequest)(nil),       // 62: icebath.plugins.rooms.v1.WithdrawRequest
+	(*WithdrawResponse)(nil),      // 63: icebath.plugins.rooms.v1.WithdrawResponse
+	(*DownloadRequest)(nil),       // 64: icebath.plugins.rooms.v1.DownloadRequest
+	(*DownloadResponse)(nil),      // 65: icebath.plugins.rooms.v1.DownloadResponse
+	(*FilesRequest)(nil),          // 66: icebath.plugins.rooms.v1.FilesRequest
+	(*FilesResponse)(nil),         // 67: icebath.plugins.rooms.v1.FilesResponse
+	(*StopRequest)(nil),           // 68: icebath.plugins.rooms.v1.StopRequest
+	(*StopResponse)(nil),          // 69: icebath.plugins.rooms.v1.StopResponse
+	(*ContinueRequest)(nil),       // 70: icebath.plugins.rooms.v1.ContinueRequest
+	(*ContinueResponse)(nil),      // 71: icebath.plugins.rooms.v1.ContinueResponse
+	(*RetryRequest)(nil),          // 72: icebath.plugins.rooms.v1.RetryRequest
+	(*RetryResponse)(nil),         // 73: icebath.plugins.rooms.v1.RetryResponse
+	(*DiscardRequest)(nil),        // 74: icebath.plugins.rooms.v1.DiscardRequest
+	(*DiscardResponse)(nil),       // 75: icebath.plugins.rooms.v1.DiscardResponse
+	(*ApproveRequest)(nil),        // 76: icebath.plugins.rooms.v1.ApproveRequest
+	(*ApproveResponse)(nil),       // 77: icebath.plugins.rooms.v1.ApproveResponse
+	(*CommandRequest)(nil),        // 78: icebath.plugins.rooms.v1.CommandRequest
+	(*CommandResponse)(nil),       // 79: icebath.plugins.rooms.v1.CommandResponse
+	(*PeersRequest)(nil),          // 80: icebath.plugins.rooms.v1.PeersRequest
+	(*PeersResponse)(nil),         // 81: icebath.plugins.rooms.v1.PeersResponse
+	(*ShareRequest)(nil),          // 82: icebath.plugins.rooms.v1.ShareRequest
+	(*ShareResponse)(nil),         // 83: icebath.plugins.rooms.v1.ShareResponse
+	(*UnshareRequest)(nil),        // 84: icebath.plugins.rooms.v1.UnshareRequest
+	(*UnshareResponse)(nil),       // 85: icebath.plugins.rooms.v1.UnshareResponse
+	(*ReplicaStateRequest)(nil),   // 86: icebath.plugins.rooms.v1.ReplicaStateRequest
+	(*ReplicaStateResponse)(nil),  // 87: icebath.plugins.rooms.v1.ReplicaStateResponse
+	(*PromoteRequest)(nil),        // 88: icebath.plugins.rooms.v1.PromoteRequest
+	(*PromoteResponse)(nil),       // 89: icebath.plugins.rooms.v1.PromoteResponse
+	(*WorkRequest)(nil),           // 90: icebath.plugins.rooms.v1.WorkRequest
+	(*WorkResponse)(nil),          // 91: icebath.plugins.rooms.v1.WorkResponse
+	(*SettingsRequest)(nil),       // 92: icebath.plugins.rooms.v1.SettingsRequest
+	(*SettingsResponse)(nil),      // 93: icebath.plugins.rooms.v1.SettingsResponse
+	(*ConfigureRequest)(nil),      // 94: icebath.plugins.rooms.v1.ConfigureRequest
+	(*ConfigureResponse)(nil),     // 95: icebath.plugins.rooms.v1.ConfigureResponse
+	(*EditMembersRequest)(nil),    // 96: icebath.plugins.rooms.v1.EditMembersRequest
+	(*EditMembersResponse)(nil),   // 97: icebath.plugins.rooms.v1.EditMembersResponse
+	(*DemoteRequest)(nil),         // 98: icebath.plugins.rooms.v1.DemoteRequest
+	(*DemoteResponse)(nil),        // 99: icebath.plugins.rooms.v1.DemoteResponse
+	(*WatchRequest)(nil),          // 100: icebath.plugins.rooms.v1.WatchRequest
+	(*Change)(nil),                // 101: icebath.plugins.rooms.v1.Change
+	(*WatchResponse)(nil),         // 102: icebath.plugins.rooms.v1.WatchResponse
+	(*FollowRequest)(nil),         // 103: icebath.plugins.rooms.v1.FollowRequest
+	(*FollowResponse)(nil),        // 104: icebath.plugins.rooms.v1.FollowResponse
+	nil,                           // 105: icebath.plugins.rooms.v1.Status.CountsEntry
+	(*timestamppb.Timestamp)(nil), // 106: google.protobuf.Timestamp
 }
 var file_icebath_plugins_rooms_v1_rooms_proto_depIdxs = []int32{
 	0,   // 0: icebath.plugins.rooms.v1.Room.members:type_name -> icebath.plugins.rooms.v1.Member
-	97,  // 1: icebath.plugins.rooms.v1.Room.created:type_name -> google.protobuf.Timestamp
-	97,  // 2: icebath.plugins.rooms.v1.Room.updated:type_name -> google.protobuf.Timestamp
-	97,  // 3: icebath.plugins.rooms.v1.Room.disbanded:type_name -> google.protobuf.Timestamp
+	106, // 1: icebath.plugins.rooms.v1.Room.created:type_name -> google.protobuf.Timestamp
+	106, // 2: icebath.plugins.rooms.v1.Room.updated:type_name -> google.protobuf.Timestamp
+	106, // 3: icebath.plugins.rooms.v1.Room.disbanded:type_name -> google.protobuf.Timestamp
 	13,  // 4: icebath.plugins.rooms.v1.Room.status:type_name -> icebath.plugins.rooms.v1.Status
-	97,  // 5: icebath.plugins.rooms.v1.Room.synced:type_name -> google.protobuf.Timestamp
+	106, // 5: icebath.plugins.rooms.v1.Room.synced:type_name -> google.protobuf.Timestamp
 	2,   // 6: icebath.plugins.rooms.v1.Room.shares:type_name -> icebath.plugins.rooms.v1.Share
-	97,  // 7: icebath.plugins.rooms.v1.Share.synced:type_name -> google.protobuf.Timestamp
-	97,  // 8: icebath.plugins.rooms.v1.Evidence.captured:type_name -> google.protobuf.Timestamp
+	106, // 7: icebath.plugins.rooms.v1.Share.synced:type_name -> google.protobuf.Timestamp
+	106, // 8: icebath.plugins.rooms.v1.Evidence.captured:type_name -> google.protobuf.Timestamp
 	6,   // 9: icebath.plugins.rooms.v1.Evidence.tasks:type_name -> icebath.plugins.rooms.v1.EvidenceTask
 	7,   // 10: icebath.plugins.rooms.v1.Evidence.runs:type_name -> icebath.plugins.rooms.v1.EvidenceRun
-	97,  // 11: icebath.plugins.rooms.v1.Queued.queued:type_name -> google.protobuf.Timestamp
-	97,  // 12: icebath.plugins.rooms.v1.Task.created:type_name -> google.protobuf.Timestamp
-	97,  // 13: icebath.plugins.rooms.v1.Task.updated:type_name -> google.protobuf.Timestamp
-	97,  // 14: icebath.plugins.rooms.v1.Task.started:type_name -> google.protobuf.Timestamp
-	97,  // 15: icebath.plugins.rooms.v1.Task.ended:type_name -> google.protobuf.Timestamp
-	97,  // 16: icebath.plugins.rooms.v1.Task.lost:type_name -> google.protobuf.Timestamp
-	97,  // 17: icebath.plugins.rooms.v1.Task.progressed:type_name -> google.protobuf.Timestamp
-	97,  // 18: icebath.plugins.rooms.v1.Approval.asked:type_name -> google.protobuf.Timestamp
-	97,  // 19: icebath.plugins.rooms.v1.Approval.deadline:type_name -> google.protobuf.Timestamp
-	97,  // 20: icebath.plugins.rooms.v1.Pending.since:type_name -> google.protobuf.Timestamp
-	96,  // 21: icebath.plugins.rooms.v1.Status.counts:type_name -> icebath.plugins.rooms.v1.Status.CountsEntry
+	106, // 11: icebath.plugins.rooms.v1.Queued.queued:type_name -> google.protobuf.Timestamp
+	106, // 12: icebath.plugins.rooms.v1.Task.created:type_name -> google.protobuf.Timestamp
+	106, // 13: icebath.plugins.rooms.v1.Task.updated:type_name -> google.protobuf.Timestamp
+	106, // 14: icebath.plugins.rooms.v1.Task.started:type_name -> google.protobuf.Timestamp
+	106, // 15: icebath.plugins.rooms.v1.Task.ended:type_name -> google.protobuf.Timestamp
+	106, // 16: icebath.plugins.rooms.v1.Task.lost:type_name -> google.protobuf.Timestamp
+	106, // 17: icebath.plugins.rooms.v1.Task.progressed:type_name -> google.protobuf.Timestamp
+	106, // 18: icebath.plugins.rooms.v1.Approval.asked:type_name -> google.protobuf.Timestamp
+	106, // 19: icebath.plugins.rooms.v1.Approval.deadline:type_name -> google.protobuf.Timestamp
+	106, // 20: icebath.plugins.rooms.v1.Pending.since:type_name -> google.protobuf.Timestamp
+	105, // 21: icebath.plugins.rooms.v1.Status.counts:type_name -> icebath.plugins.rooms.v1.Status.CountsEntry
 	9,   // 22: icebath.plugins.rooms.v1.Status.tasks:type_name -> icebath.plugins.rooms.v1.Task
 	10,  // 23: icebath.plugins.rooms.v1.Status.approvals:type_name -> icebath.plugins.rooms.v1.Approval
 	11,  // 24: icebath.plugins.rooms.v1.Status.pending:type_name -> icebath.plugins.rooms.v1.Pending
 	12,  // 25: icebath.plugins.rooms.v1.Status.pause:type_name -> icebath.plugins.rooms.v1.Pause
-	15,  // 26: icebath.plugins.rooms.v1.Message.files:type_name -> icebath.plugins.rooms.v1.File
-	16,  // 27: icebath.plugins.rooms.v1.Reply.coordinates:type_name -> icebath.plugins.rooms.v1.Coordinates
-	15,  // 28: icebath.plugins.rooms.v1.Reply.files:type_name -> icebath.plugins.rooms.v1.File
-	16,  // 29: icebath.plugins.rooms.v1.Start.coordinates:type_name -> icebath.plugins.rooms.v1.Coordinates
-	16,  // 30: icebath.plugins.rooms.v1.Settlement.coordinates:type_name -> icebath.plugins.rooms.v1.Coordinates
-	16,  // 31: icebath.plugins.rooms.v1.Failure.coordinates:type_name -> icebath.plugins.rooms.v1.Coordinates
-	16,  // 32: icebath.plugins.rooms.v1.Cancellation.coordinates:type_name -> icebath.plugins.rooms.v1.Coordinates
-	16,  // 33: icebath.plugins.rooms.v1.Deferral.coordinates:type_name -> icebath.plugins.rooms.v1.Coordinates
-	0,   // 34: icebath.plugins.rooms.v1.MembersChanged.previous:type_name -> icebath.plugins.rooms.v1.Member
-	0,   // 35: icebath.plugins.rooms.v1.MembersChanged.members:type_name -> icebath.plugins.rooms.v1.Member
-	37,  // 36: icebath.plugins.rooms.v1.Tools.tools:type_name -> icebath.plugins.rooms.v1.ToolUse
-	14,  // 37: icebath.plugins.rooms.v1.Event.actor:type_name -> icebath.plugins.rooms.v1.Actor
-	97,  // 38: icebath.plugins.rooms.v1.Event.at:type_name -> google.protobuf.Timestamp
-	17,  // 39: icebath.plugins.rooms.v1.Event.message:type_name -> icebath.plugins.rooms.v1.Message
-	18,  // 40: icebath.plugins.rooms.v1.Event.reply:type_name -> icebath.plugins.rooms.v1.Reply
-	19,  // 41: icebath.plugins.rooms.v1.Event.start:type_name -> icebath.plugins.rooms.v1.Start
-	20,  // 42: icebath.plugins.rooms.v1.Event.settlement:type_name -> icebath.plugins.rooms.v1.Settlement
-	21,  // 43: icebath.plugins.rooms.v1.Event.failure:type_name -> icebath.plugins.rooms.v1.Failure
-	22,  // 44: icebath.plugins.rooms.v1.Event.cancellation:type_name -> icebath.plugins.rooms.v1.Cancellation
-	23,  // 45: icebath.plugins.rooms.v1.Event.deferral:type_name -> icebath.plugins.rooms.v1.Deferral
-	24,  // 46: icebath.plugins.rooms.v1.Event.creation:type_name -> icebath.plugins.rooms.v1.Creation
-	25,  // 47: icebath.plugins.rooms.v1.Event.renaming:type_name -> icebath.plugins.rooms.v1.Renaming
-	26,  // 48: icebath.plugins.rooms.v1.Event.disbanding:type_name -> icebath.plugins.rooms.v1.Disbanding
-	27,  // 49: icebath.plugins.rooms.v1.Event.halt:type_name -> icebath.plugins.rooms.v1.Halt
-	28,  // 50: icebath.plugins.rooms.v1.Event.activity:type_name -> icebath.plugins.rooms.v1.Activity
-	29,  // 51: icebath.plugins.rooms.v1.Event.continuation:type_name -> icebath.plugins.rooms.v1.Continuation
-	30,  // 52: icebath.plugins.rooms.v1.Event.outage:type_name -> icebath.plugins.rooms.v1.Outage
-	31,  // 53: icebath.plugins.rooms.v1.Event.claim:type_name -> icebath.plugins.rooms.v1.Claim
-	32,  // 54: icebath.plugins.rooms.v1.Event.loss:type_name -> icebath.plugins.rooms.v1.Loss
-	33,  // 55: icebath.plugins.rooms.v1.Event.settings:type_name -> icebath.plugins.rooms.v1.ContextSet
-	34,  // 56: icebath.plugins.rooms.v1.Event.membership:type_name -> icebath.plugins.rooms.v1.MembersChanged
-	35,  // 57: icebath.plugins.rooms.v1.Event.routed:type_name -> icebath.plugins.rooms.v1.Routed
-	36,  // 58: icebath.plugins.rooms.v1.Event.assignment:type_name -> icebath.plugins.rooms.v1.Assignment
-	38,  // 59: icebath.plugins.rooms.v1.Event.tools:type_name -> icebath.plugins.rooms.v1.Tools
-	41,  // 60: icebath.plugins.rooms.v1.CapabilitiesResponse.link:type_name -> icebath.plugins.rooms.v1.RoomLink
-	1,   // 61: icebath.plugins.rooms.v1.ListResponse.rooms:type_name -> icebath.plugins.rooms.v1.Room
-	1,   // 62: icebath.plugins.rooms.v1.StateResponse.room:type_name -> icebath.plugins.rooms.v1.Room
-	33,  // 63: icebath.plugins.rooms.v1.StateResponse.settings:type_name -> icebath.plugins.rooms.v1.ContextSet
-	39,  // 64: icebath.plugins.rooms.v1.LogResponse.events:type_name -> icebath.plugins.rooms.v1.Event
-	0,   // 65: icebath.plugins.rooms.v1.CreateRequest.members:type_name -> icebath.plugins.rooms.v1.Member
-	1,   // 66: icebath.plugins.rooms.v1.CreateResponse.room:type_name -> icebath.plugins.rooms.v1.Room
-	1,   // 67: icebath.plugins.rooms.v1.RenameResponse.room:type_name -> icebath.plugins.rooms.v1.Room
-	39,  // 68: icebath.plugins.rooms.v1.RenameResponse.event:type_name -> icebath.plugins.rooms.v1.Event
-	97,  // 69: icebath.plugins.rooms.v1.DisbandResponse.disbanded:type_name -> google.protobuf.Timestamp
-	39,  // 70: icebath.plugins.rooms.v1.DisbandResponse.event:type_name -> icebath.plugins.rooms.v1.Event
-	15,  // 71: icebath.plugins.rooms.v1.SendRequest.files:type_name -> icebath.plugins.rooms.v1.File
-	39,  // 72: icebath.plugins.rooms.v1.SendResponse.event:type_name -> icebath.plugins.rooms.v1.Event
-	15,  // 73: icebath.plugins.rooms.v1.UploadResponse.file:type_name -> icebath.plugins.rooms.v1.File
-	15,  // 74: icebath.plugins.rooms.v1.DownloadResponse.file:type_name -> icebath.plugins.rooms.v1.File
-	39,  // 75: icebath.plugins.rooms.v1.StopResponse.event:type_name -> icebath.plugins.rooms.v1.Event
-	39,  // 76: icebath.plugins.rooms.v1.ContinueResponse.event:type_name -> icebath.plugins.rooms.v1.Event
-	9,   // 77: icebath.plugins.rooms.v1.RetryResponse.task:type_name -> icebath.plugins.rooms.v1.Task
-	9,   // 78: icebath.plugins.rooms.v1.DiscardResponse.task:type_name -> icebath.plugins.rooms.v1.Task
-	10,  // 79: icebath.plugins.rooms.v1.ApproveResponse.approval:type_name -> icebath.plugins.rooms.v1.Approval
-	3,   // 80: icebath.plugins.rooms.v1.PeersResponse.peers:type_name -> icebath.plugins.rooms.v1.Peer
-	2,   // 81: icebath.plugins.rooms.v1.PeersResponse.shares:type_name -> icebath.plugins.rooms.v1.Share
-	2,   // 82: icebath.plugins.rooms.v1.ShareResponse.share:type_name -> icebath.plugins.rooms.v1.Share
-	2,   // 83: icebath.plugins.rooms.v1.UnshareResponse.share:type_name -> icebath.plugins.rooms.v1.Share
-	1,   // 84: icebath.plugins.rooms.v1.ReplicaStateResponse.room:type_name -> icebath.plugins.rooms.v1.Room
-	97,  // 85: icebath.plugins.rooms.v1.ReplicaStateResponse.synced:type_name -> google.protobuf.Timestamp
-	8,   // 86: icebath.plugins.rooms.v1.ReplicaStateResponse.queued:type_name -> icebath.plugins.rooms.v1.Queued
-	5,   // 87: icebath.plugins.rooms.v1.ReplicaStateResponse.work:type_name -> icebath.plugins.rooms.v1.Evidence
-	1,   // 88: icebath.plugins.rooms.v1.PromoteResponse.room:type_name -> icebath.plugins.rooms.v1.Room
-	4,   // 89: icebath.plugins.rooms.v1.WorkResponse.spans:type_name -> icebath.plugins.rooms.v1.Span
-	5,   // 90: icebath.plugins.rooms.v1.WorkResponse.records:type_name -> icebath.plugins.rooms.v1.Evidence
-	33,  // 91: icebath.plugins.rooms.v1.SettingsResponse.settings:type_name -> icebath.plugins.rooms.v1.ContextSet
-	33,  // 92: icebath.plugins.rooms.v1.ConfigureResponse.settings:type_name -> icebath.plugins.rooms.v1.ContextSet
-	39,  // 93: icebath.plugins.rooms.v1.ConfigureResponse.event:type_name -> icebath.plugins.rooms.v1.Event
-	0,   // 94: icebath.plugins.rooms.v1.EditMembersRequest.members:type_name -> icebath.plugins.rooms.v1.Member
-	1,   // 95: icebath.plugins.rooms.v1.EditMembersResponse.room:type_name -> icebath.plugins.rooms.v1.Room
-	1,   // 96: icebath.plugins.rooms.v1.DemoteResponse.room:type_name -> icebath.plugins.rooms.v1.Room
-	94,  // 97: icebath.plugins.rooms.v1.WatchResponse.changes:type_name -> icebath.plugins.rooms.v1.Change
-	40,  // 98: icebath.plugins.rooms.v1.RoomsService.Capabilities:input_type -> icebath.plugins.rooms.v1.CapabilitiesRequest
-	43,  // 99: icebath.plugins.rooms.v1.RoomsService.List:input_type -> icebath.plugins.rooms.v1.ListRequest
-	45,  // 100: icebath.plugins.rooms.v1.RoomsService.State:input_type -> icebath.plugins.rooms.v1.StateRequest
-	47,  // 101: icebath.plugins.rooms.v1.RoomsService.Log:input_type -> icebath.plugins.rooms.v1.LogRequest
-	49,  // 102: icebath.plugins.rooms.v1.RoomsService.Create:input_type -> icebath.plugins.rooms.v1.CreateRequest
-	51,  // 103: icebath.plugins.rooms.v1.RoomsService.Rename:input_type -> icebath.plugins.rooms.v1.RenameRequest
-	53,  // 104: icebath.plugins.rooms.v1.RoomsService.Disband:input_type -> icebath.plugins.rooms.v1.DisbandRequest
-	55,  // 105: icebath.plugins.rooms.v1.RoomsService.Send:input_type -> icebath.plugins.rooms.v1.SendRequest
-	57,  // 106: icebath.plugins.rooms.v1.RoomsService.Upload:input_type -> icebath.plugins.rooms.v1.UploadRequest
-	59,  // 107: icebath.plugins.rooms.v1.RoomsService.Download:input_type -> icebath.plugins.rooms.v1.DownloadRequest
-	61,  // 108: icebath.plugins.rooms.v1.RoomsService.Stop:input_type -> icebath.plugins.rooms.v1.StopRequest
-	63,  // 109: icebath.plugins.rooms.v1.RoomsService.Continue:input_type -> icebath.plugins.rooms.v1.ContinueRequest
-	65,  // 110: icebath.plugins.rooms.v1.RoomsService.Retry:input_type -> icebath.plugins.rooms.v1.RetryRequest
-	67,  // 111: icebath.plugins.rooms.v1.RoomsService.Discard:input_type -> icebath.plugins.rooms.v1.DiscardRequest
-	69,  // 112: icebath.plugins.rooms.v1.RoomsService.Approve:input_type -> icebath.plugins.rooms.v1.ApproveRequest
-	71,  // 113: icebath.plugins.rooms.v1.RoomsService.Command:input_type -> icebath.plugins.rooms.v1.CommandRequest
-	73,  // 114: icebath.plugins.rooms.v1.RoomsService.Peers:input_type -> icebath.plugins.rooms.v1.PeersRequest
-	75,  // 115: icebath.plugins.rooms.v1.RoomsService.Share:input_type -> icebath.plugins.rooms.v1.ShareRequest
-	77,  // 116: icebath.plugins.rooms.v1.RoomsService.Unshare:input_type -> icebath.plugins.rooms.v1.UnshareRequest
-	79,  // 117: icebath.plugins.rooms.v1.RoomsService.ReplicaState:input_type -> icebath.plugins.rooms.v1.ReplicaStateRequest
-	81,  // 118: icebath.plugins.rooms.v1.RoomsService.Promote:input_type -> icebath.plugins.rooms.v1.PromoteRequest
-	83,  // 119: icebath.plugins.rooms.v1.RoomsService.Work:input_type -> icebath.plugins.rooms.v1.WorkRequest
-	85,  // 120: icebath.plugins.rooms.v1.RoomsService.Settings:input_type -> icebath.plugins.rooms.v1.SettingsRequest
-	87,  // 121: icebath.plugins.rooms.v1.RoomsService.Configure:input_type -> icebath.plugins.rooms.v1.ConfigureRequest
-	89,  // 122: icebath.plugins.rooms.v1.RoomsService.EditMembers:input_type -> icebath.plugins.rooms.v1.EditMembersRequest
-	91,  // 123: icebath.plugins.rooms.v1.RoomsService.Demote:input_type -> icebath.plugins.rooms.v1.DemoteRequest
-	93,  // 124: icebath.plugins.rooms.v1.RoomsService.Watch:input_type -> icebath.plugins.rooms.v1.WatchRequest
-	42,  // 125: icebath.plugins.rooms.v1.RoomsService.Capabilities:output_type -> icebath.plugins.rooms.v1.CapabilitiesResponse
-	44,  // 126: icebath.plugins.rooms.v1.RoomsService.List:output_type -> icebath.plugins.rooms.v1.ListResponse
-	46,  // 127: icebath.plugins.rooms.v1.RoomsService.State:output_type -> icebath.plugins.rooms.v1.StateResponse
-	48,  // 128: icebath.plugins.rooms.v1.RoomsService.Log:output_type -> icebath.plugins.rooms.v1.LogResponse
-	50,  // 129: icebath.plugins.rooms.v1.RoomsService.Create:output_type -> icebath.plugins.rooms.v1.CreateResponse
-	52,  // 130: icebath.plugins.rooms.v1.RoomsService.Rename:output_type -> icebath.plugins.rooms.v1.RenameResponse
-	54,  // 131: icebath.plugins.rooms.v1.RoomsService.Disband:output_type -> icebath.plugins.rooms.v1.DisbandResponse
-	56,  // 132: icebath.plugins.rooms.v1.RoomsService.Send:output_type -> icebath.plugins.rooms.v1.SendResponse
-	58,  // 133: icebath.plugins.rooms.v1.RoomsService.Upload:output_type -> icebath.plugins.rooms.v1.UploadResponse
-	60,  // 134: icebath.plugins.rooms.v1.RoomsService.Download:output_type -> icebath.plugins.rooms.v1.DownloadResponse
-	62,  // 135: icebath.plugins.rooms.v1.RoomsService.Stop:output_type -> icebath.plugins.rooms.v1.StopResponse
-	64,  // 136: icebath.plugins.rooms.v1.RoomsService.Continue:output_type -> icebath.plugins.rooms.v1.ContinueResponse
-	66,  // 137: icebath.plugins.rooms.v1.RoomsService.Retry:output_type -> icebath.plugins.rooms.v1.RetryResponse
-	68,  // 138: icebath.plugins.rooms.v1.RoomsService.Discard:output_type -> icebath.plugins.rooms.v1.DiscardResponse
-	70,  // 139: icebath.plugins.rooms.v1.RoomsService.Approve:output_type -> icebath.plugins.rooms.v1.ApproveResponse
-	72,  // 140: icebath.plugins.rooms.v1.RoomsService.Command:output_type -> icebath.plugins.rooms.v1.CommandResponse
-	74,  // 141: icebath.plugins.rooms.v1.RoomsService.Peers:output_type -> icebath.plugins.rooms.v1.PeersResponse
-	76,  // 142: icebath.plugins.rooms.v1.RoomsService.Share:output_type -> icebath.plugins.rooms.v1.ShareResponse
-	78,  // 143: icebath.plugins.rooms.v1.RoomsService.Unshare:output_type -> icebath.plugins.rooms.v1.UnshareResponse
-	80,  // 144: icebath.plugins.rooms.v1.RoomsService.ReplicaState:output_type -> icebath.plugins.rooms.v1.ReplicaStateResponse
-	82,  // 145: icebath.plugins.rooms.v1.RoomsService.Promote:output_type -> icebath.plugins.rooms.v1.PromoteResponse
-	84,  // 146: icebath.plugins.rooms.v1.RoomsService.Work:output_type -> icebath.plugins.rooms.v1.WorkResponse
-	86,  // 147: icebath.plugins.rooms.v1.RoomsService.Settings:output_type -> icebath.plugins.rooms.v1.SettingsResponse
-	88,  // 148: icebath.plugins.rooms.v1.RoomsService.Configure:output_type -> icebath.plugins.rooms.v1.ConfigureResponse
-	90,  // 149: icebath.plugins.rooms.v1.RoomsService.EditMembers:output_type -> icebath.plugins.rooms.v1.EditMembersResponse
-	92,  // 150: icebath.plugins.rooms.v1.RoomsService.Demote:output_type -> icebath.plugins.rooms.v1.DemoteResponse
-	95,  // 151: icebath.plugins.rooms.v1.RoomsService.Watch:output_type -> icebath.plugins.rooms.v1.WatchResponse
-	125, // [125:152] is the sub-list for method output_type
-	98,  // [98:125] is the sub-list for method input_type
-	98,  // [98:98] is the sub-list for extension type_name
-	98,  // [98:98] is the sub-list for extension extendee
-	0,   // [0:98] is the sub-list for field type_name
+	15,  // 26: icebath.plugins.rooms.v1.Upload.file:type_name -> icebath.plugins.rooms.v1.File
+	106, // 27: icebath.plugins.rooms.v1.Upload.uploaded:type_name -> google.protobuf.Timestamp
+	106, // 28: icebath.plugins.rooms.v1.Upload.expires:type_name -> google.protobuf.Timestamp
+	16,  // 29: icebath.plugins.rooms.v1.Uploads.uploads:type_name -> icebath.plugins.rooms.v1.Upload
+	15,  // 30: icebath.plugins.rooms.v1.Attachment.file:type_name -> icebath.plugins.rooms.v1.File
+	14,  // 31: icebath.plugins.rooms.v1.Attachment.actor:type_name -> icebath.plugins.rooms.v1.Actor
+	106, // 32: icebath.plugins.rooms.v1.Attachment.at:type_name -> google.protobuf.Timestamp
+	15,  // 33: icebath.plugins.rooms.v1.Message.files:type_name -> icebath.plugins.rooms.v1.File
+	19,  // 34: icebath.plugins.rooms.v1.Reply.coordinates:type_name -> icebath.plugins.rooms.v1.Coordinates
+	15,  // 35: icebath.plugins.rooms.v1.Reply.files:type_name -> icebath.plugins.rooms.v1.File
+	19,  // 36: icebath.plugins.rooms.v1.Start.coordinates:type_name -> icebath.plugins.rooms.v1.Coordinates
+	19,  // 37: icebath.plugins.rooms.v1.Settlement.coordinates:type_name -> icebath.plugins.rooms.v1.Coordinates
+	19,  // 38: icebath.plugins.rooms.v1.Failure.coordinates:type_name -> icebath.plugins.rooms.v1.Coordinates
+	19,  // 39: icebath.plugins.rooms.v1.Cancellation.coordinates:type_name -> icebath.plugins.rooms.v1.Coordinates
+	19,  // 40: icebath.plugins.rooms.v1.Deferral.coordinates:type_name -> icebath.plugins.rooms.v1.Coordinates
+	0,   // 41: icebath.plugins.rooms.v1.MembersChanged.previous:type_name -> icebath.plugins.rooms.v1.Member
+	0,   // 42: icebath.plugins.rooms.v1.MembersChanged.members:type_name -> icebath.plugins.rooms.v1.Member
+	40,  // 43: icebath.plugins.rooms.v1.Tools.tools:type_name -> icebath.plugins.rooms.v1.ToolUse
+	14,  // 44: icebath.plugins.rooms.v1.Event.actor:type_name -> icebath.plugins.rooms.v1.Actor
+	106, // 45: icebath.plugins.rooms.v1.Event.at:type_name -> google.protobuf.Timestamp
+	20,  // 46: icebath.plugins.rooms.v1.Event.message:type_name -> icebath.plugins.rooms.v1.Message
+	21,  // 47: icebath.plugins.rooms.v1.Event.reply:type_name -> icebath.plugins.rooms.v1.Reply
+	22,  // 48: icebath.plugins.rooms.v1.Event.start:type_name -> icebath.plugins.rooms.v1.Start
+	23,  // 49: icebath.plugins.rooms.v1.Event.settlement:type_name -> icebath.plugins.rooms.v1.Settlement
+	24,  // 50: icebath.plugins.rooms.v1.Event.failure:type_name -> icebath.plugins.rooms.v1.Failure
+	25,  // 51: icebath.plugins.rooms.v1.Event.cancellation:type_name -> icebath.plugins.rooms.v1.Cancellation
+	26,  // 52: icebath.plugins.rooms.v1.Event.deferral:type_name -> icebath.plugins.rooms.v1.Deferral
+	27,  // 53: icebath.plugins.rooms.v1.Event.creation:type_name -> icebath.plugins.rooms.v1.Creation
+	28,  // 54: icebath.plugins.rooms.v1.Event.renaming:type_name -> icebath.plugins.rooms.v1.Renaming
+	29,  // 55: icebath.plugins.rooms.v1.Event.disbanding:type_name -> icebath.plugins.rooms.v1.Disbanding
+	30,  // 56: icebath.plugins.rooms.v1.Event.halt:type_name -> icebath.plugins.rooms.v1.Halt
+	31,  // 57: icebath.plugins.rooms.v1.Event.activity:type_name -> icebath.plugins.rooms.v1.Activity
+	32,  // 58: icebath.plugins.rooms.v1.Event.continuation:type_name -> icebath.plugins.rooms.v1.Continuation
+	33,  // 59: icebath.plugins.rooms.v1.Event.outage:type_name -> icebath.plugins.rooms.v1.Outage
+	34,  // 60: icebath.plugins.rooms.v1.Event.claim:type_name -> icebath.plugins.rooms.v1.Claim
+	35,  // 61: icebath.plugins.rooms.v1.Event.loss:type_name -> icebath.plugins.rooms.v1.Loss
+	36,  // 62: icebath.plugins.rooms.v1.Event.settings:type_name -> icebath.plugins.rooms.v1.ContextSet
+	37,  // 63: icebath.plugins.rooms.v1.Event.membership:type_name -> icebath.plugins.rooms.v1.MembersChanged
+	38,  // 64: icebath.plugins.rooms.v1.Event.routed:type_name -> icebath.plugins.rooms.v1.Routed
+	39,  // 65: icebath.plugins.rooms.v1.Event.assignment:type_name -> icebath.plugins.rooms.v1.Assignment
+	41,  // 66: icebath.plugins.rooms.v1.Event.tools:type_name -> icebath.plugins.rooms.v1.Tools
+	44,  // 67: icebath.plugins.rooms.v1.CapabilitiesResponse.link:type_name -> icebath.plugins.rooms.v1.RoomLink
+	1,   // 68: icebath.plugins.rooms.v1.ListResponse.rooms:type_name -> icebath.plugins.rooms.v1.Room
+	1,   // 69: icebath.plugins.rooms.v1.StateResponse.room:type_name -> icebath.plugins.rooms.v1.Room
+	36,  // 70: icebath.plugins.rooms.v1.StateResponse.settings:type_name -> icebath.plugins.rooms.v1.ContextSet
+	42,  // 71: icebath.plugins.rooms.v1.LogResponse.events:type_name -> icebath.plugins.rooms.v1.Event
+	0,   // 72: icebath.plugins.rooms.v1.CreateRequest.members:type_name -> icebath.plugins.rooms.v1.Member
+	1,   // 73: icebath.plugins.rooms.v1.CreateResponse.room:type_name -> icebath.plugins.rooms.v1.Room
+	1,   // 74: icebath.plugins.rooms.v1.RenameResponse.room:type_name -> icebath.plugins.rooms.v1.Room
+	42,  // 75: icebath.plugins.rooms.v1.RenameResponse.event:type_name -> icebath.plugins.rooms.v1.Event
+	106, // 76: icebath.plugins.rooms.v1.DisbandResponse.disbanded:type_name -> google.protobuf.Timestamp
+	42,  // 77: icebath.plugins.rooms.v1.DisbandResponse.event:type_name -> icebath.plugins.rooms.v1.Event
+	15,  // 78: icebath.plugins.rooms.v1.SendRequest.files:type_name -> icebath.plugins.rooms.v1.File
+	42,  // 79: icebath.plugins.rooms.v1.SendResponse.event:type_name -> icebath.plugins.rooms.v1.Event
+	15,  // 80: icebath.plugins.rooms.v1.UploadResponse.file:type_name -> icebath.plugins.rooms.v1.File
+	17,  // 81: icebath.plugins.rooms.v1.UploadResponse.uploads:type_name -> icebath.plugins.rooms.v1.Uploads
+	15,  // 82: icebath.plugins.rooms.v1.WithdrawResponse.file:type_name -> icebath.plugins.rooms.v1.File
+	17,  // 83: icebath.plugins.rooms.v1.WithdrawResponse.uploads:type_name -> icebath.plugins.rooms.v1.Uploads
+	15,  // 84: icebath.plugins.rooms.v1.DownloadResponse.file:type_name -> icebath.plugins.rooms.v1.File
+	18,  // 85: icebath.plugins.rooms.v1.FilesResponse.files:type_name -> icebath.plugins.rooms.v1.Attachment
+	42,  // 86: icebath.plugins.rooms.v1.StopResponse.event:type_name -> icebath.plugins.rooms.v1.Event
+	42,  // 87: icebath.plugins.rooms.v1.ContinueResponse.event:type_name -> icebath.plugins.rooms.v1.Event
+	9,   // 88: icebath.plugins.rooms.v1.RetryResponse.task:type_name -> icebath.plugins.rooms.v1.Task
+	9,   // 89: icebath.plugins.rooms.v1.DiscardResponse.task:type_name -> icebath.plugins.rooms.v1.Task
+	10,  // 90: icebath.plugins.rooms.v1.ApproveResponse.approval:type_name -> icebath.plugins.rooms.v1.Approval
+	3,   // 91: icebath.plugins.rooms.v1.PeersResponse.peers:type_name -> icebath.plugins.rooms.v1.Peer
+	2,   // 92: icebath.plugins.rooms.v1.PeersResponse.shares:type_name -> icebath.plugins.rooms.v1.Share
+	2,   // 93: icebath.plugins.rooms.v1.ShareResponse.share:type_name -> icebath.plugins.rooms.v1.Share
+	2,   // 94: icebath.plugins.rooms.v1.UnshareResponse.share:type_name -> icebath.plugins.rooms.v1.Share
+	1,   // 95: icebath.plugins.rooms.v1.ReplicaStateResponse.room:type_name -> icebath.plugins.rooms.v1.Room
+	106, // 96: icebath.plugins.rooms.v1.ReplicaStateResponse.synced:type_name -> google.protobuf.Timestamp
+	8,   // 97: icebath.plugins.rooms.v1.ReplicaStateResponse.queued:type_name -> icebath.plugins.rooms.v1.Queued
+	5,   // 98: icebath.plugins.rooms.v1.ReplicaStateResponse.work:type_name -> icebath.plugins.rooms.v1.Evidence
+	1,   // 99: icebath.plugins.rooms.v1.PromoteResponse.room:type_name -> icebath.plugins.rooms.v1.Room
+	4,   // 100: icebath.plugins.rooms.v1.WorkResponse.spans:type_name -> icebath.plugins.rooms.v1.Span
+	5,   // 101: icebath.plugins.rooms.v1.WorkResponse.records:type_name -> icebath.plugins.rooms.v1.Evidence
+	36,  // 102: icebath.plugins.rooms.v1.SettingsResponse.settings:type_name -> icebath.plugins.rooms.v1.ContextSet
+	36,  // 103: icebath.plugins.rooms.v1.ConfigureResponse.settings:type_name -> icebath.plugins.rooms.v1.ContextSet
+	42,  // 104: icebath.plugins.rooms.v1.ConfigureResponse.event:type_name -> icebath.plugins.rooms.v1.Event
+	0,   // 105: icebath.plugins.rooms.v1.EditMembersRequest.members:type_name -> icebath.plugins.rooms.v1.Member
+	1,   // 106: icebath.plugins.rooms.v1.EditMembersResponse.room:type_name -> icebath.plugins.rooms.v1.Room
+	1,   // 107: icebath.plugins.rooms.v1.DemoteResponse.room:type_name -> icebath.plugins.rooms.v1.Room
+	1,   // 108: icebath.plugins.rooms.v1.Change.summary:type_name -> icebath.plugins.rooms.v1.Room
+	101, // 109: icebath.plugins.rooms.v1.WatchResponse.changes:type_name -> icebath.plugins.rooms.v1.Change
+	49,  // 110: icebath.plugins.rooms.v1.FollowResponse.state:type_name -> icebath.plugins.rooms.v1.StateResponse
+	42,  // 111: icebath.plugins.rooms.v1.FollowResponse.events:type_name -> icebath.plugins.rooms.v1.Event
+	17,  // 112: icebath.plugins.rooms.v1.FollowResponse.uploads:type_name -> icebath.plugins.rooms.v1.Uploads
+	43,  // 113: icebath.plugins.rooms.v1.RoomsService.Capabilities:input_type -> icebath.plugins.rooms.v1.CapabilitiesRequest
+	46,  // 114: icebath.plugins.rooms.v1.RoomsService.List:input_type -> icebath.plugins.rooms.v1.ListRequest
+	48,  // 115: icebath.plugins.rooms.v1.RoomsService.State:input_type -> icebath.plugins.rooms.v1.StateRequest
+	50,  // 116: icebath.plugins.rooms.v1.RoomsService.Log:input_type -> icebath.plugins.rooms.v1.LogRequest
+	52,  // 117: icebath.plugins.rooms.v1.RoomsService.Create:input_type -> icebath.plugins.rooms.v1.CreateRequest
+	54,  // 118: icebath.plugins.rooms.v1.RoomsService.Rename:input_type -> icebath.plugins.rooms.v1.RenameRequest
+	56,  // 119: icebath.plugins.rooms.v1.RoomsService.Disband:input_type -> icebath.plugins.rooms.v1.DisbandRequest
+	58,  // 120: icebath.plugins.rooms.v1.RoomsService.Send:input_type -> icebath.plugins.rooms.v1.SendRequest
+	60,  // 121: icebath.plugins.rooms.v1.RoomsService.Upload:input_type -> icebath.plugins.rooms.v1.UploadRequest
+	62,  // 122: icebath.plugins.rooms.v1.RoomsService.Withdraw:input_type -> icebath.plugins.rooms.v1.WithdrawRequest
+	64,  // 123: icebath.plugins.rooms.v1.RoomsService.Download:input_type -> icebath.plugins.rooms.v1.DownloadRequest
+	66,  // 124: icebath.plugins.rooms.v1.RoomsService.Files:input_type -> icebath.plugins.rooms.v1.FilesRequest
+	68,  // 125: icebath.plugins.rooms.v1.RoomsService.Stop:input_type -> icebath.plugins.rooms.v1.StopRequest
+	70,  // 126: icebath.plugins.rooms.v1.RoomsService.Continue:input_type -> icebath.plugins.rooms.v1.ContinueRequest
+	72,  // 127: icebath.plugins.rooms.v1.RoomsService.Retry:input_type -> icebath.plugins.rooms.v1.RetryRequest
+	74,  // 128: icebath.plugins.rooms.v1.RoomsService.Discard:input_type -> icebath.plugins.rooms.v1.DiscardRequest
+	76,  // 129: icebath.plugins.rooms.v1.RoomsService.Approve:input_type -> icebath.plugins.rooms.v1.ApproveRequest
+	78,  // 130: icebath.plugins.rooms.v1.RoomsService.Command:input_type -> icebath.plugins.rooms.v1.CommandRequest
+	80,  // 131: icebath.plugins.rooms.v1.RoomsService.Peers:input_type -> icebath.plugins.rooms.v1.PeersRequest
+	82,  // 132: icebath.plugins.rooms.v1.RoomsService.Share:input_type -> icebath.plugins.rooms.v1.ShareRequest
+	84,  // 133: icebath.plugins.rooms.v1.RoomsService.Unshare:input_type -> icebath.plugins.rooms.v1.UnshareRequest
+	86,  // 134: icebath.plugins.rooms.v1.RoomsService.ReplicaState:input_type -> icebath.plugins.rooms.v1.ReplicaStateRequest
+	88,  // 135: icebath.plugins.rooms.v1.RoomsService.Promote:input_type -> icebath.plugins.rooms.v1.PromoteRequest
+	90,  // 136: icebath.plugins.rooms.v1.RoomsService.Work:input_type -> icebath.plugins.rooms.v1.WorkRequest
+	92,  // 137: icebath.plugins.rooms.v1.RoomsService.Settings:input_type -> icebath.plugins.rooms.v1.SettingsRequest
+	94,  // 138: icebath.plugins.rooms.v1.RoomsService.Configure:input_type -> icebath.plugins.rooms.v1.ConfigureRequest
+	96,  // 139: icebath.plugins.rooms.v1.RoomsService.EditMembers:input_type -> icebath.plugins.rooms.v1.EditMembersRequest
+	98,  // 140: icebath.plugins.rooms.v1.RoomsService.Demote:input_type -> icebath.plugins.rooms.v1.DemoteRequest
+	100, // 141: icebath.plugins.rooms.v1.RoomsService.Watch:input_type -> icebath.plugins.rooms.v1.WatchRequest
+	103, // 142: icebath.plugins.rooms.v1.RoomsService.Follow:input_type -> icebath.plugins.rooms.v1.FollowRequest
+	45,  // 143: icebath.plugins.rooms.v1.RoomsService.Capabilities:output_type -> icebath.plugins.rooms.v1.CapabilitiesResponse
+	47,  // 144: icebath.plugins.rooms.v1.RoomsService.List:output_type -> icebath.plugins.rooms.v1.ListResponse
+	49,  // 145: icebath.plugins.rooms.v1.RoomsService.State:output_type -> icebath.plugins.rooms.v1.StateResponse
+	51,  // 146: icebath.plugins.rooms.v1.RoomsService.Log:output_type -> icebath.plugins.rooms.v1.LogResponse
+	53,  // 147: icebath.plugins.rooms.v1.RoomsService.Create:output_type -> icebath.plugins.rooms.v1.CreateResponse
+	55,  // 148: icebath.plugins.rooms.v1.RoomsService.Rename:output_type -> icebath.plugins.rooms.v1.RenameResponse
+	57,  // 149: icebath.plugins.rooms.v1.RoomsService.Disband:output_type -> icebath.plugins.rooms.v1.DisbandResponse
+	59,  // 150: icebath.plugins.rooms.v1.RoomsService.Send:output_type -> icebath.plugins.rooms.v1.SendResponse
+	61,  // 151: icebath.plugins.rooms.v1.RoomsService.Upload:output_type -> icebath.plugins.rooms.v1.UploadResponse
+	63,  // 152: icebath.plugins.rooms.v1.RoomsService.Withdraw:output_type -> icebath.plugins.rooms.v1.WithdrawResponse
+	65,  // 153: icebath.plugins.rooms.v1.RoomsService.Download:output_type -> icebath.plugins.rooms.v1.DownloadResponse
+	67,  // 154: icebath.plugins.rooms.v1.RoomsService.Files:output_type -> icebath.plugins.rooms.v1.FilesResponse
+	69,  // 155: icebath.plugins.rooms.v1.RoomsService.Stop:output_type -> icebath.plugins.rooms.v1.StopResponse
+	71,  // 156: icebath.plugins.rooms.v1.RoomsService.Continue:output_type -> icebath.plugins.rooms.v1.ContinueResponse
+	73,  // 157: icebath.plugins.rooms.v1.RoomsService.Retry:output_type -> icebath.plugins.rooms.v1.RetryResponse
+	75,  // 158: icebath.plugins.rooms.v1.RoomsService.Discard:output_type -> icebath.plugins.rooms.v1.DiscardResponse
+	77,  // 159: icebath.plugins.rooms.v1.RoomsService.Approve:output_type -> icebath.plugins.rooms.v1.ApproveResponse
+	79,  // 160: icebath.plugins.rooms.v1.RoomsService.Command:output_type -> icebath.plugins.rooms.v1.CommandResponse
+	81,  // 161: icebath.plugins.rooms.v1.RoomsService.Peers:output_type -> icebath.plugins.rooms.v1.PeersResponse
+	83,  // 162: icebath.plugins.rooms.v1.RoomsService.Share:output_type -> icebath.plugins.rooms.v1.ShareResponse
+	85,  // 163: icebath.plugins.rooms.v1.RoomsService.Unshare:output_type -> icebath.plugins.rooms.v1.UnshareResponse
+	87,  // 164: icebath.plugins.rooms.v1.RoomsService.ReplicaState:output_type -> icebath.plugins.rooms.v1.ReplicaStateResponse
+	89,  // 165: icebath.plugins.rooms.v1.RoomsService.Promote:output_type -> icebath.plugins.rooms.v1.PromoteResponse
+	91,  // 166: icebath.plugins.rooms.v1.RoomsService.Work:output_type -> icebath.plugins.rooms.v1.WorkResponse
+	93,  // 167: icebath.plugins.rooms.v1.RoomsService.Settings:output_type -> icebath.plugins.rooms.v1.SettingsResponse
+	95,  // 168: icebath.plugins.rooms.v1.RoomsService.Configure:output_type -> icebath.plugins.rooms.v1.ConfigureResponse
+	97,  // 169: icebath.plugins.rooms.v1.RoomsService.EditMembers:output_type -> icebath.plugins.rooms.v1.EditMembersResponse
+	99,  // 170: icebath.plugins.rooms.v1.RoomsService.Demote:output_type -> icebath.plugins.rooms.v1.DemoteResponse
+	102, // 171: icebath.plugins.rooms.v1.RoomsService.Watch:output_type -> icebath.plugins.rooms.v1.WatchResponse
+	104, // 172: icebath.plugins.rooms.v1.RoomsService.Follow:output_type -> icebath.plugins.rooms.v1.FollowResponse
+	143, // [143:173] is the sub-list for method output_type
+	113, // [113:143] is the sub-list for method input_type
+	113, // [113:113] is the sub-list for extension type_name
+	113, // [113:113] is the sub-list for extension extendee
+	0,   // [0:113] is the sub-list for field type_name
 }
 
 func init() { file_icebath_plugins_rooms_v1_rooms_proto_init() }
@@ -8254,8 +9605,8 @@ func file_icebath_plugins_rooms_v1_rooms_proto_init() {
 	if File_icebath_plugins_rooms_v1_rooms_proto != nil {
 		return
 	}
-	file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[37].OneofWrappers = []any{}
-	file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[39].OneofWrappers = []any{
+	file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[40].OneofWrappers = []any{}
+	file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[42].OneofWrappers = []any{
 		(*Event_Message)(nil),
 		(*Event_Reply)(nil),
 		(*Event_Start)(nil),
@@ -8278,14 +9629,14 @@ func file_icebath_plugins_rooms_v1_rooms_proto_init() {
 		(*Event_Assignment)(nil),
 		(*Event_Tools)(nil),
 	}
-	file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[87].OneofWrappers = []any{}
+	file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[94].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_icebath_plugins_rooms_v1_rooms_proto_rawDesc), len(file_icebath_plugins_rooms_v1_rooms_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   97,
+			NumMessages:   106,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

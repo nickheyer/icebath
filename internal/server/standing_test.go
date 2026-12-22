@@ -7,6 +7,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"os/exec"
 	"runtime"
@@ -115,7 +116,7 @@ func TestAgentTicketsAreReadOnlyInteractiveOnly(t *testing.T) {
 		t.Fatalf("agent grant = %+v, want Agent=true Seated=false Capabilities=[session:read]", grant)
 	}
 
-	for _, purpose := range []string{PurposeNativeHTTP, PurposeProfileCreate, PurposeProfileRegistry, PurposeExposure, PurposeWorkerAdoption} {
+	for _, purpose := range []string{PurposeNativeHTTP, PurposeProfileCreate, PurposeProfileRegistry} {
 		if _, err := tickets.Mint("default", "uid:1000", purpose, ScopeProfile, false, agentPeer); !errors.Is(err, ErrTicketBinding) {
 			t.Errorf("Mint(%s, agent) = %v, want ErrTicketBinding", purpose, err)
 		}
@@ -216,11 +217,11 @@ func TestGuardedInterceptorStandingRules(t *testing.T) {
 	if ran, err := call(seatedGrant, procLower); !ran || err != nil {
 		t.Errorf("seated + CanLower = (ran=%v, err=%v), want allowed", ran, err)
 	}
-	if ran, err := call(unseatedGrant, procLower); ran || connect.CodeOf(err) != connect.CodePermissionDenied || !strings.Contains(strings.ToLower(err.Error()), "no icebath window is open") {
-		t.Errorf("unseated without window + CanLower = (ran=%v, err=%v), want PermissionDenied saying no icebath window is open", ran, err)
+	if ran, err := call(unseatedGrant, procLower); ran || connect.CodeOf(err) != connect.CodePermissionDenied || !strings.Contains(strings.ToLower(err.Error()), "no client that answers server requests is connected") {
+		t.Errorf("unseated without window + CanLower = (ran=%v, err=%v), want PermissionDenied saying no client that answers server requests is connected", ran, err)
 	}
-	if ran, err := call(unseatedGrant, procApprove); ran || connect.CodeOf(err) != connect.CodePermissionDenied || !strings.Contains(err.Error(), "Answer in an icebath window") {
-		t.Errorf("unseated without window + CanApprove = (ran=%v, err=%v), want PermissionDenied with 'Answer in an icebath window'", ran, err)
+	if ran, err := call(unseatedGrant, procApprove); ran || connect.CodeOf(err) != connect.CodePermissionDenied || !strings.Contains(err.Error(), "Answer from a client that answers server requests.") {
+		t.Errorf("unseated without window + CanApprove = (ran=%v, err=%v), want PermissionDenied with 'Answer from a client that answers server requests.'", ran, err)
 	}
 }
 
@@ -584,5 +585,123 @@ func TestAgentConnection(t *testing.T) {
 	}
 	if g := agentGrant(s.Instance(), -1); !g.Agent || g.PID != 0 {
 		t.Errorf("agentGrant(-1) = %+v, want Agent=true PID=0", g)
+	}
+}
+
+// TestAgentConnectionChecksEveryAddressOfThisComputer verifies that a request from an interface address is checked like loopback.
+func TestAgentConnectionChecksEveryAddressOfThisComputer(t *testing.T) {
+	s, cfg := serving(t)
+	s.Register(telling{})
+	addresses, err := net.InterfaceAddrs()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// An IPv4 address is taken first, since a new IPv6 address may not be ready to bind yet.
+	var own netip.Addr
+	for _, address := range addresses {
+		prefix, err := netip.ParsePrefix(address.String())
+		if addr := prefix.Addr().Unmap(); err == nil && !addr.IsLoopback() && !addr.IsLinkLocalUnicast() && addr.Zone() == "" &&
+			(!own.IsValid() || addr.Is4() && !own.Is4()) {
+			own = addr
+		}
+	}
+	if !own.IsValid() {
+		t.Skip("this computer has no network address but loopback")
+	}
+	// No socket holds the ports this request names, so its owner cannot be found, and a request from this computer fails closed.
+	unverifiable, _ := http.NewRequest(http.MethodGet, "http://"+netip.AddrPortFrom(own, 2).String()+"/v1/thing", nil)
+	unverifiable.RemoteAddr = netip.AddrPortFrom(own, 1).String()
+	unverifiable = unverifiable.WithContext(context.WithValue(linked(unverifiable.Context()), http.LocalAddrContextKey,
+		net.TCPAddrFromAddrPort(netip.AddrPortFrom(own, 2))))
+	if got := s.agentConnection(unverifiable); got == 0 {
+		t.Errorf("agentConnection(unverifiable request from %s) = 0, want non-zero fail-closed", own)
+	}
+	// A request this process sends to that address is its own, so no agent process owns its socket and the API key serves it.
+	ln, err := net.Listen("tcp", netip.AddrPortFrom(own, 0).String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var observed int
+	handler := s.handler("test-password")
+	srv := &http.Server{
+		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			observed = s.agentConnection(r)
+			handler.ServeHTTP(w, r)
+		}),
+		ConnContext: func(ctx context.Context, _ net.Conn) context.Context { return linked(ctx) },
+	}
+	go srv.Serve(ln)
+	defer srv.Close()
+	request, err := http.NewRequest(http.MethodGet, "http://"+ln.Addr().String()+"/v1/thing", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request.Header.Set("Authorization", "Bearer "+cfg.Getenv(serverconfig.APIKeyVariable))
+	// The request goes straight to this computer, never through a proxy the environment names.
+	response, err := (&http.Client{Transport: &http.Transport{}}).Do(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	body, _ := io.ReadAll(response.Body)
+	if proc.LineageKnown() && (observed != 0 || response.StatusCode != http.StatusOK || string(body) != "for default") {
+		t.Errorf("own request over %s: agent=%d status=%d body=%q, want agent=0 200 'for default'", own, observed, response.StatusCode,
+			body)
+	}
+}
+
+// TestAHelperTicketCarriesTheStandingOfTheClientThatAsked verifies that a helper ticket carries its client's standing alone.
+func TestAHelperTicketCarriesTheStandingOfTheClientThatAsked(t *testing.T) {
+	s, _ := serving(t)
+	asking := func(grant Grant) context.Context { return context.WithValue(context.Background(), grantKey{}, grant) }
+	if _, err := s.Mint(asking(Grant{Subject: "uid:1000"}), "default", PurposeInteractive, ScopeHost); !errors.Is(err, ErrTicketDisabled) {
+		t.Fatalf("Mint while the server mints no tickets = %v, want ErrTicketDisabled", err)
+	}
+	tickets, err := NewTickets(s.Instance(), func(profile string) bool { return profile == "default" })
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.tickets.Store(tickets)
+	if _, err := s.Mint(context.Background(), "default", PurposeInteractive, ScopeHost); !errors.Is(err, ErrTicketBinding) {
+		t.Fatalf("Mint for a request no ticket authenticated = %v, want ErrTicketBinding", err)
+	}
+	full := slices.Sorted(slices.Values(purposeCapabilities()[PurposeInteractive]))
+	login := LoginSubjectPrefix + `["github","https://github.com","alice"]`
+	for _, c := range []struct {
+		name           string
+		asker          Grant
+		purpose, scope string
+		want           Grant
+	}{
+		{"an unproven daemon", Grant{Subject: "uid:1000", PID: 4242, Purpose: PurposeInteractive, Scope: ScopeHost, Capabilities: full},
+			PurposeInteractive, ScopeHost,
+			Grant{Subject: "uid:1000", PID: 4242, Purpose: PurposeInteractive, Scope: ScopeHost, Capabilities: full}},
+		{"a program at a terminal", Grant{Subject: "uid:1000", PID: 77, Purpose: PurposeInteractive, Scope: ScopeHost, Seated: true},
+			PurposeNativeHTTP, ScopeProfile,
+			Grant{Subject: "uid:1000", PID: 77, Purpose: PurposeNativeHTTP, Scope: ScopeProfile, Capabilities: []string{"http:owner"},
+				Seated: true}},
+		{"a front end for a signed-in person", Grant{Subject: login, PID: 88, Purpose: PurposeInteractive, Scope: ScopeHost},
+			PurposeInteractive, ScopeHost,
+			Grant{Subject: login, PID: 88, Purpose: PurposeInteractive, Scope: ScopeHost, Capabilities: full}},
+		{"an agent process", Grant{Subject: "uid:1000", PID: 99, Purpose: PurposeInteractive, Scope: ScopeHost, Agent: true, Seated: true},
+			PurposeInteractive, ScopeHost,
+			Grant{Subject: "uid:1000", PID: 99, Purpose: PurposeInteractive, Scope: ScopeHost, Capabilities: []string{CanRead}, Agent: true}},
+	} {
+		answer, err := s.Mint(asking(c.asker), "default", c.purpose, c.scope)
+		if err != nil || answer.Instance != s.Instance() || answer.Profile != "default" || answer.Expires != int(TicketLife/time.Second) ||
+			answer.Protocol != ControlProtocol {
+			t.Errorf("Mint for %s = (%+v, %v), want a ticket of this server for default", c.name, answer, err)
+			continue
+		}
+		got, err := tickets.Spend(answer.Ticket, "default")
+		if err != nil || got.Subject != c.want.Subject || got.PID != c.want.PID || got.Purpose != c.want.Purpose ||
+			got.Scope != c.want.Scope || !slices.Equal(got.Capabilities, c.want.Capabilities) || got.Agent != c.want.Agent ||
+			got.Seated != c.want.Seated {
+			t.Errorf("the helper ticket of %s = (%+v, %v), want %+v", c.name, got, err, c.want)
+		}
+	}
+	agent := asking(Grant{Subject: "uid:1000", PID: 99, Purpose: PurposeInteractive, Scope: ScopeHost, Agent: true})
+	if _, err := s.Mint(agent, "default", PurposeNativeHTTP, ScopeProfile); !errors.Is(err, ErrTicketBinding) {
+		t.Errorf("Mint of a native-http ticket for an agent process = %v, want ErrTicketBinding", err)
 	}
 }

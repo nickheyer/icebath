@@ -164,8 +164,9 @@ func (u *Updater) settleOwed(ctx context.Context, now bool) ([]string, error) {
 	if !now && (o.Tries >= triesMost || o.Tries >= triesAtOnce && time.Since(o.Last) < retryWait) {
 		return o.Steps, nil
 	}
-	release, other, err := lockUpdate(id, holder{PID: os.Getpid(), Update: o.Update, Doing: "running post-update tasks",
-		Since: time.Now()})
+	h := u.holding("running post-update tasks")
+	h.Update = o.Update
+	release, other, err := lockUpdate(id, h)
 	if err != nil || other != nil {
 		return o.Steps, err
 	}
@@ -338,7 +339,7 @@ func (u *Updater) refreshPrograms(ctx context.Context, say func(string)) error {
 		return err
 	}
 	if !ok {
-		return errors.New("Some managed programs failed to update to pinned versions. Check /programs and retry.")
+		return errors.New("Some managed programs failed to update to pinned versions. /programs history says which, and /programs check retries them.")
 	}
 	return nil
 }
@@ -350,7 +351,7 @@ type reporter struct {
 
 func (r reporter) Line(text string, _ packages.Tone) { r.say(text) }
 func (r reporter) Status(string)                     {}
-func (r reporter) Terminal() (bool, int)             { return false, 0 }
+func (r reporter) Live() bool                        { return false }
 
 // amend updates a saved update receipt in place, and writes nothing when change leaves the receipt unchanged.
 func (u *Updater) amend(update string, change func(r *Receipt)) {

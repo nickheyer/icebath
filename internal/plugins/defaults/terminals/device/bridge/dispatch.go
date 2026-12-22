@@ -13,6 +13,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/tools"
 	devicev1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/device/v1"
+	"github.com/nickheyer/icebath/v2/pkg/safetext"
 )
 
 // Results a device="user" call gets when nothing may run on the user's computer.
@@ -23,7 +24,7 @@ const (
 		`turn it back on in the app's settings, or use device="agent".`
 	unreachedError = "The user's computer cannot be reached from this call, so nothing ran there. Tell the user the server did not route " +
 		`the call to their computer, or use device="agent".`
-	movedError = "The user moved this chat to another of their computers after this turn began, so nothing ran. Tell the user, and act " +
+	movedError = "The user moved this chat to another computer they own after this turn began, so nothing ran. Tell the user, and act " +
 		`on that computer in your next turn, or use device="agent".`
 )
 
@@ -34,9 +35,10 @@ func failure(message string) string {
 
 // Route runs one device="user" tool call on the user's computer. The device argument is already removed and next runs the same tool
 // handler. The session's device must be connected and the user must allow the action: a live session grant is reused, otherwise the
-// client is asked with summary and detail. The call then runs bound to the device environment, so the terminal and every file tool act
-// through the device's shell; a once grant is released when the call ends, unless a background process the call started still runs,
-// whose output is read under it later. screen marks a tool that drives the computer's desktop, which only a device that can do so takes.
+// client is asked with summary and detail, which show every hidden or control character as a visible escape. The call then runs bound
+// to the device environment, so the terminal and every file tool act through the device's shell. A once grant is released when the
+// call ends, unless a background process the call started still runs and its output is read under the grant later. screen marks a tool
+// that drives the computer's desktop, which only a device that can do so takes.
 func (b *Bridge) Route(ctx context.Context, call *tools.Call, screen bool, summary, detail string, next func(ctx context.Context) string) string {
 	if call.Env == nil || call.Env.Config == nil {
 		return tools.ErrorResult(fmt.Errorf(`device="user" is not available for %s here. Use device="agent".`, call.Name))
@@ -49,8 +51,8 @@ func (b *Bridge) Route(ctx context.Context, call *tools.Call, screen bool, summa
 	}
 	route := b.route(profile, call.SessionID, parent)
 	if route == nil || screen && !route.Device().ComputerUse || tools.HostedProfile(cfg) || call.Env.Device == nil {
-		return tools.ErrorResult(fmt.Errorf(`device="user" is not available for %s in this session: no computer of the user's is connected `+
-			`to it. Use device="agent".`, call.Name))
+		return tools.ErrorResult(fmt.Errorf(`device="user" is not available for %s in this session: none of the user's computers is `+
+			`connected to it. Use device="agent".`, call.Name))
 	}
 	// The turn's tools and prompt describe one computer: a call never reaches another one the session moved to after the turn began.
 	if route.Device().ID != call.Env.Device.ID {
@@ -67,7 +69,6 @@ func (b *Bridge) Route(ctx context.Context, call *tools.Call, screen bool, summa
 	key := route.device.ID + ":" + route.key.session
 	b.mu.Unlock()
 	b.bindEnv(profile, key, route)
-	summary, detail = clipNoted(summary, summaryMost), clipNoted(detail, detailMost)
 	grant, once, refusal := route.authorize(ctx, call.Name, summary, detail, call.ToolCallID)
 	if refusal != "" {
 		return refusal
@@ -154,7 +155,7 @@ func (r *Route) authorize(ctx context.Context, tool, summary, detail, callID str
 	if grant := r.grants.sessionGrant(); grant != "" {
 		return grant, false, ""
 	}
-	ask := &devicev1.AuthorizeRequest{Tool: clip(tool, toolMost), Summary: summary, Detail: detail, ToolCallId: clip(callID, callIDMost)}
+	ask := authorizing(tool, summary, detail, callID)
 	answer, err := r.ask(ctx, &devicev1.Ask{Request: &devicev1.Ask_Authorize{Authorize: ask}}, authorizeWait)
 	if err != nil {
 		if err.Code == 0 && !r.Connected() {
@@ -175,8 +176,8 @@ func (r *Route) authorize(ctx context.Context, tool, summary, detail, callID str
 		case reason != "":
 			why = " (" + told(reason, reasonMost) + ")"
 		}
-		return "", false, failure("The user declined to let you " + lowerFirst(summary) + " on their computer" + why + ". Do not retry the " +
-			`same action there unless the user asks; ask them, or use device="agent".`)
+		return "", false, failure("The user declined to let you " + lowerFirst(ask.GetSummary()) + " on their computer" + why + ". Do not " +
+			`retry the same action there unless the user asks. Ask them, or use device="agent".`)
 	}
 	if result.GetScope() == devicev1.Scope_SCOPE_SESSION {
 		r.grants.keepSession(grant, result.GetExpiresInSeconds())
@@ -185,7 +186,8 @@ func (r *Route) authorize(ctx context.Context, tool, summary, detail, callID str
 	return grant, true, ""
 }
 
-// release drops a once grant when its call ends. A failure needs no answer: the client forgets a once grant on its own when it expires.
+// release drops a once grant when its call ends. A failure is left unanswered: the client forgets a once grant on its own when it
+// expires.
 func (r *Route) release(grant string) {
 	ctx, cancel := context.WithTimeout(context.Background(), releaseWait)
 	defer cancel()
@@ -197,8 +199,8 @@ func (r *Route) release(grant string) {
 
 // renewStanding asks the client for a fresh grant for work outside any tool call, a background command's polls and its kill, once the
 // client forgot the last one. The grant is kept on the route. One ask is out at a time: a caller that waited behind another one takes
-// the grant that one got. A person who declined, or let the card lapse, is not asked again until a call brings a grant or the device
-// is declared again, so a background command's polls raise the card once and not on every tick.
+// the grant that one got. A user who declined, or let the consent prompt lapse, is not asked again until a call brings a grant or the
+// device is declared again, so a background command's polls raise the prompt once and not on every tick.
 func (r *Route) renewStanding(ctx context.Context) string {
 	if r.Withdrawn() || !r.Connected() {
 		return ""
@@ -211,11 +213,11 @@ func (r *Route) renewStanding(ctx context.Context) string {
 	if r.grants.declined() || ctx.Err() != nil {
 		return ""
 	}
-	ask := &devicev1.AuthorizeRequest{Tool: "process_manage", Summary: "Keep checking on a background command already running on your computer"}
+	ask := authorizing("process_manage", "Keep checking on a background command already running on your computer", "", "")
 	answer, err := r.ask(ctx, &devicev1.Ask{Request: &devicev1.Ask_Authorize{Authorize: ask}}, authorizeWait)
 	if err != nil {
-		// A card the person left unanswered for its whole wait counts as declined. An ask that was withdrawn with its command, or
-		// that the app never took or dropped with its connection, says nothing about what the person wants.
+		// A prompt the user left unanswered for its whole wait counts as declined. An ask that was withdrawn with its command, or
+		// that the app never took or dropped with its connection, says nothing about what the user wants.
 		if err.Code != 0 || ctx.Err() == nil && r.Connected() {
 			r.grants.refuse()
 		}
@@ -233,6 +235,17 @@ func (r *Route) renewStanding(ctx context.Context) string {
 		r.grants.keepForBackground(grant)
 	}
 	return grant
+}
+
+// authorizing returns the request that asks the client to allow one action. The tool, summary and detail come from the server's tools
+// and the model, and allowing runs exactly what they describe, so every hidden or control character in them is revealed as a visible
+// escape before they are cut to what the wire carries: a client in any language shows the user what they allow. hidden tells the
+// client such characters were there, so its prompt can warn the user.
+func authorizing(tool, summary, detail, callID string) *devicev1.AuthorizeRequest {
+	shownTool, shownSummary, shownDetail := safetext.Reveal(tool), safetext.Reveal(summary), safetext.Reveal(detail)
+	return &devicev1.AuthorizeRequest{Tool: clip(shownTool, toolMost), Summary: clipNoted(shownSummary, summaryMost),
+		Detail: clipNoted(shownDetail, detailMost), ToolCallId: clip(callID, callIDMost),
+		Hidden: shownTool != tool || shownSummary != summary || shownDetail != detail}
 }
 
 // clipNoted cuts text to limit characters, saying how much was left out.

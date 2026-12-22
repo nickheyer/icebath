@@ -9,8 +9,8 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/lang"
 )
 
-// A screen that keeps its language in a field
-type screen struct {
+// A client window that keeps its language in a field
+type window struct {
 	language *lang.Language
 }
 
@@ -29,7 +29,7 @@ type purposed interface {
 	As(purpose string)
 }
 
-func (s *screen) files(n int) string {
+func (s *window) files(n int) string {
 	return s.language.N(n, "%d file", "%d files", n) // want plural "%d file" "%d files"
 }
 

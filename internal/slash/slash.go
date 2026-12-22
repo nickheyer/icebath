@@ -4,6 +4,7 @@ import (
 	"context"
 	"slices"
 	"strings"
+	"sync"
 	"unicode"
 	"unicode/utf8"
 
@@ -13,12 +14,18 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/registry"
 )
 
+// Command is one slash command: how it is called, what it says of itself, who may run it, and the work it does on the server.
 type Command struct {
+	// Name is what the command is called by, without the slash, and Aliases are its other names.
 	Name    string
 	Aliases []string
-	Usage   string
-	Help    string
-	Run     func(ctx context.Context, call *Call) (string, error)
+	// Usage is what the command takes after its name, in the grammar pkg/slashmatch reads: words, "<placeholder>", "[optional part]",
+	// "a|b" choices and "..." repeats. Completion, the listing's verbs and whether the command needs an argument are read from it.
+	Usage string
+	// Help says what the command does, in a short phrase.
+	Help string
+	// Run is the work the command does on the server, answering with the text the caller is shown.
+	Run func(ctx context.Context, call *Call) (string, error)
 	// Skill indicates whether the command loads a skill or skill bundle.
 	Skill bool
 	// Off lists platforms where this command is disabled.
@@ -28,7 +35,7 @@ type Command struct {
 	// Steers indicates whether the command controls active session execution (stop, retry, answer, queue),
 	// allowing multi-user chats to restrict it to one owner.
 	Steers bool
-	// Folders restricts the command to sessions working inside these project roots; empty applies to all sessions.
+	// Folders restricts the command to sessions working inside these project roots. Empty applies to every session.
 	Folders []string
 	// Values supplies completion candidates for usage placeholders (complete.go), or nil for free-form/keyword arguments.
 	Values func(ctx context.Context, ask Ask) []Value
@@ -38,33 +45,32 @@ type Command struct {
 	Uses    int64
 	// Extra indicates the command is provided by an extension rather than built into icebath.
 	Extra bool
-	// Mode says what the command takes after its name (slashmatch.ModeOptions, ModeText or ModeMixed); empty reads it from Usage.
+	// Mode says what the command takes after its name (slashmatch.ModeOptions, ModeText or ModeMixed). Empty reads it from Usage.
 	Mode string
-	// Busy says what happens when the command is sent while a reply runs (BusyRun, BusyIdle or BusyStop); empty is BusyRun.
+	// Busy says what happens when the command is sent while a reply runs (BusyRun, BusyIdle or BusyStop). Empty is BusyRun.
 	Busy string
-	// Gate names a boolean setting that turns the command on; empty leaves it on. While the setting is off the command is not
-	// listed, completed or run.
+	// Gate names a boolean setting that turns the command on. Empty leaves it on. While the setting is off the command is not listed,
+	// completed or run.
 	Gate string
 	// ChatGate names a boolean setting that turns the command on for chat platforms, where it acts on the chat it was sent from. The
-	// command stays on in icebath's own clients and on the command line, and is not offered on a surface with no chat thread, such as
-	// a code editor (Refusal).
+	// command stays on in icebath's own clients, and is not offered on a surface with no chat thread, such as a code editor (Refusal).
 	ChatGate string
 	// Forms lists the ways of calling the command that a chat app permits under their own names (forms.go).
 	Forms []Form
-	// LocalOnly keeps the command to icebath's own clients and the command line. A chat platform or another source neither lists nor
-	// runs it.
+	// LocalOnly keeps the command to icebath's own clients. A chat platform or another source neither lists nor runs it.
 	LocalOnly bool
 	// Sessionless marks a command that runs with a profile and a folder alone, before any session exists.
 	Sessionless bool
 	// ReadOnly marks a command that changes nothing in the session, so a viewer who does not hold the session may run it.
 	ReadOnly bool
-	// Setting names the setting the command edits. The command is offered to the client kinds that setting applies to. Empty takes
-	// the setting a UiAction of kind UiActionOpenSetting opens, and a command with neither is offered to every client kind.
-	Setting string
 	// Needs lists the client features the caller's client must have declared for the command to be offered to it (surface.go).
 	Needs []string
-	// UiAction is what the bare command asks the caller's client to show or do. A listing carries it, and a command with no Run of
-	// its own does nothing else.
+	// Who keeps the command, or some of its verbs, to the callers that may run it (callers.go). A command with no rule that names
+	// kinds of caller admits every caller but a process the agent started.
+	Who []Who
+	// UiAction is what the bare command asks the caller's client to show or do, beside the text its Run answers with. A listing
+	// carries it. Every command runs on the server: one with no Run of its own would only ask a client to act, which makes it the
+	// client's own command, so the registry leaves it out (Registry.Dropped).
 	UiAction *UiAction
 }
 
@@ -92,12 +98,11 @@ type Call struct {
 	Client surface.Client
 	// Effective configuration for the session (profile settings with session overrides).
 	Config *config.Config
-	// Allowed command names (without slash) when the caller's chat app restricts permissions; nil allows all commands.
+	// Commands are the command names, without the slash, the caller's chat app allows the sender. Nil allows every command.
 	Commands []string
-	// Commands handled directly by the client surface (merged into command listings without running on the server).
+	// Answered are the commands the gateway of the sender's chat app answers itself, such as /whoami, which /help lists beside the
+	// registered ones.
 	Answered []Command
-	// Picks indicates that the client displays interactive choice prompts instead of plain-text usage for bare commands.
-	Picks bool
 	// UiAction is what this call asks the caller's client to show or do, set by Open. It goes to the caller alone.
 	UiAction *UiAction
 }
@@ -111,17 +116,23 @@ func (c *Call) Caller() surface.Client {
 	return client
 }
 
+// Registrant is a feature that registers slash commands.
 type Registrant interface {
 	// Commands returns slash commands enabled for cfg (such as quick commands and plugin commands).
 	Commands(cfg *config.Config) []Command
 }
 
+// Registry holds every registered slash command and resolves which command each name calls.
 type Registry struct {
 	registrants registry.List[Registrant]
+	// told holds what this registry already logged it left out (tell).
+	told sync.Map
 }
 
+// Register adds registrant, recording the function that called Register as the owner of its commands, which every drop of one of
+// them names (Dropped).
 func (r *Registry) Register(registrant Registrant) {
-	r.registrants.Register(registrant)
+	r.registrants.Register(registered{Registrant: registrant, owner: registrar()})
 }
 
 // Snapshot returns a point-in-time copy of the registry unaffected by subsequent registrations.
@@ -131,42 +142,23 @@ func (r *Registry) Snapshot() *Registry {
 	return out
 }
 
-// Commands resolves all registered commands for cfg, deduplicating names and aliases
-// (built-in commands first, user-defined case-insensitively next, project commands last).
+// Commands resolves the registered commands for cfg, each name and alias held by one command (resolve): icebath's own commands first,
+// then skills, extension commands, the profile's own commands with letter case folded, and project commands last. What it leaves out is
+// logged once (Dropped says it all). Each command it returns asks for its UiAction as it runs (acting) and refuses a caller its rules
+// keep from it (guarded).
 func (r *Registry) Commands(cfg *config.Config) []Command {
-	var commands, own, projects []Command
-	for _, registrant := range r.registrants.All() {
-		for _, command := range registrant.Commands(cfg) {
-			switch {
-			case command.Gate != "" && (cfg == nil || !cfg.GetBool(command.Gate)):
-			case len(command.Folders) > 0:
-				projects = append(projects, command)
-			case command.Own:
-				own = append(own, command)
-			default:
-				commands = append(commands, command)
-			}
-		}
+	commands, drops := r.resolve(cfg, true)
+	for _, drop := range drops {
+		r.tell(drop)
 	}
-	var out []Command
-	// Track claimed names strictly, and fold case for user-defined commands.
-	taken, takenAnyCase := map[string]bool{}, map[string]bool{}
-	for _, command := range slices.Concat(commands, own, projects) {
-		named := func(name string) bool { return taken[name] || command.Own && takenAnyCase[folded(name)] }
-		if named(command.Name) {
-			continue
-		}
-		command.Aliases = slices.DeleteFunc(slices.Clone(command.Aliases), named)
+	for i, command := range commands {
 		command.UiAction = command.UiAction.Clone()
 		if command.UiAction != nil {
 			command = command.acting()
 		}
-		for _, name := range append([]string{command.Name}, command.Aliases...) {
-			taken[name], takenAnyCase[folded(name)] = true, true
-		}
-		out = append(out, command)
+		commands[i] = command.guarded()
 	}
-	return out
+	return commands
 }
 
 // folded normalizes name for case-insensitive comparison matching strings.EqualFold.
@@ -207,8 +199,8 @@ func (r *Registry) Command(cfg *config.Config, text string) (Command, string, bo
 	return Command{}, "", false
 }
 
-// Find returns the index of the command that the typed name calls, or -1. The name as written wins; then the same name in other
-// letter case; then a name spelled with "_" for "-", the way a chat app that cannot send "-" writes it, where the command whose own
+// Find returns the index of the command that the typed name calls, or -1. The name as written wins, then the same name in other
+// letter case, then a name spelled with "_" for "-", the way a chat app that cannot send "-" writes it, where the command whose own
 // spelling has the hyphens wins.
 func Find(commands []Command, name string) int {
 	names := func(c Command) []string { return append([]string{c.Name}, c.Aliases...) }
@@ -231,10 +223,12 @@ func Find(commands []Command, name string) int {
 	})
 }
 
+// Slash is the host of the slash commands of a server.
 type Slash struct {
 	Registry
 }
 
+// New returns a host with no command registered.
 func New() *Slash {
 	return &Slash{}
 }
@@ -242,6 +236,7 @@ func New() *Slash {
 // Commands is a fixed list of commands a feature registers as they are.
 type Commands []Command
 
+// Commands returns the list itself, whatever cfg is.
 func (c Commands) Commands(*config.Config) []Command {
 	return c
 }

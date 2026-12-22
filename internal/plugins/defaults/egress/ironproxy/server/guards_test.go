@@ -8,12 +8,13 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/egress/v1/egressv1connect"
 )
 
-// TestTurningTheKeyProxyOffIsGuardedLikeItsSwitch verifies that turning the key proxy on and off and stopping it need the capability
-// writing its switch through ConfigService.Set needs, and that reading its state, starting it and reloading it do not.
+// TestTurningTheKeyProxyOffIsGuardedLikeItsSwitch verifies that turning the key proxy on and off, stopping it and restarting it need the
+// capability writing its switch through ConfigService.Set needs, and that reading its state, starting it and reloading it do not.
 func TestTurningTheKeyProxyOffIsGuardedLikeItsSwitch(t *testing.T) {
 	want := map[string]string{
-		egressv1connect.EgressServiceTurnProcedure: server.CanLower,
-		egressv1connect.EgressServiceStopProcedure: server.CanLower,
+		egressv1connect.EgressServiceTurnProcedure:    server.CanLower,
+		egressv1connect.EgressServiceStopProcedure:    server.CanLower,
+		egressv1connect.EgressServiceRestartProcedure: server.CanLower,
 	}
 	guarded, ok := any(&service{}).(server.Guarded)
 	if !ok {

@@ -2,21 +2,53 @@ syntax = "proto3";
 
 package icebath.tools.v1;
 
+import "google/protobuf/struct.proto";
+import "icebath/options/v1/options.proto";
+
 service ToolService {
   // Lists all tools, tool groups, toolsets, and tool placement assignments for a profile.
-  rpc List(ListRequest) returns (ListResponse);
+  rpc List(ListRequest) returns (ListResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
   // Enables or disables tools matching the specified tool names, tool titles, group titles, or toolset names.
-  rpc Turn(TurnRequest) returns (TurnResponse);
+  rpc Turn(TurnRequest) returns (TurnResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
   // Runs tool_search queries against a profile's searchable tools and returns ranked matches.
-  rpc Search(SearchRequest) returns (SearchResponse);
+  rpc Search(SearchRequest) returns (SearchResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
   // Configures toolset base, additions, exclusions, or defaults for a surface placement.
-  rpc Arrange(ArrangeRequest) returns (ArrangeResponse);
+  rpc Arrange(ArrangeRequest) returns (ArrangeResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Streams a file a stored tool result names: the whole output of a result too large to keep inline, or a file the tool saved, such as
+  // a stored page or a generated image. The file has to be one ToolResult.saved of that stored message lists, of a session in a profile
+  // the caller may read, and it is read only from the folders of the profile tools save output in on the server's computer, never
+  // through a link that leads out of the folder the tool wrote to, or from the private results folder of the session's sandbox. A path
+  // the result does not name, a path with a ".." element, a file outside those folders and a link that leads out of them are refused
+  // with PermissionDenied, a message or session the caller cannot see with NotFound, and a file the sandbox cannot give with
+  // FailedPrecondition. A file icebath already removed answers one message with expired set.
+  rpc Saved(SavedRequest) returns (stream SavedResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Tells a client which variables of its own environment to send as client_env (SendRequest, CreateRequest) and which ones mean
+  // icebath started the client's process (SendRequest.launched). A client applies these rules to its environment before it sends it:
+  // the session applies them again, so what it sends is what the session keeps.
+  rpc ClientEnvRules(ClientEnvRulesRequest) returns (ClientEnvRulesResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
 }
 
 // Toolset definition (atomic, composite, or user-defined) for a profile.
 message Set {
+  // Toolset name, as tool definitions, places and /tools name it.
   string name = 1;
+  // Short title of the toolset.
   string title = 2;
+  // One sentence about what the toolset holds.
   string about = 3;
   // Nested toolsets, composites, and individual tools included in addition to tools directly declaring this set.
   repeated string members = 4;
@@ -38,27 +70,33 @@ message Set {
 
 // Tool assigned to a placement and its provenance.
 message Reached {
+  // Name of the tool.
   string tool = 1;
-  // Human-readable provenance trail, such as "From icebath-cli › debugging › terminal".
+  // How the tool got into the place, such as "From icebath-cli › debugging › terminal".
   string from = 2;
 }
 
 // Session placement surface (such as a chat app or scheduled job) and its resolved tool configuration.
 message Place {
-  // Source identifier recorded on sessions (e.g., "telegram") and display title.
+  // Source identifier recorded on sessions, such as "telegram" or "cron".
   string name = 1;
+  // Title of the place.
   string title = 2;
+  // One sentence about which sessions the place covers.
   string about = 3;
-  // Default shipped toolset and currently active base toolset.
+  // Toolset the place ships with.
   string bundle = 4;
+  // Toolset the place starts from now: bundle, or the base toolset the user chose.
   string base = 5;
   // Automatically includes unreferenced plugin, extension, and MCP server toolsets when true.
   bool open = 6;
-  // Toolsets explicitly added to or excluded from the base toolset.
+  // Toolsets explicitly added to the base toolset.
   repeated string adds = 7;
+  // Toolsets excluded from the base toolset.
   repeated string leaves = 8;
-  // Individual overrides enabled or disabled by the user for this placement.
+  // Toolsets or tools the user turned on for this placement.
   repeated string on = 9;
+  // Toolsets or tools the user turned off for this placement.
   repeated string off = 10;
   // Resolved tools available in this placement with their provenance.
   repeated Reached tools = 11;
@@ -69,12 +107,15 @@ message Place {
 }
 
 message ArrangeRequest {
+  // Target profile name. Empty means the window's profile, else the server's active profile.
   string profile = 1;
+  // Name of the place to change (Place.name).
   string place = 2;
-  // Base toolset override (empty restores default; unset leaves unchanged).
+  // Base toolset to start from: empty restores the default, and unset leaves it as it is.
   optional string base = 3;
-  // Toolsets, composites, or tools to toggle according to the "on" flag.
+  // Toolsets, composites, or tools to toggle according to the "on" field.
   repeated string turn = 4;
+  // True turns the toolsets in turn on for the place, false turns them off.
   bool on = 5;
   // Resets the placement to its shipped defaults when true.
   bool reset = 6;
@@ -85,77 +126,107 @@ message ArrangeResponse {
   string said = 1;
 }
 
-// Semantic icon identifier for rendering a tool call in client interfaces.
+// What a tool call does, as a kind a client maps to its own icon.
 enum ToolIcon {
   TOOL_ICON_UNSPECIFIED = 0;
+  // Reads a file or a document.
   TOOL_ICON_READ = 1;
+  // Creates or replaces a file.
   TOOL_ICON_WRITE = 2;
+  // Changes part of a file.
   TOOL_ICON_EDIT = 3;
+  // Finds files by name.
   TOOL_ICON_FIND = 4;
+  // Searches contents, the web, sessions or tools.
   TOOL_ICON_SEARCH = 5;
+  // Runs a command or code.
   TOOL_ICON_SHELL = 6;
+  // Reads the output of something running.
   TOOL_ICON_OUTPUT = 7;
+  // Stops something running.
   TOOL_ICON_KILL = 8;
+  // Fetches a page or a resource.
   TOOL_ICON_FETCH = 9;
+  // Hands work to another agent.
   TOOL_ICON_AGENT = 10;
+  // Records something to keep, such as a memory or a note.
   TOOL_ICON_RECORD = 11;
+  // Plans work, such as the session task list.
   TOOL_ICON_PLAN = 12;
+  // Calls a tool of an MCP server.
   TOOL_ICON_SERVER = 13;
+  // Asks the user something.
   TOOL_ICON_ASK = 14;
 }
 
-// Shared call renderer category for displaying a tool call and its result.
+// Kind of result a tool call returns. ToolResult carries the typed parts each kind has.
 enum ToolViewKind {
   TOOL_VIEW_KIND_UNSPECIFIED = 0;
+  // A change to files: Message.shown holds the unified diff, and ToolResult.diff its lines with their kinds.
   TOOL_VIEW_KIND_DIFF = 1;
+  // A command's output and exit code, in the result object (ToolResult.data).
   TOOL_VIEW_KIND_TERMINAL = 2;
+  // Message.shown of the result holds an MCP CallToolResult JSON object (content blocks, structuredContent, isError), and
+  // ToolResult.blocks and ToolResult.structured hold the same, typed.
   TOOL_VIEW_KIND_CONTENT_BLOCKS = 3;
+  // An image the call made or looked at.
   TOOL_VIEW_KIND_MEDIA_IMAGE = 4;
+  // A video the call made or looked at.
   TOOL_VIEW_KIND_MEDIA_VIDEO = 5;
+  // The session's whole task list, as a JSON object with a todos array and a revision.
   TOOL_VIEW_KIND_TASK_LIST = 6;
+  // Ranked matches of a search.
   TOOL_VIEW_KIND_SEARCH_RESULTS = 7;
+  // The connections of an MCP server or another service.
   TOOL_VIEW_KIND_CONNECTIONS = 8;
+  // Work handed to subagents: ToolResult.delegation holds what it did.
   TOOL_VIEW_KIND_DELEGATION = 9;
+  // A question put to the user and the answer.
   TOOL_VIEW_KIND_CLARIFY = 10;
+  // The contents of a file, a page or a document.
   TOOL_VIEW_KIND_FILE_READ = 11;
 }
 
-// Client rendering metadata for a tool call.
+// What a client needs to know to show a tool call: what it does, what kind of result it returns, and which arguments name its target.
 message ToolDisplay {
-  // Semantic icon for the tool call.
+  // What the call does.
   ToolIcon icon = 1;
-  // Optional emoji glyph paired with or shown instead of the icon.
-  string emoji = 2;
-  // Short badge text shown alongside the tool title.
+  // Short tag naming the kind of call (the icon kind, or "tool" when it has none).
   string badge = 3;
-  // Structured renderer category for the call and its output.
+  // Kind of result the call returns.
   ToolViewKind view_kind = 4;
-  // Custom renderer identifier when view_kind needs a finer variant.
+  // Finer kind of result when view_kind needs one.
   string view_hint = 5;
-  // Argument key naming the primary target shown beside the title, such as "path".
+  // Argument key naming the call's primary target, such as "path".
   string subject_arg = 6;
   // Argument key specifying a starting line number, such as "offset".
   string line_arg = 7;
-  // True when clients should render only the latest call result in a group.
+  // True when each call's result replaces the one before it, so only the latest one is current.
   bool latest_only = 8;
   // True when the tool result updates the session task list.
   bool carries_tasks = 9;
+  // JSON Schema of the object a successful result of the tool holds (ToolResult.data), for a client that reads the result's fields.
+  // A string field with format "icebath-saved-file" names a file the call saved on the server, which ToolResult.saved lists and
+  // ToolService.Saved reads. Unset when the result is text.
+  google.protobuf.Struct returns = 10;
 }
 
 message Tool {
+  // Name of the tool as the model calls it.
   string name = 1;
+  // Toolset the tool belongs to.
   string toolset = 2;
+  // Model-facing description of the tool.
   string description = 3;
+  // True when the tool can run: enabled and with every prerequisite met.
   bool available = 4;
-  // UI display title, such as "Read file".
+  // Title of the tool, such as "Read file".
   string title = 5;
-  reserved 6, 7, 12;
-  reserved "icon", "subject", "view";
   // Disabled in profile settings.
   bool disabled = 8;
   // Short user-facing summary of what the tool does (distinct from model-facing description).
   string about = 9;
-  // UI group heading under which this tool appears.
+  // Group the tool is listed under.
   string group = 10;
   // Missing prerequisites preventing execution, or empty if runnable.
   string lacks = 11;
@@ -163,7 +234,7 @@ message Tool {
   string search = 13;
   // Estimated tokens the tool's definition adds to every request that includes it.
   int32 tokens = 14;
-  // Structured display metadata for rendering tool calls in clients.
+  // What a client needs to know to show calls of this tool.
   ToolDisplay display = 15;
 }
 
@@ -175,8 +246,9 @@ message Searching {
   bool on = 2;
   // One-sentence explanation of why tool search is active or inactive.
   string about = 3;
-  // Count of discoverable tools and their combined definition token size.
+  // Count of discoverable tools.
   int32 found = 4;
+  // Combined definition token size of the discoverable tools.
   int32 tokens = 5;
   // Token threshold (based on a 200,000-token reference window) above which "auto" activates tool search.
   int32 threshold = 6;
@@ -186,7 +258,9 @@ message Searching {
 
 // Enabled tool that cannot run due to missing prerequisites.
 message Blocked {
+  // Title of the tool.
   string tool = 1;
+  // Sentence saying what the tool lacks.
   string why = 2;
 }
 
@@ -199,39 +273,43 @@ enum GroupManagement {
   GROUP_MANAGEMENT_EXTERNAL = 2;
 }
 
-// Where a tool group is managed: a settings section, and within it the one resource the group stands for. A client opens the page it
-// shows that section on (ConfigService.List describes the section and the domain service behind it), and a client with no such page
-// shows guidance and offers slash_command.
+// Where a tool group is managed: a settings section, and within it the one resource the group stands for. A client shows that section
+// as it shows any settings section (ConfigService.List describes the section and the domain service behind it), and a client that
+// shows no settings shows guidance and offers slash_command.
 message GroupLink {
-  // Settings section key whose page manages the group.
+  // Settings section key that manages the group.
   string config_section = 1;
-  // The one resource on that page the group stands for, such as a server name, or empty for the whole page.
+  // The one resource in that section the group stands for, such as a server name, or empty for the whole section.
   string resource_id = 2;
   // Short label for the link, in the request language.
   string label = 3;
-  // Sentence that tells where the group is managed, for a client that cannot open the page.
+  // Sentence that tells where the group is managed, for a client that shows no settings.
   string guidance = 4;
-  // Slash command, without the leading slash, that opens the page from chat, or empty.
+  // Slash command, without the leading slash, that manages the group from chat, or empty.
   string slash_command = 5;
 }
 
 // Settings section key paired with its localized display title.
 message SectionRef {
+  // Key of the settings section.
   string key = 1;
+  // Title of the section, in the request language.
   string title = 2;
 }
 
 // Logical tool group and its enablement summary.
 message Group {
+  // Title of the group.
   string title = 1;
   // Enablement label, such as "On", "Off", or "3 of 4 on".
   string state = 2;
   // Summary of blocked enabled tools (e.g., "1 can't run"), or empty if none.
   string note = 3;
+  // Enabled tools of the group that cannot run, each with the reason.
   repeated Blocked blocked = 4;
-  reserved 5, 6, 7, 8;
-  reserved "sections", "area", "opens", "elsewhere";
+  // Number of tools in the group.
   int32 total = 9;
+  // Number of the group's tools that are turned on.
   int32 on = 10;
   // Whether tools are toggled in the tools list or managed where link leads.
   GroupManagement management = 11;
@@ -246,36 +324,46 @@ message Group {
 }
 
 message ListRequest {
-  // Target profile name; defaults to the active profile if empty.
+  // Target profile name. Empty means the window's profile, else the server's active profile.
   string profile = 1;
-  // Session placement (such as "cli" or "telegram") whose offered tools fill ListResponse.offered; unset leaves it empty.
+  // Session placement, such as "local" or "telegram", whose offered tools fill ListResponse.offered. Unset leaves offered empty.
   optional string place = 2;
 }
 
 message ListResponse {
+  // Every tool of the profile, sorted by group and title.
   repeated Tool tools = 1;
+  // Tool groups with their standing.
   repeated Group groups = 2;
+  // Tool search status for a new session.
   Searching searching = 3;
-  // All profile toolsets (including composites and user-defined sets) and placement configurations.
+  // All profile toolsets (including composites and user-defined sets).
   repeated Set sets = 4;
+  // Placement configurations.
   repeated Place places = 5;
   // Toolset configuration errors, one sentence per item.
   repeated string problems = 6;
   // Names of the tools a new session in the requested placement is offered (enabled, permitted there, and runnable), sorted by name.
   repeated string offered = 7;
+  // Tools a transport runs on its own and records in session history, such as the built-in steps of an agent program it drives. They
+  // are never offered to a model: a client reads them to show stored calls of those names.
+  repeated Tool recorded = 8;
 }
 
 message SearchRequest {
+  // Target profile name. Empty means the window's profile, else the server's active profile.
   string profile = 1;
   // Search queries, one per capability.
   repeated string queries = 2;
-  // Maximum matches per query; uses configured default when zero.
+  // Most matches per query, or 0 for the configured default.
   int32 limit = 3;
 }
 
 // Tool matched by a search query.
 message Found {
+  // Name of the tool.
   string name = 1;
+  // Title of the tool.
   string title = 2;
   // Group label, such as the MCP server name.
   string group = 3;
@@ -285,27 +373,305 @@ message Found {
 
 // Ranked search results for a single query, ordered best match first.
 message Answer {
+  // The query as it was searched.
   string query = 1;
+  // Matching tools, best first.
   repeated Found tools = 2;
 }
 
 message SearchResponse {
+  // One answer per query, in the order of the queries.
   repeated Answer answers = 1;
   // Total number of searchable tools indexed.
   int32 total = 2;
 }
 
 message TurnRequest {
+  // Target profile name. Empty means the window's profile, else the server's active profile.
   string profile = 1;
   // Tool names, tool titles, group titles, or toolset names to toggle.
   repeated string words = 2;
+  // True turns the tools on, false turns them off.
   bool on = 3;
 }
 
 message TurnResponse {
   // Human-readable result summary, such as "Read is now off."
   string said = 1;
-  // Titles of modified tools and unrecognized input tokens.
+  // Titles of modified tools.
   repeated string turned = 2;
+  // Input words that named no tool, toolset or group.
   repeated string unknown = 3;
+}
+
+// What a stored tool result holds, read by the server from the result's text and display, so a client never parses the formats the
+// model reads. Every tool result message a client gets (SessionService pages, Expand, AgentService.Watch) carries it in
+// Message.result.
+message ToolResult {
+  // Kind of result: the view kind of the tool that made it, unspecified for a tool with none or one the server no longer has.
+  ToolViewKind kind = 1;
+  // Output a person reads, when it differs from Message.text: the text without the fence icebath puts around output from an outside
+  // source, the preview of a result saved to a file, or a structured result without the notes after it. Empty when Message.text is that
+  // output already, and for a repeat.
+  string text = 2;
+  // True when the output came from an outside source (a web page, a mail, another program) and icebath fenced it for the model as data,
+  // never instructions.
+  bool outside = 3;
+  // tool_call_id of the earlier result of the same reply this one repeats byte for byte. The model was told to refer to that result
+  // instead, so a client shows the earlier one. Empty when the result is not a repeat.
+  string repeats = 4;
+  // Sentence saying why the call failed, read from the error the tool gave, for a result whose Message.failed is true. Empty when the
+  // call succeeded or the tool gave no reason.
+  string error = 5;
+  // Files the result names that hold what the call saved on the server: the whole output of a result too large to keep inline, the
+  // whole output of the earlier result a repeat refers to, the files the tool's result declares (ToolDisplay.returns), and the files
+  // icebath saved its image and audio blocks in. ToolService.Saved reads each of them.
+  repeated SavedFile saved = 6;
+  // JSON value a structured result holds, for a client that reads its fields. ToolDisplay.returns describes it when the tool declares a
+  // shape. Unset when the result is text.
+  google.protobuf.Value data = 7;
+  // Text icebath added for the model after a structured result, such as a loop warning or the instructions of a folder the call entered.
+  string notes = 8;
+  // Lines of the diff the call made, each with its kind, for a result of kind TOOL_VIEW_KIND_DIFF.
+  repeated DiffLine diff = 9;
+  // Content blocks of a result of kind TOOL_VIEW_KIND_CONTENT_BLOCKS (a tool of an MCP server or an extension), in order.
+  repeated ContentBlock blocks = 10;
+  // Structured content of such a result, when its tool sent one.
+  google.protobuf.Value structured = 11;
+  // What a delegation did, for a result of kind TOOL_VIEW_KIND_DELEGATION.
+  Delegation delegation = 12;
+  // True when text, data, notes, diff, blocks, structured and the task summaries were left out because the result is larger than a live
+  // event carries. SessionService.Expand returns the message with all of them.
+  bool cut = 13;
+}
+
+// What a saved file holds.
+enum SavedKind {
+  SAVED_KIND_UNSPECIFIED = 0;
+  // The whole output of a result too large to keep inline. SavedFile.preview holds its beginning.
+  SAVED_KIND_OUTPUT = 1;
+  // The whole output of the earlier result a repeat refers to.
+  SAVED_KIND_REPEATED = 2;
+  // A file the tool declares in its result, such as a stored page, a generated image or the full report of a subagent.
+  SAVED_KIND_DECLARED = 3;
+  // A file icebath saved an image or audio block of the result in, which the block points to with a file URI. The URI of a resource or a
+  // resource link is the tool's own name for it and is never listed.
+  SAVED_KIND_MEDIA = 4;
+}
+
+// File a stored tool result names, holding what the call saved on the server.
+message SavedFile {
+  // Path as the result names it, which ToolService.Saved takes. It is the path the session's tools read the file at, which in a sandbox
+  // can differ from the path on the server's computer.
+  string path = 1;
+  // What the file holds.
+  SavedKind kind = 2;
+  // Result field that names the file, as a dotted path with list positions as numbers: into ToolResult.data for a declared file
+  // ("results.2.summary_full_path"), into ToolResult.blocks for a file a content block points to ("blocks.1.uri"), and empty for a file
+  // the result's text names.
+  string field = 3;
+  // Size of the whole saved output in characters, when the result states it, else 0.
+  int64 chars = 4;
+  // Beginning of the saved output the result shows, or empty.
+  string preview = 5;
+}
+
+// Kind of one line of a unified diff.
+enum DiffLineKind {
+  DIFF_LINE_KIND_UNSPECIFIED = 0;
+  // A line outside any hunk: a file header ("diff --git", "index", "---", "+++", "new file mode") or other metadata.
+  DIFF_LINE_KIND_HEADER = 1;
+  // A hunk header ("@@ -1,3 +1,4 @@").
+  DIFF_LINE_KIND_HUNK = 2;
+  // A line both sides have.
+  DIFF_LINE_KIND_CONTEXT = 3;
+  // A line the change adds.
+  DIFF_LINE_KIND_ADDED = 4;
+  // A line the change removes.
+  DIFF_LINE_KIND_REMOVED = 5;
+  // A note on the line before it, such as "\ No newline at end of file".
+  DIFF_LINE_KIND_NOTE = 6;
+}
+
+// One line of a unified diff and its kind, classified by the server with the hunk counts taken into account, so a "---" or "+++" line
+// inside a hunk is a removed or added line and not a file header.
+message DiffLine {
+  // What the line is.
+  DiffLineKind kind = 1;
+  // The line as the diff has it, with its leading sign or marker and without its line break.
+  string text = 2;
+}
+
+// One content block of an MCP tool result, as icebath keeps it for the session's history.
+message ContentBlock {
+  // Block type: "text", "image", "audio", "resource_link" or "resource".
+  string type = 1;
+  // Text of a text block.
+  string text = 2;
+  // Small thumbnail icebath made of an image block, empty for other blocks: icebath keeps no other binary data of a result.
+  bytes data = 3;
+  // MIME type of an image, audio or linked block.
+  string mime_type = 4;
+  // URI of a linked resource or of the file an image or recording came from.
+  string uri = 5;
+  // Name of a linked resource.
+  string name = 6;
+  // Description of a linked resource.
+  string description = 7;
+  // Size of the block's original data in bytes, when known, else 0.
+  int64 size = 8;
+  // Resource a "resource" block embeds.
+  EmbeddedResource resource = 9;
+}
+
+// Resource embedded in an MCP content block.
+message EmbeddedResource {
+  // URI of the resource.
+  string uri = 1;
+  // MIME type of the resource.
+  string mime_type = 2;
+  // Text of a text resource.
+  string text = 3;
+  // Small thumbnail icebath made of an image resource, empty for other resources.
+  bytes thumbnail = 4;
+}
+
+// What a delegation did: the tasks it ran and their outcomes, a background delegation it started, or what it did to running subagents.
+message Delegation {
+  // Action the call took on running subagents as the result names it ("list", "stop", "steer", "continue"), or empty for a delegation
+  // that ran or dispatched tasks.
+  string action = 1;
+  // Status the result reports, such as "dispatched", "queued" or "interrupt_requested", or empty when it reports one per task.
+  string status = 2;
+  // Sentence the result adds, such as what happens next.
+  string note = 3;
+  // Seconds the whole delegation took, for one that ran, else 0.
+  double total_seconds = 4;
+  // Outcome of every task that ran, in task order.
+  repeated DelegatedTask tasks = 5;
+  // ID of a background delegation the call dispatched, whose results arrive later as messages of the session.
+  string delegation_id = 6;
+  // Subagent the action names.
+  string subagent_id = 7;
+  // Subagents a list action found, working or waiting to resume.
+  repeated Subagent subagents = 8;
+  // Goals of the tasks a background delegation dispatched, in order.
+  repeated string goals = 9;
+}
+
+// Outcome of one delegated task.
+message DelegatedTask {
+  // Position of the task in the delegation, from 0.
+  int32 index = 1;
+  // "completed", "failed", "error", "timeout" or "interrupted".
+  string status = 2;
+  // The subagent's final report, as much of it as the result keeps.
+  string summary = 3;
+  // Sentence saying why the task failed, or empty.
+  string error = 4;
+  // Seconds the task took.
+  double seconds = 5;
+  // Model the subagent ran on.
+  string model = 6;
+  // Model calls the subagent made.
+  int32 api_calls = 7;
+  // Why the subagent stopped: "completed", "max_iterations", "interrupted", "error" or "timeout".
+  string exit_reason = 8;
+  // File holding the whole report when the result keeps only part of it (also listed in ToolResult.saved), or empty.
+  string summary_path = 9;
+}
+
+// Subagent a list action found.
+message Subagent {
+  // ID of the subagent, which the stop, steer and continue actions take.
+  string id = 1;
+  // ID of the subagent that started it, or empty for one the session started.
+  string parent_id = 2;
+  // What the subagent was asked to do.
+  string goal = 3;
+  // Model the subagent runs on, or empty.
+  string model = 4;
+  // State of the subagent, such as "running".
+  string status = 5;
+  // Seconds the subagent has been running.
+  double running_seconds = 6;
+  // True when the subagent takes steering now.
+  bool accepting_steer = 7;
+  // Sentence about a subagent waiting to resume.
+  string note = 8;
+}
+
+// A file a stored tool result names, the session and message that hold the result, and the part of the file to read.
+message SavedRequest {
+  // Profile of the session. Empty means the window's profile, else the server's active profile.
+  string profile = 1;
+  // Session the tool result belongs to.
+  string session_id = 2;
+  // Row ID of the tool result message (Message.id) that names the file. The message may be in the session's compression lineage.
+  int64 message = 3;
+  // Path of the file, exactly as ToolResult.saved of that message names it.
+  string path = 4;
+  // Byte offset to start reading at.
+  int64 offset = 5;
+  // Most bytes to send, or 0 for the rest of the file.
+  int64 limit = 6;
+}
+
+// One part of a saved file. The stream sends the bytes from the requested offset in parts of at most 64 KiB, and the last message has
+// done set.
+message SavedResponse {
+  // Bytes of the file starting at offset.
+  bytes data = 1;
+  // Byte offset of data in the file.
+  int64 offset = 2;
+  // Size of the whole file in bytes.
+  int64 size = 3;
+  // MIME type of the file, detected from its first bytes.
+  string mime_type = 4;
+  // True on the last message of the stream.
+  bool done = 5;
+  // Sentence saying the file no longer exists, because icebath removed it with its session or a cache sweep. When it is set, it is the
+  // only message of the stream and done is set too.
+  string expired = 6;
+}
+
+// The profile and the client computer ClientEnvRules gives the rules for.
+message ClientEnvRulesRequest {
+  // Profile whose terminal.client_env_passthrough setting adds names. Empty means the window's profile, else the server's active profile.
+  string profile = 1;
+  // Host name of the client's computer, the value it sends as client_host.
+  string client_host = 2;
+}
+
+// Rules a client keeps its environment by before it sends it as client_env. A variable is kept when its name is in behaviour, or when
+// it is not a secret (its full Unicode upper-casing contains no fragment of secret, and it does not start with "ICEBATH_") and its
+// name is in names or starts with one of prefixes. Names are compared without regard to letter case when any_case is set, and a
+// variable a list names is sent under the list's spelling. When the kept variables are more than max_names, or their names and values
+// hold more than max_chars code points in all, the server refuses the whole environment, so a client sends none.
+message ClientEnvRulesResponse {
+  // True when the server takes the client to be on its own computer (in process, or over loopback from a client whose host name is the
+  // server's), so the client's toolchain runs the session's commands. The other lists are those of such a client.
+  bool local = 1;
+  // Variables that change how a session behaves, kept whatever their names say.
+  repeated string behaviour = 2;
+  // Variables kept by exact name: the toolchain variables and the names terminal.client_env_passthrough adds. Empty for a client that
+  // is not local.
+  repeated string names = 3;
+  // Prefixes of toolchain variables kept by prefix. Empty for a client that is not local.
+  repeated string prefixes = 4;
+  // Upper-case fragments that mark a variable name as a secret.
+  repeated string secret = 5;
+  // Most variables a session takes.
+  int32 max_names = 6;
+  // Most code points a session takes across the names and values of all variables.
+  int32 max_chars = 7;
+  // Variables whose presence alone in the client's environment, whatever their value, means icebath started the client's process (a
+  // command an agent ran, a delegated session or a background job). Such a client sets SendRequest.launched.
+  repeated string launched = 8;
+  // True when the server's system takes variable names that differ only in letter case for one variable, as Windows does: a client
+  // then compares names, prefixes and "ICEBATH_" without regard to case, and of two spellings of one variable sends one, the one whose
+  // own name is the name it is sent under (a name a list holds is sent as the list spells it), else the first in byte order. The
+  // server keeps one of two spellings it is sent by the same rule, so every client that sends either spelling ends with the same
+  // variable.
+  bool any_case = 9;
 }

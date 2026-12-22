@@ -53,7 +53,7 @@ func shownBase(cfg *config.Config) string {
 func headers(cfg *config.Config) (map[string]string, error) {
 	k := key(cfg)
 	if k == "" {
-		return nil, errors.New("Firecrawl API key is not set. Configure it on the Firecrawl page in /web (get a key at https://firecrawl.dev).")
+		return nil, errors.New("Firecrawl API key is not set. Configure it under Firecrawl in /web (get a key at https://firecrawl.dev).")
 	}
 	return map[string]string{"Content-Type": "application/json", "Authorization": "Bearer " + k}, nil
 }

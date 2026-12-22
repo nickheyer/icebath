@@ -1,5 +1,5 @@
-// Package slash implements /setup for clients without a setup screen, such as chat apps: the first-run plan as text, and every action
-// the setup screen takes.
+// Package slash implements /setup: the first-run plan as text, and every action SetupService takes, for a client that shows no setup
+// of its own, such as a chat app.
 package slash
 
 import (
@@ -18,13 +18,16 @@ import (
 )
 
 // usage is the /setup argument syntax summary.
-const usage = "[status|start|quick|full|blank [apply]|import|test <step>|skip [step]|unskip <step>|finish|again|reset [confirm]]"
+const usage = "[status|start|next [step]|modes|quick|full|blank [apply]|import|<step>|test <step>|skip [step]|unskip <step>|" +
+	"reviewed <step>|finish|again|reset [confirm]]"
 
 // guide is the /setup help text.
-const guide = "/setup shows each first-run step and what it found. /setup start begins or resumes setup, and /setup quick, full, blank, " +
-	"or import chooses a mode. /setup test <step> runs a step's check. /setup skip <step> skips a step, /setup unskip <step> restores " +
-	"it, and /setup skip alone ends setup and skips everything left. /setup finish completes setup, and /setup again starts it over.\n" +
-	"/setup blank apply disables optional features. /setup reset backs up the settings file and restores default settings."
+const guide = "/setup shows each first-run step and what it found. /setup start begins or resumes setup, /setup modes describes the " +
+	"modes, and /setup quick, full, blank, or import chooses one. /setup <step> opens a step and says where it is configured, and " +
+	"/setup next names the step after it. /setup test <step> runs a step's check. /setup skip <step> skips a step, /setup unskip <step> " +
+	"restores it, /setup reviewed <step> records that you looked at its settings, and /setup skip alone ends setup and skips everything " +
+	"left. /setup finish completes setup, and /setup again starts it over.\n" +
+	"/setup blank apply turns off optional features. /setup reset backs up the settings file and restores default settings."
 
 type commands struct {
 	setup *setup.Setup
@@ -35,8 +38,12 @@ func Register(registry *slash.Slash, st *setup.Setup) {
 	registry.Register(commands{setup: st})
 }
 
+// Commands returns /setup.
 func (c commands) Commands(*config.Config) []slash.Command {
-	return []slash.Command{{Name: "setup", UiAction: slash.OpenView("setup"), Usage: usage, Help: "Show first-run setup and take its steps", Run: c.run}}
+	return []slash.Command{{Name: "setup", UiAction: slash.OpenView("setup"), Usage: usage, Help: "Show first-run setup and take its steps", Run: c.run,
+		// A settings reset and a blank-slate apply rewrite the profile's settings, which SetupService keeps to CanLower.
+		Who: []slash.Who{{Verbs: []string{"reset confirm", "blank apply"}, Callers: slash.Clients, Grant: server.CanLower,
+			Because: "rewrites this profile's settings"}}}}
 }
 
 func (c commands) run(ctx context.Context, call *slash.Call) (string, error) {
@@ -55,15 +62,16 @@ func (c commands) answer(ctx context.Context, call *slash.Call) (string, error) 
 		return "", errors.New("/setup needs a session.")
 	}
 	cfg := call.Config
-	verb := ""
+	verb, typed := "", ""
 	if len(words) > 0 {
-		verb, words = strings.ToLower(words[0].Text), words[1:]
+		typed = words[0].Text
+		verb, words = strings.ToLower(typed), words[1:]
 	}
 	given, err := slash.Parse("setup", verb, usage, slash.Options{}, call.Argument, words)
 	if err != nil {
 		return "", err
 	}
-	if err := floor(call, verb, given); err != nil {
+	if err := floor(call, verb); err != nil {
 		return "", err
 	}
 	caller := setup.Caller{Here: tools.Local(call.Platform) && server.Here(ctx), Window: server.WindowID(ctx)}
@@ -80,6 +88,13 @@ func (c commands) answer(ctx context.Context, call *slash.Call) (string, error) 
 			lead = "Setup continues where it left off."
 		}
 		return c.status(ctx, cfg, caller, lead)
+	case "next":
+		return c.next(ctx, cfg, caller, given)
+	case "modes":
+		if len(given.Words) > 0 {
+			return "", given.Wrong("/setup modes takes nothing after it.")
+		}
+		return modes(), nil
 	case firstrun.Quick, firstrun.Full, firstrun.Import:
 		return c.way(ctx, cfg, caller, verb)
 	case firstrun.Blank:
@@ -116,6 +131,8 @@ func (c commands) answer(ctx context.Context, call *slash.Call) (string, error) 
 		return c.mark(ctx, cfg, caller, given, setup.MarkSkip, "Skipped.")
 	case "unskip", "restore":
 		return c.mark(ctx, cfg, caller, given, setup.MarkUnskip, "Restored.")
+	case "reviewed":
+		return c.mark(ctx, cfg, caller, given, setup.MarkGone, "Marked as reviewed.")
 	case "finish", "done":
 		if _, _, err := c.setup.Mark(ctx, cfg, caller, setup.MarkFinish, ""); err != nil {
 			return "", err
@@ -129,30 +146,104 @@ func (c commands) answer(ctx context.Context, call *slash.Call) (string, error) 
 	case "reset":
 		return c.reset(ctx, cfg, caller, given)
 	}
-	return "", slash.Wrong("setup", usage, fmt.Sprintf("Unknown /setup subcommand %s. ", strs.Typed(verb))+guide)
+	if len(given.Words) > 0 {
+		return "", slash.Wrong("setup", usage, fmt.Sprintf("/setup has no verb called %s. ", strs.Typed(typed))+guide)
+	}
+	return c.open(ctx, cfg, caller, typed)
 }
 
-// floor refuses every /setup change to a sender whose chat app limits their commands, and a settings reset or a blank-slate apply sent
-// from a chat app: both rewrite the profile's settings, so they run only in icebath itself.
-func floor(call *slash.Call, verb string, given slash.Given) error {
-	if verb == "" || verb == "status" {
+// floor refuses every /setup change to a sender whose chat app limits their commands. Who may rewrite the profile's settings with a
+// reset or a blank-slate apply is the command's rule (Who): an icebath client holding what SetupService asks for the same change.
+func floor(call *slash.Call, verb string) error {
+	switch verb {
+	case "", "status", "modes", "next":
 		return nil
 	}
 	if call.Commands != nil {
 		return fmt.Errorf("Only command admins can run /setup %s here.", verb)
 	}
-	if (verb == "reset" || verb == firstrun.Blank && len(given.Words) > 0) && !tools.Local(call.Platform) {
-		return fmt.Errorf("/setup %s rewrites this profile's settings, so it runs only in icebath itself, not from a chat app.", verb)
-	}
 	return nil
 }
 
-// way chooses a setup mode and shows the plan it leads to.
-func (c commands) way(ctx context.Context, cfg *config.Config, caller setup.Caller, way string) (string, error) {
-	if _, _, _, err := c.setup.Start(ctx, cfg, caller, false, false, way); err != nil {
+// open records that the person opened step and says where it is configured.
+func (c commands) open(ctx context.Context, cfg *config.Config, caller setup.Caller, id string) (string, error) {
+	if _, _, err := c.setup.Mark(ctx, cfg, caller, setup.MarkView, id); err != nil {
 		return "", err
 	}
-	return c.status(ctx, cfg, caller, "Setup mode is "+way+".")
+	steps, progress := c.setup.Standing(ctx, cfg, caller)
+	plan := firstrun.Make(steps, progress)
+	row, ok := plan.Row(id)
+	if !ok {
+		return "", fmt.Errorf("Setup step %s does not apply here, so there is nothing to open.", strs.Typed(id))
+	}
+	lines := []string{row.Step.Title + " (`" + row.Step.ID + "`): " + standing(row) + "."}
+	if about := row.Step.About; about != "" {
+		lines = append(lines, about)
+	}
+	if said := row.Step.Found.Said; said != "" {
+		lines = append(lines, said)
+	}
+	if offers := row.Step.Found.Offers; len(offers) > 0 {
+		lines = append(lines, "Found on this computer: "+strs.And(offers)+".")
+	}
+	if row.Step.HostOnly() {
+		lines = append(lines, "This step applies to the computer that runs the icebath server.")
+	}
+	lines = append(lines, where(row.Step)+".")
+	if row.Step.Proves {
+		lines = append(lines, "/setup test "+row.Step.ID+" checks that it works.")
+	}
+	if plan.Finished {
+		lines = append(lines, "Setup is complete.")
+	}
+	return strings.Join(lines, "\n"), nil
+}
+
+// next names the step after the one given, or after the start of the run, and says where it is configured.
+func (c commands) next(ctx context.Context, cfg *config.Config, caller setup.Caller, given slash.Given) (string, error) {
+	after := ""
+	switch len(given.Words) {
+	case 0:
+	case 1:
+		step, err := c.setup.Named(cfg, caller, given.Words[0])
+		if err != nil {
+			return "", err
+		}
+		after = step.ID
+	default:
+		return "", given.Wrong("/setup next takes one step or nothing.")
+	}
+	steps, progress := c.setup.Standing(ctx, cfg, caller)
+	plan := firstrun.Make(steps, progress)
+	id := plan.Next(after)
+	row, ok := plan.Row(id)
+	if !ok {
+		return "All steps are complete. /setup finish completes setup.", nil
+	}
+	return "Next: " + row.Step.Title + " (`" + row.Step.ID + "`). " + where(row.Step) + ".", nil
+}
+
+// modes describes every mode of the run.
+func modes() string {
+	lines := []string{"Setup modes:"}
+	for _, way := range setup.Ways() {
+		lines = append(lines, "- "+way.ID+": "+way.About+".")
+	}
+	return strings.Join(append(lines, "", "/setup <mode> chooses one."), "\n")
+}
+
+// way chooses a setup mode and shows the plan it leads to, starting with the step the mode begins with.
+func (c commands) way(ctx context.Context, cfg *config.Config, caller setup.Caller, way string) (string, error) {
+	steps, progress, _, err := c.setup.Start(ctx, cfg, caller, false, false, way)
+	if err != nil {
+		return "", err
+	}
+	lead := "Setup mode is " + way + "."
+	plan := firstrun.Make(steps, progress)
+	if row, ok := plan.Row(setup.WayStep(plan, way)); ok {
+		lead += " It starts with " + row.Step.Title + ": " + where(row.Step) + "."
+	}
+	return c.status(ctx, cfg, caller, lead)
 }
 
 // mark records a step action named by the first word.
@@ -161,16 +252,13 @@ func (c commands) mark(ctx context.Context, cfg *config.Config, caller setup.Cal
 	if err != nil {
 		return "", err
 	}
-	if _, ok := c.setup.Step(cfg, id); !ok {
-		return "", fmt.Errorf("Setup step %s does not exist in this profile. /setup lists the steps.", strs.Typed(id))
-	}
 	if _, _, err := c.setup.Mark(ctx, cfg, caller, mark, id); err != nil {
 		return "", err
 	}
 	return c.status(ctx, cfg, caller, done)
 }
 
-// blank chooses the blank mode and previews the optional features it disables, or disables them with apply.
+// blank chooses the blank mode and previews the optional features it turns off, or turns them off with apply.
 func (c commands) blank(ctx context.Context, cfg *config.Config, caller setup.Caller, given slash.Given) (string, error) {
 	if len(given.Words) > 0 {
 		if word, err := given.One("Say apply."); err != nil || !strings.EqualFold(word, "apply") {
@@ -187,9 +275,9 @@ func (c commands) blank(ctx context.Context, cfg *config.Config, caller setup.Ca
 	}
 	blanks := c.setup.Blanks(cfg)
 	if len(blanks) == 0 {
-		return "Setup mode is blank. No optional features can be disabled here.", nil
+		return "Setup mode is blank. No optional features can be turned off here.", nil
 	}
-	lines := []string{"Setup mode is blank. These optional features can be disabled:"}
+	lines := []string{"Setup mode is blank. These optional features can be turned off:"}
 	for _, blank := range blanks {
 		state := "will be turned " + blank.Said
 		if blank.Held(cfg) {
@@ -197,7 +285,7 @@ func (c commands) blank(ctx context.Context, cfg *config.Config, caller setup.Ca
 		}
 		lines = append(lines, "- "+blank.Title+": "+state)
 	}
-	return strings.Join(append(lines, "", "/setup blank apply disables them. Each one can be turned on again in its settings."), "\n"), nil
+	return strings.Join(append(lines, "", "/setup blank apply turns them off. Each one can be turned on again in its settings."), "\n"), nil
 }
 
 // reset previews a settings reset, or performs it once confirmed.
@@ -270,7 +358,7 @@ func mark(row firstrun.Row, current string) string {
 // standing names a step row's state.
 func standing(row firstrun.Row) string {
 	said := map[firstrun.State]string{firstrun.Done: "set up", firstrun.Gone: "reviewed", firstrun.Skipped: "skipped",
-		firstrun.Due: "to do"}[row.State]
+		firstrun.Due: "to do", firstrun.Hidden: "not in this mode"}[row.State]
 	switch {
 	case row.State == firstrun.Due && row.Step.Needed:
 		said = "needed"
@@ -296,5 +384,6 @@ func where(step firstrun.Step) string {
 	case step.Setting != "":
 		return "Configure it with /settings " + step.Setting
 	}
-	return "Configure it in the setup screen"
+	return "It has no setting of its own: /setup reviewed " + step.ID + " records that you took it, and /setup test " + step.ID +
+		" checks it when it has a check"
 }

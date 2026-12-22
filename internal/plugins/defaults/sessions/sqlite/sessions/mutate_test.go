@@ -133,7 +133,7 @@ func TestMutateKeepPinnedDeleteRefusesAPinnedSession(t *testing.T) {
 	st, _ := openTestStore(t, t.TempDir())
 	epoch := begunEpoch(t, st, "mutate")
 	id := authoritySession(t, st)
-	pinned := mutNow(t, st, epoch, id, "req-pin", authority.Sidebar{Pinned: new(true)})
+	pinned := mutNow(t, st, epoch, id, "req-pin", authority.Mark{Pinned: new(true)})
 	if !jsonx.Equal(pinned.Result["pinned"], true) || pinned.Gone != nil {
 		t.Fatalf("pin returned %+v", pinned)
 	}
@@ -223,8 +223,8 @@ func TestMutateDeleteRunsWhatADeleteOwesAfterItsCommit(t *testing.T) {
 	}
 }
 
-// Verify Sidebar updates propagate across conversation segments, emit GoneArchive once, and keep hidden flags when pinning.
-func TestMutateSidebarCoversTheConversation(t *testing.T) {
+// Verify Mark updates propagate across conversation segments, emit GoneArchive once, and keep hidden flags when pinning.
+func TestMutateMarkCoversTheConversation(t *testing.T) {
 	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	epoch := begunEpoch(t, st, "mutate")
@@ -240,7 +240,7 @@ func TestMutateSidebarCoversTheConversation(t *testing.T) {
 	for _, id := range []string{root, tip} {
 		before[id], _ = mutCounters(t, st, id)
 	}
-	out := mutNow(t, st, epoch, root, "req-archive", authority.Sidebar{Archived: new(true)})
+	out := mutNow(t, st, epoch, root, "req-archive", authority.Mark{Archived: new(true)})
 	if out.Gone == nil || out.Gone.Reason != authority.GoneArchive || !slices.Equal(out.Gone.Sessions, slices.Sorted(slices.Values([]string{root, tip}))) {
 		t.Fatalf("first archive Gone = %+v, want GoneArchive for both sessions", out.Gone)
 	}
@@ -256,7 +256,7 @@ func TestMutateSidebarCoversTheConversation(t *testing.T) {
 		t.Fatalf("second archive Gone = %+v, want nil", again.Gone)
 	}
 	fencedExec(t, st, `UPDATE sessions SET hidden = 1`)
-	mutNow(t, st, epoch, root, "req-pin", authority.Sidebar{Pinned: new(true)})
+	mutNow(t, st, epoch, root, "req-pin", authority.Mark{Pinned: new(true)})
 	if fencedText(t, st, `SELECT hidden FROM sessions WHERE id = ?`, tip) != "1" {
 		t.Fatal("pinning cleared hidden flag")
 	}

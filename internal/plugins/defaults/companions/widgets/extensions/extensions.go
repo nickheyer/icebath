@@ -18,10 +18,11 @@ import (
 	protocolv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/extensions/protocol/v1"
 )
 
-// tick is how often the host polls visible widgets; each widget re-fetches only after its configured refresh interval elapses.
+// tick is the refresh the weather and ticker widgets ask the client that shows them for. A tick fetches again only once the fetched
+// data is older than the cache lifetime its refresh setting gives.
 const tick = 30 * time.Second
 
-// widgets exposes the built-in weather and ticker ambient widgets via the extensions contract.
+// widgets serves the built-in weather and ticker widgets through the extensions contract.
 type widgets struct {
 	fetcher *service.Service
 }
@@ -36,15 +37,15 @@ func (widgets) Kinds() []extensions.Kind       { return nil }
 func (w widgets) Builtins(*config.Config) []extensions.Builtin {
 	return []extensions.Builtin{
 		{Spec: &protocolv1.Widget{Id: service.WeatherID, Help: "Current weather for a place, from Open-Meteo", Usage: "[place]",
-			Mode: protocolv1.Mode_MODE_AMBIENT, Zone: protocolv1.Zone_ZONE_TOP_RIGHT, Width: 44, Refresh: durationpb.New(tick), Tick: true},
+			Mode: protocolv1.Mode_MODE_AMBIENT, Refresh: durationpb.New(tick), Tick: true},
 			Serve: w.serve(service.WeatherID)},
-		{Spec: &protocolv1.Widget{Id: service.TickerID, Help: "Symbol prices over the day, from the sources set in Widgets settings", Usage: "[symbol...]",
-			Mode: protocolv1.Mode_MODE_AMBIENT, Zone: protocolv1.Zone_ZONE_TOP_RIGHT, Width: 36, Refresh: durationpb.New(tick), Tick: true},
+		{Spec: &protocolv1.Widget{Id: service.TickerID, Help: "Symbol prices over the day, from the chosen ticker sources", Usage: "[symbol...]",
+			Mode: protocolv1.Mode_MODE_AMBIENT, Refresh: durationpb.New(tick), Tick: true},
 			Serve: w.serve(service.TickerID)},
 	}
 }
 
-// state stores persisted widget state between calls: command argument, latest fetched data, ticker rows, and any refresh error.
+// state is the widget state the client holds between calls: command argument, latest fetched data, ticker rows, and any refresh error.
 type state struct {
 	Argument string         `json:"argument,omitempty"`
 	Weather  *feeds.Weather `json:"weather,omitempty"`
@@ -59,7 +60,8 @@ type symbolRow struct {
 	Why    string       `json:"why,omitempty"`
 }
 
-// serve handles WidgetOpen, WidgetTick, WidgetInput, and WidgetRender requests for a built-in widget.
+// serve handles WidgetOpen, WidgetTick and WidgetRender requests for a built-in widget. Neither widget takes keys, so the server never
+// sends one a WidgetInput.
 func (w widgets) serve(id string) func(ctx context.Context, cfg *config.Config, request proto.Message) (proto.Message, error) {
 	return func(ctx context.Context, cfg *config.Config, request proto.Message) (proto.Message, error) {
 		switch asked := request.(type) {
@@ -81,9 +83,6 @@ func (w widgets) serve(id string) func(ctx context.Context, cfg *config.Config, 
 				w.fetch(ctx, cfg, id, &s)
 			}
 			return encode(s)
-		case *protocolv1.WidgetInput:
-			// Ambient widgets do not consume keyboard input; preserve state unchanged.
-			return &protocolv1.WidgetState{State: asked.GetState(), Open: true}, nil
 		case *protocolv1.WidgetRender:
 			s, err := decode(asked.GetState())
 			if err != nil {

@@ -329,9 +329,8 @@ func slice(e entry, page int, after *cursor, marks Marks, lanes bool) *projectsv
 		}
 	}
 	full := e.node
-	out := &projectsv1.TreeNode{Id: full.GetId(), Label: full.GetLabel(), Path: full.GetPath(), Color: full.GetColor(), Icon: full.GetIcon(),
-		Auto: full.GetAuto(), Home: full.GetHome(), Count: full.GetCount(), Active: full.GetActive(), Tokens: full.GetTokens(),
-		Cost: full.GetCost(), More: proto.Bool(more), Shelf: shelf}
+	out := &projectsv1.TreeNode{Id: full.GetId(), Label: full.GetLabel(), Path: full.GetPath(), Auto: full.GetAuto(), Home: full.GetHome(),
+		Count: full.GetCount(), Active: full.GetActive(), Tokens: full.GetTokens(), Cost: full.GetCost(), More: proto.Bool(more), Shelf: shelf}
 	if more && len(rows) > 0 {
 		out.Cursor = encode(full.GetId(), rows[len(rows)-1], e.snapshot)
 	}

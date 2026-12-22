@@ -87,7 +87,7 @@ func (a answers) where(ctx context.Context, folder string) *protocolv1.SessionWh
 		}
 	}
 	if project, ok := a.projects.Of(fsx.Resolved(folder)); ok {
-		out.ProjectId, out.Project, out.ProjectFolder = project.ID, project.Title(), project.Main()
+		out.ProjectId, out.Project, out.ProjectFolder = project.ID, project.Name, project.Main()
 	}
 	return out
 }

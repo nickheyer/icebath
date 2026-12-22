@@ -138,8 +138,8 @@ func (m *Models) defaulted(cfg *config.Config, route provider.Route) {
 	s.mu.Unlock()
 	if !seen {
 		log.Warn().Str("model", route.Model).Str("address", cmp.Or(route.Address.Put(base), route.Provider)).
-			Msgf("No source specifies a context window for this model, assuming %s tokens. Set Context window under model "+
-				"limits in /providers to override.", strs.Thousands(DefaultContext))
+			Msgf("No source specifies a context window for this model, assuming %s tokens. Run /providers limits %s %s "+
+				"context_window=<tokens> to set it.", strs.Thousands(DefaultContext), route.Provider, route.Model)
 	}
 }
 

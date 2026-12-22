@@ -9,7 +9,7 @@ source: https://amplitude.com/docs/amplitude-ai/amplitude-mcp
 # Official vendor-hosted remote MCP (URL-only: icebath never spawns a local
 # process for this entry). Native OAuth 2.1 + Dynamic Client Registration
 # (verified live: RFC 9728 protected-resource metadata -> AS metadata with
-# registration_endpoint); icebath's MCP client + mcp_oauth_manager handle
+# registration_endpoint); icebath's MCP client handles
 # discovery, PKCE, token exchange, and refresh.
 
 transport:
@@ -20,5 +20,6 @@ auth:
   type: oauth
 
 post_install: >-
-  For an account in the EU, set Address on its page in /mcp to
-  https://mcp.eu.amplitude.com/mcp, then sign in again there.
+  For an account in the EU, send /mcp connect amplitude signin
+  https://mcp.eu.amplitude.com/mcp, then sign in again with /mcp sign-in
+  amplitude.

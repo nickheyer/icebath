@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -54,11 +55,11 @@ func seedExpiredFiles(t *testing.T, cfg *config.Config, c *Cleanup, names ...str
 		if err := os.WriteFile(p, []byte("temporary data"), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		entry, _, err := c.Track(t.Context(), cfg, p, Temp, "test", "s1", "")
+		tracked, err := c.Track(t.Context(), cfg, p, Temp, "test", "s1", "")
 		if err != nil {
 			t.Fatal(err)
 		}
-		paths = append(paths, entry.Path)
+		paths = append(paths, tracked.Entry.Path)
 	}
 	// Backdate tracked timestamps so all entries qualify for automatic deletion.
 	old := time.Now().UTC().Add(-30 * 24 * time.Hour)
@@ -92,7 +93,7 @@ func TestMissingProfileFolderReturnsErrGoneWithoutRecreating(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, _, err := c.Track(t.Context(), goneCfg, target, Temp, "test", "s1", ""); !errors.Is(err, ErrGone) {
+	if _, err := c.Track(t.Context(), goneCfg, target, Temp, "test", "s1", ""); !errors.Is(err, ErrGone) {
 		t.Fatalf("Track(missing profile) error = %v, want ErrGone", err)
 	}
 	if fsx.Lexists(goneDir) {
@@ -265,7 +266,7 @@ func TestFreezeBlocksTrackUntilReleasedAndRefusesRemovedProfile(t *testing.T) {
 	unfreeze := c.Freeze()
 	done := make(chan error, 1)
 	go func() {
-		_, _, err := c.Track(t.Context(), workCfg, target, Temp, "test", "s1", "")
+		_, err := c.Track(t.Context(), workCfg, target, Temp, "test", "s1", "")
 		done <- err
 	}()
 
@@ -350,8 +351,8 @@ func TestRenameMigratesTrackedProfileEntriesAndMend(t *testing.T) {
 	if err := os.WriteFile(target, []byte("temp"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, tracked, err := c.Track(t.Context(), cfg.In("a"), target, Temp, "test", "s1", ""); err != nil || !tracked {
-		t.Fatalf("Track(a) = (tracked=%v, err=%v), want true, nil", tracked, err)
+	if tracked, err := c.Track(t.Context(), cfg.In("a"), target, Temp, "test", "s1", ""); err != nil || !tracked.Fresh {
+		t.Fatalf("Track(a) = (tracked=%v, err=%v), want true, nil", tracked.Fresh, err)
 	}
 	c.mend(cfg.In("a"), true)
 
@@ -386,8 +387,8 @@ func TestRenameMigratesTrackedProfileEntriesAndMend(t *testing.T) {
 }
 
 // TestAnAuditLineKeepsTheGuardsOfEveryOtherWrite verifies that the audit log is written under the same guards as the tracking
-// record: a line waits out a freeze and is dropped for a profile whose folder went meanwhile, a line for a profile on its way to
-// being moved leaves no file open, and a line that comes after Close neither opens the log again nor makes its folder again.
+// record: a line waits out a freeze and is dropped when its profile's folder went meanwhile, a line for a profile on its way to
+// being moved leaves every file closed, and a line that comes after Close neither opens the log again nor makes its folder again.
 func TestAnAuditLineKeepsTheGuardsOfEveryOtherWrite(t *testing.T) {
 	cfg, c := cleanupFixture(t)
 	logged := func(view *config.Config) string {
@@ -437,10 +438,10 @@ func TestAnAuditLineKeepsTheGuardsOfEveryOtherWrite(t *testing.T) {
 		t.Fatal("the audit line did not return after the freeze was released")
 	}
 	if fsx.Lexists(cfg.ProfileDir("work")) {
-		t.Fatalf("an audit line made the folder of a deleted profile again: %s", cfg.ProfileDir("work"))
+		t.Fatalf("an audit line made a deleted profile's folder again: %s", cfg.ProfileDir("work"))
 	}
 
-	// A profile about to be moved has its logs closed. A line that still comes is written, and leaves no file open behind it.
+	// A profile about to be moved has its logs closed. A line that still comes is written, and every file is closed behind it.
 	if err := c.CloseLogs("default"); err != nil {
 		t.Fatal(err)
 	}
@@ -526,8 +527,91 @@ func TestClosingWaitsForAWriteInFlight(t *testing.T) {
 	}
 }
 
+// TestListenersHearEveryRecordWriteAndEveryRun verifies that a listener hears each tracking record write, each run start and each run
+// end, and hears nothing once it stopped listening.
+func TestListenersHearEveryRecordWriteAndEveryRun(t *testing.T) {
+	cfg, c := cleanupFixture(t)
+	var mu sync.Mutex
+	heard := map[string]int{}
+	stop := c.Listen(func(profile string) {
+		mu.Lock()
+		heard[profile]++
+		mu.Unlock()
+	})
+	count := func() int {
+		mu.Lock()
+		defer mu.Unlock()
+		return heard["default"]
+	}
+	// Tracking writes the record once and backdating it writes it again.
+	seedExpiredFiles(t, cfg, c, "one.tmp")
+	if got := count(); got != 2 {
+		t.Fatalf("after tracking a path the listener heard %d changes, want 2", got)
+	}
+	// A run is heard when it starts, when it writes the record and when it ends.
+	if _, err := c.Run(t.Context(), cfg, ByPerson); err != nil {
+		t.Fatal(err)
+	}
+	if got := count(); got != 5 {
+		t.Fatalf("after a run the listener heard %d changes, want 5", got)
+	}
+	stop()
+	seedExpiredFiles(t, cfg, c, "two.tmp")
+	if got := count(); got != 5 {
+		t.Fatalf("after stopping the listener heard %d changes, want still 5", got)
+	}
+}
+
+// TestOlderIsTheNextDayATrackedPathTurns verifies that Plan.Older is the first moment after the plan at which a tracked path is a day
+// older than the plan says, that a path with an age the plan could not count is left out, and that an empty plan waits for nothing.
+func TestOlderIsTheNextDayATrackedPathTurns(t *testing.T) {
+	now := time.Now()
+	plan := Plan{At: now, Items: []Item{
+		{Entry: Entry{At: now.Add(-30 * time.Hour)}, Days: 1},
+		{Entry: Entry{At: now.Add(-71 * time.Hour)}, Days: 2},
+		{Entry: Entry{}, Days: int(time.Duration(1<<63-1) / (24 * time.Hour))},
+	}}
+	if got, want := plan.Older(), now.Add(time.Hour); !got.Equal(want) {
+		t.Fatalf("Older() = %v, want %v, when the second path turns three days old", got, want)
+	}
+	if got := (Plan{At: now}).Older(); !got.IsZero() {
+		t.Fatalf("Older() of an empty plan = %v, want zero", got)
+	}
+}
+
+// TestDeleteTouchesOnlyThePathItNames verifies that deleting one path refuses a path that is never deleted and leaves every other entry
+// unchanged, while a run drops the missing path too.
+func TestDeleteTouchesOnlyThePathItNames(t *testing.T) {
+	cfg, c := cleanupFixture(t)
+	paths := seedExpiredFiles(t, cfg, c, "keep.tmp", "missing.tmp", "changed.tmp")
+	if err := os.Remove(paths[1]); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(paths[2], []byte("changed by hand"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Delete(t.Context(), cfg, paths[2]); err == nil || !strings.Contains(err.Error(), "is never deleted") {
+		t.Fatalf("Delete(changed file) = %v, want it refused as never deleted", err)
+	}
+	run, err := c.Delete(t.Context(), cfg, paths[0])
+	if err != nil || run.Deleted != 1 || len(run.Kept) != 0 {
+		t.Fatalf("Delete(keep.tmp) = %+v, %v, want it deleted alone", run, err)
+	}
+	record, err := c.Load(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var left []string
+	for _, entry := range record.Entries {
+		left = append(left, entry.Path)
+	}
+	if !slices.Equal(left, paths[1:]) {
+		t.Fatalf("entries after Delete = %v, want the missing and the changed path still tracked", left)
+	}
+}
+
 // TestAPassAtATurnsEndWritesItsLineBeforeItEnds verifies that the line a turn-end pass leaves in the audit log is written by the
-// pass itself, so it is there the moment the pass is no longer running, and that a pass started any other way writes no such line.
+// pass itself, so it is there the moment the pass is no longer running, and that a pass started any other way leaves the line out.
 func TestAPassAtATurnsEndWritesItsLineBeforeItEnds(t *testing.T) {
 	cfg, c := cleanupFixture(t)
 	seedExpiredFiles(t, cfg, c, "one.tmp")
@@ -546,6 +630,6 @@ func TestAPassAtATurnsEndWritesItsLineBeforeItEnds(t *testing.T) {
 		t.Fatal(err)
 	}
 	if data, _ = os.ReadFile(LogPath(cfg)); strings.Count(string(data), "AUTO_QUICK") != 1 {
-		t.Fatalf("audit log after a pass a person asked for = %q, want no second turn-end line", data)
+		t.Fatalf("audit log after a pass asked for by hand = %q, want one turn-end line only", data)
 	}
 }

@@ -28,7 +28,7 @@ import (
 // NoSudo indicates installation requires root but sudo is unavailable.
 const NoSudo = -2
 
-// Cancelled indicates the user cancelled the sudo password prompt.
+// Cancelled indicates the install did not run because no sudo password was given, or sudo accepted none of those given.
 const Cancelled = -1
 
 // Maximum duration for package installation.
@@ -45,7 +45,7 @@ func (d *Desktop) Claim(cfg *config.Config) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if d.installing[key] != nil {
-		return &InstallBusy{"an install is already running for this profile"}
+		return &InstallBusy{"The agent desktop packages are already being installed for this profile."}
 	}
 	if err := os.MkdirAll(StateDir(cfg), 0o700); err != nil {
 		return err
@@ -55,7 +55,7 @@ func (d *Desktop) Claim(cfg *config.Config) error {
 		return err
 	}
 	if !ok {
-		return &InstallBusy{"an install is already running for this profile (another process)"}
+		return &InstallBusy{"Another icebath process is already installing the agent desktop packages for this profile."}
 	}
 	d.installing[key] = release
 	return nil
@@ -72,7 +72,7 @@ func (d *Desktop) unclaim(cfg *config.Config) {
 	}
 }
 
-// Installed describes the outcome of a desktop package installation.
+// Installed is how a desktop package install ended.
 type Installed struct {
 	Code   int
 	Reason string
@@ -82,7 +82,9 @@ type Installed struct {
 // Maximum bytes of package manager output retained for failure logs.
 const outputKept = 2 << 20
 
-// Install installs desktop dependencies using the system package manager and streams output lines.
+// Install installs desktop dependencies using the system package manager and streams output lines. password asks for the sudo password
+// when sudo needs one and none is configured or cached. A nil password asks the profile's clients that answer sudo requests through the
+// terminal's sudo asks instead, which check the password with sudo before the install uses it and ask again after a wrong one.
 func (d *Desktop) Install(ctx context.Context, cfg *config.Config, claimed bool, password func() (string, error),
 	line func(string)) (Installed, error) {
 	if !claimed {
@@ -96,7 +98,7 @@ func (d *Desktop) Install(ctx context.Context, cfg *config.Config, claimed bool,
 	}
 	command := InstallCommand()
 	if command == "" {
-		return Installed{}, errors.New("No supported package manager found (apt-get, dnf, or pacman).")
+		return Installed{}, errors.New("No supported package manager was found. The agent desktop installs with apt-get, dnf or pacman.")
 	}
 	vars := d.terminal.ChildEnv(cfg, map[string]string{"DEBIAN_FRONTEND": "noninteractive", "LC_ALL": "C.UTF-8"})
 	env := proc.Environ(vars)
@@ -109,13 +111,15 @@ func (d *Desktop) Install(ctx context.Context, cfg *config.Config, claimed bool,
 			return Installed{Code: NoSudo, Reason: "Root privileges are required and sudo is missing. Run as root: " +
 				strings.TrimPrefix(command, "sudo ")}, nil
 		}
-		check, cancel := context.WithTimeout(ctx, 3*time.Second)
-		probe := exec.CommandContext(check, program("sudo"), "-n", "true")
-		probe.Env = env
-		free := probe.Run() == nil
-		cancel()
-		if !free {
-			// A configured password, even the empty one, is piped without asking; otherwise the cached one, then a prompt.
+		if password == nil {
+			wrapped, piped, err := d.terminal.Sudo(ctx, cfg, argv)
+			if err != nil {
+				return Installed{Code: Cancelled, Reason: strs.Full(err.Error())}, nil
+			}
+			argv, stdin = wrapped, piped
+		} else if !sudoFree(ctx, program("sudo"), env) {
+			// A configured password, even the empty one, is piped without asking. When nothing is configured, the cached one is piped, and a
+			// prompt asks last.
 			given, configured := terminal.SudoConfigured(cfg)
 			if !configured {
 				if given = d.terminal.SudoKnown(cfg, ""); given == "" {
@@ -165,13 +169,13 @@ func (d *Desktop) Install(ctx context.Context, cfg *config.Config, claimed bool,
 			mu.Unlock()
 			line(text)
 		}
-		// A line too long to scan stops the scanner; the rest is drained so the installer never blocks on a full pipe.
+		// A line too long to scan stops the scanner. The rest is drained, so the installer never blocks on a full pipe.
 		if err := scanner.Err(); err != nil {
 			line("Installer output could not be read past this point: " + err.Error())
 			io.Copy(io.Discard, reader)
 		}
 	}()
-	// Build the install result and log failures.
+	// end builds the install result and logs failures.
 	end := func(code int, reason string) Installed {
 		if code == 0 {
 			keepInstalled(cfg)
@@ -192,7 +196,7 @@ func (d *Desktop) Install(ctx context.Context, cfg *config.Config, claimed bool,
 	case <-time.After(installTimeout):
 	case <-ctx.Done():
 	}
-	// Terminate the entire install process group, including root-owned package managers.
+	// The whole install process group is ended, including root-owned package managers.
 	pid := cmd.Process.Pid
 	code, exited := -9, false
 	for _, round := range []struct {
@@ -216,6 +220,15 @@ func (d *Desktop) Install(ctx context.Context, cfg *config.Config, claimed bool,
 	}
 	return end(code, fmt.Sprintf("Installation stopped after %s. The package manager may still be running as root.",
 		strs.Span(installTimeout))), nil
+}
+
+// sudoFree reports whether sudo, the program at path, runs without a password now under env.
+func sudoFree(ctx context.Context, path string, env []string) bool {
+	check, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	probe := exec.CommandContext(check, path, "-n", "true")
+	probe.Env = env
+	return probe.Run() == nil
 }
 
 // failure extracts a user-facing error summary from package manager output or the exit code.

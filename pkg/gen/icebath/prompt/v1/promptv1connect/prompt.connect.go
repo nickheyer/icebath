@@ -26,14 +26,25 @@ const (
 const (
 	// PromptServiceSizeProcedure is the procedure name of the PromptService's Size RPC.
 	PromptServiceSizeProcedure = "/icebath.prompt.v1.PromptService/Size"
+	// PromptServiceSurfacesProcedure is the procedure name of the PromptService's Surfaces RPC.
+	PromptServiceSurfacesProcedure = "/icebath.prompt.v1.PromptService/Surfaces"
 )
 
 var (
 	promptServiceSizeSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_prompt_v1_prompt_proto.Services().ByName("PromptService").Methods().ByName("Size"),
-			Procedure:  PromptServiceSizeProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_prompt_v1_prompt_proto.Services().ByName("PromptService").Methods().ByName("Size"),
+			Procedure:        PromptServiceSizeProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
+		}
+	})
+	promptServiceSurfacesSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_prompt_v1_prompt_proto.Services().ByName("PromptService").Methods().ByName("Surfaces"),
+			Procedure:        PromptServiceSurfacesProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 )
@@ -42,6 +53,9 @@ var (
 type PromptServiceClient interface {
 	// Returns the byte and character breakdown of the system prompt and tool schemas for a new session.
 	Size(context.Context, *v1.SizeRequest) (*v1.SizeResponse, error)
+	// Lists the surfaces a session prompt can be built for, each with the title a client lists it under, so a client offers a preview of
+	// the prompt on each, and says which surface a session the caller starts without naming one runs on.
+	Surfaces(context.Context, *v1.SurfacesRequest) (*v1.SurfacesResponse, error)
 }
 
 // NewPromptServiceClient constructs a client for the icebath.prompt.v1.PromptService service.
@@ -54,6 +68,9 @@ func NewPromptServiceClient(client *connect.Client) PromptServiceClient {
 type PromptServiceHandler interface {
 	// Returns the byte and character breakdown of the system prompt and tool schemas for a new session.
 	Size(context.Context, *v1.SizeRequest) (*v1.SizeResponse, error)
+	// Lists the surfaces a session prompt can be built for, each with the title a client lists it under, so a client offers a preview of
+	// the prompt on each, and says which surface a session the caller starts without naming one runs on.
+	Surfaces(context.Context, *v1.SurfacesRequest) (*v1.SurfacesResponse, error)
 }
 
 // RegisterPromptServiceHandler registers svc as the icebath.prompt.v1.PromptService implementation
@@ -62,6 +79,7 @@ func RegisterPromptServiceHandler(server *connect.Server, svc PromptServiceHandl
 	adapter := promptServiceHandler{svc: svc}
 	server.Register(
 		connect.Method{Spec: promptServiceSizeSpec(), Handler: adapter.size},
+		connect.Method{Spec: promptServiceSurfacesSpec(), Handler: adapter.surfaces},
 	)
 }
 
@@ -70,6 +88,10 @@ type UnimplementedPromptServiceHandler struct{}
 
 func (UnimplementedPromptServiceHandler) Size(context.Context, *v1.SizeRequest) (*v1.SizeResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.prompt.v1.PromptService.Size is not implemented")
+}
+
+func (UnimplementedPromptServiceHandler) Surfaces(context.Context, *v1.SurfacesRequest) (*v1.SurfacesResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.prompt.v1.PromptService.Surfaces is not implemented")
 }
 
 type promptServiceClient struct {
@@ -84,6 +106,14 @@ func (c *promptServiceClient) Size(ctx context.Context, req *v1.SizeRequest) (*v
 	return &res, nil
 }
 
+func (c *promptServiceClient) Surfaces(ctx context.Context, req *v1.SurfacesRequest) (*v1.SurfacesResponse, error) {
+	var res v1.SurfacesResponse
+	if err := c.client.CallUnary(ctx, promptServiceSurfacesSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
 type promptServiceHandler struct{ svc PromptServiceHandler }
 
 func (h promptServiceHandler) size(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
@@ -92,6 +122,18 @@ func (h promptServiceHandler) size(ctx context.Context, _ connect.Spec, stream c
 		return err
 	}
 	res, err := h.svc.Size(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h promptServiceHandler) surfaces(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.SurfacesRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Surfaces(ctx, &req)
 	if err != nil {
 		return err
 	}

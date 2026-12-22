@@ -7,6 +7,7 @@
 package configv1
 
 import (
+	_ "github.com/nickheyer/icebath/v2/pkg/gen/icebath/options/v1"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	reflect "reflect"
@@ -21,16 +22,24 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
+// The kind of value a setting holds.
 type Kind int32
 
 const (
+	// No kind the wire names.
 	Kind_KIND_UNSPECIFIED Kind = 0
-	Kind_KIND_TEXT        Kind = 1
-	Kind_KIND_NUMBER      Kind = 2
-	Kind_KIND_TOGGLE      Kind = 3
-	Kind_KIND_CHOICE      Kind = 4
-	Kind_KIND_LIST        Kind = 5
-	Kind_KIND_TABLE       Kind = 6
+	// Text, sent quoted.
+	Kind_KIND_TEXT Kind = 1
+	// A whole or decimal number, in the unit Setting.counts names.
+	Kind_KIND_NUMBER Kind = 2
+	// On or off, true or false.
+	Kind_KIND_TOGGLE Kind = 3
+	// One of the values Setting.options lists.
+	Kind_KIND_CHOICE Kind = 4
+	// A list of text, or of records when Setting.entry declares fields.
+	Kind_KIND_LIST Kind = 5
+	// A mapping of entry names to entries.
+	Kind_KIND_TABLE Kind = 6
 	// Duration value measured in the setting's configured unit.
 	Kind_KIND_DURATION Kind = 7
 )
@@ -86,12 +95,17 @@ func (Kind) EnumDescriptor() ([]byte, []int) {
 	return file_icebath_config_v1_config_proto_rawDescGZIP(), []int{0}
 }
 
+// Where the value in force comes from.
 type Source int32
 
 const (
+	// No source the wire names.
 	Source_SOURCE_UNSPECIFIED Source = 0
-	Source_SOURCE_DEFAULT     Source = 1
-	Source_SOURCE_FILE        Source = 2
+	// Nothing sets the value, so the default applies.
+	Source_SOURCE_DEFAULT Source = 1
+	// A settings file sets the value.
+	Source_SOURCE_FILE Source = 2
+	// An environment variable sets the value and wins over the settings file. Setting.variable names it.
 	Source_SOURCE_ENVIRONMENT Source = 3
 	// Enforced by administrator configuration.
 	Source_SOURCE_MANAGED Source = 4
@@ -142,14 +156,16 @@ func (Source) EnumDescriptor() ([]byte, []int) {
 	return file_icebath_config_v1_config_proto_rawDescGZIP(), []int{1}
 }
 
-// Configuration scope for a setting or section.
+// Configuration scope for a setting or section: where its value is kept.
 type Scope int32
 
 const (
+	// No scope the wire names.
 	Scope_SCOPE_UNSPECIFIED Scope = 0
-	Scope_SCOPE_PROFILE     Scope = 1
-	Scope_SCOPE_GLOBAL      Scope = 2
-	Scope_SCOPE_CLIENT      Scope = 3
+	// Server behavior for one profile, kept in the profile's settings file or Remote Config.
+	Scope_SCOPE_PROFILE Scope = 1
+	// Server behavior for every profile of the settings folder, kept in the shared settings file.
+	Scope_SCOPE_GLOBAL Scope = 2
 )
 
 // Enum value maps for Scope.
@@ -158,13 +174,11 @@ var (
 		0: "SCOPE_UNSPECIFIED",
 		1: "SCOPE_PROFILE",
 		2: "SCOPE_GLOBAL",
-		3: "SCOPE_CLIENT",
 	}
 	Scope_value = map[string]int32{
 		"SCOPE_UNSPECIFIED": 0,
 		"SCOPE_PROFILE":     1,
 		"SCOPE_GLOBAL":      2,
-		"SCOPE_CLIENT":      3,
 	}
 )
 
@@ -199,6 +213,7 @@ func (Scope) EnumDescriptor() ([]byte, []int) {
 type PickerLocality int32
 
 const (
+	// No locality the wire names: the choices are server state.
 	PickerLocality_PICKER_LOCALITY_UNSPECIFIED PickerLocality = 0
 	// The choices are server state, and every client lists them with ConfigService.Options.
 	PickerLocality_PICKER_LOCALITY_SERVER PickerLocality = 1
@@ -248,14 +263,18 @@ func (PickerLocality) EnumDescriptor() ([]byte, []int) {
 	return file_icebath_config_v1_config_proto_rawDescGZIP(), []int{3}
 }
 
-// Expected filesystem target type: file, directory, or executable resolved via PATH.
+// Expected filesystem target type: file, folder, or program resolved through PATH.
 type PathKind int32
 
 const (
+	// Any path.
 	PathKind_PATH_KIND_UNSPECIFIED PathKind = 0
-	PathKind_PATH_KIND_FILE        PathKind = 1
-	PathKind_PATH_KIND_FOLDER      PathKind = 2
-	PathKind_PATH_KIND_PROGRAM     PathKind = 3
+	// A file.
+	PathKind_PATH_KIND_FILE PathKind = 1
+	// A folder.
+	PathKind_PATH_KIND_FOLDER PathKind = 2
+	// A program, by path or by name on PATH.
+	PathKind_PATH_KIND_PROGRAM PathKind = 3
 )
 
 // Enum value maps for PathKind.
@@ -306,10 +325,13 @@ type Apply int32
 
 const (
 	// Unspecified application timing.
-	Apply_APPLY_UNSPECIFIED  Apply = 0
+	Apply_APPLY_UNSPECIFIED Apply = 0
+	// From the next message sent in a session.
 	Apply_APPLY_NEXT_MESSAGE Apply = 1
+	// In sessions started after the change.
 	Apply_APPLY_NEW_SESSIONS Apply = 2
-	Apply_APPLY_RESTART      Apply = 3
+	// After icebath restarts.
+	Apply_APPLY_RESTART Apply = 3
 )
 
 // Enum value maps for Apply.
@@ -355,11 +377,68 @@ func (Apply) EnumDescriptor() ([]byte, []int) {
 	return file_icebath_config_v1_config_proto_rawDescGZIP(), []int{5}
 }
 
+// What a search hit is.
+type HitKind int32
+
+const (
+	// No kind the wire names.
+	HitKind_HIT_KIND_UNSPECIFIED HitKind = 0
+	// A section or an area.
+	HitKind_HIT_KIND_SECTION HitKind = 1
+	// A setting.
+	HitKind_HIT_KIND_SETTING HitKind = 2
+)
+
+// Enum value maps for HitKind.
+var (
+	HitKind_name = map[int32]string{
+		0: "HIT_KIND_UNSPECIFIED",
+		1: "HIT_KIND_SECTION",
+		2: "HIT_KIND_SETTING",
+	}
+	HitKind_value = map[string]int32{
+		"HIT_KIND_UNSPECIFIED": 0,
+		"HIT_KIND_SECTION":     1,
+		"HIT_KIND_SETTING":     2,
+	}
+)
+
+func (x HitKind) Enum() *HitKind {
+	p := new(HitKind)
+	*p = x
+	return p
+}
+
+func (x HitKind) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (HitKind) Descriptor() protoreflect.EnumDescriptor {
+	return file_icebath_config_v1_config_proto_enumTypes[6].Descriptor()
+}
+
+func (HitKind) Type() protoreflect.EnumType {
+	return &file_icebath_config_v1_config_proto_enumTypes[6]
+}
+
+func (x HitKind) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use HitKind.Descriptor instead.
+func (HitKind) EnumDescriptor() ([]byte, []int) {
+	return file_icebath_config_v1_config_proto_rawDescGZIP(), []int{6}
+}
+
+// One choice of a setting or of a picker, or the title of a named thing.
 type Option struct {
-	state       protoimpl.MessageState `protogen:"open.v1"`
-	Value       string                 `protobuf:"bytes,1,opt,name=value,proto3" json:"value,omitempty"`
-	Title       string                 `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
-	Description string                 `protobuf:"bytes,3,opt,name=description,proto3" json:"description,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Value stored when the choice is picked.
+	Value string `protobuf:"bytes,1,opt,name=value,proto3" json:"value,omitempty"`
+	// Title shown for the choice, in the language of the request where a language pack holds it.
+	Title string `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
+	// Short description of the choice, or empty.
+	Description string `protobuf:"bytes,3,opt,name=description,proto3" json:"description,omitempty"`
 	// Optional group heading for this option.
 	Group string `protobuf:"bytes,4,opt,name=group,proto3" json:"group,omitempty"`
 	// Short badge label shown beside the option title.
@@ -367,7 +446,10 @@ type Option struct {
 	// True when this option matches the active value.
 	Current bool `protobuf:"varint,6,opt,name=current,proto3" json:"current,omitempty"`
 	// True when this option cannot currently be selected.
-	Unavailable   bool `protobuf:"varint,7,opt,name=unavailable,proto3" json:"unavailable,omitempty"`
+	Unavailable bool `protobuf:"varint,7,opt,name=unavailable,proto3" json:"unavailable,omitempty"`
+	// For a choice of a picker that sets other settings beside its own (Picker.beside): the value each of those keys takes with this
+	// choice, as single-line YAML, which SetAll takes as it is beside the choice's own value. Empty when the choice sets nothing else.
+	Sets          map[string]string `protobuf:"bytes,8,rep,name=sets,proto3" json:"sets,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -451,7 +533,78 @@ func (x *Option) GetUnavailable() bool {
 	return false
 }
 
-// The service that manages a setting or a section, for a client that links to its management screen.
+func (x *Option) GetSets() map[string]string {
+	if x != nil {
+		return x.Sets
+	}
+	return nil
+}
+
+// The title of a scope, in the language of the request.
+type ScopeTitle struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The scope.
+	Scope Scope `protobuf:"varint,1,opt,name=scope,proto3,enum=icebath.config.v1.Scope" json:"scope,omitempty"`
+	// What a client calls it, such as "This profile" or "Every profile".
+	Title string `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
+	// One sentence about where a value of this scope is kept and what it reaches.
+	Description   string `protobuf:"bytes,3,opt,name=description,proto3" json:"description,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ScopeTitle) Reset() {
+	*x = ScopeTitle{}
+	mi := &file_icebath_config_v1_config_proto_msgTypes[1]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ScopeTitle) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ScopeTitle) ProtoMessage() {}
+
+func (x *ScopeTitle) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_config_v1_config_proto_msgTypes[1]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ScopeTitle.ProtoReflect.Descriptor instead.
+func (*ScopeTitle) Descriptor() ([]byte, []int) {
+	return file_icebath_config_v1_config_proto_rawDescGZIP(), []int{1}
+}
+
+func (x *ScopeTitle) GetScope() Scope {
+	if x != nil {
+		return x.Scope
+	}
+	return Scope_SCOPE_UNSPECIFIED
+}
+
+func (x *ScopeTitle) GetTitle() string {
+	if x != nil {
+		return x.Title
+	}
+	return ""
+}
+
+func (x *ScopeTitle) GetDescription() string {
+	if x != nil {
+		return x.Description
+	}
+	return ""
+}
+
+// The service that manages a setting or a section.
 type Domain struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Domain identifier, for example "providers" or "speech.tts".
@@ -462,7 +615,7 @@ type Domain struct {
 	Rpcs []string `protobuf:"bytes,3,rep,name=rpcs,proto3" json:"rpcs,omitempty"`
 	// What the setting or section is about within the domain, such as the name of one server, or empty.
 	Resource string `protobuf:"bytes,4,opt,name=resource,proto3" json:"resource,omitempty"`
-	// Name of the management screen, in the language of the request where a language pack holds it.
+	// Name of what the service manages, in the language of the request where a language pack holds it.
 	Label string `protobuf:"bytes,5,opt,name=label,proto3" json:"label,omitempty"`
 	// On a setting, true exactly when the setting is not custom, so ConfigService.Set is the way to edit it. On a section, true when
 	// the section holds a setting that is not custom. The server computes it.
@@ -473,7 +626,7 @@ type Domain struct {
 
 func (x *Domain) Reset() {
 	*x = Domain{}
-	mi := &file_icebath_config_v1_config_proto_msgTypes[1]
+	mi := &file_icebath_config_v1_config_proto_msgTypes[2]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -485,7 +638,7 @@ func (x *Domain) String() string {
 func (*Domain) ProtoMessage() {}
 
 func (x *Domain) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_config_v1_config_proto_msgTypes[1]
+	mi := &file_icebath_config_v1_config_proto_msgTypes[2]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -498,7 +651,7 @@ func (x *Domain) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Domain.ProtoReflect.Descriptor instead.
 func (*Domain) Descriptor() ([]byte, []int) {
-	return file_icebath_config_v1_config_proto_rawDescGZIP(), []int{1}
+	return file_icebath_config_v1_config_proto_rawDescGZIP(), []int{2}
 }
 
 func (x *Domain) GetDomain() string {
@@ -556,15 +709,19 @@ type Picker struct {
 	// True when the setting is a list and several choices are picked.
 	Multi bool `protobuf:"varint,4,opt,name=multi,proto3" json:"multi,omitempty"`
 	// True when the list is long enough that a client offers a search box.
-	Searchable    bool           `protobuf:"varint,5,opt,name=searchable,proto3" json:"searchable,omitempty"`
-	Locality      PickerLocality `protobuf:"varint,6,opt,name=locality,proto3,enum=icebath.config.v1.PickerLocality" json:"locality,omitempty"`
+	Searchable bool `protobuf:"varint,5,opt,name=searchable,proto3" json:"searchable,omitempty"`
+	// Where the choices come from.
+	Locality PickerLocality `protobuf:"varint,6,opt,name=locality,proto3,enum=icebath.config.v1.PickerLocality" json:"locality,omitempty"`
+	// Keys of the other settings a choice of this picker sets together with the setting, such as the provider a model choice belongs to.
+	// The values only hold together: a client saves them with the setting in one SetAll call and resets them with it.
+	Beside        []string `protobuf:"bytes,7,rep,name=beside,proto3" json:"beside,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *Picker) Reset() {
 	*x = Picker{}
-	mi := &file_icebath_config_v1_config_proto_msgTypes[2]
+	mi := &file_icebath_config_v1_config_proto_msgTypes[3]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -576,7 +733,7 @@ func (x *Picker) String() string {
 func (*Picker) ProtoMessage() {}
 
 func (x *Picker) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_config_v1_config_proto_msgTypes[2]
+	mi := &file_icebath_config_v1_config_proto_msgTypes[3]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -589,7 +746,7 @@ func (x *Picker) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Picker.ProtoReflect.Descriptor instead.
 func (*Picker) Descriptor() ([]byte, []int) {
-	return file_icebath_config_v1_config_proto_rawDescGZIP(), []int{2}
+	return file_icebath_config_v1_config_proto_rawDescGZIP(), []int{3}
 }
 
 func (x *Picker) GetKind() string {
@@ -634,21 +791,44 @@ func (x *Picker) GetLocality() PickerLocality {
 	return PickerLocality_PICKER_LOCALITY_UNSPECIFIED
 }
 
+func (x *Picker) GetBeside() []string {
+	if x != nil {
+		return x.Beside
+	}
+	return nil
+}
+
+// One setting: its schema, the value in force, where that value comes from and the rules a new value takes.
 type Setting struct {
-	state        protoimpl.MessageState `protogen:"open.v1"`
-	Key          string                 `protobuf:"bytes,1,opt,name=key,proto3" json:"key,omitempty"`
-	Section      string                 `protobuf:"bytes,2,opt,name=section,proto3" json:"section,omitempty"`
-	Title        string                 `protobuf:"bytes,3,opt,name=title,proto3" json:"title,omitempty"`
-	Description  string                 `protobuf:"bytes,4,opt,name=description,proto3" json:"description,omitempty"`
-	Kind         Kind                   `protobuf:"varint,5,opt,name=kind,proto3,enum=icebath.config.v1.Kind" json:"kind,omitempty"`
-	Secret       bool                   `protobuf:"varint,6,opt,name=secret,proto3" json:"secret,omitempty"`
-	Internal     bool                   `protobuf:"varint,7,opt,name=internal,proto3" json:"internal,omitempty"`
-	Value        string                 `protobuf:"bytes,8,opt,name=value,proto3" json:"value,omitempty"`
-	DefaultValue string                 `protobuf:"bytes,9,opt,name=default_value,json=defaultValue,proto3" json:"default_value,omitempty"`
-	Source       Source                 `protobuf:"varint,10,opt,name=source,proto3,enum=icebath.config.v1.Source" json:"source,omitempty"`
-	Variable     string                 `protobuf:"bytes,11,opt,name=variable,proto3" json:"variable,omitempty"`
-	Env          []string               `protobuf:"bytes,12,rep,name=env,proto3" json:"env,omitempty"`
-	Options      []*Option              `protobuf:"bytes,13,rep,name=options,proto3" json:"options,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Full key, such as agent.max_steps, or the key of an entry field, such as providers.openai.base_url.
+	Key string `protobuf:"bytes,1,opt,name=key,proto3" json:"key,omitempty"`
+	// Key of the section the setting belongs to.
+	Section string `protobuf:"bytes,2,opt,name=section,proto3" json:"section,omitempty"`
+	// Title a client shows, in the language of the request where a language pack holds it.
+	Title string `protobuf:"bytes,3,opt,name=title,proto3" json:"title,omitempty"`
+	// One sentence about what the setting does.
+	Description string `protobuf:"bytes,4,opt,name=description,proto3" json:"description,omitempty"`
+	// The kind of value the setting holds.
+	Kind Kind `protobuf:"varint,5,opt,name=kind,proto3,enum=icebath.config.v1.Kind" json:"kind,omitempty"`
+	// True when the value is a credential: a client shows the mask, never the value, and sends the mask back to keep it.
+	Secret bool `protobuf:"varint,6,opt,name=secret,proto3" json:"secret,omitempty"`
+	// True when icebath manages the setting itself and a client leaves it out of settings lists.
+	Internal bool `protobuf:"varint,7,opt,name=internal,proto3" json:"internal,omitempty"`
+	// The value as written, single-line YAML a client edits and sends back with Set: a ${NAME} reference stays as written, and a secret
+	// that is set is the mask.
+	Value string `protobuf:"bytes,8,opt,name=value,proto3" json:"value,omitempty"`
+	// The default, single-line YAML. In a declaration, the default the setting takes (JSON is valid YAML).
+	DefaultValue string `protobuf:"bytes,9,opt,name=default_value,json=defaultValue,proto3" json:"default_value,omitempty"`
+	// Where the value in force comes from.
+	Source Source `protobuf:"varint,10,opt,name=source,proto3,enum=icebath.config.v1.Source" json:"source,omitempty"`
+	// The environment variable that sets the value when source is SOURCE_ENVIRONMENT. When the value names variables that nothing sets,
+	// their names instead, joined with ", ", and help ends with what to do about them.
+	Variable string `protobuf:"bytes,11,opt,name=variable,proto3" json:"variable,omitempty"`
+	// Environment variables that set the value and win over the settings file, first one set wins.
+	Env []string `protobuf:"bytes,12,rep,name=env,proto3" json:"env,omitempty"`
+	// The choices of a choice or of a list that takes only listed items.
+	Options []*Option `protobuf:"bytes,13,rep,name=options,proto3" json:"options,omitempty"`
 	// Reason the setting cannot be edited here, or empty if editable.
 	Locked string `protobuf:"bytes,14,opt,name=locked,proto3" json:"locked,omitempty"`
 	// Time unit for duration settings, such as s or min.
@@ -665,71 +845,93 @@ type Setting struct {
 	Counts string `protobuf:"bytes,23,opt,name=counts,proto3" json:"counts,omitempty"`
 	// Minimum and maximum allowed values as YAML numbers (in the setting's unit for durations), or empty if unbounded.
 	Least string `protobuf:"bytes,24,opt,name=least,proto3" json:"least,omitempty"`
-	Most  string `protobuf:"bytes,25,opt,name=most,proto3" json:"most,omitempty"`
+	// Maximum allowed value, written as least is.
+	Most string `protobuf:"bytes,25,opt,name=most,proto3" json:"most,omitempty"`
 	// Human-readable bounds label (such as "1 to 8" or "at least 1"), or empty if unbounded.
 	Bounds string `protobuf:"bytes,26,opt,name=bounds,proto3" json:"bounds,omitempty"`
-	// Human-readable display strings for the effective value and default value. `default_shown`, and `shown` of a value that is the
-	// default, is the program's own text as the server formats it. A value a person wrote is said as /settings says it: ${VAR}
-	// references as written; a table or list of records as a count; an address (a list item by item) without its user, password or
-	// fragment, each path segment of 32 or more characters masked as *** (a DevTools target ID and an image's content digest
-	// excepted), the secret of a known service's incoming webhook or heartbeat address masked, and with its query, the value of each
-	// parameter that names a credential (a `?` inside that value included) masked as *** unless it is only ${VAR} references; a
-	// pattern whole (but for the value of a query parameter that names a credential, with any user and password, in one that holds a
-	// parameter) unless it parses as an address with a host and holds a fragment, a query parameter or a user, or begins with a ${VAR}
-	// base and holds a fragment or a query parameter; the whole text of a setting whose starts are all schemes as one address; a path
-	// of a setting that holds paths whole; and other text without the keys and passwords the server recognizes. `value` keeps the
-	// written text a client edits.
-	Shown        string `protobuf:"bytes,27,opt,name=shown,proto3" json:"shown,omitempty"`
+	// The value in force as a client shows it. `shown` of a value that is the default, like `default_shown`, is the program's own text
+	// as the server formats it. A value a person wrote is said as /settings says it, by these rules:
+	//   - A ${VAR} reference is said as written.
+	//   - A table or a list of records is said as a count.
+	//   - An address, or each address of a list, loses its user, password and fragment. Each path segment of 32 or more characters is
+	//     masked as *** (a DevTools target ID and an image's content digest excepted), the secret of a known service's incoming webhook
+	//     or heartbeat address is masked, and the query stays with the value of each parameter that names a credential (a `?` inside that
+	//     value included) masked as *** unless it is only ${VAR} references.
+	//   - A pattern is said whole, but for the value of a query parameter that names a credential and any user and password in one that
+	//     holds a parameter. A pattern that parses as an address with a host and holds a fragment, a query parameter or a user, or that
+	//     begins with a ${VAR} base and holds a fragment or a query parameter, is said as an address.
+	//   - The whole text of a setting whose starts are all schemes is said as one address.
+	//   - A path of a setting that holds paths is said whole.
+	//   - Any other text loses the keys and passwords the server recognizes.
+	//
+	// `value` keeps the written text a client edits.
+	Shown string `protobuf:"bytes,27,opt,name=shown,proto3" json:"shown,omitempty"`
+	// The default as a client shows it, said as shown says a default.
 	DefaultShown string `protobuf:"bytes,28,opt,name=default_shown,json=defaultShown,proto3" json:"default_shown,omitempty"`
 	// Schema for structured table entries, unset for free-form tables.
 	Entry *Entry `protobuf:"bytes,29,opt,name=entry,proto3" json:"entry,omitempty"`
 	// Declaring skill name, if this setting is declared by a skill.
 	Skill string `protobuf:"bytes,30,opt,name=skill,proto3" json:"skill,omitempty"`
-	// If true, this field is required on every table entry.
+	// If true, this field is required on every table entry: Set refuses an entry that leaves it blank.
 	Need bool `protobuf:"varint,31,opt,name=need,proto3" json:"need,omitempty"`
-	// Allowed prefixes for text values; any text is allowed when empty.
+	// Allowed prefixes for text values. Any text is allowed when empty.
 	Starts []string `protobuf:"bytes,32,rep,name=starts,proto3" json:"starts,omitempty"`
-	// If true, the feature that owns the setting manages it: a client changes it through the service domain names and never with
-	// ConfigService.Set, and leaves it out of ordinary setting lists.
+	// If true, the feature that owns the setting manages it: a client changes it through the service domain names, ConfigService.Set
+	// refuses it with the error detail config_custom, and a client leaves it out of ordinary setting lists.
 	Custom bool `protobuf:"varint,33,opt,name=custom,proto3" json:"custom,omitempty"`
 	// Picker kind that lists the choices for the value, with an optional parameter after ":", or empty for a plain editor.
 	// ConfigService.Options lists the choices.
 	Picks string `protobuf:"bytes,34,opt,name=picks,proto3" json:"picks,omitempty"`
-	// Suggested profile item values with display titles; free-text input remains allowed.
+	// Suggested profile item values with display titles. Free-text input remains allowed.
 	Names []*Option `protobuf:"bytes,35,rep,name=names,proto3" json:"names,omitempty"`
 	// Local filesystem path constraint, unset for non-path settings.
 	Path *Path `protobuf:"bytes,36,opt,name=path,proto3" json:"path,omitempty"`
-	// Parent table setting key when this setting is a declared entry field; empty for top-level settings.
+	// Parent table setting key when this setting is a declared entry field, empty for top-level settings.
 	EntryOf string `protobuf:"bytes,37,opt,name=entry_of,json=entryOf,proto3" json:"entry_of,omitempty"`
-	// If true, item order is significant and UI editors should allow reordering.
+	// If true, item order is significant and editors should allow reordering.
 	Ordered bool `protobuf:"varint,38,opt,name=ordered,proto3" json:"ordered,omitempty"`
-	// Confirmation prompt shown before enabling a toggle; empty for immediate toggling.
+	// Confirmation a person gives before a toggle turns on, empty for a toggle that turns on at once. Set, SetAll and Put refuse to turn
+	// such a toggle on with the error detail config_consent unless the request says the person confirmed this text (consented).
+	// Turning it off never needs it.
 	Consent string `protobuf:"bytes,39,opt,name=consent,proto3" json:"consent,omitempty"`
-	// Fallback key prefix (or "computer") used when unset; empty if there is no fallback.
+	// Fallback key prefix (or "computer") used when unset, empty if there is no fallback.
 	From string `protobuf:"bytes,40,opt,name=from,proto3" json:"from,omitempty"`
-	// If true, the zero value is treated as empty in UI fields and stored on blank input.
+	// If true, the zero value is treated as empty in editor fields and stored on blank input.
 	Empty bool `protobuf:"varint,41,opt,name=empty,proto3" json:"empty,omitempty"`
 	// True when the configured file or environment value is invalid and the default is active.
 	Invalid bool `protobuf:"varint,42,opt,name=invalid,proto3" json:"invalid,omitempty"`
 	// If true, empty input stores null instead of 0.
 	Nullable bool `protobuf:"varint,43,opt,name=nullable,proto3" json:"nullable,omitempty"`
-	// If true, zero/empty on a Number or Duration means unlimited.
+	// If true, zero or empty on a Number or Duration means unlimited.
 	Unlimited bool `protobuf:"varint,44,opt,name=unlimited,proto3" json:"unlimited,omitempty"`
 	// Service that manages this setting or the area it sits in. Unset when no service does.
 	Domain *Domain `protobuf:"bytes,45,opt,name=domain,proto3" json:"domain,omitempty"`
 	// How a client presents the picker that picks names. Unset when picks is empty.
 	Picker *Picker `protobuf:"bytes,46,opt,name=picker,proto3" json:"picker,omitempty"`
-	// Client kinds this setting is for: desktop, webapp, tui, mobile or cli. Empty when every client can honor it.
-	Clients []string `protobuf:"bytes,47,rep,name=clients,proto3" json:"clients,omitempty"`
-	// Whether the setting is server behavior for one profile, server behavior for every profile, or a client preference.
-	Scope         Scope `protobuf:"varint,48,opt,name=scope,proto3,enum=icebath.config.v1.Scope" json:"scope,omitempty"`
+	// Whether the setting is server behavior for one profile or for every profile of the settings folder.
+	Scope Scope `protobuf:"varint,48,opt,name=scope,proto3,enum=icebath.config.v1.Scope" json:"scope,omitempty"`
+	// Key of the setting whose picker sets this one together with its own value (Picker.beside), such as the provider setting beside a
+	// model setting, or empty. The two values only hold together: a client saves and resets this setting with that one.
+	CoveredBy string `protobuf:"bytes,49,opt,name=covered_by,json=coveredBy,proto3" json:"covered_by,omitempty"`
+	// The value of a number or duration as a person types it, in the unit input_tag names: a share in percent, a size in its largest
+	// whole unit, a duration such as 1h or 90s. Empty for a secret, for other kinds and for an unset value. A ${NAME} reference is given
+	// as written, with no tag.
+	Input string `protobuf:"bytes,50,opt,name=input,proto3" json:"input,omitempty"`
+	// Unit of input, sent back as the tag of Set, Put or Validate so a bare number counts in it: "%", "GiB", "bytes", a time unit such as
+	// "s", or the noun a count counts. Empty when input needs no unit.
+	InputTag string `protobuf:"bytes,51,opt,name=input_tag,json=inputTag,proto3" json:"input_tag,omitempty"`
+	// Key of the section whose settings this setting is listed with: the section into names when the setting's own section joins another
+	// (Section.into), else the setting's own section. Empty for a declared field of a table entry.
+	Place string `protobuf:"bytes,52,opt,name=place,proto3" json:"place,omitempty"`
+	// True when the value in force is not the default, or the value of a setting this one's picker sets beside it (Picker.beside) is not.
+	Changed       bool `protobuf:"varint,53,opt,name=changed,proto3" json:"changed,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *Setting) Reset() {
 	*x = Setting{}
-	mi := &file_icebath_config_v1_config_proto_msgTypes[3]
+	mi := &file_icebath_config_v1_config_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -741,7 +943,7 @@ func (x *Setting) String() string {
 func (*Setting) ProtoMessage() {}
 
 func (x *Setting) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_config_v1_config_proto_msgTypes[3]
+	mi := &file_icebath_config_v1_config_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -754,7 +956,7 @@ func (x *Setting) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Setting.ProtoReflect.Descriptor instead.
 func (*Setting) Descriptor() ([]byte, []int) {
-	return file_icebath_config_v1_config_proto_rawDescGZIP(), []int{3}
+	return file_icebath_config_v1_config_proto_rawDescGZIP(), []int{4}
 }
 
 func (x *Setting) GetKey() string {
@@ -1058,13 +1260,6 @@ func (x *Setting) GetPicker() *Picker {
 	return nil
 }
 
-func (x *Setting) GetClients() []string {
-	if x != nil {
-		return x.Clients
-	}
-	return nil
-}
-
 func (x *Setting) GetScope() Scope {
 	if x != nil {
 		return x.Scope
@@ -1072,18 +1267,55 @@ func (x *Setting) GetScope() Scope {
 	return Scope_SCOPE_UNSPECIFIED
 }
 
+func (x *Setting) GetCoveredBy() string {
+	if x != nil {
+		return x.CoveredBy
+	}
+	return ""
+}
+
+func (x *Setting) GetInput() string {
+	if x != nil {
+		return x.Input
+	}
+	return ""
+}
+
+func (x *Setting) GetInputTag() string {
+	if x != nil {
+		return x.InputTag
+	}
+	return ""
+}
+
+func (x *Setting) GetPlace() string {
+	if x != nil {
+		return x.Place
+	}
+	return ""
+}
+
+func (x *Setting) GetChanged() bool {
+	if x != nil {
+		return x.Changed
+	}
+	return false
+}
+
 // Local filesystem path constraint and existence check for a setting value.
 type Path struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Kind          PathKind               `protobuf:"varint,1,opt,name=kind,proto3,enum=icebath.config.v1.PathKind" json:"kind,omitempty"`
-	Exists        bool                   `protobuf:"varint,2,opt,name=exists,proto3" json:"exists,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// What the path names.
+	Kind PathKind `protobuf:"varint,1,opt,name=kind,proto3,enum=icebath.config.v1.PathKind" json:"kind,omitempty"`
+	// True when the path must exist on the server's computer.
+	Exists        bool `protobuf:"varint,2,opt,name=exists,proto3" json:"exists,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *Path) Reset() {
 	*x = Path{}
-	mi := &file_icebath_config_v1_config_proto_msgTypes[4]
+	mi := &file_icebath_config_v1_config_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1095,7 +1327,7 @@ func (x *Path) String() string {
 func (*Path) ProtoMessage() {}
 
 func (x *Path) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_config_v1_config_proto_msgTypes[4]
+	mi := &file_icebath_config_v1_config_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1108,7 +1340,7 @@ func (x *Path) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Path.ProtoReflect.Descriptor instead.
 func (*Path) Descriptor() ([]byte, []int) {
-	return file_icebath_config_v1_config_proto_rawDescGZIP(), []int{4}
+	return file_icebath_config_v1_config_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *Path) GetKind() PathKind {
@@ -1132,19 +1364,24 @@ type Entry struct {
 	Noun string `protobuf:"bytes,1,opt,name=noun,proto3" json:"noun,omitempty"`
 	// Prompt label for the entry key or name.
 	Name string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
-	// Declared fields per entry; a single field with an empty key represents a scalar entry value.
+	// Declared fields per entry. A single field with an empty key represents a scalar entry value. A field key with a dot names a field
+	// inside the group its first part names, written in the entry as a mapping under that name.
 	Fields []*Setting `protobuf:"bytes,3,rep,name=fields,proto3" json:"fields,omitempty"`
-	// Allowed entry names with display titles; any name is permitted when empty.
+	// Allowed entry names with display titles. Any name is permitted when empty.
 	Names []*Option `protobuf:"bytes,5,rep,name=names,proto3" json:"names,omitempty"`
-	// If true, entry names are case-insensitive (like HTTP headers); otherwise case is preserved.
-	IgnoreCase    bool `protobuf:"varint,6,opt,name=ignore_case,json=ignoreCase,proto3" json:"ignore_case,omitempty"`
+	// If true, entry names are case-insensitive (like HTTP headers). Otherwise case is preserved.
+	IgnoreCase bool `protobuf:"varint,6,opt,name=ignore_case,json=ignoreCase,proto3" json:"ignore_case,omitempty"`
+	// The groups of fields the entry declares, in the order their first field is declared, a group inside another after it: value is the
+	// dotted key of the group within the entry (oauth, oauth.extra) and title what a client calls it. The fields of a group are the fields
+	// whose keys start with value and a dot.
+	Groups        []*Option `protobuf:"bytes,7,rep,name=groups,proto3" json:"groups,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *Entry) Reset() {
 	*x = Entry{}
-	mi := &file_icebath_config_v1_config_proto_msgTypes[5]
+	mi := &file_icebath_config_v1_config_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1156,7 +1393,7 @@ func (x *Entry) String() string {
 func (*Entry) ProtoMessage() {}
 
 func (x *Entry) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_config_v1_config_proto_msgTypes[5]
+	mi := &file_icebath_config_v1_config_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1169,7 +1406,7 @@ func (x *Entry) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Entry.ProtoReflect.Descriptor instead.
 func (*Entry) Descriptor() ([]byte, []int) {
-	return file_icebath_config_v1_config_proto_rawDescGZIP(), []int{5}
+	return file_icebath_config_v1_config_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *Entry) GetNoun() string {
@@ -1207,34 +1444,55 @@ func (x *Entry) GetIgnoreCase() bool {
 	return false
 }
 
+func (x *Entry) GetGroups() []*Option {
+	if x != nil {
+		return x.Groups
+	}
+	return nil
+}
+
+// One section of settings. A top-level section, or one marked area, is an area of the settings menu.
 type Section struct {
-	state       protoimpl.MessageState `protogen:"open.v1"`
-	Key         string                 `protobuf:"bytes,1,opt,name=key,proto3" json:"key,omitempty"`
-	Parent      string                 `protobuf:"bytes,2,opt,name=parent,proto3" json:"parent,omitempty"`
-	Title       string                 `protobuf:"bytes,3,opt,name=title,proto3" json:"title,omitempty"`
-	Description string                 `protobuf:"bytes,4,opt,name=description,proto3" json:"description,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Dotted key, such as agent or agent.compression. Every setting of the section has a key that starts with it.
+	Key string `protobuf:"bytes,1,opt,name=key,proto3" json:"key,omitempty"`
+	// Key of the section this one sits under, empty for a top-level section.
+	Parent string `protobuf:"bytes,2,opt,name=parent,proto3" json:"parent,omitempty"`
+	// Title a client shows, in the language of the request where a language pack holds it.
+	Title string `protobuf:"bytes,3,opt,name=title,proto3" json:"title,omitempty"`
+	// Short description, without a trailing period.
+	Description string `protobuf:"bytes,4,opt,name=description,proto3" json:"description,omitempty"`
 	// If true, applies globally across all profiles rather than per profile.
 	Global bool `protobuf:"varint,5,opt,name=global,proto3" json:"global,omitempty"`
 	// Settings menu group ID for this area.
 	Group string `protobuf:"bytes,6,opt,name=group,proto3" json:"group,omitempty"`
 	// If true, marks this section as a top-level settings menu area.
 	Area bool `protobuf:"varint,7,opt,name=area,proto3" json:"area,omitempty"`
-	// Target area key that embeds this section's settings, or empty to render its own page.
+	// Key of the area whose settings this section's settings join, or empty when they stand on their own.
 	Into string `protobuf:"bytes,8,opt,name=into,proto3" json:"into,omitempty"`
-	// Client kinds the settings directly in this section are for, unless a setting names its own. Empty for every client. Sections
-	// under this one do not take it.
-	Clients []string `protobuf:"bytes,9,rep,name=clients,proto3" json:"clients,omitempty"`
 	// Scope the settings directly in this section take unless a setting names its own.
 	Scope Scope `protobuf:"varint,10,opt,name=scope,proto3,enum=icebath.config.v1.Scope" json:"scope,omitempty"`
 	// Service that manages this section. Unset when no service does.
-	Domain        *Domain `protobuf:"bytes,11,opt,name=domain,proto3" json:"domain,omitempty"`
+	Domain *Domain `protobuf:"bytes,11,opt,name=domain,proto3" json:"domain,omitempty"`
+	// Key of the area the section belongs to: the section itself when it is an area, else the first area reached by going to the section
+	// into names, or else to the parent, step by step. Empty when no area is reached.
+	AreaOf string `protobuf:"bytes,12,opt,name=area_of,json=areaOf,proto3" json:"area_of,omitempty"`
+	// How many settings a person edits in the section and in the sections under it that are neither areas nor joined to another section:
+	// the listed settings that are not internal, not custom, not set beside another setting's value (Setting.covered_by) and not fields
+	// of a table entry, counted with the section they are listed with (Setting.place).
+	Total int32 `protobuf:"varint,13,opt,name=total,proto3" json:"total,omitempty"`
+	// How many of the settings total counts are changed (Setting.changed).
+	Changed int32 `protobuf:"varint,14,opt,name=changed,proto3" json:"changed,omitempty"`
+	// Titles of the sections above this one up to its area, outermost first, leaving out each section that joins another. Empty for an
+	// area.
+	Trail         []string `protobuf:"bytes,15,rep,name=trail,proto3" json:"trail,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *Section) Reset() {
 	*x = Section{}
-	mi := &file_icebath_config_v1_config_proto_msgTypes[6]
+	mi := &file_icebath_config_v1_config_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1246,7 +1504,7 @@ func (x *Section) String() string {
 func (*Section) ProtoMessage() {}
 
 func (x *Section) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_config_v1_config_proto_msgTypes[6]
+	mi := &file_icebath_config_v1_config_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1259,7 +1517,7 @@ func (x *Section) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Section.ProtoReflect.Descriptor instead.
 func (*Section) Descriptor() ([]byte, []int) {
-	return file_icebath_config_v1_config_proto_rawDescGZIP(), []int{6}
+	return file_icebath_config_v1_config_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *Section) GetKey() string {
@@ -1318,13 +1576,6 @@ func (x *Section) GetInto() string {
 	return ""
 }
 
-func (x *Section) GetClients() []string {
-	if x != nil {
-		return x.Clients
-	}
-	return nil
-}
-
 func (x *Section) GetScope() Scope {
 	if x != nil {
 		return x.Scope
@@ -1339,18 +1590,48 @@ func (x *Section) GetDomain() *Domain {
 	return nil
 }
 
-// Group heading on the top-level settings screen.
+func (x *Section) GetAreaOf() string {
+	if x != nil {
+		return x.AreaOf
+	}
+	return ""
+}
+
+func (x *Section) GetTotal() int32 {
+	if x != nil {
+		return x.Total
+	}
+	return 0
+}
+
+func (x *Section) GetChanged() int32 {
+	if x != nil {
+		return x.Changed
+	}
+	return 0
+}
+
+func (x *Section) GetTrail() []string {
+	if x != nil {
+		return x.Trail
+	}
+	return nil
+}
+
+// A group of top-level sections.
 type Group struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	Title         string                 `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Group ID, the value of Section.group.
+	Id string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	// Title a client shows, in the language of the request where a language pack holds it.
+	Title         string `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *Group) Reset() {
 	*x = Group{}
-	mi := &file_icebath_config_v1_config_proto_msgTypes[7]
+	mi := &file_icebath_config_v1_config_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1362,7 +1643,7 @@ func (x *Group) String() string {
 func (*Group) ProtoMessage() {}
 
 func (x *Group) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_config_v1_config_proto_msgTypes[7]
+	mi := &file_icebath_config_v1_config_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1375,7 +1656,7 @@ func (x *Group) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Group.ProtoReflect.Descriptor instead.
 func (*Group) Descriptor() ([]byte, []int) {
-	return file_icebath_config_v1_config_proto_rawDescGZIP(), []int{7}
+	return file_icebath_config_v1_config_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *Group) GetId() string {
@@ -1392,24 +1673,22 @@ func (x *Group) GetTitle() string {
 	return ""
 }
 
+// What List lists.
 type ListRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Target profile name; defaults to the active profile when empty.
+	// Target profile name. Defaults to the active profile when empty.
 	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// If true, omits dynamic option probing (such as terminal backend checks).
+	// If true, omits dynamic option probing (such as checks of the programs a choice needs).
 	Bare bool `protobuf:"varint,2,opt,name=bare,proto3" json:"bare,omitempty"`
 	// If true, includes declared entry fields as nested settings under each table entry.
-	Entries bool `protobuf:"varint,3,opt,name=entries,proto3" json:"entries,omitempty"`
-	// Client kind of the caller: desktop, webapp, tui, mobile or cli. Leaves out the settings that are for other kinds of client and
-	// the sections that hold only those. Empty returns everything, and any other value is refused.
-	Client        string `protobuf:"bytes,4,opt,name=client,proto3" json:"client,omitempty"`
+	Entries       bool `protobuf:"varint,3,opt,name=entries,proto3" json:"entries,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *ListRequest) Reset() {
 	*x = ListRequest{}
-	mi := &file_icebath_config_v1_config_proto_msgTypes[8]
+	mi := &file_icebath_config_v1_config_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1421,7 +1700,7 @@ func (x *ListRequest) String() string {
 func (*ListRequest) ProtoMessage() {}
 
 func (x *ListRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_config_v1_config_proto_msgTypes[8]
+	mi := &file_icebath_config_v1_config_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1434,7 +1713,7 @@ func (x *ListRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListRequest.ProtoReflect.Descriptor instead.
 func (*ListRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_config_v1_config_proto_rawDescGZIP(), []int{8}
+	return file_icebath_config_v1_config_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *ListRequest) GetProfile() string {
@@ -1458,13 +1737,7 @@ func (x *ListRequest) GetEntries() bool {
 	return false
 }
 
-func (x *ListRequest) GetClient() string {
-	if x != nil {
-		return x.Client
-	}
-	return ""
-}
-
+// The setting or picker kind whose choices Options lists.
 type OptionsRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Target profile name. Defaults to the active profile when empty.
@@ -1482,7 +1755,7 @@ type OptionsRequest struct {
 
 func (x *OptionsRequest) Reset() {
 	*x = OptionsRequest{}
-	mi := &file_icebath_config_v1_config_proto_msgTypes[9]
+	mi := &file_icebath_config_v1_config_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1494,7 +1767,7 @@ func (x *OptionsRequest) String() string {
 func (*OptionsRequest) ProtoMessage() {}
 
 func (x *OptionsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_config_v1_config_proto_msgTypes[9]
+	mi := &file_icebath_config_v1_config_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1507,7 +1780,7 @@ func (x *OptionsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OptionsRequest.ProtoReflect.Descriptor instead.
 func (*OptionsRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_config_v1_config_proto_rawDescGZIP(), []int{9}
+	return file_icebath_config_v1_config_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *OptionsRequest) GetProfile() string {
@@ -1538,9 +1811,11 @@ func (x *OptionsRequest) GetQuery() string {
 	return ""
 }
 
+// The choices of a setting or a picker kind.
 type OptionsResponse struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Options []*Option              `protobuf:"bytes,1,rep,name=options,proto3" json:"options,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The choices, in the order a client shows them.
+	Options []*Option `protobuf:"bytes,1,rep,name=options,proto3" json:"options,omitempty"`
 	// True when custom free-text values are allowed alongside listed options.
 	AllowCustom bool `protobuf:"varint,2,opt,name=allow_custom,json=allowCustom,proto3" json:"allow_custom,omitempty"`
 	// Why the list could not be read in full, or empty.
@@ -1548,7 +1823,8 @@ type OptionsResponse struct {
 	// Picker kind and parameter the list was read for, as Setting.picks spells them, or empty for a setting that names no kind.
 	Picks string `protobuf:"bytes,4,opt,name=picks,proto3" json:"picks,omitempty"`
 	// True when the setting is a list and several options are picked.
-	Multi         bool           `protobuf:"varint,5,opt,name=multi,proto3" json:"multi,omitempty"`
+	Multi bool `protobuf:"varint,5,opt,name=multi,proto3" json:"multi,omitempty"`
+	// Where the choices come from.
 	Locality      PickerLocality `protobuf:"varint,6,opt,name=locality,proto3,enum=icebath.config.v1.PickerLocality" json:"locality,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1556,7 +1832,7 @@ type OptionsResponse struct {
 
 func (x *OptionsResponse) Reset() {
 	*x = OptionsResponse{}
-	mi := &file_icebath_config_v1_config_proto_msgTypes[10]
+	mi := &file_icebath_config_v1_config_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1568,7 +1844,7 @@ func (x *OptionsResponse) String() string {
 func (*OptionsResponse) ProtoMessage() {}
 
 func (x *OptionsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_config_v1_config_proto_msgTypes[10]
+	mi := &file_icebath_config_v1_config_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1581,7 +1857,7 @@ func (x *OptionsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OptionsResponse.ProtoReflect.Descriptor instead.
 func (*OptionsResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_config_v1_config_proto_rawDescGZIP(), []int{10}
+	return file_icebath_config_v1_config_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *OptionsResponse) GetOptions() []*Option {
@@ -1626,21 +1902,29 @@ func (x *OptionsResponse) GetLocality() PickerLocality {
 	return PickerLocality_PICKER_LOCALITY_UNSPECIFIED
 }
 
+// The groups, sections and settings of a profile.
 type ListResponse struct {
-	state    protoimpl.MessageState `protogen:"open.v1"`
-	Sections []*Section             `protobuf:"bytes,1,rep,name=sections,proto3" json:"sections,omitempty"`
-	Settings []*Setting             `protobuf:"bytes,2,rep,name=settings,proto3" json:"settings,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Every section, menu areas first in group and order, then the sections under them.
+	Sections []*Section `protobuf:"bytes,1,rep,name=sections,proto3" json:"sections,omitempty"`
+	// Every setting shown at the moment, in the order of its section's declaration, with the declared fields of each entry after its
+	// table when ListRequest.entries is set.
+	Settings []*Setting `protobuf:"bytes,2,rep,name=settings,proto3" json:"settings,omitempty"`
 	// Resolved profile name for the listed settings (excluding global settings).
 	Profile string `protobuf:"bytes,3,opt,name=profile,proto3" json:"profile,omitempty"`
 	// Top-level section groups in display order.
-	Groups        []*Group `protobuf:"bytes,4,rep,name=groups,proto3" json:"groups,omitempty"`
+	Groups []*Group `protobuf:"bytes,4,rep,name=groups,proto3" json:"groups,omitempty"`
+	// Text a secret that is set shows in place of its value. Sent back unchanged inside a value, it keeps the stored secret.
+	Mask string `protobuf:"bytes,5,opt,name=mask,proto3" json:"mask,omitempty"`
+	// The title of each scope a setting or section takes, in the order of the Scope values.
+	Scopes        []*ScopeTitle `protobuf:"bytes,6,rep,name=scopes,proto3" json:"scopes,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *ListResponse) Reset() {
 	*x = ListResponse{}
-	mi := &file_icebath_config_v1_config_proto_msgTypes[11]
+	mi := &file_icebath_config_v1_config_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1652,7 +1936,7 @@ func (x *ListResponse) String() string {
 func (*ListResponse) ProtoMessage() {}
 
 func (x *ListResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_config_v1_config_proto_msgTypes[11]
+	mi := &file_icebath_config_v1_config_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1665,7 +1949,7 @@ func (x *ListResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListResponse.ProtoReflect.Descriptor instead.
 func (*ListResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_config_v1_config_proto_rawDescGZIP(), []int{11}
+	return file_icebath_config_v1_config_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *ListResponse) GetSections() []*Section {
@@ -1696,10 +1980,26 @@ func (x *ListResponse) GetGroups() []*Group {
 	return nil
 }
 
+func (x *ListResponse) GetMask() string {
+	if x != nil {
+		return x.Mask
+	}
+	return ""
+}
+
+func (x *ListResponse) GetScopes() []*ScopeTitle {
+	if x != nil {
+		return x.Scopes
+	}
+	return nil
+}
+
+// The setting Get reads.
 type GetRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Key   string                 `protobuf:"bytes,1,opt,name=key,proto3" json:"key,omitempty"`
-	// Target profile name; defaults to the active profile when empty.
+	// Setting key, or the key of a declared field of a table entry.
+	Key string `protobuf:"bytes,1,opt,name=key,proto3" json:"key,omitempty"`
+	// Target profile name. Defaults to the active profile when empty.
 	Profile       string `protobuf:"bytes,2,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1707,7 +2007,7 @@ type GetRequest struct {
 
 func (x *GetRequest) Reset() {
 	*x = GetRequest{}
-	mi := &file_icebath_config_v1_config_proto_msgTypes[12]
+	mi := &file_icebath_config_v1_config_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1719,7 +2019,7 @@ func (x *GetRequest) String() string {
 func (*GetRequest) ProtoMessage() {}
 
 func (x *GetRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_config_v1_config_proto_msgTypes[12]
+	mi := &file_icebath_config_v1_config_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1732,7 +2032,7 @@ func (x *GetRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetRequest.ProtoReflect.Descriptor instead.
 func (*GetRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_config_v1_config_proto_rawDescGZIP(), []int{12}
+	return file_icebath_config_v1_config_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *GetRequest) GetKey() string {
@@ -1749,16 +2049,20 @@ func (x *GetRequest) GetProfile() string {
 	return ""
 }
 
+// One setting.
 type GetResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Setting       *Setting               `protobuf:"bytes,1,opt,name=setting,proto3" json:"setting,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The setting as List describes it.
+	Setting *Setting `protobuf:"bytes,1,opt,name=setting,proto3" json:"setting,omitempty"`
+	// Text a secret that is set shows in place of its value, as ListResponse.mask.
+	Mask          string `protobuf:"bytes,2,opt,name=mask,proto3" json:"mask,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *GetResponse) Reset() {
 	*x = GetResponse{}
-	mi := &file_icebath_config_v1_config_proto_msgTypes[13]
+	mi := &file_icebath_config_v1_config_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1770,7 +2074,7 @@ func (x *GetResponse) String() string {
 func (*GetResponse) ProtoMessage() {}
 
 func (x *GetResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_config_v1_config_proto_msgTypes[13]
+	mi := &file_icebath_config_v1_config_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1783,7 +2087,7 @@ func (x *GetResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetResponse.ProtoReflect.Descriptor instead.
 func (*GetResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_config_v1_config_proto_rawDescGZIP(), []int{13}
+	return file_icebath_config_v1_config_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *GetResponse) GetSetting() *Setting {
@@ -1793,19 +2097,35 @@ func (x *GetResponse) GetSetting() *Setting {
 	return nil
 }
 
+func (x *GetResponse) GetMask() string {
+	if x != nil {
+		return x.Mask
+	}
+	return ""
+}
+
+// One value Set saves.
 type SetRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Key   string                 `protobuf:"bytes,1,opt,name=key,proto3" json:"key,omitempty"`
-	Value string                 `protobuf:"bytes,2,opt,name=value,proto3" json:"value,omitempty"`
-	// Target profile name; defaults to the active profile when empty.
-	Profile       string `protobuf:"bytes,3,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Setting key, entry key, entry field key, section key, or the name of a profile .env variable.
+	Key string `protobuf:"bytes,1,opt,name=key,proto3" json:"key,omitempty"`
+	// Single-line YAML value, as the service comment describes.
+	Value string `protobuf:"bytes,2,opt,name=value,proto3" json:"value,omitempty"`
+	// Target profile name. Defaults to the active profile when empty.
+	Profile string `protobuf:"bytes,3,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Unit a bare number in value counts in, as Setting.input_tag names it: 3 with tag "GiB" stores 3221225472, 50 with tag "%" stores
+	// 0.5, 2 with tag "min" stores two minutes in the setting's own unit. Empty: a YAML number counts in the setting's own unit (a share
+	// as a fraction, 0.5), and a number sent as text counts in the setting's own unit too, but a share in percent ('50' is 0.5).
+	Tag string `protobuf:"bytes,4,opt,name=tag,proto3" json:"tag,omitempty"`
+	// True when the person confirmed the consent text of a toggle the value turns on (Setting.consent).
+	Consented     bool `protobuf:"varint,5,opt,name=consented,proto3" json:"consented,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *SetRequest) Reset() {
 	*x = SetRequest{}
-	mi := &file_icebath_config_v1_config_proto_msgTypes[14]
+	mi := &file_icebath_config_v1_config_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1817,7 +2137,7 @@ func (x *SetRequest) String() string {
 func (*SetRequest) ProtoMessage() {}
 
 func (x *SetRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_config_v1_config_proto_msgTypes[14]
+	mi := &file_icebath_config_v1_config_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1830,7 +2150,7 @@ func (x *SetRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetRequest.ProtoReflect.Descriptor instead.
 func (*SetRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_config_v1_config_proto_rawDescGZIP(), []int{14}
+	return file_icebath_config_v1_config_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *SetRequest) GetKey() string {
@@ -1854,17 +2174,36 @@ func (x *SetRequest) GetProfile() string {
 	return ""
 }
 
+func (x *SetRequest) GetTag() string {
+	if x != nil {
+		return x.Tag
+	}
+	return ""
+}
+
+func (x *SetRequest) GetConsented() bool {
+	if x != nil {
+		return x.Consented
+	}
+	return false
+}
+
+// What Set saved.
 type SetResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Informational note about the update (for example, an overriding .env variable), or empty.
-	Note          string `protobuf:"bytes,1,opt,name=note,proto3" json:"note,omitempty"`
+	// What a client tells the person after the save: where an extracted secret went, a variable or an administrator that overrides the
+	// value, or when the change applies.
+	Note string `protobuf:"bytes,1,opt,name=note,proto3" json:"note,omitempty"`
+	// Every setting the call wrote, read back as Get builds it, followed by the table setting that holds an entry or a field written.
+	// Empty for a .env variable.
+	Settings      []*Setting `protobuf:"bytes,2,rep,name=settings,proto3" json:"settings,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *SetResponse) Reset() {
 	*x = SetResponse{}
-	mi := &file_icebath_config_v1_config_proto_msgTypes[15]
+	mi := &file_icebath_config_v1_config_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1876,7 +2215,7 @@ func (x *SetResponse) String() string {
 func (*SetResponse) ProtoMessage() {}
 
 func (x *SetResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_config_v1_config_proto_msgTypes[15]
+	mi := &file_icebath_config_v1_config_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1889,7 +2228,7 @@ func (x *SetResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetResponse.ProtoReflect.Descriptor instead.
 func (*SetResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_config_v1_config_proto_rawDescGZIP(), []int{15}
+	return file_icebath_config_v1_config_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *SetResponse) GetNote() string {
@@ -1899,10 +2238,757 @@ func (x *SetResponse) GetNote() string {
 	return ""
 }
 
+func (x *SetResponse) GetSettings() []*Setting {
+	if x != nil {
+		return x.Settings
+	}
+	return nil
+}
+
+// One key and value of a SetAll call.
+type KeyValue struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The key, as SetRequest.key names it.
+	Key string `protobuf:"bytes,1,opt,name=key,proto3" json:"key,omitempty"`
+	// Single-line YAML value, as SetRequest.value.
+	Value string `protobuf:"bytes,2,opt,name=value,proto3" json:"value,omitempty"`
+	// Unit a bare number in value counts in, as SetRequest.tag.
+	Tag           string `protobuf:"bytes,3,opt,name=tag,proto3" json:"tag,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *KeyValue) Reset() {
+	*x = KeyValue{}
+	mi := &file_icebath_config_v1_config_proto_msgTypes[17]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *KeyValue) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*KeyValue) ProtoMessage() {}
+
+func (x *KeyValue) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_config_v1_config_proto_msgTypes[17]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use KeyValue.ProtoReflect.Descriptor instead.
+func (*KeyValue) Descriptor() ([]byte, []int) {
+	return file_icebath_config_v1_config_proto_rawDescGZIP(), []int{17}
+}
+
+func (x *KeyValue) GetKey() string {
+	if x != nil {
+		return x.Key
+	}
+	return ""
+}
+
+func (x *KeyValue) GetValue() string {
+	if x != nil {
+		return x.Value
+	}
+	return ""
+}
+
+func (x *KeyValue) GetTag() string {
+	if x != nil {
+		return x.Tag
+	}
+	return ""
+}
+
+// The values SetAll saves in one write.
+type SetAllRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile name. Defaults to the active profile when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Keys and values to save in one write. A key given twice, without regard to letter case, is refused.
+	Values []*KeyValue `protobuf:"bytes,2,rep,name=values,proto3" json:"values,omitempty"`
+	// True when the person confirmed the consent text of every toggle the values turn on.
+	Consented     bool `protobuf:"varint,3,opt,name=consented,proto3" json:"consented,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SetAllRequest) Reset() {
+	*x = SetAllRequest{}
+	mi := &file_icebath_config_v1_config_proto_msgTypes[18]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SetAllRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SetAllRequest) ProtoMessage() {}
+
+func (x *SetAllRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_config_v1_config_proto_msgTypes[18]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SetAllRequest.ProtoReflect.Descriptor instead.
+func (*SetAllRequest) Descriptor() ([]byte, []int) {
+	return file_icebath_config_v1_config_proto_rawDescGZIP(), []int{18}
+}
+
+func (x *SetAllRequest) GetProfile() string {
+	if x != nil {
+		return x.Profile
+	}
+	return ""
+}
+
+func (x *SetAllRequest) GetValues() []*KeyValue {
+	if x != nil {
+		return x.Values
+	}
+	return nil
+}
+
+func (x *SetAllRequest) GetConsented() bool {
+	if x != nil {
+		return x.Consented
+	}
+	return false
+}
+
+// What SetAll saved.
+type SetAllResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// What a client tells the person after the save, as SetResponse.note.
+	Note string `protobuf:"bytes,1,opt,name=note,proto3" json:"note,omitempty"`
+	// Every setting the call wrote, read back as Get builds it, followed by each table setting that holds an entry or a field written.
+	Settings      []*Setting `protobuf:"bytes,2,rep,name=settings,proto3" json:"settings,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SetAllResponse) Reset() {
+	*x = SetAllResponse{}
+	mi := &file_icebath_config_v1_config_proto_msgTypes[19]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SetAllResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SetAllResponse) ProtoMessage() {}
+
+func (x *SetAllResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_config_v1_config_proto_msgTypes[19]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SetAllResponse.ProtoReflect.Descriptor instead.
+func (*SetAllResponse) Descriptor() ([]byte, []int) {
+	return file_icebath_config_v1_config_proto_rawDescGZIP(), []int{19}
+}
+
+func (x *SetAllResponse) GetNote() string {
+	if x != nil {
+		return x.Note
+	}
+	return ""
+}
+
+func (x *SetAllResponse) GetSettings() []*Setting {
+	if x != nil {
+		return x.Settings
+	}
+	return nil
+}
+
+// The table entry Rename renames and its new name.
+type RenameRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile name. Defaults to the active profile when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Key of the entry to rename: the table key and the entry name, with a dot in the name written "\.".
+	Key string `protobuf:"bytes,2,opt,name=key,proto3" json:"key,omitempty"`
+	// New name of the entry, as written, with no escapes. A new name holds no dot and is not blank.
+	To string `protobuf:"bytes,3,opt,name=to,proto3" json:"to,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,4,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RenameRequest) Reset() {
+	*x = RenameRequest{}
+	mi := &file_icebath_config_v1_config_proto_msgTypes[20]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RenameRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RenameRequest) ProtoMessage() {}
+
+func (x *RenameRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_config_v1_config_proto_msgTypes[20]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RenameRequest.ProtoReflect.Descriptor instead.
+func (*RenameRequest) Descriptor() ([]byte, []int) {
+	return file_icebath_config_v1_config_proto_rawDescGZIP(), []int{20}
+}
+
+func (x *RenameRequest) GetProfile() string {
+	if x != nil {
+		return x.Profile
+	}
+	return ""
+}
+
+func (x *RenameRequest) GetKey() string {
+	if x != nil {
+		return x.Key
+	}
+	return ""
+}
+
+func (x *RenameRequest) GetTo() string {
+	if x != nil {
+		return x.To
+	}
+	return ""
+}
+
+func (x *RenameRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+// The table after a rename.
+type RenameResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// What a client tells the person after the rename, or empty.
+	Note string `protobuf:"bytes,1,opt,name=note,proto3" json:"note,omitempty"`
+	// The table setting read back as Get builds it.
+	Setting       *Setting `protobuf:"bytes,2,opt,name=setting,proto3" json:"setting,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RenameResponse) Reset() {
+	*x = RenameResponse{}
+	mi := &file_icebath_config_v1_config_proto_msgTypes[21]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RenameResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RenameResponse) ProtoMessage() {}
+
+func (x *RenameResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_config_v1_config_proto_msgTypes[21]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RenameResponse.ProtoReflect.Descriptor instead.
+func (*RenameResponse) Descriptor() ([]byte, []int) {
+	return file_icebath_config_v1_config_proto_rawDescGZIP(), []int{21}
+}
+
+func (x *RenameResponse) GetNote() string {
+	if x != nil {
+		return x.Note
+	}
+	return ""
+}
+
+func (x *RenameResponse) GetSetting() *Setting {
+	if x != nil {
+		return x.Setting
+	}
+	return nil
+}
+
+// What Validate checks, and for which key.
+type ValidateRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile name. Defaults to the active profile when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// The key a value or text is checked for, or the table whose new entry name is checked.
+	Key string `protobuf:"bytes,2,opt,name=key,proto3" json:"key,omitempty"`
+	// What is checked.
+	//
+	// Types that are valid to be assigned to Input:
+	//
+	//	*ValidateRequest_Value
+	//	*ValidateRequest_Text
+	//	*ValidateRequest_Name
+	Input isValidateRequest_Input `protobuf_oneof:"input"`
+	// Unit a bare number counts in, as SetRequest.tag.
+	Tag string `protobuf:"bytes,6,opt,name=tag,proto3" json:"tag,omitempty"`
+	// True when the person confirmed the consent text of a toggle the value turns on.
+	Consented bool `protobuf:"varint,7,opt,name=consented,proto3" json:"consented,omitempty"`
+	// With name, the entry being renamed, so its own name is no conflict. Empty for a new entry.
+	From          string `protobuf:"bytes,8,opt,name=from,proto3" json:"from,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ValidateRequest) Reset() {
+	*x = ValidateRequest{}
+	mi := &file_icebath_config_v1_config_proto_msgTypes[22]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ValidateRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ValidateRequest) ProtoMessage() {}
+
+func (x *ValidateRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_config_v1_config_proto_msgTypes[22]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ValidateRequest.ProtoReflect.Descriptor instead.
+func (*ValidateRequest) Descriptor() ([]byte, []int) {
+	return file_icebath_config_v1_config_proto_rawDescGZIP(), []int{22}
+}
+
+func (x *ValidateRequest) GetProfile() string {
+	if x != nil {
+		return x.Profile
+	}
+	return ""
+}
+
+func (x *ValidateRequest) GetKey() string {
+	if x != nil {
+		return x.Key
+	}
+	return ""
+}
+
+func (x *ValidateRequest) GetInput() isValidateRequest_Input {
+	if x != nil {
+		return x.Input
+	}
+	return nil
+}
+
+func (x *ValidateRequest) GetValue() string {
+	if x != nil {
+		if x, ok := x.Input.(*ValidateRequest_Value); ok {
+			return x.Value
+		}
+	}
+	return ""
+}
+
+func (x *ValidateRequest) GetText() string {
+	if x != nil {
+		if x, ok := x.Input.(*ValidateRequest_Text); ok {
+			return x.Text
+		}
+	}
+	return ""
+}
+
+func (x *ValidateRequest) GetName() string {
+	if x != nil {
+		if x, ok := x.Input.(*ValidateRequest_Name); ok {
+			return x.Name
+		}
+	}
+	return ""
+}
+
+func (x *ValidateRequest) GetTag() string {
+	if x != nil {
+		return x.Tag
+	}
+	return ""
+}
+
+func (x *ValidateRequest) GetConsented() bool {
+	if x != nil {
+		return x.Consented
+	}
+	return false
+}
+
+func (x *ValidateRequest) GetFrom() string {
+	if x != nil {
+		return x.From
+	}
+	return ""
+}
+
+type isValidateRequest_Input interface {
+	isValidateRequest_Input()
+}
+
+type ValidateRequest_Value struct {
+	// Single-line YAML value, checked as Set would take it.
+	Value string `protobuf:"bytes,3,opt,name=value,proto3,oneof"`
+}
+
+type ValidateRequest_Text struct {
+	// Typed text, checked as Put would take it.
+	Text string `protobuf:"bytes,4,opt,name=text,proto3,oneof"`
+}
+
+type ValidateRequest_Name struct {
+	// A new entry name for the table key names, checked as a new entry or a rename would take it: a valid name, one the table allows,
+	// and one no other entry holds.
+	Name string `protobuf:"bytes,5,opt,name=name,proto3,oneof"`
+}
+
+func (*ValidateRequest_Value) isValidateRequest_Input() {}
+
+func (*ValidateRequest_Text) isValidateRequest_Input() {}
+
+func (*ValidateRequest_Name) isValidateRequest_Input() {}
+
+// Whether the input is valid, and what Set would store for it.
+type ValidateResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// What is wrong, as the sentence Set would answer with, or empty when the input is valid.
+	Problem string `protobuf:"bytes,1,opt,name=problem,proto3" json:"problem,omitempty"`
+	// The value Set would store, single-line YAML, a secret masked. Empty when the input is not valid or is an entry name.
+	Value string `protobuf:"bytes,2,opt,name=value,proto3" json:"value,omitempty"`
+	// The value as a client shows it, as Setting.shown says it.
+	Shown string `protobuf:"bytes,3,opt,name=shown,proto3" json:"shown,omitempty"`
+	// The error detail type Set would attach to its refusal, such as config_consent, config_custom or config_key_locked, or empty.
+	Refusal       string `protobuf:"bytes,4,opt,name=refusal,proto3" json:"refusal,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ValidateResponse) Reset() {
+	*x = ValidateResponse{}
+	mi := &file_icebath_config_v1_config_proto_msgTypes[23]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ValidateResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ValidateResponse) ProtoMessage() {}
+
+func (x *ValidateResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_config_v1_config_proto_msgTypes[23]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ValidateResponse.ProtoReflect.Descriptor instead.
+func (*ValidateResponse) Descriptor() ([]byte, []int) {
+	return file_icebath_config_v1_config_proto_rawDescGZIP(), []int{23}
+}
+
+func (x *ValidateResponse) GetProblem() string {
+	if x != nil {
+		return x.Problem
+	}
+	return ""
+}
+
+func (x *ValidateResponse) GetValue() string {
+	if x != nil {
+		return x.Value
+	}
+	return ""
+}
+
+func (x *ValidateResponse) GetShown() string {
+	if x != nil {
+		return x.Shown
+	}
+	return ""
+}
+
+func (x *ValidateResponse) GetRefusal() string {
+	if x != nil {
+		return x.Refusal
+	}
+	return ""
+}
+
+// The words Find searches for.
+type FindRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile name. Defaults to the active profile when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Search words. A hit holds every word, without regard to letter case.
+	Query         string `protobuf:"bytes,2,opt,name=query,proto3" json:"query,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *FindRequest) Reset() {
+	*x = FindRequest{}
+	mi := &file_icebath_config_v1_config_proto_msgTypes[24]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *FindRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*FindRequest) ProtoMessage() {}
+
+func (x *FindRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_config_v1_config_proto_msgTypes[24]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use FindRequest.ProtoReflect.Descriptor instead.
+func (*FindRequest) Descriptor() ([]byte, []int) {
+	return file_icebath_config_v1_config_proto_rawDescGZIP(), []int{24}
+}
+
+func (x *FindRequest) GetProfile() string {
+	if x != nil {
+		return x.Profile
+	}
+	return ""
+}
+
+func (x *FindRequest) GetQuery() string {
+	if x != nil {
+		return x.Query
+	}
+	return ""
+}
+
+// The sections and settings that hold the words.
+type FindResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Hits in rank order, and inside one rank in the order List gives them.
+	Hits          []*Hit `protobuf:"bytes,1,rep,name=hits,proto3" json:"hits,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *FindResponse) Reset() {
+	*x = FindResponse{}
+	mi := &file_icebath_config_v1_config_proto_msgTypes[25]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *FindResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*FindResponse) ProtoMessage() {}
+
+func (x *FindResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_config_v1_config_proto_msgTypes[25]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use FindResponse.ProtoReflect.Descriptor instead.
+func (*FindResponse) Descriptor() ([]byte, []int) {
+	return file_icebath_config_v1_config_proto_rawDescGZIP(), []int{25}
+}
+
+func (x *FindResponse) GetHits() []*Hit {
+	if x != nil {
+		return x.Hits
+	}
+	return nil
+}
+
+// One section or setting a search found.
+type Hit struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// What the hit is.
+	Kind HitKind `protobuf:"varint,1,opt,name=kind,proto3,enum=icebath.config.v1.HitKind" json:"kind,omitempty"`
+	// Key of the section or setting.
+	Key string `protobuf:"bytes,2,opt,name=key,proto3" json:"key,omitempty"`
+	// Title, in the language of the request.
+	Title string `protobuf:"bytes,3,opt,name=title,proto3" json:"title,omitempty"`
+	// Description, in the language of the request.
+	Description string `protobuf:"bytes,4,opt,name=description,proto3" json:"description,omitempty"`
+	// For a setting, the key of its section. For a section, the key of its parent, empty for a top-level section.
+	Section string `protobuf:"bytes,5,opt,name=section,proto3" json:"section,omitempty"`
+	// True when the hit is a custom setting, which the service its Domain names changes rather than ConfigService.Set.
+	Custom bool `protobuf:"varint,6,opt,name=custom,proto3" json:"custom,omitempty"`
+	// 0 for an exact title, 1 for a title that holds the words, 2 for a description that holds them, 3 for any other word that does
+	// (the titles of the sections above it, the key, the help, the value shown, the variables, the slash command).
+	Rank          int32 `protobuf:"varint,7,opt,name=rank,proto3" json:"rank,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Hit) Reset() {
+	*x = Hit{}
+	mi := &file_icebath_config_v1_config_proto_msgTypes[26]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Hit) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Hit) ProtoMessage() {}
+
+func (x *Hit) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_config_v1_config_proto_msgTypes[26]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Hit.ProtoReflect.Descriptor instead.
+func (*Hit) Descriptor() ([]byte, []int) {
+	return file_icebath_config_v1_config_proto_rawDescGZIP(), []int{26}
+}
+
+func (x *Hit) GetKind() HitKind {
+	if x != nil {
+		return x.Kind
+	}
+	return HitKind_HIT_KIND_UNSPECIFIED
+}
+
+func (x *Hit) GetKey() string {
+	if x != nil {
+		return x.Key
+	}
+	return ""
+}
+
+func (x *Hit) GetTitle() string {
+	if x != nil {
+		return x.Title
+	}
+	return ""
+}
+
+func (x *Hit) GetDescription() string {
+	if x != nil {
+		return x.Description
+	}
+	return ""
+}
+
+func (x *Hit) GetSection() string {
+	if x != nil {
+		return x.Section
+	}
+	return ""
+}
+
+func (x *Hit) GetCustom() bool {
+	if x != nil {
+		return x.Custom
+	}
+	return false
+}
+
+func (x *Hit) GetRank() int32 {
+	if x != nil {
+		return x.Rank
+	}
+	return 0
+}
+
+// The key whose resolved value Value reads.
 type ValueRequest struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Key     string                 `protobuf:"bytes,1,opt,name=key,proto3" json:"key,omitempty"`
-	Profile string                 `protobuf:"bytes,2,opt,name=profile,proto3" json:"profile,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Setting key, config key, or the name of a profile .env variable.
+	Key string `protobuf:"bytes,1,opt,name=key,proto3" json:"key,omitempty"`
+	// Target profile name. Defaults to the active profile when empty.
+	Profile string `protobuf:"bytes,2,opt,name=profile,proto3" json:"profile,omitempty"`
 	// If true, returns unmasked secret values.
 	Raw           bool `protobuf:"varint,3,opt,name=raw,proto3" json:"raw,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -1911,7 +2997,7 @@ type ValueRequest struct {
 
 func (x *ValueRequest) Reset() {
 	*x = ValueRequest{}
-	mi := &file_icebath_config_v1_config_proto_msgTypes[16]
+	mi := &file_icebath_config_v1_config_proto_msgTypes[27]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1923,7 +3009,7 @@ func (x *ValueRequest) String() string {
 func (*ValueRequest) ProtoMessage() {}
 
 func (x *ValueRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_config_v1_config_proto_msgTypes[16]
+	mi := &file_icebath_config_v1_config_proto_msgTypes[27]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1936,7 +3022,7 @@ func (x *ValueRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ValueRequest.ProtoReflect.Descriptor instead.
 func (*ValueRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_config_v1_config_proto_rawDescGZIP(), []int{16}
+	return file_icebath_config_v1_config_proto_rawDescGZIP(), []int{27}
 }
 
 func (x *ValueRequest) GetKey() string {
@@ -1960,6 +3046,7 @@ func (x *ValueRequest) GetRaw() bool {
 	return false
 }
 
+// The resolved value of a key.
 type ValueResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// True if the key has a resolved value.
@@ -1976,7 +3063,7 @@ type ValueResponse struct {
 
 func (x *ValueResponse) Reset() {
 	*x = ValueResponse{}
-	mi := &file_icebath_config_v1_config_proto_msgTypes[17]
+	mi := &file_icebath_config_v1_config_proto_msgTypes[28]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1988,7 +3075,7 @@ func (x *ValueResponse) String() string {
 func (*ValueResponse) ProtoMessage() {}
 
 func (x *ValueResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_config_v1_config_proto_msgTypes[17]
+	mi := &file_icebath_config_v1_config_proto_msgTypes[28]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2001,7 +3088,7 @@ func (x *ValueResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ValueResponse.ProtoReflect.Descriptor instead.
 func (*ValueResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_config_v1_config_proto_rawDescGZIP(), []int{17}
+	return file_icebath_config_v1_config_proto_rawDescGZIP(), []int{28}
 }
 
 func (x *ValueResponse) GetFound() bool {
@@ -2032,19 +3119,26 @@ func (x *ValueResponse) GetNote() string {
 	return ""
 }
 
+// Typed text Put saves.
 type PutRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Key   string                 `protobuf:"bytes,1,opt,name=key,proto3" json:"key,omitempty"`
+	// Setting key, entry key, section key, or the name of a profile .env variable.
+	Key string `protobuf:"bytes,1,opt,name=key,proto3" json:"key,omitempty"`
 	// Raw value string supplied by the user.
-	Value         string `protobuf:"bytes,2,opt,name=value,proto3" json:"value,omitempty"`
-	Profile       string `protobuf:"bytes,3,opt,name=profile,proto3" json:"profile,omitempty"`
+	Value string `protobuf:"bytes,2,opt,name=value,proto3" json:"value,omitempty"`
+	// Target profile name. Defaults to the active profile when empty.
+	Profile string `protobuf:"bytes,3,opt,name=profile,proto3" json:"profile,omitempty"`
+	// True when the person confirmed the consent text of a toggle the text turns on.
+	Consented bool `protobuf:"varint,4,opt,name=consented,proto3" json:"consented,omitempty"`
+	// Unit a bare number in value counts in, as SetRequest.tag.
+	Tag           string `protobuf:"bytes,5,opt,name=tag,proto3" json:"tag,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *PutRequest) Reset() {
 	*x = PutRequest{}
-	mi := &file_icebath_config_v1_config_proto_msgTypes[18]
+	mi := &file_icebath_config_v1_config_proto_msgTypes[29]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2056,7 +3150,7 @@ func (x *PutRequest) String() string {
 func (*PutRequest) ProtoMessage() {}
 
 func (x *PutRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_config_v1_config_proto_msgTypes[18]
+	mi := &file_icebath_config_v1_config_proto_msgTypes[29]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2069,7 +3163,7 @@ func (x *PutRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PutRequest.ProtoReflect.Descriptor instead.
 func (*PutRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_config_v1_config_proto_rawDescGZIP(), []int{18}
+	return file_icebath_config_v1_config_proto_rawDescGZIP(), []int{29}
 }
 
 func (x *PutRequest) GetKey() string {
@@ -2093,6 +3187,21 @@ func (x *PutRequest) GetProfile() string {
 	return ""
 }
 
+func (x *PutRequest) GetConsented() bool {
+	if x != nil {
+		return x.Consented
+	}
+	return false
+}
+
+func (x *PutRequest) GetTag() string {
+	if x != nil {
+		return x.Tag
+	}
+	return ""
+}
+
+// What Put saved and where.
 type PutResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Formatted representation of the saved value.
@@ -2113,7 +3222,7 @@ type PutResponse struct {
 
 func (x *PutResponse) Reset() {
 	*x = PutResponse{}
-	mi := &file_icebath_config_v1_config_proto_msgTypes[19]
+	mi := &file_icebath_config_v1_config_proto_msgTypes[30]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2125,7 +3234,7 @@ func (x *PutResponse) String() string {
 func (*PutResponse) ProtoMessage() {}
 
 func (x *PutResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_config_v1_config_proto_msgTypes[19]
+	mi := &file_icebath_config_v1_config_proto_msgTypes[30]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2138,7 +3247,7 @@ func (x *PutResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PutResponse.ProtoReflect.Descriptor instead.
 func (*PutResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_config_v1_config_proto_rawDescGZIP(), []int{19}
+	return file_icebath_config_v1_config_proto_rawDescGZIP(), []int{30}
 }
 
 func (x *PutResponse) GetShown() string {
@@ -2183,17 +3292,23 @@ func (x *PutResponse) GetNote() string {
 	return ""
 }
 
+// The key Unset removes.
 type UnsetRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Key           string                 `protobuf:"bytes,1,opt,name=key,proto3" json:"key,omitempty"`
-	Profile       string                 `protobuf:"bytes,2,opt,name=profile,proto3" json:"profile,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Setting key, config key, or the name of a profile .env variable.
+	Key string `protobuf:"bytes,1,opt,name=key,proto3" json:"key,omitempty"`
+	// Target profile name. Defaults to the active profile when empty.
+	Profile string `protobuf:"bytes,2,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,3,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *UnsetRequest) Reset() {
 	*x = UnsetRequest{}
-	mi := &file_icebath_config_v1_config_proto_msgTypes[20]
+	mi := &file_icebath_config_v1_config_proto_msgTypes[31]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2205,7 +3320,7 @@ func (x *UnsetRequest) String() string {
 func (*UnsetRequest) ProtoMessage() {}
 
 func (x *UnsetRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_config_v1_config_proto_msgTypes[20]
+	mi := &file_icebath_config_v1_config_proto_msgTypes[31]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2218,7 +3333,7 @@ func (x *UnsetRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UnsetRequest.ProtoReflect.Descriptor instead.
 func (*UnsetRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_config_v1_config_proto_rawDescGZIP(), []int{20}
+	return file_icebath_config_v1_config_proto_rawDescGZIP(), []int{31}
 }
 
 func (x *UnsetRequest) GetKey() string {
@@ -2235,10 +3350,19 @@ func (x *UnsetRequest) GetProfile() string {
 	return ""
 }
 
+func (x *UnsetRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+// What Unset removed and from where.
 type UnsetResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// True if a value existed and was removed.
-	Found       bool   `protobuf:"varint,1,opt,name=found,proto3" json:"found,omitempty"`
+	Found bool `protobuf:"varint,1,opt,name=found,proto3" json:"found,omitempty"`
+	// The file or store the value was removed from.
 	Destination string `protobuf:"bytes,2,opt,name=destination,proto3" json:"destination,omitempty"`
 	// Note about the removal (for example, remaining settings referencing the variable), or empty.
 	Note          string `protobuf:"bytes,3,opt,name=note,proto3" json:"note,omitempty"`
@@ -2248,7 +3372,7 @@ type UnsetResponse struct {
 
 func (x *UnsetResponse) Reset() {
 	*x = UnsetResponse{}
-	mi := &file_icebath_config_v1_config_proto_msgTypes[21]
+	mi := &file_icebath_config_v1_config_proto_msgTypes[32]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2260,7 +3384,7 @@ func (x *UnsetResponse) String() string {
 func (*UnsetResponse) ProtoMessage() {}
 
 func (x *UnsetResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_config_v1_config_proto_msgTypes[21]
+	mi := &file_icebath_config_v1_config_proto_msgTypes[32]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2273,7 +3397,7 @@ func (x *UnsetResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UnsetResponse.ProtoReflect.Descriptor instead.
 func (*UnsetResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_config_v1_config_proto_rawDescGZIP(), []int{21}
+	return file_icebath_config_v1_config_proto_rawDescGZIP(), []int{32}
 }
 
 func (x *UnsetResponse) GetFound() bool {
@@ -2297,16 +3421,18 @@ func (x *UnsetResponse) GetNote() string {
 	return ""
 }
 
+// The profile whose files Files reports.
 type FilesRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Profile       string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile name. Defaults to the active profile when empty.
+	Profile       string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *FilesRequest) Reset() {
 	*x = FilesRequest{}
-	mi := &file_icebath_config_v1_config_proto_msgTypes[22]
+	mi := &file_icebath_config_v1_config_proto_msgTypes[33]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2318,7 +3444,7 @@ func (x *FilesRequest) String() string {
 func (*FilesRequest) ProtoMessage() {}
 
 func (x *FilesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_config_v1_config_proto_msgTypes[22]
+	mi := &file_icebath_config_v1_config_proto_msgTypes[33]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2331,7 +3457,7 @@ func (x *FilesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FilesRequest.ProtoReflect.Descriptor instead.
 func (*FilesRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_config_v1_config_proto_rawDescGZIP(), []int{22}
+	return file_icebath_config_v1_config_proto_rawDescGZIP(), []int{33}
 }
 
 func (x *FilesRequest) GetProfile() string {
@@ -2341,29 +3467,34 @@ func (x *FilesRequest) GetProfile() string {
 	return ""
 }
 
+// The settings files and keys file of a profile, and what manages them.
 type FilesResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Path to the shared global config.yaml.
 	Shared string `protobuf:"bytes,1,opt,name=shared,proto3" json:"shared,omitempty"`
 	// Path to the profile config.yaml, or empty when using Remote Config.
 	Own string `protobuf:"bytes,2,opt,name=own,proto3" json:"own,omitempty"`
-	// Path to the profile .env file.
-	Env     string `protobuf:"bytes,3,opt,name=env,proto3" json:"env,omitempty"`
+	// Path to the profile .env file. Read, Write and Seed take it.
+	Env string `protobuf:"bytes,3,opt,name=env,proto3" json:"env,omitempty"`
+	// Resolved profile name.
 	Profile string `protobuf:"bytes,4,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Administrator-managed config directory, or empty if none exists.
-	ManagedDir  string   `protobuf:"bytes,5,opt,name=managed_dir,json=managedDir,proto3" json:"managed_dir,omitempty"`
+	// Administrator-managed config folder, or empty if none exists.
+	ManagedDir string `protobuf:"bytes,5,opt,name=managed_dir,json=managedDir,proto3" json:"managed_dir,omitempty"`
+	// Setting keys an administrator sets.
 	ManagedKeys []string `protobuf:"bytes,6,rep,name=managed_keys,json=managedKeys,proto3" json:"managed_keys,omitempty"`
-	ManagedEnv  []string `protobuf:"bytes,7,rep,name=managed_env,json=managedEnv,proto3" json:"managed_env,omitempty"`
+	// Environment variables an administrator sets.
+	ManagedEnv []string `protobuf:"bytes,7,rep,name=managed_env,json=managedEnv,proto3" json:"managed_env,omitempty"`
 	// Managing package manager name, or empty if unmanaged.
 	ManagedSystem string `protobuf:"bytes,8,opt,name=managed_system,json=managedSystem,proto3" json:"managed_system,omitempty"`
 	// Remote Config status for the profile, or empty when backed by local config.yaml.
 	Remote string `protobuf:"bytes,9,opt,name=remote,proto3" json:"remote,omitempty"`
 	// Hostname where these files reside.
 	Host string `protobuf:"bytes,10,opt,name=host,proto3" json:"host,omitempty"`
-	// Backup directory for profile config.yaml snapshots.
+	// Backup folder for profile config.yaml snapshots.
 	Backups string `protobuf:"bytes,11,opt,name=backups,proto3" json:"backups,omitempty"`
-	// Whether the profile config.yaml and .env files currently exist.
+	// Whether the profile config.yaml currently exists.
 	OwnExists bool `protobuf:"varint,12,opt,name=own_exists,json=ownExists,proto3" json:"own_exists,omitempty"`
+	// Whether the profile .env file currently exists.
 	EnvExists bool `protobuf:"varint,13,opt,name=env_exists,json=envExists,proto3" json:"env_exists,omitempty"`
 	// Whether the shared global config.yaml currently exists.
 	SharedExists  bool `protobuf:"varint,14,opt,name=shared_exists,json=sharedExists,proto3" json:"shared_exists,omitempty"`
@@ -2373,7 +3504,7 @@ type FilesResponse struct {
 
 func (x *FilesResponse) Reset() {
 	*x = FilesResponse{}
-	mi := &file_icebath_config_v1_config_proto_msgTypes[23]
+	mi := &file_icebath_config_v1_config_proto_msgTypes[34]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2385,7 +3516,7 @@ func (x *FilesResponse) String() string {
 func (*FilesResponse) ProtoMessage() {}
 
 func (x *FilesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_config_v1_config_proto_msgTypes[23]
+	mi := &file_icebath_config_v1_config_proto_msgTypes[34]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2398,7 +3529,7 @@ func (x *FilesResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FilesResponse.ProtoReflect.Descriptor instead.
 func (*FilesResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_config_v1_config_proto_rawDescGZIP(), []int{23}
+	return file_icebath_config_v1_config_proto_rawDescGZIP(), []int{34}
 }
 
 func (x *FilesResponse) GetShared() string {
@@ -2499,16 +3630,18 @@ func (x *FilesResponse) GetSharedExists() bool {
 	return false
 }
 
+// The profile Check checks.
 type CheckRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Profile       string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile name. Defaults to the active profile when empty.
+	Profile       string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *CheckRequest) Reset() {
 	*x = CheckRequest{}
-	mi := &file_icebath_config_v1_config_proto_msgTypes[24]
+	mi := &file_icebath_config_v1_config_proto_msgTypes[35]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2520,7 +3653,7 @@ func (x *CheckRequest) String() string {
 func (*CheckRequest) ProtoMessage() {}
 
 func (x *CheckRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_config_v1_config_proto_msgTypes[24]
+	mi := &file_icebath_config_v1_config_proto_msgTypes[35]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2533,7 +3666,7 @@ func (x *CheckRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CheckRequest.ProtoReflect.Descriptor instead.
 func (*CheckRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_config_v1_config_proto_rawDescGZIP(), []int{24}
+	return file_icebath_config_v1_config_proto_rawDescGZIP(), []int{35}
 }
 
 func (x *CheckRequest) GetProfile() string {
@@ -2543,13 +3676,17 @@ func (x *CheckRequest) GetProfile() string {
 	return ""
 }
 
+// An environment variable a setting or a provider reads.
 type Variable struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Name  string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
-	Set   bool                   `protobuf:"varint,2,opt,name=set,proto3" json:"set,omitempty"`
+	// Variable name.
+	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	// True when the variable has a value.
+	Set bool `protobuf:"varint,2,opt,name=set,proto3" json:"set,omitempty"`
 	// Settings that reference this variable.
 	Settings []string `protobuf:"bytes,3,rep,name=settings,proto3" json:"settings,omitempty"`
-	Secret   bool     `protobuf:"varint,4,opt,name=secret,proto3" json:"secret,omitempty"`
+	// True when the variable holds a credential.
+	Secret bool `protobuf:"varint,4,opt,name=secret,proto3" json:"secret,omitempty"`
 	// Short description of the variable (for example, a provider API key).
 	About string `protobuf:"bytes,5,opt,name=about,proto3" json:"about,omitempty"`
 	// Setup prompt shown when requesting this variable.
@@ -2566,7 +3703,7 @@ type Variable struct {
 
 func (x *Variable) Reset() {
 	*x = Variable{}
-	mi := &file_icebath_config_v1_config_proto_msgTypes[25]
+	mi := &file_icebath_config_v1_config_proto_msgTypes[36]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2578,7 +3715,7 @@ func (x *Variable) String() string {
 func (*Variable) ProtoMessage() {}
 
 func (x *Variable) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_config_v1_config_proto_msgTypes[25]
+	mi := &file_icebath_config_v1_config_proto_msgTypes[36]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2591,7 +3728,7 @@ func (x *Variable) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Variable.ProtoReflect.Descriptor instead.
 func (*Variable) Descriptor() ([]byte, []int) {
-	return file_icebath_config_v1_config_proto_rawDescGZIP(), []int{25}
+	return file_icebath_config_v1_config_proto_rawDescGZIP(), []int{36}
 }
 
 func (x *Variable) GetName() string {
@@ -2657,16 +3794,18 @@ func (x *Variable) GetKind() string {
 	return ""
 }
 
+// The profile Show summarizes.
 type ShowRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Profile       string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile name. Defaults to the active profile when empty.
+	Profile       string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *ShowRequest) Reset() {
 	*x = ShowRequest{}
-	mi := &file_icebath_config_v1_config_proto_msgTypes[26]
+	mi := &file_icebath_config_v1_config_proto_msgTypes[37]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2678,7 +3817,7 @@ func (x *ShowRequest) String() string {
 func (*ShowRequest) ProtoMessage() {}
 
 func (x *ShowRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_config_v1_config_proto_msgTypes[26]
+	mi := &file_icebath_config_v1_config_proto_msgTypes[37]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2691,7 +3830,7 @@ func (x *ShowRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ShowRequest.ProtoReflect.Descriptor instead.
 func (*ShowRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_config_v1_config_proto_rawDescGZIP(), []int{26}
+	return file_icebath_config_v1_config_proto_rawDescGZIP(), []int{37}
 }
 
 func (x *ShowRequest) GetProfile() string {
@@ -2701,15 +3840,17 @@ func (x *ShowRequest) GetProfile() string {
 	return ""
 }
 
-// Summary row displayed by config show.
+// Summary row of Show.
 type Shown struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Label string                 `protobuf:"bytes,1,opt,name=label,proto3" json:"label,omitempty"`
+	// What the row is about.
+	Label string `protobuf:"bytes,1,opt,name=label,proto3" json:"label,omitempty"`
 	// Display value with secrets masked and each address without its credentials or fragment, each path segment of 32 or more
 	// characters masked (a DevTools target ID and an image's content digest excepted), the secret of a known service's incoming
 	// webhook or heartbeat address masked, and the value of a query parameter that names a credential masked, or empty if unset.
 	Value string `protobuf:"bytes,2,opt,name=value,proto3" json:"value,omitempty"`
-	Set   bool   `protobuf:"varint,3,opt,name=set,proto3" json:"set,omitempty"`
+	// True when the row has a value.
+	Set bool `protobuf:"varint,3,opt,name=set,proto3" json:"set,omitempty"`
 	// Owning entity (such as the declaring skill).
 	Owner         string `protobuf:"bytes,4,opt,name=owner,proto3" json:"owner,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -2718,7 +3859,7 @@ type Shown struct {
 
 func (x *Shown) Reset() {
 	*x = Shown{}
-	mi := &file_icebath_config_v1_config_proto_msgTypes[27]
+	mi := &file_icebath_config_v1_config_proto_msgTypes[38]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2730,7 +3871,7 @@ func (x *Shown) String() string {
 func (*Shown) ProtoMessage() {}
 
 func (x *Shown) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_config_v1_config_proto_msgTypes[27]
+	mi := &file_icebath_config_v1_config_proto_msgTypes[38]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2743,7 +3884,7 @@ func (x *Shown) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Shown.ProtoReflect.Descriptor instead.
 func (*Shown) Descriptor() ([]byte, []int) {
-	return file_icebath_config_v1_config_proto_rawDescGZIP(), []int{27}
+	return file_icebath_config_v1_config_proto_rawDescGZIP(), []int{38}
 }
 
 func (x *Shown) GetLabel() string {
@@ -2774,6 +3915,7 @@ func (x *Shown) GetOwner() string {
 	return ""
 }
 
+// A summary of a profile's keys, chat platforms and skill values.
 type ShowResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Masked credentials for configured services.
@@ -2782,7 +3924,7 @@ type ShowResponse struct {
 	Platforms []*Shown `protobuf:"bytes,2,rep,name=platforms,proto3" json:"platforms,omitempty"`
 	// Configuration values declared by active profile skills.
 	Skills []*Shown `protobuf:"bytes,3,rep,name=skills,proto3" json:"skills,omitempty"`
-	// Icebath installation directory.
+	// Icebath installation folder.
 	Install       string `protobuf:"bytes,4,opt,name=install,proto3" json:"install,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2790,7 +3932,7 @@ type ShowResponse struct {
 
 func (x *ShowResponse) Reset() {
 	*x = ShowResponse{}
-	mi := &file_icebath_config_v1_config_proto_msgTypes[28]
+	mi := &file_icebath_config_v1_config_proto_msgTypes[39]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2802,7 +3944,7 @@ func (x *ShowResponse) String() string {
 func (*ShowResponse) ProtoMessage() {}
 
 func (x *ShowResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_config_v1_config_proto_msgTypes[28]
+	mi := &file_icebath_config_v1_config_proto_msgTypes[39]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2815,7 +3957,7 @@ func (x *ShowResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ShowResponse.ProtoReflect.Descriptor instead.
 func (*ShowResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_config_v1_config_proto_rawDescGZIP(), []int{28}
+	return file_icebath_config_v1_config_proto_rawDescGZIP(), []int{39}
 }
 
 func (x *ShowResponse) GetKeys() []*Shown {
@@ -2846,13 +3988,16 @@ func (x *ShowResponse) GetInstall() string {
 	return ""
 }
 
+// What Check found.
 type CheckResponse struct {
-	state    protoimpl.MessageState `protogen:"open.v1"`
-	Required []*Variable            `protobuf:"bytes,1,rep,name=required,proto3" json:"required,omitempty"`
-	Optional []*Variable            `protobuf:"bytes,2,rep,name=optional,proto3" json:"optional,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Variables a setting needs.
+	Required []*Variable `protobuf:"bytes,1,rep,name=required,proto3" json:"required,omitempty"`
+	// Variables providers and settings read when they are set.
+	Optional []*Variable `protobuf:"bytes,2,rep,name=optional,proto3" json:"optional,omitempty"`
 	// Diagnostic lines for inactive or misconfigured settings.
 	Diagnostics []string `protobuf:"bytes,3,rep,name=diagnostics,proto3" json:"diagnostics,omitempty"`
-	// Unused Remote Config keys removable via Unset; empty for file-backed profiles.
+	// Unused Remote Config keys removable via Unset, empty for file-backed profiles.
 	Strays        []string `protobuf:"bytes,4,rep,name=strays,proto3" json:"strays,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2860,7 +4005,7 @@ type CheckResponse struct {
 
 func (x *CheckResponse) Reset() {
 	*x = CheckResponse{}
-	mi := &file_icebath_config_v1_config_proto_msgTypes[29]
+	mi := &file_icebath_config_v1_config_proto_msgTypes[40]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2872,7 +4017,7 @@ func (x *CheckResponse) String() string {
 func (*CheckResponse) ProtoMessage() {}
 
 func (x *CheckResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_config_v1_config_proto_msgTypes[29]
+	mi := &file_icebath_config_v1_config_proto_msgTypes[40]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2885,7 +4030,7 @@ func (x *CheckResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CheckResponse.ProtoReflect.Descriptor instead.
 func (*CheckResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_config_v1_config_proto_rawDescGZIP(), []int{29}
+	return file_icebath_config_v1_config_proto_rawDescGZIP(), []int{40}
 }
 
 func (x *CheckResponse) GetRequired() []*Variable {
@@ -2916,10 +4061,12 @@ func (x *CheckResponse) GetStrays() []string {
 	return nil
 }
 
+// The file Read reads.
 type ReadRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Target file path returned by Files.
-	Path          string `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`
+	// Target file path returned by Files: the shared settings file, the profile settings file or the profile .env file.
+	Path string `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`
+	// Target profile name. Defaults to the active profile when empty.
 	Profile       string `protobuf:"bytes,2,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2927,7 +4074,7 @@ type ReadRequest struct {
 
 func (x *ReadRequest) Reset() {
 	*x = ReadRequest{}
-	mi := &file_icebath_config_v1_config_proto_msgTypes[30]
+	mi := &file_icebath_config_v1_config_proto_msgTypes[41]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2939,7 +4086,7 @@ func (x *ReadRequest) String() string {
 func (*ReadRequest) ProtoMessage() {}
 
 func (x *ReadRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_config_v1_config_proto_msgTypes[30]
+	mi := &file_icebath_config_v1_config_proto_msgTypes[41]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2952,7 +4099,7 @@ func (x *ReadRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReadRequest.ProtoReflect.Descriptor instead.
 func (*ReadRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_config_v1_config_proto_rawDescGZIP(), []int{30}
+	return file_icebath_config_v1_config_proto_rawDescGZIP(), []int{41}
 }
 
 func (x *ReadRequest) GetPath() string {
@@ -2969,9 +4116,11 @@ func (x *ReadRequest) GetProfile() string {
 	return ""
 }
 
+// The text of a file.
 type ReadResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Text  string                 `protobuf:"bytes,1,opt,name=text,proto3" json:"text,omitempty"`
+	// The file text. In the .env file the value of each secret variable is the mask (ListResponse.mask), and ${NAME} references are kept.
+	Text string `protobuf:"bytes,1,opt,name=text,proto3" json:"text,omitempty"`
 	// True if the file exists.
 	Exists        bool `protobuf:"varint,2,opt,name=exists,proto3" json:"exists,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -2980,7 +4129,7 @@ type ReadResponse struct {
 
 func (x *ReadResponse) Reset() {
 	*x = ReadResponse{}
-	mi := &file_icebath_config_v1_config_proto_msgTypes[31]
+	mi := &file_icebath_config_v1_config_proto_msgTypes[42]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2992,7 +4141,7 @@ func (x *ReadResponse) String() string {
 func (*ReadResponse) ProtoMessage() {}
 
 func (x *ReadResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_config_v1_config_proto_msgTypes[31]
+	mi := &file_icebath_config_v1_config_proto_msgTypes[42]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3005,7 +4154,7 @@ func (x *ReadResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReadResponse.ProtoReflect.Descriptor instead.
 func (*ReadResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_config_v1_config_proto_rawDescGZIP(), []int{31}
+	return file_icebath_config_v1_config_proto_rawDescGZIP(), []int{42}
 }
 
 func (x *ReadResponse) GetText() string {
@@ -3022,18 +4171,25 @@ func (x *ReadResponse) GetExists() bool {
 	return false
 }
 
+// The file Write writes and its new text.
 type WriteRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Path          string                 `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`
-	Text          string                 `protobuf:"bytes,2,opt,name=text,proto3" json:"text,omitempty"`
-	Profile       string                 `protobuf:"bytes,3,opt,name=profile,proto3" json:"profile,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target file path returned by Files: the shared settings file, the profile settings file or the profile .env file.
+	Path string `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`
+	// The whole new text. In the .env file, a secret variable whose value is the mask keeps its stored value.
+	Text string `protobuf:"bytes,2,opt,name=text,proto3" json:"text,omitempty"`
+	// Target profile name. Defaults to the active profile when empty.
+	Profile string `protobuf:"bytes,3,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,4,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *WriteRequest) Reset() {
 	*x = WriteRequest{}
-	mi := &file_icebath_config_v1_config_proto_msgTypes[32]
+	mi := &file_icebath_config_v1_config_proto_msgTypes[43]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3045,7 +4201,7 @@ func (x *WriteRequest) String() string {
 func (*WriteRequest) ProtoMessage() {}
 
 func (x *WriteRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_config_v1_config_proto_msgTypes[32]
+	mi := &file_icebath_config_v1_config_proto_msgTypes[43]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3058,7 +4214,7 @@ func (x *WriteRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WriteRequest.ProtoReflect.Descriptor instead.
 func (*WriteRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_config_v1_config_proto_rawDescGZIP(), []int{32}
+	return file_icebath_config_v1_config_proto_rawDescGZIP(), []int{43}
 }
 
 func (x *WriteRequest) GetPath() string {
@@ -3082,17 +4238,29 @@ func (x *WriteRequest) GetProfile() string {
 	return ""
 }
 
+func (x *WriteRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+// What Write found and changed.
 type WriteResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Parse error message if validation failed, or empty on success.
-	Problem       string `protobuf:"bytes,1,opt,name=problem,proto3" json:"problem,omitempty"`
+	// Parse error message if validation failed, or empty on success. For the .env file, the lines that are not NAME=value.
+	Problem string `protobuf:"bytes,1,opt,name=problem,proto3" json:"problem,omitempty"`
+	// For the .env file, how many variables the write added, changed or removed.
+	Changed int32 `protobuf:"varint,2,opt,name=changed,proto3" json:"changed,omitempty"`
+	// For the .env file, the names of those variables in name order.
+	ChangedNames  []string `protobuf:"bytes,3,rep,name=changed_names,json=changedNames,proto3" json:"changed_names,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *WriteResponse) Reset() {
 	*x = WriteResponse{}
-	mi := &file_icebath_config_v1_config_proto_msgTypes[33]
+	mi := &file_icebath_config_v1_config_proto_msgTypes[44]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3104,7 +4272,7 @@ func (x *WriteResponse) String() string {
 func (*WriteResponse) ProtoMessage() {}
 
 func (x *WriteResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_config_v1_config_proto_msgTypes[33]
+	mi := &file_icebath_config_v1_config_proto_msgTypes[44]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3117,7 +4285,7 @@ func (x *WriteResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WriteResponse.ProtoReflect.Descriptor instead.
 func (*WriteResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_config_v1_config_proto_rawDescGZIP(), []int{33}
+	return file_icebath_config_v1_config_proto_rawDescGZIP(), []int{44}
 }
 
 func (x *WriteResponse) GetProblem() string {
@@ -3127,18 +4295,37 @@ func (x *WriteResponse) GetProblem() string {
 	return ""
 }
 
+func (x *WriteResponse) GetChanged() int32 {
+	if x != nil {
+		return x.Changed
+	}
+	return 0
+}
+
+func (x *WriteResponse) GetChangedNames() []string {
+	if x != nil {
+		return x.ChangedNames
+	}
+	return nil
+}
+
+// The file Seed creates.
 type SeedRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Target file path returned by Files.
-	Path          string `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`
-	Profile       string `protobuf:"bytes,2,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Target file path returned by Files: the shared settings file, the profile settings file or the profile .env file.
+	Path string `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`
+	// Target profile name. Defaults to the active profile when empty.
+	Profile string `protobuf:"bytes,2,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,3,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *SeedRequest) Reset() {
 	*x = SeedRequest{}
-	mi := &file_icebath_config_v1_config_proto_msgTypes[34]
+	mi := &file_icebath_config_v1_config_proto_msgTypes[45]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3150,7 +4337,7 @@ func (x *SeedRequest) String() string {
 func (*SeedRequest) ProtoMessage() {}
 
 func (x *SeedRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_config_v1_config_proto_msgTypes[34]
+	mi := &file_icebath_config_v1_config_proto_msgTypes[45]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3163,7 +4350,7 @@ func (x *SeedRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SeedRequest.ProtoReflect.Descriptor instead.
 func (*SeedRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_config_v1_config_proto_rawDescGZIP(), []int{34}
+	return file_icebath_config_v1_config_proto_rawDescGZIP(), []int{45}
 }
 
 func (x *SeedRequest) GetPath() string {
@@ -3180,9 +4367,17 @@ func (x *SeedRequest) GetProfile() string {
 	return ""
 }
 
+func (x *SeedRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+// Whether Seed created the file.
 type SeedResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// True if the file was created; false if it already existed.
+	// True if the file was created, false if it already existed.
 	Seeded        bool `protobuf:"varint,1,opt,name=seeded,proto3" json:"seeded,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -3190,7 +4385,7 @@ type SeedResponse struct {
 
 func (x *SeedResponse) Reset() {
 	*x = SeedResponse{}
-	mi := &file_icebath_config_v1_config_proto_msgTypes[35]
+	mi := &file_icebath_config_v1_config_proto_msgTypes[46]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3202,7 +4397,7 @@ func (x *SeedResponse) String() string {
 func (*SeedResponse) ProtoMessage() {}
 
 func (x *SeedResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_config_v1_config_proto_msgTypes[35]
+	mi := &file_icebath_config_v1_config_proto_msgTypes[46]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3215,7 +4410,7 @@ func (x *SeedResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SeedResponse.ProtoReflect.Descriptor instead.
 func (*SeedResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_config_v1_config_proto_rawDescGZIP(), []int{35}
+	return file_icebath_config_v1_config_proto_rawDescGZIP(), []int{46}
 }
 
 func (x *SeedResponse) GetSeeded() bool {
@@ -3225,10 +4420,12 @@ func (x *SeedResponse) GetSeeded() bool {
 	return false
 }
 
+// The keys Watch streams changes of.
 type WatchRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Target profile to watch; defaults to the active profile when empty.
-	Profile       string   `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Target profile to watch. Defaults to the active profile when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Keys whose changes are streamed.
 	Keys          []string `protobuf:"bytes,2,rep,name=keys,proto3" json:"keys,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -3236,7 +4433,7 @@ type WatchRequest struct {
 
 func (x *WatchRequest) Reset() {
 	*x = WatchRequest{}
-	mi := &file_icebath_config_v1_config_proto_msgTypes[36]
+	mi := &file_icebath_config_v1_config_proto_msgTypes[47]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3248,7 +4445,7 @@ func (x *WatchRequest) String() string {
 func (*WatchRequest) ProtoMessage() {}
 
 func (x *WatchRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_config_v1_config_proto_msgTypes[36]
+	mi := &file_icebath_config_v1_config_proto_msgTypes[47]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3261,7 +4458,7 @@ func (x *WatchRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WatchRequest.ProtoReflect.Descriptor instead.
 func (*WatchRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_config_v1_config_proto_rawDescGZIP(), []int{36}
+	return file_icebath_config_v1_config_proto_rawDescGZIP(), []int{47}
 }
 
 func (x *WatchRequest) GetProfile() string {
@@ -3278,9 +4475,10 @@ func (x *WatchRequest) GetKeys() []string {
 	return nil
 }
 
+// The value of every key in the first message, then the keys whose values changed.
 type WatchResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Changed keys with unmasked values matching Value(raw=true).
+	// Keys with unmasked values matching Value(raw=true), each key once.
 	Changes       []*ValueChange `protobuf:"bytes,1,rep,name=changes,proto3" json:"changes,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -3288,7 +4486,7 @@ type WatchResponse struct {
 
 func (x *WatchResponse) Reset() {
 	*x = WatchResponse{}
-	mi := &file_icebath_config_v1_config_proto_msgTypes[37]
+	mi := &file_icebath_config_v1_config_proto_msgTypes[48]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3300,7 +4498,7 @@ func (x *WatchResponse) String() string {
 func (*WatchResponse) ProtoMessage() {}
 
 func (x *WatchResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_config_v1_config_proto_msgTypes[37]
+	mi := &file_icebath_config_v1_config_proto_msgTypes[48]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3313,7 +4511,7 @@ func (x *WatchResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WatchResponse.ProtoReflect.Descriptor instead.
 func (*WatchResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_config_v1_config_proto_rawDescGZIP(), []int{37}
+	return file_icebath_config_v1_config_proto_rawDescGZIP(), []int{48}
 }
 
 func (x *WatchResponse) GetChanges() []*ValueChange {
@@ -3323,9 +4521,11 @@ func (x *WatchResponse) GetChanges() []*ValueChange {
 	return nil
 }
 
+// The value of one watched key.
 type ValueChange struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Key   string                 `protobuf:"bytes,1,opt,name=key,proto3" json:"key,omitempty"`
+	// The watched key.
+	Key string `protobuf:"bytes,1,opt,name=key,proto3" json:"key,omitempty"`
 	// True if the key currently has a value.
 	Found bool `protobuf:"varint,2,opt,name=found,proto3" json:"found,omitempty"`
 	// JSON-encoded value.
@@ -3336,7 +4536,7 @@ type ValueChange struct {
 
 func (x *ValueChange) Reset() {
 	*x = ValueChange{}
-	mi := &file_icebath_config_v1_config_proto_msgTypes[38]
+	mi := &file_icebath_config_v1_config_proto_msgTypes[49]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3348,7 +4548,7 @@ func (x *ValueChange) String() string {
 func (*ValueChange) ProtoMessage() {}
 
 func (x *ValueChange) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_config_v1_config_proto_msgTypes[38]
+	mi := &file_icebath_config_v1_config_proto_msgTypes[49]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3361,7 +4561,7 @@ func (x *ValueChange) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ValueChange.ProtoReflect.Descriptor instead.
 func (*ValueChange) Descriptor() ([]byte, []int) {
-	return file_icebath_config_v1_config_proto_rawDescGZIP(), []int{38}
+	return file_icebath_config_v1_config_proto_rawDescGZIP(), []int{49}
 }
 
 func (x *ValueChange) GetKey() string {
@@ -3389,7 +4589,7 @@ var File_icebath_config_v1_config_proto protoreflect.FileDescriptor
 
 const file_icebath_config_v1_config_proto_rawDesc = "" +
 	"\n" +
-	"\x1eicebath/config/v1/config.proto\x12\x11icebath.config.v1\"\xbe\x01\n" +
+	"\x1eicebath/config/v1/config.proto\x12\x11icebath.config.v1\x1a icebath/options/v1/options.proto\"\xb0\x02\n" +
 	"\x06Option\x12\x14\n" +
 	"\x05value\x18\x01 \x01(\tR\x05value\x12\x14\n" +
 	"\x05title\x18\x02 \x01(\tR\x05title\x12 \n" +
@@ -3397,14 +4597,23 @@ const file_icebath_config_v1_config_proto_rawDesc = "" +
 	"\x05group\x18\x04 \x01(\tR\x05group\x12\x14\n" +
 	"\x05badge\x18\x05 \x01(\tR\x05badge\x12\x18\n" +
 	"\acurrent\x18\x06 \x01(\bR\acurrent\x12 \n" +
-	"\vunavailable\x18\a \x01(\bR\vunavailable\"\xa3\x01\n" +
+	"\vunavailable\x18\a \x01(\bR\vunavailable\x127\n" +
+	"\x04sets\x18\b \x03(\v2#.icebath.config.v1.Option.SetsEntryR\x04sets\x1a7\n" +
+	"\tSetsEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"t\n" +
+	"\n" +
+	"ScopeTitle\x12.\n" +
+	"\x05scope\x18\x01 \x01(\x0e2\x18.icebath.config.v1.ScopeR\x05scope\x12\x14\n" +
+	"\x05title\x18\x02 \x01(\tR\x05title\x12 \n" +
+	"\vdescription\x18\x03 \x01(\tR\vdescription\"\xa3\x01\n" +
 	"\x06Domain\x12\x16\n" +
 	"\x06domain\x18\x01 \x01(\tR\x06domain\x12\x18\n" +
 	"\aservice\x18\x02 \x01(\tR\aservice\x12\x12\n" +
 	"\x04rpcs\x18\x03 \x03(\tR\x04rpcs\x12\x1a\n" +
 	"\bresource\x18\x04 \x01(\tR\bresource\x12\x14\n" +
 	"\x05label\x18\x05 \x01(\tR\x05label\x12!\n" +
-	"\fconfig_write\x18\x06 \x01(\bR\vconfigWrite\"\xca\x01\n" +
+	"\fconfig_write\x18\x06 \x01(\bR\vconfigWrite\"\xe2\x01\n" +
 	"\x06Picker\x12\x12\n" +
 	"\x04kind\x18\x01 \x01(\tR\x04kind\x12\x14\n" +
 	"\x05param\x18\x02 \x01(\tR\x05param\x12!\n" +
@@ -3413,8 +4622,8 @@ const file_icebath_config_v1_config_proto_rawDesc = "" +
 	"\n" +
 	"searchable\x18\x05 \x01(\bR\n" +
 	"searchable\x12=\n" +
-	"\blocality\x18\x06 \x01(\x0e2!.icebath.config.v1.PickerLocalityR\blocality\"\xd1\n" +
-	"\n" +
+	"\blocality\x18\x06 \x01(\x0e2!.icebath.config.v1.PickerLocalityR\blocality\x12\x16\n" +
+	"\x06beside\x18\a \x03(\tR\x06beside\"\xb9\v\n" +
 	"\aSetting\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x18\n" +
 	"\asection\x18\x02 \x01(\tR\asection\x12\x14\n" +
@@ -3459,19 +4668,25 @@ const file_icebath_config_v1_config_proto_rawDesc = "" +
 	"\bnullable\x18+ \x01(\bR\bnullable\x12\x1c\n" +
 	"\tunlimited\x18, \x01(\bR\tunlimited\x121\n" +
 	"\x06domain\x18- \x01(\v2\x19.icebath.config.v1.DomainR\x06domain\x121\n" +
-	"\x06picker\x18. \x01(\v2\x19.icebath.config.v1.PickerR\x06picker\x12\x18\n" +
-	"\aclients\x18/ \x03(\tR\aclients\x12.\n" +
-	"\x05scope\x180 \x01(\x0e2\x18.icebath.config.v1.ScopeR\x05scope\"O\n" +
+	"\x06picker\x18. \x01(\v2\x19.icebath.config.v1.PickerR\x06picker\x12.\n" +
+	"\x05scope\x180 \x01(\x0e2\x18.icebath.config.v1.ScopeR\x05scope\x12\x1d\n" +
+	"\n" +
+	"covered_by\x181 \x01(\tR\tcoveredBy\x12\x14\n" +
+	"\x05input\x182 \x01(\tR\x05input\x12\x1b\n" +
+	"\tinput_tag\x183 \x01(\tR\binputTag\x12\x14\n" +
+	"\x05place\x184 \x01(\tR\x05place\x12\x18\n" +
+	"\achanged\x185 \x01(\bR\achanged\"O\n" +
 	"\x04Path\x12/\n" +
 	"\x04kind\x18\x01 \x01(\x0e2\x1b.icebath.config.v1.PathKindR\x04kind\x12\x16\n" +
-	"\x06exists\x18\x02 \x01(\bR\x06exists\"\xc5\x01\n" +
+	"\x06exists\x18\x02 \x01(\bR\x06exists\"\xe8\x01\n" +
 	"\x05Entry\x12\x12\n" +
 	"\x04noun\x18\x01 \x01(\tR\x04noun\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x122\n" +
 	"\x06fields\x18\x03 \x03(\v2\x1a.icebath.config.v1.SettingR\x06fields\x12/\n" +
 	"\x05names\x18\x05 \x03(\v2\x19.icebath.config.v1.OptionR\x05names\x12\x1f\n" +
 	"\vignore_case\x18\x06 \x01(\bR\n" +
-	"ignoreCaseJ\x04\b\x04\x10\x05R\bcapitals\"\xbe\x02\n" +
+	"ignoreCase\x121\n" +
+	"\x06groups\x18\a \x03(\v2\x19.icebath.config.v1.OptionR\x06groups\"\x83\x03\n" +
 	"\aSection\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x16\n" +
 	"\x06parent\x18\x02 \x01(\tR\x06parent\x12\x14\n" +
@@ -3480,19 +4695,21 @@ const file_icebath_config_v1_config_proto_rawDesc = "" +
 	"\x06global\x18\x05 \x01(\bR\x06global\x12\x14\n" +
 	"\x05group\x18\x06 \x01(\tR\x05group\x12\x12\n" +
 	"\x04area\x18\a \x01(\bR\x04area\x12\x12\n" +
-	"\x04into\x18\b \x01(\tR\x04into\x12\x18\n" +
-	"\aclients\x18\t \x03(\tR\aclients\x12.\n" +
+	"\x04into\x18\b \x01(\tR\x04into\x12.\n" +
 	"\x05scope\x18\n" +
 	" \x01(\x0e2\x18.icebath.config.v1.ScopeR\x05scope\x121\n" +
-	"\x06domain\x18\v \x01(\v2\x19.icebath.config.v1.DomainR\x06domain\"-\n" +
+	"\x06domain\x18\v \x01(\v2\x19.icebath.config.v1.DomainR\x06domain\x12\x17\n" +
+	"\aarea_of\x18\f \x01(\tR\x06areaOf\x12\x14\n" +
+	"\x05total\x18\r \x01(\x05R\x05total\x12\x18\n" +
+	"\achanged\x18\x0e \x01(\x05R\achanged\x12\x14\n" +
+	"\x05trail\x18\x0f \x03(\tR\x05trail\"-\n" +
 	"\x05Group\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x14\n" +
-	"\x05title\x18\x02 \x01(\tR\x05title\"m\n" +
+	"\x05title\x18\x02 \x01(\tR\x05title\"U\n" +
 	"\vListRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x12\n" +
 	"\x04bare\x18\x02 \x01(\bR\x04bare\x12\x18\n" +
-	"\aentries\x18\x03 \x01(\bR\aentries\x12\x16\n" +
-	"\x06client\x18\x04 \x01(\tR\x06client\"h\n" +
+	"\aentries\x18\x03 \x01(\bR\aentries\"h\n" +
 	"\x0eOptionsRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x10\n" +
 	"\x03key\x18\x02 \x01(\tR\x03key\x12\x14\n" +
@@ -3504,25 +4721,79 @@ const file_icebath_config_v1_config_proto_rawDesc = "" +
 	"\x04note\x18\x03 \x01(\tR\x04note\x12\x14\n" +
 	"\x05picks\x18\x04 \x01(\tR\x05picks\x12\x14\n" +
 	"\x05multi\x18\x05 \x01(\bR\x05multi\x12=\n" +
-	"\blocality\x18\x06 \x01(\x0e2!.icebath.config.v1.PickerLocalityR\blocality\"\xca\x01\n" +
+	"\blocality\x18\x06 \x01(\x0e2!.icebath.config.v1.PickerLocalityR\blocality\"\x95\x02\n" +
 	"\fListResponse\x126\n" +
 	"\bsections\x18\x01 \x03(\v2\x1a.icebath.config.v1.SectionR\bsections\x126\n" +
 	"\bsettings\x18\x02 \x03(\v2\x1a.icebath.config.v1.SettingR\bsettings\x12\x18\n" +
 	"\aprofile\x18\x03 \x01(\tR\aprofile\x120\n" +
-	"\x06groups\x18\x04 \x03(\v2\x18.icebath.config.v1.GroupR\x06groups\"8\n" +
+	"\x06groups\x18\x04 \x03(\v2\x18.icebath.config.v1.GroupR\x06groups\x12\x12\n" +
+	"\x04mask\x18\x05 \x01(\tR\x04mask\x125\n" +
+	"\x06scopes\x18\x06 \x03(\v2\x1d.icebath.config.v1.ScopeTitleR\x06scopes\"8\n" +
 	"\n" +
 	"GetRequest\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x18\n" +
-	"\aprofile\x18\x02 \x01(\tR\aprofile\"C\n" +
+	"\aprofile\x18\x02 \x01(\tR\aprofile\"W\n" +
 	"\vGetResponse\x124\n" +
-	"\asetting\x18\x01 \x01(\v2\x1a.icebath.config.v1.SettingR\asetting\"N\n" +
+	"\asetting\x18\x01 \x01(\v2\x1a.icebath.config.v1.SettingR\asetting\x12\x12\n" +
+	"\x04mask\x18\x02 \x01(\tR\x04mask\"~\n" +
 	"\n" +
 	"SetRequest\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value\x12\x18\n" +
-	"\aprofile\x18\x03 \x01(\tR\aprofile\"!\n" +
+	"\aprofile\x18\x03 \x01(\tR\aprofile\x12\x10\n" +
+	"\x03tag\x18\x04 \x01(\tR\x03tag\x12\x1c\n" +
+	"\tconsented\x18\x05 \x01(\bR\tconsented\"Y\n" +
 	"\vSetResponse\x12\x12\n" +
-	"\x04note\x18\x01 \x01(\tR\x04note\"L\n" +
+	"\x04note\x18\x01 \x01(\tR\x04note\x126\n" +
+	"\bsettings\x18\x02 \x03(\v2\x1a.icebath.config.v1.SettingR\bsettings\"D\n" +
+	"\bKeyValue\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value\x12\x10\n" +
+	"\x03tag\x18\x03 \x01(\tR\x03tag\"|\n" +
+	"\rSetAllRequest\x12\x18\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\x123\n" +
+	"\x06values\x18\x02 \x03(\v2\x1b.icebath.config.v1.KeyValueR\x06values\x12\x1c\n" +
+	"\tconsented\x18\x03 \x01(\bR\tconsented\"\\\n" +
+	"\x0eSetAllResponse\x12\x12\n" +
+	"\x04note\x18\x01 \x01(\tR\x04note\x126\n" +
+	"\bsettings\x18\x02 \x03(\v2\x1a.icebath.config.v1.SettingR\bsettings\"j\n" +
+	"\rRenameRequest\x12\x18\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x10\n" +
+	"\x03key\x18\x02 \x01(\tR\x03key\x12\x0e\n" +
+	"\x02to\x18\x03 \x01(\tR\x02to\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x04 \x01(\tR\trequestId\"Z\n" +
+	"\x0eRenameResponse\x12\x12\n" +
+	"\x04note\x18\x01 \x01(\tR\x04note\x124\n" +
+	"\asetting\x18\x02 \x01(\v2\x1a.icebath.config.v1.SettingR\asetting\"\xce\x01\n" +
+	"\x0fValidateRequest\x12\x18\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x10\n" +
+	"\x03key\x18\x02 \x01(\tR\x03key\x12\x16\n" +
+	"\x05value\x18\x03 \x01(\tH\x00R\x05value\x12\x14\n" +
+	"\x04text\x18\x04 \x01(\tH\x00R\x04text\x12\x14\n" +
+	"\x04name\x18\x05 \x01(\tH\x00R\x04name\x12\x10\n" +
+	"\x03tag\x18\x06 \x01(\tR\x03tag\x12\x1c\n" +
+	"\tconsented\x18\a \x01(\bR\tconsented\x12\x12\n" +
+	"\x04from\x18\b \x01(\tR\x04fromB\a\n" +
+	"\x05input\"r\n" +
+	"\x10ValidateResponse\x12\x18\n" +
+	"\aproblem\x18\x01 \x01(\tR\aproblem\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value\x12\x14\n" +
+	"\x05shown\x18\x03 \x01(\tR\x05shown\x12\x18\n" +
+	"\arefusal\x18\x04 \x01(\tR\arefusal\"=\n" +
+	"\vFindRequest\x12\x18\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x14\n" +
+	"\x05query\x18\x02 \x01(\tR\x05query\":\n" +
+	"\fFindResponse\x12*\n" +
+	"\x04hits\x18\x01 \x03(\v2\x16.icebath.config.v1.HitR\x04hits\"\xc5\x01\n" +
+	"\x03Hit\x12.\n" +
+	"\x04kind\x18\x01 \x01(\x0e2\x1a.icebath.config.v1.HitKindR\x04kind\x12\x10\n" +
+	"\x03key\x18\x02 \x01(\tR\x03key\x12\x14\n" +
+	"\x05title\x18\x03 \x01(\tR\x05title\x12 \n" +
+	"\vdescription\x18\x04 \x01(\tR\vdescription\x12\x18\n" +
+	"\asection\x18\x05 \x01(\tR\asection\x12\x16\n" +
+	"\x06custom\x18\x06 \x01(\bR\x06custom\x12\x12\n" +
+	"\x04rank\x18\a \x01(\x05R\x04rank\"L\n" +
 	"\fValueRequest\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x18\n" +
 	"\aprofile\x18\x02 \x01(\tR\aprofile\x12\x10\n" +
@@ -3531,22 +4802,26 @@ const file_icebath_config_v1_config_proto_rawDesc = "" +
 	"\x05found\x18\x01 \x01(\bR\x05found\x12\x12\n" +
 	"\x04json\x18\x02 \x01(\tR\x04json\x12\x12\n" +
 	"\x04yaml\x18\x03 \x01(\tR\x04yaml\x12\x12\n" +
-	"\x04note\x18\x04 \x01(\tR\x04note\"N\n" +
+	"\x04note\x18\x04 \x01(\tR\x04note\"~\n" +
 	"\n" +
 	"PutRequest\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value\x12\x18\n" +
-	"\aprofile\x18\x03 \x01(\tR\aprofile\"\x97\x01\n" +
+	"\aprofile\x18\x03 \x01(\tR\aprofile\x12\x1c\n" +
+	"\tconsented\x18\x04 \x01(\bR\tconsented\x12\x10\n" +
+	"\x03tag\x18\x05 \x01(\tR\x03tag\"\x97\x01\n" +
 	"\vPutResponse\x12\x14\n" +
 	"\x05shown\x18\x01 \x01(\tR\x05shown\x12 \n" +
 	"\vdestination\x18\x02 \x01(\tR\vdestination\x12\x10\n" +
 	"\x03key\x18\x03 \x01(\tR\x03key\x12\x10\n" +
 	"\x03env\x18\x04 \x01(\bR\x03env\x12\x18\n" +
 	"\awarning\x18\x05 \x01(\tR\awarning\x12\x12\n" +
-	"\x04note\x18\x06 \x01(\tR\x04note\":\n" +
+	"\x04note\x18\x06 \x01(\tR\x04note\"Y\n" +
 	"\fUnsetRequest\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x18\n" +
-	"\aprofile\x18\x02 \x01(\tR\aprofile\"[\n" +
+	"\aprofile\x18\x02 \x01(\tR\aprofile\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x03 \x01(\tR\trequestId\"[\n" +
 	"\rUnsetResponse\x12\x14\n" +
 	"\x05found\x18\x01 \x01(\bR\x05found\x12 \n" +
 	"\vdestination\x18\x02 \x01(\tR\vdestination\x12\x12\n" +
@@ -3608,16 +4883,22 @@ const file_icebath_config_v1_config_proto_rawDesc = "" +
 	"\aprofile\x18\x02 \x01(\tR\aprofile\":\n" +
 	"\fReadResponse\x12\x12\n" +
 	"\x04text\x18\x01 \x01(\tR\x04text\x12\x16\n" +
-	"\x06exists\x18\x02 \x01(\bR\x06exists\"P\n" +
+	"\x06exists\x18\x02 \x01(\bR\x06exists\"o\n" +
 	"\fWriteRequest\x12\x12\n" +
 	"\x04path\x18\x01 \x01(\tR\x04path\x12\x12\n" +
 	"\x04text\x18\x02 \x01(\tR\x04text\x12\x18\n" +
-	"\aprofile\x18\x03 \x01(\tR\aprofile\")\n" +
+	"\aprofile\x18\x03 \x01(\tR\aprofile\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x04 \x01(\tR\trequestId\"h\n" +
 	"\rWriteResponse\x12\x18\n" +
-	"\aproblem\x18\x01 \x01(\tR\aproblem\";\n" +
+	"\aproblem\x18\x01 \x01(\tR\aproblem\x12\x18\n" +
+	"\achanged\x18\x02 \x01(\x05R\achanged\x12#\n" +
+	"\rchanged_names\x18\x03 \x03(\tR\fchangedNames\"Z\n" +
 	"\vSeedRequest\x12\x12\n" +
 	"\x04path\x18\x01 \x01(\tR\x04path\x12\x18\n" +
-	"\aprofile\x18\x02 \x01(\tR\aprofile\"&\n" +
+	"\aprofile\x18\x02 \x01(\tR\aprofile\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x03 \x01(\tR\trequestId\"&\n" +
 	"\fSeedResponse\x12\x16\n" +
 	"\x06seeded\x18\x01 \x01(\bR\x06seeded\"<\n" +
 	"\fWatchRequest\x12\x18\n" +
@@ -3644,12 +4925,11 @@ const file_icebath_config_v1_config_proto_rawDesc = "" +
 	"\x0eSOURCE_DEFAULT\x10\x01\x12\x0f\n" +
 	"\vSOURCE_FILE\x10\x02\x12\x16\n" +
 	"\x12SOURCE_ENVIRONMENT\x10\x03\x12\x12\n" +
-	"\x0eSOURCE_MANAGED\x10\x04*U\n" +
+	"\x0eSOURCE_MANAGED\x10\x04*C\n" +
 	"\x05Scope\x12\x15\n" +
 	"\x11SCOPE_UNSPECIFIED\x10\x00\x12\x11\n" +
 	"\rSCOPE_PROFILE\x10\x01\x12\x10\n" +
-	"\fSCOPE_GLOBAL\x10\x02\x12\x10\n" +
-	"\fSCOPE_CLIENT\x10\x03*s\n" +
+	"\fSCOPE_GLOBAL\x10\x02*s\n" +
 	"\x0ePickerLocality\x12\x1f\n" +
 	"\x1bPICKER_LOCALITY_UNSPECIFIED\x10\x00\x12\x1a\n" +
 	"\x16PICKER_LOCALITY_SERVER\x10\x01\x12$\n" +
@@ -3663,22 +4943,30 @@ const file_icebath_config_v1_config_proto_rawDesc = "" +
 	"\x11APPLY_UNSPECIFIED\x10\x00\x12\x16\n" +
 	"\x12APPLY_NEXT_MESSAGE\x10\x01\x12\x16\n" +
 	"\x12APPLY_NEW_SESSIONS\x10\x02\x12\x11\n" +
-	"\rAPPLY_RESTART\x10\x032\xa1\b\n" +
-	"\rConfigService\x12G\n" +
-	"\x04List\x12\x1e.icebath.config.v1.ListRequest\x1a\x1f.icebath.config.v1.ListResponse\x12D\n" +
-	"\x03Get\x12\x1d.icebath.config.v1.GetRequest\x1a\x1e.icebath.config.v1.GetResponse\x12D\n" +
-	"\x03Set\x12\x1d.icebath.config.v1.SetRequest\x1a\x1e.icebath.config.v1.SetResponse\x12P\n" +
-	"\aOptions\x12!.icebath.config.v1.OptionsRequest\x1a\".icebath.config.v1.OptionsResponse\x12J\n" +
-	"\x05Value\x12\x1f.icebath.config.v1.ValueRequest\x1a .icebath.config.v1.ValueResponse\x12D\n" +
-	"\x03Put\x12\x1d.icebath.config.v1.PutRequest\x1a\x1e.icebath.config.v1.PutResponse\x12J\n" +
-	"\x05Unset\x12\x1f.icebath.config.v1.UnsetRequest\x1a .icebath.config.v1.UnsetResponse\x12J\n" +
-	"\x05Files\x12\x1f.icebath.config.v1.FilesRequest\x1a .icebath.config.v1.FilesResponse\x12J\n" +
-	"\x05Check\x12\x1f.icebath.config.v1.CheckRequest\x1a .icebath.config.v1.CheckResponse\x12G\n" +
-	"\x04Show\x12\x1e.icebath.config.v1.ShowRequest\x1a\x1f.icebath.config.v1.ShowResponse\x12G\n" +
-	"\x04Read\x12\x1e.icebath.config.v1.ReadRequest\x1a\x1f.icebath.config.v1.ReadResponse\x12J\n" +
-	"\x05Write\x12\x1f.icebath.config.v1.WriteRequest\x1a .icebath.config.v1.WriteResponse\x12G\n" +
-	"\x04Seed\x12\x1e.icebath.config.v1.SeedRequest\x1a\x1f.icebath.config.v1.SeedResponse\x12L\n" +
-	"\x05Watch\x12\x1f.icebath.config.v1.WatchRequest\x1a .icebath.config.v1.WatchResponse0\x01B\xce\x01\n" +
+	"\rAPPLY_RESTART\x10\x03*O\n" +
+	"\aHitKind\x12\x18\n" +
+	"\x14HIT_KIND_UNSPECIFIED\x10\x00\x12\x14\n" +
+	"\x10HIT_KIND_SECTION\x10\x01\x12\x14\n" +
+	"\x10HIT_KIND_SETTING\x10\x022\xd7\v\n" +
+	"\rConfigService\x12L\n" +
+	"\x04List\x12\x1e.icebath.config.v1.ListRequest\x1a\x1f.icebath.config.v1.ListResponse\"\x03\x90\x02\x01\x12I\n" +
+	"\x03Get\x12\x1d.icebath.config.v1.GetRequest\x1a\x1e.icebath.config.v1.GetResponse\"\x03\x90\x02\x01\x12M\n" +
+	"\x03Set\x12\x1d.icebath.config.v1.SetRequest\x1a\x1e.icebath.config.v1.SetResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12V\n" +
+	"\x06SetAll\x12 .icebath.config.v1.SetAllRequest\x1a!.icebath.config.v1.SetAllResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12V\n" +
+	"\x06Rename\x12 .icebath.config.v1.RenameRequest\x1a!.icebath.config.v1.RenameResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12X\n" +
+	"\bValidate\x12\".icebath.config.v1.ValidateRequest\x1a#.icebath.config.v1.ValidateResponse\"\x03\x90\x02\x02\x12L\n" +
+	"\x04Find\x12\x1e.icebath.config.v1.FindRequest\x1a\x1f.icebath.config.v1.FindResponse\"\x03\x90\x02\x01\x12Y\n" +
+	"\aOptions\x12!.icebath.config.v1.OptionsRequest\x1a\".icebath.config.v1.OptionsResponse\"\a\xa0\xbb\x18\x02\x90\x02\x01\x12O\n" +
+	"\x05Value\x12\x1f.icebath.config.v1.ValueRequest\x1a .icebath.config.v1.ValueResponse\"\x03\x90\x02\x01\x12M\n" +
+	"\x03Put\x12\x1d.icebath.config.v1.PutRequest\x1a\x1e.icebath.config.v1.PutResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12S\n" +
+	"\x05Unset\x12\x1f.icebath.config.v1.UnsetRequest\x1a .icebath.config.v1.UnsetResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12O\n" +
+	"\x05Files\x12\x1f.icebath.config.v1.FilesRequest\x1a .icebath.config.v1.FilesResponse\"\x03\x90\x02\x01\x12O\n" +
+	"\x05Check\x12\x1f.icebath.config.v1.CheckRequest\x1a .icebath.config.v1.CheckResponse\"\x03\x90\x02\x01\x12L\n" +
+	"\x04Show\x12\x1e.icebath.config.v1.ShowRequest\x1a\x1f.icebath.config.v1.ShowResponse\"\x03\x90\x02\x01\x12L\n" +
+	"\x04Read\x12\x1e.icebath.config.v1.ReadRequest\x1a\x1f.icebath.config.v1.ReadResponse\"\x03\x90\x02\x01\x12S\n" +
+	"\x05Write\x12\x1f.icebath.config.v1.WriteRequest\x1a .icebath.config.v1.WriteResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12P\n" +
+	"\x04Seed\x12\x1e.icebath.config.v1.SeedRequest\x1a\x1f.icebath.config.v1.SeedResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12Q\n" +
+	"\x05Watch\x12\x1f.icebath.config.v1.WatchRequest\x1a .icebath.config.v1.WatchResponse\"\x03\x90\x02\x010\x01B\xce\x01\n" +
 	"\x15com.icebath.config.v1B\vConfigProtoP\x01ZBgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/config/v1;configv1\xa2\x02\x03ICX\xaa\x02\x11Icebath.Config.V1\xca\x02\x11Icebath\\Config\\V1\xe2\x02\x1dIcebath\\Config\\V1\\GPBMetadata\xea\x02\x13Icebath::Config::V1b\x06proto3"
 
 var (
@@ -3693,117 +4981,148 @@ func file_icebath_config_v1_config_proto_rawDescGZIP() []byte {
 	return file_icebath_config_v1_config_proto_rawDescData
 }
 
-var file_icebath_config_v1_config_proto_enumTypes = make([]protoimpl.EnumInfo, 6)
-var file_icebath_config_v1_config_proto_msgTypes = make([]protoimpl.MessageInfo, 39)
+var file_icebath_config_v1_config_proto_enumTypes = make([]protoimpl.EnumInfo, 7)
+var file_icebath_config_v1_config_proto_msgTypes = make([]protoimpl.MessageInfo, 51)
 var file_icebath_config_v1_config_proto_goTypes = []any{
-	(Kind)(0),               // 0: icebath.config.v1.Kind
-	(Source)(0),             // 1: icebath.config.v1.Source
-	(Scope)(0),              // 2: icebath.config.v1.Scope
-	(PickerLocality)(0),     // 3: icebath.config.v1.PickerLocality
-	(PathKind)(0),           // 4: icebath.config.v1.PathKind
-	(Apply)(0),              // 5: icebath.config.v1.Apply
-	(*Option)(nil),          // 6: icebath.config.v1.Option
-	(*Domain)(nil),          // 7: icebath.config.v1.Domain
-	(*Picker)(nil),          // 8: icebath.config.v1.Picker
-	(*Setting)(nil),         // 9: icebath.config.v1.Setting
-	(*Path)(nil),            // 10: icebath.config.v1.Path
-	(*Entry)(nil),           // 11: icebath.config.v1.Entry
-	(*Section)(nil),         // 12: icebath.config.v1.Section
-	(*Group)(nil),           // 13: icebath.config.v1.Group
-	(*ListRequest)(nil),     // 14: icebath.config.v1.ListRequest
-	(*OptionsRequest)(nil),  // 15: icebath.config.v1.OptionsRequest
-	(*OptionsResponse)(nil), // 16: icebath.config.v1.OptionsResponse
-	(*ListResponse)(nil),    // 17: icebath.config.v1.ListResponse
-	(*GetRequest)(nil),      // 18: icebath.config.v1.GetRequest
-	(*GetResponse)(nil),     // 19: icebath.config.v1.GetResponse
-	(*SetRequest)(nil),      // 20: icebath.config.v1.SetRequest
-	(*SetResponse)(nil),     // 21: icebath.config.v1.SetResponse
-	(*ValueRequest)(nil),    // 22: icebath.config.v1.ValueRequest
-	(*ValueResponse)(nil),   // 23: icebath.config.v1.ValueResponse
-	(*PutRequest)(nil),      // 24: icebath.config.v1.PutRequest
-	(*PutResponse)(nil),     // 25: icebath.config.v1.PutResponse
-	(*UnsetRequest)(nil),    // 26: icebath.config.v1.UnsetRequest
-	(*UnsetResponse)(nil),   // 27: icebath.config.v1.UnsetResponse
-	(*FilesRequest)(nil),    // 28: icebath.config.v1.FilesRequest
-	(*FilesResponse)(nil),   // 29: icebath.config.v1.FilesResponse
-	(*CheckRequest)(nil),    // 30: icebath.config.v1.CheckRequest
-	(*Variable)(nil),        // 31: icebath.config.v1.Variable
-	(*ShowRequest)(nil),     // 32: icebath.config.v1.ShowRequest
-	(*Shown)(nil),           // 33: icebath.config.v1.Shown
-	(*ShowResponse)(nil),    // 34: icebath.config.v1.ShowResponse
-	(*CheckResponse)(nil),   // 35: icebath.config.v1.CheckResponse
-	(*ReadRequest)(nil),     // 36: icebath.config.v1.ReadRequest
-	(*ReadResponse)(nil),    // 37: icebath.config.v1.ReadResponse
-	(*WriteRequest)(nil),    // 38: icebath.config.v1.WriteRequest
-	(*WriteResponse)(nil),   // 39: icebath.config.v1.WriteResponse
-	(*SeedRequest)(nil),     // 40: icebath.config.v1.SeedRequest
-	(*SeedResponse)(nil),    // 41: icebath.config.v1.SeedResponse
-	(*WatchRequest)(nil),    // 42: icebath.config.v1.WatchRequest
-	(*WatchResponse)(nil),   // 43: icebath.config.v1.WatchResponse
-	(*ValueChange)(nil),     // 44: icebath.config.v1.ValueChange
+	(Kind)(0),                // 0: icebath.config.v1.Kind
+	(Source)(0),              // 1: icebath.config.v1.Source
+	(Scope)(0),               // 2: icebath.config.v1.Scope
+	(PickerLocality)(0),      // 3: icebath.config.v1.PickerLocality
+	(PathKind)(0),            // 4: icebath.config.v1.PathKind
+	(Apply)(0),               // 5: icebath.config.v1.Apply
+	(HitKind)(0),             // 6: icebath.config.v1.HitKind
+	(*Option)(nil),           // 7: icebath.config.v1.Option
+	(*ScopeTitle)(nil),       // 8: icebath.config.v1.ScopeTitle
+	(*Domain)(nil),           // 9: icebath.config.v1.Domain
+	(*Picker)(nil),           // 10: icebath.config.v1.Picker
+	(*Setting)(nil),          // 11: icebath.config.v1.Setting
+	(*Path)(nil),             // 12: icebath.config.v1.Path
+	(*Entry)(nil),            // 13: icebath.config.v1.Entry
+	(*Section)(nil),          // 14: icebath.config.v1.Section
+	(*Group)(nil),            // 15: icebath.config.v1.Group
+	(*ListRequest)(nil),      // 16: icebath.config.v1.ListRequest
+	(*OptionsRequest)(nil),   // 17: icebath.config.v1.OptionsRequest
+	(*OptionsResponse)(nil),  // 18: icebath.config.v1.OptionsResponse
+	(*ListResponse)(nil),     // 19: icebath.config.v1.ListResponse
+	(*GetRequest)(nil),       // 20: icebath.config.v1.GetRequest
+	(*GetResponse)(nil),      // 21: icebath.config.v1.GetResponse
+	(*SetRequest)(nil),       // 22: icebath.config.v1.SetRequest
+	(*SetResponse)(nil),      // 23: icebath.config.v1.SetResponse
+	(*KeyValue)(nil),         // 24: icebath.config.v1.KeyValue
+	(*SetAllRequest)(nil),    // 25: icebath.config.v1.SetAllRequest
+	(*SetAllResponse)(nil),   // 26: icebath.config.v1.SetAllResponse
+	(*RenameRequest)(nil),    // 27: icebath.config.v1.RenameRequest
+	(*RenameResponse)(nil),   // 28: icebath.config.v1.RenameResponse
+	(*ValidateRequest)(nil),  // 29: icebath.config.v1.ValidateRequest
+	(*ValidateResponse)(nil), // 30: icebath.config.v1.ValidateResponse
+	(*FindRequest)(nil),      // 31: icebath.config.v1.FindRequest
+	(*FindResponse)(nil),     // 32: icebath.config.v1.FindResponse
+	(*Hit)(nil),              // 33: icebath.config.v1.Hit
+	(*ValueRequest)(nil),     // 34: icebath.config.v1.ValueRequest
+	(*ValueResponse)(nil),    // 35: icebath.config.v1.ValueResponse
+	(*PutRequest)(nil),       // 36: icebath.config.v1.PutRequest
+	(*PutResponse)(nil),      // 37: icebath.config.v1.PutResponse
+	(*UnsetRequest)(nil),     // 38: icebath.config.v1.UnsetRequest
+	(*UnsetResponse)(nil),    // 39: icebath.config.v1.UnsetResponse
+	(*FilesRequest)(nil),     // 40: icebath.config.v1.FilesRequest
+	(*FilesResponse)(nil),    // 41: icebath.config.v1.FilesResponse
+	(*CheckRequest)(nil),     // 42: icebath.config.v1.CheckRequest
+	(*Variable)(nil),         // 43: icebath.config.v1.Variable
+	(*ShowRequest)(nil),      // 44: icebath.config.v1.ShowRequest
+	(*Shown)(nil),            // 45: icebath.config.v1.Shown
+	(*ShowResponse)(nil),     // 46: icebath.config.v1.ShowResponse
+	(*CheckResponse)(nil),    // 47: icebath.config.v1.CheckResponse
+	(*ReadRequest)(nil),      // 48: icebath.config.v1.ReadRequest
+	(*ReadResponse)(nil),     // 49: icebath.config.v1.ReadResponse
+	(*WriteRequest)(nil),     // 50: icebath.config.v1.WriteRequest
+	(*WriteResponse)(nil),    // 51: icebath.config.v1.WriteResponse
+	(*SeedRequest)(nil),      // 52: icebath.config.v1.SeedRequest
+	(*SeedResponse)(nil),     // 53: icebath.config.v1.SeedResponse
+	(*WatchRequest)(nil),     // 54: icebath.config.v1.WatchRequest
+	(*WatchResponse)(nil),    // 55: icebath.config.v1.WatchResponse
+	(*ValueChange)(nil),      // 56: icebath.config.v1.ValueChange
+	nil,                      // 57: icebath.config.v1.Option.SetsEntry
 }
 var file_icebath_config_v1_config_proto_depIdxs = []int32{
-	3,  // 0: icebath.config.v1.Picker.locality:type_name -> icebath.config.v1.PickerLocality
-	0,  // 1: icebath.config.v1.Setting.kind:type_name -> icebath.config.v1.Kind
-	1,  // 2: icebath.config.v1.Setting.source:type_name -> icebath.config.v1.Source
-	6,  // 3: icebath.config.v1.Setting.options:type_name -> icebath.config.v1.Option
-	5,  // 4: icebath.config.v1.Setting.apply:type_name -> icebath.config.v1.Apply
-	11, // 5: icebath.config.v1.Setting.entry:type_name -> icebath.config.v1.Entry
-	6,  // 6: icebath.config.v1.Setting.names:type_name -> icebath.config.v1.Option
-	10, // 7: icebath.config.v1.Setting.path:type_name -> icebath.config.v1.Path
-	7,  // 8: icebath.config.v1.Setting.domain:type_name -> icebath.config.v1.Domain
-	8,  // 9: icebath.config.v1.Setting.picker:type_name -> icebath.config.v1.Picker
-	2,  // 10: icebath.config.v1.Setting.scope:type_name -> icebath.config.v1.Scope
-	4,  // 11: icebath.config.v1.Path.kind:type_name -> icebath.config.v1.PathKind
-	9,  // 12: icebath.config.v1.Entry.fields:type_name -> icebath.config.v1.Setting
-	6,  // 13: icebath.config.v1.Entry.names:type_name -> icebath.config.v1.Option
-	2,  // 14: icebath.config.v1.Section.scope:type_name -> icebath.config.v1.Scope
-	7,  // 15: icebath.config.v1.Section.domain:type_name -> icebath.config.v1.Domain
-	6,  // 16: icebath.config.v1.OptionsResponse.options:type_name -> icebath.config.v1.Option
-	3,  // 17: icebath.config.v1.OptionsResponse.locality:type_name -> icebath.config.v1.PickerLocality
-	12, // 18: icebath.config.v1.ListResponse.sections:type_name -> icebath.config.v1.Section
-	9,  // 19: icebath.config.v1.ListResponse.settings:type_name -> icebath.config.v1.Setting
-	13, // 20: icebath.config.v1.ListResponse.groups:type_name -> icebath.config.v1.Group
-	9,  // 21: icebath.config.v1.GetResponse.setting:type_name -> icebath.config.v1.Setting
-	33, // 22: icebath.config.v1.ShowResponse.keys:type_name -> icebath.config.v1.Shown
-	33, // 23: icebath.config.v1.ShowResponse.platforms:type_name -> icebath.config.v1.Shown
-	33, // 24: icebath.config.v1.ShowResponse.skills:type_name -> icebath.config.v1.Shown
-	31, // 25: icebath.config.v1.CheckResponse.required:type_name -> icebath.config.v1.Variable
-	31, // 26: icebath.config.v1.CheckResponse.optional:type_name -> icebath.config.v1.Variable
-	44, // 27: icebath.config.v1.WatchResponse.changes:type_name -> icebath.config.v1.ValueChange
-	14, // 28: icebath.config.v1.ConfigService.List:input_type -> icebath.config.v1.ListRequest
-	18, // 29: icebath.config.v1.ConfigService.Get:input_type -> icebath.config.v1.GetRequest
-	20, // 30: icebath.config.v1.ConfigService.Set:input_type -> icebath.config.v1.SetRequest
-	15, // 31: icebath.config.v1.ConfigService.Options:input_type -> icebath.config.v1.OptionsRequest
-	22, // 32: icebath.config.v1.ConfigService.Value:input_type -> icebath.config.v1.ValueRequest
-	24, // 33: icebath.config.v1.ConfigService.Put:input_type -> icebath.config.v1.PutRequest
-	26, // 34: icebath.config.v1.ConfigService.Unset:input_type -> icebath.config.v1.UnsetRequest
-	28, // 35: icebath.config.v1.ConfigService.Files:input_type -> icebath.config.v1.FilesRequest
-	30, // 36: icebath.config.v1.ConfigService.Check:input_type -> icebath.config.v1.CheckRequest
-	32, // 37: icebath.config.v1.ConfigService.Show:input_type -> icebath.config.v1.ShowRequest
-	36, // 38: icebath.config.v1.ConfigService.Read:input_type -> icebath.config.v1.ReadRequest
-	38, // 39: icebath.config.v1.ConfigService.Write:input_type -> icebath.config.v1.WriteRequest
-	40, // 40: icebath.config.v1.ConfigService.Seed:input_type -> icebath.config.v1.SeedRequest
-	42, // 41: icebath.config.v1.ConfigService.Watch:input_type -> icebath.config.v1.WatchRequest
-	17, // 42: icebath.config.v1.ConfigService.List:output_type -> icebath.config.v1.ListResponse
-	19, // 43: icebath.config.v1.ConfigService.Get:output_type -> icebath.config.v1.GetResponse
-	21, // 44: icebath.config.v1.ConfigService.Set:output_type -> icebath.config.v1.SetResponse
-	16, // 45: icebath.config.v1.ConfigService.Options:output_type -> icebath.config.v1.OptionsResponse
-	23, // 46: icebath.config.v1.ConfigService.Value:output_type -> icebath.config.v1.ValueResponse
-	25, // 47: icebath.config.v1.ConfigService.Put:output_type -> icebath.config.v1.PutResponse
-	27, // 48: icebath.config.v1.ConfigService.Unset:output_type -> icebath.config.v1.UnsetResponse
-	29, // 49: icebath.config.v1.ConfigService.Files:output_type -> icebath.config.v1.FilesResponse
-	35, // 50: icebath.config.v1.ConfigService.Check:output_type -> icebath.config.v1.CheckResponse
-	34, // 51: icebath.config.v1.ConfigService.Show:output_type -> icebath.config.v1.ShowResponse
-	37, // 52: icebath.config.v1.ConfigService.Read:output_type -> icebath.config.v1.ReadResponse
-	39, // 53: icebath.config.v1.ConfigService.Write:output_type -> icebath.config.v1.WriteResponse
-	41, // 54: icebath.config.v1.ConfigService.Seed:output_type -> icebath.config.v1.SeedResponse
-	43, // 55: icebath.config.v1.ConfigService.Watch:output_type -> icebath.config.v1.WatchResponse
-	42, // [42:56] is the sub-list for method output_type
-	28, // [28:42] is the sub-list for method input_type
-	28, // [28:28] is the sub-list for extension type_name
-	28, // [28:28] is the sub-list for extension extendee
-	0,  // [0:28] is the sub-list for field type_name
+	57, // 0: icebath.config.v1.Option.sets:type_name -> icebath.config.v1.Option.SetsEntry
+	2,  // 1: icebath.config.v1.ScopeTitle.scope:type_name -> icebath.config.v1.Scope
+	3,  // 2: icebath.config.v1.Picker.locality:type_name -> icebath.config.v1.PickerLocality
+	0,  // 3: icebath.config.v1.Setting.kind:type_name -> icebath.config.v1.Kind
+	1,  // 4: icebath.config.v1.Setting.source:type_name -> icebath.config.v1.Source
+	7,  // 5: icebath.config.v1.Setting.options:type_name -> icebath.config.v1.Option
+	5,  // 6: icebath.config.v1.Setting.apply:type_name -> icebath.config.v1.Apply
+	13, // 7: icebath.config.v1.Setting.entry:type_name -> icebath.config.v1.Entry
+	7,  // 8: icebath.config.v1.Setting.names:type_name -> icebath.config.v1.Option
+	12, // 9: icebath.config.v1.Setting.path:type_name -> icebath.config.v1.Path
+	9,  // 10: icebath.config.v1.Setting.domain:type_name -> icebath.config.v1.Domain
+	10, // 11: icebath.config.v1.Setting.picker:type_name -> icebath.config.v1.Picker
+	2,  // 12: icebath.config.v1.Setting.scope:type_name -> icebath.config.v1.Scope
+	4,  // 13: icebath.config.v1.Path.kind:type_name -> icebath.config.v1.PathKind
+	11, // 14: icebath.config.v1.Entry.fields:type_name -> icebath.config.v1.Setting
+	7,  // 15: icebath.config.v1.Entry.names:type_name -> icebath.config.v1.Option
+	7,  // 16: icebath.config.v1.Entry.groups:type_name -> icebath.config.v1.Option
+	2,  // 17: icebath.config.v1.Section.scope:type_name -> icebath.config.v1.Scope
+	9,  // 18: icebath.config.v1.Section.domain:type_name -> icebath.config.v1.Domain
+	7,  // 19: icebath.config.v1.OptionsResponse.options:type_name -> icebath.config.v1.Option
+	3,  // 20: icebath.config.v1.OptionsResponse.locality:type_name -> icebath.config.v1.PickerLocality
+	14, // 21: icebath.config.v1.ListResponse.sections:type_name -> icebath.config.v1.Section
+	11, // 22: icebath.config.v1.ListResponse.settings:type_name -> icebath.config.v1.Setting
+	15, // 23: icebath.config.v1.ListResponse.groups:type_name -> icebath.config.v1.Group
+	8,  // 24: icebath.config.v1.ListResponse.scopes:type_name -> icebath.config.v1.ScopeTitle
+	11, // 25: icebath.config.v1.GetResponse.setting:type_name -> icebath.config.v1.Setting
+	11, // 26: icebath.config.v1.SetResponse.settings:type_name -> icebath.config.v1.Setting
+	24, // 27: icebath.config.v1.SetAllRequest.values:type_name -> icebath.config.v1.KeyValue
+	11, // 28: icebath.config.v1.SetAllResponse.settings:type_name -> icebath.config.v1.Setting
+	11, // 29: icebath.config.v1.RenameResponse.setting:type_name -> icebath.config.v1.Setting
+	33, // 30: icebath.config.v1.FindResponse.hits:type_name -> icebath.config.v1.Hit
+	6,  // 31: icebath.config.v1.Hit.kind:type_name -> icebath.config.v1.HitKind
+	45, // 32: icebath.config.v1.ShowResponse.keys:type_name -> icebath.config.v1.Shown
+	45, // 33: icebath.config.v1.ShowResponse.platforms:type_name -> icebath.config.v1.Shown
+	45, // 34: icebath.config.v1.ShowResponse.skills:type_name -> icebath.config.v1.Shown
+	43, // 35: icebath.config.v1.CheckResponse.required:type_name -> icebath.config.v1.Variable
+	43, // 36: icebath.config.v1.CheckResponse.optional:type_name -> icebath.config.v1.Variable
+	56, // 37: icebath.config.v1.WatchResponse.changes:type_name -> icebath.config.v1.ValueChange
+	16, // 38: icebath.config.v1.ConfigService.List:input_type -> icebath.config.v1.ListRequest
+	20, // 39: icebath.config.v1.ConfigService.Get:input_type -> icebath.config.v1.GetRequest
+	22, // 40: icebath.config.v1.ConfigService.Set:input_type -> icebath.config.v1.SetRequest
+	25, // 41: icebath.config.v1.ConfigService.SetAll:input_type -> icebath.config.v1.SetAllRequest
+	27, // 42: icebath.config.v1.ConfigService.Rename:input_type -> icebath.config.v1.RenameRequest
+	29, // 43: icebath.config.v1.ConfigService.Validate:input_type -> icebath.config.v1.ValidateRequest
+	31, // 44: icebath.config.v1.ConfigService.Find:input_type -> icebath.config.v1.FindRequest
+	17, // 45: icebath.config.v1.ConfigService.Options:input_type -> icebath.config.v1.OptionsRequest
+	34, // 46: icebath.config.v1.ConfigService.Value:input_type -> icebath.config.v1.ValueRequest
+	36, // 47: icebath.config.v1.ConfigService.Put:input_type -> icebath.config.v1.PutRequest
+	38, // 48: icebath.config.v1.ConfigService.Unset:input_type -> icebath.config.v1.UnsetRequest
+	40, // 49: icebath.config.v1.ConfigService.Files:input_type -> icebath.config.v1.FilesRequest
+	42, // 50: icebath.config.v1.ConfigService.Check:input_type -> icebath.config.v1.CheckRequest
+	44, // 51: icebath.config.v1.ConfigService.Show:input_type -> icebath.config.v1.ShowRequest
+	48, // 52: icebath.config.v1.ConfigService.Read:input_type -> icebath.config.v1.ReadRequest
+	50, // 53: icebath.config.v1.ConfigService.Write:input_type -> icebath.config.v1.WriteRequest
+	52, // 54: icebath.config.v1.ConfigService.Seed:input_type -> icebath.config.v1.SeedRequest
+	54, // 55: icebath.config.v1.ConfigService.Watch:input_type -> icebath.config.v1.WatchRequest
+	19, // 56: icebath.config.v1.ConfigService.List:output_type -> icebath.config.v1.ListResponse
+	21, // 57: icebath.config.v1.ConfigService.Get:output_type -> icebath.config.v1.GetResponse
+	23, // 58: icebath.config.v1.ConfigService.Set:output_type -> icebath.config.v1.SetResponse
+	26, // 59: icebath.config.v1.ConfigService.SetAll:output_type -> icebath.config.v1.SetAllResponse
+	28, // 60: icebath.config.v1.ConfigService.Rename:output_type -> icebath.config.v1.RenameResponse
+	30, // 61: icebath.config.v1.ConfigService.Validate:output_type -> icebath.config.v1.ValidateResponse
+	32, // 62: icebath.config.v1.ConfigService.Find:output_type -> icebath.config.v1.FindResponse
+	18, // 63: icebath.config.v1.ConfigService.Options:output_type -> icebath.config.v1.OptionsResponse
+	35, // 64: icebath.config.v1.ConfigService.Value:output_type -> icebath.config.v1.ValueResponse
+	37, // 65: icebath.config.v1.ConfigService.Put:output_type -> icebath.config.v1.PutResponse
+	39, // 66: icebath.config.v1.ConfigService.Unset:output_type -> icebath.config.v1.UnsetResponse
+	41, // 67: icebath.config.v1.ConfigService.Files:output_type -> icebath.config.v1.FilesResponse
+	47, // 68: icebath.config.v1.ConfigService.Check:output_type -> icebath.config.v1.CheckResponse
+	46, // 69: icebath.config.v1.ConfigService.Show:output_type -> icebath.config.v1.ShowResponse
+	49, // 70: icebath.config.v1.ConfigService.Read:output_type -> icebath.config.v1.ReadResponse
+	51, // 71: icebath.config.v1.ConfigService.Write:output_type -> icebath.config.v1.WriteResponse
+	53, // 72: icebath.config.v1.ConfigService.Seed:output_type -> icebath.config.v1.SeedResponse
+	55, // 73: icebath.config.v1.ConfigService.Watch:output_type -> icebath.config.v1.WatchResponse
+	56, // [56:74] is the sub-list for method output_type
+	38, // [38:56] is the sub-list for method input_type
+	38, // [38:38] is the sub-list for extension type_name
+	38, // [38:38] is the sub-list for extension extendee
+	0,  // [0:38] is the sub-list for field type_name
 }
 
 func init() { file_icebath_config_v1_config_proto_init() }
@@ -3811,13 +5130,18 @@ func file_icebath_config_v1_config_proto_init() {
 	if File_icebath_config_v1_config_proto != nil {
 		return
 	}
+	file_icebath_config_v1_config_proto_msgTypes[22].OneofWrappers = []any{
+		(*ValidateRequest_Value)(nil),
+		(*ValidateRequest_Text)(nil),
+		(*ValidateRequest_Name)(nil),
+	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_icebath_config_v1_config_proto_rawDesc), len(file_icebath_config_v1_config_proto_rawDesc)),
-			NumEnums:      6,
-			NumMessages:   39,
+			NumEnums:      7,
+			NumMessages:   51,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

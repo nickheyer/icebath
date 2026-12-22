@@ -6,7 +6,11 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"time"
 )
+
+// BeatEvery is the longest an event stream with Keepalive stays quiet, within the idle timeouts of common proxies.
+const BeatEvery = 15 * time.Second
 
 // Events writes Server-Sent Events (SSE) to an HTTP response until the client disconnects.
 type Events struct {
@@ -14,6 +18,8 @@ type Events struct {
 	w       http.ResponseWriter
 	flusher http.Flusher
 	gone    bool
+	// When the stream last wrote something
+	wrote time.Time
 }
 
 // NewEvents writes SSE response headers with status 200 and returns an Events stream.
@@ -24,7 +30,7 @@ func NewEvents(w http.ResponseWriter) *Events {
 	w.Header().Set("X-Accel-Buffering", "no")
 	w.WriteHeader(http.StatusOK)
 	flusher, _ := w.(http.Flusher)
-	e := &Events{w: w, flusher: flusher}
+	e := &Events{w: w, flusher: flusher, wrote: time.Now()}
 	e.flush()
 	return e
 }
@@ -75,6 +81,46 @@ func (e *Events) Beat() bool {
 	return e.write(": keepalive\n\n")
 }
 
+// Keepalive writes a keepalive comment each time the stream was quiet for every (BeatEvery when every is not positive), until the
+// client disconnects or stop is called. stop returns once no comment can be written any more, so a handler calls it before it returns.
+func (e *Events) Keepalive(every time.Duration) (stop func()) {
+	if every <= 0 {
+		every = BeatEvery
+	}
+	quit, done := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(done)
+		timer := time.NewTimer(every)
+		defer timer.Stop()
+		for {
+			select {
+			case <-quit:
+				return
+			case <-timer.C:
+			}
+			if wait := every - e.quiet(); wait > 0 {
+				timer.Reset(wait)
+				continue
+			}
+			if !e.Beat() {
+				return
+			}
+			timer.Reset(every)
+		}
+	}()
+	return sync.OnceFunc(func() {
+		close(quit)
+		<-done
+	})
+}
+
+// quiet returns how long the stream wrote nothing.
+func (e *Events) quiet() time.Duration {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return time.Since(e.wrote)
+}
+
 func (e *Events) write(text string) bool {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -86,5 +132,6 @@ func (e *Events) write(text string) bool {
 		return false
 	}
 	e.flush()
+	e.wrote = time.Now()
 	return true
 }

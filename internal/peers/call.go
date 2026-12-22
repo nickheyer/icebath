@@ -1,6 +1,7 @@
 package peers
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -16,8 +17,8 @@ import (
 	"time"
 
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
+	"github.com/nickheyer/icebath/v2/pkg/safetext"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
-	"github.com/nickheyer/icebath/v2/pkg/term"
 )
 
 // Default limits for peer HTTP requests.
@@ -48,7 +49,7 @@ type Call struct {
 	Name string
 }
 
-// Failure describes a failed peer HTTP exchange. Remote error text is sanitized with term.SanitizeDisplay before storage.
+// Failure describes a failed peer HTTP exchange. Remote error text is sanitized with safetext.SanitizeDisplay before storage.
 type Failure struct {
 	// Name identifies the peer
 	Name string
@@ -72,7 +73,7 @@ func (f *Failure) Error() string {
 	case f.Timeout:
 		return fmt.Sprintf("%s did not answer in time.", f.Name)
 	case f.Err != nil:
-		return fmt.Sprintf("%s could not be reached: %s", f.Name, strs.Full(term.SanitizeDisplay(httpx.Unaddressed(f.Err).Error())))
+		return fmt.Sprintf("%s could not be reached: %s", f.Name, strs.Full(safetext.SanitizeDisplay(httpx.Unaddressed(f.Err).Error())))
 	}
 	return f.Name + " could not be reached."
 }
@@ -159,7 +160,7 @@ func Exchange(ctx context.Context, base string, call Call, out any) error {
 	}
 	if err := json.Unmarshal(raw, out); err != nil {
 		return &Failure{Name: name, Sent: true, Err: fmt.Errorf("response was not valid JSON: %s",
-			strs.Line(term.SanitizeDisplay(string(raw))))}
+			strs.Line(safetext.SanitizeDisplay(string(raw))))}
 	}
 	return nil
 }
@@ -169,22 +170,22 @@ func refusal(name string, answer *http.Response, raw []byte) *Failure {
 	failure := &Failure{Name: name, Status: answer.StatusCode, Sent: true}
 	if answer.StatusCode >= 300 && answer.StatusCode < 400 {
 		failure.Message = fmt.Sprintf("Peer redirects to %s. Configure that URL directly.",
-			strs.Filled(strs.Line(term.SanitizeDisplay(answer.Header.Get("Location"))), "another address"))
+			strs.Filled(strs.Line(safetext.SanitizeDisplay(answer.Header.Get("Location"))), "another address"))
 		return failure
 	}
 	var body map[string]any
 	if json.Unmarshal(raw, &body) == nil {
-		failure.Message = strings.TrimSpace(term.SanitizeDisplay(httpx.Message(body)))
+		failure.Message = strings.TrimSpace(safetext.SanitizeDisplay(httpx.Message(body)))
 		if inner, ok := body["error"].(map[string]any); ok {
 			failure.Code, _ = inner["code"].(string)
 		}
 		if failure.Code == "" {
 			failure.Code, _ = body["code"].(string)
 		}
-		failure.Code = strs.Line(term.SanitizeDisplay(failure.Code))
+		failure.Code = strs.Line(safetext.SanitizeDisplay(failure.Code))
 	}
 	if text := strings.TrimSpace(string(raw)); failure.Message == "" && text != "" && !strings.HasPrefix(text, "<") {
-		failure.Message = strs.Line(term.SanitizeDisplay(text))
+		failure.Message = strs.Line(safetext.SanitizeDisplay(text))
 	}
 	return failure
 }
@@ -204,4 +205,57 @@ func (t Target) Call(ctx context.Context, call Call, out any) error {
 	call.Env = t.cfg.Getenv
 	call.Name = "Peer " + t.String()
 	return Exchange(ctx, t.Base, call, out)
+}
+
+// events follows the server-sent events at path of the target peer until the stream ends, ctx ends or the connection fails, and calls
+// each for every event. It resumes after the event whose ID last holds, and keeps the ID of every event it reads there. A stream that
+// ends, or one ctx ended, returns nil.
+func (t Target) events(ctx context.Context, path string, last *string, each func()) error {
+	name := "Peer " + t.String()
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(t.Base, "/")+path, nil)
+	if err != nil {
+		return &Failure{Name: name, Err: err}
+	}
+	request.Header.Set("Accept", "text/event-stream")
+	request.Header.Set("User-Agent", "icebath-peers")
+	request.Header.Set("Authorization", "Bearer "+t.key)
+	if seen := strings.TrimSpace(*last); seen != "" && !strings.ContainsAny(seen, "\r\n") {
+		request.Header.Set("Last-Event-ID", seen)
+	}
+	client := &http.Client{Transport: httpx.Transport(t.cfg.Getenv), CheckRedirect: func(*http.Request, []*http.Request) error {
+		return http.ErrUseLastResponse
+	}}
+	answer, err := client.Do(request)
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil
+		}
+		return &Failure{Name: name, Timeout: timedOut(err), Err: err}
+	}
+	defer answer.Body.Close()
+	if answer.StatusCode < 200 || answer.StatusCode >= 300 {
+		raw, _ := io.ReadAll(io.LimitReader(answer.Body, refusalLimit))
+		return refusal(name, answer, raw)
+	}
+	lines := bufio.NewScanner(answer.Body)
+	lines.Buffer(make([]byte, 0, 64<<10), answerLimit)
+	data := false
+	for lines.Scan() {
+		line := lines.Text()
+		switch {
+		case line == "":
+			if data {
+				each()
+			}
+			data = false
+		case strings.HasPrefix(line, "id:"):
+			*last = strings.TrimSpace(strings.TrimPrefix(line, "id:"))
+		case strings.HasPrefix(line, "data:"):
+			data = true
+		}
+	}
+	if err := lines.Err(); err != nil && ctx.Err() == nil {
+		return &Failure{Name: name, Sent: true, Timeout: timedOut(err), Err: err}
+	}
+	return nil
 }

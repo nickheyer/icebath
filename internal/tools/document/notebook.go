@@ -7,8 +7,8 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/nickheyer/icebath/v2/pkg/safetext"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
-	"github.com/nickheyer/icebath/v2/pkg/term"
 )
 
 // maxOutputChars caps rendered output characters per code cell.
@@ -202,7 +202,7 @@ func richOutput(data *node) string {
 
 // cleanStream strips ANSI escapes and retains only the final carriage-return overwrite per line.
 func cleanStream(text string) string {
-	lines := strings.Split(strings.ReplaceAll(term.StripANSI(text), "\r\n", "\n"), "\n")
+	lines := strings.Split(strings.ReplaceAll(safetext.StripANSI(text), "\r\n", "\n"), "\n")
 	for i, line := range lines {
 		last := ""
 		for _, frame := range strings.Split(line, "\r") {

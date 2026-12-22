@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 
@@ -69,7 +70,11 @@ func (s *service) Options(ctx context.Context, request *configv1.OptionsRequest)
 			options, response.Note = merged(options, result.Options), result.Note
 		}
 	}
-	response.Options = matching(marked(choices(options), now), request.GetQuery())
+	offered, err := choices(options)
+	if err != nil {
+		return nil, err
+	}
+	response.Options = matching(marked(offered, now), request.GetQuery())
 	return response, nil
 }
 
@@ -146,7 +151,7 @@ func titled(l *lang.Language, options []config.PickerOption, id string) {
 }
 
 // choices converts picker choices to messages, keeping the first of any value listed twice and titling an untitled choice by its value.
-func choices(options []config.PickerOption) []*configv1.Option {
+func choices(options []config.PickerOption) ([]*configv1.Option, error) {
 	out := make([]*configv1.Option, 0, len(options))
 	seen := make(map[string]bool, len(options))
 	for _, option := range options {
@@ -154,6 +159,10 @@ func choices(options []config.PickerOption) []*configv1.Option {
 			continue
 		}
 		seen[option.Value] = true
+		sets, err := setsOf(option.Sets)
+		if err != nil {
+			return nil, server.Refuse(connect.CodeInternal, err)
+		}
 		out = append(out, &configv1.Option{
 			Value:       option.Value,
 			Title:       cmp.Or(option.Title, option.Value),
@@ -161,9 +170,10 @@ func choices(options []config.PickerOption) []*configv1.Option {
 			Group:       option.Group,
 			Badge:       option.Badge,
 			Unavailable: option.Unavailable,
+			Sets:        sets,
 		})
 	}
-	return out
+	return out, nil
 }
 
 // held is what a setting holds at the moment a picker opens.
@@ -251,4 +261,26 @@ func matching(options []*configv1.Option, query string) []*configv1.Option {
 			option.GetBadge()}, "\n"))
 		return slices.ContainsFunc(words, func(word string) bool { return !strings.Contains(within, word) })
 	})
+}
+
+// setsOf writes the values a choice sets beside its own setting as single-line YAML, the form Set and SetAll take, each as Setting.value
+// writes a value.
+func setsOf(values map[string]any) (map[string]string, error) {
+	if len(values) == 0 {
+		return nil, nil
+	}
+	out := make(map[string]string, len(values))
+	for key, value := range values {
+		if value == nil {
+			out[key] = "null"
+			continue
+		}
+		text, err := encode(value)
+		if err != nil {
+			return nil, fmt.Errorf("The value a choice sets for %s cannot be written as a setting value (%v), so the picker cannot list its "+
+				"choices.", key, err)
+		}
+		out[key] = text
+	}
+	return out, nil
 }

@@ -24,7 +24,7 @@ import (
 // look is the polling interval when waiting for target processes to exit.
 const look = 200 * time.Millisecond
 
-// head is the max byte prefix read when inspecting launcher or completion scripts.
+// head is the max byte prefix read when inspecting launcher scripts.
 const head = 16384
 
 type left struct {
@@ -34,7 +34,7 @@ type left struct {
 	presence *install.Presence
 }
 
-// Others handles stopping other icebath terminals and servers during an uninstall.
+// Others handles stopping other icebath servers, and the servers of programs with an embedded icebath server, during an uninstall.
 type Others struct {
 	left *left
 }
@@ -60,7 +60,6 @@ func (l *left) Leftovers(ctx context.Context, cfg *config.Config) []uninstall.Le
 	out = append(out, launchers(in)...)
 	out = append(out, shellLines(in)...)
 	out = append(out, environment(cfg, in)...)
-	out = append(out, completions(in)...)
 	out = append(out, library()...)
 	out = append(out, records(ctx, cfg)...)
 	return out
@@ -92,14 +91,15 @@ func (*left) Told(scope uninstall.Scope) []string {
 	if !scope.Takes(uninstall.Program, "") || !install.Current().Owned() {
 		return nil
 	}
-	fresh := "Open a new terminal or run exec $SHELL to refresh your shell's PATH."
+	fresh := "Start a new shell, or run exec $SHELL in this one, to refresh its PATH."
 	if runtime.GOOS == "windows" {
-		fresh = "Open a new terminal to load the updated PATH."
+		fresh = "Start a new shell to load the updated PATH."
 	}
 	return []string{"To install icebath again, run " + install.Installer() + ".", fresh}
 }
 
-// spared reports whether p is the caller window that initiated the uninstall.
+// spared reports whether p is the process of the client that asked for the uninstall, which the uninstall leaves running so it can
+// report the result.
 func spared(p install.Process, asker uninstall.Asker) bool {
 	return asker.Pid > 0 && p.PID == asker.Pid && (asker.Start == 0 || p.Start == asker.Start)
 }
@@ -138,9 +138,9 @@ func (l *left) processes(ctx context.Context, cfg *config.Config) []uninstall.Le
 	group := &ending{}
 	var out []uninstall.Leftover
 	for _, p := range going {
-		title := "icebath terminal"
-		if p.Purpose == install.Server {
-			title = "icebath server"
+		title := "icebath server"
+		if p.Purpose == install.Embedded {
+			title = "program with an embedded icebath server"
 		}
 		out = append(out, uninstall.Leftover{Title: title, Where: strconv.Itoa(p.PID), Part: parts[p.PID], Runs: true,
 			Remove: func(ctx context.Context) error {
@@ -170,7 +170,7 @@ func (l *left) end(ctx context.Context, cfg *config.Config, processes []install.
 		if err == nil {
 			defer asked.Close()
 			asked.Wait(ctx)
-			asked.Go("icebath was uninstalled from this computer, so this window closed.")
+			asked.Go("icebath was uninstalled from this computer, so this icebath server stopped.")
 			for deadline := time.Now().Add(wait); time.Now().Before(deadline) && len(asked.Gone()) < len(asked.Processes()); {
 				time.Sleep(look)
 			}
@@ -179,6 +179,11 @@ func (l *left) end(ctx context.Context, cfg *config.Config, processes []install.
 	stuck := map[int]bool{}
 	for _, p := range processes {
 		if !p.Live() {
+			continue
+		}
+		if p.Purpose == install.Embedded {
+			// A program that runs an icebath server in its own process was asked to stop that server and is never ended from here.
+			stuck[p.PID] = true
 			continue
 		}
 		l.terminal.Terminate(cfg, p.PID, p.Start, true)
@@ -313,8 +318,8 @@ func shellLines(in install.Install) []uninstall.Leftover {
 	return out
 }
 
-// holdsOnlyIcebath reports whether every file in dir will be removed by uninstall, making it safe to strip dir from PATH. The shell
-// commands counted as icebath's are all those that open a profile in cfg's data folder, which are the ones uninstall removes.
+// holdsOnlyIcebath reports whether every file in dir will be removed by uninstall, making it safe to strip dir from PATH. The launchers
+// counted as icebath's are all those that start the server of a profile in cfg's settings folder, which are the ones uninstall removes.
 func holdsOnlyIcebath(dir string, cfg *config.Config, in install.Install) bool {
 	entries, err := os.ReadDir(dir)
 	if err != nil || len(entries) == 0 {
@@ -388,60 +393,6 @@ func variable(name string, part uninstall.Part) uninstall.Leftover {
 		_, err := install.RemoveUserVar(name)
 		return err
 	}}
-}
-
-// completionMarks identifies icebath shell completion scripts across bash, zsh, fish, and PowerShell.
-var completionMarks = []string{"__start_icebath", "#compdef icebath", "complete -c icebath", "Register-ArgumentCompleter -CommandName 'icebath'",
-	"Register-ArgumentCompleter -Native -CommandName 'icebath'"}
-
-// completions returns shell completion script files created for icebath.
-func completions(in install.Install) []uninstall.Leftover {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return nil
-	}
-	data := os.Getenv("XDG_DATA_HOME")
-	if !filepath.IsAbs(data) {
-		data = filepath.Join(home, ".local", "share")
-	}
-	candidates := slices.Clone(in.Stamp.Completions)
-	for _, c := range install.Completions(home) {
-		candidates = append(candidates, c.Path)
-	}
-	candidates = append(candidates, filepath.Join(data, "bash-completion", "completions", "icebath"),
-		filepath.Join(home, ".bash_completion.d", "icebath"), filepath.Join(home, ".zfunc", "_icebath"),
-		filepath.Join(home, ".oh-my-zsh", "completions", "_icebath"), filepath.Join(home, ".config", "fish", "completions", "icebath.fish"),
-		filepath.Join(data, "fish", "vendor_completions.d", "icebath.fish"))
-	if in.Owned() {
-		candidates = append(candidates, "/etc/bash_completion.d/icebath", "/usr/local/etc/bash_completion.d/icebath",
-			"/opt/homebrew/etc/bash_completion.d/icebath", "/usr/local/share/zsh/site-functions/_icebath",
-			"/opt/homebrew/share/zsh/site-functions/_icebath", "/usr/share/fish/vendor_completions.d/icebath.fish")
-	}
-	var out []uninstall.Leftover
-	seen := map[string]bool{}
-	for _, path := range candidates {
-		if seen[path] || !fsx.IsFile(path) {
-			continue
-		}
-		seen[path] = true
-		if slices.Contains(in.Stamp.Completions, path) || completion(path) {
-			out = append(out, uninstall.Leftover{Title: "Shell completion", Where: path, Part: uninstall.Program, Paths: []string{path}})
-		}
-	}
-	return out
-}
-
-// completion reports whether path contains an icebath shell completion script.
-func completion(path string) bool {
-	f, err := os.Open(path)
-	if err != nil {
-		return false
-	}
-	defer f.Close()
-	buf := make([]byte, head)
-	n, _ := f.Read(buf)
-	text := string(buf[:n])
-	return slices.ContainsFunc(completionMarks, func(mark string) bool { return strings.Contains(text, mark) })
 }
 
 // library returns macOS ~/Library entries created for icebath (excluding the settings and cache directories).

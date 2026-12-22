@@ -48,11 +48,11 @@ func Register(cfg *config.Config) {
 						Resource: Name,
 						Label:    "Secrets",
 					}},
-				{Key: AutoInstall, Title: "Autoinstall", About: "Install the bws CLI if missing.", Default: true, Advanced: true},
+				{Key: AutoInstall, Title: "Autoinstall", About: "Install the bws program if missing.", Default: true, Advanced: true},
 				{Key: CacheTTL, Title: "Cache duration", About: "How long to cache Bitwarden secrets.", Default: 5 * time.Minute,
 					Min: config.Bound(0), Advanced: true},
 				{Key: Timeout, Title: "Timeout", About: "Maximum time to fetch secrets before continuing without them.", Default: 2 * time.Minute,
-					Min: config.Bound(time.Second), DefaultBelow: true, Advanced: true},
+					Min: config.Bound(time.Second), Advanced: true},
 			},
 		},
 		{
@@ -76,7 +76,7 @@ func Register(cfg *config.Config) {
 			About:  "Website accounts from your Bitwarden vault",
 			Order:  20,
 			Settings: []config.Setting{
-				{Key: VaultEnabled, Title: "Accounts", About: "Use Bitwarden accounts for autofill. Requires the bw CLI.",
+				{Key: VaultEnabled, Title: "Accounts", About: "Use Bitwarden accounts for autofill. Requires the bw program.",
 					Default: true, Custom: true, Domain: &config.Domain{
 						Domain:   "vault",
 						Service:  vaultv1connect.VaultServiceName,

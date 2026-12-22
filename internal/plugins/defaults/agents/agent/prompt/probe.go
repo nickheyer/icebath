@@ -126,7 +126,7 @@ func (p *probe) line(ctx context.Context, env *prompt.Env, vars map[string]strin
 		p.late = true
 		p.mu.Unlock()
 		if first {
-			env.Notify("Python toolchain probe timed out; starting without it.")
+			env.Notify("The Python toolchain probe timed out, so the session starts without it.")
 		}
 	case <-ctx.Done():
 	}

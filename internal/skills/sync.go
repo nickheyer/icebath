@@ -496,7 +496,8 @@ func (s *Scope) follow(result *Synced, manifest map[string]string, index map[str
 			continue
 		}
 		if !w.pristine(dir, origin) {
-			result.problem("%s moved to %s, but your edited copy in %s stays in place and is not updated. Reset it in /skills to move to the new location.", name, destRel, rel)
+			result.problem("%s moved to %s, but your edited copy in %s stays in place and is not updated. /skills reset %s --restore puts "+
+				"the shipped copy at the new location.", name, destRel, rel, name)
 			continue
 		}
 		err := move(dir, dest)
@@ -546,7 +547,8 @@ func (s *Scope) install(result *Synced, manifest map[string]string, p packaged, 
 		if w.hashed(dest) == digest {
 			manifest[p.name] = digest
 		} else {
-			result.problem("%s is a new built-in skill, but you already have a skill with that name, so yours stays. Reset it in /skills to use the built-in skill instead.", p.name)
+			result.problem("%s is a new built-in skill, but you already have a skill with that name, so yours stays. /skills reset %s "+
+				"--restore replaces yours with the built-in skill.", p.name, p.name)
 		}
 		return nil
 	}
@@ -1172,12 +1174,12 @@ func (s *Scope) Reset(ctx context.Context, name string, restore bool) (string, *
 	_, tracked := manifest[name]
 	p, shipped := s.seeded(name)
 	if !tracked && !shipped {
-		return "", nil, fmt.Errorf("%s is not a built-in skill. Manage hub skills in /skills.", name)
+		return "", nil, fmt.Errorf("%s is not a built-in skill. /skills update and /skills uninstall manage hub skills.", name)
 	}
 	deleted := false
 	if restore {
 		if !shipped {
-			return "", nil, fmt.Errorf("%s is no longer a built-in skill; kept existing copy.", name)
+			return "", nil, fmt.Errorf("%s is no longer a built-in skill, so its copy stays unchanged.", name)
 		}
 		dest := filepath.Join(s.Dir(), filepath.FromSlash(p.dir))
 		if deleted = fsx.Exists(dest); deleted {
@@ -1236,7 +1238,7 @@ func (s *Scope) Ensure(ctx context.Context, name string) (Ensured, error) {
 		return Ensured{}, fmt.Errorf("Unknown built-in skill: %s.", name)
 	}
 	if s.HubInstalled(name) {
-		return Ensured{Action: "hub_shadowed", Message: fmt.Sprintf("%s is a built-in skill, but a hub skill with the same name shadows it. Remove the hub skill in /skills to restore the built-in version.", name)}, nil
+		return Ensured{Action: "hub_shadowed", Message: fmt.Sprintf("%s is a built-in skill, but a hub skill with the same name shadows it. Remove the hub skill with /skills uninstall %s to restore the built-in version.", name, name)}, nil
 	}
 	dest := filepath.Join(s.Dir(), filepath.FromSlash(p.dir))
 	skillMD := filepath.Join(dest, "SKILL.md")

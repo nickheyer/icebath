@@ -206,7 +206,7 @@ func (a *applier) set(report *SourceReport, spec Spec, override bool, name, valu
 			a.report.ConflictNames = append(a.report.ConflictNames, name)
 		}
 		a.report.Conflicts = append(a.report.Conflicts, fmt.Sprintf("%s and %s both have %s, and %s comes first, so its value is used. Remove the "+
-			"variable from one store, or put the other first in Order in /secrets.", a.label(owner), spec.Label, name, a.label(owner)))
+			"variable from one store, or put the other first with /secrets order %s.", a.label(owner), spec.Label, name, a.label(owner), spec.Name))
 		return false
 	}
 	// Treat an unresolved store reference (such as op:// in .env) as unset so the store can supply its value.

@@ -7,6 +7,7 @@
 package migratev1
 
 import (
+	_ "github.com/nickheyer/icebath/v2/pkg/gen/icebath/options/v1"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	timestamppb "google.golang.org/protobuf/types/known/timestamppb"
@@ -21,6 +22,66 @@ const (
 	// Verify that runtime/protoimpl is sufficiently up-to-date.
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
+
+// Edit a person makes to the plan of an import.
+type EditKind int32
+
+const (
+	EditKind_EDIT_KIND_UNSPECIFIED EditKind = 0
+	// Takes the item named by key into the import, or leaves it out when it comes. An item that conflicts with the profile while it
+	// keeps the profile's value takes the first resolution it offers, or replace when it offers none. An item that holds a secret turns
+	// keys on. A refused item, and one the profile already holds as the source has it, cannot be taken.
+	EditKind_EDIT_KIND_TAKE EditKind = 1
+	// Moves the item named by key to the resolution settle names, or, when settle is empty, to the next of keep and the resolutions it
+	// offers. Keep leaves the item out and every other resolution takes it. An item with no conflict cannot be settled.
+	EditKind_EDIT_KIND_SETTLE EditKind = 2
+	// Turns the option named by option, or the option of the item named by key when option is empty, off when the import takes it and on
+	// when it does not, and drops the choices made for the items of that option.
+	EditKind_EDIT_KIND_PART EditKind = 3
+)
+
+// Enum value maps for EditKind.
+var (
+	EditKind_name = map[int32]string{
+		0: "EDIT_KIND_UNSPECIFIED",
+		1: "EDIT_KIND_TAKE",
+		2: "EDIT_KIND_SETTLE",
+		3: "EDIT_KIND_PART",
+	}
+	EditKind_value = map[string]int32{
+		"EDIT_KIND_UNSPECIFIED": 0,
+		"EDIT_KIND_TAKE":        1,
+		"EDIT_KIND_SETTLE":      2,
+		"EDIT_KIND_PART":        3,
+	}
+)
+
+func (x EditKind) Enum() *EditKind {
+	p := new(EditKind)
+	*p = x
+	return p
+}
+
+func (x EditKind) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (EditKind) Descriptor() protoreflect.EnumDescriptor {
+	return file_icebath_migrate_v1_migrate_proto_enumTypes[0].Descriptor()
+}
+
+func (EditKind) Type() protoreflect.EnumType {
+	return &file_icebath_migrate_v1_migrate_proto_enumTypes[0]
+}
+
+func (x EditKind) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use EditKind.Descriptor instead.
+func (EditKind) EnumDescriptor() ([]byte, []int) {
+	return file_icebath_migrate_v1_migrate_proto_rawDescGZIP(), []int{0}
+}
 
 // Conflict status of an import item relative to the target profile.
 type State int32
@@ -66,11 +127,11 @@ func (x State) String() string {
 }
 
 func (State) Descriptor() protoreflect.EnumDescriptor {
-	return file_icebath_migrate_v1_migrate_proto_enumTypes[0].Descriptor()
+	return file_icebath_migrate_v1_migrate_proto_enumTypes[1].Descriptor()
 }
 
 func (State) Type() protoreflect.EnumType {
-	return &file_icebath_migrate_v1_migrate_proto_enumTypes[0]
+	return &file_icebath_migrate_v1_migrate_proto_enumTypes[1]
 }
 
 func (x State) Number() protoreflect.EnumNumber {
@@ -79,7 +140,7 @@ func (x State) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use State.Descriptor instead.
 func (State) EnumDescriptor() ([]byte, []int) {
-	return file_icebath_migrate_v1_migrate_proto_rawDescGZIP(), []int{0}
+	return file_icebath_migrate_v1_migrate_proto_rawDescGZIP(), []int{1}
 }
 
 // Drift status relative to an earlier import of the same source.
@@ -127,11 +188,11 @@ func (x Again) String() string {
 }
 
 func (Again) Descriptor() protoreflect.EnumDescriptor {
-	return file_icebath_migrate_v1_migrate_proto_enumTypes[1].Descriptor()
+	return file_icebath_migrate_v1_migrate_proto_enumTypes[2].Descriptor()
 }
 
 func (Again) Type() protoreflect.EnumType {
-	return &file_icebath_migrate_v1_migrate_proto_enumTypes[1]
+	return &file_icebath_migrate_v1_migrate_proto_enumTypes[2]
 }
 
 func (x Again) Number() protoreflect.EnumNumber {
@@ -140,8 +201,328 @@ func (x Again) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use Again.Descriptor instead.
 func (Again) EnumDescriptor() ([]byte, []int) {
+	return file_icebath_migrate_v1_migrate_proto_rawDescGZIP(), []int{2}
+}
+
+// One edit to an import's plan, made to the Ask the client keeps.
+type EditRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile name. Empty names the window's profile, else the server's active profile.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// The Ask to edit, as the client holds it.
+	Ask *Ask `protobuf:"bytes,2,opt,name=ask,proto3" json:"ask,omitempty"`
+	// Key of the plan item the edit is for (Item.key).
+	Key string `protobuf:"bytes,3,opt,name=key,proto3" json:"key,omitempty"`
+	// The kind of edit.
+	Kind EditKind `protobuf:"varint,4,opt,name=kind,proto3,enum=icebath.migrate.v1.EditKind" json:"kind,omitempty"`
+	// Option the edit turns on or off (Option.id), for EDIT_KIND_PART.
+	Option string `protobuf:"bytes,5,opt,name=option,proto3" json:"option,omitempty"`
+	// Resolution to give the item with EDIT_KIND_SETTLE: "keep" or one of Item.settles. Empty moves to the next one.
+	Settle        string `protobuf:"bytes,6,opt,name=settle,proto3" json:"settle,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *EditRequest) Reset() {
+	*x = EditRequest{}
+	mi := &file_icebath_migrate_v1_migrate_proto_msgTypes[0]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *EditRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*EditRequest) ProtoMessage() {}
+
+func (x *EditRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_migrate_v1_migrate_proto_msgTypes[0]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use EditRequest.ProtoReflect.Descriptor instead.
+func (*EditRequest) Descriptor() ([]byte, []int) {
+	return file_icebath_migrate_v1_migrate_proto_rawDescGZIP(), []int{0}
+}
+
+func (x *EditRequest) GetProfile() string {
+	if x != nil {
+		return x.Profile
+	}
+	return ""
+}
+
+func (x *EditRequest) GetAsk() *Ask {
+	if x != nil {
+		return x.Ask
+	}
+	return nil
+}
+
+func (x *EditRequest) GetKey() string {
+	if x != nil {
+		return x.Key
+	}
+	return ""
+}
+
+func (x *EditRequest) GetKind() EditKind {
+	if x != nil {
+		return x.Kind
+	}
+	return EditKind_EDIT_KIND_UNSPECIFIED
+}
+
+func (x *EditRequest) GetOption() string {
+	if x != nil {
+		return x.Option
+	}
+	return ""
+}
+
+func (x *EditRequest) GetSettle() string {
+	if x != nil {
+		return x.Settle
+	}
+	return ""
+}
+
+// The Ask after an edit, the plan it makes, and what the edit changed.
+type EditResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The edited Ask, which the client keeps and sends with its next Edit, Plan or Apply.
+	Ask *Ask `protobuf:"bytes,1,opt,name=ask,proto3" json:"ask,omitempty"`
+	// The plan the edited Ask makes.
+	Plan *PlanResponse `protobuf:"bytes,2,opt,name=plan,proto3" json:"plan,omitempty"`
+	// What the edit changed, in a sentence or two.
+	Said          string `protobuf:"bytes,3,opt,name=said,proto3" json:"said,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *EditResponse) Reset() {
+	*x = EditResponse{}
+	mi := &file_icebath_migrate_v1_migrate_proto_msgTypes[1]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *EditResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*EditResponse) ProtoMessage() {}
+
+func (x *EditResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_migrate_v1_migrate_proto_msgTypes[1]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use EditResponse.ProtoReflect.Descriptor instead.
+func (*EditResponse) Descriptor() ([]byte, []int) {
 	return file_icebath_migrate_v1_migrate_proto_rawDescGZIP(), []int{1}
 }
+
+func (x *EditResponse) GetAsk() *Ask {
+	if x != nil {
+		return x.Ask
+	}
+	return nil
+}
+
+func (x *EditResponse) GetPlan() *PlanResponse {
+	if x != nil {
+		return x.Plan
+	}
+	return nil
+}
+
+func (x *EditResponse) GetSaid() string {
+	if x != nil {
+		return x.Said
+	}
+	return ""
+}
+
+// Asks Watch for a profile's import record.
+type WatchRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile name. Empty names the window's profile, else the server's active profile.
+	Profile       string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *WatchRequest) Reset() {
+	*x = WatchRequest{}
+	mi := &file_icebath_migrate_v1_migrate_proto_msgTypes[2]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *WatchRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*WatchRequest) ProtoMessage() {}
+
+func (x *WatchRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_migrate_v1_migrate_proto_msgTypes[2]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use WatchRequest.ProtoReflect.Descriptor instead.
+func (*WatchRequest) Descriptor() ([]byte, []int) {
+	return file_icebath_migrate_v1_migrate_proto_rawDescGZIP(), []int{2}
+}
+
+func (x *WatchRequest) GetProfile() string {
+	if x != nil {
+		return x.Profile
+	}
+	return ""
+}
+
+// A message a Watch stream sends.
+type WatchResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Types that are valid to be assigned to Event:
+	//
+	//	*WatchResponse_Imported
+	//	*WatchResponse_Listed
+	//	*WatchResponse_Cleaned
+	//	*WatchResponse_Removed
+	Event         isWatchResponse_Event `protobuf_oneof:"event"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *WatchResponse) Reset() {
+	*x = WatchResponse{}
+	mi := &file_icebath_migrate_v1_migrate_proto_msgTypes[3]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *WatchResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*WatchResponse) ProtoMessage() {}
+
+func (x *WatchResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_migrate_v1_migrate_proto_msgTypes[3]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use WatchResponse.ProtoReflect.Descriptor instead.
+func (*WatchResponse) Descriptor() ([]byte, []int) {
+	return file_icebath_migrate_v1_migrate_proto_rawDescGZIP(), []int{3}
+}
+
+func (x *WatchResponse) GetEvent() isWatchResponse_Event {
+	if x != nil {
+		return x.Event
+	}
+	return nil
+}
+
+func (x *WatchResponse) GetImported() *Imported {
+	if x != nil {
+		if x, ok := x.Event.(*WatchResponse_Imported); ok {
+			return x.Imported
+		}
+	}
+	return nil
+}
+
+func (x *WatchResponse) GetListed() bool {
+	if x != nil {
+		if x, ok := x.Event.(*WatchResponse_Listed); ok {
+			return x.Listed
+		}
+	}
+	return false
+}
+
+func (x *WatchResponse) GetCleaned() *Aside {
+	if x != nil {
+		if x, ok := x.Event.(*WatchResponse_Cleaned); ok {
+			return x.Cleaned
+		}
+	}
+	return nil
+}
+
+func (x *WatchResponse) GetRemoved() string {
+	if x != nil {
+		if x, ok := x.Event.(*WatchResponse_Removed); ok {
+			return x.Removed
+		}
+	}
+	return ""
+}
+
+type isWatchResponse_Event interface {
+	isWatchResponse_Event()
+}
+
+type WatchResponse_Imported struct {
+	// An import: one the record held when the stream began, or one that started or changed since.
+	Imported *Imported `protobuf:"bytes,1,opt,name=imported,proto3,oneof"`
+}
+
+type WatchResponse_Listed struct {
+	// Every import and renamed folder the record held when the stream began has been sent.
+	Listed bool `protobuf:"varint,2,opt,name=listed,proto3,oneof"`
+}
+
+type WatchResponse_Cleaned struct {
+	// A source folder cleanup renamed: one the record held when the stream began, or one renamed since.
+	Cleaned *Aside `protobuf:"bytes,3,opt,name=cleaned,proto3,oneof"`
+}
+
+type WatchResponse_Removed struct {
+	// ID of an import the record no longer holds.
+	Removed string `protobuf:"bytes,4,opt,name=removed,proto3,oneof"`
+}
+
+func (*WatchResponse_Imported) isWatchResponse_Event() {}
+
+func (*WatchResponse_Listed) isWatchResponse_Event() {}
+
+func (*WatchResponse_Cleaned) isWatchResponse_Event() {}
+
+func (*WatchResponse_Removed) isWatchResponse_Event() {}
 
 // Toggleable group of importable items for a source tool.
 type Option struct {
@@ -159,7 +540,7 @@ type Option struct {
 
 func (x *Option) Reset() {
 	*x = Option{}
-	mi := &file_icebath_migrate_v1_migrate_proto_msgTypes[0]
+	mi := &file_icebath_migrate_v1_migrate_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -171,7 +552,7 @@ func (x *Option) String() string {
 func (*Option) ProtoMessage() {}
 
 func (x *Option) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_migrate_v1_migrate_proto_msgTypes[0]
+	mi := &file_icebath_migrate_v1_migrate_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -184,7 +565,7 @@ func (x *Option) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Option.ProtoReflect.Descriptor instead.
 func (*Option) Descriptor() ([]byte, []int) {
-	return file_icebath_migrate_v1_migrate_proto_rawDescGZIP(), []int{0}
+	return file_icebath_migrate_v1_migrate_proto_rawDescGZIP(), []int{4}
 }
 
 func (x *Option) GetId() string {
@@ -234,7 +615,7 @@ type Preset struct {
 
 func (x *Preset) Reset() {
 	*x = Preset{}
-	mi := &file_icebath_migrate_v1_migrate_proto_msgTypes[1]
+	mi := &file_icebath_migrate_v1_migrate_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -246,7 +627,7 @@ func (x *Preset) String() string {
 func (*Preset) ProtoMessage() {}
 
 func (x *Preset) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_migrate_v1_migrate_proto_msgTypes[1]
+	mi := &file_icebath_migrate_v1_migrate_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -259,7 +640,7 @@ func (x *Preset) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Preset.ProtoReflect.Descriptor instead.
 func (*Preset) Descriptor() ([]byte, []int) {
-	return file_icebath_migrate_v1_migrate_proto_rawDescGZIP(), []int{1}
+	return file_icebath_migrate_v1_migrate_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *Preset) GetName() string {
@@ -297,7 +678,7 @@ type Field struct {
 
 func (x *Field) Reset() {
 	*x = Field{}
-	mi := &file_icebath_migrate_v1_migrate_proto_msgTypes[2]
+	mi := &file_icebath_migrate_v1_migrate_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -309,7 +690,7 @@ func (x *Field) String() string {
 func (*Field) ProtoMessage() {}
 
 func (x *Field) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_migrate_v1_migrate_proto_msgTypes[2]
+	mi := &file_icebath_migrate_v1_migrate_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -322,7 +703,7 @@ func (x *Field) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Field.ProtoReflect.Descriptor instead.
 func (*Field) Descriptor() ([]byte, []int) {
-	return file_icebath_migrate_v1_migrate_proto_rawDescGZIP(), []int{2}
+	return file_icebath_migrate_v1_migrate_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *Field) GetName() string {
@@ -360,10 +741,10 @@ type Imported struct {
 	// Source tool identifier and display title.
 	Source string `protobuf:"bytes,2,opt,name=source,proto3" json:"source,omitempty"`
 	Title  string `protobuf:"bytes,3,opt,name=title,proto3" json:"title,omitempty"`
-	// Source config path; empty for pasted text imports.
+	// Source config path, empty for pasted text imports.
 	Place string                 `protobuf:"bytes,4,opt,name=place,proto3" json:"place,omitempty"`
 	At    *timestamppb.Timestamp `protobuf:"bytes,5,opt,name=at,proto3" json:"at,omitempty"`
-	// Pre-import snapshot ID; empty if no snapshot was taken.
+	// Pre-import snapshot ID, empty if no snapshot was taken.
 	Snapshot string `protobuf:"bytes,6,opt,name=snapshot,proto3" json:"snapshot,omitempty"`
 	// Import state: "running", "done", or "undone".
 	State string `protobuf:"bytes,7,opt,name=state,proto3" json:"state,omitempty"`
@@ -382,7 +763,7 @@ type Imported struct {
 
 func (x *Imported) Reset() {
 	*x = Imported{}
-	mi := &file_icebath_migrate_v1_migrate_proto_msgTypes[3]
+	mi := &file_icebath_migrate_v1_migrate_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -394,7 +775,7 @@ func (x *Imported) String() string {
 func (*Imported) ProtoMessage() {}
 
 func (x *Imported) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_migrate_v1_migrate_proto_msgTypes[3]
+	mi := &file_icebath_migrate_v1_migrate_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -407,7 +788,7 @@ func (x *Imported) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Imported.ProtoReflect.Descriptor instead.
 func (*Imported) Descriptor() ([]byte, []int) {
-	return file_icebath_migrate_v1_migrate_proto_rawDescGZIP(), []int{3}
+	return file_icebath_migrate_v1_migrate_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *Imported) GetId() string {
@@ -506,7 +887,7 @@ type Place struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Path  string                 `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`
 	Label string                 `protobuf:"bytes,2,opt,name=label,proto3" json:"label,omitempty"`
-	// Most recent non-reverted import from this location; unset if none.
+	// Most recent non-reverted import from this location, unset if none.
 	Last          *Imported `protobuf:"bytes,3,opt,name=last,proto3" json:"last,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -514,7 +895,7 @@ type Place struct {
 
 func (x *Place) Reset() {
 	*x = Place{}
-	mi := &file_icebath_migrate_v1_migrate_proto_msgTypes[4]
+	mi := &file_icebath_migrate_v1_migrate_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -526,7 +907,7 @@ func (x *Place) String() string {
 func (*Place) ProtoMessage() {}
 
 func (x *Place) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_migrate_v1_migrate_proto_msgTypes[4]
+	mi := &file_icebath_migrate_v1_migrate_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -539,7 +920,7 @@ func (x *Place) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Place.ProtoReflect.Descriptor instead.
 func (*Place) Descriptor() ([]byte, []int) {
-	return file_icebath_migrate_v1_migrate_proto_rawDescGZIP(), []int{4}
+	return file_icebath_migrate_v1_migrate_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *Place) GetPath() string {
@@ -574,7 +955,7 @@ type Source struct {
 	Options []*Option `protobuf:"bytes,5,rep,name=options,proto3" json:"options,omitempty"`
 	Presets []*Preset `protobuf:"bytes,6,rep,name=presets,proto3" json:"presets,omitempty"`
 	Fields  []*Field  `protobuf:"bytes,7,rep,name=fields,proto3" json:"fields,omitempty"`
-	// Prompt for the user to send to the external tool to generate an export; empty when files are read directly.
+	// Prompt for the user to send to the external tool to generate an export, empty when files are read directly.
 	Prompt string `protobuf:"bytes,8,opt,name=prompt,proto3" json:"prompt,omitempty"`
 	// True if the source accepts pasted export text.
 	Pasted bool `protobuf:"varint,9,opt,name=pasted,proto3" json:"pasted,omitempty"`
@@ -586,7 +967,7 @@ type Source struct {
 
 func (x *Source) Reset() {
 	*x = Source{}
-	mi := &file_icebath_migrate_v1_migrate_proto_msgTypes[5]
+	mi := &file_icebath_migrate_v1_migrate_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -598,7 +979,7 @@ func (x *Source) String() string {
 func (*Source) ProtoMessage() {}
 
 func (x *Source) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_migrate_v1_migrate_proto_msgTypes[5]
+	mi := &file_icebath_migrate_v1_migrate_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -611,7 +992,7 @@ func (x *Source) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Source.ProtoReflect.Descriptor instead.
 func (*Source) Descriptor() ([]byte, []int) {
-	return file_icebath_migrate_v1_migrate_proto_rawDescGZIP(), []int{5}
+	return file_icebath_migrate_v1_migrate_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *Source) GetName() string {
@@ -686,7 +1067,7 @@ func (x *Source) GetCleans() bool {
 
 type SourcesRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Target profile name; defaults to the terminal's or active profile when empty.
+	// Target profile name. Empty names the window's profile, else the server's active profile.
 	Profile       string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -694,7 +1075,7 @@ type SourcesRequest struct {
 
 func (x *SourcesRequest) Reset() {
 	*x = SourcesRequest{}
-	mi := &file_icebath_migrate_v1_migrate_proto_msgTypes[6]
+	mi := &file_icebath_migrate_v1_migrate_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -706,7 +1087,7 @@ func (x *SourcesRequest) String() string {
 func (*SourcesRequest) ProtoMessage() {}
 
 func (x *SourcesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_migrate_v1_migrate_proto_msgTypes[6]
+	mi := &file_icebath_migrate_v1_migrate_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -719,7 +1100,7 @@ func (x *SourcesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SourcesRequest.ProtoReflect.Descriptor instead.
 func (*SourcesRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_migrate_v1_migrate_proto_rawDescGZIP(), []int{6}
+	return file_icebath_migrate_v1_migrate_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *SourcesRequest) GetProfile() string {
@@ -738,7 +1119,7 @@ type SourcesResponse struct {
 
 func (x *SourcesResponse) Reset() {
 	*x = SourcesResponse{}
-	mi := &file_icebath_migrate_v1_migrate_proto_msgTypes[7]
+	mi := &file_icebath_migrate_v1_migrate_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -750,7 +1131,7 @@ func (x *SourcesResponse) String() string {
 func (*SourcesResponse) ProtoMessage() {}
 
 func (x *SourcesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_migrate_v1_migrate_proto_msgTypes[7]
+	mi := &file_icebath_migrate_v1_migrate_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -763,7 +1144,7 @@ func (x *SourcesResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SourcesResponse.ProtoReflect.Descriptor instead.
 func (*SourcesResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_migrate_v1_migrate_proto_rawDescGZIP(), []int{7}
+	return file_icebath_migrate_v1_migrate_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *SourcesResponse) GetSources() []*Source {
@@ -785,7 +1166,7 @@ type Choice struct {
 
 func (x *Choice) Reset() {
 	*x = Choice{}
-	mi := &file_icebath_migrate_v1_migrate_proto_msgTypes[8]
+	mi := &file_icebath_migrate_v1_migrate_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -797,7 +1178,7 @@ func (x *Choice) String() string {
 func (*Choice) ProtoMessage() {}
 
 func (x *Choice) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_migrate_v1_migrate_proto_msgTypes[8]
+	mi := &file_icebath_migrate_v1_migrate_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -810,7 +1191,7 @@ func (x *Choice) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Choice.ProtoReflect.Descriptor instead.
 func (*Choice) Descriptor() ([]byte, []int) {
-	return file_icebath_migrate_v1_migrate_proto_rawDescGZIP(), []int{8}
+	return file_icebath_migrate_v1_migrate_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *Choice) GetTake() bool {
@@ -831,7 +1212,7 @@ func (x *Choice) GetSettle() string {
 type Ask struct {
 	state  protoimpl.MessageState `protogen:"open.v1"`
 	Source string                 `protobuf:"bytes,1,opt,name=source,proto3" json:"source,omitempty"`
-	// Source path to read; defaults to the first discovered location when empty.
+	// Source path to read. Empty reads the first discovered location.
 	Place string `protobuf:"bytes,2,opt,name=place,proto3" json:"place,omitempty"`
 	// Pasted export text.
 	Text string `protobuf:"bytes,3,opt,name=text,proto3" json:"text,omitempty"`
@@ -840,7 +1221,7 @@ type Ask struct {
 	Without []string          `protobuf:"bytes,5,rep,name=without,proto3" json:"without,omitempty"`
 	Preset  string            `protobuf:"bytes,6,opt,name=preset,proto3" json:"preset,omitempty"`
 	Values  map[string]string `protobuf:"bytes,7,rep,name=values,proto3" json:"values,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
-	// Specific part IDs to import; imports all parts when empty.
+	// Specific part IDs to import. Empty imports all parts.
 	Parts []string `protobuf:"bytes,8,rep,name=parts,proto3" json:"parts,omitempty"`
 	// Include API keys, tokens, and passwords.
 	Keys bool `protobuf:"varint,9,opt,name=keys,proto3" json:"keys,omitempty"`
@@ -858,7 +1239,7 @@ type Ask struct {
 
 func (x *Ask) Reset() {
 	*x = Ask{}
-	mi := &file_icebath_migrate_v1_migrate_proto_msgTypes[9]
+	mi := &file_icebath_migrate_v1_migrate_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -870,7 +1251,7 @@ func (x *Ask) String() string {
 func (*Ask) ProtoMessage() {}
 
 func (x *Ask) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_migrate_v1_migrate_proto_msgTypes[9]
+	mi := &file_icebath_migrate_v1_migrate_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -883,7 +1264,7 @@ func (x *Ask) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Ask.ProtoReflect.Descriptor instead.
 func (*Ask) Descriptor() ([]byte, []int) {
-	return file_icebath_migrate_v1_migrate_proto_rawDescGZIP(), []int{9}
+	return file_icebath_migrate_v1_migrate_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *Ask) GetSource() string {
@@ -1016,7 +1397,7 @@ type Item struct {
 
 func (x *Item) Reset() {
 	*x = Item{}
-	mi := &file_icebath_migrate_v1_migrate_proto_msgTypes[10]
+	mi := &file_icebath_migrate_v1_migrate_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1028,7 +1409,7 @@ func (x *Item) String() string {
 func (*Item) ProtoMessage() {}
 
 func (x *Item) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_migrate_v1_migrate_proto_msgTypes[10]
+	mi := &file_icebath_migrate_v1_migrate_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1041,7 +1422,7 @@ func (x *Item) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Item.ProtoReflect.Descriptor instead.
 func (*Item) Descriptor() ([]byte, []int) {
-	return file_icebath_migrate_v1_migrate_proto_rawDescGZIP(), []int{10}
+	return file_icebath_migrate_v1_migrate_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *Item) GetKey() string {
@@ -1195,7 +1576,7 @@ type Kind struct {
 
 func (x *Kind) Reset() {
 	*x = Kind{}
-	mi := &file_icebath_migrate_v1_migrate_proto_msgTypes[11]
+	mi := &file_icebath_migrate_v1_migrate_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1207,7 +1588,7 @@ func (x *Kind) String() string {
 func (*Kind) ProtoMessage() {}
 
 func (x *Kind) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_migrate_v1_migrate_proto_msgTypes[11]
+	mi := &file_icebath_migrate_v1_migrate_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1220,7 +1601,7 @@ func (x *Kind) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Kind.ProtoReflect.Descriptor instead.
 func (*Kind) Descriptor() ([]byte, []int) {
-	return file_icebath_migrate_v1_migrate_proto_rawDescGZIP(), []int{11}
+	return file_icebath_migrate_v1_migrate_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *Kind) GetId() string {
@@ -1247,7 +1628,7 @@ type PlanRequest struct {
 
 func (x *PlanRequest) Reset() {
 	*x = PlanRequest{}
-	mi := &file_icebath_migrate_v1_migrate_proto_msgTypes[12]
+	mi := &file_icebath_migrate_v1_migrate_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1259,7 +1640,7 @@ func (x *PlanRequest) String() string {
 func (*PlanRequest) ProtoMessage() {}
 
 func (x *PlanRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_migrate_v1_migrate_proto_msgTypes[12]
+	mi := &file_icebath_migrate_v1_migrate_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1272,7 +1653,7 @@ func (x *PlanRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PlanRequest.ProtoReflect.Descriptor instead.
 func (*PlanRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_migrate_v1_migrate_proto_rawDescGZIP(), []int{12}
+	return file_icebath_migrate_v1_migrate_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *PlanRequest) GetProfile() string {
@@ -1303,7 +1684,7 @@ type PlanResponse struct {
 	Left  []string `protobuf:"bytes,8,rep,name=left,proto3" json:"left,omitempty"`
 	// Running processes belonging to the source tool.
 	Running []string `protobuf:"bytes,9,rep,name=running,proto3" json:"running,omitempty"`
-	// Preceding import ID; empty for an initial import.
+	// Preceding import ID, empty for an initial import.
 	After string `protobuf:"bytes,10,opt,name=after,proto3" json:"after,omitempty"`
 	// Plan digest passed to Apply to verify the plan has not changed.
 	Digest string `protobuf:"bytes,11,opt,name=digest,proto3" json:"digest,omitempty"`
@@ -1315,7 +1696,7 @@ type PlanResponse struct {
 
 func (x *PlanResponse) Reset() {
 	*x = PlanResponse{}
-	mi := &file_icebath_migrate_v1_migrate_proto_msgTypes[13]
+	mi := &file_icebath_migrate_v1_migrate_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1327,7 +1708,7 @@ func (x *PlanResponse) String() string {
 func (*PlanResponse) ProtoMessage() {}
 
 func (x *PlanResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_migrate_v1_migrate_proto_msgTypes[13]
+	mi := &file_icebath_migrate_v1_migrate_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1340,7 +1721,7 @@ func (x *PlanResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PlanResponse.ProtoReflect.Descriptor instead.
 func (*PlanResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_migrate_v1_migrate_proto_rawDescGZIP(), []int{13}
+	return file_icebath_migrate_v1_migrate_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *PlanResponse) GetSource() string {
@@ -1431,7 +1812,7 @@ type ApplyRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	Ask     *Ask                   `protobuf:"bytes,2,opt,name=ask,proto3" json:"ask,omitempty"`
-	// Plan digest returned by Plan; skips staleness verification when empty.
+	// Plan digest returned by Plan. Empty skips the check that the plan has not changed.
 	Digest        string `protobuf:"bytes,3,opt,name=digest,proto3" json:"digest,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1439,7 +1820,7 @@ type ApplyRequest struct {
 
 func (x *ApplyRequest) Reset() {
 	*x = ApplyRequest{}
-	mi := &file_icebath_migrate_v1_migrate_proto_msgTypes[14]
+	mi := &file_icebath_migrate_v1_migrate_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1451,7 +1832,7 @@ func (x *ApplyRequest) String() string {
 func (*ApplyRequest) ProtoMessage() {}
 
 func (x *ApplyRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_migrate_v1_migrate_proto_msgTypes[14]
+	mi := &file_icebath_migrate_v1_migrate_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1464,7 +1845,7 @@ func (x *ApplyRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ApplyRequest.ProtoReflect.Descriptor instead.
 func (*ApplyRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_migrate_v1_migrate_proto_rawDescGZIP(), []int{14}
+	return file_icebath_migrate_v1_migrate_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *ApplyRequest) GetProfile() string {
@@ -1501,7 +1882,7 @@ type AgainRequest struct {
 
 func (x *AgainRequest) Reset() {
 	*x = AgainRequest{}
-	mi := &file_icebath_migrate_v1_migrate_proto_msgTypes[15]
+	mi := &file_icebath_migrate_v1_migrate_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1513,7 +1894,7 @@ func (x *AgainRequest) String() string {
 func (*AgainRequest) ProtoMessage() {}
 
 func (x *AgainRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_migrate_v1_migrate_proto_msgTypes[15]
+	mi := &file_icebath_migrate_v1_migrate_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1526,7 +1907,7 @@ func (x *AgainRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AgainRequest.ProtoReflect.Descriptor instead.
 func (*AgainRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_migrate_v1_migrate_proto_rawDescGZIP(), []int{15}
+	return file_icebath_migrate_v1_migrate_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *AgainRequest) GetProfile() string {
@@ -1570,7 +1951,7 @@ type UndoRequest struct {
 
 func (x *UndoRequest) Reset() {
 	*x = UndoRequest{}
-	mi := &file_icebath_migrate_v1_migrate_proto_msgTypes[16]
+	mi := &file_icebath_migrate_v1_migrate_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1582,7 +1963,7 @@ func (x *UndoRequest) String() string {
 func (*UndoRequest) ProtoMessage() {}
 
 func (x *UndoRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_migrate_v1_migrate_proto_msgTypes[16]
+	mi := &file_icebath_migrate_v1_migrate_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1595,7 +1976,7 @@ func (x *UndoRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UndoRequest.ProtoReflect.Descriptor instead.
 func (*UndoRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_migrate_v1_migrate_proto_rawDescGZIP(), []int{16}
+	return file_icebath_migrate_v1_migrate_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *UndoRequest) GetProfile() string {
@@ -1640,7 +2021,7 @@ type Outcome struct {
 
 func (x *Outcome) Reset() {
 	*x = Outcome{}
-	mi := &file_icebath_migrate_v1_migrate_proto_msgTypes[17]
+	mi := &file_icebath_migrate_v1_migrate_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1652,7 +2033,7 @@ func (x *Outcome) String() string {
 func (*Outcome) ProtoMessage() {}
 
 func (x *Outcome) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_migrate_v1_migrate_proto_msgTypes[17]
+	mi := &file_icebath_migrate_v1_migrate_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1665,7 +2046,7 @@ func (x *Outcome) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Outcome.ProtoReflect.Descriptor instead.
 func (*Outcome) Descriptor() ([]byte, []int) {
-	return file_icebath_migrate_v1_migrate_proto_rawDescGZIP(), []int{17}
+	return file_icebath_migrate_v1_migrate_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *Outcome) GetKey() string {
@@ -1718,7 +2099,7 @@ type Result struct {
 
 func (x *Result) Reset() {
 	*x = Result{}
-	mi := &file_icebath_migrate_v1_migrate_proto_msgTypes[18]
+	mi := &file_icebath_migrate_v1_migrate_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1730,7 +2111,7 @@ func (x *Result) String() string {
 func (*Result) ProtoMessage() {}
 
 func (x *Result) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_migrate_v1_migrate_proto_msgTypes[18]
+	mi := &file_icebath_migrate_v1_migrate_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1743,7 +2124,7 @@ func (x *Result) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Result.ProtoReflect.Descriptor instead.
 func (*Result) Descriptor() ([]byte, []int) {
-	return file_icebath_migrate_v1_migrate_proto_rawDescGZIP(), []int{18}
+	return file_icebath_migrate_v1_migrate_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *Result) GetId() string {
@@ -1802,7 +2183,7 @@ type ApplyResponse struct {
 
 func (x *ApplyResponse) Reset() {
 	*x = ApplyResponse{}
-	mi := &file_icebath_migrate_v1_migrate_proto_msgTypes[19]
+	mi := &file_icebath_migrate_v1_migrate_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1814,7 +2195,7 @@ func (x *ApplyResponse) String() string {
 func (*ApplyResponse) ProtoMessage() {}
 
 func (x *ApplyResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_migrate_v1_migrate_proto_msgTypes[19]
+	mi := &file_icebath_migrate_v1_migrate_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1827,7 +2208,7 @@ func (x *ApplyResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ApplyResponse.ProtoReflect.Descriptor instead.
 func (*ApplyResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_migrate_v1_migrate_proto_rawDescGZIP(), []int{19}
+	return file_icebath_migrate_v1_migrate_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *ApplyResponse) GetKind() isApplyResponse_Kind {
@@ -1892,17 +2273,20 @@ type CleanRequest struct {
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	Source  string                 `protobuf:"bytes,2,opt,name=source,proto3" json:"source,omitempty"`
 	Place   string                 `protobuf:"bytes,3,opt,name=place,proto3" json:"place,omitempty"`
-	// Preview mode; returns the target archive path and contents without moving files.
+	// Preview mode, which returns the target archive path and contents without moving files.
 	Dry bool `protobuf:"varint,4,opt,name=dry,proto3" json:"dry,omitempty"`
 	// Proceed even if the external tool is currently running.
-	Anyway        bool `protobuf:"varint,5,opt,name=anyway,proto3" json:"anyway,omitempty"`
+	Anyway bool `protobuf:"varint,5,opt,name=anyway,proto3" json:"anyway,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,6,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *CleanRequest) Reset() {
 	*x = CleanRequest{}
-	mi := &file_icebath_migrate_v1_migrate_proto_msgTypes[20]
+	mi := &file_icebath_migrate_v1_migrate_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1914,7 +2298,7 @@ func (x *CleanRequest) String() string {
 func (*CleanRequest) ProtoMessage() {}
 
 func (x *CleanRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_migrate_v1_migrate_proto_msgTypes[20]
+	mi := &file_icebath_migrate_v1_migrate_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1927,7 +2311,7 @@ func (x *CleanRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CleanRequest.ProtoReflect.Descriptor instead.
 func (*CleanRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_migrate_v1_migrate_proto_rawDescGZIP(), []int{20}
+	return file_icebath_migrate_v1_migrate_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *CleanRequest) GetProfile() string {
@@ -1965,6 +2349,13 @@ func (x *CleanRequest) GetAnyway() bool {
 	return false
 }
 
+func (x *CleanRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
 type CleanResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Destination archive path.
@@ -1978,7 +2369,7 @@ type CleanResponse struct {
 
 func (x *CleanResponse) Reset() {
 	*x = CleanResponse{}
-	mi := &file_icebath_migrate_v1_migrate_proto_msgTypes[21]
+	mi := &file_icebath_migrate_v1_migrate_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1990,7 +2381,7 @@ func (x *CleanResponse) String() string {
 func (*CleanResponse) ProtoMessage() {}
 
 func (x *CleanResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_migrate_v1_migrate_proto_msgTypes[21]
+	mi := &file_icebath_migrate_v1_migrate_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2003,7 +2394,7 @@ func (x *CleanResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CleanResponse.ProtoReflect.Descriptor instead.
 func (*CleanResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_migrate_v1_migrate_proto_rawDescGZIP(), []int{21}
+	return file_icebath_migrate_v1_migrate_proto_rawDescGZIP(), []int{25}
 }
 
 func (x *CleanResponse) GetTo() string {
@@ -2039,7 +2430,7 @@ type ImportsRequest struct {
 
 func (x *ImportsRequest) Reset() {
 	*x = ImportsRequest{}
-	mi := &file_icebath_migrate_v1_migrate_proto_msgTypes[22]
+	mi := &file_icebath_migrate_v1_migrate_proto_msgTypes[26]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2051,7 +2442,7 @@ func (x *ImportsRequest) String() string {
 func (*ImportsRequest) ProtoMessage() {}
 
 func (x *ImportsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_migrate_v1_migrate_proto_msgTypes[22]
+	mi := &file_icebath_migrate_v1_migrate_proto_msgTypes[26]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2064,7 +2455,7 @@ func (x *ImportsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ImportsRequest.ProtoReflect.Descriptor instead.
 func (*ImportsRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_migrate_v1_migrate_proto_rawDescGZIP(), []int{22}
+	return file_icebath_migrate_v1_migrate_proto_rawDescGZIP(), []int{26}
 }
 
 func (x *ImportsRequest) GetProfile() string {
@@ -2085,7 +2476,7 @@ func (x *ImportsRequest) GetLook() bool {
 type Standing struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Last  *Imported              `protobuf:"bytes,1,opt,name=last,proto3" json:"last,omitempty"`
-	// Reason the source is unreadable; empty when readable.
+	// Reason the source is unreadable, empty when readable.
 	Gone string `protobuf:"bytes,2,opt,name=gone,proto3" json:"gone,omitempty"`
 	// Counts of source-only changes, new source items, and conflicting local+source changes.
 	Changed       int32 `protobuf:"varint,3,opt,name=changed,proto3" json:"changed,omitempty"`
@@ -2097,7 +2488,7 @@ type Standing struct {
 
 func (x *Standing) Reset() {
 	*x = Standing{}
-	mi := &file_icebath_migrate_v1_migrate_proto_msgTypes[23]
+	mi := &file_icebath_migrate_v1_migrate_proto_msgTypes[27]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2109,7 +2500,7 @@ func (x *Standing) String() string {
 func (*Standing) ProtoMessage() {}
 
 func (x *Standing) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_migrate_v1_migrate_proto_msgTypes[23]
+	mi := &file_icebath_migrate_v1_migrate_proto_msgTypes[27]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2122,7 +2513,7 @@ func (x *Standing) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Standing.ProtoReflect.Descriptor instead.
 func (*Standing) Descriptor() ([]byte, []int) {
-	return file_icebath_migrate_v1_migrate_proto_rawDescGZIP(), []int{23}
+	return file_icebath_migrate_v1_migrate_proto_rawDescGZIP(), []int{27}
 }
 
 func (x *Standing) GetLast() *Imported {
@@ -2173,7 +2564,7 @@ type Aside struct {
 
 func (x *Aside) Reset() {
 	*x = Aside{}
-	mi := &file_icebath_migrate_v1_migrate_proto_msgTypes[24]
+	mi := &file_icebath_migrate_v1_migrate_proto_msgTypes[28]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2185,7 +2576,7 @@ func (x *Aside) String() string {
 func (*Aside) ProtoMessage() {}
 
 func (x *Aside) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_migrate_v1_migrate_proto_msgTypes[24]
+	mi := &file_icebath_migrate_v1_migrate_proto_msgTypes[28]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2198,7 +2589,7 @@ func (x *Aside) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Aside.ProtoReflect.Descriptor instead.
 func (*Aside) Descriptor() ([]byte, []int) {
-	return file_icebath_migrate_v1_migrate_proto_rawDescGZIP(), []int{24}
+	return file_icebath_migrate_v1_migrate_proto_rawDescGZIP(), []int{28}
 }
 
 func (x *Aside) GetSource() string {
@@ -2239,7 +2630,7 @@ type ImportsResponse struct {
 
 func (x *ImportsResponse) Reset() {
 	*x = ImportsResponse{}
-	mi := &file_icebath_migrate_v1_migrate_proto_msgTypes[25]
+	mi := &file_icebath_migrate_v1_migrate_proto_msgTypes[29]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2251,7 +2642,7 @@ func (x *ImportsResponse) String() string {
 func (*ImportsResponse) ProtoMessage() {}
 
 func (x *ImportsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_migrate_v1_migrate_proto_msgTypes[25]
+	mi := &file_icebath_migrate_v1_migrate_proto_msgTypes[29]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2264,7 +2655,7 @@ func (x *ImportsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ImportsResponse.ProtoReflect.Descriptor instead.
 func (*ImportsResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_migrate_v1_migrate_proto_rawDescGZIP(), []int{25}
+	return file_icebath_migrate_v1_migrate_proto_rawDescGZIP(), []int{29}
 }
 
 func (x *ImportsResponse) GetImports() []*Standing {
@@ -2285,7 +2676,26 @@ var File_icebath_migrate_v1_migrate_proto protoreflect.FileDescriptor
 
 const file_icebath_migrate_v1_migrate_proto_rawDesc = "" +
 	"\n" +
-	" icebath/migrate/v1/migrate.proto\x12\x12icebath.migrate.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"j\n" +
+	" icebath/migrate/v1/migrate.proto\x12\x12icebath.migrate.v1\x1a\x1fgoogle/protobuf/timestamp.proto\x1a icebath/options/v1/options.proto\"\xc6\x01\n" +
+	"\vEditRequest\x12\x18\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\x12)\n" +
+	"\x03ask\x18\x02 \x01(\v2\x17.icebath.migrate.v1.AskR\x03ask\x12\x10\n" +
+	"\x03key\x18\x03 \x01(\tR\x03key\x120\n" +
+	"\x04kind\x18\x04 \x01(\x0e2\x1c.icebath.migrate.v1.EditKindR\x04kind\x12\x16\n" +
+	"\x06option\x18\x05 \x01(\tR\x06option\x12\x16\n" +
+	"\x06settle\x18\x06 \x01(\tR\x06settle\"\x83\x01\n" +
+	"\fEditResponse\x12)\n" +
+	"\x03ask\x18\x01 \x01(\v2\x17.icebath.migrate.v1.AskR\x03ask\x124\n" +
+	"\x04plan\x18\x02 \x01(\v2 .icebath.migrate.v1.PlanResponseR\x04plan\x12\x12\n" +
+	"\x04said\x18\x03 \x01(\tR\x04said\"(\n" +
+	"\fWatchRequest\x12\x18\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\"\xc1\x01\n" +
+	"\rWatchResponse\x12:\n" +
+	"\bimported\x18\x01 \x01(\v2\x1c.icebath.migrate.v1.ImportedH\x00R\bimported\x12\x18\n" +
+	"\x06listed\x18\x02 \x01(\bH\x00R\x06listed\x125\n" +
+	"\acleaned\x18\x03 \x01(\v2\x19.icebath.migrate.v1.AsideH\x00R\acleaned\x12\x1a\n" +
+	"\aremoved\x18\x04 \x01(\tH\x00R\aremovedB\a\n" +
+	"\x05event\"j\n" +
 	"\x06Option\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x14\n" +
 	"\x05title\x18\x02 \x01(\tR\x05title\x12\x14\n" +
@@ -2433,13 +2843,15 @@ const file_icebath_migrate_v1_migrate_proto_rawDesc = "" +
 	"\x04line\x18\x01 \x01(\tH\x00R\x04line\x127\n" +
 	"\aoutcome\x18\x02 \x01(\v2\x1b.icebath.migrate.v1.OutcomeH\x00R\aoutcome\x124\n" +
 	"\x06result\x18\x03 \x01(\v2\x1a.icebath.migrate.v1.ResultH\x00R\x06resultB\x06\n" +
-	"\x04kind\"\x80\x01\n" +
+	"\x04kind\"\x9f\x01\n" +
 	"\fCleanRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x16\n" +
 	"\x06source\x18\x02 \x01(\tR\x06source\x12\x14\n" +
 	"\x05place\x18\x03 \x01(\tR\x05place\x12\x10\n" +
 	"\x03dry\x18\x04 \x01(\bR\x03dry\x12\x16\n" +
-	"\x06anyway\x18\x05 \x01(\bR\x06anyway\"E\n" +
+	"\x06anyway\x18\x05 \x01(\bR\x06anyway\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x06 \x01(\tR\trequestId\"E\n" +
 	"\rCleanResponse\x12\x0e\n" +
 	"\x02to\x18\x01 \x01(\tR\x02to\x12\x12\n" +
 	"\x04held\x18\x02 \x03(\tR\x04held\x12\x10\n" +
@@ -2461,6 +2873,11 @@ const file_icebath_migrate_v1_migrate_proto_rawDesc = "" +
 	"\x0fImportsResponse\x126\n" +
 	"\aimports\x18\x01 \x03(\v2\x1c.icebath.migrate.v1.StandingR\aimports\x123\n" +
 	"\acleaned\x18\x02 \x03(\v2\x19.icebath.migrate.v1.AsideR\acleaned*c\n" +
+	"\bEditKind\x12\x19\n" +
+	"\x15EDIT_KIND_UNSPECIFIED\x10\x00\x12\x12\n" +
+	"\x0eEDIT_KIND_TAKE\x10\x01\x12\x14\n" +
+	"\x10EDIT_KIND_SETTLE\x10\x02\x12\x12\n" +
+	"\x0eEDIT_KIND_PART\x10\x03*c\n" +
 	"\x05State\x12\x15\n" +
 	"\x11STATE_UNSPECIFIED\x10\x00\x12\r\n" +
 	"\tSTATE_NEW\x10\x01\x12\x0e\n" +
@@ -2473,15 +2890,17 @@ const file_icebath_migrate_v1_migrate_proto_rawDesc = "" +
 	"\x0fAGAIN_UNCHANGED\x10\x01\x12\x11\n" +
 	"\rAGAIN_CHANGED\x10\x02\x12\x10\n" +
 	"\fAGAIN_EDITED\x10\x03\x12\x11\n" +
-	"\rAGAIN_DROPPED\x10\x042\xbf\x04\n" +
-	"\x0eMigrateService\x12R\n" +
-	"\aSources\x12\".icebath.migrate.v1.SourcesRequest\x1a#.icebath.migrate.v1.SourcesResponse\x12I\n" +
-	"\x04Plan\x12\x1f.icebath.migrate.v1.PlanRequest\x1a .icebath.migrate.v1.PlanResponse\x12N\n" +
+	"\rAGAIN_DROPPED\x10\x042\x88\x06\n" +
+	"\x0eMigrateService\x12W\n" +
+	"\aSources\x12\".icebath.migrate.v1.SourcesRequest\x1a#.icebath.migrate.v1.SourcesResponse\"\x03\x90\x02\x01\x12R\n" +
+	"\x04Plan\x12\x1f.icebath.migrate.v1.PlanRequest\x1a .icebath.migrate.v1.PlanResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12R\n" +
+	"\x04Edit\x12\x1f.icebath.migrate.v1.EditRequest\x1a .icebath.migrate.v1.EditResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12N\n" +
 	"\x05Apply\x12 .icebath.migrate.v1.ApplyRequest\x1a!.icebath.migrate.v1.ApplyResponse0\x01\x12N\n" +
 	"\x05Again\x12 .icebath.migrate.v1.AgainRequest\x1a!.icebath.migrate.v1.ApplyResponse0\x01\x12L\n" +
-	"\x04Undo\x12\x1f.icebath.migrate.v1.UndoRequest\x1a!.icebath.migrate.v1.ApplyResponse0\x01\x12L\n" +
-	"\x05Clean\x12 .icebath.migrate.v1.CleanRequest\x1a!.icebath.migrate.v1.CleanResponse\x12R\n" +
-	"\aImports\x12\".icebath.migrate.v1.ImportsRequest\x1a#.icebath.migrate.v1.ImportsResponseB\xd6\x01\n" +
+	"\x04Undo\x12\x1f.icebath.migrate.v1.UndoRequest\x1a!.icebath.migrate.v1.ApplyResponse0\x01\x12U\n" +
+	"\x05Clean\x12 .icebath.migrate.v1.CleanRequest\x1a!.icebath.migrate.v1.CleanResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12[\n" +
+	"\aImports\x12\".icebath.migrate.v1.ImportsRequest\x1a#.icebath.migrate.v1.ImportsResponse\"\a\xa0\xbb\x18\x02\x90\x02\x01\x12S\n" +
+	"\x05Watch\x12 .icebath.migrate.v1.WatchRequest\x1a!.icebath.migrate.v1.WatchResponse\"\x03\x90\x02\x010\x01B\xd6\x01\n" +
 	"\x16com.icebath.migrate.v1B\fMigrateProtoP\x01ZDgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/migrate/v1;migratev1\xa2\x02\x03IMX\xaa\x02\x12Icebath.Migrate.V1\xca\x02\x12Icebath\\Migrate\\V1\xe2\x02\x1eIcebath\\Migrate\\V1\\GPBMetadata\xea\x02\x14Icebath::Migrate::V1b\x06proto3"
 
 var (
@@ -2496,85 +2915,100 @@ func file_icebath_migrate_v1_migrate_proto_rawDescGZIP() []byte {
 	return file_icebath_migrate_v1_migrate_proto_rawDescData
 }
 
-var file_icebath_migrate_v1_migrate_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
-var file_icebath_migrate_v1_migrate_proto_msgTypes = make([]protoimpl.MessageInfo, 28)
+var file_icebath_migrate_v1_migrate_proto_enumTypes = make([]protoimpl.EnumInfo, 3)
+var file_icebath_migrate_v1_migrate_proto_msgTypes = make([]protoimpl.MessageInfo, 32)
 var file_icebath_migrate_v1_migrate_proto_goTypes = []any{
-	(State)(0),                    // 0: icebath.migrate.v1.State
-	(Again)(0),                    // 1: icebath.migrate.v1.Again
-	(*Option)(nil),                // 2: icebath.migrate.v1.Option
-	(*Preset)(nil),                // 3: icebath.migrate.v1.Preset
-	(*Field)(nil),                 // 4: icebath.migrate.v1.Field
-	(*Imported)(nil),              // 5: icebath.migrate.v1.Imported
-	(*Place)(nil),                 // 6: icebath.migrate.v1.Place
-	(*Source)(nil),                // 7: icebath.migrate.v1.Source
-	(*SourcesRequest)(nil),        // 8: icebath.migrate.v1.SourcesRequest
-	(*SourcesResponse)(nil),       // 9: icebath.migrate.v1.SourcesResponse
-	(*Choice)(nil),                // 10: icebath.migrate.v1.Choice
-	(*Ask)(nil),                   // 11: icebath.migrate.v1.Ask
-	(*Item)(nil),                  // 12: icebath.migrate.v1.Item
-	(*Kind)(nil),                  // 13: icebath.migrate.v1.Kind
-	(*PlanRequest)(nil),           // 14: icebath.migrate.v1.PlanRequest
-	(*PlanResponse)(nil),          // 15: icebath.migrate.v1.PlanResponse
-	(*ApplyRequest)(nil),          // 16: icebath.migrate.v1.ApplyRequest
-	(*AgainRequest)(nil),          // 17: icebath.migrate.v1.AgainRequest
-	(*UndoRequest)(nil),           // 18: icebath.migrate.v1.UndoRequest
-	(*Outcome)(nil),               // 19: icebath.migrate.v1.Outcome
-	(*Result)(nil),                // 20: icebath.migrate.v1.Result
-	(*ApplyResponse)(nil),         // 21: icebath.migrate.v1.ApplyResponse
-	(*CleanRequest)(nil),          // 22: icebath.migrate.v1.CleanRequest
-	(*CleanResponse)(nil),         // 23: icebath.migrate.v1.CleanResponse
-	(*ImportsRequest)(nil),        // 24: icebath.migrate.v1.ImportsRequest
-	(*Standing)(nil),              // 25: icebath.migrate.v1.Standing
-	(*Aside)(nil),                 // 26: icebath.migrate.v1.Aside
-	(*ImportsResponse)(nil),       // 27: icebath.migrate.v1.ImportsResponse
-	nil,                           // 28: icebath.migrate.v1.Ask.ValuesEntry
-	nil,                           // 29: icebath.migrate.v1.Ask.ChoicesEntry
-	(*timestamppb.Timestamp)(nil), // 30: google.protobuf.Timestamp
+	(EditKind)(0),                 // 0: icebath.migrate.v1.EditKind
+	(State)(0),                    // 1: icebath.migrate.v1.State
+	(Again)(0),                    // 2: icebath.migrate.v1.Again
+	(*EditRequest)(nil),           // 3: icebath.migrate.v1.EditRequest
+	(*EditResponse)(nil),          // 4: icebath.migrate.v1.EditResponse
+	(*WatchRequest)(nil),          // 5: icebath.migrate.v1.WatchRequest
+	(*WatchResponse)(nil),         // 6: icebath.migrate.v1.WatchResponse
+	(*Option)(nil),                // 7: icebath.migrate.v1.Option
+	(*Preset)(nil),                // 8: icebath.migrate.v1.Preset
+	(*Field)(nil),                 // 9: icebath.migrate.v1.Field
+	(*Imported)(nil),              // 10: icebath.migrate.v1.Imported
+	(*Place)(nil),                 // 11: icebath.migrate.v1.Place
+	(*Source)(nil),                // 12: icebath.migrate.v1.Source
+	(*SourcesRequest)(nil),        // 13: icebath.migrate.v1.SourcesRequest
+	(*SourcesResponse)(nil),       // 14: icebath.migrate.v1.SourcesResponse
+	(*Choice)(nil),                // 15: icebath.migrate.v1.Choice
+	(*Ask)(nil),                   // 16: icebath.migrate.v1.Ask
+	(*Item)(nil),                  // 17: icebath.migrate.v1.Item
+	(*Kind)(nil),                  // 18: icebath.migrate.v1.Kind
+	(*PlanRequest)(nil),           // 19: icebath.migrate.v1.PlanRequest
+	(*PlanResponse)(nil),          // 20: icebath.migrate.v1.PlanResponse
+	(*ApplyRequest)(nil),          // 21: icebath.migrate.v1.ApplyRequest
+	(*AgainRequest)(nil),          // 22: icebath.migrate.v1.AgainRequest
+	(*UndoRequest)(nil),           // 23: icebath.migrate.v1.UndoRequest
+	(*Outcome)(nil),               // 24: icebath.migrate.v1.Outcome
+	(*Result)(nil),                // 25: icebath.migrate.v1.Result
+	(*ApplyResponse)(nil),         // 26: icebath.migrate.v1.ApplyResponse
+	(*CleanRequest)(nil),          // 27: icebath.migrate.v1.CleanRequest
+	(*CleanResponse)(nil),         // 28: icebath.migrate.v1.CleanResponse
+	(*ImportsRequest)(nil),        // 29: icebath.migrate.v1.ImportsRequest
+	(*Standing)(nil),              // 30: icebath.migrate.v1.Standing
+	(*Aside)(nil),                 // 31: icebath.migrate.v1.Aside
+	(*ImportsResponse)(nil),       // 32: icebath.migrate.v1.ImportsResponse
+	nil,                           // 33: icebath.migrate.v1.Ask.ValuesEntry
+	nil,                           // 34: icebath.migrate.v1.Ask.ChoicesEntry
+	(*timestamppb.Timestamp)(nil), // 35: google.protobuf.Timestamp
 }
 var file_icebath_migrate_v1_migrate_proto_depIdxs = []int32{
-	30, // 0: icebath.migrate.v1.Imported.at:type_name -> google.protobuf.Timestamp
-	30, // 1: icebath.migrate.v1.Imported.undone:type_name -> google.protobuf.Timestamp
-	5,  // 2: icebath.migrate.v1.Place.last:type_name -> icebath.migrate.v1.Imported
-	6,  // 3: icebath.migrate.v1.Source.places:type_name -> icebath.migrate.v1.Place
-	2,  // 4: icebath.migrate.v1.Source.options:type_name -> icebath.migrate.v1.Option
-	3,  // 5: icebath.migrate.v1.Source.presets:type_name -> icebath.migrate.v1.Preset
-	4,  // 6: icebath.migrate.v1.Source.fields:type_name -> icebath.migrate.v1.Field
-	7,  // 7: icebath.migrate.v1.SourcesResponse.sources:type_name -> icebath.migrate.v1.Source
-	28, // 8: icebath.migrate.v1.Ask.values:type_name -> icebath.migrate.v1.Ask.ValuesEntry
-	29, // 9: icebath.migrate.v1.Ask.choices:type_name -> icebath.migrate.v1.Ask.ChoicesEntry
-	0,  // 10: icebath.migrate.v1.Item.state:type_name -> icebath.migrate.v1.State
-	1,  // 11: icebath.migrate.v1.Item.again:type_name -> icebath.migrate.v1.Again
-	11, // 12: icebath.migrate.v1.PlanRequest.ask:type_name -> icebath.migrate.v1.Ask
-	6,  // 13: icebath.migrate.v1.PlanResponse.place:type_name -> icebath.migrate.v1.Place
-	12, // 14: icebath.migrate.v1.PlanResponse.items:type_name -> icebath.migrate.v1.Item
-	13, // 15: icebath.migrate.v1.PlanResponse.kinds:type_name -> icebath.migrate.v1.Kind
-	11, // 16: icebath.migrate.v1.ApplyRequest.ask:type_name -> icebath.migrate.v1.Ask
-	19, // 17: icebath.migrate.v1.ApplyResponse.outcome:type_name -> icebath.migrate.v1.Outcome
-	20, // 18: icebath.migrate.v1.ApplyResponse.result:type_name -> icebath.migrate.v1.Result
-	5,  // 19: icebath.migrate.v1.Standing.last:type_name -> icebath.migrate.v1.Imported
-	30, // 20: icebath.migrate.v1.Aside.at:type_name -> google.protobuf.Timestamp
-	25, // 21: icebath.migrate.v1.ImportsResponse.imports:type_name -> icebath.migrate.v1.Standing
-	26, // 22: icebath.migrate.v1.ImportsResponse.cleaned:type_name -> icebath.migrate.v1.Aside
-	10, // 23: icebath.migrate.v1.Ask.ChoicesEntry.value:type_name -> icebath.migrate.v1.Choice
-	8,  // 24: icebath.migrate.v1.MigrateService.Sources:input_type -> icebath.migrate.v1.SourcesRequest
-	14, // 25: icebath.migrate.v1.MigrateService.Plan:input_type -> icebath.migrate.v1.PlanRequest
-	16, // 26: icebath.migrate.v1.MigrateService.Apply:input_type -> icebath.migrate.v1.ApplyRequest
-	17, // 27: icebath.migrate.v1.MigrateService.Again:input_type -> icebath.migrate.v1.AgainRequest
-	18, // 28: icebath.migrate.v1.MigrateService.Undo:input_type -> icebath.migrate.v1.UndoRequest
-	22, // 29: icebath.migrate.v1.MigrateService.Clean:input_type -> icebath.migrate.v1.CleanRequest
-	24, // 30: icebath.migrate.v1.MigrateService.Imports:input_type -> icebath.migrate.v1.ImportsRequest
-	9,  // 31: icebath.migrate.v1.MigrateService.Sources:output_type -> icebath.migrate.v1.SourcesResponse
-	15, // 32: icebath.migrate.v1.MigrateService.Plan:output_type -> icebath.migrate.v1.PlanResponse
-	21, // 33: icebath.migrate.v1.MigrateService.Apply:output_type -> icebath.migrate.v1.ApplyResponse
-	21, // 34: icebath.migrate.v1.MigrateService.Again:output_type -> icebath.migrate.v1.ApplyResponse
-	21, // 35: icebath.migrate.v1.MigrateService.Undo:output_type -> icebath.migrate.v1.ApplyResponse
-	23, // 36: icebath.migrate.v1.MigrateService.Clean:output_type -> icebath.migrate.v1.CleanResponse
-	27, // 37: icebath.migrate.v1.MigrateService.Imports:output_type -> icebath.migrate.v1.ImportsResponse
-	31, // [31:38] is the sub-list for method output_type
-	24, // [24:31] is the sub-list for method input_type
-	24, // [24:24] is the sub-list for extension type_name
-	24, // [24:24] is the sub-list for extension extendee
-	0,  // [0:24] is the sub-list for field type_name
+	16, // 0: icebath.migrate.v1.EditRequest.ask:type_name -> icebath.migrate.v1.Ask
+	0,  // 1: icebath.migrate.v1.EditRequest.kind:type_name -> icebath.migrate.v1.EditKind
+	16, // 2: icebath.migrate.v1.EditResponse.ask:type_name -> icebath.migrate.v1.Ask
+	20, // 3: icebath.migrate.v1.EditResponse.plan:type_name -> icebath.migrate.v1.PlanResponse
+	10, // 4: icebath.migrate.v1.WatchResponse.imported:type_name -> icebath.migrate.v1.Imported
+	31, // 5: icebath.migrate.v1.WatchResponse.cleaned:type_name -> icebath.migrate.v1.Aside
+	35, // 6: icebath.migrate.v1.Imported.at:type_name -> google.protobuf.Timestamp
+	35, // 7: icebath.migrate.v1.Imported.undone:type_name -> google.protobuf.Timestamp
+	10, // 8: icebath.migrate.v1.Place.last:type_name -> icebath.migrate.v1.Imported
+	11, // 9: icebath.migrate.v1.Source.places:type_name -> icebath.migrate.v1.Place
+	7,  // 10: icebath.migrate.v1.Source.options:type_name -> icebath.migrate.v1.Option
+	8,  // 11: icebath.migrate.v1.Source.presets:type_name -> icebath.migrate.v1.Preset
+	9,  // 12: icebath.migrate.v1.Source.fields:type_name -> icebath.migrate.v1.Field
+	12, // 13: icebath.migrate.v1.SourcesResponse.sources:type_name -> icebath.migrate.v1.Source
+	33, // 14: icebath.migrate.v1.Ask.values:type_name -> icebath.migrate.v1.Ask.ValuesEntry
+	34, // 15: icebath.migrate.v1.Ask.choices:type_name -> icebath.migrate.v1.Ask.ChoicesEntry
+	1,  // 16: icebath.migrate.v1.Item.state:type_name -> icebath.migrate.v1.State
+	2,  // 17: icebath.migrate.v1.Item.again:type_name -> icebath.migrate.v1.Again
+	16, // 18: icebath.migrate.v1.PlanRequest.ask:type_name -> icebath.migrate.v1.Ask
+	11, // 19: icebath.migrate.v1.PlanResponse.place:type_name -> icebath.migrate.v1.Place
+	17, // 20: icebath.migrate.v1.PlanResponse.items:type_name -> icebath.migrate.v1.Item
+	18, // 21: icebath.migrate.v1.PlanResponse.kinds:type_name -> icebath.migrate.v1.Kind
+	16, // 22: icebath.migrate.v1.ApplyRequest.ask:type_name -> icebath.migrate.v1.Ask
+	24, // 23: icebath.migrate.v1.ApplyResponse.outcome:type_name -> icebath.migrate.v1.Outcome
+	25, // 24: icebath.migrate.v1.ApplyResponse.result:type_name -> icebath.migrate.v1.Result
+	10, // 25: icebath.migrate.v1.Standing.last:type_name -> icebath.migrate.v1.Imported
+	35, // 26: icebath.migrate.v1.Aside.at:type_name -> google.protobuf.Timestamp
+	30, // 27: icebath.migrate.v1.ImportsResponse.imports:type_name -> icebath.migrate.v1.Standing
+	31, // 28: icebath.migrate.v1.ImportsResponse.cleaned:type_name -> icebath.migrate.v1.Aside
+	15, // 29: icebath.migrate.v1.Ask.ChoicesEntry.value:type_name -> icebath.migrate.v1.Choice
+	13, // 30: icebath.migrate.v1.MigrateService.Sources:input_type -> icebath.migrate.v1.SourcesRequest
+	19, // 31: icebath.migrate.v1.MigrateService.Plan:input_type -> icebath.migrate.v1.PlanRequest
+	3,  // 32: icebath.migrate.v1.MigrateService.Edit:input_type -> icebath.migrate.v1.EditRequest
+	21, // 33: icebath.migrate.v1.MigrateService.Apply:input_type -> icebath.migrate.v1.ApplyRequest
+	22, // 34: icebath.migrate.v1.MigrateService.Again:input_type -> icebath.migrate.v1.AgainRequest
+	23, // 35: icebath.migrate.v1.MigrateService.Undo:input_type -> icebath.migrate.v1.UndoRequest
+	27, // 36: icebath.migrate.v1.MigrateService.Clean:input_type -> icebath.migrate.v1.CleanRequest
+	29, // 37: icebath.migrate.v1.MigrateService.Imports:input_type -> icebath.migrate.v1.ImportsRequest
+	5,  // 38: icebath.migrate.v1.MigrateService.Watch:input_type -> icebath.migrate.v1.WatchRequest
+	14, // 39: icebath.migrate.v1.MigrateService.Sources:output_type -> icebath.migrate.v1.SourcesResponse
+	20, // 40: icebath.migrate.v1.MigrateService.Plan:output_type -> icebath.migrate.v1.PlanResponse
+	4,  // 41: icebath.migrate.v1.MigrateService.Edit:output_type -> icebath.migrate.v1.EditResponse
+	26, // 42: icebath.migrate.v1.MigrateService.Apply:output_type -> icebath.migrate.v1.ApplyResponse
+	26, // 43: icebath.migrate.v1.MigrateService.Again:output_type -> icebath.migrate.v1.ApplyResponse
+	26, // 44: icebath.migrate.v1.MigrateService.Undo:output_type -> icebath.migrate.v1.ApplyResponse
+	28, // 45: icebath.migrate.v1.MigrateService.Clean:output_type -> icebath.migrate.v1.CleanResponse
+	32, // 46: icebath.migrate.v1.MigrateService.Imports:output_type -> icebath.migrate.v1.ImportsResponse
+	6,  // 47: icebath.migrate.v1.MigrateService.Watch:output_type -> icebath.migrate.v1.WatchResponse
+	39, // [39:48] is the sub-list for method output_type
+	30, // [30:39] is the sub-list for method input_type
+	30, // [30:30] is the sub-list for extension type_name
+	30, // [30:30] is the sub-list for extension extendee
+	0,  // [0:30] is the sub-list for field type_name
 }
 
 func init() { file_icebath_migrate_v1_migrate_proto_init() }
@@ -2582,7 +3016,13 @@ func file_icebath_migrate_v1_migrate_proto_init() {
 	if File_icebath_migrate_v1_migrate_proto != nil {
 		return
 	}
-	file_icebath_migrate_v1_migrate_proto_msgTypes[19].OneofWrappers = []any{
+	file_icebath_migrate_v1_migrate_proto_msgTypes[3].OneofWrappers = []any{
+		(*WatchResponse_Imported)(nil),
+		(*WatchResponse_Listed)(nil),
+		(*WatchResponse_Cleaned)(nil),
+		(*WatchResponse_Removed)(nil),
+	}
+	file_icebath_migrate_v1_migrate_proto_msgTypes[23].OneofWrappers = []any{
 		(*ApplyResponse_Line)(nil),
 		(*ApplyResponse_Outcome)(nil),
 		(*ApplyResponse_Result)(nil),
@@ -2592,8 +3032,8 @@ func file_icebath_migrate_v1_migrate_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_icebath_migrate_v1_migrate_proto_rawDesc), len(file_icebath_migrate_v1_migrate_proto_rawDesc)),
-			NumEnums:      2,
-			NumMessages:   28,
+			NumEnums:      3,
+			NumMessages:   32,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

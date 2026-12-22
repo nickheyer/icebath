@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -41,16 +40,18 @@ type Verbs struct {
 type From struct {
 	// Config is the active profile's configuration.
 	Config *config.Config
-	// Here indicates one of icebath's own client apps, granting access to shared and profile logs.
+	// Here is set for a call from an icebath client program (surface.IsInteractive), which reads logs whatever logging.chats says, with
+	// no further masking, and reads the shared logs unless Profiled is set.
 	Here bool
 	// Profiled confines a caller to the logs inside the profile folder, as a connection held to one profile is (server.Scoped), even
-	// from a client app: the shared logs hold the records of every profile.
+	// from an icebath client: the shared logs hold the records of every profile.
 	Profiled bool
-	// Limited restricts remote non-admin users from reading logs.
+	// Limited is set for a caller whose commands are limited, such as a chat app user who is not a command admin, who reads no logs
+	// outside an icebath client.
 	Limited bool
 }
 
-// usage describes /logs flags and positional arguments.
+// usage describes the options and arguments of /logs.
 const usage = "[list | <log>] [<lines>] [--level <level>] [--component <part>] [--session <id>] [--since <time>] [--search <words>] [--older]"
 
 // guide is the help response returned by /logs help.
@@ -66,7 +67,8 @@ const guide = "**/logs** - read icebath and service logs.\n" +
 	"  `--search <words>`       Entries containing every search word\n" +
 	"  `--older`                Include rotated log files\n" +
 	"\n" +
-	"In chat apps, only command admins can read logs, limited to this profile. Secrets, email addresses and phone numbers are masked. Use the terminal app's Logs screen to follow live output."
+	"In chat apps, only command admins can read logs, limited to this profile. Secrets, email addresses and phone numbers are masked. " +
+	"Your icebath client can follow live output."
 
 // Asked stores parsed arguments for a /logs command.
 type Asked struct {
@@ -82,7 +84,7 @@ type Asked struct {
 	Level, Component, Session, Since, Search string
 }
 
-// Ask parses a /logs command line into Asked.
+// Ask parses the arguments of a /logs command into Asked.
 func Ask(line string) (Asked, error) {
 	words, err := strs.Chat(line)
 	if err != nil {
@@ -138,20 +140,18 @@ func (a Asked) filter() (logs.Filter, error) {
 	return filter, nil
 }
 
-// reading captures the matched log, effective query, records, truncation flag, and file offsets.
+// reading is what a read of a log found: the log, the query as it applied, and what logs.Tail read.
 type reading struct {
-	file    logs.Log
-	asked   Asked
-	records []logs.Record
-	cut     bool
-	ends    []int64
-	// Components of the recent unfiltered records, filled when a component filter matched nothing
+	file  logs.Log
+	asked Asked
+	logs.Reading
+	// parts are the components of the records that match the query but its component, filled when the component asked for matched none
 	parts []string
 }
 
-// read queries records from the target log. Unless shared is set, which only a client app that reaches every profile has, it reads
+// read queries records from the target log. Unless shared is set, which only an icebath client that reaches every profile has, it reads
 // only the files inside the profile folder.
-func (v *Verbs) read(cfg *config.Config, asked Asked, shared bool, count int) (reading, error) {
+func (v *Verbs) read(ctx context.Context, cfg *config.Config, asked Asked, shared bool, count int) (reading, error) {
 	name := cmp.Or(strings.TrimSpace(asked.File), mainLog)
 	file, found := v.logs.Find(cfg, name)
 	if !found {
@@ -173,24 +173,19 @@ func (v *Verbs) read(cfg *config.Config, asked Asked, shared bool, count int) (r
 		asked.Count = count
 	}
 	asked.Count = min(asked.Count, linesMost)
-	ends := logs.Ends(file.Paths)
-	paths, limits := file.Paths, ends
-	if asked.Older {
-		paths = file.Every(cfg.GetInt(logsconfig.Backups))
-		limits = make([]int64, len(paths))
-		for i, at := range paths {
-			limits[i] = -1
-			if j := slices.Index(file.Paths, at); j >= 0 {
-				limits[i] = ends[j]
-			}
-		}
+	read, err := logs.Tail(ctx, file.Paths, cfg.GetInt(logsconfig.Backups), asked.Older, filter, asked.Count)
+	switch {
+	case ctx.Err() != nil:
+		return reading{}, ctx.Err()
+	case err != nil:
+		return reading{}, connect.NewError(connect.CodeInternal, file.Title+" could not be read. "+strs.Full(err.Error()))
 	}
-	records, cut := logs.Tail(paths, limits, filter, asked.Count)
-	return reading{file: file, asked: asked, records: records, cut: cut, ends: ends}, nil
+	return reading{file: file, asked: asked, Reading: read}, nil
 }
 
-// Run executes a /logs command and returns formatted output, enforcing remote admin access and secret redaction outside the terminal app.
-func (v *Verbs) Run(_ context.Context, from From, line string) (string, error) {
+// Run executes a /logs command and returns formatted output, enforcing admin access and secret redaction for a caller that is not one
+// of icebath's own clients.
+func (v *Verbs) Run(ctx context.Context, from From, line string) (string, error) {
 	words, err := strs.Chat(line)
 	if err != nil {
 		return "", err
@@ -201,8 +196,8 @@ func (v *Verbs) Run(_ context.Context, from From, line string) (string, error) {
 	cfg := from.Config
 	if !from.Here {
 		if cfg.GetString(logsconfig.Chats) == logsconfig.Nobody {
-			return "", errors.New("Logs can only be read in the local terminal app. Enable Remote access under Logs in /settings to allow " +
-				"command admins to read them here.")
+			return "", errors.New("Logs can only be read from an icebath client. Set /settings " + logsconfig.Chats + " to Command admins " +
+				"to let command admins read them here.")
 		}
 		if from.Limited {
 			return "", errors.New("Only command admins can read logs here.")
@@ -212,7 +207,7 @@ func (v *Verbs) Run(_ context.Context, from From, line string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	// Only a client app that reaches every profile reads the shared logs beside the profile's own.
+	// Only an icebath client that reaches every profile reads the shared logs beside the profile's own.
 	shared := from.Here && !from.Profiled
 	if asked.List {
 		return v.list(cfg, shared), nil
@@ -221,33 +216,28 @@ func (v *Verbs) Run(_ context.Context, from From, line string) (string, error) {
 	if !from.Here {
 		count = chatLines
 	}
-	read, err := v.read(cfg, asked, shared, count)
+	read, err := v.read(ctx, cfg, asked, shared, count)
 	if failure, ok := errors.AsType[*connect.Error](err); ok {
 		return "", errors.New(failure.Message())
 	}
 	if err != nil {
 		return "", err
 	}
-	if len(read.records) == 0 && strings.TrimSpace(asked.Component) != "" {
-		// Component names come from source folders, so name the ones this log holds when the asked one matched nothing.
+	if len(read.Records) == 0 && strings.TrimSpace(asked.Component) != "" {
+		// Component names come from source folders, so name the ones whose records match the rest of the query.
 		wide := asked
 		wide.Component = ""
-		if all, err := v.read(cfg, wide, shared, count); err == nil {
-			for _, record := range all.records {
-				if record.Component != "" && !slices.Contains(read.parts, record.Component) {
-					read.parts = append(read.parts, record.Component)
-				}
-			}
-			slices.Sort(read.parts)
+		if all, err := v.read(ctx, cfg, wide, shared, count); err == nil {
+			read.parts = all.Components
 		}
 	}
 	return v.shown(cfg, from.Here, read), nil
 }
 
-// shown formats log read results as markdown, masking secrets and personal identifiers when not running locally.
+// shown formats log read results as markdown, masking secrets and personal identifiers for a caller that is not an icebath client.
 func (v *Verbs) shown(cfg *config.Config, here bool, read reading) string {
 	head := "**" + read.file.Title + "**, " + described(read)
-	if len(read.records) == 0 {
+	if len(read.Records) == 0 {
 		if read.file.Written.IsZero() || (read.file.Size == 0 && read.file.Older == 0) {
 			return head + "\n\nLog is empty."
 		}
@@ -256,12 +246,12 @@ func (v *Verbs) shown(cfg *config.Config, here bool, read reading) string {
 		}
 		if len(read.parts) > 0 {
 			return head + "\n\nNo records from component " + strs.Typed(strings.TrimSpace(read.asked.Component)) +
-				". Components in the recent records: " + strings.Join(read.parts, ", ") + "."
+				". Components with matching records: " + strings.Join(read.parts, ", ") + "."
 		}
 		return head + "\n\nNo matching records."
 	}
-	lines := make([]string, len(read.records))
-	for i, record := range read.records {
+	lines := make([]string, len(read.Records))
+	for i, record := range read.Records {
 		lines[i] = record.Line()
 	}
 	if here {
@@ -272,7 +262,7 @@ func (v *Verbs) shown(cfg *config.Config, here bool, read reading) string {
 
 // described summarizes the active query filters and record count for the response header.
 func described(read reading) string {
-	said := "last " + strs.Count(len(read.records), "record")
+	said := "last " + strs.Count(len(read.Records), "record")
 	if read.asked.Older {
 		said += " including rotated files"
 	}

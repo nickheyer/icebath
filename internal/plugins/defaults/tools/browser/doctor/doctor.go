@@ -46,7 +46,8 @@ func (c checks) place(_ context.Context, cfg *config.Config) ([]doctor.Finding, 
 	cloud, err := c.browser.Cloud(cfg)
 	if unknown, ok := errors.AsType[*browser.UnknownError](err); ok {
 		return []doctor.Finding{{Status: doctor.Fail, Text: "Browser provider " + unknown.Name + " is not provided by any installed plugin",
-			Key: "unknown", Fix: "Select a browser in /browser, or install the " + unknown.Name + " plugin.",
+			Key: "unknown", Fix: "Choose another place for the browser in " + browserconfig.CloudProvider + " (/browser services lists them), " +
+				"or install the " + unknown.Name + " plugin.",
 			Repair: func(context.Context) (string, error) {
 				return "Configured browser to use local Chromium", cfg.Set(browserconfig.CloudProvider, browserconfig.Local)
 			}}}, nil
@@ -61,7 +62,8 @@ func (c checks) place(_ context.Context, cfg *config.Config) ([]doctor.Finding, 
 				keys = append(keys, key.Env)
 			}
 			return []doctor.Finding{{Status: doctor.Fail, Text: cloud.Title + " is missing required credentials", Detail: strings.Join(keys, ", "),
-				Fix: "Configure " + cloud.Title + " credentials in /browser, or select another browser.", Key: "keys"}}, nil
+				Fix: "Set the credentials " + cloud.Title + " needs (/browser " + cloud.Name + " names its settings), or choose another place " +
+					"for the browser in " + browserconfig.CloudProvider + ".", Key: "keys"}}, nil
 		}
 		return []doctor.Finding{{Status: doctor.Good, Text: "Using " + cloud.Title}}, nil
 	}

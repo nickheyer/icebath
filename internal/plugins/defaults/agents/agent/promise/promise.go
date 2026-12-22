@@ -27,7 +27,8 @@ var words = sync.OnceValue(func() map[string]bool {
 	return map[string]bool{"true": true, "always": true, "yes": true, "on": true, "false": false, "never": false, "no": false, "off": false}
 })
 
-// ModeOf returns the promise-nudge mode for setting and model. Booleans, word toggles, and model ID lists resolve to All or Off; otherwise Automatic resolves to Workspace for Codex and Off for other formats.
+// ModeOf returns the promise-nudge mode for setting and model. Booleans, word toggles, and model ID lists resolve to All or Off.
+// Otherwise Automatic resolves to Workspace for Codex and Off for other formats.
 func ModeOf(setting any, model string, codex bool) Mode {
 	switch value := setting.(type) {
 	case bool:

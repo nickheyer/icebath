@@ -16,8 +16,10 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/extensions"
 	"github.com/nickheyer/icebath/v2/internal/gateway"
 	"github.com/nickheyer/icebath/v2/internal/gateway/access"
+	accessconfig "github.com/nickheyer/icebath/v2/internal/gateway/access/config"
 	gatewayconfig "github.com/nickheyer/icebath/v2/internal/gateway/config"
 	"github.com/nickheyer/icebath/v2/internal/packages"
+	packagesconfig "github.com/nickheyer/icebath/v2/internal/packages/config"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
@@ -32,11 +34,11 @@ const (
 const shelf = "platform"
 
 // offeredTiers are the catalog tiers setup offers. Community extensions stay in the extension catalog, where their status is shown
-// first, so a setup page never installs one in passing.
+// first, so chat app setup never installs one in passing.
 var offeredTiers = []string{"official", "verified"}
 
 // lazyOff is why setup does not install catalog chat apps when on-demand installs are turned off.
-const lazyOff = "Download when needed is off in /programs, so icebath does not install extensions from setup."
+const lazyOff = "Download when needed (" + packagesconfig.LazyInstalls + ") is off, so icebath does not install extensions from setup."
 
 // App is a chat app this profile can connect, with its setup status.
 type App struct {
@@ -288,14 +290,18 @@ func (a *Apps) Notices(ctx context.Context, cfg *config.Config) []string {
 			continue
 		}
 		out = append(out, fmt.Sprintf("%s has no home chat, so scheduled results and messages from other apps cannot be delivered "+
-			"there. %s Send /sethome in a %s chat, or set it in %s settings.", platform.Title, a.access.Summary(cfg, platform.Name),
-			platform.Title, platform.Title))
+			"there. %s Send /sethome in a %s chat, or set it with /settings %s.", platform.Title, a.access.Summary(cfg, platform.Name),
+			platform.Title, home))
 	}
 	for _, opening := range a.access.Open(cfg) {
 		if opening.Unconfirmed {
+			allow := accessconfig.AllowAll
+			if opening.App != "" {
+				allow = accessconfig.Of(gatewayconfig.Platform(opening.App), accessconfig.AllowEveryone)
+			}
 			out = append(out, strs.Capital(opening.Where)+", access is set to Anyone without Allow everyone turned on, so "+
-				opening.Title+" will not connect. Turn on Allow everyone in "+opening.Title+" settings or /access, or restrict "+
-				"access to allowed users.")
+				opening.Title+" will not connect. Turn on /settings "+allow+" to confirm open access, or restrict access to allowed "+
+				"users with /settings "+opening.Key+".")
 			continue
 		}
 		who := "anyone"
@@ -306,7 +312,7 @@ func (a *Apps) Notices(ctx context.Context, cfg *config.Config) []string {
 		if opening.Commands && !opening.Bots {
 			said += " and run every command"
 		}
-		out = append(out, said+". Limit who can message it in /access.")
+		out = append(out, said+". Limit who can message it with /settings "+opening.Key+", and let people in one by one with /pairing.")
 	}
 	return append(out, a.pending(ctx, cfg)...)
 }
@@ -339,7 +345,7 @@ func (a *Apps) pending(ctx context.Context, cfg *config.Config) []string {
 		}
 		why := "icebath installs " + entry.Tier + " extensions only when you ask"
 		if defaulted {
-			why = "Download when needed is off in /programs, so icebath did not fetch it"
+			why = "Download when needed (" + packagesconfig.LazyInstalls + ") is off, so icebath did not fetch it"
 		}
 		out = append(out, fmt.Sprintf("This profile sets %s, but the %s chat app extension is not installed, so no chat app uses "+
 			"them (%s). Install it with /extensions install %s.", strs.And(entry.Needs), cmp.Or(entry.Title, entry.Name), why, entry.Name))
@@ -361,8 +367,8 @@ func (a *Apps) served(cfg *config.Config) map[string]bool {
 	return out
 }
 
-// Signature digests what a chat apps page shows for cfg: each app's status, home chat and connection, the installed extensions, and
-// the catalog apps offered. It changes whenever any of them moves.
+// Signature digests what the chat apps listing of ChatAppsService says for cfg: each app's status, home chat and connection, the
+// installed extensions, and the catalog apps offered. It changes whenever any of them moves.
 func (a *Apps) Signature(cfg *config.Config, apps []App, offers []Offer, notices []string) string {
 	sum := sha256.New()
 	for _, app := range apps {

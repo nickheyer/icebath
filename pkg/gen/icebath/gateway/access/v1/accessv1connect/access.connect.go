@@ -45,58 +45,66 @@ const (
 var (
 	accessServiceListSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_gateway_access_v1_access_proto.Services().ByName("AccessService").Methods().ByName("List"),
-			Procedure:  AccessServiceListProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_gateway_access_v1_access_proto.Services().ByName("AccessService").Methods().ByName("List"),
+			Procedure:        AccessServiceListProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	accessServiceApproveSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_gateway_access_v1_access_proto.Services().ByName("AccessService").Methods().ByName("Approve"),
-			Procedure:  AccessServiceApproveProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_gateway_access_v1_access_proto.Services().ByName("AccessService").Methods().ByName("Approve"),
+			Procedure:        AccessServiceApproveProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	accessServiceDenySpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_gateway_access_v1_access_proto.Services().ByName("AccessService").Methods().ByName("Deny"),
-			Procedure:  AccessServiceDenyProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_gateway_access_v1_access_proto.Services().ByName("AccessService").Methods().ByName("Deny"),
+			Procedure:        AccessServiceDenyProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	accessServiceAddSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_gateway_access_v1_access_proto.Services().ByName("AccessService").Methods().ByName("Add"),
-			Procedure:  AccessServiceAddProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_gateway_access_v1_access_proto.Services().ByName("AccessService").Methods().ByName("Add"),
+			Procedure:        AccessServiceAddProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	accessServiceRevokeSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_gateway_access_v1_access_proto.Services().ByName("AccessService").Methods().ByName("Revoke"),
-			Procedure:  AccessServiceRevokeProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_gateway_access_v1_access_proto.Services().ByName("AccessService").Methods().ByName("Revoke"),
+			Procedure:        AccessServiceRevokeProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	accessServiceBlockSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_gateway_access_v1_access_proto.Services().ByName("AccessService").Methods().ByName("Block"),
-			Procedure:  AccessServiceBlockProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_gateway_access_v1_access_proto.Services().ByName("AccessService").Methods().ByName("Block"),
+			Procedure:        AccessServiceBlockProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	accessServiceUnblockSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_gateway_access_v1_access_proto.Services().ByName("AccessService").Methods().ByName("Unblock"),
-			Procedure:  AccessServiceUnblockProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_gateway_access_v1_access_proto.Services().ByName("AccessService").Methods().ByName("Unblock"),
+			Procedure:        AccessServiceUnblockProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	accessServiceClearSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_gateway_access_v1_access_proto.Services().ByName("AccessService").Methods().ByName("Clear"),
-			Procedure:  AccessServiceClearProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_gateway_access_v1_access_proto.Services().ByName("AccessService").Methods().ByName("Clear"),
+			Procedure:        AccessServiceClearProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 )
@@ -105,19 +113,26 @@ var (
 type AccessServiceClient interface {
 	// Lists configured messaging apps with access policies, pending pairing codes, approved users, and blocked users.
 	List(context.Context, *v1.ListRequest) (*v1.ListResponse, error)
-	// Approves a pending pairing request by ID on a platform or by verification code across platforms.
+	// Approves a pending pairing request by ID on a platform or by verification code across platforms. A request sent again with the same
+	// request_id gets the first answer and does nothing twice.
 	Approve(context.Context, *v1.ApproveRequest) (*v1.PersonResponse, error)
-	// Dismisses a pending pairing request and optionally blocks the sender permanently.
+	// Dismisses a pending pairing request and optionally blocks the sender permanently. A request sent again with the same request_id
+	// gets the first answer and does nothing twice.
 	Deny(context.Context, *v1.DenyRequest) (*v1.DenyResponse, error)
-	// Grants direct platform access to a user by platform user ID without a pairing code.
+	// Grants direct platform access to a user by platform user ID without a pairing code. A request sent again with the same request_id
+	// gets the first answer and does nothing twice.
 	Add(context.Context, *v1.PersonRequest) (*v1.PersonResponse, error)
-	// Revokes a user's platform access from approved lists and platform-specific configuration lists.
+	// Revokes a user's platform access from approved lists and platform-specific configuration lists. A request sent again with the same
+	// request_id gets the first answer and does nothing twice.
 	Revoke(context.Context, *v1.PersonRequest) (*v1.RevokeResponse, error)
-	// Permanently blocks a user on a platform, overriding any allowlist entries.
+	// Permanently blocks a user on a platform, overriding any allowlist entries. A request sent again with the same request_id gets the
+	// first answer and does nothing twice.
 	Block(context.Context, *v1.PersonRequest) (*v1.PersonResponse, error)
-	// Removes a user from the platform blocklist.
+	// Removes a user from the platform blocklist. A request sent again with the same request_id gets the first answer and does nothing
+	// twice.
 	Unblock(context.Context, *v1.PersonRequest) (*v1.PersonResponse, error)
-	// Clears pending pairing codes for a specific platform or all platforms.
+	// Clears pending pairing codes for a specific platform or all platforms. A request sent again with the same request_id gets the first
+	// answer and does nothing twice.
 	Clear(context.Context, *v1.ClearRequest) (*v1.ClearResponse, error)
 }
 
@@ -131,19 +146,26 @@ func NewAccessServiceClient(client *connect.Client) AccessServiceClient {
 type AccessServiceHandler interface {
 	// Lists configured messaging apps with access policies, pending pairing codes, approved users, and blocked users.
 	List(context.Context, *v1.ListRequest) (*v1.ListResponse, error)
-	// Approves a pending pairing request by ID on a platform or by verification code across platforms.
+	// Approves a pending pairing request by ID on a platform or by verification code across platforms. A request sent again with the same
+	// request_id gets the first answer and does nothing twice.
 	Approve(context.Context, *v1.ApproveRequest) (*v1.PersonResponse, error)
-	// Dismisses a pending pairing request and optionally blocks the sender permanently.
+	// Dismisses a pending pairing request and optionally blocks the sender permanently. A request sent again with the same request_id
+	// gets the first answer and does nothing twice.
 	Deny(context.Context, *v1.DenyRequest) (*v1.DenyResponse, error)
-	// Grants direct platform access to a user by platform user ID without a pairing code.
+	// Grants direct platform access to a user by platform user ID without a pairing code. A request sent again with the same request_id
+	// gets the first answer and does nothing twice.
 	Add(context.Context, *v1.PersonRequest) (*v1.PersonResponse, error)
-	// Revokes a user's platform access from approved lists and platform-specific configuration lists.
+	// Revokes a user's platform access from approved lists and platform-specific configuration lists. A request sent again with the same
+	// request_id gets the first answer and does nothing twice.
 	Revoke(context.Context, *v1.PersonRequest) (*v1.RevokeResponse, error)
-	// Permanently blocks a user on a platform, overriding any allowlist entries.
+	// Permanently blocks a user on a platform, overriding any allowlist entries. A request sent again with the same request_id gets the
+	// first answer and does nothing twice.
 	Block(context.Context, *v1.PersonRequest) (*v1.PersonResponse, error)
-	// Removes a user from the platform blocklist.
+	// Removes a user from the platform blocklist. A request sent again with the same request_id gets the first answer and does nothing
+	// twice.
 	Unblock(context.Context, *v1.PersonRequest) (*v1.PersonResponse, error)
-	// Clears pending pairing codes for a specific platform or all platforms.
+	// Clears pending pairing codes for a specific platform or all platforms. A request sent again with the same request_id gets the first
+	// answer and does nothing twice.
 	Clear(context.Context, *v1.ClearRequest) (*v1.ClearResponse, error)
 }
 

@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -10,6 +11,7 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	langfuseconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/langfuse/config"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/langfuse/traces"
 	"github.com/nickheyer/icebath/v2/internal/server"
 	"github.com/nickheyer/icebath/v2/internal/server/servertest"
 	langfusev1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/langfuse/v1"
@@ -45,5 +47,45 @@ func TestTurningTracingOnNeedsCanLower(t *testing.T) {
 	})
 	if cfg.In("default").GetBool(langfuseconfig.Enabled) {
 		t.Fatal("a refused LangfuseService.Switch turned tracing on")
+	}
+}
+
+// TestSwitchSaysWhatWouldLeaveAndThatTheSenderStopped verifies that while export is disabled the standing says what would be exported
+// once it is enabled, rather than claiming an export, and carries no stopped-sender warning, and that once export is on with no running
+// export service the standing says what is exported and warns that the sender is stopped.
+func TestSwitchSaysWhatWouldLeaveAndThatTheSenderStopped(t *testing.T) {
+	cfg := langfused(t)
+	svc := &service{config: cfg, traces: traces.New(cfg, nil)}
+	ctx := context.Background()
+	off, err := svc.Switch(ctx, &langfusev1.SwitchRequest{Profile: "default"})
+	if err != nil {
+		t.Fatalf("Switch off error = %v", err)
+	}
+	disabled := off.GetStanding()
+	if !strings.HasPrefix(disabled.GetLeaves(), "When enabled, ") || slices.Contains(disabled.GetWarnings(), traces.Stopped) ||
+		disabled.GetHeadline() != "Off" {
+		t.Fatalf("standing while disabled = %v, want what would leave once enabled and no stopped-sender warning", disabled)
+	}
+	profile := cfg.In("default")
+	if err := profile.Set(langfuseconfig.PublicKey, "pk-lf-0123456789abcdef"); err != nil {
+		t.Fatal(err)
+	}
+	if err := profile.Set(langfuseconfig.SecretKey, "sk-lf-fedcba9876543210"); err != nil {
+		t.Fatal(err)
+	}
+	on, err := svc.Switch(ctx, &langfusev1.SwitchRequest{Profile: "default", On: true})
+	if err != nil {
+		t.Fatalf("Switch on error = %v", err)
+	}
+	exporting := on.GetStanding()
+	if !exporting.GetOn() || !strings.HasPrefix(exporting.GetLeaves(), "Session prompts, replies, tool calls, and results for this profile "+
+		"are exported to ") {
+		t.Fatalf("standing while on = %v, want what is exported", exporting)
+	}
+	if !slices.Contains(exporting.GetWarnings(), traces.Stopped) || exporting.GetRunning() {
+		t.Fatalf("standing while on with no export service = %v, want the stopped-sender warning", exporting)
+	}
+	if exporting.GetConfirm() == disabled.GetConfirm() || !strings.Contains(exporting.GetSaid(), traces.Stopped) {
+		t.Fatalf("standing while on = %v, want the question to turn export off and the warning in the summary", exporting)
 	}
 }

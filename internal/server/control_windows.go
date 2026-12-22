@@ -293,7 +293,9 @@ func createPipe(name string, attributes *windows.SecurityAttributes, first bool)
 // listenControl creates the settings folder's control pipe and serves each connection with serve until ctx ends or the returned
 // function runs. When serve reports release, every other instance ends and then the answering one closes its handle without
 // disconnecting, so the client still reads the answer and then the end of the pipe, which comes once no instance is left and the name
-// is free.
+// is free. A named pipe exists only while a process holds an instance of it open, so the control channel leaves nothing on disk when
+// the server stops or its process ends however it ends: Windows has no fallback folder, nothing to remove and nothing to sweep, where
+// the unix systems keep the socket of a long settings folder path in a fallback folder (control_unix.go).
 func listenControl(ctx context.Context, dir string, serve func(io.ReadWriter, func(time.Time), func() Peer) bool) (func(), error) {
 	own, ok := tokenSID(windows.GetCurrentProcessToken())
 	if !ok {

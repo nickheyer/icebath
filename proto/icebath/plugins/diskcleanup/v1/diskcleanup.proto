@@ -3,40 +3,79 @@ syntax = "proto3";
 package icebath.plugins.diskcleanup.v1;
 
 import "google/protobuf/timestamp.proto";
+import "icebath/options/v1/options.proto";
 
+// Tracks the temporary files the agent creates in a profile and deletes them when they are due: the status of a profile and its
+// changes, cleanup runs, tracking a path by hand, and the /disk-cleanup verbs.
 service DiskCleanupService {
   // Returns tracked paths, pending cleanup actions, and cumulative cleanup stats for a profile.
-  rpc Status(StatusRequest) returns (StatusResponse);
-  // Immediately deletes all paths due for cleanup without prompting and returns the run summary.
-  rpc Run(RunRequest) returns (RunResponse);
-  // Registers a path under the given category, or infers the category when empty.
-  rpc Track(TrackRequest) returns (TrackResponse);
-  // Stops tracking a path without deleting it from disk.
-  rpc Forget(ForgetRequest) returns (ForgetResponse);
-  // Deletes a specific tracked path regardless of category unless protected.
-  rpc Delete(DeleteRequest) returns (RunResponse);
-  // Executes a /disk-cleanup slash command line and returns the formatted output.
-  rpc Command(CommandRequest) returns (CommandResponse);
+  rpc Status(StatusRequest) returns (StatusResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Sends the status of a profile at once, and again each time it changes: the tracking record is written, a cleanup run starts or
+  // ends, a disk_cleanup setting changes, a tracked path changes on disk, or a tracked path grows a day older. A message is sent only
+  // when it differs from the one before. The stream ends when the client closes it.
+  rpc Watch(StatusRequest) returns (stream StatusResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Immediately deletes all paths due for cleanup without prompting and returns the run summary. StatusResponse.question is what to
+  // ask a person first. A request sent again with the same request_id gets the first answer and does nothing twice.
+  rpc Run(RunRequest) returns (RunResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Registers a path under the given category, or infers the category when empty. A request sent again with the same request_id gets
+  // the first answer and does nothing twice.
+  rpc Track(TrackRequest) returns (TrackResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Stops tracking a path without deleting it from disk. A request sent again with the same request_id gets the first answer and does
+  // nothing twice.
+  rpc Forget(ForgetRequest) returns (ForgetResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Deletes one tracked path in any category when Item.deletable is true for it. A path that is never deleted is refused with the
+  // reason. Item.question is what to ask a person first. A request sent again with the same request_id gets the first answer and does
+  // nothing twice.
+  rpc Delete(DeleteRequest) returns (RunResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Executes the words that follow /disk-cleanup in a typed slash command, and returns the formatted answer. A request sent again with
+  // the same request_id gets the first answer and does nothing twice.
+  rpc Command(CommandRequest) returns (CommandResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
 }
 
+// Profile for Status and Watch.
 message StatusRequest {
-  // Target profile name; defaults to the terminal's active profile if empty.
+  // Target profile name, defaults to the active profile when empty.
   string profile = 1;
 }
 
 // Aggregated disk usage for a single cleanup category.
 message Total {
+  // Category name, as Item.category.
   string category = 1;
+  // Tracked paths in the category.
   int32 count = 2;
+  // Bytes in the category, summed over its tracked paths.
   int64 size = 3;
 }
 
 // Tracked path and its current cleanup disposition.
 message Item {
+  // Absolute path on the server's computer, with symbolic links resolved.
   string path = 1;
   // Category: "temp", "test", "research", "download", "chrome-profile", "cron-output", or "other".
   string category = 2;
+  // Size in bytes, summed over every file below it for a folder.
   int64 size = 3;
+  // The path is a folder.
   bool dir = 4;
   // Elapsed full days since the path was tracked.
   int32 days = 5;
@@ -46,73 +85,183 @@ message Item {
   string why = 7;
   // Creator tool name, or "manual" if added by the user.
   string by = 8;
+  // Path with the server's home folder written as ~, for showing to a person.
+  string shown = 9;
+  // Heading shown above the items with the same due: "Due for next cleanup", "Requires confirmation", "Retained until due",
+  // "Excluded, dropped on next run" or "Missing on disk".
+  string heading = 10;
+  // Delete applies to the item: it is due, requires confirmation or is retained until due.
+  bool deletable = 11;
+  // Question to ask a person before Delete, such as "Delete ~/scratch/out.json, 1.2 MB?". Empty when Delete does not apply.
+  string question = 12;
+  // Sentence about why the item is never deleted or is missing on disk, and what the next run does with it. Empty otherwise.
+  string note = 13;
+  // Size and age in words, such as "1.2 MB, 3 days old".
+  string about = 14;
+  // When the path was first tracked.
+  google.protobuf.Timestamp tracked = 15;
+  // Session in which a tool created the path. Empty when the path was tracked by hand.
+  string session = 16;
 }
 
 // Summary of a completed cleanup run.
 message Run {
+  // When the run started.
   google.protobuf.Timestamp at = 1;
   // Run trigger: "session_end", "schedule", or "person".
   string why = 2;
+  // Tracked paths the run deleted.
   int32 deleted = 3;
+  // Folders removed by the run because its deletions emptied them.
   int32 folders = 4;
+  // Bytes freed by the run.
   int64 freed = 5;
-  // Paths preserved and untracked (with reasons), followed by failed deletion errors.
+  // Paths preserved and untracked, each with the reason.
   repeated string kept = 6;
+  // Failed deletions, each as the path and the error.
   repeated string errors = 7;
+  // Sentence about the run, such as "Deleted 3 paths and 1 empty folder, freed 1.2 MB.", with the failed deletions and the log that
+  // has their reasons.
+  string said = 8;
 }
 
+// Disk cleanup in one profile.
 message StatusResponse {
   // Indicates whether automatic tracking and cleanup is enabled.
   bool enabled = 1;
+  // Totals per category, the largest first.
   repeated Total categories = 2;
+  // Every tracked path, grouped by due in the order "auto", "ask", "keep", "drop", "gone", in the order they were tracked within a
+  // group.
   repeated Item items = 3;
+  // Bytes freed by every run so far.
   int64 freed = 4;
+  // Paths deleted by every run so far.
   int32 deleted = 5;
-  // Most recent cleanup run, or unset before the first run.
+  // Last cleanup run. Unset before any run has ended.
   Run last = 6;
-  // Next scheduled cleanup timestamp, or unset when scheduling is disabled.
+  // Next scheduled cleanup timestamp. Unset when scheduling is disabled or when a scheduled run is due now.
   google.protobuf.Timestamp next = 7;
+  // A scheduled run is due now: the server starts it within a minute unless the profile is paused.
+  bool due_now = 8;
+  // Total bytes over every tracked path.
+  int64 size = 9;
+  // Paths the next run deletes, the items due "auto".
+  int32 auto_count = 10;
+  // Bytes the next run frees.
+  int64 auto_size = 11;
+  // Paths that require confirmation, the items due "ask".
+  int32 ask_count = 12;
+  // Total bytes over the paths that require confirmation.
+  int64 ask_size = 13;
+  // A cleanup run for the profile is in progress.
+  bool running = 14;
+  // The status in sentences: whether tracking is on, what is tracked, what the next run deletes and what waits for confirmation.
+  string said = 15;
+  // Question to ask a person before Run, such as "Delete 2 due paths, freeing 800.0 KB?". Empty when nothing is due.
+  string question = 16;
+  // Tracking record file on the server's computer.
+  string record = 17;
+  // Audit log file on the server's computer. It has the reason for every failed deletion.
+  string log = 18;
 }
 
+// Asks for a cleanup run in a profile.
 message RunRequest {
+  // Target profile name, defaults to the active profile when empty.
   string profile = 1;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 2;
 }
 
+// Result of a run, or of deleting one path.
 message RunResponse {
+  // Summary of the run.
   Run run = 1;
+  // Sentence about the call, such as "Deleted ~/scratch/out.json, freed 1.2 MB." for Delete.
+  string said = 2;
 }
 
+// Tracks a path by hand.
 message TrackRequest {
+  // Target profile name, defaults to the active profile when empty.
   string profile = 1;
+  // Path on the server's computer. A leading ~ is the server's home folder.
   string path = 2;
-  // Category name; inferred automatically if empty.
+  // Category name, one of Item.category's values. Inferred from the path when empty, and refused when unknown.
   string category = 3;
+  // The folder to resolve a relative path against. With disk_cleanup.sessions on, a path inside this folder may also be tracked as a
+  // session file. A relative path with no folder is refused.
+  string cwd = 4;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 5;
 }
 
+// What tracking a path did.
 message TrackResponse {
+  // Track added the path to tracking.
   bool tracked = 1;
+  // The entry's category, empty when the path is not tracked.
   string category = 2;
+  // Sentence about what Track did.
+  string said = 3;
+  // Why the path is not tracked, as a phrase such as "outside the cleanup folders". Empty when it is tracked.
+  string why = 4;
+  // The path was tracked already, so Track measured it again.
+  bool already = 5;
 }
 
+// Stops tracking a path.
 message ForgetRequest {
+  // Target profile name, defaults to the active profile when empty.
   string profile = 1;
+  // Tracked path. A leading ~ is the server's home folder.
   string path = 2;
+  // The folder to resolve a relative path against. A relative path with no folder is refused.
+  string cwd = 3;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 4;
 }
 
+// What forgetting a path did.
 message ForgetResponse {
+  // Tracking entries removed, 0 when the path was not tracked.
   int32 removed = 1;
+  // Sentence about what Forget did.
+  string said = 2;
 }
 
+// Deletes one tracked path.
 message DeleteRequest {
+  // Target profile name, defaults to the active profile when empty.
   string profile = 1;
+  // Tracked path. A leading ~ is the server's home folder.
   string path = 2;
+  // The folder to resolve a relative path against. A relative path with no folder is refused.
+  string cwd = 3;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 4;
 }
 
+// A /disk-cleanup line to run.
 message CommandRequest {
+  // Target profile name, defaults to the active profile when empty. A line that starts with "@profile" acts on that profile instead.
   string profile = 1;
+  // The words after /disk-cleanup, such as "track ~/scratch/out.json temp".
   string line = 2;
+  // The folder to resolve relative paths in the line against, which also counts as a session folder for /disk-cleanup track.
+  string cwd = 3;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 4;
 }
 
+// Answer to a /disk-cleanup line.
 message CommandResponse {
+  // The text the command answers with.
   string said = 1;
 }

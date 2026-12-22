@@ -7,11 +7,11 @@ func Register(cfg *config.Config, languages func(values *config.Config) []config
 	cfg.Register(config.Sections{{
 		Key:   Key,
 		Title: "Language",
-		About: "Interface language",
+		About: "Language of messages and replies",
 		Into:  config.GeneralKey,
 		Order: 5,
 		Settings: []config.Setting{
-			{Key: Use, Title: "Language", About: "Language for screens, messages and replies.",
+			{Key: Use, Title: "Language", About: "Language for messages, replies and the text clients show.",
 				Help: "Uses the system language or the chat app's user language when blank. Put custom catalogs in " +
 					"the profile's locales folder.",
 				Default: "", Empty: true, Env: []string{UseVariable}, NamesOf: languages, Picks: PickLanguage, Slash: "language"},

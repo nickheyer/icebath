@@ -34,20 +34,22 @@ type Verbs struct {
 	bots   *roster.Roster
 	relay  *relay.Relay
 	host   *runner.Runner
+	// Wakes Watch streams when these verbs change the roster or a bot session.
+	moved moves
 }
 
 // From identifies the caller's profile, session, and access restrictions.
 type From struct {
 	Profile, Session string
 	Limited, Chat    bool
-	// Whether the caller may act only for its own profile: a profile API key, or a client connection whose ticket reaches one profile
+	// Whether the caller may act only for its own profile: a profile API key, or a client connection with a ticket for one profile
 	Scoped bool
 }
 
 // Listed combines a bot's roster entry with its Bot Session, message queue standing, and active work.
 type Listed struct {
 	Bot roster.Bot
-	// Bot Session record, nil if not yet created or if the bot belongs to a peer
+	// The Bot Session. It stays nil before the first message and for a bot on a peer.
 	Chat *sessionsv1.Session
 	// Whether a reply is currently running or queued in the Bot Session
 	Busy bool
@@ -60,7 +62,7 @@ type Listed struct {
 	Working string
 	// Whether this bot belongs to the caller's profile
 	Self bool
-	// Live state of the Bot Session: idle, working, waiting_approval, waiting_clarify, or paused; empty for remote bots
+	// Live state of the Bot Session (idle, working, waiting_approval, waiting_clarify, or paused), and empty for remote bots
 	State string
 }
 
@@ -119,26 +121,45 @@ func (v *Verbs) reach(from From, name string) error {
 	return nil
 }
 
-// Resolves a local bot by handle, title, or profile name.
-func (v *Verbs) local(words string) (roster.Bot, error) {
+// Resolves a local bot by handle, title, or profile name. A handle for a bot elsewhere (peer/handle, handle@peer or handle@connection)
+// gets a refusal that says where that bot is managed, since its session, loop guard, title and roster entry live there.
+func (v *Verbs) local(ctx context.Context, words string) (roster.Bot, error) {
 	bots, err := v.bots.Local()
 	if err != nil {
 		return roster.Bot{}, err
 	}
 	found, err := roster.Find(bots, words)
-	if err != nil {
-		return roster.Bot{}, refuse(relay.CodeNoBot, "%s", strs.Full(err.Error()))
+	if err == nil {
+		return found, nil
 	}
-	return found, nil
+	// The same two forms that roster.Resolve reads as a bot elsewhere: peer/handle, and handle@peer or handle@connection.
+	if name := strings.TrimPrefix(strings.TrimSpace(words), "@"); strings.ContainsAny(name, "/@") {
+		return roster.Bot{}, refuse(relay.CodeRefused, "%s is a bot on another icebath or connection. Its session, loop guard, title "+
+			"and roster entry are managed there.", strs.Typed(words))
+	}
+	return roster.Bot{}, v.unfound(ctx, words, err)
 }
 
 // Resolves a local or peer bot by name or handle.
 func (v *Verbs) named(ctx context.Context, from From, words string) (roster.Bot, error) {
 	found, err := v.bots.Resolve(ctx, v.settings(from), words)
 	if err != nil {
-		return roster.Bot{}, refuse(relay.CodeNoBot, "%s", strs.Full(err.Error()))
+		return roster.Bot{}, v.unfound(ctx, words, err)
 	}
 	return found, nil
+}
+
+// unfound returns the no_bot refusal for words that resolved to no bot. A bot that /bots remove took off the roster gets words that say
+// it left and how to add it back, so a stream that loses its bot and a client that asks for it later read the same words. Any other
+// name gets the lookup words.
+func (v *Verbs) unfound(ctx context.Context, words string, err error) error {
+	if errors.Is(err, roster.ErrNoBot) {
+		if gone, ok, read := v.store.Unlisted(ctx, words); read == nil && ok {
+			return refuse(relay.CodeNoBot, "Bot @%s was taken off the roster with /bots remove. Add it again with /bots add %s.",
+				gone.Handle, gone.Profile)
+		}
+	}
+	return refuse(relay.CodeNoBot, "%s", strs.Full(err.Error()))
 }
 
 // Roster returns local and peer bots with status metadata, unreachable peers, and non-bot profile names.
@@ -277,12 +298,16 @@ func (v *Verbs) Add(ctx context.Context, from From, name string, title *string) 
 		return Listed{}, false, err
 	}
 	if canon != profile.Default && !v.config.Exists(canon) {
-		return Listed{}, false, refuse(relay.CodeNoBot, "Profile %s does not exist. Create it in /profiles before adding it as a bot.", canon)
+		return Listed{}, false, refuse(relay.CodeNoBot, "Profile %s does not exist. Create it with /profiles create %s before adding "+
+			"it as a bot.", canon, canon)
 	}
 	if title != nil && utf8.RuneCountInString(strings.TrimSpace(*title)) > roster.TitleChars {
 		return Listed{}, false, refuse(relay.CodeInvalid, "Bot titles cannot exceed %d characters.", roster.TitleChars)
 	}
 	_, existed := v.bots.Here(canon)
+	if err := v.store.Relist(ctx, canon); err != nil {
+		return Listed{}, false, err
+	}
 	yes := true
 	if err := profile.WriteMeta(v.config.ProfileDir(canon), profile.MetaUpdate{Bot: &yes, BotTitle: title}); err != nil {
 		return Listed{}, false, fmt.Errorf("Could not register profile %s as a bot: %s", canon, strs.Sentence(err.Error()))
@@ -292,17 +317,23 @@ func (v *Verbs) Add(ctx context.Context, from From, name string, title *string) 
 		return Listed{}, false, fmt.Errorf("Saved profile %s as a bot, but its bot metadata is invalid. Check its profile.yaml.", canon)
 	}
 	v.relay.Changed()
+	v.moved.tell()
 	listed, err := v.listed(ctx, from, bot, false)
 	return listed, existed, err
 }
 
 // Remove unregisters a local bot from the roster while preserving its profile and Bot Session.
 func (v *Verbs) Remove(ctx context.Context, from From, words string) (roster.Bot, error) {
-	bot, err := v.local(words)
+	bot, err := v.local(ctx, words)
 	if err != nil {
 		return roster.Bot{}, err
 	}
 	if err := v.reach(from, bot.Profile); err != nil {
+		return roster.Bot{}, err
+	}
+	// Remembered first, so whoever asks for the bot later learns that it was taken off the roster. A record for a profile that is still
+	// a bot is never read.
+	if err := v.store.Unlist(ctx, bot.Profile, bot.Handle); err != nil {
 		return roster.Bot{}, err
 	}
 	no := false
@@ -310,12 +341,13 @@ func (v *Verbs) Remove(ctx context.Context, from From, words string) (roster.Bot
 		return roster.Bot{}, fmt.Errorf("Could not remove bot %s from the roster: %s", bot.Handle, strs.Sentence(err.Error()))
 	}
 	v.relay.Changed()
+	v.moved.tell()
 	return bot, nil
 }
 
 // Chat returns the local bot's Bot Session, creating one if it does not exist.
 func (v *Verbs) Chat(ctx context.Context, from From, words string) (roster.Bot, *sessionsv1.Session, error) {
-	bot, err := v.local(words)
+	bot, err := v.local(ctx, words)
 	if err != nil {
 		return roster.Bot{}, nil, err
 	}
@@ -323,12 +355,13 @@ func (v *Verbs) Chat(ctx context.Context, from From, words string) (roster.Bot, 
 		return roster.Bot{}, nil, err
 	}
 	chat, err := v.relay.Chat(ctx, bot.Profile, true)
+	v.moved.tell()
 	return bot, chat, err
 }
 
 // Fresh archives the local bot's current Bot Session so the next message starts a new one.
 func (v *Verbs) Fresh(ctx context.Context, from From, words string) (roster.Bot, bool, error) {
-	bot, err := v.local(words)
+	bot, err := v.local(ctx, words)
 	if err != nil {
 		return roster.Bot{}, false, err
 	}
@@ -336,6 +369,7 @@ func (v *Verbs) Fresh(ctx context.Context, from From, words string) (roster.Bot,
 		return roster.Bot{}, false, err
 	}
 	had, err := v.relay.Fresh(ctx, bot.Profile)
+	v.moved.tell()
 	return bot, had, err
 }
 
@@ -410,8 +444,9 @@ func (v *Verbs) owned(ctx context.Context, from From, id string) (mail.Delivery,
 	return found, nil
 }
 
-// bearer returns the profile a scoped caller's credential belongs to, or empty for a caller that reaches every profile. It confines the
-// relayed messages a caller carries and is recorded on the messages a caller admits from outside this icebath.
+// bearer returns the profile behind the credential that a scoped caller uses, or empty when the caller reaches every profile. It
+// confines the relayed messages a caller takes to other connections and is recorded on the messages a caller admits from outside this
+// icebath.
 func (v *Verbs) bearer(from From) string {
 	if from.Scoped {
 		return v.settings(from).Profile()
@@ -446,7 +481,7 @@ func (v *Verbs) Resend(ctx context.Context, from From, id string) (mail.Delivery
 
 // Unpause lifts an active loop-guard cooldown on the local bot and returns whether one was active.
 func (v *Verbs) Unpause(ctx context.Context, from From, words string) (roster.Bot, bool, error) {
-	bot, err := v.local(words)
+	bot, err := v.local(ctx, words)
 	if err != nil {
 		return roster.Bot{}, false, err
 	}
@@ -454,6 +489,7 @@ func (v *Verbs) Unpause(ctx context.Context, from From, words string) (roster.Bo
 		return roster.Bot{}, false, err
 	}
 	paused, err := v.store.Unpause(ctx, bot.Profile)
+	v.moved.tell()
 	return bot, paused, err
 }
 

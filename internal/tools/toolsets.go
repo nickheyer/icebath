@@ -194,7 +194,7 @@ type set struct {
 	missing []string
 }
 
-// Set represents a resolved toolset for inspection and UI display.
+// Set represents a resolved toolset with the tools it holds and how each one got there.
 type Set struct {
 	Toolset
 	// Resolved tools keyed by name, mapped to the toolset inclusion path.
@@ -713,7 +713,7 @@ func (t *Tools) Arrange(cfg *config.Config, surface string, change Arrangement) 
 			made.base = ""
 			said = append(said, bundle.Title+" now uses its default toolset, "+bundle.Toolset+".")
 		case !sets.Known(base):
-			return "", errors.New(nothing(base) + " Choose a valid toolset on the Tools screen under Toolsets.")
+			return "", errors.New(nothing(base) + " Choose one of the toolsets /tools list shows.")
 		default:
 			made.base = base
 			said = append(said, bundle.Title+" now uses base toolset "+base+".")

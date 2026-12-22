@@ -19,6 +19,7 @@ import (
 	"github.com/rs/zerolog/log"
 
 	"github.com/nickheyer/icebath/v2/internal/browser"
+	browserconfig "github.com/nickheyer/icebath/v2/internal/browser/config"
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/vault"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
@@ -61,7 +62,7 @@ func (r *registrant) loginsOn(cfg *config.Config) bool { return r.loginsMissing(
 func (r *registrant) loginsMissing(cfg *config.Config) string {
 	switch {
 	case !realProfile(cfg):
-		return "Turn on Profile in /browser to use the sign-ins saved in your own browser."
+		return "Turn on " + browserconfig.UseRealProfile + " to use the sign-ins saved in your own browser."
 	case lightpanda(cfg):
 		return realPrefix + "the Engine there is Lightpanda, which cannot open your own browser's profile. Set Engine to Chromium there to use " +
 			"these sign-ins."
@@ -131,7 +132,7 @@ func (p *profileLogins) Password(ctx context.Context, _ string, id string) (stri
 	}
 	cdp, failure := p.r.realProfileCDP(ctx, p.cfg)
 	if cdp == "" {
-		return "", errors.New(cmp.Or(failure, "Profile is off in /browser, so the saved password can't be read."))
+		return "", errors.New(cmp.Or(failure, browserconfig.UseRealProfile+" is off, so the saved password can't be read."))
 	}
 	password, err := p.r.resolveLogin(ctx, p.cfg, cdp, address, origin, username)
 	if err != nil {

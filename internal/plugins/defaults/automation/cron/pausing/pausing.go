@@ -42,7 +42,7 @@ func Pinned(provider, model string) bool {
 }
 
 // Pin computes the resulting provider and model when pinning or unpinning a job.
-// Explicit overrides take precedence; unpinning clears both; pinning without an override captures the main model.
+// Explicit overrides take precedence, unpinning clears both, and pinning without an override captures the main model.
 func Pin(pinned, named bool, provider, model, mainProvider, mainModel string) (string, string, error) {
 	switch {
 	case named:

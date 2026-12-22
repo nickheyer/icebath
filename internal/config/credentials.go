@@ -55,7 +55,7 @@ type CredentialShape struct {
 // declared variable is a .env variable whatever its name, so writing it goes to the keys file and tells the credential hooks.
 type CredentialVariable struct {
 	Name string
-	// Title names the service when config show lists the variable among the profile's keys, or is empty to leave it out of that list.
+	// Title names the service when Show lists the variable among the profile's keys, or is empty to leave it out of that list.
 	Title string
 }
 

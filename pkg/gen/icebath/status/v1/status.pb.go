@@ -7,6 +7,7 @@
 package statusv1
 
 import (
+	_ "github.com/nickheyer/icebath/v2/pkg/gen/icebath/options/v1"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	durationpb "google.golang.org/protobuf/types/known/durationpb"
@@ -221,10 +222,10 @@ type Section struct {
 	Name  string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
 	Title string `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
 	Rows  []*Row `protobuf:"bytes,3,rep,name=rows,proto3" json:"rows,omitempty"`
-	// True for a section about the calling window's own terminal, which that window built in its own process.
-	Window bool `protobuf:"varint,4,opt,name=window,proto3" json:"window,omitempty"`
-	// Display position of the section; lower appears first. A server merging a window's sections into its own report sorts by it, so
-	// each window section lands where it would on the window's own server.
+	// True for a section the calling client program built in its own process. It never merges with a section the server built.
+	Client bool `protobuf:"varint,4,opt,name=client,proto3" json:"client,omitempty"`
+	// Display position of the section. Lower appears first. A server merging a client's sections into its own report sorts by it, so
+	// each client section lands among the server's sections where its order places it.
 	Order         int32 `protobuf:"varint,5,opt,name=order,proto3" json:"order,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -281,9 +282,9 @@ func (x *Section) GetRows() []*Row {
 	return nil
 }
 
-func (x *Section) GetWindow() bool {
+func (x *Section) GetClient() bool {
 	if x != nil {
-		return x.Window
+		return x.Client
 	}
 	return false
 }
@@ -297,10 +298,13 @@ func (x *Section) GetOrder() int32 {
 
 type ReportRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Profile name; defaults to the active profile when empty.
+	// Profile the report is about. Empty: the profile the calling client names in its Icebath-Profile header, or the active profile.
 	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	Depth   Depth  `protobuf:"varint,2,opt,name=depth,proto3,enum=icebath.status.v1.Depth" json:"depth,omitempty"`
-	// Section name filter; includes all sections when empty.
+	// How much detail the report holds.
+	Depth Depth `protobuf:"varint,2,opt,name=depth,proto3,enum=icebath.status.v1.Depth" json:"depth,omitempty"`
+	// Section the report keeps, named by its name or by its title in any case, the sections features and the calling client name for
+	// themselves included (a title such as "Chat apps" finds the section chats). All sections are included when empty, and none when
+	// no section has that name or title.
 	Section string `protobuf:"bytes,3,opt,name=section,proto3" json:"section,omitempty"`
 	// Mask secrets completely instead of showing truncated ends.
 	Hidden        bool `protobuf:"varint,4,opt,name=hidden,proto3" json:"hidden,omitempty"`
@@ -372,7 +376,7 @@ type ReportResponse struct {
 	// Counts of sections omitted due to timeouts or errors.
 	Late   int32 `protobuf:"varint,2,opt,name=late,proto3" json:"late,omitempty"`
 	Broken int32 `protobuf:"varint,3,opt,name=broken,proto3" json:"broken,omitempty"`
-	// Description of omitted sections; empty if all sections succeeded.
+	// Description of omitted sections, or empty if all sections succeeded.
 	Left          string                 `protobuf:"bytes,4,opt,name=left,proto3" json:"left,omitempty"`
 	Read          *timestamppb.Timestamp `protobuf:"bytes,5,opt,name=read,proto3" json:"read,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -446,7 +450,7 @@ func (x *ReportResponse) GetRead() *timestamppb.Timestamp {
 
 type DumpRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Profile name; defaults to the active profile when empty.
+	// Profile the summary is about. Empty: the profile the calling client names in its Icebath-Profile header, or the active profile.
 	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	// Show the first and last four characters of keys and tokens instead of masking them.
 	Keys          bool `protobuf:"varint,2,opt,name=keys,proto3" json:"keys,omitempty"`
@@ -600,7 +604,7 @@ type PlatformHealth struct {
 	NeedsAttention bool                   `protobuf:"varint,4,opt,name=needs_attention,json=needsAttention,proto3" json:"needs_attention,omitempty"`
 	RetryingSince  *timestamppb.Timestamp `protobuf:"bytes,5,opt,name=retrying_since,json=retryingSince,proto3" json:"retrying_since,omitempty"`
 	UpdatedAt      *timestamppb.Timestamp `protobuf:"bytes,6,opt,name=updated_at,json=updatedAt,proto3" json:"updated_at,omitempty"`
-	// Failure text; always empty in a public answer.
+	// Failure text, always empty in a public answer.
 	ErrorMessage  string `protobuf:"bytes,7,opt,name=error_message,json=errorMessage,proto3" json:"error_message,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -984,7 +988,7 @@ type ReportDelivery struct {
 	Enabled bool `protobuf:"varint,1,opt,name=enabled,proto3" json:"enabled,omitempty"`
 	// Whether this process holds the one-sender lock for the address.
 	Sender bool `protobuf:"varint,2,opt,name=sender,proto3" json:"sender,omitempty"`
-	// Outcome of the last report: stored, throttled, rejected, failed, or refused; empty before the first.
+	// How the last report went: stored, throttled, rejected, failed, or refused. Empty before the first report.
 	Outcome string `protobuf:"bytes,3,opt,name=outcome,proto3" json:"outcome,omitempty"`
 	// HTTP status of the last reply, or zero when none came back.
 	StatusCode int32                  `protobuf:"varint,4,opt,name=status_code,json=statusCode,proto3" json:"status_code,omitempty"`
@@ -993,7 +997,7 @@ type ReportDelivery struct {
 	NextAt *timestamppb.Timestamp `protobuf:"bytes,6,opt,name=next_at,json=nextAt,proto3" json:"next_at,omitempty"`
 	// Report interval in force.
 	Interval *durationpb.Duration `protobuf:"bytes,7,opt,name=interval,proto3" json:"interval,omitempty"`
-	// Random identity of this process in its reports.
+	// Random identity that this process gives itself in its reports.
 	BootId string `protobuf:"bytes,8,opt,name=boot_id,json=bootId,proto3" json:"boot_id,omitempty"`
 	// Sequence number of the last report built.
 	Seq int64 `protobuf:"varint,9,opt,name=seq,proto3" json:"seq,omitempty"`
@@ -1208,7 +1212,7 @@ func (x *HealthResponse) GetReport() *ReportDelivery {
 	return nil
 }
 
-// Opens the stream of asks the server sends the calling window.
+// Opens the stream of asks the server sends the calling client.
 type AsksRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	unknownFields protoimpl.UnknownFields
@@ -1245,17 +1249,22 @@ func (*AsksRequest) Descriptor() ([]byte, []int) {
 	return file_icebath_status_v1_status_proto_rawDescGZIP(), []int{13}
 }
 
-// Report sections the server asks the window to build in its own process for one Report or Dump call.
+// Report sections the server asks the client to build in its own process for one Report or Dump call.
 type Ask struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Identifier the window echoes in its Answer.
+	// Identifier the client echoes in its Answer.
 	Id string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	// The report the window's sections join: profile, depth, section filter and secret masking. The window builds only its own
-	// sections, the ones it marks window, and a section filter that names none of them leaves its answer empty.
+	// The report that the client's sections join: profile, depth, section filter and secret masking. The client builds only its own
+	// sections, and a section filter that matches none of them leaves its answer empty.
 	Report *ReportRequest `protobuf:"bytes,2,opt,name=report,proto3" json:"report,omitempty"`
-	// True when the call that asked ended before the window answered: it was cancelled or passed its deadline. The server sends it as
-	// a further Ask carrying only the id of the earlier one; the window stops building the sections of that ask and sends no answer.
-	Ended         bool `protobuf:"varint,3,opt,name=ended,proto3" json:"ended,omitempty"`
+	// True when the call that asked ended before the client answered: it was cancelled or passed its deadline. The server sends it as
+	// a further Ask with the earlier ask's id and nothing else. The client stops building the sections for that ask and sends no
+	// answer.
+	Ended bool `protobuf:"varint,3,opt,name=ended,proto3" json:"ended,omitempty"`
+	// How long the server still waits for the answer: what is left of the report's time limit, which is the server's status.timeout
+	// setting or the larger status.check_timeout for a deep report. The client answers within it and counts each section it could not
+	// build in time as late.
+	Limit         *durationpb.Duration `protobuf:"bytes,4,opt,name=limit,proto3" json:"limit,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1311,20 +1320,31 @@ func (x *Ask) GetEnded() bool {
 	return false
 }
 
-// The window's answer to one ask.
+func (x *Ask) GetLimit() *durationpb.Duration {
+	if x != nil {
+		return x.Limit
+	}
+	return nil
+}
+
+// The client's answer to one ask.
 type AnswerRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Identifier of the ask answered.
+	// Identifier echoed from the ask answered.
 	Id string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	// Sections the window built for the ask, each marked window.
+	// Sections the client built for the ask. The client masks its own secrets, completely when the report is hidden. The server marks
+	// each section client.
 	Sections []*Section `protobuf:"bytes,2,rep,name=sections,proto3" json:"sections,omitempty"`
-	// Why the window could not build its sections, as a sentence, or empty when it built them. The server counts it as one broken
+	// Why the client could not build its sections, as a sentence, or empty when it built them. The server counts it as one broken
 	// section of the report.
 	Error string `protobuf:"bytes,3,opt,name=error,proto3" json:"error,omitempty"`
-	// Count of the window's sections it omitted because they took too long, which the server adds to ReportResponse.late.
+	// Count of the client's sections it left out because they took too long, which the server adds to ReportResponse.late.
 	Late int32 `protobuf:"varint,4,opt,name=late,proto3" json:"late,omitempty"`
-	// Count of the window's sections it omitted because they failed, which the server adds to ReportResponse.broken.
-	Broken        int32 `protobuf:"varint,5,opt,name=broken,proto3" json:"broken,omitempty"`
+	// Count of the client's sections it left out because they failed, which the server adds to ReportResponse.broken.
+	Broken int32 `protobuf:"varint,5,opt,name=broken,proto3" json:"broken,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,6,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1394,10 +1414,17 @@ func (x *AnswerRequest) GetBroken() int32 {
 	return 0
 }
 
+func (x *AnswerRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
 // Whether the server still wanted the answer.
 type AnswerResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// True when the call that asked already ended or stopped waiting, so the answer was dropped.
+	// True when the call that asked already ended or stopped waiting, so the server dropped the answer.
 	Gone          bool `protobuf:"varint,1,opt,name=gone,proto3" json:"gone,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1444,7 +1471,7 @@ var File_icebath_status_v1_status_proto protoreflect.FileDescriptor
 
 const file_icebath_status_v1_status_proto_rawDesc = "" +
 	"\n" +
-	"\x1eicebath/status/v1/status.proto\x12\x11icebath.status.v1\x1a\x1egoogle/protobuf/duration.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\xa0\x01\n" +
+	"\x1eicebath/status/v1/status.proto\x12\x11icebath.status.v1\x1a\x1egoogle/protobuf/duration.proto\x1a\x1fgoogle/protobuf/timestamp.proto\x1a icebath/options/v1/options.proto\"\xa0\x01\n" +
 	"\x03Row\x12\x14\n" +
 	"\x05label\x18\x01 \x01(\tR\x05label\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value\x12+\n" +
@@ -1455,7 +1482,7 @@ const file_icebath_status_v1_status_proto_rawDesc = "" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x14\n" +
 	"\x05title\x18\x02 \x01(\tR\x05title\x12*\n" +
 	"\x04rows\x18\x03 \x03(\v2\x16.icebath.status.v1.RowR\x04rows\x12\x16\n" +
-	"\x06window\x18\x04 \x01(\bR\x06window\x12\x14\n" +
+	"\x06client\x18\x04 \x01(\bR\x06client\x12\x14\n" +
 	"\x05order\x18\x05 \x01(\x05R\x05order\"\x8b\x01\n" +
 	"\rReportRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12.\n" +
@@ -1550,17 +1577,20 @@ const file_icebath_status_v1_status_proto_rawDesc = "" +
 	"\x06memory\x18\x06 \x01(\v2\x1f.icebath.status.v1.MemoryHealthR\x06memory\x121\n" +
 	"\x04disk\x18\a \x01(\v2\x1d.icebath.status.v1.DiskHealthR\x04disk\x129\n" +
 	"\x06report\x18\b \x01(\v2!.icebath.status.v1.ReportDeliveryR\x06report\"\r\n" +
-	"\vAsksRequest\"e\n" +
+	"\vAsksRequest\"\x96\x01\n" +
 	"\x03Ask\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x128\n" +
 	"\x06report\x18\x02 \x01(\v2 .icebath.status.v1.ReportRequestR\x06report\x12\x14\n" +
-	"\x05ended\x18\x03 \x01(\bR\x05ended\"\x99\x01\n" +
+	"\x05ended\x18\x03 \x01(\bR\x05ended\x12/\n" +
+	"\x05limit\x18\x04 \x01(\v2\x19.google.protobuf.DurationR\x05limit\"\xb8\x01\n" +
 	"\rAnswerRequest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x126\n" +
 	"\bsections\x18\x02 \x03(\v2\x1a.icebath.status.v1.SectionR\bsections\x12\x14\n" +
 	"\x05error\x18\x03 \x01(\tR\x05error\x12\x12\n" +
 	"\x04late\x18\x04 \x01(\x05R\x04late\x12\x16\n" +
-	"\x06broken\x18\x05 \x01(\x05R\x06broken\"$\n" +
+	"\x06broken\x18\x05 \x01(\x05R\x06broken\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x06 \x01(\tR\trequestId\"$\n" +
 	"\x0eAnswerResponse\x12\x12\n" +
 	"\x04gone\x18\x01 \x01(\bR\x04gone*>\n" +
 	"\x05Depth\x12\x15\n" +
@@ -1574,14 +1604,14 @@ const file_icebath_status_v1_status_proto_rawDesc = "" +
 	"\tMARK_GOOD\x10\x01\x12\f\n" +
 	"\bMARK_OFF\x10\x02\x12\r\n" +
 	"\tMARK_WARN\x10\x03\x12\f\n" +
-	"\bMARK_BAD\x10\x042\xf6\x01\n" +
-	"\rStatusService\x12M\n" +
-	"\x06Report\x12 .icebath.status.v1.ReportRequest\x1a!.icebath.status.v1.ReportResponse\x12G\n" +
-	"\x04Dump\x12\x1e.icebath.status.v1.DumpRequest\x1a\x1f.icebath.status.v1.DumpResponse\x12M\n" +
-	"\x06Health\x12 .icebath.status.v1.HealthRequest\x1a!.icebath.status.v1.HealthResponse2\xa6\x01\n" +
-	"\x13StatusWindowService\x12@\n" +
-	"\x04Asks\x12\x1e.icebath.status.v1.AsksRequest\x1a\x16.icebath.status.v1.Ask0\x01\x12M\n" +
-	"\x06Answer\x12 .icebath.status.v1.AnswerRequest\x1a!.icebath.status.v1.AnswerResponseB\xce\x01\n" +
+	"\bMARK_BAD\x10\x042\x8d\x02\n" +
+	"\rStatusService\x12V\n" +
+	"\x06Report\x12 .icebath.status.v1.ReportRequest\x1a!.icebath.status.v1.ReportResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12P\n" +
+	"\x04Dump\x12\x1e.icebath.status.v1.DumpRequest\x1a\x1f.icebath.status.v1.DumpResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12R\n" +
+	"\x06Health\x12 .icebath.status.v1.HealthRequest\x1a!.icebath.status.v1.HealthResponse\"\x03\x90\x02\x012\xb0\x01\n" +
+	"\x13StatusClientService\x12E\n" +
+	"\x04Asks\x12\x1e.icebath.status.v1.AsksRequest\x1a\x16.icebath.status.v1.Ask\"\x03\x90\x02\x020\x01\x12R\n" +
+	"\x06Answer\x12 .icebath.status.v1.AnswerRequest\x1a!.icebath.status.v1.AnswerResponse\"\x03\x90\x02\x02B\xce\x01\n" +
 	"\x15com.icebath.status.v1B\vStatusProtoP\x01ZBgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/status/v1;statusv1\xa2\x02\x03ISX\xaa\x02\x11Icebath.Status.V1\xca\x02\x11Icebath\\Status\\V1\xe2\x02\x1dIcebath\\Status\\V1\\GPBMetadata\xea\x02\x13Icebath::Status::V1b\x06proto3"
 
 var (
@@ -1641,22 +1671,23 @@ var file_icebath_status_v1_status_proto_depIdxs = []int32{
 	12, // 16: icebath.status.v1.HealthResponse.disk:type_name -> icebath.status.v1.DiskHealth
 	13, // 17: icebath.status.v1.HealthResponse.report:type_name -> icebath.status.v1.ReportDelivery
 	4,  // 18: icebath.status.v1.Ask.report:type_name -> icebath.status.v1.ReportRequest
-	3,  // 19: icebath.status.v1.AnswerRequest.sections:type_name -> icebath.status.v1.Section
-	4,  // 20: icebath.status.v1.StatusService.Report:input_type -> icebath.status.v1.ReportRequest
-	6,  // 21: icebath.status.v1.StatusService.Dump:input_type -> icebath.status.v1.DumpRequest
-	8,  // 22: icebath.status.v1.StatusService.Health:input_type -> icebath.status.v1.HealthRequest
-	15, // 23: icebath.status.v1.StatusWindowService.Asks:input_type -> icebath.status.v1.AsksRequest
-	17, // 24: icebath.status.v1.StatusWindowService.Answer:input_type -> icebath.status.v1.AnswerRequest
-	5,  // 25: icebath.status.v1.StatusService.Report:output_type -> icebath.status.v1.ReportResponse
-	7,  // 26: icebath.status.v1.StatusService.Dump:output_type -> icebath.status.v1.DumpResponse
-	14, // 27: icebath.status.v1.StatusService.Health:output_type -> icebath.status.v1.HealthResponse
-	16, // 28: icebath.status.v1.StatusWindowService.Asks:output_type -> icebath.status.v1.Ask
-	18, // 29: icebath.status.v1.StatusWindowService.Answer:output_type -> icebath.status.v1.AnswerResponse
-	25, // [25:30] is the sub-list for method output_type
-	20, // [20:25] is the sub-list for method input_type
-	20, // [20:20] is the sub-list for extension type_name
-	20, // [20:20] is the sub-list for extension extendee
-	0,  // [0:20] is the sub-list for field type_name
+	20, // 19: icebath.status.v1.Ask.limit:type_name -> google.protobuf.Duration
+	3,  // 20: icebath.status.v1.AnswerRequest.sections:type_name -> icebath.status.v1.Section
+	4,  // 21: icebath.status.v1.StatusService.Report:input_type -> icebath.status.v1.ReportRequest
+	6,  // 22: icebath.status.v1.StatusService.Dump:input_type -> icebath.status.v1.DumpRequest
+	8,  // 23: icebath.status.v1.StatusService.Health:input_type -> icebath.status.v1.HealthRequest
+	15, // 24: icebath.status.v1.StatusClientService.Asks:input_type -> icebath.status.v1.AsksRequest
+	17, // 25: icebath.status.v1.StatusClientService.Answer:input_type -> icebath.status.v1.AnswerRequest
+	5,  // 26: icebath.status.v1.StatusService.Report:output_type -> icebath.status.v1.ReportResponse
+	7,  // 27: icebath.status.v1.StatusService.Dump:output_type -> icebath.status.v1.DumpResponse
+	14, // 28: icebath.status.v1.StatusService.Health:output_type -> icebath.status.v1.HealthResponse
+	16, // 29: icebath.status.v1.StatusClientService.Asks:output_type -> icebath.status.v1.Ask
+	18, // 30: icebath.status.v1.StatusClientService.Answer:output_type -> icebath.status.v1.AnswerResponse
+	26, // [26:31] is the sub-list for method output_type
+	21, // [21:26] is the sub-list for method input_type
+	21, // [21:21] is the sub-list for extension type_name
+	21, // [21:21] is the sub-list for extension extendee
+	0,  // [0:21] is the sub-list for field type_name
 }
 
 func init() { file_icebath_status_v1_status_proto_init() }

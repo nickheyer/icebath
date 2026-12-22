@@ -179,9 +179,8 @@ func (c Chains) Admit(ctx context.Context, bot string, recipients []string, body
 			hop = chain.Sent + 1
 		}
 		if hop > limit {
-			out.Refusal = fmt.Sprintf("This bot exchange has reached its limit of %s (Exchange length under Bots in /settings), "+
-				"so nothing was sent. Do not retry. Finish your reply and summarize the current status for your user.",
-				strs.Count(limit, "message"))
+			out.Refusal = fmt.Sprintf("This bot exchange has reached its limit of %s (the setting %s), so nothing was sent. Do not "+
+				"retry. Finish your reply and summarize the current status for your user.", strs.Count(limit, "message"), botsconfig.LoopHops)
 			return t.keep(ctx, bot, chain)
 		}
 		out = Admission{Hop: hop, Refused: map[string]string{}, Quiet: map[string]bool{}, Asks: map[string]string{}, Bot: bot, Turn: turn,

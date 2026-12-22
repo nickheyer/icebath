@@ -75,6 +75,8 @@ type scripted struct {
 	asked   []string
 	systems []string
 	arrived chan string
+	// Requests that belong to no session, such as a helper model's or a one-shot's
+	helped int
 }
 
 func (w *scripted) Factories() map[provider.APIMode]provider.Factory {
@@ -92,6 +94,9 @@ func (c scriptedClient) Route() provider.Route { return c.route }
 
 func (c scriptedClient) Stream(ctx context.Context, request *provider.Request, _ provider.StreamFunc) (*provider.Response, error) {
 	if request.SessionID == "" {
+		c.wire.mu.Lock()
+		c.wire.helped++
+		c.wire.mu.Unlock()
 		return &provider.Response{Message: &sessionsv1.Message{Role: sessionsv1.Role_ROLE_ASSISTANT, Text: `{"title": "Greeting"}`}, FinishReason: "stop"}, nil
 	}
 	last, system := "", ""
@@ -332,7 +337,7 @@ func ledgered(t *testing.T, faults bool) *ledgerRig {
 	dir := t.TempDir()
 	cfg := config.New(dir)
 	host := sessions.New(cfg, nil)
-	self, err := running.Join(dir, running.Process{Purpose: running.AsCommand})
+	self, err := running.Join(dir, running.Process{Purpose: running.AsEmbedded})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -377,17 +382,16 @@ func ledgered(t *testing.T, faults bool) *ledgerRig {
 		t.Fatal(err)
 	}
 	// Set the provider's default model and context override so requests do not query the remote catalog.
-	if err := settings.Set(providerconfig.Key+".acme."+providerconfig.DefaultModel, "a1"); err != nil {
+	// One write for every setting, and a session store that does not wait for the disk, as in newWindowRig.
+	if err := settings.SetAll(map[string]any{
+		providerconfig.Key + ".acme." + providerconfig.DefaultModel: "a1",
+		modelsconfig.Overrides: map[string]any{"acme": map[string]any{modelsconfig.EveryModel: map[string]any{
+			modelsconfig.OverrideContext: 128000}}},
+		agentconfig.BusyInputMode: agentconfig.BusyQueue,
+		agentconfig.BusyChatMode:  agentconfig.BusyQueue,
+		sqliteconfig.Synchronous:  "OFF",
+	}); err != nil {
 		t.Fatal(err)
-	}
-	if err := settings.Set(modelsconfig.Overrides, map[string]any{"acme": map[string]any{modelsconfig.EveryModel: map[string]any{
-		modelsconfig.OverrideContext: 128000}}}); err != nil {
-		t.Fatal(err)
-	}
-	for _, mode := range []string{agentconfig.BusyInputMode, agentconfig.BusyChatMode} {
-		if err := settings.Set(mode, agentconfig.BusyQueue); err != nil {
-			t.Fatal(err)
-		}
 	}
 	if faults {
 		plain, err := host.Current()
@@ -564,7 +568,7 @@ func heard(t *testing.T, events <-chan *agentv1.WatchResponse, text string) {
 			if !ok {
 				t.Fatalf("watch stream closed before notice %q, saw %q", text, told)
 			}
-			if notice := event.GetNotice(); notice != "" {
+			if notice := noticeText(event); notice != "" {
 				if notice == text {
 					return
 				}
@@ -837,7 +841,7 @@ func TestAFullQueueIsToldToItsSender(t *testing.T) {
 	if err := rig.a.wrote(ctx, rig.id, writing{text: "one too many\nand a second line", surface: "tui"}); err != nil {
 		t.Fatal(err)
 	}
-	heard(t, events, echo("one too many")+"\n\n"+refusedMark+full)
+	heard(t, events, answeredText("one too many", full))
 	if err := rig.a.Chats().Send(ctx, rig.id, gateway.Said{Text: "and from the chat", ID: "c2", Platform: "Telegram"}); err != nil {
 		t.Fatal(err)
 	}
@@ -862,7 +866,7 @@ func TestAFullQueueIsToldToItsSender(t *testing.T) {
 	if _, err := rig.a.QueueMessage(ctx, rig.id, "queued by command"); err != nil {
 		t.Fatal(err)
 	}
-	heard(t, events, refusedMark+full)
+	heard(t, events, full)
 	if rig.wire.count() != 0 || saying(rig.rows(t), "queued by command") != nil {
 		t.Errorf("refused input reached provider %d times or ledger: %s", rig.wire.count(), described(rig.rows(t)))
 	}
@@ -897,7 +901,7 @@ func TestMessagesWaitBehindATurnCutShort(t *testing.T) {
 	release()
 	turnOver(t, first)
 	cutWords := errCutOff().Error()
-	heard(t, events, refusedMark+cutWords)
+	heard(t, events, cutWords)
 	rows := rig.rows(t)
 	if lost := saying(rows, "the first ask"); lost == nil || lost.Status != authority.AdmissionUnknown {
 		t.Fatalf("first turn row = %s", described(rows))
@@ -911,7 +915,7 @@ func TestMessagesWaitBehindATurnCutShort(t *testing.T) {
 	if err := rig.a.wrote(ctx, rig.id, writing{text: "not now", surface: "tui"}); err != nil {
 		t.Fatal(err)
 	}
-	heard(t, events, echo("not now")+"\n\n"+refusedMark+cutWords)
+	heard(t, events, answeredText("not now", cutWords))
 	job := &runs.Run{Request: runs.Request{Profile: "default", Session: rig.id, Text: "from a run"}}
 	if _, err := rig.a.Drives(nil).Drive(ctx, job); !errors.Is(err, errCutOff()) {
 		t.Errorf("drive error = %v, want errCutOff", err)
@@ -1269,7 +1273,9 @@ func TestATurnTakenAgainThatNoTurnRunsIsCutShortAgain(t *testing.T) {
 
 // TestLedgerRefusalsSpeakTheSessionLanguage verifies localized refusal messages and error chains using the German catalog.
 func TestLedgerRefusalsSpeakTheSessionLanguage(t *testing.T) {
-	german := languages.Carried("de")
+	settings := config.New(t.TempDir())
+	t.Cleanup(func() { settings.Close() })
+	german := languages.New(settings).Language(settings, "de")
 	// The helper returns the German translation and fails if missing.
 	words := func(text lang.Text) string {
 		t.Helper()
@@ -1304,7 +1310,7 @@ func TestLedgerRefusalsSpeakTheSessionLanguage(t *testing.T) {
 	if err := rig.a.wrote(ctx, rig.id, writing{text: "meanwhile", surface: "tui"}); err != nil {
 		t.Fatal(err)
 	}
-	heard(t, events, echo("meanwhile")+"\n\n"+refusedMark+cutWords)
+	heard(t, events, answeredText("meanwhile", cutWords))
 	job := &runs.Run{Request: runs.Request{Profile: "default", Session: rig.id, Text: "from a run"}}
 	if _, err := rig.a.Drives(nil).Drive(ctx, job); !errors.Is(err, errCutOff()) || err.Error() != cutWords {
 		t.Errorf("drive error = %v, want %q", err, cutWords)
@@ -1341,9 +1347,9 @@ func TestLedgerRefusalsSpeakTheSessionLanguage(t *testing.T) {
 	if err := rig.a.wrote(ctx, rig.id, writing{text: "one too many", surface: "tui"}); err != nil {
 		t.Fatal(err)
 	}
-	heard(t, events, echo("one too many")+"\n\n"+refusedMark+full)
+	heard(t, events, answeredText("one too many", full))
 	if _, err := rig.a.QueueMessage(ctx, rig.id, "queued past the cap"); err != nil {
 		t.Fatal(err)
 	}
-	heard(t, events, refusedMark+full)
+	heard(t, events, full)
 }

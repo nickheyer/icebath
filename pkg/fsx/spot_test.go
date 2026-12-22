@@ -39,8 +39,8 @@ func TestCoversADanglingLinkIntoAFolder(t *testing.T) {
 		{elsewhere, false},
 		{filepath.Join(outside, "plain.md"), false},
 	} {
-		if got := Covers(c.path, root); got != c.want {
-			t.Errorf("Covers(%s, %s) = %v, want %v", c.path, root, got, c.want)
+		if got := covers(c.path, root); got != c.want {
+			t.Errorf("covers(%s, %s) = %v, want %v", c.path, root, got, c.want)
 		}
 	}
 	if got, want := Target(chained), filepath.Join(Resolved(root), "new.md"); got != want {
@@ -68,12 +68,12 @@ func TestTargetClimbsFromALinksTarget(t *testing.T) {
 	if got, want := Target(climbed), filepath.Join(Resolved(skills), ".usage.json"); got != want {
 		t.Errorf("Target(%s) = %s, want %s", climbed, got, want)
 	}
-	if !Covers(climbed, filepath.Join(skills, ".usage.json")) {
+	if !covers(climbed, filepath.Join(skills, ".usage.json")) {
 		t.Errorf("%s is not covered by the record it reaches", climbed)
 	}
 }
 
-// Verify a placed path answers exactly what Covers answers, for the paths of the folder table and for each path against a placed root
+// Verify a placed path answers exactly what covers answers, for the paths of the folder table and for each path against a placed root
 // reused across them.
 func TestPlaceAnswersWhatCoversAnswers(t *testing.T) {
 	dir := t.TempDir()
@@ -90,8 +90,8 @@ func TestPlaceAnswersWhatCoversAnswers(t *testing.T) {
 	for _, base := range []string{root, record, skills, ""} {
 		placed := Place(base)
 		for _, path := range paths {
-			if got, want := Place(path).In(placed), Covers(path, base); got != want {
-				t.Errorf("Place(%q).In(Place(%q)) = %v, Covers = %v", path, base, got, want)
+			if got, want := Place(path).In(placed), covers(path, base); got != want {
+				t.Errorf("Place(%q).In(Place(%q)) = %v, covers = %v", path, base, got, want)
 			}
 		}
 	}

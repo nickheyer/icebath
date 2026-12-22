@@ -53,86 +53,98 @@ const (
 var (
 	memoryServiceStateSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_memory_v1_memory_proto.Services().ByName("MemoryService").Methods().ByName("State"),
-			Procedure:  MemoryServiceStateProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_memory_v1_memory_proto.Services().ByName("MemoryService").Methods().ByName("State"),
+			Procedure:        MemoryServiceStateProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	memoryServiceAddSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_memory_v1_memory_proto.Services().ByName("MemoryService").Methods().ByName("Add"),
-			Procedure:  MemoryServiceAddProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_memory_v1_memory_proto.Services().ByName("MemoryService").Methods().ByName("Add"),
+			Procedure:        MemoryServiceAddProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	memoryServiceEditSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_memory_v1_memory_proto.Services().ByName("MemoryService").Methods().ByName("Edit"),
-			Procedure:  MemoryServiceEditProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_memory_v1_memory_proto.Services().ByName("MemoryService").Methods().ByName("Edit"),
+			Procedure:        MemoryServiceEditProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	memoryServiceRemoveSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_memory_v1_memory_proto.Services().ByName("MemoryService").Methods().ByName("Remove"),
-			Procedure:  MemoryServiceRemoveProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_memory_v1_memory_proto.Services().ByName("MemoryService").Methods().ByName("Remove"),
+			Procedure:        MemoryServiceRemoveProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	memoryServiceApproveSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_memory_v1_memory_proto.Services().ByName("MemoryService").Methods().ByName("Approve"),
-			Procedure:  MemoryServiceApproveProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_memory_v1_memory_proto.Services().ByName("MemoryService").Methods().ByName("Approve"),
+			Procedure:        MemoryServiceApproveProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	memoryServiceRejectSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_memory_v1_memory_proto.Services().ByName("MemoryService").Methods().ByName("Reject"),
-			Procedure:  MemoryServiceRejectProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_memory_v1_memory_proto.Services().ByName("MemoryService").Methods().ByName("Reject"),
+			Procedure:        MemoryServiceRejectProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	memoryServiceJourneySpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_memory_v1_memory_proto.Services().ByName("MemoryService").Methods().ByName("Journey"),
-			Procedure:  MemoryServiceJourneyProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_memory_v1_memory_proto.Services().ByName("MemoryService").Methods().ByName("Journey"),
+			Procedure:        MemoryServiceJourneyProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	memoryServiceNodeSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_memory_v1_memory_proto.Services().ByName("MemoryService").Methods().ByName("Node"),
-			Procedure:  MemoryServiceNodeProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_memory_v1_memory_proto.Services().ByName("MemoryService").Methods().ByName("Node"),
+			Procedure:        MemoryServiceNodeProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	memoryServiceEditNodeSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_memory_v1_memory_proto.Services().ByName("MemoryService").Methods().ByName("EditNode"),
-			Procedure:  MemoryServiceEditNodeProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_memory_v1_memory_proto.Services().ByName("MemoryService").Methods().ByName("EditNode"),
+			Procedure:        MemoryServiceEditNodeProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	memoryServiceDeleteNodeSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_memory_v1_memory_proto.Services().ByName("MemoryService").Methods().ByName("DeleteNode"),
-			Procedure:  MemoryServiceDeleteNodeProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_memory_v1_memory_proto.Services().ByName("MemoryService").Methods().ByName("DeleteNode"),
+			Procedure:        MemoryServiceDeleteNodeProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	memoryServiceResetSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_memory_v1_memory_proto.Services().ByName("MemoryService").Methods().ByName("Reset"),
-			Procedure:  MemoryServiceResetProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_memory_v1_memory_proto.Services().ByName("MemoryService").Methods().ByName("Reset"),
+			Procedure:        MemoryServiceResetProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	memoryServiceSetupSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_memory_v1_memory_proto.Services().ByName("MemoryService").Methods().ByName("Setup"),
-			Procedure:  MemoryServiceSetupProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_memory_v1_memory_proto.Services().ByName("MemoryService").Methods().ByName("Setup"),
+			Procedure:        MemoryServiceSetupProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 )
@@ -141,23 +153,34 @@ var (
 type MemoryServiceClient interface {
 	// Returns note file contents, pending writes, and external memory service status.
 	State(context.Context, *v1.StateRequest) (*v1.StateResponse, error)
-	// Appends an entry to a note file.
+	// Appends an entry to a note file. A request sent again with the same request_id gets the first answer and does nothing twice.
 	Add(context.Context, *v1.AddRequest) (*v1.ChangeResponse, error)
-	// Replaces an existing note entry with new text, or deletes it if empty.
+	// Replaces an existing note entry with new text, or deletes it if empty. A request sent again with the same request_id gets the first
+	// answer and does nothing twice.
 	Edit(context.Context, *v1.EditRequest) (*v1.ChangeResponse, error)
+	// Removes an entry from a note file. A request sent again with the same request_id gets the first answer and does nothing twice.
 	Remove(context.Context, *v1.RemoveRequest) (*v1.ChangeResponse, error)
-	// Approves or rejects a pending memory write.
+	// Applies a pending memory write. A write that cannot be applied stays pending. A request sent again with the same request_id gets the
+	// first answer and does nothing twice.
 	Approve(context.Context, *v1.PendingRequest) (*v1.ChangeResponse, error)
+	// Discards a pending memory write. A request sent again with the same request_id gets the first answer and does nothing twice.
 	Reject(context.Context, *v1.PendingRequest) (*v1.ChangeResponse, error)
-	// Returns learned skills and note entries with their relationships, ordered newest first.
+	// Returns learned skills and note entries with their relationships, ordered newest first, kept to one kind of node and to the
+	// nodes that hold some words when the request says so, with the server's vocabulary of node kinds and timeline event kinds.
 	Journey(context.Context, *v1.JourneyRequest) (*v1.JourneyResponse, error)
-	// Retrieves, updates, or deletes the full text of a note entry or archived skill in the learning journey.
+	// Returns the full text of a note entry or learned skill in the learning journey, and whether it is a skill.
 	Node(context.Context, *v1.NodeRequest) (*v1.NodeResponse, error)
+	// Replaces the full text of a note entry or learned skill in the learning journey. Empty text is refused with FailedPrecondition. A
+	// request sent again with the same request_id gets the first answer and does nothing twice.
 	EditNode(context.Context, *v1.EditNodeRequest) (*v1.ChangeResponse, error)
-	DeleteNode(context.Context, *v1.NodeRequest) (*v1.ChangeResponse, error)
-	// Erases the agent's notes, the notes about the user, or both, or previews what that would erase.
+	// Removes a note entry from the learning journey, or archives a learned skill. A pinned skill is refused with FailedPrecondition. A
+	// request sent again with the same request_id gets the first answer and does nothing twice.
+	DeleteNode(context.Context, *v1.DeleteNodeRequest) (*v1.ChangeResponse, error)
+	// Erases the agent's notes, the notes about the user, or both, or previews what that would erase. A request sent again with the same
+	// request_id gets the first answer and does nothing twice.
 	Reset(context.Context, *v1.ResetRequest) (*v1.ResetResponse, error)
-	// Chooses the external memory service used alongside the built-in notes, installing its program and saving its settings.
+	// Chooses the external memory service used alongside the built-in notes, installing its program and saving its settings. A request
+	// sent again with the same request_id gets the first answer and does nothing twice.
 	Setup(context.Context, *v1.SetupRequest) (*v1.SetupResponse, error)
 }
 
@@ -171,23 +194,34 @@ func NewMemoryServiceClient(client *connect.Client) MemoryServiceClient {
 type MemoryServiceHandler interface {
 	// Returns note file contents, pending writes, and external memory service status.
 	State(context.Context, *v1.StateRequest) (*v1.StateResponse, error)
-	// Appends an entry to a note file.
+	// Appends an entry to a note file. A request sent again with the same request_id gets the first answer and does nothing twice.
 	Add(context.Context, *v1.AddRequest) (*v1.ChangeResponse, error)
-	// Replaces an existing note entry with new text, or deletes it if empty.
+	// Replaces an existing note entry with new text, or deletes it if empty. A request sent again with the same request_id gets the first
+	// answer and does nothing twice.
 	Edit(context.Context, *v1.EditRequest) (*v1.ChangeResponse, error)
+	// Removes an entry from a note file. A request sent again with the same request_id gets the first answer and does nothing twice.
 	Remove(context.Context, *v1.RemoveRequest) (*v1.ChangeResponse, error)
-	// Approves or rejects a pending memory write.
+	// Applies a pending memory write. A write that cannot be applied stays pending. A request sent again with the same request_id gets the
+	// first answer and does nothing twice.
 	Approve(context.Context, *v1.PendingRequest) (*v1.ChangeResponse, error)
+	// Discards a pending memory write. A request sent again with the same request_id gets the first answer and does nothing twice.
 	Reject(context.Context, *v1.PendingRequest) (*v1.ChangeResponse, error)
-	// Returns learned skills and note entries with their relationships, ordered newest first.
+	// Returns learned skills and note entries with their relationships, ordered newest first, kept to one kind of node and to the
+	// nodes that hold some words when the request says so, with the server's vocabulary of node kinds and timeline event kinds.
 	Journey(context.Context, *v1.JourneyRequest) (*v1.JourneyResponse, error)
-	// Retrieves, updates, or deletes the full text of a note entry or archived skill in the learning journey.
+	// Returns the full text of a note entry or learned skill in the learning journey, and whether it is a skill.
 	Node(context.Context, *v1.NodeRequest) (*v1.NodeResponse, error)
+	// Replaces the full text of a note entry or learned skill in the learning journey. Empty text is refused with FailedPrecondition. A
+	// request sent again with the same request_id gets the first answer and does nothing twice.
 	EditNode(context.Context, *v1.EditNodeRequest) (*v1.ChangeResponse, error)
-	DeleteNode(context.Context, *v1.NodeRequest) (*v1.ChangeResponse, error)
-	// Erases the agent's notes, the notes about the user, or both, or previews what that would erase.
+	// Removes a note entry from the learning journey, or archives a learned skill. A pinned skill is refused with FailedPrecondition. A
+	// request sent again with the same request_id gets the first answer and does nothing twice.
+	DeleteNode(context.Context, *v1.DeleteNodeRequest) (*v1.ChangeResponse, error)
+	// Erases the agent's notes, the notes about the user, or both, or previews what that would erase. A request sent again with the same
+	// request_id gets the first answer and does nothing twice.
 	Reset(context.Context, *v1.ResetRequest) (*v1.ResetResponse, error)
-	// Chooses the external memory service used alongside the built-in notes, installing its program and saving its settings.
+	// Chooses the external memory service used alongside the built-in notes, installing its program and saving its settings. A request
+	// sent again with the same request_id gets the first answer and does nothing twice.
 	Setup(context.Context, *v1.SetupRequest) (*v1.SetupResponse, error)
 }
 
@@ -250,7 +284,7 @@ func (UnimplementedMemoryServiceHandler) EditNode(context.Context, *v1.EditNodeR
 	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.memory.v1.MemoryService.EditNode is not implemented")
 }
 
-func (UnimplementedMemoryServiceHandler) DeleteNode(context.Context, *v1.NodeRequest) (*v1.ChangeResponse, error) {
+func (UnimplementedMemoryServiceHandler) DeleteNode(context.Context, *v1.DeleteNodeRequest) (*v1.ChangeResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.memory.v1.MemoryService.DeleteNode is not implemented")
 }
 
@@ -338,7 +372,7 @@ func (c *memoryServiceClient) EditNode(ctx context.Context, req *v1.EditNodeRequ
 	return &res, nil
 }
 
-func (c *memoryServiceClient) DeleteNode(ctx context.Context, req *v1.NodeRequest) (*v1.ChangeResponse, error) {
+func (c *memoryServiceClient) DeleteNode(ctx context.Context, req *v1.DeleteNodeRequest) (*v1.ChangeResponse, error) {
 	var res v1.ChangeResponse
 	if err := c.client.CallUnary(ctx, memoryServiceDeleteNodeSpec(), req, &res); err != nil {
 		return nil, err
@@ -473,7 +507,7 @@ func (h memoryServiceHandler) editNode(ctx context.Context, _ connect.Spec, stre
 }
 
 func (h memoryServiceHandler) deleteNode(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
-	var req v1.NodeRequest
+	var req v1.DeleteNodeRequest
 	if err := stream.Receive(&req); err != nil {
 		return err
 	}

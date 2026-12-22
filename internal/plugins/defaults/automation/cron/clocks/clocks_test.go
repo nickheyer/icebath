@@ -222,7 +222,7 @@ func TestOneFireOfTwoSchedulersOnOneFolder(t *testing.T) {
 		if at, ok := a.must(t, period); !ok || !at.IsZero() {
 			t.Fatalf("early fire: %v, %v; want zero occurrence", at, ok)
 		}
-		// Manual and forced fires omit occurrences; zero Next only fires manually or when forced.
+		// Manual and forced fires omit occurrences, and a zero Next only fires manually or when forced.
 		if at, ok := Fire(time.Now(), time.Time{}, time.Now(), false, true); !ok || !at.IsZero() {
 			t.Fatal("manual fire stamped an occurrence")
 		}
@@ -349,7 +349,7 @@ func TestTheTickerKeepsItsRate(t *testing.T) {
 				t.Fatalf("%d failures: wait %v, want %v", failures, got, want)
 			}
 		}
-		// Short ticks keep fixed-rate alignment; overruns reset from current time.
+		// Short ticks keep fixed-rate alignment, and overruns reset from current time.
 		last := time.Now()
 		time.Sleep(20 * time.Second)
 		if next := Next(last, time.Now(), period); !next.Equal(last.Add(period)) {

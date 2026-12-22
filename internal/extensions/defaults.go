@@ -136,7 +136,7 @@ func (h *Extensions) Seed(_ context.Context, making profile.Making) ([]string, e
 	return nil, nil
 }
 
-// Use starts managing a profile when a window or session switches to it. The work runs in the background under the host's context.
+// Use starts managing a profile when a client or session switches to it. The work runs in the background under the host's context.
 func (h *Extensions) Use(_ context.Context, name string) error {
 	h.attend(name)
 	return nil

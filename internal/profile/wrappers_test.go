@@ -8,7 +8,68 @@ import (
 	"testing"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/install"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
+
+// TestLauncherStartsTheServerWithoutArguments verifies that a launcher names its settings folder and profile in the environment and
+// starts the icebath program with no arguments, because the program takes none, and that the launcher is read back as icebath's.
+func TestLauncherStartsTheServerWithoutArguments(t *testing.T) {
+	isolateAliasHome(t)
+	folder := t.TempDir()
+	path, err := makeAlias(folder, "job", "work")
+	if err != nil {
+		t.Fatal(err)
+	}
+	exe, err := install.Starter()
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "#!/bin/sh\n# icebath launcher work in " + folder + "\nICEBATH_HOME=" + strs.Quote(folder) + " ICEBATH_PROFILE=work exec " +
+		strs.Quote(exe) + "\n"
+	if runtime.GOOS == "windows" {
+		want = "@echo off\r\nsetlocal\r\nrem icebath launcher work in " + folder + "\r\nset \"ICEBATH_HOME=" +
+			strings.ReplaceAll(folder, "%", "%%") + "\"\r\nset \"ICEBATH_PROFILE=work\"\r\n\"" + strings.ReplaceAll(exe, "%", "%%") + "\"\r\n"
+	}
+	if string(data) != want {
+		t.Fatalf("launcher script = %q, want %q", data, want)
+	}
+	for _, forwarded := range []string{`"$@"`, "%*", " -p "} {
+		if strings.Contains(string(data), forwarded) {
+			t.Errorf("launcher script passes arguments with %q: %q", forwarded, data)
+		}
+	}
+	got, ok := readAlias(path)
+	if !ok || got.profile != "work" || !sameFolder(got.folder, folder) {
+		t.Fatalf("readAlias = (%+v, %v), want profile work in %s", got, ok, folder)
+	}
+	if mine, err := OurAlias("job"); err != nil || mine != path {
+		t.Fatalf("OurAlias(job) = %q, %v, want %s", mine, err, path)
+	}
+}
+
+// TestLauncherNamesAreNotRefusedForTheirWords verifies that a launcher may take a name such as status or update, which no icebath
+// program argument claims, while the names icebath reserves stay refused.
+func TestLauncherNamesAreNotRefusedForTheirWords(t *testing.T) {
+	isolateAliasHome(t)
+	folder := t.TempDir()
+	for _, name := range []string{"status", "update", "profiles"} {
+		conflict, err := collision(folder, name, "work")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(conflict, "icebath") {
+			t.Errorf("collision(%s) = %q, want no refusal on icebath's account", name, conflict)
+		}
+	}
+	if conflict, err := collision(folder, "icebath", "work"); err != nil || conflict != "icebath is reserved by icebath." {
+		t.Fatalf("collision(icebath) = %q, %v, want the reserved refusal", conflict, err)
+	}
+}
 
 func isolateAliasHome(t *testing.T) {
 	t.Helper()
@@ -95,7 +156,7 @@ func TestSetAliasRefusesTakeoverOfAnotherProfile(t *testing.T) {
 	}
 	// Another profile cannot take over an alias already opening work.
 	_, err := profiles.SetAlias("job", cmd)
-	if err == nil || !strings.Contains(err.Error(), cmd+" already opens profile work.") {
+	if err == nil || !strings.Contains(err.Error(), cmd+" already starts the icebath server on the profile work.") {
 		t.Fatalf("SetAlias(job, %s) err = %v, want conflict naming work", cmd, err)
 	}
 	path, err := AliasPath(cmd)

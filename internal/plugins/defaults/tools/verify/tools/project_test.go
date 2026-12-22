@@ -307,7 +307,9 @@ func TestVerifyToolGatesManifestSaveThroughApproval(t *testing.T) {
 	})
 }
 
-func TestVerifyToolRefusesGatewayLifecycleScript(t *testing.T) {
+// TestVerifyToolRefusesAServiceStopScript verifies that the verify tool refuses a recipe whose script stops the service of an icebath
+// server.
+func TestVerifyToolRefusesAServiceStopScript(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX script check requires Unix shell")
 	}
@@ -329,7 +331,7 @@ func TestVerifyToolRefusesGatewayLifecycleScript(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(recipes.ManifestPath(root)), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(root, "stop.sh"), []byte("#!/bin/sh\nsystemctl --user stop icebath-gateway\n"), 0o700); err != nil {
+	if err := os.WriteFile(filepath.Join(root, "stop.sh"), []byte("#!/bin/sh\nsystemctl --user stop icebath\n"), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	manifest := `{"name":"proj","kind":"custom","test":["./stop.sh"]}`
@@ -350,7 +352,7 @@ func TestVerifyToolRefusesGatewayLifecycleScript(t *testing.T) {
 		t.Fatalf("unmarshal result %q: %v", raw, err)
 	}
 	errMsg, _ := out["error"].(string)
-	if !strings.Contains(errMsg, "gateway") {
+	if !strings.Contains(errMsg, "service of an icebath server") {
 		t.Fatalf("error = %q, want lifecycle guard message", errMsg)
 	}
 	if out["result"] != nil {

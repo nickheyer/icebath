@@ -10,6 +10,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/transports/codexappserver/server"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/transports/codexappserver/slash"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/transports/codexappserver/status"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/transports/codexappserver/tools"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/transports/codexappserver/transport"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/transports/codexappserver/uninstall"
 )
@@ -19,6 +20,7 @@ func Register(registries *plugins.Registries) {
 	packages.Register(registries.Packages)
 	codex := transport.Register(registries.Transport, registries.Config, registries.Provider, registries.Sessions, registries.Tools,
 		registries.Packages, registries.Terminal, registries.Server, registries.Models)
+	tools.Register(registries.Tools)
 	server.Register(registries.Server, registries.Config, codex, registries.Provider)
 	slash.Register(registries.Slash, codex, registries.Provider)
 	doctor.Register(registries.Doctor, codex, registries.Provider, registries.Credentials)

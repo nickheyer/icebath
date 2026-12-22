@@ -16,7 +16,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Bot delivery statuses a BotChats registrant reports. Queued and running deliveries are still open; every other status is final.
+// Bot delivery statuses a BotChats registrant reports. Queued and running deliveries are still open, and every other status is final.
 const (
 	BotQueued    = "queued"
 	BotRunning   = "running"
@@ -58,8 +58,8 @@ type BotChats interface {
 	// returns the create fields it refuses (sorted) because the Bot Session runs on the profile's own model and prompt.
 	BotChat(ctx context.Context, cfg *config.Config, fields []string) (*sessionsv1.Session, []string, error)
 	// BotTurn admits text as a bot delivery when session is the profile's Bot Session or one of its continuations, and waits up to
-	// wait for it to end. It reports false when session is not the Bot Session. A refused delivery is a receipt with status refused;
-	// the error is only for a failure to read or write the delivery store.
+	// wait for it to end. It reports false when session is not the Bot Session. A refused delivery is a receipt with status refused.
+	// The error is only for a failure to read or write the delivery store.
 	BotTurn(ctx context.Context, cfg *config.Config, session, text string, author tools.Author, wait time.Duration) (BotReceipt, bool, error)
 	// BotWait waits up to wait for the delivery to end and returns its receipt.
 	BotWait(ctx context.Context, cfg *config.Config, delivery string, wait time.Duration) (BotReceipt, error)

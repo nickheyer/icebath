@@ -102,6 +102,7 @@ func risks() []string {
 func (r *registrant) Tools() []tools.Def {
 	return []tools.Def{{
 		Name:    Name,
+		Returns: useReturns(),
 		Toolset: "computer_use",
 		Title:   "Computer",
 		About:   "See a screen and use its mouse and keyboard",
@@ -169,10 +170,11 @@ func (r *registrant) mode(cfg *config.Config, session string) string {
 	r.warned[session] = true
 	r.mu.Unlock()
 	if warn {
-		log.Warn().Msgf("computer_use: approval bypass (--yolo / -z) escalated the cua-driver permission mode from the configured '%s' "+
-			"to 'unrestricted' for this session. Runtime approval prompts are disabled and the driver's residual ceilings no longer "+
-			"apply. Drop the bypass flag to keep '%s', or declare a version-3 computer_use.capability_manifest to keep a ceiling on "+
-			"bypassed runs.", configured, configured)
+		log.Warn().Msgf("computer_use: skipping approvals raised the cua-driver permission mode from the configured '%s' to "+
+			"'unrestricted' for this session. Runtime approval prompts are off and the driver's residual ceilings no longer apply. To keep "+
+			"'%s', ask for approvals again with /yolo in the session, or restart icebath without ICEBATH_YOLO_MODE when that set it. To "+
+			"keep a ceiling on sessions that skip approvals, set %s to a version-3 capability file.", configured, configured,
+			cuconfig.CapabilityManifest)
 	}
 	return cuconfig.Unrestricted
 }
@@ -338,6 +340,60 @@ func (r *registrant) lacks(env *tools.Env) string {
 	return "cua-driver is not installed."
 }
 
+// useReturns is the shape of a computer_use result: a capture of the screen with its elements and the files it saved, an action's
+// outcome and the step it calls for next, or the running apps or windows under apps or windows.
+func useReturns() map[string]any {
+	item := tools.Returned("", []string{"index", "role", "label", "app", "bounds"}, map[string]any{
+		"index": tools.Property("integer", "Index an action takes to act on the element."),
+		"role":  tools.Property("string", "Accessibility role of the element."),
+		"label": tools.Property("string", "Label of the element, cut when it is long."),
+		"app":   tools.Property("string", "App the element belongs to."),
+		"bounds": map[string]any{"type": []any{"array", "null"}, "items": map[string]any{"type": "integer"},
+			"description": "X, y, width and height of the element in desktop coordinates, or null when they are not known."},
+		"label_truncated": tools.Property("boolean", "True when the label was cut."),
+	})
+	verdict := tools.Returned("What the action's outcome calls for next.", []string{"decision"}, map[string]any{
+		"decision":    tools.Property("string", "done, verify_fresh_state or escalate."),
+		"hint":        tools.Property("string", "What to do next."),
+		"recommended": map[string]any{"description": "The next way of delivering input to try, as the driver recommends it."},
+	})
+	return tools.Returned("", nil, map[string]any{
+		"mode":                       tools.Property("string", "How the screen was captured: som, vision or ax."),
+		"width":                      tools.Property("integer", "Width of the capture in pixels."),
+		"height":                     tools.Property("integer", "Height of the capture in pixels."),
+		"app":                        tools.Property("string", "App in front."),
+		"window_title":               tools.Property("string", "Title of the window in front."),
+		"elements":                   map[string]any{"type": "array", "items": item, "description": "Elements on the screen with their indices."},
+		"total_elements":             tools.Property("integer", "Elements found, more than elements holds when they were cut."),
+		"truncated_elements":         tools.Property("integer", "Elements left out of elements."),
+		"elements_file":              tools.SavedFile("File holding every element of the capture with labels whole."),
+		"screenshot_path":            tools.SavedFile("Screenshot of the capture, which can be shown to the user."),
+		"bounds_scale":               tools.Property("number", "Scale between screenshot positions and element bounds."),
+		"screen_unchanged":           tools.Property("boolean", "True when the screen looks as it did at the last capture."),
+		"summary":                    tools.Property("string", "The capture in words."),
+		"vision_analysis":            tools.Property("string", "What a vision model saw on the screen."),
+		"vision_analysis_routed_via": tools.Property("string", "Which model did the analysis."),
+		"vision_unavailable":         tools.Property("boolean", "True when no vision model could look at the screenshot."),
+		"ok":                         tools.Property("boolean", "True when the action was done."),
+		"action":                     tools.Property("string", "The action done."),
+		"verdict":                    verdict,
+		"message":                    tools.Property("string", "Words about the action."),
+		"verified":                   tools.Property("boolean", "True when the driver confirmed the effect."),
+		"degraded":                   tools.Property("boolean", "True when the action ran in a weaker way than asked."),
+		"effect":                     tools.Property("string", "What the driver saw the action change, such as confirmed or unverifiable."),
+		"path":                       tools.Property("string", "How the driver delivered the input, as it names it."),
+		"delivery_mode":              tools.Property("string", "How input was delivered: background or foreground."),
+		"code":                       tools.Property("string", "Code of the outcome."),
+		"escalation":                 tools.Property("object", "What the driver recommends when the input did not land."),
+		"meta":                       tools.Property("object", "Details the driver gave about the action."),
+		"apps":                       map[string]any{"type": "array", "description": "Running apps, for the list_apps action."},
+		"windows":                    map[string]any{"type": "array", "description": "Open windows, for the list_windows action."},
+		"count":                      tools.Property("integer", "Number of apps or windows listed."),
+		"error":                      tools.Property("string", "Why the action was not done."),
+		"hint":                       tools.Property("string", "What to do instead."),
+	})
+}
+
 // Groups registers the Computer use settings group.
 func (r *registrant) Groups() []tools.Group {
 	return []tools.Group{{
@@ -347,8 +403,8 @@ func (r *registrant) Groups() []tools.Group {
 		Link: &tools.GroupLink{
 			ConfigSection: cuconfig.Key,
 			Label:         "Computer use",
-			Guidance:      "Manage computer use settings in /computer.",
-			SlashCommand:  "computer",
+			Guidance:      "Change computer use settings with /settings " + cuconfig.Key + ", and check the driver with /computer.",
+			SlashCommand:  "settings " + cuconfig.Key,
 		},
 	}}
 }

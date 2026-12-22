@@ -8,6 +8,8 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
@@ -31,11 +33,16 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-const bridgeInstructions = "Icebath Agent messaging bridge. Use these tools to interact with conversations across Telegram, Discord, Slack, " +
-	"WhatsApp, Signal, Matrix, and other connected platforms."
+// What an MCP client is told about the chat app tools, and about the agent's tools when it gets them too.
+const (
+	bridgeInstructions = "icebath's chat app bridge. Use these tools to read and send messages in the conversations of Telegram, Discord, " +
+		"Slack, WhatsApp, Signal, Matrix and the other chat apps icebath is connected to, follow their events, and answer approvals."
+	toolsInstructions = " The agent's own tools are offered too: web search and extraction, the browser, image analysis and generation, " +
+		"skills and text to speech."
+)
 
-const toolsInstructions = " Also exposes Icebath's own capabilities (web search/extract, browser automation, vision analysis, image generation, " +
-	"skills and text-to-speech) as directly callable tools."
+// Name icebath gives itself to MCP clients.
+const serverName = "icebath"
 
 // Maximum client event cursor and in-memory bridge event queue capacity.
 const (
@@ -123,28 +130,62 @@ func serveEnv(cfg *config.Config, directory string) *tools.Env {
 	}
 }
 
+// CallTool runs one of the agent's tools served over MCP once per request ID.
 func (s *service) CallTool(ctx context.Context, request *mcpv1.CallToolRequest) (*mcpv1.CallToolResponse, error) {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {
 		return nil, err
 	}
-	name := request.GetName()
+	id := request.GetRequestId()
+	return s.toolCalls.Once(ctx, scoped(cfg.Profile(), request.GetName()), id, func() (*mcpv1.CallToolResponse, error) {
+		var args map[string]any
+		if err := json.Unmarshal([]byte(cmp.Or(request.GetArguments(), "{}")), &args); err != nil {
+			return nil, connect.NewError(connect.CodeInvalidArgument, "The tool arguments are not a JSON object: "+err.Error()+".")
+		}
+		directory, err := s.folder(cfg, request.GetDirectory())
+		if err != nil {
+			return nil, connect.NewError(connect.CodeInvalidArgument, err.Error())
+		}
+		result, err := s.callTool(detached(ctx, id), cfg, request.GetName(), args, directory)
+		if err != nil {
+			return nil, err
+		}
+		return &mcpv1.CallToolResponse{Result: result, Failed: tools.Failed(result)}, nil
+	})
+}
+
+// callTool runs name, one of the agent's tools icebath serves over MCP, with args in directory for cfg's profile, where no one can approve
+// anything. Arguments that would write outside icebath's cache are dropped, and a tool kept to web addresses refuses a local file.
+func (s *service) callTool(ctx context.Context, cfg *config.Config, name string, args map[string]any, directory string) (string, error) {
 	if !slices.Contains(mcptools.Exposed, name) {
-		return nil, connect.NewError(connect.CodePermissionDenied, name+" is not exposed over MCP.")
+		return "", connect.NewError(connect.CodePermissionDenied, name+" is not one of the tools icebath serves over MCP.")
 	}
-	var args map[string]any
-	if err := json.Unmarshal([]byte(cmp.Or(request.GetArguments(), "{}")), &args); err != nil {
-		return nil, connect.NewError(connect.CodeInvalidArgument, "Invalid JSON arguments: "+err.Error())
+	if args == nil {
+		args = map[string]any{}
 	}
 	for _, arg := range droppedArgs()[name] {
 		delete(args, arg)
 	}
 	if reason := refusal(name, args); reason != "" {
-		return &mcpv1.CallToolResponse{Result: tools.JSON(map[string]any{"error": reason, "tool": name})}, nil
+		return tools.JSON(map[string]any{"error": reason, "tool": name}), nil
 	}
 	data, _ := json.Marshal(args)
-	result := s.tools.Dispatch(ctx, &tools.Call{Name: name, RawArgs: string(data), Env: serveEnv(cfg, request.GetDirectory())})
-	return &mcpv1.CallToolResponse{Result: result, Failed: tools.Failed(result)}, nil
+	return s.tools.Dispatch(ctx, &tools.Call{Name: name, RawArgs: string(data), Env: serveEnv(cfg, directory)}), nil
+}
+
+// folder returns the folder the agent's tools work in for a caller that asked for dir: dir when it is a folder on the server's computer,
+// and the profile's folder for new sessions when dir is empty.
+func (s *service) folder(cfg *config.Config, dir string) (string, error) {
+	if dir = strings.TrimSpace(dir); dir == "" {
+		return s.sessions.Folder(cfg)
+	}
+	if !filepath.IsAbs(dir) {
+		return "", fmt.Errorf("The folder %s is not a whole path. Give the whole path of a folder on the server's computer.", dir)
+	}
+	if info, err := os.Stat(dir); err != nil || !info.IsDir() {
+		return "", fmt.Errorf("The folder %s does not exist on the server's computer. Give a folder that does.", dir)
+	}
+	return dir, nil
 }
 
 // schema builds a JSON Schema object string for a bridge tool from its parameter definitions.
@@ -223,25 +264,46 @@ func (s *service) ServeTools(ctx context.Context, request *mcpv1.ServeToolsReque
 		return nil, err
 	}
 	if request.GetTools() && request.GetAcceptHooks() {
-		// Approving every hook needs what HooksService.Accept needs, its guard applied here because only this flag of the call lowers a
-		// protection.
-		if err := server.Demand(ctx, server.CanLower, "Approving every hook with --accept-hooks"); err != nil {
-			return nil, err
-		}
-		if err := s.hooks.Accept(ctx, cfg); err != nil {
+		if err := s.acceptHooks(ctx, cfg, true); err != nil {
 			return nil, err
 		}
 	}
-	response := &mcpv1.ServeToolsResponse{Instructions: bridgeInstructions}
+	return &mcpv1.ServeToolsResponse{Tools: s.offered(cfg, request.GetTools()), Instructions: instructions(request.GetTools())}, nil
+}
+
+// acceptHooks approves every hook of cfg's profile, so they run without asking during the agent's tool calls an MCP client makes. guarded
+// holds the caller to what HooksService.Accept needs, as the RPCs do: a request the MCP endpoint let through is the profile owner's.
+func (s *service) acceptHooks(ctx context.Context, cfg *config.Config, guarded bool) error {
+	if guarded {
+		// Approving every hook needs what HooksService.Accept needs, its guard applied here because only this choice of the caller
+		// lowers a protection.
+		if err := server.Demand(ctx, server.CanLower, "Approving every hook with accept_hooks"); err != nil {
+			return err
+		}
+	}
+	return s.hooks.Accept(ctx, cfg)
+}
+
+// instructions returns what an MCP client is told about the tools it gets, the agent's tools among them when agent is true.
+func instructions(agent bool) string {
+	if agent {
+		return bridgeInstructions + toolsInstructions
+	}
+	return bridgeInstructions
+}
+
+// offered returns the tools icebath serves over MCP for cfg's profile: the chat app tools, and with agent those of the agent's tools
+// served over MCP that the profile has, each without the arguments a client may not give.
+func (s *service) offered(cfg *config.Config, agent bool) []*mcpv1.ServeTool {
+	var out []*mcpv1.ServeTool
 	reserved := map[string]bool{}
 	for _, t := range bridgeTools() {
-		response.Tools = append(response.Tools, &mcpv1.ServeTool{Name: t.GetName(), Description: t.GetDescription(), Schema: t.GetSchema()})
+		out = append(out, &mcpv1.ServeTool{Name: t.GetName(), Description: t.GetDescription(), Schema: t.GetSchema()})
 		reserved[t.GetName()] = true
 	}
-	if !request.GetTools() {
-		return response, nil
+	if !agent {
+		return out
 	}
-	response.Instructions += toolsInstructions
 	definitions, dropped := map[string]map[string]any{}, droppedArgs()
 	for _, definition := range s.tools.Definitions(serveEnv(cfg, "")) {
 		if function, ok := definition["function"].(map[string]any); ok {
@@ -271,10 +333,10 @@ func (s *service) ServeTools(ctx context.Context, request *mcpv1.ServeToolsReque
 		}
 		description, _ := function["description"].(string)
 		data, _ := json.Marshal(parameters)
-		response.Tools = append(response.Tools, &mcpv1.ServeTool{Name: name, Description: cmp.Or(description, "Icebath "+name+" tool"), Schema: string(data),
+		out = append(out, &mcpv1.ServeTool{Name: name, Description: cmp.Or(description, "The agent's "+name+" tool."), Schema: string(data),
 			Agent: true})
 	}
-	return response, nil
+	return out
 }
 
 func requiredOf(v any) []string {
@@ -714,34 +776,47 @@ func failure(message string) string {
 	return string(data)
 }
 
+// Bridge runs one of the chat app tools served over MCP once per request ID.
 func (s *service) Bridge(ctx context.Context, request *mcpv1.BridgeRequest) (*mcpv1.BridgeResponse, error) {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {
 		return nil, err
 	}
-	var args map[string]any
-	if err := json.Unmarshal([]byte(cmp.Or(request.GetArguments(), "{}")), &args); err != nil {
-		return nil, connect.NewError(connect.CodeInvalidArgument, "Invalid JSON arguments: "+err.Error())
+	id := request.GetRequestId()
+	return s.bridgeCalls.Once(ctx, scoped(cfg.Profile(), request.GetName()), id, func() (*mcpv1.BridgeResponse, error) {
+		var args map[string]any
+		if err := json.Unmarshal([]byte(cmp.Or(request.GetArguments(), "{}")), &args); err != nil {
+			return nil, connect.NewError(connect.CodeInvalidArgument, "The tool arguments are not a JSON object: "+err.Error()+".")
+		}
+		result, err := s.bridged(detached(ctx, id), cfg, request.GetName(), args, true)
+		if err != nil {
+			return nil, err
+		}
+		return &mcpv1.BridgeResponse{Result: result}, nil
+	})
+}
+
+// bridged runs the chat app tool name with args for cfg's profile. guarded holds an answer to an approval to what AgentService.Approve
+// needs, as the RPCs do: a request the MCP endpoint let through is the profile owner's.
+func (s *service) bridged(ctx context.Context, cfg *config.Config, name string, args map[string]any, guarded bool) (string, error) {
+	if args == nil {
+		args = map[string]any{}
 	}
-	if request.GetName() == "messages_send" {
+	if name == "messages_send" {
 		// A profile a plugin runs elsewhere sends from there, and a caller on another computer may attach only web links.
 		if why := profile.RunsElsewhere(cfg); why != "" {
-			return &mcpv1.BridgeResponse{Result: failure("Send failed: " + strs.Full(why))}, nil
+			return failure("Send failed: " + strs.Full(why)), nil
 		}
 		if !server.Local(ctx) && gateway.LocalFiles(text(args["message"])) {
-			return nil, connect.NewError(connect.CodePermissionDenied, "Files on the server's computer can be sent only from a client on "+
+			return "", connect.NewError(connect.CodePermissionDenied, "Files on the server's computer can be sent only from a client on "+
 				"that computer. Send a link to the file instead.")
 		}
 	}
 	b, err := s.bridge(cfg)
 	if err != nil {
-		return nil, err
+		return "", err
 	}
-	result, err := b.run(ctx, request.GetName(), args)
-	if err != nil {
-		return nil, err
-	}
-	return &mcpv1.BridgeResponse{Result: result}, nil
+	return b.run(ctx, name, args, guarded)
 }
 
 // apps returns the active gateway host, or nil if no chat registry is configured.
@@ -791,7 +866,8 @@ func (b *bridge) send(ctx context.Context, target, message string) string {
 	return dump(out)
 }
 
-func (b *bridge) run(ctx context.Context, name string, args map[string]any) (string, error) {
+// run runs the chat app tool name with args. guarded holds an answer to an approval to what AgentService.Approve needs.
+func (b *bridge) run(ctx context.Context, name string, args map[string]any, guarded bool) (string, error) {
 	switch name {
 	case "events_poll":
 		events, _ := b.matching(bounded(args, "after_cursor", 0, 0, maxCursor), text(args["session_key"]), int(bounded(args, "limit", 20, 1, 200)))
@@ -833,8 +909,10 @@ func (b *bridge) run(ctx context.Context, name string, args map[string]any) (str
 		}
 		// Answering an approval prompt needs what AgentService.Approve and Deny need, so a client nothing shows the user started cannot
 		// answer the prompts of the agent that may have started it.
-		if err := server.Demand(ctx, server.CanApprove, "Answering an approval with permissions_respond"); err != nil {
-			return "", err
+		if guarded {
+			if err := server.Demand(ctx, server.CanApprove, "Answering an approval with permissions_respond"); err != nil {
+				return "", err
+			}
 		}
 		return dump(b.respond(text(args["id"]), decision)), nil
 	}

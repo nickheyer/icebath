@@ -3,91 +3,163 @@ syntax = "proto3";
 package icebath.plugins.langfuse.v1;
 
 import "google/protobuf/timestamp.proto";
+import "icebath/options/v1/options.proto";
+import "icebath/status/v1/status.proto";
 
+// Exports a profile's session traces to a Langfuse project: whether export is on, where traces go, what they carry, and how delivery
+// goes.
 service LangfuseService {
   // Returns Langfuse tracing configuration, destination details, and delivery statistics for a profile.
-  rpc Status(ProfileRequest) returns (StatusResponse);
-  // Enables or disables Langfuse tracing for a profile.
-  rpc Switch(SwitchRequest) returns (ChangeResponse);
-  // Sends an empty test trace to verify connectivity and credentials for the profile's Langfuse endpoint.
-  rpc Test(ProfileRequest) returns (TestResponse);
-  // Immediately flushes all queued traces for a profile.
-  rpc Flush(ProfileRequest) returns (ChangeResponse);
+  rpc Status(ProfileRequest) returns (StatusResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Streams the Status answer for a profile: the answer at once, then the whole answer again each time it differs from the last one
+  // sent, at most once a second, when a batch is sent, refused, dropped, retried or spooled to disk, an observation is queued, a traced
+  // turn, subagent or helper call opens or closes, the export service starts or stops, or a langfuse setting changes.
+  rpc Watch(ProfileRequest) returns (stream StatusResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Turns Langfuse trace export on or off for a profile. Turning it on needs a caller that may lower a protection, since it sends every
+  // turn off this computer.
+  rpc Switch(SwitchRequest) returns (ChangeResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Sends a content-free test trace to the profile's Langfuse project to prove the address and both keys. A request sent again with the
+  // same request_id gets the first answer and does nothing twice.
+  rpc Test(TestRequest) returns (TestResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Exports every queued and retrying observation of a profile at once.
+  rpc Flush(ProfileRequest) returns (ChangeResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
 }
 
+// Names the profile a call is about.
 message ProfileRequest {
-  // Target profile name; defaults to the active profile if empty.
+  // Target profile name, defaults to the active profile when empty.
   string profile = 1;
 }
 
-// Langfuse tracing configuration and delivery status for a profile.
+// Asks to send a test trace to a profile's Langfuse project.
+message TestRequest {
+  // Target profile name, defaults to the active profile when empty.
+  string profile = 1;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 2;
+}
+
+// Langfuse trace export of a profile: its settings, where traces go, delivery counters, and the words a client shows for them.
 message Standing {
-  // Indicates whether tracing is enabled in config and actively sending, plus disable reason if off.
+  // Trace export is turned on in the profile's settings.
   bool enabled = 1;
+  // Traces are exported: export is enabled, both keys are set and valid, and no environment variable turns it off.
   bool on = 2;
+  // Why traces are not exported, empty while on is set.
   string off = 3;
-  // Configured Langfuse endpoint URL (preserving ${NAME} placeholders) and whether it targets Langfuse Cloud.
+  // Configured Langfuse address, with ${NAME} references kept as written.
   string address = 4;
+  // The address is Langfuse Cloud.
   bool cloud = 5;
-  // Non-secret public key and flag indicating whether the secret key is configured.
+  // Public key of the Langfuse project, which is not secret.
   string public_key = 6;
+  // The secret key of the Langfuse project is set.
   bool secret_key_set = 7;
-  // Blocking key configuration errors and non-fatal warnings, one sentence per item.
+  // Problems that stop export, one sentence each.
   repeated string problems = 8;
+  // Warnings that do not stop export, one sentence each: key and environment warnings, and that the export service is stopped while
+  // export is on.
   repeated string warnings = 9;
-  // Capture mode ("metadata", "sanitized", or "full") and human-readable summary of captured fields.
+  // Capture mode: "metadata", "sanitized" or "full".
   string capture = 10;
+  // What the capture mode carries, in words.
   string carried = 11;
   // Fraction of answered messages traced, from 0 to 1.
   double sample_rate = 12;
-  // Flags controlling chat user attribution and Langfuse media image uploads.
+  // Chat traces carry the sender's user ID.
   bool end_user = 13;
+  // Images and videos of sessions are uploaded to Langfuse media storage.
   bool media = 14;
+  // Environment label of traces, empty when none is set or the set one is invalid.
   string environment = 15;
+  // Release label of traces, empty when none is set or found.
   string release = 16;
-  // Cumulative counters since process start for sent, refused, and dropped observations, failed requests, and media upload outcomes.
+  // Observations Langfuse accepted since icebath started.
   int64 sent = 17;
+  // Observations Langfuse rejected since icebath started.
   int64 refused = 18;
+  // Observations dropped unsent since icebath started, because the queue was full, the retry window ended or export was turned off.
   int64 dropped = 19;
+  // Export requests that failed since icebath started.
   int64 failures = 20;
+  // Media uploads that succeeded since icebath started.
   int64 uploads = 21;
+  // Media uploads that failed since icebath started.
   int64 upload_failures = 22;
-  // Timestamps of the last accepted batch and most recent delivery attempt.
+  // When Langfuse last accepted a batch, unset before the first.
   google.protobuf.Timestamp last = 23;
+  // When icebath last tried to deliver a batch, unset before the first try.
   google.protobuf.Timestamp tried = 24;
-  // Last delivery error (empty after a successful send) and whether Langfuse rejected the API keys.
+  // Last delivery error, empty after a successful delivery.
   string failure = 25;
+  // Langfuse rejected the project keys on the last delivery.
   bool keys_refused = 26;
-  // Counts of queued observations, retrying batches, and batches spooled to disk for restart recovery.
+  // Observations queued for the next batch.
   int32 waiting = 27;
+  // Observations in batches waiting to be sent again.
   int32 retrying = 28;
+  // Batches spooled to disk, which are sent after the next start.
   int32 spooled = 29;
-  // Active turns, subagents, and helper calls, plus whether the background sender is running.
+  // Traced turns, subagents and helper calls of the profile that are still open.
   int32 open = 30;
+  // The background export service is running.
   bool running = 31;
-  // Human-readable summary of data leaving the host and its destination.
+  // What this profile sends off this computer and where: what is exported while export is on, and what would be once it is enabled or
+  // resumes.
   string leaves = 32;
+  // Short state for a person: "Off", "On, exporting to" followed by the address, "On (keys rejected)", "On (export failing)" or "On
+  // (export paused)".
+  string headline = 33;
+  // How the headline reads at a glance.
+  icebath.status.v1.Mark mark = 34;
+  // Question a client asks before Switch moves the profile to the other state: turning export on while it is disabled, or off while it is
+  // enabled.
+  string confirm = 35;
+  // Status summary for a person, one sentence per line, as /langfuse status answers.
+  string said = 36;
 }
 
+// Langfuse trace export of a profile.
 message StatusResponse {
+  // State of trace export for the profile.
   Standing standing = 1;
 }
 
+// Asks to turn trace export on or off for a profile.
 message SwitchRequest {
+  // Target profile name, defaults to the active profile when empty.
   string profile = 1;
+  // Turn trace export on, or off when false.
   bool on = 2;
 }
 
+// Outcome of a change to a profile's trace export.
 message ChangeResponse {
-  // Human-readable status message.
+  // Sentence saying what happened, for a person.
   string message = 1;
+  // State of trace export after the change.
   Standing standing = 2;
 }
 
+// Outcome of a test trace.
 message TestResponse {
-  // Indicates whether Langfuse accepted the test trace.
+  // Langfuse accepted the test trace.
   bool ok = 1;
+  // Sentence for a person: where the test trace went and how to find it, or why Langfuse did not accept it.
   string message = 2;
-  // Round-trip duration in milliseconds.
+  // Round-trip time of the test request in milliseconds.
   int64 milliseconds = 3;
 }

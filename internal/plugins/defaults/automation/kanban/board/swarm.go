@@ -40,9 +40,9 @@ type SwarmSpec struct {
 	Tenant, Key, CreatedBy string
 	Priority               int
 	Workspace              Workspace
-	// Reasoning effort override for all swarm tasks; empty uses profile defaults.
+	// Reasoning effort override for all swarm tasks. Empty uses profile defaults.
 	Effort string
-	// Optional project ID, slug, or name for all swarm tasks; Unlinked clears inheritance.
+	// Optional project ID, slug, or name for all swarm tasks. Unlinked clears inheritance.
 	Project  string
 	Unlinked bool
 	// Chat sender creating the swarm (zero when local, client, or icebath) and their optional guard reason.
@@ -151,15 +151,15 @@ func (t *tx) layOut(ctx context.Context, spec SwarmSpec, place Spec, goal, creat
 		if err != nil {
 			return Swarm{}, false, err
 		}
-		if topology, ok := blackboardOf(comments)["topology"].(map[string]any); ok {
+		if topology, ok := blackboardOf(comments)[blackboardTopology].(map[string]any); ok {
 			if swarm, whole := laidOut(id, topology); whole {
 				return swarm, waits, nil
 			}
 		}
 	}
 	protocol := fmt.Sprintf("\n\n## Swarm protocol\n- Swarm root / shared blackboard: `%s`.\n- Read sibling/parent handoffs from Kanban "+
-		"context before working.\n- Put machine-readable facts in completion metadata.\n- Put cross-worker notes on the root task using "+
-		"structured comments.\n- Goal: %s\n", id, goal)
+		"context before working.\n- Put machine-readable facts in completion metadata.\n- Share facts other swarm tasks need with "+
+		"kanban_post, which writes them on the root's blackboard, and read it with kanban_blackboard.\n- Goal: %s\n", id, goal)
 	add := func(task Spec) (string, error) {
 		task.Tenant, task.Workspace, task.CreatedBy, task.Effort = spec.Tenant, place.Workspace, createdBy, spec.Effort
 		task.Project, task.repo, task.slug, task.By, task.Guard = place.Project, place.repo, place.slug, spec.By, spec.Guard
@@ -191,7 +191,7 @@ func (t *tx) layOut(ctx context.Context, spec SwarmSpec, place Spec, goal, creat
 	}
 	topology := map[string]any{"root_id": id, "worker_ids": swarm.Workers, "verifier_id": swarm.Verifier,
 		"synthesizer_id": swarm.Synthesizer, "goal": goal}
-	update, err := blackboardUpdate("topology", topology)
+	update, err := blackboardUpdate(blackboardTopology, topology)
 	if err != nil {
 		return Swarm{}, false, err
 	}
@@ -235,17 +235,28 @@ func ParseWorker(text string) (SwarmWorker, error) {
 	return worker, nil
 }
 
-// Post appends a structured key/value JSON update comment to the swarm root task, from the chat sender by (guarded by guard) or the
-// local user when by is zero.
+// Keys the board keeps on a swarm blackboard for itself: the task IDs it laid out, and who posted each key.
+const (
+	blackboardTopology = "topology"
+	blackboardAuthors  = "_authors"
+)
+
+// Post appends a structured key/value JSON update comment to the root task of a swarm, from the chat sender by (guarded by guard) or
+// the local user when by is zero. A task that is not a swarm root and a key the board keeps for itself are refused.
 func (s *Store) Post(ctx context.Context, root, author string, by tools.Author, guard, key string, value any) error {
 	root, author, key = strings.TrimSpace(root), strings.TrimSpace(author), strings.TrimSpace(key)
 	switch {
 	case root == "":
-		return errors.New("Blackboard update requires a swarm root task ID.")
+		return errors.New("A blackboard update needs the root task of its swarm.")
 	case author == "":
-		return errors.New("Blackboard update requires an author.")
+		return errors.New("A blackboard update needs the name of who posts it.")
 	case key == "":
-		return errors.New("Blackboard update requires a key.")
+		return errors.New("A blackboard update needs a key.")
+	case key == blackboardTopology || key == blackboardAuthors:
+		return fmt.Errorf("The board keeps the blackboard key %s for itself. Post under another key.", key)
+	}
+	if err := s.swarmRoot(ctx, root); err != nil {
+		return err
 	}
 	update, err := blackboardUpdate(key, value)
 	if err != nil {
@@ -253,6 +264,18 @@ func (s *Store) Post(ctx context.Context, root, author string, by tools.Author, 
 	}
 	_, err = s.Comment(ctx, root, author, by, guard, update)
 	return err
+}
+
+// swarmRoot refuses task id when it is not the root task of a swarm, which alone holds a blackboard.
+func (s *Store) swarmRoot(ctx context.Context, id string) error {
+	task, err := s.Task(ctx, id)
+	if err != nil {
+		return err
+	}
+	if task.Role != RoleRoot {
+		return &Refusal{Kind: RefusedState, Message: fmt.Sprintf("task %s is not the root of a swarm, so it has no blackboard", id)}
+	}
+	return nil
 }
 
 // blackboardUpdate formats a structured blackboard comment.
@@ -264,9 +287,11 @@ func blackboardUpdate(key string, value any) (string, error) {
 	return blackboardPrefix + body, nil
 }
 
-// Blackboard reads the swarm root's comments and returns the latest value per key plus _authors.
+// Blackboard reads the comments on the root task of a swarm and returns the latest value per key, with the author of each key under
+// _authors. A task that is not a swarm root is refused.
 func (s *Store) Blackboard(ctx context.Context, root string) (map[string]any, error) {
-	if _, err := s.Task(ctx, root); err != nil {
+	root = strings.TrimSpace(root)
+	if err := s.swarmRoot(ctx, root); err != nil {
 		return nil, err
 	}
 	comments, err := s.Comments(ctx, root)
@@ -293,7 +318,7 @@ func blackboardOf(comments []Comment) map[string]any {
 		}
 	}
 	if len(authors) > 0 {
-		board["_authors"] = authors
+		board[blackboardAuthors] = authors
 	}
 	return board
 }

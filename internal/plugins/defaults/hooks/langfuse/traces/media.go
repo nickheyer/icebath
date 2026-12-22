@@ -155,7 +155,7 @@ func (t *Traces) upload(ctx context.Context, cfg *config.Config, target Target, 
 		return nil
 	}
 	if place.MediaID != "" && place.MediaID != u.ID {
-		return fmt.Errorf("Langfuse returned media ID %s instead of expected %s; skipping upload.", place.MediaID, u.ID)
+		return fmt.Errorf("Langfuse returned media ID %s instead of the expected %s, so the upload was skipped.", place.MediaID, u.ID)
 	}
 	address := *place.UploadURL
 	status, said := 0, ""

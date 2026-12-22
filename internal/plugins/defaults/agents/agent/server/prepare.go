@@ -28,10 +28,10 @@ const (
 // Cancellation causes for pending pre-approval prompts.
 var (
 	errBatchEnded         = errors.New("the call did not run with this batch")
-	errBatchFailed        = errors.New("an earlier call in the reply failed; re-prompting at execution time")
+	errBatchFailed        = errors.New("an earlier call in the reply failed, so approval is asked again at execution time")
 	errPreparationTimeout = errors.New("pre-approval preparation timed out before calls started")
-	errBatchTimeout       = errors.New("a call in the batch timed out; remaining calls were skipped")
-	errArgumentsChanged   = errors.New("call arguments changed after pre-approval; re-prompting at execution time")
+	errBatchTimeout       = errors.New("a call in the batch timed out, so the remaining calls were skipped")
+	errArgumentsChanged   = errors.New("call arguments changed after pre-approval, so approval is asked again at execution time")
 )
 
 // preparing runs advance approval checks across sequential preparable tool calls so prompts appear together while calls execute sequentially.
@@ -146,7 +146,7 @@ func (x *executor) prepare(ctx context.Context, run []*pending) *preparing {
 			return b
 		case waitExpired:
 			log.Warn().Str("session", x.r.sessionID()).Str("tool", c.p.call.GetName()).Dur("limit", x.single).
-				Msg("Pre-approval preparation timed out; stopping reply")
+				Msg("Pre-approval preparation timed out, so the reply stops")
 			b.end(errPreparationTimeout)
 			x.halt(stopPreparation)
 			return b
@@ -266,7 +266,7 @@ func (b *preparing) committed(p *pending, result ran) {
 	}
 	if result.abandoned && result.effect == "unknown" {
 		log.Warn().Str("session", b.x.r.sessionID()).Str("tool", p.call.GetName()).
-			Msg("Pre-approved tool call timed out; stopping reply")
+			Msg("Pre-approved tool call timed out, so the reply stops")
 		b.fail()
 		b.end(errBatchTimeout)
 		b.x.halt(stopBatchTimeout)

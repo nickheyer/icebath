@@ -5,7 +5,9 @@ package icebath.machine.v1;
 // Facts about the machine running this server. The answer is the same for every profile the server hosts.
 service MachineService {
   // Reports measured hardware, the OS release and the OS account's first UI language.
-  rpc Facts(FactsRequest) returns (FactsResponse);
+  rpc Facts(FactsRequest) returns (FactsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
 }
 
 message FactsRequest {}

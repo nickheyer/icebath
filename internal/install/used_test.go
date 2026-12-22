@@ -51,7 +51,7 @@ func TestDefinitionHomesPreservesSpacesAndFollowsLaunchers(t *testing.T) {
 		},
 		{
 			name: "runit single-quoted export with spaces and apostrophe",
-			text: "#!/bin/sh\nexport ICEBATH_HOME='/home/nick/Nick'\\''s Settings/icebath'\nexec '/usr/bin/icebath' server\n",
+			text: "#!/bin/sh\nexport ICEBATH_HOME='/home/nick/Nick'\\''s Settings/icebath'\nexec '/usr/bin/icebath'\n",
 			want: []string{"/home/nick/Nick's Settings/icebath"},
 		},
 		{
@@ -106,7 +106,7 @@ func TestServiceHomesReadsXDGConfigHomeUnits(t *testing.T) {
 		t.Fatal(err)
 	}
 	escapedRoot := strings.ReplaceAll(strings.ReplaceAll(dataRoot, `\`, `\\`), "%", "%%")
-	unitText := "[Service]\nEnvironment=\"ICEBATH_HOME=" + escapedRoot + "\"\nExecStart=/usr/local/bin/icebath server\n"
+	unitText := "[Service]\nEnvironment=\"ICEBATH_HOME=" + escapedRoot + "\"\nExecStart=/usr/local/bin/icebath\n"
 	if err := os.WriteFile(filepath.Join(unitDir, "icebath-custom.service"), []byte(unitText), 0o600); err != nil {
 		t.Fatal(err)
 	}

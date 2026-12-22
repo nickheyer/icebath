@@ -7,6 +7,7 @@
 package lspv1
 
 import (
+	_ "github.com/nickheyer/icebath/v2/pkg/gen/icebath/options/v1"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	reflect "reflect"
@@ -21,6 +22,7 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
+// Asks how the language servers of a profile stand.
 type StatusRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Profile name; defaults to the active profile when empty.
@@ -68,13 +70,17 @@ func (x *StatusRequest) GetProfile() string {
 
 // Active or starting language server process.
 type Client struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Server  string                 `protobuf:"bytes,1,opt,name=server,proto3" json:"server,omitempty"`
-	Root    string                 `protobuf:"bytes,2,opt,name=root,proto3" json:"root,omitempty"`
-	Folders []string               `protobuf:"bytes,3,rep,name=folders,proto3" json:"folders,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Language server ID.
+	Server string `protobuf:"bytes,1,opt,name=server,proto3" json:"server,omitempty"`
+	// Workspace root the process serves.
+	Root string `protobuf:"bytes,2,opt,name=root,proto3" json:"root,omitempty"`
+	// Workspace folders the process serves beside its root.
+	Folders []string `protobuf:"bytes,3,rep,name=folders,proto3" json:"folders,omitempty"`
 	// Process state: starting, running, error, or stopped.
-	State         string `protobuf:"bytes,4,opt,name=state,proto3" json:"state,omitempty"`
-	Running       bool   `protobuf:"varint,5,opt,name=running,proto3" json:"running,omitempty"`
+	State string `protobuf:"bytes,4,opt,name=state,proto3" json:"state,omitempty"`
+	// True while the process runs.
+	Running       bool `protobuf:"varint,5,opt,name=running,proto3" json:"running,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -146,9 +152,11 @@ func (x *Client) GetRunning() bool {
 
 // Language server and workspace root pair.
 type Pair struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Server        string                 `protobuf:"bytes,1,opt,name=server,proto3" json:"server,omitempty"`
-	Root          string                 `protobuf:"bytes,2,opt,name=root,proto3" json:"root,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Language server ID.
+	Server string `protobuf:"bytes,1,opt,name=server,proto3" json:"server,omitempty"`
+	// Workspace root.
+	Root          string `protobuf:"bytes,2,opt,name=root,proto3" json:"root,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -197,11 +205,15 @@ func (x *Pair) GetRoot() string {
 	return ""
 }
 
+// One language server a profile knows.
 type Server struct {
-	state       protoimpl.MessageState `protogen:"open.v1"`
-	Id          string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	Description string                 `protobuf:"bytes,2,opt,name=description,proto3" json:"description,omitempty"`
-	Extensions  []string               `protobuf:"bytes,3,rep,name=extensions,proto3" json:"extensions,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Language server ID, which the other RPCs and /lsp take.
+	Id string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	// What the server checks and which program it is.
+	Description string `protobuf:"bytes,2,opt,name=description,proto3" json:"description,omitempty"`
+	// File extensions the server checks.
+	Extensions []string `protobuf:"bytes,3,rep,name=extensions,proto3" json:"extensions,omitempty"`
 	// Status label: Running, Installed, Not installed, Off, or Failed.
 	State string `protobuf:"bytes,4,opt,name=state,proto3" json:"state,omitempty"`
 	// Binary path; empty if not installed.
@@ -211,13 +223,16 @@ type Server struct {
 	// True if missing and supported for automatic installation.
 	Installable bool `protobuf:"varint,7,opt,name=installable,proto3" json:"installable,omitempty"`
 	// True for user-defined servers, paired with the configured shell command.
-	Added   bool   `protobuf:"varint,8,opt,name=added,proto3" json:"added,omitempty"`
+	Added bool `protobuf:"varint,8,opt,name=added,proto3" json:"added,omitempty"`
+	// Shell command of a user-defined server, as configured.
 	Command string `protobuf:"bytes,9,opt,name=command,proto3" json:"command,omitempty"`
 	// True if safe to start in untrusted workspaces.
 	UntrustedSafe bool `protobuf:"varint,10,opt,name=untrusted_safe,json=untrustedSafe,proto3" json:"untrusted_safe,omitempty"`
-	// Workspace roots grouped by active, failed, and untrusted-skipped states.
+	// Workspace roots the server runs in.
 	Running []string `protobuf:"bytes,11,rep,name=running,proto3" json:"running,omitempty"`
-	Failed  []string `protobuf:"bytes,12,rep,name=failed,proto3" json:"failed,omitempty"`
+	// Workspace roots the server failed in.
+	Failed []string `protobuf:"bytes,12,rep,name=failed,proto3" json:"failed,omitempty"`
+	// Workspace roots the server skipped because they are not trusted.
 	Skipped []string `protobuf:"bytes,13,rep,name=skipped,proto3" json:"skipped,omitempty"`
 	// Human-readable retry delay after failure; empty if disabled until restart.
 	Retry string `protobuf:"bytes,14,opt,name=retry,proto3" json:"retry,omitempty"`
@@ -371,27 +386,36 @@ func (x *Server) GetDeclined() []string {
 	return nil
 }
 
+// How the language servers of a profile stand.
 type StatusResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// True if LSP diagnostics checking is enabled.
-	Checking          bool   `protobuf:"varint,1,opt,name=checking,proto3" json:"checking,omitempty"`
-	InstallWhenNeeded bool   `protobuf:"varint,2,opt,name=install_when_needed,json=installWhenNeeded,proto3" json:"install_when_needed,omitempty"`
-	WaitMode          string `protobuf:"bytes,3,opt,name=wait_mode,json=waitMode,proto3" json:"wait_mode,omitempty"`
-	// Timeout durations in seconds.
-	WaitTimeout        float64 `protobuf:"fixed64,4,opt,name=wait_timeout,json=waitTimeout,proto3" json:"wait_timeout,omitempty"`
-	WarmupTimeout      float64 `protobuf:"fixed64,5,opt,name=warmup_timeout,json=warmupTimeout,proto3" json:"warmup_timeout,omitempty"`
+	Checking bool `protobuf:"varint,1,opt,name=checking,proto3" json:"checking,omitempty"`
+	// True if a missing server is installed the first time a file needs it.
+	InstallWhenNeeded bool `protobuf:"varint,2,opt,name=install_when_needed,json=installWhenNeeded,proto3" json:"install_when_needed,omitempty"`
+	// How much diagnostic information an edit waits for: document or full.
+	WaitMode string `protobuf:"bytes,3,opt,name=wait_mode,json=waitMode,proto3" json:"wait_mode,omitempty"`
+	// How long an edit waits for diagnostics, in seconds.
+	WaitTimeout float64 `protobuf:"fixed64,4,opt,name=wait_timeout,json=waitTimeout,proto3" json:"wait_timeout,omitempty"`
+	// How long an edit waits for a server that is still starting, in seconds.
+	WarmupTimeout float64 `protobuf:"fixed64,5,opt,name=warmup_timeout,json=warmupTimeout,proto3" json:"warmup_timeout,omitempty"`
+	// Delay before a failed server is tried again, in seconds; 0 when it is not tried again until restart.
 	BrokenRetrySeconds float64 `protobuf:"fixed64,6,opt,name=broken_retry_seconds,json=brokenRetrySeconds,proto3" json:"broken_retry_seconds,omitempty"`
 	// User-defined servers followed by built-in servers.
 	Servers []*Server `protobuf:"bytes,7,rep,name=servers,proto3" json:"servers,omitempty"`
 	// Deduplicated workspace roots skipped because they are untrusted.
-	Skipped      []string `protobuf:"bytes,8,rep,name=skipped,proto3" json:"skipped,omitempty"`
+	Skipped []string `protobuf:"bytes,8,rep,name=skipped,proto3" json:"skipped,omitempty"`
+	// Folder patterns where no server runs.
 	ExcludeRoots []string `protobuf:"bytes,9,rep,name=exclude_roots,json=excludeRoots,proto3" json:"exclude_roots,omitempty"`
 	// True if exclude_roots is misconfigured as a non-list, causing all roots to be skipped.
-	ExcludeRootsInvalid bool      `protobuf:"varint,10,opt,name=exclude_roots_invalid,json=excludeRootsInvalid,proto3" json:"exclude_roots_invalid,omitempty"`
-	TrustedWorkspaces   []string  `protobuf:"bytes,11,rep,name=trusted_workspaces,json=trustedWorkspaces,proto3" json:"trusted_workspaces,omitempty"`
-	Clients             []*Client `protobuf:"bytes,12,rep,name=clients,proto3" json:"clients,omitempty"`
-	// Failed server-root pairs awaiting retry backoff and pairs skipped for untrusted workspaces.
-	Broken           []*Pair `protobuf:"bytes,13,rep,name=broken,proto3" json:"broken,omitempty"`
+	ExcludeRootsInvalid bool `protobuf:"varint,10,opt,name=exclude_roots_invalid,json=excludeRootsInvalid,proto3" json:"exclude_roots_invalid,omitempty"`
+	// Folders trusted to run their own toolchains.
+	TrustedWorkspaces []string `protobuf:"bytes,11,rep,name=trusted_workspaces,json=trustedWorkspaces,proto3" json:"trusted_workspaces,omitempty"`
+	// Language server processes that run or start.
+	Clients []*Client `protobuf:"bytes,12,rep,name=clients,proto3" json:"clients,omitempty"`
+	// Failed server-root pairs awaiting retry backoff.
+	Broken []*Pair `protobuf:"bytes,13,rep,name=broken,proto3" json:"broken,omitempty"`
+	// Server-root pairs skipped for untrusted workspaces.
 	UntrustedSkipped []*Pair `protobuf:"bytes,14,rep,name=untrusted_skipped,json=untrustedSkipped,proto3" json:"untrusted_skipped,omitempty"`
 	// Disabled server IDs.
 	Disabled []string `protobuf:"bytes,15,rep,name=disabled,proto3" json:"disabled,omitempty"`
@@ -543,9 +567,11 @@ func (x *StatusResponse) GetWarnings() []string {
 	return nil
 }
 
+// Installs language servers.
 type InstallRequest struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Profile name; defaults to the active profile when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	// Target server ID.
 	Server string `protobuf:"bytes,2,opt,name=server,proto3" json:"server,omitempty"`
 	// Install all missing installable servers instead of a single server.
@@ -607,8 +633,9 @@ func (x *InstallRequest) GetAll() bool {
 
 // Server installed or verified during installation.
 type Installed struct {
-	state  protoimpl.MessageState `protogen:"open.v1"`
-	Server string                 `protobuf:"bytes,1,opt,name=server,proto3" json:"server,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Language server ID.
+	Server string `protobuf:"bytes,1,opt,name=server,proto3" json:"server,omitempty"`
 	// Resolved binary path.
 	Path string `protobuf:"bytes,2,opt,name=path,proto3" json:"path,omitempty"`
 	// True if already installed before this request.
@@ -675,9 +702,10 @@ type Need struct {
 	Servers []string `protobuf:"bytes,1,rep,name=servers,proto3" json:"servers,omitempty"`
 	// Actionable remediation message listing the blocked servers and missing prerequisite.
 	Text string `protobuf:"bytes,2,opt,name=text,proto3" json:"text,omitempty"`
-	// Alternative setting key and value that bypasses the prerequisite; empty if unavailable.
+	// Setting key that bypasses the prerequisite; empty if none does.
 	Setting string `protobuf:"bytes,3,opt,name=setting,proto3" json:"setting,omitempty"`
-	Value   string `protobuf:"bytes,4,opt,name=value,proto3" json:"value,omitempty"`
+	// Value of that setting that bypasses the prerequisite.
+	Value string `protobuf:"bytes,4,opt,name=value,proto3" json:"value,omitempty"`
 	// True if the blocked server requires manual installation.
 	ByHand        bool `protobuf:"varint,5,opt,name=by_hand,json=byHand,proto3" json:"by_hand,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -751,9 +779,11 @@ func (x *Need) GetByHand() bool {
 
 // Summary of installed servers and remaining missing prerequisites.
 type Outcome struct {
-	state     protoimpl.MessageState `protogen:"open.v1"`
-	Installed []*Installed           `protobuf:"bytes,1,rep,name=installed,proto3" json:"installed,omitempty"`
-	Needs     []*Need                `protobuf:"bytes,2,rep,name=needs,proto3" json:"needs,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Servers installed or already there.
+	Installed []*Installed `protobuf:"bytes,1,rep,name=installed,proto3" json:"installed,omitempty"`
+	// What still blocks the servers that were not installed.
+	Needs []*Need `protobuf:"bytes,2,rep,name=needs,proto3" json:"needs,omitempty"`
 	// Summary message of installed or existing servers; empty if none succeeded.
 	Done          string `protobuf:"bytes,3,opt,name=done,proto3" json:"done,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -814,6 +844,8 @@ func (x *Outcome) GetDone() string {
 // Streaming installation event.
 type InstallEvent struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
+	// What the event carries.
+	//
 	// Types that are valid to be assigned to Kind:
 	//
 	//	*InstallEvent_Out
@@ -913,7 +945,7 @@ type InstallEvent_Err struct {
 }
 
 type InstallEvent_ExitCode struct {
-	// Process exit code.
+	// Process exit code, sent last: 0 when every server was installed, 1 when something still blocks one, 2 for an unknown server.
 	ExitCode int32 `protobuf:"varint,3,opt,name=exit_code,json=exitCode,proto3,oneof"`
 }
 
@@ -930,10 +962,13 @@ func (*InstallEvent_ExitCode) isInstallEvent_Kind() {}
 
 func (*InstallEvent_Outcome) isInstallEvent_Kind() {}
 
+// Asks for the program a language server runs.
 type WhichRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Profile       string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	Server        string                 `protobuf:"bytes,2,opt,name=server,proto3" json:"server,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Profile name; defaults to the active profile when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Language server ID.
+	Server        string `protobuf:"bytes,2,opt,name=server,proto3" json:"server,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -982,6 +1017,7 @@ func (x *WhichRequest) GetServer() string {
 	return ""
 }
 
+// The program a language server runs.
 type WhichResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Binary path; empty if not installed.
@@ -1027,9 +1063,14 @@ func (x *WhichResponse) GetPath() string {
 	return ""
 }
 
+// Stops the running language servers of a profile.
 type StopRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Profile       string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Profile name; defaults to the active profile when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,2,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1071,6 +1112,14 @@ func (x *StopRequest) GetProfile() string {
 	return ""
 }
 
+func (x *StopRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+// How many language servers were stopped.
 type StopResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Number of running servers stopped.
@@ -1116,14 +1165,20 @@ func (x *StopResponse) GetStopped() int32 {
 	return 0
 }
 
+// Adds a language server of the user's own.
 type AddRequest struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	Name    string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Profile name; defaults to the active profile when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// ID of the new server.
+	Name string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
 	// Shell command string (for example, "gopls serve").
 	Command string `protobuf:"bytes,3,opt,name=command,proto3" json:"command,omitempty"`
 	// Comma- or space-separated file extensions (for example, ".go, .mod").
-	Types         string `protobuf:"bytes,4,opt,name=types,proto3" json:"types,omitempty"`
+	Types string `protobuf:"bytes,4,opt,name=types,proto3" json:"types,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,5,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1186,6 +1241,14 @@ func (x *AddRequest) GetTypes() string {
 	return ""
 }
 
+func (x *AddRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+// The server was added.
 type AddResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	unknownFields protoimpl.UnknownFields
@@ -1222,11 +1285,15 @@ func (*AddResponse) Descriptor() ([]byte, []int) {
 	return file_icebath_plugins_lsp_v1_lsp_proto_rawDescGZIP(), []int{15}
 }
 
+// Turns a language server on or off.
 type TurnRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Profile       string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	Server        string                 `protobuf:"bytes,2,opt,name=server,proto3" json:"server,omitempty"`
-	On            bool                   `protobuf:"varint,3,opt,name=on,proto3" json:"on,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Profile name; defaults to the active profile when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Language server ID.
+	Server string `protobuf:"bytes,2,opt,name=server,proto3" json:"server,omitempty"`
+	// True to turn the server on, false to turn it off.
+	On            bool `protobuf:"varint,3,opt,name=on,proto3" json:"on,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1282,6 +1349,7 @@ func (x *TurnRequest) GetOn() bool {
 	return false
 }
 
+// The server was turned on or off.
 type TurnResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	unknownFields protoimpl.UnknownFields
@@ -1318,10 +1386,16 @@ func (*TurnResponse) Descriptor() ([]byte, []int) {
 	return file_icebath_plugins_lsp_v1_lsp_proto_rawDescGZIP(), []int{17}
 }
 
+// Removes a language server the user added.
 type RemoveRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Profile       string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	Server        string                 `protobuf:"bytes,2,opt,name=server,proto3" json:"server,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Profile name; defaults to the active profile when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Language server ID.
+	Server string `protobuf:"bytes,2,opt,name=server,proto3" json:"server,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,3,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1370,6 +1444,14 @@ func (x *RemoveRequest) GetServer() string {
 	return ""
 }
 
+func (x *RemoveRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+// The server was removed.
 type RemoveResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	unknownFields protoimpl.UnknownFields
@@ -1406,9 +1488,14 @@ func (*RemoveResponse) Descriptor() ([]byte, []int) {
 	return file_icebath_plugins_lsp_v1_lsp_proto_rawDescGZIP(), []int{19}
 }
 
+// Trusts the workspace folders the language servers skipped.
 type TrustRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Profile       string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Profile name; defaults to the active profile when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,2,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1450,9 +1537,18 @@ func (x *TrustRequest) GetProfile() string {
 	return ""
 }
 
+func (x *TrustRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+// The folders now trusted.
 type TrustResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Folders       []string               `protobuf:"bytes,1,rep,name=folders,proto3" json:"folders,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Folders added to the trusted workspaces.
+	Folders       []string `protobuf:"bytes,1,rep,name=folders,proto3" json:"folders,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1498,7 +1594,7 @@ var File_icebath_plugins_lsp_v1_lsp_proto protoreflect.FileDescriptor
 
 const file_icebath_plugins_lsp_v1_lsp_proto_rawDesc = "" +
 	"\n" +
-	" icebath/plugins/lsp/v1/lsp.proto\x12\x16icebath.plugins.lsp.v1\")\n" +
+	" icebath/plugins/lsp/v1/lsp.proto\x12\x16icebath.plugins.lsp.v1\x1a icebath/options/v1/options.proto\")\n" +
 	"\rStatusRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\"~\n" +
 	"\x06Client\x12\x16\n" +
@@ -1576,41 +1672,49 @@ const file_icebath_plugins_lsp_v1_lsp_proto_rawDesc = "" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x16\n" +
 	"\x06server\x18\x02 \x01(\tR\x06server\"#\n" +
 	"\rWhichResponse\x12\x12\n" +
-	"\x04path\x18\x01 \x01(\tR\x04path\"'\n" +
+	"\x04path\x18\x01 \x01(\tR\x04path\"F\n" +
 	"\vStopRequest\x12\x18\n" +
-	"\aprofile\x18\x01 \x01(\tR\aprofile\"(\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x02 \x01(\tR\trequestId\"(\n" +
 	"\fStopResponse\x12\x18\n" +
-	"\astopped\x18\x01 \x01(\x05R\astopped\"j\n" +
+	"\astopped\x18\x01 \x01(\x05R\astopped\"\x89\x01\n" +
 	"\n" +
 	"AddRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x18\n" +
 	"\acommand\x18\x03 \x01(\tR\acommand\x12\x14\n" +
-	"\x05types\x18\x04 \x01(\tR\x05types\"\r\n" +
+	"\x05types\x18\x04 \x01(\tR\x05types\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x05 \x01(\tR\trequestId\"\r\n" +
 	"\vAddResponse\"O\n" +
 	"\vTurnRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x16\n" +
 	"\x06server\x18\x02 \x01(\tR\x06server\x12\x0e\n" +
 	"\x02on\x18\x03 \x01(\bR\x02on\"\x0e\n" +
-	"\fTurnResponse\"A\n" +
+	"\fTurnResponse\"`\n" +
 	"\rRemoveRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x16\n" +
-	"\x06server\x18\x02 \x01(\tR\x06server\"\x10\n" +
-	"\x0eRemoveResponse\"(\n" +
-	"\fTrustRequest\x12\x18\n" +
-	"\aprofile\x18\x01 \x01(\tR\aprofile\")\n" +
-	"\rTrustResponse\x12\x18\n" +
-	"\afolders\x18\x01 \x03(\tR\afolders2\xbb\x05\n" +
+	"\x06server\x18\x02 \x01(\tR\x06server\x12\x1d\n" +
 	"\n" +
-	"LspService\x12W\n" +
-	"\x06Status\x12%.icebath.plugins.lsp.v1.StatusRequest\x1a&.icebath.plugins.lsp.v1.StatusResponse\x12Y\n" +
-	"\aInstall\x12&.icebath.plugins.lsp.v1.InstallRequest\x1a$.icebath.plugins.lsp.v1.InstallEvent0\x01\x12T\n" +
-	"\x05Which\x12$.icebath.plugins.lsp.v1.WhichRequest\x1a%.icebath.plugins.lsp.v1.WhichResponse\x12Q\n" +
-	"\x04Stop\x12#.icebath.plugins.lsp.v1.StopRequest\x1a$.icebath.plugins.lsp.v1.StopResponse\x12N\n" +
-	"\x03Add\x12\".icebath.plugins.lsp.v1.AddRequest\x1a#.icebath.plugins.lsp.v1.AddResponse\x12Q\n" +
-	"\x04Turn\x12#.icebath.plugins.lsp.v1.TurnRequest\x1a$.icebath.plugins.lsp.v1.TurnResponse\x12W\n" +
-	"\x06Remove\x12%.icebath.plugins.lsp.v1.RemoveRequest\x1a&.icebath.plugins.lsp.v1.RemoveResponse\x12T\n" +
-	"\x05Trust\x12$.icebath.plugins.lsp.v1.TrustRequest\x1a%.icebath.plugins.lsp.v1.TrustResponseB\xe7\x01\n" +
+	"request_id\x18\x03 \x01(\tR\trequestId\"\x10\n" +
+	"\x0eRemoveResponse\"G\n" +
+	"\fTrustRequest\x12\x18\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x02 \x01(\tR\trequestId\")\n" +
+	"\rTrustResponse\x12\x18\n" +
+	"\afolders\x18\x01 \x03(\tR\afolders2\xee\x05\n" +
+	"\n" +
+	"LspService\x12\\\n" +
+	"\x06Status\x12%.icebath.plugins.lsp.v1.StatusRequest\x1a&.icebath.plugins.lsp.v1.StatusResponse\"\x03\x90\x02\x02\x12Y\n" +
+	"\aInstall\x12&.icebath.plugins.lsp.v1.InstallRequest\x1a$.icebath.plugins.lsp.v1.InstallEvent0\x01\x12Y\n" +
+	"\x05Which\x12$.icebath.plugins.lsp.v1.WhichRequest\x1a%.icebath.plugins.lsp.v1.WhichResponse\"\x03\x90\x02\x02\x12Z\n" +
+	"\x04Stop\x12#.icebath.plugins.lsp.v1.StopRequest\x1a$.icebath.plugins.lsp.v1.StopResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12W\n" +
+	"\x03Add\x12\".icebath.plugins.lsp.v1.AddRequest\x1a#.icebath.plugins.lsp.v1.AddResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12Z\n" +
+	"\x04Turn\x12#.icebath.plugins.lsp.v1.TurnRequest\x1a$.icebath.plugins.lsp.v1.TurnResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12\\\n" +
+	"\x06Remove\x12%.icebath.plugins.lsp.v1.RemoveRequest\x1a&.icebath.plugins.lsp.v1.RemoveResponse\"\x03\x90\x02\x02\x12]\n" +
+	"\x05Trust\x12$.icebath.plugins.lsp.v1.TrustRequest\x1a%.icebath.plugins.lsp.v1.TrustResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02B\xe7\x01\n" +
 	"\x1acom.icebath.plugins.lsp.v1B\bLspProtoP\x01ZDgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/lsp/v1;lspv1\xa2\x02\x03IPL\xaa\x02\x16Icebath.Plugins.Lsp.V1\xca\x02\x16Icebath\\Plugins\\Lsp\\V1\xe2\x02\"Icebath\\Plugins\\Lsp\\V1\\GPBMetadata\xea\x02\x19Icebath::Plugins::Lsp::V1b\x06proto3"
 
 var (

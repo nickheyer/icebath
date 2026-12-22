@@ -269,7 +269,7 @@ func TestHeadlessHolds(t *testing.T) {
 				t.Errorf("asked %d times when blocked", len(a.asked))
 			}
 			if !strings.HasPrefix(gated.Message, "Staged for approval because memory.write_approval is on. It is not saved yet: review it with "+
-				"/memory pending or on the Memory screen.") {
+				"/memory pending.") {
 				t.Errorf("message = %q", gated.Message)
 			}
 			if named := strings.Contains(gated.Message, PendingOf(cfg).Dir()); named != c.folder {

@@ -2,8 +2,9 @@ package server
 
 import (
 	"context"
-	"errors"
 	"fmt"
+	"image"
+	"maps"
 	"os"
 	"strings"
 	"sync"
@@ -13,11 +14,9 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/hooks"
 	"github.com/nickheyer/icebath/v2/internal/monitoring"
-	petconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/companions/pet/config"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/companions/pet/hatchery"
 	petmonitoring "github.com/nickheyer/icebath/v2/internal/plugins/defaults/companions/pet/monitoring"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/companions/pet/store"
-	"github.com/nickheyer/icebath/v2/internal/profile"
 	"github.com/nickheyer/icebath/v2/internal/server"
 	petv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/pet/v1"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/pet/v1/petv1connect"
@@ -29,44 +28,62 @@ type service struct {
 	store   *store.Store
 	hatches *hatchery.Hatchery
 	monitor *monitoring.Monitoring
-	// layouts caches decoded sheet row layouts and frame counts keyed by sheet path and revision.
+	// mu guards layouts, the facts of each sheet keyed by sheet path and revision.
 	mu      sync.Mutex
 	layouts map[string]layout
-	// changes carries the pet change signal to clients, and seen holds the pet each profile's clients were last told about.
+	// changes carries the pet change signal to clients.
 	changes *hooks.Changes
-	seenMu  sync.Mutex
-	seen    map[string]string
-	// followMu guards unfollow and closed.
-	followMu sync.Mutex
-	// unfollow stops the settings watcher that notices pet changes made outside the pet service, nil until the service is mounted.
-	unfollow func()
+	// revsMu guards revs, the sheet each installed pet had when clients were last told about it.
+	revsMu sync.Mutex
+	revs   map[string]string
+	// watchMu guards unwatch, watched and closed.
+	watchMu sync.Mutex
+	// unwatch stops the sheet watcher and watched is closed once it stopped, both nil until the service is mounted.
+	unwatch, watched chan struct{}
 	// closed is set by Close, so a mount that comes after it starts no watcher.
 	closed bool
+	// The answers of the requests that carried a request ID, one set per RPC, so a request sent again gets the first answer
+	added     server.Receipts[*petv1.PetResponse]
+	renamed   server.Receipts[*petv1.PetResponse]
+	refetched server.Receipts[*petv1.RefetchResponse]
+	hatched   server.Receipts[*petv1.HatchResponse]
+	picked    server.Receipts[*petv1.HatchResponse]
+	drawn     server.Receipts[*petv1.HatchResponse]
+	kept      server.Receipts[*petv1.KeepResponse]
+	resumed   server.Receipts[*petv1.HatchResponse]
 }
 
-// layout stores a sheet's ordered rows, per-row frame counts, and whether it includes looking poses.
+// layout stores what a client learns of a sheet without its bytes: the rows, the frames of each, the grid, the row each state plays,
+// the opaque box, and whether the looking poses and the neutral pose are there. read is false for a sheet that could not be decoded.
 type layout struct {
-	rows   []string
-	frames map[string]int32
-	looks  bool
+	rows        []string
+	frames      map[string]int32
+	looks       bool
+	cols, count int
+	states      map[string]int32
+	bounds      image.Rectangle
+	front       bool
+	read        bool
 }
 
 func Register(registry *server.Registry, cfg *config.Config, pets *store.Store, hatches *hatchery.Hatchery, mo *monitoring.Monitoring,
 	changes *hooks.Changes) {
 	s := &service{config: cfg, store: pets, hatches: hatches, monitor: mo, layouts: map[string]layout{}, changes: changes,
-		seen: map[string]string{}}
+		revs: map[string]string{}}
 	registry.Register(s)
 }
 
-// Close stops the settings watcher when the server shuts down.
+// Close stops the sheet watcher and the hatches this process runs when the server shuts down.
 func (s *service) Close() error {
-	s.followMu.Lock()
-	defer s.followMu.Unlock()
+	s.watchMu.Lock()
 	s.closed = true
-	if s.unfollow != nil {
-		s.unfollow()
+	unwatch, watched := s.unwatch, s.watched
+	s.watchMu.Unlock()
+	if unwatch != nil {
+		close(unwatch)
+		<-watched
 	}
-	return nil
+	return s.hatches.Close()
 }
 
 // installed records a pet installation metric with the given source label.
@@ -76,28 +93,31 @@ func (s *service) installed(source string) {
 	}
 }
 
-// Mount serves the pet service to clients and starts noticing pet settings edited anywhere else, which reach clients as a pet change too.
+// Mount serves the pet service to clients and starts noticing sprite sheets changed on disk, which reach clients as a pet change.
 func (s *service) Mount(services *connect.Server) {
 	petv1connect.RegisterPetServiceHandler(services, s)
-	s.follow()
+	s.watch()
 }
 
-// follow starts the settings watcher once, when clients can first hear pet changes, unless the server already closed or no change carrier
-// exists. Every profile's pet is recorded right after the watcher starts, so the first edit made after that is told as a change.
-func (s *service) follow() {
+// watch starts the sheet watcher once, when clients can first hear pet changes, unless the server already closed or no change carrier
+// exists. Every pet's sheet is recorded before the watcher starts, so the first change made after that is told.
+func (s *service) watch() {
 	if s.changes == nil {
 		return
 	}
-	s.followMu.Lock()
-	defer s.followMu.Unlock()
-	if s.unfollow != nil || s.closed {
+	s.watchMu.Lock()
+	defer s.watchMu.Unlock()
+	if s.unwatch != nil || s.closed {
 		return
 	}
-	s.unfollow = s.config.Follow(s.noticed)
-	s.noticed()
+	s.revsMu.Lock()
+	s.revs = s.revisions()
+	s.revsMu.Unlock()
+	s.unwatch, s.watched = make(chan struct{}), make(chan struct{})
+	go s.watchSheets(s.unwatch, s.watched)
 }
 
-// pet converts an installed pet into its protobuf representation, caching decoded sheet metadata per revision.
+// pet converts an installed pet into its protobuf representation, caching the sheet's layout facts per revision.
 func (s *service) pet(p store.Installed) *petv1.Pet {
 	revision := store.Revision(p.Pet)
 	key := p.Sheet + "\x00" + revision
@@ -105,37 +125,68 @@ func (s *service) pet(p store.Installed) *petv1.Pet {
 	known, ok := s.layouts[key]
 	s.mu.Unlock()
 	if !ok {
-		known = layout{frames: map[string]int32{}}
-		if data, err := readSheet(p); err == nil {
-			if sheet, err := pet.Decode(data); err == nil {
-				known.rows, known.looks = sheet.Layout(), sheet.CanLook()
-				for row, count := range sheet.Counts() {
-					known.frames[row] = int32(count)
-				}
+		known = layoutOf(p)
+		s.mu.Lock()
+		for other := range s.layouts {
+			if strings.HasPrefix(other, p.Sheet+"\x00") {
+				delete(s.layouts, other)
 			}
 		}
-		s.mu.Lock()
 		s.layouts[key] = known
 		s.mu.Unlock()
 	}
-	return &petv1.Pet{Name: p.Name, Title: p.Title, Description: p.About, Hatched: p.Hatched(), Downloaded: p.Downloaded, From: p.From,
-		Entry: p.Entry, Revision: revision, Frames: known.frames, Rows: known.rows, Looks: known.looks}
+	out := &petv1.Pet{Name: p.Name, Title: p.Title, Description: p.About, Hatched: p.Hatched(), Downloaded: p.Downloaded, From: p.From,
+		Entry: p.Entry, Revision: revision, Frames: maps.Clone(known.frames), Rows: known.rows, Looks: known.looks}
+	if known.read {
+		out.FrameWidth, out.FrameHeight, out.FrameMs = pet.FrameW, pet.FrameH, int32(pet.Frame.Milliseconds())
+		out.Columns, out.SheetRows = int32(known.cols), int32(known.count)
+		out.States, out.Bounds, out.Front = maps.Clone(known.states), rect(known.bounds), known.front
+	}
+	return out
 }
 
-// List returns all installed pets, the active pet for the profile, and whether display is enabled.
-func (s *service) List(ctx context.Context, request *petv1.ListRequest) (*petv1.ListResponse, error) {
-	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
+// layoutOf decodes an installed pet's sheet and reads its layout facts, or returns facts with read unset when it cannot be decoded.
+func layoutOf(p store.Installed) layout {
+	known := layout{frames: map[string]int32{}, states: map[string]int32{}}
+	data, err := readSheet(p)
 	if err != nil {
+		return known
+	}
+	sheet, err := pet.Decode(data)
+	if err != nil {
+		return known
+	}
+	known.rows, known.looks, known.bounds, known.read = sheet.Layout(), sheet.CanLook(), sheet.Bounds(), true
+	known.cols, known.count = sheet.Size()
+	known.front = len(sheet.Looks()) > pet.Directions
+	for row, count := range sheet.Counts() {
+		known.frames[row] = int32(count)
+	}
+	for _, state := range pet.States {
+		row := pet.Row(state, known.count)
+		if len(sheet.Frames(state)) == 0 {
+			row = 0
+		}
+		known.states[string(state)] = int32(row)
+	}
+	return known
+}
+
+// rect converts an image rectangle into its protobuf representation.
+func rect(r image.Rectangle) *petv1.Rect {
+	return &petv1.Rect{X: int32(r.Min.X), Y: int32(r.Min.Y), Width: int32(r.Dx()), Height: int32(r.Dy())}
+}
+
+// List returns all installed pets and the pet folders that could not be loaded.
+func (s *service) List(ctx context.Context, request *petv1.ListRequest) (*petv1.ListResponse, error) {
+	if _, err := server.Profile(ctx, s.config, request.GetProfile()); err != nil {
 		return nil, err
 	}
 	pets, broken, err := s.store.List()
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInternal, fmt.Sprintf("Failed to list pets: %v.", err))
 	}
-	response := &petv1.ListResponse{Shown: cfg.GetBool(petconfig.Enabled), Folder: s.store.Dir()}
-	if chosen, ok := s.store.Chosen(cfg); ok {
-		response.Chosen = chosen.Name
-	}
+	response := &petv1.ListResponse{Folder: s.store.Dir()}
 	for _, p := range pets {
 		response.Pets = append(response.Pets, s.pet(p))
 	}
@@ -168,153 +219,82 @@ func (s *service) Index(ctx context.Context, request *petv1.IndexRequest) (*petv
 	return response, nil
 }
 
-// Install installs a pet from the index, a URL, or uploaded bytes, and selects it if requested.
+// Install installs a pet from the index, a URL, or uploaded bytes of at most store.SheetMost.
 func (s *service) Install(ctx context.Context, request *petv1.InstallRequest) (*petv1.PetResponse, error) {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {
 		return nil, err
 	}
-	var installed store.Installed
-	source := "index"
-	switch {
-	case request.GetEntry() != "":
-		installed, err = s.store.Install(ctx, cfg, request.GetEntry(), request.GetForce())
-	case request.GetAddress() != "":
-		source = "address"
-		installed, err = s.store.Fetch(ctx, cfg, request.GetAddress())
-	case len(request.GetData()) > 0:
-		source = "file"
-		installed, err = s.store.Take(request.GetData(), request.GetFile())
-	default:
-		return nil, connect.NewError(connect.CodeInvalidArgument, "Specify an index entry name, URL, or file to install.")
-	}
-	if err != nil {
-		return nil, connect.NewError(connect.CodeFailedPrecondition, said(err))
-	}
-	s.installed(source)
-	// A profile without a shown pet adopts the one it just installed.
-	if request.GetChoose() || !cfg.GetBool(petconfig.Enabled) || strings.TrimSpace(cfg.GetString(petconfig.Chosen)) == "" {
-		if err := choose(cfg, installed.Name); err != nil {
-			return nil, err
+	return s.added.Once(ctx, cfg.Profile(), request.GetRequestId(), func() (*petv1.PetResponse, error) {
+		// The install goes on when its caller goes away, so the same request sent again reads the pet it installed.
+		ctx := context.WithoutCancel(ctx)
+		var installed store.Installed
+		var err error
+		source := "index"
+		switch {
+		case request.GetEntry() != "":
+			installed, err = s.store.Install(ctx, cfg, request.GetEntry(), request.GetForce())
+		case request.GetAddress() != "":
+			source = "address"
+			installed, err = s.store.Fetch(ctx, cfg, request.GetAddress())
+		case len(request.GetData()) > store.SheetMost:
+			return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Sprintf("The pet file is larger than the %d MB limit.",
+				store.SheetMost>>20))
+		case len(request.GetData()) > 0:
+			source = "file"
+			installed, err = s.store.Take(request.GetData(), request.GetFile())
+		default:
+			return nil, connect.NewError(connect.CodeInvalidArgument, "Specify an index entry name, URL, or file to install.")
 		}
-	}
-	s.changed(cfg, installed.Name)
-	return &petv1.PetResponse{Pet: s.pet(installed)}, nil
-}
-
-// Choose selects a pet for the profile, installing it from the index first if not already installed.
-func (s *service) Choose(ctx context.Context, request *petv1.NameRequest) (*petv1.PetResponse, error) {
-	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
-	if err != nil {
-		return nil, err
-	}
-	name := strings.TrimSpace(request.GetName())
-	installed, err := s.store.Find(name)
-	if errors.Is(err, store.ErrNoPet) {
-		if installed, err = s.store.Install(ctx, cfg, name, false); err == nil {
-			s.installed("index")
+		if err != nil {
+			return nil, connect.NewError(connect.CodeFailedPrecondition, said(err))
 		}
-	}
-	if err != nil {
-		return nil, connect.NewError(connect.CodeFailedPrecondition, said(err))
-	}
-	if err := choose(cfg, installed.Name); err != nil {
-		return nil, err
-	}
-	s.changed(cfg, installed.Name)
-	return &petv1.PetResponse{Pet: s.pet(installed)}, nil
+		s.installed(source)
+		s.changed(installed.Name)
+		return &petv1.PetResponse{Pet: s.pet(installed)}, nil
+	})
 }
 
-// choose sets the active pet and enables pet display for the profile.
-func choose(cfg *config.Config, name string) error {
-	if err := cfg.Change(petconfig.Chosen, name); err != nil {
-		return err
-	}
-	return cfg.Change(petconfig.Enabled, true)
-}
-
-// Show enables or disables displaying the profile's selected pet.
-func (s *service) Show(ctx context.Context, request *petv1.ShowRequest) (*petv1.ShowResponse, error) {
-	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
-	if err != nil {
-		return nil, err
-	}
-	chosen, ok := s.store.Chosen(cfg)
-	if request.GetShown() && !ok {
-		return nil, connect.NewError(connect.CodeFailedPrecondition, "No pet is installed yet. Pick a pet in /pets, or hatch your own with /hatch.")
-	}
-	if err := cfg.Change(petconfig.Enabled, request.GetShown()); err != nil {
-		return nil, err
-	}
-	s.changed(cfg)
-	if !request.GetShown() {
-		return &petv1.ShowResponse{}, nil
-	}
-	return &petv1.ShowResponse{Name: chosen.Name}, nil
-}
-
-// Remove deletes an installed pet and clears it from any profile where it was selected.
+// Remove deletes an installed pet.
 func (s *service) Remove(ctx context.Context, request *petv1.NameRequest) (*petv1.RemoveResponse, error) {
-	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
-	if err != nil {
+	if _, err := server.Profile(ctx, s.config, request.GetProfile()); err != nil {
 		return nil, err
 	}
 	removed, err := s.store.Remove(request.GetName())
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInternal, fmt.Sprintf("Failed to remove pet: %v.", err))
 	}
-	err = s.everyProfile(cfg, request.GetName(), func(each *config.Config) error {
-		if err := each.Change(petconfig.Chosen, ""); err != nil {
-			return err
-		}
-		return each.Change(petconfig.Enabled, false)
-	})
-	// The pet left every profile's list, so every profile's clients refetch.
-	s.changed(nil, request.GetName())
-	return &petv1.RemoveResponse{Removed: removed}, err
+	if removed {
+		s.changed(request.GetName())
+	}
+	return &petv1.RemoveResponse{Removed: removed}, nil
 }
 
-// Rename updates an installed pet's title and slug if available, updating profiles that select it.
+// Rename updates an installed pet's title and its folder name when the title's slug is free.
 func (s *service) Rename(ctx context.Context, request *petv1.RenameRequest) (*petv1.PetResponse, error) {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {
 		return nil, err
 	}
-	name, err := s.store.Rename(request.GetName(), request.GetTitle())
-	if err != nil {
-		return nil, connect.NewError(connect.CodeFailedPrecondition, said(err))
-	}
-	if name != request.GetName() {
-		if err := s.everyProfile(cfg, request.GetName(), func(each *config.Config) error { return each.Change(petconfig.Chosen, name) }); err != nil {
-			return nil, err
+	return s.renamed.Once(ctx, cfg.Profile()+"\x00"+request.GetName(), request.GetRequestId(), func() (*petv1.PetResponse, error) {
+		name, err := s.store.Rename(request.GetName(), request.GetTitle())
+		if err != nil {
+			return nil, connect.NewError(connect.CodeFailedPrecondition, said(err))
 		}
-	}
-	installed, err := s.store.Find(name)
-	if err != nil {
-		return nil, connect.NewError(connect.CodeInternal, said(err))
-	}
-	s.changed(nil, request.GetName(), name)
-	return &petv1.PetResponse{Pet: s.pet(installed)}, nil
+		installed, err := s.store.Find(name)
+		if err != nil {
+			return nil, connect.NewError(connect.CodeInternal, said(err))
+		}
+		s.changed(request.GetName(), name)
+		return &petv1.PetResponse{Pet: s.pet(installed)}, nil
+	})
 }
 
-// everyProfile applies change to each profile configured with the given pet name.
-func (s *service) everyProfile(cfg *config.Config, name string, change func(each *config.Config) error) error {
-	names, err := profile.Names(cfg)
-	if err != nil {
-		return err
-	}
-	var errs []error
-	for _, each := range names {
-		settings := cfg.In(each)
-		if strings.TrimSpace(settings.GetString(petconfig.Chosen)) == name {
-			errs = append(errs, change(settings))
-		}
-	}
-	return errors.Join(errs...)
-}
-
-// Export packages an installed pet directory as a zip archive.
+// Export packages an installed pet folder as a zip archive.
 func (s *service) Export(ctx context.Context, request *petv1.NameRequest) (*petv1.ExportResponse, error) {
+	if _, err := server.Profile(ctx, s.config, request.GetProfile()); err != nil {
+		return nil, err
+	}
 	data, err := s.store.Export(request.GetName())
 	if err != nil {
 		return nil, connect.NewError(connect.CodeFailedPrecondition, said(err))
@@ -322,19 +302,14 @@ func (s *service) Export(ctx context.Context, request *petv1.NameRequest) (*petv
 	return &petv1.ExportResponse{File: request.GetName() + ".zip", Data: data}, nil
 }
 
-// Sheet returns the spritesheet for the named or active pet, omitting image bytes if the client already has the current revision.
+// Sheet returns the spritesheet of the named pet, omitting image bytes if the client already has the current revision.
 func (s *service) Sheet(ctx context.Context, request *petv1.SheetRequest) (*petv1.SheetResponse, error) {
-	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
-	if err != nil {
+	if _, err := server.Profile(ctx, s.config, request.GetProfile()); err != nil {
 		return nil, err
 	}
-	name := request.GetName()
+	name := strings.TrimSpace(request.GetName())
 	if name == "" {
-		chosen, ok := s.store.Chosen(cfg)
-		if !ok {
-			return nil, connect.NewError(connect.CodeNotFound, "No pet is installed.")
-		}
-		name = chosen.Name
+		return nil, connect.NewError(connect.CodeInvalidArgument, "Name the installed pet whose sprite sheet to read.")
 	}
 	found, err := s.store.Find(name)
 	if err != nil {
@@ -351,35 +326,28 @@ func (s *service) Sheet(ctx context.Context, request *petv1.SheetRequest) (*petv
 	return response, nil
 }
 
-// Drawn records how the client rendered the pet for diagnostics and status reporting.
-func (s *service) Drawn(ctx context.Context, request *petv1.DrawnRequest) (*petv1.DrawnResponse, error) {
-	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
-	if err != nil {
-		return nil, err
-	}
-	err = s.store.Drew(cfg.Profile(), store.Drawing{Name: request.GetName(), Asked: request.GetAsked(), Drawn: request.GetDrawn(),
-		Draws: request.GetDraws(), Terminal: request.GetTerminal()})
-	return &petv1.DrawnResponse{}, err
-}
-
 // Refetch re-downloads any previously downloaded pets missing from disk.
 func (s *service) Refetch(ctx context.Context, request *petv1.RefetchRequest) (*petv1.RefetchResponse, error) {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {
 		return nil, err
 	}
-	response := &petv1.RefetchResponse{}
-	for name := range s.store.Missing() {
-		if _, err := s.store.Refetch(ctx, cfg, name); err != nil {
-			response.Failed = append(response.Failed, &petv1.Broken{Name: name, Why: said(err)})
-			continue
+	return s.refetched.Once(ctx, cfg.Profile(), request.GetRequestId(), func() (*petv1.RefetchResponse, error) {
+		// The downloads go on when their caller goes away, so the same request sent again reads what they fetched.
+		ctx := context.WithoutCancel(ctx)
+		response := &petv1.RefetchResponse{}
+		for name := range s.store.Missing() {
+			if _, err := s.store.Refetch(ctx, cfg, name); err != nil {
+				response.Failed = append(response.Failed, &petv1.Broken{Name: name, Why: said(err)})
+				continue
+			}
+			response.Fetched = append(response.Fetched, name)
 		}
-		response.Fetched = append(response.Fetched, name)
-	}
-	if len(response.Fetched) > 0 {
-		s.changed(nil, response.Fetched...)
-	}
-	return response, nil
+		if len(response.Fetched) > 0 {
+			s.changed(response.Fetched...)
+		}
+		return response, nil
+	})
 }
 
 // readSheet reads an installed pet's spritesheet file.

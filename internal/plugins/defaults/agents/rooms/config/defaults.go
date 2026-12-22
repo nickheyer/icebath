@@ -18,10 +18,10 @@ func Register(cfg *config.Config) {
 		Order:  55,
 		Settings: []config.Setting{
 			{Key: MaxRounds, Title: "Round limit", About: "Maximum discussion rounds after each user message.",
-				Help:    "Discussion pauses at the limit. Continue allows another batch of rounds, up to five times.",
+				Help:    "Discussion pauses at the limit. /rooms continue allows another batch of rounds, up to five times.",
 				Default: 3, Counts: "rounds", Least: config.Num(1), Most: config.Num(most), Advanced: true},
 			{Key: MaxMessages, Title: "Reply limit", About: "Maximum member replies after each user message.",
-				Help: "Discussion pauses at the limit. Continue allows another batch of replies.", Default: 10,
+				Help: "Discussion pauses at the limit. /rooms continue allows another batch of replies.", Default: 10,
 				Counts: "replies", Least: config.Num(1), Most: config.Num(most), Advanced: true},
 			{Key: Profiles, Title: "Allowed profiles", About: "Profiles available as members of new rooms.",
 				Help: "Existing rooms keep their current members.", Default: []string{}, Empty: true, Options: profiles(cfg)},

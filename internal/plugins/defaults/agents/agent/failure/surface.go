@@ -49,7 +49,7 @@ const (
 	codeInvalidProvider = "invalid_provider"
 )
 
-// Surface describes why a turn failed for client error presentation and remediation.
+// Surface describes why a turn failed, and gives the words that say it and the actions that can remedy it.
 type Surface struct {
 	Layer, Code string
 	Retryable   bool
@@ -59,7 +59,7 @@ type Surface struct {
 	Auth, KeyEnv string
 	// Rate-limit reset timestamp, or zero if unknown.
 	Resets time.Time
-	// Override error message replacing client default text.
+	// Words of the failure itself that say why it failed, in place of the words its code has, or "" when the code's words say it
 	Message string
 }
 
@@ -251,7 +251,7 @@ func (s Surface) unready(unready *credentials.Unready, gone bool, route provider
 	return s
 }
 
-// layerOf maps a failure code, reason, and route to its UI failure layer.
+// layerOf maps a failure code, reason, and route to its failure layer.
 func layerOf(code string, reason provider.Reason, err error, route provider.Route, instance provider.Instance) string {
 	if layer, ok := layerFor(code); ok {
 		return layer
@@ -367,10 +367,11 @@ func (e Exit) Surface(route provider.Route, instance provider.Instance) Surface 
 	return s
 }
 
-// Proto converts Surface to its protobuf wire representation.
-func (s Surface) Proto() *agentv1.Failure {
+// Proto returns the failure as its wire message, with the words and the remedies written for now. Times are written in loc, or in the
+// server's local time when loc is nil.
+func (s Surface) Proto(now time.Time, loc *time.Location) *agentv1.Failure {
 	failure := &agentv1.Failure{Layer: s.Layer, Code: s.Code, Retryable: s.Retryable, Provider: s.Provider, ProviderTitle: s.Title,
-		Model: s.Model, Auth: s.Auth, KeyEnv: s.KeyEnv, Message: s.Message}
+		Model: s.Model, Auth: s.Auth, KeyEnv: s.KeyEnv, Message: s.Words(now, loc), Remedies: s.Remedies(now, loc)}
 	if !s.Resets.IsZero() {
 		failure.Resets = timestamppb.New(s.Resets)
 	}

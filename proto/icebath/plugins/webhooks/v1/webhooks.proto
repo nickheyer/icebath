@@ -3,33 +3,83 @@ syntax = "proto3";
 package icebath.plugins.webhooks.v1;
 
 import "google/protobuf/timestamp.proto";
+import "icebath/options/v1/options.proto";
 
+// Webhooks of a profile: routes an external service posts events to, each running the agent, delivering a message, or firing a
+// scheduled job, and the listener that receives them.
 service WebhooksService {
   // Lists profile webhooks, listener status, available kinds, signature schemes, and schedulable jobs.
-  rpc List(ListRequest) returns (ListResponse);
-  // Creates or updates a webhook; returns the generated secret once on creation.
-  rpc Save(SaveRequest) returns (SaveResponse);
-  rpc Remove(NameRequest) returns (RemoveResponse);
-  // Rotates a webhook's secret, returning the new secret once while accepting the previous secret during webhooks.rotation_overlap.
-  rpc Rotate(NameRequest) returns (SaveResponse);
-  // Dispatches a signed synthetic test event to the webhook.
-  rpc Test(TestRequest) returns (TestResponse);
+  rpc List(ListRequest) returns (ListResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Streams the List answer: the webhooks at once, then the whole answer again each time it differs from the last one sent, when a
+  // webhook is saved, renamed, turned on or off, rotated, renewed or removed, when the listener starts or stops or an icebath process
+  // starts or stops serving the profile's events, when the profile's webhook settings, its chat apps, its scheduled jobs, or a kind's
+  // subscriptions change, in this or another icebath process, and when a rotated secret's overlap ends. The stream ends when the client
+  // cancels it. Every message is the whole answer, so a client that lost the stream opens it again with no cursor and holds the webhooks
+  // as they are.
+  rpc Watch(ListRequest) returns (stream ListResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Streams the Deliveries answer: the recent deliveries at once, then the whole answer again each time it differs from the last one
+  // sent, when an event arrives, is refused, coalesced, held, run or delivered, and when deliveries are cleared with a removed webhook or
+  // moved with a renamed one, in this or another icebath process. The stream ends when the client cancels it. Every message is every
+  // delivery the profile keeps (the newest ones, as many as the webhooks.kept_deliveries setting keeps), so a client that lost the stream
+  // opens it again with no cursor and holds what the server still holds.
+  rpc WatchDeliveries(DeliveriesRequest) returns (stream DeliveriesResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Creates or updates a webhook, and returns the generated secret once on creation. A request sent again with the same request_id gets
+  // the first answer and does nothing twice.
+  rpc Save(SaveRequest) returns (SaveResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Deletes a webhook, drops its waiting coalesced events, stops its runs and clears its delivery history. A request sent again with the
+  // same request_id gets the first answer and does nothing twice.
+  rpc Remove(NameRequest) returns (RemoveResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Rotates a webhook's secret, returning the new secret once while accepting the previous secret during webhooks.rotation_overlap. A
+  // request sent again with the same request_id gets the first answer and does nothing twice.
+  rpc Rotate(NameRequest) returns (SaveResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Dispatches a signed synthetic test event to the webhook and returns its answer, which can take as long as the webhook's script
+  // and a direct delivery take. A request sent again with the same request_id gets the first answer and does nothing twice.
+  rpc Test(TestRequest) returns (TestResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
   // Lists recent webhook deliveries (newest first), optionally filtered by webhook name.
-  rpc Deliveries(DeliveriesRequest) returns (DeliveriesResponse);
-  // Renews external subscriptions managed by the webhook's kind (e.g. Microsoft Graph).
-  rpc Renew(NameRequest) returns (RenewResponse);
+  rpc Deliveries(DeliveriesRequest) returns (DeliveriesResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Renews external subscriptions managed by the webhook's kind, such as Microsoft Graph's. A webhook whose kind has no renewal
+  // (Kind.renews false) is refused with FAILED_PRECONDITION. A request sent again with the same request_id gets the first answer and does
+  // nothing twice.
+  rpc Renew(NameRequest) returns (RenewResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
 }
 
 // Webhook configuration and status (secret is always omitted).
 message Hook {
+  // Webhook name, part of its URL: lowercase letters, digits, hyphens and underscores.
   string name = 1;
+  // What the webhook is for.
   string description = 2;
-  // Accepted event types; empty accepts all event types.
+  // Accepted event types. Empty accepts all event types.
   repeated string events = 3;
-  // Prompt template sent to the agent; defaults to the full event payload when empty.
+  // Prompt template sent to the agent, the full event payload when empty.
   string prompt = 4;
+  // Skills each run loads.
   repeated string skills = 5;
-  // Comma-separated delivery target addresses; targets may template fields from the event.
+  // Comma-separated delivery target addresses, as RunnerService.Check reads them. Targets may template fields from the event, such as
+  // github:{repository.full_name}#1. Left empty on a save, a webhook that runs the agent delivers to "notice" (icebath's notices), and
+  // one the agent's webhook tool makes to the session that made it. "local" is the explicit target that keeps answers in the run
+  // history only. A webhook that fires a scheduled job delivers where the job does, and keeps its deliver empty.
   string deliver = 6;
   // Deliver the rendered template directly without invoking the agent.
   bool deliver_only = 7;
@@ -39,17 +89,20 @@ message Hook {
   string script = 9;
   // JSON-encoded event filter rules.
   string filters = 10;
-  // Grouping key field or template for event coalescing; empty disables coalescing.
+  // Grouping key field or template for event coalescing. Empty disables coalescing.
   string coalesce_key = 11;
   // Quiet period in seconds after the last grouped event and maximum total wait from the first event.
   int32 coalesce_window = 12;
   int32 coalesce_max_wait = 13;
-  // Allowed toolsets when restricted is true; empty denies all toolsets.
+  // Allowed toolsets when restricted is true. Empty denies all toolsets.
   repeated string toolsets = 14;
+  // True when runs may use only the toolsets listed in toolsets.
   bool restricted = 15;
-  bool enabled = 16;
+  // True when the webhook refuses events. The zero value accepts them, so a webhook saved without it is on.
+  bool disabled = 16;
   // Accept unsigned events from localhost only.
   bool unsigned = 17;
+  // When the webhook was created.
   google.protobuf.Timestamp created = 18;
   // Public ingress URL for external senders.
   string url = 19;
@@ -66,32 +119,39 @@ message Hook {
   // Signature verification scheme from pkg/hooksig, or "auto" to accept any supported scheme. Left empty on a save, an existing webhook
   // keeps its scheme and a new signed webhook is pinned to "generic".
   string scheme = 26;
-  // Expiration timestamp of the previous secret during rotation overlap; unset otherwise.
+  // Expiration timestamp of the previous secret during rotation overlap, unset otherwise.
   google.protobuf.Timestamp previous_until = 27;
   // Signing instructions for senders integrating with this webhook.
   repeated string sender = 28;
   // True if declared statically in settings (identified by the setting key) and immutable via this API.
   bool declared = 29;
-  // Human-readable reason an admin-declared webhook cannot be modified; empty when editable.
+  // Human-readable reason an admin-declared webhook cannot be modified, empty when editable.
   string managed = 30;
   // Configuration error that keeps the route from accepting events until resolved: an invalid declared route (referencing its setting
   // key), or a saved route whose delivery destination no longer exists.
   string problem = 31;
+  // Setting key a declared route is defined at, empty for a saved webhook.
   string setting = 32;
   // Additional writable directories beyond the session working directory.
   repeated string writable = 33;
   // Also adds each delivered message to the receiving chat's conversation, so a reply there continues from it.
   bool mirror = 34;
-  // Version of the stored route; pass it back in SaveRequest.revision so a save made from a stale copy is refused.
+  // Version of the stored route. Pass it back in SaveRequest.revision so a save made from a stale copy is refused.
   string revision = 35;
-  // Session of the agent that created the webhook with its webhook tool; empty when a person or a plugin made it. The agent may change,
+  // Session of the agent that created the webhook with its webhook tool, empty when a person or a plugin made it. The agent may change,
   // test, or remove only the webhooks an agent made, and they deliver only to the session that made them.
   string agent = 36;
+  // Where the webhook's answers go, labelled for a person: one label per address of deliver, joined by ", ", as RunnerService labels
+  // addresses ("Nowhere" for local, "Origin", "Every home chat", a target's title, with its suffix when the address has one), and
+  // "Scheduled job" with the job's title for a webhook that fires a scheduled job.
+  string deliver_shown = 37;
 }
 
 // Supported webhook signature scheme.
 message Scheme {
+  // Scheme name, which Hook.scheme takes.
   string name = 1;
+  // Title and description for a person.
   string title = 2;
   string about = 3;
   // True if users configure custom senders using displayed signing instructions.
@@ -102,14 +162,23 @@ message Scheme {
 
 // Webhook ingress kind.
 message Kind {
+  // Kind name, which Hook.kind takes.
   string name = 1;
+  // Title and description for a person.
   string title = 2;
   string about = 3;
   // True if the user configures the shared secret on the external sender.
   bool posted = 4;
+  // Change types a webhook of this kind may limit itself to with Hook.changes, such as Microsoft Graph's created, updated and deleted,
+  // empty when the kind takes none.
+  repeated string changes = 5;
+  // True when the kind keeps external subscriptions that Renew refreshes.
+  bool renews = 6;
 }
 
+// The listener shared by every profile, which receives webhook events.
 message Listener {
+  // True when the listener is turned on in settings.
   bool enabled = 1;
   // True if a local icebath process is listening for events, and whether it is this process.
   bool listening = 2;
@@ -123,22 +192,28 @@ message Listener {
   bool served = 7;
 }
 
+// Lists or watches the webhooks of a profile.
 message ListRequest {
-  // Target profile name; defaults to the active profile when empty.
+  // Target profile name, the active profile when empty.
   string profile = 1;
 }
 
 // Schedulable profile job summary.
 message Job {
+  // Job ID, which Hook.cron_job takes.
   string id = 1;
+  // Display name and schedule of the job.
   string name = 2;
   string schedule = 3;
 }
 
+// The webhooks of a profile with what a client needs to make another.
 message ListResponse {
+  // Webhooks sorted by name, saved and declared.
   repeated Hook hooks = 1;
+  // State of the shared listener.
   Listener listener = 2;
-  // Schedulable jobs in the profile; empty if scheduling is disabled.
+  // Schedulable jobs in the profile, empty if scheduling is disabled.
   repeated Job jobs = 3;
   // Available webhook kinds.
   repeated Kind kinds = 4;
@@ -146,41 +221,64 @@ message ListResponse {
   repeated Scheme schemes = 5;
 }
 
+// Creates or changes a webhook.
 message SaveRequest {
+  // Target profile name, the active profile when empty.
   string profile = 1;
-  // Existing webhook name when updating; empty when creating a new webhook.
+  // Existing webhook name when updating, empty when creating a new webhook.
   string original = 2;
+  // The webhook as it should be stored. Every field is replaced.
   Hook hook = 3;
-  // Initial secret for a new webhook (auto-generated when empty); ignored on updates.
+  // Initial secret for a new webhook (auto-generated when empty), ignored on updates.
   string secret = 4;
-  // Revision of the route the caller edited (Hook.revision); when set and the stored route has changed since, the save is refused with
+  // Revision of the route the caller edited (Hook.revision). When set and the stored route has changed since, the save is refused with
   // ABORTED so a stale edit cannot recreate, re-enable, or overwrite a route someone else changed.
   string revision = 5;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 6;
 }
 
+// The saved webhook.
 message SaveResponse {
+  // The webhook as saved.
   Hook hook = 1;
-  // Newly created or rotated secret returned once; empty on regular updates.
+  // Newly created or rotated secret returned once, empty on regular updates.
   string secret = 2;
 }
 
+// Names one webhook.
 message NameRequest {
+  // Target profile name, the active profile when empty.
   string profile = 1;
+  // Webhook name.
   string name = 2;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 3;
 }
 
+// Answer of Remove, which carries nothing.
 message RemoveResponse {}
 
+// Sends a test event.
 message TestRequest {
+  // Target profile name, the active profile when empty.
   string profile = 1;
+  // Webhook name.
   string name = 2;
-  // JSON event payload; defaults to a minimal test payload when empty.
+  // JSON event payload, a minimal test payload when empty.
   string payload = 3;
-  // Event type header/name; defaults to "test" when empty.
+  // Event type header or name. Empty sends the webhook's first accepted event type, or "test" when it accepts all event types.
   string event = 4;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 5;
 }
 
+// How the webhook answered the test event.
 message TestResponse {
+  // HTTP status the webhook answered with.
   int32 status = 1;
   // Response body text from the webhook.
   string answer = 2;
@@ -188,33 +286,45 @@ message TestResponse {
   string note = 3;
 }
 
+// One event a webhook received.
 message Delivery {
+  // Delivery ID, and the webhook and event type it was for.
   string id = 1;
   string hook = 2;
   string event = 3;
+  // When it arrived.
   google.protobuf.Timestamp at = 4;
-  // Delivery status: "received", "accepted", "delivered", "coalesced", "ignored", "duplicate", "refused", or "failed".
+  // Delivery status: "received", "accepted", "delivered", "coalesced", "held" (queued while icebath is paused), "ignored",
+  // "duplicate", "refused", or "failed".
   string status = 5;
   // Human-readable reason for ignored, refused, or failed deliveries.
   string reason = 6;
-  // Triggered run ID; empty if no run was started.
+  // Triggered run ID, empty if no run was started.
   string run = 7;
+  // HTTP status the sender was answered with.
   int32 code = 8;
   // Matched signature scheme (empty if unsigned) and whether the previous rotated secret was used.
   string scheme = 9;
   bool previous = 10;
 }
 
+// Lists or watches recent deliveries.
 message DeliveriesRequest {
+  // Target profile name, the active profile when empty.
   string profile = 1;
+  // Webhook name. Empty lists every webhook's deliveries.
   string name = 2;
 }
 
+// Recent deliveries.
 message DeliveriesResponse {
+  // Deliveries, newest first.
   repeated Delivery deliveries = 1;
 }
 
+// The renewed webhook.
 message RenewResponse {
+  // The webhook after the renewal.
   Hook hook = 1;
   // Human-readable renewal summary.
   string said = 2;

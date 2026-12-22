@@ -7,8 +7,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/pkg/safetext"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
-	"github.com/nickheyer/icebath/v2/pkg/term"
 )
 
 const (
@@ -85,7 +85,7 @@ func (r *Jobs) Follow(ctx context.Context, cfg *config.Config, id string, offset
 			return nil
 		}
 		sent += int64(utf8.RuneCountInString(text))
-		event := Streamed{Output: Redact(cfg, term.StripANSI(text), j.Command, false), Offset: sent, Truncated: truncated}
+		event := Streamed{Output: Redact(cfg, safetext.StripANSI(text), j.Command, false), Offset: sent, Truncated: truncated}
 		truncated = false
 		return emit(event)
 	}
@@ -173,6 +173,9 @@ func (r *Jobs) Hide(cfg *config.Config, session, id string) *Report {
 		j.stirLocked()
 	}
 	j.mu.Unlock()
+	if viewers > 0 {
+		r.changed()
+	}
 	if viewers == 0 {
 		return &Report{Status: "error", SessionID: j.ID, Error: "No client is showing the output of " + j.ID + ", so there is no view to close."}
 	}

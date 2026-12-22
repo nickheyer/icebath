@@ -311,7 +311,7 @@ func (s *Source) Report(ctx context.Context, account credentials.Account) ([]cre
 	}
 	details = append(details, hosts...)
 	if maybe {
-		return append(details, credentials.Detail{Name: "State", Value: "The first request will check whether this machine has an AWS instance role."}), true
+		return append(details, credentials.Detail{Name: "State", Value: "The first request will check whether the computer icebath runs on has an AWS instance role."}), true
 	}
 	if !credentials.Checks(ctx) {
 		return details, true
@@ -385,11 +385,12 @@ func (s *Source) Why(account credentials.Account) (string, bool) {
 	}
 	switch name, maybe := s.detect(account); {
 	case maybe:
-		return fmt.Sprintf("%s found no local AWS credentials, so the first request will check for an instance role. Sign in "+
-			"with `aws sso login` or `aws configure`, or set an AWS profile, credentials file, or Bedrock API key in /providers.", label), true
+		return fmt.Sprintf("%s found no AWS credentials on the computer icebath runs on, so the first request will check for an "+
+			"instance role. Sign in with aws sso login or aws configure on that computer, or connect an AWS profile, a credentials file "+
+			"or a Bedrock API key in /providers.", label), true
 	case name == "":
-		return fmt.Sprintf("%s requires AWS credentials. Sign in with `aws sso login` or `aws configure`, or set an AWS profile, credentials file, or "+
-			"Bedrock API key in /providers.", label), true
+		return fmt.Sprintf("%s requires AWS credentials. Sign in with aws sso login or aws configure on the computer icebath runs on, "+
+			"or connect an AWS profile, a credentials file or a Bedrock API key in /providers.", label), true
 	case account.Ignores(aws.Title(name)):
 		return fmt.Sprintf("%s ignores AWS credentials from %s. Re-enable them in /providers or add a Bedrock API key.", label,
 			aws.Title(name)), true

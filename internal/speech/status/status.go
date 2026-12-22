@@ -7,19 +7,24 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/speech"
 	speechconfig "github.com/nickheyer/icebath/v2/internal/speech/config"
+	"github.com/nickheyer/icebath/v2/internal/speech/voice"
 	"github.com/nickheyer/icebath/v2/internal/status"
+	speechv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/speech/v1"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 type report struct {
 	speech *speech.Speech
+	// mode runs voice mode on this computer, which the row "This computer" reports
+	mode *voice.Voice
 }
 
-func Register(host *status.Status, sp *speech.Speech) {
-	host.Register(report{speech: sp})
+// Register adds the voice section of the status report, with voice mode on this computer as vo runs it.
+func Register(host *status.Status, sp *speech.Speech, vo *voice.Voice) {
+	host.Register(report{speech: sp, mode: vo})
 }
 
-// Sections reports voice, recognizer, live voice, and wake word status in the full status output.
+// Sections reports voice, recognizer, live voice, wake word and voice mode on this computer in the full status output.
 func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 	if ask.Depth == status.Brief {
 		return nil
@@ -28,24 +33,25 @@ func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 	job := r.speech.Job(cfg)
 	// Resolves the active reply voice, expanding Automatic if selected.
 	spoken := job.Speaking()
-	var voice status.Row
+	var reader status.Row
 	switch h := spoken.Hindrance; {
 	case h == nil:
-		voice = status.Row{Label: "Voice", Value: spoken.Voice.Title, Mark: status.Good}
+		reader = status.Row{Label: "Voice", Value: spoken.Voice.Title, Mark: status.Good}
 	case spoken.Voice.Name == "" && spoken.Chosen != "":
-		voice = status.Row{Label: "Voice", Value: spoken.Chosen, Mark: status.Bad, Notes: []string{"Unrecognized voice name."}}
+		reader = status.Row{Label: "Voice", Value: spoken.Chosen, Mark: status.Bad, Notes: []string{"Unrecognized voice name. Pick one with /speech <service>."}}
 	case spoken.Voice.Name == "":
-		voice = status.Row{Label: "Voice", Value: "None ready", Mark: status.Bad, Notes: []string{"Configure a voice in /voice."}}
+		reader = status.Row{Label: "Voice", Value: "None ready", Mark: status.Bad,
+			Notes: []string{"Set one up in /settings " + speechconfig.TTS + "."}}
 	default:
-		voice = status.Row{Label: "Voice", Value: spoken.Voice.Title + ", not ready", Mark: status.Warn,
-			Notes: []string{strs.Full(cmp.Or(spoken.Standing.Missing, h.Sentence())) + " Configure it in /voice."}}
+		reader = status.Row{Label: "Voice", Value: spoken.Voice.Title + ", not ready", Mark: status.Warn,
+			Notes: []string{strs.Full(cmp.Or(spoken.Standing.Missing, h.Sentence())) + " " + voice.Fix(voice.Hindrance(cfg.Profile(), h), "/speech")}}
 	}
 	if cfg.GetBool(speechconfig.SpeakReplies) {
 		replies := "Read aloud"
 		if cfg.GetString(speechconfig.SpeakScope) == speechconfig.ScopeVoiceOnly {
-			replies = "Read aloud, voice replies only in chats"
+			replies = "Read aloud, only replies to voice"
 		}
-		voice.Rows = append(voice.Rows, status.Row{Label: "Replies", Value: replies})
+		reader.Rows = append(reader.Rows, status.Row{Label: "Replies", Value: replies})
 	}
 	hearing := status.Row{Label: "Recognizer", Value: "Turned off", Mark: status.Off}
 	if cfg.GetBool(speechconfig.STTEnabled) {
@@ -55,9 +61,11 @@ func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 		case h == nil:
 			hearing = status.Row{Label: "Recognizer", Value: heard.Recognizer.Title, Mark: status.Good}
 		case heard.Recognizer.Name == "" && heard.Chosen != "":
-			hearing = status.Row{Label: "Recognizer", Value: heard.Chosen, Mark: status.Bad, Notes: []string{"Unrecognized recognizer name."}}
+			hearing = status.Row{Label: "Recognizer", Value: heard.Chosen, Mark: status.Bad,
+				Notes: []string{"Unrecognized recognizer name. Pick one with /recognition <service>."}}
 		case heard.Recognizer.Name == "":
-			hearing = status.Row{Label: "Recognizer", Value: "None ready", Mark: status.Bad, Notes: []string{"Configure a recognizer in /voice."}}
+			hearing = status.Row{Label: "Recognizer", Value: "None ready", Mark: status.Bad,
+				Notes: []string{"Set one up in /settings " + speechconfig.STT + "."}}
 		default:
 			hearing = status.Row{Label: "Recognizer", Value: heard.Recognizer.Title, Mark: status.Warn,
 				Notes: []string{strs.Full(cmp.Or(heard.Standing.Missing, h.Sentence()))}}
@@ -71,9 +79,11 @@ func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 		case h == nil:
 			live = status.Row{Label: "Live voice", Value: talk.Talker.Title, Mark: status.Good}
 		case talk.Talker.Name == "" && talk.Name != "":
-			live = status.Row{Label: "Live voice", Value: talk.Name, Mark: status.Bad, Notes: []string{"Unrecognized live voice service name."}}
+			live = status.Row{Label: "Live voice", Value: talk.Name, Mark: status.Bad,
+				Notes: []string{"Unrecognized live voice service name. Pick one with /voice live <service>."}}
 		case talk.Talker.Name == "":
-			live = status.Row{Label: "Live voice", Value: "None ready", Mark: status.Bad, Notes: []string{"Configure a live voice service in /voice."}}
+			live = status.Row{Label: "Live voice", Value: "None ready", Mark: status.Bad,
+				Notes: []string{"Set one up in /settings " + speechconfig.Live + "."}}
 		default:
 			live = status.Row{Label: "Live voice", Value: talk.Talker.Title, Mark: status.Warn,
 				Notes: []string{strs.Full(cmp.Or(talk.Standing.Missing, h.Sentence()))}}
@@ -89,10 +99,10 @@ func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 		switch {
 		case !ok && provider != "" && provider != speechconfig.AutoWake:
 			wake = status.Row{Label: "Wake word", Value: phrase + " (" + cmp.Or(rawProvider, provider) + ")", Mark: status.Bad,
-				Notes: []string{"Unrecognized wake word engine. Configure it in /wake."}}
+				Notes: []string{"Unrecognized wake word engine. Pick one with /wake provider <engine>."}}
 		case !ok:
 			wake = status.Row{Label: "Wake word", Value: phrase, Mark: status.Bad,
-				Notes: []string{"No wake word engine is available. Configure it in /wake."}}
+				Notes: []string{"No wake word engine is available. Install one with /wake install."}}
 		default:
 			value := phrase
 			if provider != "" && provider != speechconfig.AutoWake {
@@ -100,16 +110,47 @@ func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 			}
 			st, _ := r.speech.EngineStanding(cfg, engine.Name)
 			switch {
-			case !st.Supported:
-				wake = status.Row{Label: "Wake word", Value: value, Mark: status.Bad,
-					Notes: []string{strs.Full(cmp.Or(st.Missing, engine.Title+" has no build for this computer.")) + " Pick another engine in /wake."}}
 			case !st.Ready:
-				wake = status.Row{Label: "Wake word", Value: value, Mark: status.Warn,
-					Notes: []string{strs.Full(cmp.Or(st.Missing, engine.Title+" is not ready.")) + " Configure it in /wake."}}
+				mark := status.Warn
+				if !st.Supported {
+					mark = status.Bad
+				}
+				wake = status.Row{Label: "Wake word", Value: value, Mark: mark,
+					Notes: []string{strs.Full(cmp.Or(st.Missing, engine.Title+" is not ready.")) + " " + st.Fix}}
 			default:
 				wake = status.Row{Label: "Wake word", Value: value, Mark: status.Good}
 			}
 		}
 	}
-	return []status.Section{{Name: status.Voice, Rows: []status.Row{voice, hearing, live, wake}}}
+	rows := []status.Row{reader, hearing, live, wake}
+	if r.mode != nil {
+		rows = append(rows, r.here(ctx, ask))
+	}
+	return []status.Section{{Name: status.Voice, Rows: rows}}
+}
+
+// here reports voice mode on this computer: where it is, which phrase starts it and which devices it uses, or why it does not run.
+func (r report) here(ctx context.Context, ask status.Ask) status.Row {
+	cfg := ask.Config
+	state := r.mode.Here(ctx, cfg)
+	if !state.GetRunning() {
+		if !state.GetEnabled() {
+			return status.Row{Label: "This computer", Value: "Turned off", Mark: status.Off}
+		}
+		return status.Row{Label: "This computer", Value: "Not running", Mark: status.Bad, Notes: []string{strs.Full(cmp.Or(state.GetHint(),
+			"Start it with /voice here on."))}}
+	}
+	value := strings.ToLower(strings.TrimPrefix(state.GetStage().String(), "VOICE_STAGE_"))
+	value = strs.Capital(strings.ReplaceAll(value, "_", " "))
+	if state.GetTrigger() == speechv1.Trigger_TRIGGER_WAKE_SERVER {
+		value += ", “" + state.GetPhrase() + "”"
+	}
+	row := status.Row{Label: "This computer", Value: value, Mark: status.Good}
+	row.Rows = append(row.Rows, status.Row{Label: "Microphone", Value: cmp.Or(state.GetInput().GetName(), "Default")},
+		status.Row{Label: "Speaker", Value: cmp.Or(state.GetOutput().GetName(), "Default")})
+	if state.GetSilent() {
+		row.Mark = status.Warn
+		row.Notes = append(row.Notes, strs.Full(state.GetHint()))
+	}
+	return row
 }

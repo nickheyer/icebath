@@ -104,7 +104,7 @@ func (u *Updater) SetChannel(name string) (string, error) {
 		return "", err
 	}
 	in := install.Current()
-	if refusal := refusal(in, u.config); refusal != nil && refusal.Code != codeFolder {
+	if refusal := u.refusal(in); refusal != nil && refusal.Code != codeFolder {
 		return "", errors.New("Cannot configure channels for this installation. " + refusal.Words)
 	}
 	if in.Program == "" {

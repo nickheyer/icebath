@@ -52,7 +52,8 @@ func (s *Store) Prune(ctx context.Context) (int, error) {
 	return removed, err
 }
 
-// Rekey updates delivery, pause, chain, and peer records after a profile rename, returning the number of updated deliveries.
+// Rekey updates delivery, pause, chain, peer, and removed-bot records after a profile rename, returning the number of updated
+// deliveries.
 func (s *Store) Rekey(ctx context.Context, old, renamed string) (int, error) {
 	var moved int
 	err := s.write(ctx, func(t *tx) error {
@@ -76,13 +77,16 @@ func (s *Store) Rekey(ctx context.Context, old, renamed string) (int, error) {
 		if _, err := t.ExecContext(ctx, `UPDATE fans SET bot = ? WHERE bot = ?`, renamed, old); err != nil {
 			return err
 		}
+		if _, err := t.ExecContext(ctx, `UPDATE OR REPLACE unlisted SET profile = ? WHERE profile = ?`, renamed, old); err != nil {
+			return err
+		}
 		_, err = t.ExecContext(ctx, `UPDATE OR REPLACE icebaths SET profile = ? WHERE profile = ?`, renamed, old)
 		return err
 	})
 	return moved, err
 }
 
-// Drop deletes incoming deliveries, peer deliveries, pauses, chains, and peer IDs for a deleted profile.
+// Drop deletes incoming deliveries, peer deliveries, pauses, chains, peer IDs, and the removed-bot record for a deleted profile.
 func (s *Store) Drop(ctx context.Context, profile string) (int, error) {
 	var removed int
 	err := s.write(ctx, func(t *tx) error {
@@ -103,6 +107,9 @@ func (s *Store) Drop(ctx context.Context, profile string) (int, error) {
 			return err
 		}
 		if _, err := t.ExecContext(ctx, `DELETE FROM fans WHERE bot = ?`, profile); err != nil {
+			return err
+		}
+		if _, err := t.ExecContext(ctx, `DELETE FROM unlisted WHERE profile = ?`, profile); err != nil {
 			return err
 		}
 		_, err = t.ExecContext(ctx, `DELETE FROM icebaths WHERE profile = ?`, profile)

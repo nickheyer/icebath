@@ -6,7 +6,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io/fs"
 	"maps"
 	"os"
 	"path"
@@ -24,7 +23,6 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/terminal"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
-	"github.com/nickheyer/icebath/v2/pkg/stylefile"
 )
 
 // Expiration lifetimes for pending install reviews and orphaned cache staging/replaced folders.
@@ -248,11 +246,7 @@ func (h *Extensions) examine(ctx context.Context, cfg *config.Config, r *review,
 	if manifest.Runtime == "" && len(manifest.Adds.Tools)+len(manifest.Adds.Hooks) > 0 {
 		return fmt.Errorf("%s declares tools or hooks without an executable runtime", manifest.Name)
 	}
-	for _, file := range manifest.Styles {
-		if _, err := readStyle(r.staged, file); err != nil {
-			return fmt.Errorf("invalid style %s in %s: %w", file, manifest.Name, err)
-		}
-	}
+	r.Notes = append(r.Notes, manifest.Ignored...)
 	notes, err := h.Examine(cfg, manifest, r.staged)
 	if err != nil {
 		return err
@@ -311,18 +305,6 @@ func (h *Extensions) examine(ctx context.Context, cfg *config.Config, r *review,
 		}
 	}
 	return nil
-}
-
-// readStyle reads and validates a bundled style file relative to dir, returning *stylefile.Error on parse errors.
-func readStyle(dir, file string) (stylefile.File, error) {
-	data, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(file)))
-	switch {
-	case errors.Is(err, fs.ErrNotExist):
-		return stylefile.File{}, errors.New("file not found in extension folder")
-	case err != nil:
-		return stylefile.File{}, fmt.Errorf("failed to read file: %w", err)
-	}
-	return stylefile.Parse(styleName(file), data)
 }
 
 // Install commits a staged review into the profile's extensions folder, building Go source if needed, writing the install record,
@@ -384,10 +366,13 @@ func (h *Extensions) Install(ctx context.Context, cfg *config.Config, token stri
 	h.folders.forget(target)
 	os.RemoveAll(old)
 	on := r.Replaces == nil || r.Replaces.On
-	if err := cfg.Set(extensionsconfig.Of(name, extensionsconfig.Enabled), on); err != nil {
-		return nil, err
+	h.toggling.Lock()
+	err := cfg.Set(extensionsconfig.Of(name, extensionsconfig.Enabled), on)
+	if err == nil {
+		err = h.turned(cfg, name, on)
 	}
-	if err := h.turned(cfg, name, on); err != nil {
+	h.toggling.Unlock()
+	if err != nil {
 		return nil, err
 	}
 	h.mu.Lock()
@@ -534,17 +519,11 @@ func builtHere(e *Extension) bool {
 	return err == nil && without == e.Record.Digest
 }
 
-// Remove stops and deletes an extension from the profile, optionally purging its data directory and settings.
-func (h *Extensions) Remove(cfg *config.Config, name string, purge bool) error {
-	defer h.rouse()
-	e, ok := h.Extension(cfg, name)
-	if !ok {
-		return fmt.Errorf("Extension %s is not installed.", name)
-	}
-	var servers []string
-	if e.Manifest != nil {
-		servers = slices.Sorted(maps.Keys(e.Manifest.Servers))
-	}
+// unplug stops extension name, clears its enabled setting (or every setting with purge), withdraws its notes and deletes its folder,
+// as one step that an edit of the settings file cannot interleave with.
+func (h *Extensions) unplug(cfg *config.Config, name string, purge bool) error {
+	h.toggling.Lock()
+	defer h.toggling.Unlock()
 	h.stopOne(cfg.Profile(), name)
 	key := extensionsconfig.Of(name, extensionsconfig.Enabled)
 	if purge {
@@ -556,7 +535,24 @@ func (h *Extensions) Remove(cfg *config.Config, name string, purge bool) error {
 	h.withdraw(cfg.Profile(), name)
 	err := removeFolder(cfg, name)
 	h.folders.forget(filepath.Join(Folder(cfg), name))
-	if err != nil {
+	h.mu.Lock()
+	delete(h.enabled[cfg.Profile()], name)
+	h.mu.Unlock()
+	return err
+}
+
+// Remove stops and deletes an extension from the profile, optionally purging its data directory and settings.
+func (h *Extensions) Remove(cfg *config.Config, name string, purge bool) error {
+	defer h.rouse()
+	e, ok := h.Extension(cfg, name)
+	if !ok {
+		return fmt.Errorf("Extension %s is not installed.", name)
+	}
+	var servers []string
+	if e.Manifest != nil {
+		servers = slices.Sorted(maps.Keys(e.Manifest.Servers))
+	}
+	if err := h.unplug(cfg, name, purge); err != nil {
 		return err
 	}
 	if purge {

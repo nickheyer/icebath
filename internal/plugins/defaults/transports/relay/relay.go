@@ -17,7 +17,7 @@ func Register(registries *plugins.Registries) {
 		registries.Runner.Host())
 	registries.Runner.Register(relay)
 	server.Serve(registries.Server, registries.Config, relay)
-	slash.Register(registries.Slash, relay)
+	slash.Register(registries.Slash, relay, registries.Provider)
 	doctor.Register(registries.Doctor, relay)
 	status.Register(registries.Status, relay)
 	security.Register(registries.Security, relay)

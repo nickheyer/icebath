@@ -157,6 +157,38 @@ func (a *Agent) Undo(id string, count int) (string, error) {
 	return a.undoHint(r, since), nil
 }
 
+// Undoable returns why the last count user turns of session id cannot be undone now, or nil when they can: a reply still runs, no
+// message was sent yet, or fewer than count were. It changes nothing, so /undo asks for its confirmation only when there is something
+// to undo.
+func (a *Agent) Undoable(id string, count int) error {
+	r, err := a.run(id)
+	if err != nil {
+		return err
+	}
+	r.mu.Lock()
+	busy := r.busy
+	r.mu.Unlock()
+	if busy {
+		return errors.New(replyRunning)
+	}
+	_, sent, err := a.sent(r)
+	if err != nil {
+		return err
+	}
+	return undoable(len(sent), count)
+}
+
+// undoable returns why count user turns of a session that sent sent messages cannot be undone, or nil when they can.
+func undoable(sent, count int) error {
+	switch {
+	case sent == 0:
+		return errors.New("You haven't sent a message in this session yet, so there is nothing to undo.")
+	case count > sent:
+		return fmt.Errorf("This session only has %s to undo.", strs.Count(sent, "message"))
+	}
+	return nil
+}
+
 // rewind rewinds the last count user turns (outside r.mu) and returns the rewound span's start timestamp.
 func (a *Agent) rewind(r *run, count int) (time.Time, error) {
 	r.mu.Lock()
@@ -169,11 +201,8 @@ func (a *Agent) rewind(r *run, count int) (time.Time, error) {
 	if err != nil {
 		return time.Time{}, err
 	}
-	switch {
-	case len(sent) == 0:
-		return time.Time{}, errors.New("You haven't sent a message in this session yet, so there is nothing to undo.")
-	case count > len(sent):
-		return time.Time{}, fmt.Errorf("This session only has %s to undo.", strs.Count(len(sent), "message"))
+	if err := undoable(len(sent), count); err != nil {
+		return time.Time{}, err
 	}
 	target := sent[len(sent)-count]
 	since := a.spanStart(r, target)
@@ -313,20 +342,25 @@ var errMemberAnswer = errors.New("Only a chat admin can approve via another comm
 	"type /approve yourself.")
 
 // Approve resolves one or all pending approval prompts. Interactive clients and chat-app button checks call it without command
-// restrictions. When invoked via the agent's /approve command directly, unattended runs and non-admin chat members are rejected,
-// and restricted senders (heldBack) cannot approve commands for the whole session or permanently.
+// restrictions. A scheduled or relayed run answers no prompt, whatever the answer, so it is refused first. A non-admin chat member is
+// refused next. An answer that allows a command for the whole session or for good lowers a protection: a guarded sender is held back
+// (heldBack), and a ticketed connection is held to the grant ApprovalsService.Allow holds. Which answers lower one depends on the
+// words of the answer and the absent sender comes first, so these checks stay here and are no rule of /approve.
 func (a *Agent) Approve(ctx context.Context, id string, answer approvals.Answer) (int, error) {
 	r, err := a.run(id)
 	if err != nil {
 		return 0, err
 	}
 	switch {
-	case tools.GuardOf(ctx) == scheduledGuard:
+	case absentSender(ctx):
 		return 0, errAbsentAnswer
 	case chatMember(ctx):
 		return 0, errMemberAnswer
 	case approvals.Canonical(answer.Choice) != approvals.Once:
 		if err := heldBack(ctx); err != nil {
+			return 0, err
+		}
+		if err := server.Demand(ctx, server.CanLower, "/approve "+approvals.Canonical(answer.Choice)); err != nil {
 			return 0, err
 		}
 	}
@@ -401,7 +435,8 @@ func (c Chats) AnswerCards(_ context.Context, session string, ids []string, answ
 }
 
 // Yolo toggles session-wide approval skipping and returns its status message. Turning approvals off is refused to a chat sender who
-// may not lower a protection of the whole session; turning them back on never is.
+// may not lower a protection of the whole session, and holds a ticketed connection to the grant ApprovalsService.Skip holds. Turning
+// them back on never is. Which way the toggle goes depends on the session, so this check stays here and is no rule of the command.
 func (a *Agent) Yolo(ctx context.Context, id string) (string, error) {
 	r, err := a.run(id)
 	if err != nil {
@@ -414,12 +449,16 @@ func (a *Agent) Yolo(ctx context.Context, id string) (string, error) {
 		if err := heldBack(ctx); err != nil {
 			return "", err
 		}
+		if err := server.Demand(ctx, server.CanLower, "/yolo"); err != nil {
+			return "", err
+		}
 	}
 	return a.approvals.Skip(settings, id, skip)
 }
 
-// scheduledGuard rejects protection-relaxing commands invoked by runs scheduled from a chat.
-const scheduledGuard = "A run scheduled from a chat cannot disable session protections. Change the setting directly in icebath or as an authorized chat user."
+// scheduledGuard rejects protection-relaxing commands that a run scheduled from a chat, or a message another bot relayed, sends.
+const scheduledGuard = "A scheduled run or a relayed message cannot lower this session's protections. Send the command yourself from " +
+	"your icebath client, or in the chat as one of its command admins."
 
 // heldBack rejects session-wide protection reductions when ctx carries a sender guard (tools.GuardOf). While chat gateways
 // block these commands on arrival, this check enforces the same rule through every path (quick commands, pre_command rewrites,
@@ -476,8 +515,17 @@ func (a *Agent) Confirm(ctx context.Context, id, command, detail string) (bool, 
 	r.mu.Lock()
 	asker, viewer := r.asker, r.viewer
 	r.mu.Unlock()
-	ok, note := a.approvals.Confirm(ctx, approvals.Context{Session: id, Config: a.settings(r), Source: surfaceOf(session), Asker: asker,
-		Viewer: viewer, Viewing: func() bool { return a.viewed(r) }}, command, detail)
+	// A command sent as a single query asks nothing: its prompts run under the flags it was sent with (finite.go).
+	by, _ := ctx.Value(sentByKey{}).(sentBy)
+	c := approvals.Context{Session: id, Config: a.settings(r), Source: surfaceOf(session), Asker: asker, Viewer: viewer,
+		Viewing: func() bool { return a.viewed(r) }, Finite: by.finite, Launched: by.launched}
+	// A client's command whose confirmation nobody could answer is cancelled at once, never left to wait out the approval timeout: no
+	// client that answers approval prompts shows the session.
+	if approvals.Confirms(c.Config) && by.window && !by.finite && !a.viewed(r) {
+		return false, "Cancelled /" + command + ". No open client shows this session and answers approval prompts, so nothing was " +
+			"changed. Open the session in your icebath client and send /" + command + " again.", nil
+	}
+	ok, note := a.approvals.Confirm(ctx, c, command, detail)
 	return ok, note, nil
 }
 
@@ -501,7 +549,7 @@ func (a *Agent) BusyNow(id string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return "Enter while busy is " + a.shownBusy(r) + " in this session.", nil
+	return "Messages while busy is " + a.shownBusy(r) + " in this session.", nil
 }
 
 // ModelNow formats the active model, metadata, and available catalog IDs for /model.
@@ -616,7 +664,7 @@ func (a *Agent) Status(id string, local bool) (string, error) {
 	}
 	if a.projects != nil && local {
 		if project, ok := a.projects.Of(session.GetDirectory()); ok {
-			fmt.Fprintf(&out, "- **Project** %s (`%s`)\n", project.Title(), project.Slug)
+			fmt.Fprintf(&out, "- **Project** %s (`%s`)\n", project.Name, project.Slug)
 		}
 	}
 	switch {
@@ -677,13 +725,20 @@ func (a *Agent) Status(id string, local bool) (string, error) {
 }
 
 // Approvals handles /approvals: shows current approval status with no argument, sets or toggles this session's override with
-// --session, or updates/resets the profile mode otherwise. Relaxing approvals requires an unguarded sender (heldBack).
+// --session, updates/resets the profile mode otherwise, and hands the allowlist, suggestion and check words to the approvals service.
+// Relaxing approvals requires an unguarded sender (heldBack) and holds a ticketed connection to the grant ApprovalsService.Mode holds.
+// Whether a mode relaxes them depends on the session's mode now, so this check stays here and is no rule of the command.
 func (a *Agent) Approvals(ctx context.Context, id, argument string) (string, error) {
 	r, err := a.run(id)
 	if err != nil {
 		return "", err
 	}
 	id = r.sessionID()
+	// The allowlist, suggestion and check words are the approvals service's (approvals.Words), which hold a loosening word back
+	// themselves.
+	if words := a.approvals.Words(); words != nil && words.Answers(argument) {
+		return words.Run(ctx, a.config.In(r.profileName()), id, argument)
+	}
 	ask, ok := readApprovals(argument)
 	if !ok {
 		return "", errors.New("Usage: /approvals " + approvalsUsage)
@@ -692,6 +747,9 @@ func (a *Agent) Approvals(ctx context.Context, id, argument string) (string, err
 	profile := a.config.In(r.profileName())
 	if a.asksLess(a.ownSettings(r), profile, id, ask) {
 		if err := heldBack(ctx); err != nil {
+			return "", err
+		}
+		if err := server.Demand(ctx, server.CanLower, "/approvals "+strings.TrimSpace(argument)); err != nil {
 			return "", err
 		}
 	}
@@ -804,42 +862,8 @@ func (a *Agent) noProfile(id, name, current string) error {
 	return errors.New(refusal)
 }
 
-// commandReceiptsKept bounds how many idempotent Command responses are cached in memory.
-const commandReceiptsKept = 128
-
-// commandReceipt returns a cloned cached CommandResponse for key, or nil if absent.
-func (a *Agent) commandReceipt(key string) *agentv1.CommandResponse {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	cached := a.cmdReceipts[key]
-	if cached == nil {
-		return nil
-	}
-	return proto.CloneOf(cached)
-}
-
-// rememberCommandReceipt stores a cloned CommandResponse under key with oldest-first eviction.
-func (a *Agent) rememberCommandReceipt(key string, response *agentv1.CommandResponse) {
-	if key == "" || response == nil {
-		return
-	}
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	if a.cmdReceipts == nil {
-		a.cmdReceipts = map[string]*agentv1.CommandResponse{}
-	}
-	if _, exists := a.cmdReceipts[key]; !exists {
-		if len(a.cmdOrder) >= commandReceiptsKept {
-			delete(a.cmdReceipts, a.cmdOrder[0])
-			a.cmdOrder = a.cmdOrder[1:]
-		}
-		a.cmdOrder = append(a.cmdOrder, key)
-	}
-	a.cmdReceipts[key] = proto.CloneOf(response)
-}
-
 // runCommand handles AgentService.Command, supporting sessionless commands, read-only lookup with post-rewrite
-// write-gate re-verification, caller-scoped UI actions, optional session notices, and request ID idempotency.
+// write-gate re-verification, caller-scoped UI actions, and optional session notices. The service runs it once per request ID.
 func (a *Agent) runCommand(ctx context.Context, request *agentv1.CommandRequest) (*agentv1.CommandResponse, error) {
 	// A typed command carries text into a turn (/btw, /bg, /queue, /steer), so terminal paste debris is stripped as in Send.
 	line := strings.TrimSpace(pasted.Sanitize(request.GetLine()))
@@ -853,30 +877,10 @@ func (a *Agent) runCommand(ctx context.Context, request *agentv1.CommandRequest)
 	if err != nil {
 		return nil, err
 	}
-	sessionID := strings.TrimSpace(request.GetSessionId())
-	key := strings.TrimSpace(request.GetRequestId())
-	receiptKey := ""
-	if key != "" {
-		receiptKey = settings.Profile() + "\x00" + sessionID + "\x00" + key
-		unlock := a.cmdLocking.lock(receiptKey)
-		defer unlock()
-		if prior := a.commandReceipt(receiptKey); prior != nil {
-			return prior, nil
-		}
+	if sessionID := strings.TrimSpace(request.GetSessionId()); sessionID != "" {
+		return a.runSessionCommand(ctx, sessionID, line, request)
 	}
-	var resp *agentv1.CommandResponse
-	if sessionID == "" {
-		resp, err = a.runSessionlessCommand(ctx, settings, line, request)
-	} else {
-		resp, err = a.runSessionCommand(ctx, sessionID, line, request)
-	}
-	if err != nil {
-		return nil, err
-	}
-	if receiptKey != "" {
-		a.rememberCommandReceipt(receiptKey, resp)
-	}
-	return resp, nil
+	return a.runSessionlessCommand(ctx, settings, line, request)
 }
 
 // runSessionlessCommand runs a slash command without a session when the resolved command declares Sessionless.
@@ -900,7 +904,7 @@ func (a *Agent) runSessionlessCommand(ctx context.Context, settings *config.Conf
 	}
 	if a.hooks != nil && a.hooks.Has(settings, hooks.PreCommand) {
 		verdict := a.hooks.PreCommand(ctx, settings, hooks.Command{
-			Surface:  hooks.SurfaceApp,
+			Surface:  hooks.SurfaceClient,
 			Name:     command.Name,
 			Alias:    strings.ToLower(strings.TrimPrefix(word, "/")),
 			Args:     argument,
@@ -938,7 +942,7 @@ func (a *Agent) runSessionlessCommand(ctx context.Context, settings *config.Conf
 		Config:    settings,
 	}
 	var note string
-	err := commandRestriction(settings, command, call.Client, folder)
+	err := commandRestriction(settings, command, call.From(ctx), folder, argument)
 	if err == nil {
 		note, err = command.Run(ctx, call)
 	}
@@ -1019,6 +1023,7 @@ func (a *Agent) runSessionCommand(ctx context.Context, sessionID, line string, r
 		r.mu.Unlock()
 		released = a.here(r.sessionID()) != r
 		renewed = r.renewedTo()
+		a.touch(server.WindowID(ctx), r.sessionID())
 	}
 	return &agentv1.CommandResponse{
 		Outcome:  outcome.outcome,

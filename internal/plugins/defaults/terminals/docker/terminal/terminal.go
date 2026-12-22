@@ -334,7 +334,7 @@ func (r *registrant) prepare(ctx context.Context, cfg *config.Config, _ string, 
 	}
 	say("Pulling image " + told + " if not already present.")
 	if !imageReady(ctx, docker, image, told) {
-		return fmt.Errorf("Could not pull image %s. Check Image on the Docker page of /sandbox.", told)
+		return fmt.Errorf("Could not pull image %s. Check Image in the Docker settings of /sandbox.", told)
 	}
 	say("The sandbox image " + told + " is ready.")
 	return nil

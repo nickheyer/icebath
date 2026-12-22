@@ -436,8 +436,8 @@ func (a *Agent) askAdvisers(ctx context.Context, r *run, settings *config.Config
 	select {
 	case <-finished:
 	case <-ctx.Done():
-		// Wait up to abandonGrace for remaining advisers after cancellation.
-		timer := time.NewTimer(abandonGrace)
+		// Wait up to abandonAfter for remaining advisers after cancellation.
+		timer := time.NewTimer(a.abandonAfter())
 		select {
 		case <-finished:
 		case <-timer.C:

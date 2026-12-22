@@ -760,8 +760,8 @@ func (g *Gateway) address(cfg *config.Config, platform Platform, rest string) (C
 	rest = strings.TrimSpace(rest)
 	if rest == "" {
 		if rest = strings.TrimSpace(cfg.GetString(gatewayconfig.Home(platform.Name))); rest == "" {
-			return Chat{}, fmt.Errorf("%s has no home chat for deliveries. Set Home chat in /settings chat apps, or address a chat as %s:<chat>.",
-				platform.Title, platform.Name)
+			return Chat{}, fmt.Errorf("%s has no home chat for deliveries. Send /sethome in a %s chat, set it with /settings %s, or address "+
+				"a chat as %s:<chat>.", platform.Title, platform.Title, gatewayconfig.Home(platform.Name), platform.Name)
 		}
 	}
 	if platform.Address != nil {

@@ -249,7 +249,7 @@ func TestCreateTakesOverAStaleRegistration(t *testing.T) {
 	s.point("refs/heads/main", base)
 	w, cfg := newTestWorktrees(t)
 
-	first := w.Create(ctx, cfg, s.dir, Request{Name: "login", Owner: os.Getpid()}, false, func(string) {})
+	first := w.Create(ctx, cfg, s.dir, Request{Name: "login"}, false, func(string) {})
 	if first == nil {
 		t.Fatal("first Create returned nil")
 	}
@@ -262,7 +262,7 @@ func TestCreateTakesOverAStaleRegistration(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	second := w.Create(ctx, cfg, s.dir, Request{Name: "login", Owner: os.Getpid()}, false, func(string) {})
+	second := w.Create(ctx, cfg, s.dir, Request{Name: "login"}, false, func(string) {})
 	if second == nil {
 		t.Fatal("second Create returned nil")
 	}

@@ -42,7 +42,7 @@ func pyproject(version string) string {
 		`license = "MIT"`,
 		`license-files = ["LICENSE", "THIRD_PARTY_NOTICES"]`,
 		`authors = [{name = "Nicholas W. Heyer"}]`,
-		`keywords = ["agent", "ai", "cli", "llm", "terminal", "tui"]`,
+		`keywords = ["agent", "ai", "llm", "server"]`,
 		"classifiers = [" + strings.Join(quoted, ", ") + "]",
 		"",
 		"[project.urls]",

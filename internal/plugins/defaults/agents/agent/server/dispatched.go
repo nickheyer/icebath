@@ -27,8 +27,7 @@ type commandOutcome struct {
 func (o *commandOutcome) ran(command, argument, note string, failed bool) {
 	o.outcome, o.command, o.argument, o.output = commandRan, command, argument, note
 	if failed {
-		// The mark that sets a refusal apart in a notice is not part of the answer.
-		o.outcome, o.output = commandFailed, strings.TrimPrefix(note, refusedMark)
+		o.outcome = commandFailed
 	}
 }
 

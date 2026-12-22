@@ -7,6 +7,7 @@
 package approvalsv1
 
 import (
+	_ "github.com/nickheyer/icebath/v2/pkg/gen/icebath/options/v1"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	reflect "reflect"
@@ -23,11 +24,14 @@ const (
 
 type TestRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Target profile. Defaults to the active profile when empty.
+	// Target profile. Defaults to the profile the calling client names in its Icebath-Profile header, or the active profile, when empty.
 	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Command to evaluate, as the agent would run it in a fresh shell.
 	Command string `protobuf:"bytes,2,opt,name=command,proto3" json:"command,omitempty"`
-	// Terminal backend for rule evaluation. Defaults to the profile backend when empty.
-	Backend       string `protobuf:"bytes,3,opt,name=backend,proto3" json:"backend,omitempty"`
+	// Name of the command backend to evaluate for. Defaults to the profile's configured backend when empty.
+	Backend string `protobuf:"bytes,3,opt,name=backend,proto3" json:"backend,omitempty"`
+	// Session whose own approval mode applies, which must belong to the profile. The profile's mode applies when empty.
+	Session       string `protobuf:"bytes,4,opt,name=session,proto3" json:"session,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -83,19 +87,31 @@ func (x *TestRequest) GetBackend() string {
 	return ""
 }
 
+func (x *TestRequest) GetSession() string {
+	if x != nil {
+		return x.Session
+	}
+	return ""
+}
+
 type TestResponse struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Command string                 `protobuf:"bytes,1,opt,name=command,proto3" json:"command,omitempty"`
-	Backend string                 `protobuf:"bytes,2,opt,name=backend,proto3" json:"backend,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Command as it was evaluated.
+	Command string `protobuf:"bytes,1,opt,name=command,proto3" json:"command,omitempty"`
+	// Name of the command backend it was evaluated for.
+	Backend string `protobuf:"bytes,2,opt,name=backend,proto3" json:"backend,omitempty"`
 	// Verdict: "allow", "ask-approval", "hardline-deny", or "user-deny".
 	Verdict string `protobuf:"bytes,3,opt,name=verdict,proto3" json:"verdict,omitempty"`
-	// Exit code: 0 (allow), 2 (ask), or 3 (deny).
-	ExitCode int32 `protobuf:"varint,4,opt,name=exit_code,json=exitCode,proto3" json:"exit_code,omitempty"`
-	// Matched rule name.
-	Rule   string `protobuf:"bytes,5,opt,name=rule,proto3" json:"rule,omitempty"`
+	// Rule that decided the verdict, empty when none matched.
+	Rule string `protobuf:"bytes,5,opt,name=rule,proto3" json:"rule,omitempty"`
+	// Sentence explaining the verdict.
 	Detail string `protobuf:"bytes,6,opt,name=detail,proto3" json:"detail,omitempty"`
 	// Normalized command variants evaluated by the rules.
-	Variants      []string `protobuf:"bytes,7,rep,name=variants,proto3" json:"variants,omitempty"`
+	Variants []string `protobuf:"bytes,7,rep,name=variants,proto3" json:"variants,omitempty"`
+	// Title of the command backend, as the backend declares it.
+	BackendTitle string `protobuf:"bytes,8,opt,name=backend_title,json=backendTitle,proto3" json:"backend_title,omitempty"`
+	// True when the backend is an isolated sandbox, where only the Blocked rules and the self-protection guard apply.
+	Isolated      bool `protobuf:"varint,9,opt,name=isolated,proto3" json:"isolated,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -151,13 +167,6 @@ func (x *TestResponse) GetVerdict() string {
 	return ""
 }
 
-func (x *TestResponse) GetExitCode() int32 {
-	if x != nil {
-		return x.ExitCode
-	}
-	return 0
-}
-
 func (x *TestResponse) GetRule() string {
 	if x != nil {
 		return x.Rule
@@ -179,16 +188,31 @@ func (x *TestResponse) GetVariants() []string {
 	return nil
 }
 
+func (x *TestResponse) GetBackendTitle() string {
+	if x != nil {
+		return x.BackendTitle
+	}
+	return ""
+}
+
+func (x *TestResponse) GetIsolated() bool {
+	if x != nil {
+		return x.Isolated
+	}
+	return false
+}
+
 type SuggestRequest struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Number of history days to scan. Defaults to 90 when unset; 0 scans all history.
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile. Defaults to the profile the calling client names in its Icebath-Profile header, or the active profile, when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Number of history days to scan. Defaults to 90 when unset, and 0 scans all history.
 	Days *int32 `protobuf:"varint,2,opt,name=days,proto3,oneof" json:"days,omitempty"`
 	// Minimum approval count required to propose a pattern. Defaults to 2 when 0.
 	MinCount int32 `protobuf:"varint,3,opt,name=min_count,json=minCount,proto3" json:"min_count,omitempty"`
 	// Maximum proposals to return. Defaults to 20 when 0.
 	Limit int32 `protobuf:"varint,4,opt,name=limit,proto3" json:"limit,omitempty"`
-	// Session store path. Defaults to the profile store when empty.
+	// Session store to read. Defaults to the profile's session store when empty.
 	Store         string `protobuf:"bytes,5,opt,name=store,proto3" json:"store,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -261,14 +285,16 @@ func (x *SuggestRequest) GetStore() string {
 
 // Proposed allowlist entry.
 type Proposal struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Pattern string                 `protobuf:"bytes,1,opt,name=pattern,proto3" json:"pattern,omitempty"`
-	// Entry type: "glob" for a command pattern or "class" for a risky action class.
-	Kind  string `protobuf:"bytes,2,opt,name=kind,proto3" json:"kind,omitempty"`
-	Count int32  `protobuf:"varint,3,opt,name=count,proto3" json:"count,omitempty"`
-	// Risky action classes associated with the matched commands.
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Allowlist entry proposed: a command pattern or a risky action kind.
+	Pattern string `protobuf:"bytes,1,opt,name=pattern,proto3" json:"pattern,omitempty"`
+	// Entry type: "glob" for a command pattern or "class" for a risky action kind.
+	Kind string `protobuf:"bytes,2,opt,name=kind,proto3" json:"kind,omitempty"`
+	// How many times the user approved commands this entry covers.
+	Count int32 `protobuf:"varint,3,opt,name=count,proto3" json:"count,omitempty"`
+	// Risky action kinds of the approved commands.
 	Classes []string `protobuf:"bytes,4,rep,name=classes,proto3" json:"classes,omitempty"`
-	// Sample approved commands matching this pattern.
+	// Approved commands this entry covers, as examples.
 	Examples      []string `protobuf:"bytes,5,rep,name=examples,proto3" json:"examples,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -340,12 +366,17 @@ func (x *Proposal) GetExamples() []string {
 }
 
 type SuggestResponse struct {
-	state     protoimpl.MessageState `protogen:"open.v1"`
-	Proposals []*Proposal            `protobuf:"bytes,1,rep,name=proposals,proto3" json:"proposals,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Proposals, the most often approved first.
+	Proposals []*Proposal `protobuf:"bytes,1,rep,name=proposals,proto3" json:"proposals,omitempty"`
 	// History days scanned (0 means all history).
 	Days int32 `protobuf:"varint,2,opt,name=days,proto3" json:"days,omitempty"`
 	// Current number of entries in the allowlist.
-	Allowed       int32 `protobuf:"varint,3,opt,name=allowed,proto3" json:"allowed,omitempty"`
+	Allowed int32 `protobuf:"varint,3,opt,name=allowed,proto3" json:"allowed,omitempty"`
+	// Minimum approval count a proposal needed.
+	MinCount int32 `protobuf:"varint,4,opt,name=min_count,json=minCount,proto3" json:"min_count,omitempty"`
+	// Maximum number of proposals returned.
+	Limit         int32 `protobuf:"varint,5,opt,name=limit,proto3" json:"limit,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -401,10 +432,25 @@ func (x *SuggestResponse) GetAllowed() int32 {
 	return 0
 }
 
+func (x *SuggestResponse) GetMinCount() int32 {
+	if x != nil {
+		return x.MinCount
+	}
+	return 0
+}
+
+func (x *SuggestResponse) GetLimit() int32 {
+	if x != nil {
+		return x.Limit
+	}
+	return 0
+}
+
 type ListRequest struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Session ID to check for skip status, or empty if not checking.
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile. Defaults to the profile the calling client names in its Icebath-Profile header, or the active profile, when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Session to report the own mode and the skip status of, which must belong to the profile, or empty for the profile alone.
 	Session       string `protobuf:"bytes,2,opt,name=session,proto3" json:"session,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -454,11 +500,17 @@ func (x *ListRequest) GetSession() string {
 	return ""
 }
 
-// Risky action class and its associated tool or rule description.
+// Risky action kind an allowlist entry can allow as a whole.
 type Kind struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Value         string                 `protobuf:"bytes,1,opt,name=value,proto3" json:"value,omitempty"`
-	About         string                 `protobuf:"bytes,2,opt,name=about,proto3" json:"about,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Kind value as an allowlist entry names it.
+	Value string `protobuf:"bytes,1,opt,name=value,proto3" json:"value,omitempty"`
+	// What actions of this kind do.
+	About string `protobuf:"bytes,2,opt,name=about,proto3" json:"about,omitempty"`
+	// Title of the kind.
+	Title string `protobuf:"bytes,3,opt,name=title,proto3" json:"title,omitempty"`
+	// True when the allowlist allows this kind as a whole.
+	Allowed       bool `protobuf:"varint,4,opt,name=allowed,proto3" json:"allowed,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -507,18 +559,37 @@ func (x *Kind) GetAbout() string {
 	return ""
 }
 
-// Formatted allowlist entry.
+func (x *Kind) GetTitle() string {
+	if x != nil {
+		return x.Title
+	}
+	return ""
+}
+
+func (x *Kind) GetAllowed() bool {
+	if x != nil {
+		return x.Allowed
+	}
+	return false
+}
+
+// Allowlist entry as written, with what it allows.
 type Entry struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Value string                 `protobuf:"bytes,1,opt,name=value,proto3" json:"value,omitempty"`
+	// Entry as written in the allowlist, ${NAME} references kept.
+	Value string `protobuf:"bytes,1,opt,name=value,proto3" json:"value,omitempty"`
 	// Entry type: "kind", "pattern", or "command".
 	Kind string `protobuf:"bytes,2,opt,name=kind,proto3" json:"kind,omitempty"`
-	// Human-readable title.
+	// Title: the kind's title for a kind entry, otherwise the entry itself.
 	Title string `protobuf:"bytes,3,opt,name=title,proto3" json:"title,omitempty"`
 	// Concise summary of what the entry permits.
 	Through string `protobuf:"bytes,4,opt,name=through,proto3" json:"through,omitempty"`
-	// Description of the associated prompt trigger for "kind" entries.
-	About         string `protobuf:"bytes,5,opt,name=about,proto3" json:"about,omitempty"`
+	// What actions of the kind do, for a kind entry the allowlist names directly, empty otherwise.
+	About string `protobuf:"bytes,5,opt,name=about,proto3" json:"about,omitempty"`
+	// True when the entry refers to environment variables or stored values with ${NAME}.
+	Referencing bool `protobuf:"varint,6,opt,name=referencing,proto3" json:"referencing,omitempty"`
+	// Sentence naming the references of the entry that resolve to nothing, empty when every reference resolves.
+	Unset         string `protobuf:"bytes,7,opt,name=unset,proto3" json:"unset,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -588,30 +659,115 @@ func (x *Entry) GetAbout() string {
 	return ""
 }
 
+func (x *Entry) GetReferencing() bool {
+	if x != nil {
+		return x.Referencing
+	}
+	return false
+}
+
+func (x *Entry) GetUnset() string {
+	if x != nil {
+		return x.Unset
+	}
+	return ""
+}
+
+// A mode a session may take.
+type ModeChoice struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Mode: "manual", "smart" or "off", or empty for following the profile's mode.
+	Value string `protobuf:"bytes,1,opt,name=value,proto3" json:"value,omitempty"`
+	// Title of the mode, from the options of the approvals.mode setting.
+	Title string `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
+	// What choosing the mode does for the session.
+	About         string `protobuf:"bytes,3,opt,name=about,proto3" json:"about,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ModeChoice) Reset() {
+	*x = ModeChoice{}
+	mi := &file_icebath_approvals_v1_approvals_proto_msgTypes[8]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ModeChoice) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ModeChoice) ProtoMessage() {}
+
+func (x *ModeChoice) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_approvals_v1_approvals_proto_msgTypes[8]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ModeChoice.ProtoReflect.Descriptor instead.
+func (*ModeChoice) Descriptor() ([]byte, []int) {
+	return file_icebath_approvals_v1_approvals_proto_rawDescGZIP(), []int{8}
+}
+
+func (x *ModeChoice) GetValue() string {
+	if x != nil {
+		return x.Value
+	}
+	return ""
+}
+
+func (x *ModeChoice) GetTitle() string {
+	if x != nil {
+		return x.Title
+	}
+	return ""
+}
+
+func (x *ModeChoice) GetAbout() string {
+	if x != nil {
+		return x.About
+	}
+	return ""
+}
+
 type ListResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Allowlist entries ordered by kinds, then patterns, then commands.
+	// Allowlist entries ordered by kinds, then patterns, then commands, as written.
 	Allowed []string `protobuf:"bytes,1,rep,name=allowed,proto3" json:"allowed,omitempty"`
-	Kinds   []*Kind  `protobuf:"bytes,2,rep,name=kinds,proto3" json:"kinds,omitempty"`
+	// Risky action kinds the allowlist can allow as a whole.
+	Kinds []*Kind `protobuf:"bytes,2,rep,name=kinds,proto3" json:"kinds,omitempty"`
+	// Allowlist entries with what each allows, in the order of allowed.
 	Entries []*Entry `protobuf:"bytes,3,rep,name=entries,proto3" json:"entries,omitempty"`
 	// True if prompts are skipped for the queried session.
 	Skipped bool `protobuf:"varint,4,opt,name=skipped,proto3" json:"skipped,omitempty"`
 	// Active override taking precedence over the configured mode, or empty if none.
 	Winning string `protobuf:"bytes,5,opt,name=winning,proto3" json:"winning,omitempty"`
-	// True if ICEBATH_YOLO_MODE is set globally, bypassing all prompts.
+	// True if ICEBATH_YOLO_MODE was set when the server started, bypassing all prompts.
 	Launched bool `protobuf:"varint,6,opt,name=launched,proto3" json:"launched,omitempty"`
 	// Active per-session approval mode override ("manual", "smart", or "off"), or empty when inheriting the profile mode.
 	SessionMode string `protobuf:"bytes,7,opt,name=session_mode,json=sessionMode,proto3" json:"session_mode,omitempty"`
 	// Approval mode the administrator's managed policy pins for the profile ("manual", "smart", or "off"), or empty when the mode is not
 	// pinned. A session override that asks less than it is refused, and a session holding one runs under the pinned mode.
-	PinnedMode    string `protobuf:"bytes,8,opt,name=pinned_mode,json=pinnedMode,proto3" json:"pinned_mode,omitempty"`
+	PinnedMode string `protobuf:"bytes,8,opt,name=pinned_mode,json=pinnedMode,proto3" json:"pinned_mode,omitempty"`
+	// Modes the queried session, or any session of the profile, may take, strictest first, starting with following the profile's mode.
+	// A mode that asks less than the pinned one is left out, and the list is empty while ICEBATH_YOLO_MODE governs every session.
+	SessionChoices []*ModeChoice `protobuf:"bytes,9,rep,name=session_choices,json=sessionChoices,proto3" json:"session_choices,omitempty"`
+	// Mode that governs the queried session, or a session of the profile with no mode of its own: "manual", "smart" or "off".
+	EffectiveMode string `protobuf:"bytes,10,opt,name=effective_mode,json=effectiveMode,proto3" json:"effective_mode,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *ListResponse) Reset() {
 	*x = ListResponse{}
-	mi := &file_icebath_approvals_v1_approvals_proto_msgTypes[8]
+	mi := &file_icebath_approvals_v1_approvals_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -623,7 +779,7 @@ func (x *ListResponse) String() string {
 func (*ListResponse) ProtoMessage() {}
 
 func (x *ListResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_approvals_v1_approvals_proto_msgTypes[8]
+	mi := &file_icebath_approvals_v1_approvals_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -636,7 +792,7 @@ func (x *ListResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListResponse.ProtoReflect.Descriptor instead.
 func (*ListResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_approvals_v1_approvals_proto_rawDescGZIP(), []int{8}
+	return file_icebath_approvals_v1_approvals_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *ListResponse) GetAllowed() []string {
@@ -695,17 +851,36 @@ func (x *ListResponse) GetPinnedMode() string {
 	return ""
 }
 
+func (x *ListResponse) GetSessionChoices() []*ModeChoice {
+	if x != nil {
+		return x.SessionChoices
+	}
+	return nil
+}
+
+func (x *ListResponse) GetEffectiveMode() string {
+	if x != nil {
+		return x.EffectiveMode
+	}
+	return ""
+}
+
 type AllowRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Profile       string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	Patterns      []string               `protobuf:"bytes,2,rep,name=patterns,proto3" json:"patterns,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile. Defaults to the profile the calling client names in its Icebath-Profile header, or the active profile, when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Commands, patterns or risky action kinds to allow without asking.
+	Patterns []string `protobuf:"bytes,2,rep,name=patterns,proto3" json:"patterns,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,3,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *AllowRequest) Reset() {
 	*x = AllowRequest{}
-	mi := &file_icebath_approvals_v1_approvals_proto_msgTypes[9]
+	mi := &file_icebath_approvals_v1_approvals_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -717,7 +892,7 @@ func (x *AllowRequest) String() string {
 func (*AllowRequest) ProtoMessage() {}
 
 func (x *AllowRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_approvals_v1_approvals_proto_msgTypes[9]
+	mi := &file_icebath_approvals_v1_approvals_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -730,7 +905,7 @@ func (x *AllowRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AllowRequest.ProtoReflect.Descriptor instead.
 func (*AllowRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_approvals_v1_approvals_proto_rawDescGZIP(), []int{9}
+	return file_icebath_approvals_v1_approvals_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *AllowRequest) GetProfile() string {
@@ -747,6 +922,13 @@ func (x *AllowRequest) GetPatterns() []string {
 	return nil
 }
 
+func (x *AllowRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
 type AllowResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Newly added patterns.
@@ -759,7 +941,7 @@ type AllowResponse struct {
 
 func (x *AllowResponse) Reset() {
 	*x = AllowResponse{}
-	mi := &file_icebath_approvals_v1_approvals_proto_msgTypes[10]
+	mi := &file_icebath_approvals_v1_approvals_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -771,7 +953,7 @@ func (x *AllowResponse) String() string {
 func (*AllowResponse) ProtoMessage() {}
 
 func (x *AllowResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_approvals_v1_approvals_proto_msgTypes[10]
+	mi := &file_icebath_approvals_v1_approvals_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -784,7 +966,7 @@ func (x *AllowResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AllowResponse.ProtoReflect.Descriptor instead.
 func (*AllowResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_approvals_v1_approvals_proto_rawDescGZIP(), []int{10}
+	return file_icebath_approvals_v1_approvals_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *AllowResponse) GetAdded() []string {
@@ -802,16 +984,21 @@ func (x *AllowResponse) GetSize() int32 {
 }
 
 type DisallowRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Profile       string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	Patterns      []string               `protobuf:"bytes,2,rep,name=patterns,proto3" json:"patterns,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile. Defaults to the profile the calling client names in its Icebath-Profile header, or the active profile, when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Entries to remove, as written or as their references resolve.
+	Patterns []string `protobuf:"bytes,2,rep,name=patterns,proto3" json:"patterns,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,3,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *DisallowRequest) Reset() {
 	*x = DisallowRequest{}
-	mi := &file_icebath_approvals_v1_approvals_proto_msgTypes[11]
+	mi := &file_icebath_approvals_v1_approvals_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -823,7 +1010,7 @@ func (x *DisallowRequest) String() string {
 func (*DisallowRequest) ProtoMessage() {}
 
 func (x *DisallowRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_approvals_v1_approvals_proto_msgTypes[11]
+	mi := &file_icebath_approvals_v1_approvals_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -836,7 +1023,7 @@ func (x *DisallowRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DisallowRequest.ProtoReflect.Descriptor instead.
 func (*DisallowRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_approvals_v1_approvals_proto_rawDescGZIP(), []int{11}
+	return file_icebath_approvals_v1_approvals_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *DisallowRequest) GetProfile() string {
@@ -853,6 +1040,13 @@ func (x *DisallowRequest) GetPatterns() []string {
 	return nil
 }
 
+func (x *DisallowRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
 type DisallowResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	unknownFields protoimpl.UnknownFields
@@ -861,7 +1055,7 @@ type DisallowResponse struct {
 
 func (x *DisallowResponse) Reset() {
 	*x = DisallowResponse{}
-	mi := &file_icebath_approvals_v1_approvals_proto_msgTypes[12]
+	mi := &file_icebath_approvals_v1_approvals_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -873,7 +1067,7 @@ func (x *DisallowResponse) String() string {
 func (*DisallowResponse) ProtoMessage() {}
 
 func (x *DisallowResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_approvals_v1_approvals_proto_msgTypes[12]
+	mi := &file_icebath_approvals_v1_approvals_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -886,21 +1080,27 @@ func (x *DisallowResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DisallowResponse.ProtoReflect.Descriptor instead.
 func (*DisallowResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_approvals_v1_approvals_proto_rawDescGZIP(), []int{12}
+	return file_icebath_approvals_v1_approvals_proto_rawDescGZIP(), []int{13}
 }
 
 type ChangeRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Profile       string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	Old           string                 `protobuf:"bytes,2,opt,name=old,proto3" json:"old,omitempty"`
-	New           string                 `protobuf:"bytes,3,opt,name=new,proto3" json:"new,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile. Defaults to the profile the calling client names in its Icebath-Profile header, or the active profile, when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Entry to replace, as written.
+	Old string `protobuf:"bytes,2,opt,name=old,proto3" json:"old,omitempty"`
+	// Command, pattern or risky action kind that replaces it.
+	New string `protobuf:"bytes,3,opt,name=new,proto3" json:"new,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,4,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *ChangeRequest) Reset() {
 	*x = ChangeRequest{}
-	mi := &file_icebath_approvals_v1_approvals_proto_msgTypes[13]
+	mi := &file_icebath_approvals_v1_approvals_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -912,7 +1112,7 @@ func (x *ChangeRequest) String() string {
 func (*ChangeRequest) ProtoMessage() {}
 
 func (x *ChangeRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_approvals_v1_approvals_proto_msgTypes[13]
+	mi := &file_icebath_approvals_v1_approvals_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -925,7 +1125,7 @@ func (x *ChangeRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ChangeRequest.ProtoReflect.Descriptor instead.
 func (*ChangeRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_approvals_v1_approvals_proto_rawDescGZIP(), []int{13}
+	return file_icebath_approvals_v1_approvals_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *ChangeRequest) GetProfile() string {
@@ -949,6 +1149,13 @@ func (x *ChangeRequest) GetNew() string {
 	return ""
 }
 
+func (x *ChangeRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
 type ChangeResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	unknownFields protoimpl.UnknownFields
@@ -957,7 +1164,7 @@ type ChangeResponse struct {
 
 func (x *ChangeResponse) Reset() {
 	*x = ChangeResponse{}
-	mi := &file_icebath_approvals_v1_approvals_proto_msgTypes[14]
+	mi := &file_icebath_approvals_v1_approvals_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -969,7 +1176,7 @@ func (x *ChangeResponse) String() string {
 func (*ChangeResponse) ProtoMessage() {}
 
 func (x *ChangeResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_approvals_v1_approvals_proto_msgTypes[14]
+	mi := &file_icebath_approvals_v1_approvals_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -982,13 +1189,14 @@ func (x *ChangeResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ChangeResponse.ProtoReflect.Descriptor instead.
 func (*ChangeResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_approvals_v1_approvals_proto_rawDescGZIP(), []int{14}
+	return file_icebath_approvals_v1_approvals_proto_rawDescGZIP(), []int{15}
 }
 
 type ModeRequest struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Approval mode: "manual", "smart", or "off".
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile. Defaults to the profile the calling client names in its Icebath-Profile header, or the active profile, when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Approval mode: "manual", "smart", or "off", or "default" for the default mode.
 	Mode          string `protobuf:"bytes,2,opt,name=mode,proto3" json:"mode,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -996,7 +1204,7 @@ type ModeRequest struct {
 
 func (x *ModeRequest) Reset() {
 	*x = ModeRequest{}
-	mi := &file_icebath_approvals_v1_approvals_proto_msgTypes[15]
+	mi := &file_icebath_approvals_v1_approvals_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1008,7 +1216,7 @@ func (x *ModeRequest) String() string {
 func (*ModeRequest) ProtoMessage() {}
 
 func (x *ModeRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_approvals_v1_approvals_proto_msgTypes[15]
+	mi := &file_icebath_approvals_v1_approvals_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1021,7 +1229,7 @@ func (x *ModeRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ModeRequest.ProtoReflect.Descriptor instead.
 func (*ModeRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_approvals_v1_approvals_proto_rawDescGZIP(), []int{15}
+	return file_icebath_approvals_v1_approvals_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *ModeRequest) GetProfile() string {
@@ -1048,7 +1256,7 @@ type ModeResponse struct {
 
 func (x *ModeResponse) Reset() {
 	*x = ModeResponse{}
-	mi := &file_icebath_approvals_v1_approvals_proto_msgTypes[16]
+	mi := &file_icebath_approvals_v1_approvals_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1060,7 +1268,7 @@ func (x *ModeResponse) String() string {
 func (*ModeResponse) ProtoMessage() {}
 
 func (x *ModeResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_approvals_v1_approvals_proto_msgTypes[16]
+	mi := &file_icebath_approvals_v1_approvals_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1073,7 +1281,7 @@ func (x *ModeResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ModeResponse.ProtoReflect.Descriptor instead.
 func (*ModeResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_approvals_v1_approvals_proto_rawDescGZIP(), []int{16}
+	return file_icebath_approvals_v1_approvals_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *ModeResponse) GetNote() string {
@@ -1084,10 +1292,12 @@ func (x *ModeResponse) GetNote() string {
 }
 
 type SkipRequest struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Session string                 `protobuf:"bytes,1,opt,name=session,proto3" json:"session,omitempty"`
-	On      bool                   `protobuf:"varint,2,opt,name=on,proto3" json:"on,omitempty"`
-	// Session profile. Defaults to the terminal profile or active profile when empty.
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Session to change, which must belong to the profile.
+	Session string `protobuf:"bytes,1,opt,name=session,proto3" json:"session,omitempty"`
+	// True turns approval prompts off for the session, false makes it follow the profile's mode again. Ignored when mode is set.
+	On bool `protobuf:"varint,2,opt,name=on,proto3" json:"on,omitempty"`
+	// Session profile. Defaults to the profile the calling client names in its Icebath-Profile header, or the active profile, when empty.
 	Profile string `protobuf:"bytes,3,opt,name=profile,proto3" json:"profile,omitempty"`
 	// Explicit per-session approval mode ("manual", "smart", or "off"). Overrides `on` when non-empty.
 	Mode          string `protobuf:"bytes,4,opt,name=mode,proto3" json:"mode,omitempty"`
@@ -1097,7 +1307,7 @@ type SkipRequest struct {
 
 func (x *SkipRequest) Reset() {
 	*x = SkipRequest{}
-	mi := &file_icebath_approvals_v1_approvals_proto_msgTypes[17]
+	mi := &file_icebath_approvals_v1_approvals_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1109,7 +1319,7 @@ func (x *SkipRequest) String() string {
 func (*SkipRequest) ProtoMessage() {}
 
 func (x *SkipRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_approvals_v1_approvals_proto_msgTypes[17]
+	mi := &file_icebath_approvals_v1_approvals_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1122,7 +1332,7 @@ func (x *SkipRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SkipRequest.ProtoReflect.Descriptor instead.
 func (*SkipRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_approvals_v1_approvals_proto_rawDescGZIP(), []int{17}
+	return file_icebath_approvals_v1_approvals_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *SkipRequest) GetSession() string {
@@ -1154,15 +1364,16 @@ func (x *SkipRequest) GetMode() string {
 }
 
 type SkipResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Note          string                 `protobuf:"bytes,1,opt,name=note,proto3" json:"note,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Status summary of the session's mode.
+	Note          string `protobuf:"bytes,1,opt,name=note,proto3" json:"note,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *SkipResponse) Reset() {
 	*x = SkipResponse{}
-	mi := &file_icebath_approvals_v1_approvals_proto_msgTypes[18]
+	mi := &file_icebath_approvals_v1_approvals_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1174,7 +1385,7 @@ func (x *SkipResponse) String() string {
 func (*SkipResponse) ProtoMessage() {}
 
 func (x *SkipResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_approvals_v1_approvals_proto_msgTypes[18]
+	mi := &file_icebath_approvals_v1_approvals_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1187,7 +1398,7 @@ func (x *SkipResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SkipResponse.ProtoReflect.Descriptor instead.
 func (*SkipResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_approvals_v1_approvals_proto_rawDescGZIP(), []int{18}
+	return file_icebath_approvals_v1_approvals_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *SkipResponse) GetNote() string {
@@ -1201,19 +1412,21 @@ var File_icebath_approvals_v1_approvals_proto protoreflect.FileDescriptor
 
 const file_icebath_approvals_v1_approvals_proto_rawDesc = "" +
 	"\n" +
-	"$icebath/approvals/v1/approvals.proto\x12\x14icebath.approvals.v1\"[\n" +
+	"$icebath/approvals/v1/approvals.proto\x12\x14icebath.approvals.v1\x1a icebath/options/v1/options.proto\"u\n" +
 	"\vTestRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x18\n" +
 	"\acommand\x18\x02 \x01(\tR\acommand\x12\x18\n" +
-	"\abackend\x18\x03 \x01(\tR\abackend\"\xc1\x01\n" +
+	"\abackend\x18\x03 \x01(\tR\abackend\x12\x18\n" +
+	"\asession\x18\x04 \x01(\tR\asession\"\xf6\x01\n" +
 	"\fTestResponse\x12\x18\n" +
 	"\acommand\x18\x01 \x01(\tR\acommand\x12\x18\n" +
 	"\abackend\x18\x02 \x01(\tR\abackend\x12\x18\n" +
-	"\averdict\x18\x03 \x01(\tR\averdict\x12\x1b\n" +
-	"\texit_code\x18\x04 \x01(\x05R\bexitCode\x12\x12\n" +
+	"\averdict\x18\x03 \x01(\tR\averdict\x12\x12\n" +
 	"\x04rule\x18\x05 \x01(\tR\x04rule\x12\x16\n" +
 	"\x06detail\x18\x06 \x01(\tR\x06detail\x12\x1a\n" +
-	"\bvariants\x18\a \x03(\tR\bvariants\"\x95\x01\n" +
+	"\bvariants\x18\a \x03(\tR\bvariants\x12#\n" +
+	"\rbackend_title\x18\b \x01(\tR\fbackendTitle\x12\x1a\n" +
+	"\bisolated\x18\t \x01(\bR\bisolatedJ\x04\b\x04\x10\x05R\texit_code\"\x95\x01\n" +
 	"\x0eSuggestRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x17\n" +
 	"\x04days\x18\x02 \x01(\x05H\x00R\x04days\x88\x01\x01\x12\x1b\n" +
@@ -1226,23 +1439,34 @@ const file_icebath_approvals_v1_approvals_proto_rawDesc = "" +
 	"\x04kind\x18\x02 \x01(\tR\x04kind\x12\x14\n" +
 	"\x05count\x18\x03 \x01(\x05R\x05count\x12\x18\n" +
 	"\aclasses\x18\x04 \x03(\tR\aclasses\x12\x1a\n" +
-	"\bexamples\x18\x05 \x03(\tR\bexamples\"}\n" +
+	"\bexamples\x18\x05 \x03(\tR\bexamples\"\xb0\x01\n" +
 	"\x0fSuggestResponse\x12<\n" +
 	"\tproposals\x18\x01 \x03(\v2\x1e.icebath.approvals.v1.ProposalR\tproposals\x12\x12\n" +
 	"\x04days\x18\x02 \x01(\x05R\x04days\x12\x18\n" +
-	"\aallowed\x18\x03 \x01(\x05R\aallowed\"A\n" +
+	"\aallowed\x18\x03 \x01(\x05R\aallowed\x12\x1b\n" +
+	"\tmin_count\x18\x04 \x01(\x05R\bminCount\x12\x14\n" +
+	"\x05limit\x18\x05 \x01(\x05R\x05limit\"A\n" +
 	"\vListRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x18\n" +
-	"\asession\x18\x02 \x01(\tR\asession\"2\n" +
+	"\asession\x18\x02 \x01(\tR\asession\"b\n" +
 	"\x04Kind\x12\x14\n" +
 	"\x05value\x18\x01 \x01(\tR\x05value\x12\x14\n" +
-	"\x05about\x18\x02 \x01(\tR\x05about\"w\n" +
+	"\x05about\x18\x02 \x01(\tR\x05about\x12\x14\n" +
+	"\x05title\x18\x03 \x01(\tR\x05title\x12\x18\n" +
+	"\aallowed\x18\x04 \x01(\bR\aallowed\"\xaf\x01\n" +
 	"\x05Entry\x12\x14\n" +
 	"\x05value\x18\x01 \x01(\tR\x05value\x12\x12\n" +
 	"\x04kind\x18\x02 \x01(\tR\x04kind\x12\x14\n" +
 	"\x05title\x18\x03 \x01(\tR\x05title\x12\x18\n" +
 	"\athrough\x18\x04 \x01(\tR\athrough\x12\x14\n" +
-	"\x05about\x18\x05 \x01(\tR\x05about\"\xa5\x02\n" +
+	"\x05about\x18\x05 \x01(\tR\x05about\x12 \n" +
+	"\vreferencing\x18\x06 \x01(\bR\vreferencing\x12\x14\n" +
+	"\x05unset\x18\a \x01(\tR\x05unset\"N\n" +
+	"\n" +
+	"ModeChoice\x12\x14\n" +
+	"\x05value\x18\x01 \x01(\tR\x05value\x12\x14\n" +
+	"\x05title\x18\x02 \x01(\tR\x05title\x12\x14\n" +
+	"\x05about\x18\x03 \x01(\tR\x05about\"\x97\x03\n" +
 	"\fListResponse\x12\x18\n" +
 	"\aallowed\x18\x01 \x03(\tR\aallowed\x120\n" +
 	"\x05kinds\x18\x02 \x03(\v2\x1a.icebath.approvals.v1.KindR\x05kinds\x125\n" +
@@ -1252,21 +1476,30 @@ const file_icebath_approvals_v1_approvals_proto_rawDesc = "" +
 	"\blaunched\x18\x06 \x01(\bR\blaunched\x12!\n" +
 	"\fsession_mode\x18\a \x01(\tR\vsessionMode\x12\x1f\n" +
 	"\vpinned_mode\x18\b \x01(\tR\n" +
-	"pinnedMode\"D\n" +
+	"pinnedMode\x12I\n" +
+	"\x0fsession_choices\x18\t \x03(\v2 .icebath.approvals.v1.ModeChoiceR\x0esessionChoices\x12%\n" +
+	"\x0eeffective_mode\x18\n" +
+	" \x01(\tR\reffectiveMode\"c\n" +
 	"\fAllowRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x1a\n" +
-	"\bpatterns\x18\x02 \x03(\tR\bpatterns\"9\n" +
+	"\bpatterns\x18\x02 \x03(\tR\bpatterns\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x03 \x01(\tR\trequestId\"9\n" +
 	"\rAllowResponse\x12\x14\n" +
 	"\x05added\x18\x01 \x03(\tR\x05added\x12\x12\n" +
-	"\x04size\x18\x02 \x01(\x05R\x04size\"G\n" +
+	"\x04size\x18\x02 \x01(\x05R\x04size\"f\n" +
 	"\x0fDisallowRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x1a\n" +
-	"\bpatterns\x18\x02 \x03(\tR\bpatterns\"\x12\n" +
-	"\x10DisallowResponse\"M\n" +
+	"\bpatterns\x18\x02 \x03(\tR\bpatterns\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x03 \x01(\tR\trequestId\"\x12\n" +
+	"\x10DisallowResponse\"l\n" +
 	"\rChangeRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x10\n" +
 	"\x03old\x18\x02 \x01(\tR\x03old\x12\x10\n" +
-	"\x03new\x18\x03 \x01(\tR\x03new\"\x10\n" +
+	"\x03new\x18\x03 \x01(\tR\x03new\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x04 \x01(\tR\trequestId\"\x10\n" +
 	"\x0eChangeResponse\";\n" +
 	"\vModeRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x12\n" +
@@ -1279,16 +1512,16 @@ const file_icebath_approvals_v1_approvals_proto_rawDesc = "" +
 	"\aprofile\x18\x03 \x01(\tR\aprofile\x12\x12\n" +
 	"\x04mode\x18\x04 \x01(\tR\x04mode\"\"\n" +
 	"\fSkipResponse\x12\x12\n" +
-	"\x04note\x18\x01 \x01(\tR\x04note2\xa8\x05\n" +
-	"\x10ApprovalsService\x12M\n" +
-	"\x04Test\x12!.icebath.approvals.v1.TestRequest\x1a\".icebath.approvals.v1.TestResponse\x12V\n" +
-	"\aSuggest\x12$.icebath.approvals.v1.SuggestRequest\x1a%.icebath.approvals.v1.SuggestResponse\x12M\n" +
-	"\x04List\x12!.icebath.approvals.v1.ListRequest\x1a\".icebath.approvals.v1.ListResponse\x12P\n" +
-	"\x05Allow\x12\".icebath.approvals.v1.AllowRequest\x1a#.icebath.approvals.v1.AllowResponse\x12Y\n" +
-	"\bDisallow\x12%.icebath.approvals.v1.DisallowRequest\x1a&.icebath.approvals.v1.DisallowResponse\x12S\n" +
-	"\x06Change\x12#.icebath.approvals.v1.ChangeRequest\x1a$.icebath.approvals.v1.ChangeResponse\x12M\n" +
-	"\x04Mode\x12!.icebath.approvals.v1.ModeRequest\x1a\".icebath.approvals.v1.ModeResponse\x12M\n" +
-	"\x04Skip\x12!.icebath.approvals.v1.SkipRequest\x1a\".icebath.approvals.v1.SkipResponseB\xe6\x01\n" +
+	"\x04note\x18\x01 \x01(\tR\x04note2\xe0\x05\n" +
+	"\x10ApprovalsService\x12R\n" +
+	"\x04Test\x12!.icebath.approvals.v1.TestRequest\x1a\".icebath.approvals.v1.TestResponse\"\x03\x90\x02\x02\x12[\n" +
+	"\aSuggest\x12$.icebath.approvals.v1.SuggestRequest\x1a%.icebath.approvals.v1.SuggestResponse\"\x03\x90\x02\x01\x12R\n" +
+	"\x04List\x12!.icebath.approvals.v1.ListRequest\x1a\".icebath.approvals.v1.ListResponse\"\x03\x90\x02\x01\x12Y\n" +
+	"\x05Allow\x12\".icebath.approvals.v1.AllowRequest\x1a#.icebath.approvals.v1.AllowResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12^\n" +
+	"\bDisallow\x12%.icebath.approvals.v1.DisallowRequest\x1a&.icebath.approvals.v1.DisallowResponse\"\x03\x90\x02\x02\x12\\\n" +
+	"\x06Change\x12#.icebath.approvals.v1.ChangeRequest\x1a$.icebath.approvals.v1.ChangeResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12V\n" +
+	"\x04Mode\x12!.icebath.approvals.v1.ModeRequest\x1a\".icebath.approvals.v1.ModeResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12V\n" +
+	"\x04Skip\x12!.icebath.approvals.v1.SkipRequest\x1a\".icebath.approvals.v1.SkipResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02B\xe6\x01\n" +
 	"\x18com.icebath.approvals.v1B\x0eApprovalsProtoP\x01ZHgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/approvals/v1;approvalsv1\xa2\x02\x03IAX\xaa\x02\x14Icebath.Approvals.V1\xca\x02\x14Icebath\\Approvals\\V1\xe2\x02 Icebath\\Approvals\\V1\\GPBMetadata\xea\x02\x16Icebath::Approvals::V1b\x06proto3"
 
 var (
@@ -1303,7 +1536,7 @@ func file_icebath_approvals_v1_approvals_proto_rawDescGZIP() []byte {
 	return file_icebath_approvals_v1_approvals_proto_rawDescData
 }
 
-var file_icebath_approvals_v1_approvals_proto_msgTypes = make([]protoimpl.MessageInfo, 19)
+var file_icebath_approvals_v1_approvals_proto_msgTypes = make([]protoimpl.MessageInfo, 20)
 var file_icebath_approvals_v1_approvals_proto_goTypes = []any{
 	(*TestRequest)(nil),      // 0: icebath.approvals.v1.TestRequest
 	(*TestResponse)(nil),     // 1: icebath.approvals.v1.TestResponse
@@ -1313,43 +1546,45 @@ var file_icebath_approvals_v1_approvals_proto_goTypes = []any{
 	(*ListRequest)(nil),      // 5: icebath.approvals.v1.ListRequest
 	(*Kind)(nil),             // 6: icebath.approvals.v1.Kind
 	(*Entry)(nil),            // 7: icebath.approvals.v1.Entry
-	(*ListResponse)(nil),     // 8: icebath.approvals.v1.ListResponse
-	(*AllowRequest)(nil),     // 9: icebath.approvals.v1.AllowRequest
-	(*AllowResponse)(nil),    // 10: icebath.approvals.v1.AllowResponse
-	(*DisallowRequest)(nil),  // 11: icebath.approvals.v1.DisallowRequest
-	(*DisallowResponse)(nil), // 12: icebath.approvals.v1.DisallowResponse
-	(*ChangeRequest)(nil),    // 13: icebath.approvals.v1.ChangeRequest
-	(*ChangeResponse)(nil),   // 14: icebath.approvals.v1.ChangeResponse
-	(*ModeRequest)(nil),      // 15: icebath.approvals.v1.ModeRequest
-	(*ModeResponse)(nil),     // 16: icebath.approvals.v1.ModeResponse
-	(*SkipRequest)(nil),      // 17: icebath.approvals.v1.SkipRequest
-	(*SkipResponse)(nil),     // 18: icebath.approvals.v1.SkipResponse
+	(*ModeChoice)(nil),       // 8: icebath.approvals.v1.ModeChoice
+	(*ListResponse)(nil),     // 9: icebath.approvals.v1.ListResponse
+	(*AllowRequest)(nil),     // 10: icebath.approvals.v1.AllowRequest
+	(*AllowResponse)(nil),    // 11: icebath.approvals.v1.AllowResponse
+	(*DisallowRequest)(nil),  // 12: icebath.approvals.v1.DisallowRequest
+	(*DisallowResponse)(nil), // 13: icebath.approvals.v1.DisallowResponse
+	(*ChangeRequest)(nil),    // 14: icebath.approvals.v1.ChangeRequest
+	(*ChangeResponse)(nil),   // 15: icebath.approvals.v1.ChangeResponse
+	(*ModeRequest)(nil),      // 16: icebath.approvals.v1.ModeRequest
+	(*ModeResponse)(nil),     // 17: icebath.approvals.v1.ModeResponse
+	(*SkipRequest)(nil),      // 18: icebath.approvals.v1.SkipRequest
+	(*SkipResponse)(nil),     // 19: icebath.approvals.v1.SkipResponse
 }
 var file_icebath_approvals_v1_approvals_proto_depIdxs = []int32{
 	3,  // 0: icebath.approvals.v1.SuggestResponse.proposals:type_name -> icebath.approvals.v1.Proposal
 	6,  // 1: icebath.approvals.v1.ListResponse.kinds:type_name -> icebath.approvals.v1.Kind
 	7,  // 2: icebath.approvals.v1.ListResponse.entries:type_name -> icebath.approvals.v1.Entry
-	0,  // 3: icebath.approvals.v1.ApprovalsService.Test:input_type -> icebath.approvals.v1.TestRequest
-	2,  // 4: icebath.approvals.v1.ApprovalsService.Suggest:input_type -> icebath.approvals.v1.SuggestRequest
-	5,  // 5: icebath.approvals.v1.ApprovalsService.List:input_type -> icebath.approvals.v1.ListRequest
-	9,  // 6: icebath.approvals.v1.ApprovalsService.Allow:input_type -> icebath.approvals.v1.AllowRequest
-	11, // 7: icebath.approvals.v1.ApprovalsService.Disallow:input_type -> icebath.approvals.v1.DisallowRequest
-	13, // 8: icebath.approvals.v1.ApprovalsService.Change:input_type -> icebath.approvals.v1.ChangeRequest
-	15, // 9: icebath.approvals.v1.ApprovalsService.Mode:input_type -> icebath.approvals.v1.ModeRequest
-	17, // 10: icebath.approvals.v1.ApprovalsService.Skip:input_type -> icebath.approvals.v1.SkipRequest
-	1,  // 11: icebath.approvals.v1.ApprovalsService.Test:output_type -> icebath.approvals.v1.TestResponse
-	4,  // 12: icebath.approvals.v1.ApprovalsService.Suggest:output_type -> icebath.approvals.v1.SuggestResponse
-	8,  // 13: icebath.approvals.v1.ApprovalsService.List:output_type -> icebath.approvals.v1.ListResponse
-	10, // 14: icebath.approvals.v1.ApprovalsService.Allow:output_type -> icebath.approvals.v1.AllowResponse
-	12, // 15: icebath.approvals.v1.ApprovalsService.Disallow:output_type -> icebath.approvals.v1.DisallowResponse
-	14, // 16: icebath.approvals.v1.ApprovalsService.Change:output_type -> icebath.approvals.v1.ChangeResponse
-	16, // 17: icebath.approvals.v1.ApprovalsService.Mode:output_type -> icebath.approvals.v1.ModeResponse
-	18, // 18: icebath.approvals.v1.ApprovalsService.Skip:output_type -> icebath.approvals.v1.SkipResponse
-	11, // [11:19] is the sub-list for method output_type
-	3,  // [3:11] is the sub-list for method input_type
-	3,  // [3:3] is the sub-list for extension type_name
-	3,  // [3:3] is the sub-list for extension extendee
-	0,  // [0:3] is the sub-list for field type_name
+	8,  // 3: icebath.approvals.v1.ListResponse.session_choices:type_name -> icebath.approvals.v1.ModeChoice
+	0,  // 4: icebath.approvals.v1.ApprovalsService.Test:input_type -> icebath.approvals.v1.TestRequest
+	2,  // 5: icebath.approvals.v1.ApprovalsService.Suggest:input_type -> icebath.approvals.v1.SuggestRequest
+	5,  // 6: icebath.approvals.v1.ApprovalsService.List:input_type -> icebath.approvals.v1.ListRequest
+	10, // 7: icebath.approvals.v1.ApprovalsService.Allow:input_type -> icebath.approvals.v1.AllowRequest
+	12, // 8: icebath.approvals.v1.ApprovalsService.Disallow:input_type -> icebath.approvals.v1.DisallowRequest
+	14, // 9: icebath.approvals.v1.ApprovalsService.Change:input_type -> icebath.approvals.v1.ChangeRequest
+	16, // 10: icebath.approvals.v1.ApprovalsService.Mode:input_type -> icebath.approvals.v1.ModeRequest
+	18, // 11: icebath.approvals.v1.ApprovalsService.Skip:input_type -> icebath.approvals.v1.SkipRequest
+	1,  // 12: icebath.approvals.v1.ApprovalsService.Test:output_type -> icebath.approvals.v1.TestResponse
+	4,  // 13: icebath.approvals.v1.ApprovalsService.Suggest:output_type -> icebath.approvals.v1.SuggestResponse
+	9,  // 14: icebath.approvals.v1.ApprovalsService.List:output_type -> icebath.approvals.v1.ListResponse
+	11, // 15: icebath.approvals.v1.ApprovalsService.Allow:output_type -> icebath.approvals.v1.AllowResponse
+	13, // 16: icebath.approvals.v1.ApprovalsService.Disallow:output_type -> icebath.approvals.v1.DisallowResponse
+	15, // 17: icebath.approvals.v1.ApprovalsService.Change:output_type -> icebath.approvals.v1.ChangeResponse
+	17, // 18: icebath.approvals.v1.ApprovalsService.Mode:output_type -> icebath.approvals.v1.ModeResponse
+	19, // 19: icebath.approvals.v1.ApprovalsService.Skip:output_type -> icebath.approvals.v1.SkipResponse
+	12, // [12:20] is the sub-list for method output_type
+	4,  // [4:12] is the sub-list for method input_type
+	4,  // [4:4] is the sub-list for extension type_name
+	4,  // [4:4] is the sub-list for extension extendee
+	0,  // [0:4] is the sub-list for field type_name
 }
 
 func init() { file_icebath_approvals_v1_approvals_proto_init() }
@@ -1364,7 +1599,7 @@ func file_icebath_approvals_v1_approvals_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_icebath_approvals_v1_approvals_proto_rawDesc), len(file_icebath_approvals_v1_approvals_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   19,
+			NumMessages:   20,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

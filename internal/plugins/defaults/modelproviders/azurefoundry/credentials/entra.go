@@ -61,7 +61,8 @@ const (
 	imdsUnavailable = "No managed identity responded because the instance metadata service did not answer."
 	invalidTenant   = "Invalid tenant ID. Find yours at https://learn.microsoft.com/partner-center/find-ids-and-domain-names."
 	azdNotFound     = "The Azure Developer CLI is not installed. Install it from https://aka.ms/azure-dev, then sign in with `azd auth login`."
-	probeHint       = "Azure sign-in is slow when the token service is unreachable or az login is stale. Run `az login`, or set AZURE_CLIENT_ID, AZURE_TENANT_ID, and AZURE_CLIENT_SECRET."
+	probeHint       = "Azure sign-in is slow when the token service is unreachable or az login is stale. Run az login on the computer " +
+		"icebath runs on, or set AZURE_CLIENT_ID, AZURE_TENANT_ID, and AZURE_CLIENT_SECRET."
 )
 
 // tenantName matches a valid Entra tenant name or ID, compiled on first use.
@@ -745,9 +746,9 @@ func (m *managed) imds(ctx context.Context, target string, headers map[string]st
 	}
 	switch {
 	case answer.status == http.StatusBadRequest:
-		message := "No managed identity is assigned to this machine."
+		message := "No managed identity is assigned to the computer icebath runs on."
 		if m.client != "" {
-			message = "The requested managed identity is not assigned to this machine."
+			message = "The requested managed identity is not assigned to the computer icebath runs on."
 		}
 		return token{}, &unavailable{message + " Azure error: " + refusal(answer)}
 	case answer.status == http.StatusForbidden && bytes.Contains(answer.body, []byte("unreachable")):
@@ -893,7 +894,7 @@ func (c *azureCLI) token(ctx context.Context, scopes []string) (token, error) {
 	case err != nil:
 		return token{}, &unavailable{"Failed to run the Azure CLI."}
 	case code != 0 && (strings.Contains(stderr, "az login") || strings.Contains(stderr, "az account set")):
-		return token{}, &unavailable{"The Azure CLI is not signed in. Run `az login`."}
+		return token{}, &unavailable{"The Azure CLI is not signed in. Run az login on the computer icebath runs on."}
 	case code != 0:
 		return token{}, toolFailure(c.inChain, cmp.Or(sanitize(stderr), "The Azure CLI failed."))
 	}
@@ -1154,7 +1155,9 @@ func (c *browser) token(ctx context.Context, scopes []string) (token, error) {
 			"code_challenge_method": {"S256"}}.Encode()
 		if c.open == nil || c.open(link) != nil {
 			callback.Close()
-			return token{}, errors.New("Could not open a browser to sign in to Azure.")
+			return token{}, errors.New("Could not open a browser on the computer icebath runs on to sign in to Azure. Use an Azure " +
+				"credential there that needs no browser, such as az login, or a service principal through the Microsoft Entra ID way in " +
+				"/providers.")
 		}
 		wait := cmp.Or(c.wait, callbackWait)
 		code, err := callback.Wait(ctx, wait, state, "azure-foundry")
@@ -1332,7 +1335,7 @@ func (c *chain) token(ctx context.Context, scopes []string) (token, error) {
 			break
 		}
 	}
-	message := "No local Azure credential returned a token."
+	message := "No Azure credential of the icebath computer returned a token."
 	if attempts.Len() > 0 {
 		message += "\nErrors by sign-in method:" + attempts.String()
 	}
@@ -1399,6 +1402,6 @@ func SignedInBy(name string) string {
 		"CertificateCredential": "a certificate", "WorkloadIdentityCredential": "a workload identity", "UsernamePasswordCredential": "a user name and password",
 		"EnvironmentCredential": "the AZURE_ variables", "ManagedIdentityCredential": "a managed identity", "AzureCliCredential": "az login",
 		"AzureDeveloperCliCredential": "azd auth login", "AzurePowerShellCredential": "Azure PowerShell", "SharedTokenCacheCredential": "the shared sign-in cache",
-		"InteractiveBrowserCredential": "a browser sign-in", "DefaultAzureCredential": "local Azure credentials"}
+		"InteractiveBrowserCredential": "a browser sign-in", "DefaultAzureCredential": "the Azure credentials of the icebath computer"}
 	return cmp.Or(words[name], name)
 }

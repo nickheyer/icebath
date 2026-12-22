@@ -44,7 +44,8 @@ func (c checks) commands(_ context.Context, cfg *config.Config) ([]security.Find
 	return []security.Finding{{Severity: security.Low, Title: "Other bots can run " + strs.And(shown) + " in @" + bot.Handle,
 		About: "A message from a local bot, a peer bot, or a room host that starts with one of these commands runs it in this " +
 			"profile. Commands that disable protections are still refused.",
-		Fix: "Remove the commands from Teammate commands under Bots in /settings.", Repairs: "Clears the profile's teammate commands.",
+		Fix:     "Remove the commands from the setting " + botsconfig.Commands + " with /settings " + botsconfig.Commands + ".",
+		Repairs: "Clears the profile's teammate commands.",
 		Repair: func(context.Context) (string, error) {
 			if err := cfg.Set(botsconfig.Commands, []string{}); err != nil {
 				return "", err
@@ -62,7 +63,8 @@ func (c checks) unguarded(_ context.Context, cfg *config.Config) ([]security.Fin
 	return []security.Finding{{Severity: security.Medium, Title: "Other bots can make @" + bot.Handle + " run unapproved commands",
 		About: "Because this profile is a bot, any local bot or authorized peer can message it, and with approvals off, " +
 			"commands requested in those messages run immediately.",
-		Fix: "Turn approvals back on for this profile in /settings, or remove it from the roster with /bots remove " + bot.Handle + "."}}, nil
+		Fix: "Turn approvals back on for this profile with /settings " + approvalsconfig.Mode + ", or remove it from the roster with " +
+			"/bots remove " + bot.Handle + "."}}, nil
 }
 
 // Warns when a bot's loop guard is disabled, allowing unbounded bot-to-bot reply loops.
@@ -73,7 +75,7 @@ func (c checks) loops(_ context.Context, cfg *config.Config) ([]security.Finding
 	}
 	return []security.Finding{{Severity: security.Low, Title: "Loop guard is off for @" + bot.Handle,
 		About: "Bots replying back and forth can keep this bot busy and exhaust model credits.",
-		Fix:   "Turn on Loop guard under Bots in /settings.", Repairs: "Turns on the profile's loop guard.",
+		Fix:   "Turn on the loop guard with /settings " + botsconfig.LoopGuard + ".", Repairs: "Turns on the profile's loop guard.",
 		Repair: func(context.Context) (string, error) {
 			if err := cfg.Set(botsconfig.LoopGuard, true); err != nil {
 				return "", err

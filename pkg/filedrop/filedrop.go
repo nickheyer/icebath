@@ -1,4 +1,4 @@
-// Package filedrop parses and validates file paths dragged or pasted at the start of terminal input.
+// Package filedrop parses and validates file paths dragged or pasted at the start of a message.
 package filedrop
 
 import (

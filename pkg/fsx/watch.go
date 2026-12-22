@@ -2,6 +2,7 @@ package fsx
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"slices"
@@ -23,9 +24,12 @@ const proofSettle = 50 * time.Millisecond
 // proofPrefix starts the name every self-test folder gets in the temporary folder.
 const proofPrefix = "icebath-watch-"
 
-// proofStale is how long a self-test folder stays untouched before another process removes it as left behind. A self-test lasts
-// seconds and changes its folder at every step, so no running one is that old.
+// proofStale is how long a self-test folder stays untouched before another process removes it as left behind even when it names no
+// process that ended. A self-test lasts seconds and changes its folder at every step, so no running one is that old.
 const proofStale = 10 * time.Minute
+
+// proofOwner names the file in a self-test folder that holds the Record of the process that made the folder.
+const proofOwner = "owner"
 
 // linkHops limits how many symlink hops watchTargets follows per path.
 const linkHops = 8
@@ -50,6 +54,8 @@ type Watch struct {
 	broken bool
 	// odd is true if any configured path could not be converted to an absolute path.
 	odd bool
+	// proof is true for the self-test's own watches, which keep no self-test going.
+	proof bool
 }
 
 // watchTarget specifies which entry names inside a directory trigger notifications (all entries or specific names).
@@ -60,18 +66,24 @@ type watchTarget struct {
 
 // NewWatch starts watching paths for creation, modification, rename, and deletion (opening files on kqueue platforms).
 func NewWatch(paths ...string) *Watch {
-	return newWatch(false, paths)
+	return newWatch(false, false, paths)
 }
 
 // NewNameWatch watches paths for directory-level entry changes without opening files.
 // Use this for lock files where closing a second descriptor releases the lock on some network filesystems.
 // In-place file writes are not reported on kqueue platforms.
 func NewNameWatch(paths ...string) *Watch {
-	return newWatch(true, paths)
+	return newWatch(true, false, paths)
 }
 
-func newWatch(names bool, paths []string) *Watch {
-	w := &Watch{changed: make(chan struct{}, 1), names: names}
+// newWatch starts a watch, counting it among the open watches unless it is one of the self-test's own (proof).
+func newWatch(names, proof bool, paths []string) *Watch {
+	w := &Watch{changed: make(chan struct{}, 1), names: names, proof: proof}
+	if !proof {
+		watchProof.mu.Lock()
+		watchProof.open++
+		watchProof.mu.Unlock()
+	}
 	sys, err := newSysWatch(w)
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -125,7 +137,8 @@ func (w *Watch) Works() bool {
 }
 
 // Trusted reports whether Works is true and the process-wide self-test (proveWatch) has succeeded.
-// The first call launches proveWatch asynchronously and returns false until the self-test finishes.
+// The first call launches proveWatch asynchronously and returns false until the self-test finishes. The self-test runs only while a
+// watch of the process is open: closing the last one ends it, and a later Trusted starts another.
 func (w *Watch) Trusted() bool {
 	if watchProof.passed.Load() {
 		return w.Works()
@@ -135,7 +148,7 @@ func (w *Watch) Trusted() bool {
 	return works && watchProof.passed.Load()
 }
 
-// watchProof stores the result of the one-time OS watch self-test, and what ends one that still runs when the process stops.
+// watchProof stores the result of the one-time OS watch self-test, what ends one that still runs, and how many watches are open.
 var watchProof struct {
 	passed atomic.Bool
 	mu     sync.Mutex
@@ -143,13 +156,15 @@ var watchProof struct {
 	proving, settled bool
 	cancel           context.CancelFunc
 	done             chan struct{}
+	// Watches open in this process besides the self-test's own
+	open int
 }
 
-// startProof launches the self-test unless one runs or one already ran to its end.
+// startProof launches the self-test unless one runs, one already ran to its end, or no watch is open to end it.
 func startProof() {
 	watchProof.mu.Lock()
 	defer watchProof.mu.Unlock()
-	if watchProof.proving || watchProof.settled {
+	if watchProof.proving || watchProof.settled || watchProof.open == 0 {
 		return
 	}
 	ctx, cancel := context.WithCancel(context.Background())
@@ -168,9 +183,10 @@ func startProof() {
 	}()
 }
 
-// EndWatchProof ends a self-test that still runs and returns once it has closed its watches and removed its folder. A process calls it
-// as it stops, since a process that ends in the middle of a self-test would leave the folder in the temporary folder. A self-test
-// ended this way leaves the verdict open, so a later Trusted starts another.
+// EndWatchProof ends a self-test that still runs and returns once it has closed its watches and removed its folder. Closing the last
+// open watch does the same, and a process that stops while it still holds watches calls it as it stops, since a process that ends in
+// the middle of a self-test would leave the folder in the temporary folder. A self-test ended this way leaves the verdict open, so a
+// later Trusted starts another.
 func EndWatchProof() {
 	watchProof.mu.Lock()
 	proving, cancel, done := watchProof.proving, watchProof.cancel, watchProof.done
@@ -182,8 +198,21 @@ func EndWatchProof() {
 	<-done
 }
 
-// sweepProofs removes the self-test folders that processes killed in the middle of a self-test left in the temporary folder. It runs
-// after a self-test that ran to its end, so a short-lived process never lists the temporary folder.
+// unwatched counts a watch that closed, and ends a self-test that still runs once no watch is open, so no self-test folder outlives
+// the watches of a process.
+func unwatched() {
+	watchProof.mu.Lock()
+	watchProof.open--
+	last := watchProof.open == 0
+	watchProof.mu.Unlock()
+	if last {
+		EndWatchProof()
+	}
+}
+
+// sweepProofs removes the self-test folders that processes killed in the middle of a self-test left in the temporary folder: at once
+// when the folder names a process that has ended, and after proofStale when it names none this process can judge. It runs after a
+// self-test that ran to its end, so a short-lived process never lists the temporary folder.
 func sweepProofs() {
 	root := os.TempDir()
 	entries, err := os.ReadDir(root)
@@ -195,10 +224,32 @@ func sweepProofs() {
 		if !entry.IsDir() || !strings.HasPrefix(entry.Name(), proofPrefix) {
 			continue
 		}
+		dir := filepath.Join(root, entry.Name())
+		if owner, ok := proofOwnerOf(dir); ok && Dead(owner) {
+			os.RemoveAll(dir)
+			continue
+		}
 		if info, err := entry.Info(); err == nil && time.Since(info.ModTime()) > proofStale {
-			os.RemoveAll(filepath.Join(root, entry.Name()))
+			os.RemoveAll(dir)
 		}
 	}
+}
+
+// proofOwnerOf reads the Record of the process that made the self-test folder dir, and reports whether the folder holds one.
+func proofOwnerOf(dir string) (*Record, bool) {
+	path := filepath.Join(dir, proofOwner)
+	if info, err := os.Lstat(path); err != nil || !info.Mode().IsRegular() || info.Size() > recordMax {
+		return nil, false
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, false
+	}
+	var owner Record
+	if json.Unmarshal(data, &owner) != nil || owner.PID <= 0 {
+		return nil, false
+	}
+	return &owner, true
 }
 
 // proveWatch verifies OS watch delivery end-to-end in a temporary directory before Trusted returns true. It reports whether it ran to
@@ -209,11 +260,15 @@ func proveWatch(ctx context.Context) bool {
 		return true
 	}
 	defer os.RemoveAll(dir)
+	// The folder names the process that made it, so a sweep removes it at once when this process ends in the middle of the self-test.
+	if owner, err := json.Marshal(ownRecord()); err == nil {
+		os.WriteFile(filepath.Join(dir, proofOwner), owner, 0o600)
+	}
 	file, spare, sub := filepath.Join(dir, "file"), filepath.Join(dir, "spare"), filepath.Join(dir, "sub")
 	if os.Mkdir(sub, 0o700) != nil {
 		return true
 	}
-	named, folder := NewWatch(file), NewWatch(sub)
+	named, folder := newWatch(false, true, []string{file}), newWatch(false, true, []string{sub})
 	defer named.Close()
 	defer folder.Close()
 	write := func(path string) error {
@@ -309,16 +364,21 @@ func (w *Watch) armed() {
 	w.whole = w.sys.arm(targets, w.names || w.blind)
 }
 
-// Close stops the watch and releases underlying OS resources.
+// Close stops the watch and releases underlying OS resources. Closing the last open watch of the process ends a self-test that still
+// runs (EndWatchProof), so no self-test folder outlives the watches.
 func (w *Watch) Close() {
 	w.mu.Lock()
-	defer w.mu.Unlock()
 	if w.closed {
+		w.mu.Unlock()
 		return
 	}
 	w.closed = true
 	if w.sys != nil {
 		w.sys.close()
+	}
+	w.mu.Unlock()
+	if !w.proof {
+		unwatched()
 	}
 }
 

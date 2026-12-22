@@ -315,7 +315,7 @@ var errNotModified = errors.New("models.dev registry not modified")
 
 // fetchDev downloads and parses the registry, using a stored ETag when conditional is true.
 func fetchDev(cfg *config.Config, target, tagPath string, conditional bool) (*devCatalog, []byte, string, error) {
-	headers := map[string]string{"Accept": "application/json", "User-Agent": provider.UserAgent("icebath-cli")}
+	headers := map[string]string{"Accept": "application/json", "User-Agent": provider.UserAgent("icebath")}
 	if conditional {
 		if tag, err := os.ReadFile(tagPath); err == nil && strings.TrimSpace(string(tag)) != "" {
 			headers["If-None-Match"] = strings.TrimSpace(strings.TrimPrefix(string(tag), "\xef\xbb\xbf"))

@@ -102,7 +102,7 @@ func (u *Updater) Check(ctx context.Context) (Offer, error) {
 	}
 	err := ctx.Err()
 	if err == nil {
-		if refused := refusal(in, u.config); refused != nil && refused.Code != codeFolder {
+		if refused := u.refusal(in); refused != nil && refused.Code != codeFolder {
 			err = u.checkRefused(ctx, in, b, refused, &o)
 		} else {
 			var p *Plan
@@ -126,15 +126,26 @@ func (u *Updater) Check(ctx context.Context) (Offer, error) {
 	if data, merr := json.Marshal(o); merr == nil {
 		fsx.Write(offerPath(install.ID()), data, 0o600)
 	}
-	if o.Newer() && (!had || before.Version != o.Version) {
-		u.emit(Event{Kind: Offered, Text: o.Said(), Version: o.Version})
-	}
+	u.announce(before, had, o)
 	return o, err
 }
 
-// checkRefused checks the latest stable release for externally managed installs.
+// announce tells the followers what a check changed: a newer version than the one that stood, or that an offer which stood is gone. A
+// failed check retracts nothing, since it found nothing out.
+func (u *Updater) announce(before Offer, had bool, o Offer) {
+	switch {
+	case o.Newer() && (!had || !before.Newer() || before.Version != o.Version):
+		u.emit(Event{Kind: Offered, Text: o.Said(), Version: o.Version, At: o.Checked})
+	case had && before.Newer() && !o.Newer() && o.Failure == "":
+		u.emit(Event{Kind: None, Text: o.Said(), At: o.Checked})
+	}
+}
+
+// checkRefused checks the latest stable release for externally managed installs and for a program that runs an icebath server in its
+// own process, which learns that a newer icebath exists to build itself with.
 func (u *Updater) checkRefused(ctx context.Context, in install.Install, b install.Build, refused *refused, o *Offer) error {
-	if refused.Code != codeSteward || in.Method == install.Pinned {
+	looks := refused.Code == codeEmbedded || refused.Code == codeSteward && in.Method != install.Pinned
+	if !looks {
 		o.Updating = refused.Words
 		return nil
 	}

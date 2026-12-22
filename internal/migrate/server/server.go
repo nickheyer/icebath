@@ -6,6 +6,7 @@ import (
 	"sync"
 
 	"connectrpc.com/connect/v2"
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
@@ -18,6 +19,9 @@ import (
 type service struct {
 	config  *config.Config
 	migrate *migrate.Migrate
+
+	// Answers of the Clean requests that carried a request ID
+	cleaned server.Receipts[*migratev1.CleanResponse]
 }
 
 // Register mounts the MigrateService RPC handler and returns the slash command Verbs handler.
@@ -139,6 +143,55 @@ func Asked(ask *migratev1.Ask) migrate.Ask {
 		}
 	}
 	return out
+}
+
+// Asking converts a migrate.Ask into its protobuf message, the inverse of Asked.
+func Asking(ask migrate.Ask) *migratev1.Ask {
+	out := &migratev1.Ask{Source: ask.Source, Place: ask.Place, Text: ask.Text, With: ask.With, Without: ask.Without, Preset: ask.Preset,
+		Values: ask.Values, Parts: ask.Parts, Keys: ask.Keys, Settle: string(ask.Settle), Into: ask.Into, Anyway: ask.Anyway}
+	if len(ask.Choices) > 0 {
+		out.Choices = map[string]*migratev1.Choice{}
+		for key, choice := range ask.Choices {
+			out.Choices[key] = &migratev1.Choice{Take: choice.Take, Settle: string(choice.Settle)}
+		}
+	}
+	return out
+}
+
+// edits maps an edit kind of the protocol to the plan edit it makes.
+var edits = sync.OnceValue(func() map[migratev1.EditKind]migrate.Edit {
+	return map[migratev1.EditKind]migrate.Edit{migratev1.EditKind_EDIT_KIND_TAKE: migrate.EditTake,
+		migratev1.EditKind_EDIT_KIND_SETTLE: migrate.EditSettle, migratev1.EditKind_EDIT_KIND_PART: migrate.EditPart}
+})
+
+// Edit plans the Ask the request carries, applies the edit to it by the rules of the plan, and answers with the edited Ask and the plan
+// it makes. Nothing is written: the Ask is the client's.
+func (s *service) Edit(ctx context.Context, request *migratev1.EditRequest) (*migratev1.EditResponse, error) {
+	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
+	if err != nil {
+		return nil, err
+	}
+	edit, ok := edits()[request.GetKind()]
+	if !ok {
+		return nil, connect.NewError(connect.CodeInvalidArgument, "Name the edit: take an item, settle its conflict, or turn its part on or off.")
+	}
+	ask, err := s.allowed(ctx, Asked(request.GetAsk()))
+	if err != nil {
+		return nil, err
+	}
+	plan, err := s.migrate.Plan(ctx, cfg, ask)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeFailedPrecondition, err.Error())
+	}
+	said, err := ask.Edit(plan, edit, request.GetKey(), request.GetOption(), migrate.Settle(request.GetSettle()))
+	if err != nil {
+		return nil, connect.NewError(connect.CodeFailedPrecondition, err.Error())
+	}
+	plan, err = s.migrate.Plan(ctx, cfg, ask)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeFailedPrecondition, err.Error())
+	}
+	return &migratev1.EditResponse{Ask: Asking(ask), Plan: Planned(plan), Said: said}, nil
 }
 
 func (s *service) Plan(ctx context.Context, request *migratev1.PlanRequest) (*migratev1.PlanResponse, error) {
@@ -264,7 +317,83 @@ func (s *service) Apply(ctx context.Context, request *migratev1.ApplyRequest, st
 	defer stop()
 	out := &streamed{send: stream.Send, stop: stop}
 	result, err := s.migrate.Apply(ctx, cfg, ask, request.GetDigest(), out.progress)
+	// A person imports what they selected, and a plan with nothing selected imports nothing, which they asked for by mistake.
+	if err == nil && out.err == nil && len(result.Outcomes) == 0 {
+		return connect.NewError(connect.CodeFailedPrecondition, "No item of the plan is selected, so nothing was imported. Take an item "+
+			"first, or add --take <key> to /migrate run.")
+	}
 	return out.end(result, err)
+}
+
+// Watch sends every import and renamed source folder of the profile's record, then listed, then each change to the record as the
+// record is written, until the client disconnects.
+func (s *service) Watch(ctx context.Context, request *migratev1.WatchRequest, stream migratev1connect.MigrateServiceWatchServerStream) error {
+	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
+	if err != nil {
+		return err
+	}
+	wake := make(chan struct{}, 1)
+	defer s.migrate.Listen(func(profile string) {
+		if profile != cfg.Profile() {
+			return
+		}
+		select {
+		case wake <- struct{}{}:
+		default:
+		}
+	})()
+	sent := map[string]*migratev1.Imported{}
+	cleaned := map[string]bool{}
+	listed := false
+	for {
+		record, err := migrate.Read(cfg)
+		if err != nil {
+			return connect.NewError(connect.CodeFailedPrecondition, err.Error())
+		}
+		held := map[string]bool{}
+		for _, imp := range record.Imports {
+			held[imp.ID] = true
+			out := imported(cfg, imp)
+			if before, ok := sent[imp.ID]; ok && proto.Equal(before, out) {
+				continue
+			}
+			if err := stream.Send(&migratev1.WatchResponse{Event: &migratev1.WatchResponse_Imported{Imported: out}}); err != nil {
+				return err
+			}
+			sent[imp.ID] = out
+		}
+		for id := range sent {
+			if held[id] {
+				continue
+			}
+			if err := stream.Send(&migratev1.WatchResponse{Event: &migratev1.WatchResponse_Removed{Removed: id}}); err != nil {
+				return err
+			}
+			delete(sent, id)
+		}
+		for _, aside := range record.Cleaned {
+			key := aside.Source + "\x00" + aside.From + "\x00" + aside.To + "\x00" + aside.At.String()
+			if cleaned[key] {
+				continue
+			}
+			if err := stream.Send(&migratev1.WatchResponse{Event: &migratev1.WatchResponse_Cleaned{Cleaned: &migratev1.Aside{
+				Source: aside.Source, From: aside.From, To: aside.To, At: timestamppb.New(aside.At)}}}); err != nil {
+				return err
+			}
+			cleaned[key] = true
+		}
+		if !listed {
+			if err := stream.Send(&migratev1.WatchResponse{Event: &migratev1.WatchResponse_Listed{Listed: true}}); err != nil {
+				return err
+			}
+			listed = true
+		}
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-wake:
+		}
+	}
 }
 
 func (s *service) Again(ctx context.Context, request *migratev1.AgainRequest, stream migratev1connect.MigrateServiceAgainServerStream) error {
@@ -304,11 +433,21 @@ func (s *service) Clean(ctx context.Context, request *migratev1.CleanRequest) (*
 	if err := here(ctx); err != nil {
 		return nil, err
 	}
-	cleaned, err := s.migrate.Clean(ctx, cfg, request.GetSource(), request.GetPlace(), request.GetDry(), request.GetAnyway())
-	if err != nil {
-		return nil, refused(err)
-	}
-	return &migratev1.CleanResponse{To: cleaned.To, Held: cleaned.Held, Dry: request.GetDry()}, nil
+	key := request.GetRequestId()
+	scope := cfg.Profile() + "\x00" + request.GetSource() + "\x00" + request.GetPlace()
+	return s.cleaned.Once(ctx, scope, key, func() (*migratev1.CleanResponse, error) {
+		// A folder a request with a request ID started to move is moved and recorded when its caller leaves, so the request sent again
+		// gets the answer.
+		ctx := ctx
+		if key != "" {
+			ctx = context.WithoutCancel(ctx)
+		}
+		cleaned, err := s.migrate.Clean(ctx, cfg, request.GetSource(), request.GetPlace(), request.GetDry(), request.GetAnyway())
+		if err != nil {
+			return nil, refused(err)
+		}
+		return &migratev1.CleanResponse{To: cleaned.To, Held: cleaned.Held, Dry: request.GetDry()}, nil
+	})
 }
 
 func (s *service) Imports(ctx context.Context, request *migratev1.ImportsRequest) (*migratev1.ImportsResponse, error) {

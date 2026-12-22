@@ -21,6 +21,7 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/packages"
+	bitwardenconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/secrets/bitwarden/config"
 	bitwardenpackages "github.com/nickheyer/icebath/v2/internal/plugins/defaults/secrets/bitwarden/packages"
 	"github.com/nickheyer/icebath/v2/internal/secrets"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
@@ -45,7 +46,10 @@ var rules = []secrets.Rule{
 	{Kind: secrets.Network, Words: []string{"network", "connection", "resolve", "download", "dns"}},
 }
 
-// Bws wraps the Bitwarden Secrets Manager CLI and encrypted/plaintext secret caches.
+// ManualDownload is where bws can be downloaded by hand when icebath cannot install it.
+const ManualDownload = "https://github.com/bitwarden/sdk-sm/releases"
+
+// Bws wraps the bws program of Bitwarden Secrets Manager and the encrypted and plain secret caches.
 type Bws struct {
 	packages *packages.Registry
 	cache    *secrets.Cache
@@ -66,18 +70,22 @@ func (b *Bws) Version(ctx context.Context, binary string) string {
 	return secrets.Version(ctx, binary, nil)
 }
 
-// child constructs the environment for a bws invocation with token, server URL, and NO_COLOR set.
+// accessTokenEnv is the variable bws reads the access token from.
+const accessTokenEnv = "BWS_ACCESS_TOKEN"
+
+// child constructs the environment for a bws invocation with token, server URL, and NO_COLOR set. An empty server leaves the
+// ServerURLEnv of env in place, which bws uses, else the US cloud.
 func child(env map[string]string, token, server string) map[string]string {
 	out := maps.Clone(env)
 	if out == nil {
 		out = map[string]string{}
 	}
-	out["BWS_ACCESS_TOKEN"] = token
+	out[accessTokenEnv] = token
 	if _, set := out["NO_COLOR"]; !set {
 		out["NO_COLOR"] = "1"
 	}
 	if server != "" {
-		out["BWS_SERVER_URL"] = server
+		out[bitwardenconfig.ServerURLEnv] = server
 	}
 	return out
 }
@@ -107,10 +115,10 @@ func (p Pull) key() string {
 // Pull returns project secrets from cache when fresh, or fetches them via bws with stale-cache fallback on network/timeout errors.
 func (b *Bws) Pull(ctx context.Context, cfg *config.Config, p Pull) (map[string]string, []string, error) {
 	if p.Token == "" {
-		return nil, nil, errors.New("No Bitwarden access token is set. Add a token under Bitwarden in /secrets.")
+		return nil, nil, errors.New("No Bitwarden access token is set. Set up Bitwarden from your icebath client to add one.")
 	}
 	if p.Project == "" {
-		return nil, nil, errors.New("No Bitwarden project is selected. Choose a project under Bitwarden in /secrets.")
+		return nil, nil, errors.New("No Bitwarden project is selected. Set up Bitwarden from your icebath client to choose one.")
 	}
 	key := p.key()
 	encrypted := func(age time.Duration) (secrets.Entry, bool) { return b.readEncrypted(p.Dir, key, p.Token, age) }
@@ -132,7 +140,8 @@ func (b *Bws) Pull(ctx context.Context, cfg *config.Config, p Pull) (map[string]
 		binary = b.Find(ctx, cfg, true)
 	}
 	if binary == "" {
-		return nil, nil, errors.New("bws is not installed and could not be downloaded. Install it in /programs.")
+		return nil, nil, errors.New("bws is not installed and could not be downloaded. Install it with /programs install bws, or download it from " +
+			ManualDownload + ".")
 	}
 	got, warnings, err := b.list(ctx, binary, p)
 	if err != nil {

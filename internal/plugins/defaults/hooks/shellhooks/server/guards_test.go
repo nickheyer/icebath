@@ -2,6 +2,7 @@ package server
 
 import (
 	"maps"
+	"slices"
 	"testing"
 
 	"github.com/nickheyer/icebath/v2/internal/server"
@@ -33,5 +34,24 @@ func TestWhatLetsAHookRunIsGuardedLikeItsSetting(t *testing.T) {
 	}
 	if got := guarded.Guards(); !maps.Equal(got, want) {
 		t.Fatalf("Guards() = %v, want %v", got, want)
+	}
+	for _, read := range []string{hooksv1connect.HooksServiceWatchProcedure, hooksv1connect.HooksServiceMatchProcedure} {
+		if _, held := guarded.Guards()[read]; held {
+			t.Errorf("Guards() guards %s, which only reads", read)
+		}
+	}
+}
+
+// TestAnAgentProcessReadsTheHooksAndNothingElse verifies that the procedures an agent process may call are the ones that only read:
+// listing, watching and checking a tool matcher.
+func TestAnAgentProcessReadsTheHooksAndNothingElse(t *testing.T) {
+	readable, ok := any(&service{}).(server.Readable)
+	if !ok {
+		t.Fatal("HooksService declares no procedure an agent process may read")
+	}
+	want := []string{hooksv1connect.HooksServiceListProcedure, hooksv1connect.HooksServiceWatchProcedure,
+		hooksv1connect.HooksServiceMatchProcedure}
+	if got := readable.Reads(); !slices.Equal(got, want) {
+		t.Fatalf("Reads() = %v, want %v", got, want)
 	}
 }

@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net"
 	"strings"
 	"time"
 
@@ -26,6 +25,9 @@ type service struct {
 	config    *config.Config
 	codex     *codexapptransport.Codex
 	providers *provider.Registry
+	// Answers of the Use and SignIn requests that carried a request ID
+	used   server.Receipts[*codexappserverv1.UseResponse]
+	signed server.Receipts[*codexappserverv1.SignInResponse]
 }
 
 func Register(registry *server.Registry, cfg *config.Config, codex *codexapptransport.Codex, providers *provider.Registry) {
@@ -91,19 +93,28 @@ func (s *service) Use(ctx context.Context, request *codexappserverv1.UseRequest)
 			return nil, err
 		}
 	}
-	switched, err := Use(ctx, s.codex, s.providers, cfg, request.GetProvider(), request.GetSession(), request.GetOn())
-	if err != nil {
-		return nil, refuse(err)
-	}
-	response := &codexappserverv1.UseResponse{Already: switched.Already, Program: switched.Program, Version: switched.Version,
-		Sandbox: switched.Sandbox, Asks: switched.Asks, Lines: switched.Lines}
-	if len(switched.Lines) > 0 {
-		response.Note = switched.Lines[0]
-	}
-	if switched.Handover != nil {
-		response.Handover = handoverOf(*switched.Handover)
-	}
-	return response, nil
+	id := request.GetRequestId()
+	scope := strings.Join([]string{cfg.Profile(), request.GetProvider(), request.GetSession()}, "\x00")
+	return s.used.Once(ctx, scope, id, func() (*codexappserverv1.UseResponse, error) {
+		ctx := ctx
+		if id != "" {
+			// The first request finishes the switch it started when its caller goes away, so a repeat reads its answer.
+			ctx = context.WithoutCancel(ctx)
+		}
+		switched, err := Use(ctx, s.codex, s.providers, cfg, request.GetProvider(), request.GetSession(), request.GetOn())
+		if err != nil {
+			return nil, refuse(err)
+		}
+		response := &codexappserverv1.UseResponse{Already: switched.Already, Program: switched.Program, Version: switched.Version,
+			Sandbox: switched.Sandbox, Asks: switched.Asks, Lines: switched.Lines}
+		if len(switched.Lines) > 0 {
+			response.Note = switched.Lines[0]
+		}
+		if switched.Handover != nil {
+			response.Handover = handoverOf(*switched.Handover)
+		}
+		return response, nil
+	})
 }
 
 // Switched describes the result of toggling a provider between the Codex app and the built-in agent.
@@ -115,7 +126,7 @@ type Switched struct {
 	Sandbox, Asks string
 	// Thread handover summary, or nil when disabling the Codex app.
 	Handover *codexapptransport.Handover
-	// User-facing summary lines for CLI, slash, and RPC clients.
+	// User-facing summary lines for /codex and UseResponse.lines.
 	Lines []string
 }
 
@@ -164,7 +175,7 @@ func Use(ctx context.Context, codex *codexapptransport.Codex, providers *provide
 	own := settings.GetString(codexappconfig.SignIn) == codexappconfig.ByCodex
 	if format, refused := codexapptransport.Unreachable(kind); refused && !own {
 		return Switched{}, fmt.Errorf("Codex only supports the OpenAI Responses API, while %s uses %s, so the Codex app cannot use the provider account. "+
-			"Set Sign-in in Codex app settings in /providers to Codex account to connect to OpenAI directly.",
+			"Set /settings codex_app.signin to Codex account to connect to OpenAI directly.",
 			switched.Title, format)
 	}
 	standing := codex.Standing(ctx, settings, true)
@@ -181,7 +192,7 @@ func Use(ctx context.Context, codex *codexapptransport.Codex, providers *provide
 	switched.Program, switched.Version = standing.Program, standing.Version
 	head := fmt.Sprintf("%s will use the Codex app %s starting with the next message.", switched.Title, switched.Where)
 	if switched.Already {
-		head = fmt.Sprintf("%s already uses the Codex app %s; re-verified setup.", switched.Title, switched.Where)
+		head = fmt.Sprintf("%s already uses the Codex app %s. Its setup was checked again.", switched.Title, switched.Where)
 	}
 	lines := []string{head, fmt.Sprintf("Codex %s at %s.", switched.Version, switched.Program)}
 	handover := Handover(ctx, codex, settings, session, folder)
@@ -242,18 +253,18 @@ func asking(asks string) string {
 	case codexappconfig.Never:
 		return "never asks for approval, failing actions blocked by the sandbox"
 	}
-	return "follows Approvals in Codex app settings in /providers"
+	return "follows the approval policy of codex_app.asks"
 }
 
 // offering formats a sentence describing which icebath tools are exposed to Codex.
 func offering(which string) string {
 	switch which {
 	case codexappconfig.None:
-		return "No icebath tools are exposed to Codex, per Available tools in Codex app settings in /providers."
+		return "No icebath tools are exposed to Codex, as codex_app.tools says."
 	case codexappconfig.All:
-		return "All session tools are exposed alongside Codex built-in tools, per Available tools in Codex app settings in /providers."
+		return "All session tools are exposed alongside Codex built-in tools, as codex_app.tools says."
 	}
-	return "icebath tools except shell and file tools are exposed alongside Codex built-in tools, per Available tools in Codex app settings in /providers."
+	return "icebath tools except shell and file tools are exposed alongside Codex built-in tools, as codex_app.tools says."
 }
 
 // Handover reads the MCP server delegation and Codex plugin status for the given settings, session, and directory.
@@ -274,7 +285,7 @@ func HandoverLines(cfg *config.Config, handover codexapptransport.Handover) []st
 		if offered {
 			lines = append(lines, "icebath runs profile MCP servers and exposes their tools to Codex.")
 		} else {
-			lines = append(lines, "icebath runs profile MCP servers, though their tools are not exposed to Codex per Available tools in Codex app settings in /providers.")
+			lines = append(lines, "icebath runs profile MCP servers, though their tools are not exposed to Codex, as codex_app.tools says.")
 		}
 	case codexappconfig.ServersOff:
 		lines = append(lines, "Profile MCP servers are not passed to Codex and their tools are disabled.")
@@ -297,7 +308,7 @@ func HandoverLines(cfg *config.Config, handover codexapptransport.Handover) []st
 			if offered {
 				lines = append(lines, "icebath continues managing "+strs.And(names)+" and exposes their tools to Codex.")
 			} else {
-				lines = append(lines, "icebath continues managing "+strs.And(names)+", with tools hidden per Available tools in Codex app settings in /providers.")
+				lines = append(lines, "icebath continues managing "+strs.And(names)+", with tools hidden as codex_app.tools says.")
 			}
 		}
 		if len(handover.Owned) > 0 {
@@ -355,7 +366,85 @@ func handoverOf(handover codexapptransport.Handover) *codexappserverv1.Handover 
 }
 
 func pluginOf(plugin codexapptransport.Plugin) *codexappserverv1.Plugin {
-	return &codexappserverv1.Plugin{Name: plugin.Name, Marketplace: plugin.Marketplace, Enabled: plugin.Enabled, Availability: plugin.Available}
+	return &codexappserverv1.Plugin{Name: plugin.Name, Marketplace: plugin.Marketplace, Enabled: plugin.Enabled, Availability: plugin.Available,
+		Usable: plugin.Usable(), Id: PluginID(plugin)}
+}
+
+// AccountLines words Codex's own account: how Codex is signed in, and how much of each rate-limit window its plan has used.
+func AccountLines(account codexapptransport.Account) []string {
+	if !account.Signed {
+		return []string{"Codex is not signed in. Run /codex signin."}
+	}
+	var lines []string
+	switch account.Kind {
+	case "":
+		return []string{"Codex does not need a separate sign-in, because its configured provider does not ask for an OpenAI login."}
+	case appserver.AccountAPIKey:
+		lines = []string{"Signed in with an API key."}
+	case appserver.AccountChatGPT:
+		lines = []string{strings.TrimSpace("Signed in to ChatGPT "+account.Plan) + "."}
+	case appserver.AccountBedrock:
+		lines = []string{"Signed in to Amazon Bedrock."}
+	case appserver.AccountGoogleGCP:
+		lines = []string{"Signed in to Google Cloud."}
+	default:
+		lines = []string{"Signed in with " + account.Kind + "."}
+	}
+	if account.Email != "" {
+		lines = append(lines, "Email: "+account.Email+".")
+	}
+	if limits := account.Limits; limits != nil {
+		for _, window := range []*appserver.RateLimitWindow{limits.Primary, limits.Secondary} {
+			if window == nil {
+				continue
+			}
+			line := fmt.Sprintf("%d%% of the limit used", window.UsedPercent)
+			if window.Minutes != nil && *window.Minutes > 0 {
+				line = fmt.Sprintf("%d%% of the %s limit used", window.UsedPercent, strs.Span(time.Duration(*window.Minutes)*time.Minute))
+			}
+			if window.ResetsAt != nil {
+				line += ", resets " + time.Unix(*window.ResetsAt, 0).Local().Format("Jan 2 15:04 MST")
+			}
+			lines = append(lines, line+".")
+		}
+	}
+	return lines
+}
+
+// ExtrasLines words the plugins and MCP servers set up in Codex itself, separate from icebath's tools, one line each, ending with the
+// reason the list may be partial.
+func ExtrasLines(extras codexapptransport.Extras, problem error) []string {
+	var lines []string
+	for _, plugin := range extras.Plugins {
+		state := "off"
+		switch {
+		case !plugin.Usable():
+			state = "unavailable (Codex reports " + plugin.Available + "), so Codex app sessions leave it disabled"
+		case plugin.Enabled:
+			state = "on"
+		}
+		lines = append(lines, "Plugin "+PluginID(plugin)+": "+state+".")
+	}
+	for _, server := range extras.Servers {
+		state := strs.Filled(server.State, server.Auth)
+		about := "MCP server " + server.Name + ": " + strs.Count(server.Tools, "tool")
+		switch {
+		case server.Failure != "":
+			about += ", failed: " + strs.Sentence(server.Failure)
+		case state != "":
+			about += ", " + state + "."
+		default:
+			about += "."
+		}
+		lines = append(lines, about)
+	}
+	if len(lines) == 0 {
+		lines = append(lines, "There are no plugins or MCP servers set up in Codex itself.")
+	}
+	if problem != nil {
+		lines = append(lines, "Failed to read all of them: "+strs.Sentence(strs.Lower(strs.Full(problem.Error()))))
+	}
+	return lines
 }
 
 func (s *service) Install(ctx context.Context, request *codexappserverv1.InstallRequest) (*codexappserverv1.InstallResponse, error) {
@@ -380,7 +469,8 @@ func (s *service) Account(ctx context.Context, request *codexappserverv1.Account
 	if err != nil {
 		return nil, refuse(err)
 	}
-	response := &codexappserverv1.AccountResponse{Signed: account.Signed, Kind: account.Kind, Email: account.Email, Plan: account.Plan}
+	response := &codexappserverv1.AccountResponse{Signed: account.Signed, Kind: account.Kind, Email: account.Email, Plan: account.Plan,
+		Said: account.Said(), Lines: AccountLines(account)}
 	if limits := account.Limits; limits != nil {
 		for _, window := range []*appserver.RateLimitWindow{limits.Primary, limits.Secondary} {
 			if window == nil {
@@ -404,26 +494,29 @@ func (s *service) SignIn(ctx context.Context, request *codexappserverv1.SignInRe
 	if err != nil {
 		return nil, err
 	}
-	// Local browser OAuth redirects to localhost, so remote callers must use device code login.
-	signing, err := s.codex.SignIn(ctx, cfg, request.GetDevice() || Elsewhere(ctx))
-	if err != nil {
-		return nil, refuse(err)
-	}
-	return &codexappserverv1.SignInResponse{Url: signing.URL, Code: signing.Code}, nil
+	// Local browser OAuth redirects to localhost, so a caller nothing shows to be on this computer uses device code login.
+	device := request.GetDevice() || server.Elsewhere(ctx)
+	id := request.GetRequestId()
+	return s.signed.Once(ctx, signedScope(cfg.Profile(), device), id, func() (*codexappserverv1.SignInResponse, error) {
+		ctx := ctx
+		if id != "" {
+			// The first request finishes starting the sign-in when its caller goes away, so a repeat reads its address.
+			ctx = context.WithoutCancel(ctx)
+		}
+		signing, err := s.codex.SignIn(ctx, cfg, device)
+		if err != nil {
+			return nil, refuse(err)
+		}
+		return &codexappserverv1.SignInResponse{Url: signing.URL, Code: signing.Code}, nil
+	})
 }
 
-// Elsewhere reports whether the RPC originated from a non-loopback peer address.
-func Elsewhere(ctx context.Context) bool {
-	info, ok := connect.CallInfoForServerContext(ctx)
-	if !ok || info.PeerAddr == "" {
-		return false
+// signedScope names the profile a sign-in request acts for and how the person signs in, the scope its request ID is kept under.
+func signedScope(profile string, device bool) string {
+	if device {
+		return profile + "\x00device"
 	}
-	host, _, err := net.SplitHostPort(info.PeerAddr)
-	if err != nil {
-		host = info.PeerAddr
-	}
-	ip := net.ParseIP(host)
-	return ip != nil && !ip.IsLoopback()
+	return profile + "\x00browser"
 }
 
 func (s *service) SignOut(ctx context.Context, request *codexappserverv1.SignOutRequest) (*codexappserverv1.SignOutResponse, error) {
@@ -443,7 +536,7 @@ func (s *service) Extras(ctx context.Context, request *codexappserverv1.ExtrasRe
 		return nil, err
 	}
 	extras, err := s.codex.Extras(ctx, cfg)
-	response := &codexappserverv1.ExtrasResponse{}
+	response := &codexappserverv1.ExtrasResponse{Lines: ExtrasLines(extras, err)}
 	if err != nil {
 		response.Problem = strs.Full(err.Error())
 	}

@@ -14,13 +14,7 @@ import (
 	apisecurity "github.com/nickheyer/icebath/v2/internal/api/security"
 	apiserver "github.com/nickheyer/icebath/v2/internal/api/server"
 	apistatus "github.com/nickheyer/icebath/v2/internal/api/status"
-	appbackup "github.com/nickheyer/icebath/v2/internal/app/backup"
-	appconfig "github.com/nickheyer/icebath/v2/internal/app/config"
-	appserver "github.com/nickheyer/icebath/v2/internal/app/server"
-	appslash "github.com/nickheyer/icebath/v2/internal/app/slash"
-	appuninstall "github.com/nickheyer/icebath/v2/internal/app/uninstall"
 	"github.com/nickheyer/icebath/v2/internal/approvals"
-	approvalscli "github.com/nickheyer/icebath/v2/internal/approvals/cli"
 	approvalsdoctor "github.com/nickheyer/icebath/v2/internal/approvals/doctor"
 	approvalsmigrate "github.com/nickheyer/icebath/v2/internal/approvals/migrate"
 	approvalsmonitoring "github.com/nickheyer/icebath/v2/internal/approvals/monitoring"
@@ -53,15 +47,12 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/browser"
 	browserdoctor "github.com/nickheyer/icebath/v2/internal/browser/doctor"
 	browsersecurity "github.com/nickheyer/icebath/v2/internal/browser/security"
-	browserslash "github.com/nickheyer/icebath/v2/internal/browser/slash"
 	browserstatus "github.com/nickheyer/icebath/v2/internal/browser/status"
 	checkpointsbackup "github.com/nickheyer/icebath/v2/internal/checkpoints/backup"
 	checkpointsdoctor "github.com/nickheyer/icebath/v2/internal/checkpoints/doctor"
 	checkpointssetup "github.com/nickheyer/icebath/v2/internal/checkpoints/setup"
-	"github.com/nickheyer/icebath/v2/internal/cli"
 	"github.com/nickheyer/icebath/v2/internal/config"
 	configbackup "github.com/nickheyer/icebath/v2/internal/config/backup"
-	configcli "github.com/nickheyer/icebath/v2/internal/config/cli"
 	configdoctor "github.com/nickheyer/icebath/v2/internal/config/doctor"
 	configmigrate "github.com/nickheyer/icebath/v2/internal/config/migrate"
 	configsecurity "github.com/nickheyer/icebath/v2/internal/config/security"
@@ -95,7 +86,6 @@ import (
 	doctorslash "github.com/nickheyer/icebath/v2/internal/doctor/slash"
 	"github.com/nickheyer/icebath/v2/internal/extensions"
 	extensionsbackup "github.com/nickheyer/icebath/v2/internal/extensions/backup"
-	extensionscli "github.com/nickheyer/icebath/v2/internal/extensions/cli"
 	extensionsdoctor "github.com/nickheyer/icebath/v2/internal/extensions/doctor"
 	extensionsmonitoring "github.com/nickheyer/icebath/v2/internal/extensions/monitoring"
 	extensionspause "github.com/nickheyer/icebath/v2/internal/extensions/pause"
@@ -207,7 +197,6 @@ import (
 	osvconfig "github.com/nickheyer/icebath/v2/internal/osv/config"
 	"github.com/nickheyer/icebath/v2/internal/packages"
 	packagesbackup "github.com/nickheyer/icebath/v2/internal/packages/backup"
-	packagescli "github.com/nickheyer/icebath/v2/internal/packages/cli"
 	packagesdoctor "github.com/nickheyer/icebath/v2/internal/packages/doctor"
 	packagesrunner "github.com/nickheyer/icebath/v2/internal/packages/runner"
 	packagessecurity "github.com/nickheyer/icebath/v2/internal/packages/security"
@@ -240,7 +229,6 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/profile"
 	profileauxiliary "github.com/nickheyer/icebath/v2/internal/profile/auxiliary"
 	profilebackup "github.com/nickheyer/icebath/v2/internal/profile/backup"
-	profilecli "github.com/nickheyer/icebath/v2/internal/profile/cli"
 	profiledescribe "github.com/nickheyer/icebath/v2/internal/profile/describe"
 	profiledoctor "github.com/nickheyer/icebath/v2/internal/profile/doctor"
 	profilemonitoring "github.com/nickheyer/icebath/v2/internal/profile/monitoring"
@@ -254,14 +242,13 @@ import (
 	projectshooks "github.com/nickheyer/icebath/v2/internal/projects/hooks"
 	projectsstatus "github.com/nickheyer/icebath/v2/internal/projects/status"
 	"github.com/nickheyer/icebath/v2/internal/prompt"
-	promptcli "github.com/nickheyer/icebath/v2/internal/prompt/cli"
 	promptmonitoring "github.com/nickheyer/icebath/v2/internal/prompt/monitoring"
 	promptserver "github.com/nickheyer/icebath/v2/internal/prompt/server"
 	promptslash "github.com/nickheyer/icebath/v2/internal/prompt/slash"
 	promptstatus "github.com/nickheyer/icebath/v2/internal/prompt/status"
 	promptcacheconfig "github.com/nickheyer/icebath/v2/internal/promptcache/config"
 	"github.com/nickheyer/icebath/v2/internal/provider"
-	providercli "github.com/nickheyer/icebath/v2/internal/provider/cli"
+	providerbackup "github.com/nickheyer/icebath/v2/internal/provider/backup"
 	providerdoctor "github.com/nickheyer/icebath/v2/internal/provider/doctor"
 	providermigrate "github.com/nickheyer/icebath/v2/internal/provider/migrate"
 	providersecurity "github.com/nickheyer/icebath/v2/internal/provider/security"
@@ -270,6 +257,7 @@ import (
 	providerstatus "github.com/nickheyer/icebath/v2/internal/provider/status"
 	"github.com/nickheyer/icebath/v2/internal/proxy"
 	proxydoctor "github.com/nickheyer/icebath/v2/internal/proxy/doctor"
+	proxyserver "github.com/nickheyer/icebath/v2/internal/proxy/server"
 	proxyslash "github.com/nickheyer/icebath/v2/internal/proxy/slash"
 	proxystatus "github.com/nickheyer/icebath/v2/internal/proxy/status"
 	"github.com/nickheyer/icebath/v2/internal/references"
@@ -278,6 +266,13 @@ import (
 	referencessecurity "github.com/nickheyer/icebath/v2/internal/references/security"
 	referencesserver "github.com/nickheyer/icebath/v2/internal/references/server"
 	referencesstatus "github.com/nickheyer/icebath/v2/internal/references/status"
+	"github.com/nickheyer/icebath/v2/internal/remote"
+	remotebackup "github.com/nickheyer/icebath/v2/internal/remote/backup"
+	remotedoctor "github.com/nickheyer/icebath/v2/internal/remote/doctor"
+	remotesecurity "github.com/nickheyer/icebath/v2/internal/remote/security"
+	remoteserver "github.com/nickheyer/icebath/v2/internal/remote/server"
+	remoteslash "github.com/nickheyer/icebath/v2/internal/remote/slash"
+	remotestatus "github.com/nickheyer/icebath/v2/internal/remote/status"
 	"github.com/nickheyer/icebath/v2/internal/runner"
 	runnerbackup "github.com/nickheyer/icebath/v2/internal/runner/backup"
 	runnerdoctor "github.com/nickheyer/icebath/v2/internal/runner/doctor"
@@ -289,7 +284,6 @@ import (
 	runnerstatus "github.com/nickheyer/icebath/v2/internal/runner/status"
 	"github.com/nickheyer/icebath/v2/internal/running"
 	"github.com/nickheyer/icebath/v2/internal/secrets"
-	secretscli "github.com/nickheyer/icebath/v2/internal/secrets/cli"
 	secretsdoctor "github.com/nickheyer/icebath/v2/internal/secrets/doctor"
 	secretsserver "github.com/nickheyer/icebath/v2/internal/secrets/server"
 	secretsslash "github.com/nickheyer/icebath/v2/internal/secrets/slash"
@@ -311,13 +305,13 @@ import (
 	serverstatus "github.com/nickheyer/icebath/v2/internal/server/status"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 	sessionsbackup "github.com/nickheyer/icebath/v2/internal/sessions/backup"
-	sessionscli "github.com/nickheyer/icebath/v2/internal/sessions/cli"
 	sessionsdoctor "github.com/nickheyer/icebath/v2/internal/sessions/doctor"
 	sessionsmigrate "github.com/nickheyer/icebath/v2/internal/sessions/migrate"
 	sessionsmonitoring "github.com/nickheyer/icebath/v2/internal/sessions/monitoring"
 	sessionsserver "github.com/nickheyer/icebath/v2/internal/sessions/server"
 	sessionsslash "github.com/nickheyer/icebath/v2/internal/sessions/slash"
 	sessionsstatus "github.com/nickheyer/icebath/v2/internal/sessions/status"
+	sessionsuninstall "github.com/nickheyer/icebath/v2/internal/sessions/uninstall"
 	"github.com/nickheyer/icebath/v2/internal/setup"
 	setupbackup "github.com/nickheyer/icebath/v2/internal/setup/backup"
 	setupdoctor "github.com/nickheyer/icebath/v2/internal/setup/doctor"
@@ -338,24 +332,17 @@ import (
 	skillssetup "github.com/nickheyer/icebath/v2/internal/skills/setup"
 	skillsstatus "github.com/nickheyer/icebath/v2/internal/skills/status"
 	"github.com/nickheyer/icebath/v2/internal/slash"
+	slashdoctor "github.com/nickheyer/icebath/v2/internal/slash/doctor"
 	slashserver "github.com/nickheyer/icebath/v2/internal/slash/server"
 	"github.com/nickheyer/icebath/v2/internal/speech"
 	speechbackup "github.com/nickheyer/icebath/v2/internal/speech/backup"
-	speechcli "github.com/nickheyer/icebath/v2/internal/speech/cli"
 	speechdoctor "github.com/nickheyer/icebath/v2/internal/speech/doctor"
 	speechmigrate "github.com/nickheyer/icebath/v2/internal/speech/migrate"
 	speechserver "github.com/nickheyer/icebath/v2/internal/speech/server"
 	speechsetup "github.com/nickheyer/icebath/v2/internal/speech/setup"
 	speechslash "github.com/nickheyer/icebath/v2/internal/speech/slash"
 	speechstatus "github.com/nickheyer/icebath/v2/internal/speech/status"
-	speechuninstall "github.com/nickheyer/icebath/v2/internal/speech/uninstall"
-	"github.com/nickheyer/icebath/v2/internal/state"
-	statebackup "github.com/nickheyer/icebath/v2/internal/state/backup"
-	statecli "github.com/nickheyer/icebath/v2/internal/state/cli"
-	statedoctor "github.com/nickheyer/icebath/v2/internal/state/doctor"
-	statesecurity "github.com/nickheyer/icebath/v2/internal/state/security"
-	stateslash "github.com/nickheyer/icebath/v2/internal/state/slash"
-	statestatus "github.com/nickheyer/icebath/v2/internal/state/status"
+	speechvoice "github.com/nickheyer/icebath/v2/internal/speech/voice"
 	"github.com/nickheyer/icebath/v2/internal/status"
 	statusreport "github.com/nickheyer/icebath/v2/internal/status/report"
 	statusrunner "github.com/nickheyer/icebath/v2/internal/status/runner"
@@ -363,7 +350,6 @@ import (
 	statusslash "github.com/nickheyer/icebath/v2/internal/status/slash"
 	"github.com/nickheyer/icebath/v2/internal/terminal"
 	terminalbackup "github.com/nickheyer/icebath/v2/internal/terminal/backup"
-	terminalcli "github.com/nickheyer/icebath/v2/internal/terminal/cli"
 	terminaldoctor "github.com/nickheyer/icebath/v2/internal/terminal/doctor"
 	terminalmonitoring "github.com/nickheyer/icebath/v2/internal/terminal/monitoring"
 	terminalsecurity "github.com/nickheyer/icebath/v2/internal/terminal/security"
@@ -378,7 +364,6 @@ import (
 	tokenizerspackages "github.com/nickheyer/icebath/v2/internal/tokenizers/packages"
 	tokenizersstatus "github.com/nickheyer/icebath/v2/internal/tokenizers/status"
 	"github.com/nickheyer/icebath/v2/internal/tools"
-	toolscli "github.com/nickheyer/icebath/v2/internal/tools/cli"
 	toolsdoctor "github.com/nickheyer/icebath/v2/internal/tools/doctor"
 	documentuninstall "github.com/nickheyer/icebath/v2/internal/tools/document/uninstall"
 	toolsmonitoring "github.com/nickheyer/icebath/v2/internal/tools/monitoring"
@@ -420,7 +405,6 @@ import (
 	updateuninstall "github.com/nickheyer/icebath/v2/internal/update/uninstall"
 	"github.com/nickheyer/icebath/v2/internal/vault"
 	vaultbackup "github.com/nickheyer/icebath/v2/internal/vault/backup"
-	vaultcli "github.com/nickheyer/icebath/v2/internal/vault/cli"
 	vaultdoctor "github.com/nickheyer/icebath/v2/internal/vault/doctor"
 	vaultsecurity "github.com/nickheyer/icebath/v2/internal/vault/security"
 	vaultserver "github.com/nickheyer/icebath/v2/internal/vault/server"
@@ -436,9 +420,9 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// ComposeHeadless constructs core hosts, registers headless plugin facets, and wires integrations without starting
-// listeners or opening stores. Frontends attach their own facets afterward and pass themselves to Start.
-func ComposeHeadless(ctx context.Context, end context.CancelFunc, cfg *config.Config) *Program {
+// Compose constructs the core hosts, registers every plugin facet, and wires the hosts together without starting a listener
+// or opening a store.
+func Compose(ctx context.Context, end context.CancelFunc, cfg *config.Config) *Program {
 	prog := &Program{ctx: ctx, end: end, Config: cfg}
 	// Grant startup watchdog leases for remote config fetches and default image seeding.
 	cfg.Leasing(launch.StartupOf(ctx).Lease)
@@ -454,6 +438,8 @@ func ComposeHeadless(ctx context.Context, end context.CancelFunc, cfg *config.Co
 	prog.sk.Changing(regs.Changes)
 	// Changing hands the gateway the carrier it raises chat app list changes on, and its pairing store pairing changes.
 	prog.gw.Changing(regs.Changes)
+	// Changing hands the languages host the carrier it raises a languages change on whenever a client carries other catalogs or drops them.
+	prog.lh.Changing(regs.Changes)
 	defaults.Register(regs)
 	// Declaring hands the masker the token shapes plugins declare for the services they speak to, read once every plugin registered.
 	prog.rd.Declaring(cfg.CredentialShapes)
@@ -472,7 +458,8 @@ func ComposeHeadless(ctx context.Context, end context.CancelFunc, cfg *config.Co
 			prog.stopStatus()
 		}
 		// Closing the server ends the open sessions, whose close hooks queue memory commits and may keep running in the background.
-		closed := errors.Join(prog.up.Close(), prog.sh.Close(), prog.mg.Close(), prog.rn.Close(), prog.Server.Close())
+		// Closing the peers stops following the runs started on peers, which the server keeps in each profile.
+		closed := errors.Join(prog.up.Close(), prog.sh.Close(), prog.mg.Close(), prog.pe.Close(), prog.rn.Close(), prog.Server.Close())
 		// Let those hooks finish or stop them, then drain the memory work they queued, before the stores they use close.
 		prog.hk.Settle()
 		return errors.Join(
@@ -507,13 +494,11 @@ func (p *Program) initCoreHosts() {
 		return nil
 	})
 	p.pr.Register(p.lg)
-	p.st = state.New(cfg)
-	p.pr.Register(p.st)
+	p.rm = remote.New(cfg)
+	// The server a profile's clients use on this computer leaves with the profile.
+	p.pr.Register(p.rm)
 	p.Server = server.New(cfg)
 
-	// Register terminal app settings in headless mode so servers can manage remote window settings.
-	appconfig.Register(cfg)
-	p.c = cli.New()
 	p.p = provider.New(cfg)
 	cfg.Launching(p.p.Registry.LaunchEnv)
 	p.t = transport.New(cfg)
@@ -578,10 +563,10 @@ func (p *Program) initCoreHosts() {
 		return slices.DeleteFunc(p.p.Registry.CredentialEnv(), func(name string) bool { return passed[name] })
 	})
 	p.mc = mcp.New()
+	// Hand the MCP host where this server listens, which the addresses of its MCP endpoint at /v1/mcp are built from.
+	p.mc.Listening(func() string { at, _ := p.Server.Serving(); return at })
 	p.cx = contexts.New(cfg, &p.tl.Registry)
 	p.ln = launch.New(cfg)
-	// Share launch flags that take values so the approval policy parser skips over them.
-	p.ap.SetLaunch(&p.ln.Registry)
 }
 
 func (p *Program) wireRuntimeAndExtensions() {
@@ -612,8 +597,6 @@ func (p *Program) wireRuntimeAndExtensions() {
 		}
 		return chain
 	})
-	p.scc = secretscli.New()
-	p.ssc = sessionscli.New(p.launchSession)
 	p.va = vault.New(cfg)
 	p.pr.Register(p.sc)
 	p.pr.Register(p.va)
@@ -674,7 +657,7 @@ func (p *Program) wireRuntimeAndExtensions() {
 			case owner.GetPurpose() == running.AsServer:
 				return "The server is running a session for the profile " + name + ". Close it there, or wait for it to finish."
 			default:
-				return "Another terminal is running a session for the profile " + name + ". Close it there, or wait for it to finish."
+				return "Another program is running a session for the profile " + name + ". Close it there, or wait for it to finish."
 			}
 		}
 		return ""
@@ -786,11 +769,12 @@ func (p *Program) wireDiagnosticsAndLifecycle() {
 	p.rn.Register(gateway.Sleeper{Gateway: p.gw})
 	// An idle server stays up for loops, heartbeats and board tasks that would start on their own.
 	p.gw.Dutying(p.rn.Upcoming)
-	// Session banners show how far behind the latest release this installation is.
+	// A session's inventory says how far behind the latest release this installation is.
 	p.pm.Register(update.Inventory{Updater: p.up})
-	// Session banners name the project that owns the session folder.
+	// A session's inventory names the project that owns the session folder.
 	p.pm.Register(projects.Inventory{Projects: p.pj})
 	p.sh = shellpath.New(cfg, p.pk)
+	// Telling gives the shell path the notices, where the tasks after an install report what they did.
 	p.sh.Telling(p.Server.Notices.Tell)
 	p.mg = migrate.New(cfg, p.pr, p.bk)
 	p.mg.Telling(p.Server.Notices.Tell)
@@ -798,7 +782,8 @@ func (p *Program) wireDiagnosticsAndLifecycle() {
 	p.un.Ending(p.end)
 	p.di.Ending(p.end)
 	p.di.Telling(func(_, text string) { p.Server.Notices.Tell("", text) })
-	p.di.Shedding(p.shed)
+	// Config warnings, such as a settings file that does not parse or a value that is invalid, reach every client as notices.
+	cfg.Telling(func(text string) { p.Server.Notices.Tell("", text) })
 	p.di.Shedding(p.m.Shed)
 
 	p.dg = debug.New(cfg, p.su)
@@ -844,24 +829,27 @@ func (p *Program) wireDiagnosticsAndLifecycle() {
 
 func (p *Program) buildRegistries() *plugins.Registries {
 	return plugins.New(
-		p.Config, p.Server, p.c, p.pr, p.p, p.t, p.cr, p.m, p.tl, p.s, p.sl, p.pm, p.w,
-		p.ax, p.tm, p.sk, p.mc, p.ap, p.pk, p.cx, p.ln, p.wt, p.pj, p.sc, p.scc, p.va, p.br,
+		p.Config, p.Server, p.pr, p.p, p.t, p.cr, p.m, p.tl, p.s, p.sl, p.pm, p.w,
+		p.ax, p.tm, p.sk, p.mc, p.ap, p.pk, p.cx, p.wt, p.pj, p.sc, p.va, p.br,
 		p.bd, p.dl, p.gn, p.hk, p.sp, p.rn, p.ex, p.mh, p.gw, p.ah, p.eh, p.pe, p.dr, p.su,
 		p.au, p.bk, p.un, p.dg, p.lh, p.mo, p.mg, p.tj, p.tk, p.rf, p.ps, p.gr, p.rd, p.fr, p.px,
 	)
 }
 
 func (p *Program) wireFacets() {
-	cfg, srv, c := p.Config, p.Server, p.c
+	cfg, srv := p.Config, p.Server
 	pr, pt, t, cr, m := p.pr, p.p, p.t, p.cr, p.m
 	tl, s, sl, pm, w, ax := p.tl, p.s, p.sl, p.pm, p.w, p.ax
 	tm, sk, ap, pk, cx, pj := p.tm, p.sk, p.ap, p.pk, p.cx, p.pj
-	sc, scc, va, br, bd := p.sc, p.scc, p.va, p.br, p.bd
+	sc, va, br, bd := p.sc, p.va, p.br, p.bd
 	dl, gn, hk, sp, rn, ex, mh := p.dl, p.gn, p.hk, p.sp, p.rn, p.ex, p.mh
 	ga, gw, ah, eh, pe := p.ga, p.gw, p.ah, p.eh, p.pe
 	dr, su, au, bk, un, up := p.dr, p.su, p.au, p.bk, p.un, p.up
 	sh, mg, dg, lh, mo := p.sh, p.mg, p.dg, p.lh, p.mo
-	tj, rf, ps, gr, rd, fr, st, nw, di, lg := p.tj, p.rf, p.ps, p.gr, p.rd, p.fr, p.st, p.nw, p.di, p.lg
+	tj, rf, ps, gr, rd, fr, nw, di, lg := p.tj, p.rf, p.ps, p.gr, p.rd, p.fr, p.nw, p.di, p.lg
+	// Voice mode holds the wake-word listener and the conversations that the speech server, slash commands, doctor and status share.
+	p.vo = speechvoice.New(sp, cfg, pr, ap)
+	vo := p.vo
 
 	msgraphdoctor.Register(dr, gr)
 	msgraphstatus.Register(su, gr)
@@ -891,7 +879,9 @@ func (p *Program) wireFacets() {
 	terminalsetup.Register(fr, tm)
 	toolssetup.Register(fr, tl)
 	gatewaysetup.Register(fr, gw)
-	gatewaysetupslash.Register(sl, gatewaysetupserver.Register(srv, cfg, fr, gw, ga, ex, pk))
+	// /chatapps turns chat apps on and off, reconnects and fixes them through the verbs GatewayService serves, and a fix installs the
+	// program a chat app needs through the package host.
+	gatewaysetupslash.Register(sl, gatewaysetupserver.Register(srv, cfg, fr, gw, ga, ex, pk), gatewayserver.Register(srv, cfg, gw, pk))
 	migratesetup.Register(fr, mg)
 	memorysetup.Register(fr)
 	contextssetup.Register(fr)
@@ -955,13 +945,13 @@ func (p *Program) wireFacets() {
 	auxiliarymonitoring.Register(mo, ax)
 
 	dv := doctorserver.Register(srv, cfg, dr)
-	// A window on this process's own server waits for its doctor ask stream to be recorded before it runs.
-	p.waitDoctorWindow = dv.Await
+	// A client in this process waits for its doctor ask stream to be recorded before its first doctor call.
+	p.awaitDoctor = dv.Await
 	doctorslash.Register(sl, dv)
 
 	configdoctor.Register(dr)
 	profiledoctor.Register(dr, pr)
-	statedoctor.Register(dr, st)
+	remotedoctor.Register(dr, p.rm)
 	sessionsdoctor.Register(dr, s)
 	toolsdoctor.Register(dr, tl)
 	terminaldoctor.Register(dr, tm)
@@ -973,7 +963,7 @@ func (p *Program) wireFacets() {
 	memorydoctor.Register(dr, mh)
 	secretsdoctor.Register(dr, sc)
 	vaultdoctor.Register(dr, va)
-	speechdoctor.Register(dr, sp)
+	speechdoctor.Register(dr, sp, vo)
 	webdoctor.Register(dr, w)
 	generationdoctor.Register(dr, gn)
 	extensionsdoctor.Register(dr, ex)
@@ -995,7 +985,7 @@ func (p *Program) wireFacets() {
 
 	configsecurity.Register(au)
 	serversecurity.Register(au)
-	statesecurity.Register(au, st)
+	remotesecurity.Register(au, p.rm)
 	apisecurity.Register(au)
 	accesssecurity.Register(au, ga)
 	gatewaysecurity.Register(au, gw)
@@ -1011,8 +1001,8 @@ func (p *Program) wireFacets() {
 	skillssecurity.Register(au, &sk.Registry)
 	peerssecurity.Register(au, pe)
 
-	// A window on this process's own server waits for its status ask stream to be recorded before it runs.
-	p.waitStatusWindow = statusserver.Register(srv, cfg, su)
+	// A client in this process waits for its status ask stream to be recorded before its first status call.
+	p.awaitStatus = statusserver.Register(srv, cfg, su)
 	statusslash.Register(sl, su)
 	// Report this process's status to the address the hosting deployment set, as a service stopped first at shutdown.
 	statusReporter := statusreport.Register(su, cfg, srv, gw, pr)
@@ -1028,34 +1018,36 @@ func (p *Program) wireFacets() {
 
 	profilesTold := profilestatus.Register(su, pr)
 	serverstatus.Register(su, srv, cfg)
-	// /server answers with the server connection this feature reports.
-	stateslash.Register(&sl.Registry, statestatus.Register(su, st))
+	remotestatus.Register(su, p.rm)
+	// /server answers with the server section of the status report and runs what RemoteService does.
+	remoteslash.Register(&sl.Registry, remoteserver.Register(srv, cfg, p.rm), su)
 	configstatus.Register(su)
-	// /runs answers with the unattended runs the runner reports.
-	runnerslash.Viewing(sl, runnerstatus.Register(su, rn))
+	// /runs answers with the unattended runs the runner reports and stops runs and resends, drops or revives their deliveries.
+	runnerslash.Viewing(sl, rn, runnerstatus.Register(su, rn))
 	sessionsTold := sessionsstatus.Register(su, s)
 	gatewaystatus.Register(su, gw)
 	terminalstatus.Register(su, tm)
 	networkstatus.Register(su, nw)
 	toolsstatus.Register(su, tl)
 	webstatus.Register(su, w)
-	// /programs answers with the installed programs this feature reports.
-	packagesslash.Register(&sl.Registry, packagesstatus.Register(su, pk))
+	packagesstatus.Register(su, pk)
+	// /programs runs every operation PackageService runs, through the same verbs.
+	packagesslash.Register(&sl.Registry, cfg, pk)
 	skillsstatus.Register(su, sk)
 	memorystatus.Register(su, mh)
 	auxiliarystatus.Register(su, ax)
 	delegationstatus.Register(su, dl)
 	generationstatus.Register(su, gn)
 	approvalsstatus.Register(su, ap)
-	// /secrets answers with the secret stores this feature reports.
-	secretsslash.Register(&sl.Registry, secretsstatus.Register(su, sc))
-	// /browser answers with the browser the host reports.
-	browserslash.Register(&sl.Registry, browserstatus.Register(su, br))
-	// /desktop answers with the state of the agent desktop this feature reports.
-	botdesktopslash.Register(&sl.Registry, botdesktopstatus.Register(su, bd))
-	// /vault answers with the vault state this feature reports.
-	vaultslash.Register(&sl.Registry, vaultstatus.Register(su, va))
-	speechstatus.Register(su, sp)
+	// /secrets answers with the secret stores this feature reports and runs what SecretService does.
+	secretsslash.Register(&sl.Registry, secretsserver.Register(srv, cfg, sc), secretsstatus.Register(su, sc))
+	browserstatus.Register(su, br)
+	botdesktopstatus.Register(su, bd)
+	// /desktop says the state of the agent desktop and runs every verb its usage names with what DesktopService does.
+	botdesktopslash.Register(&sl.Registry, botdesktopserver.Register(srv, cfg, bd))
+	// /vault answers with the vault state this feature reports and runs what VaultService does.
+	vaultslash.Register(&sl.Registry, vaultserver.Register(srv, cfg, va), vaultstatus.Register(su, va))
+	speechstatus.Register(su, sp, vo)
 	extensionsstatus.Register(su, ex)
 	hooksstatus.Register(su, hk)
 	projectsstatus.Register(su, pj)
@@ -1099,11 +1091,10 @@ func (p *Program) wireFacets() {
 	vaultuninstall.Register(un, va)
 	botdesktopuninstall.Register(un)
 	packagesuninstall.Register(un, pk)
-	speechuninstall.Register(un)
 	gatewayuninstall.Register(un)
 	documentuninstall.Register(un)
-	appuninstall.Register(un)
 	backupuninstall.Register(un, bk)
+	sessionsuninstall.Register(un)
 
 	updateslash.Register(sl, updateserver.Register(srv, cfg, up))
 	updatedoctor.Register(dr, up)
@@ -1132,8 +1123,8 @@ func (p *Program) wireFacets() {
 		return p.pr.Awaited()
 	})
 	installserver.Register(srv, daemon, cfg)
-	installslash.Register(sl, daemon, cfg)
-	installsetup.Register(fr, daemon)
+	installslash.Register(sl, srv, daemon, cfg)
+	installsetup.Register(fr, srv, daemon)
 	installstatus.RegisterDaemon(su, daemon)
 	installdoctor.RegisterDaemon(dr, daemon)
 
@@ -1167,15 +1158,14 @@ func (p *Program) wireFacets() {
 	mh.Tooling(&tl.Registry)
 	runnerserver.Register(srv, cfg, rn)
 	runnerslash.Register(sl, cfg, rn, srv, ga, &s.Registry)
-	// /signin-proxy turns the sign-in proxy on and off, and starts its service again when /services stopped it.
-	proxyslash.Register(sl, p.px, rn)
+	// SignInProxyService and /signin-proxy turn the sign-in proxy on and off, and start its service again when /services stopped it.
+	proxyslash.Register(sl, proxyserver.Register(srv, cfg, p.px, rn), p.px)
 	proxystatus.Register(su, p.px)
 	proxydoctor.Register(dr, p.px)
 	serverserver.Register(srv)
 	servermachine.Register(srv)
 	accessserver.Register(srv, cfg, ga)
 	accessslash.Register(sl, cfg, ga, &s.Registry)
-	gatewayserver.Register(srv, cfg, gw)
 	gatewayslash.Register(sl, gw)
 	apiserver.Register(srv, ah)
 	acpserver.Register(srv, eh)
@@ -1203,76 +1193,65 @@ func (p *Program) wireFacets() {
 	terminalbackup.Register(bk)
 	botdesktopbackup.Register(bk)
 	apibackup.Register(bk)
-	appbackup.Register(bk)
+	remotebackup.Register(bk)
 	hooksbackup.Register(bk)
 	generationbackup.Register(bk)
-	statebackup.Register(bk)
 	sessionsbackup.Register(bk, s)
 	speechbackup.Register(bk)
 	backupdoctor.Register(dr, bk)
 	backupstatus.Register(su, bk)
 	backupsecurity.Register(au, bk)
 
-	statecli.Register(c, st)
 	// Profile descriptions are generated by the profile describer helper task with the caller's helper settings.
 	profileserver.Register(srv, pr, profiledescribe.New(pr, &ax.Registry, &pt.Registry, &t.Registry, &cr.Registry))
 	// /profiles answers with what the profiles host reports about the profiles.
 	profileslash.Register(sl, pr, profilesTold)
-	profilecli.Register(c)
-	// The app service lists and edits the styles a profile can wear, including the ones extensions bundle.
-	// The /style command edits styles through the app service's verbs, and the service matches its tips against the slash commands.
-	appslash.Register(&sl.Registry, appserver.Register(srv, cfg, ex, sl))
-	// Register config check dependencies for tool paths and configured-but-disabled chat apps.
-	configserver.Register(srv, cfg, &pt.Registry, credentials.Lifecycle{Providers: &pt.Registry, Credentials: &cr.Registry}, gw, tl)
-	configslash.Register(&sl.Registry)
-	configcli.Register(c)
+	// Register config check dependencies for tool paths and configured-but-disabled chat apps. /settings searches and checks the
+	// settings with the verbs ConfigService answers with.
+	configslash.Register(&sl.Registry, configserver.Register(srv, cfg, &pt.Registry,
+		credentials.Lifecycle{Providers: &pt.Registry, Credentials: &cr.Registry}, gw, tl))
 
 	providers := providerserver.Register(srv, cfg, pt, t, cr, m)
 	ah.Listing(providers)
-	// /providers answers with the providers and accounts this feature reports.
-	providerslash.Register(&sl.Registry, providerstatus.Register(su, providers, pt, cr, m))
+	// /providers answers with the providers and accounts this feature reports, and makes its changes through the provider verbs.
+	providerslash.Register(&sl.Registry, providerstatus.Register(su, providers, pt, cr, m), providerserver.NewVerbs(providers))
 	providerdoctor.Register(dr, providers, pt, cr, m)
+	// Backups keep the key files sign-ins keep for provider accounts.
+	providerbackup.Register(bk)
 	modelsdoctor.Register(dr, m)
 	modelsstatus.Register(su, m)
 	modelsmonitoring.Register(mo, m)
 	// Telling hands the models host where its startup check of retired configured models tells, and Start runs the check.
 	m.Telling(p.ctx, cfg, srv.Notices.Tell)
-	providercli.Register(c)
 
-	// Provide transport registry so session imports drop obsolete provider compaction checkpoints.
-	sessionsserver.Register(srv, cfg, s, pm, &tl.Registry, &t.Registry, tm)
-	sessionscli.Register(c, p.ssc)
-	// Register session launch flags (-r/--resume, -c/--continue, --no-restore-cwd) so launch.Take parses them generically.
-	sessionscli.RegisterLaunch(&p.ln.Registry)
-	// /storage ends with what the sessions host reports about itself.
-	sessionsslash.Register(sl, cfg, s, &tl.Registry, sessionsTold)
+	// Provide transport registry so session imports drop obsolete provider compaction checkpoints. The worktrees host makes the worktree a
+	// new session asks for, and says which worktree of its own a session works in.
+	storage := sessionsserver.Register(srv, cfg, s, pm, &tl.Registry, &t.Registry, tm, p.wt)
+	// The agent starts, branches and deletes sessions for a first message, a run and its slash commands through the session service.
+	s.Serving(storage.Service())
+	// /storage ends with what the sessions host reports about itself, and runs its commands and /search on the session service.
+	sessionsslash.Register(sl, cfg, s, &tl.Registry, sessionsTold, storage)
 	slashserver.Register(srv, cfg, sl)
-	toolsserver.Register(srv, cfg, tl)
+	// The doctor names every slash command, and every name of one, the registry leaves out.
+	slashdoctor.Register(dr, sl)
+	// The tool service reads the files a stored tool result names from the session store and, for a sandbox's own files, the terminal.
+	toolsserver.Register(srv, cfg, tl, s, tm)
 	toolsslash.Register(sl, tl)
-	toolscli.Register(c)
 	promptserver.Register(srv, cfg, pm)
 	promptslash.Register(&sl.Registry, pm)
-	promptcli.Register(c)
 	promptstatus.Register(su, pm)
 	promptmonitoring.Register(mo, pm)
 	terminalserver.Register(srv, cfg, tm)
 	terminalslash.Register(&sl.Registry, tm)
-	terminalcli.Register(c)
 	approvalsserver.Register(srv, ap, cfg, s, tm, &tl.Registry)
-	approvalscli.Register(c)
+	// The self-protection guard refuses an agent command that calls a procedure the server holds to the user's own standing.
+	ap.Routes(srv.Guarding)
 	packagesserver.Register(srv, cfg, pk)
-	packagescli.Register(c)
-	secretsserver.Register(srv, cfg, sc)
-	secretscli.Register(c, scc)
-	vaultserver.Register(srv, cfg, va)
-	vaultcli.Register(c)
-	botdesktopserver.Register(srv, cfg, bd)
-	speechserver.Register(srv, cfg, sp, pr, ap)
+	speechserver.Register(srv, cfg, sp, pr, ap, vo)
+	speechserver.RegisterVoice(srv, cfg, vo)
 	// The gateway answers /voice sent from a chat app, where it manages voice replies and voice rooms.
-	speechslash.Register(&sl.Registry, sp, gw)
-	speechcli.Register(c)
+	speechslash.Register(&sl.Registry, sp, gw, vo)
 	extensionsslash.Register(sl, extensionsserver.Register(srv, cfg, ex, dr, dv))
-	extensionscli.Register(c)
 }
 
 type trajectoriesProfileAdapter struct {

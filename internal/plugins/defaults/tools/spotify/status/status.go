@@ -31,9 +31,9 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	case !found:
 		row.Value, row.Mark = "Not signed in", status.Off
 	case signin.Refused != "":
-		row.Value, row.Mark, row.Notes = "Signed out by Spotify", status.Bad, []string{strs.Full(signin.Refused), "Sign in again in /spotify."}
+		row.Value, row.Mark, row.Notes = "Signed out by Spotify", status.Bad, []string{strs.Full(signin.Refused), "Sign in again with /spotify signin."}
 	case !signin.Usable():
-		row.Value, row.Mark, row.Notes = "Expired", status.Bad, []string{"Sign in again in /spotify."}
+		row.Value, row.Mark, row.Notes = "Expired", status.Bad, []string{"Sign in again with /spotify signin."}
 	default:
 		row.Value, row.Mark = "Signed in as "+strs.Filled(signin.Who(), "an unnamed account"), status.Good
 		if missing := account.Missing(signin); len(missing) > 0 {

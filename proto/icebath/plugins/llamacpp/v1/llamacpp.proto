@@ -2,365 +2,655 @@ syntax = "proto3";
 
 package icebath.plugins.llamacpp.v1;
 
-// Manages local llama.cpp models on the server host: engine ladder, server lifecycle, local model directory, curated catalog, Hugging Face search, local inference server discovery, and background jobs.
+import "icebath/options/v1/options.proto";
+
+// Manages local llama.cpp models on the server's computer: the engine ladder, the server lifecycle, the local models folder, the
+// catalog, Hugging Face search, the discovery of other llama.cpp servers, and background jobs. The /llamacpp slash command runs the
+// same verbs, so a verb does and says the same through either.
 service LocalModelsService {
-  // Returns host hardware info, engine ladder, server state, local models, and background jobs.
-  rpc Overview(OverviewRequest) returns (OverviewResponse);
-  // Returns catalog models annotated with hardware fit estimates and the top recommendation.
-  rpc Catalog(CatalogRequest) returns (CatalogResponse);
-  // Refreshes the model catalog from icebath.app.
-  rpc Refresh(RefreshRequest) returns (ActionResponse);
-  // Searches Hugging Face for GGUF model repositories matching the query.
-  rpc Search(SearchRequest) returns (SearchResponse);
-  // Lists quantizations/builds in a Hugging Face repository with hardware fit estimates and license info.
-  rpc Files(FilesRequest) returns (FilesResponse);
-  // Returns the license declared on a Hugging Face repository model card.
-  rpc License(LicenseRequest) returns (LicenseResponse);
-  // Discovers other local model servers running on this host and their available models.
-  rpc Servers(ServersRequest) returns (ServersResponse);
-  // Registers a discovered local model server as a profile provider.
-  rpc AddServer(AddServerRequest) returns (ActionResponse);
-  // Starts a background job to install the best compatible llama.cpp engine from the backend ladder.
-  rpc Install(InstallRequest) returns (JobResponse);
-  // Starts a background job to download a catalog model or Hugging Face repository build.
-  rpc Download(DownloadRequest) returns (JobResponse);
-  // Sets a model as the default for new sessions, installing the engine, downloading the model, starting the server, and loading it as needed.
-  rpc Use(ModelRequest) returns (JobResponse);
-  // Sets an already-downloaded model as the default for new sessions without starting the server.
-  rpc Choose(ModelRequest) returns (ActionResponse);
-  // Verifies downloaded model files against their expected SHA-256 checksums.
-  rpc Check(ModelRequest) returns (JobResponse);
-  // Loads a model into the local llama.cpp server, starting the server if stopped.
-  rpc Load(ModelRequest) returns (JobResponse);
-  // Unloads a model from the local llama.cpp server.
-  rpc Unload(ModelRequest) returns (ActionResponse);
-  // Unloads and deletes a model from the local models directory.
-  rpc Delete(ModelRequest) returns (ActionResponse);
-  // Starts or stops the local llama.cpp server.
-  rpc Start(StartRequest) returns (JobResponse);
-  rpc Stop(StopRequest) returns (ActionResponse);
-  // Clears failure state so a previously failed backend engine can be retried.
-  rpc Retry(RetryRequest) returns (ActionResponse);
-  // Lists active and recently completed background jobs.
-  rpc Jobs(JobsRequest) returns (JobsResponse);
-  // Pauses a running job, preserving partial download progress.
-  rpc Pause(JobRequest) returns (ActionResponse);
+  // Returns the computer's hardware, the engine ladder, the server state, the local models and the background jobs.
+  rpc Overview(OverviewRequest) returns (OverviewResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Streams what Overview answers at once, then again each time it changes: a job starts, moves, pauses or ends, the server starts or
+  // stops, a model loads, unloads, is used, downloaded or deleted, an engine is installed, fails or is cleared, supervision changes, or
+  // a setting changes. The readings of the computer (free memory, GPU load, battery, free disk) are taken again with each such change
+  // and do not cause one by themselves. A message is sent only when it differs from the one before.
+  rpc WatchOverview(OverviewRequest) returns (stream OverviewResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Returns catalog models annotated with hardware fit estimates and the top recommendation. With no catalog kept yet it fetches the
+  // catalog from Hugging Face first, which can take minutes, and a catalog older than a few hours is refreshed in the background.
+  rpc Catalog(CatalogRequest) returns (CatalogResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Streams what Catalog answers at once, then again each time it changes: the catalog is refreshed, a model is downloaded or deleted,
+  // an engine is installed, fails or is cleared, the server starts or stops, a model's speed is measured, an architecture's needs are
+  // learned, or a setting changes. A message is sent only when it differs from the one before.
+  rpc WatchCatalog(CatalogRequest) returns (stream CatalogResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Refreshes the model catalog from Hugging Face.
+  rpc Refresh(RefreshRequest) returns (ActionResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Searches Hugging Face for GGUF model repositories matching the words.
+  rpc Search(SearchRequest) returns (SearchResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Lists the builds in a Hugging Face repository with hardware fit estimates and the repository's license.
+  rpc Files(FilesRequest) returns (FilesResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Returns the license declared on a Hugging Face repository's model card.
+  rpc License(LicenseRequest) returns (LicenseResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Discovers other llama.cpp servers running on the server's computer, on the default llama-server port and the ports of the
+  // llamacpp.detect_ports setting, and the models they serve.
+  rpc Servers(ServersRequest) returns (ServersResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Adds a llama.cpp server Servers found to the profile as a model provider. A server the profile already has is refused. A request
+  // sent again with the same request_id gets the first answer and does nothing twice.
+  rpc AddServer(AddServerRequest) returns (ActionResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Starts a background job that installs the best compatible llama.cpp engine from the engine ladder, and answers with the job. A
+  // request sent again with the same request_id gets the first answer and does nothing twice.
+  rpc Install(InstallRequest) returns (JobResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Starts a background job that downloads a catalog model or a chosen build of a Hugging Face repository, and answers with the job. A
+  // request sent again with the same request_id gets the first answer and does nothing twice.
+  rpc Download(DownloadRequest) returns (JobResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Starts a background job that makes a model the default for new sessions, installing the engine, downloading the model, starting the
+  // server and loading the model as needed, and answers with the job. A request sent again with the same request_id gets the first
+  // answer and does nothing twice.
+  rpc Use(ModelRequest) returns (JobResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Makes an already downloaded model the default for new sessions without starting the server. A request sent again with the same
+  // request_id gets the first answer and does nothing twice.
+  rpc Choose(ModelRequest) returns (ActionResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Starts a background job that verifies a downloaded model's files against their recorded SHA-256 checksums, and answers with the job.
+  // A request sent again with the same request_id gets the first answer and does nothing twice.
+  rpc Check(ModelRequest) returns (JobResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Starts a background job that loads a model into the local llama.cpp server, starting the server when it is stopped, and answers
+  // with the job. A request sent again with the same request_id gets the first answer and does nothing twice.
+  rpc Load(ModelRequest) returns (JobResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Unloads a model from the local llama.cpp server. A request sent again with the same request_id gets the first answer and does
+  // nothing twice.
+  rpc Unload(ModelRequest) returns (ActionResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Unloads a model and deletes its files from the local models folder. A request sent again with the same request_id gets the first
+  // answer and does nothing twice.
+  rpc Delete(ModelRequest) returns (ActionResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Starts a background job that starts the local llama.cpp server, and answers with the job. A request sent again with the same
+  // request_id gets the first answer and does nothing twice.
+  rpc Start(StartRequest) returns (JobResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Stops the local llama.cpp server.
+  rpc Stop(StopRequest) returns (ActionResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Clears the startup failure of an engine so the next server start tries it again.
+  rpc Retry(RetryRequest) returns (ActionResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Lists active and recently ended background jobs, oldest first.
+  rpc Jobs(JobsRequest) returns (JobsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Streams a job each time it changes, starting with how it is now, until it is done, failed or paused, and then ends. A job this
+  // server does not hold answers NotFound: jobs live in the server's memory, so a restart forgets them.
+  rpc Follow(JobRequest) returns (stream Job) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Streams what Jobs answers at once, then again each time a job starts, moves, pauses or ends. A message is sent only when it differs
+  // from the one before.
+  rpc WatchJobs(JobsRequest) returns (stream JobsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Pauses a running job. A download, use or install job keeps its partial downloads and pauses, and any other job stops. Resume starts
+  // either again. A request sent again with the same request_id gets the first answer and does nothing twice.
+  rpc Pause(PauseRequest) returns (ActionResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Starts a paused or failed job again under the same ID and answers with it: a download fetches the build it was given, a use job
+  // prepares its model, and an install, check, load or serve job does its work again. Job.resumable says which jobs it takes. A request
+  // sent again with the same request_id gets the first answer and does nothing twice.
+  rpc Resume(ResumeRequest) returns (JobResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
 }
 
+// Asks for the overview of local models.
 message OverviewRequest {
+  // Profile the answer is about. Empty: the calling window's profile.
   string profile = 1;
 }
 
-// Host GPU device details.
+// A GPU of the server's computer.
 message Gpu {
+  // Name the driver reports.
   string name = 1;
+  // Maker of the GPU, such as nvidia, amd, intel, apple or qualcomm.
   string vendor = 2;
-  // Total and free dedicated VRAM in bytes (0 for unified/shared memory GPUs).
+  // Dedicated memory in bytes, 0 for a GPU that shares system memory.
   int64 memory = 3;
+  // Free dedicated memory in bytes, 0 when unknown.
   int64 free = 4;
+  // The GPU shares system memory instead of having its own.
   bool shared = 5;
+  // Driver name and version as shown to a person, or empty when unknown.
   string driver = 6;
-  // Installed CUDA driver version, or empty if unavailable.
+  // CUDA version the installed driver supports, or empty when unavailable.
   string cuda = 7;
-  // GPU utilization percentage (0-100), or -1 if unknown.
+  // GPU utilization percentage from 0 to 100, or -1 when unknown.
   int32 busy = 8;
 }
 
+// The battery of the server's computer.
 message Battery {
-  // True if the host has a battery.
+  // The computer has a battery.
   bool present = 1;
+  // Charge in percent.
   int32 percent = 2;
-  // True if currently running on battery power.
+  // The computer runs on battery power.
   bool draining = 3;
 }
 
-// Candidate backend engine entry on this host's priority ladder (best first).
+// A candidate engine on this computer's engine ladder, best first.
 message Rung {
+  // Engine name, the value of the llamacpp.backend setting that selects it.
   string backend = 1;
+  // Engine name shown to a person.
   string title = 2;
+  // What the engine runs models on.
   string about = 3;
-  // Explanation for ranking position or exclusion.
+  // Why the engine is at this place on the ladder, or why it is left out.
   string why = 4;
+  // The engine cannot run on this computer.
   bool out = 5;
-  // Installed build version, or empty if not installed.
+  // Installed build version, or empty when the engine is not installed.
   string installed = 6;
-  // Last startup failure reason, or empty if healthy.
+  // Why the engine last failed to start, or empty when it has not failed.
   string failed = 7;
+  // Package that installs this engine, as PackagesService names it, so a client installs, updates, pins or removes the engine through
+  // PackagesService. Empty for an engine name no package installs.
+  string package = 8;
 }
 
+// The local llama.cpp server icebath runs.
 message Server {
+  // The server process runs.
   bool running = 1;
+  // Process ID of the server.
   int32 pid = 2;
+  // Loopback port the server listens on.
   int32 port = 3;
+  // Engine the server runs on.
   string backend = 4;
+  // Build version of that engine.
   string version = 5;
+  // Unix seconds when the server started.
   int64 since_unix = 6;
-  // Maximum concurrent models loaded in memory.
+  // Most models the server keeps in memory at once.
   int32 most = 7;
-  // Local API base URL (authenticated with its own dedicated key).
+  // Local API base URL, which takes the server's own key.
   string address = 8;
-  // Unplanned restart count in the last 24 hours.
+  // Unplanned restarts in the last 24 hours.
   int32 restarts = 9;
+  // Path of the server's log file.
   string log = 10;
 }
 
-// Model currently loaded or loading in the llama.cpp server.
+// A model in the memory of the local llama.cpp server, or loading into it.
 message Loaded {
+  // Model ID.
   string id = 1;
-  // Server status string (such as loaded or loading).
+  // Server status of the model: loaded or loading.
   string status = 2;
-  // Preset context window, granted context window, and adjustment reason.
+  // Context window the preset plans for the model.
   int32 window = 3;
+  // Context window the server granted, 0 while unknown.
   int32 granted = 4;
+  // Why the preset chose that window.
   string reason = 5;
-  // Memory usage in bytes.
+  // Estimated memory use in bytes.
   int64 memory = 6;
-  // True if weights spill into system RAM, along with GPU-offloaded layer count and total layers.
+  // The weights spill from GPU memory into system memory, which runs slower.
   bool spilled = 7;
+  // Layers that run on the GPU.
   int32 layers = 8;
+  // Layers of the model in all.
   int32 of = 9;
-  // Current loading stage and completion percentage.
+  // Current loading stage while the model loads.
   string stage = 10;
+  // Loading progress in percent while the model loads.
   int32 percent = 11;
+  // Unix seconds of the last request to the model, 0 when none was seen.
   int64 used_unix = 12;
 }
 
-// Downloaded model in the local models directory.
+// A downloaded model in the local models folder.
 message Model {
+  // Model ID, what ModelRequest.model takes.
   string id = 1;
+  // Path of the model's first file.
   string path = 2;
+  // Size on disk in bytes across all its files.
   int64 size = 3;
+  // Name the model's header gives.
   string name = 4;
+  // Model architecture the header gives.
   string architecture = 5;
+  // Quantization of the weights.
   string quant = 6;
-  // Trained context length and maximum usable context window on this host.
+  // Context length the model was trained for.
   int64 trained = 7;
+  // Largest context window the model reaches on this computer, 0 when it does not fit.
   int32 reach = 8;
+  // The model calls tools.
   bool tools = 9;
+  // The model reasons before it answers.
   bool thinks = 10;
+  // The model reads images.
   bool sees = 11;
-  // Reason the model cannot be loaded, or empty if loadable.
+  // Why the model cannot be loaded, or empty when it can.
   string problem = 12;
-  // Matching catalog entry ID, or empty for non-catalog models.
+  // Hugging Face repository the model was downloaded from, or empty for a model icebath did not download.
   string entry = 13;
 }
 
+// A background job of the local models feature.
 message Job {
+  // Job ID, what JobRequest.id takes.
   string id = 1;
-  // Job type: install, download, use, check, load, or serve.
+  // What the job does: install, download, use, check, load or serve.
   string kind = 2;
+  // What the job works on, as shown to a person.
   string title = 3;
+  // Model ID or Hugging Face repository the job works on, empty for an install or serve job.
   string model = 4;
+  // Current step of the job.
   string phase = 5;
+  // More about the current step, or the outcome once the job ends.
   string detail = 6;
+  // Bytes or units done so far.
   int64 done = 7;
+  // Bytes or units in all, 0 when unknown.
   int64 total = 8;
-  // Transfer rate in bytes/sec and estimated seconds remaining (0 if unknown).
+  // Transfer rate in bytes per second, 0 when unknown.
   double rate = 9;
+  // Estimated seconds remaining, 0 when unknown.
   int64 left_seconds = 10;
-  // Job state: running, paused, done, or failed.
+  // Job state: running, paused, done or failed.
   string state = 11;
+  // Why the job failed, or empty.
   string error = 12;
+  // Unix seconds when the job started.
   int64 started_unix = 13;
+  // Unix seconds when the job ended, 0 while it runs.
   int64 ended_unix = 14;
+  // Pause takes the job and keeps its partial downloads.
   bool pausable = 15;
+  // Resume takes the job: it paused, or it failed or stopped and can run again.
+  bool resumable = 16;
 }
 
+// The overview of local models.
 message OverviewResponse {
+  // GPUs of the server's computer, discrete first.
   repeated Gpu gpus = 1;
+  // System memory in bytes.
   int64 memory_total = 2;
+  // Available system memory in bytes.
   int64 memory_available = 3;
+  // Battery of the server's computer.
   Battery battery = 4;
-  // CPU instruction set extensions available to inference engines.
+  // CPU instruction set extensions available to engines.
   repeated string cpu = 5;
-  // GPU VRAM and system RAM allocation budgets in bytes, and whether memory is unified.
+  // GPU memory models may use, in bytes.
   int64 budget_gpu = 6;
+  // System memory models may use, in bytes.
   int64 budget_ram = 7;
+  // The GPU and the CPU share one memory, so budget_gpu covers both.
   bool unified = 8;
-  // Configured backend engine selection, or "auto" for automatic selection.
+  // Value of the llamacpp.backend setting: an engine name, or auto for automatic selection.
   string choice = 9;
+  // Engine ladder of this computer, best first.
   repeated Rung ladder = 10;
-  // Active backend engine and installed version, or empty if none installed.
+  // Engine new servers start on, or empty when none is installed.
   string engine = 11;
+  // Installed build version of that engine.
   string engine_version = 12;
+  // The local llama.cpp server.
   Server server = 13;
+  // Models in the server's memory or loading into it.
   repeated Loaded loaded = 14;
+  // Downloaded models.
   repeated Model models = 15;
+  // Local models folder.
   string folder = 16;
+  // Bytes the local models folder holds.
   int64 folder_size = 17;
-  // Free disk space in bytes on the models directory volume.
+  // Free disk space in bytes on the volume of the local models folder.
   int64 free = 18;
-  // True if the server starts automatically when a session requests a local model.
+  // The server starts by itself when a session uses a local model.
   bool enabled = 19;
-  // Default model ID for new sessions when configured to use a local model.
+  // Default model ID for new sessions when the profile's default provider is icebath's own llama.cpp server, else empty.
   string primary = 20;
+  // Active and recently ended background jobs, oldest first.
   repeated Job jobs = 21;
-  // Server supervisor health issue, or empty if healthy.
+  // Why the server's supervision is unhealthy, or empty when it is healthy.
   string unready = 22;
 }
 
+// Asks for the catalog.
 message CatalogRequest {
+  // Profile the answer is about. Empty: the calling window's profile.
   string profile = 1;
 }
 
-// Catalog model paired with hardware fit estimates for this host.
+// A catalog model with the fit of its best build on this computer.
 message Fit {
+  // Catalog entry ID, the model's Hugging Face repository, what DownloadRequest.entry and ModelRequest.model take.
   string id = 1;
+  // Model name shown to a person.
   string name = 2;
-  // Summary of intended use cases.
+  // Downloads, likes and license of the model on Hugging Face, in a sentence.
   string description = 3;
+  // Hugging Face repository of the model.
   string repo = 4;
-  // Best-fitting quantization (or smallest available) and download size in bytes.
+  // Quantization of the best fitting build, or of the smallest when none fits.
   string quant = 5;
+  // Download size of that build in bytes, with its image projector.
   int64 size = 6;
+  // The build fits the memory of this computer.
   bool fits = 7;
+  // The build spills from GPU memory into system memory, which runs slower.
   bool spilled = 8;
+  // Context window the build starts at on this computer.
   int32 window = 9;
-  // Estimated generation speed in tokens/sec, or 0 if unknown.
+  // Estimated or measured generation speed in tokens per second, 0 when unknown.
   double speed = 10;
-  // Single-sentence summary of expected context window and performance, or why it does not fit.
+  // Expected context window and performance in a sentence, or why the model does not fit.
   string why = 11;
+  // The model is the one recommended for this computer.
   bool recommended = 12;
+  // Why the model is recommended, or empty.
   string reason = 13;
-  // Local model ID if already downloaded, or empty otherwise.
+  // Local model ID when the model is downloaded, or empty.
   string downloaded = 14;
-  // Minimum required engine build if newer than the installed engine.
+  // Oldest engine build the model's architecture needs when it is newer than the installed engine, or empty.
   string needs = 15;
+  // The model reads images.
   bool sees = 16;
-  int32 quality = 17;
+  reserved 17;
+  reserved "quality";
 }
 
+// The catalog.
 message CatalogResponse {
+  // Catalog models, most downloaded first.
   repeated Fit fits = 1;
 }
 
+// Asks to refresh the catalog.
 message RefreshRequest {
+  // Profile whose settings and Hugging Face token the refresh uses. Empty: the calling window's profile.
   string profile = 1;
 }
 
+// Asks to search Hugging Face.
 message SearchRequest {
+  // Profile whose Hugging Face token the search uses. Empty: the calling window's profile.
   string profile = 1;
+  // Words to search for.
   string words = 2;
 }
 
+// A Hugging Face repository with GGUF model files.
 message Repo {
+  // Repository ID, such as vendor/model-a-GGUF.
   string id = 1;
+  // Downloads on Hugging Face.
   int64 downloads = 2;
+  // Likes on Hugging Face.
   int64 likes = 3;
+  // Unix seconds of the last change, 0 when unknown.
   int64 updated_unix = 4;
-  // True if downloading requires accepting license terms on Hugging Face.
+  // Downloading needs the repository's license terms accepted on Hugging Face.
   bool gated = 5;
 }
 
+// Repositories found on Hugging Face.
 message SearchResponse {
+  // Repositories matching the words, most downloaded first.
   repeated Repo repos = 1;
 }
 
+// Asks for the builds of a Hugging Face repository.
 message FilesRequest {
+  // Profile whose settings and Hugging Face token the listing uses. Empty: the calling window's profile.
   string profile = 1;
+  // Hugging Face repository.
   string repo = 2;
 }
 
-// Quantized model build within a repository, grouping split shard files together.
+// A quantized build of a model in a repository, its split files grouped together.
 message Build {
+  // Quantization of the build.
   string quant = 1;
+  // Repository paths of the build's files, what DownloadRequest.paths takes.
   repeated string paths = 2;
+  // Download size in bytes.
   int64 size = 3;
+  // How the build fits the memory of this computer, in words.
   string fit = 4;
+  // The build fits the memory of this computer.
   bool fits = 5;
 }
 
+// The builds of a Hugging Face repository.
 message FilesResponse {
+  // Runnable builds of the repository.
   repeated Build builds = 1;
-  // Repository license from the model card, or empty if unspecified.
+  // License from the repository's model card, or empty when it names none.
   string license = 2;
 }
 
+// Asks for the license of a Hugging Face repository.
 message LicenseRequest {
+  // Profile whose Hugging Face token the request uses. Empty: the calling window's profile.
   string profile = 1;
+  // Hugging Face repository.
   string repo = 2;
 }
 
+// The license of a Hugging Face repository.
 message LicenseResponse {
-  // License identifier from the model card, or empty if unspecified or unreachable.
+  // License identifier from the model card, or empty when the card names none or cannot be read.
   string license = 1;
 }
 
+// Asks for the other llama.cpp servers.
 message ServersRequest {
+  // Profile whose providers the answer matches the servers against. Empty: the calling window's profile.
   string profile = 1;
 }
 
-// External local inference server detected on this host.
+// Another llama.cpp server on the server's computer, one icebath does not run.
 message Other {
-  // Server type: llama.cpp, LM Studio, Ollama, or vLLM.
+  // Server type, llama.cpp.
   string kind = 1;
+  // Base URL of the server.
   string address = 2;
+  // Port the server listens on.
   int32 port = 3;
+  // Models the server serves.
   repeated string models = 4;
+  // Models the server holds in memory.
   repeated string loaded = 5;
-  // True if authentication is required, preventing unauthenticated model listing.
+  // The server needs an API key, so its models cannot be listed.
   bool keyed = 6;
-  // Configured profile provider name at this address, or empty if unregistered.
+  // Provider of the profile at this address, or empty when the profile has none.
   string provider = 7;
 }
 
+// The other llama.cpp servers.
 message ServersResponse {
+  // Servers found.
   repeated Other servers = 1;
 }
 
+// Asks to add a discovered server as a model provider.
 message AddServerRequest {
+  // Profile the provider is added to. Empty: the calling window's profile.
   string profile = 1;
+  // Port of a server Servers found.
   int32 port = 2;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 3;
 }
 
+// Asks to install an engine.
 message InstallRequest {
+  // Profile whose settings the install uses. Empty: the calling window's profile.
   string profile = 1;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 2;
 }
 
+// Asks to download a model.
 message DownloadRequest {
+  // Profile whose settings and Hugging Face token the download uses. Empty: the calling window's profile.
   string profile = 1;
-  // Catalog entry ID, or Hugging Face repository with file paths.
+  // Catalog entry ID, used when repo is empty.
   string entry = 2;
+  // Hugging Face repository.
   string repo = 3;
+  // Repository paths of the build to download, as Build.paths gives them. Empty: the build that fits this computer best.
   repeated string paths = 4;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 5;
 }
 
+// Names a local model, or a Hugging Face repository for Use.
 message ModelRequest {
+  // Profile the request acts on. Empty: the calling window's profile.
   string profile = 1;
+  // Local model ID. Use also takes a Hugging Face repository or catalog entry ID, which it downloads first.
   string model = 2;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 3;
 }
 
+// Asks to start the server.
 message StartRequest {
+  // Profile whose settings the server starts with. Empty: the calling window's profile.
   string profile = 1;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 2;
 }
 
+// Asks to stop the server.
 message StopRequest {
+  // Profile the request comes from. Empty: the calling window's profile.
   string profile = 1;
 }
 
+// Asks to try an engine again.
 message RetryRequest {
+  // Profile the request comes from. Empty: the calling window's profile.
   string profile = 1;
+  // Engine name, as Rung.backend gives it.
   string backend = 2;
 }
 
+// Asks for the background jobs.
 message JobsRequest {
+  // Profile the request comes from. Empty: the calling window's profile.
   string profile = 1;
 }
 
+// The background jobs.
 message JobsResponse {
+  // Active and recently ended jobs, oldest first.
   repeated Job jobs = 1;
 }
 
+// Names a background job.
 message JobRequest {
+  // Profile the request comes from. Empty: the calling window's profile.
   string profile = 1;
+  // Job ID.
   string id = 2;
 }
 
+// Asks to pause a running background job.
+message PauseRequest {
+  // Profile the request comes from. Empty: the calling window's profile.
+  string profile = 1;
+  // Job ID.
+  string id = 2;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 3;
+}
+
+// Asks to start a paused or failed background job again.
+message ResumeRequest {
+  // Profile the request comes from, whose settings the resumed job runs with. Empty: the calling window's profile.
+  string profile = 1;
+  // Job ID.
+  string id = 2;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 3;
+}
+
+// A background job a call started or changed.
 message JobResponse {
+  // The job as it is once the call returns.
   Job job = 1;
 }
 
-// Single-sentence summary of the completed action.
+// The outcome of an action.
 message ActionResponse {
+  // What the action did, in a sentence.
   string said = 1;
 }

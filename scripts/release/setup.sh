@@ -175,7 +175,7 @@ if [ -n "${COSIGN_PRIVATE_KEY:-}" ]; then
 fi
 [ -z "$release_pub" ] || trust "$release_pub"
 
-# OpenPGP key for RPM packages and apt/rpm repositories; public keys exported to site/public/keys/
+# OpenPGP key for RPM packages and apt/rpm repositories, with its public keys exported to site/public/keys/
 export GNUPGHOME=$work/gnupg
 mkdir -m 700 "$GNUPGHOME"
 if [ -z "${REPO_GPG_KEY:-}" ]; then
@@ -282,7 +282,7 @@ ensure_repo scoop-bucket "Scoop bucket for icebath"
 ensure_deploy_key homebrew-tap HOMEBREW_TAP_KEY
 ensure_deploy_key scoop-bucket SCOOP_BUCKET_KEY
 
-# AUR requires manual public key upload; verify SSH auth (use isolated known_hosts during dry run)
+# AUR needs its public key uploaded by hand, so only SSH auth is verified here (with isolated known_hosts during a dry run)
 ssh_key AUR_KEY
 if [ -z "$pub" ]; then
   left+=("add the generated AUR_KEY public key to https://aur.archlinux.org (My Account -> SSH Public Key)")
@@ -321,7 +321,7 @@ if fork termux/termux-packages && [ -n "$termux_token" ] && ! can_push "$termux_
   left+=("grant WINGET_TOKEN push access to $owner/termux-packages (fork of termux/termux-packages; classic token with public_repo scope)")
 fi
 
-# Verify Cloudflare API token (user-level or account-level); pass header via stdin to avoid process-arg exposure
+# Verify the Cloudflare API token (user-level or account-level), passing the header on stdin so no process argument shows it
 verify_cloudflare() {
   printf 'Authorization: Bearer %s\n' "$CLOUDFLARE_API_TOKEN" | curl -fsS --max-time 30 -H @- "$1" 2> /dev/null |
     jq -r '.result.status // empty' 2> /dev/null || true
@@ -351,7 +351,7 @@ for name in "${required[@]}" "${optional[@]}"; do
   elif [[ " ${required[*]} " == *" $name "* ]]; then
     case "$name" in
       WINGET_TOKEN) left+=("add WINGET_TOKEN to .env: classic GitHub token for $owner with public_repo scope (for microsoft/winget-pkgs PRs)") ;;
-      PYPI_API_TOKEN) left+=("add PYPI_API_TOKEN to .env: PyPI API token from https://pypi.org/manage/account/token/ (for icebath-cli)") ;;
+      PYPI_API_TOKEN) left+=("add PYPI_API_TOKEN to .env: PyPI API token from https://pypi.org/manage/account/token/ (for icebath-server)") ;;
       CHOCOLATEY_API_KEY) left+=("add CHOCOLATEY_API_KEY to .env: API key from https://community.chocolatey.org/account") ;;
       CLOUDFLARE_API_TOKEN) left+=("add CLOUDFLARE_API_TOKEN to .env: Cloudflare API token with Workers edit permissions (for icebath.app)") ;;
       *) left+=("add $name to .env") ;;
@@ -366,7 +366,7 @@ for image in icebath icebath-sandbox; do
       left+=("set ghcr.io/$owner/$image visibility to public: https://github.com/users/$owner/packages/container/$image/settings -> Danger Zone -> Change visibility")
     fi
   elif grep -qF 'HTTP 404' "$work/gh.err"; then
-    echo "setup: ghcr.io/$owner/$image will be created private on first release; make it public in package settings afterward" >&2
+    echo "setup: ghcr.io/$owner/$image will be created private on the first release. Make it public in its package settings afterward." >&2
   else
     left+=("grant gh read:packages scope to verify ghcr.io/$owner/$image visibility: gh auth refresh -h github.com -s read:packages")
   fi
@@ -385,7 +385,7 @@ if [ ${#left[@]} -gt 0 ]; then
   printf '  %s\n' "${left[@]}" >&2
 fi
 if $dry; then
-  echo "setup: dry run complete; no changes were made"
+  echo "setup: dry run complete, and nothing was changed."
   exit 0
 fi
 [ ${#left[@]} -eq 0 ] || exit 1

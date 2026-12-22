@@ -3,7 +3,10 @@ package server
 import (
 	"cmp"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
+	"io"
 	"io/fs"
 	"maps"
 	"os"
@@ -28,6 +31,38 @@ type service struct {
 	host      *server.Server
 	profiles  *profile.Profiles
 	describer *describe.Describer
+	// Answers of the requests that carried a request ID, for the same request sent again
+	created   server.Receipts[*profilev1.CreateResponse]
+	deleted   server.Receipts[*profilev1.DeleteResponse]
+	renamed   server.Receipts[*profilev1.RenameResponse]
+	uploaded  server.Receipts[*profilev1.UploadResponse]
+	imported  server.Receipts[*profilev1.ImportResponse]
+	installed server.Receipts[*profilev1.InstallResponse]
+	updated   server.Receipts[*profilev1.UpdateResponse]
+	described server.Receipts[*profilev1.DescribeResponse]
+	collapsed server.Receipts[*profilev1.CollapsePasteResponse]
+	aliased   server.Receipts[*profilev1.AliasResponse]
+	settled   server.Receipts[*profilev1.SettleResponse]
+	marked    server.Receipts[*profilev1.ElsewhereResponse]
+}
+
+// requested is the scope a request ID is kept under: the profile the calling window names and everything the request says, so the same
+// ID sent with another request is another request. The window's own name is used because these calls create, rename and delete the
+// profiles a name resolves to.
+func requested(ctx context.Context, request proto.Message) string {
+	// A request a handler was given decoded from the wire marshals again without fail.
+	data, _ := proto.MarshalOptions{Deterministic: true}.Marshal(request)
+	sum := sha256.Sum256(data)
+	return server.Window(ctx) + "\x00" + hex.EncodeToString(sum[:])
+}
+
+// lasting returns ctx detached from its cancellation when the request carries a request ID, so a request whose caller went away finishes
+// the work it began and leaves the answer a request sent again with the same ID gets.
+func lasting(ctx context.Context, id string) context.Context {
+	if id == "" {
+		return ctx
+	}
+	return context.WithoutCancel(ctx)
 }
 
 func Register(host *server.Server, p *profile.Profiles, describer *describe.Describer) {
@@ -54,10 +89,11 @@ func (s *service) Busy(ctx context.Context) server.Work {
 }
 
 // Guards admits a ticket-authenticated connection to these writes only with the matching grant: creating, importing or installing a
-// profile, or renaming and deleting the profile that the registry grant binds.
+// profile, uploading the archive an import or an install takes, or renaming and deleting the profile that the registry grant binds.
 func (s *service) Guards() map[string]string {
 	return map[string]string{
 		profilev1connect.ProfileServiceCreateProcedure:  "profiles:create",
+		profilev1connect.ProfileServiceUploadProcedure:  "profiles:create",
 		profilev1connect.ProfileServiceImportProcedure:  "profiles:create",
 		profilev1connect.ProfileServiceInstallProcedure: "profiles:create",
 		profilev1connect.ProfileServiceRenameProcedure:  "profiles:registry",
@@ -123,9 +159,9 @@ func message(info profile.Info, active string, windows map[string]int) *profilev
 		Distribution: info.Distribution, DistributionVersion: info.DistributionVersion, DistributionSource: info.DistributionSource,
 		DisplayName: info.DisplayName, BotTitle: info.BotTitle,
 		PreviousNames: info.PreviousNames, Bundled: info.Bundled, SyncImports: info.SyncImports, Windows: int32(windows[info.Name]),
-		Unusable: info.Unusable, Description: info.Description, DescriptionAuto: info.Generated, HasAvatar: info.HasAvatar,
+		Unusable: info.Unusable, Description: info.Description, DescriptionAuto: info.Generated,
 		Elsewhere: info.Away, Alias: info.Alias, AliasPath: info.AliasPath, Served: info.Served, Unsettled: info.Unsettled,
-		UiMeta: info.UI, UiMetaRevisions: info.Revisions, Shared: info.Shared}
+		Shared: info.Shared}
 }
 
 func (s *service) show(ctx context.Context, name, active string) (*profilev1.Profile, error) {
@@ -208,32 +244,36 @@ func (s *service) Create(ctx context.Context, request *profilev1.CreateRequest) 
 	}
 	// New profiles or clones without an explicit source default to the requesting window's active profile.
 	active := s.active(ctx)
-	made, err := s.profiles.Create(profile.Request{Name: request.GetName(), Clone: request.GetClone(), From: request.GetFrom(), All: request.GetAll(),
-		Channels: request.GetChannels(), SyncImports: request.GetSyncImports(), NoSkills: request.GetNoSkills(),
-		Soul: request.GetSoul(), NoCredentials: request.GetNoCredentials(), Isolated: request.GetIsolated(), Model: request.GetModel(),
-		Provider: request.GetProvider(), Launch: active, Description: request.GetDescription()})
-	if err != nil {
-		return nil, refusal(err)
-	}
-	shown, err := s.show(ctx, made.Name, active)
-	if err != nil {
-		return nil, err
-	}
-	return &profilev1.CreateResponse{Profile: shown, Path: made.Path, Source: made.Source, Launch: made.Launch, Seeded: made.Seeded, Notes: made.Notes,
-		Warnings: made.Warnings, Keys: made.Keys}, nil
+	return s.created.Once(ctx, requested(ctx, request), request.GetRequestId(), func() (*profilev1.CreateResponse, error) {
+		made, err := s.profiles.Create(profile.Request{Name: request.GetName(), Clone: request.GetClone(), From: request.GetFrom(), All: request.GetAll(),
+			Channels: request.GetChannels(), SyncImports: request.GetSyncImports(), NoSkills: request.GetNoSkills(),
+			Soul: request.GetSoul(), NoCredentials: request.GetNoCredentials(), Isolated: request.GetIsolated(), Model: request.GetModel(),
+			Provider: request.GetProvider(), Launch: active, Description: request.GetDescription()})
+		if err != nil {
+			return nil, refusal(err)
+		}
+		shown, err := s.show(ctx, made.Name, active)
+		if err != nil {
+			return nil, err
+		}
+		return &profilev1.CreateResponse{Profile: shown, Path: made.Path, Source: made.Source, Launch: made.Launch, Seeded: made.Seeded, Notes: made.Notes,
+			Warnings: made.Warnings, Keys: made.Keys, Extensions: made.Extensions, ImportSync: made.ImportSync}, nil
+	})
 }
 
-// Delete removes a profile, moving any other open terminals on it to the default profile once confirmed.
+// Delete removes a profile, moving any other windows that hold it to the default profile once confirmed.
 func (s *service) Delete(ctx context.Context, request *profilev1.DeleteRequest) (*profilev1.DeleteResponse, error) {
 	// A registry grant deletes exactly the profile it was minted for.
 	if err := reach(ctx, request.GetName()); err != nil {
 		return nil, err
 	}
-	done, err := s.profiles.Delete(request.GetName(), profile.Asking{Window: server.WindowID(ctx), Others: request.GetOthers()})
-	if err != nil {
-		return nil, refusal(err)
-	}
-	return &profilev1.DeleteResponse{Path: done.Path, Done: done.Done, Failed: done.Failed, Failure: done.Failure, Windows: int32(done.Windows)}, nil
+	return s.deleted.Once(ctx, requested(ctx, request), request.GetRequestId(), func() (*profilev1.DeleteResponse, error) {
+		done, err := s.profiles.Delete(request.GetName(), profile.Asking{Window: server.WindowID(ctx), Others: request.GetOthers()})
+		if err != nil {
+			return nil, refusal(err)
+		}
+		return &profilev1.DeleteResponse{Path: done.Path, Done: done.Done, Failed: done.Failed, Failure: done.Failure, Windows: int32(done.Windows)}, nil
+	})
 }
 
 // Switch verifies that the target profile is usable and returns its status without mutating server state.
@@ -271,22 +311,30 @@ func (s *service) SetOpening(ctx context.Context, request *profilev1.SetOpeningR
 	return &profilev1.SetOpeningResponse{Profile: shown}, nil
 }
 
-// Rename renames a profile and updates other open terminals on it once confirmed.
+// Rename renames a profile and moves other windows that hold it to the new name once confirmed.
 func (s *service) Rename(ctx context.Context, request *profilev1.RenameRequest) (*profilev1.RenameResponse, error) {
 	// The profile renamed must be the grant's; the new name is a new profile.
 	if err := reach(ctx, request.GetOld()); err != nil {
 		return nil, err
 	}
-	done, err := s.profiles.Rename(request.GetOld(), request.GetNew(), profile.Asking{Window: server.WindowID(ctx), Others: request.GetOthers()})
-	if err != nil {
-		return nil, refusal(err)
-	}
-	return &profilev1.RenameResponse{Path: done.Path, Name: done.Name, Done: done.Done, Failed: done.Failed, Windows: int32(done.Windows)}, nil
+	return s.renamed.Once(ctx, requested(ctx, request), request.GetRequestId(), func() (*profilev1.RenameResponse, error) {
+		done, err := s.profiles.Rename(request.GetOld(), request.GetNew(), profile.Asking{Window: server.WindowID(ctx), Others: request.GetOthers()})
+		if err != nil {
+			return nil, refusal(err)
+		}
+		return &profilev1.RenameResponse{Path: done.Path, Name: done.Name, Done: done.Done, Failed: done.Failed, Windows: int32(done.Windows)}, nil
+	})
 }
 
-// Attend tracks an open window on its profile and streams rename or deletion events until the stream closes.
+// Attend tracks an open window on its profile and streams rename or deletion events until the stream closes. A window that comes back
+// for a profile renamed while it was away is held on the new name, and the first message tells it the rename, so opening the stream
+// again after a break or a move is all it needs to know the name it holds.
 func (s *service) Attend(ctx context.Context, request *profilev1.AttendRequest, stream profilev1connect.ProfileServiceAttendServerStream) error {
-	attendance, err := s.profiles.Attend(server.WindowID(ctx), s.named(ctx, request.GetProfile()))
+	name, renamed := s.named(ctx, request.GetProfile()), ""
+	if now := s.profiles.RenamedTo(name); now != "" && server.Reaches(ctx, now) {
+		name, renamed = now, now
+	}
+	attendance, err := s.profiles.Attend(server.WindowID(ctx), name)
 	if err != nil {
 		return refusal(err)
 	}
@@ -295,6 +343,11 @@ func (s *service) Attend(ctx context.Context, request *profilev1.AttendRequest, 
 	// Signal to the client that window attendance is now active.
 	if err := stream.SendHeaders(); err != nil {
 		return err
+	}
+	if renamed != "" {
+		if err := stream.Send(&profilev1.AttendResponse{Change: &profilev1.AttendResponse_Renamed{Renamed: renamed}}); err != nil {
+			return err
+		}
 	}
 	for {
 		select {
@@ -315,30 +368,175 @@ func (s *service) Attend(ctx context.Context, request *profilev1.AttendRequest, 
 	}
 }
 
-func (s *service) Export(ctx context.Context, request *profilev1.ExportRequest) (*profilev1.ExportResponse, error) {
+// exportChunk is the most archive bytes one ExportResponse carries.
+const exportChunk = 1 << 20
+
+// Export streams the archive of a profile: a first message with the profile and the suggested file name, the archive's bytes in order,
+// and a last message with its size and SHA-256, which marks it complete.
+func (s *service) Export(ctx context.Context, request *profilev1.ExportRequest, stream profilev1connect.ProfileServiceExportServerStream) error {
 	name := s.named(ctx, request.GetName())
 	if err := reach(ctx, name); err != nil {
-		return nil, err
+		return err
 	}
-	data, file, err := s.profiles.Export(name)
+	exported, err := s.profiles.Exporting(name)
 	if err != nil {
-		return nil, refusal(err)
+		return refusal(err)
 	}
-	canon, _ := profile.Canon(name)
-	return &profilev1.ExportResponse{Archive: data, FileName: file, Name: canon}, nil
+	if err := stream.Send(&profilev1.ExportResponse{Name: exported.Name, FileName: exported.File}); err != nil {
+		return err
+	}
+	out := &chunked{send: func(chunk []byte) error { return stream.Send(&profilev1.ExportResponse{Chunk: chunk}) }}
+	digest := sha256.New()
+	if err := exported.Write(io.MultiWriter(out, digest)); err != nil {
+		return refusal(err)
+	}
+	if err := out.flush(); err != nil {
+		return err
+	}
+	return stream.Send(&profilev1.ExportResponse{Size: out.size, Sha256: hex.EncodeToString(digest.Sum(nil))})
 }
 
+// chunked gathers the bytes written to it into pieces of exportChunk bytes and sends each piece once it is whole.
+type chunked struct {
+	send func([]byte) error
+	held []byte
+	// Bytes written so far
+	size int64
+}
+
+func (c *chunked) Write(b []byte) (int, error) {
+	for rest := b; len(rest) > 0; {
+		take := min(exportChunk-len(c.held), len(rest))
+		c.held = append(c.held, rest[:take]...)
+		rest = rest[take:]
+		if len(c.held) == exportChunk {
+			if err := c.flush(); err != nil {
+				return len(b) - len(rest), err
+			}
+		}
+	}
+	c.size += int64(len(b))
+	return len(b), nil
+}
+
+// flush sends the piece gathered so far, if any. The next piece starts in a new slice, so a sent message keeps its bytes.
+func (c *chunked) flush() error {
+	if len(c.held) == 0 {
+		return nil
+	}
+	held := c.held
+	c.held = nil
+	return c.send(held)
+}
+
+// Upload stores an archive a client sends in parts for a later Import, Plan or Install, which name it by the ID the answer gives. The
+// request ID of the first part names the whole upload.
+func (s *service) Upload(ctx context.Context, stream profilev1connect.ProfileServiceUploadServerStream) (*profilev1.UploadResponse, error) {
+	first, err := stream.Receive()
+	if err != nil && !errors.Is(err, io.EOF) {
+		return nil, refusal(err)
+	}
+	ended := err != nil
+	ran := false
+	answer, err := s.uploaded.Once(ctx, server.Window(ctx), first.GetRequestId(), func() (*profilev1.UploadResponse, error) {
+		ran = true
+		stored, err := s.profiles.Upload(func() ([]byte, error) {
+			switch {
+			case ended:
+				return nil, io.EOF
+			case first != nil:
+				chunk := first.GetChunk()
+				first = nil
+				return chunk, nil
+			}
+			part, err := stream.Receive()
+			if err != nil {
+				return nil, err
+			}
+			return part.GetChunk(), nil
+		})
+		if err != nil {
+			return nil, refusal(err)
+		}
+		return &profilev1.UploadResponse{Upload: stored.ID, Size: stored.Size, Sha256: stored.SHA256, Expires: stored.Expires.Unix()}, nil
+	})
+	if !ran && !ended {
+		// The answer is the one the first request with this ID got. A client still sending the archive takes no answer, and one in this
+		// process would wait on its next part for ever, so what it sends is read to its end and dropped first.
+		for {
+			if _, err := stream.Receive(); err != nil {
+				break
+			}
+		}
+	}
+	return answer, err
+}
+
+// Import creates a profile from the archive the request carries, or from the upload it names, which is removed once the import succeeds.
 func (s *service) Import(ctx context.Context, request *profilev1.ImportRequest) (*profilev1.ImportResponse, error) {
 	if err := reach(ctx, request.GetName()); err != nil {
 		return nil, err
 	}
-	dir, err := s.profiles.Import(ctx, request.GetArchive(), request.GetName(), func(target string) error {
-		return reach(ctx, target)
-	})
-	if err != nil {
-		return nil, refusal(err)
+	upload := strings.TrimSpace(request.GetUpload())
+	if upload != "" && len(request.GetArchive()) > 0 {
+		return nil, invalid("Send the archive in the request or name an upload, not both.")
 	}
-	return &profilev1.ImportResponse{Name: filepath.Base(dir), Path: dir}, nil
+	return s.imported.Once(ctx, requested(ctx, request), request.GetRequestId(), func() (*profilev1.ImportResponse, error) {
+		ctx := lasting(ctx, request.GetRequestId())
+		allow := func(target string) error {
+			return reach(ctx, target)
+		}
+		var dir string
+		if upload != "" {
+			path, err := s.profiles.Uploaded(upload)
+			if err != nil {
+				return nil, refusal(err)
+			}
+			if dir, err = s.profiles.ImportFile(ctx, path, request.GetName(), allow); err != nil {
+				return nil, refusal(err)
+			}
+			s.profiles.Discard(upload)
+		} else {
+			var err error
+			if dir, err = s.profiles.Import(ctx, request.GetArchive(), request.GetName(), allow); err != nil {
+				return nil, refusal(err)
+			}
+		}
+		return &profilev1.ImportResponse{Name: filepath.Base(dir), Path: dir}, nil
+	})
+}
+
+// archived returns the distribution archive a Plan or Install request sends: the file of the upload it names, or the archive it carries
+// written into work. It returns "" for a request that names a source, and refuses a request that sets none or more than one of the
+// three.
+func (s *service) archived(work, source string, data []byte, upload string) (string, error) {
+	upload = strings.TrimSpace(upload)
+	set := 0
+	for _, given := range []bool{strings.TrimSpace(source) != "", len(data) > 0, upload != ""} {
+		if given {
+			set++
+		}
+	}
+	switch {
+	case set == 0:
+		return "", invalid("Name the distribution: a git URL or a folder on the server's computer in source, a .tar.gz of its folder in " +
+			"archive, or an upload in upload.")
+	case set > 1:
+		return "", invalid("Send one of source, archive and upload, not several.")
+	case upload != "":
+		path, err := s.profiles.Uploaded(upload)
+		if err != nil {
+			return "", refusal(err)
+		}
+		return path, nil
+	case len(data) > 0:
+		path := filepath.Join(work, "sent.tar.gz")
+		if err := os.WriteFile(path, data, 0o600); err != nil {
+			return "", err
+		}
+		return path, nil
+	}
+	return "", nil
 }
 
 func manifest(m *profile.Manifest, set map[string]bool) *profilev1.Manifest {
@@ -361,6 +559,7 @@ func plan(p *profile.Plan) *profilev1.Plan {
 		Distribution: p.Distribution, PreservesConfig: p.PreservesConfig, HasCron: p.HasCron}
 }
 
+// Plan reports what installing a distribution would do. An upload it names is kept, so an Install can name it next.
 func (s *service) Plan(ctx context.Context, request *profilev1.PlanRequest) (*profilev1.PlanResponse, error) {
 	if err := reach(ctx, request.GetName()); err != nil {
 		return nil, err
@@ -370,24 +569,60 @@ func (s *service) Plan(ctx context.Context, request *profilev1.PlanRequest) (*pr
 		return nil, err
 	}
 	defer os.RemoveAll(work)
-	found, err := s.profiles.Plan(ctx, request.GetSource(), work, request.GetName(), func(target string) error {
+	allow := func(target string) error {
 		return reach(ctx, target)
-	})
+	}
+	archive, err := s.archived(work, request.GetSource(), request.GetArchive(), request.GetUpload())
+	if err != nil {
+		return nil, err
+	}
+	var found *profile.Plan
+	if archive != "" {
+		found, err = s.profiles.PlanArchive(archive, work, request.GetName(), allow)
+	} else {
+		found, err = s.profiles.Plan(ctx, request.GetSource(), work, request.GetName(), allow)
+	}
 	if err != nil {
 		return nil, refusal(err)
 	}
 	return &profilev1.PlanResponse{Plan: plan(found)}, nil
 }
 
+// Install installs a distribution. An upload it names is removed once the install succeeds.
 func (s *service) Install(ctx context.Context, request *profilev1.InstallRequest) (*profilev1.InstallResponse, error) {
 	if err := reach(ctx, request.GetName()); err != nil {
 		return nil, err
 	}
-	done, err := s.profiles.Install(ctx, request.GetSource(), request.GetName(), request.GetForce(), func(target string) error {
-		return reach(ctx, target)
+	return s.installed.Once(ctx, requested(ctx, request), request.GetRequestId(), func() (*profilev1.InstallResponse, error) {
+		return s.installing(lasting(ctx, request.GetRequestId()), request)
 	})
+}
+
+// installing installs the distribution request names, as Install describes.
+func (s *service) installing(ctx context.Context, request *profilev1.InstallRequest) (*profilev1.InstallResponse, error) {
+	work, err := os.MkdirTemp("", "icebath_dist_sent_")
+	if err != nil {
+		return nil, err
+	}
+	defer os.RemoveAll(work)
+	allow := func(target string) error {
+		return reach(ctx, target)
+	}
+	archive, err := s.archived(work, request.GetSource(), request.GetArchive(), request.GetUpload())
+	if err != nil {
+		return nil, err
+	}
+	var done *profile.Plan
+	if archive != "" {
+		done, err = s.profiles.InstallArchive(ctx, archive, request.GetName(), request.GetForce(), allow)
+	} else {
+		done, err = s.profiles.Install(ctx, request.GetSource(), request.GetName(), request.GetForce(), allow)
+	}
 	if err != nil {
 		return nil, refusal(err)
+	}
+	if upload := strings.TrimSpace(request.GetUpload()); upload != "" {
+		s.profiles.Discard(upload)
 	}
 	return &profilev1.InstallResponse{Plan: plan(done)}, nil
 }
@@ -396,11 +631,13 @@ func (s *service) Update(ctx context.Context, request *profilev1.UpdateRequest) 
 	if err := reach(ctx, request.GetName()); err != nil {
 		return nil, err
 	}
-	done, err := s.profiles.Update(ctx, s.named(ctx, request.GetName()), request.GetForceConfig())
-	if err != nil {
-		return nil, refusal(err)
-	}
-	return &profilev1.UpdateResponse{Plan: plan(done)}, nil
+	return s.updated.Once(ctx, requested(ctx, request), request.GetRequestId(), func() (*profilev1.UpdateResponse, error) {
+		done, err := s.profiles.Update(lasting(ctx, request.GetRequestId()), s.named(ctx, request.GetName()), request.GetForceConfig())
+		if err != nil {
+			return nil, refusal(err)
+		}
+		return &profilev1.UpdateResponse{Plan: plan(done)}, nil
+	})
 }
 
 func (s *service) Info(ctx context.Context, request *profilev1.InfoRequest) (*profilev1.InfoResponse, error) {
@@ -428,7 +665,7 @@ func (s *service) Bundled(ctx context.Context, request *profilev1.BundledRequest
 	return &profilev1.BundledResponse{Note: note}, nil
 }
 
-// SyncImports enables or disables syncing imported skills and prompts with other profiles.
+// SyncImports turns on or off syncing the agent configurations a profile imported from other agents.
 func (s *service) SyncImports(ctx context.Context, request *profilev1.SyncImportsRequest) (*profilev1.SyncImportsResponse, error) {
 	if err := reach(ctx, request.GetName()); err != nil {
 		return nil, err

@@ -44,8 +44,6 @@ type Board struct {
 	Slug        string `json:"slug"`
 	Name        string `json:"name"`
 	Description string `json:"description"`
-	Icon        string `json:"icon"`
-	Color       string `json:"color"`
 	// Default git repository path for worktree tasks without an explicit path.
 	Workdir string `json:"default_workdir,omitempty"`
 	// Default project ID linked to new tasks, or empty.
@@ -56,10 +54,10 @@ type Board struct {
 	Writable []string `json:"writable,omitempty"`
 }
 
-// BoardSpec specifies fields to update on a board; nil fields are left unchanged.
+// BoardSpec specifies fields to update on a board. A nil field is left unchanged.
 type BoardSpec struct {
-	Name, Description, Icon, Color, Workdir *string
-	// Project ID, slug, or name; empty, "none", or "-" clears the binding.
+	Name, Description, Workdir *string
+	// Project ID, slug, or name. Empty, "none", or "-" clears the binding.
 	Project *string
 	// Replaces the board's default writable folders.
 	Writable *[]string
@@ -99,15 +97,44 @@ type Boards struct {
 	// Registers watchedFolders once and tracks active Await callers.
 	watchOnce sync.Once
 	awaiting  atomic.Int32
-	// Closed and replaced on store write commits; guarded separately because writes may hold mu.
+	// Registers DataFiles with the runner's database watch once.
+	dataOnce sync.Once
+	// Board list followers, which have the runner watch every board folder.
+	watching atomic.Int32
+	// Closed and replaced on store write commits, guarded by stirMu because writes may hold mu.
 	stirMu  sync.Mutex
 	stirred chan struct{}
+	// Closed and replaced when this process saves a board's metadata, changes the active board, or deletes a board, guarded by stirMu.
+	shelved chan struct{}
 }
 
 func New(cfg *config.Config, points *hooks.Hooks, host *runner.Runner, trees *worktrees.Worktrees, places *projects.Projects) *Boards {
 	return &Boards{config: cfg, points: points, host: host, trees: trees, projects: places, stores: map[string]*Store{},
 		warned: map[string]bool{}, refused: map[string]damaged{}, boardFiles: map[string]readFile{}, born: make(chan struct{}),
-		stirred: make(chan struct{})}
+		stirred: make(chan struct{}), shelved: make(chan struct{})}
+}
+
+// Shelved returns a channel that closes when this process next saves a board's metadata, changes the active board, or deletes a board.
+func (b *Boards) Shelved() <-chan struct{} {
+	b.stirMu.Lock()
+	defer b.stirMu.Unlock()
+	return b.shelved
+}
+
+// shelve closes the channel from Shelved once a board's metadata or the active board changed.
+func (b *Boards) shelve() {
+	b.stirMu.Lock()
+	defer b.stirMu.Unlock()
+	close(b.shelved)
+	b.shelved = make(chan struct{})
+}
+
+// Watching has the runner watch the boards home and every board folder until release runs, so a board another icebath process makes,
+// changes, archives or removes, and a change of the active board, closes the runner's Shifted channel.
+func (b *Boards) Watching() (release func()) {
+	b.watchOnce.Do(func() { b.host.Watch(b.watchedFolders) })
+	b.watching.Add(1)
+	return sync.OnceFunc(func() { b.watching.Add(-1) })
 }
 
 // Stirred returns a channel that closes when a store here next commits a write.
@@ -125,7 +152,14 @@ func (b *Boards) stir() {
 	b.stirred = make(chan struct{})
 }
 
-// DataFiles returns each made board's database and log file, which another icebath's write changes.
+// Watched has the runner watch every made board's database files by name, once for the life of the process, so a write another icebath
+// process makes on a board closes the runner's Shifted channel. Followers of board events and the notification service call it before
+// they wait.
+func (b *Boards) Watched() {
+	b.dataOnce.Do(func() { b.host.WatchDatabases(b.DataFiles) })
+}
+
+// DataFiles returns the database file of each made board and its write-ahead log, which a write by another icebath process changes.
 func (b *Boards) DataFiles() []string {
 	boards := filepath.Join(b.root(), "boards")
 	entries, _ := os.ReadDir(boards)
@@ -167,11 +201,15 @@ func (b *Boards) Await(ctx context.Context) bool {
 	}
 }
 
-// watchedFolders returns the boards folder and the default board's folder, and while a service awaits a board, every board's folder.
+// watchedFolders returns the boards folder and the default board's folder, and while a service awaits a board or a client follows the
+// boards, every board's folder. Followers of the boards also watch the boards home, which holds the file naming the active board.
 func (b *Boards) watchedFolders() []string {
 	boards := filepath.Join(b.root(), "boards")
 	folders := []string{boards, b.Folder(Default)}
-	if b.awaiting.Load() == 0 {
+	if b.watching.Load() > 0 {
+		folders = append(folders, b.root())
+	}
+	if b.awaiting.Load() == 0 && b.watching.Load() == 0 {
 		return folders
 	}
 	entries, _ := os.ReadDir(boards)
@@ -344,7 +382,7 @@ func (b *Boards) meta(slug string) (Board, bool) {
 	case errors.Is(err, fs.ErrNotExist):
 		return Board{Slug: slug, Name: named(slug)}, slug == Default
 	}
-	log.Debug().Str("board", slug).Str("path", path).Err(err).Msg("Failed to read board.json; falling back to slug display name")
+	log.Debug().Str("board", slug).Str("path", path).Err(err).Msg("Failed to read board.json, falling back to slug display name")
 	return Board{Slug: slug, Name: named(slug)}, true
 }
 
@@ -371,7 +409,11 @@ func (b *Boards) save(board *Board) error {
 	}
 	path := filepath.Join(b.Folder(board.Slug), "board.json")
 	defer b.forgetFile(path)
-	return fsx.Replace(path, append(data, '\n'), 0o600)
+	if err := fsx.Replace(path, append(data, '\n'), 0o600); err != nil {
+		return err
+	}
+	b.shelve()
+	return nil
 }
 
 // workdirOf validates and normalizes a board's default repository path.
@@ -413,7 +455,7 @@ func (spec BoardSpec) apply(board *Board) error {
 	for _, field := range []struct {
 		to   *string
 		from *string
-	}{{&board.Description, spec.Description}, {&board.Icon, spec.Icon}, {&board.Color, spec.Color}} {
+	}{{&board.Description, spec.Description}} {
 		if field.from != nil {
 			*field.to = strings.TrimSpace(*field.from)
 		}
@@ -459,7 +501,17 @@ func (b *Boards) Board(slug string) (Board, error) {
 	return board, nil
 }
 
-// Create creates a new board or restores an archived board with the same slug, returning whether it was newly created.
+// Exists refuses creating a board over an active board with the same slug, which would rewrite that board.
+type Exists struct {
+	Slug string
+}
+
+func (e *Exists) Error() string {
+	return fmt.Sprintf("Board %s already exists. Select it from the list or choose another short name.", e.Slug)
+}
+
+// Create creates a new board or restores an archived board with the same slug, returning whether it was newly created (false means
+// restored). An active board with the slug is left untouched and refused with *Exists.
 func (b *Boards) Create(slug string, spec BoardSpec) (Board, bool, error) {
 	slug, err := Slug(slug)
 	if err != nil {
@@ -468,6 +520,9 @@ func (b *Boards) Create(slug string, spec BoardSpec) (Board, bool, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	found, exists := b.meta(slug)
+	if exists && !found.Archived {
+		return Board{}, false, &Exists{Slug: slug}
+	}
 	board := found
 	if err := spec.apply(&board); err != nil {
 		return Board{}, false, err
@@ -542,7 +597,7 @@ func (b *Boards) archives(slug string) []string {
 	return out
 }
 
-// restore moves the newest archived directory back into place over its tombstone; caller must hold b.mu.
+// restore moves the newest archived directory back into place over its tombstone. The caller holds b.mu.
 func (b *Boards) restore(slug string, tomb Board, spec BoardSpec) (Board, error) {
 	archives := b.archives(slug)
 	board := tomb
@@ -644,12 +699,13 @@ func (b *Boards) Remove(slug string, archive bool) (string, error) {
 		if err := os.RemoveAll(folder); err != nil {
 			return "", err
 		}
-		// Permanent deletion also removes any previously archived snapshots.
+		// Permanent deletion also removes the snapshots an earlier archive left.
 		for _, path := range b.archives(slug) {
 			if err := os.RemoveAll(path); err != nil {
 				return "", err
 			}
 		}
+		b.shelve()
 		return "", nil
 	}
 	parent := filepath.Join(b.root(), "boards", "_archived")
@@ -671,7 +727,7 @@ func (b *Boards) Remove(slug string, archive bool) (string, error) {
 	return target, nil
 }
 
-// idle closes the board store if no live worker is running a task on it; caller must hold b.mu.
+// idle closes the board store if no live worker is running a task on it. The caller holds b.mu.
 func (b *Boards) idle(slug string) error {
 	s, err := b.opened(slug)
 	if err != nil {
@@ -714,7 +770,11 @@ func (b *Boards) Use(slug string) error {
 	if !b.live(slug) {
 		return ErrNoBoard
 	}
-	return fsx.Write(filepath.Join(b.root(), "current"), []byte(slug+"\n"), 0o600)
+	if err := fsx.Write(filepath.Join(b.root(), "current"), []byte(slug+"\n"), 0o600); err != nil {
+		return err
+	}
+	b.shelve()
+	return nil
 }
 
 // Open returns the Store for slug (or the current board if empty), opening it if needed.
@@ -728,7 +788,7 @@ func (b *Boards) Open(slug string) (*Store, error) {
 	return b.opened(slug)
 }
 
-// opened returns or opens the Store for an active board, reloading if replaced on disk; caller must hold b.mu.
+// opened returns or opens the Store for an active board, reloading if replaced on disk. The caller holds b.mu.
 func (b *Boards) opened(slug string) (*Store, error) {
 	if b.closed {
 		return nil, errors.New("Boards are closed during shutdown.")

@@ -21,7 +21,7 @@ import (
 // before any writes occur. Returns an InvalidArgument error with ImportErrors details on failure.
 func Check(transcripts []*sessionsv1.Transcript) error {
 	if n := len(transcripts); n > sessions.ImportMaxSessions {
-		return connect.NewError(connect.CodeInvalidArgument, fmt.Sprintf("At most %s sessions can be imported at once; received %s.",
+		return connect.NewError(connect.CodeInvalidArgument, fmt.Sprintf("At most %s sessions can be imported at once, and %s were sent.",
 			strs.Number(sessions.ImportMaxSessions), strs.Number(float64(n))))
 	}
 	var check sessions.ImportCheck

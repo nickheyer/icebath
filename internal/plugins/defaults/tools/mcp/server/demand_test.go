@@ -34,7 +34,7 @@ func TestAcceptingHooksAndAnsweringApprovalsNeedTheirStanding(t *testing.T) {
 		if _, err := svc.ServeTools(ctx, &mcpv1.ServeToolsRequest{Profile: "default"}); err != nil {
 			t.Errorf("ServeTools without accept_hooks = %v, want the bridge served", err)
 		}
-		said, err := (&bridge{}).run(ctx, "permissions_respond", map[string]any{"id": "approval-1", "decision": "deny"})
+		said, err := (&bridge{}).run(ctx, "permissions_respond", map[string]any{"id": "approval-1", "decision": "deny"}, true)
 		if connect.CodeOf(err) != connect.CodePermissionDenied || !strings.Contains(err.Error(), "does not allow") {
 			t.Errorf("permissions_respond from a ticket without CanApprove = %q, %v, want PermissionDenied", said, err)
 		}

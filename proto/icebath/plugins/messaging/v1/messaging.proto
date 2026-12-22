@@ -2,18 +2,31 @@ syntax = "proto3";
 
 package icebath.plugins.messaging.v1;
 
+import "icebath/options/v1/options.proto";
+
 // Sends messages to connected chat apps from outside a chat, such as a script, a scheduled job or another client.
 service MessagingService {
-  // Sends a message to a target. Files go along as MEDIA:/absolute/path lines in the message.
-  rpc Send(SendRequest) returns (SendResponse);
+  // Sends a message to a target. Files go along as MEDIA:/absolute/path lines in the message. A request sent again with the same
+  // request_id gets the first answer and does nothing twice.
+  rpc Send(SendRequest) returns (SendResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
   // Lists the destinations a message can be sent to, across connected chat apps.
-  rpc Targets(TargetsRequest) returns (TargetsResponse);
-  // Adds or removes an emoji reaction on a message in a chat.
-  rpc React(ReactRequest) returns (ReactResponse);
+  rpc Targets(TargetsRequest) returns (TargetsResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Adds or removes an emoji reaction on a message in a chat. A request sent again with the same request_id gets the first answer and
+  // does nothing twice.
+  rpc React(ReactRequest) returns (ReactResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
 }
 
 message SendRequest {
-  // Target profile name, whose chat apps send; defaults to the terminal's active profile if empty.
+  // Target profile name, whose chat apps send; defaults to the window's profile, else the server's active profile, if empty.
   string profile = 1;
   // Destination: "platform" for its home chat, "platform:#channel-name", "platform:chat_id" or "platform:chat_id:thread_id".
   string target = 2;
@@ -23,6 +36,9 @@ message SendRequest {
   string subject = 4;
   // WhatsApp participants to mention natively, as phone numbers or participant IDs. Other chat apps refuse mentions.
   repeated string mentions = 5;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 6;
 }
 
 message SendResponse {
@@ -77,6 +93,9 @@ message ReactRequest {
   string emoji = 4;
   // True removes the reaction instead of adding it.
   bool remove = 5;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 6;
 }
 
 message ReactResponse {

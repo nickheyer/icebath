@@ -42,7 +42,7 @@ func TestDoctorFixLiftsTheEmergencyStopOnlyForWhoeverUnpauseLetsLiftIt(t *testin
 	t.Cleanup(func() { cfg.Close() })
 	settings := cfg.In("default")
 	ctx := context.Background()
-	if _, _, _, err := stops.Engage(ctx, "", "you in the app", "an incident"); err != nil {
+	if _, _, _, err := stops.Engage(ctx, "", "you in your icebath client", "an incident"); err != nil {
 		t.Fatal(err)
 	}
 	// fix runs /doctor fix for the emergency stop's check as ctx's caller and returns what its repair said.
@@ -101,7 +101,7 @@ func TestDoctorFixLiftsTheEmergencyStopOnlyForWhoeverUnpauseLetsLiftIt(t *testin
 	if _, paused := stops.Paused("default"); paused {
 		t.Fatal("/doctor fix from a chat sender where chat apps may use the stop left the emergency stop in force")
 	}
-	if _, _, _, err := stops.Engage(ctx, "", "you in the app", "an incident"); err != nil {
+	if _, _, _, err := stops.Engage(ctx, "", "you in your icebath client", "an incident"); err != nil {
 		t.Fatal(err)
 	}
 	if got := fix(ctx); got.Err != nil {

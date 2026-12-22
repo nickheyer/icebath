@@ -57,7 +57,7 @@ func asleep(output string) bool {
 	return strings.HasPrefix(last, "{") && json.Unmarshal([]byte(last), &gate) == nil && gate.Wake != nil && !*gate.Wake
 }
 
-// maxMonitorBytes caps HTTP monitor response reads; maxMonitorShown and maxMonitorDiff bound prompt inclusion.
+// maxMonitorBytes caps HTTP monitor response reads, and maxMonitorShown and maxMonitorDiff bound prompt inclusion.
 const (
 	maxMonitorBytes = 256 << 10
 	maxMonitorShown = 8000
@@ -117,7 +117,7 @@ func (s *Scheduler) monitor(ctx context.Context, cfg *config.Config, store *Stor
 		shown = strs.Head(shown, maxMonitorShown) + "\n... [output cut]"
 	}
 	current := "### Current output\n\n```\n" + shown + "\n```"
-	block := "## First monitor check\n\nThis is the initial check on the monitored source; no previous baseline exists.\n\n" + current
+	block := "## First monitor check\n\nThis is the initial check on the monitored source, so no previous baseline exists.\n\n" + current
 	if last != "" {
 		before, _ := os.ReadFile(store.snapshot(job.ID))
 		changes := strings.TrimRight(diff.Unified(diff.Lines(string(before)), diff.Lines(output), "previous", "current", 3), "\n")

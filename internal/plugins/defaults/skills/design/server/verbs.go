@@ -29,7 +29,7 @@ const (
 	InstallHook = "hallmark-install-hook"
 )
 
-// Verbs implements /design, /hallmark-install, and /hallmark-install-hook for slash commands, the UI, and the Connect service.
+// Verbs implements /design, /hallmark-install, and /hallmark-install-hook for the slash commands and the Connect service.
 type Verbs struct {
 	config *config.Config
 	packs  *packs.Packs
@@ -83,7 +83,7 @@ func (v *Verbs) Line(ctx context.Context, from From, line string) (string, error
 	return "", fmt.Errorf("Unknown design skills command: %s.", strs.Typed(command))
 }
 
-// Run handles /design subcommands, defaulting to status.
+// Run handles the /design verbs, defaulting to status.
 func (v *Verbs) Run(ctx context.Context, from From, line string) (string, error) {
 	cfg, err := v.config.Of(from.Profile)
 	if err != nil {
@@ -139,7 +139,7 @@ func (v *Verbs) Run(ctx context.Context, from From, line string) (string, error)
 		}
 		return engineText(report), nil
 	}
-	return "", fmt.Errorf("/design has no subcommand %s. Run /design help for usage.", strs.Typed(words[0].Text))
+	return "", fmt.Errorf("/design has no verb %s. Run /design help for usage.", strs.Typed(words[0].Text))
 }
 
 // lowers refuses what, which turns a design pack on (/design on, /hallmark-install, DesignService.Pack), to a sender who may not lower a
@@ -224,7 +224,7 @@ func (v *Verbs) status(ctx context.Context, cfg *config.Config) string {
 		if report, err := v.Engine(ctx, cfg, false); err != nil {
 			lines = append(lines, err.Error())
 		} else if report.Err != nil {
-			lines = append(lines, "Impeccable engine "+report.Pinned+" is not installed; edit checks are skipped until installed. Run "+
+			lines = append(lines, "Impeccable engine "+report.Pinned+" is not installed, so edit checks are skipped until it is. Run "+
 				"/design engine install to download it.")
 		} else {
 			lines = append(lines, "Impeccable engine: "+report.Engine.Program+" ("+sources()[report.Engine.Source]+").")
@@ -244,7 +244,7 @@ func (v *Verbs) status(ctx context.Context, cfg *config.Config) string {
 			lines = append(lines, "Hallmark lint is disabled. Run /hallmark-install-hook to enable it in the current project.")
 		}
 		if _, ok := v.packs.Node(); !ok {
-			lines = append(lines, "Node is not installed yet; Hallmark scripts require it.")
+			lines = append(lines, "Node is not installed yet, and Hallmark scripts require it. /hallmark-install installs it.")
 		}
 	}
 	return strings.Join(lines, "\n")

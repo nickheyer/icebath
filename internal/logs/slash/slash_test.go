@@ -38,7 +38,7 @@ func (p *probe) Routes(mux *http.ServeMux, _ func(http.Handler) http.Handler) {
 	})
 }
 
-// TestAWebClientHeldToOneProfileReadsItsOwnLogs verifies that /logs from a client app on a connection held to one profile reads that
+// TestAWebClientHeldToOneProfileReadsItsOwnLogs verifies that /logs from an icebath client on a connection held to one profile reads that
 // profile's logs alone, never the shared logs that hold the records of every profile.
 func TestAWebClientHeldToOneProfileReadsItsOwnLogs(t *testing.T) {
 	dir := t.TempDir()

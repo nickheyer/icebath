@@ -21,7 +21,7 @@ type Schedule struct {
 	RunAt time.Time     `json:"run_at,omitzero"`
 	// Display is the human-readable schedule string.
 	Display string `json:"display"`
-	// Hash is the job ID used to compute H cron offsets; populated in memory and omitted from JSON.
+	// Hash is the job ID used to compute H cron offsets, set in memory and left out of JSON.
 	Hash string `json:"-"`
 }
 
@@ -57,14 +57,14 @@ type Job struct {
 	Name   string   `json:"name"`
 	Prompt string   `json:"prompt"`
 	Skills []string `json:"skills,omitempty"`
-	// Model and Provider pin the job to a specific model; empty uses the profile default.
+	// Model and Provider pin the job to a specific model. Empty uses the profile default.
 	Model    string `json:"model,omitempty"`
 	Provider string `json:"provider,omitempty"`
 	// Script runs before each execution (or alone when NoAgent is true), using Interpreter if specified.
 	Script      string `json:"script,omitempty"`
 	NoAgent     bool   `json:"no_agent,omitempty"`
 	Interpreter string `json:"interpreter,omitempty"`
-	// MonitorScript or MonitorURL defines a change-detection source; MonitorState stores the last snapshot.
+	// MonitorScript or MonitorURL defines a change-detection source, and MonitorState stores the last snapshot.
 	MonitorScript string        `json:"monitor_script,omitempty"`
 	MonitorURL    string        `json:"monitor_url,omitempty"`
 	MonitorState  *MonitorState `json:"monitor_state,omitempty"`
@@ -75,7 +75,7 @@ type Job struct {
 	Enabled     bool      `json:"enabled"`
 	State       string    `json:"state"`
 	PausedAt    time.Time `json:"paused_at,omitzero"`
-	// PausedReason explains why the job is paused; ResumeAt schedules automatic resumption (zero for indefinite).
+	// PausedReason explains why the job is paused, and ResumeAt schedules automatic resumption (zero for indefinite).
 	PausedReason string    `json:"paused_reason,omitempty"`
 	ResumeAt     time.Time `json:"resume_at,omitzero"`
 	CreatedAt    time.Time `json:"created_at"`
@@ -92,7 +92,7 @@ type Job struct {
 	Deliver        string         `json:"deliver"`
 	FailureDeliver string         `json:"failure_deliver,omitempty"`
 	Origin         *runner.Origin `json:"origin,omitempty"`
-	// EnabledToolsets restricts available toolsets (nil uses defaults; empty slice disables all).
+	// EnabledToolsets restricts available toolsets (nil uses defaults, an empty slice disables all).
 	EnabledToolsets *[]string `json:"enabled_toolsets,omitempty"`
 	Workdir         string    `json:"workdir,omitempty"`
 	ReasoningEffort string    `json:"reasoning_effort,omitempty"`
@@ -102,10 +102,10 @@ type Job struct {
 	Writable []string `json:"writable,omitempty"`
 	// Timezone is the IANA timezone for cron schedules, or empty to use the profile timezone.
 	Timezone string `json:"timezone,omitempty"`
-	// Grace sets the late-start threshold (zero uses profile/cadence defaults); CatchUp overrides missed-run behavior when non-nil.
+	// Grace sets the late-start threshold (zero uses profile/cadence defaults), and CatchUp overrides missed-run behavior when non-nil.
 	Grace   time.Duration `json:"grace,omitempty"`
 	CatchUp *bool         `json:"catch_up,omitempty"`
-	// Attach reuses a single persistent session across runs; Session stores its ID once created.
+	// Attach reuses a single persistent session across runs, and Session stores its ID once created.
 	Attach  bool   `json:"attach,omitempty"`
 	Session string `json:"session,omitempty"`
 	// Limit sets the maximum run duration, or zero for unlimited.
@@ -124,7 +124,7 @@ type Job struct {
 	QueuedAsked  string        `json:"manual_run_session,omitempty"`
 	// FromSuggestion records the suggestion or blueprint ID that created the job.
 	FromSuggestion string `json:"from_suggestion,omitempty"`
-	// Claim tracks an active fire claim across processes; Fired records the last fired schedule timestamp to prevent duplicate triggers.
+	// Claim tracks an active fire claim across processes, and Fired records the last fired schedule timestamp to prevent duplicate triggers.
 	Claim *FireClaim `json:"claim,omitempty"`
 	Fired time.Time  `json:"fired,omitzero"`
 	// Retry, QuotaHoldUntil, and QuotaHoldExpr track pending outage retries and quota catch-up runs (see outages.go).
@@ -134,9 +134,9 @@ type Job struct {
 	// Wrap overrides the jobs heading setting for this job's deliveries when non-nil.
 	Wrap *bool `json:"wrap_response,omitempty"`
 	// Mirror overrides whether chats receiving the job's results also get them in their conversation, so a reply there continues from
-	// the result; nil follows each chat's settings.
+	// the result. Nil follows each chat's settings.
 	Mirror *bool `json:"mirror,omitempty"`
-	// LastFireError explains why the last due run was held without running, and LastFireErrorAt is when; both clear on the next run.
+	// LastFireError explains why the last due run was held without running, and LastFireErrorAt is when. Both clear on the next run.
 	LastFireError   string    `json:"last_fire_error,omitempty"`
 	LastFireErrorAt time.Time `json:"last_fire_error_at,omitzero"`
 	// Triage scores the script's JSON items and keeps only those that matter, or is nil when the script output is used as is.
@@ -207,7 +207,7 @@ const (
 	Completed = "completed"
 )
 
-// Catch-up policy values ("run" or "skip"; empty defers to the profile setting).
+// Catch-up policy values ("run" or "skip", with empty deferring to the profile setting).
 const (
 	CatchUpRun  = "run"
 	CatchUpSkip = "skip"

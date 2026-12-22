@@ -15,7 +15,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// caps bounds nesting depth, string length, and container item counts for sanitized payloads; zero means unbounded.
+// caps bounds nesting depth, string length, and container item counts for sanitized payloads. Zero means unbounded.
 type caps struct{ depth, text, items int }
 
 // tried lists progressively tighter bounds applied when a payload exceeds hooks.payload_max_chars.
@@ -25,7 +25,7 @@ var tried = []caps{{depth: 8, text: 8000, items: 200}, {depth: 8, text: 1000, it
 var sensitive = []string{"api_key", "authorization", "proxy_authorization", "cookie", "set_cookie"}
 
 // Sanitize converts value into a JSON-compatible structure with secrets masked and bounded by hooks.payload_max_chars.
-// Secrets are redacted before truncation so tokens are never split; oversized payloads fall back to a truncated preview.
+// Secrets are redacted before truncation so tokens are never split, and oversized payloads fall back to a truncated preview.
 func Sanitize(cfg *config.Config, value any) any {
 	limit := cfg.GetInt(hooksconfig.PayloadMaxChars)
 	data, err := json.Marshal(value)

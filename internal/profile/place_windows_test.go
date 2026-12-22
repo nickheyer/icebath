@@ -250,7 +250,7 @@ func TestRefuseLinksRejectsJunctionWindows(t *testing.T) {
 		t.Fatal(err)
 	}
 	j := filepath.Join(staged, "j")
-	if err := fsx.Junction(target, j); err != nil {
+	if err := fsx.LinkJunction(target, "", j); err != nil {
 		t.Skipf("junctions unavailable: %v", err)
 	}
 	if err := refuseLinks(staged); err == nil || !strings.Contains(err.Error(), "junctions") {

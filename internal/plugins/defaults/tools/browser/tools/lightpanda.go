@@ -160,11 +160,11 @@ func (r *registrant) launchLightpanda(ctx context.Context, cfg *config.Config, s
 	binary := r.findLightpanda(cfg)
 	if binary == "" {
 		if runtime.GOOS == "windows" {
-			return nil, "The Engine in /browser is Lightpanda, which has no Windows build. Ask the user to set Engine to Chromium there, or to " +
-				"run icebath under WSL2."
+			return nil, browserconfig.Engine + " is Lightpanda, which has no Windows build. Ask the user to set it to Chromium, or to run " +
+				"icebath under WSL2."
 		}
-		return nil, "The Engine in /browser is Lightpanda, but no lightpanda binary was found on PATH, in ~/.lightpanda, or in ~/.local/bin. " +
-			lightpandaHint + ", or ask the user to set Engine to Chromium in /browser."
+		return nil, browserconfig.Engine + " is Lightpanda, but no lightpanda binary was found on PATH, in ~/.lightpanda, or in ~/.local/bin. " +
+			lightpandaHint + ", or ask the user to set " + browserconfig.Engine + " to Chromium."
 	}
 	port, err := freePort()
 	if err != nil {
@@ -358,15 +358,16 @@ func (r *registrant) lightpandaOn(cfg *config.Config) bool {
 }
 
 // lightpandaShadow returns what takes precedence over the Lightpanda engine in the order browser sessions are created, phrased to follow
-// "but", and the change in /browser that lets Lightpanda run. Both are empty when nothing does. It reads settings only.
+// "but", and the setting change that lets Lightpanda run. Both are empty when nothing does. It reads settings only.
 func (r *registrant) lightpandaShadow(cfg *config.Config) (string, string) {
-	local := "Set Location to " + browserconfig.LocalTitle + " in /browser to use Lightpanda, or set Engine to Chromium there."
+	chromium := browserconfig.Engine + " to Chromium"
+	local := "Set " + browserconfig.CloudProvider + " to " + browserconfig.Local + " to use Lightpanda, or set " + chromium + "."
 	switch {
 	case r.overrideRaw(cfg) != "":
-		return "the attached browser", "Disconnect the attached browser in /browser to use Lightpanda, or set Engine to Chromium there."
+		return "the attached browser", "Detach it with /browser disconnect to use Lightpanda, or set " + chromium + "."
 	case realProfile(cfg):
-		return "the Profile setting", "Lightpanda cannot load the Chromium profile that Profile copies. Turn Profile off in /browser to use " +
-			"Lightpanda, or set Engine to Chromium there."
+		return "the " + browserconfig.UseRealProfile + " setting", "Lightpanda cannot load the Chromium profile that " +
+			browserconfig.UseRealProfile + " copies. Turn it off to use Lightpanda, or set " + chromium + "."
 	}
 	if cloud, err := r.browser.Cloud(cfg); err == nil && cloud != nil {
 		return "the cloud browser " + cloud.Title, local
@@ -402,7 +403,7 @@ func (b *Browser) Lightpanda(cfg *config.Config) Engine {
 // LightpandaMissing explains how to make the Lightpanda binary available on this computer.
 func LightpandaMissing() string {
 	if runtime.GOOS == "windows" {
-		return "Lightpanda has no Windows build. Set Engine to Chromium in /browser, or run icebath under WSL2."
+		return "Lightpanda has no Windows build. Set " + browserconfig.Engine + " to Chromium, or run icebath under WSL2."
 	}
-	return lightpandaHint + " (or ~/.lightpanda, ~/.local/bin), or set Engine to Chromium in /browser."
+	return lightpandaHint + " (or ~/.lightpanda, ~/.local/bin), or set " + browserconfig.Engine + " to Chromium."
 }

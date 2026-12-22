@@ -71,135 +71,154 @@ const (
 var (
 	curatorServiceStateSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_curator_v1_curator_proto.Services().ByName("CuratorService").Methods().ByName("State"),
-			Procedure:  CuratorServiceStateProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_curator_v1_curator_proto.Services().ByName("CuratorService").Methods().ByName("State"),
+			Procedure:        CuratorServiceStateProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	curatorServiceRunSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeServer,
-			Schema:     v1.File_icebath_plugins_curator_v1_curator_proto.Services().ByName("CuratorService").Methods().ByName("Run"),
-			Procedure:  CuratorServiceRunProcedure,
+			StreamType:       connect.StreamTypeServer,
+			Schema:           v1.File_icebath_plugins_curator_v1_curator_proto.Services().ByName("CuratorService").Methods().ByName("Run"),
+			Procedure:        CuratorServiceRunProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	curatorServiceStopSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_curator_v1_curator_proto.Services().ByName("CuratorService").Methods().ByName("Stop"),
-			Procedure:  CuratorServiceStopProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_curator_v1_curator_proto.Services().ByName("CuratorService").Methods().ByName("Stop"),
+			Procedure:        CuratorServiceStopProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	curatorServicePauseSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_curator_v1_curator_proto.Services().ByName("CuratorService").Methods().ByName("Pause"),
-			Procedure:  CuratorServicePauseProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_curator_v1_curator_proto.Services().ByName("CuratorService").Methods().ByName("Pause"),
+			Procedure:        CuratorServicePauseProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	curatorServicePinSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_curator_v1_curator_proto.Services().ByName("CuratorService").Methods().ByName("Pin"),
-			Procedure:  CuratorServicePinProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_curator_v1_curator_proto.Services().ByName("CuratorService").Methods().ByName("Pin"),
+			Procedure:        CuratorServicePinProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	curatorServiceLockSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_curator_v1_curator_proto.Services().ByName("CuratorService").Methods().ByName("Lock"),
-			Procedure:  CuratorServiceLockProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_curator_v1_curator_proto.Services().ByName("CuratorService").Methods().ByName("Lock"),
+			Procedure:        CuratorServiceLockProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	curatorServiceAdoptSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_curator_v1_curator_proto.Services().ByName("CuratorService").Methods().ByName("Adopt"),
-			Procedure:  CuratorServiceAdoptProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_curator_v1_curator_proto.Services().ByName("CuratorService").Methods().ByName("Adopt"),
+			Procedure:        CuratorServiceAdoptProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	curatorServiceArchiveSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_curator_v1_curator_proto.Services().ByName("CuratorService").Methods().ByName("Archive"),
-			Procedure:  CuratorServiceArchiveProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_curator_v1_curator_proto.Services().ByName("CuratorService").Methods().ByName("Archive"),
+			Procedure:        CuratorServiceArchiveProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	curatorServiceRestoreSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_curator_v1_curator_proto.Services().ByName("CuratorService").Methods().ByName("Restore"),
-			Procedure:  CuratorServiceRestoreProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_curator_v1_curator_proto.Services().ByName("CuratorService").Methods().ByName("Restore"),
+			Procedure:        CuratorServiceRestoreProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	curatorServiceUndoSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_curator_v1_curator_proto.Services().ByName("CuratorService").Methods().ByName("Undo"),
-			Procedure:  CuratorServiceUndoProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_curator_v1_curator_proto.Services().ByName("CuratorService").Methods().ByName("Undo"),
+			Procedure:        CuratorServiceUndoProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	curatorServicePruneSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_curator_v1_curator_proto.Services().ByName("CuratorService").Methods().ByName("Prune"),
-			Procedure:  CuratorServicePruneProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_curator_v1_curator_proto.Services().ByName("CuratorService").Methods().ByName("Prune"),
+			Procedure:        CuratorServicePruneProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	curatorServicePurgeSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_curator_v1_curator_proto.Services().ByName("CuratorService").Methods().ByName("Purge"),
-			Procedure:  CuratorServicePurgeProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_curator_v1_curator_proto.Services().ByName("CuratorService").Methods().ByName("Purge"),
+			Procedure:        CuratorServicePurgeProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	curatorServiceChangesSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_curator_v1_curator_proto.Services().ByName("CuratorService").Methods().ByName("Changes"),
-			Procedure:  CuratorServiceChangesProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_curator_v1_curator_proto.Services().ByName("CuratorService").Methods().ByName("Changes"),
+			Procedure:        CuratorServiceChangesProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	curatorServiceRevertSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_curator_v1_curator_proto.Services().ByName("CuratorService").Methods().ByName("Revert"),
-			Procedure:  CuratorServiceRevertProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_curator_v1_curator_proto.Services().ByName("CuratorService").Methods().ByName("Revert"),
+			Procedure:        CuratorServiceRevertProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	curatorServiceSnapshotsSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_curator_v1_curator_proto.Services().ByName("CuratorService").Methods().ByName("Snapshots"),
-			Procedure:  CuratorServiceSnapshotsProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_curator_v1_curator_proto.Services().ByName("CuratorService").Methods().ByName("Snapshots"),
+			Procedure:        CuratorServiceSnapshotsProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	curatorServiceSnapshotDiffSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_curator_v1_curator_proto.Services().ByName("CuratorService").Methods().ByName("SnapshotDiff"),
-			Procedure:  CuratorServiceSnapshotDiffProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_curator_v1_curator_proto.Services().ByName("CuratorService").Methods().ByName("SnapshotDiff"),
+			Procedure:        CuratorServiceSnapshotDiffProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	curatorServiceRestoreSnapshotSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_curator_v1_curator_proto.Services().ByName("CuratorService").Methods().ByName("RestoreSnapshot"),
-			Procedure:  CuratorServiceRestoreSnapshotProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_curator_v1_curator_proto.Services().ByName("CuratorService").Methods().ByName("RestoreSnapshot"),
+			Procedure:        CuratorServiceRestoreSnapshotProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	curatorServiceRemoveSnapshotSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_curator_v1_curator_proto.Services().ByName("CuratorService").Methods().ByName("RemoveSnapshot"),
-			Procedure:  CuratorServiceRemoveSnapshotProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_curator_v1_curator_proto.Services().ByName("CuratorService").Methods().ByName("RemoveSnapshot"),
+			Procedure:        CuratorServiceRemoveSnapshotProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	curatorServiceTakeSnapshotSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_curator_v1_curator_proto.Services().ByName("CuratorService").Methods().ByName("TakeSnapshot"),
-			Procedure:  CuratorServiceTakeSnapshotProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_curator_v1_curator_proto.Services().ByName("CuratorService").Methods().ByName("TakeSnapshot"),
+			Procedure:        CuratorServiceTakeSnapshotProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 )
@@ -209,8 +228,10 @@ type CuratorServiceClient interface {
 	// Returns curator configuration, run history, and managed skill states.
 	State(context.Context, *v1.StateRequest) (*v1.StateResponse, error)
 	// Executes a curator pass or dry-run preview, streaming progress events.
+	// A request sent again with the same request_id gets the first answer and does nothing twice.
 	Run(context.Context, *v1.RunRequest) (CuratorServiceRunClientStream, error)
 	// Aborts an active curator run.
+	// A request sent again with the same request_id gets the first answer and does nothing twice.
 	Stop(context.Context, *v1.StopRequest) (*v1.ChangeResponse, error)
 	// Pauses or resumes scheduled curator runs.
 	Pause(context.Context, *v1.PauseRequest) (*v1.ChangeResponse, error)
@@ -219,30 +240,40 @@ type CuratorServiceClient interface {
 	// Locks or unlocks a skill to prevent agent edits.
 	Lock(context.Context, *v1.LockRequest) (*v1.ChangeResponse, error)
 	// Adopts a skill under agent ownership so the curator manages its lifecycle.
+	// A request sent again with the same request_id gets the first answer and does nothing twice.
 	Adopt(context.Context, *v1.SkillRequest) (*v1.ChangeResponse, error)
 	// Moves a skill to the archive.
+	// A request sent again with the same request_id gets the first answer and does nothing twice.
 	Archive(context.Context, *v1.SkillRequest) (*v1.ChangeResponse, error)
 	// Restores an archived skill.
+	// A request sent again with the same request_id gets the first answer and does nothing twice.
 	Restore(context.Context, *v1.SkillRequest) (*v1.ChangeResponse, error)
 	// Reverts all file changes made by a specific curator run.
+	// A request sent again with the same request_id gets the first answer and does nothing twice.
 	Undo(context.Context, *v1.UndoRequest) (*v1.ChangeResponse, error)
 	// Archives skills unused for the specified number of days, or previews matches.
+	// A request sent again with the same request_id gets the first answer and does nothing twice.
 	Prune(context.Context, *v1.PruneRequest) (*v1.PruneResponse, error)
 	// Permanently deletes archived skills older than the specified number of days, or previews matches.
+	// A request sent again with the same request_id gets the first answer and does nothing twice.
 	Purge(context.Context, *v1.PruneRequest) (*v1.PruneResponse, error)
 	// Lists recorded skill modifications, newest first.
 	Changes(context.Context, *v1.ChangesRequest) (*v1.ChangesResponse, error)
 	// Reverts a single recorded skill change.
+	// A request sent again with the same request_id gets the first answer and does nothing twice.
 	Revert(context.Context, *v1.RevertRequest) (*v1.ChangeResponse, error)
 	// Lists skill tree snapshots taken before runs, newest first.
 	Snapshots(context.Context, *v1.SnapshotsRequest) (*v1.SnapshotsResponse, error)
 	// Compares a snapshot against the subsequent snapshot or the current skill tree.
 	SnapshotDiff(context.Context, *v1.SnapshotRequest) (*v1.SnapshotDiffResponse, error)
 	// Restores all skills or a single skill from a snapshot.
+	// A request sent again with the same request_id gets the first answer and does nothing twice.
 	RestoreSnapshot(context.Context, *v1.RestoreSnapshotRequest) (*v1.ChangeResponse, error)
 	// Deletes a snapshot.
-	RemoveSnapshot(context.Context, *v1.SnapshotRequest) (*v1.ChangeResponse, error)
+	// A request sent again with the same request_id gets the first answer and does nothing twice.
+	RemoveSnapshot(context.Context, *v1.RemoveSnapshotRequest) (*v1.ChangeResponse, error)
 	// Creates a manual snapshot of the skill tree.
+	// A request sent again with the same request_id gets the first answer and does nothing twice.
 	TakeSnapshot(context.Context, *v1.TakeSnapshotRequest) (*v1.ChangeResponse, error)
 }
 
@@ -278,8 +309,10 @@ type CuratorServiceHandler interface {
 	// Returns curator configuration, run history, and managed skill states.
 	State(context.Context, *v1.StateRequest) (*v1.StateResponse, error)
 	// Executes a curator pass or dry-run preview, streaming progress events.
+	// A request sent again with the same request_id gets the first answer and does nothing twice.
 	Run(context.Context, *v1.RunRequest, CuratorServiceRunServerStream) error
 	// Aborts an active curator run.
+	// A request sent again with the same request_id gets the first answer and does nothing twice.
 	Stop(context.Context, *v1.StopRequest) (*v1.ChangeResponse, error)
 	// Pauses or resumes scheduled curator runs.
 	Pause(context.Context, *v1.PauseRequest) (*v1.ChangeResponse, error)
@@ -288,30 +321,40 @@ type CuratorServiceHandler interface {
 	// Locks or unlocks a skill to prevent agent edits.
 	Lock(context.Context, *v1.LockRequest) (*v1.ChangeResponse, error)
 	// Adopts a skill under agent ownership so the curator manages its lifecycle.
+	// A request sent again with the same request_id gets the first answer and does nothing twice.
 	Adopt(context.Context, *v1.SkillRequest) (*v1.ChangeResponse, error)
 	// Moves a skill to the archive.
+	// A request sent again with the same request_id gets the first answer and does nothing twice.
 	Archive(context.Context, *v1.SkillRequest) (*v1.ChangeResponse, error)
 	// Restores an archived skill.
+	// A request sent again with the same request_id gets the first answer and does nothing twice.
 	Restore(context.Context, *v1.SkillRequest) (*v1.ChangeResponse, error)
 	// Reverts all file changes made by a specific curator run.
+	// A request sent again with the same request_id gets the first answer and does nothing twice.
 	Undo(context.Context, *v1.UndoRequest) (*v1.ChangeResponse, error)
 	// Archives skills unused for the specified number of days, or previews matches.
+	// A request sent again with the same request_id gets the first answer and does nothing twice.
 	Prune(context.Context, *v1.PruneRequest) (*v1.PruneResponse, error)
 	// Permanently deletes archived skills older than the specified number of days, or previews matches.
+	// A request sent again with the same request_id gets the first answer and does nothing twice.
 	Purge(context.Context, *v1.PruneRequest) (*v1.PruneResponse, error)
 	// Lists recorded skill modifications, newest first.
 	Changes(context.Context, *v1.ChangesRequest) (*v1.ChangesResponse, error)
 	// Reverts a single recorded skill change.
+	// A request sent again with the same request_id gets the first answer and does nothing twice.
 	Revert(context.Context, *v1.RevertRequest) (*v1.ChangeResponse, error)
 	// Lists skill tree snapshots taken before runs, newest first.
 	Snapshots(context.Context, *v1.SnapshotsRequest) (*v1.SnapshotsResponse, error)
 	// Compares a snapshot against the subsequent snapshot or the current skill tree.
 	SnapshotDiff(context.Context, *v1.SnapshotRequest) (*v1.SnapshotDiffResponse, error)
 	// Restores all skills or a single skill from a snapshot.
+	// A request sent again with the same request_id gets the first answer and does nothing twice.
 	RestoreSnapshot(context.Context, *v1.RestoreSnapshotRequest) (*v1.ChangeResponse, error)
 	// Deletes a snapshot.
-	RemoveSnapshot(context.Context, *v1.SnapshotRequest) (*v1.ChangeResponse, error)
+	// A request sent again with the same request_id gets the first answer and does nothing twice.
+	RemoveSnapshot(context.Context, *v1.RemoveSnapshotRequest) (*v1.ChangeResponse, error)
 	// Creates a manual snapshot of the skill tree.
+	// A request sent again with the same request_id gets the first answer and does nothing twice.
 	TakeSnapshot(context.Context, *v1.TakeSnapshotRequest) (*v1.ChangeResponse, error)
 }
 
@@ -428,7 +471,7 @@ func (UnimplementedCuratorServiceHandler) RestoreSnapshot(context.Context, *v1.R
 	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.curator.v1.CuratorService.RestoreSnapshot is not implemented")
 }
 
-func (UnimplementedCuratorServiceHandler) RemoveSnapshot(context.Context, *v1.SnapshotRequest) (*v1.ChangeResponse, error) {
+func (UnimplementedCuratorServiceHandler) RemoveSnapshot(context.Context, *v1.RemoveSnapshotRequest) (*v1.ChangeResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.curator.v1.CuratorService.RemoveSnapshot is not implemented")
 }
 
@@ -576,7 +619,7 @@ func (c *curatorServiceClient) RestoreSnapshot(ctx context.Context, req *v1.Rest
 	return &res, nil
 }
 
-func (c *curatorServiceClient) RemoveSnapshot(ctx context.Context, req *v1.SnapshotRequest) (*v1.ChangeResponse, error) {
+func (c *curatorServiceClient) RemoveSnapshot(ctx context.Context, req *v1.RemoveSnapshotRequest) (*v1.ChangeResponse, error) {
 	var res v1.ChangeResponse
 	if err := c.client.CallUnary(ctx, curatorServiceRemoveSnapshotSpec(), req, &res); err != nil {
 		return nil, err
@@ -795,7 +838,7 @@ func (h curatorServiceHandler) restoreSnapshot(ctx context.Context, _ connect.Sp
 }
 
 func (h curatorServiceHandler) removeSnapshot(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
-	var req v1.SnapshotRequest
+	var req v1.RemoveSnapshotRequest
 	if err := stream.Receive(&req); err != nil {
 		return err
 	}

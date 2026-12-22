@@ -48,9 +48,9 @@ func (b *Backup) Verify(ctx context.Context, path string, progress Progress) (Ve
 	v := Verdict{Manifest: m, Signer: signer}
 	switch signer {
 	case Unsigned:
-		v.Problems = append(v.Problems, "Backup is unsigned; origin and integrity cannot be verified.")
+		v.Problems = append(v.Problems, "The backup is not signed, so its origin and integrity cannot be verified.")
 	case Forged:
-		v.Problems = append(v.Problems, "Invalid signature; manifest changed after signing.")
+		v.Problems = append(v.Problems, "The signature is invalid: the manifest changed after it was signed.")
 	}
 	scratch, err := b.scratch(m.Members)
 	if err != nil {
@@ -64,14 +64,14 @@ func (b *Backup) Verify(ctx context.Context, path string, progress Progress) (Ve
 			return v, err
 		}
 		if seen[e.Name] {
-			v.Problems = append(v.Problems, "Backup manifest lists duplicate member "+e.Name+".")
+			v.Problems = append(v.Problems, "Backup manifest lists duplicate member "+Shown(e.Name)+".")
 			continue
 		}
 		seen[e.Name] = true
 		listed[e.Name] = true
 		progress("", i, len(m.Members))
 		if e.Database {
-			progress("Checking database "+e.Name+"...", -1, -1)
+			progress("Checking database "+Shown(e.Name)+"...", -1, -1)
 		}
 		if problem := b.check(ctx, src, e, scratch); problem != "" {
 			v.Problems = append(v.Problems, problem)
@@ -80,7 +80,7 @@ func (b *Backup) Verify(ctx context.Context, path string, progress Progress) (Ve
 	progress("", len(m.Members), len(m.Members))
 	for _, name := range src.names() {
 		if !listed[name] {
-			v.Problems = append(v.Problems, "Backup contains unlisted file "+name+".")
+			v.Problems = append(v.Problems, "Backup contains unlisted file "+Shown(name)+".")
 		}
 	}
 	return v, nil
@@ -120,8 +120,10 @@ func (b *Backup) check(ctx context.Context, src source, e Entry, scratch string)
 	return b.checkFor(ctx, src, e, "", scratch)
 }
 
-// checkFor verifies a member's path, SHA-256 checksum, and database health against targetProfile (or the archive profile when empty).
-func (b *Backup) checkFor(ctx context.Context, src source, e Entry, targetProfile, scratch string) string {
+// checkFor verifies a member's path, SHA-256 checksum, and database health against targetProfile (or the archive profile when empty),
+// and returns what is wrong with it as one line Shown makes safe to show, or "".
+func (b *Backup) checkFor(ctx context.Context, src source, e Entry, targetProfile, scratch string) (problem string) {
+	defer func() { problem = Shown(problem) }()
 	if _, ok := b.livePath(e.Name); !ok {
 		return e.Name + " has an invalid backup member path."
 	}
@@ -168,8 +170,8 @@ func (b *Backup) checkFor(ctx context.Context, src source, e Entry, targetProfil
 		return e.Name + " could not be extracted for verification: " + strs.Sentence(err.Error())
 	}
 	defer sqlitex.Remove(out.Name())
-	if problem := b.vetFor(ctx, e, targetProfile, out.Name()); problem != "" {
-		return e.Name + ": " + problem
+	if found := b.vetFor(ctx, e, targetProfile, out.Name()); found != "" {
+		return e.Name + ": " + found
 	}
 	return ""
 }

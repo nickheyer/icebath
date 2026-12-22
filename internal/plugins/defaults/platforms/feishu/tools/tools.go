@@ -167,6 +167,19 @@ func paged(call *tools.Call) url.Values {
 	return query
 }
 
+// feishuReturns is the shape of a Feishu tool result: the text of a document read, what a change did with Feishu's answer under data,
+// or Feishu's own answer to a read, as it sent it.
+func feishuReturns() map[string]any {
+	return map[string]any{"anyOf": []any{
+		tools.Returned("A document read, or a change Feishu took.", []string{"success"}, map[string]any{
+			"success": tools.Property("boolean", "True when Feishu answered."),
+			"content": tools.Property("string", "Text of the document read."),
+			"data":    map[string]any{"description": "Feishu's answer to a change, as it sent it."},
+		}),
+		map[string]any{"type": "object", "description": "Feishu's own answer to a read, as it sent it."},
+	}}
+}
+
 // answered formats raw Feishu API JSON data for tool output.
 func answered(data json.RawMessage, changed bool) string {
 	var value any
@@ -211,7 +224,8 @@ func (r registrant) Tools() []tools.Def {
 	def := func(name, toolset, title, about, icon, subject string, effect tools.Effect, description string, required []string,
 		properties map[string]any, handler tools.Handler) tools.Def {
 		return tools.Def{Name: name, Toolset: toolset, Title: title, About: about, Group: "Feishu", Icon: icon, Subject: subject,
-			Schema: tools.Schema(description, required, properties), Handler: handler, Check: offered, Effect: effect, Unfocused: true,
+			Schema: tools.Schema(description, required, properties), Handler: handler, Returns: feishuReturns(), Check: offered, Effect: effect,
+			Unfocused: true,
 			// Treat document contents and user comments as untrusted data.
 			Untrusted: effect == tools.ReadOnly, Parallel: effect == tools.ReadOnly,
 			Lacks: func(*tools.Env) string { return "Requires a configured Feishu bot." }}

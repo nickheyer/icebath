@@ -214,7 +214,7 @@ func TestWriteGuardsFailClosedOnStoreReadErrors(t *testing.T) {
 		if st.mutated != 0 {
 			t.Fatalf("Mutate called %d times after DeleteFootprint error, want 0", st.mutated)
 		}
-		pruned, err := srv.Prune(ctx, &sessionsv1.PruneRequest{Filter: &sessionsv1.Filter{}})
+		pruned, err := srv.Prune(ctx, &sessionsv1.PruneRequest{Filter: &sessionsv1.Filter{}, Every: true})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -233,7 +233,7 @@ func TestWriteGuardsFailClosedOnStoreReadErrors(t *testing.T) {
 		if st.mutated != 0 {
 			t.Fatalf("Mutate called %d times after Delegates error, want 0", st.mutated)
 		}
-		pruned, err := srv.Prune(ctx, &sessionsv1.PruneRequest{Filter: &sessionsv1.Filter{}})
+		pruned, err := srv.Prune(ctx, &sessionsv1.PruneRequest{Filter: &sessionsv1.Filter{}, Every: true})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -263,7 +263,7 @@ func TestWriteGuardsFailClosedOnStoreReadErrors(t *testing.T) {
 		if st.mutated != 3 {
 			t.Fatalf("Mutate called %d times, want 3", st.mutated)
 		}
-		pruned, err := srv.Prune(ctx, &sessionsv1.PruneRequest{Filter: &sessionsv1.Filter{}})
+		pruned, err := srv.Prune(ctx, &sessionsv1.PruneRequest{Filter: &sessionsv1.Filter{}, Every: true})
 		if err != nil || !slices.Equal(st.pruned, []string{"s1"}) || pruned.GetDeleted() != 1 {
 			t.Fatalf("Prune with ErrNotFound expansion = (%v, %v, pruned=%v), want s1 pruned", pruned, err, st.pruned)
 		}

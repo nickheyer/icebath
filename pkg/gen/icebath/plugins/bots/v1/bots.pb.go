@@ -7,6 +7,7 @@
 package botsv1
 
 import (
+	_ "github.com/nickheyer/icebath/v2/pkg/gen/icebath/options/v1"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	timestamppb "google.golang.org/protobuf/types/known/timestamppb"
@@ -22,38 +23,41 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
-// Roster entry representing a local or peer bot.
+// Roster entry for a local, peer, or relayed bot.
 type Bot struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Mention handle: "icebath" for the default profile, profile name for others, or "peer/handle" for peer bots.
+	// Mention handle: "icebath" for the default profile, the profile name for other local bots, "peer/handle" for peer bots, or
+	// "handle@connection" for relayed bots.
 	Handle string `protobuf:"bytes,1,opt,name=handle,proto3" json:"handle,omitempty"`
-	// Local profile name; empty for peer bots.
+	// Local profile name, empty for peer and relayed bots.
 	Profile string `protobuf:"bytes,2,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Peer name hosting the bot; empty for local bots.
+	// Peer hosting the bot, empty for local and relayed bots.
 	Peer string `protobuf:"bytes,3,opt,name=peer,proto3" json:"peer,omitempty"`
-	// Effective display name: title, profile display name, or handle.
-	Name  string `protobuf:"bytes,4,opt,name=name,proto3" json:"name,omitempty"`
+	// Display name: the title, the profile display name, or the handle.
+	Name string `protobuf:"bytes,4,opt,name=name,proto3" json:"name,omitempty"`
+	// Bot title.
 	Title string `protobuf:"bytes,5,opt,name=title,proto3" json:"title,omitempty"`
-	// Single-line role summary visible to teammate bots.
-	Role        string `protobuf:"bytes,6,opt,name=role,proto3" json:"role,omitempty"`
+	// Role summary on one line, shown to teammate bots.
+	Role string `protobuf:"bytes,6,opt,name=role,proto3" json:"role,omitempty"`
+	// Description of what the bot is good at.
 	Description string `protobuf:"bytes,7,opt,name=description,proto3" json:"description,omitempty"`
-	// True if this is the peer's primary bot, addressable by the peer name alone.
+	// True for the primary bot on a peer, which the peer name alone reaches.
 	Own bool `protobuf:"varint,8,opt,name=own,proto3" json:"own,omitempty"`
-	// True if the bot session includes teammate awareness and messaging permissions.
+	// True when the bot session knows its teammates and can message them.
 	Teammate bool `protobuf:"varint,9,opt,name=teammate,proto3" json:"teammate,omitempty"`
-	// Active bot session; unset if uninitialized or for peer bots.
+	// Current bot session, unset before the first message and for peer and relayed bots.
 	Chat *Chat `protobuf:"bytes,10,opt,name=chat,proto3" json:"chat,omitempty"`
-	// Current message queue and status; unset for peer bots.
+	// Queue and loop guard state, unset for peer and relayed bots.
 	Standing *Standing `protobuf:"bytes,11,opt,name=standing,proto3" json:"standing,omitempty"`
-	// True if this bot belongs to the requesting profile.
+	// True when the bot belongs to the acting profile.
 	Self bool `protobuf:"varint,12,opt,name=self,proto3" json:"self,omitempty"`
-	// Most recent profile session available to resume; unset if none or for peer bots.
+	// Newest session in the bot profile, unset without one and for peer and relayed bots.
 	Newest *Chat `protobuf:"bytes,13,opt,name=newest,proto3" json:"newest,omitempty"`
-	// Relaying client connection that reaches this bot; empty for local and peer bots.
+	// Relaying client connection for a relayed bot, empty for local and peer bots.
 	Link string `protobuf:"bytes,14,opt,name=link,proto3" json:"link,omitempty"`
-	// Display label of the relaying client connection.
+	// Display label for the relaying client connection.
 	LinkLabel string `protobuf:"bytes,15,opt,name=link_label,json=linkLabel,proto3" json:"link_label,omitempty"`
-	// Whether the relaying client last reported this bot online; unset when unknown.
+	// Liveness last reported by the relaying client, unset when unknown.
 	Online        *bool `protobuf:"varint,16,opt,name=online,proto3,oneof" json:"online,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -201,17 +205,18 @@ func (x *Bot) GetOnline() bool {
 	return false
 }
 
-// Bot session metadata.
+// Bot session summary.
 type Chat struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Session string                 `protobuf:"bytes,1,opt,name=session,proto3" json:"session,omitempty"`
-	// Last activity timestamp.
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Session ID.
+	Session string `protobuf:"bytes,1,opt,name=session,proto3" json:"session,omitempty"`
+	// Time of the latest session activity.
 	Active *timestamppb.Timestamp `protobuf:"bytes,2,opt,name=active,proto3" json:"active,omitempty"`
 	// Visible message count.
 	Messages int64 `protobuf:"varint,3,opt,name=messages,proto3" json:"messages,omitempty"`
-	// True if a reply is running or queued.
+	// True while a reply runs or waits in the queue.
 	Busy bool `protobuf:"varint,4,opt,name=busy,proto3" json:"busy,omitempty"`
-	// Single-line preview of the latest message (populated by Bot for bot sessions, or initial message for newest session).
+	// Latest message on one line for a bot session in Bot, or the first message for the newest session.
 	Preview string `protobuf:"bytes,5,opt,name=preview,proto3" json:"preview,omitempty"`
 	// Session title.
 	Title string `protobuf:"bytes,6,opt,name=title,proto3" json:"title,omitempty"`
@@ -300,17 +305,18 @@ func (x *Chat) GetState() string {
 	return ""
 }
 
-// Message queue and loop-guard state for a bot.
+// Message queue and loop guard state for a bot.
 type Standing struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Counts of queued and currently executing messages.
-	Queued  int32 `protobuf:"varint,1,opt,name=queued,proto3" json:"queued,omitempty"`
+	// Queued messages.
+	Queued int32 `protobuf:"varint,1,opt,name=queued,proto3" json:"queued,omitempty"`
+	// Running messages.
 	Running int32 `protobuf:"varint,2,opt,name=running,proto3" json:"running,omitempty"`
-	// Timestamp until which loop-guard pauses incoming bot messages; unset if not paused.
+	// End of a loop guard pause for messages from other bots, unset without a pause.
 	Paused *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=paused,proto3" json:"paused,omitempty"`
-	// Most recent message sent to or by this bot, if any.
+	// Latest message to or from the bot, unset without one.
 	Last *Message `protobuf:"bytes,4,opt,name=last,proto3" json:"last,omitempty"`
-	// Title of an active non-interactive background task, such as a scheduled job; empty if idle.
+	// Title of a background run on the bot profile, such as a scheduled job, empty while none runs.
 	Working       string `protobuf:"bytes,5,opt,name=working,proto3" json:"working,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -381,57 +387,64 @@ func (x *Standing) GetWorking() string {
 	return ""
 }
 
-// Message exchanged with a bot and its delivery status.
+// Message exchanged with a bot, and its delivery status.
 type Message struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Id    string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	// Message ID.
+	Id string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
 	// Recipient bot handle.
 	To string `protobuf:"bytes,2,opt,name=to,proto3" json:"to,omitempty"`
-	// Sender identifier: bot handle, "peer/handle", user name, or job name.
+	// Sender: a bot handle, "peer/handle", a user name, or a job name.
 	From string `protobuf:"bytes,3,opt,name=from,proto3" json:"from,omitempty"`
-	// Sender type: "bot", "person", "job", or "peer".
+	// Sender kind: "bot", "person", "job", or "peer".
 	FromKind string `protobuf:"bytes,4,opt,name=from_kind,json=fromKind,proto3" json:"from_kind,omitempty"`
-	// Message category: "message", "result", "failure", "answer", or "note".
+	// Message kind: "message", "result", "failure", "answer", or "note".
 	Category string `protobuf:"bytes,5,opt,name=category,proto3" json:"category,omitempty"`
-	// Message body text.
+	// Message text.
 	Text string `protobuf:"bytes,6,opt,name=text,proto3" json:"text,omitempty"`
 	// Delivery status: "queued", "running", "settled", "failed", "cancelled", "refused", or "ambiguous".
 	Status string `protobuf:"bytes,7,opt,name=status,proto3" json:"status,omitempty"`
-	// Machine-readable reason code for refusal, failure, cancellation, or unknown state.
+	// Reason code for a refusal, failure, cancellation, or unknown outcome, such as "target_busy", "loop_guard", or "unknown_outcome".
 	Reason string `protobuf:"bytes,8,opt,name=reason,proto3" json:"reason,omitempty"`
-	// User-facing error summary.
+	// Error summary in words.
 	Error string `protobuf:"bytes,9,opt,name=error,proto3" json:"error,omitempty"`
-	// Bot reply text and whether the bot suppressed output.
-	Reply  string `protobuf:"bytes,10,opt,name=reply,proto3" json:"reply,omitempty"`
-	Silent bool   `protobuf:"varint,11,opt,name=silent,proto3" json:"silent,omitempty"`
-	// Number of execution attempts.
+	// Bot reply text.
+	Reply string `protobuf:"bytes,10,opt,name=reply,proto3" json:"reply,omitempty"`
+	// True when the bot chose not to reply.
+	Silent bool `protobuf:"varint,11,opt,name=silent,proto3" json:"silent,omitempty"`
+	// Delivery attempts.
 	Tries int32 `protobuf:"varint,12,opt,name=tries,proto3" json:"tries,omitempty"`
-	// Target session ID; empty before delivery.
+	// Target session ID, empty before delivery.
 	Session string `protobuf:"bytes,13,opt,name=session,proto3" json:"session,omitempty"`
-	// Local target profile; empty for peer bots.
+	// Local target profile, empty for peer bots.
 	Target string `protobuf:"bytes,14,opt,name=target,proto3" json:"target,omitempty"`
-	// Target peer name; empty for local bots.
+	// Target peer name, empty for local bots.
 	Peer string `protobuf:"bytes,15,opt,name=peer,proto3" json:"peer,omitempty"`
-	// Local sender profile; empty for peer bots.
+	// Local sender profile, empty when the sender is on a peer.
 	Author string `protobuf:"bytes,16,opt,name=author,proto3" json:"author,omitempty"`
-	// ID of the reply message sent back to the sender, if any.
+	// Message ID for the reply sent back to the sender, empty without one.
 	Answered string `protobuf:"bytes,17,opt,name=answered,proto3" json:"answered,omitempty"`
-	// Reason cancellation was requested, if any.
-	Stop    string                 `protobuf:"bytes,18,opt,name=stop,proto3" json:"stop,omitempty"`
+	// Reason given for a stop request, empty without one.
+	Stop string `protobuf:"bytes,18,opt,name=stop,proto3" json:"stop,omitempty"`
+	// Creation time.
 	Created *timestamppb.Timestamp `protobuf:"bytes,19,opt,name=created,proto3" json:"created,omitempty"`
+	// Start time, unset before the start.
 	Started *timestamppb.Timestamp `protobuf:"bytes,20,opt,name=started,proto3" json:"started,omitempty"`
-	Ended   *timestamppb.Timestamp `protobuf:"bytes,21,opt,name=ended,proto3" json:"ended,omitempty"`
-	// Expiration deadline after which undelivered messages are refused; unset for no limit.
+	// End time, unset before the end.
+	Ended *timestamppb.Timestamp `protobuf:"bytes,21,opt,name=ended,proto3" json:"ended,omitempty"`
+	// Expiry time after which an undelivered message is refused, unset without a limit.
 	Until *timestamppb.Timestamp `protobuf:"bytes,22,opt,name=until,proto3" json:"until,omitempty"`
-	// Live state of the target Bot Session while a local message is unsettled: "idle", "working", "waiting_approval",
-	// "waiting_clarify", or "paused"; empty once settled and for messages to peer or relayed bots.
+	// Live state of the target bot session while a local message is unsettled: "idle", "working", "waiting_approval", "waiting_clarify",
+	// or "paused". Empty once settled, and for messages to peer or relayed bots.
 	State string `protobuf:"bytes,23,opt,name=state,proto3" json:"state,omitempty"`
-	// Group shared by the messages one message_agent call sent to several bots, answered together; empty otherwise.
+	// Group ID shared by the messages one message_agent call sent to several bots and answered together, empty otherwise.
 	Fan string `protobuf:"bytes,24,opt,name=fan,proto3" json:"fan,omitempty"`
-	// Relaying client connection of the target bot; empty for local and peer bots.
+	// Relaying client connection for the target bot, empty for local and peer bots.
 	Link string `protobuf:"bytes,25,opt,name=link,proto3" json:"link,omitempty"`
-	// Relaying client connection of the sending bot; empty unless a client relayed the message here.
-	Via           string `protobuf:"bytes,26,opt,name=via,proto3" json:"via,omitempty"`
+	// Relaying client connection for the sending bot, empty unless a client relayed the message here.
+	Via string `protobuf:"bytes,26,opt,name=via,proto3" json:"via,omitempty"`
+	// Reason in sentences, empty without a reason.
+	ReasonWords   string `protobuf:"bytes,27,opt,name=reason_words,json=reasonWords,proto3" json:"reason_words,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -648,23 +661,36 @@ func (x *Message) GetVia() string {
 	return ""
 }
 
-// Teammate delivery strip state: "queued", "claimed", "working", "waiting_on_you", or "failed".
+func (x *Message) GetReasonWords() string {
+	if x != nil {
+		return x.ReasonWords
+	}
+	return ""
+}
+
+// Teammate delivery state: "queued", "claimed", "working", "waiting_on_you", or "failed".
 type Delivery struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Id    string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	// Target local profile and its mention handle.
-	Target       string `protobuf:"bytes,2,opt,name=target,proto3" json:"target,omitempty"`
+	// Message ID.
+	Id string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	// Target local profile.
+	Target string `protobuf:"bytes,2,opt,name=target,proto3" json:"target,omitempty"`
+	// Target mention handle.
 	TargetHandle string `protobuf:"bytes,3,opt,name=target_handle,json=targetHandle,proto3" json:"target_handle,omitempty"`
-	State        string `protobuf:"bytes,4,opt,name=state,proto3" json:"state,omitempty"`
-	// Last time the message record changed.
+	// Delivery state, with the values listed for the message.
+	State string `protobuf:"bytes,4,opt,name=state,proto3" json:"state,omitempty"`
+	// Time of the latest message change.
 	Since *timestamppb.Timestamp `protobuf:"bytes,5,opt,name=since,proto3" json:"since,omitempty"`
-	// Single-line preview of the message body.
+	// Message text on one line.
 	Preview string `protobuf:"bytes,6,opt,name=preview,proto3" json:"preview,omitempty"`
-	// Prompt kind the target waits on in "waiting_on_you": "approval" or "clarify".
+	// Prompt kind in "waiting_on_you": "approval" or "clarify".
 	WaitingOn string `protobuf:"bytes,7,opt,name=waiting_on,json=waitingOn,proto3" json:"waiting_on,omitempty"`
-	// Reason code for "failed"; "unknown_outcome" means the target may have acted, so never resend it.
-	Reason        string `protobuf:"bytes,8,opt,name=reason,proto3" json:"reason,omitempty"`
-	Error         string `protobuf:"bytes,9,opt,name=error,proto3" json:"error,omitempty"`
+	// Reason code for "failed". The code "unknown_outcome" means the target may have acted, so the message must never go again.
+	Reason string `protobuf:"bytes,8,opt,name=reason,proto3" json:"reason,omitempty"`
+	// Error summary in words.
+	Error string `protobuf:"bytes,9,opt,name=error,proto3" json:"error,omitempty"`
+	// Reason in sentences, empty without a reason.
+	ReasonWords   string `protobuf:"bytes,10,opt,name=reason_words,json=reasonWords,proto3" json:"reason_words,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -762,10 +788,19 @@ func (x *Delivery) GetError() string {
 	return ""
 }
 
+func (x *Delivery) GetReasonWords() string {
+	if x != nil {
+		return x.ReasonWords
+	}
+	return ""
+}
+
+// Request for the unsettled messages a bot sent to its teammates.
 type DeliveriesRequest struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Sending bot handle, title, or profile name; the requesting profile's bot when empty.
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Acting profile.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Sending bot handle, title, or profile name. Empty text asks about the bot that the acting profile runs.
 	Bot           string `protobuf:"bytes,2,opt,name=bot,proto3" json:"bot,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -815,10 +850,12 @@ func (x *DeliveriesRequest) GetBot() string {
 	return ""
 }
 
+// Unsettled messages a bot sent to its teammates.
 type DeliveriesResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Sending bot's profile.
-	Sender        string      `protobuf:"bytes,1,opt,name=sender,proto3" json:"sender,omitempty"`
+	// Sending bot profile.
+	Sender string `protobuf:"bytes,1,opt,name=sender,proto3" json:"sender,omitempty"`
+	// Messages, newest first.
 	Deliveries    []*Delivery `protobuf:"bytes,2,rep,name=deliveries,proto3" json:"deliveries,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -868,18 +905,22 @@ func (x *DeliveriesResponse) GetDeliveries() []*Delivery {
 	return nil
 }
 
-// Bot on another connection of a relaying client.
+// Bot on another connection that a relaying client keeps.
 type Agent struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Remote profile name and mention handle.
+	// Remote profile name.
 	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	Handle  string `protobuf:"bytes,2,opt,name=handle,proto3" json:"handle,omitempty"`
-	// Connection ID and display label assigned by the relaying client.
-	Connection      string `protobuf:"bytes,3,opt,name=connection,proto3" json:"connection,omitempty"`
+	// Remote mention handle.
+	Handle string `protobuf:"bytes,2,opt,name=handle,proto3" json:"handle,omitempty"`
+	// Connection ID assigned by the relaying client.
+	Connection string `protobuf:"bytes,3,opt,name=connection,proto3" json:"connection,omitempty"`
+	// Connection display label assigned by the relaying client.
 	ConnectionLabel string `protobuf:"bytes,4,opt,name=connection_label,json=connectionLabel,proto3" json:"connection_label,omitempty"`
-	Title           string `protobuf:"bytes,5,opt,name=title,proto3" json:"title,omitempty"`
-	Description     string `protobuf:"bytes,6,opt,name=description,proto3" json:"description,omitempty"`
-	// Liveness reported by the client; unset when unknown.
+	// Bot title.
+	Title string `protobuf:"bytes,5,opt,name=title,proto3" json:"title,omitempty"`
+	// Bot description.
+	Description string `protobuf:"bytes,6,opt,name=description,proto3" json:"description,omitempty"`
+	// Liveness reported by the client, unset when unknown.
 	Online        *bool `protobuf:"varint,7,opt,name=online,proto3,oneof" json:"online,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -964,10 +1005,13 @@ func (x *Agent) GetOnline() bool {
 	return false
 }
 
+// Request for replacing the relayed bots that a client reaches.
 type SyncRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Profile       string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	Agents        []*Agent               `protobuf:"bytes,2,rep,name=agents,proto3" json:"agents,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Acting profile.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Reachable bots on the other client connections.
+	Agents        []*Agent `protobuf:"bytes,2,rep,name=agents,proto3" json:"agents,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1016,9 +1060,10 @@ func (x *SyncRequest) GetAgents() []*Agent {
 	return nil
 }
 
+// The stored relayed bots.
 type SyncResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Rows accepted after dropping invalid and duplicate rows.
+	// Rows accepted after invalid and repeated rows were dropped.
 	Count         int32 `protobuf:"varint,1,opt,name=count,proto3" json:"count,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1061,28 +1106,34 @@ func (x *SyncResponse) GetCount() int32 {
 	return 0
 }
 
-// Message waiting for a relaying client to carry it to a bot on another connection.
+// Message waiting for a relaying client, which takes it to a bot on another connection.
 type Envelope struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Id      string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Message ID.
+	Id string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	// Creation time.
 	Created *timestamppb.Timestamp `protobuf:"bytes,2,opt,name=created,proto3" json:"created,omitempty"`
-	// Sending local profile, its handle, and display name.
+	// Sending local profile.
 	FromProfile string `protobuf:"bytes,3,opt,name=from_profile,json=fromProfile,proto3" json:"from_profile,omitempty"`
-	FromHandle  string `protobuf:"bytes,4,opt,name=from_handle,json=fromHandle,proto3" json:"from_handle,omitempty"`
-	FromName    string `protobuf:"bytes,5,opt,name=from_name,json=fromName,proto3" json:"from_name,omitempty"`
-	// Target connection, remote profile, and remote handle.
+	// Sender handle.
+	FromHandle string `protobuf:"bytes,4,opt,name=from_handle,json=fromHandle,proto3" json:"from_handle,omitempty"`
+	// Sender display name.
+	FromName string `protobuf:"bytes,5,opt,name=from_name,json=fromName,proto3" json:"from_name,omitempty"`
+	// Target connection.
 	TargetConnection string `protobuf:"bytes,6,opt,name=target_connection,json=targetConnection,proto3" json:"target_connection,omitempty"`
-	TargetProfile    string `protobuf:"bytes,7,opt,name=target_profile,json=targetProfile,proto3" json:"target_profile,omitempty"`
-	TargetHandle     string `protobuf:"bytes,8,opt,name=target_handle,json=targetHandle,proto3" json:"target_handle,omitempty"`
-	// Body the sender wrote, without the sender stamp.
+	// Target remote profile.
+	TargetProfile string `protobuf:"bytes,7,opt,name=target_profile,json=targetProfile,proto3" json:"target_profile,omitempty"`
+	// Target remote handle.
+	TargetHandle string `protobuf:"bytes,8,opt,name=target_handle,json=targetHandle,proto3" json:"target_handle,omitempty"`
+	// Original message text from the sender, without the sender stamp.
 	Message string `protobuf:"bytes,9,opt,name=message,proto3" json:"message,omitempty"`
 	// Exchange hop count the target must carry into its own replies.
 	Hops int32 `protobuf:"varint,10,opt,name=hops,proto3" json:"hops,omitempty"`
-	// True when the sender expects no reply.
+	// True when the sender does not expect a reply.
 	Quiet bool `protobuf:"varint,11,opt,name=quiet,proto3" json:"quiet,omitempty"`
-	// Stop reason when the sender asked to cancel; the client forwards it to the target.
+	// Stop reason when the sender asked to cancel. The client forwards it to the target.
 	Stop string `protobuf:"bytes,12,opt,name=stop,proto3" json:"stop,omitempty"`
-	// True when the envelope was claimed by an earlier drain and has no reply yet.
+	// True for an envelope an earlier drain claimed and still without a reply.
 	Replayed      bool `protobuf:"varint,13,opt,name=replayed,proto3" json:"replayed,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1209,9 +1260,11 @@ func (x *Envelope) GetReplayed() bool {
 	return false
 }
 
+// Request for claiming relayed messages.
 type DrainRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Profile       string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Acting profile.
+	Profile       string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1253,9 +1306,11 @@ func (x *DrainRequest) GetProfile() string {
 	return ""
 }
 
+// Claimed relayed messages.
 type DrainResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Envelopes     []*Envelope            `protobuf:"bytes,1,rep,name=envelopes,proto3" json:"envelopes,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Envelopes, oldest first.
+	Envelopes     []*Envelope `protobuf:"bytes,1,rep,name=envelopes,proto3" json:"envelopes,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1297,9 +1352,11 @@ func (x *DrainResponse) GetEnvelopes() []*Envelope {
 	return nil
 }
 
+// Request for following the relayed message counts.
 type OutboxRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Profile       string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Acting profile.
+	Profile       string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1341,13 +1398,14 @@ func (x *OutboxRequest) GetProfile() string {
 	return ""
 }
 
+// Relayed message counts.
 type OutboxResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Relayed messages waiting to be claimed.
+	// Relayed messages waiting for a claim.
 	Pending int32 `protobuf:"varint,1,opt,name=pending,proto3" json:"pending,omitempty"`
 	// Claimed relayed messages still waiting for a reply.
 	Claimed int32 `protobuf:"varint,2,opt,name=claimed,proto3" json:"claimed,omitempty"`
-	// Claimed relayed messages whose sender asked to stop them; a drain returns each with its stop reason for the client to forward.
+	// Claimed relayed messages with a stop request from the sender. A drain returns each with its stop reason for the client to forward.
 	Stopping      int32 `protobuf:"varint,3,opt,name=stopping,proto3" json:"stopping,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1404,14 +1462,18 @@ func (x *OutboxResponse) GetStopping() int32 {
 	return 0
 }
 
+// Request for recording the answer to a relayed message.
 type ReplyRequest struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Acting profile.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	// Envelope ID.
-	Id    string `protobuf:"bytes,2,opt,name=id,proto3" json:"id,omitempty"`
+	Id string `protobuf:"bytes,2,opt,name=id,proto3" json:"id,omitempty"`
+	// Reply text.
 	Reply string `protobuf:"bytes,3,opt,name=reply,proto3" json:"reply,omitempty"`
+	// Error in words.
 	Error string `protobuf:"bytes,4,opt,name=error,proto3" json:"error,omitempty"`
-	// Machine-readable reason code for the error.
+	// Reason code for the error.
 	Reason        string `protobuf:"bytes,5,opt,name=reason,proto3" json:"reason,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1482,9 +1544,11 @@ func (x *ReplyRequest) GetReason() string {
 	return ""
 }
 
+// The answered relayed message.
 type ReplyResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Message       *Message               `protobuf:"bytes,1,opt,name=message,proto3" json:"message,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Message after the answer.
+	Message       *Message `protobuf:"bytes,1,opt,name=message,proto3" json:"message,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1526,21 +1590,26 @@ func (x *ReplyResponse) GetMessage() *Message {
 	return nil
 }
 
+// Request for admitting a message a relaying client carries.
 type DeliverRequest struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Envelope ID, reused as the delivery ID so a replayed envelope never runs twice.
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Acting profile.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Envelope ID, also the message ID here, so a repeated envelope never runs twice.
 	Id string `protobuf:"bytes,2,opt,name=id,proto3" json:"id,omitempty"`
 	// Target bot handle or profile name on this icebath.
 	Bot string `protobuf:"bytes,3,opt,name=bot,proto3" json:"bot,omitempty"`
-	// Body the sender wrote.
+	// Original message text from the sender.
 	Text string `protobuf:"bytes,4,opt,name=text,proto3" json:"text,omitempty"`
-	// Sender handle, display name, and the connection ID the relaying client uses for the sender's icebath.
-	FromHandle     string `protobuf:"bytes,5,opt,name=from_handle,json=fromHandle,proto3" json:"from_handle,omitempty"`
-	FromName       string `protobuf:"bytes,6,opt,name=from_name,json=fromName,proto3" json:"from_name,omitempty"`
+	// Sender handle.
+	FromHandle string `protobuf:"bytes,5,opt,name=from_handle,json=fromHandle,proto3" json:"from_handle,omitempty"`
+	// Sender display name.
+	FromName string `protobuf:"bytes,6,opt,name=from_name,json=fromName,proto3" json:"from_name,omitempty"`
+	// Connection ID the relaying client uses for the sender icebath.
 	FromConnection string `protobuf:"bytes,7,opt,name=from_connection,json=fromConnection,proto3" json:"from_connection,omitempty"`
-	Hops           int32  `protobuf:"varint,8,opt,name=hops,proto3" json:"hops,omitempty"`
-	// Seconds to wait for the reply (0 for immediate return, maximum 600).
+	// Exchange hop count.
+	Hops int32 `protobuf:"varint,8,opt,name=hops,proto3" json:"hops,omitempty"`
+	// Seconds to wait for the reply, up to 600. Zero answers at once.
 	Wait          int32 `protobuf:"varint,9,opt,name=wait,proto3" json:"wait,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1639,9 +1708,11 @@ func (x *DeliverRequest) GetWait() int32 {
 	return 0
 }
 
+// The admitted message.
 type DeliverResponse struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Message *Message               `protobuf:"bytes,1,opt,name=message,proto3" json:"message,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Message with its current status.
+	Message *Message `protobuf:"bytes,1,opt,name=message,proto3" json:"message,omitempty"`
 	// True if a message with this ID already existed.
 	Existed       bool `protobuf:"varint,2,opt,name=existed,proto3" json:"existed,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -1692,11 +1763,13 @@ func (x *DeliverResponse) GetExisted() bool {
 	return false
 }
 
-// Unreachable peer and the reason its bot roster could not be fetched.
+// Peer that did not return its bots.
 type Unreached struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Peer          string                 `protobuf:"bytes,1,opt,name=peer,proto3" json:"peer,omitempty"`
-	Why           string                 `protobuf:"bytes,2,opt,name=why,proto3" json:"why,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Peer name.
+	Peer string `protobuf:"bytes,1,opt,name=peer,proto3" json:"peer,omitempty"`
+	// Failure in words.
+	Why           string `protobuf:"bytes,2,opt,name=why,proto3" json:"why,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1745,9 +1818,11 @@ func (x *Unreached) GetWhy() string {
 	return ""
 }
 
+// Request for the bot roster.
 type RosterRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Profile       string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Acting profile.
+	Profile       string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1789,11 +1864,14 @@ func (x *RosterRequest) GetProfile() string {
 	return ""
 }
 
+// The bot roster.
 type RosterResponse struct {
-	state     protoimpl.MessageState `protogen:"open.v1"`
-	Bots      []*Bot                 `protobuf:"bytes,1,rep,name=bots,proto3" json:"bots,omitempty"`
-	Unreached []*Unreached           `protobuf:"bytes,2,rep,name=unreached,proto3" json:"unreached,omitempty"`
-	// Local profiles not yet registered as bots, which Add can register.
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Local bots first, then peer bots, then relayed bots.
+	Bots []*Bot `protobuf:"bytes,1,rep,name=bots,proto3" json:"bots,omitempty"`
+	// Peers that did not return their bots.
+	Unreached []*Unreached `protobuf:"bytes,2,rep,name=unreached,proto3" json:"unreached,omitempty"`
+	// Local profiles without a bot, which Add can make bots.
 	Others        []string `protobuf:"bytes,3,rep,name=others,proto3" json:"others,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1850,12 +1928,14 @@ func (x *RosterResponse) GetOthers() []string {
 	return nil
 }
 
+// Request for one bot.
 type BotRequest struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Acting profile.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	// Bot handle, title, or profile name.
 	Bot string `protobuf:"bytes,2,opt,name=bot,proto3" json:"bot,omitempty"`
-	// Maximum recent messages to return; defaults to 20 if zero.
+	// Message limit for the newest messages, or 20 when zero.
 	Messages      int32 `protobuf:"varint,3,opt,name=messages,proto3" json:"messages,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1912,10 +1992,13 @@ func (x *BotRequest) GetMessages() int32 {
 	return 0
 }
 
+// One bot with its newest messages.
 type BotResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Bot           *Bot                   `protobuf:"bytes,1,opt,name=bot,proto3" json:"bot,omitempty"`
-	Messages      []*Message             `protobuf:"bytes,2,rep,name=messages,proto3" json:"messages,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The bot.
+	Bot *Bot `protobuf:"bytes,1,opt,name=bot,proto3" json:"bot,omitempty"`
+	// Newest messages first.
+	Messages      []*Message `protobuf:"bytes,2,rep,name=messages,proto3" json:"messages,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1964,12 +2047,14 @@ func (x *BotResponse) GetMessages() []*Message {
 	return nil
 }
 
+// Request for making a local profile a bot.
 type AddRequest struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Local profile name to register as a bot.
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Acting profile.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Local profile name for the bot.
 	Name string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
-	// Display title; preserves existing title if unset, or clears it if empty.
+	// Display title. Unset keeps the current title, and empty text clears it.
 	Title         *string `protobuf:"bytes,3,opt,name=title,proto3,oneof" json:"title,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2026,10 +2111,12 @@ func (x *AddRequest) GetTitle() string {
 	return ""
 }
 
+// The added bot.
 type AddResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Bot   *Bot                   `protobuf:"bytes,1,opt,name=bot,proto3" json:"bot,omitempty"`
-	// True if the profile was already registered as a bot.
+	// The bot.
+	Bot *Bot `protobuf:"bytes,1,opt,name=bot,proto3" json:"bot,omitempty"`
+	// True if the profile was already a bot.
 	Existed       bool `protobuf:"varint,2,opt,name=existed,proto3" json:"existed,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2079,10 +2166,16 @@ func (x *AddResponse) GetExisted() bool {
 	return false
 }
 
+// Request for taking a bot off the roster.
 type RemoveRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Profile       string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	Bot           string                 `protobuf:"bytes,2,opt,name=bot,proto3" json:"bot,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Acting profile.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Bot handle, title, or profile name.
+	Bot string `protobuf:"bytes,2,opt,name=bot,proto3" json:"bot,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,3,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2131,6 +2224,14 @@ func (x *RemoveRequest) GetBot() string {
 	return ""
 }
 
+func (x *RemoveRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+// The bot is off the roster.
 type RemoveResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	unknownFields protoimpl.UnknownFields
@@ -2167,10 +2268,13 @@ func (*RemoveResponse) Descriptor() ([]byte, []int) {
 	return file_icebath_plugins_bots_v1_bots_proto_rawDescGZIP(), []int{27}
 }
 
+// Request for the session that a local bot uses.
 type ChatRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Profile       string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	Bot           string                 `protobuf:"bytes,2,opt,name=bot,proto3" json:"bot,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Acting profile.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Bot handle, title, or profile name.
+	Bot           string `protobuf:"bytes,2,opt,name=bot,proto3" json:"bot,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2219,10 +2323,12 @@ func (x *ChatRequest) GetBot() string {
 	return ""
 }
 
+// The bot session.
 type ChatResponse struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Session string                 `protobuf:"bytes,1,opt,name=session,proto3" json:"session,omitempty"`
-	// Profile hosting the bot session.
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Session ID.
+	Session string `protobuf:"bytes,1,opt,name=session,proto3" json:"session,omitempty"`
+	// Bot session profile.
 	Profile       string `protobuf:"bytes,2,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2272,10 +2378,13 @@ func (x *ChatResponse) GetProfile() string {
 	return ""
 }
 
+// Request for archiving the session for a local bot.
 type FreshRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Profile       string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	Bot           string                 `protobuf:"bytes,2,opt,name=bot,proto3" json:"bot,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Acting profile.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Bot handle, title, or profile name.
+	Bot           string `protobuf:"bytes,2,opt,name=bot,proto3" json:"bot,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2324,9 +2433,10 @@ func (x *FreshRequest) GetBot() string {
 	return ""
 }
 
+// The archived bot session.
 type FreshResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// True if an active bot session existed and was archived.
+	// True if the bot had a session and it is archived now.
 	Existed       bool `protobuf:"varint,1,opt,name=existed,proto3" json:"existed,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2369,14 +2479,18 @@ func (x *FreshResponse) GetExisted() bool {
 	return false
 }
 
+// Request for sending a message to a bot.
 type SendRequest struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	Bot     string                 `protobuf:"bytes,2,opt,name=bot,proto3" json:"bot,omitempty"`
-	Text    string                 `protobuf:"bytes,3,opt,name=text,proto3" json:"text,omitempty"`
-	// Idempotency key (32-64 lowercase hex digits); auto-generated if empty.
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Acting profile.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Bot handle, title, or profile name.
+	Bot string `protobuf:"bytes,2,opt,name=bot,proto3" json:"bot,omitempty"`
+	// Message text.
+	Text string `protobuf:"bytes,3,opt,name=text,proto3" json:"text,omitempty"`
+	// Message ID of 32 to 64 lowercase hex digits, picked by the server when empty. Sending the same ID again sends only once.
 	Id string `protobuf:"bytes,4,opt,name=id,proto3" json:"id,omitempty"`
-	// Seconds to wait for a reply (0 for immediate return, maximum 600).
+	// Seconds to wait for the reply, up to 600. Zero answers at once.
 	Wait          int32 `protobuf:"varint,5,opt,name=wait,proto3" json:"wait,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2447,9 +2561,11 @@ func (x *SendRequest) GetWait() int32 {
 	return 0
 }
 
+// The sent message.
 type SendResponse struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Message *Message               `protobuf:"bytes,1,opt,name=message,proto3" json:"message,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Message with its current status.
+	Message *Message `protobuf:"bytes,1,opt,name=message,proto3" json:"message,omitempty"`
 	// True if a message with this ID already existed.
 	Existed       bool `protobuf:"varint,2,opt,name=existed,proto3" json:"existed,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -2500,16 +2616,18 @@ func (x *SendResponse) GetExisted() bool {
 	return false
 }
 
+// Request for a page of bot messages.
 type MessagesRequest struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Filter by bot handle; includes all local bots if empty.
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Acting profile.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Bot handle filter. Empty text lists every local bot.
 	Bot string `protobuf:"bytes,2,opt,name=bot,proto3" json:"bot,omitempty"`
-	// Filter by status; includes all statuses if empty.
+	// Status filter. An empty list keeps every status.
 	Statuses []string `protobuf:"bytes,3,rep,name=statuses,proto3" json:"statuses,omitempty"`
-	// Maximum messages to return; defaults to 100 if zero, maximum 500.
+	// Message limit, from 1 to 500, or 100 when zero.
 	Limit int32 `protobuf:"varint,4,opt,name=limit,proto3" json:"limit,omitempty"`
-	// Pagination cursor returning messages created before this timestamp.
+	// Page cursor. Messages created before this time come back.
 	Before        *timestamppb.Timestamp `protobuf:"bytes,5,opt,name=before,proto3" json:"before,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2580,9 +2698,11 @@ func (x *MessagesRequest) GetBefore() *timestamppb.Timestamp {
 	return nil
 }
 
+// A page of bot messages.
 type MessagesResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Messages      []*Message             `protobuf:"bytes,1,rep,name=messages,proto3" json:"messages,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Messages, newest first.
+	Messages      []*Message `protobuf:"bytes,1,rep,name=messages,proto3" json:"messages,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2624,11 +2744,14 @@ func (x *MessagesResponse) GetMessages() []*Message {
 	return nil
 }
 
+// Request for one message.
 type MessageRequest struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	Id      string                 `protobuf:"bytes,2,opt,name=id,proto3" json:"id,omitempty"`
-	// Seconds to wait for completion (0 for immediate return, maximum 600).
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Acting profile.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Message ID.
+	Id string `protobuf:"bytes,2,opt,name=id,proto3" json:"id,omitempty"`
+	// Seconds to wait for the message to end, up to 600. Zero answers at once.
 	Wait          int32 `protobuf:"varint,3,opt,name=wait,proto3" json:"wait,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2685,9 +2808,11 @@ func (x *MessageRequest) GetWait() int32 {
 	return 0
 }
 
+// One message.
 type MessageResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Message       *Message               `protobuf:"bytes,1,opt,name=message,proto3" json:"message,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Message with its current status.
+	Message       *Message `protobuf:"bytes,1,opt,name=message,proto3" json:"message,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2729,10 +2854,16 @@ func (x *MessageResponse) GetMessage() *Message {
 	return nil
 }
 
+// Request for stopping a message.
 type StopRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Profile       string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	Id            string                 `protobuf:"bytes,2,opt,name=id,proto3" json:"id,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Acting profile.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Message ID.
+	Id string `protobuf:"bytes,2,opt,name=id,proto3" json:"id,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,3,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2781,9 +2912,18 @@ func (x *StopRequest) GetId() string {
 	return ""
 }
 
+func (x *StopRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+// The stopped message.
 type StopResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Message       *Message               `protobuf:"bytes,1,opt,name=message,proto3" json:"message,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Message after the stop request.
+	Message       *Message `protobuf:"bytes,1,opt,name=message,proto3" json:"message,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2825,10 +2965,16 @@ func (x *StopResponse) GetMessage() *Message {
 	return nil
 }
 
+// Request for sending an undelivered message again.
 type ResendRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Profile       string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	Id            string                 `protobuf:"bytes,2,opt,name=id,proto3" json:"id,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Acting profile.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Message ID.
+	Id string `protobuf:"bytes,2,opt,name=id,proto3" json:"id,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,3,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2877,9 +3023,17 @@ func (x *ResendRequest) GetId() string {
 	return ""
 }
 
+func (x *ResendRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+// The new message.
 type ResendResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Newly created retry message.
+	// Message sent again under a new ID.
 	Message       *Message `protobuf:"bytes,1,opt,name=message,proto3" json:"message,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2922,10 +3076,13 @@ func (x *ResendResponse) GetMessage() *Message {
 	return nil
 }
 
+// Request for lifting a loop guard pause.
 type UnpauseRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Profile       string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	Bot           string                 `protobuf:"bytes,2,opt,name=bot,proto3" json:"bot,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Acting profile.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Bot handle, title, or profile name.
+	Bot           string `protobuf:"bytes,2,opt,name=bot,proto3" json:"bot,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2974,9 +3131,10 @@ func (x *UnpauseRequest) GetBot() string {
 	return ""
 }
 
+// The lifted pause.
 type UnpauseResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// True if a loop-guard pause was active and has been cleared.
+	// True if a loop guard pause was active and is lifted now.
 	Paused        bool `protobuf:"varint,1,opt,name=paused,proto3" json:"paused,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -3019,12 +3177,18 @@ func (x *UnpauseResponse) GetPaused() bool {
 	return false
 }
 
+// Request for running a /bots slash command.
 type CommandRequest struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Active UI session ID providing the target profile context.
-	Session       string `protobuf:"bytes,2,opt,name=session,proto3" json:"session,omitempty"`
-	Words         string `protobuf:"bytes,3,opt,name=words,proto3" json:"words,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Acting profile.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Caller session ID, which provides the target profile context.
+	Session string `protobuf:"bytes,2,opt,name=session,proto3" json:"session,omitempty"`
+	// Words after /bots.
+	Words string `protobuf:"bytes,3,opt,name=words,proto3" json:"words,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,4,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3080,10 +3244,19 @@ func (x *CommandRequest) GetWords() string {
 	return ""
 }
 
+func (x *CommandRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+// Output from a /bots slash command.
 type CommandResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// True if the command syntax was valid.
-	Ok            bool   `protobuf:"varint,1,opt,name=ok,proto3" json:"ok,omitempty"`
+	Ok bool `protobuf:"varint,1,opt,name=ok,proto3" json:"ok,omitempty"`
+	// Command output, or the refusal in words.
 	Output        string `protobuf:"bytes,2,opt,name=output,proto3" json:"output,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -3133,11 +3306,139 @@ func (x *CommandResponse) GetOutput() string {
 	return ""
 }
 
+// Request for watching the bot roster.
+type WatchRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Acting profile.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Bot handle, title, or profile name to follow with its messages. Empty text follows only the roster.
+	Bot string `protobuf:"bytes,2,opt,name=bot,proto3" json:"bot,omitempty"`
+	// Message limit for the followed bot, or 20 when zero.
+	Messages      int32 `protobuf:"varint,3,opt,name=messages,proto3" json:"messages,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *WatchRequest) Reset() {
+	*x = WatchRequest{}
+	mi := &file_icebath_plugins_bots_v1_bots_proto_msgTypes[46]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *WatchRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*WatchRequest) ProtoMessage() {}
+
+func (x *WatchRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_bots_v1_bots_proto_msgTypes[46]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use WatchRequest.ProtoReflect.Descriptor instead.
+func (*WatchRequest) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_bots_v1_bots_proto_rawDescGZIP(), []int{46}
+}
+
+func (x *WatchRequest) GetProfile() string {
+	if x != nil {
+		return x.Profile
+	}
+	return ""
+}
+
+func (x *WatchRequest) GetBot() string {
+	if x != nil {
+		return x.Bot
+	}
+	return ""
+}
+
+func (x *WatchRequest) GetMessages() int32 {
+	if x != nil {
+		return x.Messages
+	}
+	return 0
+}
+
+// One step in a bot watch. Each message sets one or more fields among roster, bot, and snapshot_end.
+type WatchResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The roster, in the snapshot and again after any change in it.
+	Roster *RosterResponse `protobuf:"bytes,1,opt,name=roster,proto3" json:"roster,omitempty"`
+	// The followed bot with its newest messages, in the snapshot and again after any change in them.
+	Bot *BotResponse `protobuf:"bytes,2,opt,name=bot,proto3" json:"bot,omitempty"`
+	// True on the first message, which carries the whole snapshot.
+	SnapshotEnd   bool `protobuf:"varint,3,opt,name=snapshot_end,json=snapshotEnd,proto3" json:"snapshot_end,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *WatchResponse) Reset() {
+	*x = WatchResponse{}
+	mi := &file_icebath_plugins_bots_v1_bots_proto_msgTypes[47]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *WatchResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*WatchResponse) ProtoMessage() {}
+
+func (x *WatchResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_bots_v1_bots_proto_msgTypes[47]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use WatchResponse.ProtoReflect.Descriptor instead.
+func (*WatchResponse) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_bots_v1_bots_proto_rawDescGZIP(), []int{47}
+}
+
+func (x *WatchResponse) GetRoster() *RosterResponse {
+	if x != nil {
+		return x.Roster
+	}
+	return nil
+}
+
+func (x *WatchResponse) GetBot() *BotResponse {
+	if x != nil {
+		return x.Bot
+	}
+	return nil
+}
+
+func (x *WatchResponse) GetSnapshotEnd() bool {
+	if x != nil {
+		return x.SnapshotEnd
+	}
+	return false
+}
+
 var File_icebath_plugins_bots_v1_bots_proto protoreflect.FileDescriptor
 
 const file_icebath_plugins_bots_v1_bots_proto_rawDesc = "" +
 	"\n" +
-	"\"icebath/plugins/bots/v1/bots.proto\x12\x17icebath.plugins.bots.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"\xf1\x03\n" +
+	"\"icebath/plugins/bots/v1/bots.proto\x12\x17icebath.plugins.bots.v1\x1a\x1fgoogle/protobuf/timestamp.proto\x1a icebath/options/v1/options.proto\"\xf1\x03\n" +
 	"\x03Bot\x12\x16\n" +
 	"\x06handle\x18\x01 \x01(\tR\x06handle\x12\x18\n" +
 	"\aprofile\x18\x02 \x01(\tR\aprofile\x12\x12\n" +
@@ -3171,7 +3472,7 @@ const file_icebath_plugins_bots_v1_bots_proto_rawDesc = "" +
 	"\arunning\x18\x02 \x01(\x05R\arunning\x122\n" +
 	"\x06paused\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\x06paused\x124\n" +
 	"\x04last\x18\x04 \x01(\v2 .icebath.plugins.bots.v1.MessageR\x04last\x12\x18\n" +
-	"\aworking\x18\x05 \x01(\tR\aworking\"\xc0\x05\n" +
+	"\aworking\x18\x05 \x01(\tR\aworking\"\xe3\x05\n" +
 	"\aMessage\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x0e\n" +
 	"\x02to\x18\x02 \x01(\tR\x02to\x12\x12\n" +
@@ -3199,7 +3500,8 @@ const file_icebath_plugins_bots_v1_bots_proto_rawDesc = "" +
 	"\x05state\x18\x17 \x01(\tR\x05state\x12\x10\n" +
 	"\x03fan\x18\x18 \x01(\tR\x03fan\x12\x12\n" +
 	"\x04link\x18\x19 \x01(\tR\x04link\x12\x10\n" +
-	"\x03via\x18\x1a \x01(\tR\x03via\"\x86\x02\n" +
+	"\x03via\x18\x1a \x01(\tR\x03via\x12!\n" +
+	"\freason_words\x18\x1b \x01(\tR\vreasonWords\"\xa9\x02\n" +
 	"\bDelivery\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x16\n" +
 	"\x06target\x18\x02 \x01(\tR\x06target\x12#\n" +
@@ -3210,7 +3512,9 @@ const file_icebath_plugins_bots_v1_bots_proto_rawDesc = "" +
 	"\n" +
 	"waiting_on\x18\a \x01(\tR\twaitingOn\x12\x16\n" +
 	"\x06reason\x18\b \x01(\tR\x06reason\x12\x14\n" +
-	"\x05error\x18\t \x01(\tR\x05error\"?\n" +
+	"\x05error\x18\t \x01(\tR\x05error\x12!\n" +
+	"\freason_words\x18\n" +
+	" \x01(\tR\vreasonWords\"?\n" +
 	"\x11DeliveriesRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x10\n" +
 	"\x03bot\x18\x02 \x01(\tR\x03bot\"o\n" +
@@ -3308,10 +3612,12 @@ const file_icebath_plugins_bots_v1_bots_proto_rawDesc = "" +
 	"\x06_title\"W\n" +
 	"\vAddResponse\x12.\n" +
 	"\x03bot\x18\x01 \x01(\v2\x1c.icebath.plugins.bots.v1.BotR\x03bot\x12\x18\n" +
-	"\aexisted\x18\x02 \x01(\bR\aexisted\";\n" +
+	"\aexisted\x18\x02 \x01(\bR\aexisted\"Z\n" +
 	"\rRemoveRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x10\n" +
-	"\x03bot\x18\x02 \x01(\tR\x03bot\"\x10\n" +
+	"\x03bot\x18\x02 \x01(\tR\x03bot\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x03 \x01(\tR\trequestId\"\x10\n" +
 	"\x0eRemoveResponse\"9\n" +
 	"\vChatRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x10\n" +
@@ -3346,50 +3652,65 @@ const file_icebath_plugins_bots_v1_bots_proto_rawDesc = "" +
 	"\x02id\x18\x02 \x01(\tR\x02id\x12\x12\n" +
 	"\x04wait\x18\x03 \x01(\x05R\x04wait\"M\n" +
 	"\x0fMessageResponse\x12:\n" +
-	"\amessage\x18\x01 \x01(\v2 .icebath.plugins.bots.v1.MessageR\amessage\"7\n" +
+	"\amessage\x18\x01 \x01(\v2 .icebath.plugins.bots.v1.MessageR\amessage\"V\n" +
 	"\vStopRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x0e\n" +
-	"\x02id\x18\x02 \x01(\tR\x02id\"J\n" +
+	"\x02id\x18\x02 \x01(\tR\x02id\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x03 \x01(\tR\trequestId\"J\n" +
 	"\fStopResponse\x12:\n" +
-	"\amessage\x18\x01 \x01(\v2 .icebath.plugins.bots.v1.MessageR\amessage\"9\n" +
+	"\amessage\x18\x01 \x01(\v2 .icebath.plugins.bots.v1.MessageR\amessage\"X\n" +
 	"\rResendRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x0e\n" +
-	"\x02id\x18\x02 \x01(\tR\x02id\"L\n" +
+	"\x02id\x18\x02 \x01(\tR\x02id\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x03 \x01(\tR\trequestId\"L\n" +
 	"\x0eResendResponse\x12:\n" +
 	"\amessage\x18\x01 \x01(\v2 .icebath.plugins.bots.v1.MessageR\amessage\"<\n" +
 	"\x0eUnpauseRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x10\n" +
 	"\x03bot\x18\x02 \x01(\tR\x03bot\")\n" +
 	"\x0fUnpauseResponse\x12\x16\n" +
-	"\x06paused\x18\x01 \x01(\bR\x06paused\"Z\n" +
+	"\x06paused\x18\x01 \x01(\bR\x06paused\"y\n" +
 	"\x0eCommandRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x18\n" +
 	"\asession\x18\x02 \x01(\tR\asession\x12\x14\n" +
-	"\x05words\x18\x03 \x01(\tR\x05words\"9\n" +
+	"\x05words\x18\x03 \x01(\tR\x05words\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x04 \x01(\tR\trequestId\"9\n" +
 	"\x0fCommandResponse\x12\x0e\n" +
 	"\x02ok\x18\x01 \x01(\bR\x02ok\x12\x16\n" +
-	"\x06output\x18\x02 \x01(\tR\x06output2\xbb\r\n" +
-	"\vBotsService\x12Y\n" +
-	"\x06Roster\x12&.icebath.plugins.bots.v1.RosterRequest\x1a'.icebath.plugins.bots.v1.RosterResponse\x12P\n" +
-	"\x03Bot\x12#.icebath.plugins.bots.v1.BotRequest\x1a$.icebath.plugins.bots.v1.BotResponse\x12P\n" +
-	"\x03Add\x12#.icebath.plugins.bots.v1.AddRequest\x1a$.icebath.plugins.bots.v1.AddResponse\x12Y\n" +
-	"\x06Remove\x12&.icebath.plugins.bots.v1.RemoveRequest\x1a'.icebath.plugins.bots.v1.RemoveResponse\x12S\n" +
-	"\x04Chat\x12$.icebath.plugins.bots.v1.ChatRequest\x1a%.icebath.plugins.bots.v1.ChatResponse\x12V\n" +
-	"\x05Fresh\x12%.icebath.plugins.bots.v1.FreshRequest\x1a&.icebath.plugins.bots.v1.FreshResponse\x12S\n" +
-	"\x04Send\x12$.icebath.plugins.bots.v1.SendRequest\x1a%.icebath.plugins.bots.v1.SendResponse\x12_\n" +
-	"\bMessages\x12(.icebath.plugins.bots.v1.MessagesRequest\x1a).icebath.plugins.bots.v1.MessagesResponse\x12\\\n" +
-	"\aMessage\x12'.icebath.plugins.bots.v1.MessageRequest\x1a(.icebath.plugins.bots.v1.MessageResponse\x12S\n" +
-	"\x04Stop\x12$.icebath.plugins.bots.v1.StopRequest\x1a%.icebath.plugins.bots.v1.StopResponse\x12Y\n" +
-	"\x06Resend\x12&.icebath.plugins.bots.v1.ResendRequest\x1a'.icebath.plugins.bots.v1.ResendResponse\x12\\\n" +
-	"\aUnpause\x12'.icebath.plugins.bots.v1.UnpauseRequest\x1a(.icebath.plugins.bots.v1.UnpauseResponse\x12\\\n" +
-	"\aCommand\x12'.icebath.plugins.bots.v1.CommandRequest\x1a(.icebath.plugins.bots.v1.CommandResponse\x12e\n" +
+	"\x06output\x18\x02 \x01(\tR\x06output\"V\n" +
+	"\fWatchRequest\x12\x18\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x10\n" +
+	"\x03bot\x18\x02 \x01(\tR\x03bot\x12\x1a\n" +
+	"\bmessages\x18\x03 \x01(\x05R\bmessages\"\xab\x01\n" +
+	"\rWatchResponse\x12?\n" +
+	"\x06roster\x18\x01 \x01(\v2'.icebath.plugins.bots.v1.RosterResponseR\x06roster\x126\n" +
+	"\x03bot\x18\x02 \x01(\v2$.icebath.plugins.bots.v1.BotResponseR\x03bot\x12!\n" +
+	"\fsnapshot_end\x18\x03 \x01(\bR\vsnapshotEnd2\x95\x0f\n" +
+	"\vBotsService\x12b\n" +
+	"\x06Roster\x12&.icebath.plugins.bots.v1.RosterRequest\x1a'.icebath.plugins.bots.v1.RosterResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12Y\n" +
+	"\x03Bot\x12#.icebath.plugins.bots.v1.BotRequest\x1a$.icebath.plugins.bots.v1.BotResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12U\n" +
+	"\x03Add\x12#.icebath.plugins.bots.v1.AddRequest\x1a$.icebath.plugins.bots.v1.AddResponse\"\x03\x90\x02\x02\x12^\n" +
+	"\x06Remove\x12&.icebath.plugins.bots.v1.RemoveRequest\x1a'.icebath.plugins.bots.v1.RemoveResponse\"\x03\x90\x02\x02\x12X\n" +
+	"\x04Chat\x12$.icebath.plugins.bots.v1.ChatRequest\x1a%.icebath.plugins.bots.v1.ChatResponse\"\x03\x90\x02\x02\x12[\n" +
+	"\x05Fresh\x12%.icebath.plugins.bots.v1.FreshRequest\x1a&.icebath.plugins.bots.v1.FreshResponse\"\x03\x90\x02\x02\x12\\\n" +
+	"\x04Send\x12$.icebath.plugins.bots.v1.SendRequest\x1a%.icebath.plugins.bots.v1.SendResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12h\n" +
+	"\bMessages\x12(.icebath.plugins.bots.v1.MessagesRequest\x1a).icebath.plugins.bots.v1.MessagesResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12e\n" +
+	"\aMessage\x12'.icebath.plugins.bots.v1.MessageRequest\x1a(.icebath.plugins.bots.v1.MessageResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12X\n" +
+	"\x04Stop\x12$.icebath.plugins.bots.v1.StopRequest\x1a%.icebath.plugins.bots.v1.StopResponse\"\x03\x90\x02\x02\x12^\n" +
+	"\x06Resend\x12&.icebath.plugins.bots.v1.ResendRequest\x1a'.icebath.plugins.bots.v1.ResendResponse\"\x03\x90\x02\x02\x12a\n" +
+	"\aUnpause\x12'.icebath.plugins.bots.v1.UnpauseRequest\x1a(.icebath.plugins.bots.v1.UnpauseResponse\"\x03\x90\x02\x02\x12e\n" +
+	"\aCommand\x12'.icebath.plugins.bots.v1.CommandRequest\x1a(.icebath.plugins.bots.v1.CommandResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12j\n" +
 	"\n" +
-	"Deliveries\x12*.icebath.plugins.bots.v1.DeliveriesRequest\x1a+.icebath.plugins.bots.v1.DeliveriesResponse\x12S\n" +
-	"\x04Sync\x12$.icebath.plugins.bots.v1.SyncRequest\x1a%.icebath.plugins.bots.v1.SyncResponse\x12V\n" +
-	"\x05Drain\x12%.icebath.plugins.bots.v1.DrainRequest\x1a&.icebath.plugins.bots.v1.DrainResponse\x12[\n" +
-	"\x06Outbox\x12&.icebath.plugins.bots.v1.OutboxRequest\x1a'.icebath.plugins.bots.v1.OutboxResponse0\x01\x12V\n" +
-	"\x05Reply\x12%.icebath.plugins.bots.v1.ReplyRequest\x1a&.icebath.plugins.bots.v1.ReplyResponse\x12\\\n" +
-	"\aDeliver\x12'.icebath.plugins.bots.v1.DeliverRequest\x1a(.icebath.plugins.bots.v1.DeliverResponseB\xef\x01\n" +
+	"Deliveries\x12*.icebath.plugins.bots.v1.DeliveriesRequest\x1a+.icebath.plugins.bots.v1.DeliveriesResponse\"\x03\x90\x02\x02\x12X\n" +
+	"\x04Sync\x12$.icebath.plugins.bots.v1.SyncRequest\x1a%.icebath.plugins.bots.v1.SyncResponse\"\x03\x90\x02\x02\x12[\n" +
+	"\x05Drain\x12%.icebath.plugins.bots.v1.DrainRequest\x1a&.icebath.plugins.bots.v1.DrainResponse\"\x03\x90\x02\x02\x12`\n" +
+	"\x06Outbox\x12&.icebath.plugins.bots.v1.OutboxRequest\x1a'.icebath.plugins.bots.v1.OutboxResponse\"\x03\x90\x02\x010\x01\x12[\n" +
+	"\x05Reply\x12%.icebath.plugins.bots.v1.ReplyRequest\x1a&.icebath.plugins.bots.v1.ReplyResponse\"\x03\x90\x02\x02\x12e\n" +
+	"\aDeliver\x12'.icebath.plugins.bots.v1.DeliverRequest\x1a(.icebath.plugins.bots.v1.DeliverResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12]\n" +
+	"\x05Watch\x12%.icebath.plugins.bots.v1.WatchRequest\x1a&.icebath.plugins.bots.v1.WatchResponse\"\x03\x90\x02\x020\x01B\xef\x01\n" +
 	"\x1bcom.icebath.plugins.bots.v1B\tBotsProtoP\x01ZFgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/bots/v1;botsv1\xa2\x02\x03IPB\xaa\x02\x17Icebath.Plugins.Bots.V1\xca\x02\x17Icebath\\Plugins\\Bots\\V1\xe2\x02#Icebath\\Plugins\\Bots\\V1\\GPBMetadata\xea\x02\x1aIcebath::Plugins::Bots::V1b\x06proto3"
 
 var (
@@ -3404,7 +3725,7 @@ func file_icebath_plugins_bots_v1_bots_proto_rawDescGZIP() []byte {
 	return file_icebath_plugins_bots_v1_bots_proto_rawDescData
 }
 
-var file_icebath_plugins_bots_v1_bots_proto_msgTypes = make([]protoimpl.MessageInfo, 46)
+var file_icebath_plugins_bots_v1_bots_proto_msgTypes = make([]protoimpl.MessageInfo, 48)
 var file_icebath_plugins_bots_v1_bots_proto_goTypes = []any{
 	(*Bot)(nil),                   // 0: icebath.plugins.bots.v1.Bot
 	(*Chat)(nil),                  // 1: icebath.plugins.bots.v1.Chat
@@ -3452,23 +3773,25 @@ var file_icebath_plugins_bots_v1_bots_proto_goTypes = []any{
 	(*UnpauseResponse)(nil),       // 43: icebath.plugins.bots.v1.UnpauseResponse
 	(*CommandRequest)(nil),        // 44: icebath.plugins.bots.v1.CommandRequest
 	(*CommandResponse)(nil),       // 45: icebath.plugins.bots.v1.CommandResponse
-	(*timestamppb.Timestamp)(nil), // 46: google.protobuf.Timestamp
+	(*WatchRequest)(nil),          // 46: icebath.plugins.bots.v1.WatchRequest
+	(*WatchResponse)(nil),         // 47: icebath.plugins.bots.v1.WatchResponse
+	(*timestamppb.Timestamp)(nil), // 48: google.protobuf.Timestamp
 }
 var file_icebath_plugins_bots_v1_bots_proto_depIdxs = []int32{
 	1,  // 0: icebath.plugins.bots.v1.Bot.chat:type_name -> icebath.plugins.bots.v1.Chat
 	2,  // 1: icebath.plugins.bots.v1.Bot.standing:type_name -> icebath.plugins.bots.v1.Standing
 	1,  // 2: icebath.plugins.bots.v1.Bot.newest:type_name -> icebath.plugins.bots.v1.Chat
-	46, // 3: icebath.plugins.bots.v1.Chat.active:type_name -> google.protobuf.Timestamp
-	46, // 4: icebath.plugins.bots.v1.Standing.paused:type_name -> google.protobuf.Timestamp
+	48, // 3: icebath.plugins.bots.v1.Chat.active:type_name -> google.protobuf.Timestamp
+	48, // 4: icebath.plugins.bots.v1.Standing.paused:type_name -> google.protobuf.Timestamp
 	3,  // 5: icebath.plugins.bots.v1.Standing.last:type_name -> icebath.plugins.bots.v1.Message
-	46, // 6: icebath.plugins.bots.v1.Message.created:type_name -> google.protobuf.Timestamp
-	46, // 7: icebath.plugins.bots.v1.Message.started:type_name -> google.protobuf.Timestamp
-	46, // 8: icebath.plugins.bots.v1.Message.ended:type_name -> google.protobuf.Timestamp
-	46, // 9: icebath.plugins.bots.v1.Message.until:type_name -> google.protobuf.Timestamp
-	46, // 10: icebath.plugins.bots.v1.Delivery.since:type_name -> google.protobuf.Timestamp
+	48, // 6: icebath.plugins.bots.v1.Message.created:type_name -> google.protobuf.Timestamp
+	48, // 7: icebath.plugins.bots.v1.Message.started:type_name -> google.protobuf.Timestamp
+	48, // 8: icebath.plugins.bots.v1.Message.ended:type_name -> google.protobuf.Timestamp
+	48, // 9: icebath.plugins.bots.v1.Message.until:type_name -> google.protobuf.Timestamp
+	48, // 10: icebath.plugins.bots.v1.Delivery.since:type_name -> google.protobuf.Timestamp
 	4,  // 11: icebath.plugins.bots.v1.DeliveriesResponse.deliveries:type_name -> icebath.plugins.bots.v1.Delivery
 	7,  // 12: icebath.plugins.bots.v1.SyncRequest.agents:type_name -> icebath.plugins.bots.v1.Agent
-	46, // 13: icebath.plugins.bots.v1.Envelope.created:type_name -> google.protobuf.Timestamp
+	48, // 13: icebath.plugins.bots.v1.Envelope.created:type_name -> google.protobuf.Timestamp
 	10, // 14: icebath.plugins.bots.v1.DrainResponse.envelopes:type_name -> icebath.plugins.bots.v1.Envelope
 	3,  // 15: icebath.plugins.bots.v1.ReplyResponse.message:type_name -> icebath.plugins.bots.v1.Message
 	3,  // 16: icebath.plugins.bots.v1.DeliverResponse.message:type_name -> icebath.plugins.bots.v1.Message
@@ -3478,54 +3801,58 @@ var file_icebath_plugins_bots_v1_bots_proto_depIdxs = []int32{
 	3,  // 20: icebath.plugins.bots.v1.BotResponse.messages:type_name -> icebath.plugins.bots.v1.Message
 	0,  // 21: icebath.plugins.bots.v1.AddResponse.bot:type_name -> icebath.plugins.bots.v1.Bot
 	3,  // 22: icebath.plugins.bots.v1.SendResponse.message:type_name -> icebath.plugins.bots.v1.Message
-	46, // 23: icebath.plugins.bots.v1.MessagesRequest.before:type_name -> google.protobuf.Timestamp
+	48, // 23: icebath.plugins.bots.v1.MessagesRequest.before:type_name -> google.protobuf.Timestamp
 	3,  // 24: icebath.plugins.bots.v1.MessagesResponse.messages:type_name -> icebath.plugins.bots.v1.Message
 	3,  // 25: icebath.plugins.bots.v1.MessageResponse.message:type_name -> icebath.plugins.bots.v1.Message
 	3,  // 26: icebath.plugins.bots.v1.StopResponse.message:type_name -> icebath.plugins.bots.v1.Message
 	3,  // 27: icebath.plugins.bots.v1.ResendResponse.message:type_name -> icebath.plugins.bots.v1.Message
-	20, // 28: icebath.plugins.bots.v1.BotsService.Roster:input_type -> icebath.plugins.bots.v1.RosterRequest
-	22, // 29: icebath.plugins.bots.v1.BotsService.Bot:input_type -> icebath.plugins.bots.v1.BotRequest
-	24, // 30: icebath.plugins.bots.v1.BotsService.Add:input_type -> icebath.plugins.bots.v1.AddRequest
-	26, // 31: icebath.plugins.bots.v1.BotsService.Remove:input_type -> icebath.plugins.bots.v1.RemoveRequest
-	28, // 32: icebath.plugins.bots.v1.BotsService.Chat:input_type -> icebath.plugins.bots.v1.ChatRequest
-	30, // 33: icebath.plugins.bots.v1.BotsService.Fresh:input_type -> icebath.plugins.bots.v1.FreshRequest
-	32, // 34: icebath.plugins.bots.v1.BotsService.Send:input_type -> icebath.plugins.bots.v1.SendRequest
-	34, // 35: icebath.plugins.bots.v1.BotsService.Messages:input_type -> icebath.plugins.bots.v1.MessagesRequest
-	36, // 36: icebath.plugins.bots.v1.BotsService.Message:input_type -> icebath.plugins.bots.v1.MessageRequest
-	38, // 37: icebath.plugins.bots.v1.BotsService.Stop:input_type -> icebath.plugins.bots.v1.StopRequest
-	40, // 38: icebath.plugins.bots.v1.BotsService.Resend:input_type -> icebath.plugins.bots.v1.ResendRequest
-	42, // 39: icebath.plugins.bots.v1.BotsService.Unpause:input_type -> icebath.plugins.bots.v1.UnpauseRequest
-	44, // 40: icebath.plugins.bots.v1.BotsService.Command:input_type -> icebath.plugins.bots.v1.CommandRequest
-	5,  // 41: icebath.plugins.bots.v1.BotsService.Deliveries:input_type -> icebath.plugins.bots.v1.DeliveriesRequest
-	8,  // 42: icebath.plugins.bots.v1.BotsService.Sync:input_type -> icebath.plugins.bots.v1.SyncRequest
-	11, // 43: icebath.plugins.bots.v1.BotsService.Drain:input_type -> icebath.plugins.bots.v1.DrainRequest
-	13, // 44: icebath.plugins.bots.v1.BotsService.Outbox:input_type -> icebath.plugins.bots.v1.OutboxRequest
-	15, // 45: icebath.plugins.bots.v1.BotsService.Reply:input_type -> icebath.plugins.bots.v1.ReplyRequest
-	17, // 46: icebath.plugins.bots.v1.BotsService.Deliver:input_type -> icebath.plugins.bots.v1.DeliverRequest
-	21, // 47: icebath.plugins.bots.v1.BotsService.Roster:output_type -> icebath.plugins.bots.v1.RosterResponse
-	23, // 48: icebath.plugins.bots.v1.BotsService.Bot:output_type -> icebath.plugins.bots.v1.BotResponse
-	25, // 49: icebath.plugins.bots.v1.BotsService.Add:output_type -> icebath.plugins.bots.v1.AddResponse
-	27, // 50: icebath.plugins.bots.v1.BotsService.Remove:output_type -> icebath.plugins.bots.v1.RemoveResponse
-	29, // 51: icebath.plugins.bots.v1.BotsService.Chat:output_type -> icebath.plugins.bots.v1.ChatResponse
-	31, // 52: icebath.plugins.bots.v1.BotsService.Fresh:output_type -> icebath.plugins.bots.v1.FreshResponse
-	33, // 53: icebath.plugins.bots.v1.BotsService.Send:output_type -> icebath.plugins.bots.v1.SendResponse
-	35, // 54: icebath.plugins.bots.v1.BotsService.Messages:output_type -> icebath.plugins.bots.v1.MessagesResponse
-	37, // 55: icebath.plugins.bots.v1.BotsService.Message:output_type -> icebath.plugins.bots.v1.MessageResponse
-	39, // 56: icebath.plugins.bots.v1.BotsService.Stop:output_type -> icebath.plugins.bots.v1.StopResponse
-	41, // 57: icebath.plugins.bots.v1.BotsService.Resend:output_type -> icebath.plugins.bots.v1.ResendResponse
-	43, // 58: icebath.plugins.bots.v1.BotsService.Unpause:output_type -> icebath.plugins.bots.v1.UnpauseResponse
-	45, // 59: icebath.plugins.bots.v1.BotsService.Command:output_type -> icebath.plugins.bots.v1.CommandResponse
-	6,  // 60: icebath.plugins.bots.v1.BotsService.Deliveries:output_type -> icebath.plugins.bots.v1.DeliveriesResponse
-	9,  // 61: icebath.plugins.bots.v1.BotsService.Sync:output_type -> icebath.plugins.bots.v1.SyncResponse
-	12, // 62: icebath.plugins.bots.v1.BotsService.Drain:output_type -> icebath.plugins.bots.v1.DrainResponse
-	14, // 63: icebath.plugins.bots.v1.BotsService.Outbox:output_type -> icebath.plugins.bots.v1.OutboxResponse
-	16, // 64: icebath.plugins.bots.v1.BotsService.Reply:output_type -> icebath.plugins.bots.v1.ReplyResponse
-	18, // 65: icebath.plugins.bots.v1.BotsService.Deliver:output_type -> icebath.plugins.bots.v1.DeliverResponse
-	47, // [47:66] is the sub-list for method output_type
-	28, // [28:47] is the sub-list for method input_type
-	28, // [28:28] is the sub-list for extension type_name
-	28, // [28:28] is the sub-list for extension extendee
-	0,  // [0:28] is the sub-list for field type_name
+	21, // 28: icebath.plugins.bots.v1.WatchResponse.roster:type_name -> icebath.plugins.bots.v1.RosterResponse
+	23, // 29: icebath.plugins.bots.v1.WatchResponse.bot:type_name -> icebath.plugins.bots.v1.BotResponse
+	20, // 30: icebath.plugins.bots.v1.BotsService.Roster:input_type -> icebath.plugins.bots.v1.RosterRequest
+	22, // 31: icebath.plugins.bots.v1.BotsService.Bot:input_type -> icebath.plugins.bots.v1.BotRequest
+	24, // 32: icebath.plugins.bots.v1.BotsService.Add:input_type -> icebath.plugins.bots.v1.AddRequest
+	26, // 33: icebath.plugins.bots.v1.BotsService.Remove:input_type -> icebath.plugins.bots.v1.RemoveRequest
+	28, // 34: icebath.plugins.bots.v1.BotsService.Chat:input_type -> icebath.plugins.bots.v1.ChatRequest
+	30, // 35: icebath.plugins.bots.v1.BotsService.Fresh:input_type -> icebath.plugins.bots.v1.FreshRequest
+	32, // 36: icebath.plugins.bots.v1.BotsService.Send:input_type -> icebath.plugins.bots.v1.SendRequest
+	34, // 37: icebath.plugins.bots.v1.BotsService.Messages:input_type -> icebath.plugins.bots.v1.MessagesRequest
+	36, // 38: icebath.plugins.bots.v1.BotsService.Message:input_type -> icebath.plugins.bots.v1.MessageRequest
+	38, // 39: icebath.plugins.bots.v1.BotsService.Stop:input_type -> icebath.plugins.bots.v1.StopRequest
+	40, // 40: icebath.plugins.bots.v1.BotsService.Resend:input_type -> icebath.plugins.bots.v1.ResendRequest
+	42, // 41: icebath.plugins.bots.v1.BotsService.Unpause:input_type -> icebath.plugins.bots.v1.UnpauseRequest
+	44, // 42: icebath.plugins.bots.v1.BotsService.Command:input_type -> icebath.plugins.bots.v1.CommandRequest
+	5,  // 43: icebath.plugins.bots.v1.BotsService.Deliveries:input_type -> icebath.plugins.bots.v1.DeliveriesRequest
+	8,  // 44: icebath.plugins.bots.v1.BotsService.Sync:input_type -> icebath.plugins.bots.v1.SyncRequest
+	11, // 45: icebath.plugins.bots.v1.BotsService.Drain:input_type -> icebath.plugins.bots.v1.DrainRequest
+	13, // 46: icebath.plugins.bots.v1.BotsService.Outbox:input_type -> icebath.plugins.bots.v1.OutboxRequest
+	15, // 47: icebath.plugins.bots.v1.BotsService.Reply:input_type -> icebath.plugins.bots.v1.ReplyRequest
+	17, // 48: icebath.plugins.bots.v1.BotsService.Deliver:input_type -> icebath.plugins.bots.v1.DeliverRequest
+	46, // 49: icebath.plugins.bots.v1.BotsService.Watch:input_type -> icebath.plugins.bots.v1.WatchRequest
+	21, // 50: icebath.plugins.bots.v1.BotsService.Roster:output_type -> icebath.plugins.bots.v1.RosterResponse
+	23, // 51: icebath.plugins.bots.v1.BotsService.Bot:output_type -> icebath.plugins.bots.v1.BotResponse
+	25, // 52: icebath.plugins.bots.v1.BotsService.Add:output_type -> icebath.plugins.bots.v1.AddResponse
+	27, // 53: icebath.plugins.bots.v1.BotsService.Remove:output_type -> icebath.plugins.bots.v1.RemoveResponse
+	29, // 54: icebath.plugins.bots.v1.BotsService.Chat:output_type -> icebath.plugins.bots.v1.ChatResponse
+	31, // 55: icebath.plugins.bots.v1.BotsService.Fresh:output_type -> icebath.plugins.bots.v1.FreshResponse
+	33, // 56: icebath.plugins.bots.v1.BotsService.Send:output_type -> icebath.plugins.bots.v1.SendResponse
+	35, // 57: icebath.plugins.bots.v1.BotsService.Messages:output_type -> icebath.plugins.bots.v1.MessagesResponse
+	37, // 58: icebath.plugins.bots.v1.BotsService.Message:output_type -> icebath.plugins.bots.v1.MessageResponse
+	39, // 59: icebath.plugins.bots.v1.BotsService.Stop:output_type -> icebath.plugins.bots.v1.StopResponse
+	41, // 60: icebath.plugins.bots.v1.BotsService.Resend:output_type -> icebath.plugins.bots.v1.ResendResponse
+	43, // 61: icebath.plugins.bots.v1.BotsService.Unpause:output_type -> icebath.plugins.bots.v1.UnpauseResponse
+	45, // 62: icebath.plugins.bots.v1.BotsService.Command:output_type -> icebath.plugins.bots.v1.CommandResponse
+	6,  // 63: icebath.plugins.bots.v1.BotsService.Deliveries:output_type -> icebath.plugins.bots.v1.DeliveriesResponse
+	9,  // 64: icebath.plugins.bots.v1.BotsService.Sync:output_type -> icebath.plugins.bots.v1.SyncResponse
+	12, // 65: icebath.plugins.bots.v1.BotsService.Drain:output_type -> icebath.plugins.bots.v1.DrainResponse
+	14, // 66: icebath.plugins.bots.v1.BotsService.Outbox:output_type -> icebath.plugins.bots.v1.OutboxResponse
+	16, // 67: icebath.plugins.bots.v1.BotsService.Reply:output_type -> icebath.plugins.bots.v1.ReplyResponse
+	18, // 68: icebath.plugins.bots.v1.BotsService.Deliver:output_type -> icebath.plugins.bots.v1.DeliverResponse
+	47, // 69: icebath.plugins.bots.v1.BotsService.Watch:output_type -> icebath.plugins.bots.v1.WatchResponse
+	50, // [50:70] is the sub-list for method output_type
+	30, // [30:50] is the sub-list for method input_type
+	30, // [30:30] is the sub-list for extension type_name
+	30, // [30:30] is the sub-list for extension extendee
+	0,  // [0:30] is the sub-list for field type_name
 }
 
 func init() { file_icebath_plugins_bots_v1_bots_proto_init() }
@@ -3542,7 +3869,7 @@ func file_icebath_plugins_bots_v1_bots_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_icebath_plugins_bots_v1_bots_proto_rawDesc), len(file_icebath_plugins_bots_v1_bots_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   46,
+			NumMessages:   48,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

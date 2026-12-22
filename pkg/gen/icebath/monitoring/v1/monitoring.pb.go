@@ -7,6 +7,7 @@
 package monitoringv1
 
 import (
+	_ "github.com/nickheyer/icebath/v2/pkg/gen/icebath/options/v1"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	durationpb "google.golang.org/protobuf/types/known/durationpb"
@@ -351,7 +352,7 @@ type OverviewResponse struct {
 	Access   string `protobuf:"bytes,16,opt,name=access,proto3" json:"access,omitempty"`
 	ScrapeAt string `protobuf:"bytes,17,opt,name=scrape_at,json=scrapeAt,proto3" json:"scrape_at,omitempty"`
 	Token    bool   `protobuf:"varint,18,opt,name=token,proto3" json:"token,omitempty"`
-	// Process role: server or window.
+	// Process role: server for the icebath program, or embedded for a program that runs an icebath server in its own process.
 	Kind          string `protobuf:"bytes,19,opt,name=kind,proto3" json:"kind,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1139,7 +1140,10 @@ func (x *Tried) GetTook() *durationpb.Duration {
 }
 
 type TestRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,1,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1172,6 +1176,13 @@ func (x *TestRequest) ProtoReflect() protoreflect.Message {
 // Deprecated: Use TestRequest.ProtoReflect.Descriptor instead.
 func (*TestRequest) Descriptor() ([]byte, []int) {
 	return file_icebath_monitoring_v1_monitoring_proto_rawDescGZIP(), []int{15}
+}
+
+func (x *TestRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
 }
 
 type TestResponse struct {
@@ -1256,8 +1267,9 @@ func (*TokenRequest) Descriptor() ([]byte, []int) {
 
 type TokenResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Token string                 `protobuf:"bytes,1,opt,name=token,proto3" json:"token,omitempty"`
-	// Environment variable storing the token.
+	// Token a scraper sends to /metrics in the header Authorization: Bearer <token>.
+	Token string `protobuf:"bytes,1,opt,name=token,proto3" json:"token,omitempty"`
+	// Variable of the server profile's .env file that stores the token.
 	Variable      string `protobuf:"bytes,2,opt,name=variable,proto3" json:"variable,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1311,7 +1323,7 @@ var File_icebath_monitoring_v1_monitoring_proto protoreflect.FileDescriptor
 
 const file_icebath_monitoring_v1_monitoring_proto_rawDesc = "" +
 	"\n" +
-	"&icebath/monitoring/v1/monitoring.proto\x12\x15icebath.monitoring.v1\x1a\x1egoogle/protobuf/duration.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\x96\x03\n" +
+	"&icebath/monitoring/v1/monitoring.proto\x12\x15icebath.monitoring.v1\x1a\x1egoogle/protobuf/duration.proto\x1a\x1fgoogle/protobuf/timestamp.proto\x1a icebath/options/v1/options.proto\"\x96\x03\n" +
 	"\x06Signal\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x14\n" +
 	"\x05where\x18\x02 \x01(\tR\x05where\x12\x1a\n" +
@@ -1396,20 +1408,22 @@ const file_icebath_monitoring_v1_monitoring_proto_rawDesc = "" +
 	"\x04went\x18\x04 \x01(\bR\x04went\x12\x12\n" +
 	"\x04said\x18\x05 \x01(\tR\x04said\x12\x18\n" +
 	"\askipped\x18\x06 \x01(\bR\askipped\x12-\n" +
-	"\x04took\x18\a \x01(\v2\x19.google.protobuf.DurationR\x04took\"\r\n" +
-	"\vTestRequest\"B\n" +
+	"\x04took\x18\a \x01(\v2\x19.google.protobuf.DurationR\x04took\",\n" +
+	"\vTestRequest\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x01 \x01(\tR\trequestId\"B\n" +
 	"\fTestResponse\x122\n" +
 	"\x05tried\x18\x01 \x03(\v2\x1c.icebath.monitoring.v1.TriedR\x05tried\"\x0e\n" +
 	"\fTokenRequest\"A\n" +
 	"\rTokenResponse\x12\x14\n" +
 	"\x05token\x18\x01 \x01(\tR\x05token\x12\x1a\n" +
-	"\bvariable\x18\x02 \x01(\tR\bvariable2\xc9\x03\n" +
-	"\x11MonitoringService\x12[\n" +
-	"\bOverview\x12&.icebath.monitoring.v1.OverviewRequest\x1a'.icebath.monitoring.v1.OverviewResponse\x12[\n" +
-	"\bMeasures\x12&.icebath.monitoring.v1.MeasuresRequest\x1a'.icebath.monitoring.v1.MeasuresResponse\x12U\n" +
-	"\x06Events\x12$.icebath.monitoring.v1.EventsRequest\x1a%.icebath.monitoring.v1.EventsResponse\x12O\n" +
-	"\x04Test\x12\".icebath.monitoring.v1.TestRequest\x1a#.icebath.monitoring.v1.TestResponse\x12R\n" +
-	"\x05Token\x12#.icebath.monitoring.v1.TokenRequest\x1a$.icebath.monitoring.v1.TokenResponseB\xee\x01\n" +
+	"\bvariable\x18\x02 \x01(\tR\bvariable2\xee\x03\n" +
+	"\x11MonitoringService\x12`\n" +
+	"\bOverview\x12&.icebath.monitoring.v1.OverviewRequest\x1a'.icebath.monitoring.v1.OverviewResponse\"\x03\x90\x02\x02\x12d\n" +
+	"\bMeasures\x12&.icebath.monitoring.v1.MeasuresRequest\x1a'.icebath.monitoring.v1.MeasuresResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12Z\n" +
+	"\x06Events\x12$.icebath.monitoring.v1.EventsRequest\x1a%.icebath.monitoring.v1.EventsResponse\"\x03\x90\x02\x01\x12X\n" +
+	"\x04Test\x12\".icebath.monitoring.v1.TestRequest\x1a#.icebath.monitoring.v1.TestResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12[\n" +
+	"\x05Token\x12#.icebath.monitoring.v1.TokenRequest\x1a$.icebath.monitoring.v1.TokenResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02B\xee\x01\n" +
 	"\x19com.icebath.monitoring.v1B\x0fMonitoringProtoP\x01ZJgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/monitoring/v1;monitoringv1\xa2\x02\x03IMX\xaa\x02\x15Icebath.Monitoring.V1\xca\x02\x15Icebath\\Monitoring\\V1\xe2\x02!Icebath\\Monitoring\\V1\\GPBMetadata\xea\x02\x17Icebath::Monitoring::V1b\x06proto3"
 
 var (

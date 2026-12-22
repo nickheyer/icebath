@@ -40,11 +40,13 @@ const (
 	indexTime  = 30 * time.Second
 	fetchTime  = 60 * time.Second
 	indexMost  = 8 << 20
-	sheetMost  = 32 << 20
 	recordMost = 1 << 20
 	// indexKept is the TTL for the cached pet index.
 	indexKept = 5 * time.Minute
 )
+
+// SheetMost is the largest pet file, a zip or a sprite sheet, the store downloads or takes from a client.
+const SheetMost = pet.FileMost
 
 // ErrNoPet is returned when no installed pet matches the requested name.
 var ErrNoPet = errors.New("No pet is installed with that name.")
@@ -131,20 +133,6 @@ func (s *Store) Find(name string) (Installed, error) {
 	}
 	source := s.sources()[name]
 	return Installed{Pet: p, Downloaded: true, From: source.From, Entry: source.Entry, Index: source.Index}, nil
-}
-
-// Chosen returns the profile's selected pet or the first installed pet, returning false if none are installed.
-func (s *Store) Chosen(cfg *config.Config) (Installed, bool) {
-	if name := strings.TrimSpace(cfg.GetString(petconfig.Chosen)); name != "" {
-		if found, err := s.Find(name); err == nil {
-			return found, true
-		}
-	}
-	pets, _, err := s.List()
-	if err != nil || len(pets) == 0 {
-		return Installed{}, false
-	}
-	return pets[0], true
 }
 
 // Taken reports whether a directory for name exists in either local or downloaded pets.
@@ -318,7 +306,7 @@ func (s *Store) Install(ctx context.Context, cfg *config.Config, name string, fo
 	}
 	at := slices.IndexFunc(entries, func(e pet.Entry) bool { return strings.EqualFold(e.Name, name) })
 	if at < 0 {
-		return Installed{}, fmt.Errorf("Pet %s not found in the index. Run /pet list to see available pets.", name)
+		return Installed{}, fmt.Errorf("Pet %s is not in the index. /pet index lists the pets it has.", name)
 	}
 	return s.download(ctx, cfg, entries[at], IndexOf(cfg), entries[at].Name)
 }
@@ -328,7 +316,7 @@ func (s *Store) download(ctx context.Context, cfg *config.Config, entry pet.Entr
 	if !pet.Hosted(entry.Sheet, index) {
 		return Installed{}, fmt.Errorf("Refused to download %s because its spritesheet is hosted outside the index domain.", entry.Name)
 	}
-	sheet, _, err := fetch(ctx, cfg, entry.Sheet, fetchTime, sheetMost)
+	sheet, _, err := fetch(ctx, cfg, entry.Sheet, fetchTime, SheetMost)
 	if err != nil {
 		return Installed{}, fmt.Errorf("Failed to download spritesheet for %s: %w", entry.Name, err)
 	}
@@ -354,7 +342,7 @@ func (s *Store) Fetch(ctx context.Context, cfg *config.Config, address string) (
 // fetched downloads a pet from url under name, deriving a name from the manifest or URL if name is empty.
 func (s *Store) fetched(ctx context.Context, cfg *config.Config, address, name string) (Installed, error) {
 	address = strings.TrimSpace(address)
-	data, kind, err := fetch(ctx, cfg, address, fetchTime, sheetMost)
+	data, kind, err := fetch(ctx, cfg, address, fetchTime, SheetMost)
 	if err != nil {
 		return Installed{}, fmt.Errorf("Failed to download from %s: %w", address, err)
 	}
@@ -378,7 +366,7 @@ func (s *Store) fetched(ctx context.Context, cfg *config.Config, address, name s
 		if err != nil || !pet.Hosted(next.String(), address) {
 			return Installed{}, fmt.Errorf("The pet.json at %s references a spritesheet on a different host.", address)
 		}
-		sheet, _, err := fetch(ctx, cfg, next.String(), fetchTime, sheetMost)
+		sheet, _, err := fetch(ctx, cfg, next.String(), fetchTime, SheetMost)
 		if err != nil {
 			return Installed{}, fmt.Errorf("Failed to download spritesheet referenced by %s: %w", address, err)
 		}

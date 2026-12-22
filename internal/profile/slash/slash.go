@@ -23,8 +23,8 @@ type filler struct {
 	profiles *profile.Profiles
 }
 
-// Register adds /profiles, /export, and completions for @profile and profile slash command arguments. told is the profiles host's
-// own status, which /profiles ends with.
+// Register adds /profiles, /export, /launchers, and completions for @profile and profile slash command arguments. told is the profiles
+// host's own status, which /profiles ends with.
 func Register(host *slash.Slash, profiles *profile.Profiles, told status.Registrant) {
 	host.Register(filler{profiles: profiles})
 	host.Register(commands{profiles: profiles, told: told})

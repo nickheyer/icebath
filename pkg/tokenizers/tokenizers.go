@@ -47,12 +47,8 @@ type Encoding struct {
 	Offsets [][2]int
 	// Special reports whether each token is a special or added framing token.
 	Special []bool
-	// TypeIDs identifies the segment index for each token (0 for single sequences or the first sequence in a pair).
+	// TypeIDs holds the type ID the post-processor template gives each token, 0 where it gives none.
 	TypeIDs []int
-	// Attention marks real tokens with 1 and padding tokens with 0, or is nil if unpadded.
-	Attention []int
-	// Overflowing stores truncated segments when truncation is applied.
-	Overflowing []*Encoding
 }
 
 // Len returns the number of token IDs.
@@ -76,13 +72,4 @@ func (e *Encoding) Suffix(n int, length int) int {
 		}
 	}
 	return start
-}
-
-// plain wraps ids into an Encoding with zeroed offsets.
-func plain(ids []int, special []bool) *Encoding {
-	e := &Encoding{IDs: ids, Offsets: make([][2]int, len(ids)), Special: special, TypeIDs: make([]int, len(ids))}
-	if e.Special == nil {
-		e.Special = make([]bool, len(ids))
-	}
-	return e
 }

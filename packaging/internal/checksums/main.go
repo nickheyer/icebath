@@ -40,7 +40,7 @@ func check() error {
 	if tag == "" {
 		versions := install.Versions(sums)
 		if len(versions) != 1 {
-			return fmt.Errorf("%s lists %d versions; set RELEASE_TAG to select one", install.Checksums, len(versions))
+			return fmt.Errorf("%s lists %d versions. Set RELEASE_TAG to select one.", install.Checksums, len(versions))
 		}
 		tag = "v" + versions[0]
 	}

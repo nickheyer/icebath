@@ -111,8 +111,8 @@ func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 		case session.GetWaiting():
 			row.Value, row.Mark = "Waiting for input", status.Warn
 		case failing:
-			row.Value, row.Mark = fmt.Sprintf("Waiting for provider; retry at %s (attempt %d of %d)", outage.Next.Local().Format(time.TimeOnly),
-				outage.Wait, outage.Waits), status.Warn
+			row.Value, row.Mark = fmt.Sprintf("Waiting for provider, retrying at %s (attempt %d of %d)",
+				outage.Next.Local().Format(time.TimeOnly), outage.Wait, outage.Waits), status.Warn
 			row.Notes = []string{outage.Failure + "."}
 		case session.GetBusy():
 			row.Value, row.Mark = "Replying", status.Good

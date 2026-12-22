@@ -194,7 +194,7 @@ func (c *Child) listen(r io.ReadCloser, read chan struct{}) {
 		if c.log != nil {
 			c.log.Write([]byte(line + "\n"))
 		}
-		// Redact captured tail lines before surfacing them in UI or error messages.
+		// Redact captured tail lines before they appear in status answers or error messages.
 		c.mu.Lock()
 		if c.tail = append(c.tail, redact.LogLine(redact.Logged(line))); len(c.tail) > tailLines {
 			c.tail = c.tail[len(c.tail)-tailLines:]

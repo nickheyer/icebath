@@ -15,7 +15,7 @@ auth:
 
 tools:
   # Start with public read-only discovery. Account access and state-changing
-  # tools stay disabled until the user explicitly selects them in mcp configure.
+  # tools stay disabled until the user turns them on with /mcp tools rentahuman.
   default_enabled:
     - search_humans
     - browse_taste_humans
@@ -26,7 +26,7 @@ post_install: >-
   Only public read-only search tools are enabled by default. Tools that
   access your account, post or fund bounties, send messages, accept
   applicants, book services, or process payments remain disabled until you
-  enable them under Tools on this server's page in /mcp.
+  turn them on with /mcp tools rentahuman on <tool>.
 
   Review each tool before enabling it. Allow the agent to modify data or
   make payments only when the account owner requested it, and verify the

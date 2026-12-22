@@ -18,7 +18,6 @@ func (specs) Specs() []provider.Spec {
 	base := githubcopilotconfig.CopilotBaseURL
 	return []provider.Spec{{
 		Name:             githubcopilotconfig.CopilotName,
-		Rank:             5,
 		SignIn:           true,
 		Shape:            shape,
 		ReasoningPayload: reasoningPayload,

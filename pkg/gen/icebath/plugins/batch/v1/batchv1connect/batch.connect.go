@@ -26,6 +26,8 @@ const (
 const (
 	// BatchServiceListProcedure is the procedure name of the BatchService's List RPC.
 	BatchServiceListProcedure = "/icebath.plugins.batch.v1.BatchService/List"
+	// BatchServiceWatchProcedure is the procedure name of the BatchService's Watch RPC.
+	BatchServiceWatchProcedure = "/icebath.plugins.batch.v1.BatchService/Watch"
 	// BatchServiceGetProcedure is the procedure name of the BatchService's Get RPC.
 	BatchServiceGetProcedure = "/icebath.plugins.batch.v1.BatchService/Get"
 	// BatchServiceRowsProcedure is the procedure name of the BatchService's Rows RPC.
@@ -43,51 +45,66 @@ const (
 var (
 	batchServiceListSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_batch_v1_batch_proto.Services().ByName("BatchService").Methods().ByName("List"),
-			Procedure:  BatchServiceListProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_batch_v1_batch_proto.Services().ByName("BatchService").Methods().ByName("List"),
+			Procedure:        BatchServiceListProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
+		}
+	})
+	batchServiceWatchSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeServer,
+			Schema:           v1.File_icebath_plugins_batch_v1_batch_proto.Services().ByName("BatchService").Methods().ByName("Watch"),
+			Procedure:        BatchServiceWatchProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	batchServiceGetSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_batch_v1_batch_proto.Services().ByName("BatchService").Methods().ByName("Get"),
-			Procedure:  BatchServiceGetProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_batch_v1_batch_proto.Services().ByName("BatchService").Methods().ByName("Get"),
+			Procedure:        BatchServiceGetProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	batchServiceRowsSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_batch_v1_batch_proto.Services().ByName("BatchService").Methods().ByName("Rows"),
-			Procedure:  BatchServiceRowsProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_batch_v1_batch_proto.Services().ByName("BatchService").Methods().ByName("Rows"),
+			Procedure:        BatchServiceRowsProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	batchServiceStartSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_batch_v1_batch_proto.Services().ByName("BatchService").Methods().ByName("Start"),
-			Procedure:  BatchServiceStartProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_batch_v1_batch_proto.Services().ByName("BatchService").Methods().ByName("Start"),
+			Procedure:        BatchServiceStartProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	batchServiceStopSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_batch_v1_batch_proto.Services().ByName("BatchService").Methods().ByName("Stop"),
-			Procedure:  BatchServiceStopProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_batch_v1_batch_proto.Services().ByName("BatchService").Methods().ByName("Stop"),
+			Procedure:        BatchServiceStopProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	batchServiceContinueSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_batch_v1_batch_proto.Services().ByName("BatchService").Methods().ByName("Continue"),
-			Procedure:  BatchServiceContinueProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_batch_v1_batch_proto.Services().ByName("BatchService").Methods().ByName("Continue"),
+			Procedure:        BatchServiceContinueProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	batchServiceRemoveSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_batch_v1_batch_proto.Services().ByName("BatchService").Methods().ByName("Remove"),
-			Procedure:  BatchServiceRemoveProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_batch_v1_batch_proto.Services().ByName("BatchService").Methods().ByName("Remove"),
+			Procedure:        BatchServiceRemoveProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 )
@@ -96,18 +113,29 @@ var (
 type BatchServiceClient interface {
 	// Lists profile batches (newest first), available toolset distributions, and default batch options.
 	List(context.Context, *v1.ListRequest) (*v1.ListResponse, error)
+	// Streams the List answer: the batches at once, then the whole answer again each time it differs from the last one sent, when a batch
+	// starts, saves its progress, begins or ends a row, ends or is removed in this or another icebath instance, or a setting changes. Every
+	// message is the whole answer, so a client that lost the stream opens it again with no cursor and holds the batches as they are.
+	Watch(context.Context, *v1.ListRequest) (BatchServiceWatchClientStream, error)
 	// Returns a batch's status, aggregated statistics, and trailing log lines.
 	Get(context.Context, *v1.NameRequest) (*v1.GetResponse, error)
 	// Returns batch rows, optionally filtered by state.
 	Rows(context.Context, *v1.RowsRequest) (*v1.RowsResponse, error)
-	// Starts a new batch job running the agent on each dataset row.
+	// Starts a new batch job running the agent on each dataset row. A name another batch has is refused with AlreadyExists. A request sent
+	// again with the same request_id gets the first answer and does nothing twice.
 	Start(context.Context, *v1.StartRequest) (*v1.BatchResponse, error)
-	// Stops an active batch while preserving completed rows.
-	Stop(context.Context, *v1.NameRequest) (*v1.ChangeResponse, error)
-	// Resumes a stopped or failed batch, skipping completed rows and retrying failed rows.
-	Continue(context.Context, *v1.NameRequest) (*v1.BatchResponse, error)
-	// Deletes a batch, its output files, and its row sessions.
-	Remove(context.Context, *v1.NameRequest) (*v1.ChangeResponse, error)
+	// Stops an active batch while preserving completed rows, waiting up to 45 seconds for its active rows to stop. A batch running in
+	// another icebath instance is refused with FailedPrecondition. A request sent again with the same request_id gets the first answer and
+	// does nothing twice.
+	Stop(context.Context, *v1.ChangeRequest) (*v1.ChangeResponse, error)
+	// Resumes a stopped, failed or interrupted batch, skipping completed rows and retrying failed rows. A batch that is running, or that
+	// finished with no failed rows (complete), is refused with FailedPrecondition and left unchanged. Batch.actions holds "continue"
+	// exactly when this is accepted. A request sent again with the same request_id gets the first answer and does nothing twice.
+	Continue(context.Context, *v1.ChangeRequest) (*v1.BatchResponse, error)
+	// Deletes a batch, its output files, and its row sessions, stopping it first when it runs in this instance. A batch running in another
+	// icebath instance is refused with FailedPrecondition. A request sent again with the same request_id gets the first answer and does
+	// nothing twice.
+	Remove(context.Context, *v1.ChangeRequest) (*v1.ChangeResponse, error)
 }
 
 // NewBatchServiceClient constructs a client for the icebath.plugins.batch.v1.BatchService service.
@@ -116,22 +144,53 @@ func NewBatchServiceClient(client *connect.Client) BatchServiceClient {
 	return &batchServiceClient{client: client}
 }
 
+// BatchServiceWatchClientStream is the client stream for the BatchService's Watch RPC.
+type BatchServiceWatchClientStream struct {
+	stream connect.ClientStream
+}
+
+// Receive returns the next response message from the server.
+func (s BatchServiceWatchClientStream) Receive() (*v1.ListResponse, error) {
+	var res v1.ListResponse
+	if err := s.stream.Receive(&res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+// Close releases the stream's resources. It is idempotent and is typically deferred to clean up a
+// stream abandoned before io.EOF.
+func (s BatchServiceWatchClientStream) Close() error {
+	return s.stream.Close()
+}
+
 // BatchServiceHandler is an implementation of the icebath.plugins.batch.v1.BatchService service.
 type BatchServiceHandler interface {
 	// Lists profile batches (newest first), available toolset distributions, and default batch options.
 	List(context.Context, *v1.ListRequest) (*v1.ListResponse, error)
+	// Streams the List answer: the batches at once, then the whole answer again each time it differs from the last one sent, when a batch
+	// starts, saves its progress, begins or ends a row, ends or is removed in this or another icebath instance, or a setting changes. Every
+	// message is the whole answer, so a client that lost the stream opens it again with no cursor and holds the batches as they are.
+	Watch(context.Context, *v1.ListRequest, BatchServiceWatchServerStream) error
 	// Returns a batch's status, aggregated statistics, and trailing log lines.
 	Get(context.Context, *v1.NameRequest) (*v1.GetResponse, error)
 	// Returns batch rows, optionally filtered by state.
 	Rows(context.Context, *v1.RowsRequest) (*v1.RowsResponse, error)
-	// Starts a new batch job running the agent on each dataset row.
+	// Starts a new batch job running the agent on each dataset row. A name another batch has is refused with AlreadyExists. A request sent
+	// again with the same request_id gets the first answer and does nothing twice.
 	Start(context.Context, *v1.StartRequest) (*v1.BatchResponse, error)
-	// Stops an active batch while preserving completed rows.
-	Stop(context.Context, *v1.NameRequest) (*v1.ChangeResponse, error)
-	// Resumes a stopped or failed batch, skipping completed rows and retrying failed rows.
-	Continue(context.Context, *v1.NameRequest) (*v1.BatchResponse, error)
-	// Deletes a batch, its output files, and its row sessions.
-	Remove(context.Context, *v1.NameRequest) (*v1.ChangeResponse, error)
+	// Stops an active batch while preserving completed rows, waiting up to 45 seconds for its active rows to stop. A batch running in
+	// another icebath instance is refused with FailedPrecondition. A request sent again with the same request_id gets the first answer and
+	// does nothing twice.
+	Stop(context.Context, *v1.ChangeRequest) (*v1.ChangeResponse, error)
+	// Resumes a stopped, failed or interrupted batch, skipping completed rows and retrying failed rows. A batch that is running, or that
+	// finished with no failed rows (complete), is refused with FailedPrecondition and left unchanged. Batch.actions holds "continue"
+	// exactly when this is accepted. A request sent again with the same request_id gets the first answer and does nothing twice.
+	Continue(context.Context, *v1.ChangeRequest) (*v1.BatchResponse, error)
+	// Deletes a batch, its output files, and its row sessions, stopping it first when it runs in this instance. A batch running in another
+	// icebath instance is refused with FailedPrecondition. A request sent again with the same request_id gets the first answer and does
+	// nothing twice.
+	Remove(context.Context, *v1.ChangeRequest) (*v1.ChangeResponse, error)
 }
 
 // RegisterBatchServiceHandler registers svc as the icebath.plugins.batch.v1.BatchService
@@ -140,6 +199,7 @@ func RegisterBatchServiceHandler(server *connect.Server, svc BatchServiceHandler
 	adapter := batchServiceHandler{svc: svc}
 	server.Register(
 		connect.Method{Spec: batchServiceListSpec(), Handler: adapter.list},
+		connect.Method{Spec: batchServiceWatchSpec(), Handler: adapter.watch},
 		connect.Method{Spec: batchServiceGetSpec(), Handler: adapter.get},
 		connect.Method{Spec: batchServiceRowsSpec(), Handler: adapter.rows},
 		connect.Method{Spec: batchServiceStartSpec(), Handler: adapter.start},
@@ -149,11 +209,30 @@ func RegisterBatchServiceHandler(server *connect.Server, svc BatchServiceHandler
 	)
 }
 
+// BatchServiceWatchServerStream is the server stream for the BatchService's Watch RPC.
+type BatchServiceWatchServerStream struct {
+	stream connect.ServerStream
+}
+
+// SendHeaders flushes the response headers without a message. The first Send does this implicitly.
+func (s BatchServiceWatchServerStream) SendHeaders() error {
+	return s.stream.SendHeaders()
+}
+
+// Send sends a response message to the client.
+func (s BatchServiceWatchServerStream) Send(res *v1.ListResponse) error {
+	return s.stream.Send(res)
+}
+
 // UnimplementedBatchServiceHandler returns CodeUnimplemented from all methods.
 type UnimplementedBatchServiceHandler struct{}
 
 func (UnimplementedBatchServiceHandler) List(context.Context, *v1.ListRequest) (*v1.ListResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.batch.v1.BatchService.List is not implemented")
+}
+
+func (UnimplementedBatchServiceHandler) Watch(context.Context, *v1.ListRequest, BatchServiceWatchServerStream) error {
+	return connect.NewError(connect.CodeUnimplemented, "icebath.plugins.batch.v1.BatchService.Watch is not implemented")
 }
 
 func (UnimplementedBatchServiceHandler) Get(context.Context, *v1.NameRequest) (*v1.GetResponse, error) {
@@ -168,15 +247,15 @@ func (UnimplementedBatchServiceHandler) Start(context.Context, *v1.StartRequest)
 	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.batch.v1.BatchService.Start is not implemented")
 }
 
-func (UnimplementedBatchServiceHandler) Stop(context.Context, *v1.NameRequest) (*v1.ChangeResponse, error) {
+func (UnimplementedBatchServiceHandler) Stop(context.Context, *v1.ChangeRequest) (*v1.ChangeResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.batch.v1.BatchService.Stop is not implemented")
 }
 
-func (UnimplementedBatchServiceHandler) Continue(context.Context, *v1.NameRequest) (*v1.BatchResponse, error) {
+func (UnimplementedBatchServiceHandler) Continue(context.Context, *v1.ChangeRequest) (*v1.BatchResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.batch.v1.BatchService.Continue is not implemented")
 }
 
-func (UnimplementedBatchServiceHandler) Remove(context.Context, *v1.NameRequest) (*v1.ChangeResponse, error) {
+func (UnimplementedBatchServiceHandler) Remove(context.Context, *v1.ChangeRequest) (*v1.ChangeResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.batch.v1.BatchService.Remove is not implemented")
 }
 
@@ -190,6 +269,14 @@ func (c *batchServiceClient) List(ctx context.Context, req *v1.ListRequest) (*v1
 		return nil, err
 	}
 	return &res, nil
+}
+
+func (c *batchServiceClient) Watch(ctx context.Context, req *v1.ListRequest) (BatchServiceWatchClientStream, error) {
+	stream, err := c.client.CallServerStream(ctx, batchServiceWatchSpec(), req)
+	if err != nil {
+		return BatchServiceWatchClientStream{}, err
+	}
+	return BatchServiceWatchClientStream{stream: stream}, nil
 }
 
 func (c *batchServiceClient) Get(ctx context.Context, req *v1.NameRequest) (*v1.GetResponse, error) {
@@ -216,7 +303,7 @@ func (c *batchServiceClient) Start(ctx context.Context, req *v1.StartRequest) (*
 	return &res, nil
 }
 
-func (c *batchServiceClient) Stop(ctx context.Context, req *v1.NameRequest) (*v1.ChangeResponse, error) {
+func (c *batchServiceClient) Stop(ctx context.Context, req *v1.ChangeRequest) (*v1.ChangeResponse, error) {
 	var res v1.ChangeResponse
 	if err := c.client.CallUnary(ctx, batchServiceStopSpec(), req, &res); err != nil {
 		return nil, err
@@ -224,7 +311,7 @@ func (c *batchServiceClient) Stop(ctx context.Context, req *v1.NameRequest) (*v1
 	return &res, nil
 }
 
-func (c *batchServiceClient) Continue(ctx context.Context, req *v1.NameRequest) (*v1.BatchResponse, error) {
+func (c *batchServiceClient) Continue(ctx context.Context, req *v1.ChangeRequest) (*v1.BatchResponse, error) {
 	var res v1.BatchResponse
 	if err := c.client.CallUnary(ctx, batchServiceContinueSpec(), req, &res); err != nil {
 		return nil, err
@@ -232,7 +319,7 @@ func (c *batchServiceClient) Continue(ctx context.Context, req *v1.NameRequest) 
 	return &res, nil
 }
 
-func (c *batchServiceClient) Remove(ctx context.Context, req *v1.NameRequest) (*v1.ChangeResponse, error) {
+func (c *batchServiceClient) Remove(ctx context.Context, req *v1.ChangeRequest) (*v1.ChangeResponse, error) {
 	var res v1.ChangeResponse
 	if err := c.client.CallUnary(ctx, batchServiceRemoveSpec(), req, &res); err != nil {
 		return nil, err
@@ -252,6 +339,14 @@ func (h batchServiceHandler) list(ctx context.Context, _ connect.Spec, stream co
 		return err
 	}
 	return stream.Send(res)
+}
+
+func (h batchServiceHandler) watch(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.ListRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	return h.svc.Watch(ctx, &req, BatchServiceWatchServerStream{stream: stream})
 }
 
 func (h batchServiceHandler) get(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
@@ -291,7 +386,7 @@ func (h batchServiceHandler) start(ctx context.Context, _ connect.Spec, stream c
 }
 
 func (h batchServiceHandler) stop(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
-	var req v1.NameRequest
+	var req v1.ChangeRequest
 	if err := stream.Receive(&req); err != nil {
 		return err
 	}
@@ -303,7 +398,7 @@ func (h batchServiceHandler) stop(ctx context.Context, _ connect.Spec, stream co
 }
 
 func (h batchServiceHandler) _continue(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
-	var req v1.NameRequest
+	var req v1.ChangeRequest
 	if err := stream.Receive(&req); err != nil {
 		return err
 	}
@@ -315,7 +410,7 @@ func (h batchServiceHandler) _continue(ctx context.Context, _ connect.Spec, stre
 }
 
 func (h batchServiceHandler) remove(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
-	var req v1.NameRequest
+	var req v1.ChangeRequest
 	if err := stream.Receive(&req); err != nil {
 		return err
 	}

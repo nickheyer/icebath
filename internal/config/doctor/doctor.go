@@ -2,6 +2,7 @@ package doctor
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -76,6 +77,8 @@ type scope struct {
 	path   string
 	global bool
 	title  string
+	// remote marks the profile's remote settings, which Remote Config stores and path only names
+	remote bool
 }
 
 // scopes returns the shared config file and, when file-backed, the profile's own config file.
@@ -99,7 +102,7 @@ func files(_ context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 			missing = append(missing, file)
 			continue
 		case err != nil:
-			fix := "Run the Config files check in /doctor again in a moment; another process may have locked the file."
+			fix := "Another process may have locked the file, so run the Config files check in /doctor again in a moment."
 			if errors.Is(err, fs.ErrPermission) {
 				fix = "Grant read and write permissions on " + file.path + " to the user running icebath."
 			}
@@ -112,11 +115,11 @@ func files(_ context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 			continue
 		}
 		finding := doctor.Finding{Status: doctor.Fail, Text: file.title + " failed to parse", Detail: doctor.Said(problem),
-			Fix: "Open " + file.path + " under Settings files in /settings and fix it, then re-run the Config files check in /doctor." +
+			Fix: "Fix " + file.path + " from /settings files or in a text editor, then re-run the Config files check in /doctor." +
 				meanwhile(cfg, file.global), Key: "broken:" + file.path}
 		if good := goodCopy(file.path); good != "" {
 			path := file.path
-			finding.Fix = "Fix " + path + " under Settings files in /settings, or let /doctor restore the last working backup." +
+			finding.Fix = "Fix " + path + " from /settings files or in a text editor, or let /doctor restore the last working backup." +
 				meanwhile(cfg, file.global)
 			finding.Repair = func(context.Context) (string, error) { return restore(cfg, path, good) }
 		}
@@ -147,7 +150,7 @@ func files(_ context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 const keysHeader = "# icebath keys for this profile, one NAME=value line each. Keys saved in /settings are written here.\n"
 
 // settingsHeader is the content of a settings file the doctor creates, a comment that parses as an empty document.
-const settingsHeader = "# icebath settings. Change them in /settings or edit this file; settings left out keep their defaults.\n"
+const settingsHeader = "# icebath settings. Change them in /settings or edit this file. Settings left out keep their defaults.\n"
 
 // meanwhile describes which fallback settings icebath uses until a broken config file is repaired.
 func meanwhile(cfg *config.Config, global bool) string {
@@ -191,10 +194,21 @@ func restore(cfg *config.Config, path, good string) (string, error) {
 	return said, nil
 }
 
+// keyScopes returns the scopes whose keys the keys check judges: the settings files, and the profile's remote settings when Remote
+// Config stores them, which have no file to edit, so every repair the check offers there runs through /doctor.
+func keyScopes(cfg *config.Config) []scope {
+	out := scopes(cfg)
+	if _, own := cfg.Files(); own == "" && cfg.Profile() != "" {
+		out = append(out, scope{path: "the remote settings of profile " + cfg.Profile(), title: "Profile " + cfg.Profile() + " remote settings",
+			remote: true})
+	}
+	return out
+}
+
 // keys checks config files for unknown keys, misplaced scopes, and unparseable or invalid values, offering automated repairs.
 func keys(_ context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	var out []doctor.Finding
-	for _, file := range scopes(cfg) {
+	for _, file := range keyScopes(cfg) {
 		// Broken files run on fallback state, so repairing keys directly would overwrite unrelated config.
 		if _, broken := errors.AsType[*config.ReadError](cfg.Failed(file.global)); broken {
 			out = append(out, doctor.Finding{Status: doctor.Note, Text: file.title + " was skipped until it parses",
@@ -257,8 +271,11 @@ type reset struct {
 func (j judge) key(key string, value any) []doctor.Finding {
 	cfg, file := j.cfg, j.file
 	name, ref := "The "+cfg.Profile()+" profile config.yaml", key+"@profile"
-	if file.global {
+	switch {
+	case file.global:
 		name, ref = "The shared config.yaml", key+"@shared"
+	case file.remote:
+		name = "The remote settings of profile " + cfg.Profile()
 	}
 	section, setting, known := cfg.Setting(key)
 	switch {
@@ -310,6 +327,14 @@ func (j judge) value(section config.Section, setting config.Setting, key, label,
 		}
 		if table, ok := value.(map[string]any); ok && setting.Kind() == config.Table {
 			return j.entries(section, setting, key, table)
+		}
+		// Each record of a list whose records declare fields needs the fields every record needs, as an entry of a table does.
+		if records, ok := value.([]any); ok && setting.Kind() == config.List && setting.Entry != nil {
+			var out []doctor.Finding
+			for i, record := range records {
+				out = append(out, j.needed(setting, key+"."+fmt.Sprint(i), fmt.Sprint(i+1), record)...)
+			}
+			return out
 		}
 		return nil
 	case set && setting.Kind() == config.List:
@@ -504,6 +529,7 @@ func (j judge) entries(section config.Section, table config.Setting, key string,
 		switch {
 		case entry.Names != nil && !listed(names, name, entry.IgnoreCase):
 			out = append(out, j.unknown(table, at, name, names))
+			continue
 		case oneValue(entry):
 			field, ok := table.Part(config.Escape(name))
 			if !ok {
@@ -516,6 +542,25 @@ func (j judge) entries(section config.Section, table config.Setting, key string,
 		case table.Things():
 			out = append(out, j.fields(section, table, at, name, "", entry, value)...)
 		}
+		out = append(out, j.needed(table, at, name, value)...)
+	}
+	return out
+}
+
+// needed reports each field every entry of table needs that value, the entry name at key at, leaves blank.
+func (j judge) needed(table config.Setting, at, name string, value any) []doctor.Finding {
+	if value == nil {
+		return nil
+	}
+	var out []doctor.Finding
+	for _, field := range table.Needed(value) {
+		set := at
+		if field.Key != "" {
+			set = at + "." + field.Key
+		}
+		title := cmp.Or(field.Title, field.Key)
+		out = append(out, j.finding(doctor.Warn, "The "+noun(table)+" "+name+" in "+table.Title+" has no "+title, set+": every "+noun(table)+
+			" needs "+title+".", "needed", "Set "+set+" in "+j.path()+", or remove the "+noun(table)+".", set, nil))
 	}
 	return out
 }
@@ -696,7 +741,8 @@ func (j judge) writing(key string, value any, how string) func(context.Context) 
 	}
 }
 
-// place returns the UI location or slash command where a user edits setting.
+// place returns where a person edits setting: its slash command, the settings of the feature that manages it in their icebath client,
+// /settings, or the settings files /settings files names.
 func place(section config.Section, setting config.Setting) string {
 	if setting.Slash != "" {
 		return "/" + setting.Slash
@@ -707,16 +753,16 @@ func place(section config.Section, setting config.Setting) string {
 	switch {
 	case setting.Custom:
 		if section.Title != "" {
-			return "the " + section.Title + " view"
+			return "the " + section.Title + " settings of your icebath client"
 		}
-		return "Settings files in /settings"
+		return "/settings files"
 	case setting.Internal:
-		return "Settings files in /settings"
+		return "/settings files"
 	}
 	return "/settings"
 }
 
-// fieldPlace returns the UI location for a table entry field, preferring field-level metadata over the parent table.
+// fieldPlace returns where a person edits a field of a table entry, preferring what the field declares over the parent table.
 func fieldPlace(section config.Section, table, field config.Setting) string {
 	if field.Slash != "" {
 		return "/" + field.Slash
@@ -736,11 +782,11 @@ func domainPlace(domain *config.Domain) string {
 	if target == "" {
 		return "/settings"
 	}
-	where := "the " + target + " view"
+	where := "the " + target + " settings"
 	if resource := strings.TrimSpace(domain.Resource); resource != "" {
 		where += " for " + resource
 	}
-	return where
+	return where + " of your icebath client"
 }
 
 // byEntry reports whether a table setting validates its entries individually.
@@ -892,7 +938,7 @@ func variables(_ context.Context, cfg *config.Config) ([]doctor.Finding, error) 
 			}
 			detail := cfg.Unusable(setting)
 			if detail == "" {
-				taken, _, _ := setting.Taken(cfg.Getenv(variable))
+				taken, _, _ := setting.EnvTaken(variable, cfg.Getenv(variable))
 				checked, err := setting.Check(taken)
 				if err == nil {
 					err = cfg.Refused(setting.Key, checked)
@@ -994,7 +1040,7 @@ func ghosted(cfg *config.Config, setting config.Setting, variable string, value 
 }
 
 // valueSaid says a value a finding quotes, as /settings says it. A table and a list of records are said by how many entries they hold,
-// so no value of an entry is printed, whatever its name suggests; a list of texts is said item by item and anything else as typed, an
+// so no value of an entry is printed, whatever its name suggests. A list of texts is said item by item and anything else as typed, an
 // address without its credentials or fragment and with its query but for the value of a parameter that names a credential
 // (security.Keyless), so two values a finding sets side by side that differ in their query read apart.
 func valueSaid(setting config.Setting, value any) string {
@@ -1098,7 +1144,7 @@ func env(_ context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 				return "Created " + path + ". Add one NAME=value line per key.", nil
 			}}}, nil
 	case err != nil:
-		fix := "Run the Keys file check in /doctor again in a moment; another process may have locked the file."
+		fix := "Another process may have locked the file, so run the Keys file check in /doctor again in a moment."
 		if errors.Is(err, fs.ErrPermission) {
 			fix = "Grant read and write permissions on " + path + " to the user running icebath."
 		}

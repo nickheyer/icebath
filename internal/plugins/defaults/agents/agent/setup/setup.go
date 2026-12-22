@@ -14,7 +14,6 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/server"
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	"github.com/nickheyer/icebath/v2/internal/setup"
-	"github.com/nickheyer/icebath/v2/pkg/display"
 	"github.com/nickheyer/icebath/v2/pkg/firstrun"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
@@ -38,7 +37,7 @@ func (s steps) Steps(*config.Config) []setup.Step {
 			About: "Choose a model and provider account for new sessions. Use an API key, a connected account, or a local model server."},
 			Look: s.model, Prove: s.prove, Basis: s.basis},
 		{Step: firstrun.Step{ID: "agent", Title: "Agent", Order: 40, Area: agentconfig.Key,
-			About: "Step limits, tool call display and other agent settings."},
+			About: "Step limits, time limits and other agent settings."},
 			Look: s.defaults},
 	}
 }
@@ -170,25 +169,11 @@ func (s steps) Blank(cfg *config.Config) []setup.Blank {
 	return []setup.Blank{{Key: agentconfig.MaxTurns, To: 0, Title: setting.Title, Said: setting.Say(0)}}
 }
 
-// progressWords describes a ToolProgress display mode in plain words, and reports whether it knows the mode.
-func progressWords(mode string) (string, bool) {
-	switch mode {
-	case display.ProgressOff:
-		return "hide tool calls", true
-	case display.ProgressNew:
-		return "show changing tool calls", true
-	case display.ProgressAll:
-		return "show all tool calls", true
-	case display.ProgressVerbose:
-		return "show all tool calls with inputs", true
-	}
-	return "", false
-}
-
-// defaults reports the current ToolProgress display setting.
+// defaults reports how many model calls a reply may make.
 func (s steps) defaults(_ context.Context, cfg *config.Config, _ setup.Caller) firstrun.Found {
-	if words, ok := progressWords(cfg.GetString(agentconfig.ToolProgress)); ok {
-		return firstrun.Found{Done: true, Said: strs.Capital(words) + "."}
+	_, setting, ok := cfg.Setting(agentconfig.MaxTurns)
+	if !ok {
+		return firstrun.Found{Done: true}
 	}
-	return firstrun.Found{Done: true}
+	return firstrun.Found{Done: true, Said: setting.Title + ": " + setting.Say(cfg.Get(agentconfig.MaxTurns)) + "."}
 }

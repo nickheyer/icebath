@@ -12,7 +12,7 @@ import (
 	"testing"
 )
 
-// Verify Covers finds a path at or inside a folder in every form that reaches it: a change of case, a link, a "..", a record that does
+// Verify covers finds a path at or inside a folder in every form that reaches it: a change of case, a link, a "..", a record that does
 // not exist yet and a hard link to a file, while a sibling, a parent, a new neighbour of a missing record and a longer name stay out.
 func TestCoversEveryFormOfAFolder(t *testing.T) {
 	dir := t.TempDir()
@@ -27,7 +27,7 @@ func TestCoversEveryFormOfAFolder(t *testing.T) {
 	}
 	record := filepath.Join(skills, ".usage.json")
 	top := filepath.VolumeName(dir) + string(filepath.Separator)
-	// Joined by hand, so the ".." after a folder that does not exist reaches Covers uncleaned.
+	// Joined by hand, so the ".." after a folder that does not exist reaches covers uncleaned.
 	sep := string(filepath.Separator)
 	climbed := skills + sep + "ops" + sep + "missing" + sep + ".." + sep + "locked-skill" + sep + "x.md"
 	escaped := root + sep + ".." + sep + "free-skill" + sep + "x.md"
@@ -55,8 +55,8 @@ func TestCoversEveryFormOfAFolder(t *testing.T) {
 		{"", root, false},
 		{root, "", false},
 	} {
-		if got := Covers(c.path, c.root); got != c.want {
-			t.Errorf("Covers(%s, %s) = %v, want %v", c.path, c.root, got, c.want)
+		if got := covers(c.path, c.root); got != c.want {
+			t.Errorf("covers(%s, %s) = %v, want %v", c.path, c.root, got, c.want)
 		}
 	}
 	if err := os.WriteFile(record, []byte("{}"), 0o644); err != nil {
@@ -64,10 +64,10 @@ func TestCoversEveryFormOfAFolder(t *testing.T) {
 	}
 	other := t.TempDir()
 	if err := os.Link(record, filepath.Join(other, "shared.json")); err == nil {
-		if !Covers(filepath.Join(other, "shared.json"), record) {
+		if !covers(filepath.Join(other, "shared.json"), record) {
 			t.Error("a hard link to the record is not covered by it")
 		}
-		if Covers(filepath.Join(other, "shared.json.new"), record) {
+		if covers(filepath.Join(other, "shared.json.new"), record) {
 			t.Error("a new file beside a hard link to the record is covered by it")
 		}
 	}
@@ -75,20 +75,20 @@ func TestCoversEveryFormOfAFolder(t *testing.T) {
 	if err := os.Symlink(filepath.Join(skills, "ops"), link); err != nil {
 		t.Skipf("symlinks unsupported: %v", err)
 	}
-	if !Covers(filepath.Join(link, "locked-skill", "SKILL.md"), root) {
+	if !covers(filepath.Join(link, "locked-skill", "SKILL.md"), root) {
 		t.Error("a path through a link into the folder is not covered")
 	}
-	if !Covers(filepath.Join(link, "Locked-Skill", "new.md"), root) {
+	if !covers(filepath.Join(link, "Locked-Skill", "new.md"), root) {
 		t.Error("a new file through a link and a change of case is not covered")
 	}
-	if Covers(filepath.Join(link, "free-skill", "SKILL.md"), root) {
+	if covers(filepath.Join(link, "free-skill", "SKILL.md"), root) {
 		t.Error("a sibling reached through a link is covered")
 	}
 	inside := filepath.Join(root, "out")
 	if err := os.Symlink(other, inside); err != nil {
 		t.Fatal(err)
 	}
-	if !Covers(inside, root) {
+	if !covers(inside, root) {
 		t.Error("a link inside the folder that leads out of it is not covered as the entry it is")
 	}
 }

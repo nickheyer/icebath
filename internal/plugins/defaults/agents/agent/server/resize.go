@@ -10,8 +10,8 @@ import (
 	agentv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/agent/v1"
 )
 
-// Resize records the terminal size of the client holding the session. Values below 1 keep the size already recorded. Commands the
-// server runs for the user in this session format their output for the recorded size.
+// Resize records the size, in columns and rows, of the window holding the session. Values below 1 keep the size already recorded.
+// Commands the server runs for the user in this session format their output for the recorded size.
 func (a *Agent) Resize(r *run, columns, rows int) (int, int) {
 	r.mu.Lock()
 	changed := false
@@ -36,8 +36,7 @@ func (r *run) sizedBy(window string) bool {
 	return r.holder == "" || r.holder == window
 }
 
-// withSize adds the recorded terminal size of r to the environment of a command run for the user, under the names programs read it
-// from.
+// withSize adds the recorded size of r to the environment of a command run for the user, under the names programs read it from.
 func (r *run) withSize(vars map[string]string) map[string]string {
 	r.mu.Lock()
 	columns, rows := r.columns, r.rows

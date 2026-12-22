@@ -492,7 +492,8 @@ func (s services) check(_ context.Context, cfg *config.Config) ([]doctor.Finding
 				if taken, ok := host.Service(cfg, generation.Image, name); ok && taken.Images.Section != o.section() {
 					out = append(out, doctor.Finding{Status: doctor.Warn, Text: "Image service " + title + " from extension " + e.Title() +
 						" was skipped: " + taken.Title + " already uses name " + name, Key: key,
-						Fix: "Disable the conflicting extension in /extensions, or ask the author of " + e.Title() + " to rename the service."})
+						Fix: "Disable the conflicting extension with /extensions off <name>, or ask the author of " + e.Title() +
+							" to rename the service."})
 					continue
 				}
 			}

@@ -15,45 +15,63 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Verbs implements /doctor subcommands for chat sessions and apps.
+// Verbs implements the /doctor verbs for chat sessions and client programs.
 type Verbs struct {
 	doctor *doctor.Doctor
-	// windows queries the calling window for its local terminal checks, or nil if unavailable.
-	windows *windows
+	// clients asks the calling window's client program for its own checks, or is nil
+	clients *clients
 }
 
-// Usage is the /doctor command syntax.
-const Usage = "[fix|live|offline|all|list] [area|check...] | fix <finding> | dismiss <finding> | restore <finding> | help"
+// Usage is the /doctor command syntax. An "@profile" prefix, which the slash command resolves, names the profile every form is about.
+const Usage = "[@profile] [fix|live|offline|all|list] [area|check...] | fix <finding> | dismiss <finding> | restore <finding> | help"
 
 // guide is the /doctor help text.
 const guide = "**/doctor** - diagnose and repair your icebath installation.\n" +
 	"\n" +
 	"  `/doctor`                    Run checks and show problems with suggested fixes\n" +
-	"  `/doctor <area|check>...`      Run selected checks, such as models, cron or sessions.store\n" +
+	"  `/doctor <area|check>...`    Run selected checks, such as models, cron or sessions.store\n" +
 	"  `/doctor fix`                Apply available repairs, then check again\n" +
 	"  `/doctor fix <finding>`      Repair a finding by its report ID, such as sessions.store/index\n" +
 	"  `/doctor live`               Include live calls, such as a short reply from each fallback model\n" +
 	"  `/doctor offline`            Skip network checks\n" +
-	"  `/doctor all`                Include successful checks in the report\n" +
+	"  `/doctor all`                Include successful and dismissed findings in the report\n" +
 	"  `/doctor list`               List checks without running them\n" +
-	"  `/doctor dismiss <finding>` Exclude an accepted finding from the count (restore undoes it)\n" +
+	"  `/doctor dismiss <finding>`  Exclude an accepted finding from the count\n" +
+	"  `/doctor restore <finding>`  Count a dismissed finding again\n" +
+	"  `/doctor @<profile> ...`     Check another profile\n" +
 	"\n" +
+	"The checks your icebath client runs on its own computer join the report, and fix, dismiss and restore reach them too.\n" +
 	"Areas: %s."
 
-// marks maps finding statuses to display glyphs.
+// marks maps finding statuses to the marks a report line starts with.
 var marks = sync.OnceValue(func() map[doctor.Status]string {
 	return map[doctor.Status]string{doctor.Good: "✓", doctor.Note: "·", doctor.Warn: "⚠", doctor.Fail: "✗"}
 })
 
-// Run executes a /doctor command string against cfg.
-func (v *Verbs) Run(ctx context.Context, cfg *config.Config, line string) (string, error) {
+// request is what one /doctor line asks for.
+type request struct {
+	// verb is "help", "dismiss" or "restore", or empty for a run or a listing
+	verb string
+	// ref is the finding dismiss or restore names
+	ref string
+	// ask is the run
+	ask doctor.Ask
+	// every shows the successful and dismissed findings too
+	every bool
+	// listing lists the checks without running them
+	listing bool
+}
+
+// asked parses a /doctor line: fix (or repair), live, offline, all and list as words in any order or as options, the areas and checks
+// to run, and a finding as check/name, which with fix repairs that finding alone and without it runs its check.
+func asked(line string) (request, error) {
 	words, err := strs.Chat(line)
 	if err != nil {
-		return "", err
+		return request{}, err
 	}
 	given, err := slash.Parse("doctor", "", Usage, slash.Options{Flags: "fix repair live offline all"}, line, words)
 	if err != nil {
-		return "", err
+		return request{}, err
 	}
 	first := ""
 	if len(given.Words) > 0 {
@@ -61,58 +79,73 @@ func (v *Verbs) Run(ctx context.Context, cfg *config.Config, line string) (strin
 	}
 	switch {
 	case slash.Helping(first):
+		return request{verb: "help"}, nil
+	case first == "dismiss" || first == "restore":
+		if len(given.Words) != 2 {
+			return request{}, slash.Wrong("doctor", Usage, "Specify one finding ID as shown in the report, such as sessions.store/index.")
+		}
+		return request{verb: first, ref: given.Words[1]}, nil
+	}
+	r := request{ask: doctor.Ask{Repair: given.Has("fix") || given.Has("repair"), Live: given.Has("live"), Offline: given.Has("offline")},
+		every: given.Has("all")}
+	var refs []string
+	for _, word := range given.Words {
+		switch lower := strings.ToLower(word); {
+		case lower == "fix" || lower == "repair":
+			r.ask.Repair = true
+		case lower == "live":
+			r.ask.Live = true
+		case lower == "offline":
+			r.ask.Offline = true
+		case lower == "all":
+			r.every = true
+		case lower == "list" || lower == "checks":
+			r.listing = true
+		case strings.Contains(word, "/"):
+			refs = append(refs, word)
+		default:
+			r.ask.Only = append(r.ask.Only, word)
+		}
+	}
+	// A finding paired with fix repairs only that finding. Without fix, its check runs.
+	switch {
+	case r.ask.Repair && len(refs) == 1 && len(r.ask.Only) == 0:
+		r.ask.Finding = refs[0]
+	case r.ask.Repair && len(refs) > 0:
+		return request{}, slash.Wrong("doctor", Usage, "Specify at most one finding to repair, or run /doctor fix to repair all.")
+	default:
+		for _, ref := range refs {
+			name, _, _ := strings.Cut(ref, "/")
+			r.ask.Only = append(r.ask.Only, name)
+		}
+	}
+	return r, nil
+}
+
+// Run executes a /doctor command string against cfg, the configuration of the profile it is about.
+func (v *Verbs) Run(ctx context.Context, cfg *config.Config, line string) (string, error) {
+	r, err := asked(line)
+	if err != nil {
+		return "", err
+	}
+	switch r.verb {
+	case "help":
 		var areas []string
 		for _, area := range doctor.Areas() {
 			areas = append(areas, string(area.ID))
 		}
 		return fmt.Sprintf(guide, strings.Join(areas, ", ")), nil
-	case first == "dismiss" || first == "restore":
-		if len(given.Words) != 2 {
-			return "", slash.Wrong("doctor", Usage, "Specify one finding ID as shown in the report, such as sessions.store/index.")
-		}
-		ref := given.Words[1]
-		if err := v.doctor.Dismiss(cfg, ref, first == "restore", v.windows.join(ctx, cfg, doctor.Ask{})); err != nil {
+	case "dismiss", "restore":
+		if err := v.doctor.Dismiss(cfg, r.ref, r.verb == "restore", v.clients.join(ctx, cfg, doctor.Ask{})); err != nil {
 			return "", err
 		}
-		if first == "restore" {
-			return "Restored " + ref + ".", nil
+		if r.verb == "restore" {
+			return "Restored " + r.ref + ".", nil
 		}
-		return "Dismissed " + ref + ". Undo with /doctor restore " + ref + ".", nil
+		return "Dismissed " + r.ref + ". Undo with /doctor restore " + r.ref + ".", nil
 	}
-	ask := doctor.Ask{Repair: given.Has("fix") || given.Has("repair"), Live: given.Has("live"), Offline: given.Has("offline")}
-	every, listing := given.Has("all"), false
-	var refs []string
-	for _, word := range given.Words {
-		switch lower := strings.ToLower(word); {
-		case lower == "fix" || lower == "repair":
-			ask.Repair = true
-		case lower == "live":
-			ask.Live = true
-		case lower == "offline":
-			ask.Offline = true
-		case lower == "all":
-			every = true
-		case lower == "list" || lower == "checks":
-			listing = true
-		case strings.Contains(word, "/"):
-			refs = append(refs, word)
-		default:
-			ask.Only = append(ask.Only, word)
-		}
-	}
-	// A finding paired with fix repairs only that finding. Without fix, its check runs.
-	switch {
-	case ask.Repair && len(refs) == 1 && len(ask.Only) == 0:
-		ask.Finding = refs[0]
-	case ask.Repair && len(refs) > 0:
-		return "", slash.Wrong("doctor", Usage, "Specify at most one finding to repair, or run /doctor fix to repair all.")
-	default:
-		for _, ref := range refs {
-			name, _, _ := strings.Cut(ref, "/")
-			ask.Only = append(ask.Only, name)
-		}
-	}
-	ask = v.windows.join(ctx, cfg, ask)
+	every, listing := r.every, r.listing
+	ask := v.clients.join(ctx, cfg, r.ask)
 	if listing {
 		plan, err := v.doctor.Plan(cfg, ask)
 		if err != nil {

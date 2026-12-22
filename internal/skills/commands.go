@@ -412,7 +412,7 @@ type Invocation struct {
 	Missing []string
 }
 
-// Invoke expands a slash command line into a skill invocation, stacked skill group, or bundle; returns false if unmatched.
+// Invoke expands a typed slash command into a skill invocation, stacked skill group, or bundle, and returns false if none matches.
 func (s *Scope) Invoke(ctx context.Context, line string, taken Taken) (Invocation, bool, error) {
 	command, rest, _ := strings.Cut(strings.TrimSpace(line), " ")
 	name, ok := strings.CutPrefix(command, "/")
@@ -465,14 +465,15 @@ func (s *Scope) Invoke(ctx context.Context, line string, taken Taken) (Invocatio
 	return Invocation{Message: s.block(ctx, l, note, rest, ""), Loaded: []string{l.name}}, true, nil
 }
 
-// Preload formats system prompt blocks for skills passed via -s, returning the combined text, loaded names, and missing identifiers.
+// Preload formats system prompt blocks for the skills a session preloads, returning the combined text, loaded names, and missing
+// identifiers.
 func (s *Scope) Preload(ctx context.Context, identifiers []string, already map[string]bool) (string, []string, []string) {
 	ids := make([]string, len(identifiers))
 	for i, id := range identifiers {
 		ids[i] = strings.TrimSpace(id)
 	}
 	names, missing, _, parts := s.blocks(ctx, ids, func(id string) (loaded, bool) { return s.load(ctx, id) }, func(name string) string {
-		return fmt.Sprintf("[IMPORTANT: The user launched this CLI session with the \"%s\" skill preloaded. Treat its instructions as active guidance for the duration of this session unless the user overrides them.]", name)
+		return fmt.Sprintf("[IMPORTANT: The user started this session with the \"%s\" skill preloaded. Treat its instructions as active guidance for the duration of this session unless the user overrides them.]", name)
 	}, blockOptions{label: func(id string) string { return s.missingLabel(ctx, id) }, disabled: s.Disabled(), disabledMissing: true, already: already})
 	return strings.Join(parts, "\n\n"), names, missing
 }

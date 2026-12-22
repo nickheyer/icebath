@@ -18,13 +18,13 @@ const File = "incidents.json"
 
 // Incident lifecycle states. Closed is terminal.
 const (
-	// Failure recorded; alert not yet sent.
+	// Failure recorded, alert not yet sent.
 	Detected = "detected"
 	// Alert sent.
 	Alerted = "alerted"
-	// Subsequent run succeeded; reopens if the same failure recurs.
+	// Subsequent run succeeded. It reopens if the same failure recurs.
 	Resolved = "resolved"
-	// Acknowledged by user; future occurrences stay silent.
+	// Acknowledged by user. Future occurrences stay silent.
 	Closed = "closed"
 )
 
@@ -293,10 +293,11 @@ func (b *Book) Recovered(job string, now time.Time) []*Incident {
 	return out
 }
 
-// Ack marks incident id as Closed so future failures of the same kind stay silent, returning false if missing or already closed.
+// Ack marks open incident id as Closed so future failures of the same kind stay silent. It returns false and changes nothing when the
+// incident is missing or no longer open, so a resolved incident keeps its state and a closed one its acknowledgement time.
 func (b *Book) Ack(id string, now time.Time) bool {
 	i := b.Get(id)
-	if i == nil || i.State == Closed {
+	if i == nil || !i.Open() {
 		return false
 	}
 	i.State, i.Acked, i.Closed = Closed, now, now
@@ -344,8 +345,7 @@ func Nudge(streak, threshold int) string {
 	if threshold <= 0 || streak < threshold {
 		return ""
 	}
-	return "Failed " + plural(streak, "run") + " in a row. Check its prompt or settings, or pause it with /cron pause " +
-		"or on the Jobs screen."
+	return "Failed " + plural(streak, "run") + " in a row. Check its prompt or settings, or pause it with /cron pause."
 }
 
 func plural(n int, noun string) string {

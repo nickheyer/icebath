@@ -106,7 +106,7 @@ func check(cfg *config.Config) error {
 // unready validates Daytona credentials and sandbox resource limits.
 func unready(cfg *config.Config, signed bool) error {
 	if !signed {
-		return errors.New("No Daytona API key is set. Set Key on the Daytona page of /sandbox, or export DAYTONA_API_KEY, or DAYTONA_JWT_TOKEN " +
+		return errors.New("No Daytona API key is set. Set Key in the Daytona settings of /sandbox, or export DAYTONA_API_KEY, or DAYTONA_JWT_TOKEN " +
 			"with DAYTONA_ORGANIZATION_ID.")
 	}
 	_, err := terminal.SandboxResources(cfg)

@@ -64,12 +64,9 @@ func advClient(rig *ledgerRig, r *run, wire *advWire) *auxiliary.Client {
 		Credentials: rig.a.credentials}
 }
 
-// advGrace overrides abandonGrace for the duration of the test.
-func advGrace(t *testing.T, grace time.Duration) {
-	t.Helper()
-	held := abandonGrace
-	abandonGrace = grace
-	t.Cleanup(func() { abandonGrace = held })
+// advGrace sets how long the rig's agent lets interrupted advisers finish before it abandons them.
+func advGrace(rig *ledgerRig, grace time.Duration) {
+	rig.a.abandoning = grace
 }
 
 // advArrivals waits for n adviser calls to reach the transport.
@@ -99,7 +96,7 @@ func advAsk(ctx context.Context, rig *ledgerRig, r *run, aux *auxiliary.Client, 
 	return done
 }
 
-// advWaiting returns the run's current wait status line.
+// advWaiting returns the run's current wait status text.
 func advWaiting(r *run) string {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -108,8 +105,8 @@ func advWaiting(r *run) string {
 
 // TestAStopLeavesABlockedAdviserBehind verifies that cancelling ends the advice round after the grace period without waiting for blocked calls.
 func TestAStopLeavesABlockedAdviserBehind(t *testing.T) {
-	advGrace(t, 20*time.Millisecond)
 	rig := ledgered(t, false)
+	advGrace(rig, 20*time.Millisecond)
 	r := rig.run(t)
 	wire := newAdvWire()
 	released := sync.OnceFunc(func() { close(wire.release) })
@@ -156,8 +153,8 @@ func TestAStopLeavesABlockedAdviserBehind(t *testing.T) {
 
 // TestAnAdviserWaitingForASlotEndsAtTheStop verifies that queued advisers do not start after cancellation.
 func TestAnAdviserWaitingForASlotEndsAtTheStop(t *testing.T) {
-	advGrace(t, 20*time.Millisecond)
 	rig := ledgered(t, false)
+	advGrace(rig, 20*time.Millisecond)
 	r := rig.run(t)
 	wire := newAdvWire()
 	// Release blocked calls before cleanup closes the rig.

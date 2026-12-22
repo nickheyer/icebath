@@ -118,20 +118,25 @@ func (a *Agent) reacted(ctx context.Context, store sessions.Store, r *run, id st
 	r.publish(event)
 }
 
+// React sets, replaces, or clears one author's reaction on a message of the session, once per request ID: setting the emoji the author
+// already set removes it, so a reaction sent again with the same request ID must not toggle it back.
 func (s *service) React(ctx context.Context, request *agentv1.ReactRequest) (*agentv1.ReactResponse, error) {
 	to, err := reactionTarget(request)
 	if err != nil {
 		return nil, err
 	}
-	// A reaction is a write to the session's transcript, so the caller opens the session the way a message does, and a session another
-	// client or another icebath holds refuses it.
-	r, err := s.agent.gate(ctx, request.GetProfile(), request.GetSessionId())
-	if err != nil {
-		return nil, err
-	}
-	message, reactions, err := s.agent.React(ctx, r.sessionID(), to)
-	if err != nil {
-		return nil, err
-	}
-	return &agentv1.ReactResponse{MessageId: message, Reactions: reactions}, nil
+	return once(ctx, s.agent, &s.keyed.react, request.GetProfile(), request.GetRequestId(), []string{request.GetSessionId()},
+		func(ctx context.Context) (*agentv1.ReactResponse, error) {
+			// A reaction is a write to the session's transcript, so the caller opens the session the way a message does, and a session
+			// another client or another icebath holds refuses it.
+			r, err := s.agent.gate(ctx, request.GetProfile(), request.GetSessionId())
+			if err != nil {
+				return nil, err
+			}
+			message, reactions, err := s.agent.React(ctx, r.sessionID(), to)
+			if err != nil {
+				return nil, err
+			}
+			return &agentv1.ReactResponse{MessageId: message, Reactions: reactions}, nil
+		})
 }

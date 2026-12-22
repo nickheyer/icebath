@@ -2,31 +2,57 @@ syntax = "proto3";
 
 package icebath.plugins.workspace.v1;
 
+import "icebath/options/v1/options.proto";
+
 // Browses and edits the files of a session's workspace wherever its terminal runs: on this computer, over SSH or in a container.
 // Paths are absolute in the workspace's own file system; a relative path resolves against the workspace folder and "~" against the
 // workspace user's home.
 service WorkspaceService {
   // Describes the workspace: its folder, home, terminal and whether renaming works there.
-  rpc Where(WhereRequest) returns (WhereResponse);
+  rpc Where(WhereRequest) returns (WhereResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
   // Lists a folder's entries, folders first, then by name.
-  rpc List(ListRequest) returns (ListResponse);
+  rpc List(ListRequest) returns (ListResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
   // Reads a whole regular file, or its first bytes, refusing files larger than a limit.
-  rpc Read(ReadRequest) returns (ReadResponse);
+  rpc Read(ReadRequest) returns (ReadResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
   // Streams a regular file, or one byte range of it, in chunks without holding it in memory.
-  rpc Stream(StreamRequest) returns (stream StreamResponse);
+  rpc Stream(StreamRequest) returns (stream StreamResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
   // Resolves a regular file and reports its size and change stamp without reading it.
-  rpc Stat(StatRequest) returns (StatResponse);
+  rpc Stat(StatRequest) returns (StatResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
   // Replaces a file's text atomically, creating the file when it is missing.
-  rpc Write(WriteRequest) returns (WriteResponse);
+  rpc Write(WriteRequest) returns (WriteResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
   // Renames a file or folder within its parent folder, refusing to replace an existing name.
-  rpc Rename(RenameRequest) returns (RenameResponse);
+  // A request sent again with the same request_id gets the first answer and does nothing twice.
+  rpc Rename(RenameRequest) returns (RenameResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
   // Finds the git repository holding a path and its current branch.
-  rpc Git(GitRequest) returns (GitResponse);
+  rpc Git(GitRequest) returns (GitResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
 }
 
 // Which workspace a request reads: a session's, or a folder in the profile's terminal when no session is given.
 message Scope {
-  // Target profile name; defaults to the terminal's active profile if empty.
+  // Target profile name; defaults to the window's profile, else the server's active profile, if empty.
   string profile = 1;
   // Session whose terminal and folder answer, or empty.
   string session_id = 2;
@@ -136,6 +162,9 @@ message RenameRequest {
   string path = 2;
   // New name, a single path element.
   string name = 3;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 4;
 }
 
 message RenameResponse {

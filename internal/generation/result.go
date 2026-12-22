@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/nickheyer/icebath/v2/internal/provider"
+	"github.com/nickheyer/icebath/v2/internal/tools"
 )
 
 // Aspects lists valid image aspect names, defaulting to DefaultAspect.
@@ -123,6 +124,39 @@ func (r Result) Envelope(kind Kind) map[string]any {
 		out["duration"] = r.Duration
 	}
 	return out
+}
+
+// Returned is the shape of a successful generation result of field ("image" or "video"), as Result.Envelope writes it.
+func Returned(field string) map[string]any {
+	text := func(description string) map[string]any {
+		return map[string]any{"type": "string", "description": description}
+	}
+	whole := func(description string) map[string]any {
+		return map[string]any{"type": "integer", "description": description}
+	}
+	properties := map[string]any{
+		"success": map[string]any{"type": "boolean", "description": "True when the service made the " + field + "."},
+		field:     text("The " + field + " as the service returned it: a file on the server's computer, or an address."),
+		"cached_" + field: text("File on the server's computer holding a copy of the " + field + " the service returned as an " +
+			"address."),
+		"file": tools.SavedFile("File on the server's computer holding the " + field + ", which a client reads in full with " +
+			"ToolService.Saved. Absent when the " + field + " is only an address."),
+		"mime_type":              text("MIME type of file, read from its first bytes."),
+		"bytes":                  whole("Size of file in bytes."),
+		"width":                  whole("Width of the " + field + " in pixels, upright, when file says it."),
+		"height":                 whole("Height of the " + field + " in pixels, upright, when file says it."),
+		"model":                  text("Model the service made it with."),
+		"provider":               text("Service that made it."),
+		"prompt":                 text("Description it was made from."),
+		"aspect_ratio":           text("Shape it was made in."),
+		"modality":               text("How it was made: from text, from an image, or from reference images."),
+		"host_" + field:          text("Path of file on the server's computer, when the session's sandbox sees it at another path."),
+		"agent_visible_" + field: text("Path at which the session's sandbox sees file."),
+	}
+	if field == "video" {
+		properties["duration"] = whole("Length of the video in seconds.")
+	}
+	return tools.Returned("What a successful "+field+" generation returns.", []string{"success", field, "model", "provider"}, properties)
 }
 
 // Token count JSON paths ordered by precedence.

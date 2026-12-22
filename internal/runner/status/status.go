@@ -59,8 +59,8 @@ func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 		}
 	default:
 		schedules.Value, schedules.Mark = "Not running", status.Warn
-		schedules.Notes = []string{"The " + profile + " profile's scheduled jobs, loops and webhooks are not running. Open icebath on the " +
-			"profile, or start icebath server."}
+		schedules.Notes = []string{"The " + profile + " profile's scheduled jobs, loops and webhooks are not running. Start icebath, " +
+			"which runs the schedules of every profile, or switch an embedded icebath server to the profile."}
 	}
 	standings := r.runner.Services()
 	// Restrict profile-scoped connections to services claiming that profile, matching runner RPCs.
@@ -101,9 +101,9 @@ func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 	// Group services from other icebath processes into one row per process.
 	var elsewhere []status.Row
 	for _, standing := range others {
-		label := "Window services, process " + strconv.Itoa(standing.PID)
+		label := "Embedded server services, process " + strconv.Itoa(standing.PID)
 		if standing.Server {
-			label = "icebath server services, process " + strconv.Itoa(standing.PID)
+			label = "Standalone server services, process " + strconv.Itoa(standing.PID)
 		}
 		if len(elsewhere) == 0 || elsewhere[len(elsewhere)-1].Label != label {
 			elsewhere = append(elsewhere, status.Row{Label: label, Value: "Managed by another icebath process on this machine"})
@@ -212,12 +212,12 @@ func (r report) results(cfg *config.Config) status.Row {
 // serviceRow formats a single service status row with health, last exit, start count, and managed profiles.
 func serviceRow(standing runner.Standing) status.Row {
 	row := status.Row{Label: standing.Title, Value: standing.Said(), Mark: status.Good}
-	switch {
-	case standing.Gone != "" || standing.Failing >= 3 || standing.Late:
+	switch standing.Health() {
+	case runner.HealthFailed:
 		row.Mark = status.Bad
-	case standing.Held || !standing.Wanted:
+	case runner.HealthStopped:
 		row.Mark = status.Off
-	case standing.Unwell() != "":
+	case runner.HealthUnwell:
 		row.Mark = status.Warn
 	}
 	if why := standing.Unwell(); why != "" {

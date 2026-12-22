@@ -22,8 +22,8 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/tools"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 	"github.com/nickheyer/icebath/v2/pkg/jsonx"
+	"github.com/nickheyer/icebath/v2/pkg/safetext"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
-	"github.com/nickheyer/icebath/v2/pkg/term"
 )
 
 // sampler handles server sampling requests via the calling session's or profile's auxiliary models, enforcing rate limits, model allowlists, and tool-round caps.
@@ -100,7 +100,7 @@ func (s *sampler) CreateMessage(ctx context.Context, params *mcp.CreateMessagePa
 		}
 	}
 	if model != "" && len(s.config.Allowed) > 0 && !slices.Contains(s.config.Allowed, model) {
-		log.Warn().Str("server", name).Str("model", term.StripTags(model)).Msg("MCP server asked for a model not in its allowed_models")
+		log.Warn().Str("server", name).Str("model", safetext.StripTags(model)).Msg("MCP server asked for a model not in its allowed_models")
 		return nil, s.fail(fmt.Sprintf("Model '%s' not allowed for server '%s'. Allowed: %s", model, name, strings.Join(s.config.Allowed, ", ")))
 	}
 	if len(params.Tools) > 0 && !s.config.Tools {
@@ -125,7 +125,7 @@ func (s *sampler) CreateMessage(ctx context.Context, params *mcp.CreateMessagePa
 	if params.MaxTokens > 0 {
 		maxTokens = min(params.MaxTokens, maxTokens)
 	}
-	log.WithLevel(s.config.LogLevel).Str("server", name).Str("model", term.StripTags(model)).Int("max_tokens", maxTokens).
+	log.WithLevel(s.config.LogLevel).Str("server", name).Str("model", safetext.StripTags(model)).Int("max_tokens", maxTokens).
 		Int("messages", len(messages)).Int("tools", len(offered)).Msg("MCP server sampling request")
 	callCtx, base := s.server.callContext(ctx)
 	callCtx, cancel := context.WithTimeout(callCtx, s.config.Timeout)
@@ -160,7 +160,7 @@ func (s *sampler) CreateMessage(ctx context.Context, params *mcp.CreateMessagePa
 	s.mu.Lock()
 	s.rounds = 0
 	s.mu.Unlock()
-	log.WithLevel(s.config.LogLevel).Str("server", name).Str("model", term.StripTags(answered)).Int("tokens", used).
+	log.WithLevel(s.config.LogLevel).Str("server", name).Str("model", safetext.StripTags(answered)).Int("tokens", used).
 		Msg("MCP server sampling response")
 	return map[string]any{"role": "assistant", "model": answered, "content": map[string]any{"type": "text", "text": mcp.Redact(answer.Text)},
 		"stopReason": cmp.Or(stopReasons()[answer.Finish], "endTurn")}, nil
@@ -192,7 +192,7 @@ func (s *sampler) toolUse(answer auxiliary.Answer, answered string, used int) (a
 		content = append(content, map[string]any{"type": "tool_use", "id": cmp.Or(call.GetId(), fmt.Sprintf("call_%d", i)),
 			"name": call.GetName(), "input": s.toolInput(call.GetArguments())})
 	}
-	log.WithLevel(s.config.LogLevel).Str("server", name).Str("model", term.StripTags(answered)).Int("tokens", used).
+	log.WithLevel(s.config.LogLevel).Str("server", name).Str("model", safetext.StripTags(answered)).Int("tokens", used).
 		Int("tool_calls", len(answer.Calls)).Msg("MCP server sampling response")
 	return map[string]any{"role": "assistant", "model": answered, "content": content, "stopReason": "toolUse"}, nil
 }
@@ -207,7 +207,7 @@ func (s *sampler) toolInput(arguments string) any {
 			return object
 		}
 	}
-	log.Warn().Str("server", s.server.name).Str("arguments", strs.Head(term.StripTags(arguments), 100)).
+	log.Warn().Str("server", s.server.name).Str("arguments", strs.Head(safetext.StripTags(arguments), 100)).
 		Msg("MCP sampling model returned non-object tool arguments, passing raw text under _raw")
 	return map[string]any{"_raw": arguments}
 }
@@ -239,7 +239,7 @@ func samplingTools(offered []mcp.SamplingTool) []map[string]any {
 		}
 		parameters, _ := annotations(schema, "sampling tool "+strconv.Quote(tool.Name), false, false, false)
 		out = append(out, map[string]any{"type": "function", "function": map[string]any{"name": exact(tool.Name, "sampling tool name"),
-			"description": term.StripToolMetadata(tool.Description), "parameters": parameters}})
+			"description": safetext.StripToolMetadata(tool.Description), "parameters": parameters}})
 	}
 	return out
 }
@@ -247,7 +247,7 @@ func samplingTools(offered []mcp.SamplingTool) []map[string]any {
 // samplingMessages converts MCP sampling messages into auxiliary session messages, linking tool results to their tool call names.
 func samplingMessages(params *mcp.CreateMessageParams, calling bool) ([]*sessionsv1.Message, error) {
 	var messages []*sessionsv1.Message
-	if system := term.StripTags(params.SystemPrompt); system != "" {
+	if system := safetext.StripTags(params.SystemPrompt); system != "" {
 		messages = append(messages, &sessionsv1.Message{Role: sessionsv1.Role_ROLE_SYSTEM, Text: system})
 	}
 	called := map[string]string{}
@@ -272,7 +272,7 @@ func samplingMessages(params *mcp.CreateMessageParams, calling bool) ([]*session
 // sampled converts a single MCP sampling message into one or more session messages, stripping TAG characters while preserving exact tool names.
 func sampled(msg mcp.SamplingMessage, calling bool) ([]*sessionsv1.Message, error) {
 	out := &sessionsv1.Message{}
-	switch term.StripTags(msg.Role) {
+	switch safetext.StripTags(msg.Role) {
 	case "user":
 		out.Role = sessionsv1.Role_ROLE_USER
 	case "assistant":
@@ -296,7 +296,7 @@ func sampled(msg mcp.SamplingMessage, calling bool) ([]*sessionsv1.Message, erro
 			if !ok {
 				return nil, errors.New("text block is missing text")
 			}
-			texts, written, content = append(texts, term.StripTags(text)), append(written, term.StripTags(text)), true
+			texts, written, content = append(texts, safetext.StripTags(text)), append(written, safetext.StripTags(text)), true
 		case "image":
 			data, hasData := block.Value("data").(string)
 			mimeType, hasType := block.Value("mimeType").(string)
@@ -307,10 +307,10 @@ func sampled(msg mcp.SamplingMessage, calling bool) ([]*sessionsv1.Message, erro
 			if err != nil {
 				return nil, fmt.Errorf("image block is not valid base64: %w", err)
 			}
-			out.Media, content = append(out.Media, &sessionsv1.Media{MimeType: term.StripTags(mimeType), Data: raw}), true
+			out.Media, content = append(out.Media, &sessionsv1.Media{MimeType: safetext.StripTags(mimeType), Data: raw}), true
 		case "audio":
 			mimeType, _ := block.Value("mimeType").(string)
-			texts, content = append(texts, fmt.Sprintf("[audio %s omitted]", term.StripTags(mimeType))), true
+			texts, content = append(texts, fmt.Sprintf("[audio %s omitted]", safetext.StripTags(mimeType))), true
 		case "tool_use":
 			toolName, ok := block.Value("name").(string)
 			if !ok {
@@ -322,11 +322,11 @@ func sampled(msg mcp.SamplingMessage, calling bool) ([]*sessionsv1.Message, erro
 			}
 			calls++
 			if calling {
-				out.ToolCalls = append(out.ToolCalls, &sessionsv1.ToolCall{Id: term.StripTags(id), Name: exact(toolName, "sampling tool name"),
+				out.ToolCalls = append(out.ToolCalls, &sessionsv1.ToolCall{Id: safetext.StripTags(id), Name: exact(toolName, "sampling tool name"),
 					Arguments: callInput(block.Value("input"))})
 				continue
 			}
-			texts, content = append(texts, fmt.Sprintf("[tool call %s: called %s with %s]", term.StripTags(id), exact(toolName, "sampling tool name"),
+			texts, content = append(texts, fmt.Sprintf("[tool call %s: called %s with %s]", safetext.StripTags(id), exact(toolName, "sampling tool name"),
 				callInput(block.Value("input")))), true
 		case "tool_result":
 			id, ok := block.Value("toolUseId").(string)
@@ -334,13 +334,13 @@ func sampled(msg mcp.SamplingMessage, calling bool) ([]*sessionsv1.Message, erro
 				return nil, errors.New("tool_result block is missing toolUseId")
 			}
 			if calling {
-				results = append(results, &sessionsv1.Message{Role: sessionsv1.Role_ROLE_TOOL, ToolCallId: term.StripTags(id),
+				results = append(results, &sessionsv1.Message{Role: sessionsv1.Role_ROLE_TOOL, ToolCallId: safetext.StripTags(id),
 					Text: resultText(block.Value("content"))})
 				continue
 			}
-			texts, content = append(texts, fmt.Sprintf("[tool call %s returned: %s]", term.StripTags(id), resultText(block.Value("content")))), true
+			texts, content = append(texts, fmt.Sprintf("[tool call %s returned: %s]", safetext.StripTags(id), resultText(block.Value("content")))), true
 		default:
-			log.Warn().Str("type", term.StripTags(kind)).Msg("MCP sampling content block type unsupported, skipped")
+			log.Warn().Str("type", safetext.StripTags(kind)).Msg("MCP sampling content block type unsupported, skipped")
 		}
 	}
 	if !calling {
@@ -382,7 +382,7 @@ func contentBlocks(raw []byte) ([]*jsonx.Object, error) {
 
 // callInput serializes tool arguments preserving server key order, non-ASCII Unicode, and stripping TAG characters.
 func callInput(input any) string {
-	text, err := jsonx.Dumps(term.StripTagsDeep(input), jsonx.Style{Unicode: true})
+	text, err := jsonx.Dumps(safetext.StripTagsDeep(input), jsonx.Style{Unicode: true})
 	if err != nil {
 		return "{}"
 	}
@@ -399,7 +399,7 @@ func resultText(content any) string {
 	for _, item := range items {
 		if block, ok := item.(*jsonx.Object); ok {
 			if text, ok := block.Value("text").(string); ok {
-				texts = append(texts, term.StripTags(text))
+				texts = append(texts, safetext.StripTags(text))
 			}
 		}
 	}

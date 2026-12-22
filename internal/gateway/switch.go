@@ -93,7 +93,7 @@ func titled(session *sessionsv1.Session) string {
 // apartShown caps the sessions ResumeApart lists.
 const apartShown = 15
 
-// ResumeApart handles /resume and /sessions for a caller on session that no chat is linked to, a client or the command line. It reads
+// ResumeApart handles /resume and /sessions for a caller on session that no chat is linked to, such as an icebath client. It reads
 // the argument as a chat's /resume does (sessions.ParsePick): with none, or with only the listing words all, full and list, it lists
 // the newest sessions of cfg's profile, numbered, and search <words> lists the ones that match. With a number from that listing, an ID
 // or a title it finds that session and returns its ID, which the caller's client opens.

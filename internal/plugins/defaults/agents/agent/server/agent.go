@@ -31,7 +31,6 @@ import (
 	agentconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/config"
 	agentfailure "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/failure"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/footer"
-	agentlaunch "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/launch"
 	"github.com/nickheyer/icebath/v2/internal/projects"
 	"github.com/nickheyer/icebath/v2/internal/prompt"
 	"github.com/nickheyer/icebath/v2/internal/promptcache"
@@ -89,6 +88,11 @@ type Agent struct {
 	skills *skills.Registry
 	// Semaphore bounding concurrent context compactions across sessions.
 	slots chan struct{}
+	// accounting bounds how long recording a keep-alive's usage and pricing may take, accountWait when zero (accountTimeout).
+	accounting time.Duration
+	// abandoning is how long an interrupted tool call or adviser has to finish before it is abandoned, abandonGrace when zero
+	// (abandonAfter).
+	abandoning time.Duration
 	// Clock used by compaction watchdogs and locks (nil uses real time, timing).
 	clock agentClock
 	// Session shells with sandboxes exposing profile cache paths.
@@ -129,18 +133,12 @@ type Agent struct {
 	// Sessions that already ran on_session_finalize, and pending pre_command hooks by session.
 	ended    map[string]bool
 	commands map[string]*observing
-	// Completed session renewals keyed by request ID, with insertion order for oldest-first eviction (under a.mu).
-	renewals     map[string]string
-	renewalOrder []string
-	// Serializes concurrent Renew RPCs per session so retried calls never overlap.
+	// Serializes the renewals of each session, so a second one of a session that already ended for a new one is refused.
 	renewing keyedLocks
-	// Completed slash command responses keyed by idempotency key, oldest-first evicted (under a.mu).
-	cmdReceipts map[string]*agentv1.CommandResponse
-	cmdOrder    []string
-	// Serializes concurrent Command RPCs carrying the same request ID.
-	cmdLocking keyedLocks
 	// Ensures extension method change watching starts once.
 	extWatch sync.Once
+	// Whether a new session of each profile a client asked about can be answered, for the readiness change signal (readiness.go).
+	readied readied
 	// Messages sent to a released session before being read, restored when the session restarts.
 	left map[string][]queued
 	// Observers notified of background agent activity such as measurements (told.go).
@@ -193,6 +191,8 @@ type Agent struct {
 	examples heldPrefills
 	// Change signals and reload baselines served to clients (contract.go).
 	contract contract
+	// Sessions each connected window wrote to, keyed by window ID, for LiveSession.touched (living.go, under a.mu).
+	touched map[string]map[string]time.Time
 }
 
 // Remembers sets the memory host notified at the end of each turn.
@@ -211,7 +211,7 @@ type run struct {
 	// numbering, guarded by the host's lock (nil until the first event, replay.go).
 	sequencer *sequencer
 	sequence  *replayRing
-	// Terminal size the holding client reported, guarded by r.mu (0 until reported, resize.go).
+	// Size the holding window reported, guarded by r.mu (0 until reported, resize.go).
 	columns, rows int
 	// Approval prompts whose settlement is already being observed, and the last control revision sent, guarded by r.mu.
 	observed  map[string]bool
@@ -270,6 +270,8 @@ type run struct {
 	// Triggers active-session listing refresh.
 	stir  func()
 	queue []queued
+	// Fan-out of subagents the session's replies started since it was last saved, guarded by r.mu (spawntrees.go).
+	fanout fanout
 	// Queue hold reason and exhausted provider ID (empty when unheld).
 	held, heldOn string
 	// Monotonic sequence number shared across queued and steering messages.
@@ -347,7 +349,7 @@ type run struct {
 	oneshot bool
 	// Marks subagent sessions excluded from per-profile concurrency limits.
 	delegated bool
-	// True when the sender waits for one turn only (e.g. CLI query) with no interactive prompt handler.
+	// True when the sender waits for one turn only (such as AgentService.Run) with no interactive prompt handler.
 	finite atomic.Bool
 	// True when the sender was launched by an icebath tool rather than a user.
 	launched atomic.Bool
@@ -390,7 +392,7 @@ type run struct {
 	exhausted string
 	// Most recent AccountExhausted notice, replayed to newly attached watchers.
 	limit *agentv1.AccountExhausted
-	// Last model activity label, timestamp, and current wait status line.
+	// Last model activity label, timestamp, and current wait status text.
 	doing   string
 	touched time.Time
 	wait    string
@@ -405,8 +407,9 @@ type run struct {
 	// Voice mode route and effort for spoken turns and warning flag.
 	voice       *voiceTurn
 	warnedVoice bool
-	// True if the user interrupted a spoken reply before the next queued message.
-	cut bool
+	// True if the user interrupted a spoken reply before the next queued message, and the words of it they had heard then.
+	cut   bool
+	heard string
 	// Final reply text for goal evaluation, and whether a watch awaits goal resumption.
 	final     string
 	goalWatch bool
@@ -534,7 +537,7 @@ func (r *run) touch(doing string) {
 	c.touch(doing)
 }
 
-// waiting updates the non-reply wait status line and notifies watchers if visible activity changes.
+// waiting updates the non-reply wait status text and notifies watchers if the activity they are sent changes.
 func (r *run) waiting(text string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -603,12 +606,9 @@ func echo(line string) string {
 	return "`" + strings.ReplaceAll(line, "`", "'") + "`"
 }
 
-// refusedMark prefixes refusal notices.
-const refusedMark = "✗ "
-
-// refused formats a refusal notice in the context language using the refusal mark and stripped service reason.
+// refused returns the words of a refusal in the language of ctx: the service's reason, without its code.
 func refused(ctx context.Context, err error) string {
-	return refusedMark + rpcerr.Reason(ctx, err)
+	return rpcerr.Reason(ctx, err)
 }
 
 // Speaking sets the language resolver used for session user messages.
@@ -675,8 +675,9 @@ func (a *Agent) message(ctx context.Context, id, text string, voice, interrupted
 // writing describes an incoming user message and its delivery options.
 type writing struct {
 	text string
-	// Voice-mode input and whether it interrupted a prior spoken reply.
+	// Voice-mode input and whether it interrupted a prior spoken reply, with the words of that reply the user had heard.
 	voice, interrupted bool
+	cutHeard           string
 	// Client-handled command names for typo suggestions (nil if none).
 	known []string
 	// Client-handled commands appended to /commands output for chat apps (nil for window clients).
@@ -698,7 +699,7 @@ type writing struct {
 	injected bool
 	// Optional completion ticket notified when the turn finishes.
 	turn *ticket
-	// Source surface such as tui, chat app, or acp (empty for internal callers).
+	// Source surface such as a client kind, a chat app, or acp (empty for internal callers).
 	surface string
 	// The surface the target of a quick command claims the session for, where the quick command, which claims nothing itself, came
 	// from (quick.go). Empty for every other input, which claims the session for surface.
@@ -763,9 +764,9 @@ func (a *Agent) takeUp(ctx context.Context, r *run, surface string) error {
 }
 
 // claiming is the claim a command that changes the session makes for the surface it came from (wroteRun). It is made once, at the
-// one point the command is known to run: as it starts, after the last check that could refuse it (commanded); for a skill, which
-// refuses itself as it loads when it is turned off where it was sent, as it submits what it loaded (submit); and for a quick command,
-// as it runs, unless it runs as one that stands for another command, which makes a claim of its own (quick).
+// one point the command is known to run. A command makes it as it starts, after the last check that could refuse it (commanded). A
+// skill, which refuses itself as it loads when it is turned off where it was sent, makes it as it submits what it loaded (submit). A
+// quick command makes it as it runs, unless it runs as one that stands for another command, which makes a claim of its own (quick).
 type claiming struct {
 	run     *run
 	surface string
@@ -850,13 +851,14 @@ func (a *Agent) wrote(ctx context.Context, id string, message writing) error {
 	return err
 }
 
-// commandRestriction returns the refusal for a command that is not offered to client in cwd, by the one rule that also decides
-// what the client is listed (slash.Command.Refusal). A skill is checked where it loads.
-func commandRestriction(settings *config.Config, command slash.Command, client surface.Client, cwd string) error {
+// commandRestriction returns the refusal of a call of command with argument in cwd that caller may not send, by the one rule that also
+// decides what the caller is listed (slash.Command.RefusesCall): the command's own rules, and its rules for the verb the argument
+// starts with. A skill is checked where it loads.
+func commandRestriction(settings *config.Config, command slash.Command, caller slash.Caller, cwd, argument string) error {
 	if command.Skill {
 		return nil
 	}
-	if why := command.Refusal(settings, client, cwd); why != "" {
+	if why := command.RefusesCall(settings, caller, cwd, argument); why != "" {
 		return errors.New(why)
 	}
 	return nil
@@ -950,12 +952,12 @@ func (a *Agent) wroteRun(ctx context.Context, r *run, message writing) (*run, er
 			if message.outcome != nil {
 				message.outcome.blocked(command.Name, argument, note)
 				if message.notify && !r.reading && note != "" {
-					a.tell(r, echo(line)+"\n\n"+note)
+					a.postAnswer(r, line, note, false)
 				}
 				return r, nil
 			}
 			if note != "" && !r.reading {
-				a.tell(r, echo(line)+"\n\n"+note)
+				a.postAnswer(r, line, note, false)
 			}
 			return r, nil
 		case hooks.Rewrite:
@@ -966,12 +968,12 @@ func (a *Agent) wroteRun(ctx context.Context, r *run, message writing) (*run, er
 				if message.outcome != nil {
 					message.outcome.unknown(unknown)
 					if message.notify && !r.reading && unknown != "" {
-						a.tell(r, echo(line)+"\n\n"+unknown)
+						a.postAnswer(r, line, unknown, true)
 					}
 					return r, nil
 				}
 				if !r.reading {
-					a.tell(r, echo(line)+"\n\n"+unknown)
+					a.postAnswer(r, line, unknown, true)
 				}
 				return r, nil
 			}
@@ -1005,10 +1007,10 @@ func (a *Agent) wroteRun(ctx context.Context, r *run, message writing) (*run, er
 		platform := cmp.Or(message.app, surface.Normalize(message.surface), platformOf(session))
 		client := a.caller(ctx, platform)
 		call := &slash.Call{SessionID: id, Argument: argument, Cwd: cwd, Platform: platform, Client: client,
-			Config: settings, Commands: message.commands, Answered: message.answered, Picks: message.picks}
+			Config: settings, Commands: message.commands, Answered: message.answered}
 		// What refuses a command is checked before anything it does, so a refused command neither stops a running reply nor claims the
 		// session: a command not offered to this client, and one the checks every command gets refuse (commandRefusal).
-		refusal := commandRestriction(settings, command, client, cwd)
+		refusal := commandRestriction(settings, command, call.From(ctx), cwd, argument)
 		if refusal == nil {
 			refusal = a.commandRefusal(r, command, call, indirect)
 		}
@@ -1042,10 +1044,10 @@ func (a *Agent) wroteRun(ctx context.Context, r *run, message writing) (*run, er
 			stand = outer.stand
 		}
 		ctx = context.WithValue(ctx, sentByKey{}, sentBy{asker: message.asker, author: message.author, platform: message.platform,
-			window: !message.picks && message.surface != "" || message.derived && outer.window, stand: stand,
+			window: !message.picks && message.surface != "" || message.derived && outer.window, stand: stand, picks: message.picks,
 			commands: message.commands, derived: message.derived, app: message.app, surface: claim, claims: claims,
 			answer: answerTo{outcome: message.outcome, uiAction: message.uiAction, notify: message.notify, folder: message.folder,
-				known: message.known}})
+				known: message.known}, finite: finite, launched: launched})
 		// A chat sender rides with the command, so a loop or heartbeat it sets records who set it and stops when they lose access.
 		ctx = tools.WithAuthor(ctx, message.author)
 		// Propagates the sender's guard reason so any protection-relaxing command in any plugin applies the same restriction (heldBack, tools.GuardOf).
@@ -1085,7 +1087,7 @@ func (a *Agent) wroteRun(ctx context.Context, r *run, message writing) (*run, er
 			}
 		}
 		if note != "" && !r.reading {
-			a.tell(r, echo(line)+"\n\n"+note)
+			a.postAnswer(r, line, note, err != nil)
 		}
 		// The session is released if a handoff command transferred ownership.
 		if !r.reading && r.released.Swap(false) {
@@ -1100,7 +1102,7 @@ func (a *Agent) wroteRun(ctx context.Context, r *run, message writing) (*run, er
 		if message.outcome != nil {
 			message.outcome.unknown(unknown)
 			if message.notify && !r.reading && unknown != "" {
-				a.tell(r, echo(line)+"\n\n"+unknown)
+				a.postAnswer(r, line, unknown, true)
 			}
 			return r, nil
 		}
@@ -1114,8 +1116,8 @@ func (a *Agent) wroteRun(ctx context.Context, r *run, message writing) (*run, er
 		r.mu.Lock()
 		defer r.mu.Unlock()
 		// Preserve spoken-reply interruption flag across mistyped commands.
-		r.cut = r.cut || message.interrupted
-		a.notify(r, echo(line)+"\n\n"+unknown)
+		r.cutBy(message)
+		a.answered(r, line, unknown, true)
 		return r, nil
 	}
 	// A message claims the session for the surface it came from. A store failure doing so fails the input, and is marked as one
@@ -1146,13 +1148,13 @@ func (a *Agent) wroteRun(ctx context.Context, r *run, message writing) (*run, er
 	block := a.blocked(ctx, r)
 	r.mu.Lock()
 	// Preserve spoken-reply interruption flag across refusals.
-	r.cut = r.cut || message.interrupted
+	r.cutBy(message)
 	// The last surface principal is tracked for subsequent admissions.
 	if principal := a.principalFor(message); principal != "" {
 		r.principal = principal
 	}
 	if block != nil {
-		a.notify(r, echo(line)+"\n\n"+refused(ctx, block))
+		a.answered(r, line, refused(ctx, block), true)
 		r.mu.Unlock()
 		return r, nil
 	}
@@ -1184,7 +1186,7 @@ func (a *Agent) wroteRun(ctx context.Context, r *run, message writing) (*run, er
 		if a.steerAll(ctx, r, text, message.voice, message.platform, message.asker.ID, joining) {
 			r.mu.Lock()
 			defer r.mu.Unlock()
-			a.notify(r, steeredNote(text))
+			a.noteTaken(r, agentv1.NoticeKind_NOTICE_KIND_STEERED, text)
 			return r, nil
 		}
 		// The reply ended concurrently, so fall through to start the next turn.
@@ -1229,7 +1231,7 @@ func (a *Agent) wroteRun(ctx context.Context, r *run, message writing) (*run, er
 	defer r.mu.Unlock()
 	if said != "" {
 		r.giveCut(message)
-		a.notify(r, echo(line)+"\n\n"+refusedMark+said)
+		a.answered(r, line, said, true)
 		return r, nil
 	}
 	q := queued{text: text, voice: message.voice, waiting: message.injected}
@@ -1249,10 +1251,10 @@ func (a *Agent) wroteRun(ctx context.Context, r *run, message writing) (*run, er
 	}
 	r.yield.Store(true)
 	if mode == agentconfig.BusyInterrupt && r.halts(hooks.StopInterrupted) {
-		a.notify(r, agentlaunch.Stopping)
+		a.noteTaken(r, agentv1.NoticeKind_NOTICE_KIND_STOPPING, "")
 		return r, nil
 	}
-	a.notify(r, agentlaunch.Queued)
+	a.noteTaken(r, agentv1.NoticeKind_NOTICE_KIND_QUEUED, "")
 	return r, nil
 }
 
@@ -1329,7 +1331,7 @@ func (a *Agent) Watch(ctx context.Context, id, client string, deliver func(*agen
 	return a.watchSession(ctx, session, client, true, replayCursor{}, deliver)
 }
 
-// watchSession streams active run events or stored state to a client, activating unowned terminal sessions when scoped.
+// watchSession streams active run events or stored state to a client, activating unowned sessions of interactive clients when scoped.
 // A cursor the run still covers continues the stream after it, and any other cursor gets the full session again.
 func (a *Agent) watchSession(ctx context.Context, session *sessionsv1.Session, client string, scoped bool, from replayCursor,
 	deliver func(*agentv1.WatchResponse) error) error {
@@ -1373,7 +1375,7 @@ func (a *Agent) watchSession(ctx context.Context, session *sessionsv1.Session, c
 	return a.view(ctx, session, client, scoped, unfollowed, deliver)
 }
 
-// shown activates an unowned, non-ended terminal session for a watching client and restores its holder.
+// shown activates an unowned, non-ended session of an interactive client for a watching client and restores its holder.
 func (a *Agent) shown(session *sessionsv1.Session, client string) (*run, bool) {
 	owner := session.GetOwner()
 	switch {
@@ -1453,6 +1455,9 @@ func (a *Agent) watch(ctx context.Context, r *run, client string, after int64, n
 	var pending []*agentv1.WatchResponse
 	// Abort attachment if the run is released before watcher registration.
 	gone, resumed := false, false
+	// Whether a reply runs as the snapshot is taken, and the fan-out of subagents it holds, read in the hold of r.mu that registers
+	// the watcher.
+	busy, fanned := false, []*agentv1.WatchResponse(nil)
 	// A cursor on the current numbering registers the watcher in the same hold of r.mu that reads the retained events, so the
 	// stream neither misses nor repeats one and the transcript is not read at all.
 	if from.epoch != "" && from.sequence > 0 {
@@ -1462,7 +1467,7 @@ func (a *Agent) watch(ctx context.Context, r *run, client string, after int64, n
 				pending = append([]*agentv1.WatchResponse{cursorEvent(page.latest, page.epoch, true)}, page.events...)
 				r.watchers[events] = behind
 				r.streamOpened()
-				unregistered, resumed = false, true
+				unregistered, resumed, busy = false, true, r.busy
 			}
 		}
 		r.mu.Unlock()
@@ -1484,6 +1489,7 @@ func (a *Agent) watch(ctx context.Context, r *run, client string, after int64, n
 			}
 			latest, epoch := a.sequencer.position(r)
 			pending = append([]*agentv1.WatchResponse{cursorEvent(latest, epoch, from.joining)}, a.opening(r, state, shown, noted)...)
+			busy, fanned = r.busy, r.fanout.events()
 			r.watchers[events] = behind
 			r.streamOpened()
 			unregistered = false
@@ -1500,11 +1506,13 @@ func (a *Agent) watch(ctx context.Context, r *run, client string, after int64, n
 		delete(r.watchers, events)
 		r.mu.Unlock()
 	}()
-	// Snapshot active subagents after registration so none starting concurrently are missed. A resumed stream already holds their
-	// events in sequence.
+	// The snapshot carries the reply's whole fan-out of subagents, then the active subagents it does not hold, read after
+	// registration so none starting concurrently are missed. A resumed stream already holds their events in sequence.
 	if !resumed {
-		pending = append(pending, a.atWork(r)...)
+		pending = append(append(pending, fanned...), a.atWork(r, fanned)...)
 	}
+	// The end of the snapshot tells the client that whatever it did not send is empty.
+	pending = append(pending, snapshotEnd(busy, true))
 	for _, event := range pending {
 		if err := send(event); err != nil {
 			return err
@@ -1579,11 +1587,15 @@ func (b *backlog) take() []*agentv1.WatchResponse {
 	return taken
 }
 
-// atWork returns subagent start events for all active subagents under r.
-func (a *Agent) atWork(r *run) []*agentv1.WatchResponse {
+// atWork returns subagent start events for the active subagents under r that the fan-out events fanned do not already carry.
+func (a *Agent) atWork(r *run, fanned []*agentv1.WatchResponse) []*agentv1.WatchResponse {
+	known := map[string]bool{}
+	for _, event := range fanned {
+		known[event.GetSubagent().GetId()] = true
+	}
 	var out []*agentv1.WatchResponse
 	for _, c := range a.tree.snapshot() {
-		if c.root() != r {
+		if c.root() != r || known[c.id] {
 			continue
 		}
 		event := c.event("start")
@@ -1866,6 +1878,8 @@ func (a *Agent) work(r *run) {
 			// Nothing an unattended turn approved carries past it (finite.go).
 			r.unattended.Store(false)
 			r.publish(busyEvent(false))
+			// The reply's subagents are saved now, or once the last of them completes (spawntrees.go).
+			a.replied(r)
 			// A session left idle by a job other than its own idle summary is summarized once its idle policy passes (idle.go).
 			rearm := !dropped && ran && !r.idler.ran
 			r.mu.Unlock()
@@ -1984,7 +1998,7 @@ func (a *Agent) work(r *run) {
 			r.mu.Lock()
 			r.place(text.admitted(admission))
 			r.publishQueue()
-			a.notify(r, refusedMark+err.Error())
+			a.refusedNoted(r, err.Error())
 			r.mu.Unlock()
 			a.awaitResolved(r)
 			continue
@@ -2026,7 +2040,7 @@ func (a *Agent) work(r *run) {
 			if c := r.claimed; c != nil {
 				c.kept.reason, c.kept.retryable = report.reason, report.retryable
 				if told != nil {
-					c.kept.failure = strings.TrimPrefix(told.Error(), agentlaunch.Failed)
+					c.kept.failure = told.Error()
 				}
 			}
 			r.mu.Unlock()
@@ -2057,6 +2071,11 @@ func (a *Agent) work(r *run) {
 			stopped = ctx.Err() != nil
 			report = a.reported(r, err, stopped, exit, before)
 		}
+		// The turn boundary sums the turn up in one line, read from the stored transcript outside r.mu.
+		summed := ""
+		if turn != "" {
+			summed = a.turnWords(a.ctx, r.sessionID())
+		}
 		// Only completed one-shot queries linger for background work.
 		wait.done = wait.done || wait.rounds == 0 && err != nil
 		r.mu.Lock()
@@ -2078,7 +2097,7 @@ func (a *Agent) work(r *run) {
 		case stopped:
 			a.stoppedTold(r, cause, claimed)
 		case err != nil:
-			a.notify(r, told.Error())
+			a.failedNoted(r, told.Error())
 			failed = true
 			if signIn != nil {
 				r.publish(&agentv1.WatchResponse{Event: &agentv1.WatchResponse_SignIn{SignIn: signIn}})
@@ -2102,7 +2121,8 @@ func (a *Agent) work(r *run) {
 		}
 		// Emit turn boundary metadata (UserRow is 0 when no user message was stored).
 		if turn != "" {
-			r.publish(&agentv1.WatchResponse{Event: &agentv1.WatchResponse_Turn{Turn: &agentv1.TurnBoundary{TurnId: turn, UserRow: row, Exit: exit}}})
+			r.publish(&agentv1.WatchResponse{Event: &agentv1.WatchResponse_Turn{Turn: &agentv1.TurnBoundary{TurnId: turn, UserRow: row, Exit: exit,
+				Summary: summed}}})
 		}
 		// Re-enable normal output after turn completion.
 		r.muted = false
@@ -2170,6 +2190,9 @@ func (a *Agent) reported(r *run, err error, stopped bool, exit string, before *s
 	r.mu.Unlock()
 	route := a.failedRoute(r, settings, err, sent, before)
 	instance, _ := a.providers.Instance(settings, route.Provider)
+	// The failure's words name a reset time on the clock of the profile's time zone.
+	zone, _ := settings.Zone()
+	now := time.Now()
 	switch {
 	case err != nil:
 		var credential credentials.Credential
@@ -2186,7 +2209,7 @@ func (a *Agent) reported(r *run, err error, stopped bool, exit string, before *s
 			if ex, hasEx := errors.AsType[*exhausted](err); hasEx {
 				surface.Resets = ex.resets
 			}
-			out.card = surface.Proto()
+			out.card = surface.Proto(now, zone)
 		}
 		failure, refused := errors.AsType[*provider.APIError](err)
 		stands, standing := agentfailure.Verdict(exit)
@@ -2201,7 +2224,7 @@ func (a *Agent) reported(r *run, err error, stopped bool, exit string, before *s
 	case named:
 		out.reason, out.retryable = verdict.Code, verdict.Retryable
 		if verdict.Fails {
-			out.card = verdict.Surface(route, instance).Proto()
+			out.card = verdict.Surface(route, instance).Proto(now, zone)
 		}
 	}
 	return out
@@ -2213,10 +2236,9 @@ func (a *Agent) toldOf(r *run, err error, stopped bool, exit string, report endR
 	case stopped:
 	case err != nil:
 		words, signIn := a.ledFailure(r, err)
-		return errors.New(agentlaunch.Failed + words), signIn
+		return errors.New(words), signIn
 	case report.card != nil:
-		return errors.New(agentlaunch.Failed + agentfailure.Told(exit, report.card.GetCode(), report.card.GetProviderTitle(),
-			cmp.Or(r.asked, r.model))), nil
+		return errors.New(agentfailure.Told(exit, report.card.GetCode(), report.card.GetProviderTitle(), cmp.Or(r.asked, r.model))), nil
 	}
 	return nil, nil
 }
@@ -2799,12 +2821,16 @@ func (a *Agent) showMessage(cfg *config.Config, message *sessionsv1.Message) *se
 		return message
 	}
 	message = sessionsserver.Projection(cfg, a.sessions)(message)
-	// Cut arguments and results too large for a live event, while the stored transcript keeps them whole (shown.go).
+	if a.tools != nil {
+		// A tool result is typed from the whole stored result, before the event cuts it down.
+		message = a.tools.Show(cfg, message)
+	}
+	// Cut arguments, results and typed results too large for a live event, while the stored transcript keeps them whole (shown.go).
 	message = boundedMessage(message)
 	if a.tools == nil {
 		return message
 	}
-	return sessionsserver.Labelled(lang.English(), a.tools, a.tools.Show(cfg, message))
+	return sessionsserver.Labelled(lang.English(), a.tools, message)
 }
 
 // worded returns event with the tool labels of the message it carries in the language said, or event itself when it carries no
@@ -2818,6 +2844,22 @@ func (a *Agent) worded(said *lang.Language, event *agentv1.WatchResponse) *agent
 	case *agentv1.WatchResponse_Changed:
 		if labelled := sessionsserver.Labelled(said, a.tools, carried.Changed); labelled != carried.Changed {
 			return &agentv1.WatchResponse{Sequence: event.GetSequence(), Event: &agentv1.WatchResponse_Changed{Changed: labelled}}
+		}
+	case *agentv1.WatchResponse_Noted:
+		// An acknowledgement of input taken while a reply runs is said in the watcher's language.
+		if words := takenWords(said, carried.Noted.GetKind(), carried.Noted.GetSteered()); words != "" && words != carried.Noted.GetText() {
+			notice := proto.CloneOf(carried.Noted)
+			notice.Text = words
+			return &agentv1.WatchResponse{Sequence: event.GetSequence(), Event: &agentv1.WatchResponse_Noted{Noted: notice}}
+		}
+	case *agentv1.WatchResponse_Stopped:
+		// A stop icebath did not make by stopping itself says so in the watcher's language.
+		if stopped := carried.Stopped; !haltedByIcebath(stopped.GetCause()) {
+			if words := stoppedWords(said); words != stopped.GetNotice() {
+				told := proto.CloneOf(stopped)
+				told.Notice = words
+				return &agentv1.WatchResponse{Sequence: event.GetSequence(), Event: &agentv1.WatchResponse_Stopped{Stopped: told}}
+			}
 		}
 	}
 	return event
@@ -2897,6 +2939,12 @@ func noticeEvent(text string) *agentv1.WatchResponse {
 
 func busyEvent(busy bool) *agentv1.WatchResponse {
 	return &agentv1.WatchResponse{Event: &agentv1.WatchResponse_Busy{Busy: busy}}
+}
+
+// snapshotEnd returns the event that ends an opening snapshot: busy says whether a reply ran as it was taken, and live whether the
+// stream follows the session's run here rather than the stored session.
+func snapshotEnd(busy, live bool) *agentv1.WatchResponse {
+	return &agentv1.WatchResponse{Event: &agentv1.WatchResponse_SnapshotEnd{SnapshotEnd: &agentv1.SnapshotEnd{Busy: busy, Live: live}}}
 }
 
 // deliver queues an external notice (such as a completed background task) for a separate turn and notifies watchers with its title.

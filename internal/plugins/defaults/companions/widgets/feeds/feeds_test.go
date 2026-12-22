@@ -144,7 +144,7 @@ func TestEachWidgetReadsItsService(t *testing.T) {
 	for _, status := range []int{401, 403, 429} {
 		if _, err := yahoo.Read("AAPL", Answer{Status: status}, nil); err == nil {
 			t.Errorf("expected error for HTTP %d", status)
-		} else if _, refused := errors.AsType[Refused](err); !refused || !strings.Contains(err.Error(), "under Widgets.") {
+		} else if _, refused := errors.AsType[Refused](err); !refused || !strings.Contains(err.Error(), "with /settings widgets.") {
 			t.Errorf("HTTP %d error = %v", status, err)
 		}
 	}

@@ -112,7 +112,7 @@ func apply(paths []string, _ bool) bool {
 func start(cmd *exec.Cmd, _ []string) error { return cmd.Start() }
 
 // lift clears UF_IMMUTABLE at, inside, and on flagged parent directories of among so this process can
-// perform its own write, including when unarmed (such as a CLI editing or unlocking files flagged by a server).
+// perform its own write, also when it is unarmed and edits or unlocks paths another process flagged.
 // The returned cleanup function is idempotent via sync.OnceFunc.
 func lift(paths, among []string) func() {
 	hadPaths := len(paths) > 0

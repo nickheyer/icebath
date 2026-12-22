@@ -18,7 +18,7 @@ const diskCache = 256 << 20
 // System Chrome/Chromium binaries checked in priority order.
 var systemBrowsers = []string{"google-chrome", "google-chrome-stable", "chromium", "chromium-browser"}
 
-// SharedArgs returns the browser flags shared between agent launches and the dock icon.
+// SharedArgs returns the browser arguments shared between agent launches and the dock icon.
 func SharedArgs() []string {
 	return []string{"--test-type", "--ozone-platform=x11", "--start-maximized", "--disk-cache-size=" + strconv.Itoa(diskCache)}
 }

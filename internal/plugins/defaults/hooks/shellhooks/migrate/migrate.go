@@ -39,7 +39,8 @@ func (l landers) plan(_ context.Context, cfg *config.Config, thing migrate.Thing
 		return migrate.Fit{State: migrate.Refused, Why: "Hook command is empty."}
 	}
 	title := shellconfig.PointOf(v.Event).Title
-	fit := migrate.Fit{To: "Hooks › " + title, Note: "Imported hooks require approval on the Hooks page before running."}
+	fit := migrate.Fit{To: "Hooks › " + title, Note: "Imported hooks run once approved with " + hooks.Slash("allow", v.Event,
+		strings.TrimSpace(v.Command)) + "."}
 	if l.has(cfg, v.Event, strings.TrimSpace(v.Command)) {
 		fit.State, fit.Does = migrate.Same, "Already configured on "+title
 		return fit

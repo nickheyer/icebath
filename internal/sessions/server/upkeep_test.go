@@ -146,7 +146,7 @@ func TestDryRunGuardsPruneAndArchive(t *testing.T) {
 		}
 		return nil
 	})
-	pruned, err := srv.Prune(t.Context(), &sessionsv1.PruneRequest{Filter: &sessionsv1.Filter{}, DryRun: true})
+	pruned, err := srv.Prune(t.Context(), &sessionsv1.PruneRequest{Filter: &sessionsv1.Filter{}, DryRun: true, Every: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -154,7 +154,7 @@ func TestDryRunGuardsPruneAndArchive(t *testing.T) {
 		pruned.GetOwned() != 1 || !slices.Equal(pruned.GetSkipped(), []string{"held"}) {
 		t.Fatalf("Prune dry run = %v, want sessions=[free] owned=1 skipped=[held]", pruned)
 	}
-	archived, err := srv.Archive(t.Context(), &sessionsv1.ArchiveRequest{Filter: &sessionsv1.Filter{}, DryRun: true})
+	archived, err := srv.Archive(t.Context(), &sessionsv1.ArchiveRequest{Filter: &sessionsv1.Filter{}, DryRun: true, Every: true})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -25,7 +25,7 @@ func line(bot Bot) string {
 	if bot.Role == "" {
 		return "- `@" + bot.Handle + "`"
 	}
-	return "- `@" + bot.Handle + "` — " + bot.Role
+	return "- `@" + bot.Handle + "`: " + bot.Role
 }
 
 // Rules formats the teammate instructions and deterministic roster list for a Bot Session system prompt.
@@ -61,7 +61,7 @@ func Rules(me Bot, mates, abroad []Bot, unreached []Unreached, linked []Bot) str
 			b.WriteString("\n" + line(bot))
 		}
 		for _, peer := range unreached {
-			b.WriteString("\n- `@" + peer.Peer + "/<handle>` — peer " + peer.Peer + " (bots unavailable right now)")
+			b.WriteString("\n- `@" + peer.Peer + "/<handle>`: peer " + peer.Peer + " (bots unavailable right now)")
 		}
 	}
 	if len(linked) > 0 {

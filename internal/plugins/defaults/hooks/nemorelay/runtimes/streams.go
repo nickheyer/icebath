@@ -20,7 +20,7 @@ import (
 
 // pump bridges a streaming provider response through Relay and writes plugin-filtered chunks to the client pipe.
 type pump struct {
-	// Serializes stream reads and pipe writes; never lock while holding mu.
+	// Serializes stream reads and pipe writes. Never locked while mu is held.
 	io sync.Mutex
 	mu sync.Mutex
 	// Upstream SSE or eventstream piece reader.

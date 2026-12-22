@@ -219,7 +219,7 @@ func TestSpeechOfTheChats(t *testing.T) {
 	if got := room.said(); got != "First one. Other words here Last of all." || !slices.Contains(room.clips, "pcm") {
 		t.Fatalf("unexpected playback %q, clips=%q", got, room.clips)
 	}
-	// Aborting playback prevents further output, and synthesis failure closes the reader.
+	// Aborting playback prevents further output, and a sentence the voice cannot synthesize is skipped while the rest is read.
 	cut := &played{closed: make(chan bool, 1)}
 	reading = bridge.Read(ctx, cfg, "testapp", cut)
 	reading.Close(true)
@@ -231,8 +231,8 @@ func TestSpeechOfTheChats(t *testing.T) {
 	reading = bridge.Read(ctx, cfg, "testapp", failing)
 	reading.Feed("An unspeakable thing. And more after it. ")
 	reading.Close(false)
-	if <-failing.closed || failing.said() != "" {
-		t.Fatalf("failing voice unexpectedly played %q", failing.said())
+	if <-failing.closed || failing.said() != "And more after it." {
+		t.Fatalf("reading past a sentence the voice could not synthesize played %q, want only the sentence after it", failing.said())
 	}
 }
 

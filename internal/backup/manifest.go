@@ -199,11 +199,11 @@ func (s Signer) String() string {
 func (b *Backup) unseal(data, signature []byte) (*Manifest, Signer, error) {
 	var m Manifest
 	if err := json.Unmarshal(data, &m); err != nil {
-		return nil, Unsigned, fmt.Errorf("The backup manifest is unreadable: %s.", strings.TrimSuffix(err.Error(), "."))
+		return nil, Unsigned, fmt.Errorf("The backup manifest is unreadable: %s.", Shown(strings.TrimSuffix(err.Error(), ".")))
 	}
 	if m.Format > format {
-		return nil, Unsigned, fmt.Errorf("This backup was created by a newer version of icebath (%s) and uses an unsupported format. Update icebath "+
-			"and try again.", m.Version)
+		return nil, Unsigned, fmt.Errorf("This backup was created by a newer version of icebath (%s) and uses an unsupported format. "+
+			"Update icebath and try again.", Shown(m.Version))
 	}
 	if len(signature) == 0 || m.Key == "" {
 		return &m, Unsigned, nil

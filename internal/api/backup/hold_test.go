@@ -14,7 +14,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// profiles is the backup's view of the profiles of cfg; it runs the work of a profile hold at once.
+// profiles is the backup's view of the profiles of cfg. It runs the work of a profile hold at once.
 type profiles struct{ cfg *config.Config }
 
 func (p profiles) Names() ([]string, error) { return p.cfg.Profiles(), nil }
@@ -132,7 +132,7 @@ func TestBackupCopiesTheAPIStateAsItsWriteLeftIt(t *testing.T) {
 }
 
 // A restore waits for the lock a write of the API state holds before it puts the first file back, so a write that read the index before
-// the restore neither sweeps the bodies the restore puts back nor writes its index over the restored one; once the lock is let go the
+// the restore neither sweeps the bodies the restore puts back nor writes its index over the restored one. Once the lock is let go the
 // restored index names the restored body.
 func TestRestorePutsTheAPIStateBackWhileNoWriteRuns(t *testing.T) {
 	b, folder := apiHost(t)

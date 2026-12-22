@@ -209,7 +209,7 @@ func (s *state) backingOff(target string) bool {
 func (m *Models) fetchManifest(ctx context.Context, cfg *config.Config, s *state, target string) (manifestRead, bool) {
 	ctx, cancel := context.WithTimeout(ctx, manifestDeadline)
 	defer cancel()
-	headers := map[string]string{"Accept": "application/json", "User-Agent": provider.UserAgent("icebath-cli")}
+	headers := map[string]string{"Accept": "application/json", "User-Agent": provider.UserAgent("icebath")}
 	reply, err := send(ctx, cfg.Getenv, http.MethodGet, target, headers, nil, manifestDeadline, true)
 	var data *manifest
 	switch {

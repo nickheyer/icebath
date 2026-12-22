@@ -70,7 +70,7 @@ func (a *Agent) chainRoot(ctx context.Context, r *run, session string) string {
 	}
 	lineage, err := store.Lineage(ctx, session)
 	if err != nil {
-		log.Debug().Str("session", session).Err(err).Msg("Failed to read session lineage; using session ID as prompt-cache scope")
+		log.Debug().Str("session", session).Err(err).Msg("Failed to read session lineage, so the session ID is the prompt-cache scope")
 		return session
 	}
 	if len(lineage) == 0 {

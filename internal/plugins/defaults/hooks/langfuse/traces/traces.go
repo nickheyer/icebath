@@ -16,7 +16,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/runner"
 )
 
-// openTurns bounds concurrently open turns; the least recently updated turn is evicted.
+// openTurns bounds concurrently open turns. Past it, the least recently updated turn is evicted.
 const openTurns = 256
 
 // openOthers bounds concurrently open subagents and helper calls.
@@ -119,11 +119,50 @@ type Traces struct {
 	// Monitoring callback and events buffered while holding the mutex.
 	told     func(Happened)
 	happened []Happened
+	// Functions told when a profile's standing may have moved, with their own lock so they can be told while t.mu is held.
+	heard     sync.Mutex
+	listeners map[int]func(profile string)
+	listened  int
 }
 
 func New(cfg *config.Config, runs *runner.Runner) *Traces {
 	return &Traces{config: cfg, runs: runs, turns: map[string]*turn{}, subagents: map[string]*subagent{}, helpers: map[string]*observation{},
-		waiting: map[string][]*observation{}, batches: map[string][]*batch{}, counts: map[string]*Counts{}, wake: make(chan struct{}, 1)}
+		waiting: map[string][]*observation{}, batches: map[string][]*batch{}, counts: map[string]*Counts{}, wake: make(chan struct{}, 1),
+		listeners: map[int]func(profile string){}}
+}
+
+// Listen calls fn with a profile whenever that profile's standing may have moved: a batch was written, sent, refused, dropped, retried or
+// spooled to disk, an observation was queued or dropped, a traced turn, subagent or helper call opened or closed, or a test trace was
+// sent. When the export service starts or stops fn hears "" for every profile. It returns the function that stops the calls. fn runs on
+// the goroutine making the change, possibly while the traces are locked, so it must return at once and must not call into Traces.
+func (t *Traces) Listen(fn func(profile string)) (stop func()) {
+	t.heard.Lock()
+	defer t.heard.Unlock()
+	t.listened++
+	id := t.listened
+	t.listeners[id] = fn
+	return func() {
+		t.heard.Lock()
+		defer t.heard.Unlock()
+		delete(t.listeners, id)
+	}
+}
+
+// moved tells every Listen function that profile's standing may have moved, or every profile's when profile is "".
+func (t *Traces) moved(profile string) {
+	t.heard.Lock()
+	if len(t.listeners) == 0 {
+		t.heard.Unlock()
+		return
+	}
+	listeners := make([]func(profile string), 0, len(t.listeners))
+	for _, fn := range t.listeners {
+		listeners = append(listeners, fn)
+	}
+	t.heard.Unlock()
+	for _, fn := range listeners {
+		fn(profile)
+	}
 }
 
 // Telling registers a callback for monitoring export events.
@@ -185,11 +224,30 @@ func (t *Traces) Profiles() map[string]Counts {
 	return out
 }
 
-// Open returns the count of active turns, subagents, and helper calls.
-func (t *Traces) Open() int {
+// Open returns the count of active turns, subagents, and helper calls of profile, or of every profile when profile is "".
+func (t *Traces) Open(profile string) int {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	return len(t.turns) + len(t.subagents) + len(t.helpers)
+	if profile == "" {
+		return len(t.turns) + len(t.subagents) + len(t.helpers)
+	}
+	open := 0
+	for _, turn := range t.turns {
+		if turn.profile == profile {
+			open++
+		}
+	}
+	for _, sub := range t.subagents {
+		if sub.obs != nil && sub.obs.profile == profile {
+			open++
+		}
+	}
+	for _, o := range t.helpers {
+		if o != nil && o.profile == profile {
+			open++
+		}
+	}
+	return open
 }
 
 // say logs a tracing diagnostic at info when verbose, or debug otherwise.
@@ -243,6 +301,8 @@ func (t *Traces) close(o *observation) {
 	if o.end.IsZero() {
 		o.end = time.Now()
 	}
+	// Closing an observation closes an open turn, subagent or helper call, or queues or drops a span.
+	t.moved(o.profile)
 	if !o.trace.sampled {
 		return
 	}
@@ -279,6 +339,8 @@ func (t *Traces) Move(old, renamed string) {
 		oldSpool = spoolFolder(t.config.In(old))
 		newSpool = spoolFolder(t.config.In(renamed))
 	}
+	defer t.moved(renamed)
+	defer t.moved(old)
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if waiting := t.waiting[old]; len(waiting) > 0 {
@@ -359,6 +421,7 @@ func (t *Traces) Delete(name string) {
 	if name == "" {
 		return
 	}
+	defer t.moved(name)
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	dropped := len(t.waiting[name])

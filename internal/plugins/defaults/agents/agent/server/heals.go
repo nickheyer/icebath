@@ -60,7 +60,7 @@ func (h *heals) record(session string, healed, threshold int, now time.Time) (es
 		escalate, s.escalated = true, true
 		if !h.told[session] {
 			h.told[session] = true
-			notice = fmt.Sprintf("⚠ This session's history needed repair before its requests could be sent (%s so far). Replies still "+
+			notice = fmt.Sprintf("This session's history needed repair before its requests could be sent (%s so far). Replies still "+
 				"work, though a broken message remains in history. Send /debug to share a report, or start a new session with /new.",
 				strs.Count(events, "repair"))
 		}
@@ -116,7 +116,7 @@ func (a *Agent) healRequest(r *run, settings *config.Config, messages []*session
 		return messages
 	}
 	if _, notice := a.heals.record(r.sessionID(), healed, settings.GetInt(agentconfig.HealEscalation), time.Now()); notice != "" {
-		a.tell(r, notice)
+		a.warn(r, notice)
 	}
 	return filled
 }

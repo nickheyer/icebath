@@ -379,7 +379,7 @@ func (s *server) idle(ctx context.Context) bool {
 func (s *server) park(ctx context.Context, err error, why string) bool {
 	line := fmt.Sprintf("MCP server '%s' parked %s. Will probe again every %s or on /reload-mcp", s.name, why, parkedProbe)
 	if mcp.AuthFailure(err) {
-		line = fmt.Sprintf("MCP server '%s' requires sign-in via /mcp", s.name)
+		line = fmt.Sprintf("MCP server '%s' requires sign-in with /mcp sign-in %s", s.name, s.name)
 	}
 	s.mu.Lock()
 	repeat := s.parked == line
@@ -980,7 +980,7 @@ func (s *server) serveHTTP(ctx context.Context, spec *spec) (string, error) {
 		return "", err
 	}
 	log.Warn().Str("server", s.name).Str("error", detail).Msg("MCP server rejected initial Streamable HTTP connect, falling back to SSE. " +
-		"If this succeeds, set Transport to SSE under Advanced in /mcp to skip the failed attempt")
+		"If this succeeds, set the server's transport setting to sse to skip the failed attempt")
 	s.mu.Lock()
 	s.sseFallback = true
 	s.mu.Unlock()
@@ -993,7 +993,8 @@ func (s *server) serveHTTP(ctx context.Context, spec *spec) (string, error) {
 		s.sseFallback = false
 		s.mu.Unlock()
 		return "", fmt.Errorf("MCP server '%s': both Streamable HTTP and SSE transports failed (Streamable HTTP: %s, SSE: %s). Check the address points at "+
-			"an MCP endpoint, or set Transport to SSE under Advanced on its page in /mcp if the server is SSE-only: %w", s.name, detail, sseErr, sseErr)
+			"an MCP endpoint, or set the server's transport setting (tools.mcp.servers.%s.transport) to sse if the server is SSE-only: %w",
+			s.name, detail, sseErr, s.name, sseErr)
 	}
 	return "", sseErr
 }

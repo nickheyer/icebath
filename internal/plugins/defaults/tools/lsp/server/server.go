@@ -19,6 +19,11 @@ import (
 type service struct {
 	config  *config.Config
 	manager *lsptools.Manager
+	// Answers of the requests that carried a request ID, one Receipts for each call that takes one
+	stopped server.Receipts[*lspv1.StopResponse]
+	added   server.Receipts[*lspv1.AddResponse]
+	removed server.Receipts[*lspv1.RemoveResponse]
+	trusted server.Receipts[*lspv1.TrustResponse]
 }
 
 func Register(registry *server.Registry, cfg *config.Config, manager *lsptools.Manager) {
@@ -77,17 +82,30 @@ func (s *service) Status(ctx context.Context, request *lspv1.StatusRequest) (*ls
 	return response, nil
 }
 
+// Managing refuses a caller that may not install, stop, add, turn, remove or trust the language servers of cfg's profile: only a client
+// on the server's computer manages them, and a hosted profile has none on that computer. LspService and /lsp both hold their callers
+// to it.
+func Managing(ctx context.Context, cfg *config.Config) error {
+	if !server.Local(ctx) {
+		return connect.NewError(connect.CodePermissionDenied, "Language servers on the server's computer can only be managed from a client on that computer.")
+	}
+	if tools.HostedProfile(cfg) {
+		return connect.NewError(connect.CodePermissionDenied, "Language servers on the server's computer are not available for a hosted profile.")
+	}
+	return nil
+}
+
 // localProfile resolves the target profile after verifying the caller is local and the profile is not hosted.
 func (s *service) localProfile(ctx context.Context, name string) (*config.Config, error) {
 	if !server.Local(ctx) {
-		return nil, connect.NewError(connect.CodePermissionDenied, "Language servers on the server computer can only be managed from a local client.")
+		return nil, Managing(ctx, nil)
 	}
 	cfg, err := server.Profile(ctx, s.config, name)
 	if err != nil {
 		return nil, err
 	}
-	if tools.HostedProfile(cfg) {
-		return nil, connect.NewError(connect.CodePermissionDenied, "Language servers on the server computer are not available for a hosted profile.")
+	if err := Managing(ctx, cfg); err != nil {
+		return nil, err
 	}
 	return cfg, nil
 }
@@ -150,7 +168,9 @@ func (s *service) Stop(ctx context.Context, request *lspv1.StopRequest) (*lspv1.
 	if err != nil {
 		return nil, err
 	}
-	return &lspv1.StopResponse{Stopped: int32(s.manager.StopRunning(cfg))}, nil
+	return s.stopped.Once(ctx, cfg.Profile(), request.GetRequestId(), func() (*lspv1.StopResponse, error) {
+		return &lspv1.StopResponse{Stopped: int32(s.manager.StopRunning(cfg))}, nil
+	})
 }
 
 func (s *service) Add(ctx context.Context, request *lspv1.AddRequest) (*lspv1.AddResponse, error) {
@@ -158,10 +178,12 @@ func (s *service) Add(ctx context.Context, request *lspv1.AddRequest) (*lspv1.Ad
 	if err != nil {
 		return nil, err
 	}
-	if err := s.manager.Add(cfg, request.GetName(), request.GetCommand(), request.GetTypes()); err != nil {
-		return nil, refusal(err)
-	}
-	return &lspv1.AddResponse{}, nil
+	return s.added.Once(ctx, cfg.Profile()+"\x00"+request.GetName(), request.GetRequestId(), func() (*lspv1.AddResponse, error) {
+		if err := s.manager.Add(cfg, request.GetName(), request.GetCommand(), request.GetTypes()); err != nil {
+			return nil, refusal(err)
+		}
+		return &lspv1.AddResponse{}, nil
+	})
 }
 
 func (s *service) Turn(ctx context.Context, request *lspv1.TurnRequest) (*lspv1.TurnResponse, error) {
@@ -180,10 +202,13 @@ func (s *service) Remove(ctx context.Context, request *lspv1.RemoveRequest) (*ls
 	if err != nil {
 		return nil, err
 	}
-	if err := s.manager.Remove(cfg, request.GetServer()); err != nil {
-		return nil, refusal(err)
-	}
-	return &lspv1.RemoveResponse{}, nil
+	scope := cfg.Profile() + "\x00" + request.GetServer()
+	return s.removed.Once(ctx, scope, request.GetRequestId(), func() (*lspv1.RemoveResponse, error) {
+		if err := s.manager.Remove(cfg, request.GetServer()); err != nil {
+			return nil, refusal(err)
+		}
+		return &lspv1.RemoveResponse{}, nil
+	})
 }
 
 func (s *service) Trust(ctx context.Context, request *lspv1.TrustRequest) (*lspv1.TrustResponse, error) {
@@ -191,11 +216,13 @@ func (s *service) Trust(ctx context.Context, request *lspv1.TrustRequest) (*lspv
 	if err != nil {
 		return nil, err
 	}
-	folders, err := s.manager.Trust(cfg)
-	if err != nil {
-		return nil, refusal(err)
-	}
-	return &lspv1.TrustResponse{Folders: folders}, nil
+	return s.trusted.Once(ctx, cfg.Profile(), request.GetRequestId(), func() (*lspv1.TrustResponse, error) {
+		folders, err := s.manager.Trust(cfg)
+		if err != nil {
+			return nil, refusal(err)
+		}
+		return &lspv1.TrustResponse{Folders: folders}, nil
+	})
 }
 
 // Maps configuration errors to Connect permission-denied or invalid-argument errors.

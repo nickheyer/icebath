@@ -133,3 +133,29 @@ func TestHealthTellsAStrangerAWordAndTheHolderOfThePasswordAll(t *testing.T) {
 		t.Fatal("srv.Health().Well() = false with no problems")
 	}
 }
+
+// A server a program runs in its own process and that listens on no address serves that program's own clients, so it is well while no
+// subsystem has a problem. A standalone server that listens nowhere is not well, and an embedded server that listens is well as any is.
+func TestAServerInsideAProgramIsWellWithoutAnAddress(t *testing.T) {
+	srv, _ := serving(t)
+	kept := &keeping{}
+	srv.Register(kept)
+	if health := srv.Health(t.Context()); health.Inside || health.Well() {
+		t.Fatalf("a standalone server that listens nowhere = %+v, want neither inside nor well", health)
+	}
+	srv.Embed("")
+	if health := srv.Health(t.Context()); !health.Inside || !health.Well() || health.At != "" {
+		t.Fatalf("an embedded server that listens nowhere = %+v, want inside and well", health)
+	}
+	kept.problems = []Problem{{Name: "chatapps", Title: "Chat apps", Why: "Default Telegram failed to connect."}}
+	if health := srv.Health(t.Context()); !health.Inside || health.Well() {
+		t.Fatalf("an embedded server with a problem = %+v, want inside and not well", health)
+	}
+	kept.problems = nil
+	srv.mu.Lock()
+	srv.at = "127.0.0.1:7433"
+	srv.mu.Unlock()
+	if health := srv.Health(t.Context()); health.Inside || !health.Well() || health.At != "127.0.0.1:7433" {
+		t.Fatalf("an embedded server that listens = %+v, want well at its address and not inside", health)
+	}
+}

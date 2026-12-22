@@ -32,6 +32,9 @@ type Verbs struct {
 type From struct {
 	Profile string
 	Limited bool
+	// Call is the slash call the words came in, which a sign-in asks to open its link in the caller's client. It is nil for words sent
+	// through SpotifyService.Command, whose answer carries the link in its text.
+	Call *slash.Call
 }
 
 // Help text for /spotify
@@ -127,7 +130,7 @@ func (v *Verbs) help(words []string) (string, error) {
 	return "/spotify " + found.usage, nil
 }
 
-// Parses and executes a /spotify command line, defaulting to status when empty
+// Run reads the words given to /spotify and does what they say, defaulting to status when there are none.
 func (v *Verbs) Run(ctx context.Context, from From, line string) (string, error) {
 	cfg, err := v.config.Of(from.Profile)
 	if err != nil {
@@ -741,6 +744,10 @@ func (v *Verbs) signin(c *call) (string, error) {
 	s, err := v.accounts.SignIn(c.cfg)
 	if err != nil {
 		return "", errors.New(account.Said(err))
+	}
+	// The page works in any browser: one that cannot reach the redirect gives the URL to paste.
+	if c.from.Call != nil {
+		c.from.Call.OpenLink(c.ctx, s.Link, false)
 	}
 	return "Open this link to sign in to Spotify and authorize icebath:\n" + s.Link + "\n\n" +
 		"Spotify will redirect your browser to " + s.Redirect + ". If icebath is on another machine, that page won't load, so " +

@@ -16,24 +16,34 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
 
-// ScanAWS manually scans local AWS credentials/profiles and verifies Bedrock capability before saving the account.
+// ScanAWSType is the sign-in type for the AWS credentials and profiles of the computer icebath runs on.
+const ScanAWSType = "aws-profile"
+
+// ScanAWS scans the AWS credentials and profiles of the computer icebath runs on and verifies Bedrock capability before saving the
+// account.
 var ScanAWS = credentials.SignIn{
-	Spec:  bedrockconfig.Name,
-	Title: "Scan AWS credentials",
-	Type:  credentials.OAuth,
-	Run:   scanAWS,
+	Spec:     bedrockconfig.Name,
+	Title:    "Scan AWS credentials",
+	About:    "Use an AWS profile or credentials found on the icebath computer",
+	Type:     ScanAWSType,
+	Run:      scanAWS,
+	Local:    true,
+	Attended: true,
 }
 
-// CredentialsFileType is the auth add --type value for connecting via an explicit AWS credentials file.
-// It is distinct from credentials.APIKey so plain Bedrock API keys (--type api-key / --key) are not treated as filenames.
+// CredentialsFileType is the sign-in type for an explicit AWS credentials file, apart from API keys.
 const CredentialsFileType = "credentials-file"
 
-// CredentialsFile connects an AWS Bedrock account using an explicit AWS credentials file path.
+// CredentialsFile connects an AWS Bedrock account with an explicit AWS credentials file: its contents, kept in the profile, or a path on
+// the computer icebath runs on.
 var CredentialsFile = credentials.SignIn{
-	Spec:  bedrockconfig.Name,
-	Title: "AWS credentials file",
-	Type:  CredentialsFileType,
-	Run:   credentialsFile,
+	Spec:     bedrockconfig.Name,
+	Title:    "AWS credentials file",
+	About:    "Paste an AWS credentials file or give its path",
+	Type:     CredentialsFileType,
+	Run:      credentialsFile,
+	File:     true,
+	Attended: true,
 }
 
 func envLookup(env httpx.Env) func(string) (string, bool) {
@@ -121,9 +131,9 @@ func verifyAndSign(p *credentials.Prompter, chain *aws.Chain, lookup func(string
 		fields[bedrockconfig.CredentialsPath] = credsFile
 	}
 	if listRestricted {
-		p.Say("✓ Verified AWS credentials in %s (bedrock:ListFoundationModels is not granted on this role; model IDs can be set manually).", region)
+		p.Say("Verified AWS credentials in %s. This role is not granted bedrock:ListFoundationModels, so set model IDs by hand.", region)
 	} else {
-		p.Say("✓ Verified AWS Bedrock access in %s (%d text models available).", region, count)
+		p.Say("Verified AWS Bedrock access in %s, with %d text models available.", region, count)
 	}
 	return credentials.Signed{Identity: identity, Fields: fields}, nil
 }
@@ -150,7 +160,7 @@ func scanAWS(p *credentials.Prompter) (credentials.Signed, error) {
 		case hasEnv:
 			p.Say("Found AWS credentials in environment variables.")
 		default:
-			p.Say("No local AWS profiles found; checking default AWS credential chain.")
+			p.Say("No AWS profiles were found on the computer icebath runs on, so the default AWS credential chain is checked.")
 		}
 	}
 	chain := aws.NewChain(aws.Options{
@@ -161,18 +171,37 @@ func scanAWS(p *credentials.Prompter) (credentials.Signed, error) {
 	return verifyAndSign(p, chain, lookup, chosen, "")
 }
 
+// credentialsFile signs in with an AWS credentials file: a "file" or "key" option or the answer to the question names its path, or holds
+// the file itself, which is kept as a file of the profile that the account names as it names a path.
 func credentialsFile(p *credentials.Prompter) (credentials.Signed, error) {
 	keyPath := cmp.Or(strings.TrimSpace(p.Option("file")), strings.TrimSpace(p.Option("key")))
 	if keyPath == "" {
-		typed, ok := p.Ask("AWS credentials file path (e.g. ~/.aws/credentials): ", false)
+		typed, ok := p.AskFile("AWS credentials file: its contents, or a path on the computer icebath runs on, such as ~/.aws/credentials")
 		if !ok {
 			return credentials.Signed{}, credentials.ErrCancelled
 		}
 		keyPath = strings.TrimSpace(typed)
 	}
 	if keyPath == "" {
-		return credentials.Signed{}, errors.New("No credentials file path was provided.")
+		return credentials.Signed{}, errors.New("No credentials file or path was given.")
 	}
+	if !awsINI(keyPath) {
+		return fromFile(p, keyPath)
+	}
+	kept, err := p.KeepFile(bedrockconfig.Name, "ini", []byte(keyPath+"\n"))
+	if err != nil {
+		return credentials.Signed{}, err
+	}
+	signed, err := fromFile(p, kept)
+	if err != nil {
+		// A sign-in that saved no account leaves no file behind.
+		os.Remove(kept)
+	}
+	return signed, err
+}
+
+// fromFile signs in with the AWS credentials file at keyPath.
+func fromFile(p *credentials.Prompter, keyPath string) (credentials.Signed, error) {
 	located, err := bedrockconfig.KeyFile.Located(keyPath)
 	if err != nil {
 		return credentials.Signed{}, err
@@ -210,4 +239,17 @@ func credentialsFile(p *credentials.Prompter) (credentials.Signed, error) {
 		MFA:             aws.NoMFA,
 	})
 	return verifyAndSign(p, chain, lookup, chosen, keyPath)
+}
+
+// awsINI reports whether text is the contents of an AWS credentials or config file rather than a path: its first line that is neither
+// blank nor a comment is a [profile] header.
+func awsINI(text string) bool {
+	for line := range strings.Lines(text) {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") || strings.HasPrefix(line, ";") {
+			continue
+		}
+		return len(line) > 2 && strings.HasPrefix(line, "[") && strings.HasSuffix(line, "]")
+	}
+	return false
 }

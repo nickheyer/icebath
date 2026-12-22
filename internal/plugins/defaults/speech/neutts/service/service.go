@@ -61,7 +61,7 @@ def main():
     try:
         from neutts import NeuTTS
     except ImportError:
-        print("Error: NeuTTS is not installed. Install it in Settings › Voice › Text to speech › NeuTTS.", file=sys.stderr)
+        print("Error: NeuTTS is not installed. Install it with /programs install neutts.", file=sys.stderr)
         sys.exit(1)
     if os.environ.get("ESPEAK_DATA_PATH"):
         os.environ["ESPEAK_DATA_PATH"] = short_espeak_data(os.environ["ESPEAK_DATA_PATH"])
@@ -138,7 +138,7 @@ func writeSample(job *speech.Job) error {
 
 func synthesize(ctx context.Context, job *speech.Job, request speech.Request) (string, error) {
 	if !job.Provisioned(config.Extra) {
-		return "", speech.Absent("NeuTTS is not installed. Install it in Settings › Voice › Text to speech › NeuTTS. Also requires espeak-ng.")
+		return "", speech.Absent("NeuTTS is not installed. Install it with /programs install " + config.Extra + ". It also needs espeak-ng.")
 	}
 	if err := writeSample(job); err != nil {
 		return "", err

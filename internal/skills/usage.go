@@ -581,7 +581,7 @@ func (s *Scope) guarded() (map[string][]string, error) {
 		out[name] = s.unchanged(name, r.Digest)
 		if s.registry.first("gone\x00" + s.Dir() + "\x00" + name) {
 			log.Warn().Str("skill", name).Msg("skills: " + name + " is locked, but none of its locked folders exist, so only an " +
-				"unchanged copy can load. Lock it again on the Curator screen to choose its folder.")
+				"unchanged copy can load. Lock it again with /curator lock " + name + " to choose its folder.")
 		}
 	}
 	return out, nil

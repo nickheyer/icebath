@@ -64,7 +64,7 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 			if exit.Crashed {
 				said += " (crash details in crash.log)"
 			}
-			gone := status.Row{Label: "icebath " + exit.Kind() + " " + exit.Version, Value: said}
+			gone := status.Row{Label: strs.Capital(exit.Kind()) + " " + exit.Version, Value: said}
 			if exit.Memory != nil {
 				gone.Notes = append(gone.Notes, exit.Memory.Words()+".")
 			}
@@ -82,7 +82,7 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 			if exit.Class == logs.ExitMemoryStarved {
 				notes = append(notes, "Host memory was critical when it ended, so it was starved of memory rather than stuck.")
 			}
-			row.Rows = append(row.Rows, status.Row{Label: "icebath " + exit.Kind() + " " + exit.Version, Value: said, Notes: notes})
+			row.Rows = append(row.Rows, status.Row{Label: strs.Capital(exit.Kind()) + " " + exit.Version, Value: said, Notes: notes})
 		}
 		rows = append(rows, row)
 	}
@@ -95,7 +95,7 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	files := status.Row{Label: "Log files", Value: r.logs.FolderOf(cfg.Profile()), Rows: []status.Row{
 		{Label: "Shared logs", Value: r.logs.Folder()},
 		{Label: "Log level", Value: status.Chosen(cfg, logsconfig.Level)},
-		{Label: "Terminal output", Value: r.terminal(cfg)},
+		{Label: "Console output", Value: r.console(cfg)},
 		{Label: "Rotation", Value: strs.Size(float64(cfg.GetInt(logsconfig.MaxSize))) + ", " +
 			strs.Count(cfg.GetInt(logsconfig.Backups), "older file") + " kept"},
 		{Label: "Component logs", Value: apart(cfg)},
@@ -121,10 +121,10 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	return []status.Section{{Name: status.Logs, Rows: append([]status.Row{files}, rows...)}}
 }
 
-// terminal formats the Terminal output setting, including the effective level for Auto.
-func (r report) terminal(cfg *config.Config) string {
-	said := status.Chosen(cfg, logsconfig.Terminal)
-	if cfg.GetString(logsconfig.Terminal) != logsconfig.Auto {
+// console formats the Console output setting, including the effective level for Auto.
+func (r report) console(cfg *config.Config) string {
+	said := status.Chosen(cfg, logsconfig.Console)
+	if cfg.GetString(logsconfig.Console) != logsconfig.Auto {
 		return said
 	}
 	switch some, all := r.logs.Shown(cfg); {

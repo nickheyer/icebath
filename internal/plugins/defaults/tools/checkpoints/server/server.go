@@ -10,10 +10,12 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/nickheyer/icebath/v2/internal/checkpoints"
+	checkpointsconfig "github.com/nickheyer/icebath/v2/internal/checkpoints/config"
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/server"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 	"github.com/nickheyer/icebath/v2/internal/terminal"
+	"github.com/nickheyer/icebath/v2/internal/tools"
 	checkpointsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/checkpoints/v1"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/checkpoints/v1/checkpointsv1connect"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
@@ -23,10 +25,18 @@ type service struct {
 	config   *config.Config
 	sessions *sessions.Registry
 	terminal *terminal.Terminal
+	// Answers of the requests that carried a request ID
+	restores     server.Receipts[*checkpointsv1.RestoreResponse]
+	prunes       server.Receipts[*checkpointsv1.PruneResponse]
+	clears       server.Receipts[*checkpointsv1.ClearResponse]
+	legacyClears server.Receipts[*checkpointsv1.ClearLegacyResponse]
 }
 
-func Register(registry *server.Registry, cfg *config.Config, stores *sessions.Registry, host *terminal.Terminal) {
-	registry.Register(&service{config: cfg, sessions: stores, terminal: host})
+// Register adds CheckpointService to registry and returns the verbs /checkpoints runs through it.
+func Register(registry *server.Registry, cfg *config.Config, stores *sessions.Registry, host *terminal.Terminal) *Verbs {
+	s := &service{config: cfg, sessions: stores, terminal: host}
+	registry.Register(s)
+	return &Verbs{service: s}
 }
 
 func (s *service) Mount(services *connect.Server) {
@@ -123,7 +133,7 @@ func (s *service) Diff(ctx context.Context, request *checkpointsv1.DiffRequest) 
 	if err != nil {
 		return nil, err
 	}
-	return &checkpointsv1.DiffResponse{Hash: sha, Stat: diff.Stat, Diff: diff.Patch}, nil
+	return &checkpointsv1.DiffResponse{Hash: sha, Stat: diff.Stat, Diff: diff.Patch, Lines: tools.DiffLines(diff.Patch)}, nil
 }
 
 // Diff returns changes in the session's project since reference, or since the oldest checkpoint when reference is empty.
@@ -163,16 +173,19 @@ func (s *service) Restore(ctx context.Context, request *checkpointsv1.RestoreReq
 	if err := s.sessions.Guard(ctx, request.GetSessionId()); err != nil {
 		return nil, err
 	}
-	// Complete the restore even if the RPC request is canceled.
-	sha, err := target(context.WithoutCancel(ctx), scope, request.GetCheckpoint())
-	if err != nil {
-		return nil, err
-	}
-	restored, err := scope.Restore(scope.Directory, sha, request.GetFile(), request.GetFile() == "" && !request.GetAll())
-	if err != nil {
-		return nil, connect.NewError(connect.CodeFailedPrecondition, err.Error())
-	}
-	return Restored(restored), nil
+	key := scope.Profile + "\x00" + request.GetSessionId()
+	return s.restores.Once(ctx, key, request.GetRequestId(), func() (*checkpointsv1.RestoreResponse, error) {
+		// Complete the restore even if the RPC request is canceled.
+		sha, err := target(context.WithoutCancel(ctx), scope, request.GetCheckpoint())
+		if err != nil {
+			return nil, err
+		}
+		restored, err := scope.Restore(scope.Directory, sha, request.GetFile(), request.GetFile() == "" && !request.GetAll())
+		if err != nil {
+			return nil, connect.NewError(connect.CodeFailedPrecondition, err.Error())
+		}
+		return Restored(restored), nil
+	})
 }
 
 // Restored converts a checkpoints.Restored result into a protobuf RestoreResponse.
@@ -189,36 +202,56 @@ func (s *service) Status(ctx context.Context, request *checkpointsv1.StatusReque
 	}
 	status := checkpoints.Open(cfg).Status(ctx)
 	response := &checkpointsv1.StatusResponse{Base: status.Base, Exists: status.Exists, StoreBytes: status.StoreBytes,
-		LegacyBytes: status.LegacyBytes, TotalBytes: status.TotalBytes, Footprint: status.Footprint, Profile: cfg.Profile()}
-	for _, project := range status.Projects {
-		response.Projects = append(response.Projects, &checkpointsv1.Project{Hash: project.Hash, Workdir: project.Workdir, Exists: project.Exists,
-			Created: stamp(project.Created), Touched: stamp(project.Touched), Commits: int32(project.Commits)})
-	}
+		LegacyBytes: status.LegacyBytes, TotalBytes: status.TotalBytes, Footprint: status.Footprint, Profile: cfg.Profile(),
+		Projects: projects(status.Projects)}
 	for _, archive := range status.Archives {
 		response.Archives = append(response.Archives, &checkpointsv1.Archive{Name: archive.Name, Bytes: archive.Bytes, Modified: stamp(archive.Modified)})
 	}
 	return response, nil
 }
 
+// projects converts project statuses into their protobuf form.
+func projects(list []checkpoints.ProjectStatus) []*checkpointsv1.Project {
+	var out []*checkpointsv1.Project
+	for _, project := range list {
+		out = append(out, &checkpointsv1.Project{Hash: project.Hash, Workdir: project.Workdir, Exists: project.Exists,
+			Created: stamp(project.Created), Touched: stamp(project.Touched), Commits: int32(project.Commits)})
+	}
+	return out
+}
+
+// Prune deletes stale and confirmed orphan projects and fits the store to its size limit, with the profile's retention and limit where
+// the request gives none.
 func (s *service) Prune(ctx context.Context, request *checkpointsv1.PruneRequest) (*checkpointsv1.PruneResponse, error) {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {
 		return nil, err
 	}
-	options := checkpoints.PruneOptions{Retention: time.Duration(request.GetRetentionDays()) * 24 * time.Hour, Orphans: request.GetOrphans(),
-		MaxTotalMB: int(request.GetMaxSizeMb())}
-	if request.GetAllowListed() {
-		options.Allow = map[string]bool{}
-		for _, hash := range request.GetAllow() {
-			options.Allow[hash] = true
+	days := int32(cfg.GetDuration(checkpointsconfig.Retention) / (24 * time.Hour))
+	if request.RetentionDays != nil {
+		days = request.GetRetentionDays()
+	}
+	megabytes := int32(cfg.GetInt(checkpointsconfig.MaxTotalSize))
+	if request.MaxSizeMb != nil {
+		megabytes = request.GetMaxSizeMb()
+	}
+	if days < 0 || megabytes < 0 {
+		return nil, connect.NewError(connect.CodeInvalidArgument, "Retention days and the size limit must be 0 or more.")
+	}
+	options := checkpoints.PruneOptions{Retention: time.Duration(days) * 24 * time.Hour, MaxTotalMB: int(megabytes), DryRun: request.GetDryRun(),
+		Confirmed: map[string]bool{}}
+	for _, hash := range request.GetConfirmed() {
+		options.Confirmed[hash] = true
+	}
+	return s.prunes.Once(ctx, cfg.Profile(), request.GetRequestId(), func() (*checkpointsv1.PruneResponse, error) {
+		pruned, err := checkpoints.Open(cfg).Prune(options)
+		if err != nil {
+			return nil, err
 		}
-	}
-	pruned, err := checkpoints.Open(cfg).Prune(options)
-	if err != nil {
-		return nil, err
-	}
-	return &checkpointsv1.PruneResponse{Scanned: int32(pruned.Scanned), Orphans: int32(pruned.Orphans), Stale: int32(pruned.Stale),
-		Errors: int32(pruned.Errors), Freed: pruned.Freed}, nil
+		return &checkpointsv1.PruneResponse{Scanned: int32(pruned.Scanned), Orphans: int32(pruned.Orphans), Stale: int32(pruned.Stale),
+			Errors: int32(pruned.Errors), Freed: pruned.Freed, Missing: projects(pruned.Missing), Deleted: projects(pruned.Deleted),
+			RetentionDays: days, MaxSizeMb: megabytes, Over: pruned.Over}, nil
+	})
 }
 
 func (s *service) Clear(ctx context.Context, request *checkpointsv1.ClearRequest) (*checkpointsv1.ClearResponse, error) {
@@ -226,11 +259,13 @@ func (s *service) Clear(ctx context.Context, request *checkpointsv1.ClearRequest
 	if err != nil {
 		return nil, err
 	}
-	freed, err := checkpoints.Open(cfg).Clear()
-	if err != nil {
-		return nil, connect.NewError(connect.CodeInternal, "Could not delete the checkpoints: "+err.Error()+".")
-	}
-	return &checkpointsv1.ClearResponse{Freed: freed}, nil
+	return s.clears.Once(ctx, cfg.Profile(), request.GetRequestId(), func() (*checkpointsv1.ClearResponse, error) {
+		freed, err := checkpoints.Open(cfg).Clear()
+		if err != nil {
+			return nil, connect.NewError(connect.CodeInternal, "Could not delete the checkpoints: "+err.Error()+".")
+		}
+		return &checkpointsv1.ClearResponse{Freed: freed}, nil
+	})
 }
 
 func (s *service) ClearLegacy(ctx context.Context, request *checkpointsv1.ClearLegacyRequest) (*checkpointsv1.ClearLegacyResponse, error) {
@@ -238,8 +273,10 @@ func (s *service) ClearLegacy(ctx context.Context, request *checkpointsv1.ClearL
 	if err != nil {
 		return nil, err
 	}
-	cleared := checkpoints.Open(cfg).ClearLegacy()
-	return &checkpointsv1.ClearLegacyResponse{Deleted: int32(cleared.Deleted), Freed: cleared.Freed, Errors: int32(cleared.Errors)}, nil
+	return s.legacyClears.Once(ctx, cfg.Profile(), request.GetRequestId(), func() (*checkpointsv1.ClearLegacyResponse, error) {
+		cleared := checkpoints.Open(cfg).ClearLegacy()
+		return &checkpointsv1.ClearLegacyResponse{Deleted: int32(cleared.Deleted), Freed: cleared.Freed, Errors: int32(cleared.Errors)}, nil
+	})
 }
 
 // Report formats restore results as status lines covering restored and deleted files, the undo safety checkpoint, or why nothing changed.

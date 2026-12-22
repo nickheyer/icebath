@@ -9,6 +9,7 @@ import (
 	"connectrpc.com/connect/v2/connectproto"
 
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
+	"github.com/nickheyer/icebath/v2/pkg/rpcerr"
 )
 
 // Refusal wire reason codes returned by the state authority. Application code may also supply custom codes via Refusal.
@@ -56,7 +57,12 @@ const (
 	deniedText         = "The request is not allowed for this session, so nothing was changed."
 	unsettledText      = "The session still has active work or an unknown outcome, so it was not handed off. Try again later."
 	sessionDeletedText = "That session was deleted and its ID cannot be reused. Start a new session instead."
+	compactedText      = "Cannot rewind to a message that was already folded into a compaction summary. Select a message after the " +
+		"summary instead."
 )
+
+// CompactedPrefix starts the detail of an invalid_params refusal of a rewind to a user message a compaction summary folded away.
+const CompactedPrefix = "compacted:"
 
 var (
 	// ErrRefusal is a state-authority verdict error and is never retried as a store failure.
@@ -83,12 +89,21 @@ var (
 // Refuse sanitizes Field and Detail to single printable lines capped at 80 and 160 characters.
 type Refusal struct {
 	Reason, Field, Detail string
-	kind                  *Kind
+	// Session is the session whose work caused the refusal, or empty when the refusal names none.
+	Session string
+	kind    *Kind
 }
 
 // Refuse constructs a Refusal with sanitized single-line Field and Detail values.
 func Refuse(reason, field, detail string) *Refusal {
 	return &Refusal{Reason: reason, Field: line(field, fieldLimit), Detail: line(detail, detailLimit)}
+}
+
+// RefuseSession constructs a Refusal like Refuse that names session as the one whose work caused it.
+func RefuseSession(reason, field, detail, session string) *Refusal {
+	refusal := Refuse(reason, field, detail)
+	refusal.Session = line(session, fieldLimit)
+	return refusal
 }
 
 // Error returns the user-facing message for Reason.
@@ -99,6 +114,9 @@ func (r *Refusal) Error() string {
 	case ReasonAdmissionStarted:
 		return "That queued input has already started, so it cannot be modified or withdrawn."
 	case ReasonInvalidParams:
+		if strings.HasPrefix(r.Detail, CompactedPrefix) {
+			return compactedText
+		}
 		return "The request is invalid, so nothing was changed. Check the parameters and try again."
 	case ReasonNotFound:
 		return "The requested session or record does not exist, so nothing was changed."
@@ -154,11 +172,18 @@ func (r *Refusal) Cause() Cause { return r.class().Cause() }
 
 // Unwrap returns a Connect error with a sessionsv1.Refusal detail.
 func (r *Refusal) Unwrap() error {
-	refused := connect.NewError(r.answer(), r.Error())
+	return r.Said(r.Error())
+}
+
+// Said returns the Connect error of r with text as its message in place of the message of its reason, keeping its code and its
+// sessionsv1.Refusal detail, so a caller can add what to do about the refusal.
+func (r *Refusal) Said(text string) *connect.Error {
+	refused := connect.NewError(r.answer(), text)
 	detail, err := connectproto.NewErrorDetail(&sessionsv1.Refusal{
-		Reason: strings.ToValidUTF8(r.Reason, ""),
-		Field:  line(r.Field, fieldLimit),
-		Detail: line(r.Detail, detailLimit),
+		Reason:    strings.ToValidUTF8(r.Reason, ""),
+		Field:     line(r.Field, fieldLimit),
+		Detail:    line(r.Detail, detailLimit),
+		SessionId: line(r.Session, fieldLimit),
 	})
 	if err != nil {
 		return refused
@@ -192,25 +217,11 @@ func Refused(err error) (*Refusal, bool) {
 	if refusal, ok := errors.AsType[*Refusal](err); ok {
 		return refusal, true
 	}
-	var rebuilt *Refusal
-	walk(err, func(at error) bool {
-		refused, ok := at.(*connect.Error)
-		if !ok || refused == nil {
-			return false
-		}
-		for _, detail := range refused.Details() {
-			if detail == nil {
-				continue
-			}
-			message, decodeErr := connectproto.UnmarshalErrorDetail(detail)
-			if sent, ok := message.(*sessionsv1.Refusal); decodeErr == nil && ok {
-				rebuilt = Refuse(sent.GetReason(), sent.GetField(), sent.GetDetail())
-				return true
-			}
-		}
-		return false
-	})
-	return rebuilt, rebuilt != nil
+	sent, ok := rpcerr.Refusal(err)
+	if !ok {
+		return nil, false
+	}
+	return RefuseSession(sent.GetReason(), sent.GetField(), sent.GetDetail(), sent.GetSessionId()), true
 }
 
 // answer returns the Connect status code for r.Reason, falling back to the Kind's code.
@@ -292,13 +303,15 @@ func (e *Stale) refusal() *Refusal {
 type UnknownExecution struct {
 	Entity, ID    string
 	Field, Detail string
+	// Session is the session whose work stopped without a known outcome, or empty when the refusal names none.
+	Session string
 }
 
 func (e *UnknownExecution) Error() string { return e.refusal().Error() }
 func (e *UnknownExecution) Unwrap() error { return e.refusal() }
 
 func (e *UnknownExecution) refusal() *Refusal {
-	return Refuse(ReasonUnknownExecution, e.Field, e.Detail)
+	return RefuseSession(ReasonUnknownExecution, e.Field, e.Detail, e.Session)
 }
 
 // ProofRejected indicates a possession proof did not match stored evidence.

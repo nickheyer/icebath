@@ -19,7 +19,7 @@ type Swept struct {
 	Workspaces, Events, Logs int
 }
 
-// GC deletes workspaces of archived tasks, events of finished tasks older than events, and logs older than logs; zero disables.
+// GC deletes workspaces of archived tasks, events of finished tasks older than events, and logs older than logs. A zero age keeps them.
 func (s *Store) GC(ctx context.Context, events, logs time.Duration) (Swept, error) {
 	if events < 0 || logs < 0 {
 		return Swept{}, errors.New("Retention durations must be zero or positive (zero disables pruning).")
@@ -46,6 +46,19 @@ func (s *Store) GC(ctx context.Context, events, logs time.Duration) (Swept, erro
 	if events > 0 {
 		cutoff := time.Now().Add(-events).Unix()
 		err := s.write(ctx, func(t *tx) error {
+			// The highest pruned ID is kept, so a follower resuming from a cursor below it is told it missed events (Resumes).
+			var pruned int64
+			if err := t.QueryRow(`SELECT MAX(COALESCE((SELECT MAX(id) FROM task_events WHERE created_at < ? AND kind != ? AND task_id IN `+
+				`(SELECT id FROM tasks WHERE status IN (?, ?))), 0), COALESCE((SELECT MAX(event_id) FROM task_removals WHERE created_at < ?), 0))`,
+				cutoff, EventDecomposed, Done, Archived, cutoff).Scan(&pruned); err != nil {
+				return err
+			}
+			if pruned > 0 {
+				if _, err := t.Exec(`INSERT INTO board_meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET `+
+					`value = MAX(CAST(value AS INTEGER), CAST(excluded.value AS INTEGER))`, metaHorizon, pruned); err != nil {
+					return err
+				}
+			}
 			// Retain decomposition events so child tasks keep their origin record.
 			gone, err := t.Exec(`DELETE FROM task_events WHERE created_at < ? AND kind != ? AND `+
 				`task_id IN (SELECT id FROM tasks WHERE status IN (?, ?))`, cutoff, EventDecomposed, Done, Archived)
@@ -53,7 +66,16 @@ func (s *Store) GC(ctx context.Context, events, logs time.Duration) (Swept, erro
 				return err
 			}
 			n, err := gone.RowsAffected()
-			swept.Events = int(n)
+			if err != nil {
+				return err
+			}
+			// The deleted events of tasks removed from the board age out with the rest.
+			removed, err := t.Exec(`DELETE FROM task_removals WHERE created_at < ?`, cutoff)
+			if err != nil {
+				return err
+			}
+			m, err := removed.RowsAffected()
+			swept.Events = int(n + m)
 			return err
 		})
 		if err != nil {

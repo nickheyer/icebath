@@ -41,11 +41,11 @@ func Register(cfg *config.Config, distributions func(values *config.Config) []co
 				Default: "batches", Path: &config.Path{Kind: config.PathFolder, InProfile: true}, Advanced: true},
 			{Key: Distributions, Title: "Custom distributions", About: "Custom toolset distributions alongside the built-in options.",
 				Default: map[string]any{}, Empty: true, Advanced: true, Entry: &config.Entry{Noun: "distribution", Fields: []config.Setting{
-					{Key: About, Title: "Description", About: "Shown in the distribution list and the toolset picker.", Default: ""},
+					{Key: About, Title: "Description", About: "What the distribution is for, listed with it.", Default: ""},
 					{Key: Chances, Title: "Toolsets", About: "Each toolset or tool as name:percent, separated by commas.",
 						Default: "", Need: true},
 				}}},
-			{Key: Lines, Title: "Log lines", About: "Log lines shown on the batch page.", Default: 200, Counts: "lines",
+			{Key: Lines, Title: "Log lines", About: "Trailing log lines returned when a batch is read.", Default: 200, Counts: "lines",
 				Least: config.Num(10), Advanced: true},
 		},
 	}})

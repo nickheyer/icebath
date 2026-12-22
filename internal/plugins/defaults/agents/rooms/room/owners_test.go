@@ -359,10 +359,11 @@ func TestTransportBindings(t *testing.T) {
 			testOK(t, "binding session "+seat[2], s.BindTransport(ctx, 1, seat[0], seat[2], `{"room":"`+seat[0]+`"}`))
 			testOK(t, "seating session "+seat[2], s.Seat(ctx, seat[0], seat[1], seat[2]))
 		}
-		_, err := s.Demote(ctx, "room", "install:elsewhere", 2)
+		_, err := s.Demote(ctx, "room", "install:home", 2)
 		testOK(t, "demoting room", err)
 		testSame(t, "bindings retained before shed", testValue[int](t, s, `SELECT COUNT(*) FROM transports`), 3)
-		testOK(t, "shedding room", s.Shed(ctx, "room"))
+		_, err = testSync(t, s, "room", 2, testMade("room"))
+		testOK(t, "shedding room as Ingest writes its replica", err)
 		testSame(t, "remaining bindings after shed", testValue[string](t, s,
 			`SELECT group_concat(session) FROM (SELECT session FROM transports ORDER BY session)`), "s-3")
 		testSame(t, "remaining sessions for shed room", testValue[int](t, s, `SELECT COUNT(*) FROM sessions WHERE room_id = 'room'`), 0)

@@ -7,6 +7,7 @@
 package gatewayv1
 
 import (
+	_ "github.com/nickheyer/icebath/v2/pkg/gen/icebath/options/v1"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	durationpb "google.golang.org/protobuf/types/known/durationpb"
@@ -35,7 +36,7 @@ const (
 	HandoffStatus_HANDOFF_STATUS_RUNNING HandoffStatus = 2
 	// The session continues in the app's home chat.
 	HandoffStatus_HANDOFF_STATUS_COMPLETED HandoffStatus = 3
-	// The handoff failed; error says why.
+	// The handoff failed, and error says why.
 	HandoffStatus_HANDOFF_STATUS_FAILED HandoffStatus = 4
 )
 
@@ -96,7 +97,7 @@ const (
 	// Connection attempt in progress.
 	State_STATE_CONNECTING State = 3
 	State_STATE_CONNECTED  State = 4
-	// Last connection attempt failed; retry is scheduled.
+	// Last connection attempt failed, and a retry is scheduled.
 	State_STATE_FAILED State = 5
 	// Configured, but managed by another icebath instance on this machine.
 	State_STATE_ELSEWHERE State = 6
@@ -151,13 +152,76 @@ func (State) EnumDescriptor() ([]byte, []int) {
 	return file_icebath_gateway_v1_gateway_proto_rawDescGZIP(), []int{1}
 }
 
+// Something a person can do with a chat app, given its state.
+type AppAction int32
+
+const (
+	AppAction_APP_ACTION_UNSPECIFIED AppAction = 0
+	// Turn the app on (Turn with on set).
+	AppAction_APP_ACTION_TURN_ON AppAction = 1
+	// Turn the app off (Turn with on unset).
+	AppAction_APP_ACTION_TURN_OFF AppAction = 2
+	// Drop and open the connection again (Reconnect).
+	AppAction_APP_ACTION_RECONNECT AppAction = 3
+	// Install the program it needs or turn on the setting its remedy names, then reconnect (Fix).
+	AppAction_APP_ACTION_FIX AppAction = 4
+)
+
+// Enum value maps for AppAction.
+var (
+	AppAction_name = map[int32]string{
+		0: "APP_ACTION_UNSPECIFIED",
+		1: "APP_ACTION_TURN_ON",
+		2: "APP_ACTION_TURN_OFF",
+		3: "APP_ACTION_RECONNECT",
+		4: "APP_ACTION_FIX",
+	}
+	AppAction_value = map[string]int32{
+		"APP_ACTION_UNSPECIFIED": 0,
+		"APP_ACTION_TURN_ON":     1,
+		"APP_ACTION_TURN_OFF":    2,
+		"APP_ACTION_RECONNECT":   3,
+		"APP_ACTION_FIX":         4,
+	}
+)
+
+func (x AppAction) Enum() *AppAction {
+	p := new(AppAction)
+	*p = x
+	return p
+}
+
+func (x AppAction) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (AppAction) Descriptor() protoreflect.EnumDescriptor {
+	return file_icebath_gateway_v1_gateway_proto_enumTypes[2].Descriptor()
+}
+
+func (AppAction) Type() protoreflect.EnumType {
+	return &file_icebath_gateway_v1_gateway_proto_enumTypes[2]
+}
+
+func (x AppAction) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use AppAction.Descriptor instead.
+func (AppAction) EnumDescriptor() ([]byte, []int) {
+	return file_icebath_gateway_v1_gateway_proto_rawDescGZIP(), []int{2}
+}
+
 type HandoffRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	// Local session to move.
 	Session string `protobuf:"bytes,2,opt,name=session,proto3" json:"session,omitempty"`
 	// Chat app name.
-	App           string `protobuf:"bytes,3,opt,name=app,proto3" json:"app,omitempty"`
+	App string `protobuf:"bytes,3,opt,name=app,proto3" json:"app,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,4,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -209,6 +273,13 @@ func (x *HandoffRequest) GetSession() string {
 func (x *HandoffRequest) GetApp() string {
 	if x != nil {
 		return x.App
+	}
+	return ""
+}
+
+func (x *HandoffRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
 	}
 	return ""
 }
@@ -419,7 +490,7 @@ type HandoffFailRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	Session string                 `protobuf:"bytes,2,opt,name=session,proto3" json:"session,omitempty"`
-	// Reason recorded on the handoff; a generic reason is used when empty.
+	// Reason recorded on the handoff. Empty records a generic reason.
 	Error         string `protobuf:"bytes,3,opt,name=error,proto3" json:"error,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -537,7 +608,7 @@ type MuteRequest struct {
 	App string `protobuf:"bytes,2,opt,name=app,proto3" json:"app,omitempty"`
 	// Chat address ("chat" or "chat:thread"). A chat address without a thread also mutes every thread of the chat.
 	Chat string `protobuf:"bytes,3,opt,name=chat,proto3" json:"chat,omitempty"`
-	// Mute length; zero mutes until unmuted.
+	// Mute length. Zero mutes until unmuted.
 	Duration *durationpb.Duration `protobuf:"bytes,4,opt,name=duration,proto3" json:"duration,omitempty"`
 	// True to unmute instead.
 	Off           bool `protobuf:"varint,5,opt,name=off,proto3" json:"off,omitempty"`
@@ -679,7 +750,10 @@ type PauseRequest struct {
 	// Chat app name.
 	App string `protobuf:"bytes,2,opt,name=app,proto3" json:"app,omitempty"`
 	// True to pause reconnection attempts, false to resume them.
-	Paused        bool `protobuf:"varint,3,opt,name=paused,proto3" json:"paused,omitempty"`
+	Paused bool `protobuf:"varint,3,opt,name=paused,proto3" json:"paused,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,4,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -733,6 +807,13 @@ func (x *PauseRequest) GetPaused() bool {
 		return x.Paused
 	}
 	return false
+}
+
+func (x *PauseRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
 }
 
 type PauseResponse struct {
@@ -801,7 +882,7 @@ type App struct {
 	Section string `protobuf:"bytes,10,opt,name=section,proto3" json:"section,omitempty"`
 	// Required program that must be installed before connecting, if any.
 	Needs string `protobuf:"bytes,11,opt,name=needs,proto3" json:"needs,omitempty"`
-	// Optional settings toggle offered in the UI to resolve a connection issue.
+	// Optional setting whose change resolves a connection issue, for a client to offer.
 	Remedy *Remedy `protobuf:"bytes,12,opt,name=remedy,proto3" json:"remedy,omitempty"`
 	// True when reconnection attempts after a failure are paused (Pause), and the failed attempts since the last connection.
 	Paused   bool  `protobuf:"varint,13,opt,name=paused,proto3" json:"paused,omitempty"`
@@ -812,7 +893,18 @@ type App struct {
 	Attention bool                   `protobuf:"varint,16,opt,name=attention,proto3" json:"attention,omitempty"`
 	// Address the chat app's console must call for its webhooks, on the shared webhook listener under /p/<profile>/ or on the app's own
 	// listener. Empty for an app that receives no webhooks or is not connected.
-	Webhook       string `protobuf:"bytes,17,opt,name=webhook,proto3" json:"webhook,omitempty"`
+	Webhook string `protobuf:"bytes,17,opt,name=webhook,proto3" json:"webhook,omitempty"`
+	// True when the app needs the person: its last connection attempt failed, it is turned on but misses required settings, or a note
+	// asks the person to act. An app turned off never needs the person. List puts these apps first.
+	Waits bool `protobuf:"varint,18,opt,name=waits,proto3" json:"waits,omitempty"`
+	// Short status of the app, such as "Connected", "Connecting", "Action needed", "Not connected", "Not set up", "Running elsewhere",
+	// "Needs <program>", the state of its remedy, or "Off".
+	Standing string `protobuf:"bytes,19,opt,name=standing,proto3" json:"standing,omitempty"`
+	// What a person can do with the app in its state, in the order a client offers them.
+	Actions []AppAction `protobuf:"varint,20,rep,packed,name=actions,proto3,enum=icebath.gateway.v1.AppAction" json:"actions,omitempty"`
+	// Question to ask the person before Fix, saying what the fix does, with the consent text of the remedy's setting when it has one.
+	// Empty when the app has nothing to fix.
+	FixAsk        string `protobuf:"bytes,21,opt,name=fix_ask,json=fixAsk,proto3" json:"fix_ask,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -966,6 +1058,34 @@ func (x *App) GetWebhook() string {
 	return ""
 }
 
+func (x *App) GetWaits() bool {
+	if x != nil {
+		return x.Waits
+	}
+	return false
+}
+
+func (x *App) GetStanding() string {
+	if x != nil {
+		return x.Standing
+	}
+	return ""
+}
+
+func (x *App) GetActions() []AppAction {
+	if x != nil {
+		return x.Actions
+	}
+	return nil
+}
+
+func (x *App) GetFixAsk() string {
+	if x != nil {
+		return x.FixAsk
+	}
+	return ""
+}
+
 // Settings toggle offered to resolve a connection issue after user confirmation.
 type Remedy struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -1032,7 +1152,7 @@ func (x *Remedy) GetAsk() string {
 
 type ListRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Target profile name; defaults to the active profile if empty.
+	// Target profile name. Empty names the calling window's profile, then the active profile.
 	Profile       string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1076,8 +1196,14 @@ func (x *ListRequest) GetProfile() string {
 }
 
 type ListResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Apps          []*App                 `protobuf:"bytes,1,rep,name=apps,proto3" json:"apps,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Chat apps in the order a person reads them: the apps that need the person (App.waits), then the apps turned on, then the apps
+	// turned off, each group in the order the server registered them.
+	Apps []*App `protobuf:"bytes,1,rep,name=apps,proto3" json:"apps,omitempty"`
+	// Number of apps connected.
+	Connected int32 `protobuf:"varint,2,opt,name=connected,proto3" json:"connected,omitempty"`
+	// Number of apps not turned off.
+	Enabled       int32 `protobuf:"varint,3,opt,name=enabled,proto3" json:"enabled,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1119,11 +1245,28 @@ func (x *ListResponse) GetApps() []*App {
 	return nil
 }
 
+func (x *ListResponse) GetConnected() int32 {
+	if x != nil {
+		return x.Connected
+	}
+	return 0
+}
+
+func (x *ListResponse) GetEnabled() int32 {
+	if x != nil {
+		return x.Enabled
+	}
+	return 0
+}
+
 type ReconnectRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	// Chat app name.
-	App           string `protobuf:"bytes,2,opt,name=app,proto3" json:"app,omitempty"`
+	App string `protobuf:"bytes,2,opt,name=app,proto3" json:"app,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,3,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1168,6 +1311,13 @@ func (x *ReconnectRequest) GetProfile() string {
 func (x *ReconnectRequest) GetApp() string {
 	if x != nil {
 		return x.App
+	}
+	return ""
+}
+
+func (x *ReconnectRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
 	}
 	return ""
 }
@@ -1305,6 +1455,155 @@ func (*TurnResponse) Descriptor() ([]byte, []int) {
 	return file_icebath_gateway_v1_gateway_proto_rawDescGZIP(), []int{17}
 }
 
+// The chat app Fix repairs, and whether the user agreed to its fix_ask.
+type FixRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile name. Empty names the calling window's profile, then the active profile.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Chat app name.
+	App string `protobuf:"bytes,2,opt,name=app,proto3" json:"app,omitempty"`
+	// The person agreed to the app's fix_ask. Needed when the fix turns on a setting that asks for consent before it turns on.
+	Consented     bool `protobuf:"varint,3,opt,name=consented,proto3" json:"consented,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *FixRequest) Reset() {
+	*x = FixRequest{}
+	mi := &file_icebath_gateway_v1_gateway_proto_msgTypes[18]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *FixRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*FixRequest) ProtoMessage() {}
+
+func (x *FixRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_gateway_v1_gateway_proto_msgTypes[18]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use FixRequest.ProtoReflect.Descriptor instead.
+func (*FixRequest) Descriptor() ([]byte, []int) {
+	return file_icebath_gateway_v1_gateway_proto_rawDescGZIP(), []int{18}
+}
+
+func (x *FixRequest) GetProfile() string {
+	if x != nil {
+		return x.Profile
+	}
+	return ""
+}
+
+func (x *FixRequest) GetApp() string {
+	if x != nil {
+		return x.App
+	}
+	return ""
+}
+
+func (x *FixRequest) GetConsented() bool {
+	if x != nil {
+		return x.Consented
+	}
+	return false
+}
+
+// One message of a Fix stream.
+type FixResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Types that are valid to be assigned to Part:
+	//
+	//	*FixResponse_Progress
+	//	*FixResponse_Said
+	Part          isFixResponse_Part `protobuf_oneof:"part"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *FixResponse) Reset() {
+	*x = FixResponse{}
+	mi := &file_icebath_gateway_v1_gateway_proto_msgTypes[19]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *FixResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*FixResponse) ProtoMessage() {}
+
+func (x *FixResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_gateway_v1_gateway_proto_msgTypes[19]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use FixResponse.ProtoReflect.Descriptor instead.
+func (*FixResponse) Descriptor() ([]byte, []int) {
+	return file_icebath_gateway_v1_gateway_proto_rawDescGZIP(), []int{19}
+}
+
+func (x *FixResponse) GetPart() isFixResponse_Part {
+	if x != nil {
+		return x.Part
+	}
+	return nil
+}
+
+func (x *FixResponse) GetProgress() string {
+	if x != nil {
+		if x, ok := x.Part.(*FixResponse_Progress); ok {
+			return x.Progress
+		}
+	}
+	return ""
+}
+
+func (x *FixResponse) GetSaid() string {
+	if x != nil {
+		if x, ok := x.Part.(*FixResponse_Said); ok {
+			return x.Said
+		}
+	}
+	return ""
+}
+
+type isFixResponse_Part interface {
+	isFixResponse_Part()
+}
+
+type FixResponse_Progress struct {
+	// A progress line of the program install.
+	Progress string `protobuf:"bytes,1,opt,name=progress,proto3,oneof"`
+}
+
+type FixResponse_Said struct {
+	// What the fix did, sent last.
+	Said string `protobuf:"bytes,2,opt,name=said,proto3,oneof"`
+}
+
+func (*FixResponse_Progress) isFixResponse_Part() {}
+
+func (*FixResponse_Said) isFixResponse_Part() {}
+
 // Chat target within an app that can be referenced in settings.
 type Chat struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -1325,7 +1624,7 @@ type Chat struct {
 
 func (x *Chat) Reset() {
 	*x = Chat{}
-	mi := &file_icebath_gateway_v1_gateway_proto_msgTypes[18]
+	mi := &file_icebath_gateway_v1_gateway_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1337,7 +1636,7 @@ func (x *Chat) String() string {
 func (*Chat) ProtoMessage() {}
 
 func (x *Chat) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_gateway_v1_gateway_proto_msgTypes[18]
+	mi := &file_icebath_gateway_v1_gateway_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1350,7 +1649,7 @@ func (x *Chat) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Chat.ProtoReflect.Descriptor instead.
 func (*Chat) Descriptor() ([]byte, []int) {
-	return file_icebath_gateway_v1_gateway_proto_rawDescGZIP(), []int{18}
+	return file_icebath_gateway_v1_gateway_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *Chat) GetAddress() string {
@@ -1406,7 +1705,7 @@ type ChatsRequest struct {
 
 func (x *ChatsRequest) Reset() {
 	*x = ChatsRequest{}
-	mi := &file_icebath_gateway_v1_gateway_proto_msgTypes[19]
+	mi := &file_icebath_gateway_v1_gateway_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1418,7 +1717,7 @@ func (x *ChatsRequest) String() string {
 func (*ChatsRequest) ProtoMessage() {}
 
 func (x *ChatsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_gateway_v1_gateway_proto_msgTypes[19]
+	mi := &file_icebath_gateway_v1_gateway_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1431,7 +1730,7 @@ func (x *ChatsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ChatsRequest.ProtoReflect.Descriptor instead.
 func (*ChatsRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_gateway_v1_gateway_proto_rawDescGZIP(), []int{19}
+	return file_icebath_gateway_v1_gateway_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *ChatsRequest) GetProfile() string {
@@ -1457,7 +1756,7 @@ type ChatsResponse struct {
 
 func (x *ChatsResponse) Reset() {
 	*x = ChatsResponse{}
-	mi := &file_icebath_gateway_v1_gateway_proto_msgTypes[20]
+	mi := &file_icebath_gateway_v1_gateway_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1469,7 +1768,7 @@ func (x *ChatsResponse) String() string {
 func (*ChatsResponse) ProtoMessage() {}
 
 func (x *ChatsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_gateway_v1_gateway_proto_msgTypes[20]
+	mi := &file_icebath_gateway_v1_gateway_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1482,7 +1781,7 @@ func (x *ChatsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ChatsResponse.ProtoReflect.Descriptor instead.
 func (*ChatsResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_gateway_v1_gateway_proto_rawDescGZIP(), []int{20}
+	return file_icebath_gateway_v1_gateway_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *ChatsResponse) GetChats() []*Chat {
@@ -1496,11 +1795,13 @@ var File_icebath_gateway_v1_gateway_proto protoreflect.FileDescriptor
 
 const file_icebath_gateway_v1_gateway_proto_rawDesc = "" +
 	"\n" +
-	" icebath/gateway/v1/gateway.proto\x12\x12icebath.gateway.v1\x1a\x1egoogle/protobuf/duration.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"V\n" +
+	" icebath/gateway/v1/gateway.proto\x12\x12icebath.gateway.v1\x1a\x1egoogle/protobuf/duration.proto\x1a\x1fgoogle/protobuf/timestamp.proto\x1a icebath/options/v1/options.proto\"u\n" +
 	"\x0eHandoffRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x18\n" +
 	"\asession\x18\x02 \x01(\tR\asession\x12\x10\n" +
-	"\x03app\x18\x03 \x01(\tR\x03app\"\xa0\x01\n" +
+	"\x03app\x18\x03 \x01(\tR\x03app\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x04 \x01(\tR\trequestId\"\xa0\x01\n" +
 	"\x0fHandoffResponse\x12\x16\n" +
 	"\x06queued\x18\x01 \x01(\bR\x06queued\x12\x18\n" +
 	"\asession\x18\x02 \x01(\tR\asession\x12\x10\n" +
@@ -1531,13 +1832,15 @@ const file_icebath_gateway_v1_gateway_proto_rawDesc = "" +
 	"\fMuteResponse\x12\x14\n" +
 	"\x05muted\x18\x01 \x01(\bR\x05muted\x120\n" +
 	"\x05until\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\x05until\x12\x18\n" +
-	"\amessage\x18\x03 \x01(\tR\amessage\"R\n" +
+	"\amessage\x18\x03 \x01(\tR\amessage\"q\n" +
 	"\fPauseRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x10\n" +
 	"\x03app\x18\x02 \x01(\tR\x03app\x12\x16\n" +
-	"\x06paused\x18\x03 \x01(\bR\x06paused\")\n" +
+	"\x06paused\x18\x03 \x01(\bR\x06paused\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x04 \x01(\tR\trequestId\")\n" +
 	"\rPauseResponse\x12\x18\n" +
-	"\amessage\x18\x01 \x01(\tR\amessage\"\xa6\x04\n" +
+	"\amessage\x18\x01 \x01(\tR\amessage\"\xaa\x05\n" +
 	"\x03App\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x14\n" +
 	"\x05title\x18\x02 \x01(\tR\x05title\x12\x14\n" +
@@ -1556,24 +1859,41 @@ const file_icebath_gateway_v1_gateway_proto_rawDesc = "" +
 	"\battempts\x18\x0e \x01(\x05R\battempts\x124\n" +
 	"\afailing\x18\x0f \x01(\v2\x1a.google.protobuf.TimestampR\afailing\x12\x1c\n" +
 	"\tattention\x18\x10 \x01(\bR\tattention\x12\x18\n" +
-	"\awebhook\x18\x11 \x01(\tR\awebhook\"B\n" +
+	"\awebhook\x18\x11 \x01(\tR\awebhook\x12\x14\n" +
+	"\x05waits\x18\x12 \x01(\bR\x05waits\x12\x1a\n" +
+	"\bstanding\x18\x13 \x01(\tR\bstanding\x127\n" +
+	"\aactions\x18\x14 \x03(\x0e2\x1d.icebath.gateway.v1.AppActionR\aactions\x12\x17\n" +
+	"\afix_ask\x18\x15 \x01(\tR\x06fixAsk\"B\n" +
 	"\x06Remedy\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05state\x18\x02 \x01(\tR\x05state\x12\x10\n" +
 	"\x03ask\x18\x03 \x01(\tR\x03ask\"'\n" +
 	"\vListRequest\x12\x18\n" +
-	"\aprofile\x18\x01 \x01(\tR\aprofile\";\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\"s\n" +
 	"\fListResponse\x12+\n" +
-	"\x04apps\x18\x01 \x03(\v2\x17.icebath.gateway.v1.AppR\x04apps\">\n" +
+	"\x04apps\x18\x01 \x03(\v2\x17.icebath.gateway.v1.AppR\x04apps\x12\x1c\n" +
+	"\tconnected\x18\x02 \x01(\x05R\tconnected\x12\x18\n" +
+	"\aenabled\x18\x03 \x01(\x05R\aenabled\"]\n" +
 	"\x10ReconnectRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x10\n" +
-	"\x03app\x18\x02 \x01(\tR\x03app\"\x13\n" +
+	"\x03app\x18\x02 \x01(\tR\x03app\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x03 \x01(\tR\trequestId\"\x13\n" +
 	"\x11ReconnectResponse\"I\n" +
 	"\vTurnRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x10\n" +
 	"\x03app\x18\x02 \x01(\tR\x03app\x12\x0e\n" +
 	"\x02on\x18\x03 \x01(\bR\x02on\"\x0e\n" +
-	"\fTurnResponse\"\xb1\x01\n" +
+	"\fTurnResponse\"V\n" +
+	"\n" +
+	"FixRequest\x12\x18\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x10\n" +
+	"\x03app\x18\x02 \x01(\tR\x03app\x12\x1c\n" +
+	"\tconsented\x18\x03 \x01(\bR\tconsented\"I\n" +
+	"\vFixResponse\x12\x1c\n" +
+	"\bprogress\x18\x01 \x01(\tH\x00R\bprogress\x12\x14\n" +
+	"\x04said\x18\x02 \x01(\tH\x00R\x04saidB\x06\n" +
+	"\x04part\"\xb1\x01\n" +
 	"\x04Chat\x12\x18\n" +
 	"\aaddress\x18\x01 \x01(\tR\aaddress\x12\x14\n" +
 	"\x05title\x18\x02 \x01(\tR\x05title\x12\x12\n" +
@@ -1600,17 +1920,25 @@ const file_icebath_gateway_v1_gateway_proto_rawDesc = "" +
 	"\x10STATE_CONNECTING\x10\x03\x12\x13\n" +
 	"\x0fSTATE_CONNECTED\x10\x04\x12\x10\n" +
 	"\fSTATE_FAILED\x10\x05\x12\x13\n" +
-	"\x0fSTATE_ELSEWHERE\x10\x062\xfe\x05\n" +
-	"\x0eGatewayService\x12I\n" +
-	"\x04List\x12\x1f.icebath.gateway.v1.ListRequest\x1a .icebath.gateway.v1.ListResponse\x12X\n" +
-	"\tReconnect\x12$.icebath.gateway.v1.ReconnectRequest\x1a%.icebath.gateway.v1.ReconnectResponse\x12I\n" +
-	"\x04Turn\x12\x1f.icebath.gateway.v1.TurnRequest\x1a .icebath.gateway.v1.TurnResponse\x12L\n" +
-	"\x05Chats\x12 .icebath.gateway.v1.ChatsRequest\x1a!.icebath.gateway.v1.ChatsResponse\x12R\n" +
-	"\aHandoff\x12\".icebath.gateway.v1.HandoffRequest\x1a#.icebath.gateway.v1.HandoffResponse\x12a\n" +
-	"\fHandoffState\x12'.icebath.gateway.v1.HandoffStateRequest\x1a(.icebath.gateway.v1.HandoffStateResponse\x12^\n" +
-	"\vHandoffFail\x12&.icebath.gateway.v1.HandoffFailRequest\x1a'.icebath.gateway.v1.HandoffFailResponse\x12I\n" +
-	"\x04Mute\x12\x1f.icebath.gateway.v1.MuteRequest\x1a .icebath.gateway.v1.MuteResponse\x12L\n" +
-	"\x05Pause\x12 .icebath.gateway.v1.PauseRequest\x1a!.icebath.gateway.v1.PauseResponseB\xd6\x01\n" +
+	"\x0fSTATE_ELSEWHERE\x10\x06*\x86\x01\n" +
+	"\tAppAction\x12\x1a\n" +
+	"\x16APP_ACTION_UNSPECIFIED\x10\x00\x12\x16\n" +
+	"\x12APP_ACTION_TURN_ON\x10\x01\x12\x17\n" +
+	"\x13APP_ACTION_TURN_OFF\x10\x02\x12\x18\n" +
+	"\x14APP_ACTION_RECONNECT\x10\x03\x12\x12\n" +
+	"\x0eAPP_ACTION_FIX\x10\x042\xd8\a\n" +
+	"\x0eGatewayService\x12N\n" +
+	"\x04List\x12\x1f.icebath.gateway.v1.ListRequest\x1a .icebath.gateway.v1.ListResponse\"\x03\x90\x02\x01\x12Q\n" +
+	"\x05Watch\x12\x1f.icebath.gateway.v1.ListRequest\x1a .icebath.gateway.v1.ListResponse\"\x03\x90\x02\x010\x01\x12a\n" +
+	"\tReconnect\x12$.icebath.gateway.v1.ReconnectRequest\x1a%.icebath.gateway.v1.ReconnectResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12R\n" +
+	"\x04Turn\x12\x1f.icebath.gateway.v1.TurnRequest\x1a .icebath.gateway.v1.TurnResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12H\n" +
+	"\x03Fix\x12\x1e.icebath.gateway.v1.FixRequest\x1a\x1f.icebath.gateway.v1.FixResponse0\x01\x12U\n" +
+	"\x05Chats\x12 .icebath.gateway.v1.ChatsRequest\x1a!.icebath.gateway.v1.ChatsResponse\"\a\xa0\xbb\x18\x02\x90\x02\x01\x12W\n" +
+	"\aHandoff\x12\".icebath.gateway.v1.HandoffRequest\x1a#.icebath.gateway.v1.HandoffResponse\"\x03\x90\x02\x02\x12f\n" +
+	"\fHandoffState\x12'.icebath.gateway.v1.HandoffStateRequest\x1a(.icebath.gateway.v1.HandoffStateResponse\"\x03\x90\x02\x01\x12c\n" +
+	"\vHandoffFail\x12&.icebath.gateway.v1.HandoffFailRequest\x1a'.icebath.gateway.v1.HandoffFailResponse\"\x03\x90\x02\x02\x12N\n" +
+	"\x04Mute\x12\x1f.icebath.gateway.v1.MuteRequest\x1a .icebath.gateway.v1.MuteResponse\"\x03\x90\x02\x02\x12U\n" +
+	"\x05Pause\x12 .icebath.gateway.v1.PauseRequest\x1a!.icebath.gateway.v1.PauseResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02B\xd6\x01\n" +
 	"\x16com.icebath.gateway.v1B\fGatewayProtoP\x01ZDgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/gateway/v1;gatewayv1\xa2\x02\x03IGX\xaa\x02\x12Icebath.Gateway.V1\xca\x02\x12Icebath\\Gateway\\V1\xe2\x02\x1eIcebath\\Gateway\\V1\\GPBMetadata\xea\x02\x14Icebath::Gateway::V1b\x06proto3"
 
 var (
@@ -1625,71 +1953,79 @@ func file_icebath_gateway_v1_gateway_proto_rawDescGZIP() []byte {
 	return file_icebath_gateway_v1_gateway_proto_rawDescData
 }
 
-var file_icebath_gateway_v1_gateway_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
-var file_icebath_gateway_v1_gateway_proto_msgTypes = make([]protoimpl.MessageInfo, 21)
+var file_icebath_gateway_v1_gateway_proto_enumTypes = make([]protoimpl.EnumInfo, 3)
+var file_icebath_gateway_v1_gateway_proto_msgTypes = make([]protoimpl.MessageInfo, 23)
 var file_icebath_gateway_v1_gateway_proto_goTypes = []any{
 	(HandoffStatus)(0),            // 0: icebath.gateway.v1.HandoffStatus
 	(State)(0),                    // 1: icebath.gateway.v1.State
-	(*HandoffRequest)(nil),        // 2: icebath.gateway.v1.HandoffRequest
-	(*HandoffResponse)(nil),       // 3: icebath.gateway.v1.HandoffResponse
-	(*HandoffStateRequest)(nil),   // 4: icebath.gateway.v1.HandoffStateRequest
-	(*HandoffStateResponse)(nil),  // 5: icebath.gateway.v1.HandoffStateResponse
-	(*HandoffFailRequest)(nil),    // 6: icebath.gateway.v1.HandoffFailRequest
-	(*HandoffFailResponse)(nil),   // 7: icebath.gateway.v1.HandoffFailResponse
-	(*MuteRequest)(nil),           // 8: icebath.gateway.v1.MuteRequest
-	(*MuteResponse)(nil),          // 9: icebath.gateway.v1.MuteResponse
-	(*PauseRequest)(nil),          // 10: icebath.gateway.v1.PauseRequest
-	(*PauseResponse)(nil),         // 11: icebath.gateway.v1.PauseResponse
-	(*App)(nil),                   // 12: icebath.gateway.v1.App
-	(*Remedy)(nil),                // 13: icebath.gateway.v1.Remedy
-	(*ListRequest)(nil),           // 14: icebath.gateway.v1.ListRequest
-	(*ListResponse)(nil),          // 15: icebath.gateway.v1.ListResponse
-	(*ReconnectRequest)(nil),      // 16: icebath.gateway.v1.ReconnectRequest
-	(*ReconnectResponse)(nil),     // 17: icebath.gateway.v1.ReconnectResponse
-	(*TurnRequest)(nil),           // 18: icebath.gateway.v1.TurnRequest
-	(*TurnResponse)(nil),          // 19: icebath.gateway.v1.TurnResponse
-	(*Chat)(nil),                  // 20: icebath.gateway.v1.Chat
-	(*ChatsRequest)(nil),          // 21: icebath.gateway.v1.ChatsRequest
-	(*ChatsResponse)(nil),         // 22: icebath.gateway.v1.ChatsResponse
-	(*durationpb.Duration)(nil),   // 23: google.protobuf.Duration
-	(*timestamppb.Timestamp)(nil), // 24: google.protobuf.Timestamp
+	(AppAction)(0),                // 2: icebath.gateway.v1.AppAction
+	(*HandoffRequest)(nil),        // 3: icebath.gateway.v1.HandoffRequest
+	(*HandoffResponse)(nil),       // 4: icebath.gateway.v1.HandoffResponse
+	(*HandoffStateRequest)(nil),   // 5: icebath.gateway.v1.HandoffStateRequest
+	(*HandoffStateResponse)(nil),  // 6: icebath.gateway.v1.HandoffStateResponse
+	(*HandoffFailRequest)(nil),    // 7: icebath.gateway.v1.HandoffFailRequest
+	(*HandoffFailResponse)(nil),   // 8: icebath.gateway.v1.HandoffFailResponse
+	(*MuteRequest)(nil),           // 9: icebath.gateway.v1.MuteRequest
+	(*MuteResponse)(nil),          // 10: icebath.gateway.v1.MuteResponse
+	(*PauseRequest)(nil),          // 11: icebath.gateway.v1.PauseRequest
+	(*PauseResponse)(nil),         // 12: icebath.gateway.v1.PauseResponse
+	(*App)(nil),                   // 13: icebath.gateway.v1.App
+	(*Remedy)(nil),                // 14: icebath.gateway.v1.Remedy
+	(*ListRequest)(nil),           // 15: icebath.gateway.v1.ListRequest
+	(*ListResponse)(nil),          // 16: icebath.gateway.v1.ListResponse
+	(*ReconnectRequest)(nil),      // 17: icebath.gateway.v1.ReconnectRequest
+	(*ReconnectResponse)(nil),     // 18: icebath.gateway.v1.ReconnectResponse
+	(*TurnRequest)(nil),           // 19: icebath.gateway.v1.TurnRequest
+	(*TurnResponse)(nil),          // 20: icebath.gateway.v1.TurnResponse
+	(*FixRequest)(nil),            // 21: icebath.gateway.v1.FixRequest
+	(*FixResponse)(nil),           // 22: icebath.gateway.v1.FixResponse
+	(*Chat)(nil),                  // 23: icebath.gateway.v1.Chat
+	(*ChatsRequest)(nil),          // 24: icebath.gateway.v1.ChatsRequest
+	(*ChatsResponse)(nil),         // 25: icebath.gateway.v1.ChatsResponse
+	(*durationpb.Duration)(nil),   // 26: google.protobuf.Duration
+	(*timestamppb.Timestamp)(nil), // 27: google.protobuf.Timestamp
 }
 var file_icebath_gateway_v1_gateway_proto_depIdxs = []int32{
 	0,  // 0: icebath.gateway.v1.HandoffStateResponse.state:type_name -> icebath.gateway.v1.HandoffStatus
 	0,  // 1: icebath.gateway.v1.HandoffFailResponse.state:type_name -> icebath.gateway.v1.HandoffStatus
-	23, // 2: icebath.gateway.v1.MuteRequest.duration:type_name -> google.protobuf.Duration
-	24, // 3: icebath.gateway.v1.MuteResponse.until:type_name -> google.protobuf.Timestamp
+	26, // 2: icebath.gateway.v1.MuteRequest.duration:type_name -> google.protobuf.Duration
+	27, // 3: icebath.gateway.v1.MuteResponse.until:type_name -> google.protobuf.Timestamp
 	1,  // 4: icebath.gateway.v1.App.state:type_name -> icebath.gateway.v1.State
-	24, // 5: icebath.gateway.v1.App.since:type_name -> google.protobuf.Timestamp
-	24, // 6: icebath.gateway.v1.App.next:type_name -> google.protobuf.Timestamp
-	13, // 7: icebath.gateway.v1.App.remedy:type_name -> icebath.gateway.v1.Remedy
-	24, // 8: icebath.gateway.v1.App.failing:type_name -> google.protobuf.Timestamp
-	12, // 9: icebath.gateway.v1.ListResponse.apps:type_name -> icebath.gateway.v1.App
-	24, // 10: icebath.gateway.v1.Chat.muted_until:type_name -> google.protobuf.Timestamp
-	20, // 11: icebath.gateway.v1.ChatsResponse.chats:type_name -> icebath.gateway.v1.Chat
-	14, // 12: icebath.gateway.v1.GatewayService.List:input_type -> icebath.gateway.v1.ListRequest
-	16, // 13: icebath.gateway.v1.GatewayService.Reconnect:input_type -> icebath.gateway.v1.ReconnectRequest
-	18, // 14: icebath.gateway.v1.GatewayService.Turn:input_type -> icebath.gateway.v1.TurnRequest
-	21, // 15: icebath.gateway.v1.GatewayService.Chats:input_type -> icebath.gateway.v1.ChatsRequest
-	2,  // 16: icebath.gateway.v1.GatewayService.Handoff:input_type -> icebath.gateway.v1.HandoffRequest
-	4,  // 17: icebath.gateway.v1.GatewayService.HandoffState:input_type -> icebath.gateway.v1.HandoffStateRequest
-	6,  // 18: icebath.gateway.v1.GatewayService.HandoffFail:input_type -> icebath.gateway.v1.HandoffFailRequest
-	8,  // 19: icebath.gateway.v1.GatewayService.Mute:input_type -> icebath.gateway.v1.MuteRequest
-	10, // 20: icebath.gateway.v1.GatewayService.Pause:input_type -> icebath.gateway.v1.PauseRequest
-	15, // 21: icebath.gateway.v1.GatewayService.List:output_type -> icebath.gateway.v1.ListResponse
-	17, // 22: icebath.gateway.v1.GatewayService.Reconnect:output_type -> icebath.gateway.v1.ReconnectResponse
-	19, // 23: icebath.gateway.v1.GatewayService.Turn:output_type -> icebath.gateway.v1.TurnResponse
-	22, // 24: icebath.gateway.v1.GatewayService.Chats:output_type -> icebath.gateway.v1.ChatsResponse
-	3,  // 25: icebath.gateway.v1.GatewayService.Handoff:output_type -> icebath.gateway.v1.HandoffResponse
-	5,  // 26: icebath.gateway.v1.GatewayService.HandoffState:output_type -> icebath.gateway.v1.HandoffStateResponse
-	7,  // 27: icebath.gateway.v1.GatewayService.HandoffFail:output_type -> icebath.gateway.v1.HandoffFailResponse
-	9,  // 28: icebath.gateway.v1.GatewayService.Mute:output_type -> icebath.gateway.v1.MuteResponse
-	11, // 29: icebath.gateway.v1.GatewayService.Pause:output_type -> icebath.gateway.v1.PauseResponse
-	21, // [21:30] is the sub-list for method output_type
-	12, // [12:21] is the sub-list for method input_type
-	12, // [12:12] is the sub-list for extension type_name
-	12, // [12:12] is the sub-list for extension extendee
-	0,  // [0:12] is the sub-list for field type_name
+	27, // 5: icebath.gateway.v1.App.since:type_name -> google.protobuf.Timestamp
+	27, // 6: icebath.gateway.v1.App.next:type_name -> google.protobuf.Timestamp
+	14, // 7: icebath.gateway.v1.App.remedy:type_name -> icebath.gateway.v1.Remedy
+	27, // 8: icebath.gateway.v1.App.failing:type_name -> google.protobuf.Timestamp
+	2,  // 9: icebath.gateway.v1.App.actions:type_name -> icebath.gateway.v1.AppAction
+	13, // 10: icebath.gateway.v1.ListResponse.apps:type_name -> icebath.gateway.v1.App
+	27, // 11: icebath.gateway.v1.Chat.muted_until:type_name -> google.protobuf.Timestamp
+	23, // 12: icebath.gateway.v1.ChatsResponse.chats:type_name -> icebath.gateway.v1.Chat
+	15, // 13: icebath.gateway.v1.GatewayService.List:input_type -> icebath.gateway.v1.ListRequest
+	15, // 14: icebath.gateway.v1.GatewayService.Watch:input_type -> icebath.gateway.v1.ListRequest
+	17, // 15: icebath.gateway.v1.GatewayService.Reconnect:input_type -> icebath.gateway.v1.ReconnectRequest
+	19, // 16: icebath.gateway.v1.GatewayService.Turn:input_type -> icebath.gateway.v1.TurnRequest
+	21, // 17: icebath.gateway.v1.GatewayService.Fix:input_type -> icebath.gateway.v1.FixRequest
+	24, // 18: icebath.gateway.v1.GatewayService.Chats:input_type -> icebath.gateway.v1.ChatsRequest
+	3,  // 19: icebath.gateway.v1.GatewayService.Handoff:input_type -> icebath.gateway.v1.HandoffRequest
+	5,  // 20: icebath.gateway.v1.GatewayService.HandoffState:input_type -> icebath.gateway.v1.HandoffStateRequest
+	7,  // 21: icebath.gateway.v1.GatewayService.HandoffFail:input_type -> icebath.gateway.v1.HandoffFailRequest
+	9,  // 22: icebath.gateway.v1.GatewayService.Mute:input_type -> icebath.gateway.v1.MuteRequest
+	11, // 23: icebath.gateway.v1.GatewayService.Pause:input_type -> icebath.gateway.v1.PauseRequest
+	16, // 24: icebath.gateway.v1.GatewayService.List:output_type -> icebath.gateway.v1.ListResponse
+	16, // 25: icebath.gateway.v1.GatewayService.Watch:output_type -> icebath.gateway.v1.ListResponse
+	18, // 26: icebath.gateway.v1.GatewayService.Reconnect:output_type -> icebath.gateway.v1.ReconnectResponse
+	20, // 27: icebath.gateway.v1.GatewayService.Turn:output_type -> icebath.gateway.v1.TurnResponse
+	22, // 28: icebath.gateway.v1.GatewayService.Fix:output_type -> icebath.gateway.v1.FixResponse
+	25, // 29: icebath.gateway.v1.GatewayService.Chats:output_type -> icebath.gateway.v1.ChatsResponse
+	4,  // 30: icebath.gateway.v1.GatewayService.Handoff:output_type -> icebath.gateway.v1.HandoffResponse
+	6,  // 31: icebath.gateway.v1.GatewayService.HandoffState:output_type -> icebath.gateway.v1.HandoffStateResponse
+	8,  // 32: icebath.gateway.v1.GatewayService.HandoffFail:output_type -> icebath.gateway.v1.HandoffFailResponse
+	10, // 33: icebath.gateway.v1.GatewayService.Mute:output_type -> icebath.gateway.v1.MuteResponse
+	12, // 34: icebath.gateway.v1.GatewayService.Pause:output_type -> icebath.gateway.v1.PauseResponse
+	24, // [24:35] is the sub-list for method output_type
+	13, // [13:24] is the sub-list for method input_type
+	13, // [13:13] is the sub-list for extension type_name
+	13, // [13:13] is the sub-list for extension extendee
+	0,  // [0:13] is the sub-list for field type_name
 }
 
 func init() { file_icebath_gateway_v1_gateway_proto_init() }
@@ -1697,13 +2033,17 @@ func file_icebath_gateway_v1_gateway_proto_init() {
 	if File_icebath_gateway_v1_gateway_proto != nil {
 		return
 	}
+	file_icebath_gateway_v1_gateway_proto_msgTypes[19].OneofWrappers = []any{
+		(*FixResponse_Progress)(nil),
+		(*FixResponse_Said)(nil),
+	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_icebath_gateway_v1_gateway_proto_rawDesc), len(file_icebath_gateway_v1_gateway_proto_rawDesc)),
-			NumEnums:      2,
-			NumMessages:   21,
+			NumEnums:      3,
+			NumMessages:   23,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

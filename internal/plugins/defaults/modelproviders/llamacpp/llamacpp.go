@@ -27,8 +27,10 @@ func Register(registries *plugins.Registries) {
 	registerCredentials(registries.Credentials, e)
 	models.Register(registries.Models, e)
 	registerRunner(registries.Runner, registries.Config, e)
-	server.Register(registries.Server, registries.Config, e)
-	slash.Register(registries.Slash, e)
+	// LocalModelsService and /llamacpp run one verb layer, so a verb does and says the same through either.
+	verbs := server.NewVerbs(e)
+	server.Register(registries.Server, registries.Config, e, verbs)
+	slash.Register(registries.Slash, e, verbs)
 	doctor.Register(registries.Doctor, e)
 	status.Register(registries.Status, e)
 	security.Register(registries.Security, e)

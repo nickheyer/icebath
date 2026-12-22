@@ -1,10 +1,6 @@
 package config
 
-import (
-	"time"
-
-	"github.com/nickheyer/icebath/v2/pkg/display"
-)
+import "time"
 
 const (
 	Key                 = "agent"
@@ -14,11 +10,6 @@ const (
 	MaxTurns            = Key + ".max_turns"
 	APIMaxRetries       = Key + ".api_max_retries"
 	ContextFileMaxChars = Key + ".prompt.context_file_max_chars"
-	Thinking            = Key + ".thinking"
-	ThinkingHidden      = display.FoldHidden
-	ThinkingFolded      = display.FoldFolded
-	ThinkingOpen        = display.FoldOpen
-	Splash              = Key + ".splash"
 	ClarifyTimeout      = Key + ".clarify_timeout"
 	ImageInput          = Key + ".image_input_mode"
 	ReplayImages        = Key + ".replay_recent_images"
@@ -26,12 +17,10 @@ const (
 	AttachStorage   = Key + ".attachment_storage"
 	AttachProfile   = "profile"
 	AttachWorkspace = "workspace"
-	// FailedEdits appends unresolved file edit failures to the final CLI reply.
+	// FailedEdits appends unresolved file edit failures to the final reply.
 	FailedEdits = Key + ".file_mutation_verifier"
 	// ExplainEndings explains why a reply ended without an answer (e.g., safety filter).
 	ExplainEndings = Key + ".explain_endings"
-	// TurnSummary appends a summary line (actions, duration, tokens, cost) after each reply in the terminal app.
-	TurnSummary = Key + ".turn_summary"
 	// ReasoningOverrides maps model IDs to per-model reasoning effort overrides over ReasoningEffort.
 	ReasoningOverrides = Key + ".reasoning_overrides"
 	// Fallbacks lists fallback provider:model targets tried in order when the primary model fails.
@@ -42,10 +31,10 @@ const (
 	RecoveryTries      = Key + ".auto_recovery_cycles"
 	RecoveryWait       = Key + ".auto_recovery_wait"
 	RecoveryUnattended = Key + ".auto_recovery_unattended_wait"
-	// Input handling while the agent is busy; BusyChatMode defaults to BusyInputMode when blank.
+	// Input handling while the agent is busy. BusyChatMode defaults to BusyInputMode when blank.
 	BusyInputMode = Key + ".busy_input_mode"
 	BusyChatMode  = Key + ".busy_chat_mode"
-	// OrphanEndGrace is how long a terminal session whose last window vanished without closing it waits for one before it is ended.
+	// OrphanEndGrace is how long a session whose last window vanished without closing it waits for one before it is ended.
 	OrphanEndGrace = Key + ".orphan_end_grace"
 	// ServiceTier selects the speed tier (normal, fast, ultrafast, auto, or cold).
 	ServiceTier = Key + ".service_tier"
@@ -61,7 +50,7 @@ const (
 	DumpRequests = Key + ".debug.dump_requests"
 	// HealEscalation is the 10-minute blank-message repair threshold before warning once (0 disables).
 	HealEscalation = Key + ".sanitizer_heal_escalation_threshold"
-	// ShowCommentary displays inter-step model notes in the transcript instead of keeping them in reasoning.
+	// ShowCommentary keeps inter-step model notes in the transcript as commentary instead of in reasoning.
 	ShowCommentary = Key + ".show_commentary"
 	// QuietWarnings suppresses background warnings and their resulting replies from session windows.
 	QuietWarnings = Key + ".suppress_warning_notifications"
@@ -143,7 +132,7 @@ const (
 	MixtureDefault = Mixtures + ".default_preset"
 	// MixtureActive selects the preset used for every reply, or "" for the session model.
 	MixtureActive = Mixtures + ".active_preset"
-	// MixturePrivacy controls redaction of private details in mixture display and prompts.
+	// MixturePrivacy controls redaction of private details in the advice a session shows and saves, and in the acting model's prompt.
 	MixturePrivacy = Mixtures + ".privacy_filter"
 	// Mixture trace persistence settings.
 	MixtureTraces   = Mixtures + ".save_traces"
@@ -228,7 +217,7 @@ const (
 	CodingOff   = "off"
 )
 
-// Guidance mode values; automatic enables guidance when history suggests intent-only replies.
+// Guidance mode values. Automatic enables guidance when history suggests intent-only replies.
 const (
 	GuidanceAuto   = "auto"
 	GuidanceAlways = "always"
@@ -240,30 +229,4 @@ const (
 	BusyQueue     = "queue"
 	BusySteer     = "steer"
 	BusyInterrupt = "interrupt"
-)
-
-// Global display settings shared across all profiles.
-const (
-	DisplayKey   = "agent_display"
-	Timestamps   = DisplayKey + ".timestamps"
-	Density      = DisplayKey + ".density"
-	Detail       = DisplayKey + ".detail"
-	ToolProgress = DisplayKey + ".tool_progress"
-	FocusView    = DisplayKey + ".focus_view"
-	FocusSaved   = DisplayKey + ".focus_saved_tool_progress"
-	StatusBar    = DisplayKey + ".status_bar"
-	StatusFields = DisplayKey + ".status_fields"
-	Battery      = DisplayKey + ".battery"
-	// Transcript folding, full-reasoning display, and timestamp formatting keys.
-	Folds         = DisplayKey + ".folds"
-	Sections      = DisplayKey + ".sections"
-	ReasoningFull = DisplayKey + ".reasoning_full"
-	TimeFormat    = DisplayKey + ".time_format"
-)
-
-// Foldable transcript section names used by Sections.
-const (
-	PartTools     = "tools"
-	PartSubagents = "subagents"
-	PartActivity  = "activity"
 )

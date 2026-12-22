@@ -60,7 +60,7 @@ func (s servers) Catalog(cfg *config.Config) []mcp.Entry {
 			if owner, taken := owners[name]; taken {
 				out = append(out, mcp.Entry{Name: name, Description: "From " + e.Title() + " extension", Extension: e.Name,
 					Problem: fmt.Sprintf("Extension %s already brings an MCP server named %s, so the one from extension %s is left out. "+
-						"Remove one of the two extensions in /extensions.", owner, name, e.Name)})
+						"Remove one of the two extensions with /extensions remove <extension>.", owner, name, e.Name)})
 				continue
 			}
 			owners[name] = e.Name
@@ -158,7 +158,8 @@ func workFolder(name, cwd string, e *extensions.Extension, data string) (string,
 	placed = filepath.Clean(placed)
 	if !fsx.Inside(placed, e.Dir) && !fsx.Inside(placed, data) {
 		return "", fmt.Sprintf("MCP server %s of extension %s names the working folder %s, which is outside the extension folder and its "+
-			"data folder, so it does not start. Update or remove the extension in /extensions.", name, e.Name, cwd)
+			"data folder, so it does not start. Update the extension with /extensions update %[2]s, or remove it with "+
+			"/extensions remove %[2]s.", name, e.Name, cwd)
 	}
 	return placed, ""
 }

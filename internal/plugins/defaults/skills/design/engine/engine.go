@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/nickheyer/icebath/v2/internal/packages"
+	designconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/skills/design/config"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
 	"github.com/nickheyer/icebath/v2/pkg/proc"
@@ -417,7 +418,8 @@ func (r *Resolver) Install(ctx context.Context) (Engine, error) {
 	if version == "" || system == "unknown" || arch == "unknown" {
 		return Engine{}, &Error{Lines: []string{
 			"Impeccable does not provide a prebuilt engine for this platform.",
-			"Configure a custom executable under Engine executable in Design skills settings, or set IMPECCABLE_BIN. Docs: https://impeccable.style"}}
+			"Set " + designconfig.ImpeccableEngine + " to an Impeccable executable you built, or set IMPECCABLE_BIN. " +
+				"Docs: https://impeccable.style"}}
 	}
 	own, x64 := r.digests()
 	if own == "" && x64 == "" {

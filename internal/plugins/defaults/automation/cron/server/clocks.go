@@ -126,6 +126,8 @@ func (s *Scheduler) drive(ctx context.Context, cfg *config.Config, clock runner.
 		<-prev.done
 	}
 	arm(cfg, clock.Name)
+	// A clock that starts again ends the problem the job list reports for it.
+	s.raise(cfg)
 	go func() {
 		defer close(d.done)
 		failure := s.decide(run, cfg, clock, d)
@@ -134,8 +136,10 @@ func (s *Scheduler) drive(ctx context.Context, cfg *config.Config, clock runner.
 		}
 		s.mu.Lock()
 		d.failure, d.ended = cmp.Or(failure, "stopped unexpectedly"), time.Now()
+		said := d.failure
 		s.mu.Unlock()
-		log.Warn().Str("profile", profile).Str("scheduler", clock.Name).Msg("External job scheduler stopped: " + d.failure)
+		log.Warn().Str("profile", profile).Str("scheduler", clock.Name).Msg("External job scheduler stopped: " + said)
+		s.raise(cfg)
 	}()
 }
 
@@ -241,7 +245,7 @@ func (s *Scheduler) unclaim(cfg *config.Config, id, by string) {
 	if by == "" {
 		return
 	}
-	// The job may have been deleted concurrently; log and ignore update errors.
+	// The job may have been deleted concurrently, so update errors are logged and ignored.
 	if _, err := storeOf(cfg).Update(context.Background(), id, func(job *Job) error {
 		if job.Claim != nil && job.Claim.By == by {
 			job.Claim = nil
@@ -291,7 +295,7 @@ func (f *fires) Claim(ctx context.Context, id string, force, manual bool) (*runn
 		}
 		at, ok := clocks.Fire(job.NextRunAt, job.Fired, now, force, manual)
 		if !ok {
-			// Occurrence already fired; advance recurring schedule past it.
+			// Occurrence already fired, so the recurring schedule advances past it.
 			if !job.NextRunAt.IsZero() && job.Fired.Equal(job.NextRunAt) && job.Schedule.Recurring() {
 				f.scheduler.advance(job, now, loc)
 			}
@@ -352,7 +356,7 @@ func (s *Scheduler) register(ctx context.Context, cfg *config.Config, job *Job) 
 	if err := clock.Register(ctx, cfg, public(job)); err != nil {
 		log.Warn().Str("profile", cfg.Profile()).Str("scheduler", clock.Name).Str("job", job.ID).Err(err).
 			Msg("Failed to register saved job with external scheduler")
-		return fmt.Errorf("Saved job %s, but scheduler %s could not register it yet: %s The job is saved; do not recreate it. "+
+		return fmt.Errorf("Saved job %s, but scheduler %s could not register it yet: %s The job is saved, so do not recreate it. "+
 			"Pause and resume it, or edit it, to retry registration.", job.Title(), cmp.Or(clock.Title, clock.Name), strs.Lower(strs.Full(err.Error())))
 	}
 	return nil
@@ -448,10 +452,10 @@ func (s *Scheduler) disarm(cfg *config.Config) {
 		}()
 		if err := changed(ctx, cfg, []runner.Job{}); err != nil {
 			log.Warn().Str("profile", cfg.Profile()).Str("scheduler", was.Clock).Err(err).
-				Msg("Failed to remove external scheduler triggers; the built-in scheduler fires the jobs and the removal is retried")
+				Msg("Failed to remove external scheduler triggers, so the built-in scheduler fires the jobs and the removal is retried")
 			return
 		}
 		os.Remove(store.armedPath())
-		log.Info().Str("profile", cfg.Profile()).Str("scheduler", was.Clock).Msg("Removed external scheduler triggers; the built-in scheduler fires the jobs")
+		log.Info().Str("profile", cfg.Profile()).Str("scheduler", was.Clock).Msg("Removed external scheduler triggers, and the built-in scheduler fires the jobs")
 	})
 }

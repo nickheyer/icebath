@@ -4,11 +4,13 @@ import (
 	"maps"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/config/credential"
 	"github.com/nickheyer/icebath/v2/internal/hooks"
+	serverconfig "github.com/nickheyer/icebath/v2/internal/server/config"
 	terminalconfig "github.com/nickheyer/icebath/v2/internal/terminal/config"
 )
 
@@ -166,6 +168,52 @@ func TestWhatNoCommandGetsIsWhatItsOwnerDeclares(t *testing.T) {
 	for _, name := range []string{"AUXILIARY_SAMPLE_API_KEY", moved} {
 		if value, ok := forced[name]; ok {
 			t.Errorf("forced internal secret %s=%q unexpectedly included", name, value)
+		}
+	}
+}
+
+// TestTheServerPasswordReachesNoChild verifies that the password ICEBATH_SERVER_TOKEN gives the server never reaches a child process:
+// not a command for the agent or for the user, even when a passthrough lists the variable or a backend forces it, not a remote sandbox,
+// and not a program the server runs for itself.
+func TestTheServerPasswordReachesNoChild(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv(config.ManagedDirEnv, filepath.Join(dir, "managed"))
+	t.Setenv(config.ManagedSystemEnv, "")
+	const password = "chosen-password-0123456789"
+	t.Setenv(serverconfig.TokenVariable, password)
+	cfg := config.New(dir)
+	host := New(cfg, nil)
+	t.Cleanup(func() {
+		host.Close()
+		cfg.Close()
+	})
+	if err := cfg.Load(); err != nil {
+		t.Fatal(err)
+	}
+	if err := cfg.Use("default"); err != nil {
+		t.Fatal(err)
+	}
+	passing := cfg.With(&config.Layer{Values: map[string]any{terminalconfig.EnvPassthrough: []string{serverconfig.TokenVariable}}})
+	sandboxed, _ := host.Forward(passing, nil, serverconfig.TokenVariable)
+	for where, env := range map[string]map[string]string{
+		"ChildEnv":                     host.ChildEnv(passing, nil),
+		"PersonEnv":                    host.PersonEnv(passing, nil),
+		"ChildEnv with a forced value": host.ChildEnv(cfg, map[string]string{forcePrefix + serverconfig.TokenVariable: password}),
+		"Forwarded":                    host.Forwarded(passing, serverconfig.TokenVariable),
+		"Forward":                      sandboxed,
+	} {
+		for name, value := range env {
+			if strings.EqualFold(name, serverconfig.TokenVariable) || value == password {
+				t.Errorf("%s has %s=%q", where, name, value)
+			}
+		}
+	}
+	if passed := host.Passthrough(passing); passed[serverconfig.TokenVariable] {
+		t.Errorf("Passthrough() lets %s through", serverconfig.TokenVariable)
+	}
+	for _, entry := range ownEnviron() {
+		if name, value, _ := strings.Cut(entry, "="); strings.EqualFold(name, serverconfig.TokenVariable) || value == password {
+			t.Errorf("ownEnviron has %s", name)
 		}
 	}
 }

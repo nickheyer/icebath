@@ -7,6 +7,7 @@
 package cronv1
 
 import (
+	_ "github.com/nickheyer/icebath/v2/pkg/gen/icebath/options/v1"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	timestamppb "google.golang.org/protobuf/types/known/timestamppb"
@@ -22,33 +23,48 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
+// A scheduled job as it is stored, with its state, its last run, and what a client may do with it.
 type Job struct {
-	state    protoimpl.MessageState `protogen:"open.v1"`
-	Id       string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	Name     string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
-	Title    string                 `protobuf:"bytes,3,opt,name=title,proto3" json:"title,omitempty"`
-	Prompt   string                 `protobuf:"bytes,4,opt,name=prompt,proto3" json:"prompt,omitempty"`
-	Schedule string                 `protobuf:"bytes,5,opt,name=schedule,proto3" json:"schedule,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Stable job ID.
+	Id string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	// Name given to the job, empty when it has none.
+	Name string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	// Display name: the name, else the first line of the prompt, the first skill, or the ID.
+	Title string `protobuf:"bytes,3,opt,name=title,proto3" json:"title,omitempty"`
+	// Prompt each run sends to the agent.
+	Prompt string `protobuf:"bytes,4,opt,name=prompt,proto3" json:"prompt,omitempty"`
+	// Schedule as it was written, such as "every 2h" or "0 9 * * 1-5".
+	Schedule string `protobuf:"bytes,5,opt,name=schedule,proto3" json:"schedule,omitempty"`
 	// Job lifecycle state: "scheduled", "paused", or "completed".
 	State string `protobuf:"bytes,6,opt,name=state,proto3" json:"state,omitempty"`
-	// Next scheduled execution time; unset if none.
+	// Next scheduled execution time, unset if none.
 	NextRun *timestamppb.Timestamp `protobuf:"bytes,7,opt,name=next_run,json=nextRun,proto3" json:"next_run,omitempty"`
+	// When the last run started, unset before the first run.
 	LastRun *timestamppb.Timestamp `protobuf:"bytes,8,opt,name=last_run,json=lastRun,proto3" json:"last_run,omitempty"`
 	// Last execution outcome: "ok", "error", "silent", "no_change", "stopped", or "busy".
-	LastStatus        string `protobuf:"bytes,9,opt,name=last_status,json=lastStatus,proto3" json:"last_status,omitempty"`
-	LastError         string `protobuf:"bytes,10,opt,name=last_error,json=lastError,proto3" json:"last_error,omitempty"`
+	LastStatus string `protobuf:"bytes,9,opt,name=last_status,json=lastStatus,proto3" json:"last_status,omitempty"`
+	// Why the last run failed, empty when it did not.
+	LastError string `protobuf:"bytes,10,opt,name=last_error,json=lastError,proto3" json:"last_error,omitempty"`
+	// Why the last result was not delivered, empty when it was.
 	LastDeliveryError string `protobuf:"bytes,11,opt,name=last_delivery_error,json=lastDeliveryError,proto3" json:"last_delivery_error,omitempty"`
-	Deliver           string `protobuf:"bytes,12,opt,name=deliver,proto3" json:"deliver,omitempty"`
-	FailureDeliver    string `protobuf:"bytes,13,opt,name=failure_deliver,json=failureDeliver,proto3" json:"failure_deliver,omitempty"`
+	// Comma-separated delivery addresses of the job's results, as RunnerService.Check reads them.
+	Deliver string `protobuf:"bytes,12,opt,name=deliver,proto3" json:"deliver,omitempty"`
+	// Comma-separated delivery addresses of the job's failure notices. Empty sends them where deliver sends results.
+	FailureDeliver string `protobuf:"bytes,13,opt,name=failure_deliver,json=failureDeliver,proto3" json:"failure_deliver,omitempty"`
 	// Human-readable repeat description.
-	Repeat   string   `protobuf:"bytes,14,opt,name=repeat,proto3" json:"repeat,omitempty"`
-	Skills   []string `protobuf:"bytes,15,rep,name=skills,proto3" json:"skills,omitempty"`
-	Model    string   `protobuf:"bytes,16,opt,name=model,proto3" json:"model,omitempty"`
-	Provider string   `protobuf:"bytes,17,opt,name=provider,proto3" json:"provider,omitempty"`
-	Script   string   `protobuf:"bytes,18,opt,name=script,proto3" json:"script,omitempty"`
+	Repeat string `protobuf:"bytes,14,opt,name=repeat,proto3" json:"repeat,omitempty"`
+	// Skills each run loads, in order.
+	Skills []string `protobuf:"bytes,15,rep,name=skills,proto3" json:"skills,omitempty"`
+	// Model and provider the job is pinned to, both empty while it follows the jobs model.
+	Model    string `protobuf:"bytes,16,opt,name=model,proto3" json:"model,omitempty"`
+	Provider string `protobuf:"bytes,17,opt,name=provider,proto3" json:"provider,omitempty"`
+	// Script in the profile's scripts folder that runs before each run, or alone when no_agent is set.
+	Script string `protobuf:"bytes,18,opt,name=script,proto3" json:"script,omitempty"`
 	// Explicit interpreter binary when not inferred from the script extension.
 	Interpreter string `protobuf:"bytes,19,opt,name=interpreter,proto3" json:"interpreter,omitempty"`
-	NoAgent     bool   `protobuf:"varint,20,opt,name=no_agent,json=noAgent,proto3" json:"no_agent,omitempty"`
+	// True when the job delivers its script's output without running the agent.
+	NoAgent bool `protobuf:"varint,20,opt,name=no_agent,json=noAgent,proto3" json:"no_agent,omitempty"`
 	// URL or script monitored for output changes that trigger the agent.
 	Monitor string `protobuf:"bytes,21,opt,name=monitor,proto3" json:"monitor,omitempty"`
 	// Job IDs providing their latest outputs as context to each run.
@@ -56,47 +72,56 @@ type Job struct {
 	// True if each run receives the job's own previous output.
 	Continuity bool `protobuf:"varint,23,opt,name=continuity,proto3" json:"continuity,omitempty"`
 	// Allowed toolsets when restricted is true.
-	Toolsets   []string `protobuf:"bytes,24,rep,name=toolsets,proto3" json:"toolsets,omitempty"`
-	Restricted bool     `protobuf:"varint,25,opt,name=restricted,proto3" json:"restricted,omitempty"`
-	Workdir    string   `protobuf:"bytes,26,opt,name=workdir,proto3" json:"workdir,omitempty"`
-	Timezone   string   `protobuf:"bytes,27,opt,name=timezone,proto3" json:"timezone,omitempty"`
+	Toolsets []string `protobuf:"bytes,24,rep,name=toolsets,proto3" json:"toolsets,omitempty"`
+	// True when runs may use only the toolsets listed in toolsets, none when it is empty.
+	Restricted bool `protobuf:"varint,25,opt,name=restricted,proto3" json:"restricted,omitempty"`
+	// Folder runs start in, the profile's when empty.
+	Workdir string `protobuf:"bytes,26,opt,name=workdir,proto3" json:"workdir,omitempty"`
+	// IANA time zone the schedule is read in, the profile's when empty.
+	Timezone string `protobuf:"bytes,27,opt,name=timezone,proto3" json:"timezone,omitempty"`
 	// True if currently executing on this or another icebath instance.
-	Running       bool   `protobuf:"varint,28,opt,name=running,proto3" json:"running,omitempty"`
-	FailureStreak int32  `protobuf:"varint,29,opt,name=failure_streak,json=failureStreak,proto3" json:"failure_streak,omitempty"`
-	PausedReason  string `protobuf:"bytes,30,opt,name=paused_reason,json=pausedReason,proto3" json:"paused_reason,omitempty"`
-	Effort        string `protobuf:"bytes,31,opt,name=effort,proto3" json:"effort,omitempty"`
-	// Maximum total runs; zero for unlimited.
-	RepeatTimes int32                  `protobuf:"varint,32,opt,name=repeat_times,json=repeatTimes,proto3" json:"repeat_times,omitempty"`
-	Created     *timestamppb.Timestamp `protobuf:"bytes,33,opt,name=created,proto3" json:"created,omitempty"`
-	// Allowed late-start window in seconds; zero uses the profile or schedule default.
+	Running bool `protobuf:"varint,28,opt,name=running,proto3" json:"running,omitempty"`
+	// Runs that failed in a row since the last one that did not.
+	FailureStreak int32 `protobuf:"varint,29,opt,name=failure_streak,json=failureStreak,proto3" json:"failure_streak,omitempty"`
+	// Why the job is paused, empty when it is not.
+	PausedReason string `protobuf:"bytes,30,opt,name=paused_reason,json=pausedReason,proto3" json:"paused_reason,omitempty"`
+	// Reasoning effort each run asks the model for, the default when empty.
+	Effort string `protobuf:"bytes,31,opt,name=effort,proto3" json:"effort,omitempty"`
+	// Maximum total runs, zero for unlimited.
+	RepeatTimes int32 `protobuf:"varint,32,opt,name=repeat_times,json=repeatTimes,proto3" json:"repeat_times,omitempty"`
+	// When the job was created.
+	Created *timestamppb.Timestamp `protobuf:"bytes,33,opt,name=created,proto3" json:"created,omitempty"`
+	// Allowed late-start window in seconds, zero for the profile or schedule default.
 	Grace int64 `protobuf:"varint,34,opt,name=grace,proto3" json:"grace,omitempty"`
-	// Misfire policy while icebath was offline ("run" or "skip"); empty uses the profile default.
+	// Misfire policy while icebath was offline ("run" or "skip"), the profile default when empty.
 	CatchUp string `protobuf:"bytes,35,opt,name=catch_up,json=catchUp,proto3" json:"catch_up,omitempty"`
 	// True if all runs share a single persistent, interactive session.
 	Attach bool `protobuf:"varint,36,opt,name=attach,proto3" json:"attach,omitempty"`
 	// Shared session ID once created.
 	Session string `protobuf:"bytes,37,opt,name=session,proto3" json:"session,omitempty"`
-	// Maximum execution duration in seconds; zero for no limit.
+	// Maximum execution duration in seconds, zero for no limit.
 	Limit int64 `protobuf:"varint,38,opt,name=limit,proto3" json:"limit,omitempty"`
 	// Short summary of the last run outcome.
 	LastSaid string `protobuf:"bytes,39,opt,name=last_said,json=lastSaid,proto3" json:"last_said,omitempty"`
 	// Most recent open incident, if any.
 	Incident *Incident `protobuf:"bytes,40,opt,name=incident,proto3" json:"incident,omitempty"`
-	// Scheduled retry time, 1-based attempt number, and total retry steps after model unavailability; unset if no retry is pending.
+	// Scheduled retry time, 1-based attempt number, and total retry steps after model unavailability, unset if no retry is pending.
 	RetryAt      *timestamppb.Timestamp `protobuf:"bytes,41,opt,name=retry_at,json=retryAt,proto3" json:"retry_at,omitempty"`
 	RetryAttempt int32                  `protobuf:"varint,42,opt,name=retry_attempt,json=retryAttempt,proto3" json:"retry_attempt,omitempty"`
 	Retries      int32                  `protobuf:"varint,43,opt,name=retries,proto3" json:"retries,omitempty"`
-	// Provider rate-limit or quota hold expiration and provider name; unset if not blocked.
+	// Provider rate-limit or quota hold expiration and provider name, unset if not blocked.
 	HeldUntil *timestamppb.Timestamp `protobuf:"bytes,44,opt,name=held_until,json=heldUntil,proto3" json:"held_until,omitempty"`
 	HeldBy    string                 `protobuf:"bytes,45,opt,name=held_by,json=heldBy,proto3" json:"held_by,omitempty"`
-	// Human-readable schedule description and up to three upcoming run times.
+	// Human-readable schedule description and up to three upcoming run times: from the next run of a scheduled job, as its schedule would
+	// run from now for a paused job other than an interval job, and none for a completed job or a paused interval job. No more times are
+	// listed than runs its repeat limit leaves.
 	Meaning  string                   `protobuf:"bytes,46,opt,name=meaning,proto3" json:"meaning,omitempty"`
 	NextRuns []*timestamppb.Timestamp `protobuf:"bytes,47,rep,name=next_runs,json=nextRuns,proto3" json:"next_runs,omitempty"`
 	// True if the job pins its own model or provider instead of tracking the main model.
 	Pinned bool `protobuf:"varint,48,opt,name=pinned,proto3" json:"pinned,omitempty"`
-	// Automatic resume timestamp for temporary pauses; unset for indefinite pauses.
+	// Automatic resume timestamp for temporary pauses, unset for indefinite pauses.
 	ResumeAt *timestamppb.Timestamp `protobuf:"bytes,49,opt,name=resume_at,json=resumeAt,proto3" json:"resume_at,omitempty"`
-	// Provider execution speed tier ("normal", "slow", "fast", or "ultrafast"); empty uses the jobs default.
+	// Provider execution speed tier ("normal", "slow", "fast", or "ultrafast"), the jobs default when empty.
 	Speed string `protobuf:"bytes,50,opt,name=speed,proto3" json:"speed,omitempty"`
 	// Additional directories writable by job runs without prompting, beyond the session directory.
 	Writable []string `protobuf:"bytes,51,rep,name=writable,proto3" json:"writable,omitempty"`
@@ -105,17 +130,35 @@ type Job struct {
 	// Why the last due run was held without running, such as icebath stopping as it came due, and when.
 	LastFireError   string                 `protobuf:"bytes,53,opt,name=last_fire_error,json=lastFireError,proto3" json:"last_fire_error,omitempty"`
 	LastFireErrorAt *timestamppb.Timestamp `protobuf:"bytes,54,opt,name=last_fire_error_at,json=lastFireErrorAt,proto3" json:"last_fire_error_at,omitempty"`
-	// Scoring stage applied to the job script's output; unset when the script output is used as is.
+	// Scoring stage applied to the job script's output, unset when the script output is used as is.
 	Triage *Triage `protobuf:"bytes,55,opt,name=triage,proto3" json:"triage,omitempty"`
-	// When a run-now was asked for while the job was already running; it starts once that run ends. Unset when none is waiting.
+	// When a run-now was asked for while the job was already running. It starts once that run ends. Unset when none is waiting.
 	Queued *timestamppb.Timestamp `protobuf:"bytes,56,opt,name=queued,proto3" json:"queued,omitempty"`
-	// Why the pending retry was scheduled: "model_unreachable" or "storage_busy"; empty when no retry is pending.
+	// Why the pending retry was scheduled: "model_unreachable" or "storage_busy", empty when no retry is pending.
 	RetryCause string `protobuf:"bytes,57,opt,name=retry_cause,json=retryCause,proto3" json:"retry_cause,omitempty"`
 	// Whether a chat that receives the result also gets it in its conversation so a reply continues from it: "on", "off", or empty to
 	// follow the chat's settings.
-	Mirror        string `protobuf:"bytes,58,opt,name=mirror,proto3" json:"mirror,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Mirror string `protobuf:"bytes,58,opt,name=mirror,proto3" json:"mirror,omitempty"`
+	// Schedule kind: "once" for a single run at a time, "interval" for a run every fixed length of time measured from each run, or
+	// "cron" for a cron expression or a days-and-times schedule.
+	Kind string `protobuf:"bytes,59,opt,name=kind,proto3" json:"kind,omitempty"`
+	// Actions the job offers in its current state, in the order a person looks for them, each answered by the RPC named here:
+	// "edit" (Save with the job's id), "run" (Run, with optional context), "cancel" while a run is in progress (Cancel), "pause" and
+	// "pause_until" while scheduled (Pause, without and with JobRequest.until), "resume" and "resume_at" while paused (Resume, without and
+	// with JobRequest.until), "rearm" for a completed one-time job (Resume, at JobRequest.until or at once when it is empty), "session"
+	// for an attached job with a session (open Job.session with the session service), "ack" with an open incident (Ack with
+	// Job.incident.id), "lift" while a provider delay holds it (Lift with Job.held_by), then always "incidents" (Incidents with the job),
+	// "outputs" (Outputs, then Output), "attempts" (RunnerService.Attempts with the job's id as origin and source "cron"), "notes"
+	// (Notes and Note) and "remove" (Remove).
+	Actions []string `protobuf:"bytes,60,rep,name=actions,proto3" json:"actions,omitempty"`
+	// Where the job's results go, labelled for a person: one label per address of deliver, joined by ", ", as RunnerService labels
+	// addresses ("Nowhere" for local or no address, "Origin", "Every home chat", a target's title, with its suffix when the address has one).
+	DeliverShown string `protobuf:"bytes,61,opt,name=deliver_shown,json=deliverShown,proto3" json:"deliver_shown,omitempty"`
+	// Where the job's failure notices go, labelled the same way: failure_deliver when set, else deliver, and icebath's notices when that
+	// keeps results local.
+	FailureDeliverShown string `protobuf:"bytes,62,opt,name=failure_deliver_shown,json=failureDeliverShown,proto3" json:"failure_deliver_shown,omitempty"`
+	unknownFields       protoimpl.UnknownFields
+	sizeCache           protoimpl.SizeCache
 }
 
 func (x *Job) Reset() {
@@ -554,12 +597,42 @@ func (x *Job) GetMirror() string {
 	return ""
 }
 
+func (x *Job) GetKind() string {
+	if x != nil {
+		return x.Kind
+	}
+	return ""
+}
+
+func (x *Job) GetActions() []string {
+	if x != nil {
+		return x.Actions
+	}
+	return nil
+}
+
+func (x *Job) GetDeliverShown() string {
+	if x != nil {
+		return x.DeliverShown
+	}
+	return ""
+}
+
+func (x *Job) GetFailureDeliverShown() string {
+	if x != nil {
+		return x.FailureDeliverShown
+	}
+	return ""
+}
+
 // Active provider hold blocking scheduled jobs until expiration.
 type Hold struct {
-	state    protoimpl.MessageState `protogen:"open.v1"`
-	Provider string                 `protobuf:"bytes,1,opt,name=provider,proto3" json:"provider,omitempty"`
-	Until    *timestamppb.Timestamp `protobuf:"bytes,2,opt,name=until,proto3" json:"until,omitempty"`
-	Since    *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=since,proto3" json:"since,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Provider the hold is on.
+	Provider string `protobuf:"bytes,1,opt,name=provider,proto3" json:"provider,omitempty"`
+	// When the hold ends, and when it began.
+	Until *timestamppb.Timestamp `protobuf:"bytes,2,opt,name=until,proto3" json:"until,omitempty"`
+	Since *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=since,proto3" json:"since,omitempty"`
 	// ID of the job that triggered the hold and failure kind ("rate_limit" or "quota").
 	Job  string `protobuf:"bytes,4,opt,name=job,proto3" json:"job,omitempty"`
 	Kind string `protobuf:"bytes,5,opt,name=kind,proto3" json:"kind,omitempty"`
@@ -659,10 +732,16 @@ func (x *Hold) GetHeld() int32 {
 	return 0
 }
 
+// Clears the hold on a provider.
 type LiftRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Profile       string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	Provider      string                 `protobuf:"bytes,2,opt,name=provider,proto3" json:"provider,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile name, the active profile when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Provider whose hold to clear.
+	Provider string `protobuf:"bytes,2,opt,name=provider,proto3" json:"provider,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,3,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -711,9 +790,18 @@ func (x *LiftRequest) GetProvider() string {
 	return ""
 }
 
+func (x *LiftRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+// The hold that was cleared.
 type LiftResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Hold  *Hold                  `protobuf:"bytes,1,opt,name=hold,proto3" json:"hold,omitempty"`
+	// The hold as it was before it was cleared.
+	Hold *Hold `protobuf:"bytes,1,opt,name=hold,proto3" json:"hold,omitempty"`
 	// Human-readable summary of the action taken.
 	Said          string `protobuf:"bytes,2,opt,name=said,proto3" json:"said,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -767,12 +855,15 @@ func (x *LiftResponse) GetSaid() string {
 // Grouped consecutive failures of the same type for a job, rate-limiting repeat notifications.
 type Incident struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Id    string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	Job   string                 `protobuf:"bytes,2,opt,name=job,proto3" json:"job,omitempty"`
+	// Incident ID, which /cron ack and Ack take.
+	Id string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	// ID of the job that failed.
+	Job string `protobuf:"bytes,2,opt,name=job,proto3" json:"job,omitempty"`
 	// Incident lifecycle state: "detected", "alerted", "resolved", or "closed".
 	State string `protobuf:"bytes,3,opt,name=state,proto3" json:"state,omitempty"`
-	// Failure category: "rate_limit", "timeout", "auth", "delivery", "config", "script", "agent", or "unknown".
-	Kind  string                 `protobuf:"bytes,4,opt,name=kind,proto3" json:"kind,omitempty"`
+	// Failure category: "rate_limit", "timeout", "auth", "delivery", "config", "script", "agent", "undelivered", or "unknown".
+	Kind string `protobuf:"bytes,4,opt,name=kind,proto3" json:"kind,omitempty"`
+	// When the first and the latest failure of the incident happened.
 	First *timestamppb.Timestamp `protobuf:"bytes,5,opt,name=first,proto3" json:"first,omitempty"`
 	Last  *timestamppb.Timestamp `protobuf:"bytes,6,opt,name=last,proto3" json:"last,omitempty"`
 	// Timestamps for alert notification, user acknowledgment, and resolution or closure.
@@ -903,10 +994,12 @@ func (x *Incident) GetJobName() string {
 	return ""
 }
 
+// Lists incidents.
 type IncidentsRequest struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Filter by job ID; includes all jobs if empty.
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile name, the active profile when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Job ID to filter by, all jobs when empty.
 	Job string `protobuf:"bytes,2,opt,name=job,proto3" json:"job,omitempty"`
 	// Include only open incidents.
 	Open          bool `protobuf:"varint,3,opt,name=open,proto3" json:"open,omitempty"`
@@ -965,10 +1058,16 @@ func (x *IncidentsRequest) GetOpen() bool {
 	return false
 }
 
+// Incidents, and for one job its failed runs.
 type IncidentsResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Incidents ordered by most recent activity.
-	Incidents     []*Incident `protobuf:"bytes,1,rep,name=incidents,proto3" json:"incidents,omitempty"`
+	Incidents []*Incident `protobuf:"bytes,1,rep,name=incidents,proto3" json:"incidents,omitempty"`
+	// Runs of the job that failed, counted in the run ledger, including the ones no incident still holds. Zero when the request names no
+	// job.
+	FailedRuns int32 `protobuf:"varint,2,opt,name=failed_runs,json=failedRuns,proto3" json:"failed_runs,omitempty"`
+	// When the newest of those failed runs started, unset when there is none or the request names no job.
+	LastFailedRun *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=last_failed_run,json=lastFailedRun,proto3" json:"last_failed_run,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1010,10 +1109,30 @@ func (x *IncidentsResponse) GetIncidents() []*Incident {
 	return nil
 }
 
+func (x *IncidentsResponse) GetFailedRuns() int32 {
+	if x != nil {
+		return x.FailedRuns
+	}
+	return 0
+}
+
+func (x *IncidentsResponse) GetLastFailedRun() *timestamppb.Timestamp {
+	if x != nil {
+		return x.LastFailedRun
+	}
+	return nil
+}
+
+// Acknowledges an incident.
 type AckRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Profile       string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	Id            string                 `protobuf:"bytes,2,opt,name=id,proto3" json:"id,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile name, the active profile when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Incident ID.
+	Id string `protobuf:"bytes,2,opt,name=id,proto3" json:"id,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,3,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1062,9 +1181,18 @@ func (x *AckRequest) GetId() string {
 	return ""
 }
 
+func (x *AckRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+// The acknowledged incident.
 type AckResponse struct {
-	state    protoimpl.MessageState `protogen:"open.v1"`
-	Incident *Incident              `protobuf:"bytes,1,opt,name=incident,proto3" json:"incident,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The incident after the acknowledgement, closed.
+	Incident *Incident `protobuf:"bytes,1,opt,name=incident,proto3" json:"incident,omitempty"`
 	// Human-readable summary of the acknowledgment.
 	Said          string `protobuf:"bytes,2,opt,name=said,proto3" json:"said,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -1115,9 +1243,10 @@ func (x *AckResponse) GetSaid() string {
 	return ""
 }
 
+// Lists or watches the jobs of a profile.
 type ListRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Target profile name; defaults to the active profile if empty.
+	// Target profile name, the active profile when empty.
 	Profile       string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1160,20 +1289,26 @@ func (x *ListRequest) GetProfile() string {
 	return ""
 }
 
+// The jobs of a profile, the state of the scheduler that runs them, and the jobs suggested to it.
 type ListResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Jobs  []*Job                 `protobuf:"bytes,1,rep,name=jobs,proto3" json:"jobs,omitempty"`
+	// Jobs, the runnable ones first by next run.
+	Jobs []*Job `protobuf:"bytes,1,rep,name=jobs,proto3" json:"jobs,omitempty"`
 	// Display name of the external scheduler (empty for the built-in scheduler) and any configuration error.
 	Scheduler        string `protobuf:"bytes,2,opt,name=scheduler,proto3" json:"scheduler,omitempty"`
 	SchedulerProblem string `protobuf:"bytes,3,opt,name=scheduler_problem,json=schedulerProblem,proto3" json:"scheduler_problem,omitempty"`
 	// Active provider holds ordered by earliest expiration.
 	Holds []*Hold `protobuf:"bytes,4,rep,name=holds,proto3" json:"holds,omitempty"`
-	// Job store health; writable with no error when the store accepts writes.
+	// Job store health, writable with no error when the store accepts writes.
 	Store *StoreHealth `protobuf:"bytes,5,opt,name=store,proto3" json:"store,omitempty"`
-	// Warning that no scheduler checks the profile's jobs, so none of them will run; empty when they are served.
-	Notice        string `protobuf:"bytes,6,opt,name=notice,proto3" json:"notice,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	// Warning that no scheduler checks the profile's jobs, so none of them will run, empty when they are served.
+	Notice string `protobuf:"bytes,6,opt,name=notice,proto3" json:"notice,omitempty"`
+	// Pending suggestions, the jobs proposed and not scheduled until accepted, in the order Suggestions lists them.
+	Suggestions []*Suggestion `protobuf:"bytes,7,rep,name=suggestions,proto3" json:"suggestions,omitempty"`
+	// Why the suggestions could not be read, such as a damaged suggestions file, empty when they were. The jobs are listed either way.
+	SuggestionsProblem string `protobuf:"bytes,8,opt,name=suggestions_problem,json=suggestionsProblem,proto3" json:"suggestions_problem,omitempty"`
+	unknownFields      protoimpl.UnknownFields
+	sizeCache          protoimpl.SizeCache
 }
 
 func (x *ListResponse) Reset() {
@@ -1248,10 +1383,25 @@ func (x *ListResponse) GetNotice() string {
 	return ""
 }
 
+func (x *ListResponse) GetSuggestions() []*Suggestion {
+	if x != nil {
+		return x.Suggestions
+	}
+	return nil
+}
+
+func (x *ListResponse) GetSuggestionsProblem() string {
+	if x != nil {
+		return x.SuggestionsProblem
+	}
+	return ""
+}
+
 // Optional wrapper for a list of names.
 type Names struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Names         []string               `protobuf:"bytes,1,rep,name=names,proto3" json:"names,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The names. An empty list clears the field it is given for.
+	Names         []string `protobuf:"bytes,1,rep,name=names,proto3" json:"names,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1296,8 +1446,9 @@ func (x *Names) GetNames() []string {
 // Toolset restrictions for job runs.
 type Toolsets struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// If true, restrict runs to the listed toolsets (empty list disables all toolsets); if false, use default toolsets.
-	Restricted    bool     `protobuf:"varint,1,opt,name=restricted,proto3" json:"restricted,omitempty"`
+	// If true, restrict runs to the listed toolsets (empty list disables all toolsets). If false, use default toolsets.
+	Restricted bool `protobuf:"varint,1,opt,name=restricted,proto3" json:"restricted,omitempty"`
+	// Toolsets runs may use while restricted.
 	Names         []string `protobuf:"bytes,2,rep,name=names,proto3" json:"names,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1347,39 +1498,56 @@ func (x *Toolsets) GetNames() []string {
 	return nil
 }
 
-// Partial job update; unset fields retain existing values on update or use defaults on creation.
+// Partial job update. Unset fields retain existing values on update or use defaults on creation.
 type Changes struct {
-	state       protoimpl.MessageState `protogen:"open.v1"`
-	Name        *string                `protobuf:"bytes,1,opt,name=name,proto3,oneof" json:"name,omitempty"`
-	Prompt      *string                `protobuf:"bytes,2,opt,name=prompt,proto3,oneof" json:"prompt,omitempty"`
-	Schedule    *string                `protobuf:"bytes,3,opt,name=schedule,proto3,oneof" json:"schedule,omitempty"`
-	Skills      *Names                 `protobuf:"bytes,4,opt,name=skills,proto3" json:"skills,omitempty"`
-	Model       *string                `protobuf:"bytes,5,opt,name=model,proto3,oneof" json:"model,omitempty"`
-	Provider    *string                `protobuf:"bytes,6,opt,name=provider,proto3,oneof" json:"provider,omitempty"`
-	Effort      *string                `protobuf:"bytes,7,opt,name=effort,proto3,oneof" json:"effort,omitempty"`
-	Script      *string                `protobuf:"bytes,8,opt,name=script,proto3,oneof" json:"script,omitempty"`
-	Interpreter *string                `protobuf:"bytes,9,opt,name=interpreter,proto3,oneof" json:"interpreter,omitempty"`
-	NoAgent     *bool                  `protobuf:"varint,10,opt,name=no_agent,json=noAgent,proto3,oneof" json:"no_agent,omitempty"`
-	// URL or script to monitor for changes; empty clears it.
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Name of the job. Empty clears it.
+	Name *string `protobuf:"bytes,1,opt,name=name,proto3,oneof" json:"name,omitempty"`
+	// Prompt each run sends.
+	Prompt *string `protobuf:"bytes,2,opt,name=prompt,proto3,oneof" json:"prompt,omitempty"`
+	// Schedule, in any form Preview accepts.
+	Schedule *string `protobuf:"bytes,3,opt,name=schedule,proto3,oneof" json:"schedule,omitempty"`
+	// Skills each run loads.
+	Skills *Names `protobuf:"bytes,4,opt,name=skills,proto3" json:"skills,omitempty"`
+	// Model and provider to pin the job to. Empty follows the jobs model.
+	Model    *string `protobuf:"bytes,5,opt,name=model,proto3,oneof" json:"model,omitempty"`
+	Provider *string `protobuf:"bytes,6,opt,name=provider,proto3,oneof" json:"provider,omitempty"`
+	// Reasoning effort each run asks for, the default when empty.
+	Effort *string `protobuf:"bytes,7,opt,name=effort,proto3,oneof" json:"effort,omitempty"`
+	// Script from the profile's scripts folder that runs before each run. Empty removes it.
+	Script *string `protobuf:"bytes,8,opt,name=script,proto3,oneof" json:"script,omitempty"`
+	// Interpreter of the script when its extension does not imply one.
+	Interpreter *string `protobuf:"bytes,9,opt,name=interpreter,proto3,oneof" json:"interpreter,omitempty"`
+	// Deliver the script's output without running the agent.
+	NoAgent *bool `protobuf:"varint,10,opt,name=no_agent,json=noAgent,proto3,oneof" json:"no_agent,omitempty"`
+	// URL or script to monitor for changes. Empty clears it.
 	Monitor *string `protobuf:"bytes,11,opt,name=monitor,proto3,oneof" json:"monitor,omitempty"`
 	// Job IDs providing context to each run, excluding the job itself.
 	ContextFrom *Names `protobuf:"bytes,12,opt,name=context_from,json=contextFrom,proto3" json:"context_from,omitempty"`
-	Continuity  *bool  `protobuf:"varint,13,opt,name=continuity,proto3,oneof" json:"continuity,omitempty"`
-	// Maximum total runs; zero for unlimited.
-	RepeatTimes    *int32    `protobuf:"varint,14,opt,name=repeat_times,json=repeatTimes,proto3,oneof" json:"repeat_times,omitempty"`
-	Deliver        *string   `protobuf:"bytes,15,opt,name=deliver,proto3,oneof" json:"deliver,omitempty"`
-	FailureDeliver *string   `protobuf:"bytes,16,opt,name=failure_deliver,json=failureDeliver,proto3,oneof" json:"failure_deliver,omitempty"`
-	Toolsets       *Toolsets `protobuf:"bytes,17,opt,name=toolsets,proto3" json:"toolsets,omitempty"`
-	Workdir        *string   `protobuf:"bytes,18,opt,name=workdir,proto3,oneof" json:"workdir,omitempty"`
-	Timezone       *string   `protobuf:"bytes,19,opt,name=timezone,proto3,oneof" json:"timezone,omitempty"`
-	// Allowed late-start window in seconds; zero uses the profile or schedule default.
+	// Whether each run reads the job's own previous answer.
+	Continuity *bool `protobuf:"varint,13,opt,name=continuity,proto3,oneof" json:"continuity,omitempty"`
+	// Maximum total runs, zero for unlimited.
+	RepeatTimes *int32 `protobuf:"varint,14,opt,name=repeat_times,json=repeatTimes,proto3,oneof" json:"repeat_times,omitempty"`
+	// Delivery addresses of results. On creation, empty or unset uses origin: the chat the job was set up from, or icebath's notices
+	// when there is none. local keeps results in the job's outputs only.
+	Deliver *string `protobuf:"bytes,15,opt,name=deliver,proto3,oneof" json:"deliver,omitempty"`
+	// Delivery addresses of failure notices. Empty sends them where results go.
+	FailureDeliver *string `protobuf:"bytes,16,opt,name=failure_deliver,json=failureDeliver,proto3,oneof" json:"failure_deliver,omitempty"`
+	// Toolset restriction. A Toolsets with restricted false clears it.
+	Toolsets *Toolsets `protobuf:"bytes,17,opt,name=toolsets,proto3" json:"toolsets,omitempty"`
+	// Folder runs start in, the profile's when empty.
+	Workdir *string `protobuf:"bytes,18,opt,name=workdir,proto3,oneof" json:"workdir,omitempty"`
+	// IANA time zone of the schedule, the profile's when empty.
+	Timezone *string `protobuf:"bytes,19,opt,name=timezone,proto3,oneof" json:"timezone,omitempty"`
+	// Allowed late-start window in seconds, zero for the profile or schedule default.
 	Grace *int64 `protobuf:"varint,20,opt,name=grace,proto3,oneof" json:"grace,omitempty"`
 	// Misfire policy ("run", "skip", or empty for profile default).
 	CatchUp *string `protobuf:"bytes,21,opt,name=catch_up,json=catchUp,proto3,oneof" json:"catch_up,omitempty"`
-	Attach  *bool   `protobuf:"varint,22,opt,name=attach,proto3,oneof" json:"attach,omitempty"`
-	// Maximum execution duration in seconds; zero for no limit.
+	// Share one persistent session across runs. False lets each run start its own.
+	Attach *bool `protobuf:"varint,22,opt,name=attach,proto3,oneof" json:"attach,omitempty"`
+	// Maximum execution duration in seconds, zero for no limit.
 	Limit *int64 `protobuf:"varint,23,opt,name=limit,proto3,oneof" json:"limit,omitempty"`
-	// Pin to the current main model or restore main-model tracking; an explicit model field takes precedence.
+	// Pin to the current main model or restore main-model tracking. An explicit model field takes precedence.
 	Pinned *bool `protobuf:"varint,24,opt,name=pinned,proto3,oneof" json:"pinned,omitempty"`
 	// Creation-only: start the job in a paused state for review, with an optional reason.
 	Paused       *bool   `protobuf:"varint,25,opt,name=paused,proto3,oneof" json:"paused,omitempty"`
@@ -1390,7 +1558,7 @@ type Changes struct {
 	Writable *Names `protobuf:"bytes,28,opt,name=writable,proto3" json:"writable,omitempty"`
 	// Heading override ("on", "off", or empty to use the jobs setting).
 	Wrap *string `protobuf:"bytes,29,opt,name=wrap,proto3,oneof" json:"wrap,omitempty"`
-	// Scoring stage for the script output; a Triage with empty criteria clears it.
+	// Scoring stage for the script output. A Triage with empty criteria clears it.
 	Triage *Triage `protobuf:"bytes,30,opt,name=triage,proto3" json:"triage,omitempty"`
 	// Conversation override for chats that receive the result ("on", "off", or empty to follow the chat's settings).
 	Mirror        *string `protobuf:"bytes,31,opt,name=mirror,proto3,oneof" json:"mirror,omitempty"`
@@ -1645,13 +1813,18 @@ func (x *Changes) GetMirror() string {
 	return ""
 }
 
+// Creates or changes a job.
 type SaveRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Target profile name; defaults to the active profile if empty.
+	// Target profile name, the active profile when empty.
 	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	// Existing job ID to update, or empty to create a new job.
-	Id            string   `protobuf:"bytes,2,opt,name=id,proto3" json:"id,omitempty"`
-	Changes       *Changes `protobuf:"bytes,3,opt,name=changes,proto3" json:"changes,omitempty"`
+	Id string `protobuf:"bytes,2,opt,name=id,proto3" json:"id,omitempty"`
+	// Fields to set.
+	Changes *Changes `protobuf:"bytes,3,opt,name=changes,proto3" json:"changes,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,4,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1707,9 +1880,18 @@ func (x *SaveRequest) GetChanges() *Changes {
 	return nil
 }
 
+func (x *SaveRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+// The saved job.
 type SaveResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Job   *Job                   `protobuf:"bytes,1,opt,name=job,proto3" json:"job,omitempty"`
+	// The job as saved.
+	Job *Job `protobuf:"bytes,1,opt,name=job,proto3" json:"job,omitempty"`
 	// Warnings about the saved job, such as results that stay local or a profile no scheduler serves.
 	Notices       []string `protobuf:"bytes,2,rep,name=notices,proto3" json:"notices,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -1760,11 +1942,14 @@ func (x *SaveResponse) GetNotices() []string {
 	return nil
 }
 
+// Names one job, with what Pause and Cancel take.
 type JobRequest struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	Id      string                 `protobuf:"bytes,2,opt,name=id,proto3" json:"id,omitempty"`
-	// For Pause: auto-resume time. For Resume: target start time or next run for a completed one-off job.
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile name, the active profile when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Job ID, unique name, or ID prefix of at least four characters.
+	Id string `protobuf:"bytes,2,opt,name=id,proto3" json:"id,omitempty"`
+	// For Pause: auto-resume time.
 	// Accepts durations ("3h"), times ("9am"), or timestamps ("2026-12-02T09:00").
 	Until string `protobuf:"bytes,3,opt,name=until,proto3" json:"until,omitempty"`
 	// For Cancel: why the run is stopped, kept in its run history and notice. For Pause: why the job is paused.
@@ -1831,10 +2016,153 @@ func (x *JobRequest) GetReason() string {
 	return ""
 }
 
+// Names the job Resume resumes, and when.
+type ResumeRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile name, the active profile when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Job ID, unique name, or ID prefix of at least four characters.
+	Id string `protobuf:"bytes,2,opt,name=id,proto3" json:"id,omitempty"`
+	// Target start time, or the next run of a completed one-off job. Accepts durations ("3h"), times ("9am"), or timestamps
+	// ("2026-12-02T09:00"). Empty resumes now.
+	Until string `protobuf:"bytes,3,opt,name=until,proto3" json:"until,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,4,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ResumeRequest) Reset() {
+	*x = ResumeRequest{}
+	mi := &file_icebath_plugins_cron_v1_cron_proto_msgTypes[17]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ResumeRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ResumeRequest) ProtoMessage() {}
+
+func (x *ResumeRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_cron_v1_cron_proto_msgTypes[17]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ResumeRequest.ProtoReflect.Descriptor instead.
+func (*ResumeRequest) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_cron_v1_cron_proto_rawDescGZIP(), []int{17}
+}
+
+func (x *ResumeRequest) GetProfile() string {
+	if x != nil {
+		return x.Profile
+	}
+	return ""
+}
+
+func (x *ResumeRequest) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *ResumeRequest) GetUntil() string {
+	if x != nil {
+		return x.Until
+	}
+	return ""
+}
+
+func (x *ResumeRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+// Names the job Remove deletes.
+type RemoveRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile name, the active profile when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Job ID, unique name, or ID prefix of at least four characters.
+	Id string `protobuf:"bytes,2,opt,name=id,proto3" json:"id,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,3,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RemoveRequest) Reset() {
+	*x = RemoveRequest{}
+	mi := &file_icebath_plugins_cron_v1_cron_proto_msgTypes[18]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RemoveRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RemoveRequest) ProtoMessage() {}
+
+func (x *RemoveRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_cron_v1_cron_proto_msgTypes[18]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RemoveRequest.ProtoReflect.Descriptor instead.
+func (*RemoveRequest) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_cron_v1_cron_proto_rawDescGZIP(), []int{18}
+}
+
+func (x *RemoveRequest) GetProfile() string {
+	if x != nil {
+		return x.Profile
+	}
+	return ""
+}
+
+func (x *RemoveRequest) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *RemoveRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+// The job after a change, with what happened.
 type JobResponse struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Job     *Job                   `protobuf:"bytes,1,opt,name=job,proto3" json:"job,omitempty"`
-	Message string                 `protobuf:"bytes,2,opt,name=message,proto3" json:"message,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The job after the change.
+	Job *Job `protobuf:"bytes,1,opt,name=job,proto3" json:"job,omitempty"`
+	// Human-readable summary of what happened.
+	Message string `protobuf:"bytes,2,opt,name=message,proto3" json:"message,omitempty"`
 	// For a Run that waited: the run outcome ("ok", "error", "silent", "no_change", "stopped", or "busy") and why it failed.
 	Outcome       string `protobuf:"bytes,3,opt,name=outcome,proto3" json:"outcome,omitempty"`
 	Failure       string `protobuf:"bytes,4,opt,name=failure,proto3" json:"failure,omitempty"`
@@ -1844,7 +2172,7 @@ type JobResponse struct {
 
 func (x *JobResponse) Reset() {
 	*x = JobResponse{}
-	mi := &file_icebath_plugins_cron_v1_cron_proto_msgTypes[17]
+	mi := &file_icebath_plugins_cron_v1_cron_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1856,7 +2184,7 @@ func (x *JobResponse) String() string {
 func (*JobResponse) ProtoMessage() {}
 
 func (x *JobResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_cron_v1_cron_proto_msgTypes[17]
+	mi := &file_icebath_plugins_cron_v1_cron_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1869,7 +2197,7 @@ func (x *JobResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use JobResponse.ProtoReflect.Descriptor instead.
 func (*JobResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_cron_v1_cron_proto_rawDescGZIP(), []int{17}
+	return file_icebath_plugins_cron_v1_cron_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *JobResponse) GetJob() *Job {
@@ -1900,20 +2228,27 @@ func (x *JobResponse) GetFailure() string {
 	return ""
 }
 
+// Runs a job now.
 type RunRequest struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	Id      string                 `protobuf:"bytes,2,opt,name=id,proto3" json:"id,omitempty"`
-	Context string                 `protobuf:"bytes,3,opt,name=context,proto3" json:"context,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile name, the active profile when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Job ID or name.
+	Id string `protobuf:"bytes,2,opt,name=id,proto3" json:"id,omitempty"`
+	// One-time context for this run only, not saved on the job.
+	Context string `protobuf:"bytes,3,opt,name=context,proto3" json:"context,omitempty"`
 	// Wait for the run to finish and report its outcome instead of returning once it starts.
-	Wait          bool `protobuf:"varint,4,opt,name=wait,proto3" json:"wait,omitempty"`
+	Wait bool `protobuf:"varint,4,opt,name=wait,proto3" json:"wait,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,5,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *RunRequest) Reset() {
 	*x = RunRequest{}
-	mi := &file_icebath_plugins_cron_v1_cron_proto_msgTypes[18]
+	mi := &file_icebath_plugins_cron_v1_cron_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1925,7 +2260,7 @@ func (x *RunRequest) String() string {
 func (*RunRequest) ProtoMessage() {}
 
 func (x *RunRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_cron_v1_cron_proto_msgTypes[18]
+	mi := &file_icebath_plugins_cron_v1_cron_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1938,7 +2273,7 @@ func (x *RunRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RunRequest.ProtoReflect.Descriptor instead.
 func (*RunRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_cron_v1_cron_proto_rawDescGZIP(), []int{18}
+	return file_icebath_plugins_cron_v1_cron_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *RunRequest) GetProfile() string {
@@ -1969,18 +2304,29 @@ func (x *RunRequest) GetWait() bool {
 	return false
 }
 
+func (x *RunRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+// One saved run output.
 type Output struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Path          string                 `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`
-	At            *timestamppb.Timestamp `protobuf:"bytes,2,opt,name=at,proto3" json:"at,omitempty"`
-	Size          int64                  `protobuf:"varint,3,opt,name=size,proto3" json:"size,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Path of the output file, which Output reads.
+	Path string `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`
+	// When the run started.
+	At *timestamppb.Timestamp `protobuf:"bytes,2,opt,name=at,proto3" json:"at,omitempty"`
+	// Size of the file in bytes.
+	Size          int64 `protobuf:"varint,3,opt,name=size,proto3" json:"size,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *Output) Reset() {
 	*x = Output{}
-	mi := &file_icebath_plugins_cron_v1_cron_proto_msgTypes[19]
+	mi := &file_icebath_plugins_cron_v1_cron_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1992,7 +2338,7 @@ func (x *Output) String() string {
 func (*Output) ProtoMessage() {}
 
 func (x *Output) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_cron_v1_cron_proto_msgTypes[19]
+	mi := &file_icebath_plugins_cron_v1_cron_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2005,7 +2351,7 @@ func (x *Output) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Output.ProtoReflect.Descriptor instead.
 func (*Output) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_cron_v1_cron_proto_rawDescGZIP(), []int{19}
+	return file_icebath_plugins_cron_v1_cron_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *Output) GetPath() string {
@@ -2029,16 +2375,18 @@ func (x *Output) GetSize() int64 {
 	return 0
 }
 
+// Saved outputs of a job.
 type OutputsResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Outputs       []*Output              `protobuf:"bytes,1,rep,name=outputs,proto3" json:"outputs,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Outputs, newest first.
+	Outputs       []*Output `protobuf:"bytes,1,rep,name=outputs,proto3" json:"outputs,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *OutputsResponse) Reset() {
 	*x = OutputsResponse{}
-	mi := &file_icebath_plugins_cron_v1_cron_proto_msgTypes[20]
+	mi := &file_icebath_plugins_cron_v1_cron_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2050,7 +2398,7 @@ func (x *OutputsResponse) String() string {
 func (*OutputsResponse) ProtoMessage() {}
 
 func (x *OutputsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_cron_v1_cron_proto_msgTypes[20]
+	mi := &file_icebath_plugins_cron_v1_cron_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2063,7 +2411,7 @@ func (x *OutputsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OutputsResponse.ProtoReflect.Descriptor instead.
 func (*OutputsResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_cron_v1_cron_proto_rawDescGZIP(), []int{20}
+	return file_icebath_plugins_cron_v1_cron_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *OutputsResponse) GetOutputs() []*Output {
@@ -2073,18 +2421,22 @@ func (x *OutputsResponse) GetOutputs() []*Output {
 	return nil
 }
 
+// Reads one saved output.
 type OutputRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Profile       string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	Id            string                 `protobuf:"bytes,2,opt,name=id,proto3" json:"id,omitempty"`
-	Path          string                 `protobuf:"bytes,3,opt,name=path,proto3" json:"path,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile name, the active profile when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Job ID or name.
+	Id string `protobuf:"bytes,2,opt,name=id,proto3" json:"id,omitempty"`
+	// Path of the output, as Outputs listed it.
+	Path          string `protobuf:"bytes,3,opt,name=path,proto3" json:"path,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *OutputRequest) Reset() {
 	*x = OutputRequest{}
-	mi := &file_icebath_plugins_cron_v1_cron_proto_msgTypes[21]
+	mi := &file_icebath_plugins_cron_v1_cron_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2096,7 +2448,7 @@ func (x *OutputRequest) String() string {
 func (*OutputRequest) ProtoMessage() {}
 
 func (x *OutputRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_cron_v1_cron_proto_msgTypes[21]
+	mi := &file_icebath_plugins_cron_v1_cron_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2109,7 +2461,7 @@ func (x *OutputRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OutputRequest.ProtoReflect.Descriptor instead.
 func (*OutputRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_cron_v1_cron_proto_rawDescGZIP(), []int{21}
+	return file_icebath_plugins_cron_v1_cron_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *OutputRequest) GetProfile() string {
@@ -2133,6 +2485,7 @@ func (x *OutputRequest) GetPath() string {
 	return ""
 }
 
+// One saved output.
 type OutputResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Markdown transcript of the run prompt and response.
@@ -2143,7 +2496,7 @@ type OutputResponse struct {
 
 func (x *OutputResponse) Reset() {
 	*x = OutputResponse{}
-	mi := &file_icebath_plugins_cron_v1_cron_proto_msgTypes[22]
+	mi := &file_icebath_plugins_cron_v1_cron_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2155,7 +2508,7 @@ func (x *OutputResponse) String() string {
 func (*OutputResponse) ProtoMessage() {}
 
 func (x *OutputResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_cron_v1_cron_proto_msgTypes[22]
+	mi := &file_icebath_plugins_cron_v1_cron_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2168,7 +2521,7 @@ func (x *OutputResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OutputResponse.ProtoReflect.Descriptor instead.
 func (*OutputResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_cron_v1_cron_proto_rawDescGZIP(), []int{22}
+	return file_icebath_plugins_cron_v1_cron_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *OutputResponse) GetText() string {
@@ -2178,20 +2531,30 @@ func (x *OutputResponse) GetText() string {
 	return ""
 }
 
+// Sets, deletes or renames a note.
 type NoteRequest struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	Id      string                 `protobuf:"bytes,2,opt,name=id,proto3" json:"id,omitempty"`
-	Key     string                 `protobuf:"bytes,3,opt,name=key,proto3" json:"key,omitempty"`
-	// Empty value deletes the note.
-	Value         string `protobuf:"bytes,4,opt,name=value,proto3" json:"value,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile name, the active profile when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Job ID or name.
+	Id string `protobuf:"bytes,2,opt,name=id,proto3" json:"id,omitempty"`
+	// Key of the note to set, or the new key of a rename.
+	Key string `protobuf:"bytes,3,opt,name=key,proto3" json:"key,omitempty"`
+	// Value of the note. Without from, an empty value deletes the note. With from, an empty value keeps the value the note has.
+	Value string `protobuf:"bytes,4,opt,name=value,proto3" json:"value,omitempty"`
+	// Existing key to rename to key in one write. Empty sets key in place. A from the notepad does not have, a key another note holds,
+	// and a rename past the notepad's size limit are refused and leave the notepad as it was.
+	From string `protobuf:"bytes,5,opt,name=from,proto3" json:"from,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,6,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *NoteRequest) Reset() {
 	*x = NoteRequest{}
-	mi := &file_icebath_plugins_cron_v1_cron_proto_msgTypes[23]
+	mi := &file_icebath_plugins_cron_v1_cron_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2203,7 +2566,7 @@ func (x *NoteRequest) String() string {
 func (*NoteRequest) ProtoMessage() {}
 
 func (x *NoteRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_cron_v1_cron_proto_msgTypes[23]
+	mi := &file_icebath_plugins_cron_v1_cron_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2216,7 +2579,7 @@ func (x *NoteRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use NoteRequest.ProtoReflect.Descriptor instead.
 func (*NoteRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_cron_v1_cron_proto_rawDescGZIP(), []int{23}
+	return file_icebath_plugins_cron_v1_cron_proto_rawDescGZIP(), []int{25}
 }
 
 func (x *NoteRequest) GetProfile() string {
@@ -2247,9 +2610,25 @@ func (x *NoteRequest) GetValue() string {
 	return ""
 }
 
+func (x *NoteRequest) GetFrom() string {
+	if x != nil {
+		return x.From
+	}
+	return ""
+}
+
+func (x *NoteRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+// A job's notepad.
 type NotesResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Notes map[string]string      `protobuf:"bytes,1,rep,name=notes,proto3" json:"notes,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	// Notes by key.
+	Notes map[string]string `protobuf:"bytes,1,rep,name=notes,proto3" json:"notes,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
 	// When each note was last set, by key.
 	Updated       map[string]*timestamppb.Timestamp `protobuf:"bytes,2,rep,name=updated,proto3" json:"updated,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
 	unknownFields protoimpl.UnknownFields
@@ -2258,7 +2637,7 @@ type NotesResponse struct {
 
 func (x *NotesResponse) Reset() {
 	*x = NotesResponse{}
-	mi := &file_icebath_plugins_cron_v1_cron_proto_msgTypes[24]
+	mi := &file_icebath_plugins_cron_v1_cron_proto_msgTypes[26]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2270,7 +2649,7 @@ func (x *NotesResponse) String() string {
 func (*NotesResponse) ProtoMessage() {}
 
 func (x *NotesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_cron_v1_cron_proto_msgTypes[24]
+	mi := &file_icebath_plugins_cron_v1_cron_proto_msgTypes[26]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2283,7 +2662,7 @@ func (x *NotesResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use NotesResponse.ProtoReflect.Descriptor instead.
 func (*NotesResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_cron_v1_cron_proto_rawDescGZIP(), []int{24}
+	return file_icebath_plugins_cron_v1_cron_proto_rawDescGZIP(), []int{26}
 }
 
 func (x *NotesResponse) GetNotes() map[string]string {
@@ -2300,16 +2679,23 @@ func (x *NotesResponse) GetUpdated() map[string]*timestamppb.Timestamp {
 	return nil
 }
 
+// One value a blueprint asks for.
 type Slot struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Name  string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	// Name of the slot, the key of FillRequest.values.
+	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
 	// Parameter type: "time", "enum", "text", or "weekdays".
-	Kind     string   `protobuf:"bytes,2,opt,name=kind,proto3" json:"kind,omitempty"`
-	Label    string   `protobuf:"bytes,3,opt,name=label,proto3" json:"label,omitempty"`
-	Default  string   `protobuf:"bytes,4,opt,name=default,proto3" json:"default,omitempty"`
-	Options  []string `protobuf:"bytes,5,rep,name=options,proto3" json:"options,omitempty"`
-	Optional bool     `protobuf:"varint,6,opt,name=optional,proto3" json:"optional,omitempty"`
-	Help     string   `protobuf:"bytes,7,opt,name=help,proto3" json:"help,omitempty"`
+	Kind string `protobuf:"bytes,2,opt,name=kind,proto3" json:"kind,omitempty"`
+	// Label of the slot for a person.
+	Label string `protobuf:"bytes,3,opt,name=label,proto3" json:"label,omitempty"`
+	// Value used when none is given.
+	Default string `protobuf:"bytes,4,opt,name=default,proto3" json:"default,omitempty"`
+	// Values to choose from.
+	Options []string `protobuf:"bytes,5,rep,name=options,proto3" json:"options,omitempty"`
+	// True when the slot may be left empty.
+	Optional bool `protobuf:"varint,6,opt,name=optional,proto3" json:"optional,omitempty"`
+	// What the value is for.
+	Help string `protobuf:"bytes,7,opt,name=help,proto3" json:"help,omitempty"`
 	// If true, only values from options are accepted.
 	Strict        bool `protobuf:"varint,8,opt,name=strict,proto3" json:"strict,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -2318,7 +2704,7 @@ type Slot struct {
 
 func (x *Slot) Reset() {
 	*x = Slot{}
-	mi := &file_icebath_plugins_cron_v1_cron_proto_msgTypes[25]
+	mi := &file_icebath_plugins_cron_v1_cron_proto_msgTypes[27]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2330,7 +2716,7 @@ func (x *Slot) String() string {
 func (*Slot) ProtoMessage() {}
 
 func (x *Slot) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_cron_v1_cron_proto_msgTypes[25]
+	mi := &file_icebath_plugins_cron_v1_cron_proto_msgTypes[27]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2343,7 +2729,7 @@ func (x *Slot) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Slot.ProtoReflect.Descriptor instead.
 func (*Slot) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_cron_v1_cron_proto_rawDescGZIP(), []int{25}
+	return file_icebath_plugins_cron_v1_cron_proto_rawDescGZIP(), []int{27}
 }
 
 func (x *Slot) GetName() string {
@@ -2402,16 +2788,23 @@ func (x *Slot) GetStrict() bool {
 	return false
 }
 
+// A template a job is created from by filling its slots.
 type Blueprint struct {
-	state       protoimpl.MessageState `protogen:"open.v1"`
-	Key         string                 `protobuf:"bytes,1,opt,name=key,proto3" json:"key,omitempty"`
-	Title       string                 `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
-	Description string                 `protobuf:"bytes,3,opt,name=description,proto3" json:"description,omitempty"`
-	Category    string                 `protobuf:"bytes,4,opt,name=category,proto3" json:"category,omitempty"`
-	Slots       []*Slot                `protobuf:"bytes,5,rep,name=slots,proto3" json:"slots,omitempty"`
-	Deliver     string                 `protobuf:"bytes,6,opt,name=deliver,proto3" json:"deliver,omitempty"`
-	Skills      []string               `protobuf:"bytes,7,rep,name=skills,proto3" json:"skills,omitempty"`
-	// Providing extension title; empty for built-in blueprints.
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Blueprint key, which FillRequest.key names.
+	Key string `protobuf:"bytes,1,opt,name=key,proto3" json:"key,omitempty"`
+	// Title and description for a person.
+	Title       string `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
+	Description string `protobuf:"bytes,3,opt,name=description,proto3" json:"description,omitempty"`
+	// Category the blueprint is listed under, such as "daily".
+	Category string `protobuf:"bytes,4,opt,name=category,proto3" json:"category,omitempty"`
+	// Values the blueprint asks for.
+	Slots []*Slot `protobuf:"bytes,5,rep,name=slots,proto3" json:"slots,omitempty"`
+	// Delivery addresses the blueprint's jobs use, origin when empty.
+	Deliver string `protobuf:"bytes,6,opt,name=deliver,proto3" json:"deliver,omitempty"`
+	// Skills the blueprint's jobs load.
+	Skills []string `protobuf:"bytes,7,rep,name=skills,proto3" json:"skills,omitempty"`
+	// Title of the extension that offers it, empty for built-in blueprints.
 	Plugin        string `protobuf:"bytes,8,opt,name=plugin,proto3" json:"plugin,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2419,7 +2812,7 @@ type Blueprint struct {
 
 func (x *Blueprint) Reset() {
 	*x = Blueprint{}
-	mi := &file_icebath_plugins_cron_v1_cron_proto_msgTypes[26]
+	mi := &file_icebath_plugins_cron_v1_cron_proto_msgTypes[28]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2431,7 +2824,7 @@ func (x *Blueprint) String() string {
 func (*Blueprint) ProtoMessage() {}
 
 func (x *Blueprint) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_cron_v1_cron_proto_msgTypes[26]
+	mi := &file_icebath_plugins_cron_v1_cron_proto_msgTypes[28]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2444,7 +2837,7 @@ func (x *Blueprint) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Blueprint.ProtoReflect.Descriptor instead.
 func (*Blueprint) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_cron_v1_cron_proto_rawDescGZIP(), []int{26}
+	return file_icebath_plugins_cron_v1_cron_proto_rawDescGZIP(), []int{28}
 }
 
 func (x *Blueprint) GetKey() string {
@@ -2503,16 +2896,18 @@ func (x *Blueprint) GetPlugin() string {
 	return ""
 }
 
+// Lists blueprints.
 type BlueprintsRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Profile       string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile name, the active profile when empty.
+	Profile       string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *BlueprintsRequest) Reset() {
 	*x = BlueprintsRequest{}
-	mi := &file_icebath_plugins_cron_v1_cron_proto_msgTypes[27]
+	mi := &file_icebath_plugins_cron_v1_cron_proto_msgTypes[29]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2524,7 +2919,7 @@ func (x *BlueprintsRequest) String() string {
 func (*BlueprintsRequest) ProtoMessage() {}
 
 func (x *BlueprintsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_cron_v1_cron_proto_msgTypes[27]
+	mi := &file_icebath_plugins_cron_v1_cron_proto_msgTypes[29]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2537,7 +2932,7 @@ func (x *BlueprintsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BlueprintsRequest.ProtoReflect.Descriptor instead.
 func (*BlueprintsRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_cron_v1_cron_proto_rawDescGZIP(), []int{27}
+	return file_icebath_plugins_cron_v1_cron_proto_rawDescGZIP(), []int{29}
 }
 
 func (x *BlueprintsRequest) GetProfile() string {
@@ -2547,16 +2942,18 @@ func (x *BlueprintsRequest) GetProfile() string {
 	return ""
 }
 
+// The blueprints on offer.
 type BlueprintsResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Blueprints    []*Blueprint           `protobuf:"bytes,1,rep,name=blueprints,proto3" json:"blueprints,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Blueprints grouped by category.
+	Blueprints    []*Blueprint `protobuf:"bytes,1,rep,name=blueprints,proto3" json:"blueprints,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *BlueprintsResponse) Reset() {
 	*x = BlueprintsResponse{}
-	mi := &file_icebath_plugins_cron_v1_cron_proto_msgTypes[28]
+	mi := &file_icebath_plugins_cron_v1_cron_proto_msgTypes[30]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2568,7 +2965,7 @@ func (x *BlueprintsResponse) String() string {
 func (*BlueprintsResponse) ProtoMessage() {}
 
 func (x *BlueprintsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_cron_v1_cron_proto_msgTypes[28]
+	mi := &file_icebath_plugins_cron_v1_cron_proto_msgTypes[30]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2581,7 +2978,7 @@ func (x *BlueprintsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BlueprintsResponse.ProtoReflect.Descriptor instead.
 func (*BlueprintsResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_cron_v1_cron_proto_rawDescGZIP(), []int{28}
+	return file_icebath_plugins_cron_v1_cron_proto_rawDescGZIP(), []int{30}
 }
 
 func (x *BlueprintsResponse) GetBlueprints() []*Blueprint {
@@ -2591,20 +2988,30 @@ func (x *BlueprintsResponse) GetBlueprints() []*Blueprint {
 	return nil
 }
 
+// Creates a job from a blueprint.
 type FillRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Profile       string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	Key           string                 `protobuf:"bytes,2,opt,name=key,proto3" json:"key,omitempty"`
-	Values        map[string]string      `protobuf:"bytes,3,rep,name=values,proto3" json:"values,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
-	Deliver       string                 `protobuf:"bytes,4,opt,name=deliver,proto3" json:"deliver,omitempty"`
-	Name          string                 `protobuf:"bytes,5,opt,name=name,proto3" json:"name,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile name, the active profile when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Blueprint key.
+	Key string `protobuf:"bytes,2,opt,name=key,proto3" json:"key,omitempty"`
+	// Slot values by slot name. A slot left out takes its default.
+	Values map[string]string `protobuf:"bytes,3,rep,name=values,proto3" json:"values,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	// Delivery addresses of the job's results. Empty uses the blueprint's target, else origin: the chat the job was set up from, or
+	// icebath's notices when there is none. local keeps results in the job's outputs only.
+	Deliver string `protobuf:"bytes,4,opt,name=deliver,proto3" json:"deliver,omitempty"`
+	// Name of the job, the blueprint's title when empty.
+	Name string `protobuf:"bytes,5,opt,name=name,proto3" json:"name,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,6,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *FillRequest) Reset() {
 	*x = FillRequest{}
-	mi := &file_icebath_plugins_cron_v1_cron_proto_msgTypes[29]
+	mi := &file_icebath_plugins_cron_v1_cron_proto_msgTypes[31]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2616,7 +3023,7 @@ func (x *FillRequest) String() string {
 func (*FillRequest) ProtoMessage() {}
 
 func (x *FillRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_cron_v1_cron_proto_msgTypes[29]
+	mi := &file_icebath_plugins_cron_v1_cron_proto_msgTypes[31]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2629,7 +3036,7 @@ func (x *FillRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FillRequest.ProtoReflect.Descriptor instead.
 func (*FillRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_cron_v1_cron_proto_rawDescGZIP(), []int{29}
+	return file_icebath_plugins_cron_v1_cron_proto_rawDescGZIP(), []int{31}
 }
 
 func (x *FillRequest) GetProfile() string {
@@ -2667,13 +3074,24 @@ func (x *FillRequest) GetName() string {
 	return ""
 }
 
+func (x *FillRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+// A job someone proposed that is not scheduled until accepted.
 type Suggestion struct {
-	state       protoimpl.MessageState `protogen:"open.v1"`
-	Id          string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	Title       string                 `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
-	Description string                 `protobuf:"bytes,3,opt,name=description,proto3" json:"description,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Suggestion ID, which Accept and Dismiss take.
+	Id string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	// Title and description for a person.
+	Title       string `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
+	Description string `protobuf:"bytes,3,opt,name=description,proto3" json:"description,omitempty"`
 	// Suggestion origin: "catalog" for built-in starters, "agent" for agent proposals.
-	Source        string `protobuf:"bytes,4,opt,name=source,proto3" json:"source,omitempty"`
+	Source string `protobuf:"bytes,4,opt,name=source,proto3" json:"source,omitempty"`
+	// Schedule and prompt of the job it would create.
 	Schedule      string `protobuf:"bytes,5,opt,name=schedule,proto3" json:"schedule,omitempty"`
 	Prompt        string `protobuf:"bytes,6,opt,name=prompt,proto3" json:"prompt,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -2682,7 +3100,7 @@ type Suggestion struct {
 
 func (x *Suggestion) Reset() {
 	*x = Suggestion{}
-	mi := &file_icebath_plugins_cron_v1_cron_proto_msgTypes[30]
+	mi := &file_icebath_plugins_cron_v1_cron_proto_msgTypes[32]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2694,7 +3112,7 @@ func (x *Suggestion) String() string {
 func (*Suggestion) ProtoMessage() {}
 
 func (x *Suggestion) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_cron_v1_cron_proto_msgTypes[30]
+	mi := &file_icebath_plugins_cron_v1_cron_proto_msgTypes[32]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2707,7 +3125,7 @@ func (x *Suggestion) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Suggestion.ProtoReflect.Descriptor instead.
 func (*Suggestion) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_cron_v1_cron_proto_rawDescGZIP(), []int{30}
+	return file_icebath_plugins_cron_v1_cron_proto_rawDescGZIP(), []int{32}
 }
 
 func (x *Suggestion) GetId() string {
@@ -2752,16 +3170,18 @@ func (x *Suggestion) GetPrompt() string {
 	return ""
 }
 
+// Lists pending suggestions.
 type SuggestionsRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Profile       string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile name, the active profile when empty.
+	Profile       string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *SuggestionsRequest) Reset() {
 	*x = SuggestionsRequest{}
-	mi := &file_icebath_plugins_cron_v1_cron_proto_msgTypes[31]
+	mi := &file_icebath_plugins_cron_v1_cron_proto_msgTypes[33]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2773,7 +3193,7 @@ func (x *SuggestionsRequest) String() string {
 func (*SuggestionsRequest) ProtoMessage() {}
 
 func (x *SuggestionsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_cron_v1_cron_proto_msgTypes[31]
+	mi := &file_icebath_plugins_cron_v1_cron_proto_msgTypes[33]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2786,7 +3206,7 @@ func (x *SuggestionsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SuggestionsRequest.ProtoReflect.Descriptor instead.
 func (*SuggestionsRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_cron_v1_cron_proto_rawDescGZIP(), []int{31}
+	return file_icebath_plugins_cron_v1_cron_proto_rawDescGZIP(), []int{33}
 }
 
 func (x *SuggestionsRequest) GetProfile() string {
@@ -2796,16 +3216,18 @@ func (x *SuggestionsRequest) GetProfile() string {
 	return ""
 }
 
+// Pending suggestions.
 type SuggestionsResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Suggestions   []*Suggestion          `protobuf:"bytes,1,rep,name=suggestions,proto3" json:"suggestions,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Suggestions not yet accepted or dismissed.
+	Suggestions   []*Suggestion `protobuf:"bytes,1,rep,name=suggestions,proto3" json:"suggestions,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *SuggestionsResponse) Reset() {
 	*x = SuggestionsResponse{}
-	mi := &file_icebath_plugins_cron_v1_cron_proto_msgTypes[32]
+	mi := &file_icebath_plugins_cron_v1_cron_proto_msgTypes[34]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2817,7 +3239,7 @@ func (x *SuggestionsResponse) String() string {
 func (*SuggestionsResponse) ProtoMessage() {}
 
 func (x *SuggestionsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_cron_v1_cron_proto_msgTypes[32]
+	mi := &file_icebath_plugins_cron_v1_cron_proto_msgTypes[34]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2830,7 +3252,7 @@ func (x *SuggestionsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SuggestionsResponse.ProtoReflect.Descriptor instead.
 func (*SuggestionsResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_cron_v1_cron_proto_rawDescGZIP(), []int{32}
+	return file_icebath_plugins_cron_v1_cron_proto_rawDescGZIP(), []int{34}
 }
 
 func (x *SuggestionsResponse) GetSuggestions() []*Suggestion {
@@ -2840,17 +3262,23 @@ func (x *SuggestionsResponse) GetSuggestions() []*Suggestion {
 	return nil
 }
 
+// Names one suggestion.
 type SuggestionRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Profile       string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	Id            string                 `protobuf:"bytes,2,opt,name=id,proto3" json:"id,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile name, the active profile when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Suggestion ID.
+	Id string `protobuf:"bytes,2,opt,name=id,proto3" json:"id,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,3,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *SuggestionRequest) Reset() {
 	*x = SuggestionRequest{}
-	mi := &file_icebath_plugins_cron_v1_cron_proto_msgTypes[33]
+	mi := &file_icebath_plugins_cron_v1_cron_proto_msgTypes[35]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2862,7 +3290,7 @@ func (x *SuggestionRequest) String() string {
 func (*SuggestionRequest) ProtoMessage() {}
 
 func (x *SuggestionRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_cron_v1_cron_proto_msgTypes[33]
+	mi := &file_icebath_plugins_cron_v1_cron_proto_msgTypes[35]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2875,7 +3303,7 @@ func (x *SuggestionRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SuggestionRequest.ProtoReflect.Descriptor instead.
 func (*SuggestionRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_cron_v1_cron_proto_rawDescGZIP(), []int{33}
+	return file_icebath_plugins_cron_v1_cron_proto_rawDescGZIP(), []int{35}
 }
 
 func (x *SuggestionRequest) GetProfile() string {
@@ -2892,6 +3320,14 @@ func (x *SuggestionRequest) GetId() string {
 	return ""
 }
 
+func (x *SuggestionRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+// Answer of Dismiss, which carries nothing.
 type DismissResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	unknownFields protoimpl.UnknownFields
@@ -2900,7 +3336,7 @@ type DismissResponse struct {
 
 func (x *DismissResponse) Reset() {
 	*x = DismissResponse{}
-	mi := &file_icebath_plugins_cron_v1_cron_proto_msgTypes[34]
+	mi := &file_icebath_plugins_cron_v1_cron_proto_msgTypes[36]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2912,7 +3348,7 @@ func (x *DismissResponse) String() string {
 func (*DismissResponse) ProtoMessage() {}
 
 func (x *DismissResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_cron_v1_cron_proto_msgTypes[34]
+	mi := &file_icebath_plugins_cron_v1_cron_proto_msgTypes[36]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2925,17 +3361,17 @@ func (x *DismissResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DismissResponse.ProtoReflect.Descriptor instead.
 func (*DismissResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_cron_v1_cron_proto_rawDescGZIP(), []int{34}
+	return file_icebath_plugins_cron_v1_cron_proto_rawDescGZIP(), []int{36}
 }
 
 // Scoring stage that filters a job script's JSON items down to the ones that matter under a rule.
 type Triage struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Plain-language rule the items are scored against; empty clears the stage.
+	// Plain-language rule the items are scored against. Empty clears the stage.
 	Criteria string `protobuf:"bytes,1,opt,name=criteria,proto3" json:"criteria,omitempty"`
-	// Lowest score from 0 to 10 that is kept; zero uses 7.
+	// Lowest score from 0 to 10 that is kept, 7 when zero.
 	Threshold int32 `protobuf:"varint,2,opt,name=threshold,proto3" json:"threshold,omitempty"`
-	// Output shape of the kept items: "text" or "json"; empty uses text.
+	// Output shape of the kept items: "text" or "json", text when empty.
 	Format        string `protobuf:"bytes,3,opt,name=format,proto3" json:"format,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2943,7 +3379,7 @@ type Triage struct {
 
 func (x *Triage) Reset() {
 	*x = Triage{}
-	mi := &file_icebath_plugins_cron_v1_cron_proto_msgTypes[35]
+	mi := &file_icebath_plugins_cron_v1_cron_proto_msgTypes[37]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2955,7 +3391,7 @@ func (x *Triage) String() string {
 func (*Triage) ProtoMessage() {}
 
 func (x *Triage) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_cron_v1_cron_proto_msgTypes[35]
+	mi := &file_icebath_plugins_cron_v1_cron_proto_msgTypes[37]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2968,7 +3404,7 @@ func (x *Triage) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Triage.ProtoReflect.Descriptor instead.
 func (*Triage) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_cron_v1_cron_proto_rawDescGZIP(), []int{35}
+	return file_icebath_plugins_cron_v1_cron_proto_rawDescGZIP(), []int{37}
 }
 
 func (x *Triage) GetCriteria() string {
@@ -3005,7 +3441,7 @@ type StoreHealth struct {
 	Fix string `protobuf:"bytes,4,opt,name=fix,proto3" json:"fix,omitempty"`
 	// Distinct scheduled runs held while the store was unwritable.
 	Skipped int32 `protobuf:"varint,5,opt,name=skipped,proto3" json:"skipped,omitempty"`
-	// Bytes this process can still write on the store's disk; zero when unknown.
+	// Bytes this process can still write on the store's disk, zero when unknown.
 	Free int64 `protobuf:"varint,6,opt,name=free,proto3" json:"free,omitempty"`
 	// True when free space is low enough that writes may soon fail.
 	Low           bool `protobuf:"varint,7,opt,name=low,proto3" json:"low,omitempty"`
@@ -3015,7 +3451,7 @@ type StoreHealth struct {
 
 func (x *StoreHealth) Reset() {
 	*x = StoreHealth{}
-	mi := &file_icebath_plugins_cron_v1_cron_proto_msgTypes[36]
+	mi := &file_icebath_plugins_cron_v1_cron_proto_msgTypes[38]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3027,7 +3463,7 @@ func (x *StoreHealth) String() string {
 func (*StoreHealth) ProtoMessage() {}
 
 func (x *StoreHealth) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_cron_v1_cron_proto_msgTypes[36]
+	mi := &file_icebath_plugins_cron_v1_cron_proto_msgTypes[38]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3040,7 +3476,7 @@ func (x *StoreHealth) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StoreHealth.ProtoReflect.Descriptor instead.
 func (*StoreHealth) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_cron_v1_cron_proto_rawDescGZIP(), []int{36}
+	return file_icebath_plugins_cron_v1_cron_proto_rawDescGZIP(), []int{38}
 }
 
 func (x *StoreHealth) GetWritable() bool {
@@ -3096,13 +3532,16 @@ func (x *StoreHealth) GetLow() bool {
 type InboxItem struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Session holding the run's transcript and answer.
-	Session   string                 `protobuf:"bytes,1,opt,name=session,proto3" json:"session,omitempty"`
-	Job       string                 `protobuf:"bytes,2,opt,name=job,proto3" json:"job,omitempty"`
-	JobName   string                 `protobuf:"bytes,3,opt,name=job_name,json=jobName,proto3" json:"job_name,omitempty"`
+	Session string `protobuf:"bytes,1,opt,name=session,proto3" json:"session,omitempty"`
+	// ID and display name of the job that ran.
+	Job     string `protobuf:"bytes,2,opt,name=job,proto3" json:"job,omitempty"`
+	JobName string `protobuf:"bytes,3,opt,name=job_name,json=jobName,proto3" json:"job_name,omitempty"`
+	// When the run was filed.
 	Delivered *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=delivered,proto3" json:"delivered,omitempty"`
 	// Start of the delivered text on one line.
 	Preview string `protobuf:"bytes,5,opt,name=preview,proto3" json:"preview,omitempty"`
-	Unread  bool   `protobuf:"varint,6,opt,name=unread,proto3" json:"unread,omitempty"`
+	// True until the item is marked read.
+	Unread bool `protobuf:"varint,6,opt,name=unread,proto3" json:"unread,omitempty"`
 	// True while the run session is still replying.
 	Running bool `protobuf:"varint,7,opt,name=running,proto3" json:"running,omitempty"`
 	// True when the filed result is a failure notice.
@@ -3113,7 +3552,7 @@ type InboxItem struct {
 
 func (x *InboxItem) Reset() {
 	*x = InboxItem{}
-	mi := &file_icebath_plugins_cron_v1_cron_proto_msgTypes[37]
+	mi := &file_icebath_plugins_cron_v1_cron_proto_msgTypes[39]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3125,7 +3564,7 @@ func (x *InboxItem) String() string {
 func (*InboxItem) ProtoMessage() {}
 
 func (x *InboxItem) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_cron_v1_cron_proto_msgTypes[37]
+	mi := &file_icebath_plugins_cron_v1_cron_proto_msgTypes[39]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3138,7 +3577,7 @@ func (x *InboxItem) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use InboxItem.ProtoReflect.Descriptor instead.
 func (*InboxItem) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_cron_v1_cron_proto_rawDescGZIP(), []int{37}
+	return file_icebath_plugins_cron_v1_cron_proto_rawDescGZIP(), []int{39}
 }
 
 func (x *InboxItem) GetSession() string {
@@ -3197,10 +3636,12 @@ func (x *InboxItem) GetFailure() bool {
 	return false
 }
 
+// Lists the inbox.
 type InboxRequest struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Most items to return, newest first; zero uses 50 and the most is 200.
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile name, the active profile when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Most items to return, newest first, 50 when zero and 200 at the most.
 	Limit         int32 `protobuf:"varint,2,opt,name=limit,proto3" json:"limit,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -3208,7 +3649,7 @@ type InboxRequest struct {
 
 func (x *InboxRequest) Reset() {
 	*x = InboxRequest{}
-	mi := &file_icebath_plugins_cron_v1_cron_proto_msgTypes[38]
+	mi := &file_icebath_plugins_cron_v1_cron_proto_msgTypes[40]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3220,7 +3661,7 @@ func (x *InboxRequest) String() string {
 func (*InboxRequest) ProtoMessage() {}
 
 func (x *InboxRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_cron_v1_cron_proto_msgTypes[38]
+	mi := &file_icebath_plugins_cron_v1_cron_proto_msgTypes[40]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3233,7 +3674,7 @@ func (x *InboxRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use InboxRequest.ProtoReflect.Descriptor instead.
 func (*InboxRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_cron_v1_cron_proto_rawDescGZIP(), []int{38}
+	return file_icebath_plugins_cron_v1_cron_proto_rawDescGZIP(), []int{40}
 }
 
 func (x *InboxRequest) GetProfile() string {
@@ -3250,9 +3691,11 @@ func (x *InboxRequest) GetLimit() int32 {
 	return 0
 }
 
+// Inbox items.
 type InboxResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Items []*InboxItem           `protobuf:"bytes,1,rep,name=items,proto3" json:"items,omitempty"`
+	// Items, newest first.
+	Items []*InboxItem `protobuf:"bytes,1,rep,name=items,proto3" json:"items,omitempty"`
 	// Unread items among the newest 200.
 	Unread        int32 `protobuf:"varint,2,opt,name=unread,proto3" json:"unread,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -3261,7 +3704,7 @@ type InboxResponse struct {
 
 func (x *InboxResponse) Reset() {
 	*x = InboxResponse{}
-	mi := &file_icebath_plugins_cron_v1_cron_proto_msgTypes[39]
+	mi := &file_icebath_plugins_cron_v1_cron_proto_msgTypes[41]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3273,7 +3716,7 @@ func (x *InboxResponse) String() string {
 func (*InboxResponse) ProtoMessage() {}
 
 func (x *InboxResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_cron_v1_cron_proto_msgTypes[39]
+	mi := &file_icebath_plugins_cron_v1_cron_proto_msgTypes[41]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3286,7 +3729,7 @@ func (x *InboxResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use InboxResponse.ProtoReflect.Descriptor instead.
 func (*InboxResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_cron_v1_cron_proto_rawDescGZIP(), []int{39}
+	return file_icebath_plugins_cron_v1_cron_proto_rawDescGZIP(), []int{41}
 }
 
 func (x *InboxResponse) GetItems() []*InboxItem {
@@ -3303,10 +3746,13 @@ func (x *InboxResponse) GetUnread() int32 {
 	return 0
 }
 
+// Marks one inbox item.
 type MarkInboxRequest struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	Session string                 `protobuf:"bytes,2,opt,name=session,proto3" json:"session,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile name, the active profile when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Session of the item.
+	Session string `protobuf:"bytes,2,opt,name=session,proto3" json:"session,omitempty"`
 	// True marks the item read, false marks it unread again.
 	Read          bool `protobuf:"varint,3,opt,name=read,proto3" json:"read,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -3315,7 +3761,7 @@ type MarkInboxRequest struct {
 
 func (x *MarkInboxRequest) Reset() {
 	*x = MarkInboxRequest{}
-	mi := &file_icebath_plugins_cron_v1_cron_proto_msgTypes[40]
+	mi := &file_icebath_plugins_cron_v1_cron_proto_msgTypes[42]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3327,7 +3773,7 @@ func (x *MarkInboxRequest) String() string {
 func (*MarkInboxRequest) ProtoMessage() {}
 
 func (x *MarkInboxRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_cron_v1_cron_proto_msgTypes[40]
+	mi := &file_icebath_plugins_cron_v1_cron_proto_msgTypes[42]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3340,7 +3786,7 @@ func (x *MarkInboxRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MarkInboxRequest.ProtoReflect.Descriptor instead.
 func (*MarkInboxRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_cron_v1_cron_proto_rawDescGZIP(), []int{40}
+	return file_icebath_plugins_cron_v1_cron_proto_rawDescGZIP(), []int{42}
 }
 
 func (x *MarkInboxRequest) GetProfile() string {
@@ -3364,16 +3810,18 @@ func (x *MarkInboxRequest) GetRead() bool {
 	return false
 }
 
+// The marked item.
 type MarkInboxResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Item          *InboxItem             `protobuf:"bytes,1,opt,name=item,proto3" json:"item,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The item after the change.
+	Item          *InboxItem `protobuf:"bytes,1,opt,name=item,proto3" json:"item,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *MarkInboxResponse) Reset() {
 	*x = MarkInboxResponse{}
-	mi := &file_icebath_plugins_cron_v1_cron_proto_msgTypes[41]
+	mi := &file_icebath_plugins_cron_v1_cron_proto_msgTypes[43]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3385,7 +3833,7 @@ func (x *MarkInboxResponse) String() string {
 func (*MarkInboxResponse) ProtoMessage() {}
 
 func (x *MarkInboxResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_cron_v1_cron_proto_msgTypes[41]
+	mi := &file_icebath_plugins_cron_v1_cron_proto_msgTypes[43]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3398,7 +3846,7 @@ func (x *MarkInboxResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MarkInboxResponse.ProtoReflect.Descriptor instead.
 func (*MarkInboxResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_cron_v1_cron_proto_rawDescGZIP(), []int{41}
+	return file_icebath_plugins_cron_v1_cron_proto_rawDescGZIP(), []int{43}
 }
 
 func (x *MarkInboxResponse) GetItem() *InboxItem {
@@ -3408,16 +3856,21 @@ func (x *MarkInboxResponse) GetItem() *InboxItem {
 	return nil
 }
 
+// Checks the profile's jobs now.
 type TickRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Profile       string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile name, the active profile when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,2,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *TickRequest) Reset() {
 	*x = TickRequest{}
-	mi := &file_icebath_plugins_cron_v1_cron_proto_msgTypes[42]
+	mi := &file_icebath_plugins_cron_v1_cron_proto_msgTypes[44]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3429,7 +3882,7 @@ func (x *TickRequest) String() string {
 func (*TickRequest) ProtoMessage() {}
 
 func (x *TickRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_cron_v1_cron_proto_msgTypes[42]
+	mi := &file_icebath_plugins_cron_v1_cron_proto_msgTypes[44]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3442,7 +3895,7 @@ func (x *TickRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TickRequest.ProtoReflect.Descriptor instead.
 func (*TickRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_cron_v1_cron_proto_rawDescGZIP(), []int{42}
+	return file_icebath_plugins_cron_v1_cron_proto_rawDescGZIP(), []int{44}
 }
 
 func (x *TickRequest) GetProfile() string {
@@ -3452,6 +3905,14 @@ func (x *TickRequest) GetProfile() string {
 	return ""
 }
 
+func (x *TickRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+// What the check started.
 type TickResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Due runs the check started.
@@ -3464,7 +3925,7 @@ type TickResponse struct {
 
 func (x *TickResponse) Reset() {
 	*x = TickResponse{}
-	mi := &file_icebath_plugins_cron_v1_cron_proto_msgTypes[43]
+	mi := &file_icebath_plugins_cron_v1_cron_proto_msgTypes[45]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3476,7 +3937,7 @@ func (x *TickResponse) String() string {
 func (*TickResponse) ProtoMessage() {}
 
 func (x *TickResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_cron_v1_cron_proto_msgTypes[43]
+	mi := &file_icebath_plugins_cron_v1_cron_proto_msgTypes[45]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3489,7 +3950,7 @@ func (x *TickResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TickResponse.ProtoReflect.Descriptor instead.
 func (*TickResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_cron_v1_cron_proto_rawDescGZIP(), []int{43}
+	return file_icebath_plugins_cron_v1_cron_proto_rawDescGZIP(), []int{45}
 }
 
 func (x *TickResponse) GetStarted() int32 {
@@ -3528,7 +3989,7 @@ type Ticker struct {
 
 func (x *Ticker) Reset() {
 	*x = Ticker{}
-	mi := &file_icebath_plugins_cron_v1_cron_proto_msgTypes[44]
+	mi := &file_icebath_plugins_cron_v1_cron_proto_msgTypes[46]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3540,7 +4001,7 @@ func (x *Ticker) String() string {
 func (*Ticker) ProtoMessage() {}
 
 func (x *Ticker) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_cron_v1_cron_proto_msgTypes[44]
+	mi := &file_icebath_plugins_cron_v1_cron_proto_msgTypes[46]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3553,7 +4014,7 @@ func (x *Ticker) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Ticker.ProtoReflect.Descriptor instead.
 func (*Ticker) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_cron_v1_cron_proto_rawDescGZIP(), []int{44}
+	return file_icebath_plugins_cron_v1_cron_proto_rawDescGZIP(), []int{46}
 }
 
 func (x *Ticker) GetPid() int32 {
@@ -3612,16 +4073,18 @@ func (x *Ticker) GetFresh() bool {
 	return false
 }
 
+// Asks whether the profile's jobs are scheduled.
 type StatusRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Profile       string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile name, the active profile when empty.
+	Profile       string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *StatusRequest) Reset() {
 	*x = StatusRequest{}
-	mi := &file_icebath_plugins_cron_v1_cron_proto_msgTypes[45]
+	mi := &file_icebath_plugins_cron_v1_cron_proto_msgTypes[47]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3633,7 +4096,7 @@ func (x *StatusRequest) String() string {
 func (*StatusRequest) ProtoMessage() {}
 
 func (x *StatusRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_cron_v1_cron_proto_msgTypes[45]
+	mi := &file_icebath_plugins_cron_v1_cron_proto_msgTypes[47]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3646,7 +4109,7 @@ func (x *StatusRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StatusRequest.ProtoReflect.Descriptor instead.
 func (*StatusRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_cron_v1_cron_proto_rawDescGZIP(), []int{45}
+	return file_icebath_plugins_cron_v1_cron_proto_rawDescGZIP(), []int{47}
 }
 
 func (x *StatusRequest) GetProfile() string {
@@ -3656,6 +4119,7 @@ func (x *StatusRequest) GetProfile() string {
 	return ""
 }
 
+// Whether and how the profile's jobs are scheduled.
 type StatusResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// True when a scheduler in this or another icebath checks the profile's jobs, so due runs start.
@@ -3663,14 +4127,15 @@ type StatusResponse struct {
 	// Display name of the scheduler serving the profile, and why the built-in one stands in for a configured external scheduler.
 	Scheduler        string `protobuf:"bytes,2,opt,name=scheduler,proto3" json:"scheduler,omitempty"`
 	SchedulerProblem string `protobuf:"bytes,3,opt,name=scheduler_problem,json=schedulerProblem,proto3" json:"scheduler_problem,omitempty"`
-	// Heartbeat of the built-in scheduler; unset when no check has run for the profile yet or an external scheduler fires its jobs.
-	Ticker *Ticker      `protobuf:"bytes,4,opt,name=ticker,proto3" json:"ticker,omitempty"`
-	Store  *StoreHealth `protobuf:"bytes,5,opt,name=store,proto3" json:"store,omitempty"`
+	// Heartbeat of the built-in scheduler, unset when no check has run for the profile yet or an external scheduler fires its jobs.
+	Ticker *Ticker `protobuf:"bytes,4,opt,name=ticker,proto3" json:"ticker,omitempty"`
+	// Health of the job store.
+	Store *StoreHealth `protobuf:"bytes,5,opt,name=store,proto3" json:"store,omitempty"`
 	// Enabled jobs, jobs running now, and enabled jobs past their due time that have not run.
 	Active  int32 `protobuf:"varint,6,opt,name=active,proto3" json:"active,omitempty"`
 	Running int32 `protobuf:"varint,7,opt,name=running,proto3" json:"running,omitempty"`
 	Overdue int32 `protobuf:"varint,8,opt,name=overdue,proto3" json:"overdue,omitempty"`
-	// Enabled job with the earliest next run; unset when no job is scheduled.
+	// Enabled job with the earliest next run, unset when no job is scheduled.
 	Next *Job `protobuf:"bytes,9,opt,name=next,proto3" json:"next,omitempty"`
 	// Plain-language report of the above, one finding per line.
 	Lines         []string `protobuf:"bytes,10,rep,name=lines,proto3" json:"lines,omitempty"`
@@ -3680,7 +4145,7 @@ type StatusResponse struct {
 
 func (x *StatusResponse) Reset() {
 	*x = StatusResponse{}
-	mi := &file_icebath_plugins_cron_v1_cron_proto_msgTypes[46]
+	mi := &file_icebath_plugins_cron_v1_cron_proto_msgTypes[48]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3692,7 +4157,7 @@ func (x *StatusResponse) String() string {
 func (*StatusResponse) ProtoMessage() {}
 
 func (x *StatusResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_cron_v1_cron_proto_msgTypes[46]
+	mi := &file_icebath_plugins_cron_v1_cron_proto_msgTypes[48]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3705,7 +4170,7 @@ func (x *StatusResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StatusResponse.ProtoReflect.Descriptor instead.
 func (*StatusResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_cron_v1_cron_proto_rawDescGZIP(), []int{46}
+	return file_icebath_plugins_cron_v1_cron_proto_rawDescGZIP(), []int{48}
 }
 
 func (x *StatusResponse) GetServed() bool {
@@ -3780,9 +4245,10 @@ func (x *StatusResponse) GetLines() []string {
 
 // Health problem of one job found by the job doctor.
 type Issue struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Job     string                 `protobuf:"bytes,1,opt,name=job,proto3" json:"job,omitempty"`
-	JobName string                 `protobuf:"bytes,2,opt,name=job_name,json=jobName,proto3" json:"job_name,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// ID and display name of the job.
+	Job     string `protobuf:"bytes,1,opt,name=job,proto3" json:"job,omitempty"`
+	JobName string `protobuf:"bytes,2,opt,name=job_name,json=jobName,proto3" json:"job_name,omitempty"`
 	// What is wrong, and what to do about it.
 	Problem string `protobuf:"bytes,3,opt,name=problem,proto3" json:"problem,omitempty"`
 	Fix     string `protobuf:"bytes,4,opt,name=fix,proto3" json:"fix,omitempty"`
@@ -3794,7 +4260,7 @@ type Issue struct {
 
 func (x *Issue) Reset() {
 	*x = Issue{}
-	mi := &file_icebath_plugins_cron_v1_cron_proto_msgTypes[47]
+	mi := &file_icebath_plugins_cron_v1_cron_proto_msgTypes[49]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3806,7 +4272,7 @@ func (x *Issue) String() string {
 func (*Issue) ProtoMessage() {}
 
 func (x *Issue) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_cron_v1_cron_proto_msgTypes[47]
+	mi := &file_icebath_plugins_cron_v1_cron_proto_msgTypes[49]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3819,7 +4285,7 @@ func (x *Issue) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Issue.ProtoReflect.Descriptor instead.
 func (*Issue) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_cron_v1_cron_proto_rawDescGZIP(), []int{47}
+	return file_icebath_plugins_cron_v1_cron_proto_rawDescGZIP(), []int{49}
 }
 
 func (x *Issue) GetJob() string {
@@ -3857,16 +4323,18 @@ func (x *Issue) GetSevere() bool {
 	return false
 }
 
+// Asks for the job doctor's findings.
 type DoctorRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Profile       string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile name, the active profile when empty.
+	Profile       string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *DoctorRequest) Reset() {
 	*x = DoctorRequest{}
-	mi := &file_icebath_plugins_cron_v1_cron_proto_msgTypes[48]
+	mi := &file_icebath_plugins_cron_v1_cron_proto_msgTypes[50]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3878,7 +4346,7 @@ func (x *DoctorRequest) String() string {
 func (*DoctorRequest) ProtoMessage() {}
 
 func (x *DoctorRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_cron_v1_cron_proto_msgTypes[48]
+	mi := &file_icebath_plugins_cron_v1_cron_proto_msgTypes[50]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3891,7 +4359,7 @@ func (x *DoctorRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DoctorRequest.ProtoReflect.Descriptor instead.
 func (*DoctorRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_cron_v1_cron_proto_rawDescGZIP(), []int{48}
+	return file_icebath_plugins_cron_v1_cron_proto_rawDescGZIP(), []int{50}
 }
 
 func (x *DoctorRequest) GetProfile() string {
@@ -3901,9 +4369,11 @@ func (x *DoctorRequest) GetProfile() string {
 	return ""
 }
 
+// The job doctor's findings.
 type DoctorResponse struct {
-	state  protoimpl.MessageState `protogen:"open.v1"`
-	Issues []*Issue               `protobuf:"bytes,1,rep,name=issues,proto3" json:"issues,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Problems found, by job.
+	Issues []*Issue `protobuf:"bytes,1,rep,name=issues,proto3" json:"issues,omitempty"`
 	// Jobs checked.
 	Checked       int32 `protobuf:"varint,2,opt,name=checked,proto3" json:"checked,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -3912,7 +4382,7 @@ type DoctorResponse struct {
 
 func (x *DoctorResponse) Reset() {
 	*x = DoctorResponse{}
-	mi := &file_icebath_plugins_cron_v1_cron_proto_msgTypes[49]
+	mi := &file_icebath_plugins_cron_v1_cron_proto_msgTypes[51]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3924,7 +4394,7 @@ func (x *DoctorResponse) String() string {
 func (*DoctorResponse) ProtoMessage() {}
 
 func (x *DoctorResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_cron_v1_cron_proto_msgTypes[49]
+	mi := &file_icebath_plugins_cron_v1_cron_proto_msgTypes[51]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3937,7 +4407,7 @@ func (x *DoctorResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DoctorResponse.ProtoReflect.Descriptor instead.
 func (*DoctorResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_cron_v1_cron_proto_rawDescGZIP(), []int{49}
+	return file_icebath_plugins_cron_v1_cron_proto_rawDescGZIP(), []int{51}
 }
 
 func (x *DoctorResponse) GetIssues() []*Issue {
@@ -3954,16 +4424,21 @@ func (x *DoctorResponse) GetChecked() int32 {
 	return 0
 }
 
+// Adds the catalog starters to the suggestions.
 type CatalogRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Profile       string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile name, the active profile when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,2,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *CatalogRequest) Reset() {
 	*x = CatalogRequest{}
-	mi := &file_icebath_plugins_cron_v1_cron_proto_msgTypes[50]
+	mi := &file_icebath_plugins_cron_v1_cron_proto_msgTypes[52]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3975,7 +4450,7 @@ func (x *CatalogRequest) String() string {
 func (*CatalogRequest) ProtoMessage() {}
 
 func (x *CatalogRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_cron_v1_cron_proto_msgTypes[50]
+	mi := &file_icebath_plugins_cron_v1_cron_proto_msgTypes[52]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3988,7 +4463,7 @@ func (x *CatalogRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CatalogRequest.ProtoReflect.Descriptor instead.
 func (*CatalogRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_cron_v1_cron_proto_rawDescGZIP(), []int{50}
+	return file_icebath_plugins_cron_v1_cron_proto_rawDescGZIP(), []int{52}
 }
 
 func (x *CatalogRequest) GetProfile() string {
@@ -3998,9 +4473,17 @@ func (x *CatalogRequest) GetProfile() string {
 	return ""
 }
 
+func (x *CatalogRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+// What the catalog added.
 type CatalogResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Catalog starters added to the pending suggestions; empty when each was already offered or answered, or the list is full.
+	// Catalog starters added to the pending suggestions, empty when each was already offered or answered, or the list is full.
 	Added         []*Suggestion `protobuf:"bytes,1,rep,name=added,proto3" json:"added,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -4008,7 +4491,7 @@ type CatalogResponse struct {
 
 func (x *CatalogResponse) Reset() {
 	*x = CatalogResponse{}
-	mi := &file_icebath_plugins_cron_v1_cron_proto_msgTypes[51]
+	mi := &file_icebath_plugins_cron_v1_cron_proto_msgTypes[53]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4020,7 +4503,7 @@ func (x *CatalogResponse) String() string {
 func (*CatalogResponse) ProtoMessage() {}
 
 func (x *CatalogResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_cron_v1_cron_proto_msgTypes[51]
+	mi := &file_icebath_plugins_cron_v1_cron_proto_msgTypes[53]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4033,7 +4516,7 @@ func (x *CatalogResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CatalogResponse.ProtoReflect.Descriptor instead.
 func (*CatalogResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_cron_v1_cron_proto_rawDescGZIP(), []int{51}
+	return file_icebath_plugins_cron_v1_cron_proto_rawDescGZIP(), []int{53}
 }
 
 func (x *CatalogResponse) GetAdded() []*Suggestion {
@@ -4043,16 +4526,21 @@ func (x *CatalogResponse) GetAdded() []*Suggestion {
 	return nil
 }
 
+// Removes accepted suggestion records.
 type ClearSuggestionsRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Profile       string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile name, the active profile when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,2,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *ClearSuggestionsRequest) Reset() {
 	*x = ClearSuggestionsRequest{}
-	mi := &file_icebath_plugins_cron_v1_cron_proto_msgTypes[52]
+	mi := &file_icebath_plugins_cron_v1_cron_proto_msgTypes[54]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4064,7 +4552,7 @@ func (x *ClearSuggestionsRequest) String() string {
 func (*ClearSuggestionsRequest) ProtoMessage() {}
 
 func (x *ClearSuggestionsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_cron_v1_cron_proto_msgTypes[52]
+	mi := &file_icebath_plugins_cron_v1_cron_proto_msgTypes[54]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4077,7 +4565,7 @@ func (x *ClearSuggestionsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ClearSuggestionsRequest.ProtoReflect.Descriptor instead.
 func (*ClearSuggestionsRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_cron_v1_cron_proto_rawDescGZIP(), []int{52}
+	return file_icebath_plugins_cron_v1_cron_proto_rawDescGZIP(), []int{54}
 }
 
 func (x *ClearSuggestionsRequest) GetProfile() string {
@@ -4087,6 +4575,14 @@ func (x *ClearSuggestionsRequest) GetProfile() string {
 	return ""
 }
 
+func (x *ClearSuggestionsRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+// What was removed.
 type ClearSuggestionsResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Accepted suggestion records removed.
@@ -4097,7 +4593,7 @@ type ClearSuggestionsResponse struct {
 
 func (x *ClearSuggestionsResponse) Reset() {
 	*x = ClearSuggestionsResponse{}
-	mi := &file_icebath_plugins_cron_v1_cron_proto_msgTypes[53]
+	mi := &file_icebath_plugins_cron_v1_cron_proto_msgTypes[55]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4109,7 +4605,7 @@ func (x *ClearSuggestionsResponse) String() string {
 func (*ClearSuggestionsResponse) ProtoMessage() {}
 
 func (x *ClearSuggestionsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_cron_v1_cron_proto_msgTypes[53]
+	mi := &file_icebath_plugins_cron_v1_cron_proto_msgTypes[55]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4122,7 +4618,7 @@ func (x *ClearSuggestionsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ClearSuggestionsResponse.ProtoReflect.Descriptor instead.
 func (*ClearSuggestionsResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_cron_v1_cron_proto_rawDescGZIP(), []int{53}
+	return file_icebath_plugins_cron_v1_cron_proto_rawDescGZIP(), []int{55}
 }
 
 func (x *ClearSuggestionsResponse) GetCleared() int32 {
@@ -4132,12 +4628,16 @@ func (x *ClearSuggestionsResponse) GetCleared() int32 {
 	return 0
 }
 
+// Previews a schedule.
 type PreviewRequest struct {
-	state    protoimpl.MessageState `protogen:"open.v1"`
-	Profile  string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	Schedule string                 `protobuf:"bytes,2,opt,name=schedule,proto3" json:"schedule,omitempty"`
-	Timezone string                 `protobuf:"bytes,3,opt,name=timezone,proto3" json:"timezone,omitempty"`
-	// Target job ID used to compute hash-based schedule fields (H); empty for unsaved jobs.
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile name, the active profile when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Schedule to read, in any form a job takes.
+	Schedule string `protobuf:"bytes,2,opt,name=schedule,proto3" json:"schedule,omitempty"`
+	// IANA time zone to read it in, the profile's when empty.
+	Timezone string `protobuf:"bytes,3,opt,name=timezone,proto3" json:"timezone,omitempty"`
+	// Target job ID used to compute hash-based schedule fields (H), empty for unsaved jobs.
 	Job           string `protobuf:"bytes,4,opt,name=job,proto3" json:"job,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -4145,7 +4645,7 @@ type PreviewRequest struct {
 
 func (x *PreviewRequest) Reset() {
 	*x = PreviewRequest{}
-	mi := &file_icebath_plugins_cron_v1_cron_proto_msgTypes[54]
+	mi := &file_icebath_plugins_cron_v1_cron_proto_msgTypes[56]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4157,7 +4657,7 @@ func (x *PreviewRequest) String() string {
 func (*PreviewRequest) ProtoMessage() {}
 
 func (x *PreviewRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_cron_v1_cron_proto_msgTypes[54]
+	mi := &file_icebath_plugins_cron_v1_cron_proto_msgTypes[56]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4170,7 +4670,7 @@ func (x *PreviewRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PreviewRequest.ProtoReflect.Descriptor instead.
 func (*PreviewRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_cron_v1_cron_proto_rawDescGZIP(), []int{54}
+	return file_icebath_plugins_cron_v1_cron_proto_rawDescGZIP(), []int{56}
 }
 
 func (x *PreviewRequest) GetProfile() string {
@@ -4201,9 +4701,11 @@ func (x *PreviewRequest) GetJob() string {
 	return ""
 }
 
+// A schedule as it reads.
 type PreviewResponse struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Display string                 `protobuf:"bytes,1,opt,name=display,proto3" json:"display,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Schedule as it is shown.
+	Display string `protobuf:"bytes,1,opt,name=display,proto3" json:"display,omitempty"`
 	// Up to five upcoming execution timestamps.
 	Next []*timestamppb.Timestamp `protobuf:"bytes,2,rep,name=next,proto3" json:"next,omitempty"`
 	// Parse error message identifying the invalid field.
@@ -4218,7 +4720,7 @@ type PreviewResponse struct {
 
 func (x *PreviewResponse) Reset() {
 	*x = PreviewResponse{}
-	mi := &file_icebath_plugins_cron_v1_cron_proto_msgTypes[55]
+	mi := &file_icebath_plugins_cron_v1_cron_proto_msgTypes[57]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4230,7 +4732,7 @@ func (x *PreviewResponse) String() string {
 func (*PreviewResponse) ProtoMessage() {}
 
 func (x *PreviewResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_cron_v1_cron_proto_msgTypes[55]
+	mi := &file_icebath_plugins_cron_v1_cron_proto_msgTypes[57]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4243,7 +4745,7 @@ func (x *PreviewResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PreviewResponse.ProtoReflect.Descriptor instead.
 func (*PreviewResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_cron_v1_cron_proto_rawDescGZIP(), []int{55}
+	return file_icebath_plugins_cron_v1_cron_proto_rawDescGZIP(), []int{57}
 }
 
 func (x *PreviewResponse) GetDisplay() string {
@@ -4285,7 +4787,7 @@ var File_icebath_plugins_cron_v1_cron_proto protoreflect.FileDescriptor
 
 const file_icebath_plugins_cron_v1_cron_proto_rawDesc = "" +
 	"\n" +
-	"\"icebath/plugins/cron/v1/cron.proto\x12\x17icebath.plugins.cron.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"\xa7\x0f\n" +
+	"\"icebath/plugins/cron/v1/cron.proto\x12\x17icebath.plugins.cron.v1\x1a\x1fgoogle/protobuf/timestamp.proto\x1a icebath/options/v1/options.proto\"\xae\x10\n" +
 	"\x03Job\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x14\n" +
@@ -4353,7 +4855,11 @@ const file_icebath_plugins_cron_v1_cron_proto_rawDesc = "" +
 	"\x06queued\x188 \x01(\v2\x1a.google.protobuf.TimestampR\x06queued\x12\x1f\n" +
 	"\vretry_cause\x189 \x01(\tR\n" +
 	"retryCause\x12\x16\n" +
-	"\x06mirror\x18: \x01(\tR\x06mirror\"\xea\x01\n" +
+	"\x06mirror\x18: \x01(\tR\x06mirror\x12\x12\n" +
+	"\x04kind\x18; \x01(\tR\x04kind\x12\x18\n" +
+	"\aactions\x18< \x03(\tR\aactions\x12#\n" +
+	"\rdeliver_shown\x18= \x01(\tR\fdeliverShown\x122\n" +
+	"\x15failure_deliver_shown\x18> \x01(\tR\x13failureDeliverShown\"\xea\x01\n" +
 	"\x04Hold\x12\x1a\n" +
 	"\bprovider\x18\x01 \x01(\tR\bprovider\x120\n" +
 	"\x05until\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\x05until\x120\n" +
@@ -4362,10 +4868,12 @@ const file_icebath_plugins_cron_v1_cron_proto_rawDesc = "" +
 	"\x04kind\x18\x05 \x01(\tR\x04kind\x12\x14\n" +
 	"\x05error\x18\x06 \x01(\tR\x05error\x12\x12\n" +
 	"\x04main\x18\a \x01(\bR\x04main\x12\x12\n" +
-	"\x04held\x18\b \x01(\x05R\x04held\"C\n" +
+	"\x04held\x18\b \x01(\x05R\x04held\"b\n" +
 	"\vLiftRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x1a\n" +
-	"\bprovider\x18\x02 \x01(\tR\bprovider\"U\n" +
+	"\bprovider\x18\x02 \x01(\tR\bprovider\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x03 \x01(\tR\trequestId\"U\n" +
 	"\fLiftResponse\x121\n" +
 	"\x04hold\x18\x01 \x01(\v2\x1d.icebath.plugins.cron.v1.HoldR\x04hold\x12\x12\n" +
 	"\x04said\x18\x02 \x01(\tR\x04said\"\xa1\x03\n" +
@@ -4386,25 +4894,32 @@ const file_icebath_plugins_cron_v1_cron_proto_rawDesc = "" +
 	"\x10IncidentsRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x10\n" +
 	"\x03job\x18\x02 \x01(\tR\x03job\x12\x12\n" +
-	"\x04open\x18\x03 \x01(\bR\x04open\"T\n" +
+	"\x04open\x18\x03 \x01(\bR\x04open\"\xb9\x01\n" +
 	"\x11IncidentsResponse\x12?\n" +
-	"\tincidents\x18\x01 \x03(\v2!.icebath.plugins.cron.v1.IncidentR\tincidents\"6\n" +
+	"\tincidents\x18\x01 \x03(\v2!.icebath.plugins.cron.v1.IncidentR\tincidents\x12\x1f\n" +
+	"\vfailed_runs\x18\x02 \x01(\x05R\n" +
+	"failedRuns\x12B\n" +
+	"\x0flast_failed_run\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\rlastFailedRun\"U\n" +
 	"\n" +
 	"AckRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x0e\n" +
-	"\x02id\x18\x02 \x01(\tR\x02id\"`\n" +
+	"\x02id\x18\x02 \x01(\tR\x02id\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x03 \x01(\tR\trequestId\"`\n" +
 	"\vAckResponse\x12=\n" +
 	"\bincident\x18\x01 \x01(\v2!.icebath.plugins.cron.v1.IncidentR\bincident\x12\x12\n" +
 	"\x04said\x18\x02 \x01(\tR\x04said\"'\n" +
 	"\vListRequest\x12\x18\n" +
-	"\aprofile\x18\x01 \x01(\tR\aprofile\"\x94\x02\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\"\x8c\x03\n" +
 	"\fListResponse\x120\n" +
 	"\x04jobs\x18\x01 \x03(\v2\x1c.icebath.plugins.cron.v1.JobR\x04jobs\x12\x1c\n" +
 	"\tscheduler\x18\x02 \x01(\tR\tscheduler\x12+\n" +
 	"\x11scheduler_problem\x18\x03 \x01(\tR\x10schedulerProblem\x123\n" +
 	"\x05holds\x18\x04 \x03(\v2\x1d.icebath.plugins.cron.v1.HoldR\x05holds\x12:\n" +
 	"\x05store\x18\x05 \x01(\v2$.icebath.plugins.cron.v1.StoreHealthR\x05store\x12\x16\n" +
-	"\x06notice\x18\x06 \x01(\tR\x06notice\"\x1d\n" +
+	"\x06notice\x18\x06 \x01(\tR\x06notice\x12E\n" +
+	"\vsuggestions\x18\a \x03(\v2#.icebath.plugins.cron.v1.SuggestionR\vsuggestions\x12/\n" +
+	"\x13suggestions_problem\x18\b \x01(\tR\x12suggestionsProblem\"\x1d\n" +
 	"\x05Names\x12\x14\n" +
 	"\x05names\x18\x01 \x03(\tR\x05names\"@\n" +
 	"\bToolsets\x12\x1e\n" +
@@ -4476,11 +4991,13 @@ const file_icebath_plugins_cron_v1_cron_proto_rawDesc = "" +
 	"\x0e_paused_reasonB\b\n" +
 	"\x06_speedB\a\n" +
 	"\x05_wrapB\t\n" +
-	"\a_mirror\"s\n" +
+	"\a_mirror\"\x92\x01\n" +
 	"\vSaveRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x0e\n" +
 	"\x02id\x18\x02 \x01(\tR\x02id\x12:\n" +
-	"\achanges\x18\x03 \x01(\v2 .icebath.plugins.cron.v1.ChangesR\achanges\"X\n" +
+	"\achanges\x18\x03 \x01(\v2 .icebath.plugins.cron.v1.ChangesR\achanges\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x04 \x01(\tR\trequestId\"X\n" +
 	"\fSaveResponse\x12.\n" +
 	"\x03job\x18\x01 \x01(\v2\x1c.icebath.plugins.cron.v1.JobR\x03job\x12\x18\n" +
 	"\anotices\x18\x02 \x03(\tR\anotices\"d\n" +
@@ -4489,18 +5006,31 @@ const file_icebath_plugins_cron_v1_cron_proto_rawDesc = "" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x0e\n" +
 	"\x02id\x18\x02 \x01(\tR\x02id\x12\x14\n" +
 	"\x05until\x18\x03 \x01(\tR\x05until\x12\x16\n" +
-	"\x06reason\x18\x04 \x01(\tR\x06reason\"\x8b\x01\n" +
+	"\x06reason\x18\x04 \x01(\tR\x06reason\"n\n" +
+	"\rResumeRequest\x12\x18\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x0e\n" +
+	"\x02id\x18\x02 \x01(\tR\x02id\x12\x14\n" +
+	"\x05until\x18\x03 \x01(\tR\x05until\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x04 \x01(\tR\trequestId\"X\n" +
+	"\rRemoveRequest\x12\x18\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x0e\n" +
+	"\x02id\x18\x02 \x01(\tR\x02id\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x03 \x01(\tR\trequestId\"\x8b\x01\n" +
 	"\vJobResponse\x12.\n" +
 	"\x03job\x18\x01 \x01(\v2\x1c.icebath.plugins.cron.v1.JobR\x03job\x12\x18\n" +
 	"\amessage\x18\x02 \x01(\tR\amessage\x12\x18\n" +
 	"\aoutcome\x18\x03 \x01(\tR\aoutcome\x12\x18\n" +
-	"\afailure\x18\x04 \x01(\tR\afailure\"d\n" +
+	"\afailure\x18\x04 \x01(\tR\afailure\"\x83\x01\n" +
 	"\n" +
 	"RunRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x0e\n" +
 	"\x02id\x18\x02 \x01(\tR\x02id\x12\x18\n" +
 	"\acontext\x18\x03 \x01(\tR\acontext\x12\x12\n" +
-	"\x04wait\x18\x04 \x01(\bR\x04wait\"\\\n" +
+	"\x04wait\x18\x04 \x01(\bR\x04wait\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x05 \x01(\tR\trequestId\"\\\n" +
 	"\x06Output\x12\x12\n" +
 	"\x04path\x18\x01 \x01(\tR\x04path\x12*\n" +
 	"\x02at\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\x02at\x12\x12\n" +
@@ -4512,12 +5042,15 @@ const file_icebath_plugins_cron_v1_cron_proto_rawDesc = "" +
 	"\x02id\x18\x02 \x01(\tR\x02id\x12\x12\n" +
 	"\x04path\x18\x03 \x01(\tR\x04path\"$\n" +
 	"\x0eOutputResponse\x12\x12\n" +
-	"\x04text\x18\x01 \x01(\tR\x04text\"_\n" +
+	"\x04text\x18\x01 \x01(\tR\x04text\"\x92\x01\n" +
 	"\vNoteRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x0e\n" +
 	"\x02id\x18\x02 \x01(\tR\x02id\x12\x10\n" +
 	"\x03key\x18\x03 \x01(\tR\x03key\x12\x14\n" +
-	"\x05value\x18\x04 \x01(\tR\x05value\"\xb9\x02\n" +
+	"\x05value\x18\x04 \x01(\tR\x05value\x12\x12\n" +
+	"\x04from\x18\x05 \x01(\tR\x04from\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x06 \x01(\tR\trequestId\"\xb9\x02\n" +
 	"\rNotesResponse\x12G\n" +
 	"\x05notes\x18\x01 \x03(\v21.icebath.plugins.cron.v1.NotesResponse.NotesEntryR\x05notes\x12M\n" +
 	"\aupdated\x18\x02 \x03(\v23.icebath.plugins.cron.v1.NotesResponse.UpdatedEntryR\aupdated\x1a8\n" +
@@ -4551,13 +5084,15 @@ const file_icebath_plugins_cron_v1_cron_proto_rawDesc = "" +
 	"\x12BlueprintsResponse\x12B\n" +
 	"\n" +
 	"blueprints\x18\x01 \x03(\v2\".icebath.plugins.cron.v1.BlueprintR\n" +
-	"blueprints\"\xec\x01\n" +
+	"blueprints\"\x8b\x02\n" +
 	"\vFillRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x10\n" +
 	"\x03key\x18\x02 \x01(\tR\x03key\x12H\n" +
 	"\x06values\x18\x03 \x03(\v20.icebath.plugins.cron.v1.FillRequest.ValuesEntryR\x06values\x12\x18\n" +
 	"\adeliver\x18\x04 \x01(\tR\adeliver\x12\x12\n" +
-	"\x04name\x18\x05 \x01(\tR\x04name\x1a9\n" +
+	"\x04name\x18\x05 \x01(\tR\x04name\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x06 \x01(\tR\trequestId\x1a9\n" +
 	"\vValuesEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xa0\x01\n" +
@@ -4572,10 +5107,12 @@ const file_icebath_plugins_cron_v1_cron_proto_rawDesc = "" +
 	"\x12SuggestionsRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\"\\\n" +
 	"\x13SuggestionsResponse\x12E\n" +
-	"\vsuggestions\x18\x01 \x03(\v2#.icebath.plugins.cron.v1.SuggestionR\vsuggestions\"=\n" +
+	"\vsuggestions\x18\x01 \x03(\v2#.icebath.plugins.cron.v1.SuggestionR\vsuggestions\"\\\n" +
 	"\x11SuggestionRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x0e\n" +
-	"\x02id\x18\x02 \x01(\tR\x02id\"\x11\n" +
+	"\x02id\x18\x02 \x01(\tR\x02id\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x03 \x01(\tR\trequestId\"\x11\n" +
 	"\x0fDismissResponse\"Z\n" +
 	"\x06Triage\x12\x1a\n" +
 	"\bcriteria\x18\x01 \x01(\tR\bcriteria\x12\x1c\n" +
@@ -4609,9 +5146,11 @@ const file_icebath_plugins_cron_v1_cron_proto_rawDesc = "" +
 	"\asession\x18\x02 \x01(\tR\asession\x12\x12\n" +
 	"\x04read\x18\x03 \x01(\bR\x04read\"K\n" +
 	"\x11MarkInboxResponse\x126\n" +
-	"\x04item\x18\x01 \x01(\v2\".icebath.plugins.cron.v1.InboxItemR\x04item\"'\n" +
+	"\x04item\x18\x01 \x01(\v2\".icebath.plugins.cron.v1.InboxItemR\x04item\"F\n" +
 	"\vTickRequest\x12\x18\n" +
-	"\aprofile\x18\x01 \x01(\tR\aprofile\"<\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x02 \x01(\tR\trequestId\"<\n" +
 	"\fTickResponse\x12\x18\n" +
 	"\astarted\x18\x01 \x01(\x05R\astarted\x12\x12\n" +
 	"\x04said\x18\x02 \x01(\tR\x04said\"\xe2\x01\n" +
@@ -4648,13 +5187,17 @@ const file_icebath_plugins_cron_v1_cron_proto_rawDesc = "" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\"b\n" +
 	"\x0eDoctorResponse\x126\n" +
 	"\x06issues\x18\x01 \x03(\v2\x1e.icebath.plugins.cron.v1.IssueR\x06issues\x12\x18\n" +
-	"\achecked\x18\x02 \x01(\x05R\achecked\"*\n" +
+	"\achecked\x18\x02 \x01(\x05R\achecked\"I\n" +
 	"\x0eCatalogRequest\x12\x18\n" +
-	"\aprofile\x18\x01 \x01(\tR\aprofile\"L\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x02 \x01(\tR\trequestId\"L\n" +
 	"\x0fCatalogResponse\x129\n" +
-	"\x05added\x18\x01 \x03(\v2#.icebath.plugins.cron.v1.SuggestionR\x05added\"3\n" +
+	"\x05added\x18\x01 \x03(\v2#.icebath.plugins.cron.v1.SuggestionR\x05added\"R\n" +
 	"\x17ClearSuggestionsRequest\x12\x18\n" +
-	"\aprofile\x18\x01 \x01(\tR\aprofile\"4\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x02 \x01(\tR\trequestId\"4\n" +
 	"\x18ClearSuggestionsResponse\x12\x18\n" +
 	"\acleared\x18\x01 \x01(\x05R\acleared\"t\n" +
 	"\x0ePreviewRequest\x12\x18\n" +
@@ -4667,36 +5210,37 @@ const file_icebath_plugins_cron_v1_cron_proto_rawDesc = "" +
 	"\x04next\x18\x02 \x03(\v2\x1a.google.protobuf.TimestampR\x04next\x12\x18\n" +
 	"\aproblem\x18\x03 \x01(\tR\aproblem\x12\x18\n" +
 	"\ameaning\x18\x04 \x01(\tR\ameaning\x12\x12\n" +
-	"\x04note\x18\x05 \x01(\tR\x04note2\xa8\x13\n" +
-	"\vCronService\x12S\n" +
-	"\x04List\x12$.icebath.plugins.cron.v1.ListRequest\x1a%.icebath.plugins.cron.v1.ListResponse\x12S\n" +
-	"\x04Save\x12$.icebath.plugins.cron.v1.SaveRequest\x1a%.icebath.plugins.cron.v1.SaveResponse\x12R\n" +
-	"\x05Pause\x12#.icebath.plugins.cron.v1.JobRequest\x1a$.icebath.plugins.cron.v1.JobResponse\x12S\n" +
-	"\x06Resume\x12#.icebath.plugins.cron.v1.JobRequest\x1a$.icebath.plugins.cron.v1.JobResponse\x12S\n" +
-	"\x06Remove\x12#.icebath.plugins.cron.v1.JobRequest\x1a$.icebath.plugins.cron.v1.JobResponse\x12P\n" +
-	"\x03Run\x12#.icebath.plugins.cron.v1.RunRequest\x1a$.icebath.plugins.cron.v1.JobResponse\x12S\n" +
-	"\x06Cancel\x12#.icebath.plugins.cron.v1.JobRequest\x1a$.icebath.plugins.cron.v1.JobResponse\x12X\n" +
-	"\aOutputs\x12#.icebath.plugins.cron.v1.JobRequest\x1a(.icebath.plugins.cron.v1.OutputsResponse\x12Y\n" +
-	"\x06Output\x12&.icebath.plugins.cron.v1.OutputRequest\x1a'.icebath.plugins.cron.v1.OutputResponse\x12T\n" +
-	"\x05Notes\x12#.icebath.plugins.cron.v1.JobRequest\x1a&.icebath.plugins.cron.v1.NotesResponse\x12T\n" +
-	"\x04Note\x12$.icebath.plugins.cron.v1.NoteRequest\x1a&.icebath.plugins.cron.v1.NotesResponse\x12e\n" +
+	"\x04note\x18\x05 \x01(\tR\x04note2\xaa\x15\n" +
+	"\vCronService\x12X\n" +
+	"\x04List\x12$.icebath.plugins.cron.v1.ListRequest\x1a%.icebath.plugins.cron.v1.ListResponse\"\x03\x90\x02\x01\x12[\n" +
+	"\x05Watch\x12$.icebath.plugins.cron.v1.ListRequest\x1a%.icebath.plugins.cron.v1.ListResponse\"\x03\x90\x02\x010\x01\x12\\\n" +
+	"\x04Save\x12$.icebath.plugins.cron.v1.SaveRequest\x1a%.icebath.plugins.cron.v1.SaveResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12W\n" +
+	"\x05Pause\x12#.icebath.plugins.cron.v1.JobRequest\x1a$.icebath.plugins.cron.v1.JobResponse\"\x03\x90\x02\x02\x12_\n" +
+	"\x06Resume\x12&.icebath.plugins.cron.v1.ResumeRequest\x1a$.icebath.plugins.cron.v1.JobResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12[\n" +
+	"\x06Remove\x12&.icebath.plugins.cron.v1.RemoveRequest\x1a$.icebath.plugins.cron.v1.JobResponse\"\x03\x90\x02\x02\x12Y\n" +
+	"\x03Run\x12#.icebath.plugins.cron.v1.RunRequest\x1a$.icebath.plugins.cron.v1.JobResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12X\n" +
+	"\x06Cancel\x12#.icebath.plugins.cron.v1.JobRequest\x1a$.icebath.plugins.cron.v1.JobResponse\"\x03\x90\x02\x02\x12]\n" +
+	"\aOutputs\x12#.icebath.plugins.cron.v1.JobRequest\x1a(.icebath.plugins.cron.v1.OutputsResponse\"\x03\x90\x02\x01\x12^\n" +
+	"\x06Output\x12&.icebath.plugins.cron.v1.OutputRequest\x1a'.icebath.plugins.cron.v1.OutputResponse\"\x03\x90\x02\x01\x12Y\n" +
+	"\x05Notes\x12#.icebath.plugins.cron.v1.JobRequest\x1a&.icebath.plugins.cron.v1.NotesResponse\"\x03\x90\x02\x01\x12Y\n" +
+	"\x04Note\x12$.icebath.plugins.cron.v1.NoteRequest\x1a&.icebath.plugins.cron.v1.NotesResponse\"\x03\x90\x02\x02\x12j\n" +
 	"\n" +
-	"Blueprints\x12*.icebath.plugins.cron.v1.BlueprintsRequest\x1a+.icebath.plugins.cron.v1.BlueprintsResponse\x12S\n" +
-	"\x04Fill\x12$.icebath.plugins.cron.v1.FillRequest\x1a%.icebath.plugins.cron.v1.SaveResponse\x12h\n" +
-	"\vSuggestions\x12+.icebath.plugins.cron.v1.SuggestionsRequest\x1a,.icebath.plugins.cron.v1.SuggestionsResponse\x12[\n" +
-	"\x06Accept\x12*.icebath.plugins.cron.v1.SuggestionRequest\x1a%.icebath.plugins.cron.v1.SaveResponse\x12_\n" +
-	"\aDismiss\x12*.icebath.plugins.cron.v1.SuggestionRequest\x1a(.icebath.plugins.cron.v1.DismissResponse\x12\\\n" +
-	"\aPreview\x12'.icebath.plugins.cron.v1.PreviewRequest\x1a(.icebath.plugins.cron.v1.PreviewResponse\x12b\n" +
-	"\tIncidents\x12).icebath.plugins.cron.v1.IncidentsRequest\x1a*.icebath.plugins.cron.v1.IncidentsResponse\x12P\n" +
-	"\x03Ack\x12#.icebath.plugins.cron.v1.AckRequest\x1a$.icebath.plugins.cron.v1.AckResponse\x12S\n" +
-	"\x04Lift\x12$.icebath.plugins.cron.v1.LiftRequest\x1a%.icebath.plugins.cron.v1.LiftResponse\x12V\n" +
-	"\x05Inbox\x12%.icebath.plugins.cron.v1.InboxRequest\x1a&.icebath.plugins.cron.v1.InboxResponse\x12b\n" +
-	"\tMarkInbox\x12).icebath.plugins.cron.v1.MarkInboxRequest\x1a*.icebath.plugins.cron.v1.MarkInboxResponse\x12S\n" +
-	"\x04Tick\x12$.icebath.plugins.cron.v1.TickRequest\x1a%.icebath.plugins.cron.v1.TickResponse\x12Y\n" +
-	"\x06Status\x12&.icebath.plugins.cron.v1.StatusRequest\x1a'.icebath.plugins.cron.v1.StatusResponse\x12Y\n" +
-	"\x06Doctor\x12&.icebath.plugins.cron.v1.DoctorRequest\x1a'.icebath.plugins.cron.v1.DoctorResponse\x12\\\n" +
-	"\aCatalog\x12'.icebath.plugins.cron.v1.CatalogRequest\x1a(.icebath.plugins.cron.v1.CatalogResponse\x12w\n" +
-	"\x10ClearSuggestions\x120.icebath.plugins.cron.v1.ClearSuggestionsRequest\x1a1.icebath.plugins.cron.v1.ClearSuggestionsResponseB\xef\x01\n" +
+	"Blueprints\x12*.icebath.plugins.cron.v1.BlueprintsRequest\x1a+.icebath.plugins.cron.v1.BlueprintsResponse\"\x03\x90\x02\x01\x12\\\n" +
+	"\x04Fill\x12$.icebath.plugins.cron.v1.FillRequest\x1a%.icebath.plugins.cron.v1.SaveResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12m\n" +
+	"\vSuggestions\x12+.icebath.plugins.cron.v1.SuggestionsRequest\x1a,.icebath.plugins.cron.v1.SuggestionsResponse\"\x03\x90\x02\x01\x12d\n" +
+	"\x06Accept\x12*.icebath.plugins.cron.v1.SuggestionRequest\x1a%.icebath.plugins.cron.v1.SaveResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12d\n" +
+	"\aDismiss\x12*.icebath.plugins.cron.v1.SuggestionRequest\x1a(.icebath.plugins.cron.v1.DismissResponse\"\x03\x90\x02\x02\x12a\n" +
+	"\aPreview\x12'.icebath.plugins.cron.v1.PreviewRequest\x1a(.icebath.plugins.cron.v1.PreviewResponse\"\x03\x90\x02\x01\x12g\n" +
+	"\tIncidents\x12).icebath.plugins.cron.v1.IncidentsRequest\x1a*.icebath.plugins.cron.v1.IncidentsResponse\"\x03\x90\x02\x01\x12U\n" +
+	"\x03Ack\x12#.icebath.plugins.cron.v1.AckRequest\x1a$.icebath.plugins.cron.v1.AckResponse\"\x03\x90\x02\x02\x12X\n" +
+	"\x04Lift\x12$.icebath.plugins.cron.v1.LiftRequest\x1a%.icebath.plugins.cron.v1.LiftResponse\"\x03\x90\x02\x02\x12[\n" +
+	"\x05Inbox\x12%.icebath.plugins.cron.v1.InboxRequest\x1a&.icebath.plugins.cron.v1.InboxResponse\"\x03\x90\x02\x02\x12g\n" +
+	"\tMarkInbox\x12).icebath.plugins.cron.v1.MarkInboxRequest\x1a*.icebath.plugins.cron.v1.MarkInboxResponse\"\x03\x90\x02\x02\x12\\\n" +
+	"\x04Tick\x12$.icebath.plugins.cron.v1.TickRequest\x1a%.icebath.plugins.cron.v1.TickResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12^\n" +
+	"\x06Status\x12&.icebath.plugins.cron.v1.StatusRequest\x1a'.icebath.plugins.cron.v1.StatusResponse\"\x03\x90\x02\x01\x12^\n" +
+	"\x06Doctor\x12&.icebath.plugins.cron.v1.DoctorRequest\x1a'.icebath.plugins.cron.v1.DoctorResponse\"\x03\x90\x02\x01\x12a\n" +
+	"\aCatalog\x12'.icebath.plugins.cron.v1.CatalogRequest\x1a(.icebath.plugins.cron.v1.CatalogResponse\"\x03\x90\x02\x02\x12|\n" +
+	"\x10ClearSuggestions\x120.icebath.plugins.cron.v1.ClearSuggestionsRequest\x1a1.icebath.plugins.cron.v1.ClearSuggestionsResponse\"\x03\x90\x02\x02B\xef\x01\n" +
 	"\x1bcom.icebath.plugins.cron.v1B\tCronProtoP\x01ZFgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/cron/v1;cronv1\xa2\x02\x03IPC\xaa\x02\x17Icebath.Plugins.Cron.V1\xca\x02\x17Icebath\\Plugins\\Cron\\V1\xe2\x02#Icebath\\Plugins\\Cron\\V1\\GPBMetadata\xea\x02\x1aIcebath::Plugins::Cron::V1b\x06proto3"
 
 var (
@@ -4711,7 +5255,7 @@ func file_icebath_plugins_cron_v1_cron_proto_rawDescGZIP() []byte {
 	return file_icebath_plugins_cron_v1_cron_proto_rawDescData
 }
 
-var file_icebath_plugins_cron_v1_cron_proto_msgTypes = make([]protoimpl.MessageInfo, 59)
+var file_icebath_plugins_cron_v1_cron_proto_msgTypes = make([]protoimpl.MessageInfo, 61)
 var file_icebath_plugins_cron_v1_cron_proto_goTypes = []any{
 	(*Job)(nil),                      // 0: icebath.plugins.cron.v1.Job
 	(*Hold)(nil),                     // 1: icebath.plugins.cron.v1.Hold
@@ -4730,163 +5274,169 @@ var file_icebath_plugins_cron_v1_cron_proto_goTypes = []any{
 	(*SaveRequest)(nil),              // 14: icebath.plugins.cron.v1.SaveRequest
 	(*SaveResponse)(nil),             // 15: icebath.plugins.cron.v1.SaveResponse
 	(*JobRequest)(nil),               // 16: icebath.plugins.cron.v1.JobRequest
-	(*JobResponse)(nil),              // 17: icebath.plugins.cron.v1.JobResponse
-	(*RunRequest)(nil),               // 18: icebath.plugins.cron.v1.RunRequest
-	(*Output)(nil),                   // 19: icebath.plugins.cron.v1.Output
-	(*OutputsResponse)(nil),          // 20: icebath.plugins.cron.v1.OutputsResponse
-	(*OutputRequest)(nil),            // 21: icebath.plugins.cron.v1.OutputRequest
-	(*OutputResponse)(nil),           // 22: icebath.plugins.cron.v1.OutputResponse
-	(*NoteRequest)(nil),              // 23: icebath.plugins.cron.v1.NoteRequest
-	(*NotesResponse)(nil),            // 24: icebath.plugins.cron.v1.NotesResponse
-	(*Slot)(nil),                     // 25: icebath.plugins.cron.v1.Slot
-	(*Blueprint)(nil),                // 26: icebath.plugins.cron.v1.Blueprint
-	(*BlueprintsRequest)(nil),        // 27: icebath.plugins.cron.v1.BlueprintsRequest
-	(*BlueprintsResponse)(nil),       // 28: icebath.plugins.cron.v1.BlueprintsResponse
-	(*FillRequest)(nil),              // 29: icebath.plugins.cron.v1.FillRequest
-	(*Suggestion)(nil),               // 30: icebath.plugins.cron.v1.Suggestion
-	(*SuggestionsRequest)(nil),       // 31: icebath.plugins.cron.v1.SuggestionsRequest
-	(*SuggestionsResponse)(nil),      // 32: icebath.plugins.cron.v1.SuggestionsResponse
-	(*SuggestionRequest)(nil),        // 33: icebath.plugins.cron.v1.SuggestionRequest
-	(*DismissResponse)(nil),          // 34: icebath.plugins.cron.v1.DismissResponse
-	(*Triage)(nil),                   // 35: icebath.plugins.cron.v1.Triage
-	(*StoreHealth)(nil),              // 36: icebath.plugins.cron.v1.StoreHealth
-	(*InboxItem)(nil),                // 37: icebath.plugins.cron.v1.InboxItem
-	(*InboxRequest)(nil),             // 38: icebath.plugins.cron.v1.InboxRequest
-	(*InboxResponse)(nil),            // 39: icebath.plugins.cron.v1.InboxResponse
-	(*MarkInboxRequest)(nil),         // 40: icebath.plugins.cron.v1.MarkInboxRequest
-	(*MarkInboxResponse)(nil),        // 41: icebath.plugins.cron.v1.MarkInboxResponse
-	(*TickRequest)(nil),              // 42: icebath.plugins.cron.v1.TickRequest
-	(*TickResponse)(nil),             // 43: icebath.plugins.cron.v1.TickResponse
-	(*Ticker)(nil),                   // 44: icebath.plugins.cron.v1.Ticker
-	(*StatusRequest)(nil),            // 45: icebath.plugins.cron.v1.StatusRequest
-	(*StatusResponse)(nil),           // 46: icebath.plugins.cron.v1.StatusResponse
-	(*Issue)(nil),                    // 47: icebath.plugins.cron.v1.Issue
-	(*DoctorRequest)(nil),            // 48: icebath.plugins.cron.v1.DoctorRequest
-	(*DoctorResponse)(nil),           // 49: icebath.plugins.cron.v1.DoctorResponse
-	(*CatalogRequest)(nil),           // 50: icebath.plugins.cron.v1.CatalogRequest
-	(*CatalogResponse)(nil),          // 51: icebath.plugins.cron.v1.CatalogResponse
-	(*ClearSuggestionsRequest)(nil),  // 52: icebath.plugins.cron.v1.ClearSuggestionsRequest
-	(*ClearSuggestionsResponse)(nil), // 53: icebath.plugins.cron.v1.ClearSuggestionsResponse
-	(*PreviewRequest)(nil),           // 54: icebath.plugins.cron.v1.PreviewRequest
-	(*PreviewResponse)(nil),          // 55: icebath.plugins.cron.v1.PreviewResponse
-	nil,                              // 56: icebath.plugins.cron.v1.NotesResponse.NotesEntry
-	nil,                              // 57: icebath.plugins.cron.v1.NotesResponse.UpdatedEntry
-	nil,                              // 58: icebath.plugins.cron.v1.FillRequest.ValuesEntry
-	(*timestamppb.Timestamp)(nil),    // 59: google.protobuf.Timestamp
+	(*ResumeRequest)(nil),            // 17: icebath.plugins.cron.v1.ResumeRequest
+	(*RemoveRequest)(nil),            // 18: icebath.plugins.cron.v1.RemoveRequest
+	(*JobResponse)(nil),              // 19: icebath.plugins.cron.v1.JobResponse
+	(*RunRequest)(nil),               // 20: icebath.plugins.cron.v1.RunRequest
+	(*Output)(nil),                   // 21: icebath.plugins.cron.v1.Output
+	(*OutputsResponse)(nil),          // 22: icebath.plugins.cron.v1.OutputsResponse
+	(*OutputRequest)(nil),            // 23: icebath.plugins.cron.v1.OutputRequest
+	(*OutputResponse)(nil),           // 24: icebath.plugins.cron.v1.OutputResponse
+	(*NoteRequest)(nil),              // 25: icebath.plugins.cron.v1.NoteRequest
+	(*NotesResponse)(nil),            // 26: icebath.plugins.cron.v1.NotesResponse
+	(*Slot)(nil),                     // 27: icebath.plugins.cron.v1.Slot
+	(*Blueprint)(nil),                // 28: icebath.plugins.cron.v1.Blueprint
+	(*BlueprintsRequest)(nil),        // 29: icebath.plugins.cron.v1.BlueprintsRequest
+	(*BlueprintsResponse)(nil),       // 30: icebath.plugins.cron.v1.BlueprintsResponse
+	(*FillRequest)(nil),              // 31: icebath.plugins.cron.v1.FillRequest
+	(*Suggestion)(nil),               // 32: icebath.plugins.cron.v1.Suggestion
+	(*SuggestionsRequest)(nil),       // 33: icebath.plugins.cron.v1.SuggestionsRequest
+	(*SuggestionsResponse)(nil),      // 34: icebath.plugins.cron.v1.SuggestionsResponse
+	(*SuggestionRequest)(nil),        // 35: icebath.plugins.cron.v1.SuggestionRequest
+	(*DismissResponse)(nil),          // 36: icebath.plugins.cron.v1.DismissResponse
+	(*Triage)(nil),                   // 37: icebath.plugins.cron.v1.Triage
+	(*StoreHealth)(nil),              // 38: icebath.plugins.cron.v1.StoreHealth
+	(*InboxItem)(nil),                // 39: icebath.plugins.cron.v1.InboxItem
+	(*InboxRequest)(nil),             // 40: icebath.plugins.cron.v1.InboxRequest
+	(*InboxResponse)(nil),            // 41: icebath.plugins.cron.v1.InboxResponse
+	(*MarkInboxRequest)(nil),         // 42: icebath.plugins.cron.v1.MarkInboxRequest
+	(*MarkInboxResponse)(nil),        // 43: icebath.plugins.cron.v1.MarkInboxResponse
+	(*TickRequest)(nil),              // 44: icebath.plugins.cron.v1.TickRequest
+	(*TickResponse)(nil),             // 45: icebath.plugins.cron.v1.TickResponse
+	(*Ticker)(nil),                   // 46: icebath.plugins.cron.v1.Ticker
+	(*StatusRequest)(nil),            // 47: icebath.plugins.cron.v1.StatusRequest
+	(*StatusResponse)(nil),           // 48: icebath.plugins.cron.v1.StatusResponse
+	(*Issue)(nil),                    // 49: icebath.plugins.cron.v1.Issue
+	(*DoctorRequest)(nil),            // 50: icebath.plugins.cron.v1.DoctorRequest
+	(*DoctorResponse)(nil),           // 51: icebath.plugins.cron.v1.DoctorResponse
+	(*CatalogRequest)(nil),           // 52: icebath.plugins.cron.v1.CatalogRequest
+	(*CatalogResponse)(nil),          // 53: icebath.plugins.cron.v1.CatalogResponse
+	(*ClearSuggestionsRequest)(nil),  // 54: icebath.plugins.cron.v1.ClearSuggestionsRequest
+	(*ClearSuggestionsResponse)(nil), // 55: icebath.plugins.cron.v1.ClearSuggestionsResponse
+	(*PreviewRequest)(nil),           // 56: icebath.plugins.cron.v1.PreviewRequest
+	(*PreviewResponse)(nil),          // 57: icebath.plugins.cron.v1.PreviewResponse
+	nil,                              // 58: icebath.plugins.cron.v1.NotesResponse.NotesEntry
+	nil,                              // 59: icebath.plugins.cron.v1.NotesResponse.UpdatedEntry
+	nil,                              // 60: icebath.plugins.cron.v1.FillRequest.ValuesEntry
+	(*timestamppb.Timestamp)(nil),    // 61: google.protobuf.Timestamp
 }
 var file_icebath_plugins_cron_v1_cron_proto_depIdxs = []int32{
-	59, // 0: icebath.plugins.cron.v1.Job.next_run:type_name -> google.protobuf.Timestamp
-	59, // 1: icebath.plugins.cron.v1.Job.last_run:type_name -> google.protobuf.Timestamp
-	59, // 2: icebath.plugins.cron.v1.Job.created:type_name -> google.protobuf.Timestamp
+	61, // 0: icebath.plugins.cron.v1.Job.next_run:type_name -> google.protobuf.Timestamp
+	61, // 1: icebath.plugins.cron.v1.Job.last_run:type_name -> google.protobuf.Timestamp
+	61, // 2: icebath.plugins.cron.v1.Job.created:type_name -> google.protobuf.Timestamp
 	4,  // 3: icebath.plugins.cron.v1.Job.incident:type_name -> icebath.plugins.cron.v1.Incident
-	59, // 4: icebath.plugins.cron.v1.Job.retry_at:type_name -> google.protobuf.Timestamp
-	59, // 5: icebath.plugins.cron.v1.Job.held_until:type_name -> google.protobuf.Timestamp
-	59, // 6: icebath.plugins.cron.v1.Job.next_runs:type_name -> google.protobuf.Timestamp
-	59, // 7: icebath.plugins.cron.v1.Job.resume_at:type_name -> google.protobuf.Timestamp
-	59, // 8: icebath.plugins.cron.v1.Job.last_fire_error_at:type_name -> google.protobuf.Timestamp
-	35, // 9: icebath.plugins.cron.v1.Job.triage:type_name -> icebath.plugins.cron.v1.Triage
-	59, // 10: icebath.plugins.cron.v1.Job.queued:type_name -> google.protobuf.Timestamp
-	59, // 11: icebath.plugins.cron.v1.Hold.until:type_name -> google.protobuf.Timestamp
-	59, // 12: icebath.plugins.cron.v1.Hold.since:type_name -> google.protobuf.Timestamp
+	61, // 4: icebath.plugins.cron.v1.Job.retry_at:type_name -> google.protobuf.Timestamp
+	61, // 5: icebath.plugins.cron.v1.Job.held_until:type_name -> google.protobuf.Timestamp
+	61, // 6: icebath.plugins.cron.v1.Job.next_runs:type_name -> google.protobuf.Timestamp
+	61, // 7: icebath.plugins.cron.v1.Job.resume_at:type_name -> google.protobuf.Timestamp
+	61, // 8: icebath.plugins.cron.v1.Job.last_fire_error_at:type_name -> google.protobuf.Timestamp
+	37, // 9: icebath.plugins.cron.v1.Job.triage:type_name -> icebath.plugins.cron.v1.Triage
+	61, // 10: icebath.plugins.cron.v1.Job.queued:type_name -> google.protobuf.Timestamp
+	61, // 11: icebath.plugins.cron.v1.Hold.until:type_name -> google.protobuf.Timestamp
+	61, // 12: icebath.plugins.cron.v1.Hold.since:type_name -> google.protobuf.Timestamp
 	1,  // 13: icebath.plugins.cron.v1.LiftResponse.hold:type_name -> icebath.plugins.cron.v1.Hold
-	59, // 14: icebath.plugins.cron.v1.Incident.first:type_name -> google.protobuf.Timestamp
-	59, // 15: icebath.plugins.cron.v1.Incident.last:type_name -> google.protobuf.Timestamp
-	59, // 16: icebath.plugins.cron.v1.Incident.alerted:type_name -> google.protobuf.Timestamp
-	59, // 17: icebath.plugins.cron.v1.Incident.acked:type_name -> google.protobuf.Timestamp
-	59, // 18: icebath.plugins.cron.v1.Incident.closed:type_name -> google.protobuf.Timestamp
+	61, // 14: icebath.plugins.cron.v1.Incident.first:type_name -> google.protobuf.Timestamp
+	61, // 15: icebath.plugins.cron.v1.Incident.last:type_name -> google.protobuf.Timestamp
+	61, // 16: icebath.plugins.cron.v1.Incident.alerted:type_name -> google.protobuf.Timestamp
+	61, // 17: icebath.plugins.cron.v1.Incident.acked:type_name -> google.protobuf.Timestamp
+	61, // 18: icebath.plugins.cron.v1.Incident.closed:type_name -> google.protobuf.Timestamp
 	4,  // 19: icebath.plugins.cron.v1.IncidentsResponse.incidents:type_name -> icebath.plugins.cron.v1.Incident
-	4,  // 20: icebath.plugins.cron.v1.AckResponse.incident:type_name -> icebath.plugins.cron.v1.Incident
-	0,  // 21: icebath.plugins.cron.v1.ListResponse.jobs:type_name -> icebath.plugins.cron.v1.Job
-	1,  // 22: icebath.plugins.cron.v1.ListResponse.holds:type_name -> icebath.plugins.cron.v1.Hold
-	36, // 23: icebath.plugins.cron.v1.ListResponse.store:type_name -> icebath.plugins.cron.v1.StoreHealth
-	11, // 24: icebath.plugins.cron.v1.Changes.skills:type_name -> icebath.plugins.cron.v1.Names
-	11, // 25: icebath.plugins.cron.v1.Changes.context_from:type_name -> icebath.plugins.cron.v1.Names
-	12, // 26: icebath.plugins.cron.v1.Changes.toolsets:type_name -> icebath.plugins.cron.v1.Toolsets
-	11, // 27: icebath.plugins.cron.v1.Changes.writable:type_name -> icebath.plugins.cron.v1.Names
-	35, // 28: icebath.plugins.cron.v1.Changes.triage:type_name -> icebath.plugins.cron.v1.Triage
-	13, // 29: icebath.plugins.cron.v1.SaveRequest.changes:type_name -> icebath.plugins.cron.v1.Changes
-	0,  // 30: icebath.plugins.cron.v1.SaveResponse.job:type_name -> icebath.plugins.cron.v1.Job
-	0,  // 31: icebath.plugins.cron.v1.JobResponse.job:type_name -> icebath.plugins.cron.v1.Job
-	59, // 32: icebath.plugins.cron.v1.Output.at:type_name -> google.protobuf.Timestamp
-	19, // 33: icebath.plugins.cron.v1.OutputsResponse.outputs:type_name -> icebath.plugins.cron.v1.Output
-	56, // 34: icebath.plugins.cron.v1.NotesResponse.notes:type_name -> icebath.plugins.cron.v1.NotesResponse.NotesEntry
-	57, // 35: icebath.plugins.cron.v1.NotesResponse.updated:type_name -> icebath.plugins.cron.v1.NotesResponse.UpdatedEntry
-	25, // 36: icebath.plugins.cron.v1.Blueprint.slots:type_name -> icebath.plugins.cron.v1.Slot
-	26, // 37: icebath.plugins.cron.v1.BlueprintsResponse.blueprints:type_name -> icebath.plugins.cron.v1.Blueprint
-	58, // 38: icebath.plugins.cron.v1.FillRequest.values:type_name -> icebath.plugins.cron.v1.FillRequest.ValuesEntry
-	30, // 39: icebath.plugins.cron.v1.SuggestionsResponse.suggestions:type_name -> icebath.plugins.cron.v1.Suggestion
-	59, // 40: icebath.plugins.cron.v1.StoreHealth.since:type_name -> google.protobuf.Timestamp
-	59, // 41: icebath.plugins.cron.v1.InboxItem.delivered:type_name -> google.protobuf.Timestamp
-	37, // 42: icebath.plugins.cron.v1.InboxResponse.items:type_name -> icebath.plugins.cron.v1.InboxItem
-	37, // 43: icebath.plugins.cron.v1.MarkInboxResponse.item:type_name -> icebath.plugins.cron.v1.InboxItem
-	59, // 44: icebath.plugins.cron.v1.Ticker.beat:type_name -> google.protobuf.Timestamp
-	59, // 45: icebath.plugins.cron.v1.Ticker.good:type_name -> google.protobuf.Timestamp
-	44, // 46: icebath.plugins.cron.v1.StatusResponse.ticker:type_name -> icebath.plugins.cron.v1.Ticker
-	36, // 47: icebath.plugins.cron.v1.StatusResponse.store:type_name -> icebath.plugins.cron.v1.StoreHealth
-	0,  // 48: icebath.plugins.cron.v1.StatusResponse.next:type_name -> icebath.plugins.cron.v1.Job
-	47, // 49: icebath.plugins.cron.v1.DoctorResponse.issues:type_name -> icebath.plugins.cron.v1.Issue
-	30, // 50: icebath.plugins.cron.v1.CatalogResponse.added:type_name -> icebath.plugins.cron.v1.Suggestion
-	59, // 51: icebath.plugins.cron.v1.PreviewResponse.next:type_name -> google.protobuf.Timestamp
-	59, // 52: icebath.plugins.cron.v1.NotesResponse.UpdatedEntry.value:type_name -> google.protobuf.Timestamp
-	9,  // 53: icebath.plugins.cron.v1.CronService.List:input_type -> icebath.plugins.cron.v1.ListRequest
-	14, // 54: icebath.plugins.cron.v1.CronService.Save:input_type -> icebath.plugins.cron.v1.SaveRequest
-	16, // 55: icebath.plugins.cron.v1.CronService.Pause:input_type -> icebath.plugins.cron.v1.JobRequest
-	16, // 56: icebath.plugins.cron.v1.CronService.Resume:input_type -> icebath.plugins.cron.v1.JobRequest
-	16, // 57: icebath.plugins.cron.v1.CronService.Remove:input_type -> icebath.plugins.cron.v1.JobRequest
-	18, // 58: icebath.plugins.cron.v1.CronService.Run:input_type -> icebath.plugins.cron.v1.RunRequest
-	16, // 59: icebath.plugins.cron.v1.CronService.Cancel:input_type -> icebath.plugins.cron.v1.JobRequest
-	16, // 60: icebath.plugins.cron.v1.CronService.Outputs:input_type -> icebath.plugins.cron.v1.JobRequest
-	21, // 61: icebath.plugins.cron.v1.CronService.Output:input_type -> icebath.plugins.cron.v1.OutputRequest
-	16, // 62: icebath.plugins.cron.v1.CronService.Notes:input_type -> icebath.plugins.cron.v1.JobRequest
-	23, // 63: icebath.plugins.cron.v1.CronService.Note:input_type -> icebath.plugins.cron.v1.NoteRequest
-	27, // 64: icebath.plugins.cron.v1.CronService.Blueprints:input_type -> icebath.plugins.cron.v1.BlueprintsRequest
-	29, // 65: icebath.plugins.cron.v1.CronService.Fill:input_type -> icebath.plugins.cron.v1.FillRequest
-	31, // 66: icebath.plugins.cron.v1.CronService.Suggestions:input_type -> icebath.plugins.cron.v1.SuggestionsRequest
-	33, // 67: icebath.plugins.cron.v1.CronService.Accept:input_type -> icebath.plugins.cron.v1.SuggestionRequest
-	33, // 68: icebath.plugins.cron.v1.CronService.Dismiss:input_type -> icebath.plugins.cron.v1.SuggestionRequest
-	54, // 69: icebath.plugins.cron.v1.CronService.Preview:input_type -> icebath.plugins.cron.v1.PreviewRequest
-	5,  // 70: icebath.plugins.cron.v1.CronService.Incidents:input_type -> icebath.plugins.cron.v1.IncidentsRequest
-	7,  // 71: icebath.plugins.cron.v1.CronService.Ack:input_type -> icebath.plugins.cron.v1.AckRequest
-	2,  // 72: icebath.plugins.cron.v1.CronService.Lift:input_type -> icebath.plugins.cron.v1.LiftRequest
-	38, // 73: icebath.plugins.cron.v1.CronService.Inbox:input_type -> icebath.plugins.cron.v1.InboxRequest
-	40, // 74: icebath.plugins.cron.v1.CronService.MarkInbox:input_type -> icebath.plugins.cron.v1.MarkInboxRequest
-	42, // 75: icebath.plugins.cron.v1.CronService.Tick:input_type -> icebath.plugins.cron.v1.TickRequest
-	45, // 76: icebath.plugins.cron.v1.CronService.Status:input_type -> icebath.plugins.cron.v1.StatusRequest
-	48, // 77: icebath.plugins.cron.v1.CronService.Doctor:input_type -> icebath.plugins.cron.v1.DoctorRequest
-	50, // 78: icebath.plugins.cron.v1.CronService.Catalog:input_type -> icebath.plugins.cron.v1.CatalogRequest
-	52, // 79: icebath.plugins.cron.v1.CronService.ClearSuggestions:input_type -> icebath.plugins.cron.v1.ClearSuggestionsRequest
-	10, // 80: icebath.plugins.cron.v1.CronService.List:output_type -> icebath.plugins.cron.v1.ListResponse
-	15, // 81: icebath.plugins.cron.v1.CronService.Save:output_type -> icebath.plugins.cron.v1.SaveResponse
-	17, // 82: icebath.plugins.cron.v1.CronService.Pause:output_type -> icebath.plugins.cron.v1.JobResponse
-	17, // 83: icebath.plugins.cron.v1.CronService.Resume:output_type -> icebath.plugins.cron.v1.JobResponse
-	17, // 84: icebath.plugins.cron.v1.CronService.Remove:output_type -> icebath.plugins.cron.v1.JobResponse
-	17, // 85: icebath.plugins.cron.v1.CronService.Run:output_type -> icebath.plugins.cron.v1.JobResponse
-	17, // 86: icebath.plugins.cron.v1.CronService.Cancel:output_type -> icebath.plugins.cron.v1.JobResponse
-	20, // 87: icebath.plugins.cron.v1.CronService.Outputs:output_type -> icebath.plugins.cron.v1.OutputsResponse
-	22, // 88: icebath.plugins.cron.v1.CronService.Output:output_type -> icebath.plugins.cron.v1.OutputResponse
-	24, // 89: icebath.plugins.cron.v1.CronService.Notes:output_type -> icebath.plugins.cron.v1.NotesResponse
-	24, // 90: icebath.plugins.cron.v1.CronService.Note:output_type -> icebath.plugins.cron.v1.NotesResponse
-	28, // 91: icebath.plugins.cron.v1.CronService.Blueprints:output_type -> icebath.plugins.cron.v1.BlueprintsResponse
-	15, // 92: icebath.plugins.cron.v1.CronService.Fill:output_type -> icebath.plugins.cron.v1.SaveResponse
-	32, // 93: icebath.plugins.cron.v1.CronService.Suggestions:output_type -> icebath.plugins.cron.v1.SuggestionsResponse
-	15, // 94: icebath.plugins.cron.v1.CronService.Accept:output_type -> icebath.plugins.cron.v1.SaveResponse
-	34, // 95: icebath.plugins.cron.v1.CronService.Dismiss:output_type -> icebath.plugins.cron.v1.DismissResponse
-	55, // 96: icebath.plugins.cron.v1.CronService.Preview:output_type -> icebath.plugins.cron.v1.PreviewResponse
-	6,  // 97: icebath.plugins.cron.v1.CronService.Incidents:output_type -> icebath.plugins.cron.v1.IncidentsResponse
-	8,  // 98: icebath.plugins.cron.v1.CronService.Ack:output_type -> icebath.plugins.cron.v1.AckResponse
-	3,  // 99: icebath.plugins.cron.v1.CronService.Lift:output_type -> icebath.plugins.cron.v1.LiftResponse
-	39, // 100: icebath.plugins.cron.v1.CronService.Inbox:output_type -> icebath.plugins.cron.v1.InboxResponse
-	41, // 101: icebath.plugins.cron.v1.CronService.MarkInbox:output_type -> icebath.plugins.cron.v1.MarkInboxResponse
-	43, // 102: icebath.plugins.cron.v1.CronService.Tick:output_type -> icebath.plugins.cron.v1.TickResponse
-	46, // 103: icebath.plugins.cron.v1.CronService.Status:output_type -> icebath.plugins.cron.v1.StatusResponse
-	49, // 104: icebath.plugins.cron.v1.CronService.Doctor:output_type -> icebath.plugins.cron.v1.DoctorResponse
-	51, // 105: icebath.plugins.cron.v1.CronService.Catalog:output_type -> icebath.plugins.cron.v1.CatalogResponse
-	53, // 106: icebath.plugins.cron.v1.CronService.ClearSuggestions:output_type -> icebath.plugins.cron.v1.ClearSuggestionsResponse
-	80, // [80:107] is the sub-list for method output_type
-	53, // [53:80] is the sub-list for method input_type
-	53, // [53:53] is the sub-list for extension type_name
-	53, // [53:53] is the sub-list for extension extendee
-	0,  // [0:53] is the sub-list for field type_name
+	61, // 20: icebath.plugins.cron.v1.IncidentsResponse.last_failed_run:type_name -> google.protobuf.Timestamp
+	4,  // 21: icebath.plugins.cron.v1.AckResponse.incident:type_name -> icebath.plugins.cron.v1.Incident
+	0,  // 22: icebath.plugins.cron.v1.ListResponse.jobs:type_name -> icebath.plugins.cron.v1.Job
+	1,  // 23: icebath.plugins.cron.v1.ListResponse.holds:type_name -> icebath.plugins.cron.v1.Hold
+	38, // 24: icebath.plugins.cron.v1.ListResponse.store:type_name -> icebath.plugins.cron.v1.StoreHealth
+	32, // 25: icebath.plugins.cron.v1.ListResponse.suggestions:type_name -> icebath.plugins.cron.v1.Suggestion
+	11, // 26: icebath.plugins.cron.v1.Changes.skills:type_name -> icebath.plugins.cron.v1.Names
+	11, // 27: icebath.plugins.cron.v1.Changes.context_from:type_name -> icebath.plugins.cron.v1.Names
+	12, // 28: icebath.plugins.cron.v1.Changes.toolsets:type_name -> icebath.plugins.cron.v1.Toolsets
+	11, // 29: icebath.plugins.cron.v1.Changes.writable:type_name -> icebath.plugins.cron.v1.Names
+	37, // 30: icebath.plugins.cron.v1.Changes.triage:type_name -> icebath.plugins.cron.v1.Triage
+	13, // 31: icebath.plugins.cron.v1.SaveRequest.changes:type_name -> icebath.plugins.cron.v1.Changes
+	0,  // 32: icebath.plugins.cron.v1.SaveResponse.job:type_name -> icebath.plugins.cron.v1.Job
+	0,  // 33: icebath.plugins.cron.v1.JobResponse.job:type_name -> icebath.plugins.cron.v1.Job
+	61, // 34: icebath.plugins.cron.v1.Output.at:type_name -> google.protobuf.Timestamp
+	21, // 35: icebath.plugins.cron.v1.OutputsResponse.outputs:type_name -> icebath.plugins.cron.v1.Output
+	58, // 36: icebath.plugins.cron.v1.NotesResponse.notes:type_name -> icebath.plugins.cron.v1.NotesResponse.NotesEntry
+	59, // 37: icebath.plugins.cron.v1.NotesResponse.updated:type_name -> icebath.plugins.cron.v1.NotesResponse.UpdatedEntry
+	27, // 38: icebath.plugins.cron.v1.Blueprint.slots:type_name -> icebath.plugins.cron.v1.Slot
+	28, // 39: icebath.plugins.cron.v1.BlueprintsResponse.blueprints:type_name -> icebath.plugins.cron.v1.Blueprint
+	60, // 40: icebath.plugins.cron.v1.FillRequest.values:type_name -> icebath.plugins.cron.v1.FillRequest.ValuesEntry
+	32, // 41: icebath.plugins.cron.v1.SuggestionsResponse.suggestions:type_name -> icebath.plugins.cron.v1.Suggestion
+	61, // 42: icebath.plugins.cron.v1.StoreHealth.since:type_name -> google.protobuf.Timestamp
+	61, // 43: icebath.plugins.cron.v1.InboxItem.delivered:type_name -> google.protobuf.Timestamp
+	39, // 44: icebath.plugins.cron.v1.InboxResponse.items:type_name -> icebath.plugins.cron.v1.InboxItem
+	39, // 45: icebath.plugins.cron.v1.MarkInboxResponse.item:type_name -> icebath.plugins.cron.v1.InboxItem
+	61, // 46: icebath.plugins.cron.v1.Ticker.beat:type_name -> google.protobuf.Timestamp
+	61, // 47: icebath.plugins.cron.v1.Ticker.good:type_name -> google.protobuf.Timestamp
+	46, // 48: icebath.plugins.cron.v1.StatusResponse.ticker:type_name -> icebath.plugins.cron.v1.Ticker
+	38, // 49: icebath.plugins.cron.v1.StatusResponse.store:type_name -> icebath.plugins.cron.v1.StoreHealth
+	0,  // 50: icebath.plugins.cron.v1.StatusResponse.next:type_name -> icebath.plugins.cron.v1.Job
+	49, // 51: icebath.plugins.cron.v1.DoctorResponse.issues:type_name -> icebath.plugins.cron.v1.Issue
+	32, // 52: icebath.plugins.cron.v1.CatalogResponse.added:type_name -> icebath.plugins.cron.v1.Suggestion
+	61, // 53: icebath.plugins.cron.v1.PreviewResponse.next:type_name -> google.protobuf.Timestamp
+	61, // 54: icebath.plugins.cron.v1.NotesResponse.UpdatedEntry.value:type_name -> google.protobuf.Timestamp
+	9,  // 55: icebath.plugins.cron.v1.CronService.List:input_type -> icebath.plugins.cron.v1.ListRequest
+	9,  // 56: icebath.plugins.cron.v1.CronService.Watch:input_type -> icebath.plugins.cron.v1.ListRequest
+	14, // 57: icebath.plugins.cron.v1.CronService.Save:input_type -> icebath.plugins.cron.v1.SaveRequest
+	16, // 58: icebath.plugins.cron.v1.CronService.Pause:input_type -> icebath.plugins.cron.v1.JobRequest
+	17, // 59: icebath.plugins.cron.v1.CronService.Resume:input_type -> icebath.plugins.cron.v1.ResumeRequest
+	18, // 60: icebath.plugins.cron.v1.CronService.Remove:input_type -> icebath.plugins.cron.v1.RemoveRequest
+	20, // 61: icebath.plugins.cron.v1.CronService.Run:input_type -> icebath.plugins.cron.v1.RunRequest
+	16, // 62: icebath.plugins.cron.v1.CronService.Cancel:input_type -> icebath.plugins.cron.v1.JobRequest
+	16, // 63: icebath.plugins.cron.v1.CronService.Outputs:input_type -> icebath.plugins.cron.v1.JobRequest
+	23, // 64: icebath.plugins.cron.v1.CronService.Output:input_type -> icebath.plugins.cron.v1.OutputRequest
+	16, // 65: icebath.plugins.cron.v1.CronService.Notes:input_type -> icebath.plugins.cron.v1.JobRequest
+	25, // 66: icebath.plugins.cron.v1.CronService.Note:input_type -> icebath.plugins.cron.v1.NoteRequest
+	29, // 67: icebath.plugins.cron.v1.CronService.Blueprints:input_type -> icebath.plugins.cron.v1.BlueprintsRequest
+	31, // 68: icebath.plugins.cron.v1.CronService.Fill:input_type -> icebath.plugins.cron.v1.FillRequest
+	33, // 69: icebath.plugins.cron.v1.CronService.Suggestions:input_type -> icebath.plugins.cron.v1.SuggestionsRequest
+	35, // 70: icebath.plugins.cron.v1.CronService.Accept:input_type -> icebath.plugins.cron.v1.SuggestionRequest
+	35, // 71: icebath.plugins.cron.v1.CronService.Dismiss:input_type -> icebath.plugins.cron.v1.SuggestionRequest
+	56, // 72: icebath.plugins.cron.v1.CronService.Preview:input_type -> icebath.plugins.cron.v1.PreviewRequest
+	5,  // 73: icebath.plugins.cron.v1.CronService.Incidents:input_type -> icebath.plugins.cron.v1.IncidentsRequest
+	7,  // 74: icebath.plugins.cron.v1.CronService.Ack:input_type -> icebath.plugins.cron.v1.AckRequest
+	2,  // 75: icebath.plugins.cron.v1.CronService.Lift:input_type -> icebath.plugins.cron.v1.LiftRequest
+	40, // 76: icebath.plugins.cron.v1.CronService.Inbox:input_type -> icebath.plugins.cron.v1.InboxRequest
+	42, // 77: icebath.plugins.cron.v1.CronService.MarkInbox:input_type -> icebath.plugins.cron.v1.MarkInboxRequest
+	44, // 78: icebath.plugins.cron.v1.CronService.Tick:input_type -> icebath.plugins.cron.v1.TickRequest
+	47, // 79: icebath.plugins.cron.v1.CronService.Status:input_type -> icebath.plugins.cron.v1.StatusRequest
+	50, // 80: icebath.plugins.cron.v1.CronService.Doctor:input_type -> icebath.plugins.cron.v1.DoctorRequest
+	52, // 81: icebath.plugins.cron.v1.CronService.Catalog:input_type -> icebath.plugins.cron.v1.CatalogRequest
+	54, // 82: icebath.plugins.cron.v1.CronService.ClearSuggestions:input_type -> icebath.plugins.cron.v1.ClearSuggestionsRequest
+	10, // 83: icebath.plugins.cron.v1.CronService.List:output_type -> icebath.plugins.cron.v1.ListResponse
+	10, // 84: icebath.plugins.cron.v1.CronService.Watch:output_type -> icebath.plugins.cron.v1.ListResponse
+	15, // 85: icebath.plugins.cron.v1.CronService.Save:output_type -> icebath.plugins.cron.v1.SaveResponse
+	19, // 86: icebath.plugins.cron.v1.CronService.Pause:output_type -> icebath.plugins.cron.v1.JobResponse
+	19, // 87: icebath.plugins.cron.v1.CronService.Resume:output_type -> icebath.plugins.cron.v1.JobResponse
+	19, // 88: icebath.plugins.cron.v1.CronService.Remove:output_type -> icebath.plugins.cron.v1.JobResponse
+	19, // 89: icebath.plugins.cron.v1.CronService.Run:output_type -> icebath.plugins.cron.v1.JobResponse
+	19, // 90: icebath.plugins.cron.v1.CronService.Cancel:output_type -> icebath.plugins.cron.v1.JobResponse
+	22, // 91: icebath.plugins.cron.v1.CronService.Outputs:output_type -> icebath.plugins.cron.v1.OutputsResponse
+	24, // 92: icebath.plugins.cron.v1.CronService.Output:output_type -> icebath.plugins.cron.v1.OutputResponse
+	26, // 93: icebath.plugins.cron.v1.CronService.Notes:output_type -> icebath.plugins.cron.v1.NotesResponse
+	26, // 94: icebath.plugins.cron.v1.CronService.Note:output_type -> icebath.plugins.cron.v1.NotesResponse
+	30, // 95: icebath.plugins.cron.v1.CronService.Blueprints:output_type -> icebath.plugins.cron.v1.BlueprintsResponse
+	15, // 96: icebath.plugins.cron.v1.CronService.Fill:output_type -> icebath.plugins.cron.v1.SaveResponse
+	34, // 97: icebath.plugins.cron.v1.CronService.Suggestions:output_type -> icebath.plugins.cron.v1.SuggestionsResponse
+	15, // 98: icebath.plugins.cron.v1.CronService.Accept:output_type -> icebath.plugins.cron.v1.SaveResponse
+	36, // 99: icebath.plugins.cron.v1.CronService.Dismiss:output_type -> icebath.plugins.cron.v1.DismissResponse
+	57, // 100: icebath.plugins.cron.v1.CronService.Preview:output_type -> icebath.plugins.cron.v1.PreviewResponse
+	6,  // 101: icebath.plugins.cron.v1.CronService.Incidents:output_type -> icebath.plugins.cron.v1.IncidentsResponse
+	8,  // 102: icebath.plugins.cron.v1.CronService.Ack:output_type -> icebath.plugins.cron.v1.AckResponse
+	3,  // 103: icebath.plugins.cron.v1.CronService.Lift:output_type -> icebath.plugins.cron.v1.LiftResponse
+	41, // 104: icebath.plugins.cron.v1.CronService.Inbox:output_type -> icebath.plugins.cron.v1.InboxResponse
+	43, // 105: icebath.plugins.cron.v1.CronService.MarkInbox:output_type -> icebath.plugins.cron.v1.MarkInboxResponse
+	45, // 106: icebath.plugins.cron.v1.CronService.Tick:output_type -> icebath.plugins.cron.v1.TickResponse
+	48, // 107: icebath.plugins.cron.v1.CronService.Status:output_type -> icebath.plugins.cron.v1.StatusResponse
+	51, // 108: icebath.plugins.cron.v1.CronService.Doctor:output_type -> icebath.plugins.cron.v1.DoctorResponse
+	53, // 109: icebath.plugins.cron.v1.CronService.Catalog:output_type -> icebath.plugins.cron.v1.CatalogResponse
+	55, // 110: icebath.plugins.cron.v1.CronService.ClearSuggestions:output_type -> icebath.plugins.cron.v1.ClearSuggestionsResponse
+	83, // [83:111] is the sub-list for method output_type
+	55, // [55:83] is the sub-list for method input_type
+	55, // [55:55] is the sub-list for extension type_name
+	55, // [55:55] is the sub-list for extension extendee
+	0,  // [0:55] is the sub-list for field type_name
 }
 
 func init() { file_icebath_plugins_cron_v1_cron_proto_init() }
@@ -4901,7 +5451,7 @@ func file_icebath_plugins_cron_v1_cron_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_icebath_plugins_cron_v1_cron_proto_rawDesc), len(file_icebath_plugins_cron_v1_cron_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   59,
+			NumMessages:   61,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

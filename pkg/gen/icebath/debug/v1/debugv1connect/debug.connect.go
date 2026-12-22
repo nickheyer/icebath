@@ -37,30 +37,34 @@ const (
 var (
 	debugServiceCollectSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_debug_v1_debug_proto.Services().ByName("DebugService").Methods().ByName("Collect"),
-			Procedure:  DebugServiceCollectProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_debug_v1_debug_proto.Services().ByName("DebugService").Methods().ByName("Collect"),
+			Procedure:        DebugServiceCollectProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	debugServiceShareSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_debug_v1_debug_proto.Services().ByName("DebugService").Methods().ByName("Share"),
-			Procedure:  DebugServiceShareProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_debug_v1_debug_proto.Services().ByName("DebugService").Methods().ByName("Share"),
+			Procedure:        DebugServiceShareProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	debugServiceDeleteSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_debug_v1_debug_proto.Services().ByName("DebugService").Methods().ByName("Delete"),
-			Procedure:  DebugServiceDeleteProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_debug_v1_debug_proto.Services().ByName("DebugService").Methods().ByName("Delete"),
+			Procedure:        DebugServiceDeleteProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	debugServicePendingSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_debug_v1_debug_proto.Services().ByName("DebugService").Methods().ByName("Pending"),
-			Procedure:  DebugServicePendingProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_debug_v1_debug_proto.Services().ByName("DebugService").Methods().ByName("Pending"),
+			Procedure:        DebugServicePendingProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 )
@@ -69,11 +73,13 @@ var (
 type DebugServiceClient interface {
 	// Collects a debug report for the profile, stores it under a share token, and returns the user disclosure notice. The default is
 	// the allowlisted public summary (versions, names icebath ships, setting names and error counts, never log or message text); full
-	// asks for the masked report with log tails and full logs instead.
+	// asks for the masked report with log tails and full logs instead. A request sent again with the same request_id gets the first answer
+	// and does nothing twice.
 	Collect(context.Context, *v1.CollectRequest) (*v1.CollectResponse, error)
-	// Uploads the collected report parts for a token to the first available paste service.
+	// Uploads the collected report parts for a token to the first available paste service. A request sent again with the same request_id
+	// gets the first answer and does nothing twice.
 	Share(context.Context, *v1.ShareRequest) (*v1.ShareResponse, error)
-	// Deletes shared pastes by address.
+	// Deletes shared pastes by address. A request sent again with the same request_id gets the first answer and does nothing twice.
 	Delete(context.Context, *v1.DeleteRequest) (*v1.DeleteResponse, error)
 	// Lists shared pastes scheduled for deletion.
 	Pending(context.Context, *v1.PendingRequest) (*v1.PendingResponse, error)
@@ -89,11 +95,13 @@ func NewDebugServiceClient(client *connect.Client) DebugServiceClient {
 type DebugServiceHandler interface {
 	// Collects a debug report for the profile, stores it under a share token, and returns the user disclosure notice. The default is
 	// the allowlisted public summary (versions, names icebath ships, setting names and error counts, never log or message text); full
-	// asks for the masked report with log tails and full logs instead.
+	// asks for the masked report with log tails and full logs instead. A request sent again with the same request_id gets the first answer
+	// and does nothing twice.
 	Collect(context.Context, *v1.CollectRequest) (*v1.CollectResponse, error)
-	// Uploads the collected report parts for a token to the first available paste service.
+	// Uploads the collected report parts for a token to the first available paste service. A request sent again with the same request_id
+	// gets the first answer and does nothing twice.
 	Share(context.Context, *v1.ShareRequest) (*v1.ShareResponse, error)
-	// Deletes shared pastes by address.
+	// Deletes shared pastes by address. A request sent again with the same request_id gets the first answer and does nothing twice.
 	Delete(context.Context, *v1.DeleteRequest) (*v1.DeleteResponse, error)
 	// Lists shared pastes scheduled for deletion.
 	Pending(context.Context, *v1.PendingRequest) (*v1.PendingResponse, error)

@@ -464,3 +464,178 @@ func TestProofsHoldForTheConfigurationTheyPassedFor(t *testing.T) {
 		t.Fatal("the model configured as it was checked is not verified")
 	}
 }
+
+// TestAttending verifies what setup needs from the person: nothing once the plan finished or no required step waits, one required
+// step alone while setup is not due, and the run while it is due and unfinished or several required steps wait. A required step skipped
+// in a run that finished needs the person no more.
+func TestAttending(t *testing.T) {
+	done := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	need := func(ids ...string) []firstrun.Step {
+		out := make([]firstrun.Step, len(ids))
+		for i, id := range ids {
+			out[i] = firstrun.Step{ID: id, Needed: true}
+		}
+		return out
+	}
+	for _, tc := range []struct {
+		name      string
+		plan      firstrun.Plan
+		progress  firstrun.Progress
+		due       bool
+		attention Attention
+		step      string
+	}{
+		{"finished run with skipped required step needs nothing", firstrun.Plan{Needs: need("model")},
+			firstrun.Progress{Finished: done, Skipped: []string{"model"}}, false, AttendNothing, ""},
+		{"finished run with unskipped required step needs that step", firstrun.Plan{Needs: need("model")},
+			firstrun.Progress{Finished: done}, false, AttendStep, "model"},
+		{"finished run with one skipped and one unskipped need needs the unskipped step", firstrun.Plan{Needs: need("model", "tools")},
+			firstrun.Progress{Finished: done, Skipped: []string{"model"}}, false, AttendStep, "tools"},
+		{"finished run with two unskipped needs needs the run", firstrun.Plan{Needs: need("model", "tools")},
+			firstrun.Progress{Finished: done}, false, AttendRun, ""},
+		{"unfinished due run needs the run", firstrun.Plan{Needs: need("model")}, firstrun.Progress{}, true, AttendRun, ""},
+		{"unfinished run that is not due with one unskipped need needs that step", firstrun.Plan{Needs: need("model")},
+			firstrun.Progress{}, false, AttendStep, "model"},
+		{"unfinished run that is not due with one skipped need still needs that step", firstrun.Plan{Needs: need("model")},
+			firstrun.Progress{Skipped: []string{"model"}}, false, AttendStep, "model"},
+		{"unfinished run that is not due with no needs needs nothing", firstrun.Plan{}, firstrun.Progress{}, false, AttendNothing, ""},
+		{"a finished plan needs nothing even when due with needs", firstrun.Plan{Finished: true, Needs: need("model", "tools")},
+			firstrun.Progress{}, true, AttendNothing, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			attention, step := Attending(tc.plan, tc.progress, tc.due)
+			if attention != tc.attention || step != tc.step {
+				t.Fatalf("Attending() = (%d, %q), want (%d, %q)", attention, step, tc.attention, tc.step)
+			}
+		})
+	}
+}
+
+// TestStateSaysWhatSetupNeeds verifies that State carries what Attending works out: the one required step a finished run lost, and the
+// run while it is open.
+func TestStateSaysWhatSetupNeeds(t *testing.T) {
+	cfg, st, _ := testSetupEnv(t)
+	var set atomic.Bool
+	st.Register(Steps{{
+		Step: firstrun.Step{ID: "model", Title: "Model", Order: 20, Needed: true, Setting: "test.note"},
+		Look: func(context.Context, *config.Config, Caller) firstrun.Found {
+			if set.Load() {
+				return firstrun.Found{Done: true, Said: "A model is set."}
+			}
+			return firstrun.Found{Said: "No model is set."}
+		},
+	}})
+	ctx, remote := context.Background(), Caller{}
+	if _, _, _, err := st.Start(ctx, cfg, remote, false, false, ""); err != nil {
+		t.Fatal(err)
+	}
+	if state := st.State(ctx, cfg, remote); !state.Due || state.Attention != AttendRun || state.Alone != "" {
+		t.Fatalf("State during an open run = %+v, want it due and needing the run", state)
+	}
+	set.Store(true)
+	if _, _, err := st.Mark(ctx, cfg, remote, MarkFinish, ""); err != nil {
+		t.Fatal(err)
+	}
+	if state := st.State(ctx, cfg, remote); state.Due || state.Attention != AttendNothing {
+		t.Fatalf("State of a finished run with the model set = %+v, want nothing needed", state)
+	}
+	set.Store(false)
+	st.changed(Change{Profile: cfg.Profile()})
+	if state := st.State(ctx, cfg, remote); state.Attention != AttendStep || state.Alone != "model" {
+		t.Fatalf("State of a finished run that lost its model = %+v, want the model step alone", state)
+	}
+}
+
+// TestTakingTheLastStepFinishesTheRun verifies that the action that takes the last waiting step finishes the run and tells the
+// listeners it ended, and that an action leaving a step waiting does not.
+func TestTakingTheLastStepFinishesTheRun(t *testing.T) {
+	cfg, st, _ := testSetupEnv(t)
+	st.Register(Steps{
+		{Step: firstrun.Step{ID: "voice", Title: "Voice", Order: 10, Ways: []string{firstrun.Quick}},
+			Look: func(context.Context, *config.Config, Caller) firstrun.Found {
+				return firstrun.Found{Said: "Voice is off."}
+			}},
+		{Step: firstrun.Step{ID: "web", Title: "Web", Order: 20, Ways: []string{firstrun.Quick}},
+			Look: func(context.Context, *config.Config, Caller) firstrun.Found {
+				return firstrun.Found{Said: "Search is off."}
+			}},
+	})
+	ended := make(chan string, 4)
+	stop := st.Listen(func(c Change) {
+		if c.Ended != "" {
+			ended <- c.Ended
+		}
+	})
+	defer stop()
+	ctx, here := context.Background(), Caller{Here: true}
+	if _, _, _, err := st.Start(ctx, cfg, here, false, false, firstrun.Quick); err != nil {
+		t.Fatal(err)
+	}
+	if _, progress, err := st.Mark(ctx, cfg, here, MarkSkip, "voice"); err != nil || !progress.Finished.IsZero() {
+		t.Fatalf("Mark(skip voice) = %+v, %v, want the run still open while web waits", progress, err)
+	}
+	_, progress, err := st.Mark(ctx, cfg, here, MarkGone, "web")
+	if err != nil || progress.Finished.IsZero() {
+		t.Fatalf("Mark(reviewed web) = %+v, %v, want the run finished once nothing waits", progress, err)
+	}
+	select {
+	case got := <-ended:
+		if got != EndFinished {
+			t.Fatalf("the listeners were told the run ended as %q, want %q", got, EndFinished)
+		}
+	default:
+		t.Fatal("the listeners were not told the run ended")
+	}
+}
+
+// TestAStepAlreadySetUpCannotBeSkipped verifies that skipping a configured or reviewed step is refused with a sentence, and leaves the
+// progress as it was.
+func TestAStepAlreadySetUpCannotBeSkipped(t *testing.T) {
+	cfg, st, _ := testSetupEnv(t)
+	st.Register(Steps{
+		{Step: firstrun.Step{ID: "language", Title: "Language", Order: 10, First: true},
+			Look: func(context.Context, *config.Config, Caller) firstrun.Found {
+				return firstrun.Found{Done: true, Said: "English."}
+			}},
+		{Step: firstrun.Step{ID: "web", Title: "Web", Order: 20, Ways: []string{firstrun.Quick}},
+			Look: func(context.Context, *config.Config, Caller) firstrun.Found {
+				return firstrun.Found{Said: "Search is off."}
+			}},
+	})
+	ctx, here := context.Background(), Caller{Here: true}
+	_, _, err := st.Mark(ctx, cfg, here, MarkSkip, "language")
+	if err == nil || !strings.Contains(err.Error(), "Language is already set up") {
+		t.Fatalf("Mark(skip language) = %v, want the refusal", err)
+	}
+	if progress, err := st.Progress(cfg); err != nil || len(progress.Skipped) != 0 {
+		t.Fatalf("progress after the refused skip = %+v, %v, want nothing skipped", progress, err)
+	}
+	_, _, err = st.Mark(ctx, cfg, here, MarkSkip, "nothing")
+	if err == nil || !strings.Contains(err.Error(), "The steps are") || !strings.Contains(err.Error(), "language") {
+		t.Fatalf("Mark(skip nothing) = %v, want the refusal listing the steps", err)
+	}
+}
+
+// TestWayStepNamesTheStepAModeStartsWith verifies the blank-slate step for the blank mode, the last import step that applies for the
+// import mode, and nothing for the other modes.
+func TestWayStepNamesTheStepAModeStartsWith(t *testing.T) {
+	cfg, st, _ := testSetupEnv(t)
+	st.Register(testBlanker{
+		steps: []Step{
+			{Step: firstrun.Step{ID: "import-other", Title: "Other agent", Order: 30, Ways: []string{firstrun.Import}},
+				Look: func(context.Context, *config.Config, Caller) firstrun.Found {
+					return firstrun.Found{Said: "Found its folder."}
+				}},
+			{Step: firstrun.Step{ID: "import-gone", Title: "Missing agent", Order: 40, Ways: []string{firstrun.Import}},
+				Look: func(context.Context, *config.Config, Caller) firstrun.Found { return firstrun.Found{Absent: true} }},
+		},
+		blanks: []Blank{{Key: "test.feature", To: false, Title: "Test feature", Said: "off"}},
+	})
+	plan := st.Plan(context.Background(), cfg, Caller{Here: true})
+	for way, want := range map[string]string{firstrun.Blank: Blanked, firstrun.Import: "import-other", firstrun.Quick: "",
+		firstrun.Full: ""} {
+		if got := WayStep(plan, way); got != want {
+			t.Errorf("WayStep(%s) = %q, want %q", way, got, want)
+		}
+	}
+}

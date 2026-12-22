@@ -25,7 +25,7 @@ type Completion struct {
 	Force           bool
 	Summary, Result string
 	Metadata        map[string]any
-	// Task IDs the worker claims to have created; nil skips verification.
+	// Task IDs the worker claims to have created. Nil skips verification.
 	Cards     []string
 	Artifacts []string
 	// Worker session ID stored in run metadata as worker_session_id.

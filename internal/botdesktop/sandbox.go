@@ -23,6 +23,7 @@ import (
 
 	"github.com/rs/zerolog/log"
 
+	bdconfig "github.com/nickheyer/icebath/v2/internal/botdesktop/config"
 	"github.com/nickheyer/icebath/v2/internal/browser"
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/packages"
@@ -330,24 +331,19 @@ func tail(b []byte, n int) string {
 	return strs.Tail(text(b), n)
 }
 
-// imageAdvice returns setup instructions for getting desktop support into a sandbox image.
-func (d *Desktop) imageAdvice(cfg *config.Config, backend string) string {
-	setting := map[string]string{"docker": "Image on the Docker page in /sandbox", "modal": "Image on the Modal page in /sandbox",
-		"daytona": "Image on the Daytona page in /sandbox", "vercel_sandbox": "Image on the Vercel Sandbox page in /sandbox",
-		"singularity": "Image on the Singularity/Apptainer page in /sandbox to docker://" + sandbox.Image}[backend]
-	switch {
-	case backend == "ssh":
-		return "Install TigerVNC and the Xfce core on the SSH host."
-	case backend == "singularity":
-		return "Set " + setting + " (the icebath-built sandbox image includes desktop support)."
-	case setting != "":
-		return "Set " + setting + " to " + sandbox.Image + " (the icebath-built sandbox image includes desktop support)."
+// imageAdvice says how a sandbox gets the desktop's programs: its image setting set to its default, the image icebath builds with
+// desktop support, or the programs installed in a sandbox without an image setting.
+func (d *Desktop) imageAdvice(cfg *config.Config, name string) string {
+	backend, _ := d.terminal.Named(cfg, name)
+	if backend.Image == "" {
+		return "Install TigerVNC and the Xfce core in the " + d.title(cfg, name) + " sandbox."
 	}
-	title := backend
-	if found, ok := d.terminal.Named(cfg, backend); ok {
-		title = found.Title
+	if _, setting, ok := cfg.Setting(backend.Image); ok {
+		if image, _ := setting.Default.(string); image != "" {
+			return "Set " + backend.Image + " to " + image + ", the image icebath builds with desktop support."
+		}
 	}
-	return "Configure the " + title + " sandbox with a desktop-enabled image such as " + sandbox.Image + "."
+	return "Set " + backend.Image + " to an image with desktop support, such as " + sandbox.Image + "."
 }
 
 // sandboxStart launches the profile's desktop inside the sandbox and waits for it to publish its environment.
@@ -372,8 +368,8 @@ func (d *Desktop) sandboxStart(cfg *config.Config, env terminal.Environment, geo
 		return nil, err
 	}
 	if len(missing) > 0 {
-		return nil, fmt.Errorf("The command sandbox is missing %s for the agent desktop. %s "+
-			"Or set Location in /desktop to Local.", strings.Join(missing, ", "), d.imageAdvice(cfg, env.Backend()))
+		return nil, fmt.Errorf("The command sandbox is missing %s for the agent desktop. %s Or set %s to %s to run the desktop on the "+
+			"server's computer.", strings.Join(missing, ", "), d.imageAdvice(cfg, env.Backend()), bdconfig.Placement, bdconfig.Gateway)
 	}
 	q := strs.Quote(dir)
 	// Create both the per-account parent folder and the profile state folder with 0700 permissions.
@@ -522,7 +518,7 @@ func (d *Desktop) sandboxStop(cfg *config.Config, env terminal.Environment) (boo
 	script := "\ncat " + q + "/" + handbackFile + " 2>/dev/null && rm -f " + q + "/" + handbackFile + "\n" +
 		"live=0\np=$(cat " + q + "/launcher.pid 2>/dev/null)\n" +
 		"if [ -n \"$p\" ] && kill -0 \"$p\" 2>/dev/null\nthen live=1\nkill -TERM -- -\"$p\" 2>/dev/null || kill -TERM \"$p\" 2>/dev/null\nfi\n" +
-		"for pid in $(pgrep -f -- " + pattern + " 2>/dev/null); do [ \"$pid\" != \"$$\" ] && { live=1; kill -TERM \"$pid\" 2>/dev/null; }; done\n" +
+		"for pid in $(pgrep -f -- " + pattern + " 2>/dev/null); do [ \"$pid\" != \"$$\" ] && {\nlive=1\nkill -TERM \"$pid\" 2>/dev/null\n}\ndone\n" +
 		"sleep 0.5\n" +
 		"for pid in $(pgrep -f -- " + pattern + " 2>/dev/null); do [ \"$pid\" != \"$$\" ] && kill -KILL \"$pid\" 2>/dev/null; done\n" +
 		"rm -f " + q + "/env " + q + "/launcher.pid " + q + "/rfb.sock\n" +

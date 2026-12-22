@@ -40,12 +40,13 @@ func root(context.Context, *config.Config) ([]Finding, error) {
 	finding := Finding{Severity: High, Title: "icebath runs as " + who,
 		About: "Commands and file tools run with full system privileges, so a prompt injection or unauthorized chat user could " +
 			"compromise the entire host.",
-		Fix: "Run icebath as an unprivileged user, or enable command sandboxing in /sandbox."}
+		Fix: "Run icebath as an unprivileged user, or choose a sandbox for commands with /sandbox.", Slash: "/sandbox"}
 	if terminal.InContainer() {
 		finding.Severity = Medium
 		finding.About = "Commands run with elevated privileges inside this container, allowing a prompt injection to modify anything " +
 			"inside it or in mounted host directories."
 		finding.Fix = "Run the container as an unprivileged user, such as with --user, and mount only required host directories."
+		finding.Slash = ""
 	}
 	return []Finding{finding}, nil
 }
@@ -85,7 +86,7 @@ func sshd(ctx context.Context, _ *config.Config) ([]Finding, error) {
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil, nil
 		}
-		return nil, fmt.Errorf("failed to read SSH server config: %w", err)
+		return nil, fmt.Errorf("Failed to read the SSH server configuration: %w", err)
 	}
 	if !setup.reached(ctx) {
 		return nil, nil
@@ -220,7 +221,7 @@ func volume(_ context.Context, cfg *config.Config) ([]Finding, error) {
 func program(context.Context, *config.Config) ([]Finding, error) {
 	path, err := os.Executable()
 	if err != nil {
-		return nil, fmt.Errorf("failed to locate icebath executable: %w", err)
+		return nil, fmt.Errorf("Failed to locate the icebath program: %w", err)
 	}
 	return Swappable(path, "", "the icebath executable")
 }

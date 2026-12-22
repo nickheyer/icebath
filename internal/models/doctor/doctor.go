@@ -12,6 +12,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/doctor"
 	"github.com/nickheyer/icebath/v2/internal/models"
 	modelsconfig "github.com/nickheyer/icebath/v2/internal/models/config"
+	providerconfig "github.com/nickheyer/icebath/v2/internal/provider/config"
 )
 
 type checks struct {
@@ -57,7 +58,8 @@ func (c checks) catalogs(ctx context.Context, cfg *config.Config) ([]doctor.Find
 	if err := c.models.RefreshCatalogs(ctx, cfg); err != nil {
 		return []doctor.Finding{{Status: doctor.Warn, Text: "A model catalog cannot be read, so model lists keep their last catalog order and " +
 			"descriptions", Detail: doctor.Said(err), Key: "unreadable",
-			Fix: "Check the Catalog address under Model list or on the provider's page in /settings, and that it serves a version 1 catalog."}}, nil
+			Fix: "Check the catalog address in /settings " + modelsconfig.CatalogURL + ", or providers.<provider>." + providerconfig.CatalogURL +
+				", and that it serves a version 1 catalog."}}, nil
 	}
 	return nil, nil
 }

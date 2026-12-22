@@ -185,7 +185,8 @@ func (e *Engine) Load(ctx context.Context, r Record, model string, tell func(Pro
 			return err
 		}
 		if status(listed, model) == "" {
-			return fmt.Errorf("Model %s is not listed by the local server. It may exceed available memory. Check /llamacpp.", model)
+			return fmt.Errorf("Model %s is not listed by the local server. It may exceed available memory. Run /llamacpp models to see what fits.",
+				model)
 		}
 	}
 	since := e.logSize()
@@ -203,6 +204,7 @@ func (e *Engine) Load(ctx context.Context, r Record, model string, tell func(Pro
 	defer func() {
 		e.mu.Lock()
 		delete(e.loading, model)
+		wake(&e.shifted)
 		e.mu.Unlock()
 	}()
 	if err := e.call(ctx, r, http.MethodPost, "/models/load", map[string]string{"model": model}, nil, time.Minute); err != nil {
@@ -281,7 +283,10 @@ func (e *Engine) follow(ctx context.Context, r Record, model string, tell func(P
 		p := Progress{Stage: event.Data.Progress.Current, Percent: composite(stages(event.Data.Progress.Stages), event.Data.Progress.Current,
 			event.Data.Progress.Value)}
 		e.mu.Lock()
-		e.loading[model] = p
+		if e.loading[model] != p {
+			e.loading[model] = p
+			wake(&e.shifted)
+		}
 		e.mu.Unlock()
 		if tell != nil {
 			tell(p)
@@ -360,6 +365,7 @@ func (e *Engine) Unload(ctx context.Context, r Record, model string) error {
 	if err := e.call(ctx, r, http.MethodPost, "/models/unload", map[string]string{"model": model}, nil, 2*time.Minute); err != nil {
 		return fmt.Errorf("Failed to unload %s: %w", model, err)
 	}
+	defer e.shift()
 	for deadline := time.Now().Add(15 * time.Second); time.Now().Before(deadline); {
 		listed, err := e.Listed(ctx, r)
 		if err != nil {
@@ -382,6 +388,7 @@ func (e *Engine) reload(ctx context.Context, r Record) error {
 	if err := e.call(ctx, r, http.MethodGet, "/models?reload=1", nil, nil, 30*time.Second); err != nil {
 		return fmt.Errorf("Failed to reload server model list: %w", err)
 	}
+	e.shift()
 	return nil
 }
 
@@ -429,6 +436,10 @@ func (e *Engine) touch(model string) {
 	last := e.used[model]
 	now := time.Now()
 	e.used[model] = now
+	// The overview shows the last use in whole seconds, so a use in the same second changes nothing it shows.
+	if now.Unix() != last.Unix() {
+		wake(&e.shifted)
+	}
 	e.mu.Unlock()
 	if now.Sub(last) < 10*time.Second {
 		return

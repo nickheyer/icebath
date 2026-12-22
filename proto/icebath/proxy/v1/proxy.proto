@@ -1,0 +1,126 @@
+syntax = "proto3";
+
+package icebath.proxy.v1;
+
+import "google/protobuf/timestamp.proto";
+import "icebath/options/v1/options.proto";
+
+// The sign-in proxy: a local OpenAI-compatible address, one for each profile that turns it on, which forwards each request another app
+// sends to an upstream provider with the profile's own provider sign-in attached, so the app uses that sign-in with any key. The slash
+// command /signin-proxy runs the same actions. Changing it needs a connection that reaches every profile, never a ticket scoped to one.
+service SignInProxyService {
+  // Reports the profile's sign-in proxy: whether it is on and listening, where, the upstream it forwards with, and every upstream it can
+  // forward to with the state of the profile's sign-in for it.
+  rpc Status(StatusRequest) returns (StatusResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Turns the proxy on, after choosing StartRequest.upstream when it is not empty. The user confirms the provider terms
+  // (StatusResponse.notice) before the proxy turns on: a request with consented false is refused while the proxy is off.
+  rpc Start(StartRequest) returns (ChangeResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Turns the proxy off. It stops listening within a few seconds.
+  rpc Stop(StopRequest) returns (ChangeResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Chooses the upstream forwarded requests carry, or "auto" for the first upstream with a ready sign-in.
+  rpc Choose(ChooseRequest) returns (ChangeResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+}
+
+message StatusRequest {
+  // Target profile name, the active profile when empty.
+  string profile = 1;
+  // Ask for the access key itself, which a caller needs to be allowed to lower a protection for.
+  bool reveal = 2;
+}
+
+// A provider sign-in the proxy can forward requests with.
+message Upstream {
+  // The upstream's name, which signin_proxy.upstream and Choose take.
+  string name = 1;
+  // Title and description of the upstream.
+  string title = 2;
+  string about = 3;
+  // Provider type with the accounts that sign forwarded requests.
+  string provider = 4;
+  // Request paths under /v1 the proxy forwards, such as /chat/completions.
+  repeated string paths = 5;
+}
+
+// An upstream with the state of the profile's sign-in for it.
+message Offer {
+  // The upstream.
+  Upstream upstream = 1;
+  // True when the profile holds a sign-in for the upstream.
+  bool ready = 2;
+  // When that sign-in's current token runs out, unset when unknown or not ready.
+  google.protobuf.Timestamp expires = 3;
+  // Display name of the upstream's provider.
+  string label = 4;
+  // What to do to make the upstream ready, empty when it is.
+  string remedy = 5;
+}
+
+message StatusResponse {
+  // True when the proxy is turned on for the profile (signin_proxy.enabled).
+  bool enabled = 1;
+  // True when a proxy listens for the profile, and whether this process holds that listener.
+  bool listening = 2;
+  bool here = 3;
+  // True when the address is a loopback address, reachable only from this computer.
+  bool local = 4;
+  // Address the proxy listens at, the bound one while it listens.
+  string address = 5;
+  // Base URL an app is configured with, such as http://127.0.0.1:8653/v1.
+  string base_url = 6;
+  // The upstream forwarded requests carry, unset when none can be chosen.
+  Upstream upstream = 7;
+  // Why the proxy cannot listen or forward, empty when it can.
+  string problem = 8;
+  // Name of the credential variable that holds the access key a non-loopback address requires.
+  string key_variable = 9;
+  // True when the proxy listens off loopback with an access key.
+  bool keyed = 10;
+  // The access key, set only when reveal was asked.
+  string key = 11;
+  // Every upstream the proxy can forward to.
+  repeated Offer offers = 12;
+  // The provider terms notice the user confirms before the proxy turns on.
+  string notice = 13;
+  // The status in sentences, as /signin-proxy status answers.
+  repeated string lines = 14;
+}
+
+message StartRequest {
+  // Target profile name, the active profile when empty.
+  string profile = 1;
+  // Upstream to choose first, or empty to keep the chosen one.
+  string upstream = 2;
+  // True when the user confirmed the provider terms notice.
+  bool consented = 3;
+}
+
+message StopRequest {
+  // Target profile name, the active profile when empty.
+  string profile = 1;
+}
+
+message ChooseRequest {
+  // Target profile name, the active profile when empty.
+  string profile = 1;
+  // Upstream name, or "auto".
+  string upstream = 2;
+}
+
+// What a change did.
+message ChangeResponse {
+  // The outcome in sentences, as /signin-proxy answers it.
+  repeated string lines = 1;
+  // The proxy after the change, without the access key.
+  StatusResponse status = 2;
+}

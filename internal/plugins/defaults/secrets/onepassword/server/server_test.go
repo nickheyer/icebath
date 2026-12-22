@@ -11,6 +11,7 @@ import (
 	onepasswordsecrets "github.com/nickheyer/icebath/v2/internal/plugins/defaults/secrets/onepassword/secrets"
 	"github.com/nickheyer/icebath/v2/internal/secrets"
 	vaultconfig "github.com/nickheyer/icebath/v2/internal/vault/config"
+	onepasswordv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/onepassword/v1"
 )
 
 // onepasswordOf creates a test service with the given config text and returns the service, config, and config file path.
@@ -106,5 +107,59 @@ func TestSetupKeepsWhatIsWritten(t *testing.T) {
 	// Invalid token variable names are rejected without modifying settings.
 	if err := chosen(cfg, "", "not a name", ""); err == nil {
 		t.Fatal("expected error for invalid token variable name")
+	}
+}
+
+// TestOnePasswordSaysWhatToDo verifies the remedies on the wire: how to install op, what to do when op knows no account, when op
+// rejected a token or is not signed in to an account during setup, and after a token call, and that State says how to make a token and
+// where the guide to op is.
+func TestOnePasswordSaysWhatToDo(t *testing.T) {
+	if got := listedAccounts(nil).GetRemedy(); got != noAccounts || !strings.Contains(got, "op account add") {
+		t.Fatalf("listedAccounts(none).Remedy = %q", got)
+	}
+	if got := listedAccounts([]onepasswordsecrets.Account{{Address: "my.1password.com", Email: "me@example.com"}}); got.GetRemedy() != "" ||
+		len(got.GetAccounts()) != 1 {
+		t.Fatalf("listedAccounts(one) = %v, want the account and no remedy", got)
+	}
+	if !strings.Contains(onepasswordsecrets.InstallHint, onepasswordconfig.Docs) ||
+		!strings.Contains(onepasswordsecrets.InstallHint, onepasswordconfig.Binary) {
+		t.Fatalf("InstallHint = %q, want the guide and the program setting", onepasswordsecrets.InstallHint)
+	}
+	for _, c := range []struct {
+		response *onepasswordv1.SetupResponse
+		token    bool
+		says     string
+	}{
+		{&onepasswordv1.SetupResponse{BinaryMissing: true}, false, onepasswordconfig.Docs},
+		{&onepasswordv1.SetupResponse{NotSignedIn: true}, true, "rejected the service account token"},
+		{&onepasswordv1.SetupResponse{NotSignedIn: true}, false, "Integrate with 1Password CLI"},
+		{&onepasswordv1.SetupResponse{NotSignedIn: true}, false, "op signin"},
+	} {
+		if got := setupNext(c.response, c.token); !strings.Contains(got, c.says) {
+			t.Fatalf("setupNext(%v, token=%t) = %q, want it to say %q", c.response, c.token, got, c.says)
+		}
+	}
+	if got := setupNext(&onepasswordv1.SetupResponse{Identity: "me@example.com"}, false); got != "" {
+		t.Fatalf("setupNext(signed in) = %q, want empty", got)
+	}
+	for _, c := range []struct {
+		response *onepasswordv1.TokenResponse
+		says     string
+	}{
+		{&onepasswordv1.TokenResponse{BinaryMissing: true, Rejected: true}, "without verifying"},
+		{&onepasswordv1.TokenResponse{Rejected: true}, "rejected"},
+		{&onepasswordv1.TokenResponse{Disabled: true}, "/secrets on onepassword"},
+	} {
+		if got := tokenNext(c.response); !strings.Contains(got, c.says) {
+			t.Fatalf("tokenNext(%v) = %q, want it to say %q", c.response, got, c.says)
+		}
+	}
+	if got := tokenNext(&onepasswordv1.TokenResponse{Identity: "me@example.com"}); got != "" {
+		t.Fatalf("tokenNext(accepted) = %q, want empty", got)
+	}
+	s, cfg, _ := onepasswordOf(t, "")
+	state := s.settings(cfg, s.store.Host().Existing(cfg))
+	if state.GetDocs() != onepasswordconfig.Docs || !strings.Contains(state.GetTokenHelp(), "Service accounts") {
+		t.Fatalf("docs = %q, token help = %q", state.GetDocs(), state.GetTokenHelp())
 	}
 }

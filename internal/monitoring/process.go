@@ -98,8 +98,8 @@ func (o own) Metrics() []Metric {
 		{Name: "icebath.process.cpu", About: "Total CPU time used by this process", Unit: "s", Kind: Counter,
 			Read: osOf(func(u osUsage) float64 { return u.cpu })},
 		{Name: "icebath.process.gc", About: "Garbage collections in this process", Unit: "{cycle}", Kind: Counter, Read: runtimeOf(3)},
-		{Name: "icebath.process.kind", About: "Process role: server or window", Unit: "1", Kind: Gauge,
-			Labels: []Label{{Name: "kind", Values: []string{string(install.Server), string(install.Window)}}},
+		{Name: "icebath.process.kind", About: "Process role: server or embedded", Unit: "1", Kind: Gauge,
+			Labels: []Label{{Name: "kind", Values: []string{string(install.Server), string(install.Embedded)}}},
 			Read: func(context.Context) []Point {
 				return []Point{{Labels: map[string]string{"kind": string(m.Purpose())}, Value: 1}}
 			}},
@@ -155,7 +155,7 @@ const (
 )
 
 func ownHappenings() []Happening {
-	kind := []Label{{Name: "kind", Values: []string{string(install.Server), string(install.Window)}}}
+	kind := []Label{{Name: "kind", Values: []string{string(install.Server), string(install.Embedded)}}}
 	return append([]Happening{
 		{Name: Started, About: "icebath process started", Severity: Info, Labels: kind},
 		{Name: Stopping, About: "icebath process stopping", Severity: Info, Labels: kind},

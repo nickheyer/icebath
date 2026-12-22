@@ -16,8 +16,8 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/vault"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/jsonx"
+	"github.com/nickheyer/icebath/v2/pkg/safetext"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
-	"github.com/nickheyer/icebath/v2/pkg/term"
 )
 
 // timeout is the time limit for one bw call
@@ -34,7 +34,7 @@ var kept = []string{"PATH", "HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "S
 	"BITWARDENCLI_APPDATA_DIR", "HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy", "NO_PROXY", "no_proxy",
 	"NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE", "SSL_CERT_DIR"}
 
-// Register adds Bitwarden Password Manager to the vault registry for reading website accounts via the bw CLI.
+// Register adds Bitwarden Password Manager to the vault registry for reading website accounts through the bw program.
 func Register(registry *vault.Registry) {
 	registry.Register(vault.Backends{{Name: bitwardenconfig.Name, Title: "Bitwarden", Installed: installed,
 		Open: func(cfg *config.Config) vault.Manager { return manager{cfg: cfg} }}})
@@ -75,7 +75,8 @@ func (m manager) bw() (string, error) {
 	if found := Binary(m.cfg); found != "" {
 		return found, nil
 	}
-	return "", errors.New("bw, the Bitwarden CLI, is not installed. Install it or set Program under Autofill vault › Bitwarden in /settings.")
+	return "", errors.New("bw, the Bitwarden CLI, is not installed. Install it, or set " + bitwardenconfig.VaultBinary +
+		" to where bw is with /settings.")
 }
 
 func (m manager) env(session string) map[string]string {
@@ -113,7 +114,7 @@ func (m manager) Unlock(ctx context.Context, master string) (string, error) {
 
 // unlockError scrubs ANSI CSI/OSC sequences and whitespace, trims to errorChars, and maps unauthenticated bw errors to a login hint.
 func unlockError(stderr string) error {
-	detail := strs.Head(jsonx.PyStrip(term.ScrubANSI(stderr)), errorChars)
+	detail := strs.Head(jsonx.PyStrip(safetext.ScrubANSI(stderr)), errorChars)
 	if strings.Contains(strings.ToLower(detail), "not logged in") {
 		detail = "bw is not signed in. Run bw login in a terminal once, then unlock again."
 	}
@@ -145,7 +146,7 @@ func (m manager) run(ctx context.Context, session string, args ...string) (strin
 
 // runError maps locked/session errors to vault.ErrLocked and otherwise returns a truncated ANSI-scrubbed error.
 func runError(stderr string) error {
-	detail := term.ScrubANSI(stderr)
+	detail := safetext.ScrubANSI(stderr)
 	if lowered := strings.ToLower(detail); strings.Contains(lowered, "locked") || strings.Contains(lowered, "session") {
 		return vault.ErrLocked
 	}

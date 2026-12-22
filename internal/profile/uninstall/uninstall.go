@@ -22,19 +22,20 @@ func Register(host *uninstall.Uninstall) {
 	host.Register(left{})
 }
 
-// Leftovers returns profile shell aliases (removed with program or profile data) and export directories (removed with all data).
+// Leftovers returns the profile launchers (removed with the program or the profile's data), the export folders (removed with all data)
+// and the uploads folder of the settings folder (removed with all data).
 func (left) Leftovers(_ context.Context, cfg *config.Config) []uninstall.Leftover {
 	var out []uninstall.Leftover
-	// Without a configuration there is no data directory to look up shell commands for.
+	// Without a configuration there is no settings folder to look up launchers for.
 	if cfg == nil {
 		return out
 	}
 	aliases, err := profile.AllAliasesIn(cfg.Dir())
 	if err != nil {
-		log.Warn().Err(err).Msg("Failed to list profile shell commands for uninstall")
+		log.Warn().Err(err).Msg("Failed to list profile launchers for uninstall")
 		dir, _ := profile.AliasDir()
-		out = append(out, uninstall.Leftover{Title: "Profile shell commands", Where: dir, Part: uninstall.Program,
-			Kept: "Could not read the shell command directory."})
+		out = append(out, uninstall.Leftover{Title: "Profile launchers", Where: dir, Part: uninstall.Program,
+			Kept: "Could not read the launcher folder."})
 	}
 	for _, name := range slices.Sorted(maps.Keys(aliases)) {
 		for _, alias := range aliases[name] {
@@ -42,9 +43,12 @@ func (left) Leftovers(_ context.Context, cfg *config.Config) []uninstall.Leftove
 			if err != nil || path == "" {
 				continue
 			}
-			out = append(out, uninstall.Leftover{Title: "Profile shell command", Where: path, Part: uninstall.Program | uninstall.Data,
+			out = append(out, uninstall.Leftover{Title: "Profile launcher", Where: path, Part: uninstall.Program | uninstall.Data,
 				Profile: name, Paths: []string{path}})
 		}
+	}
+	if uploads := filepath.Join(cfg.Dir(), profile.UploadsFolder); fsx.IsDir(uploads) {
+		out = append(out, uninstall.Leftover{Title: "Profile uploads folder", Where: uploads, Part: uninstall.Data, Paths: []string{uploads}})
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {

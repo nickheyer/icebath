@@ -78,7 +78,7 @@ type Spec struct {
 	Session, Creator string
 	CreatedBy        string
 	Role             string
-	// Project ID, slug, or name; defaults to creator's or board's project when empty.
+	// Project ID, slug, or name. Empty takes the creator's project, else the board's.
 	Project string
 	// Omit project inheritance from creator or board.
 	Unlinked bool
@@ -133,7 +133,7 @@ func (s *Store) keyed(ctx context.Context, key string) (Task, bool) {
 	return task, err == nil
 }
 
-// Edit specifies task fields to update; nil fields are left unchanged.
+// Edit specifies task fields to update. A nil field is left unchanged.
 type Edit struct {
 	Title, Body *string
 	Priority    *int
@@ -177,7 +177,7 @@ func (s *Store) Edit(ctx context.Context, id string, edit Edit, actor string) (L
 			return err
 		}
 		if edit.Result != nil && task.Status != Done {
-			return &Refusal{Kind: RefusedState, Message: fmt.Sprintf("task %s is %s; result can only be edited on a done task", id,
+			return &Refusal{Kind: RefusedState, Message: fmt.Sprintf("task %s is %s, and a result can only be edited on a done task", id,
 				task.Status)}
 		}
 		var sets, fields, changed []string
@@ -213,7 +213,7 @@ func (s *Store) Edit(ctx context.Context, id string, edit Edit, actor string) (L
 			return err
 		}
 		if n, _ := result.RowsAffected(); n == 0 {
-			return &Refusal{Kind: RefusedState, Message: fmt.Sprintf("task %s changed concurrently during edit; reload and retry", id)}
+			return &Refusal{Kind: RefusedState, Message: fmt.Sprintf("task %s changed concurrently during edit. Read it again and retry", id)}
 		}
 		if edit.Priority != nil {
 			if err := t.event(id, 0, EventReprioritized, map[string]any{"priority": *edit.Priority, "actor": actor}); err != nil {
@@ -254,7 +254,7 @@ func (s *Store) Edit(ctx context.Context, id string, edit Edit, actor string) (L
 	return landed, err
 }
 
-// Assign updates a task's assignee profile; source guards automated default assignments against manual overrides.
+// Assign updates a task's assignee profile. A non-empty source guards automated default assignments against manual overrides.
 func (s *Store) Assign(ctx context.Context, id, profile, actor, source string) (Landed, error) {
 	profile = strings.ToLower(strings.TrimSpace(profile))
 	var landed Landed
@@ -280,8 +280,8 @@ func (s *Store) Assign(ctx context.Context, id, profile, actor, source string) (
 			return err
 		}
 		if n, _ := result.RowsAffected(); n == 0 {
-			return &Refusal{Kind: RefusedState, Message: fmt.Sprintf("task %s changed concurrently while assigning to %s; reload and retry",
-				id, cmp.Or(profile, "unassigned"))}
+			return &Refusal{Kind: RefusedState, Message: fmt.Sprintf("task %s changed concurrently while assigning to %s. Read it again and "+
+				"retry", id, cmp.Or(profile, "unassigned"))}
 		}
 		payload := map[string]any{"assignee": profile, "from": task.Assignee, "actor": actor}
 		if source != "" {
@@ -300,11 +300,11 @@ func (s *Store) Assign(ctx context.Context, id, profile, actor, source string) (
 	return landed, err
 }
 
-// SetModel sets per-task model, provider, and reasoning effort overrides; empty clears overrides to profile defaults.
+// SetModel sets per-task model, provider, and reasoning effort overrides. An empty value clears its override to the profile default.
 func (s *Store) SetModel(ctx context.Context, id, model, provider, effort, actor string) (Landed, error) {
 	model, provider, effort = strings.TrimSpace(model), strings.TrimSpace(provider), strings.ToLower(strings.TrimSpace(effort))
 	if provider != "" && model == "" {
-		return Landed{}, errors.New("Provider requires a model; specify model as well.")
+		return Landed{}, errors.New("A provider needs a model. Specify the model as well.")
 	}
 	var landed Landed
 	err := s.write(ctx, func(t *tx) error {
@@ -314,7 +314,7 @@ func (s *Store) SetModel(ctx context.Context, id, model, provider, effort, actor
 			return err
 		}
 		if task.Status == Archived {
-			return &Refusal{Kind: RefusedState, Message: fmt.Sprintf("task %s is archived; run /kanban reopen %s before setting its model",
+			return &Refusal{Kind: RefusedState, Message: fmt.Sprintf("task %s is archived. Run /kanban reopen %s before setting its model",
 				id, id)}
 		}
 		result, err := t.Exec(`UPDATE tasks SET model = ?, provider = ?, effort = ? WHERE id = ? AND status = ?`, model, provider, effort, id,
@@ -323,7 +323,8 @@ func (s *Store) SetModel(ctx context.Context, id, model, provider, effort, actor
 			return err
 		}
 		if n, _ := result.RowsAffected(); n == 0 {
-			return &Refusal{Kind: RefusedState, Message: fmt.Sprintf("task %s changed concurrently while setting model; reload and retry", id)}
+			return &Refusal{Kind: RefusedState, Message: fmt.Sprintf("task %s changed concurrently while setting model. Read it again and retry",
+				id)}
 		}
 		if err := t.event(id, 0, EventModel, map[string]any{"model": model, "provider": provider, "effort": effort, "actor": actor}); err != nil {
 			return err
@@ -355,7 +356,7 @@ func (s *Store) Rehome(ctx context.Context, id string, workspace Workspace, acto
 		return Landed{}, refusal
 	}
 	spec := Spec{Title: task.Title, Assignee: task.Assignee, Workspace: workspace, Contract: task.Contract, Unlinked: true}
-	// Keep active project inheritance if available; otherwise treat as unlinked.
+	// Keep active project inheritance if available, else treat the task as unlinked.
 	if task.Project != "" {
 		if place, ok, err := s.boards.placed(task.Project); err == nil && ok && !place.Archived {
 			spec.Project, spec.Unlinked = place.ID, false
@@ -414,10 +415,10 @@ func (s *Store) Rehome(ctx context.Context, id string, workspace Workspace, acto
 func rehomable(task Task) *Refusal {
 	switch task.Status {
 	case Running:
-		return &Refusal{Kind: RefusedLive, Message: fmt.Sprintf("task %s has an active worker in its workspace; stop it first with "+
+		return &Refusal{Kind: RefusedLive, Message: fmt.Sprintf("task %s has an active worker in its workspace. Stop it first with "+
 			"/kanban reclaim %s", task.ID, task.ID)}
 	case Done, Archived:
-		return &Refusal{Kind: RefusedState, Message: fmt.Sprintf("task %s is %s and no longer uses a workspace; run /kanban reopen %s first",
+		return &Refusal{Kind: RefusedState, Message: fmt.Sprintf("task %s is %s and no longer uses a workspace. Run /kanban reopen %s first",
 			task.ID, task.Status, task.ID)}
 	}
 	return nil
@@ -605,7 +606,7 @@ func (s *Store) shape(spec Spec) (Spec, error) {
 			"'~^:?*[\\', leading '-', trailing '.', leading/trailing or doubled '/', '@', 'HEAD', or segments starting with '.' or "+
 			"ending with '.lock').", workspace.Branch)
 	case spec.Provider != "" && spec.Model == "":
-		return Spec{}, errors.New("Provider requires a model; specify model as well.")
+		return Spec{}, errors.New("A provider needs a model. Specify the model as well.")
 	case spec.MaxRuntime < 0 || spec.MaxRetries < 0 || spec.GoalTurns < 0:
 		return Spec{}, errors.New("Task limits cannot be negative.")
 	}
@@ -716,7 +717,7 @@ func (s *Store) busy(task Task, run int64, force bool) error {
 	if run != 0 || force || task.Status != Running || !s.Alive(task.ID) {
 		return nil
 	}
-	return &Refusal{Kind: RefusedLive, Message: fmt.Sprintf("task %s has an active worker; wait for it to finish or run /kanban reclaim %s",
+	return &Refusal{Kind: RefusedLive, Message: fmt.Sprintf("task %s has an active worker. Wait for it to finish or run /kanban reclaim %s",
 		task.ID, task.ID)}
 }
 

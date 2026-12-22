@@ -18,7 +18,7 @@ const protocol = "\n\n## Lifecycle\n\n" +
 	"files outside it unless the task explicitly asks.\n" +
 	"3. **Heartbeat on long operations.** Call `kanban_heartbeat(note=...)` every few minutes during long subprocesses (training, " +
 	"encoding, crawling). Skip heartbeats for short tasks. **If your task may run longer than 1 hour, you MUST call `kanban_heartbeat` " +
-	"at least once an hour.** The dispatcher reclaims tasks running past the stale limit in Settings › Task board › Dispatch (default 4 " +
+	"at least once an hour.** The dispatcher reclaims tasks running past the stale limit of the setting kanban_dispatch.stale_timeout (default 4 " +
 	"hours) when no heartbeat has arrived in the last hour. A reclaim re-queues the task as `ready` without penalty (no failure counter " +
 	"tick), but you lose your current run's progress.\n" +
 	"4. **Block on genuine ambiguity.** If you need a human decision you cannot infer (missing credentials, UX choice, paywalled source, " +
@@ -92,8 +92,8 @@ func guidance(attempt board.Attempt) string {
 	if attempt.Branch != "" {
 		lead += ", on the branch `" + attempt.Branch + "`"
 	}
-	lead += ". The `kanban_*` tools in your schema are your primary coordination surface: they write directly to the board and work " +
-		"regardless of terminal backend (local/docker/modal/ssh)."
+	lead += ". The `kanban_*` tools in your schema are your primary coordination surface: they write directly to the board wherever " +
+		"your commands run, on this computer, in a sandbox or on a remote host."
 	branch := cmp.Or(attempt.Branch, "wt/"+attempt.Task)
 	text := strings.NewReplacer("{workspace}", attempt.Workspace, "{branch}", branch).Replace(protocol)
 	// Insert the project bullet after placeholder replacement so project names are not expanded.

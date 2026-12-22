@@ -84,7 +84,7 @@ func nextCursor(filter *sessionsv1.Filter, more bool) string {
 // filter is. Paging fields and fields that only decorate rows are left out.
 func filterDigest(filter *sessionsv1.Filter) string {
 	bound := proto.Clone(filter).(*sessionsv1.Filter)
-	bound.Limit, bound.Offset, bound.Cursor, bound.Picker, bound.Status = 0, 0, "", false, false
+	bound.Limit, bound.Offset, bound.Cursor, bound.Picker, bound.Status, bound.Tree = 0, 0, "", false, false, false
 	data, err := proto.MarshalOptions{Deterministic: true}.Marshal(bound)
 	if err != nil {
 		return ""

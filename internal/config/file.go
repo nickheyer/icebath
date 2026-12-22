@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"maps"
 	"os"
@@ -20,7 +19,6 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config/remote"
 	"github.com/nickheyer/icebath/v2/internal/tools/redact"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
-	"github.com/nickheyer/icebath/v2/pkg/logx"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
@@ -38,7 +36,7 @@ type layer interface {
 	load() error
 	// Persist value under key, or remove key when value is nil.
 	set(key keyPath, value any) error
-	// Rename the final key segment in place, preserving children; no-op if missing.
+	// Rename the final key segment in place, preserving children, and do nothing when it is missing.
 	// Case-insensitive stores allow renaming purely by letter case.
 	rename(key keyPath, to string, place *declared) error
 	// Return why writes cannot currently save (e.g., parse error), or nil when writable.
@@ -95,24 +93,21 @@ func (s *stoodLayer) stand() *stoodLayer {
 	return s
 }
 
-// errStream receives user-visible config warnings alongside logs (such as broken config files or ignored admin files).
-var NoticeOut io.Writer = os.Stderr
-
-// tell warns the user (via the registered UI teller or errStream) and writes a masked log record excluded from terminal display.
-func (c *core) tell(notice, record, path string) {
-	notice, record = redact.Logged(notice), redact.Logged(record)
+// tell warns the user of a config problem (such as a broken settings file or an ignored administrator file) through the registered
+// teller, and writes the masked warning to the log, where the program's log shows it. Nothing is written to a standard stream, so a
+// program that runs the server inside its own process keeps its streams.
+func (c *core) tell(record, path string) {
+	record = redact.Logged(record)
 	c.toldMu.Lock()
 	teller := c.teller
 	c.toldMu.Unlock()
 	if teller != nil {
 		teller(record)
-	} else {
-		fmt.Fprintln(NoticeOut, notice)
 	}
-	log.Warn().Bool(logx.Told, true).Str("path", path).Msg(record)
+	log.Warn().Str("path", path).Msg(record)
 }
 
-// setTeller installs the UI warning handler used once interactive windows start.
+// Telling installs the handler that receives user-facing config warnings.
 func (c *Config) Telling(teller func(text string)) {
 	c.toldMu.Lock()
 	defer c.toldMu.Unlock()
@@ -188,7 +183,7 @@ const (
 	LastGood
 	// Newest valid backup copy on disk.
 	GoodCopy
-	// No usable config; defaults apply.
+	// No usable config, so defaults apply.
 	Defaults
 )
 
@@ -514,7 +509,7 @@ func (f *fileLayer) warn(err error, status string, data []byte) {
 			message += " A copy of the broken file was saved to " + copied + "."
 		}
 	}
-	f.core.tell(fmt.Sprintf("⚠ %s\n  Error: %s.", message, details(err)), message+" Error: "+details(err)+".", f.path)
+	f.core.tell(message+" Error: "+details(err)+".", f.path)
 }
 
 // onDisk reads and validates the file under f.mu before a write, rejecting unreadable or invalid files instead of overwriting them.
@@ -543,7 +538,7 @@ func (f *fileLayer) onDisk() ([]byte, *yaml.Node, map[string]any, error) {
 func (f *fileLayer) example() []byte {
 	text, err := (&Config{core: f.core, profile: f.core.profileOfFile(f.path)}).Example(f == f.core.shared)
 	if err != nil {
-		log.Warn().Err(err).Str("path", f.path).Msg("Could not generate commented settings template; starting with an empty file")
+		log.Warn().Err(err).Str("path", f.path).Msg("Could not generate commented settings template, so the file starts empty")
 		return nil
 	}
 	return text
@@ -628,7 +623,7 @@ func (f *fileLayer) amend(within, key keyPath, value any, declares *declared) er
 }
 
 // Rewrite writes full config text to the global or profile config.yaml under write locks, refusing deleted profiles or skipped runs.
-// When fresh is true, an existing file is left untouched; returns true if the file was written.
+// When fresh is true, an existing file is left untouched. It returns true if the file was written.
 func (c *Config) Rewrite(global bool, text []byte, fresh bool) (bool, error) {
 	c.readAgain()
 	defer c.readAgain()
@@ -707,7 +702,7 @@ func isTable(value any) bool {
 
 // fixYAML returns recovery instructions pointing to the backup directory for invalid YAML files.
 func (f *fileLayer) fixYAML() string {
-	return fmt.Sprintf("Fix it under Settings files in /settings and run the Config files check in /doctor, or copy the newest valid "+
+	return fmt.Sprintf("Fix the file, which /settings files names, and run the Config files check in /doctor, or copy the newest valid "+
 		"backup from %s over config.yaml.", filepath.Clean(BackupsDir(f.path))+"/")
 }
 
@@ -758,7 +753,7 @@ func parseFailure(path string, err error, status string) string {
 	if where := location(err); where != "" {
 		at, fix = " at "+where, where
 	}
-	return fmt.Sprintf("Settings file %s has a formatting error%s. %s Open it under Settings files in /settings, fix %s, then run the "+
+	return fmt.Sprintf("Settings file %s has a formatting error%s. %s Open it from /settings files, fix %s, then run the "+
 		"Config files check in /doctor.", path, at, status, fix)
 }
 

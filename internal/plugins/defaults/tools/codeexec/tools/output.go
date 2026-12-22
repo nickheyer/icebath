@@ -15,8 +15,8 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/tools"
 	toolsconfig "github.com/nickheyer/icebath/v2/internal/tools/config"
 	"github.com/nickheyer/icebath/v2/internal/tools/redact"
+	"github.com/nickheyer/icebath/v2/pkg/safetext"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
-	"github.com/nickheyer/icebath/v2/pkg/term"
 )
 
 const (
@@ -50,7 +50,7 @@ type stdout struct {
 	Total     int    `json:"stdout_bytes_total"`
 	Omitted   int    `json:"stdout_bytes_omitted"`
 	Warning   string `json:"warning,omitempty"`
-	Spill     string `json:"stdout_spill_path,omitempty"`
+	Spill     string `json:"stdout_spill_path,omitempty" tools:"saved"`
 }
 
 // kernelInfo reports persistent kernel lifecycle state in tool results.
@@ -129,7 +129,7 @@ func spill(ctx context.Context, cfg *config.Config, env *tools.Env, text string)
 
 // clean strips ANSI escape sequences and redacts secrets from script output.
 func clean(cfg *config.Config, text string) string {
-	return redact.Code(cfg.Profile(), term.StripANSI(text), redact.Mode{Off: !cfg.GetBool(toolsconfig.RedactSecrets)})
+	return redact.Code(cfg.Profile(), safetext.StripANSI(text), redact.Mode{Off: !cfg.GetBool(toolsconfig.RedactSecrets)})
 }
 
 // interrupted appends an interruption marker (and cause if known) to output.

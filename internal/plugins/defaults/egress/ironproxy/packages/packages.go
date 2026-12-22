@@ -17,6 +17,7 @@ import (
 	"github.com/rs/zerolog/log"
 
 	"github.com/nickheyer/icebath/v2/internal/packages"
+	ironproxyconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/egress/ironproxy/config"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/proc"
 )
@@ -46,7 +47,7 @@ func Register(registry *packages.Registry) {
 
 func ironProxy(pin packages.Pin) packages.Package {
 	return packages.Package{
-		Name: IronProxy, About: "Keeps your API keys out of Docker sandboxes", Feature: "Key proxy", Pin: pin, Optional: true,
+		Name: IronProxy, About: "Keeps your API keys out of Docker sandboxes", Feature: "Key proxy", Section: ironproxyconfig.Key, Pin: pin, Optional: true,
 		Gaps: map[string]string{"win32-x64": "this integration requires a Linux/macOS host (or WSL)", "win32-arm64": "this integration requires a Linux/macOS host (or WSL)",
 			packages.Android: "upstream does not ship an Android binary"},
 		Binary: map[string]string{"posix": "iron-proxy"},

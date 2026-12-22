@@ -58,13 +58,17 @@ func (s *Scheduler) PauseUntil(ctx context.Context, cfg *config.Config, ref, why
 	return s.change(ctx, cfg, ref, func(job *Job) error { return pause(job, why, until, time.Now()) })
 }
 
-// pause marks job as paused until until (zero for indefinite) and clears parked retry/hold overrides.
+// pause marks job as paused until until (zero for indefinite) and clears parked retry/hold overrides. A job paused again keeps the time
+// it was first paused, so pausing a paused job the same way leaves it as it was.
 func pause(job *Job, why string, until, now time.Time) error {
 	if job.State == Completed {
 		return errors.New("Job has completed all scheduled runs. Update its schedule to run it again.")
 	}
+	if job.State != Paused || job.PausedAt.IsZero() {
+		job.PausedAt = now
+	}
 	job.Enabled, job.State = false, Paused
-	job.PausedAt, job.PausedReason, job.ResumeAt = now, why, until
+	job.PausedReason, job.ResumeAt = why, until
 	job.unpark()
 	return nil
 }

@@ -21,20 +21,94 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
-// What a UiAction asks a client for. Each kind draws its target from a vocabulary a client can read from this server.
+// The kinds of caller a command tells apart when it says who may run it.
+type CallerKind int32
+
+const (
+	CallerKind_CALLER_KIND_UNSPECIFIED CallerKind = 0
+	// An icebath client on the server's computer: one in the server's own process, or one whose ticket this computer's control channel
+	// minted for it. Whether its connection reaches every profile is said apart (Who.host).
+	CallerKind_CALLER_KIND_HERE CallerKind = 1
+	// An icebath client not known to be on the server's computer: one on another computer, or one that signed in with a password.
+	CallerKind_CALLER_KIND_AWAY CallerKind = 2
+	// A sender in a chat app, and every other source of work that is no icebath client, such as a code editor, a webhook or a scheduled
+	// job.
+	CallerKind_CALLER_KIND_CHAT CallerKind = 3
+	// A process the agent started, connected with the ticket the server minted for it.
+	CallerKind_CALLER_KIND_AGENT CallerKind = 4
+)
+
+// Enum value maps for CallerKind.
+var (
+	CallerKind_name = map[int32]string{
+		0: "CALLER_KIND_UNSPECIFIED",
+		1: "CALLER_KIND_HERE",
+		2: "CALLER_KIND_AWAY",
+		3: "CALLER_KIND_CHAT",
+		4: "CALLER_KIND_AGENT",
+	}
+	CallerKind_value = map[string]int32{
+		"CALLER_KIND_UNSPECIFIED": 0,
+		"CALLER_KIND_HERE":        1,
+		"CALLER_KIND_AWAY":        2,
+		"CALLER_KIND_CHAT":        3,
+		"CALLER_KIND_AGENT":       4,
+	}
+)
+
+func (x CallerKind) Enum() *CallerKind {
+	p := new(CallerKind)
+	*p = x
+	return p
+}
+
+func (x CallerKind) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (CallerKind) Descriptor() protoreflect.EnumDescriptor {
+	return file_icebath_slash_v1_slash_proto_enumTypes[0].Descriptor()
+}
+
+func (CallerKind) Type() protoreflect.EnumType {
+	return &file_icebath_slash_v1_slash_proto_enumTypes[0]
+}
+
+func (x CallerKind) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use CallerKind.Descriptor instead.
+func (CallerKind) EnumDescriptor() ([]byte, []int) {
+	return file_icebath_slash_v1_slash_proto_rawDescGZIP(), []int{0}
+}
+
+// What a UiAction asks a client for. Each kind draws its target from a vocabulary a client can read from this server, and each is part
+// of the answer of a command that runs on the server: the command's text is complete without it.
 type UiActionKind int32
 
 const (
 	UiActionKind_UI_ACTION_KIND_UNSPECIFIED UiActionKind = 0
-	// Open the view of a feature. The target is the name of the slash command that owns the view, as SlashService.List gives it.
+	// Show the client's view of a set of the server's own data. The target is the name of the command that owns the data, as
+	// SlashService.List gives it, and the argument is what the command was given, which names the part of the data to show, such as
+	// "@work" or a verb. Every client is asked: one with no view of that data shows the command's text, which holds the same facts.
 	UiActionKind_UI_ACTION_KIND_OPEN_VIEW UiActionKind = 1
-	// Open a settings section. The target is the key of the section, as ConfigService gives it.
+	// Show a settings section. The target is the key of the section, as ConfigService gives it. Every client is asked.
 	UiActionKind_UI_ACTION_KIND_OPEN_AREA UiActionKind = 2
-	// Open one setting for editing. The target is the key of the setting, as ConfigService gives it.
+	// Show one setting for editing. The target is the key of the setting, as ConfigService gives it. Every client is asked.
 	UiActionKind_UI_ACTION_KIND_OPEN_SETTING UiActionKind = 3
-	// Do something only the client can do, such as redrawing its screen. The target is the name of the slash command the client
-	// performs. The command is offered only to a client that declared the client feature "action.<target>".
+	// Do work only the client can do, on its own computer, with what the command answered. The target names the action and the argument
+	// is what the action works on. A command asks it only of a client that declared the client feature "action.<target>", which the
+	// server offers in ServerService.Declare. The actions:
+	//   - "open": open the link the argument holds in a browser on the client's computer, such as the page that signs the person in to a
+	//     service. Nothing is sent back: what the page does reaches the server on its own way. A link that works only on the server's
+	//     computer, such as a sign-in that returns to a loopback address of the server, is asked of a client on that computer alone.
 	UiActionKind_UI_ACTION_KIND_CLIENT_ACTION UiActionKind = 4
+	// Show a widget an extension serves (icebath.extensions.v1.WidgetService). The target is the widget's key (Widget.key), extension
+	// names the extension that owns it (Widget.extension, "icebath" for a built-in widget), and the argument is what the widget's slash
+	// command was given, which a client passes whole to WidgetService.Open. A client that shows widgets declares the client feature
+	// "widgets", and the command then answers it with no text. Every other client gets the widget rendered once as text.
+	UiActionKind_UI_ACTION_KIND_OPEN_WIDGET UiActionKind = 5
 )
 
 // Enum value maps for UiActionKind.
@@ -45,6 +119,7 @@ var (
 		2: "UI_ACTION_KIND_OPEN_AREA",
 		3: "UI_ACTION_KIND_OPEN_SETTING",
 		4: "UI_ACTION_KIND_CLIENT_ACTION",
+		5: "UI_ACTION_KIND_OPEN_WIDGET",
 	}
 	UiActionKind_value = map[string]int32{
 		"UI_ACTION_KIND_UNSPECIFIED":   0,
@@ -52,6 +127,7 @@ var (
 		"UI_ACTION_KIND_OPEN_AREA":     2,
 		"UI_ACTION_KIND_OPEN_SETTING":  3,
 		"UI_ACTION_KIND_CLIENT_ACTION": 4,
+		"UI_ACTION_KIND_OPEN_WIDGET":   5,
 	}
 )
 
@@ -66,11 +142,11 @@ func (x UiActionKind) String() string {
 }
 
 func (UiActionKind) Descriptor() protoreflect.EnumDescriptor {
-	return file_icebath_slash_v1_slash_proto_enumTypes[0].Descriptor()
+	return file_icebath_slash_v1_slash_proto_enumTypes[1].Descriptor()
 }
 
 func (UiActionKind) Type() protoreflect.EnumType {
-	return &file_icebath_slash_v1_slash_proto_enumTypes[0]
+	return &file_icebath_slash_v1_slash_proto_enumTypes[1]
 }
 
 func (x UiActionKind) Number() protoreflect.EnumNumber {
@@ -79,15 +155,22 @@ func (x UiActionKind) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use UiActionKind.Descriptor instead.
 func (UiActionKind) EnumDescriptor() ([]byte, []int) {
-	return file_icebath_slash_v1_slash_proto_rawDescGZIP(), []int{0}
+	return file_icebath_slash_v1_slash_proto_rawDescGZIP(), []int{1}
 }
 
+// One slash command as the caller is offered it, with the facts a client needs to offer it well, all computed by the server from the
+// declarations the command runs by.
 type Command struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Name    string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
-	Aliases []string               `protobuf:"bytes,2,rep,name=aliases,proto3" json:"aliases,omitempty"`
-	Usage   string                 `protobuf:"bytes,3,opt,name=usage,proto3" json:"usage,omitempty"`
-	Help    string                 `protobuf:"bytes,4,opt,name=help,proto3" json:"help,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Name the command is called by, without the slash.
+	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	// Other names the command is called by. A name another command holds is left out.
+	Aliases []string `protobuf:"bytes,2,rep,name=aliases,proto3" json:"aliases,omitempty"`
+	// What the command takes after its name, in the usage grammar: words, "<placeholder>", "[optional part]", "a|b" choices and "..."
+	// repeats. In the caller's language.
+	Usage string `protobuf:"bytes,3,opt,name=usage,proto3" json:"usage,omitempty"`
+	// What the command does, in a short phrase in the caller's language.
+	Help string `protobuf:"bytes,4,opt,name=help,proto3" json:"help,omitempty"`
 	// True if this command loads a skill or skill bundle (grouped separately from built-in commands).
 	Skill bool `protobuf:"varint,5,opt,name=skill,proto3" json:"skill,omitempty"`
 	// True if this command loads a skill bundle.
@@ -96,7 +179,8 @@ type Command struct {
 	Bundled bool `protobuf:"varint,7,opt,name=bundled,proto3" json:"bundled,omitempty"`
 	// Invocation count used as a tie-breaker when ranking matching skills.
 	Uses int64 `protobuf:"varint,8,opt,name=uses,proto3" json:"uses,omitempty"`
-	// True if provided by a user, extension, or project rather than built into icebath; only the first is shown in browse listings.
+	// True for a command a user, an extension or a project provides rather than icebath itself. Completing an empty name offers at most
+	// the first 30 of them.
 	Extra bool `protobuf:"varint,9,opt,name=extra,proto3" json:"extra,omitempty"`
 	// Section heading in listings, such as Commands, Skills, or This project.
 	Group string `protobuf:"bytes,10,opt,name=group,proto3" json:"group,omitempty"`
@@ -108,16 +192,25 @@ type Command struct {
 	Busy string `protobuf:"bytes,12,opt,name=busy,proto3" json:"busy,omitempty"`
 	// Forms of the command that have their own name in a chat app's command permissions.
 	Forms []*Form `protobuf:"bytes,13,rep,name=forms,proto3" json:"forms,omitempty"`
-	// True for a command kept to icebath's own clients and the command line. A chat platform is never offered it.
+	// True for a command kept to icebath's own clients. A chat platform is never offered it.
 	LocalOnly bool `protobuf:"varint,14,opt,name=local_only,json=localOnly,proto3" json:"local_only,omitempty"`
-	// What the bare command asks the caller's client to show or do. Unset for a command that only answers with text.
+	// What the bare command asks the caller's client to show or do beside its text. Unset for a command that only answers with text,
+	// and for a client action the caller's client did not declare it performs, which the command does not ask of it.
 	UiAction *UiAction `protobuf:"bytes,15,opt,name=ui_action,json=uiAction,proto3" json:"ui_action,omitempty"`
 	// True when the command runs inside a session. False when it runs with a profile and a folder alone, before any session exists.
 	NeedsSession bool `protobuf:"varint,16,opt,name=needs_session,json=needsSession,proto3" json:"needs_session,omitempty"`
-	// Client kinds the command is for, from the setting it edits: "desktop", "webapp", "tui", "mobile" or "cli". Empty means every kind.
-	Clients []string `protobuf:"bytes,17,rep,name=clients,proto3" json:"clients,omitempty"`
 	// Client features a client must declare in ServerService.Declare to be offered the command. Empty means none.
-	Needs         []string `protobuf:"bytes,18,rep,name=needs,proto3" json:"needs,omitempty"`
+	Needs []string `protobuf:"bytes,18,rep,name=needs,proto3" json:"needs,omitempty"`
+	// True when the command needs an argument: no way of reading its usage accepts the command alone. A client that completes the name
+	// of a command that needs none may send it at once.
+	ArgumentRequired bool `protobuf:"varint,19,opt,name=argument_required,json=argumentRequired,proto3" json:"argument_required,omitempty"`
+	// The words the argument may start with to pick one of the things the command does, before or after an "@profile" word, each with
+	// who may run the command with it. Only the verbs the caller may run are listed.
+	Verbs []*Verb `protobuf:"bytes,20,rep,name=verbs,proto3" json:"verbs,omitempty"`
+	// Who may run the command.
+	Who *Who `protobuf:"bytes,21,opt,name=who,proto3" json:"who,omitempty"`
+	// True when the command changes nothing in the session, so a window that watches a session another window holds may run it there.
+	ReadOnly      bool `protobuf:"varint,22,opt,name=read_only,json=readOnly,proto3" json:"read_only,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -264,18 +357,39 @@ func (x *Command) GetNeedsSession() bool {
 	return false
 }
 
-func (x *Command) GetClients() []string {
-	if x != nil {
-		return x.Clients
-	}
-	return nil
-}
-
 func (x *Command) GetNeeds() []string {
 	if x != nil {
 		return x.Needs
 	}
 	return nil
+}
+
+func (x *Command) GetArgumentRequired() bool {
+	if x != nil {
+		return x.ArgumentRequired
+	}
+	return false
+}
+
+func (x *Command) GetVerbs() []*Verb {
+	if x != nil {
+		return x.Verbs
+	}
+	return nil
+}
+
+func (x *Command) GetWho() *Who {
+	if x != nil {
+		return x.Who
+	}
+	return nil
+}
+
+func (x *Command) GetReadOnly() bool {
+	if x != nil {
+		return x.ReadOnly
+	}
+	return false
 }
 
 // A way of calling a command that is permitted separately from the rest of the command, such as the /goal forms that manage the
@@ -285,7 +399,8 @@ type Form struct {
 	// Name of the form in command permissions: the name of the command that does the same, such as "subgoal".
 	Key string `protobuf:"bytes,1,opt,name=key,proto3" json:"key,omitempty"`
 	// Argument text that selects the form, as shown in the command's usage.
-	Usage         string `protobuf:"bytes,2,opt,name=usage,proto3" json:"usage,omitempty"`
+	Usage string `protobuf:"bytes,2,opt,name=usage,proto3" json:"usage,omitempty"`
+	// What the form does, in the caller's language.
 	Help          string `protobuf:"bytes,3,opt,name=help,proto3" json:"help,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -342,22 +457,148 @@ func (x *Form) GetHelp() string {
 	return ""
 }
 
+// A word a command's argument may start with to pick one of the things the command does.
+type Verb struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The word, as the command's usage spells it. A command reads it in any letter case.
+	Word string `protobuf:"bytes,1,opt,name=word,proto3" json:"word,omitempty"`
+	// Who may run the command with this verb: what the command's rules for the whole command and for the verb ask together.
+	Who           *Who `protobuf:"bytes,2,opt,name=who,proto3" json:"who,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Verb) Reset() {
+	*x = Verb{}
+	mi := &file_icebath_slash_v1_slash_proto_msgTypes[2]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Verb) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Verb) ProtoMessage() {}
+
+func (x *Verb) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_slash_v1_slash_proto_msgTypes[2]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Verb.ProtoReflect.Descriptor instead.
+func (*Verb) Descriptor() ([]byte, []int) {
+	return file_icebath_slash_v1_slash_proto_rawDescGZIP(), []int{2}
+}
+
+func (x *Verb) GetWord() string {
+	if x != nil {
+		return x.Word
+	}
+	return ""
+}
+
+func (x *Verb) GetWho() *Who {
+	if x != nil {
+		return x.Who
+	}
+	return nil
+}
+
+// Who may run a command, or a command with one verb. A command refuses everyone else before it does anything, with a sentence that says
+// why.
+type Who struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The kinds of caller that may run it.
+	Callers []CallerKind `protobuf:"varint,1,rep,packed,name=callers,proto3,enum=icebath.slash.v1.CallerKind" json:"callers,omitempty"`
+	// True when it acts on the whole server, so it runs only on a connection that reaches every profile: a connection whose ticket
+	// reaches a single profile may not run it.
+	Host bool `protobuf:"varint,2,opt,name=host,proto3" json:"host,omitempty"`
+	// The ticket capability a connection a ticket authenticated must carry to run it, the one the RPC that does the same is held to, such
+	// as "protections:lower". A connection nothing proves the user started waits for /confirm where that RPC would. Empty when none.
+	Grant         string `protobuf:"bytes,3,opt,name=grant,proto3" json:"grant,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Who) Reset() {
+	*x = Who{}
+	mi := &file_icebath_slash_v1_slash_proto_msgTypes[3]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Who) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Who) ProtoMessage() {}
+
+func (x *Who) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_slash_v1_slash_proto_msgTypes[3]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Who.ProtoReflect.Descriptor instead.
+func (*Who) Descriptor() ([]byte, []int) {
+	return file_icebath_slash_v1_slash_proto_rawDescGZIP(), []int{3}
+}
+
+func (x *Who) GetCallers() []CallerKind {
+	if x != nil {
+		return x.Callers
+	}
+	return nil
+}
+
+func (x *Who) GetHost() bool {
+	if x != nil {
+		return x.Host
+	}
+	return false
+}
+
+func (x *Who) GetGrant() string {
+	if x != nil {
+		return x.Grant
+	}
+	return ""
+}
+
 // What a slash command asks the caller's client to show or do. The text a command answers with is complete without it: a client that
-// does not act on an open kind shows the text and loses nothing but the richer view. A client action has no text.
+// does not act on it shows the text and loses nothing but the richer view.
 type UiAction struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Kind  UiActionKind           `protobuf:"varint,1,opt,name=kind,proto3,enum=icebath.slash.v1.UiActionKind" json:"kind,omitempty"`
-	// Command name, section key or setting key, as the kind says.
+	// What the action asks the client for.
+	Kind UiActionKind `protobuf:"varint,1,opt,name=kind,proto3,enum=icebath.slash.v1.UiActionKind" json:"kind,omitempty"`
+	// Command name, section key, setting key, client action name or widget key, as the kind says.
 	Target string `protobuf:"bytes,2,opt,name=target,proto3" json:"target,omitempty"`
-	// What the command was given for the target, such as the page of a view to open on. Empty when it was given nothing.
-	Argument      string `protobuf:"bytes,3,opt,name=argument,proto3" json:"argument,omitempty"`
+	// What the command was given for the target, such as the part of a view to open on, or the link the "open" client action opens.
+	// Empty when it was given nothing.
+	Argument string `protobuf:"bytes,3,opt,name=argument,proto3" json:"argument,omitempty"`
+	// Extension that owns the widget an OPEN_WIDGET action opens. Empty for every other kind.
+	Extension     string `protobuf:"bytes,4,opt,name=extension,proto3" json:"extension,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *UiAction) Reset() {
 	*x = UiAction{}
-	mi := &file_icebath_slash_v1_slash_proto_msgTypes[2]
+	mi := &file_icebath_slash_v1_slash_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -369,7 +610,7 @@ func (x *UiAction) String() string {
 func (*UiAction) ProtoMessage() {}
 
 func (x *UiAction) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_slash_v1_slash_proto_msgTypes[2]
+	mi := &file_icebath_slash_v1_slash_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -382,7 +623,7 @@ func (x *UiAction) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UiAction.ProtoReflect.Descriptor instead.
 func (*UiAction) Descriptor() ([]byte, []int) {
-	return file_icebath_slash_v1_slash_proto_rawDescGZIP(), []int{2}
+	return file_icebath_slash_v1_slash_proto_rawDescGZIP(), []int{4}
 }
 
 func (x *UiAction) GetKind() UiActionKind {
@@ -406,14 +647,22 @@ func (x *UiAction) GetArgument() string {
 	return ""
 }
 
+func (x *UiAction) GetExtension() string {
+	if x != nil {
+		return x.Extension
+	}
+	return ""
+}
+
+// Asks for the commands offered to the caller.
 type ListRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Target profile name; defaults to the active profile when empty.
+	// Target profile name. Empty is the window's profile, else the server's active profile.
 	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Surface the caller is, such as "tui", "web" or the name of a chat platform. Empty asks about no client in particular and returns
-	// the whole catalog, with each command's clients and needs saying whom it is for.
+	// Surface the caller is, such as "tui", "web" or the name of a chat platform. Empty asks about no client program in particular: no
+	// command is left out for what a client declared, and each command's needs say which client features it asks for.
 	Surface string `protobuf:"bytes,2,opt,name=surface,proto3" json:"surface,omitempty"`
-	// Working directory for resolving project-scoped commands (such as project extensions); omitted when empty.
+	// Working directory that decides the project commands offered, such as the commands of a project's extensions. Empty offers none.
 	Folder        string `protobuf:"bytes,3,opt,name=folder,proto3" json:"folder,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -421,7 +670,7 @@ type ListRequest struct {
 
 func (x *ListRequest) Reset() {
 	*x = ListRequest{}
-	mi := &file_icebath_slash_v1_slash_proto_msgTypes[3]
+	mi := &file_icebath_slash_v1_slash_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -433,7 +682,7 @@ func (x *ListRequest) String() string {
 func (*ListRequest) ProtoMessage() {}
 
 func (x *ListRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_slash_v1_slash_proto_msgTypes[3]
+	mi := &file_icebath_slash_v1_slash_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -446,7 +695,7 @@ func (x *ListRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListRequest.ProtoReflect.Descriptor instead.
 func (*ListRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_slash_v1_slash_proto_rawDescGZIP(), []int{3}
+	return file_icebath_slash_v1_slash_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *ListRequest) GetProfile() string {
@@ -470,16 +719,19 @@ func (x *ListRequest) GetFolder() string {
 	return ""
 }
 
+// The commands offered to the caller.
 type ListResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Commands      []*Command             `protobuf:"bytes,1,rep,name=commands,proto3" json:"commands,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The commands offered to the caller: icebath's own first, then skills, extension commands, the profile's own commands and the
+	// project's commands.
+	Commands      []*Command `protobuf:"bytes,1,rep,name=commands,proto3" json:"commands,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *ListResponse) Reset() {
 	*x = ListResponse{}
-	mi := &file_icebath_slash_v1_slash_proto_msgTypes[4]
+	mi := &file_icebath_slash_v1_slash_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -491,7 +743,7 @@ func (x *ListResponse) String() string {
 func (*ListResponse) ProtoMessage() {}
 
 func (x *ListResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_slash_v1_slash_proto_msgTypes[4]
+	mi := &file_icebath_slash_v1_slash_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -504,7 +756,7 @@ func (x *ListResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListResponse.ProtoReflect.Descriptor instead.
 func (*ListResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_slash_v1_slash_proto_rawDescGZIP(), []int{4}
+	return file_icebath_slash_v1_slash_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *ListResponse) GetCommands() []*Command {
@@ -514,17 +766,21 @@ func (x *ListResponse) GetCommands() []*Command {
 	return nil
 }
 
+// Asks for the completions of a partially typed slash command line.
 type CompleteRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Target profile name; defaults to the active profile when empty.
+	// Target profile name. Empty is the window's profile, else the server's active profile.
 	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	// Partially typed input line starting with a slash.
 	Line string `protobuf:"bytes,2,opt,name=line,proto3" json:"line,omitempty"`
-	// Active session ID, working directory, and UI surface (matching List).
+	// Session the line is typed in, whose earlier messages and objects fill completions. Empty when none.
 	Session string `protobuf:"bytes,3,opt,name=session,proto3" json:"session,omitempty"`
-	Folder  string `protobuf:"bytes,4,opt,name=folder,proto3" json:"folder,omitempty"`
+	// Working directory for project-scoped commands and path completions (matching List).
+	Folder string `protobuf:"bytes,4,opt,name=folder,proto3" json:"folder,omitempty"`
+	// Surface the caller is (matching List).
 	Surface string `protobuf:"bytes,5,opt,name=surface,proto3" json:"surface,omitempty"`
-	// Client-supplied usage template (for local UI commands) used to complete arguments and shared placeholders like @profile.
+	// Usage template a client supplies for one of its own commands, so the server completes its arguments and shared placeholders such
+	// as @profile from the server's own objects.
 	Usage         string `protobuf:"bytes,6,opt,name=usage,proto3" json:"usage,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -532,7 +788,7 @@ type CompleteRequest struct {
 
 func (x *CompleteRequest) Reset() {
 	*x = CompleteRequest{}
-	mi := &file_icebath_slash_v1_slash_proto_msgTypes[5]
+	mi := &file_icebath_slash_v1_slash_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -544,7 +800,7 @@ func (x *CompleteRequest) String() string {
 func (*CompleteRequest) ProtoMessage() {}
 
 func (x *CompleteRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_slash_v1_slash_proto_msgTypes[5]
+	mi := &file_icebath_slash_v1_slash_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -557,7 +813,7 @@ func (x *CompleteRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CompleteRequest.ProtoReflect.Descriptor instead.
 func (*CompleteRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_slash_v1_slash_proto_rawDescGZIP(), []int{5}
+	return file_icebath_slash_v1_slash_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *CompleteRequest) GetProfile() string {
@@ -602,17 +858,20 @@ func (x *CompleteRequest) GetUsage() string {
 	return ""
 }
 
+// Asks for the single best continuation of a partially typed line.
 type SuggestRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Target profile name; defaults to the active profile when empty.
+	// Target profile name. Empty is the window's profile, else the server's active profile.
 	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	// Input line as typed so far.
 	Line string `protobuf:"bytes,2,opt,name=line,proto3" json:"line,omitempty"`
-	// Active session ID, working directory, and UI surface (matching List).
+	// Session the line is typed in, whose earlier messages a line that is no command is continued from. Empty when none.
 	Session string `protobuf:"bytes,3,opt,name=session,proto3" json:"session,omitempty"`
-	Folder  string `protobuf:"bytes,4,opt,name=folder,proto3" json:"folder,omitempty"`
+	// Working directory for project-scoped commands (matching List).
+	Folder string `protobuf:"bytes,4,opt,name=folder,proto3" json:"folder,omitempty"`
+	// Surface the caller is (matching List).
 	Surface string `protobuf:"bytes,5,opt,name=surface,proto3" json:"surface,omitempty"`
-	// Client-supplied usage template for a command the client handles itself (matching Complete).
+	// Usage template a client supplies for one of its own commands (matching Complete).
 	Usage         string `protobuf:"bytes,6,opt,name=usage,proto3" json:"usage,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -620,7 +879,7 @@ type SuggestRequest struct {
 
 func (x *SuggestRequest) Reset() {
 	*x = SuggestRequest{}
-	mi := &file_icebath_slash_v1_slash_proto_msgTypes[6]
+	mi := &file_icebath_slash_v1_slash_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -632,7 +891,7 @@ func (x *SuggestRequest) String() string {
 func (*SuggestRequest) ProtoMessage() {}
 
 func (x *SuggestRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_slash_v1_slash_proto_msgTypes[6]
+	mi := &file_icebath_slash_v1_slash_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -645,7 +904,7 @@ func (x *SuggestRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SuggestRequest.ProtoReflect.Descriptor instead.
 func (*SuggestRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_slash_v1_slash_proto_rawDescGZIP(), []int{6}
+	return file_icebath_slash_v1_slash_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *SuggestRequest) GetProfile() string {
@@ -690,9 +949,10 @@ func (x *SuggestRequest) GetUsage() string {
 	return ""
 }
 
+// The single best continuation of a typed line.
 type SuggestResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Text that completes the line when appended to it; empty when there is nothing to suggest.
+	// Text that completes the line when appended to it. Empty when there is nothing to suggest.
 	Suffix string `protobuf:"bytes,1,opt,name=suffix,proto3" json:"suffix,omitempty"`
 	// Where the suggestion comes from: "command" (a command or skill name), "argument" (a word the command takes), or "history" (an
 	// earlier message of the session that starts with the line).
@@ -703,7 +963,7 @@ type SuggestResponse struct {
 
 func (x *SuggestResponse) Reset() {
 	*x = SuggestResponse{}
-	mi := &file_icebath_slash_v1_slash_proto_msgTypes[7]
+	mi := &file_icebath_slash_v1_slash_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -715,7 +975,7 @@ func (x *SuggestResponse) String() string {
 func (*SuggestResponse) ProtoMessage() {}
 
 func (x *SuggestResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_slash_v1_slash_proto_msgTypes[7]
+	mi := &file_icebath_slash_v1_slash_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -728,7 +988,7 @@ func (x *SuggestResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SuggestResponse.ProtoReflect.Descriptor instead.
 func (*SuggestResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_slash_v1_slash_proto_rawDescGZIP(), []int{7}
+	return file_icebath_slash_v1_slash_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *SuggestResponse) GetSuffix() string {
@@ -745,9 +1005,11 @@ func (x *SuggestResponse) GetSource() string {
 	return ""
 }
 
+// The completions of a typed line.
 type CompleteResponse struct {
-	state  protoimpl.MessageState `protogen:"open.v1"`
-	Offers []*Offer               `protobuf:"bytes,1,rep,name=offers,proto3" json:"offers,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The completions, best first. A verb the caller may not run is not offered.
+	Offers []*Offer `protobuf:"bytes,1,rep,name=offers,proto3" json:"offers,omitempty"`
 	// Rune offset in the input line where accepted completion text should be inserted.
 	From          int32 `protobuf:"varint,2,opt,name=from,proto3" json:"from,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -756,7 +1018,7 @@ type CompleteResponse struct {
 
 func (x *CompleteResponse) Reset() {
 	*x = CompleteResponse{}
-	mi := &file_icebath_slash_v1_slash_proto_msgTypes[8]
+	mi := &file_icebath_slash_v1_slash_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -768,7 +1030,7 @@ func (x *CompleteResponse) String() string {
 func (*CompleteResponse) ProtoMessage() {}
 
 func (x *CompleteResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_slash_v1_slash_proto_msgTypes[8]
+	mi := &file_icebath_slash_v1_slash_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -781,7 +1043,7 @@ func (x *CompleteResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CompleteResponse.ProtoReflect.Descriptor instead.
 func (*CompleteResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_slash_v1_slash_proto_rawDescGZIP(), []int{8}
+	return file_icebath_slash_v1_slash_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *CompleteResponse) GetOffers() []*Offer {
@@ -815,7 +1077,7 @@ type Offer struct {
 
 func (x *Offer) Reset() {
 	*x = Offer{}
-	mi := &file_icebath_slash_v1_slash_proto_msgTypes[9]
+	mi := &file_icebath_slash_v1_slash_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -827,7 +1089,7 @@ func (x *Offer) String() string {
 func (*Offer) ProtoMessage() {}
 
 func (x *Offer) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_slash_v1_slash_proto_msgTypes[9]
+	mi := &file_icebath_slash_v1_slash_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -840,7 +1102,7 @@ func (x *Offer) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Offer.ProtoReflect.Descriptor instead.
 func (*Offer) Descriptor() ([]byte, []int) {
-	return file_icebath_slash_v1_slash_proto_rawDescGZIP(), []int{9}
+	return file_icebath_slash_v1_slash_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *Offer) GetText() string {
@@ -875,7 +1137,7 @@ var File_icebath_slash_v1_slash_proto protoreflect.FileDescriptor
 
 const file_icebath_slash_v1_slash_proto_rawDesc = "" +
 	"\n" +
-	"\x1cicebath/slash/v1/slash.proto\x12\x10icebath.slash.v1\"\xfd\x03\n" +
+	"\x1cicebath/slash/v1/slash.proto\x12\x10icebath.slash.v1\"\x84\x05\n" +
 	"\aCommand\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x18\n" +
 	"\aaliases\x18\x02 \x03(\tR\aaliases\x12\x14\n" +
@@ -894,17 +1156,28 @@ const file_icebath_slash_v1_slash_proto_rawDesc = "" +
 	"\n" +
 	"local_only\x18\x0e \x01(\bR\tlocalOnly\x127\n" +
 	"\tui_action\x18\x0f \x01(\v2\x1a.icebath.slash.v1.UiActionR\buiAction\x12#\n" +
-	"\rneeds_session\x18\x10 \x01(\bR\fneedsSession\x12\x18\n" +
-	"\aclients\x18\x11 \x03(\tR\aclients\x12\x14\n" +
-	"\x05needs\x18\x12 \x03(\tR\x05needs\"B\n" +
+	"\rneeds_session\x18\x10 \x01(\bR\fneedsSession\x12\x14\n" +
+	"\x05needs\x18\x12 \x03(\tR\x05needs\x12+\n" +
+	"\x11argument_required\x18\x13 \x01(\bR\x10argumentRequired\x12,\n" +
+	"\x05verbs\x18\x14 \x03(\v2\x16.icebath.slash.v1.VerbR\x05verbs\x12'\n" +
+	"\x03who\x18\x15 \x01(\v2\x15.icebath.slash.v1.WhoR\x03who\x12\x1b\n" +
+	"\tread_only\x18\x16 \x01(\bR\breadOnly\"B\n" +
 	"\x04Form\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05usage\x18\x02 \x01(\tR\x05usage\x12\x12\n" +
-	"\x04help\x18\x03 \x01(\tR\x04help\"r\n" +
+	"\x04help\x18\x03 \x01(\tR\x04help\"C\n" +
+	"\x04Verb\x12\x12\n" +
+	"\x04word\x18\x01 \x01(\tR\x04word\x12'\n" +
+	"\x03who\x18\x02 \x01(\v2\x15.icebath.slash.v1.WhoR\x03who\"g\n" +
+	"\x03Who\x126\n" +
+	"\acallers\x18\x01 \x03(\x0e2\x1c.icebath.slash.v1.CallerKindR\acallers\x12\x12\n" +
+	"\x04host\x18\x02 \x01(\bR\x04host\x12\x14\n" +
+	"\x05grant\x18\x03 \x01(\tR\x05grant\"\x90\x01\n" +
 	"\bUiAction\x122\n" +
 	"\x04kind\x18\x01 \x01(\x0e2\x1e.icebath.slash.v1.UiActionKindR\x04kind\x12\x16\n" +
 	"\x06target\x18\x02 \x01(\tR\x06target\x12\x1a\n" +
-	"\bargument\x18\x03 \x01(\tR\bargument\"Y\n" +
+	"\bargument\x18\x03 \x01(\tR\bargument\x12\x1c\n" +
+	"\textension\x18\x04 \x01(\tR\textension\"Y\n" +
 	"\vListRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x18\n" +
 	"\asurface\x18\x02 \x01(\tR\asurface\x12\x16\n" +
@@ -935,17 +1208,25 @@ const file_icebath_slash_v1_slash_proto_rawDesc = "" +
 	"\x04text\x18\x01 \x01(\tR\x04text\x12\x14\n" +
 	"\x05shown\x18\x02 \x01(\tR\x05shown\x12\x14\n" +
 	"\x05about\x18\x03 \x01(\tR\x05about\x12\x14\n" +
-	"\x05group\x18\x04 \x01(\tR\x05group*\xad\x01\n" +
+	"\x05group\x18\x04 \x01(\tR\x05group*\x82\x01\n" +
+	"\n" +
+	"CallerKind\x12\x1b\n" +
+	"\x17CALLER_KIND_UNSPECIFIED\x10\x00\x12\x14\n" +
+	"\x10CALLER_KIND_HERE\x10\x01\x12\x14\n" +
+	"\x10CALLER_KIND_AWAY\x10\x02\x12\x14\n" +
+	"\x10CALLER_KIND_CHAT\x10\x03\x12\x15\n" +
+	"\x11CALLER_KIND_AGENT\x10\x04*\xcd\x01\n" +
 	"\fUiActionKind\x12\x1e\n" +
 	"\x1aUI_ACTION_KIND_UNSPECIFIED\x10\x00\x12\x1c\n" +
 	"\x18UI_ACTION_KIND_OPEN_VIEW\x10\x01\x12\x1c\n" +
 	"\x18UI_ACTION_KIND_OPEN_AREA\x10\x02\x12\x1f\n" +
 	"\x1bUI_ACTION_KIND_OPEN_SETTING\x10\x03\x12 \n" +
-	"\x1cUI_ACTION_KIND_CLIENT_ACTION\x10\x042\xf8\x01\n" +
-	"\fSlashService\x12E\n" +
-	"\x04List\x12\x1d.icebath.slash.v1.ListRequest\x1a\x1e.icebath.slash.v1.ListResponse\x12Q\n" +
-	"\bComplete\x12!.icebath.slash.v1.CompleteRequest\x1a\".icebath.slash.v1.CompleteResponse\x12N\n" +
-	"\aSuggest\x12 .icebath.slash.v1.SuggestRequest\x1a!.icebath.slash.v1.SuggestResponseB\xc6\x01\n" +
+	"\x1cUI_ACTION_KIND_CLIENT_ACTION\x10\x04\x12\x1e\n" +
+	"\x1aUI_ACTION_KIND_OPEN_WIDGET\x10\x052\x87\x02\n" +
+	"\fSlashService\x12J\n" +
+	"\x04List\x12\x1d.icebath.slash.v1.ListRequest\x1a\x1e.icebath.slash.v1.ListResponse\"\x03\x90\x02\x01\x12V\n" +
+	"\bComplete\x12!.icebath.slash.v1.CompleteRequest\x1a\".icebath.slash.v1.CompleteResponse\"\x03\x90\x02\x01\x12S\n" +
+	"\aSuggest\x12 .icebath.slash.v1.SuggestRequest\x1a!.icebath.slash.v1.SuggestResponse\"\x03\x90\x02\x01B\xc6\x01\n" +
 	"\x14com.icebath.slash.v1B\n" +
 	"SlashProtoP\x01Z@github.com/nickheyer/icebath/v2/pkg/gen/icebath/slash/v1;slashv1\xa2\x02\x03ISX\xaa\x02\x10Icebath.Slash.V1\xca\x02\x10Icebath\\Slash\\V1\xe2\x02\x1cIcebath\\Slash\\V1\\GPBMetadata\xea\x02\x12Icebath::Slash::V1b\x06proto3"
 
@@ -961,38 +1242,45 @@ func file_icebath_slash_v1_slash_proto_rawDescGZIP() []byte {
 	return file_icebath_slash_v1_slash_proto_rawDescData
 }
 
-var file_icebath_slash_v1_slash_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_icebath_slash_v1_slash_proto_msgTypes = make([]protoimpl.MessageInfo, 10)
+var file_icebath_slash_v1_slash_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
+var file_icebath_slash_v1_slash_proto_msgTypes = make([]protoimpl.MessageInfo, 12)
 var file_icebath_slash_v1_slash_proto_goTypes = []any{
-	(UiActionKind)(0),        // 0: icebath.slash.v1.UiActionKind
-	(*Command)(nil),          // 1: icebath.slash.v1.Command
-	(*Form)(nil),             // 2: icebath.slash.v1.Form
-	(*UiAction)(nil),         // 3: icebath.slash.v1.UiAction
-	(*ListRequest)(nil),      // 4: icebath.slash.v1.ListRequest
-	(*ListResponse)(nil),     // 5: icebath.slash.v1.ListResponse
-	(*CompleteRequest)(nil),  // 6: icebath.slash.v1.CompleteRequest
-	(*SuggestRequest)(nil),   // 7: icebath.slash.v1.SuggestRequest
-	(*SuggestResponse)(nil),  // 8: icebath.slash.v1.SuggestResponse
-	(*CompleteResponse)(nil), // 9: icebath.slash.v1.CompleteResponse
-	(*Offer)(nil),            // 10: icebath.slash.v1.Offer
+	(CallerKind)(0),          // 0: icebath.slash.v1.CallerKind
+	(UiActionKind)(0),        // 1: icebath.slash.v1.UiActionKind
+	(*Command)(nil),          // 2: icebath.slash.v1.Command
+	(*Form)(nil),             // 3: icebath.slash.v1.Form
+	(*Verb)(nil),             // 4: icebath.slash.v1.Verb
+	(*Who)(nil),              // 5: icebath.slash.v1.Who
+	(*UiAction)(nil),         // 6: icebath.slash.v1.UiAction
+	(*ListRequest)(nil),      // 7: icebath.slash.v1.ListRequest
+	(*ListResponse)(nil),     // 8: icebath.slash.v1.ListResponse
+	(*CompleteRequest)(nil),  // 9: icebath.slash.v1.CompleteRequest
+	(*SuggestRequest)(nil),   // 10: icebath.slash.v1.SuggestRequest
+	(*SuggestResponse)(nil),  // 11: icebath.slash.v1.SuggestResponse
+	(*CompleteResponse)(nil), // 12: icebath.slash.v1.CompleteResponse
+	(*Offer)(nil),            // 13: icebath.slash.v1.Offer
 }
 var file_icebath_slash_v1_slash_proto_depIdxs = []int32{
-	2,  // 0: icebath.slash.v1.Command.forms:type_name -> icebath.slash.v1.Form
-	3,  // 1: icebath.slash.v1.Command.ui_action:type_name -> icebath.slash.v1.UiAction
-	0,  // 2: icebath.slash.v1.UiAction.kind:type_name -> icebath.slash.v1.UiActionKind
-	1,  // 3: icebath.slash.v1.ListResponse.commands:type_name -> icebath.slash.v1.Command
-	10, // 4: icebath.slash.v1.CompleteResponse.offers:type_name -> icebath.slash.v1.Offer
-	4,  // 5: icebath.slash.v1.SlashService.List:input_type -> icebath.slash.v1.ListRequest
-	6,  // 6: icebath.slash.v1.SlashService.Complete:input_type -> icebath.slash.v1.CompleteRequest
-	7,  // 7: icebath.slash.v1.SlashService.Suggest:input_type -> icebath.slash.v1.SuggestRequest
-	5,  // 8: icebath.slash.v1.SlashService.List:output_type -> icebath.slash.v1.ListResponse
-	9,  // 9: icebath.slash.v1.SlashService.Complete:output_type -> icebath.slash.v1.CompleteResponse
-	8,  // 10: icebath.slash.v1.SlashService.Suggest:output_type -> icebath.slash.v1.SuggestResponse
-	8,  // [8:11] is the sub-list for method output_type
-	5,  // [5:8] is the sub-list for method input_type
-	5,  // [5:5] is the sub-list for extension type_name
-	5,  // [5:5] is the sub-list for extension extendee
-	0,  // [0:5] is the sub-list for field type_name
+	3,  // 0: icebath.slash.v1.Command.forms:type_name -> icebath.slash.v1.Form
+	6,  // 1: icebath.slash.v1.Command.ui_action:type_name -> icebath.slash.v1.UiAction
+	4,  // 2: icebath.slash.v1.Command.verbs:type_name -> icebath.slash.v1.Verb
+	5,  // 3: icebath.slash.v1.Command.who:type_name -> icebath.slash.v1.Who
+	5,  // 4: icebath.slash.v1.Verb.who:type_name -> icebath.slash.v1.Who
+	0,  // 5: icebath.slash.v1.Who.callers:type_name -> icebath.slash.v1.CallerKind
+	1,  // 6: icebath.slash.v1.UiAction.kind:type_name -> icebath.slash.v1.UiActionKind
+	2,  // 7: icebath.slash.v1.ListResponse.commands:type_name -> icebath.slash.v1.Command
+	13, // 8: icebath.slash.v1.CompleteResponse.offers:type_name -> icebath.slash.v1.Offer
+	7,  // 9: icebath.slash.v1.SlashService.List:input_type -> icebath.slash.v1.ListRequest
+	9,  // 10: icebath.slash.v1.SlashService.Complete:input_type -> icebath.slash.v1.CompleteRequest
+	10, // 11: icebath.slash.v1.SlashService.Suggest:input_type -> icebath.slash.v1.SuggestRequest
+	8,  // 12: icebath.slash.v1.SlashService.List:output_type -> icebath.slash.v1.ListResponse
+	12, // 13: icebath.slash.v1.SlashService.Complete:output_type -> icebath.slash.v1.CompleteResponse
+	11, // 14: icebath.slash.v1.SlashService.Suggest:output_type -> icebath.slash.v1.SuggestResponse
+	12, // [12:15] is the sub-list for method output_type
+	9,  // [9:12] is the sub-list for method input_type
+	9,  // [9:9] is the sub-list for extension type_name
+	9,  // [9:9] is the sub-list for extension extendee
+	0,  // [0:9] is the sub-list for field type_name
 }
 
 func init() { file_icebath_slash_v1_slash_proto_init() }
@@ -1005,8 +1293,8 @@ func file_icebath_slash_v1_slash_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_icebath_slash_v1_slash_proto_rawDesc), len(file_icebath_slash_v1_slash_proto_rawDesc)),
-			NumEnums:      1,
-			NumMessages:   10,
+			NumEnums:      2,
+			NumMessages:   12,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -83,6 +84,33 @@ func (v *Verbs) boardsList(c *call) (string, error) {
 	return strings.Join(lines, "\n"), nil
 }
 
+// madeBoard is a board a create made or restored: whether it is new, the board before a restore (whose project binding a restore may
+// clear), and whether it became the default.
+type madeBoard struct {
+	board   board.Board
+	created bool
+	before  board.Board
+	used    bool
+}
+
+// boardMade creates board slug, or restores it when it is archived, applying spec and making it the default when use is set. An active
+// board with the slug is refused with *board.Exists and left unchanged.
+func (v *Verbs) boardMade(slug string, spec board.BoardSpec, use bool) (madeBoard, error) {
+	before, _ := v.boards.Board(slug)
+	made, created, err := v.boards.Create(slug, spec)
+	if err != nil {
+		return madeBoard{}, err
+	}
+	out := madeBoard{board: made, created: created, before: before}
+	if use {
+		if err := v.boards.Use(made.Slug); err != nil {
+			return madeBoard{}, err
+		}
+		out.used = true
+	}
+	return out, nil
+}
+
 // boardsCreate creates a board or restores an archived one, optionally switching to it.
 func (v *Verbs) boardsCreate(c *call) (string, error) {
 	slug, err := c.named("Specify a board slug, such as atm10-server.")
@@ -99,36 +127,54 @@ func (v *Verbs) boardsCreate(c *call) (string, error) {
 		}
 		workdir = &folder
 	}
-	before, err := v.boards.Board(slug)
-	archived := err == nil && before.Archived
-	made, created, err := v.boards.Create(slug, board.BoardSpec{Name: c.Pointer("name"), Description: c.Pointer("description"),
-		Icon: c.Pointer("icon"), Color: c.Pointer("color"), Workdir: workdir, Project: c.Pointer("project")})
+	made, err := v.boardMade(slug, board.BoardSpec{Name: c.Pointer("name"), Description: c.Pointer("description"), Workdir: workdir,
+		Project: c.Pointer("project")}, c.Has("use"))
+	if _, taken := errors.AsType[*board.Exists](err); taken {
+		return "", fmt.Errorf("Board %s already exists. Change it with /kanban boards rename %s <name>, /kanban boards workdir %s <path>, "+
+			"or /kanban boards project %s <project>.", slug, slug, slug, slug)
+	}
 	if err != nil {
 		return "", err
 	}
 	became := "created"
-	switch {
-	case archived:
+	if !made.created {
 		became = "restored from archive"
-	case !created:
-		became = "already exists"
 	}
-	lines := []string{fmt.Sprintf("Board '%s' %s.", made.Slug, became), "  Display name: " + made.Name}
+	lines := []string{fmt.Sprintf("Board '%s' %s.", made.board.Slug, became), "  Display name: " + made.board.Name}
 	switch {
-	case made.Project != "":
-		lines = append(lines, "  Project:      "+v.bound(made.Project))
-	case archived && before.Project != "" && !c.Has("project"):
-		// Unbind a restored board if its previous project was archived or deleted while the board was archived.
-		lines = append(lines, "  Project:      none (previously bound to "+v.bound(before.Project)+")")
+	case made.board.Project != "":
+		lines = append(lines, "  Project:      "+v.bound(made.board.Project))
+	case !made.created && made.before.Project != "" && !c.Has("project"):
+		// A restored board loses the binding of a project archived or deleted while the board was archived.
+		lines = append(lines, "  Project:      none (previously bound to "+v.bound(made.before.Project)+")")
 	}
-	lines = append(lines, "  DB path:      "+v.file(made.Slug))
-	if !c.Has("use") {
-		return strings.Join(append(lines, fmt.Sprintf("  Use `/kanban boards use %s` to make it current.", made.Slug)), "\n"), nil
+	lines = append(lines, "  DB path:      "+v.file(made.board.Slug))
+	if !made.used {
+		return strings.Join(append(lines, fmt.Sprintf("  Use `/kanban boards use %s` to make it current.", made.board.Slug)), "\n"), nil
 	}
-	if err := v.boards.Use(made.Slug); err != nil {
-		return "", err
+	return strings.Join(append(lines, fmt.Sprintf("  Switched to '%s'.", made.board.Slug)), "\n"), nil
+}
+
+// boardUsed makes board slug the default, refusing a missing or archived board.
+func (v *Verbs) boardUsed(typed string) (board.Board, error) {
+	slug, err := board.Slug(typed)
+	if err != nil {
+		return board.Board{}, err
 	}
-	return strings.Join(append(lines, fmt.Sprintf("  Switched to '%s'.", made.Slug)), "\n"), nil
+	found, err := v.boards.Board(slug)
+	switch {
+	case errors.Is(err, board.ErrNoBoard):
+		return board.Board{}, &lost{text: fmt.Sprintf("Board %s does not exist. Create it with /kanban boards create %s.", slug, slug)}
+	case err != nil:
+		return board.Board{}, err
+	case found.Archived:
+		return board.Board{}, &declined{text: fmt.Sprintf("Board %s is archived. Restore it with /kanban boards create %s.", slug, slug),
+			cause: &board.Refusal{Kind: board.RefusedState, Message: "board is archived"}}
+	}
+	if err := v.boards.Use(slug); err != nil {
+		return board.Board{}, err
+	}
+	return found, nil
 }
 
 // boardsUse sets the active board.
@@ -137,16 +183,7 @@ func (v *Verbs) boardsUse(c *call) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	found, err := v.boards.Board(slug)
-	switch {
-	case errors.Is(err, board.ErrNoBoard):
-		return "", fmt.Errorf("kanban boards switch: board '%s' does not exist. Create it with `/kanban boards create %s`.", slug, slug)
-	case err != nil:
-		return "", err
-	case found.Archived:
-		return "", fmt.Errorf("kanban boards switch: board '%s' is archived.", slug)
-	}
-	if err := v.boards.Use(slug); err != nil {
+	if _, err := v.boardUsed(slug); err != nil {
 		return "", err
 	}
 	return fmt.Sprintf("Active board is now '%s'.", slug), nil
@@ -165,7 +202,7 @@ func (v *Verbs) boardsRename(c *call) (string, error) {
 	changed, err := v.boards.Change(slug, board.BoardSpec{Name: &name})
 	switch {
 	case errors.Is(err, board.ErrNoBoard):
-		return "", fmt.Errorf("kanban boards rename: board '%s' does not exist.", slug)
+		return "", &lost{text: fmt.Sprintf("Board %s does not exist.", slug)}
 	case err != nil:
 		return "", err
 	}
@@ -190,7 +227,7 @@ func (v *Verbs) boardsWorkdir(c *call) (string, error) {
 	changed, err := v.boards.Change(slug, board.BoardSpec{Workdir: &path})
 	switch {
 	case errors.Is(err, board.ErrNoBoard):
-		return "", fmt.Errorf("kanban boards workdir: board '%s' does not exist.", slug)
+		return "", &lost{text: fmt.Sprintf("Board %s does not exist.", slug)}
 	case err != nil:
 		return "", err
 	case changed.Workdir == "":
@@ -216,17 +253,17 @@ func (v *Verbs) boardsProject(c *call) (string, error) {
 		if found, err := v.boards.Board(slug); err == nil && found.Archived {
 			return "", fmt.Errorf("Board %s is archived. Run `/kanban boards create %s` to restore it first.", slug, slug)
 		}
-		return "", fmt.Errorf("kanban boards project: board '%s' does not exist.", slug)
+		return "", &lost{text: fmt.Sprintf("Board %s does not exist.", slug)}
 	case err != nil:
 		return "", err
 	case changed.Project == "":
 		return fmt.Sprintf("Board '%s' project binding cleared.", changed.Slug), nil
 	}
-	return fmt.Sprintf("Board '%s' bound to project %s; new tasks will link to it.", changed.Slug,
+	return fmt.Sprintf("Board '%s' bound to project %s, so new tasks link to it.", changed.Slug,
 		v.boards.ProjectName(changed.Project)), nil
 }
 
-// bound formats a bound project ID as its title and slug (or archived/missing status).
+// bound formats a bound project ID as its name and slug, saying when the project is archived or missing.
 func (v *Verbs) bound(id string) string {
 	host := v.boards.Projects()
 	if host == nil {
@@ -242,9 +279,9 @@ func (v *Verbs) bound(id string) string {
 	case at < 0:
 		return id + " (missing locally)"
 	case kept[at].Archived:
-		return fmt.Sprintf("%s (%s, archived)", kept[at].Title(), kept[at].Slug)
+		return fmt.Sprintf("%s (%s, archived)", kept[at].Name, kept[at].Slug)
 	}
-	return fmt.Sprintf("%s (%s)", kept[at].Title(), kept[at].Slug)
+	return fmt.Sprintf("%s (%s)", kept[at].Name, kept[at].Slug)
 }
 
 // boardsRemove archives or permanently deletes a board.
@@ -263,16 +300,24 @@ func (v *Verbs) boardsRemove(c *call) (string, error) {
 	return fmt.Sprintf("Board '%s' archived → %s\nRestore it with `/kanban boards create %s`.", slug, folder, slug), nil
 }
 
+// boardShown returns board slug (the current board when empty) with its task counts including archived tasks.
+func (v *Verbs) boardShown(ctx context.Context, slug string) (board.Board, map[string]int, error) {
+	found, err := v.boards.Board(slug)
+	if err != nil {
+		return board.Board{}, nil, err
+	}
+	return found, v.counts(ctx, found, true), nil
+}
+
 // boardsShow prints metadata, database path, and task counts for the target board.
 func (v *Verbs) boardsShow(c *call) (string, error) {
 	if err := c.bare(); err != nil {
 		return "", err
 	}
-	found, err := v.boards.Board(c.slug)
+	found, counts, err := v.boardShown(c.ctx, c.slug)
 	if err != nil {
 		return "", err
 	}
-	counts := v.counts(c.ctx, found, true)
 	lines := []string{"Current board: " + found.Slug, "  Display name: " + found.Name}
 	if found.Description != "" {
 		lines = append(lines, "  Description:  "+found.Description)
@@ -288,6 +333,13 @@ func (v *Verbs) boardsShow(c *call) (string, error) {
 		tasks += " (" + tally(counts, "") + ")"
 	}
 	return strings.Join(append(lines, "  DB path:      "+v.file(found.Slug), tasks), "\n"), nil
+}
+
+// exportText describes an export.
+func exportText(out board.Exported) string {
+	return fmt.Sprintf("Exported board '%s' → %s\n  Size:        %s\n  Tasks:       %d\n  Comments:    %d\n  Attachments: %d\n"+
+		"Import it with `/kanban boards import <archive>`.", out.Board, out.Archive, bytesOf(out.Size), out.Counts["tasks"],
+		out.Counts["task_comments"], out.Counts["attachment_files"])
 }
 
 // boardsExport exports a board into a portable archive file.
@@ -322,34 +374,35 @@ func (v *Verbs) boardsExport(c *call) (string, error) {
 	if c.Has("json") {
 		return jsonText(object{{"board", out.Board}, {"archive", out.Archive}, {"size", out.Size}, {"counts", tables(out.Counts)}})
 	}
-	return fmt.Sprintf("Exported board '%s' → %s\n  Size:        %s\n  Tasks:       %d\n  Comments:    %d\n  Attachments: %d\n"+
-		"Import it with `/kanban boards import <archive>`.", out.Board, out.Archive, bytesOf(out.Size), out.Counts["tasks"],
-		out.Counts["task_comments"], out.Counts["attachment_files"]), nil
+	return exportText(out), nil
 }
 
-// boardsImport creates a board from an exported archive file.
-func (v *Verbs) boardsImport(c *call) (string, error) {
-	typed, err := c.One("Specify the absolute path to the archive to import, such as ~/board.tar.gz.")
-	if err != nil {
-		return "", err
+// imported creates a board from the archive at path, or from content when it is not empty, named slug (empty uses the archive's slug,
+// renamed when taken), and makes it the default when use is set.
+func (v *Verbs) imported(ctx context.Context, path string, content []byte, slug string, use bool) (board.Imported, error) {
+	if len(content) > 0 {
+		file, err := os.CreateTemp("", "icebath-board-import-*.tar.gz")
+		if err != nil {
+			return board.Imported{}, err
+		}
+		defer os.Remove(file.Name())
+		_, err = file.Write(content)
+		if closed := file.Close(); err == nil {
+			err = closed
+		}
+		if err != nil {
+			return board.Imported{}, err
+		}
+		path = file.Name()
 	}
-	path, err := v.path(c, typed)
-	if err != nil {
-		return "", err
+	if strings.TrimSpace(path) == "" {
+		return board.Imported{}, misuse("Send the archive bytes, or the absolute path of an archive on the server's computer.")
 	}
-	in, err := v.boards.Import(c.ctx, path, c.Value("as"), c.Has("use"))
-	if err != nil {
-		return "", err
-	}
-	if c.Has("json") {
-		// Manifest stores export timestamp as Unix seconds.
-		exported, _ := strconv.ParseInt(in.Source["exported_at"], 10, 64)
-		source := object{{"board", strs.Nullable(in.Source["board"])}, {"exported_at", some(exported)},
-			{"icebath_version", strs.Nullable(in.Source["icebath_version"])}}
-		return jsonText(object{{"board", in.Board}, {"requested_board", in.Asked}, {"renamed", in.Renamed}, {"name", in.Name},
-			{"path", in.Folder}, {"db_path", v.file(in.Board)}, {"source", source}, {"counts", tables(in.Counts)},
-			{"attachments_restored", in.Restored}, {"tasks_parked", in.Parked}, {"warnings", strs.List(in.Warnings)}, {"activated", in.Used}})
-	}
+	return v.boards.Import(ctx, path, slug, use)
+}
+
+// importText describes an import.
+func (v *Verbs) importText(in board.Imported) string {
 	lines := []string{fmt.Sprintf("Imported board '%s' (%s).", in.Board, in.Name)}
 	if in.Renamed {
 		lines = append(lines, fmt.Sprintf("  Renamed from '%s' because that slug was taken.", in.Asked))
@@ -363,5 +416,31 @@ func (v *Verbs) boardsImport(c *call) (string, error) {
 	} else {
 		lines = append(lines, fmt.Sprintf("  Switch to it with `/kanban boards use %s`.", in.Board))
 	}
-	return strings.Join(lines, "\n"), nil
+	return strings.Join(lines, "\n")
+}
+
+// boardsImport creates a board from an exported archive file.
+func (v *Verbs) boardsImport(c *call) (string, error) {
+	typed, err := c.One("Specify the absolute path to the archive to import, such as ~/board.tar.gz.")
+	if err != nil {
+		return "", err
+	}
+	path, err := v.path(c, typed)
+	if err != nil {
+		return "", err
+	}
+	in, err := v.imported(c.ctx, path, nil, c.Value("as"), c.Has("use"))
+	if err != nil {
+		return "", c.usage(err)
+	}
+	if c.Has("json") {
+		// Manifest stores export timestamp as Unix seconds.
+		exported, _ := strconv.ParseInt(in.Source["exported_at"], 10, 64)
+		source := object{{"board", strs.Nullable(in.Source["board"])}, {"exported_at", some(exported)},
+			{"icebath_version", strs.Nullable(in.Source["icebath_version"])}}
+		return jsonText(object{{"board", in.Board}, {"requested_board", in.Asked}, {"renamed", in.Renamed}, {"name", in.Name},
+			{"path", in.Folder}, {"db_path", v.file(in.Board)}, {"source", source}, {"counts", tables(in.Counts)},
+			{"attachments_restored", in.Restored}, {"tasks_parked", in.Parked}, {"warnings", strs.List(in.Warnings)}, {"activated", in.Used}})
+	}
+	return v.importText(in), nil
 }

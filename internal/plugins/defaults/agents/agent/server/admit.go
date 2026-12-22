@@ -30,8 +30,8 @@ import (
 )
 
 // Notes a reply interrupted when icebath stopped resumes with, as its user row. They say the stop already happened, so a restart command
-// in the history is not run again; that the interrupted task goes on to the latest unanswered request; and that a tool call with no
-// recorded result has an unknown effect. resumedNote is for a reply a person can answer, resumedAlone for one nobody answers.
+// in the history is not run again. They also say the interrupted task goes on to the latest unanswered request, and that a tool call with
+// no recorded result has an unknown effect. resumedNote is for a reply a person can answer, resumedAlone for one nobody answers.
 const (
 	resumedHead = "[System note: Your previous turn was interrupted mid-run when icebath stopped. Any command in the history that " +
 		"restarts or stops icebath has already run. Do not run it again and do not check that it ran. "
@@ -266,8 +266,10 @@ type byline struct {
 	// one. It is never stored with the payload.
 	request string
 	// True for a message spoken in voice mode, whose turn runs on the voice helper model, and for one sent after the user cut off the
-	// previous spoken reply, whose model text opens with the barge-in note. Both belong to the turn and are kept with its admission.
+	// previous spoken reply, whose model text opens with the barge-in note naming the words of it the user had heard (heard). They
+	// belong to the turn and are kept with its admission.
 	voiced, cut bool
+	heard       string
 }
 
 // payloadOf builds the admission payload containing model text, author byline, and any per-run settings or skills.
@@ -317,6 +319,9 @@ func payloadOf(text string, w *wants, from byline) map[string]any {
 	}
 	if from.cut {
 		payload["interrupted"] = true
+		if from.heard != "" {
+			payload["heard"] = from.heard
+		}
 	}
 	if w == nil {
 		return payload
@@ -371,6 +376,9 @@ func bylineIn(payload *jsonx.Object) byline {
 	from.flags = flagsIn(payload)
 	from.voiced, _ = payload.Value("voice_turn").(bool)
 	from.cut, _ = payload.Value("interrupted").(bool)
+	if from.cut {
+		from.heard, _ = payload.Value("heard").(string)
+	}
 	return from
 }
 
@@ -839,6 +847,10 @@ func (a *Agent) handOn(r *run) {
 func (a *Agent) serve(ctx context.Context) {
 	// Say once which step limit every reply of this server runs under (finish.go).
 	a.logBudget()
+	// Compose hands the session service over before the stores serve, so its absence is a fault of the build (errNoSessionService).
+	if a.sessions.Service() == nil {
+		log.Error().Msg("The session service was not handed to the sessions host, so first messages, runs, /rewind clone and /delete fail")
+	}
 	a.aside(func() { a.async.recover(ctx) })
 	store, err := a.store()
 	if err != nil {
@@ -954,7 +966,7 @@ func (a *Agent) pickUp(ctx context.Context, store sessions.Store, r *run) {
 			if !enabled || time.Since(started) > freshness || row.Attempts >= settings.GetInt(sessionsconfig.AutoContinueAttempts) {
 				continue
 			}
-			// Interrupted replies are not resumed at a boot that continues a restart loop; the session continues on its next message.
+			// Interrupted replies are not resumed at a boot that continues a restart loop. The session continues on its next message.
 			// The gateway records this boot the first time a row would resume, so a boot with nothing to resume never lengthens the chain.
 			if !a.resumes() {
 				continue
@@ -1177,7 +1189,7 @@ func (a *Agent) typedOf(ctx context.Context, r *run, text string) string {
 	if typed, ok := initTyped(text); ok {
 		return typed
 	}
-	if typed, ok := strings.CutPrefix(text, speechInterrupted+"\n\n"); ok {
+	if typed, ok := cutBarge(text); ok {
 		return typed
 	}
 	if text == goalAlreadySeenKick {

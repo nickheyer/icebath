@@ -22,7 +22,7 @@ for word in "$@"; do
 	fi
 	previous=$word
 done
-[ -n "$out" ] || fail "Missing -o output path; cannot locate prebuilt binary in RELEASE_PREBUILT."
+[ -n "$out" ] || fail "Missing -o output path, so the prebuilt binary in RELEASE_PREBUILT cannot be located."
 
 name=$(basename "$(dirname "$out")")/$(basename "$out")
 built=$RELEASE_PREBUILT/$name

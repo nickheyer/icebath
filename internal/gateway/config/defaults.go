@@ -72,6 +72,8 @@ func Register(cfg *config.Config) {
 			{Key: JobMirror, Title: "Mirror job results", About: "Let a reply to a scheduled job result in a chat continue from it.",
 				Help:    "Applies to results posted to a home chat or back to the chat the job came from. A job can choose for itself.",
 				Default: false, Advanced: true},
+			{Key: Tips, Title: "Command tips", About: "End the notice of a new session with a tip about a command.",
+				Default: true},
 			{Key: RouteDays, Title: "Chat retention", About: "Days a silent chat stays linked to a session.",
 				Help:    "A chat silent for longer starts a new session on the next message. Earlier sessions stay in history. Set 0 to keep every chat.",
 				Default: 90, Counts: "days", Least: config.Num(0), Advanced: true},

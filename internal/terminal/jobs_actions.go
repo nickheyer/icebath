@@ -14,8 +14,9 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	terminalconfig "github.com/nickheyer/icebath/v2/internal/terminal/config"
+	"github.com/nickheyer/icebath/v2/pkg/proc"
+	"github.com/nickheyer/icebath/v2/pkg/safetext"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
-	"github.com/nickheyer/icebath/v2/pkg/term"
 )
 
 // Delay before checking for surviving processes after sending kill signals.
@@ -189,7 +190,7 @@ func (r *Jobs) Log(cfg *config.Config, session, id string, offset *int, limit in
 		return notFound(id)
 	}
 	j.mu.Lock()
-	full := term.StripANSI(j.output)
+	full := safetext.StripANSI(j.output)
 	exited, finalizing := j.exited, j.finalizing()
 	report := j.headLocked()
 	j.mu.Unlock()
@@ -447,7 +448,7 @@ func (r *Jobs) terminate(cfg *config.Config, pid int, start int64, leaderFirst b
 	if !Running(pid) {
 		return
 	}
-	targets := append([]int{pid}, term.Descendants(pid)...)
+	targets := append([]int{pid}, proc.Descendants(pid)...)
 	rest := targets
 	if leaderFirst {
 		terminate(pid)
@@ -468,7 +469,7 @@ func (r *Jobs) terminate(cfg *config.Config, pid int, start int64, leaderFirst b
 		time.Sleep(50 * time.Millisecond)
 	}
 	if alive(pid) {
-		for _, p := range term.Descendants(pid) {
+		for _, p := range proc.Descendants(pid) {
 			if !slices.Contains(targets, p) {
 				targets = append(targets, p)
 			}
@@ -518,7 +519,7 @@ func (r *Jobs) probeSurvivors(j *Job) []int {
 	}
 	if j.hostPid && j.Pid != 0 && fate(j.Pid, j.start) == "running" {
 		add(j.Pid)
-		for _, pid := range term.Descendants(j.Pid) {
+		for _, pid := range proc.Descendants(j.Pid) {
 			if alive(pid) {
 				add(pid)
 			}
@@ -963,6 +964,8 @@ type View struct {
 	Tail string
 	// Hosted sandbox the job runs in, or empty for a job on this computer.
 	Sandbox string
+	// Times the agent asked clients to stop showing the job's live output (Hide).
+	Hides int
 }
 
 // Of reports whether the job v describes belongs to cfg's profile and to the hosted sandbox the profile runs in now, so another agent's
@@ -1003,7 +1006,7 @@ func (r *Jobs) view(j *Job) View {
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	view := View{ID: j.ID, Command: j.Command, Session: j.Session, Status: "running", Reason: j.reason, Code: j.code, Cwd: j.Cwd, Pid: j.Pid,
-		Started: j.StartedAt, Ended: j.exitedAt, Tail: j.shownLocked(), Sandbox: j.sandbox}
+		Started: j.StartedAt, Ended: j.exitedAt, Tail: j.shownLocked(), Sandbox: j.sandbox, Hides: j.hidden}
 	if j.exited {
 		view.Status = "exited"
 	}
@@ -1041,6 +1044,7 @@ func (r *Jobs) Forget(profile string) {
 		r.mu.Lock()
 		delete(r.running, j.ID)
 		delete(r.finished, j.ID)
+		r.changed()
 		r.mu.Unlock()
 	}
 }

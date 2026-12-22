@@ -93,7 +93,7 @@ func TestDoctorFixMakesCommandsRunHereOnlyForWhoeverMaySwitchWhereTheyRun(t *tes
 	ctx := context.Background()
 	const shared = "This session answers everyone in this chat, so a protection cannot be turned off for all of them from here."
 	chat := tools.WithAuthor(ctx, tools.Author{ID: "user-a", Name: "User A"})
-	if got := fix(chat); got.Err == nil || !strings.Contains(got.Err.Error(), "Only an icebath client or the command line") {
+	if got := fix(chat); got.Err == nil || !strings.Contains(got.Err.Error(), "Only one of icebath's own clients can switch where commands run") {
 		t.Errorf("/doctor fix from a chat sender = %+v, want it refused", got)
 	}
 	kept("a chat sender")

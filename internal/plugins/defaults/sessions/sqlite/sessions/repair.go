@@ -447,9 +447,9 @@ func scratchShort(path string, need, free, room int64) string {
 		bytesOf(room))
 }
 
-// recoverHint suggests freeing space or running Rescue in /storage after a backup-space refusal.
+// recoverHint suggests freeing space or running /storage rescue after a backup-space refusal.
 func recoverHint(path string) string {
-	return "Free disk space and retry, or use Rescue in /storage on " + path + " to salvage readable data."
+	return "Free disk space and retry, or use /storage rescue on " + path + " to salvage readable data."
 }
 
 // backupRoom checks whether disk space permits creating a forensic backup without exhausting the filesystem.
@@ -589,10 +589,10 @@ func (s *store) budgetSpent(path string) bool {
 	return same && ledger.Failed >= repairBudget
 }
 
-// spentText explains why automatic repair stopped after repairBudget failures and how to proceed with Rescue in /storage.
+// spentText explains why automatic repair stopped after repairBudget failures and how to proceed with /storage rescue.
 func spentText(path string) string {
 	return fmt.Sprintf("automatic repair already failed %d times on this exact file, so the corruption is beyond automatic repair (likely "+
-		"in table B-tree pages). Restore a backup or run Rescue in /storage on %s: it inspects recoverable rows without modifying the source, "+
+		"in table B-tree pages). Restore a backup or run /storage rescue on %s: it inspects recoverable rows without modifying the source, "+
 		"writes salvaged data to a new database, and works from a copy. Do not open the database with a sqlite3 shell, because shells with "+
 		"the WAL-reset bug can split WAL state. To clear this limit and retry anyway, delete %s", repairBudget, path, filepath.Base(path+attemptsSuffix))
 }
@@ -1212,7 +1212,7 @@ func (s *store) repair(ctx context.Context, r *sessionsv1.MaintainRequest, progr
 	if _, err := os.Stat(path); errors.Is(err, fs.ErrNotExist) {
 		return &sessions.Unneeded{Text: "No session database exists at " + path + ", nothing to repair."}
 	}
-	checkOnly := path + " does not open cleanly. Run Repair in /storage to fix it."
+	checkOnly := path + " does not open cleanly. Run /storage repair to fix it."
 	// Incompatible schema versions are quarantined aside rather than repaired in place, matching open behavior.
 	_, layout := inspect(ctx, path, s.indexedKeys()...)
 	if mismatch, other := errors.AsType[*sqlitex.Mismatch](layout); other {
@@ -1280,7 +1280,7 @@ func (s *store) repair(ctx context.Context, r *sessionsv1.MaintainRequest, progr
 			source = repaired.Backup
 		}
 		lines = append(lines, "  Preserve both files intact and do not delete them.", "",
-			"  Next, run Rescue in /storage on "+source+".",
+			"  Next, run /storage rescue on "+source+".",
 			"  It inspects recoverable data first without modifying the file, writes salvaged sessions into a new database,",
 			"  and leaves the active database untouched.")
 		return errors.New(strings.Join(lines, "\n"))
@@ -1328,7 +1328,7 @@ func (s *store) setAside(ctx context.Context, path string, force bool, progress 
 		if err != nil {
 			return fmt.Errorf("failed to move database aside: %w", err)
 		}
-		progress("  Moved incompatible database to "+backup+". Use Rescue in /storage on it to inspect recoverable sessions.", sessions.ToneSaid)
+		progress("  Moved incompatible database to "+backup+". Use /storage rescue on it to inspect recoverable sessions.", sessions.ToneSaid)
 		return nil
 	})
 	if refused != nil {

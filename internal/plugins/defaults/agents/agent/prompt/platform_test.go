@@ -36,7 +36,7 @@ func TestChatAppsSayHowToWriteThere(t *testing.T) {
 	if got := told("lantern"); got != "You signal as nobody." {
 		t.Errorf("lantern hint = %q", got)
 	}
-	if got := told("tui"); !strings.Contains(got, "terminal UI") {
+	if got := told("tui"); !strings.Contains(got, "terminal client") {
 		t.Errorf("tui hint = %q", got)
 	}
 	if got := told("semaphore"); got != "" {
@@ -58,8 +58,8 @@ func TestChatAppsSayHowToWriteThere(t *testing.T) {
 
 // Verifies each built-in surface has its own hint and other surfaces get an empty hint.
 func TestBuiltInSurfacesHaveHints(t *testing.T) {
-	for surface, says := range map[string]string{"cron": "scheduled cron job", "cli": "plain terminal (CLI)", "tui": "terminal UI (TUI)",
-		"acp": "Agent Client Protocol", "api_server": "through an API server"} {
+	for surface, says := range map[string]string{"cron": "scheduled cron job", "cli": "command-line client", "tui": "terminal client",
+		"local": "did not say what kind", "acp": "Agent Client Protocol", "api_server": "through an API server"} {
 		if hint, ok := surfaceHint(surface); !ok || !strings.Contains(hint, says) {
 			t.Errorf("surfaceHint(%q) = %q, %v, want a hint containing %q", surface, hint, ok, says)
 		}

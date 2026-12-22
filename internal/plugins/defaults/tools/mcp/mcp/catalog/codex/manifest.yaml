@@ -19,4 +19,4 @@ auth:
 
 post_install: >-
   Requires the codex CLI installed on this computer and signed in via
-  codex login. Test it on its page in /mcp after installation.
+  codex login. Test it with /mcp test codex after installation.

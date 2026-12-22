@@ -7,6 +7,7 @@
 package worktreesv1
 
 import (
+	_ "github.com/nickheyer/icebath/v2/pkg/gen/icebath/options/v1"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	timestamppb "google.golang.org/protobuf/types/known/timestamppb"
@@ -22,11 +23,15 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
+// A git worktree.
 type Tree struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Path          string                 `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`
-	Branch        string                 `protobuf:"bytes,2,opt,name=branch,proto3" json:"branch,omitempty"`
-	Repo          string                 `protobuf:"bytes,3,opt,name=repo,proto3" json:"repo,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Folder of the worktree.
+	Path string `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`
+	// Branch the worktree was made on.
+	Branch string `protobuf:"bytes,2,opt,name=branch,proto3" json:"branch,omitempty"`
+	// Root folder of the repository the worktree belongs to.
+	Repo          string `protobuf:"bytes,3,opt,name=repo,proto3" json:"repo,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -83,8 +88,9 @@ func (x *Tree) GetRepo() string {
 }
 
 type StatusRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Directory     string                 `protobuf:"bytes,1,opt,name=directory,proto3" json:"directory,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Folder to look up.
+	Directory     string `protobuf:"bytes,1,opt,name=directory,proto3" json:"directory,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -172,8 +178,9 @@ func (x *StatusResponse) GetRepo() string {
 }
 
 type ListRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Directory     string                 `protobuf:"bytes,1,opt,name=directory,proto3" json:"directory,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Folder whose repository's worktrees are listed.
+	Directory     string `protobuf:"bytes,1,opt,name=directory,proto3" json:"directory,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -216,9 +223,11 @@ func (x *ListRequest) GetDirectory() string {
 }
 
 type ListResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Repo          string                 `protobuf:"bytes,1,opt,name=repo,proto3" json:"repo,omitempty"`
-	Lines         []string               `protobuf:"bytes,2,rep,name=lines,proto3" json:"lines,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Repository root path, or empty if directory is outside a git repository.
+	Repo string `protobuf:"bytes,1,opt,name=repo,proto3" json:"repo,omitempty"`
+	// The repository's worktrees, one a line as `git worktree list` prints them.
+	Lines         []string `protobuf:"bytes,2,rep,name=lines,proto3" json:"lines,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -267,16 +276,25 @@ func (x *ListResponse) GetLines() []string {
 	return nil
 }
 
+// A worktree under the repository's .worktrees folder and the audit's verdict on it.
 type TreeRecord struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
-	Path          string                 `protobuf:"bytes,2,opt,name=path,proto3" json:"path,omitempty"`
-	Branch        string                 `protobuf:"bytes,3,opt,name=branch,proto3" json:"branch,omitempty"`
-	AgeDays       float64                `protobuf:"fixed64,4,opt,name=age_days,json=ageDays,proto3" json:"age_days,omitempty"`
-	SizeMb        *int32                 `protobuf:"varint,5,opt,name=size_mb,json=sizeMb,proto3,oneof" json:"size_mb,omitempty"`
-	Verdict       string                 `protobuf:"bytes,6,opt,name=verdict,proto3" json:"verdict,omitempty"`
-	Reason        string                 `protobuf:"bytes,7,opt,name=reason,proto3" json:"reason,omitempty"`
-	Untracked     []string               `protobuf:"bytes,8,rep,name=untracked,proto3" json:"untracked,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Folder name of the worktree under .worktrees.
+	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	// Folder of the worktree.
+	Path string `protobuf:"bytes,2,opt,name=path,proto3" json:"path,omitempty"`
+	// Branch the worktree is on, or empty when it is detached.
+	Branch string `protobuf:"bytes,3,opt,name=branch,proto3" json:"branch,omitempty"`
+	// Days since the worktree was last worked in.
+	AgeDays float64 `protobuf:"fixed64,4,opt,name=age_days,json=ageDays,proto3" json:"age_days,omitempty"`
+	// Disk use in megabytes, unset when it could not be measured.
+	SizeMb *int32 `protobuf:"varint,5,opt,name=size_mb,json=sizeMb,proto3,oneof" json:"size_mb,omitempty"`
+	// Verdict: "keep", "reap", "reap-keep-branch" or "reap-archive".
+	Verdict string `protobuf:"bytes,6,opt,name=verdict,proto3" json:"verdict,omitempty"`
+	// Why the verdict was reached, in a few words.
+	Reason string `protobuf:"bytes,7,opt,name=reason,proto3" json:"reason,omitempty"`
+	// Untracked files the worktree holds, relative to its folder.
+	Untracked     []string `protobuf:"bytes,8,rep,name=untracked,proto3" json:"untracked,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -367,12 +385,17 @@ func (x *TreeRecord) GetUntracked() []string {
 	return nil
 }
 
+// A worktree of the repository registered outside .worktrees, which pruning never touches.
 type ExternalTree struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Path          string                 `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`
-	Branch        string                 `protobuf:"bytes,2,opt,name=branch,proto3" json:"branch,omitempty"`
-	Locked        bool                   `protobuf:"varint,3,opt,name=locked,proto3" json:"locked,omitempty"`
-	Missing       bool                   `protobuf:"varint,4,opt,name=missing,proto3" json:"missing,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Folder of the worktree.
+	Path string `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`
+	// Branch the worktree is on, or empty when it is detached.
+	Branch string `protobuf:"bytes,2,opt,name=branch,proto3" json:"branch,omitempty"`
+	// True when git holds a lock on the worktree.
+	Locked bool `protobuf:"varint,3,opt,name=locked,proto3" json:"locked,omitempty"`
+	// True when the worktree's folder is gone although git still lists it.
+	Missing       bool `protobuf:"varint,4,opt,name=missing,proto3" json:"missing,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -435,11 +458,15 @@ func (x *ExternalTree) GetMissing() bool {
 	return false
 }
 
+// A local branch and the audit's verdict on it.
 type Branch struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
-	Verdict       string                 `protobuf:"bytes,2,opt,name=verdict,proto3" json:"verdict,omitempty"`
-	Reason        string                 `protobuf:"bytes,3,opt,name=reason,proto3" json:"reason,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Branch name.
+	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	// Verdict: "keep" or "delete".
+	Verdict string `protobuf:"bytes,2,opt,name=verdict,proto3" json:"verdict,omitempty"`
+	// Why the verdict was reached, in a few words.
+	Reason        string `protobuf:"bytes,3,opt,name=reason,proto3" json:"reason,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -495,10 +522,13 @@ func (x *Branch) GetReason() string {
 	return ""
 }
 
+// An untracked file an archive did not save because it was too large.
 type Skipped struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Path          string                 `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`
-	Bytes         int64                  `protobuf:"varint,2,opt,name=bytes,proto3" json:"bytes,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Path of the file, relative to the worktree.
+	Path string `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`
+	// Size of the file in bytes.
+	Bytes         int64 `protobuf:"varint,2,opt,name=bytes,proto3" json:"bytes,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -547,16 +577,25 @@ func (x *Skipped) GetBytes() int64 {
 	return 0
 }
 
+// A snapshot of a removed worktree under refs/icebath/archive.
 type Archive struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Ref           string                 `protobuf:"bytes,1,opt,name=ref,proto3" json:"ref,omitempty"`
-	Name          string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
-	Sha           string                 `protobuf:"bytes,3,opt,name=sha,proto3" json:"sha,omitempty"`
-	Created       *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=created,proto3" json:"created,omitempty"`
-	Branch        string                 `protobuf:"bytes,5,opt,name=branch,proto3" json:"branch,omitempty"`
-	Reason        string                 `protobuf:"bytes,6,opt,name=reason,proto3" json:"reason,omitempty"`
-	Skipped       []*Skipped             `protobuf:"bytes,7,rep,name=skipped,proto3" json:"skipped,omitempty"`
-	Path          string                 `protobuf:"bytes,8,opt,name=path,proto3" json:"path,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Full archive ref.
+	Ref string `protobuf:"bytes,1,opt,name=ref,proto3" json:"ref,omitempty"`
+	// Name the archive is restored by.
+	Name string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	// Commit the archive ref points at.
+	Sha string `protobuf:"bytes,3,opt,name=sha,proto3" json:"sha,omitempty"`
+	// When the archive was made.
+	Created *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=created,proto3" json:"created,omitempty"`
+	// Branch the worktree was on.
+	Branch string `protobuf:"bytes,5,opt,name=branch,proto3" json:"branch,omitempty"`
+	// Why the worktree was archived, such as "session exit" or "idle".
+	Reason string `protobuf:"bytes,6,opt,name=reason,proto3" json:"reason,omitempty"`
+	// Untracked files the archive did not save.
+	Skipped []*Skipped `protobuf:"bytes,7,rep,name=skipped,proto3" json:"skipped,omitempty"`
+	// Folder the worktree was in.
+	Path          string `protobuf:"bytes,8,opt,name=path,proto3" json:"path,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -711,12 +750,17 @@ func (x *AuditRequest) GetProfile() string {
 }
 
 type AuditResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Repo          string                 `protobuf:"bytes,1,opt,name=repo,proto3" json:"repo,omitempty"`
-	Trees         []*TreeRecord          `protobuf:"bytes,2,rep,name=trees,proto3" json:"trees,omitempty"`
-	External      []*ExternalTree        `protobuf:"bytes,3,rep,name=external,proto3" json:"external,omitempty"`
-	Branches      []*Branch              `protobuf:"bytes,4,rep,name=branches,proto3" json:"branches,omitempty"`
-	Archives      []*Archive             `protobuf:"bytes,5,rep,name=archives,proto3" json:"archives,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Repository root path.
+	Repo string `protobuf:"bytes,1,opt,name=repo,proto3" json:"repo,omitempty"`
+	// Worktrees under .worktrees with their verdicts.
+	Trees []*TreeRecord `protobuf:"bytes,2,rep,name=trees,proto3" json:"trees,omitempty"`
+	// Worktrees registered outside .worktrees.
+	External []*ExternalTree `protobuf:"bytes,3,rep,name=external,proto3" json:"external,omitempty"`
+	// Local branches with their verdicts.
+	Branches []*Branch `protobuf:"bytes,4,rep,name=branches,proto3" json:"branches,omitempty"`
+	// Archives of removed worktrees, which Restore brings back.
+	Archives      []*Archive `protobuf:"bytes,5,rep,name=archives,proto3" json:"archives,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -786,20 +830,34 @@ func (x *AuditResponse) GetArchives() []*Archive {
 	return nil
 }
 
+// One planned or executed step of the automatic sweep.
 type Decision struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
-	Path          string                 `protobuf:"bytes,2,opt,name=path,proto3" json:"path,omitempty"`
-	Action        string                 `protobuf:"bytes,3,opt,name=action,proto3" json:"action,omitempty"`
-	Reason        string                 `protobuf:"bytes,4,opt,name=reason,proto3" json:"reason,omitempty"`
-	AgeHours      float64                `protobuf:"fixed64,5,opt,name=age_hours,json=ageHours,proto3" json:"age_hours,omitempty"`
-	Mtime         float64                `protobuf:"fixed64,6,opt,name=mtime,proto3" json:"mtime,omitempty"`
-	Force         bool                   `protobuf:"varint,7,opt,name=force,proto3" json:"force,omitempty"`
-	Verdict       string                 `protobuf:"bytes,8,opt,name=verdict,proto3" json:"verdict,omitempty"`
-	LockState     string                 `protobuf:"bytes,9,opt,name=lock_state,json=lockState,proto3" json:"lock_state,omitempty"`
-	SizeMb        *int32                 `protobuf:"varint,10,opt,name=size_mb,json=sizeMb,proto3,oneof" json:"size_mb,omitempty"`
-	TierHours     float64                `protobuf:"fixed64,11,opt,name=tier_hours,json=tierHours,proto3" json:"tier_hours,omitempty"`
-	PlannedAt     float64                `protobuf:"fixed64,12,opt,name=planned_at,json=plannedAt,proto3" json:"planned_at,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Folder name of the worktree under .worktrees.
+	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	// Folder of the worktree.
+	Path string `protobuf:"bytes,2,opt,name=path,proto3" json:"path,omitempty"`
+	// What the sweep does: "remove", "remove-keep-branch", "archive-remove", "skip-young", "skip-live-lock", "skip-live-process" or
+	// "skip-kanban".
+	Action string `protobuf:"bytes,3,opt,name=action,proto3" json:"action,omitempty"`
+	// Why, in a few words.
+	Reason string `protobuf:"bytes,4,opt,name=reason,proto3" json:"reason,omitempty"`
+	// Hours since the worktree was last worked in.
+	AgeHours float64 `protobuf:"fixed64,5,opt,name=age_hours,json=ageHours,proto3" json:"age_hours,omitempty"`
+	// Last modification time of the worktree, in seconds since the Unix epoch.
+	Mtime float64 `protobuf:"fixed64,6,opt,name=mtime,proto3" json:"mtime,omitempty"`
+	// True when the worktree is removed even though git would refuse a plain removal.
+	Force bool `protobuf:"varint,7,opt,name=force,proto3" json:"force,omitempty"`
+	// Audit verdict the step started from.
+	Verdict string `protobuf:"bytes,8,opt,name=verdict,proto3" json:"verdict,omitempty"`
+	// State of the worktree's lock: "live", "dead", or empty when it is not locked.
+	LockState string `protobuf:"bytes,9,opt,name=lock_state,json=lockState,proto3" json:"lock_state,omitempty"`
+	// Disk use in megabytes, unset when it was not measured.
+	SizeMb *int32 `protobuf:"varint,10,opt,name=size_mb,json=sizeMb,proto3,oneof" json:"size_mb,omitempty"`
+	// Idle hours this worktree's kind must reach before the sweep acts on it.
+	TierHours float64 `protobuf:"fixed64,11,opt,name=tier_hours,json=tierHours,proto3" json:"tier_hours,omitempty"`
+	// When the step was planned, in seconds since the Unix epoch.
+	PlannedAt     float64 `protobuf:"fixed64,12,opt,name=planned_at,json=plannedAt,proto3" json:"planned_at,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -919,19 +977,28 @@ func (x *Decision) GetPlannedAt() float64 {
 }
 
 type PruneRequest struct {
-	state     protoimpl.MessageState `protogen:"open.v1"`
-	Directory string                 `protobuf:"bytes,1,opt,name=directory,proto3" json:"directory,omitempty"`
-	DryRun    bool                   `protobuf:"varint,2,opt,name=dry_run,json=dryRun,proto3" json:"dry_run,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Git repository root or subdirectory inside it.
+	Directory string `protobuf:"bytes,1,opt,name=directory,proto3" json:"directory,omitempty"`
+	// If true, reports what would be done and changes nothing.
+	DryRun bool `protobuf:"varint,2,opt,name=dry_run,json=dryRun,proto3" json:"dry_run,omitempty"`
 	// Minimum idle age in days required before pruning a worktree.
-	OlderThan    *float64 `protobuf:"fixed64,3,opt,name=older_than,json=olderThan,proto3,oneof" json:"older_than,omitempty"`
-	TreesOnly    bool     `protobuf:"varint,4,opt,name=trees_only,json=treesOnly,proto3" json:"trees_only,omitempty"`
-	BranchesOnly bool     `protobuf:"varint,5,opt,name=branches_only,json=branchesOnly,proto3" json:"branches_only,omitempty"`
-	// If true, runs automatic sweep and missing-tree registration cleanup first (CLI behavior); if false, runs attended pruning only.
+	OlderThan *float64 `protobuf:"fixed64,3,opt,name=older_than,json=olderThan,proto3,oneof" json:"older_than,omitempty"`
+	// If true, leaves local branches alone.
+	TreesOnly bool `protobuf:"varint,4,opt,name=trees_only,json=treesOnly,proto3" json:"trees_only,omitempty"`
+	// If true, leaves worktrees alone and deletes only merged local branches.
+	BranchesOnly bool `protobuf:"varint,5,opt,name=branches_only,json=branchesOnly,proto3" json:"branches_only,omitempty"`
+	// If true, first runs the automatic sweep that periodic upkeep runs (archiving idle worktrees with unsaved work and removing expired
+	// archives when the settings ask for it) and drops the git entries of worktrees whose folder is gone; if false, prunes only worktrees
+	// that hold no unmerged or unsaved work.
 	Sweep bool `protobuf:"varint,6,opt,name=sweep,proto3" json:"sweep,omitempty"`
-	// Worktree path to exclude from pruning (typically the active session's worktree).
+	// Worktree path to exclude from pruning, typically the one the caller's session works in.
 	Keep string `protobuf:"bytes,7,opt,name=keep,proto3" json:"keep,omitempty"`
 	// Target profile for worktree settings and records; defaults to the active profile when empty.
-	Profile       string `protobuf:"bytes,8,opt,name=profile,proto3" json:"profile,omitempty"`
+	Profile string `protobuf:"bytes,8,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,9,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1022,12 +1089,21 @@ func (x *PruneRequest) GetProfile() string {
 	return ""
 }
 
+func (x *PruneRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
 type PruneResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Repo  string                 `protobuf:"bytes,1,opt,name=repo,proto3" json:"repo,omitempty"`
+	// Repository root path.
+	Repo string `protobuf:"bytes,1,opt,name=repo,proto3" json:"repo,omitempty"`
 	// Planned sweep decisions and executed actions.
-	Sweep   []*Decision `protobuf:"bytes,2,rep,name=sweep,proto3" json:"sweep,omitempty"`
-	Actions []string    `protobuf:"bytes,3,rep,name=actions,proto3" json:"actions,omitempty"`
+	Sweep []*Decision `protobuf:"bytes,2,rep,name=sweep,proto3" json:"sweep,omitempty"`
+	// What was done, or would be done in a dry run, one sentence each.
+	Actions []string `protobuf:"bytes,3,rep,name=actions,proto3" json:"actions,omitempty"`
 	// Worktrees preserved because they contain unmerged or dirty work.
 	Preserved     []*TreeRecord `protobuf:"bytes,4,rep,name=preserved,proto3" json:"preserved,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -1093,14 +1169,18 @@ func (x *PruneResponse) GetPreserved() []*TreeRecord {
 }
 
 type RestoreRequest struct {
-	state     protoimpl.MessageState `protogen:"open.v1"`
-	Directory string                 `protobuf:"bytes,1,opt,name=directory,proto3" json:"directory,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Git repository root or subdirectory inside it.
+	Directory string `protobuf:"bytes,1,opt,name=directory,proto3" json:"directory,omitempty"`
 	// Archive or worktree name to restore.
 	Name string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
 	// Destination directory override; defaults to the original worktree path when empty.
 	Path string `protobuf:"bytes,3,opt,name=path,proto3" json:"path,omitempty"`
 	// Profile whose worktree records the restored tree joins; defaults to the active profile when empty.
-	Profile       string `protobuf:"bytes,4,opt,name=profile,proto3" json:"profile,omitempty"`
+	Profile string `protobuf:"bytes,4,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,5,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1163,14 +1243,27 @@ func (x *RestoreRequest) GetProfile() string {
 	return ""
 }
 
+func (x *RestoreRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
 type RestoreResponse struct {
-	state    protoimpl.MessageState `protogen:"open.v1"`
-	Path     string                 `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`
-	Branch   string                 `protobuf:"bytes,2,opt,name=branch,proto3" json:"branch,omitempty"`
-	Detached bool                   `protobuf:"varint,3,opt,name=detached,proto3" json:"detached,omitempty"`
-	Head     string                 `protobuf:"bytes,4,opt,name=head,proto3" json:"head,omitempty"`
-	Ref      string                 `protobuf:"bytes,5,opt,name=ref,proto3" json:"ref,omitempty"`
-	Skipped  []*Skipped             `protobuf:"bytes,6,rep,name=skipped,proto3" json:"skipped,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Folder the worktree was restored to.
+	Path string `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`
+	// Branch the restored worktree is on.
+	Branch string `protobuf:"bytes,2,opt,name=branch,proto3" json:"branch,omitempty"`
+	// True when the worktree was restored on a detached HEAD because its branch moved or is checked out elsewhere.
+	Detached bool `protobuf:"varint,3,opt,name=detached,proto3" json:"detached,omitempty"`
+	// Commit the restored worktree is at.
+	Head string `protobuf:"bytes,4,opt,name=head,proto3" json:"head,omitempty"`
+	// Archive ref the worktree was restored from.
+	Ref string `protobuf:"bytes,5,opt,name=ref,proto3" json:"ref,omitempty"`
+	// Untracked files the archive did not hold, which were not restored.
+	Skipped []*Skipped `protobuf:"bytes,6,rep,name=skipped,proto3" json:"skipped,omitempty"`
 	// Restoration error message if restoration failed (original worktree remains untouched).
 	Error         string `protobuf:"bytes,7,opt,name=error,proto3" json:"error,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -1256,24 +1349,204 @@ func (x *RestoreResponse) GetError() string {
 	return ""
 }
 
+// What settling a worktree did with it.
+type Settled struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// "kept" (the worktree stays where it is), "removed" (it is gone and nothing it held was lost), "archived" (its work is in an archive
+	// ref and it is gone, unless reason says why it stayed) or "discarded" (it is gone with its changes and its branch).
+	Outcome string `protobuf:"bytes,1,opt,name=outcome,proto3" json:"outcome,omitempty"`
+	// Why the worktree was kept, or why an archived worktree stayed, such as "uncommitted changes", "unpushed commits", "another session
+	// works in it" or "kept as asked". Empty once it is gone.
+	Reason string `protobuf:"bytes,2,opt,name=reason,proto3" json:"reason,omitempty"`
+	// Archive ref holding the worktree's work when outcome is "archived". Restore brings it back by the ref's last segment.
+	Archive string `protobuf:"bytes,3,opt,name=archive,proto3" json:"archive,omitempty"`
+	// When the worktree was settled.
+	At            *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=at,proto3" json:"at,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Settled) Reset() {
+	*x = Settled{}
+	mi := &file_icebath_plugins_worktrees_v1_worktrees_proto_msgTypes[17]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Settled) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Settled) ProtoMessage() {}
+
+func (x *Settled) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_worktrees_v1_worktrees_proto_msgTypes[17]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Settled.ProtoReflect.Descriptor instead.
+func (*Settled) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_worktrees_v1_worktrees_proto_rawDescGZIP(), []int{17}
+}
+
+func (x *Settled) GetOutcome() string {
+	if x != nil {
+		return x.Outcome
+	}
+	return ""
+}
+
+func (x *Settled) GetReason() string {
+	if x != nil {
+		return x.Reason
+	}
+	return ""
+}
+
+func (x *Settled) GetArchive() string {
+	if x != nil {
+		return x.Archive
+	}
+	return ""
+}
+
+func (x *Settled) GetAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.At
+	}
+	return nil
+}
+
+// A worktree a session owns.
+type OwnedTree struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The worktree.
+	Tree *Tree `protobuf:"bytes,1,opt,name=tree,proto3" json:"tree,omitempty"`
+	// True for the worktree the session started in.
+	Started bool `protobuf:"varint,2,opt,name=started,proto3" json:"started,omitempty"`
+	// What the worktree branched from when it was made, such as "origin/main, fetched just now".
+	Base string `protobuf:"bytes,3,opt,name=base,proto3" json:"base,omitempty"`
+	// When the worktree was made.
+	Made *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=made,proto3" json:"made,omitempty"`
+	// True while the worktree's folder exists. A removed one is made again at the same path when its session is resumed or replies.
+	Present bool `protobuf:"varint,5,opt,name=present,proto3" json:"present,omitempty"`
+	// "dirty" (uncommitted changes) or "unpushed" (commits not pushed) while the worktree exists and holds work; empty otherwise.
+	State string `protobuf:"bytes,6,opt,name=state,proto3" json:"state,omitempty"`
+	// What became of the worktree the last time it was settled; unset before that and since it was made again.
+	Settled       *Settled `protobuf:"bytes,7,opt,name=settled,proto3" json:"settled,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *OwnedTree) Reset() {
+	*x = OwnedTree{}
+	mi := &file_icebath_plugins_worktrees_v1_worktrees_proto_msgTypes[18]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *OwnedTree) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*OwnedTree) ProtoMessage() {}
+
+func (x *OwnedTree) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_worktrees_v1_worktrees_proto_msgTypes[18]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use OwnedTree.ProtoReflect.Descriptor instead.
+func (*OwnedTree) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_worktrees_v1_worktrees_proto_rawDescGZIP(), []int{18}
+}
+
+func (x *OwnedTree) GetTree() *Tree {
+	if x != nil {
+		return x.Tree
+	}
+	return nil
+}
+
+func (x *OwnedTree) GetStarted() bool {
+	if x != nil {
+		return x.Started
+	}
+	return false
+}
+
+func (x *OwnedTree) GetBase() string {
+	if x != nil {
+		return x.Base
+	}
+	return ""
+}
+
+func (x *OwnedTree) GetMade() *timestamppb.Timestamp {
+	if x != nil {
+		return x.Made
+	}
+	return nil
+}
+
+func (x *OwnedTree) GetPresent() bool {
+	if x != nil {
+		return x.Present
+	}
+	return false
+}
+
+func (x *OwnedTree) GetState() string {
+	if x != nil {
+		return x.State
+	}
+	return ""
+}
+
+func (x *OwnedTree) GetSettled() *Settled {
+	if x != nil {
+		return x.Settled
+	}
+	return nil
+}
+
 type CreateRequest struct {
-	state     protoimpl.MessageState `protogen:"open.v1"`
-	Directory string                 `protobuf:"bytes,1,opt,name=directory,proto3" json:"directory,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Folder whose repository gets the worktree.
+	Directory string `protobuf:"bytes,1,opt,name=directory,proto3" json:"directory,omitempty"`
 	// Worktree name, or empty to generate one automatically.
 	Name string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
-	// PID locking the newly created worktree.
-	Pid int64 `protobuf:"varint,3,opt,name=pid,proto3" json:"pid,omitempty"`
-	// If true, marks this as a launch worktree: prunes stale worktrees first and records it for session resume recreation.
-	Launch bool `protobuf:"varint,4,opt,name=launch,proto3" json:"launch,omitempty"`
 	// Target profile for worktree settings and records; defaults to the active profile when empty.
-	Profile       string `protobuf:"bytes,5,opt,name=profile,proto3" json:"profile,omitempty"`
+	Profile string `protobuf:"bytes,5,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Session that owns the new worktree, which the server then settles when the session ends. Empty makes a worktree no session owns
+	// yet, held for the server until a session enters it.
+	SessionId string `protobuf:"bytes,6,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
+	// If true, records the worktree as the one the session starts in. Stale worktrees of the repository are pruned at the next upkeep.
+	Started bool `protobuf:"varint,7,opt,name=started,proto3" json:"started,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,8,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *CreateRequest) Reset() {
 	*x = CreateRequest{}
-	mi := &file_icebath_plugins_worktrees_v1_worktrees_proto_msgTypes[17]
+	mi := &file_icebath_plugins_worktrees_v1_worktrees_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1285,7 +1558,7 @@ func (x *CreateRequest) String() string {
 func (*CreateRequest) ProtoMessage() {}
 
 func (x *CreateRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_worktrees_v1_worktrees_proto_msgTypes[17]
+	mi := &file_icebath_plugins_worktrees_v1_worktrees_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1298,7 +1571,7 @@ func (x *CreateRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateRequest.ProtoReflect.Descriptor instead.
 func (*CreateRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_worktrees_v1_worktrees_proto_rawDescGZIP(), []int{17}
+	return file_icebath_plugins_worktrees_v1_worktrees_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *CreateRequest) GetDirectory() string {
@@ -1315,20 +1588,6 @@ func (x *CreateRequest) GetName() string {
 	return ""
 }
 
-func (x *CreateRequest) GetPid() int64 {
-	if x != nil {
-		return x.Pid
-	}
-	return 0
-}
-
-func (x *CreateRequest) GetLaunch() bool {
-	if x != nil {
-		return x.Launch
-	}
-	return false
-}
-
 func (x *CreateRequest) GetProfile() string {
 	if x != nil {
 		return x.Profile
@@ -1336,13 +1595,34 @@ func (x *CreateRequest) GetProfile() string {
 	return ""
 }
 
+func (x *CreateRequest) GetSessionId() string {
+	if x != nil {
+		return x.SessionId
+	}
+	return ""
+}
+
+func (x *CreateRequest) GetStarted() bool {
+	if x != nil {
+		return x.Started
+	}
+	return false
+}
+
+func (x *CreateRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
 type CreateResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Repository root path, or empty if outside a git repository.
+	// Repository root path.
 	Repo string `protobuf:"bytes,1,opt,name=repo,proto3" json:"repo,omitempty"`
 	// Created worktree, or unset if creation failed.
 	Tree *Tree `protobuf:"bytes,2,opt,name=tree,proto3" json:"tree,omitempty"`
-	// Line-by-line status output.
+	// What happened, one sentence a line: where the worktree is, its branch, and what it branched from, or why it was not made.
 	Lines         []string `protobuf:"bytes,3,rep,name=lines,proto3" json:"lines,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1350,7 +1630,7 @@ type CreateResponse struct {
 
 func (x *CreateResponse) Reset() {
 	*x = CreateResponse{}
-	mi := &file_icebath_plugins_worktrees_v1_worktrees_proto_msgTypes[18]
+	mi := &file_icebath_plugins_worktrees_v1_worktrees_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1362,7 +1642,7 @@ func (x *CreateResponse) String() string {
 func (*CreateResponse) ProtoMessage() {}
 
 func (x *CreateResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_worktrees_v1_worktrees_proto_msgTypes[18]
+	mi := &file_icebath_plugins_worktrees_v1_worktrees_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1375,7 +1655,7 @@ func (x *CreateResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateResponse.ProtoReflect.Descriptor instead.
 func (*CreateResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_worktrees_v1_worktrees_proto_rawDescGZIP(), []int{18}
+	return file_icebath_plugins_worktrees_v1_worktrees_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *CreateResponse) GetRepo() string {
@@ -1399,19 +1679,151 @@ func (x *CreateResponse) GetLines() []string {
 	return nil
 }
 
-type EnterRequest struct {
-	state     protoimpl.MessageState `protogen:"open.v1"`
-	SessionId string                 `protobuf:"bytes,1,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
-	Tree      *Tree                  `protobuf:"bytes,2,opt,name=tree,proto3" json:"tree,omitempty"`
+type OpenRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Session to make the worktree for and move into it.
+	SessionId string `protobuf:"bytes,1,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
+	// Worktree name, or empty to generate one automatically.
+	Name string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
 	// Session profile; defaults to the active profile when empty (sessions in other profiles are not matched).
-	Profile       string `protobuf:"bytes,3,opt,name=profile,proto3" json:"profile,omitempty"`
+	Profile string `protobuf:"bytes,3,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,4,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *OpenRequest) Reset() {
+	*x = OpenRequest{}
+	mi := &file_icebath_plugins_worktrees_v1_worktrees_proto_msgTypes[21]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *OpenRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*OpenRequest) ProtoMessage() {}
+
+func (x *OpenRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_worktrees_v1_worktrees_proto_msgTypes[21]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use OpenRequest.ProtoReflect.Descriptor instead.
+func (*OpenRequest) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_worktrees_v1_worktrees_proto_rawDescGZIP(), []int{21}
+}
+
+func (x *OpenRequest) GetSessionId() string {
+	if x != nil {
+		return x.SessionId
+	}
+	return ""
+}
+
+func (x *OpenRequest) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *OpenRequest) GetProfile() string {
+	if x != nil {
+		return x.Profile
+	}
+	return ""
+}
+
+func (x *OpenRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+type OpenResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The new worktree the session now works in.
+	Tree *Tree `protobuf:"bytes,1,opt,name=tree,proto3" json:"tree,omitempty"`
+	// What happened, one sentence a line.
+	Lines         []string `protobuf:"bytes,2,rep,name=lines,proto3" json:"lines,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *OpenResponse) Reset() {
+	*x = OpenResponse{}
+	mi := &file_icebath_plugins_worktrees_v1_worktrees_proto_msgTypes[22]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *OpenResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*OpenResponse) ProtoMessage() {}
+
+func (x *OpenResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_worktrees_v1_worktrees_proto_msgTypes[22]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use OpenResponse.ProtoReflect.Descriptor instead.
+func (*OpenResponse) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_worktrees_v1_worktrees_proto_rawDescGZIP(), []int{22}
+}
+
+func (x *OpenResponse) GetTree() *Tree {
+	if x != nil {
+		return x.Tree
+	}
+	return nil
+}
+
+func (x *OpenResponse) GetLines() []string {
+	if x != nil {
+		return x.Lines
+	}
+	return nil
+}
+
+type EnterRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Session to move into the worktree. Required.
+	SessionId string `protobuf:"bytes,1,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
+	// Worktree to move the session into.
+	Tree *Tree `protobuf:"bytes,2,opt,name=tree,proto3" json:"tree,omitempty"`
+	// Session profile; defaults to the active profile when empty (sessions in other profiles are not matched).
+	Profile string `protobuf:"bytes,3,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,4,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *EnterRequest) Reset() {
 	*x = EnterRequest{}
-	mi := &file_icebath_plugins_worktrees_v1_worktrees_proto_msgTypes[19]
+	mi := &file_icebath_plugins_worktrees_v1_worktrees_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1423,7 +1835,7 @@ func (x *EnterRequest) String() string {
 func (*EnterRequest) ProtoMessage() {}
 
 func (x *EnterRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_worktrees_v1_worktrees_proto_msgTypes[19]
+	mi := &file_icebath_plugins_worktrees_v1_worktrees_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1436,7 +1848,7 @@ func (x *EnterRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EnterRequest.ProtoReflect.Descriptor instead.
 func (*EnterRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_worktrees_v1_worktrees_proto_rawDescGZIP(), []int{19}
+	return file_icebath_plugins_worktrees_v1_worktrees_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *EnterRequest) GetSessionId() string {
@@ -1460,16 +1872,24 @@ func (x *EnterRequest) GetProfile() string {
 	return ""
 }
 
+func (x *EnterRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
 type EnterResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Lines         []string               `protobuf:"bytes,1,rep,name=lines,proto3" json:"lines,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// What happened, one sentence a line.
+	Lines         []string `protobuf:"bytes,1,rep,name=lines,proto3" json:"lines,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *EnterResponse) Reset() {
 	*x = EnterResponse{}
-	mi := &file_icebath_plugins_worktrees_v1_worktrees_proto_msgTypes[20]
+	mi := &file_icebath_plugins_worktrees_v1_worktrees_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1481,7 +1901,7 @@ func (x *EnterResponse) String() string {
 func (*EnterResponse) ProtoMessage() {}
 
 func (x *EnterResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_worktrees_v1_worktrees_proto_msgTypes[20]
+	mi := &file_icebath_plugins_worktrees_v1_worktrees_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1494,7 +1914,7 @@ func (x *EnterResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EnterResponse.ProtoReflect.Descriptor instead.
 func (*EnterResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_worktrees_v1_worktrees_proto_rawDescGZIP(), []int{20}
+	return file_icebath_plugins_worktrees_v1_worktrees_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *EnterResponse) GetLines() []string {
@@ -1506,16 +1926,19 @@ func (x *EnterResponse) GetLines() []string {
 
 type StateRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Tree  *Tree                  `protobuf:"bytes,1,opt,name=tree,proto3" json:"tree,omitempty"`
-	// PID to ignore when checking whether another process is using the worktree.
-	Pid           int64 `protobuf:"varint,2,opt,name=pid,proto3" json:"pid,omitempty"`
+	// Worktree to check.
+	Tree *Tree `protobuf:"bytes,1,opt,name=tree,proto3" json:"tree,omitempty"`
+	// Session asking, whose own sessions do not count as working in the worktree; empty counts every session.
+	SessionId string `protobuf:"bytes,3,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
+	// Session profile; defaults to the active profile when empty.
+	Profile       string `protobuf:"bytes,4,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *StateRequest) Reset() {
 	*x = StateRequest{}
-	mi := &file_icebath_plugins_worktrees_v1_worktrees_proto_msgTypes[21]
+	mi := &file_icebath_plugins_worktrees_v1_worktrees_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1527,7 +1950,7 @@ func (x *StateRequest) String() string {
 func (*StateRequest) ProtoMessage() {}
 
 func (x *StateRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_worktrees_v1_worktrees_proto_msgTypes[21]
+	mi := &file_icebath_plugins_worktrees_v1_worktrees_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1540,7 +1963,7 @@ func (x *StateRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StateRequest.ProtoReflect.Descriptor instead.
 func (*StateRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_worktrees_v1_worktrees_proto_rawDescGZIP(), []int{21}
+	return file_icebath_plugins_worktrees_v1_worktrees_proto_rawDescGZIP(), []int{25}
 }
 
 func (x *StateRequest) GetTree() *Tree {
@@ -1550,18 +1973,25 @@ func (x *StateRequest) GetTree() *Tree {
 	return nil
 }
 
-func (x *StateRequest) GetPid() int64 {
+func (x *StateRequest) GetSessionId() string {
 	if x != nil {
-		return x.Pid
+		return x.SessionId
 	}
-	return 0
+	return ""
+}
+
+func (x *StateRequest) GetProfile() string {
+	if x != nil {
+		return x.Profile
+	}
+	return ""
 }
 
 type StateResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Worktree state: dirty, unpushed, or empty if clean/pushed or missing.
 	State string `protobuf:"bytes,1,opt,name=state,proto3" json:"state,omitempty"`
-	// True if another process is actively using the worktree.
+	// True if a process or another session works in the worktree.
 	InUse         bool `protobuf:"varint,2,opt,name=in_use,json=inUse,proto3" json:"in_use,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1569,7 +1999,7 @@ type StateResponse struct {
 
 func (x *StateResponse) Reset() {
 	*x = StateResponse{}
-	mi := &file_icebath_plugins_worktrees_v1_worktrees_proto_msgTypes[22]
+	mi := &file_icebath_plugins_worktrees_v1_worktrees_proto_msgTypes[26]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1581,7 +2011,7 @@ func (x *StateResponse) String() string {
 func (*StateResponse) ProtoMessage() {}
 
 func (x *StateResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_worktrees_v1_worktrees_proto_msgTypes[22]
+	mi := &file_icebath_plugins_worktrees_v1_worktrees_proto_msgTypes[26]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1594,7 +2024,7 @@ func (x *StateResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StateResponse.ProtoReflect.Descriptor instead.
 func (*StateResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_worktrees_v1_worktrees_proto_rawDescGZIP(), []int{22}
+	return file_icebath_plugins_worktrees_v1_worktrees_proto_rawDescGZIP(), []int{26}
 }
 
 func (x *StateResponse) GetState() string {
@@ -1611,24 +2041,128 @@ func (x *StateResponse) GetInUse() bool {
 	return false
 }
 
+type OwnedRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Session whose worktrees are listed. Every session of its compression chain owns the same worktrees.
+	SessionId string `protobuf:"bytes,1,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
+	// Session profile; defaults to the active profile when empty (sessions in other profiles are not matched).
+	Profile       string `protobuf:"bytes,2,opt,name=profile,proto3" json:"profile,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *OwnedRequest) Reset() {
+	*x = OwnedRequest{}
+	mi := &file_icebath_plugins_worktrees_v1_worktrees_proto_msgTypes[27]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *OwnedRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*OwnedRequest) ProtoMessage() {}
+
+func (x *OwnedRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_worktrees_v1_worktrees_proto_msgTypes[27]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use OwnedRequest.ProtoReflect.Descriptor instead.
+func (*OwnedRequest) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_worktrees_v1_worktrees_proto_rawDescGZIP(), []int{27}
+}
+
+func (x *OwnedRequest) GetSessionId() string {
+	if x != nil {
+		return x.SessionId
+	}
+	return ""
+}
+
+func (x *OwnedRequest) GetProfile() string {
+	if x != nil {
+		return x.Profile
+	}
+	return ""
+}
+
+type OwnedResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The worktrees the session owns, oldest first, removed ones included.
+	Trees         []*OwnedTree `protobuf:"bytes,1,rep,name=trees,proto3" json:"trees,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *OwnedResponse) Reset() {
+	*x = OwnedResponse{}
+	mi := &file_icebath_plugins_worktrees_v1_worktrees_proto_msgTypes[28]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *OwnedResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*OwnedResponse) ProtoMessage() {}
+
+func (x *OwnedResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_worktrees_v1_worktrees_proto_msgTypes[28]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use OwnedResponse.ProtoReflect.Descriptor instead.
+func (*OwnedResponse) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_worktrees_v1_worktrees_proto_rawDescGZIP(), []int{28}
+}
+
+func (x *OwnedResponse) GetTrees() []*OwnedTree {
+	if x != nil {
+		return x.Trees
+	}
+	return nil
+}
+
 type SettleRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Tree  *Tree                  `protobuf:"bytes,1,opt,name=tree,proto3" json:"tree,omitempty"`
-	// Disposition choice: keep, archive, or discard (empty if unprompted).
+	// Worktree to settle.
+	Tree *Tree `protobuf:"bytes,1,opt,name=tree,proto3" json:"tree,omitempty"`
+	// "keep" keeps the worktree whatever it holds; "archive" saves its work, untracked files included, to an archive ref and removes it,
+	// keeping it when a process works in it; "discard" removes it with its changes and the branch it is on. Empty applies the server's
+	// own rule: the worktree is removed when that loses nothing (no uncommitted changes, every commit pushed, nothing removal would lose)
+	// and nobody else works in it, and kept otherwise. Anything else is refused with InvalidArgument.
 	Choice string `protobuf:"bytes,2,opt,name=choice,proto3" json:"choice,omitempty"`
-	// If true, preserves launch worktree associations for the session if needed.
-	Launch bool `protobuf:"varint,3,opt,name=launch,proto3" json:"launch,omitempty"`
-	// PID to ignore when checking whether another process is using the worktree.
-	Pid int64 `protobuf:"varint,4,opt,name=pid,proto3" json:"pid,omitempty"`
 	// Target profile for worktree settings and records; defaults to the active profile when empty.
-	Profile       string `protobuf:"bytes,5,opt,name=profile,proto3" json:"profile,omitempty"`
+	Profile string `protobuf:"bytes,5,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Session settling the worktree, whose own sessions do not count as working in it; empty takes the session that owns it.
+	SessionId string `protobuf:"bytes,6,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,7,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *SettleRequest) Reset() {
 	*x = SettleRequest{}
-	mi := &file_icebath_plugins_worktrees_v1_worktrees_proto_msgTypes[23]
+	mi := &file_icebath_plugins_worktrees_v1_worktrees_proto_msgTypes[29]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1640,7 +2174,7 @@ func (x *SettleRequest) String() string {
 func (*SettleRequest) ProtoMessage() {}
 
 func (x *SettleRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_worktrees_v1_worktrees_proto_msgTypes[23]
+	mi := &file_icebath_plugins_worktrees_v1_worktrees_proto_msgTypes[29]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1653,7 +2187,7 @@ func (x *SettleRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SettleRequest.ProtoReflect.Descriptor instead.
 func (*SettleRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_worktrees_v1_worktrees_proto_rawDescGZIP(), []int{23}
+	return file_icebath_plugins_worktrees_v1_worktrees_proto_rawDescGZIP(), []int{29}
 }
 
 func (x *SettleRequest) GetTree() *Tree {
@@ -1670,20 +2204,6 @@ func (x *SettleRequest) GetChoice() string {
 	return ""
 }
 
-func (x *SettleRequest) GetLaunch() bool {
-	if x != nil {
-		return x.Launch
-	}
-	return false
-}
-
-func (x *SettleRequest) GetPid() int64 {
-	if x != nil {
-		return x.Pid
-	}
-	return 0
-}
-
 func (x *SettleRequest) GetProfile() string {
 	if x != nil {
 		return x.Profile
@@ -1691,18 +2211,35 @@ func (x *SettleRequest) GetProfile() string {
 	return ""
 }
 
+func (x *SettleRequest) GetSessionId() string {
+	if x != nil {
+		return x.SessionId
+	}
+	return ""
+}
+
+func (x *SettleRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
 type SettleResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Lines []string               `protobuf:"bytes,1,rep,name=lines,proto3" json:"lines,omitempty"`
+	// What happened, one sentence a line.
+	Lines []string `protobuf:"bytes,1,rep,name=lines,proto3" json:"lines,omitempty"`
 	// True if the worktree was removed.
-	Gone          bool `protobuf:"varint,2,opt,name=gone,proto3" json:"gone,omitempty"`
+	Gone bool `protobuf:"varint,2,opt,name=gone,proto3" json:"gone,omitempty"`
+	// What settling did with the worktree.
+	Settled       *Settled `protobuf:"bytes,3,opt,name=settled,proto3" json:"settled,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *SettleResponse) Reset() {
 	*x = SettleResponse{}
-	mi := &file_icebath_plugins_worktrees_v1_worktrees_proto_msgTypes[24]
+	mi := &file_icebath_plugins_worktrees_v1_worktrees_proto_msgTypes[30]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1714,7 +2251,7 @@ func (x *SettleResponse) String() string {
 func (*SettleResponse) ProtoMessage() {}
 
 func (x *SettleResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_worktrees_v1_worktrees_proto_msgTypes[24]
+	mi := &file_icebath_plugins_worktrees_v1_worktrees_proto_msgTypes[30]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1727,7 +2264,7 @@ func (x *SettleResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SettleResponse.ProtoReflect.Descriptor instead.
 func (*SettleResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_worktrees_v1_worktrees_proto_rawDescGZIP(), []int{24}
+	return file_icebath_plugins_worktrees_v1_worktrees_proto_rawDescGZIP(), []int{30}
 }
 
 func (x *SettleResponse) GetLines() []string {
@@ -1744,18 +2281,222 @@ func (x *SettleResponse) GetGone() bool {
 	return false
 }
 
-type RecreateRequest struct {
-	state     protoimpl.MessageState `protogen:"open.v1"`
-	SessionId string                 `protobuf:"bytes,1,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
+func (x *SettleResponse) GetSettled() *Settled {
+	if x != nil {
+		return x.Settled
+	}
+	return nil
+}
+
+type FinishRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Session whose worktrees are settled.
+	SessionId string `protobuf:"bytes,1,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
 	// Session profile; defaults to the active profile when empty (sessions in other profiles are not matched).
-	Profile       string `protobuf:"bytes,2,opt,name=profile,proto3" json:"profile,omitempty"`
+	Profile string `protobuf:"bytes,2,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Choice per worktree, keyed by its path, as SettleRequest.choice takes it. A path that is not one of the session's worktrees is
+	// refused with InvalidArgument.
+	Choices map[string]string `protobuf:"bytes,3,rep,name=choices,proto3" json:"choices,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	// Choice for every worktree without its own in choices; empty applies the server's own rule.
+	Choice string `protobuf:"bytes,4,opt,name=choice,proto3" json:"choice,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,5,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *FinishRequest) Reset() {
+	*x = FinishRequest{}
+	mi := &file_icebath_plugins_worktrees_v1_worktrees_proto_msgTypes[31]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *FinishRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*FinishRequest) ProtoMessage() {}
+
+func (x *FinishRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_worktrees_v1_worktrees_proto_msgTypes[31]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use FinishRequest.ProtoReflect.Descriptor instead.
+func (*FinishRequest) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_worktrees_v1_worktrees_proto_rawDescGZIP(), []int{31}
+}
+
+func (x *FinishRequest) GetSessionId() string {
+	if x != nil {
+		return x.SessionId
+	}
+	return ""
+}
+
+func (x *FinishRequest) GetProfile() string {
+	if x != nil {
+		return x.Profile
+	}
+	return ""
+}
+
+func (x *FinishRequest) GetChoices() map[string]string {
+	if x != nil {
+		return x.Choices
+	}
+	return nil
+}
+
+func (x *FinishRequest) GetChoice() string {
+	if x != nil {
+		return x.Choice
+	}
+	return ""
+}
+
+func (x *FinishRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+// A worktree Finish settled.
+type Finished struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The worktree, with what became of it.
+	Tree *OwnedTree `protobuf:"bytes,1,opt,name=tree,proto3" json:"tree,omitempty"`
+	// True for a worktree the server's own rule kept because it has uncommitted changes or unpushed commits (tree.state), which a choice
+	// can still settle.
+	Pending       bool `protobuf:"varint,2,opt,name=pending,proto3" json:"pending,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Finished) Reset() {
+	*x = Finished{}
+	mi := &file_icebath_plugins_worktrees_v1_worktrees_proto_msgTypes[32]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Finished) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Finished) ProtoMessage() {}
+
+func (x *Finished) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_worktrees_v1_worktrees_proto_msgTypes[32]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Finished.ProtoReflect.Descriptor instead.
+func (*Finished) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_worktrees_v1_worktrees_proto_rawDescGZIP(), []int{32}
+}
+
+func (x *Finished) GetTree() *OwnedTree {
+	if x != nil {
+		return x.Tree
+	}
+	return nil
+}
+
+func (x *Finished) GetPending() bool {
+	if x != nil {
+		return x.Pending
+	}
+	return false
+}
+
+type FinishResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Every worktree the session owns, newest first, with what became of it.
+	Trees []*Finished `protobuf:"bytes,1,rep,name=trees,proto3" json:"trees,omitempty"`
+	// What happened, one sentence a line.
+	Lines         []string `protobuf:"bytes,2,rep,name=lines,proto3" json:"lines,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *FinishResponse) Reset() {
+	*x = FinishResponse{}
+	mi := &file_icebath_plugins_worktrees_v1_worktrees_proto_msgTypes[33]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *FinishResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*FinishResponse) ProtoMessage() {}
+
+func (x *FinishResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_worktrees_v1_worktrees_proto_msgTypes[33]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use FinishResponse.ProtoReflect.Descriptor instead.
+func (*FinishResponse) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_worktrees_v1_worktrees_proto_rawDescGZIP(), []int{33}
+}
+
+func (x *FinishResponse) GetTrees() []*Finished {
+	if x != nil {
+		return x.Trees
+	}
+	return nil
+}
+
+func (x *FinishResponse) GetLines() []string {
+	if x != nil {
+		return x.Lines
+	}
+	return nil
+}
+
+type RecreateRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Session whose removed worktree is made again.
+	SessionId string `protobuf:"bytes,1,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
+	// Session profile; defaults to the active profile when empty (sessions in other profiles are not matched).
+	Profile string `protobuf:"bytes,2,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,3,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *RecreateRequest) Reset() {
 	*x = RecreateRequest{}
-	mi := &file_icebath_plugins_worktrees_v1_worktrees_proto_msgTypes[25]
+	mi := &file_icebath_plugins_worktrees_v1_worktrees_proto_msgTypes[34]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1767,7 +2508,7 @@ func (x *RecreateRequest) String() string {
 func (*RecreateRequest) ProtoMessage() {}
 
 func (x *RecreateRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_worktrees_v1_worktrees_proto_msgTypes[25]
+	mi := &file_icebath_plugins_worktrees_v1_worktrees_proto_msgTypes[34]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1780,7 +2521,7 @@ func (x *RecreateRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RecreateRequest.ProtoReflect.Descriptor instead.
 func (*RecreateRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_worktrees_v1_worktrees_proto_rawDescGZIP(), []int{25}
+	return file_icebath_plugins_worktrees_v1_worktrees_proto_rawDescGZIP(), []int{34}
 }
 
 func (x *RecreateRequest) GetSessionId() string {
@@ -1797,6 +2538,13 @@ func (x *RecreateRequest) GetProfile() string {
 	return ""
 }
 
+func (x *RecreateRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
 type RecreateResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Recreated worktree path, or empty if no worktree needed recreation.
@@ -1807,7 +2555,7 @@ type RecreateResponse struct {
 
 func (x *RecreateResponse) Reset() {
 	*x = RecreateResponse{}
-	mi := &file_icebath_plugins_worktrees_v1_worktrees_proto_msgTypes[26]
+	mi := &file_icebath_plugins_worktrees_v1_worktrees_proto_msgTypes[35]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1819,7 +2567,7 @@ func (x *RecreateResponse) String() string {
 func (*RecreateResponse) ProtoMessage() {}
 
 func (x *RecreateResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_worktrees_v1_worktrees_proto_msgTypes[26]
+	mi := &file_icebath_plugins_worktrees_v1_worktrees_proto_msgTypes[35]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1832,7 +2580,7 @@ func (x *RecreateResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RecreateResponse.ProtoReflect.Descriptor instead.
 func (*RecreateResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_worktrees_v1_worktrees_proto_rawDescGZIP(), []int{26}
+	return file_icebath_plugins_worktrees_v1_worktrees_proto_rawDescGZIP(), []int{35}
 }
 
 func (x *RecreateResponse) GetPath() string {
@@ -1846,7 +2594,7 @@ var File_icebath_plugins_worktrees_v1_worktrees_proto protoreflect.FileDescripto
 
 const file_icebath_plugins_worktrees_v1_worktrees_proto_rawDesc = "" +
 	"\n" +
-	",icebath/plugins/worktrees/v1/worktrees.proto\x12\x1cicebath.plugins.worktrees.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"F\n" +
+	",icebath/plugins/worktrees/v1/worktrees.proto\x12\x1cicebath.plugins.worktrees.v1\x1a\x1fgoogle/protobuf/timestamp.proto\x1a icebath/options/v1/options.proto\"F\n" +
 	"\x04Tree\x12\x12\n" +
 	"\x04path\x18\x01 \x01(\tR\x04path\x12\x16\n" +
 	"\x06branch\x18\x02 \x01(\tR\x06branch\x12\x12\n" +
@@ -1923,7 +2671,7 @@ const file_icebath_plugins_worktrees_v1_worktrees_proto_rawDesc = "" +
 	"\n" +
 	"planned_at\x18\f \x01(\x01R\tplannedAtB\n" +
 	"\n" +
-	"\b_size_mb\"\x80\x02\n" +
+	"\b_size_mb\"\x9f\x02\n" +
 	"\fPruneRequest\x12\x1c\n" +
 	"\tdirectory\x18\x01 \x01(\tR\tdirectory\x12\x17\n" +
 	"\adry_run\x18\x02 \x01(\bR\x06dryRun\x12\"\n" +
@@ -1934,18 +2682,22 @@ const file_icebath_plugins_worktrees_v1_worktrees_proto_rawDesc = "" +
 	"\rbranches_only\x18\x05 \x01(\bR\fbranchesOnly\x12\x14\n" +
 	"\x05sweep\x18\x06 \x01(\bR\x05sweep\x12\x12\n" +
 	"\x04keep\x18\a \x01(\tR\x04keep\x12\x18\n" +
-	"\aprofile\x18\b \x01(\tR\aprofileB\r\n" +
+	"\aprofile\x18\b \x01(\tR\aprofile\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\t \x01(\tR\trequestIdB\r\n" +
 	"\v_older_than\"\xc3\x01\n" +
 	"\rPruneResponse\x12\x12\n" +
 	"\x04repo\x18\x01 \x01(\tR\x04repo\x12<\n" +
 	"\x05sweep\x18\x02 \x03(\v2&.icebath.plugins.worktrees.v1.DecisionR\x05sweep\x12\x18\n" +
 	"\aactions\x18\x03 \x03(\tR\aactions\x12F\n" +
-	"\tpreserved\x18\x04 \x03(\v2(.icebath.plugins.worktrees.v1.TreeRecordR\tpreserved\"p\n" +
+	"\tpreserved\x18\x04 \x03(\v2(.icebath.plugins.worktrees.v1.TreeRecordR\tpreserved\"\x8f\x01\n" +
 	"\x0eRestoreRequest\x12\x1c\n" +
 	"\tdirectory\x18\x01 \x01(\tR\tdirectory\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x12\n" +
 	"\x04path\x18\x03 \x01(\tR\x04path\x12\x18\n" +
-	"\aprofile\x18\x04 \x01(\tR\aprofile\"\xd6\x01\n" +
+	"\aprofile\x18\x04 \x01(\tR\aprofile\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x05 \x01(\tR\trequestId\"\xd6\x01\n" +
 	"\x0fRestoreResponse\x12\x12\n" +
 	"\x04path\x18\x01 \x01(\tR\x04path\x12\x16\n" +
 	"\x06branch\x18\x02 \x01(\tR\x06branch\x12\x1a\n" +
@@ -1953,56 +2705,117 @@ const file_icebath_plugins_worktrees_v1_worktrees_proto_rawDesc = "" +
 	"\x04head\x18\x04 \x01(\tR\x04head\x12\x10\n" +
 	"\x03ref\x18\x05 \x01(\tR\x03ref\x12?\n" +
 	"\askipped\x18\x06 \x03(\v2%.icebath.plugins.worktrees.v1.SkippedR\askipped\x12\x14\n" +
-	"\x05error\x18\a \x01(\tR\x05error\"\x85\x01\n" +
+	"\x05error\x18\a \x01(\tR\x05error\"\x81\x01\n" +
+	"\aSettled\x12\x18\n" +
+	"\aoutcome\x18\x01 \x01(\tR\aoutcome\x12\x16\n" +
+	"\x06reason\x18\x02 \x01(\tR\x06reason\x12\x18\n" +
+	"\aarchive\x18\x03 \x01(\tR\aarchive\x12*\n" +
+	"\x02at\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\x02at\"\x92\x02\n" +
+	"\tOwnedTree\x126\n" +
+	"\x04tree\x18\x01 \x01(\v2\".icebath.plugins.worktrees.v1.TreeR\x04tree\x12\x18\n" +
+	"\astarted\x18\x02 \x01(\bR\astarted\x12\x12\n" +
+	"\x04base\x18\x03 \x01(\tR\x04base\x12.\n" +
+	"\x04made\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\x04made\x12\x18\n" +
+	"\apresent\x18\x05 \x01(\bR\apresent\x12\x14\n" +
+	"\x05state\x18\x06 \x01(\tR\x05state\x12?\n" +
+	"\asettled\x18\a \x01(\v2%.icebath.plugins.worktrees.v1.SettledR\asettled\"\xb3\x01\n" +
 	"\rCreateRequest\x12\x1c\n" +
 	"\tdirectory\x18\x01 \x01(\tR\tdirectory\x12\x12\n" +
-	"\x04name\x18\x02 \x01(\tR\x04name\x12\x10\n" +
-	"\x03pid\x18\x03 \x01(\x03R\x03pid\x12\x16\n" +
-	"\x06launch\x18\x04 \x01(\bR\x06launch\x12\x18\n" +
-	"\aprofile\x18\x05 \x01(\tR\aprofile\"r\n" +
+	"\x04name\x18\x02 \x01(\tR\x04name\x12\x18\n" +
+	"\aprofile\x18\x05 \x01(\tR\aprofile\x12\x1d\n" +
+	"\n" +
+	"session_id\x18\x06 \x01(\tR\tsessionId\x12\x18\n" +
+	"\astarted\x18\a \x01(\bR\astarted\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\b \x01(\tR\trequestId\"r\n" +
 	"\x0eCreateResponse\x12\x12\n" +
 	"\x04repo\x18\x01 \x01(\tR\x04repo\x126\n" +
 	"\x04tree\x18\x02 \x01(\v2\".icebath.plugins.worktrees.v1.TreeR\x04tree\x12\x14\n" +
-	"\x05lines\x18\x03 \x03(\tR\x05lines\"\x7f\n" +
+	"\x05lines\x18\x03 \x03(\tR\x05lines\"y\n" +
+	"\vOpenRequest\x12\x1d\n" +
+	"\n" +
+	"session_id\x18\x01 \x01(\tR\tsessionId\x12\x12\n" +
+	"\x04name\x18\x02 \x01(\tR\x04name\x12\x18\n" +
+	"\aprofile\x18\x03 \x01(\tR\aprofile\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x04 \x01(\tR\trequestId\"\\\n" +
+	"\fOpenResponse\x126\n" +
+	"\x04tree\x18\x01 \x01(\v2\".icebath.plugins.worktrees.v1.TreeR\x04tree\x12\x14\n" +
+	"\x05lines\x18\x02 \x03(\tR\x05lines\"\x9e\x01\n" +
 	"\fEnterRequest\x12\x1d\n" +
 	"\n" +
 	"session_id\x18\x01 \x01(\tR\tsessionId\x126\n" +
 	"\x04tree\x18\x02 \x01(\v2\".icebath.plugins.worktrees.v1.TreeR\x04tree\x12\x18\n" +
-	"\aprofile\x18\x03 \x01(\tR\aprofile\"%\n" +
+	"\aprofile\x18\x03 \x01(\tR\aprofile\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x04 \x01(\tR\trequestId\"%\n" +
 	"\rEnterResponse\x12\x14\n" +
-	"\x05lines\x18\x01 \x03(\tR\x05lines\"X\n" +
+	"\x05lines\x18\x01 \x03(\tR\x05lines\"\x7f\n" +
 	"\fStateRequest\x126\n" +
-	"\x04tree\x18\x01 \x01(\v2\".icebath.plugins.worktrees.v1.TreeR\x04tree\x12\x10\n" +
-	"\x03pid\x18\x02 \x01(\x03R\x03pid\"<\n" +
+	"\x04tree\x18\x01 \x01(\v2\".icebath.plugins.worktrees.v1.TreeR\x04tree\x12\x1d\n" +
+	"\n" +
+	"session_id\x18\x03 \x01(\tR\tsessionId\x12\x18\n" +
+	"\aprofile\x18\x04 \x01(\tR\aprofile\"<\n" +
 	"\rStateResponse\x12\x14\n" +
 	"\x05state\x18\x01 \x01(\tR\x05state\x12\x15\n" +
-	"\x06in_use\x18\x02 \x01(\bR\x05inUse\"\xa3\x01\n" +
+	"\x06in_use\x18\x02 \x01(\bR\x05inUse\"G\n" +
+	"\fOwnedRequest\x12\x1d\n" +
+	"\n" +
+	"session_id\x18\x01 \x01(\tR\tsessionId\x12\x18\n" +
+	"\aprofile\x18\x02 \x01(\tR\aprofile\"N\n" +
+	"\rOwnedResponse\x12=\n" +
+	"\x05trees\x18\x01 \x03(\v2'.icebath.plugins.worktrees.v1.OwnedTreeR\x05trees\"\xb7\x01\n" +
 	"\rSettleRequest\x126\n" +
 	"\x04tree\x18\x01 \x01(\v2\".icebath.plugins.worktrees.v1.TreeR\x04tree\x12\x16\n" +
-	"\x06choice\x18\x02 \x01(\tR\x06choice\x12\x16\n" +
-	"\x06launch\x18\x03 \x01(\bR\x06launch\x12\x10\n" +
-	"\x03pid\x18\x04 \x01(\x03R\x03pid\x12\x18\n" +
-	"\aprofile\x18\x05 \x01(\tR\aprofile\":\n" +
+	"\x06choice\x18\x02 \x01(\tR\x06choice\x12\x18\n" +
+	"\aprofile\x18\x05 \x01(\tR\aprofile\x12\x1d\n" +
+	"\n" +
+	"session_id\x18\x06 \x01(\tR\tsessionId\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\a \x01(\tR\trequestId\"{\n" +
 	"\x0eSettleResponse\x12\x14\n" +
 	"\x05lines\x18\x01 \x03(\tR\x05lines\x12\x12\n" +
-	"\x04gone\x18\x02 \x01(\bR\x04gone\"J\n" +
+	"\x04gone\x18\x02 \x01(\bR\x04gone\x12?\n" +
+	"\asettled\x18\x03 \x01(\v2%.icebath.plugins.worktrees.v1.SettledR\asettled\"\x8f\x02\n" +
+	"\rFinishRequest\x12\x1d\n" +
+	"\n" +
+	"session_id\x18\x01 \x01(\tR\tsessionId\x12\x18\n" +
+	"\aprofile\x18\x02 \x01(\tR\aprofile\x12R\n" +
+	"\achoices\x18\x03 \x03(\v28.icebath.plugins.worktrees.v1.FinishRequest.ChoicesEntryR\achoices\x12\x16\n" +
+	"\x06choice\x18\x04 \x01(\tR\x06choice\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x05 \x01(\tR\trequestId\x1a:\n" +
+	"\fChoicesEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"a\n" +
+	"\bFinished\x12;\n" +
+	"\x04tree\x18\x01 \x01(\v2'.icebath.plugins.worktrees.v1.OwnedTreeR\x04tree\x12\x18\n" +
+	"\apending\x18\x02 \x01(\bR\apending\"d\n" +
+	"\x0eFinishResponse\x12<\n" +
+	"\x05trees\x18\x01 \x03(\v2&.icebath.plugins.worktrees.v1.FinishedR\x05trees\x12\x14\n" +
+	"\x05lines\x18\x02 \x03(\tR\x05lines\"i\n" +
 	"\x0fRecreateRequest\x12\x1d\n" +
 	"\n" +
 	"session_id\x18\x01 \x01(\tR\tsessionId\x12\x18\n" +
-	"\aprofile\x18\x02 \x01(\tR\aprofile\"&\n" +
+	"\aprofile\x18\x02 \x01(\tR\aprofile\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x03 \x01(\tR\trequestId\"&\n" +
 	"\x10RecreateResponse\x12\x12\n" +
-	"\x04path\x18\x01 \x01(\tR\x04path2\xfa\a\n" +
-	"\x0fWorktreeService\x12c\n" +
-	"\x06Status\x12+.icebath.plugins.worktrees.v1.StatusRequest\x1a,.icebath.plugins.worktrees.v1.StatusResponse\x12]\n" +
-	"\x04List\x12).icebath.plugins.worktrees.v1.ListRequest\x1a*.icebath.plugins.worktrees.v1.ListResponse\x12`\n" +
-	"\x05Audit\x12*.icebath.plugins.worktrees.v1.AuditRequest\x1a+.icebath.plugins.worktrees.v1.AuditResponse\x12`\n" +
-	"\x05Prune\x12*.icebath.plugins.worktrees.v1.PruneRequest\x1a+.icebath.plugins.worktrees.v1.PruneResponse\x12f\n" +
-	"\aRestore\x12,.icebath.plugins.worktrees.v1.RestoreRequest\x1a-.icebath.plugins.worktrees.v1.RestoreResponse\x12c\n" +
-	"\x06Create\x12+.icebath.plugins.worktrees.v1.CreateRequest\x1a,.icebath.plugins.worktrees.v1.CreateResponse\x12`\n" +
-	"\x05Enter\x12*.icebath.plugins.worktrees.v1.EnterRequest\x1a+.icebath.plugins.worktrees.v1.EnterResponse\x12`\n" +
-	"\x05State\x12*.icebath.plugins.worktrees.v1.StateRequest\x1a+.icebath.plugins.worktrees.v1.StateResponse\x12c\n" +
-	"\x06Settle\x12+.icebath.plugins.worktrees.v1.SettleRequest\x1a,.icebath.plugins.worktrees.v1.SettleResponse\x12i\n" +
-	"\bRecreate\x12-.icebath.plugins.worktrees.v1.RecreateRequest\x1a..icebath.plugins.worktrees.v1.RecreateResponseB\x97\x02\n" +
+	"\x04path\x18\x01 \x01(\tR\x04path2\x95\v\n" +
+	"\x0fWorktreeService\x12l\n" +
+	"\x06Status\x12+.icebath.plugins.worktrees.v1.StatusRequest\x1a,.icebath.plugins.worktrees.v1.StatusResponse\"\a\xa0\xbb\x18\x02\x90\x02\x01\x12f\n" +
+	"\x04List\x12).icebath.plugins.worktrees.v1.ListRequest\x1a*.icebath.plugins.worktrees.v1.ListResponse\"\a\xa0\xbb\x18\x02\x90\x02\x01\x12i\n" +
+	"\x05Audit\x12*.icebath.plugins.worktrees.v1.AuditRequest\x1a+.icebath.plugins.worktrees.v1.AuditResponse\"\a\xa0\xbb\x18\x02\x90\x02\x01\x12i\n" +
+	"\x05Prune\x12*.icebath.plugins.worktrees.v1.PruneRequest\x1a+.icebath.plugins.worktrees.v1.PruneResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12o\n" +
+	"\aRestore\x12,.icebath.plugins.worktrees.v1.RestoreRequest\x1a-.icebath.plugins.worktrees.v1.RestoreResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12l\n" +
+	"\x06Create\x12+.icebath.plugins.worktrees.v1.CreateRequest\x1a,.icebath.plugins.worktrees.v1.CreateResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12f\n" +
+	"\x04Open\x12).icebath.plugins.worktrees.v1.OpenRequest\x1a*.icebath.plugins.worktrees.v1.OpenResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12i\n" +
+	"\x05Enter\x12*.icebath.plugins.worktrees.v1.EnterRequest\x1a+.icebath.plugins.worktrees.v1.EnterResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12i\n" +
+	"\x05State\x12*.icebath.plugins.worktrees.v1.StateRequest\x1a+.icebath.plugins.worktrees.v1.StateResponse\"\a\xa0\xbb\x18\x02\x90\x02\x01\x12i\n" +
+	"\x05Owned\x12*.icebath.plugins.worktrees.v1.OwnedRequest\x1a+.icebath.plugins.worktrees.v1.OwnedResponse\"\a\xa0\xbb\x18\x02\x90\x02\x01\x12l\n" +
+	"\x06Settle\x12+.icebath.plugins.worktrees.v1.SettleRequest\x1a,.icebath.plugins.worktrees.v1.SettleResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12l\n" +
+	"\x06Finish\x12+.icebath.plugins.worktrees.v1.FinishRequest\x1a,.icebath.plugins.worktrees.v1.FinishResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12r\n" +
+	"\bRecreate\x12-.icebath.plugins.worktrees.v1.RecreateRequest\x1a..icebath.plugins.worktrees.v1.RecreateResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02B\x97\x02\n" +
 	" com.icebath.plugins.worktrees.v1B\x0eWorktreesProtoP\x01ZPgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/worktrees/v1;worktreesv1\xa2\x02\x03IPW\xaa\x02\x1cIcebath.Plugins.Worktrees.V1\xca\x02\x1cIcebath\\Plugins\\Worktrees\\V1\xe2\x02(Icebath\\Plugins\\Worktrees\\V1\\GPBMetadata\xea\x02\x1fIcebath::Plugins::Worktrees::V1b\x06proto3"
 
 var (
@@ -2017,7 +2830,7 @@ func file_icebath_plugins_worktrees_v1_worktrees_proto_rawDescGZIP() []byte {
 	return file_icebath_plugins_worktrees_v1_worktrees_proto_rawDescData
 }
 
-var file_icebath_plugins_worktrees_v1_worktrees_proto_msgTypes = make([]protoimpl.MessageInfo, 27)
+var file_icebath_plugins_worktrees_v1_worktrees_proto_msgTypes = make([]protoimpl.MessageInfo, 37)
 var file_icebath_plugins_worktrees_v1_worktrees_proto_goTypes = []any{
 	(*Tree)(nil),                  // 0: icebath.plugins.worktrees.v1.Tree
 	(*StatusRequest)(nil),         // 1: icebath.plugins.worktrees.v1.StatusRequest
@@ -2036,20 +2849,30 @@ var file_icebath_plugins_worktrees_v1_worktrees_proto_goTypes = []any{
 	(*PruneResponse)(nil),         // 14: icebath.plugins.worktrees.v1.PruneResponse
 	(*RestoreRequest)(nil),        // 15: icebath.plugins.worktrees.v1.RestoreRequest
 	(*RestoreResponse)(nil),       // 16: icebath.plugins.worktrees.v1.RestoreResponse
-	(*CreateRequest)(nil),         // 17: icebath.plugins.worktrees.v1.CreateRequest
-	(*CreateResponse)(nil),        // 18: icebath.plugins.worktrees.v1.CreateResponse
-	(*EnterRequest)(nil),          // 19: icebath.plugins.worktrees.v1.EnterRequest
-	(*EnterResponse)(nil),         // 20: icebath.plugins.worktrees.v1.EnterResponse
-	(*StateRequest)(nil),          // 21: icebath.plugins.worktrees.v1.StateRequest
-	(*StateResponse)(nil),         // 22: icebath.plugins.worktrees.v1.StateResponse
-	(*SettleRequest)(nil),         // 23: icebath.plugins.worktrees.v1.SettleRequest
-	(*SettleResponse)(nil),        // 24: icebath.plugins.worktrees.v1.SettleResponse
-	(*RecreateRequest)(nil),       // 25: icebath.plugins.worktrees.v1.RecreateRequest
-	(*RecreateResponse)(nil),      // 26: icebath.plugins.worktrees.v1.RecreateResponse
-	(*timestamppb.Timestamp)(nil), // 27: google.protobuf.Timestamp
+	(*Settled)(nil),               // 17: icebath.plugins.worktrees.v1.Settled
+	(*OwnedTree)(nil),             // 18: icebath.plugins.worktrees.v1.OwnedTree
+	(*CreateRequest)(nil),         // 19: icebath.plugins.worktrees.v1.CreateRequest
+	(*CreateResponse)(nil),        // 20: icebath.plugins.worktrees.v1.CreateResponse
+	(*OpenRequest)(nil),           // 21: icebath.plugins.worktrees.v1.OpenRequest
+	(*OpenResponse)(nil),          // 22: icebath.plugins.worktrees.v1.OpenResponse
+	(*EnterRequest)(nil),          // 23: icebath.plugins.worktrees.v1.EnterRequest
+	(*EnterResponse)(nil),         // 24: icebath.plugins.worktrees.v1.EnterResponse
+	(*StateRequest)(nil),          // 25: icebath.plugins.worktrees.v1.StateRequest
+	(*StateResponse)(nil),         // 26: icebath.plugins.worktrees.v1.StateResponse
+	(*OwnedRequest)(nil),          // 27: icebath.plugins.worktrees.v1.OwnedRequest
+	(*OwnedResponse)(nil),         // 28: icebath.plugins.worktrees.v1.OwnedResponse
+	(*SettleRequest)(nil),         // 29: icebath.plugins.worktrees.v1.SettleRequest
+	(*SettleResponse)(nil),        // 30: icebath.plugins.worktrees.v1.SettleResponse
+	(*FinishRequest)(nil),         // 31: icebath.plugins.worktrees.v1.FinishRequest
+	(*Finished)(nil),              // 32: icebath.plugins.worktrees.v1.Finished
+	(*FinishResponse)(nil),        // 33: icebath.plugins.worktrees.v1.FinishResponse
+	(*RecreateRequest)(nil),       // 34: icebath.plugins.worktrees.v1.RecreateRequest
+	(*RecreateResponse)(nil),      // 35: icebath.plugins.worktrees.v1.RecreateResponse
+	nil,                           // 36: icebath.plugins.worktrees.v1.FinishRequest.ChoicesEntry
+	(*timestamppb.Timestamp)(nil), // 37: google.protobuf.Timestamp
 }
 var file_icebath_plugins_worktrees_v1_worktrees_proto_depIdxs = []int32{
-	27, // 0: icebath.plugins.worktrees.v1.Archive.created:type_name -> google.protobuf.Timestamp
+	37, // 0: icebath.plugins.worktrees.v1.Archive.created:type_name -> google.protobuf.Timestamp
 	8,  // 1: icebath.plugins.worktrees.v1.Archive.skipped:type_name -> icebath.plugins.worktrees.v1.Skipped
 	5,  // 2: icebath.plugins.worktrees.v1.AuditResponse.trees:type_name -> icebath.plugins.worktrees.v1.TreeRecord
 	6,  // 3: icebath.plugins.worktrees.v1.AuditResponse.external:type_name -> icebath.plugins.worktrees.v1.ExternalTree
@@ -2058,35 +2881,51 @@ var file_icebath_plugins_worktrees_v1_worktrees_proto_depIdxs = []int32{
 	12, // 6: icebath.plugins.worktrees.v1.PruneResponse.sweep:type_name -> icebath.plugins.worktrees.v1.Decision
 	5,  // 7: icebath.plugins.worktrees.v1.PruneResponse.preserved:type_name -> icebath.plugins.worktrees.v1.TreeRecord
 	8,  // 8: icebath.plugins.worktrees.v1.RestoreResponse.skipped:type_name -> icebath.plugins.worktrees.v1.Skipped
-	0,  // 9: icebath.plugins.worktrees.v1.CreateResponse.tree:type_name -> icebath.plugins.worktrees.v1.Tree
-	0,  // 10: icebath.plugins.worktrees.v1.EnterRequest.tree:type_name -> icebath.plugins.worktrees.v1.Tree
-	0,  // 11: icebath.plugins.worktrees.v1.StateRequest.tree:type_name -> icebath.plugins.worktrees.v1.Tree
-	0,  // 12: icebath.plugins.worktrees.v1.SettleRequest.tree:type_name -> icebath.plugins.worktrees.v1.Tree
-	1,  // 13: icebath.plugins.worktrees.v1.WorktreeService.Status:input_type -> icebath.plugins.worktrees.v1.StatusRequest
-	3,  // 14: icebath.plugins.worktrees.v1.WorktreeService.List:input_type -> icebath.plugins.worktrees.v1.ListRequest
-	10, // 15: icebath.plugins.worktrees.v1.WorktreeService.Audit:input_type -> icebath.plugins.worktrees.v1.AuditRequest
-	13, // 16: icebath.plugins.worktrees.v1.WorktreeService.Prune:input_type -> icebath.plugins.worktrees.v1.PruneRequest
-	15, // 17: icebath.plugins.worktrees.v1.WorktreeService.Restore:input_type -> icebath.plugins.worktrees.v1.RestoreRequest
-	17, // 18: icebath.plugins.worktrees.v1.WorktreeService.Create:input_type -> icebath.plugins.worktrees.v1.CreateRequest
-	19, // 19: icebath.plugins.worktrees.v1.WorktreeService.Enter:input_type -> icebath.plugins.worktrees.v1.EnterRequest
-	21, // 20: icebath.plugins.worktrees.v1.WorktreeService.State:input_type -> icebath.plugins.worktrees.v1.StateRequest
-	23, // 21: icebath.plugins.worktrees.v1.WorktreeService.Settle:input_type -> icebath.plugins.worktrees.v1.SettleRequest
-	25, // 22: icebath.plugins.worktrees.v1.WorktreeService.Recreate:input_type -> icebath.plugins.worktrees.v1.RecreateRequest
-	2,  // 23: icebath.plugins.worktrees.v1.WorktreeService.Status:output_type -> icebath.plugins.worktrees.v1.StatusResponse
-	4,  // 24: icebath.plugins.worktrees.v1.WorktreeService.List:output_type -> icebath.plugins.worktrees.v1.ListResponse
-	11, // 25: icebath.plugins.worktrees.v1.WorktreeService.Audit:output_type -> icebath.plugins.worktrees.v1.AuditResponse
-	14, // 26: icebath.plugins.worktrees.v1.WorktreeService.Prune:output_type -> icebath.plugins.worktrees.v1.PruneResponse
-	16, // 27: icebath.plugins.worktrees.v1.WorktreeService.Restore:output_type -> icebath.plugins.worktrees.v1.RestoreResponse
-	18, // 28: icebath.plugins.worktrees.v1.WorktreeService.Create:output_type -> icebath.plugins.worktrees.v1.CreateResponse
-	20, // 29: icebath.plugins.worktrees.v1.WorktreeService.Enter:output_type -> icebath.plugins.worktrees.v1.EnterResponse
-	22, // 30: icebath.plugins.worktrees.v1.WorktreeService.State:output_type -> icebath.plugins.worktrees.v1.StateResponse
-	24, // 31: icebath.plugins.worktrees.v1.WorktreeService.Settle:output_type -> icebath.plugins.worktrees.v1.SettleResponse
-	26, // 32: icebath.plugins.worktrees.v1.WorktreeService.Recreate:output_type -> icebath.plugins.worktrees.v1.RecreateResponse
-	23, // [23:33] is the sub-list for method output_type
-	13, // [13:23] is the sub-list for method input_type
-	13, // [13:13] is the sub-list for extension type_name
-	13, // [13:13] is the sub-list for extension extendee
-	0,  // [0:13] is the sub-list for field type_name
+	37, // 9: icebath.plugins.worktrees.v1.Settled.at:type_name -> google.protobuf.Timestamp
+	0,  // 10: icebath.plugins.worktrees.v1.OwnedTree.tree:type_name -> icebath.plugins.worktrees.v1.Tree
+	37, // 11: icebath.plugins.worktrees.v1.OwnedTree.made:type_name -> google.protobuf.Timestamp
+	17, // 12: icebath.plugins.worktrees.v1.OwnedTree.settled:type_name -> icebath.plugins.worktrees.v1.Settled
+	0,  // 13: icebath.plugins.worktrees.v1.CreateResponse.tree:type_name -> icebath.plugins.worktrees.v1.Tree
+	0,  // 14: icebath.plugins.worktrees.v1.OpenResponse.tree:type_name -> icebath.plugins.worktrees.v1.Tree
+	0,  // 15: icebath.plugins.worktrees.v1.EnterRequest.tree:type_name -> icebath.plugins.worktrees.v1.Tree
+	0,  // 16: icebath.plugins.worktrees.v1.StateRequest.tree:type_name -> icebath.plugins.worktrees.v1.Tree
+	18, // 17: icebath.plugins.worktrees.v1.OwnedResponse.trees:type_name -> icebath.plugins.worktrees.v1.OwnedTree
+	0,  // 18: icebath.plugins.worktrees.v1.SettleRequest.tree:type_name -> icebath.plugins.worktrees.v1.Tree
+	17, // 19: icebath.plugins.worktrees.v1.SettleResponse.settled:type_name -> icebath.plugins.worktrees.v1.Settled
+	36, // 20: icebath.plugins.worktrees.v1.FinishRequest.choices:type_name -> icebath.plugins.worktrees.v1.FinishRequest.ChoicesEntry
+	18, // 21: icebath.plugins.worktrees.v1.Finished.tree:type_name -> icebath.plugins.worktrees.v1.OwnedTree
+	32, // 22: icebath.plugins.worktrees.v1.FinishResponse.trees:type_name -> icebath.plugins.worktrees.v1.Finished
+	1,  // 23: icebath.plugins.worktrees.v1.WorktreeService.Status:input_type -> icebath.plugins.worktrees.v1.StatusRequest
+	3,  // 24: icebath.plugins.worktrees.v1.WorktreeService.List:input_type -> icebath.plugins.worktrees.v1.ListRequest
+	10, // 25: icebath.plugins.worktrees.v1.WorktreeService.Audit:input_type -> icebath.plugins.worktrees.v1.AuditRequest
+	13, // 26: icebath.plugins.worktrees.v1.WorktreeService.Prune:input_type -> icebath.plugins.worktrees.v1.PruneRequest
+	15, // 27: icebath.plugins.worktrees.v1.WorktreeService.Restore:input_type -> icebath.plugins.worktrees.v1.RestoreRequest
+	19, // 28: icebath.plugins.worktrees.v1.WorktreeService.Create:input_type -> icebath.plugins.worktrees.v1.CreateRequest
+	21, // 29: icebath.plugins.worktrees.v1.WorktreeService.Open:input_type -> icebath.plugins.worktrees.v1.OpenRequest
+	23, // 30: icebath.plugins.worktrees.v1.WorktreeService.Enter:input_type -> icebath.plugins.worktrees.v1.EnterRequest
+	25, // 31: icebath.plugins.worktrees.v1.WorktreeService.State:input_type -> icebath.plugins.worktrees.v1.StateRequest
+	27, // 32: icebath.plugins.worktrees.v1.WorktreeService.Owned:input_type -> icebath.plugins.worktrees.v1.OwnedRequest
+	29, // 33: icebath.plugins.worktrees.v1.WorktreeService.Settle:input_type -> icebath.plugins.worktrees.v1.SettleRequest
+	31, // 34: icebath.plugins.worktrees.v1.WorktreeService.Finish:input_type -> icebath.plugins.worktrees.v1.FinishRequest
+	34, // 35: icebath.plugins.worktrees.v1.WorktreeService.Recreate:input_type -> icebath.plugins.worktrees.v1.RecreateRequest
+	2,  // 36: icebath.plugins.worktrees.v1.WorktreeService.Status:output_type -> icebath.plugins.worktrees.v1.StatusResponse
+	4,  // 37: icebath.plugins.worktrees.v1.WorktreeService.List:output_type -> icebath.plugins.worktrees.v1.ListResponse
+	11, // 38: icebath.plugins.worktrees.v1.WorktreeService.Audit:output_type -> icebath.plugins.worktrees.v1.AuditResponse
+	14, // 39: icebath.plugins.worktrees.v1.WorktreeService.Prune:output_type -> icebath.plugins.worktrees.v1.PruneResponse
+	16, // 40: icebath.plugins.worktrees.v1.WorktreeService.Restore:output_type -> icebath.plugins.worktrees.v1.RestoreResponse
+	20, // 41: icebath.plugins.worktrees.v1.WorktreeService.Create:output_type -> icebath.plugins.worktrees.v1.CreateResponse
+	22, // 42: icebath.plugins.worktrees.v1.WorktreeService.Open:output_type -> icebath.plugins.worktrees.v1.OpenResponse
+	24, // 43: icebath.plugins.worktrees.v1.WorktreeService.Enter:output_type -> icebath.plugins.worktrees.v1.EnterResponse
+	26, // 44: icebath.plugins.worktrees.v1.WorktreeService.State:output_type -> icebath.plugins.worktrees.v1.StateResponse
+	28, // 45: icebath.plugins.worktrees.v1.WorktreeService.Owned:output_type -> icebath.plugins.worktrees.v1.OwnedResponse
+	30, // 46: icebath.plugins.worktrees.v1.WorktreeService.Settle:output_type -> icebath.plugins.worktrees.v1.SettleResponse
+	33, // 47: icebath.plugins.worktrees.v1.WorktreeService.Finish:output_type -> icebath.plugins.worktrees.v1.FinishResponse
+	35, // 48: icebath.plugins.worktrees.v1.WorktreeService.Recreate:output_type -> icebath.plugins.worktrees.v1.RecreateResponse
+	36, // [36:49] is the sub-list for method output_type
+	23, // [23:36] is the sub-list for method input_type
+	23, // [23:23] is the sub-list for extension type_name
+	23, // [23:23] is the sub-list for extension extendee
+	0,  // [0:23] is the sub-list for field type_name
 }
 
 func init() { file_icebath_plugins_worktrees_v1_worktrees_proto_init() }
@@ -2104,7 +2943,7 @@ func file_icebath_plugins_worktrees_v1_worktrees_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_icebath_plugins_worktrees_v1_worktrees_proto_rawDesc), len(file_icebath_plugins_worktrees_v1_worktrees_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   27,
+			NumMessages:   37,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

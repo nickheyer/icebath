@@ -42,7 +42,8 @@ func (c checks) record(_ context.Context, cfg *config.Config) ([]doctor.Finding,
 	}
 	if mend, ok := c.cleanup.Mended(cfg.Profile()); ok {
 		finding := doctor.Finding{Status: doctor.Warn, Text: "Disk cleanup tracking file was corrupt and reset", Detail: cleanup.Path(cfg),
-			Fix: "Re-track desired paths with /disk-cleanup track. Previously tracked paths are no longer managed.", Key: "fresh"}
+			Fix: "Track the paths you want cleaned again with /disk-cleanup track. Paths tracked before the reset are no longer managed.",
+			Key: "fresh"}
 		if mend.Copy {
 			finding.Text, finding.Key = "Disk cleanup tracking file was corrupt and restored from backup", "copy"
 			finding.Fix = "The backup reflects the previous state. Files created after that change are no longer tracked."
@@ -55,12 +56,13 @@ func (c checks) record(_ context.Context, cfg *config.Config) ([]doctor.Finding,
 	return out, nil
 }
 
-// last reports any deletion errors from the most recent cleanup run.
+// last reports any deletion errors from the last cleanup run.
 func (c checks) last(_ context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	record, err := c.cleanup.Load(cfg)
 	if err != nil || record.Last == nil || len(record.Last.Errors) == 0 {
 		return nil, err
 	}
 	return []doctor.Finding{{Status: doctor.Warn, Text: "Last disk cleanup failed to delete " + strs.Count(len(record.Last.Errors), "path"),
-		Detail: strings.Join(record.Last.Errors, "; "), Fix: "Check path permissions and see cleanup.log for details.", Key: "errors"}}, nil
+		Detail: strings.Join(record.Last.Errors, "\n"), Fix: "Check the permissions on those paths. " + cleanup.LogPath(cfg) + " has the details.",
+		Key: "errors"}}, nil
 }

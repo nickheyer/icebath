@@ -6,6 +6,7 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/spotify/account"
+	spotifyconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/spotify/config"
 	"github.com/nickheyer/icebath/v2/internal/security"
 )
 
@@ -47,7 +48,7 @@ func readable(_ context.Context, cfg *config.Config) ([]security.Finding, error)
 	return []security.Finding{{Severity: security.High, Title: "Others can " + reach.Said() + " the profile's Spotify sign-in",
 		About: reach.Subject() + " can " + reach.Said() + " " + open[0] + ", exposing tokens that control playback, playlists, and library " +
 			"from any computer until revoked.",
-		Fix:     "Make the profile's Spotify folder private, or sign out in /spotify and revoke the access at spotify.com/account/apps.",
+		Fix:     "Make the profile's Spotify folder private, or sign out with /spotify signout and revoke the access at spotify.com/account/apps.",
 		Repairs: "Makes the profile's Spotify folder and credentials private.",
 		Repair: func(context.Context) (string, error) {
 			for _, path := range open {
@@ -71,5 +72,5 @@ func (c checks) scopes(_ context.Context, cfg *config.Config) ([]security.Findin
 	}
 	return []security.Finding{{Severity: security.Low, Title: "Spotify sign-in has extra permissions",
 		About: "Includes " + strings.Join(beyond, ", ") + ", which icebath's tools do not use.",
-		Fix:   "Remove those scopes from Permissions in /spotify, then sign in again."}}, nil
+		Fix:   "Remove those scopes from " + spotifyconfig.Scopes + ", then sign in again with /spotify signin."}}, nil
 }

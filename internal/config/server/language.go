@@ -60,6 +60,9 @@ func said(l *lang.Language, setting *configv1.Setting, id string) {
 		for _, field := range entry.Fields {
 			said(l, field, id+"/"+field.Key)
 		}
+		for _, group := range entry.Groups {
+			group.Title = l.Copy(name+"/"+group.Value+":title", group.Title)
+		}
 	}
 }
 

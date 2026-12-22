@@ -15,31 +15,34 @@ import (
 )
 
 const (
-	distribution = "icebath-cli"
-	fileName     = "icebath_cli"
-	summary      = "A tiling agentic harness and netrunner toolkit"
+	distribution = "icebath-server"
+	fileName     = "icebath_server"
+	summary      = "A headless agentic harness and netrunner toolkit"
 )
 
 const description = "# icebath\n\n" +
-	"A tiling agentic harness and netrunner toolkit for a deep dive beyond the blackwall.\n\n" +
-	"icebath runs coding and research agents in tiled terminal windows, exposes them to chat apps and external clients, and stores " +
-	"their sessions, schedules, and memory locally.\n\n" +
-	"```sh\npipx install icebath-cli\nicebath\n```\n\n" +
-	"`uv tool install icebath-cli` and `pip install icebath-cli` also install it. Each wheel bundles the native binary directly, with no " +
-	"Python wrapper at runtime. When no prebuilt wheel matches your platform, pip compiles from source using Go.\n\n" +
-	"See https://icebath.app for other installation methods.\n"
+	"A headless agentic harness and netrunner toolkit for a deep dive beyond the blackwall.\n\n" +
+	"icebath is a server that runs coding and research agents, connects them to chat apps, serves them to client programs over " +
+	"typed Connect RPCs, and stores their sessions, schedules, and memory locally.\n\n" +
+	"```sh\npipx install icebath-server\nicebath\n```\n\n" +
+	"`icebath` takes no arguments and starts the icebath server, which listens on 127.0.0.1:7433 unless its `server.address` " +
+	"setting says otherwise. Connect your icebath client to it. To keep it running in the background, send `/service install " +
+	"--start` from a client on the same computer.\n\n" +
+	"`uv tool install icebath-server` and `pip install icebath-server` also install it. Each wheel bundles the native binary " +
+	"directly, with no Python wrapper at runtime. When no prebuilt wheel matches your platform, pip compiles from source using Go.\n\n" +
+	"See https://icebath.app for other installation methods, and https://github.com/nickheyer/icebath for how a client connects.\n"
 
 var classifiers = []string{
-	"Environment :: Console",
+	"Environment :: No Input/Output (Daemon)",
 	"Intended Audience :: Developers",
 	"Operating System :: Android",
 	"Operating System :: MacOS",
 	"Operating System :: Microsoft :: Windows",
 	"Operating System :: POSIX :: Linux",
 	"Programming Language :: Go",
+	"Topic :: Internet :: WWW/HTTP :: HTTP Servers",
 	"Topic :: Scientific/Engineering :: Artificial Intelligence",
 	"Topic :: Software Development",
-	"Topic :: Terminals",
 }
 
 // Fixed ZIP timestamp (1980-01-01) for reproducible wheel archives.
@@ -52,7 +55,7 @@ func metadata(version string) string {
 		"Name: " + distribution,
 		"Version: " + version,
 		"Summary: " + summary,
-		"Keywords: agent,ai,cli,llm,terminal,tui",
+		"Keywords: agent,ai,llm,server",
 		"Author: Nicholas W. Heyer",
 		"License-Expression: MIT",
 		"License-File: LICENSE",
@@ -133,7 +136,8 @@ func writeWheel(out, version, script string, program []byte, tags []string, lice
 // ZIP format 2.0 (minimum required for deflate compression).
 const zipVersion = 20
 
-// writeMember pre-compresses data so CRC32 and sizes go into the local file header; PyPI rejects ZIP data descriptors (https://docs.pypi.org/archives).
+// writeMember pre-compresses data so CRC32 and sizes go into the local file header, since PyPI rejects ZIP data descriptors
+// (https://docs.pypi.org/archives).
 func writeMember(zw *zip.Writer, m member) error {
 	var packed bytes.Buffer
 	deflater, err := flate.NewWriter(&packed, flate.DefaultCompression)

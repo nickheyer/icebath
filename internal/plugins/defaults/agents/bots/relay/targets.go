@@ -72,7 +72,7 @@ func (r *Relay) deliver(ctx context.Context, cfg *config.Config, rest string, de
 	if delivery.Failure && !r.config.In(name).GetBool(botsconfig.Failures) {
 		// The target opted out of failure reports: keep the report as evidence without waking the bot.
 		_, err := r.store.Withhold(ctx, m, mail.Suppressed, "Failure reports are off for this bot, so the report was recorded but not "+
-			"delivered. Turn on Failure reports under Bots in /settings to receive them.")
+			"delivered. Turn them on with /settings "+botsconfig.Failures+" to receive them.")
 		if errors.Is(err, mail.ErrInvalid) || errors.Is(err, mail.ErrTaken) {
 			return runner.Permanent(err)
 		}

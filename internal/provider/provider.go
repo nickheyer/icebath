@@ -54,8 +54,6 @@ type Spec struct {
 	DisplayName string
 	Description string
 	SignupURL   string
-	// Rank sets the 1-based display priority for prominent provider kinds (unranked kinds are sorted alphabetically).
-	Rank int
 	// BaseURL is the default endpoint URL, and BaseURLEnv is the environment variable overriding it.
 	BaseURL    string
 	BaseURLEnv string
@@ -113,7 +111,7 @@ type Spec struct {
 	Bound []string
 	// HeaderSources lists extra HTTP headers read from environment variables or provider settings.
 	HeaderSources []HeaderSource
-	// UserEnv lists KeyEnv variables belonging to external user CLIs so icebath preserves them for child commands.
+	// UserEnv lists KeyEnv variables that belong to other programs of the user, so icebath preserves them for child commands.
 	UserEnv []string
 	// Resolve returns a customized Spec derived from settings after BaseURL and DefaultModel are applied.
 	Resolve func(spec Spec, settings config.View) Spec

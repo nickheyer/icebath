@@ -53,7 +53,7 @@ func (c checks) folders(_ context.Context, cfg *config.Config) ([]security.Findi
 		out = append(out, security.Finding{Key: path, Severity: security.High,
 			Title: "Others can write to " + path + ", which runs hook folders",
 			About: reach.Subject() + " can modify " + path + ". Anyone with write access can add or edit hook scripts that run as your user " +
-				"once approved or when auto-accept is enabled.",
+				"once approved or while Automatic approval is on.",
 			Fix:     "Restrict write access on " + path + " to your user only.",
 			Repairs: "Removes write permissions from everyone else on " + path + ".",
 			Repair: func(context.Context) (string, error) {
@@ -72,19 +72,21 @@ func accept(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 		return nil, nil
 	}
 	finding := security.Finding{Severity: security.High, Title: "Shell hooks run without explicit approval",
-		About: "Auto-accept is enabled, so any shell hook written into config (including by file tools) runs as your user automatically.",
-		Fix:   "Disable Run without asking in /hooks and approve each hook individually."}
+		About: "Automatic approval is on, so any shell hook written into config (including by file tools) runs as your user automatically.",
+		Fix: "Turn off Automatic approval with " + hooks.Slash("auto-accept", "off") + ", then approve each hook with " +
+			hooks.Slash("allow", "<event>", "<command>") + "."}
 	_, setting, _ := cfg.Setting(shellconfig.AutoAccept)
 	if source, variable := cfg.Source(setting); source == config.FromEnvironment {
-		finding.Fix = "Unset " + variable + " in the environment and approve each hook individually in /hooks."
+		finding.Fix = "Unset " + variable + " in the environment, then approve each hook with " + hooks.Slash("allow", "<event>", "<command>") +
+			"."
 		return []security.Finding{finding}, nil
 	}
-	finding.Repairs = "Disables auto-accept so hooks require explicit approval."
+	finding.Repairs = "Turns off Automatic approval so hooks require explicit approval."
 	finding.Repair = func(context.Context) (string, error) {
 		if err := cfg.Set(shellconfig.AutoAccept, false); err != nil {
 			return "", err
 		}
-		return "Auto-accept disabled; shell hooks now require explicit approval.", nil
+		return "Automatic approval is off. Shell hooks require explicit approval.", nil
 	}
 	return []security.Finding{finding}, nil
 }
@@ -131,7 +133,7 @@ func (c checks) posts(_ context.Context, cfg *config.Config) ([]security.Finding
 		out = append(out, security.Finding{Key: target.Key, Severity: security.Medium,
 			Title: "Agent events are sent unencrypted to " + security.Shown(target.Address),
 			About: "This webhook sends agent activity, including commands and inputs, over plain HTTP where network observers can intercept it.",
-			Fix:   "Use an https:// URL for this webhook in /hooks."})
+			Fix:   "Give it an https:// address with " + hooks.Slash("webhook", "set", target.Key, "address", "<url>") + "."})
 	}
 	return out, nil
 }

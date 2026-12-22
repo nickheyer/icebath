@@ -106,7 +106,7 @@ func (h *Host) stepped(ctx context.Context, child *bridge.Child, id, method stri
 		go child.Close()
 		return context.DeadlineExceeded
 	default:
-		h.once("step:"+id+":"+method, fmt.Sprintf("NeMo Relay failed to record a step; the session will continue without it: %s: %v", method, err))
+		h.once("step:"+id+":"+method, fmt.Sprintf("NeMo Relay failed to record a step, so the session goes on without it: %s: %v", method, err))
 		return err
 	}
 }
@@ -136,6 +136,7 @@ func (h *Host) opened(ctx context.Context, child *bridge.Child, id string, s *se
 		return false
 	}
 	s.generation, s.turns, s.calls, s.segmentTurns, s.rotate = generation, map[string]bool{}, map[string]string{}, 0, false
+	h.moved()
 	return true
 }
 
@@ -465,9 +466,9 @@ func (r *Runtimes) Marked(ctx context.Context, cfg *config.Config, e hooks.Compa
 	}
 	switch {
 	case !found:
-		log.Debug().Str("session", e.Session).Str("mark", name).Msg("No active NeMo Relay scope matches session compaction mark; skipping")
+		log.Debug().Str("session", e.Session).Str("mark", name).Msg("No active NeMo Relay scope matches the session compaction mark, so it was skipped")
 	case errors.Is(err, context.DeadlineExceeded):
-		h.once(stalled, "A NeMo Relay compaction mark exceeded the step timeout; skipping remaining marks until the runtime restarts.")
+		h.once(stalled, "A NeMo Relay compaction mark exceeded the step timeout, so the remaining marks are skipped until the runtime restarts.")
 	}
 }
 
@@ -564,6 +565,7 @@ func (h *Host) shut(ctx context.Context, id string, s *session, reason string) {
 		}
 	}
 	h.mu.Unlock()
+	h.moved()
 }
 
 // epoch converts t to Unix seconds.

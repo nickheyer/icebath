@@ -69,7 +69,7 @@ func TestToolDefinitionDisplayDefaults(t *testing.T) {
 	if display.GetIcon() != toolsv1.ToolIcon_TOOL_ICON_UNSPECIFIED {
 		t.Errorf("ProtoDisplay().Icon = %v, want %v", display.GetIcon(), toolsv1.ToolIcon_TOOL_ICON_UNSPECIFIED)
 	}
-	if display.GetBadge() != "tool" || display.GetEmoji() != tools.IconSign("") {
-		t.Errorf("ProtoDisplay() fallback = (%q, %q), want (%q, %q)", display.GetBadge(), display.GetEmoji(), "tool", tools.IconSign(""))
+	if display.GetBadge() != "tool" {
+		t.Errorf("ProtoDisplay() fallback badge = %q, want %q", display.GetBadge(), "tool")
 	}
 }

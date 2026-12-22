@@ -250,7 +250,7 @@ type decision struct {
 	name   string
 	locked *string
 	style  string
-	// Target version to pin (nil if none; for "minor" style, stays on locked while minor and URLs match).
+	// Target version to pin, nil if none. For the "minor" style it stays on locked while the minor version and the URLs match.
 	version *string
 	// Upstream version to install archives for.
 	build string

@@ -11,7 +11,7 @@ import (
 
 // Random hex suffix lengths for minted session IDs.
 const (
-	// DefaultHex is the suffix width for terminal, API, editor, scheduled, subagent, branch, and continuation sessions.
+	// DefaultHex is the suffix width for client, API, editor, scheduled, subagent, branch, and continuation sessions.
 	DefaultHex = 6
 	// GatewayHex is the suffix width for chat gateway sessions.
 	GatewayHex = 8

@@ -7,13 +7,8 @@ import (
 	"fmt"
 )
 
-// Junction creates a Windows directory junction at at pointing to target. On non-Windows platforms it returns an error wrapping
-// errors.ErrUnsupported.
-func Junction(target, at string) error {
-	return fmt.Errorf("junction %s: %w", at, errors.ErrUnsupported)
-}
-
-// LinkJunction creates a Windows directory junction representing a symlink target. Unsupported on non-Windows platforms.
+// LinkJunction creates a Windows directory junction representing a symlink target. On non-Windows platforms it returns an error
+// wrapping errors.ErrUnsupported.
 func LinkJunction(target, text, at string) error {
 	return fmt.Errorf("junction %s: %w", at, errors.ErrUnsupported)
 }

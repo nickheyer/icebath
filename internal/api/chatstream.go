@@ -12,8 +12,8 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/tools"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 	"github.com/nickheyer/icebath/v2/pkg/lang"
+	"github.com/nickheyer/icebath/v2/pkg/safetext"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
-	"github.com/nickheyer/icebath/v2/pkg/term"
 )
 
 // SSE event names emitted alongside standard chat completion chunks.
@@ -75,11 +75,11 @@ func (a *API) shownTool(ctx context.Context, index *toolIndex, tool, arguments s
 		return out
 	}
 	said := lang.Of(ctx)
-	title := term.CleanText(said.Copy("tool:"+def.Name+":title", def.Label()))
+	title := safetext.CleanText(said.Copy("tool:"+def.Name+":title", def.Label()))
 	if def.MCP != "" && def.Title == "" && def.Action != "" {
-		title = term.CleanText(def.MCP) + " · " + term.CleanText(def.Action)
+		title = safetext.CleanText(def.MCP) + " · " + safetext.CleanText(def.Action)
 	}
-	label := cmp.Or(term.CleanText(def.SubjectOf(arguments)), title)
+	label := cmp.Or(safetext.CleanText(def.SubjectOf(arguments)), title)
 	iconName := def.Icon
 	origin := sessionsv1.ToolOrigin_TOOL_ORIGIN_BUILTIN
 	switch {
@@ -103,7 +103,7 @@ func (a *API) shownTool(ctx context.Context, index *toolIndex, tool, arguments s
 		viewKind: enumName(display.GetViewKind().String(), "TOOL_VIEW_KIND_"),
 		viewHint: display.GetViewHint(),
 		origin:   enumName(origin.String(), "TOOL_ORIGIN_"),
-		group:    term.CleanText(group),
+		group:    safetext.CleanText(group),
 	}
 }
 

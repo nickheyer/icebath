@@ -96,7 +96,8 @@ func read(ctx context.Context, env *prompt.Env, path string) (string, bool) {
 		}
 		return result.text, true
 	case <-timer.C:
-		env.Notify(fmt.Sprintf("⚠ Project file %s took longer than %s to read and was skipped. Increase \"Project file wait\" in /settings if it needs more time.", path, strs.Span(wait)))
+		env.Notify(fmt.Sprintf("Project file %s took longer than %s to read and was skipped. Raise %s in /settings if it needs more time.", path,
+			strs.Span(wait), agentconfig.ContextFileReadTimeout))
 	case <-ctx.Done():
 	}
 	return "", false
@@ -129,8 +130,9 @@ func cut(env *prompt.Env, content, name, path string, most int) string {
 	if len(runes) <= most {
 		return content
 	}
-	env.Notify(fmt.Sprintf("⚠ Project file %s was truncated (%s exceeds the %s limit). Trim the file, increase \"Project file limit\" in /settings, or use a model with a larger context window.",
-		name, strs.Counted(float64(len(runes)), "characters"), strs.Number(float64(most))))
+	env.Notify(fmt.Sprintf("Project file %s was truncated (%s exceeds the %s limit). Trim the file, raise %s in /settings, or use a model with "+
+		"a larger context window.", name, strs.Counted(float64(len(runes)), "characters"), strs.Number(float64(most)),
+		agentconfig.ContextFileMaxChars))
 	head, tail := kept(most)
 	sections := ""
 	if omitted := omittedHeadings(runes, head, len(runes)-tail); len(omitted) > 0 {
@@ -416,7 +418,7 @@ func (s sections) consider(ctx context.Context, env *prompt.Env, kind int, label
 	if !ok {
 		file.refused = true
 		log.Warn().Str("file", path).Str("root", root).Msg("Skipped project file resolving outside project root or to a protected path")
-		env.Notify("⚠ Project file " + path + " was skipped because it resolves outside the project or to a protected file. Keep instructions inside the project for the agent to follow them.")
+		env.Notify("Project file " + path + " was skipped because it resolves outside the project or to a protected file. Keep instructions inside the project for the agent to follow them.")
 		return file
 	}
 	text, ok := read(ctx, env, target)

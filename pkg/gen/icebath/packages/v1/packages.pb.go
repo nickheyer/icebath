@@ -7,6 +7,7 @@
 package packagesv1
 
 import (
+	_ "github.com/nickheyer/icebath/v2/pkg/gen/icebath/options/v1"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	timestamppb "google.golang.org/protobuf/types/known/timestamppb"
@@ -22,18 +23,22 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
-// Severity or style hint for a streamed log line.
+// What a streamed log line is: a step, an outcome, or a detail.
 type Tone int32
 
 const (
+	// A plain line with no particular role.
 	Tone_TONE_UNSPECIFIED Tone = 0
 	// Step header.
 	Tone_TONE_STEP Tone = 1
+	// A step or check that succeeded.
 	Tone_TONE_GOOD Tone = 2
+	// A problem that did not stop the operation.
 	Tone_TONE_WARN Tone = 3
-	Tone_TONE_BAD  Tone = 4
+	// A failure.
+	Tone_TONE_BAD Tone = 4
 	// Secondary informational detail, such as a file path.
-	Tone_TONE_DIM Tone = 5
+	Tone_TONE_DETAIL Tone = 5
 )
 
 // Enum value maps for Tone.
@@ -44,7 +49,7 @@ var (
 		2: "TONE_GOOD",
 		3: "TONE_WARN",
 		4: "TONE_BAD",
-		5: "TONE_DIM",
+		5: "TONE_DETAIL",
 	}
 	Tone_value = map[string]int32{
 		"TONE_UNSPECIFIED": 0,
@@ -52,7 +57,7 @@ var (
 		"TONE_GOOD":        2,
 		"TONE_WARN":        3,
 		"TONE_BAD":         4,
-		"TONE_DIM":         5,
+		"TONE_DETAIL":      5,
 	}
 )
 
@@ -83,10 +88,72 @@ func (Tone) EnumDescriptor() ([]byte, []int) {
 	return file_icebath_packages_v1_packages_proto_rawDescGZIP(), []int{0}
 }
 
+// What a progress update is about.
+type Stage int32
+
+const (
+	// Not stated.
+	Stage_STAGE_UNSPECIFIED Stage = 0
+	// A labelled step of the run, such as resolving Python packages or deleting a download.
+	Stage_STAGE_STEP Stage = 1
+	// Downloading an archive of a program: done and total count its bytes.
+	Stage_STAGE_DOWNLOAD Stage = 2
+	// Unpacking a downloaded archive.
+	Stage_STAGE_UNPACK Stage = 3
+	// Checking that an installed program works.
+	Stage_STAGE_VERIFY Stage = 4
+)
+
+// Enum value maps for Stage.
+var (
+	Stage_name = map[int32]string{
+		0: "STAGE_UNSPECIFIED",
+		1: "STAGE_STEP",
+		2: "STAGE_DOWNLOAD",
+		3: "STAGE_UNPACK",
+		4: "STAGE_VERIFY",
+	}
+	Stage_value = map[string]int32{
+		"STAGE_UNSPECIFIED": 0,
+		"STAGE_STEP":        1,
+		"STAGE_DOWNLOAD":    2,
+		"STAGE_UNPACK":      3,
+		"STAGE_VERIFY":      4,
+	}
+)
+
+func (x Stage) Enum() *Stage {
+	p := new(Stage)
+	*p = x
+	return p
+}
+
+func (x Stage) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (Stage) Descriptor() protoreflect.EnumDescriptor {
+	return file_icebath_packages_v1_packages_proto_enumTypes[1].Descriptor()
+}
+
+func (Stage) Type() protoreflect.EnumType {
+	return &file_icebath_packages_v1_packages_proto_enumTypes[1]
+}
+
+func (x Stage) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use Stage.Descriptor instead.
+func (Stage) EnumDescriptor() ([]byte, []int) {
+	return file_icebath_packages_v1_packages_proto_rawDescGZIP(), []int{1}
+}
+
 // Installation state of a program on the machine.
 type State int32
 
 const (
+	// State not known.
 	State_STATE_UNSPECIFIED State = 0
 	// Not installed.
 	State_STATE_ABSENT State = 1
@@ -131,11 +198,11 @@ func (x State) String() string {
 }
 
 func (State) Descriptor() protoreflect.EnumDescriptor {
-	return file_icebath_packages_v1_packages_proto_enumTypes[1].Descriptor()
+	return file_icebath_packages_v1_packages_proto_enumTypes[2].Descriptor()
 }
 
 func (State) Type() protoreflect.EnumType {
-	return &file_icebath_packages_v1_packages_proto_enumTypes[1]
+	return &file_icebath_packages_v1_packages_proto_enumTypes[2]
 }
 
 func (x State) Number() protoreflect.EnumNumber {
@@ -144,20 +211,27 @@ func (x State) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use State.Descriptor instead.
 func (State) EnumDescriptor() ([]byte, []int) {
-	return file_icebath_packages_v1_packages_proto_rawDescGZIP(), []int{1}
+	return file_icebath_packages_v1_packages_proto_rawDescGZIP(), []int{2}
 }
 
 // Operation type for a historical run.
 type Kind int32
 
 const (
+	// Kind not known.
 	Kind_KIND_UNSPECIFIED Kind = 0
-	Kind_KIND_INSTALL     Kind = 1
-	Kind_KIND_REMOVE      Kind = 2
-	Kind_KIND_CHECK       Kind = 3
-	Kind_KIND_UPDATE      Kind = 4
-	Kind_KIND_PIN         Kind = 5
-	Kind_KIND_CLEAN       Kind = 6
+	// An install.
+	Kind_KIND_INSTALL Kind = 1
+	// A removal.
+	Kind_KIND_REMOVE Kind = 2
+	// A check.
+	Kind_KIND_CHECK Kind = 3
+	// An update.
+	Kind_KIND_UPDATE Kind = 4
+	// A pin or a pin reset.
+	Kind_KIND_PIN Kind = 5
+	// A clean-up of unused downloads and stale Python environments.
+	Kind_KIND_CLEAN Kind = 6
 )
 
 // Enum value maps for Kind.
@@ -193,11 +267,11 @@ func (x Kind) String() string {
 }
 
 func (Kind) Descriptor() protoreflect.EnumDescriptor {
-	return file_icebath_packages_v1_packages_proto_enumTypes[2].Descriptor()
+	return file_icebath_packages_v1_packages_proto_enumTypes[3].Descriptor()
 }
 
 func (Kind) Type() protoreflect.EnumType {
-	return &file_icebath_packages_v1_packages_proto_enumTypes[2]
+	return &file_icebath_packages_v1_packages_proto_enumTypes[3]
 }
 
 func (x Kind) Number() protoreflect.EnumNumber {
@@ -206,13 +280,14 @@ func (x Kind) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use Kind.Descriptor instead.
 func (Kind) EnumDescriptor() ([]byte, []int) {
-	return file_icebath_packages_v1_packages_proto_rawDescGZIP(), []int{2}
+	return file_icebath_packages_v1_packages_proto_rawDescGZIP(), []int{3}
 }
 
 // Outcome of verifying one program against the lockfile and its recorded digest.
 type Verdict int32
 
 const (
+	// Verdict not known.
 	Verdict_VERDICT_UNSPECIFIED Verdict = 0
 	// Installed at the pinned version, verified, and its files match the recorded digest.
 	Verdict_VERDICT_OK Verdict = 1
@@ -273,11 +348,11 @@ func (x Verdict) String() string {
 }
 
 func (Verdict) Descriptor() protoreflect.EnumDescriptor {
-	return file_icebath_packages_v1_packages_proto_enumTypes[3].Descriptor()
+	return file_icebath_packages_v1_packages_proto_enumTypes[4].Descriptor()
 }
 
 func (Verdict) Type() protoreflect.EnumType {
-	return &file_icebath_packages_v1_packages_proto_enumTypes[3]
+	return &file_icebath_packages_v1_packages_proto_enumTypes[4]
 }
 
 func (x Verdict) Number() protoreflect.EnumNumber {
@@ -286,13 +361,14 @@ func (x Verdict) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use Verdict.Descriptor instead.
 func (Verdict) EnumDescriptor() ([]byte, []int) {
-	return file_icebath_packages_v1_packages_proto_rawDescGZIP(), []int{3}
+	return file_icebath_packages_v1_packages_proto_rawDescGZIP(), []int{4}
 }
 
 // How a command was found.
 type Found int32
 
 const (
+	// Outcome not known.
 	Found_FOUND_UNSPECIFIED Found = 0
 	// Given as an absolute path to an executable file.
 	Found_FOUND_EXPLICIT Found = 1
@@ -337,11 +413,11 @@ func (x Found) String() string {
 }
 
 func (Found) Descriptor() protoreflect.EnumDescriptor {
-	return file_icebath_packages_v1_packages_proto_enumTypes[4].Descriptor()
+	return file_icebath_packages_v1_packages_proto_enumTypes[5].Descriptor()
 }
 
 func (Found) Type() protoreflect.EnumType {
-	return &file_icebath_packages_v1_packages_proto_enumTypes[4]
+	return &file_icebath_packages_v1_packages_proto_enumTypes[5]
 }
 
 func (x Found) Number() protoreflect.EnumNumber {
@@ -350,74 +426,23 @@ func (x Found) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use Found.Descriptor instead.
 func (Found) EnumDescriptor() ([]byte, []int) {
-	return file_icebath_packages_v1_packages_proto_rawDescGZIP(), []int{4}
+	return file_icebath_packages_v1_packages_proto_rawDescGZIP(), []int{5}
 }
 
-// Output formatting options for streaming job events.
-type Terminal struct {
-	state protoimpl.MessageState `protogen:"open.v1"`
-	Live  bool                   `protobuf:"varint,1,opt,name=live,proto3" json:"live,omitempty"`
-	// Terminal column width.
-	Width         int32 `protobuf:"varint,2,opt,name=width,proto3" json:"width,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *Terminal) Reset() {
-	*x = Terminal{}
-	mi := &file_icebath_packages_v1_packages_proto_msgTypes[0]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *Terminal) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*Terminal) ProtoMessage() {}
-
-func (x *Terminal) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_packages_v1_packages_proto_msgTypes[0]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use Terminal.ProtoReflect.Descriptor instead.
-func (*Terminal) Descriptor() ([]byte, []int) {
-	return file_icebath_packages_v1_packages_proto_rawDescGZIP(), []int{0}
-}
-
-func (x *Terminal) GetLive() bool {
-	if x != nil {
-		return x.Live
-	}
-	return false
-}
-
-func (x *Terminal) GetWidth() int32 {
-	if x != nil {
-		return x.Width
-	}
-	return 0
-}
-
+// One log line of a streaming package operation.
 type Line struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Text          string                 `protobuf:"bytes,1,opt,name=text,proto3" json:"text,omitempty"`
-	Tone          Tone                   `protobuf:"varint,2,opt,name=tone,proto3,enum=icebath.packages.v1.Tone" json:"tone,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Text of the line.
+	Text string `protobuf:"bytes,1,opt,name=text,proto3" json:"text,omitempty"`
+	// What the line is.
+	Tone          Tone `protobuf:"varint,2,opt,name=tone,proto3,enum=icebath.packages.v1.Tone" json:"tone,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *Line) Reset() {
 	*x = Line{}
-	mi := &file_icebath_packages_v1_packages_proto_msgTypes[1]
+	mi := &file_icebath_packages_v1_packages_proto_msgTypes[0]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -429,7 +454,7 @@ func (x *Line) String() string {
 func (*Line) ProtoMessage() {}
 
 func (x *Line) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_packages_v1_packages_proto_msgTypes[1]
+	mi := &file_icebath_packages_v1_packages_proto_msgTypes[0]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -442,7 +467,7 @@ func (x *Line) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Line.ProtoReflect.Descriptor instead.
 func (*Line) Descriptor() ([]byte, []int) {
-	return file_icebath_packages_v1_packages_proto_rawDescGZIP(), []int{1}
+	return file_icebath_packages_v1_packages_proto_rawDescGZIP(), []int{0}
 }
 
 func (x *Line) GetText() string {
@@ -459,14 +484,101 @@ func (x *Line) GetTone() Tone {
 	return Tone_TONE_UNSPECIFIED
 }
 
-// Progress event from a streaming package operation.
+// Progress that replaces the previous progress of the run.
+type Progress struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// What the update is about.
+	Stage Stage `protobuf:"varint,1,opt,name=stage,proto3,enum=icebath.packages.v1.Stage" json:"stage,omitempty"`
+	// Program or Python set the update is about, empty for a step of the whole run.
+	Program string `protobuf:"bytes,2,opt,name=program,proto3" json:"program,omitempty"`
+	// Bytes downloaded so far, for STAGE_DOWNLOAD.
+	Done int64 `protobuf:"varint,3,opt,name=done,proto3" json:"done,omitempty"`
+	// Bytes the download has in all, for STAGE_DOWNLOAD.
+	Total int64 `protobuf:"varint,4,opt,name=total,proto3" json:"total,omitempty"`
+	// The update in one line, such as "Downloading node: 42%, 12 MB of 29 MB". Empty clears the progress a client shows.
+	Text          string `protobuf:"bytes,5,opt,name=text,proto3" json:"text,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Progress) Reset() {
+	*x = Progress{}
+	mi := &file_icebath_packages_v1_packages_proto_msgTypes[1]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Progress) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Progress) ProtoMessage() {}
+
+func (x *Progress) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_packages_v1_packages_proto_msgTypes[1]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Progress.ProtoReflect.Descriptor instead.
+func (*Progress) Descriptor() ([]byte, []int) {
+	return file_icebath_packages_v1_packages_proto_rawDescGZIP(), []int{1}
+}
+
+func (x *Progress) GetStage() Stage {
+	if x != nil {
+		return x.Stage
+	}
+	return Stage_STAGE_UNSPECIFIED
+}
+
+func (x *Progress) GetProgram() string {
+	if x != nil {
+		return x.Program
+	}
+	return ""
+}
+
+func (x *Progress) GetDone() int64 {
+	if x != nil {
+		return x.Done
+	}
+	return 0
+}
+
+func (x *Progress) GetTotal() int64 {
+	if x != nil {
+		return x.Total
+	}
+	return 0
+}
+
+func (x *Progress) GetText() string {
+	if x != nil {
+		return x.Text
+	}
+	return ""
+}
+
+// One event of a streaming package operation.
 type Event struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
+	// What the event carries.
+	//
 	// Types that are valid to be assigned to Kind:
 	//
 	//	*Event_Line
-	//	*Event_Status
+	//	*Event_Progress
 	//	*Event_Done
+	//	*Event_Step
+	//	*Event_Warning
+	//	*Event_Refusal
 	Kind          isEvent_Kind `protobuf_oneof:"kind"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -518,13 +630,13 @@ func (x *Event) GetLine() *Line {
 	return nil
 }
 
-func (x *Event) GetStatus() string {
+func (x *Event) GetProgress() *Progress {
 	if x != nil {
-		if x, ok := x.Kind.(*Event_Status); ok {
-			return x.Status
+		if x, ok := x.Kind.(*Event_Progress); ok {
+			return x.Progress
 		}
 	}
-	return ""
+	return nil
 }
 
 func (x *Event) GetDone() *Done {
@@ -536,6 +648,33 @@ func (x *Event) GetDone() *Done {
 	return nil
 }
 
+func (x *Event) GetStep() *Step {
+	if x != nil {
+		if x, ok := x.Kind.(*Event_Step); ok {
+			return x.Step
+		}
+	}
+	return nil
+}
+
+func (x *Event) GetWarning() string {
+	if x != nil {
+		if x, ok := x.Kind.(*Event_Warning); ok {
+			return x.Warning
+		}
+	}
+	return ""
+}
+
+func (x *Event) GetRefusal() string {
+	if x != nil {
+		if x, ok := x.Kind.(*Event_Refusal); ok {
+			return x.Refusal
+		}
+	}
+	return ""
+}
+
 type isEvent_Kind interface {
 	isEvent_Kind()
 }
@@ -545,30 +684,54 @@ type Event_Line struct {
 	Line *Line `protobuf:"bytes,1,opt,name=line,proto3,oneof"`
 }
 
-type Event_Status struct {
-	// Transient status text replacing the previous status until the next log line.
-	Status string `protobuf:"bytes,2,opt,name=status,proto3,oneof"`
+type Event_Progress struct {
+	// Progress that replaces the previous progress. A client that keeps no progress shows its text as a line or not at all.
+	Progress *Progress `protobuf:"bytes,2,opt,name=progress,proto3,oneof"`
 }
 
 type Event_Done struct {
+	// Final event of the stream.
 	Done *Done `protobuf:"bytes,3,opt,name=done,proto3,oneof"`
+}
+
+type Event_Step struct {
+	// The outcome of one program or Python set, sent when the run records it, with the end of its failure log when it failed.
+	Step *Step `protobuf:"bytes,4,opt,name=step,proto3,oneof"`
+}
+
+type Event_Warning struct {
+	// A problem that did not fail the run, such as an optional default program that could not be installed.
+	Warning string `protobuf:"bytes,5,opt,name=warning,proto3,oneof"`
+}
+
+type Event_Refusal struct {
+	// Why the run refused to install a program, such as downloads when needed being turned off.
+	Refusal string `protobuf:"bytes,6,opt,name=refusal,proto3,oneof"`
 }
 
 func (*Event_Line) isEvent_Kind() {}
 
-func (*Event_Status) isEvent_Kind() {}
+func (*Event_Progress) isEvent_Kind() {}
 
 func (*Event_Done) isEvent_Kind() {}
 
-// Final completion status for a streaming job.
+func (*Event_Step) isEvent_Kind() {}
+
+func (*Event_Warning) isEvent_Kind() {}
+
+func (*Event_Refusal) isEvent_Kind() {}
+
+// How a streaming job ended.
 type Done struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// True if the operation completed successfully.
+	// The operation completed successfully.
 	Ok bool `protobuf:"varint,1,opt,name=ok,proto3" json:"ok,omitempty"`
-	// Error message if the failure was not already emitted as a log line.
+	// Why the operation failed, when no line already said it.
 	Error string `protobuf:"bytes,2,opt,name=error,proto3" json:"error,omitempty"`
 	// Value the operation produced, such as the interpreter path of a prepared Python environment.
-	Result        string `protobuf:"bytes,3,opt,name=result,proto3" json:"result,omitempty"`
+	Result string `protobuf:"bytes,3,opt,name=result,proto3" json:"result,omitempty"`
+	// Every step of the run that failed, each with its log and the end of it, so a client that showed no step events still shows why.
+	Failed        []*Step `protobuf:"bytes,4,rep,name=failed,proto3" json:"failed,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -624,9 +787,17 @@ func (x *Done) GetResult() string {
 	return ""
 }
 
+func (x *Done) GetFailed() []*Step {
+	if x != nil {
+		return x.Failed
+	}
+	return nil
+}
+
+// Asks for every program and Python package set of a profile.
 type ListRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Target profile name; defaults to the active profile if empty.
+	// Target profile: the window's profile, else the server's active profile, when empty.
 	Profile       string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -669,19 +840,88 @@ func (x *ListRequest) GetProfile() string {
 	return ""
 }
 
-// Managed binary or Python package set for a feature.
+// One thing a person can do to a program now, worked out from its state and the profile's choices.
+type Action struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The /programs verb, followed by the program's name, that does it: install, check, update, pin, reset, remove or env. reset is
+	// PackageService.Pin with no version, env is Env, and the others are the call of the same name.
+	Verb string `protobuf:"bytes,1,opt,name=verb,proto3" json:"verb,omitempty"`
+	// What it does to this program, one sentence without a final period.
+	About string `protobuf:"bytes,2,opt,name=about,proto3" json:"about,omitempty"`
+	// A question a client asks before doing it, because it deletes files or changes the program for every profile on this computer.
+	// Empty when it needs no confirmation.
+	Confirm       string `protobuf:"bytes,3,opt,name=confirm,proto3" json:"confirm,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Action) Reset() {
+	*x = Action{}
+	mi := &file_icebath_packages_v1_packages_proto_msgTypes[5]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Action) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Action) ProtoMessage() {}
+
+func (x *Action) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_packages_v1_packages_proto_msgTypes[5]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Action.ProtoReflect.Descriptor instead.
+func (*Action) Descriptor() ([]byte, []int) {
+	return file_icebath_packages_v1_packages_proto_rawDescGZIP(), []int{5}
+}
+
+func (x *Action) GetVerb() string {
+	if x != nil {
+		return x.Verb
+	}
+	return ""
+}
+
+func (x *Action) GetAbout() string {
+	if x != nil {
+		return x.About
+	}
+	return ""
+}
+
+func (x *Action) GetConfirm() string {
+	if x != nil {
+		return x.Confirm
+	}
+	return ""
+}
+
+// Managed binary, Python package set, or files a feature keeps.
 type Program struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Package identifier and display title.
-	Name  string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	// Identifier that every call and /programs take.
+	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	// Human-readable name of the package.
 	Title string `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
-	// Short description and the owning feature section title.
-	About   string `protobuf:"bytes,3,opt,name=about,proto3" json:"about,omitempty"`
+	// Short description.
+	About string `protobuf:"bytes,3,opt,name=about,proto3" json:"about,omitempty"`
+	// Title of the feature that owns the package.
 	Feature string `protobuf:"bytes,4,opt,name=feature,proto3" json:"feature,omitempty"`
-	State   State  `protobuf:"varint,5,opt,name=state,proto3,enum=icebath.packages.v1.State" json:"state,omitempty"`
+	// Installation state on this machine.
+	State State `protobuf:"varint,5,opt,name=state,proto3,enum=icebath.packages.v1.State" json:"state,omitempty"`
 	// Reason this package cannot be installed on this machine, if unsupported.
 	Unsupported string `protobuf:"bytes,6,opt,name=unsupported,proto3" json:"unsupported,omitempty"`
-	// True for a Python package set (cannot be pinned to a single version).
+	// True for a Python package set, which cannot be pinned to a single version.
 	Python bool `protobuf:"varint,7,opt,name=python,proto3" json:"python,omitempty"`
 	// Currently installed version, if installed.
 	Version string `protobuf:"bytes,8,opt,name=version,proto3" json:"version,omitempty"`
@@ -689,12 +929,13 @@ type Program struct {
 	Pinned string `protobuf:"bytes,9,opt,name=pinned,proto3" json:"pinned,omitempty"`
 	// Default version pinned by this icebath build, unless overridden by a user pin.
 	Build string `protobuf:"bytes,10,opt,name=build,proto3" json:"build,omitempty"`
-	// Optional and default installation flags.
+	// True if the package installs only on demand or when asked for by name.
 	Optional bool `protobuf:"varint,11,opt,name=optional,proto3" json:"optional,omitempty"`
-	Default  bool `protobuf:"varint,12,opt,name=default,proto3" json:"default,omitempty"`
+	// True if the package installs automatically with the required packages unless the profile removed it.
+	Default bool `protobuf:"varint,12,opt,name=default,proto3" json:"default,omitempty"`
 	// True if this default package was explicitly removed by the profile.
 	Removed bool `protobuf:"varint,13,opt,name=removed,proto3" json:"removed,omitempty"`
-	// Display names of installed dependents blocking removal.
+	// Titles of installed dependents blocking removal.
 	NeededBy []string `protobuf:"bytes,14,rep,name=needed_by,json=neededBy,proto3" json:"needed_by,omitempty"`
 	// True if used by the profile (required, kept default, explicitly installed, or used by a feature).
 	Used bool `protobuf:"varint,15,opt,name=used,proto3" json:"used,omitempty"`
@@ -703,14 +944,25 @@ type Program struct {
 	// True if this Python set was resolved to newer packages than the build-pinned versions.
 	Updated bool `protobuf:"varint,17,opt,name=updated,proto3" json:"updated,omitempty"`
 	// True if the system package that installed icebath supplies this program, so the managed store does not install it.
-	Provided      bool `protobuf:"varint,18,opt,name=provided,proto3" json:"provided,omitempty"`
+	Provided bool `protobuf:"varint,18,opt,name=provided,proto3" json:"provided,omitempty"`
+	// Key of the settings section that configures the feature using the program, such as llamacpp, empty when none does. A client links
+	// the program to those settings, and /settings with the key shows them.
+	Section string `protobuf:"bytes,19,opt,name=section,proto3" json:"section,omitempty"`
+	// True for files a feature keeps itself, such as a tokenizer, which the feature downloads again when they are removed.
+	Kept bool `protobuf:"varint,20,opt,name=kept,proto3" json:"kept,omitempty"`
+	// Bytes the kept files take on disk, zero for programs.
+	Size int64 `protobuf:"varint,21,opt,name=size,proto3" json:"size,omitempty"`
+	// What a person can do to the program now, in the order a client offers them.
+	Actions []*Action `protobuf:"bytes,22,rep,name=actions,proto3" json:"actions,omitempty"`
+	// One sentence about the program's state and what to do about it, naming the /programs verb, empty when nothing needs doing.
+	Note          string `protobuf:"bytes,23,opt,name=note,proto3" json:"note,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *Program) Reset() {
 	*x = Program{}
-	mi := &file_icebath_packages_v1_packages_proto_msgTypes[5]
+	mi := &file_icebath_packages_v1_packages_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -722,7 +974,7 @@ func (x *Program) String() string {
 func (*Program) ProtoMessage() {}
 
 func (x *Program) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_packages_v1_packages_proto_msgTypes[5]
+	mi := &file_icebath_packages_v1_packages_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -735,7 +987,7 @@ func (x *Program) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Program.ProtoReflect.Descriptor instead.
 func (*Program) Descriptor() ([]byte, []int) {
-	return file_icebath_packages_v1_packages_proto_rawDescGZIP(), []int{5}
+	return file_icebath_packages_v1_packages_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *Program) GetName() string {
@@ -864,16 +1116,53 @@ func (x *Program) GetProvided() bool {
 	return false
 }
 
+func (x *Program) GetSection() string {
+	if x != nil {
+		return x.Section
+	}
+	return ""
+}
+
+func (x *Program) GetKept() bool {
+	if x != nil {
+		return x.Kept
+	}
+	return false
+}
+
+func (x *Program) GetSize() int64 {
+	if x != nil {
+		return x.Size
+	}
+	return 0
+}
+
+func (x *Program) GetActions() []*Action {
+	if x != nil {
+		return x.Actions
+	}
+	return nil
+}
+
+func (x *Program) GetNote() string {
+	if x != nil {
+		return x.Note
+	}
+	return ""
+}
+
+// Every program and Python package set the server manages.
 type ListResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Programs      []*Program             `protobuf:"bytes,1,rep,name=programs,proto3" json:"programs,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Programs, Python package sets and kept files, ordered by feature and title, with their state for the profile.
+	Programs      []*Program `protobuf:"bytes,1,rep,name=programs,proto3" json:"programs,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *ListResponse) Reset() {
 	*x = ListResponse{}
-	mi := &file_icebath_packages_v1_packages_proto_msgTypes[6]
+	mi := &file_icebath_packages_v1_packages_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -885,7 +1174,7 @@ func (x *ListResponse) String() string {
 func (*ListResponse) ProtoMessage() {}
 
 func (x *ListResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_packages_v1_packages_proto_msgTypes[6]
+	mi := &file_icebath_packages_v1_packages_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -898,7 +1187,7 @@ func (x *ListResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListResponse.ProtoReflect.Descriptor instead.
 func (*ListResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_packages_v1_packages_proto_rawDescGZIP(), []int{6}
+	return file_icebath_packages_v1_packages_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *ListResponse) GetPrograms() []*Program {
@@ -908,26 +1197,27 @@ func (x *ListResponse) GetPrograms() []*Program {
 	return nil
 }
 
+// Asks to install programs and Python package sets for a profile.
 type InstallRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Target profile for installation and download settings; defaults to the active profile if empty.
-	Profile  string    `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	Terminal *Terminal `protobuf:"bytes,2,opt,name=terminal,proto3" json:"terminal,omitempty"`
-	// Program and Python set names to install; installs required and non-removed defaults if empty.
-	Names []string `protobuf:"bytes,3,rep,name=names,proto3" json:"names,omitempty"`
-	// Optional default programs to leave out of this and later default installs for the profile; installing one by name opts back in.
-	Without []string `protobuf:"bytes,4,rep,name=without,proto3" json:"without,omitempty"`
-	// Target to stage the named programs for instead of this machine, such as linux-arm64-bionic; files are staged but not recorded as installed.
-	Target string `protobuf:"bytes,5,opt,name=target,proto3" json:"target,omitempty"`
+	// Target profile, whose download settings apply: the window's profile, else the server's active profile, when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Program and Python set names to install. Empty installs the required programs and the defaults the profile did not remove.
+	Names []string `protobuf:"bytes,2,rep,name=names,proto3" json:"names,omitempty"`
+	// Optional default programs to leave out of this and later default installs for the profile. Installing one by name opts back in.
+	Without []string `protobuf:"bytes,3,rep,name=without,proto3" json:"without,omitempty"`
+	// Target to stage the named programs for instead of this machine, such as linux-arm64-bionic. Staged files are not recorded as
+	// installed.
+	Target string `protobuf:"bytes,4,opt,name=target,proto3" json:"target,omitempty"`
 	// True to trust each installed program's recorded digest instead of re-hashing its files.
-	Trust         bool `protobuf:"varint,6,opt,name=trust,proto3" json:"trust,omitempty"`
+	Trust         bool `protobuf:"varint,5,opt,name=trust,proto3" json:"trust,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *InstallRequest) Reset() {
 	*x = InstallRequest{}
-	mi := &file_icebath_packages_v1_packages_proto_msgTypes[7]
+	mi := &file_icebath_packages_v1_packages_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -939,7 +1229,7 @@ func (x *InstallRequest) String() string {
 func (*InstallRequest) ProtoMessage() {}
 
 func (x *InstallRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_packages_v1_packages_proto_msgTypes[7]
+	mi := &file_icebath_packages_v1_packages_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -952,7 +1242,7 @@ func (x *InstallRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use InstallRequest.ProtoReflect.Descriptor instead.
 func (*InstallRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_packages_v1_packages_proto_rawDescGZIP(), []int{7}
+	return file_icebath_packages_v1_packages_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *InstallRequest) GetProfile() string {
@@ -960,13 +1250,6 @@ func (x *InstallRequest) GetProfile() string {
 		return x.Profile
 	}
 	return ""
-}
-
-func (x *InstallRequest) GetTerminal() *Terminal {
-	if x != nil {
-		return x.Terminal
-	}
-	return nil
 }
 
 func (x *InstallRequest) GetNames() []string {
@@ -997,18 +1280,20 @@ func (x *InstallRequest) GetTrust() bool {
 	return false
 }
 
+// Asks to remove programs and Python package sets from a profile.
 type RemoveRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Profile       string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	Terminal      *Terminal              `protobuf:"bytes,2,opt,name=terminal,proto3" json:"terminal,omitempty"`
-	Names         []string               `protobuf:"bytes,3,rep,name=names,proto3" json:"names,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile: the window's profile, else the server's active profile, when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Program and Python set names to remove.
+	Names         []string `protobuf:"bytes,2,rep,name=names,proto3" json:"names,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *RemoveRequest) Reset() {
 	*x = RemoveRequest{}
-	mi := &file_icebath_packages_v1_packages_proto_msgTypes[8]
+	mi := &file_icebath_packages_v1_packages_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1020,7 +1305,7 @@ func (x *RemoveRequest) String() string {
 func (*RemoveRequest) ProtoMessage() {}
 
 func (x *RemoveRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_packages_v1_packages_proto_msgTypes[8]
+	mi := &file_icebath_packages_v1_packages_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1033,7 +1318,7 @@ func (x *RemoveRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RemoveRequest.ProtoReflect.Descriptor instead.
 func (*RemoveRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_packages_v1_packages_proto_rawDescGZIP(), []int{8}
+	return file_icebath_packages_v1_packages_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *RemoveRequest) GetProfile() string {
@@ -1043,13 +1328,6 @@ func (x *RemoveRequest) GetProfile() string {
 	return ""
 }
 
-func (x *RemoveRequest) GetTerminal() *Terminal {
-	if x != nil {
-		return x.Terminal
-	}
-	return nil
-}
-
 func (x *RemoveRequest) GetNames() []string {
 	if x != nil {
 		return x.Names
@@ -1057,19 +1335,20 @@ func (x *RemoveRequest) GetNames() []string {
 	return nil
 }
 
+// Asks to verify programs and Python package sets, reinstalling broken ones.
 type CheckRequest struct {
-	state    protoimpl.MessageState `protogen:"open.v1"`
-	Profile  string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	Terminal *Terminal              `protobuf:"bytes,2,opt,name=terminal,proto3" json:"terminal,omitempty"`
-	// Program and Python set names to check; checks all installed items and feature environments if empty.
-	Names         []string `protobuf:"bytes,3,rep,name=names,proto3" json:"names,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile: the window's profile, else the server's active profile, when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Program and Python set names to check, or every installed item and the features' environments when empty.
+	Names         []string `protobuf:"bytes,2,rep,name=names,proto3" json:"names,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *CheckRequest) Reset() {
 	*x = CheckRequest{}
-	mi := &file_icebath_packages_v1_packages_proto_msgTypes[9]
+	mi := &file_icebath_packages_v1_packages_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1081,7 +1360,7 @@ func (x *CheckRequest) String() string {
 func (*CheckRequest) ProtoMessage() {}
 
 func (x *CheckRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_packages_v1_packages_proto_msgTypes[9]
+	mi := &file_icebath_packages_v1_packages_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1094,7 +1373,7 @@ func (x *CheckRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CheckRequest.ProtoReflect.Descriptor instead.
 func (*CheckRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_packages_v1_packages_proto_rawDescGZIP(), []int{9}
+	return file_icebath_packages_v1_packages_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *CheckRequest) GetProfile() string {
@@ -1104,13 +1383,6 @@ func (x *CheckRequest) GetProfile() string {
 	return ""
 }
 
-func (x *CheckRequest) GetTerminal() *Terminal {
-	if x != nil {
-		return x.Terminal
-	}
-	return nil
-}
-
 func (x *CheckRequest) GetNames() []string {
 	if x != nil {
 		return x.Names
@@ -1118,10 +1390,12 @@ func (x *CheckRequest) GetNames() []string {
 	return nil
 }
 
+// Asks which programs and Python package sets have updates.
 type UpdatesRequest struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Program and Python set names to check for updates; checks all updatable programs if empty.
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile: the window's profile, else the server's active profile, when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Program and Python set names to check for updates, or every updatable program when empty.
 	Names         []string `protobuf:"bytes,2,rep,name=names,proto3" json:"names,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1129,7 +1403,7 @@ type UpdatesRequest struct {
 
 func (x *UpdatesRequest) Reset() {
 	*x = UpdatesRequest{}
-	mi := &file_icebath_packages_v1_packages_proto_msgTypes[10]
+	mi := &file_icebath_packages_v1_packages_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1141,7 +1415,7 @@ func (x *UpdatesRequest) String() string {
 func (*UpdatesRequest) ProtoMessage() {}
 
 func (x *UpdatesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_packages_v1_packages_proto_msgTypes[10]
+	mi := &file_icebath_packages_v1_packages_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1154,7 +1428,7 @@ func (x *UpdatesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpdatesRequest.ProtoReflect.Descriptor instead.
 func (*UpdatesRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_packages_v1_packages_proto_rawDescGZIP(), []int{10}
+	return file_icebath_packages_v1_packages_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *UpdatesRequest) GetProfile() string {
@@ -1174,9 +1448,11 @@ func (x *UpdatesRequest) GetNames() []string {
 // Available update details for a single program on the server.
 type Newer struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Name  string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
-	// Current pinned version (if any) and latest upstream version.
+	// Program name.
+	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	// Current pinned version, if any.
 	Pinned string `protobuf:"bytes,2,opt,name=pinned,proto3" json:"pinned,omitempty"`
+	// Latest upstream version.
 	Newest string `protobuf:"bytes,3,opt,name=newest,proto3" json:"newest,omitempty"`
 	// True if upstream republished the currently pinned version with updated artifacts.
 	Rebuilt bool `protobuf:"varint,4,opt,name=rebuilt,proto3" json:"rebuilt,omitempty"`
@@ -1188,7 +1464,7 @@ type Newer struct {
 
 func (x *Newer) Reset() {
 	*x = Newer{}
-	mi := &file_icebath_packages_v1_packages_proto_msgTypes[11]
+	mi := &file_icebath_packages_v1_packages_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1200,7 +1476,7 @@ func (x *Newer) String() string {
 func (*Newer) ProtoMessage() {}
 
 func (x *Newer) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_packages_v1_packages_proto_msgTypes[11]
+	mi := &file_icebath_packages_v1_packages_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1213,7 +1489,7 @@ func (x *Newer) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Newer.ProtoReflect.Descriptor instead.
 func (*Newer) Descriptor() ([]byte, []int) {
-	return file_icebath_packages_v1_packages_proto_rawDescGZIP(), []int{11}
+	return file_icebath_packages_v1_packages_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *Newer) GetName() string {
@@ -1251,11 +1527,12 @@ func (x *Newer) GetFailure() string {
 	return ""
 }
 
+// What an update would change.
 type UpdatesResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Programs with available updates or lookup failures.
 	Programs []*Newer `protobuf:"bytes,1,rep,name=programs,proto3" json:"programs,omitempty"`
-	// Display names of Python sets that would be resolved and reinstalled.
+	// Titles of Python sets that would be resolved and reinstalled.
 	Sets []string `protobuf:"bytes,2,rep,name=sets,proto3" json:"sets,omitempty"`
 	// Feature Python environments with packages eligible for upgrade within constraints.
 	Environments []string `protobuf:"bytes,3,rep,name=environments,proto3" json:"environments,omitempty"`
@@ -1269,7 +1546,7 @@ type UpdatesResponse struct {
 
 func (x *UpdatesResponse) Reset() {
 	*x = UpdatesResponse{}
-	mi := &file_icebath_packages_v1_packages_proto_msgTypes[12]
+	mi := &file_icebath_packages_v1_packages_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1281,7 +1558,7 @@ func (x *UpdatesResponse) String() string {
 func (*UpdatesResponse) ProtoMessage() {}
 
 func (x *UpdatesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_packages_v1_packages_proto_msgTypes[12]
+	mi := &file_icebath_packages_v1_packages_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1294,7 +1571,7 @@ func (x *UpdatesResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpdatesResponse.ProtoReflect.Descriptor instead.
 func (*UpdatesResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_packages_v1_packages_proto_rawDescGZIP(), []int{12}
+	return file_icebath_packages_v1_packages_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *UpdatesResponse) GetPrograms() []*Newer {
@@ -1332,19 +1609,20 @@ func (x *UpdatesResponse) GetHeld() []string {
 	return nil
 }
 
+// Asks to update programs and Python package sets.
 type UpdateRequest struct {
-	state    protoimpl.MessageState `protogen:"open.v1"`
-	Profile  string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	Terminal *Terminal              `protobuf:"bytes,2,opt,name=terminal,proto3" json:"terminal,omitempty"`
-	// Programs and Python sets to update; updates all programs, outdated sets, and feature packages if empty.
-	Names         []string `protobuf:"bytes,3,rep,name=names,proto3" json:"names,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile: the window's profile, else the server's active profile, when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Programs and Python sets to update, or every program, outdated set and feature package when empty.
+	Names         []string `protobuf:"bytes,2,rep,name=names,proto3" json:"names,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *UpdateRequest) Reset() {
 	*x = UpdateRequest{}
-	mi := &file_icebath_packages_v1_packages_proto_msgTypes[13]
+	mi := &file_icebath_packages_v1_packages_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1356,7 +1634,7 @@ func (x *UpdateRequest) String() string {
 func (*UpdateRequest) ProtoMessage() {}
 
 func (x *UpdateRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_packages_v1_packages_proto_msgTypes[13]
+	mi := &file_icebath_packages_v1_packages_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1369,7 +1647,7 @@ func (x *UpdateRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpdateRequest.ProtoReflect.Descriptor instead.
 func (*UpdateRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_packages_v1_packages_proto_rawDescGZIP(), []int{13}
+	return file_icebath_packages_v1_packages_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *UpdateRequest) GetProfile() string {
@@ -1379,13 +1657,6 @@ func (x *UpdateRequest) GetProfile() string {
 	return ""
 }
 
-func (x *UpdateRequest) GetTerminal() *Terminal {
-	if x != nil {
-		return x.Terminal
-	}
-	return nil
-}
-
 func (x *UpdateRequest) GetNames() []string {
 	if x != nil {
 		return x.Names
@@ -1393,20 +1664,22 @@ func (x *UpdateRequest) GetNames() []string {
 	return nil
 }
 
+// Asks to pin a program to a version, or to reset a pin.
 type PinRequest struct {
-	state    protoimpl.MessageState `protogen:"open.v1"`
-	Profile  string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	Terminal *Terminal              `protobuf:"bytes,2,opt,name=terminal,proto3" json:"terminal,omitempty"`
-	Name     string                 `protobuf:"bytes,3,opt,name=name,proto3" json:"name,omitempty"`
-	// Target version to pin; empty resets to the build-pinned version or packages.
-	Version       string `protobuf:"bytes,4,opt,name=version,proto3" json:"version,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile: the window's profile, else the server's active profile, when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Program or Python set to pin.
+	Name string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	// Target version to pin, without spaces. Empty resets the program to the build-pinned version, or the set to its packages.
+	Version       string `protobuf:"bytes,3,opt,name=version,proto3" json:"version,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *PinRequest) Reset() {
 	*x = PinRequest{}
-	mi := &file_icebath_packages_v1_packages_proto_msgTypes[14]
+	mi := &file_icebath_packages_v1_packages_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1418,7 +1691,7 @@ func (x *PinRequest) String() string {
 func (*PinRequest) ProtoMessage() {}
 
 func (x *PinRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_packages_v1_packages_proto_msgTypes[14]
+	mi := &file_icebath_packages_v1_packages_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1431,7 +1704,7 @@ func (x *PinRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PinRequest.ProtoReflect.Descriptor instead.
 func (*PinRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_packages_v1_packages_proto_rawDescGZIP(), []int{14}
+	return file_icebath_packages_v1_packages_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *PinRequest) GetProfile() string {
@@ -1439,13 +1712,6 @@ func (x *PinRequest) GetProfile() string {
 		return x.Profile
 	}
 	return ""
-}
-
-func (x *PinRequest) GetTerminal() *Terminal {
-	if x != nil {
-		return x.Terminal
-	}
-	return nil
 }
 
 func (x *PinRequest) GetName() string {
@@ -1462,17 +1728,18 @@ func (x *PinRequest) GetVersion() string {
 	return ""
 }
 
+// Asks to remove unused downloads and stale Python environments.
 type CleanRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Profile       string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	Terminal      *Terminal              `protobuf:"bytes,2,opt,name=terminal,proto3" json:"terminal,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile: the window's profile, else the server's active profile, when empty.
+	Profile       string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *CleanRequest) Reset() {
 	*x = CleanRequest{}
-	mi := &file_icebath_packages_v1_packages_proto_msgTypes[15]
+	mi := &file_icebath_packages_v1_packages_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1484,7 +1751,7 @@ func (x *CleanRequest) String() string {
 func (*CleanRequest) ProtoMessage() {}
 
 func (x *CleanRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_packages_v1_packages_proto_msgTypes[15]
+	mi := &file_icebath_packages_v1_packages_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1497,7 +1764,7 @@ func (x *CleanRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CleanRequest.ProtoReflect.Descriptor instead.
 func (*CleanRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_packages_v1_packages_proto_rawDescGZIP(), []int{15}
+	return file_icebath_packages_v1_packages_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *CleanRequest) GetProfile() string {
@@ -1507,16 +1774,10 @@ func (x *CleanRequest) GetProfile() string {
 	return ""
 }
 
-func (x *CleanRequest) GetTerminal() *Terminal {
-	if x != nil {
-		return x.Terminal
-	}
-	return nil
-}
-
+// Asks for the environment variables installed programs export.
 type EnvRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Program names for merging environment variables; uses all pinned programs if empty.
+	// Programs whose environment variables are merged, or every pinned program when empty.
 	Names         []string `protobuf:"bytes,1,rep,name=names,proto3" json:"names,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1524,7 +1785,7 @@ type EnvRequest struct {
 
 func (x *EnvRequest) Reset() {
 	*x = EnvRequest{}
-	mi := &file_icebath_packages_v1_packages_proto_msgTypes[16]
+	mi := &file_icebath_packages_v1_packages_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1536,7 +1797,7 @@ func (x *EnvRequest) String() string {
 func (*EnvRequest) ProtoMessage() {}
 
 func (x *EnvRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_packages_v1_packages_proto_msgTypes[16]
+	mi := &file_icebath_packages_v1_packages_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1549,7 +1810,7 @@ func (x *EnvRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EnvRequest.ProtoReflect.Descriptor instead.
 func (*EnvRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_packages_v1_packages_proto_rawDescGZIP(), []int{16}
+	return file_icebath_packages_v1_packages_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *EnvRequest) GetNames() []string {
@@ -1559,16 +1820,18 @@ func (x *EnvRequest) GetNames() []string {
 	return nil
 }
 
+// Environment variables installed programs export.
 type EnvResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Env           map[string]string      `protobuf:"bytes,1,rep,name=env,proto3" json:"env,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Variable names and their values.
+	Env           map[string]string `protobuf:"bytes,1,rep,name=env,proto3" json:"env,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *EnvResponse) Reset() {
 	*x = EnvResponse{}
-	mi := &file_icebath_packages_v1_packages_proto_msgTypes[17]
+	mi := &file_icebath_packages_v1_packages_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1580,7 +1843,7 @@ func (x *EnvResponse) String() string {
 func (*EnvResponse) ProtoMessage() {}
 
 func (x *EnvResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_packages_v1_packages_proto_msgTypes[17]
+	mi := &file_icebath_packages_v1_packages_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1593,7 +1856,7 @@ func (x *EnvResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EnvResponse.ProtoReflect.Descriptor instead.
 func (*EnvResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_packages_v1_packages_proto_rawDescGZIP(), []int{17}
+	return file_icebath_packages_v1_packages_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *EnvResponse) GetEnv() map[string]string {
@@ -1603,16 +1866,18 @@ func (x *EnvResponse) GetEnv() map[string]string {
 	return nil
 }
 
+// Asks for the package management runs of a profile.
 type HistoryRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Profile       string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile: the window's profile, else the server's active profile, when empty.
+	Profile       string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *HistoryRequest) Reset() {
 	*x = HistoryRequest{}
-	mi := &file_icebath_packages_v1_packages_proto_msgTypes[18]
+	mi := &file_icebath_packages_v1_packages_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1624,7 +1889,7 @@ func (x *HistoryRequest) String() string {
 func (*HistoryRequest) ProtoMessage() {}
 
 func (x *HistoryRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_packages_v1_packages_proto_msgTypes[18]
+	mi := &file_icebath_packages_v1_packages_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1637,7 +1902,7 @@ func (x *HistoryRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HistoryRequest.ProtoReflect.Descriptor instead.
 func (*HistoryRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_packages_v1_packages_proto_rawDescGZIP(), []int{18}
+	return file_icebath_packages_v1_packages_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *HistoryRequest) GetProfile() string {
@@ -1650,21 +1915,25 @@ func (x *HistoryRequest) GetProfile() string {
 // Outcome of a single program step within a run.
 type Step struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Display name of the target program.
+	// Name of the program, or title of the Python set, the step acted on.
 	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
-	Ok   bool   `protobuf:"varint,2,opt,name=ok,proto3" json:"ok,omitempty"`
+	// True if the step succeeded.
+	Ok bool `protobuf:"varint,2,opt,name=ok,proto3" json:"ok,omitempty"`
 	// Outcome details, such as the new version or failure reason.
 	Detail string `protobuf:"bytes,3,opt,name=detail,proto3" json:"detail,omitempty"`
-	// Log file path containing full output on failure, if any.
-	Log           string                 `protobuf:"bytes,4,opt,name=log,proto3" json:"log,omitempty"`
-	At            *timestamppb.Timestamp `protobuf:"bytes,5,opt,name=at,proto3" json:"at,omitempty"`
+	// Log file path containing full output on failure, if any, which Log reads.
+	Log string `protobuf:"bytes,4,opt,name=log,proto3" json:"log,omitempty"`
+	// When the step finished.
+	At *timestamppb.Timestamp `protobuf:"bytes,5,opt,name=at,proto3" json:"at,omitempty"`
+	// The last lines of the failure log, sent in Event.step and Done.failed and empty in History, which Log reads in full.
+	LogTail       string `protobuf:"bytes,6,opt,name=log_tail,json=logTail,proto3" json:"log_tail,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *Step) Reset() {
 	*x = Step{}
-	mi := &file_icebath_packages_v1_packages_proto_msgTypes[19]
+	mi := &file_icebath_packages_v1_packages_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1676,7 +1945,7 @@ func (x *Step) String() string {
 func (*Step) ProtoMessage() {}
 
 func (x *Step) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_packages_v1_packages_proto_msgTypes[19]
+	mi := &file_icebath_packages_v1_packages_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1689,7 +1958,7 @@ func (x *Step) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Step.ProtoReflect.Descriptor instead.
 func (*Step) Descriptor() ([]byte, []int) {
-	return file_icebath_packages_v1_packages_proto_rawDescGZIP(), []int{19}
+	return file_icebath_packages_v1_packages_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *Step) GetName() string {
@@ -1727,17 +1996,29 @@ func (x *Step) GetAt() *timestamppb.Timestamp {
 	return nil
 }
 
+func (x *Step) GetLogTail() string {
+	if x != nil {
+		return x.LogTail
+	}
+	return ""
+}
+
 // Historical package operation record.
 type Run struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Kind    Kind                   `protobuf:"varint,1,opt,name=kind,proto3,enum=icebath.packages.v1.Kind" json:"kind,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// What the run did.
+	Kind Kind `protobuf:"varint,1,opt,name=kind,proto3,enum=icebath.packages.v1.Kind" json:"kind,omitempty"`
+	// When the run started.
 	Started *timestamppb.Timestamp `protobuf:"bytes,2,opt,name=started,proto3" json:"started,omitempty"`
-	// Completion timestamp; unset if the run did not finish.
+	// When the run finished, unset when it did not.
 	Finished *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=finished,proto3" json:"finished,omitempty"`
-	Ok       bool                   `protobuf:"varint,4,opt,name=ok,proto3" json:"ok,omitempty"`
-	// Target package names; empty if the run targeted all packages.
-	Names    []string `protobuf:"bytes,5,rep,name=names,proto3" json:"names,omitempty"`
-	Steps    []*Step  `protobuf:"bytes,6,rep,name=steps,proto3" json:"steps,omitempty"`
+	// True if the run succeeded.
+	Ok bool `protobuf:"varint,4,opt,name=ok,proto3" json:"ok,omitempty"`
+	// Programs the run was asked for, empty when it covered every program.
+	Names []string `protobuf:"bytes,5,rep,name=names,proto3" json:"names,omitempty"`
+	// Steps of the run, in order.
+	Steps []*Step `protobuf:"bytes,6,rep,name=steps,proto3" json:"steps,omitempty"`
+	// Problems that did not fail the run.
 	Warnings []string `protobuf:"bytes,7,rep,name=warnings,proto3" json:"warnings,omitempty"`
 	// Reason the operation refused to install a package, if any.
 	Refusal       string `protobuf:"bytes,8,opt,name=refusal,proto3" json:"refusal,omitempty"`
@@ -1747,7 +2028,7 @@ type Run struct {
 
 func (x *Run) Reset() {
 	*x = Run{}
-	mi := &file_icebath_packages_v1_packages_proto_msgTypes[20]
+	mi := &file_icebath_packages_v1_packages_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1759,7 +2040,7 @@ func (x *Run) String() string {
 func (*Run) ProtoMessage() {}
 
 func (x *Run) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_packages_v1_packages_proto_msgTypes[20]
+	mi := &file_icebath_packages_v1_packages_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1772,7 +2053,7 @@ func (x *Run) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Run.ProtoReflect.Descriptor instead.
 func (*Run) Descriptor() ([]byte, []int) {
-	return file_icebath_packages_v1_packages_proto_rawDescGZIP(), []int{20}
+	return file_icebath_packages_v1_packages_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *Run) GetKind() Kind {
@@ -1831,16 +2112,18 @@ func (x *Run) GetRefusal() string {
 	return ""
 }
 
+// Package management runs of a profile.
 type HistoryResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Runs          []*Run                 `protobuf:"bytes,1,rep,name=runs,proto3" json:"runs,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Runs, newest first.
+	Runs          []*Run `protobuf:"bytes,1,rep,name=runs,proto3" json:"runs,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *HistoryResponse) Reset() {
 	*x = HistoryResponse{}
-	mi := &file_icebath_packages_v1_packages_proto_msgTypes[21]
+	mi := &file_icebath_packages_v1_packages_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1852,7 +2135,7 @@ func (x *HistoryResponse) String() string {
 func (*HistoryResponse) ProtoMessage() {}
 
 func (x *HistoryResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_packages_v1_packages_proto_msgTypes[21]
+	mi := &file_icebath_packages_v1_packages_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1865,7 +2148,7 @@ func (x *HistoryResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HistoryResponse.ProtoReflect.Descriptor instead.
 func (*HistoryResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_packages_v1_packages_proto_rawDescGZIP(), []int{21}
+	return file_icebath_packages_v1_packages_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *HistoryResponse) GetRuns() []*Run {
@@ -1875,9 +2158,11 @@ func (x *HistoryResponse) GetRuns() []*Run {
 	return nil
 }
 
+// Asks for the log of a failed step.
 type LogRequest struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile: the window's profile, else the server's active profile, when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	// Log file path as returned in a step record.
 	Path          string `protobuf:"bytes,2,opt,name=path,proto3" json:"path,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -1886,7 +2171,7 @@ type LogRequest struct {
 
 func (x *LogRequest) Reset() {
 	*x = LogRequest{}
-	mi := &file_icebath_packages_v1_packages_proto_msgTypes[22]
+	mi := &file_icebath_packages_v1_packages_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1898,7 +2183,7 @@ func (x *LogRequest) String() string {
 func (*LogRequest) ProtoMessage() {}
 
 func (x *LogRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_packages_v1_packages_proto_msgTypes[22]
+	mi := &file_icebath_packages_v1_packages_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1911,7 +2196,7 @@ func (x *LogRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LogRequest.ProtoReflect.Descriptor instead.
 func (*LogRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_packages_v1_packages_proto_rawDescGZIP(), []int{22}
+	return file_icebath_packages_v1_packages_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *LogRequest) GetProfile() string {
@@ -1928,16 +2213,18 @@ func (x *LogRequest) GetPath() string {
 	return ""
 }
 
+// Full output of a failed step.
 type LogResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Text          string                 `protobuf:"bytes,1,opt,name=text,proto3" json:"text,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Log text.
+	Text          string `protobuf:"bytes,1,opt,name=text,proto3" json:"text,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *LogResponse) Reset() {
 	*x = LogResponse{}
-	mi := &file_icebath_packages_v1_packages_proto_msgTypes[23]
+	mi := &file_icebath_packages_v1_packages_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1949,7 +2236,7 @@ func (x *LogResponse) String() string {
 func (*LogResponse) ProtoMessage() {}
 
 func (x *LogResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_packages_v1_packages_proto_msgTypes[23]
+	mi := &file_icebath_packages_v1_packages_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1962,7 +2249,7 @@ func (x *LogResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LogResponse.ProtoReflect.Descriptor instead.
 func (*LogResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_packages_v1_packages_proto_rawDescGZIP(), []int{23}
+	return file_icebath_packages_v1_packages_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *LogResponse) GetText() string {
@@ -1972,9 +2259,11 @@ func (x *LogResponse) GetText() string {
 	return ""
 }
 
+// Asks to verify installed programs and the shared uv cache.
 type VerifyRequest struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile: the window's profile, else the server's active profile, when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	// True to delete corrupt entries from the shared uv cache so they are fetched again.
 	Repair        bool `protobuf:"varint,2,opt,name=repair,proto3" json:"repair,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -1983,7 +2272,7 @@ type VerifyRequest struct {
 
 func (x *VerifyRequest) Reset() {
 	*x = VerifyRequest{}
-	mi := &file_icebath_packages_v1_packages_proto_msgTypes[24]
+	mi := &file_icebath_packages_v1_packages_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1995,7 +2284,7 @@ func (x *VerifyRequest) String() string {
 func (*VerifyRequest) ProtoMessage() {}
 
 func (x *VerifyRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_packages_v1_packages_proto_msgTypes[24]
+	mi := &file_icebath_packages_v1_packages_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2008,7 +2297,7 @@ func (x *VerifyRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use VerifyRequest.ProtoReflect.Descriptor instead.
 func (*VerifyRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_packages_v1_packages_proto_rawDescGZIP(), []int{24}
+	return file_icebath_packages_v1_packages_proto_rawDescGZIP(), []int{25}
 }
 
 func (x *VerifyRequest) GetProfile() string {
@@ -2027,9 +2316,11 @@ func (x *VerifyRequest) GetRepair() bool {
 
 // Verification result for one program.
 type Verified struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Name    string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
-	Verdict Verdict                `protobuf:"varint,2,opt,name=verdict,proto3,enum=icebath.packages.v1.Verdict" json:"verdict,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Program name.
+	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	// Outcome of the verification.
+	Verdict Verdict `protobuf:"varint,2,opt,name=verdict,proto3,enum=icebath.packages.v1.Verdict" json:"verdict,omitempty"`
 	// Installed version, if any.
 	Version string `protobuf:"bytes,3,opt,name=version,proto3" json:"version,omitempty"`
 	// Explanation of the verdict, such as the verification failure.
@@ -2042,7 +2333,7 @@ type Verified struct {
 
 func (x *Verified) Reset() {
 	*x = Verified{}
-	mi := &file_icebath_packages_v1_packages_proto_msgTypes[25]
+	mi := &file_icebath_packages_v1_packages_proto_msgTypes[26]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2054,7 +2345,7 @@ func (x *Verified) String() string {
 func (*Verified) ProtoMessage() {}
 
 func (x *Verified) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_packages_v1_packages_proto_msgTypes[25]
+	mi := &file_icebath_packages_v1_packages_proto_msgTypes[26]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2067,7 +2358,7 @@ func (x *Verified) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Verified.ProtoReflect.Descriptor instead.
 func (*Verified) Descriptor() ([]byte, []int) {
-	return file_icebath_packages_v1_packages_proto_rawDescGZIP(), []int{25}
+	return file_icebath_packages_v1_packages_proto_rawDescGZIP(), []int{26}
 }
 
 func (x *Verified) GetName() string {
@@ -2105,9 +2396,11 @@ func (x *Verified) GetOptional() bool {
 	return false
 }
 
+// Verification of installed programs and the shared uv cache.
 type VerifyResponse struct {
-	state    protoimpl.MessageState `protogen:"open.v1"`
-	Programs []*Verified            `protobuf:"bytes,1,rep,name=programs,proto3" json:"programs,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// One result per program.
+	Programs []*Verified `protobuf:"bytes,1,rep,name=programs,proto3" json:"programs,omitempty"`
 	// Shared uv cache directory that was checked.
 	Cache string `protobuf:"bytes,2,opt,name=cache,proto3" json:"cache,omitempty"`
 	// Packages with corrupt uv cache entries remaining after the check.
@@ -2124,7 +2417,7 @@ type VerifyResponse struct {
 
 func (x *VerifyResponse) Reset() {
 	*x = VerifyResponse{}
-	mi := &file_icebath_packages_v1_packages_proto_msgTypes[26]
+	mi := &file_icebath_packages_v1_packages_proto_msgTypes[27]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2136,7 +2429,7 @@ func (x *VerifyResponse) String() string {
 func (*VerifyResponse) ProtoMessage() {}
 
 func (x *VerifyResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_packages_v1_packages_proto_msgTypes[26]
+	mi := &file_icebath_packages_v1_packages_proto_msgTypes[27]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2149,7 +2442,7 @@ func (x *VerifyResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use VerifyResponse.ProtoReflect.Descriptor instead.
 func (*VerifyResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_packages_v1_packages_proto_rawDescGZIP(), []int{26}
+	return file_icebath_packages_v1_packages_proto_rawDescGZIP(), []int{27}
 }
 
 func (x *VerifyResponse) GetPrograms() []*Verified {
@@ -2194,30 +2487,31 @@ func (x *VerifyResponse) GetOk() bool {
 	return false
 }
 
+// Asks to prepare or reuse a named isolated Python environment.
 type EnvironmentRequest struct {
-	state    protoimpl.MessageState `protogen:"open.v1"`
-	Profile  string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	Terminal *Terminal              `protobuf:"bytes,2,opt,name=terminal,proto3" json:"terminal,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile: the window's profile, else the server's active profile, when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	// Environment name made of letters, digits, dots, dashes, and underscores.
-	Name string `protobuf:"bytes,3,opt,name=name,proto3" json:"name,omitempty"`
+	Name string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
 	// Python sets whose requirements the environment installs.
-	Sets []string `protobuf:"bytes,4,rep,name=sets,proto3" json:"sets,omitempty"`
+	Sets []string `protobuf:"bytes,3,rep,name=sets,proto3" json:"sets,omitempty"`
 	// Additional PEP 508 requirements.
-	Requirements []string `protobuf:"bytes,5,rep,name=requirements,proto3" json:"requirements,omitempty"`
+	Requirements []string `protobuf:"bytes,4,rep,name=requirements,proto3" json:"requirements,omitempty"`
 	// Directory of a Python project whose locked dependencies (pyproject.toml and uv.lock) the environment installs, without the project
-	// itself; sets and requirements must be empty when it is given.
-	Project string `protobuf:"bytes,6,opt,name=project,proto3" json:"project,omitempty"`
-	// Optional dependency extras of the locked project to install as well; only with project.
-	Extras []string `protobuf:"bytes,7,rep,name=extras,proto3" json:"extras,omitempty"`
-	// Dependency groups of the locked project to install as well, such as a test group; only with project.
-	Groups        []string `protobuf:"bytes,8,rep,name=groups,proto3" json:"groups,omitempty"`
+	// itself. Sets and requirements must be empty when it is given.
+	Project string `protobuf:"bytes,5,opt,name=project,proto3" json:"project,omitempty"`
+	// Optional dependency extras of the locked project to install as well, only with project.
+	Extras []string `protobuf:"bytes,6,rep,name=extras,proto3" json:"extras,omitempty"`
+	// Dependency groups of the locked project to install as well, such as a test group, only with project.
+	Groups        []string `protobuf:"bytes,7,rep,name=groups,proto3" json:"groups,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *EnvironmentRequest) Reset() {
 	*x = EnvironmentRequest{}
-	mi := &file_icebath_packages_v1_packages_proto_msgTypes[27]
+	mi := &file_icebath_packages_v1_packages_proto_msgTypes[28]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2229,7 +2523,7 @@ func (x *EnvironmentRequest) String() string {
 func (*EnvironmentRequest) ProtoMessage() {}
 
 func (x *EnvironmentRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_packages_v1_packages_proto_msgTypes[27]
+	mi := &file_icebath_packages_v1_packages_proto_msgTypes[28]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2242,7 +2536,7 @@ func (x *EnvironmentRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EnvironmentRequest.ProtoReflect.Descriptor instead.
 func (*EnvironmentRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_packages_v1_packages_proto_rawDescGZIP(), []int{27}
+	return file_icebath_packages_v1_packages_proto_rawDescGZIP(), []int{28}
 }
 
 func (x *EnvironmentRequest) GetProfile() string {
@@ -2250,13 +2544,6 @@ func (x *EnvironmentRequest) GetProfile() string {
 		return x.Profile
 	}
 	return ""
-}
-
-func (x *EnvironmentRequest) GetTerminal() *Terminal {
-	if x != nil {
-		return x.Terminal
-	}
-	return nil
 }
 
 func (x *EnvironmentRequest) GetName() string {
@@ -2307,8 +2594,9 @@ type Candidate struct {
 	// Executable path, or the path or name that was checked when absent.
 	Value string `protobuf:"bytes,1,opt,name=value,proto3" json:"value,omitempty"`
 	// Where it was checked: explicit, PATH, store, or known_dir:<directory>.
-	Source  string `protobuf:"bytes,2,opt,name=source,proto3" json:"source,omitempty"`
-	Present bool   `protobuf:"varint,3,opt,name=present,proto3" json:"present,omitempty"`
+	Source string `protobuf:"bytes,2,opt,name=source,proto3" json:"source,omitempty"`
+	// True if an executable file exists there.
+	Present bool `protobuf:"varint,3,opt,name=present,proto3" json:"present,omitempty"`
 	// Reason a present file is not used, such as an app execution alias without its package.
 	Excluded      string `protobuf:"bytes,4,opt,name=excluded,proto3" json:"excluded,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -2317,7 +2605,7 @@ type Candidate struct {
 
 func (x *Candidate) Reset() {
 	*x = Candidate{}
-	mi := &file_icebath_packages_v1_packages_proto_msgTypes[28]
+	mi := &file_icebath_packages_v1_packages_proto_msgTypes[29]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2329,7 +2617,7 @@ func (x *Candidate) String() string {
 func (*Candidate) ProtoMessage() {}
 
 func (x *Candidate) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_packages_v1_packages_proto_msgTypes[28]
+	mi := &file_icebath_packages_v1_packages_proto_msgTypes[29]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2342,7 +2630,7 @@ func (x *Candidate) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Candidate.ProtoReflect.Descriptor instead.
 func (*Candidate) Descriptor() ([]byte, []int) {
-	return file_icebath_packages_v1_packages_proto_rawDescGZIP(), []int{28}
+	return file_icebath_packages_v1_packages_proto_rawDescGZIP(), []int{29}
 }
 
 func (x *Candidate) GetValue() string {
@@ -2373,12 +2661,14 @@ func (x *Candidate) GetExcluded() string {
 	return ""
 }
 
+// Asks where a command resolves.
 type ResolveRequest struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile: the window's profile, else the server's active profile, when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	// Command name or absolute path to resolve.
 	Command string `protobuf:"bytes,2,opt,name=command,proto3" json:"command,omitempty"`
-	// Managed program providing the command; defaults to the program whose binary has the command's name.
+	// Managed program providing the command, or the program whose binary has the command's name when empty.
 	Program       string `protobuf:"bytes,3,opt,name=program,proto3" json:"program,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2386,7 +2676,7 @@ type ResolveRequest struct {
 
 func (x *ResolveRequest) Reset() {
 	*x = ResolveRequest{}
-	mi := &file_icebath_packages_v1_packages_proto_msgTypes[29]
+	mi := &file_icebath_packages_v1_packages_proto_msgTypes[30]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2398,7 +2688,7 @@ func (x *ResolveRequest) String() string {
 func (*ResolveRequest) ProtoMessage() {}
 
 func (x *ResolveRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_packages_v1_packages_proto_msgTypes[29]
+	mi := &file_icebath_packages_v1_packages_proto_msgTypes[30]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2411,7 +2701,7 @@ func (x *ResolveRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ResolveRequest.ProtoReflect.Descriptor instead.
 func (*ResolveRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_packages_v1_packages_proto_rawDescGZIP(), []int{29}
+	return file_icebath_packages_v1_packages_proto_rawDescGZIP(), []int{30}
 }
 
 func (x *ResolveRequest) GetProfile() string {
@@ -2435,11 +2725,14 @@ func (x *ResolveRequest) GetProgram() string {
 	return ""
 }
 
+// Where a command resolves.
 type ResolveResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Found Found                  `protobuf:"varint,1,opt,name=found,proto3,enum=icebath.packages.v1.Found" json:"found,omitempty"`
+	// How the command was found.
+	Found Found `protobuf:"varint,1,opt,name=found,proto3,enum=icebath.packages.v1.Found" json:"found,omitempty"`
 	// Path of the first usable candidate, or empty when missing.
-	Path          string       `protobuf:"bytes,2,opt,name=path,proto3" json:"path,omitempty"`
+	Path string `protobuf:"bytes,2,opt,name=path,proto3" json:"path,omitempty"`
+	// Every place checked, in lookup order.
 	Candidates    []*Candidate `protobuf:"bytes,3,rep,name=candidates,proto3" json:"candidates,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2447,7 +2740,7 @@ type ResolveResponse struct {
 
 func (x *ResolveResponse) Reset() {
 	*x = ResolveResponse{}
-	mi := &file_icebath_packages_v1_packages_proto_msgTypes[30]
+	mi := &file_icebath_packages_v1_packages_proto_msgTypes[31]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2459,7 +2752,7 @@ func (x *ResolveResponse) String() string {
 func (*ResolveResponse) ProtoMessage() {}
 
 func (x *ResolveResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_packages_v1_packages_proto_msgTypes[30]
+	mi := &file_icebath_packages_v1_packages_proto_msgTypes[31]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2472,7 +2765,7 @@ func (x *ResolveResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ResolveResponse.ProtoReflect.Descriptor instead.
 func (*ResolveResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_packages_v1_packages_proto_rawDescGZIP(), []int{30}
+	return file_icebath_packages_v1_packages_proto_rawDescGZIP(), []int{31}
 }
 
 func (x *ResolveResponse) GetFound() Found {
@@ -2500,24 +2793,35 @@ var File_icebath_packages_v1_packages_proto protoreflect.FileDescriptor
 
 const file_icebath_packages_v1_packages_proto_rawDesc = "" +
 	"\n" +
-	"\"icebath/packages/v1/packages.proto\x12\x13icebath.packages.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"4\n" +
-	"\bTerminal\x12\x12\n" +
-	"\x04live\x18\x01 \x01(\bR\x04live\x12\x14\n" +
-	"\x05width\x18\x02 \x01(\x05R\x05width\"I\n" +
+	"\"icebath/packages/v1/packages.proto\x12\x13icebath.packages.v1\x1a\x1fgoogle/protobuf/timestamp.proto\x1a icebath/options/v1/options.proto\"I\n" +
 	"\x04Line\x12\x12\n" +
 	"\x04text\x18\x01 \x01(\tR\x04text\x12-\n" +
-	"\x04tone\x18\x02 \x01(\x0e2\x19.icebath.packages.v1.ToneR\x04tone\"\x8b\x01\n" +
+	"\x04tone\x18\x02 \x01(\x0e2\x19.icebath.packages.v1.ToneR\x04tone\"\x94\x01\n" +
+	"\bProgress\x120\n" +
+	"\x05stage\x18\x01 \x01(\x0e2\x1a.icebath.packages.v1.StageR\x05stage\x12\x18\n" +
+	"\aprogram\x18\x02 \x01(\tR\aprogram\x12\x12\n" +
+	"\x04done\x18\x03 \x01(\x03R\x04done\x12\x14\n" +
+	"\x05total\x18\x04 \x01(\x03R\x05total\x12\x12\n" +
+	"\x04text\x18\x05 \x01(\tR\x04text\"\x97\x02\n" +
 	"\x05Event\x12/\n" +
-	"\x04line\x18\x01 \x01(\v2\x19.icebath.packages.v1.LineH\x00R\x04line\x12\x18\n" +
-	"\x06status\x18\x02 \x01(\tH\x00R\x06status\x12/\n" +
-	"\x04done\x18\x03 \x01(\v2\x19.icebath.packages.v1.DoneH\x00R\x04doneB\x06\n" +
-	"\x04kind\"D\n" +
+	"\x04line\x18\x01 \x01(\v2\x19.icebath.packages.v1.LineH\x00R\x04line\x12;\n" +
+	"\bprogress\x18\x02 \x01(\v2\x1d.icebath.packages.v1.ProgressH\x00R\bprogress\x12/\n" +
+	"\x04done\x18\x03 \x01(\v2\x19.icebath.packages.v1.DoneH\x00R\x04done\x12/\n" +
+	"\x04step\x18\x04 \x01(\v2\x19.icebath.packages.v1.StepH\x00R\x04step\x12\x1a\n" +
+	"\awarning\x18\x05 \x01(\tH\x00R\awarning\x12\x1a\n" +
+	"\arefusal\x18\x06 \x01(\tH\x00R\arefusalB\x06\n" +
+	"\x04kind\"w\n" +
 	"\x04Done\x12\x0e\n" +
 	"\x02ok\x18\x01 \x01(\bR\x02ok\x12\x14\n" +
 	"\x05error\x18\x02 \x01(\tR\x05error\x12\x16\n" +
-	"\x06result\x18\x03 \x01(\tR\x06result\"'\n" +
+	"\x06result\x18\x03 \x01(\tR\x06result\x121\n" +
+	"\x06failed\x18\x04 \x03(\v2\x19.icebath.packages.v1.StepR\x06failed\"'\n" +
 	"\vListRequest\x12\x18\n" +
-	"\aprofile\x18\x01 \x01(\tR\aprofile\"\xe6\x03\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\"L\n" +
+	"\x06Action\x12\x12\n" +
+	"\x04verb\x18\x01 \x01(\tR\x04verb\x12\x14\n" +
+	"\x05about\x18\x02 \x01(\tR\x05about\x12\x18\n" +
+	"\aconfirm\x18\x03 \x01(\tR\aconfirm\"\xf3\x04\n" +
 	"\aProgram\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x14\n" +
 	"\x05title\x18\x02 \x01(\tR\x05title\x12\x14\n" +
@@ -2537,24 +2841,26 @@ const file_icebath_packages_v1_packages_proto_rawDesc = "" +
 	"\x04used\x18\x0f \x01(\bR\x04used\x12\x16\n" +
 	"\x06shared\x18\x10 \x01(\bR\x06shared\x12\x18\n" +
 	"\aupdated\x18\x11 \x01(\bR\aupdated\x12\x1a\n" +
-	"\bprovided\x18\x12 \x01(\bR\bprovided\"H\n" +
+	"\bprovided\x18\x12 \x01(\bR\bprovided\x12\x18\n" +
+	"\asection\x18\x13 \x01(\tR\asection\x12\x12\n" +
+	"\x04kept\x18\x14 \x01(\bR\x04kept\x12\x12\n" +
+	"\x04size\x18\x15 \x01(\x03R\x04size\x125\n" +
+	"\aactions\x18\x16 \x03(\v2\x1b.icebath.packages.v1.ActionR\aactions\x12\x12\n" +
+	"\x04note\x18\x17 \x01(\tR\x04note\"H\n" +
 	"\fListResponse\x128\n" +
-	"\bprograms\x18\x01 \x03(\v2\x1c.icebath.packages.v1.ProgramR\bprograms\"\xc3\x01\n" +
+	"\bprograms\x18\x01 \x03(\v2\x1c.icebath.packages.v1.ProgramR\bprograms\"\x88\x01\n" +
 	"\x0eInstallRequest\x12\x18\n" +
-	"\aprofile\x18\x01 \x01(\tR\aprofile\x129\n" +
-	"\bterminal\x18\x02 \x01(\v2\x1d.icebath.packages.v1.TerminalR\bterminal\x12\x14\n" +
-	"\x05names\x18\x03 \x03(\tR\x05names\x12\x18\n" +
-	"\awithout\x18\x04 \x03(\tR\awithout\x12\x16\n" +
-	"\x06target\x18\x05 \x01(\tR\x06target\x12\x14\n" +
-	"\x05trust\x18\x06 \x01(\bR\x05trust\"z\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x14\n" +
+	"\x05names\x18\x02 \x03(\tR\x05names\x12\x18\n" +
+	"\awithout\x18\x03 \x03(\tR\awithout\x12\x16\n" +
+	"\x06target\x18\x04 \x01(\tR\x06target\x12\x14\n" +
+	"\x05trust\x18\x05 \x01(\bR\x05trust\"?\n" +
 	"\rRemoveRequest\x12\x18\n" +
-	"\aprofile\x18\x01 \x01(\tR\aprofile\x129\n" +
-	"\bterminal\x18\x02 \x01(\v2\x1d.icebath.packages.v1.TerminalR\bterminal\x12\x14\n" +
-	"\x05names\x18\x03 \x03(\tR\x05names\"y\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x14\n" +
+	"\x05names\x18\x02 \x03(\tR\x05names\">\n" +
 	"\fCheckRequest\x12\x18\n" +
-	"\aprofile\x18\x01 \x01(\tR\aprofile\x129\n" +
-	"\bterminal\x18\x02 \x01(\v2\x1d.icebath.packages.v1.TerminalR\bterminal\x12\x14\n" +
-	"\x05names\x18\x03 \x03(\tR\x05names\"@\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x14\n" +
+	"\x05names\x18\x02 \x03(\tR\x05names\"@\n" +
 	"\x0eUpdatesRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x14\n" +
 	"\x05names\x18\x02 \x03(\tR\x05names\"\x7f\n" +
@@ -2569,20 +2875,17 @@ const file_icebath_packages_v1_packages_proto_rawDesc = "" +
 	"\x04sets\x18\x02 \x03(\tR\x04sets\x12\"\n" +
 	"\fenvironments\x18\x03 \x03(\tR\fenvironments\x12\x12\n" +
 	"\x04node\x18\x04 \x03(\tR\x04node\x12\x12\n" +
-	"\x04held\x18\x05 \x03(\tR\x04held\"z\n" +
+	"\x04held\x18\x05 \x03(\tR\x04held\"?\n" +
 	"\rUpdateRequest\x12\x18\n" +
-	"\aprofile\x18\x01 \x01(\tR\aprofile\x129\n" +
-	"\bterminal\x18\x02 \x01(\v2\x1d.icebath.packages.v1.TerminalR\bterminal\x12\x14\n" +
-	"\x05names\x18\x03 \x03(\tR\x05names\"\x8f\x01\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x14\n" +
+	"\x05names\x18\x02 \x03(\tR\x05names\"T\n" +
 	"\n" +
 	"PinRequest\x12\x18\n" +
-	"\aprofile\x18\x01 \x01(\tR\aprofile\x129\n" +
-	"\bterminal\x18\x02 \x01(\v2\x1d.icebath.packages.v1.TerminalR\bterminal\x12\x12\n" +
-	"\x04name\x18\x03 \x01(\tR\x04name\x12\x18\n" +
-	"\aversion\x18\x04 \x01(\tR\aversion\"c\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x12\n" +
+	"\x04name\x18\x02 \x01(\tR\x04name\x12\x18\n" +
+	"\aversion\x18\x03 \x01(\tR\aversion\"(\n" +
 	"\fCleanRequest\x12\x18\n" +
-	"\aprofile\x18\x01 \x01(\tR\aprofile\x129\n" +
-	"\bterminal\x18\x02 \x01(\v2\x1d.icebath.packages.v1.TerminalR\bterminal\"\"\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\"\"\n" +
 	"\n" +
 	"EnvRequest\x12\x14\n" +
 	"\x05names\x18\x01 \x03(\tR\x05names\"\x82\x01\n" +
@@ -2592,13 +2895,14 @@ const file_icebath_packages_v1_packages_proto_rawDesc = "" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"*\n" +
 	"\x0eHistoryRequest\x12\x18\n" +
-	"\aprofile\x18\x01 \x01(\tR\aprofile\"\x80\x01\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\"\x9b\x01\n" +
 	"\x04Step\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x0e\n" +
 	"\x02ok\x18\x02 \x01(\bR\x02ok\x12\x16\n" +
 	"\x06detail\x18\x03 \x01(\tR\x06detail\x12\x10\n" +
 	"\x03log\x18\x04 \x01(\tR\x03log\x12*\n" +
-	"\x02at\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\x02at\"\xaf\x02\n" +
+	"\x02at\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\x02at\x12\x19\n" +
+	"\blog_tail\x18\x06 \x01(\tR\alogTail\"\xaf\x02\n" +
 	"\x03Run\x12-\n" +
 	"\x04kind\x18\x01 \x01(\x0e2\x19.icebath.packages.v1.KindR\x04kind\x124\n" +
 	"\astarted\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\astarted\x126\n" +
@@ -2632,16 +2936,15 @@ const file_icebath_packages_v1_packages_proto_rawDesc = "" +
 	"\brepaired\x18\x04 \x03(\tR\brepaired\x12\x1f\n" +
 	"\vcache_error\x18\x05 \x01(\tR\n" +
 	"cacheError\x12\x0e\n" +
-	"\x02ok\x18\x06 \x01(\bR\x02ok\"\xff\x01\n" +
+	"\x02ok\x18\x06 \x01(\bR\x02ok\"\xc4\x01\n" +
 	"\x12EnvironmentRequest\x12\x18\n" +
-	"\aprofile\x18\x01 \x01(\tR\aprofile\x129\n" +
-	"\bterminal\x18\x02 \x01(\v2\x1d.icebath.packages.v1.TerminalR\bterminal\x12\x12\n" +
-	"\x04name\x18\x03 \x01(\tR\x04name\x12\x12\n" +
-	"\x04sets\x18\x04 \x03(\tR\x04sets\x12\"\n" +
-	"\frequirements\x18\x05 \x03(\tR\frequirements\x12\x18\n" +
-	"\aproject\x18\x06 \x01(\tR\aproject\x12\x16\n" +
-	"\x06extras\x18\a \x03(\tR\x06extras\x12\x16\n" +
-	"\x06groups\x18\b \x03(\tR\x06groups\"o\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x12\n" +
+	"\x04name\x18\x02 \x01(\tR\x04name\x12\x12\n" +
+	"\x04sets\x18\x03 \x03(\tR\x04sets\x12\"\n" +
+	"\frequirements\x18\x04 \x03(\tR\frequirements\x12\x18\n" +
+	"\aproject\x18\x05 \x01(\tR\aproject\x12\x16\n" +
+	"\x06extras\x18\x06 \x03(\tR\x06extras\x12\x16\n" +
+	"\x06groups\x18\a \x03(\tR\x06groups\"o\n" +
 	"\tCandidate\x12\x14\n" +
 	"\x05value\x18\x01 \x01(\tR\x05value\x12\x16\n" +
 	"\x06source\x18\x02 \x01(\tR\x06source\x12\x18\n" +
@@ -2656,14 +2959,21 @@ const file_icebath_packages_v1_packages_proto_rawDesc = "" +
 	"\x04path\x18\x02 \x01(\tR\x04path\x12>\n" +
 	"\n" +
 	"candidates\x18\x03 \x03(\v2\x1e.icebath.packages.v1.CandidateR\n" +
-	"candidates*e\n" +
+	"candidates*h\n" +
 	"\x04Tone\x12\x14\n" +
 	"\x10TONE_UNSPECIFIED\x10\x00\x12\r\n" +
 	"\tTONE_STEP\x10\x01\x12\r\n" +
 	"\tTONE_GOOD\x10\x02\x12\r\n" +
 	"\tTONE_WARN\x10\x03\x12\f\n" +
-	"\bTONE_BAD\x10\x04\x12\f\n" +
-	"\bTONE_DIM\x10\x05*\x80\x01\n" +
+	"\bTONE_BAD\x10\x04\x12\x0f\n" +
+	"\vTONE_DETAIL\x10\x05*f\n" +
+	"\x05Stage\x12\x15\n" +
+	"\x11STAGE_UNSPECIFIED\x10\x00\x12\x0e\n" +
+	"\n" +
+	"STAGE_STEP\x10\x01\x12\x12\n" +
+	"\x0eSTAGE_DOWNLOAD\x10\x02\x12\x10\n" +
+	"\fSTAGE_UNPACK\x10\x03\x12\x10\n" +
+	"\fSTAGE_VERIFY\x10\x04*\x80\x01\n" +
 	"\x05State\x12\x15\n" +
 	"\x11STATE_UNSPECIFIED\x10\x00\x12\x10\n" +
 	"\fSTATE_ABSENT\x10\x01\x12\x11\n" +
@@ -2700,22 +3010,22 @@ const file_icebath_packages_v1_packages_proto_rawDesc = "" +
 	"FOUND_PATH\x10\x02\x12\x0f\n" +
 	"\vFOUND_STORE\x10\x03\x12\x13\n" +
 	"\x0fFOUND_KNOWN_DIR\x10\x04\x12\x11\n" +
-	"\rFOUND_MISSING\x10\x052\xdc\b\n" +
-	"\x0ePackageService\x12K\n" +
-	"\x04List\x12 .icebath.packages.v1.ListRequest\x1a!.icebath.packages.v1.ListResponse\x12L\n" +
-	"\aInstall\x12#.icebath.packages.v1.InstallRequest\x1a\x1a.icebath.packages.v1.Event0\x01\x12J\n" +
-	"\x06Remove\x12\".icebath.packages.v1.RemoveRequest\x1a\x1a.icebath.packages.v1.Event0\x01\x12H\n" +
-	"\x05Check\x12!.icebath.packages.v1.CheckRequest\x1a\x1a.icebath.packages.v1.Event0\x01\x12T\n" +
-	"\aUpdates\x12#.icebath.packages.v1.UpdatesRequest\x1a$.icebath.packages.v1.UpdatesResponse\x12J\n" +
-	"\x06Update\x12\".icebath.packages.v1.UpdateRequest\x1a\x1a.icebath.packages.v1.Event0\x01\x12D\n" +
-	"\x03Pin\x12\x1f.icebath.packages.v1.PinRequest\x1a\x1a.icebath.packages.v1.Event0\x01\x12H\n" +
-	"\x05Clean\x12!.icebath.packages.v1.CleanRequest\x1a\x1a.icebath.packages.v1.Event0\x01\x12H\n" +
-	"\x03Env\x12\x1f.icebath.packages.v1.EnvRequest\x1a .icebath.packages.v1.EnvResponse\x12T\n" +
-	"\aHistory\x12#.icebath.packages.v1.HistoryRequest\x1a$.icebath.packages.v1.HistoryResponse\x12H\n" +
-	"\x03Log\x12\x1f.icebath.packages.v1.LogRequest\x1a .icebath.packages.v1.LogResponse\x12Q\n" +
-	"\x06Verify\x12\".icebath.packages.v1.VerifyRequest\x1a#.icebath.packages.v1.VerifyResponse\x12T\n" +
-	"\vEnvironment\x12'.icebath.packages.v1.EnvironmentRequest\x1a\x1a.icebath.packages.v1.Event0\x01\x12T\n" +
-	"\aResolve\x12#.icebath.packages.v1.ResolveRequest\x1a$.icebath.packages.v1.ResolveResponseB\xde\x01\n" +
+	"\rFOUND_MISSING\x10\x052\xaa\t\n" +
+	"\x0ePackageService\x12P\n" +
+	"\x04List\x12 .icebath.packages.v1.ListRequest\x1a!.icebath.packages.v1.ListResponse\"\x03\x90\x02\x01\x12Q\n" +
+	"\aInstall\x12#.icebath.packages.v1.InstallRequest\x1a\x1a.icebath.packages.v1.Event\"\x03\x90\x02\x020\x01\x12O\n" +
+	"\x06Remove\x12\".icebath.packages.v1.RemoveRequest\x1a\x1a.icebath.packages.v1.Event\"\x03\x90\x02\x020\x01\x12M\n" +
+	"\x05Check\x12!.icebath.packages.v1.CheckRequest\x1a\x1a.icebath.packages.v1.Event\"\x03\x90\x02\x020\x01\x12]\n" +
+	"\aUpdates\x12#.icebath.packages.v1.UpdatesRequest\x1a$.icebath.packages.v1.UpdatesResponse\"\a\xa0\xbb\x18\x02\x90\x02\x01\x12O\n" +
+	"\x06Update\x12\".icebath.packages.v1.UpdateRequest\x1a\x1a.icebath.packages.v1.Event\"\x03\x90\x02\x020\x01\x12I\n" +
+	"\x03Pin\x12\x1f.icebath.packages.v1.PinRequest\x1a\x1a.icebath.packages.v1.Event\"\x03\x90\x02\x020\x01\x12M\n" +
+	"\x05Clean\x12!.icebath.packages.v1.CleanRequest\x1a\x1a.icebath.packages.v1.Event\"\x03\x90\x02\x020\x01\x12M\n" +
+	"\x03Env\x12\x1f.icebath.packages.v1.EnvRequest\x1a .icebath.packages.v1.EnvResponse\"\x03\x90\x02\x01\x12Y\n" +
+	"\aHistory\x12#.icebath.packages.v1.HistoryRequest\x1a$.icebath.packages.v1.HistoryResponse\"\x03\x90\x02\x01\x12M\n" +
+	"\x03Log\x12\x1f.icebath.packages.v1.LogRequest\x1a .icebath.packages.v1.LogResponse\"\x03\x90\x02\x01\x12Z\n" +
+	"\x06Verify\x12\".icebath.packages.v1.VerifyRequest\x1a#.icebath.packages.v1.VerifyResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12Y\n" +
+	"\vEnvironment\x12'.icebath.packages.v1.EnvironmentRequest\x1a\x1a.icebath.packages.v1.Event\"\x03\x90\x02\x020\x01\x12Y\n" +
+	"\aResolve\x12#.icebath.packages.v1.ResolveRequest\x1a$.icebath.packages.v1.ResolveResponse\"\x03\x90\x02\x01B\xde\x01\n" +
 	"\x17com.icebath.packages.v1B\rPackagesProtoP\x01ZFgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/packages/v1;packagesv1\xa2\x02\x03IPX\xaa\x02\x13Icebath.Packages.V1\xca\x02\x13Icebath\\Packages\\V1\xe2\x02\x1fIcebath\\Packages\\V1\\GPBMetadata\xea\x02\x15Icebath::Packages::V1b\x06proto3"
 
 var (
@@ -2730,106 +3040,106 @@ func file_icebath_packages_v1_packages_proto_rawDescGZIP() []byte {
 	return file_icebath_packages_v1_packages_proto_rawDescData
 }
 
-var file_icebath_packages_v1_packages_proto_enumTypes = make([]protoimpl.EnumInfo, 5)
-var file_icebath_packages_v1_packages_proto_msgTypes = make([]protoimpl.MessageInfo, 32)
+var file_icebath_packages_v1_packages_proto_enumTypes = make([]protoimpl.EnumInfo, 6)
+var file_icebath_packages_v1_packages_proto_msgTypes = make([]protoimpl.MessageInfo, 33)
 var file_icebath_packages_v1_packages_proto_goTypes = []any{
 	(Tone)(0),                     // 0: icebath.packages.v1.Tone
-	(State)(0),                    // 1: icebath.packages.v1.State
-	(Kind)(0),                     // 2: icebath.packages.v1.Kind
-	(Verdict)(0),                  // 3: icebath.packages.v1.Verdict
-	(Found)(0),                    // 4: icebath.packages.v1.Found
-	(*Terminal)(nil),              // 5: icebath.packages.v1.Terminal
+	(Stage)(0),                    // 1: icebath.packages.v1.Stage
+	(State)(0),                    // 2: icebath.packages.v1.State
+	(Kind)(0),                     // 3: icebath.packages.v1.Kind
+	(Verdict)(0),                  // 4: icebath.packages.v1.Verdict
+	(Found)(0),                    // 5: icebath.packages.v1.Found
 	(*Line)(nil),                  // 6: icebath.packages.v1.Line
-	(*Event)(nil),                 // 7: icebath.packages.v1.Event
-	(*Done)(nil),                  // 8: icebath.packages.v1.Done
-	(*ListRequest)(nil),           // 9: icebath.packages.v1.ListRequest
-	(*Program)(nil),               // 10: icebath.packages.v1.Program
-	(*ListResponse)(nil),          // 11: icebath.packages.v1.ListResponse
-	(*InstallRequest)(nil),        // 12: icebath.packages.v1.InstallRequest
-	(*RemoveRequest)(nil),         // 13: icebath.packages.v1.RemoveRequest
-	(*CheckRequest)(nil),          // 14: icebath.packages.v1.CheckRequest
-	(*UpdatesRequest)(nil),        // 15: icebath.packages.v1.UpdatesRequest
-	(*Newer)(nil),                 // 16: icebath.packages.v1.Newer
-	(*UpdatesResponse)(nil),       // 17: icebath.packages.v1.UpdatesResponse
-	(*UpdateRequest)(nil),         // 18: icebath.packages.v1.UpdateRequest
-	(*PinRequest)(nil),            // 19: icebath.packages.v1.PinRequest
-	(*CleanRequest)(nil),          // 20: icebath.packages.v1.CleanRequest
-	(*EnvRequest)(nil),            // 21: icebath.packages.v1.EnvRequest
-	(*EnvResponse)(nil),           // 22: icebath.packages.v1.EnvResponse
-	(*HistoryRequest)(nil),        // 23: icebath.packages.v1.HistoryRequest
-	(*Step)(nil),                  // 24: icebath.packages.v1.Step
-	(*Run)(nil),                   // 25: icebath.packages.v1.Run
-	(*HistoryResponse)(nil),       // 26: icebath.packages.v1.HistoryResponse
-	(*LogRequest)(nil),            // 27: icebath.packages.v1.LogRequest
-	(*LogResponse)(nil),           // 28: icebath.packages.v1.LogResponse
-	(*VerifyRequest)(nil),         // 29: icebath.packages.v1.VerifyRequest
-	(*Verified)(nil),              // 30: icebath.packages.v1.Verified
-	(*VerifyResponse)(nil),        // 31: icebath.packages.v1.VerifyResponse
-	(*EnvironmentRequest)(nil),    // 32: icebath.packages.v1.EnvironmentRequest
-	(*Candidate)(nil),             // 33: icebath.packages.v1.Candidate
-	(*ResolveRequest)(nil),        // 34: icebath.packages.v1.ResolveRequest
-	(*ResolveResponse)(nil),       // 35: icebath.packages.v1.ResolveResponse
-	nil,                           // 36: icebath.packages.v1.EnvResponse.EnvEntry
-	(*timestamppb.Timestamp)(nil), // 37: google.protobuf.Timestamp
+	(*Progress)(nil),              // 7: icebath.packages.v1.Progress
+	(*Event)(nil),                 // 8: icebath.packages.v1.Event
+	(*Done)(nil),                  // 9: icebath.packages.v1.Done
+	(*ListRequest)(nil),           // 10: icebath.packages.v1.ListRequest
+	(*Action)(nil),                // 11: icebath.packages.v1.Action
+	(*Program)(nil),               // 12: icebath.packages.v1.Program
+	(*ListResponse)(nil),          // 13: icebath.packages.v1.ListResponse
+	(*InstallRequest)(nil),        // 14: icebath.packages.v1.InstallRequest
+	(*RemoveRequest)(nil),         // 15: icebath.packages.v1.RemoveRequest
+	(*CheckRequest)(nil),          // 16: icebath.packages.v1.CheckRequest
+	(*UpdatesRequest)(nil),        // 17: icebath.packages.v1.UpdatesRequest
+	(*Newer)(nil),                 // 18: icebath.packages.v1.Newer
+	(*UpdatesResponse)(nil),       // 19: icebath.packages.v1.UpdatesResponse
+	(*UpdateRequest)(nil),         // 20: icebath.packages.v1.UpdateRequest
+	(*PinRequest)(nil),            // 21: icebath.packages.v1.PinRequest
+	(*CleanRequest)(nil),          // 22: icebath.packages.v1.CleanRequest
+	(*EnvRequest)(nil),            // 23: icebath.packages.v1.EnvRequest
+	(*EnvResponse)(nil),           // 24: icebath.packages.v1.EnvResponse
+	(*HistoryRequest)(nil),        // 25: icebath.packages.v1.HistoryRequest
+	(*Step)(nil),                  // 26: icebath.packages.v1.Step
+	(*Run)(nil),                   // 27: icebath.packages.v1.Run
+	(*HistoryResponse)(nil),       // 28: icebath.packages.v1.HistoryResponse
+	(*LogRequest)(nil),            // 29: icebath.packages.v1.LogRequest
+	(*LogResponse)(nil),           // 30: icebath.packages.v1.LogResponse
+	(*VerifyRequest)(nil),         // 31: icebath.packages.v1.VerifyRequest
+	(*Verified)(nil),              // 32: icebath.packages.v1.Verified
+	(*VerifyResponse)(nil),        // 33: icebath.packages.v1.VerifyResponse
+	(*EnvironmentRequest)(nil),    // 34: icebath.packages.v1.EnvironmentRequest
+	(*Candidate)(nil),             // 35: icebath.packages.v1.Candidate
+	(*ResolveRequest)(nil),        // 36: icebath.packages.v1.ResolveRequest
+	(*ResolveResponse)(nil),       // 37: icebath.packages.v1.ResolveResponse
+	nil,                           // 38: icebath.packages.v1.EnvResponse.EnvEntry
+	(*timestamppb.Timestamp)(nil), // 39: google.protobuf.Timestamp
 }
 var file_icebath_packages_v1_packages_proto_depIdxs = []int32{
 	0,  // 0: icebath.packages.v1.Line.tone:type_name -> icebath.packages.v1.Tone
-	6,  // 1: icebath.packages.v1.Event.line:type_name -> icebath.packages.v1.Line
-	8,  // 2: icebath.packages.v1.Event.done:type_name -> icebath.packages.v1.Done
-	1,  // 3: icebath.packages.v1.Program.state:type_name -> icebath.packages.v1.State
-	10, // 4: icebath.packages.v1.ListResponse.programs:type_name -> icebath.packages.v1.Program
-	5,  // 5: icebath.packages.v1.InstallRequest.terminal:type_name -> icebath.packages.v1.Terminal
-	5,  // 6: icebath.packages.v1.RemoveRequest.terminal:type_name -> icebath.packages.v1.Terminal
-	5,  // 7: icebath.packages.v1.CheckRequest.terminal:type_name -> icebath.packages.v1.Terminal
-	16, // 8: icebath.packages.v1.UpdatesResponse.programs:type_name -> icebath.packages.v1.Newer
-	5,  // 9: icebath.packages.v1.UpdateRequest.terminal:type_name -> icebath.packages.v1.Terminal
-	5,  // 10: icebath.packages.v1.PinRequest.terminal:type_name -> icebath.packages.v1.Terminal
-	5,  // 11: icebath.packages.v1.CleanRequest.terminal:type_name -> icebath.packages.v1.Terminal
-	36, // 12: icebath.packages.v1.EnvResponse.env:type_name -> icebath.packages.v1.EnvResponse.EnvEntry
-	37, // 13: icebath.packages.v1.Step.at:type_name -> google.protobuf.Timestamp
-	2,  // 14: icebath.packages.v1.Run.kind:type_name -> icebath.packages.v1.Kind
-	37, // 15: icebath.packages.v1.Run.started:type_name -> google.protobuf.Timestamp
-	37, // 16: icebath.packages.v1.Run.finished:type_name -> google.protobuf.Timestamp
-	24, // 17: icebath.packages.v1.Run.steps:type_name -> icebath.packages.v1.Step
-	25, // 18: icebath.packages.v1.HistoryResponse.runs:type_name -> icebath.packages.v1.Run
-	3,  // 19: icebath.packages.v1.Verified.verdict:type_name -> icebath.packages.v1.Verdict
-	30, // 20: icebath.packages.v1.VerifyResponse.programs:type_name -> icebath.packages.v1.Verified
-	5,  // 21: icebath.packages.v1.EnvironmentRequest.terminal:type_name -> icebath.packages.v1.Terminal
-	4,  // 22: icebath.packages.v1.ResolveResponse.found:type_name -> icebath.packages.v1.Found
-	33, // 23: icebath.packages.v1.ResolveResponse.candidates:type_name -> icebath.packages.v1.Candidate
-	9,  // 24: icebath.packages.v1.PackageService.List:input_type -> icebath.packages.v1.ListRequest
-	12, // 25: icebath.packages.v1.PackageService.Install:input_type -> icebath.packages.v1.InstallRequest
-	13, // 26: icebath.packages.v1.PackageService.Remove:input_type -> icebath.packages.v1.RemoveRequest
-	14, // 27: icebath.packages.v1.PackageService.Check:input_type -> icebath.packages.v1.CheckRequest
-	15, // 28: icebath.packages.v1.PackageService.Updates:input_type -> icebath.packages.v1.UpdatesRequest
-	18, // 29: icebath.packages.v1.PackageService.Update:input_type -> icebath.packages.v1.UpdateRequest
-	19, // 30: icebath.packages.v1.PackageService.Pin:input_type -> icebath.packages.v1.PinRequest
-	20, // 31: icebath.packages.v1.PackageService.Clean:input_type -> icebath.packages.v1.CleanRequest
-	21, // 32: icebath.packages.v1.PackageService.Env:input_type -> icebath.packages.v1.EnvRequest
-	23, // 33: icebath.packages.v1.PackageService.History:input_type -> icebath.packages.v1.HistoryRequest
-	27, // 34: icebath.packages.v1.PackageService.Log:input_type -> icebath.packages.v1.LogRequest
-	29, // 35: icebath.packages.v1.PackageService.Verify:input_type -> icebath.packages.v1.VerifyRequest
-	32, // 36: icebath.packages.v1.PackageService.Environment:input_type -> icebath.packages.v1.EnvironmentRequest
-	34, // 37: icebath.packages.v1.PackageService.Resolve:input_type -> icebath.packages.v1.ResolveRequest
-	11, // 38: icebath.packages.v1.PackageService.List:output_type -> icebath.packages.v1.ListResponse
-	7,  // 39: icebath.packages.v1.PackageService.Install:output_type -> icebath.packages.v1.Event
-	7,  // 40: icebath.packages.v1.PackageService.Remove:output_type -> icebath.packages.v1.Event
-	7,  // 41: icebath.packages.v1.PackageService.Check:output_type -> icebath.packages.v1.Event
-	17, // 42: icebath.packages.v1.PackageService.Updates:output_type -> icebath.packages.v1.UpdatesResponse
-	7,  // 43: icebath.packages.v1.PackageService.Update:output_type -> icebath.packages.v1.Event
-	7,  // 44: icebath.packages.v1.PackageService.Pin:output_type -> icebath.packages.v1.Event
-	7,  // 45: icebath.packages.v1.PackageService.Clean:output_type -> icebath.packages.v1.Event
-	22, // 46: icebath.packages.v1.PackageService.Env:output_type -> icebath.packages.v1.EnvResponse
-	26, // 47: icebath.packages.v1.PackageService.History:output_type -> icebath.packages.v1.HistoryResponse
-	28, // 48: icebath.packages.v1.PackageService.Log:output_type -> icebath.packages.v1.LogResponse
-	31, // 49: icebath.packages.v1.PackageService.Verify:output_type -> icebath.packages.v1.VerifyResponse
-	7,  // 50: icebath.packages.v1.PackageService.Environment:output_type -> icebath.packages.v1.Event
-	35, // 51: icebath.packages.v1.PackageService.Resolve:output_type -> icebath.packages.v1.ResolveResponse
-	38, // [38:52] is the sub-list for method output_type
-	24, // [24:38] is the sub-list for method input_type
-	24, // [24:24] is the sub-list for extension type_name
-	24, // [24:24] is the sub-list for extension extendee
-	0,  // [0:24] is the sub-list for field type_name
+	1,  // 1: icebath.packages.v1.Progress.stage:type_name -> icebath.packages.v1.Stage
+	6,  // 2: icebath.packages.v1.Event.line:type_name -> icebath.packages.v1.Line
+	7,  // 3: icebath.packages.v1.Event.progress:type_name -> icebath.packages.v1.Progress
+	9,  // 4: icebath.packages.v1.Event.done:type_name -> icebath.packages.v1.Done
+	26, // 5: icebath.packages.v1.Event.step:type_name -> icebath.packages.v1.Step
+	26, // 6: icebath.packages.v1.Done.failed:type_name -> icebath.packages.v1.Step
+	2,  // 7: icebath.packages.v1.Program.state:type_name -> icebath.packages.v1.State
+	11, // 8: icebath.packages.v1.Program.actions:type_name -> icebath.packages.v1.Action
+	12, // 9: icebath.packages.v1.ListResponse.programs:type_name -> icebath.packages.v1.Program
+	18, // 10: icebath.packages.v1.UpdatesResponse.programs:type_name -> icebath.packages.v1.Newer
+	38, // 11: icebath.packages.v1.EnvResponse.env:type_name -> icebath.packages.v1.EnvResponse.EnvEntry
+	39, // 12: icebath.packages.v1.Step.at:type_name -> google.protobuf.Timestamp
+	3,  // 13: icebath.packages.v1.Run.kind:type_name -> icebath.packages.v1.Kind
+	39, // 14: icebath.packages.v1.Run.started:type_name -> google.protobuf.Timestamp
+	39, // 15: icebath.packages.v1.Run.finished:type_name -> google.protobuf.Timestamp
+	26, // 16: icebath.packages.v1.Run.steps:type_name -> icebath.packages.v1.Step
+	27, // 17: icebath.packages.v1.HistoryResponse.runs:type_name -> icebath.packages.v1.Run
+	4,  // 18: icebath.packages.v1.Verified.verdict:type_name -> icebath.packages.v1.Verdict
+	32, // 19: icebath.packages.v1.VerifyResponse.programs:type_name -> icebath.packages.v1.Verified
+	5,  // 20: icebath.packages.v1.ResolveResponse.found:type_name -> icebath.packages.v1.Found
+	35, // 21: icebath.packages.v1.ResolveResponse.candidates:type_name -> icebath.packages.v1.Candidate
+	10, // 22: icebath.packages.v1.PackageService.List:input_type -> icebath.packages.v1.ListRequest
+	14, // 23: icebath.packages.v1.PackageService.Install:input_type -> icebath.packages.v1.InstallRequest
+	15, // 24: icebath.packages.v1.PackageService.Remove:input_type -> icebath.packages.v1.RemoveRequest
+	16, // 25: icebath.packages.v1.PackageService.Check:input_type -> icebath.packages.v1.CheckRequest
+	17, // 26: icebath.packages.v1.PackageService.Updates:input_type -> icebath.packages.v1.UpdatesRequest
+	20, // 27: icebath.packages.v1.PackageService.Update:input_type -> icebath.packages.v1.UpdateRequest
+	21, // 28: icebath.packages.v1.PackageService.Pin:input_type -> icebath.packages.v1.PinRequest
+	22, // 29: icebath.packages.v1.PackageService.Clean:input_type -> icebath.packages.v1.CleanRequest
+	23, // 30: icebath.packages.v1.PackageService.Env:input_type -> icebath.packages.v1.EnvRequest
+	25, // 31: icebath.packages.v1.PackageService.History:input_type -> icebath.packages.v1.HistoryRequest
+	29, // 32: icebath.packages.v1.PackageService.Log:input_type -> icebath.packages.v1.LogRequest
+	31, // 33: icebath.packages.v1.PackageService.Verify:input_type -> icebath.packages.v1.VerifyRequest
+	34, // 34: icebath.packages.v1.PackageService.Environment:input_type -> icebath.packages.v1.EnvironmentRequest
+	36, // 35: icebath.packages.v1.PackageService.Resolve:input_type -> icebath.packages.v1.ResolveRequest
+	13, // 36: icebath.packages.v1.PackageService.List:output_type -> icebath.packages.v1.ListResponse
+	8,  // 37: icebath.packages.v1.PackageService.Install:output_type -> icebath.packages.v1.Event
+	8,  // 38: icebath.packages.v1.PackageService.Remove:output_type -> icebath.packages.v1.Event
+	8,  // 39: icebath.packages.v1.PackageService.Check:output_type -> icebath.packages.v1.Event
+	19, // 40: icebath.packages.v1.PackageService.Updates:output_type -> icebath.packages.v1.UpdatesResponse
+	8,  // 41: icebath.packages.v1.PackageService.Update:output_type -> icebath.packages.v1.Event
+	8,  // 42: icebath.packages.v1.PackageService.Pin:output_type -> icebath.packages.v1.Event
+	8,  // 43: icebath.packages.v1.PackageService.Clean:output_type -> icebath.packages.v1.Event
+	24, // 44: icebath.packages.v1.PackageService.Env:output_type -> icebath.packages.v1.EnvResponse
+	28, // 45: icebath.packages.v1.PackageService.History:output_type -> icebath.packages.v1.HistoryResponse
+	30, // 46: icebath.packages.v1.PackageService.Log:output_type -> icebath.packages.v1.LogResponse
+	33, // 47: icebath.packages.v1.PackageService.Verify:output_type -> icebath.packages.v1.VerifyResponse
+	8,  // 48: icebath.packages.v1.PackageService.Environment:output_type -> icebath.packages.v1.Event
+	37, // 49: icebath.packages.v1.PackageService.Resolve:output_type -> icebath.packages.v1.ResolveResponse
+	36, // [36:50] is the sub-list for method output_type
+	22, // [22:36] is the sub-list for method input_type
+	22, // [22:22] is the sub-list for extension type_name
+	22, // [22:22] is the sub-list for extension extendee
+	0,  // [0:22] is the sub-list for field type_name
 }
 
 func init() { file_icebath_packages_v1_packages_proto_init() }
@@ -2839,16 +3149,19 @@ func file_icebath_packages_v1_packages_proto_init() {
 	}
 	file_icebath_packages_v1_packages_proto_msgTypes[2].OneofWrappers = []any{
 		(*Event_Line)(nil),
-		(*Event_Status)(nil),
+		(*Event_Progress)(nil),
 		(*Event_Done)(nil),
+		(*Event_Step)(nil),
+		(*Event_Warning)(nil),
+		(*Event_Refusal)(nil),
 	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_icebath_packages_v1_packages_proto_rawDesc), len(file_icebath_packages_v1_packages_proto_rawDesc)),
-			NumEnums:      5,
-			NumMessages:   32,
+			NumEnums:      6,
+			NumMessages:   33,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

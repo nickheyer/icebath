@@ -133,7 +133,7 @@ func (s served) listing(w http.ResponseWriter, r *http.Request, from server.From
 	receipts := make([]mail.Receipt, len(found))
 	for i, d := range found {
 		receipts[i] = d.Receipt()
-		receipts[i].State = states[d.ID]
+		receipts[i].State, receipts[i].ReasonWords = states[d.ID], server.ReasonWords(r.Context(), d.Reason)
 	}
 	api.Write(w, http.StatusOK, map[string]any{"messages": receipts})
 	return nil
@@ -154,6 +154,7 @@ func (s served) delivering(w http.ResponseWriter, r *http.Request, from server.F
 		Preview      string  `json:"preview"`
 		WaitingOn    string  `json:"waiting_on,omitempty"`
 		Reason       string  `json:"reason,omitempty"`
+		ReasonWords  string  `json:"reason_words,omitempty"`
 		Error        string  `json:"error,omitempty"`
 	}
 	out := make([]row, len(rows))
@@ -161,7 +162,7 @@ func (s served) delivering(w http.ResponseWriter, r *http.Request, from server.F
 		d := waiting.Delivery
 		out[i] = row{ID: d.ID, Target: d.Target, TargetHandle: mail.HandleOf(d.Target), State: waiting.State,
 			Since: float64(d.Updated.UnixMilli()) / 1000, Preview: waiting.Preview, WaitingOn: waiting.WaitingOn, Reason: waiting.Reason,
-			Error: waiting.Error}
+			ReasonWords: server.ReasonWords(r.Context(), waiting.Reason), Error: waiting.Error}
 	}
 	api.Write(w, http.StatusOK, map[string]any{"sender": bot.Profile, "deliveries": out})
 	return nil

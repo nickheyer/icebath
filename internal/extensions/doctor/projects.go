@@ -44,7 +44,8 @@ func (p projects) run(_ context.Context, cfg *config.Config) ([]doctor.Finding, 
 		if who, err := places.Others(dir); err == nil && who != "" && a.On {
 			out = append(out, doctor.Finding{Status: doctor.Fail, Text: strs.Capital(who) + " can modify " + name + ", which runs in project sessions",
 				Detail: dir, Key: "open:" + dir,
-				Fix: "Restrict write permissions to the owner, or disable it in /extensions projects.",
+				Fix: "Restrict write permissions to the owner, or disable it with /extensions project off " + name +
+					" from a session in the project.",
 				Repair: func(context.Context) (string, error) {
 					return "Removed write permissions on " + name + " for " + who, security.Unwritable(dir)
 				}})
@@ -54,7 +55,8 @@ func (p projects) run(_ context.Context, cfg *config.Config) ([]doctor.Finding, 
 	for _, dir := range slices.Sorted(maps.Keys(unasked)) {
 		out = append(out, doctor.Finding{Status: doctor.Warn, Text: "Project extension is awaiting approval", Detail: dir + ": " +
 			strs.Line(unasked[dir]), Key: "waits:" + dir,
-			Fix: "Approve or disable it in /extensions projects from a session in that project."})
+			Fix: "From a session in that project, approve it with /extensions project allow <name> or disable it with /extensions " +
+				"project off <name>."})
 	}
 	refused := host.RefusedPlaces(cfg.Profile())
 	for _, dir := range slices.Sorted(maps.Keys(refused)) {

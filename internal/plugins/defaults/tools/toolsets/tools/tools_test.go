@@ -93,6 +93,7 @@ func TestEveryPlaceGetsItsBundle(t *testing.T) {
 		"tui":            append(slices.Clone(every), of("projects")...),
 		"cli":            every,
 		"oneshot":        every,
+		"local":          append(slices.Clone(every), of("projects")...),
 		"cron":           every,
 		"telegram":       every,
 		"discord":        every,

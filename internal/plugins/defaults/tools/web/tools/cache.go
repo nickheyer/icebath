@@ -92,7 +92,7 @@ func reserved(ip netip.Addr) bool {
 	return false
 }
 
-// exempt reports whether raw's host matches any entry in web.cache_exempt_hosts.
+// exempt reports whether raw's host matches any entry in tools.web.cache_exempt_hosts.
 func exempt(cfg *config.Config, raw string) bool {
 	u, err := url.Parse(raw)
 	if err != nil {

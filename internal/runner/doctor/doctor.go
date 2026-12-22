@@ -16,9 +16,6 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// dying is the consecutive short-lived crash threshold before flagging a service as crash-looping.
-const dying = 3
-
 // unreadyFor is how long a running service may remain unready before Doctor flags it.
 const unreadyFor = 2 * time.Minute
 
@@ -60,17 +57,19 @@ func (c checks) deliveries(_ context.Context, cfg *config.Config) ([]doctor.Find
 		case q.State == runner.DeliveryWaiting && time.Since(q.Created) > time.Hour:
 			finding := doctor.Finding{Status: doctor.Note, Text: "Delivery for " + title + " to " + q.Address + " has waited " +
 				strs.Rounded(time.Since(q.Created)), Detail: strs.Line(cmp.Or(q.Held, q.Err)), Key: "waiting:" + id,
-				Fix: "Delivery retries automatically. Check that " + q.Address + " is configured, or discard the result in /runs."}
+				Fix: "Delivery retries automatically. Check that " + q.Address + " is configured, or discard the result with /runs drop " +
+					id + "."}
 			out = append(out, finding)
 		case time.Since(q.Updated) > lookBack:
 		case q.State == runner.DeliveryFailed:
 			out = append(out, doctor.Finding{Status: doctor.Warn, Text: "Delivery for " + title + " to " + q.Address + " failed",
 				Detail: strs.Line(q.Err), Key: "given:" + id, Repair: resend,
-				Fix: "Resolve the delivery error at " + q.Address + ", then resend from /runs."})
+				Fix: "Resolve the delivery error at " + q.Address + ", then send it again with /runs resend " + id + "."})
 		case q.State == runner.DeliveryUnknown:
 			out = append(out, doctor.Finding{Status: doctor.Warn, Text: "Delivery for " + title + " to " + q.Address + " may not have arrived",
 				Detail: strs.Line(q.Err), Key: "unknown:" + id, Repair: resend,
-				Fix: "Check whether " + q.Address + " received the result. Resend from /runs only if it did not, to avoid duplicates."})
+				Fix: "Check whether " + q.Address + " received the result. Send it again with /runs resend " + id + " only if it did " +
+					"not, to avoid duplicates."})
 		}
 	}
 	return out, nil
@@ -105,7 +104,7 @@ func (c checks) attempts(_ context.Context, cfg *config.Config) ([]doctor.Findin
 	for key, count := range streak {
 		if count >= failing && key.origin != "" {
 			out = append(out, doctor.Finding{Status: doctor.Warn, Text: titles[key] + " failed its last " + strs.Count(count, "attempt"),
-				Key: "failing:" + key.source + ":" + key.origin, Fix: "Open /runs to review and resolve the error."})
+				Key: "failing:" + key.source + ":" + key.origin, Fix: "Review its recent runs with /runs and resolve the error."})
 		}
 	}
 	return out, nil
@@ -123,24 +122,25 @@ func (c checks) services(ctx context.Context, _ *config.Config) ([]doctor.Findin
 		where, pid := "", 0
 		if standing.Elsewhere {
 			pid = standing.PID
-			where = " in the window of process " + strconv.Itoa(pid)
+			where = " in a program with an embedded icebath server, process " + strconv.Itoa(pid)
 			if standing.Server {
-				where = " in icebath server, process " + strconv.Itoa(pid)
+				where = " in a standalone icebath server, process " + strconv.Itoa(pid)
 			}
 		}
-		key := standing.Name
+		key, named := standing.Name, standing.Name
 		if pid != 0 {
 			key += "@" + strconv.Itoa(pid)
+			named += " " + strconv.Itoa(pid)
 		}
 		up := c.repair(standing.Name, runner.VerbUp, pid)
 		switch {
 		case standing.Gone != "":
 			out = append(out, doctor.Finding{Status: doctor.Fail, Text: standing.Title + " has stopped" + where, Detail: standing.Gone,
-				Fix: "Resolve the reported error, then start it in /services.", Repair: up, Key: "gone:" + key})
-		case standing.Failing >= dying:
+				Fix: "Resolve the reported error, then start it with /services up " + named + ".", Repair: up, Key: "gone:" + key})
+		case standing.Failing >= runner.Crashing:
 			out = append(out, doctor.Finding{Status: doctor.Fail, Text: standing.Title + " keeps crashing" + where,
 				Detail: strs.Count(standing.Failing, "run") + " in a row ended within ten seconds. Last error: " + standing.Last.Cause,
-				Fix:    "Check the icebath log, resolve the error, then restart it in /services.",
+				Fix:    "Check the icebath log, resolve the error, then restart it with /services restart " + named + ".",
 				Repair: c.repair(standing.Name, runner.VerbRestart, pid), Key: "dying:" + key})
 		case standing.Late:
 			out = append(out, doctor.Finding{Status: doctor.Warn, Text: standing.Title + " exceeded its shutdown timeout" + where,
@@ -152,7 +152,7 @@ func (c checks) services(ctx context.Context, _ *config.Config) ([]doctor.Findin
 				Key: "unready:" + key})
 		case standing.Held:
 			out = append(out, doctor.Finding{Status: doctor.Note, Text: standing.Title + " was stopped manually" + where,
-				Fix: "Start it in /services when needed.", Repair: up, Key: "held:" + key})
+				Fix: "Start it with /services up " + named + " when needed.", Repair: up, Key: "held:" + key})
 		}
 	}
 	return out, nil
@@ -176,7 +176,7 @@ func (c checks) runs(_ context.Context, cfg *config.Config) ([]doctor.Finding, e
 		if idle > 0 && record.State == runner.Running && time.Since(record.Started) > 4*idle {
 			out = append(out, doctor.Finding{Status: doctor.Warn, Text: cmp.Or(record.Title, record.Source) + " has run for " +
 				strs.Span(time.Since(record.Started).Round(time.Minute)), Key: "long:" + record.ID,
-				Fix: "Open it in /runs to see what it does, or stop it there."})
+				Fix: "Look at what it does with /runs, or stop it with /runs stop " + record.ID + "."})
 		}
 	}
 	return out, nil

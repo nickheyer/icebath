@@ -7,6 +7,7 @@
 package relayv1
 
 import (
+	_ "github.com/nickheyer/icebath/v2/pkg/gen/icebath/options/v1"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	timestamppb "google.golang.org/protobuf/types/known/timestamppb"
@@ -23,8 +24,9 @@ const (
 )
 
 type StatusRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Profile       string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile name, the active profile when empty.
+	Profile       string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -67,22 +69,27 @@ func (x *StatusRequest) GetProfile() string {
 }
 
 type StatusResponse struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Enabled bool                   `protobuf:"varint,1,opt,name=enabled,proto3" json:"enabled,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// True when the relay is turned on for the profile.
+	Enabled bool `protobuf:"varint,1,opt,name=enabled,proto3" json:"enabled,omitempty"`
 	// Configured listen address and whether it is restricted to loopback.
 	Address  string `protobuf:"bytes,2,opt,name=address,proto3" json:"address,omitempty"`
 	Loopback bool   `protobuf:"varint,3,opt,name=loopback,proto3" json:"loopback,omitempty"`
 	// True if a relay instance is listening at the address, and whether it belongs to this process.
 	Listening bool `protobuf:"varint,4,opt,name=listening,proto3" json:"listening,omitempty"`
 	Here      bool `protobuf:"varint,5,opt,name=here,proto3" json:"here,omitempty"`
-	// Startup or binding error while enabled; empty when healthy.
-	Problem   string      `protobuf:"bytes,6,opt,name=problem,proto3" json:"problem,omitempty"`
-	Clients   []*Client   `protobuf:"bytes,7,rep,name=clients,proto3" json:"clients,omitempty"`
+	// Startup or binding error while enabled, empty when healthy.
+	Problem string `protobuf:"bytes,6,opt,name=problem,proto3" json:"problem,omitempty"`
+	// Applications that hold a relay key.
+	Clients []*Client `protobuf:"bytes,7,rep,name=clients,proto3" json:"clients,omitempty"`
+	// The profile's providers and whether the relay offers each.
 	Providers []*Provider `protobuf:"bytes,8,rep,name=providers,proto3" json:"providers,omitempty"`
-	// Provider terms notice applicable to relay usage.
+	// Provider terms notice applicable to relay usage. The user confirms it before the relay turns on (relay.enabled).
 	Notice string `protobuf:"bytes,9,opt,name=notice,proto3" json:"notice,omitempty"`
 	// Path to the relay log file.
-	Log           string `protobuf:"bytes,10,opt,name=log,proto3" json:"log,omitempty"`
+	Log string `protobuf:"bytes,10,opt,name=log,proto3" json:"log,omitempty"`
+	// Base URL an application is configured with, such as http://127.0.0.1:8652/v1, built from the expanded address.
+	BaseUrl       string `protobuf:"bytes,11,opt,name=base_url,json=baseUrl,proto3" json:"base_url,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -187,23 +194,34 @@ func (x *StatusResponse) GetLog() string {
 	return ""
 }
 
+func (x *StatusResponse) GetBaseUrl() string {
+	if x != nil {
+		return x.BaseUrl
+	}
+	return ""
+}
+
 // Registered external client using a relay API key.
 type Client struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Name  string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
-	Made  *timestamppb.Timestamp `protobuf:"bytes,2,opt,name=made,proto3" json:"made,omitempty"`
+	// Name of the client, unique in the profile in any letter case.
+	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	// When the client was added.
+	Made *timestamppb.Timestamp `protobuf:"bytes,2,opt,name=made,proto3" json:"made,omitempty"`
 	// Allowed provider IDs (empty allows all) and requests-per-minute limit (0 disables rate limiting).
 	Providers []string `protobuf:"bytes,3,rep,name=providers,proto3" json:"providers,omitempty"`
 	Limit     int32    `protobuf:"varint,4,opt,name=limit,proto3" json:"limit,omitempty"`
-	Requests  int64    `protobuf:"varint,5,opt,name=requests,proto3" json:"requests,omitempty"`
-	Refused   int64    `protobuf:"varint,6,opt,name=refused,proto3" json:"refused,omitempty"`
-	Input     int64    `protobuf:"varint,7,opt,name=input,proto3" json:"input,omitempty"`
-	Output    int64    `protobuf:"varint,8,opt,name=output,proto3" json:"output,omitempty"`
-	CacheRead int64    `protobuf:"varint,9,opt,name=cache_read,json=cacheRead,proto3" json:"cache_read,omitempty"`
-	Reasoning int64    `protobuf:"varint,10,opt,name=reasoning,proto3" json:"reasoning,omitempty"`
+	// Requests sent and requests refused, by the rate limit or a provider.
+	Requests int64 `protobuf:"varint,5,opt,name=requests,proto3" json:"requests,omitempty"`
+	Refused  int64 `protobuf:"varint,6,opt,name=refused,proto3" json:"refused,omitempty"`
+	// Tokens read, written, read from a prompt cache and spent on reasoning, over every request.
+	Input     int64 `protobuf:"varint,7,opt,name=input,proto3" json:"input,omitempty"`
+	Output    int64 `protobuf:"varint,8,opt,name=output,proto3" json:"output,omitempty"`
+	CacheRead int64 `protobuf:"varint,9,opt,name=cache_read,json=cacheRead,proto3" json:"cache_read,omitempty"`
+	Reasoning int64 `protobuf:"varint,10,opt,name=reasoning,proto3" json:"reasoning,omitempty"`
 	// Estimated request cost in USD for models with known pricing.
 	Cost float64 `protobuf:"fixed64,11,opt,name=cost,proto3" json:"cost,omitempty"`
-	// Timestamp of the last request; unset if unused.
+	// When the client sent its last request, unset if unused.
 	Last          *timestamppb.Timestamp `protobuf:"bytes,12,opt,name=last,proto3" json:"last,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -325,10 +343,12 @@ func (x *Client) GetLast() *timestamppb.Timestamp {
 
 // Profile provider and whether the relay exposes it.
 type Provider struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
-	Title         string                 `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
-	Offered       bool                   `protobuf:"varint,3,opt,name=offered,proto3" json:"offered,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Provider ID and its title.
+	Name  string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	Title string `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
+	// True when relay.providers allows it (an empty list allows every provider).
+	Offered       bool `protobuf:"varint,3,opt,name=offered,proto3" json:"offered,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -385,11 +405,18 @@ func (x *Provider) GetOffered() bool {
 }
 
 type AddClientRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Profile       string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	Name          string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
-	Providers     []string               `protobuf:"bytes,3,rep,name=providers,proto3" json:"providers,omitempty"`
-	Limit         int32                  `protobuf:"varint,4,opt,name=limit,proto3" json:"limit,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile name, the active profile when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Name of the new client: up to 40 letters, digits, dots, dashes or underscores.
+	Name string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	// Providers the client may use. An empty list allows all.
+	Providers []string `protobuf:"bytes,3,rep,name=providers,proto3" json:"providers,omitempty"`
+	// Requests per minute the client may send. 0 leaves the client unlimited.
+	Limit int32 `protobuf:"varint,4,opt,name=limit,proto3" json:"limit,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,5,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -452,10 +479,22 @@ func (x *AddClientRequest) GetLimit() int32 {
 	return 0
 }
 
+func (x *AddClientRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
 type ClientRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Profile       string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	Name          string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile name, the active profile when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Name of the client.
+	Name string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,3,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -504,9 +543,17 @@ func (x *ClientRequest) GetName() string {
 	return ""
 }
 
+func (x *ClientRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
 type KeyResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Key           string                 `protobuf:"bytes,1,opt,name=key,proto3" json:"key,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The client's API key. The relay keeps only its hash, so this is the one time it is shown.
+	Key           string `protobuf:"bytes,1,opt,name=key,proto3" json:"key,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -548,6 +595,132 @@ func (x *KeyResponse) GetKey() string {
 	return ""
 }
 
+type UpdateClientRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile name, the active profile when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Name of the client.
+	Name string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	// New requests-per-minute limit, where 0 lifts the limit. Unset leaves the limit as it is.
+	Limit *int32 `protobuf:"varint,3,opt,name=limit,proto3,oneof" json:"limit,omitempty"`
+	// True to replace the allowed providers with providers. False leaves them as they are.
+	ReplaceProviders bool `protobuf:"varint,4,opt,name=replace_providers,json=replaceProviders,proto3" json:"replace_providers,omitempty"`
+	// The providers the client may use from now on when replace_providers is true. An empty list allows all.
+	Providers     []string `protobuf:"bytes,5,rep,name=providers,proto3" json:"providers,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *UpdateClientRequest) Reset() {
+	*x = UpdateClientRequest{}
+	mi := &file_icebath_plugins_relay_v1_relay_proto_msgTypes[7]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *UpdateClientRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*UpdateClientRequest) ProtoMessage() {}
+
+func (x *UpdateClientRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_relay_v1_relay_proto_msgTypes[7]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use UpdateClientRequest.ProtoReflect.Descriptor instead.
+func (*UpdateClientRequest) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_relay_v1_relay_proto_rawDescGZIP(), []int{7}
+}
+
+func (x *UpdateClientRequest) GetProfile() string {
+	if x != nil {
+		return x.Profile
+	}
+	return ""
+}
+
+func (x *UpdateClientRequest) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *UpdateClientRequest) GetLimit() int32 {
+	if x != nil && x.Limit != nil {
+		return *x.Limit
+	}
+	return 0
+}
+
+func (x *UpdateClientRequest) GetReplaceProviders() bool {
+	if x != nil {
+		return x.ReplaceProviders
+	}
+	return false
+}
+
+func (x *UpdateClientRequest) GetProviders() []string {
+	if x != nil {
+		return x.Providers
+	}
+	return nil
+}
+
+type UpdateClientResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The client as saved.
+	Client        *Client `protobuf:"bytes,1,opt,name=client,proto3" json:"client,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *UpdateClientResponse) Reset() {
+	*x = UpdateClientResponse{}
+	mi := &file_icebath_plugins_relay_v1_relay_proto_msgTypes[8]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *UpdateClientResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*UpdateClientResponse) ProtoMessage() {}
+
+func (x *UpdateClientResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_relay_v1_relay_proto_msgTypes[8]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use UpdateClientResponse.ProtoReflect.Descriptor instead.
+func (*UpdateClientResponse) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_relay_v1_relay_proto_rawDescGZIP(), []int{8}
+}
+
+func (x *UpdateClientResponse) GetClient() *Client {
+	if x != nil {
+		return x.Client
+	}
+	return nil
+}
+
 type RemoveClientResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	unknownFields protoimpl.UnknownFields
@@ -556,7 +729,7 @@ type RemoveClientResponse struct {
 
 func (x *RemoveClientResponse) Reset() {
 	*x = RemoveClientResponse{}
-	mi := &file_icebath_plugins_relay_v1_relay_proto_msgTypes[7]
+	mi := &file_icebath_plugins_relay_v1_relay_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -568,7 +741,7 @@ func (x *RemoveClientResponse) String() string {
 func (*RemoveClientResponse) ProtoMessage() {}
 
 func (x *RemoveClientResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_relay_v1_relay_proto_msgTypes[7]
+	mi := &file_icebath_plugins_relay_v1_relay_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -581,19 +754,20 @@ func (x *RemoveClientResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RemoveClientResponse.ProtoReflect.Descriptor instead.
 func (*RemoveClientResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_relay_v1_relay_proto_rawDescGZIP(), []int{7}
+	return file_icebath_plugins_relay_v1_relay_proto_rawDescGZIP(), []int{9}
 }
 
 type ModelsRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Profile       string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile name, the active profile when empty.
+	Profile       string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *ModelsRequest) Reset() {
 	*x = ModelsRequest{}
-	mi := &file_icebath_plugins_relay_v1_relay_proto_msgTypes[8]
+	mi := &file_icebath_plugins_relay_v1_relay_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -605,7 +779,7 @@ func (x *ModelsRequest) String() string {
 func (*ModelsRequest) ProtoMessage() {}
 
 func (x *ModelsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_relay_v1_relay_proto_msgTypes[8]
+	mi := &file_icebath_plugins_relay_v1_relay_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -618,7 +792,7 @@ func (x *ModelsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ModelsRequest.ProtoReflect.Descriptor instead.
 func (*ModelsRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_relay_v1_relay_proto_rawDescGZIP(), []int{8}
+	return file_icebath_plugins_relay_v1_relay_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *ModelsRequest) GetProfile() string {
@@ -629,15 +803,16 @@ func (x *ModelsRequest) GetProfile() string {
 }
 
 type ModelsResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Models        []string               `protobuf:"bytes,1,rep,name=models,proto3" json:"models,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Model IDs an application sends, formatted as provider/model.
+	Models        []string `protobuf:"bytes,1,rep,name=models,proto3" json:"models,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *ModelsResponse) Reset() {
 	*x = ModelsResponse{}
-	mi := &file_icebath_plugins_relay_v1_relay_proto_msgTypes[9]
+	mi := &file_icebath_plugins_relay_v1_relay_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -649,7 +824,7 @@ func (x *ModelsResponse) String() string {
 func (*ModelsResponse) ProtoMessage() {}
 
 func (x *ModelsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_relay_v1_relay_proto_msgTypes[9]
+	mi := &file_icebath_plugins_relay_v1_relay_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -662,7 +837,7 @@ func (x *ModelsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ModelsResponse.ProtoReflect.Descriptor instead.
 func (*ModelsResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_relay_v1_relay_proto_rawDescGZIP(), []int{9}
+	return file_icebath_plugins_relay_v1_relay_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *ModelsResponse) GetModels() []string {
@@ -676,9 +851,9 @@ var File_icebath_plugins_relay_v1_relay_proto protoreflect.FileDescriptor
 
 const file_icebath_plugins_relay_v1_relay_proto_rawDesc = "" +
 	"\n" +
-	"$icebath/plugins/relay/v1/relay.proto\x12\x18icebath.plugins.relay.v1\x1a\x1fgoogle/protobuf/timestamp.proto\")\n" +
+	"$icebath/plugins/relay/v1/relay.proto\x12\x18icebath.plugins.relay.v1\x1a\x1fgoogle/protobuf/timestamp.proto\x1a icebath/options/v1/options.proto\")\n" +
 	"\rStatusRequest\x12\x18\n" +
-	"\aprofile\x18\x01 \x01(\tR\aprofile\"\xd4\x02\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\"\xef\x02\n" +
 	"\x0eStatusResponse\x12\x18\n" +
 	"\aenabled\x18\x01 \x01(\bR\aenabled\x12\x18\n" +
 	"\aaddress\x18\x02 \x01(\tR\aaddress\x12\x1a\n" +
@@ -690,7 +865,8 @@ const file_icebath_plugins_relay_v1_relay_proto_rawDesc = "" +
 	"\tproviders\x18\b \x03(\v2\".icebath.plugins.relay.v1.ProviderR\tproviders\x12\x16\n" +
 	"\x06notice\x18\t \x01(\tR\x06notice\x12\x10\n" +
 	"\x03log\x18\n" +
-	" \x01(\tR\x03log\"\xe5\x02\n" +
+	" \x01(\tR\x03log\x12\x19\n" +
+	"\bbase_url\x18\v \x01(\tR\abaseUrl\"\xe5\x02\n" +
 	"\x06Client\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12.\n" +
 	"\x04made\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\x04made\x12\x1c\n" +
@@ -709,28 +885,42 @@ const file_icebath_plugins_relay_v1_relay_proto_rawDesc = "" +
 	"\bProvider\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x14\n" +
 	"\x05title\x18\x02 \x01(\tR\x05title\x12\x18\n" +
-	"\aoffered\x18\x03 \x01(\bR\aoffered\"t\n" +
+	"\aoffered\x18\x03 \x01(\bR\aoffered\"\x93\x01\n" +
 	"\x10AddClientRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x1c\n" +
 	"\tproviders\x18\x03 \x03(\tR\tproviders\x12\x14\n" +
-	"\x05limit\x18\x04 \x01(\x05R\x05limit\"=\n" +
+	"\x05limit\x18\x04 \x01(\x05R\x05limit\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x05 \x01(\tR\trequestId\"\\\n" +
 	"\rClientRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x12\n" +
-	"\x04name\x18\x02 \x01(\tR\x04name\"\x1f\n" +
+	"\x04name\x18\x02 \x01(\tR\x04name\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x03 \x01(\tR\trequestId\"\x1f\n" +
 	"\vKeyResponse\x12\x10\n" +
-	"\x03key\x18\x01 \x01(\tR\x03key\"\x16\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\"\xb3\x01\n" +
+	"\x13UpdateClientRequest\x12\x18\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x12\n" +
+	"\x04name\x18\x02 \x01(\tR\x04name\x12\x19\n" +
+	"\x05limit\x18\x03 \x01(\x05H\x00R\x05limit\x88\x01\x01\x12+\n" +
+	"\x11replace_providers\x18\x04 \x01(\bR\x10replaceProviders\x12\x1c\n" +
+	"\tproviders\x18\x05 \x03(\tR\tprovidersB\b\n" +
+	"\x06_limit\"P\n" +
+	"\x14UpdateClientResponse\x128\n" +
+	"\x06client\x18\x01 \x01(\v2 .icebath.plugins.relay.v1.ClientR\x06client\"\x16\n" +
 	"\x14RemoveClientResponse\")\n" +
 	"\rModelsRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\"(\n" +
 	"\x0eModelsResponse\x12\x16\n" +
-	"\x06models\x18\x01 \x03(\tR\x06models2\xf0\x03\n" +
-	"\fRelayService\x12[\n" +
-	"\x06Status\x12'.icebath.plugins.relay.v1.StatusRequest\x1a(.icebath.plugins.relay.v1.StatusResponse\x12^\n" +
-	"\tAddClient\x12*.icebath.plugins.relay.v1.AddClientRequest\x1a%.icebath.plugins.relay.v1.KeyResponse\x12]\n" +
-	"\vRenewClient\x12'.icebath.plugins.relay.v1.ClientRequest\x1a%.icebath.plugins.relay.v1.KeyResponse\x12g\n" +
-	"\fRemoveClient\x12'.icebath.plugins.relay.v1.ClientRequest\x1a..icebath.plugins.relay.v1.RemoveClientResponse\x12[\n" +
-	"\x06Models\x12'.icebath.plugins.relay.v1.ModelsRequest\x1a(.icebath.plugins.relay.v1.ModelsResponseB\xf7\x01\n" +
+	"\x06models\x18\x01 \x03(\tR\x06models2\x8d\x05\n" +
+	"\fRelayService\x12`\n" +
+	"\x06Status\x12'.icebath.plugins.relay.v1.StatusRequest\x1a(.icebath.plugins.relay.v1.StatusResponse\"\x03\x90\x02\x01\x12g\n" +
+	"\tAddClient\x12*.icebath.plugins.relay.v1.AddClientRequest\x1a%.icebath.plugins.relay.v1.KeyResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12f\n" +
+	"\vRenewClient\x12'.icebath.plugins.relay.v1.ClientRequest\x1a%.icebath.plugins.relay.v1.KeyResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12v\n" +
+	"\fUpdateClient\x12-.icebath.plugins.relay.v1.UpdateClientRequest\x1a..icebath.plugins.relay.v1.UpdateClientResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12l\n" +
+	"\fRemoveClient\x12'.icebath.plugins.relay.v1.ClientRequest\x1a..icebath.plugins.relay.v1.RemoveClientResponse\"\x03\x90\x02\x02\x12d\n" +
+	"\x06Models\x12'.icebath.plugins.relay.v1.ModelsRequest\x1a(.icebath.plugins.relay.v1.ModelsResponse\"\a\xa0\xbb\x18\x02\x90\x02\x01B\xf7\x01\n" +
 	"\x1ccom.icebath.plugins.relay.v1B\n" +
 	"RelayProtoP\x01ZHgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/relay/v1;relayv1\xa2\x02\x03IPR\xaa\x02\x18Icebath.Plugins.Relay.V1\xca\x02\x18Icebath\\Plugins\\Relay\\V1\xe2\x02$Icebath\\Plugins\\Relay\\V1\\GPBMetadata\xea\x02\x1bIcebath::Plugins::Relay::V1b\x06proto3"
 
@@ -746,7 +936,7 @@ func file_icebath_plugins_relay_v1_relay_proto_rawDescGZIP() []byte {
 	return file_icebath_plugins_relay_v1_relay_proto_rawDescData
 }
 
-var file_icebath_plugins_relay_v1_relay_proto_msgTypes = make([]protoimpl.MessageInfo, 10)
+var file_icebath_plugins_relay_v1_relay_proto_msgTypes = make([]protoimpl.MessageInfo, 12)
 var file_icebath_plugins_relay_v1_relay_proto_goTypes = []any{
 	(*StatusRequest)(nil),         // 0: icebath.plugins.relay.v1.StatusRequest
 	(*StatusResponse)(nil),        // 1: icebath.plugins.relay.v1.StatusResponse
@@ -755,31 +945,36 @@ var file_icebath_plugins_relay_v1_relay_proto_goTypes = []any{
 	(*AddClientRequest)(nil),      // 4: icebath.plugins.relay.v1.AddClientRequest
 	(*ClientRequest)(nil),         // 5: icebath.plugins.relay.v1.ClientRequest
 	(*KeyResponse)(nil),           // 6: icebath.plugins.relay.v1.KeyResponse
-	(*RemoveClientResponse)(nil),  // 7: icebath.plugins.relay.v1.RemoveClientResponse
-	(*ModelsRequest)(nil),         // 8: icebath.plugins.relay.v1.ModelsRequest
-	(*ModelsResponse)(nil),        // 9: icebath.plugins.relay.v1.ModelsResponse
-	(*timestamppb.Timestamp)(nil), // 10: google.protobuf.Timestamp
+	(*UpdateClientRequest)(nil),   // 7: icebath.plugins.relay.v1.UpdateClientRequest
+	(*UpdateClientResponse)(nil),  // 8: icebath.plugins.relay.v1.UpdateClientResponse
+	(*RemoveClientResponse)(nil),  // 9: icebath.plugins.relay.v1.RemoveClientResponse
+	(*ModelsRequest)(nil),         // 10: icebath.plugins.relay.v1.ModelsRequest
+	(*ModelsResponse)(nil),        // 11: icebath.plugins.relay.v1.ModelsResponse
+	(*timestamppb.Timestamp)(nil), // 12: google.protobuf.Timestamp
 }
 var file_icebath_plugins_relay_v1_relay_proto_depIdxs = []int32{
 	2,  // 0: icebath.plugins.relay.v1.StatusResponse.clients:type_name -> icebath.plugins.relay.v1.Client
 	3,  // 1: icebath.plugins.relay.v1.StatusResponse.providers:type_name -> icebath.plugins.relay.v1.Provider
-	10, // 2: icebath.plugins.relay.v1.Client.made:type_name -> google.protobuf.Timestamp
-	10, // 3: icebath.plugins.relay.v1.Client.last:type_name -> google.protobuf.Timestamp
-	0,  // 4: icebath.plugins.relay.v1.RelayService.Status:input_type -> icebath.plugins.relay.v1.StatusRequest
-	4,  // 5: icebath.plugins.relay.v1.RelayService.AddClient:input_type -> icebath.plugins.relay.v1.AddClientRequest
-	5,  // 6: icebath.plugins.relay.v1.RelayService.RenewClient:input_type -> icebath.plugins.relay.v1.ClientRequest
-	5,  // 7: icebath.plugins.relay.v1.RelayService.RemoveClient:input_type -> icebath.plugins.relay.v1.ClientRequest
-	8,  // 8: icebath.plugins.relay.v1.RelayService.Models:input_type -> icebath.plugins.relay.v1.ModelsRequest
-	1,  // 9: icebath.plugins.relay.v1.RelayService.Status:output_type -> icebath.plugins.relay.v1.StatusResponse
-	6,  // 10: icebath.plugins.relay.v1.RelayService.AddClient:output_type -> icebath.plugins.relay.v1.KeyResponse
-	6,  // 11: icebath.plugins.relay.v1.RelayService.RenewClient:output_type -> icebath.plugins.relay.v1.KeyResponse
-	7,  // 12: icebath.plugins.relay.v1.RelayService.RemoveClient:output_type -> icebath.plugins.relay.v1.RemoveClientResponse
-	9,  // 13: icebath.plugins.relay.v1.RelayService.Models:output_type -> icebath.plugins.relay.v1.ModelsResponse
-	9,  // [9:14] is the sub-list for method output_type
-	4,  // [4:9] is the sub-list for method input_type
-	4,  // [4:4] is the sub-list for extension type_name
-	4,  // [4:4] is the sub-list for extension extendee
-	0,  // [0:4] is the sub-list for field type_name
+	12, // 2: icebath.plugins.relay.v1.Client.made:type_name -> google.protobuf.Timestamp
+	12, // 3: icebath.plugins.relay.v1.Client.last:type_name -> google.protobuf.Timestamp
+	2,  // 4: icebath.plugins.relay.v1.UpdateClientResponse.client:type_name -> icebath.plugins.relay.v1.Client
+	0,  // 5: icebath.plugins.relay.v1.RelayService.Status:input_type -> icebath.plugins.relay.v1.StatusRequest
+	4,  // 6: icebath.plugins.relay.v1.RelayService.AddClient:input_type -> icebath.plugins.relay.v1.AddClientRequest
+	5,  // 7: icebath.plugins.relay.v1.RelayService.RenewClient:input_type -> icebath.plugins.relay.v1.ClientRequest
+	7,  // 8: icebath.plugins.relay.v1.RelayService.UpdateClient:input_type -> icebath.plugins.relay.v1.UpdateClientRequest
+	5,  // 9: icebath.plugins.relay.v1.RelayService.RemoveClient:input_type -> icebath.plugins.relay.v1.ClientRequest
+	10, // 10: icebath.plugins.relay.v1.RelayService.Models:input_type -> icebath.plugins.relay.v1.ModelsRequest
+	1,  // 11: icebath.plugins.relay.v1.RelayService.Status:output_type -> icebath.plugins.relay.v1.StatusResponse
+	6,  // 12: icebath.plugins.relay.v1.RelayService.AddClient:output_type -> icebath.plugins.relay.v1.KeyResponse
+	6,  // 13: icebath.plugins.relay.v1.RelayService.RenewClient:output_type -> icebath.plugins.relay.v1.KeyResponse
+	8,  // 14: icebath.plugins.relay.v1.RelayService.UpdateClient:output_type -> icebath.plugins.relay.v1.UpdateClientResponse
+	9,  // 15: icebath.plugins.relay.v1.RelayService.RemoveClient:output_type -> icebath.plugins.relay.v1.RemoveClientResponse
+	11, // 16: icebath.plugins.relay.v1.RelayService.Models:output_type -> icebath.plugins.relay.v1.ModelsResponse
+	11, // [11:17] is the sub-list for method output_type
+	5,  // [5:11] is the sub-list for method input_type
+	5,  // [5:5] is the sub-list for extension type_name
+	5,  // [5:5] is the sub-list for extension extendee
+	0,  // [0:5] is the sub-list for field type_name
 }
 
 func init() { file_icebath_plugins_relay_v1_relay_proto_init() }
@@ -787,13 +982,14 @@ func file_icebath_plugins_relay_v1_relay_proto_init() {
 	if File_icebath_plugins_relay_v1_relay_proto != nil {
 		return
 	}
+	file_icebath_plugins_relay_v1_relay_proto_msgTypes[7].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_icebath_plugins_relay_v1_relay_proto_rawDesc), len(file_icebath_plugins_relay_v1_relay_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   10,
+			NumMessages:   12,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

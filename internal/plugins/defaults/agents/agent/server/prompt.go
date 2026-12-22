@@ -160,14 +160,15 @@ func (a *Agent) system(ctx context.Context, r *run, settings *config.Config, ses
 	}
 	if storeErr == nil {
 		if asked, err := store.PromptEpoch(ctx, r.sessionID()); err != nil {
-			log.Warn().Str("session", r.sessionID()).Err(err).Msg("Failed to read session prompt epoch; reusing cached prompt")
+			log.Warn().Str("session", r.sessionID()).Err(err).Msg("Failed to read session prompt epoch, so the cached prompt is reused")
 		} else {
 			epoch = asked
 		}
 	}
 	built := previous
 	if built != nil && built.epoch != epoch {
-		log.Info().Str("session", r.sessionID()).Int64("refresh", epoch).Msg("Session prompt refresh requested; rebuilding from current sources")
+		log.Info().Str("session", r.sessionID()).Int64("refresh", epoch).
+			Msg("Session prompt refresh requested, so the prompt is rebuilt from current sources")
 		built = nil
 	}
 	// Clear cached memory and skills on refresh so they are re-read from current sources.
@@ -226,8 +227,9 @@ func (a *Agent) system(ctx context.Context, r *run, settings *config.Config, ses
 		}
 		r.mu.Lock()
 		r.system = built
+		// What building the prompt left out or could not read is something the person should heed.
 		for _, note := range notes {
-			a.notify(r, note)
+			a.warned(r, note)
 		}
 		r.mu.Unlock()
 		// Broadcast prompt-scanner findings to listeners including the session notice stream.

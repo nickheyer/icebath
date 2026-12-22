@@ -32,7 +32,7 @@ import (
 type Platform struct {
 	// App identifier recorded as session source and config key (for example "telegram"), and its user-facing title.
 	Name, Title string
-	// Short description shown in configuration UIs.
+	// Short description of the app.
 	About string
 	// Message size limit measured by Measure, or in runes when Measure is nil (0 means unlimited).
 	Limit   int
@@ -701,6 +701,26 @@ func Wanted(cfg *config.Config, platform Platform) bool {
 func Chosen(cfg *config.Config, platform Platform) bool {
 	key := gatewayconfig.Enabled(platform.Name)
 	return cfg.GetBool(key) && cfg.Configured(key)
+}
+
+// Unready says in a sentence why platform does not connect in cfg's profile and what to do about it: it is turned off, or it misses
+// required settings. It returns "" when platform is Wanted.
+func Unready(cfg *config.Config, platform Platform) string {
+	switch {
+	case !cfg.GetBool(gatewayconfig.Enabled(platform.Name)):
+		return platform.Title + " is turned off. Turn it on with /chatapps on " + platform.Name + " first."
+	case platform.Ready != nil && !platform.Ready(cfg):
+		return platform.Title + " is missing required settings. Fill them in with /settings " + gatewayconfig.Platform(platform.Name) +
+			", and it connects."
+	}
+	return ""
+}
+
+// carriedOff says that carrier carries every chat of cfg's profile, so platform stays off, and where to let platform connect beside
+// it to do what to says (a phrase such as "connect it").
+func carriedOff(cfg *config.Config, carrier, platform Platform, to string) string {
+	return carrier.Title + " carries every chat of " + cfg.Profile() + ", so " + platform.Title + " stays off. Turn on Direct apps " +
+		"alongside with /settings " + gatewayconfig.Platform(carrier.Name) + " to " + to + "."
 }
 
 // carrier returns the chat app that carries every chat of cfg's profile, and whether one does.

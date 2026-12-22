@@ -74,6 +74,10 @@ type Batches struct {
 	wake chan struct{}
 	// watch registers batch state files with the runner once when Start runs.
 	watch sync.Once
+	// moves wakes the Watch streams when a batch of this process changes
+	moves moves
+	// answered holds the answers of the BatchService calls that carried a request ID
+	answered answers
 }
 
 func New(cfg *config.Config, host *runner.Runner, toolset *tools.Registry, shells *terminal.Terminal, kept *trajectories.Trajectories) *Batches {
@@ -277,10 +281,64 @@ func (b *Batches) Going() (batches, rows int) {
 	return len(live), rows
 }
 
+// Refusals the batch service reports with their own Connect codes: Unavailable for ErrDown and NotFound for ErrNoBatch.
 var (
-	ErrDown    = errors.New("Batches service is not running, so the batch could not start. Start it on the Services screen (/services).")
-	ErrNoBatch = errors.New("Batch not found. View available batches on the Batches screen or with /batch list.")
+	ErrDown    = errors.New("Batches service is not running, so the batch could not start. Start it with /services up batches.")
+	ErrNoBatch = errors.New("Batch not found. List batches with /batch list.")
 )
+
+// stateError refuses a request because of the state the batch is in, such as continuing one that runs or is complete, which an RPC
+// reports as FailedPrecondition.
+type stateError string
+
+func (e stateError) Error() string { return string(e) }
+
+// takenError refuses to start a batch under a name another batch has, which an RPC reports as AlreadyExists.
+type takenError string
+
+func (e takenError) Error() string { return string(e) }
+
+// Conflicts reports whether err refuses a request because of the state the batch is in or because another batch has the name, rather
+// than because of what the request asked.
+func Conflicts(err error) bool {
+	_, state := errors.AsType[stateError](err)
+	_, taken := errors.AsType[takenError](err)
+	return state || taken
+}
+
+// Here reports whether the named batch runs in this process.
+func (b *Batches) Here(cfg *config.Config, name string) bool {
+	return b.going(cfg.Profile(), strings.TrimSpace(name)) != nil
+}
+
+// Batch actions a client can offer for a batch, each named after the RPC that performs it.
+const (
+	ActionStop     = "stop"
+	ActionContinue = "continue"
+	ActionRemove   = "remove"
+)
+
+// Continues reports whether Continue accepts the batch: one that is not running and has rows left to run, so a batch that finished
+// with no failed rows is complete.
+func Continues(record *Record) bool {
+	return record.State != Running && (record.State != Done || record.Failed > 0)
+}
+
+// Actions lists what can be done to the batch at the moment, here saying whether it runs in this process: stop while it runs here,
+// continue while Continues accepts it, and remove unless it runs in another process, which alone can stop it.
+func Actions(record *Record, here bool) []string {
+	out := []string{}
+	if record.State == Running && here {
+		out = append(out, ActionStop)
+	}
+	if Continues(record) {
+		out = append(out, ActionContinue)
+	}
+	if record.State != Running || here {
+		out = append(out, ActionRemove)
+	}
+	return out
+}
 
 // running tracks an active batch execution within this process.
 type running struct {
@@ -305,6 +363,8 @@ type running struct {
 	warned map[string]bool
 	// Callback invoked when a row finishes.
 	told func(Outcome)
+	// moves is the Batches broadcast told each time the batch's record or active rows change
+	moves *moves
 }
 
 // readying ensures each container image is prepared at most once per batch run.
@@ -353,7 +413,7 @@ func (r *running) warn(text string) {
 	}
 }
 
-// save persists the current batch record to disk.
+// save persists the current batch record to disk and tells the Watch streams.
 func (r *running) save() {
 	r.mu.Lock()
 	record := *r.record
@@ -361,6 +421,7 @@ func (r *running) save() {
 	if err := writeRecord(&record); err != nil {
 		r.say("Could not save batch record: " + err.Error())
 	}
+	r.moves.tell()
 }
 
 // key builds the live map key from profile and batch name.
@@ -507,7 +568,8 @@ func (b *Batches) Begin(cfg *config.Config, given Options) (*Record, error) {
 	}
 	dir := filepath.Join(Folder(cfg), o.Name)
 	if fsx.Exists(filepath.Join(dir, stateFile)) {
-		return nil, fmt.Errorf("Batch %s already exists. Continue it, or remove it and start again.", o.Name)
+		return nil, takenError(fmt.Sprintf("Batch %s already exists. Continue it with /batch continue %s, or remove it and start again.",
+			o.Name, o.Name))
 	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, fmt.Errorf("Could not create batch folder: %v.", err)
@@ -533,7 +595,8 @@ func (b *Batches) Holds(profile string) string {
 	defer b.mu.Unlock()
 	for _, r := range b.live {
 		if r.cfg.Profile() == profile {
-			return "The profile has an active batch run. Stop it on the Batches screen (/batch), or wait for it to finish."
+			return fmt.Sprintf("The profile has an active batch run, %s. Stop it with /batch stop %s, or wait for it to finish.",
+				r.record.Name, r.record.Name)
 		}
 	}
 	return ""
@@ -561,7 +624,8 @@ func (b *Batches) StopProfile(profile string) error {
 		select {
 		case <-r.over:
 		case <-wait.C:
-			return errors.New("A batch did not stop in time before the profile changed. Stop it on the Batches screen and try again.")
+			return fmt.Errorf("Batch %s did not stop in time before the profile changed. Stop it with /batch stop %s and try again.",
+				r.record.Name, r.record.Name)
 		}
 	}
 	return nil
@@ -591,7 +655,11 @@ func (b *Batches) resume(cfg *config.Config, name, why string) (*Record, error) 
 		return nil, ErrNoBatch
 	}
 	if record.State == Running {
-		return nil, fmt.Errorf("Batch %s is already running.", record.Name)
+		return nil, stateError(fmt.Sprintf("Batch %s is already running.", record.Name))
+	}
+	// A run starts every count again from the rows it runs, so continuing a batch with nothing left to run would wipe its results.
+	if !Continues(record) {
+		return nil, stateError(fmt.Sprintf("Batch %s is complete. Remove it or start another.", record.Name))
 	}
 	if record.Options, err = b.checked(cfg, record.Options); err != nil {
 		return nil, err
@@ -614,14 +682,14 @@ func (b *Batches) spawn(cfg *config.Config, record *Record, resume bool, why str
 	}
 	k := key(cfg.Profile(), record.Name)
 	if b.live[k] != nil {
-		return fmt.Errorf("Batch %s is already running.", record.Name)
+		return stateError(fmt.Sprintf("Batch %s is already running.", record.Name))
 	}
 	release, ok, err := fsx.TryLock(filepath.Join(record.Folder, lockFile))
 	if err != nil {
 		return fmt.Errorf("Could not lock batch folder: %v.", err)
 	}
 	if !ok {
-		return fmt.Errorf("Another icebath process on this host is running batch %s.", record.Name)
+		return stateError(fmt.Sprintf("Another icebath process on this host is running batch %s.", record.Name))
 	}
 	if err := writeRecord(record); err != nil {
 		release()
@@ -629,8 +697,10 @@ func (b *Batches) spawn(cfg *config.Config, record *Record, resume bool, why str
 	}
 	ctx, cancel := context.WithCancel(b.ctx)
 	r := &running{cfg: cfg, record: record, cancel: cancel, over: make(chan struct{}), rows: map[int]*Row{}, tools: newToolStats(),
-		images: map[string]*readying{}, warned: map[string]bool{}, told: b.told, log: logs.Lines(cfg, filepath.Join(record.Folder, logFile), true)}
+		images: map[string]*readying{}, warned: map[string]bool{}, told: b.told, log: logs.Lines(cfg, filepath.Join(record.Folder, logFile), true),
+		moves: &b.moves}
 	b.live[k] = r
+	b.moves.tell()
 	select {
 	case b.wake <- struct{}{}:
 	default:
@@ -639,6 +709,8 @@ func (b *Batches) spawn(cfg *config.Config, record *Record, resume bool, why str
 	go func() {
 		defer b.group.Done()
 		defer close(r.over)
+		// The Watch streams are told once the batch left the live set and its lock is released, so they read it from its folder.
+		defer b.moves.tell()
 		defer release()
 		defer func() {
 			b.mu.Lock()
@@ -666,7 +738,7 @@ func (b *Batches) Stop(cfg *config.Config, name string) (string, error) {
 			return "", ErrNoBatch
 		}
 		if record.State == Running {
-			return "", fmt.Errorf("Batch %s is running in another icebath process on this host. Stop it there.", record.Name)
+			return "", stateError(fmt.Sprintf("Batch %s is running in another icebath process on this host. Stop it there.", record.Name))
 		}
 		return "Batch " + record.Name + " is not running.", nil
 	}
@@ -692,7 +764,8 @@ func (b *Batches) Remove(ctx context.Context, cfg *config.Config, name string) (
 		return "", ErrNoBatch
 	}
 	if record.State == Running {
-		return "", fmt.Errorf("Batch %s is running in another icebath process on this host. Stop it there first.", record.Name)
+		return "", stateError(fmt.Sprintf("Batch %s is running in another icebath process on this host. Stop it there first.",
+			record.Name))
 	}
 	deleted := 0
 	if store, err := b.host.Store(cfg); err == nil {
@@ -702,7 +775,9 @@ func (b *Batches) Remove(ctx context.Context, cfg *config.Config, name string) (
 			}
 		}
 	}
-	if err := os.RemoveAll(dir); err != nil {
+	err = os.RemoveAll(dir)
+	b.moves.tell()
+	if err != nil {
 		return "", fmt.Errorf("Could not remove batch folder: %v.", err)
 	}
 	return fmt.Sprintf("Removed batch %s and %s from its rows.", record.Name, strs.Count(deleted, "session")), nil
@@ -1087,6 +1162,7 @@ func (b *Batches) row(ctx context.Context, r *running, number int, e entry, rng 
 	r.rows[e.index] = row
 	attempts := 1 + r.record.Retries
 	r.mu.Unlock()
+	r.moves.tell()
 	for attempt := 1; ; attempt++ {
 		if !b.waitUnpaused(ctx, r.cfg.Profile()) {
 			r.mu.Lock()

@@ -48,30 +48,34 @@ const (
 var (
 	spotifyServiceStatusSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_spotify_v1_spotify_proto.Services().ByName("SpotifyService").Methods().ByName("Status"),
-			Procedure:  SpotifyServiceStatusProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_spotify_v1_spotify_proto.Services().ByName("SpotifyService").Methods().ByName("Status"),
+			Procedure:        SpotifyServiceStatusProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	spotifyServicePlayerSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_spotify_v1_spotify_proto.Services().ByName("SpotifyService").Methods().ByName("Player"),
-			Procedure:  SpotifyServicePlayerProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_spotify_v1_spotify_proto.Services().ByName("SpotifyService").Methods().ByName("Player"),
+			Procedure:        SpotifyServicePlayerProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	spotifyServiceDevicesSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_spotify_v1_spotify_proto.Services().ByName("SpotifyService").Methods().ByName("Devices"),
-			Procedure:  SpotifyServiceDevicesProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_spotify_v1_spotify_proto.Services().ByName("SpotifyService").Methods().ByName("Devices"),
+			Procedure:        SpotifyServiceDevicesProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	spotifyServiceControlSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_spotify_v1_spotify_proto.Services().ByName("SpotifyService").Methods().ByName("Control"),
-			Procedure:  SpotifyServiceControlProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_spotify_v1_spotify_proto.Services().ByName("SpotifyService").Methods().ByName("Control"),
+			Procedure:        SpotifyServiceControlProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	spotifyServiceSignInSpec = sync.OnceValue(func() connect.Spec {
@@ -83,30 +87,34 @@ var (
 	})
 	spotifyServicePasteSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_spotify_v1_spotify_proto.Services().ByName("SpotifyService").Methods().ByName("Paste"),
-			Procedure:  SpotifyServicePasteProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_spotify_v1_spotify_proto.Services().ByName("SpotifyService").Methods().ByName("Paste"),
+			Procedure:        SpotifyServicePasteProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	spotifyServiceCancelSignInSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_spotify_v1_spotify_proto.Services().ByName("SpotifyService").Methods().ByName("CancelSignIn"),
-			Procedure:  SpotifyServiceCancelSignInProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_spotify_v1_spotify_proto.Services().ByName("SpotifyService").Methods().ByName("CancelSignIn"),
+			Procedure:        SpotifyServiceCancelSignInProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	spotifyServiceSignOutSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_spotify_v1_spotify_proto.Services().ByName("SpotifyService").Methods().ByName("SignOut"),
-			Procedure:  SpotifyServiceSignOutProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_spotify_v1_spotify_proto.Services().ByName("SpotifyService").Methods().ByName("SignOut"),
+			Procedure:        SpotifyServiceSignOutProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	spotifyServiceCommandSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_spotify_v1_spotify_proto.Services().ByName("SpotifyService").Methods().ByName("Command"),
-			Procedure:  SpotifyServiceCommandProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_spotify_v1_spotify_proto.Services().ByName("SpotifyService").Methods().ByName("Command"),
+			Procedure:        SpotifyServiceCommandProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 )
@@ -120,16 +128,19 @@ type SpotifyServiceClient interface {
 	// Lists available Spotify Connect devices.
 	Devices(context.Context, *v1.DevicesRequest) (*v1.DevicesResponse, error)
 	// Executes a playback control action (play, pause, toggle, next, previous, volume, shuffle, repeat, seek, or transfer).
+	// A request sent again with the same request_id gets the first answer and does nothing twice.
 	Control(context.Context, *v1.ControlRequest) (*v1.ControlResponse, error)
 	// Starts a browser OAuth flow, streaming the login URL followed by the completion result.
 	SignIn(context.Context, *v1.SignInRequest) (SpotifyServiceSignInClientStream, error)
 	// Completes an OAuth flow manually using a pasted redirect URL when the browser cannot reach the server.
+	// A request sent again with the same request_id gets the first answer and does nothing twice.
 	Paste(context.Context, *v1.PasteRequest) (*v1.PasteResponse, error)
 	// Cancels an in-progress sign-in flow.
 	CancelSignIn(context.Context, *v1.CancelSignInRequest) (*v1.CancelSignInResponse, error)
 	// Clears stored Spotify credentials for the profile.
 	SignOut(context.Context, *v1.SignOutRequest) (*v1.SignOutResponse, error)
 	// Executes a /spotify slash command and returns its output.
+	// A request sent again with the same request_id gets the first answer and does nothing twice.
 	Command(context.Context, *v1.CommandRequest) (*v1.CommandResponse, error)
 }
 
@@ -169,16 +180,19 @@ type SpotifyServiceHandler interface {
 	// Lists available Spotify Connect devices.
 	Devices(context.Context, *v1.DevicesRequest) (*v1.DevicesResponse, error)
 	// Executes a playback control action (play, pause, toggle, next, previous, volume, shuffle, repeat, seek, or transfer).
+	// A request sent again with the same request_id gets the first answer and does nothing twice.
 	Control(context.Context, *v1.ControlRequest) (*v1.ControlResponse, error)
 	// Starts a browser OAuth flow, streaming the login URL followed by the completion result.
 	SignIn(context.Context, *v1.SignInRequest, SpotifyServiceSignInServerStream) error
 	// Completes an OAuth flow manually using a pasted redirect URL when the browser cannot reach the server.
+	// A request sent again with the same request_id gets the first answer and does nothing twice.
 	Paste(context.Context, *v1.PasteRequest) (*v1.PasteResponse, error)
 	// Cancels an in-progress sign-in flow.
 	CancelSignIn(context.Context, *v1.CancelSignInRequest) (*v1.CancelSignInResponse, error)
 	// Clears stored Spotify credentials for the profile.
 	SignOut(context.Context, *v1.SignOutRequest) (*v1.SignOutResponse, error)
 	// Executes a /spotify slash command and returns its output.
+	// A request sent again with the same request_id gets the first answer and does nothing twice.
 	Command(context.Context, *v1.CommandRequest) (*v1.CommandResponse, error)
 }
 

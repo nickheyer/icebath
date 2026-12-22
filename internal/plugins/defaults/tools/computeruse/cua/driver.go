@@ -118,7 +118,7 @@ func (d *Driver) Installed(cfg *config.Config) (bool, error) {
 }
 
 // InstallHint instructs the user how to install a missing cua-driver.
-const InstallHint = "cua-driver is not installed. Install it in /programs."
+const InstallHint = "cua-driver is not installed. Install it with /programs install cua-driver."
 
 // Env builds the child process environment for cua-driver, including display, telemetry, and Wayland flags.
 func (d *Driver) Env(cfg *config.Config) map[string]string {
@@ -291,7 +291,7 @@ func manifestReason(manifest map[string]any) string {
 		n, _ := strconv.Atoi(m[i+1])
 		if n != contractMin[i] {
 			if n < contractMin[i] {
-				return "requires cua-driver 0.20.0 or newer"
+				return "requires cua-driver " + minimum() + " or newer"
 			}
 			break
 		}
@@ -401,7 +401,7 @@ type Printer struct {
 	r packages.Reporter
 }
 
-func (p Printer) Info(text string)    { p.r.Line(text, packages.ToneDim) }
+func (p Printer) Info(text string)    { p.r.Line(text, packages.ToneDetail) }
 func (p Printer) Warning(text string) { p.r.Line(text, packages.ToneWarn) }
 
 // fail logs a warning and returns false.
@@ -428,7 +428,7 @@ func (d *Driver) Settle(ctx context.Context, cfg *config.Config, binary string, 
 		return err
 	}
 	if !c.Ready {
-		return errors.New("cua-driver is not ready yet: " + cmp.Or(c.Reason, "missing required capabilities") + ". Run Health in /computer for details.")
+		return errors.New("cua-driver is not ready yet: " + cmp.Or(c.Reason, "missing required capabilities") + ". Run /computer health for details.")
 	}
 	if windows && !d.repairAutostart(ctx, cfg, p, binary) {
 		return errors.New("cua-driver is installed, but Windows sign-in autostart setup failed.")

@@ -36,19 +36,19 @@ func (c checks) weather(ctx context.Context, cfg *config.Config) ([]doctor.Findi
 	place := strings.TrimSpace(cfg.GetString(widgetsconfig.Place))
 	if place == "" && !cfg.GetBool(widgetsconfig.Locate) {
 		return []doctor.Finding{{Status: doctor.Note, Text: "The weather widget uses the location passed to /weather", Key: "named",
-			Fix: "Set Weather location in /settings under Widgets to configure a default for /weather."}}, nil
+			Fix: "Set a default place for /weather with /settings " + widgetsconfig.Place + "."}}, nil
 	}
 	weather, err := c.fetcher.Weather(ctx, cfg, "", true)
 	if err != nil {
 		finding := doctor.Finding{Status: doctor.Fail, Text: "Failed to fetch weather data", Detail: doctor.Said(err), Key: "fetch",
-			Fix: "Check network access to Open-Meteo and ensure the website allowlist/blocklist in /settings permits it."}
+			Fix: "Check network access to Open-Meteo, and that the website allowlist and blocklist of /settings web permit it."}
 		if _, badKey := errors.AsType[feeds.BadKey](err); badKey {
 			finding.Text, finding.Key = "Open-Meteo rejected the configured API key", "key"
-			finding.Fix = "Update Open-Meteo key in /settings under Widgets, or clear it to use the free tier."
+			finding.Fix = "Change the Open-Meteo key with /settings " + widgetsconfig.WeatherKey + ", or clear it to use the free tier."
 		}
 		if _, unknown := errors.AsType[feeds.Unknown](err); unknown && place != "" {
 			finding.Text, finding.Key = "Open-Meteo could not find location "+place, "place"
-			finding.Fix = "Set Weather location in /settings under Widgets to a valid city or town, such as Paris."
+			finding.Fix = "Set a city or town, such as Paris, with /settings " + widgetsconfig.Place + "."
 		}
 		return []doctor.Finding{finding}, nil
 	}
@@ -63,7 +63,7 @@ func (c checks) ticker(ctx context.Context, cfg *config.Config) ([]doctor.Findin
 	symbols := service.Symbols(cfg, "")
 	if len(symbols) == 0 {
 		return []doctor.Finding{{Status: doctor.Note, Text: "The ticker widget uses the symbols passed to /ticker", Key: "named",
-			Fix: "Set Ticker symbols in /settings under Widgets to show default quotes on /ticker."}}, nil
+			Fix: "Set default symbols for /ticker with /settings " + widgetsconfig.Symbols + "."}}, nil
 	}
 	asked, err := c.fetcher.Quotes(ctx, cfg, symbols, true)
 	if err != nil {
@@ -83,12 +83,12 @@ func (c checks) ticker(ctx context.Context, cfg *config.Config) ([]doctor.Findin
 				reported[tried.Source] = true
 				out = append(out, doctor.Finding{Status: doctor.Fail, Text: tried.Source + " rejected the configured API key",
 					Detail: doctor.Said(tried.Err), Key: "key/" + tried.Source,
-					Fix: "Update " + tried.Source + " key in /settings under Widgets."})
+					Fix: "Change the " + tried.Source + " key with /settings " + widgetsconfig.Ticker + "."})
 			case refused:
 				reported[tried.Source] = true
 				out = append(out, doctor.Finding{Status: doctor.Warn, Text: tried.Source + " refused the ticker request", Detail: doctor.Said(tried.Err),
-					Key: "refused/" + tried.Source, Fix: "Reorder Ticker sources in /settings under Widgets to prioritize another source, or " +
-						"increase Ticker refresh if rate-limited."})
+					Key: "refused/" + tried.Source, Fix: "Put another source first with /settings " + widgetsconfig.Sources + ", or, when " +
+						"it is rate-limited, raise " + widgetsconfig.TickerEvery + "."})
 			}
 		}
 		why := symbol.Why()
@@ -100,16 +100,17 @@ func (c checks) ticker(ctx context.Context, cfg *config.Config) ([]doctor.Findin
 		case uncovered:
 			out = append(out, doctor.Finding{Status: doctor.Warn, Text: "No enabled source covers " + symbol.Symbol,
 				Detail: doctor.Said(why), Key: "uncovered/" + symbol.Symbol,
-				Fix: "Configure a free API key for Twelve Data, Finnhub, or Alpha Vantage in /settings under Widgets for stock prices."})
+				Fix: "Set a free API key for Twelve Data, Finnhub, or Alpha Vantage with /settings " + widgetsconfig.Ticker +
+					" for stock prices."})
 		case unknown:
 			out = append(out, doctor.Finding{Status: doctor.Warn, Text: "No ticker source recognizes " + symbol.Symbol,
 				Detail: doctor.Said(why), Key: "symbol/" + symbol.Symbol, Repair: c.drop(cfg, symbol.Symbol),
-				Fix: "Remove " + symbol.Symbol + " from Ticker symbols in /settings under Widgets, or use Yahoo Finance format such " +
-					"as BRK-B, VOD.L, or BTC-USD."})
+				Fix: "Remove " + symbol.Symbol + " from the ticker symbols with /settings " + widgetsconfig.Symbols + ", or use the " +
+					"Yahoo Finance format, such as BRK-B, VOD.L, or BTC-USD."})
 		default:
 			out = append(out, doctor.Finding{Status: doctor.Fail, Text: "No ticker source returned prices for " + symbol.Symbol,
-				Detail: doctor.Said(why), Key: "fetch/" + symbol.Symbol, Fix: "Check network access to the configured Ticker sources " +
-					"and ensure the website allowlist/blocklist in /settings permits them."})
+				Detail: doctor.Said(why), Key: "fetch/" + symbol.Symbol, Fix: "Check network access to the ticker sources, and that " +
+					"the website allowlist and blocklist of /settings web permit them."})
 		}
 	}
 	if len(shown) > 0 {

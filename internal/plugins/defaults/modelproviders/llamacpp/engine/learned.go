@@ -121,6 +121,9 @@ func (e *Engine) learnArch(name string, change func(a *Arch)) {
 	e.archs.mu.Lock()
 	e.archs.all = nil
 	e.archs.mu.Unlock()
+	// Models and catalog fits both say which engine build an architecture needs.
+	e.shift()
+	e.restock()
 }
 
 // withArch applies learned sliding-layer split and compute buffer rate to p.
@@ -259,6 +262,6 @@ func loadLines(text string, window int) (sliding, attending int, compute float64
 
 // refusedText returns an error message when the active llama.cpp build does not support the model architecture.
 func refusedText(names []string, version string) string {
-	return fmt.Sprintf("llama.cpp %s does not support the %s architecture. Update the engine in Programs and reload the model.", version,
+	return fmt.Sprintf("llama.cpp %s does not support the %s architecture. Update the engine with /programs update and load the model again.", version,
 		strings.Join(names, " and "))
 }

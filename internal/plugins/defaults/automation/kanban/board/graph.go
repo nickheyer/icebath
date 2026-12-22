@@ -54,7 +54,7 @@ func (s *Store) Link(ctx context.Context, parent, child string, run int64, actor
 		err = t.QueryRow(`WITH RECURSIVE below(id) AS (SELECT ? UNION SELECT l.child_id FROM task_links l JOIN below b ON l.parent_id = b.id) `+
 			`SELECT 1 FROM below WHERE id = ? LIMIT 1`, child, parent).Scan(&loop)
 		if err == nil {
-			return fmt.Errorf("Task %s already depends on %s; adding this link would create a cycle.", parent, child)
+			return fmt.Errorf("Task %s already depends on %s, so this link would create a cycle.", parent, child)
 		}
 		if !errors.Is(err, sql.ErrNoRows) {
 			return err
@@ -88,7 +88,7 @@ func (s *Store) Link(ctx context.Context, parent, child string, run int64, actor
 	return linked, err
 }
 
-// Unlink removes a dependency from parent to child and promotes newly unblocked tasks; returns whether a link existed.
+// Unlink removes a dependency from parent to child, promotes newly unblocked tasks, and returns whether a link existed.
 func (s *Store) Unlink(ctx context.Context, parent, child, actor string) (bool, error) {
 	parent, child = strings.TrimSpace(parent), strings.TrimSpace(child)
 	removed := false

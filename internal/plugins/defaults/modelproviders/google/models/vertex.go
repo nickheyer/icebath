@@ -166,7 +166,7 @@ func vertexTarget(base string) (origin, project string, ok bool) {
 
 // vertexAuthorized builds request headers with authentication and billing project for Model Garden requests.
 func vertexAuthorized(ctx context.Context, route provider.Route, origin, project string) (map[string]string, bool) {
-	headers := map[string]string{"Accept": "application/json", "User-Agent": provider.UserAgent("icebath-cli")}
+	headers := map[string]string{"Accept": "application/json", "User-Agent": provider.UserAgent("icebath")}
 	maps.Copy(headers, route.Headers)
 	switch {
 	case route.APIKey != "":

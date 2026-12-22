@@ -7,8 +7,10 @@
 package peersv1
 
 import (
+	_ "github.com/nickheyer/icebath/v2/pkg/gen/icebath/options/v1"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
+	timestamppb "google.golang.org/protobuf/types/known/timestamppb"
 	reflect "reflect"
 	sync "sync"
 	unsafe "unsafe"
@@ -20,6 +22,520 @@ const (
 	// Verify that runtime/protoimpl is sufficiently up-to-date.
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
+
+// A run this server started on a peer, kept in the profile.
+type StartedRun struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Peer the run went to, with "/<profile>" when it named a profile of the peer other than the peer's own.
+	Target string `protobuf:"bytes,1,opt,name=target,proto3" json:"target,omitempty"`
+	// Prompt the run was given.
+	Text string `protobuf:"bytes,2,opt,name=text,proto3" json:"text,omitempty"`
+	// Status the server last read for the run.
+	Standing *Standing `protobuf:"bytes,3,opt,name=standing,proto3" json:"standing,omitempty"`
+	// When the run was started.
+	Started *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=started,proto3" json:"started,omitempty"`
+	// Run ID on the peer.
+	Run string `protobuf:"bytes,5,opt,name=run,proto3" json:"run,omitempty"`
+	// The session the run runs in on the peer.
+	Session string `protobuf:"bytes,6,opt,name=session,proto3" json:"session,omitempty"`
+	// The idempotency key given when the run started.
+	Key string `protobuf:"bytes,7,opt,name=key,proto3" json:"key,omitempty"`
+	// When the server last read the run's status, unset before the first read.
+	Read *timestamppb.Timestamp `protobuf:"bytes,8,opt,name=read,proto3" json:"read,omitempty"`
+	// Why the last read of the run's status failed, empty when it was read.
+	Problem string `protobuf:"bytes,9,opt,name=problem,proto3" json:"problem,omitempty"`
+	// True when the run has ended: completed, failed or cancelled.
+	Finished bool `protobuf:"varint,10,opt,name=finished,proto3" json:"finished,omitempty"`
+	// True while the server follows the run.
+	Followed      bool `protobuf:"varint,11,opt,name=followed,proto3" json:"followed,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *StartedRun) Reset() {
+	*x = StartedRun{}
+	mi := &file_icebath_peers_v1_peers_proto_msgTypes[0]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *StartedRun) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*StartedRun) ProtoMessage() {}
+
+func (x *StartedRun) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_peers_v1_peers_proto_msgTypes[0]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use StartedRun.ProtoReflect.Descriptor instead.
+func (*StartedRun) Descriptor() ([]byte, []int) {
+	return file_icebath_peers_v1_peers_proto_rawDescGZIP(), []int{0}
+}
+
+func (x *StartedRun) GetTarget() string {
+	if x != nil {
+		return x.Target
+	}
+	return ""
+}
+
+func (x *StartedRun) GetText() string {
+	if x != nil {
+		return x.Text
+	}
+	return ""
+}
+
+func (x *StartedRun) GetStanding() *Standing {
+	if x != nil {
+		return x.Standing
+	}
+	return nil
+}
+
+func (x *StartedRun) GetStarted() *timestamppb.Timestamp {
+	if x != nil {
+		return x.Started
+	}
+	return nil
+}
+
+func (x *StartedRun) GetRun() string {
+	if x != nil {
+		return x.Run
+	}
+	return ""
+}
+
+func (x *StartedRun) GetSession() string {
+	if x != nil {
+		return x.Session
+	}
+	return ""
+}
+
+func (x *StartedRun) GetKey() string {
+	if x != nil {
+		return x.Key
+	}
+	return ""
+}
+
+func (x *StartedRun) GetRead() *timestamppb.Timestamp {
+	if x != nil {
+		return x.Read
+	}
+	return nil
+}
+
+func (x *StartedRun) GetProblem() string {
+	if x != nil {
+		return x.Problem
+	}
+	return ""
+}
+
+func (x *StartedRun) GetFinished() bool {
+	if x != nil {
+		return x.Finished
+	}
+	return false
+}
+
+func (x *StartedRun) GetFollowed() bool {
+	if x != nil {
+		return x.Followed
+	}
+	return false
+}
+
+// Asks Runs for a profile's runs, or for the runs sent to one peer.
+type RunsRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile. Empty means the window's profile, or else the server's active profile.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Peer, or peer/profile, whose runs to list. Empty lists every run.
+	Target        string `protobuf:"bytes,2,opt,name=target,proto3" json:"target,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RunsRequest) Reset() {
+	*x = RunsRequest{}
+	mi := &file_icebath_peers_v1_peers_proto_msgTypes[1]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RunsRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RunsRequest) ProtoMessage() {}
+
+func (x *RunsRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_peers_v1_peers_proto_msgTypes[1]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RunsRequest.ProtoReflect.Descriptor instead.
+func (*RunsRequest) Descriptor() ([]byte, []int) {
+	return file_icebath_peers_v1_peers_proto_rawDescGZIP(), []int{1}
+}
+
+func (x *RunsRequest) GetProfile() string {
+	if x != nil {
+		return x.Profile
+	}
+	return ""
+}
+
+func (x *RunsRequest) GetTarget() string {
+	if x != nil {
+		return x.Target
+	}
+	return ""
+}
+
+// The runs a profile keeps, or only one peer's runs when the request sets target.
+type RunsResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Runs, newest first.
+	Runs          []*StartedRun `protobuf:"bytes,1,rep,name=runs,proto3" json:"runs,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RunsResponse) Reset() {
+	*x = RunsResponse{}
+	mi := &file_icebath_peers_v1_peers_proto_msgTypes[2]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RunsResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RunsResponse) ProtoMessage() {}
+
+func (x *RunsResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_peers_v1_peers_proto_msgTypes[2]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RunsResponse.ProtoReflect.Descriptor instead.
+func (*RunsResponse) Descriptor() ([]byte, []int) {
+	return file_icebath_peers_v1_peers_proto_rawDescGZIP(), []int{2}
+}
+
+func (x *RunsResponse) GetRuns() []*StartedRun {
+	if x != nil {
+		return x.Runs
+	}
+	return nil
+}
+
+// Asks Watch for a profile's runs, or for the runs sent to one peer.
+type WatchRunsRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile. Empty means the window's profile, or else the server's active profile.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Peer, or peer/profile, whose runs to stream. Empty streams every run.
+	Target        string `protobuf:"bytes,2,opt,name=target,proto3" json:"target,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *WatchRunsRequest) Reset() {
+	*x = WatchRunsRequest{}
+	mi := &file_icebath_peers_v1_peers_proto_msgTypes[3]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *WatchRunsRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*WatchRunsRequest) ProtoMessage() {}
+
+func (x *WatchRunsRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_peers_v1_peers_proto_msgTypes[3]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use WatchRunsRequest.ProtoReflect.Descriptor instead.
+func (*WatchRunsRequest) Descriptor() ([]byte, []int) {
+	return file_icebath_peers_v1_peers_proto_rawDescGZIP(), []int{3}
+}
+
+func (x *WatchRunsRequest) GetProfile() string {
+	if x != nil {
+		return x.Profile
+	}
+	return ""
+}
+
+func (x *WatchRunsRequest) GetTarget() string {
+	if x != nil {
+		return x.Target
+	}
+	return ""
+}
+
+// A message a Watch stream sends.
+type WatchRunsResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Types that are valid to be assigned to Event:
+	//
+	//	*WatchRunsResponse_Run
+	//	*WatchRunsResponse_Listed
+	//	*WatchRunsResponse_Forgotten
+	Event         isWatchRunsResponse_Event `protobuf_oneof:"event"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *WatchRunsResponse) Reset() {
+	*x = WatchRunsResponse{}
+	mi := &file_icebath_peers_v1_peers_proto_msgTypes[4]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *WatchRunsResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*WatchRunsResponse) ProtoMessage() {}
+
+func (x *WatchRunsResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_peers_v1_peers_proto_msgTypes[4]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use WatchRunsResponse.ProtoReflect.Descriptor instead.
+func (*WatchRunsResponse) Descriptor() ([]byte, []int) {
+	return file_icebath_peers_v1_peers_proto_rawDescGZIP(), []int{4}
+}
+
+func (x *WatchRunsResponse) GetEvent() isWatchRunsResponse_Event {
+	if x != nil {
+		return x.Event
+	}
+	return nil
+}
+
+func (x *WatchRunsResponse) GetRun() *StartedRun {
+	if x != nil {
+		if x, ok := x.Event.(*WatchRunsResponse_Run); ok {
+			return x.Run
+		}
+	}
+	return nil
+}
+
+func (x *WatchRunsResponse) GetListed() bool {
+	if x != nil {
+		if x, ok := x.Event.(*WatchRunsResponse_Listed); ok {
+			return x.Listed
+		}
+	}
+	return false
+}
+
+func (x *WatchRunsResponse) GetForgotten() *StartedRun {
+	if x != nil {
+		if x, ok := x.Event.(*WatchRunsResponse_Forgotten); ok {
+			return x.Forgotten
+		}
+	}
+	return nil
+}
+
+type isWatchRunsResponse_Event interface {
+	isWatchRunsResponse_Event()
+}
+
+type WatchRunsResponse_Run struct {
+	// A run: one the profile kept when the stream began, or one that started or changed since.
+	Run *StartedRun `protobuf:"bytes,1,opt,name=run,proto3,oneof"`
+}
+
+type WatchRunsResponse_Listed struct {
+	// Every run the profile kept when the stream began has been sent.
+	Listed bool `protobuf:"varint,2,opt,name=listed,proto3,oneof"`
+}
+
+type WatchRunsResponse_Forgotten struct {
+	// A run the profile no longer keeps: it was forgotten, or dropped as an old finished run.
+	Forgotten *StartedRun `protobuf:"bytes,3,opt,name=forgotten,proto3,oneof"`
+}
+
+func (*WatchRunsResponse_Run) isWatchRunsResponse_Event() {}
+
+func (*WatchRunsResponse_Listed) isWatchRunsResponse_Event() {}
+
+func (*WatchRunsResponse_Forgotten) isWatchRunsResponse_Event() {}
+
+// The kept run for Forget to drop.
+type ForgetRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile. Empty means the window's profile, or else the server's active profile.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Peer, or peer/profile, the run went to.
+	Target string `protobuf:"bytes,2,opt,name=target,proto3" json:"target,omitempty"`
+	// Run ID on the peer.
+	Run string `protobuf:"bytes,3,opt,name=run,proto3" json:"run,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,4,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ForgetRequest) Reset() {
+	*x = ForgetRequest{}
+	mi := &file_icebath_peers_v1_peers_proto_msgTypes[5]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ForgetRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ForgetRequest) ProtoMessage() {}
+
+func (x *ForgetRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_peers_v1_peers_proto_msgTypes[5]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ForgetRequest.ProtoReflect.Descriptor instead.
+func (*ForgetRequest) Descriptor() ([]byte, []int) {
+	return file_icebath_peers_v1_peers_proto_rawDescGZIP(), []int{5}
+}
+
+func (x *ForgetRequest) GetProfile() string {
+	if x != nil {
+		return x.Profile
+	}
+	return ""
+}
+
+func (x *ForgetRequest) GetTarget() string {
+	if x != nil {
+		return x.Target
+	}
+	return ""
+}
+
+func (x *ForgetRequest) GetRun() string {
+	if x != nil {
+		return x.Run
+	}
+	return ""
+}
+
+func (x *ForgetRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+// Whether Forget dropped a run.
+type ForgetResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// False when the profile kept no such run.
+	Forgot        bool `protobuf:"varint,1,opt,name=forgot,proto3" json:"forgot,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ForgetResponse) Reset() {
+	*x = ForgetResponse{}
+	mi := &file_icebath_peers_v1_peers_proto_msgTypes[6]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ForgetResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ForgetResponse) ProtoMessage() {}
+
+func (x *ForgetResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_peers_v1_peers_proto_msgTypes[6]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ForgetResponse.ProtoReflect.Descriptor instead.
+func (*ForgetResponse) Descriptor() ([]byte, []int) {
+	return file_icebath_peers_v1_peers_proto_rawDescGZIP(), []int{6}
+}
+
+func (x *ForgetResponse) GetForgot() bool {
+	if x != nil {
+		return x.Forgot
+	}
+	return false
+}
 
 // Remote icebath instance reachable over HTTP.
 type Peer struct {
@@ -41,7 +557,7 @@ type Peer struct {
 
 func (x *Peer) Reset() {
 	*x = Peer{}
-	mi := &file_icebath_peers_v1_peers_proto_msgTypes[0]
+	mi := &file_icebath_peers_v1_peers_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -53,7 +569,7 @@ func (x *Peer) String() string {
 func (*Peer) ProtoMessage() {}
 
 func (x *Peer) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_peers_v1_peers_proto_msgTypes[0]
+	mi := &file_icebath_peers_v1_peers_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -66,7 +582,7 @@ func (x *Peer) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Peer.ProtoReflect.Descriptor instead.
 func (*Peer) Descriptor() ([]byte, []int) {
-	return file_icebath_peers_v1_peers_proto_rawDescGZIP(), []int{0}
+	return file_icebath_peers_v1_peers_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *Peer) GetName() string {
@@ -120,7 +636,7 @@ func (x *Peer) GetNeeds() []string {
 
 type ListRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Target profile. Defaults to the active profile when empty.
+	// Target profile. Empty means the window's profile, or else the server's active profile.
 	Profile       string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -128,7 +644,7 @@ type ListRequest struct {
 
 func (x *ListRequest) Reset() {
 	*x = ListRequest{}
-	mi := &file_icebath_peers_v1_peers_proto_msgTypes[1]
+	mi := &file_icebath_peers_v1_peers_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -140,7 +656,7 @@ func (x *ListRequest) String() string {
 func (*ListRequest) ProtoMessage() {}
 
 func (x *ListRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_peers_v1_peers_proto_msgTypes[1]
+	mi := &file_icebath_peers_v1_peers_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -153,7 +669,7 @@ func (x *ListRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListRequest.ProtoReflect.Descriptor instead.
 func (*ListRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_peers_v1_peers_proto_rawDescGZIP(), []int{1}
+	return file_icebath_peers_v1_peers_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *ListRequest) GetProfile() string {
@@ -174,7 +690,7 @@ type ListResponse struct {
 
 func (x *ListResponse) Reset() {
 	*x = ListResponse{}
-	mi := &file_icebath_peers_v1_peers_proto_msgTypes[2]
+	mi := &file_icebath_peers_v1_peers_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -186,7 +702,7 @@ func (x *ListResponse) String() string {
 func (*ListResponse) ProtoMessage() {}
 
 func (x *ListResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_peers_v1_peers_proto_msgTypes[2]
+	mi := &file_icebath_peers_v1_peers_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -199,7 +715,7 @@ func (x *ListResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListResponse.ProtoReflect.Descriptor instead.
 func (*ListResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_peers_v1_peers_proto_rawDescGZIP(), []int{2}
+	return file_icebath_peers_v1_peers_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *ListResponse) GetPeers() []*Peer {
@@ -221,14 +737,17 @@ type SaveRequest struct {
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	Peer    *Peer                  `protobuf:"bytes,2,opt,name=peer,proto3" json:"peer,omitempty"`
 	// API key for the remote profile. Preserves the existing key when empty.
-	Key           string `protobuf:"bytes,3,opt,name=key,proto3" json:"key,omitempty"`
+	Key string `protobuf:"bytes,3,opt,name=key,proto3" json:"key,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,4,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *SaveRequest) Reset() {
 	*x = SaveRequest{}
-	mi := &file_icebath_peers_v1_peers_proto_msgTypes[3]
+	mi := &file_icebath_peers_v1_peers_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -240,7 +759,7 @@ func (x *SaveRequest) String() string {
 func (*SaveRequest) ProtoMessage() {}
 
 func (x *SaveRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_peers_v1_peers_proto_msgTypes[3]
+	mi := &file_icebath_peers_v1_peers_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -253,7 +772,7 @@ func (x *SaveRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SaveRequest.ProtoReflect.Descriptor instead.
 func (*SaveRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_peers_v1_peers_proto_rawDescGZIP(), []int{3}
+	return file_icebath_peers_v1_peers_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *SaveRequest) GetProfile() string {
@@ -277,6 +796,13 @@ func (x *SaveRequest) GetKey() string {
 	return ""
 }
 
+func (x *SaveRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
 type SaveResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Peer  *Peer                  `protobuf:"bytes,1,opt,name=peer,proto3" json:"peer,omitempty"`
@@ -288,7 +814,7 @@ type SaveResponse struct {
 
 func (x *SaveResponse) Reset() {
 	*x = SaveResponse{}
-	mi := &file_icebath_peers_v1_peers_proto_msgTypes[4]
+	mi := &file_icebath_peers_v1_peers_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -300,7 +826,7 @@ func (x *SaveResponse) String() string {
 func (*SaveResponse) ProtoMessage() {}
 
 func (x *SaveResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_peers_v1_peers_proto_msgTypes[4]
+	mi := &file_icebath_peers_v1_peers_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -313,7 +839,7 @@ func (x *SaveResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SaveResponse.ProtoReflect.Descriptor instead.
 func (*SaveResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_peers_v1_peers_proto_rawDescGZIP(), []int{4}
+	return file_icebath_peers_v1_peers_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *SaveResponse) GetPeer() *Peer {
@@ -331,16 +857,19 @@ func (x *SaveResponse) GetAdded() bool {
 }
 
 type RemoveRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Profile       string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	Name          string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	state   protoimpl.MessageState `protogen:"open.v1"`
+	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	Name    string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,3,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *RemoveRequest) Reset() {
 	*x = RemoveRequest{}
-	mi := &file_icebath_peers_v1_peers_proto_msgTypes[5]
+	mi := &file_icebath_peers_v1_peers_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -352,7 +881,7 @@ func (x *RemoveRequest) String() string {
 func (*RemoveRequest) ProtoMessage() {}
 
 func (x *RemoveRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_peers_v1_peers_proto_msgTypes[5]
+	mi := &file_icebath_peers_v1_peers_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -365,7 +894,7 @@ func (x *RemoveRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RemoveRequest.ProtoReflect.Descriptor instead.
 func (*RemoveRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_peers_v1_peers_proto_rawDescGZIP(), []int{5}
+	return file_icebath_peers_v1_peers_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *RemoveRequest) GetProfile() string {
@@ -382,6 +911,13 @@ func (x *RemoveRequest) GetName() string {
 	return ""
 }
 
+func (x *RemoveRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
 type RemoveResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	unknownFields protoimpl.UnknownFields
@@ -390,7 +926,7 @@ type RemoveResponse struct {
 
 func (x *RemoveResponse) Reset() {
 	*x = RemoveResponse{}
-	mi := &file_icebath_peers_v1_peers_proto_msgTypes[6]
+	mi := &file_icebath_peers_v1_peers_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -402,7 +938,7 @@ func (x *RemoveResponse) String() string {
 func (*RemoveResponse) ProtoMessage() {}
 
 func (x *RemoveResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_peers_v1_peers_proto_msgTypes[6]
+	mi := &file_icebath_peers_v1_peers_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -415,7 +951,7 @@ func (x *RemoveResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RemoveResponse.ProtoReflect.Descriptor instead.
 func (*RemoveResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_peers_v1_peers_proto_rawDescGZIP(), []int{6}
+	return file_icebath_peers_v1_peers_proto_rawDescGZIP(), []int{13}
 }
 
 type CheckRequest struct {
@@ -429,7 +965,7 @@ type CheckRequest struct {
 
 func (x *CheckRequest) Reset() {
 	*x = CheckRequest{}
-	mi := &file_icebath_peers_v1_peers_proto_msgTypes[7]
+	mi := &file_icebath_peers_v1_peers_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -441,7 +977,7 @@ func (x *CheckRequest) String() string {
 func (*CheckRequest) ProtoMessage() {}
 
 func (x *CheckRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_peers_v1_peers_proto_msgTypes[7]
+	mi := &file_icebath_peers_v1_peers_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -454,7 +990,7 @@ func (x *CheckRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CheckRequest.ProtoReflect.Descriptor instead.
 func (*CheckRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_peers_v1_peers_proto_rawDescGZIP(), []int{7}
+	return file_icebath_peers_v1_peers_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *CheckRequest) GetProfile() string {
@@ -492,7 +1028,7 @@ type CheckResponse struct {
 
 func (x *CheckResponse) Reset() {
 	*x = CheckResponse{}
-	mi := &file_icebath_peers_v1_peers_proto_msgTypes[8]
+	mi := &file_icebath_peers_v1_peers_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -504,7 +1040,7 @@ func (x *CheckResponse) String() string {
 func (*CheckResponse) ProtoMessage() {}
 
 func (x *CheckResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_peers_v1_peers_proto_msgTypes[8]
+	mi := &file_icebath_peers_v1_peers_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -517,7 +1053,7 @@ func (x *CheckResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CheckResponse.ProtoReflect.Descriptor instead.
 func (*CheckResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_peers_v1_peers_proto_rawDescGZIP(), []int{8}
+	return file_icebath_peers_v1_peers_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *CheckResponse) GetReached() bool {
@@ -586,14 +1122,17 @@ type RunRequest struct {
 	// Idempotency key for deduplicating retries. Generated when empty.
 	Key string `protobuf:"bytes,4,opt,name=key,proto3" json:"key,omitempty"`
 	// Target session ID on the peer. Creates a new session when empty.
-	Session       string `protobuf:"bytes,5,opt,name=session,proto3" json:"session,omitempty"`
+	Session string `protobuf:"bytes,5,opt,name=session,proto3" json:"session,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,6,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *RunRequest) Reset() {
 	*x = RunRequest{}
-	mi := &file_icebath_peers_v1_peers_proto_msgTypes[9]
+	mi := &file_icebath_peers_v1_peers_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -605,7 +1144,7 @@ func (x *RunRequest) String() string {
 func (*RunRequest) ProtoMessage() {}
 
 func (x *RunRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_peers_v1_peers_proto_msgTypes[9]
+	mi := &file_icebath_peers_v1_peers_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -618,7 +1157,7 @@ func (x *RunRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RunRequest.ProtoReflect.Descriptor instead.
 func (*RunRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_peers_v1_peers_proto_rawDescGZIP(), []int{9}
+	return file_icebath_peers_v1_peers_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *RunRequest) GetProfile() string {
@@ -656,6 +1195,13 @@ func (x *RunRequest) GetSession() string {
 	return ""
 }
 
+func (x *RunRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
 type RunResponse struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Run     string                 `protobuf:"bytes,1,opt,name=run,proto3" json:"run,omitempty"`
@@ -672,7 +1218,7 @@ type RunResponse struct {
 
 func (x *RunResponse) Reset() {
 	*x = RunResponse{}
-	mi := &file_icebath_peers_v1_peers_proto_msgTypes[10]
+	mi := &file_icebath_peers_v1_peers_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -684,7 +1230,7 @@ func (x *RunResponse) String() string {
 func (*RunResponse) ProtoMessage() {}
 
 func (x *RunResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_peers_v1_peers_proto_msgTypes[10]
+	mi := &file_icebath_peers_v1_peers_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -697,7 +1243,7 @@ func (x *RunResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RunResponse.ProtoReflect.Descriptor instead.
 func (*RunResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_peers_v1_peers_proto_rawDescGZIP(), []int{10}
+	return file_icebath_peers_v1_peers_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *RunResponse) GetRun() string {
@@ -753,7 +1299,7 @@ type StatusRequest struct {
 
 func (x *StatusRequest) Reset() {
 	*x = StatusRequest{}
-	mi := &file_icebath_peers_v1_peers_proto_msgTypes[11]
+	mi := &file_icebath_peers_v1_peers_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -765,7 +1311,7 @@ func (x *StatusRequest) String() string {
 func (*StatusRequest) ProtoMessage() {}
 
 func (x *StatusRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_peers_v1_peers_proto_msgTypes[11]
+	mi := &file_icebath_peers_v1_peers_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -778,7 +1324,7 @@ func (x *StatusRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StatusRequest.ProtoReflect.Descriptor instead.
 func (*StatusRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_peers_v1_peers_proto_rawDescGZIP(), []int{11}
+	return file_icebath_peers_v1_peers_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *StatusRequest) GetProfile() string {
@@ -820,7 +1366,7 @@ type Standing struct {
 
 func (x *Standing) Reset() {
 	*x = Standing{}
-	mi := &file_icebath_peers_v1_peers_proto_msgTypes[12]
+	mi := &file_icebath_peers_v1_peers_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -832,7 +1378,7 @@ func (x *Standing) String() string {
 func (*Standing) ProtoMessage() {}
 
 func (x *Standing) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_peers_v1_peers_proto_msgTypes[12]
+	mi := &file_icebath_peers_v1_peers_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -845,7 +1391,7 @@ func (x *Standing) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Standing.ProtoReflect.Descriptor instead.
 func (*Standing) Descriptor() ([]byte, []int) {
-	return file_icebath_peers_v1_peers_proto_rawDescGZIP(), []int{12}
+	return file_icebath_peers_v1_peers_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *Standing) GetRun() string {
@@ -899,7 +1445,7 @@ type StatusResponse struct {
 
 func (x *StatusResponse) Reset() {
 	*x = StatusResponse{}
-	mi := &file_icebath_peers_v1_peers_proto_msgTypes[13]
+	mi := &file_icebath_peers_v1_peers_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -911,7 +1457,7 @@ func (x *StatusResponse) String() string {
 func (*StatusResponse) ProtoMessage() {}
 
 func (x *StatusResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_peers_v1_peers_proto_msgTypes[13]
+	mi := &file_icebath_peers_v1_peers_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -924,7 +1470,7 @@ func (x *StatusResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StatusResponse.ProtoReflect.Descriptor instead.
 func (*StatusResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_peers_v1_peers_proto_rawDescGZIP(), []int{13}
+	return file_icebath_peers_v1_peers_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *StatusResponse) GetStanding() *Standing {
@@ -935,17 +1481,20 @@ func (x *StatusResponse) GetStanding() *Standing {
 }
 
 type StopRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Profile       string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	Target        string                 `protobuf:"bytes,2,opt,name=target,proto3" json:"target,omitempty"`
-	Run           string                 `protobuf:"bytes,3,opt,name=run,proto3" json:"run,omitempty"`
+	state   protoimpl.MessageState `protogen:"open.v1"`
+	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	Target  string                 `protobuf:"bytes,2,opt,name=target,proto3" json:"target,omitempty"`
+	Run     string                 `protobuf:"bytes,3,opt,name=run,proto3" json:"run,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,4,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *StopRequest) Reset() {
 	*x = StopRequest{}
-	mi := &file_icebath_peers_v1_peers_proto_msgTypes[14]
+	mi := &file_icebath_peers_v1_peers_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -957,7 +1506,7 @@ func (x *StopRequest) String() string {
 func (*StopRequest) ProtoMessage() {}
 
 func (x *StopRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_peers_v1_peers_proto_msgTypes[14]
+	mi := &file_icebath_peers_v1_peers_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -970,7 +1519,7 @@ func (x *StopRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StopRequest.ProtoReflect.Descriptor instead.
 func (*StopRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_peers_v1_peers_proto_rawDescGZIP(), []int{14}
+	return file_icebath_peers_v1_peers_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *StopRequest) GetProfile() string {
@@ -994,6 +1543,13 @@ func (x *StopRequest) GetRun() string {
 	return ""
 }
 
+func (x *StopRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
 type StopResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Standing      *Standing              `protobuf:"bytes,1,opt,name=standing,proto3" json:"standing,omitempty"`
@@ -1003,7 +1559,7 @@ type StopResponse struct {
 
 func (x *StopResponse) Reset() {
 	*x = StopResponse{}
-	mi := &file_icebath_peers_v1_peers_proto_msgTypes[15]
+	mi := &file_icebath_peers_v1_peers_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1015,7 +1571,7 @@ func (x *StopResponse) String() string {
 func (*StopResponse) ProtoMessage() {}
 
 func (x *StopResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_peers_v1_peers_proto_msgTypes[15]
+	mi := &file_icebath_peers_v1_peers_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1028,7 +1584,7 @@ func (x *StopResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StopResponse.ProtoReflect.Descriptor instead.
 func (*StopResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_peers_v1_peers_proto_rawDescGZIP(), []int{15}
+	return file_icebath_peers_v1_peers_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *StopResponse) GetStanding() *Standing {
@@ -1042,14 +1598,17 @@ type CommandRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	// Raw arguments following /peers.
-	Words         string `protobuf:"bytes,2,opt,name=words,proto3" json:"words,omitempty"`
+	Words string `protobuf:"bytes,2,opt,name=words,proto3" json:"words,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,3,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *CommandRequest) Reset() {
 	*x = CommandRequest{}
-	mi := &file_icebath_peers_v1_peers_proto_msgTypes[16]
+	mi := &file_icebath_peers_v1_peers_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1061,7 +1620,7 @@ func (x *CommandRequest) String() string {
 func (*CommandRequest) ProtoMessage() {}
 
 func (x *CommandRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_peers_v1_peers_proto_msgTypes[16]
+	mi := &file_icebath_peers_v1_peers_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1074,7 +1633,7 @@ func (x *CommandRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CommandRequest.ProtoReflect.Descriptor instead.
 func (*CommandRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_peers_v1_peers_proto_rawDescGZIP(), []int{16}
+	return file_icebath_peers_v1_peers_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *CommandRequest) GetProfile() string {
@@ -1091,6 +1650,13 @@ func (x *CommandRequest) GetWords() string {
 	return ""
 }
 
+func (x *CommandRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
 type CommandResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// True if the command succeeded.
@@ -1103,7 +1669,7 @@ type CommandResponse struct {
 
 func (x *CommandResponse) Reset() {
 	*x = CommandResponse{}
-	mi := &file_icebath_peers_v1_peers_proto_msgTypes[17]
+	mi := &file_icebath_peers_v1_peers_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1115,7 +1681,7 @@ func (x *CommandResponse) String() string {
 func (*CommandResponse) ProtoMessage() {}
 
 func (x *CommandResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_peers_v1_peers_proto_msgTypes[17]
+	mi := &file_icebath_peers_v1_peers_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1128,7 +1694,7 @@ func (x *CommandResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CommandResponse.ProtoReflect.Descriptor instead.
 func (*CommandResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_peers_v1_peers_proto_rawDescGZIP(), []int{17}
+	return file_icebath_peers_v1_peers_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *CommandResponse) GetOk() bool {
@@ -1149,7 +1715,42 @@ var File_icebath_peers_v1_peers_proto protoreflect.FileDescriptor
 
 const file_icebath_peers_v1_peers_proto_rawDesc = "" +
 	"\n" +
-	"\x1cicebath/peers/v1/peers.proto\x12\x10icebath.peers.v1\"\xa2\x01\n" +
+	"\x1cicebath/peers/v1/peers.proto\x12\x10icebath.peers.v1\x1a\x1fgoogle/protobuf/timestamp.proto\x1a icebath/options/v1/options.proto\"\xe6\x02\n" +
+	"\n" +
+	"StartedRun\x12\x16\n" +
+	"\x06target\x18\x01 \x01(\tR\x06target\x12\x12\n" +
+	"\x04text\x18\x02 \x01(\tR\x04text\x126\n" +
+	"\bstanding\x18\x03 \x01(\v2\x1a.icebath.peers.v1.StandingR\bstanding\x124\n" +
+	"\astarted\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\astarted\x12\x10\n" +
+	"\x03run\x18\x05 \x01(\tR\x03run\x12\x18\n" +
+	"\asession\x18\x06 \x01(\tR\asession\x12\x10\n" +
+	"\x03key\x18\a \x01(\tR\x03key\x12.\n" +
+	"\x04read\x18\b \x01(\v2\x1a.google.protobuf.TimestampR\x04read\x12\x18\n" +
+	"\aproblem\x18\t \x01(\tR\aproblem\x12\x1a\n" +
+	"\bfinished\x18\n" +
+	" \x01(\bR\bfinished\x12\x1a\n" +
+	"\bfollowed\x18\v \x01(\bR\bfollowed\"?\n" +
+	"\vRunsRequest\x12\x18\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x16\n" +
+	"\x06target\x18\x02 \x01(\tR\x06target\"@\n" +
+	"\fRunsResponse\x120\n" +
+	"\x04runs\x18\x01 \x03(\v2\x1c.icebath.peers.v1.StartedRunR\x04runs\"D\n" +
+	"\x10WatchRunsRequest\x12\x18\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x16\n" +
+	"\x06target\x18\x02 \x01(\tR\x06target\"\xa6\x01\n" +
+	"\x11WatchRunsResponse\x120\n" +
+	"\x03run\x18\x01 \x01(\v2\x1c.icebath.peers.v1.StartedRunH\x00R\x03run\x12\x18\n" +
+	"\x06listed\x18\x02 \x01(\bH\x00R\x06listed\x12<\n" +
+	"\tforgotten\x18\x03 \x01(\v2\x1c.icebath.peers.v1.StartedRunH\x00R\tforgottenB\a\n" +
+	"\x05event\"r\n" +
+	"\rForgetRequest\x12\x18\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x16\n" +
+	"\x06target\x18\x02 \x01(\tR\x06target\x12\x10\n" +
+	"\x03run\x18\x03 \x01(\tR\x03run\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x04 \x01(\tR\trequestId\"(\n" +
+	"\x0eForgetResponse\x12\x16\n" +
+	"\x06forgot\x18\x01 \x01(\bR\x06forgot\"\xa2\x01\n" +
 	"\x04Peer\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x10\n" +
 	"\x03url\x18\x02 \x01(\tR\x03url\x12\x18\n" +
@@ -1163,17 +1764,21 @@ const file_icebath_peers_v1_peers_proto_rawDesc = "" +
 	"\fListResponse\x12,\n" +
 	"\x05peers\x18\x01 \x03(\v2\x16.icebath.peers.v1.PeerR\x05peers\x12\x1d\n" +
 	"\n" +
-	"reached_at\x18\x02 \x01(\tR\treachedAt\"e\n" +
+	"reached_at\x18\x02 \x01(\tR\treachedAt\"\x84\x01\n" +
 	"\vSaveRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12*\n" +
 	"\x04peer\x18\x02 \x01(\v2\x16.icebath.peers.v1.PeerR\x04peer\x12\x10\n" +
-	"\x03key\x18\x03 \x01(\tR\x03key\"P\n" +
+	"\x03key\x18\x03 \x01(\tR\x03key\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x04 \x01(\tR\trequestId\"P\n" +
 	"\fSaveResponse\x12*\n" +
 	"\x04peer\x18\x01 \x01(\v2\x16.icebath.peers.v1.PeerR\x04peer\x12\x14\n" +
-	"\x05added\x18\x02 \x01(\bR\x05added\"=\n" +
+	"\x05added\x18\x02 \x01(\bR\x05added\"\\\n" +
 	"\rRemoveRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x12\n" +
-	"\x04name\x18\x02 \x01(\tR\x04name\"\x10\n" +
+	"\x04name\x18\x02 \x01(\tR\x04name\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x03 \x01(\tR\trequestId\"\x10\n" +
 	"\x0eRemoveResponse\"@\n" +
 	"\fCheckRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x16\n" +
@@ -1186,14 +1791,16 @@ const file_icebath_peers_v1_peers_proto_rawDesc = "" +
 	"\x06serves\x18\x05 \x03(\tR\x06serves\x12\x14\n" +
 	"\x05lacks\x18\x06 \x03(\tR\x05lacks\x12\x12\n" +
 	"\x04took\x18\a \x01(\x03R\x04took\x12\x18\n" +
-	"\aproblem\x18\b \x01(\tR\aproblem\"~\n" +
+	"\aproblem\x18\b \x01(\tR\aproblem\"\x9d\x01\n" +
 	"\n" +
 	"RunRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x16\n" +
 	"\x06target\x18\x02 \x01(\tR\x06target\x12\x12\n" +
 	"\x04text\x18\x03 \x01(\tR\x04text\x12\x10\n" +
 	"\x03key\x18\x04 \x01(\tR\x03key\x12\x18\n" +
-	"\asession\x18\x05 \x01(\tR\asession\"\x99\x01\n" +
+	"\asession\x18\x05 \x01(\tR\asession\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x06 \x01(\tR\trequestId\"\x99\x01\n" +
 	"\vRunResponse\x12\x10\n" +
 	"\x03run\x18\x01 \x01(\tR\x03run\x12\x16\n" +
 	"\x06status\x18\x02 \x01(\tR\x06status\x12\x18\n" +
@@ -1213,28 +1820,35 @@ const file_icebath_peers_v1_peers_proto_rawDesc = "" +
 	"\x05error\x18\x05 \x01(\tR\x05error\x12\x18\n" +
 	"\awaiting\x18\x06 \x01(\x05R\awaiting\"H\n" +
 	"\x0eStatusResponse\x126\n" +
-	"\bstanding\x18\x01 \x01(\v2\x1a.icebath.peers.v1.StandingR\bstanding\"Q\n" +
+	"\bstanding\x18\x01 \x01(\v2\x1a.icebath.peers.v1.StandingR\bstanding\"p\n" +
 	"\vStopRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x16\n" +
 	"\x06target\x18\x02 \x01(\tR\x06target\x12\x10\n" +
-	"\x03run\x18\x03 \x01(\tR\x03run\"F\n" +
+	"\x03run\x18\x03 \x01(\tR\x03run\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x04 \x01(\tR\trequestId\"F\n" +
 	"\fStopResponse\x126\n" +
-	"\bstanding\x18\x01 \x01(\v2\x1a.icebath.peers.v1.StandingR\bstanding\"@\n" +
+	"\bstanding\x18\x01 \x01(\v2\x1a.icebath.peers.v1.StandingR\bstanding\"_\n" +
 	"\x0eCommandRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x14\n" +
-	"\x05words\x18\x02 \x01(\tR\x05words\"9\n" +
+	"\x05words\x18\x02 \x01(\tR\x05words\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x03 \x01(\tR\trequestId\"9\n" +
 	"\x0fCommandResponse\x12\x0e\n" +
 	"\x02ok\x18\x01 \x01(\bR\x02ok\x12\x16\n" +
-	"\x06output\x18\x02 \x01(\tR\x06output2\xdb\x04\n" +
-	"\fPeersService\x12E\n" +
-	"\x04List\x12\x1d.icebath.peers.v1.ListRequest\x1a\x1e.icebath.peers.v1.ListResponse\x12E\n" +
-	"\x04Save\x12\x1d.icebath.peers.v1.SaveRequest\x1a\x1e.icebath.peers.v1.SaveResponse\x12K\n" +
-	"\x06Remove\x12\x1f.icebath.peers.v1.RemoveRequest\x1a .icebath.peers.v1.RemoveResponse\x12H\n" +
-	"\x05Check\x12\x1e.icebath.peers.v1.CheckRequest\x1a\x1f.icebath.peers.v1.CheckResponse\x12B\n" +
-	"\x03Run\x12\x1c.icebath.peers.v1.RunRequest\x1a\x1d.icebath.peers.v1.RunResponse\x12K\n" +
-	"\x06Status\x12\x1f.icebath.peers.v1.StatusRequest\x1a .icebath.peers.v1.StatusResponse\x12E\n" +
-	"\x04Stop\x12\x1d.icebath.peers.v1.StopRequest\x1a\x1e.icebath.peers.v1.StopResponse\x12N\n" +
-	"\aCommand\x12 .icebath.peers.v1.CommandRequest\x1a!.icebath.peers.v1.CommandResponseB\xc6\x01\n" +
+	"\x06output\x18\x02 \x01(\tR\x06output2\x92\a\n" +
+	"\fPeersService\x12J\n" +
+	"\x04List\x12\x1d.icebath.peers.v1.ListRequest\x1a\x1e.icebath.peers.v1.ListResponse\"\x03\x90\x02\x01\x12N\n" +
+	"\x04Save\x12\x1d.icebath.peers.v1.SaveRequest\x1a\x1e.icebath.peers.v1.SaveResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12P\n" +
+	"\x06Remove\x12\x1f.icebath.peers.v1.RemoveRequest\x1a .icebath.peers.v1.RemoveResponse\"\x03\x90\x02\x02\x12Q\n" +
+	"\x05Check\x12\x1e.icebath.peers.v1.CheckRequest\x1a\x1f.icebath.peers.v1.CheckResponse\"\a\xa0\xbb\x18\x02\x90\x02\x01\x12K\n" +
+	"\x03Run\x12\x1c.icebath.peers.v1.RunRequest\x1a\x1d.icebath.peers.v1.RunResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12T\n" +
+	"\x06Status\x12\x1f.icebath.peers.v1.StatusRequest\x1a .icebath.peers.v1.StatusResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12N\n" +
+	"\x04Stop\x12\x1d.icebath.peers.v1.StopRequest\x1a\x1e.icebath.peers.v1.StopResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12J\n" +
+	"\x04Runs\x12\x1d.icebath.peers.v1.RunsRequest\x1a\x1e.icebath.peers.v1.RunsResponse\"\x03\x90\x02\x02\x12W\n" +
+	"\x05Watch\x12\".icebath.peers.v1.WatchRunsRequest\x1a#.icebath.peers.v1.WatchRunsResponse\"\x03\x90\x02\x020\x01\x12P\n" +
+	"\x06Forget\x12\x1f.icebath.peers.v1.ForgetRequest\x1a .icebath.peers.v1.ForgetResponse\"\x03\x90\x02\x02\x12W\n" +
+	"\aCommand\x12 .icebath.peers.v1.CommandRequest\x1a!.icebath.peers.v1.CommandResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02B\xc6\x01\n" +
 	"\x14com.icebath.peers.v1B\n" +
 	"PeersProtoP\x01Z@github.com/nickheyer/icebath/v2/pkg/gen/icebath/peers/v1;peersv1\xa2\x02\x03IPX\xaa\x02\x10Icebath.Peers.V1\xca\x02\x10Icebath\\Peers\\V1\xe2\x02\x1cIcebath\\Peers\\V1\\GPBMetadata\xea\x02\x12Icebath::Peers::V1b\x06proto3"
 
@@ -1250,54 +1864,74 @@ func file_icebath_peers_v1_peers_proto_rawDescGZIP() []byte {
 	return file_icebath_peers_v1_peers_proto_rawDescData
 }
 
-var file_icebath_peers_v1_peers_proto_msgTypes = make([]protoimpl.MessageInfo, 18)
+var file_icebath_peers_v1_peers_proto_msgTypes = make([]protoimpl.MessageInfo, 25)
 var file_icebath_peers_v1_peers_proto_goTypes = []any{
-	(*Peer)(nil),            // 0: icebath.peers.v1.Peer
-	(*ListRequest)(nil),     // 1: icebath.peers.v1.ListRequest
-	(*ListResponse)(nil),    // 2: icebath.peers.v1.ListResponse
-	(*SaveRequest)(nil),     // 3: icebath.peers.v1.SaveRequest
-	(*SaveResponse)(nil),    // 4: icebath.peers.v1.SaveResponse
-	(*RemoveRequest)(nil),   // 5: icebath.peers.v1.RemoveRequest
-	(*RemoveResponse)(nil),  // 6: icebath.peers.v1.RemoveResponse
-	(*CheckRequest)(nil),    // 7: icebath.peers.v1.CheckRequest
-	(*CheckResponse)(nil),   // 8: icebath.peers.v1.CheckResponse
-	(*RunRequest)(nil),      // 9: icebath.peers.v1.RunRequest
-	(*RunResponse)(nil),     // 10: icebath.peers.v1.RunResponse
-	(*StatusRequest)(nil),   // 11: icebath.peers.v1.StatusRequest
-	(*Standing)(nil),        // 12: icebath.peers.v1.Standing
-	(*StatusResponse)(nil),  // 13: icebath.peers.v1.StatusResponse
-	(*StopRequest)(nil),     // 14: icebath.peers.v1.StopRequest
-	(*StopResponse)(nil),    // 15: icebath.peers.v1.StopResponse
-	(*CommandRequest)(nil),  // 16: icebath.peers.v1.CommandRequest
-	(*CommandResponse)(nil), // 17: icebath.peers.v1.CommandResponse
+	(*StartedRun)(nil),            // 0: icebath.peers.v1.StartedRun
+	(*RunsRequest)(nil),           // 1: icebath.peers.v1.RunsRequest
+	(*RunsResponse)(nil),          // 2: icebath.peers.v1.RunsResponse
+	(*WatchRunsRequest)(nil),      // 3: icebath.peers.v1.WatchRunsRequest
+	(*WatchRunsResponse)(nil),     // 4: icebath.peers.v1.WatchRunsResponse
+	(*ForgetRequest)(nil),         // 5: icebath.peers.v1.ForgetRequest
+	(*ForgetResponse)(nil),        // 6: icebath.peers.v1.ForgetResponse
+	(*Peer)(nil),                  // 7: icebath.peers.v1.Peer
+	(*ListRequest)(nil),           // 8: icebath.peers.v1.ListRequest
+	(*ListResponse)(nil),          // 9: icebath.peers.v1.ListResponse
+	(*SaveRequest)(nil),           // 10: icebath.peers.v1.SaveRequest
+	(*SaveResponse)(nil),          // 11: icebath.peers.v1.SaveResponse
+	(*RemoveRequest)(nil),         // 12: icebath.peers.v1.RemoveRequest
+	(*RemoveResponse)(nil),        // 13: icebath.peers.v1.RemoveResponse
+	(*CheckRequest)(nil),          // 14: icebath.peers.v1.CheckRequest
+	(*CheckResponse)(nil),         // 15: icebath.peers.v1.CheckResponse
+	(*RunRequest)(nil),            // 16: icebath.peers.v1.RunRequest
+	(*RunResponse)(nil),           // 17: icebath.peers.v1.RunResponse
+	(*StatusRequest)(nil),         // 18: icebath.peers.v1.StatusRequest
+	(*Standing)(nil),              // 19: icebath.peers.v1.Standing
+	(*StatusResponse)(nil),        // 20: icebath.peers.v1.StatusResponse
+	(*StopRequest)(nil),           // 21: icebath.peers.v1.StopRequest
+	(*StopResponse)(nil),          // 22: icebath.peers.v1.StopResponse
+	(*CommandRequest)(nil),        // 23: icebath.peers.v1.CommandRequest
+	(*CommandResponse)(nil),       // 24: icebath.peers.v1.CommandResponse
+	(*timestamppb.Timestamp)(nil), // 25: google.protobuf.Timestamp
 }
 var file_icebath_peers_v1_peers_proto_depIdxs = []int32{
-	0,  // 0: icebath.peers.v1.ListResponse.peers:type_name -> icebath.peers.v1.Peer
-	0,  // 1: icebath.peers.v1.SaveRequest.peer:type_name -> icebath.peers.v1.Peer
-	0,  // 2: icebath.peers.v1.SaveResponse.peer:type_name -> icebath.peers.v1.Peer
-	12, // 3: icebath.peers.v1.StatusResponse.standing:type_name -> icebath.peers.v1.Standing
-	12, // 4: icebath.peers.v1.StopResponse.standing:type_name -> icebath.peers.v1.Standing
-	1,  // 5: icebath.peers.v1.PeersService.List:input_type -> icebath.peers.v1.ListRequest
-	3,  // 6: icebath.peers.v1.PeersService.Save:input_type -> icebath.peers.v1.SaveRequest
-	5,  // 7: icebath.peers.v1.PeersService.Remove:input_type -> icebath.peers.v1.RemoveRequest
-	7,  // 8: icebath.peers.v1.PeersService.Check:input_type -> icebath.peers.v1.CheckRequest
-	9,  // 9: icebath.peers.v1.PeersService.Run:input_type -> icebath.peers.v1.RunRequest
-	11, // 10: icebath.peers.v1.PeersService.Status:input_type -> icebath.peers.v1.StatusRequest
-	14, // 11: icebath.peers.v1.PeersService.Stop:input_type -> icebath.peers.v1.StopRequest
-	16, // 12: icebath.peers.v1.PeersService.Command:input_type -> icebath.peers.v1.CommandRequest
-	2,  // 13: icebath.peers.v1.PeersService.List:output_type -> icebath.peers.v1.ListResponse
-	4,  // 14: icebath.peers.v1.PeersService.Save:output_type -> icebath.peers.v1.SaveResponse
-	6,  // 15: icebath.peers.v1.PeersService.Remove:output_type -> icebath.peers.v1.RemoveResponse
-	8,  // 16: icebath.peers.v1.PeersService.Check:output_type -> icebath.peers.v1.CheckResponse
-	10, // 17: icebath.peers.v1.PeersService.Run:output_type -> icebath.peers.v1.RunResponse
-	13, // 18: icebath.peers.v1.PeersService.Status:output_type -> icebath.peers.v1.StatusResponse
-	15, // 19: icebath.peers.v1.PeersService.Stop:output_type -> icebath.peers.v1.StopResponse
-	17, // 20: icebath.peers.v1.PeersService.Command:output_type -> icebath.peers.v1.CommandResponse
-	13, // [13:21] is the sub-list for method output_type
-	5,  // [5:13] is the sub-list for method input_type
-	5,  // [5:5] is the sub-list for extension type_name
-	5,  // [5:5] is the sub-list for extension extendee
-	0,  // [0:5] is the sub-list for field type_name
+	19, // 0: icebath.peers.v1.StartedRun.standing:type_name -> icebath.peers.v1.Standing
+	25, // 1: icebath.peers.v1.StartedRun.started:type_name -> google.protobuf.Timestamp
+	25, // 2: icebath.peers.v1.StartedRun.read:type_name -> google.protobuf.Timestamp
+	0,  // 3: icebath.peers.v1.RunsResponse.runs:type_name -> icebath.peers.v1.StartedRun
+	0,  // 4: icebath.peers.v1.WatchRunsResponse.run:type_name -> icebath.peers.v1.StartedRun
+	0,  // 5: icebath.peers.v1.WatchRunsResponse.forgotten:type_name -> icebath.peers.v1.StartedRun
+	7,  // 6: icebath.peers.v1.ListResponse.peers:type_name -> icebath.peers.v1.Peer
+	7,  // 7: icebath.peers.v1.SaveRequest.peer:type_name -> icebath.peers.v1.Peer
+	7,  // 8: icebath.peers.v1.SaveResponse.peer:type_name -> icebath.peers.v1.Peer
+	19, // 9: icebath.peers.v1.StatusResponse.standing:type_name -> icebath.peers.v1.Standing
+	19, // 10: icebath.peers.v1.StopResponse.standing:type_name -> icebath.peers.v1.Standing
+	8,  // 11: icebath.peers.v1.PeersService.List:input_type -> icebath.peers.v1.ListRequest
+	10, // 12: icebath.peers.v1.PeersService.Save:input_type -> icebath.peers.v1.SaveRequest
+	12, // 13: icebath.peers.v1.PeersService.Remove:input_type -> icebath.peers.v1.RemoveRequest
+	14, // 14: icebath.peers.v1.PeersService.Check:input_type -> icebath.peers.v1.CheckRequest
+	16, // 15: icebath.peers.v1.PeersService.Run:input_type -> icebath.peers.v1.RunRequest
+	18, // 16: icebath.peers.v1.PeersService.Status:input_type -> icebath.peers.v1.StatusRequest
+	21, // 17: icebath.peers.v1.PeersService.Stop:input_type -> icebath.peers.v1.StopRequest
+	1,  // 18: icebath.peers.v1.PeersService.Runs:input_type -> icebath.peers.v1.RunsRequest
+	3,  // 19: icebath.peers.v1.PeersService.Watch:input_type -> icebath.peers.v1.WatchRunsRequest
+	5,  // 20: icebath.peers.v1.PeersService.Forget:input_type -> icebath.peers.v1.ForgetRequest
+	23, // 21: icebath.peers.v1.PeersService.Command:input_type -> icebath.peers.v1.CommandRequest
+	9,  // 22: icebath.peers.v1.PeersService.List:output_type -> icebath.peers.v1.ListResponse
+	11, // 23: icebath.peers.v1.PeersService.Save:output_type -> icebath.peers.v1.SaveResponse
+	13, // 24: icebath.peers.v1.PeersService.Remove:output_type -> icebath.peers.v1.RemoveResponse
+	15, // 25: icebath.peers.v1.PeersService.Check:output_type -> icebath.peers.v1.CheckResponse
+	17, // 26: icebath.peers.v1.PeersService.Run:output_type -> icebath.peers.v1.RunResponse
+	20, // 27: icebath.peers.v1.PeersService.Status:output_type -> icebath.peers.v1.StatusResponse
+	22, // 28: icebath.peers.v1.PeersService.Stop:output_type -> icebath.peers.v1.StopResponse
+	2,  // 29: icebath.peers.v1.PeersService.Runs:output_type -> icebath.peers.v1.RunsResponse
+	4,  // 30: icebath.peers.v1.PeersService.Watch:output_type -> icebath.peers.v1.WatchRunsResponse
+	6,  // 31: icebath.peers.v1.PeersService.Forget:output_type -> icebath.peers.v1.ForgetResponse
+	24, // 32: icebath.peers.v1.PeersService.Command:output_type -> icebath.peers.v1.CommandResponse
+	22, // [22:33] is the sub-list for method output_type
+	11, // [11:22] is the sub-list for method input_type
+	11, // [11:11] is the sub-list for extension type_name
+	11, // [11:11] is the sub-list for extension extendee
+	0,  // [0:11] is the sub-list for field type_name
 }
 
 func init() { file_icebath_peers_v1_peers_proto_init() }
@@ -1305,13 +1939,18 @@ func file_icebath_peers_v1_peers_proto_init() {
 	if File_icebath_peers_v1_peers_proto != nil {
 		return
 	}
+	file_icebath_peers_v1_peers_proto_msgTypes[4].OneofWrappers = []any{
+		(*WatchRunsResponse_Run)(nil),
+		(*WatchRunsResponse_Listed)(nil),
+		(*WatchRunsResponse_Forgotten)(nil),
+	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_icebath_peers_v1_peers_proto_rawDesc), len(file_icebath_peers_v1_peers_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   18,
+			NumMessages:   25,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

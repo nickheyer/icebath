@@ -3,17 +3,56 @@ syntax = "proto3";
 package icebath.extensions.v1;
 
 import "icebath/extensions/v1/extensions.proto";
+import "icebath/options/v1/options.proto";
 
-// Optional terminal-grid widget lifecycle service for frontends that render extension widgets.
+// Serves the widgets extensions bring to a client that shows them. The client holds each widget's state, sends its keys and ticks,
+// and draws the lines Render returns at the size it names. Every call names the widget by its extension and key, as Widget gives them.
+// A client that shows widgets declares the client feature "widgets", and does this:
+//   - It follows the widget list with Watch (or asks with List). It closes a widget it shows when the widget leaves the list or its
+//     mode changes.
+//   - It opens a widget with Open, giving it whole the argument its slash command was given. When the answer is closed it shows the
+//     usage line instead.
+//   - It renders with Render at the size it shows the widget at, and again whenever the state or that size changes.
+//   - When the spec sets tick and refresh, it calls Tick once per refresh and renders the state Tick returns. A view equal to the one
+//     it shows needs no redraw.
+//   - When the spec sets input, it sends the keys a person presses, or the text they paste, with Press. Keys go one at a time, each
+//     with the state the call before it returned, and no tick is sent while a key is on its way.
+//   - It closes the widget when any call returns open false, and when the person closes it (a widget that takes no keys never sees
+//     the key that closes it). It shows a failure once, until a later call succeeds.
 service WidgetService {
-  // Lists widgets registered by built-in providers and enabled profile extensions.
-  rpc List(WidgetsRequest) returns (WidgetsResponse);
-  // Opens a widget with an optional command argument and returns its initial opaque state.
-  rpc Open(OpenWidgetRequest) returns (OpenWidgetResponse);
-  // Sends a key press event to an open modal widget and returns its updated state.
-  rpc Press(PressWidgetRequest) returns (PressWidgetResponse);
-  // Runs one periodic tick for an open ticking widget and returns its updated state.
-  rpc Tick(TickWidgetRequest) returns (TickWidgetResponse);
-  // Renders an open widget for the given character-grid dimensions.
-  rpc Render(RenderWidgetRequest) returns (RenderWidgetResponse);
+  // Lists the widgets of the profile: the built-in ones first, then those of each enabled extension that has started, starting the
+  // enabled extensions that run code and waiting for them up to the profile's extension load limit. An extension still starting is
+  // left out, and Watch says when it is ready.
+  rpc List(WidgetsRequest) returns (WidgetsResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Streams the widget list List returns once on subscribe and again each time it changes: an extension starts, stops, is turned on
+  // or off, installed, updated or removed, or the built-in widgets change. A list equal to the last one sent is not sent again.
+  rpc Watch(WidgetsRequest) returns (stream WidgetsResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Opens a widget with the argument its slash command was given and returns its first state. A closed state says the argument was
+  // not one the widget takes, and usage says what it takes.
+  rpc Open(OpenWidgetRequest) returns (OpenWidgetResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Sends a key to an open widget whose spec sets input and returns its next state. A widget that takes no keys answers
+  // FAILED_PRECONDITION, and a key name outside the protocol vocabulary INVALID_ARGUMENT.
+  rpc Press(PressWidgetRequest) returns (PressWidgetResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Runs one periodic tick of an open widget whose spec sets tick and returns its next state. A widget that does not tick answers
+  // FAILED_PRECONDITION.
+  rpc Tick(TickWidgetRequest) returns (TickWidgetResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Renders an open widget at the size, in character cells, the client shows it at. Cols and rows must both be at least 1.
+  rpc Render(RenderWidgetRequest) returns (RenderWidgetResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
 }

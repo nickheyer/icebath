@@ -7,6 +7,7 @@
 package securityv1
 
 import (
+	_ "github.com/nickheyer/icebath/v2/pkg/gen/icebath/options/v1"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	timestamppb "google.golang.org/protobuf/types/known/timestamppb"
@@ -22,26 +23,34 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
+// One issue a check found.
 type Finding struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Unique finding ID ("check/key") used by repair and dismissal requests.
-	Id         string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	Check      string `protobuf:"bytes,2,opt,name=check,proto3" json:"check,omitempty"`
+	// Finding identifier: the check name, a slash and the finding's key within the check, or the check name alone for a check that
+	// reports one finding. It stays the same from one audit to the next, so a dismissal holds.
+	Id string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	// Name of the check that found it.
+	Check string `protobuf:"bytes,2,opt,name=check,proto3" json:"check,omitempty"`
+	// Title of the check that found it.
 	CheckTitle string `protobuf:"bytes,3,opt,name=check_title,json=checkTitle,proto3" json:"check_title,omitempty"`
-	// Severity level: "critical", "high", "medium", "low", or "unknown".
+	// Severity: "critical", "high", "medium", "low", or "unknown".
 	Severity string `protobuf:"bytes,4,opt,name=severity,proto3" json:"severity,omitempty"`
-	// Short summary of the issue.
+	// One-line summary of the issue.
 	Title string `protobuf:"bytes,5,opt,name=title,proto3" json:"title,omitempty"`
-	// Explanation of the security risk.
+	// Sentences about the risk.
 	About string `protobuf:"bytes,6,opt,name=about,proto3" json:"about,omitempty"`
-	// Remediation instructions.
+	// Sentences about how to fix it.
 	Fix string `protobuf:"bytes,7,opt,name=fix,proto3" json:"fix,omitempty"`
-	// Description of the automated repair action; empty if manual intervention is required.
+	// One sentence about what the automatic repair does, empty when the issue needs a manual fix.
 	Repairs string `protobuf:"bytes,8,opt,name=repairs,proto3" json:"repairs,omitempty"`
-	// True if the user dismissed this finding; still listed, but excluded from failure checks.
+	// The finding was dismissed: it stays listed and no longer counts.
 	Dismissed bool `protobuf:"varint,9,opt,name=dismissed,proto3" json:"dismissed,omitempty"`
-	// True if this check inspects machine-wide or shared state rather than profile-specific state.
-	Global        bool `protobuf:"varint,10,opt,name=global,proto3" json:"global,omitempty"`
+	// The check inspects the server's computer or state every profile shares, so the finding is the same in every profile.
+	Global bool `protobuf:"varint,10,opt,name=global,proto3" json:"global,omitempty"`
+	// Slash command, with its verb and arguments, that fixes the issue, empty when none does.
+	Slash string `protobuf:"bytes,11,opt,name=slash,proto3" json:"slash,omitempty"`
+	// Setting key whose value fixes the issue, empty when no setting does.
+	Setting       string `protobuf:"bytes,12,opt,name=setting,proto3" json:"setting,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -146,19 +155,38 @@ func (x *Finding) GetGlobal() bool {
 	return false
 }
 
+func (x *Finding) GetSlash() string {
+	if x != nil {
+		return x.Slash
+	}
+	return ""
+}
+
+func (x *Finding) GetSetting() string {
+	if x != nil {
+		return x.Setting
+	}
+	return ""
+}
+
+// Outcome of one check in an audit.
 type Check struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Name  string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
-	Title string                 `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
-	// Summary of scanned targets, such as package counts.
+	// Check name, the prefix of its findings' identifiers and what security.skip names.
+	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	// Title of the check.
+	Title string `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
+	// Summary of what the check looked at, such as how many packages it compared.
 	Looked string `protobuf:"bytes,3,opt,name=looked,proto3" json:"looked,omitempty"`
-	// Error message if the check failed to run.
+	// Why the check could not run, empty when it ran.
 	Failure string `protobuf:"bytes,4,opt,name=failure,proto3" json:"failure,omitempty"`
-	// Reason the check was skipped, if applicable.
-	Skipped  string `protobuf:"bytes,5,opt,name=skipped,proto3" json:"skipped,omitempty"`
-	Findings int32  `protobuf:"varint,6,opt,name=findings,proto3" json:"findings,omitempty"`
-	Global   bool   `protobuf:"varint,7,opt,name=global,proto3" json:"global,omitempty"`
-	// True if the check makes network requests.
+	// Why the check was skipped, empty when it ran.
+	Skipped string `protobuf:"bytes,5,opt,name=skipped,proto3" json:"skipped,omitempty"`
+	// How many findings the check reported, dismissed ones included.
+	Findings int32 `protobuf:"varint,6,opt,name=findings,proto3" json:"findings,omitempty"`
+	// The check inspects the server's computer or state every profile shares.
+	Global bool `protobuf:"varint,7,opt,name=global,proto3" json:"global,omitempty"`
+	// The check makes network requests, so an offline audit skips it.
 	Online        bool `protobuf:"varint,8,opt,name=online,proto3" json:"online,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -250,15 +278,18 @@ func (x *Check) GetOnline() bool {
 	return false
 }
 
+// One audit of a profile.
 type Report struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	At      *timestamppb.Timestamp `protobuf:"bytes,2,opt,name=at,proto3" json:"at,omitempty"`
-	// Active findings ordered by descending severity, followed by dismissed findings.
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Profile the audit is about.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// When the audit ran.
+	At *timestamppb.Timestamp `protobuf:"bytes,2,opt,name=at,proto3" json:"at,omitempty"`
+	// Open findings by descending severity, then dismissed findings.
 	Findings []*Finding `protobuf:"bytes,3,rep,name=findings,proto3" json:"findings,omitempty"`
-	// Executed checks in registration order.
+	// Every check in registration order, the skipped and failed ones included.
 	Checks []*Check `protobuf:"bytes,4,rep,name=checks,proto3" json:"checks,omitempty"`
-	// True if any non-dismissed finding meets or exceeds the fail_on severity threshold (defaulting to critical).
+	// An open finding meets or exceeds the fail_on severity of the request, critical when it named none.
 	Failed        bool `protobuf:"varint,5,opt,name=failed,proto3" json:"failed,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -329,15 +360,16 @@ func (x *Report) GetFailed() bool {
 	return false
 }
 
+// Asks for an audit.
 type AuditRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Target profile name; defaults to the active profile if empty.
+	// Target profile: the window's profile, else the server's active profile, when empty.
 	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Additional check names or dot-prefixes to skip.
+	// Check names or dot-ended prefixes to skip in this audit, besides security.skip.
 	Skip []string `protobuf:"bytes,2,rep,name=skip,proto3" json:"skip,omitempty"`
-	// Skip checks that require network access.
+	// Skips the checks that make network requests.
 	Offline bool `protobuf:"varint,3,opt,name=offline,proto3" json:"offline,omitempty"`
-	// Minimum severity for active findings to fail the audit; defaults to "critical".
+	// Lowest severity of an open finding that fails the audit: critical, high, medium or low. Empty is critical.
 	FailOn        string `protobuf:"bytes,4,opt,name=fail_on,json=failOn,proto3" json:"fail_on,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -401,9 +433,11 @@ func (x *AuditRequest) GetFailOn() string {
 	return ""
 }
 
+// The audit that ran.
 type AuditResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Report        *Report                `protobuf:"bytes,1,opt,name=report,proto3" json:"report,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The saved report.
+	Report        *Report `protobuf:"bytes,1,opt,name=report,proto3" json:"report,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -445,10 +479,13 @@ func (x *AuditResponse) GetReport() *Report {
 	return nil
 }
 
+// Asks for the last saved report.
 type ReportRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Profile       string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	FailOn        string                 `protobuf:"bytes,2,opt,name=fail_on,json=failOn,proto3" json:"fail_on,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile: the window's profile, else the server's active profile, when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Lowest severity of an open finding that fails the report: critical, high, medium or low. Empty is critical.
+	FailOn        string `protobuf:"bytes,2,opt,name=fail_on,json=failOn,proto3" json:"fail_on,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -497,9 +534,10 @@ func (x *ReportRequest) GetFailOn() string {
 	return ""
 }
 
+// The last saved report.
 type ReportResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Most recent audit report; unset if the profile has never been audited.
+	// Last saved report, unset when the profile was never audited.
 	Report        *Report `protobuf:"bytes,1,opt,name=report,proto3" json:"report,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -542,12 +580,18 @@ func (x *ReportResponse) GetReport() *Report {
 	return nil
 }
 
+// Asks for automatic repairs.
 type RepairRequest struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Finding IDs to repair; repairs all auto-fixable findings if empty.
-	Ids           []string `protobuf:"bytes,2,rep,name=ids,proto3" json:"ids,omitempty"`
-	FailOn        string   `protobuf:"bytes,3,opt,name=fail_on,json=failOn,proto3" json:"fail_on,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile: the window's profile, else the server's active profile, when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Findings to repair, or every open finding that has a repair when empty.
+	Ids []string `protobuf:"bytes,2,rep,name=ids,proto3" json:"ids,omitempty"`
+	// Lowest severity of an open finding that fails the report audited after the repairs. Empty is critical.
+	FailOn string `protobuf:"bytes,3,opt,name=fail_on,json=failOn,proto3" json:"fail_on,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,4,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -603,13 +647,23 @@ func (x *RepairRequest) GetFailOn() string {
 	return ""
 }
 
+func (x *RepairRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+// Outcome of one repair.
 type Repaired struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Id    string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	Title string                 `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
-	// Summary of the repair action taken.
+	// Finding the repair was for.
+	Id string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	// Title of the finding.
+	Title string `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
+	// Sentences about what the repair did.
 	Said string `protobuf:"bytes,3,opt,name=said,proto3" json:"said,omitempty"`
-	// Failure reason, if the repair failed.
+	// Why the repair did not happen or failed, empty when it worked.
 	Failure       string `protobuf:"bytes,4,opt,name=failure,proto3" json:"failure,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -673,10 +727,12 @@ func (x *Repaired) GetFailure() string {
 	return ""
 }
 
+// The repairs and the audit after them.
 type RepairResponse struct {
-	state    protoimpl.MessageState `protogen:"open.v1"`
-	Repaired []*Repaired            `protobuf:"bytes,1,rep,name=repaired,proto3" json:"repaired,omitempty"`
-	// Updated audit report after applying repairs.
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// One outcome per finding asked for.
+	Repaired []*Repaired `protobuf:"bytes,1,rep,name=repaired,proto3" json:"repaired,omitempty"`
+	// Report of the audit run after the repairs.
 	Report        *Report `protobuf:"bytes,2,opt,name=report,proto3" json:"report,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -726,12 +782,16 @@ func (x *RepairResponse) GetReport() *Report {
 	return nil
 }
 
+// Asks to dismiss or restore findings.
 type DismissRequest struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	Ids     []string               `protobuf:"bytes,2,rep,name=ids,proto3" json:"ids,omitempty"`
-	// If true, restores previously dismissed findings instead of dismissing them.
-	Restore       bool   `protobuf:"varint,3,opt,name=restore,proto3" json:"restore,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile: the window's profile, else the server's active profile, when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Identifiers of the findings. Each must name a registered check.
+	Ids []string `protobuf:"bytes,2,rep,name=ids,proto3" json:"ids,omitempty"`
+	// Restores the findings, so they count again, instead of dismissing them.
+	Restore bool `protobuf:"varint,3,opt,name=restore,proto3" json:"restore,omitempty"`
+	// Lowest severity of an open finding that fails the report returned. Empty is critical.
 	FailOn        string `protobuf:"bytes,4,opt,name=fail_on,json=failOn,proto3" json:"fail_on,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -795,9 +855,11 @@ func (x *DismissRequest) GetFailOn() string {
 	return ""
 }
 
+// The report after the dismissals.
 type DismissResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Report        *Report                `protobuf:"bytes,1,opt,name=report,proto3" json:"report,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Last saved report with the dismissals applied, holding only the profile when the profile was never audited.
+	Report        *Report `protobuf:"bytes,1,opt,name=report,proto3" json:"report,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -843,7 +905,7 @@ var File_icebath_security_v1_security_proto protoreflect.FileDescriptor
 
 const file_icebath_security_v1_security_proto_rawDesc = "" +
 	"\n" +
-	"\"icebath/security/v1/security.proto\x12\x13icebath.security.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"\xfa\x01\n" +
+	"\"icebath/security/v1/security.proto\x12\x13icebath.security.v1\x1a\x1fgoogle/protobuf/timestamp.proto\x1a icebath/options/v1/options.proto\"\xaa\x02\n" +
 	"\aFinding\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x14\n" +
 	"\x05check\x18\x02 \x01(\tR\x05check\x12\x1f\n" +
@@ -856,7 +918,9 @@ const file_icebath_security_v1_security_proto_rawDesc = "" +
 	"\arepairs\x18\b \x01(\tR\arepairs\x12\x1c\n" +
 	"\tdismissed\x18\t \x01(\bR\tdismissed\x12\x16\n" +
 	"\x06global\x18\n" +
-	" \x01(\bR\x06global\"\xc9\x01\n" +
+	" \x01(\bR\x06global\x12\x14\n" +
+	"\x05slash\x18\v \x01(\tR\x05slash\x12\x18\n" +
+	"\asetting\x18\f \x01(\tR\asetting\"\xc9\x01\n" +
 	"\x05Check\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x14\n" +
 	"\x05title\x18\x02 \x01(\tR\x05title\x12\x16\n" +
@@ -883,11 +947,13 @@ const file_icebath_security_v1_security_proto_rawDesc = "" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x17\n" +
 	"\afail_on\x18\x02 \x01(\tR\x06failOn\"E\n" +
 	"\x0eReportResponse\x123\n" +
-	"\x06report\x18\x01 \x01(\v2\x1b.icebath.security.v1.ReportR\x06report\"T\n" +
+	"\x06report\x18\x01 \x01(\v2\x1b.icebath.security.v1.ReportR\x06report\"s\n" +
 	"\rRepairRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x10\n" +
 	"\x03ids\x18\x02 \x03(\tR\x03ids\x12\x17\n" +
-	"\afail_on\x18\x03 \x01(\tR\x06failOn\"^\n" +
+	"\afail_on\x18\x03 \x01(\tR\x06failOn\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x04 \x01(\tR\trequestId\"^\n" +
 	"\bRepaired\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x14\n" +
 	"\x05title\x18\x02 \x01(\tR\x05title\x12\x12\n" +
@@ -902,12 +968,12 @@ const file_icebath_security_v1_security_proto_rawDesc = "" +
 	"\arestore\x18\x03 \x01(\bR\arestore\x12\x17\n" +
 	"\afail_on\x18\x04 \x01(\tR\x06failOn\"F\n" +
 	"\x0fDismissResponse\x123\n" +
-	"\x06report\x18\x01 \x01(\v2\x1b.icebath.security.v1.ReportR\x06report2\xdd\x02\n" +
-	"\x0fSecurityService\x12N\n" +
-	"\x05Audit\x12!.icebath.security.v1.AuditRequest\x1a\".icebath.security.v1.AuditResponse\x12Q\n" +
-	"\x06Report\x12\".icebath.security.v1.ReportRequest\x1a#.icebath.security.v1.ReportResponse\x12Q\n" +
-	"\x06Repair\x12\".icebath.security.v1.RepairRequest\x1a#.icebath.security.v1.RepairResponse\x12T\n" +
-	"\aDismiss\x12#.icebath.security.v1.DismissRequest\x1a$.icebath.security.v1.DismissResponseB\xde\x01\n" +
+	"\x06report\x18\x01 \x01(\v2\x1b.icebath.security.v1.ReportR\x06report2\xfd\x02\n" +
+	"\x0fSecurityService\x12W\n" +
+	"\x05Audit\x12!.icebath.security.v1.AuditRequest\x1a\".icebath.security.v1.AuditResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12V\n" +
+	"\x06Report\x12\".icebath.security.v1.ReportRequest\x1a#.icebath.security.v1.ReportResponse\"\x03\x90\x02\x01\x12Z\n" +
+	"\x06Repair\x12\".icebath.security.v1.RepairRequest\x1a#.icebath.security.v1.RepairResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12]\n" +
+	"\aDismiss\x12#.icebath.security.v1.DismissRequest\x1a$.icebath.security.v1.DismissResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02B\xde\x01\n" +
 	"\x17com.icebath.security.v1B\rSecurityProtoP\x01ZFgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/security/v1;securityv1\xa2\x02\x03ISX\xaa\x02\x13Icebath.Security.V1\xca\x02\x13Icebath\\Security\\V1\xe2\x02\x1fIcebath\\Security\\V1\\GPBMetadata\xea\x02\x15Icebath::Security::V1b\x06proto3"
 
 var (

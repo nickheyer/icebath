@@ -65,7 +65,7 @@ func (s *Store) Thumb(ctx context.Context, cfg *config.Config, name, address str
 		if cached, err := os.ReadFile(s.thumbPath(name, source)); err == nil {
 			return cached, nil
 		}
-		if sheet, _, err = fetch(ctx, cfg, address, fetchTime, sheetMost); err != nil {
+		if sheet, _, err = fetch(ctx, cfg, address, fetchTime, SheetMost); err != nil {
 			return nil, err
 		}
 	}

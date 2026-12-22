@@ -14,14 +14,13 @@ func registerBackup(registry *backup.Registry) {
 	registry.Register(kept{})
 }
 
-// Keeps lists the shared pet files for backup: user-created pets and active hatches are backed up, while downloaded pets (redownloaded on
-// restore) and local rendering records are excluded.
+// Keeps lists the shared pet files for backup: user-created pets and active hatches are backed up, while downloaded pets are excluded
+// and downloaded again on restore from the record of where they came from.
 func (kept) Keeps(*config.Config) []backup.Kept {
 	return []backup.Kept{
 		{Path: path.Join(store.Folder, store.Mine), Shared: true, Kind: backup.Data, Title: "Pets"},
 		{Path: path.Join(store.Folder, store.Downloaded), Shared: true, Kind: backup.Never},
 		{Path: path.Join(store.Folder, store.Record), Shared: true, Kind: backup.State},
 		{Path: path.Join(store.Folder, store.Hatching), Shared: true, Kind: backup.Data, Title: "Pets being hatched"},
-		{Path: path.Join(store.Folder, store.DrawnRecord), Shared: true, Kind: backup.Never},
 	}
 }

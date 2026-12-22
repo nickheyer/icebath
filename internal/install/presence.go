@@ -22,10 +22,11 @@ import (
 type Purpose string
 
 const (
-	// Background icebath server.
+	// Server is the icebath program serving a settings folder.
 	Server Purpose = "server"
-	// Interactive app or CLI command.
-	Window Purpose = "window"
+	// Embedded is a program that runs an icebath server in its own process. An update tells it and never stops or restarts it, and its
+	// service manager, if any, runs that program and not icebath.
+	Embedded Purpose = "embedded"
 )
 
 // Process represents a registered icebath process for the current user.
@@ -43,6 +44,10 @@ type Process struct {
 	Profile    string     `json:"profile"`
 	Supervisor Supervisor `json:"supervisor"`
 	Since      time.Time  `json:"since"`
+	// Dedicated is set for an Embedded process whose program runs a dedicated server: it keeps the settings folder as the icebath
+	// program does, serving the folder's control channel and listener itself, takes the folder over from a program that publishes it and
+	// never hands it over.
+	Dedicated bool `json:"dedicated,omitempty"`
 	// Registry record and lock file base name.
 	key string
 }
@@ -54,10 +59,14 @@ type Announce struct {
 	Purpose  Purpose
 	Settings string
 	Profile  string
-	// Supervisor overrides Supervised when Kind is set.
+	// Supervisor overrides Supervised when Kind is set. An Embedded process with none is supervised by nothing: the service manager that
+	// may run its program is that program's, so no update restarts it through it.
 	Supervisor Supervisor
 	// Optional callback returning the OS start timestamp for pid.
 	Started func(pid int) (int64, bool)
+	// Dedicated marks an Embedded process whose program runs a dedicated server (Process.Dedicated). It means nothing for any other
+	// purpose.
+	Dedicated bool
 }
 
 // askPoll is the polling interval when an active request is open or filesystem watches are untrusted.
@@ -88,6 +97,13 @@ func lockPath(key string) string {
 // Live reports whether this process still owns its registry file lock.
 func (p Process) Live() bool {
 	return held(p.key)
+}
+
+// Keeps reports whether the process keeps its settings folder as an icebath server does: the icebath program, or a program that runs a
+// dedicated embedded server. Such a process holds the folder from its start, takes it over from a program that publishes it and never
+// hands it over.
+func (p Process) Keeps() bool {
+	return p.Purpose == Server || p.Purpose == Embedded && p.Dedicated
 }
 
 // held reports whether another process owns the lock for key.
@@ -189,11 +205,12 @@ func Present(announce Announce, busy func() string, end func()) (*Presence, erro
 	p := &Presence{busy: busy, end: end, change: make(chan struct{}), answered: map[string]Ack{}, idled: make(chan struct{}, 1),
 		stop: make(chan struct{}), done: make(chan struct{})}
 	sup := announce.Supervisor
-	if sup.Kind == "" {
+	if sup.Kind == "" && announce.Purpose != Embedded {
 		sup = Supervised()
 	}
 	p.self = Process{PID: os.Getpid(), Purpose: announce.Purpose, Install: ID(), Program: program(), Build: Running(),
-		Settings: announce.Settings, Profile: announce.Profile, Supervisor: sup, Since: time.Now()}
+		Settings: announce.Settings, Profile: announce.Profile, Supervisor: sup, Since: time.Now(),
+		Dedicated: announce.Purpose == Embedded && announce.Dedicated}
 	if announce.Started != nil {
 		p.self.Start, _ = announce.Started(p.self.PID)
 	}
@@ -395,13 +412,14 @@ func (p *Presence) settle() {
 	p.End(why)
 }
 
-// Close unregisters this process and prints any request-driven exit reason to stderr.
+// Close unregisters this process and prints any request-driven exit reason to stderr, except in a program that runs an icebath server
+// in its own process, which reads it from Ended.
 func (p *Presence) Close() error {
 	if p == nil {
 		return nil
 	}
 	p.mu.Lock()
-	release, ended := p.release, p.ended
+	release, ended, embedded := p.release, p.ended, p.self.Purpose == Embedded
 	p.release = nil
 	p.mu.Unlock()
 	if release == nil {
@@ -412,10 +430,20 @@ func (p *Presence) Close() error {
 	os.Remove(recordPath(p.self.key))
 	release()
 	os.Remove(lockPath(p.self.key))
-	if ended != "" {
+	if ended != "" && !embedded {
 		fmt.Fprintln(os.Stderr, ended)
 	}
 	return nil
+}
+
+// Ended returns why a coordination request ended this process, empty while none did.
+func (p *Presence) Ended() string {
+	if p == nil {
+		return ""
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.ended
 }
 
 // tell publishes a new coordination notice to listeners.

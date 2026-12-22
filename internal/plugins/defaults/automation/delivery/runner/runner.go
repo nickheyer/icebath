@@ -41,8 +41,8 @@ func (t targets) Targets(*config.Config) []runner.Target {
 	return []runner.Target{
 		{Kind: "session", Title: "Session", About: "Note in a profile session, read when opened and on the next reply",
 			Rest: "session id", Deliver: t.note, Check: t.session},
-		{Kind: "notice", Title: "Notice", About: "Status line or toast in the focused terminal for this profile", Deliver: t.notice},
-		{Kind: "file", Title: "File", About: "Appended to a local file", Rest: "file path", Deliver: t.file,
+		{Kind: "notice", Title: "Notice", About: "A one-time notice to the clients on this profile", Deliver: t.notice},
+		{Kind: "file", Title: "File", About: "Appended to a file on the server's computer", Rest: "file path", Deliver: t.file,
 			Check: t.checkFile, Keyed: true},
 		{Kind: "github", Title: "GitHub", About: "Comment on a GitHub pull request using the profile's account",
 			Rest: "pull request, as owner/repo#number", Deliver: t.github, Check: t.checkPullRequest, FromEvent: true, Keyed: true},
@@ -130,7 +130,7 @@ func (t targets) note(ctx context.Context, cfg *config.Config, rest string, deli
 	return err
 }
 
-// notice displays a brief notification in terminals attached to cfg's profile.
+// notice queues a one-line notice of the delivery for the clients on cfg's profile.
 func (t targets) notice(_ context.Context, cfg *config.Config, _ string, delivery runner.Delivery) error {
 	t.host().Tell(cfg, headed(runner.Delivery{Title: delivery.Title, Failure: delivery.Failure, Bare: delivery.Bare,
 		Text: strs.Line(delivery.Text)}, "%s: %s"))

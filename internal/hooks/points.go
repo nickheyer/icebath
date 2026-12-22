@@ -72,7 +72,7 @@ type Verdict struct {
 	Command, Args string
 }
 
-// PreCommand runs pre_command hooks in order; the first block, handled, or non-empty rewrite wins.
+// PreCommand runs pre_command hooks in order, and the first block, handled, or non-empty rewrite wins.
 func (h *Hooks) PreCommand(ctx context.Context, cfg *config.Config, command Command) Verdict {
 	for _, r := range h.Fire(ctx, cfg, command) {
 		switch r.Action {
@@ -278,7 +278,7 @@ func (h *Hooks) within(ctx context.Context, cfg *config.Config, event Event) ([]
 }
 
 // Settle ends the session close and reset callbacks still running in the background, so none outlives the stores it may use. It lets
-// them finish for up to endBound, then cancels their context and waits until they return; the shutdown watchdog bounds a callback that
+// them finish for up to endBound, then cancels their context and waits until they return. The shutdown watchdog bounds a callback that
 // ignores its context. Call it at shutdown once every session was closed and before the stores close.
 func (h *Hooks) Settle() {
 	if h == nil {

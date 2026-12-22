@@ -28,7 +28,7 @@ const (
 	Refusal_REFUSAL_UNSPECIFIED Refusal = 0
 	// Execution on the computer is turned off, or the grant is missing, expired or unknown to the client.
 	Refusal_REFUSAL_DENIED Refusal = 4403
-	// The ask names another device, which this window declines.
+	// The ask is for another device, which this window declines.
 	Refusal_REFUSAL_OTHER_DEVICE Refusal = 4404
 	// The client could not run it.
 	Refusal_REFUSAL_FAILED Refusal = 4500
@@ -129,6 +129,7 @@ func (Scope) EnumDescriptor() ([]byte, []int) {
 	return file_icebath_plugins_device_v1_device_proto_rawDescGZIP(), []int{1}
 }
 
+// One message the client sends on a Serve stream.
 type ServeRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Types that are valid to be assigned to Kind:
@@ -213,6 +214,7 @@ func (*ServeRequest_Open) isServeRequest_Kind() {}
 
 func (*ServeRequest_Answer) isServeRequest_Kind() {}
 
+// Opens a Serve stream for the device the window declared.
 type Open struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The device_id the window declared in ServerService.Declare.
@@ -258,9 +260,10 @@ func (x *Open) GetDeviceId() string {
 	return ""
 }
 
+// The client's answer to one ask, in any order, with the result that matches the ask's request.
 type Answer struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// ID of the ask this answers.
+	// ID the answered ask carries.
 	Id uint64 `protobuf:"varint,1,opt,name=id,proto3" json:"id,omitempty"`
 	// Types that are valid to be assigned to Result:
 	//
@@ -368,18 +371,22 @@ type isAnswer_Result interface {
 }
 
 type Answer_Authorize struct {
+	// Answers an authorize ask.
 	Authorize *AuthorizeResult `protobuf:"bytes,2,opt,name=authorize,proto3,oneof"`
 }
 
 type Answer_Exec struct {
+	// Answers an exec ask.
 	Exec *ExecResult `protobuf:"bytes,3,opt,name=exec,proto3,oneof"`
 }
 
 type Answer_Cancel struct {
+	// Answers a cancel ask.
 	Cancel *CancelResult `protobuf:"bytes,4,opt,name=cancel,proto3,oneof"`
 }
 
 type Answer_Release struct {
+	// Answers a release ask.
 	Release *ReleaseResult `protobuf:"bytes,5,opt,name=release,proto3,oneof"`
 }
 
@@ -398,9 +405,11 @@ func (*Answer_Release) isAnswer_Result() {}
 
 func (*Answer_Failed) isAnswer_Result() {}
 
+// An ask the client refused or could not run.
 type Failed struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Code  Refusal                `protobuf:"varint,1,opt,name=code,proto3,enum=icebath.plugins.device.v1.Refusal" json:"code,omitempty"`
+	// Why it refused.
+	Code Refusal `protobuf:"varint,1,opt,name=code,proto3,enum=icebath.plugins.device.v1.Refusal" json:"code,omitempty"`
 	// What went wrong, at most 500 characters.
 	Message       string `protobuf:"bytes,2,opt,name=message,proto3" json:"message,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -451,6 +460,7 @@ func (x *Failed) GetMessage() string {
 	return ""
 }
 
+// One message the server sends on a Serve stream.
 type ServeResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Types that are valid to be assigned to Kind:
@@ -542,7 +552,7 @@ type ServeResponse_Ask struct {
 }
 
 type ServeResponse_Withdrawn struct {
-	// An ask the server stopped waiting for, so the client withdraws any consent card it shows for it.
+	// An ask the server stopped waiting for, so the client withdraws any consent prompt it shows for it.
 	Withdrawn *Withdrawn `protobuf:"bytes,3,opt,name=withdrawn,proto3,oneof"`
 }
 
@@ -552,9 +562,11 @@ func (*ServeResponse_Ask) isServeResponse_Kind() {}
 
 func (*ServeResponse_Withdrawn) isServeResponse_Kind() {}
 
+// The server took the stream: the device's requests come on it.
 type Ready struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	DeviceId      string                 `protobuf:"bytes,1,opt,name=device_id,json=deviceId,proto3" json:"device_id,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The device the stream serves.
+	DeviceId      string `protobuf:"bytes,1,opt,name=device_id,json=deviceId,proto3" json:"device_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -596,14 +608,16 @@ func (x *Ready) GetDeviceId() string {
 	return ""
 }
 
+// One request for the user's computer.
 type Ask struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Unique on this stream; the answer carries it back.
+	// Unique on this stream, and the answer repeats it.
 	Id uint64 `protobuf:"varint,1,opt,name=id,proto3" json:"id,omitempty"`
-	// The device the server means. A window of another device answers REFUSAL_OTHER_DEVICE.
+	// The device the server means. A window that declared another device answers REFUSAL_OTHER_DEVICE.
 	DeviceId string `protobuf:"bytes,2,opt,name=device_id,json=deviceId,proto3" json:"device_id,omitempty"`
-	// Profile and session the ask acts for, so a consent card can name the chat.
-	Profile   string `protobuf:"bytes,3,opt,name=profile,proto3" json:"profile,omitempty"`
+	// The profile the ask acts for, which a consent prompt shows with the session.
+	Profile string `protobuf:"bytes,3,opt,name=profile,proto3" json:"profile,omitempty"`
+	// The session the ask acts for.
 	SessionId string `protobuf:"bytes,4,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
 	// Types that are valid to be assigned to Request:
 	//
@@ -722,18 +736,22 @@ type isAsk_Request interface {
 }
 
 type Ask_Authorize struct {
+	// Asks the user to allow one tool call.
 	Authorize *AuthorizeRequest `protobuf:"bytes,5,opt,name=authorize,proto3,oneof"`
 }
 
 type Ask_Exec struct {
+	// Runs one command under a grant.
 	Exec *ExecRequest `protobuf:"bytes,6,opt,name=exec,proto3,oneof"`
 }
 
 type Ask_Cancel struct {
+	// Stops a running command.
 	Cancel *CancelRequest `protobuf:"bytes,7,opt,name=cancel,proto3,oneof"`
 }
 
 type Ask_Release struct {
+	// Drops a once grant.
 	Release *ReleaseRequest `protobuf:"bytes,8,opt,name=release,proto3,oneof"`
 }
 
@@ -745,18 +763,23 @@ func (*Ask_Cancel) isAsk_Request() {}
 
 func (*Ask_Release) isAsk_Request() {}
 
-// Asks before one tool call acts on the user's computer. A client set to always allow answers at once with a session grant; one set to
-// ask shows a consent card with allow once, allow for this session and deny.
+// Asks before one tool call acts on the user's computer. A client set to always allow answers at once with a session grant. A client set
+// to ask shows a consent prompt with allow once, allow for this session and deny. Allowing runs exactly what tool, summary and detail
+// describe, so the server writes every hidden or control character in them as a visible escape (\x1b, \U000e0041) before it sends
+// them. A client reveals them again before it shows them, since a server it cannot trust may skip it.
 type AuthorizeRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The model tool, such as terminal or write_file. At most 64 characters.
 	Tool string `protobuf:"bytes,1,opt,name=tool,proto3" json:"tool,omitempty"`
 	// One line naming the action, such as "Run a command: ls". At most 500 characters.
 	Summary string `protobuf:"bytes,2,opt,name=summary,proto3" json:"summary,omitempty"`
-	// The full command, path or input the consent card shows in a scroll box. At most 1,000,000 characters.
+	// The full command, path or input the consent prompt shows in a scroll box. At most 1,000,000 characters.
 	Detail string `protobuf:"bytes,3,opt,name=detail,proto3" json:"detail,omitempty"`
 	// The model's tool call ID, at most 200 characters, or empty.
-	ToolCallId    string `protobuf:"bytes,4,opt,name=tool_call_id,json=toolCallId,proto3" json:"tool_call_id,omitempty"`
+	ToolCallId string `protobuf:"bytes,4,opt,name=tool_call_id,json=toolCallId,proto3" json:"tool_call_id,omitempty"`
+	// Set when tool, summary or detail had hidden or control characters, shown as escapes. A consent prompt warns the user before they
+	// answer.
+	Hidden        bool `protobuf:"varint,5,opt,name=hidden,proto3" json:"hidden,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -819,15 +842,25 @@ func (x *AuthorizeRequest) GetToolCallId() string {
 	return ""
 }
 
+func (x *AuthorizeRequest) GetHidden() bool {
+	if x != nil {
+		return x.Hidden
+	}
+	return false
+}
+
+// The client's answer to an authorize ask: a grant, or a denial.
 type AuthorizeResult struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Grant to carry on each exec of this tool call, at most 200 characters. Empty when denied.
+	// The grant each exec this tool call makes carries, at most 200 characters. Empty when denied.
 	Grant string `protobuf:"bytes,1,opt,name=grant,proto3" json:"grant,omitempty"`
-	Scope Scope  `protobuf:"varint,2,opt,name=scope,proto3,enum=icebath.plugins.device.v1.Scope" json:"scope,omitempty"`
+	// How long the grant lasts.
+	Scope Scope `protobuf:"varint,2,opt,name=scope,proto3,enum=icebath.plugins.device.v1.Scope" json:"scope,omitempty"`
 	// Seconds a session grant lasts, or 0 for the default of 12 hours.
 	ExpiresInSeconds int64 `protobuf:"varint,3,opt,name=expires_in_seconds,json=expiresInSeconds,proto3" json:"expires_in_seconds,omitempty"`
-	Denied           bool  `protobuf:"varint,4,opt,name=denied,proto3" json:"denied,omitempty"`
-	// Why the user or the client denied it, at most 500 characters. "off" means execution on the computer is turned off.
+	// The user or the client refused the call.
+	Denied bool `protobuf:"varint,4,opt,name=denied,proto3" json:"denied,omitempty"`
+	// Why the client denied it, at most 500 characters, or empty when the user did. "off" means execution on the computer is turned off.
 	Reason        string `protobuf:"bytes,5,opt,name=reason,proto3" json:"reason,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -905,12 +938,15 @@ type ExecRequest struct {
 	// 1-64 characters naming this exec for cancel.
 	ExecId string `protobuf:"bytes,1,opt,name=exec_id,json=execId,proto3" json:"exec_id,omitempty"`
 	// A grant authorize minted. The client refuses an exec without one it knows.
-	Grant   string `protobuf:"bytes,2,opt,name=grant,proto3" json:"grant,omitempty"`
+	Grant string `protobuf:"bytes,2,opt,name=grant,proto3" json:"grant,omitempty"`
+	// The script bash runs.
 	Command string `protobuf:"bytes,3,opt,name=command,proto3" json:"command,omitempty"`
-	Login   bool   `protobuf:"varint,4,opt,name=login,proto3" json:"login,omitempty"`
-	// 1-86400 seconds.
-	TimeoutSeconds int32   `protobuf:"varint,5,opt,name=timeout_seconds,json=timeoutSeconds,proto3" json:"timeout_seconds,omitempty"`
-	Stdin          *string `protobuf:"bytes,6,opt,name=stdin,proto3,oneof" json:"stdin,omitempty"`
+	// Runs bash -lc, a login shell, in place of bash -c.
+	Login bool `protobuf:"varint,4,opt,name=login,proto3" json:"login,omitempty"`
+	// 1-86400 seconds. Past it the client stops the command and answers exit code 124.
+	TimeoutSeconds int32 `protobuf:"varint,5,opt,name=timeout_seconds,json=timeoutSeconds,proto3" json:"timeout_seconds,omitempty"`
+	// The text the command reads on its standard input, or none.
+	Stdin *string `protobuf:"bytes,6,opt,name=stdin,proto3,oneof" json:"stdin,omitempty"`
 	// Folder to start in, at most 4096 characters, or empty for the client's default.
 	Cwd           string `protobuf:"bytes,7,opt,name=cwd,proto3" json:"cwd,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -996,12 +1032,15 @@ func (x *ExecRequest) GetCwd() string {
 	return ""
 }
 
+// One exec's output and exit code.
 type ExecResult struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Combined stdout and stderr as UTF-8. Past the client's cap the tail is kept and truncated is set.
-	Output        string `protobuf:"bytes,1,opt,name=output,proto3" json:"output,omitempty"`
-	ExitCode      int32  `protobuf:"varint,2,opt,name=exit_code,json=exitCode,proto3" json:"exit_code,omitempty"`
-	Truncated     bool   `protobuf:"varint,3,opt,name=truncated,proto3" json:"truncated,omitempty"`
+	Output string `protobuf:"bytes,1,opt,name=output,proto3" json:"output,omitempty"`
+	// The command's exit code: 124 when its timeout stopped it, 130 when it was cancelled.
+	ExitCode int32 `protobuf:"varint,2,opt,name=exit_code,json=exitCode,proto3" json:"exit_code,omitempty"`
+	// The head of the output was cut to keep the client's cap.
+	Truncated     bool `protobuf:"varint,3,opt,name=truncated,proto3" json:"truncated,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1059,8 +1098,9 @@ func (x *ExecResult) GetTruncated() bool {
 
 // Kills a running exec and its whole process tree.
 type CancelRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	ExecId        string                 `protobuf:"bytes,1,opt,name=exec_id,json=execId,proto3" json:"exec_id,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The exec to stop. Only the session that started it may stop it.
+	ExecId        string `protobuf:"bytes,1,opt,name=exec_id,json=execId,proto3" json:"exec_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1102,9 +1142,11 @@ func (x *CancelRequest) GetExecId() string {
 	return ""
 }
 
+// The client's answer to a cancel ask.
 type CancelResult struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Cancelled     bool                   `protobuf:"varint,1,opt,name=cancelled,proto3" json:"cancelled,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The asking session's running exec was stopped.
+	Cancelled     bool `protobuf:"varint,1,opt,name=cancelled,proto3" json:"cancelled,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1148,8 +1190,9 @@ func (x *CancelResult) GetCancelled() bool {
 
 // Drops a once grant when its tool call ends.
 type ReleaseRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Grant         string                 `protobuf:"bytes,1,opt,name=grant,proto3" json:"grant,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The grant to drop. Only the session that holds it may drop it.
+	Grant         string `protobuf:"bytes,1,opt,name=grant,proto3" json:"grant,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1191,9 +1234,11 @@ func (x *ReleaseRequest) GetGrant() string {
 	return ""
 }
 
+// The client's answer to a release ask.
 type ReleaseResult struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Released      bool                   `protobuf:"varint,1,opt,name=released,proto3" json:"released,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The grant was held by the asking session and is gone.
+	Released      bool `protobuf:"varint,1,opt,name=released,proto3" json:"released,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1235,9 +1280,10 @@ func (x *ReleaseResult) GetReleased() bool {
 	return false
 }
 
+// The server stopped waiting for one ask.
 type Withdrawn struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// ID of the ask the server no longer waits for.
+	// ID that the withdrawn ask carries.
 	Id uint64 `protobuf:"varint,1,opt,name=id,proto3" json:"id,omitempty"`
 	// cancelled when the call stopped, timeout when the wait ran out.
 	Reason        string `protobuf:"bytes,2,opt,name=reason,proto3" json:"reason,omitempty"`
@@ -1328,13 +1374,14 @@ const file_icebath_plugins_device_v1_device_proto_rawDesc = "" +
 	"\x04exec\x18\x06 \x01(\v2&.icebath.plugins.device.v1.ExecRequestH\x00R\x04exec\x12B\n" +
 	"\x06cancel\x18\a \x01(\v2(.icebath.plugins.device.v1.CancelRequestH\x00R\x06cancel\x12E\n" +
 	"\arelease\x18\b \x01(\v2).icebath.plugins.device.v1.ReleaseRequestH\x00R\areleaseB\t\n" +
-	"\arequest\"z\n" +
+	"\arequest\"\x92\x01\n" +
 	"\x10AuthorizeRequest\x12\x12\n" +
 	"\x04tool\x18\x01 \x01(\tR\x04tool\x12\x18\n" +
 	"\asummary\x18\x02 \x01(\tR\asummary\x12\x16\n" +
 	"\x06detail\x18\x03 \x01(\tR\x06detail\x12 \n" +
 	"\ftool_call_id\x18\x04 \x01(\tR\n" +
-	"toolCallId\"\xbd\x01\n" +
+	"toolCallId\x12\x16\n" +
+	"\x06hidden\x18\x05 \x01(\bR\x06hidden\"\xbd\x01\n" +
 	"\x0fAuthorizeResult\x12\x14\n" +
 	"\x05grant\x18\x01 \x01(\tR\x05grant\x126\n" +
 	"\x05scope\x18\x02 \x01(\x0e2 .icebath.plugins.device.v1.ScopeR\x05scope\x12,\n" +

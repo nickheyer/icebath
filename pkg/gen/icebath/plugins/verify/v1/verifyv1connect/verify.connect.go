@@ -40,16 +40,20 @@ var (
 	})
 	verifyServiceStatusSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_verify_v1_verify_proto.Services().ByName("VerifyService").Methods().ByName("Status"),
-			Procedure:  VerifyServiceStatusProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_verify_v1_verify_proto.Services().ByName("VerifyService").Methods().ByName("Status"),
+			Procedure:        VerifyServiceStatusProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 )
 
 // VerifyServiceClient is a client for the icebath.plugins.verify.v1.VerifyService service.
 type VerifyServiceClient interface {
-	// Detects or loads a project verification recipe, executes its phases, and streams progress and the final report.
+	// Detects or loads a project verification recipe, executes its phases, and streams progress and the final report. Only a client on
+	// the server's computer runs it, for a profile that is not hosted and runs its commands on that computer outside a sandbox; any other
+	// caller is refused with PermissionDenied, and a sandboxed or remote terminal backend with FailedPrecondition. Each recipe command
+	// runs through the approvals of the session named, or is answered by the caller's yolo setting outside a session.
 	Run(context.Context, *v1.RunRequest) (VerifyServiceRunClientStream, error)
 	// Reports the best known verification evidence for a working directory or session. Read-only: never runs a check.
 	Status(context.Context, *v1.StatusRequest) (*v1.StatusResponse, error)
@@ -83,7 +87,10 @@ func (s VerifyServiceRunClientStream) Close() error {
 
 // VerifyServiceHandler is an implementation of the icebath.plugins.verify.v1.VerifyService service.
 type VerifyServiceHandler interface {
-	// Detects or loads a project verification recipe, executes its phases, and streams progress and the final report.
+	// Detects or loads a project verification recipe, executes its phases, and streams progress and the final report. Only a client on
+	// the server's computer runs it, for a profile that is not hosted and runs its commands on that computer outside a sandbox; any other
+	// caller is refused with PermissionDenied, and a sandboxed or remote terminal backend with FailedPrecondition. Each recipe command
+	// runs through the approvals of the session named, or is answered by the caller's yolo setting outside a session.
 	Run(context.Context, *v1.RunRequest, VerifyServiceRunServerStream) error
 	// Reports the best known verification evidence for a working directory or session. Read-only: never runs a check.
 	Status(context.Context, *v1.StatusRequest) (*v1.StatusResponse, error)

@@ -3,8 +3,9 @@ package server
 import (
 	"cmp"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
-	"fmt"
 	"maps"
 	"math"
 	"slices"
@@ -16,6 +17,7 @@ import (
 
 	"connectrpc.com/connect/v2"
 	"go.yaml.in/yaml/v3"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/config/credential"
@@ -25,7 +27,6 @@ import (
 	configv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/config/v1"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/config/v1/configv1connect"
 	"github.com/nickheyer/icebath/v2/pkg/lang"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // masked is the placeholder displayed for configured secrets.
@@ -88,8 +89,6 @@ func scopeOf(scope config.Scope) configv1.Scope {
 		return configv1.Scope_SCOPE_PROFILE
 	case config.ScopeGlobal:
 		return configv1.Scope_SCOPE_GLOBAL
-	case config.ScopeClient:
-		return configv1.Scope_SCOPE_CLIENT
 	}
 	return configv1.Scope_SCOPE_UNSPECIFIED
 }
@@ -131,6 +130,7 @@ func (s *service) pickerOf(setting config.Setting) *configv1.Picker {
 			described.Locality = configv1.PickerLocality_PICKER_LOCALITY_CLIENT_PREFERRED
 		}
 	}
+	described.Beside = s.beside(setting)
 	return described
 }
 
@@ -153,7 +153,7 @@ func (s *service) managed(setting config.Setting) config.Setting {
 // index reads what the registered features own: the first picker of each kind and the domain of each setting one of them manages for
 // another. It runs on the first question, after every feature has registered.
 func (s *service) index() {
-	s.kinds = map[string]config.Picker{}
+	s.kinds, s.besides = map[string]config.Picker{}, map[string]config.Picker{}
 	if s.host == nil {
 		return
 	}
@@ -161,14 +161,30 @@ func (s *service) index() {
 		if _, taken := s.kinds[picker.Kind]; !taken && picker.Kind != "" && picker.Choices != nil {
 			s.kinds[picker.Kind] = picker
 		}
+		if _, taken := s.besides[picker.Kind]; !taken && picker.Kind != "" && picker.Beside != nil {
+			s.besides[picker.Kind] = picker
+		}
 	}
 	s.domains = s.host.Managed()
 }
 
-// entrySection returns section as the fields of table see it, with the clients, scope and domain the table resolves to.
+// beside returns the keys the picker of setting sets together with it, without the setting's own key, or nil when it sets none.
+func (s *service) beside(setting config.Setting) []string {
+	kind, _ := config.SplitPicks(setting.Picks)
+	if kind == "" {
+		return nil
+	}
+	s.indexing.Do(s.index)
+	picker, ok := s.besides[kind]
+	if !ok {
+		return nil
+	}
+	return slices.DeleteFunc(slices.Clone(picker.Beside(setting.Key)), func(key string) bool { return strings.EqualFold(key, setting.Key) })
+}
+
+// entrySection returns section as the fields of table see it, with the scope and domain the table resolves to.
 func entrySection(section config.Section, table config.Setting) config.Section {
 	parent := section
-	parent.Clients = config.EffectiveClients(section, table)
 	if table.Scope != config.ScopeUnset {
 		parent.Scope = table.Scope
 	}
@@ -178,7 +194,7 @@ func entrySection(section config.Section, table config.Setting) config.Section {
 
 type service struct {
 	config *config.Config
-	// providers supplies declared key variables for config check and config show.
+	// providers supplies declared key variables for Check and Show.
 	providers *provider.Registry
 	// credentials propagates .env credential updates and removals to dependent settings.
 	credentials Credentials
@@ -188,12 +204,28 @@ type service struct {
 	places Places
 	// host lists the registrants whose features own picker kinds or manage settings of other features, nil when none are registered.
 	host *server.Registry
-	// kinds indexes the registered pickers by kind and domains the managed settings by key, both built once by indexing.
+	// kinds indexes the registered pickers by kind and domains the managed settings by key, both built once by indexing. besides holds
+	// by kind the first picker that sets other keys together with a setting.
 	indexing sync.Once
 	kinds    map[string]config.Picker
 	domains  map[string]*config.Domain
+	besides  map[string]config.Picker
 	// shapes caches invariant setting metadata across List and Get calls.
 	shapes shapes
+	// Answers of the renames, unsets, file writes and seeds that carried a request ID, for the same request sent again
+	renamed server.Receipts[*configv1.RenameResponse]
+	unset   server.Receipts[*configv1.UnsetResponse]
+	written server.Receipts[*configv1.WriteResponse]
+	seeded  server.Receipts[*configv1.SeedResponse]
+}
+
+// requested is the scope a request ID is kept under: the profile the request acts for and everything the request says, so the same ID
+// sent with another request is another request.
+func requested(profile string, request proto.Message) string {
+	// A request a handler was given decoded from the wire marshals again without fail.
+	data, _ := proto.MarshalOptions{Deterministic: true}.Marshal(request)
+	sum := sha256.Sum256(data)
+	return profile + "\x00" + hex.EncodeToString(sum[:])
 }
 
 // Apps enumerates configured chat platforms for a profile.
@@ -222,8 +254,11 @@ type Credentials interface {
 	Removed(cfg *config.Config, name, old string) (bool, error)
 }
 
-func Register(host *server.Server, cfg *config.Config, providers *provider.Registry, credentials Credentials, apps Apps, places Places) {
-	host.Register(&service{config: cfg, providers: providers, credentials: credentials, apps: apps, places: places, host: &host.Registry})
+// Register adds ConfigService to host and returns the verbs /settings shares with it.
+func Register(host *server.Server, cfg *config.Config, providers *provider.Registry, credentials Credentials, apps Apps, places Places) *Verbs {
+	s := &service{config: cfg, providers: providers, credentials: credentials, apps: apps, places: places, host: &host.Registry}
+	host.Register(s)
+	return &Verbs{s: s}
 }
 
 func (s *service) Mount(services *connect.Server) {
@@ -234,32 +269,40 @@ func (s *service) Mount(services *connect.Server) {
 // Agent processes are blocked from modifying settings, and unverified callers require user confirmation.
 func (s *service) Guards() map[string]string {
 	return map[string]string{
-		configv1connect.ConfigServiceSetProcedure:   server.CanLower,
-		configv1connect.ConfigServicePutProcedure:   server.CanLower,
-		configv1connect.ConfigServiceUnsetProcedure: server.CanLower,
-		configv1connect.ConfigServiceWriteProcedure: server.CanLower,
-		configv1connect.ConfigServiceSeedProcedure:  server.CanLower,
+		configv1connect.ConfigServiceSetProcedure:    server.CanLower,
+		configv1connect.ConfigServiceSetAllProcedure: server.CanLower,
+		configv1connect.ConfigServiceRenameProcedure: server.CanLower,
+		configv1connect.ConfigServicePutProcedure:    server.CanLower,
+		configv1connect.ConfigServiceUnsetProcedure:  server.CanLower,
+		configv1connect.ConfigServiceWriteProcedure:  server.CanLower,
+		configv1connect.ConfigServiceSeedProcedure:   server.CanLower,
 	}
 }
 
-// List returns configuration groups, sections, and settings for the requested profile, optionally filtered by client kind.
+// List returns the groups, sections and settings of the requested profile, the titles of the scopes, and the facts about the section
+// tree: where each setting is listed, whether it is changed and what sets it beside another, and each section's area, counts and trail.
 func (s *service) List(ctx context.Context, request *configv1.ListRequest) (*configv1.ListResponse, error) {
-	client := request.GetClient()
-	if client != "" && !config.KnownClient(client) {
-		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Sprintf("Unknown client %q. Valid clients are %s.",
-			client, strs.And(config.ClientKinds())))
-	}
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {
 		return nil, err
 	}
 	// Snapshot dynamic sections once for the entire listing.
 	cfg = cfg.Reading()
-	var listing uint64
-	if client == "" {
-		listing = s.shapes.begin()
+	response, err := s.listing(cfg, request)
+	if err != nil {
+		return nil, err
 	}
-	response := &configv1.ListResponse{Profile: cfg.Profile()}
+	l := lang.Of(ctx)
+	spoken(l, response)
+	response.Scopes = scopes(l)
+	s.tree(cfg, response)
+	return response, nil
+}
+
+// listing builds the List answer for cfg in English, without the facts about the section tree.
+func (s *service) listing(cfg *config.Config, request *configv1.ListRequest) (*configv1.ListResponse, error) {
+	listing := s.shapes.begin()
+	response := &configv1.ListResponse{Profile: cfg.Profile(), Mask: masked}
 	for _, group := range config.Groups() {
 		response.Groups = append(response.Groups, &configv1.Group{Id: string(group.ID), Title: group.Title})
 	}
@@ -270,24 +313,8 @@ func (s *service) List(ctx context.Context, request *configv1.ListRequest) (*con
 	}
 	response.Sections, response.Settings = make([]*configv1.Section, 0, len(sections)), make([]*configv1.Setting, 0, count)
 	options := !request.GetBare()
-	var byKey map[string]config.Section
-	var keep map[string]bool
-	if client != "" {
-		byKey = make(map[string]config.Section, len(sections))
-		keep = make(map[string]bool, len(sections))
-		for _, section := range sections {
-			byKey[section.Key] = section
-		}
-	}
 	for _, section := range sections {
 		for _, setting := range section.Settings {
-			if client != "" && !config.AppliesToClient(config.EffectiveClients(section, setting), client) {
-				continue
-			}
-			// A section stays for a client when any setting it declares is for that client, shown at the moment or not.
-			if client != "" {
-				keep[section.Key] = true
-			}
 			if !cfg.Shown(setting) {
 				continue
 			}
@@ -297,50 +324,15 @@ func (s *service) List(ctx context.Context, request *configv1.ListRequest) (*con
 			}
 			response.Settings = append(response.Settings, shaped.message)
 			if request.GetEntries() && setting.Kind() == config.Table && setting.Things() {
-				fields, err := s.entryFields(cfg, section, setting, shaped, value, options, client)
+				fields, err := s.entryFields(cfg, section, setting, shaped, value, options)
 				if err != nil {
 					return nil, err
 				}
 				response.Settings = append(response.Settings, fields...)
 			}
-			if client != "" {
-				forClient(shaped.message, client)
-			}
-		}
-	}
-	if client != "" {
-		// Retain transitive parent and Into targets needed to display kept sections.
-		queue := make([]string, 0, len(keep))
-		for _, section := range sections {
-			if keep[section.Key] {
-				queue = append(queue, section.Key)
-			}
-		}
-		for len(queue) > 0 {
-			key := queue[0]
-			queue = queue[1:]
-			child, ok := byKey[key]
-			if !ok {
-				continue
-			}
-			if child.Into != "" {
-				if _, exists := byKey[child.Into]; exists && !keep[child.Into] {
-					keep[child.Into] = true
-					queue = append(queue, child.Into)
-				}
-			}
-			if child.Parent != "" && !child.Area && child.Into == "" {
-				if _, exists := byKey[child.Parent]; exists && !keep[child.Parent] {
-					keep[child.Parent] = true
-					queue = append(queue, child.Parent)
-				}
-			}
 		}
 	}
 	for _, section := range sections {
-		if client != "" && !keep[section.Key] {
-			continue
-		}
 		response.Sections = append(response.Sections, &configv1.Section{
 			Key:         section.Key,
 			Parent:      section.Parent,
@@ -350,24 +342,20 @@ func (s *service) List(ctx context.Context, request *configv1.ListRequest) (*con
 			Group:       string(section.Group),
 			Area:        section.Menu(),
 			Into:        section.Into,
-			Clients:     slices.Clone(section.Clients),
 			Scope:       scopeOf(cfg.EffectiveSectionScope(section)),
 			Domain: domainOf(section.Domain, slices.ContainsFunc(section.Settings, func(setting config.Setting) bool {
 				return !setting.Custom
 			})),
 		})
 	}
-	if client == "" {
-		// Evict cached shapes that did not appear in this full listing.
-		s.shapes.sweep(listing)
-	}
-	spoken(lang.Of(ctx), response)
+	// Evict cached shapes that did not appear in this full listing.
+	s.shapes.sweep(listing)
 	return response, nil
 }
 
 // entryFields expands declared fields for each named entry in table into standalone Setting messages.
 func (s *service) entryFields(values *config.Config, section config.Section, table config.Setting, shaped *form, whole any,
-	options bool, client string) ([]*configv1.Setting, error) {
+	options bool) ([]*configv1.Setting, error) {
 	held, _ := whole.(map[string]any)
 	declared := table.Entry.Fields
 	parent := entrySection(section, s.managed(table))
@@ -380,7 +368,7 @@ func (s *service) entryFields(values *config.Config, section config.Section, tab
 	var odd *form
 	var out []*configv1.Setting
 	for _, name := range slices.Sorted(maps.Keys(held)) {
-		// Entries with blank names cannot be addressed by dotted keys; manage them via the parent table.
+		// Entries with blank names cannot be addressed by dotted keys, so they are managed through the parent table.
 		if strings.TrimSpace(name) == "" {
 			continue
 		}
@@ -393,9 +381,6 @@ func (s *service) entryFields(values *config.Config, section config.Section, tab
 				continue
 			}
 			entry, ok := table.EntryField(config.Escape(name) + "." + field.Key)
-			if client != "" && !config.AppliesToClient(config.EffectiveClients(parent, entry), client) {
-				continue
-			}
 			drawn := shaped.fields[first[i]]
 			if !ok {
 				if odd == nil {
@@ -420,12 +405,22 @@ func (s *service) entryFields(values *config.Config, section config.Section, tab
 	return out, nil
 }
 
+// Get returns one setting, or one declared field of a table entry, as List describes it.
 func (s *service) Get(ctx context.Context, request *configv1.GetRequest) (*configv1.GetResponse, error) {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {
 		return nil, err
 	}
-	key := request.GetKey()
+	setting, err := s.read(lang.Of(ctx), cfg, request.GetKey())
+	if err != nil {
+		return nil, err
+	}
+	return &configv1.GetResponse{Setting: setting, Mask: masked}, nil
+}
+
+// read builds the message of the setting, or of the declared field of a table entry, that key names, as Get answers with it, in
+// language l. Set, SetAll and Rename read back what they wrote with it.
+func (s *service) read(l *lang.Language, cfg *config.Config, key string) (*configv1.Setting, error) {
 	// Resolve dynamic sections once per request for non-fixed keys.
 	if !cfg.Fixed(key) {
 		cfg = cfg.Reading()
@@ -455,11 +450,21 @@ func (s *service) Get(ctx context.Context, request *configv1.GetRequest) (*confi
 	if err != nil {
 		return nil, err
 	}
+	message := shaped.message
+	path := ""
 	if entryOf != "" {
-		entryMessage(table, shaped.message, value, shaped.secrets)
+		entryMessage(table, message, value, shaped.secrets)
+		_, path, _ = cfg.Under(key)
+	} else {
+		message.Place = section.Key
+		if section.Into != "" {
+			message.Place = section.Into
+		}
 	}
-	settingSaid(lang.Of(ctx), shaped.message, entryOf)
-	return &configv1.GetResponse{Setting: shaped.message}, nil
+	message.CoveredBy = s.coverer(cfg, message.GetKey(), table, path)
+	message.Changed = changedWith(cfg, message)
+	settingSaid(l, message, entryOf)
+	return message, nil
 }
 
 // entryPlace returns the cache key for the declared field inside table matching field.
@@ -497,89 +502,6 @@ func same(x, y string) bool {
 	return errX == nil && errY == nil && numberX == numberY
 }
 
-// Set updates a .env variable, setting, table entry, or section from YAML input while preserving secret masks and unchanged structure.
-func (s *service) Set(ctx context.Context, request *configv1.SetRequest) (*configv1.SetResponse, error) {
-	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
-	if err != nil {
-		return nil, err
-	}
-	key := request.GetKey()
-	// Save .env variables directly as scalar text.
-	if s.envKey(cfg, key) {
-		if locked := cfg.Lock(key); locked != nil {
-			return nil, refusal(locked, connect.CodePermissionDenied)
-		}
-		text, scalar, err := scalarText(request.GetValue())
-		if err != nil {
-			return nil, connect.NewError(connect.CodeInvalidArgument, err.Error())
-		}
-		if !scalar {
-			return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Sprintf("%s is a keys file variable and only accepts a single line of "+
-				"text, not a list or map. Nothing was changed.", strings.ToUpper(key)))
-		}
-		saved, err := s.putEnv(cfg, key, text)
-		if err != nil {
-			return nil, err
-		}
-		return &configv1.SetResponse{Note: strings.Join(strings.Fields(saved.GetWarning()), " ")}, nil
-	}
-	w, _, ok := target(cfg, key)
-	section, isSection := config.Section{}, false
-	if !ok {
-		if section, isSection = cfg.Section(key); !isSection {
-			return nil, s.unknown(cfg, key, true)
-		}
-	}
-	var value any
-	if err := yaml.Unmarshal([]byte(request.GetValue()), &value); err != nil {
-		return nil, connect.NewError(connect.CodeInvalidArgument, err.Error())
-	}
-	// Collect owner notes emitted during writeAll, appending them after .env extraction notes.
-	var notes []string
-	noted := cfg.Noting(func(note string) { notes = append(notes, note) })
-	writes := []*write{&w}
-	if isSection {
-		sent, mapping := value.(map[string]any)
-		if !mapping {
-			return nil, sectionRefusal(cfg, section, key)
-		}
-		if writes, err = s.sectionWrites(cfg, section.Key, sent); err != nil {
-			return nil, err
-		}
-	} else if err := w.prepare(cfg, value); err != nil {
-		return nil, err
-	}
-	held, err := writeAll(noted, writes)
-	if err != nil {
-		return nil, err
-	}
-	return &configv1.SetResponse{Note: strings.Join(append(held, notes...), " ")}, nil
-}
-
-// scalarText extracts the unquoted scalar string from YAML input, returning false for lists or maps.
-func scalarText(written string) (string, bool, error) {
-	var doc yaml.Node
-	if err := yaml.Unmarshal([]byte(written), &doc); err != nil {
-		return "", false, err
-	}
-	node := &doc
-	if node.Kind == yaml.DocumentNode {
-		if len(node.Content) == 0 {
-			return "", true, nil
-		}
-		node = node.Content[0]
-	}
-	switch {
-	case node.Kind == 0:
-		return "", true, nil
-	case node.Kind != yaml.ScalarNode:
-		return "", false, nil
-	case node.ShortTag() == "!!null":
-		return "", true, nil
-	}
-	return node.Value, true, nil
-}
-
 // Machine-readable error detail codes attached to rejected configuration RPCs.
 const (
 	// LockedRefusal indicates a key is locked by managed config, declarative config, Remote Config, or a package manager.
@@ -594,6 +516,10 @@ const (
 	UnreadableRefusal = "config_unreadable"
 	// GoneRefusal indicates the target profile directory no longer exists.
 	GoneRefusal = "config_profile_gone"
+	// CustomRefusal indicates a write to a custom setting, which only the service its domain names changes.
+	CustomRefusal = "config_custom"
+	// ConsentRefusal indicates a write that turns on a toggle with consent text the request did not say the person confirmed.
+	ConsentRefusal = "config_consent"
 )
 
 // refusal converts config errors into Connect errors with structured ErrorDetail metadata.
@@ -700,6 +626,8 @@ func (s *service) valued(values *config.Config, section config.Section, setting 
 		}
 		return value, nil
 	}
+	// A number or a duration opens for editing in its unit: a share in percent, a size in its largest whole unit, a duration as 1h.
+	message.Input, message.InputTag = setting.InputText(value)
 	listed := value
 	if shaped.secrets {
 		listed = config.Masked(setting, value)
@@ -712,12 +640,11 @@ func (s *service) valued(values *config.Config, section config.Section, setting 
 	return value, nil
 }
 
-// placed fills in what a setting takes from where it sits: the clients it is for, its scope, the domain that manages it and how a
-// client presents its picker. The declared fields of a table take the same from the table, at every depth.
+// placed fills in what a setting takes from where it sits: its scope, the domain that manages it and the picker that lists its choices.
+// The declared fields of a table take the same from the table, at every depth.
 func (s *service) placed(values *config.Config, section config.Section, setting config.Setting, message *configv1.Setting) {
 	setting = s.managed(setting)
 	message.Domain = domainOf(config.EffectiveDomain(section, setting), !setting.Custom)
-	message.Clients = config.EffectiveClients(section, setting)
 	message.Scope = scopeOf(values.EffectiveScope(section, setting))
 	message.Picker = s.pickerOf(setting)
 	if setting.Entry == nil || message.Entry == nil {
@@ -728,20 +655,6 @@ func (s *service) placed(values *config.Config, section config.Section, setting 
 		if i < len(message.Entry.Fields) {
 			s.placed(values, parent, field, message.Entry.Fields[i])
 		}
-	}
-}
-
-// forClient drops the declared entry fields of message, at every depth, that are for other clients.
-func forClient(message *configv1.Setting, client string) {
-	entry := message.GetEntry()
-	if entry == nil {
-		return
-	}
-	entry.Fields = slices.DeleteFunc(entry.Fields, func(field *configv1.Setting) bool {
-		return !config.AppliesToClient(field.GetClients(), client)
-	})
-	for _, field := range entry.Fields {
-		forClient(field, client)
 	}
 }
 
@@ -808,7 +721,7 @@ func (m *shapes) shape(setting config.Setting, place string, options bool) (*for
 	if options && said.Names != nil {
 		message.Names = listed(said.Names())
 	}
-	// Empty settings with non-zero defaults display those defaults; Unlimited zero values display as Unlimited. A default is the
+	// Empty settings with non-zero defaults display those defaults, and Unlimited zero values display as Unlimited. A default is the
 	// program's own text, said as Say says it (security.Said says a default so too).
 	if !setting.Secret && !(setting.Empty && !setting.Unlimited && setting.IsZero(setting.DefaultValue())) && setting.Follows == "" {
 		message.DefaultShown = k.defaultShown
@@ -818,7 +731,7 @@ func (m *shapes) shape(setting config.Setting, place string, options bool) (*for
 	}
 	shaped := &form{message: message, said: said, kept: k}
 	if entry := setting.Entry; entry != nil {
-		message.Entry = &configv1.Entry{Noun: entry.Noun, Name: entry.Name, IgnoreCase: entry.IgnoreCase}
+		message.Entry = &configv1.Entry{Noun: entry.Noun, Name: entry.Name, IgnoreCase: entry.IgnoreCase, Groups: fieldGroups(entry)}
 		if entry.Names != nil {
 			message.Entry.Names = listed(entry.Names())
 		}
@@ -862,7 +775,7 @@ func listed(options []config.Option) []*configv1.Option {
 	}
 	out := make([]*configv1.Option, len(options))
 	for i, option := range options {
-		out[i] = &configv1.Option{Value: option.Value, Title: option.Title, Description: option.About}
+		out[i] = &configv1.Option{Value: option.Value, Title: option.Title, Description: option.About, Group: option.Group}
 	}
 	return out
 }

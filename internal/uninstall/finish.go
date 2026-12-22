@@ -5,11 +5,11 @@ import (
 	"time"
 )
 
-// finish describes post-exit cleanup run by an OS helper after icebath and the requesting window exit.
+// finish describes post-exit cleanup run by an OS helper after icebath and the process of the client that asked for the uninstall exit.
 type finish struct {
 	// paths are deleted recursively; prune directories are removed while empty, nearest first.
 	paths, prune []string
-	// wait is the requesting window PID on this machine, or 0 if none.
+	// wait is the PID of the process of the client that asked for the uninstall on this computer, or 0 if none.
 	wait int
 	// log is the path where the cleanup helper writes its output.
 	log string
@@ -27,7 +27,7 @@ func finishLog(at time.Time) string {
 }
 
 // finish launches the post-exit cleanup helper. It keeps the pipe write end open until this process exits, then the helper waits for the
-// requesting window, removes remaining paths, and logs the results.
+// process of the client that asked for the uninstall, removes remaining paths, and logs the results.
 func (u *Uninstall) finish(work finish) error {
 	read, write, err := os.Pipe()
 	if err != nil {

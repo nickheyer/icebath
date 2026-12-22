@@ -2,12 +2,6 @@ package kernel
 
 import (
 	"context"
-	"errors"
-	"fmt"
-	"net"
-	"os"
-	"strings"
-	"sync"
 	"time"
 
 	"connectrpc.com/connect/v2"
@@ -15,11 +9,9 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/profile"
 	"github.com/nickheyer/icebath/v2/internal/runner"
-	"github.com/nickheyer/icebath/v2/internal/server"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
-	"github.com/nickheyer/icebath/v2/internal/state"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
-	"github.com/nickheyer/icebath/v2/pkg/term"
+	"github.com/nickheyer/icebath/v2/pkg/safetext"
 )
 
 const ownedSessionsTimeout = 5 * time.Second
@@ -73,84 +65,11 @@ func (a uninstallProfileAdapter) Delete(name, window string) (string, []string, 
 	return done.Failure, done.Failed, err
 }
 
-// WarningRouter routes startup and runtime warnings to server notices and the log when serving, to the frontend during a window
-// session, or to stderr for a CLI command. Warnings are queued until the run mode is determined.
-type WarningRouter struct {
-	serving bool
-	notices *server.Notices
-	mask    func(profile, text string) string
-	mu      sync.Mutex
-	// printed is true once command mode starts and warnings go to stderr.
-	printed bool
-	// say displays warnings in the frontend once a window session starts.
-	say func(text string)
-	// waiting queues warnings received before the run mode is determined.
-	waiting []string
-}
-
-func (w *WarningRouter) Tell(profileName, text string) {
-	text = strings.TrimSpace(text)
-	if text == "" {
-		return
-	}
-	if w.serving {
-		// Mask notices before storing them for server clients, matching log redaction.
-		w.notices.Tell(profileName, w.mask(profileName, text))
-		log.Warn().Str("profile", profileName).Msg(text)
-		return
-	}
-	// Strip escape sequences and control characters from masked warnings before display.
-	text = strings.TrimSpace(term.SanitizeDisplay(w.mask(profileName, text)))
-	if text == "" {
-		return
-	}
-	w.mu.Lock()
-	printed, say := w.printed, w.say
-	if !printed && say == nil {
-		w.waiting = append(w.waiting, text)
-	}
-	w.mu.Unlock()
-	switch {
-	case printed:
-		fmt.Fprintln(os.Stderr, "⚠ "+text)
-	case say != nil:
-		say(text)
-	}
-}
-
-// SwitchToCommand flushes queued warnings to stderr and routes later warnings there.
-func (w *WarningRouter) SwitchToCommand() {
-	w.mu.Lock()
-	w.printed = true
-	waiting := w.waiting
-	w.waiting = nil
-	w.mu.Unlock()
-	for _, text := range waiting {
-		fmt.Fprintln(os.Stderr, "⚠ "+text)
-	}
-}
-
-// Window flushes queued warnings to say and routes later warnings there unless command mode has already started.
-func (w *WarningRouter) Window(say func(text string)) {
-	w.mu.Lock()
-	if w.printed {
-		w.mu.Unlock()
-		return
-	}
-	w.say = say
-	waiting := w.waiting
-	w.waiting = nil
-	w.mu.Unlock()
-	for _, text := range waiting {
-		say(text)
-	}
-}
-
 // FormatErrors converts err into sanitized display lines, unwrapping joined errors and stripping escape sequences, control characters,
 // and Unicode TAG characters while preserving line breaks. Empty lines are skipped.
 func FormatErrors(err error) []string {
 	if failure, ok := err.(*connect.Error); ok {
-		if text := term.StripTags(term.SanitizeDisplay(failure.Message())); text != "" {
+		if text := safetext.StripTags(safetext.SanitizeDisplay(failure.Message())); text != "" {
 			return []string{text}
 		}
 		return []string{failure.Code().String()}
@@ -162,26 +81,10 @@ func FormatErrors(err error) []string {
 		}
 		return lines
 	}
-	if text := term.StripTags(term.SanitizeDisplay(err.Error())); text != "" {
+	if text := safetext.StripTags(safetext.SanitizeDisplay(err.Error())); text != "" {
 		return []string{text}
 	}
 	return nil
-}
-
-func wrapBackendError(err error, backend string) error {
-	if err == nil || backend == "" {
-		return err
-	}
-	if _, ok := errors.AsType[*net.OpError](err); ok {
-		return fmt.Errorf("Cannot reach the icebath server at %s. Start icebath server on that machine, or update the server in /server.",
-			state.Address(backend))
-	}
-	if failure, ok := errors.AsType[*connect.Error](err); ok && failure.Code() == connect.CodeUnauthenticated &&
-		strings.HasPrefix(failure.Message(), "HTTP status 401") {
-		return fmt.Errorf("The server at %s rejected the password. Copy the password from that machine's Server page into /server.",
-			state.Address(backend))
-	}
-	return err
 }
 
 func ownedSessions(s *sessions.Sessions, profileName string) []*sessionsv1.Session {

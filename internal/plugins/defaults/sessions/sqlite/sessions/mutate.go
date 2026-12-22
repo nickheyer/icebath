@@ -285,7 +285,7 @@ func archives(command authority.Command) bool {
 	switch c := command.(type) {
 	case authority.Archive:
 		return c.Archived
-	case authority.Sidebar:
+	case authority.Mark:
 		return c.Archived != nil && *c.Archived
 	}
 	return false
@@ -372,7 +372,7 @@ func (s *store) applyAction(ctx context.Context, tx *sql.Tx, c change, control *
 	case authority.Import:
 		out, err := s.importInTransaction(ctx, tx, session, command, control, c.Owner, c.filed)
 		return out, nil, err
-	case authority.Rename, authority.Archive, authority.Sidebar:
+	case authority.Rename, authority.Archive, authority.Mark:
 		out, err := s.applyMetadata(ctx, tx, session, command.Payload())
 		return out, nil, err
 	}
@@ -410,7 +410,7 @@ func (s *store) deleteRoot(session, given string, byProfile map[string][]string)
 	return s.rootOf(byProfile, session)
 }
 
-// applyMetadata applies rename, archive, and sidebar updates across the session's conversation
+// applyMetadata applies rename, archive, and mark updates across the session's conversation
 // after verifying ownership on every segment.
 func (s *store) applyMetadata(ctx context.Context, tx *sql.Tx, session string, payload map[string]any) (applied, error) {
 	scope, err := lineage(ctx, tx, session)

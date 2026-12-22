@@ -74,12 +74,23 @@ func (s *shelf) Delete(_ context.Context, request *sessionsv1.DeleteRequest) (*s
 	return &sessionsv1.DeleteResponse{Ids: []string{request.GetId()}}, nil
 }
 
-// heard records status lines emitted during export.
-type heard struct{ lines []string }
+// heard records status lines emitted during export, and the files an export returned to the client in the order they came.
+type heard struct {
+	lines []string
+	named []string
+	files map[string][]byte
+}
 
 func (h *heard) Line(text string, _ sessions.Tone) { h.lines = append(h.lines, text) }
 
-func (h *heard) Print([]byte) error { return nil }
+func (h *heard) Print(name string, data []byte) error {
+	if h.files == nil {
+		h.files = map[string][]byte{}
+	}
+	h.named = append(h.named, name)
+	h.files[name] = append(h.files[name], data...)
+	return nil
+}
 
 func (h *heard) Preview(*sessionsv1.Filter, []*sessionsv1.Session) {}
 
@@ -231,7 +242,7 @@ func TestUploadRefusesIDsOutsideFolder(t *testing.T) {
 			request := Request{Format: FormatTrace, ID: id, Upload: true, Token: "token", Client: &http.Client{Transport: offline{t}},
 				Folder: filepath.Join(root, "exports"), DryRun: dry}
 			err := Run(context.Background(), shelved(id), request, &heard{})
-			want := "Session ID " + id + " would place the file outside the dataset's sessions directory; nothing was uploaded."
+			want := "Session ID " + id + " would place the file outside the dataset's sessions directory, so nothing was uploaded."
 			if err == nil || err.Error() != want {
 				t.Errorf("uploading %q: err = %v, want %q", id, err, want)
 			}
@@ -239,5 +250,46 @@ func TestUploadRefusesIDsOutsideFolder(t *testing.T) {
 				t.Errorf("uploading %q wrote %v", id, got)
 			}
 		}
+	}
+}
+
+// Verify that output "-" returns every format to the client as named files, writes nothing on the server's computer, and checks the
+// returned bytes of a single Markdown session before deleting it.
+func TestDashReturnsEveryFormatToTheClient(t *testing.T) {
+	ids := []string{"20261208_120000_aaaaaa", "20261208_120001_bbbbbb"}
+	for _, check := range []struct {
+		format string
+		names  []string
+	}{
+		{FormatMD, []string{ids[0] + "-plan.md", ids[1] + "-plan.md"}},
+		{FormatQMD, []string{ids[0] + "-plan.qmd", ids[1] + "-plan.qmd"}},
+		{FormatHTML, []string{"icebath_sessions.html"}},
+		{FormatTrace, []string{ids[0] + ".trace.jsonl", ids[1] + ".trace.jsonl"}},
+	} {
+		root := t.TempDir()
+		out := &heard{}
+		err := Run(context.Background(), shelved(ids...), Request{Format: check.format, Filter: &sessionsv1.Filter{}, Output: "-",
+			Folder: filepath.Join(root, "exports")}, out)
+		if err != nil {
+			t.Fatalf("%s to the client: %v", check.format, err)
+		}
+		if !slices.Equal(out.named, check.names) {
+			t.Errorf("%s to the client named %v, want %v", check.format, out.named, check.names)
+		}
+		for _, name := range check.names {
+			if !strings.Contains(string(out.files[name]), "hello") {
+				t.Errorf("%s file %s holds %q, want the session's messages", check.format, name, out.files[name])
+			}
+		}
+		if got := under(t, root); len(got) != 0 {
+			t.Errorf("%s to the client wrote %v on the server", check.format, got)
+		}
+	}
+	service, out := shelved(ids[0]), &heard{}
+	if err := Run(context.Background(), service, Request{Format: FormatMD, ID: ids[0], Output: "-", DeleteAfter: true}, out); err != nil {
+		t.Fatalf("md to the client with delete: %v", err)
+	}
+	if !slices.Equal(service.deleted, []string{ids[0]}) || len(out.named) != 1 {
+		t.Errorf("md to the client with delete deleted %v after returning %v", service.deleted, out.named)
 	}
 }

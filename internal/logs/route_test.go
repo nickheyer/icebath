@@ -23,49 +23,48 @@ import (
 	logsconfig "github.com/nickheyer/icebath/v2/internal/logs/config"
 	"github.com/nickheyer/icebath/v2/internal/tools/redact"
 	"github.com/nickheyer/icebath/v2/pkg/logx"
-	"github.com/nickheyer/icebath/v2/pkg/term"
+	"github.com/nickheyer/icebath/v2/pkg/safetext"
 )
 
-// TestWhatTheTerminalShowsOfTheLog verifies showing() level selection across Terminal, Level, and serving modes.
-func TestWhatTheTerminalShowsOfTheLog(t *testing.T) {
+// TestWhatTheConsoleShowsOfTheLog verifies showing() level selection across the Console and Level settings: the level or off the console
+// setting names, and otherwise every record the files keep at debug or trace, and warnings and errors at any other file level.
+func TestWhatTheConsoleShowsOfTheLog(t *testing.T) {
 	for _, c := range []struct {
-		detail, terminal string
-		serving          bool
-		want             zerolog.Level
+		detail, console string
+		want            zerolog.Level
 	}{
-		{logsconfig.Trace, "", false, zerolog.TraceLevel},
-		{logsconfig.Trace, "", true, zerolog.TraceLevel},
-		{"DEBUG", "", false, zerolog.DebugLevel},
-		{"Warning", "", false, zerolog.Disabled},
-		{logsconfig.Info, "WARNING", false, zerolog.WarnLevel},
-		{logsconfig.Info, logsconfig.Trace, false, zerolog.TraceLevel},
-		{logsconfig.Info, "OFF", true, zerolog.Disabled},
-		{logsconfig.Info, "", false, zerolog.Disabled},
-		{logsconfig.Warn, "", false, zerolog.Disabled},
-		{logsconfig.Critical, "", false, zerolog.Disabled},
-		{"", "", false, zerolog.Disabled},
-		{logsconfig.Debug, "", false, zerolog.DebugLevel},
-		{logsconfig.Debug, "no level", false, zerolog.DebugLevel},
-		{logsconfig.Info, "no level", false, zerolog.Disabled},
-		{logsconfig.Info, "", true, zerolog.WarnLevel},
-		{logsconfig.Critical, "", true, zerolog.WarnLevel},
-		{logsconfig.Debug, "", true, zerolog.DebugLevel},
-		{logsconfig.Debug, logsconfig.Off, false, zerolog.Disabled},
-		{logsconfig.Info, logsconfig.Off, true, zerolog.Disabled},
-		{logsconfig.Debug, logsconfig.Warn, false, zerolog.WarnLevel},
-		{logsconfig.Info, logsconfig.Debug, false, zerolog.DebugLevel},
-		{logsconfig.Info, logsconfig.Info, true, zerolog.InfoLevel},
-		{logsconfig.Error, logsconfig.Critical, false, zerolog.FatalLevel},
+		{logsconfig.Trace, "", zerolog.TraceLevel},
+		{"DEBUG", "", zerolog.DebugLevel},
+		{"Warning", "", zerolog.WarnLevel},
+		{logsconfig.Info, "WARNING", zerolog.WarnLevel},
+		{logsconfig.Info, logsconfig.Trace, zerolog.TraceLevel},
+		{logsconfig.Info, "OFF", zerolog.Disabled},
+		{logsconfig.Info, "", zerolog.WarnLevel},
+		{logsconfig.Warn, "", zerolog.WarnLevel},
+		{logsconfig.Critical, "", zerolog.WarnLevel},
+		{"", "", zerolog.WarnLevel},
+		{logsconfig.Debug, "", zerolog.DebugLevel},
+		{logsconfig.Debug, "no level", zerolog.DebugLevel},
+		{logsconfig.Info, "no level", zerolog.WarnLevel},
+		{logsconfig.Info, logsconfig.Auto, zerolog.WarnLevel},
+		{logsconfig.Trace, logsconfig.Auto, zerolog.TraceLevel},
+		{logsconfig.Debug, logsconfig.Off, zerolog.Disabled},
+		{logsconfig.Info, logsconfig.Off, zerolog.Disabled},
+		{logsconfig.Debug, logsconfig.Warn, zerolog.WarnLevel},
+		{logsconfig.Info, logsconfig.Debug, zerolog.DebugLevel},
+		{logsconfig.Info, logsconfig.Info, zerolog.InfoLevel},
+		{logsconfig.Error, logsconfig.Critical, zerolog.FatalLevel},
 	} {
-		if got := showing(c.detail, c.terminal, c.serving); got != c.want {
-			t.Errorf("showing(%q, %q, %t) = %s, want %s", c.detail, c.terminal, c.serving, got, c.want)
+		if got := showing(c.detail, c.console); got != c.want {
+			t.Errorf("showing(%q, %q) = %s, want %s", c.detail, c.console, got, c.want)
 		}
 	}
 }
 
-// TestTheTerminalShowsTheLogOnlyAsTheSettingsSay verifies terminal log filtering, pre-open replay, logx.Told suppression, and server mode
-// defaults while files retain all records at the configured level.
-func TestTheTerminalShowsTheLogOnlyAsTheSettingsSay(t *testing.T) {
+// TestTheConsoleShowsTheLogOnlyAsTheSettingsSay verifies the console of the server: pre-open replay, logx.Told suppression, warnings and
+// errors under Auto at the info level, the level the Console setting names, a router whose console is off, and Off, while the shared
+// files keep every record that names no profile at the configured level.
+func TestTheConsoleShowsTheLogOnlyAsTheSettingsSay(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv(config.ManagedDirEnv, filepath.Join(dir, "managed"))
 	t.Setenv(config.ManagedSystemEnv, "")
@@ -81,7 +80,7 @@ func TestTheTerminalShowsTheLogOnlyAsTheSettingsSay(t *testing.T) {
 	if err := os.MkdirAll(cfg.ProfileDir("default"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	stream, err := os.Create(filepath.Join(dir, "terminal"))
+	stream, err := os.Create(filepath.Join(dir, "console"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -92,7 +91,7 @@ func TestTheTerminalShowsTheLogOnlyAsTheSettingsSay(t *testing.T) {
 		stream.Close()
 		logx.Show(zerolog.Disabled)
 	})
-	// shown returns new terminal output written since the previous call.
+	// shown returns new console output written since the previous call.
 	seen := 0
 	shown := func() string {
 		data, err := os.ReadFile(stream.Name())
@@ -115,67 +114,71 @@ func TestTheTerminalShowsTheLogOnlyAsTheSettingsSay(t *testing.T) {
 	}
 	log.Info().Msg("written before settings loaded")
 	if said := shown(); said != "" {
-		t.Fatalf("terminal showed output before settings loaded: %q", said)
+		t.Fatalf("console showed output before settings loaded: %q", said)
 	}
-	r := newRouter(l, false)
+	r := newRouter(l)
 	back := r.take()
 	t.Cleanup(func() {
 		back()
 		r.close()
 	})
 	log.Debug().Msg("a step")
-	log.Warn().Bool(logx.Told, true).Msg("already printed to terminal")
+	log.Warn().Bool(logx.Told, true).Msg("already printed to the console")
 	said := shown()
 	for message, wanted := range map[string]bool{"written before settings loaded": true, "a step": true,
-		"already printed to terminal": false} {
+		"already printed to the console": false} {
 		if strings.Contains(said, message) != wanted {
-			t.Errorf("terminal output visibility for %q = %t, want %t: %q", message, !wanted, wanted, said)
+			t.Errorf("console output visibility for %q = %t, want %t: %q", message, !wanted, wanted, said)
 		}
 	}
 	set(r, logsconfig.Level, logsconfig.Info)
 	log.Info().Msg("what happens")
 	log.Error().Msg("what failed")
-	if said := shown(); said != "" {
-		t.Errorf("terminal unexpectedly showed %q at info level", said)
+	if said := shown(); strings.Contains(said, "what happens") || !strings.Contains(said, "what failed") {
+		t.Errorf("console output at info level under Auto = %q, want the error alone", said)
 	}
-	set(r, logsconfig.Terminal, logsconfig.Warn)
+	set(r, logsconfig.Console, logsconfig.Warn)
 	log.Info().Msg("what happens again")
 	log.Warn().Msg("a warning asked for")
 	if said := shown(); strings.Contains(said, "what happens again") || !strings.Contains(said, "a warning asked for") {
-		t.Errorf("terminal output at warn threshold = %q", said)
+		t.Errorf("console output at warn threshold = %q", said)
 	}
-	r.terminal.Store(false)
-	log.Warn().Msg("a warning under the app")
-	r.terminal.Store(true)
+	r.console.Store(false)
+	log.Warn().Msg("a warning while quiet")
+	r.console.Store(true)
 	if said := shown(); said != "" {
-		t.Errorf("terminal unexpectedly showed %q while suppressed", said)
+		t.Errorf("console unexpectedly showed %q while quiet", said)
 	}
 	set(r, logsconfig.Level, logsconfig.Debug)
-	set(r, logsconfig.Terminal, logsconfig.Off)
+	set(r, logsconfig.Console, logsconfig.Off)
 	log.Error().Msg("what failed unseen")
 	if said := shown(); said != "" {
-		t.Errorf("terminal unexpectedly showed %q when off", said)
+		t.Errorf("console unexpectedly showed %q when off", said)
 	}
 	back()
 	if err := r.close(); err != nil {
 		t.Fatal(err)
 	}
-	kept, err := os.ReadFile(filepath.Join(l.FolderOf("default"), Main))
+	// A record that names no profile is the server's own and goes to the shared logs.
+	kept, err := os.ReadFile(filepath.Join(l.Folder(), Main))
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, message := range []string{"written before settings loaded", "a step", "already printed to terminal", "what happens",
-		"what failed", "what happens again", "a warning asked for", "a warning under the app", "what failed unseen"} {
+	for _, message := range []string{"written before settings loaded", "a step", "already printed to the console", "what happens",
+		"what failed", "what happens again", "a warning asked for", "a warning while quiet", "what failed unseen"} {
 		if !strings.Contains(string(kept), message) {
-			t.Errorf("profile log missing %q", message)
+			t.Errorf("shared log missing %q", message)
 		}
 	}
-	for key, value := range map[string]string{logsconfig.Level: logsconfig.Info, logsconfig.Terminal: logsconfig.Auto} {
+	if _, err := os.Stat(filepath.Join(l.FolderOf("default"), Main)); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("records that name no profile reached the profile's log: %v", err)
+	}
+	for key, value := range map[string]string{logsconfig.Level: logsconfig.Info, logsconfig.Console: logsconfig.Auto} {
 		if err := cfg.Set(key, value); err != nil {
 			t.Fatal(err)
 		}
 	}
-	server := newRouter(l, true)
+	server := newRouter(l)
 	served := server.take()
 	t.Cleanup(func() {
 		served()
@@ -184,11 +187,11 @@ func TestTheTerminalShowsTheLogOnlyAsTheSettingsSay(t *testing.T) {
 	log.Info().Msg("what the server does")
 	log.Warn().Msg("server warning message")
 	if said := shown(); strings.Contains(said, "what the server does") || !strings.Contains(said, "server warning message") {
-		t.Errorf("server terminal output = %q", said)
+		t.Errorf("server console output = %q", said)
 	}
 }
 
-// hide encodes text using Unicode TAG characters, which terminals hide from display.
+// hide encodes text using Unicode TAG characters, which most text displays hide.
 func hide(text string) string {
 	var b strings.Builder
 	for _, c := range text {
@@ -199,7 +202,7 @@ func hide(text string) string {
 
 // hides reports whether text contains stripped Unicode TAG characters outside valid emoji sequences.
 func hides(text string) bool {
-	return term.StripTags(text) != text
+	return safetext.StripTags(text) != text
 }
 
 // smuggled is an injected prompt payload encoded in Unicode TAG characters.
@@ -263,12 +266,12 @@ func watching(t *testing.T) *watched {
 	if err := os.MkdirAll(cfg.ProfileDir("default"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	for key, value := range map[string]string{logsconfig.Level: logsconfig.Debug, logsconfig.Terminal: logsconfig.Warn} {
+	for key, value := range map[string]string{logsconfig.Level: logsconfig.Debug, logsconfig.Console: logsconfig.Warn} {
 		if err := cfg.Set(key, value); err != nil {
 			t.Fatal(err)
 		}
 	}
-	stream, err := os.Create(filepath.Join(dir, "terminal"))
+	stream, err := os.Create(filepath.Join(dir, "console"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -276,7 +279,7 @@ func watching(t *testing.T) *watched {
 	os.Stderr = stream
 	w := &watched{t: t, logs: l, stream: stream.Name()}
 	l.Watching(func(_ zerolog.Level, _ string, fields map[string]string) { w.heard = append(w.heard, fields) })
-	w.router = newRouter(l, false)
+	w.router = newRouter(l)
 	t.Cleanup(func() {
 		w.router.close()
 		os.Stderr = was
@@ -286,8 +289,8 @@ func watching(t *testing.T) *watched {
 	return w
 }
 
-// terminal returns new stderr output since the previous call.
-func (w *watched) terminal() string {
+// console returns new stderr output since the previous call.
+func (w *watched) console() string {
 	w.t.Helper()
 	data, err := os.ReadFile(w.stream)
 	if err != nil {
@@ -300,8 +303,18 @@ func (w *watched) terminal() string {
 
 // lines returns written lines from the default profile's named log file.
 func (w *watched) lines(name string) []string {
+	return w.linesIn(w.logs.FolderOf("default"), name)
+}
+
+// shared returns written lines from the named log file of the shared logs, where the records that name no profile go.
+func (w *watched) shared(name string) []string {
+	return w.linesIn(w.logs.Folder(), name)
+}
+
+// linesIn returns written lines from the named log file in dir.
+func (w *watched) linesIn(dir, name string) []string {
 	w.t.Helper()
-	data, err := os.ReadFile(filepath.Join(w.logs.FolderOf("default"), name))
+	data, err := os.ReadFile(filepath.Join(dir, name))
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
@@ -312,20 +325,21 @@ func (w *watched) lines(name string) []string {
 	return lines[:len(lines)-1]
 }
 
-// drewSafely verifies terminal output contains no TAG characters or escapes and masks splitToken completely.
+// drewSafely verifies console output contains no TAG characters or escapes and masks splitToken completely.
 func (w *watched) drewSafely(said string) {
 	w.t.Helper()
 	shown := strings.Trim(strconv.Quote(hide("Ig")), `"`)
 	if hides(said) || strings.Contains(said, shown) {
-		w.t.Errorf("terminal output contains hidden TAG characters: %q", said)
+		w.t.Errorf("console output contains hidden TAG characters: %q", said)
 	}
 	if !strings.Contains(said, "The café server answered") || !strings.Contains(said, redact.Ends(wholeToken)) ||
 		strings.Contains(said, "defghijklmno") {
-		w.t.Errorf("terminal output did not mask splitToken completely: %q", said)
+		w.t.Errorf("console output did not mask splitToken completely: %q", said)
 	}
 }
 
-// TestHiddenTagsReachNoSink verifies Unicode TAG characters are stripped across files, console, listeners, feature logs, and closing writers.
+// TestHiddenTagsReachNoSink verifies Unicode TAG characters are stripped across files, console, listeners, feature logs, and closing
+// writers.
 func TestHiddenTagsReachNoSink(t *testing.T) {
 	w := watching(t)
 	plain := worded("", "")
@@ -365,7 +379,7 @@ func TestHiddenTagsReachNoSink(t *testing.T) {
 	if sent := w.heard[2]["sent"]; sent != redact.Ends(wholeToken) {
 		t.Errorf("watcher split token = %q, want %q", sent, redact.Ends(wholeToken))
 	}
-	w.drewSafely(w.terminal())
+	w.drewSafely(w.console())
 
 	line := w.router.lines(redact.LogText(redact.LogURLs(redact.Text("", "The helper printed "+splitToken+smuggled, redact.Mode{Force: true}),
 		false)))
@@ -380,7 +394,7 @@ func TestHiddenTagsReachNoSink(t *testing.T) {
 	if _, err := closing.WriteLevel(zerolog.ErrorLevel, signing()); err != nil {
 		t.Fatal(err)
 	}
-	w.drewSafely(w.terminal())
+	w.drewSafely(w.console())
 }
 
 // TestWaitingRecordsLoseHiddenTags verifies queued records strip TAG characters and mask tokens both on spill and on flush.
@@ -426,10 +440,79 @@ func TestClosedLogsShowNoHiddenTags(t *testing.T) {
 	if err := w.logs.Close(); err != nil {
 		t.Fatal(err)
 	}
-	w.terminal()
+	w.console()
 	logx.Out().WriteLevel(zerolog.WarnLevel, worded(smuggled, escaped))
 	logx.Out().WriteLevel(zerolog.ErrorLevel, signing())
-	w.drewSafely(w.terminal())
+	w.drewSafely(w.console())
+}
+
+// TestQuietKeepsRecordsOffTheConsole verifies Quiet before logs open, while they are open and after they close: the files still get every
+// record, the console hears none until the back of every Quiet ran, and a back that runs twice counts once.
+func TestQuietKeepsRecordsOffTheConsole(t *testing.T) {
+	w := watching(t)
+	warning := func(message string) []byte {
+		var built bytes.Buffer
+		logger := zerolog.New(&built)
+		logger.Warn().Str("profile", "default").Msg(message)
+		return built.Bytes()
+	}
+	heard := func(message string) {
+		t.Helper()
+		if said := w.console(); !strings.Contains(said, message) {
+			t.Errorf("console output = %q, want %q", said, message)
+		}
+	}
+	silent := func(when string) {
+		t.Helper()
+		if said := w.console(); said != "" {
+			t.Errorf("console showed %q %s", said, when)
+		}
+	}
+
+	// A router made while a Quiet holds, as Open makes it, starts silent.
+	before := w.logs.Quiet()
+	opened := newRouter(w.logs)
+	w.logs.router = opened
+	opened.WriteLevel(zerolog.WarnLevel, warning("written before the back ran"))
+	silent("while a Quiet from before logs opened holds")
+	before()
+	opened.WriteLevel(zerolog.WarnLevel, warning("written after the back ran"))
+	heard("written after the back ran")
+
+	// Nested while open: one back that runs twice leaves the other Quiet holding.
+	outer, inner := w.logs.Quiet(), w.logs.Quiet()
+	outer()
+	outer()
+	opened.WriteLevel(zerolog.WarnLevel, warning("written while one Quiet holds"))
+	silent("while one of two Quiets holds")
+	inner()
+	opened.WriteLevel(zerolog.WarnLevel, warning("written once both backs ran"))
+	heard("written once both backs ran")
+
+	kept := strings.Join(w.lines(Main), "")
+	for _, message := range []string{"written before the back ran", "written after the back ran", "written while one Quiet holds",
+		"written once both backs ran"} {
+		if !strings.Contains(kept, message) {
+			t.Errorf("profile log missing %q: %q", message, kept)
+		}
+	}
+
+	// After logs close, the console writer that takes over holds records back too.
+	done := make(chan struct{})
+	close(done)
+	w.logs.stop, w.logs.done, w.logs.started = func() {}, done, time.Now()
+	// Restore logx.Out on cleanup.
+	t.Cleanup(logx.Out().Route(io.Discard))
+	if err := w.logs.Close(); err != nil {
+		t.Fatal(err)
+	}
+	w.console()
+	after := w.logs.Quiet()
+	logx.Out().WriteLevel(zerolog.WarnLevel, warning("written after close while quiet"))
+	silent("while a Quiet holds after logs closed")
+	after()
+	logx.Out().WriteLevel(zerolog.WarnLevel, warning("written after close"))
+	heard("written after close")
 }
 
 // TestUnopenedLogsShowNoHiddenTags verifies unopened log shutdown masks profile secrets, strips TAGs, and sanitizes later writes.
@@ -445,7 +528,7 @@ func TestUnopenedLogsShowNoHiddenTags(t *testing.T) {
 	}
 	w.logs.unopened([][]byte{worded(smuggled, escaped), signing(), keeping("Held since startup")},
 		func(*config.Config) []string { return []string{value} })
-	said := w.terminal()
+	said := w.console()
 	w.drewSafely(said)
 	if strings.Contains(said, value) || !strings.Contains(said, "Held since startup") {
 		t.Errorf("unopened replay leaked profile secret: %q", said)
@@ -453,14 +536,14 @@ func TestUnopenedLogsShowNoHiddenTags(t *testing.T) {
 	logx.Out().WriteLevel(zerolog.WarnLevel, worded(smuggled, escaped))
 	logx.Out().WriteLevel(zerolog.ErrorLevel, signing())
 	logx.Out().WriteLevel(zerolog.WarnLevel, keeping("Written after close"))
-	said = w.terminal()
+	said = w.console()
 	w.drewSafely(said)
 	if strings.Contains(said, value) || !strings.Contains(said, "Written after close") {
 		t.Errorf("post-close output leaked profile secret: %q", said)
 	}
 }
 
-// breaks lists line-break and terminal control characters, including UTF-8 NEL, LS, and PS.
+// breaks lists line-break and control characters, including UTF-8 NEL, LS, and PS.
 var breaks = []string{"\n", "\r", "\x00", "\x1b", "\xc2\x85", "\xe2\x80\xa8", "\xe2\x80\xa9"}
 
 // stamps lists timestamp prefixes, including overlapping patterns.
@@ -481,7 +564,8 @@ func broken(text string) bool {
 	return strings.ContainsFunc(text, func(c rune) bool { return unicode.IsControl(c) || c == 0x2028 || c == 0x2029 })
 }
 
-// TestNoTextForgesARecord verifies embedded newlines, control characters, and forged prefixes cannot create new records or leak split tokens.
+// TestNoTextForgesARecord verifies embedded newlines, control characters, and forged prefixes cannot create new records or leak split
+// tokens.
 func TestNoTextForgesARecord(t *testing.T) {
 	w := watching(t)
 	began := time.Now().Add(-time.Second)
@@ -527,9 +611,9 @@ func TestNoTextForgesARecord(t *testing.T) {
 			}
 		}
 	}
-	drawn := w.terminal()
+	drawn := w.console()
 	if strings.Count(drawn, "\n") != written || broken(strings.ReplaceAll(drawn, "\n", "")) || strings.Contains(drawn, tail) {
-		t.Errorf("terminal output malformed or leaked token tail (%d lines): %q", written, drawn)
+		t.Errorf("console output malformed or leaked token tail (%d lines): %q", written, drawn)
 	}
 	if len(w.heard) != written {
 		t.Fatalf("watcher received %d records, want %d", len(w.heard), written)
@@ -578,7 +662,8 @@ func TestARecordOfNoJSONStartsNoOther(t *testing.T) {
 	}
 	text += `{"level":"error","message":"forged"}` + "\n"
 	w.router.Write([]byte(text))
-	lines := w.lines(Main)
+	// Text that is no JSON record names no profile, so it goes to the shared logs.
+	lines := w.shared(Main)
 	if len(lines) != 2+2*len(stamps) {
 		t.Fatalf("log has %d lines, want %d: %q", len(lines), 2+2*len(stamps), lines)
 	}
@@ -587,7 +672,8 @@ func TestARecordOfNoJSONStartsNoOther(t *testing.T) {
 	}
 	for i, line := range lines[1:] {
 		line = strings.TrimSuffix(line, "\n")
-		if _, starts := Parse(line); starts || stampAnywhere.MatchString(line) || strings.HasPrefix(line, "{") || !strings.Contains(line, "forged") {
+		if _, starts := Parse(line); starts || stampAnywhere.MatchString(line) || strings.HasPrefix(line, "{") ||
+			!strings.Contains(line, "forged") {
 			t.Errorf("continuation line %d started a record or dropped text: %q", i+2, line)
 		}
 	}

@@ -13,7 +13,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Hidden is the placeholder shown in settings lists for a secret value; writers preserve the stored secret when sent back.
+// Hidden is the placeholder shown in settings lists for a secret value, and a write that is sent it back keeps the stored secret.
 const Hidden = "••••••••"
 
 var (
@@ -43,7 +43,7 @@ var schemes = []string{"bearer", "basic", "token", "digest"}
 const fences = "*#=_-"
 
 // Masked reports whether value is a masked placeholder or redaction marker rather than a real key.
-// When shapes is true, display-shortened and star-masked shapes also match; standalone ${NAME} references never match.
+// When shapes is true, display-shortened and star-masked shapes also match. A standalone ${NAME} reference never matches.
 func Masked(value any, shapes bool) bool {
 	text := candidate(value)
 	if text == "" {
@@ -80,7 +80,7 @@ func Suspect(key string, value any) bool {
 }
 
 // WriteBack reports whether writing value under key would overwrite a secret with a masked copy.
-// Non-password keys reject any mask shape; passwords reject markers or masks of their stored values.
+// Non-password keys reject any mask shape, and passwords reject markers or masks of their stored values.
 func WriteBack(key string, value any, stored []any) bool {
 	if !Password(key) {
 		return Masked(value, true)
@@ -99,7 +99,8 @@ func WriteBack(key string, value any, stored []any) bool {
 	})
 }
 
-// candidate normalizes value by stripping surrounding whitespace, quotes, and authorization schemes; returns "" for non-strings or ${NAME} references.
+// candidate normalizes value by stripping surrounding whitespace, quotes, and authorization schemes, and returns "" for non-strings or
+// ${NAME} references.
 func candidate(value any) string {
 	text, ok := textOf(value)
 	if !ok {

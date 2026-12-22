@@ -37,43 +37,49 @@ const (
 var (
 	securityServiceAuditSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_security_v1_security_proto.Services().ByName("SecurityService").Methods().ByName("Audit"),
-			Procedure:  SecurityServiceAuditProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_security_v1_security_proto.Services().ByName("SecurityService").Methods().ByName("Audit"),
+			Procedure:        SecurityServiceAuditProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	securityServiceReportSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_security_v1_security_proto.Services().ByName("SecurityService").Methods().ByName("Report"),
-			Procedure:  SecurityServiceReportProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_security_v1_security_proto.Services().ByName("SecurityService").Methods().ByName("Report"),
+			Procedure:        SecurityServiceReportProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	securityServiceRepairSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_security_v1_security_proto.Services().ByName("SecurityService").Methods().ByName("Repair"),
-			Procedure:  SecurityServiceRepairProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_security_v1_security_proto.Services().ByName("SecurityService").Methods().ByName("Repair"),
+			Procedure:        SecurityServiceRepairProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	securityServiceDismissSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_security_v1_security_proto.Services().ByName("SecurityService").Methods().ByName("Dismiss"),
-			Procedure:  SecurityServiceDismissProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_security_v1_security_proto.Services().ByName("SecurityService").Methods().ByName("Dismiss"),
+			Procedure:        SecurityServiceDismissProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 )
 
 // SecurityServiceClient is a client for the icebath.security.v1.SecurityService service.
 type SecurityServiceClient interface {
-	// Runs a security audit for the profile, saves the report, and returns it.
+	// Runs every check the profile does not skip, saves the report, and returns it.
 	Audit(context.Context, *v1.AuditRequest) (*v1.AuditResponse, error)
-	// Returns the most recent saved audit report for the profile.
+	// Returns the profile's last saved report, with the dismissals as they are now.
 	Report(context.Context, *v1.ReportRequest) (*v1.ReportResponse, error)
-	// Applies automatic repairs for supported findings, then re-runs the audit.
+	// Runs the automatic repairs of the named findings, or of every open finding that has one, then audits again.
+	// A request sent again with the same request_id gets the first answer and does nothing twice.
 	Repair(context.Context, *v1.RepairRequest) (*v1.RepairResponse, error)
-	// Dismisses or restores user-accepted security findings.
+	// Dismisses findings so they no longer count, or restores dismissed ones. A finding of a check about the server's computer is
+	// dismissed for every profile, any other for the profile alone.
 	Dismiss(context.Context, *v1.DismissRequest) (*v1.DismissResponse, error)
 }
 
@@ -85,13 +91,15 @@ func NewSecurityServiceClient(client *connect.Client) SecurityServiceClient {
 
 // SecurityServiceHandler is an implementation of the icebath.security.v1.SecurityService service.
 type SecurityServiceHandler interface {
-	// Runs a security audit for the profile, saves the report, and returns it.
+	// Runs every check the profile does not skip, saves the report, and returns it.
 	Audit(context.Context, *v1.AuditRequest) (*v1.AuditResponse, error)
-	// Returns the most recent saved audit report for the profile.
+	// Returns the profile's last saved report, with the dismissals as they are now.
 	Report(context.Context, *v1.ReportRequest) (*v1.ReportResponse, error)
-	// Applies automatic repairs for supported findings, then re-runs the audit.
+	// Runs the automatic repairs of the named findings, or of every open finding that has one, then audits again.
+	// A request sent again with the same request_id gets the first answer and does nothing twice.
 	Repair(context.Context, *v1.RepairRequest) (*v1.RepairResponse, error)
-	// Dismisses or restores user-accepted security findings.
+	// Dismisses findings so they no longer count, or restores dismissed ones. A finding of a check about the server's computer is
+	// dismissed for every profile, any other for the profile alone.
 	Dismiss(context.Context, *v1.DismissRequest) (*v1.DismissResponse, error)
 }
 

@@ -73,7 +73,8 @@ type Request struct {
 	Client   *http.Client
 	// DeleteAfter removes the exported session after verifying its md/qmd file; Force overwrites existing files.
 	DeleteAfter, Force bool
-	// Output is a destination path, "-" for stdout, or "" to write under Folder.
+	// Output is a destination path, "-" to hand every file the export makes to Out.Print instead of writing it, or "" to write under
+	// Folder.
 	Output string
 	// Folder is the default profile exports directory when Output is empty.
 	Folder string
@@ -81,10 +82,11 @@ type Request struct {
 	DryRun bool
 }
 
-// Out receives export status lines, stdout bytes, and dry-run previews.
+// Out receives export status lines, the files an export with output "-" returns to the client, and dry-run previews.
 type Out interface {
 	Line(text string, tone sessions.Tone)
-	Print(data []byte) error
+	// Print takes the whole content of the file named name.
+	Print(name string, data []byte) error
 	Preview(filter *sessionsv1.Filter, matches []*sessionsv1.Session)
 }
 
@@ -186,9 +188,9 @@ func (e *run) output() string {
 	return e.r.Output
 }
 
-// matching returns ended sessions matching filter via a dry-run prune.
+// matching returns ended sessions matching filter via a dry-run prune, which matches every ended session when filter sets no condition.
 func (e *run) matching(filter *sessionsv1.Filter) ([]*sessionsv1.Session, error) {
-	response, err := e.service.Prune(e.ctx, &sessionsv1.PruneRequest{Filter: filter, DryRun: true})
+	response, err := e.service.Prune(e.ctx, &sessionsv1.PruneRequest{Filter: filter, DryRun: true, Every: true})
 	if err != nil {
 		return nil, e.reason(err)
 	}
@@ -262,12 +264,17 @@ func (e *run) preview(id string) error {
 	return nil
 }
 
-// write outputs data to path or stdout ("-") and reports whether a file was written.
-func (e *run) write(path string, data []byte) (bool, error) {
+// write writes data to path, or with path "-" returns it to the client as the file named name, and reports whether a file was written.
+func (e *run) write(path, name string, data []byte) (bool, error) {
 	if path == "-" {
-		return false, e.out.Print(data)
+		return false, e.out.Print(name, data)
 	}
 	return true, fsx.Write(path, data, 0o644)
+}
+
+// toClient reports whether the export returns its files to the client instead of writing them.
+func (e *run) toClient() bool {
+	return e.r.Output == "-"
 }
 
 func (e *run) gone() error {
@@ -277,9 +284,6 @@ func (e *run) gone() error {
 // flat writes a single-file export (JSONL backup, HTML page, or user prompts).
 func (e *run) flat() error {
 	format := e.r.Format
-	if format == FormatHTML && e.r.Output == "-" {
-		return errors.New("HTML export must be written to a file and cannot be printed to stdout.")
-	}
 	transcripts, previewed, err := e.collect(format == FormatJSONL && !e.r.Prompts, false)
 	if err != nil || previewed {
 		return err
@@ -288,7 +292,7 @@ func (e *run) flat() error {
 		return e.gone()
 	}
 	if len(transcripts) == 0 {
-		e.out.Line("No matching sessions found; nothing was written.", sessions.ToneSaid)
+		e.out.Line("No matching sessions found, so nothing was written.", sessions.ToneSaid)
 		return nil
 	}
 	if e.r.Redact {
@@ -322,7 +326,7 @@ func (e *run) flat() error {
 	if err != nil {
 		return err
 	}
-	toFile, err := e.write(path, data)
+	toFile, err := e.write(path, name, data)
 	if err != nil || !toFile {
 		return err
 	}
@@ -381,12 +385,12 @@ func (e *run) upload() error {
 		return err
 	}
 	if id == "" {
-		e.out.Line("No matching sessions found; nothing was uploaded.", sessions.ToneSaid)
+		e.out.Line("No matching sessions found, so nothing was uploaded.", sessions.ToneSaid)
 		return nil
 	}
 	name, ok := uploadFile.For(id)
 	if !ok {
-		return fmt.Errorf("Session ID %s would place the file outside the dataset's sessions directory; nothing was uploaded.", id)
+		return fmt.Errorf("Session ID %s would place the file outside the dataset's sessions directory, so nothing was uploaded.", id)
 	}
 	response, err := e.service.Export(e.ctx, &sessionsv1.ExportRequest{Filter: e.ids(id), Lineage: e.r.Lineage && e.r.Format == FormatTrajectory})
 	if err != nil {
@@ -414,8 +418,8 @@ func (e *run) upload() error {
 		data, err = Trace(t, e.shared())
 	}
 	if err != nil {
-		return errors.New("Upload aborted because secret redaction failed; the session may still contain sensitive data. " +
-			"Inspect it manually before uploading raw.")
+		return errors.New("Upload aborted because secret redaction failed, and the session may still contain sensitive data. " +
+			"Inspect it yourself before uploading it raw.")
 	}
 	ctx, cancel := context.WithTimeout(e.ctx, 10*time.Minute)
 	defer cancel()
@@ -528,7 +532,7 @@ func (e *run) trajectories() error {
 		written++
 	}
 	if written == 0 {
-		e.out.Line("No matching sessions found; nothing was written.", sessions.ToneSaid)
+		e.out.Line("No matching sessions found, so nothing was written.", sessions.ToneSaid)
 		return nil
 	}
 	name := "icebath_sessions." + FormatTrajectory + ".jsonl"
@@ -539,7 +543,7 @@ func (e *run) trajectories() error {
 	if err != nil {
 		return err
 	}
-	toFile, err := e.write(path, b.Bytes())
+	toFile, err := e.write(path, name, b.Bytes())
 	if err != nil || !toFile {
 		return err
 	}
@@ -588,22 +592,21 @@ func (e *run) trace() error {
 		if err != nil {
 			return err
 		}
-		toFile, err := e.write(path, trace)
+		toFile, err := e.write(path, name, trace)
 		if err == nil && toFile {
 			e.out.Line("Saved session trace to "+path+".", sessions.ToneGood)
 		}
 		return err
 	}
 	if len(transcripts) == 0 {
-		e.out.Line("No matching sessions found; nothing was written.", sessions.ToneSaid)
+		e.out.Line("No matching sessions found, so nothing was written.", sessions.ToneSaid)
 		return nil
 	}
-	if e.r.Output == "-" {
-		return errors.New("Multi-session trace export writes one file per session and cannot be printed to stdout.")
-	}
 	dir := e.folder()
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return err
+	if !e.toClient() {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return err
+		}
 	}
 	written, skipped := 0, 0
 	for _, t := range transcripts {
@@ -621,7 +624,11 @@ func (e *run) trace() error {
 		if len(trace) == 0 {
 			continue
 		}
-		if err := fsx.Write(filepath.Join(dir, name), trace, 0o644); err != nil {
+		path := "-"
+		if !e.toClient() {
+			path = filepath.Join(dir, name)
+		}
+		if _, err := e.write(path, name, trace); err != nil {
 			return err
 		}
 		written++
@@ -631,7 +638,10 @@ func (e *run) trace() error {
 		e.out.Line("No traces were written.", sessions.ToneSaid)
 		return nil
 	case written == 0:
-		e.out.Line("No matching sessions have messages to export; nothing was written.", sessions.ToneSaid)
+		e.out.Line("No matching sessions have messages to export, so nothing was written.", sessions.ToneSaid)
+		return nil
+	case e.toClient():
+		e.out.Line(fmt.Sprintf("Returned traces for %s to the client.", strs.Count(written, "session")), sessions.ToneGood)
 		return nil
 	}
 	e.out.Line(fmt.Sprintf("Saved traces for %s to %s.", strs.Count(written, "session"), dir), sessions.ToneGood)
@@ -658,11 +668,9 @@ func (e *run) note(dir string, line []byte) error {
 	return err
 }
 
-// memory writes verified Markdown or QMD transcripts with manifest entries, and deletes the source session if DeleteAfter is set.
+// memory writes verified Markdown or QMD transcripts with manifest entries, or returns them to the client with output "-", and deletes
+// the source session if DeleteAfter is set once its file checks out.
 func (e *run) memory() error {
-	if e.r.Output == "-" {
-		return errors.New("Markdown and QMD exports write to files; only JSONL can be printed to stdout.")
-	}
 	if e.r.DeleteAfter && e.r.ID == "" {
 		return errors.New("Deleting after export only supports one session at a time. Specify a session.")
 	}
@@ -690,7 +698,7 @@ func (e *run) memory() error {
 			heads = append(heads, s.GetId())
 		}
 	}
-	if e.r.ID == "" {
+	if e.r.ID == "" && !e.toClient() {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			return err
 		}
@@ -698,6 +706,8 @@ func (e *run) memory() error {
 	type written struct {
 		path, id string
 		count    int
+		// data is the file content when it went to the client and no file holds it.
+		data []byte
 	}
 	var files []written
 	messages := 0
@@ -712,7 +722,7 @@ func (e *run) memory() error {
 		segments := response.GetTranscripts()
 		if len(segments) == 0 {
 			if e.r.ID != "" {
-				return fmt.Errorf("Session %s was deleted before it could be saved; nothing was deleted.", head)
+				return fmt.Errorf("Session %s was deleted before it could be saved, so nothing was deleted.", head)
 			}
 			continue
 		}
@@ -724,6 +734,19 @@ func (e *run) memory() error {
 		}
 		last := segments[len(segments)-1].GetSession()
 		name := FileName(last, e.r.Format)
+		if e.toClient() {
+			if !inside(name) {
+				e.out.Line("Skipped session "+last.GetId()+" because its ID would place the file outside the directory.", sessions.ToneSaid)
+				continue
+			}
+			data, count := Memory(segments, e.r.Format, time.Now())
+			if err := e.out.Print(name, data); err != nil {
+				return err
+			}
+			files = append(files, written{path: name, id: last.GetId(), count: count, data: data})
+			messages += count
+			continue
+		}
 		path := filepath.Join(dir, name)
 		if e.r.ID != "" {
 			if path, err = inFolder(e.output(), name); err != nil {
@@ -735,7 +758,7 @@ func (e *run) memory() error {
 		}
 		if fsx.Exists(path) && !e.r.Force {
 			if e.r.ID != "" {
-				return fmt.Errorf("%s already exists; not overwritten.", path)
+				return fmt.Errorf("%s already exists, so it was not overwritten. Export again with force to replace it.", path)
 			}
 			e.out.Line("Skipped "+path+" (already exists).", sessions.ToneSaid)
 			continue
@@ -764,22 +787,32 @@ func (e *run) memory() error {
 			e.out.Line("Saved "+filepath.Base(path)+".", sessions.ToneSaid)
 		}
 	}
-	if e.r.ID == "" {
+	switch {
+	case e.toClient():
+		e.out.Line(fmt.Sprintf("Returned %s with %s to the client.", strs.Count(len(files), "session"), strs.Count(messages, "message")),
+			sessions.ToneGood)
+	case e.r.ID == "":
 		e.out.Line(fmt.Sprintf("Saved %s to %s.", strs.Count(len(files), "session"), dir), sessions.ToneGood)
 		return nil
+	default:
+		destination := dir
+		if len(files) == 1 {
+			destination = files[0].path
+		}
+		e.out.Line(fmt.Sprintf("Saved %s with %s to %s.", strs.Count(len(files), "session"), strs.Count(messages, "message"), destination),
+			sessions.ToneGood)
 	}
-	destination := dir
-	if len(files) == 1 {
-		destination = files[0].path
-	}
-	e.out.Line(fmt.Sprintf("Saved %s with %s to %s.", strs.Count(len(files), "session"), strs.Count(messages, "message"), destination), sessions.ToneGood)
 	if !e.r.DeleteAfter {
 		return nil
 	}
 	for _, file := range files {
-		data, err := os.ReadFile(file.path)
-		if err != nil {
-			return fmt.Errorf("Session %s was not deleted because %s is missing.", e.r.ID, file.path)
+		data := file.data
+		if data == nil {
+			read, err := os.ReadFile(file.path)
+			if err != nil {
+				return fmt.Errorf("Session %s was not deleted because %s is missing.", e.r.ID, file.path)
+			}
+			data = read
 		}
 		if err := Verify(data, file.id, file.count); err != nil {
 			return fmt.Errorf("Session %s was not deleted because verification failed: %s", e.r.ID, strs.Sentence(err.Error()))

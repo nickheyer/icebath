@@ -56,8 +56,8 @@ type Descriptor struct {
 	Drafts, Edits, Threads bool
 	// Markdown dialect the chat app renders ("plain", "markdown_v2", "discord", ...).
 	Dialect string
-	// Display emoji and system prompt hint for the chat app.
-	Emoji, Hint string
+	// Formatting hint for the chat app, which the agent's instructions carry.
+	Hint string
 	// PIISafe asks for personal details to be redacted from session descriptions.
 	PIISafe bool
 	// Context reports that the connector attaches surrounding channel messages to addressed group events.
@@ -103,8 +103,7 @@ func UTF16Len(text string) int {
 
 // Placeholder returns the descriptor assumed for platform before the connector answers the handshake.
 func Placeholder(platform string) Descriptor {
-	return Descriptor{Contract: Contract, Platform: platform, Label: "Relay", Limit: DefaultLimit, Edits: true, Dialect: "plain", Unit: Chars,
-		Emoji: "🔌"}
+	return Descriptor{Contract: Contract, Platform: platform, Label: "Relay", Limit: DefaultLimit, Edits: true, Dialect: "plain", Unit: Chars}
 }
 
 // readDescriptor decodes a handshake descriptor. Unknown fields are ignored and missing ones take their defaults; a non-positive or
@@ -112,7 +111,7 @@ func Placeholder(platform string) Descriptor {
 func readDescriptor(o object) Descriptor {
 	d := Descriptor{Contract: Contract, Platform: o.text("platform"), Label: o.text("label"), Drafts: o.flag("supports_draft_streaming"),
 		Edits: o.flag("supports_edit"), Threads: o.flag("supports_threads"), Dialect: o.text("markdown_dialect"), Unit: o.text("len_unit"),
-		Emoji: "🔌", Hint: o.text("platform_hint"), PIISafe: o.flag("pii_safe"), Context: o.flag("supports_context"),
+		Hint: o.text("platform_hint"), PIISafe: o.flag("pii_safe"), Context: o.flag("supports_context"),
 		InChannel: o.flag("supports_inchannel_continuable"), Blocks: o.flag("supports_block_formatting"), Ops: o.strings("supported_ops")}
 	if version, ok := o.number("contract_version"); ok {
 		d.Contract = int(version)
@@ -123,9 +122,6 @@ func readDescriptor(o object) Descriptor {
 	}
 	if d.Unit != UTF16 {
 		d.Unit = Chars
-	}
-	if emoji := o.text("emoji"); emoji != "" {
-		d.Emoji = emoji
 	}
 	if d.Label == "" {
 		d.Label = d.Platform
@@ -141,7 +137,6 @@ func (d Descriptor) MarshalJSON() ([]byte, error) {
 	}
 	return json.Marshal(struct {
 		Contract  int      `json:"contract_version"`
-		Emoji     string   `json:"emoji"`
 		Label     string   `json:"label"`
 		Unit      string   `json:"len_unit"`
 		Dialect   string   `json:"markdown_dialect"`
@@ -156,7 +151,7 @@ func (d Descriptor) MarshalJSON() ([]byte, error) {
 		Edits     bool     `json:"supports_edit"`
 		InChannel bool     `json:"supports_inchannel_continuable"`
 		Threads   bool     `json:"supports_threads"`
-	}{d.Contract, d.Emoji, d.Label, d.Unit, d.Dialect, d.Limit, d.PIISafe, d.Platform, d.Hint, ops, d.Blocks, d.Context, d.Drafts, d.Edits,
+	}{d.Contract, d.Label, d.Unit, d.Dialect, d.Limit, d.PIISafe, d.Platform, d.Hint, ops, d.Blocks, d.Context, d.Drafts, d.Edits,
 		d.InChannel, d.Threads})
 }
 

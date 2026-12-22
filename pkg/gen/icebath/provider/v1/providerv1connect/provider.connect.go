@@ -120,340 +120,398 @@ const (
 var (
 	providerServiceListSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_provider_v1_provider_proto.Services().ByName("ProviderService").Methods().ByName("List"),
-			Procedure:  ProviderServiceListProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_provider_v1_provider_proto.Services().ByName("ProviderService").Methods().ByName("List"),
+			Procedure:        ProviderServiceListProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	providerServiceSpecsSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_provider_v1_provider_proto.Services().ByName("ProviderService").Methods().ByName("Specs"),
-			Procedure:  ProviderServiceSpecsProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_provider_v1_provider_proto.Services().ByName("ProviderService").Methods().ByName("Specs"),
+			Procedure:        ProviderServiceSpecsProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	providerServiceModelsSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_provider_v1_provider_proto.Services().ByName("ProviderService").Methods().ByName("Models"),
-			Procedure:  ProviderServiceModelsProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_provider_v1_provider_proto.Services().ByName("ProviderService").Methods().ByName("Models"),
+			Procedure:        ProviderServiceModelsProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	providerServiceGuardSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_provider_v1_provider_proto.Services().ByName("ProviderService").Methods().ByName("Guard"),
-			Procedure:  ProviderServiceGuardProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_provider_v1_provider_proto.Services().ByName("ProviderService").Methods().ByName("Guard"),
+			Procedure:        ProviderServiceGuardProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	providerServiceAllowSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_provider_v1_provider_proto.Services().ByName("ProviderService").Methods().ByName("Allow"),
-			Procedure:  ProviderServiceAllowProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_provider_v1_provider_proto.Services().ByName("ProviderService").Methods().ByName("Allow"),
+			Procedure:        ProviderServiceAllowProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	providerServiceSetPrimarySpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_provider_v1_provider_proto.Services().ByName("ProviderService").Methods().ByName("SetPrimary"),
-			Procedure:  ProviderServiceSetPrimaryProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_provider_v1_provider_proto.Services().ByName("ProviderService").Methods().ByName("SetPrimary"),
+			Procedure:        ProviderServiceSetPrimaryProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	providerServiceAddSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_provider_v1_provider_proto.Services().ByName("ProviderService").Methods().ByName("Add"),
-			Procedure:  ProviderServiceAddProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_provider_v1_provider_proto.Services().ByName("ProviderService").Methods().ByName("Add"),
+			Procedure:        ProviderServiceAddProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	providerServiceRemoveSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_provider_v1_provider_proto.Services().ByName("ProviderService").Methods().ByName("Remove"),
-			Procedure:  ProviderServiceRemoveProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_provider_v1_provider_proto.Services().ByName("ProviderService").Methods().ByName("Remove"),
+			Procedure:        ProviderServiceRemoveProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	providerServiceRenameSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_provider_v1_provider_proto.Services().ByName("ProviderService").Methods().ByName("Rename"),
-			Procedure:  ProviderServiceRenameProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_provider_v1_provider_proto.Services().ByName("ProviderService").Methods().ByName("Rename"),
+			Procedure:        ProviderServiceRenameProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	providerServiceSetAddressSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_provider_v1_provider_proto.Services().ByName("ProviderService").Methods().ByName("SetAddress"),
-			Procedure:  ProviderServiceSetAddressProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_provider_v1_provider_proto.Services().ByName("ProviderService").Methods().ByName("SetAddress"),
+			Procedure:        ProviderServiceSetAddressProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	providerServiceConnectSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_provider_v1_provider_proto.Services().ByName("ProviderService").Methods().ByName("Connect"),
-			Procedure:  ProviderServiceConnectProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_provider_v1_provider_proto.Services().ByName("ProviderService").Methods().ByName("Connect"),
+			Procedure:        ProviderServiceConnectProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	providerServiceRemoveAccountSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_provider_v1_provider_proto.Services().ByName("ProviderService").Methods().ByName("RemoveAccount"),
-			Procedure:  ProviderServiceRemoveAccountProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_provider_v1_provider_proto.Services().ByName("ProviderService").Methods().ByName("RemoveAccount"),
+			Procedure:        ProviderServiceRemoveAccountProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	providerServiceUseAccountSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_provider_v1_provider_proto.Services().ByName("ProviderService").Methods().ByName("UseAccount"),
-			Procedure:  ProviderServiceUseAccountProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_provider_v1_provider_proto.Services().ByName("ProviderService").Methods().ByName("UseAccount"),
+			Procedure:        ProviderServiceUseAccountProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	providerServiceSetTurnsSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_provider_v1_provider_proto.Services().ByName("ProviderService").Methods().ByName("SetTurns"),
-			Procedure:  ProviderServiceSetTurnsProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_provider_v1_provider_proto.Services().ByName("ProviderService").Methods().ByName("SetTurns"),
+			Procedure:        ProviderServiceSetTurnsProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	providerServiceSetOutsideSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_provider_v1_provider_proto.Services().ByName("ProviderService").Methods().ByName("SetOutside"),
-			Procedure:  ProviderServiceSetOutsideProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_provider_v1_provider_proto.Services().ByName("ProviderService").Methods().ByName("SetOutside"),
+			Procedure:        ProviderServiceSetOutsideProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	providerServiceSetOfferedSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_provider_v1_provider_proto.Services().ByName("ProviderService").Methods().ByName("SetOffered"),
-			Procedure:  ProviderServiceSetOfferedProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_provider_v1_provider_proto.Services().ByName("ProviderService").Methods().ByName("SetOffered"),
+			Procedure:        ProviderServiceSetOfferedProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	providerServiceSetEnabledSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_provider_v1_provider_proto.Services().ByName("ProviderService").Methods().ByName("SetEnabled"),
-			Procedure:  ProviderServiceSetEnabledProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_provider_v1_provider_proto.Services().ByName("ProviderService").Methods().ByName("SetEnabled"),
+			Procedure:        ProviderServiceSetEnabledProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	providerServiceLimitsSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_provider_v1_provider_proto.Services().ByName("ProviderService").Methods().ByName("Limits"),
-			Procedure:  ProviderServiceLimitsProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_provider_v1_provider_proto.Services().ByName("ProviderService").Methods().ByName("Limits"),
+			Procedure:        ProviderServiceLimitsProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	providerServiceSetLimitSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_provider_v1_provider_proto.Services().ByName("ProviderService").Methods().ByName("SetLimit"),
-			Procedure:  ProviderServiceSetLimitProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_provider_v1_provider_proto.Services().ByName("ProviderService").Methods().ByName("SetLimit"),
+			Procedure:        ProviderServiceSetLimitProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	providerServiceRemoveLimitSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_provider_v1_provider_proto.Services().ByName("ProviderService").Methods().ByName("RemoveLimit"),
-			Procedure:  ProviderServiceRemoveLimitProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_provider_v1_provider_proto.Services().ByName("ProviderService").Methods().ByName("RemoveLimit"),
+			Procedure:        ProviderServiceRemoveLimitProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	providerServiceUsageSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_provider_v1_provider_proto.Services().ByName("ProviderService").Methods().ByName("Usage"),
-			Procedure:  ProviderServiceUsageProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_provider_v1_provider_proto.Services().ByName("ProviderService").Methods().ByName("Usage"),
+			Procedure:        ProviderServiceUsageProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	providerServiceRenewSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_provider_v1_provider_proto.Services().ByName("ProviderService").Methods().ByName("Renew"),
-			Procedure:  ProviderServiceRenewProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_provider_v1_provider_proto.Services().ByName("ProviderService").Methods().ByName("Renew"),
+			Procedure:        ProviderServiceRenewProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	providerServiceResetSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_provider_v1_provider_proto.Services().ByName("ProviderService").Methods().ByName("Reset"),
-			Procedure:  ProviderServiceResetProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_provider_v1_provider_proto.Services().ByName("ProviderService").Methods().ByName("Reset"),
+			Procedure:        ProviderServiceResetProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	providerServiceMoveAccountSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_provider_v1_provider_proto.Services().ByName("ProviderService").Methods().ByName("MoveAccount"),
-			Procedure:  ProviderServiceMoveAccountProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_provider_v1_provider_proto.Services().ByName("ProviderService").Methods().ByName("MoveAccount"),
+			Procedure:        ProviderServiceMoveAccountProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	providerServiceRenameAccountSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_provider_v1_provider_proto.Services().ByName("ProviderService").Methods().ByName("RenameAccount"),
-			Procedure:  ProviderServiceRenameAccountProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_provider_v1_provider_proto.Services().ByName("ProviderService").Methods().ByName("RenameAccount"),
+			Procedure:        ProviderServiceRenameAccountProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	providerServiceStatusSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_provider_v1_provider_proto.Services().ByName("ProviderService").Methods().ByName("Status"),
-			Procedure:  ProviderServiceStatusProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_provider_v1_provider_proto.Services().ByName("ProviderService").Methods().ByName("Status"),
+			Procedure:        ProviderServiceStatusProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	providerServiceKeepKeySpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_provider_v1_provider_proto.Services().ByName("ProviderService").Methods().ByName("KeepKey"),
-			Procedure:  ProviderServiceKeepKeyProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_provider_v1_provider_proto.Services().ByName("ProviderService").Methods().ByName("KeepKey"),
+			Procedure:        ProviderServiceKeepKeyProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	providerServiceSignOutSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_provider_v1_provider_proto.Services().ByName("ProviderService").Methods().ByName("SignOut"),
-			Procedure:  ProviderServiceSignOutProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_provider_v1_provider_proto.Services().ByName("ProviderService").Methods().ByName("SignOut"),
+			Procedure:        ProviderServiceSignOutProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	providerServiceRetiredSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_provider_v1_provider_proto.Services().ByName("ProviderService").Methods().ByName("Retired"),
-			Procedure:  ProviderServiceRetiredProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_provider_v1_provider_proto.Services().ByName("ProviderService").Methods().ByName("Retired"),
+			Procedure:        ProviderServiceRetiredProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	providerServiceMoveRetiredSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_provider_v1_provider_proto.Services().ByName("ProviderService").Methods().ByName("MoveRetired"),
-			Procedure:  ProviderServiceMoveRetiredProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_provider_v1_provider_proto.Services().ByName("ProviderService").Methods().ByName("MoveRetired"),
+			Procedure:        ProviderServiceMoveRetiredProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	providerServiceSetDefaultModelSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_provider_v1_provider_proto.Services().ByName("ProviderService").Methods().ByName("SetDefaultModel"),
-			Procedure:  ProviderServiceSetDefaultModelProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_provider_v1_provider_proto.Services().ByName("ProviderService").Methods().ByName("SetDefaultModel"),
+			Procedure:        ProviderServiceSetDefaultModelProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	providerServiceSetModelsSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_provider_v1_provider_proto.Services().ByName("ProviderService").Methods().ByName("SetModels"),
-			Procedure:  ProviderServiceSetModelsProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_provider_v1_provider_proto.Services().ByName("ProviderService").Methods().ByName("SetModels"),
+			Procedure:        ProviderServiceSetModelsProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	providerServiceSetOnExhaustedSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_provider_v1_provider_proto.Services().ByName("ProviderService").Methods().ByName("SetOnExhausted"),
-			Procedure:  ProviderServiceSetOnExhaustedProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_provider_v1_provider_proto.Services().ByName("ProviderService").Methods().ByName("SetOnExhausted"),
+			Procedure:        ProviderServiceSetOnExhaustedProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	providerServiceSetModelTimeoutsSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_provider_v1_provider_proto.Services().ByName("ProviderService").Methods().ByName("SetModelTimeouts"),
-			Procedure:  ProviderServiceSetModelTimeoutsProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_provider_v1_provider_proto.Services().ByName("ProviderService").Methods().ByName("SetModelTimeouts"),
+			Procedure:        ProviderServiceSetModelTimeoutsProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	providerServiceRemoveModelTimeoutsSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_provider_v1_provider_proto.Services().ByName("ProviderService").Methods().ByName("RemoveModelTimeouts"),
-			Procedure:  ProviderServiceRemoveModelTimeoutsProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_provider_v1_provider_proto.Services().ByName("ProviderService").Methods().ByName("RemoveModelTimeouts"),
+			Procedure:        ProviderServiceRemoveModelTimeoutsProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	providerServiceSignInMethodsSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_provider_v1_provider_proto.Services().ByName("ProviderService").Methods().ByName("SignInMethods"),
-			Procedure:  ProviderServiceSignInMethodsProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_provider_v1_provider_proto.Services().ByName("ProviderService").Methods().ByName("SignInMethods"),
+			Procedure:        ProviderServiceSignInMethodsProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	providerServiceStartSignInSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeServer,
-			Schema:     v1.File_icebath_provider_v1_provider_proto.Services().ByName("ProviderService").Methods().ByName("StartSignIn"),
-			Procedure:  ProviderServiceStartSignInProcedure,
+			StreamType:       connect.StreamTypeServer,
+			Schema:           v1.File_icebath_provider_v1_provider_proto.Services().ByName("ProviderService").Methods().ByName("StartSignIn"),
+			Procedure:        ProviderServiceStartSignInProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	providerServiceAnswerSignInSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_provider_v1_provider_proto.Services().ByName("ProviderService").Methods().ByName("AnswerSignIn"),
-			Procedure:  ProviderServiceAnswerSignInProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_provider_v1_provider_proto.Services().ByName("ProviderService").Methods().ByName("AnswerSignIn"),
+			Procedure:        ProviderServiceAnswerSignInProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	providerServiceCancelSignInSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_provider_v1_provider_proto.Services().ByName("ProviderService").Methods().ByName("CancelSignIn"),
-			Procedure:  ProviderServiceCancelSignInProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_provider_v1_provider_proto.Services().ByName("ProviderService").Methods().ByName("CancelSignIn"),
+			Procedure:        ProviderServiceCancelSignInProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 )
 
 // ProviderServiceClient is a client for the icebath.provider.v1.ProviderService service.
 type ProviderServiceClient interface {
-	// Lists configured providers in the profile.
+	// Lists the providers of a profile, disabled ones too, grouped and ordered as a client shows them (Provider.group, then the display
+	// name).
 	List(context.Context, *v1.ListRequest) (*v1.ListResponse, error)
-	// Lists available provider specifications.
+	// Lists the provider kinds a profile can add, grouped and ordered as a client offers them (Spec.group, then the display name).
 	Specs(context.Context, *v1.SpecsRequest) (*v1.SpecsResponse, error)
+	// Lists the models of a provider with what is known about each: limits, prices, abilities, efforts and rate limits.
 	Models(context.Context, *v1.ModelsRequest) (*v1.ModelsResponse, error)
-	// Evaluates model guard warnings for a candidate model and returns a confirmation token if needed.
+	// Evaluates the model guards for a candidate model, returns the confirmation token they need and the answers the caller may offer.
 	Guard(context.Context, *v1.GuardRequest) (*v1.GuardResponse, error)
-	// Persistently suppresses model guard prompts for a specific model.
+	// Stops the model guards from asking about a model again.
 	Allow(context.Context, *v1.AllowRequest) (*v1.AllowResponse, error)
-	// Sets the primary model for new sessions after guard validation.
+	// Sets the provider and model new sessions start on, after the model guards allow it.
 	SetPrimary(context.Context, *v1.SetPrimaryRequest) (*v1.SetPrimaryResponse, error)
+	// Adds a provider of a kind. A kind with a server address of its own reuses the provider already added at that address. A request
+	// sent again with the same request_id gets the first answer and does nothing twice.
 	Add(context.Context, *v1.AddRequest) (*v1.AddResponse, error)
-	// Deletes a provider and its accounts, clearing references in every setting, session, scheduled job and kanban task that names it.
+	// Deletes a provider and its accounts, clearing references in every setting, session, scheduled job and kanban task that names it. A
+	// request sent again with the same request_id gets the first answer and does nothing twice.
 	Remove(context.Context, *v1.RemoveRequest) (*v1.RemoveResponse, error)
 	// Renames a provider display title and updates its configuration key, and every setting, session, scheduled job and kanban task
-	// that names it.
+	// that names it. A request sent again with the same request_id gets the first answer and does nothing twice.
 	Rename(context.Context, *v1.RenameRequest) (*v1.RenameResponse, error)
-	// Updates a provider's base URL, requiring a new API key if the origin changes.
+	// Updates a provider's base URL, requiring a new API key if the origin changes. A request sent again with the same request_id gets the
+	// first answer and does nothing twice.
 	SetAddress(context.Context, *v1.SetAddressRequest) (*v1.SetAddressResponse, error)
-	// Atomically stores credentials in a new or existing account.
+	// Stores credentials in a new or existing account in one step, checking a key against the provider and undoing everything when the
+	// provider refuses it. Given a kind instead of a provider, it adds the provider first and takes it away again on refusal. A request
+	// sent again with the same request_id gets the first answer and does nothing twice.
 	Connect(context.Context, *v1.ConnectRequest) (*v1.ConnectResponse, error)
-	// Deletes an account and clears settings or session references to it.
+	// Deletes an account, the key files sign-ins kept for it, and settings or session references to it. A request sent again with the
+	// same request_id gets the first answer and does nothing twice.
 	RemoveAccount(context.Context, *v1.RemoveAccountRequest) (*v1.RemoveAccountResponse, error)
+	// Pins a provider to one account, or to a way of choosing among its accounts.
 	UseAccount(context.Context, *v1.UseAccountRequest) (*v1.UseAccountResponse, error)
 	// Enables or disables an account's participation in provider account rotation.
 	SetTurns(context.Context, *v1.SetTurnsRequest) (*v1.SetTurnsResponse, error)
-	// Enables or disables use of an externally discovered credential (e.g., environment variable or CLI login).
+	// Enables or disables use of an externally discovered credential, such as an environment variable or another program's sign-in.
 	SetOutside(context.Context, *v1.SetOutsideRequest) (*v1.SetOutsideResponse, error)
 	// Shows or hides a provider's models in the model picker.
 	SetOffered(context.Context, *v1.SetOfferedRequest) (*v1.SetOfferedResponse, error)
 	// Enables or disables a provider for requests and model discovery.
 	SetEnabled(context.Context, *v1.SetEnabledRequest) (*v1.SetEnabledResponse, error)
-	// Lists per-provider and per-model capability and limit overrides.
+	// Lists per-provider and per-model capability and limit overrides, with the title and kind of every field a limit has.
 	Limits(context.Context, *v1.LimitsRequest) (*v1.LimitsResponse, error)
+	// Saves the overrides of a provider or of one of its models.
 	SetLimit(context.Context, *v1.SetLimitRequest) (*v1.SetLimitResponse, error)
+	// Removes the overrides of a provider or of one of its models.
 	RemoveLimit(context.Context, *v1.RemoveLimitRequest) (*v1.RemoveLimitResponse, error)
 	// Queries remaining quota or usage for the active account.
 	Usage(context.Context, *v1.UsageRequest) (*v1.UsageResponse, error)
-	// Refreshes an account's OAuth session and clears rate-limit state from the prior token.
+	// Refreshes an account's OAuth session and clears rate-limit state from the prior token. A request sent again with the same
+	// request_id gets the first answer and does nothing twice.
 	Renew(context.Context, *v1.RenewRequest) (*v1.RenewResponse, error)
 	// Clears rate-limit state for a specific account or all accounts on a provider.
 	Reset(context.Context, *v1.ResetRequest) (*v1.ResetResponse, error)
 	// Updates an account's priority index in the failover order.
 	MoveAccount(context.Context, *v1.MoveAccountRequest) (*v1.MoveAccountResponse, error)
+	// Renames an account, moving its storage key with its title. A request sent again with the same request_id gets the first answer and
+	// does nothing twice.
 	RenameAccount(context.Context, *v1.RenameAccountRequest) (*v1.RenameAccountResponse, error)
 	// Returns authentication status and identity details for a provider.
 	Status(context.Context, *v1.StatusRequest) (*v1.StatusResponse, error)
-	// Imports an environment variable API key into stored account credentials.
+	// Imports an environment variable API key into stored account credentials. A request sent again with the same request_id gets the
+	// first answer and does nothing twice.
 	KeepKey(context.Context, *v1.KeepKeyRequest) (*v1.KeepKeyResponse, error)
-	// Signs out of a provider by removing accounts, ignoring external credentials, and clearing default model settings.
+	// Signs out of a provider by removing accounts, ignoring external credentials, and clearing default model settings. A request sent
+	// again with the same request_id gets the first answer and does nothing twice.
 	SignOut(context.Context, *v1.SignOutRequest) (*v1.SignOutResponse, error)
 	// Lists configured models that their provider no longer offers or marks as deprecated, with the setting that holds each and the
 	// models the provider suggests instead.
 	Retired(context.Context, *v1.RetiredRequest) (*v1.RetiredResponse, error)
-	// Changes a setting that holds a retired model to another model of the same provider, keeping a list's other entries.
+	// Changes a setting that holds a retired model to another model of the same provider, keeping a list's other entries. A request sent
+	// again with the same request_id gets the first answer and does nothing twice.
 	MoveRetired(context.Context, *v1.MoveRetiredRequest) (*v1.MoveRetiredResponse, error)
 	// Sets a provider's default model.
 	SetDefaultModel(context.Context, *v1.SetDefaultModelRequest) (*v1.SetDefaultModelResponse, error)
-	// Sets the selected model list for a provider, or clears the filter when empty.
+	// Sets the selected model list of a provider, or clears the filter when empty, or adds and removes single models on the list as it
+	// stands on the server.
 	SetModels(context.Context, *v1.SetModelsRequest) (*v1.SetModelsResponse, error)
 	// Sets how a pinned provider handles an exhausted account ("fail" or "rotate").
 	SetOnExhausted(context.Context, *v1.SetOnExhaustedRequest) (*v1.SetOnExhaustedResponse, error)
@@ -461,13 +519,20 @@ type ProviderServiceClient interface {
 	SetModelTimeouts(context.Context, *v1.SetModelTimeoutsRequest) (*v1.SetModelTimeoutsResponse, error)
 	// Removes per-model timeout overrides for a model.
 	RemoveModelTimeouts(context.Context, *v1.RemoveModelTimeoutsRequest) (*v1.RemoveModelTimeoutsResponse, error)
-	// Lists sign-in methods available for a provider spec.
+	// Lists the ways to connect a provider kind, or one configured provider, or to connect one of its accounts again, in the order a
+	// client offers them.
 	SignInMethods(context.Context, *v1.SignInMethodsRequest) (*v1.SignInMethodsResponse, error)
-	// Starts a provider sign-in flow, streaming status messages, prompts, and the final result or error.
+	// Starts a provider sign-in flow on the server, streaming its steps: what it says, links, codes, questions, and the last step with
+	// the account saved or the reason nothing was saved. The service comment gives the whole protocol. A request sent again with the same
+	// request_id gets the first answer and does nothing twice: after the first flow ended, its flow ID and then its last step.
 	StartSignIn(context.Context, *v1.StartSignInRequest) (ProviderServiceStartSignInClientStream, error)
-	// Submits a user answer or a pasted browser redirect URL for an active sign-in flow.
+	// Answers the open question of a sign-in flow, hands it the address the browser ended on as the user pasted it, or hands it the
+	// browser's return a client relayed from the user's computer. It answers NotFound once the flow ended, InvalidArgument for a pasted
+	// address that holds neither a code nor an error, and FailedPrecondition for a pasted address while the flow waits for no browser.
+	// A relayed return is always answered with a page for the browser, the one that says the sign-in stopped waiting when it did. A
+	// request sent again with the same request_id gets the first answer and does nothing twice.
 	AnswerSignIn(context.Context, *v1.AnswerSignInRequest) (*v1.AnswerSignInResponse, error)
-	// Cancels an active sign-in flow.
+	// Cancels an active sign-in flow. Its stream ends with a cancelled last step. Cancelling a flow that ended does nothing.
 	CancelSignIn(context.Context, *v1.CancelSignInRequest) (*v1.CancelSignInResponse, error)
 }
 
@@ -500,65 +565,84 @@ func (s ProviderServiceStartSignInClientStream) Close() error {
 
 // ProviderServiceHandler is an implementation of the icebath.provider.v1.ProviderService service.
 type ProviderServiceHandler interface {
-	// Lists configured providers in the profile.
+	// Lists the providers of a profile, disabled ones too, grouped and ordered as a client shows them (Provider.group, then the display
+	// name).
 	List(context.Context, *v1.ListRequest) (*v1.ListResponse, error)
-	// Lists available provider specifications.
+	// Lists the provider kinds a profile can add, grouped and ordered as a client offers them (Spec.group, then the display name).
 	Specs(context.Context, *v1.SpecsRequest) (*v1.SpecsResponse, error)
+	// Lists the models of a provider with what is known about each: limits, prices, abilities, efforts and rate limits.
 	Models(context.Context, *v1.ModelsRequest) (*v1.ModelsResponse, error)
-	// Evaluates model guard warnings for a candidate model and returns a confirmation token if needed.
+	// Evaluates the model guards for a candidate model, returns the confirmation token they need and the answers the caller may offer.
 	Guard(context.Context, *v1.GuardRequest) (*v1.GuardResponse, error)
-	// Persistently suppresses model guard prompts for a specific model.
+	// Stops the model guards from asking about a model again.
 	Allow(context.Context, *v1.AllowRequest) (*v1.AllowResponse, error)
-	// Sets the primary model for new sessions after guard validation.
+	// Sets the provider and model new sessions start on, after the model guards allow it.
 	SetPrimary(context.Context, *v1.SetPrimaryRequest) (*v1.SetPrimaryResponse, error)
+	// Adds a provider of a kind. A kind with a server address of its own reuses the provider already added at that address. A request
+	// sent again with the same request_id gets the first answer and does nothing twice.
 	Add(context.Context, *v1.AddRequest) (*v1.AddResponse, error)
-	// Deletes a provider and its accounts, clearing references in every setting, session, scheduled job and kanban task that names it.
+	// Deletes a provider and its accounts, clearing references in every setting, session, scheduled job and kanban task that names it. A
+	// request sent again with the same request_id gets the first answer and does nothing twice.
 	Remove(context.Context, *v1.RemoveRequest) (*v1.RemoveResponse, error)
 	// Renames a provider display title and updates its configuration key, and every setting, session, scheduled job and kanban task
-	// that names it.
+	// that names it. A request sent again with the same request_id gets the first answer and does nothing twice.
 	Rename(context.Context, *v1.RenameRequest) (*v1.RenameResponse, error)
-	// Updates a provider's base URL, requiring a new API key if the origin changes.
+	// Updates a provider's base URL, requiring a new API key if the origin changes. A request sent again with the same request_id gets the
+	// first answer and does nothing twice.
 	SetAddress(context.Context, *v1.SetAddressRequest) (*v1.SetAddressResponse, error)
-	// Atomically stores credentials in a new or existing account.
+	// Stores credentials in a new or existing account in one step, checking a key against the provider and undoing everything when the
+	// provider refuses it. Given a kind instead of a provider, it adds the provider first and takes it away again on refusal. A request
+	// sent again with the same request_id gets the first answer and does nothing twice.
 	Connect(context.Context, *v1.ConnectRequest) (*v1.ConnectResponse, error)
-	// Deletes an account and clears settings or session references to it.
+	// Deletes an account, the key files sign-ins kept for it, and settings or session references to it. A request sent again with the
+	// same request_id gets the first answer and does nothing twice.
 	RemoveAccount(context.Context, *v1.RemoveAccountRequest) (*v1.RemoveAccountResponse, error)
+	// Pins a provider to one account, or to a way of choosing among its accounts.
 	UseAccount(context.Context, *v1.UseAccountRequest) (*v1.UseAccountResponse, error)
 	// Enables or disables an account's participation in provider account rotation.
 	SetTurns(context.Context, *v1.SetTurnsRequest) (*v1.SetTurnsResponse, error)
-	// Enables or disables use of an externally discovered credential (e.g., environment variable or CLI login).
+	// Enables or disables use of an externally discovered credential, such as an environment variable or another program's sign-in.
 	SetOutside(context.Context, *v1.SetOutsideRequest) (*v1.SetOutsideResponse, error)
 	// Shows or hides a provider's models in the model picker.
 	SetOffered(context.Context, *v1.SetOfferedRequest) (*v1.SetOfferedResponse, error)
 	// Enables or disables a provider for requests and model discovery.
 	SetEnabled(context.Context, *v1.SetEnabledRequest) (*v1.SetEnabledResponse, error)
-	// Lists per-provider and per-model capability and limit overrides.
+	// Lists per-provider and per-model capability and limit overrides, with the title and kind of every field a limit has.
 	Limits(context.Context, *v1.LimitsRequest) (*v1.LimitsResponse, error)
+	// Saves the overrides of a provider or of one of its models.
 	SetLimit(context.Context, *v1.SetLimitRequest) (*v1.SetLimitResponse, error)
+	// Removes the overrides of a provider or of one of its models.
 	RemoveLimit(context.Context, *v1.RemoveLimitRequest) (*v1.RemoveLimitResponse, error)
 	// Queries remaining quota or usage for the active account.
 	Usage(context.Context, *v1.UsageRequest) (*v1.UsageResponse, error)
-	// Refreshes an account's OAuth session and clears rate-limit state from the prior token.
+	// Refreshes an account's OAuth session and clears rate-limit state from the prior token. A request sent again with the same
+	// request_id gets the first answer and does nothing twice.
 	Renew(context.Context, *v1.RenewRequest) (*v1.RenewResponse, error)
 	// Clears rate-limit state for a specific account or all accounts on a provider.
 	Reset(context.Context, *v1.ResetRequest) (*v1.ResetResponse, error)
 	// Updates an account's priority index in the failover order.
 	MoveAccount(context.Context, *v1.MoveAccountRequest) (*v1.MoveAccountResponse, error)
+	// Renames an account, moving its storage key with its title. A request sent again with the same request_id gets the first answer and
+	// does nothing twice.
 	RenameAccount(context.Context, *v1.RenameAccountRequest) (*v1.RenameAccountResponse, error)
 	// Returns authentication status and identity details for a provider.
 	Status(context.Context, *v1.StatusRequest) (*v1.StatusResponse, error)
-	// Imports an environment variable API key into stored account credentials.
+	// Imports an environment variable API key into stored account credentials. A request sent again with the same request_id gets the
+	// first answer and does nothing twice.
 	KeepKey(context.Context, *v1.KeepKeyRequest) (*v1.KeepKeyResponse, error)
-	// Signs out of a provider by removing accounts, ignoring external credentials, and clearing default model settings.
+	// Signs out of a provider by removing accounts, ignoring external credentials, and clearing default model settings. A request sent
+	// again with the same request_id gets the first answer and does nothing twice.
 	SignOut(context.Context, *v1.SignOutRequest) (*v1.SignOutResponse, error)
 	// Lists configured models that their provider no longer offers or marks as deprecated, with the setting that holds each and the
 	// models the provider suggests instead.
 	Retired(context.Context, *v1.RetiredRequest) (*v1.RetiredResponse, error)
-	// Changes a setting that holds a retired model to another model of the same provider, keeping a list's other entries.
+	// Changes a setting that holds a retired model to another model of the same provider, keeping a list's other entries. A request sent
+	// again with the same request_id gets the first answer and does nothing twice.
 	MoveRetired(context.Context, *v1.MoveRetiredRequest) (*v1.MoveRetiredResponse, error)
 	// Sets a provider's default model.
 	SetDefaultModel(context.Context, *v1.SetDefaultModelRequest) (*v1.SetDefaultModelResponse, error)
-	// Sets the selected model list for a provider, or clears the filter when empty.
+	// Sets the selected model list of a provider, or clears the filter when empty, or adds and removes single models on the list as it
+	// stands on the server.
 	SetModels(context.Context, *v1.SetModelsRequest) (*v1.SetModelsResponse, error)
 	// Sets how a pinned provider handles an exhausted account ("fail" or "rotate").
 	SetOnExhausted(context.Context, *v1.SetOnExhaustedRequest) (*v1.SetOnExhaustedResponse, error)
@@ -566,13 +650,20 @@ type ProviderServiceHandler interface {
 	SetModelTimeouts(context.Context, *v1.SetModelTimeoutsRequest) (*v1.SetModelTimeoutsResponse, error)
 	// Removes per-model timeout overrides for a model.
 	RemoveModelTimeouts(context.Context, *v1.RemoveModelTimeoutsRequest) (*v1.RemoveModelTimeoutsResponse, error)
-	// Lists sign-in methods available for a provider spec.
+	// Lists the ways to connect a provider kind, or one configured provider, or to connect one of its accounts again, in the order a
+	// client offers them.
 	SignInMethods(context.Context, *v1.SignInMethodsRequest) (*v1.SignInMethodsResponse, error)
-	// Starts a provider sign-in flow, streaming status messages, prompts, and the final result or error.
+	// Starts a provider sign-in flow on the server, streaming its steps: what it says, links, codes, questions, and the last step with
+	// the account saved or the reason nothing was saved. The service comment gives the whole protocol. A request sent again with the same
+	// request_id gets the first answer and does nothing twice: after the first flow ended, its flow ID and then its last step.
 	StartSignIn(context.Context, *v1.StartSignInRequest, ProviderServiceStartSignInServerStream) error
-	// Submits a user answer or a pasted browser redirect URL for an active sign-in flow.
+	// Answers the open question of a sign-in flow, hands it the address the browser ended on as the user pasted it, or hands it the
+	// browser's return a client relayed from the user's computer. It answers NotFound once the flow ended, InvalidArgument for a pasted
+	// address that holds neither a code nor an error, and FailedPrecondition for a pasted address while the flow waits for no browser.
+	// A relayed return is always answered with a page for the browser, the one that says the sign-in stopped waiting when it did. A
+	// request sent again with the same request_id gets the first answer and does nothing twice.
 	AnswerSignIn(context.Context, *v1.AnswerSignInRequest) (*v1.AnswerSignInResponse, error)
-	// Cancels an active sign-in flow.
+	// Cancels an active sign-in flow. Its stream ends with a cancelled last step. Cancelling a flow that ended does nothing.
 	CancelSignIn(context.Context, *v1.CancelSignInRequest) (*v1.CancelSignInResponse, error)
 }
 

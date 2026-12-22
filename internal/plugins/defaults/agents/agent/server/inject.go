@@ -56,7 +56,7 @@ func (a *Agent) Inject(ctx context.Context, id, text, from, display string) (str
 	if r == nil {
 		return injectAbsent, "", nil
 	}
-	// The gateway's key-less injection was admitted by its own rule for local sessions (localinject.go); any other caller must be
+	// The gateway's key-less injection was admitted by its own rule for local sessions (localinject.go). Any other caller must be
 	// allowed to write the session.
 	if _, keyless := ctx.Value(keylessKey{}).(bool); !keyless {
 		if err := a.writable(ctx, r.sessionID()); err != nil {

@@ -39,52 +39,61 @@ const (
 var (
 	monitoringServiceOverviewSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_monitoring_v1_monitoring_proto.Services().ByName("MonitoringService").Methods().ByName("Overview"),
-			Procedure:  MonitoringServiceOverviewProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_monitoring_v1_monitoring_proto.Services().ByName("MonitoringService").Methods().ByName("Overview"),
+			Procedure:        MonitoringServiceOverviewProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	monitoringServiceMeasuresSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_monitoring_v1_monitoring_proto.Services().ByName("MonitoringService").Methods().ByName("Measures"),
-			Procedure:  MonitoringServiceMeasuresProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_monitoring_v1_monitoring_proto.Services().ByName("MonitoringService").Methods().ByName("Measures"),
+			Procedure:        MonitoringServiceMeasuresProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	monitoringServiceEventsSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_monitoring_v1_monitoring_proto.Services().ByName("MonitoringService").Methods().ByName("Events"),
-			Procedure:  MonitoringServiceEventsProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_monitoring_v1_monitoring_proto.Services().ByName("MonitoringService").Methods().ByName("Events"),
+			Procedure:        MonitoringServiceEventsProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	monitoringServiceTestSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_monitoring_v1_monitoring_proto.Services().ByName("MonitoringService").Methods().ByName("Test"),
-			Procedure:  MonitoringServiceTestProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_monitoring_v1_monitoring_proto.Services().ByName("MonitoringService").Methods().ByName("Test"),
+			Procedure:        MonitoringServiceTestProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	monitoringServiceTokenSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_monitoring_v1_monitoring_proto.Services().ByName("MonitoringService").Methods().ByName("Token"),
-			Procedure:  MonitoringServiceTokenProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_monitoring_v1_monitoring_proto.Services().ByName("MonitoringService").Methods().ByName("Token"),
+			Procedure:        MonitoringServiceTokenProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 )
 
 // MonitoringServiceClient is a client for the icebath.monitoring.v1.MonitoringService service.
 type MonitoringServiceClient interface {
-	// Returns telemetry export and /metrics scrape status, signal delivery stats, queue state, configuration issues, resource attributes, and anonymous IDs.
+	// Returns telemetry export and /metrics scrape status, signal delivery stats, queue state, configuration issues, resource attributes,
+	// and anonymous IDs.
 	Overview(context.Context, *v1.OverviewRequest) (*v1.OverviewResponse, error)
 	// Returns current in-process metrics.
 	Measures(context.Context, *v1.MeasuresRequest) (*v1.MeasuresResponse, error)
 	// Returns recent telemetry events in chronological order (newest last).
 	Events(context.Context, *v1.EventsRequest) (*v1.EventsResponse, error)
-	// Sends a one-shot test export for each signal regardless of export enabled state and reports results.
+	// Sends a test export of each signal now, whether the export is on or off, and reports how each went. A request sent again with the
+	// same request_id gets the first answer and does nothing twice.
 	Test(context.Context, *v1.TestRequest) (*v1.TestResponse, error)
-	// Returns the /metrics bearer token, generating and persisting one if unset.
+	// Returns the /metrics bearer token, making and saving one when none is set. The token opens the metrics of every profile, so a
+	// connection held to one profile is refused, and making it needs the user's word as a settings change does. /monitoring token gives
+	// the same token to one of icebath's own clients on the server's computer.
 	Token(context.Context, *v1.TokenRequest) (*v1.TokenResponse, error)
 }
 
@@ -97,15 +106,19 @@ func NewMonitoringServiceClient(client *connect.Client) MonitoringServiceClient 
 // MonitoringServiceHandler is an implementation of the icebath.monitoring.v1.MonitoringService
 // service.
 type MonitoringServiceHandler interface {
-	// Returns telemetry export and /metrics scrape status, signal delivery stats, queue state, configuration issues, resource attributes, and anonymous IDs.
+	// Returns telemetry export and /metrics scrape status, signal delivery stats, queue state, configuration issues, resource attributes,
+	// and anonymous IDs.
 	Overview(context.Context, *v1.OverviewRequest) (*v1.OverviewResponse, error)
 	// Returns current in-process metrics.
 	Measures(context.Context, *v1.MeasuresRequest) (*v1.MeasuresResponse, error)
 	// Returns recent telemetry events in chronological order (newest last).
 	Events(context.Context, *v1.EventsRequest) (*v1.EventsResponse, error)
-	// Sends a one-shot test export for each signal regardless of export enabled state and reports results.
+	// Sends a test export of each signal now, whether the export is on or off, and reports how each went. A request sent again with the
+	// same request_id gets the first answer and does nothing twice.
 	Test(context.Context, *v1.TestRequest) (*v1.TestResponse, error)
-	// Returns the /metrics bearer token, generating and persisting one if unset.
+	// Returns the /metrics bearer token, making and saving one when none is set. The token opens the metrics of every profile, so a
+	// connection held to one profile is refused, and making it needs the user's word as a settings change does. /monitoring token gives
+	// the same token to one of icebath's own clients on the server's computer.
 	Token(context.Context, *v1.TokenRequest) (*v1.TokenResponse, error)
 }
 

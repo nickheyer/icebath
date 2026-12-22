@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"os"
 	"os/user"
+	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
@@ -94,7 +95,27 @@ func (o own) program(b build) []Row {
 	if account, err := user.Current(); err == nil {
 		process += " as " + account.Username
 	}
-	return append(rows, Row{Label: "This process", Value: process})
+	return append(rows, Row{Label: "This process", Value: process}, processName())
+}
+
+// processName returns the row with the name system tools such as ps, top and the task manager show for this process: the title icebath
+// gave it, or the program's own name when icebath gave it none, as a program that runs an icebath server inside its own process keeps.
+func processName() Row {
+	name, taken := proc.Titled()
+	program := "icebath"
+	if path, err := os.Executable(); err == nil {
+		program = filepath.Base(path)
+	}
+	switch {
+	case taken && runtime.GOOS == "darwin":
+		return Row{Label: "Process name", Value: name, Notes: []string{"macOS shows the executable name in ps and top. This title appears " +
+			"in samples and crash reports."}}
+	case taken:
+		return Row{Label: "Process name", Value: name}
+	case name == "":
+		return Row{Label: "Process name", Value: program}
+	}
+	return Row{Label: "Process name", Value: program, Notes: []string{"This system shows the executable name instead of " + name + "."}}
 }
 
 // features returns a row listing active build tags.

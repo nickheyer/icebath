@@ -85,7 +85,7 @@ func (a *Agent) unfinished(ctx context.Context, store sessions.Store, r *run, se
 		}
 		u.tries, u.streak = 0, 0
 		if a.fallbackLeft(r, settings) {
-			a.tell(r, "⚠ The model kept returning only reasoning; switching to a fallback model.")
+			a.warn(r, "The model kept returning only reasoning, so a fallback model takes over.")
 			failed := &provider.APIError{Provider: route.Provider, Model: route.Model, Kind: provider.ErrEmptyResponse,
 				Reason: provider.ReasonIncomplete, Own: true, Message: "The model kept returning only reasoning."}
 			if a.failover(ctx, r, settings, route, failed, "model stalled returning only reasoning") {
@@ -130,15 +130,15 @@ func (a *Agent) unfinished(ctx context.Context, store sessions.Store, r *run, se
 			Msgf("Incomplete response, requesting continuation (%d/%d, %d reasoning-only)", n, unfinishedRetries,
 				u.streak)
 		if alone {
-			a.tell(r, fmt.Sprintf("The model returned only reasoning; asking it to continue (%d of %d).", u.streak, unfinishedStalls))
+			a.tell(r, fmt.Sprintf("The model returned only reasoning, so it is asked to continue (%d of %d).", u.streak, unfinishedStalls))
 		} else {
-			a.tell(r, fmt.Sprintf("The model left its reply incomplete; asking it to continue (%d of %d).", n, unfinishedRetries-1))
+			a.tell(r, fmt.Sprintf("The model left its reply incomplete, so it is asked to continue (%d of %d).", n, unfinishedRetries-1))
 		}
 		return unfinishedAgain, nil
 	}
 	log.Warn().Str("session", r.sessionID()).Str("model", route.Model).Str("provider", route.Provider).
 		Msgf("Response remained incomplete after %d continuation attempts, keeping the partial response", n-1)
-	a.tell(r, fmt.Sprintf("The reply stayed incomplete after %s; keeping the partial output.", strs.Count(n-1, "continuation attempt")))
+	a.tell(r, fmt.Sprintf("The reply stayed incomplete after %s, so the partial output is kept.", strs.Count(n-1, "continuation attempt")))
 	if _, err := a.keepUnfinished(ctx, store, r, settings, th, route, reply, last, true); err != nil {
 		return unfinishedKept, err
 	}

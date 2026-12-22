@@ -162,7 +162,7 @@ func (s services) check(_ context.Context, cfg *config.Config) ([]doctor.Finding
 	taken := func(noun, name, title string, e *extensions.Extension, other string) {
 		out = append(out, doctor.Finding{Status: doctor.Warn, Text: "Extension " + e.Title() + " " + noun + " " + title +
 			" was skipped because " + other + " already uses name " + name, Key: e.Name + "/" + noun + "/" + name,
-			Fix: "Disable the conflicting extension in /extensions, or ask the " + e.Title() + " author to rename the " + noun + "."})
+			Fix: "Disable the conflicting extension with /extensions off <name>, or ask the " + e.Title() + " author to rename the " + noun + "."})
 	}
 	unpicked := func(noun, name, title string, e *extensions.Extension) {
 		out = append(out, doctor.Finding{Status: doctor.Warn, Text: "Settings for " + noun + " " + title + " from extension " + e.Title() +

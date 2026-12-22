@@ -3,29 +3,67 @@ syntax = "proto3";
 package icebath.memory.v1;
 
 import "google/protobuf/timestamp.proto";
+import "icebath/options/v1/options.proto";
 
 // Persistent agent memory service managing note files, external memory backends, pending write approvals, and the learning journey.
 service MemoryService {
   // Returns note file contents, pending writes, and external memory service status.
-  rpc State(StateRequest) returns (StateResponse);
-  // Appends an entry to a note file.
-  rpc Add(AddRequest) returns (ChangeResponse);
-  // Replaces an existing note entry with new text, or deletes it if empty.
-  rpc Edit(EditRequest) returns (ChangeResponse);
-  rpc Remove(RemoveRequest) returns (ChangeResponse);
-  // Approves or rejects a pending memory write.
-  rpc Approve(PendingRequest) returns (ChangeResponse);
-  rpc Reject(PendingRequest) returns (ChangeResponse);
-  // Returns learned skills and note entries with their relationships, ordered newest first.
-  rpc Journey(JourneyRequest) returns (JourneyResponse);
-  // Retrieves, updates, or deletes the full text of a note entry or archived skill in the learning journey.
-  rpc Node(NodeRequest) returns (NodeResponse);
-  rpc EditNode(EditNodeRequest) returns (ChangeResponse);
-  rpc DeleteNode(NodeRequest) returns (ChangeResponse);
-  // Erases the agent's notes, the notes about the user, or both, or previews what that would erase.
-  rpc Reset(ResetRequest) returns (ResetResponse);
-  // Chooses the external memory service used alongside the built-in notes, installing its program and saving its settings.
-  rpc Setup(SetupRequest) returns (SetupResponse);
+  rpc State(StateRequest) returns (StateResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Appends an entry to a note file. A request sent again with the same request_id gets the first answer and does nothing twice.
+  rpc Add(AddRequest) returns (ChangeResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Replaces an existing note entry with new text, or deletes it if empty. A request sent again with the same request_id gets the first
+  // answer and does nothing twice.
+  rpc Edit(EditRequest) returns (ChangeResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Removes an entry from a note file. A request sent again with the same request_id gets the first answer and does nothing twice.
+  rpc Remove(RemoveRequest) returns (ChangeResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Applies a pending memory write. A write that cannot be applied stays pending. A request sent again with the same request_id gets the
+  // first answer and does nothing twice.
+  rpc Approve(PendingRequest) returns (ChangeResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Discards a pending memory write. A request sent again with the same request_id gets the first answer and does nothing twice.
+  rpc Reject(PendingRequest) returns (ChangeResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Returns learned skills and note entries with their relationships, ordered newest first, kept to one kind of node and to the
+  // nodes that hold some words when the request says so, with the server's vocabulary of node kinds and timeline event kinds.
+  rpc Journey(JourneyRequest) returns (JourneyResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Returns the full text of a note entry or learned skill in the learning journey, and whether it is a skill.
+  rpc Node(NodeRequest) returns (NodeResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Replaces the full text of a note entry or learned skill in the learning journey. Empty text is refused with FailedPrecondition. A
+  // request sent again with the same request_id gets the first answer and does nothing twice.
+  rpc EditNode(EditNodeRequest) returns (ChangeResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Removes a note entry from the learning journey, or archives a learned skill. A pinned skill is refused with FailedPrecondition. A
+  // request sent again with the same request_id gets the first answer and does nothing twice.
+  rpc DeleteNode(DeleteNodeRequest) returns (ChangeResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Erases the agent's notes, the notes about the user, or both, or previews what that would erase. A request sent again with the same
+  // request_id gets the first answer and does nothing twice.
+  rpc Reset(ResetRequest) returns (ResetResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Chooses the external memory service used alongside the built-in notes, installing its program and saving its settings. A request
+  // sent again with the same request_id gets the first answer and does nothing twice.
+  rpc Setup(SetupRequest) returns (SetupResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
 }
 
 message StateRequest {
@@ -116,6 +154,9 @@ message AddRequest {
   string profile = 1;
   string target = 2;
   string text = 3;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 4;
 }
 
 message EditRequest {
@@ -123,17 +164,26 @@ message EditRequest {
   string target = 2;
   string entry = 3;
   string text = 4;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 5;
 }
 
 message RemoveRequest {
   string profile = 1;
   string target = 2;
   string entry = 3;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 4;
 }
 
 message PendingRequest {
   string profile = 1;
   string id = 2;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 3;
 }
 
 message ChangeResponse {
@@ -143,6 +193,12 @@ message ChangeResponse {
 
 message JourneyRequest {
   string profile = 1;
+  // Node kind to keep, one of the kinds JourneyResponse.node_kinds lists ("skill" or "memory"), or empty for every kind. Another value
+  // is refused with InvalidArgument.
+  string kind = 2;
+  // Words every kept node holds, in any letter case, in its name, text, category or linked skills. Empty keeps every node. Links,
+  // categories and events are those of the kept nodes, and an event of a skill no longer on the journey stays when its own words match.
+  string query = 3;
 }
 
 // Single learned skill or note entry in the learning journey graph.
@@ -162,12 +218,32 @@ message Node {
   // Names of linked skills.
   repeated string related = 10;
   string path = 11;
+  // The server's name for what the node is: "Skill" for a skill, and the title of its note file for a note entry.
+  string kind_title = 12;
 }
 
 // Skill count per category in the learning journey.
 message Category {
   string name = 1;
   int64 count = 2;
+  // The server's name for the category.
+  string title = 3;
+}
+
+// Kind of timeline event, with the server's name for it.
+message Happening {
+  // Event kind, as JourneyEvent.kind gives it.
+  string kind = 1;
+  // Name of the kind, such as "Notes written".
+  string title = 2;
+}
+
+// Kind of journey node, with the server's name for the nodes of that kind.
+message NodeKind {
+  // Node kind, as Node.kind gives it and JourneyRequest.kind takes it.
+  string kind = 1;
+  // Name of the nodes of the kind, such as "Skills".
+  string title = 2;
 }
 
 // Timeline event in the learning journey.
@@ -184,11 +260,18 @@ message JourneyEvent {
 }
 
 message JourneyResponse {
+  // Nodes the request kept, newest first.
   repeated Node nodes = 1;
+  // Number of links from the kept nodes to skills.
   int64 edges = 2;
+  // Skill categories of the kept nodes, the most skills first, then by name.
   repeated Category categories = 3;
   // Journey timeline events, ordered oldest first.
   repeated JourneyEvent events = 4;
+  // Every kind of timeline event, in the order the server lists them, each with its name. A legend of the timeline follows it.
+  repeated Happening happenings = 5;
+  // Every kind of node, in the order the server lists them, each with its name. JourneyRequest.kind takes these kinds.
+  repeated NodeKind node_kinds = 6;
 }
 
 message NodeRequest {
@@ -198,7 +281,7 @@ message NodeRequest {
 
 message NodeResponse {
   string text = 1;
-  // True if text is a full SKILL.md document; false for a note entry.
+  // True if text is a full SKILL.md document, and false for a note entry.
   bool skill = 2;
 }
 
@@ -206,6 +289,20 @@ message EditNodeRequest {
   string profile = 1;
   string id = 2;
   string text = 3;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 4;
+}
+
+// The node DeleteNode removes or archives.
+message DeleteNodeRequest {
+  // Target profile. Empty means the calling window's profile, or the server's active profile when the call comes from no window.
+  string profile = 1;
+  // ID of the node, as JourneyResponse.nodes gives it.
+  string id = 2;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 3;
 }
 
 message ResetRequest {
@@ -214,6 +311,9 @@ message ResetRequest {
   string target = 2;
   // Lists what Reset would erase without erasing anything.
   bool preview = 3;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 4;
 }
 
 // Note file that Reset erased, or would erase in a preview.
@@ -250,6 +350,9 @@ message SetupRequest {
   string service = 2;
   // Values for the service's settings, keyed by setting key. Secret settings are stored as secrets.
   map<string, string> values = 3;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 4;
 }
 
 message SetupResponse {

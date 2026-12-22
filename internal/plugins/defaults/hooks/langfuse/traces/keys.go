@@ -74,7 +74,7 @@ type Target struct {
 	Verbose bool
 }
 
-// traces.Of resolves and validates Langfuse export settings for cfg.
+// Of resolves and validates Langfuse export settings for cfg.
 func Of(cfg *config.Config) Target {
 	t := Target{Enabled: cfg.GetBool(langfuseconfig.Enabled), Public: strings.TrimSpace(cfg.GetString(langfuseconfig.PublicKey)),
 		Secret: strings.TrimSpace(cfg.GetString(langfuseconfig.SecretKey)), Capture: capture(cfg), Chars: max(cfg.GetInt(langfuseconfig.MaxChars), 100),

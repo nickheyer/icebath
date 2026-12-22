@@ -23,9 +23,12 @@ import (
 // Package defines an external tool or runtime managed in the store.
 type Package struct {
 	Name string
-	// Description and owning feature shown in /programs (required for non-internal packages).
+	// Description and owning feature listed with the programs (required for non-internal packages).
 	About, Feature string
-	// OSV ecosystem (such as PyPI or crates.io) and package name; empty if not tracked by OSV.
+	// Section is the key of the settings section that configures the feature using the package, such as llamacpp, or empty when none
+	// does. A client links the program to those settings.
+	Section string
+	// OSV ecosystem (such as PyPI or crates.io) and package name, empty if not tracked by OSV.
 	Ecosystem, Project string
 	// Dependencies installed before this package globally and per target.
 	Deps       []string
@@ -46,7 +49,7 @@ type Package struct {
 	OffPath bool
 	// Executable names linked into the shared bin directory (always in images, or when LinkPrograms is enabled).
 	Linked []string
-	// File containing the baked-in binary path in an icebath container image; prevents runtime updates or removal.
+	// File containing the baked-in binary path in an icebath container image, which prevents runtime updates or removal.
 	Baked string
 	// Target-specific incompatibility reasons ("android" applies to all Termux targets).
 	Gaps map[string]string
@@ -88,7 +91,7 @@ type Package struct {
 	Verify func(entry, target string, standard func() string) string
 	// Post-failure repair hook returning updated verification error and optional remedy.
 	Repair func(ctx context.Context, h *Packages, r Reporter, entry, target, reason string) (string, string)
-	// Custom environment overrides; defaults to prepending the binary's directory to PATH.
+	// Custom environment overrides, or the binary's directory put first on PATH when nil.
 	Env func(entry, target string) Env
 }
 
@@ -120,7 +123,7 @@ func (b *Build) Entry(name string) (string, error) {
 		return "", err
 	}
 	if loc == nil {
-		return "", fmt.Errorf("%s is not installed; install it in /programs first", name)
+		return "", fmt.Errorf("%s is not installed. Install it first with /programs install %s.", name, name)
 	}
 	return loc.entry(name), nil
 }
@@ -219,6 +222,7 @@ type Pin struct {
 // Archives is a list of pinned archive artifacts for a target.
 type Archives []Artifact
 
+// Artifact is one pinned archive of a program, with its digest.
 type Artifact struct {
 	URL    string `json:"url"`
 	SHA256 string `json:"sha256"`
@@ -310,7 +314,7 @@ func sentenceAbout(text, name string) string {
 func (e *InstallError) Unwrap() error { return e.Err }
 
 // Default remedy appended to InstallError when none is specified.
-const usualRemedy = "Try again, or run Check in /programs to diagnose."
+const usualRemedy = "Try again, or diagnose it with /programs check."
 
 // Failure constructs an InstallError with usualRemedy as the fallback remedy.
 func Failure(name, cause, remedy string) *InstallError {

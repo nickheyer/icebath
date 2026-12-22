@@ -159,7 +159,7 @@ func place(source Source, cfg *config.Config, ask Ask) (Place, error) {
 	if len(found) == 0 {
 		if source.Pasted {
 			return Place{}, fmt.Errorf("No %s export found. Run /migrate prompt %s to get the export prompt, then "+
-				"paste the reply on the Migrate page or save it to Downloads.", source.Title, source.Name)
+				"paste the reply with /migrate paste %s or save it to Downloads.", source.Title, source.Name, source.Name)
 		}
 		return Place{}, fmt.Errorf("No %s configuration found.", source.Title)
 	}
@@ -291,7 +291,7 @@ func (m *Migrate) item(ctx context.Context, cfg *config.Config, source Source, a
 	if server, ok := thing.Value.(Server); ok && !ask.Keys && len(server.Secrets)+len(server.SecretHeaders) > 0 {
 		thing.Value = server.Bare()
 		thing.Note = strings.TrimSpace(thing.Note + " Includes " + strs.Count(len(server.Secrets)+len(server.SecretHeaders), "secret") +
-			" that require --keys; otherwise enter them on the server's page.")
+			" that the import brings only with --keys in /migrate plan or /migrate run. Otherwise set each with /mcp value <NAME> <value>.")
 	}
 	item := Item{Thing: thing, Settle: cmp.Or(ask.Settle, Keep)}
 	lander, ok := m.lander(thing.Kind())
@@ -340,6 +340,17 @@ func (m *Migrate) item(ctx context.Context, cfg *config.Config, source Source, a
 			item.Again == Edited && choice.Settle == Replace) {
 			item.Settle = choice.Settle
 		}
+		// Taking an item that conflicts with the profile while it keeps the profile's value would import nothing, so it takes the
+		// first resolution the item offers, as Ask.Take does.
+		if choice.Take && item.conflicts() && (choice.Settle == "" || choice.Settle == Keep) {
+			item.Settle = item.firstSettle()
+		}
+	}
+	// A secret comes only with keys included, whatever chose the item.
+	if item.Take && thing.Secret && !ask.Keys {
+		item.Take = false
+		item.Thing.Note = strings.TrimSpace(item.Thing.Note + " It holds a secret, so the import brings it only with --keys in /migrate " +
+			"plan or /migrate run, or once a take of it in the plan turns keys on.")
 	}
 	return item
 }

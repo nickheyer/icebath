@@ -2,7 +2,9 @@ package doctor
 
 import (
 	"context"
+	"errors"
 	"net/http"
+	"slices"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/doctor"
@@ -85,18 +87,22 @@ func (c checks) export(_ context.Context, cfg *config.Config) ([]doctor.Finding,
 	if standing.Spooled > 0 {
 		out = append(out, doctor.Finding{Status: doctor.Note, Text: strs.Count(standing.Spooled, "batch") + " spooled on disk waiting for export",
 			Fix: "Spooled batches export once Langfuse is reachable, or expire after 7 days.", Key: "spooled", Repair: func(ctx context.Context) (string, error) {
-				sent, err := c.traces.Send(ctx, cfg.Profile())
-				if err != nil {
-					return "", err
+				said, failed := c.traces.Flushed(ctx, cfg.Profile())
+				if failed {
+					return "", errors.New(said)
 				}
-				return "Exported " + strs.Count(sent, "observation") + " to Langfuse.", nil
+				return said, nil
 			}})
 	}
-	if standing.On && !standing.Running && c.host != nil {
-		out = append(out, doctor.Finding{Status: doctor.Warn, Text: "Langfuse export service is stopped",
-			Fix: "Start it with /services up langfuse.", Key: "down", Repair: func(context.Context) (string, error) {
+	if slices.Contains(standing.Warnings, traces.Stopped) {
+		down := doctor.Finding{Status: doctor.Warn, Text: "Langfuse export service is stopped", Detail: traces.Stopped, Fix: traces.Starting,
+			Key: "down"}
+		if c.host != nil {
+			down.Repair = func(context.Context) (string, error) {
 				return c.host.Control(traces.Name, runner.VerbUp, 0)
-			}})
+			}
+		}
+		out = append(out, down)
 	}
 	if len(out) == 0 && standing.On {
 		text := "Langfuse trace export is healthy"

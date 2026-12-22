@@ -40,37 +40,42 @@ const (
 var (
 	connectorServiceStatusSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_connector_v1_connector_proto.Services().ByName("ConnectorService").Methods().ByName("Status"),
-			Procedure:  ConnectorServiceStatusProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_connector_v1_connector_proto.Services().ByName("ConnectorService").Methods().ByName("Status"),
+			Procedure:        ConnectorServiceStatusProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	connectorServiceRequestLinkSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_connector_v1_connector_proto.Services().ByName("ConnectorService").Methods().ByName("RequestLink"),
-			Procedure:  ConnectorServiceRequestLinkProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_connector_v1_connector_proto.Services().ByName("ConnectorService").Methods().ByName("RequestLink"),
+			Procedure:        ConnectorServiceRequestLinkProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	connectorServiceLinkStateSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_connector_v1_connector_proto.Services().ByName("ConnectorService").Methods().ByName("LinkState"),
-			Procedure:  ConnectorServiceLinkStateProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_connector_v1_connector_proto.Services().ByName("ConnectorService").Methods().ByName("LinkState"),
+			Procedure:        ConnectorServiceLinkStateProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	connectorServiceUnlinkSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_connector_v1_connector_proto.Services().ByName("ConnectorService").Methods().ByName("Unlink"),
-			Procedure:  ConnectorServiceUnlinkProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_connector_v1_connector_proto.Services().ByName("ConnectorService").Methods().ByName("Unlink"),
+			Procedure:        ConnectorServiceUnlinkProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	connectorServiceCommandSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_connector_v1_connector_proto.Services().ByName("ConnectorService").Methods().ByName("Command"),
-			Procedure:  ConnectorServiceCommandProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_connector_v1_connector_proto.Services().ByName("ConnectorService").Methods().ByName("Command"),
+			Procedure:        ConnectorServiceCommandProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 )
@@ -81,12 +86,15 @@ type ConnectorServiceClient interface {
 	// the negotiated capabilities, the shared bot address, and the chat accounts linked to this agent.
 	Status(context.Context, *v1.StatusRequest) (*v1.StatusResponse, error)
 	// Mints a one-time code that links the chat account which sends it to the shared bot to this agent.
+	// A request sent again with the same request_id gets the first answer and does nothing twice.
 	RequestLink(context.Context, *v1.RequestLinkRequest) (*v1.RequestLinkResponse, error)
 	// Reports whether a link code is still waiting to be redeemed.
 	LinkState(context.Context, *v1.LinkStateRequest) (*v1.LinkStateResponse, error)
 	// Removes a linked chat account from this agent.
+	// A request sent again with the same request_id gets the first answer and does nothing twice.
 	Unlink(context.Context, *v1.UnlinkRequest) (*v1.UnlinkResponse, error)
 	// Executes a /connector slash command line and returns the formatted output.
+	// A request sent again with the same request_id gets the first answer and does nothing twice.
 	Command(context.Context, *v1.CommandRequest) (*v1.CommandResponse, error)
 }
 
@@ -104,12 +112,15 @@ type ConnectorServiceHandler interface {
 	// the negotiated capabilities, the shared bot address, and the chat accounts linked to this agent.
 	Status(context.Context, *v1.StatusRequest) (*v1.StatusResponse, error)
 	// Mints a one-time code that links the chat account which sends it to the shared bot to this agent.
+	// A request sent again with the same request_id gets the first answer and does nothing twice.
 	RequestLink(context.Context, *v1.RequestLinkRequest) (*v1.RequestLinkResponse, error)
 	// Reports whether a link code is still waiting to be redeemed.
 	LinkState(context.Context, *v1.LinkStateRequest) (*v1.LinkStateResponse, error)
 	// Removes a linked chat account from this agent.
+	// A request sent again with the same request_id gets the first answer and does nothing twice.
 	Unlink(context.Context, *v1.UnlinkRequest) (*v1.UnlinkResponse, error)
 	// Executes a /connector slash command line and returns the formatted output.
+	// A request sent again with the same request_id gets the first answer and does nothing twice.
 	Command(context.Context, *v1.CommandRequest) (*v1.CommandResponse, error)
 }
 

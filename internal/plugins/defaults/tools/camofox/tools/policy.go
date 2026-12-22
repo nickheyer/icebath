@@ -8,7 +8,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"strconv"
 	"strings"
@@ -361,8 +360,8 @@ func (s *scope) evalPolicy(expression string) string {
 		return ""
 	}
 	return "Blocked: browser_console(expression=...) tried to use sensitive browser JavaScript primitive (" + reason + ") while " +
-		"Restrict is on in /browser. Use browser_snapshot/browser_get_images/browser_console without expression for normal inspection, or " +
-		"ask the user to turn off Restrict under Advanced in /browser to allow programmatic evaluation."
+		browserconfig.RestrictEvaluate + " is on. Use browser_snapshot/browser_get_images/browser_console without expression for normal " +
+		"inspection, or ask the user to turn off " + browserconfig.RestrictEvaluate + " to allow programmatic evaluation."
 }
 
 // threshold returns the configured snapshot truncation threshold.
@@ -405,10 +404,10 @@ func (s *scope) storeSnapshot(snapshot string) string {
 	return path
 }
 
-// truncate trims snapshot to limit at a line boundary and appends a notice pointing to the saved full file.
-func (s *scope) truncate(snapshot string, limit int64) string {
+// truncate trims snapshot to limit at a line boundary, appends a notice pointing to the saved full file, and says where it was saved.
+func (s *scope) truncate(snapshot string, limit int64) (string, snapshotCut) {
 	if int64(utf8.RuneCountInString(snapshot)) <= limit {
-		return snapshot
+		return snapshot, snapshotCut{}
 	}
 	stored := s.storeSnapshot(snapshot)
 	lines := strings.Split(snapshot, "\n")
@@ -424,7 +423,8 @@ func (s *scope) truncate(snapshot string, limit int64) string {
 		kept = append(kept, line)
 		chars += n + 1
 	}
-	if remaining := len(lines) - len(kept); remaining > 0 {
+	remaining := len(lines) - len(kept)
+	if remaining > 0 {
 		if stored != "" {
 			kept = append(kept, fmt.Sprintf("\n[... %d more lines truncated. Full snapshot: read_file path=\"%s\" offset=%d limit=200]", remaining, stored,
 				len(kept)+1))
@@ -432,25 +432,23 @@ func (s *scope) truncate(snapshot string, limit int64) string {
 			kept = append(kept, fmt.Sprintf("\n[... %d more lines truncated, use browser_snapshot for full content]", remaining))
 		}
 	}
-	return strings.Join(kept, "\n")
+	return strings.Join(kept, "\n"), snapshotCut{path: stored, omitted: remaining}
 }
 
-// cutNote matches the truncation footer appended by truncate.
-var cutNote = sync.OnceValue(func() *regexp.Regexp {
-	return regexp.MustCompile(`\n?\n\[\.\.\. (\d+) more lines truncated(?:\. Full snapshot: read_file path="([^"]*)" offset=\d+ ` +
-		`limit=200|, use browser_snapshot for full content)\]$`)
-})
+// snapshotCut is where a snapshot too long to keep whole was saved, empty when it could not be, and how many of its lines the result
+// leaves out.
+type snapshotCut struct {
+	path    string
+	omitted int
+}
 
-// Cut strips a truncation footer from snapshot, returning the body, omitted line count, and saved file path.
-func Cut(snapshot string) (string, int, string) {
-	at := cutNote().FindStringSubmatchIndex(snapshot)
-	if at == nil {
-		return snapshot, 0, ""
+// into puts the cut into a result: omitted_lines, and snapshot_path when the whole snapshot was saved. A whole snapshot adds nothing.
+func (c snapshotCut) into(result map[string]any) {
+	if c.omitted == 0 {
+		return
 	}
-	left, _ := strconv.Atoi(snapshot[at[2]:at[3]])
-	stored := ""
-	if at[4] >= 0 {
-		stored = snapshot[at[4]:at[5]]
+	result["omitted_lines"] = c.omitted
+	if c.path != "" {
+		result["snapshot_path"] = c.path
 	}
-	return snapshot[:at[0]], left, stored
 }

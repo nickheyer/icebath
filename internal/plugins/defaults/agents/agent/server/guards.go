@@ -31,7 +31,8 @@ func (a *Agent) checkProvider(cfg *config.Config, _ string, value any) error {
 	return providertarget.Resolver{Providers: a.providers}.CheckProvider(cfg, value)
 }
 
-// writeProvider normalizes the provider ID and clears any unlocked model when switching providers.
+// writeProvider normalizes the provider ID and clears any unlocked model when switching providers. A model read from a variable stays
+// as written, since what the variable holds is not the user's text.
 func (a *Agent) writeProvider(cfg *config.Config, key string, value any) (bool, error) {
 	value = providertarget.Resolver{Providers: a.providers}.ProviderValue(cfg, value)
 	if err := a.checkProvider(cfg, key, value); err != nil {
@@ -42,7 +43,8 @@ func (a *Agent) writeProvider(cfg *config.Config, key string, value any) (bool, 
 	if strings.TrimSpace(was) == strings.TrimSpace(now) {
 		return true, nil
 	}
-	if cfg.Stored(agentconfig.Model) == nil || cfg.Lock(agentconfig.Model) != nil {
+	model, _ := cfg.Stored(agentconfig.Model).(string)
+	if cfg.Stored(agentconfig.Model) == nil || cfg.Lock(agentconfig.Model) != nil || config.Referencing(model) {
 		return true, cfg.Set(key, value)
 	}
 	return true, cfg.SetAll(map[string]any{key: value, agentconfig.Model: nil})

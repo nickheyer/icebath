@@ -217,7 +217,7 @@ func TestServices(t *testing.T) {
 				st.Last.Cause != "Exited unexpectedly without a stop request." {
 				t.Fatalf("after deaths: %+v", st)
 			}
-			if want := "Crashed; restarting at " + st.Next.Local().Format(time.TimeOnly) +
+			if want := "Crashed. Restarts at " + st.Next.Local().Format(time.TimeOnly) +
 				". Exited unexpectedly without a stop request."; st.Unwell() != want {
 				t.Fatalf("Unwell() = %q, want %q", st.Unwell(), want)
 			}
@@ -572,7 +572,7 @@ func TestServices(t *testing.T) {
 				}
 				if st.Name == "dying" {
 					// Third run exited at 3s, so next restart is scheduled at 7s.
-					want[st.Name] = "Crashed; restarting at " + st.Next.Local().Format(time.TimeOnly) +
+					want[st.Name] = "Crashed. Restarts at " + st.Next.Local().Format(time.TimeOnly) +
 						". Exited unexpectedly without a stop request."
 					if !st.Next.Equal(began.Add(7 * time.Second)) {
 						t.Fatalf("dying next restart = %v, want 7s after %v", st.Next, began)

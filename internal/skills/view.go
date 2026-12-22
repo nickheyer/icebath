@@ -224,8 +224,8 @@ func (s *Scope) locate(name, category string, roots []root) (location, Result) {
 	found, copies := s.lockedOnly(name, candidates(name, category, dirs), aliased(guarded, dirs))
 	if len(found) == 0 && copies > 0 {
 		return location{}, failure(fmt.Sprintf("Skill '%s' was not loaded: every match is a copy of a locked skill outside its locked "+
-			"folders, and only those folders load under a locked name. Load the locked skill itself, or ask the user to lock it again on the "+
-			"Curator screen if this copy should replace it.", name), nil)
+			"folders, and only those folders load under a locked name. Load the locked skill itself, or ask the user to lock it again with "+
+			"/curator lock %s if this copy should replace it.", name, name), nil)
 	}
 	across := false
 	if len(found) > 1 {
@@ -387,7 +387,8 @@ func (s *Scope) View(ctx context.Context, name, file string, preprocess bool) Re
 	declared := fm.Name(filepath.Base(filepath.Dir(loc.md)))
 	rel := relative(loc, dirs)
 	if !s.Peek && s.off(declared, rel) && (s.off(declared) || s.loadsAs(loc.md, rel)) {
-		return failure(fmt.Sprintf("Skill '%s' is turned off. Read its files directly on disk, or ask the user to turn it on in /skills.", declared), nil)
+		return failure(fmt.Sprintf("Skill '%s' is turned off. Read its files directly on disk, or ask the user to turn it on with /skills "+
+			"enable %s, adding --here when it is off only in their app.", declared, declared), nil)
 	}
 	if file != "" && loc.dir != "" {
 		return s.serveFile(ctx, loc.dir, file, name, "Use a relative path within the skill directory", true, false)
@@ -697,7 +698,8 @@ func (s *Scope) servePlugin(ctx context.Context, p Plugin, file string, preproce
 	}
 	fm, _ := Parse(content)
 	if !s.Peek && s.off(qualified) {
-		return failure(fmt.Sprintf("Skill '%s' is turned off. Ask the user to turn it on in /skills.", qualified), nil)
+		return failure(fmt.Sprintf("Skill '%s' is turned off. Ask the user to turn it on with /skills enable %s, adding --here when it is "+
+			"off only in their app.", qualified, qualified), nil)
 	}
 	if !platformMatches(fm["platforms"]) {
 		return failure(fmt.Sprintf("Skill '%s' is not supported on this platform.", qualified), Result{"readiness_status": Unsupported})
@@ -715,11 +717,11 @@ func (s *Scope) servePlugin(ctx context.Context, p Plugin, file string, preproce
 			siblings = append(siblings, sibling)
 		}
 	}
-	banner := "[Bundle context: This skill is part of the '" + p.Namespace + "' plugin."
+	header := "[Bundle context: This skill is part of the '" + p.Namespace + "' plugin."
 	if len(siblings) > 0 {
-		banner += "\nSibling skills: " + strings.Join(siblings, ", ") + ".\nUse qualified form to invoke siblings (e.g. " + p.Namespace + ":" + siblings[0] + ")."
+		header += "\nSibling skills: " + strings.Join(siblings, ", ") + ".\nUse qualified form to invoke siblings (e.g. " + p.Namespace + ":" + siblings[0] + ")."
 	}
-	banner += "]\n\n"
+	header += "]\n\n"
 	python, deps := "", ""
 	if !s.Peek {
 		python, deps = s.provide(ctx, fm, qualified)
@@ -735,7 +737,7 @@ func (s *Scope) servePlugin(ctx context.Context, p Plugin, file string, preproce
 	result := Result{
 		"success":          true,
 		"name":             qualified,
-		"content":          banner + rendered,
+		"content":          header + rendered,
 		"description":      text(fm["description"]),
 		"linked_files":     linked,
 		"readiness_status": Available,
@@ -1081,8 +1083,12 @@ func (s *Scope) collect(ctx context.Context, skill string, required []Variable, 
 		}
 		value, err := s.Ask(ctx, skill, v)
 		if errors.Is(err, ErrSecretUnheard) {
-			return true, "Secure secret entry is not available here because no icebath app is open for this profile. Add " +
-				strings.Join(absent, ", ") + " under the skill secrets in /skills, or open icebath to be asked, then load the skill again."
+			keys := make([]string, len(absent))
+			for i, name := range absent {
+				keys[i] = variableKey(name)
+			}
+			return true, "Secure secret entry is not available here because no icebath client is connected to this profile to ask for it. " +
+				"Set " + strs.And(keys) + ", or connect your icebath client to be asked, then load the skill again."
 		}
 		if err == nil && value != "" {
 			s.started(ctx)

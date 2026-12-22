@@ -35,23 +35,26 @@ const (
 var (
 	slashServiceListSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_slash_v1_slash_proto.Services().ByName("SlashService").Methods().ByName("List"),
-			Procedure:  SlashServiceListProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_slash_v1_slash_proto.Services().ByName("SlashService").Methods().ByName("List"),
+			Procedure:        SlashServiceListProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	slashServiceCompleteSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_slash_v1_slash_proto.Services().ByName("SlashService").Methods().ByName("Complete"),
-			Procedure:  SlashServiceCompleteProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_slash_v1_slash_proto.Services().ByName("SlashService").Methods().ByName("Complete"),
+			Procedure:        SlashServiceCompleteProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	slashServiceSuggestSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_slash_v1_slash_proto.Services().ByName("SlashService").Methods().ByName("Suggest"),
-			Procedure:  SlashServiceSuggestProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_slash_v1_slash_proto.Services().ByName("SlashService").Methods().ByName("Suggest"),
+			Procedure:        SlashServiceSuggestProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 )
@@ -62,7 +65,7 @@ type SlashServiceClient interface {
 	List(context.Context, *v1.ListRequest) (*v1.ListResponse, error)
 	// Returns ranked command, skill, and argument completions for a partially typed slash command line.
 	Complete(context.Context, *v1.CompleteRequest) (*v1.CompleteResponse, error)
-	// Returns the single best continuation of a partially typed line, for a client to show as ghost text after the cursor.
+	// Returns the single best continuation of a partially typed line.
 	Suggest(context.Context, *v1.SuggestRequest) (*v1.SuggestResponse, error)
 }
 
@@ -78,7 +81,7 @@ type SlashServiceHandler interface {
 	List(context.Context, *v1.ListRequest) (*v1.ListResponse, error)
 	// Returns ranked command, skill, and argument completions for a partially typed slash command line.
 	Complete(context.Context, *v1.CompleteRequest) (*v1.CompleteResponse, error)
-	// Returns the single best continuation of a partially typed line, for a client to show as ghost text after the cursor.
+	// Returns the single best continuation of a partially typed line.
 	Suggest(context.Context, *v1.SuggestRequest) (*v1.SuggestResponse, error)
 }
 

@@ -7,7 +7,7 @@ import (
 )
 
 // TestCommandsAreToldTheChatOfTheirSession verifies SessionVars population across group chats, direct chats,
-// local UI sessions, and delegated subagents.
+// sessions of an icebath client in a terminal, which have no chat, and delegated subagents.
 func TestCommandsAreToldTheChatOfTheirSession(t *testing.T) {
 	group := `{"platform":"telegram","chat_id":"-100","chat_name":"Crew","chat_type":"group","thread_id":"7","scope_id":"s1",` +
 		`"user_id":"42","user_name":"Ada"}`
@@ -24,7 +24,7 @@ func TestCommandsAreToldTheChatOfTheirSession(t *testing.T) {
 			UserId: "42", Origin: direct}}, map[string]string{"ICEBATH_SESSION_ID": "s", "ICEBATH_SESSION_PLATFORM": "telegram",
 			"ICEBATH_SESSION_KEY": "telegram:dm:42", "ICEBATH_SESSION_CHAT_ID": "42", "ICEBATH_SESSION_CHAT_TYPE": "dm",
 			"ICEBATH_SESSION_CHAT_NAME": "Ada", "ICEBATH_SESSION_USER_ID": "42", "ICEBATH_SESSION_USER_NAME": "Ada"}},
-		"local ui": {&Env{Platform: "tui", Peer: &sessionsv1.Peer{}},
+		"client with no chat": {&Env{Platform: "tui", Peer: &sessionsv1.Peer{}},
 			map[string]string{"ICEBATH_SESSION_ID": "s", "ICEBATH_SESSION_KEY": "s"}},
 		"subagent": {&Env{Platform: "telegram", Peer: &sessionsv1.Peer{ChatId: "-100", ChatType: "group", Origin: "not json"},
 			Delegated: &Delegated{}}, map[string]string{"ICEBATH_SESSION_ID": "s", "ICEBATH_SESSION_PLATFORM": "telegram",

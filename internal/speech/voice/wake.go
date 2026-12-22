@@ -2,20 +2,17 @@ package voice
 
 import (
 	"cmp"
-	"context"
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"math"
-	"path/filepath"
 	"runtime"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/rs/zerolog/log"
@@ -24,7 +21,8 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/speech"
 	speechconfig "github.com/nickheyer/icebath/v2/internal/speech/config"
 	"github.com/nickheyer/icebath/v2/internal/speech/portaudio"
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	surfaces "github.com/nickheyer/icebath/v2/internal/surface"
+	"github.com/nickheyer/icebath/v2/pkg/audio"
 	speechv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/speech/v1"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
@@ -47,62 +45,17 @@ var (
 	haltJoin     = 2 * time.Second
 )
 
-// ErrOwned indicates another icebath terminal already owns the wake-word microphone lock.
-var ErrOwned = errors.New("Another icebath terminal is already listening for the wake word.")
+// ErrOwned indicates another icebath server on this computer holds the wake-word microphone lock.
+var ErrOwned = errors.New("Another icebath server on this computer is already listening for the wake word.")
 
-// inputSelector parses wake_word.input_device into a device index or name (nil uses the system default).
-func inputSelector(text string) any {
-	text = strings.TrimSpace(text)
-	if text == "" || strings.EqualFold(text, "true") || strings.EqualFold(text, "false") {
-		return nil
-	}
-	if index, err := strconv.Atoi(text); err == nil {
-		return index
-	}
-	return text
-}
-
-// Device describes an audio input device resolved from a selector.
-type Device struct {
-	Selector  any
-	Error     string
-	Name      string
-	Channels  int
-	Rate      float64
-	HostIndex int
-	HostAPI   string
-}
-
-// describe inspects the audio input device matching selector.
-func describe(selector any, pa *portaudio.Audio) Device {
-	d := Device{Selector: selector}
-	var a portaudio.Audio
-	if pa != nil {
-		a = *pa
-	} else {
-		var err error
-		if a, err = audio(); err != nil {
-			d.Error = err.Error()
-			return d
-		}
-	}
-	info, err := a.Device(selector, portaudio.Input)
-	if err != nil {
-		d.Error = err.Error()
-		return d
-	}
-	d.Name, d.Channels, d.Rate, d.HostIndex = info.Name, info.MaxInputChannels, info.DefaultSampleRate, info.HostAPI
-	if host, err := a.HostAPI(info.HostAPI); err == nil {
-		d.HostAPI = host.Name
-	}
-	return d
-}
+// shuttingDown is the sentence a listener that cannot start because its predecessor still tears down reports.
+const shuttingDown = "The previous wake word listener is still shutting down. Try again in a moment."
 
 // silentHint returns troubleshooting advice for a silent microphone.
 func silentHint(d Device) string {
 	if runtime.GOOS == "darwin" {
-		return "Let your terminal or the icebath desktop app use the microphone in System Settings › Privacy & Security › Microphone, " +
-			"then turn Listen off and on."
+		return "Let the program that runs icebath use the microphone in System Settings › Privacy & Security › Microphone, then turn " +
+			"the wake word off and on with /wake off and /wake on."
 	}
 	label := strings.TrimSpace(d.Name)
 	if label == "" {
@@ -116,9 +69,11 @@ func silentHint(d Device) string {
 		label += " through " + host
 	}
 	if runtime.GOOS == "windows" {
-		return "Listening on " + label + ". Pick another Microphone, then toggle Listen off and on."
+		return "Listening on " + label + ". Pick another microphone in wake_word.input_device, then turn the wake word off and on with " +
+			"/wake off and /wake on."
 	}
-	return "Listening on " + label + ". Check that this microphone is selected and unmuted, then toggle Listen off and on."
+	return "Listening on " + label + ". Check that this microphone is selected and unmuted, then turn the wake word off and on with " +
+		"/wake off and /wake on."
 }
 
 // resample converts an input audio frame to length samples via averaging or linear interpolation.
@@ -133,7 +88,7 @@ func resample(frame []int16, length int) []int16 {
 	}
 	values := make([]float64, length)
 	if n > length {
-		raw := linspace(0, float64(n), length+1, true)
+		raw := audio.Linspace(0, float64(n), length+1, true)
 		edges := make([]int, len(raw))
 		for i, e := range raw {
 			edges[i] = int(math.Floor(e))
@@ -150,7 +105,7 @@ func resample(frame []int16, length int) []int16 {
 			values[i] = sum / float64(edges[i+1]-edges[i])
 		}
 	} else {
-		for i, x := range linspace(0, float64(n-1), length, true) {
+		for i, x := range audio.Linspace(0, float64(n-1), length, true) {
 			j := int(math.Floor(x))
 			if j >= n-1 {
 				values[i] = float64(frame[n-1])
@@ -165,14 +120,16 @@ func resample(frame []int16, length int) []int16 {
 	return out
 }
 
-// detector feeds a hotword engine from a PortAudio microphone stream, or from PCM a remote client streams in when fed is set.
+// detector feeds a hotword engine from a PortAudio microphone stream, or from PCM fed to it when fed is set.
 type detector struct {
 	engine speech.Hotword
 	input  any
 	onWake func()
 	failed func(*detector)
-	// fed queues client-captured frames in place of a microphone, nil for local capture.
+	// fed queues fed frames in place of a microphone, nil for local capture.
 	fed chan []int16
+	// source is the device reported for fed audio
+	source Device
 
 	mu      sync.Mutex
 	device  Device
@@ -196,9 +153,10 @@ type detector struct {
 // errStopped is what start returns for a detector that was closed.
 var errStopped = errors.New("The wake word listener was stopped.")
 
-// newDetector returns a stopped detector for engine, reading the microphone input names, or the frames a client feeds when external.
-func newDetector(engine speech.Hotword, input any, failed func(*detector), external bool) *detector {
-	d := &detector{engine: engine, input: input, failed: failed, frame: engine.FrameLength()}
+// newDetector returns a stopped detector for engine, reading the microphone input names, or the frames fed to it when external, which
+// come from source.
+func newDetector(engine speech.Hotword, input any, failed func(*detector), external bool, source Device) *detector {
+	d := &detector{engine: engine, input: input, failed: failed, frame: engine.FrameLength(), source: source}
 	if external {
 		d.fed = make(chan []int16, fedQueue)
 	}
@@ -235,7 +193,7 @@ func (d *detector) start() error {
 			select {
 			case <-prevDone:
 			case <-time.After(startTimeout):
-				return errors.New("Previous wake word microphone stream is still shutting down.")
+				return errors.New("The previous wake word microphone stream is still shutting down. Try again in a moment.")
 			}
 		default:
 		}
@@ -359,14 +317,14 @@ func (d *detector) end() bool {
 
 // open starts a PortAudio input stream sized to one hotword engine frame.
 func (d *detector) open(frame int) (*portaudio.Stream, int, int, error) {
-	pa, err := audio()
+	pa, err := portaudio.Open()
 	if err != nil {
-		if unloadable(err) || missingLibrary(err) {
+		if audio.Unloadable(err) || audio.MissingLibrary(err) {
 			log.Error().Msgf("wake word: audio libraries unavailable: %s", err)
 		}
 		return nil, 0, 0, err
 	}
-	device := describe(d.input, &pa)
+	device := describe(d.input, portaudio.Input, &pa)
 	d.mu.Lock()
 	d.device = device
 	d.mu.Unlock()
@@ -483,8 +441,8 @@ func (d *detector) fire() {
 	}()
 }
 
-// feed queues client-captured 16-bit little-endian PCM in engine-sized frames, padding a short tail with silence and dropping the oldest
-// frame when the queue is full so detection stays real time.
+// feed queues fed 16-bit little-endian PCM in engine-sized frames, padding a short tail with silence and dropping the oldest frame when
+// the queue is full so detection stays real time.
 func (d *detector) feed(pcm []byte) {
 	d.life.Lock()
 	defer d.life.Unlock()
@@ -515,12 +473,12 @@ func (d *detector) feed(pcm []byte) {
 	}
 }
 
-// listen feeds client-captured frames to the hotword engine until stopped. A gap without frames counts as silence for status but is never
-// reported as a dead microphone.
+// listen feeds fed frames to the hotword engine until stopped. A gap without frames counts as silence for status but is never reported
+// as a dead microphone.
 func (d *detector) listen(stop chan struct{}, ready chan error) {
 	frame := d.frame
 	d.mu.Lock()
-	d.device = Device{Selector: speechconfig.CaptureClient, Name: "client capture", HostAPI: "remote"}
+	d.device = d.source
 	d.mu.Unlock()
 	// Frames queued before this arm belong to an earlier listen and must not fire now.
 	for drained := false; !drained; {
@@ -531,9 +489,9 @@ func (d *detector) listen(stop chan struct{}, ready chan error) {
 		}
 	}
 	d.engine.Reset()
-	log.Info().Msgf("wake word: listening to client capture (frame=%d, rate=%d)", frame, speech.WakeRate)
+	log.Info().Msgf("wake word: listening to fed audio (frame=%d, rate=%d)", frame, speech.WakeRate)
 	ready <- nil
-	defer log.Info().Msg("wake word: client capture closed")
+	defer log.Info().Msg("wake word: fed audio closed")
 	alert := max(1, int(silenceAlert.Seconds()*speech.WakeRate/float64(max(1, frame))))
 	wait := time.NewTimer(clientWait)
 	defer wait.Stop()
@@ -619,7 +577,7 @@ func (d *detector) run(stop chan struct{}, ready chan error) (failed bool) {
 			}
 			if stream == nil {
 				if !stopped() {
-					log.Warn().Msg("wake word: microphone recovery exhausted, toggle wake word to retry")
+					log.Warn().Msg("wake word: microphone recovery exhausted, turn the wake word off and on to retry")
 					return true
 				}
 				return false
@@ -702,43 +660,8 @@ func makeWakeSpec(settings *speechv1.VoiceReply, e speech.Engine, cfg *config.Co
 	}
 }
 
-// listener wraps an active wake-word detector and its machine-wide file lock.
-type listener struct {
-	detector *detector
-	release  func()
-	phrase   string
-	engine   string
-	surface  string
-	spec     wakeSpec
-	// gone closes when the listener stops or fails, ending any resume retry.
-	gone chan struct{}
-	// released closes once the detector finishes teardown and releases the file lock.
-	released chan struct{}
-	stopOnce sync.Once
-	// retrying is true while a resume retries a busy microphone in the background.
-	retrying atomic.Bool
-}
-
-// stop tears down the detector and releases the file lock once, returning a channel closed when release completes.
-func (l *listener) stop() <-chan struct{} {
-	l.stopOnce.Do(func() {
-		if l.gone != nil {
-			close(l.gone)
-		}
-		l.detector.closeAnd(func() {
-			if l.release != nil {
-				l.release()
-			}
-			if l.released != nil {
-				close(l.released)
-			}
-		})
-	})
-	return l.released
-}
-
-// Here loads the profile config on this machine, or returns nil if the profile is missing.
-func Here(sp *speech.Speech, profile string) *config.Config {
+// profiled loads the config of profile on this computer, or returns nil if the profile is missing.
+func profiled(sp *speech.Speech, profile string) *config.Config {
 	cfg, err := sp.Profile(profile)
 	if err != nil {
 		return nil
@@ -774,19 +697,12 @@ type WakeCheck struct {
 	TTS bool
 	// Short clause explaining why listening is unavailable, or empty
 	Cause string
-	// Actionable fix referencing the relevant wake-word settings row
+	// Sentence that tells the fix, naming a slash command or a setting
 	Fix string
-	// Target settings row (AtListener, AtMicrophone, AtRecognition, or AtSpeaking) and first action label
-	Row, First string
+	// Setting is the key of the setting the fix changes: wake_word.provider, wake_word.input_device, wake_word.capture, stt.provider or
+	// tts.provider
+	Setting string
 }
-
-// Settings row identifiers on the wake-word page.
-const (
-	AtListener    = "listener"
-	AtMicrophone  = "microphone"
-	AtRecognition = "recognition"
-	AtSpeaking    = "speaking"
-)
 
 // Line formats WakeCheck into a single error message, or returns an empty string if ready.
 func (c WakeCheck) Line() string {
@@ -796,54 +712,14 @@ func (c WakeCheck) Line() string {
 	return strings.TrimSpace("Wake word is not ready: " + c.Cause + ". " + c.Fix)
 }
 
-// inputReady reports whether at least one audio input device is available.
-func inputReady() bool {
-	pa, err := audio()
-	if err != nil {
-		return false
-	}
-	if devices, err := pa.Devices(); err == nil {
-		for _, d := range devices {
-			if d.MaxInputChannels > 0 {
-				return true
-			}
-		}
-	}
-	d, err := pa.Device(nil, portaudio.Input)
-	return err == nil && d.MaxInputChannels > 0
+// Readiness returns the proto form of the check.
+func (c WakeCheck) Readiness() *speechv1.WakeReadiness {
+	return &speechv1.WakeReadiness{Engine: c.Engine, Title: c.Title, Installed: c.Installed, Audio: c.Audio, Input: c.Input, Key: c.Key,
+		Stt: c.STT, Tts: c.TTS, Cause: c.Cause, Fix: c.Fix, Setting: c.Setting}
 }
 
-// Standing status strings shared between engine rows and WakeCheck.
-const (
-	NeedsAccessKey = speech.NeedsAccessKey
-	NeedsModelFile = speech.NeedsModelFile
-)
-
-// Standing summarizes a wake-word engine's readiness on this machine.
-type Standing struct {
-	State, Cause, Fix, First string
-}
-
-// EngineStanding evaluates a wake-word engine's readiness locally without installing anything.
-// cfg is the local profile config (or nil when unavailable) so host access keys come from local profile secrets.
-func EngineStanding(sp *speech.Speech, cfg *config.Config, w *speechv1.Wake, e speech.Engine) Standing {
-	st := sp.EvaluateEngine(cfg, wakeSettingsMap(w), w.GetPhrase(), e)
-	return Standing{State: st.State, Cause: st.Cause, Fix: st.Fix, First: st.First}
-}
-
-// Keyed reports whether e has its required access key in local profile cfg. Engines without a key requirement are always keyed.
-func Keyed(cfg *config.Config, e speech.Engine) bool {
-	return speech.EngineKeyed(cfg, e)
-}
-
-// CheckWake checks wake-word readiness on the local microphone (engine, audio, microphone, speech to text, and text to speech)
-// without installing anything.
-func CheckWake(sp *speech.Speech, settings *speechv1.VoiceReply) WakeCheck {
-	return checkWake(sp, settings, speechconfig.CaptureLocal, false)
-}
-
-// checkWake checks wake-word readiness for the capture source. Client capture does not require a local microphone.
-// hosted marks a listener run locally for a remote app that can stream its own microphone.
+// checkWake checks wake-word readiness for the capture source. Client capture does not require a microphone here. hosted marks a
+// listener that runs here for a client that can stream its own microphone.
 func checkWake(sp *speech.Speech, settings *speechv1.VoiceReply, capture string, hosted bool) WakeCheck {
 	w := settings.GetWake()
 	check := WakeCheck{Phrase: w.GetPhrase(), Key: true}
@@ -851,10 +727,11 @@ func checkWake(sp *speech.Speech, settings *speechv1.VoiceReply, capture string,
 	check.STT = stt == nil
 	tts := settings.GetSpeaking().GetHindrance()
 	check.TTS = tts == nil || tts.GetLack() == speechv1.Lack_LACK_INSTALL
-	here := Here(sp, settings.GetProfile())
+	here := profiled(sp, settings.GetProfile())
 	e, known := Listener(sp, here, w)
 	if !known {
-		check.Cause, check.Fix, check.Row, check.First = "unknown listener "+w.GetProvider(), "Select another engine in Listener.", AtListener, "Pick another listener"
+		check.Cause, check.Fix = "unknown listener "+w.GetProvider(), "Pick another engine with /wake provider <engine>."
+		check.Setting = speechconfig.WakeProvider
 		return check
 	}
 	client := capture == speechconfig.CaptureClient
@@ -862,43 +739,44 @@ func checkWake(sp *speech.Speech, settings *speechv1.VoiceReply, capture string,
 	standing := sp.EvaluateEngine(here, wakeSettingsMap(w), w.GetPhrase(), e)
 	check.Installed = standing.Installed
 	if check.Installed && !client {
-		check.Audio = audioLoads()
-		check.Input = check.Audio && inputReady()
+		check.Audio = audio.Loads()
+		check.Input = check.Audio && audio.InputReady()
+	} else if client {
+		check.Audio, check.Input = true, true
 	}
-	check.Key = standing.State != NeedsAccessKey
+	check.Key = standing.State != speech.NeedsAccessKey
 	switch {
 	case standing.Cause != "":
-		check.Cause, check.Fix, check.Row, check.First = standing.Cause, standing.Fix, AtListener, standing.First
+		check.Cause, check.Fix, check.Setting = standing.Cause, standing.Fix, speechconfig.WakeProvider
 	case !client && !check.Audio:
-		p := captureMissing()
-		if p == nil {
-			p = &Problem{Cause: "the sound system failed to start"}
+		p := audio.CaptureMissing()
+		if env := audio.Detect(); len(env.Problems) > 0 {
+			p = &env.Problems[0]
 		}
-		check.Cause, check.Fix, check.First = p.Cause, p.Fix, "Make the sound system start"
+		if p == nil {
+			p = &audio.Problem{Cause: "the sound system failed to start"}
+		}
+		check.Cause, check.Fix, check.Setting = p.Cause, p.Fix, speechconfig.WakeCapture
 	case !client && !check.Input:
-		check.Cause, check.Fix, check.Row, check.First = "no microphone was found", "Connect a microphone and select it in Microphone.", AtMicrophone,
-			"Connect a microphone"
+		check.Cause, check.Fix, check.Setting = "no microphone was found", "Connect a microphone and pick it in wake_word.input_device.",
+			speechconfig.WakeInput
 		if hosted {
-			check.Fix = "Connect a microphone to this computer, or set Audio from to The app so the desktop app streams its own."
+			check.Fix = "Connect a microphone to this computer, or set Audio from to The client so your icebath client streams its own."
 		}
 	case !check.STT:
-		check.Cause, check.Fix, check.Row, check.First = stt.GetCause(), Fix(stt, "Speech to text"), AtRecognition, "Set up speech to text"
+		check.Cause, check.Fix, check.Setting = stt.GetCause(), Fix(stt, "/recognition"), speechconfig.STTProvider
 	case !check.TTS:
-		check.Cause, check.Fix, check.Row, check.First = tts.GetCause(), Fix(tts, "Text to speech"), AtSpeaking, "Set up text to speech"
+		check.Cause, check.Fix, check.Setting = tts.GetCause(), Fix(tts, "/speech"), speechconfig.TTSProvider
 	}
 	check.Available = check.Cause == ""
 	return check
 }
 
-// WakeCheck checks wake-word readiness against the most recently fetched settings.
-func (m *Mode) WakeCheck() WakeCheck {
-	return CheckWake(m.speech, m.Settings())
-}
-
-// surfaceAllowed reports whether the wake listener may run on this surface.
-func surfaceAllowed(w *speechv1.Wake, enabled bool, surface string) bool {
+// surfaceAllowed reports whether the wake listener may run for the surface asking, which matches the setting when both name the same
+// client kind under any of its names.
+func surfaceAllowed(w *speechv1.Wake, enabled bool, asking string) bool {
 	want := strings.ToLower(strings.TrimSpace(w.GetSurface()))
-	return enabled && (want == "" || want == speechconfig.AutoWake || want == strings.ToLower(strings.TrimSpace(surface)))
+	return enabled && (want == "" || want == speechconfig.AutoWake || surfaces.Same(want, asking))
 }
 
 // Reasons a wake-word start attempt was skipped.
@@ -908,176 +786,6 @@ const (
 	WakeElsewhere   = "disabled_for_surface"
 	WakeOwned       = "owned"
 )
-
-// WakeStart reports the outcome of a StartWake call.
-type WakeStart struct {
-	Started bool
-	Reason  string
-	Hint    string
-	Phrase  string
-	Engine  string
-}
-
-// StartWake acquires the machine-wide lock and starts wake-word listening on surface if enabled and ready.
-func (m *Mode) StartWake(ctx context.Context, surface string, enabled bool) WakeStart {
-	return m.startWake(ctx, surface, enabled, speechconfig.CaptureLocal)
-}
-
-func (m *Mode) startWake(ctx context.Context, surface string, enabled bool, capture string) WakeStart {
-	settings := m.Settings()
-	w := settings.GetWake()
-	check := checkWake(m.speech, settings, capture, false)
-	if !check.Available {
-		log.Warn().Msgf("wake.start(%s): unavailable: %s", surface, check.Line())
-		return WakeStart{Reason: WakeUnavailable, Hint: check.Line()}
-	}
-	enabled = enabled || w.GetEnabled()
-	if !surfaceAllowed(w, enabled, surface) {
-		reason := WakeElsewhere
-		if !enabled {
-			reason = WakeDisabled
-		}
-		log.Info().Msgf("wake.start(%s): %s (enabled=%t, surface=%q)", surface, reason, enabled, w.GetSurface())
-		return WakeStart{Reason: reason}
-	}
-	here := Here(m.speech, settings.GetProfile())
-	e, _ := Listener(m.speech, here, w)
-	currentSpec := makeWakeSpec(settings, e, here, surface, capture)
-	m.mu.Lock()
-	if l := m.wake; l != nil {
-		if l.spec == currentSpec {
-			m.mu.Unlock()
-			if err := l.detector.start(); err != nil {
-				return WakeStart{Reason: WakeUnavailable, Hint: err.Error()}
-			}
-			return WakeStart{Started: true, Phrase: l.phrase, Engine: l.engine}
-		}
-		m.wake = nil
-		m.mu.Unlock()
-		done := l.stop()
-		select {
-		case <-done:
-		case <-time.After(startTimeout):
-			return WakeStart{Reason: WakeUnavailable, Hint: "The previous wake word listener is still shutting down. Try again in a moment."}
-		}
-	} else {
-		m.mu.Unlock()
-	}
-	release, ok, err := fsx.TryLock(filepath.Join(m.speech.Dir(), "runtime", "wake-word.lock"))
-	if err != nil {
-		return WakeStart{Reason: WakeUnavailable, Hint: err.Error()}
-	}
-	if !ok {
-		return WakeStart{Reason: WakeOwned, Hint: ErrOwned.Error()}
-	}
-	hotword, err := e.New(context.WithoutCancel(ctx), wakeFor(m.speech, settings))
-	if err != nil {
-		release()
-		log.Warn().Msgf("wake.start(%s): failed to start listener: %s", surface, err)
-		return WakeStart{Reason: WakeUnavailable, Hint: err.Error()}
-	}
-	routed := w.GetRouting()
-	d := newDetector(hotword, inputSelector(w.GetInputDevice()), m.wakeFailed, capture == speechconfig.CaptureClient)
-	l := &listener{detector: d, release: release, phrase: w.GetPhrase(), engine: e.Title, surface: surface, spec: currentSpec,
-		gone: make(chan struct{}), released: make(chan struct{})}
-	d.onWake = func() {
-		if !m.pauseWake() {
-			return
-		}
-		phrase, profile := l.phrase, ""
-		if matcher, ok := hotword.(speech.Matcher); ok {
-			if p, owner, matched := matcher.LastMatch(); matched {
-				phrase, profile = cmp.Or(p, l.phrase), owner
-			}
-		}
-		log.Info().Msgf("wake.detected: profile=%q", profile)
-		// Read NewSession when triggered so recent changes take effect immediately
-		fresh := m.Settings().GetWake().GetNewSession()
-		if m.events.Woke != nil {
-			call(func() { m.events.Woke(phrase, profile, routed, fresh) })
-		}
-	}
-	m.mu.Lock()
-	m.wake = l
-	m.mu.Unlock()
-	if err := d.start(); err != nil {
-		m.StopWake()
-		return WakeStart{Reason: WakeUnavailable, Hint: err.Error()}
-	}
-	log.Info().Msgf("wake.start(%s): listening for %q (%s)", surface, l.phrase, l.engine)
-	return WakeStart{Started: true, Phrase: l.phrase, Engine: l.engine}
-}
-
-// wakeFailed releases the wake listener and file lock after unrecoverable microphone failure.
-func (m *Mode) wakeFailed(d *detector) {
-	m.mu.Lock()
-	l := m.wake
-	if l == nil || l.detector != d {
-		m.mu.Unlock()
-		return
-	}
-	m.wake = nil
-	m.mu.Unlock()
-	l.stop()
-}
-
-// stopWake stops wake-word listening and returns a channel closed once the detector and file lock are released.
-func (m *Mode) stopWake() (string, string, bool, <-chan struct{}) {
-	m.mu.Lock()
-	l := m.wake
-	m.wake = nil
-	m.mu.Unlock()
-	if l == nil {
-		done := make(chan struct{})
-		close(done)
-		return "", "", false, done
-	}
-	return l.phrase, l.engine, true, l.stop()
-}
-
-// StopWake stops wake-word listening and releases the file lock.
-func (m *Mode) StopWake() (string, string, bool) {
-	phrase, engine, ok, _ := m.stopWake()
-	return phrase, engine, ok
-}
-
-// pauseWake temporarily stops microphone capture while keeping the hotword engine loaded.
-func (m *Mode) pauseWake() bool {
-	m.mu.Lock()
-	l := m.wake
-	m.mu.Unlock()
-	if l == nil {
-		return false
-	}
-	l.detector.halt()
-	return true
-}
-
-// resumeWake restarts wake-word listening after a recording, retrying in the background while the microphone is busy.
-func (m *Mode) resumeWake() {
-	m.mu.Lock()
-	l := m.wake
-	m.mu.Unlock()
-	if l == nil || l.detector.running() {
-		return
-	}
-	err := l.detector.start()
-	if err == nil {
-		return
-	}
-	log.Debug().Msgf("wake resume failed (will retry): %s", err)
-	if !l.retrying.CompareAndSwap(false, true) {
-		return
-	}
-	go func() {
-		defer l.retrying.Store(false)
-		reopen(l.detector, l.gone, func() bool {
-			m.mu.Lock()
-			defer m.mu.Unlock()
-			return m.wake == l
-		})
-	}()
-}
 
 // reopen restarts a paused detector whose microphone is still being released by a voice recording, trying once a second until it opens,
 // gone closes, current reports that the listener changed hands, or the retry window passes.
@@ -1091,7 +799,7 @@ func reopen(d *detector, gone <-chan struct{}, current func() bool) {
 		case <-gone:
 			return
 		case <-deadline.C:
-			log.Warn().Msg("wake: detector could not resume because the microphone is still busy; toggle the wake word off and on to retry")
+			log.Warn().Msg("wake: detector could not resume because the microphone is still busy, turn the wake word off and on to retry")
 			return
 		case <-tick.C:
 			if !current() || d.running() {
@@ -1108,42 +816,12 @@ func reopen(d *detector, gone <-chan struct{}, current func() bool) {
 	}
 }
 
-// ResumeWake resumes wake-word listening after a false wake trigger.
-func (m *Mode) ResumeWake() { m.resumeWake() }
-
-// WakeState summarizes the current wake-word listener status.
-type WakeState struct {
-	Listening bool
-	Silent    bool
-	Phrase    string
-	Engine    string
-	Enabled   bool
-	Check     WakeCheck
-	Device    Device
-	Hint      string
-}
-
-func (m *Mode) WakeStatus() WakeState {
-	w := m.Settings().GetWake()
-	check := m.WakeCheck()
-	state := WakeState{Phrase: check.Phrase, Engine: check.Title, Enabled: w.GetEnabled(), Check: check, Hint: check.Line()}
-	m.mu.Lock()
-	l := m.wake
-	m.mu.Unlock()
-	if l != nil {
-		state.Listening = l.detector.running()
-		l.detector.mu.Lock()
-		state.Silent, state.Device = state.Listening && l.detector.silent, l.detector.device
-		l.detector.mu.Unlock()
-		state.Phrase, state.Engine = l.phrase, l.engine
-	} else {
-		state.Device = describe(inputSelector(w.GetInputDevice()), nil)
-	}
-	if state.Device.Error != "" && state.Hint == "" {
-		state.Hint = "Wake word microphone not found. Pick another Microphone: " + strings.TrimSuffix(state.Device.Error, ".") + "."
-	}
-	if state.Silent && state.Hint == "" {
-		state.Hint = silentHint(state.Device)
-	}
-	return state
+// call runs fn and logs a panic in it instead of passing it on.
+func call(fn func()) {
+	defer func() {
+		if r := recover(); r != nil {
+			log.Warn().Msgf("voice callback failed: %v", r)
+		}
+	}()
+	fn()
 }

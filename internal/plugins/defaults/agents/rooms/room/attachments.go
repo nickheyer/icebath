@@ -23,13 +23,17 @@ import (
 
 // Room attachment quota limits and expiration TTL.
 const (
-	maxRoomFileBytes  = 512 << 20 // total committed attachment bytes per room
-	maxRoomFiles      = 50_000
-	maxStoreFileBytes = 2 << 30 // total attachment bytes across all local rooms
+	// MaxRoomFileBytes and MaxRoomFiles cap the committed attachments of one room.
+	MaxRoomFileBytes = 512 << 20
+	MaxRoomFiles     = 50_000
+	// maxStoreFileBytes and maxStoreFiles cap the attachments of every local room together.
+	maxStoreFileBytes = 2 << 30
 	maxStoreFiles     = 200_000
-	maxUploadBytes    = 100 << 20 // uncommitted upload bytes per room
-	maxUploads        = 64
-	UploadTTL         = time.Hour // retention duration for uncommitted attachments
+	// MaxUploadBytes and MaxUploads cap the uploads of one room that no message carries yet.
+	MaxUploadBytes = 100 << 20
+	MaxUploads     = 64
+	// UploadTTL is how long an upload that no message carries stays before it is swept.
+	UploadTTL = time.Hour
 )
 
 // sweepBatch caps the rows deleted per expiration pass.
@@ -145,24 +149,26 @@ func carried(event Event) []File {
 	return nil
 }
 
-// bareName sanitizes an attachment filename to a safe basename within maxFileName runes.
+// bareName reduces an attachment filename to its last path element within MaxFileName runes, with invalid UTF-8, control
+// characters and invisible format characters (such as bidirectional overrides) replaced by "_", so a stored name never reaches
+// another folder and always shows the characters it has.
 func bareName(given string) string {
 	name := strings.ToValidUTF8(given, "_")
 	if at := strings.LastIndexAny(name, `/\`); at >= 0 {
 		name = name[at+1:]
 	}
 	name = strings.TrimSpace(strings.Map(func(r rune) rune {
-		if unicode.IsControl(r) {
+		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
 			return '_'
 		}
 		return r
 	}, name))
-	if utf8.RuneCountInString(name) > maxFileName {
+	if utf8.RuneCountInString(name) > MaxFileName {
 		ending := filepath.Ext(name)
 		if utf8.RuneCountInString(ending) > 16 {
 			ending = ""
 		}
-		name = strings.TrimSpace(strs.Head(name, maxFileName-utf8.RuneCountInString(ending))) + ending
+		name = strings.TrimSpace(strs.Head(name, MaxFileName-utf8.RuneCountInString(ending))) + ending
 	}
 	if name == "" || name == "." || name == ".." {
 		return "file"
@@ -287,20 +293,21 @@ func (s *Store) Put(ctx context.Context, upload Upload) (File, error) {
 		switch {
 		case err != nil:
 			return err
-		case used+size > maxRoomFileBytes:
+		case used+size > MaxRoomFileBytes:
 			return refuse(causeQuota, "Room attachment storage is limited to %s (%s does not fit). Start a new room to share more files.",
-				strs.Size(maxRoomFileBytes), name)
-		case files+1 > maxRoomFiles:
-			return refuse(causeQuota, "Room attachment count is limited to %s. Start a new room to share more files.", strs.Count(maxRoomFiles, "file"))
+				strs.Size(MaxRoomFileBytes), name)
+		case files+1 > MaxRoomFiles:
+			return refuse(causeQuota, "Room attachment count is limited to %s. Start a new room to share more files.", strs.Count(MaxRoomFiles, "file"))
 		}
 		waiting, pending, err := t.tally(ctx, `SELECT COALESCE(SUM(size), 0), COUNT(*) FROM attachments WHERE room_id = ? AND state != `+
 			`'disbanded' AND expires_at IS NOT NULL AND expires_at > ?`, room, now)
 		switch {
 		case err != nil:
 			return err
-		case waiting+size > maxUploadBytes || pending+1 > maxUploads:
-			return refuse(causeQuota, "Pending uploads in a room are limited to %s and %s. Send them first or wait an "+
-				"hour for them to expire.", strs.Size(maxUploadBytes), strs.Count(maxUploads, "file"))
+		case waiting+size > MaxUploadBytes || pending+1 > MaxUploads:
+			return refuse(causeQuota, "Pending uploads in a room are limited to %s and %s. Send them first, withdraw some with "+
+				"/rooms withdraw %s <upload>, or wait an hour for them to expire.", strs.Size(MaxUploadBytes), strs.Count(MaxUploads, "file"),
+				room)
 		}
 		blob, err := blobOf(ctx, t, digest)
 		if err != nil {
@@ -488,11 +495,11 @@ func (s *Store) Commit(ctx context.Context, commit Commit) ([]File, error) {
 			switch {
 			case err != nil:
 				return err
-			case kept+adding > maxRoomFileBytes:
+			case kept+adding > MaxRoomFileBytes:
 				return refuse(causeQuota, "Room attachment storage is limited to %s (these files do not fit). Start a new room to "+
-					"share more files.", strs.Size(maxRoomFileBytes))
-			case count+more > maxRoomFiles:
-				return refuse(causeQuota, "Room attachment count is limited to %s. Start a new room to share more files.", strs.Count(maxRoomFiles, "file"))
+					"share more files.", strs.Size(MaxRoomFileBytes))
+			case count+more > MaxRoomFiles:
+				return refuse(causeQuota, "Room attachment count is limited to %s. Start a new room to share more files.", strs.Count(MaxRoomFiles, "file"))
 			}
 		}
 		for _, row := range rows {

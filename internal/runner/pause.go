@@ -117,6 +117,8 @@ func (r *Runner) Halt(profile, why string) int {
 			stopped++
 		}
 	}
+	// Deliveries show the pause as the reason they wait, so followers read the runs again.
+	r.moves.tell()
 	return stopped
 }
 
@@ -128,6 +130,7 @@ func (r *Runner) Unheld() {
 	// Notify watchers that paused profiles can resume scheduling.
 	r.shift()
 	r.mu.Unlock()
+	r.moves.tell()
 	r.nudge()
 }
 

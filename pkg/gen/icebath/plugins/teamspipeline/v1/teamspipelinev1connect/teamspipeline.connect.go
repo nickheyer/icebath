@@ -33,6 +33,8 @@ const (
 	TeamsPipelineServiceJobProcedure = "/icebath.plugins.teamspipeline.v1.TeamsPipelineService/Job"
 	// TeamsPipelineServiceRunProcedure is the procedure name of the TeamsPipelineService's Run RPC.
 	TeamsPipelineServiceRunProcedure = "/icebath.plugins.teamspipeline.v1.TeamsPipelineService/Run"
+	// TeamsPipelineServiceWatchProcedure is the procedure name of the TeamsPipelineService's Watch RPC.
+	TeamsPipelineServiceWatchProcedure = "/icebath.plugins.teamspipeline.v1.TeamsPipelineService/Watch"
 	// TeamsPipelineServiceSwitchProcedure is the procedure name of the TeamsPipelineService's Switch
 	// RPC.
 	TeamsPipelineServiceSwitchProcedure = "/icebath.plugins.teamspipeline.v1.TeamsPipelineService/Switch"
@@ -47,51 +49,66 @@ const (
 var (
 	teamsPipelineServiceStatusSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_teamspipeline_v1_teamspipeline_proto.Services().ByName("TeamsPipelineService").Methods().ByName("Status"),
-			Procedure:  TeamsPipelineServiceStatusProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_teamspipeline_v1_teamspipeline_proto.Services().ByName("TeamsPipelineService").Methods().ByName("Status"),
+			Procedure:        TeamsPipelineServiceStatusProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	teamsPipelineServiceJobsSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_teamspipeline_v1_teamspipeline_proto.Services().ByName("TeamsPipelineService").Methods().ByName("Jobs"),
-			Procedure:  TeamsPipelineServiceJobsProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_teamspipeline_v1_teamspipeline_proto.Services().ByName("TeamsPipelineService").Methods().ByName("Jobs"),
+			Procedure:        TeamsPipelineServiceJobsProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	teamsPipelineServiceJobSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_teamspipeline_v1_teamspipeline_proto.Services().ByName("TeamsPipelineService").Methods().ByName("Job"),
-			Procedure:  TeamsPipelineServiceJobProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_teamspipeline_v1_teamspipeline_proto.Services().ByName("TeamsPipelineService").Methods().ByName("Job"),
+			Procedure:        TeamsPipelineServiceJobProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	teamsPipelineServiceRunSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_teamspipeline_v1_teamspipeline_proto.Services().ByName("TeamsPipelineService").Methods().ByName("Run"),
-			Procedure:  TeamsPipelineServiceRunProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_teamspipeline_v1_teamspipeline_proto.Services().ByName("TeamsPipelineService").Methods().ByName("Run"),
+			Procedure:        TeamsPipelineServiceRunProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
+		}
+	})
+	teamsPipelineServiceWatchSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeServer,
+			Schema:           v1.File_icebath_plugins_teamspipeline_v1_teamspipeline_proto.Services().ByName("TeamsPipelineService").Methods().ByName("Watch"),
+			Procedure:        TeamsPipelineServiceWatchProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	teamsPipelineServiceSwitchSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_teamspipeline_v1_teamspipeline_proto.Services().ByName("TeamsPipelineService").Methods().ByName("Switch"),
-			Procedure:  TeamsPipelineServiceSwitchProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_teamspipeline_v1_teamspipeline_proto.Services().ByName("TeamsPipelineService").Methods().ByName("Switch"),
+			Procedure:        TeamsPipelineServiceSwitchProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	teamsPipelineServiceMaintainSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_teamspipeline_v1_teamspipeline_proto.Services().ByName("TeamsPipelineService").Methods().ByName("Maintain"),
-			Procedure:  TeamsPipelineServiceMaintainProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_teamspipeline_v1_teamspipeline_proto.Services().ByName("TeamsPipelineService").Methods().ByName("Maintain"),
+			Procedure:        TeamsPipelineServiceMaintainProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	teamsPipelineServiceCommandSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_teamspipeline_v1_teamspipeline_proto.Services().ByName("TeamsPipelineService").Methods().ByName("Command"),
-			Procedure:  TeamsPipelineServiceCommandProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_teamspipeline_v1_teamspipeline_proto.Services().ByName("TeamsPipelineService").Methods().ByName("Command"),
+			Procedure:        TeamsPipelineServiceCommandProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 )
@@ -103,15 +120,25 @@ type TeamsPipelineServiceClient interface {
 	Status(context.Context, *v1.ProfileRequest) (*v1.StatusResponse, error)
 	// Lists meeting pipeline jobs, ordered by most recently updated.
 	Jobs(context.Context, *v1.JobsRequest) (*v1.JobsResponse, error)
-	// Returns a single meeting job with its summary and delivery results.
+	// Returns a single meeting job with its summary and delivery results. An empty id returns the latest summarized meeting, and
+	// NotFound says "No meeting summaries yet." when there is none.
 	Job(context.Context, *v1.JobRequest) (*v1.JobResponse, error)
-	// Re-runs a meeting pipeline job immediately.
-	Run(context.Context, *v1.JobRequest) (*v1.JobResponse, error)
-	// Enables or disables the Teams meeting pipeline.
+	// Re-runs a meeting pipeline job immediately. An empty id retries the latest failed meeting or meeting with a retry pending, and
+	// NotFound says "No failed meetings or pending retries." when there is none.
+	// A request sent again with the same request_id gets the first answer and does nothing twice.
+	Run(context.Context, *v1.RunRequest) (*v1.JobResponse, error)
+	// Streams the pipeline status and its jobs: both at once, then again each time either differs from the last answer sent, when a
+	// meeting job changes in this or another icebath instance, a Microsoft Graph subscription changes, the Teams meetings service starts
+	// or stops, or a setting changes. Every message is the whole status and job list, so a client that lost the stream opens it again with
+	// no cursor and holds the pipeline as it is.
+	Watch(context.Context, *v1.JobsRequest) (TeamsPipelineServiceWatchClientStream, error)
+	// Enables or disables the Teams meeting pipeline. Enabling needs a connection allowed to lower a protection (CanLower).
 	Switch(context.Context, *v1.SwitchRequest) (*v1.StatusResponse, error)
 	// Renews expiring Microsoft Graph subscriptions and creates missing ones.
-	Maintain(context.Context, *v1.ProfileRequest) (*v1.SaidResponse, error)
-	// Executes a /teams-pipeline subcommand string on the server.
+	// A request sent again with the same request_id gets the first answer and does nothing twice.
+	Maintain(context.Context, *v1.MaintainRequest) (*v1.SaidResponse, error)
+	// Executes /teams-pipeline words on the server, as the slash command does.
+	// A request sent again with the same request_id gets the first answer and does nothing twice.
 	Command(context.Context, *v1.CommandRequest) (*v1.SaidResponse, error)
 }
 
@@ -122,6 +149,27 @@ func NewTeamsPipelineServiceClient(client *connect.Client) TeamsPipelineServiceC
 	return &teamsPipelineServiceClient{client: client}
 }
 
+// TeamsPipelineServiceWatchClientStream is the client stream for the TeamsPipelineService's Watch
+// RPC.
+type TeamsPipelineServiceWatchClientStream struct {
+	stream connect.ClientStream
+}
+
+// Receive returns the next response message from the server.
+func (s TeamsPipelineServiceWatchClientStream) Receive() (*v1.WatchResponse, error) {
+	var res v1.WatchResponse
+	if err := s.stream.Receive(&res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+// Close releases the stream's resources. It is idempotent and is typically deferred to clean up a
+// stream abandoned before io.EOF.
+func (s TeamsPipelineServiceWatchClientStream) Close() error {
+	return s.stream.Close()
+}
+
 // TeamsPipelineServiceHandler is an implementation of the
 // icebath.plugins.teamspipeline.v1.TeamsPipelineService service.
 type TeamsPipelineServiceHandler interface {
@@ -129,15 +177,25 @@ type TeamsPipelineServiceHandler interface {
 	Status(context.Context, *v1.ProfileRequest) (*v1.StatusResponse, error)
 	// Lists meeting pipeline jobs, ordered by most recently updated.
 	Jobs(context.Context, *v1.JobsRequest) (*v1.JobsResponse, error)
-	// Returns a single meeting job with its summary and delivery results.
+	// Returns a single meeting job with its summary and delivery results. An empty id returns the latest summarized meeting, and
+	// NotFound says "No meeting summaries yet." when there is none.
 	Job(context.Context, *v1.JobRequest) (*v1.JobResponse, error)
-	// Re-runs a meeting pipeline job immediately.
-	Run(context.Context, *v1.JobRequest) (*v1.JobResponse, error)
-	// Enables or disables the Teams meeting pipeline.
+	// Re-runs a meeting pipeline job immediately. An empty id retries the latest failed meeting or meeting with a retry pending, and
+	// NotFound says "No failed meetings or pending retries." when there is none.
+	// A request sent again with the same request_id gets the first answer and does nothing twice.
+	Run(context.Context, *v1.RunRequest) (*v1.JobResponse, error)
+	// Streams the pipeline status and its jobs: both at once, then again each time either differs from the last answer sent, when a
+	// meeting job changes in this or another icebath instance, a Microsoft Graph subscription changes, the Teams meetings service starts
+	// or stops, or a setting changes. Every message is the whole status and job list, so a client that lost the stream opens it again with
+	// no cursor and holds the pipeline as it is.
+	Watch(context.Context, *v1.JobsRequest, TeamsPipelineServiceWatchServerStream) error
+	// Enables or disables the Teams meeting pipeline. Enabling needs a connection allowed to lower a protection (CanLower).
 	Switch(context.Context, *v1.SwitchRequest) (*v1.StatusResponse, error)
 	// Renews expiring Microsoft Graph subscriptions and creates missing ones.
-	Maintain(context.Context, *v1.ProfileRequest) (*v1.SaidResponse, error)
-	// Executes a /teams-pipeline subcommand string on the server.
+	// A request sent again with the same request_id gets the first answer and does nothing twice.
+	Maintain(context.Context, *v1.MaintainRequest) (*v1.SaidResponse, error)
+	// Executes /teams-pipeline words on the server, as the slash command does.
+	// A request sent again with the same request_id gets the first answer and does nothing twice.
 	Command(context.Context, *v1.CommandRequest) (*v1.SaidResponse, error)
 }
 
@@ -150,10 +208,27 @@ func RegisterTeamsPipelineServiceHandler(server *connect.Server, svc TeamsPipeli
 		connect.Method{Spec: teamsPipelineServiceJobsSpec(), Handler: adapter.jobs},
 		connect.Method{Spec: teamsPipelineServiceJobSpec(), Handler: adapter.job},
 		connect.Method{Spec: teamsPipelineServiceRunSpec(), Handler: adapter.run},
+		connect.Method{Spec: teamsPipelineServiceWatchSpec(), Handler: adapter.watch},
 		connect.Method{Spec: teamsPipelineServiceSwitchSpec(), Handler: adapter._switch},
 		connect.Method{Spec: teamsPipelineServiceMaintainSpec(), Handler: adapter.maintain},
 		connect.Method{Spec: teamsPipelineServiceCommandSpec(), Handler: adapter.command},
 	)
+}
+
+// TeamsPipelineServiceWatchServerStream is the server stream for the TeamsPipelineService's Watch
+// RPC.
+type TeamsPipelineServiceWatchServerStream struct {
+	stream connect.ServerStream
+}
+
+// SendHeaders flushes the response headers without a message. The first Send does this implicitly.
+func (s TeamsPipelineServiceWatchServerStream) SendHeaders() error {
+	return s.stream.SendHeaders()
+}
+
+// Send sends a response message to the client.
+func (s TeamsPipelineServiceWatchServerStream) Send(res *v1.WatchResponse) error {
+	return s.stream.Send(res)
 }
 
 // UnimplementedTeamsPipelineServiceHandler returns CodeUnimplemented from all methods.
@@ -171,15 +246,19 @@ func (UnimplementedTeamsPipelineServiceHandler) Job(context.Context, *v1.JobRequ
 	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.teamspipeline.v1.TeamsPipelineService.Job is not implemented")
 }
 
-func (UnimplementedTeamsPipelineServiceHandler) Run(context.Context, *v1.JobRequest) (*v1.JobResponse, error) {
+func (UnimplementedTeamsPipelineServiceHandler) Run(context.Context, *v1.RunRequest) (*v1.JobResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.teamspipeline.v1.TeamsPipelineService.Run is not implemented")
+}
+
+func (UnimplementedTeamsPipelineServiceHandler) Watch(context.Context, *v1.JobsRequest, TeamsPipelineServiceWatchServerStream) error {
+	return connect.NewError(connect.CodeUnimplemented, "icebath.plugins.teamspipeline.v1.TeamsPipelineService.Watch is not implemented")
 }
 
 func (UnimplementedTeamsPipelineServiceHandler) Switch(context.Context, *v1.SwitchRequest) (*v1.StatusResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.teamspipeline.v1.TeamsPipelineService.Switch is not implemented")
 }
 
-func (UnimplementedTeamsPipelineServiceHandler) Maintain(context.Context, *v1.ProfileRequest) (*v1.SaidResponse, error) {
+func (UnimplementedTeamsPipelineServiceHandler) Maintain(context.Context, *v1.MaintainRequest) (*v1.SaidResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.teamspipeline.v1.TeamsPipelineService.Maintain is not implemented")
 }
 
@@ -215,12 +294,20 @@ func (c *teamsPipelineServiceClient) Job(ctx context.Context, req *v1.JobRequest
 	return &res, nil
 }
 
-func (c *teamsPipelineServiceClient) Run(ctx context.Context, req *v1.JobRequest) (*v1.JobResponse, error) {
+func (c *teamsPipelineServiceClient) Run(ctx context.Context, req *v1.RunRequest) (*v1.JobResponse, error) {
 	var res v1.JobResponse
 	if err := c.client.CallUnary(ctx, teamsPipelineServiceRunSpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
+}
+
+func (c *teamsPipelineServiceClient) Watch(ctx context.Context, req *v1.JobsRequest) (TeamsPipelineServiceWatchClientStream, error) {
+	stream, err := c.client.CallServerStream(ctx, teamsPipelineServiceWatchSpec(), req)
+	if err != nil {
+		return TeamsPipelineServiceWatchClientStream{}, err
+	}
+	return TeamsPipelineServiceWatchClientStream{stream: stream}, nil
 }
 
 func (c *teamsPipelineServiceClient) Switch(ctx context.Context, req *v1.SwitchRequest) (*v1.StatusResponse, error) {
@@ -231,7 +318,7 @@ func (c *teamsPipelineServiceClient) Switch(ctx context.Context, req *v1.SwitchR
 	return &res, nil
 }
 
-func (c *teamsPipelineServiceClient) Maintain(ctx context.Context, req *v1.ProfileRequest) (*v1.SaidResponse, error) {
+func (c *teamsPipelineServiceClient) Maintain(ctx context.Context, req *v1.MaintainRequest) (*v1.SaidResponse, error) {
 	var res v1.SaidResponse
 	if err := c.client.CallUnary(ctx, teamsPipelineServiceMaintainSpec(), req, &res); err != nil {
 		return nil, err
@@ -286,7 +373,7 @@ func (h teamsPipelineServiceHandler) job(ctx context.Context, _ connect.Spec, st
 }
 
 func (h teamsPipelineServiceHandler) run(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
-	var req v1.JobRequest
+	var req v1.RunRequest
 	if err := stream.Receive(&req); err != nil {
 		return err
 	}
@@ -295,6 +382,14 @@ func (h teamsPipelineServiceHandler) run(ctx context.Context, _ connect.Spec, st
 		return err
 	}
 	return stream.Send(res)
+}
+
+func (h teamsPipelineServiceHandler) watch(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.JobsRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	return h.svc.Watch(ctx, &req, TeamsPipelineServiceWatchServerStream{stream: stream})
 }
 
 func (h teamsPipelineServiceHandler) _switch(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
@@ -310,7 +405,7 @@ func (h teamsPipelineServiceHandler) _switch(ctx context.Context, _ connect.Spec
 }
 
 func (h teamsPipelineServiceHandler) maintain(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
-	var req v1.ProfileRequest
+	var req v1.MaintainRequest
 	if err := stream.Receive(&req); err != nil {
 		return err
 	}

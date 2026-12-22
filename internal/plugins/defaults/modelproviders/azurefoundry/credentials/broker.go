@@ -3,11 +3,8 @@ package credentials
 import (
 	"cmp"
 	"context"
-	"crypto/rand"
-	"crypto/sha256"
 	"encoding/base64"
 	"encoding/binary"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -27,7 +24,6 @@ import (
 	"github.com/rs/zerolog/log"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/credentials"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/azurefoundry/msalruntime"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
@@ -42,7 +38,6 @@ const (
 	brokerGrant          = "broker"
 	ciamSuffix           = ".ciamlogin.com"
 	brokerDefaultFailure = "The sign-in broker could not sign in with the default account."
-	brokerFailure        = "The sign-in broker could not sign in."
 	noUsableAccount      = "The sign-in broker found no usable account."
 	brokerPlatformOnly   = "The sign-in broker works only on Windows and WSL."
 	interactionRequired  = "Interactive Microsoft Entra ID sign-in is required to acquire a token."
@@ -261,8 +256,7 @@ func (c *vscode) token(ctx context.Context, scopes []string) (token, error) {
 			c.mu.Unlock()
 			return token{}, err
 		}
-		b, err := newBrokered(c.env, found, brokerOptions{client: vscodeClient, record: c.record, defaultAccount: true, noInteraction: true,
-			timeout: 300 * time.Second, inChain: true})
+		b, err := newBrokered(c.env, found, brokerOptions{client: vscodeClient, record: c.record, inChain: true})
 		if err != nil {
 			c.mu.Unlock()
 			if ve, ok := errors.AsType[*valueError](err); ok {
@@ -316,8 +310,7 @@ func (c *defaultBroker) token(ctx context.Context, scopes []string) (token, erro
 			c.mu.Unlock()
 			return token{}, err
 		}
-		b, err := newBrokered(c.env, found, brokerOptions{tenant: c.tenant, client: cliClient, defaultAccount: true, noInteraction: true,
-			timeout: 300 * time.Second, inChain: true})
+		b, err := newBrokered(c.env, found, brokerOptions{tenant: c.tenant, client: cliClient, inChain: true})
 		if err != nil {
 			c.mu.Unlock()
 			return token{}, &unavailable{"The sign-in broker could not start: " + err.Error()}
@@ -337,17 +330,12 @@ func (c *defaultBroker) forget() {
 	}
 }
 
-// ---- InteractiveBrowserBrokerCredential ----
+// ---- Brokered sign-in ----
 
 // brokerOptions configures a brokered sign-in.
 type brokerOptions struct {
 	tenant, client string
 	record         *record
-	// defaultAccount tries the broker's default account first.
-	defaultAccount bool
-	// noInteraction disables the account picker.
-	noInteraction bool
-	timeout       time.Duration
 	// inChain marks execution inside DefaultAzureCredential so failures continue the chain.
 	inChain bool
 }
@@ -406,23 +394,11 @@ func (c *brokered) application(ctx context.Context) (*public, error) {
 	if c.app != nil {
 		return c.app, nil
 	}
-	app, err := newPublic(ctx, c.env, c.authority+"/"+c.tenant, c.opts.client, c.library, true)
+	app, err := newPublic(ctx, c.env, c.authority+"/"+c.tenant, c.opts.client, c.library)
 	if err != nil {
 		return nil, err
 	}
 	c.app = app
-	return app, nil
-}
-
-// withoutBroker recreates the public client without the broker for browser fallback outside Windows.
-func (c *brokered) withoutBroker(ctx context.Context) (*public, error) {
-	app, err := newPublic(ctx, c.env, c.authority+"/"+c.tenant, c.opts.client, c.library, false)
-	if err != nil {
-		return nil, err
-	}
-	c.mu.Lock()
-	c.app = app
-	c.mu.Unlock()
 	return app, nil
 }
 
@@ -510,48 +486,21 @@ func (c *brokered) silent(ctx context.Context, scopes []string) (token, error) {
 	return token{}, errInteraction
 }
 
-// request runs interactive broker sign-in, trying the default account first if configured.
+// request asks the broker of the computer icebath runs on for a token of its default account, silently: a brokered sign-in shows the
+// user nothing there, since the user may be at another computer.
 func (c *brokered) request(ctx context.Context, scopes []string) (map[string]any, error) {
 	app, err := c.application(ctx)
 	if err != nil {
 		return nil, errors.New("Microsoft Entra ID rejected the sign-in: " + err.Error())
 	}
-	result := map[string]any{}
-	if c.opts.defaultAccount {
-		r, err := c.attempt(ctx, app, scopes, "none")
-		if err == nil {
-			if _, ok := r["access_token"]; ok {
-				return r, nil
-			}
-			result = r
-		} else if c.opts.noInteraction {
-			return nil, &unavailable{brokerDefaultFailure}
-		}
-		if c.opts.noInteraction {
-			return result, c.check(result)
-		}
+	r, err := app.silently(ctx, scopes)
+	if err != nil {
+		return nil, &unavailable{brokerDefaultFailure}
 	}
-	r, err := c.attempt(ctx, app, scopes, "select_account")
-	_, unbound := errors.AsType[*bindError](err)
-	switch {
-	case unbound:
-		return nil, &unavailable{"icebath could not start the local callback server for browser sign-in."}
-	case err != nil && runtime.GOOS != "windows" && !wsl():
-		fallback, ferr := c.withoutBroker(ctx)
-		if ferr != nil {
-			return nil, errors.New("Microsoft Entra ID rejected the sign-in: " + ferr.Error())
-		}
-		if r, err = c.attempt(ctx, fallback, scopes, "select_account"); err != nil {
-			return nil, errors.New("Microsoft Entra ID rejected the sign-in: " + err.Error())
-		}
-	case err != nil:
-		return nil, &unavailable{brokerFailure}
+	if _, ok := r["access_token"]; ok {
+		return r, nil
 	}
 	return r, c.check(r)
-}
-
-func (c *brokered) attempt(ctx context.Context, app *public, scopes []string, prompt string) (map[string]any, error) {
-	return app.interactive(ctx, interactiveRequest{scopes: scopes, prompt: prompt, timeout: c.opts.timeout})
 }
 
 // check converts a missing access token into an unavailable error in a chain, or a standard error otherwise.
@@ -628,17 +577,16 @@ func clientInfo(raw string) (map[string]any, error) {
 // public is an OAuth public client with authority discovery, optional broker support, and token caching.
 type public struct {
 	// env provides profile environment variables and HTTP proxy settings.
-	env                   environment
-	client                string
-	instance, tenant      string
-	authorizationEndpoint string
-	tokenEndpoint         string
-	vouched               bool
-	broker                *msalruntime.Runtime
-	mu                    sync.Mutex
-	accounts              map[string]cachedAccount
-	accessTokens          map[string]cachedToken
-	refreshTokens         map[string]cachedRefresh
+	env              environment
+	client           string
+	instance, tenant string
+	tokenEndpoint    string
+	vouched          bool
+	broker           *msalruntime.Runtime
+	mu               sync.Mutex
+	accounts         map[string]cachedAccount
+	accessTokens     map[string]cachedToken
+	refreshTokens    map[string]cachedRefresh
 }
 
 type cachedAccount struct {
@@ -654,24 +602,25 @@ type cachedRefresh struct {
 	secret, homeAccount, environment, client, family string
 }
 
-// newPublic creates a public client after authority discovery and optional broker initialization.
-func newPublic(ctx context.Context, env environment, authority, client, library string, broker bool) (*public, error) {
+// newPublic creates a public client after authority discovery, with the broker of the computer icebath runs on when that computer and
+// the authority have one. A client without a broker signs in with nothing.
+func newPublic(ctx context.Context, env environment, authority, client, library string) (*public, error) {
 	app := &public{env: env, client: client, accounts: map[string]cachedAccount{}, accessTokens: map[string]cachedToken{}, refreshTokens: map[string]cachedRefresh{}}
 	if err := app.discover(ctx, authority); err != nil {
 		return nil, err
 	}
 	adfs := strings.EqualFold(app.tenant, "adfs") && !strings.HasSuffix(app.instance, ciamSuffix)
-	broker = broker && !adfs && !app.b2c(authority)
+	broker := !adfs && !app.b2c(authority)
 	if broker && runtime.GOOS == "darwin" && runtime.GOARCH != "arm64" {
 		broker = false
-		log.Warn().Msg("Broker on macOS is supported only on Apple Silicon (arm64); falling back to browser sign-in.")
+		log.Warn().Msg("The sign-in broker on macOS works only on Apple Silicon, so it is not used.")
 	}
 	if broker {
 		rt, err := msalruntime.Load(library)
 		_, startup := errors.AsType[*msalruntime.StartupError](err)
 		switch {
 		case startup:
-			log.Warn().Msg("Broker is unavailable on this platform; falling back to browser sign-in.")
+			log.Warn().Msg("The sign-in broker cannot start on the computer icebath runs on, so it is not used.")
 		case err != nil:
 			return nil, err
 		default:
@@ -760,7 +709,6 @@ func (app *public) discover(ctx context.Context, authority string) error {
 	case status != http.StatusOK:
 		return fmt.Errorf("Microsoft's sign-in service at %s returned HTTP status %d (%s).", discovery, status, http.StatusText(status))
 	}
-	app.authorizationEndpoint = str(configuration["authorization_endpoint"])
 	app.tokenEndpoint = str(configuration["token_endpoint"])
 	_, _, app.tenant, err = canonical(app.tokenEndpoint)
 	return err
@@ -899,43 +847,17 @@ func (app *public) post(ctx context.Context, form url.Values, headers map[string
 	return data, err
 }
 
-// interactiveRequest configures an interactive browser or broker sign-in.
-type interactiveRequest struct {
-	scopes  []string
-	prompt  string
-	timeout time.Duration
-}
-
-// interactive signs in via the broker when enabled, or via a loopback browser redirect.
-func (app *public) interactive(ctx context.Context, req interactiveRequest) (map[string]any, error) {
-	if app.broker != nil {
-		response, err := app.viaBroker(ctx, req)
-		if err != nil {
-			return nil, err
-		}
-		return app.fromBroker(response, req.scopes), nil
+// silently signs in for scopes through the broker with the account it holds, showing nothing on the computer icebath runs on. With no
+// broker there, nothing signs in this way: icebath opens no browser on that computer, which may not be where the user is.
+func (app *public) silently(ctx context.Context, scopes []string) (map[string]any, error) {
+	if app.broker == nil {
+		return nil, &unavailable{"The sign-in broker is not available on the computer icebath runs on."}
 	}
-	return app.viaBrowser(ctx, req)
-}
-
-// viaBroker performs broker sign-in according to the OIDC prompt value.
-func (app *public) viaBroker(ctx context.Context, req interactiveRequest) (map[string]any, error) {
-	authority := "https://" + app.instance + "/" + app.tenant
-	if req.prompt == "none" || req.prompt == "" {
-		response, err := app.brokerSignIn(ctx, authority, req, false)
-		if err != nil {
-			return nil, err
-		}
-		if req.prompt == "none" {
-			return response, nil
-		}
-		status, _ := response["_broker_status"].(msalruntime.Status)
-		_, failed := response["error"]
-		if !failed || status != msalruntime.StatusAccountUnusable && status != msalruntime.StatusInteractionRequired {
-			return response, nil
-		}
+	response, err := app.brokerSignIn(ctx, "https://"+app.instance+"/"+app.tenant, scopes)
+	if err != nil {
+		return nil, err
 	}
-	return app.brokerSignIn(ctx, authority, req, true)
+	return app.fromBroker(response, scopes), nil
 }
 
 // brokerParams constructs MSALRuntime auth parameters for authority and scopes.
@@ -967,29 +889,14 @@ func (app *public) brokerParams(authority string, scopes []string) (*msalruntime
 	return params, nil
 }
 
-// brokerSignIn runs a silent or interactive broker sign-in.
-func (app *public) brokerSignIn(ctx context.Context, authority string, req interactiveRequest, interactively bool) (map[string]any, error) {
-	params, err := app.brokerParams(authority, req.scopes)
+// brokerSignIn runs a silent broker sign-in for scopes with the account the broker holds.
+func (app *public) brokerSignIn(ctx context.Context, authority string, scopes []string) (map[string]any, error) {
+	params, err := app.brokerParams(authority, scopes)
 	if err != nil {
 		return nil, err
 	}
 	defer params.Release()
-	var result *msalruntime.AuthResult
-	if interactively {
-		if req.prompt != "" && req.prompt != "select_account" {
-			log.Warn().Msgf("prompt=%s is not supported by this module", req.prompt)
-		}
-		if err := params.SetAdditionalParameter("msal_gui_thread", "true"); err != nil {
-			return nil, err
-		}
-		parent := msalruntime.ConsoleWindow()
-		if parent == 0 {
-			parent = msalruntime.DesktopWindow()
-		}
-		result, err = app.broker.SignInInteractively(ctx, parent, params, uuid.NewString(), "")
-	} else {
-		result, err = app.broker.SignInSilently(ctx, params, uuid.NewString())
-	}
+	result, err := app.broker.SignInSilently(ctx, params, uuid.NewString())
 	if err != nil {
 		return nil, err
 	}
@@ -1233,70 +1140,3 @@ func idClaims(idToken string) map[string]any {
 	}
 	return claims
 }
-
-// viaBrowser performs PKCE authorization code sign-in using a loopback browser redirect.
-func (app *public) viaBrowser(ctx context.Context, req interactiveRequest) (map[string]any, error) {
-	callback, err := credentials.Listen("localhost", 0, "/", "Microsoft Entra ID", "entra_bind_failed")
-	if err != nil {
-		return nil, &bindError{err.Error()}
-	}
-	redirect := strings.TrimSuffix(callback.Redirect, "/")
-	verifier, challenge := credentials.PKCE(32)
-	state := uuid.NewString()
-	scope := strings.Join(decorated(req.scopes), " ")
-	nonceBytes := make([]byte, 16)
-	if _, err := rand.Read(nonceBytes); err != nil {
-		callback.Close()
-		return nil, err
-	}
-	sum := sha256.Sum256([]byte(base64.RawURLEncoding.EncodeToString(nonceBytes)))
-	nonce := hex.EncodeToString(sum[:])
-	q := url.Values{"client_id": {app.client}, "response_type": {"code"}, "redirect_uri": {redirect}, "scope": {scope}, "state": {state},
-		"code_challenge": {challenge}, "code_challenge_method": {"S256"}, "nonce": {nonce}}
-	if req.prompt != "" {
-		q.Set("prompt", req.prompt)
-	}
-	link := app.authorizationEndpoint + "?" + q.Encode()
-	log.Info().Msg("Open a browser on this device to visit: " + link)
-	if err := open(link); err != nil {
-		port := strings.TrimPrefix(redirect, "http://localhost:")
-		log.Warn().Msgf("Found no browser in current environment. If this program is being run inside a container which either (1) has "+
-			"access to host network (i.e. started by `docker run --net=host -it ...`), or (2) published port %s to host network (i.e. "+
-			"started by `docker run -p 127.0.0.1:%s:%s -it ...`), you can use browser on host to visit the following link. Otherwise, "+
-			"this auth attempt would either timeout (current timeout setting is %d) or be aborted by CTRL+C. Auth URI: %s", port, port,
-			port, int(req.timeout.Seconds()), link)
-	}
-	code, err := callback.Wait(ctx, req.timeout, state, "azure-foundry")
-	if err != nil {
-		failure, ok := errors.AsType[*credentials.AuthError](err)
-		switch {
-		case ok && failure.Code == "authorization_denied":
-			return map[string]any{"error": failure.Code, "error_description": failure.Message}, nil
-		case ok && failure.Code == "state_mismatch":
-			return map[string]any{"error": "state_mismatch", "error_description": "state mismatch"}, nil
-		}
-		return nil, errors.New("The browser sign-in did not finish in time.")
-	}
-	response, err := app.post(ctx, url.Values{"client_id": {app.client}, "grant_type": {"authorization_code"}, "code": {code},
-		"redirect_uri": {redirect}, "code_verifier": {verifier}, "scope": {scope}}, nil)
-	if err != nil {
-		return nil, err
-	}
-	if _, failed := response["error"]; !failed {
-		if s, ok := response["id_token"].(string); ok {
-			claims := idClaims(s)
-			response["id_token_claims"] = claims
-			if got := claims["nonce"]; got != nonce {
-				return nil, fmt.Errorf("The sign-in identity token nonce did not match, so it was rejected.")
-			}
-		}
-		app.keep(response, req.scopes, "authorization_code", "", false)
-		response["token_source"] = "identity_provider"
-	}
-	return cleaned(response), nil
-}
-
-// bindError reports that the loopback callback server failed to bind.
-type bindError struct{ message string }
-
-func (e *bindError) Error() string { return e.message }

@@ -1,11 +1,10 @@
-// Package server implements the Connect RPC service for computer use driver commands.
 package server
 
 import (
 	"context"
 	"fmt"
+	"runtime"
 	"slices"
-	"sync"
 
 	"connectrpc.com/connect/v2"
 
@@ -18,161 +17,191 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/computeruse/v1/computerusev1connect"
 )
 
-type service struct {
-	config  *config.Config
+// Verbs is what ComputerUseService does, shared with /computer so the RPC and the slash command run the same code and answer with the
+// same typed results.
+type Verbs struct {
 	driver  *cua.Driver
 	catalog *drivers.Catalog
 }
 
-func Register(registry *server.Registry, cfg *config.Config, driver *cua.Driver, catalog *drivers.Catalog) {
-	registry.Register(&service{config: cfg, driver: driver, catalog: catalog})
+// NewVerbs returns the verbs for the built-in driver and for the drivers catalog finds for a profile.
+func NewVerbs(driver *cua.Driver, catalog *drivers.Catalog) *Verbs {
+	return &Verbs{driver: driver, catalog: catalog}
 }
 
+// other returns the selected driver when it is not the built-in cua-driver, and the error that says why that driver cannot be found.
+func (v *Verbs) other(cfg *config.Config) (drivers.Driver, bool, error) {
+	if drivers.Selected(cfg) == cuconfig.Cua {
+		return drivers.Driver{}, false, nil
+	}
+	d, err := v.catalog.Active(cfg)
+	return d, true, err
+}
+
+// Status reports the selected driver. For the built-in cua-driver that is its program, the version and runtime contract the program
+// reports, whether its servers answer, and its macOS privacy permissions. For a driver an extension provides it is whether the driver
+// can run and whether the extension runs.
+func (v *Verbs) Status(ctx context.Context, cfg *config.Config) (*computerusev1.DriverStatus, error) {
+	d, other, err := v.other(cfg)
+	if !other {
+		return v.driver.Status(ctx, cfg)
+	}
+	st := &computerusev1.DriverStatus{Name: drivers.Selected(cfg), Platform: runtime.GOOS, Supported: true}
+	if err != nil {
+		st.Problem = err.Error()
+		return st, nil
+	}
+	st.Title, st.Extension, st.ExtensionTitle, st.Installed, st.Doctor = d.Title, d.Extension, d.From, true, d.Doctor != nil
+	st.Ready = d.Available != nil && d.Available(ctx, cfg)
+	if d.Running != nil {
+		st.Running = computerusev1.Serving_SERVING_DOWN
+		if d.Running(cfg) {
+			st.Running = computerusev1.Serving_SERVING_UP
+		}
+	}
+	return st, nil
+}
+
+// Health runs the selected driver's health checks, limited to the checks include names when it names any and without those skip
+// names. A driver an extension provides without checks is checked for whether it can run.
+func (v *Verbs) Health(ctx context.Context, cfg *config.Config, include, skip []string) (*computerusev1.DoctorResponse, error) {
+	d, other, err := v.other(cfg)
+	switch {
+	case !other:
+		return v.driver.Doctor(ctx, cfg, include, skip)
+	case err != nil:
+		return &computerusev1.DoctorResponse{Driver: drivers.Selected(cfg), Verdict: computerusev1.Verdict_VERDICT_UNAVAILABLE,
+			Problem: err.Error()}, nil
+	case d.Doctor != nil:
+		return d.Doctor(ctx, cfg, include, skip)
+	}
+	return reach(ctx, cfg, d), nil
+}
+
+// reach is the health report for a driver an extension provides without checks: one check of whether the driver can run.
+func reach(ctx context.Context, cfg *config.Config, d drivers.Driver) *computerusev1.DoctorResponse {
+	check := &computerusev1.Check{Name: "available", Status: computerusev1.CheckStatus_CHECK_STATUS_PASS, Reported: "pass",
+		Detail: fmt.Sprintf("The %s driver from the %s extension can run.", d.Title, d.From)}
+	response := &computerusev1.DoctorResponse{Driver: d.Name, Verdict: computerusev1.Verdict_VERDICT_OK, Checks: []*computerusev1.Check{check}}
+	if d.Available == nil || !d.Available(ctx, cfg) {
+		response.Verdict = computerusev1.Verdict_VERDICT_FAILED
+		check.Status, check.Reported = computerusev1.CheckStatus_CHECK_STATUS_FAIL, "fail"
+		check.Detail = fmt.Sprintf("The %s driver from the %s extension cannot run right now.", d.Title, d.From)
+		check.Fix = fmt.Sprintf("Check the %s extension with /extensions, or set %s to another driver.", d.From, cuconfig.Backend)
+	}
+	return response
+}
+
+// Permissions reports the selected driver's macOS privacy permissions and asks for nothing. Only the built-in cua-driver reports them.
+func (v *Verbs) Permissions(ctx context.Context, cfg *config.Config) (*computerusev1.DriverPermissions, error) {
+	if d, other, err := v.other(cfg); other {
+		return unknown(cfg, d, err, "reports its permissions"), nil
+	}
+	return v.driver.Permissions(ctx, cfg)
+}
+
+// Grant asks macOS for each privacy permission the built-in driver lacks, and reports the permissions the driver has once the request
+// ends.
+func (v *Verbs) Grant(ctx context.Context, cfg *config.Config) (*computerusev1.DriverPermissions, error) {
+	if d, other, err := v.other(cfg); other {
+		return unknown(cfg, d, err, "asks macOS for permissions"), nil
+	}
+	return v.driver.Grant(ctx, cfg)
+}
+
+// unknown returns unknown permission states for a driver an extension provides, or for a selected driver icebath cannot find, with the
+// reason in problem. does is what the built-in cua-driver does and other drivers do not, such as "reports its permissions".
+func unknown(cfg *config.Config, d drivers.Driver, err error, does string) *computerusev1.DriverPermissions {
+	state := computerusev1.PermissionState_PERMISSION_STATE_UNKNOWN
+	p := &computerusev1.DriverPermissions{Driver: drivers.Selected(cfg), Accessibility: state, ScreenRecording: state, Capture: state}
+	if err != nil {
+		p.Problem = err.Error()
+		return p
+	}
+	p.Problem = fmt.Sprintf("Only the built-in cua-driver %s. The selected driver is %s (%s), from the %s extension.", does, d.Title, d.Name,
+		d.From)
+	return p
+}
+
+// Drivers lists the drivers the profile can select, waiting for its extensions to start so their drivers are listed.
+func (v *Verbs) Drivers(ctx context.Context, cfg *config.Config) *computerusev1.DriversResponse {
+	listed := v.catalog.Settled(ctx, cfg)
+	response := &computerusev1.DriversResponse{Selected: drivers.Selected(cfg)}
+	if !slices.ContainsFunc(listed, func(d drivers.Driver) bool { return d.Name == response.Selected }) {
+		if _, err := v.catalog.Active(cfg); err != nil {
+			response.Problem = err.Error()
+		}
+	}
+	for _, d := range listed {
+		response.Drivers = append(response.Drivers, &computerusev1.DriverInfo{Name: d.Name, Title: d.Title, About: d.About,
+			Available: d.Available(ctx, cfg), Builtin: d.Builtin(), Extension: d.Extension, Doctor: d.Doctor != nil})
+	}
+	return response
+}
+
+type service struct {
+	config *config.Config
+	verbs  *Verbs
+	// Answers of the Grant requests that carried a request ID
+	granted server.Receipts[*computerusev1.DriverPermissions]
+}
+
+// Register adds ComputerUseService to registry, answering each call with verbs for the profile it names.
+func Register(registry *server.Registry, cfg *config.Config, verbs *Verbs) {
+	registry.Register(&service{config: cfg, verbs: verbs})
+}
+
+// Mount serves ComputerUseService on services.
 func (s *service) Mount(services *connect.Server) {
 	computerusev1connect.RegisterComputerUseServiceHandler(services, s)
 }
 
-// events adapts an io.Writer to emit streamed text events.
-type events func(text string)
-
-func (e events) Write(p []byte) (int, error) {
-	e(string(p))
-	return len(p), nil
+// Guards keeps Grant to the user's own word: letting the driver see and operate every app lowers a protection on the server's computer,
+// so an agent process never calls it, and a program nothing shows to be the user's waits for /confirm.
+func (s *service) Guards() map[string]string {
+	return map[string]string{computerusev1connect.ComputerUseServiceGrantProcedure: server.CanLower}
 }
 
-// toneOf returns the protobuf tone of an output line.
-func toneOf(tone cua.Tone) computerusev1.Tone {
-	switch tone {
-	case cua.Step:
-		return computerusev1.Tone_TONE_STEP
-	case cua.Good:
-		return computerusev1.Tone_TONE_GOOD
-	case cua.Warn:
-		return computerusev1.Tone_TONE_WARN
-	case cua.Bad:
-		return computerusev1.Tone_TONE_BAD
-	case cua.Dim:
-		return computerusev1.Tone_TONE_DIM
-	}
-	return computerusev1.Tone_TONE_UNSPECIFIED
-}
-
-// said bundles output callbacks for a streamed driver command.
-type said struct {
-	say         cua.Say
-	out, errOut events
-}
-
-// stream resolves the profile config and streams command lines, stdout/stderr, and exit code.
-func (s *service) stream(ctx context.Context, name string, out interface {
-	Send(*computerusev1.Event) error
-}, run func(cfg *config.Config, w said) (int, error)) error {
-	cfg, err := server.Profile(ctx, s.config, name)
+// Status reports the selected driver for the profile the request names.
+func (s *service) Status(ctx context.Context, request *computerusev1.StatusRequest) (*computerusev1.DriverStatus, error) {
+	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {
-		return err
+		return nil, err
 	}
-	// Serialize stream writes and stop sending after the first write error.
-	var mu sync.Mutex
-	var sendErr error
-	send := func(event *computerusev1.Event) {
-		mu.Lock()
-		defer mu.Unlock()
-		if sendErr == nil {
-			sendErr = out.Send(event)
-		}
-	}
-	w := said{
-		say: func(text string, tone cua.Tone) {
-			send(&computerusev1.Event{Kind: &computerusev1.Event_Line{Line: &computerusev1.Line{Text: text, Tone: toneOf(tone)}}})
-		},
-		out:    func(text string) { send(&computerusev1.Event{Kind: &computerusev1.Event_Out{Out: text}}) },
-		errOut: func(text string) { send(&computerusev1.Event{Kind: &computerusev1.Event_Err{Err: text}}) },
-	}
-	code, err := run(cfg, w)
+	return s.verbs.Status(ctx, cfg)
+}
+
+// Doctor runs the selected driver's health checks for the profile the request names.
+func (s *service) Doctor(ctx context.Context, request *computerusev1.DoctorRequest) (*computerusev1.DoctorResponse, error) {
+	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {
-		return err
+		return nil, err
 	}
-	send(&computerusev1.Event{Kind: &computerusev1.Event_ExitCode{ExitCode: int32(code)}})
-	return sendErr
+	return s.verbs.Health(ctx, cfg, request.GetInclude(), request.GetSkip())
 }
 
-// other returns the selected driver when it is not the built-in cua-driver, whose checks then do not apply, along with the error
-// explaining why that driver cannot be found.
-func (s *service) other(cfg *config.Config) (drivers.Driver, bool, error) {
-	if drivers.Selected(cfg) == cuconfig.Cua {
-		return drivers.Driver{}, false, nil
-	}
-	d, err := s.catalog.Active(cfg)
-	return d, true, err
-}
-
-// elsewhere reports the selected extension driver and whether it can run, returning 0 when it can, 1 when it cannot, and 2 when it is
-// not installed.
-func elsewhere(ctx context.Context, cfg *config.Config, d drivers.Driver, err error, say cua.Say) int {
+// Permissions reports the selected driver's macOS privacy permissions for the profile the request names.
+func (s *service) Permissions(ctx context.Context, request *computerusev1.PermissionsRequest) (*computerusev1.DriverPermissions, error) {
+	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {
-		say(err.Error(), cua.Bad)
-		return 2
+		return nil, err
 	}
-	if d.Available(ctx, cfg) {
-		say(fmt.Sprintf("The computer use driver is %s (%s), from the %s extension, and it can run. cua-driver checks do not apply to it.",
-			d.Title, d.Name, d.From), cua.Good)
-		return 0
+	return s.verbs.Permissions(ctx, cfg)
+}
+
+// Grant asks macOS for each permission the built-in driver lacks, for the profile the request names.
+func (s *service) Grant(ctx context.Context, request *computerusev1.GrantRequest) (*computerusev1.DriverPermissions, error) {
+	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
+	if err != nil {
+		return nil, err
 	}
-	say(fmt.Sprintf("The computer use driver is %s (%s), from the %s extension, and it cannot run right now. Check the extension in "+
-		"/extensions, or choose another Driver in computer use settings. cua-driver checks do not apply to it.", d.Title, d.Name, d.From), cua.Bad)
-	return 1
-}
-
-func (s *service) Status(ctx context.Context, request *computerusev1.StatusRequest, out computerusev1connect.ComputerUseServiceStatusServerStream) error {
-	return s.stream(ctx, request.GetProfile(), out, func(cfg *config.Config, w said) (int, error) {
-		if d, other, err := s.other(cfg); other {
-			return elsewhere(ctx, cfg, d, err, w.say), nil
+	id := request.GetRequestId()
+	return s.granted.Once(ctx, cfg.Profile(), id, func() (*computerusev1.DriverPermissions, error) {
+		if id != "" {
+			// The first request waits out the system's prompt when its caller goes away, so a repeat reads what the person granted.
+			return s.verbs.Grant(context.WithoutCancel(ctx), cfg)
 		}
-		return s.driver.StatusCommand(ctx, cfg, w.say)
-	})
-}
-
-func (s *service) Doctor(ctx context.Context, request *computerusev1.DoctorRequest, out computerusev1connect.ComputerUseServiceDoctorServerStream) error {
-	return s.stream(ctx, request.GetProfile(), out, func(cfg *config.Config, w said) (int, error) {
-		if d, other, err := s.other(cfg); other {
-			if err == nil && d.Doctor != nil {
-				return d.Doctor(ctx, cfg, w.say, w.out, request.GetInclude(), request.GetSkip(), request.GetJson())
-			}
-			return elsewhere(ctx, cfg, d, err, w.say), nil
-		}
-		return s.driver.Doctor(ctx, cfg, w.say, w.out, request.GetInclude(), request.GetSkip(), request.GetJson())
-	})
-}
-
-func (s *service) Permissions(ctx context.Context, request *computerusev1.PermissionsRequest,
-	out computerusev1connect.ComputerUseServicePermissionsServerStream) error {
-	return s.stream(ctx, request.GetProfile(), out, func(cfg *config.Config, w said) (int, error) {
-		d, other, err := s.other(cfg)
-		switch {
-		case !other:
-			return s.driver.PermissionsCommand(ctx, cfg, w.say, w.out, request.GetJson())
-		case !request.GetJson():
-			return elsewhere(ctx, cfg, d, err, w.say), nil
-		}
-		ready := err == nil && d.Available(ctx, cfg)
-		text, jsonErr := cua.StatusJSON(cua.Elsewhere(d.Name, d.Title, ready, err))
-		if jsonErr != nil {
-			return 0, jsonErr
-		}
-		fmt.Fprintln(w.out, text)
-		if ready {
-			return 0, nil
-		}
-		return 1, nil
-	})
-}
-
-func (s *service) Grant(ctx context.Context, request *computerusev1.GrantRequest, out computerusev1connect.ComputerUseServiceGrantServerStream) error {
-	return s.stream(ctx, request.GetProfile(), out, func(cfg *config.Config, w said) (int, error) {
-		if d, other, err := s.other(cfg); other {
-			return elsewhere(ctx, cfg, d, err, w.say), nil
-		}
-		return s.driver.GrantCommand(ctx, cfg, w.say, w.out, w.errOut)
+		return s.verbs.Grant(ctx, cfg)
 	})
 }
 
@@ -182,16 +211,5 @@ func (s *service) Drivers(ctx context.Context, request *computerusev1.DriversReq
 	if err != nil {
 		return nil, err
 	}
-	listed := s.catalog.Settled(ctx, cfg)
-	response := &computerusev1.DriversResponse{Selected: drivers.Selected(cfg)}
-	if !slices.ContainsFunc(listed, func(d drivers.Driver) bool { return d.Name == response.Selected }) {
-		if _, err := s.catalog.Active(cfg); err != nil {
-			response.Problem = err.Error()
-		}
-	}
-	for _, d := range listed {
-		response.Drivers = append(response.Drivers, &computerusev1.DriverInfo{Name: d.Name, Title: d.Title, About: d.About,
-			Available: d.Available(ctx, cfg), Builtin: d.Builtin(), Extension: d.Extension, Doctor: d.Doctor != nil})
-	}
-	return response, nil
+	return s.verbs.Drivers(ctx, cfg), nil
 }

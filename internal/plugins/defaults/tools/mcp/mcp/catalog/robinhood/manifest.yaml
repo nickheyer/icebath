@@ -9,7 +9,7 @@ source: https://robinhood.com/us/en/support/articles/agentic-trading-overview/
 # Official vendor-hosted remote MCP (URL-only: icebath never spawns a local
 # process for this entry). Native OAuth 2.1 + Dynamic Client Registration
 # (verified live: RFC 9728 protected-resource metadata -> AS metadata with
-# registration_endpoint); icebath's MCP client + mcp_oauth_manager handle
+# registration_endpoint); icebath's MCP client handles
 # discovery, PKCE, token exchange, and refresh.
 
 transport:
@@ -36,4 +36,4 @@ post_install: >-
   This server places real trades in stocks, options, and crypto using the
   configured Robinhood account. The agent prompts for confirmation before
   each trade, so review every order before approving it. You can change the
-  confirmation policy under Trust on this server's page in /mcp.
+  confirmation policy with the setting tools.mcp.servers.robinhood.trust.

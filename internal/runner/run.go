@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -117,6 +118,11 @@ type Request struct {
 	// Quiet asks the session's linked chats to show only the final reply of the run's turn, without typing, progress, drafts, reasoning,
 	// or activity notices. Approvals, questions, and failures still show.
 	Quiet bool
+	// Launch holds the session overrides a client gave with the run. They apply as they apply to a message a client sends: they are
+	// kept on the session the run sends to, new or existing.
+	Launch Launch
+	// Yolo skips approval prompts for the rest of the session the run sends to, as a client's send with yolo does.
+	Yolo bool
 	// Prepare runs before the agent to transform the prompt or return a direct Reply (skipping the agent entirely).
 	Prepare func(ctx context.Context, run *Run) (text string, done *Reply, err error)
 }
@@ -170,6 +176,41 @@ type Reply struct {
 	RefusedNames []string `json:"refused_names,omitempty"`
 	// Stored is the session-store fault cause (fault.Cause, such as "locked") when the turn failed persisting the session, or empty.
 	Stored string `json:"stored,omitempty"`
+	// Used is what the run's own model calls used across every session it continued into, without what the session used before it.
+	// Helpers is what the helper tasks it started used, by task, and HelpersTotal their sum. Tier is the service tier the session runs
+	// on, such as "fast", or empty for the standard one.
+	Used         Usage            `json:"used,omitzero"`
+	Helpers      map[string]Usage `json:"helpers,omitempty"`
+	HelpersTotal Usage            `json:"helpers_total,omitzero"`
+	Tier         string           `json:"tier,omitempty"`
+}
+
+// Usage counts what a run used: tokens by kind, model calls, and the estimated cost in US dollars with how sure it is and where its
+// prices came from.
+type Usage struct {
+	Input      int64   `json:"input,omitempty"`
+	Output     int64   `json:"output,omitempty"`
+	CacheRead  int64   `json:"cache_read,omitempty"`
+	CacheWrite int64   `json:"cache_write,omitempty"`
+	Reasoning  int64   `json:"reasoning,omitempty"`
+	Calls      int64   `json:"api_calls,omitempty"`
+	Cost       float64 `json:"estimated_cost,omitempty"`
+	CostStatus string  `json:"cost_status,omitempty"`
+	CostSource string  `json:"cost_source,omitempty"`
+}
+
+// Launch is the session overrides of a run, each unset when nil: the skills preloaded into the prompt, the most model calls per reply,
+// the seconds a reply may run before the agent is asked to wrap up, and whether the prompt names the session ID, leaves out project
+// rules, ignores the settings file, turns every customization off, and snapshots files before edits.
+type Launch struct {
+	Skills           []string `json:"skills,omitempty"`
+	MaxTurns         *int     `json:"max_turns,omitempty"`
+	RunBudget        *float64 `json:"run_budget,omitempty"`
+	PassSessionID    *bool    `json:"pass_session_id,omitempty"`
+	IgnoreRules      *bool    `json:"ignore_rules,omitempty"`
+	IgnoreUserConfig *bool    `json:"ignore_user_config,omitempty"`
+	SafeMode         *bool    `json:"safe_mode,omitempty"`
+	Checkpoints      *bool    `json:"checkpoints,omitempty"`
 }
 
 // Step represents a single incremental event emitted while a run's session replies.
@@ -378,9 +419,11 @@ func (run *Run) halted() (why, halt string) {
 	return run.why, run.halt
 }
 
+// Refusals of starting and stopping runs: ErrBusy for a session busy with a reply, ErrUnknown (NotFound) for a run no icebath process
+// runs for the profile, and ErrStopping for a run asked to start while icebath stops.
 var (
 	ErrBusy     = errors.New("The session is busy with a reply.")
-	ErrUnknown  = connect.NewError(connect.CodeNotFound, "That run is not active. Reopen the run list to refresh it.")
+	ErrUnknown  = connect.NewError(connect.CodeNotFound, "That run is not active: it ended, or no icebath process runs it for this profile.")
 	ErrStopping = errors.New("icebath is stopping, so the run did not start.")
 )
 
@@ -900,6 +943,18 @@ func (r *Runner) StopRun(profile, id, why string) (Record, error) {
 		}
 	}
 	return Record{}, ErrUnknown
+}
+
+// Stopping says what a stop request did to record, the run as StopRun returned it: it stops here, the icebath process running it stops
+// it at its next check, or, for a run its process left behind, it is booked as stopped instead of resuming.
+func Stopping(record Record) string {
+	switch {
+	case record.State == Left:
+		return "Stop requested. The icebath process that ran it exited, so it is booked as stopped, with your reason, instead of resuming."
+	case record.PID != 0 && record.PID != os.Getpid():
+		return "Stop requested. The icebath process running it stops it at its next check, within a few seconds."
+	}
+	return "The run is stopping."
 }
 
 // CancelOf stops the profile's active runs for the source and origin, for example a job's runs, in this icebath or another, and returns

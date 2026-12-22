@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 
+	"github.com/nickheyer/icebath/v2/internal/slash"
 	"github.com/nickheyer/icebath/v2/internal/tools"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
@@ -15,8 +16,17 @@ type surfaceKey struct{}
 // limitedKey tags a slash command's context when its sender runs under a list of allowed commands.
 type limitedKey struct{}
 
-// FromSurface tags ctx with the client surface a slash command came from ("tui", a chat app name,
-// etc.) and whether the sender is restricted to an allowed-commands list.
+// callKey tags a slash command's context with the call it came in, which a verb asks for work only the caller's client does.
+type callKey struct{}
+
+// Calling tags ctx with the slash call a command came in, so a sign-in asks that call to open its link in the caller's client
+// (slash.Call.OpenLink).
+func Calling(ctx context.Context, call *slash.Call) context.Context {
+	return context.WithValue(ctx, callKey{}, call)
+}
+
+// FromSurface tags ctx with the surface a slash command came from (a surface of icebath's own clients or the name of a chat app) and
+// whether the sender is restricted to an allowed-commands list.
 func FromSurface(ctx context.Context, surface string, limited bool) context.Context {
 	ctx = context.WithValue(ctx, surfaceKey{}, strings.ToLower(strings.TrimSpace(surface)))
 	return context.WithValue(ctx, limitedKey{}, limited)
@@ -28,15 +38,23 @@ func localSurface(ctx context.Context) bool {
 	return tools.Local(surface)
 }
 
-// changing returns the mutating subcommand phrase (such as "install" or "pack remove") for a
-// /extensions call, or "" for read-only and disable operations.
+// changing returns the mutating subcommand phrase (such as "install" or "pack remove") for a /extensions call, or "" for read-only and
+// disable operations. Bare install, add and update only list the catalog or the updates, and add installs as install does.
 func changing(verb string, words []strs.Word) string {
 	sub := ""
 	if len(words) > 0 {
 		sub = strings.ToLower(words[0].Text)
 	}
 	switch verb {
-	case "install", "update", "on", "remove", "restart", "signin", "signout", "refresh":
+	case "install", "add", "update":
+		if len(words) == 0 {
+			return ""
+		}
+		if verb == "add" {
+			return "install"
+		}
+		return verb
+	case "on", "remove", "restart", "signin", "signout", "refresh":
 		return verb
 	case "pack", "packs":
 		switch sub {
@@ -74,7 +92,7 @@ func held(ctx context.Context, what string) error {
 	limited, _ := ctx.Value(limitedKey{}).(bool)
 	if limited || !tools.Local(surface) || tools.AuthorOf(ctx) != (tools.Author{}) {
 		return errors.New("/extensions " + what + " modifies what runs in this profile and can only run locally in icebath. " +
-			"Run it from a local icebath window instead.")
+			"Run it from an icebath client on this computer instead.")
 	}
 	return nil
 }

@@ -3,37 +3,76 @@ syntax = "proto3";
 package icebath.plugins.checkpoints.v1;
 
 import "google/protobuf/timestamp.proto";
+import "icebath/options/v1/options.proto";
+import "icebath/tools/v1/tools.proto";
 
+// File checkpoints: snapshots of a session's project saved before the agent changes files, which a restore brings back, and the store
+// that keeps them per profile.
 service CheckpointService {
   // Lists checkpoints for a session's project, newest first.
-  rpc List(ListRequest) returns (ListResponse);
+  rpc List(ListRequest) returns (ListResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
   // Returns the diff in the session's project since a given checkpoint.
-  rpc Diff(DiffRequest) returns (DiffResponse);
-  // Restores a session's project or a single file to the state recorded in a checkpoint.
-  rpc Restore(RestoreRequest) returns (RestoreResponse);
+  rpc Diff(DiffRequest) returns (DiffResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Restores a session's project or a single file to the state recorded in a checkpoint. A request sent again with the same request_id
+  // gets the first answer and does nothing twice.
+  rpc Restore(RestoreRequest) returns (RestoreResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
   // Returns disk usage and project status for a profile's checkpoint store.
-  rpc Status(StatusRequest) returns (StatusResponse);
-  // Removes orphaned and stale project stores, then enforces the maximum store size.
-  rpc Prune(PruneRequest) returns (PruneResponse);
-  // Deletes all checkpoints for a profile.
-  rpc Clear(ClearRequest) returns (ClearResponse);
-  // Deletes legacy checkpoint archives created before the current store format.
-  rpc ClearLegacy(ClearLegacyRequest) returns (ClearLegacyResponse);
+  rpc Status(StatusRequest) returns (StatusResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Deletes the checkpoints of projects unchanged for the retention period and of projects whose folder is gone that the request
+  // confirms, then drops the oldest checkpoints until the store fits its size limit, always keeping each project's newest. The retention
+  // period and the size limit are the profile's settings unless the request gives its own. A project whose folder is gone is never
+  // deleted for that unless the request names it, because a folder looks gone while its drive, network share or VPN is disconnected: the
+  // response lists the ones left, so a client can ask its user and prune again naming them. A dry run deletes nothing and reports what
+  // would go. A request sent again with the same request_id gets the first answer and does nothing twice.
+  rpc Prune(PruneRequest) returns (PruneResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Deletes all checkpoints for a profile. A request sent again with the same request_id gets the first answer and does nothing twice.
+  rpc Clear(ClearRequest) returns (ClearResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Deletes legacy checkpoint archives created before the current store format. A request sent again with the same request_id gets the
+  // first answer and does nothing twice.
+  rpc ClearLegacy(ClearLegacyRequest) returns (ClearLegacyResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
 }
 
+// One checkpoint of a project.
 message Checkpoint {
+  // Full commit hash of the checkpoint.
   string hash = 1;
+  // Short hash a restore accepts.
   string short = 2;
+  // When the checkpoint was saved.
   google.protobuf.Timestamp when = 3;
   // Snapshot trigger reason, such as "before patch".
   string reason = 4;
   // Diff summary relative to the preceding checkpoint.
   int32 files = 5;
+  // Lines added since the preceding checkpoint.
   int32 insertions = 6;
+  // Lines removed since the preceding checkpoint.
   int32 deletions = 7;
 }
 
 message ListRequest {
+  // Session whose project's checkpoints are listed.
   string session_id = 1;
   // Target profile name; defaults to the active profile if empty. Sessions in other profiles are not matched.
   string profile = 2;
@@ -42,16 +81,18 @@ message ListRequest {
 message ListResponse {
   // Indicates whether checkpoints are enabled for the session's profile.
   bool enabled = 1;
-  // Reason local checkpoints cannot serve the session's terminal backend, or empty if supported.
+  // Reason local checkpoints cannot serve the session's command backend, or empty if supported.
   string refusal = 2;
   // Project directory path covered by the checkpoints.
   string directory = 3;
+  // The project's checkpoints, newest first.
   repeated Checkpoint checkpoints = 4;
   // Session profile name governing checkpoint settings.
   string profile = 5;
 }
 
 message DiffRequest {
+  // Session whose project is compared.
   string session_id = 1;
   // 1-based list index or commit hash of the target checkpoint.
   string checkpoint = 2;
@@ -60,12 +101,19 @@ message DiffRequest {
 }
 
 message DiffResponse {
+  // Full hash of the checkpoint compared against.
   string hash = 1;
+  // Summary of the changed files, as `git diff --stat` prints it.
   string stat = 2;
+  // The changes as a unified diff.
   string diff = 3;
+  // Every line of diff with its kind, classified with the hunk counts taken into account, so a "---" or "+++" line inside a hunk is a
+  // removed or added line and not a file header.
+  repeated icebath.tools.v1.DiffLine lines = 4;
 }
 
 message RestoreRequest {
+  // Session whose project is restored.
   string session_id = 1;
   // 1-based list index or commit hash of the target checkpoint.
   string checkpoint = 2;
@@ -75,19 +123,29 @@ message RestoreRequest {
   bool all = 4;
   // Target profile name; defaults to the active profile if empty. Sessions in other profiles are not matched.
   string profile = 5;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 6;
 }
 
 message RestoreResponse {
-  // Short hash of the restored checkpoint and its trigger reason.
+  // Short hash of the restored checkpoint.
   string restored_to = 1;
+  // Trigger reason of the restored checkpoint.
   string reason = 2;
+  // Project directory the restore wrote to.
   string directory = 3;
+  // Relative path of the single file restored, or empty when the whole project was.
   string file = 4;
   // Indicates whether user edits made since the checkpoint were preserved.
   bool safe = 5;
+  // Relative paths the restore wrote.
   repeated string restored = 6;
+  // Relative paths left as they are because the user changed them since the checkpoint.
   repeated string kept_edits = 7;
+  // Relative paths left as they are because they were too large or unreadable when the checkpoint was saved.
   repeated string kept_oversize = 8;
+  // Relative paths the restore could not delete.
   repeated string failed_deletes = 9;
   // Short hash of the checkpoint that holds the files as they were right before this restore, which undoing the rollback returns to.
   // Empty when no such checkpoint exists, in which case the rollback cannot be undone.
@@ -104,29 +162,46 @@ message StatusRequest {
   string profile = 1;
 }
 
+// A project the checkpoint store keeps checkpoints for.
 message Project {
+  // Key of the project in the store, which PruneRequest.confirmed names.
   string hash = 1;
+  // Folder of the project.
   string workdir = 2;
   // Indicates whether the project directory currently exists on disk.
   bool exists = 3;
+  // When the first checkpoint of the project was saved.
   google.protobuf.Timestamp created = 4;
+  // When the last checkpoint of the project was saved.
   google.protobuf.Timestamp touched = 5;
+  // Number of checkpoints the project has.
   int32 commits = 6;
 }
 
+// A folder left from the checkpoint format before the current store.
 message Archive {
+  // Folder name.
   string name = 1;
+  // Disk use in bytes.
   int64 bytes = 2;
+  // When the folder last changed.
   google.protobuf.Timestamp modified = 3;
 }
 
 message StatusResponse {
+  // Folder of the profile's checkpoint store.
   string base = 1;
+  // True when the store folder exists.
   bool exists = 2;
+  // Bytes the current store takes.
   int64 store_bytes = 3;
+  // Bytes the legacy archives take.
   int64 legacy_bytes = 4;
+  // Bytes the whole checkpoint folder takes.
   int64 total_bytes = 5;
+  // Projects with checkpoints.
   repeated Project projects = 6;
+  // Legacy archives ClearLegacy deletes.
   repeated Archive archives = 7;
   // Cleanup guidance when checkpoints are enabled and store size meets or exceeds its limit, or empty otherwise.
   string footprint = 8;
@@ -135,43 +210,75 @@ message StatusResponse {
 }
 
 message PruneRequest {
-  // Removes projects without snapshots in this many days; disabled when zero.
-  int32 retention_days = 1;
-  // Target maximum store size in megabytes; disabled when zero.
-  int32 max_size_mb = 2;
-  // Removes projects with missing directories on disk.
-  bool orphans = 3;
-  // Restricts orphan pruning to project hashes listed in allow.
-  bool allow_listed = 4;
-  repeated string allow = 5;
+  // Deletes projects with no checkpoint saved in this many days. Unset uses the profile's tools.checkpoints.retention_days with its
+  // references resolved, and zero keeps projects whatever their age. Negative is refused with InvalidArgument.
+  optional int32 retention_days = 1;
+  // Drops the oldest checkpoints until the store takes at most this many megabytes, always keeping each project's newest. Unset uses
+  // the profile's tools.checkpoints.max_total_size_mb with its references resolved, and zero sets no limit. Negative is refused with
+  // InvalidArgument.
+  optional int32 max_size_mb = 2;
   // Target profile name; defaults to the active profile if empty.
   string profile = 6;
+  // Hashes of projects whose folder is gone that may be deleted, as PruneResponse.missing lists them. Only those are deleted for a
+  // missing folder; a hash of a project whose folder exists, or of no project, deletes nothing.
+  repeated string confirmed = 7;
+  // If true, deletes nothing and reports what a prune with the same request would delete.
+  bool dry_run = 8;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 9;
 }
 
 message PruneResponse {
+  // Projects looked at.
   int32 scanned = 1;
+  // Projects deleted, or in a dry run that would be, because their folder is gone and the request confirmed them.
   int32 orphans = 2;
+  // Projects and legacy archives deleted, or in a dry run that would be, because nothing was saved in them for the retention period.
   int32 stale = 3;
+  // Deletions that failed. The server log says why.
   int32 errors = 4;
+  // Bytes freed. In a dry run, the bytes the legacy archives that would go take.
   int64 freed = 5;
+  // Projects whose folder is gone that were kept because the request did not confirm them. Prune again with their hashes in confirmed
+  // to delete them.
+  repeated Project missing = 6;
+  // Projects deleted, or in a dry run the ones that would be.
+  repeated Project deleted = 7;
+  // Retention in days the prune used: the request's, or the profile's setting.
+  int32 retention_days = 8;
+  // Size limit in megabytes the prune used: the request's, or the profile's setting. Zero is no limit.
+  int32 max_size_mb = 9;
+  // In a dry run, how many bytes the store is over its size limit, which the prune would free by dropping the oldest checkpoints.
+  int64 over = 10;
 }
 
 message ClearRequest {
   // Target profile name; defaults to the active profile if empty.
   string profile = 1;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 2;
 }
 
 message ClearResponse {
+  // Bytes freed.
   int64 freed = 1;
 }
 
 message ClearLegacyRequest {
   // Target profile name; defaults to the active profile if empty.
   string profile = 1;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 2;
 }
 
 message ClearLegacyResponse {
+  // Legacy archives deleted.
   int32 deleted = 1;
+  // Bytes freed.
   int64 freed = 2;
+  // Archives that could not be deleted.
   int32 errors = 3;
 }

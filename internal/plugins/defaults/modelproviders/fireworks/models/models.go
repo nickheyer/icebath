@@ -95,7 +95,7 @@ func plane(ctx context.Context, env *models.Env, route provider.Route, rows []pr
 			wanted[parts[1]][row.ID] = true
 		}
 	}
-	headers := map[string]string{"Accept": "application/json", "User-Agent": provider.UserAgent("icebath-cli")}
+	headers := map[string]string{"Accept": "application/json", "User-Agent": provider.UserAgent("icebath")}
 	for name, value := range route.ModelsKeyForm().Headers(route.APIKey) {
 		headers[name] = value
 	}

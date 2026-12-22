@@ -80,34 +80,46 @@ func ParseSeverity(word string) (Severity, bool) {
 	return Severity(max(at, 0)), at >= 0
 }
 
-// Check defines a single security audit check.
+// Check is one security audit check a feature registers.
 type Check struct {
-	// Name uniquely identifies the check (for example, server.address), and Doctor prefixes it with security.
+	// Name identifies the check across every feature: the feature's name, a dot and what it looks at, such as server.address. It is the
+	// prefix of its findings' identifiers, what security.skip names (a dot-ended prefix skips every check under it), and the doctor
+	// check security.<name>.
 	Name string
-	// Title is the display heading in audit reports.
+	// Title is the heading of the check in audit reports.
 	Title string
-	// Global indicates the check inspects host-wide or shared state rather than profile-specific config.
+	// Global says the check inspects the server's computer or state every profile shares rather than the profile's settings: its
+	// findings are the same in every profile, and a dismissal of one holds for every profile.
 	Global bool
-	// Online indicates the check requires network access and is skipped in offline audits.
+	// Online says the check makes network requests, so an offline audit skips it.
 	Online bool
-	// Run executes the check against cfg and returns findings or an execution error.
+	// Run inspects cfg and returns the findings, or an error when it could not look. It makes no change: a change is a finding's Repair.
 	Run func(ctx context.Context, cfg *config.Config) ([]Finding, error)
 }
 
-// Finding describes a detected security issue.
+// Finding is one security issue a check found.
 type Finding struct {
-	// Key uniquely identifies the finding within its check, or "" for single-finding checks.
+	// Key identifies the finding within its check, or is empty for a check that reports one finding. It stays the same from one audit to
+	// the next for the same issue, such as a server or a folder name and never a time or a count, because a dismissal is kept by the
+	// finding's identifier (ID).
 	Key      string
 	Severity Severity
 	// Title is a single-line summary without a trailing period.
 	Title string
 	// About explains the security impact in complete sentences.
 	About string
-	// Fix explains how to resolve the issue, naming the relevant screen or command.
+	// Fix explains how to resolve the issue in sentences that name the slash command with its verb, or the setting key, that fixes it,
+	// and never a client's screen.
 	Fix string
+	// Slash is the slash command, with its verb and arguments, that fixes the issue, such as /mcp remove name, or empty when none does.
+	// A client offers it as the fix.
+	Slash string
+	// Setting is the setting key whose value fixes the issue, or empty when no setting does. A client offers that setting as the fix.
+	Setting string
 	// Repairs summarizes the automatic fix before running Repair, or "" if manual.
 	Repairs string
-	// Repair applies an automatic fix and returns a summary sentence, or nil if manual.
+	// Repair applies an automatic fix and returns a summary sentence, or nil if manual. A repair changes a setting or a file, so the
+	// server runs it only for the user of an icebath client (securityserver.Lowers).
 	Repair func(ctx context.Context) (string, error)
 }
 
@@ -122,8 +134,11 @@ type Component struct {
 	// Fix, Repairs, and Repair override the default update remediation guidance.
 	Fix, Repairs string
 	Repair       func(ctx context.Context) (string, error)
+	// Slash and Setting name the slash command and the setting key that update the package (Finding.Slash, Finding.Setting).
+	Slash, Setting string
 }
 
+// Registrant is a feature that contributes security checks.
 type Registrant interface {
 	// Checks returns fast-to-construct security checks for cfg, while expensive work belongs in Run.
 	Checks(cfg *config.Config) []Check
@@ -138,16 +153,19 @@ type Inventory interface {
 // Checks is a static slice of registered security checks.
 type Checks []Check
 
+// Checks returns the checks as they are.
 func (c Checks) Checks(*config.Config) []Check {
 	return c
 }
 
+// Registry holds the features that contribute security checks.
 type Registry struct {
 	registrants registry.List[Registrant]
-	// host is the parent Security instance (nil on the root registry).
+	// Host the registry is nested in, nil for the host's own
 	host *Security
 }
 
+// Register appends registrant.
 func (r *Registry) Register(registrant Registrant) {
 	r.registrants.Register(registrant)
 }
@@ -211,6 +229,8 @@ type Security struct {
 	started bool
 }
 
+// New returns the security audit of the profiles cfg serves, with the checks of its own: known flaws in the packages icebath runs and
+// the server's computer.
 func New(cfg *config.Config) *Security {
 	s := &Security{config: cfg, audits: map[string]*sync.Mutex{}}
 	s.Registry.host = s
@@ -394,7 +414,7 @@ func (s *Security) Audit(ctx context.Context, cfg *config.Config, how Audit) (Re
 
 // report assembles and sorts a Report from completed check results.
 func (s *Security) report(cfg *config.Config, results []looked) Report {
-	dismissed := cfg.GetStringSlice(securityconfig.Dismissed)
+	dismissed := Dismissed(cfg)
 	report := Report{Profile: cfg.Profile(), At: time.Now()}
 	for _, result := range results {
 		ran := Ran{Name: result.check.Name, Title: result.check.Title, Global: result.check.Global, Online: result.check.Online,
@@ -403,12 +423,18 @@ func (s *Security) report(cfg *config.Config, results []looked) Report {
 		for _, finding := range result.findings {
 			id := ID(result.check.Name, finding.Key)
 			report.Findings = append(report.Findings, Found{ID: id, Check: result.check.Name, CheckTitle: result.check.Title, Key: finding.Key,
-				Severity: finding.Severity, Title: finding.Title, About: finding.About, Fix: finding.Fix, Repairs: repairs(finding),
-				Dismissed: slices.Contains(dismissed, id), Global: result.check.Global})
+				Severity: finding.Severity, Title: finding.Title, About: finding.About, Fix: finding.Fix, Slash: finding.Slash,
+				Setting: finding.Setting, Repairs: repairs(finding), Dismissed: slices.Contains(dismissed, id), Global: result.check.Global})
 		}
 	}
 	report.order()
 	return report
+}
+
+// Dismissed returns the identifiers of every finding dismissed for cfg's profile: those of the profile's own checks, and those of the
+// checks that inspect the server's computer, dismissed for every profile.
+func Dismissed(cfg *config.Config) []string {
+	return slices.Concat(cfg.GetStringSlice(securityconfig.Dismissed), cfg.GetStringSlice(securityconfig.HostDismissed))
 }
 
 // repairs returns the Repair summary string, or "" if no automatic repair exists.
@@ -453,7 +479,7 @@ func (s *Security) Repair(ctx context.Context, cfg *config.Config, ids []string)
 			order = append(order, id)
 		}
 	}
-	dismissed := cfg.GetStringSlice(securityconfig.Dismissed)
+	dismissed := Dismissed(cfg)
 	if len(ids) == 0 {
 		ids = slices.DeleteFunc(order, func(id string) bool { return standing[id].Repair == nil || slices.Contains(dismissed, id) })
 	}
@@ -484,36 +510,81 @@ func (s *Security) Repair(ctx context.Context, cfg *config.Config, ids []string)
 func repair(ctx context.Context, finding Finding) (said string, err error) {
 	defer func() {
 		if recovered := recover(); recovered != nil {
-			said, err = "", fmt.Errorf("repair panicked: %v", recovered)
+			said, err = "", fmt.Errorf("The repair stopped unexpectedly: %v. This is an icebath bug.", recovered)
 		}
 	}()
 	return finding.Repair(ctx)
 }
 
-// Dismiss marks finding IDs as dismissed (or restores them) in config and updates the persisted report.
+// Dismiss marks finding IDs as dismissed (or restores them) and updates the persisted report. Each ID must name a registered check: a
+// finding of a check that inspects the server's computer (Check.Global) is kept in security_host.dismissed for every profile, any
+// other in the profile's security.dismissed. Restoring an ID names a dismissal to remove, so it is taken from both lists.
 func (s *Security) Dismiss(cfg *config.Config, ids []string, restore bool) (Report, error) {
-	defer s.lock(cfg.Profile())()
-	dismissed := slices.Clone(cfg.GetStringSlice(securityconfig.Dismissed))
+	checks := s.Checks(cfg)
+	var named, unknown []string
 	for _, id := range ids {
-		switch at := slices.Index(dismissed, id); {
-		case restore && at >= 0:
-			dismissed = slices.Delete(dismissed, at, at+1)
-		case !restore && at < 0:
-			dismissed = append(dismissed, id)
+		if id = strings.TrimSpace(id); id == "" {
+			continue
+		}
+		named = append(named, id)
+		if !restore && checkOf(checks, id) == nil {
+			unknown = append(unknown, strs.Typed(id))
 		}
 	}
-	if err := cfg.Set(securityconfig.Dismissed, dismissed); err != nil {
+	ids = named
+	if len(unknown) > 0 {
+		return Report{}, &UnknownError{IDs: unknown}
+	}
+	defer s.lock(cfg.Profile())()
+	own := slices.Clone(cfg.GetStringSlice(securityconfig.Dismissed))
+	shared := slices.Clone(cfg.GetStringSlice(securityconfig.HostDismissed))
+	for _, id := range ids {
+		if restore {
+			own = slices.DeleteFunc(own, func(kept string) bool { return kept == id })
+			shared = slices.DeleteFunc(shared, func(kept string) bool { return kept == id })
+			continue
+		}
+		into := &own
+		if checkOf(checks, id).Global {
+			into = &shared
+		}
+		if !slices.Contains(*into, id) {
+			*into = append(*into, id)
+		}
+	}
+	if err := cfg.SetAll(map[string]any{securityconfig.Dismissed: own, securityconfig.HostDismissed: shared}); err != nil {
 		return Report{}, err
 	}
 	report, ok := load(cfg)
 	if !ok {
 		return Report{Profile: cfg.Profile()}, nil
 	}
+	dismissed := slices.Concat(own, shared)
 	for i := range report.Findings {
 		report.Findings[i].Dismissed = slices.Contains(dismissed, report.Findings[i].ID)
 	}
 	report.order()
 	return report, save(cfg, report)
+}
+
+// checkOf returns the check among checks whose findings id names, or nil when none does.
+func checkOf(checks []Check, id string) *Check {
+	for i := range checks {
+		if id == checks[i].Name || strings.HasPrefix(id, checks[i].Name+"/") {
+			return &checks[i]
+		}
+	}
+	return nil
+}
+
+// UnknownError refuses a dismissal of findings no registered check reports.
+type UnknownError struct {
+	// IDs are the finding identifiers that name no check.
+	IDs []string
+}
+
+func (e *UnknownError) Error() string {
+	return "No security check reports " + strs.And(e.IDs) + ", so nothing was dismissed. /security lists the findings."
 }
 
 // Last loads the profile's latest persisted report with current dismissal flags applied.
@@ -522,7 +593,7 @@ func (s *Security) Last(cfg *config.Config) (Report, bool) {
 	if !ok {
 		return Report{}, false
 	}
-	dismissed := cfg.GetStringSlice(securityconfig.Dismissed)
+	dismissed := Dismissed(cfg)
 	for i := range report.Findings {
 		report.Findings[i].Dismissed = slices.Contains(dismissed, report.Findings[i].ID)
 	}

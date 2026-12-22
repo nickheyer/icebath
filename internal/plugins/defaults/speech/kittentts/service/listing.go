@@ -149,5 +149,6 @@ func voice(ctx context.Context, job *speech.Job, request speech.Request, name st
 	if row, ok := speech.First(rows, nil); ok {
 		return row.ID, nil
 	}
-	return "", speech.Misconfigured(fmt.Sprintf("No KittenTTS voice is set, and the model %s does not list any voices. Set Voice on the KittenTTS page.", name))
+	return "", speech.Misconfigured(fmt.Sprintf("No KittenTTS voice is set, and the model %s does not list any voices. Set %s in /settings.", name,
+		config.Voice))
 }

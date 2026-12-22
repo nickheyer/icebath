@@ -190,10 +190,18 @@ func (s *Store) Stored(a Attachment) (string, error) {
 	return path, nil
 }
 
-// noAttachment formats a not-found error for an attachment ID.
-func noAttachment(id int64) error {
-	return fmt.Errorf("Attachment %d does not exist. Run /kanban attachments to list a task's attachments.", id)
+// ErrNoAttachment is matched by the refusal of an attachment ID the board does not have.
+var ErrNoAttachment = errors.New("Attachment not found. Run /kanban attachments to list a task's attachments.")
+
+// noAttachment is the refusal of an attachment ID the board does not have.
+type noAttachment int64
+
+func (n noAttachment) Error() string {
+	return fmt.Sprintf("Attachment %d does not exist. Run /kanban attachments to list a task's attachments.", int64(n))
 }
+
+// Is matches ErrNoAttachment.
+func (n noAttachment) Is(target error) bool { return target == ErrNoAttachment }
 
 // Detach deletes an attachment record and removes its backing file if unreferenced.
 func (s *Store) Detach(ctx context.Context, id int64) (Attachment, error) {

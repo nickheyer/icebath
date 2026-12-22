@@ -49,7 +49,8 @@ func (c *Config) Hold(key, value string) (Held, error) {
 		return Held{}, &IgnoredError{}
 	}
 	_, setting, whole := c.Setting(key)
-	reads := whole && len(setting.Env) > 0 && EnvName(setting.Env[0])
+	// A launch variable is never written to a keys file, so the value of its setting gets a variable of its own, read through a reference.
+	reads := whole && len(setting.Env) > 0 && EnvName(setting.Env[0]) && !LaunchOnly(setting.Env[0])
 	// Reject masked copies of stored credentials and sanitize invalid characters.
 	var stored []string
 	if reads {

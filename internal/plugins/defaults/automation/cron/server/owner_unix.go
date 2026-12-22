@@ -9,7 +9,7 @@ import (
 	"github.com/rs/zerolog/log"
 )
 
-// owner returns the owner of path, or of its folder when path does not exist yet, before a rewrite; ok is false when neither can be read.
+// owner returns the owner of path, or of its folder when path does not exist yet, before a rewrite. ok is false when neither can be read.
 func owner(path, dir string) (uid, gid int, ok bool) {
 	for _, probe := range []string{path, dir} {
 		if info, err := os.Stat(probe); err == nil {
@@ -29,6 +29,6 @@ func keepOwner(path string, uid, gid int, known bool) {
 	}
 	if err := os.Chown(path, uid, gid); err != nil {
 		log.Warn().Str("path", path).Int("uid", uid).Int("gid", gid).Err(err).
-			Msg("Could not hand the rewritten job store back to its owner; an icebath running as that user may no longer write it")
+			Msg("Could not hand the rewritten job store back to its owner, so an icebath running as that user may no longer write it")
 	}
 }

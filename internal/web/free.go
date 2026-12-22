@@ -12,7 +12,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/mcp"
 	webconfig "github.com/nickheyer/icebath/v2/internal/web/config"
-	"github.com/nickheyer/icebath/v2/pkg/term"
+	"github.com/nickheyer/icebath/v2/pkg/safetext"
 )
 
 const allPaid = "All keyless web providers are pinned to paid tiers."
@@ -39,7 +39,7 @@ func FreeMCP(ctx context.Context, cfg *config.Config, endpoint, tool string, arg
 		if block == nil {
 			continue
 		}
-		if text := term.StripTags(block.Text); text != "" {
+		if text := safetext.StripTags(block.Text); text != "" {
 			if !result.IsError {
 				return text, nil
 			}

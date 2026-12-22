@@ -38,7 +38,7 @@ func (c checks) key(_ context.Context, cfg *config.Config) ([]security.Finding, 
 		path := where.Path
 		out = append(out, security.Finding{Key: "open", Severity: security.High, Title: "Others can read the vault key",
 			About:   reach.Subject() + " can " + reach.Said() + " " + path + " and decrypt all stored vault items.",
-			Fix:     "Restrict " + path + " permissions to your user, or move the key to the keychain in /vault.",
+			Fix:     "Restrict " + path + " permissions to your user, or move the key to the keychain with /vault key move keychain.",
 			Repairs: "Restricts " + path + " access to your user only.",
 			Repair: func(context.Context) (string, error) {
 				if err := security.Private(path); err != nil {
@@ -49,7 +49,7 @@ func (c checks) key(_ context.Context, cfg *config.Config) ([]security.Finding, 
 	}
 	out = append(out, security.Finding{Key: "beside", Severity: security.Low, Title: "The vault key is stored next to the vault",
 		About:   "The vault key is stored as a file alongside the encrypted vault, so copies or backups of the profile folder include both.",
-		Fix:     "Move the key to the system keychain in /vault.",
+		Fix:     "Move the key to the system keychain with /vault key move keychain.",
 		Repairs: "Moves the vault key to " + where.Keychain + ".",
 		Repair: func(context.Context) (string, error) {
 			moved, err := c.vault.MoveKey(cfg, "keychain")

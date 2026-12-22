@@ -99,10 +99,10 @@ func (s *Scheduler) failureNotice(cfg *config.Config, job *Job, result outcome, 
 			"of this alert are held back. Check it with /cron doctor.", name, reason)
 	case result.kind == failScript:
 		return fmt.Sprintf("Job %q failed: its script ran past its time limit, so no model was used. Check the script's output under %s "+
-			"or with /cron runs %s, then run it again with /cron run %s.", name, output, id, id)
+			"or with /cron outputs %s, then run it again with /cron run %s.", name, output, id, id)
 	case ran != nil && ran.Reply.Halt == runner.HaltIdle:
 		return fmt.Sprintf("Job %q failed: it stalled, doing nothing for too long, and was stopped. See what it was doing in the saved "+
-			"output under %s or with /cron runs %s, then run it again with /cron run %s.", name, output, id, id)
+			"output under %s or with /cron outputs %s, then run it again with /cron run %s.", name, output, id, id)
 	}
 	// An agentless job never reaches a model, so its script's own words, such as a status code it printed, are not a provider failure.
 	if ran != nil && !job.NoAgent {
@@ -129,8 +129,8 @@ func (s *Scheduler) failureNotice(cfg *config.Config, job *Job, result outcome, 
 			return fmt.Sprintf("Job %q failed: %s. %s Run history: /cron runs %s.", name, cause, act, id)
 		}
 	}
-	return fmt.Sprintf("Job %q failed: %s. See the full run with /cron runs %s (output saved under %s); run it again with /cron run %s, "+
-		"edit it with /cron edit %s, or pause it with /cron pause %s.", name, oneLine(result.failure), id, output, id, id, id)
+	return fmt.Sprintf("Job %q failed: %s. Read the full run with /cron outputs %s (output saved under %s). Run it again with /cron run "+
+		"%s, edit it with /cron edit %s, or pause it with /cron pause %s.", name, oneLine(result.failure), id, output, id, id, id)
 }
 
 // fallbacksSaid tells what became of the fallback models of a failed unpinned run: they failed too, or there are none to take over.
@@ -141,7 +141,7 @@ func (s *Scheduler) fallbacksSaid(cfg *config.Config) string {
 	return "No fallback model is set up: add one under Agent in /settings, or set a default model for jobs under Jobs in /settings."
 }
 
-// noticeChars bounds the failure text quoted in a failure notice; the full failure stays in the run's saved output.
+// noticeChars bounds the failure text quoted in a failure notice. The full failure stays in the run's saved output.
 const noticeChars = 180
 
 // oneLine condenses a failure to the single line a failure notice quotes: whitespace collapsed, no closing period, and cut to noticeChars.

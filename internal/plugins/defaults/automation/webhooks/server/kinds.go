@@ -15,23 +15,28 @@ const Signed = "signed"
 
 // Kind defines how a webhook receives and verifies events.
 type Kind struct {
-	// Lowercase identifier stored on the hook and shown in the UI (for example, signed or graph).
+	// Lowercase identifier stored on the hook and reported to clients (for example, signed or graph).
 	Name string
 	// Display title and short description.
 	Title, About string
 	// Posted is true when external senders POST directly to the listener using the hook secret.
 	Posted bool
-	// Check validates a hook before saving and populates derived fields; nil if no extra validation is needed.
+	// Changes lists the change types a hook of this kind may limit itself to (Hook.Changes), nil when the kind takes none.
+	Changes []string
+	// Check validates a hook before saving and populates derived fields, nil if no extra validation is needed.
 	Check func(ctx context.Context, cfg *config.Config, hook *Hook) error
-	// Address returns the display URL for the webhook; nil to use the default listener URL.
+	// Address returns the display URL for the webhook, nil to use the default listener URL.
 	Address func(cfg *config.Config, hook *Hook) string
-	// Changed syncs external state when a hook is created, updated, or removed; nil if unused.
+	// Changed syncs external state when a hook is created, updated, or removed, nil if unused.
 	Changed func(ctx context.Context, cfg *config.Config, name string)
-	// Prompt builds the agent prompt for an event; nil to use the default template rendering.
+	// Prompt builds the agent prompt for an event, nil to use the default template rendering.
 	Prompt func(hook *Hook, payload any, event string) string
-	// Detail returns extra lines displayed beside the webhook address; nil if none.
+	// Detail returns extra status lines of the webhook (Hook.details), nil if none.
 	Detail func(cfg *config.Config, hook *Hook) []string
-	// Renew refreshes external state such as subscriptions and returns a status message; nil if unsupported.
+	// Watched returns the files whose changes move the Detail lines of cfg's webhooks of this kind, so a watch of the webhook list hears
+	// them. Nil when the details come from nothing on disk.
+	Watched func(cfg *config.Config) []string
+	// Renew refreshes external state such as subscriptions and returns a status message, nil if unsupported.
 	Renew func(ctx context.Context, cfg *config.Config, hook *Hook) (string, error)
 }
 
@@ -42,7 +47,7 @@ type Registrant interface {
 
 type Registry struct {
 	registrants []Registrant
-	// Enclosing service; nil on the top-level registry.
+	// Enclosing service, nil on the top-level registry.
 	host *Service
 }
 

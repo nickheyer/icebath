@@ -287,26 +287,39 @@ func (s *Store) trim(wd, name string) {
 
 // PruneOptions configures Store.Prune.
 type PruneOptions struct {
-	// Delete projects not snapshotted within this duration (0 disables).
+	// Delete projects not snapshotted within this duration (0 keeps them whatever their age).
 	Retention time.Duration
-	// Delete projects with missing directories.
-	Orphans bool
-	// Target store size limit in MB (0 disables).
+	// Target store size limit in MB (0 sets no limit).
 	MaxTotalMB int
-	// Optional set of project hashes eligible for orphan removal (nil allows all).
-	Allow map[string]bool
+	// Hashes of projects whose folder is gone that may be deleted. A project is deleted for a gone folder only when it is named here,
+	// because a folder looks gone while its drive, network share or VPN is disconnected.
+	Confirmed map[string]bool
+	// Report what would be deleted and delete nothing.
+	DryRun bool
 }
 
 // Pruned summarizes the results of a Store.Prune run.
 type Pruned struct {
+	// Projects looked at
 	Scanned int
+	// Projects deleted, or in a dry run that would be, because their folder is gone and they were confirmed
 	Orphans int
-	Stale   int
-	Errors  int
-	Freed   int64
+	// Projects and legacy archives deleted, or in a dry run that would be, because nothing was saved in them for the retention period
+	Stale int
+	// Deletions that failed
+	Errors int
+	// Bytes freed, or in a dry run the bytes of the legacy archives that would go
+	Freed int64
+	// Projects whose folder is gone that were kept because they were not confirmed
+	Missing []ProjectStatus
+	// Projects deleted, or in a dry run the ones that would be
+	Deleted []ProjectStatus
+	// In a dry run, bytes the store is over its size limit, which a prune frees by dropping the oldest checkpoints
+	Over int64
 }
 
-// Prune removes stale archives, orphan or stale projects, reclaims garbage, and enforces the store size limit.
+// Prune removes stale archives, confirmed orphan or stale projects, reclaims garbage, and enforces the store size limit. A dry run only
+// reports what it would remove.
 func (s *Store) Prune(o PruneOptions) (Pruned, error) {
 	var pruned Pruned
 	if !fsx.Exists(s.base) {
@@ -340,6 +353,11 @@ func (s *Store) prune(o PruneOptions, pruned *Pruned) error {
 			continue
 		}
 		freed := size(path)
+		if o.DryRun {
+			pruned.Freed += freed
+			pruned.Stale++
+			continue
+		}
 		if err := removeTree(path); err != nil {
 			pruned.Errors++
 			log.Warn().Err(err).Msg("Failed to delete archive " + path)
@@ -349,7 +367,36 @@ func (s *Store) prune(o PruneOptions, pruned *Pruned) error {
 		pruned.Stale++
 	}
 	if !s.made() {
-		pruned.Freed = max(pruned.Freed, before-size(s.base))
+		if !o.DryRun {
+			pruned.Freed = max(pruned.Freed, before-size(s.base))
+		}
+		return nil
+	}
+	// Every project is judged before anything changes, so what goes and what stays is known, with its checkpoint count, in a dry run too.
+	var missing, doomed []project
+	reasons := map[string]string{}
+	for _, meta := range s.projects() {
+		pruned.Scanned++
+		switch why := verdict(o, cutoff, meta); why {
+		case "orphan", "stale":
+			doomed = append(doomed, meta)
+			reasons[meta.Hash] = why
+		case "missing":
+			missing = append(missing, meta)
+		}
+	}
+	pruned.Missing, pruned.Deleted = s.counted(context.Background(), missing), s.counted(context.Background(), doomed)
+	if o.DryRun {
+		for _, why := range reasons {
+			if why == "orphan" {
+				pruned.Orphans++
+			} else {
+				pruned.Stale++
+			}
+		}
+		if limit := int64(o.MaxTotalMB) * 1024 * 1024; limit > 0 {
+			pruned.Over = max(0, size(s.store())-limit)
+		}
 		return nil
 	}
 	// Expire stale background command records and their marks before sweeping unreferenced marks.
@@ -359,20 +406,10 @@ func (s *Store) prune(o PruneOptions, pruned *Pruned) error {
 	// Clear stale commit-graph and pack lock files left if an earlier git gc was killed.
 	git.SweepObjectLocks(s.store())
 	deleted := false
-	for _, meta := range s.projects() {
-		pruned.Scanned++
-		orphan := o.Orphans && (meta.Workdir == "" || gone(meta.Workdir, meta.ParentDev, meta.ParentIno))
-		reason := ""
-		switch {
-		case orphan && (o.Allow == nil || o.Allow[meta.Hash]):
-			reason = "orphan"
-		case o.Retention > 0 && meta.Touched > 0 && meta.Touched < float64(cutoff.UnixNano())/1e9:
-			reason = "stale"
-		default:
-			continue
-		}
+	for i, meta := range doomed {
 		if ok, _, _ := s.git(s.base, step{allowed: []int{128}}, "update-ref", "-d", ref(meta.Hash)); !ok {
 			pruned.Errors++
+			pruned.Deleted = pruned.Deleted[:i]
 			return nil
 		}
 		os.Remove(s.index(meta.Hash))
@@ -380,7 +417,7 @@ func (s *Store) prune(o PruneOptions, pruned *Pruned) error {
 		os.Remove(s.ledgerPath(meta.Hash))
 		os.Remove(s.aliasPath(meta.Hash))
 		deleted = true
-		if reason == "orphan" {
+		if reasons[meta.Hash] == "orphan" {
 			pruned.Orphans++
 		} else {
 			pruned.Stale++
@@ -392,6 +429,21 @@ func (s *Store) prune(o PruneOptions, pruned *Pruned) error {
 	}
 	pruned.Freed = max(pruned.Freed, before-size(s.base))
 	return nil
+}
+
+// verdict says why a prune with o deletes meta: "orphan" for a project whose folder is gone and that o confirms, "stale" for one nothing
+// was saved in since cutoff, "missing" for one whose folder is gone that o does not confirm, which stays, or "" for one that stays.
+func verdict(o PruneOptions, cutoff time.Time, meta project) string {
+	orphan := meta.Workdir == "" || gone(meta.Workdir, meta.ParentDev, meta.ParentIno)
+	switch {
+	case orphan && o.Confirmed[meta.Hash]:
+		return "orphan"
+	case o.Retention > 0 && meta.Touched > 0 && meta.Touched < float64(cutoff.UnixNano())/1e9:
+		return "stale"
+	case orphan:
+		return "missing"
+	}
+	return ""
 }
 
 // settle runs garbage collection if needed and trims the store to fit within limit.
@@ -490,8 +542,8 @@ func (s *Store) footprint(taken int64) string {
 		return ""
 	}
 	return fmt.Sprintf("Checkpoints use %s, more than the %s limit. Each project's newest checkpoint is always kept. If you "+
-		"don't use /rollback, disable checkpoints in /settings under Tools › Checkpoints and clear them in /checkpoints. Otherwise, lower "+
-		"Retention or raise Disk limit in /settings.", strs.Size(float64(taken)),
+		"don't use /rollback, disable checkpoints in /settings under Tools › Checkpoints and delete them with /checkpoints clear. "+
+		"Otherwise, free space now with /checkpoints prune, and lower Retention or raise Disk limit in /settings.", strs.Size(float64(taken)),
 		s.told(checkpointsconfig.MaxTotalSize, strs.Size(float64(s.totalMB)*1024*1024)))
 }
 

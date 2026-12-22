@@ -17,7 +17,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// attaching checks host tools required for clipboard image pasting and PDF page rendering.
+// attaching checks host tools required for attaching the clipboard image and rendering PDF pages.
 type attaching struct {
 	// terminal executes commands and provides sudo credentials when package installs require root.
 	terminal *terminal.Terminal
@@ -44,23 +44,25 @@ func (a attaching) pdfs(_ context.Context, cfg *config.Config) ([]doctor.Finding
 	return []doctor.Finding{finding}, nil
 }
 
-// clipboard checks whether a desktop clipboard and image-reading tool are available for /paste.
+// clipboard checks whether the server's desktop clipboard and an image-reading tool are available for attaching the clipboard image.
 func (a attaching) clipboard(_ context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	err := clipimage.Blocker(clipimage.Here(), clipimage.Installed)
 	missing, lacks := errors.AsType[*clipimage.Missing](err)
 	switch {
 	case lacks:
-		finding := doctor.Finding{Status: doctor.Warn, Text: missing.Program + " is missing, so images on the clipboard can't be pasted",
+		finding := doctor.Finding{Status: doctor.Warn,
+			Text:   missing.Program + " is missing, so images on the server's clipboard can't be attached",
 			Detail: "package " + missing.Package, Fix: missing.Remedy(), Key: "missing"}
 		if installer, ok := proc.Installs(missing.Packages); ok {
 			finding.Repair = a.installing(cfg, installer)
 		}
 		return []doctor.Finding{finding}, nil
 	case err != nil:
-		return []doctor.Finding{{Status: doctor.Note, Text: "No desktop clipboard is reachable here; attach images by file path",
+		return []doctor.Finding{{Status: doctor.Note,
+			Text:   "No desktop clipboard is reachable on the server, so attach images by file path or send their bytes",
 			Detail: err.Error(), Key: "unreachable"}}, nil
 	}
-	return []doctor.Finding{{Status: doctor.Good, Text: "Images on the clipboard can be pasted"}}, nil
+	return []doctor.Finding{{Status: doctor.Good, Text: "Images on the server's clipboard can be attached"}}, nil
 }
 
 // proxies lists proxy environment variables forwarded to package-manager commands.

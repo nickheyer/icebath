@@ -26,26 +26,40 @@ type Matcher struct {
 	re *regexp2.Regexp
 }
 
-// matcher compiles text as a regex while keeping written for warning messages; invalid patterns fall back to exact matching.
+// matcher compiles text as a regex while keeping written for warning messages. An invalid pattern matches only the tool with exactly
+// that name, and nothing or shellconfig.All matches every tool.
 func (r *Registrant) matcher(profile, kind, text, written string) Matcher {
-	m := Matcher{Text: strings.TrimSpace(text), Written: strings.TrimSpace(written)}
-	if m.Text == "" {
-		return Matcher{}
-	}
-	re, err := shellconfig.Pattern(m.Text)
+	m, err := Compile(text)
 	if err != nil {
+		m.Written = strings.TrimSpace(written)
 		// Omit the compile error when written uses env vars so expanded values are not logged.
 		why := ""
 		if m.Written == m.Text {
 			why = fmt.Sprintf(" (%v)", err)
 		}
-		r.warn(profile, fmt.Sprintf("%s matcher %s is not a valid regex%s; falling back to exact tool name match", kind,
+		r.warn(profile, fmt.Sprintf("%s matcher %s is not a valid regex%s, so it matches only the tool with exactly that name", kind,
 			show(m.Written), why))
 		return m
 	}
+	m.Written = strings.TrimSpace(written)
+	return m
+}
+
+// Compile returns the Matcher of the expanded pattern text, which matches every tool when text is blank or shellconfig.All. A pattern
+// that does not compile returns a Matcher that matches only the tool named text exactly, with the compile error.
+func Compile(text string) (Matcher, error) {
+	text = strings.TrimSpace(text)
+	if shellconfig.Every(text) {
+		return Matcher{}, nil
+	}
+	m := Matcher{Text: text, Written: text}
+	re, err := shellconfig.Pattern(text)
+	if err != nil {
+		return m, err
+	}
 	re.MatchTimeout = matchTimeout
 	m.re = re
-	return m
+	return m, nil
 }
 
 // Matches reports whether tool matches the matcher pattern.
@@ -93,18 +107,21 @@ func (r *Registrant) specs(profile string, written, raw any) ([]Spec, bool) {
 	shown, _ := written.(map[string]any)
 	var specs []Spec
 	complete := true
-	for _, event := range slices.Sorted(maps.Keys(block)) {
+	events := slices.Sorted(maps.Keys(block))
+	slices.SortStableFunc(events, func(a, b string) int { return shellconfig.Place(a) - shellconfig.Place(b) })
+	for _, event := range events {
 		entries := block[event]
 		point, known := hooks.PointOf(event)
 		switch {
 		case known && point.NoShell:
-			r.warn(profile, fmt.Sprintf("hook event %s is plugin-only because shell hooks cannot return its directive; skipping hook", show(event)))
+			r.warn(profile, fmt.Sprintf("hook event %s takes plugin hooks alone, as a shell hook cannot return its directive, so the hook is "+
+				"skipped", show(event)))
 			continue
 		case !known:
-			if close := diff.Close(event, hooks.Points(), 1, 0.6); len(close) > 0 {
+			if close := diff.Close(event, Events(), 1, 0.6); len(close) > 0 {
 				r.warn(profile, fmt.Sprintf("unknown hook event %s in %s. Did you mean %s?", show(event), shellconfig.Events, show(close[0])))
 			} else {
-				r.warn(profile, fmt.Sprintf("unknown hook event %s in %s (valid: %s)", show(event), shellconfig.Events, strings.Join(hooks.Points(), ", ")))
+				r.warn(profile, fmt.Sprintf("unknown hook event %s in %s (valid: %s)", show(event), shellconfig.Events, strings.Join(Events(), ", ")))
 			}
 			complete = false
 			continue
@@ -113,7 +130,7 @@ func (r *Registrant) specs(profile string, written, raw any) ([]Spec, bool) {
 		}
 		list, ok := entries.([]any)
 		if !ok {
-			r.warn(profile, fmt.Sprintf("%s.%s must be a list of hook definitions; got %s", shellconfig.Events, event, kindOf(entries)))
+			r.warn(profile, fmt.Sprintf("%s.%s must be a list of hook definitions, not %s", shellconfig.Events, event, kindOf(entries)))
 			complete = false
 			continue
 		}
@@ -140,7 +157,7 @@ func (r *Registrant) entry(profile string, point hooks.Point, index int, raw, wr
 	warn := func(text string) { r.warn(profile, where+text) }
 	entry, ok := raw.(map[string]any)
 	if !ok {
-		warn(fmt.Sprintf(" must be a mapping with a 'command' key; got %s", kindOf(raw)))
+		warn(fmt.Sprintf(" must be a mapping with a 'command' key, not %s", kindOf(raw)))
 		return Spec{}, false
 	}
 	shown := func(field string) any { return writtenField(written, field) }
@@ -153,11 +170,13 @@ func (r *Registrant) entry(profile string, point hooks.Point, index int, raw, wr
 	if value, given := entry[shellconfig.Matcher]; given && value != nil {
 		text, isText := value.(string)
 		switch {
+		case isText && shellconfig.Every(text):
+			writ, _ = shown(shellconfig.Matcher).(string)
 		case !isText:
-			warn(".matcher must be a regex string; ignoring")
+			warn(".matcher must be a regex string, so it is ignored")
 		case !point.Tool:
-			warn(fmt.Sprintf(".matcher=%s is ignored because only pre_tool_call and post_tool_call hooks support a matcher; firing on every %s event",
-				show(shown(shellconfig.Matcher)), point.Name))
+			warn(fmt.Sprintf(".matcher=%s is ignored because only pre_tool_call and post_tool_call hooks support a matcher, so the hook fires "+
+				"on every %s event", show(shown(shellconfig.Matcher)), point.Name))
 		default:
 			matcher = text
 			writ, _ = shown(shellconfig.Matcher).(string)
@@ -168,12 +187,12 @@ func (r *Registrant) entry(profile string, point hooks.Point, index int, raw, wr
 		n, whole := config.Whole(value)
 		switch {
 		case !whole:
-			warn(fmt.Sprintf(".timeout must be an integer (got %s); using default %ds", show(shown(shellconfig.Timeout)),
+			warn(fmt.Sprintf(".timeout must be an integer, not %s, so the default of %ds applies", show(shown(shellconfig.Timeout)),
 				shellconfig.HookTimeout))
 		case n < 1:
-			warn(fmt.Sprintf(".timeout must be at least 1; using default %ds", shellconfig.HookTimeout))
+			warn(fmt.Sprintf(".timeout must be at least 1, so the default of %ds applies", shellconfig.HookTimeout))
 		case n > shellconfig.MaxHookTimeout:
-			warn(fmt.Sprintf(".timeout=%s exceeds maximum of %ds; clamping to %ds", limit(shown(shellconfig.Timeout)),
+			warn(fmt.Sprintf(".timeout=%s exceeds the maximum of %ds, so %ds applies", limit(shown(shellconfig.Timeout)),
 				shellconfig.MaxHookTimeout, shellconfig.MaxHookTimeout))
 			timeout = shellconfig.MaxHookTimeout
 		default:
@@ -185,10 +204,9 @@ func (r *Registrant) entry(profile string, point hooks.Point, index int, raw, wr
 		on, isBool := value.(bool)
 		switch {
 		case !isBool:
-			warn(fmt.Sprintf(".fail_closed must be a boolean (got %s); defaulting to false (fail-open)",
-				show(shown(shellconfig.Block))))
+			warn(fmt.Sprintf(".fail_closed must be a boolean, not %s, so the hook fails open", show(shown(shellconfig.Block))))
 		case on && !point.Blocking:
-			warn(fmt.Sprintf(".fail_closed=true is ignored because only blocking events (%s) support it; failing open on %s",
+			warn(fmt.Sprintf(".fail_closed=true is ignored because only blocking events (%s) support it, so the hook fails open on %s",
 				hooks.PreToolCall, point.Name))
 		default:
 			closed = on

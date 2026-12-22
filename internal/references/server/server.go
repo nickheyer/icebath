@@ -3,6 +3,7 @@ package server
 import (
 	"cmp"
 	"context"
+	"strings"
 
 	"connectrpc.com/connect/v2"
 
@@ -80,4 +81,17 @@ func (s *service) Prefixes(ctx context.Context, request *referencesv1.PrefixesRe
 			Bare: prefix.Bare, From: prefix.From})
 	}
 	return response, nil
+}
+
+// Reference writes a path as the reference that attaches it, quoted as Parse reads it back.
+func (s *service) Reference(_ context.Context, request *referencesv1.ReferenceRequest) (*referencesv1.ReferenceResponse, error) {
+	path := request.GetPath()
+	if strings.TrimSpace(path) == "" {
+		return nil, connect.NewError(connect.CodeInvalidArgument, "A path is required.")
+	}
+	prefix := "@file:"
+	if request.GetFolder() {
+		prefix, path = "@folder:", strings.TrimSuffix(path, "/")+"/"
+	}
+	return &referencesv1.ReferenceResponse{Text: references.Written(prefix, path)}, nil
 }

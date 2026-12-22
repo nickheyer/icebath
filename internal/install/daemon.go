@@ -24,8 +24,8 @@ const (
 	goneWait = 20 * time.Second
 	// killedWait is how long a server ended by force may take to be gone.
 	killedWait = 5 * time.Second
-	// retireGrace and retireGone are the shorter grace and wait a server an older icebath left running gets, as a terminal waits for it
-	// to be replaced.
+	// retireGrace and retireGone are the shorter grace and wait a server an older icebath left running gets, as a client waits for it to
+	// be replaced.
 	retireGrace = 10 * time.Second
 	retireGone  = 10 * time.Second
 	// ownStopDelay is how long this process waits before it asks its own service manager to stop or restart it, so the answer to the
@@ -129,7 +129,7 @@ func (d *Daemon) Interrupts(ctx context.Context, restart bool) error {
 		" the server anyway, which interrupts it.")
 }
 
-// Daemon manages the OS service that keeps icebath server running for one settings folder, and stops the folder's server on request.
+// Daemon manages the OS service that keeps the icebath server running for one settings folder, and stops the folder's server on request.
 type Daemon struct {
 	dir string
 	mu  sync.Mutex
@@ -293,13 +293,17 @@ func (d *Daemon) Look(ctx context.Context) Standing {
 			standing.Notes = append(standing.Notes, managed().Error())
 		}
 		if standing.Live && standing.Server.Supervisor.Kind == "" {
-			standing.Notes = append(standing.Notes, "An icebath server started by hand serves this settings folder. It stops when its terminal "+
-				"closes or this computer restarts.")
+			standing.Notes = append(standing.Notes, "An icebath server started by hand serves this settings folder. It stops when the "+
+				"program that started it ends it or this computer restarts.")
 		}
 		return standing
 	}
+	if argued := unit.argued(); argued != "" {
+		standing.Notes = append(standing.Notes, argued)
+	}
 	if unit.Stale() {
-		standing.Notes = append(standing.Notes, "The service starts "+unit.Program+", and this icebath is "+program()+". Install the service "+
+		here, _ := starter()
+		standing.Notes = append(standing.Notes, "The service starts "+unit.Program+", and this icebath is "+here+". Install the service "+
 			"again to point it at this icebath.")
 	}
 	switch {
@@ -319,8 +323,8 @@ func (d *Daemon) Look(ctx context.Context) Standing {
 	}
 	if unit.Kind == Task && unit.Scope == StartupScope {
 		standing.Notes = append(standing.Notes, "The Startup folder starts the icebath server of this account when you sign in, because "+
-			"Windows refused a scheduled task or would start it with administrator rights your windows lack. Nothing can start it between "+
-			"sign-ins: sign out and in again, or start icebath server yourself.")
+			"Windows refused a scheduled task or would start it with administrator rights this account lacks. Nothing can start it between "+
+			"sign-ins: sign out and in again, or start the program icebath yourself.")
 	}
 	standing.Notes = append(standing.Notes, advice(unit)...)
 	switch {
@@ -436,7 +440,12 @@ func (d *Daemon) unit(ctx context.Context) (Unit, error) {
 // service manager holds it then, and a line when it rewrote the definition. A definition icebath did not write, or one that starts
 // another installation, is used as it is.
 func (d *Daemon) current(ctx context.Context, unit Unit) (Unit, []string, error) {
-	changed, err := rewrite(ctx, unit, d.dir, program(), d.budget())
+	exe, err := starter()
+	if err != nil {
+		// A program that runs an icebath server in its own process and finds no icebath program uses the definition as it is.
+		return unit, nil, nil
+	}
+	changed, err := rewrite(ctx, unit, d.dir, exe, d.budget())
 	switch {
 	case errors.Is(err, ErrForeign):
 		return unit, nil, nil
@@ -876,6 +885,48 @@ func (d *Daemon) end(ctx context.Context, server Process, reason Reason, words s
 // one.
 func (p Process) Exited(ctx context.Context, wait time.Duration) bool {
 	return gone(ctx, p, wait)
+}
+
+// Released waits up to wait for the process to exit or to release its registry entry, and reports whether either happened. A program
+// that runs an embedded server releases the entry when it stops that server and goes on, so its server is gone while the process lives.
+// The entry's files are watched for the release, and looked at each askPoll while the file system does not report their changes
+// reliably.
+func (p Process) Released(ctx context.Context, wait time.Duration) bool {
+	if !p.Live() {
+		return true
+	}
+	bounded, cancel := context.WithTimeout(ctx, wait)
+	watch := fsx.NewNameWatch(recordPath(p.key), lockPath(p.key))
+	defer watch.Close()
+	var looking sync.WaitGroup
+	defer looking.Wait()
+	defer cancel()
+	looking.Go(func() {
+		for {
+			var timer *time.Timer
+			var tick <-chan time.Time
+			if !watch.Trusted() {
+				timer = time.NewTimer(askPoll)
+				tick = timer.C
+			}
+			select {
+			case <-bounded.Done():
+			case <-watch.Changed():
+			case <-tick:
+			}
+			if timer != nil {
+				timer.Stop()
+			}
+			if bounded.Err() != nil {
+				return
+			}
+			if !p.Live() {
+				cancel()
+				return
+			}
+		}
+	})
+	return awaitExit(bounded, p.PID) || !p.Live()
 }
 
 // gone waits up to wait for the server process to exit, and reports whether it did. A process whose registry entry is released has

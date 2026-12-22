@@ -2,12 +2,12 @@ package memory
 
 import (
 	"slices"
-	"strings"
 	"sync"
 	"time"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/skills"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Timeline event kinds.
@@ -22,9 +22,26 @@ const (
 	Curated = "curated"
 )
 
-// Happenings returns the timeline event kinds in display order.
+// Happenings returns the timeline event kinds in the order the server lists them: notes written, skills learned, skills changed and
+// the curator's work.
 func Happenings() []string {
 	return []string{Remembered, Learned, Changed, Curated}
+}
+
+// HappeningTitle returns the server's name for a timeline event kind, such as "Notes written" for Remembered, or the kind itself with
+// a capital letter for a kind the server does not know.
+func HappeningTitle(kind string) string {
+	switch kind {
+	case Remembered:
+		return "Notes written"
+	case Learned:
+		return "Skills learned"
+	case Changed:
+		return "Skills changed"
+	case Curated:
+		return "Curator's work"
+	}
+	return strs.Capital(kind)
 }
 
 // Event represents a single chronological entry on the learning journey timeline.
@@ -83,19 +100,4 @@ func (m *Memory) events(cfg *config.Config, nodes []Node) []Event {
 	}
 	slices.SortStableFunc(out, func(a, b Event) int { return a.At.Compare(b.At) })
 	return out
-}
-
-// HappeningTitle returns the timeline legend label for a happening kind.
-func HappeningTitle(kind string) string {
-	switch kind {
-	case Remembered:
-		return "Notes written"
-	case Learned:
-		return "Skills learned"
-	case Changed:
-		return "Skills changed"
-	case Curated:
-		return "Curator's work"
-	}
-	return strings.ToUpper(kind[:min(1, len(kind))]) + kind[min(1, len(kind)):]
 }

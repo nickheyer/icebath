@@ -45,9 +45,10 @@ const (
 var (
 	lspServiceStatusSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_lsp_v1_lsp_proto.Services().ByName("LspService").Methods().ByName("Status"),
-			Procedure:  LspServiceStatusProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_lsp_v1_lsp_proto.Services().ByName("LspService").Methods().ByName("Status"),
+			Procedure:        LspServiceStatusProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	lspServiceInstallSpec = sync.OnceValue(func() connect.Spec {
@@ -59,44 +60,50 @@ var (
 	})
 	lspServiceWhichSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_lsp_v1_lsp_proto.Services().ByName("LspService").Methods().ByName("Which"),
-			Procedure:  LspServiceWhichProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_lsp_v1_lsp_proto.Services().ByName("LspService").Methods().ByName("Which"),
+			Procedure:        LspServiceWhichProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	lspServiceStopSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_lsp_v1_lsp_proto.Services().ByName("LspService").Methods().ByName("Stop"),
-			Procedure:  LspServiceStopProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_lsp_v1_lsp_proto.Services().ByName("LspService").Methods().ByName("Stop"),
+			Procedure:        LspServiceStopProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	lspServiceAddSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_lsp_v1_lsp_proto.Services().ByName("LspService").Methods().ByName("Add"),
-			Procedure:  LspServiceAddProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_lsp_v1_lsp_proto.Services().ByName("LspService").Methods().ByName("Add"),
+			Procedure:        LspServiceAddProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	lspServiceTurnSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_lsp_v1_lsp_proto.Services().ByName("LspService").Methods().ByName("Turn"),
-			Procedure:  LspServiceTurnProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_lsp_v1_lsp_proto.Services().ByName("LspService").Methods().ByName("Turn"),
+			Procedure:        LspServiceTurnProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	lspServiceRemoveSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_lsp_v1_lsp_proto.Services().ByName("LspService").Methods().ByName("Remove"),
-			Procedure:  LspServiceRemoveProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_lsp_v1_lsp_proto.Services().ByName("LspService").Methods().ByName("Remove"),
+			Procedure:        LspServiceRemoveProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	lspServiceTrustSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_lsp_v1_lsp_proto.Services().ByName("LspService").Methods().ByName("Trust"),
-			Procedure:  LspServiceTrustProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_lsp_v1_lsp_proto.Services().ByName("LspService").Methods().ByName("Trust"),
+			Procedure:        LspServiceTrustProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 )
@@ -110,14 +117,19 @@ type LspServiceClient interface {
 	// Resolves the binary path for a language server.
 	Which(context.Context, *v1.WhichRequest) (*v1.WhichResponse, error)
 	// Stops all running language servers for a profile; they restart on the next edit.
+	// A request sent again with the same request_id gets the first answer and does nothing twice.
 	Stop(context.Context, *v1.StopRequest) (*v1.StopResponse, error)
-	// Registers a custom language server with its start command and file extensions.
+	// Registers a custom language server with its start command and file extensions. A name already in use is refused.
+	// A request sent again with the same request_id gets the first answer and does nothing twice.
 	Add(context.Context, *v1.AddRequest) (*v1.AddResponse, error)
 	// Enables or disables a language server.
 	Turn(context.Context, *v1.TurnRequest) (*v1.TurnResponse, error)
-	// Deletes a user-added language server.
+	// Deletes a user-added language server, or clears the overrides of a built-in one.
+	// A request sent again with the same request_id gets the first answer and does nothing twice.
 	Remove(context.Context, *v1.RemoveRequest) (*v1.RemoveResponse, error)
-	// Marks skipped untrusted directories as trusted for a profile's language servers.
+	// Marks skipped untrusted directories as trusted for a profile's language servers. A profile whose servers skipped no folder is
+	// refused with InvalidArgument.
+	// A request sent again with the same request_id gets the first answer and does nothing twice.
 	Trust(context.Context, *v1.TrustRequest) (*v1.TrustResponse, error)
 }
 
@@ -156,14 +168,19 @@ type LspServiceHandler interface {
 	// Resolves the binary path for a language server.
 	Which(context.Context, *v1.WhichRequest) (*v1.WhichResponse, error)
 	// Stops all running language servers for a profile; they restart on the next edit.
+	// A request sent again with the same request_id gets the first answer and does nothing twice.
 	Stop(context.Context, *v1.StopRequest) (*v1.StopResponse, error)
-	// Registers a custom language server with its start command and file extensions.
+	// Registers a custom language server with its start command and file extensions. A name already in use is refused.
+	// A request sent again with the same request_id gets the first answer and does nothing twice.
 	Add(context.Context, *v1.AddRequest) (*v1.AddResponse, error)
 	// Enables or disables a language server.
 	Turn(context.Context, *v1.TurnRequest) (*v1.TurnResponse, error)
-	// Deletes a user-added language server.
+	// Deletes a user-added language server, or clears the overrides of a built-in one.
+	// A request sent again with the same request_id gets the first answer and does nothing twice.
 	Remove(context.Context, *v1.RemoveRequest) (*v1.RemoveResponse, error)
-	// Marks skipped untrusted directories as trusted for a profile's language servers.
+	// Marks skipped untrusted directories as trusted for a profile's language servers. A profile whose servers skipped no folder is
+	// refused with InvalidArgument.
+	// A request sent again with the same request_id gets the first answer and does nothing twice.
 	Trust(context.Context, *v1.TrustRequest) (*v1.TrustResponse, error)
 }
 

@@ -80,13 +80,14 @@ func (Tier) EnumDescriptor() ([]byte, []int) {
 	return file_icebath_extensions_protocol_v1_kinds_proto_rawDescGZIP(), []int{0}
 }
 
+// Whether a widget takes keys.
 type Mode int32
 
 const (
 	Mode_MODE_UNSPECIFIED Mode = 0
-	// Non-intrusive dock alongside the main view.
+	// Shown beside a session and takes no keys.
 	Mode_MODE_AMBIENT Mode = 1
-	// Full-focus overlay capturing all keyboard input.
+	// Takes every key the client sends it until it closes.
 	Mode_MODE_MODAL Mode = 2
 )
 
@@ -131,68 +132,7 @@ func (Mode) EnumDescriptor() ([]byte, []int) {
 	return file_icebath_extensions_protocol_v1_kinds_proto_rawDescGZIP(), []int{1}
 }
 
-type Zone int32
-
-const (
-	Zone_ZONE_UNSPECIFIED  Zone = 0
-	Zone_ZONE_TOP_LEFT     Zone = 1
-	Zone_ZONE_TOP_RIGHT    Zone = 2
-	Zone_ZONE_BOTTOM_LEFT  Zone = 3
-	Zone_ZONE_BOTTOM_RIGHT Zone = 4
-	Zone_ZONE_DOCK_TOP     Zone = 5
-	Zone_ZONE_DOCK_BOTTOM  Zone = 6
-)
-
-// Enum value maps for Zone.
-var (
-	Zone_name = map[int32]string{
-		0: "ZONE_UNSPECIFIED",
-		1: "ZONE_TOP_LEFT",
-		2: "ZONE_TOP_RIGHT",
-		3: "ZONE_BOTTOM_LEFT",
-		4: "ZONE_BOTTOM_RIGHT",
-		5: "ZONE_DOCK_TOP",
-		6: "ZONE_DOCK_BOTTOM",
-	}
-	Zone_value = map[string]int32{
-		"ZONE_UNSPECIFIED":  0,
-		"ZONE_TOP_LEFT":     1,
-		"ZONE_TOP_RIGHT":    2,
-		"ZONE_BOTTOM_LEFT":  3,
-		"ZONE_BOTTOM_RIGHT": 4,
-		"ZONE_DOCK_TOP":     5,
-		"ZONE_DOCK_BOTTOM":  6,
-	}
-)
-
-func (x Zone) Enum() *Zone {
-	p := new(Zone)
-	*p = x
-	return p
-}
-
-func (x Zone) String() string {
-	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
-}
-
-func (Zone) Descriptor() protoreflect.EnumDescriptor {
-	return file_icebath_extensions_protocol_v1_kinds_proto_enumTypes[2].Descriptor()
-}
-
-func (Zone) Type() protoreflect.EnumType {
-	return &file_icebath_extensions_protocol_v1_kinds_proto_enumTypes[2]
-}
-
-func (x Zone) Number() protoreflect.EnumNumber {
-	return protoreflect.EnumNumber(x)
-}
-
-// Deprecated: Use Zone.Descriptor instead.
-func (Zone) EnumDescriptor() ([]byte, []int) {
-	return file_icebath_extensions_protocol_v1_kinds_proto_rawDescGZIP(), []int{2}
-}
-
-// Theme color role for a span (defaults to ROLE_TEXT when unset).
+// What the text of a span means, which a client shows in the color it gives that role. ROLE_UNSPECIFIED reads as ROLE_TEXT.
 type Role int32
 
 const (
@@ -244,11 +184,11 @@ func (x Role) String() string {
 }
 
 func (Role) Descriptor() protoreflect.EnumDescriptor {
-	return file_icebath_extensions_protocol_v1_kinds_proto_enumTypes[3].Descriptor()
+	return file_icebath_extensions_protocol_v1_kinds_proto_enumTypes[2].Descriptor()
 }
 
 func (Role) Type() protoreflect.EnumType {
-	return &file_icebath_extensions_protocol_v1_kinds_proto_enumTypes[3]
+	return &file_icebath_extensions_protocol_v1_kinds_proto_enumTypes[2]
 }
 
 func (x Role) Number() protoreflect.EnumNumber {
@@ -257,7 +197,7 @@ func (x Role) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use Role.Descriptor instead.
 func (Role) EnumDescriptor() ([]byte, []int) {
-	return file_icebath_extensions_protocol_v1_kinds_proto_rawDescGZIP(), []int{3}
+	return file_icebath_extensions_protocol_v1_kinds_proto_rawDescGZIP(), []int{2}
 }
 
 // Chat text formatting dialect.
@@ -313,11 +253,11 @@ func (x ChatFormat) String() string {
 }
 
 func (ChatFormat) Descriptor() protoreflect.EnumDescriptor {
-	return file_icebath_extensions_protocol_v1_kinds_proto_enumTypes[4].Descriptor()
+	return file_icebath_extensions_protocol_v1_kinds_proto_enumTypes[3].Descriptor()
 }
 
 func (ChatFormat) Type() protoreflect.EnumType {
-	return &file_icebath_extensions_protocol_v1_kinds_proto_enumTypes[4]
+	return &file_icebath_extensions_protocol_v1_kinds_proto_enumTypes[3]
 }
 
 func (x ChatFormat) Number() protoreflect.EnumNumber {
@@ -326,7 +266,7 @@ func (x ChatFormat) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use ChatFormat.Descriptor instead.
 func (ChatFormat) EnumDescriptor() ([]byte, []int) {
-	return file_icebath_extensions_protocol_v1_kinds_proto_rawDescGZIP(), []int{4}
+	return file_icebath_extensions_protocol_v1_kinds_proto_rawDescGZIP(), []int{3}
 }
 
 // Character counting unit for message length limits.
@@ -366,11 +306,11 @@ func (x ChatCount) String() string {
 }
 
 func (ChatCount) Descriptor() protoreflect.EnumDescriptor {
-	return file_icebath_extensions_protocol_v1_kinds_proto_enumTypes[5].Descriptor()
+	return file_icebath_extensions_protocol_v1_kinds_proto_enumTypes[4].Descriptor()
 }
 
 func (ChatCount) Type() protoreflect.EnumType {
-	return &file_icebath_extensions_protocol_v1_kinds_proto_enumTypes[5]
+	return &file_icebath_extensions_protocol_v1_kinds_proto_enumTypes[4]
 }
 
 func (x ChatCount) Number() protoreflect.EnumNumber {
@@ -379,7 +319,7 @@ func (x ChatCount) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use ChatCount.Descriptor instead.
 func (ChatCount) EnumDescriptor() ([]byte, []int) {
-	return file_icebath_extensions_protocol_v1_kinds_proto_rawDescGZIP(), []int{5}
+	return file_icebath_extensions_protocol_v1_kinds_proto_rawDescGZIP(), []int{4}
 }
 
 // Reply execution stage reported to chat platforms.
@@ -419,11 +359,11 @@ func (x ChatWork) String() string {
 }
 
 func (ChatWork) Descriptor() protoreflect.EnumDescriptor {
-	return file_icebath_extensions_protocol_v1_kinds_proto_enumTypes[6].Descriptor()
+	return file_icebath_extensions_protocol_v1_kinds_proto_enumTypes[5].Descriptor()
 }
 
 func (ChatWork) Type() protoreflect.EnumType {
-	return &file_icebath_extensions_protocol_v1_kinds_proto_enumTypes[6]
+	return &file_icebath_extensions_protocol_v1_kinds_proto_enumTypes[5]
 }
 
 func (x ChatWork) Number() protoreflect.EnumNumber {
@@ -432,7 +372,7 @@ func (x ChatWork) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use ChatWork.Descriptor instead.
 func (ChatWork) EnumDescriptor() ([]byte, []int) {
-	return file_icebath_extensions_protocol_v1_kinds_proto_rawDescGZIP(), []int{6}
+	return file_icebath_extensions_protocol_v1_kinds_proto_rawDescGZIP(), []int{5}
 }
 
 // Model capability support state declared by a provider.
@@ -470,11 +410,11 @@ func (x Support) String() string {
 }
 
 func (Support) Descriptor() protoreflect.EnumDescriptor {
-	return file_icebath_extensions_protocol_v1_kinds_proto_enumTypes[7].Descriptor()
+	return file_icebath_extensions_protocol_v1_kinds_proto_enumTypes[6].Descriptor()
 }
 
 func (Support) Type() protoreflect.EnumType {
-	return &file_icebath_extensions_protocol_v1_kinds_proto_enumTypes[7]
+	return &file_icebath_extensions_protocol_v1_kinds_proto_enumTypes[6]
 }
 
 func (x Support) Number() protoreflect.EnumNumber {
@@ -483,7 +423,7 @@ func (x Support) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use Support.Descriptor instead.
 func (Support) EnumDescriptor() ([]byte, []int) {
-	return file_icebath_extensions_protocol_v1_kinds_proto_rawDescGZIP(), []int{7}
+	return file_icebath_extensions_protocol_v1_kinds_proto_rawDescGZIP(), []int{6}
 }
 
 // Tool callable by the model. Invoked via ToolRun (returns ToolResult); optionally checked via ToolCheck (returns Ready).
@@ -695,7 +635,9 @@ func (x *ToolRun) GetCwd() string {
 	return ""
 }
 
-// Tool execution output: text returned to the model and data-use restrictions (e.g., "no_training", "zero_retention") enforced on downstream requests.
+// Tool execution output: text returned to the model and data-use restrictions (e.g., "no_training", "zero_retention") enforced on
+// downstream requests. Clients get the result as an MCP CallToolResult: the text itself when it is a CallToolResult JSON object whose
+// content blocks each name a type, any other JSON value as its structuredContent, and else one text block.
 type ToolResult struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Text          string                 `protobuf:"bytes,1,opt,name=text,proto3" json:"text,omitempty"`
@@ -1457,22 +1399,24 @@ func (x *Delivery) GetPayload() []byte {
 	return nil
 }
 
-// Terminal UI widget triggered by a slash command. Uses WidgetOpen, WidgetInput, WidgetTick, and WidgetRender. The mode, zone, and width fields are optional terminal-grid presentation hints.
+// Widget an extension serves behind a slash command. A client opens it, holds its state, sends it keys and ticks, and draws the lines
+// it renders. Uses WidgetOpen, WidgetInput, WidgetTick and WidgetRender. The server lists every spec normalized: help and usage are
+// one line of plain text, an unspecified mode is MODE_AMBIENT, and a refresh shorter than 100 milliseconds is 100 milliseconds.
 type Widget struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Slash command name.
-	Id    string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	Help  string `protobuf:"bytes,2,opt,name=help,proto3" json:"help,omitempty"`
+	// Slash command name: one word with no slash, which opens the widget.
+	Id string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	// One line saying what the widget shows.
+	Help string `protobuf:"bytes,2,opt,name=help,proto3" json:"help,omitempty"`
+	// What the widget takes after its slash command name, such as "[place]". The server lists it without a leading "Usage:" label and
+	// without the command name.
 	Usage string `protobuf:"bytes,3,opt,name=usage,proto3" json:"usage,omitempty"`
 	Mode  Mode   `protobuf:"varint,4,opt,name=mode,proto3,enum=icebath.extensions.protocol.v1.Mode" json:"mode,omitempty"`
-	// Screen placement for ambient widgets.
-	Zone Zone `protobuf:"varint,5,opt,name=zone,proto3,enum=icebath.extensions.protocol.v1.Zone" json:"zone,omitempty"`
-	// Width in terminal columns (auto-sized when 0).
-	Width int32 `protobuf:"varint,6,opt,name=width,proto3" json:"width,omitempty"`
-	// Refresh interval (disabled when unset).
+	// How often a client that shows the widget ticks it (when tick is set) and renders it again. Unset: the widget changes only on keys.
 	Refresh *durationpb.Duration `protobuf:"bytes,7,opt,name=refresh,proto3" json:"refresh,omitempty"`
-	// Capability flags indicating whether the widget handles WidgetTick and WidgetInput.
-	Tick          bool `protobuf:"varint,8,opt,name=tick,proto3" json:"tick,omitempty"`
+	// True when the widget handles WidgetTick: a client ticks it once per refresh, and the server refuses a tick otherwise.
+	Tick bool `protobuf:"varint,8,opt,name=tick,proto3" json:"tick,omitempty"`
+	// True when the widget handles WidgetInput: a client sends it keys, and the server refuses a key otherwise.
 	Input         bool `protobuf:"varint,9,opt,name=input,proto3" json:"input,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1536,20 +1480,6 @@ func (x *Widget) GetMode() Mode {
 	return Mode_MODE_UNSPECIFIED
 }
 
-func (x *Widget) GetZone() Zone {
-	if x != nil {
-		return x.Zone
-	}
-	return Zone_ZONE_UNSPECIFIED
-}
-
-func (x *Widget) GetWidth() int32 {
-	if x != nil {
-		return x.Width
-	}
-	return 0
-}
-
 func (x *Widget) GetRefresh() *durationpb.Duration {
 	if x != nil {
 		return x.Refresh
@@ -1571,7 +1501,8 @@ func (x *Widget) GetInput() bool {
 	return false
 }
 
-// Opens the widget with command arguments (returns WidgetState; open=false prints usage).
+// Opens the widget with what its slash command was given (returns WidgetState). Open false means the argument was not one the widget
+// takes: the client shows the usage line instead of the widget.
 type WidgetOpen struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Argument      string                 `protobuf:"bytes,1,opt,name=argument,proto3" json:"argument,omitempty"`
@@ -1616,7 +1547,7 @@ func (x *WidgetOpen) GetArgument() string {
 	return ""
 }
 
-// Key press dispatched to a modal widget (returns WidgetState; open=false closes the widget).
+// Key sent to a widget that takes input (returns WidgetState). Open false closes the widget.
 type WidgetInput struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	State         []byte                 `protobuf:"bytes,1,opt,name=state,proto3" json:"state,omitempty"`
@@ -1669,16 +1600,22 @@ func (x *WidgetInput) GetKey() *Key {
 	return nil
 }
 
+// Key a person pressed, or text they pasted, named in one vocabulary. The server turns the names a client may send into this
+// vocabulary before a widget sees the key: modifier prefixes ("ctrl+c") become flags, aliases ("escape", "return", "pagedown") and
+// keypad names ("kpenter", "kpplus") become the names below, an uppercase single character becomes the lowercase one with shift set,
+// and a name outside the vocabulary is refused.
 type Key struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Printable key text.
+	// Text the key types, or the pasted text when paste is set. Empty for a key that types nothing, such as an arrow or a key held with
+	// ctrl or alt.
 	Text string `protobuf:"bytes,1,opt,name=text,proto3" json:"text,omitempty"`
-	// Normalized key name without modifiers: "esc", "enter", "tab", "backspace", "delete", "insert", "space", "up", "down", "left", "right", "home", "end", "pgup", "pgdn", "f1" through "f12", or a lowercase single character.
+	// Key name without modifiers: "esc", "enter", "tab", "backspace", "delete", "insert", "space", "up", "down", "left", "right",
+	// "home", "end", "pgup", "pgdn", "f1" through "f24", or one lowercase character. Empty when paste is set.
 	Name  string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
 	Ctrl  bool   `protobuf:"varint,3,opt,name=ctrl,proto3" json:"ctrl,omitempty"`
 	Alt   bool   `protobuf:"varint,4,opt,name=alt,proto3" json:"alt,omitempty"`
 	Shift bool   `protobuf:"varint,5,opt,name=shift,proto3" json:"shift,omitempty"`
-	// True when text carries pasted content rather than a single key press.
+	// True when text carries pasted content rather than a single key press. A paste reaches the widget as one key.
 	Paste         bool `protobuf:"varint,6,opt,name=paste,proto3" json:"paste,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1756,7 +1693,7 @@ func (x *Key) GetPaste() bool {
 	return false
 }
 
-// Periodic refresh tick for ticking widgets (returns WidgetState).
+// Periodic tick of a widget whose spec sets tick (returns WidgetState). Open false closes the widget.
 type WidgetTick struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	State         []byte                 `protobuf:"bytes,1,opt,name=state,proto3" json:"state,omitempty"`
@@ -1801,7 +1738,7 @@ func (x *WidgetTick) GetState() []byte {
 	return nil
 }
 
-// Render request for the given terminal dimensions (returns WidgetView).
+// Render request for the size, in character cells, the client shows the widget at (returns WidgetView). Both are at least 1.
 type WidgetRender struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	State         []byte                 `protobuf:"bytes,1,opt,name=state,proto3" json:"state,omitempty"`
@@ -1862,7 +1799,7 @@ func (x *WidgetRender) GetRows() int32 {
 	return 0
 }
 
-// Opaque extension-encoded widget state persisted by the app between calls, plus open visibility.
+// Opaque extension-encoded widget state the client holds between calls, plus whether the widget is still open.
 type WidgetState struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	State         []byte                 `protobuf:"bytes,1,opt,name=state,proto3" json:"state,omitempty"`
@@ -1915,6 +1852,7 @@ func (x *WidgetState) GetOpen() bool {
 	return false
 }
 
+// Lines a widget rendered, top to bottom. A line wider than the size asked for is the widget's own doing: a client wraps or cuts it.
 type WidgetView struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Lines         []*WidgetLine          `protobuf:"bytes,1,rep,name=lines,proto3" json:"lines,omitempty"`
@@ -1959,12 +1897,15 @@ func (x *WidgetView) GetLines() []*WidgetLine {
 	return nil
 }
 
+// One line of a widget: spans of text, or one picture.
 type WidgetLine struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Spans []*Span                `protobuf:"bytes,1,rep,name=spans,proto3" json:"spans,omitempty"`
-	// Inline image bytes (PNG, JPEG, GIF, WebP, BMP, TIFF, or ICO) rendered across required rows. When picture is non-empty, it takes precedence over spans.
+	// Text of the line. The server serves span text on one line, with escape sequences and control characters taken out.
+	Spans []*Span `protobuf:"bytes,1,rep,name=spans,proto3" json:"spans,omitempty"`
+	// Inline image bytes (PNG, JPEG, GIF, WebP, BMP, TIFF, or ICO) shown across the rows it needs. When picture is non-empty, it takes
+	// precedence over spans.
 	Picture []byte `protobuf:"bytes,2,opt,name=picture,proto3" json:"picture,omitempty"`
-	// Detected MIME type of picture, such as "image/png", "image/jpeg", or "image/webp".
+	// MIME type of picture, such as "image/png", "image/jpeg", or "image/webp", detected by the server when the widget names none.
 	PictureMime   string `protobuf:"bytes,3,opt,name=picture_mime,json=pictureMime,proto3" json:"picture_mime,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2021,16 +1962,14 @@ func (x *WidgetLine) GetPictureMime() string {
 	return ""
 }
 
-// Styled text span using a theme color role.
+// Text span of a widget line: its text, the role of the text and its emphasis.
 type Span struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Text          string                 `protobuf:"bytes,1,opt,name=text,proto3" json:"text,omitempty"`
 	Role          Role                   `protobuf:"varint,2,opt,name=role,proto3,enum=icebath.extensions.protocol.v1.Role" json:"role,omitempty"`
 	Bold          bool                   `protobuf:"varint,3,opt,name=bold,proto3" json:"bold,omitempty"`
-	Dim           bool                   `protobuf:"varint,4,opt,name=dim,proto3" json:"dim,omitempty"`
 	Italic        bool                   `protobuf:"varint,5,opt,name=italic,proto3" json:"italic,omitempty"`
 	Underline     bool                   `protobuf:"varint,6,opt,name=underline,proto3" json:"underline,omitempty"`
-	Inverse       bool                   `protobuf:"varint,7,opt,name=inverse,proto3" json:"inverse,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2086,13 +2025,6 @@ func (x *Span) GetBold() bool {
 	return false
 }
 
-func (x *Span) GetDim() bool {
-	if x != nil {
-		return x.Dim
-	}
-	return false
-}
-
 func (x *Span) GetItalic() bool {
 	if x != nil {
 		return x.Italic
@@ -2103,13 +2035,6 @@ func (x *Span) GetItalic() bool {
 func (x *Span) GetUnderline() bool {
 	if x != nil {
 		return x.Underline
-	}
-	return false
-}
-
-func (x *Span) GetInverse() bool {
-	if x != nil {
-		return x.Inverse
 	}
 	return false
 }
@@ -10832,7 +10757,7 @@ type MemoryProvider struct {
 	Site string `protobuf:"bytes,4,opt,name=site,proto3" json:"site,omitempty"`
 	// Required environment or config variables before use.
 	Needs []string `protobuf:"bytes,5,rep,name=needs,proto3" json:"needs,omitempty"`
-	// Extension setting keys rendered on the Memory settings page.
+	// Keys of the extension settings that configure this memory provider.
 	Settings []string `protobuf:"bytes,6,rep,name=settings,proto3" json:"settings,omitempty"`
 	// Tools exposed to the model while this memory provider is active.
 	Tools []*Tool `protobuf:"bytes,7,rep,name=tools,proto3" json:"tools,omitempty"`
@@ -14937,7 +14862,7 @@ type ReferenceExpand struct {
 	Session string `protobuf:"bytes,2,opt,name=session,proto3" json:"session,omitempty"`
 	// Session working directory.
 	Cwd string `protobuf:"bytes,3,opt,name=cwd,proto3" json:"cwd,omitempty"`
-	// Originating surface (e.g., "tui", "telegram").
+	// Surface the message came from, such as "desktop" or "telegram".
 	Surface string `protobuf:"bytes,4,opt,name=surface,proto3" json:"surface,omitempty"`
 	// Raw reference text and optional 1-based line range (0 if unset).
 	Raw   string `protobuf:"bytes,5,opt,name=raw,proto3" json:"raw,omitempty"`
@@ -16064,7 +15989,7 @@ type ProviderRequest struct {
 	StaticSystemPrefix string `protobuf:"bytes,11,opt,name=static_system_prefix,json=staticSystemPrefix,proto3" json:"static_system_prefix,omitempty"`
 	// True on the initial request of a user-initiated turn.
 	UserTurn bool `protobuf:"varint,12,opt,name=user_turn,json=userTurn,proto3" json:"user_turn,omitempty"`
-	// Originating session source (e.g., "cli", "tui", "cron", "subagent").
+	// Source of the session, such as "desktop", "cron" or "subagent".
 	Source        string `protobuf:"bytes,13,opt,name=source,proto3" json:"source,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -23324,7 +23249,7 @@ type ApprovalPresent struct {
 	SmartDenied bool `protobuf:"varint,10,opt,name=smart_denied,json=smartDenied,proto3" json:"smart_denied,omitempty"`
 	// File changes associated with the action; empty if no files are modified.
 	Edits []*ApprovalEdit `protobuf:"bytes,11,rep,name=edits,proto3" json:"edits,omitempty"`
-	// Originating session ID, profile, and surface (e.g., "tui", "telegram").
+	// Originating session ID, profile, and surface (such as "desktop" or "telegram").
 	Session       string `protobuf:"bytes,12,opt,name=session,proto3" json:"session,omitempty"`
 	Profile       string `protobuf:"bytes,13,opt,name=profile,proto3" json:"profile,omitempty"`
 	Source        string `protobuf:"bytes,14,opt,name=source,proto3" json:"source,omitempty"`
@@ -26708,14 +26633,12 @@ const file_icebath_extensions_protocol_v1_kinds_proto_rawDesc = "" +
 	"\x05event\x18\x01 \x01(\tR\x05event\":\n" +
 	"\bDelivery\x12\x14\n" +
 	"\x05event\x18\x01 \x01(\tR\x05event\x12\x18\n" +
-	"\apayload\x18\x02 \x01(\fR\apayload\"\xab\x02\n" +
+	"\apayload\x18\x02 \x01(\fR\apayload\"\xdb\x01\n" +
 	"\x06Widget\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04help\x18\x02 \x01(\tR\x04help\x12\x14\n" +
 	"\x05usage\x18\x03 \x01(\tR\x05usage\x128\n" +
-	"\x04mode\x18\x04 \x01(\x0e2$.icebath.extensions.protocol.v1.ModeR\x04mode\x128\n" +
-	"\x04zone\x18\x05 \x01(\x0e2$.icebath.extensions.protocol.v1.ZoneR\x04zone\x12\x14\n" +
-	"\x05width\x18\x06 \x01(\x05R\x05width\x123\n" +
+	"\x04mode\x18\x04 \x01(\x0e2$.icebath.extensions.protocol.v1.ModeR\x04mode\x123\n" +
 	"\arefresh\x18\a \x01(\v2\x19.google.protobuf.DurationR\arefresh\x12\x12\n" +
 	"\x04tick\x18\b \x01(\bR\x04tick\x12\x14\n" +
 	"\x05input\x18\t \x01(\bR\x05input\"(\n" +
@@ -26749,15 +26672,13 @@ const file_icebath_extensions_protocol_v1_kinds_proto_rawDesc = "" +
 	"WidgetLine\x12:\n" +
 	"\x05spans\x18\x01 \x03(\v2$.icebath.extensions.protocol.v1.SpanR\x05spans\x12\x18\n" +
 	"\apicture\x18\x02 \x01(\fR\apicture\x12!\n" +
-	"\fpicture_mime\x18\x03 \x01(\tR\vpictureMime\"\xca\x01\n" +
+	"\fpicture_mime\x18\x03 \x01(\tR\vpictureMime\"\x9e\x01\n" +
 	"\x04Span\x12\x12\n" +
 	"\x04text\x18\x01 \x01(\tR\x04text\x128\n" +
 	"\x04role\x18\x02 \x01(\x0e2$.icebath.extensions.protocol.v1.RoleR\x04role\x12\x12\n" +
-	"\x04bold\x18\x03 \x01(\bR\x04bold\x12\x10\n" +
-	"\x03dim\x18\x04 \x01(\bR\x03dim\x12\x16\n" +
+	"\x04bold\x18\x03 \x01(\bR\x04bold\x12\x16\n" +
 	"\x06italic\x18\x05 \x01(\bR\x06italic\x12\x1c\n" +
-	"\tunderline\x18\x06 \x01(\bR\tunderline\x12\x18\n" +
-	"\ainverse\x18\a \x01(\bR\ainverse\"\x94\x01\n" +
+	"\tunderline\x18\x06 \x01(\bR\tunderline\"\x94\x01\n" +
 	"\n" +
 	"WebBackend\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x14\n" +
@@ -28740,15 +28661,7 @@ const file_icebath_extensions_protocol_v1_kinds_proto_rawDesc = "" +
 	"\x10MODE_UNSPECIFIED\x10\x00\x12\x10\n" +
 	"\fMODE_AMBIENT\x10\x01\x12\x0e\n" +
 	"\n" +
-	"MODE_MODAL\x10\x02*\x99\x01\n" +
-	"\x04Zone\x12\x14\n" +
-	"\x10ZONE_UNSPECIFIED\x10\x00\x12\x11\n" +
-	"\rZONE_TOP_LEFT\x10\x01\x12\x12\n" +
-	"\x0eZONE_TOP_RIGHT\x10\x02\x12\x14\n" +
-	"\x10ZONE_BOTTOM_LEFT\x10\x03\x12\x15\n" +
-	"\x11ZONE_BOTTOM_RIGHT\x10\x04\x12\x11\n" +
-	"\rZONE_DOCK_TOP\x10\x05\x12\x14\n" +
-	"\x10ZONE_DOCK_BOTTOM\x10\x06*\x9a\x01\n" +
+	"MODE_MODAL\x10\x02*\x9a\x01\n" +
 	"\x04Role\x12\x14\n" +
 	"\x10ROLE_UNSPECIFIED\x10\x00\x12\x10\n" +
 	"\fROLE_PRIMARY\x10\x01\x12\x0f\n" +
@@ -28799,683 +28712,681 @@ func file_icebath_extensions_protocol_v1_kinds_proto_rawDescGZIP() []byte {
 	return file_icebath_extensions_protocol_v1_kinds_proto_rawDescData
 }
 
-var file_icebath_extensions_protocol_v1_kinds_proto_enumTypes = make([]protoimpl.EnumInfo, 8)
+var file_icebath_extensions_protocol_v1_kinds_proto_enumTypes = make([]protoimpl.EnumInfo, 7)
 var file_icebath_extensions_protocol_v1_kinds_proto_msgTypes = make([]protoimpl.MessageInfo, 400)
 var file_icebath_extensions_protocol_v1_kinds_proto_goTypes = []any{
 	(Tier)(0),                      // 0: icebath.extensions.protocol.v1.Tier
 	(Mode)(0),                      // 1: icebath.extensions.protocol.v1.Mode
-	(Zone)(0),                      // 2: icebath.extensions.protocol.v1.Zone
-	(Role)(0),                      // 3: icebath.extensions.protocol.v1.Role
-	(ChatFormat)(0),                // 4: icebath.extensions.protocol.v1.ChatFormat
-	(ChatCount)(0),                 // 5: icebath.extensions.protocol.v1.ChatCount
-	(ChatWork)(0),                  // 6: icebath.extensions.protocol.v1.ChatWork
-	(Support)(0),                   // 7: icebath.extensions.protocol.v1.Support
-	(*Tool)(nil),                   // 8: icebath.extensions.protocol.v1.Tool
-	(*ToolRun)(nil),                // 9: icebath.extensions.protocol.v1.ToolRun
-	(*ToolResult)(nil),             // 10: icebath.extensions.protocol.v1.ToolResult
-	(*ToolCheck)(nil),              // 11: icebath.extensions.protocol.v1.ToolCheck
-	(*Ready)(nil),                  // 12: icebath.extensions.protocol.v1.Ready
-	(*Hook)(nil),                   // 13: icebath.extensions.protocol.v1.Hook
-	(*HookRun)(nil),                // 14: icebath.extensions.protocol.v1.HookRun
-	(*HookResult)(nil),             // 15: icebath.extensions.protocol.v1.HookResult
-	(*Command)(nil),                // 16: icebath.extensions.protocol.v1.Command
-	(*CommandRun)(nil),             // 17: icebath.extensions.protocol.v1.CommandRun
-	(*Section)(nil),                // 18: icebath.extensions.protocol.v1.Section
-	(*SectionBuild)(nil),           // 19: icebath.extensions.protocol.v1.SectionBuild
-	(*Skills)(nil),                 // 20: icebath.extensions.protocol.v1.Skills
-	(*Subscription)(nil),           // 21: icebath.extensions.protocol.v1.Subscription
-	(*Delivery)(nil),               // 22: icebath.extensions.protocol.v1.Delivery
-	(*Widget)(nil),                 // 23: icebath.extensions.protocol.v1.Widget
-	(*WidgetOpen)(nil),             // 24: icebath.extensions.protocol.v1.WidgetOpen
-	(*WidgetInput)(nil),            // 25: icebath.extensions.protocol.v1.WidgetInput
-	(*Key)(nil),                    // 26: icebath.extensions.protocol.v1.Key
-	(*WidgetTick)(nil),             // 27: icebath.extensions.protocol.v1.WidgetTick
-	(*WidgetRender)(nil),           // 28: icebath.extensions.protocol.v1.WidgetRender
-	(*WidgetState)(nil),            // 29: icebath.extensions.protocol.v1.WidgetState
-	(*WidgetView)(nil),             // 30: icebath.extensions.protocol.v1.WidgetView
-	(*WidgetLine)(nil),             // 31: icebath.extensions.protocol.v1.WidgetLine
-	(*Span)(nil),                   // 32: icebath.extensions.protocol.v1.Span
-	(*WebBackend)(nil),             // 33: icebath.extensions.protocol.v1.WebBackend
-	(*Search)(nil),                 // 34: icebath.extensions.protocol.v1.Search
-	(*Hits)(nil),                   // 35: icebath.extensions.protocol.v1.Hits
-	(*Hit)(nil),                    // 36: icebath.extensions.protocol.v1.Hit
-	(*Extract)(nil),                // 37: icebath.extensions.protocol.v1.Extract
-	(*Pages)(nil),                  // 38: icebath.extensions.protocol.v1.Pages
-	(*Page)(nil),                   // 39: icebath.extensions.protocol.v1.Page
-	(*SecretStore)(nil),            // 40: icebath.extensions.protocol.v1.SecretStore
-	(*SecretFetch)(nil),            // 41: icebath.extensions.protocol.v1.SecretFetch
-	(*Secrets)(nil),                // 42: icebath.extensions.protocol.v1.Secrets
-	(*ImageService)(nil),           // 43: icebath.extensions.protocol.v1.ImageService
-	(*ImageModel)(nil),             // 44: icebath.extensions.protocol.v1.ImageModel
-	(*Draw)(nil),                   // 45: icebath.extensions.protocol.v1.Draw
-	(*Picture)(nil),                // 46: icebath.extensions.protocol.v1.Picture
-	(*UpscaleStart)(nil),           // 47: icebath.extensions.protocol.v1.UpscaleStart
-	(*UpscalePoll)(nil),            // 48: icebath.extensions.protocol.v1.UpscalePoll
-	(*UpscaleCancel)(nil),          // 49: icebath.extensions.protocol.v1.UpscaleCancel
-	(*UpscaleProgress)(nil),        // 50: icebath.extensions.protocol.v1.UpscaleProgress
-	(*VideoService)(nil),           // 51: icebath.extensions.protocol.v1.VideoService
-	(*VideoTakes)(nil),             // 52: icebath.extensions.protocol.v1.VideoTakes
-	(*VideoModel)(nil),             // 53: icebath.extensions.protocol.v1.VideoModel
-	(*VideoStart)(nil),             // 54: icebath.extensions.protocol.v1.VideoStart
-	(*VideoPoll)(nil),              // 55: icebath.extensions.protocol.v1.VideoPoll
-	(*VideoCancel)(nil),            // 56: icebath.extensions.protocol.v1.VideoCancel
-	(*VideoProgress)(nil),          // 57: icebath.extensions.protocol.v1.VideoProgress
-	(*VideoMade)(nil),              // 58: icebath.extensions.protocol.v1.VideoMade
-	(*Voice)(nil),                  // 59: icebath.extensions.protocol.v1.Voice
-	(*SpeechModel)(nil),            // 60: icebath.extensions.protocol.v1.SpeechModel
-	(*Speak)(nil),                  // 61: icebath.extensions.protocol.v1.Speak
-	(*Audio)(nil),                  // 62: icebath.extensions.protocol.v1.Audio
-	(*SpeechStart)(nil),            // 63: icebath.extensions.protocol.v1.SpeechStart
-	(*SpeechOpened)(nil),           // 64: icebath.extensions.protocol.v1.SpeechOpened
-	(*SpeechPoll)(nil),             // 65: icebath.extensions.protocol.v1.SpeechPoll
-	(*SpeechPieces)(nil),           // 66: icebath.extensions.protocol.v1.SpeechPieces
-	(*SpeechPiece)(nil),            // 67: icebath.extensions.protocol.v1.SpeechPiece
-	(*SpeechCancel)(nil),           // 68: icebath.extensions.protocol.v1.SpeechCancel
-	(*VoiceFind)(nil),              // 69: icebath.extensions.protocol.v1.VoiceFind
-	(*VoiceFound)(nil),             // 70: icebath.extensions.protocol.v1.VoiceFound
-	(*VoiceEntry)(nil),             // 71: icebath.extensions.protocol.v1.VoiceEntry
-	(*VoiceWarm)(nil),              // 72: icebath.extensions.protocol.v1.VoiceWarm
-	(*VoiceRelease)(nil),           // 73: icebath.extensions.protocol.v1.VoiceRelease
-	(*Recognizer)(nil),             // 74: icebath.extensions.protocol.v1.Recognizer
-	(*Transcribe)(nil),             // 75: icebath.extensions.protocol.v1.Transcribe
-	(*Transcript)(nil),             // 76: icebath.extensions.protocol.v1.Transcript
-	(*ListenStart)(nil),            // 77: icebath.extensions.protocol.v1.ListenStart
-	(*ListenOpened)(nil),           // 78: icebath.extensions.protocol.v1.ListenOpened
-	(*ListenFeed)(nil),             // 79: icebath.extensions.protocol.v1.ListenFeed
-	(*ListenHeard)(nil),            // 80: icebath.extensions.protocol.v1.ListenHeard
-	(*ListenWords)(nil),            // 81: icebath.extensions.protocol.v1.ListenWords
-	(*ListenCancel)(nil),           // 82: icebath.extensions.protocol.v1.ListenCancel
-	(*WakeEngine)(nil),             // 83: icebath.extensions.protocol.v1.WakeEngine
-	(*WakeOpen)(nil),               // 84: icebath.extensions.protocol.v1.WakeOpen
-	(*WakePhrase)(nil),             // 85: icebath.extensions.protocol.v1.WakePhrase
-	(*Detector)(nil),               // 86: icebath.extensions.protocol.v1.Detector
-	(*WakeFrame)(nil),              // 87: icebath.extensions.protocol.v1.WakeFrame
-	(*WakeHeard)(nil),              // 88: icebath.extensions.protocol.v1.WakeHeard
-	(*WakeReset)(nil),              // 89: icebath.extensions.protocol.v1.WakeReset
-	(*WakeClose)(nil),              // 90: icebath.extensions.protocol.v1.WakeClose
-	(*ChatApp)(nil),                // 91: icebath.extensions.protocol.v1.ChatApp
-	(*ChatSignIn)(nil),             // 92: icebath.extensions.protocol.v1.ChatSignIn
-	(*ChatConnect)(nil),            // 93: icebath.extensions.protocol.v1.ChatConnect
-	(*ChatConnected)(nil),          // 94: icebath.extensions.protocol.v1.ChatConnected
-	(*ChatPoll)(nil),               // 95: icebath.extensions.protocol.v1.ChatPoll
-	(*ChatEvents)(nil),             // 96: icebath.extensions.protocol.v1.ChatEvents
-	(*ChatOpened)(nil),             // 97: icebath.extensions.protocol.v1.ChatOpened
-	(*ChatQuery)(nil),              // 98: icebath.extensions.protocol.v1.ChatQuery
-	(*ChatAnswer)(nil),             // 99: icebath.extensions.protocol.v1.ChatAnswer
-	(*ChatResumable)(nil),          // 100: icebath.extensions.protocol.v1.ChatResumable
-	(*ChatPlace)(nil),              // 101: icebath.extensions.protocol.v1.ChatPlace
-	(*ChatPerson)(nil),             // 102: icebath.extensions.protocol.v1.ChatPerson
-	(*ChatFile)(nil),               // 103: icebath.extensions.protocol.v1.ChatFile
-	(*ChatQuote)(nil),              // 104: icebath.extensions.protocol.v1.ChatQuote
-	(*ChatPress)(nil),              // 105: icebath.extensions.protocol.v1.ChatPress
-	(*ChatMessage)(nil),            // 106: icebath.extensions.protocol.v1.ChatMessage
-	(*ChatReaction)(nil),           // 107: icebath.extensions.protocol.v1.ChatReaction
-	(*ChatButton)(nil),             // 108: icebath.extensions.protocol.v1.ChatButton
-	(*ChatMention)(nil),            // 109: icebath.extensions.protocol.v1.ChatMention
-	(*ChatRow)(nil),                // 110: icebath.extensions.protocol.v1.ChatRow
-	(*ChatOutgoing)(nil),           // 111: icebath.extensions.protocol.v1.ChatOutgoing
-	(*ChatSend)(nil),               // 112: icebath.extensions.protocol.v1.ChatSend
-	(*ChatSent)(nil),               // 113: icebath.extensions.protocol.v1.ChatSent
-	(*ChatEdit)(nil),               // 114: icebath.extensions.protocol.v1.ChatEdit
-	(*ChatDelete)(nil),             // 115: icebath.extensions.protocol.v1.ChatDelete
-	(*ChatTyping)(nil),             // 116: icebath.extensions.protocol.v1.ChatTyping
-	(*ChatReact)(nil),              // 117: icebath.extensions.protocol.v1.ChatReact
-	(*ChatFetch)(nil),              // 118: icebath.extensions.protocol.v1.ChatFetch
-	(*ChatBytes)(nil),              // 119: icebath.extensions.protocol.v1.ChatBytes
-	(*ChatFinished)(nil),           // 120: icebath.extensions.protocol.v1.ChatFinished
-	(*ChatTalk)(nil),               // 121: icebath.extensions.protocol.v1.ChatTalk
-	(*ChatTalking)(nil),            // 122: icebath.extensions.protocol.v1.ChatTalking
-	(*ChatSpeech)(nil),             // 123: icebath.extensions.protocol.v1.ChatSpeech
-	(*ChatJoin)(nil),               // 124: icebath.extensions.protocol.v1.ChatJoin
-	(*ChatLeave)(nil),              // 125: icebath.extensions.protocol.v1.ChatLeave
-	(*ChatLeft)(nil),               // 126: icebath.extensions.protocol.v1.ChatLeft
-	(*ChatRoomAsk)(nil),            // 127: icebath.extensions.protocol.v1.ChatRoomAsk
-	(*ChatRoom)(nil),               // 128: icebath.extensions.protocol.v1.ChatRoom
-	(*ChatRoomPerson)(nil),         // 129: icebath.extensions.protocol.v1.ChatRoomPerson
-	(*ChatWorking)(nil),            // 130: icebath.extensions.protocol.v1.ChatWorking
-	(*ChatThread)(nil),             // 131: icebath.extensions.protocol.v1.ChatThread
-	(*ChatRename)(nil),             // 132: icebath.extensions.protocol.v1.ChatRename
-	(*ChatTopic)(nil),              // 133: icebath.extensions.protocol.v1.ChatTopic
-	(*ChatDescribe)(nil),           // 134: icebath.extensions.protocol.v1.ChatDescribe
-	(*ChatList)(nil),               // 135: icebath.extensions.protocol.v1.ChatList
-	(*ChatPlaces)(nil),             // 136: icebath.extensions.protocol.v1.ChatPlaces
-	(*ChatHistory)(nil),            // 137: icebath.extensions.protocol.v1.ChatHistory
-	(*ChatWritten)(nil),            // 138: icebath.extensions.protocol.v1.ChatWritten
-	(*ChatAcknowledge)(nil),        // 139: icebath.extensions.protocol.v1.ChatAcknowledge
-	(*ChatSettle)(nil),             // 140: icebath.extensions.protocol.v1.ChatSettle
-	(*ChatCommand)(nil),            // 141: icebath.extensions.protocol.v1.ChatCommand
-	(*ChatCommanded)(nil),          // 142: icebath.extensions.protocol.v1.ChatCommanded
-	(*ChatSpoken)(nil),             // 143: icebath.extensions.protocol.v1.ChatSpoken
-	(*ChatMenu)(nil),               // 144: icebath.extensions.protocol.v1.ChatMenu
-	(*ChatMenuItem)(nil),           // 145: icebath.extensions.protocol.v1.ChatMenuItem
-	(*ChatTasks)(nil),              // 146: icebath.extensions.protocol.v1.ChatTasks
-	(*ChatTask)(nil),               // 147: icebath.extensions.protocol.v1.ChatTask
-	(*ChatTasksShown)(nil),         // 148: icebath.extensions.protocol.v1.ChatTasksShown
-	(*ChatTasksDone)(nil),          // 149: icebath.extensions.protocol.v1.ChatTasksDone
-	(*ChatDraft)(nil),              // 150: icebath.extensions.protocol.v1.ChatDraft
-	(*ChatStatus)(nil),             // 151: icebath.extensions.protocol.v1.ChatStatus
-	(*ChatRich)(nil),               // 152: icebath.extensions.protocol.v1.ChatRich
-	(*ChatRichDraft)(nil),          // 153: icebath.extensions.protocol.v1.ChatRichDraft
-	(*ChatRichShown)(nil),          // 154: icebath.extensions.protocol.v1.ChatRichShown
-	(*ChatPost)(nil),               // 155: icebath.extensions.protocol.v1.ChatPost
-	(*ChatPosted)(nil),             // 156: icebath.extensions.protocol.v1.ChatPosted
-	(*ChatClose)(nil),              // 157: icebath.extensions.protocol.v1.ChatClose
-	(*ChatDone)(nil),               // 158: icebath.extensions.protocol.v1.ChatDone
-	(*MemoryProvider)(nil),         // 159: icebath.extensions.protocol.v1.MemoryProvider
-	(*MemoryExchange)(nil),         // 160: icebath.extensions.protocol.v1.MemoryExchange
-	(*MemoryOpen)(nil),             // 161: icebath.extensions.protocol.v1.MemoryOpen
-	(*MemoryRecall)(nil),           // 162: icebath.extensions.protocol.v1.MemoryRecall
-	(*MemoryTurn)(nil),             // 163: icebath.extensions.protocol.v1.MemoryTurn
-	(*ForkTool)(nil),               // 164: icebath.extensions.protocol.v1.ForkTool
-	(*MemoryQueue)(nil),            // 165: icebath.extensions.protocol.v1.MemoryQueue
-	(*MemoryDelegation)(nil),       // 166: icebath.extensions.protocol.v1.MemoryDelegation
-	(*MemorySync)(nil),             // 167: icebath.extensions.protocol.v1.MemorySync
-	(*MemoryEnded)(nil),            // 168: icebath.extensions.protocol.v1.MemoryEnded
-	(*MemoryCompacted)(nil),        // 169: icebath.extensions.protocol.v1.MemoryCompacted
-	(*MemoryCheckpoint)(nil),       // 170: icebath.extensions.protocol.v1.MemoryCheckpoint
-	(*MemoryWrote)(nil),            // 171: icebath.extensions.protocol.v1.MemoryWrote
-	(*MemoryPrompt)(nil),           // 172: icebath.extensions.protocol.v1.MemoryPrompt
-	(*MemoryToolRun)(nil),          // 173: icebath.extensions.protocol.v1.MemoryToolRun
-	(*MemoryToolCheck)(nil),        // 174: icebath.extensions.protocol.v1.MemoryToolCheck
-	(*MemoryClose)(nil),            // 175: icebath.extensions.protocol.v1.MemoryClose
-	(*ContextEngine)(nil),          // 176: icebath.extensions.protocol.v1.ContextEngine
-	(*EngineEnv)(nil),              // 177: icebath.extensions.protocol.v1.EngineEnv
-	(*EngineState)(nil),            // 178: icebath.extensions.protocol.v1.EngineState
-	(*EngineOpen)(nil),             // 179: icebath.extensions.protocol.v1.EngineOpen
-	(*EngineOpened)(nil),           // 180: icebath.extensions.protocol.v1.EngineOpened
-	(*EngineBind)(nil),             // 181: icebath.extensions.protocol.v1.EngineBind
-	(*EngineTurn)(nil),             // 182: icebath.extensions.protocol.v1.EngineTurn
-	(*EngineUsage)(nil),            // 183: icebath.extensions.protocol.v1.EngineUsage
-	(*EngineObserve)(nil),          // 184: icebath.extensions.protocol.v1.EngineObserve
-	(*EngineObserved)(nil),         // 185: icebath.extensions.protocol.v1.EngineObserved
-	(*EngineDue)(nil),              // 186: icebath.extensions.protocol.v1.EngineDue
-	(*EngineDefer)(nil),            // 187: icebath.extensions.protocol.v1.EngineDefer
-	(*EngineMaintain)(nil),         // 188: icebath.extensions.protocol.v1.EngineMaintain
-	(*EngineCompressible)(nil),     // 189: icebath.extensions.protocol.v1.EngineCompressible
-	(*EngineVerdict)(nil),          // 190: icebath.extensions.protocol.v1.EngineVerdict
-	(*EngineRequest)(nil),          // 191: icebath.extensions.protocol.v1.EngineRequest
-	(*EngineCompress)(nil),         // 192: icebath.extensions.protocol.v1.EngineCompress
-	(*EngineRecord)(nil),           // 193: icebath.extensions.protocol.v1.EngineRecord
-	(*EngineResult)(nil),           // 194: icebath.extensions.protocol.v1.EngineResult
-	(*EnginePrune)(nil),            // 195: icebath.extensions.protocol.v1.EnginePrune
-	(*EnginePruned)(nil),           // 196: icebath.extensions.protocol.v1.EnginePruned
-	(*EngineSelect)(nil),           // 197: icebath.extensions.protocol.v1.EngineSelect
-	(*EngineSelected)(nil),         // 198: icebath.extensions.protocol.v1.EngineSelected
-	(*EnginePrepare)(nil),          // 199: icebath.extensions.protocol.v1.EnginePrepare
-	(*EngineFinished)(nil),         // 200: icebath.extensions.protocol.v1.EngineFinished
-	(*EngineAnnounce)(nil),         // 201: icebath.extensions.protocol.v1.EngineAnnounce
-	(*EngineOutcome)(nil),          // 202: icebath.extensions.protocol.v1.EngineOutcome
-	(*EngineSettled)(nil),          // 203: icebath.extensions.protocol.v1.EngineSettled
-	(*EngineTimedOut)(nil),         // 204: icebath.extensions.protocol.v1.EngineTimedOut
-	(*EngineCompressed)(nil),       // 205: icebath.extensions.protocol.v1.EngineCompressed
-	(*EngineEnd)(nil),              // 206: icebath.extensions.protocol.v1.EngineEnd
-	(*EngineSalvage)(nil),          // 207: icebath.extensions.protocol.v1.EngineSalvage
-	(*EngineSnapshot)(nil),         // 208: icebath.extensions.protocol.v1.EngineSnapshot
-	(*EngineSnapshotted)(nil),      // 209: icebath.extensions.protocol.v1.EngineSnapshotted
-	(*EngineRestore)(nil),          // 210: icebath.extensions.protocol.v1.EngineRestore
-	(*EngineToolRun)(nil),          // 211: icebath.extensions.protocol.v1.EngineToolRun
-	(*EngineCommand)(nil),          // 212: icebath.extensions.protocol.v1.EngineCommand
-	(*Reference)(nil),              // 213: icebath.extensions.protocol.v1.Reference
-	(*ReferenceExpand)(nil),        // 214: icebath.extensions.protocol.v1.ReferenceExpand
-	(*ReferenceComplete)(nil),      // 215: icebath.extensions.protocol.v1.ReferenceComplete
-	(*ReferenceMatch)(nil),         // 216: icebath.extensions.protocol.v1.ReferenceMatch
-	(*ReferenceOffers)(nil),        // 217: icebath.extensions.protocol.v1.ReferenceOffers
-	(*ReferenceOffer)(nil),         // 218: icebath.extensions.protocol.v1.ReferenceOffer
-	(*ModelProvider)(nil),          // 219: icebath.extensions.protocol.v1.ModelProvider
-	(*ProviderModel)(nil),          // 220: icebath.extensions.protocol.v1.ProviderModel
-	(*ProviderPrice)(nil),          // 221: icebath.extensions.protocol.v1.ProviderPrice
-	(*ProviderTokenizer)(nil),      // 222: icebath.extensions.protocol.v1.ProviderTokenizer
-	(*ProviderRoute)(nil),          // 223: icebath.extensions.protocol.v1.ProviderRoute
-	(*ProviderRequest)(nil),        // 224: icebath.extensions.protocol.v1.ProviderRequest
-	(*ProviderFormat)(nil),         // 225: icebath.extensions.protocol.v1.ProviderFormat
-	(*ProviderStream)(nil),         // 226: icebath.extensions.protocol.v1.ProviderStream
-	(*ProviderStreaming)(nil),      // 227: icebath.extensions.protocol.v1.ProviderStreaming
-	(*ProviderNext)(nil),           // 228: icebath.extensions.protocol.v1.ProviderNext
-	(*ProviderEvents)(nil),         // 229: icebath.extensions.protocol.v1.ProviderEvents
-	(*ProviderEvent)(nil),          // 230: icebath.extensions.protocol.v1.ProviderEvent
-	(*ProviderResponse)(nil),       // 231: icebath.extensions.protocol.v1.ProviderResponse
-	(*ProviderUsage)(nil),          // 232: icebath.extensions.protocol.v1.ProviderUsage
-	(*ProviderFailure)(nil),        // 233: icebath.extensions.protocol.v1.ProviderFailure
-	(*ProviderStop)(nil),           // 234: icebath.extensions.protocol.v1.ProviderStop
-	(*ProviderModels)(nil),         // 235: icebath.extensions.protocol.v1.ProviderModels
-	(*ProviderModelList)(nil),      // 236: icebath.extensions.protocol.v1.ProviderModelList
-	(*ProviderCount)(nil),          // 237: icebath.extensions.protocol.v1.ProviderCount
-	(*ProviderCounted)(nil),        // 238: icebath.extensions.protocol.v1.ProviderCounted
-	(*ProviderPrepare)(nil),        // 239: icebath.extensions.protocol.v1.ProviderPrepare
-	(*ProviderPrepared)(nil),       // 240: icebath.extensions.protocol.v1.ProviderPrepared
-	(*ProviderCall)(nil),           // 241: icebath.extensions.protocol.v1.ProviderCall
-	(*ProviderHeaders)(nil),        // 242: icebath.extensions.protocol.v1.ProviderHeaders
-	(*ProviderHeaderSet)(nil),      // 243: icebath.extensions.protocol.v1.ProviderHeaderSet
-	(*ProviderBody)(nil),           // 244: icebath.extensions.protocol.v1.ProviderBody
-	(*ProviderFields)(nil),         // 245: icebath.extensions.protocol.v1.ProviderFields
-	(*ProviderMessages)(nil),       // 246: icebath.extensions.protocol.v1.ProviderMessages
-	(*ProviderMessageList)(nil),    // 247: icebath.extensions.protocol.v1.ProviderMessageList
-	(*SignInMethod)(nil),           // 248: icebath.extensions.protocol.v1.SignInMethod
-	(*SignInStart)(nil),            // 249: icebath.extensions.protocol.v1.SignInStart
-	(*SignInStep)(nil),             // 250: icebath.extensions.protocol.v1.SignInStep
-	(*SignInAnswer)(nil),           // 251: icebath.extensions.protocol.v1.SignInAnswer
-	(*SignInCancel)(nil),           // 252: icebath.extensions.protocol.v1.SignInCancel
-	(*SignInGranted)(nil),          // 253: icebath.extensions.protocol.v1.SignInGranted
-	(*SignInHeld)(nil),             // 254: icebath.extensions.protocol.v1.SignInHeld
-	(*SignInRenew)(nil),            // 255: icebath.extensions.protocol.v1.SignInRenew
-	(*SignInCheck)(nil),            // 256: icebath.extensions.protocol.v1.SignInCheck
-	(*SignInChecked)(nil),          // 257: icebath.extensions.protocol.v1.SignInChecked
-	(*SignInDetail)(nil),           // 258: icebath.extensions.protocol.v1.SignInDetail
-	(*SignInOut)(nil),              // 259: icebath.extensions.protocol.v1.SignInOut
-	(*PasswordManager)(nil),        // 260: icebath.extensions.protocol.v1.PasswordManager
-	(*LoginsFillBegin)(nil),        // 261: icebath.extensions.protocol.v1.LoginsFillBegin
-	(*LoginsFillBegun)(nil),        // 262: icebath.extensions.protocol.v1.LoginsFillBegun
-	(*LoginsFillEnd)(nil),          // 263: icebath.extensions.protocol.v1.LoginsFillEnd
-	(*LoginsFillEnded)(nil),        // 264: icebath.extensions.protocol.v1.LoginsFillEnded
-	(*LoginsUnlock)(nil),           // 265: icebath.extensions.protocol.v1.LoginsUnlock
-	(*LoginsUnlocked)(nil),         // 266: icebath.extensions.protocol.v1.LoginsUnlocked
-	(*LoginsItems)(nil),            // 267: icebath.extensions.protocol.v1.LoginsItems
-	(*LoginsList)(nil),             // 268: icebath.extensions.protocol.v1.LoginsList
-	(*LoginsItem)(nil),             // 269: icebath.extensions.protocol.v1.LoginsItem
-	(*LoginsPassword)(nil),         // 270: icebath.extensions.protocol.v1.LoginsPassword
-	(*LoginsCode)(nil),             // 271: icebath.extensions.protocol.v1.LoginsCode
-	(*LoginsSecret)(nil),           // 272: icebath.extensions.protocol.v1.LoginsSecret
-	(*TerminalBackend)(nil),        // 273: icebath.extensions.protocol.v1.TerminalBackend
-	(*TerminalCreate)(nil),         // 274: icebath.extensions.protocol.v1.TerminalCreate
-	(*TerminalCreated)(nil),        // 275: icebath.extensions.protocol.v1.TerminalCreated
-	(*TerminalRun)(nil),            // 276: icebath.extensions.protocol.v1.TerminalRun
-	(*TerminalProcess)(nil),        // 277: icebath.extensions.protocol.v1.TerminalProcess
-	(*TerminalRead)(nil),           // 278: icebath.extensions.protocol.v1.TerminalRead
-	(*TerminalOutput)(nil),         // 279: icebath.extensions.protocol.v1.TerminalOutput
-	(*TerminalKill)(nil),           // 280: icebath.extensions.protocol.v1.TerminalKill
-	(*TerminalPut)(nil),            // 281: icebath.extensions.protocol.v1.TerminalPut
-	(*TerminalGet)(nil),            // 282: icebath.extensions.protocol.v1.TerminalGet
-	(*TerminalBytes)(nil),          // 283: icebath.extensions.protocol.v1.TerminalBytes
-	(*TerminalCleanup)(nil),        // 284: icebath.extensions.protocol.v1.TerminalCleanup
-	(*TerminalPrepare)(nil),        // 285: icebath.extensions.protocol.v1.TerminalPrepare
-	(*TerminalDoctor)(nil),         // 286: icebath.extensions.protocol.v1.TerminalDoctor
-	(*TerminalChecks)(nil),         // 287: icebath.extensions.protocol.v1.TerminalChecks
-	(*TerminalCheck)(nil),          // 288: icebath.extensions.protocol.v1.TerminalCheck
-	(*TerminalPrefix)(nil),         // 289: icebath.extensions.protocol.v1.TerminalPrefix
-	(*TerminalArgv)(nil),           // 290: icebath.extensions.protocol.v1.TerminalArgv
-	(*TerminalRecover)(nil),        // 291: icebath.extensions.protocol.v1.TerminalRecover
-	(*TerminalIdle)(nil),           // 292: icebath.extensions.protocol.v1.TerminalIdle
-	(*TerminalWake)(nil),           // 293: icebath.extensions.protocol.v1.TerminalWake
-	(*TerminalWoke)(nil),           // 294: icebath.extensions.protocol.v1.TerminalWoke
-	(*TerminalSwitch)(nil),         // 295: icebath.extensions.protocol.v1.TerminalSwitch
-	(*TerminalSwitched)(nil),       // 296: icebath.extensions.protocol.v1.TerminalSwitched
-	(*TerminalDecide)(nil),         // 297: icebath.extensions.protocol.v1.TerminalDecide
-	(*TerminalLeft)(nil),           // 298: icebath.extensions.protocol.v1.TerminalLeft
-	(*TerminalLeftovers)(nil),      // 299: icebath.extensions.protocol.v1.TerminalLeftovers
-	(*TerminalLeftover)(nil),       // 300: icebath.extensions.protocol.v1.TerminalLeftover
-	(*TerminalRemove)(nil),         // 301: icebath.extensions.protocol.v1.TerminalRemove
-	(*TerminalSweep)(nil),          // 302: icebath.extensions.protocol.v1.TerminalSweep
-	(*BrowserService)(nil),         // 303: icebath.extensions.protocol.v1.BrowserService
-	(*BrowserKey)(nil),             // 304: icebath.extensions.protocol.v1.BrowserKey
-	(*BrowserCreate)(nil),          // 305: icebath.extensions.protocol.v1.BrowserCreate
-	(*BrowserSession)(nil),         // 306: icebath.extensions.protocol.v1.BrowserSession
-	(*BrowserClose)(nil),           // 307: icebath.extensions.protocol.v1.BrowserClose
-	(*BrowserCleanup)(nil),         // 308: icebath.extensions.protocol.v1.BrowserCleanup
-	(*BrowserState)(nil),           // 309: icebath.extensions.protocol.v1.BrowserState
-	(*BrowserStood)(nil),           // 310: icebath.extensions.protocol.v1.BrowserStood
-	(*BrowserHas)(nil),             // 311: icebath.extensions.protocol.v1.BrowserHas
-	(*BrowserEvaluate)(nil),        // 312: icebath.extensions.protocol.v1.BrowserEvaluate
-	(*BrowserValue)(nil),           // 313: icebath.extensions.protocol.v1.BrowserValue
-	(*BrowserLeft)(nil),            // 314: icebath.extensions.protocol.v1.BrowserLeft
-	(*BrowserLeftovers)(nil),       // 315: icebath.extensions.protocol.v1.BrowserLeftovers
-	(*BrowserLeftover)(nil),        // 316: icebath.extensions.protocol.v1.BrowserLeftover
-	(*BrowserRemove)(nil),          // 317: icebath.extensions.protocol.v1.BrowserRemove
-	(*DelegationProvider)(nil),     // 318: icebath.extensions.protocol.v1.DelegationProvider
-	(*DelegationParameter)(nil),    // 319: icebath.extensions.protocol.v1.DelegationParameter
-	(*DelegationRoute)(nil),        // 320: icebath.extensions.protocol.v1.DelegationRoute
-	(*DelegationPlace)(nil),        // 321: icebath.extensions.protocol.v1.DelegationPlace
-	(*DelegationTurn)(nil),         // 322: icebath.extensions.protocol.v1.DelegationTurn
-	(*DelegationStarted)(nil),      // 323: icebath.extensions.protocol.v1.DelegationStarted
-	(*DelegationFollow)(nil),       // 324: icebath.extensions.protocol.v1.DelegationFollow
-	(*DelegationEvents)(nil),       // 325: icebath.extensions.protocol.v1.DelegationEvents
-	(*DelegationEvent)(nil),        // 326: icebath.extensions.protocol.v1.DelegationEvent
-	(*DelegationStep)(nil),         // 327: icebath.extensions.protocol.v1.DelegationStep
-	(*DelegationProgress)(nil),     // 328: icebath.extensions.protocol.v1.DelegationProgress
-	(*DelegationQuery)(nil),        // 329: icebath.extensions.protocol.v1.DelegationQuery
-	(*DelegationEdit)(nil),         // 330: icebath.extensions.protocol.v1.DelegationEdit
-	(*DelegationQuestion)(nil),     // 331: icebath.extensions.protocol.v1.DelegationQuestion
-	(*DelegationAnswer)(nil),       // 332: icebath.extensions.protocol.v1.DelegationAnswer
-	(*DelegationPicks)(nil),        // 333: icebath.extensions.protocol.v1.DelegationPicks
-	(*DelegationUsage)(nil),        // 334: icebath.extensions.protocol.v1.DelegationUsage
-	(*DelegationStop)(nil),         // 335: icebath.extensions.protocol.v1.DelegationStop
-	(*DelegationCompact)(nil),      // 336: icebath.extensions.protocol.v1.DelegationCompact
-	(*ApprovalTransport)(nil),      // 337: icebath.extensions.protocol.v1.ApprovalTransport
-	(*ApprovalPresent)(nil),        // 338: icebath.extensions.protocol.v1.ApprovalPresent
-	(*ApprovalChoice)(nil),         // 339: icebath.extensions.protocol.v1.ApprovalChoice
-	(*ApprovalEdit)(nil),           // 340: icebath.extensions.protocol.v1.ApprovalEdit
-	(*ApprovalAnswer)(nil),         // 341: icebath.extensions.protocol.v1.ApprovalAnswer
-	(*ApprovalPoll)(nil),           // 342: icebath.extensions.protocol.v1.ApprovalPoll
-	(*ApprovalSettled)(nil),        // 343: icebath.extensions.protocol.v1.ApprovalSettled
-	(*AuxiliaryTask)(nil),          // 344: icebath.extensions.protocol.v1.AuxiliaryTask
-	(*RunTask)(nil),                // 345: icebath.extensions.protocol.v1.RunTask
-	(*TaskMessage)(nil),            // 346: icebath.extensions.protocol.v1.TaskMessage
-	(*TaskImage)(nil),              // 347: icebath.extensions.protocol.v1.TaskImage
-	(*TaskAnswer)(nil),             // 348: icebath.extensions.protocol.v1.TaskAnswer
-	(*TaskUsage)(nil),              // 349: icebath.extensions.protocol.v1.TaskUsage
-	(*CronScheduler)(nil),          // 350: icebath.extensions.protocol.v1.CronScheduler
-	(*ClockJob)(nil),               // 351: icebath.extensions.protocol.v1.ClockJob
-	(*ClockStart)(nil),             // 352: icebath.extensions.protocol.v1.ClockStart
-	(*ClockStarted)(nil),           // 353: icebath.extensions.protocol.v1.ClockStarted
-	(*ClockPoll)(nil),              // 354: icebath.extensions.protocol.v1.ClockPoll
-	(*ClockTold)(nil),              // 355: icebath.extensions.protocol.v1.ClockTold
-	(*ClockFires)(nil),             // 356: icebath.extensions.protocol.v1.ClockFires
-	(*ClockFire)(nil),              // 357: icebath.extensions.protocol.v1.ClockFire
-	(*ClockStop)(nil),              // 358: icebath.extensions.protocol.v1.ClockStop
-	(*ClockJobs)(nil),              // 359: icebath.extensions.protocol.v1.ClockJobs
-	(*ClockRegister)(nil),          // 360: icebath.extensions.protocol.v1.ClockRegister
-	(*ClockRecover)(nil),           // 361: icebath.extensions.protocol.v1.ClockRecover
-	(*ClockRecovered)(nil),         // 362: icebath.extensions.protocol.v1.ClockRecovered
-	(*ClockCheck)(nil),             // 363: icebath.extensions.protocol.v1.ClockCheck
-	(*Middleware)(nil),             // 364: icebath.extensions.protocol.v1.Middleware
-	(*MiddlewareRequest)(nil),      // 365: icebath.extensions.protocol.v1.MiddlewareRequest
-	(*MiddlewareChange)(nil),       // 366: icebath.extensions.protocol.v1.MiddlewareChange
-	(*MiddlewareAnswer)(nil),       // 367: icebath.extensions.protocol.v1.MiddlewareAnswer
-	(*MiddlewarePieces)(nil),       // 368: icebath.extensions.protocol.v1.MiddlewarePieces
-	(*MiddlewareTool)(nil),         // 369: icebath.extensions.protocol.v1.MiddlewareTool
-	(*MiddlewareToolChange)(nil),   // 370: icebath.extensions.protocol.v1.MiddlewareToolChange
-	(*MiddlewareResult)(nil),       // 371: icebath.extensions.protocol.v1.MiddlewareResult
-	(*MiddlewareResultChange)(nil), // 372: icebath.extensions.protocol.v1.MiddlewareResultChange
-	(*LocalePack)(nil),             // 373: icebath.extensions.protocol.v1.LocalePack
-	(*RedactionPattern)(nil),       // 374: icebath.extensions.protocol.v1.RedactionPattern
-	(*TerminalStart)(nil),          // 375: icebath.extensions.protocol.v1.TerminalStart
-	(*TerminalWrite)(nil),          // 376: icebath.extensions.protocol.v1.TerminalWrite
-	(*TerminalAttach)(nil),         // 377: icebath.extensions.protocol.v1.TerminalAttach
-	(*TerminalStop)(nil),           // 378: icebath.extensions.protocol.v1.TerminalStop
-	(*TerminalStopped)(nil),        // 379: icebath.extensions.protocol.v1.TerminalStopped
-	(*IdleTask)(nil),               // 380: icebath.extensions.protocol.v1.IdleTask
-	(*IdleTaskRun)(nil),            // 381: icebath.extensions.protocol.v1.IdleTaskRun
-	(*IdleTaskDone)(nil),           // 382: icebath.extensions.protocol.v1.IdleTaskDone
-	(*SessionEnv)(nil),             // 383: icebath.extensions.protocol.v1.SessionEnv
-	(*SessionEnvAsk)(nil),          // 384: icebath.extensions.protocol.v1.SessionEnvAsk
-	(*SessionEnvValues)(nil),       // 385: icebath.extensions.protocol.v1.SessionEnvValues
-	nil,                            // 386: icebath.extensions.protocol.v1.HookResult.SetEntry
-	nil,                            // 387: icebath.extensions.protocol.v1.Secrets.ValuesEntry
-	nil,                            // 388: icebath.extensions.protocol.v1.ChatPost.HeadersEntry
-	nil,                            // 389: icebath.extensions.protocol.v1.ChatPosted.HeadersEntry
-	nil,                            // 390: icebath.extensions.protocol.v1.ModelProvider.HeadersEntry
-	nil,                            // 391: icebath.extensions.protocol.v1.ProviderRoute.HeadersEntry
-	nil,                            // 392: icebath.extensions.protocol.v1.ProviderResponse.HeadersEntry
-	nil,                            // 393: icebath.extensions.protocol.v1.ProviderHeaderSet.HeadersEntry
-	nil,                            // 394: icebath.extensions.protocol.v1.SignInStart.SettingsEntry
-	nil,                            // 395: icebath.extensions.protocol.v1.SignInGranted.KeptEntry
-	nil,                            // 396: icebath.extensions.protocol.v1.SignInHeld.KeptEntry
-	nil,                            // 397: icebath.extensions.protocol.v1.SignInHeld.SettingsEntry
-	nil,                            // 398: icebath.extensions.protocol.v1.TerminalRun.EnvEntry
-	nil,                            // 399: icebath.extensions.protocol.v1.TerminalArgv.EnvEntry
-	nil,                            // 400: icebath.extensions.protocol.v1.BrowserSession.FeaturesEntry
-	nil,                            // 401: icebath.extensions.protocol.v1.DelegationAnswer.PicksEntry
-	nil,                            // 402: icebath.extensions.protocol.v1.MiddlewareRequest.HeadersEntry
-	nil,                            // 403: icebath.extensions.protocol.v1.MiddlewareChange.HeadersEntry
-	nil,                            // 404: icebath.extensions.protocol.v1.MiddlewareAnswer.HeadersEntry
-	nil,                            // 405: icebath.extensions.protocol.v1.LocalePack.EndonymsEntry
-	nil,                            // 406: icebath.extensions.protocol.v1.TerminalStart.VarsEntry
-	nil,                            // 407: icebath.extensions.protocol.v1.SessionEnvValues.ValuesEntry
-	(*structpb.Struct)(nil),        // 408: google.protobuf.Struct
-	(*durationpb.Duration)(nil),    // 409: google.protobuf.Duration
-	(*v1.Message)(nil),             // 410: icebath.sessions.v1.Message
+	(Role)(0),                      // 2: icebath.extensions.protocol.v1.Role
+	(ChatFormat)(0),                // 3: icebath.extensions.protocol.v1.ChatFormat
+	(ChatCount)(0),                 // 4: icebath.extensions.protocol.v1.ChatCount
+	(ChatWork)(0),                  // 5: icebath.extensions.protocol.v1.ChatWork
+	(Support)(0),                   // 6: icebath.extensions.protocol.v1.Support
+	(*Tool)(nil),                   // 7: icebath.extensions.protocol.v1.Tool
+	(*ToolRun)(nil),                // 8: icebath.extensions.protocol.v1.ToolRun
+	(*ToolResult)(nil),             // 9: icebath.extensions.protocol.v1.ToolResult
+	(*ToolCheck)(nil),              // 10: icebath.extensions.protocol.v1.ToolCheck
+	(*Ready)(nil),                  // 11: icebath.extensions.protocol.v1.Ready
+	(*Hook)(nil),                   // 12: icebath.extensions.protocol.v1.Hook
+	(*HookRun)(nil),                // 13: icebath.extensions.protocol.v1.HookRun
+	(*HookResult)(nil),             // 14: icebath.extensions.protocol.v1.HookResult
+	(*Command)(nil),                // 15: icebath.extensions.protocol.v1.Command
+	(*CommandRun)(nil),             // 16: icebath.extensions.protocol.v1.CommandRun
+	(*Section)(nil),                // 17: icebath.extensions.protocol.v1.Section
+	(*SectionBuild)(nil),           // 18: icebath.extensions.protocol.v1.SectionBuild
+	(*Skills)(nil),                 // 19: icebath.extensions.protocol.v1.Skills
+	(*Subscription)(nil),           // 20: icebath.extensions.protocol.v1.Subscription
+	(*Delivery)(nil),               // 21: icebath.extensions.protocol.v1.Delivery
+	(*Widget)(nil),                 // 22: icebath.extensions.protocol.v1.Widget
+	(*WidgetOpen)(nil),             // 23: icebath.extensions.protocol.v1.WidgetOpen
+	(*WidgetInput)(nil),            // 24: icebath.extensions.protocol.v1.WidgetInput
+	(*Key)(nil),                    // 25: icebath.extensions.protocol.v1.Key
+	(*WidgetTick)(nil),             // 26: icebath.extensions.protocol.v1.WidgetTick
+	(*WidgetRender)(nil),           // 27: icebath.extensions.protocol.v1.WidgetRender
+	(*WidgetState)(nil),            // 28: icebath.extensions.protocol.v1.WidgetState
+	(*WidgetView)(nil),             // 29: icebath.extensions.protocol.v1.WidgetView
+	(*WidgetLine)(nil),             // 30: icebath.extensions.protocol.v1.WidgetLine
+	(*Span)(nil),                   // 31: icebath.extensions.protocol.v1.Span
+	(*WebBackend)(nil),             // 32: icebath.extensions.protocol.v1.WebBackend
+	(*Search)(nil),                 // 33: icebath.extensions.protocol.v1.Search
+	(*Hits)(nil),                   // 34: icebath.extensions.protocol.v1.Hits
+	(*Hit)(nil),                    // 35: icebath.extensions.protocol.v1.Hit
+	(*Extract)(nil),                // 36: icebath.extensions.protocol.v1.Extract
+	(*Pages)(nil),                  // 37: icebath.extensions.protocol.v1.Pages
+	(*Page)(nil),                   // 38: icebath.extensions.protocol.v1.Page
+	(*SecretStore)(nil),            // 39: icebath.extensions.protocol.v1.SecretStore
+	(*SecretFetch)(nil),            // 40: icebath.extensions.protocol.v1.SecretFetch
+	(*Secrets)(nil),                // 41: icebath.extensions.protocol.v1.Secrets
+	(*ImageService)(nil),           // 42: icebath.extensions.protocol.v1.ImageService
+	(*ImageModel)(nil),             // 43: icebath.extensions.protocol.v1.ImageModel
+	(*Draw)(nil),                   // 44: icebath.extensions.protocol.v1.Draw
+	(*Picture)(nil),                // 45: icebath.extensions.protocol.v1.Picture
+	(*UpscaleStart)(nil),           // 46: icebath.extensions.protocol.v1.UpscaleStart
+	(*UpscalePoll)(nil),            // 47: icebath.extensions.protocol.v1.UpscalePoll
+	(*UpscaleCancel)(nil),          // 48: icebath.extensions.protocol.v1.UpscaleCancel
+	(*UpscaleProgress)(nil),        // 49: icebath.extensions.protocol.v1.UpscaleProgress
+	(*VideoService)(nil),           // 50: icebath.extensions.protocol.v1.VideoService
+	(*VideoTakes)(nil),             // 51: icebath.extensions.protocol.v1.VideoTakes
+	(*VideoModel)(nil),             // 52: icebath.extensions.protocol.v1.VideoModel
+	(*VideoStart)(nil),             // 53: icebath.extensions.protocol.v1.VideoStart
+	(*VideoPoll)(nil),              // 54: icebath.extensions.protocol.v1.VideoPoll
+	(*VideoCancel)(nil),            // 55: icebath.extensions.protocol.v1.VideoCancel
+	(*VideoProgress)(nil),          // 56: icebath.extensions.protocol.v1.VideoProgress
+	(*VideoMade)(nil),              // 57: icebath.extensions.protocol.v1.VideoMade
+	(*Voice)(nil),                  // 58: icebath.extensions.protocol.v1.Voice
+	(*SpeechModel)(nil),            // 59: icebath.extensions.protocol.v1.SpeechModel
+	(*Speak)(nil),                  // 60: icebath.extensions.protocol.v1.Speak
+	(*Audio)(nil),                  // 61: icebath.extensions.protocol.v1.Audio
+	(*SpeechStart)(nil),            // 62: icebath.extensions.protocol.v1.SpeechStart
+	(*SpeechOpened)(nil),           // 63: icebath.extensions.protocol.v1.SpeechOpened
+	(*SpeechPoll)(nil),             // 64: icebath.extensions.protocol.v1.SpeechPoll
+	(*SpeechPieces)(nil),           // 65: icebath.extensions.protocol.v1.SpeechPieces
+	(*SpeechPiece)(nil),            // 66: icebath.extensions.protocol.v1.SpeechPiece
+	(*SpeechCancel)(nil),           // 67: icebath.extensions.protocol.v1.SpeechCancel
+	(*VoiceFind)(nil),              // 68: icebath.extensions.protocol.v1.VoiceFind
+	(*VoiceFound)(nil),             // 69: icebath.extensions.protocol.v1.VoiceFound
+	(*VoiceEntry)(nil),             // 70: icebath.extensions.protocol.v1.VoiceEntry
+	(*VoiceWarm)(nil),              // 71: icebath.extensions.protocol.v1.VoiceWarm
+	(*VoiceRelease)(nil),           // 72: icebath.extensions.protocol.v1.VoiceRelease
+	(*Recognizer)(nil),             // 73: icebath.extensions.protocol.v1.Recognizer
+	(*Transcribe)(nil),             // 74: icebath.extensions.protocol.v1.Transcribe
+	(*Transcript)(nil),             // 75: icebath.extensions.protocol.v1.Transcript
+	(*ListenStart)(nil),            // 76: icebath.extensions.protocol.v1.ListenStart
+	(*ListenOpened)(nil),           // 77: icebath.extensions.protocol.v1.ListenOpened
+	(*ListenFeed)(nil),             // 78: icebath.extensions.protocol.v1.ListenFeed
+	(*ListenHeard)(nil),            // 79: icebath.extensions.protocol.v1.ListenHeard
+	(*ListenWords)(nil),            // 80: icebath.extensions.protocol.v1.ListenWords
+	(*ListenCancel)(nil),           // 81: icebath.extensions.protocol.v1.ListenCancel
+	(*WakeEngine)(nil),             // 82: icebath.extensions.protocol.v1.WakeEngine
+	(*WakeOpen)(nil),               // 83: icebath.extensions.protocol.v1.WakeOpen
+	(*WakePhrase)(nil),             // 84: icebath.extensions.protocol.v1.WakePhrase
+	(*Detector)(nil),               // 85: icebath.extensions.protocol.v1.Detector
+	(*WakeFrame)(nil),              // 86: icebath.extensions.protocol.v1.WakeFrame
+	(*WakeHeard)(nil),              // 87: icebath.extensions.protocol.v1.WakeHeard
+	(*WakeReset)(nil),              // 88: icebath.extensions.protocol.v1.WakeReset
+	(*WakeClose)(nil),              // 89: icebath.extensions.protocol.v1.WakeClose
+	(*ChatApp)(nil),                // 90: icebath.extensions.protocol.v1.ChatApp
+	(*ChatSignIn)(nil),             // 91: icebath.extensions.protocol.v1.ChatSignIn
+	(*ChatConnect)(nil),            // 92: icebath.extensions.protocol.v1.ChatConnect
+	(*ChatConnected)(nil),          // 93: icebath.extensions.protocol.v1.ChatConnected
+	(*ChatPoll)(nil),               // 94: icebath.extensions.protocol.v1.ChatPoll
+	(*ChatEvents)(nil),             // 95: icebath.extensions.protocol.v1.ChatEvents
+	(*ChatOpened)(nil),             // 96: icebath.extensions.protocol.v1.ChatOpened
+	(*ChatQuery)(nil),              // 97: icebath.extensions.protocol.v1.ChatQuery
+	(*ChatAnswer)(nil),             // 98: icebath.extensions.protocol.v1.ChatAnswer
+	(*ChatResumable)(nil),          // 99: icebath.extensions.protocol.v1.ChatResumable
+	(*ChatPlace)(nil),              // 100: icebath.extensions.protocol.v1.ChatPlace
+	(*ChatPerson)(nil),             // 101: icebath.extensions.protocol.v1.ChatPerson
+	(*ChatFile)(nil),               // 102: icebath.extensions.protocol.v1.ChatFile
+	(*ChatQuote)(nil),              // 103: icebath.extensions.protocol.v1.ChatQuote
+	(*ChatPress)(nil),              // 104: icebath.extensions.protocol.v1.ChatPress
+	(*ChatMessage)(nil),            // 105: icebath.extensions.protocol.v1.ChatMessage
+	(*ChatReaction)(nil),           // 106: icebath.extensions.protocol.v1.ChatReaction
+	(*ChatButton)(nil),             // 107: icebath.extensions.protocol.v1.ChatButton
+	(*ChatMention)(nil),            // 108: icebath.extensions.protocol.v1.ChatMention
+	(*ChatRow)(nil),                // 109: icebath.extensions.protocol.v1.ChatRow
+	(*ChatOutgoing)(nil),           // 110: icebath.extensions.protocol.v1.ChatOutgoing
+	(*ChatSend)(nil),               // 111: icebath.extensions.protocol.v1.ChatSend
+	(*ChatSent)(nil),               // 112: icebath.extensions.protocol.v1.ChatSent
+	(*ChatEdit)(nil),               // 113: icebath.extensions.protocol.v1.ChatEdit
+	(*ChatDelete)(nil),             // 114: icebath.extensions.protocol.v1.ChatDelete
+	(*ChatTyping)(nil),             // 115: icebath.extensions.protocol.v1.ChatTyping
+	(*ChatReact)(nil),              // 116: icebath.extensions.protocol.v1.ChatReact
+	(*ChatFetch)(nil),              // 117: icebath.extensions.protocol.v1.ChatFetch
+	(*ChatBytes)(nil),              // 118: icebath.extensions.protocol.v1.ChatBytes
+	(*ChatFinished)(nil),           // 119: icebath.extensions.protocol.v1.ChatFinished
+	(*ChatTalk)(nil),               // 120: icebath.extensions.protocol.v1.ChatTalk
+	(*ChatTalking)(nil),            // 121: icebath.extensions.protocol.v1.ChatTalking
+	(*ChatSpeech)(nil),             // 122: icebath.extensions.protocol.v1.ChatSpeech
+	(*ChatJoin)(nil),               // 123: icebath.extensions.protocol.v1.ChatJoin
+	(*ChatLeave)(nil),              // 124: icebath.extensions.protocol.v1.ChatLeave
+	(*ChatLeft)(nil),               // 125: icebath.extensions.protocol.v1.ChatLeft
+	(*ChatRoomAsk)(nil),            // 126: icebath.extensions.protocol.v1.ChatRoomAsk
+	(*ChatRoom)(nil),               // 127: icebath.extensions.protocol.v1.ChatRoom
+	(*ChatRoomPerson)(nil),         // 128: icebath.extensions.protocol.v1.ChatRoomPerson
+	(*ChatWorking)(nil),            // 129: icebath.extensions.protocol.v1.ChatWorking
+	(*ChatThread)(nil),             // 130: icebath.extensions.protocol.v1.ChatThread
+	(*ChatRename)(nil),             // 131: icebath.extensions.protocol.v1.ChatRename
+	(*ChatTopic)(nil),              // 132: icebath.extensions.protocol.v1.ChatTopic
+	(*ChatDescribe)(nil),           // 133: icebath.extensions.protocol.v1.ChatDescribe
+	(*ChatList)(nil),               // 134: icebath.extensions.protocol.v1.ChatList
+	(*ChatPlaces)(nil),             // 135: icebath.extensions.protocol.v1.ChatPlaces
+	(*ChatHistory)(nil),            // 136: icebath.extensions.protocol.v1.ChatHistory
+	(*ChatWritten)(nil),            // 137: icebath.extensions.protocol.v1.ChatWritten
+	(*ChatAcknowledge)(nil),        // 138: icebath.extensions.protocol.v1.ChatAcknowledge
+	(*ChatSettle)(nil),             // 139: icebath.extensions.protocol.v1.ChatSettle
+	(*ChatCommand)(nil),            // 140: icebath.extensions.protocol.v1.ChatCommand
+	(*ChatCommanded)(nil),          // 141: icebath.extensions.protocol.v1.ChatCommanded
+	(*ChatSpoken)(nil),             // 142: icebath.extensions.protocol.v1.ChatSpoken
+	(*ChatMenu)(nil),               // 143: icebath.extensions.protocol.v1.ChatMenu
+	(*ChatMenuItem)(nil),           // 144: icebath.extensions.protocol.v1.ChatMenuItem
+	(*ChatTasks)(nil),              // 145: icebath.extensions.protocol.v1.ChatTasks
+	(*ChatTask)(nil),               // 146: icebath.extensions.protocol.v1.ChatTask
+	(*ChatTasksShown)(nil),         // 147: icebath.extensions.protocol.v1.ChatTasksShown
+	(*ChatTasksDone)(nil),          // 148: icebath.extensions.protocol.v1.ChatTasksDone
+	(*ChatDraft)(nil),              // 149: icebath.extensions.protocol.v1.ChatDraft
+	(*ChatStatus)(nil),             // 150: icebath.extensions.protocol.v1.ChatStatus
+	(*ChatRich)(nil),               // 151: icebath.extensions.protocol.v1.ChatRich
+	(*ChatRichDraft)(nil),          // 152: icebath.extensions.protocol.v1.ChatRichDraft
+	(*ChatRichShown)(nil),          // 153: icebath.extensions.protocol.v1.ChatRichShown
+	(*ChatPost)(nil),               // 154: icebath.extensions.protocol.v1.ChatPost
+	(*ChatPosted)(nil),             // 155: icebath.extensions.protocol.v1.ChatPosted
+	(*ChatClose)(nil),              // 156: icebath.extensions.protocol.v1.ChatClose
+	(*ChatDone)(nil),               // 157: icebath.extensions.protocol.v1.ChatDone
+	(*MemoryProvider)(nil),         // 158: icebath.extensions.protocol.v1.MemoryProvider
+	(*MemoryExchange)(nil),         // 159: icebath.extensions.protocol.v1.MemoryExchange
+	(*MemoryOpen)(nil),             // 160: icebath.extensions.protocol.v1.MemoryOpen
+	(*MemoryRecall)(nil),           // 161: icebath.extensions.protocol.v1.MemoryRecall
+	(*MemoryTurn)(nil),             // 162: icebath.extensions.protocol.v1.MemoryTurn
+	(*ForkTool)(nil),               // 163: icebath.extensions.protocol.v1.ForkTool
+	(*MemoryQueue)(nil),            // 164: icebath.extensions.protocol.v1.MemoryQueue
+	(*MemoryDelegation)(nil),       // 165: icebath.extensions.protocol.v1.MemoryDelegation
+	(*MemorySync)(nil),             // 166: icebath.extensions.protocol.v1.MemorySync
+	(*MemoryEnded)(nil),            // 167: icebath.extensions.protocol.v1.MemoryEnded
+	(*MemoryCompacted)(nil),        // 168: icebath.extensions.protocol.v1.MemoryCompacted
+	(*MemoryCheckpoint)(nil),       // 169: icebath.extensions.protocol.v1.MemoryCheckpoint
+	(*MemoryWrote)(nil),            // 170: icebath.extensions.protocol.v1.MemoryWrote
+	(*MemoryPrompt)(nil),           // 171: icebath.extensions.protocol.v1.MemoryPrompt
+	(*MemoryToolRun)(nil),          // 172: icebath.extensions.protocol.v1.MemoryToolRun
+	(*MemoryToolCheck)(nil),        // 173: icebath.extensions.protocol.v1.MemoryToolCheck
+	(*MemoryClose)(nil),            // 174: icebath.extensions.protocol.v1.MemoryClose
+	(*ContextEngine)(nil),          // 175: icebath.extensions.protocol.v1.ContextEngine
+	(*EngineEnv)(nil),              // 176: icebath.extensions.protocol.v1.EngineEnv
+	(*EngineState)(nil),            // 177: icebath.extensions.protocol.v1.EngineState
+	(*EngineOpen)(nil),             // 178: icebath.extensions.protocol.v1.EngineOpen
+	(*EngineOpened)(nil),           // 179: icebath.extensions.protocol.v1.EngineOpened
+	(*EngineBind)(nil),             // 180: icebath.extensions.protocol.v1.EngineBind
+	(*EngineTurn)(nil),             // 181: icebath.extensions.protocol.v1.EngineTurn
+	(*EngineUsage)(nil),            // 182: icebath.extensions.protocol.v1.EngineUsage
+	(*EngineObserve)(nil),          // 183: icebath.extensions.protocol.v1.EngineObserve
+	(*EngineObserved)(nil),         // 184: icebath.extensions.protocol.v1.EngineObserved
+	(*EngineDue)(nil),              // 185: icebath.extensions.protocol.v1.EngineDue
+	(*EngineDefer)(nil),            // 186: icebath.extensions.protocol.v1.EngineDefer
+	(*EngineMaintain)(nil),         // 187: icebath.extensions.protocol.v1.EngineMaintain
+	(*EngineCompressible)(nil),     // 188: icebath.extensions.protocol.v1.EngineCompressible
+	(*EngineVerdict)(nil),          // 189: icebath.extensions.protocol.v1.EngineVerdict
+	(*EngineRequest)(nil),          // 190: icebath.extensions.protocol.v1.EngineRequest
+	(*EngineCompress)(nil),         // 191: icebath.extensions.protocol.v1.EngineCompress
+	(*EngineRecord)(nil),           // 192: icebath.extensions.protocol.v1.EngineRecord
+	(*EngineResult)(nil),           // 193: icebath.extensions.protocol.v1.EngineResult
+	(*EnginePrune)(nil),            // 194: icebath.extensions.protocol.v1.EnginePrune
+	(*EnginePruned)(nil),           // 195: icebath.extensions.protocol.v1.EnginePruned
+	(*EngineSelect)(nil),           // 196: icebath.extensions.protocol.v1.EngineSelect
+	(*EngineSelected)(nil),         // 197: icebath.extensions.protocol.v1.EngineSelected
+	(*EnginePrepare)(nil),          // 198: icebath.extensions.protocol.v1.EnginePrepare
+	(*EngineFinished)(nil),         // 199: icebath.extensions.protocol.v1.EngineFinished
+	(*EngineAnnounce)(nil),         // 200: icebath.extensions.protocol.v1.EngineAnnounce
+	(*EngineOutcome)(nil),          // 201: icebath.extensions.protocol.v1.EngineOutcome
+	(*EngineSettled)(nil),          // 202: icebath.extensions.protocol.v1.EngineSettled
+	(*EngineTimedOut)(nil),         // 203: icebath.extensions.protocol.v1.EngineTimedOut
+	(*EngineCompressed)(nil),       // 204: icebath.extensions.protocol.v1.EngineCompressed
+	(*EngineEnd)(nil),              // 205: icebath.extensions.protocol.v1.EngineEnd
+	(*EngineSalvage)(nil),          // 206: icebath.extensions.protocol.v1.EngineSalvage
+	(*EngineSnapshot)(nil),         // 207: icebath.extensions.protocol.v1.EngineSnapshot
+	(*EngineSnapshotted)(nil),      // 208: icebath.extensions.protocol.v1.EngineSnapshotted
+	(*EngineRestore)(nil),          // 209: icebath.extensions.protocol.v1.EngineRestore
+	(*EngineToolRun)(nil),          // 210: icebath.extensions.protocol.v1.EngineToolRun
+	(*EngineCommand)(nil),          // 211: icebath.extensions.protocol.v1.EngineCommand
+	(*Reference)(nil),              // 212: icebath.extensions.protocol.v1.Reference
+	(*ReferenceExpand)(nil),        // 213: icebath.extensions.protocol.v1.ReferenceExpand
+	(*ReferenceComplete)(nil),      // 214: icebath.extensions.protocol.v1.ReferenceComplete
+	(*ReferenceMatch)(nil),         // 215: icebath.extensions.protocol.v1.ReferenceMatch
+	(*ReferenceOffers)(nil),        // 216: icebath.extensions.protocol.v1.ReferenceOffers
+	(*ReferenceOffer)(nil),         // 217: icebath.extensions.protocol.v1.ReferenceOffer
+	(*ModelProvider)(nil),          // 218: icebath.extensions.protocol.v1.ModelProvider
+	(*ProviderModel)(nil),          // 219: icebath.extensions.protocol.v1.ProviderModel
+	(*ProviderPrice)(nil),          // 220: icebath.extensions.protocol.v1.ProviderPrice
+	(*ProviderTokenizer)(nil),      // 221: icebath.extensions.protocol.v1.ProviderTokenizer
+	(*ProviderRoute)(nil),          // 222: icebath.extensions.protocol.v1.ProviderRoute
+	(*ProviderRequest)(nil),        // 223: icebath.extensions.protocol.v1.ProviderRequest
+	(*ProviderFormat)(nil),         // 224: icebath.extensions.protocol.v1.ProviderFormat
+	(*ProviderStream)(nil),         // 225: icebath.extensions.protocol.v1.ProviderStream
+	(*ProviderStreaming)(nil),      // 226: icebath.extensions.protocol.v1.ProviderStreaming
+	(*ProviderNext)(nil),           // 227: icebath.extensions.protocol.v1.ProviderNext
+	(*ProviderEvents)(nil),         // 228: icebath.extensions.protocol.v1.ProviderEvents
+	(*ProviderEvent)(nil),          // 229: icebath.extensions.protocol.v1.ProviderEvent
+	(*ProviderResponse)(nil),       // 230: icebath.extensions.protocol.v1.ProviderResponse
+	(*ProviderUsage)(nil),          // 231: icebath.extensions.protocol.v1.ProviderUsage
+	(*ProviderFailure)(nil),        // 232: icebath.extensions.protocol.v1.ProviderFailure
+	(*ProviderStop)(nil),           // 233: icebath.extensions.protocol.v1.ProviderStop
+	(*ProviderModels)(nil),         // 234: icebath.extensions.protocol.v1.ProviderModels
+	(*ProviderModelList)(nil),      // 235: icebath.extensions.protocol.v1.ProviderModelList
+	(*ProviderCount)(nil),          // 236: icebath.extensions.protocol.v1.ProviderCount
+	(*ProviderCounted)(nil),        // 237: icebath.extensions.protocol.v1.ProviderCounted
+	(*ProviderPrepare)(nil),        // 238: icebath.extensions.protocol.v1.ProviderPrepare
+	(*ProviderPrepared)(nil),       // 239: icebath.extensions.protocol.v1.ProviderPrepared
+	(*ProviderCall)(nil),           // 240: icebath.extensions.protocol.v1.ProviderCall
+	(*ProviderHeaders)(nil),        // 241: icebath.extensions.protocol.v1.ProviderHeaders
+	(*ProviderHeaderSet)(nil),      // 242: icebath.extensions.protocol.v1.ProviderHeaderSet
+	(*ProviderBody)(nil),           // 243: icebath.extensions.protocol.v1.ProviderBody
+	(*ProviderFields)(nil),         // 244: icebath.extensions.protocol.v1.ProviderFields
+	(*ProviderMessages)(nil),       // 245: icebath.extensions.protocol.v1.ProviderMessages
+	(*ProviderMessageList)(nil),    // 246: icebath.extensions.protocol.v1.ProviderMessageList
+	(*SignInMethod)(nil),           // 247: icebath.extensions.protocol.v1.SignInMethod
+	(*SignInStart)(nil),            // 248: icebath.extensions.protocol.v1.SignInStart
+	(*SignInStep)(nil),             // 249: icebath.extensions.protocol.v1.SignInStep
+	(*SignInAnswer)(nil),           // 250: icebath.extensions.protocol.v1.SignInAnswer
+	(*SignInCancel)(nil),           // 251: icebath.extensions.protocol.v1.SignInCancel
+	(*SignInGranted)(nil),          // 252: icebath.extensions.protocol.v1.SignInGranted
+	(*SignInHeld)(nil),             // 253: icebath.extensions.protocol.v1.SignInHeld
+	(*SignInRenew)(nil),            // 254: icebath.extensions.protocol.v1.SignInRenew
+	(*SignInCheck)(nil),            // 255: icebath.extensions.protocol.v1.SignInCheck
+	(*SignInChecked)(nil),          // 256: icebath.extensions.protocol.v1.SignInChecked
+	(*SignInDetail)(nil),           // 257: icebath.extensions.protocol.v1.SignInDetail
+	(*SignInOut)(nil),              // 258: icebath.extensions.protocol.v1.SignInOut
+	(*PasswordManager)(nil),        // 259: icebath.extensions.protocol.v1.PasswordManager
+	(*LoginsFillBegin)(nil),        // 260: icebath.extensions.protocol.v1.LoginsFillBegin
+	(*LoginsFillBegun)(nil),        // 261: icebath.extensions.protocol.v1.LoginsFillBegun
+	(*LoginsFillEnd)(nil),          // 262: icebath.extensions.protocol.v1.LoginsFillEnd
+	(*LoginsFillEnded)(nil),        // 263: icebath.extensions.protocol.v1.LoginsFillEnded
+	(*LoginsUnlock)(nil),           // 264: icebath.extensions.protocol.v1.LoginsUnlock
+	(*LoginsUnlocked)(nil),         // 265: icebath.extensions.protocol.v1.LoginsUnlocked
+	(*LoginsItems)(nil),            // 266: icebath.extensions.protocol.v1.LoginsItems
+	(*LoginsList)(nil),             // 267: icebath.extensions.protocol.v1.LoginsList
+	(*LoginsItem)(nil),             // 268: icebath.extensions.protocol.v1.LoginsItem
+	(*LoginsPassword)(nil),         // 269: icebath.extensions.protocol.v1.LoginsPassword
+	(*LoginsCode)(nil),             // 270: icebath.extensions.protocol.v1.LoginsCode
+	(*LoginsSecret)(nil),           // 271: icebath.extensions.protocol.v1.LoginsSecret
+	(*TerminalBackend)(nil),        // 272: icebath.extensions.protocol.v1.TerminalBackend
+	(*TerminalCreate)(nil),         // 273: icebath.extensions.protocol.v1.TerminalCreate
+	(*TerminalCreated)(nil),        // 274: icebath.extensions.protocol.v1.TerminalCreated
+	(*TerminalRun)(nil),            // 275: icebath.extensions.protocol.v1.TerminalRun
+	(*TerminalProcess)(nil),        // 276: icebath.extensions.protocol.v1.TerminalProcess
+	(*TerminalRead)(nil),           // 277: icebath.extensions.protocol.v1.TerminalRead
+	(*TerminalOutput)(nil),         // 278: icebath.extensions.protocol.v1.TerminalOutput
+	(*TerminalKill)(nil),           // 279: icebath.extensions.protocol.v1.TerminalKill
+	(*TerminalPut)(nil),            // 280: icebath.extensions.protocol.v1.TerminalPut
+	(*TerminalGet)(nil),            // 281: icebath.extensions.protocol.v1.TerminalGet
+	(*TerminalBytes)(nil),          // 282: icebath.extensions.protocol.v1.TerminalBytes
+	(*TerminalCleanup)(nil),        // 283: icebath.extensions.protocol.v1.TerminalCleanup
+	(*TerminalPrepare)(nil),        // 284: icebath.extensions.protocol.v1.TerminalPrepare
+	(*TerminalDoctor)(nil),         // 285: icebath.extensions.protocol.v1.TerminalDoctor
+	(*TerminalChecks)(nil),         // 286: icebath.extensions.protocol.v1.TerminalChecks
+	(*TerminalCheck)(nil),          // 287: icebath.extensions.protocol.v1.TerminalCheck
+	(*TerminalPrefix)(nil),         // 288: icebath.extensions.protocol.v1.TerminalPrefix
+	(*TerminalArgv)(nil),           // 289: icebath.extensions.protocol.v1.TerminalArgv
+	(*TerminalRecover)(nil),        // 290: icebath.extensions.protocol.v1.TerminalRecover
+	(*TerminalIdle)(nil),           // 291: icebath.extensions.protocol.v1.TerminalIdle
+	(*TerminalWake)(nil),           // 292: icebath.extensions.protocol.v1.TerminalWake
+	(*TerminalWoke)(nil),           // 293: icebath.extensions.protocol.v1.TerminalWoke
+	(*TerminalSwitch)(nil),         // 294: icebath.extensions.protocol.v1.TerminalSwitch
+	(*TerminalSwitched)(nil),       // 295: icebath.extensions.protocol.v1.TerminalSwitched
+	(*TerminalDecide)(nil),         // 296: icebath.extensions.protocol.v1.TerminalDecide
+	(*TerminalLeft)(nil),           // 297: icebath.extensions.protocol.v1.TerminalLeft
+	(*TerminalLeftovers)(nil),      // 298: icebath.extensions.protocol.v1.TerminalLeftovers
+	(*TerminalLeftover)(nil),       // 299: icebath.extensions.protocol.v1.TerminalLeftover
+	(*TerminalRemove)(nil),         // 300: icebath.extensions.protocol.v1.TerminalRemove
+	(*TerminalSweep)(nil),          // 301: icebath.extensions.protocol.v1.TerminalSweep
+	(*BrowserService)(nil),         // 302: icebath.extensions.protocol.v1.BrowserService
+	(*BrowserKey)(nil),             // 303: icebath.extensions.protocol.v1.BrowserKey
+	(*BrowserCreate)(nil),          // 304: icebath.extensions.protocol.v1.BrowserCreate
+	(*BrowserSession)(nil),         // 305: icebath.extensions.protocol.v1.BrowserSession
+	(*BrowserClose)(nil),           // 306: icebath.extensions.protocol.v1.BrowserClose
+	(*BrowserCleanup)(nil),         // 307: icebath.extensions.protocol.v1.BrowserCleanup
+	(*BrowserState)(nil),           // 308: icebath.extensions.protocol.v1.BrowserState
+	(*BrowserStood)(nil),           // 309: icebath.extensions.protocol.v1.BrowserStood
+	(*BrowserHas)(nil),             // 310: icebath.extensions.protocol.v1.BrowserHas
+	(*BrowserEvaluate)(nil),        // 311: icebath.extensions.protocol.v1.BrowserEvaluate
+	(*BrowserValue)(nil),           // 312: icebath.extensions.protocol.v1.BrowserValue
+	(*BrowserLeft)(nil),            // 313: icebath.extensions.protocol.v1.BrowserLeft
+	(*BrowserLeftovers)(nil),       // 314: icebath.extensions.protocol.v1.BrowserLeftovers
+	(*BrowserLeftover)(nil),        // 315: icebath.extensions.protocol.v1.BrowserLeftover
+	(*BrowserRemove)(nil),          // 316: icebath.extensions.protocol.v1.BrowserRemove
+	(*DelegationProvider)(nil),     // 317: icebath.extensions.protocol.v1.DelegationProvider
+	(*DelegationParameter)(nil),    // 318: icebath.extensions.protocol.v1.DelegationParameter
+	(*DelegationRoute)(nil),        // 319: icebath.extensions.protocol.v1.DelegationRoute
+	(*DelegationPlace)(nil),        // 320: icebath.extensions.protocol.v1.DelegationPlace
+	(*DelegationTurn)(nil),         // 321: icebath.extensions.protocol.v1.DelegationTurn
+	(*DelegationStarted)(nil),      // 322: icebath.extensions.protocol.v1.DelegationStarted
+	(*DelegationFollow)(nil),       // 323: icebath.extensions.protocol.v1.DelegationFollow
+	(*DelegationEvents)(nil),       // 324: icebath.extensions.protocol.v1.DelegationEvents
+	(*DelegationEvent)(nil),        // 325: icebath.extensions.protocol.v1.DelegationEvent
+	(*DelegationStep)(nil),         // 326: icebath.extensions.protocol.v1.DelegationStep
+	(*DelegationProgress)(nil),     // 327: icebath.extensions.protocol.v1.DelegationProgress
+	(*DelegationQuery)(nil),        // 328: icebath.extensions.protocol.v1.DelegationQuery
+	(*DelegationEdit)(nil),         // 329: icebath.extensions.protocol.v1.DelegationEdit
+	(*DelegationQuestion)(nil),     // 330: icebath.extensions.protocol.v1.DelegationQuestion
+	(*DelegationAnswer)(nil),       // 331: icebath.extensions.protocol.v1.DelegationAnswer
+	(*DelegationPicks)(nil),        // 332: icebath.extensions.protocol.v1.DelegationPicks
+	(*DelegationUsage)(nil),        // 333: icebath.extensions.protocol.v1.DelegationUsage
+	(*DelegationStop)(nil),         // 334: icebath.extensions.protocol.v1.DelegationStop
+	(*DelegationCompact)(nil),      // 335: icebath.extensions.protocol.v1.DelegationCompact
+	(*ApprovalTransport)(nil),      // 336: icebath.extensions.protocol.v1.ApprovalTransport
+	(*ApprovalPresent)(nil),        // 337: icebath.extensions.protocol.v1.ApprovalPresent
+	(*ApprovalChoice)(nil),         // 338: icebath.extensions.protocol.v1.ApprovalChoice
+	(*ApprovalEdit)(nil),           // 339: icebath.extensions.protocol.v1.ApprovalEdit
+	(*ApprovalAnswer)(nil),         // 340: icebath.extensions.protocol.v1.ApprovalAnswer
+	(*ApprovalPoll)(nil),           // 341: icebath.extensions.protocol.v1.ApprovalPoll
+	(*ApprovalSettled)(nil),        // 342: icebath.extensions.protocol.v1.ApprovalSettled
+	(*AuxiliaryTask)(nil),          // 343: icebath.extensions.protocol.v1.AuxiliaryTask
+	(*RunTask)(nil),                // 344: icebath.extensions.protocol.v1.RunTask
+	(*TaskMessage)(nil),            // 345: icebath.extensions.protocol.v1.TaskMessage
+	(*TaskImage)(nil),              // 346: icebath.extensions.protocol.v1.TaskImage
+	(*TaskAnswer)(nil),             // 347: icebath.extensions.protocol.v1.TaskAnswer
+	(*TaskUsage)(nil),              // 348: icebath.extensions.protocol.v1.TaskUsage
+	(*CronScheduler)(nil),          // 349: icebath.extensions.protocol.v1.CronScheduler
+	(*ClockJob)(nil),               // 350: icebath.extensions.protocol.v1.ClockJob
+	(*ClockStart)(nil),             // 351: icebath.extensions.protocol.v1.ClockStart
+	(*ClockStarted)(nil),           // 352: icebath.extensions.protocol.v1.ClockStarted
+	(*ClockPoll)(nil),              // 353: icebath.extensions.protocol.v1.ClockPoll
+	(*ClockTold)(nil),              // 354: icebath.extensions.protocol.v1.ClockTold
+	(*ClockFires)(nil),             // 355: icebath.extensions.protocol.v1.ClockFires
+	(*ClockFire)(nil),              // 356: icebath.extensions.protocol.v1.ClockFire
+	(*ClockStop)(nil),              // 357: icebath.extensions.protocol.v1.ClockStop
+	(*ClockJobs)(nil),              // 358: icebath.extensions.protocol.v1.ClockJobs
+	(*ClockRegister)(nil),          // 359: icebath.extensions.protocol.v1.ClockRegister
+	(*ClockRecover)(nil),           // 360: icebath.extensions.protocol.v1.ClockRecover
+	(*ClockRecovered)(nil),         // 361: icebath.extensions.protocol.v1.ClockRecovered
+	(*ClockCheck)(nil),             // 362: icebath.extensions.protocol.v1.ClockCheck
+	(*Middleware)(nil),             // 363: icebath.extensions.protocol.v1.Middleware
+	(*MiddlewareRequest)(nil),      // 364: icebath.extensions.protocol.v1.MiddlewareRequest
+	(*MiddlewareChange)(nil),       // 365: icebath.extensions.protocol.v1.MiddlewareChange
+	(*MiddlewareAnswer)(nil),       // 366: icebath.extensions.protocol.v1.MiddlewareAnswer
+	(*MiddlewarePieces)(nil),       // 367: icebath.extensions.protocol.v1.MiddlewarePieces
+	(*MiddlewareTool)(nil),         // 368: icebath.extensions.protocol.v1.MiddlewareTool
+	(*MiddlewareToolChange)(nil),   // 369: icebath.extensions.protocol.v1.MiddlewareToolChange
+	(*MiddlewareResult)(nil),       // 370: icebath.extensions.protocol.v1.MiddlewareResult
+	(*MiddlewareResultChange)(nil), // 371: icebath.extensions.protocol.v1.MiddlewareResultChange
+	(*LocalePack)(nil),             // 372: icebath.extensions.protocol.v1.LocalePack
+	(*RedactionPattern)(nil),       // 373: icebath.extensions.protocol.v1.RedactionPattern
+	(*TerminalStart)(nil),          // 374: icebath.extensions.protocol.v1.TerminalStart
+	(*TerminalWrite)(nil),          // 375: icebath.extensions.protocol.v1.TerminalWrite
+	(*TerminalAttach)(nil),         // 376: icebath.extensions.protocol.v1.TerminalAttach
+	(*TerminalStop)(nil),           // 377: icebath.extensions.protocol.v1.TerminalStop
+	(*TerminalStopped)(nil),        // 378: icebath.extensions.protocol.v1.TerminalStopped
+	(*IdleTask)(nil),               // 379: icebath.extensions.protocol.v1.IdleTask
+	(*IdleTaskRun)(nil),            // 380: icebath.extensions.protocol.v1.IdleTaskRun
+	(*IdleTaskDone)(nil),           // 381: icebath.extensions.protocol.v1.IdleTaskDone
+	(*SessionEnv)(nil),             // 382: icebath.extensions.protocol.v1.SessionEnv
+	(*SessionEnvAsk)(nil),          // 383: icebath.extensions.protocol.v1.SessionEnvAsk
+	(*SessionEnvValues)(nil),       // 384: icebath.extensions.protocol.v1.SessionEnvValues
+	nil,                            // 385: icebath.extensions.protocol.v1.HookResult.SetEntry
+	nil,                            // 386: icebath.extensions.protocol.v1.Secrets.ValuesEntry
+	nil,                            // 387: icebath.extensions.protocol.v1.ChatPost.HeadersEntry
+	nil,                            // 388: icebath.extensions.protocol.v1.ChatPosted.HeadersEntry
+	nil,                            // 389: icebath.extensions.protocol.v1.ModelProvider.HeadersEntry
+	nil,                            // 390: icebath.extensions.protocol.v1.ProviderRoute.HeadersEntry
+	nil,                            // 391: icebath.extensions.protocol.v1.ProviderResponse.HeadersEntry
+	nil,                            // 392: icebath.extensions.protocol.v1.ProviderHeaderSet.HeadersEntry
+	nil,                            // 393: icebath.extensions.protocol.v1.SignInStart.SettingsEntry
+	nil,                            // 394: icebath.extensions.protocol.v1.SignInGranted.KeptEntry
+	nil,                            // 395: icebath.extensions.protocol.v1.SignInHeld.KeptEntry
+	nil,                            // 396: icebath.extensions.protocol.v1.SignInHeld.SettingsEntry
+	nil,                            // 397: icebath.extensions.protocol.v1.TerminalRun.EnvEntry
+	nil,                            // 398: icebath.extensions.protocol.v1.TerminalArgv.EnvEntry
+	nil,                            // 399: icebath.extensions.protocol.v1.BrowserSession.FeaturesEntry
+	nil,                            // 400: icebath.extensions.protocol.v1.DelegationAnswer.PicksEntry
+	nil,                            // 401: icebath.extensions.protocol.v1.MiddlewareRequest.HeadersEntry
+	nil,                            // 402: icebath.extensions.protocol.v1.MiddlewareChange.HeadersEntry
+	nil,                            // 403: icebath.extensions.protocol.v1.MiddlewareAnswer.HeadersEntry
+	nil,                            // 404: icebath.extensions.protocol.v1.LocalePack.EndonymsEntry
+	nil,                            // 405: icebath.extensions.protocol.v1.TerminalStart.VarsEntry
+	nil,                            // 406: icebath.extensions.protocol.v1.SessionEnvValues.ValuesEntry
+	(*structpb.Struct)(nil),        // 407: google.protobuf.Struct
+	(*durationpb.Duration)(nil),    // 408: google.protobuf.Duration
+	(*v1.Message)(nil),             // 409: icebath.sessions.v1.Message
 }
 var file_icebath_extensions_protocol_v1_kinds_proto_depIdxs = []int32{
-	408, // 0: icebath.extensions.protocol.v1.Tool.parameters:type_name -> google.protobuf.Struct
-	409, // 1: icebath.extensions.protocol.v1.Tool.timeout:type_name -> google.protobuf.Duration
-	408, // 2: icebath.extensions.protocol.v1.ToolRun.args:type_name -> google.protobuf.Struct
-	408, // 3: icebath.extensions.protocol.v1.HookRun.event:type_name -> google.protobuf.Struct
-	408, // 4: icebath.extensions.protocol.v1.HookResult.args:type_name -> google.protobuf.Struct
-	386, // 5: icebath.extensions.protocol.v1.HookResult.set:type_name -> icebath.extensions.protocol.v1.HookResult.SetEntry
+	407, // 0: icebath.extensions.protocol.v1.Tool.parameters:type_name -> google.protobuf.Struct
+	408, // 1: icebath.extensions.protocol.v1.Tool.timeout:type_name -> google.protobuf.Duration
+	407, // 2: icebath.extensions.protocol.v1.ToolRun.args:type_name -> google.protobuf.Struct
+	407, // 3: icebath.extensions.protocol.v1.HookRun.event:type_name -> google.protobuf.Struct
+	407, // 4: icebath.extensions.protocol.v1.HookResult.args:type_name -> google.protobuf.Struct
+	385, // 5: icebath.extensions.protocol.v1.HookResult.set:type_name -> icebath.extensions.protocol.v1.HookResult.SetEntry
 	0,   // 6: icebath.extensions.protocol.v1.Section.tier:type_name -> icebath.extensions.protocol.v1.Tier
 	1,   // 7: icebath.extensions.protocol.v1.Widget.mode:type_name -> icebath.extensions.protocol.v1.Mode
-	2,   // 8: icebath.extensions.protocol.v1.Widget.zone:type_name -> icebath.extensions.protocol.v1.Zone
-	409, // 9: icebath.extensions.protocol.v1.Widget.refresh:type_name -> google.protobuf.Duration
-	26,  // 10: icebath.extensions.protocol.v1.WidgetInput.key:type_name -> icebath.extensions.protocol.v1.Key
-	31,  // 11: icebath.extensions.protocol.v1.WidgetView.lines:type_name -> icebath.extensions.protocol.v1.WidgetLine
-	32,  // 12: icebath.extensions.protocol.v1.WidgetLine.spans:type_name -> icebath.extensions.protocol.v1.Span
-	3,   // 13: icebath.extensions.protocol.v1.Span.role:type_name -> icebath.extensions.protocol.v1.Role
-	36,  // 14: icebath.extensions.protocol.v1.Hits.hits:type_name -> icebath.extensions.protocol.v1.Hit
-	39,  // 15: icebath.extensions.protocol.v1.Pages.pages:type_name -> icebath.extensions.protocol.v1.Page
-	387, // 16: icebath.extensions.protocol.v1.Secrets.values:type_name -> icebath.extensions.protocol.v1.Secrets.ValuesEntry
-	44,  // 17: icebath.extensions.protocol.v1.ImageService.models:type_name -> icebath.extensions.protocol.v1.ImageModel
-	408, // 18: icebath.extensions.protocol.v1.ImageService.arguments:type_name -> google.protobuf.Struct
-	408, // 19: icebath.extensions.protocol.v1.Draw.controls:type_name -> google.protobuf.Struct
-	408, // 20: icebath.extensions.protocol.v1.Draw.arguments:type_name -> google.protobuf.Struct
-	408, // 21: icebath.extensions.protocol.v1.Picture.extra:type_name -> google.protobuf.Struct
-	409, // 22: icebath.extensions.protocol.v1.UpscaleProgress.wait:type_name -> google.protobuf.Duration
-	46,  // 23: icebath.extensions.protocol.v1.UpscaleProgress.picture:type_name -> icebath.extensions.protocol.v1.Picture
-	52,  // 24: icebath.extensions.protocol.v1.VideoService.takes:type_name -> icebath.extensions.protocol.v1.VideoTakes
-	53,  // 25: icebath.extensions.protocol.v1.VideoService.models:type_name -> icebath.extensions.protocol.v1.VideoModel
-	52,  // 26: icebath.extensions.protocol.v1.VideoModel.takes:type_name -> icebath.extensions.protocol.v1.VideoTakes
-	409, // 27: icebath.extensions.protocol.v1.VideoProgress.wait:type_name -> google.protobuf.Duration
-	58,  // 28: icebath.extensions.protocol.v1.VideoProgress.video:type_name -> icebath.extensions.protocol.v1.VideoMade
-	408, // 29: icebath.extensions.protocol.v1.VideoMade.extra:type_name -> google.protobuf.Struct
-	60,  // 30: icebath.extensions.protocol.v1.Voice.models:type_name -> icebath.extensions.protocol.v1.SpeechModel
-	67,  // 31: icebath.extensions.protocol.v1.SpeechPieces.pieces:type_name -> icebath.extensions.protocol.v1.SpeechPiece
-	71,  // 32: icebath.extensions.protocol.v1.VoiceFound.voices:type_name -> icebath.extensions.protocol.v1.VoiceEntry
-	60,  // 33: icebath.extensions.protocol.v1.Recognizer.models:type_name -> icebath.extensions.protocol.v1.SpeechModel
-	81,  // 34: icebath.extensions.protocol.v1.ListenHeard.words:type_name -> icebath.extensions.protocol.v1.ListenWords
-	85,  // 35: icebath.extensions.protocol.v1.WakeOpen.profiles:type_name -> icebath.extensions.protocol.v1.WakePhrase
-	4,   // 36: icebath.extensions.protocol.v1.ChatApp.format:type_name -> icebath.extensions.protocol.v1.ChatFormat
-	409, // 37: icebath.extensions.protocol.v1.ChatApp.voice_longest:type_name -> google.protobuf.Duration
-	5,   // 38: icebath.extensions.protocol.v1.ChatApp.count:type_name -> icebath.extensions.protocol.v1.ChatCount
-	408, // 39: icebath.extensions.protocol.v1.ChatApp.display:type_name -> google.protobuf.Struct
-	92,  // 40: icebath.extensions.protocol.v1.ChatApp.sign_in:type_name -> icebath.extensions.protocol.v1.ChatSignIn
-	102, // 41: icebath.extensions.protocol.v1.ChatConnected.identity:type_name -> icebath.extensions.protocol.v1.ChatPerson
-	409, // 42: icebath.extensions.protocol.v1.ChatConnected.retry:type_name -> google.protobuf.Duration
-	99,  // 43: icebath.extensions.protocol.v1.ChatPoll.answers:type_name -> icebath.extensions.protocol.v1.ChatAnswer
-	106, // 44: icebath.extensions.protocol.v1.ChatEvents.messages:type_name -> icebath.extensions.protocol.v1.ChatMessage
-	409, // 45: icebath.extensions.protocol.v1.ChatEvents.wait:type_name -> google.protobuf.Duration
-	101, // 46: icebath.extensions.protocol.v1.ChatEvents.hung:type_name -> icebath.extensions.protocol.v1.ChatPlace
-	409, // 47: icebath.extensions.protocol.v1.ChatEvents.retry:type_name -> google.protobuf.Duration
-	97,  // 48: icebath.extensions.protocol.v1.ChatEvents.opened:type_name -> icebath.extensions.protocol.v1.ChatOpened
-	98,  // 49: icebath.extensions.protocol.v1.ChatEvents.queries:type_name -> icebath.extensions.protocol.v1.ChatQuery
-	101, // 50: icebath.extensions.protocol.v1.ChatOpened.chat:type_name -> icebath.extensions.protocol.v1.ChatPlace
-	102, // 51: icebath.extensions.protocol.v1.ChatOpened.person:type_name -> icebath.extensions.protocol.v1.ChatPerson
-	101, // 52: icebath.extensions.protocol.v1.ChatQuery.chat:type_name -> icebath.extensions.protocol.v1.ChatPlace
-	102, // 53: icebath.extensions.protocol.v1.ChatQuery.person:type_name -> icebath.extensions.protocol.v1.ChatPerson
-	100, // 54: icebath.extensions.protocol.v1.ChatAnswer.sessions:type_name -> icebath.extensions.protocol.v1.ChatResumable
-	102, // 55: icebath.extensions.protocol.v1.ChatQuote.from:type_name -> icebath.extensions.protocol.v1.ChatPerson
-	101, // 56: icebath.extensions.protocol.v1.ChatMessage.chat:type_name -> icebath.extensions.protocol.v1.ChatPlace
-	102, // 57: icebath.extensions.protocol.v1.ChatMessage.from:type_name -> icebath.extensions.protocol.v1.ChatPerson
-	103, // 58: icebath.extensions.protocol.v1.ChatMessage.files:type_name -> icebath.extensions.protocol.v1.ChatFile
-	104, // 59: icebath.extensions.protocol.v1.ChatMessage.reply:type_name -> icebath.extensions.protocol.v1.ChatQuote
-	105, // 60: icebath.extensions.protocol.v1.ChatMessage.press:type_name -> icebath.extensions.protocol.v1.ChatPress
-	107, // 61: icebath.extensions.protocol.v1.ChatMessage.reaction:type_name -> icebath.extensions.protocol.v1.ChatReaction
-	102, // 62: icebath.extensions.protocol.v1.ChatMention.person:type_name -> icebath.extensions.protocol.v1.ChatPerson
-	108, // 63: icebath.extensions.protocol.v1.ChatRow.buttons:type_name -> icebath.extensions.protocol.v1.ChatButton
-	103, // 64: icebath.extensions.protocol.v1.ChatOutgoing.files:type_name -> icebath.extensions.protocol.v1.ChatFile
-	110, // 65: icebath.extensions.protocol.v1.ChatOutgoing.buttons:type_name -> icebath.extensions.protocol.v1.ChatRow
-	109, // 66: icebath.extensions.protocol.v1.ChatOutgoing.mentions:type_name -> icebath.extensions.protocol.v1.ChatMention
-	102, // 67: icebath.extensions.protocol.v1.ChatOutgoing.to:type_name -> icebath.extensions.protocol.v1.ChatPerson
-	108, // 68: icebath.extensions.protocol.v1.ChatOutgoing.list:type_name -> icebath.extensions.protocol.v1.ChatButton
-	101, // 69: icebath.extensions.protocol.v1.ChatSend.chat:type_name -> icebath.extensions.protocol.v1.ChatPlace
-	111, // 70: icebath.extensions.protocol.v1.ChatSend.message:type_name -> icebath.extensions.protocol.v1.ChatOutgoing
-	101, // 71: icebath.extensions.protocol.v1.ChatEdit.chat:type_name -> icebath.extensions.protocol.v1.ChatPlace
-	111, // 72: icebath.extensions.protocol.v1.ChatEdit.message:type_name -> icebath.extensions.protocol.v1.ChatOutgoing
-	101, // 73: icebath.extensions.protocol.v1.ChatDelete.chat:type_name -> icebath.extensions.protocol.v1.ChatPlace
-	101, // 74: icebath.extensions.protocol.v1.ChatTyping.chat:type_name -> icebath.extensions.protocol.v1.ChatPlace
-	101, // 75: icebath.extensions.protocol.v1.ChatReact.chat:type_name -> icebath.extensions.protocol.v1.ChatPlace
-	103, // 76: icebath.extensions.protocol.v1.ChatFetch.file:type_name -> icebath.extensions.protocol.v1.ChatFile
-	101, // 77: icebath.extensions.protocol.v1.ChatFinished.chat:type_name -> icebath.extensions.protocol.v1.ChatPlace
-	101, // 78: icebath.extensions.protocol.v1.ChatTalk.chat:type_name -> icebath.extensions.protocol.v1.ChatPlace
-	101, // 79: icebath.extensions.protocol.v1.ChatJoin.chat:type_name -> icebath.extensions.protocol.v1.ChatPlace
-	102, // 80: icebath.extensions.protocol.v1.ChatJoin.person:type_name -> icebath.extensions.protocol.v1.ChatPerson
-	101, // 81: icebath.extensions.protocol.v1.ChatLeave.chat:type_name -> icebath.extensions.protocol.v1.ChatPlace
-	101, // 82: icebath.extensions.protocol.v1.ChatRoomAsk.chat:type_name -> icebath.extensions.protocol.v1.ChatPlace
-	129, // 83: icebath.extensions.protocol.v1.ChatRoom.people:type_name -> icebath.extensions.protocol.v1.ChatRoomPerson
-	101, // 84: icebath.extensions.protocol.v1.ChatRoom.chat:type_name -> icebath.extensions.protocol.v1.ChatPlace
-	101, // 85: icebath.extensions.protocol.v1.ChatWorking.chat:type_name -> icebath.extensions.protocol.v1.ChatPlace
-	6,   // 86: icebath.extensions.protocol.v1.ChatWorking.stage:type_name -> icebath.extensions.protocol.v1.ChatWork
-	101, // 87: icebath.extensions.protocol.v1.ChatThread.chat:type_name -> icebath.extensions.protocol.v1.ChatPlace
-	101, // 88: icebath.extensions.protocol.v1.ChatRename.chat:type_name -> icebath.extensions.protocol.v1.ChatPlace
-	101, // 89: icebath.extensions.protocol.v1.ChatTopic.chat:type_name -> icebath.extensions.protocol.v1.ChatPlace
-	101, // 90: icebath.extensions.protocol.v1.ChatPlaces.chats:type_name -> icebath.extensions.protocol.v1.ChatPlace
-	101, // 91: icebath.extensions.protocol.v1.ChatHistory.chat:type_name -> icebath.extensions.protocol.v1.ChatPlace
-	106, // 92: icebath.extensions.protocol.v1.ChatWritten.messages:type_name -> icebath.extensions.protocol.v1.ChatMessage
-	105, // 93: icebath.extensions.protocol.v1.ChatAcknowledge.press:type_name -> icebath.extensions.protocol.v1.ChatPress
-	101, // 94: icebath.extensions.protocol.v1.ChatSettle.chat:type_name -> icebath.extensions.protocol.v1.ChatPlace
-	106, // 95: icebath.extensions.protocol.v1.ChatCommand.message:type_name -> icebath.extensions.protocol.v1.ChatMessage
-	145, // 96: icebath.extensions.protocol.v1.ChatMenu.commands:type_name -> icebath.extensions.protocol.v1.ChatMenuItem
-	101, // 97: icebath.extensions.protocol.v1.ChatTasks.chat:type_name -> icebath.extensions.protocol.v1.ChatPlace
-	147, // 98: icebath.extensions.protocol.v1.ChatTasks.tasks:type_name -> icebath.extensions.protocol.v1.ChatTask
-	101, // 99: icebath.extensions.protocol.v1.ChatTasksDone.chat:type_name -> icebath.extensions.protocol.v1.ChatPlace
-	101, // 100: icebath.extensions.protocol.v1.ChatDraft.chat:type_name -> icebath.extensions.protocol.v1.ChatPlace
-	101, // 101: icebath.extensions.protocol.v1.ChatStatus.chat:type_name -> icebath.extensions.protocol.v1.ChatPlace
-	101, // 102: icebath.extensions.protocol.v1.ChatRich.chat:type_name -> icebath.extensions.protocol.v1.ChatPlace
-	111, // 103: icebath.extensions.protocol.v1.ChatRich.message:type_name -> icebath.extensions.protocol.v1.ChatOutgoing
-	101, // 104: icebath.extensions.protocol.v1.ChatRichDraft.chat:type_name -> icebath.extensions.protocol.v1.ChatPlace
-	388, // 105: icebath.extensions.protocol.v1.ChatPost.headers:type_name -> icebath.extensions.protocol.v1.ChatPost.HeadersEntry
-	389, // 106: icebath.extensions.protocol.v1.ChatPosted.headers:type_name -> icebath.extensions.protocol.v1.ChatPosted.HeadersEntry
-	8,   // 107: icebath.extensions.protocol.v1.MemoryProvider.tools:type_name -> icebath.extensions.protocol.v1.Tool
-	160, // 108: icebath.extensions.protocol.v1.MemorySync.exchange:type_name -> icebath.extensions.protocol.v1.MemoryExchange
-	160, // 109: icebath.extensions.protocol.v1.MemoryEnded.conversation:type_name -> icebath.extensions.protocol.v1.MemoryExchange
-	160, // 110: icebath.extensions.protocol.v1.MemoryCompacted.conversation:type_name -> icebath.extensions.protocol.v1.MemoryExchange
-	160, // 111: icebath.extensions.protocol.v1.MemoryCheckpoint.conversation:type_name -> icebath.extensions.protocol.v1.MemoryExchange
-	9,   // 112: icebath.extensions.protocol.v1.MemoryToolRun.run:type_name -> icebath.extensions.protocol.v1.ToolRun
-	8,   // 113: icebath.extensions.protocol.v1.ContextEngine.tools:type_name -> icebath.extensions.protocol.v1.Tool
-	16,  // 114: icebath.extensions.protocol.v1.ContextEngine.commands:type_name -> icebath.extensions.protocol.v1.Command
-	177, // 115: icebath.extensions.protocol.v1.EngineOpen.env:type_name -> icebath.extensions.protocol.v1.EngineEnv
-	178, // 116: icebath.extensions.protocol.v1.EngineOpened.state:type_name -> icebath.extensions.protocol.v1.EngineState
-	177, // 117: icebath.extensions.protocol.v1.EngineBind.env:type_name -> icebath.extensions.protocol.v1.EngineEnv
-	410, // 118: icebath.extensions.protocol.v1.EngineTurn.messages:type_name -> icebath.sessions.v1.Message
-	183, // 119: icebath.extensions.protocol.v1.EngineObserve.usage:type_name -> icebath.extensions.protocol.v1.EngineUsage
-	178, // 120: icebath.extensions.protocol.v1.EngineObserved.state:type_name -> icebath.extensions.protocol.v1.EngineState
-	410, // 121: icebath.extensions.protocol.v1.EngineMaintain.messages:type_name -> icebath.sessions.v1.Message
-	410, // 122: icebath.extensions.protocol.v1.EngineCompressible.messages:type_name -> icebath.sessions.v1.Message
-	178, // 123: icebath.extensions.protocol.v1.EngineVerdict.state:type_name -> icebath.extensions.protocol.v1.EngineState
-	410, // 124: icebath.extensions.protocol.v1.EngineRequest.messages:type_name -> icebath.sessions.v1.Message
-	177, // 125: icebath.extensions.protocol.v1.EngineCompress.env:type_name -> icebath.extensions.protocol.v1.EngineEnv
-	191, // 126: icebath.extensions.protocol.v1.EngineCompress.request:type_name -> icebath.extensions.protocol.v1.EngineRequest
-	409, // 127: icebath.extensions.protocol.v1.EngineRecord.aux_call:type_name -> google.protobuf.Duration
-	409, // 128: icebath.extensions.protocol.v1.EngineRecord.prompt_build:type_name -> google.protobuf.Duration
-	409, // 129: icebath.extensions.protocol.v1.EngineRecord.first_progress:type_name -> google.protobuf.Duration
-	409, // 130: icebath.extensions.protocol.v1.EngineRecord.generation:type_name -> google.protobuf.Duration
-	409, // 131: icebath.extensions.protocol.v1.EngineRecord.queue_wait:type_name -> google.protobuf.Duration
-	409, // 132: icebath.extensions.protocol.v1.EngineRecord.commit:type_name -> google.protobuf.Duration
-	410, // 133: icebath.extensions.protocol.v1.EngineResult.messages:type_name -> icebath.sessions.v1.Message
-	193, // 134: icebath.extensions.protocol.v1.EngineResult.record:type_name -> icebath.extensions.protocol.v1.EngineRecord
-	178, // 135: icebath.extensions.protocol.v1.EngineResult.state:type_name -> icebath.extensions.protocol.v1.EngineState
-	177, // 136: icebath.extensions.protocol.v1.EnginePrune.env:type_name -> icebath.extensions.protocol.v1.EngineEnv
-	410, // 137: icebath.extensions.protocol.v1.EnginePrune.messages:type_name -> icebath.sessions.v1.Message
-	410, // 138: icebath.extensions.protocol.v1.EnginePruned.messages:type_name -> icebath.sessions.v1.Message
-	178, // 139: icebath.extensions.protocol.v1.EnginePruned.state:type_name -> icebath.extensions.protocol.v1.EngineState
-	410, // 140: icebath.extensions.protocol.v1.EngineSelect.request:type_name -> icebath.sessions.v1.Message
-	410, // 141: icebath.extensions.protocol.v1.EngineSelect.conversation:type_name -> icebath.sessions.v1.Message
-	410, // 142: icebath.extensions.protocol.v1.EngineSelect.incoming:type_name -> icebath.sessions.v1.Message
-	410, // 143: icebath.extensions.protocol.v1.EngineSelected.messages:type_name -> icebath.sessions.v1.Message
-	178, // 144: icebath.extensions.protocol.v1.EngineSelected.state:type_name -> icebath.extensions.protocol.v1.EngineState
-	177, // 145: icebath.extensions.protocol.v1.EnginePrepare.env:type_name -> icebath.extensions.protocol.v1.EngineEnv
-	410, // 146: icebath.extensions.protocol.v1.EnginePrepare.messages:type_name -> icebath.sessions.v1.Message
-	177, // 147: icebath.extensions.protocol.v1.EngineFinished.env:type_name -> icebath.extensions.protocol.v1.EngineEnv
-	410, // 148: icebath.extensions.protocol.v1.EngineFinished.messages:type_name -> icebath.sessions.v1.Message
-	202, // 149: icebath.extensions.protocol.v1.EngineSettled.outcome:type_name -> icebath.extensions.protocol.v1.EngineOutcome
-	409, // 150: icebath.extensions.protocol.v1.EngineTimedOut.idle:type_name -> google.protobuf.Duration
-	410, // 151: icebath.extensions.protocol.v1.EngineEnd.messages:type_name -> icebath.sessions.v1.Message
-	410, // 152: icebath.extensions.protocol.v1.EngineSalvage.original:type_name -> icebath.sessions.v1.Message
-	410, // 153: icebath.extensions.protocol.v1.EngineSalvage.candidate:type_name -> icebath.sessions.v1.Message
-	9,   // 154: icebath.extensions.protocol.v1.EngineToolRun.run:type_name -> icebath.extensions.protocol.v1.ToolRun
-	218, // 155: icebath.extensions.protocol.v1.ReferenceOffers.offers:type_name -> icebath.extensions.protocol.v1.ReferenceOffer
-	390, // 156: icebath.extensions.protocol.v1.ModelProvider.headers:type_name -> icebath.extensions.protocol.v1.ModelProvider.HeadersEntry
-	220, // 157: icebath.extensions.protocol.v1.ModelProvider.models:type_name -> icebath.extensions.protocol.v1.ProviderModel
-	222, // 158: icebath.extensions.protocol.v1.ModelProvider.tokenizers:type_name -> icebath.extensions.protocol.v1.ProviderTokenizer
-	221, // 159: icebath.extensions.protocol.v1.ProviderModel.price:type_name -> icebath.extensions.protocol.v1.ProviderPrice
-	7,   // 160: icebath.extensions.protocol.v1.ProviderModel.tools:type_name -> icebath.extensions.protocol.v1.Support
-	7,   // 161: icebath.extensions.protocol.v1.ProviderModel.temperature:type_name -> icebath.extensions.protocol.v1.Support
-	7,   // 162: icebath.extensions.protocol.v1.ProviderModel.structured_output:type_name -> icebath.extensions.protocol.v1.Support
-	391, // 163: icebath.extensions.protocol.v1.ProviderRoute.headers:type_name -> icebath.extensions.protocol.v1.ProviderRoute.HeadersEntry
-	223, // 164: icebath.extensions.protocol.v1.ProviderRequest.route:type_name -> icebath.extensions.protocol.v1.ProviderRoute
-	410, // 165: icebath.extensions.protocol.v1.ProviderRequest.messages:type_name -> icebath.sessions.v1.Message
-	408, // 166: icebath.extensions.protocol.v1.ProviderRequest.tools:type_name -> google.protobuf.Struct
-	225, // 167: icebath.extensions.protocol.v1.ProviderRequest.format:type_name -> icebath.extensions.protocol.v1.ProviderFormat
-	408, // 168: icebath.extensions.protocol.v1.ProviderRequest.extra:type_name -> google.protobuf.Struct
-	408, // 169: icebath.extensions.protocol.v1.ProviderFormat.schema:type_name -> google.protobuf.Struct
-	224, // 170: icebath.extensions.protocol.v1.ProviderStream.request:type_name -> icebath.extensions.protocol.v1.ProviderRequest
-	230, // 171: icebath.extensions.protocol.v1.ProviderEvents.events:type_name -> icebath.extensions.protocol.v1.ProviderEvent
-	231, // 172: icebath.extensions.protocol.v1.ProviderEvents.response:type_name -> icebath.extensions.protocol.v1.ProviderResponse
-	233, // 173: icebath.extensions.protocol.v1.ProviderEvents.failure:type_name -> icebath.extensions.protocol.v1.ProviderFailure
-	410, // 174: icebath.extensions.protocol.v1.ProviderResponse.message:type_name -> icebath.sessions.v1.Message
-	232, // 175: icebath.extensions.protocol.v1.ProviderResponse.usage:type_name -> icebath.extensions.protocol.v1.ProviderUsage
-	392, // 176: icebath.extensions.protocol.v1.ProviderResponse.headers:type_name -> icebath.extensions.protocol.v1.ProviderResponse.HeadersEntry
-	409, // 177: icebath.extensions.protocol.v1.ProviderFailure.retry_after:type_name -> google.protobuf.Duration
-	223, // 178: icebath.extensions.protocol.v1.ProviderModels.route:type_name -> icebath.extensions.protocol.v1.ProviderRoute
-	220, // 179: icebath.extensions.protocol.v1.ProviderModelList.models:type_name -> icebath.extensions.protocol.v1.ProviderModel
-	224, // 180: icebath.extensions.protocol.v1.ProviderCount.request:type_name -> icebath.extensions.protocol.v1.ProviderRequest
-	223, // 181: icebath.extensions.protocol.v1.ProviderPrepare.route:type_name -> icebath.extensions.protocol.v1.ProviderRoute
-	223, // 182: icebath.extensions.protocol.v1.ProviderCall.route:type_name -> icebath.extensions.protocol.v1.ProviderRoute
-	241, // 183: icebath.extensions.protocol.v1.ProviderHeaders.call:type_name -> icebath.extensions.protocol.v1.ProviderCall
-	393, // 184: icebath.extensions.protocol.v1.ProviderHeaderSet.headers:type_name -> icebath.extensions.protocol.v1.ProviderHeaderSet.HeadersEntry
-	241, // 185: icebath.extensions.protocol.v1.ProviderBody.call:type_name -> icebath.extensions.protocol.v1.ProviderCall
-	408, // 186: icebath.extensions.protocol.v1.ProviderFields.fields:type_name -> google.protobuf.Struct
-	241, // 187: icebath.extensions.protocol.v1.ProviderMessages.call:type_name -> icebath.extensions.protocol.v1.ProviderCall
-	408, // 188: icebath.extensions.protocol.v1.ProviderMessages.messages:type_name -> google.protobuf.Struct
-	408, // 189: icebath.extensions.protocol.v1.ProviderMessageList.messages:type_name -> google.protobuf.Struct
-	394, // 190: icebath.extensions.protocol.v1.SignInStart.settings:type_name -> icebath.extensions.protocol.v1.SignInStart.SettingsEntry
-	253, // 191: icebath.extensions.protocol.v1.SignInStep.granted:type_name -> icebath.extensions.protocol.v1.SignInGranted
-	395, // 192: icebath.extensions.protocol.v1.SignInGranted.kept:type_name -> icebath.extensions.protocol.v1.SignInGranted.KeptEntry
-	396, // 193: icebath.extensions.protocol.v1.SignInHeld.kept:type_name -> icebath.extensions.protocol.v1.SignInHeld.KeptEntry
-	397, // 194: icebath.extensions.protocol.v1.SignInHeld.settings:type_name -> icebath.extensions.protocol.v1.SignInHeld.SettingsEntry
-	254, // 195: icebath.extensions.protocol.v1.SignInRenew.held:type_name -> icebath.extensions.protocol.v1.SignInHeld
-	254, // 196: icebath.extensions.protocol.v1.SignInCheck.held:type_name -> icebath.extensions.protocol.v1.SignInHeld
-	258, // 197: icebath.extensions.protocol.v1.SignInChecked.details:type_name -> icebath.extensions.protocol.v1.SignInDetail
-	254, // 198: icebath.extensions.protocol.v1.SignInOut.held:type_name -> icebath.extensions.protocol.v1.SignInHeld
-	269, // 199: icebath.extensions.protocol.v1.LoginsList.items:type_name -> icebath.extensions.protocol.v1.LoginsItem
-	409, // 200: icebath.extensions.protocol.v1.TerminalCreate.timeout:type_name -> google.protobuf.Duration
-	409, // 201: icebath.extensions.protocol.v1.TerminalRun.timeout:type_name -> google.protobuf.Duration
-	398, // 202: icebath.extensions.protocol.v1.TerminalRun.env:type_name -> icebath.extensions.protocol.v1.TerminalRun.EnvEntry
-	409, // 203: icebath.extensions.protocol.v1.TerminalRead.wait:type_name -> google.protobuf.Duration
-	288, // 204: icebath.extensions.protocol.v1.TerminalChecks.checks:type_name -> icebath.extensions.protocol.v1.TerminalCheck
-	399, // 205: icebath.extensions.protocol.v1.TerminalArgv.env:type_name -> icebath.extensions.protocol.v1.TerminalArgv.EnvEntry
-	296, // 206: icebath.extensions.protocol.v1.TerminalDecide.change:type_name -> icebath.extensions.protocol.v1.TerminalSwitched
-	300, // 207: icebath.extensions.protocol.v1.TerminalLeftovers.leftovers:type_name -> icebath.extensions.protocol.v1.TerminalLeftover
-	304, // 208: icebath.extensions.protocol.v1.BrowserService.keys:type_name -> icebath.extensions.protocol.v1.BrowserKey
-	400, // 209: icebath.extensions.protocol.v1.BrowserSession.features:type_name -> icebath.extensions.protocol.v1.BrowserSession.FeaturesEntry
-	316, // 210: icebath.extensions.protocol.v1.BrowserLeftovers.leftovers:type_name -> icebath.extensions.protocol.v1.BrowserLeftover
-	319, // 211: icebath.extensions.protocol.v1.DelegationProvider.parameters:type_name -> icebath.extensions.protocol.v1.DelegationParameter
-	408, // 212: icebath.extensions.protocol.v1.DelegationParameter.schema:type_name -> google.protobuf.Struct
-	408, // 213: icebath.extensions.protocol.v1.DelegationRoute.params:type_name -> google.protobuf.Struct
-	408, // 214: icebath.extensions.protocol.v1.DelegationPlace.overrides:type_name -> google.protobuf.Struct
-	410, // 215: icebath.extensions.protocol.v1.DelegationTurn.messages:type_name -> icebath.sessions.v1.Message
-	332, // 216: icebath.extensions.protocol.v1.DelegationFollow.answers:type_name -> icebath.extensions.protocol.v1.DelegationAnswer
-	409, // 217: icebath.extensions.protocol.v1.DelegationFollow.wait:type_name -> google.protobuf.Duration
-	326, // 218: icebath.extensions.protocol.v1.DelegationEvents.events:type_name -> icebath.extensions.protocol.v1.DelegationEvent
-	329, // 219: icebath.extensions.protocol.v1.DelegationEvents.queries:type_name -> icebath.extensions.protocol.v1.DelegationQuery
-	334, // 220: icebath.extensions.protocol.v1.DelegationEvents.usage:type_name -> icebath.extensions.protocol.v1.DelegationUsage
-	327, // 221: icebath.extensions.protocol.v1.DelegationEvent.step:type_name -> icebath.extensions.protocol.v1.DelegationStep
-	328, // 222: icebath.extensions.protocol.v1.DelegationEvent.progress:type_name -> icebath.extensions.protocol.v1.DelegationProgress
-	330, // 223: icebath.extensions.protocol.v1.DelegationQuery.edits:type_name -> icebath.extensions.protocol.v1.DelegationEdit
-	331, // 224: icebath.extensions.protocol.v1.DelegationQuery.questions:type_name -> icebath.extensions.protocol.v1.DelegationQuestion
-	401, // 225: icebath.extensions.protocol.v1.DelegationAnswer.picks:type_name -> icebath.extensions.protocol.v1.DelegationAnswer.PicksEntry
-	339, // 226: icebath.extensions.protocol.v1.ApprovalPresent.choices:type_name -> icebath.extensions.protocol.v1.ApprovalChoice
-	340, // 227: icebath.extensions.protocol.v1.ApprovalPresent.edits:type_name -> icebath.extensions.protocol.v1.ApprovalEdit
-	409, // 228: icebath.extensions.protocol.v1.AuxiliaryTask.timeout:type_name -> google.protobuf.Duration
-	409, // 229: icebath.extensions.protocol.v1.AuxiliaryTask.min_timeout:type_name -> google.protobuf.Duration
-	408, // 230: icebath.extensions.protocol.v1.AuxiliaryTask.extra:type_name -> google.protobuf.Struct
-	346, // 231: icebath.extensions.protocol.v1.RunTask.messages:type_name -> icebath.extensions.protocol.v1.TaskMessage
-	408, // 232: icebath.extensions.protocol.v1.RunTask.schema:type_name -> google.protobuf.Struct
-	409, // 233: icebath.extensions.protocol.v1.RunTask.timeout:type_name -> google.protobuf.Duration
-	347, // 234: icebath.extensions.protocol.v1.TaskMessage.images:type_name -> icebath.extensions.protocol.v1.TaskImage
-	349, // 235: icebath.extensions.protocol.v1.TaskAnswer.usage:type_name -> icebath.extensions.protocol.v1.TaskUsage
-	351, // 236: icebath.extensions.protocol.v1.ClockStart.jobs:type_name -> icebath.extensions.protocol.v1.ClockJob
-	355, // 237: icebath.extensions.protocol.v1.ClockPoll.told:type_name -> icebath.extensions.protocol.v1.ClockTold
-	357, // 238: icebath.extensions.protocol.v1.ClockFires.fires:type_name -> icebath.extensions.protocol.v1.ClockFire
-	409, // 239: icebath.extensions.protocol.v1.ClockFires.wait:type_name -> google.protobuf.Duration
-	351, // 240: icebath.extensions.protocol.v1.ClockJobs.jobs:type_name -> icebath.extensions.protocol.v1.ClockJob
-	351, // 241: icebath.extensions.protocol.v1.ClockRegister.job:type_name -> icebath.extensions.protocol.v1.ClockJob
-	409, // 242: icebath.extensions.protocol.v1.Middleware.timeout:type_name -> google.protobuf.Duration
-	402, // 243: icebath.extensions.protocol.v1.MiddlewareRequest.headers:type_name -> icebath.extensions.protocol.v1.MiddlewareRequest.HeadersEntry
-	403, // 244: icebath.extensions.protocol.v1.MiddlewareChange.headers:type_name -> icebath.extensions.protocol.v1.MiddlewareChange.HeadersEntry
-	365, // 245: icebath.extensions.protocol.v1.MiddlewareAnswer.request:type_name -> icebath.extensions.protocol.v1.MiddlewareRequest
-	404, // 246: icebath.extensions.protocol.v1.MiddlewareAnswer.headers:type_name -> icebath.extensions.protocol.v1.MiddlewareAnswer.HeadersEntry
-	408, // 247: icebath.extensions.protocol.v1.MiddlewareTool.args:type_name -> google.protobuf.Struct
-	408, // 248: icebath.extensions.protocol.v1.MiddlewareToolChange.args:type_name -> google.protobuf.Struct
-	408, // 249: icebath.extensions.protocol.v1.MiddlewareResult.args:type_name -> google.protobuf.Struct
-	405, // 250: icebath.extensions.protocol.v1.LocalePack.endonyms:type_name -> icebath.extensions.protocol.v1.LocalePack.EndonymsEntry
-	406, // 251: icebath.extensions.protocol.v1.TerminalStart.vars:type_name -> icebath.extensions.protocol.v1.TerminalStart.VarsEntry
-	409, // 252: icebath.extensions.protocol.v1.IdleTask.every:type_name -> google.protobuf.Duration
-	409, // 253: icebath.extensions.protocol.v1.IdleTask.idle:type_name -> google.protobuf.Duration
-	407, // 254: icebath.extensions.protocol.v1.SessionEnvValues.values:type_name -> icebath.extensions.protocol.v1.SessionEnvValues.ValuesEntry
-	333, // 255: icebath.extensions.protocol.v1.DelegationAnswer.PicksEntry.value:type_name -> icebath.extensions.protocol.v1.DelegationPicks
-	256, // [256:256] is the sub-list for method output_type
-	256, // [256:256] is the sub-list for method input_type
-	256, // [256:256] is the sub-list for extension type_name
-	256, // [256:256] is the sub-list for extension extendee
-	0,   // [0:256] is the sub-list for field type_name
+	408, // 8: icebath.extensions.protocol.v1.Widget.refresh:type_name -> google.protobuf.Duration
+	25,  // 9: icebath.extensions.protocol.v1.WidgetInput.key:type_name -> icebath.extensions.protocol.v1.Key
+	30,  // 10: icebath.extensions.protocol.v1.WidgetView.lines:type_name -> icebath.extensions.protocol.v1.WidgetLine
+	31,  // 11: icebath.extensions.protocol.v1.WidgetLine.spans:type_name -> icebath.extensions.protocol.v1.Span
+	2,   // 12: icebath.extensions.protocol.v1.Span.role:type_name -> icebath.extensions.protocol.v1.Role
+	35,  // 13: icebath.extensions.protocol.v1.Hits.hits:type_name -> icebath.extensions.protocol.v1.Hit
+	38,  // 14: icebath.extensions.protocol.v1.Pages.pages:type_name -> icebath.extensions.protocol.v1.Page
+	386, // 15: icebath.extensions.protocol.v1.Secrets.values:type_name -> icebath.extensions.protocol.v1.Secrets.ValuesEntry
+	43,  // 16: icebath.extensions.protocol.v1.ImageService.models:type_name -> icebath.extensions.protocol.v1.ImageModel
+	407, // 17: icebath.extensions.protocol.v1.ImageService.arguments:type_name -> google.protobuf.Struct
+	407, // 18: icebath.extensions.protocol.v1.Draw.controls:type_name -> google.protobuf.Struct
+	407, // 19: icebath.extensions.protocol.v1.Draw.arguments:type_name -> google.protobuf.Struct
+	407, // 20: icebath.extensions.protocol.v1.Picture.extra:type_name -> google.protobuf.Struct
+	408, // 21: icebath.extensions.protocol.v1.UpscaleProgress.wait:type_name -> google.protobuf.Duration
+	45,  // 22: icebath.extensions.protocol.v1.UpscaleProgress.picture:type_name -> icebath.extensions.protocol.v1.Picture
+	51,  // 23: icebath.extensions.protocol.v1.VideoService.takes:type_name -> icebath.extensions.protocol.v1.VideoTakes
+	52,  // 24: icebath.extensions.protocol.v1.VideoService.models:type_name -> icebath.extensions.protocol.v1.VideoModel
+	51,  // 25: icebath.extensions.protocol.v1.VideoModel.takes:type_name -> icebath.extensions.protocol.v1.VideoTakes
+	408, // 26: icebath.extensions.protocol.v1.VideoProgress.wait:type_name -> google.protobuf.Duration
+	57,  // 27: icebath.extensions.protocol.v1.VideoProgress.video:type_name -> icebath.extensions.protocol.v1.VideoMade
+	407, // 28: icebath.extensions.protocol.v1.VideoMade.extra:type_name -> google.protobuf.Struct
+	59,  // 29: icebath.extensions.protocol.v1.Voice.models:type_name -> icebath.extensions.protocol.v1.SpeechModel
+	66,  // 30: icebath.extensions.protocol.v1.SpeechPieces.pieces:type_name -> icebath.extensions.protocol.v1.SpeechPiece
+	70,  // 31: icebath.extensions.protocol.v1.VoiceFound.voices:type_name -> icebath.extensions.protocol.v1.VoiceEntry
+	59,  // 32: icebath.extensions.protocol.v1.Recognizer.models:type_name -> icebath.extensions.protocol.v1.SpeechModel
+	80,  // 33: icebath.extensions.protocol.v1.ListenHeard.words:type_name -> icebath.extensions.protocol.v1.ListenWords
+	84,  // 34: icebath.extensions.protocol.v1.WakeOpen.profiles:type_name -> icebath.extensions.protocol.v1.WakePhrase
+	3,   // 35: icebath.extensions.protocol.v1.ChatApp.format:type_name -> icebath.extensions.protocol.v1.ChatFormat
+	408, // 36: icebath.extensions.protocol.v1.ChatApp.voice_longest:type_name -> google.protobuf.Duration
+	4,   // 37: icebath.extensions.protocol.v1.ChatApp.count:type_name -> icebath.extensions.protocol.v1.ChatCount
+	407, // 38: icebath.extensions.protocol.v1.ChatApp.display:type_name -> google.protobuf.Struct
+	91,  // 39: icebath.extensions.protocol.v1.ChatApp.sign_in:type_name -> icebath.extensions.protocol.v1.ChatSignIn
+	101, // 40: icebath.extensions.protocol.v1.ChatConnected.identity:type_name -> icebath.extensions.protocol.v1.ChatPerson
+	408, // 41: icebath.extensions.protocol.v1.ChatConnected.retry:type_name -> google.protobuf.Duration
+	98,  // 42: icebath.extensions.protocol.v1.ChatPoll.answers:type_name -> icebath.extensions.protocol.v1.ChatAnswer
+	105, // 43: icebath.extensions.protocol.v1.ChatEvents.messages:type_name -> icebath.extensions.protocol.v1.ChatMessage
+	408, // 44: icebath.extensions.protocol.v1.ChatEvents.wait:type_name -> google.protobuf.Duration
+	100, // 45: icebath.extensions.protocol.v1.ChatEvents.hung:type_name -> icebath.extensions.protocol.v1.ChatPlace
+	408, // 46: icebath.extensions.protocol.v1.ChatEvents.retry:type_name -> google.protobuf.Duration
+	96,  // 47: icebath.extensions.protocol.v1.ChatEvents.opened:type_name -> icebath.extensions.protocol.v1.ChatOpened
+	97,  // 48: icebath.extensions.protocol.v1.ChatEvents.queries:type_name -> icebath.extensions.protocol.v1.ChatQuery
+	100, // 49: icebath.extensions.protocol.v1.ChatOpened.chat:type_name -> icebath.extensions.protocol.v1.ChatPlace
+	101, // 50: icebath.extensions.protocol.v1.ChatOpened.person:type_name -> icebath.extensions.protocol.v1.ChatPerson
+	100, // 51: icebath.extensions.protocol.v1.ChatQuery.chat:type_name -> icebath.extensions.protocol.v1.ChatPlace
+	101, // 52: icebath.extensions.protocol.v1.ChatQuery.person:type_name -> icebath.extensions.protocol.v1.ChatPerson
+	99,  // 53: icebath.extensions.protocol.v1.ChatAnswer.sessions:type_name -> icebath.extensions.protocol.v1.ChatResumable
+	101, // 54: icebath.extensions.protocol.v1.ChatQuote.from:type_name -> icebath.extensions.protocol.v1.ChatPerson
+	100, // 55: icebath.extensions.protocol.v1.ChatMessage.chat:type_name -> icebath.extensions.protocol.v1.ChatPlace
+	101, // 56: icebath.extensions.protocol.v1.ChatMessage.from:type_name -> icebath.extensions.protocol.v1.ChatPerson
+	102, // 57: icebath.extensions.protocol.v1.ChatMessage.files:type_name -> icebath.extensions.protocol.v1.ChatFile
+	103, // 58: icebath.extensions.protocol.v1.ChatMessage.reply:type_name -> icebath.extensions.protocol.v1.ChatQuote
+	104, // 59: icebath.extensions.protocol.v1.ChatMessage.press:type_name -> icebath.extensions.protocol.v1.ChatPress
+	106, // 60: icebath.extensions.protocol.v1.ChatMessage.reaction:type_name -> icebath.extensions.protocol.v1.ChatReaction
+	101, // 61: icebath.extensions.protocol.v1.ChatMention.person:type_name -> icebath.extensions.protocol.v1.ChatPerson
+	107, // 62: icebath.extensions.protocol.v1.ChatRow.buttons:type_name -> icebath.extensions.protocol.v1.ChatButton
+	102, // 63: icebath.extensions.protocol.v1.ChatOutgoing.files:type_name -> icebath.extensions.protocol.v1.ChatFile
+	109, // 64: icebath.extensions.protocol.v1.ChatOutgoing.buttons:type_name -> icebath.extensions.protocol.v1.ChatRow
+	108, // 65: icebath.extensions.protocol.v1.ChatOutgoing.mentions:type_name -> icebath.extensions.protocol.v1.ChatMention
+	101, // 66: icebath.extensions.protocol.v1.ChatOutgoing.to:type_name -> icebath.extensions.protocol.v1.ChatPerson
+	107, // 67: icebath.extensions.protocol.v1.ChatOutgoing.list:type_name -> icebath.extensions.protocol.v1.ChatButton
+	100, // 68: icebath.extensions.protocol.v1.ChatSend.chat:type_name -> icebath.extensions.protocol.v1.ChatPlace
+	110, // 69: icebath.extensions.protocol.v1.ChatSend.message:type_name -> icebath.extensions.protocol.v1.ChatOutgoing
+	100, // 70: icebath.extensions.protocol.v1.ChatEdit.chat:type_name -> icebath.extensions.protocol.v1.ChatPlace
+	110, // 71: icebath.extensions.protocol.v1.ChatEdit.message:type_name -> icebath.extensions.protocol.v1.ChatOutgoing
+	100, // 72: icebath.extensions.protocol.v1.ChatDelete.chat:type_name -> icebath.extensions.protocol.v1.ChatPlace
+	100, // 73: icebath.extensions.protocol.v1.ChatTyping.chat:type_name -> icebath.extensions.protocol.v1.ChatPlace
+	100, // 74: icebath.extensions.protocol.v1.ChatReact.chat:type_name -> icebath.extensions.protocol.v1.ChatPlace
+	102, // 75: icebath.extensions.protocol.v1.ChatFetch.file:type_name -> icebath.extensions.protocol.v1.ChatFile
+	100, // 76: icebath.extensions.protocol.v1.ChatFinished.chat:type_name -> icebath.extensions.protocol.v1.ChatPlace
+	100, // 77: icebath.extensions.protocol.v1.ChatTalk.chat:type_name -> icebath.extensions.protocol.v1.ChatPlace
+	100, // 78: icebath.extensions.protocol.v1.ChatJoin.chat:type_name -> icebath.extensions.protocol.v1.ChatPlace
+	101, // 79: icebath.extensions.protocol.v1.ChatJoin.person:type_name -> icebath.extensions.protocol.v1.ChatPerson
+	100, // 80: icebath.extensions.protocol.v1.ChatLeave.chat:type_name -> icebath.extensions.protocol.v1.ChatPlace
+	100, // 81: icebath.extensions.protocol.v1.ChatRoomAsk.chat:type_name -> icebath.extensions.protocol.v1.ChatPlace
+	128, // 82: icebath.extensions.protocol.v1.ChatRoom.people:type_name -> icebath.extensions.protocol.v1.ChatRoomPerson
+	100, // 83: icebath.extensions.protocol.v1.ChatRoom.chat:type_name -> icebath.extensions.protocol.v1.ChatPlace
+	100, // 84: icebath.extensions.protocol.v1.ChatWorking.chat:type_name -> icebath.extensions.protocol.v1.ChatPlace
+	5,   // 85: icebath.extensions.protocol.v1.ChatWorking.stage:type_name -> icebath.extensions.protocol.v1.ChatWork
+	100, // 86: icebath.extensions.protocol.v1.ChatThread.chat:type_name -> icebath.extensions.protocol.v1.ChatPlace
+	100, // 87: icebath.extensions.protocol.v1.ChatRename.chat:type_name -> icebath.extensions.protocol.v1.ChatPlace
+	100, // 88: icebath.extensions.protocol.v1.ChatTopic.chat:type_name -> icebath.extensions.protocol.v1.ChatPlace
+	100, // 89: icebath.extensions.protocol.v1.ChatPlaces.chats:type_name -> icebath.extensions.protocol.v1.ChatPlace
+	100, // 90: icebath.extensions.protocol.v1.ChatHistory.chat:type_name -> icebath.extensions.protocol.v1.ChatPlace
+	105, // 91: icebath.extensions.protocol.v1.ChatWritten.messages:type_name -> icebath.extensions.protocol.v1.ChatMessage
+	104, // 92: icebath.extensions.protocol.v1.ChatAcknowledge.press:type_name -> icebath.extensions.protocol.v1.ChatPress
+	100, // 93: icebath.extensions.protocol.v1.ChatSettle.chat:type_name -> icebath.extensions.protocol.v1.ChatPlace
+	105, // 94: icebath.extensions.protocol.v1.ChatCommand.message:type_name -> icebath.extensions.protocol.v1.ChatMessage
+	144, // 95: icebath.extensions.protocol.v1.ChatMenu.commands:type_name -> icebath.extensions.protocol.v1.ChatMenuItem
+	100, // 96: icebath.extensions.protocol.v1.ChatTasks.chat:type_name -> icebath.extensions.protocol.v1.ChatPlace
+	146, // 97: icebath.extensions.protocol.v1.ChatTasks.tasks:type_name -> icebath.extensions.protocol.v1.ChatTask
+	100, // 98: icebath.extensions.protocol.v1.ChatTasksDone.chat:type_name -> icebath.extensions.protocol.v1.ChatPlace
+	100, // 99: icebath.extensions.protocol.v1.ChatDraft.chat:type_name -> icebath.extensions.protocol.v1.ChatPlace
+	100, // 100: icebath.extensions.protocol.v1.ChatStatus.chat:type_name -> icebath.extensions.protocol.v1.ChatPlace
+	100, // 101: icebath.extensions.protocol.v1.ChatRich.chat:type_name -> icebath.extensions.protocol.v1.ChatPlace
+	110, // 102: icebath.extensions.protocol.v1.ChatRich.message:type_name -> icebath.extensions.protocol.v1.ChatOutgoing
+	100, // 103: icebath.extensions.protocol.v1.ChatRichDraft.chat:type_name -> icebath.extensions.protocol.v1.ChatPlace
+	387, // 104: icebath.extensions.protocol.v1.ChatPost.headers:type_name -> icebath.extensions.protocol.v1.ChatPost.HeadersEntry
+	388, // 105: icebath.extensions.protocol.v1.ChatPosted.headers:type_name -> icebath.extensions.protocol.v1.ChatPosted.HeadersEntry
+	7,   // 106: icebath.extensions.protocol.v1.MemoryProvider.tools:type_name -> icebath.extensions.protocol.v1.Tool
+	159, // 107: icebath.extensions.protocol.v1.MemorySync.exchange:type_name -> icebath.extensions.protocol.v1.MemoryExchange
+	159, // 108: icebath.extensions.protocol.v1.MemoryEnded.conversation:type_name -> icebath.extensions.protocol.v1.MemoryExchange
+	159, // 109: icebath.extensions.protocol.v1.MemoryCompacted.conversation:type_name -> icebath.extensions.protocol.v1.MemoryExchange
+	159, // 110: icebath.extensions.protocol.v1.MemoryCheckpoint.conversation:type_name -> icebath.extensions.protocol.v1.MemoryExchange
+	8,   // 111: icebath.extensions.protocol.v1.MemoryToolRun.run:type_name -> icebath.extensions.protocol.v1.ToolRun
+	7,   // 112: icebath.extensions.protocol.v1.ContextEngine.tools:type_name -> icebath.extensions.protocol.v1.Tool
+	15,  // 113: icebath.extensions.protocol.v1.ContextEngine.commands:type_name -> icebath.extensions.protocol.v1.Command
+	176, // 114: icebath.extensions.protocol.v1.EngineOpen.env:type_name -> icebath.extensions.protocol.v1.EngineEnv
+	177, // 115: icebath.extensions.protocol.v1.EngineOpened.state:type_name -> icebath.extensions.protocol.v1.EngineState
+	176, // 116: icebath.extensions.protocol.v1.EngineBind.env:type_name -> icebath.extensions.protocol.v1.EngineEnv
+	409, // 117: icebath.extensions.protocol.v1.EngineTurn.messages:type_name -> icebath.sessions.v1.Message
+	182, // 118: icebath.extensions.protocol.v1.EngineObserve.usage:type_name -> icebath.extensions.protocol.v1.EngineUsage
+	177, // 119: icebath.extensions.protocol.v1.EngineObserved.state:type_name -> icebath.extensions.protocol.v1.EngineState
+	409, // 120: icebath.extensions.protocol.v1.EngineMaintain.messages:type_name -> icebath.sessions.v1.Message
+	409, // 121: icebath.extensions.protocol.v1.EngineCompressible.messages:type_name -> icebath.sessions.v1.Message
+	177, // 122: icebath.extensions.protocol.v1.EngineVerdict.state:type_name -> icebath.extensions.protocol.v1.EngineState
+	409, // 123: icebath.extensions.protocol.v1.EngineRequest.messages:type_name -> icebath.sessions.v1.Message
+	176, // 124: icebath.extensions.protocol.v1.EngineCompress.env:type_name -> icebath.extensions.protocol.v1.EngineEnv
+	190, // 125: icebath.extensions.protocol.v1.EngineCompress.request:type_name -> icebath.extensions.protocol.v1.EngineRequest
+	408, // 126: icebath.extensions.protocol.v1.EngineRecord.aux_call:type_name -> google.protobuf.Duration
+	408, // 127: icebath.extensions.protocol.v1.EngineRecord.prompt_build:type_name -> google.protobuf.Duration
+	408, // 128: icebath.extensions.protocol.v1.EngineRecord.first_progress:type_name -> google.protobuf.Duration
+	408, // 129: icebath.extensions.protocol.v1.EngineRecord.generation:type_name -> google.protobuf.Duration
+	408, // 130: icebath.extensions.protocol.v1.EngineRecord.queue_wait:type_name -> google.protobuf.Duration
+	408, // 131: icebath.extensions.protocol.v1.EngineRecord.commit:type_name -> google.protobuf.Duration
+	409, // 132: icebath.extensions.protocol.v1.EngineResult.messages:type_name -> icebath.sessions.v1.Message
+	192, // 133: icebath.extensions.protocol.v1.EngineResult.record:type_name -> icebath.extensions.protocol.v1.EngineRecord
+	177, // 134: icebath.extensions.protocol.v1.EngineResult.state:type_name -> icebath.extensions.protocol.v1.EngineState
+	176, // 135: icebath.extensions.protocol.v1.EnginePrune.env:type_name -> icebath.extensions.protocol.v1.EngineEnv
+	409, // 136: icebath.extensions.protocol.v1.EnginePrune.messages:type_name -> icebath.sessions.v1.Message
+	409, // 137: icebath.extensions.protocol.v1.EnginePruned.messages:type_name -> icebath.sessions.v1.Message
+	177, // 138: icebath.extensions.protocol.v1.EnginePruned.state:type_name -> icebath.extensions.protocol.v1.EngineState
+	409, // 139: icebath.extensions.protocol.v1.EngineSelect.request:type_name -> icebath.sessions.v1.Message
+	409, // 140: icebath.extensions.protocol.v1.EngineSelect.conversation:type_name -> icebath.sessions.v1.Message
+	409, // 141: icebath.extensions.protocol.v1.EngineSelect.incoming:type_name -> icebath.sessions.v1.Message
+	409, // 142: icebath.extensions.protocol.v1.EngineSelected.messages:type_name -> icebath.sessions.v1.Message
+	177, // 143: icebath.extensions.protocol.v1.EngineSelected.state:type_name -> icebath.extensions.protocol.v1.EngineState
+	176, // 144: icebath.extensions.protocol.v1.EnginePrepare.env:type_name -> icebath.extensions.protocol.v1.EngineEnv
+	409, // 145: icebath.extensions.protocol.v1.EnginePrepare.messages:type_name -> icebath.sessions.v1.Message
+	176, // 146: icebath.extensions.protocol.v1.EngineFinished.env:type_name -> icebath.extensions.protocol.v1.EngineEnv
+	409, // 147: icebath.extensions.protocol.v1.EngineFinished.messages:type_name -> icebath.sessions.v1.Message
+	201, // 148: icebath.extensions.protocol.v1.EngineSettled.outcome:type_name -> icebath.extensions.protocol.v1.EngineOutcome
+	408, // 149: icebath.extensions.protocol.v1.EngineTimedOut.idle:type_name -> google.protobuf.Duration
+	409, // 150: icebath.extensions.protocol.v1.EngineEnd.messages:type_name -> icebath.sessions.v1.Message
+	409, // 151: icebath.extensions.protocol.v1.EngineSalvage.original:type_name -> icebath.sessions.v1.Message
+	409, // 152: icebath.extensions.protocol.v1.EngineSalvage.candidate:type_name -> icebath.sessions.v1.Message
+	8,   // 153: icebath.extensions.protocol.v1.EngineToolRun.run:type_name -> icebath.extensions.protocol.v1.ToolRun
+	217, // 154: icebath.extensions.protocol.v1.ReferenceOffers.offers:type_name -> icebath.extensions.protocol.v1.ReferenceOffer
+	389, // 155: icebath.extensions.protocol.v1.ModelProvider.headers:type_name -> icebath.extensions.protocol.v1.ModelProvider.HeadersEntry
+	219, // 156: icebath.extensions.protocol.v1.ModelProvider.models:type_name -> icebath.extensions.protocol.v1.ProviderModel
+	221, // 157: icebath.extensions.protocol.v1.ModelProvider.tokenizers:type_name -> icebath.extensions.protocol.v1.ProviderTokenizer
+	220, // 158: icebath.extensions.protocol.v1.ProviderModel.price:type_name -> icebath.extensions.protocol.v1.ProviderPrice
+	6,   // 159: icebath.extensions.protocol.v1.ProviderModel.tools:type_name -> icebath.extensions.protocol.v1.Support
+	6,   // 160: icebath.extensions.protocol.v1.ProviderModel.temperature:type_name -> icebath.extensions.protocol.v1.Support
+	6,   // 161: icebath.extensions.protocol.v1.ProviderModel.structured_output:type_name -> icebath.extensions.protocol.v1.Support
+	390, // 162: icebath.extensions.protocol.v1.ProviderRoute.headers:type_name -> icebath.extensions.protocol.v1.ProviderRoute.HeadersEntry
+	222, // 163: icebath.extensions.protocol.v1.ProviderRequest.route:type_name -> icebath.extensions.protocol.v1.ProviderRoute
+	409, // 164: icebath.extensions.protocol.v1.ProviderRequest.messages:type_name -> icebath.sessions.v1.Message
+	407, // 165: icebath.extensions.protocol.v1.ProviderRequest.tools:type_name -> google.protobuf.Struct
+	224, // 166: icebath.extensions.protocol.v1.ProviderRequest.format:type_name -> icebath.extensions.protocol.v1.ProviderFormat
+	407, // 167: icebath.extensions.protocol.v1.ProviderRequest.extra:type_name -> google.protobuf.Struct
+	407, // 168: icebath.extensions.protocol.v1.ProviderFormat.schema:type_name -> google.protobuf.Struct
+	223, // 169: icebath.extensions.protocol.v1.ProviderStream.request:type_name -> icebath.extensions.protocol.v1.ProviderRequest
+	229, // 170: icebath.extensions.protocol.v1.ProviderEvents.events:type_name -> icebath.extensions.protocol.v1.ProviderEvent
+	230, // 171: icebath.extensions.protocol.v1.ProviderEvents.response:type_name -> icebath.extensions.protocol.v1.ProviderResponse
+	232, // 172: icebath.extensions.protocol.v1.ProviderEvents.failure:type_name -> icebath.extensions.protocol.v1.ProviderFailure
+	409, // 173: icebath.extensions.protocol.v1.ProviderResponse.message:type_name -> icebath.sessions.v1.Message
+	231, // 174: icebath.extensions.protocol.v1.ProviderResponse.usage:type_name -> icebath.extensions.protocol.v1.ProviderUsage
+	391, // 175: icebath.extensions.protocol.v1.ProviderResponse.headers:type_name -> icebath.extensions.protocol.v1.ProviderResponse.HeadersEntry
+	408, // 176: icebath.extensions.protocol.v1.ProviderFailure.retry_after:type_name -> google.protobuf.Duration
+	222, // 177: icebath.extensions.protocol.v1.ProviderModels.route:type_name -> icebath.extensions.protocol.v1.ProviderRoute
+	219, // 178: icebath.extensions.protocol.v1.ProviderModelList.models:type_name -> icebath.extensions.protocol.v1.ProviderModel
+	223, // 179: icebath.extensions.protocol.v1.ProviderCount.request:type_name -> icebath.extensions.protocol.v1.ProviderRequest
+	222, // 180: icebath.extensions.protocol.v1.ProviderPrepare.route:type_name -> icebath.extensions.protocol.v1.ProviderRoute
+	222, // 181: icebath.extensions.protocol.v1.ProviderCall.route:type_name -> icebath.extensions.protocol.v1.ProviderRoute
+	240, // 182: icebath.extensions.protocol.v1.ProviderHeaders.call:type_name -> icebath.extensions.protocol.v1.ProviderCall
+	392, // 183: icebath.extensions.protocol.v1.ProviderHeaderSet.headers:type_name -> icebath.extensions.protocol.v1.ProviderHeaderSet.HeadersEntry
+	240, // 184: icebath.extensions.protocol.v1.ProviderBody.call:type_name -> icebath.extensions.protocol.v1.ProviderCall
+	407, // 185: icebath.extensions.protocol.v1.ProviderFields.fields:type_name -> google.protobuf.Struct
+	240, // 186: icebath.extensions.protocol.v1.ProviderMessages.call:type_name -> icebath.extensions.protocol.v1.ProviderCall
+	407, // 187: icebath.extensions.protocol.v1.ProviderMessages.messages:type_name -> google.protobuf.Struct
+	407, // 188: icebath.extensions.protocol.v1.ProviderMessageList.messages:type_name -> google.protobuf.Struct
+	393, // 189: icebath.extensions.protocol.v1.SignInStart.settings:type_name -> icebath.extensions.protocol.v1.SignInStart.SettingsEntry
+	252, // 190: icebath.extensions.protocol.v1.SignInStep.granted:type_name -> icebath.extensions.protocol.v1.SignInGranted
+	394, // 191: icebath.extensions.protocol.v1.SignInGranted.kept:type_name -> icebath.extensions.protocol.v1.SignInGranted.KeptEntry
+	395, // 192: icebath.extensions.protocol.v1.SignInHeld.kept:type_name -> icebath.extensions.protocol.v1.SignInHeld.KeptEntry
+	396, // 193: icebath.extensions.protocol.v1.SignInHeld.settings:type_name -> icebath.extensions.protocol.v1.SignInHeld.SettingsEntry
+	253, // 194: icebath.extensions.protocol.v1.SignInRenew.held:type_name -> icebath.extensions.protocol.v1.SignInHeld
+	253, // 195: icebath.extensions.protocol.v1.SignInCheck.held:type_name -> icebath.extensions.protocol.v1.SignInHeld
+	257, // 196: icebath.extensions.protocol.v1.SignInChecked.details:type_name -> icebath.extensions.protocol.v1.SignInDetail
+	253, // 197: icebath.extensions.protocol.v1.SignInOut.held:type_name -> icebath.extensions.protocol.v1.SignInHeld
+	268, // 198: icebath.extensions.protocol.v1.LoginsList.items:type_name -> icebath.extensions.protocol.v1.LoginsItem
+	408, // 199: icebath.extensions.protocol.v1.TerminalCreate.timeout:type_name -> google.protobuf.Duration
+	408, // 200: icebath.extensions.protocol.v1.TerminalRun.timeout:type_name -> google.protobuf.Duration
+	397, // 201: icebath.extensions.protocol.v1.TerminalRun.env:type_name -> icebath.extensions.protocol.v1.TerminalRun.EnvEntry
+	408, // 202: icebath.extensions.protocol.v1.TerminalRead.wait:type_name -> google.protobuf.Duration
+	287, // 203: icebath.extensions.protocol.v1.TerminalChecks.checks:type_name -> icebath.extensions.protocol.v1.TerminalCheck
+	398, // 204: icebath.extensions.protocol.v1.TerminalArgv.env:type_name -> icebath.extensions.protocol.v1.TerminalArgv.EnvEntry
+	295, // 205: icebath.extensions.protocol.v1.TerminalDecide.change:type_name -> icebath.extensions.protocol.v1.TerminalSwitched
+	299, // 206: icebath.extensions.protocol.v1.TerminalLeftovers.leftovers:type_name -> icebath.extensions.protocol.v1.TerminalLeftover
+	303, // 207: icebath.extensions.protocol.v1.BrowserService.keys:type_name -> icebath.extensions.protocol.v1.BrowserKey
+	399, // 208: icebath.extensions.protocol.v1.BrowserSession.features:type_name -> icebath.extensions.protocol.v1.BrowserSession.FeaturesEntry
+	315, // 209: icebath.extensions.protocol.v1.BrowserLeftovers.leftovers:type_name -> icebath.extensions.protocol.v1.BrowserLeftover
+	318, // 210: icebath.extensions.protocol.v1.DelegationProvider.parameters:type_name -> icebath.extensions.protocol.v1.DelegationParameter
+	407, // 211: icebath.extensions.protocol.v1.DelegationParameter.schema:type_name -> google.protobuf.Struct
+	407, // 212: icebath.extensions.protocol.v1.DelegationRoute.params:type_name -> google.protobuf.Struct
+	407, // 213: icebath.extensions.protocol.v1.DelegationPlace.overrides:type_name -> google.protobuf.Struct
+	409, // 214: icebath.extensions.protocol.v1.DelegationTurn.messages:type_name -> icebath.sessions.v1.Message
+	331, // 215: icebath.extensions.protocol.v1.DelegationFollow.answers:type_name -> icebath.extensions.protocol.v1.DelegationAnswer
+	408, // 216: icebath.extensions.protocol.v1.DelegationFollow.wait:type_name -> google.protobuf.Duration
+	325, // 217: icebath.extensions.protocol.v1.DelegationEvents.events:type_name -> icebath.extensions.protocol.v1.DelegationEvent
+	328, // 218: icebath.extensions.protocol.v1.DelegationEvents.queries:type_name -> icebath.extensions.protocol.v1.DelegationQuery
+	333, // 219: icebath.extensions.protocol.v1.DelegationEvents.usage:type_name -> icebath.extensions.protocol.v1.DelegationUsage
+	326, // 220: icebath.extensions.protocol.v1.DelegationEvent.step:type_name -> icebath.extensions.protocol.v1.DelegationStep
+	327, // 221: icebath.extensions.protocol.v1.DelegationEvent.progress:type_name -> icebath.extensions.protocol.v1.DelegationProgress
+	329, // 222: icebath.extensions.protocol.v1.DelegationQuery.edits:type_name -> icebath.extensions.protocol.v1.DelegationEdit
+	330, // 223: icebath.extensions.protocol.v1.DelegationQuery.questions:type_name -> icebath.extensions.protocol.v1.DelegationQuestion
+	400, // 224: icebath.extensions.protocol.v1.DelegationAnswer.picks:type_name -> icebath.extensions.protocol.v1.DelegationAnswer.PicksEntry
+	338, // 225: icebath.extensions.protocol.v1.ApprovalPresent.choices:type_name -> icebath.extensions.protocol.v1.ApprovalChoice
+	339, // 226: icebath.extensions.protocol.v1.ApprovalPresent.edits:type_name -> icebath.extensions.protocol.v1.ApprovalEdit
+	408, // 227: icebath.extensions.protocol.v1.AuxiliaryTask.timeout:type_name -> google.protobuf.Duration
+	408, // 228: icebath.extensions.protocol.v1.AuxiliaryTask.min_timeout:type_name -> google.protobuf.Duration
+	407, // 229: icebath.extensions.protocol.v1.AuxiliaryTask.extra:type_name -> google.protobuf.Struct
+	345, // 230: icebath.extensions.protocol.v1.RunTask.messages:type_name -> icebath.extensions.protocol.v1.TaskMessage
+	407, // 231: icebath.extensions.protocol.v1.RunTask.schema:type_name -> google.protobuf.Struct
+	408, // 232: icebath.extensions.protocol.v1.RunTask.timeout:type_name -> google.protobuf.Duration
+	346, // 233: icebath.extensions.protocol.v1.TaskMessage.images:type_name -> icebath.extensions.protocol.v1.TaskImage
+	348, // 234: icebath.extensions.protocol.v1.TaskAnswer.usage:type_name -> icebath.extensions.protocol.v1.TaskUsage
+	350, // 235: icebath.extensions.protocol.v1.ClockStart.jobs:type_name -> icebath.extensions.protocol.v1.ClockJob
+	354, // 236: icebath.extensions.protocol.v1.ClockPoll.told:type_name -> icebath.extensions.protocol.v1.ClockTold
+	356, // 237: icebath.extensions.protocol.v1.ClockFires.fires:type_name -> icebath.extensions.protocol.v1.ClockFire
+	408, // 238: icebath.extensions.protocol.v1.ClockFires.wait:type_name -> google.protobuf.Duration
+	350, // 239: icebath.extensions.protocol.v1.ClockJobs.jobs:type_name -> icebath.extensions.protocol.v1.ClockJob
+	350, // 240: icebath.extensions.protocol.v1.ClockRegister.job:type_name -> icebath.extensions.protocol.v1.ClockJob
+	408, // 241: icebath.extensions.protocol.v1.Middleware.timeout:type_name -> google.protobuf.Duration
+	401, // 242: icebath.extensions.protocol.v1.MiddlewareRequest.headers:type_name -> icebath.extensions.protocol.v1.MiddlewareRequest.HeadersEntry
+	402, // 243: icebath.extensions.protocol.v1.MiddlewareChange.headers:type_name -> icebath.extensions.protocol.v1.MiddlewareChange.HeadersEntry
+	364, // 244: icebath.extensions.protocol.v1.MiddlewareAnswer.request:type_name -> icebath.extensions.protocol.v1.MiddlewareRequest
+	403, // 245: icebath.extensions.protocol.v1.MiddlewareAnswer.headers:type_name -> icebath.extensions.protocol.v1.MiddlewareAnswer.HeadersEntry
+	407, // 246: icebath.extensions.protocol.v1.MiddlewareTool.args:type_name -> google.protobuf.Struct
+	407, // 247: icebath.extensions.protocol.v1.MiddlewareToolChange.args:type_name -> google.protobuf.Struct
+	407, // 248: icebath.extensions.protocol.v1.MiddlewareResult.args:type_name -> google.protobuf.Struct
+	404, // 249: icebath.extensions.protocol.v1.LocalePack.endonyms:type_name -> icebath.extensions.protocol.v1.LocalePack.EndonymsEntry
+	405, // 250: icebath.extensions.protocol.v1.TerminalStart.vars:type_name -> icebath.extensions.protocol.v1.TerminalStart.VarsEntry
+	408, // 251: icebath.extensions.protocol.v1.IdleTask.every:type_name -> google.protobuf.Duration
+	408, // 252: icebath.extensions.protocol.v1.IdleTask.idle:type_name -> google.protobuf.Duration
+	406, // 253: icebath.extensions.protocol.v1.SessionEnvValues.values:type_name -> icebath.extensions.protocol.v1.SessionEnvValues.ValuesEntry
+	332, // 254: icebath.extensions.protocol.v1.DelegationAnswer.PicksEntry.value:type_name -> icebath.extensions.protocol.v1.DelegationPicks
+	255, // [255:255] is the sub-list for method output_type
+	255, // [255:255] is the sub-list for method input_type
+	255, // [255:255] is the sub-list for extension type_name
+	255, // [255:255] is the sub-list for extension extendee
+	0,   // [0:255] is the sub-list for field type_name
 }
 
 func init() { file_icebath_extensions_protocol_v1_kinds_proto_init() }
@@ -29501,7 +29412,7 @@ func file_icebath_extensions_protocol_v1_kinds_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_icebath_extensions_protocol_v1_kinds_proto_rawDesc), len(file_icebath_extensions_protocol_v1_kinds_proto_rawDesc)),
-			NumEnums:      8,
+			NumEnums:      7,
 			NumMessages:   400,
 			NumExtensions: 0,
 			NumServices:   0,

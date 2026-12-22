@@ -1,4 +1,5 @@
-// Package worktrees manages isolated git worktrees for sessions, including creation, locking, archiving, restoration, and cleanup.
+// Package worktrees manages isolated git worktrees for sessions: the worktree a session starts in or makes later, which the session owns
+// and the server settles when it ends and makes again when it is resumed, and creation, locking, archiving, restoration and cleanup.
 package worktrees
 
 import (
@@ -114,8 +115,12 @@ func New(cfg *config.Config, stores *sessions.Sessions, host *terminal.Terminal)
 	return w
 }
 
-// remote builds a non-interactive git environment for remote operations using the profile's child environment.
+// remote builds a non-interactive git environment for remote operations using the profile's child environment, or this process's
+// environment for a host built without a terminal.
 func (w *Worktrees) remote(ctx context.Context, cfg *config.Config) map[string]string {
+	if w.terminal == nil {
+		return git.Env(ctx, nil)
+	}
 	return git.Env(ctx, w.terminal.ChildEnv(cfg, nil))
 }
 
@@ -126,6 +131,9 @@ func (w *Worktrees) github(cfg *config.Config) map[string]string {
 		if value, ok := cfg.LookupEnv(name); ok {
 			extra["_ICEBATH_FORCE_"+name] = value
 		}
+	}
+	if w.terminal == nil {
+		return extra
 	}
 	return w.terminal.ChildEnv(cfg, extra)
 }

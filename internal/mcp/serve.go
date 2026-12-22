@@ -1,104 +1,262 @@
 package mcp
 
 import (
-	"bufio"
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
 	"slices"
 	"sync"
-
-	"github.com/rs/zerolog/log"
 )
 
-// ServerTool defines a tool exposed by the built-in MCP server.
+// ServerTool is a tool a Server offers to the MCP clients it answers.
 type ServerTool struct {
 	Name        string
 	Description string
 	InputSchema map[string]any
-	// Handler executes the tool; returned errors are sent to the client as tool errors.
+	// Handler runs the tool. An error it returns reaches the client as a tool result marked as an error.
 	Handler func(ctx context.Context, arguments map[string]any) (string, error)
 }
 
-// Server exposes MCP tools over newline-delimited JSON-RPC.
+// Server is icebath's side of one MCP session: it answers the handshake, ping, the tool list and tool calls, and says when the tool
+// list changed. It takes one message at a time (Answer), so a transport carries the session: Exchange for a stream of messages, Serving
+// for Streamable HTTP.
 type Server struct {
 	Name         string
 	Version      string
 	Instructions string
-	Tools        []ServerTool
+	// Tools returns the tools the server offers now. Every tools/list and tools/call asks for them again.
+	Tools func(ctx context.Context) ([]ServerTool, error)
+	// Follow calls changed whenever the tools Tools returns may have changed, until the returned function runs. Nil when they never
+	// change, and the server then declares no tool list notifications.
+	Follow func(changed func()) (stop func())
+	mu     sync.Mutex
+	// Protocol revision the session agreed on in initialize, empty before it.
+	agreed string
+	// Digest of the tool list tools/list last answered with, empty before the first.
+	listed string
 }
 
-// Serve processes requests from in and writes responses to out until EOF or ctx cancellation.
-func (s *Server) Serve(ctx context.Context, in io.Reader, out io.Writer) error {
+// Agreed returns the protocol revision the session agreed on in initialize, empty before it.
+func (s *Server) Agreed() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.agreed
+}
+
+// tools returns the tools the server offers now, none when it has no Tools.
+func (s *Server) tools(ctx context.Context) ([]ServerTool, error) {
+	if s.Tools == nil {
+		return nil, nil
+	}
+	return s.Tools(ctx)
+}
+
+// digest sums what a client learns of tools from tools/list, so a change of any name, description or schema changes it.
+func digest(tools []ServerTool) string {
+	listed := make([]map[string]any, len(tools))
+	for i, tool := range tools {
+		listed[i] = map[string]any{"name": tool.Name, "description": tool.Description, "inputSchema": tool.InputSchema}
+	}
+	data, _ := json.Marshal(listed)
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:])
+}
+
+// Answer answers one message of the session: the reply to a request, or nil for a notification or a response. ctx bounds the work the
+// request starts, such as a tool call.
+func (s *Server) Answer(ctx context.Context, msg *Message) *Message {
+	if !msg.IsRequest() {
+		return nil
+	}
+	switch msg.Method {
+	case MethodInitialize:
+		var params InitializeParams
+		if len(msg.Params) > 0 && json.Unmarshal(msg.Params, &params) != nil {
+			return NewErrorResponse(msg.ID, CodeInvalidParams, "The initialize parameters are not valid.")
+		}
+		version := HandshakeVersion
+		if handshakeVersion(params.ProtocolVersion) {
+			version = params.ProtocolVersion
+		}
+		s.mu.Lock()
+		s.agreed = version
+		s.mu.Unlock()
+		return reply(msg.ID, InitializeResult{ProtocolVersion: version,
+			Capabilities: &ServerCapabilities{Tools: map[string]any{"listChanged": s.Follow != nil}},
+			ServerInfo:   Implementation{Name: s.Name, Version: s.Version}, Instructions: s.Instructions}, nil)
+	case MethodPing:
+		return reply(msg.ID, map[string]any{}, nil)
+	case MethodToolsList:
+		tools, err := s.tools(ctx)
+		if err != nil {
+			return NewErrorResponse(msg.ID, CodeInternalError, err.Error())
+		}
+		listed := make([]Tool, len(tools))
+		for i, tool := range tools {
+			schema := tool.InputSchema
+			if schema == nil {
+				schema = map[string]any{"type": "object", "properties": map[string]any{}}
+			}
+			listed[i] = Tool{Name: tool.Name, Description: tool.Description, InputSchema: schema}
+		}
+		s.mu.Lock()
+		s.listed = digest(tools)
+		s.mu.Unlock()
+		return reply(msg.ID, map[string]any{"tools": listed}, nil)
+	case MethodToolsCall:
+		var params struct {
+			Name      string         `json:"name"`
+			Arguments map[string]any `json:"arguments"`
+		}
+		if json.Unmarshal(msg.Params, &params) != nil {
+			return NewErrorResponse(msg.ID, CodeInvalidParams, "The tools/call parameters are not valid.")
+		}
+		tools, err := s.tools(ctx)
+		if err != nil {
+			return NewErrorResponse(msg.ID, CodeInternalError, err.Error())
+		}
+		at := slices.IndexFunc(tools, func(tool ServerTool) bool { return tool.Name == params.Name })
+		if at < 0 || tools[at].Handler == nil {
+			return NewErrorResponse(msg.ID, CodeInvalidParams, "Unknown tool: "+params.Name+". Ask tools/list for the tools this server offers.")
+		}
+		if params.Arguments == nil {
+			params.Arguments = map[string]any{}
+		}
+		text, err := tools[at].Handler(ctx, params.Arguments)
+		result := CallToolResult{Content: []*ContentBlock{{Type: "text", Text: text}}}
+		if err != nil {
+			result = CallToolResult{Content: []*ContentBlock{{Type: "text", Text: err.Error()}}, IsError: true}
+		}
+		return reply(msg.ID, result, nil)
+	}
+	return NewErrorResponse(msg.ID, CodeMethodNotFound, "Method not found: "+msg.Method+".")
+}
+
+// Changed returns notifications/tools/list_changed when the tools Tools returns differ from the list the client was last answered with,
+// and nil when they do not or the client never listed them. It counts the change as told, so the same change is told once.
+func (s *Server) Changed(ctx context.Context) *Message {
+	tools, err := s.tools(ctx)
+	if err != nil {
+		return nil
+	}
+	now := digest(tools)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.listed == "" || s.listed == now {
+		return nil
+	}
+	s.listed = now
+	note, _ := NewNotification(MethodToolsListChanged, nil)
+	return note
+}
+
+// Cancelled returns the ID of the request a notifications/cancelled names, as IDKey gives it, and false for any other message.
+func Cancelled(msg *Message) (string, bool) {
+	if !msg.IsNotification() || msg.Method != MethodCancelled {
+		return "", false
+	}
+	var params struct {
+		ID json.RawMessage `json:"requestId"`
+	}
+	if json.Unmarshal(msg.Params, &params) != nil || len(params.ID) == 0 {
+		return "", false
+	}
+	return IDKey(params.ID), true
+}
+
+// Exchange carries the session over a stream of frames, as the stdio transport of MCP and a relay of it do. read returns the next frame
+// (one JSON-RPC message, or a batch) until it returns an error, and write sends one message. Each request runs in its own goroutine
+// under ctx, a notifications/cancelled cancels the request it names, and a change of the tool list after the client listed it is told
+// with notifications/tools/list_changed. A frame that is not JSON-RPC is answered with a parse error. Exchange returns nil when read
+// reports io.EOF, once every request it started has ended.
+func (s *Server) Exchange(ctx context.Context, read func() ([]byte, error), write func(*Message) error) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	var writeMu sync.Mutex
-	write := func(msg *Message) {
-		data, err := json.Marshal(msg)
-		if err != nil {
-			return
+	var writing sync.Mutex
+	send := func(msg *Message) {
+		writing.Lock()
+		defer writing.Unlock()
+		// A write that fails ends the session: nothing more reaches the client.
+		if err := write(msg); err != nil {
+			cancel()
 		}
-		writeMu.Lock()
-		defer writeMu.Unlock()
-		out.Write(append(data, '\n'))
 	}
 	var calls sync.WaitGroup
 	defer calls.Wait()
-	inflight := map[string]context.CancelFunc{}
+	if s.Follow != nil {
+		following, unfollow := context.WithCancel(ctx)
+		defer unfollow()
+		nudged := make(chan struct{}, 1)
+		stop := s.Follow(func() {
+			select {
+			case nudged <- struct{}{}:
+			default:
+			}
+		})
+		defer stop()
+		calls.Go(func() {
+			for {
+				select {
+				case <-following.Done():
+					return
+				case <-nudged:
+					if note := s.Changed(following); note != nil {
+						send(note)
+					}
+				}
+			}
+		})
+	}
 	var mu sync.Mutex
-	reader := bufio.NewReaderSize(in, 1<<20)
+	inflight := map[string]context.CancelFunc{}
 	for {
-		line, err := longLine(reader)
-		if len(bytes.TrimSpace(line)) > 0 {
-			msgs, derr := DecodeMessages(line)
+		frame, err := read()
+		if len(bytes.TrimSpace(frame)) > 0 {
+			msgs, derr := DecodeMessages(frame)
 			if derr != nil {
-				write(NewErrorResponse(json.RawMessage("null"), CodeParseError, "Parse error"))
+				send(NewErrorResponse(json.RawMessage("null"), CodeParseError, "The message is not valid JSON-RPC."))
 			}
 			for _, msg := range msgs {
-				switch {
-				case msg.IsNotification() && msg.Method == MethodCancelled:
-					var p struct {
-						ID json.RawMessage `json:"requestId"`
-					}
-					if json.Unmarshal(msg.Params, &p) == nil {
-						mu.Lock()
-						if cancel := inflight[IDKey(p.ID)]; cancel != nil {
-							cancel()
-						}
-						mu.Unlock()
-					}
-				case msg.IsRequest():
-					callCtx, cancelCall := context.WithCancel(ctx)
-					key := IDKey(msg.ID)
+				if id, ok := Cancelled(msg); ok {
 					mu.Lock()
-					if _, exists := inflight[key]; exists {
-						mu.Unlock()
-						cancelCall()
-						calls.Add(1)
-						go func(id json.RawMessage) {
-							defer calls.Done()
-							write(NewErrorResponse(id, CodeInvalidRequest, "duplicate in-flight request id"))
-						}(msg.ID)
-						continue
+					if stop := inflight[id]; stop != nil {
+						stop()
 					}
-					inflight[key] = cancelCall
 					mu.Unlock()
-					calls.Add(1)
-					go func(msg *Message) {
-						defer calls.Done()
-						defer func() {
-							mu.Lock()
-							delete(inflight, key)
-							mu.Unlock()
-							cancelCall()
-						}()
-						if reply := s.answer(callCtx, msg); reply != nil && callCtx.Err() == nil {
-							write(reply)
-						}
-					}(msg)
+					continue
 				}
+				if !msg.IsRequest() {
+					continue
+				}
+				key := IDKey(msg.ID)
+				call, stop := context.WithCancel(ctx)
+				mu.Lock()
+				_, taken := inflight[key]
+				if !taken {
+					inflight[key] = stop
+				}
+				mu.Unlock()
+				if taken {
+					stop()
+					send(NewErrorResponse(msg.ID, CodeInvalidRequest, "A request with this id is already under way in the session."))
+					continue
+				}
+				calls.Go(func() {
+					defer func() {
+						mu.Lock()
+						delete(inflight, key)
+						mu.Unlock()
+						stop()
+					}()
+					// A cancelled request is not answered.
+					if answer := s.Answer(call, msg); answer != nil && call.Err() == nil {
+						send(answer)
+					}
+				})
 			}
 		}
 		if err != nil {
@@ -111,57 +269,4 @@ func (s *Server) Serve(ctx context.Context, in io.Reader, out io.Writer) error {
 			return ctx.Err()
 		}
 	}
-}
-
-func (s *Server) answer(ctx context.Context, msg *Message) *Message {
-	switch msg.Method {
-	case MethodInitialize:
-		var params InitializeParams
-		json.Unmarshal(msg.Params, &params)
-		version := HandshakeVersion
-		if handshakeVersion(params.ProtocolVersion) {
-			version = params.ProtocolVersion
-		}
-		return response(msg.ID, InitializeResult{ProtocolVersion: version, Capabilities: &ServerCapabilities{Tools: map[string]any{"listChanged": false}},
-			ServerInfo: Implementation{Name: s.Name, Version: s.Version}, Instructions: s.Instructions})
-	case MethodPing:
-		return response(msg.ID, map[string]any{})
-	case MethodToolsList:
-		tools := make([]map[string]any, len(s.Tools))
-		for i, tool := range s.Tools {
-			tools[i] = map[string]any{"name": tool.Name, "description": tool.Description, "inputSchema": tool.InputSchema}
-		}
-		return response(msg.ID, map[string]any{"tools": tools})
-	case MethodToolsCall:
-		var params struct {
-			Name      string         `json:"name"`
-			Arguments map[string]any `json:"arguments"`
-		}
-		if json.Unmarshal(msg.Params, &params) != nil {
-			return NewErrorResponse(msg.ID, CodeInvalidParams, "Invalid request parameters")
-		}
-		at := slices.IndexFunc(s.Tools, func(tool ServerTool) bool { return tool.Name == params.Name })
-		if at < 0 {
-			return NewErrorResponse(msg.ID, CodeInvalidParams, "Unknown tool: "+params.Name)
-		}
-		if params.Arguments == nil {
-			params.Arguments = map[string]any{}
-		}
-		text, err := s.Tools[at].Handler(ctx, params.Arguments)
-		result := CallToolResult{Content: []*ContentBlock{{Type: "text", Text: text}}}
-		if err != nil {
-			result = CallToolResult{Content: []*ContentBlock{{Type: "text", Text: err.Error()}}, IsError: true}
-		}
-		return response(msg.ID, result)
-	}
-	return NewErrorResponse(msg.ID, CodeMethodNotFound, "Method not found")
-}
-
-func response(id json.RawMessage, result any) *Message {
-	reply, err := NewResponse(id, result)
-	if err != nil {
-		log.Error().Err(err).Msg("MCP server answer could not be encoded")
-		return NewErrorResponse(id, CodeInternalError, err.Error())
-	}
-	return reply
 }

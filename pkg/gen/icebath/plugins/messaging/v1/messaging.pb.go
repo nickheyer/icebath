@@ -7,6 +7,7 @@
 package messagingv1
 
 import (
+	_ "github.com/nickheyer/icebath/v2/pkg/gen/icebath/options/v1"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	reflect "reflect"
@@ -23,7 +24,7 @@ const (
 
 type SendRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Target profile name, whose chat apps send; defaults to the terminal's active profile if empty.
+	// Target profile name, whose chat apps send; defaults to the window's profile, else the server's active profile, if empty.
 	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	// Destination: "platform" for its home chat, "platform:#channel-name", "platform:chat_id" or "platform:chat_id:thread_id".
 	Target string `protobuf:"bytes,2,opt,name=target,proto3" json:"target,omitempty"`
@@ -32,7 +33,10 @@ type SendRequest struct {
 	// Optional first line put above the message, such as an alert title.
 	Subject string `protobuf:"bytes,4,opt,name=subject,proto3" json:"subject,omitempty"`
 	// WhatsApp participants to mention natively, as phone numbers or participant IDs. Other chat apps refuse mentions.
-	Mentions      []string `protobuf:"bytes,5,rep,name=mentions,proto3" json:"mentions,omitempty"`
+	Mentions []string `protobuf:"bytes,5,rep,name=mentions,proto3" json:"mentions,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,6,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -100,6 +104,13 @@ func (x *SendRequest) GetMentions() []string {
 		return x.Mentions
 	}
 	return nil
+}
+
+func (x *SendRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
 }
 
 type SendResponse struct {
@@ -405,7 +416,10 @@ type ReactRequest struct {
 	// Emoji, or for Slack and Mattermost the emoji name such as "thumbsup".
 	Emoji string `protobuf:"bytes,4,opt,name=emoji,proto3" json:"emoji,omitempty"`
 	// True removes the reaction instead of adding it.
-	Remove        bool `protobuf:"varint,5,opt,name=remove,proto3" json:"remove,omitempty"`
+	Remove bool `protobuf:"varint,5,opt,name=remove,proto3" json:"remove,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,6,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -475,6 +489,13 @@ func (x *ReactRequest) GetRemove() bool {
 	return false
 }
 
+func (x *ReactRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
 type ReactResponse struct {
 	state  protoimpl.MessageState `protogen:"open.v1"`
 	Target string                 `protobuf:"bytes,1,opt,name=target,proto3" json:"target,omitempty"`
@@ -532,13 +553,15 @@ var File_icebath_plugins_messaging_v1_messaging_proto protoreflect.FileDescripto
 
 const file_icebath_plugins_messaging_v1_messaging_proto_rawDesc = "" +
 	"\n" +
-	",icebath/plugins/messaging/v1/messaging.proto\x12\x1cicebath.plugins.messaging.v1\"\x8f\x01\n" +
+	",icebath/plugins/messaging/v1/messaging.proto\x12\x1cicebath.plugins.messaging.v1\x1a icebath/options/v1/options.proto\"\xae\x01\n" +
 	"\vSendRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x16\n" +
 	"\x06target\x18\x02 \x01(\tR\x06target\x12\x18\n" +
 	"\amessage\x18\x03 \x01(\tR\amessage\x12\x18\n" +
 	"\asubject\x18\x04 \x01(\tR\asubject\x12\x1a\n" +
-	"\bmentions\x18\x05 \x03(\tR\bmentions\"\xa8\x01\n" +
+	"\bmentions\x18\x05 \x03(\tR\bmentions\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x06 \x01(\tR\trequestId\"\xa8\x01\n" +
 	"\fSendResponse\x12\x16\n" +
 	"\x06target\x18\x01 \x01(\tR\x06target\x12\x1d\n" +
 	"\n" +
@@ -560,22 +583,24 @@ const file_icebath_plugins_messaging_v1_messaging_proto_rawDesc = "" +
 	"\x04home\x18\a \x01(\bR\x04home\"o\n" +
 	"\x0fTargetsResponse\x12>\n" +
 	"\atargets\x18\x01 \x03(\v2$.icebath.plugins.messaging.v1.TargetR\atargets\x12\x1c\n" +
-	"\tplatforms\x18\x02 \x03(\tR\tplatforms\"\x8d\x01\n" +
+	"\tplatforms\x18\x02 \x03(\tR\tplatforms\"\xac\x01\n" +
 	"\fReactRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x16\n" +
 	"\x06target\x18\x02 \x01(\tR\x06target\x12\x1d\n" +
 	"\n" +
 	"message_id\x18\x03 \x01(\tR\tmessageId\x12\x14\n" +
 	"\x05emoji\x18\x04 \x01(\tR\x05emoji\x12\x16\n" +
-	"\x06remove\x18\x05 \x01(\bR\x06remove\"F\n" +
+	"\x06remove\x18\x05 \x01(\bR\x06remove\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x06 \x01(\tR\trequestId\"F\n" +
 	"\rReactResponse\x12\x16\n" +
 	"\x06target\x18\x01 \x01(\tR\x06target\x12\x1d\n" +
 	"\n" +
-	"message_id\x18\x02 \x01(\tR\tmessageId2\xbb\x02\n" +
-	"\x10MessagingService\x12]\n" +
-	"\x04Send\x12).icebath.plugins.messaging.v1.SendRequest\x1a*.icebath.plugins.messaging.v1.SendResponse\x12f\n" +
-	"\aTargets\x12,.icebath.plugins.messaging.v1.TargetsRequest\x1a-.icebath.plugins.messaging.v1.TargetsResponse\x12`\n" +
-	"\x05React\x12*.icebath.plugins.messaging.v1.ReactRequest\x1a+.icebath.plugins.messaging.v1.ReactResponseB\x97\x02\n" +
+	"message_id\x18\x02 \x01(\tR\tmessageId2\xd6\x02\n" +
+	"\x10MessagingService\x12f\n" +
+	"\x04Send\x12).icebath.plugins.messaging.v1.SendRequest\x1a*.icebath.plugins.messaging.v1.SendResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12o\n" +
+	"\aTargets\x12,.icebath.plugins.messaging.v1.TargetsRequest\x1a-.icebath.plugins.messaging.v1.TargetsResponse\"\a\xa0\xbb\x18\x02\x90\x02\x01\x12i\n" +
+	"\x05React\x12*.icebath.plugins.messaging.v1.ReactRequest\x1a+.icebath.plugins.messaging.v1.ReactResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02B\x97\x02\n" +
 	" com.icebath.plugins.messaging.v1B\x0eMessagingProtoP\x01ZPgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/messaging/v1;messagingv1\xa2\x02\x03IPM\xaa\x02\x1cIcebath.Plugins.Messaging.V1\xca\x02\x1cIcebath\\Plugins\\Messaging\\V1\xe2\x02(Icebath\\Plugins\\Messaging\\V1\\GPBMetadata\xea\x02\x1fIcebath::Plugins::Messaging::V1b\x06proto3"
 
 var (

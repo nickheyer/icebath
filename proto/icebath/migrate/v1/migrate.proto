@@ -3,23 +3,111 @@ syntax = "proto3";
 package icebath.migrate.v1;
 
 import "google/protobuf/timestamp.proto";
+import "icebath/options/v1/options.proto";
 
 // Migrates configuration from external agent tools (e.g. Claude Code, Codex, OpenClaw), supporting dry-run planning, streaming import, re-sync, undo, and archiving source directories.
 service MigrateService {
   // Lists supported external tools, their discovered local config paths, and the latest import per path.
-  rpc Sources(SourcesRequest) returns (SourcesResponse);
+  rpc Sources(SourcesRequest) returns (SourcesResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
   // Computes a read-only migration plan showing source items, destinations, and conflicts.
-  rpc Plan(PlanRequest) returns (PlanResponse);
-  // Executes a migration plan, streaming log lines, per-item outcomes, and the final summary.
+  rpc Plan(PlanRequest) returns (PlanResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Applies one edit a person makes to a plan to the Ask that requests it, by the rules a plan follows, and returns the edited Ask with
+  // the plan it makes now. The Ask stays the client's: the server keeps no copy of it. A key the plan does not have, an option the
+  // source does not have, and an edit a rule refuses are refused with FailedPrecondition and a sentence that says why.
+  rpc Edit(EditRequest) returns (EditResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Executes a migration plan, streaming log lines, per-item outcomes, and the final summary. A plan with no item selected is refused
+  // with FailedPrecondition, and a source program that is running with Aborted, which a client answers by asking again with anyway set.
   rpc Apply(ApplyRequest) returns (stream ApplyResponse);
   // Re-imports source items that changed since the latest import using the previous import options.
   rpc Again(AgainRequest) returns (stream ApplyResponse);
   // Reverts an import while preserving items modified after import.
   rpc Undo(UndoRequest) returns (stream ApplyResponse);
-  // Archives an external tool's config directory, or previews the archive path and contents.
-  rpc Clean(CleanRequest) returns (CleanResponse);
+  // Archives an external tool's config directory, or previews the archive path and contents. A request sent again with the same
+  // request_id gets the first answer and does nothing twice.
+  rpc Clean(CleanRequest) returns (CleanResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
   // Lists completed imports for the profile and optionally checks them for drift against their sources.
-  rpc Imports(ImportsRequest) returns (ImportsResponse);
+  rpc Imports(ImportsRequest) returns (ImportsResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Streams the import record of a profile: every import and every renamed source folder the record holds when the stream begins,
+  // then listed, then each import that starts, makes progress, ends, is undone or leaves the record, and each folder cleanup renames,
+  // as it happens, until the client disconnects.
+  rpc Watch(WatchRequest) returns (stream WatchResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+}
+
+// Edit a person makes to the plan of an import.
+enum EditKind {
+  EDIT_KIND_UNSPECIFIED = 0;
+  // Takes the item named by key into the import, or leaves it out when it comes. An item that conflicts with the profile while it
+  // keeps the profile's value takes the first resolution it offers, or replace when it offers none. An item that holds a secret turns
+  // keys on. A refused item, and one the profile already holds as the source has it, cannot be taken.
+  EDIT_KIND_TAKE = 1;
+  // Moves the item named by key to the resolution settle names, or, when settle is empty, to the next of keep and the resolutions it
+  // offers. Keep leaves the item out and every other resolution takes it. An item with no conflict cannot be settled.
+  EDIT_KIND_SETTLE = 2;
+  // Turns the option named by option, or the option of the item named by key when option is empty, off when the import takes it and on
+  // when it does not, and drops the choices made for the items of that option.
+  EDIT_KIND_PART = 3;
+}
+
+// One edit to an import's plan, made to the Ask the client keeps.
+message EditRequest {
+  // Target profile name. Empty names the window's profile, else the server's active profile.
+  string profile = 1;
+  // The Ask to edit, as the client holds it.
+  Ask ask = 2;
+  // Key of the plan item the edit is for (Item.key).
+  string key = 3;
+  // The kind of edit.
+  EditKind kind = 4;
+  // Option the edit turns on or off (Option.id), for EDIT_KIND_PART.
+  string option = 5;
+  // Resolution to give the item with EDIT_KIND_SETTLE: "keep" or one of Item.settles. Empty moves to the next one.
+  string settle = 6;
+}
+
+// The Ask after an edit, the plan it makes, and what the edit changed.
+message EditResponse {
+  // The edited Ask, which the client keeps and sends with its next Edit, Plan or Apply.
+  Ask ask = 1;
+  // The plan the edited Ask makes.
+  PlanResponse plan = 2;
+  // What the edit changed, in a sentence or two.
+  string said = 3;
+}
+
+// Asks Watch for a profile's import record.
+message WatchRequest {
+  // Target profile name. Empty names the window's profile, else the server's active profile.
+  string profile = 1;
+}
+
+// A message a Watch stream sends.
+message WatchResponse {
+  oneof event {
+    // An import: one the record held when the stream began, or one that started or changed since.
+    Imported imported = 1;
+    // Every import and renamed folder the record held when the stream began has been sent.
+    bool listed = 2;
+    // A source folder cleanup renamed: one the record held when the stream began, or one renamed since.
+    Aside cleaned = 3;
+    // ID of an import the record no longer holds.
+    string removed = 4;
+  }
 }
 
 // Toggleable group of importable items for a source tool.
@@ -55,10 +143,10 @@ message Imported {
   // Source tool identifier and display title.
   string source = 2;
   string title = 3;
-  // Source config path; empty for pasted text imports.
+  // Source config path, empty for pasted text imports.
   string place = 4;
   google.protobuf.Timestamp at = 5;
-  // Pre-import snapshot ID; empty if no snapshot was taken.
+  // Pre-import snapshot ID, empty if no snapshot was taken.
   string snapshot = 6;
   // Import state: "running", "done", or "undone".
   string state = 7;
@@ -77,7 +165,7 @@ message Imported {
 message Place {
   string path = 1;
   string label = 2;
-  // Most recent non-reverted import from this location; unset if none.
+  // Most recent non-reverted import from this location, unset if none.
   Imported last = 3;
 }
 
@@ -91,7 +179,7 @@ message Source {
   repeated Option options = 5;
   repeated Preset presets = 6;
   repeated Field fields = 7;
-  // Prompt for the user to send to the external tool to generate an export; empty when files are read directly.
+  // Prompt for the user to send to the external tool to generate an export, empty when files are read directly.
   string prompt = 8;
   // True if the source accepts pasted export text.
   bool pasted = 9;
@@ -100,7 +188,7 @@ message Source {
 }
 
 message SourcesRequest {
-  // Target profile name; defaults to the terminal's or active profile when empty.
+  // Target profile name. Empty names the window's profile, else the server's active profile.
   string profile = 1;
 }
 
@@ -118,7 +206,7 @@ message Choice {
 // Migration parameters for planning or applying an import.
 message Ask {
   string source = 1;
-  // Source path to read; defaults to the first discovered location when empty.
+  // Source path to read. Empty reads the first discovered location.
   string place = 2;
   // Pasted export text.
   string text = 3;
@@ -127,7 +215,7 @@ message Ask {
   repeated string without = 5;
   string preset = 6;
   map<string, string> values = 7;
-  // Specific part IDs to import; imports all parts when empty.
+  // Specific part IDs to import. Empty imports all parts.
   repeated string parts = 8;
   // Include API keys, tokens, and passwords.
   bool keys = 9;
@@ -226,7 +314,7 @@ message PlanResponse {
   repeated string left = 8;
   // Running processes belonging to the source tool.
   repeated string running = 9;
-  // Preceding import ID; empty for an initial import.
+  // Preceding import ID, empty for an initial import.
   string after = 10;
   // Plan digest passed to Apply to verify the plan has not changed.
   string digest = 11;
@@ -237,7 +325,7 @@ message PlanResponse {
 message ApplyRequest {
   string profile = 1;
   Ask ask = 2;
-  // Plan digest returned by Plan; skips staleness verification when empty.
+  // Plan digest returned by Plan. Empty skips the check that the plan has not changed.
   string digest = 3;
 }
 
@@ -289,10 +377,13 @@ message CleanRequest {
   string profile = 1;
   string source = 2;
   string place = 3;
-  // Preview mode; returns the target archive path and contents without moving files.
+  // Preview mode, which returns the target archive path and contents without moving files.
   bool dry = 4;
   // Proceed even if the external tool is currently running.
   bool anyway = 5;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 6;
 }
 
 message CleanResponse {
@@ -313,7 +404,7 @@ message ImportsRequest {
 // Drift status of an imported setup compared with its source.
 message Standing {
   Imported last = 1;
-  // Reason the source is unreadable; empty when readable.
+  // Reason the source is unreadable, empty when readable.
   string gone = 2;
   // Counts of source-only changes, new source items, and conflicting local+source changes.
   int32 changed = 3;

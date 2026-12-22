@@ -12,7 +12,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/contexts"
 	"github.com/nickheyer/icebath/v2/internal/hooks"
 	agentfailure "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/failure"
-	agentlaunch "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/launch"
+	"github.com/nickheyer/icebath/v2/internal/server"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 	"github.com/nickheyer/icebath/v2/internal/terminal"
 	"github.com/nickheyer/icebath/v2/internal/tools"
@@ -38,7 +38,7 @@ const (
 )
 
 // errRedirected aborts an in-flight model call when a user correction interrupts it.
-var errRedirected = errors.New("Model request interrupted by a user correction; retrying step.")
+var errRedirected = errors.New("A user correction interrupted the model request, so the step is retried.")
 
 // Outcomes of a correction sent to a running reply, as reported by RedirectResponse.status.
 const (
@@ -72,7 +72,7 @@ func (a *Agent) corrected(ctx context.Context, r *run, text string, voice bool, 
 			return ""
 		}
 		r.mu.Lock()
-		a.notify(r, steeredNote(text))
+		a.noteTaken(r, agentv1.NoticeKind_NOTICE_KIND_STEERED, text)
 		r.mu.Unlock()
 		return correctionSteered
 	}
@@ -81,11 +81,11 @@ func (a *Agent) corrected(ctx context.Context, r *run, text string, voice bool, 
 	}
 	// Carry any speech-interruption flag onto the next user message.
 	r.redirect.parts = append(r.redirect.parts, &steer{seq: r.next(), text: text, display: by.written, from: fromPerson, voice: voice, cut: r.cut,
-		admission: a.admit(r, text, by), platform: platform, byline: by})
-	r.cut = false
+		heard: r.heard, admission: a.admit(r, text, by), platform: platform, byline: by})
+	r.cut, r.heard = false, ""
 	r.joined(sender)
 	r.request()
-	a.notify(r, agentlaunch.Redirected)
+	a.noteTaken(r, agentv1.NoticeKind_NOTICE_KIND_REDIRECTED, "")
 	count := len(r.redirect.parts)
 	r.mu.Unlock()
 	// Refresh the automatic-speed idle timer on user input.
@@ -137,39 +137,44 @@ func (a *Agent) redirectRun(ctx context.Context, r *run, text string) (string, e
 	return correctionQueued, nil
 }
 
+// Redirect hands a correction to the running reply, once per request ID.
 func (s *service) Redirect(ctx context.Context, request *agentv1.RedirectRequest) (*agentv1.RedirectResponse, error) {
 	request.Text = pasted.Sanitize(request.GetText())
 	text := strings.TrimSpace(request.GetText())
 	if text == "" {
 		return nil, connect.NewError(connect.CodeInvalidArgument, "The correction is empty. Type what the reply should do instead.")
 	}
-	session, crossed, err := s.agent.currentSession(ctx, request.GetProfile(), request.GetSessionId())
-	if err != nil {
-		return nil, err
-	}
-	if crossed {
-		return nil, continuedElsewhere()
-	}
-	id := session.GetId()
-	r := s.agent.serving(ctx, id)
-	if r == nil {
-		if err := s.agent.elsewhere(id); err != nil {
-			return nil, err
-		}
-		return &agentv1.RedirectResponse{Status: correctionRejected, Text: text}, nil
-	}
-	if r.profileName() != session.GetProfile() {
-		return nil, continuedElsewhere()
-	}
-	r, err = s.agent.gate(ctx, request.GetProfile(), r.sessionID())
-	if err != nil {
-		return nil, err
-	}
-	status, err := s.agent.redirectRun(ctx, r, text)
-	if err != nil {
-		return nil, err
-	}
-	return &agentv1.RedirectResponse{Status: status, Text: text}, nil
+	return once(ctx, s.agent, &s.keyed.redirect, request.GetProfile(), request.GetRequestId(), []string{request.GetSessionId()},
+		func(ctx context.Context) (*agentv1.RedirectResponse, error) {
+			session, crossed, err := s.agent.currentSession(ctx, request.GetProfile(), request.GetSessionId())
+			if err != nil {
+				return nil, err
+			}
+			if crossed {
+				return nil, continuedElsewhere()
+			}
+			id := session.GetId()
+			r := s.agent.serving(ctx, id)
+			if r == nil {
+				if err := s.agent.elsewhere(id); err != nil {
+					return nil, err
+				}
+				return &agentv1.RedirectResponse{Status: correctionRejected, Text: text}, nil
+			}
+			if r.profileName() != session.GetProfile() {
+				return nil, continuedElsewhere()
+			}
+			r, err = s.agent.gate(ctx, request.GetProfile(), r.sessionID())
+			if err != nil {
+				return nil, err
+			}
+			status, err := s.agent.redirectRun(ctx, r, text)
+			if err != nil {
+				return nil, err
+			}
+			s.agent.touch(server.WindowID(ctx), r.sessionID())
+			return &agentv1.RedirectResponse{Status: status, Text: text}, nil
+		})
 }
 
 // takeRedirect drains pending redirect corrections unless a stop is pending.
@@ -245,7 +250,7 @@ func (a *Agent) redirected(store sessions.Store, r *run) (bool, error) {
 		// Resolve @-references attached to the redirect corrections.
 		added, kept, err := refer(strings.Join(referable(d.parts), "\n\n"))
 		if err != nil {
-			a.tell(r, "⚠ "+err.Error())
+			a.warn(r, err.Error())
 		} else if added != "" {
 			sent += "\n\n" + added
 		}

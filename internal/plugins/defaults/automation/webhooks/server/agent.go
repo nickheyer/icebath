@@ -53,8 +53,8 @@ func agentMay(by string, old, hook *Hook, posted bool) error {
 	case strings.TrimSpace(hook.Scheme) == "" || strings.EqualFold(strings.TrimSpace(hook.Scheme), hooksig.Auto):
 		refusal = "A webhook made by the agent must pin one signature scheme, such as generic or github, rather than accept any scheme."
 	case hook.CronJob != "":
-		refusal = "A webhook made by the agent cannot fire a scheduled job, because the job delivers to destinations of its own. Set its " +
-			"job in /webhooks instead."
+		refusal = "A webhook made by the agent cannot fire a scheduled job, because the job delivers to destinations of its own. A person " +
+			"can set its job with /webhooks edit " + hook.Name + " cron_job=<job>."
 	}
 	if refusal != "" {
 		return connect.NewError(connect.CodePermissionDenied, refusal)
@@ -66,7 +66,8 @@ func agentMay(by string, old, hook *Hook, posted bool) error {
 	for _, address := range runner.Split(hook.Deliver) {
 		if address != runner.Local && address != "session:"+by && address != "session:"+made {
 			return connect.NewError(connect.CodePermissionDenied, fmt.Sprintf("A webhook made by the agent delivers only to the session that "+
-				"made it, so the destination %s was refused. Leave deliver empty to keep answers in the run history, or use origin.", address))
+				"made it, so the destination %s was refused. Use origin or leave deliver empty for that session, or use local to keep answers "+
+				"in the run history.", address))
 		}
 	}
 	hook.Agent = made

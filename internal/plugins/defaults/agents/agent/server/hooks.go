@@ -753,7 +753,8 @@ func (a *Agent) endSession(ctx context.Context, id, reason, replaced string) []s
 	return a.finalized(ctx, id, reason, replaced)
 }
 
-// finalized runs on_session_finalize hooks for an already-marked ended session.
+// finalized runs on_session_finalize hooks for an already-marked ended session, then settles the worktrees the session owns by the
+// server's rule, or hands one to the session that replaced it when that one works in it, and returns the messages of both.
 func (a *Agent) finalized(ctx context.Context, id, reason, replaced string) []string {
 	ctx = context.WithoutCancel(ctx)
 	session, settings, err := a.stored(ctx, id)
@@ -764,7 +765,11 @@ func (a *Agent) finalized(ctx context.Context, id, reason, replaced string) []st
 	if replaced != "" {
 		event.Old, event.New = hooks.Optional(id), hooks.Optional(replaced)
 	}
-	return a.hooks.Finalize(ctx, settings, event)
+	messages := a.hooks.Finalize(ctx, settings, event)
+	if a.worktrees != nil {
+		messages = append(messages, a.worktrees.Ended(ctx, settings, id, reason, replaced)...)
+	}
+	return messages
 }
 
 // Finalize runs on_session_finalize hooks for the given session IDs and returns their messages in the order of ids.
@@ -878,7 +883,7 @@ func (a *Agent) precommand(ctx context.Context, id, from, name, alias, args stri
 			<-previous
 		}
 		// Commands on chat platforms originate from the gateway surface and use the chat conversation key.
-		surface, key := hooks.SurfaceApp, id
+		surface, key := hooks.SurfaceClient, id
 		if a.chats != nil {
 			if _, chat := a.chats.Platform(settings, platform); chat {
 				surface = hooks.SurfaceChats

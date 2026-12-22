@@ -206,7 +206,7 @@ func (a *Agent) profileHelpers(ctx context.Context, settings *config.Config) *au
 		first, _, said, err := a.firstProvider(settings)
 		if err != nil {
 			log.Debug().Str("profile", settings.Profile()).Err(err).
-				Msg("Profile has no default provider; running one-shot on helper models only")
+				Msg("Profile has no default provider, so the one-shot runs on helper models only")
 			return client
 		}
 		// Record auto-adopted provider details for the next new session.
@@ -220,7 +220,7 @@ func (a *Agent) profileHelpers(ctx context.Context, settings *config.Config) *au
 	_, main, err := a.resolver().At(settings, target, a.resolver().Request(ctx))
 	if err != nil {
 		log.Debug().Str("profile", settings.Profile()).Err(err).
-			Msg("Profile default model unavailable; running one-shot on helper models only")
+			Msg("Profile default model is unavailable, so the one-shot runs on helper models only")
 		return client
 	}
 	client.Main = main

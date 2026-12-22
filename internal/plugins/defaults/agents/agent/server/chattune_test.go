@@ -31,6 +31,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/prompt"
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	providerconfig "github.com/nickheyer/icebath/v2/internal/provider/config"
+	runs "github.com/nickheyer/icebath/v2/internal/runner"
 	"github.com/nickheyer/icebath/v2/internal/running"
 	"github.com/nickheyer/icebath/v2/internal/server"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
@@ -91,6 +92,17 @@ func chatting(t *testing.T) (*agentserver.Agent, *config.Config, sessions.Store,
 	return chattingWith(t, slash.New())
 }
 
+// commandQuiet is how long the runs these tests drive follow a command that answered without starting a reply. None of their commands
+// sets a reply off a moment later, so a run ends as soon as its session is quiet.
+const commandQuiet = 20 * time.Millisecond
+
+// driving returns the Driver of agent for host, ending the run of a command that answered without a reply after commandQuiet.
+func driving(agent *agentserver.Agent, host *runs.Runner) agentserver.Driver {
+	driver := agent.Drives(host)
+	driver.Linger = commandQuiet
+	return driver
+}
+
 // chattingWith is chatting with the agent's commands looked up in commands, so a test can register the commands it runs.
 func chattingWith(t *testing.T, commands *slash.Slash) (*agentserver.Agent, *config.Config, sessions.Store, *transport.Transport, string) {
 	t.Helper()
@@ -113,7 +125,7 @@ func chattingWithApprovals(t *testing.T, commands *slash.Slash, prepare func(cfg
 	dir := t.TempDir()
 	cfg := config.New(dir)
 	host := sessions.New(cfg, nil)
-	self, err := running.Join(dir, running.Process{Purpose: running.AsCommand})
+	self, err := running.Join(dir, running.Process{Purpose: running.AsEmbedded})
 	if err != nil {
 		t.Fatal(err)
 	}

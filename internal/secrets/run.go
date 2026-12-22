@@ -18,7 +18,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/proc"
 )
 
-// probeTimeout caps quick helper CLI probes such as version checks.
+// probeTimeout caps quick probes of a helper program, such as version checks.
 const probeTimeout = 5 * time.Second
 
 // Output captures a helper command's stdout, stderr, and exit code.

@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"errors"
+	"strings"
 
 	"connectrpc.com/connect/v2"
 
@@ -14,13 +15,25 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/server"
 	roomsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/rooms/v1"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/rooms/v1/roomsv1connect"
+	"github.com/nickheyer/icebath/v2/pkg/lang"
 )
 
-// service exposes room operations over ConnectRPC to UI screens.
+// service exposes room operations over ConnectRPC to clients.
 type service struct {
 	config *config.Config
 	store  *room.Store
 	verbs  *Verbs
+	// Answers of the Continue, Retry, Discard, Approve, Promote and Command requests that carried a request ID, so a request sent again
+	// gets the first answer instead of acting twice
+	continued server.Receipts[*roomsv1.ContinueResponse]
+	retried   server.Receipts[*roomsv1.RetryResponse]
+	discarded server.Receipts[*roomsv1.DiscardResponse]
+	approved  server.Receipts[*roomsv1.ApproveResponse]
+	promoted  server.Receipts[*roomsv1.PromoteResponse]
+	commanded server.Receipts[*roomsv1.CommandResponse]
+	// Answers of the Unshare requests that carried a request ID, so a request sent again gets the first answer instead of finding the
+	// share gone once the peer synced
+	unshared server.Receipts[*roomsv1.UnshareResponse]
 }
 
 // Register mounts the ConnectRPC rooms service and returns Verbs with its peer sync pump.
@@ -127,13 +140,18 @@ func (s *service) from(ctx context.Context, profile string) (From, error) {
 	return From{Profile: cfg.Profile()}, nil
 }
 
+// whose names whose request a request ID belongs to and what it acts on: the profile the request acts for and the room it names.
+func whose(profile, room string) string {
+	return profile + "\x00" + strings.TrimSpace(room)
+}
+
 // glanced returns a room summary including disbanded rooms.
 func (s *service) glanced(ctx context.Context, from From, id string) (*roomsv1.Room, error) {
 	state, err := s.verbs.State(ctx, from, id, true)
 	if err != nil {
 		return nil, failure(err)
 	}
-	return toRoom(state, false), nil
+	return toRoom(lang.Of(ctx), state, false), nil
 }
 
 func (s *service) Capabilities(ctx context.Context, request *roomsv1.CapabilitiesRequest) (*roomsv1.CapabilitiesResponse, error) {
@@ -145,7 +163,7 @@ func (s *service) Capabilities(ctx context.Context, request *roomsv1.Capabilitie
 	if err != nil {
 		return nil, failure(err)
 	}
-	return toLimits(limits), nil
+	return toLimits(lang.Of(ctx), limits), nil
 }
 
 func (s *service) List(ctx context.Context, request *roomsv1.ListRequest) (*roomsv1.ListResponse, error) {
@@ -157,9 +175,10 @@ func (s *service) List(ctx context.Context, request *roomsv1.ListRequest) (*room
 	if err != nil {
 		return nil, failure(err)
 	}
+	said := lang.Of(ctx)
 	response := &roomsv1.ListResponse{Rooms: make([]*roomsv1.Room, len(states)), More: more}
 	for i, state := range states {
-		response.Rooms[i] = toRoom(state, false)
+		response.Rooms[i] = toRoom(said, state, false)
 	}
 	return response, nil
 }
@@ -169,14 +188,25 @@ func (s *service) State(ctx context.Context, request *roomsv1.StateRequest) (*ro
 	if err != nil {
 		return nil, err
 	}
-	state, err := s.verbs.State(ctx, from, request.GetRoom(), request.GetDisbanded())
+	id, err := s.verbs.identified(ctx, request.GetRoom())
 	if err != nil {
 		return nil, failure(err)
 	}
-	response := &roomsv1.StateResponse{Room: toRoom(state, true)}
+	state, err := s.verbs.State(ctx, from, id, request.GetDisbanded())
+	if err != nil {
+		return nil, failure(err)
+	}
+	return s.stated(ctx, from, lang.Of(ctx), state)
+}
+
+// stated converts a room's full state and the settings in force for its next message into a StateResponse, with reasons in said's
+// language. A copied room reads its settings from its log.
+func (s *service) stated(ctx context.Context, from From, said *lang.Language, state State) (*roomsv1.StateResponse, error) {
+	response := &roomsv1.StateResponse{Room: toRoom(said, state, true)}
 	if state.Room.Live() {
 		settings := state.Settings
 		if state.Replica != nil {
+			var err error
 			if settings, err = s.verbs.Settings(ctx, from, state.Room.ID); err != nil {
 				return nil, failure(err)
 			}
@@ -196,7 +226,7 @@ func (s *service) Log(ctx context.Context, request *roomsv1.LogRequest) (*roomsv
 	if err != nil {
 		return nil, failure(err)
 	}
-	return toLog(page), nil
+	return toLog(lang.Of(ctx), page), nil
 }
 
 func (s *service) Create(ctx context.Context, request *roomsv1.CreateRequest) (*roomsv1.CreateResponse, error) {
@@ -229,7 +259,7 @@ func (s *service) Rename(ctx context.Context, request *roomsv1.RenameRequest) (*
 	if err != nil {
 		return nil, err
 	}
-	return &roomsv1.RenameResponse{Room: shown, Event: toEvent(event), Existed: replayed}, nil
+	return &roomsv1.RenameResponse{Room: shown, Event: toEvent(lang.Of(ctx), event), Existed: replayed}, nil
 }
 
 func (s *service) Disband(ctx context.Context, request *roomsv1.DisbandRequest) (*roomsv1.DisbandResponse, error) {
@@ -241,7 +271,7 @@ func (s *service) Disband(ctx context.Context, request *roomsv1.DisbandRequest) 
 	if err != nil {
 		return nil, failure(err)
 	}
-	return toDisband(left, stopped), nil
+	return toDisband(lang.Of(ctx), left, stopped), nil
 }
 
 func (s *service) Send(ctx context.Context, request *roomsv1.SendRequest) (*roomsv1.SendResponse, error) {
@@ -254,7 +284,7 @@ func (s *service) Send(ctx context.Context, request *roomsv1.SendRequest) (*room
 	if err != nil {
 		return nil, failure(err)
 	}
-	return &roomsv1.SendResponse{Event: toEvent(event), Existed: replayed}, nil
+	return &roomsv1.SendResponse{Event: toEvent(lang.Of(ctx), event), Existed: replayed}, nil
 }
 
 func (s *service) Upload(ctx context.Context, request *roomsv1.UploadRequest) (*roomsv1.UploadResponse, error) {
@@ -267,7 +297,44 @@ func (s *service) Upload(ctx context.Context, request *roomsv1.UploadRequest) (*
 	if err != nil {
 		return nil, failure(err)
 	}
-	return &roomsv1.UploadResponse{File: toFile(kept)}, nil
+	staged, err := s.verbs.Uploads(ctx, from, request.GetRoom(), false)
+	if err != nil {
+		return nil, failure(err)
+	}
+	return &roomsv1.UploadResponse{File: toFile(kept), Uploads: toUploads(staged)}, nil
+}
+
+func (s *service) Withdraw(ctx context.Context, request *roomsv1.WithdrawRequest) (*roomsv1.WithdrawResponse, error) {
+	from, err := s.from(ctx, request.GetProfile())
+	if err != nil {
+		return nil, err
+	}
+	gone, existed, err := s.verbs.Withdraw(ctx, from, request.GetRoom(), request.GetUpload())
+	if err != nil {
+		return nil, failure(err)
+	}
+	staged, err := s.verbs.Uploads(ctx, from, request.GetRoom(), false)
+	if err != nil {
+		return nil, failure(err)
+	}
+	response := &roomsv1.WithdrawResponse{Existed: existed, Uploads: toUploads(staged)}
+	if existed {
+		response.File = toFile(gone)
+	}
+	return response, nil
+}
+
+func (s *service) Files(ctx context.Context, request *roomsv1.FilesRequest) (*roomsv1.FilesResponse, error) {
+	from, err := s.from(ctx, request.GetProfile())
+	if err != nil {
+		return nil, err
+	}
+	carried, cursor, more, err := s.verbs.Files(ctx, from, request.GetRoom(), request.GetBefore(), int(request.GetLimit()),
+		request.GetDisbanded())
+	if err != nil {
+		return nil, failure(err)
+	}
+	return &roomsv1.FilesResponse{Files: toAttachments(carried), Cursor: cursor, More: more}, nil
 }
 
 func (s *service) Download(ctx context.Context, request *roomsv1.DownloadRequest) (*roomsv1.DownloadResponse, error) {
@@ -291,75 +358,94 @@ func (s *service) Stop(ctx context.Context, request *roomsv1.StopRequest) (*room
 	if err != nil {
 		return nil, failure(err)
 	}
-	return &roomsv1.StopResponse{Event: toEvent(event), Stopped: int32(stopped), Existed: replayed}, nil
+	return &roomsv1.StopResponse{Event: toEvent(lang.Of(ctx), event), Stopped: int32(stopped), Existed: replayed}, nil
 }
 
+// Continue runs once per request ID, and to its end even when the caller stops waiting, so a request sent again reads its answer.
 func (s *service) Continue(ctx context.Context, request *roomsv1.ContinueRequest) (*roomsv1.ContinueResponse, error) {
 	from, err := s.from(ctx, request.GetProfile())
 	if err != nil {
 		return nil, err
 	}
-	event, err := s.verbs.Continue(ctx, from, request.GetRoom(), request.GetDiscussion())
-	if err != nil {
-		return nil, failure(err)
-	}
-	return &roomsv1.ContinueResponse{Event: toEvent(event)}, nil
+	return s.continued.Once(ctx, whose(from.Profile, request.GetRoom()), request.GetRequestId(), func() (*roomsv1.ContinueResponse, error) {
+		event, err := s.verbs.Continue(context.WithoutCancel(ctx), from, request.GetRoom(), request.GetDiscussion())
+		if err != nil {
+			return nil, failure(err)
+		}
+		return &roomsv1.ContinueResponse{Event: toEvent(lang.Of(ctx), event)}, nil
+	})
 }
 
+// Retry runs once per request ID, and to its end even when the caller stops waiting, so a request sent again reads its answer.
 func (s *service) Retry(ctx context.Context, request *roomsv1.RetryRequest) (*roomsv1.RetryResponse, error) {
 	from, err := s.from(ctx, request.GetProfile())
 	if err != nil {
 		return nil, err
 	}
-	task, err := s.verbs.Retry(ctx, from, request.GetRoom(), request.GetTask(), request.GetGeneration(), request.GetCancels())
-	if err != nil {
-		return nil, failure(err)
-	}
-	// Preparation retries do not return a task.
-	if task == nil {
-		return &roomsv1.RetryResponse{}, nil
-	}
-	return &roomsv1.RetryResponse{Task: toTask(*task)}, nil
+	return s.retried.Once(ctx, whose(from.Profile, request.GetRoom()), request.GetRequestId(), func() (*roomsv1.RetryResponse, error) {
+		task, err := s.verbs.Retry(context.WithoutCancel(ctx), from, request.GetRoom(), request.GetTask(), request.GetGeneration(),
+			request.GetCancels())
+		if err != nil {
+			return nil, failure(err)
+		}
+		// Preparation retries do not return a task.
+		if task == nil {
+			return &roomsv1.RetryResponse{}, nil
+		}
+		return &roomsv1.RetryResponse{Task: toTask(lang.Of(ctx), *task)}, nil
+	})
 }
 
+// Discard runs once per request ID, and to its end even when the caller stops waiting, so a request sent again reads its answer.
 func (s *service) Discard(ctx context.Context, request *roomsv1.DiscardRequest) (*roomsv1.DiscardResponse, error) {
 	from, err := s.from(ctx, request.GetProfile())
 	if err != nil {
 		return nil, err
 	}
-	task, err := s.verbs.Discard(ctx, from, request.GetRoom(), request.GetTask(), request.GetGeneration(), request.GetCancels())
-	if err != nil {
-		return nil, failure(err)
-	}
-	return &roomsv1.DiscardResponse{Task: toTask(task)}, nil
+	return s.discarded.Once(ctx, whose(from.Profile, request.GetRoom()), request.GetRequestId(), func() (*roomsv1.DiscardResponse, error) {
+		task, err := s.verbs.Discard(context.WithoutCancel(ctx), from, request.GetRoom(), request.GetTask(), request.GetGeneration(),
+			request.GetCancels())
+		if err != nil {
+			return nil, failure(err)
+		}
+		return &roomsv1.DiscardResponse{Task: toTask(lang.Of(ctx), task)}, nil
+	})
 }
 
+// Approve runs once per request ID, and to its end even when the caller stops waiting, so a request sent again reads its answer.
 func (s *service) Approve(ctx context.Context, request *roomsv1.ApproveRequest) (*roomsv1.ApproveResponse, error) {
 	from, err := s.from(ctx, request.GetProfile())
 	if err != nil {
 		return nil, err
 	}
-	ask, err := s.verbs.Approve(ctx, from, request.GetRoom(), request.GetMember(), request.GetTask(), request.GetGeneration(),
-		request.GetRequest(), request.GetChoice())
-	if err != nil {
-		return nil, failure(err)
-	}
-	return &roomsv1.ApproveResponse{Approval: toApproval(ask)}, nil
+	return s.approved.Once(ctx, whose(from.Profile, request.GetRoom()), request.GetRequestId(), func() (*roomsv1.ApproveResponse, error) {
+		ask, err := s.verbs.Approve(context.WithoutCancel(ctx), from, request.GetRoom(), request.GetMember(), request.GetTask(),
+			request.GetGeneration(), request.GetRequest(), request.GetChoice())
+		if err != nil {
+			return nil, failure(err)
+		}
+		return &roomsv1.ApproveResponse{Approval: toApproval(ask)}, nil
+	})
 }
 
-// Command executes /rooms slash arguments and returns formatted output, embedding refusal messages instead of failing the RPC.
+// Command executes /rooms slash arguments and returns formatted output, embedding refusal messages instead of failing the RPC. A command
+// runs once per request ID and to its end even when the caller stops waiting, so a request sent again gets the first output.
 func (s *service) Command(ctx context.Context, request *roomsv1.CommandRequest) (*roomsv1.CommandResponse, error) {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {
 		return nil, err
 	}
-	said, ok, err := s.verbs.Run(ctx, From{Profile: cfg.Profile(), Session: request.GetSession()}, request.GetWords())
-	if refusal, refused := errors.AsType[*connect.Error](err); refused {
-		// A refusal of the caller's standing (server.Demand) says its words without its code.
-		return &roomsv1.CommandResponse{Output: refusal.Message()}, nil
-	}
-	if err != nil {
-		return &roomsv1.CommandResponse{Output: worded(err)}, nil
-	}
-	return &roomsv1.CommandResponse{Ok: ok, Output: said}, nil
+	asked := whose(cfg.Profile(), request.GetSession())
+	return s.commanded.Once(ctx, asked, request.GetRequestId(), func() (*roomsv1.CommandResponse, error) {
+		said, ok, err := s.verbs.Run(context.WithoutCancel(ctx), From{Profile: cfg.Profile(), Session: request.GetSession()},
+			request.GetWords())
+		if refusal, refused := errors.AsType[*connect.Error](err); refused {
+			// A refusal of the caller's standing (server.Demand) says its words without its code.
+			return &roomsv1.CommandResponse{Output: refusal.Message()}, nil
+		}
+		if err != nil {
+			return &roomsv1.CommandResponse{Output: worded(err)}, nil
+		}
+		return &roomsv1.CommandResponse{Ok: ok, Output: said}, nil
+	})
 }

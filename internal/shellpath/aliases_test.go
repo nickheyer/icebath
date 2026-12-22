@@ -11,10 +11,16 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
+// TestReportListsAllProfileAliasesAndSetupRemovesOnlyOwnOrphans verifies that the report lists every launcher for every profile in
+// the settings folder, a deleted profile's launchers as repairable warnings, and no launcher from another settings folder, and that
+// SetUp removes the deleted profile's launchers but keeps another settings folder's launcher, even when the request lists its path.
 func TestReportListsAllProfileAliasesAndSetupRemovesOnlyOwnOrphans(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
+	t.Setenv("XDG_CACHE_HOME", filepath.Join(home, "cache"))
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, "config"))
+	t.Setenv("LOCALAPPDATA", filepath.Join(home, "local"))
 	t.Setenv(packages.RuntimeDirEnv, filepath.Join(t.TempDir(), "runtime"))
 
 	makeDataDir := func(name string, profiles ...string) (*config.Config, *packages.Packages, *profile.Profiles) {
@@ -40,21 +46,21 @@ func TestReportListsAllProfileAliasesAndSetupRemovesOnlyOwnOrphans(t *testing.T)
 	cfgA, pkA, prA := makeDataDir("data-a", "work", "gone")
 	cfgB, _, prB := makeDataDir("data-b", "gone")
 
-	// Live profile with two aliases.
+	// A live profile with two launchers.
 	if _, err := prA.SetAlias("work", "work"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := prA.SetAlias("work", "work-alt"); err != nil {
 		t.Fatal(err)
 	}
-	// Profile that will be deleted, leaving two orphaned aliases in data-a.
+	// A profile the test deletes below, which leaves two data-a launchers behind.
 	if _, err := prA.SetAlias("gone", "gone-one"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := prA.SetAlias("gone", "gone-two"); err != nil {
 		t.Fatal(err)
 	}
-	// Orphaned alias belonging to another data folder (data-b).
+	// A launcher left behind in another settings folder, data-b.
 	if _, err := prB.SetAlias("gone", "foreign-gone"); err != nil {
 		t.Fatal(err)
 	}
@@ -72,17 +78,22 @@ func TestReportListsAllProfileAliasesAndSetupRemovesOnlyOwnOrphans(t *testing.T)
 
 	byKey := map[string]Item{}
 	for _, it := range report.Items {
-		if it.Group == GroupProfiles {
+		if it.Group == GroupLaunchers {
 			byKey[it.Key] = it
 		}
 	}
 	for _, want := range []string{"alias:work", "alias:work-alt", "alias:gone-one", "alias:gone-two"} {
 		if _, ok := byKey[want]; !ok {
-			t.Fatalf("Report missing %s; got profile items %v", want, byKey)
+			t.Fatalf("the report has no item %s, only the launcher items %v", want, byKey)
 		}
 	}
 	if _, leaked := byKey["alias:foreign-gone"]; leaked {
-		t.Fatal("Report included alias belonging to another data folder")
+		t.Fatal("the report included another settings folder's launcher")
+	}
+	for key, want := range map[string]string{"alias:work": "work", "alias:work-alt": "work", "alias:gone-one": "gone"} {
+		if got := byKey[key].Profile; got != want {
+			t.Errorf("%s is about the profile %q, want %q", key, got, want)
+		}
 	}
 
 	var orphanFiles []string
@@ -94,7 +105,7 @@ func TestReportListsAllProfileAliasesAndSetupRemovesOnlyOwnOrphans(t *testing.T)
 		orphanFiles = append(orphanFiles, it.Files...)
 	}
 
-	// Pass foreign-gone's path too to verify SetUp only removes aliases belonging to cfgA's data folder.
+	// The request lists foreign-gone's path too, so the test sees that SetUp removes only the launchers in cfgA's settings folder.
 	foreignPath, err := profile.AliasPath("foreign-gone")
 	if err != nil {
 		t.Fatal(err)
@@ -110,7 +121,7 @@ func TestReportListsAllProfileAliasesAndSetupRemovesOnlyOwnOrphans(t *testing.T)
 			t.Fatal(err)
 		}
 		if fsx.Lexists(p) {
-			t.Fatalf("orphaned alias %s still exists after SetUp", p)
+			t.Fatalf("the deleted profile's launcher %s still exists after SetUp", p)
 		}
 	}
 	for _, kept := range []string{"work", "work-alt", "foreign-gone"} {
@@ -119,7 +130,7 @@ func TestReportListsAllProfileAliasesAndSetupRemovesOnlyOwnOrphans(t *testing.T)
 			t.Fatal(err)
 		}
 		if !fsx.Lexists(p) {
-			t.Fatalf("alias %s was unexpectedly removed by SetUp", p)
+			t.Fatalf("launcher %s was removed by SetUp", p)
 		}
 	}
 }

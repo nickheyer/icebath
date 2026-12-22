@@ -8,7 +8,8 @@ import (
 	"syscall"
 )
 
-// Windows registry user PATH and environment variable stubs on non-Windows platforms.
+// The user PATH and the user environment variables live in the Windows registry, which other systems do not have: they read as empty
+// and changing them changes nothing.
 func UserPath() []string { return nil }
 
 func RemoveUserPath([]string) ([]string, error) { return nil, nil }
@@ -19,7 +20,7 @@ func UserVar(string) (string, bool) { return "", false }
 
 func RemoveUserVar(string) (bool, error) { return false, nil }
 
-// Windows Apps and Features registry stubs on non-Windows platforms.
+// Apps and Features entries live in the Windows registry as well, so no such entry exists on other systems.
 func Apps(string) bool { return false }
 
 func RemoveApps(string) (bool, error) { return false, nil }

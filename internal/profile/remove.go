@@ -25,7 +25,7 @@ type Done struct {
 	Done, Failed []string
 	// Error message if deleting the profile directory itself failed.
 	Failure string
-	// Number of other open terminals using the profile when confirmation is needed.
+	// Number of other windows holding the profile when confirmation is needed.
 	Windows int
 }
 
@@ -43,7 +43,7 @@ func removeTree(dir string) error {
 }
 
 // Delete stops work on profile name across all processes, cleans up feature data, and removes the profile directory.
-// Open terminals and the startup profile fall back to default; prompts for confirmation via Windows count if Others is false.
+// Windows holding it and the start profile fall back to default, and the Windows count asks for confirmation first if Others is false.
 func (p *Profiles) Delete(name string, by Asking) (Done, error) {
 	canon, err := Normalize(name)
 	if err != nil {
@@ -62,7 +62,7 @@ func (p *Profiles) Delete(name string, by Asking) (Done, error) {
 	dir := p.Dir(canon)
 	done := Done{Path: dir, Name: canon}
 	check := func() error {
-		// Re-check existence in case another terminal deleted the profile while waiting for the lock.
+		// Re-check existence in case another icebath process deleted the profile while waiting for the lock.
 		if !p.config.Exists(canon) {
 			return unknown(canon)
 		}
@@ -76,7 +76,7 @@ func (p *Profiles) Delete(name string, by Asking) (Done, error) {
 			if err := p.config.Use(Default); err != nil {
 				return false, err
 			}
-			done.Done = append(done.Done, "Switched this terminal to the default profile.")
+			done.Done = append(done.Done, "The server moved to the default profile.")
 		}
 		// Move local windows to the default profile even if subsequent cleanup fails.
 		defer p.gone(canon)
@@ -92,7 +92,7 @@ func (p *Profiles) Delete(name string, by Asking) (Done, error) {
 			done.Failure = fmt.Sprintf("Could not remove directory %s: %s.", dir, failure(removeErr))
 		}
 		if p.Opening() == canon && p.SetOpening(Default) == nil {
-			done.Done = append(done.Done, "New terminals will now open with the default profile.")
+			done.Done = append(done.Done, "The default profile is the start profile now.")
 		}
 		return settled, nil
 	})
@@ -105,7 +105,7 @@ func (p *Profiles) Delete(name string, by Asking) (Done, error) {
 	return done, nil
 }
 
-// Rename renames a profile directory, migrates feature state, and updates active terminals, startup profile, and shell aliases.
+// Rename renames a profile directory, migrates feature state, and updates the windows holding it, the start profile and its launchers.
 // Renaming the default profile updates only its display name.
 func (p *Profiles) Rename(old, renamed string, by Asking) (Done, error) {
 	oldCanon, err := Normalize(old)
@@ -176,7 +176,7 @@ func (p *Profiles) Rename(old, renamed string, by Asking) (Done, error) {
 			}
 		}
 		if p.Opening() == oldCanon && p.SetOpening(newCanon) == nil {
-			done.Done = append(done.Done, "New terminals will now open with "+newCanon+".")
+			done.Done = append(done.Done, "Profile "+newCanon+" stays the start profile.")
 		}
 		moved, err := p.Registry.Move(oldCanon, newCanon)
 		done.Done = append(done.Done, moved...)

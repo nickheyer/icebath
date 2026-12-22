@@ -165,7 +165,7 @@ func read(path string) kept {
 	}
 	var signin Signin
 	if err := json.Unmarshal(data, &signin); err != nil {
-		return kept{err: fmt.Errorf("The Spotify sign-in in %s can't be read, so sign in to Spotify again in /spotify.", path)}
+		return kept{err: fmt.Errorf("The Spotify sign-in in %s can't be read, so sign in to Spotify again with /spotify signin.", path)}
 	}
 	return kept{signin: signin, found: signin.Access != ""}
 }
@@ -201,12 +201,12 @@ func locked(ctx context.Context, cfg *config.Config) (func(), error) {
 
 // Returns the AuthError for an unauthenticated profile
 func signedOut() error {
-	return credentials.Failed(Provider, "signed_out", "This profile is not signed in to Spotify. Sign in to Spotify in /spotify first.", true, nil)
+	return credentials.Failed(Provider, "signed_out", "This profile is not signed in to Spotify. Sign in to Spotify with /spotify signin first.", true, nil)
 }
 
 // Returns the AuthError for credentials rejected on refresh
 func refused(why string) error {
-	return credentials.Failed(Provider, "refused", strings.TrimSuffix(why, ".")+". Sign in to Spotify again in /spotify.", true, nil)
+	return credentials.Failed(Provider, "refused", strings.TrimSuffix(why, ".")+". Sign in to Spotify again with /spotify signin.", true, nil)
 }
 
 // Returns valid credentials for cfg's profile, refreshing under a lock if due or equal to stale

@@ -33,9 +33,12 @@ type Spec struct {
 	ContextFrom               *[]string
 	Repeat                    *int
 	Deliver, FailureDeliver   *string
-	Toolsets                  *[]string
-	Workdir, Timezone         *string
-	Grace, Limit              *time.Duration
+	// Toolsets restricts runs to the listed toolsets (an empty list disables all of them), and Unrestricted clears a restriction so runs
+	// use the default toolsets again. Unrestricted wins when both are set.
+	Toolsets          *[]string
+	Unrestricted      bool
+	Workdir, Timezone *string
+	Grace, Limit      *time.Duration
 	// CatchUp controls missed-run handling ("run", "skip", or empty to use the profile default).
 	CatchUp *string
 	Attach  *bool
@@ -55,10 +58,10 @@ type Spec struct {
 	Wrap *string
 	// Mirror overrides whether receiving chats also get results in their conversation: "on", "off", or "inherit" (or empty).
 	Mirror *string
-	// Triage sets the scoring stage for the script output; a Triage with empty Criteria clears it.
+	// Triage sets the scoring stage for the script output. A Triage with empty Criteria clears it.
 	Triage *Triage
 	// Author is the chat user saving the job from the chat app whose tool surface is Place, or nil for the local user or a client. A save
-	// by a chat user binds the job to that user's limits there (Job.Author); a save without one keeps the limits the job has.
+	// by a chat user binds the job to that user's limits there (Job.Author), and a save without one keeps the limits the job has.
 	Author *tools.Author
 	Place  string
 	// Asked is the session of the chat that decides whether Author may still start runs, or "" for the session in Origin.
@@ -246,7 +249,10 @@ func (s *Scheduler) apply(cfg *config.Config, job *Job, spec Spec, creating bool
 	if spec.ContextFrom != nil {
 		job.ContextFrom = strs.Unique(strs.List(*spec.ContextFrom))
 	}
-	if spec.Toolsets != nil {
+	switch {
+	case spec.Unrestricted:
+		job.EnabledToolsets = nil
+	case spec.Toolsets != nil:
 		toolsets := strs.Unique(strs.List(*spec.Toolsets))
 		job.EnabledToolsets = &toolsets
 	}
@@ -306,7 +312,7 @@ func (s *Scheduler) apply(cfg *config.Config, job *Job, spec Spec, creating bool
 				addresses := runner.Split(*field)
 				for i, address := range addresses {
 					if address == runner.FromOrigin {
-						addresses[i] = "notice"
+						addresses[i] = noticeTarget
 					}
 				}
 				*field = strings.Join(addresses, ",")
@@ -335,7 +341,7 @@ func (s *Scheduler) apply(cfg *config.Config, job *Job, spec Spec, creating bool
 		*field.into = resolved
 	}
 	if job.Deliver == runner.FromOrigin {
-		job.Deliver = "notice"
+		job.Deliver = noticeTarget
 		if resolved, err := s.host.Resolve(runner.FromOrigin, origin); err == nil && !nowhere {
 			job.Deliver = resolved
 		}
@@ -644,6 +650,23 @@ func (s *Scheduler) Note(ctx context.Context, cfg *config.Config, id, key, value
 	return storeOf(cfg).Note(ctx, job.ID, key, value)
 }
 
+// Rename moves the note from of the job's persistent notepad to key in one write, with value as its value, or the value it has when
+// value is empty. It is held to the same guard as Note.
+func (s *Scheduler) Rename(ctx context.Context, cfg *config.Config, id, from, key, value string) error {
+	jobs, err := storeOf(cfg).Load()
+	if err != nil {
+		return err
+	}
+	job, err := Find(jobs, id)
+	if err != nil {
+		return err
+	}
+	if err := steered(ctx, job, true); err != nil {
+		return err
+	}
+	return storeOf(cfg).Rename(ctx, job.ID, from, key, value)
+}
+
 // JobOf returns the ID of the job whose scheduled run session is, or "" when session is no run of a job.
 func (s *Scheduler) JobOf(ctx context.Context, cfg *config.Config, session string) string {
 	attempt, ok, err := s.host.RunOf(ctx, cfg, session)
@@ -668,7 +691,36 @@ func (s *Scheduler) History(cfg *config.Config, id string, limit int) ([]runner.
 	return s.host.Attempts(cfg, runner.Query{Source: Source, Origin: id, Limit: limit})
 }
 
+// FailedRuns counts the runs of job id that failed, as the run ledger records them, including the ones no incident still holds, and
+// returns when the newest of them was claimed, zero when there is none.
+func (s *Scheduler) FailedRuns(cfg *config.Config, id string) (int, time.Time, error) {
+	failed := runner.Query{Kind: runner.KindRun, Source: Source, Origin: id, Status: runner.AttemptFailed}
+	total, err := s.host.AttemptsTotal(cfg, failed)
+	if err != nil || total == 0 {
+		return 0, time.Time{}, err
+	}
+	failed.Limit = 1
+	latest, err := s.host.Attempts(cfg, failed)
+	if err != nil {
+		return 0, time.Time{}, err
+	}
+	if len(latest) == 0 {
+		return total, time.Time{}, nil
+	}
+	return total, latest[0].Claimed, nil
+}
+
+// Outputs lists the saved outputs of job id, newest first.
+func (s *Scheduler) Outputs(cfg *config.Config, id string) ([]Output, error) {
+	return storeOf(cfg).Runs(id)
+}
+
 // Suggest adds a pending job suggestion for the user to accept or dismiss.
 func (s *Scheduler) Suggest(ctx context.Context, cfg *config.Config, suggestion Suggestion) (*Suggestion, error) {
-	return storeOf(cfg).Suggest(ctx, suggestion)
+	made, err := storeOf(cfg).Suggest(ctx, suggestion)
+	if err != nil {
+		return nil, err
+	}
+	s.raise(cfg)
+	return made, nil
 }

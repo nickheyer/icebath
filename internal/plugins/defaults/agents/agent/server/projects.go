@@ -39,7 +39,7 @@ func (a *Agent) republish() {
 	})
 }
 
-// located returns the session's working directory and project title.
+// located returns the session's working directory and project name.
 func (a *Agent) located(r *run) (string, string) {
 	store, err := a.store()
 	if err != nil {
@@ -52,7 +52,7 @@ func (a *Agent) located(r *run) (string, string) {
 	return a.locatedIn(session)
 }
 
-// locatedIn returns session's working directory and project title.
+// locatedIn returns session's working directory and project name.
 func (a *Agent) locatedIn(session *sessionsv1.Session) (string, string) {
 	if session == nil {
 		return "", ""
@@ -65,5 +65,5 @@ func (a *Agent) locatedIn(session *sessionsv1.Session) (string, string) {
 	if !ok {
 		return folder, ""
 	}
-	return folder, project.Title()
+	return folder, project.Name
 }

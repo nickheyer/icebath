@@ -38,6 +38,7 @@ func (m measures) reports(ctx context.Context) []security.Report {
 	})
 }
 
+// Metrics returns the open findings of each profile's last audit and the time since it ran.
 func (m measures) Metrics() []monitoring.Metric {
 	profiled := monitoring.Label{Name: "profile", Opaque: true}
 	severities := security.Severities()

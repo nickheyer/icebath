@@ -7,7 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"path/filepath"
+	"io/fs"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -16,6 +17,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/auxiliary"
 	"github.com/nickheyer/icebath/v2/internal/credentials"
 	"github.com/nickheyer/icebath/v2/internal/gateway"
+	"github.com/nickheyer/icebath/v2/internal/hooks"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/kanban/board"
 	kanbanconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/kanban/config"
 	"github.com/nickheyer/icebath/v2/internal/provider"
@@ -24,8 +26,8 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Helpers holds the core services behind the board's estimate and home channel verbs. Any of them may be nil, which turns the matching
-// verb into a refusal that says what is missing.
+// Helpers holds the core services behind the board's estimate and home channel verbs, and the change signals the board list follows.
+// Each may be nil. A missing service turns its verb into a refusal that says what is missing.
 type Helpers struct {
 	Tasks       *auxiliary.Registry
 	Providers   *provider.Registry
@@ -33,6 +35,9 @@ type Helpers struct {
 	Credentials *credentials.Registry
 	// Places lists the chats a profile's chat apps can reach, including each app's home channel.
 	Places places
+	// Changes carries the project changes that rename or archive the projects boards link to. Nil leaves the board list stream
+	// to the board's own signals.
+	Changes *hooks.Changes
 }
 
 // places is the gateway directory the home channel verbs read.
@@ -62,55 +67,42 @@ func braced(text string) string {
 	return text[first : last+1]
 }
 
-// estimate asks the helper model for a rough token count and size of a task, by ID or from --title and --body before it exists. A
-// failure is reported as a result with ok false and a reason, so screens can show it inline.
-func (v *Verbs) estimate(c *call) (string, error) {
-	title, body, id := c.Value("title"), c.Value("body"), ""
-	if len(c.Words) > 0 {
-		id = c.Words[0]
-		task, err := c.store.Task(c.ctx, id)
+// estimation is a rough read of a task's size: whether the helper model gave one and why not, the task it is for, the total tokens of a
+// whole run, the size (S, M or L) and one sentence of rationale.
+type estimation struct {
+	ok                bool
+	reason, task      string
+	tokens            int
+	complexity, about string
+}
+
+// estimated asks the helper model for a rough token count and size of task id, or of title and body before the task exists. A failure
+// of the helper model is an estimation that is not ok, with the reason.
+func (v *Verbs) estimated(ctx context.Context, from From, store *board.Store, id, title, body string) (estimation, error) {
+	if id != "" {
+		task, err := store.Task(ctx, id)
 		if errors.Is(err, board.ErrNoTask) {
-			return "", errors.New(v.missing(c.ctx, c.store, "no such task: "+id, id))
+			return estimation{}, v.gone(ctx, store, "no such task: "+id, id)
 		}
 		if err != nil {
-			return "", err
+			return estimation{}, err
 		}
 		title, body = task.Title, task.Body
 	}
-	report := func(fields object) (string, error) {
-		if c.Has("json") {
-			return jsonText(fields)
-		}
-		values := map[string]any{}
-		for _, field := range fields {
-			values[field.key] = field.value
-		}
-		if ok, _ := values["ok"].(bool); !ok {
-			return "", errors.New("Estimate failed: " + fmt.Sprint(values["reason"]) + ".")
-		}
-		line := fmt.Sprintf("Estimate: about %v tokens", values["est_tokens"])
-		if size, _ := values["complexity"].(string); size != "" {
-			line += ", size " + size
-		}
-		if why, _ := values["rationale"].(string); why != "" {
-			line += ". " + why
-		}
-		return line, nil
+	switch {
+	case strings.TrimSpace(title) == "":
+		return estimation{reason: "a title is required to estimate"}, nil
+	case v.helpers.Tasks == nil:
+		return estimation{reason: "no helper models are available"}, nil
 	}
-	if strings.TrimSpace(title) == "" {
-		return report(object{{"ok", false}, {"reason", "a title is required to estimate"}})
-	}
-	if v.helpers.Tasks == nil {
-		return report(object{{"ok", false}, {"reason", "no helper models are available"}})
-	}
-	client := &auxiliary.Client{Tasks: v.helpers.Tasks, Config: v.boards.Settings(c.from.Profile), Providers: v.helpers.Providers,
+	client := &auxiliary.Client{Tasks: v.helpers.Tasks, Config: v.boards.Settings(from.Profile), Providers: v.helpers.Providers,
 		Transports: v.helpers.Transports, Credentials: v.helpers.Credentials}
 	temperature := 0.0
 	asked := "Title: " + clip(title, 400) + "\n\nDescription:\n" + cmp.Or(clip(body, 4000), "(none)")
-	reply, err := client.Complete(c.ctx, auxiliary.Request{Task: kanbanconfig.EstimateTask, Temperature: &temperature, MaxTokens: 300,
+	reply, err := client.Complete(ctx, auxiliary.Request{Task: kanbanconfig.EstimateTask, Temperature: &temperature, MaxTokens: 300,
 		Messages: []*sessionsv1.Message{{Role: sessionsv1.Role_ROLE_SYSTEM, Text: estimatePrompt}, {Role: sessionsv1.Role_ROLE_USER, Text: asked}}})
 	if err != nil {
-		return report(object{{"ok", false}, {"reason", "the helper model failed: " + strs.Line(err.Error())}})
+		return estimation{reason: "the helper model failed: " + strs.Line(err.Error())}, nil
 	}
 	text := strings.TrimSpace(reply)
 	if !strings.HasPrefix(text, "{") {
@@ -122,7 +114,7 @@ func (v *Verbs) estimate(c *call) (string, error) {
 		Rationale  string `json:"rationale"`
 	}
 	if json.Unmarshal([]byte(text), &parsed) != nil {
-		return report(object{{"ok", false}, {"reason", "could not parse an estimate from the model"}})
+		return estimation{reason: "could not parse an estimate from the model"}, nil
 	}
 	tokens := 0
 	switch held := parsed.Tokens.(type) {
@@ -135,17 +127,64 @@ func (v *Verbs) estimate(c *call) (string, error) {
 	if !slices.Contains([]string{"S", "M", "L"}, size) {
 		size = ""
 	}
-	return report(object{{"ok", true}, {"task_id", strs.Nullable(id)}, {"est_tokens", tokens}, {"complexity", strs.Nullable(size)},
-		{"rationale", strs.Nullable(strings.TrimSpace(parsed.Rationale))}})
+	return estimation{ok: true, task: id, tokens: tokens, complexity: size, about: strings.TrimSpace(parsed.Rationale)}, nil
 }
 
-// workerRow describes one busy worker: its open run and the task it works on.
-func (v *Verbs) workerRow(c *call, run board.Run) object {
-	task, _ := c.store.Task(c.ctx, run.Task)
-	return object{{"run_id", run.ID}, {"task_id", run.Task}, {"task_title", task.Title}, {"task_status", task.Status},
-		{"task_assignee", strs.Nullable(task.Assignee)}, {"profile", strs.Nullable(run.Profile)}, {"session", strs.Nullable(run.Session)},
-		{"started_at", seconds(run.Started)}, {"claim_lock", strs.Nullable(run.Claim)}, {"last_heartbeat_at", seconds(run.Heartbeat)},
-		{"max_runtime_seconds", int64(run.MaxRuntime / time.Second)}, {"live", v.dispatcher.Running(c.slug, run.Task)}}
+// estimateText describes an estimation, or refuses one the helper model did not give.
+func estimateText(read estimation) (string, error) {
+	if !read.ok {
+		return "", errors.New("Estimate failed: " + read.reason + ".")
+	}
+	line := fmt.Sprintf("Estimate: about %d tokens", read.tokens)
+	if read.complexity != "" {
+		line += ", size " + read.complexity
+	}
+	if read.about != "" {
+		line += ". " + read.about
+	}
+	return line, nil
+}
+
+// estimate asks the helper model for a rough token count and size of a task, by ID or from --title and --body before it exists. A
+// failure is reported as a result with ok false and a reason, so clients can show it inline.
+func (v *Verbs) estimate(c *call) (string, error) {
+	id := ""
+	if len(c.Words) > 0 {
+		id = c.Words[0]
+	}
+	read, err := v.estimated(c.ctx, c.from, c.store, id, c.Value("title"), c.Value("body"))
+	if err != nil {
+		return "", err
+	}
+	if !c.Has("json") {
+		return estimateText(read)
+	}
+	if !read.ok {
+		return jsonText(object{{"ok", false}, {"reason", read.reason}})
+	}
+	return jsonText(object{{"ok", true}, {"task_id", strs.Nullable(read.task)}, {"est_tokens", read.tokens},
+		{"complexity", strs.Nullable(read.complexity)}, {"rationale", strs.Nullable(read.about)}})
+}
+
+// busy is a worker busy right now: the open run of a running task, the task, and whether this server's dispatcher drives it.
+type busy struct {
+	run  board.Run
+	task board.Task
+	live bool
+}
+
+// working returns the busy workers of the board, oldest run first.
+func (v *Verbs) working(ctx context.Context, store *board.Store) ([]busy, error) {
+	runs, err := store.Working(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]busy, len(runs))
+	for i, run := range runs {
+		task, _ := store.Task(ctx, run.Task)
+		out[i] = busy{run: run, task: task, live: v.dispatcher.Running(store.Slug(), run.Task)}
+	}
+	return out, nil
 }
 
 // workers lists the workers busy right now: open runs of running tasks.
@@ -153,30 +192,35 @@ func (v *Verbs) workers(c *call) (string, error) {
 	if err := c.bare(); err != nil {
 		return "", err
 	}
-	runs, err := c.store.Working(c.ctx)
+	found, err := v.working(c.ctx, c.store)
 	if err != nil {
 		return "", err
 	}
 	if c.Has("json") {
-		rows := make([]object, len(runs))
-		for i, run := range runs {
-			rows[i] = v.workerRow(c, run)
+		rows := make([]object, len(found))
+		for i, worker := range found {
+			run, task := worker.run, worker.task
+			rows[i] = object{{"run_id", run.ID}, {"task_id", run.Task}, {"task_title", task.Title}, {"task_status", task.Status},
+				{"task_assignee", strs.Nullable(task.Assignee)}, {"profile", strs.Nullable(run.Profile)}, {"session", strs.Nullable(run.Session)},
+				{"started_at", seconds(run.Started)}, {"claim_lock", strs.Nullable(run.Claim)}, {"last_heartbeat_at", seconds(run.Heartbeat)},
+				{"max_runtime_seconds", int64(run.MaxRuntime / time.Second)}, {"live", worker.live}}
 		}
 		return jsonText(object{{"workers", rows}, {"count", len(rows)}, {"checked_at", time.Now().Unix()}})
 	}
-	if len(runs) == 0 {
+	if len(found) == 0 {
 		return "No workers are running.", nil
 	}
-	lines := []string{fmt.Sprintf("Running workers (%d):", len(runs))}
-	for _, run := range runs {
+	lines := []string{fmt.Sprintf("Running workers (%d):", len(found))}
+	for _, worker := range found {
+		run := worker.run
 		lines = append(lines, fmt.Sprintf("  run %d  %s  %s  started %s ago", run.ID, run.Task, cmp.Or(run.Profile, "-"),
 			strs.Span(time.Since(run.Started).Truncate(time.Second))))
 	}
 	return strings.Join(lines, "\n"), nil
 }
 
-// runOf reads the run named by the first word.
-func (v *Verbs) runOf(c *call) (board.Run, error) {
+// runNamed reads the run named by the first word.
+func (v *Verbs) runNamed(c *call) (board.Run, error) {
 	word, err := c.One("Specify the run ID.")
 	if err != nil {
 		return board.Run{}, err
@@ -190,7 +234,7 @@ func (v *Verbs) runOf(c *call) (board.Run, error) {
 
 // run shows one run.
 func (v *Verbs) run(c *call) (string, error) {
-	found, err := v.runOf(c)
+	found, err := v.runNamed(c)
 	if err != nil {
 		return "", err
 	}
@@ -205,162 +249,190 @@ func (v *Verbs) run(c *call) (string, error) {
 		found.Started.Format(time.RFC3339)), nil
 }
 
-// inspect reports whether a run's worker is alive and what it is doing. Workers run in this process as agent sessions, so the report
-// covers the worker session: whether the dispatcher still drives it, its heartbeat, completed turns, resumes and runtime.
+// inspection reports whether a run's worker is alive, and why not when it is not.
+type inspection struct {
+	run    board.Run
+	alive  bool
+	reason string
+}
+
+// inspected reports whether the worker of run is alive. Workers run in this process as agent sessions, so the report covers the worker
+// session: whether the dispatcher still drives it, its heartbeat, completed turns, resumes and runtime.
+func (v *Verbs) inspected(store *board.Store, run board.Run) inspection {
+	switch {
+	case !run.Ended.IsZero():
+		return inspection{run: run, reason: "run already ended"}
+	case !v.dispatcher.Running(store.Slug(), run.Task):
+		return inspection{run: run, reason: "no worker is driving this run in this icebath server"}
+	}
+	return inspection{run: run, alive: true}
+}
+
+// inspect reports whether a run's worker is alive and what it is doing.
 func (v *Verbs) inspect(c *call) (string, error) {
-	found, err := v.runOf(c)
+	found, err := v.runNamed(c)
 	if err != nil {
 		return "", err
 	}
-	fields := object{{"run_id", found.ID}, {"task_id", found.Task}}
-	alive := found.Ended.IsZero() && v.dispatcher.Running(c.slug, found.Task)
-	switch {
-	case !found.Ended.IsZero():
-		fields = append(fields, pair{"alive", false}, pair{"reason", "run already ended"})
-	case !alive:
-		fields = append(fields, pair{"alive", false}, pair{"reason", "no worker is driving this run in this icebath"})
-	default:
-		fields = append(fields, pair{"alive", true}, pair{"session", strs.Nullable(found.Session)},
-			pair{"profile", strs.Nullable(found.Profile)}, pair{"turns", found.Turns}, pair{"resumes", found.Resumes},
-			pair{"runtime_seconds", int64(time.Since(found.Started) / time.Second)},
+	read := v.inspected(c.store, found)
+	if c.Has("json") {
+		fields := object{{"run_id", found.ID}, {"task_id", found.Task}, {"alive", read.alive}}
+		if !read.alive {
+			return jsonText(append(fields, pair{"reason", read.reason}))
+		}
+		fields = append(fields, pair{"session", strs.Nullable(found.Session)}, pair{"profile", strs.Nullable(found.Profile)},
+			pair{"turns", found.Turns}, pair{"resumes", found.Resumes}, pair{"runtime_seconds", int64(time.Since(found.Started) / time.Second)},
 			pair{"max_runtime_seconds", int64(found.MaxRuntime / time.Second)}, pair{"last_heartbeat_at", seconds(found.Heartbeat)})
 		if !found.Heartbeat.IsZero() {
 			fields = append(fields, pair{"heartbeat_age_seconds", int64(time.Since(found.Heartbeat) / time.Second)})
 		}
-	}
-	if c.Has("json") {
 		return jsonText(fields)
 	}
-	if !alive {
-		reason := "run already ended"
-		if found.Ended.IsZero() {
-			reason = "no worker is driving this run in this icebath"
-		}
-		return fmt.Sprintf("Run %d is not alive: %s.", found.ID, reason), nil
+	if !read.alive {
+		return fmt.Sprintf("Run %d is not alive: %s.", found.ID, read.reason), nil
 	}
 	return fmt.Sprintf("Run %d is alive: session %s, %d turns, %d resumes, running for %s.", found.ID, cmp.Or(found.Session, "-"), found.Turns,
 		found.Resumes, strs.Span(time.Since(found.Started).Truncate(time.Second))), nil
 }
 
+// terminated stops open run by reclaiming its task with reason, with the same bookkeeping and events as reclaim.
+func (v *Verbs) terminated(ctx context.Context, store *board.Store, actor string, run board.Run, reason string) (string, error) {
+	if !run.Ended.IsZero() {
+		return "", &declined{text: fmt.Sprintf("Run %d already ended.", run.ID),
+			cause: &board.Refusal{Kind: board.RefusedState, Message: "run already ended"}}
+	}
+	if _, err := store.Reclaim(ctx, run.Task, reason, actor); err != nil {
+		return "", &declined{text: fmt.Sprintf("Run %d cannot be terminated: task %s is no longer in a state that can be reclaimed.", run.ID,
+			run.Task), cause: &board.Refusal{Kind: board.RefusedState, Message: err.Error()}}
+	}
+	return fmt.Sprintf("Terminated run %d of %s.", run.ID, run.Task), nil
+}
+
 // terminate stops an in-flight run by reclaiming its task, with the same bookkeeping and events as reclaim.
 func (v *Verbs) terminate(c *call) (string, error) {
-	found, err := v.runOf(c)
+	found, err := v.runNamed(c)
 	if err != nil {
 		return "", err
 	}
-	if !found.Ended.IsZero() {
-		return "", fmt.Errorf("Run %d already ended.", found.ID)
-	}
-	if _, err := c.store.Reclaim(c.ctx, found.Task, c.Value("reason"), c.actor()); err != nil {
-		return "", fmt.Errorf("Run %d cannot be terminated: task %s is no longer in a state that can be reclaimed.", found.ID, found.Task)
+	said, err := v.terminated(c.ctx, c.store, c.actor(), found, c.Value("reason"))
+	if err != nil {
+		return "", err
 	}
 	if c.Has("json") {
 		return jsonText(object{{"ok", true}, {"run_id", found.ID}, {"task_id", found.Task}})
 	}
-	return fmt.Sprintf("Terminated run %d of %s.", found.ID, found.Task), nil
+	return said, nil
 }
 
-// moveTo returns the board move that takes a task from its status to the target status, or false when the workflow has none.
+// moveTo returns the board move that takes a task from its status to the target status without a required reason, or false when the
+// workflow has none.
 func moveTo(from, to string) (board.Move, bool) {
 	for _, move := range board.MovesFrom(from) {
-		if move.To == to {
+		if move.To == to && !move.Needs {
 			return move, true
 		}
 	}
 	return board.Move{}, false
 }
 
-// bulk applies the same change to many tasks: a status move, archiving, an assignee, a priority, and model or effort overrides. Each
-// task is changed on its own through the matching verb, so one refusal does not stop the others, and the result lists each outcome.
-func (v *Verbs) bulk(c *call) (string, error) {
-	ids := c.targets(c.Words)
-	if len(ids) == 0 {
-		return "", c.Wrong("Specify the tasks to change.")
+// bulking is one change applied to many tasks. A nil field changes nothing.
+type bulking struct {
+	ids                               []string
+	status, assignee, result, summary *string
+	model, provider, effort           *string
+	priority                          *int
+	metadata                          map[string]any
+	archive, reclaim                  bool
+}
+
+// bulked is the outcome of a bulk change on one task: whether every change applied, and the first refusal when one did not.
+type bulked struct {
+	ID    string `json:"id"`
+	OK    bool   `json:"ok"`
+	Error string `json:"error,omitempty"`
+}
+
+// bulkedOf applies change to each task on its own, through the move that reaches the status, the assignment, the edit and the model
+// change, so one refusal does not stop the others.
+func (v *Verbs) bulkedOf(ctx context.Context, from From, store *board.Store, change bulking) ([]bulked, error) {
+	if len(change.ids) == 0 {
+		return nil, misuse("Specify the tasks to change.")
 	}
-	status := strings.ToLower(c.Value("status"))
-	if status == board.Running {
-		return "", errors.New("Tasks cannot be set to running directly. Run /kanban dispatch to start eligible tasks.")
+	status := ""
+	if change.status != nil {
+		status = strings.ToLower(strings.TrimSpace(*change.status))
 	}
-	if status != "" && !slices.ContainsFunc(board.Moves, func(move board.Move) bool { return move.To == status }) {
-		return "", c.Wrong(fmt.Sprintf("%s is not a status a bulk change can set.", strs.Typed(status)))
+	switch {
+	case status == board.Running:
+		return nil, misuse("Tasks cannot be set to running directly. Run /kanban dispatch to start eligible tasks.")
+	case status != "" && !slices.ContainsFunc(board.Moves, func(move board.Move) bool { return move.To == status }):
+		return nil, misuse("%s is not a status a bulk change can set.", strs.Typed(status))
 	}
-	type outcome struct {
-		ID    string `json:"id"`
-		OK    bool   `json:"ok"`
-		Error string `json:"error,omitempty"`
-	}
-	var results []outcome
-	for _, id := range ids {
-		entry := outcome{ID: id, OK: true}
+	actor := cmp.Or(strings.TrimSpace(from.Profile), "user")
+	var results []bulked
+	for _, id := range change.ids {
+		entry := bulked{ID: id, OK: true}
 		fail := func(err error) {
 			if err != nil && entry.OK {
 				entry.OK, entry.Error = false, strs.Line(err.Error())
 			}
 		}
-		task, err := c.store.Task(c.ctx, id)
+		task, err := store.Task(ctx, id)
 		if err != nil {
 			entry.OK, entry.Error = false, "not found"
 			results = append(results, entry)
 			continue
 		}
-		do := func(words ...string) {
-			_, err := v.answered(c.ctx, c.from, c.slug, strs.Quote(words...))
-			fail(err)
-		}
 		move, movable := moveTo(task.Status, status)
 		switch {
-		case c.Has("archive"):
-			do("archive", id)
-		case status != "" && status == task.Status:
-		case status != "" && !movable:
+		case change.archive:
+			_, err := answer(v.archived(ctx, store, actor, id))
+			fail(err)
+		case status == "" || status == task.Status:
+		case !movable:
 			fail(fmt.Errorf("A %s task cannot move to %s.", task.Status, status))
-		case status != "":
-			words := []string{move.Verb, id}
-			switch status {
-			case board.Done:
-				words = append(words, "--force")
-				for _, field := range []string{"result", "summary", "metadata"} {
-					if c.Has(field) {
-						words = append(words, "--"+field+"="+c.Value(field))
-					}
-				}
-			case board.Review:
-				words = append(words, "--force")
-				if c.Has("summary") {
-					words = append(words, "--summary="+c.Value("summary"))
-				}
+		default:
+			take := moving{}
+			if change.summary != nil {
+				take.reason = *change.summary
 			}
-			do(words...)
+			if status == board.Done {
+				if change.result != nil {
+					take.result = *change.result
+				}
+				take.metadata = change.metadata
+			}
+			_, _, err := v.move(ctx, from, store, task, move.Verb, take)
+			fail(err)
 		}
-		if c.Has("assignee") {
-			assignee := cmp.Or(c.Value("assignee"), "none")
-			if c.Has("reclaim") && assignee != "none" {
-				do("reassign", id, assignee, "--reclaim")
+		if change.assignee != nil {
+			profile := nobody(*change.assignee)
+			if change.reclaim {
+				_, err = v.reassigned(ctx, store, actor, id, profile, true, "")
 			} else {
-				do("assign", id, assignee)
+				_, err = v.assigned(ctx, store, actor, id, profile)
 			}
+			fail(err)
 		}
-		if c.Has("priority") {
-			do("edit", id, "--priority="+c.Value("priority"))
+		if change.priority != nil {
+			_, err := v.edited(ctx, store, actor, id, board.Edit{Priority: change.priority})
+			fail(err)
 		}
-		if c.Has("model") || c.Has("effort") {
-			words := []string{"set-model", id}
-			if c.Has("model") {
-				words = append(words, cmp.Or(c.Value("model"), "none"))
-				if c.Has("provider") {
-					words = append(words, "--provider="+c.Value("provider"))
-				}
+		if change.model != nil || change.effort != nil {
+			vendor := change.provider
+			if change.model == nil {
+				vendor = nil
 			}
-			if c.Has("effort") {
-				words = append(words, "--effort="+cmp.Or(c.Value("effort"), "none"))
-			}
-			do(words...)
+			_, err := v.modeled(ctx, store, actor, id, change.model, vendor, change.effort)
+			fail(err)
 		}
 		results = append(results, entry)
 	}
-	if c.Has("json") {
-		return jsonText(object{{"results", results}})
-	}
+	return results, nil
+}
+
+// bulkText describes the outcomes of a bulk change.
+func bulkText(results []bulked) string {
 	lines := []string{fmt.Sprintf("Changed %d tasks:", len(results))}
 	for _, result := range results {
 		if result.OK {
@@ -369,7 +441,33 @@ func (v *Verbs) bulk(c *call) (string, error) {
 			lines = append(lines, "  "+result.ID+": "+result.Error)
 		}
 	}
-	return strings.Join(lines, "\n"), nil
+	return strings.Join(lines, "\n")
+}
+
+// bulk applies the same change to many tasks: a status move, archiving, an assignee, a priority, and model or effort overrides. Each
+// task is changed on its own through the matching verb, so one refusal does not stop the others, and the result lists each outcome.
+func (v *Verbs) bulk(c *call) (string, error) {
+	change := bulking{ids: c.targets(c.Words), status: c.Pointer("status"), assignee: c.Pointer("assignee"), result: c.Pointer("result"),
+		summary: c.Pointer("summary"), model: c.Pointer("model"), provider: c.Pointer("provider"), effort: c.Pointer("effort"),
+		archive: c.Has("archive"), reclaim: c.Has("reclaim")}
+	priority, given, err := c.number("priority")
+	if err != nil {
+		return "", err
+	}
+	if given {
+		change.priority = &priority
+	}
+	if change.metadata, err = c.metadata(); err != nil {
+		return "", err
+	}
+	results, err := v.bulkedOf(c.ctx, c.from, c.store, change)
+	if err != nil {
+		return "", c.usage(err)
+	}
+	if c.Has("json") {
+		return jsonText(object{{"results", results}})
+	}
+	return bulkText(results), nil
 }
 
 // workflow lists the board columns in display order and the manual moves between them.
@@ -384,7 +482,13 @@ func (v *Verbs) workflow(c *call) (string, error) {
 		}
 		moves := make([]object, len(board.Moves))
 		for i, move := range board.Moves {
-			moves[i] = object{{"verb", move.Verb}, {"to", move.To}, {"from", move.From}, {"about", move.About}, {"asks", move.Asks}}
+			kinds := make([]object, len(move.Kinds))
+			for j, kind := range move.Kinds {
+				kinds[j] = object{{"value", kind.Value}, {"title", kind.Title}, {"about", kind.About}}
+			}
+			moves[i] = object{{"verb", move.Verb}, {"to", move.To}, {"from", move.From}, {"about", move.About}, {"asks", move.Asks},
+				{"reason", strs.Nullable(move.Reason)}, {"reason_required", move.Needs}, {"until", move.Until}, {"kinds", kinds},
+				{"reviewer", move.Reviewer}, {"result", move.Result}, {"metadata", move.Metadata}, {"dry_run", move.DryRun}}
 		}
 		return jsonText(object{{"columns", columns}, {"moves", moves}})
 	}
@@ -399,36 +503,47 @@ func (v *Verbs) workflow(c *call) (string, error) {
 	return strings.Join(lines, "\n"), nil
 }
 
-// orchestration shows or changes how the board plans work: the planner profile that splits tasks, the default assignee, and whether
-// rough tasks are split and finished children promoted automatically. An unset or unknown profile resolves to the active profile.
-func (v *Verbs) orchestration(c *call) (string, error) {
-	if err := c.bare(); err != nil {
-		return "", err
-	}
-	cfg := v.boards.Settings(c.from.Profile)
+// orchestrating is a change to how the board plans work. A nil field keeps the setting.
+type orchestrating struct {
+	planner, assignee  *string
+	decompose, promote *bool
+}
+
+// orchestrated is how the board plans work: the planner and default assignee as set and as resolved (an unset or unknown profile
+// resolves to the active profile), whether rough tasks are split and finished children promoted automatically, and the active profile.
+type orchestrated struct {
+	planner, assignee, resolvedPlanner, resolvedAssignee, active string
+	decompose, promote                                           bool
+}
+
+// orchestratedOf applies change to the settings of profile and returns how the board plans work.
+func (v *Verbs) orchestratedOf(profile string, change orchestrating) (orchestrated, error) {
+	cfg := v.boards.Settings(profile)
 	known := func(name string) bool { return name != "" && slices.Contains(cfg.Profiles(), name) }
-	for _, field := range []struct{ flag, key string }{{"planner", kanbanconfig.Planner}, {"default-assignee", kanbanconfig.DefaultAssignee}} {
-		if !c.Has(field.flag) {
+	for _, field := range []struct {
+		value *string
+		key   string
+	}{{change.planner, kanbanconfig.Planner}, {change.assignee, kanbanconfig.DefaultAssignee}} {
+		if field.value == nil {
 			continue
 		}
-		name := strings.TrimSpace(c.Value(field.flag))
+		name := strings.TrimSpace(*field.value)
 		if name != "" && !known(name) {
-			return "", fmt.Errorf("Profile %s does not exist.", strs.Typed(name))
+			return orchestrated{}, &lost{text: fmt.Sprintf("Profile %s does not exist.", strs.Typed(name))}
 		}
 		if err := cfg.Set(field.key, name); err != nil {
-			return "", err
+			return orchestrated{}, err
 		}
 	}
-	for _, field := range []struct{ flag, key string }{{"auto-decompose", kanbanconfig.Decompose}, {"auto-promote", kanbanconfig.Promote}} {
-		if !c.Has(field.flag) {
+	for _, field := range []struct {
+		value *bool
+		key   string
+	}{{change.decompose, kanbanconfig.Decompose}, {change.promote, kanbanconfig.Promote}} {
+		if field.value == nil {
 			continue
 		}
-		on, err := strconv.ParseBool(strings.TrimSpace(c.Value(field.flag)))
-		if err != nil {
-			return "", c.Wrong(fmt.Sprintf("--%s takes true or false.", field.flag))
-		}
-		if err := cfg.Set(field.key, on); err != nil {
-			return "", err
+		if err := cfg.Set(field.key, *field.value); err != nil {
+			return orchestrated{}, err
 		}
 	}
 	active := cfg.Profile()
@@ -439,22 +554,55 @@ func (v *Verbs) orchestration(c *call) (string, error) {
 		return active
 	}
 	planner, assignee := strings.TrimSpace(cfg.GetString(kanbanconfig.Planner)), strings.TrimSpace(cfg.GetString(kanbanconfig.DefaultAssignee))
-	if c.Has("json") {
-		return jsonText(object{{"orchestrator_profile", planner}, {"default_assignee", assignee},
-			{"auto_decompose", cfg.GetBool(kanbanconfig.Decompose)}, {"auto_promote_children", cfg.GetBool(kanbanconfig.Promote)},
-			{"resolved_orchestrator_profile", resolve(planner)}, {"resolved_default_assignee", resolve(assignee)}, {"active_profile", active}})
-	}
-	return fmt.Sprintf("Planner: %s\nDefault assignee: %s\nSplit rough tasks automatically: %t\nPromote finished children automatically: %t",
-		resolve(planner), resolve(assignee), cfg.GetBool(kanbanconfig.Decompose), cfg.GetBool(kanbanconfig.Promote)), nil
+	return orchestrated{planner: planner, assignee: assignee, resolvedPlanner: resolve(planner), resolvedAssignee: resolve(assignee),
+		active: active, decompose: cfg.GetBool(kanbanconfig.Decompose), promote: cfg.GetBool(kanbanconfig.Promote)}, nil
 }
 
-// homes returns the home channels of the profile's chat apps, sorted by app.
-func (v *Verbs) homes(c *call) []gateway.Place {
+// orchestrationText describes how the board plans work.
+func orchestrationText(read orchestrated) string {
+	return fmt.Sprintf("Planner: %s\nDefault assignee: %s\nSplit rough tasks automatically: %t\nPromote finished children automatically: %t",
+		read.resolvedPlanner, read.resolvedAssignee, read.decompose, read.promote)
+}
+
+// orchestration shows or changes how the board plans work: the planner profile that splits tasks, the default assignee, and whether
+// rough tasks are split and finished children promoted automatically. An unset or unknown profile resolves to the active profile.
+func (v *Verbs) orchestration(c *call) (string, error) {
+	if err := c.bare(); err != nil {
+		return "", err
+	}
+	change := orchestrating{planner: c.Pointer("planner"), assignee: c.Pointer("default-assignee")}
+	for _, field := range []struct {
+		option string
+		to     **bool
+	}{{"auto-decompose", &change.decompose}, {"auto-promote", &change.promote}} {
+		if !c.Has(field.option) {
+			continue
+		}
+		on, err := strconv.ParseBool(c.Value(field.option))
+		if err != nil {
+			return "", c.Wrong(fmt.Sprintf("--%s takes true or false.", field.option))
+		}
+		*field.to = &on
+	}
+	read, err := v.orchestratedOf(c.from.Profile, change)
+	if err != nil {
+		return "", err
+	}
+	if c.Has("json") {
+		return jsonText(object{{"orchestrator_profile", read.planner}, {"default_assignee", read.assignee},
+			{"auto_decompose", read.decompose}, {"auto_promote_children", read.promote}, {"resolved_orchestrator_profile", read.resolvedPlanner},
+			{"resolved_default_assignee", read.resolvedAssignee}, {"active_profile", read.active}})
+	}
+	return orchestrationText(read), nil
+}
+
+// homes returns the home channels of the chat apps of profile, sorted by app.
+func (v *Verbs) homes(ctx context.Context, profile string) []gateway.Place {
 	if v.helpers.Places == nil {
 		return nil
 	}
 	var out []gateway.Place
-	for _, place := range v.helpers.Places.Places(c.ctx, c.from.Profile) {
+	for _, place := range v.helpers.Places.Places(ctx, profile) {
 		if place.Home {
 			out = append(out, place)
 		}
@@ -463,26 +611,40 @@ func (v *Verbs) homes(c *call) []gateway.Place {
 	return out
 }
 
-// homeChannels lists every chat app home channel and, for a task, whether the task notifies it.
-func (v *Verbs) homeChannels(c *call) (string, error) {
+// homesOf returns the home channels of the caller's chat apps and the subscriptions of task id, which mark the channels it notifies.
+func (v *Verbs) homesOf(ctx context.Context, from From, store *board.Store, id string) ([]gateway.Place, []board.Subscription, error) {
 	var subs []board.Subscription
-	if len(c.Words) > 0 {
+	if id != "" {
 		var err error
-		if subs, err = c.store.Subscriptions(c.ctx, c.Words[0], nil); err != nil {
-			return "", err
+		if subs, err = store.Subscriptions(ctx, id, nil); err != nil {
+			return nil, nil, err
 		}
 	}
-	subscribed := func(place gateway.Place) bool {
-		return slices.ContainsFunc(subs, func(sub board.Subscription) bool {
-			return sub.Place == place.App && sub.Chat == place.Chat.ID && sub.Thread == place.Chat.Thread
-		})
+	return v.homes(ctx, from.Profile), subs, nil
+}
+
+// notifies reports whether subs deliver to the home channel place.
+func notifies(subs []board.Subscription, place gateway.Place) bool {
+	return slices.ContainsFunc(subs, func(sub board.Subscription) bool {
+		return sub.Place == place.App && sub.Chat == place.Chat.ID && sub.Thread == place.Chat.Thread
+	})
+}
+
+// homeChannels lists every chat app home channel and, for a task, whether the task notifies it.
+func (v *Verbs) homeChannels(c *call) (string, error) {
+	id := ""
+	if len(c.Words) > 0 {
+		id = c.Words[0]
 	}
-	homes := v.homes(c)
+	homes, subs, err := v.homesOf(c.ctx, c.from, c.store, id)
+	if err != nil {
+		return "", err
+	}
 	if c.Has("json") {
 		rows := make([]object, len(homes))
 		for i, home := range homes {
 			rows[i] = object{{"platform", home.App}, {"chat_id", home.Chat.ID}, {"thread_id", home.Chat.Thread},
-				{"name", cmp.Or(home.Chat.Title, "Home")}, {"subscribed", subscribed(home)}}
+				{"name", cmp.Or(home.Chat.Title, "Home")}, {"subscribed", notifies(subs, home)}}
 		}
 		return jsonText(object{{"home_channels", rows}})
 	}
@@ -492,7 +654,7 @@ func (v *Verbs) homeChannels(c *call) (string, error) {
 	lines := []string{"Home channels:"}
 	for _, home := range homes {
 		mark := ""
-		if subscribed(home) {
+		if notifies(subs, home) {
 			mark = "  (subscribed)"
 		}
 		lines = append(lines, fmt.Sprintf("  %s: %s%s", home.AppTitle, cmp.Or(home.Chat.Title, home.Target), mark))
@@ -500,27 +662,36 @@ func (v *Verbs) homeChannels(c *call) (string, error) {
 	return strings.Join(lines, "\n"), nil
 }
 
+// homeSubscribed subscribes task id to the home channel of chat app app when on is set, and removes that subscription otherwise.
+func (v *Verbs) homeSubscribed(ctx context.Context, from From, store *board.Store, id, app string, on bool) (gateway.Place, string, error) {
+	app = strings.ToLower(strings.TrimSpace(app))
+	homes := v.homes(ctx, from.Profile)
+	at := slices.IndexFunc(homes, func(place gateway.Place) bool { return place.App == app })
+	if at < 0 {
+		return gateway.Place{}, "", &lost{text: fmt.Sprintf("No home channel is set for %s. Send /sethome in the chat that should receive "+
+			"notifications.", app)}
+	}
+	home := homes[at]
+	target := aim{app: home.App, chat: home.Chat.ID, thread: home.Chat.Thread}
+	var said string
+	var err error
+	if on {
+		said, err = v.subscribed(ctx, from, store, id, target, "")
+	} else {
+		said, err = v.unsubscribed(ctx, from, store, id, target)
+	}
+	return home, said, err
+}
+
 // homeSubscribe subscribes or unsubscribes a task to a chat app's home channel.
 func (v *Verbs) homeSubscribe(c *call) (string, error) {
 	if len(c.Words) != 2 {
 		return "", c.Wrong("Specify the task, then the chat app.")
 	}
-	id, app := c.Words[0], strings.ToLower(c.Words[1])
-	at := slices.IndexFunc(v.homes(c), func(place gateway.Place) bool { return place.App == app })
-	if at < 0 {
-		return "", fmt.Errorf("No home channel is set for %s. Send /sethome in the chat that should receive notifications.", app)
-	}
-	home := v.homes(c)[at]
-	words := []string{"subscribe", id, "--app=" + home.App, "--chat=" + home.Chat.ID}
-	if c.verb.name == "home-unsubscribe" {
-		words[0] = "unsubscribe"
-	}
-	if home.Chat.Thread != "" {
-		words = append(words, "--thread="+home.Chat.Thread)
-	}
-	said, err := v.answered(c.ctx, c.from, c.slug, strs.Quote(words...))
+	id := c.Words[0]
+	home, said, err := v.homeSubscribed(c.ctx, c.from, c.store, id, c.Words[1], c.verb.name == "home-subscribe")
 	if err != nil {
-		return "", err
+		return "", c.usage(err)
 	}
 	if c.Has("json") {
 		return jsonText(object{{"ok", true}, {"task_id", id}, {"home_channel", object{{"platform", home.App}, {"chat_id", home.Chat.ID},
@@ -538,15 +709,10 @@ func (v *Verbs) Upload(ctx context.Context, from From, slug, task, name, kind st
 	if err != nil {
 		return board.Attachment{}, err
 	}
-	name = strings.TrimSpace(filepath.Base(strings.ReplaceAll(name, "\\", "/")))
-	if name == "" || name == "." || name == "/" {
-		return board.Attachment{}, errors.New("The upload needs a file name.")
+	if name, err = fileName(name); err != nil {
+		return board.Attachment{}, err
 	}
-	kept, err := store.Attach(ctx, task, name, kind, data, cmp.Or(strings.TrimSpace(from.Profile), "user"))
-	if errors.Is(err, board.ErrNoTask) {
-		return board.Attachment{}, errors.New(v.missing(ctx, store, "no such task: "+task, task))
-	}
-	return kept, err
+	return v.attached(ctx, store, task, name, kind, data, cmp.Or(strings.TrimSpace(from.Profile), "user"))
 }
 
 // Download returns an attachment on the board slug (the current board when blank) for reading, its Path set to the resolved stored file,
@@ -561,9 +727,25 @@ func (v *Verbs) Download(ctx context.Context, slug string, id int64) (board.Atta
 		return board.Attachment{}, err
 	}
 	if kept.Path, err = store.Stored(kept); err != nil {
-		return board.Attachment{}, err
+		return board.Attachment{}, &lost{text: err.Error()}
 	}
 	return kept, nil
+}
+
+// downloaded returns attachment id on the board slug (the current board when blank) with the bytes of its stored file.
+func (v *Verbs) downloaded(ctx context.Context, slug string, id int64) (board.Attachment, []byte, error) {
+	kept, err := v.Download(ctx, slug, id)
+	if err != nil {
+		return board.Attachment{}, nil, err
+	}
+	content, err := os.ReadFile(kept.Path)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return board.Attachment{}, nil, &lost{text: fmt.Sprintf("Attachment %d has no stored file in the board folder.", id)}
+	case err != nil:
+		return board.Attachment{}, nil, err
+	}
+	return kept, content, nil
 }
 
 // storeFor opens the board slug, or the current board when slug is blank.

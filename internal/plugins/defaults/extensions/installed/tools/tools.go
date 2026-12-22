@@ -4,6 +4,7 @@ package tools
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"fmt"
 	"maps"
 	"slices"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/extensions"
+	"github.com/nickheyer/icebath/v2/internal/mcp"
 	"github.com/nickheyer/icebath/v2/internal/tools"
 	protocolv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/extensions/protocol/v1"
 )
@@ -26,7 +28,7 @@ var kind = sync.OnceValue(func() string { return extensions.KindOf(&protocolv1.T
 // checkLimit is the timeout for extension tool availability checks.
 const checkLimit = 5 * time.Second
 
-// View is the UI view name for extension tool calls.
+// View is the finer kind of result every extension tool returns (tools.Def.View): content blocks of an MCP CallToolResult.
 const View = "extension"
 
 type toolset struct {
@@ -265,13 +267,46 @@ func toolDef(guest *extensions.Guest, item extensions.Item[*protocolv1.Tool]) to
 			cwd = call.Env.Cwd
 		}
 		var answer protocolv1.ToolResult
-		err := guest.Call(extensions.ForSession(ctx, call.SessionID), kind(), item.Key, &protocolv1.ToolRun{Args: args, Call: call.ToolCallID, Session: call.SessionID, Cwd: cwd}, &answer,
-			timeout)
+		err := guest.Call(extensions.ForSession(ctx, call.SessionID), kind(), item.Key, &protocolv1.ToolRun{Args: args, Call: call.ToolCallID,
+			Session: call.SessionID, Cwd: cwd}, &answer, timeout)
 		if err != nil {
-			return tools.ErrorResult(err)
+			said := tools.ErrorResult(err)
+			call.Display = tools.JSON(&mcp.CallToolResult{IsError: true, Content: []*mcp.ContentBlock{{Type: "text", Text: said}}})
+			return said
 		}
 		call.Uses(answer.GetDataUse()...)
+		shown := Content(answer.GetText()).Shown()
+		if shown.Content == nil {
+			shown.Content = []*mcp.ContentBlock{}
+		}
+		call.Display = tools.JSON(shown)
 		return answer.GetText()
 	}
 	return def
+}
+
+// Content returns the result text of an extension tool as an MCP CallToolResult, the way clients receive it: the text itself when it is
+// a CallToolResult JSON object whose content blocks each name a type, any other JSON value as its structuredContent, and else one
+// text block.
+func Content(text string) *mcp.CallToolResult {
+	var result mcp.CallToolResult
+	if json.Unmarshal([]byte(text), &result) == nil && len(result.Content) > 0 && typed(result.Content) {
+		return &result
+	}
+	if trimmed := strings.TrimSpace(text); trimmed != "" && json.Valid([]byte(trimmed)) {
+		if value, err := mcp.DecodeExact([]byte(trimmed)); err == nil {
+			return &mcp.CallToolResult{Content: []*mcp.ContentBlock{}, StructuredContent: value}
+		}
+	}
+	return &mcp.CallToolResult{Content: []*mcp.ContentBlock{{Type: "text", Text: strings.TrimSpace(text)}}}
+}
+
+// typed reports whether every block names its type.
+func typed(blocks []*mcp.ContentBlock) bool {
+	for _, block := range blocks {
+		if block == nil || block.Type == "" {
+			return false
+		}
+	}
+	return true
 }

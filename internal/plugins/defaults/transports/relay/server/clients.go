@@ -174,6 +174,46 @@ func (r *Relay) RenewClient(cfg *config.Config, name string) (string, error) {
 	return key, nil
 }
 
+// UpdateClient changes the named client's requests-per-minute limit when limit is not nil (0 removes the limit), and its allowed providers
+// when replace is true (an empty list allows every relay provider), then starts its rate window over. Its key stays. It returns the
+// client as saved.
+func (r *Relay) UpdateClient(cfg *config.Config, name string, providers []string, replace bool, limit *int) (Client, error) {
+	name = strings.TrimSpace(name)
+	switch {
+	case limit == nil && !replace:
+		return Client{}, errors.New("Give a new rate limit or new providers for the relay client.")
+	case limit != nil && *limit < 0:
+		return Client{}, errors.New("Rate limit must be 0 (unlimited) or positive.")
+	}
+	if replace {
+		for _, named := range providers {
+			if _, ok := r.providers.Instance(cfg, named); !ok {
+				return Client{}, fmt.Errorf("Unknown provider %q in this profile. Check configured providers in /providers.", named)
+			}
+		}
+	}
+	var updated Client
+	err := r.change(cfg, func(clients []Client) ([]Client, error) {
+		i := slices.IndexFunc(clients, func(c Client) bool { return strings.EqualFold(c.Name, name) })
+		if i < 0 {
+			return nil, fmt.Errorf("Unknown relay client %q.", name)
+		}
+		if limit != nil {
+			clients[i].Limit = *limit
+		}
+		if replace {
+			clients[i].Providers = slices.Clone(providers)
+		}
+		r.windows.Delete(cfg.Profile() + "\x00" + clients[i].Name)
+		updated = clients[i]
+		return clients, nil
+	})
+	if err != nil {
+		return Client{}, err
+	}
+	return updated, nil
+}
+
 // RemoveClient deletes a client and clears its rate-limit state.
 func (r *Relay) RemoveClient(cfg *config.Config, name string) error {
 	return r.change(cfg, func(clients []Client) ([]Client, error) {

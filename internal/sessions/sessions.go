@@ -27,6 +27,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/sessions/fault"
 	"github.com/nickheyer/icebath/v2/internal/sessions/workers"
 	"github.com/nickheyer/icebath/v2/internal/tools"
+	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1/sessionsv1connect"
 )
 
 // ErrNotFound is returned when an operation targets a session absent from the store.
@@ -119,7 +120,7 @@ type Registrant interface {
 	Stores() map[string]Store
 }
 
-// Described provides a display title and summary for the storage picker UI.
+// Described provides a display title and summary for the storage choice.
 type Described interface {
 	Title() string
 	About() string
@@ -159,6 +160,33 @@ type Registry struct {
 	profiled func(profile string) bool
 	// filed reports whether a project ID refers to an active, unarchived local project.
 	filed func(project string) bool
+	// service holds the session service, through which features create, branch and delete sessions as a client's request would.
+	service atomic.Pointer[served]
+}
+
+// served holds a session service handler for Registry.service.
+type served struct {
+	handler sessionsv1connect.SessionServiceHandler
+}
+
+// Serving records the session service, through which features create, branch and delete sessions as a client's request would.
+func (r *Registry) Serving(handler sessionsv1connect.SessionServiceHandler) {
+	if r.host != nil && &r.host.Registry != r {
+		r.host.Registry.Serving(handler)
+		return
+	}
+	r.service.Store(&served{handler: handler})
+}
+
+// Service returns the session service Serving recorded, or nil before one was.
+func (r *Registry) Service() sessionsv1connect.SessionServiceHandler {
+	if r.host != nil && &r.host.Registry != r {
+		return r.host.Registry.Service()
+	}
+	if held := r.service.Load(); held != nil {
+		return held.handler
+	}
+	return nil
 }
 
 // freezing identifies a single Freeze hold token.
@@ -501,6 +529,13 @@ type Sessions struct {
 	insight insighting
 	// base is the process context for out-of-request store work, nil until Within is called.
 	base context.Context
+	// uploading serializes the parts of the session exports clients upload in unary calls
+	uploading sync.Mutex
+	// sweeping guards sweep, the timer that removes the next upload nothing used when its life is over, nil when none waits or after Close
+	sweeping sync.Mutex
+	sweep    *time.Timer
+	// closed is set by Close, after which no sweep waits
+	closed bool
 }
 
 func New(cfg *config.Config, points *hooks.Hooks) *Sessions {
@@ -570,6 +605,8 @@ func (s *Sessions) Start(ctx context.Context) {
 	s.once.Do(func() {
 		// Write transcript rows an earlier process spooled during an outage before any turn resumes, so no newer row lands ahead of them.
 		s.recoverBacklog(ctx)
+		// Uploads a process that ended left behind go once their life is over.
+		s.sweepUploads()
 		// Detach startup watchdog leases so background server work does not mask stalled startup steps.
 		s.Registry.Start(launch.WithStartup(ctx, nil))
 	})
@@ -586,6 +623,13 @@ func (r *Registry) Backlog() *Backlog {
 
 // Close spools transcript rows still held in memory, so the next start writes them, then closes the registrants.
 func (s *Sessions) Close() error {
+	s.sweeping.Lock()
+	s.closed = true
+	if s.sweep != nil {
+		s.sweep.Stop()
+		s.sweep = nil
+	}
+	s.sweeping.Unlock()
 	s.backlog.Spill()
 	return s.Registry.Close()
 }
@@ -669,9 +713,7 @@ func (s *Sessions) Freeze(profiles []string) (release func()) {
 }
 
 type (
-	resumeKey   struct{}
 	endGuardKey struct{}
-	keepCwdKey  struct{}
 )
 
 // WithEnd returns ctx marked as ending or deleting a session, so write guards can refuse shared beside windows.
@@ -683,26 +725,4 @@ func WithEnd(ctx context.Context) context.Context {
 func Ending(ctx context.Context) bool {
 	ending, _ := ctx.Value(endGuardKey{}).(bool)
 	return ending
-}
-
-// WithResume returns a context specifying a session ID to open on app launch.
-func WithResume(ctx context.Context, id string) context.Context {
-	return context.WithValue(ctx, resumeKey{}, id)
-}
-
-// Resumed returns the session ID to open from ctx (or empty when starting a new session).
-func Resumed(ctx context.Context) string {
-	id, _ := ctx.Value(resumeKey{}).(string)
-	return id
-}
-
-// WithKeepCwd marks ctx so resuming a session keeps the caller's launch working folder instead of restoring the session's saved folder.
-func WithKeepCwd(ctx context.Context) context.Context {
-	return context.WithValue(ctx, keepCwdKey{}, true)
-}
-
-// KeepCwd reports whether ctx requests keeping the caller's launch working folder on session resume.
-func KeepCwd(ctx context.Context) bool {
-	keep, _ := ctx.Value(keepCwdKey{}).(bool)
-	return keep
 }

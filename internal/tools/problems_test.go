@@ -30,7 +30,7 @@ func (placesShelf) Toolsets() []Toolset {
 }
 
 func (placesShelf) Bundles() []Bundle {
-	return []Bundle{{Title: "Every other place", Toolset: "icebath-cli"}, {Surface: "cli", Title: "Command line", Toolset: "icebath-cli"},
+	return []Bundle{{Title: "Every other place", Toolset: "icebath-cli"}, {Surface: "cli", Title: "Shell sessions", Toolset: "icebath-cli"},
 		{Surface: "telegram", Title: "Telegram", Toolset: "icebath-cli"}, {Surface: "webhook", Title: "Webhooks", Toolset: "web"}}
 }
 
@@ -111,13 +111,14 @@ func TestPlaceNamesThatAreNotAToolsetOrTool(t *testing.T) {
 	cases := []struct {
 		key, said, fix string
 	}{
-		{"unknown:cli:toolset:icebath", "Command line uses base toolset icebath, which is not a known toolset or tool.",
-			"Did you mean icebath-cli? Choose a valid base toolset for Command line on the Tools screen under Places, or reset it to defaults."},
-		{"empty:cli", "No tools are available in Command line.",
-			"Enable toolsets for Command line on the Tools screen under Places, or reset it to defaults."},
+		{"unknown:cli:toolset:icebath", "Shell sessions uses base toolset icebath, which is not a known toolset or tool.",
+			"Did you mean icebath-cli? Choose a valid base toolset for Shell sessions with /tools place cli base <toolset>, or reset it to " +
+				"defaults."},
+		{"empty:cli", "No tools are available in Shell sessions.",
+			"Enable toolsets for Shell sessions with /tools place cli enable <toolset>, or reset it to defaults."},
 		{"unknown:telegram:on:webb", "webb is enabled for Telegram, but it is not a known toolset or tool.",
-			"Did you mean web? Remove webb from Turned on for Telegram, in Places under Tools in /settings, or reset the place to defaults on the " +
-				"Tools screen."},
+			"Did you mean web? Remove webb from Turned on for Telegram, in Places under Tools in /settings, or reset the place to defaults " +
+				"with /tools place telegram reset."},
 	}
 	for _, c := range cases {
 		problem := placesFound(t, problems, c.key)
@@ -128,7 +129,7 @@ func TestPlaceNamesThatAreNotAToolsetOrTool(t *testing.T) {
 	ghost := placesFound(t, problems, "unknown:telegram:off:ghost")
 	if ghost.Said != "ghost is disabled for Telegram, but it is not a known toolset or tool." || ghost.Name != "ghost" ||
 		!strings.HasSuffix(ghost.Fix, "Remove ghost from Turned off for Telegram, in Places under Tools in /settings, or reset the place to "+
-			"defaults on the Tools screen.") {
+			"defaults with /tools place telegram reset.") {
 		t.Errorf("unknown disabled entry: got (%q, %q)", ghost.Said, ghost.Fix)
 	}
 	said := host.Problems(cfg)
@@ -154,7 +155,7 @@ func TestPlaceToolsNeverOfferedThere(t *testing.T) {
 	}
 	base := problems[0]
 	if base.Said != "Telegram uses base toolset chats, but none of its tools are available there." || base.Fix != "Choose another base toolset for "+
-		"Telegram on the Tools screen under Places, or reset it to defaults." {
+		"Telegram with /tools place telegram base <toolset>, or reset it to defaults." {
 		t.Errorf("unoffered base: got (%q, %q)", base.Said, base.Fix)
 	}
 	placesSaved(t, cfg, map[string]map[string]any{"telegram": {toolsconfig.PlaceOn: []any{"dm_send"}}})
@@ -163,7 +164,7 @@ func TestPlaceToolsNeverOfferedThere(t *testing.T) {
 		t.Fatalf("keys = %v, want %v", got, want)
 	}
 	if tool := problems[0]; tool.Said != "dm_send is enabled for Telegram, but that tool is never available there." ||
-		tool.Fix != "Disable dm_send for Telegram on the Tools screen under Places." {
+		tool.Fix != "Disable dm_send for Telegram with /tools place telegram disable dm_send." {
 		t.Errorf("unoffered tool: got (%q, %q)", tool.Said, tool.Fix)
 	}
 }
@@ -314,7 +315,7 @@ func (chatShelf) Asleep(*config.Config) ([]string, bool) { return nil, false }
 
 func (chatShelf) PlaceAbsent(_ *config.Config, name string) bool { return name == "chatapp" }
 
-// openShelf adds a place that takes in every loose toolset, as the shipped command line and scheduled jobs places do.
+// openShelf adds a place that takes in every loose toolset, as the shipped shell sessions and scheduled jobs places do.
 type openShelf struct{}
 
 func (openShelf) Tools() []Def { return nil }
@@ -557,7 +558,7 @@ func TestPlaceProblemsRepaired(t *testing.T) {
 		}
 		said = append(said, done)
 	}
-	want := []string{"Command line now uses its default toolset, icebath-cli.", "Removed webb from Turned on for Telegram.",
+	want := []string{"Shell sessions now uses its default toolset, icebath-cli.", "Removed webb from Turned on for Telegram.",
 		"Removed dm_send from Turned on for Telegram.", "Removed ghost from Turned off for Telegram.",
 		"Removed web from Turned on for Webhooks, leaving it disabled.", "Reset Webhooks to its default toolsets."}
 	if !slices.Equal(said, want) {

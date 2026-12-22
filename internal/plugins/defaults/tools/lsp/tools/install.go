@@ -618,7 +618,7 @@ func (m *Manager) installNode(ctx context.Context, cfg *config.Config, pkg, name
 	}
 	if pm == "npm" {
 		if err := m.packages.RecordTree(cfg, dir); err != nil {
-			m.installf(ctx, zerolog.DebugLevel, "%s could not be recorded for Update in /programs: %s", dir, err)
+			m.installf(ctx, zerolog.DebugLevel, "%s could not be recorded for /programs update: %s", dir, err)
 		}
 	}
 	for _, found := range candidates(filepath.Join(dir, "node_modules", ".bin", name)) {

@@ -26,7 +26,7 @@ func TestReadUnderAMemoryLockIsCaught(t *testing.T) {
 	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	storeExec(t, st)(`INSERT INTO state_meta (key, value) VALUES ('k13-read', '1')`)
-	stream := memlock.Reentrant("stream")
+	stream := memlock.New("stream")
 	stream.Lock()
 	_, _, err := st.read(t.Context())
 	stream.Unlock()

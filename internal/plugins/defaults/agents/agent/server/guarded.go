@@ -166,12 +166,12 @@ func (a *Agent) fallbackGuard(r *run, settings *config.Config, next provider.Rou
 	shown := next.Model + " on " + a.providerTitle(settings, next.Provider)
 	if len(g.Never()) > 0 {
 		host.Answered(g, models.AnsweredRefused)
-		return fallen{skip: true, note: "⚠ Skipped fallback model " + shown + ": Model safeguards in /settings never allow it (" +
+		return fallen{skip: true, note: "Skipped fallback model " + shown + ": Model safeguards in /settings never allow it (" +
 			warnedOf(g.Never()) + ")."}
 	}
 	if c, ok := a.asked(a.ctx, r); (!ok || !a.approvals.Answerable(c)) && len(g.Stopping()) > 0 {
 		host.Answered(g, models.AnsweredRefused)
-		return fallen{skip: true, note: "⚠ Skipped fallback model " + shown + ": no user is present to confirm it (" + warnedOf(g.Stopping()) + ")."}
+		return fallen{skip: true, note: "Skipped fallback model " + shown + ": no user is present to confirm it (" + warnedOf(g.Stopping()) + ")."}
 	}
 	return fallen{note: " Model safeguards warn about it: " + warnedOf(g.Warnings) + "."}
 }

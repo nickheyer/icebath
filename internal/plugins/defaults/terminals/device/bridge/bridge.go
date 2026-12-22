@@ -138,7 +138,8 @@ func (b *Bridge) rebindRoutesFromLocked(window string) {
 
 // Declared applies a window's device declaration: nil when the window is gone, off when the user turned execution off. Every session
 // whose sticky device is this window or this device moves to the new declaration, and a device turned on adopts the sessions the window
-// shows that have no device yet.
+// shows that have no device yet. The window's Serve stream ends when the window is gone, turned execution off or declared another
+// device, since only a window that declared the device with execution on may serve it.
 func (b *Bridge) Declared(window string, device *server.Device) {
 	if window == "" {
 		return
@@ -159,6 +160,9 @@ func (b *Bridge) Declared(window string, device *server.Device) {
 	c := b.clientLocked(window)
 	c.device = &declared
 	off := declared.Off()
+	if c.serving != nil && (off || c.serving.device != declared.ID) {
+		c.serving.close()
+	}
 	for key, route := range b.routes {
 		mine := route.window == window
 		same := route.device.ID == declared.ID

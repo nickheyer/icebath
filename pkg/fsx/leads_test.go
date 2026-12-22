@@ -140,7 +140,7 @@ func TestLeadsJoinsBeforeItFollowsOnWindows(t *testing.T) {
 		t.Fatal(err)
 	}
 	junc := filepath.Join(part, "j")
-	if err := Junction(ghostTarget, junc); err != nil {
+	if err := LinkJunction(ghostTarget, "", junc); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Remove(ghostTarget); err != nil {

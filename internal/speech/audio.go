@@ -125,6 +125,7 @@ func ReadWave(path string) (*Wave, error) {
 	return ParseWave(data)
 }
 
+// ParseWave parses a PCM WAV file held in data.
 func ParseWave(data []byte) (*Wave, error) {
 	if len(data) < 12 || string(data[:4]) != "RIFF" || string(data[8:12]) != "WAVE" {
 		return nil, errors.New("not a WAVE file")

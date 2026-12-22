@@ -561,6 +561,6 @@ func (s *store) notice(ctx context.Context) {
 	}
 	defer done()
 	if work, err := s.searchWork(ctx, db); err == nil && (work.resume != "" || work.trash) {
-		log.Warn().Msg("Previous session search index rebuild was interrupted. Search still works; run Rebuild search in /storage to finish it.")
+		log.Warn().Msg("Previous session search index rebuild was interrupted. Search still works; run /storage rebuild to finish it.")
 	}
 }

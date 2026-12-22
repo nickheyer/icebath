@@ -11,7 +11,7 @@ import (
 
 // TestMutationRequestCheck verifies validation ordering and invalid_params errors for MutationRequest and Mutation.
 func TestMutationRequestCheck(t *testing.T) {
-	valid := MutationRequest{Principal: "principal-a", Session: "s-shape", Request: "r", Command: Sidebar{Pinned: new(true)}}
+	valid := MutationRequest{Principal: "principal-a", Session: "s-shape", Request: "r", Command: Mark{Pinned: new(true)}}
 	if err := valid.Check(); err != nil {
 		t.Fatalf("valid Check() = %v", err)
 	}
@@ -24,7 +24,7 @@ func TestMutationRequestCheck(t *testing.T) {
 		t.Errorf("guarded Check() = %v, want nil (guard runs after replay check)", err)
 	}
 	pointed := valid
-	pointed.Command = &Sidebar{Hidden: new(true)}
+	pointed.Command = &Mark{Hidden: new(true)}
 	if err := pointed.Check(); err != nil {
 		t.Errorf("pointer command Check() = %v", err)
 	}
@@ -39,9 +39,9 @@ func TestMutationRequestCheck(t *testing.T) {
 		{"negative revision", func(r *MutationRequest) { r.Revision = -1 }, "expected_revision"},
 		{"negative generation", func(r *MutationRequest) { r.Generation = new(Generation(-1)) }, "expected_generation"},
 		{"delete missing generation", func(r *MutationRequest) { r.Command = Delete{} }, "expected_generation"},
-		{"empty sidebar", func(r *MutationRequest) { r.Command = Sidebar{} }, "payload"},
+		{"empty mark", func(r *MutationRequest) { r.Command = Mark{} }, "payload"},
 		{"nil command", func(r *MutationRequest) { r.Command = nil }, "command"},
-		{"nil command pointer", func(r *MutationRequest) { r.Command = (*Sidebar)(nil) }, "command"},
+		{"nil command pointer", func(r *MutationRequest) { r.Command = (*Mark)(nil) }, "command"},
 		{"unknown edit policy", func(r *MutationRequest) { r.Command = EditPolicy{Policy: "never"} }, "policy"},
 		{"model pick missing model", func(r *MutationRequest) {
 			r.Command, r.Generation = ModelPick{}, new(Generation(0))
@@ -51,7 +51,7 @@ func TestMutationRequestCheck(t *testing.T) {
 		}, "target_message_id"},
 		{"non-object import entry", func(r *MutationRequest) { r.Command = Import{Sessions: []any{1}} }, "sessions"},
 		{"assigned project missing id", func(r *MutationRequest) {
-			r.Command = Sidebar{Project: &ProjectMembership{State: ProjectAssigned}}
+			r.Command = Mark{Project: &ProjectMembership{State: ProjectAssigned}}
 		}, "project_membership"},
 		{"blank workspace cwd", func(r *MutationRequest) { r.Command = Workspace{Cwd: " "} }, "cwd"},
 		{"keep_last without partial", func(r *MutationRequest) {
@@ -87,7 +87,7 @@ func TestMutationRequestCheck(t *testing.T) {
 		}
 	}
 	for _, command := range []Command{ReasoningPick{}, Workspace{Cwd: "/w"}, EditorMCP{Fingerprint: "f"}, EditPolicy{Policy: EditAsk},
-		Import{Sessions: []any{}}, Rename{Title: "t"}, Archive{Archived: true}, Sidebar{Unread: new(false)}} {
+		Import{Sessions: []any{}}, Rename{Title: "t"}, Archive{Archived: true}, Mark{Unread: new(false)}} {
 		request := valid
 		request.Command = command
 		if err := request.Check(); err != nil {

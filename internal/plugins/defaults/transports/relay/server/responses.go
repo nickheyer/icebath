@@ -400,6 +400,8 @@ type responsesStream struct {
 	text, reasoning         string
 	textAt, reasoningAt, at int
 	textID, reasoningID     string
+	// Ends the keepalive comments of the stream, nil until it started
+	quiet func()
 }
 
 func (rs *responses) stream(w http.ResponseWriter, model string) streaming {
@@ -416,8 +418,15 @@ func (s *responsesStream) start() {
 		return
 	}
 	s.out = httpx.NewEvents(s.w)
+	s.quiet = s.out.Keepalive(httpx.BeatEvery)
 	s.send("response.created", map[string]any{"response": envelope(s.id, s.model, s.created, "in_progress")})
 	s.send("response.in_progress", map[string]any{"response": envelope(s.id, s.model, s.created, "in_progress")})
+}
+
+func (s *responsesStream) stop() {
+	if s.quiet != nil {
+		s.quiet()
+	}
 }
 
 func (s *responsesStream) send(kind string, data map[string]any) {

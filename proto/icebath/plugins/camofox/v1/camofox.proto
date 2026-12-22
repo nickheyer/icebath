@@ -2,36 +2,52 @@ syntax = "proto3";
 
 package icebath.plugins.camofox.v1;
 
-// Manages the camofox-browser server used by the camofox browser tools.
+import "icebath/options/v1/options.proto";
+
+// Manages the camofox-browser server used by the camofox browser tools. /camofox runs the same verbs.
 service CamofoxService {
   // Returns the configured server URL, session user identity mapping, and reachability.
-  rpc Status(StatusRequest) returns (StatusResponse);
-  // Saves the server URL and optional API key to the profile.
-  rpc Setup(SetupRequest) returns (SetupResponse);
+  rpc Status(StatusRequest) returns (StatusResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Saves the server URL and optional API key to the profile. icebath does not install or start Camofox.
+  rpc Setup(SetupRequest) returns (SetupResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
 }
 
+// Asks how the Camofox server of a profile stands.
 message StatusRequest {
   // Target profile. Defaults to the active profile when empty.
   string profile = 1;
 }
 
+// How the Camofox server of a profile stands.
 message StatusResponse {
   // Configured server URL, or empty if unset.
   string url = 1;
   // Identity strategy used to select a Camofox user for sessions.
   string identity = 2;
+  // True if the server answers at url.
   bool reachable = 3;
   // VNC URL for viewing the browser, or empty if unavailable.
   string vnc = 4;
 }
 
+// Saves the Camofox server of a profile.
 message SetupRequest {
+  // Target profile. Defaults to the active profile when empty.
   string profile = 1;
+  // Address of the server; the local default (http://localhost:9377) when empty.
   string url = 2;
   // Bearer token for the server. Existing token is preserved when empty.
   string api_key = 3;
 }
 
+// The Camofox server as saved.
 message SetupResponse {
+  // How the server stands after the save.
   StatusResponse status = 1;
 }

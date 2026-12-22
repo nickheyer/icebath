@@ -1,4 +1,3 @@
-// Package packages declares llama.cpp server backend packages and stages release archives.
 package packages
 
 import (
@@ -59,6 +58,9 @@ const (
 // Feature groups llama.cpp packages in the package manager.
 const Feature = "llama.cpp"
 
+// Section is the key of the llama.cpp settings section, llamacppconfig.Key, whose package imports this one.
+const Section = "llamacpp"
+
 // Register declares all llama.cpp backend packages with their lockfile pins.
 func Register(registry *packages.Registry) {
 	pins := packages.Pins(lock)
@@ -96,7 +98,7 @@ func declare(b Backend, pin packages.Pin) packages.Package {
 		}
 	}
 	return packages.Package{
-		Name: b.Package, About: b.About, Feature: Feature, Optional: true, OffPath: true, Gaps: gaps, Pin: pin, NoProbe: true,
+		Name: b.Package, About: b.About, Feature: Feature, Section: Section, Optional: true, OffPath: true, Gaps: gaps, Pin: pin, NoProbe: true,
 		MinimumGlibc: b.MinimumGlibc,
 		Binary:       map[string]string{"win32": ServerName("win32"), "posix": ServerName("linux")},
 		URLs:         func(version, target string) ([]string, error) { return files(b, version, target) },
@@ -298,7 +300,7 @@ func stage(b Backend, build *packages.Build) error {
 		return err
 	}
 	if found == "" {
-		return packages.Failure(b.Package, "llama.cpp archive does not contain "+server+".", "Pin another version on its page in /programs.")
+		return packages.Failure(b.Package, "llama.cpp archive does not contain "+server+".", "Pin another version with /programs pin "+b.Package+" <version>.")
 	}
 	if err := hoist(filepath.Dir(found), build.Dir); err != nil {
 		return err
@@ -437,7 +439,7 @@ func remedy(b Backend, reason string) string {
 	lower := strings.ToLower(reason)
 	switch {
 	case strings.Contains(lower, "libcuda") || strings.Contains(lower, "nvcuda"):
-		return missing("cuda") + " Or install the Vulkan or CPU backend in /llamacpp."
+		return missing("cuda") + " Or run /llamacpp engine vulkan or /llamacpp engine cpu, then /llamacpp install."
 	case strings.Contains(lower, "vulkan"):
 		return missing("vulkan")
 	case strings.Contains(lower, "amdhip") || strings.Contains(lower, "rocm") || strings.Contains(lower, "hsa"):
@@ -449,7 +451,8 @@ func remedy(b Backend, reason string) string {
 	case strings.Contains(lower, "glibc_") || strings.Contains(lower, "glibcxx_"):
 		return "System C library is older than required by llama.cpp builds. Upgrade the OS to run local models."
 	case strings.Contains(lower, "libgomp"):
-		return "Bundled OpenMP library is missing. Run Check on this package in /programs to reinstall it."
+		return "Bundled OpenMP library is missing. /programs check " + b.Package + " reinstalls it."
 	}
-	return "Run Check on this package in /programs to reinstall it, or select another backend in /llamacpp."
+	return "Reinstall the engine with /programs check " + b.Package + ", or choose another engine with /llamacpp engine <name>, then run " +
+		"/llamacpp install."
 }

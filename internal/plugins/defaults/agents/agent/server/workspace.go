@@ -49,7 +49,7 @@ func (a *Agent) rebuildDir(ctx context.Context, r *run) bool {
 	if rebuilt {
 		log.Info().Str("session", id).Str("tree", tree).Msg("Rebuilt the removed worktree of a session before its reply")
 	}
-	a.tell(r, "⚠ The removed worktree of this session was recreated at "+fsx.Tilde(tree)+".")
+	a.warn(r, "The removed worktree of this session was recreated at "+fsx.Tilde(tree)+".")
 	return true
 }
 

@@ -34,7 +34,7 @@ func (report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	kinds := cfg.GetStringSlice(verifyconfig.Kinds)
 	if len(kinds) == 0 {
 		row.Mark = status.Warn
-		row.Notes = []string{"Files to check is empty, so changes never trigger a check. Pick file types in /settings verify."}
+		row.Notes = []string{verifyconfig.Kinds + " is empty, so changes never trigger a check. Pick the file types that do in it."}
 	}
 	if ask.Depth != status.Brief {
 		row.Rows = append(row.Rows, status.Row{Label: "Files to check", Value: strings.Join(kinds, ", ")})

@@ -12,7 +12,10 @@ while [ "$count" -gt 0 ]; do
 	case $option in
 	--build-only) build_only=1 ;;
 	-h | --help)
-		sed -n '2,6p' "$0" | sed 's/^# \{0,1\}//'
+		printf '%s\n' 'Builds icebath from this source checkout and installs it with scripts/install.sh --checkout.' \
+			'Usage: ./setup-icebath.sh [--build-only] [install.sh options]' \
+			'  --build-only  Build ./icebath and install nothing' \
+			'Other options go to scripts/install.sh, such as --modify-path. Run scripts/install.sh --help for them.'
 		exit 0
 		;;
 	*) set -- "$@" "$option" ;;

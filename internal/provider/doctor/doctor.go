@@ -26,7 +26,7 @@ import (
 const ending = 3 * 24 * time.Hour
 
 type checks struct {
-	// Shared provider service used for status messages across UI and CLI.
+	// Provider service the status messages come from, the same every client reads.
 	service     providerv1connect.ProviderServiceHandler
 	providers   *provider.Provider
 	credentials *credentials.Credentials
@@ -142,7 +142,7 @@ func (c checks) standing(ctx context.Context, cfg *config.Config) ([]doctor.Find
 		if message.GetDisabled() {
 			off++
 			out = append(out, doctor.Finding{Status: doctor.Note, Text: name + " is disabled", Key: "off:" + message.GetName(),
-				Detail: "requests and model lookups skip it until enabled in /providers"})
+				Detail: "requests and model lookups skip it until /providers enable " + message.GetName() + " turns it on"})
 			continue
 		}
 		switch state := message.GetState(); {
@@ -163,7 +163,7 @@ func (c checks) standing(ctx context.Context, cfg *config.Config) ([]doctor.Find
 		out = append(out, doctor.Finding{Status: doctor.Good, Text: strs.Agreeing(ready, "provider", "is", "are") + " ready"})
 	case off == len(listed.GetProviders()):
 		out = append(out, doctor.Finding{Status: doctor.Fail, Text: "All providers are disabled, so no model can respond", Key: "all-off",
-			Fix: "Enable a provider in /providers."})
+			Fix: "Turn a provider on with /providers enable <provider>."})
 	}
 	return out, nil
 }
@@ -177,7 +177,7 @@ func (c checks) account(cfg *config.Config, message *providerv1.Provider, accoun
 	case credentials.NeedsSignIn, credentials.Gone:
 		finding := doctor.Finding{Status: doctor.Warn, Text: name + ": account " + title + " must sign in again",
 			Detail: strs.Filled(account.GetReason(), account.GetState()), Key: "sign-in:" + key,
-			Fix: "Re-authenticate " + title + " on the " + name + " page in /providers."}
+			Fix: "Sign in again to account " + title + " for " + name + " in /providers."}
 		if account.GetRenewable() {
 			finding.Repair = func(ctx context.Context) (string, error) {
 				renewed, err := c.service.Renew(ctx, &providerv1.RenewRequest{Provider: message.GetName(), Account: account.GetName(),
@@ -192,14 +192,15 @@ func (c checks) account(cfg *config.Config, message *providerv1.Provider, accoun
 	case credentials.Unavailable:
 		if missing := account.GetMissing(); missing != "" {
 			out = append(out, doctor.Finding{Status: doctor.Warn, Text: name + ": account " + title + " has no credential", Detail: missing,
-				Fix: "Set a key or sign in for " + title + " on the " + name + " page in /providers.", Key: "missing:" + key})
+				Fix: "Set a key for account " + title + " with /providers connect " + message.GetName() + " key <key>, or sign in to it for " +
+					name + " in /providers.", Key: "missing:" + key})
 		}
 	}
 	if expires := account.GetExpires(); expires != nil && account.GetStatus() != credentials.NeedsSignIn {
 		if left := time.Until(expires.AsTime()); left > 0 && left < ending && !account.GetRenewable() {
 			out = append(out, doctor.Finding{Status: doctor.Note, Text: name + ": sign-in for " + title + " expires " +
 				expires.AsTime().Local().Format("Mon 2 Jan 15:04"), Key: "ending:" + key,
-				Fix: "Re-authenticate " + title + " on the " + name + " page in /providers before expiration."})
+				Fix: "Sign in again to account " + title + " for " + name + " in /providers before it expires."})
 		}
 	}
 	return out
@@ -236,7 +237,7 @@ func (c checks) answers(ctx context.Context, cfg *config.Config, id string) ([]d
 		return nil, nil
 	case unlisted.Status == http.StatusUnauthorized || unlisted.Status == http.StatusForbidden:
 		finding = doctor.Finding{Status: doctor.Fail, Text: name + " rejected its key", Detail: fmt.Sprintf("HTTP %d", unlisted.Status),
-			Fix: "Configure a valid key on the " + name + " page in /providers.", Key: "refused"}
+			Fix: "Set a valid key for " + name + " with /providers connect " + id + " key <key>.", Key: "refused"}
 	case unlisted.Status == http.StatusPaymentRequired:
 		finding = doctor.Finding{Status: doctor.Fail, Text: name + " reports insufficient credit", Detail: "HTTP 402",
 			Fix: "Add credit to your " + name + " account, or pick another provider with /model.", Key: "credit"}
@@ -330,7 +331,7 @@ func (c checks) messages(ctx context.Context, cfg *config.Config, instance provi
 	key, err := route.Key(ctx)
 	if err != nil || key == "" {
 		return []doctor.Finding{{Status: doctor.Fail, Text: name + " has no key configured for " + host, Detail: doctor.Said(err),
-			Key: "gateway-key", Fix: "Configure a key on the " + name + " page in /providers."}}
+			Key: "gateway-key", Fix: "Set a key for " + name + " with /providers connect " + instance.ID + " key <key>."}}
 	}
 	header := http.Header{}
 	for field, value := range route.KeyForm().Headers(key) {
@@ -357,7 +358,7 @@ func (c checks) messages(ctx context.Context, cfg *config.Config, instance provi
 		return []doctor.Finding{{Status: doctor.Good, Text: name + " accepts its key at " + host, Detail: fmt.Sprintf("HTTP %d from a Messages request", status)}}
 	case status == http.StatusUnauthorized || status == http.StatusForbidden:
 		return []doctor.Finding{{Status: doctor.Fail, Text: host + " rejected the key for " + name, Detail: fmt.Sprintf("HTTP %d", status),
-			Key: "gateway-refused", Fix: "Configure a valid key on the " + name + " page in /providers."}}
+			Key: "gateway-refused", Fix: "Set a valid key for " + name + " with /providers connect " + instance.ID + " key <key>."}}
 	}
 	return []doctor.Finding{{Status: doctor.Warn, Text: "Could not verify " + host + " for " + name, Detail: fmt.Sprintf("HTTP %d", status),
 		Key: "gateway"}}

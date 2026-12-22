@@ -34,6 +34,8 @@ const (
 	SecretServiceBindProcedure = "/icebath.secrets.v1.SecretService/Bind"
 	// SecretServiceUnbindProcedure is the procedure name of the SecretService's Unbind RPC.
 	SecretServiceUnbindProcedure = "/icebath.secrets.v1.SecretService/Unbind"
+	// SecretServiceRenameProcedure is the procedure name of the SecretService's Rename RPC.
+	SecretServiceRenameProcedure = "/icebath.secrets.v1.SecretService/Rename"
 	// SecretServiceReorderProcedure is the procedure name of the SecretService's Reorder RPC.
 	SecretServiceReorderProcedure = "/icebath.secrets.v1.SecretService/Reorder"
 	// SecretServiceForgetProcedure is the procedure name of the SecretService's Forget RPC.
@@ -45,79 +47,101 @@ const (
 var (
 	secretServiceSourcesSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_secrets_v1_secrets_proto.Services().ByName("SecretService").Methods().ByName("Sources"),
-			Procedure:  SecretServiceSourcesProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_secrets_v1_secrets_proto.Services().ByName("SecretService").Methods().ByName("Sources"),
+			Procedure:        SecretServiceSourcesProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	secretServiceReloadSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_secrets_v1_secrets_proto.Services().ByName("SecretService").Methods().ByName("Reload"),
-			Procedure:  SecretServiceReloadProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_secrets_v1_secrets_proto.Services().ByName("SecretService").Methods().ByName("Reload"),
+			Procedure:        SecretServiceReloadProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	secretServiceSwitchSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_secrets_v1_secrets_proto.Services().ByName("SecretService").Methods().ByName("Switch"),
-			Procedure:  SecretServiceSwitchProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_secrets_v1_secrets_proto.Services().ByName("SecretService").Methods().ByName("Switch"),
+			Procedure:        SecretServiceSwitchProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	secretServiceBindSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_secrets_v1_secrets_proto.Services().ByName("SecretService").Methods().ByName("Bind"),
-			Procedure:  SecretServiceBindProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_secrets_v1_secrets_proto.Services().ByName("SecretService").Methods().ByName("Bind"),
+			Procedure:        SecretServiceBindProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	secretServiceUnbindSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_secrets_v1_secrets_proto.Services().ByName("SecretService").Methods().ByName("Unbind"),
-			Procedure:  SecretServiceUnbindProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_secrets_v1_secrets_proto.Services().ByName("SecretService").Methods().ByName("Unbind"),
+			Procedure:        SecretServiceUnbindProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
+		}
+	})
+	secretServiceRenameSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_secrets_v1_secrets_proto.Services().ByName("SecretService").Methods().ByName("Rename"),
+			Procedure:        SecretServiceRenameProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	secretServiceReorderSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_secrets_v1_secrets_proto.Services().ByName("SecretService").Methods().ByName("Reorder"),
-			Procedure:  SecretServiceReorderProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_secrets_v1_secrets_proto.Services().ByName("SecretService").Methods().ByName("Reorder"),
+			Procedure:        SecretServiceReorderProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	secretServiceForgetSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_secrets_v1_secrets_proto.Services().ByName("SecretService").Methods().ByName("Forget"),
-			Procedure:  SecretServiceForgetProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_secrets_v1_secrets_proto.Services().ByName("SecretService").Methods().ByName("Forget"),
+			Procedure:        SecretServiceForgetProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	secretServicePreviewSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_secrets_v1_secrets_proto.Services().ByName("SecretService").Methods().ByName("Preview"),
-			Procedure:  SecretServicePreviewProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_secrets_v1_secrets_proto.Services().ByName("SecretService").Methods().ByName("Preview"),
+			Procedure:        SecretServicePreviewProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 )
 
 // SecretServiceClient is a client for the icebath.secrets.v1.SecretService service.
 type SecretServiceClient interface {
-	// Lists configured secret stores in evaluation order along with their status and last fetch results.
+	// Lists the secret stores in lookup order with their state, what each store says about itself and the results of the last load.
 	Sources(context.Context, *v1.SourcesRequest) (*v1.SourcesResponse, error)
-	// Re-fetches all secret stores for the profile and updates variables for the active profile.
+	// Loads every secret store of the profile again and answers as Sources does.
 	Reload(context.Context, *v1.ReloadRequest) (*v1.SourcesResponse, error)
-	// Enables or disables a secret store for the profile and reloads all stores.
+	// Turns a secret store on or off for the profile.
 	Switch(context.Context, *v1.SwitchRequest) (*v1.ChangeResponse, error)
-	// Maps a variable to a secret reference in a mapped store after validating the reference.
+	// Maps a variable to a reference in a mapped store after checking the reference. A request sent again with the same request_id gets
+	// the first answer and does nothing twice.
 	Bind(context.Context, *v1.BindRequest) (*v1.ChangeResponse, error)
-	// Removes a variable binding from a mapped store.
+	// Removes the mapping of a variable from a mapped store. The item in the store stays. A request sent again with the same request_id
+	// gets the first answer and does nothing twice.
 	Unbind(context.Context, *v1.UnbindRequest) (*v1.ChangeResponse, error)
-	// Sets secret store evaluation priority; unlisted stores follow in existing order.
+	// Renames a variable a mapped store fills, keeping its reference as written. A request sent again with the same request_id gets the
+	// first answer and does nothing twice.
+	Rename(context.Context, *v1.RenameRequest) (*v1.ChangeResponse, error)
+	// Sets the order the stores are asked in. Stores left out follow in the order they had.
 	Reorder(context.Context, *v1.ReorderRequest) (*v1.ChangeResponse, error)
-	// Removes a store's authentication token from the keys file and reloads all stores.
+	// Removes a store's token from the profile's keys file. A request sent again with the same request_id gets the first answer and does
+	// nothing twice.
 	Forget(context.Context, *v1.ForgetRequest) (*v1.ChangeResponse, error)
-	// Fetches a single store and previews variable actions for the next startup, optionally applying them immediately.
+	// Loads one store without its cache and says what the load does with each variable, and sets the variables now when apply is set.
 	Preview(context.Context, *v1.PreviewRequest) (*v1.PreviewResponse, error)
 }
 
@@ -129,21 +153,27 @@ func NewSecretServiceClient(client *connect.Client) SecretServiceClient {
 
 // SecretServiceHandler is an implementation of the icebath.secrets.v1.SecretService service.
 type SecretServiceHandler interface {
-	// Lists configured secret stores in evaluation order along with their status and last fetch results.
+	// Lists the secret stores in lookup order with their state, what each store says about itself and the results of the last load.
 	Sources(context.Context, *v1.SourcesRequest) (*v1.SourcesResponse, error)
-	// Re-fetches all secret stores for the profile and updates variables for the active profile.
+	// Loads every secret store of the profile again and answers as Sources does.
 	Reload(context.Context, *v1.ReloadRequest) (*v1.SourcesResponse, error)
-	// Enables or disables a secret store for the profile and reloads all stores.
+	// Turns a secret store on or off for the profile.
 	Switch(context.Context, *v1.SwitchRequest) (*v1.ChangeResponse, error)
-	// Maps a variable to a secret reference in a mapped store after validating the reference.
+	// Maps a variable to a reference in a mapped store after checking the reference. A request sent again with the same request_id gets
+	// the first answer and does nothing twice.
 	Bind(context.Context, *v1.BindRequest) (*v1.ChangeResponse, error)
-	// Removes a variable binding from a mapped store.
+	// Removes the mapping of a variable from a mapped store. The item in the store stays. A request sent again with the same request_id
+	// gets the first answer and does nothing twice.
 	Unbind(context.Context, *v1.UnbindRequest) (*v1.ChangeResponse, error)
-	// Sets secret store evaluation priority; unlisted stores follow in existing order.
+	// Renames a variable a mapped store fills, keeping its reference as written. A request sent again with the same request_id gets the
+	// first answer and does nothing twice.
+	Rename(context.Context, *v1.RenameRequest) (*v1.ChangeResponse, error)
+	// Sets the order the stores are asked in. Stores left out follow in the order they had.
 	Reorder(context.Context, *v1.ReorderRequest) (*v1.ChangeResponse, error)
-	// Removes a store's authentication token from the keys file and reloads all stores.
+	// Removes a store's token from the profile's keys file. A request sent again with the same request_id gets the first answer and does
+	// nothing twice.
 	Forget(context.Context, *v1.ForgetRequest) (*v1.ChangeResponse, error)
-	// Fetches a single store and previews variable actions for the next startup, optionally applying them immediately.
+	// Loads one store without its cache and says what the load does with each variable, and sets the variables now when apply is set.
 	Preview(context.Context, *v1.PreviewRequest) (*v1.PreviewResponse, error)
 }
 
@@ -157,6 +187,7 @@ func RegisterSecretServiceHandler(server *connect.Server, svc SecretServiceHandl
 		connect.Method{Spec: secretServiceSwitchSpec(), Handler: adapter._switch},
 		connect.Method{Spec: secretServiceBindSpec(), Handler: adapter.bind},
 		connect.Method{Spec: secretServiceUnbindSpec(), Handler: adapter.unbind},
+		connect.Method{Spec: secretServiceRenameSpec(), Handler: adapter.rename},
 		connect.Method{Spec: secretServiceReorderSpec(), Handler: adapter.reorder},
 		connect.Method{Spec: secretServiceForgetSpec(), Handler: adapter.forget},
 		connect.Method{Spec: secretServicePreviewSpec(), Handler: adapter.preview},
@@ -184,6 +215,10 @@ func (UnimplementedSecretServiceHandler) Bind(context.Context, *v1.BindRequest) 
 
 func (UnimplementedSecretServiceHandler) Unbind(context.Context, *v1.UnbindRequest) (*v1.ChangeResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.secrets.v1.SecretService.Unbind is not implemented")
+}
+
+func (UnimplementedSecretServiceHandler) Rename(context.Context, *v1.RenameRequest) (*v1.ChangeResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.secrets.v1.SecretService.Rename is not implemented")
 }
 
 func (UnimplementedSecretServiceHandler) Reorder(context.Context, *v1.ReorderRequest) (*v1.ChangeResponse, error) {
@@ -237,6 +272,14 @@ func (c *secretServiceClient) Bind(ctx context.Context, req *v1.BindRequest) (*v
 func (c *secretServiceClient) Unbind(ctx context.Context, req *v1.UnbindRequest) (*v1.ChangeResponse, error) {
 	var res v1.ChangeResponse
 	if err := c.client.CallUnary(ctx, secretServiceUnbindSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *secretServiceClient) Rename(ctx context.Context, req *v1.RenameRequest) (*v1.ChangeResponse, error) {
+	var res v1.ChangeResponse
+	if err := c.client.CallUnary(ctx, secretServiceRenameSpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
@@ -322,6 +365,18 @@ func (h secretServiceHandler) unbind(ctx context.Context, _ connect.Spec, stream
 		return err
 	}
 	res, err := h.svc.Unbind(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h secretServiceHandler) rename(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.RenameRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Rename(ctx, &req)
 	if err != nil {
 		return err
 	}

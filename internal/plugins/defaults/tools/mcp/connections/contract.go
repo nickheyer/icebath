@@ -16,7 +16,7 @@ const (
 // Actor is who caused a move.
 type Actor string
 
-// Actors. Every connected move is witnessed by the backend; the card can only skip a target or ask for a failed one to run again.
+// Actors. Every connected move is witnessed by the backend, and the user can only skip a target or ask for a failed one to run again.
 const (
 	User    Actor = "user"
 	Watcher Actor = "backend_watcher"

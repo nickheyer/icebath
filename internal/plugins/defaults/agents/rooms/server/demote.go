@@ -9,6 +9,7 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/rooms/room"
 	roomsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/rooms/v1"
+	"github.com/nickheyer/icebath/v2/pkg/lang"
 )
 
 // Demote hands a locally hosted room to the icebath observed hosting it at a newer epoch. It records the loss in the room log, adopts
@@ -90,9 +91,10 @@ func (s *service) Demote(ctx context.Context, request *roomsv1.DemoteRequest) (*
 	if err != nil {
 		return nil, failure(err)
 	}
+	said := lang.Of(ctx)
 	state, err := s.verbs.State(ctx, from, handed.ID, false)
 	if err != nil {
-		return &roomsv1.DemoteResponse{Room: toRoom(State{Room: handed}, false), Existed: existed}, nil
+		return &roomsv1.DemoteResponse{Room: toRoom(said, State{Room: handed}, false), Existed: existed}, nil
 	}
-	return &roomsv1.DemoteResponse{Room: toRoom(state, false), Existed: existed}, nil
+	return &roomsv1.DemoteResponse{Room: toRoom(said, state, false), Existed: existed}, nil
 }

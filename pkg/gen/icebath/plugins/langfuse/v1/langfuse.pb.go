@@ -7,6 +7,8 @@
 package langfusev1
 
 import (
+	_ "github.com/nickheyer/icebath/v2/pkg/gen/icebath/options/v1"
+	v1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/status/v1"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	timestamppb "google.golang.org/protobuf/types/known/timestamppb"
@@ -22,9 +24,10 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
+// Names the profile a call is about.
 type ProfileRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Target profile name; defaults to the active profile if empty.
+	// Target profile name, defaults to the active profile when empty.
 	Profile       string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -67,61 +70,148 @@ func (x *ProfileRequest) GetProfile() string {
 	return ""
 }
 
-// Langfuse tracing configuration and delivery status for a profile.
+// Asks to send a test trace to a profile's Langfuse project.
+type TestRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile name, defaults to the active profile when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,2,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *TestRequest) Reset() {
+	*x = TestRequest{}
+	mi := &file_icebath_plugins_langfuse_v1_langfuse_proto_msgTypes[1]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *TestRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*TestRequest) ProtoMessage() {}
+
+func (x *TestRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_langfuse_v1_langfuse_proto_msgTypes[1]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use TestRequest.ProtoReflect.Descriptor instead.
+func (*TestRequest) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_langfuse_v1_langfuse_proto_rawDescGZIP(), []int{1}
+}
+
+func (x *TestRequest) GetProfile() string {
+	if x != nil {
+		return x.Profile
+	}
+	return ""
+}
+
+func (x *TestRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+// Langfuse trace export of a profile: its settings, where traces go, delivery counters, and the words a client shows for them.
 type Standing struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Indicates whether tracing is enabled in config and actively sending, plus disable reason if off.
-	Enabled bool   `protobuf:"varint,1,opt,name=enabled,proto3" json:"enabled,omitempty"`
-	On      bool   `protobuf:"varint,2,opt,name=on,proto3" json:"on,omitempty"`
-	Off     string `protobuf:"bytes,3,opt,name=off,proto3" json:"off,omitempty"`
-	// Configured Langfuse endpoint URL (preserving ${NAME} placeholders) and whether it targets Langfuse Cloud.
+	// Trace export is turned on in the profile's settings.
+	Enabled bool `protobuf:"varint,1,opt,name=enabled,proto3" json:"enabled,omitempty"`
+	// Traces are exported: export is enabled, both keys are set and valid, and no environment variable turns it off.
+	On bool `protobuf:"varint,2,opt,name=on,proto3" json:"on,omitempty"`
+	// Why traces are not exported, empty while on is set.
+	Off string `protobuf:"bytes,3,opt,name=off,proto3" json:"off,omitempty"`
+	// Configured Langfuse address, with ${NAME} references kept as written.
 	Address string `protobuf:"bytes,4,opt,name=address,proto3" json:"address,omitempty"`
-	Cloud   bool   `protobuf:"varint,5,opt,name=cloud,proto3" json:"cloud,omitempty"`
-	// Non-secret public key and flag indicating whether the secret key is configured.
-	PublicKey    string `protobuf:"bytes,6,opt,name=public_key,json=publicKey,proto3" json:"public_key,omitempty"`
-	SecretKeySet bool   `protobuf:"varint,7,opt,name=secret_key_set,json=secretKeySet,proto3" json:"secret_key_set,omitempty"`
-	// Blocking key configuration errors and non-fatal warnings, one sentence per item.
+	// The address is Langfuse Cloud.
+	Cloud bool `protobuf:"varint,5,opt,name=cloud,proto3" json:"cloud,omitempty"`
+	// Public key of the Langfuse project, which is not secret.
+	PublicKey string `protobuf:"bytes,6,opt,name=public_key,json=publicKey,proto3" json:"public_key,omitempty"`
+	// The secret key of the Langfuse project is set.
+	SecretKeySet bool `protobuf:"varint,7,opt,name=secret_key_set,json=secretKeySet,proto3" json:"secret_key_set,omitempty"`
+	// Problems that stop export, one sentence each.
 	Problems []string `protobuf:"bytes,8,rep,name=problems,proto3" json:"problems,omitempty"`
+	// Warnings that do not stop export, one sentence each: key and environment warnings, and that the export service is stopped while
+	// export is on.
 	Warnings []string `protobuf:"bytes,9,rep,name=warnings,proto3" json:"warnings,omitempty"`
-	// Capture mode ("metadata", "sanitized", or "full") and human-readable summary of captured fields.
+	// Capture mode: "metadata", "sanitized" or "full".
 	Capture string `protobuf:"bytes,10,opt,name=capture,proto3" json:"capture,omitempty"`
+	// What the capture mode carries, in words.
 	Carried string `protobuf:"bytes,11,opt,name=carried,proto3" json:"carried,omitempty"`
 	// Fraction of answered messages traced, from 0 to 1.
 	SampleRate float64 `protobuf:"fixed64,12,opt,name=sample_rate,json=sampleRate,proto3" json:"sample_rate,omitempty"`
-	// Flags controlling chat user attribution and Langfuse media image uploads.
-	EndUser     bool   `protobuf:"varint,13,opt,name=end_user,json=endUser,proto3" json:"end_user,omitempty"`
-	Media       bool   `protobuf:"varint,14,opt,name=media,proto3" json:"media,omitempty"`
+	// Chat traces carry the sender's user ID.
+	EndUser bool `protobuf:"varint,13,opt,name=end_user,json=endUser,proto3" json:"end_user,omitempty"`
+	// Images and videos of sessions are uploaded to Langfuse media storage.
+	Media bool `protobuf:"varint,14,opt,name=media,proto3" json:"media,omitempty"`
+	// Environment label of traces, empty when none is set or the set one is invalid.
 	Environment string `protobuf:"bytes,15,opt,name=environment,proto3" json:"environment,omitempty"`
-	Release     string `protobuf:"bytes,16,opt,name=release,proto3" json:"release,omitempty"`
-	// Cumulative counters since process start for sent, refused, and dropped observations, failed requests, and media upload outcomes.
-	Sent           int64 `protobuf:"varint,17,opt,name=sent,proto3" json:"sent,omitempty"`
-	Refused        int64 `protobuf:"varint,18,opt,name=refused,proto3" json:"refused,omitempty"`
-	Dropped        int64 `protobuf:"varint,19,opt,name=dropped,proto3" json:"dropped,omitempty"`
-	Failures       int64 `protobuf:"varint,20,opt,name=failures,proto3" json:"failures,omitempty"`
-	Uploads        int64 `protobuf:"varint,21,opt,name=uploads,proto3" json:"uploads,omitempty"`
+	// Release label of traces, empty when none is set or found.
+	Release string `protobuf:"bytes,16,opt,name=release,proto3" json:"release,omitempty"`
+	// Observations Langfuse accepted since icebath started.
+	Sent int64 `protobuf:"varint,17,opt,name=sent,proto3" json:"sent,omitempty"`
+	// Observations Langfuse rejected since icebath started.
+	Refused int64 `protobuf:"varint,18,opt,name=refused,proto3" json:"refused,omitempty"`
+	// Observations dropped unsent since icebath started, because the queue was full, the retry window ended or export was turned off.
+	Dropped int64 `protobuf:"varint,19,opt,name=dropped,proto3" json:"dropped,omitempty"`
+	// Export requests that failed since icebath started.
+	Failures int64 `protobuf:"varint,20,opt,name=failures,proto3" json:"failures,omitempty"`
+	// Media uploads that succeeded since icebath started.
+	Uploads int64 `protobuf:"varint,21,opt,name=uploads,proto3" json:"uploads,omitempty"`
+	// Media uploads that failed since icebath started.
 	UploadFailures int64 `protobuf:"varint,22,opt,name=upload_failures,json=uploadFailures,proto3" json:"upload_failures,omitempty"`
-	// Timestamps of the last accepted batch and most recent delivery attempt.
-	Last  *timestamppb.Timestamp `protobuf:"bytes,23,opt,name=last,proto3" json:"last,omitempty"`
+	// When Langfuse last accepted a batch, unset before the first.
+	Last *timestamppb.Timestamp `protobuf:"bytes,23,opt,name=last,proto3" json:"last,omitempty"`
+	// When icebath last tried to deliver a batch, unset before the first try.
 	Tried *timestamppb.Timestamp `protobuf:"bytes,24,opt,name=tried,proto3" json:"tried,omitempty"`
-	// Last delivery error (empty after a successful send) and whether Langfuse rejected the API keys.
-	Failure     string `protobuf:"bytes,25,opt,name=failure,proto3" json:"failure,omitempty"`
-	KeysRefused bool   `protobuf:"varint,26,opt,name=keys_refused,json=keysRefused,proto3" json:"keys_refused,omitempty"`
-	// Counts of queued observations, retrying batches, and batches spooled to disk for restart recovery.
-	Waiting  int32 `protobuf:"varint,27,opt,name=waiting,proto3" json:"waiting,omitempty"`
+	// Last delivery error, empty after a successful delivery.
+	Failure string `protobuf:"bytes,25,opt,name=failure,proto3" json:"failure,omitempty"`
+	// Langfuse rejected the project keys on the last delivery.
+	KeysRefused bool `protobuf:"varint,26,opt,name=keys_refused,json=keysRefused,proto3" json:"keys_refused,omitempty"`
+	// Observations queued for the next batch.
+	Waiting int32 `protobuf:"varint,27,opt,name=waiting,proto3" json:"waiting,omitempty"`
+	// Observations in batches waiting to be sent again.
 	Retrying int32 `protobuf:"varint,28,opt,name=retrying,proto3" json:"retrying,omitempty"`
-	Spooled  int32 `protobuf:"varint,29,opt,name=spooled,proto3" json:"spooled,omitempty"`
-	// Active turns, subagents, and helper calls, plus whether the background sender is running.
-	Open    int32 `protobuf:"varint,30,opt,name=open,proto3" json:"open,omitempty"`
-	Running bool  `protobuf:"varint,31,opt,name=running,proto3" json:"running,omitempty"`
-	// Human-readable summary of data leaving the host and its destination.
-	Leaves        string `protobuf:"bytes,32,opt,name=leaves,proto3" json:"leaves,omitempty"`
+	// Batches spooled to disk, which are sent after the next start.
+	Spooled int32 `protobuf:"varint,29,opt,name=spooled,proto3" json:"spooled,omitempty"`
+	// Traced turns, subagents and helper calls of the profile that are still open.
+	Open int32 `protobuf:"varint,30,opt,name=open,proto3" json:"open,omitempty"`
+	// The background export service is running.
+	Running bool `protobuf:"varint,31,opt,name=running,proto3" json:"running,omitempty"`
+	// What this profile sends off this computer and where: what is exported while export is on, and what would be once it is enabled or
+	// resumes.
+	Leaves string `protobuf:"bytes,32,opt,name=leaves,proto3" json:"leaves,omitempty"`
+	// Short state for a person: "Off", "On, exporting to" followed by the address, "On (keys rejected)", "On (export failing)" or "On
+	// (export paused)".
+	Headline string `protobuf:"bytes,33,opt,name=headline,proto3" json:"headline,omitempty"`
+	// How the headline reads at a glance.
+	Mark v1.Mark `protobuf:"varint,34,opt,name=mark,proto3,enum=icebath.status.v1.Mark" json:"mark,omitempty"`
+	// Question a client asks before Switch moves the profile to the other state: turning export on while it is disabled, or off while it is
+	// enabled.
+	Confirm string `protobuf:"bytes,35,opt,name=confirm,proto3" json:"confirm,omitempty"`
+	// Status summary for a person, one sentence per line, as /langfuse status answers.
+	Said          string `protobuf:"bytes,36,opt,name=said,proto3" json:"said,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *Standing) Reset() {
 	*x = Standing{}
-	mi := &file_icebath_plugins_langfuse_v1_langfuse_proto_msgTypes[1]
+	mi := &file_icebath_plugins_langfuse_v1_langfuse_proto_msgTypes[2]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -133,7 +223,7 @@ func (x *Standing) String() string {
 func (*Standing) ProtoMessage() {}
 
 func (x *Standing) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_langfuse_v1_langfuse_proto_msgTypes[1]
+	mi := &file_icebath_plugins_langfuse_v1_langfuse_proto_msgTypes[2]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -146,7 +236,7 @@ func (x *Standing) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Standing.ProtoReflect.Descriptor instead.
 func (*Standing) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_langfuse_v1_langfuse_proto_rawDescGZIP(), []int{1}
+	return file_icebath_plugins_langfuse_v1_langfuse_proto_rawDescGZIP(), []int{2}
 }
 
 func (x *Standing) GetEnabled() bool {
@@ -373,16 +463,46 @@ func (x *Standing) GetLeaves() string {
 	return ""
 }
 
+func (x *Standing) GetHeadline() string {
+	if x != nil {
+		return x.Headline
+	}
+	return ""
+}
+
+func (x *Standing) GetMark() v1.Mark {
+	if x != nil {
+		return x.Mark
+	}
+	return v1.Mark(0)
+}
+
+func (x *Standing) GetConfirm() string {
+	if x != nil {
+		return x.Confirm
+	}
+	return ""
+}
+
+func (x *Standing) GetSaid() string {
+	if x != nil {
+		return x.Said
+	}
+	return ""
+}
+
+// Langfuse trace export of a profile.
 type StatusResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Standing      *Standing              `protobuf:"bytes,1,opt,name=standing,proto3" json:"standing,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// State of trace export for the profile.
+	Standing      *Standing `protobuf:"bytes,1,opt,name=standing,proto3" json:"standing,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *StatusResponse) Reset() {
 	*x = StatusResponse{}
-	mi := &file_icebath_plugins_langfuse_v1_langfuse_proto_msgTypes[2]
+	mi := &file_icebath_plugins_langfuse_v1_langfuse_proto_msgTypes[3]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -394,7 +514,7 @@ func (x *StatusResponse) String() string {
 func (*StatusResponse) ProtoMessage() {}
 
 func (x *StatusResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_langfuse_v1_langfuse_proto_msgTypes[2]
+	mi := &file_icebath_plugins_langfuse_v1_langfuse_proto_msgTypes[3]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -407,7 +527,7 @@ func (x *StatusResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StatusResponse.ProtoReflect.Descriptor instead.
 func (*StatusResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_langfuse_v1_langfuse_proto_rawDescGZIP(), []int{2}
+	return file_icebath_plugins_langfuse_v1_langfuse_proto_rawDescGZIP(), []int{3}
 }
 
 func (x *StatusResponse) GetStanding() *Standing {
@@ -417,17 +537,20 @@ func (x *StatusResponse) GetStanding() *Standing {
 	return nil
 }
 
+// Asks to turn trace export on or off for a profile.
 type SwitchRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Profile       string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	On            bool                   `protobuf:"varint,2,opt,name=on,proto3" json:"on,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile name, defaults to the active profile when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Turn trace export on, or off when false.
+	On            bool `protobuf:"varint,2,opt,name=on,proto3" json:"on,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *SwitchRequest) Reset() {
 	*x = SwitchRequest{}
-	mi := &file_icebath_plugins_langfuse_v1_langfuse_proto_msgTypes[3]
+	mi := &file_icebath_plugins_langfuse_v1_langfuse_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -439,7 +562,7 @@ func (x *SwitchRequest) String() string {
 func (*SwitchRequest) ProtoMessage() {}
 
 func (x *SwitchRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_langfuse_v1_langfuse_proto_msgTypes[3]
+	mi := &file_icebath_plugins_langfuse_v1_langfuse_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -452,7 +575,7 @@ func (x *SwitchRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SwitchRequest.ProtoReflect.Descriptor instead.
 func (*SwitchRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_langfuse_v1_langfuse_proto_rawDescGZIP(), []int{3}
+	return file_icebath_plugins_langfuse_v1_langfuse_proto_rawDescGZIP(), []int{4}
 }
 
 func (x *SwitchRequest) GetProfile() string {
@@ -469,10 +592,12 @@ func (x *SwitchRequest) GetOn() bool {
 	return false
 }
 
+// Outcome of a change to a profile's trace export.
 type ChangeResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Human-readable status message.
-	Message       string    `protobuf:"bytes,1,opt,name=message,proto3" json:"message,omitempty"`
+	// Sentence saying what happened, for a person.
+	Message string `protobuf:"bytes,1,opt,name=message,proto3" json:"message,omitempty"`
+	// State of trace export after the change.
 	Standing      *Standing `protobuf:"bytes,2,opt,name=standing,proto3" json:"standing,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -480,7 +605,7 @@ type ChangeResponse struct {
 
 func (x *ChangeResponse) Reset() {
 	*x = ChangeResponse{}
-	mi := &file_icebath_plugins_langfuse_v1_langfuse_proto_msgTypes[4]
+	mi := &file_icebath_plugins_langfuse_v1_langfuse_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -492,7 +617,7 @@ func (x *ChangeResponse) String() string {
 func (*ChangeResponse) ProtoMessage() {}
 
 func (x *ChangeResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_langfuse_v1_langfuse_proto_msgTypes[4]
+	mi := &file_icebath_plugins_langfuse_v1_langfuse_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -505,7 +630,7 @@ func (x *ChangeResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ChangeResponse.ProtoReflect.Descriptor instead.
 func (*ChangeResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_langfuse_v1_langfuse_proto_rawDescGZIP(), []int{4}
+	return file_icebath_plugins_langfuse_v1_langfuse_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *ChangeResponse) GetMessage() string {
@@ -522,12 +647,14 @@ func (x *ChangeResponse) GetStanding() *Standing {
 	return nil
 }
 
+// Outcome of a test trace.
 type TestResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Indicates whether Langfuse accepted the test trace.
-	Ok      bool   `protobuf:"varint,1,opt,name=ok,proto3" json:"ok,omitempty"`
+	// Langfuse accepted the test trace.
+	Ok bool `protobuf:"varint,1,opt,name=ok,proto3" json:"ok,omitempty"`
+	// Sentence for a person: where the test trace went and how to find it, or why Langfuse did not accept it.
 	Message string `protobuf:"bytes,2,opt,name=message,proto3" json:"message,omitempty"`
-	// Round-trip duration in milliseconds.
+	// Round-trip time of the test request in milliseconds.
 	Milliseconds  int64 `protobuf:"varint,3,opt,name=milliseconds,proto3" json:"milliseconds,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -535,7 +662,7 @@ type TestResponse struct {
 
 func (x *TestResponse) Reset() {
 	*x = TestResponse{}
-	mi := &file_icebath_plugins_langfuse_v1_langfuse_proto_msgTypes[5]
+	mi := &file_icebath_plugins_langfuse_v1_langfuse_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -547,7 +674,7 @@ func (x *TestResponse) String() string {
 func (*TestResponse) ProtoMessage() {}
 
 func (x *TestResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_langfuse_v1_langfuse_proto_msgTypes[5]
+	mi := &file_icebath_plugins_langfuse_v1_langfuse_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -560,7 +687,7 @@ func (x *TestResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TestResponse.ProtoReflect.Descriptor instead.
 func (*TestResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_langfuse_v1_langfuse_proto_rawDescGZIP(), []int{5}
+	return file_icebath_plugins_langfuse_v1_langfuse_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *TestResponse) GetOk() bool {
@@ -588,9 +715,13 @@ var File_icebath_plugins_langfuse_v1_langfuse_proto protoreflect.FileDescriptor
 
 const file_icebath_plugins_langfuse_v1_langfuse_proto_rawDesc = "" +
 	"\n" +
-	"*icebath/plugins/langfuse/v1/langfuse.proto\x12\x1bicebath.plugins.langfuse.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"*\n" +
+	"*icebath/plugins/langfuse/v1/langfuse.proto\x12\x1bicebath.plugins.langfuse.v1\x1a\x1fgoogle/protobuf/timestamp.proto\x1a icebath/options/v1/options.proto\x1a\x1eicebath/status/v1/status.proto\"*\n" +
 	"\x0eProfileRequest\x12\x18\n" +
-	"\aprofile\x18\x01 \x01(\tR\aprofile\"\x91\a\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\"F\n" +
+	"\vTestRequest\x12\x18\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x02 \x01(\tR\trequestId\"\x88\b\n" +
 	"\bStanding\x12\x18\n" +
 	"\aenabled\x18\x01 \x01(\bR\aenabled\x12\x0e\n" +
 	"\x02on\x18\x02 \x01(\bR\x02on\x12\x10\n" +
@@ -626,7 +757,11 @@ const file_icebath_plugins_langfuse_v1_langfuse_proto_rawDesc = "" +
 	"\aspooled\x18\x1d \x01(\x05R\aspooled\x12\x12\n" +
 	"\x04open\x18\x1e \x01(\x05R\x04open\x12\x18\n" +
 	"\arunning\x18\x1f \x01(\bR\arunning\x12\x16\n" +
-	"\x06leaves\x18  \x01(\tR\x06leaves\"S\n" +
+	"\x06leaves\x18  \x01(\tR\x06leaves\x12\x1a\n" +
+	"\bheadline\x18! \x01(\tR\bheadline\x12+\n" +
+	"\x04mark\x18\" \x01(\x0e2\x17.icebath.status.v1.MarkR\x04mark\x12\x18\n" +
+	"\aconfirm\x18# \x01(\tR\aconfirm\x12\x12\n" +
+	"\x04said\x18$ \x01(\tR\x04said\"S\n" +
 	"\x0eStatusResponse\x12A\n" +
 	"\bstanding\x18\x01 \x01(\v2%.icebath.plugins.langfuse.v1.StandingR\bstanding\"9\n" +
 	"\rSwitchRequest\x12\x18\n" +
@@ -638,12 +773,13 @@ const file_icebath_plugins_langfuse_v1_langfuse_proto_rawDesc = "" +
 	"\fTestResponse\x12\x0e\n" +
 	"\x02ok\x18\x01 \x01(\bR\x02ok\x12\x18\n" +
 	"\amessage\x18\x02 \x01(\tR\amessage\x12\"\n" +
-	"\fmilliseconds\x18\x03 \x01(\x03R\fmilliseconds2\x9b\x03\n" +
-	"\x0fLangfuseService\x12b\n" +
-	"\x06Status\x12+.icebath.plugins.langfuse.v1.ProfileRequest\x1a+.icebath.plugins.langfuse.v1.StatusResponse\x12a\n" +
-	"\x06Switch\x12*.icebath.plugins.langfuse.v1.SwitchRequest\x1a+.icebath.plugins.langfuse.v1.ChangeResponse\x12^\n" +
-	"\x04Test\x12+.icebath.plugins.langfuse.v1.ProfileRequest\x1a).icebath.plugins.langfuse.v1.TestResponse\x12a\n" +
-	"\x05Flush\x12+.icebath.plugins.langfuse.v1.ProfileRequest\x1a+.icebath.plugins.langfuse.v1.ChangeResponseB\x8f\x02\n" +
+	"\fmilliseconds\x18\x03 \x01(\x03R\fmilliseconds2\x9e\x04\n" +
+	"\x0fLangfuseService\x12g\n" +
+	"\x06Status\x12+.icebath.plugins.langfuse.v1.ProfileRequest\x1a+.icebath.plugins.langfuse.v1.StatusResponse\"\x03\x90\x02\x01\x12h\n" +
+	"\x05Watch\x12+.icebath.plugins.langfuse.v1.ProfileRequest\x1a+.icebath.plugins.langfuse.v1.StatusResponse\"\x03\x90\x02\x010\x01\x12f\n" +
+	"\x06Switch\x12*.icebath.plugins.langfuse.v1.SwitchRequest\x1a+.icebath.plugins.langfuse.v1.ChangeResponse\"\x03\x90\x02\x02\x12d\n" +
+	"\x04Test\x12(.icebath.plugins.langfuse.v1.TestRequest\x1a).icebath.plugins.langfuse.v1.TestResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12j\n" +
+	"\x05Flush\x12+.icebath.plugins.langfuse.v1.ProfileRequest\x1a+.icebath.plugins.langfuse.v1.ChangeResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02B\x8f\x02\n" +
 	"\x1fcom.icebath.plugins.langfuse.v1B\rLangfuseProtoP\x01ZNgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/langfuse/v1;langfusev1\xa2\x02\x03IPL\xaa\x02\x1bIcebath.Plugins.Langfuse.V1\xca\x02\x1bIcebath\\Plugins\\Langfuse\\V1\xe2\x02'Icebath\\Plugins\\Langfuse\\V1\\GPBMetadata\xea\x02\x1eIcebath::Plugins::Langfuse::V1b\x06proto3"
 
 var (
@@ -658,34 +794,39 @@ func file_icebath_plugins_langfuse_v1_langfuse_proto_rawDescGZIP() []byte {
 	return file_icebath_plugins_langfuse_v1_langfuse_proto_rawDescData
 }
 
-var file_icebath_plugins_langfuse_v1_langfuse_proto_msgTypes = make([]protoimpl.MessageInfo, 6)
+var file_icebath_plugins_langfuse_v1_langfuse_proto_msgTypes = make([]protoimpl.MessageInfo, 7)
 var file_icebath_plugins_langfuse_v1_langfuse_proto_goTypes = []any{
 	(*ProfileRequest)(nil),        // 0: icebath.plugins.langfuse.v1.ProfileRequest
-	(*Standing)(nil),              // 1: icebath.plugins.langfuse.v1.Standing
-	(*StatusResponse)(nil),        // 2: icebath.plugins.langfuse.v1.StatusResponse
-	(*SwitchRequest)(nil),         // 3: icebath.plugins.langfuse.v1.SwitchRequest
-	(*ChangeResponse)(nil),        // 4: icebath.plugins.langfuse.v1.ChangeResponse
-	(*TestResponse)(nil),          // 5: icebath.plugins.langfuse.v1.TestResponse
-	(*timestamppb.Timestamp)(nil), // 6: google.protobuf.Timestamp
+	(*TestRequest)(nil),           // 1: icebath.plugins.langfuse.v1.TestRequest
+	(*Standing)(nil),              // 2: icebath.plugins.langfuse.v1.Standing
+	(*StatusResponse)(nil),        // 3: icebath.plugins.langfuse.v1.StatusResponse
+	(*SwitchRequest)(nil),         // 4: icebath.plugins.langfuse.v1.SwitchRequest
+	(*ChangeResponse)(nil),        // 5: icebath.plugins.langfuse.v1.ChangeResponse
+	(*TestResponse)(nil),          // 6: icebath.plugins.langfuse.v1.TestResponse
+	(*timestamppb.Timestamp)(nil), // 7: google.protobuf.Timestamp
+	(v1.Mark)(0),                  // 8: icebath.status.v1.Mark
 }
 var file_icebath_plugins_langfuse_v1_langfuse_proto_depIdxs = []int32{
-	6, // 0: icebath.plugins.langfuse.v1.Standing.last:type_name -> google.protobuf.Timestamp
-	6, // 1: icebath.plugins.langfuse.v1.Standing.tried:type_name -> google.protobuf.Timestamp
-	1, // 2: icebath.plugins.langfuse.v1.StatusResponse.standing:type_name -> icebath.plugins.langfuse.v1.Standing
-	1, // 3: icebath.plugins.langfuse.v1.ChangeResponse.standing:type_name -> icebath.plugins.langfuse.v1.Standing
-	0, // 4: icebath.plugins.langfuse.v1.LangfuseService.Status:input_type -> icebath.plugins.langfuse.v1.ProfileRequest
-	3, // 5: icebath.plugins.langfuse.v1.LangfuseService.Switch:input_type -> icebath.plugins.langfuse.v1.SwitchRequest
-	0, // 6: icebath.plugins.langfuse.v1.LangfuseService.Test:input_type -> icebath.plugins.langfuse.v1.ProfileRequest
-	0, // 7: icebath.plugins.langfuse.v1.LangfuseService.Flush:input_type -> icebath.plugins.langfuse.v1.ProfileRequest
-	2, // 8: icebath.plugins.langfuse.v1.LangfuseService.Status:output_type -> icebath.plugins.langfuse.v1.StatusResponse
-	4, // 9: icebath.plugins.langfuse.v1.LangfuseService.Switch:output_type -> icebath.plugins.langfuse.v1.ChangeResponse
-	5, // 10: icebath.plugins.langfuse.v1.LangfuseService.Test:output_type -> icebath.plugins.langfuse.v1.TestResponse
-	4, // 11: icebath.plugins.langfuse.v1.LangfuseService.Flush:output_type -> icebath.plugins.langfuse.v1.ChangeResponse
-	8, // [8:12] is the sub-list for method output_type
-	4, // [4:8] is the sub-list for method input_type
-	4, // [4:4] is the sub-list for extension type_name
-	4, // [4:4] is the sub-list for extension extendee
-	0, // [0:4] is the sub-list for field type_name
+	7,  // 0: icebath.plugins.langfuse.v1.Standing.last:type_name -> google.protobuf.Timestamp
+	7,  // 1: icebath.plugins.langfuse.v1.Standing.tried:type_name -> google.protobuf.Timestamp
+	8,  // 2: icebath.plugins.langfuse.v1.Standing.mark:type_name -> icebath.status.v1.Mark
+	2,  // 3: icebath.plugins.langfuse.v1.StatusResponse.standing:type_name -> icebath.plugins.langfuse.v1.Standing
+	2,  // 4: icebath.plugins.langfuse.v1.ChangeResponse.standing:type_name -> icebath.plugins.langfuse.v1.Standing
+	0,  // 5: icebath.plugins.langfuse.v1.LangfuseService.Status:input_type -> icebath.plugins.langfuse.v1.ProfileRequest
+	0,  // 6: icebath.plugins.langfuse.v1.LangfuseService.Watch:input_type -> icebath.plugins.langfuse.v1.ProfileRequest
+	4,  // 7: icebath.plugins.langfuse.v1.LangfuseService.Switch:input_type -> icebath.plugins.langfuse.v1.SwitchRequest
+	1,  // 8: icebath.plugins.langfuse.v1.LangfuseService.Test:input_type -> icebath.plugins.langfuse.v1.TestRequest
+	0,  // 9: icebath.plugins.langfuse.v1.LangfuseService.Flush:input_type -> icebath.plugins.langfuse.v1.ProfileRequest
+	3,  // 10: icebath.plugins.langfuse.v1.LangfuseService.Status:output_type -> icebath.plugins.langfuse.v1.StatusResponse
+	3,  // 11: icebath.plugins.langfuse.v1.LangfuseService.Watch:output_type -> icebath.plugins.langfuse.v1.StatusResponse
+	5,  // 12: icebath.plugins.langfuse.v1.LangfuseService.Switch:output_type -> icebath.plugins.langfuse.v1.ChangeResponse
+	6,  // 13: icebath.plugins.langfuse.v1.LangfuseService.Test:output_type -> icebath.plugins.langfuse.v1.TestResponse
+	5,  // 14: icebath.plugins.langfuse.v1.LangfuseService.Flush:output_type -> icebath.plugins.langfuse.v1.ChangeResponse
+	10, // [10:15] is the sub-list for method output_type
+	5,  // [5:10] is the sub-list for method input_type
+	5,  // [5:5] is the sub-list for extension type_name
+	5,  // [5:5] is the sub-list for extension extendee
+	0,  // [0:5] is the sub-list for field type_name
 }
 
 func init() { file_icebath_plugins_langfuse_v1_langfuse_proto_init() }
@@ -699,7 +840,7 @@ func file_icebath_plugins_langfuse_v1_langfuse_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_icebath_plugins_langfuse_v1_langfuse_proto_rawDesc), len(file_icebath_plugins_langfuse_v1_langfuse_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   6,
+			NumMessages:   7,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

@@ -78,8 +78,8 @@ type Call struct {
 type Outcome struct {
 	Success         bool      `json:"success"`
 	Error           string    `json:"error,omitempty"`
-	FilePath        string    `json:"file_path"`
-	FilePaths       []string  `json:"file_paths"`
+	FilePath        string    `json:"file_path" tools:"saved"`
+	FilePaths       []string  `json:"file_paths" tools:"saved"`
 	MediaTag        string    `json:"media_tag"`
 	Provider        string    `json:"provider"`
 	VoiceCompatible bool      `json:"voice_compatible"`
@@ -109,8 +109,8 @@ func (o Outcome) Result() string {
 	return tools.JSON(map[string]any{"error": tools.BoundError(o.Error), "success": false})
 }
 
-// Settings location displayed in TTS configuration error messages.
-const ttsPlace = "/voice"
+// ttsPlace is the slash command that shows the text-to-speech settings, named in TTS configuration error messages.
+const ttsPlace = "/settings " + speechconfig.TTS
 
 // chosenVoice returns the normalized voice name configured in tts.provider, or empty for Automatic.
 func (j *Job) chosenVoice() string {
@@ -164,7 +164,7 @@ func unspoken(name string) string {
 	if name == "" {
 		return "No text-to-speech service is ready. Configure a service in " + ttsPlace + "."
 	}
-	return "Unknown text-to-speech service " + name + ". Choose a service in " + ttsPlace + "."
+	return "Unknown text-to-speech service " + name + ". Choose a service with /speech <service>."
 }
 
 // Speaking describes the voice that reads replies aloud and its readiness state.

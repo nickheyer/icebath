@@ -47,88 +47,102 @@ const (
 var (
 	vaultServiceListSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_vault_v1_vault_proto.Services().ByName("VaultService").Methods().ByName("List"),
-			Procedure:  VaultServiceListProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_vault_v1_vault_proto.Services().ByName("VaultService").Methods().ByName("List"),
+			Procedure:        VaultServiceListProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	vaultServiceAddSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_vault_v1_vault_proto.Services().ByName("VaultService").Methods().ByName("Add"),
-			Procedure:  VaultServiceAddProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_vault_v1_vault_proto.Services().ByName("VaultService").Methods().ByName("Add"),
+			Procedure:        VaultServiceAddProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	vaultServiceItemSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_vault_v1_vault_proto.Services().ByName("VaultService").Methods().ByName("Item"),
-			Procedure:  VaultServiceItemProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_vault_v1_vault_proto.Services().ByName("VaultService").Methods().ByName("Item"),
+			Procedure:        VaultServiceItemProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	vaultServiceChangeSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_vault_v1_vault_proto.Services().ByName("VaultService").Methods().ByName("Change"),
-			Procedure:  VaultServiceChangeProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_vault_v1_vault_proto.Services().ByName("VaultService").Methods().ByName("Change"),
+			Procedure:        VaultServiceChangeProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	vaultServiceRemoveSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_vault_v1_vault_proto.Services().ByName("VaultService").Methods().ByName("Remove"),
-			Procedure:  VaultServiceRemoveProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_vault_v1_vault_proto.Services().ByName("VaultService").Methods().ByName("Remove"),
+			Procedure:        VaultServiceRemoveProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	vaultServiceSetSourceSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_vault_v1_vault_proto.Services().ByName("VaultService").Methods().ByName("SetSource"),
-			Procedure:  VaultServiceSetSourceProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_vault_v1_vault_proto.Services().ByName("VaultService").Methods().ByName("SetSource"),
+			Procedure:        VaultServiceSetSourceProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	vaultServiceMoveKeySpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_vault_v1_vault_proto.Services().ByName("VaultService").Methods().ByName("MoveKey"),
-			Procedure:  VaultServiceMoveKeyProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_vault_v1_vault_proto.Services().ByName("VaultService").Methods().ByName("MoveKey"),
+			Procedure:        VaultServiceMoveKeyProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	vaultServiceUnlockSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_vault_v1_vault_proto.Services().ByName("VaultService").Methods().ByName("Unlock"),
-			Procedure:  VaultServiceUnlockProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_vault_v1_vault_proto.Services().ByName("VaultService").Methods().ByName("Unlock"),
+			Procedure:        VaultServiceUnlockProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	vaultServiceLockSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_vault_v1_vault_proto.Services().ByName("VaultService").Methods().ByName("Lock"),
-			Procedure:  VaultServiceLockProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_vault_v1_vault_proto.Services().ByName("VaultService").Methods().ByName("Lock"),
+			Procedure:        VaultServiceLockProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 )
 
 // VaultServiceClient is a client for the icebath.vault.v1.VaultService service.
 type VaultServiceClient interface {
-	// Lists unlocked vault items, password manager sources, key storage location, and item schemas.
+	// Lists the items of the profile's own vault and of every unlocked password manager, the password managers, where the vault key is,
+	// and the kinds of item with their fields and the steps a client asks them in.
 	List(context.Context, *v1.ListRequest) (*v1.ListResponse, error)
-	// Adds a new item to the profile's local vault.
+	// Saves a new item in the profile's own vault. The site must start with https:// or http://. A request sent again with the same
+	// request_id gets the first answer and does nothing twice.
 	Add(context.Context, *v1.AddRequest) (*v1.AddResponse, error)
-	// Returns an item's editable fields without exposing secret values.
+	// Returns an item and, for an item of the profile's own vault, each of its fields: the value of a field that is not secret, and
+	// whether a secret field is set.
 	Item(context.Context, *v1.ItemRequest) (*v1.ItemResponse, error)
-	// Updates a single field on a local vault item.
+	// Changes one field of an item in the profile's own vault. A site must start with https:// or http://.
 	Change(context.Context, *v1.ChangeRequest) (*v1.AddResponse, error)
-	// Deletes an item from the profile's local vault.
+	// Removes an item from the profile's own vault. A request sent again with the same request_id gets the first answer and does nothing
+	// twice.
 	Remove(context.Context, *v1.RemoveRequest) (*v1.RemoveResponse, error)
-	// Enables or disables an external password manager source.
+	// Turns a password manager on or off as a source of website accounts. Turning it off locks it.
 	SetSource(context.Context, *v1.SetSourceRequest) (*v1.SetSourceResponse, error)
-	// Migrates the vault encryption key between the OS keychain and file storage after verifying the copy.
-	MoveKey(context.Context, *v1.MoveKeyRequest) (*v1.Key, error)
-	// Unlocks a password manager source for the current session using its master password.
+	// Moves the vault key between the system keychain and a file beside the vault, deleting the old copy only once the new one opens the
+	// vault. Before the first item is saved it sets where the key is made.
+	MoveKey(context.Context, *v1.MoveKeyRequest) (*v1.MoveKeyResponse, error)
+	// Unlocks a password manager with its master password until icebath stops or the unlock times out.
 	Unlock(context.Context, *v1.UnlockRequest) (*v1.UnlockResponse, error)
-	// Locks one password manager source, or all sources when name is empty.
+	// Locks one password manager, or every password manager when name is empty.
 	Lock(context.Context, *v1.LockRequest) (*v1.LockResponse, error)
 }
 
@@ -140,23 +154,28 @@ func NewVaultServiceClient(client *connect.Client) VaultServiceClient {
 
 // VaultServiceHandler is an implementation of the icebath.vault.v1.VaultService service.
 type VaultServiceHandler interface {
-	// Lists unlocked vault items, password manager sources, key storage location, and item schemas.
+	// Lists the items of the profile's own vault and of every unlocked password manager, the password managers, where the vault key is,
+	// and the kinds of item with their fields and the steps a client asks them in.
 	List(context.Context, *v1.ListRequest) (*v1.ListResponse, error)
-	// Adds a new item to the profile's local vault.
+	// Saves a new item in the profile's own vault. The site must start with https:// or http://. A request sent again with the same
+	// request_id gets the first answer and does nothing twice.
 	Add(context.Context, *v1.AddRequest) (*v1.AddResponse, error)
-	// Returns an item's editable fields without exposing secret values.
+	// Returns an item and, for an item of the profile's own vault, each of its fields: the value of a field that is not secret, and
+	// whether a secret field is set.
 	Item(context.Context, *v1.ItemRequest) (*v1.ItemResponse, error)
-	// Updates a single field on a local vault item.
+	// Changes one field of an item in the profile's own vault. A site must start with https:// or http://.
 	Change(context.Context, *v1.ChangeRequest) (*v1.AddResponse, error)
-	// Deletes an item from the profile's local vault.
+	// Removes an item from the profile's own vault. A request sent again with the same request_id gets the first answer and does nothing
+	// twice.
 	Remove(context.Context, *v1.RemoveRequest) (*v1.RemoveResponse, error)
-	// Enables or disables an external password manager source.
+	// Turns a password manager on or off as a source of website accounts. Turning it off locks it.
 	SetSource(context.Context, *v1.SetSourceRequest) (*v1.SetSourceResponse, error)
-	// Migrates the vault encryption key between the OS keychain and file storage after verifying the copy.
-	MoveKey(context.Context, *v1.MoveKeyRequest) (*v1.Key, error)
-	// Unlocks a password manager source for the current session using its master password.
+	// Moves the vault key between the system keychain and a file beside the vault, deleting the old copy only once the new one opens the
+	// vault. Before the first item is saved it sets where the key is made.
+	MoveKey(context.Context, *v1.MoveKeyRequest) (*v1.MoveKeyResponse, error)
+	// Unlocks a password manager with its master password until icebath stops or the unlock times out.
 	Unlock(context.Context, *v1.UnlockRequest) (*v1.UnlockResponse, error)
-	// Locks one password manager source, or all sources when name is empty.
+	// Locks one password manager, or every password manager when name is empty.
 	Lock(context.Context, *v1.LockRequest) (*v1.LockResponse, error)
 }
 
@@ -204,7 +223,7 @@ func (UnimplementedVaultServiceHandler) SetSource(context.Context, *v1.SetSource
 	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.vault.v1.VaultService.SetSource is not implemented")
 }
 
-func (UnimplementedVaultServiceHandler) MoveKey(context.Context, *v1.MoveKeyRequest) (*v1.Key, error) {
+func (UnimplementedVaultServiceHandler) MoveKey(context.Context, *v1.MoveKeyRequest) (*v1.MoveKeyResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.vault.v1.VaultService.MoveKey is not implemented")
 }
 
@@ -268,8 +287,8 @@ func (c *vaultServiceClient) SetSource(ctx context.Context, req *v1.SetSourceReq
 	return &res, nil
 }
 
-func (c *vaultServiceClient) MoveKey(ctx context.Context, req *v1.MoveKeyRequest) (*v1.Key, error) {
-	var res v1.Key
+func (c *vaultServiceClient) MoveKey(ctx context.Context, req *v1.MoveKeyRequest) (*v1.MoveKeyResponse, error) {
+	var res v1.MoveKeyResponse
 	if err := c.client.CallUnary(ctx, vaultServiceMoveKeySpec(), req, &res); err != nil {
 		return nil, err
 	}

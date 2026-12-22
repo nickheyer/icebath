@@ -2,6 +2,8 @@ package pipeline
 
 import (
 	"context"
+	"errors"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -32,6 +34,21 @@ type Standing struct {
 	Problems, Warnings []string
 	// True if the Teams pipeline service is running locally.
 	Running bool
+}
+
+// Watched lists the files whose changes can change what Standing and Jobs report for cfg, whichever icebath process makes them: the
+// pipeline's state file and the folder of the Microsoft Graph subscriptions.
+func Watched(cfg *config.Config) []string {
+	return []string{statePath(cfg), msgraph.Folder(cfg)}
+}
+
+// Moved returns a channel that closes at the next change of a background service of this process, such as the Teams meetings service
+// starting or stopping, or nil, which never closes, when the pipeline has no runner.
+func (p *Pipeline) Moved() <-chan struct{} {
+	if p.host == nil {
+		return nil
+	}
+	return p.host.ServicesMoved()
 }
 
 // Used reports whether the profile has enabled the pipeline or created state on disk.
@@ -124,10 +141,11 @@ func (p *Pipeline) warnings(_ *config.Config, s Standing) []string {
 			"/teams-pipeline maintain now.")
 	}
 	if !s.Running {
-		out = append(out, "The Teams meetings service is not running locally. Start icebath server or run /services up teams-pipeline.")
+		out = append(out, "The Teams meetings service is not running. Start icebath, or run /services up teams-pipeline.")
 	}
 	if failed := s.Jobs[Failed]; failed > 0 {
-		out = append(out, "Some meeting jobs failed. Run /teams-pipeline jobs failed to list them, or /teams-pipeline run <id> to retry.")
+		out = append(out, "Some meeting jobs failed. Run /teams-pipeline jobs failed to list them, /teams-pipeline run to retry the latest, "+
+			"or /teams-pipeline run <id> to retry one.")
 	}
 	return out
 }
@@ -165,15 +183,16 @@ func (p *Pipeline) Token(ctx context.Context, cfg *config.Config, fresh bool) (m
 	return client.Health(), nil
 }
 
-// Jobs returns up to limit jobs for cfg (matching status if non-empty), ordered most recently updated first.
-func Jobs(cfg *config.Config, status string, limit int) ([]Job, error) {
+// Jobs returns up to limit jobs for cfg (limit 0 for all) whose status is one of statuses (any status when statuses is empty), ordered
+// most recently updated first.
+func Jobs(cfg *config.Config, statuses []string, limit int) ([]Job, error) {
 	state, err := Load(cfg)
 	if err != nil {
 		return nil, err
 	}
 	var out []Job
 	for _, job := range state.Sorted() {
-		if status != "" && job.Status != status {
+		if len(statuses) > 0 && !slices.Contains(statuses, job.Status) {
 			continue
 		}
 		out = append(out, *job)
@@ -182,6 +201,55 @@ func Jobs(cfg *config.Config, status string, limit int) ([]Job, error) {
 		}
 	}
 	return out, nil
+}
+
+// CheckStatuses refuses a status that is none of Statuses, naming the statuses a job can have, so a misspelt filter is not answered
+// with no jobs.
+func CheckStatuses(statuses []string) error {
+	for _, status := range statuses {
+		if !slices.Contains(Statuses, status) {
+			return errors.New("Unknown job status " + status + ". Known statuses: " + strings.Join(Statuses, ", ") + ".")
+		}
+	}
+	return nil
+}
+
+// Latest returns the most recently updated job of cfg whose status is one of statuses, and false when no job has one of them.
+func Latest(cfg *config.Config, statuses ...string) (Job, bool) {
+	jobs, err := Jobs(cfg, statuses, 1)
+	if err != nil || len(jobs) == 0 {
+		return Job{}, false
+	}
+	return jobs[0], true
+}
+
+// Retried returns the job a retry of id runs: the job or meeting id names, or for an empty id the latest failed meeting or meeting with
+// a retry pending. The error is the sentence that says why there is none.
+func Retried(cfg *config.Config, id string) (Job, error) {
+	return picked(cfg, id, "No failed meetings or pending retries.", Failed, Retrying)
+}
+
+// Summarized returns the job a read of id shows: the job or meeting id names, or for an empty id the latest summarized meeting. The
+// error is the sentence that says why there is none.
+func Summarized(cfg *config.Config, id string) (Job, error) {
+	return picked(cfg, id, "No meeting summaries yet.", Completed)
+}
+
+// picked returns the job or meeting id names, or for an empty id the latest job whose status is one of statuses, refusing with none
+// when there is no such job.
+func picked(cfg *config.Config, id, none string, statuses ...string) (Job, error) {
+	if id = strings.TrimSpace(id); id != "" {
+		job, ok := Find(cfg, id)
+		if !ok {
+			return Job{}, errors.New("Job " + id + " not found. List meeting jobs with /teams-pipeline jobs.")
+		}
+		return job, nil
+	}
+	job, ok := Latest(cfg, statuses...)
+	if !ok {
+		return Job{}, errors.New(none)
+	}
+	return job, nil
 }
 
 // Find looks up a job by job ID or meeting ID.

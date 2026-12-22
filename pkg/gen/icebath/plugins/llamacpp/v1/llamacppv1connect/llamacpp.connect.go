@@ -27,8 +27,14 @@ const (
 	// LocalModelsServiceOverviewProcedure is the procedure name of the LocalModelsService's Overview
 	// RPC.
 	LocalModelsServiceOverviewProcedure = "/icebath.plugins.llamacpp.v1.LocalModelsService/Overview"
+	// LocalModelsServiceWatchOverviewProcedure is the procedure name of the LocalModelsService's
+	// WatchOverview RPC.
+	LocalModelsServiceWatchOverviewProcedure = "/icebath.plugins.llamacpp.v1.LocalModelsService/WatchOverview"
 	// LocalModelsServiceCatalogProcedure is the procedure name of the LocalModelsService's Catalog RPC.
 	LocalModelsServiceCatalogProcedure = "/icebath.plugins.llamacpp.v1.LocalModelsService/Catalog"
+	// LocalModelsServiceWatchCatalogProcedure is the procedure name of the LocalModelsService's
+	// WatchCatalog RPC.
+	LocalModelsServiceWatchCatalogProcedure = "/icebath.plugins.llamacpp.v1.LocalModelsService/WatchCatalog"
 	// LocalModelsServiceRefreshProcedure is the procedure name of the LocalModelsService's Refresh RPC.
 	LocalModelsServiceRefreshProcedure = "/icebath.plugins.llamacpp.v1.LocalModelsService/Refresh"
 	// LocalModelsServiceSearchProcedure is the procedure name of the LocalModelsService's Search RPC.
@@ -67,156 +73,224 @@ const (
 	LocalModelsServiceRetryProcedure = "/icebath.plugins.llamacpp.v1.LocalModelsService/Retry"
 	// LocalModelsServiceJobsProcedure is the procedure name of the LocalModelsService's Jobs RPC.
 	LocalModelsServiceJobsProcedure = "/icebath.plugins.llamacpp.v1.LocalModelsService/Jobs"
+	// LocalModelsServiceFollowProcedure is the procedure name of the LocalModelsService's Follow RPC.
+	LocalModelsServiceFollowProcedure = "/icebath.plugins.llamacpp.v1.LocalModelsService/Follow"
+	// LocalModelsServiceWatchJobsProcedure is the procedure name of the LocalModelsService's WatchJobs
+	// RPC.
+	LocalModelsServiceWatchJobsProcedure = "/icebath.plugins.llamacpp.v1.LocalModelsService/WatchJobs"
 	// LocalModelsServicePauseProcedure is the procedure name of the LocalModelsService's Pause RPC.
 	LocalModelsServicePauseProcedure = "/icebath.plugins.llamacpp.v1.LocalModelsService/Pause"
+	// LocalModelsServiceResumeProcedure is the procedure name of the LocalModelsService's Resume RPC.
+	LocalModelsServiceResumeProcedure = "/icebath.plugins.llamacpp.v1.LocalModelsService/Resume"
 )
 
 var (
 	localModelsServiceOverviewSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_llamacpp_v1_llamacpp_proto.Services().ByName("LocalModelsService").Methods().ByName("Overview"),
-			Procedure:  LocalModelsServiceOverviewProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_llamacpp_v1_llamacpp_proto.Services().ByName("LocalModelsService").Methods().ByName("Overview"),
+			Procedure:        LocalModelsServiceOverviewProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
+		}
+	})
+	localModelsServiceWatchOverviewSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeServer,
+			Schema:           v1.File_icebath_plugins_llamacpp_v1_llamacpp_proto.Services().ByName("LocalModelsService").Methods().ByName("WatchOverview"),
+			Procedure:        LocalModelsServiceWatchOverviewProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	localModelsServiceCatalogSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_llamacpp_v1_llamacpp_proto.Services().ByName("LocalModelsService").Methods().ByName("Catalog"),
-			Procedure:  LocalModelsServiceCatalogProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_llamacpp_v1_llamacpp_proto.Services().ByName("LocalModelsService").Methods().ByName("Catalog"),
+			Procedure:        LocalModelsServiceCatalogProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
+		}
+	})
+	localModelsServiceWatchCatalogSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeServer,
+			Schema:           v1.File_icebath_plugins_llamacpp_v1_llamacpp_proto.Services().ByName("LocalModelsService").Methods().ByName("WatchCatalog"),
+			Procedure:        LocalModelsServiceWatchCatalogProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	localModelsServiceRefreshSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_llamacpp_v1_llamacpp_proto.Services().ByName("LocalModelsService").Methods().ByName("Refresh"),
-			Procedure:  LocalModelsServiceRefreshProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_llamacpp_v1_llamacpp_proto.Services().ByName("LocalModelsService").Methods().ByName("Refresh"),
+			Procedure:        LocalModelsServiceRefreshProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	localModelsServiceSearchSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_llamacpp_v1_llamacpp_proto.Services().ByName("LocalModelsService").Methods().ByName("Search"),
-			Procedure:  LocalModelsServiceSearchProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_llamacpp_v1_llamacpp_proto.Services().ByName("LocalModelsService").Methods().ByName("Search"),
+			Procedure:        LocalModelsServiceSearchProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	localModelsServiceFilesSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_llamacpp_v1_llamacpp_proto.Services().ByName("LocalModelsService").Methods().ByName("Files"),
-			Procedure:  LocalModelsServiceFilesProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_llamacpp_v1_llamacpp_proto.Services().ByName("LocalModelsService").Methods().ByName("Files"),
+			Procedure:        LocalModelsServiceFilesProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	localModelsServiceLicenseSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_llamacpp_v1_llamacpp_proto.Services().ByName("LocalModelsService").Methods().ByName("License"),
-			Procedure:  LocalModelsServiceLicenseProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_llamacpp_v1_llamacpp_proto.Services().ByName("LocalModelsService").Methods().ByName("License"),
+			Procedure:        LocalModelsServiceLicenseProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	localModelsServiceServersSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_llamacpp_v1_llamacpp_proto.Services().ByName("LocalModelsService").Methods().ByName("Servers"),
-			Procedure:  LocalModelsServiceServersProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_llamacpp_v1_llamacpp_proto.Services().ByName("LocalModelsService").Methods().ByName("Servers"),
+			Procedure:        LocalModelsServiceServersProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	localModelsServiceAddServerSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_llamacpp_v1_llamacpp_proto.Services().ByName("LocalModelsService").Methods().ByName("AddServer"),
-			Procedure:  LocalModelsServiceAddServerProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_llamacpp_v1_llamacpp_proto.Services().ByName("LocalModelsService").Methods().ByName("AddServer"),
+			Procedure:        LocalModelsServiceAddServerProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	localModelsServiceInstallSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_llamacpp_v1_llamacpp_proto.Services().ByName("LocalModelsService").Methods().ByName("Install"),
-			Procedure:  LocalModelsServiceInstallProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_llamacpp_v1_llamacpp_proto.Services().ByName("LocalModelsService").Methods().ByName("Install"),
+			Procedure:        LocalModelsServiceInstallProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	localModelsServiceDownloadSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_llamacpp_v1_llamacpp_proto.Services().ByName("LocalModelsService").Methods().ByName("Download"),
-			Procedure:  LocalModelsServiceDownloadProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_llamacpp_v1_llamacpp_proto.Services().ByName("LocalModelsService").Methods().ByName("Download"),
+			Procedure:        LocalModelsServiceDownloadProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	localModelsServiceUseSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_llamacpp_v1_llamacpp_proto.Services().ByName("LocalModelsService").Methods().ByName("Use"),
-			Procedure:  LocalModelsServiceUseProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_llamacpp_v1_llamacpp_proto.Services().ByName("LocalModelsService").Methods().ByName("Use"),
+			Procedure:        LocalModelsServiceUseProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	localModelsServiceChooseSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_llamacpp_v1_llamacpp_proto.Services().ByName("LocalModelsService").Methods().ByName("Choose"),
-			Procedure:  LocalModelsServiceChooseProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_llamacpp_v1_llamacpp_proto.Services().ByName("LocalModelsService").Methods().ByName("Choose"),
+			Procedure:        LocalModelsServiceChooseProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	localModelsServiceCheckSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_llamacpp_v1_llamacpp_proto.Services().ByName("LocalModelsService").Methods().ByName("Check"),
-			Procedure:  LocalModelsServiceCheckProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_llamacpp_v1_llamacpp_proto.Services().ByName("LocalModelsService").Methods().ByName("Check"),
+			Procedure:        LocalModelsServiceCheckProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	localModelsServiceLoadSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_llamacpp_v1_llamacpp_proto.Services().ByName("LocalModelsService").Methods().ByName("Load"),
-			Procedure:  LocalModelsServiceLoadProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_llamacpp_v1_llamacpp_proto.Services().ByName("LocalModelsService").Methods().ByName("Load"),
+			Procedure:        LocalModelsServiceLoadProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	localModelsServiceUnloadSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_llamacpp_v1_llamacpp_proto.Services().ByName("LocalModelsService").Methods().ByName("Unload"),
-			Procedure:  LocalModelsServiceUnloadProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_llamacpp_v1_llamacpp_proto.Services().ByName("LocalModelsService").Methods().ByName("Unload"),
+			Procedure:        LocalModelsServiceUnloadProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	localModelsServiceDeleteSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_llamacpp_v1_llamacpp_proto.Services().ByName("LocalModelsService").Methods().ByName("Delete"),
-			Procedure:  LocalModelsServiceDeleteProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_llamacpp_v1_llamacpp_proto.Services().ByName("LocalModelsService").Methods().ByName("Delete"),
+			Procedure:        LocalModelsServiceDeleteProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	localModelsServiceStartSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_llamacpp_v1_llamacpp_proto.Services().ByName("LocalModelsService").Methods().ByName("Start"),
-			Procedure:  LocalModelsServiceStartProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_llamacpp_v1_llamacpp_proto.Services().ByName("LocalModelsService").Methods().ByName("Start"),
+			Procedure:        LocalModelsServiceStartProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	localModelsServiceStopSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_llamacpp_v1_llamacpp_proto.Services().ByName("LocalModelsService").Methods().ByName("Stop"),
-			Procedure:  LocalModelsServiceStopProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_llamacpp_v1_llamacpp_proto.Services().ByName("LocalModelsService").Methods().ByName("Stop"),
+			Procedure:        LocalModelsServiceStopProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	localModelsServiceRetrySpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_llamacpp_v1_llamacpp_proto.Services().ByName("LocalModelsService").Methods().ByName("Retry"),
-			Procedure:  LocalModelsServiceRetryProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_llamacpp_v1_llamacpp_proto.Services().ByName("LocalModelsService").Methods().ByName("Retry"),
+			Procedure:        LocalModelsServiceRetryProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	localModelsServiceJobsSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_llamacpp_v1_llamacpp_proto.Services().ByName("LocalModelsService").Methods().ByName("Jobs"),
-			Procedure:  LocalModelsServiceJobsProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_llamacpp_v1_llamacpp_proto.Services().ByName("LocalModelsService").Methods().ByName("Jobs"),
+			Procedure:        LocalModelsServiceJobsProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
+		}
+	})
+	localModelsServiceFollowSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeServer,
+			Schema:           v1.File_icebath_plugins_llamacpp_v1_llamacpp_proto.Services().ByName("LocalModelsService").Methods().ByName("Follow"),
+			Procedure:        LocalModelsServiceFollowProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
+		}
+	})
+	localModelsServiceWatchJobsSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeServer,
+			Schema:           v1.File_icebath_plugins_llamacpp_v1_llamacpp_proto.Services().ByName("LocalModelsService").Methods().ByName("WatchJobs"),
+			Procedure:        LocalModelsServiceWatchJobsProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	localModelsServicePauseSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_llamacpp_v1_llamacpp_proto.Services().ByName("LocalModelsService").Methods().ByName("Pause"),
-			Procedure:  LocalModelsServicePauseProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_llamacpp_v1_llamacpp_proto.Services().ByName("LocalModelsService").Methods().ByName("Pause"),
+			Procedure:        LocalModelsServicePauseProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
+		}
+	})
+	localModelsServiceResumeSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_llamacpp_v1_llamacpp_proto.Services().ByName("LocalModelsService").Methods().ByName("Resume"),
+			Procedure:        LocalModelsServiceResumeProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 )
@@ -224,47 +298,81 @@ var (
 // LocalModelsServiceClient is a client for the icebath.plugins.llamacpp.v1.LocalModelsService
 // service.
 type LocalModelsServiceClient interface {
-	// Returns host hardware info, engine ladder, server state, local models, and background jobs.
+	// Returns the computer's hardware, the engine ladder, the server state, the local models and the background jobs.
 	Overview(context.Context, *v1.OverviewRequest) (*v1.OverviewResponse, error)
-	// Returns catalog models annotated with hardware fit estimates and the top recommendation.
+	// Streams what Overview answers at once, then again each time it changes: a job starts, moves, pauses or ends, the server starts or
+	// stops, a model loads, unloads, is used, downloaded or deleted, an engine is installed, fails or is cleared, supervision changes, or
+	// a setting changes. The readings of the computer (free memory, GPU load, battery, free disk) are taken again with each such change
+	// and do not cause one by themselves. A message is sent only when it differs from the one before.
+	WatchOverview(context.Context, *v1.OverviewRequest) (LocalModelsServiceWatchOverviewClientStream, error)
+	// Returns catalog models annotated with hardware fit estimates and the top recommendation. With no catalog kept yet it fetches the
+	// catalog from Hugging Face first, which can take minutes, and a catalog older than a few hours is refreshed in the background.
 	Catalog(context.Context, *v1.CatalogRequest) (*v1.CatalogResponse, error)
-	// Refreshes the model catalog from icebath.app.
+	// Streams what Catalog answers at once, then again each time it changes: the catalog is refreshed, a model is downloaded or deleted,
+	// an engine is installed, fails or is cleared, the server starts or stops, a model's speed is measured, an architecture's needs are
+	// learned, or a setting changes. A message is sent only when it differs from the one before.
+	WatchCatalog(context.Context, *v1.CatalogRequest) (LocalModelsServiceWatchCatalogClientStream, error)
+	// Refreshes the model catalog from Hugging Face.
 	Refresh(context.Context, *v1.RefreshRequest) (*v1.ActionResponse, error)
-	// Searches Hugging Face for GGUF model repositories matching the query.
+	// Searches Hugging Face for GGUF model repositories matching the words.
 	Search(context.Context, *v1.SearchRequest) (*v1.SearchResponse, error)
-	// Lists quantizations/builds in a Hugging Face repository with hardware fit estimates and license info.
+	// Lists the builds in a Hugging Face repository with hardware fit estimates and the repository's license.
 	Files(context.Context, *v1.FilesRequest) (*v1.FilesResponse, error)
-	// Returns the license declared on a Hugging Face repository model card.
+	// Returns the license declared on a Hugging Face repository's model card.
 	License(context.Context, *v1.LicenseRequest) (*v1.LicenseResponse, error)
-	// Discovers other local model servers running on this host and their available models.
+	// Discovers other llama.cpp servers running on the server's computer, on the default llama-server port and the ports of the
+	// llamacpp.detect_ports setting, and the models they serve.
 	Servers(context.Context, *v1.ServersRequest) (*v1.ServersResponse, error)
-	// Registers a discovered local model server as a profile provider.
+	// Adds a llama.cpp server Servers found to the profile as a model provider. A server the profile already has is refused. A request
+	// sent again with the same request_id gets the first answer and does nothing twice.
 	AddServer(context.Context, *v1.AddServerRequest) (*v1.ActionResponse, error)
-	// Starts a background job to install the best compatible llama.cpp engine from the backend ladder.
+	// Starts a background job that installs the best compatible llama.cpp engine from the engine ladder, and answers with the job. A
+	// request sent again with the same request_id gets the first answer and does nothing twice.
 	Install(context.Context, *v1.InstallRequest) (*v1.JobResponse, error)
-	// Starts a background job to download a catalog model or Hugging Face repository build.
+	// Starts a background job that downloads a catalog model or a chosen build of a Hugging Face repository, and answers with the job. A
+	// request sent again with the same request_id gets the first answer and does nothing twice.
 	Download(context.Context, *v1.DownloadRequest) (*v1.JobResponse, error)
-	// Sets a model as the default for new sessions, installing the engine, downloading the model, starting the server, and loading it as needed.
+	// Starts a background job that makes a model the default for new sessions, installing the engine, downloading the model, starting the
+	// server and loading the model as needed, and answers with the job. A request sent again with the same request_id gets the first
+	// answer and does nothing twice.
 	Use(context.Context, *v1.ModelRequest) (*v1.JobResponse, error)
-	// Sets an already-downloaded model as the default for new sessions without starting the server.
+	// Makes an already downloaded model the default for new sessions without starting the server. A request sent again with the same
+	// request_id gets the first answer and does nothing twice.
 	Choose(context.Context, *v1.ModelRequest) (*v1.ActionResponse, error)
-	// Verifies downloaded model files against their expected SHA-256 checksums.
+	// Starts a background job that verifies a downloaded model's files against their recorded SHA-256 checksums, and answers with the job.
+	// A request sent again with the same request_id gets the first answer and does nothing twice.
 	Check(context.Context, *v1.ModelRequest) (*v1.JobResponse, error)
-	// Loads a model into the local llama.cpp server, starting the server if stopped.
+	// Starts a background job that loads a model into the local llama.cpp server, starting the server when it is stopped, and answers
+	// with the job. A request sent again with the same request_id gets the first answer and does nothing twice.
 	Load(context.Context, *v1.ModelRequest) (*v1.JobResponse, error)
-	// Unloads a model from the local llama.cpp server.
+	// Unloads a model from the local llama.cpp server. A request sent again with the same request_id gets the first answer and does
+	// nothing twice.
 	Unload(context.Context, *v1.ModelRequest) (*v1.ActionResponse, error)
-	// Unloads and deletes a model from the local models directory.
+	// Unloads a model and deletes its files from the local models folder. A request sent again with the same request_id gets the first
+	// answer and does nothing twice.
 	Delete(context.Context, *v1.ModelRequest) (*v1.ActionResponse, error)
-	// Starts or stops the local llama.cpp server.
+	// Starts a background job that starts the local llama.cpp server, and answers with the job. A request sent again with the same
+	// request_id gets the first answer and does nothing twice.
 	Start(context.Context, *v1.StartRequest) (*v1.JobResponse, error)
+	// Stops the local llama.cpp server.
 	Stop(context.Context, *v1.StopRequest) (*v1.ActionResponse, error)
-	// Clears failure state so a previously failed backend engine can be retried.
+	// Clears the startup failure of an engine so the next server start tries it again.
 	Retry(context.Context, *v1.RetryRequest) (*v1.ActionResponse, error)
-	// Lists active and recently completed background jobs.
+	// Lists active and recently ended background jobs, oldest first.
 	Jobs(context.Context, *v1.JobsRequest) (*v1.JobsResponse, error)
-	// Pauses a running job, preserving partial download progress.
-	Pause(context.Context, *v1.JobRequest) (*v1.ActionResponse, error)
+	// Streams a job each time it changes, starting with how it is now, until it is done, failed or paused, and then ends. A job this
+	// server does not hold answers NotFound: jobs live in the server's memory, so a restart forgets them.
+	Follow(context.Context, *v1.JobRequest) (LocalModelsServiceFollowClientStream, error)
+	// Streams what Jobs answers at once, then again each time a job starts, moves, pauses or ends. A message is sent only when it differs
+	// from the one before.
+	WatchJobs(context.Context, *v1.JobsRequest) (LocalModelsServiceWatchJobsClientStream, error)
+	// Pauses a running job. A download, use or install job keeps its partial downloads and pauses, and any other job stops. Resume starts
+	// either again. A request sent again with the same request_id gets the first answer and does nothing twice.
+	Pause(context.Context, *v1.PauseRequest) (*v1.ActionResponse, error)
+	// Starts a paused or failed job again under the same ID and answers with it: a download fetches the build it was given, a use job
+	// prepares its model, and an install, check, load or serve job does its work again. Job.resumable says which jobs it takes. A request
+	// sent again with the same request_id gets the first answer and does nothing twice.
+	Resume(context.Context, *v1.ResumeRequest) (*v1.JobResponse, error)
 }
 
 // NewLocalModelsServiceClient constructs a client for the
@@ -274,50 +382,168 @@ func NewLocalModelsServiceClient(client *connect.Client) LocalModelsServiceClien
 	return &localModelsServiceClient{client: client}
 }
 
+// LocalModelsServiceWatchOverviewClientStream is the client stream for the LocalModelsService's
+// WatchOverview RPC.
+type LocalModelsServiceWatchOverviewClientStream struct {
+	stream connect.ClientStream
+}
+
+// Receive returns the next response message from the server.
+func (s LocalModelsServiceWatchOverviewClientStream) Receive() (*v1.OverviewResponse, error) {
+	var res v1.OverviewResponse
+	if err := s.stream.Receive(&res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+// Close releases the stream's resources. It is idempotent and is typically deferred to clean up a
+// stream abandoned before io.EOF.
+func (s LocalModelsServiceWatchOverviewClientStream) Close() error {
+	return s.stream.Close()
+}
+
+// LocalModelsServiceWatchCatalogClientStream is the client stream for the LocalModelsService's
+// WatchCatalog RPC.
+type LocalModelsServiceWatchCatalogClientStream struct {
+	stream connect.ClientStream
+}
+
+// Receive returns the next response message from the server.
+func (s LocalModelsServiceWatchCatalogClientStream) Receive() (*v1.CatalogResponse, error) {
+	var res v1.CatalogResponse
+	if err := s.stream.Receive(&res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+// Close releases the stream's resources. It is idempotent and is typically deferred to clean up a
+// stream abandoned before io.EOF.
+func (s LocalModelsServiceWatchCatalogClientStream) Close() error {
+	return s.stream.Close()
+}
+
+// LocalModelsServiceFollowClientStream is the client stream for the LocalModelsService's Follow
+// RPC.
+type LocalModelsServiceFollowClientStream struct {
+	stream connect.ClientStream
+}
+
+// Receive returns the next response message from the server.
+func (s LocalModelsServiceFollowClientStream) Receive() (*v1.Job, error) {
+	var res v1.Job
+	if err := s.stream.Receive(&res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+// Close releases the stream's resources. It is idempotent and is typically deferred to clean up a
+// stream abandoned before io.EOF.
+func (s LocalModelsServiceFollowClientStream) Close() error {
+	return s.stream.Close()
+}
+
+// LocalModelsServiceWatchJobsClientStream is the client stream for the LocalModelsService's
+// WatchJobs RPC.
+type LocalModelsServiceWatchJobsClientStream struct {
+	stream connect.ClientStream
+}
+
+// Receive returns the next response message from the server.
+func (s LocalModelsServiceWatchJobsClientStream) Receive() (*v1.JobsResponse, error) {
+	var res v1.JobsResponse
+	if err := s.stream.Receive(&res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+// Close releases the stream's resources. It is idempotent and is typically deferred to clean up a
+// stream abandoned before io.EOF.
+func (s LocalModelsServiceWatchJobsClientStream) Close() error {
+	return s.stream.Close()
+}
+
 // LocalModelsServiceHandler is an implementation of the
 // icebath.plugins.llamacpp.v1.LocalModelsService service.
 type LocalModelsServiceHandler interface {
-	// Returns host hardware info, engine ladder, server state, local models, and background jobs.
+	// Returns the computer's hardware, the engine ladder, the server state, the local models and the background jobs.
 	Overview(context.Context, *v1.OverviewRequest) (*v1.OverviewResponse, error)
-	// Returns catalog models annotated with hardware fit estimates and the top recommendation.
+	// Streams what Overview answers at once, then again each time it changes: a job starts, moves, pauses or ends, the server starts or
+	// stops, a model loads, unloads, is used, downloaded or deleted, an engine is installed, fails or is cleared, supervision changes, or
+	// a setting changes. The readings of the computer (free memory, GPU load, battery, free disk) are taken again with each such change
+	// and do not cause one by themselves. A message is sent only when it differs from the one before.
+	WatchOverview(context.Context, *v1.OverviewRequest, LocalModelsServiceWatchOverviewServerStream) error
+	// Returns catalog models annotated with hardware fit estimates and the top recommendation. With no catalog kept yet it fetches the
+	// catalog from Hugging Face first, which can take minutes, and a catalog older than a few hours is refreshed in the background.
 	Catalog(context.Context, *v1.CatalogRequest) (*v1.CatalogResponse, error)
-	// Refreshes the model catalog from icebath.app.
+	// Streams what Catalog answers at once, then again each time it changes: the catalog is refreshed, a model is downloaded or deleted,
+	// an engine is installed, fails or is cleared, the server starts or stops, a model's speed is measured, an architecture's needs are
+	// learned, or a setting changes. A message is sent only when it differs from the one before.
+	WatchCatalog(context.Context, *v1.CatalogRequest, LocalModelsServiceWatchCatalogServerStream) error
+	// Refreshes the model catalog from Hugging Face.
 	Refresh(context.Context, *v1.RefreshRequest) (*v1.ActionResponse, error)
-	// Searches Hugging Face for GGUF model repositories matching the query.
+	// Searches Hugging Face for GGUF model repositories matching the words.
 	Search(context.Context, *v1.SearchRequest) (*v1.SearchResponse, error)
-	// Lists quantizations/builds in a Hugging Face repository with hardware fit estimates and license info.
+	// Lists the builds in a Hugging Face repository with hardware fit estimates and the repository's license.
 	Files(context.Context, *v1.FilesRequest) (*v1.FilesResponse, error)
-	// Returns the license declared on a Hugging Face repository model card.
+	// Returns the license declared on a Hugging Face repository's model card.
 	License(context.Context, *v1.LicenseRequest) (*v1.LicenseResponse, error)
-	// Discovers other local model servers running on this host and their available models.
+	// Discovers other llama.cpp servers running on the server's computer, on the default llama-server port and the ports of the
+	// llamacpp.detect_ports setting, and the models they serve.
 	Servers(context.Context, *v1.ServersRequest) (*v1.ServersResponse, error)
-	// Registers a discovered local model server as a profile provider.
+	// Adds a llama.cpp server Servers found to the profile as a model provider. A server the profile already has is refused. A request
+	// sent again with the same request_id gets the first answer and does nothing twice.
 	AddServer(context.Context, *v1.AddServerRequest) (*v1.ActionResponse, error)
-	// Starts a background job to install the best compatible llama.cpp engine from the backend ladder.
+	// Starts a background job that installs the best compatible llama.cpp engine from the engine ladder, and answers with the job. A
+	// request sent again with the same request_id gets the first answer and does nothing twice.
 	Install(context.Context, *v1.InstallRequest) (*v1.JobResponse, error)
-	// Starts a background job to download a catalog model or Hugging Face repository build.
+	// Starts a background job that downloads a catalog model or a chosen build of a Hugging Face repository, and answers with the job. A
+	// request sent again with the same request_id gets the first answer and does nothing twice.
 	Download(context.Context, *v1.DownloadRequest) (*v1.JobResponse, error)
-	// Sets a model as the default for new sessions, installing the engine, downloading the model, starting the server, and loading it as needed.
+	// Starts a background job that makes a model the default for new sessions, installing the engine, downloading the model, starting the
+	// server and loading the model as needed, and answers with the job. A request sent again with the same request_id gets the first
+	// answer and does nothing twice.
 	Use(context.Context, *v1.ModelRequest) (*v1.JobResponse, error)
-	// Sets an already-downloaded model as the default for new sessions without starting the server.
+	// Makes an already downloaded model the default for new sessions without starting the server. A request sent again with the same
+	// request_id gets the first answer and does nothing twice.
 	Choose(context.Context, *v1.ModelRequest) (*v1.ActionResponse, error)
-	// Verifies downloaded model files against their expected SHA-256 checksums.
+	// Starts a background job that verifies a downloaded model's files against their recorded SHA-256 checksums, and answers with the job.
+	// A request sent again with the same request_id gets the first answer and does nothing twice.
 	Check(context.Context, *v1.ModelRequest) (*v1.JobResponse, error)
-	// Loads a model into the local llama.cpp server, starting the server if stopped.
+	// Starts a background job that loads a model into the local llama.cpp server, starting the server when it is stopped, and answers
+	// with the job. A request sent again with the same request_id gets the first answer and does nothing twice.
 	Load(context.Context, *v1.ModelRequest) (*v1.JobResponse, error)
-	// Unloads a model from the local llama.cpp server.
+	// Unloads a model from the local llama.cpp server. A request sent again with the same request_id gets the first answer and does
+	// nothing twice.
 	Unload(context.Context, *v1.ModelRequest) (*v1.ActionResponse, error)
-	// Unloads and deletes a model from the local models directory.
+	// Unloads a model and deletes its files from the local models folder. A request sent again with the same request_id gets the first
+	// answer and does nothing twice.
 	Delete(context.Context, *v1.ModelRequest) (*v1.ActionResponse, error)
-	// Starts or stops the local llama.cpp server.
+	// Starts a background job that starts the local llama.cpp server, and answers with the job. A request sent again with the same
+	// request_id gets the first answer and does nothing twice.
 	Start(context.Context, *v1.StartRequest) (*v1.JobResponse, error)
+	// Stops the local llama.cpp server.
 	Stop(context.Context, *v1.StopRequest) (*v1.ActionResponse, error)
-	// Clears failure state so a previously failed backend engine can be retried.
+	// Clears the startup failure of an engine so the next server start tries it again.
 	Retry(context.Context, *v1.RetryRequest) (*v1.ActionResponse, error)
-	// Lists active and recently completed background jobs.
+	// Lists active and recently ended background jobs, oldest first.
 	Jobs(context.Context, *v1.JobsRequest) (*v1.JobsResponse, error)
-	// Pauses a running job, preserving partial download progress.
-	Pause(context.Context, *v1.JobRequest) (*v1.ActionResponse, error)
+	// Streams a job each time it changes, starting with how it is now, until it is done, failed or paused, and then ends. A job this
+	// server does not hold answers NotFound: jobs live in the server's memory, so a restart forgets them.
+	Follow(context.Context, *v1.JobRequest, LocalModelsServiceFollowServerStream) error
+	// Streams what Jobs answers at once, then again each time a job starts, moves, pauses or ends. A message is sent only when it differs
+	// from the one before.
+	WatchJobs(context.Context, *v1.JobsRequest, LocalModelsServiceWatchJobsServerStream) error
+	// Pauses a running job. A download, use or install job keeps its partial downloads and pauses, and any other job stops. Resume starts
+	// either again. A request sent again with the same request_id gets the first answer and does nothing twice.
+	Pause(context.Context, *v1.PauseRequest) (*v1.ActionResponse, error)
+	// Starts a paused or failed job again under the same ID and answers with it: a download fetches the build it was given, a use job
+	// prepares its model, and an install, check, load or serve job does its work again. Job.resumable says which jobs it takes. A request
+	// sent again with the same request_id gets the first answer and does nothing twice.
+	Resume(context.Context, *v1.ResumeRequest) (*v1.JobResponse, error)
 }
 
 // RegisterLocalModelsServiceHandler registers svc as the
@@ -326,7 +552,9 @@ func RegisterLocalModelsServiceHandler(server *connect.Server, svc LocalModelsSe
 	adapter := localModelsServiceHandler{svc: svc}
 	server.Register(
 		connect.Method{Spec: localModelsServiceOverviewSpec(), Handler: adapter.overview},
+		connect.Method{Spec: localModelsServiceWatchOverviewSpec(), Handler: adapter.watchOverview},
 		connect.Method{Spec: localModelsServiceCatalogSpec(), Handler: adapter.catalog},
+		connect.Method{Spec: localModelsServiceWatchCatalogSpec(), Handler: adapter.watchCatalog},
 		connect.Method{Spec: localModelsServiceRefreshSpec(), Handler: adapter.refresh},
 		connect.Method{Spec: localModelsServiceSearchSpec(), Handler: adapter.search},
 		connect.Method{Spec: localModelsServiceFilesSpec(), Handler: adapter.files},
@@ -345,8 +573,75 @@ func RegisterLocalModelsServiceHandler(server *connect.Server, svc LocalModelsSe
 		connect.Method{Spec: localModelsServiceStopSpec(), Handler: adapter.stop},
 		connect.Method{Spec: localModelsServiceRetrySpec(), Handler: adapter.retry},
 		connect.Method{Spec: localModelsServiceJobsSpec(), Handler: adapter.jobs},
+		connect.Method{Spec: localModelsServiceFollowSpec(), Handler: adapter.follow},
+		connect.Method{Spec: localModelsServiceWatchJobsSpec(), Handler: adapter.watchJobs},
 		connect.Method{Spec: localModelsServicePauseSpec(), Handler: adapter.pause},
+		connect.Method{Spec: localModelsServiceResumeSpec(), Handler: adapter.resume},
 	)
+}
+
+// LocalModelsServiceWatchOverviewServerStream is the server stream for the LocalModelsService's
+// WatchOverview RPC.
+type LocalModelsServiceWatchOverviewServerStream struct {
+	stream connect.ServerStream
+}
+
+// SendHeaders flushes the response headers without a message. The first Send does this implicitly.
+func (s LocalModelsServiceWatchOverviewServerStream) SendHeaders() error {
+	return s.stream.SendHeaders()
+}
+
+// Send sends a response message to the client.
+func (s LocalModelsServiceWatchOverviewServerStream) Send(res *v1.OverviewResponse) error {
+	return s.stream.Send(res)
+}
+
+// LocalModelsServiceWatchCatalogServerStream is the server stream for the LocalModelsService's
+// WatchCatalog RPC.
+type LocalModelsServiceWatchCatalogServerStream struct {
+	stream connect.ServerStream
+}
+
+// SendHeaders flushes the response headers without a message. The first Send does this implicitly.
+func (s LocalModelsServiceWatchCatalogServerStream) SendHeaders() error {
+	return s.stream.SendHeaders()
+}
+
+// Send sends a response message to the client.
+func (s LocalModelsServiceWatchCatalogServerStream) Send(res *v1.CatalogResponse) error {
+	return s.stream.Send(res)
+}
+
+// LocalModelsServiceFollowServerStream is the server stream for the LocalModelsService's Follow
+// RPC.
+type LocalModelsServiceFollowServerStream struct {
+	stream connect.ServerStream
+}
+
+// SendHeaders flushes the response headers without a message. The first Send does this implicitly.
+func (s LocalModelsServiceFollowServerStream) SendHeaders() error {
+	return s.stream.SendHeaders()
+}
+
+// Send sends a response message to the client.
+func (s LocalModelsServiceFollowServerStream) Send(res *v1.Job) error {
+	return s.stream.Send(res)
+}
+
+// LocalModelsServiceWatchJobsServerStream is the server stream for the LocalModelsService's
+// WatchJobs RPC.
+type LocalModelsServiceWatchJobsServerStream struct {
+	stream connect.ServerStream
+}
+
+// SendHeaders flushes the response headers without a message. The first Send does this implicitly.
+func (s LocalModelsServiceWatchJobsServerStream) SendHeaders() error {
+	return s.stream.SendHeaders()
+}
+
+// Send sends a response message to the client.
+func (s LocalModelsServiceWatchJobsServerStream) Send(res *v1.JobsResponse) error {
+	return s.stream.Send(res)
 }
 
 // UnimplementedLocalModelsServiceHandler returns CodeUnimplemented from all methods.
@@ -356,8 +651,16 @@ func (UnimplementedLocalModelsServiceHandler) Overview(context.Context, *v1.Over
 	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.llamacpp.v1.LocalModelsService.Overview is not implemented")
 }
 
+func (UnimplementedLocalModelsServiceHandler) WatchOverview(context.Context, *v1.OverviewRequest, LocalModelsServiceWatchOverviewServerStream) error {
+	return connect.NewError(connect.CodeUnimplemented, "icebath.plugins.llamacpp.v1.LocalModelsService.WatchOverview is not implemented")
+}
+
 func (UnimplementedLocalModelsServiceHandler) Catalog(context.Context, *v1.CatalogRequest) (*v1.CatalogResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.llamacpp.v1.LocalModelsService.Catalog is not implemented")
+}
+
+func (UnimplementedLocalModelsServiceHandler) WatchCatalog(context.Context, *v1.CatalogRequest, LocalModelsServiceWatchCatalogServerStream) error {
+	return connect.NewError(connect.CodeUnimplemented, "icebath.plugins.llamacpp.v1.LocalModelsService.WatchCatalog is not implemented")
 }
 
 func (UnimplementedLocalModelsServiceHandler) Refresh(context.Context, *v1.RefreshRequest) (*v1.ActionResponse, error) {
@@ -432,8 +735,20 @@ func (UnimplementedLocalModelsServiceHandler) Jobs(context.Context, *v1.JobsRequ
 	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.llamacpp.v1.LocalModelsService.Jobs is not implemented")
 }
 
-func (UnimplementedLocalModelsServiceHandler) Pause(context.Context, *v1.JobRequest) (*v1.ActionResponse, error) {
+func (UnimplementedLocalModelsServiceHandler) Follow(context.Context, *v1.JobRequest, LocalModelsServiceFollowServerStream) error {
+	return connect.NewError(connect.CodeUnimplemented, "icebath.plugins.llamacpp.v1.LocalModelsService.Follow is not implemented")
+}
+
+func (UnimplementedLocalModelsServiceHandler) WatchJobs(context.Context, *v1.JobsRequest, LocalModelsServiceWatchJobsServerStream) error {
+	return connect.NewError(connect.CodeUnimplemented, "icebath.plugins.llamacpp.v1.LocalModelsService.WatchJobs is not implemented")
+}
+
+func (UnimplementedLocalModelsServiceHandler) Pause(context.Context, *v1.PauseRequest) (*v1.ActionResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.llamacpp.v1.LocalModelsService.Pause is not implemented")
+}
+
+func (UnimplementedLocalModelsServiceHandler) Resume(context.Context, *v1.ResumeRequest) (*v1.JobResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.llamacpp.v1.LocalModelsService.Resume is not implemented")
 }
 
 type localModelsServiceClient struct {
@@ -448,12 +763,28 @@ func (c *localModelsServiceClient) Overview(ctx context.Context, req *v1.Overvie
 	return &res, nil
 }
 
+func (c *localModelsServiceClient) WatchOverview(ctx context.Context, req *v1.OverviewRequest) (LocalModelsServiceWatchOverviewClientStream, error) {
+	stream, err := c.client.CallServerStream(ctx, localModelsServiceWatchOverviewSpec(), req)
+	if err != nil {
+		return LocalModelsServiceWatchOverviewClientStream{}, err
+	}
+	return LocalModelsServiceWatchOverviewClientStream{stream: stream}, nil
+}
+
 func (c *localModelsServiceClient) Catalog(ctx context.Context, req *v1.CatalogRequest) (*v1.CatalogResponse, error) {
 	var res v1.CatalogResponse
 	if err := c.client.CallUnary(ctx, localModelsServiceCatalogSpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
+}
+
+func (c *localModelsServiceClient) WatchCatalog(ctx context.Context, req *v1.CatalogRequest) (LocalModelsServiceWatchCatalogClientStream, error) {
+	stream, err := c.client.CallServerStream(ctx, localModelsServiceWatchCatalogSpec(), req)
+	if err != nil {
+		return LocalModelsServiceWatchCatalogClientStream{}, err
+	}
+	return LocalModelsServiceWatchCatalogClientStream{stream: stream}, nil
 }
 
 func (c *localModelsServiceClient) Refresh(ctx context.Context, req *v1.RefreshRequest) (*v1.ActionResponse, error) {
@@ -600,9 +931,33 @@ func (c *localModelsServiceClient) Jobs(ctx context.Context, req *v1.JobsRequest
 	return &res, nil
 }
 
-func (c *localModelsServiceClient) Pause(ctx context.Context, req *v1.JobRequest) (*v1.ActionResponse, error) {
+func (c *localModelsServiceClient) Follow(ctx context.Context, req *v1.JobRequest) (LocalModelsServiceFollowClientStream, error) {
+	stream, err := c.client.CallServerStream(ctx, localModelsServiceFollowSpec(), req)
+	if err != nil {
+		return LocalModelsServiceFollowClientStream{}, err
+	}
+	return LocalModelsServiceFollowClientStream{stream: stream}, nil
+}
+
+func (c *localModelsServiceClient) WatchJobs(ctx context.Context, req *v1.JobsRequest) (LocalModelsServiceWatchJobsClientStream, error) {
+	stream, err := c.client.CallServerStream(ctx, localModelsServiceWatchJobsSpec(), req)
+	if err != nil {
+		return LocalModelsServiceWatchJobsClientStream{}, err
+	}
+	return LocalModelsServiceWatchJobsClientStream{stream: stream}, nil
+}
+
+func (c *localModelsServiceClient) Pause(ctx context.Context, req *v1.PauseRequest) (*v1.ActionResponse, error) {
 	var res v1.ActionResponse
 	if err := c.client.CallUnary(ctx, localModelsServicePauseSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *localModelsServiceClient) Resume(ctx context.Context, req *v1.ResumeRequest) (*v1.JobResponse, error) {
+	var res v1.JobResponse
+	if err := c.client.CallUnary(ctx, localModelsServiceResumeSpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
@@ -622,6 +977,14 @@ func (h localModelsServiceHandler) overview(ctx context.Context, _ connect.Spec,
 	return stream.Send(res)
 }
 
+func (h localModelsServiceHandler) watchOverview(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.OverviewRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	return h.svc.WatchOverview(ctx, &req, LocalModelsServiceWatchOverviewServerStream{stream: stream})
+}
+
 func (h localModelsServiceHandler) catalog(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
 	var req v1.CatalogRequest
 	if err := stream.Receive(&req); err != nil {
@@ -632,6 +995,14 @@ func (h localModelsServiceHandler) catalog(ctx context.Context, _ connect.Spec, 
 		return err
 	}
 	return stream.Send(res)
+}
+
+func (h localModelsServiceHandler) watchCatalog(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.CatalogRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	return h.svc.WatchCatalog(ctx, &req, LocalModelsServiceWatchCatalogServerStream{stream: stream})
 }
 
 func (h localModelsServiceHandler) refresh(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
@@ -850,12 +1221,40 @@ func (h localModelsServiceHandler) jobs(ctx context.Context, _ connect.Spec, str
 	return stream.Send(res)
 }
 
-func (h localModelsServiceHandler) pause(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+func (h localModelsServiceHandler) follow(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
 	var req v1.JobRequest
 	if err := stream.Receive(&req); err != nil {
 		return err
 	}
+	return h.svc.Follow(ctx, &req, LocalModelsServiceFollowServerStream{stream: stream})
+}
+
+func (h localModelsServiceHandler) watchJobs(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.JobsRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	return h.svc.WatchJobs(ctx, &req, LocalModelsServiceWatchJobsServerStream{stream: stream})
+}
+
+func (h localModelsServiceHandler) pause(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.PauseRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
 	res, err := h.svc.Pause(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h localModelsServiceHandler) resume(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.ResumeRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Resume(ctx, &req)
 	if err != nil {
 		return err
 	}

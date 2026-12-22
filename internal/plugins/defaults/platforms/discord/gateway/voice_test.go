@@ -193,7 +193,11 @@ func TestVoiceChannels(t *testing.T) {
 		len(spoken.From.Roles) != 1 || len(spoken.Files) != 1 || spoken.Files[0].Kind != gateway.Voice {
 		t.Fatalf("unexpected spoken message: %+v", spoken)
 	}
-	wave, err := speech.ReadWave(spoken.Files[0].Path)
+	recorded, err := os.ReadFile(spoken.Files[0].Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wave, err := speech.ParseWave(recorded)
 	if err != nil || wave.Rate != 16000 || wave.Channels != 1 || wave.Width != 2 || len(wave.Frames) != 30*320*2 ||
 		int16(binary.LittleEndian.Uint16(wave.Frames[len(wave.Frames)/2:])) != 4000 || spoken.Files[0].Seconds != 0.6 {
 		t.Fatalf("unexpected recording: %+v (%v seconds), err=%v", wave, spoken.Files[0].Seconds, err)

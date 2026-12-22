@@ -8,8 +8,8 @@ import (
 )
 
 // supervisor detects a supervising systemd unit from INVOCATION_ID and /proc/self/cgroup, falling back to runit and s6. Every process
-// below a systemd service inherits INVOCATION_ID, such as a shell in a terminal app that runs as a service, so the unit counts only when
-// this process is its main process: the one systemd started, which SYSTEMD_EXEC_PID names, or on a systemd too old to set it, a child
+// below a systemd service inherits INVOCATION_ID, such as a shell of a terminal emulator that runs as a service, so the unit counts only
+// when this process is its main process: the one systemd started, which SYSTEMD_EXEC_PID names, or on a systemd too old to set it, a child
 // of systemd itself.
 func supervisor() Supervisor {
 	if os.Getenv("INVOCATION_ID") == "" {

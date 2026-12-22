@@ -175,7 +175,7 @@ func wrapped(exe, out, errs string) []string {
 // ends a wait early with a status above 128, so the shell waits again while the server runs, and the status is taken from the wait that
 // saw the server end, since a shell may not answer a second wait for a child it already reaped.
 func wrappedDaemon(exe string) []string {
-	script := `trap 'kill -TERM "$p" 2>/dev/null' TERM INT HUP; "$1" server & p=$!; ` +
+	script := `trap 'kill -TERM "$p" 2>/dev/null' TERM INT HUP; "$1" & p=$!; ` +
 		`while :; do wait "$p"; c=$?; [ "$c" -gt 128 ] && kill -0 "$p" 2>/dev/null || break; done; ` +
 		`[ "$c" -eq ` + strconv.Itoa(HeldExit) + ` ] && exit 0; exit "$c"`
 	return []string{"/bin/sh", "-c", script, "_", exe}
@@ -186,9 +186,9 @@ func wrappedDaemon(exe string) []string {
 func unwrapped(raw []string) ([]string, bool) {
 	switch {
 	case len(raw) == 9 && raw[0] == osascript && raw[1] == "-l" && raw[2] == "JavaScript" && raw[3] == "-e" && raw[5] != "":
-		return []string{raw[5], "server"}, true
+		return []string{raw[5]}, true
 	case len(raw) == 5 && raw[0] == "/bin/sh" && raw[1] == "-c" && raw[3] == "_" && raw[4] != "":
-		return []string{raw[4], "server"}, true
+		return []string{raw[4]}, true
 	}
 	return nil, false
 }
@@ -343,8 +343,9 @@ func units(ctx context.Context, dir string) ([]Unit, error) {
 				continue
 			}
 			unit := Unit{Supervisor: Supervisor{Kind: Launchd, Name: parsed.label, Scope: place.domains[0]}, File: file,
-				Program: parsed.args[0], Folder: folder, Owned: parsed.owned, State: UnitStopped, Lingers: place.domains[0] == "system",
-				Manual: place.manual && parsed.owned, printed: parsed.printed, search: parsed.env["PATH"], grace: parsed.exit}
+				Program: parsed.args[0], Arguments: arguments(parsed.args), Folder: folder, Owned: parsed.owned, State: UnitStopped,
+				Lingers: place.domains[0] == "system", Manual: place.manual && parsed.owned, printed: parsed.printed,
+				search: parsed.env["PATH"], grace: parsed.exit}
 			if runs.Uid != account.Uid {
 				unit.Account = runs.Username
 			}
@@ -480,7 +481,7 @@ func (u Unit) load(ctx context.Context) error {
 		fsx.Write(filepath.Join(u.Folder, unsupportedMark), []byte(strings.Join(tried, " ")+"\n"+time.Now().Format(time.RFC3339)+"\n"), 0o600)
 		return refused(ServiceUnsupported, "launchd cannot run the job "+u.Name+" in this sign-in ("+strings.Join(tried, ", ")+"), which recent "+
 			"macOS versions refuse in a session without a desktop. Start the service from a desktop sign-in, or keep an icebath server "+
-			"running yourself with the command icebath server.")
+			"running yourself by starting the program icebath.")
 	}
 	return err
 }
@@ -497,7 +498,7 @@ func remembered(dir string) []string {
 		said += " on " + at.Local().Format("January 2 at 15:04")
 	}
 	return []string{said + ", which recent macOS versions do in a session without a desktop. Start the service from a desktop sign-in, " +
-		"or keep an icebath server running yourself with the command icebath server."}
+		"or keep an icebath server running yourself by starting the program icebath."}
 }
 
 func (u Unit) stop(ctx context.Context) error {

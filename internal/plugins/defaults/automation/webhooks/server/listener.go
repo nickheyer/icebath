@@ -218,7 +218,7 @@ const shutdownWait = 5 * time.Second
 // release shuts down the listener and inbox servers, releases their locks, and removes inbox files.
 func (s *Service) release() error {
 	s.mu.Lock()
-	public, inboxServer, release := s.public, s.inbox, s.lease
+	public, inboxServer, release, bound := s.public, s.inbox, s.lease, s.bound
 	s.public, s.bound, s.boundFor, s.inbox, s.lease, s.inboxAddress = nil, "", "", nil, nil, ""
 	boxes := s.boxes
 	s.boxes = map[string]func(){}
@@ -233,10 +233,16 @@ func (s *Service) release() error {
 	}
 	if release != nil {
 		release()
+		// The status is stamped again as the listener stops, so a watch in another process hears the lease end. The bound address stays,
+		// since the loopback check reads it while no listener runs.
+		s.say(listenerStatus{Address: s.wanted(), Bound: bound, Written: s.written()})
 	}
 	for profile, held := range boxes {
 		os.Remove(inboxPath(s.config.In(profile)))
 		held()
+	}
+	if release != nil || len(boxes) > 0 {
+		s.raise("")
 	}
 	return errors.Join(errs...)
 }
@@ -251,12 +257,16 @@ func (s *Service) Close() error {
 // Stop releases the profile inbox and fails its pending coalesced events before profile directory changes.
 func (s *Service) Stop(profile string) error {
 	s.mu.Lock()
-	if release, ok := s.boxes[profile]; ok {
+	release, held := s.boxes[profile]
+	if held {
 		os.Remove(inboxPath(s.config.In(profile)))
 		release()
 		delete(s.boxes, profile)
 	}
 	s.mu.Unlock()
+	if held {
+		s.raise(profile)
+	}
 	s.drop(profile, "Profile directory was moved or removed before coalesced events ran.")
 	return nil
 }
@@ -286,6 +296,13 @@ func (s *Service) keep(ctx context.Context) {
 
 // inboxes starts the local inbox server if needed and locks/writes inbox files for active profiles.
 func (s *Service) inboxes(profiles []string) {
+	// The profiles whose inbox opened or closed are told once the lock is released, since an inbox serves the profile's events.
+	var moved []string
+	defer func() {
+		for _, profile := range moved {
+			s.raise(profile)
+		}
+	}()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if len(profiles) > 0 && s.inbox == nil {
@@ -303,6 +320,7 @@ func (s *Service) inboxes(profiles []string) {
 			os.Remove(inboxPath(s.config.In(profile)))
 			release()
 			delete(s.boxes, profile)
+			moved = append(moved, profile)
 		}
 	}
 	for _, profile := range profiles {
@@ -320,6 +338,7 @@ func (s *Service) inboxes(profiles []string) {
 			continue
 		}
 		s.boxes[profile] = release
+		moved = append(moved, profile)
 	}
 }
 
@@ -385,7 +404,7 @@ func (s *Service) listen() {
 	listener, err := net.Listen("tcp", address)
 	if err != nil {
 		s.say(listenerStatus{Address: address, Written: written, Problem: fmt.Sprintf("Could not listen on %s: %v. Choose another address "+
-			"under Webhooks in settings.", written, httpx.Unaddressed(err))})
+			"under Webhooks in /settings.", written, httpx.Unaddressed(err))})
 		release()
 		return
 	}
@@ -395,6 +414,7 @@ func (s *Service) listen() {
 	s.public, s.bound, s.boundFor, s.lease = server, bound, address, release
 	s.mu.Unlock()
 	s.say(listenerStatus{Address: address, Bound: bound, Written: written})
+	s.raise("")
 	go func() {
 		err := server.Serve(listener)
 		if errors.Is(err, http.ErrServerClosed) {
@@ -407,6 +427,7 @@ func (s *Service) listen() {
 		}
 		s.mu.Unlock()
 		s.say(listenerStatus{Address: address, Written: written, Problem: "Listener stopped: " + httpx.Unaddressed(err).Error()})
+		s.raise("")
 	}()
 }
 

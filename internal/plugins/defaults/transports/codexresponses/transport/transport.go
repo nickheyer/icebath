@@ -682,7 +682,7 @@ func (c *client) watchdogs(ctx context.Context, p *prepared) watchdogs {
 			w.stale = floor
 		}
 		if hard := cfg.GetDuration(codexconfig.HardTimeout); hard > 0 && w.stale > hard {
-			w.stale, w.setting = hard, "Idle timeout cap in /settings under Connections › OpenAI responses API"
+			w.stale, w.setting = hard, codexconfig.HardTimeout+" in /settings"
 		}
 	}
 	idle := 12 * time.Second
@@ -985,7 +985,7 @@ func (c *client) once(ctx context.Context, p *prepared, w watchdogs, attempt int
 				p.knowledge.Observe(attemptElapsed, 0)
 				return nil, events, kill(fmt.Sprintf("%s sent no events in the first %s. Reconnecting. %s", p.model, span(attemptElapsed),
 					transport.SilentHint), &transport.CutError{Text: fmt.Sprintf("%s sent no events in the first %s (limit %s). "+
-					"Raise First response timeout in /settings under Connections › OpenAI responses API if needed.", p.model,
+					"Raise "+codexconfig.FirstEventTimeout+" in /settings if needed.", p.model,
 					span(attemptElapsed), span(w.firstEvent)), Unanswered: true})
 			case w.progress > 0 && !clocks.event.IsZero() && clocks.progress.IsZero() && attemptElapsed > w.progress:
 				log.Warn().Msgf("Codex stream produced lifecycle events but no substantive model progress for %.0fs (threshold %.0fs, "+
@@ -1005,8 +1005,8 @@ func (c *client) once(ctx context.Context, p *prepared, w watchdogs, attempt int
 					strs.Thousands(w.tokens))
 				p.knowledge.Observe(0, idle)
 				return nil, events, kill(fmt.Sprintf("%s stream stalled for %s after %s. Reconnecting.", p.model, span(idle), point),
-					&transport.CutError{Text: fmt.Sprintf("%s stream stalled for %s after %s (idle limit %s). Raise Idle "+
-						"timeout in /settings under Connections › OpenAI responses API if needed.", p.model, span(idle), point, span(w.idle))})
+					&transport.CutError{Text: fmt.Sprintf("%s stream stalled for %s after %s (idle limit %s). Raise "+
+						codexconfig.EventTimeout+" in /settings if needed.", p.model, span(idle), point, span(w.idle))})
 			case w.stale != transport.Forever && elapsed > w.stale:
 				log.Warn().Msgf("Non-streaming API call stale for %.0fs (threshold %.0fs), %s. model=%s context=~%s tokens. Killing "+
 					"connection.", elapsed.Seconds(), w.stale.Seconds(), strs.Count(events, "event"), p.model, strs.Thousands(w.tokens))

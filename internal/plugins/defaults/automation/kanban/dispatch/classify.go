@@ -21,7 +21,7 @@ func (a *attempt) after(ran *runner.Run, err error) (message, bool) {
 	run, open, readErr := a.store.Current(a.quiet, a.task.ID, a.run.ID)
 	if readErr != nil {
 		log.Warn().Str("board", a.slug).Str("task", a.task.ID).Int64("run", a.run.ID).Err(readErr).
-			Msg("Failed to read attempt run after turn; deferring settlement to next pass")
+			Msg("Failed to read attempt run after turn, deferring settlement to next pass")
 		return message{}, false
 	}
 	if !open || run.Outcome != "" {
@@ -198,7 +198,7 @@ func (a *attempt) block(reason string) {
 // Maximum in-place recovery retries permitted per attempt.
 const maxRecovery = 10
 
-// Backoff delays between in-place retries; the final value repeats.
+// Backoff delays between in-place retries. The final value repeats.
 var recoveryWaits = []time.Duration{15 * time.Second, 45 * time.Second, 90 * time.Second}
 
 // retry schedules an in-place retry in the existing session after a transient provider error, or settles once retries are exhausted.

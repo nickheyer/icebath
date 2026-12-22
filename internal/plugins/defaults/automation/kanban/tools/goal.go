@@ -39,11 +39,11 @@ func (r registrant) gate(ctx context.Context, c *call, task board.Task, evidence
 	switch {
 	case errors.Is(err, runner.ErrNoJudge):
 		log.Warn().Str("tool", c.tool).Str("task", task.ID).
-			Msg("No goal judge available; accepting goal task handoff without a verdict")
+			Msg("No goal judge available, accepting goal task handoff without a verdict")
 		return nil
 	case err != nil:
 		log.Warn().Str("tool", c.tool).Str("task", task.ID).Err(err).
-			Msg("Goal judge failed; accepting goal task handoff unjudged")
+			Msg("Goal judge failed, accepting goal task handoff unjudged")
 		return nil
 	case verdict.Done:
 		return nil

@@ -35,7 +35,7 @@ func (s saying) Line(text string, _ packages.Tone) {
 
 func (s saying) Status(string) {}
 
-func (s saying) Terminal() (bool, int) { return false, 0 }
+func (s saying) Live() bool { return false }
 
 // Installed reports the runtime Python environment status and any platform restriction reason.
 func (r *Runtimes) Installed() (packages.Standing, string) {
@@ -66,7 +66,12 @@ func (r *Runtimes) Install(ctx context.Context, cfg *config.Config, say func(lin
 			return python, nil
 		}
 	}
-	return pm.ProvisionExtra(ctx, cfg, nemorelayconfig.Extra, saying{say: say})
+	python, err := pm.ProvisionExtra(ctx, cfg, nemorelayconfig.Extra, saying{say: say})
+	if err == nil {
+		// One Python environment serves every profile, so each profile's standing moved.
+		r.moved("")
+	}
+	return python, err
 }
 
 // Reinstall removes and reprovisions the runtime Python environment from pinned versions.
@@ -79,9 +84,11 @@ func (r *Runtimes) Reinstall(ctx context.Context, cfg *config.Config, say func(l
 		h.Stop(ctx, "runtime is being reinstalled")
 	}
 	if err := pm.RemoveExtra(ctx, nemorelayconfig.Extra); err != nil {
+		r.moved("")
 		return err
 	}
 	if _, err := pm.ProvisionExtra(ctx, cfg, nemorelayconfig.Extra, saying{say: say}); err != nil {
+		r.moved("")
 		return err
 	}
 	for _, h := range r.Hosts() {
@@ -89,6 +96,7 @@ func (r *Runtimes) Reinstall(ctx context.Context, cfg *config.Config, say func(l
 		h.phase, h.why, h.backoff, h.next = Stopped, "", 0, time.Time{}
 		h.mu.Unlock()
 	}
+	r.moved("")
 	return nil
 }
 
@@ -107,7 +115,7 @@ func (r *Runtimes) Switch(ctx context.Context, cfg *config.Config, on bool, say 
 		return fmt.Errorf("Cannot install NeMo Relay on this machine: %s", strings.TrimSuffix(unsupported, ".")+".")
 	}
 	if say != nil {
-		say("NeMo Relay plugins are third-party code. They can read and modify every prompt, reply, and tool call in this profile.")
+		say(Warning)
 	}
 	if _, err := r.Install(ctx, cfg, say); err != nil {
 		return err
@@ -157,7 +165,7 @@ func Plugged(activated bridge.Activated) string {
 		}
 		return said
 	case bridge.Disabled:
-		return "No plugins enabled; recording scopes only."
+		return "No plugins are enabled, so NeMo Relay records session scopes only."
 	case bridge.Foreign:
 		return "Another plugin host controls the configuration, so profile plugins are inactive."
 	case bridge.Failed:
@@ -203,7 +211,7 @@ func (r *Runtimes) Validate(ctx context.Context, cfg *config.Config, text *strin
 	return validated, nil
 }
 
-// Seen queries the running runtime for event counts and recent events; returns false if not running.
+// Seen queries the running runtime for event counts and recent events, and reports false when no runtime runs.
 func (r *Runtimes) Seen(ctx context.Context, cfg *config.Config) (bridge.Standing, bool) {
 	h := r.Host(cfg.Profile())
 	if h == nil {
@@ -222,18 +230,46 @@ func (r *Runtimes) Seen(ctx context.Context, cfg *config.Config) (bridge.Standin
 	return seen, true
 }
 
-// Keep disables or re-enables a plugin by kind or dynamic plugin ID for the next runtime restart.
-func Keep(cfg *config.Config, kind string, off bool) error {
-	kind = strings.TrimSpace(kind)
-	if kind == "" {
-		return errors.New("Specify the plugin kind or dynamic plugin ID from the plugins file.")
+// Keep keeps the plugin named name, a component kind or a dynamic plugin ID as Plugin.name gives it, out of the profile or lets it run
+// again, for the next runtime start. Letting it run also takes aliases, the other names the disabled list may use for the same plugin,
+// off the list.
+func Keep(cfg *config.Config, name string, off bool, aliases ...string) error {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return errors.New("Name the plugin as /nemorelay plugins lists it: its component kind or its dynamic plugin ID.")
 	}
-	kept := slices.DeleteFunc(slices.Clone(cfg.GetStringSlice(nemorelayconfig.Off)), func(each string) bool { return each == kind })
+	kept := slices.DeleteFunc(slices.Clone(cfg.GetStringSlice(nemorelayconfig.Off)), func(each string) bool {
+		return each == name || !off && slices.Contains(aliases, each)
+	})
 	if off {
-		kept = append(kept, kind)
+		kept = append(kept, name)
 	}
 	slices.Sort(kept)
 	return cfg.Change(nemorelayconfig.Off, kept)
+}
+
+// Aliases returns the other names the disabled list of profile may use for the plugin named name: the manifest reference of a dynamic
+// plugin named by its ID, or the ID of one named by its manifest reference, as the runtime last reported them.
+func (r *Runtimes) Aliases(profile, name string) []string {
+	h := r.Host(profile)
+	if h == nil {
+		return nil
+	}
+	h.mu.Lock()
+	dynamic := h.activated.Report.Dynamic
+	h.mu.Unlock()
+	var out []string
+	for _, plugin := range dynamic {
+		if plugin.ID != name && plugin.Manifest != name {
+			continue
+		}
+		for _, alias := range []string{plugin.ID, plugin.Manifest} {
+			if alias != "" && alias != name && !slices.Contains(out, alias) {
+				out = append(out, alias)
+			}
+		}
+	}
+	return out
 }
 
 // Log returns the runtime log path and the last N lines (or the full log if lines <= 0).
@@ -285,11 +321,11 @@ func (r *Runtimes) Save(ctx context.Context, cfg *config.Config, text string) (b
 	var problems []string
 	for _, diagnostic := range validated.Report.Config.Diagnostics {
 		if diagnostic.Level == "error" {
-			problems = append(problems, diagnostic.Message)
+			problems = append(problems, strs.Full(diagnostic.Message))
 		}
 	}
 	if len(problems) > 0 {
-		return validated, fmt.Errorf("Could not save plugins file because NeMo Relay reported errors: %s", strings.Join(problems, "; "))
+		return validated, errors.New("The plugins file was not saved because NeMo Relay found errors in it. " + strings.Join(problems, " "))
 	}
 	if err := fsx.Write(PluginsFile(cfg), []byte(text), 0o600); err != nil {
 		return validated, err
@@ -320,7 +356,7 @@ func (r *Runtimes) Verify() ([]string, error) {
 	windows, _ := filepath.Glob(filepath.Join(venv, "Lib", "site-packages", "nemo_relay-*.dist-info", "RECORD"))
 	records = append(records, windows...)
 	if len(records) == 0 {
-		return nil, errors.New("The NeMo Relay runtime RECORD file is missing; the installation is incomplete.")
+		return nil, errors.New("The NeMo Relay runtime RECORD file is missing, so the installation is incomplete.")
 	}
 	file, err := os.Open(records[0])
 	if err != nil {

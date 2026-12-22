@@ -22,6 +22,7 @@ func Register(registries *plugins.Registries) {
 	})
 	g := guidance.New()
 	hooks.Register(registries.Hooks, g, registries.Tools)
+	registerProfile(registries.Profile, g)
 	verbs := server.Register(registries.Server, registries.Config, g)
 	registerSlash(registries.Slash, verbs)
 	registerDoctor(registries.Doctor, g)

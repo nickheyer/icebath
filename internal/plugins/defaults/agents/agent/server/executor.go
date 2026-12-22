@@ -39,8 +39,14 @@ const (
 	progressGap = 500 * time.Millisecond
 )
 
-// abandonGrace is how long an interrupted tool call has to finish before being abandoned.
-var abandonGrace = 3 * time.Second
+// abandonGrace is how long an interrupted tool call or adviser has to finish before being abandoned, unless the agent's abandoning says
+// otherwise.
+const abandonGrace = 3 * time.Second
+
+// abandonAfter returns how long an interrupted tool call or adviser has to finish: the agent's abandoning, else abandonGrace.
+func (a *Agent) abandonAfter() time.Duration {
+	return cmp.Or(a.abandoning, abandonGrace)
+}
 
 // skipWording formats the interrupt reason for skipped tool results so internal stops
 // are distinct from user interrupts (upstream interrupt_skip_wording).
@@ -375,7 +381,7 @@ func (x *executor) alone(ctx context.Context, p *pending) ran {
 		select {
 		case <-finished:
 			return result
-		case <-time.After(abandonGrace):
+		case <-time.After(x.a.abandonAfter()):
 			return ran{text: fmt.Sprintf("[Tool execution cancelled: %s was abandoned (%s)]", toolName(p), x.stopWords(ctx)), failed: true,
 				abandoned: true}
 		}
@@ -437,7 +443,7 @@ func (x *executor) together(ctx context.Context, calls []*pending, last bool) er
 		cancel(context.Cause(ctx))
 		select {
 		case <-finished:
-		case <-time.After(abandonGrace):
+		case <-time.After(x.a.abandonAfter()):
 		}
 	case waitExpired:
 		timedOut = true

@@ -66,6 +66,7 @@ func (r registrant) Tools() []tools.Def {
 				"the reply it started."),
 		}),
 		Handler: tools.Bind(r.send),
+		Returns: botReturns(),
 		Check: func(env *tools.Env) bool {
 			if env.Config == nil || !env.Config.GetBool(botsconfig.Chat) || !env.Config.GetBool(botsconfig.Teammates) {
 				return false
@@ -74,7 +75,8 @@ func (r registrant) Tools() []tools.Def {
 			return ok
 		},
 		Lacks: func(*tools.Env) string {
-			return "Available in a bot's Bot Session when Teammate rules is enabled under Bots in /settings."
+			return "Available in a bot's Bot Session when the setting " + botsconfig.Teammates + " is on. Turn it on with /settings " +
+				botsconfig.Teammates + "."
 		},
 		Effect: tools.Mutates,
 		// Preserve the full JSON delivery acknowledgement in transcripts
@@ -559,4 +561,29 @@ func (r registrant) cancel(ctx context.Context, cfg *config.Config, me roster.Bo
 	}
 	return tools.JSON(map[string]any{"status": "stopping", "delivery_id": id, "detail": "Its reply was running and was told to stop. You " +
 		"will hear how it ended."}), nil
+}
+
+// botReturns is the shape of a bots result: the acknowledgement of a message to one bot, the acknowledgements of a message to several
+// (fan_out), what cancelling a request did, or why nothing was sent with the names that can be messaged.
+func botReturns() map[string]any {
+	texts := map[string]any{"type": "array", "items": map[string]any{"type": "string"}}
+	acked := func() map[string]any {
+		return map[string]any{
+			"to": tools.Property("string", "Bot the message went to."),
+			"status": tools.Property("string", "State of the request: queued, running, settled, failed, cancelled, refused, ambiguous "+
+				"or stopping."),
+			"delivery_id":   tools.Property("string", "ID of the request, which cancel takes."),
+			"target_state":  tools.Property("string", "State of the bot the message went to."),
+			"expects_reply": tools.Property("boolean", "False when no reply comes back."),
+			"detail":        tools.Property("string", "What happens next."),
+			"reason":        tools.Property("string", "Code of why the message was not sent, such as offline or not_sent."),
+			"error":         tools.Property("string", "Why the message was not sent."),
+		}
+	}
+	properties := acked()
+	properties["fan_out"] = map[string]any{"type": "array", "items": tools.Returned("", []string{"to", "status"}, acked()),
+		"description": "One acknowledgement for each bot of a message to several."}
+	properties["fan"] = tools.Property("string", "ID of the group whose one combined reply carries every answer.")
+	properties["teammates"], properties["peers"] = texts, texts
+	return tools.Returned("", nil, properties)
 }

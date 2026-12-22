@@ -98,7 +98,7 @@ func changes(ctx context.Context, s *service, dir string) map[string]error {
 
 // TestBackupsAreKeptFromAConnectionHeldToOneProfileAndTheirChangesFromAChat verifies that a connection held to one profile can use no
 // part of BackupService, whose archives hold every profile, that a client connected for every profile keeps the whole service wherever
-// it runs, as the Backups screen of a terminal on another computer does, and that /backup and /snapshot keep restoring, removing,
+// it runs, as an icebath client on another computer does, and that /backup and /snapshot keep restoring, removing,
 // pruning, mending and writing an archive to a chosen path from a chat.
 func TestBackupsAreKeptFromAConnectionHeldToOneProfileAndTheirChangesFromAChat(t *testing.T) {
 	dir := t.TempDir()
@@ -163,6 +163,9 @@ func TestBackupsAreKeptFromAConnectionHeldToOneProfileAndTheirChangesFromAChat(t
 		refused["Create"] = s.Create(ctx, &backupv1.CreateRequest{Profiles: []string{"default"}}, backupv1connect.BackupServiceCreateServerStream{})
 		refused["Verify"] = s.Verify(ctx, &backupv1.VerifyRequest{Path: "1"}, backupv1connect.BackupServiceVerifyServerStream{})
 		refused["Check"] = s.Check(ctx, &backupv1.CheckRequest{}, backupv1connect.BackupServiceCheckServerStream{})
+		refused["Download"] = s.Download(ctx, &backupv1.DownloadRequest{Path: "1"}, backupv1connect.BackupServiceDownloadServerStream{})
+		_, refused["Upload"] = s.Upload(ctx, backupv1connect.BackupServiceUploadServerStream{})
+		_, refused["UploadPart"] = s.UploadPart(ctx, &backupv1.UploadPartRequest{})
 		for name, err := range refused {
 			if connect.CodeOf(err) != connect.CodePermissionDenied || !strings.Contains(err.Error(), "held to one profile") {
 				t.Errorf("%s for a connection held to helper = %v, want it refused as held to one profile", name, err)
@@ -202,9 +205,15 @@ func TestBackupsAreKeptFromAConnectionHeldToOneProfileAndTheirChangesFromAChat(t
 }
 
 // TestRestoringIsGuardedLikeTheSettingsItWrites verifies that a restore needs the capability writing the same settings through
-// ConfigService.Set needs, and that nothing else of BackupService does.
+// ConfigService.Set needs, that moving an archive between the server and a client (which hands out every profile's keys, or starts a
+// restore of a client's archive) needs it too, and that nothing else of BackupService does.
 func TestRestoringIsGuardedLikeTheSettingsItWrites(t *testing.T) {
-	want := map[string]string{backupv1connect.BackupServiceRestoreProcedure: server.CanLower}
+	want := map[string]string{
+		backupv1connect.BackupServiceRestoreProcedure:    server.CanLower,
+		backupv1connect.BackupServiceDownloadProcedure:   server.CanLower,
+		backupv1connect.BackupServiceUploadProcedure:     server.CanLower,
+		backupv1connect.BackupServiceUploadPartProcedure: server.CanLower,
+	}
 	guarded, ok := any(&service{}).(server.Guarded)
 	if !ok {
 		t.Fatal("BackupService guards no procedure, so a client that could not write a setting restores an archive holding it")

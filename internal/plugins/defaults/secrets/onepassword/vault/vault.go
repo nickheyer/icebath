@@ -1,4 +1,3 @@
-// Package vault implements a 1Password autofill vault backend using the op CLI.
 package vault
 
 import (
@@ -20,7 +19,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// timeout caps a single op CLI invocation.
+// timeout caps a single op invocation.
 const timeout = 30 * time.Second
 
 func Register(registry *vault.Registry) {
@@ -69,7 +68,8 @@ func (m *manager) op() (string, error) {
 	if found := onepasswordsecrets.Find(pinnedBinary(m.cfg), m.cfg.Getenv("PATH")); found != "" {
 		return found, nil
 	}
-	return "", errors.New("The 1Password CLI (op) is not installed. Install it or set Program in /settings under Autofill vault › 1Password.")
+	return "", errors.New("The 1Password CLI (op) is not installed. Install it from " + onepasswordconfig.Docs + ", or set " +
+		onepasswordconfig.VaultBinary + " to where op is with /settings.")
 }
 
 // env builds the child environment for op with allowed variables, account, and optional service account token.
@@ -160,8 +160,8 @@ func unlockError(stderr string) error {
 }
 
 // call runs an op command signed in with session and returns what op wrote. The session token goes into the environment variable op
-// named for it at sign-in: a command line can be read by every local user and by any process the agent starts, the environment only by
-// the user icebath runs as.
+// named for it at sign-in: the arguments of a program can be read by every local user and by any process the agent starts, the
+// environment only by the user icebath runs as.
 func (m *manager) call(ctx context.Context, session string, args ...string) (secrets.Output, error) {
 	env := m.env()
 	if m.service == "" && session != ambient {

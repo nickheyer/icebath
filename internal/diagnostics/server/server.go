@@ -16,6 +16,10 @@ import (
 
 type service struct {
 	diagnostics *diagnostics.Diagnostics
+
+	// Answers of the requests that carried a request ID, one Receipts for each call that takes one
+	dumped   server.Receipts[*diagnosticsv1.HeapDumpResponse]
+	profiled server.Receipts[*diagnosticsv1.CpuProfileResponse]
 }
 
 func Register(host *server.Server, di *diagnostics.Diagnostics) {
@@ -36,15 +40,17 @@ func here(ctx context.Context) error {
 		"that runs icebath, connected for the whole settings folder.")
 }
 
-func (s *service) HeapDump(ctx context.Context, _ *diagnosticsv1.HeapDumpRequest) (*diagnosticsv1.HeapDumpResponse, error) {
+func (s *service) HeapDump(ctx context.Context, request *diagnosticsv1.HeapDumpRequest) (*diagnosticsv1.HeapDumpResponse, error) {
 	if err := here(ctx); err != nil {
 		return nil, err
 	}
-	dump, err := s.diagnostics.Dump(diagnostics.Manual)
-	if err != nil {
-		return nil, connect.NewError(connect.CodeInternal, err.Error())
-	}
-	return &diagnosticsv1.HeapDumpResponse{Dump: message(dump)}, nil
+	return s.dumped.Once(ctx, "", request.GetRequestId(), func() (*diagnosticsv1.HeapDumpResponse, error) {
+		dump, err := s.diagnostics.Dump(diagnostics.Manual)
+		if err != nil {
+			return nil, connect.NewError(connect.CodeInternal, err.Error())
+		}
+		return &diagnosticsv1.HeapDumpResponse{Dump: message(dump)}, nil
+	})
 }
 
 func (s *service) Dumps(ctx context.Context, _ *diagnosticsv1.DumpsRequest) (*diagnosticsv1.DumpsResponse, error) {
@@ -62,22 +68,30 @@ func (s *service) CpuProfile(ctx context.Context, request *diagnosticsv1.CpuProf
 	if err := here(ctx); err != nil {
 		return nil, err
 	}
-	profiled, err := s.diagnostics.ProfileCPU(ctx, request.GetDuration().AsDuration())
-	switch {
-	case errors.Is(err, diagnostics.ErrProfiling):
-		return nil, connect.NewError(connect.CodeFailedPrecondition, err.Error())
-	case err != nil && ctx.Err() != nil:
-		return nil, connect.NewError(connect.CodeCanceled, err.Error())
-	case err != nil:
-		return nil, connect.NewError(connect.CodeInternal, err.Error())
-	}
-	response := &diagnosticsv1.CpuProfileResponse{Path: profiled.Path, Text: profiled.Text, Recorded: durationpb.New(profiled.Recorded),
-		Sampled: durationpb.New(profiled.Sampled), Continuous: profiled.Continuous}
-	for _, busy := range profiled.Busiest {
-		response.Functions = append(response.Functions, &diagnosticsv1.Function{Name: busy.Name, Place: busy.Place,
-			Flat: durationpb.New(busy.Flat), Cumulative: durationpb.New(busy.Cumulative)})
-	}
-	return response, nil
+	key := request.GetRequestId()
+	return s.profiled.Once(ctx, "", key, func() (*diagnosticsv1.CpuProfileResponse, error) {
+		// A recording with a request ID runs its whole time, so a request sent again after the caller left gets its profile.
+		ctx := ctx
+		if key != "" {
+			ctx = context.WithoutCancel(ctx)
+		}
+		profiled, err := s.diagnostics.ProfileCPU(ctx, request.GetDuration().AsDuration())
+		switch {
+		case errors.Is(err, diagnostics.ErrProfiling):
+			return nil, connect.NewError(connect.CodeFailedPrecondition, err.Error())
+		case err != nil && ctx.Err() != nil:
+			return nil, connect.NewError(connect.CodeCanceled, err.Error())
+		case err != nil:
+			return nil, connect.NewError(connect.CodeInternal, err.Error())
+		}
+		response := &diagnosticsv1.CpuProfileResponse{Path: profiled.Path, Text: profiled.Text, Recorded: durationpb.New(profiled.Recorded),
+			Sampled: durationpb.New(profiled.Sampled), Continuous: profiled.Continuous}
+		for _, busy := range profiled.Busiest {
+			response.Functions = append(response.Functions, &diagnosticsv1.Function{Name: busy.Name, Place: busy.Place,
+				Flat: durationpb.New(busy.Flat), Cumulative: durationpb.New(busy.Cumulative)})
+		}
+		return response, nil
+	})
 }
 
 // message converts a saved memory dump to its protobuf form.

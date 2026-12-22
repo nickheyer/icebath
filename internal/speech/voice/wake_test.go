@@ -1,7 +1,6 @@
 package voice
 
 import (
-	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -61,7 +60,7 @@ func (w *wakeFrames) state() (closed int, late bool) {
 // second start, closes the engine exactly once, and after that neither starts again nor hands the engine another frame.
 func TestClosedDetectorStaysStopped(t *testing.T) {
 	engine := &wakeFrames{}
-	d := newDetector(engine, nil, nil, true)
+	d := newDetector(engine, nil, nil, true, clientSource)
 	woke := make(chan struct{}, 4)
 	d.onWake = func() { woke <- struct{}{} }
 	// One engine frame of 16-bit little-endian samples whose first sample is 1.
@@ -159,119 +158,6 @@ func testVoiceSpeech(t *testing.T) (*speech.Speech, *config.Config) {
 		cfg.Close()
 	})
 	return sp, cfg
-}
-
-// TestStartWakeWaitsForSlowListenerLockRelease verifies that re-arming after a settings change waits for the previous
-// detector to finish tearing down and releasing its file lock instead of falsely reporting WakeOwned, and returns
-// WakeUnavailable if the previous listener does not finish within startTimeout.
-func TestStartWakeWaitsForSlowListenerLockRelease(t *testing.T) {
-	prevJoin, prevStart := haltJoin, startTimeout
-	haltJoin = 20 * time.Millisecond
-	startTimeout = 500 * time.Millisecond
-	t.Cleanup(func() {
-		haltJoin = prevJoin
-		startTimeout = prevStart
-	})
-
-	sp, _ := testVoiceSpeech(t)
-	var mu sync.Mutex
-	var created []*blockingHotword
-	sp.Register(speech.Services{Waking: []speech.Engine{{
-		Name:      "fake",
-		Title:     "Fake",
-		Open:      true,
-		Supported: func(*speech.Speech) bool { return true },
-		Installed: func(*speech.Speech, map[string]string) bool { return true },
-		New: func(context.Context, *speech.Wake) (speech.Hotword, error) {
-			h := newBlockingHotword()
-			mu.Lock()
-			created = append(created, h)
-			mu.Unlock()
-			return h, nil
-		},
-	}}})
-
-	settingsFor := func(phrase string) *speechv1.VoiceReply {
-		return &speechv1.VoiceReply{
-			Profile: "default",
-			Wake: &speechv1.Wake{
-				Enabled:  true,
-				Provider: "fake",
-				Phrase:   phrase,
-				Surface:  "tui",
-			},
-		}
-	}
-
-	m := &Mode{speech: sp, settings: settingsFor("hey first")}
-	t.Cleanup(func() {
-		mu.Lock()
-		all := append([]*blockingHotword(nil), created...)
-		mu.Unlock()
-		for _, h := range all {
-			select {
-			case <-h.unblock:
-			default:
-				close(h.unblock)
-			}
-		}
-		_, _, _, done := m.stopWake()
-		<-done
-	})
-
-	first := m.startWake(context.Background(), "tui", true, speechconfig.CaptureClient)
-	if !first.Started {
-		t.Fatalf("first startWake = %+v, want Started=true", first)
-	}
-	mu.Lock()
-	h1 := created[0]
-	mu.Unlock()
-
-	// The first detector loop blocks inside Process past 2*haltJoin so closeAnd releases the lock asynchronously.
-	m.mu.Lock()
-	m.wake.detector.feed(make([]byte, 8))
-	m.mu.Unlock()
-	<-h1.entered
-
-	m.mu.Lock()
-	m.settings = settingsFor("hey second")
-	m.mu.Unlock()
-
-	go func() {
-		time.Sleep(2*haltJoin + 40*time.Millisecond)
-		close(h1.unblock)
-	}()
-
-	second := m.startWake(context.Background(), "tui", true, speechconfig.CaptureClient)
-	if !second.Started || second.Phrase != "hey second" {
-		t.Fatalf("re-arm after slow teardown = %+v, want Started=true for 'hey second'", second)
-	}
-
-	// Now hold the second detector loop past startTimeout and verify WakeUnavailable with the shutdown hint.
-	mu.Lock()
-	h2 := created[1]
-	mu.Unlock()
-	m.mu.Lock()
-	m.wake.detector.feed(make([]byte, 8))
-	m.mu.Unlock()
-	<-h2.entered
-
-	startTimeout = 60 * time.Millisecond
-	m.mu.Lock()
-	m.settings = settingsFor("hey third")
-	m.mu.Unlock()
-
-	third := m.startWake(context.Background(), "tui", true, speechconfig.CaptureClient)
-	const wantHint = "The previous wake word listener is still shutting down. Try again in a moment."
-	if third.Started || third.Reason != WakeUnavailable || third.Hint != wantHint {
-		t.Fatalf("re-arm past startTimeout = %+v, want WakeUnavailable with hint %q", third, wantHint)
-	}
-	close(h2.unblock)
-	select {
-	case <-h2.closed:
-	case <-time.After(2 * time.Second):
-		t.Fatal("second hotword did not close after unblocking")
-	}
 }
 
 func TestWakeSpecFingerprintsAccessKey(t *testing.T) {

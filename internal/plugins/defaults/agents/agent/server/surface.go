@@ -42,7 +42,7 @@ func (a *Agent) surfaceNote(r *run, built *system, history []*sessionsv1.Message
 	if hint != "" {
 		where = "the guidance below"
 	}
-	note := switchNote + current + switchNoteEnd + " in this conversation is superseded; follow " + where +
+	note := switchNote + current + switchNoteEnd + " in this conversation is superseded. Follow " + where +
 		" for formatting, file delivery and any interface-specific capability.]"
 	if hint != "" {
 		note += "\n" + hint
@@ -52,7 +52,7 @@ func (a *Agent) surfaceNote(r *run, built *system, history []*sessionsv1.Message
 			"not loaded for this interface, so expect a call to one of them to fail: " + strings.Join(inert, ", ") + ".]"
 	}
 	log.Info().Str("session", r.sessionID()).Str("from", told).Str("to", current).
-		Msg("Session switched interface; keeping stored system prompt and injecting guidance note")
+		Msg("Session switched interface, so the stored system prompt is kept and a guidance note is injected")
 	return note
 }
 

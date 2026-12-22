@@ -6,7 +6,7 @@ const (
 	Enabled = Key + ".enabled"
 	// Allowed CORS origins for browser requests, or "*" for any origin.
 	CORSOrigins = Key + ".cors_origins"
-	// Display model name for the agent in API model lists; defaults to the profile name or DefaultModelName for the default profile.
+	// Display model name for the agent in API model lists. It defaults to the profile name, or DefaultModelName for the default profile.
 	ModelName = Key + ".model_name"
 	// Configured model aliases mapped to provider, model, effort, and speed overrides.
 	ModelRoutes = Key + ".model_routes"

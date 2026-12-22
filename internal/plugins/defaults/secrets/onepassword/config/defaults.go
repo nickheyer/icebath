@@ -50,13 +50,13 @@ func Register(cfg *config.Config) {
 					}},
 				{Key: Override, Title: "Override existing", About: "Override values from your shell or keys file.", Default: true},
 				{Key: TokenEnv, Title: "Token variable", About: "Environment variable containing a service account token.",
-					Help: "Without a token, uses the account signed in through the op CLI.", Default: DefaultTokenEnv, Advanced: true},
+					Help: "Without a token, op uses the account it is signed in to.", Default: DefaultTokenEnv, Advanced: true},
 				{Key: Binary, Title: "Program", About: "Path to the op executable.", Default: "", Empty: true, Advanced: true,
 					Path: &config.Path{Kind: config.PathProgram, Exists: true}},
 				{Key: CacheTTL, Title: "Cache duration", About: "How long to cache 1Password secrets.", Default: 5 * time.Minute,
 					Min: config.Bound(0), Advanced: true},
 				{Key: Timeout, Title: "Timeout", About: "Maximum time to load secrets before continuing without them.", Default: 2 * time.Minute,
-					Min: config.Bound(time.Second), DefaultBelow: true, Advanced: true},
+					Min: config.Bound(time.Second), Advanced: true},
 			},
 		},
 		{
@@ -66,7 +66,7 @@ func Register(cfg *config.Config) {
 			About:  "Website accounts from your 1Password vault",
 			Order:  10,
 			Settings: []config.Setting{
-				{Key: VaultEnabled, Title: "Accounts", About: "Use 1Password accounts for autofill. Requires the op CLI.",
+				{Key: VaultEnabled, Title: "Accounts", About: "Use 1Password accounts for autofill. Requires the op program.",
 					Default: true, Custom: true, Domain: &config.Domain{
 						Domain:   "vault",
 						Service:  vaultv1connect.VaultServiceName,

@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -658,15 +659,37 @@ var SignIn = credentials.SignIn{
 	Run:   signIn,
 }
 
-// Program connects the local Copilot CLI over the Agent Client Protocol.
+// Program connects the Copilot CLI of the computer icebath runs on over the Agent Client Protocol, which runs it for each request.
 var Program = credentials.SignIn{
 	Spec:  githubcopilotconfig.CopilotName,
 	Title: githubcopilotconfig.Program,
-	About: "Run the local Copilot CLI over ACP",
+	About: "Run the Copilot CLI on the icebath computer over ACP",
 	Type:  githubcopilotconfig.ProgramType,
-	Run: func(*credentials.Prompter) (credentials.Signed, error) {
-		return credentials.Signed{Fields: map[string]any{providerconfig.Program: githubcopilotconfig.Program}}, nil
-	},
+	Local: true,
+	Run:   program,
+}
+
+// programVariables name the command the provider runs the Copilot CLI with, before its command setting and the copilot program.
+var programVariables = []string{"ICEBATH_COPILOT_ACP_COMMAND", "COPILOT_CLI_PATH"}
+
+// program saves an account that runs the Copilot CLI of the computer icebath runs on, and says so when that computer does not have the
+// command the provider runs: the CLI may sit on a PATH of the profile apart from the server's own, so its absence here is told, not
+// refused.
+func program(p *credentials.Prompter) (credentials.Signed, error) {
+	command := ""
+	for _, name := range programVariables {
+		if p.Env != nil {
+			if command = strings.TrimSpace(p.Env(name)); command != "" {
+				break
+			}
+		}
+	}
+	command = fsx.ExpandHome(cmp.Or(command, strings.TrimSpace(p.Settings[providerconfig.Command]), "copilot"))
+	if _, err := exec.LookPath(command); err != nil {
+		p.Say("The computer icebath runs on has no %s program on its PATH. Install the Copilot CLI there with npm install -g "+
+			"@github/copilot and sign in to it with copilot login before this account sends a request.", command)
+	}
+	return credentials.Signed{Fields: map[string]any{providerconfig.Program: githubcopilotconfig.Program}}, nil
 }
 
 func signIn(p *credentials.Prompter) (credentials.Signed, error) {
@@ -697,7 +720,7 @@ func signIn(p *credentials.Prompter) (credentials.Signed, error) {
 		link = "https://github.com/login/device"
 	}
 	p.Instructions(link, user)
-	p.Pending("Waiting for you to approve the sign-in.")
+	p.Say("Waiting for you to approve the sign-in.")
 	payload, err := credentials.Poll{
 		Provider: githubcopilotconfig.CopilotName,
 		Post: func() (*credentials.Reply, error) {

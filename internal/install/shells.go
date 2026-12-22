@@ -32,7 +32,7 @@ const (
 // Shells lists supported shell families in display order.
 var Shells = []Shell{Bash, Zsh, Sh, Fish, Nu, Csh, Pwsh}
 
-// ShellOf maps an executable name or path (such as /bin/bash or -zsh) to its Shell family, or empty if unknown.
+// ShellOf returns the shell family for a program name or path (such as /bin/bash or -zsh), or "" when it is none of Shells.
 func ShellOf(program string) Shell {
 	name := strings.ToLower(strings.TrimPrefix(filepath.Base(strings.TrimSpace(program)), "-"))
 	switch strings.TrimSuffix(name, ".exe") {
@@ -54,7 +54,7 @@ func ShellOf(program string) Shell {
 	return ""
 }
 
-// LoginShell returns the current user's login shell from $SHELL or /etc/passwd, or empty on Windows.
+// LoginShell returns the current user's login shell from $SHELL or /etc/passwd, or "" on Windows.
 func LoginShell() string {
 	if runtime.GOOS == "windows" {
 		return ""
@@ -75,7 +75,7 @@ func LoginShell() string {
 	return ""
 }
 
-// Title returns the display name of the shell family.
+// Title returns the shell family's display name.
 func (s Shell) Title() string {
 	switch s {
 	case Nu:
@@ -163,7 +163,7 @@ func powershellFolders(home string) []string {
 	return []string{filepath.Join(documents, "PowerShell"), filepath.Join(documents, "WindowsPowerShell")}
 }
 
-// Targets returns the RC files where s should add PATH configuration lines.
+// Targets returns the startup files where s gets its PATH lines.
 func (s Shell) Targets(home string) []string {
 	switch s {
 	case Bash:
@@ -202,7 +202,7 @@ func (s Shell) Targets(home string) []string {
 	return nil
 }
 
-// Used reports whether s is the login shell or has existing RC files or config directories (POSIX sh is always treated as used).
+// Used reports whether s is the login shell, or has startup files or a settings folder in home. POSIX sh always counts as used.
 func (s Shell) Used(home, login string) bool {
 	if s == Sh || ShellOf(login) == s {
 		return true
@@ -224,7 +224,7 @@ func (s Shell) Used(home, login string) bool {
 	return false
 }
 
-// plainFolder matches directory paths safe to embed in shell PATH lines without extra escaping.
+// plainFolder matches folder paths a PATH line can hold without any further quoting.
 var plainFolder = lazyRegexp(`^[A-Za-z0-9 _./+,@%~=-]+$`)
 
 // written formats dir relative to home using $HOME or ${HOME} when supported by s.
@@ -246,7 +246,8 @@ func written(s Shell, dir, home string) string {
 	return prefix + "/" + filepath.ToSlash(rel)
 }
 
-// PathLine returns an idempotent shell line prepending dir to PATH, or empty if dir contains unsafe characters.
+// PathLine returns a line for a startup file of s that puts dir first on PATH once, however often the file runs, or "" when dir holds
+// characters such a line cannot hold safely.
 func PathLine(s Shell, dir, home string) string {
 	if !plainFolder().MatchString(dir) || !filepath.IsAbs(dir) {
 		return ""
@@ -268,13 +269,13 @@ func PathLine(s Shell, dir, home string) string {
 	return ""
 }
 
-// Substrings indicating a PATH assignment across supported shells.
+// Words that show a line changes PATH, in any of Shells.
 var pathWords = []string{"PATH", "fish_add_path", "fish_user_paths", "set path"}
 
-// Delimiter characters allowed immediately after a directory path in an RC line.
+// Characters that may follow a folder path in a PATH line.
 const folderEnd = ":\"' );\t}"
 
-// SetsPath reports whether any non-comment line in rc adds dir to PATH.
+// SetsPath reports whether a line of rc that is not a comment adds dir to PATH.
 func SetsPath(rc, dir, home string) bool {
 	read, err := readLines(rc)
 	if err != nil {
@@ -284,7 +285,7 @@ func SetsPath(rc, dir, home string) bool {
 	return slices.ContainsFunc(read.text, func(line string) bool { return setsLine(line, named) })
 }
 
-// names reports whether line contains form as a complete path token.
+// names reports whether form is a complete path in line.
 func names(line, form string) bool {
 	for rest := line; ; {
 		at := strings.Index(rest, form)

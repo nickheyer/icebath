@@ -23,6 +23,17 @@ import (
 type service struct {
 	config *config.Config
 	memory *memory.Memory
+
+	// Answers of the requests that carried a request ID, one Receipts for each call that takes one
+	added, edited, removed, approved, rejected server.Receipts[*memoryv1.ChangeResponse]
+	nodesEdited, nodesDeleted                  server.Receipts[*memoryv1.ChangeResponse]
+	reset                                      server.Receipts[*memoryv1.ResetResponse]
+	chosen                                     server.Receipts[*memoryv1.SetupResponse]
+}
+
+// scoped joins the profile a request acts for and the objects it names into the scope its request ID is kept under.
+func scoped(profile string, named ...string) string {
+	return strings.Join(append([]string{profile}, named...), "\x00")
 }
 
 func Register(srv *server.Server, cfg *config.Config, host *memory.Memory) {
@@ -177,16 +188,18 @@ func (s *service) Reset(ctx context.Context, request *memoryv1.ResetRequest) (*m
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInvalidArgument, err.Error())
 	}
-	erased, err := s.memory.Reset(ctx, cfg, targets, request.GetPreview())
-	if err != nil {
-		return nil, connect.NewError(connect.CodeFailedPrecondition, err.Error())
-	}
-	response := &memoryv1.ResetResponse{Message: memory.ResetSaid(erased, request.GetPreview())}
-	for _, file := range erased {
-		response.Erased = append(response.Erased, &memoryv1.Erased{Target: file.Target, Title: memory.Title(file.Target), Path: file.Path,
-			Bytes: file.Bytes, Entries: int64(file.Entries)})
-	}
-	return response, nil
+	return s.reset.Once(ctx, scoped(cfg.Profile(), request.GetTarget()), request.GetRequestId(), func() (*memoryv1.ResetResponse, error) {
+		erased, err := s.memory.Reset(ctx, cfg, targets, request.GetPreview())
+		if err != nil {
+			return nil, connect.NewError(connect.CodeFailedPrecondition, err.Error())
+		}
+		response := &memoryv1.ResetResponse{Message: memory.ResetSaid(erased, request.GetPreview())}
+		for _, file := range erased {
+			response.Erased = append(response.Erased, &memoryv1.Erased{Target: file.Target, Title: memory.Title(file.Target), Path: file.Path,
+				Bytes: file.Bytes, Entries: int64(file.Entries)})
+		}
+		return response, nil
+	})
 }
 
 func (s *service) Setup(ctx context.Context, request *memoryv1.SetupRequest) (*memoryv1.SetupResponse, error) {
@@ -194,15 +207,23 @@ func (s *service) Setup(ctx context.Context, request *memoryv1.SetupRequest) (*m
 	if err != nil {
 		return nil, err
 	}
-	chosen, err := s.memory.Choose(ctx, cfg, request.GetService(), request.GetValues())
-	if errors.Is(err, memory.ErrNoService) {
-		return nil, connect.NewError(connect.CodeNotFound, s.memory.Unknown(ctx, cfg, request.GetService()))
-	}
-	if err != nil {
-		return nil, connect.NewError(connect.CodeFailedPrecondition, err.Error())
-	}
-	return &memoryv1.SetupResponse{Service: chosen.Kind.Name, Missing: chosen.Missing, Installed: chosen.Installed,
-		Message: memory.ChosenSaid(chosen)}, nil
+	key := request.GetRequestId()
+	return s.chosen.Once(ctx, scoped(cfg.Profile(), request.GetService()), key, func() (*memoryv1.SetupResponse, error) {
+		// An install a request with a request ID started finishes when its caller leaves, so the request sent again gets its answer.
+		ctx := ctx
+		if key != "" {
+			ctx = context.WithoutCancel(ctx)
+		}
+		chosen, err := s.memory.Choose(ctx, cfg, request.GetService(), request.GetValues())
+		if errors.Is(err, memory.ErrNoService) {
+			return nil, connect.NewError(connect.CodeNotFound, s.memory.Unknown(ctx, cfg, request.GetService()))
+		}
+		if err != nil {
+			return nil, connect.NewError(connect.CodeFailedPrecondition, err.Error())
+		}
+		return &memoryv1.SetupResponse{Service: chosen.Kind.Name, Missing: chosen.Missing, Installed: chosen.Installed,
+			Message: memory.ChosenSaid(chosen)}, nil
+	})
 }
 
 func (s *service) Add(ctx context.Context, request *memoryv1.AddRequest) (*memoryv1.ChangeResponse, error) {
@@ -214,11 +235,13 @@ func (s *service) Add(ctx context.Context, request *memoryv1.AddRequest) (*memor
 	if err != nil {
 		return nil, err
 	}
-	result, err := s.memory.StoreOf(cfg).Add(ctx, name, request.GetText())
-	if err != nil {
-		return nil, err
-	}
-	return answer(result, "Saved.")
+	return s.added.Once(ctx, scoped(cfg.Profile(), name), request.GetRequestId(), func() (*memoryv1.ChangeResponse, error) {
+		result, err := s.memory.StoreOf(cfg).Add(ctx, name, request.GetText())
+		if err != nil {
+			return nil, err
+		}
+		return answer(result, "Saved.")
+	})
 }
 
 func (s *service) Edit(ctx context.Context, request *memoryv1.EditRequest) (*memoryv1.ChangeResponse, error) {
@@ -230,14 +253,16 @@ func (s *service) Edit(ctx context.Context, request *memoryv1.EditRequest) (*mem
 	if err != nil {
 		return nil, err
 	}
-	result, err := s.memory.StoreOf(cfg).Set(ctx, name, request.GetEntry(), request.GetText())
-	if err != nil {
-		return nil, err
-	}
-	if strings.TrimSpace(request.GetText()) == "" {
-		return answer(result, "Removed.")
-	}
-	return answer(result, "Saved.")
+	return s.edited.Once(ctx, scoped(cfg.Profile(), name), request.GetRequestId(), func() (*memoryv1.ChangeResponse, error) {
+		result, err := s.memory.StoreOf(cfg).Set(ctx, name, request.GetEntry(), request.GetText())
+		if err != nil {
+			return nil, err
+		}
+		if strings.TrimSpace(request.GetText()) == "" {
+			return answer(result, "Removed.")
+		}
+		return answer(result, "Saved.")
+	})
 }
 
 func (s *service) Remove(ctx context.Context, request *memoryv1.RemoveRequest) (*memoryv1.ChangeResponse, error) {
@@ -249,11 +274,13 @@ func (s *service) Remove(ctx context.Context, request *memoryv1.RemoveRequest) (
 	if err != nil {
 		return nil, err
 	}
-	result, err := s.memory.StoreOf(cfg).Remove(ctx, name, request.GetEntry())
-	if err != nil {
-		return nil, err
-	}
-	return answer(result, "Removed.")
+	return s.removed.Once(ctx, scoped(cfg.Profile(), name), request.GetRequestId(), func() (*memoryv1.ChangeResponse, error) {
+		result, err := s.memory.StoreOf(cfg).Remove(ctx, name, request.GetEntry())
+		if err != nil {
+			return nil, err
+		}
+		return answer(result, "Removed.")
+	})
 }
 
 func (s *service) Approve(ctx context.Context, request *memoryv1.PendingRequest) (*memoryv1.ChangeResponse, error) {
@@ -261,18 +288,20 @@ func (s *service) Approve(ctx context.Context, request *memoryv1.PendingRequest)
 	if err != nil {
 		return nil, err
 	}
-	result, err := s.memory.Approve(ctx, cfg, request.GetId())
-	switch {
-	case errors.Is(err, memory.ErrNoStaged):
-		return nil, connect.NewError(connect.CodeNotFound, err.Error())
-	case errors.Is(err, memory.ErrOff):
-		return nil, connect.NewError(connect.CodeFailedPrecondition, "Writes to that file are disabled, so the change remains pending. Enable them first.")
-	case err != nil:
-		return nil, err
-	case !result.OK():
-		return nil, connect.NewError(connect.CodeFailedPrecondition, waits(result))
-	}
-	return &memoryv1.ChangeResponse{Message: "Applied."}, nil
+	return s.approved.Once(ctx, scoped(cfg.Profile(), request.GetId()), request.GetRequestId(), func() (*memoryv1.ChangeResponse, error) {
+		result, err := s.memory.Approve(ctx, cfg, request.GetId())
+		switch {
+		case errors.Is(err, memory.ErrNoStaged):
+			return nil, connect.NewError(connect.CodeNotFound, err.Error())
+		case errors.Is(err, memory.ErrOff):
+			return nil, connect.NewError(connect.CodeFailedPrecondition, "Writes to that file are disabled, so the change remains pending. Enable them first.")
+		case err != nil:
+			return nil, err
+		case !result.OK():
+			return nil, connect.NewError(connect.CodeFailedPrecondition, waits(result))
+		}
+		return &memoryv1.ChangeResponse{Message: "Applied."}, nil
+	})
 }
 
 func (s *service) Reject(ctx context.Context, request *memoryv1.PendingRequest) (*memoryv1.ChangeResponse, error) {
@@ -280,12 +309,14 @@ func (s *service) Reject(ctx context.Context, request *memoryv1.PendingRequest) 
 	if err != nil {
 		return nil, err
 	}
-	if err := s.memory.Reject(ctx, cfg, request.GetId()); errors.Is(err, memory.ErrNoStaged) {
-		return nil, connect.NewError(connect.CodeNotFound, err.Error())
-	} else if err != nil {
-		return nil, err
-	}
-	return &memoryv1.ChangeResponse{Message: "Dropped."}, nil
+	return s.rejected.Once(ctx, scoped(cfg.Profile(), request.GetId()), request.GetRequestId(), func() (*memoryv1.ChangeResponse, error) {
+		if err := s.memory.Reject(ctx, cfg, request.GetId()); errors.Is(err, memory.ErrNoStaged) {
+			return nil, connect.NewError(connect.CodeNotFound, err.Error())
+		} else if err != nil {
+			return nil, err
+		}
+		return &memoryv1.ChangeResponse{Message: "Dropped."}, nil
+	})
 }
 
 func (s *service) Journey(ctx context.Context, request *memoryv1.JourneyRequest) (*memoryv1.JourneyResponse, error) {
@@ -293,14 +324,24 @@ func (s *service) Journey(ctx context.Context, request *memoryv1.JourneyRequest)
 	if err != nil {
 		return nil, err
 	}
-	journey := s.memory.Journey(cfg)
+	journey, err := s.memory.Journey(cfg).Only(request.GetKind(), request.GetQuery())
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, err.Error())
+	}
 	response := &memoryv1.JourneyResponse{Edges: int64(journey.Edges)}
+	for _, kind := range memory.Happenings() {
+		response.Happenings = append(response.Happenings, &memoryv1.Happening{Kind: kind, Title: memory.HappeningTitle(kind)})
+	}
+	for _, kind := range memory.NodeKinds() {
+		response.NodeKinds = append(response.NodeKinds, &memoryv1.NodeKind{Kind: kind, Title: memory.NodeKindTitle(kind)})
+	}
 	for _, category := range journey.Categories {
-		response.Categories = append(response.Categories, &memoryv1.Category{Name: category.Name, Count: int64(category.Count)})
+		response.Categories = append(response.Categories, &memoryv1.Category{Name: category.Name, Count: int64(category.Count),
+			Title: category.Title()})
 	}
 	for _, node := range journey.Nodes {
 		out := &memoryv1.Node{Id: node.ID, Kind: node.Kind, Name: node.Name, Detail: node.Detail, Category: node.Category, State: node.State,
-			Uses: node.Uses, Pinned: node.Pinned, Related: node.Related, Path: node.Path}
+			Uses: node.Uses, Pinned: node.Pinned, Related: node.Related, Path: node.Path, KindTitle: node.KindTitle()}
 		if !node.When.IsZero() {
 			out.When = timestamppb.New(node.When)
 		}
@@ -336,27 +377,31 @@ func (s *service) EditNode(ctx context.Context, request *memoryv1.EditNodeReques
 	if err != nil {
 		return nil, err
 	}
-	result, err := s.memory.EditNode(ctx, cfg, request.GetId(), request.GetText())
-	if errors.Is(err, memory.ErrNoNode) {
-		return nil, connect.NewError(connect.CodeNotFound, err.Error())
-	}
-	if err != nil {
-		return nil, connect.NewError(connect.CodeFailedPrecondition, err.Error())
-	}
-	return answer(result, "Saved.")
+	return s.nodesEdited.Once(ctx, scoped(cfg.Profile(), request.GetId()), request.GetRequestId(), func() (*memoryv1.ChangeResponse, error) {
+		result, err := s.memory.EditNode(ctx, cfg, request.GetId(), request.GetText())
+		if errors.Is(err, memory.ErrNoNode) {
+			return nil, connect.NewError(connect.CodeNotFound, err.Error())
+		}
+		if err != nil {
+			return nil, connect.NewError(connect.CodeFailedPrecondition, err.Error())
+		}
+		return answer(result, "Saved.")
+	})
 }
 
-func (s *service) DeleteNode(ctx context.Context, request *memoryv1.NodeRequest) (*memoryv1.ChangeResponse, error) {
+func (s *service) DeleteNode(ctx context.Context, request *memoryv1.DeleteNodeRequest) (*memoryv1.ChangeResponse, error) {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {
 		return nil, err
 	}
-	message, result, err := s.memory.DeleteNode(ctx, cfg, request.GetId())
-	if errors.Is(err, memory.ErrNoNode) {
-		return nil, connect.NewError(connect.CodeNotFound, err.Error())
-	}
-	if err != nil {
-		return nil, connect.NewError(connect.CodeFailedPrecondition, err.Error())
-	}
-	return answer(result, message)
+	return s.nodesDeleted.Once(ctx, scoped(cfg.Profile(), request.GetId()), request.GetRequestId(), func() (*memoryv1.ChangeResponse, error) {
+		message, result, err := s.memory.DeleteNode(ctx, cfg, request.GetId())
+		if errors.Is(err, memory.ErrNoNode) {
+			return nil, connect.NewError(connect.CodeNotFound, err.Error())
+		}
+		if err != nil {
+			return nil, connect.NewError(connect.CodeFailedPrecondition, err.Error())
+		}
+		return answer(result, message)
+	})
 }

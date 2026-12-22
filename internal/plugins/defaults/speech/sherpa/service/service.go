@@ -92,7 +92,8 @@ func job(wake *speech.Wake) (*speech.Job, error) {
 func pick(ctx context.Context, wake *speech.Wake, say func(string)) (string, *vocabulary, error) {
 	if own := wake.Setting(config.ModelDir); own != "" {
 		if !fsx.IsFile(filepath.Join(own, "tokens.txt")) {
-			return "", nil, fmt.Errorf("%s is not a valid Sherpa keyword model folder (missing tokens.txt). Update Folder under Listener.", own)
+			return "", nil, fmt.Errorf("%s is not a valid Sherpa keyword model folder (missing tokens.txt). Change %s in /settings.", own,
+				config.ModelDir)
 		}
 		words, err := read(own)
 		return own, words, err
@@ -108,8 +109,8 @@ func pick(ctx context.Context, wake *speech.Wake, say func(string)) (string, *vo
 			if err != nil {
 				return "", nil, fmt.Errorf("Keyword model %s not found because the model list could not be fetched: %w", set, err)
 			}
-			return "", nil, fmt.Errorf("Release %s in %s does not contain keyword model %s. Choose a listed model under Listener.",
-				models.Release, models.Repository, set)
+			return "", nil, fmt.Errorf("Release %s in %s does not contain keyword model %s. Set %s in /settings to a model it lists.",
+				models.Release, models.Repository, set, config.Model)
 		}
 		dir, err := unpack(ctx, wake, row, say)
 		if err != nil {
@@ -138,7 +139,8 @@ func pick(ctx context.Context, wake *speech.Wake, say func(string)) (string, *vo
 			return dir, words, nil
 		}
 	}
-	return "", nil, fmt.Errorf("No keyword model in release %s of %s can tokenize %q. Choose another wake phrase or set Model or Folder under Listener.", models.Release, models.Repository, wake.Phrase)
+	return "", nil, fmt.Errorf("No keyword model in release %s of %s can tokenize %q. Choose another wake phrase with /wake phrase <text>, "+
+		"or set %s or %s in /settings.", models.Release, models.Repository, wake.Phrase, config.Model, config.ModelDir)
 }
 
 // unpack downloads and extracts a keyword model archive on first use and returns its model directory.
@@ -382,8 +384,8 @@ func writeKeywords(dir, scratch string, words *vocabulary, phrases []speech.Phra
 	if len(owners) == 0 {
 		os.Remove(keywordsPath)
 		if len(skipped) > 0 {
-			return "", nil, fmt.Errorf("Keyword model in %s cannot tokenize wake phrase %s. Choose another wake phrase or keyword model under Listener.",
-				dir, strings.Join(skipped, ", "))
+			return "", nil, fmt.Errorf("Keyword model in %s cannot tokenize wake phrase %s. Choose another wake phrase with /wake phrase "+
+				"<text>, or another keyword model with %s in /settings.", dir, strings.Join(skipped, ", "), config.Model)
 		}
 		return "", nil, fmt.Errorf("No wake phrase is configured for Sherpa. Set a wake phrase under Wake word.")
 	}

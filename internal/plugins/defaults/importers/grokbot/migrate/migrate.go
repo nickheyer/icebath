@@ -148,7 +148,7 @@ func read(_ context.Context, cfg *config.Config, place migrate.Place, ask migrat
 	}
 	if len(sources) == 0 {
 		return migrate.Setup{}, errors.New("No Grok Bot export was found. Copy the prompt from /migrate prompt grok-bot, send it to each " +
-			"bot, then paste the reply on the Migrate page or save the attached file in Downloads.")
+			"bot, then paste the reply with /migrate paste grok-bot or save the attached file in Downloads.")
 	}
 	var bots []migrate.Bot
 	var problems []string

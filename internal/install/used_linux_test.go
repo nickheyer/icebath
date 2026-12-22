@@ -37,17 +37,17 @@ func TestServiceHomesFindsXDGDataPrefixAndTypeDropIns(t *testing.T) {
 
 	// Case 1: ICEBATH_HOME set only in <XDG_DATA_HOME>/systemd/user/icebath-abc.service.
 	write(filepath.Join(dataHome, "systemd", "user", "icebath-abc.service"),
-		"[Service]\nExecStart=/usr/bin/icebath server\nEnvironment=ICEBATH_HOME="+dataUnitHome+"\n")
+		"[Service]\nExecStart=/usr/bin/icebath\nEnvironment=ICEBATH_HOME="+dataUnitHome+"\n")
 
 	// Case 2: ICEBATH_HOME set only in a prefix drop-in for a unit living in <XDG_DATA_HOME>/systemd/user/.
 	write(filepath.Join(dataHome, "systemd", "user", "icebath-pref.service"),
-		"[Service]\nExecStart=/usr/bin/icebath server\n")
+		"[Service]\nExecStart=/usr/bin/icebath\n")
 	write(filepath.Join(cfgHome, "systemd", "user", "icebath-.service.d", "10-home.conf"),
 		"[Service]\nEnvironment=ICEBATH_HOME="+prefixDropHome+"\n")
 
 	// Case 3: ICEBATH_HOME set only in <XDG_CONFIG_HOME>/systemd/user/service.d/10-home.conf.
 	write(filepath.Join(dataHome, "systemd", "user", "other.service"),
-		"[Service]\nExecStart=/usr/bin/icebath server\n")
+		"[Service]\nExecStart=/usr/bin/icebath\n")
 	write(filepath.Join(cfgHome, "systemd", "user", "service.d", "10-home.conf"),
 		"[Service]\nEnvironment=ICEBATH_HOME="+typeDropHome+"\n")
 

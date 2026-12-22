@@ -170,7 +170,8 @@ func guardedPaths() []guarded {
 	return all
 }
 
-// serviceFiles returns files defining the current process's service (systemd, launchd, runit; empty for Windows services).
+// unitFiles returns the files defining the current process's service: a systemd unit and its drop-ins, a launchd plist, a runit or s6
+// service folder, or a Startup folder entry. Windows services and scheduled tasks keep their definition in the service manager.
 func unitFiles() []string {
 	sup := supervision()
 	if sup.Name == "" {
@@ -193,9 +194,14 @@ func unitFiles() []string {
 		for _, dir := range []string{filepath.Join(home, "Library", "LaunchAgents"), "/Library/LaunchAgents", "/Library/LaunchDaemons"} {
 			candidates = append(candidates, filepath.Join(dir, sup.Name+".plist"))
 		}
-	case installer.Runit:
+	case installer.Runit, installer.S6:
 		if sup.Scope != "" {
 			candidates = append(candidates, filepath.Join(sup.Scope, sup.Name))
+		}
+	case installer.Task:
+		// When Windows refuses the scheduled task, an entry in the account's Startup folder starts the server at sign-in.
+		if appdata := os.Getenv("APPDATA"); appdata != "" && sup.Scope == installer.StartupScope {
+			candidates = append(candidates, filepath.Join(appdata, "Microsoft", "Windows", "Start Menu", "Programs", "Startup", sup.Name+".vbs"))
 		}
 	}
 	var found []string
@@ -2916,7 +2922,8 @@ var wmicTarget = lazyRegexp(`(processid|name)\s*=\s*['"]?([^'"\s)]+)`)
 var (
 	killers  = strs.Set("kill", "pkill", "pgrep", "skill", "killall", "taskkill", "tskill", "stop-process", "spps", "wmic")
 	stoppers = strs.Set("systemctl", "launchctl", "sc", "net", "stop-service", "spsv", "restart-service", "suspend-service", "remove-service",
-		"set-service", "sv", "service", "rc-service", "rc-update")
+		"set-service", "sv", "service", "rc-service", "rc-update", "s6-svc", "schtasks", "stop-scheduledtask", "disable-scheduledtask",
+		"unregister-scheduledtask", "set-scheduledtask")
 )
 
 // wildcardMatchesProcess reports whether pattern (* or ?) matches any process name for this runtime.
@@ -3180,6 +3187,30 @@ func (rd *reading) stopsService(name string, args []string, depth int) bool {
 		})
 	case "sv":
 		return svStops[verb] && slices.ContainsFunc(positional[1:], unit)
+	case "s6-svc":
+		// s6-svc takes its options first and the service folder last. Every option but up, once, continue and the waits stops, signals
+		// or ends the service.
+		lethal := slices.ContainsFunc(spelled, func(arg string) bool {
+			return strings.HasPrefix(arg, "-") && !strings.HasPrefix(arg, "--") && strings.ContainsAny(arg[1:], "dDktxrqhai12p")
+		})
+		return lethal && slices.ContainsFunc(positional, unit)
+	case "schtasks":
+		// schtasks names its task with /TN, and /End, /Delete and /Change stop, remove or rewrite it.
+		changes, named := false, false
+		for i, arg := range spelled {
+			switch strings.ToLower(arg) {
+			case "/end", "/delete", "/change":
+				changes = true
+			case "/tn":
+				named = named || i+1 < len(spelled) && strings.EqualFold(spelled[i+1], sup.Name)
+			}
+		}
+		return changes && named
+	case "stop-scheduledtask", "disable-scheduledtask", "unregister-scheduledtask", "set-scheduledtask":
+		return slices.ContainsFunc(spelled, func(word string) bool {
+			ok, err := filepath.Match(strings.ToLower(word), strings.ToLower(sup.Name))
+			return err == nil && ok
+		})
 	case "service", "rc-service":
 		return len(positional) > 1 && unit(positional[0]) && (unitStops[strings.ToLower(positional[1])] || strings.ToLower(positional[1]) == "zap")
 	case "rc-update":

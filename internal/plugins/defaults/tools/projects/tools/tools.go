@@ -66,6 +66,7 @@ func (r registrant) Tools() []tools.Def {
 				"description": tools.Property("string", "For create: what the project is for, in one sentence."),
 			}),
 		Handler: tools.Bind(r.handle),
+		Returns: map[string]any{"anyOf": []any{tools.Shape(listed{}), tools.Shape(answer{})}},
 		Check:   r.check,
 		Lacks: func(*tools.Env) string {
 			return "This tool changes a user's session. It isn't available in subagents, unattended runs or code editor sessions."
@@ -182,7 +183,7 @@ func (r registrant) enter(ctx context.Context, call *tools.Call, in input) (stri
 		return "", err
 	}
 	if project.Archived {
-		return "", fmt.Errorf("Project %s is archived. The user can restore it with /projects restore %s.", project.Title(), project.Slug)
+		return "", fmt.Errorf("Project %s is archived. The user can restore it with /projects restore %s.", project.Name, project.Slug)
 	}
 	return r.moved(ctx, call, project, false)
 }
@@ -222,7 +223,7 @@ func (r registrant) create(ctx context.Context, call *tools.Call, in input) (str
 	}
 	if call.SessionID == "" {
 		return tools.JSON(answer{Success: true, ID: made.ID, Slug: made.Slug, Name: made.Name, Made: true,
-			Said: fmt.Sprintf("Created project %s at %s (no active session to switch).", made.Title(),
+			Said: fmt.Sprintf("Created project %s at %s (no active session to switch).", made.Name,
 				fsx.Tilde(made.Main()))}), nil
 	}
 	return r.moved(ctx, call, made, true)
@@ -279,7 +280,7 @@ func (r registrant) moved(ctx context.Context, call *tools.Call, project project
 	entered, err := r.projects.Enter(ctx, call.Env.Config, call.SessionID, project)
 	switch {
 	case err != nil && made:
-		return "", fmt.Errorf("Created project %s, but could not switch session: %w", project.Title(), err)
+		return "", fmt.Errorf("Created project %s, but could not switch session: %w", project.Name, err)
 	case err != nil:
 		return "", err
 	}

@@ -70,7 +70,7 @@ func (h *Packages) stage(ctx context.Context, cfg *config.Config, p *Package, l 
 	step func(stage string, done, total int64, label string), r Reporter) (string, error) {
 	version, pinned := l.version(p.Name)
 	if !pinned && !p.termux(target) {
-		return "", Failure(p.Name, "No version is pinned.", "Pin one under its page in /programs.")
+		return "", Failure(p.Name, "No version is pinned.", "/programs pin "+p.Name+" <version> pins one.")
 	}
 	if reason := p.unavailable(target); reason != "" {
 		return "", Failure(p.Name, fmt.Sprintf("Unsupported on %s: %s", target, reason), "none")
@@ -93,7 +93,8 @@ func (h *Packages) stage(ctx context.Context, cfg *config.Config, p *Package, l 
 		version, artifacts = planned.version, planned.archives
 	}
 	if len(artifacts) == 0 {
-		return "", Failure(p.Name, fmt.Sprintf("Pinned version %s has no download for %s.", version, target), "Pin another version in /programs.")
+		return "", Failure(p.Name, fmt.Sprintf("Pinned version %s has no download for %s.", version, target),
+			"/programs pin "+p.Name+" <version> pins another version.")
 	}
 	entryName := p.entryName(version, target)
 	entry, previousEntry := s.entry(entryName), s.entry(".previous-stage-"+entryName)
@@ -105,7 +106,7 @@ func (h *Packages) stage(ctx context.Context, cfg *config.Config, p *Package, l 
 	if err != nil {
 		return "", err
 	}
-	// An interrupted publish left the previous staged entry aside; put it back before judging the entry.
+	// An interrupted publish left the previous staged entry aside, so it is put back before the entry is judged.
 	if fsx.IsDir(previousEntry) {
 		if err := h.restore(s, entry, previousEntry); err != nil {
 			return "", err

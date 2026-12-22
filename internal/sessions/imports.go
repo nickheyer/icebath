@@ -22,7 +22,7 @@ import (
 
 // Importer describes an external coding agent supporting session import.
 type Importer struct {
-	// Name is the CLI/source identifier and Title is the display name.
+	// Name is the importer name ImportRequest takes, which imported sessions get as their source, and Title is the display name.
 	Name  string
 	Title string
 	// Root returns the external agent's session directory using getenv.
@@ -89,14 +89,6 @@ func (r *Registry) Importer(name string) (Importer, bool) {
 		}
 	}
 	return Importer{}, false
-}
-
-// Kept formats where an importer stores its sessions for display.
-func Kept(importer *sessionsv1.Importer) string {
-	if folder := importer.GetFolder(); folder != "" {
-		return "in " + fsx.Tilde(folder)
-	}
-	return "on the server's computer"
 }
 
 // Claim returns all importers with an Owns predicate matching path.

@@ -722,6 +722,7 @@ func TestCausesKindsAndStatusesAreClassified(t *testing.T) {
 		{ErrQuota, ErrFile, true}, {ErrDamaged, ErrFile, true}, {ErrNoFile, ErrFile, true}, {ErrFileTaken, ErrFile, true},
 		{ErrReauthorize, ErrGrant, true}, {ErrGap, ErrInvalid, true}, {ErrMemberPeer, ErrInvalid, true}, {ErrRegression, ErrAuthority, true},
 		{ErrOwedFull, ErrFull, true}, {ErrQuota, ErrChanged, false}, {ErrFull, ErrOwedFull, false},
+		{ErrUncopied, ErrNoRoom, true}, {ErrUncopied, ErrExpired, false}, {ErrExpired, ErrUncopied, false},
 	} {
 		testSame(t, c.err.Error()+" is "+c.target.Error(), errors.Is(c.err, c.target), c.want)
 	}

@@ -13,11 +13,11 @@ import (
 
 // Desktop placement targets.
 const (
-	// Runs on the local host.
+	// Runs on the server's computer.
 	Gateway = "gateway"
-	// Runs inside the terminal sandbox.
+	// Runs inside the agent's command sandbox.
 	Terminal = "terminal"
-	// Cannot run because the sandbox does not support the desktop and local fallback is disabled.
+	// Cannot run because the sandbox does not support the desktop and bot_desktop.placement keeps it off the server's computer.
 	Refused = "refused"
 )
 
@@ -47,15 +47,12 @@ func (d *Desktop) Resolve(cfg *config.Config) Placement {
 	if backend, ok := d.terminal.Named(cfg, name); ok && backend.Streams {
 		return Placement{Where: Terminal, Backend: name}
 	}
-	title := name
-	if backend, ok := d.terminal.Named(cfg, name); ok {
-		title = backend.Title
-	}
-	return Placement{Refused, name, "Agent commands run in " + title + ", which does not support the agent desktop yet. Running locally would " +
-		"expose the screen and browser outside your chosen sandbox, so set Location in /desktop to Local to allow it."}
+	return Placement{Refused, name, "Agent commands run in " + d.title(cfg, name) + ", which has no desktop support. Running the desktop " +
+		"on the server's computer would expose its screen and browser outside that sandbox, so set " + bdconfig.Placement + " to " +
+		bdconfig.Gateway + " to allow it."}
 }
 
-// InSandbox reports whether cfg's desktop runs inside the terminal sandbox.
+// InSandbox reports whether cfg's desktop runs inside the agent's command sandbox.
 func (d *Desktop) InSandbox(cfg *config.Config) bool {
 	return d.Resolve(cfg).Where == Terminal
 }

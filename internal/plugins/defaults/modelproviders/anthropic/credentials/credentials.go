@@ -168,11 +168,12 @@ func (source) Why(account credentials.Account) (string, bool) {
 	case account.Ignores(claudeCode):
 		return "This account uses Claude Code credentials, which are currently disabled for " + label + ".", true
 	case ReadClaudeCodeCredentials(env) != nil:
-		return "Claude Code credentials at " + path + " expired and could not be refreshed. Run `claude` to sign in again.", true
+		return "Claude Code credentials at " + path + " expired and could not be refreshed. Run claude on the computer icebath runs on to " +
+			"sign in again.", true
 	case account.Name == "":
 		return "", false
 	}
-	return "No Claude Code credentials found at " + path + ". Run `claude` to sign in, then try again.", true
+	return "No Claude Code credentials found at " + path + ". Run claude on the computer icebath runs on to sign in, then try again.", true
 }
 
 // Due reports whether the account's OAuth token needs renewal.
@@ -253,5 +254,5 @@ var errNoToken = errors.New("Sign-in did not complete, so no account was added. 
 
 // SignIns returns the sign-in flows for Anthropic accounts.
 func (source) SignIns() []credentials.SignIn {
-	return []credentials.SignIn{Subscription, SetupToken, ClaudeCode}
+	return []credentials.SignIn{Subscription, SetupToken, SetupTokenPaste, ClaudeCode}
 }

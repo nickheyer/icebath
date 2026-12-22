@@ -97,7 +97,7 @@ func (p *providers) check(_ context.Context, cfg *config.Config) ([]doctor.Findi
 			if held := p.held(cfg.Profile(), o.extension.Name); held != nil {
 				out = append(out, doctor.Finding{Status: doctor.Fail, Text: instance.Label() + " cannot serve requests because extension " + title +
 					" stopped", Detail: doctor.Said(held), Key: "stopped:" + instance.ID,
-					Fix: "Check its log in /extensions, then restart it there or run doctor repair.",
+					Fix: o.extension.Remedy(cfg),
 					Repair: func(context.Context) (string, error) {
 						return "Restarted " + title, p.host.Restart(cfg, o.extension.Name)
 					}})
@@ -108,7 +108,7 @@ func (p *providers) check(_ context.Context, cfg *config.Config) ([]doctor.Findi
 		case !instance.Known:
 			out = append(out, doctor.Finding{Status: doctor.Fail, Text: instance.Label() + " uses provider type " + instance.Spec.Name +
 				", which is not provided by any built-in plugin or enabled extension", Key: "unknown:" + instance.ID,
-				Fix: "Enable the extension that provides it in /extensions, or remove the provider in /providers."})
+				Fix: "Install or enable the extension that provides it with /extensions, or remove the provider with /providers."})
 		}
 	}
 	return out, nil
@@ -370,8 +370,8 @@ func (c *client) offer(cfg *config.Config) (offer, error) {
 	o, ok := c.of.find(cfg.Profile(), c.route.Spec)
 	if !ok {
 		return offer{}, &provider.APIError{Provider: cmp.Or(c.route.Provider, c.route.Spec), Model: c.route.Model, Kind: provider.ErrInvalidRequest,
-			Own: true, Message: "No enabled extension in this profile provides " + c.route.Spec + ". Enable it in /extensions, or select another " +
-				"model with /model."}
+			Own: true, Message: "No enabled extension in this profile provides " + c.route.Spec + ". Install or enable one with /extensions, or " +
+				"select another model with /model."}
 	}
 	return o, nil
 }

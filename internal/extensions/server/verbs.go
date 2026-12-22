@@ -15,7 +15,9 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/doctor"
 	doctorserver "github.com/nickheyer/icebath/v2/internal/doctor/server"
 	"github.com/nickheyer/icebath/v2/internal/extensions"
+	"github.com/nickheyer/icebath/v2/internal/profile"
 	"github.com/nickheyer/icebath/v2/internal/slash"
+	"github.com/nickheyer/icebath/v2/internal/slash/views"
 	extensionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/extensions/v1"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
@@ -40,19 +42,21 @@ type waiting struct {
 const waitLife = 30 * time.Minute
 
 // Usage summarizes the /extensions subcommand syntax.
-const Usage = "[list] | show <extension> | catalog | install <source> [yes] | updates | update <extension>|all [yes] | on|off <extension> | " +
-	"idle [extension] [pause|resume <task>] | signins [extension] | signin|signout|refresh <extension>:<client> | presence [name ...] | " +
-	"remove <extension> [--purge] | verify|restart <extension> | pack show|install|export|list|remove ... | validate <folder or pack> | " +
-	"doctor [fix] [live] | project [show|allow|on|off|forget <name> | set <name> <setting> [value]] | help"
+const Usage = "[@profile] [list] | show <extension> | catalog | install|add <source> [yes] | <source> | updates | " +
+	"update <extension>|all [yes] | on|off <extension> | idle [extension] [pause|resume <task>] | signins [extension] | " +
+	"signin|signout|refresh <extension>:<client> | presence [name ...] | remove <extension> [--purge] | verify|restart <extension> | " +
+	"pack show|install|export|list|remove ... | pack <source> | validate <folder or pack> | doctor [fix] [live] | " +
+	"project [show|allow|on|off|forget <name> | set <name> <setting> [value]] | help"
 
 // Help text returned by /extensions help.
-const guide = "**/extensions**: find, install, and manage this profile's extensions.\n" +
+const guide = "**/extensions**: find, install, and manage this profile's extensions. Start with `@profile` to manage another profile's.\n" +
 	"\n" +
 	"  `/extensions`                     List extensions and their status\n" +
-	"  `/extensions show <extension>`    Show features and permissions\n" +
-	"  `/extensions catalog`             Browse available extensions\n" +
+	"  `/extensions show <extension>`    Show features and permissions (the extension's name alone does the same)\n" +
+	"  `/extensions catalog`             Browse available extensions (`/extensions install` alone does the same)\n" +
 	"  `/extensions install <source>`    Preview an install (append yes to install, or --anyway to override scan findings)\n" +
-	"  `/extensions updates`             Check for updates\n" +
+	"  `/extensions <source>`            Preview an install of a catalog name, owner/repo, git URL, or directory (`add` works as `install`)\n" +
+	"  `/extensions updates`             Check for updates (`/extensions update` alone does the same)\n" +
 	"  `/extensions update <extension>`  Preview an update (append yes to apply it)\n" +
 	"  `/extensions update all`          List every available update (append yes to apply those that need no review)\n" +
 	"  `/extensions idle [extension]`    List idle tasks (pause|resume <task> after the extension name to pause or resume one)\n" +
@@ -64,7 +68,7 @@ const guide = "**/extensions**: find, install, and manage this profile's extensi
 	"  `/extensions remove <extension>`  Remove an extension (--purge also deletes its data and settings)\n" +
 	"  `/extensions verify <extension>`  Compare files with the installed version\n" +
 	"  `/extensions restart <extension>` Restart extension code\n" +
-	"  `/extensions pack show <file or HTTPS URL>`     Preview a pack's extensions and changes\n" +
+	"  `/extensions pack show <file or HTTPS URL>`     Preview a pack's extensions and changes (`/extensions pack <source>` does the same)\n" +
 	"  `/extensions pack install <file or HTTPS URL>`  Preview, then append yes to install (--with <name> confirms an extension, --anyway <name> overrides scan findings)\n" +
 	"  `/extensions pack export [name] [--on] [--to <file>]`  Export extensions, settings, and skills as a pack\n" +
 	"  `/extensions pack list`           List installed packs and missing components\n" +
@@ -75,16 +79,30 @@ const guide = "**/extensions**: find, install, and manage this profile's extensi
 	"  `/extensions project show|allow|on|off|forget <name>`  View permissions, approve current files, enable, disable, or revoke approval\n" +
 	"  `/extensions project set <name> <setting> [value]`     Set a project extension setting (omit value to restore default)"
 
-// Run executes a /extensions subcommand against cfg; folder specifies the active session working directory if any.
+// Options of the subcommands that install, update or change one extension.
+var changeOptions = slash.Options{Flags: "yes anyway purge", Values: "ref"}
+
+// Run executes a /extensions subcommand against cfg; folder specifies the active session working directory if any. An "@profile"
+// prefix runs it against that profile instead, when the connection may reach it.
 func (v *Verbs) Run(ctx context.Context, cfg *config.Config, folder, line string) (string, error) {
-	words, err := strs.Chat(line)
+	if named, rest := profile.Split(line); named != "" {
+		reached, err := views.Profile(ctx, cfg, named)
+		if err != nil {
+			return "", err
+		}
+		cfg, line = reached, rest
+	}
+	all, err := strs.Chat(line)
 	if err != nil {
 		return "", err
 	}
-	verb := ""
+	verb, words := "", all
 	if len(words) > 0 {
 		verb = strings.ToLower(words[0].Text)
 		words = words[1:]
+	}
+	if verb == "add" {
+		verb = "install"
 	}
 	parse := func(takes slash.Options) (slash.Given, error) {
 		return slash.Parse("extensions", verb, Usage, takes, line, words)
@@ -111,9 +129,9 @@ func (v *Verbs) Run(ctx context.Context, cfg *config.Config, folder, line string
 		return v.checkup(ctx, cfg, line, words)
 	case verb == "project" || verb == "projects":
 		return v.project(ctx, cfg, folder, line, words)
-	case verb == "catalog":
+	case verb == "catalog", verb == "install" && len(words) == 0:
 		return v.catalog(ctx, cfg)
-	case verb == "updates":
+	case verb == "updates", verb == "update" && len(words) == 0:
 		return v.updates(ctx, cfg)
 	case verb == "idle":
 		return v.idle(cfg, words)
@@ -124,7 +142,26 @@ func (v *Verbs) Run(ctx context.Context, cfg *config.Config, folder, line string
 	case verb == "presence":
 		return v.presence(ctx, cfg, words), nil
 	}
-	given, err := parse(slash.Options{Flags: "yes anyway purge", Values: "ref"})
+	switch verb {
+	case "install", "update", "show", "on", "off", "remove", "verify", "restart":
+	default:
+		if e, ok := v.service.host.Extension(cfg, verb); ok {
+			return v.show(cfg, e.Name), nil
+		}
+		if !v.source(ctx, cfg, all[0].Text) {
+			return "", slash.Wrong("extensions", Usage, "Unknown /extensions subcommand "+strs.Typed(verb)+". Run /extensions help for usage.")
+		}
+		// A word that names no subcommand and no installed extension, but names a source, previews installing it.
+		if err := held(ctx, "install"); err != nil {
+			return "", err
+		}
+		given, err := slash.Parse("extensions", "install", Usage, changeOptions, line, all)
+		if err != nil {
+			return "", err
+		}
+		return v.install(ctx, cfg, given)
+	}
+	given, err := parse(changeOptions)
 	if err != nil {
 		return "", err
 	}
@@ -133,17 +170,22 @@ func (v *Verbs) Run(ctx context.Context, cfg *config.Config, folder, line string
 		return v.install(ctx, cfg, given)
 	case "update":
 		return v.update(ctx, cfg, given)
-	case "show", "on", "off", "remove", "verify", "restart":
-		name, err := given.One("Specify one extension from /extensions list.")
-		if err != nil {
-			return "", err
-		}
-		return v.one(ctx, cfg, verb, name, given)
 	}
-	if e, ok := v.service.host.Extension(cfg, verb); ok {
-		return v.show(cfg, e.Name), nil
+	name, err := given.One("Specify one extension from /extensions list.")
+	if err != nil {
+		return "", err
 	}
-	return "", slash.Wrong("extensions", Usage, "Unknown /extensions subcommand "+strs.Typed(verb)+". Run /extensions help for usage.")
+	return v.one(ctx, cfg, verb, name, given)
+}
+
+// source reports whether word names something /extensions install takes: an owner/repo, a git URL or a directory (each holds a slash,
+// or starts with a tilde), or the name of a catalog entry of cfg's profile.
+func (v *Verbs) source(ctx context.Context, cfg *config.Config, word string) bool {
+	if strings.ContainsAny(word, `/\`) || strings.HasPrefix(word, "~") {
+		return true
+	}
+	entries, _, _ := v.service.host.Offered(ctx, cfg, false)
+	return slices.ContainsFunc(entries, func(e extensions.Entry) bool { return strings.EqualFold(e.Name, word) })
 }
 
 // checkup delegates /extensions doctor subcommands to the doctor command handler for checks prefixed with extensions.
@@ -214,8 +256,7 @@ func (v *Verbs) list(cfg *config.Config) string {
 		if e.GetOn() {
 			on++
 		}
-		word, _ := extensions.Stands(e, listed.GetSafe())
-		fmt.Fprintf(&out, "- **%s** %s: %s", e.GetTitle(), e.GetVersion(), word)
+		fmt.Fprintf(&out, "- **%s** %s: %s", e.GetTitle(), e.GetVersion(), e.GetStandingLabel())
 		if e.GetName() != e.GetTitle() {
 			fmt.Fprintf(&out, " · %s", e.GetName())
 		}
@@ -240,9 +281,8 @@ func (v *Verbs) show(cfg *config.Config, name string) string {
 	if e == nil {
 		return "Extension " + name + " not found."
 	}
-	word, _ := extensions.Stands(e, listed.GetSafe())
 	var out strings.Builder
-	fmt.Fprintf(&out, "**%s** %s: %s\n", e.GetTitle(), e.GetVersion(), word)
+	fmt.Fprintf(&out, "**%s** %s: %s\n", e.GetTitle(), e.GetVersion(), e.GetStandingLabel())
 	for _, problem := range []string{e.GetProblem(), e.GetFailed()} {
 		if problem != "" {
 			out.WriteString("✗ " + strs.Full(problem) + "\n")
@@ -311,7 +351,7 @@ func (v *Verbs) catalog(ctx context.Context, cfg *config.Config) (string, error)
 	entries, _, err := host.Offered(ctx, cfg, false)
 	var out strings.Builder
 	shelf := ""
-	for _, e := range entries {
+	for _, e := range extensions.ByShelf(entries) {
 		if e.Category != shelf {
 			shelf = e.Category
 			fmt.Fprintf(&out, "\n**%s**\n", strs.Capital(shelf))
@@ -539,12 +579,17 @@ func (v *Verbs) one(ctx context.Context, cfg *config.Config, verb, name string, 
 	return "Restarted " + title + ".", nil
 }
 
-// pack handles /extensions pack subcommands (show, install, export, list, remove).
+// pack handles /extensions pack subcommands (show, install, export, list, remove). A first word that is none of them is the source
+// of a pack to show.
 func (v *Verbs) pack(ctx context.Context, cfg *config.Config, line string, words []strs.Word) (string, error) {
 	verb := "list"
 	if len(words) > 0 {
-		verb = strings.ToLower(words[0].Text)
-		words = words[1:]
+		switch first := strings.ToLower(words[0].Text); first {
+		case "list", "export", "remove", "show", "install":
+			verb, words = first, words[1:]
+		default:
+			verb = "show"
+		}
 	}
 	given, err := slash.Parse("extensions", "pack "+verb, Usage, slash.Options{Flags: "yes on take", Values: "to", Lists: "with anyway"}, line,
 		words)
@@ -575,9 +620,6 @@ func (v *Verbs) pack(ctx context.Context, cfg *config.Config, line string, words
 		return said, nil
 	case "remove":
 		return v.removePack(ctx, cfg, given)
-	case "show", "install":
-	default:
-		return "", given.Wrong("/extensions pack accepts show, install, export, list, or remove.")
 	}
 	named := given.Words
 	yes := given.Has("yes")

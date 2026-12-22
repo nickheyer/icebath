@@ -2,24 +2,48 @@ syntax = "proto3";
 
 package icebath.plugins.browser.v1;
 
-// Controls live Chromium DevTools browser connections and local browser profile copying.
+import "icebath/options/v1/options.proto";
+
+// Controls live Chromium DevTools browser connections and local browser profile copying. /browser runs the same verbs.
 service BrowserService {
   // Returns the attached browser endpoint, or disconnected status when launching managed browsers.
-  rpc Status(StatusRequest) returns (StatusResponse);
-  // Connects to or launches a debuggable browser at the target address and saves the endpoint in profile settings.
-  rpc Connect(ConnectRequest) returns (stream ConnectEvent);
+  rpc Status(StatusRequest) returns (StatusResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Connects to or launches a debuggable browser at the target address and saves the endpoint in profile settings. Only a client on
+  // the server's computer connects one, for a profile that is not hosted; any other caller is refused with PermissionDenied.
+  rpc Connect(ConnectRequest) returns (stream ConnectEvent) {
+    option idempotency_level = IDEMPOTENT;
+  }
   // Detaches browser tools from the current endpoint and clears the saved address.
-  rpc Disconnect(DisconnectRequest) returns (DisconnectResponse);
-  // Closes the user's local browser so its profile data and sessions can be copied for agent use.
-  rpc CloseProfile(CloseProfileRequest) returns (CloseProfileResponse);
+  rpc Disconnect(DisconnectRequest) returns (DisconnectResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Closes the user's local browser so its profile data and sessions can be copied for agent use. Only a client on the server's
+  // computer closes one, for a profile that is not hosted; any other caller is refused with PermissionDenied. A request sent again
+  // with the same request_id gets the first answer and does nothing twice.
+  rpc CloseProfile(CloseProfileRequest) returns (CloseProfileResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
   // Lists local, cloud, and managed browser providers with their configuration status.
-  rpc Services(ServicesRequest) returns (ServicesResponse);
+  rpc Services(ServicesRequest) returns (ServicesResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
   // Lists browsers installed on the server host and profiles available in the default browser.
-  rpc Installed(InstalledRequest) returns (InstalledResponse);
-  // Offers this client as the private one-time code prompt for an agent session while the stream stays open, streaming each code request the session's browser vault makes and each request's end.
+  rpc Installed(InstalledRequest) returns (InstalledResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Offers this client as the private one-time code prompt for an agent session while the stream stays open, streaming each code
+  // request the session's browser vault makes and each request's end.
   rpc Codes(CodesRequest) returns (stream CodeAsk);
   // Delivers the one-time code for a pending request; the code goes straight to the waiting browser vault and is never stored or shown.
-  rpc Code(CodeRequest) returns (CodeReply);
+  // A request sent again with the same request_id gets the first answer and does nothing twice.
+  rpc Code(CodeRequest) returns (CodeReply) {
+    option idempotency_level = IDEMPOTENT;
+  }
 }
 
 // Empty request because installed browsers describe the server host rather than a specific profile.
@@ -27,7 +51,9 @@ message InstalledRequest {}
 
 // Browser binary detected on the host machine.
 message Program {
+  // Human-readable name of the browser.
   string title = 1;
+  // Path of its program.
   string path = 2;
   // Identifier accepted by CloseProfile (for example, "chrome" or "brave").
   string key = 3;
@@ -43,14 +69,19 @@ message OwnProfile {
   bool last = 3;
 }
 
+// The browsers installed on the server's computer.
 message InstalledResponse {
+  // Every browser found.
   repeated Program programs = 1;
   // Display name of the default browser; empty if unrecognized.
   string browser = 2;
+  // Profiles of the default browser.
   repeated OwnProfile profiles = 3;
 }
 
+// Asks where the agent's browser can run.
 message ServicesRequest {
+  // Profile name; defaults to the active profile when empty.
   string profile = 1;
 }
 
@@ -58,10 +89,13 @@ message ServicesRequest {
 message Service {
   // Provider identifier assigned to browser.cloud_provider.
   string name = 1;
+  // Human-readable name of the backend.
   string title = 2;
+  // One-line summary of the backend.
   string about = 3;
   // Human-readable readiness label (for example, "Ready" or "Needs an API key").
   string state = 4;
+  // True if the backend is ready to use.
   bool ready = 5;
   // Configuration section key for this provider; empty if none exists.
   string section = 6;
@@ -69,7 +103,7 @@ message Service {
   bool chosen = 7;
   // Additional config keys outside the provider's section, such as shared account credentials.
   repeated string keys = 8;
-  // Display group ("this computer", cloud services, or external tool-bringing browsers).
+  // Group the backend belongs to ("this computer", cloud services, or external tool-bringing browsers).
   string group = 9;
   // Live viewer URL for inspecting the remote browser; empty if unavailable.
   string watch = 10;
@@ -77,18 +111,23 @@ message Service {
   string cost = 11;
 }
 
+// Where the agent's browser can run.
 message ServicesResponse {
+  // Every backend, grouped.
   repeated Service services = 1;
   // Configured browser.cloud_provider value; empty when auto-selected from credentials.
   string chosen = 2;
 }
 
+// Asks whether the agent's browser tools are attached to a browser of the user's.
 message StatusRequest {
   // Profile name; defaults to the active profile when empty.
   string profile = 1;
 }
 
+// Whether the agent's browser tools are attached to a browser of the user's.
 message StatusResponse {
+  // True if they are attached.
   bool connected = 1;
   // Attached endpoint URL with credentials redacted.
   string url = 2;
@@ -96,7 +135,9 @@ message StatusResponse {
   string variable = 3;
 }
 
+// Attaches the agent's browser tools to a browser of the user's.
 message ConnectRequest {
+  // Profile name; defaults to the active profile when empty.
   string profile = 1;
   // Browser debugging address; defaults to the local debugging port when empty.
   string url = 2;
@@ -104,18 +145,24 @@ message ConnectRequest {
 
 // Connection progress update or final result.
 message ConnectEvent {
+  // What the event carries.
   oneof event {
+    // A step of the connection.
     Progress progress = 1;
+    // The outcome, sent last.
     Connected connected = 2;
   }
 }
 
+// One step of a connection.
 message Progress {
+  // What happened.
   string message = 1;
   // Log severity ("info" or "error").
   string level = 2;
 }
 
+// The outcome of a connection.
 message Connected {
   // True if browser tools are now attached.
   bool connected = 1;
@@ -125,10 +172,13 @@ message Connected {
   string note = 3;
 }
 
+// Detaches the agent's browser tools from the user's browser.
 message DisconnectRequest {
+  // Profile name; defaults to the active profile when empty.
   string profile = 1;
 }
 
+// The outcome of a disconnect.
 message DisconnectResponse {
   // Summary of the disconnect outcome.
   string note = 1;
@@ -136,6 +186,7 @@ message DisconnectResponse {
   bool held = 2;
 }
 
+// Offers this client as the one-time code prompt of a session.
 message CodesRequest {
   // Agent session whose one-time code requests this client collects.
   string session = 1;
@@ -147,6 +198,7 @@ message CodesRequest {
 message CodeAsk {
   // Request ID passed to Code.
   string id = 1;
+  // Session whose browser asks for the code.
   string session = 2;
   // Host of the page that asks for the code.
   string site = 3;
@@ -160,25 +212,40 @@ message CodeAsk {
   string profile = 7;
 }
 
+// Answers a one-time code request.
 message CodeRequest {
+  // Request ID from CodeAsk.
   string id = 1;
+  // The code the user received.
   string code = 2;
   // Profile of the session whose request the code answers; defaults to the active profile when empty.
   string profile = 3;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 4;
 }
 
+// Whether the code reached the waiting browser vault.
 message CodeReply {
   // False when the request already ended or the code was empty, in which case nothing was entered.
   bool accepted = 1;
 }
 
+// Closes the user's own browser on the server's computer.
 message CloseProfileRequest {
+  // Profile name; defaults to the active profile when empty.
   string profile = 1;
   // Target browser key (chrome, chromium, brave, brave-origin, or edge); defaults to the system default browser when empty.
   string browser = 2;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 3;
 }
 
+// The outcome of closing the user's browser.
 message CloseProfileResponse {
+  // True if the browser was closed.
   bool closed = 1;
+  // Sentence saying what happened.
   string message = 2;
 }

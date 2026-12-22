@@ -34,23 +34,23 @@ var (
 		shellconfig.SecretEnv}
 )
 
-// State returns the display label for the hook approval and drift state.
-func (v View) State(acceptAll bool) string {
-	switch {
-	case v.Allowed && v.Drift == 1:
-		return "Changed since you allowed it"
-	case v.Allowed, acceptAll:
-		return "Allowed"
-	}
-	return "Not allowed"
-}
-
-// State returns the display label for the webhook signing status.
+// State returns the display label for the webhook delivery status.
 func (t *Target) State() string {
-	if t.Secret != "" {
+	switch {
+	case t.Missing:
+		return "Paused"
+	case t.Secret != "":
 		return "Signed"
 	}
 	return "Not signed"
+}
+
+// PausedBy returns why no event is posted to the webhook while it is paused, or "" while it is not.
+func (t *Target) PausedBy() string {
+	if !t.Missing {
+		return ""
+	}
+	return t.Variable + " is not set"
 }
 
 // title returns the display title for a hook event.
@@ -114,10 +114,10 @@ func (r *Registrant) Stored(cfg *config.Config, event, command string) string {
 	return command
 }
 
-// entry converts h into a config map, omitting fields that equal their default values.
+// entry converts h into a config map, omitting fields that equal their default values, a matcher of every tool included.
 func (h Hook) entry() map[string]any {
 	entry := map[string]any{shellconfig.Command: strings.TrimSpace(h.Command)}
-	if matcher := strings.TrimSpace(h.Matcher); matcher != "" {
+	if matcher := strings.TrimSpace(h.Matcher); !shellconfig.Every(matcher) {
 		entry[shellconfig.Matcher] = matcher
 	}
 	if h.Timeout > 0 {
@@ -142,13 +142,23 @@ func (r *Registrant) AddHook(cfg *config.Config, h Hook, allow bool) (string, er
 	said := "Added " + h.Command + " to " + title(h.Event) + "."
 	switch {
 	case allow:
-		if err := r.record(cfg, h.Event, h.Command, running(cfg, h.Command)); err != nil {
+		saved, err := r.record(cfg, h.Event, h.Command, running(cfg, h.Command))
+		if err != nil {
 			return "", err
 		}
+		if !saved {
+			said += " " + Unsaved(cfg, h.Command)
+		}
 	case !cfg.GetBool(shellconfig.AutoAccept):
-		said += " It will run once you approve it."
+		said += " It will run once you approve it with " + Slash("allow", h.Event, h.Command) + "."
 	}
 	return said, nil
+}
+
+// Unsaved says that the approval of what holds for this server until it restarts, because the allowlist of cfg could not be written.
+func Unsaved(cfg *config.Config, what string) string {
+	return "The approval of " + what + " holds for this server until it restarts, because the allowlist at " + Allowlist(cfg) +
+		" could not be written."
 }
 
 // EditHook updates specific fields on the matching hook while preserving existing comments, placeholders, and approval state across command
@@ -168,7 +178,7 @@ func (r *Registrant) EditHook(cfg *config.Config, event, command string, fields 
 		if text, ok := value.(string); ok && field != shellconfig.Command {
 			value = strings.TrimSpace(text)
 		}
-		if value == nil || value == "" && field != shellconfig.Command {
+		if value == nil || value == "" && field != shellconfig.Command || field == shellconfig.Matcher && value == shellconfig.All {
 			delete(entry, field)
 			continue
 		}
@@ -192,7 +202,7 @@ func (r *Registrant) EditHook(cfg *config.Config, event, command string, fields 
 	if was, now := consentOf(command, running(cfg, command)), consentOf(to, running(cfg, to)); now != was {
 		allowed, _ := r.allowed(cfg)
 		if allowed[pair{event, was}] {
-			if err := r.record(cfg, event, to, running(cfg, to)); err != nil {
+			if _, err := r.record(cfg, event, to, running(cfg, to)); err != nil {
 				return "", err
 			}
 		}
@@ -201,6 +211,66 @@ func (r *Registrant) EditHook(cfg *config.Config, event, command string, fields 
 		}
 	}
 	return edited(event, command, to, fields), nil
+}
+
+// MoveHook moves the configured hook of event with command to event to, after the hooks already there, and carries its approval
+// along.
+func (r *Registrant) MoveHook(cfg *config.Config, event, command, to string) (string, error) {
+	to = strings.TrimSpace(to)
+	switch {
+	case to == event:
+		return "No changes made to " + command + " on " + title(event) + ".", nil
+	case !Shell(to):
+		return "", Unknown(to)
+	}
+	list := hooksOf(cfg, event)
+	at := placeOf(list, command)
+	if at < 0 {
+		return "", &Refusal{Message: "Hook " + command + " was not found on " + title(event) + "."}
+	}
+	target := hooksOf(cfg, to)
+	if placeOf(target, command) >= 0 {
+		return "", &Refusal{Message: "A hook running " + command + " already exists on " + title(to) + "."}
+	}
+	moved := append(target, list[at])
+	if err := checkList(cfg, to, moved); err != nil {
+		return "", err
+	}
+	consent := consentOf(command, running(cfg, command))
+	allowed, _ := r.allowed(cfg)
+	approved := allowed[pair{event, consent}]
+	var left any
+	if rest := slices.Delete(list, at, at+1); len(rest) > 0 {
+		left = rest
+	}
+	// Both event lists change in one write, so the hook never runs on both events or on neither.
+	if err := cfg.SetAll(map[string]any{shellconfig.Events + "." + to: moved, shellconfig.Events + "." + event: left}); err != nil {
+		return "", err
+	}
+	r.mu.Lock()
+	p := r.state(cfg.Profile())
+	for _, held := range []map[pair]bool{p.unsaved, p.accepted} {
+		if held[pair{event, consent}] {
+			delete(held, pair{event, consent})
+			held[pair{to, consent}] = true
+		}
+	}
+	r.mu.Unlock()
+	said := "Moved " + command + " from " + title(event) + " to " + title(to) + "."
+	if !approved {
+		return said, nil
+	}
+	saved, err := r.record(cfg, to, command, running(cfg, command))
+	if err != nil {
+		return "", err
+	}
+	if err := r.forgetPair(cfg, event, consent); err != nil {
+		return "", err
+	}
+	if !saved {
+		said += " " + Unsaved(cfg, command)
+	}
+	return said, nil
 }
 
 // edited summarizes which hook fields were modified.
@@ -216,21 +286,6 @@ func edited(event, command, to string, fields map[string]any) string {
 	}
 	return "Updated " + strs.And(changed) + " for " + to + " on " + title(event) + "."
 }
-
-// ToolWords formats a pipe-delimited tool matcher into a readable list when it contains only plain tool names.
-func ToolWords(pattern string) string {
-	parts := strings.Split(pattern, "|")
-	plain := plainName()
-	for _, part := range parts {
-		if !plain.MatchString(part) {
-			return pattern
-		}
-	}
-	return strs.And(parts)
-}
-
-// plainName matches literal tool identifiers with no regex metacharacters, compiled on first use.
-var plainName = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[A-Za-z0-9_-]+$`) })
 
 // Remove deletes hooks matching command from event along with their allowlist approvals, returning the count removed.
 func (r *Registrant) Remove(cfg *config.Config, event, command string) (int, error) {
@@ -250,12 +305,17 @@ func (r *Registrant) Remove(cfg *config.Config, event, command string) (int, err
 	return removed, r.forgetPair(cfg, event, consentOf(command, running(cfg, command)))
 }
 
-// forgetPair removes the allowlist entry matching event and command.
+// forgetPair removes the allowlist entry and the approval held in memory matching event and command. An entry the allowlist cannot be
+// rewritten without stays in the file: it approves a hook the settings no longer hold.
 func (r *Registrant) forgetPair(cfg *config.Config, event, command string) error {
-	return r.update(cfg, func(doc map[string]any) {
+	r.mu.Lock()
+	delete(r.state(cfg.Profile()).unsaved, pair{event, command})
+	r.mu.Unlock()
+	_, err := r.update(cfg, func(doc map[string]any) {
 		list, _ := doc["approvals"].([]any)
 		doc["approvals"] = slices.DeleteFunc(slices.Clone(list), func(item any) bool { return matches(item, &event, command) })
 	})
+	return err
 }
 
 // checkHook validates a raw configured hook entry after expanding variables, while keeping unexpanded text in error messages.
@@ -297,6 +357,22 @@ func checkHook(cfg *config.Config, event string, raw any) error {
 	return nil
 }
 
+// CheckMatcher validates the tool matcher written, with its ${NAME} references expanded from cfg, for a hook or webhook on event. An
+// empty event checks it as for a tool event.
+func CheckMatcher(cfg *config.Config, event, written string) error {
+	tools := true
+	if event != "" {
+		point, known := hooks.PointOf(event)
+		if !known {
+			return &Refusal{Message: fmt.Sprintf("Unknown hook event %q.", event)}
+		}
+		tools = point.Tool
+	}
+	elsewhere := "Only " + title(hooks.PreToolCall) + " and " + title(hooks.PostToolCall) + " hooks and webhooks can set Tools. " +
+		title(event) + " is not a tool call."
+	return checkMatcher(written, cfg.Expanded(written), tools, elsewhere)
+}
+
 // checkMatcher validates an expanded tool matcher pattern, reporting written on syntax errors.
 func checkMatcher(written, value any, tools bool, elsewhere string) error {
 	if value == nil {
@@ -306,7 +382,7 @@ func checkMatcher(written, value any, tools bool, elsewhere string) error {
 	switch {
 	case !ok:
 		return &Refusal{Message: "Tools is a pattern of tool names, such as terminal|write_file."}
-	case strings.TrimSpace(text) == "":
+	case shellconfig.Every(text):
 		return nil
 	case !tools:
 		return &Refusal{Message: elsewhere}
@@ -456,66 +532,164 @@ func items(value any) []any {
 	return nil
 }
 
-// AddWebhook validates and stores a new outbound webhook, returning its generated key and status message.
-func (r *Registrant) AddWebhook(cfg *config.Config, address string, events []string) (string, string, error) {
-	address = strings.TrimSpace(address)
-	entry := map[string]any{shellconfig.URL: address, shellconfig.Posted: items(events)}
+// Webhook is a webhook to add: its address and events, and its optional fields as written, an empty one left to its default.
+type Webhook struct {
+	URL       string
+	Events    []string
+	Name      string
+	Matcher   string
+	Timeout   int
+	Secret    string
+	SecretEnv string
+}
+
+// entry converts w into a config map, omitting fields that equal their default values, a matcher of every tool included.
+func (w Webhook) entry() map[string]any {
+	entry := map[string]any{shellconfig.URL: strings.TrimSpace(w.URL), shellconfig.Posted: items(w.Events)}
+	for field, value := range map[string]string{shellconfig.Name: w.Name, shellconfig.Secret: w.Secret, shellconfig.SecretEnv: w.SecretEnv} {
+		if value = strings.TrimSpace(value); value != "" {
+			entry[field] = value
+		}
+	}
+	if matcher := strings.TrimSpace(w.Matcher); !shellconfig.Every(matcher) {
+		entry[shellconfig.Matcher] = matcher
+	}
+	if w.Timeout > 0 {
+		entry[shellconfig.Timeout] = w.Timeout
+	}
+	return entry
+}
+
+// AddWebhook validates and stores a new outbound webhook with all of its fields, returning its generated key and status message.
+func (r *Registrant) AddWebhook(cfg *config.Config, w Webhook) (string, string, error) {
+	entry := w.entry()
 	if err := checkWebhook(cfg, entry); err != nil {
 		return "", "", err
 	}
+	address, _ := entry[shellconfig.URL].(string)
 	key := webhookKey(cfg, address)
 	if err := cfg.SetNamed(shellconfig.Outbound, entry, key); err != nil {
 		return "", "", err
 	}
-	return key, "Added webhook for " + address + " (" + strs.Count(len(events), "event") + ").", nil
+	r.tell(cfg.Profile())
+	return key, "Added webhook for " + address + " (" + strs.Count(len(w.Events), "event") + ").", nil
+}
+
+// WebhookKey resolves ref, a webhook key, name or address as written, to the key of the configured webhook it names. A name or address
+// several webhooks share is refused with their keys.
+func (r *Registrant) WebhookKey(cfg *config.Config, ref string) (string, error) {
+	ref = strings.TrimSpace(ref)
+	table, _ := cfg.Written(shellconfig.Outbound).(map[string]any)
+	if _, ok := table[ref].(map[string]any); ok && ref != "" {
+		return ref, nil
+	}
+	for _, field := range []string{shellconfig.Name, shellconfig.URL} {
+		var keys []string
+		for _, key := range slices.Sorted(maps.Keys(table)) {
+			entry, _ := table[key].(map[string]any)
+			if text, _ := entry[field].(string); ref != "" && strings.TrimSpace(text) == ref {
+				keys = append(keys, key)
+			}
+		}
+		switch {
+		case len(keys) == 1:
+			return keys[0], nil
+		case len(keys) > 1:
+			return "", &Refusal{Message: "More than one webhook has the " + shellconfig.WebhookTitle(field) + " " + ref + ": " +
+				strs.And(keys) + ". Name one by its key."}
+		}
+	}
+	return "", &Refusal{Message: "No webhook has the key, name or address " + ref + ". List the webhooks with " + Slash("list") + "."}
+}
+
+// Webhook returns the valid configured webhook ref names by key, name or address as written.
+func (r *Registrant) Webhook(cfg *config.Config, ref string) (*Target, error) {
+	key, err := r.WebhookKey(cfg, ref)
+	if err != nil {
+		return nil, err
+	}
+	if target := r.Target(cfg, key); target != nil {
+		return target, nil
+	}
+	if err := checkWebhook(cfg, webhookEntry(cfg, key)); err != nil {
+		return nil, &Refusal{Message: "Webhook " + key + " is misconfigured. " + err.Error()}
+	}
+	return nil, &Refusal{Message: "Webhook " + key + " is misconfigured. Fix it in its settings."}
 }
 
 // EditWebhook updates a single field on webhook key, resetting to default when value is nil or empty.
 func (r *Registrant) EditWebhook(cfg *config.Config, key, field string, value any) (string, error) {
+	return r.EditWebhookFields(cfg, key, map[string]any{field: value})
+}
+
+// EditWebhookFields updates fields on webhook key, each reset to its default when its value is nil or empty, after checking the
+// webhook they leave. A matcher of every tool removes the field, and the masked placeholder keeps the stored secret.
+func (r *Registrant) EditWebhookFields(cfg *config.Config, key string, fields map[string]any) (string, error) {
 	entry := webhookEntry(cfg, key)
-	switch {
-	case entry == nil:
+	if entry == nil {
 		return "", &Refusal{Message: "Webhook " + key + " was not found."}
-	case !slices.Contains(webhookFields, field):
-		return "", &Refusal{Message: "Unknown webhook setting " + field + "."}
 	}
-	if list := items(value); list != nil {
-		value = list
+	written := map[string]any{}
+	for _, field := range slices.Sorted(maps.Keys(fields)) {
+		if !slices.Contains(webhookFields, field) {
+			return "", &Refusal{Message: "Unknown webhook setting " + field + "."}
+		}
+		value := fields[field]
+		if list := items(value); list != nil {
+			value = list
+		}
+		if text, ok := value.(string); ok {
+			value = strings.TrimSpace(text)
+		}
+		switch n, whole := config.Whole(value); {
+		// The masked placeholder a client echoes back keeps the stored secret.
+		case field == shellconfig.Secret && value == config.Hidden:
+			continue
+		// A timeout of 0 and a matcher of every tool clear the field to its default.
+		case field == shellconfig.Timeout && whole && n == 0, field == shellconfig.Matcher && value == shellconfig.All:
+			value = nil
+		}
+		if value == "" {
+			value = nil
+		}
+		if value == nil {
+			delete(entry, field)
+		} else {
+			entry[field] = value
+		}
+		written[field] = value
 	}
-	if text, ok := value.(string); ok {
-		value = strings.TrimSpace(text)
-	}
-	// Preserve existing secret when the UI echoes back the masked placeholder.
-	if field == shellconfig.Secret && value == config.Hidden {
-		address, _ := entry[shellconfig.URL].(string)
+	address, _ := entry[shellconfig.URL].(string)
+	if len(written) == 0 {
 		return "No changes made to webhook for " + address + ".", nil
-	}
-	// Treat a timeout of 0 as clearing the field to its default.
-	if n, whole := config.Whole(value); field == shellconfig.Timeout && whole && n == 0 {
-		value = nil
-	}
-	if value == nil || value == "" {
-		delete(entry, field)
-		value = nil
-	} else {
-		entry[field] = value
 	}
 	if err := checkWebhook(cfg, entry); err != nil {
 		return "", err
 	}
 	// Use SetNamed because user-defined webhook keys may contain dots.
-	if err := cfg.SetNamed(shellconfig.Outbound, value, key, field); err != nil {
-		return "", err
+	for _, field := range webhookFields {
+		if value, set := written[field]; set {
+			if err := cfg.SetNamed(shellconfig.Outbound, value, key, field); err != nil {
+				return "", err
+			}
+		}
 	}
-	return webhookEdited(entry, field), nil
+	r.tell(cfg.Profile())
+	return webhookEdited(entry, written), nil
 }
 
-// webhookEdited formats a status summary for a webhook field update.
-func webhookEdited(entry map[string]any, field string) string {
+// webhookEdited formats a status summary for an update of the webhook fields in written.
+func webhookEdited(entry map[string]any, written map[string]any) string {
 	address, _ := entry[shellconfig.URL].(string)
-	said := "Updated " + shellconfig.WebhookTitle(field) + " for webhook " + address + "."
+	var titles []string
+	for _, field := range webhookFields {
+		if _, set := written[field]; set {
+			titles = append(titles, shellconfig.WebhookTitle(field))
+		}
+	}
+	said := "Updated " + strs.And(titles) + " for webhook " + address + "."
 	// Remind the user when SecretEnv overrides an inline Secret.
-	if variable, _ := entry[shellconfig.SecretEnv].(string); field == shellconfig.Secret && variable != "" {
+	if variable, _ := entry[shellconfig.SecretEnv].(string); written[shellconfig.Secret] != nil && variable != "" {
 		said += " Clear " + shellconfig.WebhookTitle(shellconfig.SecretEnv) + " to sign posts with this secret."
 	}
 	return said
@@ -530,32 +704,53 @@ func (r *Registrant) RemoveWebhook(cfg *config.Config, key string) (string, erro
 	if err := cfg.SetNamed(shellconfig.Outbound, nil, key); err != nil {
 		return "", err
 	}
+	r.tell(cfg.Profile())
 	address, _ := entry[shellconfig.URL].(string)
 	return "Removed webhook for " + address + ".", nil
 }
 
-// TestWebhook sends a signed sample event to webhook key and returns success, HTTP status, and a summary message.
-func (r *Registrant) TestWebhook(ctx context.Context, cfg *config.Config, key string) (bool, int, string, error) {
-	target := r.Target(cfg, key)
-	if target == nil {
-		return false, 0, "", &Refusal{Message: "Webhook " + key + " is missing or misconfigured."}
+// Tried is what a webhook test did: whether the receiver accepted the sample, its HTTP status, a summary, and whether nothing was sent
+// because the webhook is paused.
+type Tried struct {
+	OK     bool
+	Status int
+	Said   string
+	Paused bool
+}
+
+// TestWebhook sends a signed sample of event, or of the first subscribed event when event is empty, to the webhook ref names by key,
+// name or address. A paused webhook is not sent to.
+func (r *Registrant) TestWebhook(ctx context.Context, cfg *config.Config, ref, event string) (Tried, error) {
+	target, err := r.Webhook(cfg, ref)
+	if err != nil {
+		return Tried{}, err
 	}
-	event := target.Events[0]
+	switch event = strings.TrimSpace(event); {
+	case event == "":
+		event = target.Events[0]
+	case !slices.Contains(target.Events, event):
+		return Tried{}, &Refusal{Message: "Webhook " + target.Label() + " is not subscribed to " + event + ". It posts " +
+			strs.And(target.Events) + "."}
+	}
+	if target.Missing {
+		return Tried{Paused: true, Said: "Webhook " + target.Label() + " is paused because " + target.PausedBy() + ", so nothing was sent. Set " +
+			target.Variable + " in the profile .env to post events."}, nil
+	}
 	id := strs.Random(16)
 	text, err := postBody(ctx, cfg, event, Sample(event, ""), id)
 	if err != nil {
-		return false, 0, "", err
+		return Tried{}, err
 	}
 	status, _, err := r.outbound.send(delivery(cfg, event, target, []byte(text), id))
 	switch {
 	case err != nil:
-		return false, 0, "Failed to reach " + target.Address + ": " + strs.Sentence(err.Error()), nil
+		return Tried{Said: "Failed to reach " + target.Address + ": " + strs.Sentence(err.Error())}, nil
 	case status >= 200 && status < 300:
-		return true, status, fmt.Sprintf("Sent sample %s event to %s (HTTP %d %s).", title(event), target.Address, status,
-			http.StatusText(status)), nil
+		return Tried{OK: true, Status: status, Said: fmt.Sprintf("Sent sample %s event to %s (HTTP %d %s).", title(event), target.Address,
+			status, http.StatusText(status))}, nil
 	}
-	return false, status, fmt.Sprintf("%s responded to sample %s event with HTTP %d %s.", target.Address, title(event), status,
-		http.StatusText(status)), nil
+	return Tried{Status: status, Said: fmt.Sprintf("%s responded to sample %s event with HTTP %d %s.", target.Address, title(event), status,
+		http.StatusText(status))}, nil
 }
 
 // checkWebhook validates a raw webhook entry after expanding variables, keeping unexpanded values in error messages.

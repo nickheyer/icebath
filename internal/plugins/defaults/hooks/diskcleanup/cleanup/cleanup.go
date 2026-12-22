@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -51,6 +52,9 @@ const (
 // Categories lists all valid tracked file categories.
 var Categories = []string{Temp, Test, Research, Download, Browser, CronOutput, Other}
 
+// ByHand replaces the tool name as creator when a path is tracked by hand.
+const ByHand = "manual"
+
 // Entry represents a single tracked file or directory.
 type Entry struct {
 	// Resolved path with symlinks expanded.
@@ -64,7 +68,7 @@ type Entry struct {
 	Modified time.Time `json:"modified"`
 	// Allowed root directory under which the path was tracked.
 	Root string `json:"root"`
-	// Creating tool name, or "manual" for user-tracked paths.
+	// Creating tool name, or ByHand for user-tracked paths.
 	By      string `json:"by,omitempty"`
 	Session string `json:"session,omitempty"`
 }
@@ -116,7 +120,21 @@ type Cleanup struct {
 	shut bool
 	// Profiles with a corrupt tracking file restored or reset since startup.
 	mended map[string]Mend
+	// Callbacks registered with Listen, keyed by registration order, behind their own lock so listeners hear a change while mu is free.
+	listening sync.Mutex
+	listeners map[int]func(profile string)
+	listened  int
 }
+
+// unable is an error that says in a sentence what disk cleanup could not do, and keeps the error that caused it.
+type unable struct {
+	what string
+	err  error
+}
+
+func (u *unable) Error() string { return u.what + ": " + strs.Sentence(u.err.Error()) }
+
+func (u *unable) Unwrap() error { return u.err }
 
 // Mend records recovery details when a tracking file fails to parse.
 type Mend struct {
@@ -134,7 +152,36 @@ type sweeping struct {
 func New(cfg *config.Config, kept *backup.Backup) *Cleanup {
 	root, stop := context.WithCancel(context.Background())
 	return &Cleanup{config: cfg, kept: kept, running: map[string]*sweeping{}, logs: map[string]*logx.File{}, mended: map[string]Mend{},
-		root: root, stop: stop}
+		root: root, stop: stop, listeners: map[int]func(profile string){}}
+}
+
+// Listen calls fn with the profile whenever its tracking record is written or a cleanup run for it starts or ends, until the returned
+// stop is called. fn runs on the goroutine that made the change, so it must return at once.
+func (c *Cleanup) Listen(fn func(profile string)) (stop func()) {
+	c.listening.Lock()
+	defer c.listening.Unlock()
+	c.listened++
+	id := c.listened
+	c.listeners[id] = fn
+	return func() {
+		c.listening.Lock()
+		defer c.listening.Unlock()
+		delete(c.listeners, id)
+	}
+}
+
+// told calls every listener with profile.
+func (c *Cleanup) told(profile string) {
+	c.listening.Lock()
+	ids := slices.Sorted(maps.Keys(c.listeners))
+	listeners := make([]func(profile string), 0, len(ids))
+	for _, id := range ids {
+		listeners = append(listeners, c.listeners[id])
+	}
+	c.listening.Unlock()
+	for _, fn := range listeners {
+		fn(profile)
+	}
 }
 
 // Context returns the context that ends when the cleanup closes, for a sweep that no request and no service bounds.
@@ -223,9 +270,9 @@ func LogPath(cfg *config.Config) string {
 	return filepath.Join(Dir(cfg), LogFile)
 }
 
-// Log appends a timestamped, redacted entry to the profile's cleanup audit log. Like every write below a profile's cleanup folder it
-// waits out a move or deletion of profile folders (Freeze), and it writes nothing for a profile whose folder is gone or once the
-// cleanup has closed, so a line that comes late never makes a folder again.
+// Log appends a timestamped, redacted entry to the profile's cleanup audit log. It waits out a move or deletion of profile folders
+// (Freeze), the same way every write below a profile's cleanup folder does. When the profile's folder is gone, or once the cleanup
+// has closed, it writes nothing, so a line that comes late never makes a folder again.
 func (c *Cleanup) Log(cfg *config.Config, message string) {
 	c.writes.RLock()
 	defer c.writes.RUnlock()
@@ -406,8 +453,8 @@ func (c *Cleanup) Load(cfg *config.Config) (Record, error) {
 	return c.load(cfg, false)
 }
 
-// load is Load for a caller that says whether it already holds c.writes or runs under Freeze, as a record read to be changed is,
-// so that the audit line about a corrupt file is written without taking the lock a second time.
+// load is Load for a caller that says whether it already holds c.writes or runs under Freeze, which is so for a record read to be
+// changed. The audit line about a corrupt file is then written without taking the lock a second time.
 func (c *Cleanup) load(cfg *config.Config, held bool) (Record, error) {
 	warn := c.Log
 	if held {
@@ -419,7 +466,7 @@ func (c *Cleanup) load(cfg *config.Config, held bool) (Record, error) {
 	case errors.Is(err, fs.ErrNotExist):
 		return Record{}, nil
 	case err != nil:
-		return Record{}, err
+		return Record{}, &unable{what: "Disk cleanup could not read " + path, err: err}
 	}
 	if record, ok := parse(data); ok {
 		return record, nil
@@ -487,7 +534,7 @@ func (c *Cleanup) changeLocked(ctx context.Context, cfg *config.Config, change f
 	}
 	release, err := fsx.Lock(ctx, filepath.Join(Dir(cfg), lock), held)
 	if err != nil {
-		return err
+		return &unable{what: "Disk cleanup could not lock the tracking record of profile " + cfg.Profile(), err: err}
 	}
 	defer release()
 	record, err := c.load(cfg, true)
@@ -497,7 +544,11 @@ func (c *Cleanup) changeLocked(ctx context.Context, cfg *config.Config, change f
 	if err := change(&record); err != nil {
 		return err
 	}
-	return save(cfg, record)
+	if err := save(cfg, record); err != nil {
+		return &unable{what: "Disk cleanup could not write " + Path(cfg), err: err}
+	}
+	c.told(cfg.Profile())
+	return nil
 }
 
 // Writable verifies that the profile's disk cleanup directory can be created and written to.
@@ -548,8 +599,19 @@ func measure(path string) (size int64, modified time.Time, dir bool, err error) 
 	return size, modified, true, err
 }
 
-// Track adds or updates a path in the profile's tracking record, rejecting missing, out-of-bounds, or protected paths.
-func (c *Cleanup) Track(ctx context.Context, cfg *config.Config, path, category, by, session, cwd string) (Entry, bool, error) {
+// Tracking is what Track did with a path.
+type Tracking struct {
+	// The path's tracking entry, zero when the path is not tracked.
+	Entry Entry
+	// Fresh is true when Track added the path, false when it was tracked already or is not tracked.
+	Fresh bool
+	// Why the path is not tracked, as a phrase such as "outside the cleanup folders". Empty when it is tracked.
+	Why string
+}
+
+// Track adds or updates a path in the profile's tracking record. A missing, out-of-bounds or protected path is not tracked, and
+// Tracking.Why says which.
+func (c *Cleanup) Track(ctx context.Context, cfg *config.Config, path, category, by, session, cwd string) (Tracking, error) {
 	if category != "" && !slices.Contains(Categories, category) {
 		c.Log(cfg, fmt.Sprintf("WARN: unknown category %q, using \"other\"", category))
 		category = Other
@@ -557,24 +619,33 @@ func (c *Cleanup) Track(ctx context.Context, cfg *config.Config, path, category,
 	resolved := fsx.Resolved(fsx.ExpandHome(path))
 	if !fsx.Lexists(resolved) {
 		c.Log(cfg, fmt.Sprintf("SKIP: %s (does not exist)", resolved))
-		return Entry{}, false, nil
+		return Tracking{Why: "missing on disk"}, nil
 	}
 	root, ok := c.rootOf(cfg, resolved, cwd)
 	if !ok {
 		c.Log(cfg, fmt.Sprintf("REJECT: %s (outside allowed cleanup directories)", resolved))
-		return Entry{}, false, nil
+		return Tracking{Why: "outside the cleanup folders"}, nil
 	}
 	if guessed := c.guess(ctx, cfg, resolved, root); category == "" {
 		if category = guessed; category == "" {
-			return Entry{}, false, nil
+			why := "not a kind of temporary file disk cleanup recognizes, so give a category"
+			// Only a path tracked by hand gets the precise reason, since every new file the agent writes comes here.
+			if by == ByHand {
+				if never := c.never(ctx, cfg, resolved, root); never != "" {
+					why = never
+				}
+				c.Log(cfg, fmt.Sprintf("SKIP: %s (%s)", resolved, why))
+			}
+			return Tracking{Why: why}, nil
 		}
 	} else if why := c.never(ctx, cfg, resolved, root); why != "" {
 		c.Log(cfg, fmt.Sprintf("REJECT: %s (%s)", resolved, why))
-		return Entry{}, false, nil
+		return Tracking{Why: why}, nil
 	}
 	size, modified, dir, err := measure(resolved)
 	if err != nil {
-		return Entry{}, false, err
+		c.Log(cfg, fmt.Sprintf("ERROR measuring %s: %s", resolved, err))
+		return Tracking{}, &unable{what: "Disk cleanup could not measure " + resolved, err: err}
 	}
 	entry := Entry{Path: resolved, At: time.Now().UTC(), Category: category, Size: size, Dir: dir, Modified: modified, Root: root, By: by,
 		Session: session}
@@ -590,12 +661,12 @@ func (c *Cleanup) Track(ctx context.Context, cfg *config.Config, path, category,
 		return nil
 	})
 	if err != nil {
-		return Entry{}, false, err
+		return Tracking{}, err
 	}
 	if fresh {
 		c.Log(cfg, fmt.Sprintf("TRACKED: %s (%s, %s)", resolved, category, Size(size)))
 	}
-	return entry, fresh, nil
+	return Tracking{Entry: entry, Fresh: fresh}, nil
 }
 
 // Refresh updates stored size and mtime for a tracked path after an agent tool writes to it.

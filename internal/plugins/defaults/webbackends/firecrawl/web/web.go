@@ -21,8 +21,9 @@ const (
 )
 
 const (
-	unconfigured = "Firecrawl is not configured. Ask the user to set the API key or self-hosted Address in /web under Firecrawl."
-	timedOut     = "Scrape timed out after 60s because the page may be too large or unresponsive. Try browser_exec instead."
+	unconfigured = "Firecrawl is not configured. Ask the user to set the API key in " + firecrawlconfig.APIKey + ", or the address of " +
+		"a self-hosted Firecrawl in " + firecrawlconfig.APIURL + "."
+	timedOut = "Scrape timed out after 60s because the page may be too large or unresponsive. Try browser_exec instead."
 )
 
 type backends struct{}

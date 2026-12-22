@@ -29,7 +29,8 @@ func (p packs) run(_ context.Context, cfg *config.Config) ([]doctor.Finding, err
 		}
 		out = append(out, doctor.Finding{Status: doctor.Warn, Text: "Pack " + record.Name + " is missing " + strs.Count(len(gaps), "item"),
 			Detail: strs.Line(strings.Join(gaps, " ")), Key: "lacks:" + record.Name,
-			Fix: "Reinstall from " + record.Source + " in /extensions pack: existing items stay and missing items will install."})
+			Fix: "Install the pack again with /extensions pack install " + record.Source + ". Items already there stay, and missing items " +
+				"install."})
 	}
 	if len(records) > 0 && len(out) == 0 {
 		out = append(out, doctor.Finding{Status: doctor.Good, Text: "All items in " + strs.Count(len(records), "pack") + " are installed",

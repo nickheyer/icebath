@@ -83,7 +83,7 @@ func installLibatomic(ctx context.Context, h *Packages, r Reporter) (bool, strin
 	}
 	argv, stdin, shown := slices.Clone(install), "", strs.Quote(install...)
 	if os.Geteuid() == 0 {
-		r.Line(fmt.Sprintf("Node requires libatomic.so.1; running %s...", shown), ToneDim)
+		r.Line(fmt.Sprintf("Node requires libatomic.so.1; running %s...", shown), ToneDetail)
 	} else {
 		sudo := Which("sudo", path)
 		if sudo == "" {
@@ -91,7 +91,7 @@ func installLibatomic(ctx context.Context, h *Packages, r Reporter) (bool, strin
 		}
 		shown = strs.Quote(append([]string{"sudo"}, install...)...)
 		r.Line(fmt.Sprintf("Node requires libatomic.so.1; running %s (enter sudo password if prompted)...",
-			shown), ToneDim)
+			shown), ToneDetail)
 		var err error
 		if argv, stdin, err = h.sudo(ctx, append([]string{"sudo"}, install...)); err != nil {
 			return false, strs.Full(err.Error()) + fmt.Sprintf(" Install the missing library with `%s`, then try again.", shown)

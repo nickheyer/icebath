@@ -72,9 +72,11 @@ func (s *service) Answer(ctx context.Context, request *terminalv1.AnswerSudoRequ
 	if err != nil {
 		return nil, err
 	}
-	// A window answers the prompts it is shown and no other, so the rule its stream is filtered by applies here too.
-	answered := s.terminal.AnswerSudo(cfg.Profile(), request.GetId(), request.GetPassword(), s.hears(ctx))
-	return &terminalv1.AnswerSudoResponse{Gone: !answered}, nil
+	return s.answered.Once(ctx, cfg.Profile()+"\x00"+request.GetId(), request.GetRequestId(), func() (*terminalv1.AnswerSudoResponse, error) {
+		// A window answers the prompts it is shown and no other, so the rule its stream is filtered by applies here too.
+		answered := s.terminal.AnswerSudo(cfg.Profile(), request.GetId(), request.GetPassword(), s.hears(ctx))
+		return &terminalv1.AnswerSudoResponse{Gone: !answered}, nil
+	})
 }
 
 // Offers declares the sudo request capability for windows that stream Asks.

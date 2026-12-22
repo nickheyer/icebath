@@ -86,7 +86,7 @@ func (a *Agent) goalWaiting(r *run, g *goalState) bool {
 		}
 	}
 	if still && g.WaitUntil.IsZero() && !g.WaitSince.IsZero() && time.Since(g.WaitSince) > goalBarrierLongest {
-		log.Info().Str("session", r.sessionID()).Msg("Goal wait timed out; re-evaluating")
+		log.Info().Str("session", r.sessionID()).Msg("Goal wait timed out, so the goal is evaluated again")
 		still = false
 	}
 	if !still {
@@ -170,7 +170,7 @@ func (a *Agent) parkGoal(ctx context.Context, r *run, g *goalState, judged judge
 		}
 		if !a.pidAlive(ctx, r, judged.pid) {
 			log.Info().Str("session", r.sessionID()).Int("pid", judged.pid).
-				Msg("Goal judge specified a process that is not running; continuing")
+				Msg("Goal judge specified a process that is not running, so the goal continues")
 			g.clearWait()
 			return goalStep{}, false
 		}
@@ -246,13 +246,13 @@ func (a *Agent) barrierLifted(r *run) bool {
 	if saved != nil {
 		log.Warn().Str("session", r.sessionID()).Err(saved).Msg("Failed to save goal after wait ended")
 		r.mu.Lock()
-		a.notify(r, goalNotKept(saved))
+		a.warned(r, goalNotKept(saved))
 		r.mu.Unlock()
 		return true
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	a.notify(r, "The wait is over; resuming work on the goal.")
+	a.notify(r, "The wait is over, so the agent is resuming work on the goal.")
 	a.continueGoal(r, g.By, goalPrompt(g))
 	return true
 }

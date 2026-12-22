@@ -150,7 +150,7 @@ func (s *Scheduler) TriageItems(ctx context.Context, cfg *config.Config, raw str
 	return triageText(kept), nil
 }
 
-// triageInput parses the items to score; blank input has no items.
+// triageInput parses the items to score. Blank input has no items.
 func triageInput(raw string) ([]map[string]any, error) {
 	raw = strings.TrimSpace(strings.TrimPrefix(raw, "\ufeff"))
 	if raw == "" {

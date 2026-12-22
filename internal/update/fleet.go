@@ -157,7 +157,7 @@ func (u *Updater) RestartAsked(ctx context.Context, tell func(string), ask Asker
 		return nil, fmt.Errorf("The installed binary at %s cannot be read, so icebath cannot tell which servers run an older build.",
 			cmp.Or(in.Program, "its install location"))
 	}
-	release, other, err := lockUpdate(id, holder{PID: os.Getpid(), Doing: "restarting servers on " + disk.Shown(), Since: time.Now()})
+	release, other, err := lockUpdate(id, u.holding("restarting servers on "+disk.Shown()))
 	if err != nil {
 		return nil, err
 	}
@@ -190,8 +190,13 @@ func (u *Updater) RestartAsked(ctx context.Context, tell func(string), ask Asker
 			self = &members[i]
 			continue
 		}
+		if m.Purpose == install.Embedded {
+			say(strs.Capital(processSaid(m.Process)) + " runs " + m.Build.Shown() + ", the icebath it was built with, which no update of " +
+				"this installation changes. Whoever runs it restarts it on a newer build of that program.")
+			continue
+		}
 		if m.Purpose != install.Server {
-			say(processSaid(m.Process) + " runs " + m.Build.Shown() + ". Restart it to run " + disk.Shown() + ".")
+			say(strs.Capital(processSaid(m.Process)) + " runs " + m.Build.Shown() + ". Restart it to run " + disk.Shown() + ".")
 			continue
 		}
 		if m.Supervisor.Kind == "" {
@@ -363,7 +368,7 @@ func (u *Updater) definer() *install.Daemon {
 
 // refresh rewrites the service definition of sup when icebath wrote it and this build writes it differently, before the server under
 // sup restarts: a service manager starts a server from the definition it holds, so a definition left from the previous release would
-// start the new program with the old command line and environment. It returns a line saying what it rewrote, and a failure that the
+// start the new program with the old program path, arguments and environment. It returns a line saying what it rewrote, and a failure that the
 // caller records as a follow-up. A definition icebath did not write is left alone, and one that starts another installation is left
 // alone with a line that says so.
 func (u *Updater) refresh(ctx context.Context, sup install.Supervisor, program string) (string, error) {

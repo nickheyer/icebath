@@ -3,6 +3,7 @@ package speech
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
@@ -123,5 +124,44 @@ func TestUnsupportedEngineIsNeverReadyEvenWhenInstalled(t *testing.T) {
 	}
 	if st.Cause == "" || st.Missing == "" || st.Fix == "" {
 		t.Fatalf("expected non-empty Cause, Missing, and Fix for unsupported engine: %+v", st)
+	}
+}
+
+// TestEngineKeyedReadsOnlyTheListeningProfile verifies that a wake engine's access key counts only when the profile of the computer that
+// listens holds it: no profile means no key, an engine that needs none is always keyed, and a key counts once the profile's .env has it.
+func TestEngineKeyedReadsOnlyTheListeningProfile(t *testing.T) {
+	cfg := testWakeConfig(t)
+	keyed := Engine{Name: "engine-a", KeyEnv: "SAMPLE_WAKE_KEY"}
+	if EngineKeyed(nil, keyed) {
+		t.Fatal("an engine counted as keyed on a computer that holds no profile")
+	}
+	if !EngineKeyed(nil, Engine{Name: "engine-b"}) {
+		t.Fatal("an engine that needs no key counted as unkeyed")
+	}
+	if EngineKeyed(cfg, keyed) {
+		t.Fatal("an engine counted as keyed before this computer held its key")
+	}
+	if err := os.WriteFile(cfg.EnvPath(), []byte("SAMPLE_WAKE_KEY=key-a\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if !EngineKeyed(cfg, keyed) {
+		t.Fatal("an engine whose key this computer holds counted as unkeyed")
+	}
+}
+
+// TestEngineFixesNameSlashCommands verifies that the fix of each unready engine names a slash command a client can run, not a page.
+func TestEngineFixesNameSlashCommands(t *testing.T) {
+	cfg := testWakeConfig(t)
+	sp := &Speech{config: cfg}
+	sp.Registry.host = sp
+	sp.Register(Services{Waking: []Engine{
+		{Name: "absent", Title: "Absent", Installed: func(*Speech, map[string]string) bool { return false }},
+		{Name: "locked", Title: "Locked", KeyEnv: "SAMPLE_WAKE_KEY", KeyLink: "https://example.com/keys"},
+	}})
+	for name, want := range map[string]string{"absent": "/wake install", "locked": "/wake key <key>"} {
+		st, ok := sp.EngineStanding(cfg, name)
+		if !ok || !strings.Contains(st.Fix, want) || strings.Contains(st.Fix, "Listener") {
+			t.Errorf("EngineStanding(%s).Fix = %q, want it to name %s", name, st.Fix, want)
+		}
 	}
 }

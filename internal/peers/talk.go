@@ -102,6 +102,9 @@ func (p *Peers) Run(ctx context.Context, cfg *config.Config, spec, text, key, se
 			out.Session = standing.Session
 		}
 	}
+	// The profile keeps the run and the server follows it, so every client, now or after a restart, sees how it goes.
+	p.keep(cfg, Kept{Target: out.Target, Text: text, Run: out.Run, Session: out.Session, Key: key, Started: time.Now().UTC(),
+		Standing: Standing{Target: out.Target, Run: out.Run, Status: out.Status, Session: out.Session}})
 	return out, nil
 }
 
@@ -164,7 +167,11 @@ func (p *Peers) Status(ctx context.Context, cfg *config.Config, spec, run string
 	if run, err = runID(run); err != nil {
 		return Standing{}, err
 	}
-	return p.standing(ctx, target, run)
+	standing, err := p.standing(ctx, target, run)
+	if err == nil {
+		p.noted(cfg, target.String(), run, standing, nil)
+	}
+	return standing, err
 }
 
 // Stop requests cancellation of a remote run and returns its updated status.
@@ -181,7 +188,9 @@ func (p *Peers) Stop(ctx context.Context, cfg *config.Config, spec, run string) 
 		&answer); err != nil {
 		return Standing{}, err
 	}
-	return answer.standing(target), nil
+	standing := answer.standing(target)
+	p.noted(cfg, target.String(), run, standing, nil)
+	return standing, nil
 }
 
 // Check probes a peer's connectivity, authentication, and capability endpoints.
@@ -203,7 +212,8 @@ func (p *Peers) Check(ctx context.Context, cfg *config.Config, spec string) (Hea
 		health.Reached = failure.Status != 0
 		health.Problem = failure.Error()
 		if failure.Status == http.StatusUnauthorized {
-			health.Problem = fmt.Sprintf("Peer %s rejected the stored API key. Update its key on the Peers screen.", target)
+			health.Problem = fmt.Sprintf("Peer %s rejected the stored API key. Update it with /peers set %s --key <key> in your icebath "+
+				"client, or in the profile's .env file as %s.", target, target.Peer.Name, KeyVariable(target.Peer.Name))
 		}
 		return health, nil
 	}

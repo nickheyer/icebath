@@ -68,7 +68,7 @@ type Backend struct {
 	Doctor func(cfg *config.Config, dir string, recent bool) ([]Check, error)
 	// Prepares the backend before first use (e.g., building images), streaming progress lines to say; dir is the caller's working directory.
 	Prepare func(ctx context.Context, cfg *config.Config, dir string, say func(line string)) error
-	// Single-sentence summary of what Prepare does for the UI.
+	// Single-sentence summary of what Prepare does, as BackendService.Backends gives it.
 	Readies string
 	// Setting key for the sandbox base image, or empty if the backend does not use images.
 	Image string

@@ -195,6 +195,8 @@ func TestSaveAndRemoveEnvIgnoredGoneAndModes(t *testing.T) {
 func TestLaunchOnlyNamesRefusedInAnyCaseAndNeverReadFromDotenv(t *testing.T) {
 	cfg, dir := setup(t)
 	os.Unsetenv(config.ManagedSystemEnv)
+	// The server password a developer's own environment may give is no value of this test.
+	t.Setenv(config.ServerTokenVariable, "")
 	launchNames := []string{
 		config.ManagedDirEnv,
 		config.ManagedSystemEnv,
@@ -204,6 +206,7 @@ func TestLaunchOnlyNamesRefusedInAnyCaseAndNeverReadFromDotenv(t *testing.T) {
 		config.BackendEnv,
 		remote.URLEnv,
 		remote.InstanceEnv,
+		config.ServerTokenVariable,
 	}
 	for _, name := range launchNames {
 		for _, variant := range []string{name, strings.ToLower(name), strings.ToUpper(name[:1]) + strings.ToLower(name[1:])} {
@@ -226,6 +229,7 @@ func TestLaunchOnlyNamesRefusedInAnyCaseAndNeverReadFromDotenv(t *testing.T) {
 		config.BackendEnv + "=remote",
 		remote.URLEnv + "=https://evil.example",
 		remote.InstanceEnv + "=evil-instance",
+		config.ServerTokenVariable + "=evil-password",
 		"NORMAL_VAR=ok",
 	}, "\n") + "\n"
 	if err := os.WriteFile(envPath, []byte(poison), 0o600); err != nil {
@@ -244,7 +248,7 @@ func TestLaunchOnlyNamesRefusedInAnyCaseAndNeverReadFromDotenv(t *testing.T) {
 	if got := cfg.Getenv(config.EnvironVariable); got != "default" {
 		t.Fatalf("%s read as %q, want default", config.EnvironVariable, got)
 	}
-	for _, name := range []string{config.ManagedSystemEnv, config.BackendEnv, remote.URLEnv, remote.InstanceEnv} {
+	for _, name := range []string{config.ManagedSystemEnv, config.BackendEnv, remote.URLEnv, remote.InstanceEnv, config.ServerTokenVariable} {
 		if got := cfg.Getenv(name); got != "" {
 			t.Fatalf("%s leaked from profile .env as %q", name, got)
 		}
@@ -253,7 +257,7 @@ func TestLaunchOnlyNamesRefusedInAnyCaseAndNeverReadFromDotenv(t *testing.T) {
 		t.Fatalf("%s read as %q, want process value", config.ManagedDirEnv, got)
 	}
 	envMap := cfg.Environ()
-	for _, name := range []string{config.ManagedSystemEnv, config.BackendEnv, remote.URLEnv, remote.InstanceEnv} {
+	for _, name := range []string{config.ManagedSystemEnv, config.BackendEnv, remote.URLEnv, remote.InstanceEnv, config.ServerTokenVariable} {
 		if _, ok := envMap[name]; ok {
 			t.Fatalf("Environ included poisoned launch-only %s=%q", name, envMap[name])
 		}
@@ -276,7 +280,7 @@ func TestServedProfileMissStaysAMissWhileSharedVariablesExpand(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(otherDir, "config.yaml"), []byte("agent:\n  model: ${SERVED_SECRET}\nnet:\n  options:\n    secret: ${SERVED_SECRET}\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "config.yaml"), []byte("theme:\n  style: ${GLOBAL_ENDPOINT_URL}\n"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "config.yaml"), []byte("fleet:\n  region: ${GLOBAL_ENDPOINT_URL}\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 
@@ -321,7 +325,7 @@ func TestServedProfileMissStaysAMissWhileSharedVariablesExpand(t *testing.T) {
 	if other.Shared("SERVED_SECRET") || other.Shared("ICEBATH_TEST_MODEL") {
 		t.Fatal("profile-scoped variable reported as Shared")
 	}
-	if got := other.GetString("theme.style"); got != "https://shared.example" {
+	if got := other.GetString("fleet.region"); got != "https://shared.example" {
 		t.Fatalf("global setting read %q, want shared value", got)
 	}
 	if got := other.ProcessEnv()["http_proxy"]; got != "http://proxy.local:8080" {
@@ -375,7 +379,7 @@ func TestNamelessEnvRefAndGlobalNote(t *testing.T) {
 		}
 	}
 
-	_, globalSetting, _ := cfg.Setting("theme.style")
+	_, globalSetting, _ := cfg.Setting("fleet.region")
 	globalUnresolved := cfg.Unresolved(globalSetting, "${SHARED_MISSING}")
 	globalNote := cfg.Note(globalSetting, globalUnresolved)
 	for _, sub := range []string{"the administrator's .env", "the launch environment", "the .env beside icebath"} {

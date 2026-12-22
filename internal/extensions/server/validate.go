@@ -32,12 +32,12 @@ func (s *service) Validate(ctx context.Context, request *extensionsv1.ValidateRe
 	if err != nil {
 		return nil, failed(err)
 	}
-	out := &extensionsv1.ValidateResponse{Path: r.Path, Pack: r.Pack, Name: r.Name, Title: r.Title, Allows: r.Allows, Refused: r.Refused()}
+	out := &extensionsv1.ValidateResponse{Path: r.Path, Pack: r.Pack, Name: r.Name, Title: r.Title, Allows: r.Allows, Verdict: r.Verdict()}
 	for _, noun := range slices.Sorted(maps.Keys(r.Registered)) {
 		out.Registered = append(out.Registered, &extensionsv1.Registered{Noun: noun, Names: r.Registered[noun]})
 	}
 	named := levels()
-	for _, f := range r.Findings {
+	for _, f := range r.Sorted() {
 		out.Findings = append(out.Findings, &extensionsv1.Finding{File: f.File, Line: int32(f.Line), Level: named[f.Level], Text: f.Text})
 	}
 	return out, nil
@@ -68,18 +68,16 @@ func validated(r *extensions.Report) string {
 	if r.Pack {
 		what = "Pack " + strs.Filled(r.Name, r.Path)
 	}
-	switch {
-	case r.Refused():
+	switch r.Verdict() {
+	case extensionsv1.Verdict_VERDICT_REFUSED:
 		fmt.Fprintf(&out, "✗ **%s**: blocked by validation errors.\n", what)
-	case slices.ContainsFunc(r.Findings, func(f manifests.Finding) bool { return f.Level == manifests.Warned }):
+	case extensionsv1.Verdict_VERDICT_WARNED:
 		fmt.Fprintf(&out, "⚠ **%s**: valid, with warnings below.\n", what)
 	default:
 		fmt.Fprintf(&out, "✓ **%s**: valid.\n", what)
 	}
-	findings := slices.Clone(r.Findings)
-	slices.SortStableFunc(findings, func(a, b manifests.Finding) int { return int(b.Level) - int(a.Level) })
 	marks := levelMarks()
-	for _, f := range findings {
+	for _, f := range r.Sorted() {
 		where := f.File
 		if f.Line > 0 {
 			where += fmt.Sprintf(":%d", f.Line)

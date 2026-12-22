@@ -7,6 +7,7 @@
 package projectsv1
 
 import (
+	_ "github.com/nickheyer/icebath/v2/pkg/gen/icebath/options/v1"
 	v1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
@@ -23,9 +24,11 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
+// One folder of a project.
 type Folder struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Path  string                 `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`
+	// Resolved absolute directory path.
+	Path string `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`
 	// Role label within the project, such as "web".
 	Label string `protobuf:"bytes,2,opt,name=label,proto3" json:"label,omitempty"`
 	// True if the directory no longer exists on disk.
@@ -85,25 +88,25 @@ func (x *Folder) GetMissing() bool {
 	return false
 }
 
+// A named group of folders.
 type Project struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Id    string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	Slug  string                 `protobuf:"bytes,2,opt,name=slug,proto3" json:"slug,omitempty"`
-	Name  string                 `protobuf:"bytes,3,opt,name=name,proto3" json:"name,omitempty"`
-	// Display title prefixed with the project icon.
-	Title string `protobuf:"bytes,4,opt,name=title,proto3" json:"title,omitempty"`
+	// Project ID: p_ followed by eight hex digits.
+	Id string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	// Immutable lowercase identifier used in commands, branches, and boards.
+	Slug string `protobuf:"bytes,2,opt,name=slug,proto3" json:"slug,omitempty"`
+	// Project name.
+	Name string `protobuf:"bytes,3,opt,name=name,proto3" json:"name,omitempty"`
 	// Project summary.
 	Description string `protobuf:"bytes,5,opt,name=description,proto3" json:"description,omitempty"`
-	// Icon prefix shown before the name.
-	Icon string `protobuf:"bytes,6,opt,name=icon,proto3" json:"icon,omitempty"`
 	// Project folders, with the main folder first followed by others in insertion order.
-	Folders  []*Folder              `protobuf:"bytes,7,rep,name=folders,proto3" json:"folders,omitempty"`
-	Created  *timestamppb.Timestamp `protobuf:"bytes,8,opt,name=created,proto3" json:"created,omitempty"`
-	Archived bool                   `protobuf:"varint,9,opt,name=archived,proto3" json:"archived,omitempty"`
+	Folders []*Folder `protobuf:"bytes,7,rep,name=folders,proto3" json:"folders,omitempty"`
+	// When the project was created.
+	Created *timestamppb.Timestamp `protobuf:"bytes,8,opt,name=created,proto3" json:"created,omitempty"`
+	// True if the project is archived: its folders no longer match and new sessions cannot start in it.
+	Archived bool `protobuf:"varint,9,opt,name=archived,proto3" json:"archived,omitempty"`
 	// Slugs of task boards bound to this project.
-	Boards []string `protobuf:"bytes,10,rep,name=boards,proto3" json:"boards,omitempty"`
-	// Accent color shown for the project, such as "#4f8cff".
-	Color         string `protobuf:"bytes,11,opt,name=color,proto3" json:"color,omitempty"`
+	Boards        []string `protobuf:"bytes,10,rep,name=boards,proto3" json:"boards,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -159,23 +162,9 @@ func (x *Project) GetName() string {
 	return ""
 }
 
-func (x *Project) GetTitle() string {
-	if x != nil {
-		return x.Title
-	}
-	return ""
-}
-
 func (x *Project) GetDescription() string {
 	if x != nil {
 		return x.Description
-	}
-	return ""
-}
-
-func (x *Project) GetIcon() string {
-	if x != nil {
-		return x.Icon
 	}
 	return ""
 }
@@ -208,17 +197,13 @@ func (x *Project) GetBoards() []string {
 	return nil
 }
 
-func (x *Project) GetColor() string {
-	if x != nil {
-		return x.Color
-	}
-	return ""
-}
-
+// A task board that can be bound to a project.
 type Board struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Slug  string                 `protobuf:"bytes,1,opt,name=slug,proto3" json:"slug,omitempty"`
-	Name  string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	// Board slug.
+	Slug string `protobuf:"bytes,1,opt,name=slug,proto3" json:"slug,omitempty"`
+	// Board name.
+	Name string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
 	// Bound project ID, if any.
 	Project       string `protobuf:"bytes,3,opt,name=project,proto3" json:"project,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -276,9 +261,11 @@ func (x *Board) GetProject() string {
 	return ""
 }
 
+// Asks for the projects and task boards of a profile.
 type ListRequest struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile; defaults to the window's profile, else the server's active profile, if empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	// Include archived projects.
 	Archived bool `protobuf:"varint,2,opt,name=archived,proto3" json:"archived,omitempty"`
 	// Session ID to inspect for active folder and project context.
@@ -338,9 +325,11 @@ func (x *ListRequest) GetSession() string {
 	return ""
 }
 
+// The projects and task boards of a profile.
 type ListResponse struct {
-	state    protoimpl.MessageState `protogen:"open.v1"`
-	Projects []*Project             `protobuf:"bytes,1,rep,name=projects,proto3" json:"projects,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Projects, with archived ones only when asked for.
+	Projects []*Project `protobuf:"bytes,1,rep,name=projects,proto3" json:"projects,omitempty"`
 	// Active project ID for the profile, if any.
 	Active string `protobuf:"bytes,2,opt,name=active,proto3" json:"active,omitempty"`
 	// Project ID associated with the queried session, if any.
@@ -418,6 +407,7 @@ func (x *ListResponse) GetBoards() []*Board {
 	return nil
 }
 
+// Outcome of a project change.
 type ChangeResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Updated project state matching ListResponse.
@@ -490,25 +480,30 @@ func (x *ChangeResponse) GetFolder() string {
 	return ""
 }
 
+// Asks to create a project.
 type CreateRequest struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	Name    string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile; defaults to the window's profile, else the server's active profile, if empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Project name.
+	Name string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
 	// Project slug; derived from name if empty.
-	Slug        string `protobuf:"bytes,3,opt,name=slug,proto3" json:"slug,omitempty"`
+	Slug string `protobuf:"bytes,3,opt,name=slug,proto3" json:"slug,omitempty"`
+	// Project summary.
 	Description string `protobuf:"bytes,4,opt,name=description,proto3" json:"description,omitempty"`
-	Icon        string `protobuf:"bytes,5,opt,name=icon,proto3" json:"icon,omitempty"`
 	// Full directory paths; the first entry becomes the main folder.
 	Folders []string `protobuf:"bytes,6,rep,name=folders,proto3" json:"folders,omitempty"`
 	// Task board slug to bind on creation, if any.
 	Board string `protobuf:"bytes,7,opt,name=board,proto3" json:"board,omitempty"`
 	// If true, activate the project for the profile and move the specified session into it.
-	Use     bool   `protobuf:"varint,8,opt,name=use,proto3" json:"use,omitempty"`
+	Use bool `protobuf:"varint,8,opt,name=use,proto3" json:"use,omitempty"`
+	// Session the request acts from, moved into the project when use is true.
 	Session string `protobuf:"bytes,9,opt,name=session,proto3" json:"session,omitempty"`
 	// Include archived projects in the response list.
 	Archived bool `protobuf:"varint,10,opt,name=archived,proto3" json:"archived,omitempty"`
-	// Accent color, such as "#4f8cff".
-	Color         string `protobuf:"bytes,11,opt,name=color,proto3" json:"color,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,11,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -571,13 +566,6 @@ func (x *CreateRequest) GetDescription() string {
 	return ""
 }
 
-func (x *CreateRequest) GetIcon() string {
-	if x != nil {
-		return x.Icon
-	}
-	return ""
-}
-
 func (x *CreateRequest) GetFolders() []string {
 	if x != nil {
 		return x.Folders
@@ -613,23 +601,28 @@ func (x *CreateRequest) GetArchived() bool {
 	return false
 }
 
-func (x *CreateRequest) GetColor() string {
+func (x *CreateRequest) GetRequestId() string {
 	if x != nil {
-		return x.Color
+		return x.RequestId
 	}
 	return ""
 }
 
+// Asks to change a project's name or description.
 type ChangeRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Profile       string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	Project       string                 `protobuf:"bytes,2,opt,name=project,proto3" json:"project,omitempty"`
-	Name          *string                `protobuf:"bytes,3,opt,name=name,proto3,oneof" json:"name,omitempty"`
-	Description   *string                `protobuf:"bytes,4,opt,name=description,proto3,oneof" json:"description,omitempty"`
-	Icon          *string                `protobuf:"bytes,5,opt,name=icon,proto3,oneof" json:"icon,omitempty"`
-	Session       string                 `protobuf:"bytes,6,opt,name=session,proto3" json:"session,omitempty"`
-	Archived      bool                   `protobuf:"varint,7,opt,name=archived,proto3" json:"archived,omitempty"`
-	Color         *string                `protobuf:"bytes,8,opt,name=color,proto3,oneof" json:"color,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile; defaults to the window's profile, else the server's active profile, if empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Project name, slug, or ID.
+	Project string `protobuf:"bytes,2,opt,name=project,proto3" json:"project,omitempty"`
+	// New name, left unchanged when unset.
+	Name *string `protobuf:"bytes,3,opt,name=name,proto3,oneof" json:"name,omitempty"`
+	// New description, left unchanged when unset; empty clears it.
+	Description *string `protobuf:"bytes,4,opt,name=description,proto3,oneof" json:"description,omitempty"`
+	// Session the request acts from, whose folder and project the response list reports.
+	Session string `protobuf:"bytes,6,opt,name=session,proto3" json:"session,omitempty"`
+	// Include archived projects in the response list.
+	Archived      bool `protobuf:"varint,7,opt,name=archived,proto3" json:"archived,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -692,13 +685,6 @@ func (x *ChangeRequest) GetDescription() string {
 	return ""
 }
 
-func (x *ChangeRequest) GetIcon() string {
-	if x != nil && x.Icon != nil {
-		return *x.Icon
-	}
-	return ""
-}
-
 func (x *ChangeRequest) GetSession() string {
 	if x != nil {
 		return x.Session
@@ -713,24 +699,26 @@ func (x *ChangeRequest) GetArchived() bool {
 	return false
 }
 
-func (x *ChangeRequest) GetColor() string {
-	if x != nil && x.Color != nil {
-		return *x.Color
-	}
-	return ""
-}
-
+// Asks to add, remove, promote, or label a project folder.
 type FolderRequest struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	Project string                 `protobuf:"bytes,2,opt,name=project,proto3" json:"project,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile; defaults to the window's profile, else the server's active profile, if empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Project name, slug, or ID.
+	Project string `protobuf:"bytes,2,opt,name=project,proto3" json:"project,omitempty"`
 	// Full directory path.
 	Path string `protobuf:"bytes,3,opt,name=path,proto3" json:"path,omitempty"`
-	// Role label for AddFolder or Label; main promotes the folder on AddFolder.
-	Label         string `protobuf:"bytes,4,opt,name=label,proto3" json:"label,omitempty"`
-	Main          bool   `protobuf:"varint,5,opt,name=main,proto3" json:"main,omitempty"`
-	Session       string `protobuf:"bytes,6,opt,name=session,proto3" json:"session,omitempty"`
-	Archived      bool   `protobuf:"varint,7,opt,name=archived,proto3" json:"archived,omitempty"`
+	// Role label for AddFolder or Label; empty clears the label.
+	Label string `protobuf:"bytes,4,opt,name=label,proto3" json:"label,omitempty"`
+	// True to make the added folder the main folder, for AddFolder.
+	Main bool `protobuf:"varint,5,opt,name=main,proto3" json:"main,omitempty"`
+	// Session the request acts from, whose folder and project the response list reports.
+	Session string `protobuf:"bytes,6,opt,name=session,proto3" json:"session,omitempty"`
+	// Include archived projects in the response list.
+	Archived bool `protobuf:"varint,7,opt,name=archived,proto3" json:"archived,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,8,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -814,14 +802,29 @@ func (x *FolderRequest) GetArchived() bool {
 	return false
 }
 
+func (x *FolderRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+// Asks to archive or restore a project.
 type ArchiveRequest struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	Project string                 `protobuf:"bytes,2,opt,name=project,proto3" json:"project,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile; defaults to the window's profile, else the server's active profile, if empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Project name, slug, or ID.
+	Project string `protobuf:"bytes,2,opt,name=project,proto3" json:"project,omitempty"`
 	// If true, unarchives the project instead of archiving it.
-	Restore       bool   `protobuf:"varint,3,opt,name=restore,proto3" json:"restore,omitempty"`
-	Session       string `protobuf:"bytes,4,opt,name=session,proto3" json:"session,omitempty"`
-	Archived      bool   `protobuf:"varint,5,opt,name=archived,proto3" json:"archived,omitempty"`
+	Restore bool `protobuf:"varint,3,opt,name=restore,proto3" json:"restore,omitempty"`
+	// Session the request acts from, whose folder and project the response list reports.
+	Session string `protobuf:"bytes,4,opt,name=session,proto3" json:"session,omitempty"`
+	// Include archived projects in the response list.
+	Archived bool `protobuf:"varint,5,opt,name=archived,proto3" json:"archived,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,6,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -891,12 +894,27 @@ func (x *ArchiveRequest) GetArchived() bool {
 	return false
 }
 
+func (x *ArchiveRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+// Asks to delete an archived project.
 type DeleteRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Profile       string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	Project       string                 `protobuf:"bytes,2,opt,name=project,proto3" json:"project,omitempty"`
-	Session       string                 `protobuf:"bytes,3,opt,name=session,proto3" json:"session,omitempty"`
-	Archived      bool                   `protobuf:"varint,4,opt,name=archived,proto3" json:"archived,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile; defaults to the window's profile, else the server's active profile, if empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Project name, slug, or ID.
+	Project string `protobuf:"bytes,2,opt,name=project,proto3" json:"project,omitempty"`
+	// Session the request acts from, whose folder and project the response list reports.
+	Session string `protobuf:"bytes,3,opt,name=session,proto3" json:"session,omitempty"`
+	// Include archived projects in the response list.
+	Archived bool `protobuf:"varint,4,opt,name=archived,proto3" json:"archived,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,5,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -959,14 +977,27 @@ func (x *DeleteRequest) GetArchived() bool {
 	return false
 }
 
+func (x *DeleteRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+// Asks to set the default project for new sessions of a profile.
 type UseRequest struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile; defaults to the window's profile, else the server's active profile, if empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	// Target project ID; empty clears the active project for the profile.
 	Project string `protobuf:"bytes,2,opt,name=project,proto3" json:"project,omitempty"`
 	// Session ID to move into the project, if any.
-	Session       string `protobuf:"bytes,3,opt,name=session,proto3" json:"session,omitempty"`
-	Archived      bool   `protobuf:"varint,4,opt,name=archived,proto3" json:"archived,omitempty"`
+	Session string `protobuf:"bytes,3,opt,name=session,proto3" json:"session,omitempty"`
+	// Include archived projects in the response list.
+	Archived bool `protobuf:"varint,4,opt,name=archived,proto3" json:"archived,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,5,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1029,12 +1060,27 @@ func (x *UseRequest) GetArchived() bool {
 	return false
 }
 
+func (x *UseRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+// Asks to move a session into a project's main folder.
 type EnterRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Profile       string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	Project       string                 `protobuf:"bytes,2,opt,name=project,proto3" json:"project,omitempty"`
-	Session       string                 `protobuf:"bytes,3,opt,name=session,proto3" json:"session,omitempty"`
-	Archived      bool                   `protobuf:"varint,4,opt,name=archived,proto3" json:"archived,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile; defaults to the window's profile, else the server's active profile, if empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Project name, slug, or ID.
+	Project string `protobuf:"bytes,2,opt,name=project,proto3" json:"project,omitempty"`
+	// Session to move.
+	Session string `protobuf:"bytes,3,opt,name=session,proto3" json:"session,omitempty"`
+	// Include archived projects in the response list.
+	Archived bool `protobuf:"varint,4,opt,name=archived,proto3" json:"archived,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,5,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1097,14 +1143,26 @@ func (x *EnterRequest) GetArchived() bool {
 	return false
 }
 
+func (x *EnterRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+// Asks to bind a task board to a project, or to unbind it.
 type BindRequest struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile; defaults to the window's profile, else the server's active profile, if empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	// Target project ID; empty unbinds the board.
-	Project       string `protobuf:"bytes,2,opt,name=project,proto3" json:"project,omitempty"`
-	Board         string `protobuf:"bytes,3,opt,name=board,proto3" json:"board,omitempty"`
-	Session       string `protobuf:"bytes,4,opt,name=session,proto3" json:"session,omitempty"`
-	Archived      bool   `protobuf:"varint,5,opt,name=archived,proto3" json:"archived,omitempty"`
+	Project string `protobuf:"bytes,2,opt,name=project,proto3" json:"project,omitempty"`
+	// Task board slug.
+	Board string `protobuf:"bytes,3,opt,name=board,proto3" json:"board,omitempty"`
+	// Session the request acts from, whose folder and project the response list reports.
+	Session string `protobuf:"bytes,4,opt,name=session,proto3" json:"session,omitempty"`
+	// Include archived projects in the response list.
+	Archived      bool `protobuf:"varint,5,opt,name=archived,proto3" json:"archived,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1174,13 +1232,18 @@ func (x *BindRequest) GetArchived() bool {
 	return false
 }
 
+// Asks to run a /projects slash command.
 type CommandRequest struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile; defaults to the window's profile, else the server's active profile, if empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	// Originating session ID, if any.
 	Session string `protobuf:"bytes,2,opt,name=session,proto3" json:"session,omitempty"`
 	// Arguments following /projects.
-	Words         string `protobuf:"bytes,3,opt,name=words,proto3" json:"words,omitempty"`
+	Words string `protobuf:"bytes,3,opt,name=words,proto3" json:"words,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,4,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1236,11 +1299,20 @@ func (x *CommandRequest) GetWords() string {
 	return ""
 }
 
+func (x *CommandRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+// Output of a /projects slash command.
 type CommandResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Command output or error message.
 	Output string `protobuf:"bytes,1,opt,name=output,proto3" json:"output,omitempty"`
-	Ok     bool   `protobuf:"varint,2,opt,name=ok,proto3" json:"ok,omitempty"`
+	// True if the command succeeded.
+	Ok bool `protobuf:"varint,2,opt,name=ok,proto3" json:"ok,omitempty"`
 	// New working directory if the session moved.
 	Folder        string `protobuf:"bytes,3,opt,name=folder,proto3" json:"folder,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -1302,7 +1374,8 @@ func (x *CommandResponse) GetFolder() string {
 type TreeLane struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Stable lane ID: "<repo>::branch::<branch>" for the main checkout, "<repo>::kanban" for task board worktrees, or the worktree path.
-	Id    string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	Id string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	// Name of the lane: the branch, "kanban", the worktree or folder name, or "Home" for the folderless lane.
 	Label string `protobuf:"bytes,2,opt,name=label,proto3" json:"label,omitempty"`
 	// Folder of the lane, or empty for the folderless lane.
 	Path string `protobuf:"bytes,3,opt,name=path,proto3" json:"path,omitempty"`
@@ -1410,9 +1483,12 @@ func (x *TreeLane) GetCount() int32 {
 type TreeRepo struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Repository root path, or "__no_project__" for the folderless group.
-	Id    string      `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	Label string      `protobuf:"bytes,2,opt,name=label,proto3" json:"label,omitempty"`
-	Path  string      `protobuf:"bytes,3,opt,name=path,proto3" json:"path,omitempty"`
+	Id string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	// Folder name of the repository root, or "Home" for the folderless group.
+	Label string `protobuf:"bytes,2,opt,name=label,proto3" json:"label,omitempty"`
+	// Repository root path, or empty for the folderless group.
+	Path string `protobuf:"bytes,3,opt,name=path,proto3" json:"path,omitempty"`
+	// Lanes of the repository.
 	Lanes []*TreeLane `protobuf:"bytes,4,rep,name=lanes,proto3" json:"lanes,omitempty"`
 	// Number of sessions across the repository's lanes.
 	Count         int32 `protobuf:"varint,5,opt,name=count,proto3" json:"count,omitempty"`
@@ -1489,12 +1565,11 @@ func (x *TreeRepo) GetCount() int32 {
 type TreeNode struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Project ID, repository root for automatic projects, or "__no_project__" for the home bucket.
-	Id    string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	Id string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	// Project name, the folder name of an automatic project, or "Home" for the home bucket.
 	Label string `protobuf:"bytes,2,opt,name=label,proto3" json:"label,omitempty"`
 	// Main folder of the project, or empty for the home bucket.
-	Path  string `protobuf:"bytes,3,opt,name=path,proto3" json:"path,omitempty"`
-	Color string `protobuf:"bytes,4,opt,name=color,proto3" json:"color,omitempty"`
-	Icon  string `protobuf:"bytes,5,opt,name=icon,proto3" json:"icon,omitempty"`
+	Path string `protobuf:"bytes,3,opt,name=path,proto3" json:"path,omitempty"`
 	// True for automatic projects built from session folders or discovered repositories.
 	Auto bool `protobuf:"varint,6,opt,name=auto,proto3" json:"auto,omitempty"`
 	// True for the home bucket holding sessions no project claims.
@@ -1503,10 +1578,12 @@ type TreeNode struct {
 	Count int32 `protobuf:"varint,8,opt,name=count,proto3" json:"count,omitempty"`
 	// Latest activity among the project's sessions.
 	Active *timestamppb.Timestamp `protobuf:"bytes,9,opt,name=active,proto3" json:"active,omitempty"`
-	// Input plus output tokens and billed or estimated cost across the project's sessions.
-	Tokens int64       `protobuf:"varint,10,opt,name=tokens,proto3" json:"tokens,omitempty"`
-	Cost   float64     `protobuf:"fixed64,11,opt,name=cost,proto3" json:"cost,omitempty"`
-	Repos  []*TreeRepo `protobuf:"bytes,12,rep,name=repos,proto3" json:"repos,omitempty"`
+	// Input plus output tokens across the project's sessions.
+	Tokens int64 `protobuf:"varint,10,opt,name=tokens,proto3" json:"tokens,omitempty"`
+	// Billed or estimated cost across the project's sessions.
+	Cost float64 `protobuf:"fixed64,11,opt,name=cost,proto3" json:"cost,omitempty"`
+	// Repositories of the project.
+	Repos []*TreeRepo `protobuf:"bytes,12,rep,name=repos,proto3" json:"repos,omitempty"`
 	// Newest sessions of the project, or the current page of sessions in paged trees.
 	Previews []*v1.Session `protobuf:"bytes,13,rep,name=previews,proto3" json:"previews,omitempty"`
 	// IDs of the sessions this node carries: every claimed session in full trees, the page and shelf in paged trees.
@@ -1515,7 +1592,7 @@ type TreeNode struct {
 	More *bool `protobuf:"varint,15,opt,name=more,proto3,oneof" json:"more,omitempty"`
 	// Cursor for the next page of sessions, or empty on the last page.
 	Cursor string `protobuf:"bytes,16,opt,name=cursor,proto3" json:"cursor,omitempty"`
-	// Pinned or running sessions outside the first page, kept visible beside it.
+	// Pinned or running sessions outside the first page, returned beside it.
 	Shelf         []*v1.Session `protobuf:"bytes,17,rep,name=shelf,proto3" json:"shelf,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1568,20 +1645,6 @@ func (x *TreeNode) GetLabel() string {
 func (x *TreeNode) GetPath() string {
 	if x != nil {
 		return x.Path
-	}
-	return ""
-}
-
-func (x *TreeNode) GetColor() string {
-	if x != nil {
-		return x.Color
-	}
-	return ""
-}
-
-func (x *TreeNode) GetIcon() string {
-	if x != nil {
-		return x.Icon
 	}
 	return ""
 }
@@ -1670,9 +1733,11 @@ func (x *TreeNode) GetShelf() []*v1.Session {
 	return nil
 }
 
+// Asks for the project tree of a profile.
 type TreeRequest struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile; defaults to the window's profile, else the server's active profile, if empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	// Newest sessions per project carried as previews; defaults to 3.
 	Previews *int32 `protobuf:"varint,2,opt,name=previews,proto3,oneof" json:"previews,omitempty"`
 	// Most recent sessions read to build the tree; defaults to 2000 for overview trees and no limit for paged trees.
@@ -1750,13 +1815,14 @@ func (x *TreeRequest) GetPinned() []string {
 	return nil
 }
 
+// The project tree of a profile.
 type TreeResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Home bucket first when present, then explicit projects, then automatic projects.
 	Projects []*TreeNode `protobuf:"bytes,1,rep,name=projects,proto3" json:"projects,omitempty"`
 	// Active project ID for the profile, if any.
 	Active string `protobuf:"bytes,2,opt,name=active,proto3" json:"active,omitempty"`
-	// IDs of every session placed in a project, so flat recent lists can leave them out.
+	// IDs of every session placed in a project, so a list of sessions outside projects can leave them out.
 	Scoped        []string `protobuf:"bytes,3,rep,name=scoped,proto3" json:"scoped,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1813,9 +1879,11 @@ func (x *TreeResponse) GetScoped() []string {
 	return nil
 }
 
+// Asks for one project's sessions.
 type SessionsRequest struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile; defaults to the window's profile, else the server's active profile, if empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	// Project node ID from the tree.
 	Project string `protobuf:"bytes,2,opt,name=project,proto3" json:"project,omitempty"`
 	// Most recent sessions read to build the node; defaults to 5000 without paging and no limit when paged.
@@ -1902,6 +1970,7 @@ func (x *SessionsRequest) GetPinned() []string {
 	return nil
 }
 
+// One project's sessions.
 type SessionsResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The project's node, or unset when no project has this ID.
@@ -1947,11 +2016,14 @@ func (x *SessionsResponse) GetProject() *TreeNode {
 	return nil
 }
 
+// Asks which project owns a folder.
 type LocateRequest struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Folder to resolve; defaults to the session's folder, then the profile's working folder.
-	Folder        string `protobuf:"bytes,2,opt,name=folder,proto3" json:"folder,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile; defaults to the window's profile, else the server's active profile, if empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Folder to resolve; defaults to the session's folder, then the active project's main folder, then the profile's working folder.
+	Folder string `protobuf:"bytes,2,opt,name=folder,proto3" json:"folder,omitempty"`
+	// Session whose folder is resolved when folder is empty.
 	Session       string `protobuf:"bytes,3,opt,name=session,proto3" json:"session,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2008,12 +2080,14 @@ func (x *LocateRequest) GetSession() string {
 	return ""
 }
 
+// The project that owns a folder.
 type LocateResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Explicit project owning the folder, if any.
 	Project *Project `protobuf:"bytes,1,opt,name=project,proto3" json:"project,omitempty"`
-	// Resolved folder and its checked-out git branch, if any.
-	Folder        string `protobuf:"bytes,2,opt,name=folder,proto3" json:"folder,omitempty"`
+	// Resolved folder.
+	Folder string `protobuf:"bytes,2,opt,name=folder,proto3" json:"folder,omitempty"`
+	// Checked-out git branch of the folder, if any.
 	Branch        string `protobuf:"bytes,3,opt,name=branch,proto3" json:"branch,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2070,11 +2144,14 @@ func (x *LocateResponse) GetBranch() string {
 	return ""
 }
 
+// Asks for the project markers of a folder.
 type FactsRequest struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Folder to inspect; defaults to the session's folder, then the profile's working folder.
-	Folder        string `protobuf:"bytes,2,opt,name=folder,proto3" json:"folder,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile; defaults to the window's profile, else the server's active profile, if empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Folder to inspect; defaults to the session's folder, then the active project's main folder, then the profile's working folder.
+	Folder string `protobuf:"bytes,2,opt,name=folder,proto3" json:"folder,omitempty"`
+	// Session whose folder is inspected when folder is empty.
 	Session       string `protobuf:"bytes,3,opt,name=session,proto3" json:"session,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2131,16 +2208,20 @@ func (x *FactsRequest) GetSession() string {
 	return ""
 }
 
+// The project markers found for a folder.
 type FactsResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// False outside any git checkout or folder with project markers.
 	Found bool `protobuf:"varint,1,opt,name=found,proto3" json:"found,omitempty"`
 	// Project root found by walking up from the folder.
 	Root string `protobuf:"bytes,2,opt,name=root,proto3" json:"root,omitempty"`
-	// Build manifests, package managers, suggested verify commands, and agent context files found at the root.
-	Manifests     []string `protobuf:"bytes,3,rep,name=manifests,proto3" json:"manifests,omitempty"`
-	Managers      []string `protobuf:"bytes,4,rep,name=managers,proto3" json:"managers,omitempty"`
-	Verify        []string `protobuf:"bytes,5,rep,name=verify,proto3" json:"verify,omitempty"`
+	// Build manifests found at the root.
+	Manifests []string `protobuf:"bytes,3,rep,name=manifests,proto3" json:"manifests,omitempty"`
+	// Package managers found at the root.
+	Managers []string `protobuf:"bytes,4,rep,name=managers,proto3" json:"managers,omitempty"`
+	// Suggested verify commands for the root.
+	Verify []string `protobuf:"bytes,5,rep,name=verify,proto3" json:"verify,omitempty"`
+	// Agent context files found at the root.
 	ContextFiles  []string `protobuf:"bytes,6,rep,name=context_files,json=contextFiles,proto3" json:"context_files,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2223,8 +2304,9 @@ type Discovery struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Whether repository scanning and the scan cache are enabled.
 	Enabled bool `protobuf:"varint,1,opt,name=enabled,proto3" json:"enabled,omitempty"`
-	// Folders scanned for repositories and folders excluded from scans, as written in settings.
-	Roots         []string `protobuf:"bytes,2,rep,name=roots,proto3" json:"roots,omitempty"`
+	// Folders scanned for repositories, as written in settings.
+	Roots []string `protobuf:"bytes,2,rep,name=roots,proto3" json:"roots,omitempty"`
+	// Folders excluded from scans, as written in settings.
 	Excluded      []string `protobuf:"bytes,3,rep,name=excluded,proto3" json:"excluded,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2284,10 +2366,13 @@ func (x *Discovery) GetExcluded() []string {
 // Repository found on disk or in session history.
 type Found struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Root  string                 `protobuf:"bytes,1,opt,name=root,proto3" json:"root,omitempty"`
-	Label string                 `protobuf:"bytes,2,opt,name=label,proto3" json:"label,omitempty"`
-	// Number of sessions started inside the repository and their latest activity.
-	Sessions      int64                  `protobuf:"varint,3,opt,name=sessions,proto3" json:"sessions,omitempty"`
+	// Repository root path.
+	Root string `protobuf:"bytes,1,opt,name=root,proto3" json:"root,omitempty"`
+	// Name of the repository, such as its folder name.
+	Label string `protobuf:"bytes,2,opt,name=label,proto3" json:"label,omitempty"`
+	// Number of sessions started inside the repository.
+	Sessions int64 `protobuf:"varint,3,opt,name=sessions,proto3" json:"sessions,omitempty"`
+	// Latest activity among those sessions.
 	Active        *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=active,proto3" json:"active,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2351,9 +2436,11 @@ func (x *Found) GetActive() *timestamppb.Timestamp {
 	return nil
 }
 
+// Asks for the repositories of a profile.
 type ReposRequest struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile; defaults to the window's profile, else the server's active profile, if empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	// Scans the policy roots on the server before answering, for clients whose own scan cannot see the server's disk.
 	Scan          bool `protobuf:"varint,2,opt,name=scan,proto3" json:"scan,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -2404,10 +2491,12 @@ func (x *ReposRequest) GetScan() bool {
 	return false
 }
 
+// The repositories of a profile.
 type ReposResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Repositories ordered by latest session activity.
-	Repos         []*Found   `protobuf:"bytes,1,rep,name=repos,proto3" json:"repos,omitempty"`
+	Repos []*Found `protobuf:"bytes,1,rep,name=repos,proto3" json:"repos,omitempty"`
+	// Scan policy of the profile.
 	Policy        *Discovery `protobuf:"bytes,2,opt,name=policy,proto3" json:"policy,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2457,9 +2546,11 @@ func (x *ReposResponse) GetPolicy() *Discovery {
 	return nil
 }
 
+// Records the repositories a client found on its own disk.
 type RecordRequest struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile; defaults to the window's profile, else the server's active profile, if empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	// Repository roots and optional labels found by the client's scan.
 	Repos []*Found `protobuf:"bytes,2,rep,name=repos,proto3" json:"repos,omitempty"`
 	// Policy the client scanned with; the scan is accepted only when it matches the profile's policy.
@@ -2519,11 +2610,14 @@ func (x *RecordRequest) GetPolicy() *Discovery {
 	return nil
 }
 
+// The repositories of a profile after a client's scan.
 type RecordResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Repos []*Found               `protobuf:"bytes,1,rep,name=repos,proto3" json:"repos,omitempty"`
+	// Repositories ordered by latest session activity.
+	Repos []*Found `protobuf:"bytes,1,rep,name=repos,proto3" json:"repos,omitempty"`
 	// Whether the client's scan replaced the cached scan.
-	Accepted      bool       `protobuf:"varint,2,opt,name=accepted,proto3" json:"accepted,omitempty"`
+	Accepted bool `protobuf:"varint,2,opt,name=accepted,proto3" json:"accepted,omitempty"`
+	// Scan policy of the profile.
 	Policy        *Discovery `protobuf:"bytes,3,opt,name=policy,proto3" json:"policy,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2584,24 +2678,21 @@ var File_icebath_plugins_projects_v1_projects_proto protoreflect.FileDescriptor
 
 const file_icebath_plugins_projects_v1_projects_proto_rawDesc = "" +
 	"\n" +
-	"*icebath/plugins/projects/v1/projects.proto\x12\x1bicebath.plugins.projects.v1\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\"icebath/sessions/v1/sessions.proto\"L\n" +
+	"*icebath/plugins/projects/v1/projects.proto\x12\x1bicebath.plugins.projects.v1\x1a\x1fgoogle/protobuf/timestamp.proto\x1a icebath/options/v1/options.proto\x1a\"icebath/sessions/v1/sessions.proto\"L\n" +
 	"\x06Folder\x12\x12\n" +
 	"\x04path\x18\x01 \x01(\tR\x04path\x12\x14\n" +
 	"\x05label\x18\x02 \x01(\tR\x05label\x12\x18\n" +
-	"\amissing\x18\x03 \x01(\bR\amissing\"\xcc\x02\n" +
+	"\amissing\x18\x03 \x01(\bR\amissing\"\x8c\x02\n" +
 	"\aProject\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04slug\x18\x02 \x01(\tR\x04slug\x12\x12\n" +
-	"\x04name\x18\x03 \x01(\tR\x04name\x12\x14\n" +
-	"\x05title\x18\x04 \x01(\tR\x05title\x12 \n" +
-	"\vdescription\x18\x05 \x01(\tR\vdescription\x12\x12\n" +
-	"\x04icon\x18\x06 \x01(\tR\x04icon\x12=\n" +
+	"\x04name\x18\x03 \x01(\tR\x04name\x12 \n" +
+	"\vdescription\x18\x05 \x01(\tR\vdescription\x12=\n" +
 	"\afolders\x18\a \x03(\v2#.icebath.plugins.projects.v1.FolderR\afolders\x124\n" +
 	"\acreated\x18\b \x01(\v2\x1a.google.protobuf.TimestampR\acreated\x12\x1a\n" +
 	"\barchived\x18\t \x01(\bR\barchived\x12\x16\n" +
 	"\x06boards\x18\n" +
-	" \x03(\tR\x06boards\x12\x14\n" +
-	"\x05color\x18\v \x01(\tR\x05color\"I\n" +
+	" \x03(\tR\x06boards\"I\n" +
 	"\x05Board\x12\x12\n" +
 	"\x04slug\x18\x01 \x01(\tR\x04slug\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x18\n" +
@@ -2620,33 +2711,29 @@ const file_icebath_plugins_projects_v1_projects_proto_rawDesc = "" +
 	"\x04list\x18\x01 \x01(\v2).icebath.plugins.projects.v1.ListResponseR\x04list\x12\x18\n" +
 	"\aproject\x18\x02 \x01(\tR\aproject\x12\x18\n" +
 	"\amessage\x18\x03 \x01(\tR\amessage\x12\x16\n" +
-	"\x06folder\x18\x04 \x01(\tR\x06folder\"\x95\x02\n" +
+	"\x06folder\x18\x04 \x01(\tR\x06folder\"\x8a\x02\n" +
 	"\rCreateRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x12\n" +
 	"\x04slug\x18\x03 \x01(\tR\x04slug\x12 \n" +
-	"\vdescription\x18\x04 \x01(\tR\vdescription\x12\x12\n" +
-	"\x04icon\x18\x05 \x01(\tR\x04icon\x12\x18\n" +
+	"\vdescription\x18\x04 \x01(\tR\vdescription\x12\x18\n" +
 	"\afolders\x18\x06 \x03(\tR\afolders\x12\x14\n" +
 	"\x05board\x18\a \x01(\tR\x05board\x12\x10\n" +
 	"\x03use\x18\b \x01(\bR\x03use\x12\x18\n" +
 	"\asession\x18\t \x01(\tR\asession\x12\x1a\n" +
 	"\barchived\x18\n" +
-	" \x01(\bR\barchived\x12\x14\n" +
-	"\x05color\x18\v \x01(\tR\x05color\"\x99\x02\n" +
+	" \x01(\bR\barchived\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\v \x01(\tR\trequestId\"\xd2\x01\n" +
 	"\rChangeRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x18\n" +
 	"\aproject\x18\x02 \x01(\tR\aproject\x12\x17\n" +
 	"\x04name\x18\x03 \x01(\tH\x00R\x04name\x88\x01\x01\x12%\n" +
-	"\vdescription\x18\x04 \x01(\tH\x01R\vdescription\x88\x01\x01\x12\x17\n" +
-	"\x04icon\x18\x05 \x01(\tH\x02R\x04icon\x88\x01\x01\x12\x18\n" +
+	"\vdescription\x18\x04 \x01(\tH\x01R\vdescription\x88\x01\x01\x12\x18\n" +
 	"\asession\x18\x06 \x01(\tR\asession\x12\x1a\n" +
-	"\barchived\x18\a \x01(\bR\barchived\x12\x19\n" +
-	"\x05color\x18\b \x01(\tH\x03R\x05color\x88\x01\x01B\a\n" +
+	"\barchived\x18\a \x01(\bR\barchivedB\a\n" +
 	"\x05_nameB\x0e\n" +
-	"\f_descriptionB\a\n" +
-	"\x05_iconB\b\n" +
-	"\x06_color\"\xb7\x01\n" +
+	"\f_description\"\xd6\x01\n" +
 	"\rFolderRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x18\n" +
 	"\aproject\x18\x02 \x01(\tR\aproject\x12\x12\n" +
@@ -2654,39 +2741,51 @@ const file_icebath_plugins_projects_v1_projects_proto_rawDesc = "" +
 	"\x05label\x18\x04 \x01(\tR\x05label\x12\x12\n" +
 	"\x04main\x18\x05 \x01(\bR\x04main\x12\x18\n" +
 	"\asession\x18\x06 \x01(\tR\asession\x12\x1a\n" +
-	"\barchived\x18\a \x01(\bR\barchived\"\x94\x01\n" +
+	"\barchived\x18\a \x01(\bR\barchived\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\b \x01(\tR\trequestId\"\xb3\x01\n" +
 	"\x0eArchiveRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x18\n" +
 	"\aproject\x18\x02 \x01(\tR\aproject\x12\x18\n" +
 	"\arestore\x18\x03 \x01(\bR\arestore\x12\x18\n" +
 	"\asession\x18\x04 \x01(\tR\asession\x12\x1a\n" +
-	"\barchived\x18\x05 \x01(\bR\barchived\"y\n" +
+	"\barchived\x18\x05 \x01(\bR\barchived\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x06 \x01(\tR\trequestId\"\x98\x01\n" +
 	"\rDeleteRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x18\n" +
 	"\aproject\x18\x02 \x01(\tR\aproject\x12\x18\n" +
 	"\asession\x18\x03 \x01(\tR\asession\x12\x1a\n" +
-	"\barchived\x18\x04 \x01(\bR\barchived\"v\n" +
+	"\barchived\x18\x04 \x01(\bR\barchived\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x05 \x01(\tR\trequestId\"\x95\x01\n" +
 	"\n" +
 	"UseRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x18\n" +
 	"\aproject\x18\x02 \x01(\tR\aproject\x12\x18\n" +
 	"\asession\x18\x03 \x01(\tR\asession\x12\x1a\n" +
-	"\barchived\x18\x04 \x01(\bR\barchived\"x\n" +
+	"\barchived\x18\x04 \x01(\bR\barchived\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x05 \x01(\tR\trequestId\"\x97\x01\n" +
 	"\fEnterRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x18\n" +
 	"\aproject\x18\x02 \x01(\tR\aproject\x12\x18\n" +
 	"\asession\x18\x03 \x01(\tR\asession\x12\x1a\n" +
-	"\barchived\x18\x04 \x01(\bR\barchived\"\x8d\x01\n" +
+	"\barchived\x18\x04 \x01(\bR\barchived\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x05 \x01(\tR\trequestId\"\x8d\x01\n" +
 	"\vBindRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x18\n" +
 	"\aproject\x18\x02 \x01(\tR\aproject\x12\x14\n" +
 	"\x05board\x18\x03 \x01(\tR\x05board\x12\x18\n" +
 	"\asession\x18\x04 \x01(\tR\asession\x12\x1a\n" +
-	"\barchived\x18\x05 \x01(\bR\barchived\"Z\n" +
+	"\barchived\x18\x05 \x01(\bR\barchived\"y\n" +
 	"\x0eCommandRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x18\n" +
 	"\asession\x18\x02 \x01(\tR\asession\x12\x14\n" +
-	"\x05words\x18\x03 \x01(\tR\x05words\"Q\n" +
+	"\x05words\x18\x03 \x01(\tR\x05words\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x04 \x01(\tR\trequestId\"Q\n" +
 	"\x0fCommandResponse\x12\x16\n" +
 	"\x06output\x18\x01 \x01(\tR\x06output\x12\x0e\n" +
 	"\x02ok\x18\x02 \x01(\bR\x02ok\x12\x16\n" +
@@ -2705,13 +2804,11 @@ const file_icebath_plugins_projects_v1_projects_proto_rawDesc = "" +
 	"\x05label\x18\x02 \x01(\tR\x05label\x12\x12\n" +
 	"\x04path\x18\x03 \x01(\tR\x04path\x12;\n" +
 	"\x05lanes\x18\x04 \x03(\v2%.icebath.plugins.projects.v1.TreeLaneR\x05lanes\x12\x14\n" +
-	"\x05count\x18\x05 \x01(\x05R\x05count\"\x92\x04\n" +
+	"\x05count\x18\x05 \x01(\x05R\x05count\"\xe8\x03\n" +
 	"\bTreeNode\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x14\n" +
 	"\x05label\x18\x02 \x01(\tR\x05label\x12\x12\n" +
-	"\x04path\x18\x03 \x01(\tR\x04path\x12\x14\n" +
-	"\x05color\x18\x04 \x01(\tR\x05color\x12\x12\n" +
-	"\x04icon\x18\x05 \x01(\tR\x04icon\x12\x12\n" +
+	"\x04path\x18\x03 \x01(\tR\x04path\x12\x12\n" +
 	"\x04auto\x18\x06 \x01(\bR\x04auto\x12\x12\n" +
 	"\x04home\x18\a \x01(\bR\x04home\x12\x14\n" +
 	"\x05count\x18\b \x01(\x05R\x05count\x122\n" +
@@ -2792,28 +2889,28 @@ const file_icebath_plugins_projects_v1_projects_proto_rawDesc = "" +
 	"\x0eRecordResponse\x128\n" +
 	"\x05repos\x18\x01 \x03(\v2\".icebath.plugins.projects.v1.FoundR\x05repos\x12\x1a\n" +
 	"\baccepted\x18\x02 \x01(\bR\baccepted\x12>\n" +
-	"\x06policy\x18\x03 \x01(\v2&.icebath.plugins.projects.v1.DiscoveryR\x06policy2\xe2\x0e\n" +
-	"\x0eProjectService\x12[\n" +
-	"\x04List\x12(.icebath.plugins.projects.v1.ListRequest\x1a).icebath.plugins.projects.v1.ListResponse\x12a\n" +
-	"\x06Create\x12*.icebath.plugins.projects.v1.CreateRequest\x1a+.icebath.plugins.projects.v1.ChangeResponse\x12a\n" +
-	"\x06Change\x12*.icebath.plugins.projects.v1.ChangeRequest\x1a+.icebath.plugins.projects.v1.ChangeResponse\x12d\n" +
-	"\tAddFolder\x12*.icebath.plugins.projects.v1.FolderRequest\x1a+.icebath.plugins.projects.v1.ChangeResponse\x12g\n" +
-	"\fRemoveFolder\x12*.icebath.plugins.projects.v1.FolderRequest\x1a+.icebath.plugins.projects.v1.ChangeResponse\x12e\n" +
+	"\x06policy\x18\x03 \x01(\v2&.icebath.plugins.projects.v1.DiscoveryR\x06policy2\xd9\x0f\n" +
+	"\x0eProjectService\x12`\n" +
+	"\x04List\x12(.icebath.plugins.projects.v1.ListRequest\x1a).icebath.plugins.projects.v1.ListResponse\"\x03\x90\x02\x01\x12j\n" +
+	"\x06Create\x12*.icebath.plugins.projects.v1.CreateRequest\x1a+.icebath.plugins.projects.v1.ChangeResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12f\n" +
+	"\x06Change\x12*.icebath.plugins.projects.v1.ChangeRequest\x1a+.icebath.plugins.projects.v1.ChangeResponse\"\x03\x90\x02\x02\x12i\n" +
+	"\tAddFolder\x12*.icebath.plugins.projects.v1.FolderRequest\x1a+.icebath.plugins.projects.v1.ChangeResponse\"\x03\x90\x02\x02\x12l\n" +
+	"\fRemoveFolder\x12*.icebath.plugins.projects.v1.FolderRequest\x1a+.icebath.plugins.projects.v1.ChangeResponse\"\x03\x90\x02\x02\x12j\n" +
 	"\n" +
-	"MainFolder\x12*.icebath.plugins.projects.v1.FolderRequest\x1a+.icebath.plugins.projects.v1.ChangeResponse\x12`\n" +
-	"\x05Label\x12*.icebath.plugins.projects.v1.FolderRequest\x1a+.icebath.plugins.projects.v1.ChangeResponse\x12c\n" +
-	"\aArchive\x12+.icebath.plugins.projects.v1.ArchiveRequest\x1a+.icebath.plugins.projects.v1.ChangeResponse\x12a\n" +
-	"\x06Delete\x12*.icebath.plugins.projects.v1.DeleteRequest\x1a+.icebath.plugins.projects.v1.ChangeResponse\x12[\n" +
-	"\x03Use\x12'.icebath.plugins.projects.v1.UseRequest\x1a+.icebath.plugins.projects.v1.ChangeResponse\x12_\n" +
-	"\x05Enter\x12).icebath.plugins.projects.v1.EnterRequest\x1a+.icebath.plugins.projects.v1.ChangeResponse\x12]\n" +
-	"\x04Bind\x12(.icebath.plugins.projects.v1.BindRequest\x1a+.icebath.plugins.projects.v1.ChangeResponse\x12d\n" +
-	"\aCommand\x12+.icebath.plugins.projects.v1.CommandRequest\x1a,.icebath.plugins.projects.v1.CommandResponse\x12[\n" +
-	"\x04Tree\x12(.icebath.plugins.projects.v1.TreeRequest\x1a).icebath.plugins.projects.v1.TreeResponse\x12g\n" +
-	"\bSessions\x12,.icebath.plugins.projects.v1.SessionsRequest\x1a-.icebath.plugins.projects.v1.SessionsResponse\x12a\n" +
-	"\x06Locate\x12*.icebath.plugins.projects.v1.LocateRequest\x1a+.icebath.plugins.projects.v1.LocateResponse\x12^\n" +
-	"\x05Facts\x12).icebath.plugins.projects.v1.FactsRequest\x1a*.icebath.plugins.projects.v1.FactsResponse\x12^\n" +
-	"\x05Repos\x12).icebath.plugins.projects.v1.ReposRequest\x1a*.icebath.plugins.projects.v1.ReposResponse\x12a\n" +
-	"\x06Record\x12*.icebath.plugins.projects.v1.RecordRequest\x1a+.icebath.plugins.projects.v1.RecordResponseB\x8f\x02\n" +
+	"MainFolder\x12*.icebath.plugins.projects.v1.FolderRequest\x1a+.icebath.plugins.projects.v1.ChangeResponse\"\x03\x90\x02\x02\x12e\n" +
+	"\x05Label\x12*.icebath.plugins.projects.v1.FolderRequest\x1a+.icebath.plugins.projects.v1.ChangeResponse\"\x03\x90\x02\x02\x12h\n" +
+	"\aArchive\x12+.icebath.plugins.projects.v1.ArchiveRequest\x1a+.icebath.plugins.projects.v1.ChangeResponse\"\x03\x90\x02\x02\x12f\n" +
+	"\x06Delete\x12*.icebath.plugins.projects.v1.DeleteRequest\x1a+.icebath.plugins.projects.v1.ChangeResponse\"\x03\x90\x02\x02\x12d\n" +
+	"\x03Use\x12'.icebath.plugins.projects.v1.UseRequest\x1a+.icebath.plugins.projects.v1.ChangeResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12h\n" +
+	"\x05Enter\x12).icebath.plugins.projects.v1.EnterRequest\x1a+.icebath.plugins.projects.v1.ChangeResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12b\n" +
+	"\x04Bind\x12(.icebath.plugins.projects.v1.BindRequest\x1a+.icebath.plugins.projects.v1.ChangeResponse\"\x03\x90\x02\x02\x12m\n" +
+	"\aCommand\x12+.icebath.plugins.projects.v1.CommandRequest\x1a,.icebath.plugins.projects.v1.CommandResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12`\n" +
+	"\x04Tree\x12(.icebath.plugins.projects.v1.TreeRequest\x1a).icebath.plugins.projects.v1.TreeResponse\"\x03\x90\x02\x01\x12l\n" +
+	"\bSessions\x12,.icebath.plugins.projects.v1.SessionsRequest\x1a-.icebath.plugins.projects.v1.SessionsResponse\"\x03\x90\x02\x01\x12j\n" +
+	"\x06Locate\x12*.icebath.plugins.projects.v1.LocateRequest\x1a+.icebath.plugins.projects.v1.LocateResponse\"\a\xa0\xbb\x18\x02\x90\x02\x01\x12c\n" +
+	"\x05Facts\x12).icebath.plugins.projects.v1.FactsRequest\x1a*.icebath.plugins.projects.v1.FactsResponse\"\x03\x90\x02\x01\x12g\n" +
+	"\x05Repos\x12).icebath.plugins.projects.v1.ReposRequest\x1a*.icebath.plugins.projects.v1.ReposResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12f\n" +
+	"\x06Record\x12*.icebath.plugins.projects.v1.RecordRequest\x1a+.icebath.plugins.projects.v1.RecordResponse\"\x03\x90\x02\x02B\x8f\x02\n" +
 	"\x1fcom.icebath.plugins.projects.v1B\rProjectsProtoP\x01ZNgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/projects/v1;projectsv1\xa2\x02\x03IPP\xaa\x02\x1bIcebath.Plugins.Projects.V1\xca\x02\x1bIcebath\\Plugins\\Projects\\V1\xe2\x02'Icebath\\Plugins\\Projects\\V1\\GPBMetadata\xea\x02\x1eIcebath::Plugins::Projects::V1b\x06proto3"
 
 var (

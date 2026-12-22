@@ -1,0 +1,234 @@
+package slash
+
+import (
+	"reflect"
+	"runtime"
+	"strings"
+	"sync"
+
+	"github.com/rs/zerolog/log"
+
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
+)
+
+// Source is where a command comes from. It decides which command keeps a name two of them claim: icebath's own commands first, then
+// skills and skill bundles, then the commands extensions add, then the profile's own commands, then the commands of a project.
+type Source int
+
+// Where commands come from, in the order they keep a name.
+const (
+	// SourceIcebath is a command one of icebath's own features registers.
+	SourceIcebath Source = iota
+	// SourceSkill is a skill or a skill bundle.
+	SourceSkill
+	// SourceExtension is a command an installed extension adds.
+	SourceExtension
+	// SourceOwn is a command of the profile's own, such as a quick command.
+	SourceOwn
+	// SourceProject is a command of the project a session works in.
+	SourceProject
+)
+
+// Source returns where the command comes from.
+func (c Command) Source() Source {
+	switch {
+	case len(c.Folders) > 0:
+		return SourceProject
+	case c.Own:
+		return SourceOwn
+	case c.Extra:
+		return SourceExtension
+	case c.Skill || c.Bundle:
+		return SourceSkill
+	}
+	return SourceIcebath
+}
+
+// Said names the command called name that comes from s, as a sentence names it inside, such as "the skill /review", or "/review" for
+// one of icebath's own commands.
+func (s Source) Said(name string) string {
+	switch s {
+	case SourceSkill:
+		return "the skill /" + name
+	case SourceExtension:
+		return "the extension command /" + name
+	case SourceOwn:
+		return "your command /" + name
+	case SourceProject:
+		return "the project command /" + name
+	}
+	return "/" + name
+}
+
+// Drop is a command, or one name of it, the registry leaves out of the commands it resolves.
+type Drop struct {
+	// Name is the name or alias left out, without the slash.
+	Name string
+	// Command is the name of the command that lost it, Owner the function that registered that command, and Source where it comes
+	// from.
+	Command, Owner string
+	Source         Source
+	// Holder is the name of the command that keeps the name, HolderOwner the function that registered it, and HolderSource where it
+	// comes from. Holder is empty when no other command is involved: the command has no name, or no Run of its own, which makes it a
+	// command that only asks a client to act, and so a client's own.
+	Holder, HolderOwner string
+	HolderSource        Source
+}
+
+// Defect reports whether the drop is icebath's own fault: one of icebath's own commands lost a name, or has no name or no Run.
+func (d Drop) Defect() bool {
+	return d.Source == SourceIcebath
+}
+
+// String says what was left out and why, naming the function that registered each command involved.
+func (d Drop) String() string {
+	lost := d.Source.Said(d.Command) + " (registered by " + d.Owner + ")"
+	switch {
+	case d.Command == "":
+		return "A command registered by " + d.Owner + " has no name, so it was left out."
+	case d.Holder == "":
+		return strs.Capital(lost) + " has no Run of its own, so it only asks a client to act, which a client does with a command of its " +
+			"own. It was left out."
+	case d.Name != d.Command:
+		return "The alias /" + d.Name + " of " + lost + " was left out: " + d.HolderSource.Said(d.Holder) + " (registered by " +
+			d.HolderOwner + ") holds it."
+	}
+	return strs.Capital(lost) + " was left out: " + d.HolderSource.Said(d.Holder) + " (registered by " + d.HolderOwner +
+		") holds the name."
+}
+
+// registered is a registrant with the function that registered it, which a drop names as the owner of its commands.
+type registered struct {
+	Registrant
+	owner string
+}
+
+// inner returns the registrant item stands for, unwrapping what Register recorded around it.
+func inner(item Registrant) Registrant {
+	if held, ok := item.(registered); ok {
+		return held.Registrant
+	}
+	return item
+}
+
+// ownerOf returns the function that registered item, or "" for one Register did not record.
+func ownerOf(item Registrant) string {
+	if held, ok := item.(registered); ok {
+		return held.owner
+	}
+	return ""
+}
+
+// home is the import path of this package, and module the path every package of icebath starts with, which an owner leaves out.
+var home = sync.OnceValues(func() (string, string) {
+	path := reflect.TypeFor[Registry]().PkgPath()
+	return path, strings.TrimSuffix(path, "internal/slash")
+})
+
+// registrar names the function that called Register: the first function on the stack that is neither this registry's own registration
+// nor a wrapper the compiler wrote, without icebath's module path, such as "internal/profile/slash.Register".
+func registrar() string {
+	path, module := home()
+	pcs := make([]uintptr, 32)
+	frames := runtime.CallersFrames(pcs[:runtime.Callers(1, pcs)])
+	for {
+		frame, more := frames.Next()
+		switch {
+		case frame.Function == "", frame.File == "<autogenerated>", strings.HasSuffix(frame.Function, "-fm"),
+			frame.Function == path+".registrar", frame.Function == path+".(*Registry).Register":
+		default:
+			return strings.TrimPrefix(frame.Function, module)
+		}
+		if !more {
+			return ""
+		}
+	}
+}
+
+// claim is a command as a registrant gave it, with the function that registered the registrant.
+type claim struct {
+	command Command
+	owner   string
+}
+
+// dropped is the drop of name, which the command of lost claims and the command of holder holds.
+func dropped(name string, lost, holder claim) Drop {
+	return Drop{Name: name, Command: lost.command.Name, Owner: lost.owner, Source: lost.command.Source(), Holder: holder.command.Name,
+		HolderOwner: holder.owner, HolderSource: holder.command.Source()}
+}
+
+// key is what two names that clash have in common: the name in one letter case, with "_" read as "-", the way Find reads a typed name.
+func key(name string) string {
+	return strings.ReplaceAll(folded(name), "_", "-")
+}
+
+// resolve returns the commands registered for cfg, each name and alias held by one command, with everything left out on the way. A
+// command claims its names in the order of its Source, and within one source in the order it was registered: a name an earlier command
+// holds is dropped from a later one, and a later command whose own name is held is dropped whole. A command with no name, and one with
+// no Run of its own, are dropped too. With gated, a command whose Gate setting is off takes no part, as in Commands. Without, every
+// declared command takes part, which finding every clash needs.
+func (r *Registry) resolve(cfg *config.Config, gated bool) ([]Command, []Drop) {
+	var sources [SourceProject + 1][]claim
+	for _, item := range r.registrants.All() {
+		owner := ownerOf(item)
+		for _, command := range item.Commands(cfg) {
+			if gated && command.Gate != "" && (cfg == nil || !cfg.GetBool(command.Gate)) {
+				continue
+			}
+			sources[command.Source()] = append(sources[command.Source()], claim{command: command, owner: owner})
+		}
+	}
+	var out []Command
+	var drops []Drop
+	held := map[string]claim{}
+	for _, claims := range sources {
+		for _, each := range claims {
+			command := each.command
+			if command.Name == "" || command.Run == nil {
+				drops = append(drops, Drop{Name: command.Name, Command: command.Name, Owner: each.owner, Source: command.Source()})
+				continue
+			}
+			if holder, ok := held[key(command.Name)]; ok {
+				drops = append(drops, dropped(command.Name, each, holder))
+				continue
+			}
+			var aliases []string
+			for _, alias := range command.Aliases {
+				if holder, ok := held[key(alias)]; ok {
+					drops = append(drops, dropped(alias, each, holder))
+					continue
+				}
+				aliases = append(aliases, alias)
+			}
+			command.Aliases = aliases
+			for _, name := range append([]string{command.Name}, aliases...) {
+				held[key(name)] = claim{command: command, owner: each.owner}
+			}
+			out = append(out, command)
+		}
+	}
+	return out, drops
+}
+
+// tell logs drop the first time this registry leaves it out: as an error when it is icebath's own fault, else as a warning.
+func (r *Registry) tell(drop Drop) {
+	said := drop.String()
+	if _, told := r.told.LoadOrStore(said, true); told {
+		return
+	}
+	event := log.Warn()
+	if drop.Defect() {
+		event = log.Error()
+	}
+	event.Str("command", "/"+drop.Command).Str("owner", drop.Owner).Str("holder", drop.HolderOwner).Str("why", said).
+		Msg("A slash command was left out")
+}
+
+// Dropped returns everything the registry leaves out of cfg's commands, with why: a name or an alias a command that comes first
+// holds, a command with no name, and a command with no Run of its own. Every declared command takes part, one a Gate setting turns off
+// included, so a clash shows whatever the settings are.
+func (r *Registry) Dropped(cfg *config.Config) []Drop {
+	_, drops := r.resolve(cfg, false)
+	return drops
+}

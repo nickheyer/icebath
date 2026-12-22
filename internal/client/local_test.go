@@ -3,6 +3,7 @@ package client
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -61,10 +62,14 @@ func (r *testRPC) Serve(_ context.Context, stream devicev1connect.DeviceServiceS
 	return stream.Send(&devicev1.ServeResponse{})
 }
 
-func hostedTestServer(t *testing.T, registrants ...server.Registrant) (string, server.Identity, *server.Hosted) {
+// testServer returns an in-process server with registrants over a fresh settings folder that only the test uses, on its default
+// profile, and the folder.
+func testServer(t *testing.T, registrants ...server.Registrant) (string, *server.Server) {
 	t.Helper()
 	dir := t.TempDir()
 	t.Setenv("HOME", dir)
+	t.Setenv("XDG_CACHE_HOME", filepath.Join(dir, "cache"))
+	t.Setenv("LOCALAPPDATA", filepath.Join(dir, "cache"))
 	t.Setenv(config.ManagedDirEnv, filepath.Join(dir, "managed"))
 	t.Setenv(config.ManagedSystemEnv, "")
 	cfg := config.New(dir)
@@ -83,13 +88,21 @@ func hostedTestServer(t *testing.T, registrants ...server.Registrant) (string, s
 	if err := cfg.Use("default"); err != nil {
 		t.Fatal(err)
 	}
+	return dir, srv
+}
+
+// hostedTestServer publishes an in-process server with registrants as the host of a fresh settings folder, as a program with an
+// embedded server does, and returns the folder, the identity its control channel answers and the publication.
+func hostedTestServer(t *testing.T, registrants ...server.Registrant) (string, server.Identity, *server.Hosted) {
+	t.Helper()
+	dir, srv := testServer(t, registrants...)
 	host, err := srv.Host(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(host.Close)
 	var identity server.Identity
-	if err := server.Query(t.Context(), dir, server.VerbIdentify, nil, &identity); err != nil {
+	if err := server.Query(limited(t), dir, server.VerbIdentify, nil, &identity); err != nil {
 		t.Fatal(err)
 	}
 	return dir, identity, host
@@ -124,25 +137,26 @@ func TestConcurrentLocalCallsShareTicketRedemption(t *testing.T) {
 	tickets.next = transport
 
 	target := "http://" + identity.Address + "/test"
+	ctx := limited(t)
 	var group sync.WaitGroup
 	var got [16]string
 	for i := range got {
 		group.Go(func() {
-			token, err := tickets.ticket(t.Context(), target, false)
+			token, err := tickets.ticket(ctx, target, false)
 			if err != nil {
 				t.Error(err)
 			}
 			got[i] = token
 		})
 	}
-	group.Wait()
+	awaitReturn(t, group.Wait, "the concurrent ticket requests")
 	for _, token := range got {
 		if token == "" || token != got[0] {
 			t.Fatal("concurrent callers did not share one authenticated connection")
 		}
 	}
 	transport.CloseIdleConnections()
-	if token, err := tickets.ticket(t.Context(), target, true); err != nil || token == "" || token == got[0] {
+	if token, err := tickets.ticket(limited(t), target, true); err != nil || token == "" || token == got[0] {
 		t.Fatalf("reconnecting stream did not acquire a fresh ticket: %v", err)
 	}
 }
@@ -169,19 +183,29 @@ func TestRequestsSentWhileTheFirstAwaitsItsAnswerShareOneTicket(t *testing.T) {
 		mu.Unlock()
 		resp, err := transport.RoundTrip(req)
 		if n == 1 {
-			<-allSent
+			select {
+			case <-allSent:
+			case <-time.After(awaited):
+				t.Error("the other requests waited for the first one's answer")
+			}
 		}
 		return resp, err
 	})
 
 	client := &http.Client{Transport: tickets}
 	target := "http://" + identity.Address + "/test"
+	ctx := limited(t)
 	start := make(chan struct{})
 	var group sync.WaitGroup
 	for range total {
 		group.Go(func() {
 			<-start
-			resp, err := client.Get(target)
+			req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			resp, err := client.Do(req)
 			if err != nil {
 				t.Errorf("GET failed: %v", err)
 				return
@@ -194,7 +218,7 @@ func TestRequestsSentWhileTheFirstAwaitsItsAnswerShareOneTicket(t *testing.T) {
 		})
 	}
 	close(start)
-	group.Wait()
+	awaitReturn(t, group.Wait, "the concurrent requests")
 
 	mu.Lock()
 	defer mu.Unlock()
@@ -220,29 +244,31 @@ func TestTheTicketIsCachedAgainAfterConnectionsOverlap(t *testing.T) {
 	tickets.next = transport
 
 	target := "http://" + identity.Address + "/test"
-	first, err := tickets.ticket(t.Context(), target, false)
+	first, err := tickets.ticket(limited(t), target, false)
 	if err != nil || first == "" {
 		t.Fatalf("initial ticket = (%q, %v)", first, err)
 	}
+	warming := limited(t)
 	var warm sync.WaitGroup
 	for range 16 {
 		warm.Go(func() {
-			tok, err := tickets.ticket(t.Context(), target, false)
+			tok, err := tickets.ticket(warming, target, false)
 			if err != nil || tok != first {
 				t.Errorf("cached ticket = (%q, %v), want %q", tok, err, first)
 			}
 		})
 	}
-	warm.Wait()
+	awaitReturn(t, warm.Wait, "the requests for the cached ticket")
 
 	transport.CloseIdleConnections()
 
+	overlapping := limited(t)
 	start := make(chan struct{})
 	var group sync.WaitGroup
 	for range 16 {
 		group.Go(func() {
 			<-start
-			req, err := http.NewRequestWithContext(t.Context(), http.MethodHead, target, nil)
+			req, err := http.NewRequestWithContext(overlapping, http.MethodHead, target, nil)
 			if err != nil {
 				t.Error(err)
 				return
@@ -260,13 +286,13 @@ func TestTheTicketIsCachedAgainAfterConnectionsOverlap(t *testing.T) {
 		})
 	}
 	close(start)
-	group.Wait()
+	awaitReturn(t, group.Wait, "the requests over overlapping connections")
 
-	a, err := tickets.ticket(t.Context(), target, false)
+	a, err := tickets.ticket(limited(t), target, false)
 	if err != nil || a == "" {
 		t.Fatalf("first ticket after overlap = (%q, %v)", a, err)
 	}
-	b, err := tickets.ticket(t.Context(), target, false)
+	b, err := tickets.ticket(limited(t), target, false)
 	if err != nil || b != a {
 		t.Fatalf("second ticket after overlap = (%q, %v), want cached %q", b, err, a)
 	}
@@ -296,7 +322,7 @@ func TestASecondLiveConnectionDoesNotTurnEveryCallIntoAMint(t *testing.T) {
 	target := "http://" + identity.Address + "/test"
 	sendHead := func() {
 		t.Helper()
-		req, err := http.NewRequestWithContext(t.Context(), http.MethodHead, target, nil)
+		req, err := http.NewRequestWithContext(limited(t), http.MethodHead, target, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -452,11 +478,11 @@ func TestATicketIsKeptWhenTheTransportNamesNoConnection(t *testing.T) {
 		}),
 	}
 	target := "http://" + identity.Address + "/test"
-	first, err := tickets.ticket(t.Context(), target, false)
+	first, err := tickets.ticket(limited(t), target, false)
 	if err != nil || first == "" {
 		t.Fatalf("first ticket = (%q, %v)", first, err)
 	}
-	second, err := tickets.ticket(t.Context(), target, false)
+	second, err := tickets.ticket(limited(t), target, false)
 	if err != nil || second != first {
 		t.Fatalf("second ticket = (%q, %v), want %q", second, err, first)
 	}
@@ -471,7 +497,7 @@ func TestSendJoinsTheCallersTrace(t *testing.T) {
 	tickets.next = h2cTransport(t, dir, identity, tickets)
 
 	var fired atomic.Bool
-	ctx := httptrace.WithClientTrace(t.Context(), &httptrace.ClientTrace{
+	ctx := httptrace.WithClientTrace(limited(t), &httptrace.ClientTrace{
 		GotConn: func(httptrace.GotConnInfo) {
 			fired.Store(true)
 		},
@@ -496,7 +522,7 @@ func TestAWindowKeepsOneConnection(t *testing.T) {
 	rpc := &testRPC{holdStream: hold}
 	dir, _, _ := hostedTestServer(t, rpc)
 
-	conn, _, transport, err := dialed(t.Context(), dir, NewWindow("default"))
+	conn, _, transport, err := dialed(limited(t), dir, NewIdentity("default"), Ticketing{})
 	if err != nil {
 		t.Fatalf("dialed failed: %v", err)
 	}
@@ -504,22 +530,38 @@ func TestAWindowKeepsOneConnection(t *testing.T) {
 
 	client := serverv1connect.NewServerServiceClient(conn)
 	const streamCount = 300
-	streamCtx, cancelStreams := context.WithCancel(t.Context())
+	streamCtx, cancelStreams := context.WithCancel(limited(t))
 	defer cancelStreams()
 
+	// The streams open and bring their first event in their own goroutine, so a stream that never brings one fails the test
+	// within awaited.
 	streams := make([]serverv1connect.ServerServiceHostingClientStream, streamCount)
-	for i := range streams {
-		s, err := client.Hosting(streamCtx, &serverv1.HostingRequest{})
+	opened := make(chan error, 1)
+	go func() {
+		for i := range streams {
+			s, err := client.Hosting(streamCtx, &serverv1.HostingRequest{})
+			if err != nil {
+				opened <- fmt.Errorf("open stream %d: %w", i, err)
+				return
+			}
+			if _, err := s.Receive(); err != nil {
+				opened <- fmt.Errorf("initial event on stream %d: %w", i, err)
+				return
+			}
+			streams[i] = s
+		}
+		opened <- nil
+	}()
+	select {
+	case err := <-opened:
 		if err != nil {
-			t.Fatalf("open stream %d: %v", i, err)
+			t.Fatal(err)
 		}
-		if _, err := s.Receive(); err != nil {
-			t.Fatalf("initial event on stream %d: %v", i, err)
-		}
-		streams[i] = s
+	case <-time.After(awaited):
+		t.Fatalf("the %d streams did not all bring their first event within %s", streamCount, awaited)
 	}
 
-	if _, err := client.Ping(t.Context(), &serverv1.PingRequest{}); err != nil {
+	if _, err := client.Ping(limited(t), &serverv1.PingRequest{}); err != nil {
 		t.Fatalf("unary Ping while %d streams open failed: %v", streamCount, err)
 	}
 
@@ -541,11 +583,11 @@ func TestAWindowKeepsOneConnection(t *testing.T) {
 func TestReleaseClosesTheJoinedConnection(t *testing.T) {
 	dir, _, _ := hostedTestServer(t, &testRPC{})
 
-	conn1, _, first, err := dialed(t.Context(), dir, NewWindow("default"))
+	conn1, _, first, err := dialed(limited(t), dir, NewIdentity("default"), Ticketing{})
 	if err != nil {
 		t.Fatalf("first dialed: %v", err)
 	}
-	conn2, _, second, err := dialed(t.Context(), dir, NewWindow("default"))
+	conn2, _, second, err := dialed(limited(t), dir, NewIdentity("default"), Ticketing{})
 	if err != nil {
 		t.Fatalf("second dialed: %v", err)
 	}
@@ -553,10 +595,10 @@ func TestReleaseClosesTheJoinedConnection(t *testing.T) {
 
 	c1 := serverv1connect.NewServerServiceClient(conn1)
 	c2 := serverv1connect.NewServerServiceClient(conn2)
-	if _, err := c1.Ping(t.Context(), &serverv1.PingRequest{}); err != nil {
+	if _, err := c1.Ping(limited(t), &serverv1.PingRequest{}); err != nil {
 		t.Fatalf("first Ping: %v", err)
 	}
-	if _, err := c2.Ping(t.Context(), &serverv1.PingRequest{}); err != nil {
+	if _, err := c2.Ping(limited(t), &serverv1.PingRequest{}); err != nil {
 		t.Fatalf("second Ping: %v", err)
 	}
 
@@ -581,7 +623,7 @@ func TestReleaseClosesTheJoinedConnection(t *testing.T) {
 	if !secondGranted {
 		t.Fatalf("second transport live=%d, want 1 granted connection", secondLive)
 	}
-	if _, err := c2.Ping(t.Context(), &serverv1.PingRequest{}); err != nil {
+	if _, err := c2.Ping(limited(t), &serverv1.PingRequest{}); err != nil {
 		t.Fatalf("Ping on second connection after releasing first: %v", err)
 	}
 }
@@ -589,12 +631,12 @@ func TestReleaseClosesTheJoinedConnection(t *testing.T) {
 func TestAReleasedConnectionRefusesRequests(t *testing.T) {
 	dir, _, _ := hostedTestServer(t, &testRPC{})
 
-	conn, _, tr, err := dialed(t.Context(), dir, NewWindow("default"))
+	conn, _, tr, err := dialed(limited(t), dir, NewIdentity("default"), Ticketing{})
 	if err != nil {
 		t.Fatalf("dialed: %v", err)
 	}
 	c := serverv1connect.NewServerServiceClient(conn)
-	if _, err := c.Ping(t.Context(), &serverv1.PingRequest{}); err != nil {
+	if _, err := c.Ping(limited(t), &serverv1.PingRequest{}); err != nil {
 		t.Fatalf("initial Ping: %v", err)
 	}
 	tr.mu.Lock()
@@ -603,7 +645,7 @@ func TestAReleasedConnectionRefusesRequests(t *testing.T) {
 
 	tr.release()
 
-	_, err = c.Ping(t.Context(), &serverv1.PingRequest{})
+	_, err = c.Ping(limited(t), &serverv1.PingRequest{})
 	if !errors.Is(err, errReleased) {
 		t.Fatalf("Ping after release err = %v, want errReleased", err)
 	}
@@ -618,7 +660,7 @@ func TestAReleasedConnectionRefusesRequests(t *testing.T) {
 func TestLocalReturnsARelease(t *testing.T) {
 	dir, _, _ := hostedTestServer(t, &testRPC{})
 
-	conn, _, release, err := Local(t.Context(), dir, NewWindow("default"))
+	conn, _, release, err := Local(limited(t), dir, NewIdentity("default"))
 	if err != nil {
 		t.Fatalf("Local: %v", err)
 	}
@@ -626,13 +668,13 @@ func TestLocalReturnsARelease(t *testing.T) {
 		t.Fatalf("Local returned nil conn (%v) or release (%v)", conn != nil, release != nil)
 	}
 	c := serverv1connect.NewServerServiceClient(conn)
-	if _, err := c.Ping(t.Context(), &serverv1.PingRequest{}); err != nil {
+	if _, err := c.Ping(limited(t), &serverv1.PingRequest{}); err != nil {
 		t.Fatalf("Ping through Local: %v", err)
 	}
 
 	release()
 
-	if _, err := c.Ping(t.Context(), &serverv1.PingRequest{}); !errors.Is(err, errReleased) {
+	if _, err := c.Ping(limited(t), &serverv1.PingRequest{}); !errors.Is(err, errReleased) {
 		t.Fatalf("Ping after Local release err = %v, want errReleased", err)
 	}
 }
@@ -661,12 +703,12 @@ func TestAStreamRefusedOnANewConnectionFailsAsUnavailable(t *testing.T) {
 	})
 
 	target := "http://" + identity.Address + "/test"
-	if _, err := tickets.ticket(t.Context(), target, false); err != nil {
+	if _, err := tickets.ticket(limited(t), target, false); err != nil {
 		t.Fatalf("warm ticket: %v", err)
 	}
 
 	dropNext.Store(true)
-	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, target, io.NopCloser(strings.NewReader("x")))
+	req, err := http.NewRequestWithContext(limited(t), http.MethodPost, target, io.NopCloser(strings.NewReader("x")))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -683,15 +725,16 @@ func TestAStreamRefusedOnANewConnectionFailsAsUnavailable(t *testing.T) {
 	}
 
 	// Through a Connect client calling a bidi-streaming RPC, the refusal surfaces as CodeUnavailable and a retry succeeds.
-	if _, err := tickets.ticket(t.Context(), target, false); err != nil {
+	if _, err := tickets.ticket(limited(t), target, false); err != nil {
 		t.Fatalf("re-warm ticket: %v", err)
 	}
 	dropNext.Store(true)
 	cc := connect.NewClient(connecthttp.NewTransport(&http.Client{Transport: tickets}, "http://"+identity.Address))
 	dev := devicev1connect.NewDeviceServiceClient(cc)
 
-	callBidi := func() error {
-		stream, err := dev.Serve(t.Context())
+	// callBidi makes one bidi call within ctx and returns how it went.
+	callBidi := func(ctx context.Context) error {
+		stream, err := dev.Serve(ctx)
 		if err != nil {
 			return err
 		}
@@ -707,11 +750,26 @@ func TestAStreamRefusedOnANewConnectionFailsAsUnavailable(t *testing.T) {
 		_, err = stream.Receive()
 		return err
 	}
+	// bidi runs callBidi in its own goroutine and returns how the call went. It fails the test when the call has not ended
+	// within awaited.
+	bidi := func(which string) error {
+		t.Helper()
+		ctx := limited(t)
+		called := make(chan error, 1)
+		go func() { called <- callBidi(ctx) }()
+		select {
+		case err := <-called:
+			return err
+		case <-time.After(awaited):
+			t.Fatalf("the %s bidi call did not end within %s", which, awaited)
+			return nil
+		}
+	}
 
-	if err := callBidi(); err == nil || connect.CodeOf(err) != connect.CodeUnavailable {
+	if err := bidi("first"); err == nil || connect.CodeOf(err) != connect.CodeUnavailable {
 		t.Fatalf("first bidi call after drop err = %v (code %v), want CodeUnavailable", err, connect.CodeOf(err))
 	}
-	if err := callBidi(); err != nil {
+	if err := bidi("second"); err != nil {
 		t.Fatalf("second bidi call failed: %v", err)
 	}
 }
@@ -745,7 +803,7 @@ func TestAStreamMintsAgainWhenItsConnectionClosedAfterTheProbe(t *testing.T) {
 			}
 			return resp, nil
 		})
-		got, err := tickets.ticket(t.Context(), target, true)
+		got, err := tickets.ticket(limited(t), target, true)
 		if err != nil || got == "" {
 			t.Fatalf("ticket(streaming=true) = (%q, %v)", got, err)
 		}
@@ -776,7 +834,7 @@ func TestAStreamMintsAgainWhenItsConnectionClosedAfterTheProbe(t *testing.T) {
 			}
 			return resp, nil
 		})
-		if _, err := tickets.ticket(t.Context(), target, true); !errors.Is(err, errRedemption) {
+		if _, err := tickets.ticket(limited(t), target, true); !errors.Is(err, errRedemption) {
 			t.Fatalf("always-closing streaming ticket err = %v, want errRedemption", err)
 		}
 		if n := heads.Load(); n != redemptions {
@@ -784,7 +842,7 @@ func TestAStreamMintsAgainWhenItsConnectionClosedAfterTheProbe(t *testing.T) {
 		}
 
 		heads.Store(0)
-		tok, err := tickets.ticket(t.Context(), target, false)
+		tok, err := tickets.ticket(limited(t), target, false)
 		if err != nil || tok == "" {
 			t.Fatalf("non-streaming ticket = (%q, %v)", tok, err)
 		}
@@ -805,35 +863,35 @@ func TestRedemptionIsNotBoundToTheTicketWait(t *testing.T) {
 		}),
 	}
 
-	// Without a Window or caller deadline, the probe context carries no deadline.
-	if _, err := tickets.redeemHost(context.Background(), "http://127.0.0.1/test", "tok"); err != nil {
+	// Without an identity or caller deadline, the probe context has no deadline.
+	if _, err := tickets.redeem(context.Background(), "http://127.0.0.1/test", "tok"); err != nil {
 		t.Fatal(err)
 	}
 	if hasDeadline {
-		t.Fatalf("expected no deadline when window is nil, got %v", seenDeadline)
+		t.Fatalf("the probe context has the deadline %v while the identity is nil", seenDeadline)
 	}
 
-	// With a Window configured for 40s, the probe deadline reflects the window wait rather than ticketWait.
-	win := NewWindow("default")
+	// With an identity configured for 40s, the probe deadline reflects the identity's wait rather than ticketWait.
+	win := NewIdentity("default")
 	win.Waits(func() time.Duration { return 40 * time.Second }, nil)
-	tickets.window = win
+	tickets.id = win
 	before := time.Now()
-	if _, err := tickets.redeemHost(context.Background(), "http://127.0.0.1/test", "tok"); err != nil {
+	if _, err := tickets.redeem(context.Background(), "http://127.0.0.1/test", "tok"); err != nil {
 		t.Fatal(err)
 	}
 	after := time.Now()
 	if !hasDeadline {
-		t.Fatal("expected deadline from window wait")
+		t.Fatal("expected deadline from the identity's wait")
 	}
 	if left := seenDeadline.Sub(before); left <= ticketWait || seenDeadline.After(after.Add(40*time.Second)) {
 		t.Fatalf("probe deadline offset = %v, want > %v and <= 40s", left, ticketWait)
 	}
 
-	// A shorter caller deadline takes precedence over the window wait.
+	// A shorter caller deadline takes precedence over the identity's wait.
 	short := time.Now().Add(5 * time.Second)
 	shortCtx, cancel := context.WithDeadline(context.Background(), short)
 	defer cancel()
-	if _, err := tickets.redeemHost(shortCtx, "http://127.0.0.1/test", "tok"); err != nil {
+	if _, err := tickets.redeem(shortCtx, "http://127.0.0.1/test", "tok"); err != nil {
 		t.Fatal(err)
 	}
 	if !hasDeadline || !seenDeadline.Equal(short) {
@@ -862,12 +920,12 @@ func TestAUnaryCallRefusedOnANewConnectionIsSentAgain(t *testing.T) {
 	})
 
 	target := "http://" + identity.Address + "/test"
-	if _, err := tickets.ticket(t.Context(), target, false); err != nil {
+	if _, err := tickets.ticket(limited(t), target, false); err != nil {
 		t.Fatalf("warm ticket: %v", err)
 	}
 
 	dropNext.Store(true)
-	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, target, strings.NewReader("replayable"))
+	req, err := http.NewRequestWithContext(limited(t), http.MethodPost, target, strings.NewReader("replayable"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -887,5 +945,40 @@ func TestAUnaryCallRefusedOnANewConnectionIsSentAgain(t *testing.T) {
 	defer mu.Unlock()
 	if len(postTokens) != 2 || postTokens[0] == "" || postTokens[1] == "" || postTokens[0] == postTokens[1] {
 		t.Fatalf("POST tokens = %q, want 2 distinct non-empty tickets", postTokens)
+	}
+}
+
+// TestALocalConnectionBoundToOneProfileReachesOnlyThatProfile verifies that LocalAs with a profile scope binds the connection to the
+// window's profile, so a call that names another profile is refused, and that a window on a profile the server does not host is given
+// no ticket for another one.
+func TestALocalConnectionBoundToOneProfileReachesOnlyThatProfile(t *testing.T) {
+	dir, _, _ := hostedTestServer(t, &testRPC{})
+	if err := os.MkdirAll(filepath.Join(dir, "profiles", "other"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	id := NewIdentity("default")
+	conn, _, release, err := LocalAs(limited(t), dir, id, Ticketing{Scope: server.ScopeProfile})
+	if err != nil {
+		t.Fatalf("LocalAs: %v", err)
+	}
+	defer release()
+	c := serverv1connect.NewServerServiceClient(conn)
+	if _, err := c.Ping(limited(t), &serverv1.PingRequest{}); err != nil {
+		t.Fatalf("Ping on the profile the connection is bound to: %v", err)
+	}
+	id.Use("other")
+	if _, err := c.Ping(limited(t), &serverv1.PingRequest{}); connect.CodeOf(err) != connect.CodePermissionDenied {
+		t.Fatalf("Ping naming another profile err = %v (code %v), want CodePermissionDenied", err, connect.CodeOf(err))
+	}
+
+	lost := NewIdentity("missing")
+	conn, _, release, err = LocalAs(limited(t), dir, lost, Ticketing{Scope: server.ScopeProfile})
+	if err != nil {
+		t.Fatalf("LocalAs for a window on a missing profile: %v", err)
+	}
+	defer release()
+	if _, err := serverv1connect.NewServerServiceClient(conn).Ping(limited(t), &serverv1.PingRequest{}); !errors.Is(err, errProfileUnhosted) {
+		t.Fatalf("Ping from a window on a missing profile err = %v, want errProfileUnhosted", err)
 	}
 }

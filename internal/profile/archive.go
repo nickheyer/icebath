@@ -417,15 +417,42 @@ func scrub(cfg *config.Config, rel string, data []byte) ([]byte, error) {
 	return []byte(redact.File(redact.Filled(cfg.Profile(), string(data)), true)), nil
 }
 
-// Export writes a .tar.gz archive of profile name without credentials or runtime trees, returning the bytes and suggested filename.
+// Export returns a .tar.gz archive of profile name without credentials or runtime trees, and its suggested file name.
 func (p *Profiles) Export(name string) ([]byte, string, error) {
-	canon, err := Canon(name)
+	exported, err := p.Exporting(name)
 	if err != nil {
 		return nil, "", err
 	}
-	if !p.Exists(canon) {
-		return nil, "", unknown(canon)
+	var buf bytes.Buffer
+	if err := exported.Write(&buf); err != nil {
+		return nil, "", err
 	}
+	return buf.Bytes(), exported.File, nil
+}
+
+// Exported is a profile archive ready to be written: the profile it holds and the file name suggested for it.
+type Exported struct {
+	// Name is the profile and File the suggested file name, a base name ending in .tar.gz.
+	Name, File string
+	p          *Profiles
+}
+
+// Exporting checks that profile name exists and names its archive. Write produces the archive.
+func (p *Profiles) Exporting(name string) (Exported, error) {
+	canon, err := Canon(name)
+	if err != nil {
+		return Exported{}, err
+	}
+	if !p.Exists(canon) {
+		return Exported{}, unknown(canon)
+	}
+	return Exported{Name: canon, File: canon + "-" + time.Now().Format("20060102-150405") + ".tar.gz", p: p}, nil
+}
+
+// Write writes the archive to w: a .tar.gz of the profile folder, its one top-level folder named for the profile, without credentials or
+// runtime trees. A failure part of the way leaves part of an archive in w.
+func (e Exported) Write(w io.Writer) error {
+	canon, p := e.Name, e.p
 	dir, settings := p.Dir(canon), p.config.In(canon)
 	// The profile is the folder its path leads to, so a link or a junction at that path itself is followed. One inside the profile goes
 	// into the archive as a link and is never entered.
@@ -433,10 +460,9 @@ func (p *Profiles) Export(name string) ([]byte, string, error) {
 		dir = followed
 	}
 	kept := storesOf(settings)
-	var buf bytes.Buffer
-	zw := gzip.NewWriter(&buf)
+	zw := gzip.NewWriter(w)
 	tw := tar.NewWriter(zw)
-	err = filepath.WalkDir(dir, func(at string, entry fs.DirEntry, err error) error {
+	err := filepath.WalkDir(dir, func(at string, entry fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
@@ -504,10 +530,99 @@ func (p *Profiles) Export(name string) ([]byte, string, error) {
 	if err == nil {
 		err = zw.Close()
 	}
+	return err
+}
+
+// SaveExport writes the archive of profile name to a file on this computer, in the first export folder ExportPath finds outside any git
+// checkout, readable by this account alone, and returns the file's path.
+func (p *Profiles) SaveExport(name string) (string, error) {
+	exported, err := p.Exporting(name)
 	if err != nil {
-		return nil, "", err
+		return "", err
 	}
-	return buf.Bytes(), canon + "-" + time.Now().Format("20060102-150405") + ".tar.gz", nil
+	path, err := ExportPath(p.config.Dir(), exported.File)
+	if err != nil {
+		return "", err
+	}
+	part := path + ".part"
+	file, err := os.OpenFile(part, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		return "", Worded("Could not write the archive " + path + ": " + failure(err) + ".")
+	}
+	err = exported.Write(file)
+	if err == nil {
+		err = file.Sync()
+	}
+	if closed := file.Close(); err == nil {
+		err = closed
+	}
+	if err == nil {
+		err = os.Rename(part, path)
+	}
+	if err != nil {
+		os.Remove(part)
+		if _, worded := errors.AsType[*ValueError](err); worded {
+			return "", err
+		}
+		return "", Worded("Could not write the archive " + path + ": " + failure(err) + ".")
+	}
+	return path, nil
+}
+
+// inCheckout reports whether dir is inside a git working tree, and true when the path cannot be resolved.
+func inCheckout(dir string) bool {
+	abs, err := filepath.Abs(dir)
+	if err != nil {
+		return true
+	}
+	for at := fsx.Resolved(abs); ; at = filepath.Dir(at) {
+		if fsx.Lexists(filepath.Join(at, ".git")) {
+			return true
+		}
+		if filepath.Dir(at) == at {
+			return false
+		}
+	}
+}
+
+// ExportPath returns where an export named file goes by default on this computer: in the first of the folders profile-exports of the
+// settings folder root, ~/.icebath-profile-exports and icebath-profile-exports-<uid> of the temporary folder that is not inside a git
+// checkout, where an archive could be committed by mistake. It makes that folder readable by this account alone, and refuses a folder
+// that is a link or that another account owns.
+func ExportPath(root, file string) (string, error) {
+	// The file is a base name, never a path.
+	if file = filepath.Base(file); file == "." || file == string(filepath.Separator) {
+		return "", &ValueError{"The export has no archive file name, so it was not saved."}
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", Worded("The home folder of this account is unknown, so the export has nowhere to go: " + failure(err) + ".")
+	}
+	dir := ""
+	for _, candidate := range []string{filepath.Join(root, "profile-exports"), filepath.Join(home, ".icebath-profile-exports"),
+		filepath.Join(os.TempDir(), fmt.Sprintf("icebath-profile-exports-%d", os.Getuid()))} {
+		if !inCheckout(candidate) {
+			dir = candidate
+			break
+		}
+	}
+	if dir == "" {
+		return "", &ValueError{"Every export folder is inside a git checkout, where the archive could be committed by mistake, so it " +
+			"was not saved. Move the settings folder or the home folder out of the checkout, or download the archive with " +
+			"ProfileService.Export and save it yourself."}
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", Worded("Could not make the export folder " + dir + ": " + failure(err) + ".")
+	}
+	if info, err := os.Lstat(dir); err == nil && info.Mode()&fs.ModeSymlink != 0 {
+		return "", &ValueError{fmt.Sprintf("The export folder %s is a link, and icebath writes no archive through a link. Remove the link "+
+			"and export again.", dir)}
+	}
+	if owner, ok := OwnerOf(dir); ok && owner != os.Getuid() {
+		return "", &ValueError{fmt.Sprintf("The export folder %s belongs to another account, so icebath writes no archive there. Remove "+
+			"the folder and export again.", dir)}
+	}
+	return filepath.Join(dir, file), nil
 }
 
 // memberPath validates and normalizes an archive entry path, rejecting paths that escape the destination directory.
@@ -552,11 +667,17 @@ func escapes(name string) error {
 	return &ValueError{fmt.Sprintf("The archive contains %s, a symlink that points outside the archive, so nothing was imported.", name)}
 }
 
-// unpack extracts a .tar.gz profile archive into dest, validating symlink containment and disk space, and returns the top-level directory names.
+// unpack extracts the .tar.gz archive data into dest as unpackFrom does.
 func unpack(data []byte, dest string) (map[string]bool, error) {
-	zr, err := gzip.NewReader(bytes.NewReader(data))
+	return unpackFrom(bytes.NewReader(data), dest)
+}
+
+// unpackFrom extracts the .tar.gz archive read from r into dest, validating symlink containment and disk space, and returns the top-level
+// directory names.
+func unpackFrom(r io.Reader, dest string) (map[string]bool, error) {
+	zr, err := gzip.NewReader(r)
 	if err != nil {
-		return nil, &ValueError{"This is not a valid profile archive (.tar.gz): " + strs.Sentence(err.Error())}
+		return nil, &ValueError{"This is not a valid .tar.gz archive: " + strs.Sentence(err.Error())}
 	}
 	root, err := fsx.Real(dest)
 	if err != nil {
@@ -578,7 +699,7 @@ func unpack(data []byte, dest string) (map[string]bool, error) {
 			break
 		}
 		if err != nil {
-			return nil, &ValueError{"Cannot read the profile archive: " + strs.Sentence(err.Error())}
+			return nil, &ValueError{"Cannot read the archive: " + strs.Sentence(err.Error())}
 		}
 		if header.Typeflag == tar.TypeXGlobalHeader {
 			continue
@@ -725,9 +846,24 @@ func unpack(data []byte, dest string) (map[string]bool, error) {
 	return tops, nil
 }
 
-// Import extracts a profile archive into a new profile directory (named by name or the archive root folder) and applies storage
+// Import extracts the profile archive data into a new profile directory (named by name or the archive root folder) and applies storage
 // permissions. allow, when set, refuses the resolved profile name before anything is written, for a caller that may create only some.
 func (p *Profiles) Import(ctx context.Context, data []byte, name string, allow func(target string) error) (string, error) {
+	return p.importFrom(ctx, bytes.NewReader(data), name, allow)
+}
+
+// ImportFile is Import for the profile archive at path on this computer, such as one a client uploaded.
+func (p *Profiles) ImportFile(ctx context.Context, path, name string, allow func(target string) error) (string, error) {
+	file, err := os.Open(path)
+	if err != nil {
+		return "", Worded("Could not read the archive " + path + ": " + failure(err) + ".")
+	}
+	defer file.Close()
+	return p.importFrom(ctx, file, name, allow)
+}
+
+// importFrom is Import for the profile archive read from r.
+func (p *Profiles) importFrom(ctx context.Context, r io.Reader, name string, allow func(target string) error) (string, error) {
 	if err := p.ensure(p.root(), Settled(p.config)); err != nil {
 		return "", err
 	}
@@ -736,7 +872,7 @@ func (p *Profiles) Import(ctx context.Context, data []byte, name string, allow f
 		return "", err
 	}
 	defer os.RemoveAll(staging)
-	tops, err := unpack(data, staging)
+	tops, err := unpackFrom(r, staging)
 	if err != nil {
 		return "", err
 	}
@@ -804,75 +940,4 @@ func (p *Profiles) Import(ctx context.Context, data []byte, name string, allow f
 	}
 	p.secureProfile(filepath.Base(dir))
 	return dir, nil
-}
-
-// SaveArchive writes a profile archive to output (normalized to .tar.gz) or to the default export path for file.
-func SaveArchive(data []byte, file, output string) (string, error) {
-	if output == "" {
-		root, _, err := Home()
-		if err != nil {
-			return "", err
-		}
-		if output, err = ExportPath(root, file); err != nil {
-			return "", err
-		}
-	} else {
-		output = strings.TrimSuffix(strings.TrimSuffix(filepath.Clean(fsx.ExpandHome(output)), ".tar.gz"), ".tgz") + ".tar.gz"
-	}
-	if abs, err := filepath.Abs(output); err == nil {
-		output = abs
-	}
-	return output, fsx.Write(output, data, 0o600)
-}
-
-// inCheckout reports whether dir is inside a git working tree, returning true if the path cannot be resolved.
-func inCheckout(dir string) bool {
-	abs, err := filepath.Abs(dir)
-	if err != nil {
-		return true
-	}
-	for at := fsx.Resolved(abs); ; at = filepath.Dir(at) {
-		if fsx.Lexists(filepath.Join(at, ".git")) {
-			return true
-		}
-		if filepath.Dir(at) == at {
-			return false
-		}
-	}
-}
-
-// ExportPath returns the default destination path for file outside any git repository, rejecting symlinks or foreign-owned export directories.
-func ExportPath(root, file string) (string, error) {
-	// Restrict file to a base name, never a path.
-	if file = filepath.Base(file); file == "." || file == string(filepath.Separator) {
-		return "", &ValueError{"The export is missing an archive filename. Specify a filename."}
-	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return "", err
-	}
-	dir := ""
-	for _, candidate := range []string{filepath.Join(root, "profile-exports"), filepath.Join(home, ".icebath-profile-exports"),
-		filepath.Join(os.TempDir(), fmt.Sprintf("icebath-profile-exports-%d", os.Getuid()))} {
-		if !inCheckout(candidate) {
-			dir = candidate
-			break
-		}
-	}
-	if dir == "" {
-		return "", &ValueError{"All default export directories are inside a git repository, where archives could be committed by mistake. " +
-			"Specify an output path outside the repository, such as ~/profile.tar.gz."}
-	}
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return "", err
-	}
-	if info, err := os.Lstat(dir); err == nil && info.Mode()&fs.ModeSymlink != 0 {
-		return "", &ValueError{fmt.Sprintf("Export directory %s is a symlink, and icebath will not write an archive through a symlink. Specify a "+
-			"file path.", dir)}
-	}
-	if owner, ok := OwnerOf(dir); ok && owner != os.Getuid() {
-		return "", &ValueError{fmt.Sprintf("Export directory %s belongs to another user, so icebath will not write an archive there. Specify a "+
-			"file path.", dir)}
-	}
-	return filepath.Join(dir, file), nil
 }

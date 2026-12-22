@@ -141,7 +141,7 @@ func stoppedClaimer(t *testing.T, cfg *config.Config) []string {
 	t.Helper()
 	other := config.New(cfg.Dir())
 	host := sessions.New(other, nil)
-	self, err := processes.Join(cfg.Dir(), processes.Process{Purpose: processes.AsCommand})
+	self, err := processes.Join(cfg.Dir(), processes.Process{Purpose: processes.AsEmbedded})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -59,7 +59,7 @@ func (g *Gateway) SigningIn(providers *provider.Registry, ways func() []credenti
 }
 
 // chatWay returns the sign-in flow /login runs for instance: one a person can finish from a phone or another computer (a link and a
-// code), never one that reads files on this computer, needs a terminal, or happens outside icebath.
+// code), never one that reads files on this computer, needs a person at it, or happens outside icebath.
 func chatWay(ways []credentials.SignIn, instance provider.Instance) (credentials.SignIn, bool) {
 	for _, way := range ways {
 		_, preset := way.For[instance.Spec.Name]
@@ -72,11 +72,12 @@ func chatWay(ways []credentials.SignIn, instance provider.Instance) (credentials
 
 // Login runs /login [provider | cancel] from session: a provider sign-in a person finishes on their own device from a direct chat. The
 // link and code arrive in the chat, the sign-in waits in the background, and the result is posted when it ends. A sign-in that needs a
-// browser on the computer running icebath, or input icebath cannot ask for in a chat, is refused with where to do it instead.
+// browser that comes back to the computer icebath runs on, or input icebath cannot ask for in a chat, is refused with where to do it
+// instead.
 func (g *Gateway) Login(ctx context.Context, cfg *config.Config, session, argument string) (string, error) {
 	link, r, ok := g.chatting(cfg.Profile(), session)
 	if !ok {
-		return "Sign in to providers from /providers in this window. /login is for chat apps, where it posts a link and a code.", nil
+		return "Sign in to providers with /providers. /login is for chat apps, where it posts a link and a code.", nil
 	}
 	g.login.mu.Lock()
 	from := g.login.from
@@ -94,11 +95,11 @@ func (g *Gateway) Login(ctx context.Context, cfg *config.Config, session, argume
 	}
 	if cmp.Or(chat.Kind, Direct) != Direct {
 		return "", errors.New("For safety, /login only works in a direct chat that only you can read, so sign-in links and codes are " +
-			"never posted where others can see them. Message the bot directly, or sign in from /providers on the computer running icebath.")
+			"never posted where others can see them. Message the bot directly, or sign in from your icebath client with /providers.")
 	}
 	if confidential, ok := conn.(Confidential); !ok || !confidential.Confidential(chat) {
 		return "", fmt.Errorf("%s cannot confirm that this chat reaches only you, so /login posts no sign-in link or code here. Sign in "+
-			"from /providers on the computer running icebath.", link.Platform.Title)
+			"from your icebath client with /providers.", link.Platform.Title)
 	}
 	if who := g.answererOf(link, r, person); who.limited && !who.admin {
 		return "", errors.New("Only an admin of this chat app can sign icebath in to providers from a chat.")
@@ -135,15 +136,15 @@ func (g *Gateway) Login(ctx context.Context, cfg *config.Config, session, argume
 	slices.Sort(offered)
 	switch {
 	case word == "" && len(offered) == 0:
-		return "No provider in this profile offers a sign-in you can finish from a chat. Add one or sign in from /providers on the " +
-			"computer running icebath.", nil
+		return "No provider in this profile offers a sign-in you can finish from a chat. Add one or sign in from your icebath client " +
+			"with /providers.", nil
 	case word == "":
 		return "Send /login <provider> to sign in with a link and a code on your own device. Providers you can sign in to here: " +
 			strings.Join(offered, ", ") + ". Send /login cancel to stop a sign-in.", nil
 	case !found:
 		if _, ok := from.providers.Instance(link.Config, word); ok {
-			return "", fmt.Errorf("Signing in to %s needs a browser or files on the computer running icebath. Sign in from /providers there.",
-				word)
+			return "", fmt.Errorf("Signing in to %s needs a browser that comes back to the computer icebath runs on, or files there. Sign "+
+				"in from your icebath client with /providers.", word)
 		}
 		if len(offered) == 0 {
 			return "", fmt.Errorf("No provider named %s exists in this profile, and none offers a sign-in you can finish from a chat.", word)
@@ -186,8 +187,8 @@ func (g *Gateway) signIn(ctx context.Context, link *Link, r *route, from *signIn
 	quiet := context.WithoutCancel(ctx)
 	var unsafe atomic.Bool
 	prompter := &credentials.Prompter{Ctx: ctx, Out: io.Discard, Options: map[string]string{}, Settings: map[string]string{},
-		Env: link.Config.Getenv, Profile: link.Profile(),
-		// A person in a chat can type a code at a link, but cannot answer a prompt the flow shows in a terminal.
+		Env: link.Config.Getenv, Profile: link.Profile(), Remote: true,
+		// A person in a chat can type a code at a link, but cannot answer a question the flow asks.
 		Ask: func(string, bool) (string, bool) { return "", false },
 		Show: func(address, code string) {
 			if strings.TrimSpace(code) == "" {
@@ -198,7 +199,7 @@ func (g *Gateway) signIn(ctx context.Context, link *Link, r *route, from *signIn
 			}
 			g.tell(quiet, link, r, "Open this link to sign in to "+title+": "+address)
 			g.tell(quiet, link, r, code)
-			g.tell(quiet, link, r, "Enter the code above at that link. I will tell you here when the sign-in finishes; it stops waiting in "+
+			g.tell(quiet, link, r, "Enter the code above at that link. I will tell you here when the sign-in finishes. It stops waiting in "+
 				strs.About(loginWait)+".")
 		}}
 	signed, err := way.Run(prompter)
@@ -212,11 +213,12 @@ func (g *Gateway) signIn(ctx context.Context, link *Link, r *route, from *signIn
 	case cancelled:
 		return
 	case unsafe.Load():
-		g.tell(quiet, link, r, "Signing in to "+title+" needs a browser on the computer running icebath. Sign in from /providers there.")
+		g.tell(quiet, link, r, "Signing in to "+title+" needs a browser that comes back to the computer icebath runs on. Sign in from "+
+			"your icebath client with /providers.")
 		return
 	case credentials.Cancelled(err) && ctx.Err() == nil:
-		g.tell(quiet, link, r, "Signing in to "+title+" needs input icebath cannot ask for in a chat. Sign in from /providers on the "+
-			"computer running icebath.")
+		g.tell(quiet, link, r, "Signing in to "+title+" needs input icebath cannot ask for in a chat. Sign in from your icebath client "+
+			"with /providers.")
 		return
 	case errors.Is(ctx.Err(), context.DeadlineExceeded):
 		g.tell(quiet, link, r, "The sign-in to "+title+" timed out. Send /login "+instance.ID+" to start again.")

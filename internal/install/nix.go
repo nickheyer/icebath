@@ -16,6 +16,6 @@ func nixUpdating() string {
 		return d.By + " installed icebath, so update the icebath input in the flake that builds your " + d.By + " configuration, such as " +
 			"with nix flake update icebath, then run " + d.Apply + "."
 	}
-	return "Nix installed icebath; update the flake input and rebuild (for example nix profile upgrade, nixos-rebuild switch, or " +
-		"home-manager switch)."
+	return "Nix installed icebath. Update the flake input and rebuild, such as with nix profile upgrade, nixos-rebuild switch or " +
+		"home-manager switch."
 }

@@ -58,7 +58,7 @@ func Register(cfg *config.Config, services func(values *config.Config) []config.
 			{Key: InactivityTimeout, Title: "Idle", About: "How long an unused browser session stays open.", Default: 2 * time.Minute,
 				Min: config.Bound(30 * time.Second), Env: []string{InactivityTimeoutEnv}, Advanced: true},
 			{Key: DialogTimeout, Title: "Wait", About: "How long a pop-up waits for an answer before it is dismissed.", Default: 5 * time.Minute,
-				Min: config.Bound(time.Second), DefaultBelow: true, Advanced: true},
+				Min: config.Bound(time.Second), Advanced: true},
 			{Key: ExecWorkspace, Title: "Workspace", About: "Workspace for browser task files.",
 				Help: "Leave blank to create a new workspace for each task.", Default: "", Empty: true, Env: []string{ExecWorkspaceEnv},
 				Path: &config.Path{Kind: config.PathFolder}, Advanced: true},

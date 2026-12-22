@@ -48,7 +48,7 @@ type Voice struct {
 	Catalog *Catalog
 	// Setup defines required keys, sign-in, packages, and system tools.
 	Setup Setup
-	// Choices defines selectable settings rendered on the Voice settings page.
+	// Choices lists the settings whose values SpeechService.Values lists, such as the voice or the model.
 	Choices []Choices
 }
 

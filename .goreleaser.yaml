@@ -97,7 +97,7 @@ release:
   github:
     owner: nickheyer
     name: icebath
-  # Mark vX.Y.Z as latest; prerelease tags (main.N, <channel>.N) are marked prerelease.
+  # Mark vX.Y.Z as latest, and prerelease tags (main.N, <channel>.N) as prereleases.
   prerelease: auto
   make_latest: "{{ if .Prerelease }}false{{ else }}true{{ end }}"
   # Target branch for release lookup by main and channel updaters.
@@ -108,15 +108,20 @@ release:
 
     Linux, macOS, WSL: `curl -fsSL https://icebath.app | sh`{{ if .Prerelease }} (this build: `curl -fsSL https://icebath.app | sh -s -- --version {{ .Version }}`){{ end }}
     Windows, in PowerShell: `irm https://icebath.app | iex`
-    Container: `docker run -it --rm -v icebath:/opt/data ghcr.io/nickheyer/icebath:{{ .Version }}`
+    Container: `docker run -d --name icebath -p 127.0.0.1:7433:7433 -e ICEBATH_SERVER_ADDRESS=0.0.0.0:7433 -e ICEBATH_SERVER_TOKEN=<password> -v icebath:/opt/data ghcr.io/nickheyer/icebath:{{ .Version }}`
     Nix: `nix profile install github:nickheyer/icebath/{{ .Tag }}`
     {{ if not .Prerelease }}
-    Homebrew: `brew install --cask nickheyer/tap/icebath`; Scoop: `scoop bucket add nickheyer https://github.com/nickheyer/scoop-bucket && scoop install nickheyer/icebath`; AUR: `paru -S icebath-bin`; deb, rpm, apk, and Arch packages below.
+    Homebrew: `brew install --cask nickheyer/tap/icebath`
+    Scoop: `scoop bucket add nickheyer https://github.com/nickheyer/scoop-bucket && scoop install nickheyer/icebath`
+    AUR: `paru -S icebath-bin`
+    The deb, rpm, apk, and Arch packages are below.
     {{ end }}
+
+    Run `icebath` to start the icebath server. It takes no arguments and listens on `127.0.0.1:7433` unless its `server.address` setting gives another address. Your icebath client connects to it, a Go program through the `github.com/nickheyer/icebath/v2` package, and any other program through the protos in `proto/icebath`, as the README describes.
   footer: |
     ## Verifying a download
 
-    `checksums.txt` lists the SHA-256 of each file, and `checksums.txt.sig` is its signature using the release key (https://icebath.app/keys/release.pub). icebath verifies both before updating; to verify manually:
+    `checksums.txt` lists the SHA-256 of each file, and `checksums.txt.sig` is its signature by the release key (https://icebath.app/keys/release.pub). icebath verifies both before it updates. To verify a download yourself:
 
     ```sh
     base64 -d checksums.txt.sig > checksums.txt.der
@@ -136,7 +141,7 @@ nfpms:
     vendor: Nicholas W. Heyer
     homepage: https://icebath.app
     maintainer: Nicholas W. Heyer <nick@heyer.app>
-    description: A tiling agentic harness and netrunner toolkit for a deep dive beyond the blackwall
+    description: A headless agentic harness and netrunner toolkit for a deep dive beyond the blackwall
     license: MIT
     section: utils
     formats: [deb, rpm, apk]
@@ -181,7 +186,7 @@ nfpms:
     vendor: Nicholas W. Heyer
     homepage: https://icebath.app
     maintainer: Nicholas W. Heyer <nick@heyer.app>
-    description: A tiling agentic harness and netrunner toolkit for a deep dive beyond the blackwall
+    description: A headless agentic harness and netrunner toolkit for a deep dive beyond the blackwall
     license: MIT
     formats: [archlinux]
     dependencies: [ca-certificates]
@@ -250,7 +255,7 @@ homebrew_casks:
     ids: [full]
     binaries: [icebath]
     homepage: https://icebath.app
-    description: A tiling agentic harness and netrunner toolkit
+    description: A headless agentic harness and netrunner toolkit
     license: MIT
     skip_upload: auto
     commit_author:
@@ -275,7 +280,7 @@ scoops:
   - name: icebath
     ids: [full]
     homepage: https://icebath.app
-    description: A tiling agentic harness and netrunner toolkit
+    description: A headless agentic harness and netrunner toolkit
     license: MIT
     skip_upload: auto
     commit_author:
@@ -294,7 +299,7 @@ aurs:
   - name: icebath-bin
     ids: [full]
     homepage: https://icebath.app
-    description: A tiling agentic harness and netrunner toolkit
+    description: A headless agentic harness and netrunner toolkit
     license: MIT
     maintainers: ["Nicholas W. Heyer <nick at heyer dot app>"]
     provides: [icebath]
@@ -318,7 +323,7 @@ aurs:
 aur_sources:
   - name: icebath
     homepage: https://icebath.app
-    description: A tiling agentic harness and netrunner toolkit
+    description: A headless agentic harness and netrunner toolkit
     license: MIT
     maintainers: ["Nicholas W. Heyer <nick at heyer dot app>"]
     provides: [icebath]

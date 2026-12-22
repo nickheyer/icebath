@@ -30,6 +30,13 @@ func (s *service) Describe(ctx context.Context, request *profilev1.DescribeReque
 	case request.GetClear() && (text != "" || request.GetAuto()):
 		return nil, invalid("Clearing a description takes no text and generates nothing.")
 	}
+	return s.described.Once(ctx, requested(ctx, request), request.GetRequestId(), func() (*profilev1.DescribeResponse, error) {
+		return s.describing(lasting(ctx, request.GetRequestId()), request, text)
+	})
+}
+
+// describing shows, writes, generates or clears the descriptions request asks for. text is the written description, trimmed.
+func (s *service) describing(ctx context.Context, request *profilev1.DescribeRequest, text string) (*profilev1.DescribeResponse, error) {
 	if request.GetAll() {
 		names, err := s.describer.Missing()
 		if err != nil {
@@ -78,76 +85,40 @@ func outcome(o describe.Outcome) *profilev1.Described {
 	return &profilev1.Described{Name: o.Profile, Ok: o.OK, Description: o.Description, Auto: o.OK, Reason: o.Reason}
 }
 
-// SetAsset stores or clears a profile image asset such as the avatar.
-func (s *service) SetAsset(ctx context.Context, request *profilev1.SetAssetRequest) (*profilev1.SetAssetResponse, error) {
-	name := s.named(ctx, request.GetName())
-	if err := reach(ctx, name); err != nil {
-		return nil, err
-	}
-	kind := strings.TrimSpace(request.GetAsset())
-	if kind == "" {
-		kind = profile.Avatar
-	}
-	if request.GetClear() {
-		removed, err := s.profiles.ClearAsset(name, kind)
+// CollapsePaste saves a long paste in the profile's pastes folder and returns the placeholder that names the file.
+func (s *service) CollapsePaste(ctx context.Context, request *profilev1.CollapsePasteRequest) (*profilev1.CollapsePasteResponse, error) {
+	return s.collapsed.Once(ctx, requested(ctx, request), request.GetRequestId(), func() (*profilev1.CollapsePasteResponse, error) {
+		collapsed, err := s.profiles.CollapsePaste(s.named(ctx, request.GetProfile()), request.GetText())
 		if err != nil {
 			return nil, refusal(err)
 		}
-		return &profilev1.SetAssetResponse{Asset: kind, Removed: int32(removed)}, nil
-	}
-	mime, err := s.profiles.SetAsset(name, kind, request.GetData())
-	if err != nil {
-		return nil, refusal(err)
-	}
-	return &profilev1.SetAssetResponse{Asset: kind, Size: int64(len(request.GetData())), Mime: mime}, nil
+		return &profilev1.CollapsePasteResponse{Placeholder: collapsed.Placeholder, Path: collapsed.Path, Lines: int32(collapsed.Lines)}, nil
+	})
 }
 
-// Asset returns a profile image asset; a missing asset is reported as not found rather than as an error.
-func (s *service) Asset(ctx context.Context, request *profilev1.AssetRequest) (*profilev1.AssetResponse, error) {
-	name := s.named(ctx, request.GetName())
-	if err := reach(ctx, name); err != nil {
-		return nil, err
-	}
-	asset, found, err := s.profiles.AssetOf(name, request.GetAsset())
-	if err != nil {
-		return nil, refusal(err)
-	}
-	if !found {
-		return &profilev1.AssetResponse{}, nil
-	}
-	return &profilev1.AssetResponse{Found: true, Mime: asset.Mime, Data: asset.Data}, nil
-}
-
-// CollapsePaste saves a long paste in the profile's pastes folder and returns the placeholder that names the file.
-func (s *service) CollapsePaste(ctx context.Context, request *profilev1.CollapsePasteRequest) (*profilev1.CollapsePasteResponse, error) {
-	collapsed, err := s.profiles.CollapsePaste(s.named(ctx, request.GetProfile()), request.GetText())
-	if err != nil {
-		return nil, refusal(err)
-	}
-	return &profilev1.CollapsePasteResponse{Placeholder: collapsed.Placeholder, Path: collapsed.Path, Lines: int32(collapsed.Lines)}, nil
-}
-
-// Alias creates or removes a shell command that opens a profile.
+// Alias writes or removes a launcher that starts the icebath server of this settings folder on a profile.
 func (s *service) Alias(ctx context.Context, request *profilev1.AliasRequest) (*profilev1.AliasResponse, error) {
 	name := s.named(ctx, request.GetName())
 	if err := reach(ctx, name); err != nil {
 		return nil, err
 	}
-	var done profile.Aliased
-	var err error
-	if request.GetRemove() {
-		done, err = s.profiles.RemoveShellAlias(name, request.GetAlias())
-	} else {
-		done, err = s.profiles.SetAlias(name, request.GetAlias())
-	}
-	if err != nil {
-		return nil, refusal(err)
-	}
-	return &profilev1.AliasResponse{Alias: done.Alias, Path: done.Path, Removed: done.Removed, OnPath: done.OnPath, Folder: done.Folder,
-		Note: done.Note}, nil
+	return s.aliased.Once(ctx, requested(ctx, request), request.GetRequestId(), func() (*profilev1.AliasResponse, error) {
+		var done profile.Aliased
+		var err error
+		if request.GetRemove() {
+			done, err = s.profiles.RemoveShellAlias(name, request.GetAlias())
+		} else {
+			done, err = s.profiles.SetAlias(name, request.GetAlias())
+		}
+		if err != nil {
+			return nil, refusal(err)
+		}
+		return &profilev1.AliasResponse{Alias: done.Alias, Path: done.Path, Removed: done.Removed, OnPath: done.OnPath, Folder: done.Folder,
+			Note: done.Note}, nil
+	})
 }
 
-// Aliases lists shell commands that open profiles in this data folder, including ones left by deleted profiles.
+// Aliases lists the launchers of this settings folder, including ones left by deleted profiles.
 func (s *service) Aliases(ctx context.Context, _ *profilev1.AliasesRequest) (*profilev1.AliasesResponse, error) {
 	aliases, folder, onPath, err := s.profiles.ShellAliases()
 	if err != nil {
@@ -171,11 +142,13 @@ func (s *service) Settle(ctx context.Context, request *profilev1.SettleRequest) 
 	if err := reach(ctx, name); err != nil {
 		return nil, err
 	}
-	settled, err := s.profiles.Settle(name, profile.Asking{Window: server.WindowID(ctx)})
-	if err != nil {
-		return nil, refusal(err)
-	}
-	return &profilev1.SettleResponse{Done: settled.Done, Failed: settled.Failed, Nothing: settled.Nothing}, nil
+	return s.settled.Once(ctx, requested(ctx, request), request.GetRequestId(), func() (*profilev1.SettleResponse, error) {
+		settled, err := s.profiles.Settle(name, profile.Asking{Window: server.WindowID(ctx)})
+		if err != nil {
+			return nil, refusal(err)
+		}
+		return &profilev1.SettleResponse{Done: settled.Done, Failed: settled.Failed, Nothing: settled.Nothing}, nil
+	})
 }
 
 // Elsewhere marks or clears a profile as run elsewhere by a plugin, so this host stops running it.
@@ -184,24 +157,26 @@ func (s *service) Elsewhere(ctx context.Context, request *profilev1.ElsewhereReq
 	if err := reach(ctx, name); err != nil {
 		return nil, err
 	}
-	if request.GetClear() {
-		cleared, err := s.profiles.ClearAway(name, request.GetPlugin())
+	return s.marked.Once(ctx, requested(ctx, request), request.GetRequestId(), func() (*profilev1.ElsewhereResponse, error) {
+		if request.GetClear() {
+			cleared, err := s.profiles.ClearAway(name, request.GetPlugin())
+			if err != nil {
+				return nil, refusal(err)
+			}
+			response := &profilev1.ElsewhereResponse{Cleared: cleared}
+			if canon, err := profile.Canon(name); err == nil {
+				if away := profile.AwayFrom(s.profiles.Config().Dir(), canon); away != nil {
+					response.Marked, response.Plugin, response.Since, response.Path = true, away.Plugin, away.Since, away.Path
+				}
+			}
+			return response, nil
+		}
+		away, err := s.profiles.MarkAway(name, request.GetPlugin())
 		if err != nil {
 			return nil, refusal(err)
 		}
-		response := &profilev1.ElsewhereResponse{Cleared: cleared}
-		if canon, err := profile.Canon(name); err == nil {
-			if away := profile.AwayFrom(s.profiles.Config().Dir(), canon); away != nil {
-				response.Marked, response.Plugin, response.Since, response.Path = true, away.Plugin, away.Since, away.Path
-			}
-		}
-		return response, nil
-	}
-	away, err := s.profiles.MarkAway(name, request.GetPlugin())
-	if err != nil {
-		return nil, refusal(err)
-	}
-	return &profilev1.ElsewhereResponse{Marked: true, Plugin: away.Plugin, Since: away.Since, Path: away.Path}, nil
+		return &profilev1.ElsewhereResponse{Marked: true, Plugin: away.Plugin, Since: away.Since, Path: away.Path}, nil
+	})
 }
 
 // Persona reads the profile's SOUL.md, or replaces it when the request carries text.
@@ -222,26 +197,4 @@ func (s *service) Persona(ctx context.Context, request *profilev1.PersonaRequest
 		return nil, refusal(err)
 	}
 	return &profilev1.PersonaResponse{Text: text, Exists: exists, Path: path}, nil
-}
-
-// SetUiMeta writes client display metadata on a profile key by key; a stale expected revision refuses the whole write and is reported
-// in the response rather than as an error, so the client can reload and retry.
-func (s *service) SetUiMeta(ctx context.Context, request *profilev1.SetUiMetaRequest) (*profilev1.SetUiMetaResponse, error) {
-	name := s.named(ctx, request.GetName())
-	if err := reach(ctx, name); err != nil {
-		return nil, err
-	}
-	written, err := s.profiles.SetUiMeta(name, profile.UiWrite{Set: request.GetSet(), Remove: request.GetRemove(), Compare: request.GetCompare(),
-		Expected: request.GetExpected()})
-	if err != nil {
-		return nil, refusal(err)
-	}
-	response := &profilev1.SetUiMetaResponse{Applied: written.Applied, Revisions: written.Revisions}
-	for key, conflict := range written.Conflicts {
-		if response.Conflicts == nil {
-			response.Conflicts = map[string]*profilev1.UiMetaConflict{}
-		}
-		response.Conflicts[key] = &profilev1.UiMetaConflict{Expected: conflict.Expected, Missing: conflict.Missing, Actual: conflict.Actual}
-	}
-	return response, nil
 }

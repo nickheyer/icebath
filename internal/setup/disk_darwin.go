@@ -26,7 +26,7 @@ func (diskAccess) look(_ context.Context, _ *config.Config, caller Caller) first
 		return firstrun.Found{Done: true, Said: "icebath has Full Disk Access on this Mac, so folders open without permission prompts."}
 	case errors.Is(err, fs.ErrPermission):
 		return firstrun.Found{Said: "Each protected folder asks for permission separately. One Full Disk Access grant silences every " +
-			"prompt: open System Settings, Privacy & Security, Full Disk Access, and enable your terminal and the icebath app. Or run " +
+			"prompt: open System Settings, Privacy & Security, Full Disk Access, and enable the program that runs the icebath server. Or run " +
 			`open "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles". The grant survives updates.`}
 	}
 	return firstrun.Found{Absent: true}

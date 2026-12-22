@@ -43,7 +43,7 @@ func (e *Elsewhere) Error() string {
 	if e.Owner.Started.IsZero() {
 		return "This session is owned by another process and is read-only here. Clone it to continue."
 	}
-	return "This session is running in another terminal. Clone it to continue here."
+	return "This session is running in another program. Clone it to continue here."
 }
 
 // Unwrap returns a Connect failed-precondition error.
@@ -61,5 +61,5 @@ func (e *Elsewhere) Cause() fault.Cause { return fault.CauseTurnLease }
 var ErrNotOwned = fault.ErrTurnLeaseLost.With("This session is not running here, so changes were not saved.")
 
 // ErrNoProcess indicates the current process could not register itself in the settings folder process list.
-var ErrNoProcess = fault.ErrUnavailable.With("This terminal could not register itself in the settings folder and cannot run sessions. " +
+var ErrNoProcess = fault.ErrUnavailable.With("This icebath server could not register itself in the settings folder and cannot run sessions. " +
 	"Verify that the settings folder is writable, then restart icebath.")

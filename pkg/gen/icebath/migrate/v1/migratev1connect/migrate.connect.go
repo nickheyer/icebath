@@ -28,6 +28,8 @@ const (
 	MigrateServiceSourcesProcedure = "/icebath.migrate.v1.MigrateService/Sources"
 	// MigrateServicePlanProcedure is the procedure name of the MigrateService's Plan RPC.
 	MigrateServicePlanProcedure = "/icebath.migrate.v1.MigrateService/Plan"
+	// MigrateServiceEditProcedure is the procedure name of the MigrateService's Edit RPC.
+	MigrateServiceEditProcedure = "/icebath.migrate.v1.MigrateService/Edit"
 	// MigrateServiceApplyProcedure is the procedure name of the MigrateService's Apply RPC.
 	MigrateServiceApplyProcedure = "/icebath.migrate.v1.MigrateService/Apply"
 	// MigrateServiceAgainProcedure is the procedure name of the MigrateService's Again RPC.
@@ -38,21 +40,33 @@ const (
 	MigrateServiceCleanProcedure = "/icebath.migrate.v1.MigrateService/Clean"
 	// MigrateServiceImportsProcedure is the procedure name of the MigrateService's Imports RPC.
 	MigrateServiceImportsProcedure = "/icebath.migrate.v1.MigrateService/Imports"
+	// MigrateServiceWatchProcedure is the procedure name of the MigrateService's Watch RPC.
+	MigrateServiceWatchProcedure = "/icebath.migrate.v1.MigrateService/Watch"
 )
 
 var (
 	migrateServiceSourcesSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_migrate_v1_migrate_proto.Services().ByName("MigrateService").Methods().ByName("Sources"),
-			Procedure:  MigrateServiceSourcesProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_migrate_v1_migrate_proto.Services().ByName("MigrateService").Methods().ByName("Sources"),
+			Procedure:        MigrateServiceSourcesProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	migrateServicePlanSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_migrate_v1_migrate_proto.Services().ByName("MigrateService").Methods().ByName("Plan"),
-			Procedure:  MigrateServicePlanProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_migrate_v1_migrate_proto.Services().ByName("MigrateService").Methods().ByName("Plan"),
+			Procedure:        MigrateServicePlanProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
+		}
+	})
+	migrateServiceEditSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_migrate_v1_migrate_proto.Services().ByName("MigrateService").Methods().ByName("Edit"),
+			Procedure:        MigrateServiceEditProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	migrateServiceApplySpec = sync.OnceValue(func() connect.Spec {
@@ -78,16 +92,26 @@ var (
 	})
 	migrateServiceCleanSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_migrate_v1_migrate_proto.Services().ByName("MigrateService").Methods().ByName("Clean"),
-			Procedure:  MigrateServiceCleanProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_migrate_v1_migrate_proto.Services().ByName("MigrateService").Methods().ByName("Clean"),
+			Procedure:        MigrateServiceCleanProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	migrateServiceImportsSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_migrate_v1_migrate_proto.Services().ByName("MigrateService").Methods().ByName("Imports"),
-			Procedure:  MigrateServiceImportsProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_migrate_v1_migrate_proto.Services().ByName("MigrateService").Methods().ByName("Imports"),
+			Procedure:        MigrateServiceImportsProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
+		}
+	})
+	migrateServiceWatchSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeServer,
+			Schema:           v1.File_icebath_migrate_v1_migrate_proto.Services().ByName("MigrateService").Methods().ByName("Watch"),
+			Procedure:        MigrateServiceWatchProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 )
@@ -98,16 +122,26 @@ type MigrateServiceClient interface {
 	Sources(context.Context, *v1.SourcesRequest) (*v1.SourcesResponse, error)
 	// Computes a read-only migration plan showing source items, destinations, and conflicts.
 	Plan(context.Context, *v1.PlanRequest) (*v1.PlanResponse, error)
-	// Executes a migration plan, streaming log lines, per-item outcomes, and the final summary.
+	// Applies one edit a person makes to a plan to the Ask that requests it, by the rules a plan follows, and returns the edited Ask with
+	// the plan it makes now. The Ask stays the client's: the server keeps no copy of it. A key the plan does not have, an option the
+	// source does not have, and an edit a rule refuses are refused with FailedPrecondition and a sentence that says why.
+	Edit(context.Context, *v1.EditRequest) (*v1.EditResponse, error)
+	// Executes a migration plan, streaming log lines, per-item outcomes, and the final summary. A plan with no item selected is refused
+	// with FailedPrecondition, and a source program that is running with Aborted, which a client answers by asking again with anyway set.
 	Apply(context.Context, *v1.ApplyRequest) (MigrateServiceApplyClientStream, error)
 	// Re-imports source items that changed since the latest import using the previous import options.
 	Again(context.Context, *v1.AgainRequest) (MigrateServiceAgainClientStream, error)
 	// Reverts an import while preserving items modified after import.
 	Undo(context.Context, *v1.UndoRequest) (MigrateServiceUndoClientStream, error)
-	// Archives an external tool's config directory, or previews the archive path and contents.
+	// Archives an external tool's config directory, or previews the archive path and contents. A request sent again with the same
+	// request_id gets the first answer and does nothing twice.
 	Clean(context.Context, *v1.CleanRequest) (*v1.CleanResponse, error)
 	// Lists completed imports for the profile and optionally checks them for drift against their sources.
 	Imports(context.Context, *v1.ImportsRequest) (*v1.ImportsResponse, error)
+	// Streams the import record of a profile: every import and every renamed source folder the record holds when the stream begins,
+	// then listed, then each import that starts, makes progress, ends, is undone or leaves the record, and each folder cleanup renames,
+	// as it happens, until the client disconnects.
+	Watch(context.Context, *v1.WatchRequest) (MigrateServiceWatchClientStream, error)
 }
 
 // NewMigrateServiceClient constructs a client for the icebath.migrate.v1.MigrateService service.
@@ -176,22 +210,52 @@ func (s MigrateServiceUndoClientStream) Close() error {
 	return s.stream.Close()
 }
 
+// MigrateServiceWatchClientStream is the client stream for the MigrateService's Watch RPC.
+type MigrateServiceWatchClientStream struct {
+	stream connect.ClientStream
+}
+
+// Receive returns the next response message from the server.
+func (s MigrateServiceWatchClientStream) Receive() (*v1.WatchResponse, error) {
+	var res v1.WatchResponse
+	if err := s.stream.Receive(&res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+// Close releases the stream's resources. It is idempotent and is typically deferred to clean up a
+// stream abandoned before io.EOF.
+func (s MigrateServiceWatchClientStream) Close() error {
+	return s.stream.Close()
+}
+
 // MigrateServiceHandler is an implementation of the icebath.migrate.v1.MigrateService service.
 type MigrateServiceHandler interface {
 	// Lists supported external tools, their discovered local config paths, and the latest import per path.
 	Sources(context.Context, *v1.SourcesRequest) (*v1.SourcesResponse, error)
 	// Computes a read-only migration plan showing source items, destinations, and conflicts.
 	Plan(context.Context, *v1.PlanRequest) (*v1.PlanResponse, error)
-	// Executes a migration plan, streaming log lines, per-item outcomes, and the final summary.
+	// Applies one edit a person makes to a plan to the Ask that requests it, by the rules a plan follows, and returns the edited Ask with
+	// the plan it makes now. The Ask stays the client's: the server keeps no copy of it. A key the plan does not have, an option the
+	// source does not have, and an edit a rule refuses are refused with FailedPrecondition and a sentence that says why.
+	Edit(context.Context, *v1.EditRequest) (*v1.EditResponse, error)
+	// Executes a migration plan, streaming log lines, per-item outcomes, and the final summary. A plan with no item selected is refused
+	// with FailedPrecondition, and a source program that is running with Aborted, which a client answers by asking again with anyway set.
 	Apply(context.Context, *v1.ApplyRequest, MigrateServiceApplyServerStream) error
 	// Re-imports source items that changed since the latest import using the previous import options.
 	Again(context.Context, *v1.AgainRequest, MigrateServiceAgainServerStream) error
 	// Reverts an import while preserving items modified after import.
 	Undo(context.Context, *v1.UndoRequest, MigrateServiceUndoServerStream) error
-	// Archives an external tool's config directory, or previews the archive path and contents.
+	// Archives an external tool's config directory, or previews the archive path and contents. A request sent again with the same
+	// request_id gets the first answer and does nothing twice.
 	Clean(context.Context, *v1.CleanRequest) (*v1.CleanResponse, error)
 	// Lists completed imports for the profile and optionally checks them for drift against their sources.
 	Imports(context.Context, *v1.ImportsRequest) (*v1.ImportsResponse, error)
+	// Streams the import record of a profile: every import and every renamed source folder the record holds when the stream begins,
+	// then listed, then each import that starts, makes progress, ends, is undone or leaves the record, and each folder cleanup renames,
+	// as it happens, until the client disconnects.
+	Watch(context.Context, *v1.WatchRequest, MigrateServiceWatchServerStream) error
 }
 
 // RegisterMigrateServiceHandler registers svc as the icebath.migrate.v1.MigrateService
@@ -201,11 +265,13 @@ func RegisterMigrateServiceHandler(server *connect.Server, svc MigrateServiceHan
 	server.Register(
 		connect.Method{Spec: migrateServiceSourcesSpec(), Handler: adapter.sources},
 		connect.Method{Spec: migrateServicePlanSpec(), Handler: adapter.plan},
+		connect.Method{Spec: migrateServiceEditSpec(), Handler: adapter.edit},
 		connect.Method{Spec: migrateServiceApplySpec(), Handler: adapter.apply},
 		connect.Method{Spec: migrateServiceAgainSpec(), Handler: adapter.again},
 		connect.Method{Spec: migrateServiceUndoSpec(), Handler: adapter.undo},
 		connect.Method{Spec: migrateServiceCleanSpec(), Handler: adapter.clean},
 		connect.Method{Spec: migrateServiceImportsSpec(), Handler: adapter.imports},
+		connect.Method{Spec: migrateServiceWatchSpec(), Handler: adapter.watch},
 	)
 }
 
@@ -254,6 +320,21 @@ func (s MigrateServiceUndoServerStream) Send(res *v1.ApplyResponse) error {
 	return s.stream.Send(res)
 }
 
+// MigrateServiceWatchServerStream is the server stream for the MigrateService's Watch RPC.
+type MigrateServiceWatchServerStream struct {
+	stream connect.ServerStream
+}
+
+// SendHeaders flushes the response headers without a message. The first Send does this implicitly.
+func (s MigrateServiceWatchServerStream) SendHeaders() error {
+	return s.stream.SendHeaders()
+}
+
+// Send sends a response message to the client.
+func (s MigrateServiceWatchServerStream) Send(res *v1.WatchResponse) error {
+	return s.stream.Send(res)
+}
+
 // UnimplementedMigrateServiceHandler returns CodeUnimplemented from all methods.
 type UnimplementedMigrateServiceHandler struct{}
 
@@ -263,6 +344,10 @@ func (UnimplementedMigrateServiceHandler) Sources(context.Context, *v1.SourcesRe
 
 func (UnimplementedMigrateServiceHandler) Plan(context.Context, *v1.PlanRequest) (*v1.PlanResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.migrate.v1.MigrateService.Plan is not implemented")
+}
+
+func (UnimplementedMigrateServiceHandler) Edit(context.Context, *v1.EditRequest) (*v1.EditResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.migrate.v1.MigrateService.Edit is not implemented")
 }
 
 func (UnimplementedMigrateServiceHandler) Apply(context.Context, *v1.ApplyRequest, MigrateServiceApplyServerStream) error {
@@ -285,6 +370,10 @@ func (UnimplementedMigrateServiceHandler) Imports(context.Context, *v1.ImportsRe
 	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.migrate.v1.MigrateService.Imports is not implemented")
 }
 
+func (UnimplementedMigrateServiceHandler) Watch(context.Context, *v1.WatchRequest, MigrateServiceWatchServerStream) error {
+	return connect.NewError(connect.CodeUnimplemented, "icebath.migrate.v1.MigrateService.Watch is not implemented")
+}
+
 type migrateServiceClient struct {
 	client *connect.Client
 }
@@ -300,6 +389,14 @@ func (c *migrateServiceClient) Sources(ctx context.Context, req *v1.SourcesReque
 func (c *migrateServiceClient) Plan(ctx context.Context, req *v1.PlanRequest) (*v1.PlanResponse, error) {
 	var res v1.PlanResponse
 	if err := c.client.CallUnary(ctx, migrateServicePlanSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *migrateServiceClient) Edit(ctx context.Context, req *v1.EditRequest) (*v1.EditResponse, error) {
+	var res v1.EditResponse
+	if err := c.client.CallUnary(ctx, migrateServiceEditSpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
@@ -345,6 +442,14 @@ func (c *migrateServiceClient) Imports(ctx context.Context, req *v1.ImportsReque
 	return &res, nil
 }
 
+func (c *migrateServiceClient) Watch(ctx context.Context, req *v1.WatchRequest) (MigrateServiceWatchClientStream, error) {
+	stream, err := c.client.CallServerStream(ctx, migrateServiceWatchSpec(), req)
+	if err != nil {
+		return MigrateServiceWatchClientStream{}, err
+	}
+	return MigrateServiceWatchClientStream{stream: stream}, nil
+}
+
 type migrateServiceHandler struct{ svc MigrateServiceHandler }
 
 func (h migrateServiceHandler) sources(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
@@ -365,6 +470,18 @@ func (h migrateServiceHandler) plan(ctx context.Context, _ connect.Spec, stream 
 		return err
 	}
 	res, err := h.svc.Plan(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h migrateServiceHandler) edit(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.EditRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Edit(ctx, &req)
 	if err != nil {
 		return err
 	}
@@ -417,4 +534,12 @@ func (h migrateServiceHandler) imports(ctx context.Context, _ connect.Spec, stre
 		return err
 	}
 	return stream.Send(res)
+}
+
+func (h migrateServiceHandler) watch(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.WatchRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	return h.svc.Watch(ctx, &req, MigrateServiceWatchServerStream{stream: stream})
 }

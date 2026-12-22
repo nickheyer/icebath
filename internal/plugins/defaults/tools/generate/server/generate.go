@@ -10,6 +10,7 @@ import (
 	"connectrpc.com/connect/v2"
 	"github.com/rs/zerolog/log"
 
+	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/generation"
 	generationconfig "github.com/nickheyer/icebath/v2/internal/generation/config"
 	"github.com/nickheyer/icebath/v2/internal/server"
@@ -36,7 +37,8 @@ func here(ctx context.Context) bool {
 }
 
 // Generate runs one image request on the active image service, through the same dispatcher image_generate uses, and returns the result
-// as a data URL: a remote client cannot read a server path, and hosted URLs are often unreadable to a renderer canvas.
+// as a data URL: a remote client cannot read a server path, and hosted URLs are often unreadable to a renderer canvas. A request whose
+// request ID an earlier one of the profile carried gets that one's answer without a second image.
 func (s *service) Generate(ctx context.Context, request *generatev1.GenerateRequest) (*generatev1.GenerateResponse, error) {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {
@@ -45,6 +47,15 @@ func (s *service) Generate(ctx context.Context, request *generatev1.GenerateRequ
 	if tools.HostedProfile(cfg) {
 		return nil, connect.NewError(connect.CodePermissionDenied, "Media generation is not available for a hosted profile.")
 	}
+	return s.generated.Once(ctx, cfg.Profile(), request.GetRequestId(), func() (*generatev1.GenerateResponse, error) {
+		return s.generate(ctx, cfg, request)
+	})
+}
+
+// generate does what Generate is asked for cfg's profile. An image that began is made and read to the end when the caller leaves, so the
+// answer a repeat of the request gets is the image the first one paid for.
+func (s *service) generate(ctx context.Context, cfg *config.Config, request *generatev1.GenerateRequest) (*generatev1.GenerateResponse,
+	error) {
 	available := s.services.Ready(cfg, generation.Image)
 	if request.GetProbe() {
 		return &generatev1.GenerateResponse{Available: available}, nil
@@ -73,7 +84,9 @@ func (s *service) Generate(ctx context.Context, request *generatev1.GenerateRequ
 	}
 	job := &generation.Job{Config: cfg}
 	started := time.Now()
-	drawn := s.services.Draw(ctx, job, generation.ImageRequest{Prompt: prompt, Aspect: aspect, Model: strings.TrimSpace(request.GetModel())}, nil)
+	kept := context.WithoutCancel(ctx)
+	drawn := s.services.Draw(kept, job, generation.ImageRequest{Prompt: prompt, Aspect: aspect, Model: strings.TrimSpace(request.GetModel())},
+		nil)
 	result := drawn.Result
 	s.journal.Record(cfg, generationconfig.ImageDebug, drawTool, map[string]any{"provider": result.Provider, "model": result.Model, "success": result.OK,
 		"error": strs.Nullable(result.Error), "generation_time": time.Since(started).Seconds(), "client": true,
@@ -87,7 +100,7 @@ func (s *service) Generate(ctx context.Context, request *generatev1.GenerateRequ
 	if here(ctx) || generation.Remote(result.Media) || strings.HasPrefix(strings.ToLower(result.Media), "data:") {
 		response.Image = result.Media
 	}
-	response.ImageData = inline(ctx, job, cmp.Or(result.Copy, result.Media), limit)
+	response.ImageData = inline(kept, job, cmp.Or(result.Copy, result.Media), limit)
 	log.Info().Msgf("Generated image for a client via %s (%s) in %.1fs", result.Provider, result.Model, time.Since(started).Seconds())
 	return response, nil
 }

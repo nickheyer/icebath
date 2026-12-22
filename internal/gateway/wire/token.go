@@ -12,9 +12,12 @@ import (
 	"fmt"
 	"math/big"
 	"net/http"
+	"os"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
 
 // early refreshes tokens before expiry; leeway allows clock skew during validation.
@@ -97,7 +100,8 @@ func (c Claims) For(audiences ...string) bool {
 
 // Keys caches RS256 public keys fetched from a JWKS URL for JWT verification.
 type Keys struct {
-	URL    string
+	URL string
+	// Client fetches the keys. Nil fetches them with an icebath client that reads its proxy and CA settings from the process environment.
 	Client *http.Client
 
 	mu     sync.Mutex
@@ -128,7 +132,8 @@ func (k *Keys) key(ctx context.Context, id string) (*rsa.PublicKey, error) {
 	defer cancel()
 	client := k.Client
 	if client == nil {
-		client = http.DefaultClient
+		// An icebath client, never the default one of the program icebath runs in.
+		client = httpx.Client(os.Getenv, 0)
 	}
 	if err := JSON(ctx, client, http.MethodGet, k.URL, nil, nil, &published); err != nil {
 		return nil, fmt.Errorf("failed to fetch signing keys: %w", err)

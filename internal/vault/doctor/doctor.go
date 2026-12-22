@@ -28,7 +28,8 @@ func (c checks) store(_ context.Context, cfg *config.Config) ([]doctor.Finding, 
 	where, err := store.Location()
 	if err != nil {
 		return []doctor.Finding{{Status: doctor.Fail, Text: "Vault key location is unreadable", Detail: doctor.Said(err),
-			Fix: "Open /vault to inspect or migrate the key.", Key: "location"}}, nil
+			Fix: "See where the key is expected with /vault key, and move it with /vault key move keychain or /vault key move file.",
+			Key: "location"}}, nil
 	}
 	if where.Storage == "none" {
 		return nil, nil

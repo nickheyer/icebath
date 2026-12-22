@@ -26,6 +26,8 @@ const (
 const (
 	// DiskCleanupServiceStatusProcedure is the procedure name of the DiskCleanupService's Status RPC.
 	DiskCleanupServiceStatusProcedure = "/icebath.plugins.diskcleanup.v1.DiskCleanupService/Status"
+	// DiskCleanupServiceWatchProcedure is the procedure name of the DiskCleanupService's Watch RPC.
+	DiskCleanupServiceWatchProcedure = "/icebath.plugins.diskcleanup.v1.DiskCleanupService/Watch"
 	// DiskCleanupServiceRunProcedure is the procedure name of the DiskCleanupService's Run RPC.
 	DiskCleanupServiceRunProcedure = "/icebath.plugins.diskcleanup.v1.DiskCleanupService/Run"
 	// DiskCleanupServiceTrackProcedure is the procedure name of the DiskCleanupService's Track RPC.
@@ -41,44 +43,58 @@ const (
 var (
 	diskCleanupServiceStatusSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_diskcleanup_v1_diskcleanup_proto.Services().ByName("DiskCleanupService").Methods().ByName("Status"),
-			Procedure:  DiskCleanupServiceStatusProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_diskcleanup_v1_diskcleanup_proto.Services().ByName("DiskCleanupService").Methods().ByName("Status"),
+			Procedure:        DiskCleanupServiceStatusProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
+		}
+	})
+	diskCleanupServiceWatchSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeServer,
+			Schema:           v1.File_icebath_plugins_diskcleanup_v1_diskcleanup_proto.Services().ByName("DiskCleanupService").Methods().ByName("Watch"),
+			Procedure:        DiskCleanupServiceWatchProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	diskCleanupServiceRunSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_diskcleanup_v1_diskcleanup_proto.Services().ByName("DiskCleanupService").Methods().ByName("Run"),
-			Procedure:  DiskCleanupServiceRunProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_diskcleanup_v1_diskcleanup_proto.Services().ByName("DiskCleanupService").Methods().ByName("Run"),
+			Procedure:        DiskCleanupServiceRunProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	diskCleanupServiceTrackSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_diskcleanup_v1_diskcleanup_proto.Services().ByName("DiskCleanupService").Methods().ByName("Track"),
-			Procedure:  DiskCleanupServiceTrackProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_diskcleanup_v1_diskcleanup_proto.Services().ByName("DiskCleanupService").Methods().ByName("Track"),
+			Procedure:        DiskCleanupServiceTrackProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	diskCleanupServiceForgetSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_diskcleanup_v1_diskcleanup_proto.Services().ByName("DiskCleanupService").Methods().ByName("Forget"),
-			Procedure:  DiskCleanupServiceForgetProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_diskcleanup_v1_diskcleanup_proto.Services().ByName("DiskCleanupService").Methods().ByName("Forget"),
+			Procedure:        DiskCleanupServiceForgetProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	diskCleanupServiceDeleteSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_diskcleanup_v1_diskcleanup_proto.Services().ByName("DiskCleanupService").Methods().ByName("Delete"),
-			Procedure:  DiskCleanupServiceDeleteProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_diskcleanup_v1_diskcleanup_proto.Services().ByName("DiskCleanupService").Methods().ByName("Delete"),
+			Procedure:        DiskCleanupServiceDeleteProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	diskCleanupServiceCommandSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_diskcleanup_v1_diskcleanup_proto.Services().ByName("DiskCleanupService").Methods().ByName("Command"),
-			Procedure:  DiskCleanupServiceCommandProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_diskcleanup_v1_diskcleanup_proto.Services().ByName("DiskCleanupService").Methods().ByName("Command"),
+			Procedure:        DiskCleanupServiceCommandProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 )
@@ -88,15 +104,25 @@ var (
 type DiskCleanupServiceClient interface {
 	// Returns tracked paths, pending cleanup actions, and cumulative cleanup stats for a profile.
 	Status(context.Context, *v1.StatusRequest) (*v1.StatusResponse, error)
-	// Immediately deletes all paths due for cleanup without prompting and returns the run summary.
+	// Sends the status of a profile at once, and again each time it changes: the tracking record is written, a cleanup run starts or
+	// ends, a disk_cleanup setting changes, a tracked path changes on disk, or a tracked path grows a day older. A message is sent only
+	// when it differs from the one before. The stream ends when the client closes it.
+	Watch(context.Context, *v1.StatusRequest) (DiskCleanupServiceWatchClientStream, error)
+	// Immediately deletes all paths due for cleanup without prompting and returns the run summary. StatusResponse.question is what to
+	// ask a person first. A request sent again with the same request_id gets the first answer and does nothing twice.
 	Run(context.Context, *v1.RunRequest) (*v1.RunResponse, error)
-	// Registers a path under the given category, or infers the category when empty.
+	// Registers a path under the given category, or infers the category when empty. A request sent again with the same request_id gets
+	// the first answer and does nothing twice.
 	Track(context.Context, *v1.TrackRequest) (*v1.TrackResponse, error)
-	// Stops tracking a path without deleting it from disk.
+	// Stops tracking a path without deleting it from disk. A request sent again with the same request_id gets the first answer and does
+	// nothing twice.
 	Forget(context.Context, *v1.ForgetRequest) (*v1.ForgetResponse, error)
-	// Deletes a specific tracked path regardless of category unless protected.
+	// Deletes one tracked path in any category when Item.deletable is true for it. A path that is never deleted is refused with the
+	// reason. Item.question is what to ask a person first. A request sent again with the same request_id gets the first answer and does
+	// nothing twice.
 	Delete(context.Context, *v1.DeleteRequest) (*v1.RunResponse, error)
-	// Executes a /disk-cleanup slash command line and returns the formatted output.
+	// Executes the words that follow /disk-cleanup in a typed slash command, and returns the formatted answer. A request sent again with
+	// the same request_id gets the first answer and does nothing twice.
 	Command(context.Context, *v1.CommandRequest) (*v1.CommandResponse, error)
 }
 
@@ -107,20 +133,50 @@ func NewDiskCleanupServiceClient(client *connect.Client) DiskCleanupServiceClien
 	return &diskCleanupServiceClient{client: client}
 }
 
+// DiskCleanupServiceWatchClientStream is the client stream for the DiskCleanupService's Watch RPC.
+type DiskCleanupServiceWatchClientStream struct {
+	stream connect.ClientStream
+}
+
+// Receive returns the next response message from the server.
+func (s DiskCleanupServiceWatchClientStream) Receive() (*v1.StatusResponse, error) {
+	var res v1.StatusResponse
+	if err := s.stream.Receive(&res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+// Close releases the stream's resources. It is idempotent and is typically deferred to clean up a
+// stream abandoned before io.EOF.
+func (s DiskCleanupServiceWatchClientStream) Close() error {
+	return s.stream.Close()
+}
+
 // DiskCleanupServiceHandler is an implementation of the
 // icebath.plugins.diskcleanup.v1.DiskCleanupService service.
 type DiskCleanupServiceHandler interface {
 	// Returns tracked paths, pending cleanup actions, and cumulative cleanup stats for a profile.
 	Status(context.Context, *v1.StatusRequest) (*v1.StatusResponse, error)
-	// Immediately deletes all paths due for cleanup without prompting and returns the run summary.
+	// Sends the status of a profile at once, and again each time it changes: the tracking record is written, a cleanup run starts or
+	// ends, a disk_cleanup setting changes, a tracked path changes on disk, or a tracked path grows a day older. A message is sent only
+	// when it differs from the one before. The stream ends when the client closes it.
+	Watch(context.Context, *v1.StatusRequest, DiskCleanupServiceWatchServerStream) error
+	// Immediately deletes all paths due for cleanup without prompting and returns the run summary. StatusResponse.question is what to
+	// ask a person first. A request sent again with the same request_id gets the first answer and does nothing twice.
 	Run(context.Context, *v1.RunRequest) (*v1.RunResponse, error)
-	// Registers a path under the given category, or infers the category when empty.
+	// Registers a path under the given category, or infers the category when empty. A request sent again with the same request_id gets
+	// the first answer and does nothing twice.
 	Track(context.Context, *v1.TrackRequest) (*v1.TrackResponse, error)
-	// Stops tracking a path without deleting it from disk.
+	// Stops tracking a path without deleting it from disk. A request sent again with the same request_id gets the first answer and does
+	// nothing twice.
 	Forget(context.Context, *v1.ForgetRequest) (*v1.ForgetResponse, error)
-	// Deletes a specific tracked path regardless of category unless protected.
+	// Deletes one tracked path in any category when Item.deletable is true for it. A path that is never deleted is refused with the
+	// reason. Item.question is what to ask a person first. A request sent again with the same request_id gets the first answer and does
+	// nothing twice.
 	Delete(context.Context, *v1.DeleteRequest) (*v1.RunResponse, error)
-	// Executes a /disk-cleanup slash command line and returns the formatted output.
+	// Executes the words that follow /disk-cleanup in a typed slash command, and returns the formatted answer. A request sent again with
+	// the same request_id gets the first answer and does nothing twice.
 	Command(context.Context, *v1.CommandRequest) (*v1.CommandResponse, error)
 }
 
@@ -130,6 +186,7 @@ func RegisterDiskCleanupServiceHandler(server *connect.Server, svc DiskCleanupSe
 	adapter := diskCleanupServiceHandler{svc: svc}
 	server.Register(
 		connect.Method{Spec: diskCleanupServiceStatusSpec(), Handler: adapter.status},
+		connect.Method{Spec: diskCleanupServiceWatchSpec(), Handler: adapter.watch},
 		connect.Method{Spec: diskCleanupServiceRunSpec(), Handler: adapter.run},
 		connect.Method{Spec: diskCleanupServiceTrackSpec(), Handler: adapter.track},
 		connect.Method{Spec: diskCleanupServiceForgetSpec(), Handler: adapter.forget},
@@ -138,11 +195,30 @@ func RegisterDiskCleanupServiceHandler(server *connect.Server, svc DiskCleanupSe
 	)
 }
 
+// DiskCleanupServiceWatchServerStream is the server stream for the DiskCleanupService's Watch RPC.
+type DiskCleanupServiceWatchServerStream struct {
+	stream connect.ServerStream
+}
+
+// SendHeaders flushes the response headers without a message. The first Send does this implicitly.
+func (s DiskCleanupServiceWatchServerStream) SendHeaders() error {
+	return s.stream.SendHeaders()
+}
+
+// Send sends a response message to the client.
+func (s DiskCleanupServiceWatchServerStream) Send(res *v1.StatusResponse) error {
+	return s.stream.Send(res)
+}
+
 // UnimplementedDiskCleanupServiceHandler returns CodeUnimplemented from all methods.
 type UnimplementedDiskCleanupServiceHandler struct{}
 
 func (UnimplementedDiskCleanupServiceHandler) Status(context.Context, *v1.StatusRequest) (*v1.StatusResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.diskcleanup.v1.DiskCleanupService.Status is not implemented")
+}
+
+func (UnimplementedDiskCleanupServiceHandler) Watch(context.Context, *v1.StatusRequest, DiskCleanupServiceWatchServerStream) error {
+	return connect.NewError(connect.CodeUnimplemented, "icebath.plugins.diskcleanup.v1.DiskCleanupService.Watch is not implemented")
 }
 
 func (UnimplementedDiskCleanupServiceHandler) Run(context.Context, *v1.RunRequest) (*v1.RunResponse, error) {
@@ -175,6 +251,14 @@ func (c *diskCleanupServiceClient) Status(ctx context.Context, req *v1.StatusReq
 		return nil, err
 	}
 	return &res, nil
+}
+
+func (c *diskCleanupServiceClient) Watch(ctx context.Context, req *v1.StatusRequest) (DiskCleanupServiceWatchClientStream, error) {
+	stream, err := c.client.CallServerStream(ctx, diskCleanupServiceWatchSpec(), req)
+	if err != nil {
+		return DiskCleanupServiceWatchClientStream{}, err
+	}
+	return DiskCleanupServiceWatchClientStream{stream: stream}, nil
 }
 
 func (c *diskCleanupServiceClient) Run(ctx context.Context, req *v1.RunRequest) (*v1.RunResponse, error) {
@@ -229,6 +313,14 @@ func (h diskCleanupServiceHandler) status(ctx context.Context, _ connect.Spec, s
 		return err
 	}
 	return stream.Send(res)
+}
+
+func (h diskCleanupServiceHandler) watch(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.StatusRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	return h.svc.Watch(ctx, &req, DiskCleanupServiceWatchServerStream{stream: stream})
 }
 
 func (h diskCleanupServiceHandler) run(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {

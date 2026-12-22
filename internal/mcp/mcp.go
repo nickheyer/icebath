@@ -1,4 +1,6 @@
-// Package mcp implements the Model Context Protocol client (stdio, Streamable HTTP, SSE, and OAuth), built-in server, and server catalog.
+// Package mcp implements the Model Context Protocol: the client icebath's agent reaches MCP servers with (stdio, Streamable HTTP, SSE
+// and OAuth), the server side icebath answers other programs' MCP clients with (Server, carried by Exchange over a stream of messages
+// and by Serving over Streamable HTTP), and the server catalog.
 package mcp
 
 import (
@@ -8,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
@@ -112,6 +115,13 @@ type Sleeper interface {
 
 type Registry struct {
 	registrants []Registrant
+	// Host the registry belongs to.
+	host *MCP
+}
+
+// Host returns the MCP host the registry belongs to.
+func (r *Registry) Host() *MCP {
+	return r.host
 }
 
 func (r *Registry) Register(registrant Registrant) {
@@ -198,8 +208,30 @@ func KeyName(name string) bool {
 
 type MCP struct {
 	Registry
+	// Reports the address the icebath server listens on, nil until Listening ran.
+	listening atomic.Pointer[func() string]
 }
 
 func New() *MCP {
-	return &MCP{}
+	m := &MCP{}
+	m.Registry.host = m
+	return m
+}
+
+// Listening hands the host what reports the address the icebath server listens on (host:port), empty while it listens on none. The
+// addresses of the server's MCP endpoint are built from it.
+func (m *MCP) Listening(at func() string) {
+	m.listening.Store(&at)
+}
+
+// Address returns the address the icebath server listens on, empty while it listens on none, before Listening ran, and for a nil host
+// (the host of a registry made on its own, as a test makes one).
+func (m *MCP) Address() string {
+	if m == nil {
+		return ""
+	}
+	if at := m.listening.Load(); at != nil && *at != nil {
+		return (*at)()
+	}
+	return ""
 }

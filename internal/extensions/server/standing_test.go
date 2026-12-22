@@ -51,7 +51,8 @@ func TestExtensionChangesAreKeptToThePersonAtThisComputer(t *testing.T) {
 	ctx := context.Background()
 	chat := extensionsserver.FromSurface(ctx, "chatapp-a", false)
 	local := extensionsserver.FromSurface(ctx, "tui", false)
-	changes := []string{"install sample-a", "install sample-a yes --anyway", "update sample-a", "on sample-a", "remove sample-a",
+	changes := []string{"install sample-a", "add sample-a", "owner-a/sample-a", "install sample-a yes --anyway", "update sample-a",
+		"on sample-a", "remove sample-a",
 		"restart sample-a", "pack install /srv/pack-a.yaml yes", "pack remove pack-a", "pack export --to /srv/pack-a.yaml",
 		"project allow sample-a", "project on sample-a", "project set sample-a key-a value-a", "signin sample-a:client-a",
 		"signout sample-a:client-a", "refresh sample-a:client-a", "doctor fix", "idle sample-a resume task-a"}
@@ -89,7 +90,7 @@ func TestExtensionChangesAreKeptToThePersonAtThisComputer(t *testing.T) {
 	if _, err := verbs.Run(guarded, cfg, dir, "off sample-a"); err == nil || !strings.Contains(err.Error(), "Extension sample-a not found") {
 		t.Errorf("/extensions off from a guarded chat sender = %v, want it to reach the extension lookup", err)
 	}
-	// Local non-terminal frontends such as desktop and local windows are also allowed to start sign-in.
+	// The other surfaces of icebath's own clients may start a sign-in too.
 	for _, surface := range []string{"desktop", "local", "cli"} {
 		from := extensionsserver.FromSurface(ctx, surface, false)
 		if _, err := verbs.Run(from, cfg, dir, "signin sample-a:client-a"); err == nil ||

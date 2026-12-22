@@ -38,6 +38,14 @@ const (
 	Gone = "gone"
 )
 
+// Dues lists the dispositions in the order a listing groups tracked paths by.
+var Dues = []string{Auto, Ask, Keep, Drop, Gone}
+
+// Deletable reports whether Delete applies to an item with the disposition due.
+func Deletable(due string) bool {
+	return due == Auto || due == Ask || due == Keep
+}
+
 // Item pairs a tracked Entry with its evaluated cleanup disposition.
 type Item struct {
 	Entry
@@ -52,6 +60,8 @@ type Item struct {
 // Plan stores evaluated dispositions for all tracked entries.
 type Plan struct {
 	Items []Item
+	// When the entries were judged.
+	At time.Time
 }
 
 // Plan.Of returns all items in the plan matching due.
@@ -72,6 +82,19 @@ func Bytes(items []Item) int64 {
 		total += item.Size
 	}
 	return total
+}
+
+// Older returns the first moment after the plan was judged at which a tracked path is a day older than the plan says, which is when
+// its disposition can change, or zero with nothing tracked. A moment already past means the plan is out of date.
+func (p Plan) Older() time.Time {
+	var next time.Time
+	for _, item := range p.Items {
+		at := item.At.Add(time.Duration(item.Days+1) * 24 * time.Hour)
+		if at.After(p.At) && (next.IsZero() || at.Before(next)) {
+			next = at
+		}
+	}
+	return next
 }
 
 // days truncates age to full 24-hour days.
@@ -137,7 +160,7 @@ func (c *Cleanup) Plan(ctx context.Context, cfg *config.Config) (Plan, error) {
 		return Plan{}, err
 	}
 	now := time.Now()
-	plan := Plan{Items: make([]Item, 0, len(record.Entries))}
+	plan := Plan{Items: make([]Item, 0, len(record.Entries)), At: now}
 	for _, entry := range record.Entries {
 		plan.Items = append(plan.Items, c.judge(ctx, cfg, entry, now))
 	}
@@ -163,7 +186,7 @@ func (c *Cleanup) hold(profile string, cancel context.CancelFunc) (*sweeping, er
 	return active, nil
 }
 
-// release ends the sweep registered for profile and wakes whoever waits for it.
+// release ends the sweep registered for profile, wakes whoever waits for it and tells the listeners.
 func (c *Cleanup) release(profile string, active *sweeping) {
 	c.mu.Lock()
 	if c.running[profile] == active {
@@ -171,11 +194,12 @@ func (c *Cleanup) release(profile string, active *sweeping) {
 	}
 	c.mu.Unlock()
 	close(active.done)
+	c.told(profile)
 }
 
 var (
 	// ErrRunning indicates a cleanup pass is already active for the profile.
-	ErrRunning = errors.New("a cleanup pass for this profile is already in progress")
+	ErrRunning = errors.New("A cleanup run for this profile is already in progress. Try again when it ends.")
 	// ErrMoving indicates the profile's folder is being moved or deleted, so no cleanup pass starts for it.
 	ErrMoving = errors.New("This profile is being moved or deleted. Run disk cleanup again when that has finished.")
 	// ErrClosed indicates disk cleanup stopped because icebath is shutting down.
@@ -189,26 +213,38 @@ const saveWait = 10 * time.Second
 
 // Run deletes all entries with Auto disposition, prunes Gone and Drop entries, and updates the profile record.
 func (c *Cleanup) Run(ctx context.Context, cfg *config.Config, why string) (Run, error) {
-	return c.sweep(ctx, cfg, why, func(item Item) bool { return item.Due == Auto })
+	return c.sweep(ctx, cfg, why, "")
 }
 
-// Delete deletes a single tracked path on explicit user request unless protected.
+// Delete deletes a single tracked path on explicit user request, and leaves every other entry unchanged. A path that is never deleted
+// is refused with the reason, and is left tracked until the next run drops it.
 func (c *Cleanup) Delete(ctx context.Context, cfg *config.Config, path string) (Run, error) {
 	resolved := fsx.Resolved(fsx.ExpandHome(path))
 	record, err := c.Load(cfg)
 	if err != nil {
 		return Run{}, err
 	}
-	if !slices.ContainsFunc(record.Entries, func(e Entry) bool { return e.Path == resolved }) {
+	at := slices.IndexFunc(record.Entries, func(e Entry) bool { return e.Path == resolved })
+	if at < 0 {
 		return Run{}, fmt.Errorf("Path %s is not tracked by disk cleanup. Run /disk-cleanup status to list tracked paths.", path)
 	}
-	return c.sweep(ctx, cfg, ByPerson, func(item Item) bool {
-		return item.Path == resolved && (item.Due == Auto || item.Due == Ask || item.Due == Keep)
-	})
+	if item := c.judge(ctx, cfg, record.Entries[at], time.Now()); item.Due == Drop {
+		return Run{}, fmt.Errorf("%s is never deleted: %s. The next cleanup run stops tracking it, or run /disk-cleanup forget %s now.",
+			resolved, item.Why, resolved)
+	}
+	return c.sweep(ctx, cfg, ByPerson, resolved)
 }
 
-// sweep executes a cleanup pass over entries matching chosen and updates the profile record.
-func (c *Cleanup) sweep(ctx context.Context, cfg *config.Config, why string, chosen func(item Item) bool) (Run, error) {
+// sweep executes a cleanup pass and updates the profile record. With only empty it deletes every entry due Auto and stops tracking
+// every entry that is gone or never deleted. With only a tracked path it does so only for that entry, deleting it when Delete applies.
+func (c *Cleanup) sweep(ctx context.Context, cfg *config.Config, why, only string) (Run, error) {
+	within := func(item Item) bool { return only == "" || item.Path == only }
+	chosen := func(item Item) bool {
+		if only == "" {
+			return item.Due == Auto
+		}
+		return Deletable(item.Due)
+	}
 	profile := cfg.Profile()
 	// The sweep ends when its caller's context does, when the profile stops (Halt) and when the cleanup closes.
 	ctx, cancel := context.WithCancel(ctx)
@@ -217,6 +253,7 @@ func (c *Cleanup) sweep(ctx context.Context, cfg *config.Config, why string, cho
 	if err != nil {
 		return Run{}, err
 	}
+	c.told(profile)
 	defer c.release(profile, active)
 	defer context.AfterFunc(c.root, cancel)()
 	plan, err := c.Plan(ctx, cfg)
@@ -227,6 +264,7 @@ func (c *Cleanup) sweep(ctx context.Context, cfg *config.Config, why string, cho
 	var doomed []Item
 	for _, item := range plan.Items {
 		switch {
+		case !within(item):
 		case item.Due == Gone:
 			c.Log(cfg, fmt.Sprintf("STALE: %s (removed from tracking)", item.Path))
 		case item.Due == Drop:
@@ -249,7 +287,7 @@ func (c *Cleanup) sweep(ctx context.Context, cfg *config.Config, why string, cho
 	err = c.change(saving, cfg, func(record *Record) error {
 		gone := map[string]bool{}
 		for _, item := range plan.Items {
-			if item.Due == Gone || item.Due == Drop {
+			if within(item) && (item.Due == Gone || item.Due == Drop) {
 				gone[item.Path] = true
 			}
 		}
@@ -365,11 +403,14 @@ type Status struct {
 	Largest []Entry
 	Tracked int
 	Size    int64
-	// Cumulative bytes freed, deleted count, last run summary, and next scheduled run (zero if disabled).
+	// Cumulative bytes freed, deleted count and last run summary.
 	Freed   int64
 	Deleted int
 	Last    *Run
-	Next    time.Time
+	// Next scheduled pass, zero when scheduling is off or when a scheduled pass is due now.
+	Next time.Time
+	// DueNow is true when a scheduled pass is due: the runner starts it at its next look, within a minute, unless the profile is paused.
+	DueNow bool
 }
 
 // Status computes current tracked storage statistics for the active profile.
@@ -379,6 +420,9 @@ func (c *Cleanup) Status(cfg *config.Config) (Status, error) {
 		return Status{}, err
 	}
 	s := Status{Tracked: len(record.Entries), Freed: record.Freed, Deleted: record.Deleted, Last: record.Last, Next: c.next(cfg, record)}
+	if !s.Next.IsZero() && !time.Now().Before(s.Next) {
+		s.Next, s.DueNow = time.Time{}, true
+	}
 	for _, entry := range record.Entries {
 		s.Size += entry.Size
 		at := slices.IndexFunc(s.Categories, func(t Total) bool { return t.Category == entry.Category })

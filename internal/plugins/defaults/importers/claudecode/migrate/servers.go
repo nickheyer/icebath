@@ -149,7 +149,7 @@ func (r *reading) pluginServers(plugin installed, manifest map[string]any, from 
 			take(v, from+", mcpServers")
 		case string:
 			if ending := strings.ToLower(path.Ext(v)); ending == ".mcpb" || ending == ".dxt" {
-				r.left("Plugin " + plugin.id + " includes a packed MCP bundle (" + v + "); unpack it and add the server on the MCP servers page.")
+				r.left("Plugin " + plugin.id + " includes a packed MCP bundle (" + v + "). Unpack it and add the server with /mcp add <name> <command>.")
 			} else if at := inside(plugin.dir, v); at != "" {
 				read(at)
 			}

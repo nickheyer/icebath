@@ -251,8 +251,10 @@ func TestServicesSlashEnforcesScopedVisibilityAndHostOnlyControl(t *testing.T) {
 		}
 		for _, verb := range []string{runner.VerbUp, runner.VerbDown, runner.VerbOnce, runner.VerbRestart} {
 			_, err := invoke(ctx, verb+" helper-service")
-			if err == nil || err.Error() != runner.HostOnly {
-				t.Errorf("scoped %s err = %v, want %q", verb, err, runner.HostOnly)
+			want := "/services " + verb + " starts and stops the services every profile shares, so it runs only on a connection that " +
+				"reaches every profile of this server."
+			if err == nil || err.Error() != want {
+				t.Errorf("scoped %s err = %v, want %q", verb, err, want)
 			}
 			after, ok := standingOf(rn, "helper-service")
 			if !ok {
@@ -315,5 +317,35 @@ func TestServicesSlashEnforcesScopedVisibilityAndHostOnlyControl(t *testing.T) {
 	})
 	if err := assertUnrestricted("plain", context.Background()); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// The health line says what serves and where: a server inside a program for that program's own clients, a server at its address, a
+// server that listens nowhere, and one with problems. Services of other processes are headed by what each process is.
+func TestHealthSaysWhatServesAndWhere(t *testing.T) {
+	trouble := []server.Problem{{Name: "chatapps", Title: "Chat apps", Why: "Default Telegram failed to connect."}}
+	for _, c := range []struct {
+		name   string
+		health server.Health
+		want   string
+	}{
+		{"inside a program", server.Health{Inside: true},
+			"icebath is healthy: serving the clients of the program it runs in, with all desired services up and ready."},
+		{"at an address", server.Health{At: "127.0.0.1:7433"},
+			"icebath is healthy: serving at 127.0.0.1:7433 with all desired services up and ready."},
+		{"listening nowhere", server.Health{},
+			"This icebath server is not listening on any address, so health checks are unavailable."},
+		{"inside a program with a problem", server.Health{Inside: true, Problems: trouble},
+			"icebath is unhealthy:\n  Chat apps: Default Telegram failed to connect."},
+	} {
+		if got, _, _ := strings.Cut(said(c.health, nil), "\n\n"); got != c.want {
+			t.Errorf("%s: said %q, want %q", c.name, got, c.want)
+		}
+	}
+	got := said(server.Health{At: "127.0.0.1:7433"}, []runner.Standing{{PID: 41, Elsewhere: true}, {PID: 42, Server: true, Elsewhere: true}})
+	for _, want := range []string{"\nIn a program with an embedded icebath server, process 41:\n", "\nIn a standalone icebath server, process 42:\n"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("said %q, want a heading %q", got, want)
+		}
 	}
 }

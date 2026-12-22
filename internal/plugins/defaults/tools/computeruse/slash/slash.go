@@ -7,72 +7,127 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	cuconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/computeruse/config"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/computeruse/cua"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/computeruse/drivers"
+	cuserver "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/computeruse/server"
+	"github.com/nickheyer/icebath/v2/internal/profile"
+	"github.com/nickheyer/icebath/v2/internal/server"
 	"github.com/nickheyer/icebath/v2/internal/slash"
 	"github.com/nickheyer/icebath/v2/internal/slash/views"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
+// usage lists the /computer verbs.
+const usage = "[@profile] [status | drivers | health [<check>...] | permissions | grant]"
+
+// guide describes every /computer verb.
+const guide = "**/computer** says whether the agent can use the apps on the server's computer, and runs the driver's checks.\n\n" +
+	"- bare: the selected driver, whether it is ready, and each of its health checks that did not pass\n" +
+	"- `status`: the selected driver, where its program is, the version and runtime contract the program reports, its macOS " +
+	"permissions, and whether its servers answer\n" +
+	"- `drivers`: the drivers the profile can select in " + cuconfig.Backend + "\n" +
+	"- `health [<check>...]`: what each of the driver's health checks found, only the named checks when you name any\n" +
+	"- `permissions`: whether the driver has the macOS Accessibility and Screen Recording permissions\n" +
+	"- `grant`: ask macOS for each permission the driver lacks, then approve the prompt macOS shows on the server's computer\n\n" +
+	"Start with @profile to ask about another profile."
+
 type commands struct {
-	driver *cua.Driver
-	// catalog finds the driver the profile selected when it is not the built-in cua-driver, whose checks then do not apply.
-	catalog *drivers.Catalog
+	// verbs are the calls ComputerUseService answers, which /computer makes too.
+	verbs *cuserver.Verbs
 }
 
-// Register adds /computer to registry. driver reports whether the built-in program that sees and uses the screen is installed and
-// permitted, and catalog finds the driver an extension brings when the profile selected one.
-func Register(registry *slash.Registry, driver *cua.Driver, catalog *drivers.Catalog) {
-	c := commands{driver: driver, catalog: catalog}
-	registry.Register(slash.Commands{views.Of("computer", "[@profile]", "Let the agent use the apps on your screen", c.computer)})
+// Register adds /computer to registry, answering from verbs, the calls ComputerUseService answers. The grant verb needs the same ticket
+// grant as ComputerUseService.Grant.
+func Register(registry *slash.Registry, verbs *cuserver.Verbs) {
+	c := commands{verbs: verbs}
+	registry.Register(slash.Commands{{Name: "computer", Usage: usage, Help: "Let the agent use the apps on the server's computer",
+		LocalOnly: true, Sessionless: true, ReadOnly: true, UiAction: slash.OpenView("computer"), Run: c.run,
+		Who: []slash.Who{{Verbs: []string{"grant"}, Grant: server.CanLower,
+			Because: "asks macOS to let the computer use driver see and operate every app"}}}})
 }
 
-// computer says whether computer use works on this computer with the driver the profile selected. For the built-in cua-driver that is
-// whether the platform has it, whether its program is installed, and what each of its checks found. For a driver an extension brings
-// it is whether that driver is there and can run, since the cua-driver checks do not apply to it.
-func (c commands) computer(ctx context.Context, cfg *config.Config, _ *slash.Call, _ string) (string, error) {
-	if drivers.Selected(cfg) != cuconfig.Cua {
-		return c.elsewhere(ctx, cfg), nil
-	}
-	st, err := c.driver.Status(ctx, cfg, "")
-	if err != nil {
-		return "", fmt.Errorf("Computer use could not be checked. %s", strs.Full(err.Error()))
-	}
-	switch {
-	case !st.PlatformSupported:
-		return "Computer use is not available on " + st.Platform + ".", nil
-	case !st.Installed:
-		return "The computer use program is not installed. The computer view installs it, and so does /doctor.", nil
-	}
-	lines := []string{"The computer use program is installed."}
-	if st.Version != nil {
-		lines[0] = "The computer use program is installed, version " + *st.Version + "."
-	}
-	if st.Ready != nil {
-		if *st.Ready {
-			lines = append(lines, "It is ready to use.")
-		} else {
-			lines = append(lines, "It is not ready to use yet.")
+// run answers /computer: the summary when bare, or what its verb says.
+func (c commands) run(ctx context.Context, call *slash.Call) (string, error) {
+	cfg, rest := call.Config, strings.TrimSpace(call.Argument)
+	if named, after := profile.Split(rest); named != "" {
+		reached, err := views.Profile(ctx, cfg, named)
+		if err != nil {
+			return "", err
 		}
+		cfg, rest = reached, strings.TrimSpace(after)
 	}
-	for _, check := range st.Checks {
-		lines = append(lines, "- "+check.Label+": "+strings.TrimSpace(check.Status+" "+check.Message))
+	words, err := strs.Chat(rest)
+	if err != nil {
+		return slash.Answered("", slash.Wrong("computer", usage, err.Error()))
 	}
-	if st.Error != nil {
-		lines = append(lines, strs.Full(*st.Error))
+	verb := ""
+	if len(words) > 0 {
+		verb = strings.ToLower(words[0].Text)
 	}
+	if slash.Helping(verb) {
+		return guide, nil
+	}
+	given, err := slash.Parse("computer", verb, usage, slash.Options{}, rest, words[min(1, len(words)):])
+	if err != nil {
+		return slash.Answered("", err)
+	}
+	if verb != "health" && len(given.Words) > 0 {
+		return slash.Answered("", given.Wrong("/computer "+verb+" takes nothing after it."))
+	}
+	switch verb {
+	case "":
+		return c.summary(ctx, cfg)
+	case "drivers":
+		return drivered(c.verbs.Drivers(ctx, cfg)), nil
+	case "status":
+		st, err := c.verbs.Status(ctx, cfg)
+		if err != nil {
+			return "", unchecked(err)
+		}
+		return statused(st), nil
+	case "health":
+		report, err := c.verbs.Health(ctx, cfg, given.Words, nil)
+		if err != nil {
+			return "", unchecked(err)
+		}
+		return reported(report), nil
+	case "permissions":
+		permissions, err := c.verbs.Permissions(ctx, cfg)
+		if err != nil {
+			return "", unchecked(err)
+		}
+		return permitted(permissions), nil
+	case "grant":
+		permissions, err := c.verbs.Grant(ctx, cfg)
+		if err != nil {
+			return "", fmt.Errorf("Could not ask macOS for the permissions. %s", strs.Full(err.Error()))
+		}
+		return granted(permissions), nil
+	}
+	return slash.Answered("", slash.Wrong("computer", usage, "/computer has no verb "+strs.Typed(verb)+". Run /computer help for "+
+		"every verb."))
+}
+
+// summary says whether computer use works with the driver the profile selected: which driver it is and whether it is ready, and for
+// a driver with health checks that the profile's sessions use, the overall verdict and each check that did not pass.
+func (c commands) summary(ctx context.Context, cfg *config.Config) (string, error) {
+	st, err := c.verbs.Status(ctx, cfg)
+	if err != nil {
+		return "", unchecked(err)
+	}
+	said := headline(st)
+	// The program on the server's computer is not the one a sandboxed desktop's sessions use, so its checks say nothing about them.
+	if st.GetProblem() != "" || !st.GetSupported() || st.GetSandboxed() || !st.GetInstalled() || !st.GetDoctor() {
+		return said, nil
+	}
+	report, err := c.verbs.Health(ctx, cfg, nil, nil)
+	if err != nil {
+		return "", unchecked(err)
+	}
+	lines := append([]string{said}, failing(report)...)
+	lines = append(lines, "", "/computer health lists every check, and /computer status the program and its servers.")
 	return strings.Join(lines, "\n"), nil
 }
 
-// elsewhere says which driver an extension brings for the profile and whether it can run, or why it cannot be found.
-func (c commands) elsewhere(ctx context.Context, cfg *config.Config) string {
-	d, err := c.catalog.Active(cfg)
-	switch {
-	case err != nil:
-		return strs.Full(err.Error())
-	case d.Available != nil && d.Available(ctx, cfg):
-		return fmt.Sprintf("The computer use driver is %s (%s), from the %s extension, and it can run.", d.Title, d.Name, d.From)
-	}
-	return fmt.Sprintf("The computer use driver is %s (%s), from the %s extension, and it cannot run right now. Check the extension in "+
-		"/extensions, or choose another Driver in computer use settings.", d.Title, d.Name, d.From)
+// unchecked wraps err in the sentence that says computer use could not be checked.
+func unchecked(err error) error {
+	return fmt.Errorf("Computer use could not be checked. %s", strs.Full(err.Error()))
 }

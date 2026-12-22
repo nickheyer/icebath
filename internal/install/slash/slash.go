@@ -6,31 +6,34 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/nickheyer/icebath/v2/internal/client"
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/install"
 	installserver "github.com/nickheyer/icebath/v2/internal/install/server"
 	"github.com/nickheyer/icebath/v2/internal/server"
 	"github.com/nickheyer/icebath/v2/internal/slash"
-	"github.com/nickheyer/icebath/v2/internal/tools"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 const usage = "[status | install [--start] [--boot | --manual] | start | stop [--yes] | restart [--yes] | remove]"
 
 type commands struct {
+	host   *server.Server
 	daemon *install.Daemon
 	config *config.Config
 }
 
-// Register adds the /service command for the daemon's settings folder.
-func Register(registry *slash.Slash, d *install.Daemon, cfg *config.Config) {
-	registry.Register(commands{daemon: d, config: cfg})
+// Register adds the /service command for the daemon's settings folder, which host serves.
+func Register(registry *slash.Slash, host *server.Server, d *install.Daemon, cfg *config.Config) {
+	registry.Register(commands{host: host, daemon: d, config: cfg})
 }
 
 func (c commands) Commands(*config.Config) []slash.Command {
 	return []slash.Command{{Name: "service", Usage: usage, Help: "Keep the icebath server running in the background on this computer",
-		Run: c.run}}
+		Run: c.run,
+		// Only a client on the server's computer connected for every profile changes what runs there: never a chat, and never a client
+		// on another computer. It is held as DaemonService holds the same change.
+		Who: []slash.Who{{Verbs: []string{"install", "start", "stop", "restart", "remove", "uninstall"}, Callers: slash.Here, Host: true,
+			Grant: server.CanLower, Because: "changes what runs on the server's computer"}}}}
 }
 
 // run handles /service: a report without words, else one change to the background service of the settings folder.
@@ -59,16 +62,11 @@ func (c commands) run(ctx context.Context, call *slash.Call) (string, error) {
 	}
 	switch {
 	case len(given.Words) == 0, verb == "status":
-		return said(installserver.Look(ctx, c.daemon, c.config)), nil
+		return said(installserver.Look(ctx, c.host, c.daemon, c.config)), nil
 	case slash.Helping(verb):
 		return help(), nil
 	case len(given.Words) > 1:
 		return slash.Answered("", given.Wrong("/service "+verb+" takes no further words."))
-	}
-	// Only a terminal on the computer of the server changes what runs there: never a chat, and never a client on another computer.
-	if call.Commands != nil || !tools.Local(call.Platform) || !server.Here(ctx) {
-		return "", errors.New("/service " + verb + " changes what runs on the computer of the server, so it runs only in an icebath " +
-			"terminal on that computer.")
 	}
 	var unit install.Unit
 	var lines []string
@@ -93,7 +91,7 @@ func (c commands) run(ctx context.Context, call *slash.Call) (string, error) {
 	case "remove", "uninstall":
 		unit, lines, err = c.daemon.Remove(ctx)
 	default:
-		return slash.Answered("", given.Wrong("Unknown /service subcommand: "+verb+"."))
+		return slash.Answered("", given.Wrong("Unknown /service verb: "+verb+"."))
 	}
 	if err != nil {
 		return "", err
@@ -159,24 +157,30 @@ func said(report installserver.Report) string {
 		b.WriteString(report.Managed + " declares icebath on this computer and writes its service.\n")
 	}
 	seen := report.Runtime
-	switch {
-	case seen.State == client.StateReady:
-		b.WriteString("Server: ready at " + seen.Identity.Address + ", process " + strconv.Itoa(seen.Identity.PID) + ", icebath " +
-			seen.Identity.Version + ".\n")
-		if seen.Outdated() {
-			b.WriteString("The server runs another build than this icebath. Restart it with /service restart to run the current one.\n")
-		}
-	case seen.State == client.StateAbsent:
-		b.WriteString("Server: no icebath server serves this settings folder. Each terminal serves itself until one runs.\n")
-	case report.Detail != "":
-		b.WriteString("Server: " + seen.State + ". " + report.Detail + "\n")
-	default:
+	if seen.State == server.StateReady {
+		b.WriteString("Server: ready at " + seen.Address + ", process " + strconv.Itoa(seen.PID) + ", icebath " + seen.Version + ".\n")
+	} else {
 		b.WriteString("Server: " + seen.State + ".\n")
 	}
 	if report.Working != "" {
 		b.WriteString("Work under way: " + report.Working + "\n")
 	}
-	if seen.UpdatePaused {
+	if observed := report.Observed; observed.Outdated() {
+		build := "another build of icebath than this one"
+		if version := observed.Identity.Version; version != "" {
+			build = "icebath " + version + ", another build than this one"
+		}
+		if observed.Identity.Embedded {
+			b.WriteString("The program that hosts this settings folder runs " + build + ". Whoever runs that program restarts it on a " +
+				"newer build of it.\n")
+		} else {
+			b.WriteString("This settings folder's server runs " + build + ", so it needs a restart: /update restart.\n")
+		}
+	}
+	if !report.Serving && report.Detail != "" {
+		b.WriteString(report.Detail + "\n")
+	}
+	if report.UpdatePaused {
 		b.WriteString("An update of icebath is in progress, so nothing is started until it finishes.\n")
 	}
 	for _, parked := range report.Parked {

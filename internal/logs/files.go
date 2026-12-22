@@ -170,14 +170,3 @@ func Inside(cfg *config.Config, file Log) (Log, bool) {
 	measure(&file, cfg.GetInt(logsconfig.Backups))
 	return file, len(paths) > 0
 }
-
-// Every returns all file paths for f including up to keep rotated backups, ordered oldest to newest.
-func (f Log) Every(keep int) []string {
-	var out []string
-	for _, at := range f.Paths {
-		older := logx.Older(at, keep)
-		slices.Reverse(older)
-		out = append(append(out, older...), at)
-	}
-	return out
-}

@@ -258,7 +258,7 @@ func (u *Uninstall) Plan(ctx context.Context, scope Scope) (Plan, error) {
 			Remove: func(context.Context) error { return u.profiles.Stop(name) }}
 		plan.Items = append(plan.Items, item(scope, activity, ""))
 	}
-	// The service that runs icebath server for this settings folder would start a removed program, or recreate removed data, at every boot.
+	// The service that runs the icebath server for this settings folder would start a removed program, or recreate removed data, at every boot.
 	for _, service := range services(ctx, u.config.Dir()) {
 		plan.Items = append(plan.Items, item(scope, service, ""))
 	}

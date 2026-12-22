@@ -14,7 +14,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Event kinds delivered to task subscribers; archived and unblocked events only advance the cursor silently.
+// Event kinds delivered to task subscribers. Archived and unblocked events only advance the cursor silently.
 var kinds = []string{board.EventCompleted, board.EventBlocked, board.EventGaveUp, board.EventCrashed, board.EventTimedOut, board.EventStatus,
 	board.EventArchived, board.EventUnblocked, board.EventBlockLoop, board.EventReview, board.EventChanges}
 

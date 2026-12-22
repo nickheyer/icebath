@@ -29,7 +29,7 @@ func (c checks) Checks(*config.Config) []doctor.Check {
 	}
 }
 
-// declared validates declared webhook routes and reports any UI-created hooks shadowed by a declared route.
+// declared validates declared webhook routes and reports any saved hooks shadowed by a declared route.
 func (c checks) declared(ctx context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	declared, hidden, err := c.hooks.Declared(ctx, cfg)
 	if err != nil {
@@ -42,7 +42,7 @@ func (c checks) declared(ctx context.Context, cfg *config.Config) ([]doctor.Find
 			reads++
 			continue
 		}
-		fix := "Fix " + hook.Setting + " in Settings under Webhooks -> Declared routes. Events are rejected until fixed."
+		fix := "Fix " + hook.Setting + " under Webhooks, Declared routes in /settings. Events are rejected until fixed."
 		if hook.Managed != "" {
 			fix = "Managed by administrator: " + hook.Problem
 		}
@@ -51,8 +51,8 @@ func (c checks) declared(ctx context.Context, cfg *config.Config) ([]doctor.Find
 	}
 	for _, name := range hidden {
 		out = append(out, doctor.Finding{Status: doctor.Warn, Text: "Webhook " + name + " (from /webhooks) is shadowed by a declared " +
-			"route with the same name", Key: "hidden:" + name, Fix: "Rename one of them. Until then, events for " + name +
-			" go to the declared route."})
+			"route with the same name", Key: "hidden:" + name, Fix: "Rename one of them, such as with /webhooks edit " + name +
+			" name=<new name>. Until then, events for " + name + " go to the declared route."})
 	}
 	if len(out) == 0 && reads > 0 {
 		out = append(out, doctor.Finding{Status: doctor.Good, Text: strs.Agreeing(reads, "declared route", "is valid", "are valid")})
@@ -81,8 +81,8 @@ func (c checks) signatures(_ context.Context, cfg *config.Config) ([]doctor.Find
 		}
 		if hook.Unsigned {
 			out = append(out, doctor.Finding{Status: doctor.Warn, Text: "Webhook " + hook.Name + " accepts unsigned events",
-				Key: "unsigned:" + hook.Name, Fix: "Enable signature verification in /webhooks and configure the secret on the sender. Until " +
-					"then, any local process can post to it."})
+				Key: "unsigned:" + hook.Name, Fix: "Run /webhooks edit " + hook.Name + " unsigned=no to verify signatures, then configure the " +
+					"secret on the sender. Until then, any local process can post to it."})
 			continue
 		}
 		checked++
@@ -95,7 +95,7 @@ func (c checks) signatures(_ context.Context, cfg *config.Config) ([]doctor.Find
 			if seen++; seen > lookedAt {
 				break
 			}
-			// Body-only GenericV1 and Icebath signatures lack timestamps; GitLab token security is checked separately.
+			// Body-only GenericV1 and Icebath signatures lack timestamps. GitLab token security is checked separately.
 			switch r.Scheme {
 			case hooksig.GenericV1:
 				weak++
@@ -110,12 +110,13 @@ func (c checks) signatures(_ context.Context, cfg *config.Config) ([]doctor.Find
 			out = append(out, doctor.Finding{Status: doctor.Warn, Text: "Events for webhook " + hook.Name + " sign the body without a timestamp",
 				Detail: strs.Count(weak, "recent event") + " signed with " + header, Key: "replayable:" + hook.Name,
 				Fix: "Captured events can be replayed. Update the sender to include " + hooksig.TimestampHeader + " and sign with " +
-					hooksig.SignatureV2Header + " (see How to sign in /webhooks), then select Generic with timestamp as Signature."})
+					hooksig.SignatureV2Header + ", then run /webhooks sign " + hook.Name + " and set scheme=generic with /webhooks edit " +
+					hook.Name + "."})
 		}
 		if previous > 0 && time.Now().Before(hook.PreviousUntil) {
 			out = append(out, doctor.Finding{Status: doctor.Warn, Text: "Sender for webhook " + hook.Name + " still signs with the previous secret",
 				Detail: "Previous secret expires " + hook.PreviousUntil.Local().Format("Jan 2 15:04") + ".", Key: "old-secret:" + hook.Name,
-				Fix: "Update the sender with the new secret shown on rotation, or rotate the secret again in /webhooks."})
+				Fix: "Update the sender with the new secret shown on rotation, or rotate the secret again with /webhooks rotate " + hook.Name + "."})
 		}
 	}
 	if len(out) == 0 && checked > 0 {
@@ -129,7 +130,7 @@ func (c checks) listener(ctx context.Context, cfg *config.Config) ([]doctor.Find
 	hooks, _, err := c.hooks.Hooks(cfg)
 	if err != nil {
 		return []doctor.Finding{{Status: doctor.Fail, Text: "Cannot read this profile's webhooks", Detail: doctor.Said(err), Key: "unread",
-			Fix: "Repair or remove the webhooks file in the profile directory."}}, nil
+			Fix: "Repair or remove " + server.File(cfg) + "."}}, nil
 	}
 	active := 0
 	var out []doctor.Finding
@@ -151,7 +152,8 @@ func (c checks) listener(ctx context.Context, cfg *config.Config) ([]doctor.Find
 			if scheduler, err := c.host.Scheduler(); err == nil {
 				if _, err := scheduler.Job(ctx, cfg, hook.CronJob); err != nil {
 					out = append(out, doctor.Finding{Status: doctor.Fail, Text: "Webhook " + hook.Name + " references a missing scheduled job",
-						Detail: hook.CronJob, Fix: "Choose an existing job for " + hook.Name + " in /webhooks.", Key: "job:" + hook.Name})
+						Detail: hook.CronJob, Fix: "Choose an existing job with /webhooks edit " + hook.Name + " cron_job=<job>.",
+						Key: "job:" + hook.Name})
 				}
 			}
 		}
@@ -163,13 +165,13 @@ func (c checks) listener(ctx context.Context, cfg *config.Config) ([]doctor.Find
 	switch {
 	case !listener.GetEnabled():
 		out = append(out, doctor.Finding{Status: doctor.Warn, Text: "This profile has webhooks, but the listener is disabled",
-			Fix: "Enable the listener in /webhooks to receive events.", Key: "off"})
+			Fix: "Turn on Receive under Webhooks, Listener in /settings to receive events.", Key: "off"})
 	case !listener.GetListening():
 		out = append(out, doctor.Finding{Status: doctor.Fail, Text: "The webhook listener could not start", Detail: listener.GetProblem(),
-			Fix: "Check the listener address in /webhooks and make sure its port is available.", Key: "deaf"})
+			Fix: "Check Address under Webhooks, Listener in /settings and make sure its port is free.", Key: "deaf"})
 	case !listener.GetServed():
 		out = append(out, doctor.Finding{Status: doctor.Warn, Text: "No service is processing this profile's webhook events",
-			Fix: "Start icebath server or keep this profile open in the terminal app.", Key: "unserved"})
+			Fix: "Start icebath to process this profile's webhook events.", Key: "unserved"})
 	default:
 		out = append(out, doctor.Finding{Status: doctor.Good, Text: strs.Agreeing(active, "webhook", "is", "are") + " active",
 			Detail: listener.GetAddress()})

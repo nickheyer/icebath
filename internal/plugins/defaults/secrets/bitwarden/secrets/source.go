@@ -1,7 +1,7 @@
-// Package secrets implements the Bitwarden Secrets Manager secret source backed by bws.
 package secrets
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"strings"
@@ -14,9 +14,9 @@ import (
 )
 
 const authRemedy = "Create a new access token in the Bitwarden web app under Secrets Manager › Machine accounts › Access tokens, then replace " +
-	"the Bitwarden token in /secrets. If your account is in another region, run Bitwarden setup again and select that region."
+	"the Bitwarden token from your icebath client. If your account is in another region, set up Bitwarden again and choose that region."
 
-// Store provides Bitwarden secret fetching shared across the secrets source, gRPC service, and CLI commands.
+// Store provides Bitwarden secret fetching to the secrets source and the BitwardenService.
 type Store struct {
 	Bws
 	registry *secrets.Registry
@@ -56,9 +56,47 @@ func (s *Store) Needs(ctx context.Context, f secrets.Fetch) (string, string) {
 	case s.Unconfigured(cfg) != "":
 		return "Needs a project", "No Bitwarden project is selected."
 	case !cfg.GetBool(bitwardenconfig.AutoInstall) && s.Find(ctx, cfg, false) == "":
-		return "Needs bws", "bws is not installed, and Autoinstall is disabled. Install it in /programs."
+		return "Needs bws", "bws is not installed, and " + bitwardenconfig.AutoInstall + " is off. Install it with /programs install bws."
 	}
 	return "", ""
+}
+
+// Describe says the project and the server Bitwarden loads from, the bws program and the store's own settings, giving a setting
+// written as a ${NAME} reference as written.
+func (s *Store) Describe(ctx context.Context, f secrets.Fetch) []secrets.Fact {
+	cfg := f.Config
+	project := secrets.AsWritten(cfg, bitwardenconfig.ProjectID, cmp.Or(strings.TrimSpace(cfg.GetString(bitwardenconfig.ProjectID)), "None"))
+	server := strings.TrimSpace(cfg.GetString(bitwardenconfig.ServerURL))
+	shown := secrets.AsWritten(cfg, bitwardenconfig.ServerURL, server)
+	if server == "" {
+		server = strings.TrimSpace(f.Env[bitwardenconfig.ServerURLEnv])
+		shown = server + " from " + bitwardenconfig.ServerURLEnv
+	}
+	if server == "" {
+		shown = USServer
+	}
+	program := "Not installed"
+	if binary := s.Find(ctx, cfg, false); binary != "" {
+		program = binary + ", " + s.Version(ctx, binary)
+	}
+	return []secrets.Fact{
+		{Label: "Project", Value: project},
+		{Label: "Server", Value: shown},
+		{Label: "Region", Value: TitleOf(RegionOf(server))},
+		{Label: "Program", Value: program},
+		{Label: "Override existing", Value: secrets.AsWritten(cfg, bitwardenconfig.Override, onOff(cfg.GetBool(bitwardenconfig.Override)))},
+		{Label: "Cache", Value: secrets.AsWritten(cfg, bitwardenconfig.CacheTTL, strs.Span(cfg.GetDuration(bitwardenconfig.CacheTTL)))},
+		{Label: "Offline copy", Value: secrets.AsWritten(cfg, bitwardenconfig.EncryptedOn, onOff(cfg.GetBool(bitwardenconfig.EncryptedOn)))},
+		{Label: "Autoinstall", Value: secrets.AsWritten(cfg, bitwardenconfig.AutoInstall, onOff(cfg.GetBool(bitwardenconfig.AutoInstall)))},
+	}
+}
+
+// onOff says a switch setting.
+func onOff(on bool) string {
+	if on {
+		return "On"
+	}
+	return "Off"
 }
 
 // TokenEnv returns the resolved environment variable name holding the Bitwarden access token.
@@ -84,7 +122,7 @@ func (s *Store) Fetch(ctx context.Context, f secrets.Fetch) secrets.Result {
 	project := strings.TrimSpace(cfg.GetString(bitwardenconfig.ProjectID))
 	binary := s.Find(ctx, cfg, cfg.GetBool(bitwardenconfig.AutoInstall))
 	if binary == "" {
-		return secrets.Failed("bws is not installed, and Bitwarden Autoinstall is disabled. Install it in /programs.", secrets.BinaryMissing)
+		return secrets.Failed("bws is not installed, and "+bitwardenconfig.AutoInstall+" is off. Install it with /programs install bws.", secrets.BinaryMissing)
 	}
 	got, warnings, err := s.Pull(ctx, cfg, Pull{Token: token, Project: project, Server: strings.TrimSpace(cfg.GetString(bitwardenconfig.ServerURL)),
 		Binary: binary, Dir: cfg.ProfileDir(cfg.Profile()), TTL: cfg.GetDuration(bitwardenconfig.CacheTTL), Cache: !f.Fresh,

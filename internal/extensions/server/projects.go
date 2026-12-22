@@ -127,7 +127,7 @@ func (v *Verbs) project(ctx context.Context, cfg *config.Config, folder, line st
 	}
 	host := v.service.host
 	if !extensions.ProjectsOn(cfg) {
-		return "Project extensions are disabled for this profile. Enable Project extensions in /extensions settings.", nil
+		return "Project extensions are disabled for this profile. Enable Project extensions with /settings extensions.projects.", nil
 	}
 	if folder == "" {
 		return "", given.Wrong("No working directory is active for this session. Run this command inside a project directory.")

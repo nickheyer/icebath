@@ -7,6 +7,7 @@
 package camofoxv1
 
 import (
+	_ "github.com/nickheyer/icebath/v2/pkg/gen/icebath/options/v1"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	reflect "reflect"
@@ -21,6 +22,7 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
+// Asks how the Camofox server of a profile stands.
 type StatusRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Target profile. Defaults to the active profile when empty.
@@ -66,13 +68,15 @@ func (x *StatusRequest) GetProfile() string {
 	return ""
 }
 
+// How the Camofox server of a profile stands.
 type StatusResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Configured server URL, or empty if unset.
 	Url string `protobuf:"bytes,1,opt,name=url,proto3" json:"url,omitempty"`
 	// Identity strategy used to select a Camofox user for sessions.
-	Identity  string `protobuf:"bytes,2,opt,name=identity,proto3" json:"identity,omitempty"`
-	Reachable bool   `protobuf:"varint,3,opt,name=reachable,proto3" json:"reachable,omitempty"`
+	Identity string `protobuf:"bytes,2,opt,name=identity,proto3" json:"identity,omitempty"`
+	// True if the server answers at url.
+	Reachable bool `protobuf:"varint,3,opt,name=reachable,proto3" json:"reachable,omitempty"`
 	// VNC URL for viewing the browser, or empty if unavailable.
 	Vnc           string `protobuf:"bytes,4,opt,name=vnc,proto3" json:"vnc,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -137,10 +141,13 @@ func (x *StatusResponse) GetVnc() string {
 	return ""
 }
 
+// Saves the Camofox server of a profile.
 type SetupRequest struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	Url     string                 `protobuf:"bytes,2,opt,name=url,proto3" json:"url,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile. Defaults to the active profile when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Address of the server; the local default (http://localhost:9377) when empty.
+	Url string `protobuf:"bytes,2,opt,name=url,proto3" json:"url,omitempty"`
 	// Bearer token for the server. Existing token is preserved when empty.
 	ApiKey        string `protobuf:"bytes,3,opt,name=api_key,json=apiKey,proto3" json:"api_key,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -198,9 +205,11 @@ func (x *SetupRequest) GetApiKey() string {
 	return ""
 }
 
+// The Camofox server as saved.
 type SetupResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Status        *StatusResponse        `protobuf:"bytes,1,opt,name=status,proto3" json:"status,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// How the server stands after the save.
+	Status        *StatusResponse `protobuf:"bytes,1,opt,name=status,proto3" json:"status,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -246,7 +255,7 @@ var File_icebath_plugins_camofox_v1_camofox_proto protoreflect.FileDescriptor
 
 const file_icebath_plugins_camofox_v1_camofox_proto_rawDesc = "" +
 	"\n" +
-	"(icebath/plugins/camofox/v1/camofox.proto\x12\x1aicebath.plugins.camofox.v1\")\n" +
+	"(icebath/plugins/camofox/v1/camofox.proto\x12\x1aicebath.plugins.camofox.v1\x1a icebath/options/v1/options.proto\")\n" +
 	"\rStatusRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\"n\n" +
 	"\x0eStatusResponse\x12\x10\n" +
@@ -259,10 +268,10 @@ const file_icebath_plugins_camofox_v1_camofox_proto_rawDesc = "" +
 	"\x03url\x18\x02 \x01(\tR\x03url\x12\x17\n" +
 	"\aapi_key\x18\x03 \x01(\tR\x06apiKey\"S\n" +
 	"\rSetupResponse\x12B\n" +
-	"\x06status\x18\x01 \x01(\v2*.icebath.plugins.camofox.v1.StatusResponseR\x06status2\xcf\x01\n" +
-	"\x0eCamofoxService\x12_\n" +
-	"\x06Status\x12).icebath.plugins.camofox.v1.StatusRequest\x1a*.icebath.plugins.camofox.v1.StatusResponse\x12\\\n" +
-	"\x05Setup\x12(.icebath.plugins.camofox.v1.SetupRequest\x1a).icebath.plugins.camofox.v1.SetupResponseB\x87\x02\n" +
+	"\x06status\x18\x01 \x01(\v2*.icebath.plugins.camofox.v1.StatusResponseR\x06status2\xe1\x01\n" +
+	"\x0eCamofoxService\x12h\n" +
+	"\x06Status\x12).icebath.plugins.camofox.v1.StatusRequest\x1a*.icebath.plugins.camofox.v1.StatusResponse\"\a\xa0\xbb\x18\x02\x90\x02\x01\x12e\n" +
+	"\x05Setup\x12(.icebath.plugins.camofox.v1.SetupRequest\x1a).icebath.plugins.camofox.v1.SetupResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02B\x87\x02\n" +
 	"\x1ecom.icebath.plugins.camofox.v1B\fCamofoxProtoP\x01ZLgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/camofox/v1;camofoxv1\xa2\x02\x03IPC\xaa\x02\x1aIcebath.Plugins.Camofox.V1\xca\x02\x1aIcebath\\Plugins\\Camofox\\V1\xe2\x02&Icebath\\Plugins\\Camofox\\V1\\GPBMetadata\xea\x02\x1dIcebath::Plugins::Camofox::V1b\x06proto3"
 
 var (

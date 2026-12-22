@@ -8,7 +8,7 @@ source: https://docs.comfy.org/agent-tools/cloud
 
 # Comfy Cloud provides a hosted remote MCP server (Streamable HTTP) with native
 # MCP OAuth 2.1 + Dynamic Client Registration, matching the linear entry.
-# icebath's MCP client + mcp_oauth_manager handle discovery, PKCE, token
+# icebath's MCP client handles discovery, PKCE, token
 # exchange, and refresh, with nothing to install locally.
 transport:
   type: http
@@ -28,7 +28,7 @@ auth:
 # to what an agent needs to discover, generate, and fetch results (~9-12k tokens).
 #
 # Deliberately excluded from the default (opt back in any time with
-# `icebath mcp configure comfy-cloud`):
+# `/mcp tools comfy-cloud on <tool>`):
 #   - cql, get_server_info: power-user / debug probes
 #   - submit_batch, get_batch_status, get_batch_output, wait_for_batch:
 #     batch variants of the job lifecycle
@@ -72,4 +72,5 @@ post_install: >-
   Plans are at https://www.comfy.org/cloud.
 
   20 of its tools start turned on: search, generation, jobs, and billing. Turn
-  on batch jobs, saved workflows, and App Mode under Tools on its page in /mcp.
+  on batch jobs, saved workflows, and App Mode with
+  /mcp tools comfy-cloud on <tool>.

@@ -3,21 +3,37 @@ syntax = "proto3";
 package icebath.slash.v1;
 
 // Slash commands as one caller gets them. Every answer here is for the caller: its surface, the client kind and client features its
-// window declared in ServerService.Declare, and its folder decide which commands it is offered. A command that is not offered is not
-// listed, not completed, not suggested, and refused when it is run.
+// window declared in ServerService.Declare, the connection it came over, and its folder decide which commands, and which verbs of
+// them, it is offered. A command that is not offered is not listed, not completed, not suggested, and refused when it is run.
+//
+// Every listed command runs on the server. A client's own commands are the client's: the server neither lists nor runs a command that
+// only asks a client to act. What a command asks of a client beside its text is a UiAction in its answer (AgentService.Command).
 service SlashService {
   // Returns the commands offered to the caller.
-  rpc List(ListRequest) returns (ListResponse);
+  rpc List(ListRequest) returns (ListResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
   // Returns ranked command, skill, and argument completions for a partially typed slash command line.
-  rpc Complete(CompleteRequest) returns (CompleteResponse);
-  // Returns the single best continuation of a partially typed line, for a client to show as ghost text after the cursor.
-  rpc Suggest(SuggestRequest) returns (SuggestResponse);
+  rpc Complete(CompleteRequest) returns (CompleteResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Returns the single best continuation of a partially typed line.
+  rpc Suggest(SuggestRequest) returns (SuggestResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
 }
 
+// One slash command as the caller is offered it, with the facts a client needs to offer it well, all computed by the server from the
+// declarations the command runs by.
 message Command {
+  // Name the command is called by, without the slash.
   string name = 1;
+  // Other names the command is called by. A name another command holds is left out.
   repeated string aliases = 2;
+  // What the command takes after its name, in the usage grammar: words, "<placeholder>", "[optional part]", "a|b" choices and "..."
+  // repeats. In the caller's language.
   string usage = 3;
+  // What the command does, in a short phrase in the caller's language.
   string help = 4;
   // True if this command loads a skill or skill bundle (grouped separately from built-in commands).
   bool skill = 5;
@@ -27,7 +43,8 @@ message Command {
   bool bundled = 7;
   // Invocation count used as a tie-breaker when ranking matching skills.
   int64 uses = 8;
-  // True if provided by a user, extension, or project rather than built into icebath; only the first is shown in browse listings.
+  // True for a command a user, an extension or a project provides rather than icebath itself. Completing an empty name offers at most
+  // the first 30 of them.
   bool extra = 9;
   // Section heading in listings, such as Commands, Skills, or This project.
   string group = 10;
@@ -39,16 +56,25 @@ message Command {
   string busy = 12;
   // Forms of the command that have their own name in a chat app's command permissions.
   repeated Form forms = 13;
-  // True for a command kept to icebath's own clients and the command line. A chat platform is never offered it.
+  // True for a command kept to icebath's own clients. A chat platform is never offered it.
   bool local_only = 14;
-  // What the bare command asks the caller's client to show or do. Unset for a command that only answers with text.
+  // What the bare command asks the caller's client to show or do beside its text. Unset for a command that only answers with text,
+  // and for a client action the caller's client did not declare it performs, which the command does not ask of it.
   UiAction ui_action = 15;
   // True when the command runs inside a session. False when it runs with a profile and a folder alone, before any session exists.
   bool needs_session = 16;
-  // Client kinds the command is for, from the setting it edits: "desktop", "webapp", "tui", "mobile" or "cli". Empty means every kind.
-  repeated string clients = 17;
   // Client features a client must declare in ServerService.Declare to be offered the command. Empty means none.
   repeated string needs = 18;
+  // True when the command needs an argument: no way of reading its usage accepts the command alone. A client that completes the name
+  // of a command that needs none may send it at once.
+  bool argument_required = 19;
+  // The words the argument may start with to pick one of the things the command does, before or after an "@profile" word, each with
+  // who may run the command with it. Only the verbs the caller may run are listed.
+  repeated Verb verbs = 20;
+  // Who may run the command.
+  Who who = 21;
+  // True when the command changes nothing in the session, so a window that watches a session another window holds may run it there.
+  bool read_only = 22;
 }
 
 // A way of calling a command that is permitted separately from the rest of the command, such as the /goal forms that manage the
@@ -58,82 +84,149 @@ message Form {
   string key = 1;
   // Argument text that selects the form, as shown in the command's usage.
   string usage = 2;
+  // What the form does, in the caller's language.
   string help = 3;
 }
 
-// What a UiAction asks a client for. Each kind draws its target from a vocabulary a client can read from this server.
+// A word a command's argument may start with to pick one of the things the command does.
+message Verb {
+  // The word, as the command's usage spells it. A command reads it in any letter case.
+  string word = 1;
+  // Who may run the command with this verb: what the command's rules for the whole command and for the verb ask together.
+  Who who = 2;
+}
+
+// The kinds of caller a command tells apart when it says who may run it.
+enum CallerKind {
+  CALLER_KIND_UNSPECIFIED = 0;
+  // An icebath client on the server's computer: one in the server's own process, or one whose ticket this computer's control channel
+  // minted for it. Whether its connection reaches every profile is said apart (Who.host).
+  CALLER_KIND_HERE = 1;
+  // An icebath client not known to be on the server's computer: one on another computer, or one that signed in with a password.
+  CALLER_KIND_AWAY = 2;
+  // A sender in a chat app, and every other source of work that is no icebath client, such as a code editor, a webhook or a scheduled
+  // job.
+  CALLER_KIND_CHAT = 3;
+  // A process the agent started, connected with the ticket the server minted for it.
+  CALLER_KIND_AGENT = 4;
+}
+
+// Who may run a command, or a command with one verb. A command refuses everyone else before it does anything, with a sentence that says
+// why.
+message Who {
+  // The kinds of caller that may run it.
+  repeated CallerKind callers = 1;
+  // True when it acts on the whole server, so it runs only on a connection that reaches every profile: a connection whose ticket
+  // reaches a single profile may not run it.
+  bool host = 2;
+  // The ticket capability a connection a ticket authenticated must carry to run it, the one the RPC that does the same is held to, such
+  // as "protections:lower". A connection nothing proves the user started waits for /confirm where that RPC would. Empty when none.
+  string grant = 3;
+}
+
+// What a UiAction asks a client for. Each kind draws its target from a vocabulary a client can read from this server, and each is part
+// of the answer of a command that runs on the server: the command's text is complete without it.
 enum UiActionKind {
   UI_ACTION_KIND_UNSPECIFIED = 0;
-  // Open the view of a feature. The target is the name of the slash command that owns the view, as SlashService.List gives it.
+  // Show the client's view of a set of the server's own data. The target is the name of the command that owns the data, as
+  // SlashService.List gives it, and the argument is what the command was given, which names the part of the data to show, such as
+  // "@work" or a verb. Every client is asked: one with no view of that data shows the command's text, which holds the same facts.
   UI_ACTION_KIND_OPEN_VIEW = 1;
-  // Open a settings section. The target is the key of the section, as ConfigService gives it.
+  // Show a settings section. The target is the key of the section, as ConfigService gives it. Every client is asked.
   UI_ACTION_KIND_OPEN_AREA = 2;
-  // Open one setting for editing. The target is the key of the setting, as ConfigService gives it.
+  // Show one setting for editing. The target is the key of the setting, as ConfigService gives it. Every client is asked.
   UI_ACTION_KIND_OPEN_SETTING = 3;
-  // Do something only the client can do, such as redrawing its screen. The target is the name of the slash command the client
-  // performs. The command is offered only to a client that declared the client feature "action.<target>".
+  // Do work only the client can do, on its own computer, with what the command answered. The target names the action and the argument
+  // is what the action works on. A command asks it only of a client that declared the client feature "action.<target>", which the
+  // server offers in ServerService.Declare. The actions:
+  //   - "open": open the link the argument holds in a browser on the client's computer, such as the page that signs the person in to a
+  //     service. Nothing is sent back: what the page does reaches the server on its own way. A link that works only on the server's
+  //     computer, such as a sign-in that returns to a loopback address of the server, is asked of a client on that computer alone.
   UI_ACTION_KIND_CLIENT_ACTION = 4;
+  // Show a widget an extension serves (icebath.extensions.v1.WidgetService). The target is the widget's key (Widget.key), extension
+  // names the extension that owns it (Widget.extension, "icebath" for a built-in widget), and the argument is what the widget's slash
+  // command was given, which a client passes whole to WidgetService.Open. A client that shows widgets declares the client feature
+  // "widgets", and the command then answers it with no text. Every other client gets the widget rendered once as text.
+  UI_ACTION_KIND_OPEN_WIDGET = 5;
 }
 
 // What a slash command asks the caller's client to show or do. The text a command answers with is complete without it: a client that
-// does not act on an open kind shows the text and loses nothing but the richer view. A client action has no text.
+// does not act on it shows the text and loses nothing but the richer view.
 message UiAction {
+  // What the action asks the client for.
   UiActionKind kind = 1;
-  // Command name, section key or setting key, as the kind says.
+  // Command name, section key, setting key, client action name or widget key, as the kind says.
   string target = 2;
-  // What the command was given for the target, such as the page of a view to open on. Empty when it was given nothing.
+  // What the command was given for the target, such as the part of a view to open on, or the link the "open" client action opens.
+  // Empty when it was given nothing.
   string argument = 3;
+  // Extension that owns the widget an OPEN_WIDGET action opens. Empty for every other kind.
+  string extension = 4;
 }
 
+// Asks for the commands offered to the caller.
 message ListRequest {
-  // Target profile name; defaults to the active profile when empty.
+  // Target profile name. Empty is the window's profile, else the server's active profile.
   string profile = 1;
-  // Surface the caller is, such as "tui", "web" or the name of a chat platform. Empty asks about no client in particular and returns
-  // the whole catalog, with each command's clients and needs saying whom it is for.
+  // Surface the caller is, such as "tui", "web" or the name of a chat platform. Empty asks about no client program in particular: no
+  // command is left out for what a client declared, and each command's needs say which client features it asks for.
   string surface = 2;
-  // Working directory for resolving project-scoped commands (such as project extensions); omitted when empty.
+  // Working directory that decides the project commands offered, such as the commands of a project's extensions. Empty offers none.
   string folder = 3;
 }
 
+// The commands offered to the caller.
 message ListResponse {
+  // The commands offered to the caller: icebath's own first, then skills, extension commands, the profile's own commands and the
+  // project's commands.
   repeated Command commands = 1;
 }
 
+// Asks for the completions of a partially typed slash command line.
 message CompleteRequest {
-  // Target profile name; defaults to the active profile when empty.
+  // Target profile name. Empty is the window's profile, else the server's active profile.
   string profile = 1;
   // Partially typed input line starting with a slash.
   string line = 2;
-  // Active session ID, working directory, and UI surface (matching List).
+  // Session the line is typed in, whose earlier messages and objects fill completions. Empty when none.
   string session = 3;
+  // Working directory for project-scoped commands and path completions (matching List).
   string folder = 4;
+  // Surface the caller is (matching List).
   string surface = 5;
-  // Client-supplied usage template (for local UI commands) used to complete arguments and shared placeholders like @profile.
+  // Usage template a client supplies for one of its own commands, so the server completes its arguments and shared placeholders such
+  // as @profile from the server's own objects.
   string usage = 6;
 }
 
+// Asks for the single best continuation of a partially typed line.
 message SuggestRequest {
-  // Target profile name; defaults to the active profile when empty.
+  // Target profile name. Empty is the window's profile, else the server's active profile.
   string profile = 1;
   // Input line as typed so far.
   string line = 2;
-  // Active session ID, working directory, and UI surface (matching List).
+  // Session the line is typed in, whose earlier messages a line that is no command is continued from. Empty when none.
   string session = 3;
+  // Working directory for project-scoped commands (matching List).
   string folder = 4;
+  // Surface the caller is (matching List).
   string surface = 5;
-  // Client-supplied usage template for a command the client handles itself (matching Complete).
+  // Usage template a client supplies for one of its own commands (matching Complete).
   string usage = 6;
 }
 
+// The single best continuation of a typed line.
 message SuggestResponse {
-  // Text that completes the line when appended to it; empty when there is nothing to suggest.
+  // Text that completes the line when appended to it. Empty when there is nothing to suggest.
   string suffix = 1;
   // Where the suggestion comes from: "command" (a command or skill name), "argument" (a word the command takes), or "history" (an
   // earlier message of the session that starts with the line).
   string source = 2;
 }
 
+// The completions of a typed line.
 message CompleteResponse {
+  // The completions, best first. A verb the caller may not run is not offered.
   repeated Offer offers = 1;
   // Rune offset in the input line where accepted completion text should be inserted.
   int32 from = 2;

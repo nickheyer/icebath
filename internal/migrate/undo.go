@@ -89,7 +89,7 @@ func (m *Migrate) Undo(ctx context.Context, cfg *config.Config, source, place, i
 		imp.State, imp.Undone = Undone, time.Now().UTC()
 	}
 	record.put(imp)
-	if err := write(cfg, record); err != nil {
+	if err := m.keep(cfg, record); err != nil {
 		return result, err
 	}
 	// Remove report.md and the import directory only when every item undid cleanly and no locally modified saved files remain.

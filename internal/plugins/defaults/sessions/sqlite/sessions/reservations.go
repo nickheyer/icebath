@@ -26,7 +26,7 @@ const (
 	reserveMints = 64
 	// reserveUnreadable is returned when a stored child.reserve receipt fails decoding or invariant checks.
 	reserveUnreadable = "Stored subagent reservation answer is unreadable, so icebath cannot determine whether the subagent was " +
-		"reserved. Run Repair in /storage to check the session database."
+		"reserved. Run /storage repair to check the session database."
 )
 
 // VerifyClaim validates an execution's session assignment, turn generation, and proof secret.

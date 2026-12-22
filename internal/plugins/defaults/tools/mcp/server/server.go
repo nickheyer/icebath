@@ -36,19 +36,61 @@ type service struct {
 	tools    *tools.Registry
 	// Pending approval prompts exposed by the bridge.
 	approvals *approvals.Approvals
-	// Tool hooks consented to via --accept-hooks.
+	// Hook host whose Accept approves every hook when ServeTools asks for accept_hooks.
 	hooks *hooks.Hooks
 	// Chat gateway registry for listing targets and sending bridge messages.
 	chats *gateway.Registry
-	mu    sync.Mutex
+	// MCP host, which says where the server listens.
+	host *mcp.MCP
+	// Sessions of the MCP endpoint on the server's listener.
+	serving mcp.Serving
+	mu      sync.Mutex
 	// Per-profile messaging bridges.
 	bridges map[string]*bridge
+	// Answers of the requests that carried a request ID, kept per RPC so a request sent again gets its first answer
+	gitInstalls  server.Receipts[*mcpv1.GitInstallResponse]
+	callbacks    server.Receipts[*mcpv1.CallbackResponse]
+	reloads      server.Receipts[*mcpv1.ReloadResponse]
+	responses    server.Receipts[*mcpv1.RespondResponse]
+	retries      server.Receipts[*mcpv1.RetryResponse]
+	toolCalls    server.Receipts[*mcpv1.CallToolResponse]
+	bridgeCalls  server.Receipts[*mcpv1.BridgeResponse]
+	eventActions server.Receipts[*mcpv1.EventActionResponse]
 }
 
+// scoped names whose request a request ID belongs to and what the request acts on: the profile and the objects it names.
+func scoped(profile string, names ...string) string {
+	return strings.Join(append([]string{profile}, names...), "\x00")
+}
+
+// detached returns the context the work of a request runs under: when the request carries a request ID, one the caller's leaving does
+// not end, so the first request finishes what it started and a repeat reads its answer, and ctx itself when it carries none.
+func detached(ctx context.Context, id string) context.Context {
+	if id == "" {
+		return ctx
+	}
+	return context.WithoutCancel(ctx)
+}
+
+// Register mounts McpService and the MCP endpoint at /v1/mcp on registry, and returns what the service does for /mcp to do the same. hk
+// approves a profile's hooks for a session that asks, chats sends the chat app tools' messages, and mc says where the server listens.
 func Register(registry *server.Registry, cfg *config.Config, manager *mcptools.Manager, stores *sessions.Registry, toolset *tools.Registry,
-	checks *approvals.Approvals, host *hooks.Hooks, chats *gateway.Registry) {
-	registry.Register(&service{config: cfg, manager: manager, sessions: stores, tools: toolset, approvals: checks, hooks: host, chats: chats,
-		bridges: map[string]*bridge{}})
+	checks *approvals.Approvals, hk *hooks.Hooks, chats *gateway.Registry, mc *mcp.MCP) *Verbs {
+	s := &service{config: cfg, manager: manager, sessions: stores, tools: toolset, approvals: checks, hooks: hk, chats: chats, host: mc,
+		bridges: map[string]*bridge{}}
+	registry.Register(s)
+	return &Verbs{service: s}
+}
+
+// Verbs is what McpService does that the /mcp command does too.
+type Verbs struct {
+	service *service
+}
+
+// Endpoint says how another program reaches the MCP endpoint of cfg's profile, as McpService.Endpoint does. withheld, when not empty,
+// keeps the key from the caller and says why.
+func (v *Verbs) Endpoint(ctx context.Context, cfg *config.Config, withheld string) *mcpv1.EndpointResponse {
+	return v.service.reached(ctx, cfg, withheld)
 }
 
 func (s *service) Mount(services *connect.Server) {
@@ -70,11 +112,15 @@ func (s *service) Guards() map[string]string {
 		mcpv1connect.McpServiceSetFilterProcedure:     server.CanLower,
 		mcpv1connect.McpServiceProbeProcedure:         server.CanLower,
 		mcpv1connect.McpServiceLoginProcedure:         server.CanLower,
+		mcpv1connect.McpServiceAddProcedure:           server.CanLower,
+		mcpv1connect.McpServiceSetToolsProcedure:      server.CanLower,
+		mcpv1connect.McpServiceReconnectProcedure:     server.CanLower,
 	}
 }
 
-// Close stops all active bridges and MCP server connections during shutdown.
+// Close ends the sessions of the MCP endpoint and stops all active bridges and MCP server connections during shutdown.
 func (s *service) Close() error {
+	s.serving.Close()
 	s.mu.Lock()
 	for name, b := range s.bridges {
 		b.stop()
@@ -205,7 +251,7 @@ func (s *service) Get(ctx context.Context, request *mcpv1.GetRequest) (*mcpv1.Ge
 	_, statuses := s.manager.Listing(cfg)
 	at := slices.IndexFunc(statuses, func(status mcptools.Status) bool { return status.Name == request.GetName() })
 	if at < 0 {
-		return nil, connect.NewError(connect.CodeNotFound, "MCP server \""+request.GetName()+"\" not found. Manage servers in /mcp.")
+		return nil, connect.NewError(connect.CodeNotFound, "MCP server \""+request.GetName()+"\" not found. Send /mcp to list this profile's servers.")
 	}
 	response := &mcpv1.GetResponse{Server: redacted(shown(cfg, statuses[at]))}
 	if request.GetProbe() {
@@ -369,7 +415,7 @@ func (s *service) adopt(ctx context.Context, cfg *config.Config, name string) er
 	raw := s.manager.Stored(launch, name)
 	if raw == nil || launch.Profile() == cfg.Profile() {
 		return connect.NewError(connect.CodeNotFound, "MCP server "+name+" is not defined in profile "+cfg.Profile()+" or in profile "+
-			launch.Profile()+". Add it in /mcp first.")
+			launch.Profile()+". Add it first with /mcp add or /mcp install <entry>.")
 	}
 	if _, servers, ok := launch.Setting(mcpconfig.Servers); ok {
 		shown, _ := config.Masked(servers, map[string]any{name: raw}).(map[string]any)
@@ -433,7 +479,7 @@ func (s *service) Probe(ctx context.Context, request *mcpv1.ProbeRequest) (*mcpv
 	}
 	if settings == nil {
 		if settings = s.manager.Settings(cfg, request.GetName()); settings == nil {
-			return nil, connect.NewError(connect.CodeNotFound, "MCP server \""+request.GetName()+"\" not found. Manage servers in /mcp.")
+			return nil, connect.NewError(connect.CodeNotFound, "MCP server \""+request.GetName()+"\" not found. Send /mcp to list this profile's servers.")
 		}
 		if request.GetLive() {
 			if live, ok := s.manager.Live(cfg, request.GetName()); ok {
@@ -475,7 +521,7 @@ func (s *service) signedIn(cfg *config.Config, name string, settings map[string]
 	if response.Ok && !response.SignedIn {
 		response.Ok, response.Class = false, "auth_required"
 		response.Error = "MCP server " + name + " uses OAuth, but it is not signed in."
-		response.NextStep = "Sign in to " + name + " in /mcp."
+		response.NextStep = "Sign in with /mcp sign-in " + name + "."
 	}
 }
 
@@ -491,11 +537,12 @@ func probed(result mcptools.Probe) *mcpv1.ProbeResponse {
 	return response
 }
 
-// summaries converts probed tools to their wire form, with the behavior hints the server declares.
+// summaries converts probed tools to their wire form, with the behavior hints the server declares and whether its filter lets the
+// agent use each.
 func summaries(listed []mcptools.Summary) []*mcpv1.ToolSummary {
 	var out []*mcpv1.ToolSummary
 	for _, t := range listed {
-		summary := &mcpv1.ToolSummary{Name: t.Name, Description: t.Description}
+		summary := &mcpv1.ToolSummary{Name: t.Name, Description: t.Description, Enabled: t.On}
 		if h := t.Hints; h != nil && (h.ReadOnlyHint != nil || h.DestructiveHint != nil || h.IdempotentHint != nil || h.OpenWorldHint != nil) {
 			summary.Hints = &mcpv1.ToolHints{ReadOnly: h.ReadOnlyHint, Destructive: h.DestructiveHint, Idempotent: h.IdempotentHint, OpenWorld: h.OpenWorldHint}
 		}
@@ -576,30 +623,34 @@ func (s *service) InstallConfig(ctx context.Context, request *mcpv1.InstallConfi
 	}
 	entry, ok := s.manager.Entry(cfg, request.GetEntry())
 	if !ok {
-		return nil, connect.NewError(connect.CodeNotFound, "Catalog entry \""+request.GetEntry()+"\" not found. Browse the catalog in /mcp.")
+		return nil, connect.NewError(connect.CodeNotFound, "Catalog entry \""+request.GetEntry()+"\" not found. Send /mcp catalog for the entries.")
 	}
 	return &mcpv1.InstallConfigResponse{Settings: encode(s.manager.InstallConfig(cfg, entry, request.GetInstallDir(), request.GetValues()))}, nil
 }
 
+// GitInstall clones a catalog entry and runs its setup steps once per request ID.
 func (s *service) GitInstall(ctx context.Context, request *mcpv1.GitInstallRequest) (*mcpv1.GitInstallResponse, error) {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {
 		return nil, err
 	}
-	entry, ok := s.manager.Entry(cfg, request.GetEntry())
-	if !ok {
-		return nil, connect.NewError(connect.CodeNotFound, "Catalog entry \""+request.GetEntry()+"\" not found.")
-	}
-	var out bytes.Buffer
-	dir, err := s.manager.GitInstall(ctx, cfg, entry, &out)
-	response := &mcpv1.GitInstallResponse{Dir: dir, Output: out.String()}
-	if err != nil {
-		response.Error = err.Error()
-		if failed, ok := errors.AsType[*mcptools.InstallError](err); ok {
-			response.Class = failed.Class
+	id := request.GetRequestId()
+	return s.gitInstalls.Once(ctx, scoped(cfg.Profile(), request.GetEntry()), id, func() (*mcpv1.GitInstallResponse, error) {
+		entry, ok := s.manager.Entry(cfg, request.GetEntry())
+		if !ok {
+			return nil, connect.NewError(connect.CodeNotFound, "Catalog entry \""+request.GetEntry()+"\" not found.")
 		}
-	}
-	return response, nil
+		var out bytes.Buffer
+		dir, err := s.manager.GitInstall(detached(ctx, id), cfg, entry, &out)
+		response := &mcpv1.GitInstallResponse{Dir: dir, Output: out.String()}
+		if err != nil {
+			response.Error = err.Error()
+			if failed, ok := errors.AsType[*mcptools.InstallError](err); ok {
+				response.Class = failed.Class
+			}
+		}
+		return response, nil
+	})
 }
 
 func (s *service) Login(ctx context.Context, request *mcpv1.LoginRequest, stream mcpv1connect.McpServiceLoginServerStream) error {
@@ -645,19 +696,22 @@ func (s *service) Login(ctx context.Context, request *mcpv1.LoginRequest, stream
 	return stream.Send(event)
 }
 
+// Callback hands the address the browser was sent back to over to a sign-in once per request ID.
 func (s *service) Callback(ctx context.Context, request *mcpv1.CallbackRequest) (*mcpv1.CallbackResponse, error) {
 	profile, err := s.own(ctx, request.GetProfile())
 	if err != nil {
 		return nil, err
 	}
-	signin, ok := s.manager.Signin(profile, request.GetId())
-	if !ok {
-		return nil, connect.NewError(connect.CodeNotFound, "Sign-in session has expired or finished.")
-	}
-	if err := signin.Login.Deliver(request.GetPasted()); err != nil {
-		return nil, connect.NewError(connect.CodeInvalidArgument, err.Error())
-	}
-	return &mcpv1.CallbackResponse{}, nil
+	return s.callbacks.Once(ctx, scoped(profile, request.GetId()), request.GetRequestId(), func() (*mcpv1.CallbackResponse, error) {
+		signin, ok := s.manager.Signin(profile, request.GetId())
+		if !ok {
+			return nil, connect.NewError(connect.CodeNotFound, "Sign-in session has expired or finished.")
+		}
+		if err := signin.Login.Deliver(request.GetPasted()); err != nil {
+			return nil, connect.NewError(connect.CodeInvalidArgument, err.Error())
+		}
+		return &mcpv1.CallbackResponse{}, nil
+	})
 }
 
 func (s *service) CancelLogin(ctx context.Context, request *mcpv1.CancelLoginRequest) (*mcpv1.CancelLoginResponse, error) {
@@ -671,26 +725,31 @@ func (s *service) CancelLogin(ctx context.Context, request *mcpv1.CancelLoginReq
 	return &mcpv1.CancelLoginResponse{}, nil
 }
 
+// Reload reconnects the profile's MCP servers once per request ID.
 func (s *service) Reload(ctx context.Context, request *mcpv1.ReloadRequest) (*mcpv1.ReloadResponse, error) {
 	cfg, err := s.scope(ctx, request.GetProfile(), request.GetSession())
 	if err != nil {
 		return nil, err
 	}
-	switch {
-	case request.GetAlways():
-		if err := cfg.In(cfg.Profile()).Set(mcpconfig.ReloadConfirm, false); err != nil {
-			return nil, err
+	id := request.GetRequestId()
+	return s.reloads.Once(ctx, scoped(cfg.Profile(), request.GetSession()), id, func() (*mcpv1.ReloadResponse, error) {
+		switch {
+		case request.GetAlways():
+			if err := cfg.In(cfg.Profile()).Set(mcpconfig.ReloadConfirm, false); err != nil {
+				return nil, err
+			}
+		case request.GetAsk() && cfg.GetBool(mcpconfig.ReloadConfirm):
+			return &mcpv1.ReloadResponse{ConfirmRequired: true, Message: mcptools.ReloadWarning}, nil
 		}
-	case request.GetAsk() && cfg.GetBool(mcpconfig.ReloadConfirm):
-		return &mcpv1.ReloadResponse{ConfirmRequired: true, Message: mcptools.ReloadWarning}, nil
-	}
-	r := s.manager.Reload(ctx, cfg, request.GetRev())
-	response := &mcpv1.ReloadResponse{Reconnected: r.Reconnected, Added: r.Added, Removed: r.Removed, Failed: r.Failed, Tools: int32(r.Tools),
-		Servers: int32(r.Servers), LoadedRev: r.Rev, Coalesced: r.Coalesced}
-	if session := request.GetSession(); session != "" {
-		response.SessionServers = s.sessionServers(ctx, cfg, session, r.Live)
-	}
-	return response, nil
+		ctx := detached(ctx, id)
+		r := s.manager.Reload(ctx, cfg, request.GetRev())
+		response := &mcpv1.ReloadResponse{Reconnected: r.Reconnected, Added: r.Added, Removed: r.Removed, Failed: r.Failed,
+			Tools: int32(r.Tools), Servers: int32(r.Servers), LoadedRev: r.Rev, Coalesced: r.Coalesced}
+		if session := request.GetSession(); session != "" {
+			response.SessionServers = s.sessionServers(ctx, cfg, session, r.Live)
+		}
+		return response, nil
+	})
 }
 
 // sessionServers returns the connected servers whose tools the session's tool selection holds.
@@ -714,8 +773,12 @@ func (s *service) sessionServers(ctx context.Context, cfg *config.Config, sessio
 	return out
 }
 
-// operation converts a frame or snapshot of a connection operation to its wire form.
+// operation converts a frame or snapshot of a connection operation to its wire form, and the mark after a watch's opening snapshots to a
+// frame with listed alone.
 func operation(op *connections.Operation) *mcpv1.Operation {
+	if op.Listed {
+		return &mcpv1.Operation{Listed: true}
+	}
 	out := &mcpv1.Operation{Id: op.ID, Session: op.Session, Action: op.Action, Settled: string(op.Settled), Seq: int32(op.Seq), ToolCall: op.ToolCall,
 		TimeoutSeconds: connections.Lifetime.Seconds()}
 	if !op.Deadline.IsZero() {
@@ -767,7 +830,7 @@ func refused(err error) error {
 	return out
 }
 
-// find resolves the operation a card request names. A session limits the lookup to that session's own operation once the session is known
+// find resolves the operation a prompt request names. A session limits the lookup to that session's own operation once the session is known
 // to belong to the profile; with no session the id is found in any session of the profile. It also returns the profile config the
 // operation runs under.
 func (s *service) find(ctx context.Context, profile, session, id string) (*config.Config, *connections.Operation, error) {
@@ -810,24 +873,33 @@ func (s *service) Snapshot(ctx context.Context, request *mcpv1.SnapshotRequest) 
 	return operation(op.Snapshot()), nil
 }
 
+// Respond answers a connection prompt once per request ID. The prompt is looked up inside the request ID's record, so a repeat of an
+// answer that ended the prompt gets that answer rather than a prompt that is gone.
 func (s *service) Respond(ctx context.Context, request *mcpv1.RespondRequest) (*mcpv1.RespondResponse, error) {
-	_, op, err := s.find(ctx, request.GetProfile(), request.GetSession(), request.GetId())
+	profile, err := s.own(ctx, request.GetProfile())
 	if err != nil {
 		return nil, err
 	}
-	answer := connections.Answer{Continue: request.GetSettle(), Said: request.GetSaid()}
-	for _, a := range request.GetAnswers() {
-		status := strings.ToLower(strings.TrimSpace(a.GetStatus()))
-		if status != connections.Approved && status != connections.Skip {
-			return nil, refused(&connections.Refusal{Reason: connections.InvalidAnswer, Message: "A connection answer must approve or skip each target."})
+	scope := scoped(profile, request.GetSession(), request.GetId())
+	return s.responses.Once(ctx, scope, request.GetRequestId(), func() (*mcpv1.RespondResponse, error) {
+		_, op, err := s.find(ctx, request.GetProfile(), request.GetSession(), request.GetId())
+		if err != nil {
+			return nil, err
 		}
-		answer.Targets = append(answer.Targets, connections.TargetAnswer{Name: a.GetName(), Status: status, Detail: a.GetDetail(), Env: a.GetEnv()})
-	}
-	settled, err := connections.Respond(op, answer)
-	if err != nil {
-		return nil, refused(err)
-	}
-	return &mcpv1.RespondResponse{Settled: settled}, nil
+		answer := connections.Answer{Continue: request.GetSettle(), Said: request.GetSaid()}
+		for _, a := range request.GetAnswers() {
+			status := strings.ToLower(strings.TrimSpace(a.GetStatus()))
+			if status != connections.Approved && status != connections.Skip {
+				return nil, refused(&connections.Refusal{Reason: connections.InvalidAnswer, Message: "A connection answer must approve or skip each target."})
+			}
+			answer.Targets = append(answer.Targets, connections.TargetAnswer{Name: a.GetName(), Status: status, Detail: a.GetDetail(), Env: a.GetEnv()})
+		}
+		settled, err := connections.Respond(op, answer)
+		if err != nil {
+			return nil, refused(err)
+		}
+		return &mcpv1.RespondResponse{Settled: settled}, nil
+	})
 }
 
 func (s *service) Wake(ctx context.Context, request *mcpv1.WakeRequest) (*mcpv1.WakeResponse, error) {
@@ -839,19 +911,27 @@ func (s *service) Wake(ctx context.Context, request *mcpv1.WakeRequest) (*mcpv1.
 	return &mcpv1.WakeResponse{}, nil
 }
 
-// Retry runs failed targets of an operation again, the card's Try again. It needs manage_connections among the session's tools.
+// Retry runs failed targets of an operation again when the user asks to try them again, once per request ID. It needs
+// manage_connections among the session's tools.
 func (s *service) Retry(ctx context.Context, request *mcpv1.RetryRequest) (*mcpv1.RetryResponse, error) {
-	cfg, op, err := s.find(ctx, request.GetProfile(), request.GetSession(), request.GetId())
+	profile, err := s.own(ctx, request.GetProfile())
 	if err != nil {
 		return nil, err
 	}
-	if err := s.connectable(ctx, cfg, op.Session); err != nil {
-		return nil, err
-	}
-	if err := connections.Reissue(op, request.GetNames()); err != nil {
-		return nil, refused(err)
-	}
-	return &mcpv1.RetryResponse{Operation: operation(op.Snapshot())}, nil
+	scope := scoped(profile, request.GetSession(), request.GetId())
+	return s.retries.Once(ctx, scope, request.GetRequestId(), func() (*mcpv1.RetryResponse, error) {
+		cfg, op, err := s.find(ctx, request.GetProfile(), request.GetSession(), request.GetId())
+		if err != nil {
+			return nil, err
+		}
+		if err := s.connectable(ctx, cfg, op.Session); err != nil {
+			return nil, err
+		}
+		if err := connections.Reissue(op, request.GetNames()); err != nil {
+			return nil, refused(err)
+		}
+		return &mcpv1.RetryResponse{Operation: operation(op.Snapshot())}, nil
+	})
 }
 
 // connectable refuses connection work where manage_connections is unavailable: safe mode, or a session whose tools leave it out.

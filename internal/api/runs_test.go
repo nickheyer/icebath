@@ -253,7 +253,7 @@ func TestRuns(t *testing.T) {
 	if last["output"] != "The disk is 42% full." || last["completed"] != true || last["usage"].(map[string]any)["total_tokens"] != float64(18) {
 		t.Errorf("final run event = %v", last)
 	}
-	// Reconnecting with Last-Event-ID replays only subsequent events; finished runs reject mutations.
+	// Reconnecting with Last-Event-ID replays only subsequent events, and finished runs reject mutations.
 	later, closed := listened(t, at+"/v1/runs/"+id+"/events", "10")
 	if len(later) != 2 || later[0]["event"] != "run.steered" || later[0]["seq"] != float64(11) || !closed {
 		t.Errorf("resumed events after seq 10 = %v, closed=%v", later, closed)
@@ -271,7 +271,8 @@ func TestRuns(t *testing.T) {
 	if status, _, told := call(t, http.MethodPost, at+"/v1/runs/"+id+"/stop", nil, nil); status != http.StatusOK || told["status"] != "completed" {
 		t.Errorf("stop on finished run returned %d %v", status, told)
 	}
-	// Runs evicted from in-memory tracking fall back to runner recent history (without usage) and replay their terminal SSE event.
+	// Runs evicted from in-memory tracking fall back to runner recent history and replay their last SSE event. The agent here counted
+	// no usage, so the record holds none.
 	a.mu.Lock()
 	delete(a.live, id)
 	a.mu.Unlock()
@@ -328,7 +329,7 @@ func TestRuns(t *testing.T) {
 	}
 	record, _ := json.Marshal(runner.Record{ID: "elsewhere1", Source: Source, Profile: "default", State: "running", Session: session, Started: time.Now(), PID: 1})
 	os.WriteFile(filepath.Join(other, "elsewhere1.json"), record, 0o600)
-	// The other process recorded the run's owner in the profile's shared API state, as every API run does; the caller here owns it.
+	// The other process recorded the run's owner in the profile's shared API state, as every API run does, and the caller here owns it.
 	a.own(a.config.In("default"), "run_elsewhere1", owned{Scope: a.kept(a.config.In("default")).Owners[id].Scope})
 	held, free, err := fsx.TryLock(filepath.Join(other, "elsewhere1.lock"))
 	if err != nil || !free {
@@ -371,7 +372,7 @@ func TestRuns(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("timed out waiting for remote live run SSE stream to close")
 	}
-	// A remote live run that completes normally in its owning process also delivers its terminal SSE event and closes the stream.
+	// A remote live run that completes normally in its owning process also delivers its last SSE event and closes the stream.
 	record2, _ := json.Marshal(runner.Record{ID: "elsewhere2", Source: Source, Profile: "default", State: "running", Session: session, Started: time.Now(), PID: 1})
 	os.WriteFile(filepath.Join(other, "elsewhere2.json"), record2, 0o600)
 	a.own(a.config.In("default"), "run_elsewhere2", owned{Scope: a.kept(a.config.In("default")).Owners[id].Scope})
@@ -412,4 +413,214 @@ func TestRuns(t *testing.T) {
 func jsonNumber(n int) string {
 	data, _ := json.Marshal(n)
 	return string(data)
+}
+
+// errorCode returns the code of an error response body, or "" for a body without one.
+func errorCode(told map[string]any) string {
+	failed, _ := told["error"].(map[string]any)
+	code, _ := failed["code"].(string)
+	return code
+}
+
+// lastRun returns the newest request the scripted agent was asked to run.
+func lastRun(t *testing.T, agent *scripted) runner.Request {
+	t.Helper()
+	drove := agent.runs()
+	if len(drove) == 0 {
+		t.Fatal("no run reached the agent")
+	}
+	return drove[len(drove)-1]
+}
+
+// TestRunsMakeTheirSessionInTheFolderTheyName verifies that directory places a new session in that folder and that a folder that is
+// no absolute path is refused before anything runs.
+func TestRunsMakeTheirSessionInTheFolderTheyName(t *testing.T) {
+	_, _, agent, at := answering(t)
+	folder := t.TempDir()
+	status, _, started := call(t, http.MethodPost, at+"/v1/runs", map[string]any{"input": "Where am I?", "directory": folder}, nil)
+	if status != http.StatusAccepted {
+		t.Fatalf("POST /v1/runs with directory returned %d %v", status, started)
+	}
+	done := standing(t, at, started["run_id"].(string), "completed")
+	kept, err := agent.store.Get(t.Context(), done["session_id"].(string))
+	if err != nil || kept.GetDirectory() != folder {
+		t.Fatalf("session of the run = %v, %v, want one in %s", kept, err, folder)
+	}
+	before := len(agent.runs())
+	if status, _, told := call(t, http.MethodPost, at+"/v1/runs", map[string]any{"input": "Here?", "directory": "relative/folder"}, nil); status !=
+		http.StatusBadRequest || errorCode(told) != "invalid_directory" {
+		t.Errorf("relative directory returned %d %v, want 400 invalid_directory", status, told)
+	}
+	if status, _, told := call(t, http.MethodPost, at+"/v1/runs", map[string]any{"input": "Here?", "directory": folder},
+		map[string]string{keyHeader: "chat-1"}); status != http.StatusBadRequest || errorCode(told) != "invalid_directory" {
+		t.Errorf("directory with a session key returned %d %v, want 400 invalid_directory", status, told)
+	}
+	if after := len(agent.runs()); after != before {
+		t.Errorf("%d refused runs reached the agent, want none", after-before)
+	}
+}
+
+// TestRunsCarryTheirOverridesAndYolo verifies that overrides and yolo reach the runner job as the session overrides a client's send
+// carries.
+func TestRunsCarryTheirOverridesAndYolo(t *testing.T) {
+	_, _, agent, at := answering(t)
+	_, _, started := call(t, http.MethodPost, at+"/v1/runs", map[string]any{"input": "Tune it.", "yolo": true, "overrides": map[string]any{
+		"skills": []string{"notes"}, "max_turns": 3, "run_budget": 30, "pass_session_id": true, "ignore_rules": true,
+		"ignore_user_config": false, "safe_mode": true, "checkpoints": false}}, nil)
+	standing(t, at, started["run_id"].(string), "completed")
+	asked := lastRun(t, agent)
+	launch := asked.Launch
+	if !asked.Yolo || !slices.Equal(launch.Skills, []string{"notes"}) || launch.MaxTurns == nil || *launch.MaxTurns != 3 ||
+		launch.RunBudget == nil || *launch.RunBudget != 30 || launch.PassSessionID == nil || !*launch.PassSessionID ||
+		launch.IgnoreRules == nil || !*launch.IgnoreRules || launch.IgnoreUserConfig == nil || *launch.IgnoreUserConfig ||
+		launch.SafeMode == nil || !*launch.SafeMode || launch.Checkpoints == nil || *launch.Checkpoints {
+		t.Fatalf("run request = yolo %v, launch %+v, want every override as sent", asked.Yolo, launch)
+	}
+	// A run that names no overrides carries none.
+	_, _, plain := call(t, http.MethodPost, at+"/v1/runs", map[string]any{"input": "Plain."}, nil)
+	standing(t, at, plain["run_id"].(string), "completed")
+	if asked := lastRun(t, agent); asked.Yolo || asked.Launch.MaxTurns != nil || asked.Launch.SafeMode != nil || len(asked.Launch.Skills) > 0 {
+		t.Errorf("plain run request = yolo %v, launch %+v, want none", asked.Yolo, asked.Launch)
+	}
+	if status, _, told := call(t, http.MethodPost, at+"/v1/runs", map[string]any{"input": "Odd.", "overrides": map[string]any{"max_turns": "many"}},
+		nil); status != http.StatusBadRequest {
+		t.Errorf("max_turns of the wrong type returned %d %v, want 400", status, told)
+	}
+}
+
+// TestRunsTakeAnEffort verifies that effort reaches the runner job, is checked as reasoning_effort is, and may not name another effort
+// than reasoning_effort does.
+func TestRunsTakeAnEffort(t *testing.T) {
+	_, _, agent, at := answering(t)
+	_, _, started := call(t, http.MethodPost, at+"/v1/runs", map[string]any{"input": "Think.", "effort": "High"}, nil)
+	standing(t, at, started["run_id"].(string), "completed")
+	if asked := lastRun(t, agent); asked.Effort != "high" {
+		t.Fatalf("run effort = %q, want high", asked.Effort)
+	}
+	_, _, same := call(t, http.MethodPost, at+"/v1/runs", map[string]any{"input": "Think less.", "effort": "low", "reasoning_effort": "low"}, nil)
+	standing(t, at, same["run_id"].(string), "completed")
+	if asked := lastRun(t, agent); asked.Effort != "low" {
+		t.Errorf("run effort = %q, want low", asked.Effort)
+	}
+	for what, body := range map[string]map[string]any{
+		"an unknown effort":   {"input": "Think.", "effort": "enormous"},
+		"two other efforts":   {"input": "Think.", "effort": "high", "reasoning_effort": "low"},
+		"an effort of a type": {"input": "Think.", "effort": 3},
+	} {
+		if status, _, told := call(t, http.MethodPost, at+"/v1/runs", body, nil); status != http.StatusBadRequest {
+			t.Errorf("%s returned %d %v, want 400", what, status, told)
+		}
+	}
+}
+
+// TestRunsFindTheSessionTheyName verifies session_ref, continue_latest, continue_title and create_if_missing, and that a request naming
+// its session more than one way is refused.
+func TestRunsFindTheSessionTheyName(t *testing.T) {
+	_, _, agent, at := answering(t)
+	ctx := t.Context()
+	here, there := t.TempDir(), t.TempDir()
+	made := func(dir, title string) string {
+		t.Helper()
+		session, err := agent.store.Create(ctx, &sessionsv1.Session{Profile: "default", Source: Source, Directory: dir, Title: title},
+			&sessionsv1.Message{Role: sessionsv1.Role_ROLE_USER, Text: "Hello."})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return session.GetId()
+	}
+	notes := made(here, "Notes")
+	newest := made(here, "")
+	elsewhere := made(there, "")
+	sent := func(body map[string]any) string {
+		t.Helper()
+		status, _, started := call(t, http.MethodPost, at+"/v1/runs", body, nil)
+		if status != http.StatusAccepted {
+			t.Fatalf("POST /v1/runs %v returned %d %v", body, status, started)
+		}
+		standing(t, at, started["run_id"].(string), "completed")
+		return lastRun(t, agent).Session
+	}
+	if got := sent(map[string]any{"input": "By reference.", "session_ref": notes[:len(notes)-1]}); got != notes {
+		t.Errorf("session_ref by the start of an ID ran in %s, want %s", got, notes)
+	}
+	if got := sent(map[string]any{"input": "By title reference.", "session_ref": "Notes"}); got != notes {
+		t.Errorf("session_ref by title ran in %s, want %s", got, notes)
+	}
+	if got := sent(map[string]any{"input": "Latest there.", "session_ref": "latest", "directory": there}); got != elsewhere {
+		t.Errorf("session_ref latest in %s ran in %s, want %s", there, got, elsewhere)
+	}
+	if got := sent(map[string]any{"input": "Latest here.", "continue_latest": true, "directory": here}); got != newest && got != notes {
+		t.Errorf("continue_latest in %s ran in %s, want a session of that folder", here, got)
+	}
+	if got := sent(map[string]any{"input": "By title.", "continue_title": "Notes"}); got != notes {
+		t.Errorf("continue_title Notes ran in %s, want %s", got, notes)
+	}
+	fresh := sent(map[string]any{"input": "Start it.", "continue_title": "Fresh", "create_if_missing": true, "directory": there})
+	if kept, err := agent.store.Get(ctx, fresh); err != nil || kept.GetTitle() != "Fresh" || kept.GetDirectory() != there ||
+		fresh == notes || fresh == elsewhere {
+		t.Fatalf("session continue_title made = %v, %v, want one titled Fresh in %s", kept, err, there)
+	}
+	if got := sent(map[string]any{"input": "Again.", "continue_title": "Fresh"}); got != fresh {
+		t.Errorf("continue_title Fresh ran in %s, want the session it made, %s", got, fresh)
+	}
+	before := len(agent.runs())
+	for what, row := range map[string]struct {
+		body   map[string]any
+		status int
+		code   string
+	}{
+		"an unknown reference":            {map[string]any{"input": "x", "session_ref": "no-such-session"}, http.StatusNotFound, "session_not_found"},
+		"a folder with no session":        {map[string]any{"input": "x", "continue_latest": true, "directory": t.TempDir()}, http.StatusNotFound, "session_not_found"},
+		"a title nobody has":              {map[string]any{"input": "x", "continue_title": "Missing"}, http.StatusNotFound, "session_not_found"},
+		"create_if_missing without title": {map[string]any{"input": "x", "create_if_missing": true}, http.StatusBadRequest, "invalid_session_choice"},
+		"two ways":                        {map[string]any{"input": "x", "session_ref": notes, "continue_latest": true}, http.StatusBadRequest, "invalid_session_choice"},
+		"a selector and a session ID":     {map[string]any{"input": "x", "session_id": notes, "continue_title": "Notes"}, http.StatusBadRequest, "invalid_session_choice"},
+		"a selector and a history": {map[string]any{"input": "x", "continue_latest": true, "conversation_history": []any{
+			map[string]any{"role": "user", "content": "Earlier"}}}, http.StatusBadRequest, "invalid_session_choice"},
+	} {
+		if status, _, told := call(t, http.MethodPost, at+"/v1/runs", row.body, nil); status != row.status || errorCode(told) != row.code {
+			t.Errorf("%s returned %d %v, want %d %s", what, status, told, row.status, row.code)
+		}
+	}
+	if after := len(agent.runs()); after != before {
+		t.Errorf("%d refused runs reached the agent, want none", after-before)
+	}
+}
+
+// TestRunStatusSaysWhatTheRunUsed verifies the usage block of a finished run: the run's own tokens, calls and cost, its helper tasks
+// by task and their sum, and the service tier, also for a run read back from the runner's records.
+func TestRunStatusSaysWhatTheRunUsed(t *testing.T) {
+	a, _, agent, at := answering(t)
+	agent.ends["Count it."] = runner.Reply{Text: "Counted.", Used: runner.Usage{Input: 100, CacheRead: 20, CacheWrite: 5, Output: 30,
+		Reasoning: 10, Calls: 2, Cost: 0.25, CostStatus: "estimated", CostSource: "pricing"},
+		Helpers:      map[string]runner.Usage{"title_generation": {Input: 7, Output: 3, Calls: 1}},
+		HelpersTotal: runner.Usage{Input: 7, Output: 3, Calls: 1}, Tier: "fast"}
+	_, _, started := call(t, http.MethodPost, at+"/v1/runs", map[string]any{"input": "Count it."}, nil)
+	id := started["run_id"].(string)
+	check := func(told map[string]any) {
+		t.Helper()
+		used, _ := told["usage"].(map[string]any)
+		want := map[string]any{"input_tokens": float64(125), "output_tokens": float64(40), "total_tokens": float64(165),
+			"cache_read_tokens": float64(20), "cache_write_tokens": float64(5), "reasoning_tokens": float64(10), "api_calls": float64(2),
+			"estimated_cost_usd": 0.25, "cost_status": "estimated", "cost_source": "pricing"}
+		for key, value := range want {
+			if used[key] != value {
+				t.Errorf("usage %s = %v, want %v (usage %v)", key, used[key], value, used)
+			}
+		}
+		helpers, _ := told["helpers"].(map[string]any)
+		titled, _ := helpers["title_generation"].(map[string]any)
+		total, _ := told["helpers_total"].(map[string]any)
+		if titled["input_tokens"] != float64(7) || titled["api_calls"] != float64(1) || total["total_tokens"] != float64(10) {
+			t.Errorf("helpers = %v and helpers_total = %v, want title_generation with 7 input tokens and 10 tokens in all", helpers, total)
+		}
+		if told["service_tier"] != "fast" {
+			t.Errorf("service_tier = %v, want fast", told["service_tier"])
+		}
+	}
+	check(standing(t, at, id, "completed"))
+	a.mu.Lock()
+	delete(a.live, id)
+	a.mu.Unlock()
+	check(standing(t, at, id, "completed"))
 }

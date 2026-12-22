@@ -88,6 +88,7 @@ func (d *Debug) Summary(ctx context.Context, cfg *config.Config, lines int) stri
 	if lines <= 0 {
 		lines = d.config.GetInt(debugconfig.Lines)
 	}
+	lines = min(lines, debugconfig.LinesMost)
 	d.mu.Lock()
 	apps, sets := d.apps, d.sets
 	d.mu.Unlock()

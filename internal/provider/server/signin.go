@@ -6,9 +6,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
 	"math"
 	"net/url"
+	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -65,6 +67,9 @@ type signInFlow struct {
 	back *credentials.Callback
 	// replaced is true once a newer flow for the same provider took this one's place.
 	replaced bool
+	// relays is true when the client catches the browser's return on the user's computer, which is not the server's, and hands it over
+	// with AnswerSignIn.relayed. Every step with a redirect then tells the client to relay it.
+	relays bool
 }
 
 // send writes one step event to the client stream and cancels the flow if the stream fails.
@@ -126,7 +131,9 @@ func (f *signInFlow) endAsk(q int32) {
 }
 
 // linked records link as sent and returns the loopback address where its sign-in sends the browser back: the address in the link,
-// else the address the flow reported, else empty.
+// else the address the flow reported, else empty. The callback listener the flow opened learns the state the link gives, which the
+// browser brings back, before the link leaves the server, so a return or a pasted address with another sign-in's state, or none, is
+// refused at the callback and never taken for this one's. Lock order: f.mu, then the callback's.
 func (f *signInFlow) linked(link string) string {
 	redirect := loopbackRedirect(link)
 	f.mu.Lock()
@@ -135,8 +142,20 @@ func (f *signInFlow) linked(link string) string {
 	redirect = cmp.Or(redirect, f.listening)
 	if redirect != "" {
 		f.redirect = redirect
+		if f.back != nil {
+			f.back.Expect(linkState(link))
+		}
 	}
 	return redirect
+}
+
+// linkState returns the state parameter of link, which the provider sends back with the browser, or empty when the link has none.
+func linkState(link string) string {
+	parsed, err := url.Parse(strings.TrimSpace(link))
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(parsed.Query().Get("state"))
 }
 
 // listen records redirect as the address the flow reported it listens at, or that it stopped listening when redirect is empty.
@@ -162,43 +181,63 @@ func (f *signInFlow) replace() {
 	f.cancel()
 }
 
-// fail ends a flow that stopped without a sign-in with the last step, which tells its client why: a newer flow took its place, or
-// what err says. ctx is the client's request, and a client that left gets nothing, since its stream is gone. label names the provider.
-func (f *signInFlow) fail(ctx context.Context, err error, label string) error {
+// fail ends a flow that stopped without a sign-in with the last step, which tells its client why: a newer flow replaced it, or
+// what err says, and returns that step once its client got it. ctx is the client's request, and a client that left gets nothing, since
+// its stream is gone, which fail returns as the error. label names the provider.
+func (f *signInFlow) fail(ctx context.Context, err error, label string) (*providerv1.SignInStep, error) {
 	f.mu.Lock()
 	replaced := f.replaced
 	f.mu.Unlock()
+	step := unsigned(err, label)
 	switch {
 	case replaced:
-		told := "A newer sign-in to this provider took the place of this one."
-		return f.send(&providerv1.SignInStep{Done: true, Failure: providerv1.SignInFailure_SIGN_IN_FAILURE_REPLACED, Error: told,
-			Advice: []string{told}})
+		told := "A newer sign-in to this provider replaced this one."
+		step = &providerv1.SignInStep{Done: true, Failure: providerv1.SignInFailure_SIGN_IN_FAILURE_REPLACED, Error: told,
+			Advice: []string{told}}
 	case ctx.Err() != nil:
-		return ctx.Err()
+		return nil, ctx.Err()
 	}
-	return f.send(unsigned(err, label))
+	if err := f.send(step); err != nil {
+		return nil, err
+	}
+	return step, nil
+}
+
+// put streams step, a question, and blocks until it is answered or the flow is cancelled.
+func (f *signInFlow) put(ctx context.Context, writer *stepWriter, step *providerv1.SignInStep) (string, bool) {
+	writer.flush()
+	q := f.beginAsk()
+	defer f.endAsk(q)
+	step.Question = q
+	if err := f.send(step); err != nil {
+		return "", false
+	}
+	select {
+	case text := <-f.answers:
+		return text, true
+	case <-ctx.Done():
+		return "", false
+	}
 }
 
 // ask returns a Prompter.Ask callback that streams a prompt step and blocks until answered or canceled.
 func (f *signInFlow) ask(ctx context.Context, writer *stepWriter) func(label string, secret bool) (string, bool) {
 	return func(label string, secret bool) (string, bool) {
-		writer.flush()
-		q := f.beginAsk()
-		defer f.endAsk(q)
-		if err := f.send(&providerv1.SignInStep{Ask: label, Secret: secret, Question: q}); err != nil {
-			return "", false
-		}
-		select {
-		case text := <-f.answers:
-			return text, true
-		case <-ctx.Done():
-			return "", false
-		}
+		return f.put(ctx, writer, &providerv1.SignInStep{Ask: label, Secret: secret})
+	}
+}
+
+// file returns a Prompter.File callback that streams a question for a file, which a client on the user's computer may answer with the
+// contents of a file the user picks there, and blocks until answered or canceled.
+func (f *signInFlow) file(ctx context.Context, writer *stepWriter) func(label string) (string, bool) {
+	return func(label string) (string, bool) {
+		return f.put(ctx, writer, &providerv1.SignInStep{Ask: label, File: true})
 	}
 }
 
 // show returns a Prompter.Show callback that streams a verification link, an optional user code, and the loopback address the
-// browser is redirected to. A client whose browser cannot reach that address has the user paste the address the browser ended on.
+// browser is redirected to. A client whose browser cannot reach that address relays the browser's return from there, or has the user
+// paste the address the browser ended on.
 func (f *signInFlow) show(writer *stepWriter) func(link, code string) {
 	return func(link, code string) {
 		writer.flush()
@@ -206,23 +245,22 @@ func (f *signInFlow) show(writer *stepWriter) func(link, code string) {
 		if link == "" && code == "" {
 			return
 		}
-		_ = f.send(&providerv1.SignInStep{Link: link, Code: code, Redirect: f.linked(link)})
+		redirect := f.linked(link)
+		_ = f.send(&providerv1.SignInStep{Link: link, Code: code, Redirect: redirect, Relay: f.relays && redirect != ""})
 	}
 }
 
-// open returns a Prompter.Open callback. The server opens no browser, since the client opens the link a step carries, so a link the
-// flow opens without showing it first is sent as a step of its own.
+// open returns a Prompter.Open callback. The server opens no browser: it sends the link as a step that asks the client to open it in
+// the user's browser now.
 func (f *signInFlow) open(writer *stepWriter) func(link string) error {
 	return func(link string) error {
 		link = strings.TrimSpace(link)
-		f.mu.Lock()
-		shown := f.link == link
-		f.mu.Unlock()
-		if link == "" || shown {
+		if link == "" {
 			return nil
 		}
 		writer.flush()
-		return f.send(&providerv1.SignInStep{Link: link, Redirect: f.linked(link)})
+		redirect := f.linked(link)
+		return f.send(&providerv1.SignInStep{Link: link, Open: true, Redirect: redirect, Relay: f.relays && redirect != ""})
 	}
 }
 
@@ -283,7 +321,8 @@ func (s *service) stopSignIns() {
 	}
 }
 
-// SignInMethods lists the sign-in flows of every provider kind, or of one kind. A flow that serves other kinds too is listed for each
+// SignInMethods lists the ways to connect every provider kind, or one kind, or one provider, or one account of it again: the sign-ins
+// of the kind, then its key ways, then the sign-ins only instructions stand for. A flow that serves other kinds too is listed for each
 // of them as reached through its own kind, and a kind that is signed in to outside icebath is listed with the instructions for it.
 func (s *service) SignInMethods(ctx context.Context, request *providerv1.SignInMethodsRequest) (*providerv1.SignInMethodsResponse, error) {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
@@ -291,6 +330,30 @@ func (s *service) SignInMethods(ctx context.Context, request *providerv1.SignInM
 		return nil, err
 	}
 	filter := strings.TrimSpace(request.GetSpec())
+	// held are the accounts of the provider asked about, and again the account to connect again, both empty without a provider.
+	var held []*providerv1.Account
+	var again *providerv1.Account
+	targeted := false
+	if name := strings.TrimSpace(request.GetProvider()); name != "" {
+		asked, owner, _, err := s.holder(ctx, cfg.Profile(), name)
+		if err != nil {
+			return nil, err
+		}
+		targeted, filter = true, cmp.Or(filter, asked.Spec.Name)
+		look := s.credentials.Look()
+		for _, account := range owner.Accounts {
+			held = append(held, s.account(owner, account, "", look))
+		}
+		if account := strings.TrimSpace(request.GetAccount()); account != "" {
+			at := slices.IndexFunc(held, func(have *providerv1.Account) bool { return have.GetName() == account })
+			if at < 0 {
+				return nil, connect.NewError(connect.CodeNotFound, asked.Label()+" has no account named "+account+".")
+			}
+			again = held[at]
+		}
+	} else if strings.TrimSpace(request.GetAccount()) != "" {
+		return nil, connect.NewError(connect.CodeInvalidArgument, "Name the provider of the account to connect again.")
+	}
 	if spec, ok := s.providers.Spec(filter); ok {
 		filter = spec.Name
 	}
@@ -304,24 +367,44 @@ func (s *service) SignInMethods(ctx context.Context, request *providerv1.SignInM
 		}
 		seen[key] = true
 		method := &providerv1.SignInMethod{
-			Spec:      kind,
-			Name:      name,
-			Title:     cmp.Or(strings.TrimSpace(way.Title), name),
-			About:     strings.TrimSpace(way.About),
-			Type:      strings.TrimSpace(way.Type),
-			Elsewhere: way.Elsewhere,
-			Outside:   way.Run == nil,
-			Browser:   way.Browser,
-			Attended:  way.Attended,
-			Exclusive: way.Exclusive,
-			Shared:    way.Shared,
+			Spec:          kind,
+			Name:          name,
+			Title:         cmp.Or(strings.TrimSpace(way.Title), name),
+			About:         strings.TrimSpace(way.About),
+			Type:          strings.TrimSpace(way.Type),
+			Elsewhere:     way.Elsewhere,
+			Outside:       way.Run == nil,
+			Browser:       way.Browser,
+			Attended:      way.Attended,
+			Exclusive:     way.Exclusive,
+			Shared:        way.Shared,
+			ReadsComputer: way.Local,
+			Loopback:      way.Loopback,
+			AsksFile:      way.File,
+			Kind:          signInKind(way),
+		}
+		if method.About == "" && method.GetType() == credentials.OAuth {
+			method.About = "Sign in with your browser"
 		}
 		if !strings.EqualFold(kind, way.Spec) {
 			method.Through = way.Spec
+			through := way.Spec
+			if spec, ok := s.providers.Spec(way.Spec); ok {
+				through = spec.Label()
+			}
+			method.About = strings.TrimPrefix(strings.TrimSuffix(method.About, ".")+". Saves the account to a "+through+" provider", ". ")
+		}
+		switch {
+		case again != nil && (method.Outside || method.Through != "" || (method.Kind == providerv1.SignInKind_SIGN_IN_KIND_SIGN_IN) != again.GetSignsIn()):
+			// Connecting an account again keeps the way it connects: a sign-in again for one that signs in, a key for one that holds a key,
+			// and never a way that saves to a provider of another kind.
+			return
+		case targeted && again == nil && method.Through == "":
+			method.NeedsName = sameWay(held, method.Kind)
 		}
 		response.Methods = append(response.Methods, method)
 	}
-	for _, way := range s.credentials.SignInsIn(ctx, cfg) {
+	for _, way := range s.ways(ctx, cfg) {
 		if way.Run == nil && way.Elsewhere == "" {
 			continue
 		}
@@ -333,7 +416,47 @@ func (s *service) SignInMethods(ctx context.Context, request *providerv1.SignInM
 			add(extra, way)
 		}
 	}
+	// The ways the server cannot run come last: they only say how to sign in outside icebath.
+	slices.SortStableFunc(response.Methods, func(a, b *providerv1.SignInMethod) int { return cmp.Compare(btoi(a.Outside), btoi(b.Outside)) })
 	return response, nil
+}
+
+// ways returns every way to connect a provider kind of the profile of cfg: the sign-ins of the credential sources, then the key ways of
+// each kind that takes keys.
+func (s *service) ways(ctx context.Context, cfg *config.Config) []credentials.SignIn {
+	ways := s.credentials.SignInsIn(ctx, cfg)
+	for _, spec := range s.providers.Specs() {
+		ways = append(ways, keyWays(spec)...)
+	}
+	return ways
+}
+
+// signInKind tells what a way to connect does by its type: a key the user types, the variable that holds one, or a sign-in.
+func signInKind(way credentials.SignIn) providerv1.SignInKind {
+	switch strings.TrimSpace(way.Type) {
+	case credentials.APIKey:
+		return providerv1.SignInKind_SIGN_IN_KIND_API_KEY
+	case credentials.KeyEnv:
+		return providerv1.SignInKind_SIGN_IN_KIND_KEY_ENV
+	}
+	if way.Key {
+		return providerv1.SignInKind_SIGN_IN_KIND_API_KEY
+	}
+	return providerv1.SignInKind_SIGN_IN_KIND_SIGN_IN
+}
+
+// sameWay reports whether one of accounts is connected the way kind connects: a pasted key, a key from an environment variable, or a
+// sign-in, which another program's sign-in counts as.
+func sameWay(accounts []*providerv1.Account, kind providerv1.SignInKind) bool {
+	return slices.ContainsFunc(accounts, func(account *providerv1.Account) bool {
+		switch kind {
+		case providerv1.SignInKind_SIGN_IN_KIND_API_KEY:
+			return !account.GetSignsIn() && account.GetKeyEnv() == "" && account.GetKeyCmd() == ""
+		case providerv1.SignInKind_SIGN_IN_KIND_KEY_ENV:
+			return account.GetKeyEnv() != ""
+		}
+		return account.GetSignsIn()
+	})
 }
 
 // signInName returns the name that starts a sign-in flow: its own name, else its type, else its title.
@@ -344,6 +467,8 @@ func signInName(way credentials.SignIn) string {
 // StartSignIn runs a provider sign-in flow on the server, streaming its progress and prompts, saves the account it signs in, and ends
 // with that account. A flow started for a provider that already has one under way replaces it, once the older one let go of its
 // callback port. A client that disconnects cancels a flow that is still waiting, and a flow that already signed in saves its account.
+// A request whose request ID an earlier one carried waits for that one's flow to end and gets its flow ID and its last step, without a
+// second flow. A flow its client left before it ended keeps no last step, so the same request ID then starts a flow of its own.
 func (s *service) StartSignIn(ctx context.Context, request *providerv1.StartSignInRequest,
 	stream providerv1connect.ProviderServiceStartSignInServerStream) error {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
@@ -358,6 +483,26 @@ func (s *service) StartSignIn(ctx context.Context, request *providerv1.StartSign
 	if err != nil {
 		return err
 	}
+	ran := false
+	last, err := s.signIns.Once(ctx, scoped(cfg.Profile(), plan.spec, plan.provider), request.GetRequestId(),
+		func() (*providerv1.SignInStep, error) {
+			ran = true
+			return s.signIn(ctx, cfg, plan, request, stream)
+		})
+	if ran || err != nil {
+		return err
+	}
+	if err := stream.Send(&providerv1.SignInStep{Id: last.GetId()}); err != nil {
+		return err
+	}
+	return stream.Send(last)
+}
+
+// signIn runs the flow plan resolved for request, streaming its steps, and returns its last step. That is the last step its client got,
+// or the last step of a flow that obtained a credential, which stands whether or not its client got it, since a sign-in used up at the
+// provider cannot be repeated. A flow whose client left before its end, or did not get its last step, returns the error instead.
+func (s *service) signIn(ctx context.Context, cfg *config.Config, plan signInPlan, request *providerv1.StartSignInRequest,
+	stream providerv1connect.ProviderServiceStartSignInServerStream) (*providerv1.SignInStep, error) {
 	flowCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	f := &signInFlow{
@@ -404,32 +549,46 @@ func (s *service) StartSignIn(ctx context.Context, request *providerv1.StartSign
 		let.Stop()
 	}
 	if err := f.send(&providerv1.SignInStep{}); err != nil {
-		return err
+		return nil, err
 	}
 	// A wait longer than a duration holds lasts as long as one can, rather than wrapping around to a negative or arbitrary length.
 	timeout := time.Duration(math.MaxInt64)
-	if nanos := wait * float64(time.Second); nanos < float64(math.MaxInt64) {
+	if nanos := request.GetTimeoutSeconds() * float64(time.Second); nanos < float64(math.MaxInt64) {
 		timeout = time.Duration(nanos)
 	}
+	elsewhere := browserElsewhere(ctx, request)
+	f.relays = elsewhere && request.GetRelay()
 	writer := newStepWriter(f)
+	// The flow always sends its links to the client, which is where the user is. Where the browser's return cannot reach the server
+	// by itself and the client does not relay it, the flow gives the steps for a pasted address instead.
 	prompter := &credentials.Prompter{
-		Ctx:      flowCtx,
-		Out:      writer,
-		Ask:      f.ask(flowCtx, writer),
-		Show:     f.show(writer),
-		Browser:  !request.GetRemote(),
-		Timeout:  timeout,
-		Options:  plan.options,
-		Terminal: request.GetTerminal(),
-		Settings: plan.settings,
-		Env:      cfg.Getenv,
-		Profile:  cfg.Profile(),
+		Ctx:       flowCtx,
+		Out:       writer,
+		Ask:       f.ask(flowCtx, writer),
+		File:      f.file(flowCtx, writer),
+		Show:      f.show(writer),
+		Open:      f.open(writer),
+		Listening: f.listen,
+		Opened:    f.opened,
+		Remote:    elsewhere && !f.relays,
+		Relayed:   f.relays,
+		Timeout:   timeout,
+		Options:   plan.options,
+		Settings:  plan.settings,
+		Env:       cfg.Getenv,
+		Profile:   cfg.Profile(),
+		Folder:    cfg.ProfileDir(cfg.Profile()),
 	}
-	if !request.GetRemote() {
-		prompter.Open = f.open(writer)
+	if plan.way.Local && elsewhere {
+		// What the way reads, another program's sign-in, a program or credential files, is on the server's computer and not the user's.
+		prompter.Say("This way signs in with what the computer icebath runs on has, not with what your computer has.")
 	}
-	prompter.Listening = f.listen
-	prompter.Opened = f.opened
+	if again := request.GetAccount(); again != "" && signInKind(plan.way) != providerv1.SignInKind_SIGN_IN_KIND_SIGN_IN {
+		if instance, ok := s.providers.Instance(cfg, plan.provider); ok {
+			again = instance.AccountTitle(again)
+		}
+		prompter.Say("This replaces the key of account %s.", again)
+	}
 	signed, err := plan.way.Run(prompter)
 	writer.flush()
 	if err != nil {
@@ -439,11 +598,22 @@ func (s *service) StartSignIn(ctx context.Context, request *providerv1.StartSign
 	// nowhere could not be repeated.
 	step, err := s.keepSignIn(context.WithoutCancel(ctx), cfg, plan, request, signed)
 	if err != nil {
+		// A file the flow kept for an account that was never saved goes with it.
+		for _, value := range signed.Fields {
+			if path, ok := value.(string); ok && credentials.Kept(prompter.Folder, path) {
+				if gone := os.Remove(path); gone != nil && !errors.Is(gone, fs.ErrNotExist) {
+					log.Warn().Str("file", path).Err(gone).Msg("Failed to delete the key file of a sign-in whose account was not saved")
+				}
+			}
+		}
 		told := strs.Full(rpcReason(err))
-		return f.send(&providerv1.SignInStep{Done: true, Failure: providerv1.SignInFailure_SIGN_IN_FAILURE_UNSAVED, Error: told,
-			Advice: []string{"The sign-in worked, and the account could not be saved. " + told}})
+		step = &providerv1.SignInStep{Done: true, Failure: providerv1.SignInFailure_SIGN_IN_FAILURE_UNSAVED, Error: told,
+			Advice: []string{"The sign-in worked, and the account could not be saved. " + told}}
 	}
-	return f.send(step)
+	// The credential is used up either way, so the last step stands whether or not the client got it.
+	_ = f.send(step)
+	step.Id = f.id
+	return step, nil
 }
 
 // unsigned builds the last step of a flow that ended without a sign-in: what kind of failure it was, the reason, and what to tell the
@@ -508,8 +678,11 @@ func (s *service) keepSignIn(ctx context.Context, cfg *config.Config, plan signI
 	if instance, ok := s.providers.Instance(cfg, name); ok && !again {
 		again = s.signedAs(instance, signed.Identity) != ""
 	}
+	// A key the user typed is checked strictly, so a key the provider cannot be reached to check is refused and nothing is kept. A
+	// credential a sign-in just obtained is kept unless the provider itself refuses it.
+	typed := signInKind(plan.way) != providerv1.SignInKind_SIGN_IN_KIND_SIGN_IN
 	connected, err := s.connect(ctx, &providerv1.ConnectRequest{Profile: cfg.Profile(), Provider: name, Account: request.GetAccount(),
-		Title: request.GetTitle(), Identity: signed.Identity, Fields: fields}, true)
+		Title: request.GetTitle(), Identity: signed.Identity, Fields: fields}, !typed)
 	if err != nil {
 		if added {
 			if _, gone := s.remove(ctx, cfg, name); gone != nil {
@@ -526,16 +699,32 @@ func (s *service) keepSignIn(ctx context.Context, cfg *config.Config, plan signI
 		Provider: s.message(cfg, kept, s.transports.Factories(), s.credentials.Look())}, nil
 }
 
-// AnswerSignIn submits a prompt answer or pasted browser redirect URL to an active provider sign-in flow.
+// AnswerSignIn submits a prompt answer, a pasted browser redirect URL, or the browser's return a client relayed to an active provider
+// sign-in flow. A request whose request ID an earlier one for the same flow carried gets that one's answer and hands the flow nothing
+// more, so an answer sent again never answers the flow's next question, and gets the answer it had after the flow ended.
 func (s *service) AnswerSignIn(ctx context.Context, request *providerv1.AnswerSignInRequest) (*providerv1.AnswerSignInResponse, error) {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {
 		return nil, err
 	}
+	return s.answeredSignIn.Once(ctx, scoped(cfg.Profile(), request.GetId()), request.GetRequestId(),
+		func() (*providerv1.AnswerSignInResponse, error) {
+			return s.answerSignIn(cfg, request)
+		})
+}
+
+// answerSignIn hands what request carries to the sign-in flow it names in the profile of cfg.
+func (s *service) answerSignIn(cfg *config.Config, request *providerv1.AnswerSignInRequest) (*providerv1.AnswerSignInResponse, error) {
 	s.signInMu.Lock()
 	f := s.flows[request.GetId()]
 	s.signInMu.Unlock()
-	if f == nil || f.profile != cfg.Profile() {
+	if f != nil && f.profile != cfg.Profile() {
+		f = nil
+	}
+	if relayed := strings.TrimSpace(request.GetRelayed()); relayed != "" {
+		return relay(f, relayed)
+	}
+	if f == nil {
 		return nil, connect.NewError(connect.CodeNotFound, "Sign-in flow is no longer active.")
 	}
 	pasted := strings.TrimSpace(request.GetPasted())
@@ -557,6 +746,33 @@ func (s *service) AnswerSignIn(ctx context.Context, request *providerv1.AnswerSi
 		return nil, connect.NewError(connect.CodeInvalidArgument, err.Error())
 	}
 	return &providerv1.AnswerSignInResponse{}, nil
+}
+
+// relay hands the browser's return a client caught on the user's computer to f, the flow it was for, as the flow's own listener would
+// have taken it, and answers with the page for the browser. A flow that is gone, or that opened no listener here, gets the page that
+// says the sign-in stopped waiting, so the browser is always answered.
+func relay(f *signInFlow, relayed string) (*providerv1.AnswerSignInResponse, error) {
+	address, err := url.Parse(relayed)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, "The relayed address cannot be read. Send the path and query the browser "+
+			"asked for.")
+	}
+	gone := &providerv1.AnswerSignInResponse{Page: credentials.Page("", false, false)}
+	if f == nil {
+		return gone, nil
+	}
+	f.mu.Lock()
+	back := f.back
+	f.mu.Unlock()
+	if back == nil {
+		return gone, nil
+	}
+	if path := address.EscapedPath(); path != "" && path != back.Path() && address.Path != back.Path() {
+		return nil, connect.NewError(connect.CodeInvalidArgument, "The relayed address does not end at "+back.Path()+", where this sign-in "+
+			"waits for the browser.")
+	}
+	page, took := back.Returned(address.Query())
+	return &providerv1.AnswerSignInResponse{Page: page, Accepted: took}, nil
 }
 
 // CancelSignIn stops an active provider sign-in flow and ends its stream.
@@ -592,7 +808,7 @@ func (s *service) resolveSignIn(ctx context.Context, cfg *config.Config, request
 	if resolved, ok := s.providers.Spec(asked); ok {
 		asked = resolved.Name
 	}
-	ways := s.credentials.SignInsIn(ctx, cfg)
+	ways := s.ways(ctx, cfg)
 	var target *provider.Instance
 	if name := strings.TrimSpace(request.GetProvider()); name != "" {
 		instance, err := s.instance(ctx, cfg.Profile(), name)

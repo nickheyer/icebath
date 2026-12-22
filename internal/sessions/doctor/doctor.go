@@ -61,7 +61,7 @@ func (c checks) store(ctx context.Context, cfg *config.Config) ([]doctor.Finding
 		detail = strs.Line(bad[0])
 	}
 	return []doctor.Finding{{Status: doctor.Fail, Text: "Session store failed integrity check", Detail: detail, Key: "damaged",
-		Fix: "Stop all other icebath processes on this machine, then run doctor repair or Repair in /storage. A backup is " +
+		Fix: "Stop all other icebath processes on this machine, then run /doctor fix or /storage repair. A backup is " +
 			"created first.",
 		Repair: func(ctx context.Context) (string, error) {
 			var said []string
@@ -97,7 +97,7 @@ func (c checks) size(ctx context.Context, cfg *config.Config) ([]doctor.Finding,
 			Key: "large"}
 		if !cfg.GetBool(sessionsconfig.AutoPrune) {
 			finding.Status = doctor.Warn
-			finding.Fix = "Enable /autoprune on to delete old sessions, or optimize the store in /storage."
+			finding.Fix = "Run /autoprune on to delete old sessions, or /storage optimize to compact the store."
 		}
 		out = append(out, finding)
 	}

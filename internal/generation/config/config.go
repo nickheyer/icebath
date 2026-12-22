@@ -17,7 +17,7 @@ const (
 	Auto = "auto"
 )
 
-// Model picker setting key prefixes for Images and Videos settings pages (e.g., "image-model:fal").
+// Model picker setting key prefixes for the Images and Videos settings (e.g., "image-model:fal").
 const (
 	ImageModels = "image-model"
 	VideoModels = "video-model"

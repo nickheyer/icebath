@@ -14,8 +14,9 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/profile"
 )
 
-// Compose the headless kernel in an isolated temp directory without starting it to catch duplicate or invalid registrations early.
-// Verify every registered config section preserves its declared scope and that stopping an unstarted kernel succeeds.
+// TestIcebathIsMadeWhole verifies that the program's server composes in an isolated folder without starting, so a duplicate or invalid
+// registration fails here first, that every registered settings section keeps its declared scope, and that a server that never started
+// stops cleanly.
 func TestIcebathIsMadeWhole(t *testing.T) {
 	root := t.TempDir()
 	// Isolate all user, XDG, and managed directories inside the temp dir.
@@ -28,30 +29,34 @@ func TestIcebathIsMadeWhole(t *testing.T) {
 	ctx, end := context.WithCancel(t.Context())
 	defer end()
 	cfg := config.New(filepath.Join(root, "icebath"))
-	made := kernel.ComposeHeadless(ctx, end, cfg)
+	made := kernel.Compose(ctx, end, cfg)
+	// The composed program stops however the test ends, before its context ends, and a program that never started stops cleanly.
+	defer func() {
+		if err := made.Stop(); err != nil {
+			t.Errorf("stopping unstarted kernel failed: %v", err)
+		}
+	}()
 	if err := cfg.Load(); err != nil {
 		t.Fatal(err)
 	}
 	if err := cfg.Use(profile.Default); err != nil {
 		t.Fatal(err)
 	}
-	// A config key scope comes from its top-level section; flag any global section missing from config.Global.
+	// A config key takes its scope from its top-level section, so a global section that config.Global does not name is a mistake.
 	for _, section := range cfg.Sections() {
 		if section.Global && !cfg.Global(section.Key) {
 			t.Errorf("section %s is marked global but resolves per profile", section.Key)
 		}
 	}
-	if err := made.Stop(); err != nil {
-		t.Errorf("stopping unstarted kernel failed: %v", err)
-	}
 }
 
-// silent represents an error with an empty message, such as a command that already printed its error.
+// silent is an error with an empty message, such as one whose words were already written where the person reads them.
 type silent struct{}
 
 func (silent) Error() string { return "" }
 
-// Verify FormatErrors emits one line per error, unwraps Connect error messages (falling back to code), and omits empty errors.
+// TestAFailureIsSaidInItsOwnWords verifies that FormatErrors writes one line per error, takes a Connect error's message, or its code
+// when the message is empty, and leaves an empty error out.
 func TestAFailureIsSaidInItsOwnWords(t *testing.T) {
 	refused := connect.NewError(connect.CodeNotFound, "No session has that id.")
 	unclosed := errors.New("the store did not close")

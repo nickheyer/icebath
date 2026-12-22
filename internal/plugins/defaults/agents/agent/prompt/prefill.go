@@ -47,7 +47,7 @@ func Prefill(settings *config.Config, client *tools.Client) ([]*sessionsv1.Messa
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return nil, fmt.Errorf("⚠ Example messages file %s could not be read; starting without it. %s", path, Cause(err, "read"))
+		return nil, fmt.Errorf("Example messages file %s could not be read, so the session starts without it. %s", path, Cause(err, "read"))
 	}
 	var rows []struct {
 		Role    string          `json:"role"`
@@ -62,14 +62,14 @@ func Prefill(settings *config.Config, client *tools.Client) ([]*sessionsv1.Messa
 		CallID string `json:"tool_call_id"`
 	}
 	if err := json.Unmarshal(bytes.TrimPrefix(data, []byte("\xef\xbb\xbf")), &rows); err != nil {
-		return nil, fmt.Errorf("⚠ Example messages file %s is not a valid JSON message array; starting without it: %s.", path,
+		return nil, fmt.Errorf("Example messages file %s is not a valid JSON message array, so the session starts without it: %s.", path,
 			strings.TrimSuffix(err.Error(), "."))
 	}
 	messages := make([]*sessionsv1.Message, 0, len(rows))
 	for i, row := range rows {
 		role, ok := roleOf(row.Role)
 		if !ok {
-			return nil, fmt.Errorf("⚠ Message %d in example messages file %s has invalid role %q (expected system, user, assistant, or tool).", i+1,
+			return nil, fmt.Errorf("Message %d in example messages file %s has invalid role %q (expected system, user, assistant, or tool).", i+1,
 				path, row.Role)
 		}
 		message := &sessionsv1.Message{Role: role, Text: content(row.Content), ToolCallId: row.CallID}

@@ -254,6 +254,7 @@ func (s *service) Controls(ctx context.Context, request *agentv1.ControlsRequest
 	return &agentv1.ControlsResponse{Control: control}, nil
 }
 
+// Control applies one control action to the session, once per request ID.
 func (s *service) Control(ctx context.Context, request *agentv1.ControlRequest) (*agentv1.ControlResponse, error) {
 	asked := controlRequest{action: request.GetAction(), text: request.GetText(), index: int(request.GetIndex()),
 		expected: request.GetExpectedRevision()}
@@ -261,13 +262,16 @@ func (s *service) Control(ctx context.Context, request *agentv1.ControlRequest) 
 	if _, err := asked.checked(); err != nil {
 		return nil, err
 	}
-	r, err := s.agent.gate(ctx, request.GetProfile(), request.GetSessionId())
-	if err != nil {
-		return nil, err
-	}
-	control, said, err := s.agent.Control(ctx, r.sessionID(), asked)
-	if err != nil {
-		return nil, refusal(err)
-	}
-	return &agentv1.ControlResponse{Control: control, Said: said}, nil
+	return once(ctx, s.agent, &s.keyed.control, request.GetProfile(), request.GetRequestId(), []string{request.GetSessionId()},
+		func(ctx context.Context) (*agentv1.ControlResponse, error) {
+			r, err := s.agent.gate(ctx, request.GetProfile(), request.GetSessionId())
+			if err != nil {
+				return nil, err
+			}
+			control, said, err := s.agent.Control(ctx, r.sessionID(), asked)
+			if err != nil {
+				return nil, refusal(err)
+			}
+			return &agentv1.ControlResponse{Control: control, Said: said}, nil
+		})
 }

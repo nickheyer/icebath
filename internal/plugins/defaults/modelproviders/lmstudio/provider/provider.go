@@ -19,11 +19,10 @@ func (s specs) Specs() []provider.Spec {
 	return []provider.Spec{{
 		Prepare:            s.loader.Prepare,
 		Name:               lmstudioconfig.Name,
-		Rank:               9,
 		Shape:              shape,
 		Carriers:           []string{"reasoning_content", "reasoning"},
 		DisplayName:        lmstudioconfig.Title,
-		Description:        "Models run on this computer",
+		Description:        "Models LM Studio runs on your own hardware",
 		BaseURL:            lmstudioconfig.BaseURL,
 		BaseURLEnv:         lmstudioconfig.BaseURLEnv,
 		Mode:               provider.ModeChatCompletions,

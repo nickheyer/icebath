@@ -17,6 +17,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/credentials"
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	providerconfig "github.com/nickheyer/icebath/v2/internal/provider/config"
+	"github.com/nickheyer/icebath/v2/internal/server"
 	providerv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/provider/v1"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
@@ -60,7 +61,88 @@ func (s *service) account(instance provider.Instance, name, using string, look *
 		message.Expires = timestamppb.New(found.Expires)
 	}
 	message.State, message.Standing = accountState(instance, message, found)
+	message.Place = int32(max(slices.Index(instance.Accounts, name), 0))
+	message.SignsIn = accountSignsIn(instance, message)
+	message.Actions = accountActions(instance, message)
+	message.Trouble = accountTrouble(instance, message)
 	return message
+}
+
+// accountSignsIn reports whether the account connects by signing in rather than with a key: a browser or cloud sign-in, another
+// program's sign-in, or an account with no credential yet on a kind that signs in unless it is given a key.
+func accountSignsIn(instance provider.Instance, account *providerv1.Account) bool {
+	switch provider.AuthKind(account.GetAuth()) {
+	case provider.AuthOAuth, provider.AuthGCPOAuth, provider.AuthAWSSigV4:
+		return true
+	case "":
+		if account.GetProgram() == "" {
+			return instance.Spec.SignIn && account.GetKeyEnv() == "" && account.GetKeyCmd() == ""
+		}
+	}
+	return account.GetProgram() != ""
+}
+
+// clearable reports whether the account has a limit or failure state that Reset clears.
+func clearable(account *providerv1.Account) bool {
+	switch account.GetStatus() {
+	case credentials.AtLimit, credentials.Gone, credentials.NeedsSignIn:
+		return true
+	}
+	return account.GetResets() != nil
+}
+
+// accountActions returns the actions that apply to the account of instance, in the order a client offers them: connecting it again
+// the way it connects, renewing a sign-in that refreshes, clearing a limit, rotation and order among several accounts, storing a key
+// read from a variable, renaming and removing.
+func accountActions(instance provider.Instance, account *providerv1.Account) []providerv1.AccountAction {
+	var actions []providerv1.AccountAction
+	switch {
+	case account.GetSignsIn():
+		actions = append(actions, providerv1.AccountAction_ACCOUNT_ACTION_SIGN_IN)
+	case instance.Spec.Keyed():
+		actions = append(actions, providerv1.AccountAction_ACCOUNT_ACTION_EDIT_KEY)
+	}
+	if account.GetRenewable() {
+		actions = append(actions, providerv1.AccountAction_ACCOUNT_ACTION_RENEW)
+	}
+	if clearable(account) {
+		actions = append(actions, providerv1.AccountAction_ACCOUNT_ACTION_CLEAR_LIMIT)
+	}
+	if n := len(instance.Accounts); n > 1 {
+		actions = append(actions, providerv1.AccountAction_ACCOUNT_ACTION_ROTATION)
+		place := slices.Index(instance.Accounts, account.GetName())
+		if place > 0 {
+			actions = append(actions, providerv1.AccountAction_ACCOUNT_ACTION_MOVE_UP)
+		}
+		if place >= 0 && place < n-1 {
+			actions = append(actions, providerv1.AccountAction_ACCOUNT_ACTION_MOVE_DOWN)
+		}
+	}
+	if account.GetKeyEnv() != "" {
+		actions = append(actions, providerv1.AccountAction_ACCOUNT_ACTION_STORE_KEY)
+	}
+	return append(actions, providerv1.AccountAction_ACCOUNT_ACTION_RENAME, providerv1.AccountAction_ACCOUNT_ACTION_REMOVE)
+}
+
+// accountTrouble says what is wrong with the account and what to do next, or nothing when it is fine.
+func accountTrouble(instance provider.Instance, account *providerv1.Account) string {
+	switch account.GetStatus() {
+	case credentials.AtLimit:
+		if at := account.GetResets(); at != nil {
+			return "Limit reached until " + provider.Clock(at.AsTime()) + "."
+		}
+		return "Limit reached."
+	case credentials.NeedsSignIn:
+		return "Sign-in expired. Sign in again."
+	case credentials.Gone:
+		if account.GetSignsIn() {
+			return instance.Label() + " rejected this account. Sign in again."
+		}
+		return instance.Label() + " rejected this account. Enter a new key."
+	case credentials.Unavailable:
+		return cmp.Or(account.GetMissing(), "No API key or active sign-in.")
+	}
+	return ""
 }
 
 // standardAccountFields lists account keys mapped to dedicated Account fields or internal sign-in state.
@@ -141,35 +223,43 @@ func (s *service) named(ctx context.Context, profile, name, account string) (pro
 	return asked, credentials.Of(owner, account), nil
 }
 
-// Renew refreshes an account's credentials and clears its cached limits.
+// Renew refreshes an account's credentials and clears its cached limits. A request whose request ID an earlier one carried gets that
+// one's answer without a second refresh at the provider, and a refresh that began finishes when its caller leaves.
 func (s *service) Renew(ctx context.Context, request *providerv1.RenewRequest) (*providerv1.RenewResponse, error) {
-	asked, account, err := s.named(ctx, request.GetProfile(), request.GetProvider(), request.GetAccount())
+	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {
 		return nil, err
 	}
-	ctx, cancel := context.WithTimeout(ctx, time.Minute)
-	defer cancel()
-	if err := s.credentials.Refresh(ctx, account, true); err != nil {
-		code := connect.CodeFailedPrecondition
-		if errors.Is(err, credentials.ErrNotRenewable) {
-			code = connect.CodeUnimplemented
+	scope := scoped(cfg.Profile(), strings.ToLower(strings.TrimSpace(request.GetProvider())), request.GetAccount())
+	return s.renewed.Once(ctx, scope, request.GetRequestId(), func() (*providerv1.RenewResponse, error) {
+		asked, account, err := s.named(ctx, request.GetProfile(), request.GetProvider(), request.GetAccount())
+		if err != nil {
+			return nil, err
 		}
-		return nil, connect.NewError(code, err.Error())
-	}
-	if _, err := s.credentials.Reset(account); err != nil {
-		return nil, err
-	}
-	if account.Name == "" {
-		return &providerv1.RenewResponse{}, nil
-	}
-	owner, ok := s.providers.Instance(account.Provider.Settings.Config(), account.Provider.ID)
-	if !ok {
-		return nil, connect.NewError(connect.CodeNotFound, asked.Label()+" has no account named "+account.Name+".")
-	}
-	if lentFrom(asked, owner) == "" {
-		asked = owner
-	}
-	return &providerv1.RenewResponse{Account: s.shown(asked, owner, account.Name, s.credentials.Look())}, nil
+		bounded, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+		defer cancel()
+		if err := s.credentials.Refresh(bounded, account, true); err != nil {
+			code := connect.CodeFailedPrecondition
+			if errors.Is(err, credentials.ErrNotRenewable) {
+				code = connect.CodeUnimplemented
+			}
+			return nil, connect.NewError(code, err.Error())
+		}
+		if _, err := s.credentials.Reset(account); err != nil {
+			return nil, err
+		}
+		if account.Name == "" {
+			return &providerv1.RenewResponse{}, nil
+		}
+		owner, ok := s.providers.Instance(account.Provider.Settings.Config(), account.Provider.ID)
+		if !ok {
+			return nil, connect.NewError(connect.CodeNotFound, asked.Label()+" has no account named "+account.Name+".")
+		}
+		if lentFrom(asked, owner) == "" {
+			asked = owner
+		}
+		return &providerv1.RenewResponse{Account: s.shown(asked, owner, account.Name, s.credentials.Look())}, nil
+	})
 }
 
 // Reset clears cached rate-limit state for one or all accounts of a provider.
@@ -210,23 +300,32 @@ func (s *service) MoveAccount(ctx context.Context, request *providerv1.MoveAccou
 	return &providerv1.MoveAccountResponse{Priority: int32(place)}, nil
 }
 
+// RenameAccount renames an account and moves its key. A request whose request ID an earlier one carried gets that one's answer instead
+// of finding the account gone from its old key, and a rename that began finishes when its caller leaves.
 func (s *service) RenameAccount(ctx context.Context, request *providerv1.RenameAccountRequest) (*providerv1.RenameAccountResponse, error) {
-	asked, owner, cfg, err := s.holder(ctx, request.GetProfile(), request.GetProvider())
+	live, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {
 		return nil, err
 	}
-	name, err := s.providers.RenameAccount(ctx, cfg, owner.ID, request.GetAccount(), request.GetName())
-	if err != nil {
-		return nil, connect.NewError(connect.CodeInvalidArgument, err.Error())
-	}
-	renamed, ok := s.providers.Instance(cfg, owner.ID)
-	if !ok {
-		return nil, connect.NewError(connect.CodeNotFound, "Profile "+cfg.Profile()+" has no provider named "+owner.ID+".")
-	}
-	if lentFrom(asked, renamed) == "" {
-		asked = renamed
-	}
-	return &providerv1.RenameAccountResponse{Account: s.shown(asked, renamed, name, s.credentials.Look())}, nil
+	scope := scoped(live.Profile(), strings.ToLower(strings.TrimSpace(request.GetProvider())), request.GetAccount())
+	return s.retitled.Once(ctx, scope, request.GetRequestId(), func() (*providerv1.RenameAccountResponse, error) {
+		asked, owner, cfg, err := s.holder(ctx, request.GetProfile(), request.GetProvider())
+		if err != nil {
+			return nil, err
+		}
+		name, err := s.providers.RenameAccount(context.WithoutCancel(ctx), cfg, owner.ID, request.GetAccount(), request.GetName())
+		if err != nil {
+			return nil, connect.NewError(connect.CodeInvalidArgument, err.Error())
+		}
+		renamed, ok := s.providers.Instance(cfg, owner.ID)
+		if !ok {
+			return nil, connect.NewError(connect.CodeNotFound, "Profile "+cfg.Profile()+" has no provider named "+owner.ID+".")
+		}
+		if lentFrom(asked, renamed) == "" {
+			asked = renamed
+		}
+		return &providerv1.RenameAccountResponse{Account: s.shown(asked, renamed, name, s.credentials.Look())}, nil
+	})
 }
 
 // Status returns provider readiness, auth details, address, and request additions without refreshing tokens unless Check is true.
@@ -325,32 +424,41 @@ func keyHeaderWords(form provider.KeyHeader) string {
 	return string(form)
 }
 
-// KeepKey copies an account's environment-variable API key into stored account config.
+// KeepKey copies an account's environment-variable API key into stored account config. A request whose request ID an earlier one
+// carried gets that one's answer instead of finding the account no longer reads its key from a variable.
 func (s *service) KeepKey(ctx context.Context, request *providerv1.KeepKeyRequest) (*providerv1.KeepKeyResponse, error) {
-	asked, account, err := s.named(ctx, request.GetProfile(), request.GetProvider(), request.GetAccount())
+	live, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {
 		return nil, err
 	}
-	variable := account.Fields.WrittenString(providerconfig.KeyEnv)
-	if account.Name == "" || variable == "" {
-		return nil, connect.NewError(connect.CodeFailedPrecondition, "This account does not read its API key from an environment variable, so there is nothing to save.")
-	}
-	found, ok := account.Lookup(providerconfig.APIKeyField)
-	if !ok || strings.TrimSpace(found.APIKey) == "" {
-		return nil, connect.NewError(connect.CodeFailedPrecondition, variable+" is empty, so there is nothing to save.")
-	}
-	cfg := account.Provider.Settings.Config()
-	if err := s.providers.KeepKey(cfg, account.Provider.ID, account.Name, strings.TrimSpace(found.APIKey)); err != nil {
-		return nil, err
-	}
-	owner, ok := s.providers.Instance(cfg, account.Provider.ID)
-	if !ok {
-		return nil, connect.NewError(connect.CodeNotFound, "Profile "+cfg.Profile()+" has no provider named "+account.Provider.ID+".")
-	}
-	if lentFrom(asked, owner) == "" {
-		asked = owner
-	}
-	return &providerv1.KeepKeyResponse{Account: s.shown(asked, owner, account.Name, s.credentials.Look())}, nil
+	scope := scoped(live.Profile(), strings.ToLower(strings.TrimSpace(request.GetProvider())), request.GetAccount())
+	return s.keptKeys.Once(ctx, scope, request.GetRequestId(), func() (*providerv1.KeepKeyResponse, error) {
+		asked, account, err := s.named(ctx, request.GetProfile(), request.GetProvider(), request.GetAccount())
+		if err != nil {
+			return nil, err
+		}
+		variable := account.Fields.WrittenString(providerconfig.KeyEnv)
+		if account.Name == "" || variable == "" {
+			return nil, connect.NewError(connect.CodeFailedPrecondition, "This account does not read its API key from an environment "+
+				"variable, so there is nothing to save.")
+		}
+		found, ok := account.Lookup(providerconfig.APIKeyField)
+		if !ok || strings.TrimSpace(found.APIKey) == "" {
+			return nil, connect.NewError(connect.CodeFailedPrecondition, variable+" is empty, so there is nothing to save.")
+		}
+		cfg := account.Provider.Settings.Config()
+		if err := s.providers.KeepKey(cfg, account.Provider.ID, account.Name, strings.TrimSpace(found.APIKey)); err != nil {
+			return nil, err
+		}
+		owner, ok := s.providers.Instance(cfg, account.Provider.ID)
+		if !ok {
+			return nil, connect.NewError(connect.CodeNotFound, "Profile "+cfg.Profile()+" has no provider named "+account.Provider.ID+".")
+		}
+		if lentFrom(asked, owner) == "" {
+			asked = owner
+		}
+		return &providerv1.KeepKeyResponse{Account: s.shown(asked, owner, account.Name, s.credentials.Look())}, nil
+	})
 }
 
 // signsIn returns the effective authentication kind for a credential.

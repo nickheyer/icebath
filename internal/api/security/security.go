@@ -25,7 +25,7 @@ func (checks) Checks(*config.Config) []security.Check {
 	}
 }
 
-// Minimum length for an auto-generated API key; shorter keys were set manually.
+// Minimum length for an auto-generated API key. A shorter key is one somebody set by hand.
 const made = 64
 
 // reach checks whether the profile's HTTP API is exposed on a non-loopback address or uses a short manual API key.
@@ -37,7 +37,7 @@ func reach(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 	finding := security.Finding{Severity: security.Medium, Title: "Remote clients can run the profile's agent",
 		About: "The HTTP API for profile " + cfg.Profile() + " listens on a network-accessible server address, so any " +
 			"client with its API key can run the agent and execute commands as you.",
-		Fix:     "Disable the API in /settings api if remote access is unnecessary, or bind the server to loopback in /server.",
+		Fix:     "Disable the API in /settings api if remote access is unnecessary, or bind the server to loopback in /settings server.",
 		Repairs: "Disables the HTTP API for this profile until re-enabled.",
 		Repair: func(context.Context) (string, error) {
 			if err := cfg.Set(apiconfig.Enabled, false); err != nil {
@@ -69,6 +69,6 @@ func websites(_ context.Context, cfg *config.Config) ([]security.Finding, error)
 			if err := cfg.Set(apiconfig.CORSOrigins, kept); err != nil {
 				return "", err
 			}
-			return "Removed wildcard origin; only explicitly listed origins may call the API.", nil
+			return "Removed the wildcard origin. Only explicitly listed origins may call the API.", nil
 		}}}, nil
 }

@@ -29,7 +29,7 @@ type Change struct {
 	Deleted bool
 }
 
-// Attendance tracks an open terminal window attached to a profile and receives notifications on rename or deletion.
+// Attendance tracks a window that holds a profile and receives notifications on its rename or deletion.
 type Attendance struct {
 	p      *Profiles
 	window string
@@ -81,7 +81,7 @@ func (p *Profiles) Attend(window, name string) (*Attendance, error) {
 	p.windows.mu.Lock()
 	if p.windows.closed {
 		p.windows.mu.Unlock()
-		return nil, errors.New("icebath is shutting down, so new terminals cannot attach to a profile.")
+		return nil, errors.New("The icebath server is stopping, so no window can hold a profile now. Connect again once it restarts.")
 	}
 	p.windows.here = append(p.windows.here, a)
 	p.windows.mu.Unlock()
@@ -89,6 +89,31 @@ func (p *Profiles) Attend(window, name string) (*Attendance, error) {
 	p.refresh()
 	p.watch()
 	return a, nil
+}
+
+// RenamedTo returns the profile that carries old among its previous names, for a window that held old and comes back after a rename it
+// did not hear, or "" when old names a profile that exists or none carries it. When more than one profile carried old, the one renamed
+// from it last wins: old is the newest of its previous names.
+func (p *Profiles) RenamedTo(old string) string {
+	canon, err := Normalize(old)
+	if err != nil || p.Exists(canon) {
+		return ""
+	}
+	names, err := p.List()
+	if err != nil {
+		return ""
+	}
+	found := ""
+	for _, name := range names {
+		history := ReadMeta(p.Dir(name)).PreviousNames
+		switch {
+		case len(history) > 0 && history[len(history)-1] == canon:
+			return name
+		case found == "" && slices.Contains(history, canon):
+			found = name
+		}
+	}
+	return found
 }
 
 // Profile returns the active profile attached to this window.
@@ -378,11 +403,10 @@ func (p *Profiles) followDue() bool {
 
 // Close stops the watcher, detaches all open windows, records a clean container stop, and finalizes directory ownership if running as
 // root. It works whether or not Activate ran: no Activate starts after it, and a running one ends its hooks' context and finishes first.
-// After Peek it writes nothing, matching Peek.
 func (p *Profiles) Close() error {
 	p.start.mu.Lock()
 	p.start.done = true
-	unhook, peeked := p.start.stop, p.start.peeked
+	unhook := p.start.stop
 	p.start.mu.Unlock()
 	if unhook != nil {
 		unhook()
@@ -400,9 +424,6 @@ func (p *Profiles) Close() error {
 	}
 	for _, a := range attending {
 		a.Close()
-	}
-	if peeked {
-		return nil
 	}
 	// The next container start reads this stop as clean.
 	p.leftBoot()

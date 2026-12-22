@@ -18,7 +18,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// programFor is the cache duration for resolving CLI binaries and credential files.
+// programFor is the cache duration for resolving other programs and their credential files.
 const programFor = 2 * time.Second
 
 // identity returns a non-secret fingerprint of the route's launched program, API mode, region, project, headers, query params, and credentials.

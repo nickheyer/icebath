@@ -9,26 +9,26 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Aliased reports a shell command change.
+// Aliased reports a change to a launcher: a script that starts the icebath server of this settings folder on a profile.
 type Aliased struct {
 	Alias, Path string
-	// Removed is true when a command was removed.
+	// Removed is true when a launcher was removed.
 	Removed bool
-	// OnPath is false while the shell command folder is not on PATH.
+	// OnPath is false while the launcher folder is not on PATH.
 	OnPath bool
 	Folder string
 	// Note is the summary sentence for the user.
 	Note string
 }
 
-// ShellAlias is a shell command that opens a profile in this data folder.
+// ShellAlias is a launcher that starts the icebath server of this settings folder on a profile.
 type ShellAlias struct {
 	Alias, Profile, Path string
-	// Orphan is true when the profile it opens no longer exists.
+	// Orphan is true when the profile it starts on no longer exists.
 	Orphan bool
 }
 
-// aliasFolder returns the shell command folder and whether it is on PATH.
+// aliasFolder returns the launcher folder and whether it is on PATH.
 func aliasFolder() (string, bool) {
 	dir, err := AliasDir()
 	if err != nil {
@@ -38,7 +38,14 @@ func aliasFolder() (string, bool) {
 	return filepath.Clean(dir), onPath
 }
 
-// SetAlias creates the shell command alias (the profile name when empty) that opens the profile name.
+// OffPath is the sentence that tells the user the launcher folder is not on PATH and how to put it there.
+func OffPath(folder string) string {
+	return "The folder " + folder + " is not on PATH yet, so the launcher runs only by its full path. Send /path setup --yes to put it " +
+		"on PATH."
+}
+
+// SetAlias writes the launcher alias (the profile name when empty) that starts the icebath server of this settings folder on the
+// profile name.
 func (p *Profiles) SetAlias(name, alias string) (Aliased, error) {
 	canon, err := Canon(name)
 	if err != nil {
@@ -58,9 +65,9 @@ func (p *Profiles) SetAlias(name, alias string) (Aliased, error) {
 	conflict, err := collision(dataDir, command, canon)
 	switch {
 	case err != nil:
-		return Aliased{}, Worded("Could not check the shell command " + command + ": " + failure(err) + ".")
+		return Aliased{}, Worded("Could not check the launcher name " + command + ": " + failure(err) + ".")
 	case conflict != "":
-		return Aliased{}, &ValueError{conflict + " Choose another name for the shell command."}
+		return Aliased{}, &ValueError{conflict + " Choose another name for the launcher."}
 	}
 	target := ""
 	if command != canon {
@@ -72,16 +79,16 @@ func (p *Profiles) SetAlias(name, alias string) (Aliased, error) {
 	}
 	folder, onPath := aliasFolder()
 	out := Aliased{Alias: command, Path: filepath.Clean(path), OnPath: onPath, Folder: folder,
-		Note: "Shell command " + command + " now opens icebath on the profile " + canon + "."}
+		Note: "Launcher " + command + " now starts the icebath server on the profile " + canon + "."}
 	if !onPath {
-		out.Note += " " + folder + " is not in your PATH yet; run /path to add it."
+		out.Note += " " + OffPath(folder)
 	}
 	return out, nil
 }
 
-// RemoveShellAlias removes the shell command alias (the profile name when empty) that opens the profile name. The profile need not
-// exist, because a command can outlive the profile it opened; a custom command name of a missing profile is refused, and removing a
-// leftover command takes its own name.
+// RemoveShellAlias removes the launcher alias (the profile name when empty) of the profile name. The profile need not exist, because a
+// launcher can outlive the profile it starts on. A launcher with its own name is refused for a missing profile, and removing a leftover
+// launcher takes its own name.
 func (p *Profiles) RemoveShellAlias(name, alias string) (Aliased, error) {
 	canon, err := Normalize(name)
 	if err != nil {
@@ -100,24 +107,24 @@ func (p *Profiles) RemoveShellAlias(name, alias string) (Aliased, error) {
 	}
 	removed, err := removeAlias(filepath.Clean(p.config.Dir()), command)
 	if err != nil {
-		return Aliased{}, Worded("Could not remove the shell command " + command + ": " + failure(err) + ".")
+		return Aliased{}, Worded("Could not remove the launcher " + command + ": " + failure(err) + ".")
 	}
 	folder, onPath := aliasFolder()
 	out := Aliased{Alias: command, Removed: removed, OnPath: onPath, Folder: folder}
 	switch {
 	case removed:
-		out.Note = "Removed the shell command " + command + "."
+		out.Note = "Removed the launcher " + command + "."
 	case !exists:
-		return Aliased{}, &NotFoundError{"There is no shell command " + command + " and no profile " + canon + ". The shell command list " +
-			"shows commands left by deleted profiles."}
+		return Aliased{}, &NotFoundError{"There is no launcher " + command + " and no profile " + canon + ". The list of launchers shows " +
+			"those left by deleted profiles."}
 	default:
-		out.Note = "There is no shell command " + command + " to remove."
+		out.Note = "There is no launcher " + command + " to remove."
 	}
 	return out, nil
 }
 
-// ShellAliases lists every shell command that opens a profile in this data folder, marking those whose profile no longer exists,
-// with the command folder and whether it is on PATH.
+// ShellAliases lists every launcher that starts the icebath server of this settings folder on a profile, marking those whose profile no
+// longer exists, with the launcher folder and whether it is on PATH.
 func (p *Profiles) ShellAliases() ([]ShellAlias, string, bool, error) {
 	folder, onPath := aliasFolder()
 	if folder == "" {
@@ -142,12 +149,12 @@ func (p *Profiles) ShellAliases() ([]ShellAlias, string, bool, error) {
 	return out, folder, onPath, nil
 }
 
-// Aliases returns a map from profile name to primary launcher alias for this Profiles data directory.
+// Aliases returns a map from profile name to its main launcher for this settings folder.
 func (p *Profiles) Aliases() (map[string]string, error) {
 	return aliasesOf(filepath.Clean(p.config.Dir()))
 }
 
-// AllAliases returns a map from profile name to all sorted launcher aliases for this Profiles data directory.
+// AllAliases returns a map from profile name to all its launchers, sorted, for this settings folder.
 func (p *Profiles) AllAliases() (map[string][]string, error) {
 	return allAliasesOf(filepath.Clean(p.config.Dir()))
 }

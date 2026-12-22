@@ -27,8 +27,8 @@ func readUnder(l *Lock) error {
 // moded sets the Check mode for the duration of t.
 func moded(t *testing.T, m Mode) {
 	t.Helper()
-	was := SetMode(m)
-	t.Cleanup(func() { SetMode(was) })
+	was := setMode(m)
+	t.Cleanup(func() { setMode(was) })
 }
 
 // listed overrides the allowlist for the duration of t.
@@ -81,8 +81,8 @@ func holds(t *testing.T, want ...string) {
 
 // TestATestBinaryStartsInRaiseMode verifies that test binaries default to Raise mode.
 func TestATestBinaryStartsInRaiseMode(t *testing.T) {
-	was := SetMode(Off)
-	SetMode(was)
+	was := setMode(Off)
+	setMode(was)
 	if was != Raise {
 		t.Fatalf("initial mode = %s, want raise", was)
 	}
@@ -91,7 +91,7 @@ func TestATestBinaryStartsInRaiseMode(t *testing.T) {
 // TestStorageIOUnderAMemlockFailsInRaiseMode verifies that Raise mode fails storage I/O under a lock and passes when unlocked.
 func TestStorageIOUnderAMemlockFailsInRaiseMode(t *testing.T) {
 	moded(t, Raise)
-	err := readUnder(Reentrant("stream"))
+	err := readUnder(reentrant("stream"))
 	var under *UnderLock
 	if !errors.As(err, &under) {
 		t.Fatalf("read under lock returned %v, want *UnderLock", err)
@@ -111,7 +111,7 @@ func TestStorageIOUnderAMemlockFailsInRaiseMode(t *testing.T) {
 // TestEachLockOpensASectionForTheCodeThatTookIt verifies nested reentrant lock section tracking.
 func TestEachLockOpensASectionForTheCodeThatTookIt(t *testing.T) {
 	moded(t, Raise)
-	l := Reentrant("stream")
+	l := reentrant("stream")
 	outer := "stream " + here + ":TestEachLockOpensASectionForTheCodeThatTookIt"
 	l.Lock()
 	func() {
@@ -148,7 +148,7 @@ func TestAnAllowlistedSectionIsKnownDebt(t *testing.T) {
 func TestWarnModeWarnsOncePerSection(t *testing.T) {
 	moded(t, Warn)
 	out := logged(t)
-	l := Reentrant("stream")
+	l := reentrant("stream")
 	for range 2 {
 		if err := readUnder(l); err != nil {
 			t.Fatalf("read in Warn mode returned %v", err)
@@ -168,7 +168,7 @@ func TestWarnModeWarnsOncePerSection(t *testing.T) {
 // TestAnotherGoroutinesLockIsNotThisGoroutines verifies that memlock tracking is scoped per goroutine.
 func TestAnotherGoroutinesLockIsNotThisGoroutines(t *testing.T) {
 	moded(t, Raise)
-	l := Reentrant("stream")
+	l := reentrant("stream")
 	held, done, finished := make(chan struct{}), make(chan struct{}), make(chan struct{})
 	go func() {
 		defer close(finished)
@@ -227,7 +227,7 @@ func TestOutOfOrderUnlockKeepsTheOtherSection(t *testing.T) {
 func TestNestedUnlistedSectionsEachWarnOnce(t *testing.T) {
 	moded(t, Warn)
 	out := logged(t)
-	outer, inner := Reentrant("stream"), Reentrant("routes")
+	outer, inner := reentrant("stream"), reentrant("routes")
 	read := func() {
 		if err := Check("read"); err != nil {
 			t.Fatalf("Check(read) in Warn mode returned %v", err)
@@ -261,9 +261,9 @@ func TestOffModeSkipsTheCheck(t *testing.T) {
 	}
 }
 
-// TestOnlyTheHolderUnlocksAReentrantMemlock verifies reentrant lock ownership checks and TryLock.
+// TestOnlyTheHolderUnlocksAReentrantMemlock verifies reentrant lock ownership checks and tryLock.
 func TestOnlyTheHolderUnlocksAReentrantMemlock(t *testing.T) {
-	l := Reentrant("stream")
+	l := reentrant("stream")
 	section := "stream " + here + ":TestOnlyTheHolderUnlocksAReentrantMemlock"
 	l.Lock()
 	panicked := make(chan bool)
@@ -275,8 +275,8 @@ func TestOnlyTheHolderUnlocksAReentrantMemlock(t *testing.T) {
 		t.Fatal("reentrant lock was unlocked by non-owner")
 	}
 	holds(t, section)
-	if !l.TryLock() {
-		t.Fatal("owner TryLock() failed on reentrant lock")
+	if !l.tryLock() {
+		t.Fatal("owner tryLock() failed on reentrant lock")
 	}
 	holds(t, section, section)
 	l.Unlock()
@@ -290,25 +290,25 @@ func TestOnlyTheHolderUnlocksAReentrantMemlock(t *testing.T) {
 	}
 }
 
-// TestLockContextGivesUpWhenTheContextEnds verifies LockContext cancellation, blocking, and reentrancy.
+// TestLockContextGivesUpWhenTheContextEnds verifies lockContext cancellation, blocking, and reentrancy.
 func TestLockContextGivesUpWhenTheContextEnds(t *testing.T) {
 	l := New("stream")
 	section := "stream " + here + ":TestLockContextGivesUpWhenTheContextEnds"
 	l.Lock()
 	ended, cancel := context.WithCancel(context.Background())
 	cancel()
-	if err := l.LockContext(ended); !errors.Is(err, context.Canceled) {
-		t.Fatalf("LockContext(canceled) = %v, want context.Canceled", err)
+	if err := l.lockContext(ended); !errors.Is(err, context.Canceled) {
+		t.Fatalf("lockContext(canceled) = %v, want context.Canceled", err)
 	}
 	short, stop := context.WithTimeout(context.Background(), 20*time.Millisecond)
 	defer stop()
-	if err := l.LockContext(short); !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("LockContext(timeout) = %v, want context.DeadlineExceeded", err)
+	if err := l.lockContext(short); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("lockContext(timeout) = %v, want context.DeadlineExceeded", err)
 	}
 	holds(t, section)
 	got := make(chan []string)
 	go func() {
-		if err := l.LockContext(context.Background()); err != nil {
+		if err := l.lockContext(context.Background()); err != nil {
 			got <- []string{err.Error()}
 			return
 		}
@@ -320,10 +320,10 @@ func TestLockContextGivesUpWhenTheContextEnds(t *testing.T) {
 	if held, want := <-got, []string{section + ".func1"}; !slices.Equal(held, want) {
 		t.Fatalf("waiting goroutine Held() = %q, want %q", held, want)
 	}
-	r := Reentrant("routes")
+	r := reentrant("routes")
 	r.Lock()
-	if err := r.LockContext(context.Background()); err != nil {
-		t.Fatalf("reentrant LockContext() failed: %v", err)
+	if err := r.lockContext(context.Background()); err != nil {
+		t.Fatalf("reentrant lockContext() failed: %v", err)
 	}
 	holds(t, "routes "+here+":TestLockContextGivesUpWhenTheContextEnds", "routes "+here+":TestLockContextGivesUpWhenTheContextEnds")
 	r.Unlock()
@@ -349,65 +349,20 @@ func TestAnyGoroutineMayUnlockAPlainMemlock(t *testing.T) {
 	if held := <-seen; len(held) != 0 {
 		t.Fatalf("acquiring goroutine still has Held() = %q after unlock", held)
 	}
-	if !l.TryLock() {
+	if !l.tryLock() {
 		t.Fatal("plain lock remained locked after cross-goroutine unlock")
 	}
 	l.Unlock()
 }
 
-// TestRWLocksOpenSections verifies RW read/write section tracking and unlock panics.
-func TestRWLocksOpenSections(t *testing.T) {
-	moded(t, Raise)
-	l := NewRW("routes")
-	section := "routes " + here + ":TestRWLocksOpenSections"
-	l.RLock()
-	l.RLocker().Lock()
-	holds(t, section, section)
-	var under *UnderLock
-	if err := Check("read"); !errors.As(err, &under) || len(under.Sections) != 2 {
-		t.Fatalf("Check(read) under two read locks = %v", err)
-	}
-	if l.TryLock() {
-		t.Fatal("TryLock() succeeded while read locks were active")
-	}
-	if !l.TryRLock() {
-		t.Fatal("TryRLock() failed while read locks were active")
-	}
-	l.RLocker().Unlock()
-	l.RUnlock()
-	released := make(chan struct{})
-	go func() {
-		l.RUnlock()
-		close(released)
-	}()
-	<-released
-	holds(t)
-	if l.Locked() {
-		t.Fatal("RW remained locked after all read unlocks")
-	}
-	if !panics(l.RUnlock) {
-		t.Fatal("expected panic on RUnlock of unlocked RW")
-	}
-	l.Lock()
-	holds(t, section)
-	if l.TryRLock() {
-		t.Fatal("TryRLock() succeeded while write-locked")
-	}
-	l.Unlock()
-	if !panics(l.Unlock) {
-		t.Fatal("expected panic on Unlock of unlocked RW")
-	}
-	holds(t)
-}
-
-// TestModesAndLocksHaveNames verifies Mode, Lock, and RW String() formatting.
+// TestModesAndLocksHaveNames verifies Mode and Lock String() formatting.
 func TestModesAndLocksHaveNames(t *testing.T) {
 	for m, want := range map[Mode]string{Warn: "warn", Raise: "raise", Off: "off", Mode(7): "mode 7"} {
 		if got := m.String(); got != want {
 			t.Errorf("Mode(%d).String() = %q, want %q", int(m), got, want)
 		}
 	}
-	l, rw := New("stream"), NewRW("routes")
+	l := New("stream")
 	if got := l.String(); got != `memlock "stream" unlocked` {
 		t.Errorf("unlocked Lock.String() = %q", got)
 	}
@@ -416,21 +371,6 @@ func TestModesAndLocksHaveNames(t *testing.T) {
 		t.Errorf("locked Lock.String() = %q", got)
 	}
 	l.Unlock()
-	rw.RLock()
-	rw.RLock()
-	if got := rw.String(); got != `memlock "routes" read-locked 2 times` {
-		t.Errorf("read-locked RW.String() = %q", got)
-	}
-	rw.RUnlock()
-	rw.RUnlock()
-	rw.Lock()
-	if got := rw.String(); got != `memlock "routes" locked` {
-		t.Errorf("write-locked RW.String() = %q", got)
-	}
-	rw.Unlock()
-	if got := rw.String(); got != `memlock "routes" unlocked` {
-		t.Errorf("unlocked RW.String() = %q", got)
-	}
 }
 
 // TestUnlockIfHeldReleasesOnlyTheCallersOwnHold verifies that a lock gives up every hold of the calling goroutine and none of another's.
@@ -440,7 +380,7 @@ func TestUnlockIfHeldReleasesOnlyTheCallersOwnHold(t *testing.T) {
 	if n := free.UnlockIfHeld(); n != 0 || free.Locked() {
 		t.Fatalf("UnlockIfHeld on a free lock released %d hold(s), locked=%v", n, free.Locked())
 	}
-	nested := Reentrant("run")
+	nested := reentrant("run")
 	nested.Lock()
 	nested.Lock()
 	if n := nested.UnlockIfHeld(); n != 2 || nested.Locked() {
@@ -448,7 +388,7 @@ func TestUnlockIfHeldReleasesOnlyTheCallersOwnHold(t *testing.T) {
 	}
 	holds(t)
 	// The lock is free again for anybody.
-	if !nested.TryLock() {
+	if !nested.tryLock() {
 		t.Fatal("the lock could not be taken after UnlockIfHeld")
 	}
 	nested.Unlock()
@@ -474,7 +414,7 @@ func TestUnlockIfHeldReleasesOnlyTheCallersOwnHold(t *testing.T) {
 	}
 }
 
-// TestSelfDeadlockPanics verifies self-deadlock panics for Lock, LockContext, RW.Lock, and RW.RLock.
+// TestSelfDeadlockPanics verifies self-deadlock panics for Lock and lockContext.
 func TestSelfDeadlockPanics(t *testing.T) {
 	panicked := func(fn func()) bool {
 		done := make(chan bool, 1)
@@ -494,41 +434,12 @@ func TestSelfDeadlockPanics(t *testing.T) {
 	if !panicked(func() {
 		l.Lock()
 		defer l.Unlock()
-		_ = l.LockContext(context.Background())
+		_ = l.lockContext(context.Background())
 	}) {
-		t.Error("expected panic on LockContext(context.Background()) self-deadlock")
+		t.Error("expected panic on lockContext(context.Background()) self-deadlock")
 	}
-	rw := NewRW("routes")
-	if !panicked(func() {
-		rw.Lock()
-		defer rw.Unlock()
-		rw.Lock()
-	}) {
-		t.Error("expected panic on RW.Lock write self-deadlock")
-	}
-	if !panicked(func() {
-		rw.RLock()
-		defer rw.RUnlock()
-		rw.Lock()
-	}) {
-		t.Error("expected panic on RW.Lock while owning RW.RLock")
-	}
-	if !panicked(func() {
-		rw.Lock()
-		defer rw.Unlock()
-		rw.RLock()
-	}) {
-		t.Error("expected panic on RW.RLock while owning RW.Lock")
-	}
-	if !panicked(func() {
-		rw.Lock()
-		defer rw.Unlock()
-		rw.RLocker().Lock()
-	}) {
-		t.Error("expected panic on RW.RLocker().Lock while owning RW.Lock")
-	}
-	if l.Locked() || rw.Locked() {
-		t.Fatal("locks remained locked after recovered self-deadlock")
+	if l.Locked() {
+		t.Fatal("lock remained locked after recovered self-deadlock")
 	}
 }
 
@@ -557,10 +468,5 @@ func TestSplitGenericAndNamed(t *testing.T) {
 	zero.Named("zero")
 	if got := zero.String(); got != `memlock "zero" unlocked` {
 		t.Errorf("zero.String() = %q", got)
-	}
-	var zeroRW RW
-	zeroRW.Named("zerorw")
-	if got := zeroRW.String(); got != `memlock "zerorw" unlocked` {
-		t.Errorf("zeroRW.String() = %q", got)
 	}
 }

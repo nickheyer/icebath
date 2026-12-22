@@ -42,7 +42,7 @@ const (
 
 // Caller identifies the locality and calling window for a setup request.
 type Caller struct {
-	// Here is true when the caller runs interactively on the server host with host scope.
+	// Here is true when the caller runs on the server's computer and is connected for the whole settings folder (server.Here).
 	Here bool
 	// Window identifies the calling client window, or is empty when absent.
 	Window string
@@ -71,6 +71,7 @@ type Proof struct {
 	Said string
 }
 
+// Registrant is a feature that contributes setup steps.
 type Registrant interface {
 	// Steps returns setup steps for cfg quickly, while slow checks belong in Step.Look.
 	Steps(cfg *config.Config) []Step
@@ -79,6 +80,7 @@ type Registrant interface {
 // Steps is a static slice Registrant.
 type Steps []Step
 
+// Steps returns the steps as they are.
 func (s Steps) Steps(*config.Config) []Step { return s }
 
 // Blank describes a single feature disabled by the blank-slate step: a setting, or another change such as a marker file.
@@ -106,16 +108,19 @@ type Blanker interface {
 	Blank(cfg *config.Config) []Blank
 }
 
+// Registry holds the features that contribute setup steps.
 type Registry struct {
 	registrants []Registrant
-	// host points to the owning Setup instance when nested, or nil on the root Setup.
+	// Host the registry is nested in, nil for the host's own
 	host *Setup
 }
 
+// Register appends registrant.
 func (r *Registry) Register(registrant Registrant) {
 	r.registrants = append(r.registrants, registrant)
 }
 
+// Steps collects the steps of every registrant in registration order.
 func (r *Registry) Steps(cfg *config.Config) []Step {
 	var steps []Step
 	for _, registrant := range r.registrants {
@@ -135,10 +140,13 @@ func (r *Registry) Blank(cfg *config.Config) []Blank {
 	return blanks
 }
 
+// Host returns the setup the registry is nested in, nil for the host's own.
 func (r *Registry) Host() *Setup {
 	return r.host
 }
 
+// Setup is the first run of every profile: the steps, their inspections and checks, the saved progress, and the cached answer of
+// whether setup is due.
 type Setup struct {
 	Registry
 	config *config.Config
@@ -159,6 +167,7 @@ type Setup struct {
 	desktop desktop
 }
 
+// New returns the setup of the profiles cfg serves, with the blank-slate and folder access steps of its own.
 func New(cfg *config.Config) *Setup {
 	setupconfig.Register(cfg)
 	s := &Setup{config: cfg}
@@ -366,14 +375,15 @@ func (s *Setup) Plan(ctx context.Context, cfg *config.Config, caller Caller) fir
 const (
 	// MarkView records that a step was opened.
 	MarkView = "view"
+	// MarkSkip records that a step waiting for the person was skipped.
 	MarkSkip = "skip"
 	// MarkUnskip restores a skipped step.
 	MarkUnskip = "unskip"
-	// MarkGone records that a step page was visited.
+	// MarkGone records that the person went to the step's own settings to take it.
 	MarkGone = "gone"
 	// MarkWay records the chosen setup mode.
 	MarkWay = "way"
-	// MarkFinish completes setup so it no longer opens automatically.
+	// MarkFinish completes the run, so setup is no longer due until a required step goes missing.
 	MarkFinish = "finish"
 	// MarkAgain resets setup progress.
 	MarkAgain = "again"
@@ -381,23 +391,25 @@ const (
 	MarkOffered = "offered"
 )
 
-// Mark records a user setup action and returns the updated visible steps and progress.
+// Mark records a user setup action and returns the updated visible steps and progress. A step already configured or reviewed cannot be
+// skipped. A run whose last waiting step the action took finishes, as MarkFinish would.
 func (s *Setup) Mark(ctx context.Context, cfg *config.Config, caller Caller, mark, about string) ([]firstrun.Step, firstrun.Progress, error) {
 	about = strings.TrimSpace(about)
 	switch mark {
 	case MarkView, MarkSkip, MarkUnskip, MarkGone:
-		step, ok := s.Step(cfg, about)
-		if !ok {
-			return nil, firstrun.Progress{}, fmt.Errorf("Setup step %q does not exist in this profile.", about)
+		step, err := s.Named(cfg, caller, about)
+		if err != nil {
+			return nil, firstrun.Progress{}, err
 		}
 		if step.HostOnly() && !caller.Here {
 			return nil, firstrun.Progress{}, ErrHostOnly
 		}
 	case MarkWay:
 		if !firstrun.Way(about) {
-			return nil, firstrun.Progress{}, fmt.Errorf("Setup mode %q is invalid. Available modes: %s.", about,
+			return nil, firstrun.Progress{}, fmt.Errorf("Setup mode %s is not one of the modes. The modes are %s.", strs.Typed(about),
 				strs.And(firstrun.Ways))
 		}
+		about = strings.ToLower(about)
 	case MarkFinish, MarkAgain:
 	case MarkOffered:
 		if err := offered(cfg); err != nil {
@@ -406,13 +418,19 @@ func (s *Setup) Mark(ctx context.Context, cfg *config.Config, caller Caller, mar
 		steps, progress := s.Standing(ctx, cfg, caller)
 		return steps, progress, nil
 	default:
-		return nil, firstrun.Progress{}, fmt.Errorf("Unknown setup action %q.", mark)
+		return nil, firstrun.Progress{}, fmt.Errorf("Setup has no action called %s.", strs.Typed(mark))
 	}
 	steps := s.Look(ctx, cfg, caller)
 	s.mu.Lock()
 	progress, err := read(cfg)
 	if err != nil {
 		log.Warn().Err(err).Msg("Treating unreadable setup progress as empty")
+	}
+	if mark == MarkSkip {
+		if row, ok := firstrun.Make(steps, progress).Row(about); ok && (row.State == firstrun.Done || row.State == firstrun.Gone) {
+			s.mu.Unlock()
+			return steps, progress, fmt.Errorf("%s is already set up, so there is nothing to skip.", row.Step.Title)
+		}
 	}
 	open := progress.Open()
 	now := time.Now().UTC()
@@ -432,15 +450,23 @@ func (s *Setup) Mark(ctx context.Context, cfg *config.Config, caller Caller, mar
 	case MarkAgain:
 		progress.Again(now)
 	}
+	// A run whose last waiting step was just taken finishes, as finishing it by hand would.
+	settled := false
+	if mark != MarkFinish && mark != MarkAgain && progress.Open() {
+		if plan := firstrun.Make(steps, progress); plan.Current == "" && !plan.Finished {
+			progress.Finish(now)
+			settled = true
+		}
+	}
 	err = write(cfg, progress)
 	s.mu.Unlock()
-	if err == nil && mark == MarkFinish && caller.Here {
+	if err == nil && (mark == MarkFinish || settled) && caller.Here {
 		markUsed()
 	}
 	change := Change{Profile: cfg.Profile()}
 	switch {
 	case err != nil:
-	case mark == MarkFinish && open:
+	case mark == MarkFinish && open, settled:
 		change.Ended = EndFinished
 	case mark == MarkAgain && open:
 		change.Ended = EndReplaced
@@ -449,13 +475,30 @@ func (s *Setup) Mark(ctx context.Context, cfg *config.Config, caller Caller, mar
 	return steps, progress, err
 }
 
-// offered records the personalization offer as shown in the profile's shown tips.
+// Named returns the step called id that caller may see, or an error that lists the steps there are.
+func (s *Setup) Named(cfg *config.Config, caller Caller, id string) (Step, error) {
+	if step, ok := s.Step(cfg, id); ok {
+		return step, nil
+	}
+	var ids []string
+	for _, step := range s.Steps(cfg) {
+		if caller.Here || !step.HostOnly() {
+			ids = append(ids, step.ID)
+		}
+	}
+	if len(ids) == 0 {
+		return Step{}, fmt.Errorf("Setup step %s does not exist in this profile, which has no setup steps.", strs.Typed(id))
+	}
+	return Step{}, fmt.Errorf("Setup step %s does not exist in this profile. The steps are %s.", strs.Typed(id), strs.And(ids))
+}
+
+// offered records in setup.seen that the agent made the personalization offer.
 func offered(cfg *config.Config) error {
 	seen := cfg.GetStringSlice(setupconfig.Seen)
-	if slices.Contains(seen, setupconfig.TipProfile) {
+	if slices.Contains(seen, setupconfig.OfferProfile) {
 		return nil
 	}
-	if err := cfg.Change(setupconfig.Seen, append(slices.Clone(seen), setupconfig.TipProfile)); err != nil {
+	if err := cfg.Change(setupconfig.Seen, append(slices.Clone(seen), setupconfig.OfferProfile)); err != nil {
 		return fmt.Errorf("Failed to record the personalization offer: %w", err)
 	}
 	return nil
@@ -514,15 +557,15 @@ func keep(own string) (string, error) {
 // Prove runs the verification check for step id within proveWait and saves the result. Overlapping checks of one step in one profile
 // share one run.
 func (s *Setup) Prove(ctx context.Context, cfg *config.Config, caller Caller, id string) (Proof, error) {
-	step, ok := s.Step(cfg, id)
-	if !ok {
-		return Proof{}, fmt.Errorf("Setup step %q does not exist in this profile.", id)
+	step, err := s.Named(cfg, caller, strings.TrimSpace(id))
+	if err != nil {
+		return Proof{}, err
 	}
 	if step.HostOnly() && !caller.Here {
 		return Proof{}, ErrHostOnly
 	}
 	if step.Prove == nil {
-		return Proof{}, fmt.Errorf("%s does not have a verification check.", step.Title)
+		return Proof{}, fmt.Errorf("%s has no check to run.", step.Title)
 	}
 	key := cfg.Profile() + "\x00" + id + "\x00" + localityOf(caller)
 	return s.proving.do(ctx, s.lifetime(), key, func(ctx context.Context) (Proof, error) {
@@ -732,7 +775,7 @@ func (s *Setup) unattended(ctx context.Context, cfg *config.Config) {
 		return
 	}
 	log.Warn().Str("profile", cfg.Profile()).Strs("steps", named).Msg("icebath setup is incomplete for this profile, so it cannot reply yet. " +
-		"Run /setup in a terminal or configure settings, and run /doctor to see what is missing.")
+		"Run /setup from an icebath client to take the missing steps, and /doctor to see what is missing.")
 }
 
 // diskAccess provides the built-in step that checks macOS Full Disk Access, which spares a permission prompt for every protected folder.
@@ -753,7 +796,7 @@ type blankSlate struct {
 
 func (b blankSlate) Steps(*config.Config) []Step {
 	return []Step{{Step: firstrun.Step{ID: Blanked, Title: "Blank slate", Order: 95, Ways: []string{firstrun.Blank},
-		About: "Disables optional features so you only enable what you want. Each feature can be re-enabled on its own settings page."},
+		About: "Disables optional features so you only enable what you want. Each feature can be turned on again in its own settings."},
 		Look: b.look}}
 }
 

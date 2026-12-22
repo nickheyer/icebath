@@ -31,9 +31,9 @@ type Suggestion struct {
 	Suffix, Source string
 }
 
-// Suggest returns the one continuation a client shows as ghost text after the cursor: the rest of the shortest command name that
-// starts with what is typed, the rest of the next word the command takes, the rest of the next stacked skill, or the rest of an
-// earlier message that starts with the line.
+// Suggest returns the single best continuation of a typed line: the rest of the shortest command name that starts with what is typed,
+// the rest of the next word the command takes that the caller may send, the rest of the next stacked skill, or the rest of an earlier
+// message that starts with the line.
 func (r *Registry) Suggest(ctx context.Context, cfg *config.Config, line string, where Where) Suggestion {
 	typed, ok := strings.CutPrefix(line, "/")
 	if !ok || strings.Contains(typed, "\n") {
@@ -64,7 +64,7 @@ func (r *Registry) Suggest(ctx context.Context, cfg *config.Config, line string,
 		return r.recalled(ctx, cfg, line, where)
 	}
 	for _, slot := range slashmatch.Next(command.Usage, done) {
-		if rest, ok := continues(slot.Word, typing); ok {
+		if rest, ok := continues(slot.Word, typing); ok && !command.keeps(where.caller(), done, slot.Word) {
 			return Suggestion{Suffix: rest, Source: SuggestArgument}
 		}
 	}
@@ -131,10 +131,10 @@ func (r *Registry) recalled(ctx context.Context, cfg *config.Config, line string
 // recallers collects every Recaller across this registry and any nested registries.
 func (r *Registry) recallers() []Recaller {
 	var out []Recaller
-	for _, registrant := range r.registrants.All() {
-		if nested, ok := registrant.(*Registry); ok {
+	for _, item := range r.registrants.All() {
+		if nested, ok := inner(item).(*Registry); ok {
 			out = append(out, nested.recallers()...)
-		} else if recaller, ok := registrant.(Recaller); ok {
+		} else if recaller, ok := inner(item).(Recaller); ok {
 			out = append(out, recaller)
 		}
 	}

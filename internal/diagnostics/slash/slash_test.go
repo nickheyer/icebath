@@ -72,7 +72,18 @@ func TestDumpsOnlyForClientsOnThisComputer(t *testing.T) {
 	if err := cfg.Set(diagnosticsconfig.DumpFolder, folder); err != nil {
 		t.Fatal(err)
 	}
-	c := commands{diagnostics: di}
+	// The rule is the command's, so each command is run as the registry gives it.
+	registry := slash.New()
+	Register(registry, di)
+	command := func(name string) func(ctx context.Context, call *slash.Call) (string, error) {
+		t.Helper()
+		found, _, ok := registry.Command(cfg, "/"+name)
+		if !ok {
+			t.Fatalf("/%s is not registered", name)
+		}
+		return found.Run
+	}
+	heapdump, cpuprofile := command("heapdump"), command("cpuprofile")
 	written := func() int {
 		entries, _ := os.ReadDir(folder)
 		return len(entries)
@@ -85,9 +96,9 @@ func TestDumpsOnlyForClientsOnThisComputer(t *testing.T) {
 			name string
 			call func(ctx context.Context, call *slash.Call) (string, error)
 			arg  string
-		}{{"heapdump", c.run, ""}, {"heapdump list", c.run, "list"}, {"cpuprofile", c.profile, "1"}} {
+		}{{"heapdump", heapdump, ""}, {"heapdump list", heapdump, "list"}, {"cpuprofile", cpuprofile, "1"}} {
 			said, err := run.call(elsewhere, &slash.Call{Platform: platform, Argument: run.arg})
-			if err == nil || !strings.Contains(err.Error(), "computer that runs icebath") {
+			if err == nil || !strings.Contains(err.Error(), "so it runs only from an icebath client on the server's computer.") {
 				t.Errorf("/%s from %s elsewhere = %q, %v, want it refused", run.name, platform, said, err)
 			}
 		}
@@ -98,9 +109,9 @@ func TestDumpsOnlyForClientsOnThisComputer(t *testing.T) {
 
 	// The same command from a client on this computer writes the dump.
 	probe.run = func(ctx context.Context) (string, error) {
-		return c.run(ctx, &slash.Call{Platform: "tui"})
+		return heapdump(ctx, &slash.Call{Platform: "tui"})
 	}
-	conn := client.InProcess(srv.Services, client.NewWindow("default"))
+	conn := client.InProcess(srv.Services, client.NewIdentity("default"))
 	if _, err := serverv1connect.NewServerServiceClient(conn).Ping(t.Context(), &serverv1.PingRequest{}); err != nil {
 		t.Fatal(err)
 	}

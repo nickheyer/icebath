@@ -48,7 +48,7 @@ func TestSweepKeepsWhatAnyMessageNames(t *testing.T) {
 	cfg := config.New(dir)
 	t.Cleanup(func() { cfg.Close() })
 	host := sessions.New(cfg, nil)
-	self, err := running.Join(dir, running.Process{Purpose: running.AsCommand})
+	self, err := running.Join(dir, running.Process{Purpose: running.AsEmbedded})
 	if err != nil {
 		t.Fatal(err)
 	}

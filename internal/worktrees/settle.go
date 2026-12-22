@@ -20,12 +20,58 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// User exit actions for a worktree.
+// Choices for what happens to a worktree its session is done with. An empty choice leaves it to the server's own rule: the tree is
+// removed when that loses nothing (no uncommitted changes, every commit pushed, nothing removal would lose, nobody else working in it)
+// and kept otherwise.
 const (
-	ExitKeep    = "keep"
+	// ExitKeep keeps the tree where it is, whatever it holds, for its session to come back to.
+	ExitKeep = "keep"
+	// ExitArchive snapshots the tree, untracked files included, to an archive ref under refs/icebath/archive and removes it. The tree
+	// stays when a process still works in it or removal would lose what the archive cannot hold. /worktree restore brings it back.
 	ExitArchive = "archive"
+	// ExitDiscard removes the tree, throws its uncommitted changes away and deletes the branch it is on.
 	ExitDiscard = "discard"
 )
+
+// Choice returns an error naming the choices when choice is not one a worktree can be settled with: empty, ExitKeep, ExitArchive or
+// ExitDiscard.
+func Choice(choice string) error {
+	switch choice {
+	case "", ExitKeep, ExitArchive, ExitDiscard:
+		return nil
+	}
+	return errors.New(strs.Typed(choice) + " is not a choice for a worktree. Choose keep, archive or discard, or none for the " +
+		"server's own rule.")
+}
+
+// What settling a worktree did with it.
+const (
+	// The tree stays where it is
+	OutcomeKept = "kept"
+	// The tree is gone, and nothing it held was lost
+	OutcomeRemoved = "removed"
+	// The tree's work is in an archive ref, and the tree is gone unless the settlement says why it stayed
+	OutcomeArchived = "archived"
+	// The tree is gone with its changes and its branch
+	OutcomeDiscarded = "discarded"
+)
+
+// Settled is what settling a worktree did with it.
+type Settled struct {
+	// OutcomeKept, OutcomeRemoved, OutcomeArchived or OutcomeDiscarded
+	Outcome string `json:"outcome"`
+	// Why the tree was kept, or why an archived tree stayed. Empty once the tree is gone
+	Reason string `json:"reason,omitempty"`
+	// Archive ref holding the tree's work when it was archived
+	Archive string `json:"archive,omitempty"`
+	// When the tree was settled
+	At time.Time `json:"at"`
+}
+
+// kept returns the settlement of a tree that stays for why.
+func kept(why string) Settled {
+	return Settled{Outcome: OutcomeKept, Reason: why, At: time.Now()}
+}
 
 // State returns "dirty", "unpushed", or "" for a worktree.
 func State(tree Tree) string {
@@ -59,12 +105,12 @@ func (w *Worktrees) remove(tree Tree, timeout time.Duration) string {
 // discard removes tree, its uncommitted changes, and its branch. The user chose to throw away the work the tree is on, so the branch
 // goes with its commits while the tree is on it. A tree that moved to another branch says nothing about its own branch, which then
 // goes only when another ref keeps its commits (see DropBranch).
-func (w *Worktrees) discard(tree Tree, say func(string)) {
+func (w *Worktrees) discard(tree Tree, say func(string)) Settled {
 	ctx := context.Background()
 	on := currentBranch(ctx, tree.Path, 10*time.Second)
 	if failure := w.remove(tree, time.Minute); failure != "" {
 		say("✗ Failed to remove worktree " + tree.Path + ": " + failure + ".")
-		return
+		return kept(failure)
 	}
 	say("✓ Removed worktree " + tree.Path + " and discarded its changes.")
 	switch {
@@ -76,57 +122,65 @@ func (w *Worktrees) discard(tree Tree, say func(string)) {
 			say("  Kept branch " + tree.Branch + ", because " + why + ".")
 		}
 	}
+	return Settled{Outcome: OutcomeDiscarded, At: time.Now()}
 }
 
 // archive snapshots tree to a git ref and removes it unless blocked.
-func (w *Worktrees) archive(cfg *config.Config, tree Tree, say func(string), exclude ...int) {
+func (w *Worktrees) archive(cfg *config.Config, tree Tree, say func(string), exclude ...int) Settled {
 	say("Archiving " + tree.Path + "... Large worktrees may take a moment.")
 	removal, err := w.ArchiveThenRemove(cfg, tree.Repo, tree.Path, "session exit", w.Settings(cfg).ArchiveMaxFileMB, true, nil, false, exclude...)
 	if err != nil {
-		say("✗ Failed to archive " + tree.Path + ", keeping worktree. " + strs.Full(cmp.Or(err.Error(), "Archive interrupted.")))
-		return
+		why := strs.Full(cmp.Or(err.Error(), "Archive interrupted."))
+		say("✗ Failed to archive " + tree.Path + ", keeping worktree. " + why)
+		return kept("the archive failed: " + strings.TrimRight(why, "."))
 	}
+	said := Settled{Outcome: OutcomeArchived, Archive: removal.Ref, At: time.Now()}
 	if removal.Removed {
 		say("✓ Archived worktree " + tree.Path + " to " + removal.Ref + " and removed it.")
 	} else {
-		say("✓ Archived worktree " + tree.Path + " to " + removal.Ref + ", but kept worktree: " + cmp.Or(removal.WhyKept, "unknown reason") + ".")
+		said.Reason = cmp.Or(removal.WhyKept, "unknown reason")
+		say("✓ Archived worktree " + tree.Path + " to " + removal.Ref + ", but kept worktree: " + said.Reason + ".")
 	}
 	say("  Restore as " + removal.Ref[strings.LastIndex(removal.Ref, "/")+1:] + " in /worktree.")
+	return said
 }
 
-// Settle applies choice to tree or removes it if clean, pushed, and unblocked.
-func (w *Worktrees) Settle(cfg *config.Config, tree Tree, choice string, say func(string), exclude ...int) {
+// Settle applies choice to tree (see ExitKeep, ExitArchive and ExitDiscard), and with an empty choice removes it only when it is clean,
+// pushed and nothing removal would lose sits in it, keeping it otherwise. It says what happened and returns it. Settle does not ask
+// whether another process or session works in the tree: the session-level settlement (settleOwned) does that first.
+func (w *Worktrees) Settle(cfg *config.Config, tree Tree, choice string, say func(string), exclude ...int) Settled {
 	if !fsx.Exists(tree.Path) {
-		return
+		return Settled{Outcome: OutcomeRemoved, At: time.Now()}
 	}
 	switch choice {
+	case ExitKeep:
+		say("Kept worktree " + tree.Path + " as asked.")
+		return kept("kept as asked")
 	case ExitArchive:
-		w.archive(cfg, tree, say, exclude...)
-		return
+		return w.archive(cfg, tree, say, exclude...)
 	case ExitDiscard:
-		w.discard(tree, say)
-		return
+		return w.discard(tree, say)
 	}
 	switch {
 	case Dirty(tree.Path, tree.Repo, 10*time.Second):
 		say("⚠ Kept worktree " + tree.Path + ": uncommitted changes.")
-		return
+		return kept("uncommitted changes")
 	case Unpushed(tree.Path, 10*time.Second) && Shallow(context.Background(), tree.Repo, 10*time.Second):
 		say("⚠ Kept worktree " + tree.Path + ": shallow clone prevents checking push state.")
-		say("  The next `icebath -w` session will deepen the clone and clean up merged worktrees automatically.")
-		return
+		say("  The next session that starts in its own worktree deepens the clone and cleans up merged worktrees automatically.")
+		return kept("shallow clone prevents checking push state")
 	case Unpushed(tree.Path, 10*time.Second):
 		say("⚠ Kept worktree " + tree.Path + ": unpushed commits.")
-		say("  Remove manually with `git worktree remove --force " + tree.Path + "`.")
-		return
+		say("  Archive or discard it with /worktree finish in its session, or remove it with `git worktree remove --force " + tree.Path + "`.")
+		return kept("unpushed commits")
 	}
 	if blocked := Blocked(tree.Path); blocked != nil {
 		say("⚠ Kept worktree " + tree.Path + ": " + blocked.Reason + ".")
-		return
+		return kept(blocked.Reason)
 	}
 	if failure := w.remove(tree, 15*time.Second); failure != "" {
 		say("⚠ Kept worktree " + tree.Path + ": " + failure + ".")
-		return
+		return kept(failure)
 	}
 	say("✓ Removed worktree " + tree.Path + ".")
 	// The checks above judged the commit the tree was on, which need not be on the tree's own branch, so the branch goes only when
@@ -134,29 +188,7 @@ func (w *Worktrees) Settle(cfg *config.Config, tree Tree, choice string, say fun
 	if why := DropBranch(context.Background(), tree.Repo, tree.Branch); why != "" {
 		say("  Kept branch " + tree.Branch + ", because " + why + ".")
 	}
-}
-
-// Leave cleans up a launch worktree at exit if idle and unused, or locks it for the latest session and returns false.
-func (w *Worktrees) Leave(cfg *config.Config, tree Tree, choice string, say func(string), exclude ...int) bool {
-	if !fsx.IsDir(tree.Path) {
-		return true
-	}
-	if choice == ExitArchive || choice == ExitDiscard {
-		w.Settle(cfg, tree, choice, say, exclude...)
-		if !fsx.IsDir(tree.Path) {
-			return true
-		}
-	} else if !w.retained(context.Background(), tree.Path, true) && !StillInUse(tree.Path, 5*time.Second, exclude...) && w.served(tree.Path) == "" {
-		w.Settle(cfg, tree, "", say, exclude...)
-		if _, err := os.Lstat(tree.Path); os.IsNotExist(err) {
-			return true
-		}
-	}
-	if session := w.latest(tree.Path); session != "" {
-		w.Retain(tree.Repo, tree.Path, session)
-	}
-	say("Kept worktree " + tree.Path + " for this session.")
-	return false
+	return Settled{Outcome: OutcomeRemoved, At: time.Now()}
 }
 
 // latest returns the most recently updated session ID inside tree, or empty.
@@ -169,11 +201,46 @@ func (w *Worktrees) latest(tree string) string {
 	return newest.GetId()
 }
 
-// Filename recording launch and session worktrees for recreation on resume.
+// Filename of the profile's worktree record: every tree a session owns or started in, so the server settles it when the session ends
+// and makes it again when a session finds it removed.
 const recordName = "worktrees.json"
 
 // Maximum number of worktree records retained in worktrees.json.
 const recordMax = 500
+
+// entry is one tree in the profile's worktree record.
+type entry struct {
+	Path   string `json:"path"`
+	Branch string `json:"branch"`
+	Repo   string `json:"repo_root"`
+	// Conversation that owns the tree, the ID of the first session of its compression chain, or empty for a tree recorded for whichever
+	// session works in it
+	Session string `json:"session,omitempty"`
+	// The tree a session started in, rather than one made for it later
+	Started bool `json:"started,omitempty"`
+	// What the tree branched from when it was made
+	From string `json:"from,omitempty"`
+	// When the tree was made, or first recorded
+	Made time.Time `json:"made,omitzero"`
+	// What became of the tree the last time it was settled, nil before that and since it was made again
+	Settled *Settled `json:"settled,omitempty"`
+}
+
+// tree returns the git worktree e records.
+func (e entry) tree() Tree {
+	return Tree{Path: e.Path, Branch: e.Branch, Repo: e.Repo}
+}
+
+// owned returns e as a tree a session owns.
+func (e entry) owned() Owned {
+	return Owned{Tree: e.tree(), Session: e.Session, Started: e.Started, From: e.From, Made: e.Made, Settled: e.Settled}
+}
+
+// recordFile is the stored form of the worktree record.
+type recordFile struct {
+	Version int     `json:"version"`
+	Trees   []entry `json:"trees"`
+}
 
 // recordPath returns the path to the profile's worktree record file.
 func recordPath(cfg *config.Config) string { return filepath.Join(profileDir(cfg), recordName) }
@@ -188,10 +255,8 @@ func recordKey(path string) string {
 }
 
 // readRecord loads recorded worktrees, oldest first.
-func readRecord(cfg *config.Config) []Tree {
-	var saved struct {
-		Trees []Tree `json:"trees"`
-	}
+func readRecord(cfg *config.Config) []entry {
+	var saved recordFile
 	data, err := os.ReadFile(recordPath(cfg))
 	if err != nil || json.Unmarshal(data, &saved) != nil {
 		return nil
@@ -199,31 +264,49 @@ func readRecord(cfg *config.Config) []Tree {
 	return saved.Trees
 }
 
-// Record appends tree to worktrees.json and prunes entries for missing repositories.
-func (w *Worktrees) Record(cfg *config.Config, tree Tree) {
+// writeRecord stores trees as the profile's worktree record. The caller holds the record's lock.
+func writeRecord(cfg *config.Config, trees []entry) error {
+	data, err := json.MarshalIndent(recordFile{Version: 1, Trees: trees}, "", "  ")
+	if err != nil {
+		return err
+	}
+	return fsx.Write(recordPath(cfg), data, 0o600)
+}
+
+// edit changes cfg's profile's worktree record under its lock: change gets the recorded trees oldest first, without those whose
+// repository is gone, and returns the trees to store. At most recordMax trees are kept, the oldest going first.
+func (w *Worktrees) edit(cfg *config.Config, change func([]entry) []entry) error {
 	path := recordPath(cfg)
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
 	release, err := fsx.Lock(context.Background(), path+".lock", 5*time.Second)
 	if err != nil {
-		log.Debug().Str("tree", tree.Path).Err(err).Msg("Worktree record failed")
-		return
+		return err
 	}
 	defer release()
-	key := recordKey(tree.Path)
-	var kept []Tree
-	for _, entry := range readRecord(cfg) {
-		if fsx.Exists(filepath.Join(entry.Repo, ".git")) && recordKey(entry.Path) != key {
-			kept = append(kept, entry)
+	var current []entry
+	for _, known := range readRecord(cfg) {
+		if fsx.Exists(filepath.Join(known.Repo, ".git")) {
+			current = append(current, known)
 		}
 	}
-	kept = append(kept, Tree{Path: tree.Path, Branch: tree.Branch, Repo: tree.Repo})
-	kept = kept[max(0, len(kept)-recordMax):]
-	data, err := json.MarshalIndent(struct {
-		Version int    `json:"version"`
-		Trees   []Tree `json:"trees"`
-	}{1, kept}, "", "  ")
-	if err == nil {
-		err = fsx.Write(path, data, 0o600)
-	}
+	trees := change(current)
+	return writeRecord(cfg, trees[max(0, len(trees)-recordMax):])
+}
+
+// Record notes tree in cfg's profile's worktree record, so a session that finds it removed gets it made again. A tree recorded before
+// keeps its owner and when it was made, takes tree's branch, and loses what its last settlement said, because it exists again.
+func (w *Worktrees) Record(cfg *config.Config, tree Tree) {
+	key := recordKey(tree.Path)
+	err := w.edit(cfg, func(trees []entry) []entry {
+		at := slices.IndexFunc(trees, func(known entry) bool { return recordKey(known.Path) == key })
+		if at < 0 {
+			return append(trees, entry{Path: tree.Path, Branch: tree.Branch, Repo: tree.Repo, Made: time.Now()})
+		}
+		trees[at].Branch, trees[at].Repo, trees[at].Settled = tree.Branch, tree.Repo, nil
+		return trees
+	})
 	if err != nil {
 		log.Debug().Str("tree", tree.Path).Err(err).Msg("Worktree record failed")
 	}
@@ -232,17 +315,17 @@ func (w *Worktrees) Record(cfg *config.Config, tree Tree) {
 // recorded returns the tree that cwd is or lies in when icebath may recreate it, or nil: a tree this profile recorded, or one git still
 // registers (its folder deleted, as a tree another client made is). Either way it sits directly under its repository's .worktrees folder,
 // the repository still exists, and its branch is known. The nearest recorded or registered folder decides.
-func recorded(cfg *config.Config, cwd string) *Tree {
+func recorded(cfg *config.Config, cwd string) *entry {
 	trees := readRecord(cfg)
 	for candidate := filepath.Clean(cwd); ; candidate = filepath.Dir(candidate) {
-		at := slices.IndexFunc(trees, func(tree Tree) bool { return recordKey(tree.Path) == recordKey(candidate) })
+		at := slices.IndexFunc(trees, func(known entry) bool { return recordKey(known.Path) == recordKey(candidate) })
 		if at >= 0 {
-			tree := trees[at]
-			if _, err := os.Stat(filepath.Join(tree.Repo, ".git")); tree.Branch == "" || err != nil ||
-				recordKey(filepath.Dir(tree.Path)) != recordKey(filepath.Join(tree.Repo, ".worktrees")) {
+			found := trees[at]
+			if _, err := os.Stat(filepath.Join(found.Repo, ".git")); found.Branch == "" || err != nil ||
+				recordKey(filepath.Dir(found.Path)) != recordKey(filepath.Join(found.Repo, ".worktrees")) {
 				return nil
 			}
-			return &tree
+			return &found
 		}
 		if repo := filepath.Dir(filepath.Dir(candidate)); filepath.Base(filepath.Dir(candidate)) == ".worktrees" &&
 			fsx.Lexists(filepath.Join(repo, ".git")) {
@@ -250,7 +333,7 @@ func recorded(cfg *config.Config, cwd string) *Tree {
 			if branch == "" {
 				return nil
 			}
-			return &Tree{Path: candidate, Branch: branch, Repo: repo}
+			return &entry{Path: candidate, Branch: branch, Repo: repo}
 		}
 		if filepath.Dir(candidate) == candidate {
 			return nil
@@ -308,9 +391,10 @@ func rebuildStaging(tree string) string {
 }
 
 // Recreate restores the missing recorded worktree that cwd is or lies in, at the same path, on its branch when that survived and else
-// on a new branch of the same name from the repository's current commit, and retains it for session (or the session that used it
-// last). One rebuild of a tree runs at a time on this computer: a rebuild that waited for another finds the tree back and returns it.
-// It returns the tree's path once it exists again, or "" when cwd exists, is not a tree icebath may recreate, or the rebuild failed.
+// on a new branch of the same name from the repository's current commit, and retains it for the conversation that owns it, else for
+// session, else for the session that used it last. One rebuild of a tree runs at a time on this computer: a rebuild that waited for
+// another finds the tree back and returns it. It returns the tree's path once it exists again, or "" when cwd exists, is not a tree
+// icebath may recreate, or the rebuild failed.
 func (w *Worktrees) Recreate(cfg *config.Config, cwd, session string) string {
 	tree, _ := w.Rebuild(cfg, cwd, session, nil)
 	return tree
@@ -354,7 +438,7 @@ func (w *Worktrees) Rebuild(cfg *config.Config, cwd, session string, unmount fun
 		if unmount != nil {
 			unmount(tree.Path)
 		}
-		branch := rebuild(ctx, *tree, env)
+		branch := rebuild(ctx, tree.tree(), env)
 		if branch == "" {
 			return "", false
 		}
@@ -362,11 +446,12 @@ func (w *Worktrees) Rebuild(cfg *config.Config, cwd, session string, unmount fun
 		w.Record(cfg, Tree{Path: tree.Path, Branch: branch, Repo: tree.Repo})
 		log.Info().Str("tree", tree.Path).Str("branch", branch).Msg("Recreated missing worktree for resumed session")
 	}
-	if session == "" {
-		session = w.latest(tree.Path)
+	holder := cmp.Or(tree.Session, session)
+	if holder == "" {
+		holder = w.latest(tree.Path)
 	}
-	if session != "" {
-		w.Retain(tree.Repo, tree.Path, session)
+	if holder != "" {
+		w.Retain(tree.Repo, tree.Path, holder)
 	}
 	return tree.Path, rebuilt
 }

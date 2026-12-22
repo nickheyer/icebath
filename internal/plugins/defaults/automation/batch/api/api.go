@@ -34,25 +34,32 @@ func (h routes) Routes() []api.Route {
 	}
 }
 
-// batch represents a batch record with its folder path and active row count for API responses.
+// batch represents a batch record with its folder path, active row count, whether it runs in this process and what can be done to it,
+// for API responses.
 type batch struct {
 	*server.Record
-	Folder  string `json:"folder"`
-	Running int    `json:"running"`
+	Folder  string   `json:"folder"`
+	Running int      `json:"running"`
+	Here    bool     `json:"here"`
+	Actions []string `json:"actions"`
 }
 
 func (h routes) response(cfg *config.Config, record *server.Record) batch {
-	return batch{Record: record, Folder: record.Folder, Running: len(h.batches.Running(cfg, record.Name))}
+	here := h.batches.Here(cfg, record.Name)
+	return batch{Record: record, Folder: record.Folder, Running: len(h.batches.Running(cfg, record.Name)), Here: here,
+		Actions: server.Actions(record, here)}
 }
 
 // refused writes an HTTP error response mapped from the server error.
 func refused(w http.ResponseWriter, err error) error {
 	status := http.StatusBadRequest
-	if errors.Is(err, server.ErrNoBatch) {
+	switch {
+	case errors.Is(err, server.ErrNoBatch):
 		status = http.StatusNotFound
-	}
-	if errors.Is(err, server.ErrDown) {
+	case errors.Is(err, server.ErrDown):
 		status = http.StatusServiceUnavailable
+	case server.Conflicts(err):
+		status = http.StatusConflict
 	}
 	api.Write(w, status, map[string]any{"error": err.Error()})
 	return nil

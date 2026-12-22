@@ -657,11 +657,12 @@ message PostCard {
   string id = 3;
   // Card text (1 to 2000 characters).
   string text = 4;
-  // Optional renderer directive that tells clients how to draw the card.
+  // Optional kind of content the card holds, with its attributes. A client that knows the kind shows it its own way, any other
+  // client shows the text.
   CardDirective directive = 5;
 }
 
-// Renderer directive of a card: a lowercase name and up to 16 string attributes (2048 characters in all).
+// Kind of content of a card: a lowercase name and up to 16 string attributes (2048 characters in all).
 message CardDirective {
   string name = 1;
   map<string, string> attrs = 2;

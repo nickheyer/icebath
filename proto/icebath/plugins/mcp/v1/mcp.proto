@@ -3,281 +3,490 @@ syntax = "proto3";
 package icebath.plugins.mcp.v1;
 
 import "google/protobuf/timestamp.proto";
+import "icebath/options/v1/options.proto";
 
-// Manages MCP servers, catalog entries, OAuth logins, connection cards, and event subscriptions for a profile.
+// The MCP servers a profile's agent uses (adding, changing, testing, signing in, choosing their tools), the catalog, the connection
+// prompts a session asks the user to answer, event subscriptions, and icebath serving MCP to other programs: the tools it offers
+// (ServeTools, CallTool, Bridge), a session carried over a stream (Serve), and the address and key of its endpoint on the server's
+// listener (Endpoint).
+//
+// The endpoint, for an MCP client in any language: POST, GET and DELETE at <server address>/p/<profile>/v1/mcp (or /v1/mcp for the
+// server's active profile), the Streamable HTTP transport of the MCP specification. Every request sends "Authorization: Bearer <key>",
+// the profile's API key (Endpoint gives it), or is a local client's request with an Icebath-Ticket minted for purpose "native-http".
+// The POST of initialize starts a session and its answer carries Mcp-Session-Id, which every later request sends; MCP-Protocol-Version
+// names the agreed revision. POST answers application/json (202 for notifications alone). GET opens the session's text/event-stream,
+// which carries notifications/tools/list_changed and replays from Last-Event-ID. DELETE ends the session. An unknown or ended session is
+// answered 404 and the client starts a new one. A browser's Origin must be the server's own or listed in api.cors_origins (403
+// otherwise). A profile whose tools.mcp.serve.enabled is off answers 404. Query parameters of the POST of initialize: tools=1 or 0 (the
+// agent's tools besides the chat app tools, default tools.mcp.serve.tools), accept_hooks=1 or 0 (run hooks unasked, default
+// tools.mcp.serve.accept_hooks), directory=<folder on the server's computer> (where the agent's tools work, default the profile's folder
+// for new sessions).
 service McpService {
-  // Lists configured MCP servers and their current status without initiating new connections.
-  rpc List(ListRequest) returns (ListResponse);
-  // Lists catalog entries, marking installed servers and missing required configuration values.
-  rpc Catalog(CatalogRequest) returns (CatalogResponse);
-  // Validates and saves server settings, rejecting unsafe configurations.
-  rpc Save(SaveRequest) returns (SaveResponse);
-  // Validates server settings and returns any rejection reasons without saving.
-  rpc Check(CheckRequest) returns (CheckResponse);
-  rpc Remove(RemoveRequest) returns (RemoveResponse);
-  rpc Enable(EnableRequest) returns (EnableResponse);
-  // Returns one configured server, optionally connecting to list its tools.
-  rpc Get(GetRequest) returns (GetResponse);
+  // Lists the profile's MCP servers and their state, without connecting to any.
+  rpc List(ListRequest) returns (ListResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Lists the catalog, marking the entries installed and the required values each one lacks.
+  rpc Catalog(CatalogRequest) returns (CatalogResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Checks and saves a server's settings, refusing unsafe ones.
+  rpc Save(SaveRequest) returns (SaveResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Checks a server's settings and says what Save would refuse, without saving.
+  rpc Check(CheckRequest) returns (CheckResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Removes a server, its sign-in and its event subscriptions, and with purge the folder a catalog install cloned.
+  rpc Remove(RemoveRequest) returns (RemoveResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Turns a server on or off. Turning on a server the profile does not define copies it from the profile of the connection.
+  rpc Enable(EnableRequest) returns (EnableResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Returns one server, and with probe connects to it once to list its tools.
+  rpc Get(GetRequest) returns (GetResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
   // Clears the saved OAuth sign-in of one server or of every server, keeping their settings.
-  rpc Logout(LogoutRequest) returns (LogoutResponse);
-  // Performs a one-shot connection to list available tools, prompts, and resources.
-  rpc Probe(ProbeRequest) returns (ProbeResponse);
-  // Updates the tool include/exclude filter for a server.
-  rpc SetFilter(SetFilterRequest) returns (SetFilterResponse);
-  // Stores a named secret or configuration variable referenced as ${NAME}.
-  rpc SetValue(SetValueRequest) returns (SetValueResponse);
-  // Checks whether a named variable is set.
-  rpc HasValue(HasValueRequest) returns (HasValueResponse);
-  // Stores a bearer token for a server and returns its header configuration.
-  rpc SaveBearer(SaveBearerRequest) returns (SaveBearerResponse);
-  // Stores an API key for a server and points its settings at it: a bearer header for a remote server, an environment variable for a
+  rpc Logout(LogoutRequest) returns (LogoutResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Connects to a server once to list its tools, prompts and resources, and says which tools its filter lets the agent use.
+  rpc Probe(ProbeRequest) returns (ProbeResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Replaces a server's include or exclude tool filter with the list given.
+  rpc SetFilter(SetFilterRequest) returns (SetFilterResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Turns tools of a server on or off for the agent. It reads the server's tools (connecting when it is not connected) and rewrites the
+  // filter the way the server's own matcher reads it: every tool on clears the filter, otherwise the server keeps its include or exclude
+  // mode and the patterns that catch no tool of the other side, and plain names are added for the rest.
+  rpc SetTools(SetToolsRequest) returns (SetToolsResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Changes how a server is reached: a command on the server's computer, an address, or an address it signs in to with OAuth. The
+  // fields only the other way uses are dropped before the change is saved as Save saves.
+  rpc Reconnect(ReconnectRequest) returns (ReconnectResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Saves a value a server's settings reference as ${NAME}, or clears it when the value is empty.
+  rpc SetValue(SetValueRequest) returns (SetValueResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Reports whether a value is set, in the profile's MCP values or in the environment.
+  rpc HasValue(HasValueRequest) returns (HasValueResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Saves a bearer token for a server and returns the headers that send it.
+  rpc SaveBearer(SaveBearerRequest) returns (SaveBearerResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Saves an API key for a server and points its settings at it: a bearer header for a remote server, an environment variable for a
   // local one.
-  rpc SaveKey(SaveKeyRequest) returns (SaveKeyResponse);
-  // Generates default settings JSON for installing a catalog entry.
-  rpc InstallConfig(InstallConfigRequest) returns (InstallConfigResponse);
-  // Clones and bootstraps a source-installed catalog entry.
-  rpc GitInstall(GitInstallRequest) returns (GitInstallResponse);
-  // Initiates an OAuth login flow and streams auth URLs, device codes, and final status.
+  rpc SaveKey(SaveKeyRequest) returns (SaveKeyResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Builds the settings a catalog entry installs with, without saving them.
+  rpc InstallConfig(InstallConfigRequest) returns (InstallConfigResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Clones a catalog entry that installs from source and runs its setup steps. A request sent again with the same request_id gets the
+  // first answer and does nothing twice.
+  rpc GitInstall(GitInstallRequest) returns (GitInstallResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Adds a server in one step: checks the name and the command or address, probes an address and asks for a token when it refuses one,
+  // installs a catalog entry with its values, signs in to a server that signs in with OAuth before anything is saved, turns on the tools
+  // asked for, and saves. A failure, and the end of the stream before the last event, undoes everything the call did, so no half-added
+  // server and no orphaned value stays. A sign-in sends a login event first, which the client finishes through Callback or CancelLogin.
+  rpc Add(AddRequest) returns (stream AddEvent);
+  // Starts a sign-in to a server and streams its link or device code, then how it ended.
   rpc Login(LoginRequest) returns (stream LoginEvent);
-  // Completes an OAuth flow using a pasted redirect URL.
-  rpc Callback(CallbackRequest) returns (CallbackResponse);
-  rpc CancelLogin(CancelLoginRequest) returns (CancelLoginResponse);
-  // Restarts all MCP server connections for the profile.
-  rpc Reload(ReloadRequest) returns (ReloadResponse);
-  // Streams connection card operations for a session (or all sessions) while triggering server connections.
-  rpc Watch(WatchRequest) returns (stream Operation);
-  // Submits user input or approval for a connection card operation.
-  rpc Respond(RespondRequest) returns (RespondResponse);
-  // Re-evaluates a pending connection operation immediately.
-  rpc Wake(WakeRequest) returns (WakeResponse);
-  // Retries failed targets in a connection operation, the card's Try again.
-  rpc Retry(RetryRequest) returns (RetryResponse);
-  // Returns the current snapshot of one open connection operation.
-  rpc Snapshot(SnapshotRequest) returns (Operation);
-  // Executes an agent tool when icebath acts as an MCP server.
-  rpc CallTool(CallToolRequest) returns (CallToolResponse);
-  // Lists tools exposed by icebath over MCP, including messaging bridge tools and optional agent tools.
-  rpc ServeTools(ServeToolsRequest) returns (ServeToolsResponse);
-  // Executes a messaging bridge tool.
-  rpc Bridge(BridgeRequest) returns (BridgeResponse);
-  // Lists active MCP event subscriptions and persistent event grants for the profile.
-  rpc Events(EventsRequest) returns (EventsResponse);
-  // Pauses, resumes, or removes an event subscription, or revokes a persistent event grant.
-  rpc EventAction(EventActionRequest) returns (EventActionResponse);
+  // Finishes a sign-in with the address the browser was sent back to. A request sent again with the same request_id gets the first
+  // answer and does nothing twice.
+  rpc Callback(CallbackRequest) returns (CallbackResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Cancels a sign-in under way.
+  rpc CancelLogin(CancelLoginRequest) returns (CancelLoginResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Reconnects the profile's MCP servers. A request sent again with the same request_id gets the first answer and does nothing twice.
+  rpc Reload(ReloadRequest) returns (ReloadResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Streams the connection prompts of a session, or of every session, and starts the profile's servers connecting: every prompt open
+  // when the stream begins, then a frame with listed set, then each frame as a prompt changes or opens.
+  rpc Watch(WatchRequest) returns (stream Operation) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Answers a connection prompt: approves or skips its rows, or continues with what is connected. A request sent again with the same
+  // request_id gets the first answer and does nothing twice.
+  rpc Respond(RespondRequest) returns (RespondResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Checks a connection prompt again at once.
+  rpc Wake(WakeRequest) returns (WakeResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Runs the failed rows of a connection prompt again. A request sent again with the same request_id gets the first answer and does
+  // nothing twice.
+  rpc Retry(RetryRequest) returns (RetryResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Returns one open connection prompt as it stands.
+  rpc Snapshot(SnapshotRequest) returns (Operation) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Runs one of the agent's tools icebath serves over MCP, with no one to approve anything. A request sent again with the same
+  // request_id gets the first answer and does nothing twice.
+  rpc CallTool(CallToolRequest) returns (CallToolResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Lists the tools icebath serves over MCP: the chat app tools, and with tools the agent's web, browser, image, skills and speech tools.
+  rpc ServeTools(ServeToolsRequest) returns (ServeToolsResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Runs one of the chat app tools icebath serves over MCP. A request sent again with the same request_id gets the first answer and
+  // does nothing twice.
+  rpc Bridge(BridgeRequest) returns (BridgeResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Speaks MCP with the caller over this stream, as the endpoint does over HTTP, for a program that relays an MCP client's standard
+  // input and output: each line the MCP client writes goes in ServeRequest.message, and each ServeResponse.message is written to the MCP
+  // client as one line. Requests run at once and in parallel, notifications/cancelled stops the one it names, and the stream carries
+  // notifications/tools/list_changed. The stream ends the session. It serves whether or not tools.mcp.serve.enabled is on.
+  rpc Serve(stream ServeRequest) returns (stream ServeResponse);
+  // The address and key another program reaches the profile's MCP endpoint with, and what a session of it gets by default. It makes the
+  // profile's API key when the profile has none and the caller may see it.
+  rpc Endpoint(EndpointRequest) returns (EndpointResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Lists the profile's MCP event subscriptions and lasting event approvals.
+  rpc Events(EventsRequest) returns (EventsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Pauses, resumes or removes an event subscription, or forgets a lasting event approval. A request sent again with the same
+  // request_id gets the first answer and does nothing twice.
+  rpc EventAction(EventActionRequest) returns (EventActionResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
 }
 
+// What Events lists.
 message EventsRequest {
-  // Target profile. Defaults to the active profile when empty.
+  // Target profile. Defaults to the profile of the connection, then the active profile, when empty.
   string profile = 1;
 }
 
-// MCP server event subscription state and delivery configuration.
+// One MCP event subscription and how its deliveries go.
 message EventSubscription {
-  // Unique subscription route identifier.
+  // ID of the subscription.
   string route = 1;
+  // Server the event comes from.
   string server = 2;
+  // Event the subscription follows.
   string event = 3;
-  // Subscription filter arguments as JSON.
+  // Filter arguments of the subscription, as JSON.
   string arguments = 4;
+  // What the agent is told to do with each event.
   string instructions = 5;
-  // Comma-separated list of delivery targets.
+  // Comma-separated places each event is delivered to.
   string deliver = 6;
+  // When the subscription was made.
   google.protobuf.Timestamp created = 7;
-  // Grant expiration timestamp; unset if non-expiring or not yet granted.
+  // When its grant expires, unset when it never does or is not granted yet.
   google.protobuf.Timestamp refresh_before = 8;
-  // Last delivery timestamp, total deliveries, and consecutive failure count.
+  // When an event was last delivered.
   google.protobuf.Timestamp last_delivery = 9;
+  // Events delivered in all.
   int32 deliveries = 10;
+  // Deliveries that failed in a row.
   int32 failures = 11;
-  // Pause reason ("person" or "failures"), or empty if active.
+  // Why it is paused: "person" or "failures", empty while it runs.
   string paused = 12;
-  // Last refresh error, consecutive retry count, and next retry timestamp.
+  // Last refresh error, empty when none.
   string problem = 13;
+  // Refresh attempts in a row.
   int32 tries = 14;
+  // When the refresh is tried again.
   google.protobuf.Timestamp retry_at = 15;
-  // Human-readable status string.
+  // State of the subscription in words.
   string state = 16;
-  // True if covered by a persistent grant allowing automatic resubscription.
+  // True when a lasting approval covers it, so the agent may subscribe again without asking.
   bool granted = 17;
 }
 
-// Persistent user grant allowing automatic subscription to a server event and delivery target.
+// A lasting approval to subscribe to a server's event and deliver it somewhere.
 message EventGrant {
+  // Server the event comes from.
   string server = 1;
+  // Event the approval covers.
   string event = 2;
+  // Where the event is delivered.
   string deliver = 3;
+  // When the user approved it.
   google.protobuf.Timestamp approved_at = 4;
 }
 
+// The profile's event subscriptions and lasting approvals.
 message EventsResponse {
+  // Subscriptions under way.
   repeated EventSubscription subscriptions = 1;
+  // Lasting approvals.
   repeated EventGrant grants = 2;
-  // Reason event delivery is currently unreachable, or empty if healthy.
+  // Why events cannot reach the profile now, empty when they can.
   string unreachable = 3;
 }
 
+// What EventAction does.
 message EventActionRequest {
-  // Target profile. Defaults to the active profile when empty.
+  // Target profile. Defaults to the profile of the connection, then the active profile, when empty.
   string profile = 1;
+  // Subscription the action applies to.
   string route = 2;
-  // Action: "pause", "resume", "remove", or "forget".
+  // "pause", "resume", "remove" or "forget".
   string action = 3;
-  // Server and event name for revoking a persistent grant when route is empty.
+  // Server and event of the lasting approval "forget" removes, when route is empty.
   string server = 4;
   string event = 5;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 6;
 }
 
+// The outcome of an EventAction.
 message EventActionResponse {
-  // Human-readable summary of the action taken.
+  // What was done, in a sentence.
   string said = 1;
+  // The subscriptions and approvals after the action.
   EventsResponse events = 2;
 }
 
-// Environment variable specification required for installation.
+// A value a catalog entry asks for when it is installed.
 message EnvSpec {
+  // Variable the value is saved as and referenced by, as ${NAME}.
   string name = 1;
+  // What to ask the person.
   string prompt = 2;
+  // True when the entry cannot run without it.
   bool required = 3;
+  // True when the value is a secret, saved with the profile's MCP values rather than written into the server's settings.
   bool secret = 4;
+  // Value offered when the person gives none.
   string default = 5;
 }
 
+// One MCP server of a profile.
 message Server {
+  // Name of the server.
   string name = 1;
-  // Transport type: "stdio", "http", or "sse".
+  // "stdio", "http" or "sse".
   string transport = 2;
-  // Internal state: "connected", "configured", "connecting", "failed", "lazy", "disabled", or "recycled".
+  // "connected", "configured", "connecting", "failed", "lazy", "disabled" or "recycled".
   string state = 3;
+  // Last connection error, empty when none.
   string error = 4;
+  // Tools it offers the agent.
   int32 tools = 5;
+  // True when it is turned on.
   bool enabled = 6;
-  // Providing extension ID, or empty if user-configured.
+  // Extension that brings it, empty for a server of the profile's own.
   string extension = 7;
+  // True when it signs in with OAuth, and whether a sign-in is saved.
   bool oauth = 8;
   bool signed_in = 9;
+  // Address of a remote server.
   string url = 10;
+  // Command of a local server, and its arguments.
   string command = 11;
   repeated string args = 12;
-  // Environment variable names configured on the server.
+  // Names of the environment variables it gets.
   repeated string env = 13;
-  // Unset variable names referenced by the server settings.
+  // Values its settings reference that are not set.
   repeated string missing = 14;
-  // Tool filter mode and lists (allowlist when included is true, otherwise denylist).
+  // True when its tool filter lists the tools the agent may use (include), false when it lists the ones it may not (exclude).
   bool included = 15;
   repeated string include = 16;
   repeated string exclude = 17;
+  // How it signs in: "oauth", "header" or empty.
   string auth = 18;
-  // Stored server configuration as JSON.
+  // Its settings as JSON, secrets masked.
   string settings = 19;
+  // Model requests and questions it made, by outcome.
   map<string, int32> sampling = 20;
   map<string, int32> elicitation = 21;
-  // Human-readable status label (e.g., "Connected", "Not connected", "Connecting", "Failed", "Off", "Needs values", "Not signed in", "Starts on first use", "Resting until used").
+  // State in words, such as "Connected", "Off", "Needs values" or "Not signed in".
   string shown = 22;
-  // User-configured ${NAME} variables referenced in settings, excluding built-in context variables.
+  // ${NAME} values its settings reference, without those icebath fills in itself.
   repeated string values = 23;
-  // True when the server stopped because it refused its OAuth credential, so it needs a new sign-in.
+  // True when it stopped because it refused its OAuth sign-in, so it needs a new one.
   bool needs_auth = 24;
 }
 
+// What List lists.
 message ListRequest {
+  // Target profile. Defaults to the profile of the connection, then the active profile, when empty.
   string profile = 1;
 }
 
+// The profile's MCP servers.
 message ListResponse {
+  // Every server, its own and those extensions bring.
   repeated Server servers = 1;
-  // Variable names stored in the profile for ${NAME} substitution (values omitted).
+  // Names of the values saved for ${NAME}, never the values.
   repeated string kept = 2;
-  // Revision of the profile's MCP settings, which a Reload can ask to have loaded.
+  // Revision of the profile's MCP settings, which Reload can ask to have loaded.
   string rev = 3;
 }
 
+// One catalog entry.
 message Entry {
+  // Name the server installs as.
   string name = 1;
+  // What it does.
   string description = 2;
+  // Address of its documentation.
   string source = 3;
-  // Transport type: "stdio" or "http".
+  // "stdio" or "http".
   string transport = 4;
+  // Address of a remote entry.
   string url = 5;
+  // Command of a local entry, and its arguments.
   string command = 6;
   repeated string args = 7;
-  // Authentication type: "none", "api_key", or "oauth".
+  // "none", "api_key" or "oauth".
   string auth = 8;
+  // Sign-in provider the entry uses instead of the server's own OAuth, empty for none.
   string provider = 9;
+  // Values it asks for, and the required ones not set yet.
   repeated EnvSpec requires = 10;
-  // Required variables that are not yet set.
   repeated EnvSpec missing = 11;
+  // True when the profile has a server of that name, and whether it is on.
   bool installed = 12;
   bool enabled = 13;
+  // What the person should know once it is installed.
   string post_install = 14;
+  // Hosted connector the entry stands for, empty for none.
   string connector_slug = 15;
-  // True if installed by cloning a git repository.
+  // True when it installs by cloning a git repository.
   bool from_source = 16;
+  // Tools it turns on, or leaves off, when installed.
   repeated string default_enabled = 17;
   repeated string default_excluded = 18;
+  // True when it carries an OAuth client of its own.
   bool has_oauth_client = 19;
-  // Installation blocker message, and true if a newer icebath version is required.
+  // Why it cannot be installed, and whether a newer icebath is what it needs.
   string problem = 20;
   bool future = 21;
+  // File the entry was read from, empty for an entry a plugin gives.
   string manifest = 22;
 }
 
+// What Catalog lists.
 message CatalogRequest {
+  // Target profile. Defaults to the profile of the connection, then the active profile, when empty.
   string profile = 1;
 }
 
+// The catalog.
 message CatalogResponse {
+  // Every entry, sorted by name.
   repeated Entry entries = 1;
 }
 
+// A server's settings to save.
 message SaveRequest {
+  // Target profile. Defaults to the profile of the connection, then the active profile, when empty.
   string profile = 1;
+  // Name of the server.
   string name = 2;
-  // Server configuration as a JSON object.
+  // Its settings, as a JSON object.
   string settings = 3;
 }
 
+// The outcome of saving a server's settings.
 message SaveResponse {
-  // Validation errors; empty if saved successfully.
+  // Why the settings were refused, empty when they were saved.
   repeated string issues = 1;
 }
 
+// A server's settings to check.
 message CheckRequest {
+  // Name of the server.
   string name = 1;
-  // Server configuration as a JSON object.
+  // Its settings, as a JSON object.
   string settings = 2;
 }
 
+// What a check of a server's settings found.
 message CheckResponse {
+  // What Save would refuse, empty when nothing.
   repeated string issues = 1;
 }
 
+// A server to remove.
 message RemoveRequest {
+  // Target profile. Defaults to the profile of the connection, then the active profile, when empty.
   string profile = 1;
+  // Name of the server.
   string name = 2;
-  // Also deletes cloned source files.
+  // Also deletes the folder a catalog install cloned.
   bool purge = 3;
 }
 
+// The outcome of a Remove.
 message RemoveResponse {
+  // True when there was something to remove.
   bool removed = 1;
 }
 
+// A server to turn on or off.
 message EnableRequest {
+  // Target profile. Defaults to the profile of the connection, then the active profile, when empty.
   string profile = 1;
+  // Name of the server.
   string name = 2;
+  // True turns it on.
   bool enabled = 3;
 }
 
+// The answer to an Enable.
 message EnableResponse {}
 
+// A server to connect to once.
 message ProbeRequest {
+  // Target profile. Defaults to the profile of the connection, then the active profile, when empty.
   string profile = 1;
+  // Name of the server.
   string name = 2;
-  // Server configuration JSON to probe. Uses stored settings when empty.
+  // Settings to connect with, as a JSON object. Empty uses the saved ones.
   string settings = 3;
-  // Connection timeout in seconds. Uses the configured default when 0.
+  // Seconds the connection may take. 0 uses the server's setting.
   double connect_timeout = 4;
-  // Variable overrides for ${NAME} placeholders.
+  // Values for ${NAME} references, used instead of the saved ones.
   map<string, string> values = 5;
   // Answers from the tools of the running connection when the server is connected, instead of opening a new one. Ignored when
   // settings are given.
@@ -292,190 +501,385 @@ message ToolHints {
   optional bool open_world = 4;
 }
 
+// One tool of a server.
 message ToolSummary {
+  // Name of the tool.
   string name = 1;
+  // What it does, as the server says.
   string description = 2;
+  // Behavior hints the server declares on it.
   ToolHints hints = 3;
+  // True when the server's tool filter lets the agent use it.
+  bool enabled = 4;
 }
 
+// What a connection to a server found.
 message ProbeResponse {
+  // True when it connected.
   bool ok = 1;
+  // Tools it offers.
   repeated ToolSummary tools = 2;
+  // Why it did not connect.
   string error = 3;
-  // Failure class: "config_rejected", "config_invalid", "auth_required", "server_start_failed", "missing_credentials", or "connect_failed".
+  // "config_rejected", "config_invalid", "auth_required", "server_start_failed", "missing_credentials" or "connect_failed".
   string class = 4;
+  // What to do about the failure.
   string next_step = 5;
+  // Prompts and resources it offers, unset when it offers none of that kind.
   optional int32 prompts = 6;
   optional int32 resources = 7;
+  // True when it finished the MCP handshake.
   bool initialized = 8;
+  // Characters each tool's description and schema take, by tool.
   map<string, int32> schema_chars = 9;
-  // True when the server signs in with OAuth, and whether tokens for it are saved.
+  // True when it signs in with OAuth, and whether a sign-in is saved.
   bool oauth = 10;
   bool signed_in = 11;
   // True when the tools came from the running connection rather than a new one.
   bool live = 12;
 }
 
+// A server to read.
 message GetRequest {
+  // Target profile. Defaults to the profile of the connection, then the active profile, when empty.
   string profile = 1;
+  // Name of the server.
   string name = 2;
   // Also connects to the server and lists its tools.
   bool probe = 3;
 }
 
+// One server.
 message GetResponse {
+  // The server, the credentials in its address, command and arguments masked.
   Server server = 1;
-  // Result of the connection, set when probe was asked.
+  // What the connection found, set when probe was asked.
   ProbeResponse probe = 2;
 }
 
+// A sign-in to clear.
 message LogoutRequest {
+  // Target profile. Defaults to the profile of the connection, then the active profile, when empty.
   string profile = 1;
+  // Name of the server.
   string name = 2;
-  // Signs out of every configured server instead of the named one.
+  // Signs out of every server instead of the named one.
   bool all = 3;
 }
 
+// The outcome of a Logout.
 message LogoutResponse {
   // Servers whose saved sign-in was cleared.
   repeated string cleared = 1;
 }
 
+// A tool filter to save.
 message SetFilterRequest {
+  // Target profile. Defaults to the profile of the connection, then the active profile, when empty.
   string profile = 1;
+  // Name of the server.
   string name = 2;
-  // Filter mode: "include" or "exclude".
+  // "include" or "exclude".
   string mode = 3;
+  // Tool names and glob patterns of the list.
   repeated string values = 4;
-  // Removes the tool filter.
+  // Removes the filter, so every tool is on.
   bool clear = 5;
 }
 
+// The answer to a SetFilter.
 message SetFilterResponse {}
 
-message SetValueRequest {
+// Tools of a server to turn on or off.
+message SetToolsRequest {
+  // Target profile. Defaults to the profile of the connection, then the active profile, when empty.
   string profile = 1;
+  // Name of the server.
   string name = 2;
+  // Tool names, true to turn one on and false to turn it off. Tools left out keep their state.
+  map<string, bool> tools = 3;
+}
+
+// The tools of a server after a SetTools.
+message SetToolsResponse {
+  // How many of its tools are on, and how many it offers.
+  int32 on = 1;
+  int32 total = 2;
+  // Every tool it offers, with whether it is on.
+  repeated ToolSummary tools = 3;
+}
+
+// A new way to reach a server.
+message ReconnectRequest {
+  // Target profile. Defaults to the profile of the connection, then the active profile, when empty.
+  string profile = 1;
+  // Name of the server.
+  string name = 2;
+  // "command" (a command on the server's computer), "address" (a remote server) or "signin" (a remote server that signs in with OAuth).
+  string way = 3;
+  // Command and arguments, for "command".
+  string command = 4;
+  repeated string args = 5;
+  // Address, for "address" and "signin".
+  string url = 6;
+}
+
+// The outcome of a Reconnect.
+message ReconnectResponse {
+  // Why the change was refused, empty when it was saved.
+  repeated string issues = 1;
+  // The server as saved, the credentials in its address, command and arguments masked. Unset when the change was refused.
+  Server server = 2;
+}
+
+// A value to save.
+message SetValueRequest {
+  // Target profile. Defaults to the profile of the connection, then the active profile, when empty.
+  string profile = 1;
+  // Variable name: letters, digits and _, not starting with a digit.
+  string name = 2;
+  // The value. Empty clears it.
   string value = 3;
 }
 
+// The answer to a SetValue.
 message SetValueResponse {}
 
+// A value to look for.
 message HasValueRequest {
+  // Target profile. Defaults to the profile of the connection, then the active profile, when empty.
   string profile = 1;
+  // Variable name.
   string name = 2;
 }
 
+// Whether a value is set.
 message HasValueResponse {
+  // True when it is set, in the profile's MCP values or in the environment.
   bool set = 1;
 }
 
+// A bearer token to save for a server.
 message SaveBearerRequest {
+  // Target profile. Defaults to the profile of the connection, then the active profile, when empty.
   string profile = 1;
+  // Name of the server.
   string name = 2;
+  // The token, with or without "Bearer ".
   string token = 3;
 }
 
+// Where a bearer token was saved.
 message SaveBearerResponse {
-  // Generated headers configuration as JSON.
+  // Headers that send the token, as JSON, referencing it as ${NAME}.
   string headers = 1;
-  // Variable name storing the token.
+  // Variable the token is saved as.
   string key = 2;
 }
 
+// An API key to save for a server.
 message SaveKeyRequest {
+  // Target profile. Defaults to the profile of the connection, then the active profile, when empty.
   string profile = 1;
+  // Name of the server.
   string name = 2;
-  // The API key or token. A remote server sends it as a bearer token; a local server reads it from its environment.
+  // The API key or token. A remote server sends it as a bearer token, and a local server reads it from its environment.
   string value = 3;
   // Variable that stores the key, MCP_<NAME>_API_KEY when empty. The server's settings reference it as ${NAME}, never the key itself.
   string env_var = 4;
 }
 
+// Where an API key was saved.
 message SaveKeyResponse {
+  // Variable the key is saved as.
   string env_var = 1;
   // The server as saved, with its secrets masked.
   Server server = 2;
 }
 
+// A catalog entry to build settings for.
 message InstallConfigRequest {
+  // Target profile. Defaults to the profile of the connection, then the active profile, when empty.
   string profile = 1;
+  // Name of the entry.
   string entry = 2;
+  // Folder a source install was cloned into.
   string install_dir = 3;
+  // Values the entry asks for. Those that are not secret are written into the settings.
   map<string, string> values = 4;
 }
 
+// The settings a catalog entry installs with.
 message InstallConfigResponse {
+  // The settings, as a JSON object.
   string settings = 1;
 }
 
+// A catalog entry to clone.
 message GitInstallRequest {
+  // Target profile. Defaults to the profile of the connection, then the active profile, when empty.
   string profile = 1;
+  // Name of the entry.
   string entry = 2;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 3;
 }
 
+// The outcome of a source install.
 message GitInstallResponse {
+  // Folder it was cloned into.
   string dir = 1;
-  // Combined git clone and bootstrap output.
+  // What git and the setup steps printed.
   string output = 2;
-  // Failure message and class ("git_missing", "clone_failed", or "bootstrap_failed").
+  // Why it failed, and its class: "git_missing", "clone_failed" or "bootstrap_failed".
   string error = 3;
   string class = 4;
 }
 
-message LoginRequest {
+// A server to add.
+message AddRequest {
+  // Target profile. Defaults to the profile of the connection, then the active profile, when empty.
   string profile = 1;
+  // Name of the new server: lowercase letters, digits, - and _. Empty takes the catalog entry's name.
   string name = 2;
-  // OAuth flow type ("browser" or "device"). Uses the server default when empty.
+  // Catalog entry to install, as Catalog lists it. Empty adds the server command or url gives.
+  string entry = 3;
+  // Program that starts a local server on the server's computer, and its arguments.
+  string command = 4;
+  repeated string args = 5;
+  // Environment variables the local server gets.
+  map<string, string> env = 6;
+  // Address of a remote server.
+  string url = 7;
+  // How a remote server signs in. Empty probes it and asks for a token when it refuses one, "oauth" signs in before the server is saved,
+  // and "header" sends token as a bearer header.
+  string auth = 8;
+  // Bearer token for an address that asks for one. Empty reuses a token saved for a server of this name before.
+  string token = 9;
+  // Values a catalog entry asks for, by variable name. Secret ones are saved with the profile's MCP values, the others are written into
+  // the server's settings.
+  map<string, string> values = 10;
+  // Seconds the probe of an address may take. 0 is 15 seconds.
+  double connect_timeout = 11;
+  // Replaces a server of the same name instead of refusing.
+  bool replace = 12;
+  // Saves a server whose probe failed, turned off, instead of refusing it.
+  bool keep_when_unreachable = 13;
+  // Tools to turn on, every other one off. Empty keeps the catalog entry's choice, or every tool.
+  repeated string include = 14;
+  // Sign-in flow, "browser" or "device". Empty uses the server's own choice.
+  string flow = 15;
+  // Loopback http address the client receives the browser's callback on, as LoginRequest.client_redirect.
+  string client_redirect = 16;
+}
+
+// One step of an Add.
+message AddEvent {
+  oneof event {
+    // The sign-in the Add started. Open link and enter code, or hand the callback over through Callback with its id.
+    LoginEvent login = 1;
+    // How the Add ended, the last event of the stream.
+    AddDone done = 2;
+  }
+}
+
+// How an Add ended.
+message AddDone {
+  // True when the server was saved.
+  bool added = 1;
+  // Name the server was saved under, or would have been.
+  string name = 2;
+  // Why it was not added, in a sentence that says what to do.
+  string error = 3;
+  // What the settings check refused.
+  repeated string issues = 4;
+  // "auth_required" when the address asks for a token (call again with token), "values_required" when the catalog entry needs the
+  // values in missing (call again with them), otherwise the probe's failure class, as ProbeResponse.class.
+  string class = 5;
+  // Required values the catalog entry still needs.
+  repeated EnvSpec missing = 6;
+  // What the person should know: the catalog entry's note after installing, or why a server was saved turned off.
+  string notice = 7;
+  // Tools the server offered when it was probed or signed in.
+  int32 tools = 8;
+  // True when it was saved turned on.
+  bool enabled = 9;
+}
+
+// A sign-in to start.
+message LoginRequest {
+  // Target profile. Defaults to the profile of the connection, then the active profile, when empty.
+  string profile = 1;
+  // Name of the server.
+  string name = 2;
+  // "browser" or "device". Empty uses the server's own choice.
   string flow = 3;
-  // Unsaved server settings JSON to use for login instead of stored settings.
+  // Settings to sign in with, as a JSON object, instead of the saved ones.
   string settings = 4;
-  // Loopback http URL on which the client receives the browser callback, such as http://127.0.0.1:<port>/callback.
+  // Loopback http address on which the client receives the browser callback, such as http://127.0.0.1:<port>/callback.
   // The client hands the callback over through Callback, so no listener starts on the server. A server whose OAuth client pins a
   // redirect port keeps that port.
   string client_redirect = 5;
 }
 
+// One step of a sign-in.
 message LoginEvent {
+  // ID of the sign-in, for Callback and CancelLogin.
   string id = 1;
-  // Authorization URL and device user code.
+  // Address to open, and the code to enter there for a device sign-in.
   string link = 2;
   string code = 3;
-  // OAuth redirect URI.
+  // Address the browser is sent back to.
   string redirect = 4;
+  // True on the last event.
   bool done = 5;
+  // Why it failed.
   string error = 6;
+  // Tools the server offered once signed in.
   int32 tools = 7;
-  // True if the flow completed without obtaining a token.
+  // True when it finished without getting a token.
   bool no_token = 8;
-  // How to finish when the browser cannot reach the callback, such as when icebath runs on a machine reached over SSH.
+  // How to finish when the browser cannot reach the callback, such as when the server runs on a computer reached over SSH.
   string note = 9;
   // Tools the server listed once sign-in finished.
   repeated ToolSummary listed = 10;
-  // Why tool discovery failed after the server accepted the sign-in, which is kept.
+  // Why listing the tools failed after the server accepted the sign-in, which is kept.
   string discovery_error = 11;
 }
 
+// The address a browser was sent back to.
 message CallbackRequest {
+  // ID of the sign-in.
   string id = 1;
+  // The address, as the person pasted it.
   string pasted = 2;
-  // Target profile. Defaults to the terminal profile when empty.
+  // Target profile. Defaults to the profile of the connection, then the active profile, when empty.
   string profile = 3;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 4;
 }
 
+// The answer to a Callback.
 message CallbackResponse {}
 
+// A sign-in to cancel.
 message CancelLoginRequest {
+  // ID of the sign-in.
   string id = 1;
-  // Target profile. Defaults to the terminal profile when empty.
+  // Target profile. Defaults to the profile of the connection, then the active profile, when empty.
   string profile = 2;
 }
 
+// The answer to a CancelLogin.
 message CancelLoginResponse {}
 
+// A reconnect of the profile's servers.
 message ReloadRequest {
+  // Target profile. Defaults to the profile of the connection, then the active profile, when empty.
   string profile = 1;
-  // Requesting session ID within the profile.
+  // Session asking, whose servers the answer lists.
   string session = 2;
   // Answers confirm_required without reconnecting when the profile asks before reconnects.
   bool ask = 3;
@@ -484,13 +888,19 @@ message ReloadRequest {
   // Revision of the MCP settings the caller wants loaded, from ListResponse.rev. A reconnect that finished while this one waited and
   // loaded that revision answers for it, so overlapping requests reconnect once.
   string rev = 5;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 6;
 }
 
+// The outcome of a Reload.
 message ReloadResponse {
+  // Servers reconnected, added, removed and failed.
   repeated string reconnected = 1;
   repeated string added = 2;
   repeated string removed = 3;
   repeated string failed = 4;
+  // Tools ready, across this many servers.
   int32 tools = 5;
   int32 servers = 6;
   // True when nothing was reconnected because the profile asks first, with the message to show.
@@ -505,192 +915,319 @@ message ReloadResponse {
   bool coalesced = 11;
 }
 
-// What an MCP row will run or contact, shown on the card before the user approves. Display text only, never env values or headers.
+// What an MCP row will run or contact, which the user sees before approving it. Never the values of variables or headers.
 message Launch {
-  // "remote" for a URL, "stdio" for a local command line.
+  // "remote" for an address, "stdio" for a command.
   string kind = 1;
-  // The scrubbed URL or command line, with secret-named values masked.
+  // The address or the command, with secret-named values masked.
   string target = 2;
-  // Names of the env vars a stdio entry adds to the child, never their values.
+  // Names of the variables a command gets, never their values.
   repeated string env = 3;
-  // Working directory a stdio entry sets, or empty.
+  // Working folder of a command, or empty.
   string cwd = 4;
 }
 
+// One row of a connection prompt: a server, plugin or skill to connect.
 message Target {
+  // Name of what the row connects.
   string name = 1;
+  // What the agent asked for it.
   string action = 2;
-  // Target state: "pending", "initiated", "connected", "skipped", "failed", or "not_connected".
+  // "pending", "initiated", "connected", "skipped", "failed" or "not_connected".
   string state = 3;
+  // What happened, in words.
   string detail = 4;
+  // What the user is asked to do.
   string instructions = 5;
+  // Address to open to connect it.
   string connect_url = 6;
+  // Values it needs before it can connect.
   repeated EnvSpec required = 7;
+  // Tools it offered once connected.
   repeated string tools = 8;
+  // Why listing its tools failed.
   string discovery_error = 9;
-  // Login flow ID associated with connect_url for submitting redirect URLs via Callback.
+  // ID of the sign-in connect_url belongs to, for Callback.
   string signin = 10;
-  // Target kind: "mcp", "plugin", or "skill".
+  // "mcp", "plugin" or "skill".
   string kind = 11;
   // True when the row needs nothing more from the user.
   bool resolved = 12;
-  // What the row will run or contact; set on MCP rows.
+  // What the row will run or contact, set on MCP rows.
   Launch launch = 13;
   reserved 14, 15, 16;
-  // Install step of an initiated catalog row, empty in every other state.
+  // Install step of a catalog row being installed, empty in every other state.
   string phase = 17;
 }
 
-// The directory card of a display operation, with these server names pinned as suggested.
+// A prompt that offers servers rather than connecting any, with these servers suggested first.
 message Display {
   repeated string suggested = 1;
 }
 
-// The move that produced an operation frame. Absent on the settlement frame and on snapshots.
+// The move that produced a frame of a connection prompt. Absent on the last frame and on snapshots.
 message Change {
+  // Row that moved, from which state to which.
   string target = 1;
   string from = 2;
   string to = 3;
-  // Who caused the move: "user" or "backend_watcher".
+  // Who moved it: "user" or "backend_watcher".
   string actor = 4;
+  // What happened, in words.
   string detail = 5;
 }
 
+// A connection prompt: what the agent asked to connect, which the user answers.
 message Operation {
+  // ID of the prompt.
   string id = 1;
+  // Session it belongs to.
   string session = 2;
+  // What the agent asked for.
   string action = 3;
-  // Deadline after which the agent proceeds with available servers.
+  // When the agent goes on with what is connected.
   google.protobuf.Timestamp deadline = 4;
-  // Resolution reason once resolved: "all_resolved", "continue", "deadline", or "interrupt".
+  // How it ended: "all_resolved", "continue", "deadline" or "interrupt". Empty while it is open.
   string settled = 5;
-  // Monotonic write counter. A frame whose seq is not higher than the one a renderer holds is older and moves no row.
+  // Count of its writes. A frame whose seq is not higher than one a client holds is older and moves no row.
   int32 seq = 6;
+  // Its rows.
   repeated Target targets = 7;
+  // Tool call that opened it.
   string tool_call = 8;
-  // When the operation settled, unset while it is open.
+  // When it ended, unset while it is open.
   google.protobuf.Timestamp settled_at = 9;
-  // The full operation lifetime in seconds.
+  // Seconds it lasts in all.
   double timeout_seconds = 10;
-  // Set on a display operation, which has no targets.
+  // Set on a prompt that offers servers, which has no rows.
   Display display = 11;
   reserved 12;
+  // The move that produced this frame.
   Change change = 13;
+  // True on the frame Watch sends after the prompts open when the stream began, which carries nothing else. A client then has every
+  // open prompt: it drops each prompt it held from an earlier stream that this one did not send before the mark, because that prompt
+  // ended meanwhile (Snapshot with its session reads how it ended).
+  bool listed = 14;
 }
 
+// Connection prompts to follow.
 message WatchRequest {
+  // Target profile. Defaults to the profile of the connection, then the active profile, when empty.
   string profile = 1;
+  // Session to follow, empty for every session of the profile.
   string session = 2;
 }
 
+// One connection prompt to read.
 message SnapshotRequest {
+  // ID of the prompt.
   string id = 1;
-  // Target profile. Defaults to the terminal profile when empty.
+  // Target profile. Defaults to the profile of the connection, then the active profile, when empty.
   string profile = 2;
-  // Session that owns the operation. When set, only that session's own operation is found; empty finds the id in any session.
+  // Session that owns the prompt. When set, only that session's own prompt is found, and empty finds the id in any session.
   string session = 3;
 }
 
-// Reason attached as an error detail when a connection operation request is refused.
+// Reason attached as an error detail when a connection prompt request is refused.
 message Refusal {
   // One of "invalid_params", "invalid_answer", "unknown_operation", "unknown_target", "connectors_unavailable", "reissue_refused", or
   // "link_still_valid".
   string reason = 1;
 }
 
+// The user's answer for one row of a connection prompt.
 message TargetAnswer {
+  // Name of the row.
   string name = 1;
-  // User decision: "approved" or "skipped".
+  // "approved" or "skipped".
   string status = 2;
+  // Values the row needs, by name.
   map<string, string> env = 3;
+  // What the user said about it.
   string detail = 4;
 }
 
+// An answer to a connection prompt.
 message RespondRequest {
+  // ID of the prompt.
   string id = 1;
+  // Answers for its rows.
   repeated TargetAnswer answers = 2;
-  // True to settle immediately and continue with current targets.
+  // True to end the prompt at once and go on with what is connected.
   bool settle = 3;
-  // Target profile. Defaults to the terminal profile when empty.
+  // Target profile. Defaults to the profile of the connection, then the active profile, when empty.
   string profile = 4;
-  // Words the user typed instead of answering a display card. They settle the card like Continue.
+  // Words the user typed instead of answering a prompt that offers servers. They end it as settle does.
   string said = 5;
-  // Session that owns the operation. When set, only that session's own operation is found; empty finds the id in any session.
+  // Session that owns the prompt. When set, only that session's own prompt is found, and empty finds the id in any session.
   string session = 6;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 7;
 }
 
+// The outcome of a Respond.
 message RespondResponse {
-  // True when the answer settled the operation.
+  // True when the answer ended the prompt.
   bool settled = 1;
 }
 
+// A connection prompt to check again.
 message WakeRequest {
+  // ID of the prompt.
   string id = 1;
-  // Target profile. Defaults to the terminal profile when empty.
+  // Target profile. Defaults to the profile of the connection, then the active profile, when empty.
   string profile = 2;
-  // Session that owns the operation. When set, only that session's own operation is found; empty finds the id in any session.
+  // Session that owns the prompt. When set, only that session's own prompt is found, and empty finds the id in any session.
   string session = 3;
 }
 
+// The answer to a Wake.
 message WakeResponse {}
 
+// Failed rows of a connection prompt to run again.
 message RetryRequest {
+  // ID of the prompt.
   string id = 1;
+  // Rows to run again.
   repeated string names = 2;
-  // Target profile. Defaults to the terminal profile when empty.
+  // Target profile. Defaults to the profile of the connection, then the active profile, when empty.
   string profile = 3;
-  // Session that owns the operation. When set, only that session's own operation is found; empty finds the id in any session.
+  // Session that owns the prompt. When set, only that session's own prompt is found, and empty finds the id in any session.
   string session = 4;
   reserved 5, 6;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 7;
 }
 
+// The prompt after a Retry.
 message RetryResponse {
   Operation operation = 1;
 }
 
+// One of the agent's tools to run for an MCP client.
 message CallToolRequest {
+  // Target profile. Defaults to the profile of the connection, then the active profile, when empty.
   string profile = 1;
+  // Name of the tool, one ServeTools lists with agent set.
   string name = 2;
-  // Tool arguments as a JSON object.
+  // Its arguments, as a JSON object.
   string arguments = 3;
-  // Working directory for tool execution.
+  // Folder on the server's computer the tool works in. Empty uses the profile's folder for new sessions.
   string directory = 4;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 5;
 }
 
+// What a tool returned.
 message CallToolResponse {
+  // The result text.
   string result = 1;
+  // True when the tool failed.
   bool failed = 2;
 }
 
+// One tool icebath serves over MCP.
 message ServeTool {
+  // Name of the tool.
   string name = 1;
+  // What it does.
   string description = 2;
-  // JSON Schema for tool arguments.
+  // JSON Schema of its arguments.
   string schema = 3;
-  // True if this is a built-in agent tool rather than a bridge tool.
+  // True for one of the agent's tools (CallTool runs it), false for a chat app tool (Bridge runs it).
   bool agent = 4;
 }
 
+// What ServeTools lists.
 message ServeToolsRequest {
+  // Target profile. Defaults to the profile of the connection, then the active profile, when empty.
   string profile = 1;
-  // Includes built-in agent tools in addition to bridge tools.
+  // Also lists the agent's web, browser, image, skills and speech tools.
   bool tools = 2;
-  // Executes configured shell hooks automatically without prompting for consent.
+  // With tools, approves the profile's hooks, so they run without asking. It needs a caller allowed to lower a protection.
   bool accept_hooks = 3;
 }
 
+// The tools icebath serves over MCP.
 message ServeToolsResponse {
+  // The tools, the chat app tools first.
   repeated ServeTool tools = 1;
+  // What an MCP client is told about them in initialize.
   string instructions = 2;
 }
 
+// One of the chat app tools to run for an MCP client.
 message BridgeRequest {
+  // Target profile. Defaults to the profile of the connection, then the active profile, when empty.
   string profile = 1;
+  // Name of the tool, one ServeTools lists with agent unset.
   string name = 2;
-  // Tool arguments as a JSON object.
+  // Its arguments, as a JSON object.
   string arguments = 3;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 4;
 }
 
+// What a chat app tool returned.
 message BridgeResponse {
+  // The result, as JSON text.
   string result = 1;
+}
+
+// One message of an MCP session carried over Serve. The first message of the stream also chooses what the session gets.
+message ServeRequest {
+  // Target profile. Defaults to the profile of the connection, then the active profile, when empty. Read from the first message only.
+  string profile = 1;
+  // Offers the agent's web, browser, image, skills and speech tools besides the chat app tools. Unset follows tools.mcp.serve.tools.
+  // Read from the first message only.
+  optional bool tools = 2;
+  // With tools, runs the profile's hooks without asking, which needs a caller allowed to lower a protection. Unset follows
+  // tools.mcp.serve.accept_hooks. Read from the first message only.
+  optional bool accept_hooks = 3;
+  // Folder on the server's computer the agent's tools work in. Empty uses the profile's folder for new sessions. Read from the first
+  // message only.
+  string directory = 4;
+  // One JSON-RPC message or a batch from the MCP client, as JSON text: one line it wrote. Empty carries nothing, so a first message may
+  // hold the choices alone.
+  string message = 5;
+}
+
+// One message of an MCP session for the MCP client.
+message ServeResponse {
+  // One JSON-RPC message, as JSON text: one line to write to the MCP client.
+  string message = 1;
+}
+
+// The profile whose MCP endpoint to describe.
+message EndpointRequest {
+  // Target profile. Defaults to the profile of the connection, then the active profile, when empty.
+  string profile = 1;
+}
+
+// How another program reaches the profile's MCP endpoint.
+message EndpointResponse {
+  // True when the profile answers MCP clients (tools.mcp.serve.enabled).
+  bool enabled = 1;
+  // Address a program on the server's computer connects to, such as http://127.0.0.1:7433/p/default/v1/mcp. Empty while the server
+  // listens on no address.
+  string local_url = 2;
+  // Address a program on another computer connects to, from server.public_url or an address of the server's computer. Empty when
+  // there is none, and problem says why.
+  string url = 3;
+  string problem = 4;
+  // The profile's API key, which a program sends as "Authorization: Bearer <key>". Empty when withheld says why.
+  string key = 5;
+  // Variable of the profile's .env file the key is kept in.
+  string key_variable = 6;
+  // Why the key is not given to this caller, empty when it is.
+  string withheld = 7;
+  // What a session gets unless its client asks otherwise: the agent's tools, and hooks run without asking.
+  bool tools = 8;
+  bool accept_hooks = 9;
+  // MCP sessions of the profile open on the endpoint now.
+  int32 sessions = 10;
 }

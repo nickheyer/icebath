@@ -3,11 +3,9 @@ package config
 import (
 	"time"
 
-	appconfig "github.com/nickheyer/icebath/v2/internal/app/config"
 	"github.com/nickheyer/icebath/v2/internal/config"
 	terminalconfig "github.com/nickheyer/icebath/v2/internal/terminal/config"
 	toolsconfig "github.com/nickheyer/icebath/v2/internal/tools/config"
-	"github.com/nickheyer/icebath/v2/pkg/term"
 )
 
 func Register(cfg *config.Config) {
@@ -26,20 +24,9 @@ func Register(cfg *config.Config) {
 				Env: []string{"TERMINAL_MAX_FOREGROUND_TIMEOUT"}},
 			{Key: EnvironmentHint, Title: "Environment note", About: "Additional environment details to share with the agent.",
 				Default: "", Empty: true, Apply: config.NewSessions},
-		},
-	}, {
-		Key:     Windows,
-		Parent:  appconfig.Key,
-		Title:   "Terminal windows",
-		About:   "Shell windows opened with /terminal",
-		Order:   20,
-		Into:    config.GeneralKey,
-		Clients: []string{config.ClientTUI},
-		Settings: []config.Setting{
-			{Key: Shell, Title: "Shell", About: "Shell for terminal windows.", Help: "Enter the shell command and arguments.",
-				Default: "", Empty: true, Picks: PickShell},
-			{Key: Scrollback, Title: "Scrollback", About: "Lines of terminal history to retain.", Default: term.DefaultScrollback,
-				Counts: "lines", Least: config.Num(0)},
+			{Key: LineShell, Title: "Shell for typed lines", About: "Shell that runs a line typed after ! in a session.",
+				Help: "Leave empty for the login shell of the server's computer, or the command interpreter on Windows.", Default: "",
+				Empty: true, Picks: PickShell},
 		},
 	}})
 }

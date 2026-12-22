@@ -217,6 +217,28 @@ func (h *Extensions) Offered(ctx context.Context, cfg *config.Config, fresh bool
 	return entries, doc.Removed, err
 }
 
+// ByShelf returns entries grouped by category in the order of Shelves, a category Shelves does not name after the ones it does, and
+// within each category the entries that can be installed before those that cannot. Entries keep their order otherwise.
+func ByShelf(entries []Entry) []Entry {
+	out := slices.Clone(entries)
+	shelf := func(e Entry) int {
+		if at := slices.Index(Shelves, e.Category); at >= 0 {
+			return at
+		}
+		return len(Shelves)
+	}
+	blocked := func(e Entry) int {
+		if e.Problem() != "" {
+			return 1
+		}
+		return 0
+	}
+	slices.SortStableFunc(out, func(a, b Entry) int {
+		return cmp.Or(cmp.Compare(shelf(a), shelf(b)), strings.Compare(a.Category, b.Category), cmp.Compare(blocked(a), blocked(b)))
+	})
+	return out
+}
+
 func tier(name string) int {
 	if at := slices.Index(Tiers, name); at >= 0 {
 		return at

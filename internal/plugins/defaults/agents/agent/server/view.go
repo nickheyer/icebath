@@ -205,6 +205,10 @@ func (a *Agent) view(ctx context.Context, session *sessionsv1.Session, client st
 			return err
 		}
 	}
+	// A stored session's snapshot ends here: it holds no reply, prompt, queue or draft of a run in this process.
+	if err := deliver(snapshotEnd(false, false)); err != nil {
+		return err
+	}
 	// Poll foreign owner liveness so viewers notice if the owning process exits without releasing ownership.
 	recheck := time.NewTicker(ownerRecheck)
 	defer recheck.Stop()

@@ -9,7 +9,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Actor and comment author used by the dispatcher; comments from this author do not steer workers.
+// Actor and comment author used by the dispatcher. Comments from this author do not steer workers.
 const dispatcher = "dispatcher"
 
 // Author recorded for automatic triage decompositions started by the dispatcher.
@@ -285,8 +285,7 @@ const (
 		"Fallback profile under Task board in /settings."
 	missingWait  = "Profile %s does not exist locally, so its tasks wait in ready. Reassign them with /kanban assign."
 	barredWait   = "Profile %s is not in Allowed profiles under Task board in /settings, so its tasks wait in ready."
-	unservedWait = "No running icebath instance serves profile %s, so its tasks wait in ready. Switch a window to that profile on /profiles " +
-		"to start them."
+	unservedWait = "No running icebath server serves profile %s, so its tasks wait in ready. Start icebath to start them."
 )
 
 // holdsText explains why active workers prevent moving or deleting a profile directory.

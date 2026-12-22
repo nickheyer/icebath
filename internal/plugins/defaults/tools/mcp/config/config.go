@@ -39,6 +39,15 @@ const (
 	ReloadConfirm = Key + ".reload_confirm"
 	// Whether server config changes automatically reconnect affected servers.
 	AutoReload = Key + ".auto_reload"
+	// Section of the MCP endpoint other programs reach on the server's own listener.
+	Serve = Key + ".serve"
+	// Whether the profile answers MCP clients at /v1/mcp.
+	ServeEnabled = Serve + ".enabled"
+	// Whether a session of the endpoint gets the agent's tools besides the chat app tools, unless the client asks otherwise.
+	ServeTools = Serve + ".tools"
+	// Whether a session of the endpoint that gets the agent's tools runs the profile's hooks without asking, unless the client asks
+	// otherwise.
+	ServeHooks = Serve + ".accept_hooks"
 )
 
 // Auxiliary task name for MCP sampling requests.

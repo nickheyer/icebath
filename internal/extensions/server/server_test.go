@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -78,7 +79,7 @@ func TestGuardsAndOffersAndCatalogFields(t *testing.T) {
 
 	// Check that Offers exposes all advertised extension capabilities.
 	features := srv.Capabilities(t.Context()).Features
-	for _, want := range []string{"terminal_widgets", "extension_signin_remote", "extension_events_ready"} {
+	for _, want := range []string{"widgets", "extension_signin_remote", "extension_events_ready"} {
 		if !slices.Contains(features, want) {
 			t.Errorf("Capabilities().Features = %v, missing %q", features, want)
 		}
@@ -427,8 +428,8 @@ oauth:
 		t.Fatalf("SignIns len = %d, want 1", len(initial.GetSignIns()))
 	}
 	if st := initial.GetSignIns()[0]; st.GetState() != extensions.SignedOut ||
-		!strings.Contains(st.GetDetail(), "/extensions signin oauth-demo:service") || !strings.Contains(st.GetDetail(), "extension settings") {
-		t.Errorf("initial SignIn = (%q, detail=%q), want signed_out with both ways to sign in", st.GetState(), st.GetDetail())
+		!strings.Contains(st.GetDetail(), "/extensions signin oauth-demo:service") || !strings.Contains(st.GetDetail(), "from your icebath client") {
+		t.Errorf("initial SignIn = (%q, detail=%q), want signed_out with the command that signs in", st.GetState(), st.GetDetail())
 	}
 
 	// 2. The remote SignIn flow completes via CompleteSignIn with PKCE verification.
@@ -520,8 +521,8 @@ oauth:
 		Id:        "service",
 	})
 	if err != nil || signedOut.GetState() != extensions.SignedOut ||
-		!strings.Contains(signedOut.GetDetail(), "/extensions signin oauth-demo:service") || !strings.Contains(signedOut.GetDetail(), "extension settings") {
-		t.Fatalf("SignOut = (%+v, %v), want signed_out with both ways to sign in", signedOut, err)
+		!strings.Contains(signedOut.GetDetail(), "/extensions signin oauth-demo:service") || !strings.Contains(signedOut.GetDetail(), "from your icebath client") {
+		t.Fatalf("SignOut = (%+v, %v), want signed_out with the command that signs in", signedOut, err)
 	}
 
 	// 4. CancelSignIn cancels an in-flight flow cleanly.
@@ -593,7 +594,8 @@ oauth:
 		t.Errorf("SignIn(local) done state = %q, want signed_in", localDone.GetDone().GetState())
 	}
 
-	// 6. Mismatched state on CompleteSignIn must fail with FailedPrecondition and must not store a new grant.
+	// 6. A pasted address with another sign-in's state, or none, is refused with InvalidArgument before its code is used: nothing is
+	// exchanged or stored, the flow keeps waiting, and the address of this sign-in still completes it.
 	if _, err := client.SignOut(ctx, &extensionsv1.SignInGrantRequest{Profile: "default", Extension: "oauth-demo", Id: "service"}); err != nil {
 		t.Fatalf("SignOut before mismatch test: %v", err)
 	}
@@ -612,15 +614,33 @@ oauth:
 		t.Fatalf("SignIn(bad state) open error: %v", err)
 	}
 	badOpen := badOpenStep.GetOpen()
-	if _, err := client.CompleteSignIn(ctx, &extensionsv1.CompleteSignInRequest{
-		Profile: "default",
-		FlowId:  badOpen.GetFlowId(),
-		Pasted:  badOpen.GetRedirectUri() + "?code=spoofed&state=wrong-state",
-	}); err != nil {
-		t.Fatalf("CompleteSignIn(wrong state) delivery error: %v", err)
+	badAuthURL, err := url.Parse(badOpen.GetUrl())
+	if err != nil {
+		t.Fatalf("parse authorize url: %v", err)
 	}
-	if _, err := badStateStream.Receive(); connect.CodeOf(err) != connect.CodeFailedPrecondition {
-		t.Errorf("SignIn(wrong state) code = %v (err=%v), want CodeFailedPrecondition", connect.CodeOf(err), err)
+	mu.Lock()
+	expectedChallenge = badAuthURL.Query().Get("code_challenge")
+	expectedRedirect = badOpen.GetRedirectUri()
+	callsBefore := tokenCalls
+	mu.Unlock()
+	const stray = "The pasted address carries the state of another sign-in, or none, so it was not used. Paste the address the " +
+		"browser ended on for this sign-in."
+	for _, query := range []string{"?code=spoofed&state=wrong-state", "?code=spoofed"} {
+		_, err := client.CompleteSignIn(ctx, &extensionsv1.CompleteSignInRequest{
+			Profile: "default",
+			FlowId:  badOpen.GetFlowId(),
+			Pasted:  badOpen.GetRedirectUri() + query,
+		})
+		refused, ok := errors.AsType[*connect.Error](err)
+		if !ok || refused.Code() != connect.CodeInvalidArgument || refused.Message() != stray {
+			t.Fatalf("CompleteSignIn(%s) error = %v, want InvalidArgument saying %q", query, err, stray)
+		}
+	}
+	mu.Lock()
+	exchanged := tokenCalls - callsBefore
+	mu.Unlock()
+	if exchanged != 0 {
+		t.Fatalf("refused addresses caused %d token requests, want none", exchanged)
 	}
 	afterMismatch, err := client.SignIns(ctx, &extensionsv1.SignInsRequest{Profile: "default", Extension: "oauth-demo"})
 	if err != nil {
@@ -628,6 +648,20 @@ oauth:
 	}
 	if afterMismatch.GetSignIns()[0].GetState() != extensions.SignedOut {
 		t.Errorf("state after state mismatch = %q, want signed_out", afterMismatch.GetSignIns()[0].GetState())
+	}
+	if _, err := client.CompleteSignIn(ctx, &extensionsv1.CompleteSignInRequest{
+		Profile: "default",
+		FlowId:  badOpen.GetFlowId(),
+		Pasted:  badOpen.GetRedirectUri() + "?code=own-code&state=" + url.QueryEscape(badAuthURL.Query().Get("state")),
+	}); err != nil {
+		t.Fatalf("CompleteSignIn(own state) after the refused addresses error: %v", err)
+	}
+	ownDone, err := badStateStream.Receive()
+	if err != nil {
+		t.Fatalf("SignIn(bad state) done error: %v", err)
+	}
+	if done := ownDone.GetDone(); done == nil || done.GetState() != extensions.SignedIn {
+		t.Fatalf("SignIn(bad state) done = %+v, want the flow completed by its own address with state=signed_in", ownDone)
 	}
 }
 

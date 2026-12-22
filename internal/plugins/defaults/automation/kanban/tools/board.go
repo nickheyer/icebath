@@ -18,6 +18,7 @@ import (
 	kanbanconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/kanban/config"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 	"github.com/nickheyer/icebath/v2/internal/tools"
+	"github.com/nickheyer/icebath/v2/internal/tools/redact"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
@@ -336,4 +337,87 @@ func (r registrant) comment(ctx context.Context, c *call) (string, error) {
 		return "", err
 	}
 	return succeeded(field{"task_id", id}, field{"comment_id", comment}), nil
+}
+
+// swarmRoot returns the root_id argument, or for a board worker the root task of the swarm its own task hangs under, found through the
+// task's parents.
+func (r registrant) swarmRoot(ctx context.Context, c *call, store *board.Store) (string, error) {
+	if root := c.text("root_id"); root != "" {
+		return root, nil
+	}
+	if !c.worker {
+		return "", refused("root_id is required: this session has no dispatcher-assigned task whose swarm to default to.")
+	}
+	seen, next := map[string]bool{c.attempt.Task: true}, []string{c.attempt.Task}
+	for len(next) > 0 {
+		id := next[0]
+		next = next[1:]
+		parents, err := store.Parents(ctx, id)
+		if err != nil {
+			return "", err
+		}
+		for _, parent := range parents {
+			switch {
+			case parent.Role == board.RoleRoot:
+				return parent.ID, nil
+			case !seen[parent.ID]:
+				seen[parent.ID] = true
+				next = append(next, parent.ID)
+			}
+		}
+	}
+	return "", refused("Task " + c.attempt.Task + " is not part of a swarm. Pass root_id to name the root task of a swarm.")
+}
+
+// blackboard returns the blackboard of a swarm: the latest value of each key, and who posted it under _authors.
+func (r registrant) blackboard(ctx context.Context, c *call) (string, error) {
+	store, err := r.store(c)
+	if err != nil {
+		return "", err
+	}
+	root, err := r.swarmRoot(ctx, c, store)
+	if err != nil {
+		return "", err
+	}
+	values, err := store.Blackboard(ctx, root)
+	if err != nil {
+		return "", wrapped(err, "could not read the blackboard of %s: %s", root)
+	}
+	return succeeded(field{"root_id", root}, field{"blackboard", values}), nil
+}
+
+// post puts a value on the blackboard of a swarm under a key, from the caller's profile. A string value that holds JSON is posted as that
+// JSON, and any other text as a string.
+func (r registrant) post(ctx context.Context, c *call) (string, error) {
+	key := c.text("key")
+	if key == "" {
+		return "", refused("key is required")
+	}
+	var value any
+	switch given := c.Args["value"].(type) {
+	case nil:
+		return "", refused("value is required")
+	case string:
+		text := strings.TrimSpace(given)
+		if text == "" {
+			return "", refused("value is required")
+		}
+		if json.Unmarshal([]byte(text), &value) != nil {
+			value = text
+		}
+	default:
+		value = given
+	}
+	store, err := r.store(c)
+	if err != nil {
+		return "", err
+	}
+	root, err := r.swarmRoot(ctx, c, store)
+	if err != nil {
+		return "", err
+	}
+	if err := store.Post(ctx, root, c.actor, c.Env.Author, c.guard(), key, redact.Structured("", value)); err != nil {
+		return "", wrapped(err, "could not post on the blackboard of %s: %s", root)
+	}
+	return succeeded(field{"root_id", root}, field{"key", key}), nil
 }

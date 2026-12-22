@@ -23,6 +23,7 @@ import (
 
 	"github.com/nickheyer/icebath/v2/pkg/clock"
 	"github.com/nickheyer/icebath/v2/pkg/proc"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 const (
@@ -74,6 +75,8 @@ type Source struct {
 	line, label string
 	env         func() map[string]string
 	refuse      func() string
+	// Shortest time a minted token is kept, which New sets to floor
+	least time.Duration
 	// Serializes mint operations while allowing waiting callers to cancel via context.
 	slot chan struct{}
 	// Protects cached token and expiration without blocking Forget during a mint.
@@ -86,7 +89,8 @@ type Source struct {
 // New creates a token Source for command line and provider label.
 // env provides the execution environment per mint (or process env if nil); refuse blocks execution when returning a non-empty reason.
 func New(line, label string, env func() map[string]string, refuse func() string) *Source {
-	return &Source{line: strings.TrimSpace(line), label: strings.TrimSpace(label), env: env, refuse: refuse, slot: make(chan struct{}, 1)}
+	return &Source{line: strings.TrimSpace(line), label: strings.TrimSpace(label), env: env, refuse: refuse, least: floor,
+		slot: make(chan struct{}, 1)}
 }
 
 // Token returns a cached valid token or runs the key command under ctx.
@@ -117,7 +121,7 @@ func (s *Source) Token(ctx context.Context) (string, error) {
 	}
 	life := unstated
 	if ttl > 0 {
-		life = max(ttl-leeway, floor)
+		life = max(ttl-leeway, s.least)
 	}
 	expires := started + life
 	if expires < started {
@@ -156,20 +160,25 @@ func (s *Source) Identity() string { return "cmd:" + s.line }
 
 // Mint runs line once via the system shell and returns the parsed token and lifetime.
 func Mint(ctx context.Context, line, label string, env map[string]string) (string, time.Duration, error) {
+	return mint(ctx, line, label, env, mintLimit, drain)
+}
+
+// mint runs line once, stopping it after limit and waiting up to settle for its output once the shell has exited.
+func mint(ctx context.Context, line, label string, env map[string]string, limit, settle time.Duration) (string, time.Duration, error) {
 	if strings.TrimSpace(line) == "" {
 		return "", 0, fail(label, "is blank and cannot produce a key.")
 	}
-	limit, cancel := context.WithTimeout(ctx, mintLimit)
+	bound, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
-	cmd := shell(limit, line)
+	cmd := shell(bound, line)
 	if env != nil {
 		cmd.Env = proc.Environ(env)
 	}
 	// Keep stdin nil (null device) so interactive prompts fail immediately, and discard stderr to avoid blocking or leaking secrets.
 	out := &output{}
-	cmd.Stdout, cmd.Stderr, cmd.WaitDelay = out, io.Discard, drain
+	cmd.Stdout, cmd.Stderr, cmd.WaitDelay = out, io.Discard, settle
 	if err := execute(cmd); err != nil && !errors.Is(err, exec.ErrWaitDelay) {
-		return "", 0, failure(ctx, limit, cmd, label, err)
+		return "", 0, failure(ctx, bound, cmd, label, limit, err)
 	}
 	if out.over {
 		return "", 0, fail(label, "output exceeded 1 MiB. "+contract)
@@ -177,14 +186,14 @@ func Mint(ctx context.Context, line, label string, env map[string]string) (strin
 	return read(strings.TrimPrefix(strings.ToValidUTF8(out.kept.String(), string(unicode.ReplacementChar)), mark), label)
 }
 
-// failure maps command execution errors into redacted Error values.
-func failure(ctx, limit context.Context, cmd *exec.Cmd, label string, err error) error {
+// failure maps command execution errors into redacted Error values, naming limit when bound ran out.
+func failure(ctx, bound context.Context, cmd *exec.Cmd, label string, limit time.Duration, err error) error {
 	exit, exited := errors.AsType[*exec.ExitError](err)
 	switch {
 	case ctx.Err() != nil:
 		return ctx.Err()
-	case limit.Err() != nil:
-		return fail(label, fmt.Sprintf("timed out after %d seconds and was stopped.", int(mintLimit/time.Second)))
+	case bound.Err() != nil:
+		return fail(label, "timed out after "+strs.Span(limit)+" and was stopped.")
 	case exited && proc.ExitCode(exit.ProcessState) < 0:
 		return fail(label, fmt.Sprintf("terminated by signal %d. Run it manually to inspect.", -proc.ExitCode(exit.ProcessState)))
 	case exited:

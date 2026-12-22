@@ -139,7 +139,7 @@ func (h *Packages) relock(ctx context.Context, cfg *config.Config, names []strin
 		if len(entry.Unsupported) > 0 {
 			line += " Unsupported on " + strs.Or(slices.Sorted(maps.Keys(entry.Unsupported))) + "."
 		}
-		r.Line(line, ToneDim)
+		r.Line(line, ToneDetail)
 		previous := declared[name]
 		if got, ok := doc.Extras[name]; ok {
 			previous = got

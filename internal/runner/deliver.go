@@ -14,6 +14,7 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	runnerconfig "github.com/nickheyer/icebath/v2/internal/runner/config"
+	"github.com/nickheyer/icebath/v2/pkg/safetext"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
@@ -46,7 +47,7 @@ const (
 type Target struct {
 	Kind  string
 	Title string
-	// About describes the target action for UI display.
+	// About describes in one line what delivering to the target does, for a person choosing one.
 	About string
 	// Rest labels the suffix after "<kind>:", or empty if the target does not take a suffix.
 	Rest string
@@ -100,7 +101,7 @@ type Destination struct {
 }
 
 // Destinations lists every delivery address a person can pick for cfg: the reserved addresses, then each target, then the destinations
-// each target reaches. Every window and client offers this one list.
+// each target reaches. Every client offers this one list, through the "deliver" settings picker.
 func (r *Runner) Destinations(ctx context.Context, cfg *config.Config) []Destination {
 	everywhere := Destination{Address: All, Title: "Every home chat", About: "Each delivery target that has a home chat set"}
 	if len(r.homes(cfg)) == 0 {
@@ -278,28 +279,129 @@ func (r *Runner) spread(cfg *config.Config, addresses []string) ([]string, map[s
 // Check validates a comma-separated list of delivery addresses against cfg.
 func (r *Runner) Check(cfg *config.Config, addresses string) error {
 	for _, address := range Split(addresses) {
-		if address == All && len(r.homes(cfg)) == 0 {
-			return errors.New("\"all\" reaches every home chat, and no delivery target has a home chat set. Set a home chat for a chat " +
-				"app, or pick another delivery target.")
-		}
-		if address == Local || address == FromOrigin || address == All {
-			continue
-		}
-		kind, rest, _ := strings.Cut(address, ":")
-		target := r.target(cfg, kind)
-		if target == nil {
-			return fmt.Errorf("Unknown delivery target %q. Valid targets: %s.", kind, strs.Or(r.kinds(cfg)))
-		}
-		if target.Rest != "" && rest == "" {
-			return fmt.Errorf("%s requires %s after it (for example, %s:<%s>).", target.Kind, target.Rest, target.Kind, target.Rest)
-		}
-		if target.Check != nil {
-			if err := target.Check(cfg, rest); err != nil {
-				return err
-			}
+		if err := r.checkOne(cfg, address); err != nil {
+			return err
 		}
 	}
 	return nil
+}
+
+// checkOne validates one delivery address against cfg.
+func (r *Runner) checkOne(cfg *config.Config, address string) error {
+	if address == All && len(r.homes(cfg)) == 0 {
+		return errors.New("\"all\" reaches every home chat, and no delivery target has a home chat set. Set a home chat for a chat " +
+			"app, or pick another delivery target.")
+	}
+	if address == Local || address == FromOrigin || address == All {
+		return nil
+	}
+	kind, rest, _ := strings.Cut(address, ":")
+	target := r.target(cfg, kind)
+	if target == nil {
+		return fmt.Errorf("Unknown delivery target %q. Valid targets: %s.", kind, strs.Or(r.kinds(cfg)))
+	}
+	if target.Rest != "" && rest == "" {
+		return fmt.Errorf("%s requires %s after it (for example, %s:<%s>).", target.Kind, target.Rest, target.Kind, target.Rest)
+	}
+	if target.Check != nil {
+		return target.Check(cfg, rest)
+	}
+	return nil
+}
+
+// Checked is one address of a delivery address list, parsed, labelled for a person and validated.
+type Checked struct {
+	// Address is the address as the list holds it, trimmed
+	Address string
+	// Kind is the target kind as the target registers it, the reserved keyword (local, origin or all), or the kind as written when no
+	// target has it
+	Kind string
+	// Rest is what follows "<kind>:", empty for a bare kind or a reserved keyword
+	Rest string
+	// Shown labels the address for a person, as Said does
+	Shown string
+	// Problem says why the address cannot be delivered to, empty when it is valid
+	Problem string
+}
+
+// Checks parses, labels and validates every address of a comma-separated delivery address list against cfg, in list order.
+func (r *Runner) Checks(cfg *config.Config, addresses string) []Checked {
+	var out []Checked
+	for _, address := range Split(addresses) {
+		checked := Checked{Address: address, Kind: address, Shown: r.said(cfg, address)}
+		if address != Local && address != FromOrigin && address != All {
+			kind, rest, _ := strings.Cut(address, ":")
+			checked.Kind, checked.Rest = kind, rest
+			if target := r.target(cfg, kind); target != nil {
+				checked.Kind = target.Kind
+			}
+		}
+		if err := r.checkOne(cfg, address); err != nil {
+			checked.Problem = err.Error()
+		}
+		out = append(out, checked)
+	}
+	return out
+}
+
+// Marks returns the destination of Destinations that the delivery setting value held selects: the listed address it is, else the listed
+// address ending in ":" that it completes, or empty when it holds no address, several addresses, or one no listed destination covers.
+func Marks(destinations []Destination, held string) string {
+	addresses := Split(held)
+	if len(addresses) != 1 {
+		return ""
+	}
+	marked := ""
+	for _, destination := range destinations {
+		if destination.Address == addresses[0] {
+			return destination.Address
+		}
+		if marked == "" && strings.HasSuffix(destination.Address, ":") && strings.HasPrefix(addresses[0], destination.Address) {
+			marked = destination.Address
+		}
+	}
+	return marked
+}
+
+// Said labels a comma-separated list of delivery addresses for a person, one label per address joined by ", ": "Nowhere" for local
+// and for no address at all, "Origin" for origin, "Every home chat" for all, the target's title for a bare kind, the title and the
+// suffix for kind:suffix, and the address itself when no target has its kind. Labels are single-line and stripped of control
+// characters.
+func (r *Runner) Said(cfg *config.Config, addresses string) string {
+	var words []string
+	for _, address := range Split(addresses) {
+		words = append(words, r.said(cfg, address))
+	}
+	if len(words) == 0 {
+		return "Nowhere"
+	}
+	return strings.Join(words, ", ")
+}
+
+// said labels one delivery address for a person.
+func (r *Runner) said(cfg *config.Config, address string) string {
+	switch address {
+	case Local:
+		return "Nowhere"
+	case FromOrigin:
+		return "Origin"
+	case All:
+		return "Every home chat"
+	}
+	kind, rest, _ := strings.Cut(address, ":")
+	target := r.target(cfg, kind)
+	switch {
+	case target == nil:
+		return plain(address)
+	case rest == "":
+		return plain(cmp.Or(target.Title, target.Kind))
+	}
+	return plain(cmp.Or(target.Title, target.Kind)) + " " + plain(rest)
+}
+
+// plain returns text on one space-normalized line, with escape sequences, control characters and hidden characters removed.
+func plain(text string) string {
+	return strs.Line(safetext.CleanText(text))
 }
 
 // kinds returns all valid target prefixes and reserved address keywords for cfg.
@@ -488,11 +590,25 @@ type Sending struct {
 	// Dropped reports that someone dropped the delivery before it was sent, such as by stopping the run that queued it, so nothing
 	// refused it.
 	Dropped bool `json:"dropped,omitempty"`
+	// State is the delivery's row state in the delivery queue (DeliveryWaiting, DeliverySending, DeliveryDelivered, DeliveryFailed or
+	// DeliveryUnknown), or empty for a delivery the queue does not hold, such as one retried only in memory because the queue could not
+	// be saved.
+	State string `json:"state,omitempty"`
 }
 
 // Settled reports whether no further delivery attempts will occur.
 func (s Sending) Settled() bool {
 	return s.Delivered || s.Unknown || s.Next.IsZero() && s.Held == ""
+}
+
+// Resendable reports whether Resend accepts the delivery: one the delivery queue holds as failed or as of unknown outcome.
+func (s Sending) Resendable() bool {
+	return s.ID != "" && (s.State == DeliveryFailed || s.State == DeliveryUnknown)
+}
+
+// Droppable reports whether Drop accepts the delivery: one the delivery queue holds waiting for a try.
+func (s Sending) Droppable() bool {
+	return s.ID != "" && s.State == DeliveryWaiting
 }
 
 // parcel represents one queued delivery item for a single target address.
@@ -663,6 +779,7 @@ func (r *Runner) tried(cfg *config.Config, p *parcel, err error) Sending {
 			state, outcome, sending.Next = DeliveryWaiting, OutcomeWaiting, now.Add(wait)
 		}
 	}
+	sending.State = state
 	r.ledgered(cfg.Profile(), "delivery", func(tx *sql.Tx) error {
 		if _, err := tx.Exec(`UPDATE deliveries SET state = ?, tries = ?, next_at = ?, error = ?, updated_at = ?, owner = '', pid = 0
 			WHERE id = ? AND state = ?`, state, sending.Tries, stamp(sending.Next), sending.Err, stamp(now), p.id, DeliverySending); err != nil {

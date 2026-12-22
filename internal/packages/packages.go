@@ -57,16 +57,19 @@ func (d Declared) Packages() []Package { return d.Tools }
 
 func (d Declared) Extras() []Extra { return d.Sets }
 
+// Registry holds the features that declare programs and Python sets.
 type Registry struct {
 	registrants []Registrant
-	// Parent Packages host (nil on the root instance).
+	// Host the registry is nested in, nil for the host's own
 	host *Packages
 }
 
+// Register appends registrant.
 func (r *Registry) Register(registrant Registrant) {
 	r.registrants = append(r.registrants, registrant)
 }
 
+// Packages collects the programs every registrant declares.
 func (r *Registry) Packages() []Package {
 	var packages []Package
 	for _, registrant := range r.registrants {
@@ -75,6 +78,7 @@ func (r *Registry) Packages() []Package {
 	return packages
 }
 
+// Extras collects the Python sets every registrant declares.
 func (r *Registry) Extras() []Extra {
 	var extras []Extra
 	for _, registrant := range r.registrants {
@@ -136,8 +140,13 @@ type Packages struct {
 	linked linking
 	// Touches this installation's record in the store once per process, so its pins stay claimed while it runs.
 	claimed sync.Once
+	// Functions ListenExtras tells the name of an extra whose Python environment was installed, updated or removed, under their own lock
+	hearing  sync.Mutex
+	hearers  map[int]func(name string)
+	listened int
 }
 
+// New returns the programs of the profiles cfg serves, with the shared runtimes icebath itself declares (runtimes).
 func New(cfg *config.Config) *Packages {
 	h := &Packages{config: cfg}
 	h.Registry.host = h
@@ -254,7 +263,7 @@ func (h *Packages) Names() []string {
 type UnknownError struct{ Name string }
 
 func (e *UnknownError) Error() string {
-	return "Unknown program " + e.Name + "."
+	return "Unknown program " + e.Name + ". /programs lists the programs."
 }
 
 // walk returns packages for names in topological dependency order, rejecting dependency cycles.

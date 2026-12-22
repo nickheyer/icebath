@@ -22,7 +22,7 @@ func Register(registry *status.Registry, hooks *server.Service) status.Registran
 }
 
 // Sections reports webhook listener health and per-webhook configuration for the profile.
-func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
+func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 	cfg := ask.Config
 	hooks, addresses, err := r.hooks.Hooks(cfg)
 	if err != nil {
@@ -76,14 +76,11 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 		does := "Runs the agent"
 		switch {
 		case hook.CronJob != "":
-			does = "Runs the scheduled job " + hook.CronJob
+			does = "Fires a scheduled job"
 		case hook.DeliverOnly:
-			does = "Delivers payload unchanged"
+			does = "Delivers the message without the agent"
 		}
-		if hook.Deliver != "" {
-			does += ", delivered to " + hook.Deliver
-		}
-		item.Rows = append(item.Rows, status.Row{Label: "Does", Value: does})
+		item.Rows = append(item.Rows, status.Row{Label: "Does", Value: does}, status.Row{Label: "Delivers to", Value: r.hooks.Shown(ctx, cfg, hook)})
 		if len(hook.Resources) > 0 {
 			item.Rows = append(item.Rows, status.Row{Label: "Subscribes to", Value: strings.Join(hook.Resources, ", ")})
 		}
@@ -94,7 +91,7 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 			signature := status.Row{Label: "Signature", Value: scheme.Title}
 			if scheme.Replayable {
 				signature.Mark = status.Warn
-				signature.Notes = append(signature.Notes, "No timestamp; vulnerable to replay attacks.")
+				signature.Notes = append(signature.Notes, "It signs no timestamp, so a captured event can be replayed.")
 			}
 			if hook.Previous != "" && time.Now().Before(hook.PreviousUntil) {
 				signature.Notes = append(signature.Notes, "Previous secret remains accepted until "+

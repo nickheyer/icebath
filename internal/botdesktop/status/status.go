@@ -39,29 +39,26 @@ func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 		row.Value, row.Mark, row.Notes = "Can't be read", status.Bad, []string{strs.Full(err.Error())}
 		return []status.Section{{Name: status.Tools, Rows: []status.Row{row}}}
 	}
-	where := "on this computer"
-	if placed.Where == botdesktop.Terminal {
-		where = "in the " + placed.Backend + " sandbox"
-	}
 	switch {
 	case !standing.Supported:
 		row.Value, row.Mark = "Unsupported on this host", status.Off
 	case !standing.Installed:
 		row.Value, row.Mark = "Missing "+strs.And(standing.Missing), status.Off
 		if standing.Install != "" {
-			row.Notes = append(row.Notes, "Install missing dependencies with: "+standing.Install)
+			row.Notes = append(row.Notes, "Install them with /desktop install, or run: "+standing.Install)
 		}
 	case standing.Running:
-		row.Value, row.Mark = "Running "+where+", "+standing.Geometry, status.Good
+		row.Value, row.Mark = "Running, "+standing.Geometry, status.Good
 	default:
-		row.Value, row.Mark = "Stopped, runs "+where, status.Plain
+		row.Value, row.Mark = "Stopped", status.Plain
 		if standing.Blocker != "" {
 			row.Mark = status.Warn
 			row.Notes = append(row.Notes, strs.Full(standing.Blocker))
 		}
 	}
-	if holder := r.desktop.Lease(cfg).Holder; holder != "" {
-		held := map[string]string{botdesktop.Human: "You", botdesktop.Agent: "The agent"}[holder]
+	row.Rows = append(row.Rows, status.Row{Label: "Runs", Value: standing.Runs()})
+	if holder := standing.Lease.Holder; holder != "" {
+		held := map[string]string{botdesktop.Human: "A human", botdesktop.Agent: "The agent"}[holder]
 		row.Rows = append(row.Rows, status.Row{Label: "Controlled by", Value: strs.Filled(held, holder)})
 	}
 	if browser := strings.TrimSpace(standing.Browser); browser != "" {

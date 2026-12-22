@@ -75,7 +75,7 @@ func (f *files) ask(cfg *config.Config, route provider.Route, key string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	root := strings.TrimSuffix(strings.TrimRight(route.BaseURL, "/"), "/v1")
-	headers := map[string]string{"User-Agent": provider.UserAgent("icebath-cli")}
+	headers := map[string]string{"User-Agent": provider.UserAgent("icebath")}
 	for name, value := range route.ModelsKeyForm().Headers(route.APIKey) {
 		headers[name] = value
 	}

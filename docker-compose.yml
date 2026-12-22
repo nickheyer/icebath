@@ -11,8 +11,10 @@ services:
     environment:
       ICEBATH_UID: ${ICEBATH_UID:?Set ICEBATH_UID to your user ID (id -u)}
       ICEBATH_GID: ${ICEBATH_GID:?Set ICEBATH_GID to your group ID (id -g)}
+    # Variables for the server, such as provider keys and ICEBATH_SERVER_TOKEN, the password your clients send, kept apart from the
+    # repository's .env, which holds release secrets.
     env_file:
-      - path: .env
+      - path: icebath.env
         required: false
     volumes:
       - ${ICEBATH_DATA:-~/.config/icebath}:/opt/data

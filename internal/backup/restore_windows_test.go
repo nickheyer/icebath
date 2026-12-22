@@ -60,8 +60,8 @@ func TestStandCreatesAndReplacesJunctionOnWindows(t *testing.T) {
 	refused := &os.LinkError{Op: "symlink", Old: "folder", New: at, Err: windows.ERROR_PRIVILEGE_NOT_HELD}
 
 	note, why := stand(w, refused)
-	if why != "" || note != asJunction {
-		t.Fatalf("stand(folder) = (%q, %q), want (%q, \"\")", note, why, asJunction)
+	if why != "" || note != KeptJunction {
+		t.Fatalf("stand(folder) = (%q, %q), want (%q, \"\")", note, why, KeptJunction)
 	}
 	if got, err := os.ReadFile(filepath.Join(at, "inner.txt")); err != nil || string(got) != "inside-folder" {
 		t.Fatalf("ReadFile through junction = (%q, %v), want inside-folder", got, err)
@@ -69,8 +69,8 @@ func TestStandCreatesAndReplacesJunctionOnWindows(t *testing.T) {
 
 	// Calling stand a second time (and link when symlinks are refused) replaces the existing junction cleanly without touching target files.
 	note, why = stand(w, refused)
-	if why != "" || note != asJunction {
-		t.Fatalf("second stand(folder) = (%q, %q), want (%q, \"\")", note, why, asJunction)
+	if why != "" || note != KeptJunction {
+		t.Fatalf("second stand(folder) = (%q, %q), want (%q, \"\")", note, why, KeptJunction)
 	}
 	if got, err := os.ReadFile(filepath.Join(at, "inner.txt")); err != nil || string(got) != "inside-folder" {
 		t.Fatalf("ReadFile after replacing junction = (%q, %v), want inside-folder", got, err)
@@ -93,7 +93,7 @@ func TestUntrustedPutRefusesOutsideJunctionAndAllowsInsideJunction(t *testing.T)
 
 	outsideDir := t.TempDir()
 	outJunction := filepath.Join(root, "j-out")
-	if err := fsx.Junction(outsideDir, outJunction); err != nil {
+	if err := fsx.LinkJunction(outsideDir, "", outJunction); err != nil {
 		t.Fatalf("Junction(outside): %v", err)
 	}
 	if err := os.MkdirAll(filepath.Dir(src.path("j-out/file")), 0o700); err != nil {
@@ -120,7 +120,7 @@ func TestUntrustedPutRefusesOutsideJunctionAndAllowsInsideJunction(t *testing.T)
 		t.Fatal(err)
 	}
 	inJunction := filepath.Join(root, "j-in")
-	if err := fsx.Junction(innerDir, inJunction); err != nil {
+	if err := fsx.LinkJunction(innerDir, "", inJunction); err != nil {
 		t.Fatalf("Junction(inner): %v", err)
 	}
 	if err := os.MkdirAll(filepath.Dir(src.path("j-in/file")), 0o700); err != nil {
@@ -153,11 +153,11 @@ func TestPlanTakeRecordsJunctionsAndSurvivesRenameAndRejoin(t *testing.T) {
 	}
 
 	jIn := filepath.Join(root, "j-in")
-	if err := fsx.Junction(inner, jIn); err != nil {
+	if err := fsx.LinkJunction(inner, "", jIn); err != nil {
 		t.Fatal(err)
 	}
 	jOut := filepath.Join(root, "j-out")
-	if err := fsx.Junction(outside, jOut); err != nil {
+	if err := fsx.LinkJunction(outside, "", jOut); err != nil {
 		t.Fatal(err)
 	}
 
@@ -188,8 +188,8 @@ func TestPlanTakeRecordsJunctionsAndSurvivesRenameAndRejoin(t *testing.T) {
 	// Stand creates a LinkJunction with kept link text "inner"; plan.take preserves "inner" across Rename and Rejoin.
 	stood := filepath.Join(root, "stood")
 	w := writing{part: root, at: stood, entry: Entry{Name: "shared/stood", Link: "inner"}}
-	if note, why := stand(w, &os.LinkError{Op: "symlink", Old: "inner", New: stood, Err: windows.ERROR_PRIVILEGE_NOT_HELD}); why != "" || note != asJunction {
-		t.Fatalf("stand = (%q, %q), want (%q, \"\")", note, why, asJunction)
+	if note, why := stand(w, &os.LinkError{Op: "symlink", Old: "inner", New: stood, Err: windows.ERROR_PRIVILEGE_NOT_HELD}); why != "" || note != KeptJunction {
+		t.Fatalf("stand = (%q, %q), want (%q, \"\")", note, why, KeptJunction)
 	}
 
 	moved := filepath.Join(base, "moved")

@@ -69,6 +69,7 @@ func (r registrant) Tools() []tools.Def {
 				"description": "Whether xAI should analyze videos attached to matching X posts.", "default": false},
 		}),
 		Handler:        tools.Bind(r.search),
+		Returns:        tools.Shape(found{}),
 		Check:          r.ready,
 		Lacks:          func(*tools.Env) string { return "Requires a connected xAI account." },
 		MaxResultChars: 100000,
@@ -243,7 +244,7 @@ func (r registrant) search(ctx context.Context, call *tools.Call, args arguments
 	}
 	response, ask, err := r.chooser.Do(ctx, cfg, bearer.Source, cfg.GetString(xsearchconfig.Model), cfg.GetString(xsearchconfig.ReasoningEffort), send)
 	if errors.Is(err, hosted.ErrNoModel) {
-		return failure("X search needs a model because xAI did not list any for your account. Set Model on the X search settings page.",
+		return failure("X search needs a model because xAI did not list any for your account. Ask the user to set "+xsearchconfig.Model+".",
 			"ConfigurationError"), nil
 	}
 	if err == nil && response.Status >= http.StatusBadRequest {

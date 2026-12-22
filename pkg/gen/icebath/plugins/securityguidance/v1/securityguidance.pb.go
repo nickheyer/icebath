@@ -7,6 +7,7 @@
 package securityguidancev1
 
 import (
+	_ "github.com/nickheyer/icebath/v2/pkg/gen/icebath/options/v1"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	reflect "reflect"
@@ -21,9 +22,10 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
+// Profile for Status and Watch.
 type StatusRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Target profile name; defaults to the terminal's active profile if empty.
+	// Target profile name, defaults to the active profile when empty.
 	Profile       string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -69,16 +71,28 @@ func (x *StatusRequest) GetProfile() string {
 // Security pattern rule for detecting unsafe code writes.
 type Rule struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Name  string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
-	Title string                 `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
-	About string                 `protobuf:"bytes,3,opt,name=about,proto3" json:"about,omitempty"`
-	// Indicates whether the pattern is active for the profile.
+	// Stable name of the pattern, as /security-guidance rule and RuleRequest.name take it, such as "child_process_exec".
+	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	// Short title for showing to a person, such as "Node exec".
+	Title string `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
+	// Short description of the code the pattern catches, with no trailing period.
+	About string `protobuf:"bytes,3,opt,name=about,proto3" json:"about,omitempty"`
+	// Indicates whether the pattern is switched on for the profile.
 	On bool `protobuf:"varint,4,opt,name=on,proto3" json:"on,omitempty"`
-	// Cumulative warnings and blocked writes since icebath started.
-	Warned  int32 `protobuf:"varint,5,opt,name=warned,proto3" json:"warned,omitempty"`
+	// Writes the pattern warned about since the server started, in this profile.
+	Warned int32 `protobuf:"varint,5,opt,name=warned,proto3" json:"warned,omitempty"`
+	// Writes the pattern refused since the server started, in this profile.
 	Refused int32 `protobuf:"varint,6,opt,name=refused,proto3" json:"refused,omitempty"`
 	// Pattern compilation error message, or empty if valid.
-	Broken        string `protobuf:"bytes,7,opt,name=broken,proto3" json:"broken,omitempty"`
+	Broken string `protobuf:"bytes,7,opt,name=broken,proto3" json:"broken,omitempty"`
+	// The pattern checks the agent's writes: security guidance is on for the profile, the pattern is on and it compiled.
+	Active bool `protobuf:"varint,8,opt,name=active,proto3" json:"active,omitempty"`
+	// Short state for showing beside the pattern: "Pattern failed to compile", the number of matches such as "3 matches", or
+	// "No matches".
+	State string `protobuf:"bytes,9,opt,name=state,proto3" json:"state,omitempty"`
+	// Sentence with the counts since the server started, such as "Since the server started: warned 2, refused 1.", or empty with no
+	// matches.
+	Tally         string `protobuf:"bytes,10,opt,name=tally,proto3" json:"tally,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -162,16 +176,46 @@ func (x *Rule) GetBroken() string {
 	return ""
 }
 
+func (x *Rule) GetActive() bool {
+	if x != nil {
+		return x.Active
+	}
+	return false
+}
+
+func (x *Rule) GetState() string {
+	if x != nil {
+		return x.State
+	}
+	return ""
+}
+
+func (x *Rule) GetTally() string {
+	if x != nil {
+		return x.Tally
+	}
+	return ""
+}
+
+// Security guidance in one profile.
 type StatusResponse struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Enabled bool                   `protobuf:"varint,1,opt,name=enabled,proto3" json:"enabled,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Security guidance checks the agent's writes: the setting is on and no environment variable turns it off.
+	Enabled bool `protobuf:"varint,1,opt,name=enabled,proto3" json:"enabled,omitempty"`
 	// Enforcement mode: "warn", "first", or "block".
 	Mode string `protobuf:"bytes,2,opt,name=mode,proto3" json:"mode,omitempty"`
 	// Re-warns on every match rather than once per file per session when true.
-	Repeat bool    `protobuf:"varint,3,opt,name=repeat,proto3" json:"repeat,omitempty"`
-	Rules  []*Rule `protobuf:"bytes,4,rep,name=rules,proto3" json:"rules,omitempty"`
+	Repeat bool `protobuf:"varint,3,opt,name=repeat,proto3" json:"repeat,omitempty"`
+	// Every built-in pattern, in the same order as /security-guidance rules.
+	Rules []*Rule `protobuf:"bytes,4,rep,name=rules,proto3" json:"rules,omitempty"`
 	// Environment variable overrides affecting settings, each with a description of its effect.
-	Overrides     []string `protobuf:"bytes,5,rep,name=overrides,proto3" json:"overrides,omitempty"`
+	Overrides []string `protobuf:"bytes,5,rep,name=overrides,proto3" json:"overrides,omitempty"`
+	// The status in sentences, as /security-guidance status answers.
+	Said string `protobuf:"bytes,6,opt,name=said,proto3" json:"said,omitempty"`
+	// Number of patterns that check the agent's writes, active ones in rules.
+	Active int32 `protobuf:"varint,7,opt,name=active,proto3" json:"active,omitempty"`
+	// Description of the mode's response to a dangerous write, such as "warns the agent and allows the write".
+	Response      string `protobuf:"bytes,8,opt,name=response,proto3" json:"response,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -241,11 +285,36 @@ func (x *StatusResponse) GetOverrides() []string {
 	return nil
 }
 
+func (x *StatusResponse) GetSaid() string {
+	if x != nil {
+		return x.Said
+	}
+	return ""
+}
+
+func (x *StatusResponse) GetActive() int32 {
+	if x != nil {
+		return x.Active
+	}
+	return 0
+}
+
+func (x *StatusResponse) GetResponse() string {
+	if x != nil {
+		return x.Response
+	}
+	return ""
+}
+
+// Switches one pattern on or off.
 type RuleRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Profile       string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	Name          string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
-	On            bool                   `protobuf:"varint,3,opt,name=on,proto3" json:"on,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile name, defaults to the active profile when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Name of the pattern, matched without regard to letter case.
+	Name string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	// True switches the pattern on, false switches it off.
+	On            bool `protobuf:"varint,3,opt,name=on,proto3" json:"on,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -301,8 +370,14 @@ func (x *RuleRequest) GetOn() bool {
 	return false
 }
 
+// What switching a pattern did.
 type RuleResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The pattern after the change.
+	Rule *Rule `protobuf:"bytes,1,opt,name=rule,proto3" json:"rule,omitempty"`
+	// Sentence about the change, such as "Node exec is off for this profile.", followed by anything that still keeps the pattern from
+	// checking writes.
+	Said          string `protobuf:"bytes,2,opt,name=said,proto3" json:"said,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -337,13 +412,33 @@ func (*RuleResponse) Descriptor() ([]byte, []int) {
 	return file_icebath_plugins_securityguidance_v1_securityguidance_proto_rawDescGZIP(), []int{4}
 }
 
+func (x *RuleResponse) GetRule() *Rule {
+	if x != nil {
+		return x.Rule
+	}
+	return nil
+}
+
+func (x *RuleResponse) GetSaid() string {
+	if x != nil {
+		return x.Said
+	}
+	return ""
+}
+
+// Asks which patterns a file or a text matches.
 type ScanRequest struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Local file path to scan, or the destination path when scanning inline text.
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile name, defaults to the active profile when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// File to scan on the server's computer, or the destination path when scanning inline text. A leading ~ is the server's home
+	// folder.
 	Path string `protobuf:"bytes,2,opt,name=path,proto3" json:"path,omitempty"`
-	// Inline text to scan instead of reading from disk; reads the file at path when empty.
-	Text          string `protobuf:"bytes,3,opt,name=text,proto3" json:"text,omitempty"`
+	// Inline text to scan instead of reading from disk. The file at path is read when this is empty.
+	Text string `protobuf:"bytes,3,opt,name=text,proto3" json:"text,omitempty"`
+	// The folder to resolve a relative path against, such as the client's session folder. A relative path to read with no folder is
+	// refused.
+	Cwd           string `protobuf:"bytes,4,opt,name=cwd,proto3" json:"cwd,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -399,10 +494,24 @@ func (x *ScanRequest) GetText() string {
 	return ""
 }
 
+func (x *ScanRequest) GetCwd() string {
+	if x != nil {
+		return x.Cwd
+	}
+	return ""
+}
+
+// One pattern that matched.
 type Finding struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
-	Reminder      string                 `protobuf:"bytes,2,opt,name=reminder,proto3" json:"reminder,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Name of the pattern that matched.
+	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	// Guidance about the pattern, in the words the agent receives.
+	Reminder string `protobuf:"bytes,2,opt,name=reminder,proto3" json:"reminder,omitempty"`
+	// Short title of the pattern.
+	Title string `protobuf:"bytes,3,opt,name=title,proto3" json:"title,omitempty"`
+	// Short description of the code the pattern catches, with no trailing period.
+	About         string `protobuf:"bytes,4,opt,name=about,proto3" json:"about,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -451,11 +560,31 @@ func (x *Finding) GetReminder() string {
 	return ""
 }
 
+func (x *Finding) GetTitle() string {
+	if x != nil {
+		return x.Title
+	}
+	return ""
+}
+
+func (x *Finding) GetAbout() string {
+	if x != nil {
+		return x.About
+	}
+	return ""
+}
+
+// Patterns that matched a scan.
 type ScanResponse struct {
-	state    protoimpl.MessageState `protogen:"open.v1"`
-	Findings []*Finding             `protobuf:"bytes,1,rep,name=findings,proto3" json:"findings,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Every enabled pattern that matched, in the order of the built-in patterns.
+	Findings []*Finding `protobuf:"bytes,1,rep,name=findings,proto3" json:"findings,omitempty"`
 	// Formatted guidance message passed to the agent for matched findings, or empty if none.
-	Guidance      string `protobuf:"bytes,2,opt,name=guidance,proto3" json:"guidance,omitempty"`
+	Guidance string `protobuf:"bytes,2,opt,name=guidance,proto3" json:"guidance,omitempty"`
+	// Sentence about the scan: which patterns matched the path, or that none did.
+	Said string `protobuf:"bytes,3,opt,name=said,proto3" json:"said,omitempty"`
+	// The path that was scanned, made absolute.
+	Path          string `protobuf:"bytes,4,opt,name=path,proto3" json:"path,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -504,10 +633,29 @@ func (x *ScanResponse) GetGuidance() string {
 	return ""
 }
 
+func (x *ScanResponse) GetSaid() string {
+	if x != nil {
+		return x.Said
+	}
+	return ""
+}
+
+func (x *ScanResponse) GetPath() string {
+	if x != nil {
+		return x.Path
+	}
+	return ""
+}
+
+// A /security-guidance line to run.
 type CommandRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Profile       string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	Line          string                 `protobuf:"bytes,2,opt,name=line,proto3" json:"line,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile name, defaults to the active profile when empty. A line that starts with "@profile" acts on that profile instead.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// The words after /security-guidance, such as "rule eval_injection off".
+	Line string `protobuf:"bytes,2,opt,name=line,proto3" json:"line,omitempty"`
+	// The folder to resolve relative paths in the line against, such as the path for /security-guidance scan.
+	Cwd           string `protobuf:"bytes,3,opt,name=cwd,proto3" json:"cwd,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -556,9 +704,18 @@ func (x *CommandRequest) GetLine() string {
 	return ""
 }
 
+func (x *CommandRequest) GetCwd() string {
+	if x != nil {
+		return x.Cwd
+	}
+	return ""
+}
+
+// Answer to a /security-guidance line.
 type CommandResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Said          string                 `protobuf:"bytes,1,opt,name=said,proto3" json:"said,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The text the command answers with.
+	Said          string `protobuf:"bytes,1,opt,name=said,proto3" json:"said,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -604,9 +761,9 @@ var File_icebath_plugins_securityguidance_v1_securityguidance_proto protoreflect
 
 const file_icebath_plugins_securityguidance_v1_securityguidance_proto_rawDesc = "" +
 	"\n" +
-	":icebath/plugins/securityguidance/v1/securityguidance.proto\x12#icebath.plugins.securityguidance.v1\")\n" +
+	":icebath/plugins/securityguidance/v1/securityguidance.proto\x12#icebath.plugins.securityguidance.v1\x1a icebath/options/v1/options.proto\")\n" +
 	"\rStatusRequest\x12\x18\n" +
-	"\aprofile\x18\x01 \x01(\tR\aprofile\"\xa0\x01\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\"\xe4\x01\n" +
 	"\x04Rule\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x14\n" +
 	"\x05title\x18\x02 \x01(\tR\x05title\x12\x14\n" +
@@ -614,38 +771,54 @@ const file_icebath_plugins_securityguidance_v1_securityguidance_proto_rawDesc = 
 	"\x02on\x18\x04 \x01(\bR\x02on\x12\x16\n" +
 	"\x06warned\x18\x05 \x01(\x05R\x06warned\x12\x18\n" +
 	"\arefused\x18\x06 \x01(\x05R\arefused\x12\x16\n" +
-	"\x06broken\x18\a \x01(\tR\x06broken\"\xb5\x01\n" +
+	"\x06broken\x18\a \x01(\tR\x06broken\x12\x16\n" +
+	"\x06active\x18\b \x01(\bR\x06active\x12\x14\n" +
+	"\x05state\x18\t \x01(\tR\x05state\x12\x14\n" +
+	"\x05tally\x18\n" +
+	" \x01(\tR\x05tally\"\xfd\x01\n" +
 	"\x0eStatusResponse\x12\x18\n" +
 	"\aenabled\x18\x01 \x01(\bR\aenabled\x12\x12\n" +
 	"\x04mode\x18\x02 \x01(\tR\x04mode\x12\x16\n" +
 	"\x06repeat\x18\x03 \x01(\bR\x06repeat\x12?\n" +
 	"\x05rules\x18\x04 \x03(\v2).icebath.plugins.securityguidance.v1.RuleR\x05rules\x12\x1c\n" +
-	"\toverrides\x18\x05 \x03(\tR\toverrides\"K\n" +
+	"\toverrides\x18\x05 \x03(\tR\toverrides\x12\x12\n" +
+	"\x04said\x18\x06 \x01(\tR\x04said\x12\x16\n" +
+	"\x06active\x18\a \x01(\x05R\x06active\x12\x1a\n" +
+	"\bresponse\x18\b \x01(\tR\bresponse\"K\n" +
 	"\vRuleRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x0e\n" +
-	"\x02on\x18\x03 \x01(\bR\x02on\"\x0e\n" +
-	"\fRuleResponse\"O\n" +
+	"\x02on\x18\x03 \x01(\bR\x02on\"a\n" +
+	"\fRuleResponse\x12=\n" +
+	"\x04rule\x18\x01 \x01(\v2).icebath.plugins.securityguidance.v1.RuleR\x04rule\x12\x12\n" +
+	"\x04said\x18\x02 \x01(\tR\x04said\"a\n" +
 	"\vScanRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x12\n" +
 	"\x04path\x18\x02 \x01(\tR\x04path\x12\x12\n" +
-	"\x04text\x18\x03 \x01(\tR\x04text\"9\n" +
+	"\x04text\x18\x03 \x01(\tR\x04text\x12\x10\n" +
+	"\x03cwd\x18\x04 \x01(\tR\x03cwd\"e\n" +
 	"\aFinding\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x1a\n" +
-	"\breminder\x18\x02 \x01(\tR\breminder\"t\n" +
+	"\breminder\x18\x02 \x01(\tR\breminder\x12\x14\n" +
+	"\x05title\x18\x03 \x01(\tR\x05title\x12\x14\n" +
+	"\x05about\x18\x04 \x01(\tR\x05about\"\x9c\x01\n" +
 	"\fScanResponse\x12H\n" +
 	"\bfindings\x18\x01 \x03(\v2,.icebath.plugins.securityguidance.v1.FindingR\bfindings\x12\x1a\n" +
-	"\bguidance\x18\x02 \x01(\tR\bguidance\">\n" +
+	"\bguidance\x18\x02 \x01(\tR\bguidance\x12\x12\n" +
+	"\x04said\x18\x03 \x01(\tR\x04said\x12\x12\n" +
+	"\x04path\x18\x04 \x01(\tR\x04path\"P\n" +
 	"\x0eCommandRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x12\n" +
-	"\x04line\x18\x02 \x01(\tR\x04line\"%\n" +
+	"\x04line\x18\x02 \x01(\tR\x04line\x12\x10\n" +
+	"\x03cwd\x18\x03 \x01(\tR\x03cwd\"%\n" +
 	"\x0fCommandResponse\x12\x12\n" +
-	"\x04said\x18\x01 \x01(\tR\x04said2\xdc\x03\n" +
-	"\x17SecurityGuidanceService\x12q\n" +
-	"\x06Status\x122.icebath.plugins.securityguidance.v1.StatusRequest\x1a3.icebath.plugins.securityguidance.v1.StatusResponse\x12k\n" +
-	"\x04Rule\x120.icebath.plugins.securityguidance.v1.RuleRequest\x1a1.icebath.plugins.securityguidance.v1.RuleResponse\x12k\n" +
-	"\x04Scan\x120.icebath.plugins.securityguidance.v1.ScanRequest\x1a1.icebath.plugins.securityguidance.v1.ScanResponse\x12t\n" +
-	"\aCommand\x123.icebath.plugins.securityguidance.v1.CommandRequest\x1a4.icebath.plugins.securityguidance.v1.CommandResponseB\xcf\x02\n" +
+	"\x04said\x18\x01 \x01(\tR\x04said2\xf1\x04\n" +
+	"\x17SecurityGuidanceService\x12v\n" +
+	"\x06Status\x122.icebath.plugins.securityguidance.v1.StatusRequest\x1a3.icebath.plugins.securityguidance.v1.StatusResponse\"\x03\x90\x02\x01\x12w\n" +
+	"\x05Watch\x122.icebath.plugins.securityguidance.v1.StatusRequest\x1a3.icebath.plugins.securityguidance.v1.StatusResponse\"\x03\x90\x02\x010\x01\x12t\n" +
+	"\x04Rule\x120.icebath.plugins.securityguidance.v1.RuleRequest\x1a1.icebath.plugins.securityguidance.v1.RuleResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12p\n" +
+	"\x04Scan\x120.icebath.plugins.securityguidance.v1.ScanRequest\x1a1.icebath.plugins.securityguidance.v1.ScanResponse\"\x03\x90\x02\x01\x12}\n" +
+	"\aCommand\x123.icebath.plugins.securityguidance.v1.CommandRequest\x1a4.icebath.plugins.securityguidance.v1.CommandResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02B\xcf\x02\n" +
 	"'com.icebath.plugins.securityguidance.v1B\x15SecurityguidanceProtoP\x01Z^github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/securityguidance/v1;securityguidancev1\xa2\x02\x03IPS\xaa\x02#Icebath.Plugins.Securityguidance.V1\xca\x02#Icebath\\Plugins\\Securityguidance\\V1\xe2\x02/Icebath\\Plugins\\Securityguidance\\V1\\GPBMetadata\xea\x02&Icebath::Plugins::Securityguidance::V1b\x06proto3"
 
 var (
@@ -675,20 +848,23 @@ var file_icebath_plugins_securityguidance_v1_securityguidance_proto_goTypes = []
 }
 var file_icebath_plugins_securityguidance_v1_securityguidance_proto_depIdxs = []int32{
 	1, // 0: icebath.plugins.securityguidance.v1.StatusResponse.rules:type_name -> icebath.plugins.securityguidance.v1.Rule
-	6, // 1: icebath.plugins.securityguidance.v1.ScanResponse.findings:type_name -> icebath.plugins.securityguidance.v1.Finding
-	0, // 2: icebath.plugins.securityguidance.v1.SecurityGuidanceService.Status:input_type -> icebath.plugins.securityguidance.v1.StatusRequest
-	3, // 3: icebath.plugins.securityguidance.v1.SecurityGuidanceService.Rule:input_type -> icebath.plugins.securityguidance.v1.RuleRequest
-	5, // 4: icebath.plugins.securityguidance.v1.SecurityGuidanceService.Scan:input_type -> icebath.plugins.securityguidance.v1.ScanRequest
-	8, // 5: icebath.plugins.securityguidance.v1.SecurityGuidanceService.Command:input_type -> icebath.plugins.securityguidance.v1.CommandRequest
-	2, // 6: icebath.plugins.securityguidance.v1.SecurityGuidanceService.Status:output_type -> icebath.plugins.securityguidance.v1.StatusResponse
-	4, // 7: icebath.plugins.securityguidance.v1.SecurityGuidanceService.Rule:output_type -> icebath.plugins.securityguidance.v1.RuleResponse
-	7, // 8: icebath.plugins.securityguidance.v1.SecurityGuidanceService.Scan:output_type -> icebath.plugins.securityguidance.v1.ScanResponse
-	9, // 9: icebath.plugins.securityguidance.v1.SecurityGuidanceService.Command:output_type -> icebath.plugins.securityguidance.v1.CommandResponse
-	6, // [6:10] is the sub-list for method output_type
-	2, // [2:6] is the sub-list for method input_type
-	2, // [2:2] is the sub-list for extension type_name
-	2, // [2:2] is the sub-list for extension extendee
-	0, // [0:2] is the sub-list for field type_name
+	1, // 1: icebath.plugins.securityguidance.v1.RuleResponse.rule:type_name -> icebath.plugins.securityguidance.v1.Rule
+	6, // 2: icebath.plugins.securityguidance.v1.ScanResponse.findings:type_name -> icebath.plugins.securityguidance.v1.Finding
+	0, // 3: icebath.plugins.securityguidance.v1.SecurityGuidanceService.Status:input_type -> icebath.plugins.securityguidance.v1.StatusRequest
+	0, // 4: icebath.plugins.securityguidance.v1.SecurityGuidanceService.Watch:input_type -> icebath.plugins.securityguidance.v1.StatusRequest
+	3, // 5: icebath.plugins.securityguidance.v1.SecurityGuidanceService.Rule:input_type -> icebath.plugins.securityguidance.v1.RuleRequest
+	5, // 6: icebath.plugins.securityguidance.v1.SecurityGuidanceService.Scan:input_type -> icebath.plugins.securityguidance.v1.ScanRequest
+	8, // 7: icebath.plugins.securityguidance.v1.SecurityGuidanceService.Command:input_type -> icebath.plugins.securityguidance.v1.CommandRequest
+	2, // 8: icebath.plugins.securityguidance.v1.SecurityGuidanceService.Status:output_type -> icebath.plugins.securityguidance.v1.StatusResponse
+	2, // 9: icebath.plugins.securityguidance.v1.SecurityGuidanceService.Watch:output_type -> icebath.plugins.securityguidance.v1.StatusResponse
+	4, // 10: icebath.plugins.securityguidance.v1.SecurityGuidanceService.Rule:output_type -> icebath.plugins.securityguidance.v1.RuleResponse
+	7, // 11: icebath.plugins.securityguidance.v1.SecurityGuidanceService.Scan:output_type -> icebath.plugins.securityguidance.v1.ScanResponse
+	9, // 12: icebath.plugins.securityguidance.v1.SecurityGuidanceService.Command:output_type -> icebath.plugins.securityguidance.v1.CommandResponse
+	8, // [8:13] is the sub-list for method output_type
+	3, // [3:8] is the sub-list for method input_type
+	3, // [3:3] is the sub-list for extension type_name
+	3, // [3:3] is the sub-list for extension extendee
+	0, // [0:3] is the sub-list for field type_name
 }
 
 func init() { file_icebath_plugins_securityguidance_v1_securityguidance_proto_init() }

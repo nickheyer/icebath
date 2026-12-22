@@ -319,8 +319,8 @@ func (t *Tools) PlaceProblems(cfg *config.Config) []PlaceProblem {
 	}
 	if len(places) > 1 && bare == len(places) {
 		out = slices.DeleteFunc(out, func(p PlaceProblem) bool { return p.trouble == troubleBare })
-		every := PlaceProblem{Said: "No tools are enabled in any place.", Fix: "Enable toolsets on the Tools screen under Places, or reset " +
-			"all places to defaults.", Key: "empty", trouble: troubleEveryBare, away: away}
+		every := PlaceProblem{Said: "No tools are enabled in any place.", Fix: "Enable toolsets with /tools place <place> enable <toolset>, " +
+			"or reset all places to defaults.", Key: "empty", trouble: troubleEveryBare, away: away}
 		if away {
 			every.Fix = awayFix + strs.Lower(every.Fix)
 		}
@@ -393,10 +393,10 @@ func (v placeView) problems(cfg *config.Config, sets *Sets, known []string, runs
 			}
 			unknown(toolsconfig.PlaceBase, base, title+" uses base toolset "+base+", which is not a known toolset or tool.", "It may be the "+
 				"toolset of an MCP server or an extension that is not running, which "+title+" uses when it runs.", "Choose a valid base toolset "+
-				"for "+title+" on the Tools screen under Places, or reset it to defaults.", shipped)
+				"for "+title+" with /tools place "+surface+" base <toolset>, or reset it to defaults.", shipped)
 		case v.never(base, runs):
 			unoffered(toolsconfig.PlaceBase, base, title+" uses base toolset "+base+", but "+unseen(base), "Choose another base toolset for "+title+
-				" on the Tools screen under Places, or reset it to defaults.")
+				" with /tools place "+surface+" base <toolset>, or reset it to defaults.")
 		}
 	}
 	for _, name := range strs.Unique(v.made.on) {
@@ -404,7 +404,7 @@ func (v placeView) problems(cfg *config.Config, sets *Sets, known []string, runs
 		case !sets.names(name):
 			unknown(toolsconfig.PlaceOn, name, name+" is enabled for "+title+", but it is not a known toolset or tool.", "It may be a toolset "+
 				"or tool of an MCP server or an extension that is not running, which "+title+" has when it runs.", "Remove "+name+" from "+
-				placeSetting(cfg, toolsconfig.PlaceOn, title)+", or reset the place to defaults on the Tools screen.", "")
+				placeSetting(cfg, toolsconfig.PlaceOn, title)+", or reset the place to defaults with /tools place "+surface+" reset.", "")
 		case slices.Contains(v.made.off, name):
 			// Repair takes the name off the turned on list as written there, which a name only a variable holds is not.
 			out = append(out, PlaceProblem{Place: v.bundle, Name: name, Said: name + " is both enabled and disabled for " + title +
@@ -413,14 +413,14 @@ func (v placeView) problems(cfg *config.Config, sets *Sets, known []string, runs
 				field: toolsconfig.PlaceOn, held: !writtenIn(cfg, surface, toolsconfig.PlaceOn, name)})
 		case v.never(name, runs):
 			unoffered(toolsconfig.PlaceOn, name, name+" is enabled for "+title+", but "+unseen(name), "Disable "+name+" for "+title+
-				" on the Tools screen under Places.")
+				" with /tools place "+surface+" disable "+name+".")
 		}
 	}
 	for _, name := range strs.Unique(v.made.off) {
 		if !sets.names(name) {
 			unknown(toolsconfig.PlaceOff, name, name+" is disabled for "+title+", but it is not a known toolset or tool.", "It may be a tool of "+
 				"an MCP server or an extension that is not running, which stays off here when it runs.", "Remove "+name+" from "+
-				placeSetting(cfg, toolsconfig.PlaceOff, title)+", or reset the place to defaults on the Tools screen.", "")
+				placeSetting(cfg, toolsconfig.PlaceOff, title)+", or reset the place to defaults with /tools place "+surface+" reset.", "")
 		}
 	}
 	return out
@@ -453,7 +453,8 @@ func (v placeView) bare() (PlaceProblem, bool) {
 	}
 	title := v.bundle.Title
 	return PlaceProblem{Place: v.bundle, Said: "No tools are available in " + title + ".", Fix: "Enable toolsets for " + title +
-		" on the Tools screen under Places, or reset it to defaults.", Key: "empty:" + v.bundle.Surface, trouble: troubleBare}, true
+		" with /tools place " + v.bundle.Surface + " enable <toolset>, or reset it to defaults.", Key: "empty:" + v.bundle.Surface,
+		trouble: troubleBare}, true
 }
 
 // runsFor reports whether def is usable in env (panicking checks, such as those requiring live session state, are treated as runnable).

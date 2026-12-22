@@ -34,9 +34,9 @@ const (
 const (
 	busyText = "The session database at %s is busy because another connection is active. The database is intact, so try again " +
 		"shortly."
-	indexText = "The session search index is damaged, but the messages in %s are intact. Rebuild the index with Repair in /storage. " +
+	indexText = "The session search index is damaged, but the messages in %s are intact. Rebuild the index with /storage repair. " +
 		"SQLite error: %s."
-	schemaText = "The session database schema layout at %s is damaged, but its sessions are intact. Repair it in /storage. " +
+	schemaText = "The session database schema layout at %s is damaged, but its sessions are intact. Repair it with /storage repair." +
 		"SQLite error: %s."
 	deletedWALText = "Another icebath process still has an open handle to an old copy of the session database write-ahead log at %s, so icebath stopped " +
 		"saving to protect the file. No data is lost. Quit every icebath process using it, restart icebath, and preserve the -wal file."

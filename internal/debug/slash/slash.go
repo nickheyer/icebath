@@ -4,43 +4,54 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/debug"
+	debugconfig "github.com/nickheyer/icebath/v2/internal/debug/config"
+	"github.com/nickheyer/icebath/v2/internal/profile"
 	"github.com/nickheyer/icebath/v2/internal/slash"
+	"github.com/nickheyer/icebath/v2/internal/slash/views"
 	"github.com/nickheyer/icebath/v2/internal/surface"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// usage lists supported /debug subcommands.
-const usage = "[full | share | local | pending | delete <address>...]"
+// usage is the syntax of /debug.
+const usage = "[@profile] [full] [lines] | local [lines] | share | pending | delete <address>..."
 
-// here reports whether call comes from the terminal app or an interactive shell session, where /debug local shows the report locally
-// instead of posting it into a chat.
+// here reports whether call comes from one of icebath's own clients, where /debug local shows the report to the caller instead of
+// posting it into a chat.
 func here(call *slash.Call) bool {
 	return surface.IsOwn(call.Platform)
 }
 
 // shared reports whether the full report holds the shared logs, crash reports and update log, which hold the records of every profile:
-// only for one of icebath's own clients or the command line on a connection that reaches every profile (debug.SharedLogs). A chat gets
-// the logs inside its profile's folder alone, as /logs gives it.
+// only for one of icebath's own clients on a connection that reaches every profile (debug.SharedLogs). A chat gets the logs inside its
+// profile's folder alone, as /logs gives it.
 func shared(ctx context.Context, call *slash.Call) bool {
 	return here(call) && debug.SharedLogs(ctx)
+}
+
+// prepared is the report /debug prepared in a session: its share token and the configuration of the profile it is about, whose paste
+// settings /debug share uses.
+type prepared struct {
+	token string
+	cfg   *config.Config
 }
 
 type commands struct {
 	debug *debug.Debug
 
 	mu sync.Mutex
-	// Latest collected report token per session ID for /debug share.
-	made map[string]string
+	// Latest report prepared per session ID for /debug share.
+	made map[string]prepared
 }
 
 func Register(registry *slash.Slash, dg *debug.Debug) {
-	registry.Register(&commands{debug: dg, made: map[string]string{}})
+	registry.Register(&commands{debug: dg, made: map[string]prepared{}})
 }
 
 func (c *commands) Commands(*config.Config) []slash.Command {
@@ -49,40 +60,40 @@ func (c *commands) Commands(*config.Config) []slash.Command {
 	}
 }
 
-// run handles /debug subcommands: prepare the summary or the full report, share, local, pending, and delete. Nothing leaves this
-// computer until /debug share follows the preview of what it uploads.
+// run handles the /debug verbs: prepare the summary or the full report, share, local, pending (or pastes), and delete, each for the
+// profile an "@profile" prefix names when the connection reaches it. Nothing leaves this computer until /debug share follows the
+// preview of what it uploads.
 func (c *commands) run(ctx context.Context, call *slash.Call) (string, error) {
-	words, err := strs.Chat(call.Argument)
+	cfg, argument := call.Config, call.Argument
+	if named, rest := profile.Split(argument); named != "" {
+		reached, err := views.Profile(ctx, cfg, named)
+		if err != nil {
+			return "", err
+		}
+		cfg, argument = reached, rest
+	}
+	words, err := strs.Chat(argument)
 	if err != nil {
 		return "", err
 	}
 	if slash.Asked(words, 0) || len(words) == 1 && slash.Helping(words[0].Text) {
 		return "Usage: /debug " + usage, nil
 	}
-	given, err := slash.Parse("debug", "", usage, slash.Options{}, call.Argument, words)
+	given, err := slash.Parse("debug", "", usage, slash.Options{}, argument, words)
 	if err != nil {
 		return slash.Answered("", err)
 	}
 	verb := strings.ToLower(strs.First(given.Words))
-	if verb != "delete" && len(given.Words) > 1 {
-		return slash.Answered("", given.Wrong("/debug "+verb+" does not accept more arguments."))
+	switch verb {
+	case "share", "pending", "pastes":
+		if len(given.Words) > 1 {
+			return slash.Answered("", given.Wrong("/debug "+verb+" does not accept more arguments."))
+		}
 	}
 	switch verb {
-	case "":
-		return c.summary(ctx, call), nil
-	case "full":
-		return c.collect(ctx, call), nil
 	case "share":
 		return c.share(ctx, call)
-	case "local":
-		// A chat cannot keep the report on this computer, so local never falls through to an upload there.
-		if !here(call) {
-			return "/debug local works only in the terminal app, where the report stays on this computer. Nothing was uploaded. " +
-				"Use /debug to prepare the allowlisted summary, then /debug share to upload it.", nil
-		}
-		bundle := c.debug.Collect(ctx, call.Config, 0, true, shared(ctx, call))
-		return "```\n" + bundle.Parts[0].Text + "```", nil
-	case "pending":
+	case "pending", "pastes":
 		// Expired pastes are deleted first, so the list shows only what is still online.
 		c.debug.Sweep(ctx)
 		return c.pending(), nil
@@ -91,7 +102,7 @@ func (c *commands) run(ctx context.Context, call *slash.Call) (string, error) {
 			return slash.Answered("", given.Wrong("Provide the URLs to delete."))
 		}
 		var lines []string
-		for _, deleted := range c.debug.Delete(ctx, call.Config, given.Words[1:]) {
+		for _, deleted := range c.debug.Delete(ctx, cfg, given.Words[1:]) {
 			mark := "✗"
 			if deleted.Done {
 				mark = "✓"
@@ -100,15 +111,66 @@ func (c *commands) run(ctx context.Context, call *slash.Call) (string, error) {
 		}
 		return strings.Join(lines, "\n"), nil
 	}
-	return slash.Answered("", given.Wrong("Use /debug full, share, local, pending or delete."))
+	full, local, lines, err := reporting(given.Words)
+	if err != nil {
+		return slash.Answered("", given.Wrong(err.Error()))
+	}
+	switch {
+	case local:
+		// A chat cannot keep the report on this computer, so local never falls through to an upload there.
+		if !here(call) {
+			return "/debug local works only in one of icebath's own clients, which shows the report without posting it to a chat. " +
+				"Nothing was uploaded. Use /debug to prepare the allowlisted summary, then /debug share to upload it.", nil
+		}
+		bundle := c.debug.Collect(ctx, cfg, lines, true, shared(ctx, call))
+		return "```\n" + bundle.Parts[0].Text + "```", nil
+	case full:
+		return c.collect(ctx, call, cfg, lines), nil
+	}
+	return c.summary(ctx, call, cfg, lines), nil
 }
 
-// summary builds and caches the allowlisted public summary for the session and shows it with its destination.
-func (c *commands) summary(ctx context.Context, call *slash.Call) string {
-	bundle := c.debug.Summarize(ctx, call.Config, 0)
+// reporting parses the words of a /debug that prepares or shows a report: full, local (first, and never with full), and a positive
+// count of log lines, each at most once.
+func reporting(words []string) (full, local bool, lines int, err error) {
+	for i, word := range words {
+		switch lower := strings.ToLower(word); {
+		case lower == "full" && !full && !local:
+			full = true
+		case lower == "local" && i == 0:
+			local = true
+		default:
+			n, convErr := strconv.Atoi(word)
+			if convErr != nil || n < 1 || lines != 0 {
+				return false, false, 0, errors.New("Use /debug [full] [lines], local [lines], share, pending or delete <address>, where " +
+					"lines is a positive count of log lines.")
+			}
+			lines = min(n, debugconfig.LinesMost)
+		}
+	}
+	return full, local, lines, nil
+}
+
+// keep records the report prepared for the session of call, about cfg's profile.
+func (c *commands) keep(call *slash.Call, token string, cfg *config.Config) {
 	c.mu.Lock()
-	c.made[call.SessionID] = bundle.Token
+	c.made[call.SessionID] = prepared{token: token, cfg: cfg}
 	c.mu.Unlock()
+}
+
+// forget drops the report prepared for the session of call when it is still the one with token.
+func (c *commands) forget(call *slash.Call, token string) {
+	c.mu.Lock()
+	if c.made[call.SessionID].token == token {
+		delete(c.made, call.SessionID)
+	}
+	c.mu.Unlock()
+}
+
+// summary builds and keeps the allowlisted public summary of cfg's profile for the session and shows it with its destination.
+func (c *commands) summary(ctx context.Context, call *slash.Call, cfg *config.Config, lines int) string {
+	bundle := c.debug.Summarize(ctx, cfg, lines)
+	c.keep(call, bundle.Token, cfg)
 	said := "**Debug summary**\n\n" + c.debug.Notice(false) + "\n\n```\n" + bundle.Parts[0].Text + "```\n\n" +
 		"Nothing was uploaded. Use /debug share within 15 minutes to upload this summary, or /debug full to prepare the full report " +
 		"with logs instead."
@@ -118,13 +180,11 @@ func (c *commands) summary(ctx context.Context, call *slash.Call) string {
 	return said
 }
 
-// collect builds and caches the full masked report with its full-log attachments for the session and summarizes its contents and
-// destination.
-func (c *commands) collect(ctx context.Context, call *slash.Call) string {
-	bundle := c.debug.Collect(ctx, call.Config, 0, false, shared(ctx, call))
-	c.mu.Lock()
-	c.made[call.SessionID] = bundle.Token
-	c.mu.Unlock()
+// collect builds and keeps the full masked report of cfg's profile with its full-log attachments for the session and summarizes its
+// contents and destination.
+func (c *commands) collect(ctx context.Context, call *slash.Call, cfg *config.Config, lines int) string {
+	bundle := c.debug.Collect(ctx, cfg, lines, false, shared(ctx, call))
+	c.keep(call, bundle.Token, cfg)
 	report := bundle.Parts[0].Text
 	var attached []string
 	for _, part := range bundle.Parts[1:] {
@@ -146,34 +206,30 @@ func (c *commands) collect(ctx context.Context, call *slash.Call) string {
 	return said
 }
 
-// share uploads the last report prepared by /debug in the current session.
+// share uploads the last report prepared by /debug in the current session, with the paste settings of the profile it is about.
 func (c *commands) share(ctx context.Context, call *slash.Call) (string, error) {
 	c.mu.Lock()
-	token, ok := c.made[call.SessionID]
+	made, ok := c.made[call.SessionID]
 	c.mu.Unlock()
 	if !ok {
 		return "Nothing was uploaded. Run /debug to prepare the summary, or /debug full for the full report, and see its contents " +
 			"and destination. Then use /debug share to upload it.", nil
 	}
-	shared, err := c.debug.Share(ctx, call.Config, token)
+	cfg := made.cfg
+	if cfg == nil {
+		cfg = call.Config
+	}
+	shared, err := c.debug.Share(ctx, cfg, made.token)
 	if err != nil {
 		if errors.Is(err, debug.ErrExpired) {
-			c.mu.Lock()
-			if c.made[call.SessionID] == token {
-				delete(c.made, call.SessionID)
-			}
-			c.mu.Unlock()
+			c.forget(call, made.token)
 		}
 		if here(call) {
 			return "", fmt.Errorf("%w Use /debug local to view the report on this computer without uploading it.", err)
 		}
 		return "", err
 	}
-	c.mu.Lock()
-	if c.made[call.SessionID] == token {
-		delete(c.made, call.SessionID)
-	}
-	c.mu.Unlock()
+	c.forget(call, made.token)
 	var out strings.Builder
 	if shared.Full {
 		out.WriteString("**Debug report shared**\n\n")

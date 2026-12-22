@@ -19,6 +19,7 @@ func Register(host *security.Security, manager *packages.Packages) {
 	host.Register(checks{packages: manager})
 }
 
+// Checks returns the check of the shared program store.
 func (c checks) Checks(*config.Config) []security.Check {
 	return []security.Check{{Name: "packages.store", Title: "Installed programs", Global: true, Run: c.store}}
 }
@@ -29,16 +30,17 @@ func (c checks) Components(_ context.Context, cfg *config.Config) ([]security.Co
 	var out []security.Component
 	for _, d := range found {
 		component := security.Component{Ecosystem: d.Ecosystem, Name: d.Name, Version: d.Version, Source: d.Of, Global: d.Shared}
-		names, what := []string{d.Update}, d.Of
+		names, what, slash := []string{d.Update}, d.Of, "/programs update "+d.Update
 		if d.Update == "" {
-			names, what = nil, "all managed packages and profile Node packages"
+			names, what, slash = nil, "all managed packages and profile Node packages", "/programs update"
 		}
-		component.Fix = "Update " + what + " in /programs."
+		component.Fix = "Update " + what + " with " + slash + "."
+		component.Slash = slash
 		component.Repairs = "Updates " + what + " to the newest versions."
 		component.Repair = func(ctx context.Context) (string, error) {
 			if ok, err := c.packages.Update(ctx, cfg, names, nil); err != nil || !ok {
 				if err == nil {
-					err = fmt.Errorf("Updating %s did not finish. See /programs history for details.", what)
+					err = fmt.Errorf("Updating %s did not finish. /programs history says why.", what)
 				}
 				return "", err
 			}

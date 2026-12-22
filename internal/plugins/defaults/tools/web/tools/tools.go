@@ -73,6 +73,7 @@ func (r *registrant) Tools() []tools.Def {
 				},
 			),
 			Handler:        r.search,
+			Returns:        tools.Shape(web.Results{}),
 			Check:          r.available,
 			Lacks:          lacksService,
 			MaxResultChars: 100_000,
@@ -99,6 +100,7 @@ func (r *registrant) Tools() []tools.Def {
 			Schema:         extractSchema(nil),
 			Dynamic:        extractSchema,
 			Handler:        r.extract,
+			Returns:        extractReturns(),
 			Check:          r.available,
 			Lacks:          lacksService,
 			MaxResultChars: 100_000,
@@ -312,6 +314,9 @@ func rows(pages []*web.Page) []any {
 		if page.Blocked != nil {
 			row["blocked_by_policy"] = map[string]any{"host": page.Blocked.Host, "rule": page.Blocked.Rule, "source": page.Blocked.Source}
 		}
+		if page.Stored != "" {
+			row["stored_path"] = page.Stored
+		}
 		out = append(out, row)
 	}
 	return out
@@ -389,6 +394,26 @@ func indented(value any) string {
 	return strings.TrimSuffix(out.String(), "\n")
 }
 
+// extractReturns is the shape of a web_extract result: one row per address, with the file holding the whole page when the row keeps
+// only part of it.
+func extractReturns() map[string]any {
+	row := tools.Returned("", []string{"url", "title", "content", "error"}, map[string]any{
+		"url":     tools.Property("string", "Address the page was read from."),
+		"title":   tools.Property("string", "Title of the page."),
+		"content": tools.Property("string", "Text of the page as markdown, its head and tail when it is longer than the limit."),
+		"error":   map[string]any{"type": []any{"string", "null"}, "description": "Why the page could not be read."},
+		"blocked_by_policy": tools.Returned("Website rule that refused the address.", []string{"host", "rule", "source"}, map[string]any{
+			"host":   tools.Property("string", "Host refused."),
+			"rule":   tools.Property("string", "Rule that refused it."),
+			"source": tools.Property("string", "Where the rule comes from."),
+		}),
+		"stored_path": tools.SavedFile("File holding the whole page when content keeps only part of it."),
+	})
+	return tools.Returned("", []string{"results"}, map[string]any{
+		"results": map[string]any{"type": "array", "description": "One row per address, in the order asked.", "items": row},
+	})
+}
+
 // lacksService explains why web tools are unavailable.
 func lacksService(*tools.Env) string { return "Requires a configured web search service." }
 
@@ -400,7 +425,7 @@ func (r *registrant) Groups() []tools.Group {
 		Link: &tools.GroupLink{
 			ConfigSection: webareaconfig.Key,
 			Label:         "Web search",
-			Guidance:      "Manage web search and reading in /web.",
+			Guidance:      "Choose the service that searches the web and reads pages with /web.",
 			SlashCommand:  "web",
 		},
 	}}

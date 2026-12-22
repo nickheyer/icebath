@@ -62,7 +62,7 @@ const Task = "approval"
 // NoConfirmEnv disables destructive slash command confirmation when set to true.
 const NoConfirmEnv = "ICEBATH_NO_CONFIRM"
 
-// SkipTitle is the UI label for the per-session approval-skip toggle (/yolo).
+// SkipTitle is the name of the per-session approval skip (/yolo) in the server's sentences.
 const SkipTitle = "Skip"
 
 // NoSession is returned when toggling session approvals without an active session.

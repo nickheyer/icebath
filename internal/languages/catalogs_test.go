@@ -70,9 +70,9 @@ func TestCatalogFilesAreWhole(t *testing.T) {
 	}
 }
 
-// Verify the host loads all 16 bundled language catalogs with no frontend registered and
+// Verify the host loads all 16 bundled language catalogs with no program's catalogs carried and
 // prevents extension packs from overriding host strings.
-func TestTheHostSpeaksWithNoFrontend(t *testing.T) {
+func TestTheHostSpeaksWithNothingCarried(t *testing.T) {
 	for _, problem := range bundle().problems {
 		t.Errorf("%s: %s", problem.Where.String(), problem.Text.String())
 	}
@@ -80,13 +80,13 @@ func TestTheHostSpeaksWithNoFrontend(t *testing.T) {
 	var alone Registry
 	for _, id := range guard.Carried() {
 		if !Carries(id) || !alone.Speaks(id) {
-			t.Errorf("host missing catalog for %s without frontend", id)
+			t.Errorf("host missing catalog for %s with nothing carried", id)
 		}
 		spoken := Carried(id)
 		for _, name := range slices.Sorted(maps.Keys(files[id])) {
 			for _, key := range slices.Sorted(maps.Keys(files[id][name])) {
 				if !spoken.Has(key) {
-					t.Errorf("host missing translation in %s for %q (%s.yaml) without frontend", id, key, name)
+					t.Errorf("host missing translation in %s for %q (%s.yaml) with nothing carried", id, key, name)
 				}
 				if !alone.Replaces(id, key) {
 					t.Errorf("extension pack allowed to override host string in %s for %q (%s.yaml)", id, key, name)

@@ -1,5 +1,9 @@
-// Package lang handles localization for icebath using English-keyed message catalogs, CLDR plural and formatting rules, and bidirectional text ordering.
+// Package lang handles localization for icebath using English-keyed message catalogs, CLDR plural and formatting rules.
 // Active languages are passed via context.Context rather than global state.
+//
+// The server says its own words with it. A client program says its own words with the same package: it fills a Catalog from the
+// entries LanguageService.Catalog returns for the language LanguageService.Pick chose (an entry's plural forms are keyed by the names
+// FormOf reads), builds the Language with New, and formats numbers, sizes, durations, dates, lists and plurals in it.
 package lang
 
 import (
@@ -62,7 +66,8 @@ func (l *Language) Known() Known { return l.known }
 // Tag returns the BCP 47 language.Tag for l.
 func (l *Language) Tag() language.Tag { return l.tag }
 
-// RightToLeft reports whether the language is written right-to-left.
+// RightToLeft reports whether the language is written right-to-left. It is for a client program, which lays its text out in that
+// direction.
 func (l *Language) RightToLeft() bool { return l.known.RTL }
 
 // entry looks up key across catalog layers in priority order.
@@ -296,7 +301,8 @@ func (l *Language) Upper(text string) string {
 	return cases.Upper(l.tag).String(text)
 }
 
-// Capital uppercases only the first rune of text using l's locale casing rules.
+// Capital uppercases only the first rune of text using l's locale casing rules. It is for a client program, which starts a sentence it
+// builds from parts in the person's language.
 func (l *Language) Capital(text string) string {
 	first, size := utf8.DecodeRuneInString(text)
 	if first == utf8.RuneError {

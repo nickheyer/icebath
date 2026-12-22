@@ -575,7 +575,7 @@ func (p *Profiles) tell(warn io.Writer, profile, text string) {
 	}
 }
 
-// Spawning registers the environment builder used for spawned subprocesses (such as git clones), matching terminal env rules.
+// Spawning registers the environment builder used for spawned subprocesses (such as git clones), the one agent commands run with.
 func (p *Profiles) Spawning(env func(cfg *config.Config, extra map[string]string) map[string]string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -604,7 +604,9 @@ func New(cfg *config.Config) *Profiles {
 	return p
 }
 
-// checkOpening validates the configured startup profile, expanding env references while quoting the raw reference in errors.
+// checkOpening validates the configured start profile, expanding env references. A refusal of a reference names the reference and
+// never the value it expands to: a reference may name any variable of the server's process, a key or a password among them, and the
+// refusal reaches whoever saved the setting, through a client on another computer or a chat app.
 func (p *Profiles) checkOpening(cfg *config.Config, _ string, value any) error {
 	written, _ := value.(string)
 	name, _ := cfg.Expanded(value).(string)
@@ -616,10 +618,19 @@ func (p *Profiles) checkOpening(cfg *config.Config, _ string, value any) error {
 		err = missing(canon)
 	}
 	if err != nil && config.Referencing(written) {
-		return &NotFoundError{fmt.Sprintf("%s is not an existing profile. Create it in /profiles, or set the variable to an existing profile.",
-			strings.TrimSpace(written))}
+		return &NotFoundError{referenced(strings.TrimSpace(written), canon != "")}
 	}
 	return err
+}
+
+// referenced says that the variable reference given as the start profile does not lead to a profile, without its value, and what to do.
+// shaped is set when the value is a valid profile name of a profile that does not exist.
+func referenced(reference string, shaped bool) string {
+	if !shaped {
+		return reference + " does not hold a valid profile name. Set the variable to the name of a profile /profiles lists."
+	}
+	return reference + " holds the name of a profile that does not exist. Create that profile with /profiles create <name>, giving the " +
+		"name the variable holds, or set the variable to the name of a profile /profiles lists."
 }
 
 func (p *Profiles) options() []config.Option {
@@ -666,11 +677,13 @@ func SudoHome(root, name string) string {
 	return dir
 }
 
-// Opening reads the configured default startup profile from dir before full initialization, returning empty when the default profile is used.
-// It writes nothing: Load saves the settings backups for a run that loads, and a run that never loads, such as one printing help, saves none.
+// Opening reads the configured start profile from dir before full initialization, returning empty when the default profile is used. It
+// writes nothing: Load saves the settings backups for the run that loads.
 func Opening(dir string) string {
 	cfg := config.New(dir)
 	defer cfg.Close()
+	// The start that follows reads these settings again and tells what they warn about, so this look keeps its warnings to itself.
+	cfg.Telling(func(string) {})
 	cfg.Peeking()
 	profileconfig.Register(cfg, nil)
 	if err := cfg.Load(); err != nil {
@@ -683,12 +696,10 @@ func Opening(dir string) string {
 	return name
 }
 
-// flagPick identifies the CLI -p profile selection flag.
-const flagPick = "-p"
-
-// Chosen returns the profile selected for this run and its source (-p, ICEBATH_HOME, or active env), or empty strings if none.
-func Chosen(flag, home string) (name, by string) {
-	for _, pick := range [][2]string{{flag, flagPick}, {home, HomeEnv}, {os.Getenv(profileconfig.ActiveEnv), profileconfig.ActiveEnv}} {
+// Chosen returns the profile ICEBATH_HOME pins (home) or ICEBATH_PROFILE names for this server, and the variable that chose it, or empty
+// strings if none.
+func Chosen(home string) (name, by string) {
+	for _, pick := range [][2]string{{home, HomeEnv}, {os.Getenv(profileconfig.ActiveEnv), profileconfig.ActiveEnv}} {
 		if name := strings.TrimSpace(pick[0]); name != "" {
 			return name, pick[1]
 		}
@@ -704,7 +715,7 @@ func (p *Profiles) Load(ctx context.Context, picked, by string, warn io.Writer) 
 	p.windows.mu.Lock()
 	p.windows.waiting = true
 	p.windows.mu.Unlock()
-	if err := p.load(ctx, picked, by, warn, false); err != nil {
+	if err := p.load(ctx, picked, by, warn); err != nil {
 		return err
 	}
 	// Skip prior completed operations in the journal, leaving unsettled cleanup to Activate.
@@ -718,24 +729,8 @@ func (p *Profiles) Load(ctx context.Context, picked, by string, warn io.Writer) 
 	return nil
 }
 
-// Peek selects the start profile and loads settings the way Load does, refusing with the same words, for a run that answers shell
-// completion. It writes nothing: it does not make a folder, save a settings backup or change permissions, so a missing settings folder or
-// profile reads as empty, and it does not start the journal watch, the process record or a User hook. Activate does nothing after it,
-// and Close writes nothing after it either.
-func (p *Profiles) Peek(ctx context.Context, picked, by string, warn io.Writer) error {
-	p.config.Peeking()
-	p.start.mu.Lock()
-	p.start.peeked = true
-	p.start.mu.Unlock()
-	p.windows.mu.Lock()
-	p.windows.waiting = true
-	p.windows.mu.Unlock()
-	return p.load(ctx, picked, by, warn, true)
-}
-
-// load reads settings and selects the start profile. Unless peek is set, it makes the default profile folder, settles folder permissions
-// and sets junctions. A peek makes nothing and refuses what making the folder would refuse for the parts of its path that exist.
-func (p *Profiles) load(ctx context.Context, picked, by string, warn io.Writer, peek bool) error {
+// load reads settings, makes the default profile folder, settles folder permissions, sets junctions and selects the start profile.
+func (p *Profiles) load(ctx context.Context, picked, by string, warn io.Writer) error {
 	if err := p.config.Load(); err != nil {
 		return err
 	}
@@ -744,26 +739,18 @@ func (p *Profiles) load(ctx context.Context, picked, by string, warn io.Writer, 
 		return err
 	}
 	// Ensures the default profile directory exists without creating symlink targets or missing managed roots.
-	place := p.ensure
-	if peek {
-		place = p.probe
-	}
-	if err := place(p.config.ProfileDir(Default), Settled(p.config)); err != nil {
+	if err := p.ensure(p.config.ProfileDir(Default), Settled(p.config)); err != nil {
 		return refuseError(warn, err)
 	}
-	use := p.config.Use
-	if !peek {
-		// Apply configured home permissions and ownership to the folders the start reads, and to the opened profile's folder before
-		// reading its settings.
-		h := p.settle(ctx)
-		use = func(name string) error {
-			p.settleOpened(h, name)
-			return p.config.Use(name)
-		}
-		// Junctions lead to their folders again when the icebath folder was moved since the last start, before any feature reads through
-		// one.
-		p.rejoin(ctx)
+	// Apply configured home permissions and ownership to the folders the start reads, and to the opened profile's folder before reading
+	// its settings.
+	h := p.settle(ctx)
+	use := func(name string) error {
+		p.settleOpened(h, name)
+		return p.config.Use(name)
 	}
+	// Junctions lead to their folders again when the icebath folder was moved since the last start, before any feature reads through one.
+	p.rejoin(ctx)
 	if picked != "" {
 		name, err := Canon(picked)
 		switch {
@@ -781,7 +768,13 @@ func (p *Profiles) load(ctx context.Context, picked, by string, warn io.Writer, 
 		if err := use(name); err != nil {
 			return err
 		}
-		p.tell(warn, name, opening+" does not exist anymore, so this terminal opened on the default profile. Pick another in /profiles.")
+		// The notice reaches every session of the default profile, chat apps included, so a start profile given as a variable reference
+		// is named by the reference, never by the value it expands to.
+		said := "The start profile " + opening + " does not exist any more"
+		if written, _ := p.config.Written(profileconfig.Start).(string); config.Referencing(written) {
+			said = "The start profile " + strings.TrimSpace(written) + " leads to no profile"
+		}
+		p.tell(warn, name, said+", so the server started on the default profile. Pick another start profile in /profiles.")
 		return nil
 	}
 	return use(name)
@@ -789,11 +782,13 @@ func (p *Profiles) load(ctx context.Context, picked, by string, warn io.Writer, 
 
 // unpicked formats the startup refusal message when an explicitly selected profile does not exist.
 func unpicked(by, why string) string {
-	if by == flagPick {
-		return why + " Check the name after -p, or open icebath without it to see your profiles in /profiles."
+	if by == "" {
+		// The program that runs this server in its own process named the profile.
+		return why + " The program that starts this icebath server asked for it, so the server did not start. Ask for a profile that " +
+			"exists, or create it with /profiles or ProfileService.Create first."
 	}
-	return why + " " + by + " selects it, so icebath did not start. Change or unset " + by + ", or open icebath without it to create the profile in " +
-		"/profiles."
+	return why + " " + by + " selects it, so the icebath server did not start. Change or unset " + by + ", or start the server without " +
+		"it and create the profile with /profiles or ProfileService.Create."
 }
 
 // refused signals a startup failure with its error line already written to warn, exiting with code 1.
@@ -881,7 +876,7 @@ func (p *Profiles) Check(name string) error {
 	return p.config.Usable(canon)
 }
 
-// SetOpening sets the default startup profile for new terminals (clears it when set to Default).
+// SetOpening sets the start profile: the profile the server starts on and that calls naming no profile use. Default clears the setting.
 func (p *Profiles) SetOpening(name string) error {
 	canon, err := Canon(name)
 	if err != nil {
@@ -897,7 +892,8 @@ func (p *Profiles) SetOpening(name string) error {
 	return p.config.Set(profileconfig.Start, value)
 }
 
-// Opening returns the configured startup profile for new terminals, or empty when default is used.
+// Opening returns the configured start profile, the profile the server starts on and that calls naming no profile use, or empty when the
+// default profile is used.
 func (p *Profiles) Opening() string {
 	return strings.TrimSpace(p.config.GetString(profileconfig.Start))
 }

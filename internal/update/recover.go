@@ -25,7 +25,7 @@ func (u *Updater) recover(ctx context.Context) {
 	if !u.unsettled(ctx, id, program) {
 		return
 	}
-	release, other, err := lockUpdate(id, holder{PID: os.Getpid(), Doing: "recovering an earlier update", Since: time.Now()})
+	release, other, err := lockUpdate(id, u.holding("recovering an earlier update"))
 	if err != nil || other != nil {
 		return
 	}
@@ -97,7 +97,7 @@ func (u *Updater) Interrupted() (string, bool) {
 // Recover immediately completes or reverts an interrupted update, returning a summary.
 func (u *Updater) Recover() (string, error) {
 	id := install.ID()
-	release, other, err := lockUpdate(id, holder{PID: os.Getpid(), Doing: "recovering an earlier update", Since: time.Now()})
+	release, other, err := lockUpdate(id, u.holding("recovering an earlier update"))
 	if err != nil {
 		return "", err
 	}

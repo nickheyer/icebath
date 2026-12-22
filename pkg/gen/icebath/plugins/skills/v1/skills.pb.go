@@ -7,6 +7,7 @@
 package skillsv1
 
 import (
+	_ "github.com/nickheyer/icebath/v2/pkg/gen/icebath/options/v1"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	timestamppb "google.golang.org/protobuf/types/known/timestamppb"
@@ -22,38 +23,45 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
-// Display style for streamed hub log lines.
+// What a streamed hub log line is.
 type Tone int32
 
 const (
+	// A plain line with no particular role.
 	Tone_TONE_UNSPECIFIED Tone = 0
-	Tone_TONE_DIM         Tone = 1
-	Tone_TONE_GOOD        Tone = 2
-	Tone_TONE_WARN        Tone = 3
-	Tone_TONE_BAD         Tone = 4
-	Tone_TONE_HEADING     Tone = 5
-	Tone_TONE_ACCENT      Tone = 6
+	// A detail of the step before it, such as a path or a source.
+	Tone_TONE_DETAIL Tone = 1
+	// A step that succeeded.
+	Tone_TONE_GOOD Tone = 2
+	// A problem that did not stop the operation.
+	Tone_TONE_WARN Tone = 3
+	// A failure.
+	Tone_TONE_BAD Tone = 4
+	// Heading of a group of lines that follow.
+	Tone_TONE_HEADING Tone = 5
+	// An outcome worth noticing among the details, such as a job that was suggested.
+	Tone_TONE_NOTE Tone = 6
 )
 
 // Enum value maps for Tone.
 var (
 	Tone_name = map[int32]string{
 		0: "TONE_UNSPECIFIED",
-		1: "TONE_DIM",
+		1: "TONE_DETAIL",
 		2: "TONE_GOOD",
 		3: "TONE_WARN",
 		4: "TONE_BAD",
 		5: "TONE_HEADING",
-		6: "TONE_ACCENT",
+		6: "TONE_NOTE",
 	}
 	Tone_value = map[string]int32{
 		"TONE_UNSPECIFIED": 0,
-		"TONE_DIM":         1,
+		"TONE_DETAIL":      1,
 		"TONE_GOOD":        2,
 		"TONE_WARN":        3,
 		"TONE_BAD":         4,
 		"TONE_HEADING":     5,
-		"TONE_ACCENT":      6,
+		"TONE_NOTE":        6,
 	}
 )
 
@@ -90,12 +98,14 @@ type Outcome int32
 const (
 	// No change occurred (for example, already installed).
 	Outcome_OUTCOME_UNSPECIFIED Outcome = 0
-	Outcome_OUTCOME_INSTALLED   Outcome = 1
+	// Installed.
+	Outcome_OUTCOME_INSTALLED Outcome = 1
 	// Downloaded and scanned; awaiting user confirmation.
 	Outcome_OUTCOME_STAGED Outcome = 2
 	// URL-sourced skill lacks a valid name and requires user input.
 	Outcome_OUTCOME_NEEDS_NAME Outcome = 3
-	Outcome_OUTCOME_FAILED     Outcome = 4
+	// Not installed, for the reason the log lines give.
+	Outcome_OUTCOME_FAILED Outcome = 4
 )
 
 // Enum value maps for Outcome.
@@ -146,16 +156,21 @@ func (Outcome) EnumDescriptor() ([]byte, []int) {
 // Queued skill write operation awaiting approval because the originating context lacked interactive approval.
 type Waiting struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Id    string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	// Write ID.
+	Id string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
 	// Operation type, such as create, patch, or batch.
-	Action  string `protobuf:"bytes,2,opt,name=action,proto3" json:"action,omitempty"`
+	Action string `protobuf:"bytes,2,opt,name=action,proto3" json:"action,omitempty"`
+	// One-line summary of the write.
 	Summary string `protobuf:"bytes,3,opt,name=summary,proto3" json:"summary,omitempty"`
 	// Originator: foreground, background_review, or curator.
-	Origin  string                 `protobuf:"bytes,4,opt,name=origin,proto3" json:"origin,omitempty"`
+	Origin string `protobuf:"bytes,4,opt,name=origin,proto3" json:"origin,omitempty"`
+	// When the write was queued.
 	Created *timestamppb.Timestamp `protobuf:"bytes,5,opt,name=created,proto3" json:"created,omitempty"`
-	Session string                 `protobuf:"bytes,6,opt,name=session,proto3" json:"session,omitempty"`
-	// Originating surface (such as cron or telegram) and reason approval was deferred.
+	// Session the write came from, or empty outside a session.
+	Session string `protobuf:"bytes,6,opt,name=session,proto3" json:"session,omitempty"`
+	// Originating surface, such as cron or telegram.
 	Source string `protobuf:"bytes,7,opt,name=source,proto3" json:"source,omitempty"`
+	// Why approval was deferred.
 	Reason string `protobuf:"bytes,8,opt,name=reason,proto3" json:"reason,omitempty"`
 	// Target skill names.
 	Skills []string `protobuf:"bytes,9,rep,name=skills,proto3" json:"skills,omitempty"`
@@ -283,9 +298,11 @@ func (x *Waiting) GetRevised() bool {
 	return false
 }
 
+// Asks for the queued skill writes of a profile.
 type WaitingRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Scope         *Scope                 `protobuf:"bytes,1,opt,name=scope,proto3" json:"scope,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Profile and working directory to act in.
+	Scope         *Scope `protobuf:"bytes,1,opt,name=scope,proto3" json:"scope,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -327,6 +344,7 @@ func (x *WaitingRequest) GetScope() *Scope {
 	return nil
 }
 
+// The queued skill writes of a profile.
 type WaitingResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Queued writes ordered oldest first.
@@ -381,12 +399,18 @@ func (x *WaitingResponse) GetApproval() bool {
 	return false
 }
 
+// Approves or rejects a queued skill write.
 type AnswerRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Scope *Scope                 `protobuf:"bytes,1,opt,name=scope,proto3" json:"scope,omitempty"`
-	Id    string                 `protobuf:"bytes,2,opt,name=id,proto3" json:"id,omitempty"`
+	// Profile and working directory to act in.
+	Scope *Scope `protobuf:"bytes,1,opt,name=scope,proto3" json:"scope,omitempty"`
+	// ID of the queued write.
+	Id string `protobuf:"bytes,2,opt,name=id,proto3" json:"id,omitempty"`
 	// True to approve and apply; false to reject.
-	Approve       bool `protobuf:"varint,3,opt,name=approve,proto3" json:"approve,omitempty"`
+	Approve bool `protobuf:"varint,3,opt,name=approve,proto3" json:"approve,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,4,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -442,6 +466,14 @@ func (x *AnswerRequest) GetApprove() bool {
 	return false
 }
 
+func (x *AnswerRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+// Outcome of approving or rejecting a queued skill write.
 type AnswerResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Human-readable outcome summary.
@@ -487,10 +519,13 @@ func (x *AnswerResponse) GetMessage() string {
 	return ""
 }
 
+// Replaces the operations of a queued skill write.
 type ReviseRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Scope *Scope                 `protobuf:"bytes,1,opt,name=scope,proto3" json:"scope,omitempty"`
-	Id    string                 `protobuf:"bytes,2,opt,name=id,proto3" json:"id,omitempty"`
+	// Profile and working directory to act in.
+	Scope *Scope `protobuf:"bytes,1,opt,name=scope,proto3" json:"scope,omitempty"`
+	// ID of the queued write.
+	Id string `protobuf:"bytes,2,opt,name=id,proto3" json:"id,omitempty"`
 	// JSON payload of one or more skill_manage operations.
 	Operations    string `protobuf:"bytes,3,opt,name=operations,proto3" json:"operations,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -548,9 +583,11 @@ func (x *ReviseRequest) GetOperations() string {
 	return ""
 }
 
+// The revised queued skill write.
 type ReviseResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Write         *Waiting               `protobuf:"bytes,1,opt,name=write,proto3" json:"write,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The write with its new operations.
+	Write         *Waiting `protobuf:"bytes,1,opt,name=write,proto3" json:"write,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -594,9 +631,11 @@ func (x *ReviseResponse) GetWrite() *Waiting {
 
 // Streamed output line emitted during hub operations.
 type Line struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Text          string                 `protobuf:"bytes,1,opt,name=text,proto3" json:"text,omitempty"`
-	Tone          Tone                   `protobuf:"varint,2,opt,name=tone,proto3,enum=icebath.plugins.skills.v1.Tone" json:"tone,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Text of the line.
+	Text string `protobuf:"bytes,1,opt,name=text,proto3" json:"text,omitempty"`
+	// What the line is.
+	Tone          Tone `protobuf:"varint,2,opt,name=tone,proto3,enum=icebath.plugins.skills.v1.Tone" json:"tone,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -647,17 +686,21 @@ func (x *Line) GetTone() Tone {
 
 // Skill entry returned by a hub registry.
 type HubSkill struct {
-	state       protoimpl.MessageState `protogen:"open.v1"`
-	Name        string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
-	Description string                 `protobuf:"bytes,2,opt,name=description,proto3" json:"description,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Skill name.
+	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	// One-line description of the skill.
+	Description string `protobuf:"bytes,2,opt,name=description,proto3" json:"description,omitempty"`
 	// Source registry identifier, such as official, skills.sh, or clawhub.
-	Source     string `protobuf:"bytes,3,opt,name=source,proto3" json:"source,omitempty"`
+	Source string `protobuf:"bytes,3,opt,name=source,proto3" json:"source,omitempty"`
+	// Identifier that installs the skill.
 	Identifier string `protobuf:"bytes,4,opt,name=identifier,proto3" json:"identifier,omitempty"`
 	// Trust tier: builtin, trusted, or community.
 	Trust string `protobuf:"bytes,5,opt,name=trust,proto3" json:"trust,omitempty"`
-	// Display source label (uses the tap provider name instead of "github").
-	Label string   `protobuf:"bytes,6,opt,name=label,proto3" json:"label,omitempty"`
-	Tags  []string `protobuf:"bytes,7,rep,name=tags,proto3" json:"tags,omitempty"`
+	// Name of the source, using the tap provider name instead of "github".
+	Label string `protobuf:"bytes,6,opt,name=label,proto3" json:"label,omitempty"`
+	// Tags the registry gives the skill.
+	Tags []string `protobuf:"bytes,7,rep,name=tags,proto3" json:"tags,omitempty"`
 	// Additional labeled metadata lines from the registry.
 	Details []string `protobuf:"bytes,8,rep,name=details,proto3" json:"details,omitempty"`
 	// True if already installed from the hub in this profile.
@@ -768,13 +811,17 @@ func (x *HubSkill) GetCategory() string {
 	return ""
 }
 
+// Searches the hub registries.
 type SearchRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Scope *Scope                 `protobuf:"bytes,1,opt,name=scope,proto3" json:"scope,omitempty"`
-	Query string                 `protobuf:"bytes,2,opt,name=query,proto3" json:"query,omitempty"`
+	// Profile and working directory to act in.
+	Scope *Scope `protobuf:"bytes,1,opt,name=scope,proto3" json:"scope,omitempty"`
+	// Search text.
+	Query string `protobuf:"bytes,2,opt,name=query,proto3" json:"query,omitempty"`
 	// Filter: "all", a registry source (such as official or clawhub), or a provider (such as openai).
-	Source        string `protobuf:"bytes,3,opt,name=source,proto3" json:"source,omitempty"`
-	Limit         int32  `protobuf:"varint,4,opt,name=limit,proto3" json:"limit,omitempty"`
+	Source string `protobuf:"bytes,3,opt,name=source,proto3" json:"source,omitempty"`
+	// Maximum number of results.
+	Limit         int32 `protobuf:"varint,4,opt,name=limit,proto3" json:"limit,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -837,9 +884,11 @@ func (x *SearchRequest) GetLimit() int32 {
 	return 0
 }
 
+// Hub skills matching a search.
 type SearchResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Skills        []*HubSkill            `protobuf:"bytes,1,rep,name=skills,proto3" json:"skills,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Matches ordered by trust level.
+	Skills        []*HubSkill `protobuf:"bytes,1,rep,name=skills,proto3" json:"skills,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -881,16 +930,19 @@ func (x *SearchResponse) GetSkills() []*HubSkill {
 	return nil
 }
 
+// Asks for one page of the hub registries' skills.
 type BrowseRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Scope *Scope                 `protobuf:"bytes,1,opt,name=scope,proto3" json:"scope,omitempty"`
+	// Profile and working directory to act in.
+	Scope *Scope `protobuf:"bytes,1,opt,name=scope,proto3" json:"scope,omitempty"`
 	// 1-based page number.
 	Page int32 `protobuf:"varint,2,opt,name=page,proto3" json:"page,omitempty"`
+	// Skills per page; defaults to 20 when zero.
 	Size int32 `protobuf:"varint,3,opt,name=size,proto3" json:"size,omitempty"`
 	// Filter: "all", a registry source, or a provider.
 	Source string `protobuf:"bytes,4,opt,name=source,proto3" json:"source,omitempty"`
-	// If true, requests a smaller per-registry sample suitable for interactive screens.
-	Screen        bool `protobuf:"varint,5,opt,name=screen,proto3" json:"screen,omitempty"`
+	// If true, asks each registry for a smaller sample instead of its full list, which answers sooner.
+	Sample        bool `protobuf:"varint,5,opt,name=sample,proto3" json:"sample,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -953,18 +1005,20 @@ func (x *BrowseRequest) GetSource() string {
 	return ""
 }
 
-func (x *BrowseRequest) GetScreen() bool {
+func (x *BrowseRequest) GetSample() bool {
 	if x != nil {
-		return x.Screen
+		return x.Sample
 	}
 	return false
 }
 
 // Skill count returned by a single registry.
 type SourceCount struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Source        string                 `protobuf:"bytes,1,opt,name=source,proto3" json:"source,omitempty"`
-	Count         int32                  `protobuf:"varint,2,opt,name=count,proto3" json:"count,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Registry identifier.
+	Source string `protobuf:"bytes,1,opt,name=source,proto3" json:"source,omitempty"`
+	// Number of skills the registry returned.
+	Count         int32 `protobuf:"varint,2,opt,name=count,proto3" json:"count,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1013,14 +1067,18 @@ func (x *SourceCount) GetCount() int32 {
 	return 0
 }
 
+// One page of the hub registries' skills.
 type BrowsePage struct {
-	state  protoimpl.MessageState `protogen:"open.v1"`
-	Skills []*HubSkill            `protobuf:"bytes,1,rep,name=skills,proto3" json:"skills,omitempty"`
-	// 1-based current page number and total page count.
-	Page  int32 `protobuf:"varint,2,opt,name=page,proto3" json:"page,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Skills on this page.
+	Skills []*HubSkill `protobuf:"bytes,1,rep,name=skills,proto3" json:"skills,omitempty"`
+	// 1-based current page number.
+	Page int32 `protobuf:"varint,2,opt,name=page,proto3" json:"page,omitempty"`
+	// Total page count.
 	Pages int32 `protobuf:"varint,3,opt,name=pages,proto3" json:"pages,omitempty"`
-	// Total matching skills across all pages and the 1-based offset of the first item on this page.
+	// Total matching skills across all pages.
 	Total int32 `protobuf:"varint,4,opt,name=total,proto3" json:"total,omitempty"`
+	// 1-based offset of the first item on this page.
 	Start int32 `protobuf:"varint,5,opt,name=start,proto3" json:"start,omitempty"`
 	// Per-registry result counts in response order.
 	Counts []*SourceCount `protobuf:"bytes,6,rep,name=counts,proto3" json:"counts,omitempty"`
@@ -1118,6 +1176,7 @@ func (x *BrowsePage) GetOfficial() int32 {
 	return 0
 }
 
+// One message of a Browse stream.
 type BrowseResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Incremental per-registry count emitted as each registry responds.
@@ -1172,10 +1231,13 @@ func (x *BrowseResponse) GetPage() *BrowsePage {
 	return nil
 }
 
+// Asks for a hub skill's details without installing it.
 type InspectRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Scope         *Scope                 `protobuf:"bytes,1,opt,name=scope,proto3" json:"scope,omitempty"`
-	Identifier    string                 `protobuf:"bytes,2,opt,name=identifier,proto3" json:"identifier,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Profile and working directory to act in.
+	Scope *Scope `protobuf:"bytes,1,opt,name=scope,proto3" json:"scope,omitempty"`
+	// Skill identifier or short name.
+	Identifier    string `protobuf:"bytes,2,opt,name=identifier,proto3" json:"identifier,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1224,11 +1286,14 @@ func (x *InspectRequest) GetIdentifier() string {
 	return ""
 }
 
+// One message of an Inspect stream.
 type InspectResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Line  *Line                  `protobuf:"bytes,1,opt,name=line,proto3" json:"line,omitempty"`
+	// Discovery log line.
+	Line *Line `protobuf:"bytes,1,opt,name=line,proto3" json:"line,omitempty"`
 	// True on the final message; skill is unset if not found.
-	Done  bool      `protobuf:"varint,2,opt,name=done,proto3" json:"done,omitempty"`
+	Done bool `protobuf:"varint,2,opt,name=done,proto3" json:"done,omitempty"`
+	// The skill found, on the final message.
 	Skill *HubSkill `protobuf:"bytes,3,opt,name=skill,proto3" json:"skill,omitempty"`
 	// Leading excerpt of the skill's SKILL.md.
 	Preview       string `protobuf:"bytes,4,opt,name=preview,proto3" json:"preview,omitempty"`
@@ -1296,18 +1361,22 @@ func (x *InspectResponse) GetPreview() string {
 
 // Details for a staged installation awaiting user confirmation.
 type Pending struct {
-	state  protoimpl.MessageState `protogen:"open.v1"`
-	Id     string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	Name   string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
-	Source string                 `protobuf:"bytes,3,opt,name=source,proto3" json:"source,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// ID that Commit and Discard take.
+	Id string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	// Skill name.
+	Name string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	// Source registry of the skill.
+	Source string `protobuf:"bytes,3,opt,name=source,proto3" json:"source,omitempty"`
 	// True if this is an official bundled icebath skill.
 	Official bool `protobuf:"varint,4,opt,name=official,proto3" json:"official,omitempty"`
 	// True if prompting for a target category from existing categories.
-	AskCategory bool     `protobuf:"varint,5,opt,name=ask_category,json=askCategory,proto3" json:"ask_category,omitempty"`
-	Categories  []string `protobuf:"bytes,6,rep,name=categories,proto3" json:"categories,omitempty"`
+	AskCategory bool `protobuf:"varint,5,opt,name=ask_category,json=askCategory,proto3" json:"ask_category,omitempty"`
+	// Existing categories to choose from.
+	Categories []string `protobuf:"bytes,6,rep,name=categories,proto3" json:"categories,omitempty"`
 	// Default target category if none is specified.
 	Category string `protobuf:"bytes,7,opt,name=category,proto3" json:"category,omitempty"`
-	// Display path to the target skills directory.
+	// Path of the target skills directory.
 	SkillsDir string `protobuf:"bytes,8,opt,name=skills_dir,json=skillsDir,proto3" json:"skills_dir,omitempty"`
 	// Source URL when prompting for a missing skill name.
 	Url           string `protobuf:"bytes,9,opt,name=url,proto3" json:"url,omitempty"`
@@ -1408,15 +1477,19 @@ func (x *Pending) GetUrl() string {
 	return ""
 }
 
+// Downloads, scans, and installs or stages a hub skill.
 type StageRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Scope *Scope                 `protobuf:"bytes,1,opt,name=scope,proto3" json:"scope,omitempty"`
+	// Profile and working directory to act in.
+	Scope *Scope `protobuf:"bytes,1,opt,name=scope,proto3" json:"scope,omitempty"`
 	// Skill identifier, short name, or direct SKILL.md URL.
 	Identifier string `protobuf:"bytes,2,opt,name=identifier,proto3" json:"identifier,omitempty"`
-	Category   string `protobuf:"bytes,3,opt,name=category,proto3" json:"category,omitempty"`
+	// Target category, or empty for the default.
+	Category string `protobuf:"bytes,3,opt,name=category,proto3" json:"category,omitempty"`
 	// Explicit name for URL-sourced skills that lack one.
 	Name string `protobuf:"bytes,4,opt,name=name,proto3" json:"name,omitempty"`
-	// If true, overwrites existing installs and bypasses trust-policy warnings without prompting (dangerous verdicts on community/trusted sources still fail).
+	// If true, overwrites existing installs and bypasses trust-policy warnings without prompting (dangerous verdicts on community or
+	// trusted sources still fail).
 	Force bool `protobuf:"varint,5,opt,name=force,proto3" json:"force,omitempty"`
 	// If true, skips confirmation prompts.
 	Yes bool `protobuf:"varint,6,opt,name=yes,proto3" json:"yes,omitempty"`
@@ -1514,12 +1587,16 @@ func (x *StageRequest) GetReinstall() bool {
 	return false
 }
 
+// One message of a Stage stream.
 type StageResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Line  *Line                  `protobuf:"bytes,1,opt,name=line,proto3" json:"line,omitempty"`
+	// Progress line.
+	Line *Line `protobuf:"bytes,1,opt,name=line,proto3" json:"line,omitempty"`
 	// True on the final message.
-	Done    bool     `protobuf:"varint,2,opt,name=done,proto3" json:"done,omitempty"`
-	Outcome Outcome  `protobuf:"varint,3,opt,name=outcome,proto3,enum=icebath.plugins.skills.v1.Outcome" json:"outcome,omitempty"`
+	Done bool `protobuf:"varint,2,opt,name=done,proto3" json:"done,omitempty"`
+	// Result, on the final message.
+	Outcome Outcome `protobuf:"varint,3,opt,name=outcome,proto3,enum=icebath.plugins.skills.v1.Outcome" json:"outcome,omitempty"`
+	// The staged install, when the outcome is staged or needs a name.
 	Pending *Pending `protobuf:"bytes,4,opt,name=pending,proto3" json:"pending,omitempty"`
 	// True if retrying with reinstall (for existing installs) or force (for trust-policy blocks) can override the failure.
 	Forceable     bool `protobuf:"varint,5,opt,name=forceable,proto3" json:"forceable,omitempty"`
@@ -1592,10 +1669,13 @@ func (x *StageResponse) GetForceable() bool {
 	return false
 }
 
+// Installs a staged skill.
 type CommitRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Scope *Scope                 `protobuf:"bytes,1,opt,name=scope,proto3" json:"scope,omitempty"`
-	Id    string                 `protobuf:"bytes,2,opt,name=id,proto3" json:"id,omitempty"`
+	// Profile and working directory to act in.
+	Scope *Scope `protobuf:"bytes,1,opt,name=scope,proto3" json:"scope,omitempty"`
+	// ID of the staged install.
+	Id string `protobuf:"bytes,2,opt,name=id,proto3" json:"id,omitempty"`
 	// Target category override; uses the staged category when empty.
 	Category      string `protobuf:"bytes,3,opt,name=category,proto3" json:"category,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -1653,11 +1733,15 @@ func (x *CommitRequest) GetCategory() string {
 	return ""
 }
 
+// One message of a Commit stream.
 type CommitResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Line          *Line                  `protobuf:"bytes,1,opt,name=line,proto3" json:"line,omitempty"`
-	Done          bool                   `protobuf:"varint,2,opt,name=done,proto3" json:"done,omitempty"`
-	Outcome       Outcome                `protobuf:"varint,3,opt,name=outcome,proto3,enum=icebath.plugins.skills.v1.Outcome" json:"outcome,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Progress line.
+	Line *Line `protobuf:"bytes,1,opt,name=line,proto3" json:"line,omitempty"`
+	// True on the final message.
+	Done bool `protobuf:"varint,2,opt,name=done,proto3" json:"done,omitempty"`
+	// Result, on the final message.
+	Outcome       Outcome `protobuf:"varint,3,opt,name=outcome,proto3,enum=icebath.plugins.skills.v1.Outcome" json:"outcome,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1713,10 +1797,12 @@ func (x *CommitResponse) GetOutcome() Outcome {
 	return Outcome_OUTCOME_UNSPECIFIED
 }
 
+// Drops a staged skill.
 type DiscardRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Profile scope that staged the install (only the originating profile can discard it).
-	Scope         *Scope `protobuf:"bytes,1,opt,name=scope,proto3" json:"scope,omitempty"`
+	Scope *Scope `protobuf:"bytes,1,opt,name=scope,proto3" json:"scope,omitempty"`
+	// ID of the staged install.
 	Id            string `protobuf:"bytes,2,opt,name=id,proto3" json:"id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1766,6 +1852,7 @@ func (x *DiscardRequest) GetId() string {
 	return ""
 }
 
+// Answer to Discard.
 type DiscardResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	unknownFields protoimpl.UnknownFields
@@ -1802,9 +1889,11 @@ func (*DiscardResponse) Descriptor() ([]byte, []int) {
 	return file_icebath_plugins_skills_v1_skills_proto_rawDescGZIP(), []int{23}
 }
 
+// Asks which hub skills have updates.
 type CheckRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Scope *Scope                 `protobuf:"bytes,1,opt,name=scope,proto3" json:"scope,omitempty"`
+	// Profile and working directory to act in.
+	Scope *Scope `protobuf:"bytes,1,opt,name=scope,proto3" json:"scope,omitempty"`
 	// Skill name to check, or empty to check all installed hub skills.
 	Name          string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -1855,11 +1944,15 @@ func (x *CheckRequest) GetName() string {
 	return ""
 }
 
+// Update state of one installed hub skill.
 type UpdateCheck struct {
-	state      protoimpl.MessageState `protogen:"open.v1"`
-	Name       string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
-	Identifier string                 `protobuf:"bytes,2,opt,name=identifier,proto3" json:"identifier,omitempty"`
-	Source     string                 `protobuf:"bytes,3,opt,name=source,proto3" json:"source,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Skill name.
+	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	// Identifier the skill was installed from.
+	Identifier string `protobuf:"bytes,2,opt,name=identifier,proto3" json:"identifier,omitempty"`
+	// Source registry of the skill.
+	Source string `protobuf:"bytes,3,opt,name=source,proto3" json:"source,omitempty"`
 	// Status: up_to_date, update_available, unavailable, orphaned, or invalid_install.
 	Status        string `protobuf:"bytes,4,opt,name=status,proto3" json:"status,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -1924,9 +2017,11 @@ func (x *UpdateCheck) GetStatus() string {
 	return ""
 }
 
+// Update state of the installed hub skills.
 type CheckResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Skills        []*UpdateCheck         `protobuf:"bytes,1,rep,name=skills,proto3" json:"skills,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// One entry per checked skill.
+	Skills        []*UpdateCheck `protobuf:"bytes,1,rep,name=skills,proto3" json:"skills,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1968,10 +2063,13 @@ func (x *CheckResponse) GetSkills() []*UpdateCheck {
 	return nil
 }
 
+// Updates installed hub skills.
 type UpdateRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Scope *Scope                 `protobuf:"bytes,1,opt,name=scope,proto3" json:"scope,omitempty"`
-	Name  string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	// Profile and working directory to act in.
+	Scope *Scope `protobuf:"bytes,1,opt,name=scope,proto3" json:"scope,omitempty"`
+	// Skill to update, or empty for every skill with an update.
+	Name string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
 	// If true, overwrites user-modified skills.
 	Force         bool `protobuf:"varint,3,opt,name=force,proto3" json:"force,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -2029,10 +2127,13 @@ func (x *UpdateRequest) GetForce() bool {
 	return false
 }
 
+// One message of an Update stream.
 type UpdateResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Line  *Line                  `protobuf:"bytes,1,opt,name=line,proto3" json:"line,omitempty"`
-	Done  bool                   `protobuf:"varint,2,opt,name=done,proto3" json:"done,omitempty"`
+	// Progress line.
+	Line *Line `protobuf:"bytes,1,opt,name=line,proto3" json:"line,omitempty"`
+	// True on the final message.
+	Done bool `protobuf:"varint,2,opt,name=done,proto3" json:"done,omitempty"`
 	// True if all attempted updates succeeded.
 	Ok            bool `protobuf:"varint,3,opt,name=ok,proto3" json:"ok,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -2090,10 +2191,13 @@ func (x *UpdateResponse) GetOk() bool {
 	return false
 }
 
+// Re-scans installed hub skills.
 type AuditRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Scope *Scope                 `protobuf:"bytes,1,opt,name=scope,proto3" json:"scope,omitempty"`
-	Name  string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	// Profile and working directory to act in.
+	Scope *Scope `protobuf:"bytes,1,opt,name=scope,proto3" json:"scope,omitempty"`
+	// Skill to scan, or empty for every hub skill.
+	Name string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
 	// If true, analyzes Python scripts for dynamic imports and computed code loading.
 	Deep          bool `protobuf:"varint,3,opt,name=deep,proto3" json:"deep,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -2151,11 +2255,15 @@ func (x *AuditRequest) GetDeep() bool {
 	return false
 }
 
+// One message of an Audit stream.
 type AuditResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Line          *Line                  `protobuf:"bytes,1,opt,name=line,proto3" json:"line,omitempty"`
-	Done          bool                   `protobuf:"varint,2,opt,name=done,proto3" json:"done,omitempty"`
-	Ok            bool                   `protobuf:"varint,3,opt,name=ok,proto3" json:"ok,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Progress line.
+	Line *Line `protobuf:"bytes,1,opt,name=line,proto3" json:"line,omitempty"`
+	// True on the final message.
+	Done bool `protobuf:"varint,2,opt,name=done,proto3" json:"done,omitempty"`
+	// True if the audit ran; the log lines report what each scan found.
+	Ok            bool `protobuf:"varint,3,opt,name=ok,proto3" json:"ok,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2211,10 +2319,16 @@ func (x *AuditResponse) GetOk() bool {
 	return false
 }
 
+// Uninstalls a hub skill.
 type UninstallRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Scope         *Scope                 `protobuf:"bytes,1,opt,name=scope,proto3" json:"scope,omitempty"`
-	Name          string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Profile and working directory to act in.
+	Scope *Scope `protobuf:"bytes,1,opt,name=scope,proto3" json:"scope,omitempty"`
+	// Skill name.
+	Name string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,3,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2263,10 +2377,20 @@ func (x *UninstallRequest) GetName() string {
 	return ""
 }
 
+func (x *UninstallRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+// Outcome of an uninstall.
 type UninstallResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Ok            bool                   `protobuf:"varint,1,opt,name=ok,proto3" json:"ok,omitempty"`
-	Message       string                 `protobuf:"bytes,2,opt,name=message,proto3" json:"message,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// True if the skill was uninstalled.
+	Ok bool `protobuf:"varint,1,opt,name=ok,proto3" json:"ok,omitempty"`
+	// What happened.
+	Message       string `protobuf:"bytes,2,opt,name=message,proto3" json:"message,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2315,9 +2439,11 @@ func (x *UninstallResponse) GetMessage() string {
 	return ""
 }
 
+// Publishes a local skill.
 type PublishRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Scope *Scope                 `protobuf:"bytes,1,opt,name=scope,proto3" json:"scope,omitempty"`
+	// Profile and working directory to act in.
+	Scope *Scope `protobuf:"bytes,1,opt,name=scope,proto3" json:"scope,omitempty"`
 	// Skill directory path (relative to the skills directory or absolute).
 	Path string `protobuf:"bytes,2,opt,name=path,proto3" json:"path,omitempty"`
 	// Publish target: github or clawhub.
@@ -2386,11 +2512,15 @@ func (x *PublishRequest) GetRepo() string {
 	return ""
 }
 
+// One message of a Publish stream.
 type PublishResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Line          *Line                  `protobuf:"bytes,1,opt,name=line,proto3" json:"line,omitempty"`
-	Done          bool                   `protobuf:"varint,2,opt,name=done,proto3" json:"done,omitempty"`
-	Ok            bool                   `protobuf:"varint,3,opt,name=ok,proto3" json:"ok,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Progress line.
+	Line *Line `protobuf:"bytes,1,opt,name=line,proto3" json:"line,omitempty"`
+	// True on the final message.
+	Done bool `protobuf:"varint,2,opt,name=done,proto3" json:"done,omitempty"`
+	// True if the skill was published.
+	Ok            bool `protobuf:"varint,3,opt,name=ok,proto3" json:"ok,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2446,9 +2576,11 @@ func (x *PublishResponse) GetOk() bool {
 	return false
 }
 
+// Asks for a snapshot of the installed hub skills and taps.
 type ExportRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Scope         *Scope                 `protobuf:"bytes,1,opt,name=scope,proto3" json:"scope,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Profile and working directory to act in.
+	Scope         *Scope `protobuf:"bytes,1,opt,name=scope,proto3" json:"scope,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2490,12 +2622,15 @@ func (x *ExportRequest) GetScope() *Scope {
 	return nil
 }
 
+// A snapshot of the installed hub skills and taps.
 type ExportResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// JSON-encoded export snapshot.
-	Snapshot      string `protobuf:"bytes,1,opt,name=snapshot,proto3" json:"snapshot,omitempty"`
-	Skills        int32  `protobuf:"varint,2,opt,name=skills,proto3" json:"skills,omitempty"`
-	Taps          int32  `protobuf:"varint,3,opt,name=taps,proto3" json:"taps,omitempty"`
+	Snapshot string `protobuf:"bytes,1,opt,name=snapshot,proto3" json:"snapshot,omitempty"`
+	// Number of skills in the snapshot.
+	Skills int32 `protobuf:"varint,2,opt,name=skills,proto3" json:"skills,omitempty"`
+	// Number of taps in the snapshot.
+	Taps          int32 `protobuf:"varint,3,opt,name=taps,proto3" json:"taps,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2551,9 +2686,11 @@ func (x *ExportResponse) GetTaps() int32 {
 	return 0
 }
 
+// Asks for the skill taps of a profile.
 type TapsRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Scope         *Scope                 `protobuf:"bytes,1,opt,name=scope,proto3" json:"scope,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Profile and working directory to act in.
+	Scope         *Scope `protobuf:"bytes,1,opt,name=scope,proto3" json:"scope,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2595,9 +2732,11 @@ func (x *TapsRequest) GetScope() *Scope {
 	return nil
 }
 
+// A GitHub repository that skills install from.
 type SkillTap struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Repo  string                 `protobuf:"bytes,1,opt,name=repo,proto3" json:"repo,omitempty"`
+	// Repository, as owner/name.
+	Repo string `protobuf:"bytes,1,opt,name=repo,proto3" json:"repo,omitempty"`
 	// Subdirectory path containing skills within the repository.
 	Path          string `protobuf:"bytes,2,opt,name=path,proto3" json:"path,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -2648,9 +2787,11 @@ func (x *SkillTap) GetPath() string {
 	return ""
 }
 
+// The skill taps of a profile.
 type TapsResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Taps          []*SkillTap            `protobuf:"bytes,1,rep,name=taps,proto3" json:"taps,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Configured taps.
+	Taps          []*SkillTap `protobuf:"bytes,1,rep,name=taps,proto3" json:"taps,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2692,11 +2833,15 @@ func (x *TapsResponse) GetTaps() []*SkillTap {
 	return nil
 }
 
+// Adds or removes a skill tap.
 type TapRequest struct {
-	state  protoimpl.MessageState `protogen:"open.v1"`
-	Scope  *Scope                 `protobuf:"bytes,1,opt,name=scope,proto3" json:"scope,omitempty"`
-	Repo   string                 `protobuf:"bytes,2,opt,name=repo,proto3" json:"repo,omitempty"`
-	Remove bool                   `protobuf:"varint,3,opt,name=remove,proto3" json:"remove,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Profile and working directory to act in.
+	Scope *Scope `protobuf:"bytes,1,opt,name=scope,proto3" json:"scope,omitempty"`
+	// Repository, as owner/name.
+	Repo string `protobuf:"bytes,2,opt,name=repo,proto3" json:"repo,omitempty"`
+	// True to remove the tap instead of adding it.
+	Remove bool `protobuf:"varint,3,opt,name=remove,proto3" json:"remove,omitempty"`
 	// Skills subdirectory path; defaults to "skills/" for new taps when empty and preserves existing paths.
 	Path          string `protobuf:"bytes,4,opt,name=path,proto3" json:"path,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -2761,6 +2906,7 @@ func (x *TapRequest) GetPath() string {
 	return ""
 }
 
+// Outcome of adding or removing a tap.
 type TapResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// True if the tap list changed (false for duplicate adds or missing removals).
@@ -2806,12 +2952,15 @@ func (x *TapResponse) GetChanged() bool {
 	return false
 }
 
+// Trusts or untrusts a project directory for project-local skills.
 type TrustRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Scope *Scope                 `protobuf:"bytes,1,opt,name=scope,proto3" json:"scope,omitempty"`
+	// Profile and working directory to act in.
+	Scope *Scope `protobuf:"bytes,1,opt,name=scope,proto3" json:"scope,omitempty"`
 	// Project directory path; defaults to the git repository containing scope.directory when empty.
-	Path          string `protobuf:"bytes,2,opt,name=path,proto3" json:"path,omitempty"`
-	Untrust       bool   `protobuf:"varint,3,opt,name=untrust,proto3" json:"untrust,omitempty"`
+	Path string `protobuf:"bytes,2,opt,name=path,proto3" json:"path,omitempty"`
+	// True to remove the trust instead of adding it.
+	Untrust       bool `protobuf:"varint,3,opt,name=untrust,proto3" json:"untrust,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2867,12 +3016,17 @@ func (x *TrustRequest) GetUntrust() bool {
 	return false
 }
 
+// Outcome of trusting or untrusting a project directory.
 type TrustResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Lines []*Line                `protobuf:"bytes,1,rep,name=lines,proto3" json:"lines,omitempty"`
-	Ok    bool                   `protobuf:"varint,2,opt,name=ok,proto3" json:"ok,omitempty"`
+	// Lines describing what was found and done.
+	Lines []*Line `protobuf:"bytes,1,rep,name=lines,proto3" json:"lines,omitempty"`
+	// True if the request succeeded, including when nothing needed to change.
+	Ok bool `protobuf:"varint,2,opt,name=ok,proto3" json:"ok,omitempty"`
 	// One- or two-sentence summary of the action taken.
-	Said          string `protobuf:"bytes,3,opt,name=said,proto3" json:"said,omitempty"`
+	Said string `protobuf:"bytes,3,opt,name=said,proto3" json:"said,omitempty"`
+	// True if the trusted project folders changed.
+	Changed       bool `protobuf:"varint,4,opt,name=changed,proto3" json:"changed,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2928,10 +3082,17 @@ func (x *TrustResponse) GetSaid() string {
 	return ""
 }
 
+func (x *TrustResponse) GetChanged() bool {
+	if x != nil {
+		return x.Changed
+	}
+	return false
+}
+
 // Target profile and working directory for resolving project-local skills.
 type Scope struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Target profile name; defaults to the active profile when empty.
+	// Target profile name; defaults to the window's profile, else the server's active profile, if empty.
 	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	// Working directory for detecting trusted project skills; omit when not inside a project.
 	Directory     string `protobuf:"bytes,2,opt,name=directory,proto3" json:"directory,omitempty"`
@@ -2983,10 +3144,12 @@ func (x *Scope) GetDirectory() string {
 	return ""
 }
 
+// A skill the agent can load.
 type Skill struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Skill identifier used by the agent to load it.
-	Name        string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	// One-line description of the skill.
 	Description string `protobuf:"bytes,2,opt,name=description,proto3" json:"description,omitempty"`
 	// Category subdirectory, or empty if uncategorized.
 	Category string `protobuf:"bytes,3,opt,name=category,proto3" json:"category,omitempty"`
@@ -2996,7 +3159,7 @@ type Skill struct {
 	Trust string `protobuf:"bytes,5,opt,name=trust,proto3" json:"trust,omitempty"`
 	// True if enabled across all surfaces.
 	Enabled bool `protobuf:"varint,6,opt,name=enabled,proto3" json:"enabled,omitempty"`
-	// Specific surfaces where this skill is disabled.
+	// Surfaces that turn this skill off in their own list, by the names ListResponse.surfaces gives them.
 	DisabledOn []string `protobuf:"bytes,7,rep,name=disabled_on,json=disabledOn,proto3" json:"disabled_on,omitempty"`
 	// Path to the skill's SKILL.md file.
 	Path string `protobuf:"bytes,8,opt,name=path,proto3" json:"path,omitempty"`
@@ -3008,17 +3171,21 @@ type Skill struct {
 	Command string `protobuf:"bytes,11,opt,name=command,proto3" json:"command,omitempty"`
 	// Reason the slash command is unavailable, or empty if available or unexpected.
 	CommandNote string `protobuf:"bytes,12,opt,name=command_note,json=commandNote,proto3" json:"command_note,omitempty"`
-	UseCount    int64  `protobuf:"varint,13,opt,name=use_count,json=useCount,proto3" json:"use_count,omitempty"`
-	ViewCount   int64  `protobuf:"varint,14,opt,name=view_count,json=viewCount,proto3" json:"view_count,omitempty"`
-	PatchCount  int64  `protobuf:"varint,15,opt,name=patch_count,json=patchCount,proto3" json:"patch_count,omitempty"`
+	// Times the agent used the skill.
+	UseCount int64 `protobuf:"varint,13,opt,name=use_count,json=useCount,proto3" json:"use_count,omitempty"`
+	// Times the agent viewed the skill.
+	ViewCount int64 `protobuf:"varint,14,opt,name=view_count,json=viewCount,proto3" json:"view_count,omitempty"`
+	// Times the agent patched the skill.
+	PatchCount int64 `protobuf:"varint,15,opt,name=patch_count,json=patchCount,proto3" json:"patch_count,omitempty"`
 	// Timestamp of last use, view, or patch; unset if never accessed.
 	LastActivity *timestamppb.Timestamp `protobuf:"bytes,16,opt,name=last_activity,json=lastActivity,proto3" json:"last_activity,omitempty"`
 	// Lifecycle state: active, stale, or archived.
-	State  string `protobuf:"bytes,17,opt,name=state,proto3" json:"state,omitempty"`
-	Pinned bool   `protobuf:"varint,18,opt,name=pinned,proto3" json:"pinned,omitempty"`
+	State string `protobuf:"bytes,17,opt,name=state,proto3" json:"state,omitempty"`
+	// True if protected from automatic curator archiving and deletion.
+	Pinned bool `protobuf:"varint,18,opt,name=pinned,proto3" json:"pinned,omitempty"`
 	// True if locked against agent edits.
 	Locked bool `protobuf:"varint,19,opt,name=locked,proto3" json:"locked,omitempty"`
-	// Standardized UI status label: On, Off, Off in this app, or Always on.
+	// Availability on the surface asked about: On, Off, Off in this app (turned off for that surface only), or Always on (essential).
 	Shown string `protobuf:"bytes,20,opt,name=shown,proto3" json:"shown,omitempty"`
 	// Human-readable category title ("Other" if uncategorized).
 	CategoryTitle string `protobuf:"bytes,21,opt,name=category_title,json=categoryTitle,proto3" json:"category_title,omitempty"`
@@ -3212,10 +3379,13 @@ func (x *Skill) GetPythonSets() []*PythonSet {
 	return nil
 }
 
+// Asks for the skills of a profile.
 type ListRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Scope *Scope                 `protobuf:"bytes,1,opt,name=scope,proto3" json:"scope,omitempty"`
-	// UI surface (such as tui) used to compute surface-specific "Off in this app" state; checks global state only when empty.
+	// Profile and working directory to act in.
+	Scope *Scope `protobuf:"bytes,1,opt,name=scope,proto3" json:"scope,omitempty"`
+	// Surface for the "Off in this app" states, by any name of a surface the response lists, or empty to check the global state only.
+	// Web and webapp, gui and desktop, and cli and oneshot are two names for one client kind.
 	Surface       string `protobuf:"bytes,2,opt,name=surface,proto3" json:"surface,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -3272,10 +3442,12 @@ type Category struct {
 	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
 	// Human-readable category title.
 	Title string `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
-	// Standardized status label: "On", "Off", or "<on> of <total> on".
+	// Summary of the category's availability: "On", "Off", or "<on> of <total> on".
 	State string `protobuf:"bytes,3,opt,name=state,proto3" json:"state,omitempty"`
-	On    int32  `protobuf:"varint,4,opt,name=on,proto3" json:"on,omitempty"`
-	Total int32  `protobuf:"varint,5,opt,name=total,proto3" json:"total,omitempty"`
+	// Number of the category's skills that are on.
+	On int32 `protobuf:"varint,4,opt,name=on,proto3" json:"on,omitempty"`
+	// Number of skills in the category.
+	Total int32 `protobuf:"varint,5,opt,name=total,proto3" json:"total,omitempty"`
 	// Category description from directory metadata, or empty if unset.
 	About         string `protobuf:"bytes,6,opt,name=about,proto3" json:"about,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -3354,29 +3526,35 @@ func (x *Category) GetAbout() string {
 	return ""
 }
 
+// The skills of a profile.
 type ListResponse struct {
-	state  protoimpl.MessageState `protogen:"open.v1"`
-	Skills []*Skill               `protobuf:"bytes,1,rep,name=skills,proto3" json:"skills,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Every skill the profile can load.
+	Skills []*Skill `protobuf:"bytes,1,rep,name=skills,proto3" json:"skills,omitempty"`
 	// Surfaces supporting per-surface skill toggles.
 	Surfaces []*Surface `protobuf:"bytes,2,rep,name=surfaces,proto3" json:"surfaces,omitempty"`
-	// Display path where new skills are created.
+	// Path where new skills are created.
 	CreateDir string `protobuf:"bytes,3,opt,name=create_dir,json=createDir,proto3" json:"create_dir,omitempty"`
 	// Profile skills directory path.
 	SkillsDir string `protobuf:"bytes,4,opt,name=skills_dir,json=skillsDir,proto3" json:"skills_dir,omitempty"`
 	// True if the profile opted out of bundled skill seeding.
 	OptedOut bool `protobuf:"varint,7,opt,name=opted_out,json=optedOut,proto3" json:"opted_out,omitempty"`
-	// Skill categories in display order with enabled counts.
+	// Skill categories ordered by title, uncategorized last, with enabled counts.
 	Categories []*Category `protobuf:"bytes,8,rep,name=categories,proto3" json:"categories,omitempty"`
 	// Configured trusted project directories.
 	Trusted []string `protobuf:"bytes,9,rep,name=trusted,proto3" json:"trusted,omitempty"`
-	// Git project root for scope.directory (empty if none or disabled), trust flag, and project skill count.
-	Project        string `protobuf:"bytes,10,opt,name=project,proto3" json:"project,omitempty"`
-	ProjectTrusted bool   `protobuf:"varint,11,opt,name=project_trusted,json=projectTrusted,proto3" json:"project_trusted,omitempty"`
-	ProjectSkills  int32  `protobuf:"varint,12,opt,name=project_skills,json=projectSkills,proto3" json:"project_skills,omitempty"`
-	// Counts of declared skill secrets and config settings.
+	// Git project root for scope.directory, or empty if none or disabled.
+	Project string `protobuf:"bytes,10,opt,name=project,proto3" json:"project,omitempty"`
+	// True if that project root is trusted.
+	ProjectTrusted bool `protobuf:"varint,11,opt,name=project_trusted,json=projectTrusted,proto3" json:"project_trusted,omitempty"`
+	// Number of skills the project root holds.
+	ProjectSkills int32 `protobuf:"varint,12,opt,name=project_skills,json=projectSkills,proto3" json:"project_skills,omitempty"`
+	// Number of declared skill secrets.
 	Secrets int32 `protobuf:"varint,13,opt,name=secrets,proto3" json:"secrets,omitempty"`
-	Values  int32 `protobuf:"varint,14,opt,name=values,proto3" json:"values,omitempty"`
-	// Remote execution environment description when commands run off-host (out of reach of local Python sets), or empty if running locally.
+	// Number of declared skill config settings.
+	Values int32 `protobuf:"varint,14,opt,name=values,proto3" json:"values,omitempty"`
+	// Remote execution environment description when commands run off-host (out of reach of local Python sets), or empty if running
+	// locally.
 	Remote string `protobuf:"bytes,15,opt,name=remote,proto3" json:"remote,omitempty"`
 	// Number of queued skill writes awaiting approval.
 	Waiting       int32 `protobuf:"varint,16,opt,name=waiting,proto3" json:"waiting,omitempty"`
@@ -3512,10 +3690,13 @@ func (x *ListResponse) GetWaiting() int32 {
 	return 0
 }
 
+// A surface with its own list of skills that are off.
 type Surface struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
-	Title         string                 `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Surface name: tui, cli, webapp, desktop or mobile, each a client kind, or local for any other client.
+	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	// Human-readable name of the surface.
+	Title         string `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3564,10 +3745,16 @@ func (x *Surface) GetTitle() string {
 	return ""
 }
 
+// Asks for one skill.
 type ShowRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Scope         *Scope                 `protobuf:"bytes,1,opt,name=scope,proto3" json:"scope,omitempty"`
-	Name          string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Profile and working directory to act in.
+	Scope *Scope `protobuf:"bytes,1,opt,name=scope,proto3" json:"scope,omitempty"`
+	// Skill name.
+	Name string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	// Surface for the "Off in this app" state in skill.shown, by any name of a surface ListResponse.surfaces lists, or empty to check the
+	// global state only.
+	Surface       string `protobuf:"bytes,3,opt,name=surface,proto3" json:"surface,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3616,11 +3803,22 @@ func (x *ShowRequest) GetName() string {
 	return ""
 }
 
+func (x *ShowRequest) GetSurface() string {
+	if x != nil {
+		return x.Surface
+	}
+	return ""
+}
+
+// Advisory lint or quality finding about a skill.
 type Finding struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Severity      string                 `protobuf:"bytes,1,opt,name=severity,proto3" json:"severity,omitempty"`
-	Rule          string                 `protobuf:"bytes,2,opt,name=rule,proto3" json:"rule,omitempty"`
-	Message       string                 `protobuf:"bytes,3,opt,name=message,proto3" json:"message,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Severity of the finding.
+	Severity string `protobuf:"bytes,1,opt,name=severity,proto3" json:"severity,omitempty"`
+	// Rule that found it.
+	Rule string `protobuf:"bytes,2,opt,name=rule,proto3" json:"rule,omitempty"`
+	// What the finding is.
+	Message       string `protobuf:"bytes,3,opt,name=message,proto3" json:"message,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3676,10 +3874,12 @@ func (x *Finding) GetMessage() string {
 	return ""
 }
 
+// One skill as the agent loads it.
 type ShowResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Skill *Skill                 `protobuf:"bytes,1,opt,name=skill,proto3" json:"skill,omitempty"`
-	// Rendered SKILL.md content as seen by the agent.
+	// The skill.
+	Skill *Skill `protobuf:"bytes,1,opt,name=skill,proto3" json:"skill,omitempty"`
+	// SKILL.md content after template expansion, as the agent sees it.
 	Content string `protobuf:"bytes,2,opt,name=content,proto3" json:"content,omitempty"`
 	// Skill directory path, or empty for single-file markdown skills.
 	Dir string `protobuf:"bytes,3,opt,name=dir,proto3" json:"dir,omitempty"`
@@ -3688,9 +3888,11 @@ type ShowResponse struct {
 	// Readiness status: available, setup_needed, or unsupported.
 	Readiness string `protobuf:"bytes,5,opt,name=readiness,proto3" json:"readiness,omitempty"`
 	// Missing setup requirements, or empty if ready.
-	SetupNote string   `protobuf:"bytes,6,opt,name=setup_note,json=setupNote,proto3" json:"setup_note,omitempty"`
-	Tags      []string `protobuf:"bytes,7,rep,name=tags,proto3" json:"tags,omitempty"`
-	Related   []string `protobuf:"bytes,8,rep,name=related,proto3" json:"related,omitempty"`
+	SetupNote string `protobuf:"bytes,6,opt,name=setup_note,json=setupNote,proto3" json:"setup_note,omitempty"`
+	// Tags the skill declares.
+	Tags []string `protobuf:"bytes,7,rep,name=tags,proto3" json:"tags,omitempty"`
+	// Related skills the skill names.
+	Related []string `protobuf:"bytes,8,rep,name=related,proto3" json:"related,omitempty"`
 	// Advisory lint or quality findings.
 	Findings []*Finding `protobuf:"bytes,9,rep,name=findings,proto3" json:"findings,omitempty"`
 	// Scheduled automation blueprint declared by the skill, if any.
@@ -3810,16 +4012,20 @@ func (x *ShowResponse) GetBlueprintError() string {
 
 // Scheduled automation template declared by a skill.
 type Blueprint struct {
-	state    protoimpl.MessageState `protogen:"open.v1"`
-	Schedule string                 `protobuf:"bytes,1,opt,name=schedule,proto3" json:"schedule,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Schedule of the job, as written in the skill.
+	Schedule string `protobuf:"bytes,1,opt,name=schedule,proto3" json:"schedule,omitempty"`
 	// Delivery destination ("origin" uses the setup channel).
 	Deliver string `protobuf:"bytes,2,opt,name=deliver,proto3" json:"deliver,omitempty"`
 	// Scheduled run prompt override, or empty to use the skill default.
 	Prompt string `protobuf:"bytes,3,opt,name=prompt,proto3" json:"prompt,omitempty"`
 	// If true, runs the skill script directly without invoking the agent.
-	NoAgent       bool     `protobuf:"varint,4,opt,name=no_agent,json=noAgent,proto3" json:"no_agent,omitempty"`
-	Model         string   `protobuf:"bytes,5,opt,name=model,proto3" json:"model,omitempty"`
-	Provider      string   `protobuf:"bytes,6,opt,name=provider,proto3" json:"provider,omitempty"`
+	NoAgent bool `protobuf:"varint,4,opt,name=no_agent,json=noAgent,proto3" json:"no_agent,omitempty"`
+	// Model the job runs with, or empty for the profile default.
+	Model string `protobuf:"bytes,5,opt,name=model,proto3" json:"model,omitempty"`
+	// Provider the job runs with, or empty for the profile default.
+	Provider string `protobuf:"bytes,6,opt,name=provider,proto3" json:"provider,omitempty"`
+	// Toolsets the job may use.
 	Toolsets      []string `protobuf:"bytes,7,rep,name=toolsets,proto3" json:"toolsets,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -3904,12 +4110,17 @@ func (x *Blueprint) GetToolsets() []string {
 	return nil
 }
 
+// Turns skills on or off.
 type ToggleRequest struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Scope   *Scope                 `protobuf:"bytes,1,opt,name=scope,proto3" json:"scope,omitempty"`
-	Names   []string               `protobuf:"bytes,2,rep,name=names,proto3" json:"names,omitempty"`
-	Enabled bool                   `protobuf:"varint,3,opt,name=enabled,proto3" json:"enabled,omitempty"`
-	// Target UI surface for per-surface toggle, or empty to toggle globally.
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Profile and working directory to act in.
+	Scope *Scope `protobuf:"bytes,1,opt,name=scope,proto3" json:"scope,omitempty"`
+	// Skill names.
+	Names []string `protobuf:"bytes,2,rep,name=names,proto3" json:"names,omitempty"`
+	// True to turn the skills on, false to turn them off.
+	Enabled bool `protobuf:"varint,3,opt,name=enabled,proto3" json:"enabled,omitempty"`
+	// The only surface to toggle the skills for, by any name of a surface ListResponse.surfaces lists, such as webapp or local, or empty
+	// to toggle them everywhere.
 	Surface       string `protobuf:"bytes,4,opt,name=surface,proto3" json:"surface,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -3973,12 +4184,15 @@ func (x *ToggleRequest) GetSurface() string {
 	return ""
 }
 
+// Outcome of turning skills on or off.
 type ToggleResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Skill names actually modified (essential skills are never modified).
-	Changed  []string `protobuf:"bytes,1,rep,name=changed,proto3" json:"changed,omitempty"`
-	Enabled  int32    `protobuf:"varint,2,opt,name=enabled,proto3" json:"enabled,omitempty"`
-	Disabled int32    `protobuf:"varint,3,opt,name=disabled,proto3" json:"disabled,omitempty"`
+	Changed []string `protobuf:"bytes,1,rep,name=changed,proto3" json:"changed,omitempty"`
+	// Number of loadable skills now on.
+	Enabled int32 `protobuf:"varint,2,opt,name=enabled,proto3" json:"enabled,omitempty"`
+	// Number of loadable skills now off.
+	Disabled int32 `protobuf:"varint,3,opt,name=disabled,proto3" json:"disabled,omitempty"`
 	// One-sentence summary of the toggle result.
 	Said          string `protobuf:"bytes,4,opt,name=said,proto3" json:"said,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -4043,19 +4257,31 @@ func (x *ToggleResponse) GetSaid() string {
 	return ""
 }
 
+// Results of syncing built-in skills into a profile.
 type Synced struct {
-	state      protoimpl.MessageState `protogen:"open.v1"`
-	Copied     []string               `protobuf:"bytes,1,rep,name=copied,proto3" json:"copied,omitempty"`
-	Updated    []string               `protobuf:"bytes,2,rep,name=updated,proto3" json:"updated,omitempty"`
-	Skipped    int32                  `protobuf:"varint,3,opt,name=skipped,proto3" json:"skipped,omitempty"`
-	Modified   []string               `protobuf:"bytes,4,rep,name=modified,proto3" json:"modified,omitempty"`
-	Cleaned    []string               `protobuf:"bytes,5,rep,name=cleaned,proto3" json:"cleaned,omitempty"`
-	Suppressed []string               `protobuf:"bytes,6,rep,name=suppressed,proto3" json:"suppressed,omitempty"`
-	Relocated  []string               `protobuf:"bytes,7,rep,name=relocated,proto3" json:"relocated,omitempty"`
-	Deferred   []string               `protobuf:"bytes,8,rep,name=deferred,proto3" json:"deferred,omitempty"`
-	Backfilled []string               `protobuf:"bytes,9,rep,name=backfilled,proto3" json:"backfilled,omitempty"`
-	Total      int32                  `protobuf:"varint,10,opt,name=total,proto3" json:"total,omitempty"`
-	OptedOut   bool                   `protobuf:"varint,11,opt,name=opted_out,json=optedOut,proto3" json:"opted_out,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Newly copied skills.
+	Copied []string `protobuf:"bytes,1,rep,name=copied,proto3" json:"copied,omitempty"`
+	// Unmodified tracked skills updated to a newer bundled version.
+	Updated []string `protobuf:"bytes,2,rep,name=updated,proto3" json:"updated,omitempty"`
+	// Number of skills left unchanged or skipped.
+	Skipped int32 `protobuf:"varint,3,opt,name=skipped,proto3" json:"skipped,omitempty"`
+	// User-modified skills preserved as they are.
+	Modified []string `protobuf:"bytes,4,rep,name=modified,proto3" json:"modified,omitempty"`
+	// Skills removed upstream and pruned from the manifest.
+	Cleaned []string `protobuf:"bytes,5,rep,name=cleaned,proto3" json:"cleaned,omitempty"`
+	// Skills the curator suppressed, so they were skipped.
+	Suppressed []string `protobuf:"bytes,6,rep,name=suppressed,proto3" json:"suppressed,omitempty"`
+	// Unmodified skills moved to match new bundled paths.
+	Relocated []string `protobuf:"bytes,7,rep,name=relocated,proto3" json:"relocated,omitempty"`
+	// Skills deferred to external directories.
+	Deferred []string `protobuf:"bytes,8,rep,name=deferred,proto3" json:"deferred,omitempty"`
+	// Hand-installed optional skills recorded in the hub lock.
+	Backfilled []string `protobuf:"bytes,9,rep,name=backfilled,proto3" json:"backfilled,omitempty"`
+	// Number of bundled skills evaluated.
+	Total int32 `protobuf:"varint,10,opt,name=total,proto3" json:"total,omitempty"`
+	// True if the profile opted out of non-essential bundled skills.
+	OptedOut bool `protobuf:"varint,11,opt,name=opted_out,json=optedOut,proto3" json:"opted_out,omitempty"`
 	// Errors or manual follow-up items, one sentence each.
 	Problems      []string `protobuf:"bytes,12,rep,name=problems,proto3" json:"problems,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -4176,10 +4402,13 @@ func (x *Synced) GetProblems() []string {
 	return nil
 }
 
+// Resets a built-in skill.
 type ResetRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Scope *Scope                 `protobuf:"bytes,1,opt,name=scope,proto3" json:"scope,omitempty"`
-	Name  string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	// Profile and working directory to act in.
+	Scope *Scope `protobuf:"bytes,1,opt,name=scope,proto3" json:"scope,omitempty"`
+	// Skill name.
+	Name string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
 	// If true, overwrites the profile copy with the shipped version.
 	Restore       bool `protobuf:"varint,3,opt,name=restore,proto3" json:"restore,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -4237,10 +4466,13 @@ func (x *ResetRequest) GetRestore() bool {
 	return false
 }
 
+// Outcome of resetting a built-in skill.
 type ResetResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Message       string                 `protobuf:"bytes,1,opt,name=message,proto3" json:"message,omitempty"`
-	Synced        *Synced                `protobuf:"bytes,2,opt,name=synced,proto3" json:"synced,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// What happened.
+	Message string `protobuf:"bytes,1,opt,name=message,proto3" json:"message,omitempty"`
+	// Results of the sync the reset ran.
+	Synced        *Synced `protobuf:"bytes,2,opt,name=synced,proto3" json:"synced,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -4289,9 +4521,11 @@ func (x *ResetResponse) GetSynced() *Synced {
 	return nil
 }
 
+// Asks for the built-in skills the user modified.
 type ModifiedRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Scope         *Scope                 `protobuf:"bytes,1,opt,name=scope,proto3" json:"scope,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Profile and working directory to act in.
+	Scope         *Scope `protobuf:"bytes,1,opt,name=scope,proto3" json:"scope,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -4333,9 +4567,11 @@ func (x *ModifiedRequest) GetScope() *Scope {
 	return nil
 }
 
+// The built-in skills the user modified.
 type ModifiedResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Names         []string               `protobuf:"bytes,1,rep,name=names,proto3" json:"names,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Skill names.
+	Names         []string `protobuf:"bytes,1,rep,name=names,proto3" json:"names,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -4377,10 +4613,13 @@ func (x *ModifiedResponse) GetNames() []string {
 	return nil
 }
 
+// Asks for the differences between a built-in skill and its shipped version.
 type DiffRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Scope         *Scope                 `protobuf:"bytes,1,opt,name=scope,proto3" json:"scope,omitempty"`
-	Name          string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Profile and working directory to act in.
+	Scope *Scope `protobuf:"bytes,1,opt,name=scope,proto3" json:"scope,omitempty"`
+	// Skill name.
+	Name          string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -4429,9 +4668,11 @@ func (x *DiffRequest) GetName() string {
 	return ""
 }
 
+// Difference of one file of a skill.
 type FileDiff struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Path  string                 `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`
+	// File path relative to the skill directory.
+	Path string `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`
 	// Change type: added, removed, modified, or binary.
 	Status string `protobuf:"bytes,2,opt,name=status,proto3" json:"status,omitempty"`
 	// Unified diff text for modified files.
@@ -4491,9 +4732,11 @@ func (x *FileDiff) GetDiff() string {
 	return ""
 }
 
+// The differences between a built-in skill and its shipped version.
 type DiffResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Files         []*FileDiff            `protobuf:"bytes,1,rep,name=files,proto3" json:"files,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// One entry per changed file.
+	Files         []*FileDiff `protobuf:"bytes,1,rep,name=files,proto3" json:"files,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -4535,9 +4778,11 @@ func (x *DiffResponse) GetFiles() []*FileDiff {
 	return nil
 }
 
+// Opts a profile in or out of built-in skill seeding.
 type OptOutRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Scope *Scope                 `protobuf:"bytes,1,opt,name=scope,proto3" json:"scope,omitempty"`
+	// Profile and working directory to act in.
+	Scope *Scope `protobuf:"bytes,1,opt,name=scope,proto3" json:"scope,omitempty"`
 	// True to opt out of built-in skill seeding; false to opt back in.
 	Out bool `protobuf:"varint,2,opt,name=out,proto3" json:"out,omitempty"`
 	// When opting out, also removes unmodified built-in skills.
@@ -4615,10 +4860,13 @@ func (x *OptOutRequest) GetSync() bool {
 	return false
 }
 
+// A built-in skill that opting out kept.
 type KeptSkill struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
-	Reason        string                 `protobuf:"bytes,2,opt,name=reason,proto3" json:"reason,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Skill name.
+	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	// Why it was kept, such as user modifications or a failed delete.
+	Reason        string `protobuf:"bytes,2,opt,name=reason,proto3" json:"reason,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -4667,15 +4915,19 @@ func (x *KeptSkill) GetReason() string {
 	return ""
 }
 
+// Outcome of opting in or out of built-in skill seeding.
 type OptOutResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// One-sentence summary of the state change (or no-op).
 	Message string `protobuf:"bytes,1,opt,name=message,proto3" json:"message,omitempty"`
 	// Path to the opt-out marker file.
-	Marker  string       `protobuf:"bytes,2,opt,name=marker,proto3" json:"marker,omitempty"`
-	Removed []string     `protobuf:"bytes,3,rep,name=removed,proto3" json:"removed,omitempty"`
-	Kept    []*KeptSkill `protobuf:"bytes,4,rep,name=kept,proto3" json:"kept,omitempty"`
-	Synced  *Synced      `protobuf:"bytes,5,opt,name=synced,proto3" json:"synced,omitempty"`
+	Marker string `protobuf:"bytes,2,opt,name=marker,proto3" json:"marker,omitempty"`
+	// Built-in skills removed, or that would be removed in a dry run.
+	Removed []string `protobuf:"bytes,3,rep,name=removed,proto3" json:"removed,omitempty"`
+	// Built-in skills kept.
+	Kept []*KeptSkill `protobuf:"bytes,4,rep,name=kept,proto3" json:"kept,omitempty"`
+	// Results of the sync that opting back in ran.
+	Synced *Synced `protobuf:"bytes,5,opt,name=synced,proto3" json:"synced,omitempty"`
 	// True if the opt-out state changed.
 	Changed       bool `protobuf:"varint,6,opt,name=changed,proto3" json:"changed,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -4754,12 +5006,15 @@ func (x *OptOutResponse) GetChanged() bool {
 	return false
 }
 
+// Repairs official optional skills.
 type RepairRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Scope *Scope                 `protobuf:"bytes,1,opt,name=scope,proto3" json:"scope,omitempty"`
+	// Profile and working directory to act in.
+	Scope *Scope `protobuf:"bytes,1,opt,name=scope,proto3" json:"scope,omitempty"`
 	// Official optional skill name, or empty for all.
-	Name          string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
-	Restore       bool   `protobuf:"varint,3,opt,name=restore,proto3" json:"restore,omitempty"`
+	Name string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	// True to restore the official copies, backing up conflicting ones first.
+	Restore       bool `protobuf:"varint,3,opt,name=restore,proto3" json:"restore,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -4815,12 +5070,17 @@ func (x *RepairRequest) GetRestore() bool {
 	return false
 }
 
+// Outcome of repairing official optional skills.
 type RepairResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Restored      []string               `protobuf:"bytes,1,rep,name=restored,proto3" json:"restored,omitempty"`
-	Backfilled    []string               `protobuf:"bytes,2,rep,name=backfilled,proto3" json:"backfilled,omitempty"`
-	BackedUp      []string               `protobuf:"bytes,3,rep,name=backed_up,json=backedUp,proto3" json:"backed_up,omitempty"`
-	BackupDir     string                 `protobuf:"bytes,4,opt,name=backup_dir,json=backupDir,proto3" json:"backup_dir,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Skills restored from their official copies.
+	Restored []string `protobuf:"bytes,1,rep,name=restored,proto3" json:"restored,omitempty"`
+	// Skills recorded in the hub lock.
+	Backfilled []string `protobuf:"bytes,2,rep,name=backfilled,proto3" json:"backfilled,omitempty"`
+	// Relative paths of conflicting copies moved aside to backups.
+	BackedUp []string `protobuf:"bytes,3,rep,name=backed_up,json=backedUp,proto3" json:"backed_up,omitempty"`
+	// Backup directory path, or empty if no backups were created.
+	BackupDir     string `protobuf:"bytes,4,opt,name=backup_dir,json=backupDir,proto3" json:"backup_dir,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -4883,9 +5143,11 @@ func (x *RepairResponse) GetBackupDir() string {
 	return ""
 }
 
+// Rescans the skills of a profile.
 type ReloadRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Scope         *Scope                 `protobuf:"bytes,1,opt,name=scope,proto3" json:"scope,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Profile and working directory to act in.
+	Scope         *Scope `protobuf:"bytes,1,opt,name=scope,proto3" json:"scope,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -4927,10 +5189,13 @@ func (x *ReloadRequest) GetScope() *Scope {
 	return nil
 }
 
+// A skill or bundle slash command.
 type Command struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
-	Description   string                 `protobuf:"bytes,2,opt,name=description,proto3" json:"description,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Command name without the leading slash.
+	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	// What the command does.
+	Description   string `protobuf:"bytes,2,opt,name=description,proto3" json:"description,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -4979,10 +5244,13 @@ func (x *Command) GetDescription() string {
 	return ""
 }
 
+// Slash commands that a rescan added or removed.
 type ReloadResponse struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Added   []*Command             `protobuf:"bytes,1,rep,name=added,proto3" json:"added,omitempty"`
-	Removed []*Command             `protobuf:"bytes,2,rep,name=removed,proto3" json:"removed,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Commands added.
+	Added []*Command `protobuf:"bytes,1,rep,name=added,proto3" json:"added,omitempty"`
+	// Commands removed.
+	Removed []*Command `protobuf:"bytes,2,rep,name=removed,proto3" json:"removed,omitempty"`
 	// Total active skill and bundle slash commands after reload.
 	Total         int32 `protobuf:"varint,3,opt,name=total,proto3" json:"total,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -5040,9 +5308,11 @@ func (x *ReloadResponse) GetTotal() int32 {
 	return 0
 }
 
+// Asks for the skill bundles of a profile.
 type BundlesRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Scope         *Scope                 `protobuf:"bytes,1,opt,name=scope,proto3" json:"scope,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Profile and working directory to act in.
+	Scope         *Scope `protobuf:"bytes,1,opt,name=scope,proto3" json:"scope,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -5084,15 +5354,23 @@ func (x *BundlesRequest) GetScope() *Scope {
 	return nil
 }
 
+// Skills grouped under one slash command.
 type Bundle struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Name  string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	// Bundle name.
+	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
 	// Slash command name without the leading slash.
-	Slug          string   `protobuf:"bytes,2,opt,name=slug,proto3" json:"slug,omitempty"`
-	Skills        []string `protobuf:"bytes,3,rep,name=skills,proto3" json:"skills,omitempty"`
-	Path          string   `protobuf:"bytes,4,opt,name=path,proto3" json:"path,omitempty"`
-	Description   string   `protobuf:"bytes,5,opt,name=description,proto3" json:"description,omitempty"`
-	Instruction   string   `protobuf:"bytes,6,opt,name=instruction,proto3" json:"instruction,omitempty"`
+	Slug string `protobuf:"bytes,2,opt,name=slug,proto3" json:"slug,omitempty"`
+	// Skills the bundle loads.
+	Skills []string `protobuf:"bytes,3,rep,name=skills,proto3" json:"skills,omitempty"`
+	// Path of the bundle's definition file.
+	Path string `protobuf:"bytes,4,opt,name=path,proto3" json:"path,omitempty"`
+	// What the bundle is for.
+	Description string `protobuf:"bytes,5,opt,name=description,proto3" json:"description,omitempty"`
+	// Instruction sent to the model alongside the loaded skills.
+	Instruction string `protobuf:"bytes,6,opt,name=instruction,proto3" json:"instruction,omitempty"`
+	// Why the bundle's slash command does not run, because a built-in command or a skill holds the same name, or empty when it runs.
+	CommandNote   string `protobuf:"bytes,7,opt,name=command_note,json=commandNote,proto3" json:"command_note,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -5169,9 +5447,18 @@ func (x *Bundle) GetInstruction() string {
 	return ""
 }
 
+func (x *Bundle) GetCommandNote() string {
+	if x != nil {
+		return x.CommandNote
+	}
+	return ""
+}
+
+// The skill bundles of a profile.
 type BundlesResponse struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Bundles []*Bundle              `protobuf:"bytes,1,rep,name=bundles,proto3" json:"bundles,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Every bundle.
+	Bundles []*Bundle `protobuf:"bytes,1,rep,name=bundles,proto3" json:"bundles,omitempty"`
 	// Directory storing bundle definitions.
 	Dir           string `protobuf:"bytes,2,opt,name=dir,proto3" json:"dir,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -5222,15 +5509,28 @@ func (x *BundlesResponse) GetDir() string {
 	return ""
 }
 
+// Saves a skill bundle.
 type SaveBundleRequest struct {
-	state       protoimpl.MessageState `protogen:"open.v1"`
-	Scope       *Scope                 `protobuf:"bytes,1,opt,name=scope,proto3" json:"scope,omitempty"`
-	Name        string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
-	Skills      []string               `protobuf:"bytes,3,rep,name=skills,proto3" json:"skills,omitempty"`
-	Description string                 `protobuf:"bytes,4,opt,name=description,proto3" json:"description,omitempty"`
-	Instruction string                 `protobuf:"bytes,5,opt,name=instruction,proto3" json:"instruction,omitempty"`
-	// If true, replaces an existing bundle with the same name.
-	Overwrite     bool `protobuf:"varint,6,opt,name=overwrite,proto3" json:"overwrite,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Profile and working directory to act in.
+	Scope *Scope `protobuf:"bytes,1,opt,name=scope,proto3" json:"scope,omitempty"`
+	// Bundle name. Its slash command is the name in lower case with hyphens.
+	Name string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	// Skills the bundle loads. A rename with an empty list keeps the renamed bundle's skills, description and instruction.
+	Skills []string `protobuf:"bytes,3,rep,name=skills,proto3" json:"skills,omitempty"`
+	// What the bundle is for.
+	Description string `protobuf:"bytes,4,opt,name=description,proto3" json:"description,omitempty"`
+	// Instruction sent to the model alongside the loaded skills.
+	Instruction string `protobuf:"bytes,5,opt,name=instruction,proto3" json:"instruction,omitempty"`
+	// If true, replaces the bundle that already holds the same slash command.
+	Overwrite bool `protobuf:"varint,6,opt,name=overwrite,proto3" json:"overwrite,omitempty"`
+	// The bundle this save renames, by its name or its slash command, or empty. The server saves the new bundle and removes the old
+	// bundle in one step: when the old bundle cannot be removed, the save is undone, so the two never both exist and the old bundle is
+	// never lost.
+	RenameFrom string `protobuf:"bytes,7,opt,name=rename_from,json=renameFrom,proto3" json:"rename_from,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,8,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -5307,9 +5607,25 @@ func (x *SaveBundleRequest) GetOverwrite() bool {
 	return false
 }
 
+func (x *SaveBundleRequest) GetRenameFrom() string {
+	if x != nil {
+		return x.RenameFrom
+	}
+	return ""
+}
+
+func (x *SaveBundleRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+// The saved skill bundle.
 type SaveBundleResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Bundle        *Bundle                `protobuf:"bytes,1,opt,name=bundle,proto3" json:"bundle,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The bundle as saved.
+	Bundle        *Bundle `protobuf:"bytes,1,opt,name=bundle,proto3" json:"bundle,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -5351,10 +5667,16 @@ func (x *SaveBundleResponse) GetBundle() *Bundle {
 	return nil
 }
 
+// Deletes a skill bundle.
 type DeleteBundleRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Scope         *Scope                 `protobuf:"bytes,1,opt,name=scope,proto3" json:"scope,omitempty"`
-	Name          string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Profile and working directory to act in.
+	Scope *Scope `protobuf:"bytes,1,opt,name=scope,proto3" json:"scope,omitempty"`
+	// Bundle name.
+	Name string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,3,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -5403,6 +5725,14 @@ func (x *DeleteBundleRequest) GetName() string {
 	return ""
 }
 
+func (x *DeleteBundleRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+// Outcome of deleting a skill bundle.
 type DeleteBundleResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Path of the deleted bundle file.
@@ -5454,8 +5784,9 @@ type PythonSet struct {
 	// Set identifier declared by the skill and used when installing.
 	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
 	// Human-readable title.
-	Title     string `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
-	Installed bool   `protobuf:"varint,3,opt,name=installed,proto3" json:"installed,omitempty"`
+	Title string `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
+	// True if the set is installed.
+	Installed bool `protobuf:"varint,3,opt,name=installed,proto3" json:"installed,omitempty"`
 	// Host incompatibility reason, or empty if installable.
 	Unsupported   string `protobuf:"bytes,4,opt,name=unsupported,proto3" json:"unsupported,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -5520,9 +5851,11 @@ func (x *PythonSet) GetUnsupported() string {
 	return ""
 }
 
+// Installs the skills and taps a snapshot lists.
 type ImportRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Scope *Scope                 `protobuf:"bytes,1,opt,name=scope,proto3" json:"scope,omitempty"`
+	// Profile and working directory to act in.
+	Scope *Scope `protobuf:"bytes,1,opt,name=scope,proto3" json:"scope,omitempty"`
 	// Snapshot JSON text in the format Export returns.
 	Snapshot string `protobuf:"bytes,2,opt,name=snapshot,proto3" json:"snapshot,omitempty"`
 	// If true, installs even when the scan advises caution (dangerous verdicts still fail).
@@ -5591,9 +5924,11 @@ func (x *ImportRequest) GetYes() bool {
 	return false
 }
 
+// One message of an Import stream.
 type ImportResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Line  *Line                  `protobuf:"bytes,1,opt,name=line,proto3" json:"line,omitempty"`
+	// Progress line.
+	Line *Line `protobuf:"bytes,1,opt,name=line,proto3" json:"line,omitempty"`
 	// True on the final message.
 	Done bool `protobuf:"varint,2,opt,name=done,proto3" json:"done,omitempty"`
 	// True when no listed skill failed to install.
@@ -5691,9 +6026,11 @@ func (x *ImportResponse) GetInstalled() int32 {
 
 // Masked prompt for a secret that a skill being loaded needs, broadcast to listening clients of the profile.
 type SecretAsk struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Id      string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	Profile string                 `protobuf:"bytes,2,opt,name=profile,proto3" json:"profile,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Prompt ID that AnswerSecret takes.
+	Id string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	// Profile the secret is stored in.
+	Profile string `protobuf:"bytes,2,opt,name=profile,proto3" json:"profile,omitempty"`
 	// Session whose skill load is waiting, or empty outside a session.
 	Session string `protobuf:"bytes,3,opt,name=session,proto3" json:"session,omitempty"`
 	// Skill that declared the variable.
@@ -5706,8 +6043,9 @@ type SecretAsk struct {
 	Help string `protobuf:"bytes,7,opt,name=help,proto3" json:"help,omitempty"`
 	// What the skill needs the value for, or empty.
 	RequiredFor string `protobuf:"bytes,8,opt,name=required_for,json=requiredFor,proto3" json:"required_for,omitempty"`
-	// Unix milliseconds when the prompt opened and when it expires unanswered.
-	At            int64 `protobuf:"varint,9,opt,name=at,proto3" json:"at,omitempty"`
+	// Unix milliseconds when the prompt opened.
+	At int64 `protobuf:"varint,9,opt,name=at,proto3" json:"at,omitempty"`
+	// Unix milliseconds when the prompt expires unanswered.
 	Expires       int64 `protobuf:"varint,10,opt,name=expires,proto3" json:"expires,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -5813,9 +6151,11 @@ func (x *SecretAsk) GetExpires() int64 {
 	return 0
 }
 
+// Follows the skill secret prompts of a profile.
 type SecretsRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Scope *Scope                 `protobuf:"bytes,1,opt,name=scope,proto3" json:"scope,omitempty"`
+	// Profile and working directory to act in.
+	Scope *Scope `protobuf:"bytes,1,opt,name=scope,proto3" json:"scope,omitempty"`
 	// Prompt IDs the client is still showing, so prompts settled while it was away are dismissed.
 	Shown         []string `protobuf:"bytes,2,rep,name=shown,proto3" json:"shown,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -5866,8 +6206,11 @@ func (x *SecretsRequest) GetShown() []string {
 	return nil
 }
 
+// One message of a Secrets stream.
 type SecretsResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
+	// What the message carries.
+	//
 	// Types that are valid to be assigned to Event:
 	//
 	//	*SecretsResponse_Ask
@@ -5937,6 +6280,7 @@ type isSecretsResponse_Event interface {
 }
 
 type SecretsResponse_Ask struct {
+	// A prompt that opened or is still open.
 	Ask *SecretAsk `protobuf:"bytes,1,opt,name=ask,proto3,oneof"`
 }
 
@@ -5949,12 +6293,18 @@ func (*SecretsResponse_Ask) isSecretsResponse_Event() {}
 
 func (*SecretsResponse_Settled) isSecretsResponse_Event() {}
 
+// Answers a skill secret prompt.
 type AnswerSecretRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Scope *Scope                 `protobuf:"bytes,1,opt,name=scope,proto3" json:"scope,omitempty"`
-	Id    string                 `protobuf:"bytes,2,opt,name=id,proto3" json:"id,omitempty"`
+	// Profile and working directory to act in.
+	Scope *Scope `protobuf:"bytes,1,opt,name=scope,proto3" json:"scope,omitempty"`
+	// Prompt ID.
+	Id string `protobuf:"bytes,2,opt,name=id,proto3" json:"id,omitempty"`
 	// Secret value, or empty to skip the prompt.
-	Value         string `protobuf:"bytes,3,opt,name=value,proto3" json:"value,omitempty"`
+	Value string `protobuf:"bytes,3,opt,name=value,proto3" json:"value,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,4,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -6010,6 +6360,14 @@ func (x *AnswerSecretRequest) GetValue() string {
 	return ""
 }
 
+func (x *AnswerSecretRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+// Outcome of answering a skill secret prompt.
 type AnswerSecretResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// True if the prompt was already settled or does not exist.
@@ -6059,7 +6417,7 @@ var File_icebath_plugins_skills_v1_skills_proto protoreflect.FileDescriptor
 
 const file_icebath_plugins_skills_v1_skills_proto_rawDesc = "" +
 	"\n" +
-	"&icebath/plugins/skills/v1/skills.proto\x12\x19icebath.plugins.skills.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"\xc9\x02\n" +
+	"&icebath/plugins/skills/v1/skills.proto\x12\x19icebath.plugins.skills.v1\x1a\x1fgoogle/protobuf/timestamp.proto\x1a icebath/options/v1/options.proto\"\xc9\x02\n" +
 	"\aWaiting\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x16\n" +
 	"\x06action\x18\x02 \x01(\tR\x06action\x12\x18\n" +
@@ -6080,11 +6438,13 @@ const file_icebath_plugins_skills_v1_skills_proto_rawDesc = "" +
 	"\x05scope\x18\x01 \x01(\v2 .icebath.plugins.skills.v1.ScopeR\x05scope\"i\n" +
 	"\x0fWaitingResponse\x12:\n" +
 	"\x06writes\x18\x01 \x03(\v2\".icebath.plugins.skills.v1.WaitingR\x06writes\x12\x1a\n" +
-	"\bapproval\x18\x02 \x01(\bR\bapproval\"q\n" +
+	"\bapproval\x18\x02 \x01(\bR\bapproval\"\x90\x01\n" +
 	"\rAnswerRequest\x126\n" +
 	"\x05scope\x18\x01 \x01(\v2 .icebath.plugins.skills.v1.ScopeR\x05scope\x12\x0e\n" +
 	"\x02id\x18\x02 \x01(\tR\x02id\x12\x18\n" +
-	"\aapprove\x18\x03 \x01(\bR\aapprove\"*\n" +
+	"\aapprove\x18\x03 \x01(\bR\aapprove\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x04 \x01(\tR\trequestId\"*\n" +
 	"\x0eAnswerResponse\x12\x18\n" +
 	"\amessage\x18\x01 \x01(\tR\amessage\"w\n" +
 	"\rReviseRequest\x126\n" +
@@ -6124,7 +6484,7 @@ const file_icebath_plugins_skills_v1_skills_proto_rawDesc = "" +
 	"\x04page\x18\x02 \x01(\x05R\x04page\x12\x12\n" +
 	"\x04size\x18\x03 \x01(\x05R\x04size\x12\x16\n" +
 	"\x06source\x18\x04 \x01(\tR\x06source\x12\x16\n" +
-	"\x06screen\x18\x05 \x01(\bR\x06screen\";\n" +
+	"\x06sample\x18\x05 \x01(\bR\x06sample\";\n" +
 	"\vSourceCount\x12\x16\n" +
 	"\x06source\x18\x01 \x01(\tR\x06source\x12\x14\n" +
 	"\x05count\x18\x02 \x01(\x05R\x05count\"\x98\x02\n" +
@@ -6220,10 +6580,12 @@ const file_icebath_plugins_skills_v1_skills_proto_rawDesc = "" +
 	"\rAuditResponse\x123\n" +
 	"\x04line\x18\x01 \x01(\v2\x1f.icebath.plugins.skills.v1.LineR\x04line\x12\x12\n" +
 	"\x04done\x18\x02 \x01(\bR\x04done\x12\x0e\n" +
-	"\x02ok\x18\x03 \x01(\bR\x02ok\"^\n" +
+	"\x02ok\x18\x03 \x01(\bR\x02ok\"}\n" +
 	"\x10UninstallRequest\x126\n" +
 	"\x05scope\x18\x01 \x01(\v2 .icebath.plugins.skills.v1.ScopeR\x05scope\x12\x12\n" +
-	"\x04name\x18\x02 \x01(\tR\x04name\"=\n" +
+	"\x04name\x18\x02 \x01(\tR\x04name\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x03 \x01(\tR\trequestId\"=\n" +
 	"\x11UninstallResponse\x12\x0e\n" +
 	"\x02ok\x18\x01 \x01(\bR\x02ok\x12\x18\n" +
 	"\amessage\x18\x02 \x01(\tR\amessage\"\x80\x01\n" +
@@ -6260,11 +6622,12 @@ const file_icebath_plugins_skills_v1_skills_proto_rawDesc = "" +
 	"\fTrustRequest\x126\n" +
 	"\x05scope\x18\x01 \x01(\v2 .icebath.plugins.skills.v1.ScopeR\x05scope\x12\x12\n" +
 	"\x04path\x18\x02 \x01(\tR\x04path\x12\x18\n" +
-	"\auntrust\x18\x03 \x01(\bR\auntrust\"j\n" +
+	"\auntrust\x18\x03 \x01(\bR\auntrust\"\x84\x01\n" +
 	"\rTrustResponse\x125\n" +
 	"\x05lines\x18\x01 \x03(\v2\x1f.icebath.plugins.skills.v1.LineR\x05lines\x12\x0e\n" +
 	"\x02ok\x18\x02 \x01(\bR\x02ok\x12\x12\n" +
-	"\x04said\x18\x03 \x01(\tR\x04said\"?\n" +
+	"\x04said\x18\x03 \x01(\tR\x04said\x12\x18\n" +
+	"\achanged\x18\x04 \x01(\bR\achanged\"?\n" +
 	"\x05Scope\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x1c\n" +
 	"\tdirectory\x18\x02 \x01(\tR\tdirectory\"\xb5\x05\n" +
@@ -6305,7 +6668,7 @@ const file_icebath_plugins_skills_v1_skills_proto_rawDesc = "" +
 	"\x05state\x18\x03 \x01(\tR\x05state\x12\x0e\n" +
 	"\x02on\x18\x04 \x01(\x05R\x02on\x12\x14\n" +
 	"\x05total\x18\x05 \x01(\x05R\x05total\x12\x14\n" +
-	"\x05about\x18\x06 \x01(\tR\x05about\"\x9c\x04\n" +
+	"\x05about\x18\x06 \x01(\tR\x05about\"\x90\x04\n" +
 	"\fListResponse\x128\n" +
 	"\x06skills\x18\x01 \x03(\v2 .icebath.plugins.skills.v1.SkillR\x06skills\x12>\n" +
 	"\bsurfaces\x18\x02 \x03(\v2\".icebath.plugins.skills.v1.SurfaceR\bsurfaces\x12\x1d\n" +
@@ -6325,13 +6688,14 @@ const file_icebath_plugins_skills_v1_skills_proto_rawDesc = "" +
 	"\asecrets\x18\r \x01(\x05R\asecrets\x12\x16\n" +
 	"\x06values\x18\x0e \x01(\x05R\x06values\x12\x16\n" +
 	"\x06remote\x18\x0f \x01(\tR\x06remote\x12\x18\n" +
-	"\awaiting\x18\x10 \x01(\x05R\awaitingJ\x04\b\x05\x10\x06J\x04\b\x06\x10\a\"3\n" +
+	"\awaiting\x18\x10 \x01(\x05R\awaiting\"3\n" +
 	"\aSurface\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x14\n" +
-	"\x05title\x18\x02 \x01(\tR\x05title\"Y\n" +
+	"\x05title\x18\x02 \x01(\tR\x05title\"s\n" +
 	"\vShowRequest\x126\n" +
 	"\x05scope\x18\x01 \x01(\v2 .icebath.plugins.skills.v1.ScopeR\x05scope\x12\x12\n" +
-	"\x04name\x18\x02 \x01(\tR\x04name\"S\n" +
+	"\x04name\x18\x02 \x01(\tR\x04name\x12\x18\n" +
+	"\asurface\x18\x03 \x01(\tR\asurface\"S\n" +
 	"\aFinding\x12\x1a\n" +
 	"\bseverity\x18\x01 \x01(\tR\bseverity\x12\x12\n" +
 	"\x04rule\x18\x02 \x01(\tR\x04rule\x12\x18\n" +
@@ -6444,29 +6808,36 @@ const file_icebath_plugins_skills_v1_skills_proto_rawDesc = "" +
 	"\aremoved\x18\x02 \x03(\v2\".icebath.plugins.skills.v1.CommandR\aremoved\x12\x14\n" +
 	"\x05total\x18\x03 \x01(\x05R\x05total\"H\n" +
 	"\x0eBundlesRequest\x126\n" +
-	"\x05scope\x18\x01 \x01(\v2 .icebath.plugins.skills.v1.ScopeR\x05scope\"\xa0\x01\n" +
+	"\x05scope\x18\x01 \x01(\v2 .icebath.plugins.skills.v1.ScopeR\x05scope\"\xc3\x01\n" +
 	"\x06Bundle\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x12\n" +
 	"\x04slug\x18\x02 \x01(\tR\x04slug\x12\x16\n" +
 	"\x06skills\x18\x03 \x03(\tR\x06skills\x12\x12\n" +
 	"\x04path\x18\x04 \x01(\tR\x04path\x12 \n" +
 	"\vdescription\x18\x05 \x01(\tR\vdescription\x12 \n" +
-	"\vinstruction\x18\x06 \x01(\tR\vinstruction\"`\n" +
+	"\vinstruction\x18\x06 \x01(\tR\vinstruction\x12!\n" +
+	"\fcommand_note\x18\a \x01(\tR\vcommandNote\"`\n" +
 	"\x0fBundlesResponse\x12;\n" +
 	"\abundles\x18\x01 \x03(\v2!.icebath.plugins.skills.v1.BundleR\abundles\x12\x10\n" +
-	"\x03dir\x18\x02 \x01(\tR\x03dir\"\xd9\x01\n" +
+	"\x03dir\x18\x02 \x01(\tR\x03dir\"\x99\x02\n" +
 	"\x11SaveBundleRequest\x126\n" +
 	"\x05scope\x18\x01 \x01(\v2 .icebath.plugins.skills.v1.ScopeR\x05scope\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x16\n" +
 	"\x06skills\x18\x03 \x03(\tR\x06skills\x12 \n" +
 	"\vdescription\x18\x04 \x01(\tR\vdescription\x12 \n" +
 	"\vinstruction\x18\x05 \x01(\tR\vinstruction\x12\x1c\n" +
-	"\toverwrite\x18\x06 \x01(\bR\toverwrite\"O\n" +
+	"\toverwrite\x18\x06 \x01(\bR\toverwrite\x12\x1f\n" +
+	"\vrename_from\x18\a \x01(\tR\n" +
+	"renameFrom\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\b \x01(\tR\trequestId\"O\n" +
 	"\x12SaveBundleResponse\x129\n" +
-	"\x06bundle\x18\x01 \x01(\v2!.icebath.plugins.skills.v1.BundleR\x06bundle\"a\n" +
+	"\x06bundle\x18\x01 \x01(\v2!.icebath.plugins.skills.v1.BundleR\x06bundle\"\x80\x01\n" +
 	"\x13DeleteBundleRequest\x126\n" +
 	"\x05scope\x18\x01 \x01(\v2 .icebath.plugins.skills.v1.ScopeR\x05scope\x12\x12\n" +
-	"\x04name\x18\x02 \x01(\tR\x04name\"*\n" +
+	"\x04name\x18\x02 \x01(\tR\x04name\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x03 \x01(\tR\trequestId\"*\n" +
 	"\x14DeleteBundleResponse\x12\x12\n" +
 	"\x04path\x18\x01 \x01(\tR\x04path\"u\n" +
 	"\tPythonSet\x12\x12\n" +
@@ -6505,62 +6876,64 @@ const file_icebath_plugins_skills_v1_skills_proto_rawDesc = "" +
 	"\x0fSecretsResponse\x128\n" +
 	"\x03ask\x18\x01 \x01(\v2$.icebath.plugins.skills.v1.SecretAskH\x00R\x03ask\x12\x1a\n" +
 	"\asettled\x18\x02 \x01(\tH\x00R\asettledB\a\n" +
-	"\x05event\"s\n" +
+	"\x05event\"\x92\x01\n" +
 	"\x13AnswerSecretRequest\x126\n" +
 	"\x05scope\x18\x01 \x01(\v2 .icebath.plugins.skills.v1.ScopeR\x05scope\x12\x0e\n" +
 	"\x02id\x18\x02 \x01(\tR\x02id\x12\x14\n" +
-	"\x05value\x18\x03 \x01(\tR\x05value\"*\n" +
+	"\x05value\x18\x03 \x01(\tR\x05value\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x04 \x01(\tR\trequestId\"*\n" +
 	"\x14AnswerSecretResponse\x12\x12\n" +
-	"\x04gone\x18\x01 \x01(\bR\x04gone*y\n" +
+	"\x04gone\x18\x01 \x01(\bR\x04gone*z\n" +
 	"\x04Tone\x12\x14\n" +
-	"\x10TONE_UNSPECIFIED\x10\x00\x12\f\n" +
-	"\bTONE_DIM\x10\x01\x12\r\n" +
+	"\x10TONE_UNSPECIFIED\x10\x00\x12\x0f\n" +
+	"\vTONE_DETAIL\x10\x01\x12\r\n" +
 	"\tTONE_GOOD\x10\x02\x12\r\n" +
 	"\tTONE_WARN\x10\x03\x12\f\n" +
 	"\bTONE_BAD\x10\x04\x12\x10\n" +
-	"\fTONE_HEADING\x10\x05\x12\x0f\n" +
-	"\vTONE_ACCENT\x10\x06*y\n" +
+	"\fTONE_HEADING\x10\x05\x12\r\n" +
+	"\tTONE_NOTE\x10\x06*y\n" +
 	"\aOutcome\x12\x17\n" +
 	"\x13OUTCOME_UNSPECIFIED\x10\x00\x12\x15\n" +
 	"\x11OUTCOME_INSTALLED\x10\x01\x12\x12\n" +
 	"\x0eOUTCOME_STAGED\x10\x02\x12\x16\n" +
 	"\x12OUTCOME_NEEDS_NAME\x10\x03\x12\x12\n" +
-	"\x0eOUTCOME_FAILED\x10\x042\x81\x19\n" +
-	"\rSkillsService\x12W\n" +
-	"\x04List\x12&.icebath.plugins.skills.v1.ListRequest\x1a'.icebath.plugins.skills.v1.ListResponse\x12W\n" +
-	"\x04Show\x12&.icebath.plugins.skills.v1.ShowRequest\x1a'.icebath.plugins.skills.v1.ShowResponse\x12]\n" +
-	"\x06Toggle\x12(.icebath.plugins.skills.v1.ToggleRequest\x1a).icebath.plugins.skills.v1.ToggleResponse\x12Z\n" +
-	"\x05Reset\x12'.icebath.plugins.skills.v1.ResetRequest\x1a(.icebath.plugins.skills.v1.ResetResponse\x12c\n" +
-	"\bModified\x12*.icebath.plugins.skills.v1.ModifiedRequest\x1a+.icebath.plugins.skills.v1.ModifiedResponse\x12W\n" +
-	"\x04Diff\x12&.icebath.plugins.skills.v1.DiffRequest\x1a'.icebath.plugins.skills.v1.DiffResponse\x12]\n" +
-	"\x06OptOut\x12(.icebath.plugins.skills.v1.OptOutRequest\x1a).icebath.plugins.skills.v1.OptOutResponse\x12]\n" +
-	"\x06Repair\x12(.icebath.plugins.skills.v1.RepairRequest\x1a).icebath.plugins.skills.v1.RepairResponse\x12]\n" +
-	"\x06Reload\x12(.icebath.plugins.skills.v1.ReloadRequest\x1a).icebath.plugins.skills.v1.ReloadResponse\x12`\n" +
-	"\aBundles\x12).icebath.plugins.skills.v1.BundlesRequest\x1a*.icebath.plugins.skills.v1.BundlesResponse\x12i\n" +
+	"\x0eOUTCOME_FAILED\x10\x042\xb6\x1a\n" +
+	"\rSkillsService\x12\\\n" +
+	"\x04List\x12&.icebath.plugins.skills.v1.ListRequest\x1a'.icebath.plugins.skills.v1.ListResponse\"\x03\x90\x02\x02\x12\\\n" +
+	"\x04Show\x12&.icebath.plugins.skills.v1.ShowRequest\x1a'.icebath.plugins.skills.v1.ShowResponse\"\x03\x90\x02\x02\x12f\n" +
+	"\x06Toggle\x12(.icebath.plugins.skills.v1.ToggleRequest\x1a).icebath.plugins.skills.v1.ToggleResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12c\n" +
+	"\x05Reset\x12'.icebath.plugins.skills.v1.ResetRequest\x1a(.icebath.plugins.skills.v1.ResetResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12h\n" +
+	"\bModified\x12*.icebath.plugins.skills.v1.ModifiedRequest\x1a+.icebath.plugins.skills.v1.ModifiedResponse\"\x03\x90\x02\x02\x12\\\n" +
+	"\x04Diff\x12&.icebath.plugins.skills.v1.DiffRequest\x1a'.icebath.plugins.skills.v1.DiffResponse\"\x03\x90\x02\x02\x12b\n" +
+	"\x06OptOut\x12(.icebath.plugins.skills.v1.OptOutRequest\x1a).icebath.plugins.skills.v1.OptOutResponse\"\x03\x90\x02\x02\x12f\n" +
+	"\x06Repair\x12(.icebath.plugins.skills.v1.RepairRequest\x1a).icebath.plugins.skills.v1.RepairResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12b\n" +
+	"\x06Reload\x12(.icebath.plugins.skills.v1.ReloadRequest\x1a).icebath.plugins.skills.v1.ReloadResponse\"\x03\x90\x02\x02\x12e\n" +
+	"\aBundles\x12).icebath.plugins.skills.v1.BundlesRequest\x1a*.icebath.plugins.skills.v1.BundlesResponse\"\x03\x90\x02\x02\x12n\n" +
 	"\n" +
-	"SaveBundle\x12,.icebath.plugins.skills.v1.SaveBundleRequest\x1a-.icebath.plugins.skills.v1.SaveBundleResponse\x12o\n" +
-	"\fDeleteBundle\x12..icebath.plugins.skills.v1.DeleteBundleRequest\x1a/.icebath.plugins.skills.v1.DeleteBundleResponse\x12]\n" +
-	"\x06Search\x12(.icebath.plugins.skills.v1.SearchRequest\x1a).icebath.plugins.skills.v1.SearchResponse\x12_\n" +
-	"\x06Browse\x12(.icebath.plugins.skills.v1.BrowseRequest\x1a).icebath.plugins.skills.v1.BrowseResponse0\x01\x12b\n" +
-	"\aInspect\x12).icebath.plugins.skills.v1.InspectRequest\x1a*.icebath.plugins.skills.v1.InspectResponse0\x01\x12\\\n" +
+	"SaveBundle\x12,.icebath.plugins.skills.v1.SaveBundleRequest\x1a-.icebath.plugins.skills.v1.SaveBundleResponse\"\x03\x90\x02\x02\x12t\n" +
+	"\fDeleteBundle\x12..icebath.plugins.skills.v1.DeleteBundleRequest\x1a/.icebath.plugins.skills.v1.DeleteBundleResponse\"\x03\x90\x02\x02\x12f\n" +
+	"\x06Search\x12(.icebath.plugins.skills.v1.SearchRequest\x1a).icebath.plugins.skills.v1.SearchResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12d\n" +
+	"\x06Browse\x12(.icebath.plugins.skills.v1.BrowseRequest\x1a).icebath.plugins.skills.v1.BrowseResponse\"\x03\x90\x02\x020\x01\x12g\n" +
+	"\aInspect\x12).icebath.plugins.skills.v1.InspectRequest\x1a*.icebath.plugins.skills.v1.InspectResponse\"\x03\x90\x02\x020\x01\x12\\\n" +
 	"\x05Stage\x12'.icebath.plugins.skills.v1.StageRequest\x1a(.icebath.plugins.skills.v1.StageResponse0\x01\x12_\n" +
-	"\x06Commit\x12(.icebath.plugins.skills.v1.CommitRequest\x1a).icebath.plugins.skills.v1.CommitResponse0\x01\x12`\n" +
-	"\aDiscard\x12).icebath.plugins.skills.v1.DiscardRequest\x1a*.icebath.plugins.skills.v1.DiscardResponse\x12Z\n" +
-	"\x05Check\x12'.icebath.plugins.skills.v1.CheckRequest\x1a(.icebath.plugins.skills.v1.CheckResponse\x12_\n" +
-	"\x06Update\x12(.icebath.plugins.skills.v1.UpdateRequest\x1a).icebath.plugins.skills.v1.UpdateResponse0\x01\x12\\\n" +
-	"\x05Audit\x12'.icebath.plugins.skills.v1.AuditRequest\x1a(.icebath.plugins.skills.v1.AuditResponse0\x01\x12f\n" +
-	"\tUninstall\x12+.icebath.plugins.skills.v1.UninstallRequest\x1a,.icebath.plugins.skills.v1.UninstallResponse\x12b\n" +
-	"\aPublish\x12).icebath.plugins.skills.v1.PublishRequest\x1a*.icebath.plugins.skills.v1.PublishResponse0\x01\x12]\n" +
-	"\x06Export\x12(.icebath.plugins.skills.v1.ExportRequest\x1a).icebath.plugins.skills.v1.ExportResponse\x12W\n" +
-	"\x04Taps\x12&.icebath.plugins.skills.v1.TapsRequest\x1a'.icebath.plugins.skills.v1.TapsResponse\x12T\n" +
-	"\x03Tap\x12%.icebath.plugins.skills.v1.TapRequest\x1a&.icebath.plugins.skills.v1.TapResponse\x12Z\n" +
-	"\x05Trust\x12'.icebath.plugins.skills.v1.TrustRequest\x1a(.icebath.plugins.skills.v1.TrustResponse\x12`\n" +
-	"\aWaiting\x12).icebath.plugins.skills.v1.WaitingRequest\x1a*.icebath.plugins.skills.v1.WaitingResponse\x12]\n" +
-	"\x06Answer\x12(.icebath.plugins.skills.v1.AnswerRequest\x1a).icebath.plugins.skills.v1.AnswerResponse\x12]\n" +
-	"\x06Revise\x12(.icebath.plugins.skills.v1.ReviseRequest\x1a).icebath.plugins.skills.v1.ReviseResponse\x12_\n" +
-	"\x06Import\x12(.icebath.plugins.skills.v1.ImportRequest\x1a).icebath.plugins.skills.v1.ImportResponse0\x01\x12b\n" +
-	"\aSecrets\x12).icebath.plugins.skills.v1.SecretsRequest\x1a*.icebath.plugins.skills.v1.SecretsResponse0\x01\x12o\n" +
-	"\fAnswerSecret\x12..icebath.plugins.skills.v1.AnswerSecretRequest\x1a/.icebath.plugins.skills.v1.AnswerSecretResponseB\xff\x01\n" +
+	"\x06Commit\x12(.icebath.plugins.skills.v1.CommitRequest\x1a).icebath.plugins.skills.v1.CommitResponse0\x01\x12e\n" +
+	"\aDiscard\x12).icebath.plugins.skills.v1.DiscardRequest\x1a*.icebath.plugins.skills.v1.DiscardResponse\"\x03\x90\x02\x02\x12c\n" +
+	"\x05Check\x12'.icebath.plugins.skills.v1.CheckRequest\x1a(.icebath.plugins.skills.v1.CheckResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12d\n" +
+	"\x06Update\x12(.icebath.plugins.skills.v1.UpdateRequest\x1a).icebath.plugins.skills.v1.UpdateResponse\"\x03\x90\x02\x020\x01\x12a\n" +
+	"\x05Audit\x12'.icebath.plugins.skills.v1.AuditRequest\x1a(.icebath.plugins.skills.v1.AuditResponse\"\x03\x90\x02\x020\x01\x12o\n" +
+	"\tUninstall\x12+.icebath.plugins.skills.v1.UninstallRequest\x1a,.icebath.plugins.skills.v1.UninstallResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12b\n" +
+	"\aPublish\x12).icebath.plugins.skills.v1.PublishRequest\x1a*.icebath.plugins.skills.v1.PublishResponse0\x01\x12b\n" +
+	"\x06Export\x12(.icebath.plugins.skills.v1.ExportRequest\x1a).icebath.plugins.skills.v1.ExportResponse\"\x03\x90\x02\x02\x12\\\n" +
+	"\x04Taps\x12&.icebath.plugins.skills.v1.TapsRequest\x1a'.icebath.plugins.skills.v1.TapsResponse\"\x03\x90\x02\x02\x12]\n" +
+	"\x03Tap\x12%.icebath.plugins.skills.v1.TapRequest\x1a&.icebath.plugins.skills.v1.TapResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12c\n" +
+	"\x05Trust\x12'.icebath.plugins.skills.v1.TrustRequest\x1a(.icebath.plugins.skills.v1.TrustResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12e\n" +
+	"\aWaiting\x12).icebath.plugins.skills.v1.WaitingRequest\x1a*.icebath.plugins.skills.v1.WaitingResponse\"\x03\x90\x02\x02\x12f\n" +
+	"\x06Answer\x12(.icebath.plugins.skills.v1.AnswerRequest\x1a).icebath.plugins.skills.v1.AnswerResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12b\n" +
+	"\x06Revise\x12(.icebath.plugins.skills.v1.ReviseRequest\x1a).icebath.plugins.skills.v1.ReviseResponse\"\x03\x90\x02\x02\x12_\n" +
+	"\x06Import\x12(.icebath.plugins.skills.v1.ImportRequest\x1a).icebath.plugins.skills.v1.ImportResponse0\x01\x12g\n" +
+	"\aSecrets\x12).icebath.plugins.skills.v1.SecretsRequest\x1a*.icebath.plugins.skills.v1.SecretsResponse\"\x03\x90\x02\x010\x01\x12t\n" +
+	"\fAnswerSecret\x12..icebath.plugins.skills.v1.AnswerSecretRequest\x1a/.icebath.plugins.skills.v1.AnswerSecretResponse\"\x03\x90\x02\x02B\xff\x01\n" +
 	"\x1dcom.icebath.plugins.skills.v1B\vSkillsProtoP\x01ZJgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/skills/v1;skillsv1\xa2\x02\x03IPS\xaa\x02\x19Icebath.Plugins.Skills.V1\xca\x02\x19Icebath\\Plugins\\Skills\\V1\xe2\x02%Icebath\\Plugins\\Skills\\V1\\GPBMetadata\xea\x02\x1cIcebath::Plugins::Skills::V1b\x06proto3"
 
 var (

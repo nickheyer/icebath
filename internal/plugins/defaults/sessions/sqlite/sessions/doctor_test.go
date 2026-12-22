@@ -517,7 +517,7 @@ func TestIntegrityCheckUnderAWatchdog(t *testing.T) {
 	stop()
 }
 
-// EpochFloor returns 0 for missing or empty databases and guides corrupt files toward Rescue in /storage on restore.
+// EpochFloor returns 0 for missing or empty databases and guides corrupt files toward /storage rescue on restore.
 func TestEpochFloorOfFilesWithoutEpochs(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -539,7 +539,7 @@ func TestEpochFloorOfFilesWithoutEpochs(t *testing.T) {
 	}
 	notADatabase(t, path)
 	floor, err := a.EpochFloor(ctx)
-	if err == nil || !errors.Is(err, fault.ErrCorrupt) || !strings.Contains(err.Error(), "Rescue in /storage") {
+	if err == nil || !errors.Is(err, fault.ErrCorrupt) || !strings.Contains(err.Error(), "/storage rescue") {
 		t.Fatalf("non-database EpochFloor = %d, %v", floor, err)
 	}
 }

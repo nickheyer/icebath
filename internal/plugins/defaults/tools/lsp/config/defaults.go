@@ -20,7 +20,7 @@ func Register(cfg *config.Config) {
 		Settings: []config.Setting{
 			{Key: Enabled, Title: "Checks", About: "Run language server checks on edited files.", Default: true},
 			{Key: InstallWhenNeeded, Title: "Autoinstall", About: "Automatically install a missing language server when a file needs it.",
-				Help: "When disabled, install servers manually via /lsp.", Default: true},
+				Help: "When disabled, install a server with /lsp install.", Default: true},
 			{Key: WaitMode, Title: "Wait", About: "How much diagnostic information to wait for after an edit.", Default: WaitDocument,
 				Options: config.Options(
 					config.Option{Value: WaitDocument, Title: WaitDocumentTitle, About: "Wait for diagnostics for the edited file"},

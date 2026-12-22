@@ -57,8 +57,8 @@ type Stamp struct {
 	Version, Commit, Repository, Channel string
 	// Installation completion timestamp, or zero if incomplete.
 	Completed time.Time
-	// Launchers, shell RC files, Windows user PATH/env entries, and completion files created during installation.
-	Launchers, RCFiles, UserPath, UserVars, Completions []string
+	// Launchers, shell RC files, and Windows user PATH/env entries created during installation.
+	Launchers, RCFiles, UserPath, UserVars []string
 	// Optional dependencies skipped during installation (such as chromium).
 	Without []string
 	// Windows HKCU Uninstall registry key registered by the installer.
@@ -79,7 +79,6 @@ const (
 	stampRC         = "rc"
 	stampUserPath   = "userpath"
 	stampUserVar    = "uservar"
-	stampCompletion = "completion"
 	stampWithout    = "without"
 	stampApps       = "apps"
 	stampPackage    = "package"
@@ -123,8 +122,6 @@ func ReadStamp(tree string) (Stamp, bool) {
 			stamp.UserPath = append(stamp.UserPath, value)
 		case stampUserVar:
 			stamp.UserVars = append(stamp.UserVars, value)
-		case stampCompletion:
-			stamp.Completions = append(stamp.Completions, value)
 		case stampWithout:
 			stamp.Without = append(stamp.Without, value)
 		case stampApps:
@@ -161,7 +158,7 @@ func WriteStamp(tree string, stamp Stamp) error {
 		name   string
 		values []string
 	}{{stampLauncher, stamp.Launchers}, {stampRC, stamp.RCFiles}, {stampUserPath, stamp.UserPath}, {stampUserVar, stamp.UserVars},
-		{stampCompletion, stamp.Completions}, {stampWithout, stamp.Without}} {
+		{stampWithout, stamp.Without}} {
 		for _, value := range list.values {
 			line(list.name, value)
 		}

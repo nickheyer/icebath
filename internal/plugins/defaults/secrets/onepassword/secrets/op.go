@@ -19,12 +19,12 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/secrets"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/jsonx"
+	"github.com/nickheyer/icebath/v2/pkg/safetext"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
-	"github.com/nickheyer/icebath/v2/pkg/term"
 )
 
 const (
-	// runTimeout caps a single op CLI invocation.
+	// runTimeout caps a single op invocation.
 	runTimeout = 30 * time.Second
 	// whoamiTimeout caps the op whoami identity check.
 	whoamiTimeout = 10 * time.Second
@@ -81,7 +81,7 @@ func SearchPath(env map[string]string) string {
 
 // Scrub strips ANSI escape sequences and remaining ESC bytes from op error output, then trims whitespace like Python str.strip.
 func Scrub(text string) string {
-	return jsonx.PyStrip(strings.ReplaceAll(term.StripANSI(text), "\x1b", ""))
+	return jsonx.PyStrip(strings.ReplaceAll(safetext.StripANSI(text), "\x1b", ""))
 }
 
 // ErrorChars caps the length of op error text included in warnings.
@@ -208,9 +208,9 @@ type Pull struct {
 	References, Written map[string]string
 	Account             string
 	TokenEnv            string
-	// Binary is the resolved op executable path; Pinned is the configured path used when Binary is empty.
+	// Binary is the resolved op executable path, and Pinned the configured path used when Binary is empty.
 	Binary, Pinned string
-	// Dir is the profile directory for the cache; TTL and Cache control secret caching.
+	// Dir is the profile directory for the cache, and TTL and Cache control secret caching.
 	Dir   string
 	TTL   time.Duration
 	Cache bool
@@ -223,7 +223,7 @@ type Store struct {
 	registry *secrets.Registry
 	cache    *secrets.Cache
 	mu       sync.Mutex
-	// signIns caches recent op whoami results; forgotten increments on Forget to discard stale results.
+	// signIns caches recent op whoami results, and forgotten increments on Forget to discard stale results.
 	signIns   map[string]signIn
 	forgotten int
 }

@@ -1048,7 +1048,6 @@ func (s *lockScope) argv(argv []string, w *where, depth int, seg *simple, assign
 		}
 	}
 	for _, refusal := range []func() string{
-		func() string { return s.cli(verb, args) },
 		func() string { return s.assigned(verb, args, assignments, w) },
 		func() string { return s.fileVerbs(verb, args, w) },
 		func() string { return s.editor(verb, args, w) },

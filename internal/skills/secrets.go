@@ -28,7 +28,7 @@ const (
 // Errors explaining why a skill secret prompt produced no value.
 var (
 	// ErrSecretUnheard means no client was listening for skill secret prompts in the profile.
-	ErrSecretUnheard = errors.New("No icebath app was open to ask for the secret.")
+	ErrSecretUnheard = errors.New("No icebath client was connected to ask for the secret.")
 	// ErrSecretSkipped means the person declined to enter the secret.
 	ErrSecretSkipped = errors.New("Secret setup was skipped.")
 	// ErrSecretTimedOut means nobody answered the prompt in time.

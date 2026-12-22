@@ -30,6 +30,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/gateway"
 	"github.com/nickheyer/icebath/v2/internal/gateway/wire"
 	matrixconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/matrix/config"
+	"github.com/nickheyer/icebath/v2/pkg/httpx"
 	"github.com/nickheyer/icebath/v2/pkg/sqlitex"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
@@ -405,7 +406,8 @@ type paced struct {
 func (p paced) RoundTrip(request *http.Request) (*http.Response, error) {
 	next := p.next
 	if next == nil {
-		next = http.DefaultTransport
+		// An icebath transport, never the default one of the program icebath runs in.
+		next = httpx.Transport(os.Getenv)
 	}
 	response, err := next.RoundTrip(request)
 	if err != nil || response.StatusCode != http.StatusTooManyRequests || response.Header.Get("Retry-After") != "" {

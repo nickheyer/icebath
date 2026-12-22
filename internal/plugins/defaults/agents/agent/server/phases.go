@@ -768,7 +768,7 @@ func (a *Agent) prune(ctx context.Context, r *run, settings *config.Config, env 
 		tools.DiscardArchives(writtenArchives(settings, messages, pruned))
 	}
 	if err != nil {
-		log.Debug().Msgf("proactive tool-result prune failed; skipping: %v", err)
+		log.Debug().Msgf("Proactive tool-result prune failed, so it is skipped: %v", err)
 		return nil, nil
 	}
 	if !stored {
@@ -781,7 +781,7 @@ func (a *Agent) prune(ctx context.Context, r *run, settings *config.Config, env 
 	a.anchor(r, nil)
 	a.tools.Compacted(settings, env.Session)
 	a.publish(ctx, r, settings, hooks.PruneRecord(env.Session, before, after, len(pruned), count), env.Session)
-	// Refresh context indicators immediately after rewriting history.
+	// Publish the new context usage immediately after rewriting history.
 	a.changed(r)
 	changed := map[int64]*sessionsv1.Message{}
 	if len(pruned) == len(messages) {
@@ -969,7 +969,7 @@ func (a *Agent) storePruned(ctx context.Context, r *run, store sessions.Store, e
 		return stored, stored, refused
 	}
 	if refused != nil {
-		log.Info().Msgf("Proactive prune: in-place rewrite refused (%v); using full rewrite (session %s)", refused, env.Session)
+		log.Info().Msgf("Proactive prune: in-place rewrite refused (%v), so a full rewrite is used (session %s)", refused, env.Session)
 	}
 	if err := a.rewrite(ctx, r, store, env, history, pruned, revision, patch); err != nil {
 		// Any non-row-staleness error from a receipt stream is a store failure.

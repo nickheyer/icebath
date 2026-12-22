@@ -26,7 +26,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/tools/redact"
 )
 
-// Toolset identifier and UI settings group heading for kanban tools.
+// Toolset identifier and settings group heading for kanban tools.
 const (
 	toolset = "kanban"
 	group   = "Task board"
@@ -80,7 +80,7 @@ type spec struct {
 	planning bool
 	// Safe to run concurrently and cancel or retry without mutating board state.
 	reads bool
-	// Optional per-call timeout override; negative disables the runner tool timeout for self-timed operations.
+	// Optional per-call timeout override. A negative one disables the runner tool timeout for self-timed operations.
 	limit time.Duration
 	run   func(ctx context.Context, c *call) (string, error)
 }
@@ -117,6 +117,10 @@ func (r registrant) Tools() []tools.Def {
 			schema: unblockSchema(), planning: true, run: r.unblock},
 		{name: "kanban_link", title: "Link tasks", about: "Add a parent-child task dependency", icon: tools.IconPlan, subject: "child_id",
 			schema: linkSchema(), run: r.link},
+		{name: "kanban_blackboard", title: "Read blackboard", about: "Read the shared blackboard of a swarm", icon: tools.IconRead,
+			subject: "root_id", schema: blackboardSchema(), reads: true, run: r.blackboard},
+		{name: "kanban_post", title: "Post to blackboard", about: "Share a fact on the blackboard of a swarm", icon: tools.IconWrite,
+			subject: "key", schema: postSchema(), run: r.post},
 	}
 	defs := make([]tools.Def, len(specs))
 	for i, s := range specs {
@@ -134,8 +138,9 @@ func (r registrant) Tools() []tools.Def {
 			accepts = []string{"title"}
 		}
 		defs[i] = tools.Def{Name: s.name, Toolset: toolset, Title: s.title, About: s.about, Group: group, Icon: s.icon, Subject: s.subject,
-			Schema: s.schema, Handler: r.handle(s.name, s.schema, s.run), Check: check, Lacks: missing, Effect: effect, Parallel: s.reads,
-			Timeout: s.limit, Search: tools.Listed,
+			Schema: s.schema, Returns: boardReturns(), Handler: r.handle(s.name, s.schema, s.run), Check: check, Lacks: missing, Effect: effect,
+			Parallel: s.reads,
+			Timeout:  s.limit, Search: tools.Listed,
 			// Each handler answers a missing required argument in its own words.
 			Guides: requiredOf(s.schema), Accepts: accepts}
 	}
@@ -182,7 +187,7 @@ func (r registrant) handle(name string, schema map[string]any, run func(ctx cont
 		}()
 		var unknown []string
 		for key := range made.Args {
-			// Accept legacy "title" fallback on kanban_attach_url when filename is omitted.
+			// kanban_attach_url takes title as the file name when filename is omitted, so title is not an unknown parameter there.
 			if _, ok := properties[key]; !ok && !(name == "kanban_attach_url" && key == "title") {
 				unknown = append(unknown, key)
 			}
@@ -557,4 +562,120 @@ func number(id int64) any {
 		return nil
 	}
 	return id
+}
+
+// boardReturns is the shape the kanban tools' results share, as the ordered objects of this package write them: the tasks listed, a task
+// with everything that goes with it, or what an action did, after ok.
+func boardReturns() map[string]any {
+	words := func(description string) map[string]any { return tools.Property("string", description) }
+	maybe := func(description string) map[string]any {
+		return map[string]any{"type": []any{"string", "null"}, "description": description}
+	}
+	count := func(description string) map[string]any { return tools.Property("integer", description) }
+	moment := func(description string) map[string]any {
+		return map[string]any{"type": []any{"integer", "null"}, "description": description + ", in seconds since 1970."}
+	}
+	flag := func(description string) map[string]any { return tools.Property("boolean", description) }
+	names := func(description string) map[string]any {
+		return map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": description}
+	}
+	row := tools.Returned("", []string{"id", "title", "status"}, map[string]any{
+		"id":                  words("ID of the task."),
+		"title":               words("Title of the task."),
+		"body":                maybe("What the task asks for."),
+		"assignee":            maybe("Profile the task is assigned to."),
+		"status":              words("Status of the task."),
+		"tenant":              maybe("Tenant the task belongs to."),
+		"priority":            count("Priority of the task."),
+		"workspace_kind":      words("Kind of folder the task works in."),
+		"workspace_path":      maybe("Folder the task works in."),
+		"branch":              maybe("Branch of the task's folder."),
+		"project_id":          maybe("Project of the task."),
+		"created_by":          maybe("Who made the task."),
+		"created_at":          moment("When it was made"),
+		"started_at":          moment("When it started"),
+		"completed_at":        moment("When it was done"),
+		"result":              maybe("What the task came to."),
+		"current_run_id":      map[string]any{"type": []any{"integer", "null"}, "description": "Run working on the task."},
+		"model_override":      maybe("Model the task runs on."),
+		"provider_override":   maybe("Service of that model."),
+		"reasoning_effort":    maybe("Reasoning effort of its runs."),
+		"skills":              names("Skills its runs load."),
+		"goal_mode":           flag("True when a judge decides whether the goal is met."),
+		"completion_contract": maybe("What finishing the task takes."),
+		"block_kind":          maybe("Kind of block the task is in."),
+		"last_failure_error":  maybe("Why its last run failed."),
+		"parents":             names("Tasks it waits on."),
+		"children":            names("Tasks that wait on it."),
+		"parent_count":        count("Number of tasks it waits on."),
+		"child_count":         count("Number of tasks that wait on it."),
+	})
+	attachment := tools.Returned("", []string{"id", "filename", "size", "stored_path"}, map[string]any{
+		"id":           count("ID KanbanService.Download takes."),
+		"filename":     words("Name of the file."),
+		"content_type": maybe("MIME type of the file."),
+		"size":         count("Size of the file in bytes."),
+		"uploaded_by":  maybe("Who attached it."),
+		"stored_path":  words("Where the board keeps the file on the server's computer."),
+		"created_at":   count("When it was attached, in seconds since 1970."),
+	})
+	open := func(description string, properties map[string]any) map[string]any {
+		return map[string]any{"type": "array", "description": description, "items": tools.Returned("", nil, properties)}
+	}
+	return tools.Returned("", nil, map[string]any{
+		"ok":                  flag("True when the action was done."),
+		"error":               words("Why the action was not done."),
+		"tasks":               map[string]any{"type": "array", "items": row, "description": "Tasks listed, for kanban_list."},
+		"count":               count("Number of tasks listed."),
+		"limit":               count("Most tasks listed."),
+		"truncated":           flag("True when more tasks exist than were listed."),
+		"next_limit":          map[string]any{"type": []any{"integer", "null"}, "description": "Limit that lists more."},
+		"promoted":            count("Tasks made ready because their parents are done."),
+		"profiles":            names("Profiles that have boards."),
+		"task":                row,
+		"current_task":        map[string]any{"type": "null", "description": "No task, when the session has none to show."},
+		"hint":                words("What to do next."),
+		"unsatisfied_parents": open("Parents not done yet.", map[string]any{"id": words("ID of the task."), "status": words("Its status.")}),
+		"comments": open("Comments on the task.", map[string]any{"author": words("Who wrote it."), "body": words("The comment."),
+			"created_at": count("When it was written, in seconds since 1970.")}),
+		"events": open("What happened to the task.", map[string]any{"kind": words("Kind of event."), "payload": map[string]any{
+			"description": "Details of the event."}, "created_at": count("When it happened, in seconds since 1970."),
+			"run_id": map[string]any{"type": []any{"integer", "null"}, "description": "Run it happened in."}}),
+		"runs": open("Runs of the task.", map[string]any{"id": count("ID of the run."), "profile": maybe("Profile it ran in."),
+			"lane": words("Lane it ran in."), "status": words("Its status."), "outcome": maybe("How it ended."),
+			"summary": maybe("What it did."), "error": maybe("Why it failed."), "metadata": map[string]any{"description": "Its metadata."},
+			"started_at": moment("When it started"), "ended_at": moment("When it ended")}),
+		"worker_context": words("What a worker on the task is told."),
+		"live":           flag("True while a worker runs the task."),
+		"warnings": open("Problems found with the task.", map[string]any{"kind": words("Kind of problem."), "severity": words("How serious it is."),
+			"title": words("The problem."), "detail": words("More about it."), "actions": names("Commands that deal with it.")}),
+		"task_id":        words("Task acted on."),
+		"run_id":         map[string]any{"type": []any{"integer", "null"}, "description": "Latest run of the task."},
+		"status":         words("Status of the task after the action."),
+		"workspace_kind": words("Kind of folder the task works in."),
+		"workspace_path": maybe("Folder the task works in."),
+		"branch":         maybe("Branch of the task's folder."),
+		"project_id":     maybe("Project of the task."),
+		"gated":          flag("True when the task waits on a parent."),
+		"gated_by":       words("Parent the task waits on."),
+		"existing":       flag("True when a task with the same key existed, so none was made."),
+		"subscribed":     flag("True when the session is told about the task's changes."),
+		"waits":          words("Why the task waits for a worker."),
+		"parent_id":      words("Parent of the dependency added."),
+		"child_id":       words("Child of the dependency added."),
+		"demoted":        flag("True when the child went back to waiting."),
+		"comment_id":     count("ID of the comment added."),
+		"root_id":        words("Root task of the swarm."),
+		"blackboard":     map[string]any{"type": "object", "description": "Latest value of each key, and who posted it under _authors."},
+		"key":            words("Key posted."),
+		"attachment_id":  count("ID of the attachment added."),
+		"size":           count("Size of the file attached, in bytes."),
+		"attachments":    map[string]any{"type": "array", "items": attachment, "description": "Files attached to the task."},
+		"block_kind":     maybe("Kind of block recorded."),
+		"requested_kind": words("Kind of block asked for, when another was recorded."),
+		"note":           words("Why the kind recorded differs."),
+		"reason":         maybe("Why the task was scheduled."),
+		"until":          map[string]any{"type": "string", "format": "date-time", "description": "When the task is due back."},
+		"implementer":    maybe("Profile the task goes back to."),
+	})
 }

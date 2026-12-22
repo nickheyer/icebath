@@ -207,7 +207,7 @@ type Monitoring struct {
 	started time.Time
 	// Path to the local HMAC key file for opaque IDs.
 	keyPath string
-	// Process role (server or window) exported as a resource attribute.
+	// Process role (server, or embedded for a program that runs an icebath server in its own process) exported as a resource attribute.
 	purpose atomic.Value
 	// Lock-free lookup tables for declared events and derived metrics; nil until startup.
 	tables atomic.Pointer[tables]
@@ -253,7 +253,7 @@ func New(cfg *config.Config) *Monitoring {
 	m := &Monitoring{config: cfg, started: time.Now(), keyPath: filepath.Join(cfg.Dir(), "monitoring", "key"), tallies: map[string]*tally{},
 		signals: map[string]*Send{}, cleaned: map[string]bool{}, wake: make(chan struct{}, 1)}
 	m.Registry.host = m
-	m.purpose.Store(install.Window)
+	m.purpose.Store(install.Embedded)
 	m.most.Store(monitoringconfig.QueueDefault)
 	return m
 }
@@ -266,7 +266,8 @@ func (m *Monitoring) Register(registrant Registrant) {
 	m.Registry.Register(registrant)
 }
 
-// As sets the process role (server or window) reported in telemetry.
+// As sets the process role (server or embedded) reported in telemetry. Until it runs the role is embedded, so only a process that says
+// it is the icebath server is reported as one.
 func (m *Monitoring) As(purpose install.Purpose) {
 	m.purpose.Store(purpose)
 }

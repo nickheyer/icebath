@@ -294,7 +294,7 @@ func TestAFailedSettlementLeavesTheTurnCutShort(t *testing.T) {
 	if err := rig.a.wrote(ctx, rig.id, writing{text: "meanwhile", surface: "tui"}); err != nil {
 		t.Fatal(err)
 	}
-	heard(t, events, echo("meanwhile")+"\n\n"+refusedMark+cutWords)
+	heard(t, events, answeredText("meanwhile", cutWords))
 	for _, refused := range []struct {
 		refusal *fault.Refusal
 		words   string
@@ -421,7 +421,7 @@ func TestAClaimRefusalNoLostTurnExplainsIsNotWaitedOn(t *testing.T) {
 	if err := rig.a.wrote(ctx, rig.id, writing{text: "never claimed", surface: "tui"}); err != nil {
 		t.Fatal(err)
 	}
-	heard(t, events, refusedMark+errCutOff().Error())
+	heard(t, events, errCutOff().Error())
 	if err := r.ledger.settled(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -452,7 +452,7 @@ func TestARunsMessageWaitsUnderItsRow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	heard(t, events, refusedMark+errCutOff().Error())
+	heard(t, events, errCutOff().Error())
 	r.mu.Lock()
 	waiting := slices.Clone(r.queue)
 	r.mu.Unlock()

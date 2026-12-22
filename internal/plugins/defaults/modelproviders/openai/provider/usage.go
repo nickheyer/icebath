@@ -198,7 +198,7 @@ func guard(payload map[string]any, available int, force bool) string {
 	if known {
 		note = fmt.Sprintf("your busiest limit is only %.0f%% used", busiest)
 	}
-	return fmt.Sprintf("⚠ No reset was used because %s. A reset restores both your full 5-hour and weekly limits, so using one now would "+
+	return fmt.Sprintf("No reset was used because %s. A reset restores both your full 5-hour and weekly limits, so using one now would "+
 		"waste most of it.\nYou have %s banked. Run /usage reset --force to use one anyway.", note, strs.Count(available, "reset"))
 }
 
@@ -247,7 +247,7 @@ func resetUsage(ctx context.Context, cfg *config.Config, route provider.Route, f
 		if route.Keeper != nil && route.Keeper.Lifted != nil {
 			route.Keeper.Lifted()
 		}
-		return fmt.Sprintf("✓ Your usage limits are reset. You have %s banked.", strs.Count(remaining, "reset"))
+		return fmt.Sprintf("Your usage limits are reset. You have %s banked.", strs.Count(remaining, "reset"))
 	case "nothing_to_reset":
 		return "OpenAI reports your limits are not exhausted, so nothing was reset and no credit was used."
 	case "no_credit":

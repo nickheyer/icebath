@@ -16,8 +16,8 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/mcp"
 	"github.com/nickheyer/icebath/v2/internal/tools"
+	"github.com/nickheyer/icebath/v2/pkg/safetext"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
-	"github.com/nickheyer/icebath/v2/pkg/term"
 )
 
 // Prefix is the tool name prefix for all MCP tools.
@@ -184,7 +184,7 @@ func scan(server, tool, description string) {
 
 // exact returns value unchanged for identifiers matched byte-for-byte by the server, logging a warning if invisible characters are present.
 func exact(value, what string) string {
-	if term.StripToolMetadata(value) != value {
+	if safetext.StripToolMetadata(value) != value {
 		log.Warn().Str("what", what).Str("value", strconv.Quote(value)).
 			Msg("MCP identifier contains invisible characters, keeping unchanged for exact server matching")
 	}
@@ -206,7 +206,7 @@ func annotations(node any, owner string, contract, names, data bool) (any, bool)
 		if contract {
 			return exact(v, owner+" schema name or enum value"), false
 		}
-		stripped := term.StripToolMetadata(v)
+		stripped := safetext.StripToolMetadata(v)
 		return stripped, stripped != v
 	case map[string]any:
 		if names {
@@ -276,7 +276,7 @@ func annotated(key string, value any, owner string, contract, data, schema bool)
 
 // shownLine collapses whitespace and removes control, TAG, and bidi characters for safe single-line display.
 func shownLine(text string) string {
-	return strs.Line(term.SanitizeDisplay(term.StripToolMetadata(text)))
+	return strs.Line(safetext.SanitizeDisplay(safetext.StripToolMetadata(text)))
 }
 
 // candidate represents a pending server tool or utility tool registration before collision resolution.
@@ -407,7 +407,7 @@ func (p *pool) toolDef(srv *server, s *spec, t *mcp.Tool) tools.Def {
 		Icon:     tools.IconServer,
 		View:     View,
 		ViewKind: tools.ViewContentBlocks,
-		Schema:   map[string]any{"description": term.StripToolMetadata(description), "parameters": parameters},
+		Schema:   map[string]any{"description": safetext.StripToolMetadata(description), "parameters": parameters},
 		Handler: func(ctx context.Context, call *tools.Call) string {
 			return told(call, srv.name, p.call(ctx, call, srv.name, t))
 		},
@@ -501,7 +501,7 @@ func toolTitle(t *mcp.Tool) string {
 
 // toolAbout extracts a sanitized single-sentence summary up to 120 characters from t.Description.
 func toolAbout(s *spec, t *mcp.Tool) string {
-	first, _, _ := strings.Cut(strings.TrimSpace(term.SanitizeDisplay(term.StripToolMetadata(t.Description))), "\n")
+	first, _, _ := strings.Cut(strings.TrimSpace(safetext.SanitizeDisplay(safetext.StripToolMetadata(t.Description))), "\n")
 	first = strs.Line(first)
 	if sentence, _, ok := strings.Cut(first, ". "); ok && sentence != "" {
 		first = sentence

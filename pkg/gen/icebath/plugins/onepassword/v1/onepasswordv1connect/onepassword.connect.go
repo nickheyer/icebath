@@ -38,30 +38,34 @@ const (
 var (
 	onePasswordServiceStateSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_onepassword_v1_onepassword_proto.Services().ByName("OnePasswordService").Methods().ByName("State"),
-			Procedure:  OnePasswordServiceStateProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_onepassword_v1_onepassword_proto.Services().ByName("OnePasswordService").Methods().ByName("State"),
+			Procedure:        OnePasswordServiceStateProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	onePasswordServiceAccountsSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_onepassword_v1_onepassword_proto.Services().ByName("OnePasswordService").Methods().ByName("Accounts"),
-			Procedure:  OnePasswordServiceAccountsProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_onepassword_v1_onepassword_proto.Services().ByName("OnePasswordService").Methods().ByName("Accounts"),
+			Procedure:        OnePasswordServiceAccountsProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	onePasswordServiceSetupSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_onepassword_v1_onepassword_proto.Services().ByName("OnePasswordService").Methods().ByName("Setup"),
-			Procedure:  OnePasswordServiceSetupProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_onepassword_v1_onepassword_proto.Services().ByName("OnePasswordService").Methods().ByName("Setup"),
+			Procedure:        OnePasswordServiceSetupProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	onePasswordServiceTokenSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_onepassword_v1_onepassword_proto.Services().ByName("OnePasswordService").Methods().ByName("Token"),
-			Procedure:  OnePasswordServiceTokenProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_onepassword_v1_onepassword_proto.Services().ByName("OnePasswordService").Methods().ByName("Token"),
+			Procedure:        OnePasswordServiceTokenProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 )
@@ -69,13 +73,15 @@ var (
 // OnePasswordServiceClient is a client for the icebath.plugins.onepassword.v1.OnePasswordService
 // service.
 type OnePasswordServiceClient interface {
-	// Returns 1Password configuration, op binary details, and configured op:// references.
+	// Returns the 1Password settings as written, the op program, the signed-in account, the mapped references and how to make a token.
 	State(context.Context, *v1.StateRequest) (*v1.StateResponse, error)
-	// Lists local 1Password accounts known to the op CLI.
+	// Lists the 1Password accounts op knows on the computer icebath runs on.
 	Accounts(context.Context, *v1.AccountsRequest) (*v1.AccountsResponse, error)
-	// Locates op, verifies authentication with the provided/stored token or account, and enables the store only after successful sign-in.
+	// Finds op, signs in with the given or saved token or with an account, and turns the store on only once op signed in. Nothing is saved
+	// when it did not.
 	Setup(context.Context, *v1.SetupRequest) (*v1.SetupResponse, error)
-	// Saves a new service account token after verifying it with op (unless verify is false).
+	// Saves a new service account token after op accepts it, or without asking op when verify is false, and loads the stores of the
+	// profile again.
 	Token(context.Context, *v1.TokenRequest) (*v1.TokenResponse, error)
 }
 
@@ -89,13 +95,15 @@ func NewOnePasswordServiceClient(client *connect.Client) OnePasswordServiceClien
 // OnePasswordServiceHandler is an implementation of the
 // icebath.plugins.onepassword.v1.OnePasswordService service.
 type OnePasswordServiceHandler interface {
-	// Returns 1Password configuration, op binary details, and configured op:// references.
+	// Returns the 1Password settings as written, the op program, the signed-in account, the mapped references and how to make a token.
 	State(context.Context, *v1.StateRequest) (*v1.StateResponse, error)
-	// Lists local 1Password accounts known to the op CLI.
+	// Lists the 1Password accounts op knows on the computer icebath runs on.
 	Accounts(context.Context, *v1.AccountsRequest) (*v1.AccountsResponse, error)
-	// Locates op, verifies authentication with the provided/stored token or account, and enables the store only after successful sign-in.
+	// Finds op, signs in with the given or saved token or with an account, and turns the store on only once op signed in. Nothing is saved
+	// when it did not.
 	Setup(context.Context, *v1.SetupRequest) (*v1.SetupResponse, error)
-	// Saves a new service account token after verifying it with op (unless verify is false).
+	// Saves a new service account token after op accepts it, or without asking op when verify is false, and loads the stores of the
+	// profile again.
 	Token(context.Context, *v1.TokenRequest) (*v1.TokenResponse, error)
 }
 

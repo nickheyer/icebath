@@ -34,22 +34,26 @@ func (s *service) UpdateAll(ctx context.Context, request *extensionsv1.UpdateAll
 	if err != nil {
 		return nil, err
 	}
-	plan := s.host.UpdateAll(ctx, cfg, request.GetApply())
-	out := &extensionsv1.UpdateAllResponse{Current: int32(plan.Current)}
-	if plan.Err != nil {
-		out.Error = plan.Err.Error()
-	}
-	for _, move := range plan.Movable {
-		out.Movable = append(out.Movable, &extensionsv1.PlannedUpdate{Name: move.Name, From: move.From, To: move.To, Source: move.Source})
-	}
-	for _, skip := range plan.Skipped {
-		out.Skipped = append(out.Skipped, &extensionsv1.SkippedUpdate{Name: skip.Name, Reason: skip.Reason})
-	}
-	for _, done := range plan.Outcomes {
-		out.Outcomes = append(out.Outcomes, &extensionsv1.UpdateOutcome{Name: done.Name, Status: done.Status, Detail: done.Detail,
-			Activation: activation(done.Activation)})
-	}
-	return out, nil
+	id := request.GetRequestId()
+	return s.moved.Once(ctx, whose(cfg), id, func() (*extensionsv1.UpdateAllResponse, error) {
+		plan := s.host.UpdateAll(lasting(ctx, id), cfg, request.GetApply())
+		out := &extensionsv1.UpdateAllResponse{Current: int32(plan.Current)}
+		if plan.Err != nil {
+			out.Error = plan.Err.Error()
+		}
+		for _, move := range plan.Movable {
+			out.Movable = append(out.Movable, &extensionsv1.PlannedUpdate{Name: move.Name, From: move.From, To: move.To,
+				Source: move.Source})
+		}
+		for _, skip := range plan.Skipped {
+			out.Skipped = append(out.Skipped, &extensionsv1.SkippedUpdate{Name: skip.Name, Reason: skip.Reason})
+		}
+		for _, done := range plan.Outcomes {
+			out.Outcomes = append(out.Outcomes, &extensionsv1.UpdateOutcome{Name: done.Name, Status: done.Status, Detail: done.Detail,
+				Activation: activation(done.Activation)})
+		}
+		return out, nil
+	})
 }
 
 // idleState converts an idle task state into its wire form.
@@ -151,13 +155,15 @@ func (s *service) CompleteSignIn(ctx context.Context, request *extensionsv1.Comp
 	if pasted == "" {
 		return nil, connect.NewError(connect.CodeInvalidArgument, "Pasted callback URL is required.")
 	}
-	if err := s.host.CompleteSignIn(cfg.Profile(), flowID, pasted); err != nil {
-		if errors.Is(err, extensions.ErrSignInNotFound) {
-			return nil, connect.NewError(connect.CodeNotFound, err.Error())
+	return s.completed.Once(ctx, whose(cfg, flowID), request.GetRequestId(), func() (*extensionsv1.CompleteSignInResponse, error) {
+		if err := s.host.CompleteSignIn(cfg.Profile(), flowID, pasted); err != nil {
+			if errors.Is(err, extensions.ErrSignInNotFound) {
+				return nil, connect.NewError(connect.CodeNotFound, err.Error())
+			}
+			return nil, connect.NewError(connect.CodeInvalidArgument, err.Error())
 		}
-		return nil, connect.NewError(connect.CodeInvalidArgument, err.Error())
-	}
-	return &extensionsv1.CompleteSignInResponse{}, nil
+		return &extensionsv1.CompleteSignInResponse{}, nil
+	})
 }
 
 func (s *service) CancelSignIn(ctx context.Context, request *extensionsv1.CancelSignInRequest) (*extensionsv1.CancelSignInResponse, error) {

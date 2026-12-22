@@ -471,14 +471,14 @@ func (p *Profiles) apply(a act) {
 	}
 }
 
-// Asking identifies the requesting terminal window and whether to proceed when other terminals use the profile.
+// Asking identifies the window that asks for a profile operation and whether to proceed when other windows hold the profile.
 type Asking struct {
 	Window string
 	Others bool
 }
 
 // act runs a serialized profile operation across all processes, coordinating pauses and recording the outcome in the journal.
-// It returns the count of other terminals using the profile if the operation should confirm first. Canceling ctx ends the waits for
+// It returns the count of other windows holding the profile if the operation should confirm first. Canceling ctx ends the waits for
 // the operation lock and for peers to pause, leaving nothing held and nothing changed.
 func (p *Profiles) act(ctx context.Context, kind string, names []string, to string, by Asking, check func() error,
 	work func() (bool, error)) (int, error) {
@@ -491,7 +491,7 @@ func (p *Profiles) act(ctx context.Context, kind string, names []string, to stri
 	)
 	switch {
 	case errors.Is(err, os.ErrDeadlineExceeded):
-		return 0, &ValueError{"Another terminal is currently modifying a profile. Try again once it finishes."}
+		return 0, &ValueError{"Another icebath process is changing a profile. Try again once it finishes."}
 	case errors.As(err, &foreign), errors.As(err, &unsafe):
 		// A lock left by icebath running as another account (often root) is replaced only once it is proven free, never removed
 		// while it may be held, so the refusal names the recovery.
@@ -705,7 +705,7 @@ func (p *Profiles) waitStopped(ctx context.Context, seq int64, names []string) e
 			if !stalled() {
 				return nil
 			}
-			return &ValueError{fmt.Sprintf("Another terminal did not stop work on %s in time, so nothing changed. Try again.",
+			return &ValueError{fmt.Sprintf("Another icebath process did not stop work on %s in time, so nothing changed. Try again.",
 				strings.Join(names, ", "))}
 		case <-watch.Changed():
 		case <-test.C:

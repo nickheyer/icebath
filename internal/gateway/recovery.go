@@ -115,7 +115,7 @@ func (l *Link) alert(now time.Time) {
 	}
 	l.outage.alerted = true
 	said := l.Platform.Title + " has not connected for " + strs.About(now.Sub(l.outage.since)) + ". " + strs.Full(l.problem) +
-		" icebath keeps trying. Check it in /settings chat apps, or see /platforms."
+		" icebath keeps trying. See /chatapps, or check its settings with /settings " + gatewayconfig.Platform(l.Platform.Name) + "."
 	if l.outage.parked {
 		said = strs.Full(l.problem)
 	}

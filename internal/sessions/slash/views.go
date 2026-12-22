@@ -6,76 +6,70 @@ import (
 	"strings"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/profile"
+	sessionsserver "github.com/nickheyer/icebath/v2/internal/sessions/server"
 	"github.com/nickheyer/icebath/v2/internal/slash"
 	"github.com/nickheyer/icebath/v2/internal/slash/views"
 	"github.com/nickheyer/icebath/v2/internal/status"
-	"github.com/nickheyer/icebath/v2/internal/surface"
-	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// searchShown caps the matches /search lists in text. The search view pages through the rest.
-const searchShown = 10
-
-// viewing returns /search and /storage. told is the sessions host's own status, which /storage ends with.
+// viewing returns /storage and /search. told is the sessions host's own status, which a bare /storage ends with. Both run in every
+// client and chat app, and a bare one also opens the client's view of the same name.
 func (c commands) viewing(told status.Registrant) slash.Commands {
 	return slash.Commands{
-		views.Of("search", "[@profile] [words]", "Search session messages", c.search),
-		views.Of("storage", "[@profile]", "Clean up, export, repair and import sessions",
-			func(ctx context.Context, cfg *config.Config, _ *slash.Call, _ string) (string, error) {
-				return c.storage(ctx, cfg, told)
-			}),
+		{Name: "storage", Usage: "[@profile] " + sessionsserver.StorageUsage, Help: "Clean up, export, repair and import sessions",
+			UiAction: slash.OpenView("storage"), Sessionless: true, ReadOnly: true,
+			Run: c.profiled(func(ctx context.Context, cfg *config.Config, call *slash.Call, rest string) (string, error) {
+				if rest == "" {
+					return c.storage(ctx, cfg, call, told)
+				}
+				return c.verbs.Storage(ctx, asker(cfg, call), rest)
+			})},
+		{Name: "search", Usage: "[@profile] <words>", Help: "Search session messages", UiAction: slash.OpenView("search"),
+			Sessionless: true, ReadOnly: true,
+			Run: c.profiled(func(ctx context.Context, cfg *config.Config, call *slash.Call, rest string) (string, error) {
+				return c.verbs.Search(ctx, asker(cfg, call), rest)
+			})},
 	}
 }
 
-// search lists the newest messages of the profile's own sessions that match words, with the session each is in.
-func (c commands) search(ctx context.Context, cfg *config.Config, _ *slash.Call, words string) (string, error) {
-	if words == "" {
-		return "Name what to search for, such as /search deploy script.", nil
+// profiled returns a Run that reads an "@profile" prefix of the argument the way views.Of reads it, so the answer is about the profile
+// it names when the connection may reach it, and hands said the rest of the argument.
+func (c commands) profiled(said views.Said) func(ctx context.Context, call *slash.Call) (string, error) {
+	return func(ctx context.Context, call *slash.Call) (string, error) {
+		cfg, rest := call.Config, strings.TrimSpace(call.Argument)
+		if cfg == nil {
+			cfg = c.config
+		}
+		if named, after := profile.Split(call.Argument); named != "" {
+			reached, err := views.Profile(ctx, cfg, named)
+			if err != nil {
+				return "", err
+			}
+			cfg, rest = reached, strings.TrimSpace(after)
+		}
+		return said(ctx, cfg, call, rest)
 	}
-	store, err := c.sessions.Of(cfg)
-	if err != nil {
-		return "", err
-	}
-	hits, err := store.Search(ctx, &sessionsv1.SearchRequest{Query: words, Limit: searchShown, Sort: "newest", Profile: cfg.Profile(),
-		ExcludeSources: surface.Inner()})
-	if err != nil {
-		return "", fmt.Errorf("The search failed. %s", strs.Full(err.Error()))
-	}
-	if len(hits) == 0 {
-		return "No message in this profile's sessions matches " + strs.Typed(words) + ".", nil
-	}
-	var out strings.Builder
-	fmt.Fprintf(&out, "The newest %s for %s:\n", strs.Count(len(hits), "match"), strs.Typed(words))
-	for _, hit := range hits {
-		title := strs.Filled(strs.Line(hit.GetTitle()), hit.GetSessionId())
-		fmt.Fprintf(&out, "- %s, %s (%s): %s\n", title, hit.GetTime().AsTime().Local().Format("2006-01-02 15:04"), hit.GetSessionId(),
-			strs.Line(hit.GetSnippet()))
-	}
-	return strings.TrimRight(out.String(), "\n"), nil
 }
 
-// storage says how many sessions and messages the profile holds, where they come from, how large the store is and where it lives,
-// then what the sessions host reports about itself.
-func (c commands) storage(ctx context.Context, cfg *config.Config, told status.Registrant) (string, error) {
-	store, err := c.sessions.Of(cfg)
-	if err != nil {
-		return "", err
-	}
-	stats, err := store.Stats(ctx, cfg.Profile())
+// asker says who runs a /storage or /search command: the profile it is about, the folder of the session it was typed in, and the
+// surface it came from.
+func asker(cfg *config.Config, call *slash.Call) sessionsserver.Asker {
+	return sessionsserver.Asker{Config: cfg, Folder: call.Cwd, Platform: call.Caller().Surface}
+}
+
+// storage answers a bare /storage with the store's counts, size, place and health, then what the sessions host reports about itself.
+func (c commands) storage(ctx context.Context, cfg *config.Config, call *slash.Call, told status.Registrant) (string, error) {
+	said, err := c.verbs.Storage(ctx, asker(cfg, call), "stats")
 	if err != nil {
 		return "", fmt.Errorf("The session store could not be read. %s", strs.Full(err.Error()))
 	}
 	var out strings.Builder
-	fmt.Fprintf(&out, "Profile %s holds %s with %s. The store takes %s at %s.\n", cfg.Profile(),
-		strs.Count(int(stats.GetSessions()), "session"), strs.Count(int(stats.GetMessages()), "message"),
-		strs.Size(float64(stats.GetBytes())), stats.GetPath())
-	for _, source := range stats.GetSources() {
-		fmt.Fprintf(&out, "- %s: %s\n", source.GetSource(), strs.Count(int(source.GetSessions()), "session"))
+	out.WriteString(said + "\n")
+	if more := status.Said(ctx, cfg, told); more != "" {
+		out.WriteString(more + "\n")
 	}
-	if said := status.Said(ctx, cfg, told); said != "" {
-		out.WriteString(said + "\n")
-	}
-	out.WriteString("/autoprune deletes old sessions at server startup.")
+	out.WriteString("/storage help lists what /storage does. /autoprune deletes old sessions at server startup.")
 	return out.String(), nil
 }

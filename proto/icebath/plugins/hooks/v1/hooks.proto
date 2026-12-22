@@ -4,56 +4,142 @@ package icebath.plugins.hooks.v1;
 
 import "google/protobuf/duration.proto";
 import "google/protobuf/timestamp.proto";
+import "icebath/options/v1/options.proto";
 
 // Manages profile shell hooks and outbound webhooks: listing, editing, approval, validation, and test execution.
 service HooksService {
   // Lists all configured shell hooks, webhooks, hook folders, and supported event points.
-  rpc List(ListRequest) returns (ListResponse);
-  // Adds a shell hook to an event and optionally approves it.
-  rpc Add(AddRequest) returns (ChangeResponse);
-  // Updates fields on an existing shell hook.
-  rpc Edit(EditRequest) returns (ChangeResponse);
-  // Removes a shell hook from settings.
-  rpc Remove(RemoveRequest) returns (ChangeResponse);
+  rpc List(ListRequest) returns (ListResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Streams the listing List returns once on subscribe and again each time it changes: a setting edit, an allowlist write, an approval
+  // held in memory, a changed hook script or HOOK.yaml, a hook folder appearing or going, or a hook run recorded. A message is sent
+  // only when the listing differs from the last one sent.
+  rpc Watch(ListRequest) returns (stream ListResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Adds a shell hook to an event and optionally approves it. A request sent again with the same request_id gets the first answer and
+  // does nothing twice.
+  rpc Add(AddRequest) returns (ChangeResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Updates fields on an existing shell hook, or moves it to another event with its approval. A request sent again with the same
+  // request_id gets the first answer and does nothing twice.
+  rpc Edit(EditRequest) returns (ChangeResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Removes a shell hook from settings. A request sent again with the same request_id gets the first answer and does nothing twice.
+  rpc Remove(RemoveRequest) returns (ChangeResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
   // Approves a shell hook command to run.
-  rpc Allow(AllowRequest) returns (ChangeResponse);
-  // Revokes approval for a hook command while keeping its configuration.
-  rpc Revoke(RevokeRequest) returns (ChangeResponse);
-  // Executes matching hooks for an event against a sample payload.
-  rpc Test(TestRequest) returns (TestResponse);
-  // Validates hook scripts, approvals, modification state, and sample execution.
-  rpc Check(CheckRequest) returns (CheckResponse);
-  // Approves all hooks currently configured in profile settings.
-  rpc Accept(AcceptRequest) returns (AcceptResponse);
-  // Adds an outbound webhook endpoint.
-  rpc AddWebhook(AddWebhookRequest) returns (ChangeResponse);
-  // Updates a single field on an outbound webhook.
-  rpc EditWebhook(EditWebhookRequest) returns (ChangeResponse);
-  // Removes an outbound webhook from settings.
-  rpc RemoveWebhook(RemoveWebhookRequest) returns (ChangeResponse);
-  // Sends a sample event payload to a webhook and reports the HTTP response.
-  rpc TestWebhook(TestWebhookRequest) returns (TestWebhookResponse);
+  rpc Allow(AllowRequest) returns (ChangeResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Revokes approval for a hook command on one event, or on every event when the event is empty, while keeping its configuration.
+  rpc Revoke(RevokeRequest) returns (ChangeResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Runs the hooks of an event once against a sample payload, or one hook when a command is given. A request sent again with the same
+  // request_id gets the first answer and does nothing twice.
+  rpc Test(TestRequest) returns (TestResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Validates hook scripts, approvals, modification state, and sample execution. A request sent again with the same request_id gets
+  // the first answer and does nothing twice.
+  rpc Check(CheckRequest) returns (CheckResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Approves every shell hook and hook folder of the profile that is not approved yet.
+  rpc Accept(AcceptRequest) returns (AcceptResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Validates a tool matcher pattern for an event and reports which tools of the profile it names and covers.
+  rpc Match(MatchRequest) returns (MatchResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Adds an outbound webhook endpoint. A request sent again with the same request_id gets the first answer and does nothing twice.
+  rpc AddWebhook(AddWebhookRequest) returns (ChangeResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Updates fields on an outbound webhook. A request sent again with the same request_id gets the first answer and does nothing twice.
+  rpc EditWebhook(EditWebhookRequest) returns (ChangeResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Removes an outbound webhook from settings. A request sent again with the same request_id gets the first answer and does nothing
+  // twice.
+  rpc RemoveWebhook(RemoveWebhookRequest) returns (ChangeResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Sends a sample event payload to a webhook and reports the HTTP response, or reports that the webhook is paused. A request sent again
+  // with the same request_id gets the first answer and does nothing twice.
+  rpc TestWebhook(TestWebhookRequest) returns (TestWebhookResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
   // Approves a hook folder for its current HOOK.yaml and referenced files.
-  rpc AllowFolder(FolderRequest) returns (ChangeResponse);
+  rpc AllowFolder(FolderRequest) returns (ChangeResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
   // Revokes approval for a hook folder while leaving files intact.
-  rpc RevokeFolder(FolderRequest) returns (ChangeResponse);
+  rpc RevokeFolder(FolderRequest) returns (ChangeResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
   // Enables or disables a hook folder for the profile while keeping its approval.
-  rpc SwitchFolder(SwitchFolderRequest) returns (ChangeResponse);
-  // Executes a hook folder against a sample event.
-  rpc TestFolder(TestFolderRequest) returns (TestResponse);
+  rpc SwitchFolder(SwitchFolderRequest) returns (ChangeResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Executes a hook folder against a sample event. A request sent again with the same request_id gets the first answer and does nothing
+  // twice.
+  rpc TestFolder(TestFolderRequest) returns (TestResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+}
+
+// Whether a shell hook or hook folder may run, and why.
+enum Approval {
+  // Not reported.
+  APPROVAL_UNSPECIFIED = 0;
+  // Approved for what it runs now.
+  APPROVAL_ALLOWED = 1;
+  // Not approved, so it does not run until approved or until automatic approval is on.
+  APPROVAL_NOT_ALLOWED = 2;
+  // Approved, and its script or HOOK.yaml changed since. A shell hook still runs. A hook folder does not run until approved again.
+  APPROVAL_CHANGED = 3;
+  // Not approved, and runs because automatic approval is on.
+  APPROVAL_AUTOMATIC = 4;
+  // A hook folder turned off for the profile.
+  APPROVAL_OFF = 5;
+  // A hook folder whose HOOK.yaml cannot be read.
+  APPROVAL_UNREADABLE = 6;
 }
 
 // Execution telemetry from the most recent hook invocation.
 message LastRun {
+  // When the last run started.
   google.protobuf.Timestamp at = 1;
+  // How long the last run took.
   google.protobuf.Duration took = 2;
   // Outcome status: ok, failed, or timed_out.
   string outcome = 3;
-  // Timestamp and single-line summary of the most recent failure or timeout; unset if never failed.
+  // When the most recent failure or timeout happened; unset if it never failed.
   google.protobuf.Timestamp failed_at = 4;
+  // Single-line summary of the most recent failure or timeout; empty if it never failed.
   string failure = 5;
-  // Consecutive failures and timeouts leading up to the latest failure.
+  // Consecutive failures and timeouts leading up to the latest run.
   int32 failures = 6;
+  // Consecutive timeouts leading up to the latest run.
   int32 lates = 7;
   // Total execution count.
   int32 runs = 8;
@@ -63,26 +149,31 @@ message LastRun {
 message Folder {
   // Directory name used to identify the hook folder in mutations.
   string name = 1;
-  // Display title and description from HOOK.yaml.
+  // Display title from HOOK.yaml, or the directory name when HOOK.yaml cannot be read.
   string title = 2;
+  // Description from HOOK.yaml.
   string description = 3;
+  // Absolute path of the folder.
   string path = 4;
   // Source scope: "profile" or "shared".
   string from = 5;
   // Event names declared in HOOK.yaml.
   repeated string events = 6;
+  // Command HOOK.yaml runs.
   string command = 7;
   // Execution timeout in seconds.
   int32 timeout = 8;
   // True if disabled in profile settings.
   bool off = 9;
-  // Approval state: allowed for current contents, modified since prior approval, or running unapproved via auto-accept.
+  // True if approved for its current contents.
   bool allowed = 10;
+  // True if it was approved and HOOK.yaml or a file it names changed since.
   bool changed = 11;
+  // True if it runs without approval because automatic approval is on.
   bool unasked = 12;
   // Approval timestamp; unset if unknown.
   google.protobuf.Timestamp approved_at = 13;
-  // Human-readable status label: "Allowed", "Not allowed", "Changed since you allowed it", "Off", or "Can't be read".
+  // Label of approval: "Allowed", "Not allowed", "Changed since you allowed it", "Allowed automatically", "Off", or "Can't be read".
   string state = 14;
   // Validation error preventing HOOK.yaml from loading; empty when valid.
   string problem = 15;
@@ -92,16 +183,29 @@ message Folder {
   LastRun last = 17;
   // Declared events that are never emitted by this runtime.
   repeated string unfired = 18;
+  // Whether the folder may run, and why.
+  Approval approval = 19;
+  // True if the folder runs when its events fire: readable, on, and approved or approved automatically.
+  bool runs = 20;
+  // True if the folder waits for approval: readable, on, and neither approved nor approved automatically.
+  bool pending = 21;
+  // True if its last runs failed or timed out three times or more in a row.
+  bool failing = 22;
+  // True if the command HOOK.yaml names exists and can be executed.
+  bool present = 23;
 }
 
 // Runtime emission site for a hook point.
 message Site {
+  // Component that fires the point.
   string by = 1;
+  // When that component fires it.
   string when = 2;
 }
 
 // Documentation and schema details for a hook point.
 message Point {
+  // Event name, such as pre_tool_call.
   string name = 1;
   // Example JSON payload delivered to hooks.
   string example = 2;
@@ -109,8 +213,21 @@ message Point {
   repeated string answers = 3;
   // Runtime sites that emit this event; empty if nothing fires this hook point.
   repeated Site sites = 4;
+  // Display title, such as "Before tool call"; the event name when the event has no title.
+  string title = 5;
+  // One-line description of when the event fires and what a hook can do there.
+  string about = 6;
+  // Heading of the group the event is listed under, such as "Tools"; empty for an event outside every group.
+  string group = 7;
+  // True if the event fires per tool call and a hook or webhook on it can name tools with a matcher.
+  bool tool = 8;
+  // True if a hook on the event can block the guarded operation.
+  bool blocking = 9;
+  // True if shell hooks can run on the event; false for an event only a plugin can answer.
+  bool shell = 10;
 }
 
+// Hook folder to approve, revoke or test.
 message FolderRequest {
   // Profile name; defaults to the active profile when empty.
   string profile = 1;
@@ -118,20 +235,30 @@ message FolderRequest {
   string name = 2;
 }
 
+// Hook folder to turn on or off.
 message SwitchFolderRequest {
   // Profile name; defaults to the active profile when empty.
   string profile = 1;
+  // Hook folder directory name.
   string name = 2;
+  // True turns the folder on, false turns it off.
   bool on = 3;
 }
 
+// Hook folder to run against a sample event.
 message TestFolderRequest {
+  // Profile name; defaults to the active profile when empty.
   string profile = 1;
+  // Hook folder directory name.
   string name = 2;
   // Event name from HOOK.yaml; defaults to the first declared event when empty.
   string event = 3;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 4;
 }
 
+// Profile whose hooks to list or watch.
 message ListRequest {
   // Profile name; defaults to the active profile when empty.
   string profile = 1;
@@ -139,69 +266,97 @@ message ListRequest {
 
 // Configured shell hook entry.
 message Hook {
+  // Event the hook runs on.
   string event = 1;
+  // Command as written in settings, with ${NAME} references unexpanded.
   string command = 2;
-  // Tool name matcher pattern; empty for all tools or non-tool events.
+  // Tool name pattern as written; empty or * for every tool, and empty for events that are not tool calls.
   string matcher = 3;
   // Execution timeout in seconds.
   int32 timeout = 4;
   // True if command failure blocks the guarded operation.
   bool fail_closed = 5;
+  // True if the command is approved, in the allowlist or held in memory until the server restarts.
   bool allowed = 6;
   // Approval timestamp; unset if unknown.
   google.protobuf.Timestamp approved_at = 7;
-  // Script modification tracking relative to the approved version.
+  // True if the script changed since it was approved.
   bool changed = 8;
+  // Script modification time recorded at approval; unset if unknown.
   google.protobuf.Timestamp changed_was = 9;
+  // Script modification time now; unset if unknown.
   google.protobuf.Timestamp changed_now = 10;
-  // Human-readable status label: "Allowed", "Not allowed", or "Changed since you allowed it".
+  // Label of approval: "Allowed", "Not allowed", "Changed since you allowed it", or "Allowed automatically".
   string state = 11;
   // True if this event fires per tool call and supports a tool matcher.
   bool tool = 12;
   // True if this event guards a blockable operation.
   bool blocking = 13;
-  // True if running without explicit approval under auto-accept.
+  // True if running without explicit approval under automatic approval.
   bool unasked = 14;
   // Most recent execution record; unset if never run.
   LastRun last = 15;
   // True if nothing in this runtime emits the hook's event.
   bool unfired = 16;
+  // The tools the matcher names in words, such as "Shell and Write file" or "every tool"; empty for events that are not tool calls.
+  string matcher_words = 17;
+  // Whether the hook may run, and why.
+  Approval approval = 18;
+  // True if the hook runs when its event fires: approved, or approved automatically.
+  bool runs = 19;
+  // True if the hook waits for approval: neither approved nor approved automatically.
+  bool pending = 20;
+  // True if its last runs failed or timed out three times or more in a row.
+  bool failing = 21;
+  // True if the script the command runs exists and has the permissions it needs.
+  bool runnable = 22;
 }
 
 // Configured outbound webhook destination.
 message Webhook {
   // Display name, falling back to the URL when unnamed.
   string label = 1;
+  // Address as written in settings, with ${NAME} references unexpanded.
   string url = 2;
+  // Subscribed event names.
   repeated string events = 3;
+  // Tool name pattern as written; empty or * for every tool.
   string matcher = 4;
+  // Request timeout in seconds.
   int32 timeout = 5;
   // True if requests are signed with a configured secret.
   bool signed = 6;
-  // Internal configuration key identifying this webhook.
+  // Configuration key identifying this webhook.
   string key = 7;
   // Explicit display name; empty if unnamed.
   string name = 8;
-  // Environment variable name storing the signing secret; empty if unset.
+  // Environment variable name storing the signing secret; empty if none is named.
   string secret_env = 9;
-  // Human-readable status label: "Signed" or "Not signed".
+  // Label of delivery: "Signed", "Not signed", or "Paused".
   string state = 10;
   // True if any subscribed event fires per tool call.
   bool tool = 11;
-  // Reason signatures are disabled (for example, referenced environment variable is unset).
-  string unsigned = 12;
+  // Why no event is posted while paused, such as "HOOK_SECRET is not set"; empty while not paused.
+  string paused_by = 12;
   // Subscribed events never emitted by this runtime.
   repeated string unfired = 13;
+  // The tools the matcher names in words, such as "Shell and Write file" or "every tool"; empty when no subscribed event is a tool call.
+  string matcher_words = 14;
+  // True if no event is posted because the environment variable that holds the signing secret is not set.
+  bool paused = 15;
 }
 
+// Shell hooks, hook folders, webhooks and the events they can run on, for one profile.
 message ListResponse {
+  // Configured shell hooks, ordered by event as in points, then as written within an event.
   repeated Hook hooks = 1;
+  // Configured webhooks, ordered by key.
   repeated Webhook webhooks = 2;
-  // Events supported by shell hooks.
+  // Events that support shell hooks, in display order: grouped as Point.group lists them, events outside every group last.
   repeated string events = 3;
-  // All registered hook points.
+  // All registered hook points, in the display order of events.
   repeated string points = 4;
-  // True if auto-accept or ICEBATH_ACCEPT_HOOKS approves all hooks automatically.
+  // True if automatic approval or ICEBATH_ACCEPT_HOOKS approves all hooks automatically.
   bool accept_all = 5;
   // Settings keys containing ignored hooks that never execute.
   repeated string ignored = 6;
@@ -211,81 +366,122 @@ message ListResponse {
   bool folders_on = 8;
   // Search roots for hook folders: profile root followed by shared root.
   repeated string roots = 9;
-  // Detailed metadata for every hook point, matching the order of points.
+  // Detailed metadata for every hook point, in the order of points.
   repeated Point described = 10;
+  // Number of shell hooks and hook folders waiting for approval.
+  int32 pending = 11;
 }
 
+// Shell hook to add.
 message AddRequest {
   // Profile name; defaults to the active profile when empty.
   string profile = 1;
+  // Event to run on.
   string event = 2;
+  // Command to run.
   string command = 3;
-  // Optional tool matcher, timeout in seconds, and fail-closed flag; uses defaults when unset.
+  // Tool name pattern for tool events; empty or * for every tool.
   string matcher = 4;
+  // Timeout in seconds; 0 uses the default.
   int32 timeout = 5;
+  // True blocks the tool call when the command fails or runs out of time.
   bool fail_closed = 6;
   // Also add the command to the allowlist.
   bool allow = 7;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 8;
 }
 
+// Shell hook to change or move.
 message EditRequest {
   // Profile name; defaults to the active profile when empty.
   string profile = 1;
-  // Target hook identified by current event and command.
+  // Event the hook runs on now.
   string event = 2;
+  // Command of the hook as written, as typed with ${NAME} references expanded, or with ~ expanded.
   string command = 3;
-  // Field names to update (command, matcher, timeout, fail_closed); empty values reset fields to defaults.
+  // Field names to update (command, matcher, timeout, fail_closed); an empty value resets a field to its default.
   repeated string fields = 4;
-  // Replacement command string.
+  // Replacement command when fields names command.
   string to = 5;
+  // Replacement tool name pattern when fields names matcher; empty or * matches every tool.
   string matcher = 6;
+  // Replacement timeout in seconds when fields names timeout; 0 resets it.
   int32 timeout = 7;
+  // Replacement fail-closed choice when fields names fail_closed.
   bool fail_closed = 8;
+  // Event to move the hook to, keeping its approval; empty keeps it on its event.
+  string event_to = 9;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 10;
 }
 
+// Shell hook to remove.
 message RemoveRequest {
   // Profile name; defaults to the active profile when empty.
   string profile = 1;
+  // Event the hook runs on.
   string event = 2;
+  // Command of the hook.
   string command = 3;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 4;
 }
 
+// Shell hook to approve.
 message AllowRequest {
   // Profile name; defaults to the active profile when empty.
   string profile = 1;
+  // Event the hook runs on.
   string event = 2;
+  // Command of the hook.
   string command = 3;
 }
 
+// Shell hook approval to take back.
 message RevokeRequest {
   // Profile name; defaults to the active profile when empty.
   string profile = 1;
-  // Target event; revokes matching command across all events when empty.
+  // Event whose approval to revoke; empty revokes the command on every event.
   string event = 2;
+  // Command of the hook.
   string command = 3;
 }
 
+// Outcome of a change to hooks, hook folders or webhooks.
 message ChangeResponse {
+  // Listing after the change.
   ListResponse hooks = 1;
-  // Number of entries removed from settings or the allowlist.
+  // Number of entries removed from settings or the allowlist, approvals held in memory included.
   int32 removed = 2;
   // User-facing summary of the change.
   string said = 3;
   // Key of the added or updated webhook.
   string key = 4;
+  // True if the hook or hook folder still runs after a revoke, because automatic approval is on.
+  bool runs = 5;
+  // True if an approval holds only until the server restarts, because the allowlist could not be written.
+  bool unsaved = 6;
 }
 
 // Result of a single hook command execution.
 message Run {
   // Launch error message; empty if the command started.
   string error = 1;
+  // True if the command ran out of time.
   bool timed_out = 2;
   // True if the process exited normally with exit_code.
   bool exited = 3;
+  // Exit status of the process when exited is true.
   int32 exit_code = 4;
   // Execution duration.
   google.protobuf.Duration took = 5;
+  // Captured standard output.
   string stdout = 6;
+  // Captured standard error.
   string stderr = 7;
   // Parsed directive JSON returned by the hook; empty if none.
   string directive = 8;
@@ -293,105 +489,234 @@ message Run {
   bool truncated = 9;
 }
 
+// Hooks of an event to run against a sample payload.
 message TestRequest {
+  // Profile name; defaults to the active profile when empty.
   string profile = 1;
+  // Event to test; an event that takes no shell hook is refused with the list of valid events.
   string event = 2;
-  // Specific command to run; runs all hooks for the event when empty.
+  // Command of one hook to run; empty runs every hook of the event.
   string command = 3;
-  // Tool name included in the sample event; filters matching tool hooks when command is empty.
+  // Tool name of the sample call for tool events; a hook whose matcher excludes it is refused when command is given and skipped
+  // otherwise. When empty, each hook gets terminal when its matcher covers it, else the first tool of the profile its matcher covers.
   string tool = 4;
-  // JSON object merged onto the sample event payload; ignored when empty.
+  // JSON object whose fields replace those of the sample event payload; ignored when empty.
   string payload = 5;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 6;
 }
 
+// One hook a test ran, or skipped.
 message Tested {
+  // Command of the hook as written.
   string command = 1;
+  // Result of the run; unset when the hook was skipped.
   Run run = 2;
+  // Tool name of the sample call the hook received; empty for events that are not tool calls.
+  string tool = 3;
+  // Why the hook did not run, such as a matcher that covers no tool of the profile; empty when it ran.
+  string skipped = 4;
 }
 
+// Hooks a test ran.
 message TestResponse {
+  // One entry per hook of the event, in listing order.
   repeated Tested runs = 1;
+  // Tool name of the sample call when the request named a command or a tool; empty otherwise.
+  string tool = 2;
 }
 
+// Hooks to check.
 message CheckRequest {
+  // Profile name; defaults to the active profile when empty.
   string profile = 1;
-  // Target hook filter; checks all hooks when both event and command are empty.
+  // Event of the hook to check; checks all hooks when both event and command are empty.
   string event = 2;
+  // Command of the hook to check.
   string command = 3;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 4;
 }
 
 // Diagnostic check result for a single hook.
 message Checked {
+  // Event the hook runs on.
   string event = 1;
+  // Command of the hook as written.
   string command = 2;
+  // Timeout in seconds.
   int32 timeout = 3;
   // True if the referenced script exists and is executable.
   bool runnable = 4;
+  // True if the hook may run: approved, held in memory, or approved automatically.
   bool allowed = 5;
   // Approval timestamp; unset if unknown or auto-approved.
   google.protobuf.Timestamp approved_at = 6;
-  // Script comparison state against the approved version and modification timestamps.
+  // True if the allowlist recorded what the script was, so a change could be looked for.
   bool compared = 7;
+  // True if the script changed since approval.
   bool changed = 8;
+  // Script modification time recorded at approval; unset if unknown.
   google.protobuf.Timestamp changed_was = 9;
+  // Script modification time now; unset if unknown.
   google.protobuf.Timestamp changed_now = 10;
   // Sample event test execution; unset if not allowed or not runnable.
   Run run = 11;
   // Output classification from a finished run: empty, json, or invalid.
   string output = 12;
+  // Number of problems found.
   int32 problems = 13;
-  // True if explicitly listed on the allowlist; false when running via global acceptance or auto-accept.
+  // True if explicitly listed on the allowlist; false when running via automatic approval or an approval held in memory.
   bool listed = 14;
 }
 
+// Hooks checked.
 message CheckResponse {
+  // One entry per checked hook.
   repeated Checked checks = 1;
 }
 
+// Profile whose hooks to approve.
 message AcceptRequest {
+  // Profile name; defaults to the active profile when empty.
   string profile = 1;
 }
 
+// Hooks approved by Accept.
 message AcceptResponse {
   // Number of hooks and hook folders approved.
   int32 allowed = 1;
+  // True if some approvals hold only until the server restarts, because the allowlist could not be written.
+  bool unsaved = 2;
+  // User-facing summary of what was approved.
+  string said = 3;
 }
 
+// Tool matcher pattern to evaluate.
+message MatchRequest {
+  // Profile name; defaults to the active profile when empty.
+  string profile = 1;
+  // Event the matcher is for; a pattern on an event that is not a tool call is reported invalid. Empty evaluates the pattern as for
+  // a tool event.
+  string event = 2;
+  // Tool name pattern: tool names joined by |, or a regular expression a whole tool name must match. Empty or * matches every tool.
+  string matcher = 3;
+}
+
+// Evaluation of a tool matcher pattern against the tools of a profile.
+message MatchResponse {
+  // True if the pattern can be saved for the event.
+  bool valid = 1;
+  // Why the pattern cannot be saved, as a full sentence; empty when valid.
+  string problem = 2;
+  // Alternatives of the pattern, split at each | outside parentheses and brackets.
+  repeated string named = 3;
+  // Every tool a session of the profile can call, ordered by group then title.
+  repeated MatchedTool tools = 4;
+  // The tools the pattern names in words, such as "Shell and Write file" or "every tool".
+  string words = 5;
+}
+
+// A tool and how a matcher pattern covers it.
+message MatchedTool {
+  // Tool name, the value a matcher names.
+  string name = 1;
+  // Display title.
+  string title = 2;
+  // One-line description.
+  string about = 3;
+  // Group heading the tool is listed under.
+  string group = 4;
+  // True if one alternative of the pattern is exactly this tool name.
+  bool named = 5;
+  // True if the pattern matches this tool without naming it, such as web_search for web_.*.
+  bool covered = 6;
+}
+
+// Outbound webhook to add.
 message AddWebhookRequest {
   // Profile name; defaults to the active profile when empty.
   string profile = 1;
-  // Target webhook URL and subscribed event names.
+  // Target webhook URL.
   string url = 2;
+  // Subscribed event names.
   repeated string events = 3;
+  // Display name; empty leaves it unnamed.
+  string name = 4;
+  // Tool name pattern for tool events; empty or * for every tool.
+  string matcher = 5;
+  // Request timeout in seconds; 0 uses the default.
+  int32 timeout = 6;
+  // Signing secret; empty sends unsigned requests unless secret_env names a variable.
+  string secret = 7;
+  // Environment variable that holds the signing secret; it takes precedence over secret.
+  string secret_env = 8;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 9;
 }
 
+// Outbound webhook to change.
 message EditWebhookRequest {
   // Profile name; defaults to the active profile when empty.
   string profile = 1;
-  // Target webhook key.
+  // Webhook key, name or URL as written; a name or URL that several webhooks share is refused with their keys.
   string key = 2;
-  // Field name and YAML-encoded replacement value; "null" resets to default.
-  string field = 3;
-  string value = 4;
+  // Field names to update (url, events, name, matcher, timeout, secret, secret_env); an empty value resets a field to its default.
+  repeated string fields = 3;
+  // Replacement URL when fields names url.
+  string url = 4;
+  // Replacement subscribed events when fields names events.
+  repeated string events = 5;
+  // Replacement display name when fields names name.
+  string name = 6;
+  // Replacement tool name pattern when fields names matcher; empty or * matches every tool.
+  string matcher = 7;
+  // Replacement timeout in seconds when fields names timeout; 0 resets it.
+  int32 timeout = 8;
+  // Replacement signing secret when fields names secret; the masked placeholder keeps the stored secret.
+  string secret = 9;
+  // Replacement environment variable for the signing secret when fields names secret_env.
+  string secret_env = 10;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 11;
 }
 
+// Outbound webhook to remove.
 message RemoveWebhookRequest {
   // Profile name; defaults to the active profile when empty.
   string profile = 1;
-  // Target webhook key.
+  // Webhook key, name or URL as written.
   string key = 2;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 3;
 }
 
+// Outbound webhook to send a sample event to.
 message TestWebhookRequest {
+  // Profile name; defaults to the active profile when empty.
   string profile = 1;
+  // Webhook key, name or URL as written.
   string key = 2;
+  // Subscribed event to send a sample of; empty sends the first subscribed event.
+  string event = 3;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 4;
 }
 
+// Outcome of a webhook test.
 message TestWebhookResponse {
   // True if the webhook endpoint accepted the sample request.
   bool ok = 1;
-  // HTTP response status code; 0 if unreachable.
+  // HTTP response status code; 0 if unreachable or paused.
   int32 status = 2;
   // User-facing result summary.
   string said = 3;
+  // True if nothing was sent because the webhook is paused.
+  bool paused = 4;
 }

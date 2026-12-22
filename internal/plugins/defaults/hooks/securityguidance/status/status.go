@@ -5,7 +5,6 @@ import (
 	"strings"
 	"sync"
 
-	securityguidanceconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/securityguidance/config"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/securityguidance/guidance"
 	"github.com/nickheyer/icebath/v2/internal/status"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
@@ -35,18 +34,20 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 		row.Notes = append(row.Notes, strs.Capital(strs.And(over))+" in the profile's environment.")
 	}
 	if ask.Depth != status.Brief {
-		off := cfg.GetStringSlice(securityguidanceconfig.RulesOff)
-		row.Rows = append(row.Rows, status.Row{Label: "Patterns", Value: strs.Number(float64(len(guidance.Rules)-len(off))) + " of " +
-			strs.Number(float64(len(guidance.Rules))) + " enabled"})
+		standings := r.guidance.Standings(cfg)
+		active, off := guidance.Counted(standings)
+		row.Rows = append(row.Rows, status.Row{Label: "Patterns", Value: strs.Number(float64(active)) + " of " +
+			strs.Number(float64(len(standings))) + " check writes"})
 		if len(off) > 0 {
 			row.Rows = append(row.Rows, status.Row{Label: "Disabled", Value: strings.Join(off, ", ")})
 		}
-		counts := map[string]int{}
-		for _, t := range r.guidance.Tallies() {
-			counts[t.Outcome] += t.Count
+		warned, refused := 0, 0
+		for _, s := range standings {
+			warned += s.Warned
+			refused += s.Refused
 		}
-		row.Rows = append(row.Rows, status.Row{Label: "Since startup", Value: "Warned " + strs.Number(float64(counts[guidance.Warned])) +
-			", blocked " + strs.Number(float64(counts[guidance.Refused]))})
+		row.Rows = append(row.Rows, status.Row{Label: "Since startup", Value: "Warned " + strs.Number(float64(warned)) +
+			", blocked " + strs.Number(float64(refused))})
 	}
 	return []status.Section{{Name: status.Safety, Rows: []status.Row{row}}}
 }

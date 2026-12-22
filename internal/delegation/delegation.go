@@ -324,7 +324,7 @@ func New(cfg *config.Config) *Delegation {
 	return d
 }
 
-// choices returns available delegation method options for the config UI.
+// choices returns the delegation method options of its setting.
 func (d *Delegation) choices(values *config.Config) func() []config.Option {
 	return func() []config.Option {
 		var options []config.Option

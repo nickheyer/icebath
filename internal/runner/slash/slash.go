@@ -1,6 +1,7 @@
-// Package slash implements the /services command for inspecting health and controlling background
-// services. Local users have full access. Remote chat callers must be approvers in a direct chat
-// and cannot stop or restart their own transport service. Guarded callers can only list and wait.
+// Package slash implements the /services command for inspecting health and controlling background services, and /runs for following
+// unattended runs, stopping them and acting on their deliveries. With /services, local users have full access, remote chat callers must
+// be approvers in a direct chat and cannot stop or restart their own transport service, and guarded callers can only list and wait.
+// /runs is for icebath clients alone.
 package slash
 
 import (
@@ -18,8 +19,6 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/server"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 	"github.com/nickheyer/icebath/v2/internal/slash"
-	"github.com/nickheyer/icebath/v2/internal/slash/views"
-	"github.com/nickheyer/icebath/v2/internal/status"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
@@ -46,12 +45,15 @@ func Register(host *slash.Slash, cfg *config.Config, rn *runner.Runner, srv *ser
 
 func (c commands) Commands(*config.Config) []slash.Command {
 	return []slash.Command{{Name: "services", UiAction: slash.OpenView("services"), Usage: strings.TrimPrefix(usage, "/services "),
-		Help: "View icebath health and background services, and start, stop, or restart them", Run: c.run}}
+		Help: "View icebath health and background services, and start, stop, or restart them", Run: c.run,
+		// Services are the whole server's, so a connection whose ticket reaches one profile only lists them and waits on them.
+		Who: []slash.Who{{Verbs: []string{runner.VerbUp, runner.VerbDown, runner.VerbOnce, runner.VerbRestart}, Host: true,
+			Because: "starts and stops the services every profile shares"}}}}
 }
 
 // chat resolves whether the command came from a chat app and returns the caller's access standing.
 // Chat app calls require an approver in a direct chat, evaluated against the original author even
-// when executed later in a window-hosted session.
+// when executed later in a session a client has open.
 func (c commands) chat(ctx context.Context, call *slash.Call) (bool, access.Standing, error) {
 	store, err := c.sessions.Of(c.config)
 	if err != nil {
@@ -69,7 +71,7 @@ func (c commands) chat(ctx context.Context, call *slash.Call) (bool, access.Stan
 		return true, at, nil
 	}
 	return false, at, errors.New("Only an approver in a direct chat with the bot can view and control services remotely. " +
-		"Run /services in the local terminal instead.")
+		"Run /services from your icebath client instead.")
 }
 
 func (c commands) run(ctx context.Context, call *slash.Call) (string, error) {
@@ -98,8 +100,8 @@ func (c commands) run(ctx context.Context, call *slash.Call) (string, error) {
 	return slash.Answered(c.verb(ctx, verb, rest, chat, at))
 }
 
-// verb dispatches a /services subcommand for caller standing at. Profile-scoped tickets are
-// restricted to listing and waiting on services claiming their profile and cannot control services.
+// verb dispatches a /services verb for caller standing at. Profile-scoped tickets are restricted to listing and waiting on services
+// claiming their profile, and the command's rule (Who) keeps them from controlling services.
 func (c commands) verb(ctx context.Context, verb string, rest []string, chat bool, at access.Standing) (string, error) {
 	var visible func([]runner.Standing) []runner.Standing
 	if grant, ok := server.Granted(ctx); ok && grant.Scope != server.ScopeHost {
@@ -116,9 +118,6 @@ func (c commands) verb(ctx context.Context, verb string, rest []string, chat boo
 		}
 		return said(c.server.Health(ctx), services), nil
 	case runner.VerbUp, runner.VerbDown, runner.VerbOnce, runner.VerbRestart:
-		if visible != nil {
-			return "", errors.New(runner.HostOnly)
-		}
 		// Guarded callers cannot start, stop, or restart background services.
 		if err := at.Lowers("/services "+verb, "controls icebath background services"); err != nil {
 			return "", err
@@ -136,7 +135,8 @@ func (c commands) verb(ctx context.Context, verb string, rest []string, chat boo
 		}
 		name := strings.ToLower(rest[0])
 		if chat && verb != runner.VerbUp && c.runner.Carries(name, at.Source) {
-			return "", fmt.Errorf("%s handles this chat. Stopping or restarting it would disconnect you. Use /services locally.", name)
+			return "", fmt.Errorf("%s handles this chat. Stopping or restarting it would disconnect you. Use /services from your icebath "+
+				"client.", name)
 		}
 		return c.runner.Control(name, verb, pid)
 	case "wait":
@@ -196,10 +196,12 @@ func (c commands) wait(ctx context.Context, rest []string, visible func([]runner
 func said(health server.Health, standings []runner.Standing) string {
 	var lines []string
 	switch {
+	case health.Well() && health.Inside:
+		lines = append(lines, "icebath is healthy: serving the clients of the program it runs in, with all desired services up and ready.")
 	case health.Well():
 		lines = append(lines, "icebath is healthy: serving at "+health.At+" with all desired services up and ready.")
-	case health.At == "":
-		lines = append(lines, "This icebath instance is a client without a server address, so health checks are unavailable.")
+	case health.At == "" && !health.Inside:
+		lines = append(lines, "This icebath server is not listening on any address, so health checks are unavailable.")
 	default:
 		lines = append(lines, "icebath is unhealthy:")
 		for _, problem := range health.Problems {
@@ -209,9 +211,9 @@ func said(health server.Health, standings []runner.Standing) string {
 	heading := ""
 	for _, standing := range standings {
 		if standing.Elsewhere {
-			at := "In window process " + strconv.Itoa(standing.PID) + ":"
+			at := "In a program with an embedded icebath server, process " + strconv.Itoa(standing.PID) + ":"
 			if standing.Server {
-				at = "In icebath server, process " + strconv.Itoa(standing.PID) + ":"
+				at = "In a standalone icebath server, process " + strconv.Itoa(standing.PID) + ":"
 			}
 			if at != heading {
 				heading = at
@@ -236,10 +238,4 @@ func line(standing runner.Standing) string {
 		said += ". " + why
 	}
 	return said
-}
-
-// Viewing adds /runs to host. told is the runner's own status, which the command answers with for a client that has no runs view.
-func Viewing(host *slash.Slash, told status.Registrant) {
-	host.Register(slash.Commands{views.Status("runs", "[@profile]", "Monitor and stop unattended runs",
-		"Nothing runs unattended in this profile.", told)})
 }

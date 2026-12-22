@@ -70,7 +70,7 @@ func launcher(dir, exe, task string) string {
 		"  Else\r\n" +
 		"    env(\"" + LaunchVariable + "\") = \"\"\r\n" +
 		"  End If\r\n" +
-		"  code = shell.Run(\"\"\"" + double(exe) + "\"\" server\", 0, True)\r\n" +
+		"  code = shell.Run(\"\"\"" + double(exe) + "\"\"\", 0, True)\r\n" +
 		"  If code = " + strconv.Itoa(HeldExit) + " Then code = 0\r\n" +
 		"  WScript.Quit code\r\n" +
 		"End If\r\n" +
@@ -114,7 +114,7 @@ func launcher(dir, exe, task string) string {
 // Patterns reading the settings folder, the program and the task name back out of a launcher icebath wrote.
 var (
 	launcherFolder  = lazyRegexp(`(?m)^env\("ICEBATH_HOME"\) = "([^"\r\n]*)"\r?$`)
-	launcherProgram = lazyRegexp(`(?m)^  code = shell\.Run\("""([^"\r\n]*)"" server", 0, True\)\r?$`)
+	launcherProgram = lazyRegexp(`(?m)^  code = shell\.Run\("""([^"\r\n]*)""", 0, True\)\r?$`)
 	launcherTask    = lazyRegexp(`(?m)^env\("` + TaskVariable + `"\) = "([^"\r\n]*)"\r?$`)
 )
 
@@ -474,7 +474,7 @@ func serviceAccount(startName string) (profile, other string, ok bool) {
 	return expanded(path), other, true
 }
 
-// serviceUnits finds the Windows services that run icebath server for dir, from each service's command line, the environment the
+// serviceUnits finds the Windows services that run the icebath server for dir, from each service's command line, the environment the
 // service manager gives it and the account it runs as.
 func serviceUnits(dir string) []Unit {
 	m, err := manager()
@@ -495,8 +495,8 @@ func serviceUnits(dir string) []Unit {
 	return out
 }
 
-// serviceUnit returns the Windows service name when it runs icebath server for dir. Only such a service is asked for its state, so a
-// service that does not run icebath server costs one look at its configuration.
+// serviceUnit returns the Windows service name when it runs the icebath server for dir. Only such a service is asked for its state, so
+// a service that does not run the icebath server costs one look at its configuration.
 func serviceUnit(m *mgr.Mgr, name, dir string) (Unit, bool) {
 	service, err := open(m, name, windows.SERVICE_QUERY_CONFIG|windows.SERVICE_QUERY_STATUS)
 	if err != nil {
@@ -529,8 +529,8 @@ func serviceUnit(m *mgr.Mgr, name, dir string) (Unit, bool) {
 	if !ok || folded(folder) != folded(dir) {
 		return Unit{}, false
 	}
-	unit := Unit{Supervisor: Supervisor{Kind: Service, Name: name}, Program: argv[0], Folder: folder, Account: other, State: UnitStopped,
-		Enabled: config.StartType == mgr.StartAutomatic, Lingers: true, loaded: true}
+	unit := Unit{Supervisor: Supervisor{Kind: Service, Name: name}, Program: argv[0], Arguments: arguments(argv), Folder: folder,
+		Account: other, State: UnitStopped, Enabled: config.StartType == mgr.StartAutomatic, Lingers: true, loaded: true}
 	if status, err := service.Query(); err == nil {
 		switch status.State {
 		case svc.Running, svc.Paused, svc.PausePending:
@@ -566,7 +566,7 @@ func (u Unit) control(access uint32, act func(*mgr.Service) error) error {
 // unstartable refuses starting a Startup folder entry, which Windows runs only when the account signs in.
 func (u Unit) unstartable() error {
 	return refused(ServiceUnsupported, "Windows starts the icebath server from the Startup folder entry "+u.Name+" when you sign in, and "+
-		"nothing can start it in between. Sign out and in again, or start icebath server yourself.")
+		"nothing can start it in between. Sign out and in again, or start the program icebath yourself.")
 }
 
 func (u Unit) start(ctx context.Context) error {
@@ -650,7 +650,7 @@ var blocked = lazyRegexp(`(?i)access is denied|acceso denegado|accès refusé|zu
 	`přístup byl odepřen|отказано в доступе|拒绝访问|拒絕存取|アクセスが拒否されました|액세스가 거부되었습니다`)
 
 // enroll writes the launcher and registers the task, or, where Windows refuses the task or would start it with administrator rights
-// the account's windows lack, writes the Startup folder entry instead. A refresh leaves a launcher and task that already read as this
+// the account's desktop programs lack, writes the Startup folder entry instead. A refresh leaves a launcher and task that already read as this
 // build writes them untouched, and keeps a Startup folder entry one.
 func enroll(ctx context.Context, dir, exe string, s shape) (Unit, []string, error) {
 	name := taskName(dir)
@@ -687,7 +687,7 @@ func enroll(ctx context.Context, dir, exe string, s shape) (Unit, []string, erro
 		triggers = ""
 	}
 	// The task belongs to this account alone: it starts when this account signs in, runs in its desktop session without elevation, so
-	// the account's windows can reach the server, never stops for a time limit, and starts again a minute after a failed run. Its
+	// the account's desktop programs can reach the server, never stops for a time limit, and starts again a minute after a failed run. Its
 	// description records a fingerprint of the rest of the definition, so a refresh tells the task this build registers from another.
 	defined := func(description string) string {
 		return `<?xml version="1.0" encoding="UTF-16"?>` + "\r\n" +
@@ -797,12 +797,12 @@ func startupFallback(ctx context.Context, dir string, unit Unit, lines []string,
 }
 
 // elevatedStartup writes the Startup folder entry for an account whose sign-in task Windows would start with administrator rights its
-// windows lack, and deletes the task an earlier install registered, which would start such a server beside it. The desktop shell runs
+// desktop programs lack, and deletes the task an earlier install registered, which would start such a server beside it. The desktop shell runs
 // the entry with its own rights. A service that starts only when asked has no Startup folder form.
 func elevatedStartup(ctx context.Context, dir string, unit Unit, lines []string, s shape) (Unit, []string, error) {
 	if s.manual {
 		return unit, lines, refused(ServiceUnsupported, elevatedReason+". A service that runs only when started has no other form, so nothing "+
-			"was registered. Start icebath server yourself when you need it, or use another account.")
+			"was registered. Start the program icebath yourself when you need it, or use another account.")
 	}
 	if existing, has, err := taskUnit(ctx, dir); err == nil && has {
 		if _, err := manage(ctx, system32("schtasks.exe"), "/Delete", "/TN", existing.Name, "/F"); err != nil {
@@ -922,10 +922,10 @@ func taskElevates() bool {
 
 // elevatedReason says why a sign-in task of this account is not used when taskElevates holds.
 const elevatedReason = "Windows starts a scheduled task of the built-in Administrator account with full administrator rights while " +
-	"Admin Approval Mode keeps its desktop without them, and the windows of this account cannot reach a server started that way"
+	"Admin Approval Mode keeps its desktop without them, and the programs of this account cannot reach a server started that way"
 
-// advice says what to do about a scheduled task that Windows starts with administrator rights the account's windows lack, which a
-// change of the User Account Control settings after the install brings about.
+// advice says what to do about a scheduled task that Windows starts with administrator rights the account's desktop programs lack,
+// which a change of the User Account Control settings after the install brings about.
 func advice(u Unit) []string {
 	if u.Kind != Task || u.Scope == StartupScope || !taskElevates() {
 		return nil

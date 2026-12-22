@@ -7,6 +7,7 @@
 package promptv1
 
 import (
+	_ "github.com/nickheyer/icebath/v2/pkg/gen/icebath/options/v1"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	reflect "reflect"
@@ -21,11 +22,13 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
+// Asks for the prompt a new session would start with.
 type SizeRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Target working directory for the session.
+	// Working folder of the session. Empty builds the prompt of a session with no folder, so no project instructions are read.
 	Directory string `protobuf:"bytes,1,opt,name=directory,proto3" json:"directory,omitempty"`
-	// Client platform identifier (for example, "tui" or "cli").
+	// Surface the session would run on, such as one Surfaces lists or the name of a chat app. Empty builds the prompt for the surface a
+	// session the caller starts without naming one runs on (SurfacesResponse.caller).
 	Platform      string `protobuf:"bytes,2,opt,name=platform,proto3" json:"platform,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -78,11 +81,14 @@ func (x *SizeRequest) GetPlatform() string {
 // Prompt section and its size metrics.
 type Part struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Name  string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	// Name of the section, or of the tier for a tier total.
+	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
 	// Prompt cache tier (for example, "stable").
-	Tier          string `protobuf:"bytes,2,opt,name=tier,proto3" json:"tier,omitempty"`
-	Chars         int64  `protobuf:"varint,3,opt,name=chars,proto3" json:"chars,omitempty"`
-	Bytes         int64  `protobuf:"varint,4,opt,name=bytes,proto3" json:"bytes,omitempty"`
+	Tier string `protobuf:"bytes,2,opt,name=tier,proto3" json:"tier,omitempty"`
+	// Size in characters.
+	Chars int64 `protobuf:"varint,3,opt,name=chars,proto3" json:"chars,omitempty"`
+	// Size in bytes of UTF-8.
+	Bytes         int64 `protobuf:"varint,4,opt,name=bytes,proto3" json:"bytes,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -147,10 +153,13 @@ func (x *Part) GetBytes() int64 {
 
 // Toolset group and total schema size.
 type Toolset struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
-	Tools         int64                  `protobuf:"varint,2,opt,name=tools,proto3" json:"tools,omitempty"`
-	Bytes         int64                  `protobuf:"varint,3,opt,name=bytes,proto3" json:"bytes,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Name of the toolset the tools come from, or "(unknown)".
+	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	// Number of tools of the toolset the session is offered.
+	Tools int64 `protobuf:"varint,2,opt,name=tools,proto3" json:"tools,omitempty"`
+	// Bytes of compact JSON of the schemas of those tools.
+	Bytes         int64 `protobuf:"varint,3,opt,name=bytes,proto3" json:"bytes,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -206,18 +215,25 @@ func (x *Toolset) GetBytes() int64 {
 	return 0
 }
 
+// The prompt a new session would start with, and how large each part of it is.
 type SizeResponse struct {
-	state    protoimpl.MessageState `protogen:"open.v1"`
-	Platform string                 `protobuf:"bytes,1,opt,name=platform,proto3" json:"platform,omitempty"`
-	Model    string                 `protobuf:"bytes,2,opt,name=model,proto3" json:"model,omitempty"`
-	Chars    int64                  `protobuf:"varint,3,opt,name=chars,proto3" json:"chars,omitempty"`
-	Bytes    int64                  `protobuf:"varint,4,opt,name=bytes,proto3" json:"bytes,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Surface the prompt was built for.
+	Platform string `protobuf:"bytes,1,opt,name=platform,proto3" json:"platform,omitempty"`
+	// Model the session would use.
+	Model string `protobuf:"bytes,2,opt,name=model,proto3" json:"model,omitempty"`
+	// Size of the whole prompt in characters.
+	Chars int64 `protobuf:"varint,3,opt,name=chars,proto3" json:"chars,omitempty"`
+	// Size of the whole prompt in bytes of UTF-8.
+	Bytes int64 `protobuf:"varint,4,opt,name=bytes,proto3" json:"bytes,omitempty"`
 	// Prompt sections in transmission order.
 	Sections []*Part `protobuf:"bytes,5,rep,name=sections,proto3" json:"sections,omitempty"`
 	// Size totals grouped by cache tier, stable first.
-	Tiers     []*Part `protobuf:"bytes,6,rep,name=tiers,proto3" json:"tiers,omitempty"`
-	Tools     int64   `protobuf:"varint,7,opt,name=tools,proto3" json:"tools,omitempty"`
-	ToolBytes int64   `protobuf:"varint,8,opt,name=tool_bytes,json=toolBytes,proto3" json:"tool_bytes,omitempty"`
+	Tiers []*Part `protobuf:"bytes,6,rep,name=tiers,proto3" json:"tiers,omitempty"`
+	// Number of tools the session is offered.
+	Tools int64 `protobuf:"varint,7,opt,name=tools,proto3" json:"tools,omitempty"`
+	// Bytes of compact JSON of the whole array of tool schemas.
+	ToolBytes int64 `protobuf:"varint,8,opt,name=tool_bytes,json=toolBytes,proto3" json:"tool_bytes,omitempty"`
 	// Toolsets ordered from largest to smallest.
 	Toolsets []*Toolset `protobuf:"bytes,9,rep,name=toolsets,proto3" json:"toolsets,omitempty"`
 	// Context files discovered by the prompt builder, in lookup order.
@@ -329,8 +345,10 @@ func (x *SizeResponse) GetContextFiles() []*ContextFile {
 // Candidate context file such as AGENTS.md or SOUL.md.
 type ContextFile struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Label string                 `protobuf:"bytes,1,opt,name=label,proto3" json:"label,omitempty"`
-	Path  string                 `protobuf:"bytes,2,opt,name=path,proto3" json:"path,omitempty"`
+	// What the file is to the prompt, such as "Project instructions".
+	Label string `protobuf:"bytes,1,opt,name=label,proto3" json:"label,omitempty"`
+	// Absolute path of the file.
+	Path string `protobuf:"bytes,2,opt,name=path,proto3" json:"path,omitempty"`
 	// Character and estimated token counts.
 	Chars  int64 `protobuf:"varint,3,opt,name=chars,proto3" json:"chars,omitempty"`
 	Tokens int64 `protobuf:"varint,4,opt,name=tokens,proto3" json:"tokens,omitempty"`
@@ -414,11 +432,169 @@ func (x *ContextFile) GetStatus() string {
 	return ""
 }
 
+// Asks for the surfaces a session prompt can be built for.
+type SurfacesRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SurfacesRequest) Reset() {
+	*x = SurfacesRequest{}
+	mi := &file_icebath_prompt_v1_prompt_proto_msgTypes[5]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SurfacesRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SurfacesRequest) ProtoMessage() {}
+
+func (x *SurfacesRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_prompt_v1_prompt_proto_msgTypes[5]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SurfacesRequest.ProtoReflect.Descriptor instead.
+func (*SurfacesRequest) Descriptor() ([]byte, []int) {
+	return file_icebath_prompt_v1_prompt_proto_rawDescGZIP(), []int{5}
+}
+
+// A surface a session prompt can be built for.
+type Surface struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Surface name, as SizeRequest.platform takes it: "local" for a client that names no kind, a client kind ("desktop", "webapp", "tui",
+	// "mobile", "cli"), or another caller icebath knows by name ("acp", "api_server", "mcp", "cron").
+	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	// Title a client lists the surface under, in English.
+	Title         string `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Surface) Reset() {
+	*x = Surface{}
+	mi := &file_icebath_prompt_v1_prompt_proto_msgTypes[6]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Surface) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Surface) ProtoMessage() {}
+
+func (x *Surface) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_prompt_v1_prompt_proto_msgTypes[6]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Surface.ProtoReflect.Descriptor instead.
+func (*Surface) Descriptor() ([]byte, []int) {
+	return file_icebath_prompt_v1_prompt_proto_rawDescGZIP(), []int{6}
+}
+
+func (x *Surface) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *Surface) GetTitle() string {
+	if x != nil {
+		return x.Title
+	}
+	return ""
+}
+
+// The surfaces a session prompt can be built for.
+type SurfacesResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Every surface, first the one of a client that names no kind, then the client kinds, then the other callers.
+	Surfaces []*Surface `protobuf:"bytes,1,rep,name=surfaces,proto3" json:"surfaces,omitempty"`
+	// Surface a session is recorded under when whoever made it named none and its window declared no client kind: "local", never a
+	// terminal.
+	Unstated string `protobuf:"bytes,2,opt,name=unstated,proto3" json:"unstated,omitempty"`
+	// Surface a session the calling window starts without naming one runs on: the client kind the window declared, else unstated.
+	Caller        string `protobuf:"bytes,3,opt,name=caller,proto3" json:"caller,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SurfacesResponse) Reset() {
+	*x = SurfacesResponse{}
+	mi := &file_icebath_prompt_v1_prompt_proto_msgTypes[7]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SurfacesResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SurfacesResponse) ProtoMessage() {}
+
+func (x *SurfacesResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_prompt_v1_prompt_proto_msgTypes[7]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SurfacesResponse.ProtoReflect.Descriptor instead.
+func (*SurfacesResponse) Descriptor() ([]byte, []int) {
+	return file_icebath_prompt_v1_prompt_proto_rawDescGZIP(), []int{7}
+}
+
+func (x *SurfacesResponse) GetSurfaces() []*Surface {
+	if x != nil {
+		return x.Surfaces
+	}
+	return nil
+}
+
+func (x *SurfacesResponse) GetUnstated() string {
+	if x != nil {
+		return x.Unstated
+	}
+	return ""
+}
+
+func (x *SurfacesResponse) GetCaller() string {
+	if x != nil {
+		return x.Caller
+	}
+	return ""
+}
+
 var File_icebath_prompt_v1_prompt_proto protoreflect.FileDescriptor
 
 const file_icebath_prompt_v1_prompt_proto_rawDesc = "" +
 	"\n" +
-	"\x1eicebath/prompt/v1/prompt.proto\x12\x11icebath.prompt.v1\"G\n" +
+	"\x1eicebath/prompt/v1/prompt.proto\x12\x11icebath.prompt.v1\x1a icebath/options/v1/options.proto\"G\n" +
 	"\vSizeRequest\x12\x1c\n" +
 	"\tdirectory\x18\x01 \x01(\tR\tdirectory\x12\x1a\n" +
 	"\bplatform\x18\x02 \x01(\tR\bplatform\"Z\n" +
@@ -450,9 +626,18 @@ const file_icebath_prompt_v1_prompt_proto_rawDesc = "" +
 	"\x05chars\x18\x03 \x01(\x03R\x05chars\x12\x16\n" +
 	"\x06tokens\x18\x04 \x01(\x03R\x06tokens\x12\x16\n" +
 	"\x06loaded\x18\x05 \x01(\bR\x06loaded\x12\x16\n" +
-	"\x06status\x18\x06 \x01(\tR\x06status2X\n" +
-	"\rPromptService\x12G\n" +
-	"\x04Size\x12\x1e.icebath.prompt.v1.SizeRequest\x1a\x1f.icebath.prompt.v1.SizeResponseB\xce\x01\n" +
+	"\x06status\x18\x06 \x01(\tR\x06status\"\x11\n" +
+	"\x0fSurfacesRequest\"3\n" +
+	"\aSurface\x12\x12\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name\x12\x14\n" +
+	"\x05title\x18\x02 \x01(\tR\x05title\"~\n" +
+	"\x10SurfacesResponse\x126\n" +
+	"\bsurfaces\x18\x01 \x03(\v2\x1a.icebath.prompt.v1.SurfaceR\bsurfaces\x12\x1a\n" +
+	"\bunstated\x18\x02 \x01(\tR\bunstated\x12\x16\n" +
+	"\x06caller\x18\x03 \x01(\tR\x06caller2\xbb\x01\n" +
+	"\rPromptService\x12P\n" +
+	"\x04Size\x12\x1e.icebath.prompt.v1.SizeRequest\x1a\x1f.icebath.prompt.v1.SizeResponse\"\a\xa0\xbb\x18\x02\x90\x02\x01\x12X\n" +
+	"\bSurfaces\x12\".icebath.prompt.v1.SurfacesRequest\x1a#.icebath.prompt.v1.SurfacesResponse\"\x03\x90\x02\x01B\xce\x01\n" +
 	"\x15com.icebath.prompt.v1B\vPromptProtoP\x01ZBgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/prompt/v1;promptv1\xa2\x02\x03IPX\xaa\x02\x11Icebath.Prompt.V1\xca\x02\x11Icebath\\Prompt\\V1\xe2\x02\x1dIcebath\\Prompt\\V1\\GPBMetadata\xea\x02\x13Icebath::Prompt::V1b\x06proto3"
 
 var (
@@ -467,26 +652,32 @@ func file_icebath_prompt_v1_prompt_proto_rawDescGZIP() []byte {
 	return file_icebath_prompt_v1_prompt_proto_rawDescData
 }
 
-var file_icebath_prompt_v1_prompt_proto_msgTypes = make([]protoimpl.MessageInfo, 5)
+var file_icebath_prompt_v1_prompt_proto_msgTypes = make([]protoimpl.MessageInfo, 8)
 var file_icebath_prompt_v1_prompt_proto_goTypes = []any{
-	(*SizeRequest)(nil),  // 0: icebath.prompt.v1.SizeRequest
-	(*Part)(nil),         // 1: icebath.prompt.v1.Part
-	(*Toolset)(nil),      // 2: icebath.prompt.v1.Toolset
-	(*SizeResponse)(nil), // 3: icebath.prompt.v1.SizeResponse
-	(*ContextFile)(nil),  // 4: icebath.prompt.v1.ContextFile
+	(*SizeRequest)(nil),      // 0: icebath.prompt.v1.SizeRequest
+	(*Part)(nil),             // 1: icebath.prompt.v1.Part
+	(*Toolset)(nil),          // 2: icebath.prompt.v1.Toolset
+	(*SizeResponse)(nil),     // 3: icebath.prompt.v1.SizeResponse
+	(*ContextFile)(nil),      // 4: icebath.prompt.v1.ContextFile
+	(*SurfacesRequest)(nil),  // 5: icebath.prompt.v1.SurfacesRequest
+	(*Surface)(nil),          // 6: icebath.prompt.v1.Surface
+	(*SurfacesResponse)(nil), // 7: icebath.prompt.v1.SurfacesResponse
 }
 var file_icebath_prompt_v1_prompt_proto_depIdxs = []int32{
 	1, // 0: icebath.prompt.v1.SizeResponse.sections:type_name -> icebath.prompt.v1.Part
 	1, // 1: icebath.prompt.v1.SizeResponse.tiers:type_name -> icebath.prompt.v1.Part
 	2, // 2: icebath.prompt.v1.SizeResponse.toolsets:type_name -> icebath.prompt.v1.Toolset
 	4, // 3: icebath.prompt.v1.SizeResponse.context_files:type_name -> icebath.prompt.v1.ContextFile
-	0, // 4: icebath.prompt.v1.PromptService.Size:input_type -> icebath.prompt.v1.SizeRequest
-	3, // 5: icebath.prompt.v1.PromptService.Size:output_type -> icebath.prompt.v1.SizeResponse
-	5, // [5:6] is the sub-list for method output_type
-	4, // [4:5] is the sub-list for method input_type
-	4, // [4:4] is the sub-list for extension type_name
-	4, // [4:4] is the sub-list for extension extendee
-	0, // [0:4] is the sub-list for field type_name
+	6, // 4: icebath.prompt.v1.SurfacesResponse.surfaces:type_name -> icebath.prompt.v1.Surface
+	0, // 5: icebath.prompt.v1.PromptService.Size:input_type -> icebath.prompt.v1.SizeRequest
+	5, // 6: icebath.prompt.v1.PromptService.Surfaces:input_type -> icebath.prompt.v1.SurfacesRequest
+	3, // 7: icebath.prompt.v1.PromptService.Size:output_type -> icebath.prompt.v1.SizeResponse
+	7, // 8: icebath.prompt.v1.PromptService.Surfaces:output_type -> icebath.prompt.v1.SurfacesResponse
+	7, // [7:9] is the sub-list for method output_type
+	5, // [5:7] is the sub-list for method input_type
+	5, // [5:5] is the sub-list for extension type_name
+	5, // [5:5] is the sub-list for extension extendee
+	0, // [0:5] is the sub-list for field type_name
 }
 
 func init() { file_icebath_prompt_v1_prompt_proto_init() }
@@ -500,7 +691,7 @@ func file_icebath_prompt_v1_prompt_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_icebath_prompt_v1_prompt_proto_rawDesc), len(file_icebath_prompt_v1_prompt_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   5,
+			NumMessages:   8,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

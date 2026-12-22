@@ -279,7 +279,8 @@ func (a *Agent) handOver(ctx context.Context, left string, old, fresh *run, h *h
 		return store.Ledger().CarryQueued(ctx, epoch, left, next, named)
 	})
 	if err != nil {
-		log.Warn().Str("session", left).Str("next", next).Err(err).Msg("Failed to transfer queued rows from overflowed session; keeping them")
+		log.Warn().Str("session", left).Str("next", next).Err(err).
+			Msg("Failed to transfer queued rows from overflowed session, so they stay there")
 	}
 	var goes []carriage
 	for _, g := range rows {
@@ -369,7 +370,7 @@ func (a *Agent) sendAgain(ctx context.Context, store sessions.Store, fresh *run,
 	request = againRequest(request)
 	// Strip voice-interruption prefixes before replaying in the replacement session.
 	text, display := q.text, q.display
-	if typed, cut := strings.CutPrefix(text, speechInterrupted+"\n\n"); cut {
+	if typed, cut := cutBarge(text); cut {
 		// Preserve original display text for chat gateway messages.
 		text, display = typed, q.written
 	}

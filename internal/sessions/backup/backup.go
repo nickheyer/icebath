@@ -20,9 +20,11 @@ func Register(host *backup.Backup, s *sessions.Sessions) {
 	host.Register(kept{sessions: s})
 }
 
-// Keeps registers exported sessions and set-aside messages in the backup scope.
+// Keeps registers exported sessions and set-aside messages in the backup scope. Session exports clients uploaded for a restore live an
+// hour at most, so no backup keeps them.
 func (kept) Keeps(*config.Config) []backup.Kept {
 	return []backup.Kept{
+		{Path: sessions.UploadsFolder, Shared: true, Kind: backup.Never},
 		{Path: "exports", Title: "Session exports"},
 		{Path: "set-aside", Shared: true, Kind: backup.State, Title: "Set-aside messages"},
 	}

@@ -19,7 +19,7 @@ func Register(registry *hooks.Registry, rt *runtimes.Runtimes) {
 	registry.Register(points{runtimes: rt})
 }
 
-// Hooks returns NeMo Relay lifecycle hooks when enabled; handlers skip cleanly on errors so turns never block.
+// Hooks returns NeMo Relay lifecycle hooks when enabled. Their handlers skip cleanly on errors, so turns never block.
 func (p points) Hooks(cfg *config.Config) []hooks.Hook {
 	if !runtimes.On(cfg) {
 		return nil
@@ -30,7 +30,7 @@ func (p points) Hooks(cfg *config.Config) []hooks.Hook {
 			Run: func(ctx context.Context, event hooks.Event) (*hooks.Result, error) {
 				defer func() {
 					if fault := recover(); fault != nil {
-						log.Warn().Str("point", point).Interface("panic", fault).Msg("NeMo Relay hook panicked; continuing without it")
+						log.Warn().Str("point", point).Interface("panic", fault).Msg("NeMo Relay hook panicked, so the session goes on without it")
 					}
 				}()
 				take(ctx, event)

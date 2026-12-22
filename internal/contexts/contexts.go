@@ -218,7 +218,7 @@ type Record struct {
 	Elided         int
 }
 
-// Status reports context engine metrics for UI and status views.
+// Status reports context engine metrics for a session's state and the status report.
 type Status struct {
 	// Prompt, Window, and Threshold report token counts and the compaction trigger.
 	Prompt    int

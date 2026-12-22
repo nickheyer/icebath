@@ -14,6 +14,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/security"
 	"github.com/nickheyer/icebath/v2/internal/server"
 	serverconfig "github.com/nickheyer/icebath/v2/internal/server/config"
+	"github.com/nickheyer/icebath/v2/pkg/proc"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
@@ -46,7 +47,11 @@ func root(context.Context, *config.Config) ([]security.Finding, error) {
 	return []security.Finding{finding}, nil
 }
 
-// address warns when the server listens on a non-loopback address over unencrypted HTTP.
+// address warns when the server listens on a non-loopback address over unencrypted HTTP. Its repair saves server.address on this
+// computer's loopback address, which helps only where that setting decides the address. It never does in a container, since clients
+// reach a container through the network the container runs in, nor while the server's environment gives the address
+// (serverconfig.AddressVariable), nor while an administrator or a package manager sets it. Each of those findings says where the
+// address is changed instead.
 func address(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 	listen := cfg.GetString(serverconfig.Address)
 	if !security.Listening(listen) {
@@ -58,48 +63,78 @@ func address(_ context.Context, cfg *config.Config) ([]security.Finding, error) 
 		port = serverconfig.Port
 	}
 	local := "127.0.0.1:" + port
-	return []security.Finding{{Severity: security.High, Title: "The server accepts remote connections over unencrypted HTTP",
-		About:   fmt.Sprintf("The server listens at %s. Anyone who can reach it can attempt to sign in, and intercepted traffic exposes the server password and API keys.", written),
-		Fix:     "Set Address to " + local + " in /server. Use an SSH tunnel or HTTPS proxy for remote access.",
-		Repairs: "Sets Address to " + local + ", allowing only local connections after a restart.",
-		Repair: func(context.Context) (string, error) {
+	finding := security.Finding{Severity: security.High, Title: "The server accepts remote connections over unencrypted HTTP",
+		About: fmt.Sprintf("The server listens at %s. Anyone who can reach it can attempt to sign in, and intercepted traffic exposes "+
+			"the server password and API keys.", written)}
+	_, setting, _ := cfg.Setting(serverconfig.Address)
+	source, variable := cfg.Source(setting)
+	locked := cfg.Lock(serverconfig.Address)
+	switch {
+	case proc.Contained():
+		finding.Fix = "In a container, publish the port only on your computer's loopback address (docker run -p " + local + ":" + port +
+			"), and use an SSH tunnel or HTTPS proxy for remote access. A container on your computer's own network listens at " + local +
+			" instead."
+	case source == config.FromEnvironment:
+		finding.Fix = "Set " + variable + " to " + local + " where the server starts, or remove it so " + serverconfig.Address +
+			" applies. Use an SSH tunnel or HTTPS proxy for remote access."
+	case locked != nil:
+		finding.Fix = "Give the server the address " + local + ". Use an SSH tunnel or HTTPS proxy for remote access. " + locked.Reason()
+	default:
+		finding.Fix = "Set " + serverconfig.Address + " to " + local + ". Use an SSH tunnel or HTTPS proxy for remote access."
+		finding.Setting = serverconfig.Address
+		finding.Repairs = "Sets " + serverconfig.Address + " to " + local + ". Once the server starts again, it takes connections from " +
+			"this computer only."
+		finding.Repair = func(context.Context) (string, error) {
 			if err := cfg.Set(serverconfig.Address, local); err != nil {
 				return "", err
 			}
-			return "Address is " + local + ". Restart the server to apply the change.", nil
-		}}}, nil
-}
-
-// varied is the minimum number of distinct characters required in a strong password.
-const varied = 6
-
-// password warns when a manually configured server password is too short or lacks character variety.
-func password(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
-	token := cfg.GetString(serverconfig.Token)
-	if token == "" || len(token) >= serverconfig.APIKeyLength && kinds(token) >= varied {
-		return nil, nil
-	}
-	finding := security.Finding{Severity: security.Medium, Title: "The server password is easy to guess",
-		About:   fmt.Sprintf("The server password has fewer than %d characters or too little variation, making it easier to guess.", serverconfig.APIKeyLength),
-		Fix:     "Clear Password in /server to generate a strong password at the next start.",
-		Repairs: "Generates a random 64-character password. Copy it from this computer's Server page to connect clients.",
-		Repair: func(context.Context) (string, error) {
-			if err := cfg.Set(serverconfig.Token, strs.Random(32)); err != nil {
-				return "", err
-			}
-			return "A new password is ready in /server. Restart the server to use it.", nil
-		}}
-	if security.Listening(cfg.GetString(serverconfig.Address)) {
-		finding.Severity = security.High
+			return "The server address is " + local + ". Restart the server to apply the change.", nil
+		}
 	}
 	return []security.Finding{finding}, nil
 }
 
-// kinds returns the number of distinct runes in text.
-func kinds(text string) int {
-	seen := map[rune]bool{}
-	for _, r := range text {
-		seen[r] = true
+// password warns when the server password is easy to guess (server.Weak). The environment the server starts in may give the password
+// (serverconfig.TokenVariable), and an administrator or a package manager may set it: then no repair can change it, and the finding
+// says where it is changed instead. A saved password is repaired by saving a random one.
+func password(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
+	token := cfg.GetString(serverconfig.Token)
+	if token == "" || !server.Weak(token) {
+		return nil, nil
 	}
-	return len(seen)
+	strong := fmt.Sprintf("at least %d characters with at least %d different ones", serverconfig.APIKeyLength, server.Varied)
+	finding := security.Finding{Severity: security.Medium, Title: "The server password is easy to guess",
+		About: fmt.Sprintf("The server password has fewer than %d characters or fewer than %d different characters, so it is easier to "+
+			"guess.", serverconfig.APIKeyLength, server.Varied)}
+	if security.Listening(cfg.GetString(serverconfig.Address)) {
+		finding.Severity = security.High
+	}
+	_, setting, _ := cfg.Setting(serverconfig.Token)
+	source, variable := cfg.Source(setting)
+	locked := cfg.Lock(serverconfig.Token)
+	switch {
+	case source == config.FromEnvironment:
+		finding.About += " " + variable + " in the server's environment sets it, and a saved password applies only once " + variable +
+			" is removed."
+		finding.Fix = "Give the server a password of " + strong + ", or remove " + variable + " so the server takes its saved password " +
+			"or generates a strong one at its next start."
+		if locked != nil {
+			finding.Fix += " " + locked.Reason()
+		}
+		return []security.Finding{finding}, nil
+	case locked != nil:
+		finding.Fix = "Give the server a password of " + strong + ". " + locked.Reason()
+		return []security.Finding{finding}, nil
+	}
+	finding.Setting = serverconfig.Token
+	finding.Fix = "Send /security fix server.password to save a strong random password, or reset " + serverconfig.Token + " so the " +
+		"server generates a strong password at its next start."
+	finding.Repairs = "Saves a random 64-character password. The server takes it once it starts again, and /server shows it."
+	finding.Repair = func(context.Context) (string, error) {
+		if err := server.SavePassword(cfg, strs.Random(32)); err != nil {
+			return "", err
+		}
+		return "A new password is saved. Restart the server to use it, and /server shows it once the server runs.", nil
+	}
+	return []security.Finding{finding}, nil
 }

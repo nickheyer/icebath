@@ -15,7 +15,7 @@ type Info struct {
 	Path string
 	// True for the built-in default profile.
 	Default bool
-	// True if new terminals open with this profile by default.
+	// True if this is the start profile: the profile the server starts on and that calls naming no profile use.
 	Sticky   bool
 	Model    string
 	Provider string
@@ -30,11 +30,9 @@ type Info struct {
 	Bundled, SyncImports bool
 	// Reason the profile directory cannot be opened (for example, an invalid directory name), or empty if usable.
 	Unusable string
-	// HasAvatar is true when the profile stores an avatar image.
-	HasAvatar bool
 	// Away is why this host does not run the profile because a plugin runs it elsewhere, or empty.
 	Away string
-	// Alias is the shell command that opens the profile and AliasPath its script, or empty.
+	// Alias is the name of the launcher that starts the icebath server on the profile and AliasPath its script, or empty.
 	Alias, AliasPath string
 	// Served is true when a live icebath process runs the profile's schedules and chat apps.
 	Served bool
@@ -59,7 +57,7 @@ func (p *Profiles) Info(name string) (Info, error) {
 	return p.info(name, aliases)
 }
 
-// info returns Info for name with shell commands looked up in aliases (profile name to command).
+// info returns Info for name with launchers looked up in aliases (profile name to launcher name).
 func (p *Profiles) info(name string, aliases map[string]string) (Info, error) {
 	canon, err := Canon(name)
 	unusable := ""
@@ -77,7 +75,7 @@ func (p *Profiles) info(name string, aliases map[string]string) (Info, error) {
 	info := Info{Name: canon, Path: dir, Default: canon == Default, Sticky: canon == p.Opening(), Model: summary.Model,
 		Provider: summary.Provider, Skills: len(summary.Skills), HasEnv: fsx.Exists(filepath.Join(dir, ".env")),
 		HasSoul: fsx.Exists(filepath.Join(dir, "SOUL.md")), Bundled: bundled(dir), SyncImports: syncing(dir), Unusable: unusable,
-		Meta: ReadMeta(dir), HasAvatar: hasAvatar(dir), Served: p.Served(canon), Unsettled: p.Unsettled(canon)}
+		Meta: ReadMeta(dir), Served: p.Served(canon), Unsettled: p.Unsettled(canon)}
 	if away := AwayAt(dir); away != nil {
 		info.Away = away.Error()
 	}

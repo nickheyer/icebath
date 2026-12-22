@@ -230,8 +230,8 @@ func check(projects []Project) error {
 			return fmt.Errorf("duplicate project slug %s", project.Slug)
 		case strings.TrimSpace(project.Name) == "":
 			return fmt.Errorf("project %s is missing a name", project.Slug)
-		case controls(project.Name, false) || controls(project.Icon, false) || controls(project.Description, true):
-			return fmt.Errorf("project %s contains a control character in its name, icon, or description", project.Slug)
+		case controls(project.Name, false) || controls(project.Description, true):
+			return fmt.Errorf("project %s contains a control character in its name or description", project.Slug)
 		case len(project.Folders) == 0:
 			return fmt.Errorf("project %s must include at least one folder", project.Slug)
 		}

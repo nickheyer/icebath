@@ -55,22 +55,27 @@ func (s *service) Waiting(ctx context.Context, request *skillsv1.WaitingRequest)
 	return out, nil
 }
 
+// Answer approves or rejects a queued skill write once per request ID.
 func (s *service) Answer(ctx context.Context, request *skillsv1.AnswerRequest) (*skillsv1.AnswerResponse, error) {
 	scope, err := s.scope(ctx, request.GetScope())
 	if err != nil {
 		return nil, err
 	}
-	if !request.GetApprove() {
-		if err := scope.Refuse(ctx, request.GetId()); err != nil {
+	id := request.GetRequestId()
+	return s.answers.Once(ctx, scoped(scope.Config.Profile(), request.GetId()), id, func() (*skillsv1.AnswerResponse, error) {
+		ctx := detached(ctx, id)
+		if !request.GetApprove() {
+			if err := scope.Refuse(ctx, request.GetId()); err != nil {
+				return nil, answered(err)
+			}
+			return &skillsv1.AnswerResponse{Message: "Rejected. No changes were written."}, nil
+		}
+		said, err := scope.Allow(ctx, request.GetId())
+		if err != nil {
 			return nil, answered(err)
 		}
-		return &skillsv1.AnswerResponse{Message: "Rejected. No changes were written."}, nil
-	}
-	said, err := scope.Allow(ctx, request.GetId())
-	if err != nil {
-		return nil, answered(err)
-	}
-	return &skillsv1.AnswerResponse{Message: said}, nil
+		return &skillsv1.AnswerResponse{Message: said}, nil
+	})
 }
 
 func (s *service) Revise(ctx context.Context, request *skillsv1.ReviseRequest) (*skillsv1.ReviseResponse, error) {

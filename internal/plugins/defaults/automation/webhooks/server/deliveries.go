@@ -13,6 +13,7 @@ import (
 	"github.com/rs/zerolog/log"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/hooks"
 	webhooksconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/webhooks/config"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
@@ -59,13 +60,18 @@ func (r Received) took() bool {
 	return r.Status != statusRefused && r.Status != statusFailed && r.Status != statusDuplicate
 }
 
-// journal persists recent webhook deliveries in webhooks/deliveries.json under a file lock.
+// journal persists recent webhook deliveries in webhooks/deliveries.json under a file lock, and tells a watch of the deliveries after
+// each write.
 type journal struct {
 	cfg *config.Config
+	// Carrier each write raises hooks.ChangedWebhookDeliveries on, nil when nothing listens
+	changes *hooks.Changes
 }
 
-func journalOf(cfg *config.Config) journal { return journal{cfg: cfg} }
+// journal returns the delivery journal of cfg's profile, whose writes raise a change on the carrier the service was handed.
+func (s *Service) journal(cfg *config.Config) journal { return journal{cfg: cfg, changes: s.changes} }
 
+// path returns the file the journal is kept in.
 func (j journal) path() string { return filepath.Join(folder(j.cfg), "deliveries.json") }
 
 func (j journal) read() ([]Received, error) {
@@ -83,8 +89,18 @@ func (j journal) read() ([]Received, error) {
 	return out, nil
 }
 
-// change updates the delivery journal under the file lock and trims entries beyond the configured limit.
+// change updates the delivery journal under the file lock, trims entries beyond the configured limit, and tells a watch of the
+// deliveries once the journal is written.
 func (j journal) change(ctx context.Context, change func(all []Received) []Received) error {
+	if err := j.write(ctx, change); err != nil {
+		return err
+	}
+	j.changes.Raise(hooks.Change{Topic: hooks.ChangedWebhookDeliveries, Profile: j.cfg.Profile()})
+	return nil
+}
+
+// write is change without the signal: it reads, changes and saves the journal under its file lock.
+func (j journal) write(ctx context.Context, change func(all []Received) []Received) error {
 	release, err := fsx.Lock(ctx, filepath.Join(folder(j.cfg), ".deliveries.lock"), lockWait)
 	if err != nil {
 		return err
@@ -187,7 +203,7 @@ func (j journal) list(hook string) ([]Received, error) {
 
 // Events returns recent deliveries for the profile, newest first, optionally filtered by hook name.
 func (s *Service) Events(cfg *config.Config, hook string) ([]Received, error) {
-	return journalOf(cfg).list(hook)
+	return s.journal(cfg).list(hook)
 }
 
 // forget deletes all journal entries for a removed webhook.

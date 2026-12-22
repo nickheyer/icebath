@@ -15,7 +15,7 @@ func Register(cfg *config.Config) {
 		Order: 80,
 		Settings: []config.Setting{
 			{Key: CallbackTimeout, Title: "Plugin timeout", About: "Maximum time for a plugin hook to run.", Default: 30 * time.Second,
-				Empty: true, Min: config.Bound(0), Max: config.Bound(10 * time.Minute), DefaultBelow: true, Advanced: true},
+				Empty: true, Min: config.Bound(0), Max: config.Bound(10 * time.Minute), Advanced: true},
 			{Key: StreamReasoning, Title: "Share reasoning", About: "Send streamed model reasoning to hooks.", Default: false,
 				Advanced: true},
 			{Key: PayloadMaxChars, Title: "Data limit", About: "Maximum characters from each request and reply passed to hooks.",

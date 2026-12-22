@@ -17,6 +17,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/sessions/authority"
 	"github.com/nickheyer/icebath/v2/internal/tools"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
+	toolsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/tools/v1"
 )
 
 func TestSessionsOfAProfile(t *testing.T) {
@@ -484,6 +485,28 @@ func TestMessageToldSaysAContentCutShort(t *testing.T) {
 	}
 	if whole["content"] != "all of it" || whole["role"] != "assistant" {
 		t.Errorf("full message = %v", whole)
+	}
+}
+
+// TestMessageToldCarriesTheTypedResult verifies that a tool result goes out with its typed result in protobuf JSON, under the field
+// names of icebath.tools.v1.ToolResult, and that a message without one has no tool_result.
+func TestMessageToldCarriesTheTypedResult(t *testing.T) {
+	told := messageTold("s1", &sessionsv1.Message{Id: 5, Role: sessionsv1.Role_ROLE_TOOL, ToolCallId: "c2", ToolName: "terminal",
+		Text: "boom", Failed: true, Result: &toolsv1.ToolResult{Kind: toolsv1.ToolViewKind_TOOL_VIEW_KIND_TERMINAL, Error: "The command failed.",
+			Repeats: "c1"}})
+	raw, ok := told["tool_result"].(json.RawMessage)
+	if !ok {
+		t.Fatalf("tool_result = %#v, want the typed result as JSON", told["tool_result"])
+	}
+	var result map[string]any
+	if err := json.Unmarshal(raw, &result); err != nil {
+		t.Fatal(err)
+	}
+	if result["kind"] != "TOOL_VIEW_KIND_TERMINAL" || result["error"] != "The command failed." || result["repeats"] != "c1" {
+		t.Errorf("tool_result = %v, want kind, error and repeats under their proto names", result)
+	}
+	if _, has := messageTold("s1", &sessionsv1.Message{Id: 6, Role: sessionsv1.Role_ROLE_USER, Text: "hi"})["tool_result"]; has {
+		t.Errorf("a message with no typed result carries tool_result")
 	}
 }
 

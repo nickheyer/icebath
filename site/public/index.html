@@ -4,10 +4,10 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>icebath</title>
-<meta name="description" content="A tiling agentic harness and netrunner toolkit for a deep dive beyond the blackwall.">
+<meta name="description" content="A headless agentic harness and netrunner toolkit for a deep dive beyond the blackwall.">
 <meta name="theme-color" content="#05070a">
 <meta property="og:title" content="icebath">
-<meta property="og:description" content="A tiling agentic harness and netrunner toolkit for a deep dive beyond the blackwall.">
+<meta property="og:description" content="A headless agentic harness and netrunner toolkit for a deep dive beyond the blackwall.">
 <meta property="og:image" content="https://icebath.app/art.webp">
 <meta property="og:url" content="https://icebath.app">
 <meta name="twitter:card" content="summary_large_image">
@@ -119,6 +119,7 @@ button:focus-visible { outline: 1px solid var(--red); outline-offset: 2px; }
 .pm .name small { display: block; color: var(--muted); font-size: 11px; font-weight: 400; letter-spacing: .04em; }
 .pm pre { margin: 0; min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--ice); font: 13px/1.7 var(--mono); }
 .pm .copy { padding: 5px 9px; font-size: 10px; }
+.about { margin: 14px 0 0; color: var(--muted); font-size: 13px; }
 
 footer {
   max-width: 920px; margin: 0 auto; padding: 24px 24px 48px;
@@ -142,7 +143,7 @@ footer .v { color: var(--red); }
   <img class="art" src="/art.webp" alt="" width="1800" height="675" fetchpriority="high">
   <div class="brand">
     <h1><img src="/wordmark-light.webp" alt="icebath" width="1200" height="190"></h1>
-    <p class="tagline">A tiling agentic harness and netrunner toolkit for a deep dive beyond the blackwall.</p>
+    <p class="tagline">A headless agentic harness and netrunner toolkit for a deep dive beyond the blackwall.</p>
   </div>
 </header>
 
@@ -177,12 +178,23 @@ apk add icebath</pre><button class="copy">copy</button></li>
     <li><span class="name">scoop<small>windows</small></span><pre>scoop bucket add nickheyer https://github.com/nickheyer/scoop-bucket
 scoop install nickheyer/icebath</pre><button class="copy">copy</button></li>
     <li><span class="name">chocolatey<small>windows</small></span><pre>choco install icebath</pre><button class="copy">copy</button></li>
-    <li><span class="name">pipx<small>python</small></span><pre>pipx install icebath-cli</pre><button class="copy">copy</button></li>
+    <li><span class="name">pipx<small>python</small></span><pre>pipx install icebath-server</pre><button class="copy">copy</button></li>
     <li><span class="name">go<small>source</small></span><pre>go install -tags goolm github.com/nickheyer/icebath/v2/cmd/icebath@latest</pre><button class="copy">copy</button></li>
     <li><span class="name">mise<small>any</small></span><pre>mise use -g github:nickheyer/icebath</pre><button class="copy">copy</button></li>
-    <li><span class="name">docker<small>container</small></span><pre>docker run -d --name icebath -p 127.0.0.1:7433:7433 -e ICEBATH_UID=$(id -u) -e ICEBATH_GID=$(id -g) -v ~/.config/icebath:/opt/data ghcr.io/nickheyer/icebath</pre><button class="copy">copy</button></li>
+    <li><span class="name">docker<small>container</small></span><pre>docker run -d --name icebath -p 127.0.0.1:7433:7433 -e ICEBATH_SERVER_ADDRESS=0.0.0.0:7433 -e ICEBATH_SERVER_TOKEN=&lt;password&gt; -e ICEBATH_UID=$(id -u) -e ICEBATH_GID=$(id -g) -v ~/.config/icebath:/opt/data ghcr.io/nickheyer/icebath</pre><button class="copy">copy</button></li>
     <li><span class="name">termux<small>android</small></span><pre>pkg install -y openssl-tool && curl -fsSL https://icebath.app | sh</pre><button class="copy">copy</button></li>
   </ul>
+
+  <div class="label">run</div>
+  <ul class="pm">
+    <li><span class="name">server<small>no arguments</small></span><pre>icebath</pre><button class="copy">copy</button></li>
+    <li><span class="name">headless<small>your password</small></span><pre>ICEBATH_SERVER_TOKEN=&lt;password&gt; icebath</pre><button class="copy">copy</button></li>
+    <li><span class="name">background<small>from a client</small></span><pre>/service install --start</pre><button class="copy">copy</button></li>
+    <li><span class="name">go<small>package</small></span><pre>go get github.com/nickheyer/icebath/v2</pre><button class="copy">copy</button></li>
+    <li><span class="name">protos<small>any language</small></span><pre>https://github.com/nickheyer/icebath/tree/main/proto/icebath</pre><button class="copy">copy</button></li>
+    <li><span class="name">uninstall<small>from a client</small></span><pre>/uninstall program</pre><button class="copy">copy</button></li>
+  </ul>
+  <p class="about">The icebath program starts the icebath server for the settings folder that ICEBATH_HOME names, or the icebath folder in your user config folder. The server listens on 127.0.0.1:7433 unless its server.address setting gives another address. Your icebath client connects to it, a Go program runs or reaches a server through the icebath package, and a program in any other language calls the same typed Connect RPCs from the protos, or posts JSON to them over HTTP. A client on another computer sends the server password. /server shows it to a client on the server's computer, and when no client runs there, as in a container, you choose it with ICEBATH_SERVER_TOKEN in the server's environment. <a href="https://github.com/nickheyer/icebath#readme">The README</a> says how.</p>
 
   <!-- signed -->
   <div class="label">verify</div>

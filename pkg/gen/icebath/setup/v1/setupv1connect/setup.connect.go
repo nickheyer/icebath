@@ -49,97 +49,117 @@ const (
 var (
 	setupServicePlanSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_setup_v1_setup_proto.Services().ByName("SetupService").Methods().ByName("Plan"),
-			Procedure:  SetupServicePlanProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_setup_v1_setup_proto.Services().ByName("SetupService").Methods().ByName("Plan"),
+			Procedure:        SetupServicePlanProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	setupServiceMarkSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_setup_v1_setup_proto.Services().ByName("SetupService").Methods().ByName("Mark"),
-			Procedure:  SetupServiceMarkProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_setup_v1_setup_proto.Services().ByName("SetupService").Methods().ByName("Mark"),
+			Procedure:        SetupServiceMarkProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	setupServiceProveSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_setup_v1_setup_proto.Services().ByName("SetupService").Methods().ByName("Prove"),
-			Procedure:  SetupServiceProveProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_setup_v1_setup_proto.Services().ByName("SetupService").Methods().ByName("Prove"),
+			Procedure:        SetupServiceProveProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	setupServiceResetSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_setup_v1_setup_proto.Services().ByName("SetupService").Methods().ByName("Reset"),
-			Procedure:  SetupServiceResetProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_setup_v1_setup_proto.Services().ByName("SetupService").Methods().ByName("Reset"),
+			Procedure:        SetupServiceResetProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	setupServicePreviewBlankSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_setup_v1_setup_proto.Services().ByName("SetupService").Methods().ByName("PreviewBlank"),
-			Procedure:  SetupServicePreviewBlankProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_setup_v1_setup_proto.Services().ByName("SetupService").Methods().ByName("PreviewBlank"),
+			Procedure:        SetupServicePreviewBlankProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	setupServiceApplyBlankSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_setup_v1_setup_proto.Services().ByName("SetupService").Methods().ByName("ApplyBlank"),
-			Procedure:  SetupServiceApplyBlankProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_setup_v1_setup_proto.Services().ByName("SetupService").Methods().ByName("ApplyBlank"),
+			Procedure:        SetupServiceApplyBlankProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	setupServiceStateSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_setup_v1_setup_proto.Services().ByName("SetupService").Methods().ByName("State"),
-			Procedure:  SetupServiceStateProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_setup_v1_setup_proto.Services().ByName("SetupService").Methods().ByName("State"),
+			Procedure:        SetupServiceStateProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	setupServiceStartSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_setup_v1_setup_proto.Services().ByName("SetupService").Methods().ByName("Start"),
-			Procedure:  SetupServiceStartProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_setup_v1_setup_proto.Services().ByName("SetupService").Methods().ByName("Start"),
+			Procedure:        SetupServiceStartProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	setupServiceSkipSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_setup_v1_setup_proto.Services().ByName("SetupService").Methods().ByName("Skip"),
-			Procedure:  SetupServiceSkipProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_setup_v1_setup_proto.Services().ByName("SetupService").Methods().ByName("Skip"),
+			Procedure:        SetupServiceSkipProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	setupServiceWatchSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeServer,
-			Schema:     v1.File_icebath_setup_v1_setup_proto.Services().ByName("SetupService").Methods().ByName("Watch"),
-			Procedure:  SetupServiceWatchProcedure,
+			StreamType:       connect.StreamTypeServer,
+			Schema:           v1.File_icebath_setup_v1_setup_proto.Services().ByName("SetupService").Methods().ByName("Watch"),
+			Procedure:        SetupServiceWatchProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 )
 
 // SetupServiceClient is a client for the icebath.setup.v1.SetupService service.
 type SetupServiceClient interface {
-	// Returns all setup steps with local detection status and current user progress.
+	// Returns every setup step the caller may see, what its inspection found, the saved progress, and what the run shows next. Steps
+	// that apply only to the server's computer are left out for a caller elsewhere.
 	Plan(context.Context, *v1.PlanRequest) (*v1.PlanResponse, error)
-	// Updates onboarding progress state and returns the resulting plan and progress.
+	// Records one action of the run and returns the plan after it. A run whose last waiting step the action took finishes, as Mark with
+	// MARK_ACTION_FINISH would, and every watching window is told.
+	// A request sent again with the same request_id gets the first answer and does nothing twice.
 	Mark(context.Context, *v1.MarkRequest) (*v1.PlanResponse, error)
-	// Runs a live verification check for a provable setup step (e.g., querying the configured model).
+	// Runs the live check of a step that has one, such as asking the configured model for a short reply, and records whether it worked
+	// for the configuration the step has now.
+	// A request sent again with the same request_id gets the first answer and does nothing twice.
 	Prove(context.Context, *v1.ProveRequest) (*v1.ProveResponse, error)
-	// Backs up the profile settings file, restores default settings, and restarts setup.
+	// Copies the profile's settings file next to itself, restores default settings, and starts the run over.
+	// A request sent again with the same request_id gets the first answer and does nothing twice.
 	Reset(context.Context, *v1.ResetRequest) (*v1.PlanResponse, error)
-	// Previews the blank-slate preset without changing settings.
+	// Lists what the blank slate would turn off, and which of it is already off, without changing anything.
 	PreviewBlank(context.Context, *v1.PreviewBlankRequest) (*v1.BlankResponse, error)
-	// Applies the blank-slate preset by disabling optional features.
+	// Turns off every optional feature the blank slate lists, after copying the settings file, and marks the blank-slate step reviewed.
+	// A request sent again with the same request_id gets the first answer and does nothing twice.
 	ApplyBlank(context.Context, *v1.ApplyBlankRequest) (*v1.BlankResponse, error)
-	// Answers whether first-run setup is due for a profile, from a cached answer that every progress or settings change refreshes.
+	// Answers whether first-run setup is due for the caller and what it needs from the person, from a cached answer that every progress
+	// or settings change refreshes, so a client asks it on every launch.
 	State(context.Context, *v1.StateRequest) (*v1.StateResponse, error)
-	// Begins or resumes the first run that a client drives step by step, and returns the plan to show.
+	// Begins or resumes the run a client drives step by step, and returns the plan to show.
+	// A request sent again with the same request_id gets the first answer and does nothing twice.
 	Start(context.Context, *v1.StartRequest) (*v1.PlanResponse, error)
-	// Ends the open first run, skipping every step still waiting, and tells every watching window.
+	// Ends the open run, skipping every step still waiting, and tells every watching window.
+	// A request sent again with the same request_id gets the first answer and does nothing twice.
 	Skip(context.Context, *v1.SkipRequest) (*v1.SkipResponse, error)
-	// Streams the first-run state now and again each time it changes, including when a run ends in any window.
+	// Streams the first-run state at once and again each time it changes, including a message naming how a run ended in any window.
 	Watch(context.Context, *v1.WatchRequest) (SetupServiceWatchClientStream, error)
 }
 
@@ -171,25 +191,35 @@ func (s SetupServiceWatchClientStream) Close() error {
 
 // SetupServiceHandler is an implementation of the icebath.setup.v1.SetupService service.
 type SetupServiceHandler interface {
-	// Returns all setup steps with local detection status and current user progress.
+	// Returns every setup step the caller may see, what its inspection found, the saved progress, and what the run shows next. Steps
+	// that apply only to the server's computer are left out for a caller elsewhere.
 	Plan(context.Context, *v1.PlanRequest) (*v1.PlanResponse, error)
-	// Updates onboarding progress state and returns the resulting plan and progress.
+	// Records one action of the run and returns the plan after it. A run whose last waiting step the action took finishes, as Mark with
+	// MARK_ACTION_FINISH would, and every watching window is told.
+	// A request sent again with the same request_id gets the first answer and does nothing twice.
 	Mark(context.Context, *v1.MarkRequest) (*v1.PlanResponse, error)
-	// Runs a live verification check for a provable setup step (e.g., querying the configured model).
+	// Runs the live check of a step that has one, such as asking the configured model for a short reply, and records whether it worked
+	// for the configuration the step has now.
+	// A request sent again with the same request_id gets the first answer and does nothing twice.
 	Prove(context.Context, *v1.ProveRequest) (*v1.ProveResponse, error)
-	// Backs up the profile settings file, restores default settings, and restarts setup.
+	// Copies the profile's settings file next to itself, restores default settings, and starts the run over.
+	// A request sent again with the same request_id gets the first answer and does nothing twice.
 	Reset(context.Context, *v1.ResetRequest) (*v1.PlanResponse, error)
-	// Previews the blank-slate preset without changing settings.
+	// Lists what the blank slate would turn off, and which of it is already off, without changing anything.
 	PreviewBlank(context.Context, *v1.PreviewBlankRequest) (*v1.BlankResponse, error)
-	// Applies the blank-slate preset by disabling optional features.
+	// Turns off every optional feature the blank slate lists, after copying the settings file, and marks the blank-slate step reviewed.
+	// A request sent again with the same request_id gets the first answer and does nothing twice.
 	ApplyBlank(context.Context, *v1.ApplyBlankRequest) (*v1.BlankResponse, error)
-	// Answers whether first-run setup is due for a profile, from a cached answer that every progress or settings change refreshes.
+	// Answers whether first-run setup is due for the caller and what it needs from the person, from a cached answer that every progress
+	// or settings change refreshes, so a client asks it on every launch.
 	State(context.Context, *v1.StateRequest) (*v1.StateResponse, error)
-	// Begins or resumes the first run that a client drives step by step, and returns the plan to show.
+	// Begins or resumes the run a client drives step by step, and returns the plan to show.
+	// A request sent again with the same request_id gets the first answer and does nothing twice.
 	Start(context.Context, *v1.StartRequest) (*v1.PlanResponse, error)
-	// Ends the open first run, skipping every step still waiting, and tells every watching window.
+	// Ends the open run, skipping every step still waiting, and tells every watching window.
+	// A request sent again with the same request_id gets the first answer and does nothing twice.
 	Skip(context.Context, *v1.SkipRequest) (*v1.SkipResponse, error)
-	// Streams the first-run state now and again each time it changes, including when a run ends in any window.
+	// Streams the first-run state at once and again each time it changes, including a message naming how a run ended in any window.
 	Watch(context.Context, *v1.WatchRequest, SetupServiceWatchServerStream) error
 }
 

@@ -26,6 +26,8 @@ const (
 const (
 	// RunnerServiceListProcedure is the procedure name of the RunnerService's List RPC.
 	RunnerServiceListProcedure = "/icebath.runner.v1.RunnerService/List"
+	// RunnerServiceWatchProcedure is the procedure name of the RunnerService's Watch RPC.
+	RunnerServiceWatchProcedure = "/icebath.runner.v1.RunnerService/Watch"
 	// RunnerServiceCancelProcedure is the procedure name of the RunnerService's Cancel RPC.
 	RunnerServiceCancelProcedure = "/icebath.runner.v1.RunnerService/Cancel"
 	// RunnerServiceTargetsProcedure is the procedure name of the RunnerService's Targets RPC.
@@ -34,6 +36,9 @@ const (
 	RunnerServiceCheckProcedure = "/icebath.runner.v1.RunnerService/Check"
 	// RunnerServiceServicesProcedure is the procedure name of the RunnerService's Services RPC.
 	RunnerServiceServicesProcedure = "/icebath.runner.v1.RunnerService/Services"
+	// RunnerServiceWatchServicesProcedure is the procedure name of the RunnerService's WatchServices
+	// RPC.
+	RunnerServiceWatchServicesProcedure = "/icebath.runner.v1.RunnerService/WatchServices"
 	// RunnerServiceControlProcedure is the procedure name of the RunnerService's Control RPC.
 	RunnerServiceControlProcedure = "/icebath.runner.v1.RunnerService/Control"
 	// RunnerServiceWaitProcedure is the procedure name of the RunnerService's Wait RPC.
@@ -59,107 +64,138 @@ const (
 var (
 	runnerServiceListSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_runner_v1_runner_proto.Services().ByName("RunnerService").Methods().ByName("List"),
-			Procedure:  RunnerServiceListProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_runner_v1_runner_proto.Services().ByName("RunnerService").Methods().ByName("List"),
+			Procedure:        RunnerServiceListProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
+		}
+	})
+	runnerServiceWatchSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeServer,
+			Schema:           v1.File_icebath_runner_v1_runner_proto.Services().ByName("RunnerService").Methods().ByName("Watch"),
+			Procedure:        RunnerServiceWatchProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	runnerServiceCancelSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_runner_v1_runner_proto.Services().ByName("RunnerService").Methods().ByName("Cancel"),
-			Procedure:  RunnerServiceCancelProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_runner_v1_runner_proto.Services().ByName("RunnerService").Methods().ByName("Cancel"),
+			Procedure:        RunnerServiceCancelProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	runnerServiceTargetsSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_runner_v1_runner_proto.Services().ByName("RunnerService").Methods().ByName("Targets"),
-			Procedure:  RunnerServiceTargetsProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_runner_v1_runner_proto.Services().ByName("RunnerService").Methods().ByName("Targets"),
+			Procedure:        RunnerServiceTargetsProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	runnerServiceCheckSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_runner_v1_runner_proto.Services().ByName("RunnerService").Methods().ByName("Check"),
-			Procedure:  RunnerServiceCheckProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_runner_v1_runner_proto.Services().ByName("RunnerService").Methods().ByName("Check"),
+			Procedure:        RunnerServiceCheckProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	runnerServiceServicesSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_runner_v1_runner_proto.Services().ByName("RunnerService").Methods().ByName("Services"),
-			Procedure:  RunnerServiceServicesProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_runner_v1_runner_proto.Services().ByName("RunnerService").Methods().ByName("Services"),
+			Procedure:        RunnerServiceServicesProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
+		}
+	})
+	runnerServiceWatchServicesSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeServer,
+			Schema:           v1.File_icebath_runner_v1_runner_proto.Services().ByName("RunnerService").Methods().ByName("WatchServices"),
+			Procedure:        RunnerServiceWatchServicesProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	runnerServiceControlSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_runner_v1_runner_proto.Services().ByName("RunnerService").Methods().ByName("Control"),
-			Procedure:  RunnerServiceControlProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_runner_v1_runner_proto.Services().ByName("RunnerService").Methods().ByName("Control"),
+			Procedure:        RunnerServiceControlProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	runnerServiceWaitSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_runner_v1_runner_proto.Services().ByName("RunnerService").Methods().ByName("Wait"),
-			Procedure:  RunnerServiceWaitProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_runner_v1_runner_proto.Services().ByName("RunnerService").Methods().ByName("Wait"),
+			Procedure:        RunnerServiceWaitProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	runnerServiceAttemptsSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_runner_v1_runner_proto.Services().ByName("RunnerService").Methods().ByName("Attempts"),
-			Procedure:  RunnerServiceAttemptsProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_runner_v1_runner_proto.Services().ByName("RunnerService").Methods().ByName("Attempts"),
+			Procedure:        RunnerServiceAttemptsProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	runnerServiceRunOfSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_runner_v1_runner_proto.Services().ByName("RunnerService").Methods().ByName("RunOf"),
-			Procedure:  RunnerServiceRunOfProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_runner_v1_runner_proto.Services().ByName("RunnerService").Methods().ByName("RunOf"),
+			Procedure:        RunnerServiceRunOfProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	runnerServiceRunsSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_runner_v1_runner_proto.Services().ByName("RunnerService").Methods().ByName("Runs"),
-			Procedure:  RunnerServiceRunsProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_runner_v1_runner_proto.Services().ByName("RunnerService").Methods().ByName("Runs"),
+			Procedure:        RunnerServiceRunsProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	runnerServiceDeliveriesSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_runner_v1_runner_proto.Services().ByName("RunnerService").Methods().ByName("Deliveries"),
-			Procedure:  RunnerServiceDeliveriesProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_runner_v1_runner_proto.Services().ByName("RunnerService").Methods().ByName("Deliveries"),
+			Procedure:        RunnerServiceDeliveriesProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	runnerServiceResendSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_runner_v1_runner_proto.Services().ByName("RunnerService").Methods().ByName("Resend"),
-			Procedure:  RunnerServiceResendProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_runner_v1_runner_proto.Services().ByName("RunnerService").Methods().ByName("Resend"),
+			Procedure:        RunnerServiceResendProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	runnerServiceDropSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_runner_v1_runner_proto.Services().ByName("RunnerService").Methods().ByName("Drop"),
-			Procedure:  RunnerServiceDropProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_runner_v1_runner_proto.Services().ByName("RunnerService").Methods().ByName("Drop"),
+			Procedure:        RunnerServiceDropProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	runnerServiceDeadTargetsSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_runner_v1_runner_proto.Services().ByName("RunnerService").Methods().ByName("DeadTargets"),
-			Procedure:  RunnerServiceDeadTargetsProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_runner_v1_runner_proto.Services().ByName("RunnerService").Methods().ByName("DeadTargets"),
+			Procedure:        RunnerServiceDeadTargetsProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	runnerServiceReviveSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_runner_v1_runner_proto.Services().ByName("RunnerService").Methods().ByName("Revive"),
-			Procedure:  RunnerServiceReviveProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_runner_v1_runner_proto.Services().ByName("RunnerService").Methods().ByName("Revive"),
+			Procedure:        RunnerServiceReviveProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 )
@@ -168,15 +204,26 @@ var (
 type RunnerServiceClient interface {
 	// Lists active unattended runs across all icebath instances (oldest first) and recently finished runs (newest first).
 	List(context.Context, *v1.ListRequest) (*v1.ListResponse, error)
-	// Cancels an active run in this or another icebath instance.
+	// Streams the List answer for a profile: the runs at once, then the whole answer again each time it differs from the last one sent,
+	// when a run is queued, starts, changes session, delivers, retries, is dropped or ends in this or another icebath instance. Every
+	// message is the whole answer, so a client that lost the stream opens it again with no cursor and holds the runs as they are.
+	Watch(context.Context, *v1.ListRequest) (RunnerServiceWatchClientStream, error)
+	// Cancels an active run in this or another icebath instance. Asking again for a run already asked to stop keeps the first reason. A
+	// request sent again with the same request_id gets the first answer and does nothing twice.
 	Cancel(context.Context, *v1.CancelRequest) (*v1.CancelResponse, error)
 	// Lists available delivery target kinds.
 	Targets(context.Context, *v1.TargetsRequest) (*v1.TargetsResponse, error)
-	// Validates a comma-separated list of delivery addresses.
+	// Validates a comma-separated list of delivery addresses, and parses and labels each address, so a client picking or completing an
+	// address needs no rules of its own.
 	Check(context.Context, *v1.CheckRequest) (*v1.CheckResponse, error)
 	// Lists background services across this instance and peer icebath instances sharing the same config directory.
 	Services(context.Context, *v1.ServicesRequest) (*v1.ServicesResponse, error)
-	// Controls a background service (start, stop, run once, or restart).
+	// Streams the Services answer: the services at once, then the whole answer again each time it differs from the last one sent, when a
+	// service of this or a peer instance starts, stops, becomes ready or unready, fails, or a peer instance starts or exits. Every message
+	// is the whole answer, so a client that lost the stream opens it again with no cursor and holds the services as they are.
+	WatchServices(context.Context, *v1.ServicesRequest) (RunnerServiceWatchServicesClientStream, error)
+	// Controls a background service (start, stop, run once, or restart). A request sent again with the same request_id gets the first
+	// answer and does nothing twice.
 	Control(context.Context, *v1.ControlRequest) (*v1.ControlResponse, error)
 	// Blocks until target services reach the requested state or the timeout expires.
 	Wait(context.Context, *v1.WaitRequest) (*v1.WaitResponse, error)
@@ -188,13 +235,16 @@ type RunnerServiceClient interface {
 	Runs(context.Context, *v1.RunsRequest) (*v1.RunsResponse, error)
 	// Lists queued, abandoned, or uncertain-status deliveries for a profile, newest first.
 	Deliveries(context.Context, *v1.DeliveriesRequest) (*v1.DeliveriesResponse, error)
-	// Retries a failed or uncertain delivery; non-idempotent targets may receive a duplicate.
+	// Retries a failed or uncertain delivery; non-idempotent targets may receive a duplicate. Sending.resendable and Queued.resendable say
+	// which deliveries it accepts. A request sent again with the same request_id gets the first answer and does nothing twice.
 	Resend(context.Context, *v1.ResendRequest) (*v1.ResendResponse, error)
-	// Discards a pending delivery so it will not be sent.
+	// Discards a pending delivery so it will not be sent. Sending.droppable and Queued.droppable say which deliveries it accepts. A request
+	// sent again with the same request_id gets the first answer and does nothing twice.
 	Drop(context.Context, *v1.DropRequest) (*v1.DropResponse, error)
 	// Lists delivery destinations proven gone for good, which deliveries skip until they are revived or reached again.
 	DeadTargets(context.Context, *v1.DeadTargetsRequest) (*v1.DeadTargetsResponse, error)
-	// Clears the gone mark of a delivery destination so the next delivery tries it again.
+	// Clears the gone mark of a delivery destination so the next delivery tries it again. A request sent again with the same request_id
+	// gets the first answer and does nothing twice.
 	Revive(context.Context, *v1.ReviveRequest) (*v1.ReviveResponse, error)
 }
 
@@ -204,19 +254,71 @@ func NewRunnerServiceClient(client *connect.Client) RunnerServiceClient {
 	return &runnerServiceClient{client: client}
 }
 
+// RunnerServiceWatchClientStream is the client stream for the RunnerService's Watch RPC.
+type RunnerServiceWatchClientStream struct {
+	stream connect.ClientStream
+}
+
+// Receive returns the next response message from the server.
+func (s RunnerServiceWatchClientStream) Receive() (*v1.ListResponse, error) {
+	var res v1.ListResponse
+	if err := s.stream.Receive(&res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+// Close releases the stream's resources. It is idempotent and is typically deferred to clean up a
+// stream abandoned before io.EOF.
+func (s RunnerServiceWatchClientStream) Close() error {
+	return s.stream.Close()
+}
+
+// RunnerServiceWatchServicesClientStream is the client stream for the RunnerService's WatchServices
+// RPC.
+type RunnerServiceWatchServicesClientStream struct {
+	stream connect.ClientStream
+}
+
+// Receive returns the next response message from the server.
+func (s RunnerServiceWatchServicesClientStream) Receive() (*v1.ServicesResponse, error) {
+	var res v1.ServicesResponse
+	if err := s.stream.Receive(&res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+// Close releases the stream's resources. It is idempotent and is typically deferred to clean up a
+// stream abandoned before io.EOF.
+func (s RunnerServiceWatchServicesClientStream) Close() error {
+	return s.stream.Close()
+}
+
 // RunnerServiceHandler is an implementation of the icebath.runner.v1.RunnerService service.
 type RunnerServiceHandler interface {
 	// Lists active unattended runs across all icebath instances (oldest first) and recently finished runs (newest first).
 	List(context.Context, *v1.ListRequest) (*v1.ListResponse, error)
-	// Cancels an active run in this or another icebath instance.
+	// Streams the List answer for a profile: the runs at once, then the whole answer again each time it differs from the last one sent,
+	// when a run is queued, starts, changes session, delivers, retries, is dropped or ends in this or another icebath instance. Every
+	// message is the whole answer, so a client that lost the stream opens it again with no cursor and holds the runs as they are.
+	Watch(context.Context, *v1.ListRequest, RunnerServiceWatchServerStream) error
+	// Cancels an active run in this or another icebath instance. Asking again for a run already asked to stop keeps the first reason. A
+	// request sent again with the same request_id gets the first answer and does nothing twice.
 	Cancel(context.Context, *v1.CancelRequest) (*v1.CancelResponse, error)
 	// Lists available delivery target kinds.
 	Targets(context.Context, *v1.TargetsRequest) (*v1.TargetsResponse, error)
-	// Validates a comma-separated list of delivery addresses.
+	// Validates a comma-separated list of delivery addresses, and parses and labels each address, so a client picking or completing an
+	// address needs no rules of its own.
 	Check(context.Context, *v1.CheckRequest) (*v1.CheckResponse, error)
 	// Lists background services across this instance and peer icebath instances sharing the same config directory.
 	Services(context.Context, *v1.ServicesRequest) (*v1.ServicesResponse, error)
-	// Controls a background service (start, stop, run once, or restart).
+	// Streams the Services answer: the services at once, then the whole answer again each time it differs from the last one sent, when a
+	// service of this or a peer instance starts, stops, becomes ready or unready, fails, or a peer instance starts or exits. Every message
+	// is the whole answer, so a client that lost the stream opens it again with no cursor and holds the services as they are.
+	WatchServices(context.Context, *v1.ServicesRequest, RunnerServiceWatchServicesServerStream) error
+	// Controls a background service (start, stop, run once, or restart). A request sent again with the same request_id gets the first
+	// answer and does nothing twice.
 	Control(context.Context, *v1.ControlRequest) (*v1.ControlResponse, error)
 	// Blocks until target services reach the requested state or the timeout expires.
 	Wait(context.Context, *v1.WaitRequest) (*v1.WaitResponse, error)
@@ -228,13 +330,16 @@ type RunnerServiceHandler interface {
 	Runs(context.Context, *v1.RunsRequest) (*v1.RunsResponse, error)
 	// Lists queued, abandoned, or uncertain-status deliveries for a profile, newest first.
 	Deliveries(context.Context, *v1.DeliveriesRequest) (*v1.DeliveriesResponse, error)
-	// Retries a failed or uncertain delivery; non-idempotent targets may receive a duplicate.
+	// Retries a failed or uncertain delivery; non-idempotent targets may receive a duplicate. Sending.resendable and Queued.resendable say
+	// which deliveries it accepts. A request sent again with the same request_id gets the first answer and does nothing twice.
 	Resend(context.Context, *v1.ResendRequest) (*v1.ResendResponse, error)
-	// Discards a pending delivery so it will not be sent.
+	// Discards a pending delivery so it will not be sent. Sending.droppable and Queued.droppable say which deliveries it accepts. A request
+	// sent again with the same request_id gets the first answer and does nothing twice.
 	Drop(context.Context, *v1.DropRequest) (*v1.DropResponse, error)
 	// Lists delivery destinations proven gone for good, which deliveries skip until they are revived or reached again.
 	DeadTargets(context.Context, *v1.DeadTargetsRequest) (*v1.DeadTargetsResponse, error)
-	// Clears the gone mark of a delivery destination so the next delivery tries it again.
+	// Clears the gone mark of a delivery destination so the next delivery tries it again. A request sent again with the same request_id
+	// gets the first answer and does nothing twice.
 	Revive(context.Context, *v1.ReviveRequest) (*v1.ReviveResponse, error)
 }
 
@@ -244,10 +349,12 @@ func RegisterRunnerServiceHandler(server *connect.Server, svc RunnerServiceHandl
 	adapter := runnerServiceHandler{svc: svc}
 	server.Register(
 		connect.Method{Spec: runnerServiceListSpec(), Handler: adapter.list},
+		connect.Method{Spec: runnerServiceWatchSpec(), Handler: adapter.watch},
 		connect.Method{Spec: runnerServiceCancelSpec(), Handler: adapter.cancel},
 		connect.Method{Spec: runnerServiceTargetsSpec(), Handler: adapter.targets},
 		connect.Method{Spec: runnerServiceCheckSpec(), Handler: adapter.check},
 		connect.Method{Spec: runnerServiceServicesSpec(), Handler: adapter.services},
+		connect.Method{Spec: runnerServiceWatchServicesSpec(), Handler: adapter.watchServices},
 		connect.Method{Spec: runnerServiceControlSpec(), Handler: adapter.control},
 		connect.Method{Spec: runnerServiceWaitSpec(), Handler: adapter.wait},
 		connect.Method{Spec: runnerServiceAttemptsSpec(), Handler: adapter.attempts},
@@ -261,11 +368,46 @@ func RegisterRunnerServiceHandler(server *connect.Server, svc RunnerServiceHandl
 	)
 }
 
+// RunnerServiceWatchServerStream is the server stream for the RunnerService's Watch RPC.
+type RunnerServiceWatchServerStream struct {
+	stream connect.ServerStream
+}
+
+// SendHeaders flushes the response headers without a message. The first Send does this implicitly.
+func (s RunnerServiceWatchServerStream) SendHeaders() error {
+	return s.stream.SendHeaders()
+}
+
+// Send sends a response message to the client.
+func (s RunnerServiceWatchServerStream) Send(res *v1.ListResponse) error {
+	return s.stream.Send(res)
+}
+
+// RunnerServiceWatchServicesServerStream is the server stream for the RunnerService's WatchServices
+// RPC.
+type RunnerServiceWatchServicesServerStream struct {
+	stream connect.ServerStream
+}
+
+// SendHeaders flushes the response headers without a message. The first Send does this implicitly.
+func (s RunnerServiceWatchServicesServerStream) SendHeaders() error {
+	return s.stream.SendHeaders()
+}
+
+// Send sends a response message to the client.
+func (s RunnerServiceWatchServicesServerStream) Send(res *v1.ServicesResponse) error {
+	return s.stream.Send(res)
+}
+
 // UnimplementedRunnerServiceHandler returns CodeUnimplemented from all methods.
 type UnimplementedRunnerServiceHandler struct{}
 
 func (UnimplementedRunnerServiceHandler) List(context.Context, *v1.ListRequest) (*v1.ListResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.runner.v1.RunnerService.List is not implemented")
+}
+
+func (UnimplementedRunnerServiceHandler) Watch(context.Context, *v1.ListRequest, RunnerServiceWatchServerStream) error {
+	return connect.NewError(connect.CodeUnimplemented, "icebath.runner.v1.RunnerService.Watch is not implemented")
 }
 
 func (UnimplementedRunnerServiceHandler) Cancel(context.Context, *v1.CancelRequest) (*v1.CancelResponse, error) {
@@ -282,6 +424,10 @@ func (UnimplementedRunnerServiceHandler) Check(context.Context, *v1.CheckRequest
 
 func (UnimplementedRunnerServiceHandler) Services(context.Context, *v1.ServicesRequest) (*v1.ServicesResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.runner.v1.RunnerService.Services is not implemented")
+}
+
+func (UnimplementedRunnerServiceHandler) WatchServices(context.Context, *v1.ServicesRequest, RunnerServiceWatchServicesServerStream) error {
+	return connect.NewError(connect.CodeUnimplemented, "icebath.runner.v1.RunnerService.WatchServices is not implemented")
 }
 
 func (UnimplementedRunnerServiceHandler) Control(context.Context, *v1.ControlRequest) (*v1.ControlResponse, error) {
@@ -336,6 +482,14 @@ func (c *runnerServiceClient) List(ctx context.Context, req *v1.ListRequest) (*v
 	return &res, nil
 }
 
+func (c *runnerServiceClient) Watch(ctx context.Context, req *v1.ListRequest) (RunnerServiceWatchClientStream, error) {
+	stream, err := c.client.CallServerStream(ctx, runnerServiceWatchSpec(), req)
+	if err != nil {
+		return RunnerServiceWatchClientStream{}, err
+	}
+	return RunnerServiceWatchClientStream{stream: stream}, nil
+}
+
 func (c *runnerServiceClient) Cancel(ctx context.Context, req *v1.CancelRequest) (*v1.CancelResponse, error) {
 	var res v1.CancelResponse
 	if err := c.client.CallUnary(ctx, runnerServiceCancelSpec(), req, &res); err != nil {
@@ -366,6 +520,14 @@ func (c *runnerServiceClient) Services(ctx context.Context, req *v1.ServicesRequ
 		return nil, err
 	}
 	return &res, nil
+}
+
+func (c *runnerServiceClient) WatchServices(ctx context.Context, req *v1.ServicesRequest) (RunnerServiceWatchServicesClientStream, error) {
+	stream, err := c.client.CallServerStream(ctx, runnerServiceWatchServicesSpec(), req)
+	if err != nil {
+		return RunnerServiceWatchServicesClientStream{}, err
+	}
+	return RunnerServiceWatchServicesClientStream{stream: stream}, nil
 }
 
 func (c *runnerServiceClient) Control(ctx context.Context, req *v1.ControlRequest) (*v1.ControlResponse, error) {
@@ -462,6 +624,14 @@ func (h runnerServiceHandler) list(ctx context.Context, _ connect.Spec, stream c
 	return stream.Send(res)
 }
 
+func (h runnerServiceHandler) watch(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.ListRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	return h.svc.Watch(ctx, &req, RunnerServiceWatchServerStream{stream: stream})
+}
+
 func (h runnerServiceHandler) cancel(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
 	var req v1.CancelRequest
 	if err := stream.Receive(&req); err != nil {
@@ -508,6 +678,14 @@ func (h runnerServiceHandler) services(ctx context.Context, _ connect.Spec, stre
 		return err
 	}
 	return stream.Send(res)
+}
+
+func (h runnerServiceHandler) watchServices(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.ServicesRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	return h.svc.WatchServices(ctx, &req, RunnerServiceWatchServicesServerStream{stream: stream})
 }
 
 func (h runnerServiceHandler) control(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {

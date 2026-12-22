@@ -483,15 +483,18 @@ const (
 	ByPackageManager = "package manager"
 	// ByDeclaration indicates an external configuration generator such as NixOS.
 	ByDeclaration = "declaration"
+	// ByLaunch indicates a launch variable (LaunchOnly) of the setting that the server's environment or the .env beside the program sets.
+	ByLaunch = "launch"
 )
 
 // LockedError indicates a setting cannot be edited locally because an external policy controls it.
 type LockedError struct {
 	Key string
 	By  string
-	// Source is the managed file, declarer, remote level, or package manager.
+	// Source is the managed file, declarer, remote level, package manager, or launch variable.
 	Source string
-	// Where and Command store the declarer option path and apply command when By == ByDeclaration.
+	// Where and Command store the declarer option path and apply command when By == ByDeclaration. When By == ByLaunch, Where names the
+	// .env beside the program that sets the variable, and is empty for the server's environment.
 	Where, Command string
 }
 
@@ -512,6 +515,12 @@ func (e *LockedError) Reason() string {
 			reason += ", then run " + e.Command
 		}
 		return reason + "."
+	case ByLaunch:
+		where := "the server's environment"
+		if e.Where != "" {
+			where = e.Where
+		}
+		return e.Source + " in " + where + " sets this. Change or remove it there, then start the server again."
 	}
 	return "Your administrator sets this in " + e.Source + "."
 }
@@ -549,6 +558,12 @@ func (c *Config) lock(look *finder, path keyPath) *LockedError {
 				return c.pinLock(key, true)
 			}
 		}
+		// A launch variable decides the setting while it is set, and a value written now would apply only once it is removed.
+		for _, variable := range setting.Env {
+			if LaunchOnly(variable) && c.Deployment(variable) != "" {
+				return &LockedError{Key: key, By: ByLaunch, Source: variable, Where: c.launchFile(variable)}
+			}
+		}
 		if system := c.ManagedSystem(); system != "" {
 			return &LockedError{Key: key, By: ByPackageManager, Source: system}
 		}
@@ -559,6 +574,16 @@ func (c *Config) lock(look *finder, path keyPath) *LockedError {
 		}
 	}
 	return nil
+}
+
+// launchFile returns the .env beside the program when only that file sets the launch variable name, and "" when the server's
+// environment does.
+func (c *Config) launchFile(name string) string {
+	taken, _ := c.launched(name)
+	if strings.TrimSpace(os.Getenv(name)) != "" || strings.TrimSpace(taken) != "" {
+		return ""
+	}
+	return ProjectEnvPath()
 }
 
 // envLock returns a LockedError if env var name is locked by a package manager or managed .env.

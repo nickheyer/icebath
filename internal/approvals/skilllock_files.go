@@ -460,51 +460,6 @@ func (s *lockScope) tree(src, root string, follow bool, walk *copied) string {
 	return ""
 }
 
-// cli refuses icebath CLI subcommands that unlock or modify locked skills (curator unlock/archive/restore/purge/undo/revert/prune/run,
-// skills reset/uninstall/repair-official/delete/update/snapshot import).
-func (s *lockScope) cli(verb string, args []string) string {
-	program := strings.TrimSuffix(strings.ToLower(verb), ".exe")
-	named := program == "icebath" || slices.Contains(s.names, program)
-	for _, group := range []string{"curator", "skills"} {
-		at := slices.Index(args, group)
-		if at < 0 || at > 2 || !named && (group == "skills" || shell.DataSinks[program]) {
-			continue
-		}
-		if group == "curator" && slices.Contains(args[at:], "unlock") {
-			return unlockRefusal
-		}
-		words := operands(args[at+1:])
-		if len(words) == 0 {
-			continue
-		}
-		sub, names := words[0], words[1:]
-		locked := s.damaged && len(names) > 0 || slices.ContainsFunc(names, s.lockedName)
-		changes := false
-		switch group + " " + sub {
-		case "curator archive", "curator restore", "curator purge", "skills reset", "skills uninstall", "skills repair-official",
-			"skills delete":
-			changes = locked
-		case "curator undo", "curator revert", "skills update":
-			changes = locked || len(names) == 0
-		case "curator prune", "curator run":
-			changes = true
-		case "skills snapshot":
-			changes = len(names) > 0 && names[0] == "import"
-		}
-		if changes {
-			return cliRefusal
-		}
-	}
-	return ""
-}
-
-// lockedName reports whether name matches a locked skill's lock name or directory basename.
-func (s *lockScope) lockedName(name string) bool {
-	return slices.ContainsFunc(s.locked, func(l lockedSkill) bool {
-		return fsx.FoldAll(l.name) == fsx.FoldAll(name) || fsx.FoldAll(filepath.Base(l.root)) == fsx.FoldAll(name)
-	})
-}
-
 // output describes where a read-mostly program writes output files (flags, key=value args, or specific positional operands).
 type output struct {
 	short   string

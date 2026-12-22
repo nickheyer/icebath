@@ -17,38 +17,36 @@ func Register(cfg *config.Config) {
 		Order:  10,
 		Settings: []config.Setting{
 			{Key: Events, Title: "Hooks", About: "Commands to run for each agent event.", Slash: "hooks", Default: map[string]any{},
-				Custom: true, Domain: &config.Domain{
-					Domain:  "hooks",
-					Service: hooksv1connect.HooksServiceName,
-					RPCs:    []string{"List", "Add", "Edit", "Remove", "Allow", "Revoke", "Accept", "Test", "Check"},
-					Label:   "Hooks",
-				}, Entry: &config.Entry{Noun: "event", Name: "Event", Names: pointOptions, Fields: []config.Setting{
+				Custom: true, Domain: domain("List", "Watch", "Add", "Edit", "Remove", "Allow", "Revoke", "Accept", "Test", "Check", "Match"),
+				Entry: &config.Entry{Noun: "event", Name: "Event", Names: pointOptions, Fields: []config.Setting{
 					{Title: "Hooks", About: "Hooks to run for this event.", Default: []any{}, Entry: &config.Entry{Noun: "hook", Fields: hookFields()}},
 				}}},
 			{Key: Outbound, Title: "Webhooks", About: "URLs to receive agent events.", Slash: "hooks", Default: map[string]any{},
-				Custom: true, Domain: &config.Domain{
-					Domain:  "hooks",
-					Service: hooksv1connect.HooksServiceName,
-					RPCs:    []string{"List", "AddWebhook", "EditWebhook", "RemoveWebhook", "TestWebhook"},
-					Label:   "Hooks",
-				}, Entry: &config.Entry{Noun: "webhook", Fields: webhookFields()}},
+				Custom: true, Domain: domain("List", "Watch", "AddWebhook", "EditWebhook", "RemoveWebhook", "TestWebhook", "Match"),
+				Entry: &config.Entry{Noun: "webhook", Fields: webhookFields()}},
 			{Key: AutoAccept, Title: "Automatic approval", About: "Run hooks without approval prompts.",
 				Help: "Hooks execute local commands. Enable only for trusted hook configurations.", Default: false,
-				Env: []string{"ICEBATH_ACCEPT_HOOKS"}},
+				Env: []string{"ICEBATH_ACCEPT_HOOKS"}, Domain: domain("List", "Watch", "Accept")},
 			{Key: Folders, Title: "Hook folders", About: "Load hooks from subfolders of the hooks folder.",
 				Help:    "Each folder contains a HOOK.yaml with events and a command. New or changed hooks require approval.",
-				Default: true},
+				Default: true, Domain: domain("List", "Watch", "AllowFolder", "RevokeFolder", "SwitchFolder", "TestFolder")},
 			{Key: FoldersOff, Title: "Disabled folders", About: "Hook folders to keep disabled.", Default: []string{},
-				Split: config.SplitLines, Advanced: true},
+				Split: config.SplitLines, Advanced: true, Domain: domain("List", "Watch", "AllowFolder", "RevokeFolder", "SwitchFolder",
+					"TestFolder")},
 		},
 	}})
+}
+
+// domain names HooksService and rpcs as what manages a hooks setting.
+func domain(rpcs ...string) *config.Domain {
+	return &config.Domain{Domain: "hooks", Service: hooksv1connect.HooksServiceName, RPCs: rpcs, Label: "Hooks"}
 }
 
 // webhookShapes describes the addresses of the services a webhook most often posts agent events to whose secret rides in the address
 // itself, in its path or its host, so one is masked wherever it shows up (the settings, a chat, the logs) while the service it names
 // stays readable, as the chat apps declare their own incoming webhooks (Slack, Discord, Teams): whoever reads such an address can post
 // to it, or read what is posted. A Google Chat, DingTalk, WeCom or Gotify hook carries its key in a parameter whose name names one, which
-// is masked anyway; an address that holds a secret in any other form is written with a ${NAME} reference, as the Address help says.
+// is masked anyway. An address that holds a secret in any other form is written with a ${NAME} reference, as the Address help says.
 // Rocket.Chat comes before Mattermost, so an integration and its token are read as one address. The repeats are bounded, so a long
 // address is read in linear time.
 func webhookShapes() []config.CredentialShape {
@@ -102,7 +100,8 @@ func hookFields() []config.Setting {
 	return []config.Setting{
 		{Key: Command, Title: "Command", About: "Shell command to run.", Help: "Receives event JSON on standard input.", Default: "", Need: true},
 		{Key: Matcher, Title: "Tools", About: "Tool-name pattern to match.",
-			Help: "Applies only to events before and after tool calls.", Default: "", Empty: true, Picks: PickTools},
+			Help: "Applies only to events before and after tool calls. Leave it blank or write * to match every tool.", Default: "", Empty: true,
+			Picks: PickTools},
 		{Key: Timeout, Title: "Timeout", About: "Maximum command runtime.", Default: HookTimeout, Counts: "seconds",
 			Least: config.Num(1), Most: config.Num(MaxHookTimeout)},
 		{Key: Block, Title: "Block", About: "Block the tool call when the command fails or runs out of time.",
@@ -119,7 +118,8 @@ func webhookFields() []config.Setting {
 		{Key: Posted, Title: "Events", About: "Events to deliver to this URL.", Default: []string{}, Options: pointOptions, Need: true},
 		{Key: Name, Title: "Name", About: "Display name for the webhook.", Default: "", Empty: true},
 		{Key: Matcher, Title: "Tools", About: "Tool-name pattern to match.",
-			Help: "Applies only to events before and after tool calls.", Default: "", Empty: true, Picks: PickTools},
+			Help: "Applies only to events before and after tool calls. Leave it blank or write * to match every tool.", Default: "", Empty: true,
+			Picks: PickTools},
 		{Key: Timeout, Title: "Timeout", About: "Maximum time for a webhook request.", Default: PostTimeout, Counts: "seconds",
 			Least: config.Num(1), Most: config.Num(MaxPostTimeout)},
 		{Key: Secret, Title: "Secret", About: "Secret for signing webhook requests.",

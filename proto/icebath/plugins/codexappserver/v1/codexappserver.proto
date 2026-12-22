@@ -3,35 +3,63 @@ syntax = "proto3";
 package icebath.plugins.codexappserver.v1;
 
 import "google/protobuf/timestamp.proto";
+import "icebath/options/v1/options.proto";
 
+// Runs a profile's providers through the Codex program instead of icebath's own agent, and manages that program: its install, its own
+// account, and the plugins and MCP servers set up in it. The slash command /codex runs the same actions.
 service CodexAppService {
-  // Returns Codex app server status, binary info, provider routing, and live session servers; inspects the binary only when look is true.
-  rpc Status(StatusRequest) returns (StatusResponse);
+  // Returns Codex app server status, binary info, provider routing, and live session servers. It inspects the binary only when look is
+  // true.
+  rpc Status(StatusRequest) returns (StatusResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
   // Switches a profile or session provider between the Codex app server backend and its native request format.
-  rpc Use(UseRequest) returns (UseResponse);
+  // A request sent again with the same request_id gets the first answer and does nothing twice.
+  rpc Use(UseRequest) returns (UseResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
   // Installs or updates Codex to the pinned release via the package manager.
-  rpc Install(InstallRequest) returns (InstallResponse);
+  rpc Install(InstallRequest) returns (InstallResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
   // Reads the active account from Codex's own authentication state.
-  rpc Account(AccountRequest) returns (AccountResponse);
+  rpc Account(AccountRequest) returns (AccountResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
   // Starts a Codex native sign-in flow and returns the login URL and optional device code.
-  rpc SignIn(SignInRequest) returns (SignInResponse);
+  // A request sent again with the same request_id gets the first answer and does nothing twice.
+  rpc SignIn(SignInRequest) returns (SignInResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
   // Signs out of Codex's native authentication.
-  rpc SignOut(SignOutRequest) returns (SignOutResponse);
+  rpc SignOut(SignOutRequest) returns (SignOutResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
   // Lists Codex's configured plugins and MCP servers.
-  rpc Extras(ExtrasRequest) returns (ExtrasResponse);
+  rpc Extras(ExtrasRequest) returns (ExtrasResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
 }
 
 message StatusRequest {
+  // Target profile name, the active profile when empty.
   string profile = 1;
   // Inspect the Codex binary and run it to check its version.
   bool look = 2;
 }
 
 message StatusResponse {
-  // Codex binary path and version; empty when look is false or the binary is missing.
+  // Codex binary path and version, empty when look is false or the binary is missing.
   string program = 1;
   string version = 2;
-  // Human-readable reason the Codex app cannot run; empty when runnable.
+  // Human-readable reason the Codex app cannot run, empty when runnable.
   string problem = 3;
   // True if the binary was installed by the package manager.
   bool managed = 4;
@@ -45,7 +73,7 @@ message StatusResponse {
   repeated Live live = 8;
   // Minimum supported Codex release version.
   string least = 9;
-  // Summary of MCP servers and plugins passed to Codex threads; populated when look is true.
+  // Summary of MCP servers and plugins passed to Codex threads, set when look is true.
   Handover handover = 10;
 }
 
@@ -60,14 +88,16 @@ message Provider {
 
 // Live Codex app server process for a session.
 message Live {
+  // Session the app server runs for.
   string session = 1;
   // Codex thread ID and active model.
   string thread = 2;
   string model = 3;
+  // The app server's process ID.
   int32 pid = 4;
   // True if currently executing a turn or waiting on icebath tools.
   bool working = 5;
-  // Timestamp of the last served request.
+  // When the app server last served a request.
   google.protobuf.Timestamp served = 6;
   // Thread compaction count, last request token count, and model context window.
   int32 compactions = 7;
@@ -76,13 +106,17 @@ message Live {
 }
 
 message UseRequest {
+  // Target profile name, the active profile when empty.
   string profile = 1;
-  // Target provider name.
+  // Target provider name, any of the profile's providers.
   string provider = 2;
-  // Optional session ID to scope the change; empty applies to the profile.
+  // Optional session ID to scope the change. Empty applies to the profile.
   string session = 3;
-  // True to enable the Codex app backend; false to revert to the provider's native format.
+  // True to enable the Codex app backend, false to revert to the provider's native format.
   bool on = 4;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 5;
 }
 
 message UseResponse {
@@ -96,7 +130,7 @@ message UseResponse {
   // Configured sandbox mode and approval policy titles when enabling.
   string sandbox = 5;
   string asks = 6;
-  // MCP server and plugin handover summary; unset when disabling.
+  // MCP server and plugin handover summary, unset when disabling.
   Handover handover = 7;
   // Formatted multi-line status report.
   repeated string lines = 8;
@@ -114,7 +148,7 @@ message Handover {
   repeated string ready = 4;
   // Installed plugins disabled because Codex reported them unavailable.
   repeated Plugin off = 5;
-  // Error reading plugins or Codex config.toml; empty on success.
+  // Error reading plugins or Codex config.toml, empty on success.
   string problem = 6;
 }
 
@@ -129,48 +163,64 @@ message HandedServer {
 
 // Profile MCP server managed by icebath.
 message KeptServer {
+  // Profile server name.
   string name = 1;
   // Human-readable reason the server remains managed by icebath.
   string reason = 2;
 }
 
 message InstallRequest {
+  // Target profile name, the active profile when empty.
   string profile = 1;
 }
 
 message InstallResponse {
+  // Path and version of the installed Codex program.
   string program = 1;
   string version = 2;
 }
 
 message AccountRequest {
+  // Target profile name, the active profile when empty.
   string profile = 1;
 }
 
 message AccountResponse {
+  // True when Codex is signed in, or when its configured provider does not ask for an OpenAI login (kind is then empty).
   bool signed = 1;
-  // Account type ("chatgpt" or "apiKey"); empty when signed out.
+  // How Codex is signed in: "chatgpt", "apiKey", "amazonBedrock" or "gcp", or another kind a newer Codex reports. Empty when signed is
+  // false, and empty with signed true when Codex does not need a separate sign-in.
   string kind = 2;
+  // The account's email, when Codex reports it.
   string email = 3;
+  // The account's ChatGPT plan, when kind is "chatgpt".
   string plan = 4;
   // Usage rate limits reported by Codex for a ChatGPT plan.
   repeated Limit limits = 5;
+  // How Codex is signed in, in words, with the email: "ChatGPT plus, someone@example.com". Empty when kind is empty.
+  string said = 6;
+  // The account worded in sentences, the plan's rate limits included, as /codex account answers.
+  repeated string lines = 7;
 }
 
 // Single rate-limit window.
 message Limit {
   // Percentage of the quota window consumed.
   int32 used = 1;
-  // Window duration in minutes; 0 when unknown.
+  // Window duration in minutes, 0 when unknown.
   int64 minutes = 2;
-  // Next window reset timestamp; unset when unknown.
+  // Next window reset timestamp, unset when unknown.
   google.protobuf.Timestamp resets = 3;
 }
 
 message SignInRequest {
+  // Target profile name, the active profile when empty.
   string profile = 1;
   // Use device code flow instead of a local browser flow.
   bool device = 2;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 3;
 }
 
 message SignInResponse {
@@ -180,33 +230,46 @@ message SignInResponse {
 }
 
 message SignOutRequest {
+  // Target profile name, the active profile when empty.
   string profile = 1;
 }
 
 message SignOutResponse {}
 
 message ExtrasRequest {
+  // Target profile name, the active profile when empty.
   string profile = 1;
 }
 
 message ExtrasResponse {
+  // Plugins installed in Codex.
   repeated Plugin plugins = 1;
+  // MCP servers Codex runs from its own settings.
   repeated Server servers = 2;
-  // Error message if plugins or servers could not be read; empty on success.
+  // Error message if plugins or servers could not be read, empty on success.
   string problem = 3;
+  // The plugins and servers worded one per line, as /codex extras answers.
+  repeated string lines = 4;
 }
 
 // Installed Codex plugin entry.
 message Plugin {
+  // Plugin name and the marketplace it came from.
   string name = 1;
   string marketplace = 2;
+  // True when the plugin is turned on in Codex.
   bool enabled = 3;
   // Availability status string from Codex (e.g. "AVAILABLE" when usable).
   string availability = 4;
+  // True when Codex marks the plugin usable: availability is empty or "AVAILABLE". Codex app sessions turn an unusable plugin off.
+  bool usable = 5;
+  // Marketplace-qualified plugin ID, "name@marketplace", or the name alone when the marketplace is empty.
+  string id = 6;
 }
 
 // Native Codex MCP server entry.
 message Server {
+  // Server name in Codex's settings.
   string name = 1;
   // Number of exposed tools.
   int32 tools = 2;

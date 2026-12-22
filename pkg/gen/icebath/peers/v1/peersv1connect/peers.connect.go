@@ -38,6 +38,12 @@ const (
 	PeersServiceStatusProcedure = "/icebath.peers.v1.PeersService/Status"
 	// PeersServiceStopProcedure is the procedure name of the PeersService's Stop RPC.
 	PeersServiceStopProcedure = "/icebath.peers.v1.PeersService/Stop"
+	// PeersServiceRunsProcedure is the procedure name of the PeersService's Runs RPC.
+	PeersServiceRunsProcedure = "/icebath.peers.v1.PeersService/Runs"
+	// PeersServiceWatchProcedure is the procedure name of the PeersService's Watch RPC.
+	PeersServiceWatchProcedure = "/icebath.peers.v1.PeersService/Watch"
+	// PeersServiceForgetProcedure is the procedure name of the PeersService's Forget RPC.
+	PeersServiceForgetProcedure = "/icebath.peers.v1.PeersService/Forget"
 	// PeersServiceCommandProcedure is the procedure name of the PeersService's Command RPC.
 	PeersServiceCommandProcedure = "/icebath.peers.v1.PeersService/Command"
 )
@@ -45,58 +51,90 @@ const (
 var (
 	peersServiceListSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_peers_v1_peers_proto.Services().ByName("PeersService").Methods().ByName("List"),
-			Procedure:  PeersServiceListProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_peers_v1_peers_proto.Services().ByName("PeersService").Methods().ByName("List"),
+			Procedure:        PeersServiceListProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	peersServiceSaveSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_peers_v1_peers_proto.Services().ByName("PeersService").Methods().ByName("Save"),
-			Procedure:  PeersServiceSaveProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_peers_v1_peers_proto.Services().ByName("PeersService").Methods().ByName("Save"),
+			Procedure:        PeersServiceSaveProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	peersServiceRemoveSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_peers_v1_peers_proto.Services().ByName("PeersService").Methods().ByName("Remove"),
-			Procedure:  PeersServiceRemoveProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_peers_v1_peers_proto.Services().ByName("PeersService").Methods().ByName("Remove"),
+			Procedure:        PeersServiceRemoveProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	peersServiceCheckSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_peers_v1_peers_proto.Services().ByName("PeersService").Methods().ByName("Check"),
-			Procedure:  PeersServiceCheckProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_peers_v1_peers_proto.Services().ByName("PeersService").Methods().ByName("Check"),
+			Procedure:        PeersServiceCheckProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	peersServiceRunSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_peers_v1_peers_proto.Services().ByName("PeersService").Methods().ByName("Run"),
-			Procedure:  PeersServiceRunProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_peers_v1_peers_proto.Services().ByName("PeersService").Methods().ByName("Run"),
+			Procedure:        PeersServiceRunProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	peersServiceStatusSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_peers_v1_peers_proto.Services().ByName("PeersService").Methods().ByName("Status"),
-			Procedure:  PeersServiceStatusProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_peers_v1_peers_proto.Services().ByName("PeersService").Methods().ByName("Status"),
+			Procedure:        PeersServiceStatusProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	peersServiceStopSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_peers_v1_peers_proto.Services().ByName("PeersService").Methods().ByName("Stop"),
-			Procedure:  PeersServiceStopProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_peers_v1_peers_proto.Services().ByName("PeersService").Methods().ByName("Stop"),
+			Procedure:        PeersServiceStopProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
+		}
+	})
+	peersServiceRunsSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_peers_v1_peers_proto.Services().ByName("PeersService").Methods().ByName("Runs"),
+			Procedure:        PeersServiceRunsProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
+		}
+	})
+	peersServiceWatchSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeServer,
+			Schema:           v1.File_icebath_peers_v1_peers_proto.Services().ByName("PeersService").Methods().ByName("Watch"),
+			Procedure:        PeersServiceWatchProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
+		}
+	})
+	peersServiceForgetSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_peers_v1_peers_proto.Services().ByName("PeersService").Methods().ByName("Forget"),
+			Procedure:        PeersServiceForgetProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	peersServiceCommandSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_peers_v1_peers_proto.Services().ByName("PeersService").Methods().ByName("Command"),
-			Procedure:  PeersServiceCommandProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_peers_v1_peers_proto.Services().ByName("PeersService").Methods().ByName("Command"),
+			Procedure:        PeersServiceCommandProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 )
@@ -105,19 +143,32 @@ var (
 type PeersServiceClient interface {
 	// Lists configured peers for the profile, sorted by name.
 	List(context.Context, *v1.ListRequest) (*v1.ListResponse, error)
-	// Creates or updates a peer entry and stores its API key.
+	// Creates or updates a peer entry and stores its API key. A request sent again with the same request_id gets the first answer and does
+	// nothing twice.
 	Save(context.Context, *v1.SaveRequest) (*v1.SaveResponse, error)
-	// Removes a peer and its stored key from the profile.
+	// Removes a peer and its stored key from the profile. A request sent again with the same request_id gets the first answer and does
+	// nothing twice.
 	Remove(context.Context, *v1.RemoveRequest) (*v1.RemoveResponse, error)
 	// Checks peer connectivity, version, and API key validity.
 	Check(context.Context, *v1.CheckRequest) (*v1.CheckResponse, error)
-	// Starts an asynchronous prompt run on a peer.
+	// Starts an asynchronous prompt run on a peer. The server keeps the run in the profile and follows it until it ends (Runs, Watch). A
+	// request sent again with the same request_id gets the first answer and does nothing twice.
 	Run(context.Context, *v1.RunRequest) (*v1.RunResponse, error)
-	// Returns the current status of a peer run.
+	// Returns the current status of a peer run, which also becomes the status the server keeps for it.
 	Status(context.Context, *v1.StatusRequest) (*v1.StatusResponse, error)
-	// Cancels an active run on a peer.
+	// Cancels an active run on a peer. A request sent again with the same request_id gets the first answer and does nothing twice.
 	Stop(context.Context, *v1.StopRequest) (*v1.StopResponse, error)
-	// Executes a /peers CLI subcommand and returns its output.
+	// Lists the runs this server started on peers for the profile, newest first, with the status it last read for each. The server
+	// follows every run that has not ended: it reads the run's events from the peer, and its status again whenever they move.
+	Runs(context.Context, *v1.RunsRequest) (*v1.RunsResponse, error)
+	// Streams the runs Runs lists: each run the profile keeps when the stream begins, then listed, then each run that starts, whose
+	// status changes or whose reading fails, and each run that is forgotten, as it happens, until the client disconnects.
+	Watch(context.Context, *v1.WatchRunsRequest) (PeersServiceWatchClientStream, error)
+	// Forgets a run the profile keeps, and stops following it. The run itself goes on on the peer. A request sent again with the same
+	// request_id gets the first answer and does nothing twice.
+	Forget(context.Context, *v1.ForgetRequest) (*v1.ForgetResponse, error)
+	// Runs the words of a /peers slash command and returns its answer. A request sent again with the same request_id gets the first
+	// answer and does nothing twice.
 	Command(context.Context, *v1.CommandRequest) (*v1.CommandResponse, error)
 }
 
@@ -127,23 +178,56 @@ func NewPeersServiceClient(client *connect.Client) PeersServiceClient {
 	return &peersServiceClient{client: client}
 }
 
+// PeersServiceWatchClientStream is the client stream for the PeersService's Watch RPC.
+type PeersServiceWatchClientStream struct {
+	stream connect.ClientStream
+}
+
+// Receive returns the next response message from the server.
+func (s PeersServiceWatchClientStream) Receive() (*v1.WatchRunsResponse, error) {
+	var res v1.WatchRunsResponse
+	if err := s.stream.Receive(&res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+// Close releases the stream's resources. It is idempotent and is typically deferred to clean up a
+// stream abandoned before io.EOF.
+func (s PeersServiceWatchClientStream) Close() error {
+	return s.stream.Close()
+}
+
 // PeersServiceHandler is an implementation of the icebath.peers.v1.PeersService service.
 type PeersServiceHandler interface {
 	// Lists configured peers for the profile, sorted by name.
 	List(context.Context, *v1.ListRequest) (*v1.ListResponse, error)
-	// Creates or updates a peer entry and stores its API key.
+	// Creates or updates a peer entry and stores its API key. A request sent again with the same request_id gets the first answer and does
+	// nothing twice.
 	Save(context.Context, *v1.SaveRequest) (*v1.SaveResponse, error)
-	// Removes a peer and its stored key from the profile.
+	// Removes a peer and its stored key from the profile. A request sent again with the same request_id gets the first answer and does
+	// nothing twice.
 	Remove(context.Context, *v1.RemoveRequest) (*v1.RemoveResponse, error)
 	// Checks peer connectivity, version, and API key validity.
 	Check(context.Context, *v1.CheckRequest) (*v1.CheckResponse, error)
-	// Starts an asynchronous prompt run on a peer.
+	// Starts an asynchronous prompt run on a peer. The server keeps the run in the profile and follows it until it ends (Runs, Watch). A
+	// request sent again with the same request_id gets the first answer and does nothing twice.
 	Run(context.Context, *v1.RunRequest) (*v1.RunResponse, error)
-	// Returns the current status of a peer run.
+	// Returns the current status of a peer run, which also becomes the status the server keeps for it.
 	Status(context.Context, *v1.StatusRequest) (*v1.StatusResponse, error)
-	// Cancels an active run on a peer.
+	// Cancels an active run on a peer. A request sent again with the same request_id gets the first answer and does nothing twice.
 	Stop(context.Context, *v1.StopRequest) (*v1.StopResponse, error)
-	// Executes a /peers CLI subcommand and returns its output.
+	// Lists the runs this server started on peers for the profile, newest first, with the status it last read for each. The server
+	// follows every run that has not ended: it reads the run's events from the peer, and its status again whenever they move.
+	Runs(context.Context, *v1.RunsRequest) (*v1.RunsResponse, error)
+	// Streams the runs Runs lists: each run the profile keeps when the stream begins, then listed, then each run that starts, whose
+	// status changes or whose reading fails, and each run that is forgotten, as it happens, until the client disconnects.
+	Watch(context.Context, *v1.WatchRunsRequest, PeersServiceWatchServerStream) error
+	// Forgets a run the profile keeps, and stops following it. The run itself goes on on the peer. A request sent again with the same
+	// request_id gets the first answer and does nothing twice.
+	Forget(context.Context, *v1.ForgetRequest) (*v1.ForgetResponse, error)
+	// Runs the words of a /peers slash command and returns its answer. A request sent again with the same request_id gets the first
+	// answer and does nothing twice.
 	Command(context.Context, *v1.CommandRequest) (*v1.CommandResponse, error)
 }
 
@@ -159,8 +243,26 @@ func RegisterPeersServiceHandler(server *connect.Server, svc PeersServiceHandler
 		connect.Method{Spec: peersServiceRunSpec(), Handler: adapter.run},
 		connect.Method{Spec: peersServiceStatusSpec(), Handler: adapter.status},
 		connect.Method{Spec: peersServiceStopSpec(), Handler: adapter.stop},
+		connect.Method{Spec: peersServiceRunsSpec(), Handler: adapter.runs},
+		connect.Method{Spec: peersServiceWatchSpec(), Handler: adapter.watch},
+		connect.Method{Spec: peersServiceForgetSpec(), Handler: adapter.forget},
 		connect.Method{Spec: peersServiceCommandSpec(), Handler: adapter.command},
 	)
+}
+
+// PeersServiceWatchServerStream is the server stream for the PeersService's Watch RPC.
+type PeersServiceWatchServerStream struct {
+	stream connect.ServerStream
+}
+
+// SendHeaders flushes the response headers without a message. The first Send does this implicitly.
+func (s PeersServiceWatchServerStream) SendHeaders() error {
+	return s.stream.SendHeaders()
+}
+
+// Send sends a response message to the client.
+func (s PeersServiceWatchServerStream) Send(res *v1.WatchRunsResponse) error {
+	return s.stream.Send(res)
 }
 
 // UnimplementedPeersServiceHandler returns CodeUnimplemented from all methods.
@@ -192,6 +294,18 @@ func (UnimplementedPeersServiceHandler) Status(context.Context, *v1.StatusReques
 
 func (UnimplementedPeersServiceHandler) Stop(context.Context, *v1.StopRequest) (*v1.StopResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.peers.v1.PeersService.Stop is not implemented")
+}
+
+func (UnimplementedPeersServiceHandler) Runs(context.Context, *v1.RunsRequest) (*v1.RunsResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.peers.v1.PeersService.Runs is not implemented")
+}
+
+func (UnimplementedPeersServiceHandler) Watch(context.Context, *v1.WatchRunsRequest, PeersServiceWatchServerStream) error {
+	return connect.NewError(connect.CodeUnimplemented, "icebath.peers.v1.PeersService.Watch is not implemented")
+}
+
+func (UnimplementedPeersServiceHandler) Forget(context.Context, *v1.ForgetRequest) (*v1.ForgetResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.peers.v1.PeersService.Forget is not implemented")
 }
 
 func (UnimplementedPeersServiceHandler) Command(context.Context, *v1.CommandRequest) (*v1.CommandResponse, error) {
@@ -253,6 +367,30 @@ func (c *peersServiceClient) Status(ctx context.Context, req *v1.StatusRequest) 
 func (c *peersServiceClient) Stop(ctx context.Context, req *v1.StopRequest) (*v1.StopResponse, error) {
 	var res v1.StopResponse
 	if err := c.client.CallUnary(ctx, peersServiceStopSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *peersServiceClient) Runs(ctx context.Context, req *v1.RunsRequest) (*v1.RunsResponse, error) {
+	var res v1.RunsResponse
+	if err := c.client.CallUnary(ctx, peersServiceRunsSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *peersServiceClient) Watch(ctx context.Context, req *v1.WatchRunsRequest) (PeersServiceWatchClientStream, error) {
+	stream, err := c.client.CallServerStream(ctx, peersServiceWatchSpec(), req)
+	if err != nil {
+		return PeersServiceWatchClientStream{}, err
+	}
+	return PeersServiceWatchClientStream{stream: stream}, nil
+}
+
+func (c *peersServiceClient) Forget(ctx context.Context, req *v1.ForgetRequest) (*v1.ForgetResponse, error) {
+	var res v1.ForgetResponse
+	if err := c.client.CallUnary(ctx, peersServiceForgetSpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
@@ -346,6 +484,38 @@ func (h peersServiceHandler) stop(ctx context.Context, _ connect.Spec, stream co
 		return err
 	}
 	res, err := h.svc.Stop(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h peersServiceHandler) runs(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.RunsRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Runs(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h peersServiceHandler) watch(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.WatchRunsRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	return h.svc.Watch(ctx, &req, PeersServiceWatchServerStream{stream: stream})
+}
+
+func (h peersServiceHandler) forget(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.ForgetRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Forget(ctx, &req)
 	if err != nil {
 		return err
 	}

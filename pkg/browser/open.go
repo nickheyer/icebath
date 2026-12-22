@@ -1,3 +1,8 @@
+// Package browser opens http and https URLs in the person's web browser through BROWSER entries and platform launchers.
+//
+// The server opens one on its own computer for a credential that asks for it, and a client program opens the links a sign-in sends it
+// on the computer it runs on. A browser always starts detached from the process that opens it, with no standard streams of its own: a
+// text browser that would take over the process's terminal is passed over.
 package browser
 
 import (
@@ -17,9 +22,8 @@ import (
 
 // Launcher configures a browser command or, when Args is empty, the OS URL handler.
 type Launcher struct {
-	Args       []string // Command and arguments; %s is replaced by a safely quoted or literal URL.
-	Terminal   bool     // True for interactive terminal browsers where Open waits for exit.
-	Background bool     // True for BROWSER entries ending in "&" that return immediately after launch.
+	Args       []string // Command and arguments, where %s stands for the URL, quoted for the program that reads it
+	Background bool     // True for BROWSER entries ending in "&" that return immediately after launch
 }
 
 var (
@@ -32,9 +36,10 @@ var (
 // settle is how long a launched GUI browser must stay running before Open treats it as successful.
 const settle = time.Second
 
-// textBrowser reports whether name is a CLI browser that requires the current terminal.
-func textBrowser(name string) bool {
-	switch name {
+// textBrowser reports whether program is a browser that draws in the terminal it starts from, which a process that opens a URL never
+// hands its standard streams to.
+func textBrowser(program string) bool {
+	switch strings.TrimSuffix(strings.ToLower(filepath.Base(program)), ".exe") {
 	case "w3m", "lynx", "links", "links2", "elinks", "www-browser", "browsh", "carbonyl":
 		return true
 	}
@@ -43,7 +48,7 @@ func textBrowser(name string) bool {
 
 // Open opens an absolute http or https URL in the user's browser, trying BROWSER entries then platform launchers.
 func Open(ctx context.Context, target string) error {
-	if !webURL(target) {
+	if !Openable(target) {
 		return fmt.Errorf("%w: %q", ErrUnsafeURL, target)
 	}
 	var failures []string
@@ -63,8 +68,9 @@ func Open(ctx context.Context, target string) error {
 	return fmt.Errorf("%w: %s", ErrNoBrowser, strings.Join(failures, "; "))
 }
 
-// webURL reports whether target is an absolute http or https URL with a host and no surrounding whitespace.
-func webURL(target string) bool {
+// Openable reports whether target is a link Open opens: an absolute http or https URL with a host and no surrounding whitespace. A
+// program that opens links with an opener of its own checks them with it the same way.
+func Openable(target string) bool {
 	if target == "" || strings.TrimSpace(target) != target {
 		return false
 	}
@@ -84,6 +90,7 @@ func Launchers() []Launcher {
 }
 
 // parseEntry parses one BROWSER entry as an executable path or shell command line, appending %s if absent and detecting trailing "&".
+// An entry that names a text browser is passed over.
 func parseEntry(entry string) (Launcher, bool) {
 	entry = strings.TrimSpace(entry)
 	if entry == "" {
@@ -103,22 +110,17 @@ func parseEntry(entry string) (Launcher, bool) {
 	if n := len(args); n > 0 && args[n-1] == "&" {
 		background, args = true, args[:n-1]
 	}
-	if len(args) == 0 {
+	if len(args) == 0 || textBrowser(args[0]) {
 		return Launcher{}, false
 	}
 	if !slices.ContainsFunc(args, func(a string) bool { return strings.Contains(a, "%s") }) {
 		args = append(args, "%s")
 	}
-	return Launcher{Args: args, Terminal: !background && isTextBrowser(args[0]), Background: background}, true
+	return Launcher{Args: args, Background: background}, true
 }
 
-// isTextBrowser reports whether program is an interactive terminal browser.
-func isTextBrowser(program string) bool {
-	name := strings.ToLower(filepath.Base(program))
-	return textBrowser(strings.TrimSuffix(name, ".exe"))
-}
-
-// open launches target using l, waiting for terminal browsers or checking briefly for immediate exit on GUI browsers.
+// open launches target using l, detached and with no standard streams, and checks briefly that the browser did not exit at once with
+// an error.
 func (l Launcher) open(ctx context.Context, target string) error {
 	if len(l.Args) == 0 {
 		return systemOpen(target)
@@ -127,25 +129,18 @@ func (l Launcher) open(ctx context.Context, target string) error {
 	if err != nil {
 		return fmt.Errorf("%s: %w", l.Args[0], err)
 	}
-	var cmd *exec.Cmd
-	if l.Terminal {
-		cmd = exec.CommandContext(ctx, argv[0], argv[1:]...)
-		cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
-	} else {
-		cmd = exec.Command(argv[0], argv[1:]...)
-		cmd.SysProcAttr = detachAttr()
-	}
+	cmd := exec.Command(argv[0], argv[1:]...)
+	cmd.SysProcAttr = detachAttr()
 	if interpreterOf(cmd.Path) == cmdShell && strings.ContainsAny(target, cmdSyntax) {
 		return fmt.Errorf("%s: %w", argv[0], errCmdSyntax)
 	}
-	// Start the user's browser with the host terminal environment rather than profile-specific variables.
-	cmd.Env = append(os.Environ(), env...)
-	if l.Terminal {
-		if err := cmd.Run(); err != nil {
-			return fmt.Errorf("%s: %w", argv[0], err)
-		}
-		return nil
-	}
+	// Start the user's browser with the process environment rather than profile-specific variables. A terminal pane's OSC 7577
+	// credential belongs to the program the pane runs, and the server password a launch gives (ICEBATH_SERVER_TOKEN) to the server,
+	// never to a browser icebath opens.
+	cmd.Env = append(slices.DeleteFunc(os.Environ(), func(entry string) bool {
+		name, _, _ := strings.Cut(entry, "=")
+		return strings.EqualFold(name, "OSC7577_TOKEN") || strings.EqualFold(name, "ICEBATH_SERVER_TOKEN")
+	}), env...)
 	if err := cmd.Start(); err != nil {
 		return fmt.Errorf("%s: %w", argv[0], err)
 	}

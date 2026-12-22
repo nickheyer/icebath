@@ -476,6 +476,15 @@ const (
 	ModeMixed = "mixed"
 )
 
+// Required reports whether usage needs an argument: no way of reading it accepts the command alone. "[list|add <name>]" needs none,
+// and "<words>" and "add|remove <name>" need one.
+func Required(usage string) bool {
+	if strings.TrimSpace(usage) == "" {
+		return false
+	}
+	return !slices.Contains(walk(parse(usage), nil, 0, func(Slot) {}), 0)
+}
+
 // Mode reports what kind of argument usage describes: fixed words, free text, both, or none. An option such as --global counts as a
 // fixed word, and the value that follows it as free text.
 func Mode(usage string) string {

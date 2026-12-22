@@ -14,8 +14,8 @@ import (
 )
 
 // runGate executes a single quality gate command in the session's working directory. A gate whose frozen paths changed since it was
-// added is not run, since whatever it printed would judge a check the agent rewrote; one that passes is checked again afterwards, which
-// catches a frozen path left changed by the time the command exits (frozen.go).
+// added is not run, since whatever it printed would judge a check the agent rewrote. A gate that passes is checked again afterwards,
+// which catches a frozen path left changed by the time the command exits (frozen.go).
 func (a *Agent) runGate(ctx context.Context, r *run, gate goalGate) (passed bool, code int, tail string, changed []string, err error) {
 	if changed = a.changedFrozen(ctx, r, gate); len(changed) > 0 {
 		return false, -1, "[Gate not run: frozen paths changed since the gate was added: " + strings.Join(changed, ", ") + ". Restore them " +
@@ -49,7 +49,7 @@ func gateFailure(code int, changed []string) string {
 	return "exit code " + strconv.Itoa(code)
 }
 
-// gateTail returns the trailing gateOutputTail characters of gate output with an omission banner if truncated.
+// gateTail returns the trailing gateOutputTail characters of gate output, led by a note of what was omitted if truncated.
 func gateTail(output string) string {
 	total := utf8.RuneCountInString(output)
 	if total <= gateOutputTail {

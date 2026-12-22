@@ -13,7 +13,7 @@ import (
 const loopLimit = 2
 
 // Note added when a dependency block has zero open parents and falls back to needs_input.
-const rekinded = `kind="dependency" only waits on an incomplete parent; no parent is open, so this was recorded as needs_input (sticky ` +
+const rekinded = `kind="dependency" only waits on an incomplete parent. No parent is open, so this was recorded as needs_input (sticky ` +
 	`until a human unblocks) instead of parking in todo where the dispatcher would respawn it.`
 
 // Blocking describes a request to block a task and optionally close an active run.
@@ -27,7 +27,7 @@ type Blocking struct {
 func (s *Store) Block(ctx context.Context, id string, block Blocking) (Landed, error) {
 	wanted, reason := strings.TrimSpace(block.Kind), strings.TrimSpace(block.Reason)
 	if wanted != "" && wanted != Dependency && wanted != NeedsInput && wanted != Capability && wanted != Transient {
-		return Landed{}, fmt.Errorf("Invalid block kind %s; expected dependency, needs_input, capability, or transient.", wanted)
+		return Landed{}, fmt.Errorf("Block kind %s is not one of dependency, needs_input, capability, or transient.", wanted)
 	}
 	var landed Landed
 	err := s.write(ctx, func(t *tx) error {
@@ -221,7 +221,7 @@ func (s *Store) Unblock(ctx context.Context, id, reason, actor string) (Landed, 
 	return landed, err
 }
 
-// Promote manually moves a todo or blocked task to its resume lane once parents finish; dry only validates.
+// Promote manually moves a todo or blocked task to its resume lane once parents finish. With dry it only validates.
 func (s *Store) Promote(ctx context.Context, id, reason, actor string, dry bool) (Landed, error) {
 	reason = strings.TrimSpace(reason)
 	var landed Landed
@@ -232,7 +232,7 @@ func (s *Store) Promote(ctx context.Context, id, reason, actor string, dry bool)
 			return err
 		}
 		if task.Status != Todo && task.Status != Blocked {
-			return &Refusal{Kind: RefusedState, Message: fmt.Sprintf("task %s is %s; only todo or blocked tasks can be promoted", id,
+			return &Refusal{Kind: RefusedState, Message: fmt.Sprintf("task %s is %s, and only todo or blocked tasks can be promoted", id,
 				task.Status)}
 		}
 		open, err := t.open(id)

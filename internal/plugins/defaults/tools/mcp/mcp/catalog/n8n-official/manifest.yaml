@@ -30,4 +30,4 @@ post_install: >-
   access. Search previews workflows visible to your account. Enable
   "Available in MCP" on each workflow the agent should read in full, run, or
   modify. Some tools modify or execute workflows, so review enabled tools
-  under Tools on this server's page in /mcp.
+  with /mcp tools n8n-official.

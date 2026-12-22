@@ -35,6 +35,28 @@ type service struct {
 	stores *sessions.Registry
 	// Shared tree builds and the per-profile snapshots that keep session pages stable
 	trees *tree.Trees
+	// Answers of the requests that carried a request ID, so a request sent again gets the first answer instead of acting twice
+	answered receipts
+}
+
+// Answers of the requests that carried a request ID, one set for each call that takes one
+type receipts struct {
+	create, addFolder, removeFolder, mainFolder, label, archive, drop, use, enter server.Receipts[*projectsv1.ChangeResponse]
+	command                                                                       server.Receipts[*projectsv1.CommandResponse]
+}
+
+// Returns ctx without its cancellation when the request carries a request ID, so a request whose client went away finishes what it
+// started and a repeat with the same ID gets its answer
+func detached(ctx context.Context, id string) context.Context {
+	if id == "" {
+		return ctx
+	}
+	return context.WithoutCancel(ctx)
+}
+
+// Joins the profile a request acts for and the objects it names into the scope its request ID is kept under
+func scoped(profile string, named ...string) string {
+	return strings.Join(append([]string{profile}, named...), "\x00")
 }
 
 // Cache TTL for directory existence checks during polling
@@ -116,8 +138,8 @@ func failure(err error) error {
 
 // Converts a project into its protobuf representation
 func shown(project projects.Project, boards []projects.Board, there func(path string) bool) *projectsv1.Project {
-	out := &projectsv1.Project{Id: project.ID, Slug: project.Slug, Name: project.Name, Title: project.Title(),
-		Description: project.Description, Icon: project.Icon, Color: project.Color, Archived: project.Archived}
+	out := &projectsv1.Project{Id: project.ID, Slug: project.Slug, Name: project.Name, Description: project.Description,
+		Archived: project.Archived}
 	if !project.Created.IsZero() {
 		out.Created = timestamppb.New(project.Created)
 	}
@@ -184,10 +206,16 @@ func (s *service) profile(ctx context.Context, name, session string) (*config.Co
 	if err != nil {
 		return nil, err
 	}
-	if _, err := s.verbs.folder(ctx, cfg, From{Session: session}); err != nil {
-		return nil, failure(err)
+	if err := s.known(ctx, cfg, session); err != nil {
+		return nil, err
 	}
 	return cfg, nil
+}
+
+// Verifies that session, when set, belongs to the profile of cfg
+func (s *service) known(ctx context.Context, cfg *config.Config, session string) error {
+	_, err := s.verbs.folder(ctx, cfg, From{Session: session})
+	return failure(err)
 }
 
 // Looks up a project by ID, slug, or name
@@ -207,36 +235,42 @@ func (s *service) List(ctx context.Context, request *projectsv1.ListRequest) (*p
 }
 
 func (s *service) Create(ctx context.Context, request *projectsv1.CreateRequest) (*projectsv1.ChangeResponse, error) {
-	cfg, err := s.profile(ctx, request.GetProfile(), request.GetSession())
+	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {
 		return nil, err
 	}
-	made, err := s.projects.Create(ctx, projects.Spec{Name: request.GetName(), Slug: request.GetSlug(),
-		Description: request.GetDescription(), Icon: request.GetIcon(), Color: request.GetColor(), Folders: request.GetFolders(),
-		Board: request.GetBoard()})
-	if made.ID == "" {
-		return nil, failure(err)
-	}
-	var said []string
-	if err != nil {
-		bound, _ := s.verbs.board(request.GetBoard())
-		said = append(said, fmt.Sprintf("Could not bind board %s. %s", bound.Slug, beyond(err)))
-	}
-	folder := ""
-	if request.GetUse() {
-		if err := s.projects.Use(cfg, made.ID); err != nil {
-			said = append(said, unused(cfg.Profile(), err))
-		} else {
-			said = append(said, fmt.Sprintf("New sessions on the %s profile will start in this project.", cfg.Profile()))
+	id := request.GetRequestId()
+	return s.answered.create.Once(ctx, scoped(cfg.Profile(), request.GetSession()), id, func() (*projectsv1.ChangeResponse, error) {
+		ctx := detached(ctx, id)
+		if err := s.known(ctx, cfg, request.GetSession()); err != nil {
+			return nil, err
 		}
-		if request.GetSession() != "" {
-			entered, err := s.verbs.enter(ctx, cfg, request.GetSession(), made)
-			var lines []string
-			lines, folder = moved(entered, err)
-			said = append(said, lines...)
+		made, err := s.projects.Create(ctx, projects.Spec{Name: request.GetName(), Slug: request.GetSlug(),
+			Description: request.GetDescription(), Folders: request.GetFolders(), Board: request.GetBoard()})
+		if made.ID == "" {
+			return nil, failure(err)
 		}
-	}
-	return s.changed(ctx, cfg, request.GetArchived(), request.GetSession(), made.ID, strings.Join(said, " "), folder)
+		var said []string
+		if err != nil {
+			bound, _ := s.verbs.board(request.GetBoard())
+			said = append(said, fmt.Sprintf("Could not bind board %s. %s", bound.Slug, beyond(err)))
+		}
+		folder := ""
+		if request.GetUse() {
+			if err := s.projects.Use(cfg, made.ID); err != nil {
+				said = append(said, unused(cfg.Profile(), err))
+			} else {
+				said = append(said, fmt.Sprintf("New sessions on the %s profile will start in this project.", cfg.Profile()))
+			}
+			if request.GetSession() != "" {
+				entered, err := s.verbs.enter(ctx, cfg, request.GetSession(), made)
+				var lines []string
+				lines, folder = moved(entered, err)
+				said = append(said, lines...)
+			}
+		}
+		return s.changed(ctx, cfg, request.GetArchived(), request.GetSession(), made.ID, strings.Join(said, " "), folder)
+	})
 }
 
 func (s *service) Change(ctx context.Context, request *projectsv1.ChangeRequest) (*projectsv1.ChangeResponse, error) {
@@ -248,8 +282,7 @@ func (s *service) Change(ctx context.Context, request *projectsv1.ChangeRequest)
 	if err != nil {
 		return nil, err
 	}
-	changed, err := s.projects.Update(ctx, project.ID, projects.Change{Name: request.Name, Description: request.Description,
-		Icon: request.Icon, Color: request.Color})
+	changed, err := s.projects.Update(ctx, project.ID, projects.Change{Name: request.Name, Description: request.Description})
 	if err != nil {
 		return nil, failure(err)
 	}
@@ -257,164 +290,184 @@ func (s *service) Change(ctx context.Context, request *projectsv1.ChangeRequest)
 }
 
 func (s *service) AddFolder(ctx context.Context, request *projectsv1.FolderRequest) (*projectsv1.ChangeResponse, error) {
-	cfg, err := s.profile(ctx, request.GetProfile(), request.GetSession())
-	if err != nil {
-		return nil, err
+	change := func(ctx context.Context, project projects.Project) (projects.Project, string, error) {
+		changed, err := s.projects.AddFolder(ctx, project.ID, request.GetPath(), request.GetLabel(), request.GetMain())
+		return changed, "", err
 	}
-	project, err := s.project(request.GetProject())
-	if err != nil {
-		return nil, err
-	}
-	changed, err := s.projects.AddFolder(ctx, project.ID, request.GetPath(), request.GetLabel(), request.GetMain())
-	if err != nil {
-		return nil, failure(err)
-	}
-	return s.changed(ctx, cfg, request.GetArchived(), request.GetSession(), changed.ID, "", "")
+	return s.foldered(ctx, request, &s.answered.addFolder, change)
 }
 
 func (s *service) RemoveFolder(ctx context.Context, request *projectsv1.FolderRequest) (*projectsv1.ChangeResponse, error) {
-	cfg, err := s.profile(ctx, request.GetProfile(), request.GetSession())
-	if err != nil {
-		return nil, err
+	change := func(ctx context.Context, project projects.Project) (projects.Project, string, error) {
+		changed, err := s.projects.RemoveFolder(ctx, project.ID, request.GetPath())
+		if err != nil || changed.Main() == project.Main() {
+			return changed, "", err
+		}
+		return changed, fmt.Sprintf("Main folder is now %s.", fsx.Tilde(changed.Main())), nil
 	}
-	project, err := s.project(request.GetProject())
-	if err != nil {
-		return nil, err
-	}
-	changed, err := s.projects.RemoveFolder(ctx, project.ID, request.GetPath())
-	if err != nil {
-		return nil, failure(err)
-	}
-	message := ""
-	if changed.Main() != project.Main() {
-		message = fmt.Sprintf("Main folder is now %s.", fsx.Tilde(changed.Main()))
-	}
-	return s.changed(ctx, cfg, request.GetArchived(), request.GetSession(), changed.ID, message, "")
+	return s.foldered(ctx, request, &s.answered.removeFolder, change)
 }
 
 func (s *service) MainFolder(ctx context.Context, request *projectsv1.FolderRequest) (*projectsv1.ChangeResponse, error) {
-	cfg, err := s.profile(ctx, request.GetProfile(), request.GetSession())
-	if err != nil {
-		return nil, err
+	change := func(ctx context.Context, project projects.Project) (projects.Project, string, error) {
+		changed, err := s.projects.SetMain(ctx, project.ID, request.GetPath())
+		return changed, "", err
 	}
-	project, err := s.project(request.GetProject())
-	if err != nil {
-		return nil, err
-	}
-	changed, err := s.projects.SetMain(ctx, project.ID, request.GetPath())
-	if err != nil {
-		return nil, failure(err)
-	}
-	return s.changed(ctx, cfg, request.GetArchived(), request.GetSession(), changed.ID, "", "")
+	return s.foldered(ctx, request, &s.answered.mainFolder, change)
 }
 
 func (s *service) Label(ctx context.Context, request *projectsv1.FolderRequest) (*projectsv1.ChangeResponse, error) {
-	cfg, err := s.profile(ctx, request.GetProfile(), request.GetSession())
+	change := func(ctx context.Context, project projects.Project) (projects.Project, string, error) {
+		changed, err := s.projects.Label(ctx, project.ID, request.GetPath(), request.GetLabel())
+		return changed, "", err
+	}
+	return s.foldered(ctx, request, &s.answered.label, change)
+}
+
+// Runs change on the project a FolderRequest names, once for the request ID in kept, and answers with the changed project, the message
+// change returns and the profile's project list
+func (s *service) foldered(ctx context.Context, request *projectsv1.FolderRequest, kept *server.Receipts[*projectsv1.ChangeResponse],
+	change func(ctx context.Context, project projects.Project) (projects.Project, string, error)) (*projectsv1.ChangeResponse, error) {
+	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {
 		return nil, err
 	}
-	project, err := s.project(request.GetProject())
-	if err != nil {
-		return nil, err
-	}
-	changed, err := s.projects.Label(ctx, project.ID, request.GetPath(), request.GetLabel())
-	if err != nil {
-		return nil, failure(err)
-	}
-	return s.changed(ctx, cfg, request.GetArchived(), request.GetSession(), changed.ID, "", "")
+	id := request.GetRequestId()
+	return kept.Once(ctx, scoped(cfg.Profile(), request.GetProject(), request.GetPath()), id, func() (*projectsv1.ChangeResponse, error) {
+		ctx := detached(ctx, id)
+		if err := s.known(ctx, cfg, request.GetSession()); err != nil {
+			return nil, err
+		}
+		project, err := s.project(request.GetProject())
+		if err != nil {
+			return nil, err
+		}
+		changed, message, err := change(ctx, project)
+		if err != nil {
+			return nil, failure(err)
+		}
+		return s.changed(ctx, cfg, request.GetArchived(), request.GetSession(), changed.ID, message, "")
+	})
 }
 
 func (s *service) Archive(ctx context.Context, request *projectsv1.ArchiveRequest) (*projectsv1.ChangeResponse, error) {
-	cfg, err := s.profile(ctx, request.GetProfile(), request.GetSession())
+	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {
 		return nil, err
 	}
-	project, err := s.project(request.GetProject())
-	if err != nil {
-		return nil, err
-	}
-	done, err := s.projects.Archive(ctx, project.ID, !request.GetRestore())
-	if done.Project.ID == "" {
-		return nil, failure(err)
-	}
-	message := ""
-	if !request.GetRestore() {
-		message = strings.Join(archival(done, err), " ")
-	}
-	return s.changed(ctx, cfg, request.GetArchived(), request.GetSession(), done.Project.ID, message, "")
+	id := request.GetRequestId()
+	return s.answered.archive.Once(ctx, scoped(cfg.Profile(), request.GetProject()), id, func() (*projectsv1.ChangeResponse, error) {
+		ctx := detached(ctx, id)
+		if err := s.known(ctx, cfg, request.GetSession()); err != nil {
+			return nil, err
+		}
+		project, err := s.project(request.GetProject())
+		if err != nil {
+			return nil, err
+		}
+		done, err := s.projects.Archive(ctx, project.ID, !request.GetRestore())
+		if done.Project.ID == "" {
+			return nil, failure(err)
+		}
+		message := ""
+		if !request.GetRestore() {
+			message = strings.Join(archival(done, err), " ")
+		}
+		return s.changed(ctx, cfg, request.GetArchived(), request.GetSession(), done.Project.ID, message, "")
+	})
 }
 
 func (s *service) Delete(ctx context.Context, request *projectsv1.DeleteRequest) (*projectsv1.ChangeResponse, error) {
-	cfg, err := s.profile(ctx, request.GetProfile(), request.GetSession())
+	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {
 		return nil, err
 	}
-	project, err := s.project(request.GetProject())
-	if err != nil {
-		return nil, err
-	}
-	message := ""
-	if err := s.projects.Delete(ctx, project.ID); err != nil {
-		if !s.verbs.deleted(project.ID) {
-			return nil, failure(err)
+	id := request.GetRequestId()
+	return s.answered.drop.Once(ctx, scoped(cfg.Profile(), request.GetProject()), id, func() (*projectsv1.ChangeResponse, error) {
+		ctx := detached(ctx, id)
+		if err := s.known(ctx, cfg, request.GetSession()); err != nil {
+			return nil, err
 		}
-		message = strs.Full(reason(err))
-	}
-	return s.changed(ctx, cfg, request.GetArchived(), request.GetSession(), project.ID, message, "")
+		project, err := s.project(request.GetProject())
+		if err != nil {
+			return nil, err
+		}
+		message := ""
+		if err := s.projects.Delete(ctx, project.ID); err != nil {
+			if !s.verbs.deleted(project.ID) {
+				return nil, failure(err)
+			}
+			message = strs.Full(reason(err))
+		}
+		return s.changed(ctx, cfg, request.GetArchived(), request.GetSession(), project.ID, message, "")
+	})
 }
 
 func (s *service) Use(ctx context.Context, request *projectsv1.UseRequest) (*projectsv1.ChangeResponse, error) {
-	cfg, err := s.profile(ctx, request.GetProfile(), request.GetSession())
+	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {
 		return nil, err
 	}
-	var project projects.Project
-	if strings.TrimSpace(request.GetProject()) != "" {
-		if project, err = s.project(request.GetProject()); err != nil {
+	id := request.GetRequestId()
+	scope := scoped(cfg.Profile(), request.GetProject(), request.GetSession())
+	return s.answered.use.Once(ctx, scope, id, func() (*projectsv1.ChangeResponse, error) {
+		ctx := detached(ctx, id)
+		if err := s.known(ctx, cfg, request.GetSession()); err != nil {
 			return nil, err
 		}
-	}
-	if err := s.projects.Use(cfg, project.ID); err != nil {
-		return nil, failure(err)
-	}
-	var said []string
-	folder := ""
-	if project.ID != "" {
-		if missing := gone(project); missing != "" {
-			said = append(said, missing)
+		var project projects.Project
+		if strings.TrimSpace(request.GetProject()) != "" {
+			var err error
+			if project, err = s.project(request.GetProject()); err != nil {
+				return nil, err
+			}
 		}
-		if request.GetSession() != "" {
-			entered, err := s.verbs.enter(ctx, cfg, request.GetSession(), project)
-			var lines []string
-			lines, folder = moved(entered, err)
-			said = append(said, lines...)
+		if err := s.projects.Use(cfg, project.ID); err != nil {
+			return nil, failure(err)
 		}
-	}
-	return s.changed(ctx, cfg, request.GetArchived(), request.GetSession(), project.ID, strings.Join(said, " "), folder)
+		var said []string
+		folder := ""
+		if project.ID != "" {
+			if missing := gone(project); missing != "" {
+				said = append(said, missing)
+			}
+			if request.GetSession() != "" {
+				entered, err := s.verbs.enter(ctx, cfg, request.GetSession(), project)
+				var lines []string
+				lines, folder = moved(entered, err)
+				said = append(said, lines...)
+			}
+		}
+		return s.changed(ctx, cfg, request.GetArchived(), request.GetSession(), project.ID, strings.Join(said, " "), folder)
+	})
 }
 
 func (s *service) Enter(ctx context.Context, request *projectsv1.EnterRequest) (*projectsv1.ChangeResponse, error) {
 	if strings.TrimSpace(request.GetSession()) == "" {
 		return nil, connect.NewError(connect.CodeInvalidArgument, "Provide the session to move into the project.")
 	}
-	cfg, err := s.profile(ctx, request.GetProfile(), request.GetSession())
+	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {
 		return nil, err
 	}
-	project, err := s.project(request.GetProject())
-	if err != nil {
-		return nil, err
-	}
-	entered, err := s.verbs.enter(ctx, cfg, request.GetSession(), project)
-	if err != nil {
-		return nil, failure(err)
-	}
-	lines, folder := moved(entered, err)
-	// Omit the first status line because the UI formats the updated folder itself
-	if len(entered.Lines) > 0 {
-		lines = lines[1:]
-	}
-	return s.changed(ctx, cfg, request.GetArchived(), request.GetSession(), project.ID, strings.Join(lines, " "), folder)
+	id := request.GetRequestId()
+	scope := scoped(cfg.Profile(), request.GetProject(), request.GetSession())
+	return s.answered.enter.Once(ctx, scope, id, func() (*projectsv1.ChangeResponse, error) {
+		ctx := detached(ctx, id)
+		if err := s.known(ctx, cfg, request.GetSession()); err != nil {
+			return nil, err
+		}
+		project, err := s.project(request.GetProject())
+		if err != nil {
+			return nil, err
+		}
+		entered, err := s.verbs.enter(ctx, cfg, request.GetSession(), project)
+		if err != nil {
+			return nil, failure(err)
+		}
+		lines, folder := moved(entered, err)
+		return s.changed(ctx, cfg, request.GetArchived(), request.GetSession(), project.ID, strings.Join(lines, " "), folder)
+	})
 }
 
 func (s *service) Bind(ctx context.Context, request *projectsv1.BindRequest) (*projectsv1.ChangeResponse, error) {
@@ -440,13 +493,20 @@ func (s *service) Bind(ctx context.Context, request *projectsv1.BindRequest) (*p
 }
 
 func (s *service) Command(ctx context.Context, request *projectsv1.CommandRequest) (*projectsv1.CommandResponse, error) {
-	cfg, err := s.profile(ctx, request.GetProfile(), request.GetSession())
+	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {
 		return nil, err
 	}
-	answer, err := s.verbs.Run(ctx, From{Profile: cfg.Profile(), Session: request.GetSession()}, request.GetWords())
-	if err != nil {
-		return &projectsv1.CommandResponse{Output: reason(err)}, nil
-	}
-	return &projectsv1.CommandResponse{Output: answer.Text, Ok: true, Folder: answer.Folder}, nil
+	id := request.GetRequestId()
+	return s.answered.command.Once(ctx, scoped(cfg.Profile(), request.GetSession()), id, func() (*projectsv1.CommandResponse, error) {
+		ctx := detached(ctx, id)
+		if err := s.known(ctx, cfg, request.GetSession()); err != nil {
+			return nil, err
+		}
+		answer, err := s.verbs.Run(ctx, From{Profile: cfg.Profile(), Session: request.GetSession()}, request.GetWords())
+		if err != nil {
+			return &projectsv1.CommandResponse{Output: reason(err)}, nil
+		}
+		return &projectsv1.CommandResponse{Output: answer.Text, Ok: true, Folder: answer.Folder}, nil
+	})
 }

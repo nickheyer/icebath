@@ -23,7 +23,7 @@ type changes struct {
 
 // changeStream is one open Changes stream: what it asked for and the signals it has not sent yet.
 type changeStream struct {
-	// Profile and topics the client asked for; empty means every one.
+	// Profile and topics the client asked for. Empty means every one.
 	profile string
 	topics  []string
 	// Signals owed to the client, one per topic and profile, guarded by the hub's lock.

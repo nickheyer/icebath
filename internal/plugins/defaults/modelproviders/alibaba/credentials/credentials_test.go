@@ -1,8 +1,10 @@
 package credentials
 
 import (
+	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -144,5 +146,47 @@ func TestEnvFallbacksSelectMatchingEndpoint(t *testing.T) {
 	cred, ok := s.Credential(outside)
 	if !ok || cred.BaseURL != alibabaconfig.CodingPlanCNBaseURL || cred.APIKey != "sk-env-code-cn" {
 		t.Fatalf("env Credential = (%+v, %v), want coding-plan CN", cred, ok)
+	}
+}
+
+// TestQwenCLIWayReadsTheIcebathComputer verifies that the Qwen CLI way is marked as reading the computer icebath runs on, fails with a
+// sentence that names that computer while it holds no Qwen CLI credentials, and borrows them once they are there. The key plans are
+// key ways a person answers.
+func TestQwenCLIWayReadsTheIcebathComputer(t *testing.T) {
+	_, dir := alibabaConfig(t)
+	t.Setenv("USERPROFILE", dir)
+	if !QwenCLI.Local || QwenCLI.Loopback || QwenCLI.File || QwenCLI.Key {
+		t.Fatalf("Qwen CLI way = %+v, want it to read the computer icebath runs on and nothing else", QwenCLI)
+	}
+	for _, plan := range []credentials.SignIn{CodingPlan, TokenPlan} {
+		if !plan.Key || !plan.Attended || plan.Local {
+			t.Fatalf("%s way = %+v, want a key way a person answers", plan.Title, plan)
+		}
+	}
+	p := &credentials.Prompter{Ctx: t.Context(), Out: io.Discard}
+	if _, err := QwenCLI.Run(p); err == nil || !strings.Contains(err.Error(), "on the computer icebath runs on") {
+		t.Fatalf("Qwen CLI way without credentials err = %v, want a sentence naming the computer icebath runs on", err)
+	}
+	path := filepath.Join(dir, ".qwen", "oauth_creds.json")
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(`{"refresh_token":"cli-refresh-1"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cliFiles.Forget(path)
+	if _, err := QwenCLI.Run(p); err == nil || !strings.Contains(err.Error(), "contain no access token") {
+		t.Fatalf("Qwen CLI way with no access token err = %v, want it refused", err)
+	}
+	if err := os.WriteFile(path, []byte(`{"access_token":"cli-token-1","refresh_token":"cli-refresh-1"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cliFiles.Forget(path)
+	signed, err := QwenCLI.Run(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if signed.Fields[providerconfig.Program] != qwenCLI {
+		t.Fatalf("Qwen CLI way fields = %v, want the account to borrow the Qwen CLI sign-in", signed.Fields)
 	}
 }

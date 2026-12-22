@@ -121,7 +121,7 @@ func OnlyMarked(rc string) bool {
 	return true
 }
 
-// AddShellLine appends line under ShellMarker to rc if not already present, returning whether rc was modified.
+// AddShellLine appends line under ShellMarker to rc unless rc holds it already, and reports whether rc changed.
 func AddShellLine(rc, line string) (bool, error) {
 	read, err := readLines(rc)
 	if err != nil {
@@ -165,7 +165,7 @@ func StripShellLines(rc string) (int, error) {
 	return removed, writeLines(rc, read)
 }
 
-// RemoveShellLine removes a specific managed line and its marker from rc, returning whether it was found.
+// RemoveShellLine removes line and the ShellMarker above it from rc, and reports whether rc held them.
 func RemoveShellLine(rc, line string) (bool, error) {
 	read, err := readLines(rc)
 	if err != nil || len(read.text) == 0 {

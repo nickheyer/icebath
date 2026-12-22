@@ -7,8 +7,10 @@ services:
     restart: unless-stopped
     environment:
       ICEBATH_SERVER_ADDRESS: 0.0.0.0:7433
+    # Variables for the server, such as provider keys and ICEBATH_SERVER_TOKEN, the password your clients send, kept apart from the
+    # repository's .env, which holds release secrets.
     env_file:
-      - path: .env
+      - path: icebath.env
         required: false
     ports:
       - "127.0.0.1:${ICEBATH_PORT:-7433}:7433"

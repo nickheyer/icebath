@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/config/credential"
 	"github.com/nickheyer/icebath/v2/internal/security"
 )
 
@@ -62,6 +63,59 @@ func TestAddressesShowNoKey(t *testing.T) {
 		if !strings.HasPrefix(title, c.want) || strings.Contains(title, key) {
 			t.Errorf("%s: finding title = %q, want prefix %q without key", c.written, title, c.want)
 		}
+	}
+}
+
+// TestAPasswordALaunchVariableOverridesIsMovedNotDropped verifies the finding for a password written as text in the shared settings file of
+// a setting whose variable is a launch variable: while the variable is set, the copy is no unused one to remove but the password that
+// applies once the variable is gone, so the finding says to move it into a keys file variable of its own and gives the lock instead of a
+// repair; once the variable is unset, the repair moves it there and leaves a reference, never under the launch variable's name.
+func TestAPasswordALaunchVariableOverridesIsMovedNotDropped(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv(config.ManagedDirEnv, filepath.Join(dir, "managed"))
+	t.Setenv(config.ManagedSystemEnv, "")
+	t.Setenv(config.ServerTokenVariable, "")
+	cfg := config.New(dir)
+	cfg.Register(config.Sections{{Key: "srv", Title: "Server", Global: true, Settings: []config.Setting{
+		{Key: "srv.password", Title: "Password", Default: "", Secret: true, Env: []string{config.ServerTokenVariable}},
+	}}})
+	if err := cfg.Load(); err != nil {
+		t.Fatal(err)
+	}
+	if err := cfg.Use("default"); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { cfg.Close() })
+	const written = "plain-password-0123456789"
+	if err := cfg.Set("srv.password", written); err != nil {
+		t.Fatal(err)
+	}
+	variable := credential.Variable("srv.password")
+	t.Setenv(config.ServerTokenVariable, "chosen-password-0123456789")
+	found, err := keys(t.Context(), cfg)
+	if err != nil || len(found) != 1 {
+		t.Fatalf("keys() = %+v, %v, want one finding", found, err)
+	}
+	locked := found[0]
+	if locked.Repair != nil || strings.Contains(locked.Fix, "Remove the key") || !strings.Contains(locked.Fix, variable) ||
+		!strings.Contains(locked.Fix, config.ServerTokenVariable+" in the server's environment sets this.") {
+		t.Errorf("finding while %s is set = %+v, want the move into %s and the lock, with no repair", config.ServerTokenVariable, locked,
+			variable)
+	}
+	t.Setenv(config.ServerTokenVariable, "")
+	found, err = keys(t.Context(), cfg)
+	if err != nil || len(found) != 1 || found[0].Repair == nil {
+		t.Fatalf("keys() with the variable unset = %+v, %v, want one finding with a repair", found, err)
+	}
+	if _, err := found[0].Repair(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if stored := cfg.Stored("srv.password"); stored != "${"+variable+"}" || cfg.Dotenv()[variable] != written {
+		t.Errorf("after the repair the setting holds %v and %s=%q, want a reference to the password in its own variable", stored, variable,
+			cfg.Dotenv()[variable])
+	}
+	if _, held := cfg.Dotenv()[config.ServerTokenVariable]; held {
+		t.Error("the repair wrote the launch variable into a keys file")
 	}
 }
 

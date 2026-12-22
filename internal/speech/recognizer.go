@@ -44,9 +44,9 @@ type Recognizer struct {
 	Direct func(ctx context.Context, job *Job) Route
 	// Setup defines required keys, sign-in, packages, and system tools.
 	Setup Setup
-	// Settings lists further setting keys shown on the service's own page besides its section, such as a shared setting it reads.
+	// Settings lists further setting keys that belong to the service besides its section, such as a shared setting it reads.
 	Settings []string
-	// Choices defines selectable settings rendered on the Voice settings page.
+	// Choices lists the settings whose values SpeechService.Values lists, such as the model.
 	Choices []Choices
 }
 

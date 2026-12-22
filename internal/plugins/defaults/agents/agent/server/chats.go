@@ -20,7 +20,6 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/images"
 	agentconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/config"
 	agentfailure "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/failure"
-	agentlaunch "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/launch"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 	"github.com/nickheyer/icebath/v2/internal/slash"
 	"github.com/nickheyer/icebath/v2/internal/tools"
@@ -302,10 +301,48 @@ func (c Chats) Follow(ctx context.Context, session string, hold bool) (<-chan ga
 	return out, nil
 }
 
-// warningMark prefixes agent warning notices.
-const warningMark = "⚠"
+// Marks a chat app shows before a warning and before a failure or a refusal, as the server's own words in a chat.
+const (
+	warningMark = "⚠ "
+	failureMark = "✗ "
+)
 
-// Tips shown the first time a busy-input outcome happens, explaining how /busy controls message handling.
+// chatNotice maps a typed notice to the event the chat gateway acts on: an acknowledgement of a busy message with its one-time tip, a
+// failure or a refusal the chat sees marked, a warning a chat's quiet setting may hide, and the short answer of a command, which the
+// chat deletes after a while.
+func chatNotice(notice *agentv1.Notice) (gateway.Event, bool) {
+	text := notice.GetText()
+	switch notice.GetKind() {
+	case agentv1.NoticeKind_NOTICE_KIND_QUEUED:
+		return gateway.Event{Taken: gateway.TakenQueued, Tip: queuedTip}, true
+	case agentv1.NoticeKind_NOTICE_KIND_STOPPING:
+		return gateway.Event{Taken: gateway.TakenStopping, Tip: stoppingTip}, true
+	case agentv1.NoticeKind_NOTICE_KIND_REDIRECTED:
+		return gateway.Event{Taken: gateway.TakenRedirected, Tip: redirectedTip}, true
+	case agentv1.NoticeKind_NOTICE_KIND_STEERED:
+		return gateway.Event{Taken: gateway.TakenSteered, Tip: steeredTip}, true
+	}
+	if strings.TrimSpace(text) == "" {
+		return gateway.Event{}, false
+	}
+	switch notice.GetKind() {
+	case agentv1.NoticeKind_NOTICE_KIND_FAILED:
+		return gateway.Event{Notice: failureMark + text, Failed: true, Warning: true}, true
+	case agentv1.NoticeKind_NOTICE_KIND_WARNING:
+		return gateway.Event{Notice: warningMark + text, Warning: true}, true
+	case agentv1.NoticeKind_NOTICE_KIND_REFUSED:
+		// A refused command's notice is the command line, a blank line and the refusal (answeredText): the mark goes before the refusal.
+		if notice.GetCommand() != "" {
+			return gateway.Event{Notice: strings.Replace(text, "\n\n", "\n\n"+failureMark, 1), Short: true}, true
+		}
+		return gateway.Event{Notice: failureMark + text, Failed: true, Warning: true}, true
+	case agentv1.NoticeKind_NOTICE_KIND_ANSWERED:
+		return gateway.Event{Notice: text, Short: true}, true
+	}
+	return gateway.Event{Notice: text}, true
+}
+
+// Tips the gateway sends to a chat the first time a busy-input outcome happens there, explaining how /busy controls message handling.
 const (
 	queuedTip = "💡 Tip: your message was queued rather than interrupting the reply. Send /busy " + agentconfig.BusyInterrupt +
 		" to make new messages interrupt the reply right away, or /busy status to see the current mode. This tip shows once."
@@ -355,24 +392,12 @@ func chatEvent(event *agentv1.WatchResponse) (gateway.Event, bool) {
 		return gateway.Event{Standing: &gateway.Standing{Model: e.State.GetModel(), Used: e.State.GetContextUsed(),
 			Window: e.State.GetContextMax()}}, true
 	case *agentv1.WatchResponse_Notice:
-		// Map busy-input notices to gateway Taken events with tips.
-		switch {
-		case strings.TrimSpace(e.Notice) == "":
+		if strings.TrimSpace(e.Notice) == "" {
 			return gateway.Event{}, false
-		case e.Notice == agentlaunch.Queued:
-			return gateway.Event{Taken: gateway.TakenQueued, Tip: queuedTip}, true
-		case e.Notice == agentlaunch.Stopping:
-			return gateway.Event{Taken: gateway.TakenStopping, Tip: stoppingTip}, true
-		case e.Notice == agentlaunch.Redirected:
-			return gateway.Event{Taken: gateway.TakenRedirected, Tip: redirectedTip}, true
-		case strings.HasPrefix(e.Notice, agentlaunch.Steered):
-			return gateway.Event{Taken: gateway.TakenSteered, Tip: steeredTip}, true
 		}
-		failed := strings.HasPrefix(e.Notice, agentlaunch.Failed)
-		// Mark echoed command notices (prefixed with backtick) as short.
-		short := strings.HasPrefix(e.Notice, "`")
-		return gateway.Event{Notice: e.Notice, Failed: failed, Warning: failed || strings.HasPrefix(e.Notice, warningMark), Short: short && !failed},
-			true
+		return gateway.Event{Notice: e.Notice}, true
+	case *agentv1.WatchResponse_Noted:
+		return chatNotice(e.Noted)
 	case *agentv1.WatchResponse_Stopped:
 		// A stop cuts the reply. Its words are short unless icebath stopped it by stopping itself and says what to do next.
 		return gateway.Event{Notice: e.Stopped.GetNotice(), Cut: true, Short: !haltedByIcebath(e.Stopped.GetCause())}, true
@@ -537,8 +562,8 @@ func (a *Agent) endUnheld(ctx context.Context, id string) (messages []string, he
 	}
 	// A lineage read that fails must never lock an ordinary session out, so the end goes on unclassified and the failure is logged.
 	if owned, err := sessions.KanbanOwned(ctx, store, id); err != nil {
-		log.Warn().Str("session", id).Err(err).Msg("Could not tell whether the session is a kanban worker's transcript; " +
-			"continuing unclassified")
+		log.Warn().Str("session", id).Err(err).Msg("Could not tell whether the session is a kanban worker's transcript, " +
+			"so the end goes on unclassified")
 	} else if owned {
 		return nil, false, connect.NewError(connect.CodeFailedPrecondition, sessions.KanbanRefusal(id).Error())
 	}

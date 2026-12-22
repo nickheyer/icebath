@@ -164,7 +164,7 @@ func read(_ context.Context, cfg *config.Config, place migrate.Place, _ migrate.
 			"them automatically.")
 	}
 	setup.Left = append(setup.Left, "Cursor chats, sign-in, and provider keys are stored in its internal database and are not imported; "+
-		"configure providers on the Providers page.")
+		"configure providers with /providers.")
 	return setup, nil
 }
 

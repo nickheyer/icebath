@@ -83,6 +83,9 @@ func (e *Engine) Supervise(ctx context.Context, cfg *config.Config) error {
 		select {
 		case <-ctx.Done():
 		case <-watch.Changed():
+			// Whatever wrote or removed server.json changed the server's state, which the overview and the catalog both read.
+			e.shift()
+			e.restock()
 		case <-e.spawned:
 		case <-due:
 		}
@@ -192,10 +195,14 @@ func (e *Engine) Unready() string {
 	return e.unready
 }
 
+// setUnready keeps why supervision is unhealthy, empty when it is healthy, and wakes the watchers of the overview when that changed.
 func (e *Engine) setUnready(text string) {
 	e.mu.Lock()
-	e.unready = text
-	e.mu.Unlock()
+	defer e.mu.Unlock()
+	if e.unready != text {
+		e.unready = text
+		wake(&e.shifted)
+	}
 }
 
 // Deaths returns timestamps of the last 50 unexpected server exits.
@@ -217,5 +224,7 @@ func (e *Engine) noteDeath() {
 	}
 	if err != nil {
 		log.Warn().Err(err).Msg("Failed to record server exit timestamp")
+		return
 	}
+	e.shift()
 }

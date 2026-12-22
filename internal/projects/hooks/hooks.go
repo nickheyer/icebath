@@ -12,6 +12,6 @@ import (
 func Register(host *projects.Projects, points *hooks.Hooks) {
 	host.Moving(func(ctx context.Context, cfg *config.Config, moved projects.Moved) {
 		points.Fire(ctx, cfg, hooks.SessionMoved{Session: moved.Session, From: moved.From, To: moved.To, Branch: moved.Branch, Root: moved.Root,
-			Project: moved.Project, Title: moved.Title})
+			Project: moved.Project, Title: moved.Name})
 	})
 }

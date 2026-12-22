@@ -60,7 +60,8 @@ func (c checks) messages(ctx context.Context, _ *config.Config) ([]doctor.Findin
 	if stuck > 0 {
 		findings = append(findings, doctor.Finding{Status: doctor.Warn, Text: "Bot messages are queued with no icebath process claiming them",
 			Detail: strs.Count(stuck, "message"),
-			Fix:    "Start icebath server or open icebath to process them. Run /bots messages to list them.", Key: "unattended"})
+			Fix:    "Start the bots service with /services up bots to process them. Run /bots messages to list them.",
+			Key:    "unattended"})
 	}
 	unknown, err := c.store.List(ctx, mail.Filter{Statuses: []string{mail.Ambiguous}, Limit: 500})
 	if err != nil {

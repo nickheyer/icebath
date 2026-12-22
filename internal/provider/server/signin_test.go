@@ -74,14 +74,19 @@ func signInClient(t *testing.T, ways func() []credentials.SignIn) (providerv1con
 
 func TestSignInMethodsNilSafeAndFiltering(t *testing.T) {
 	ctx := context.Background()
-	// A server whose credential sources carry no sign-in flow lists no method and refuses StartSignIn with NotFound.
+	// A server whose credential sources carry no sign-in flow lists only the key ways of the kind that takes keys, and refuses an OAuth
+	// StartSignIn with NotFound.
 	client, _, _ := signInClient(t, nil)
 	listed, err := client.SignInMethods(ctx, &providerv1.SignInMethodsRequest{Profile: "default"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(listed.GetMethods()) != 0 {
-		t.Fatalf("a server with no sign-in flows listed %v, want none", listed.GetMethods())
+	var names []string
+	for _, method := range listed.GetMethods() {
+		names = append(names, method.GetSpec()+"/"+method.GetName())
+	}
+	if !slices.Equal(names, []string{"acme/" + credentials.APIKey, "acme/" + credentials.KeyEnv}) {
+		t.Fatalf("a server with no sign-in flows listed %v, want the two key ways of acme", names)
 	}
 	stream, err := client.StartSignIn(ctx, &providerv1.StartSignInRequest{Profile: "default", Spec: "acme", Method: credentials.OAuth})
 	if err == nil {
@@ -109,12 +114,16 @@ func TestSignInMethodsNilSafeAndFiltering(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(all.GetMethods()) != 4 {
-		t.Fatalf("SignInMethods(all) = %v, want 4 methods", all.GetMethods())
+	// The four registered ways, then the two key ways of acme, and the way only instructions stand for comes last.
+	if len(all.GetMethods()) != 6 {
+		t.Fatalf("SignInMethods(all) = %v, want 6 methods", all.GetMethods())
 	}
-	outside := all.GetMethods()[3]
+	outside := all.GetMethods()[5]
 	if outside.GetName() != "external" || outside.GetElsewhere() != "Run CLI" || !outside.GetOutside() {
-		t.Fatalf("outside method = %v, want external with its instructions", outside)
+		t.Fatalf("outside method = %v, want external with its instructions, last", outside)
+	}
+	if keyed := all.GetMethods()[3]; keyed.GetName() != credentials.APIKey || keyed.GetKind() != providerv1.SignInKind_SIGN_IN_KIND_API_KEY {
+		t.Fatalf("method after the sign-ins = %v, want the API key way", keyed)
 	}
 	refused, err := client.StartSignIn(ctx, &providerv1.StartSignInRequest{Profile: "default", Spec: "acme", Method: "external"})
 	if err == nil {

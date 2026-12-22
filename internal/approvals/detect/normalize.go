@@ -8,8 +8,8 @@ import (
 	"golang.org/x/text/unicode/norm"
 
 	"github.com/nickheyer/icebath/v2/internal/approvals/shell"
+	"github.com/nickheyer/icebath/v2/pkg/safetext"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
-	"github.com/nickheyer/icebath/v2/pkg/term"
 )
 
 // Size, unseparated length, substitution depth, and separator limits for command scanning.
@@ -31,7 +31,7 @@ var (
 // $'...' expansion runs first so escaped hex commands (e.g., $'\x72\x6d') and encoded paths decode before escape stripping and folding.
 func (r *Reader) normalize(l shell.Lexer, command string) string {
 	command = shell.ExpandANSIC(command)
-	command = norm.NFKC.String(strings.ReplaceAll(term.StripANSI(command), "\x00", ""))
+	command = norm.NFKC.String(strings.ReplaceAll(safetext.StripANSI(command), "\x00", ""))
 	// Strip line continuations before general escape stripping so trailing backslashes do not fuse adjacent tokens.
 	command = lineContinuation().ReplaceAllString(command, "")
 	// Fold homes before stripping backslashes so Windows paths like C:\Users\me remain intact for matching.

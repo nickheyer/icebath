@@ -20,6 +20,18 @@ type service struct {
 	config *config.Config
 	packs  *packs.Packs
 	verbs  *Verbs
+	// Answers of the requests that carried a request ID, one Receipts for each call that takes one
+	engines   server.Receipts[*designv1.EngineResponse]
+	commanded server.Receipts[*designv1.CommandResponse]
+}
+
+// lasting returns ctx without its cancellation when the request carries a request ID, so a request whose caller went away still
+// finishes what it started and a repeat of it reads the answer.
+func lasting(ctx context.Context, id string) context.Context {
+	if id == "" {
+		return ctx
+	}
+	return context.WithoutCancel(ctx)
 }
 
 // Register mounts the design skills Connect service and returns Verbs for slash commands.
@@ -98,11 +110,14 @@ func (s *service) Engine(ctx context.Context, request *designv1.EngineRequest) (
 	if err != nil {
 		return nil, err
 	}
-	report, err := s.verbs.Engine(ctx, cfg, request.GetInstall())
-	if err != nil {
-		return nil, server.Refuse(connect.CodeFailedPrecondition, err)
-	}
-	return &designv1.EngineResponse{Engine: engineMessage(report)}, nil
+	id := request.GetRequestId()
+	return s.engines.Once(ctx, cfg.Profile(), id, func() (*designv1.EngineResponse, error) {
+		report, err := s.verbs.Engine(lasting(ctx, id), cfg, request.GetInstall())
+		if err != nil {
+			return nil, server.Refuse(connect.CodeFailedPrecondition, err)
+		}
+		return &designv1.EngineResponse{Engine: engineMessage(report)}, nil
+	})
 }
 
 func (s *service) Lint(ctx context.Context, request *designv1.LintRequest) (*designv1.LintResponse, error) {
@@ -129,13 +144,16 @@ func (s *service) Command(ctx context.Context, request *designv1.CommandRequest)
 	if err != nil {
 		return nil, err
 	}
-	said, err := slash.Answered(s.verbs.Line(ctx, From{Profile: cfg.Profile()}, request.GetLine()))
-	if _, refused := errors.AsType[*connect.Error](err); refused {
-		// A refusal of the caller's standing (server.Demand) keeps its own code and words.
-		return nil, err
-	}
-	if err != nil {
-		return nil, server.Refuse(connect.CodeFailedPrecondition, err)
-	}
-	return &designv1.CommandResponse{Said: said}, nil
+	id := request.GetRequestId()
+	return s.commanded.Once(ctx, cfg.Profile(), id, func() (*designv1.CommandResponse, error) {
+		said, err := slash.Answered(s.verbs.Line(lasting(ctx, id), From{Profile: cfg.Profile()}, request.GetLine()))
+		if _, refused := errors.AsType[*connect.Error](err); refused {
+			// A refusal of the caller's standing (server.Demand) keeps its own code and words.
+			return nil, err
+		}
+		if err != nil {
+			return nil, server.Refuse(connect.CodeFailedPrecondition, err)
+		}
+		return &designv1.CommandResponse{Said: said}, nil
+	})
 }

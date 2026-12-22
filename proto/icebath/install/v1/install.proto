@@ -3,29 +3,55 @@ syntax = "proto3";
 package icebath.install.v1;
 
 import "google/protobuf/timestamp.proto";
+import "icebath/options/v1/options.proto";
 
-// Manages the background service that keeps icebath server running for this settings folder on the server's computer, reports how a
-// client on that computer reaches the server, and mints single-use tickets for helpers of a client that is already connected.
+// Manages the background service that keeps the icebath server running for this settings folder on the server's computer, reports how
+// a client on that computer reaches the server, and mints single-use tickets for helpers of a client that is already connected.
 service DaemonService {
   // Reports the installed background service, the service manager this computer offers, and the server of the settings folder.
-  rpc Report(ReportRequest) returns (ReportResponse);
+  rpc Report(ReportRequest) returns (ReportResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
   // Writes the service definition for this settings folder, turns it on at sign-in, and starts it when asked.
-  rpc Install(InstallRequest) returns (InstallResponse);
-  // Stops the background service and removes the definition icebath wrote.
-  rpc Remove(RemoveRequest) returns (RemoveResponse);
+  rpc Install(InstallRequest) returns (InstallResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Stops the background service and removes the definition icebath wrote. A request sent again with the same request_id gets the first
+  // answer and does nothing twice, also from the server that takes the settings folder over after this one stopped.
+  rpc Remove(RemoveRequest) returns (RemoveResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
   // Asks the service manager to start the installed background service.
-  rpc Start(StartRequest) returns (StartResponse);
+  rpc Start(StartRequest) returns (StartResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
   // Asks the service manager to stop the background service.
-  rpc Stop(StopRequest) returns (StopResponse);
-  // Asks the service manager to stop the background service and start it again.
-  rpc Restart(RestartRequest) returns (RestartResponse);
+  rpc Stop(StopRequest) returns (StopResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Asks the service manager to stop the background service and start it again. A request sent again with the same request_id gets the
+  // first answer and does nothing twice, also from the server that takes the settings folder over after the restart.
+  rpc Restart(RestartRequest) returns (RestartResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
   // Lists the ticket purposes this server mints and how long a ticket lives.
-  rpc Purposes(PurposesRequest) returns (PurposesResponse);
-  // Mints one single-use ticket for a purpose.
-  rpc Ticket(TicketRequest) returns (TicketResponse);
+  rpc Purposes(PurposesRequest) returns (PurposesResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Mints one single-use ticket for a purpose. A request sent again with the same request_id gets the first answer and does nothing
+  // twice.
+  rpc Ticket(TicketRequest) returns (TicketResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
 }
 
-// An OS service definition that runs icebath server for one settings folder.
+// An OS service definition that runs the icebath server for one settings folder.
 message Unit {
   // systemd, launchd, task, service, runit or s6.
   string kind = 1;
@@ -54,51 +80,50 @@ message Unit {
   bool lingers = 12;
   // The service starts only when asked, never at sign-in or boot.
   bool manual = 13;
+  // Arguments the definition passes the program after its path, which icebath ignores, since it takes none. A definition icebath
+  // writes passes none, and installing the service again rewrites an owned one that passes some.
+  repeated string arguments = 14;
 }
 
-// How a client on the server's computer reaches the server of the settings folder.
+// The server of the settings folder, which answers this request.
 message Runtime {
-  // absent, starting, ready, draining, incompatible, inaccessible or conflict.
+  // starting, ready or draining.
   string state = 1;
-  // Short stable code for a state that is not ready, such as deadline, service_failed or profile_runs_elsewhere.
-  string reason = 2;
-  // What happened and what to do, in sentences.
-  string detail = 3;
-  // What a client does next: attach, wait-owner, wait-update, wait-service, start-service, serve-here, replace-owner,
-  // reject-version, reject-access or reject-conflict.
-  string action = 4;
-  // Random ID of the server run that answered.
-  string instance = 5;
-  int64 pid = 6;
-  string version = 7;
-  string commit = 8;
+  // Random ID of this server run.
+  string instance = 2;
+  // Process that runs the server.
+  int64 pid = 3;
+  // Version of icebath the server runs, empty for a build without one.
+  string version = 4;
+  // Commit of icebath the server runs, empty when the build does not record one.
+  string commit = 5;
   // Address the server listens on.
-  string address = 9;
+  string address = 6;
   // Service manager kind that supervises the server, empty when none does.
-  string supervisor = 10;
+  string supervisor = 7;
   // Profiles the server serves.
-  repeated string profiles = 11;
-  google.protobuf.Timestamp since = 12;
+  repeated string profiles = 8;
+  // When the server started listening. Absent while it does not listen.
+  google.protobuf.Timestamp since = 9;
   // Control protocol the server speaks.
-  int32 protocol = 13;
+  int32 protocol = 10;
   // An update of this installation is in progress, which pauses starting anything.
-  bool update_paused = 14;
-  // Version and commit of the icebath that answered this request.
-  string asked_version = 15;
-  string asked_commit = 16;
-  // The server runs another build than the icebath that answered, so it outlived an update and needs a restart.
-  bool outdated = 17;
+  bool update_paused = 11;
 }
 
 // A profile the server of this settings folder does not serve on this computer.
 message Parked {
+  // Name of the profile.
   string profile = 1;
   // Why, in a sentence.
   string why = 2;
 }
 
+// Asks for the report of the background service and the server of the settings folder.
 message ReportRequest {}
 
+// The background service of the settings folder, the service manager this computer offers, the server that answers and what a client
+// on this computer observes for the folder's server.
 message ReportResponse {
   // This account can install a background service with a service manager on this computer.
   bool available = 1;
@@ -108,6 +133,7 @@ message ReportResponse {
   string unavailable = 3;
   // The installed service of this settings folder. Absent when none is installed.
   Unit unit = 4;
+  // The server that answers this request.
   Runtime runtime = 5;
   // Advice in sentences, such as how to keep the service running while signed out.
   repeated string notes = 6;
@@ -115,10 +141,11 @@ message ReportResponse {
   string refusal = 7;
   // Short stable code of the refusal, such as service_masked or service_scope_conflict.
   string refusal_code = 8;
+  // Profiles this server does not serve on this computer, with the reason for each.
   repeated Parked parked = 9;
   // The client runs on the same computer as the server.
   bool here = 10;
-  // The answering process runs elevated in Windows session 0, where a server it serves refuses ordinary windows of the account.
+  // The answering process runs elevated in Windows session 0, where a server it serves refuses the ordinary programs of the account.
   bool windows_service_session = 11;
   // The answering process is itself the server of the settings folder.
   bool serving = 12;
@@ -128,14 +155,51 @@ message ReportResponse {
   // What the server of the settings folder is running now, which stopping or restarting it interrupts. Empty when it is idle or
   // cannot tell.
   string working = 14;
+  // What a client on this computer observes for the settings folder's server through its control channel.
+  Observed observed = 15;
+}
+
+// What a client on the server's computer observes for the settings folder's server through its private control channel, by the
+// rules a client follows before it attaches. It points to another process than the one that answers when that one serves its
+// sessions without sharing them.
+message Observed {
+  // absent, starting, ready, draining, incompatible, inaccessible, conflict or hosted.
+  string state = 1;
+  // Short stable code for a state that is not ready, such as deadline, control_timeout, service_failed or runtime_protocol. Empty
+  // when there is nothing to name.
+  string reason = 2;
+  // What happened and what to do, in sentences, or which program hosts the folder. Empty when there is nothing to say.
+  string detail = 3;
+  // What a client does next: attach, wait-owner, wait-update, wait-service, start-service, serve-here, replace-owner,
+  // reject-version, reject-access or reject-conflict.
+  string action = 4;
+  // Random instance ID the control channel answered with. Empty when nothing answered.
+  string instance = 5;
+  // Process that runs that server, or the server holding the folder before it opened its control channel.
+  int64 pid = 6;
+  // Version of icebath that server runs.
+  string version = 7;
+  // Commit of icebath that server runs.
+  string commit = 8;
+  // Where that server listens.
+  string address = 9;
+  // A program hosts the folder with an embedded server.
+  bool embedded = 10;
+  // That server runs another build than the icebath that answers this request, so it outlived an update and needs a restart.
+  bool outdated = 11;
+  // Control protocol that server speaks.
+  int32 protocol = 12;
 }
 
 // The service after a change and what was done, one sentence a line.
 message Outcome {
+  // The service after the change. Absent when no service is installed.
   Unit unit = 1;
+  // What was done, one sentence a line.
   repeated string lines = 2;
 }
 
+// Asks to write the service definition of this settings folder and turn it on.
 message InstallRequest {
   // Start the service right away.
   bool start = 1;
@@ -145,62 +209,94 @@ message InstallRequest {
   bool manual = 3;
 }
 
+// What an install did.
 message InstallResponse {
+  // The service after the install and what was done.
   Outcome outcome = 1;
 }
 
-message RemoveRequest {}
+// Asks to stop the background service and remove the definition icebath wrote.
+message RemoveRequest {
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 1;
+}
 
+// What a removal did.
 message RemoveResponse {
+  // What was done. The unit is absent once the definition is gone.
   Outcome outcome = 1;
 }
 
+// Asks the service manager to start the installed background service.
 message StartRequest {}
 
+// What a start did.
 message StartResponse {
+  // The service after the start and what was done.
   Outcome outcome = 1;
 }
 
+// Asks the service manager to stop the background service.
 message StopRequest {
   // Stop even when the server is running replies, runs or background work, which the stop interrupts. Without it such a stop is
   // refused with what would be interrupted.
   bool interrupt = 1;
 }
 
+// What a stop did.
 message StopResponse {
+  // The service after the stop and what was done.
   Outcome outcome = 1;
 }
 
+// Asks the service manager to stop the background service and start it again.
 message RestartRequest {
   // Restart even when the server is running replies, runs or background work, which the restart interrupts. Without it such a restart
   // is refused with what would be interrupted.
   bool interrupt = 1;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 2;
 }
 
+// What a restart did.
 message RestartResponse {
+  // The service after the restart and what was done.
   Outcome outcome = 1;
 }
 
+// Asks which ticket purposes this server mints.
 message PurposesRequest {}
 
+// The ticket purposes this server mints and how long a ticket lives.
 message PurposesResponse {
   // Version of the ticket contract.
   int32 protocol = 1;
+  // Purposes a TicketRequest may name.
   repeated string purposes = 2;
+  // Seconds a ticket stays valid after it is minted.
   int32 expires_in_seconds = 3;
   // The server runs elevated in Windows session 0.
   bool windows_service_session = 4;
 }
 
+// Asks for one single-use ticket.
 message TicketRequest {
   // interactive, native-http, native-profile-create or native-profile-registry.
   string purpose = 1;
   // Profile the ticket binds. Absent binds the profile of the request. An interactive ticket takes none: it reaches every profile.
   optional string profile = 2;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 3;
 }
 
+// One single-use ticket.
 message TicketResponse {
+  // The ticket, which the server accepts once.
   string ticket = 1;
+  // Seconds the ticket stays valid.
   int32 expires_in_seconds = 2;
   // Profile the ticket binds.
   string profile = 3;

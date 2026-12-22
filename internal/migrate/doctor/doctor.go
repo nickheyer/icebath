@@ -56,8 +56,8 @@ func (c checks) unfinished(ctx context.Context, cfg *config.Config) ([]doctor.Fi
 		if imp.Place == "" {
 			// A pasted export is kept nowhere to read again (Migrate.Again refuses it): pasting it again imports the items it did not
 			// bring yet, so there is nothing for /doctor to repair here.
-			finding.Fix = "Paste the " + imp.Title + " export again with /migrate paste " + imp.Source + " or on the Migrate page to import " +
-				"the rest, or run /migrate undo " + imp.Source + " to revert."
+			finding.Fix = "Paste the " + imp.Title + " export again with /migrate paste " + imp.Source + " to import the rest, or run " +
+				"/migrate undo " + imp.Source + " to revert."
 			finding.Repair = nil
 		}
 		out = append(out, finding)
@@ -85,7 +85,7 @@ func (c checks) changed(ctx context.Context, cfg *config.Config) ([]doctor.Findi
 			text := imp.Title + " changed upstream since import"
 			fix := "Run /migrate again " + imp.Source + " to import upstream changes for untouched items."
 			if standing.Edited > 0 {
-				fix += " Locally modified items are kept; resolve conflicts on the Migrate page."
+				fix += " Locally modified items are kept. Run /migrate run " + imp.Source + " --overwrite to replace them with the upstream versions."
 			}
 			out = append(out, doctor.Finding{Status: doctor.Note, Text: text, Detail: counted(standing), Fix: fix,
 				Key: imp.Source + ":" + imp.Place, Repair: c.again(cfg, imp)})

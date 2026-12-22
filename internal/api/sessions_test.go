@@ -178,7 +178,7 @@ func TestDeclaredConversationsLiveInTheStore(t *testing.T) {
 	}
 	third, err := a.retold(ctx, cfg, store, "key:alpha", "client-1", "Alpha", told)
 	if err != nil || registered(t, store, cfg, "key:alpha", 2) != third || registered(t, store, cfg, "key:alpha", 0) != "" {
-		t.Errorf("retold after delete created %q (%v); gen 2=%q gen 0=%q", third, err,
+		t.Errorf("retold after delete created %q (%v), with gen 2=%q and gen 0=%q", third, err,
 			registered(t, store, cfg, "key:alpha", 2), registered(t, store, cfg, "key:alpha", 0))
 	}
 	// Full-history matching reuses the matching generation or creates a new one if modified.

@@ -20,7 +20,6 @@ func (specs) Specs() []provider.Spec {
 	return []provider.Spec{{
 		Name:               openrouterconfig.Name,
 		Wording:            wording,
-		Rank:               4,
 		Settings:           settings(),
 		ExtraBody:          requestBody,
 		Pinned:             pinned,

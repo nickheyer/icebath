@@ -41,7 +41,7 @@ var previewDisqualifier = native("(?i)[\\x{0b}\\x{0c}\\r\\n\\x{1c}-\\x{1f}\\x{85
 var whatifBound = native(`(?i)-(?:wh[a-z]*|wi):`)
 
 // Command-substitution bodies (backticks and $(...), double-quoted ones included) run as commands; matched on raw text, so a single-quoted
-// literal over-blocks, which is harmless for a kill naming the gateway.
+// literal over-blocks, which is harmless for a kill naming the server.
 var substitution = native("`([^`]*)`|\\$\\(([^()]*)\\)")
 
 // Separators of a PowerShell comma list split across words.
@@ -134,7 +134,7 @@ func targetsPID(command string, pid, depth int, rescan func(string) bool) bool {
 	return false
 }
 
-// nonlethal reports whether a signal spec leaves the gateway running: 0 sends nothing and SIGUSR2 dumps its stacks.
+// nonlethal reports whether a signal spec leaves the server running: 0 sends nothing and SIGUSR2 dumps its stacks.
 func nonlethal(spec string) bool {
 	return slices.Contains(harmlessSignals(), strings.TrimPrefix(strings.ToUpper(spec), "SIG"))
 }
@@ -150,7 +150,7 @@ func nonlethalOption(arg string) bool {
 	return (strings.HasPrefix(arg, "-s") || strings.HasPrefix(arg, "-n")) && nonlethal(arg[2:])
 }
 
-// pidOperand reports whether token names pid: N, +N, or, when group is set, the process-group target -N, since the supervised gateway
+// pidOperand reports whether token names pid: N, +N, or, when group is set, the process-group target -N, since a supervised server
 // leads its own process group.
 func pidOperand(token string, pid int, group bool) bool {
 	if strings.HasPrefix(token, "+") || group && strings.HasPrefix(token, "-") {

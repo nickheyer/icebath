@@ -18,7 +18,7 @@ var unwritable = []rune{0x7f, 0x85, 0x2028, 0x2029}
 const namedChars = 5
 
 // EnvValue sanitizes a variable value for .env storage and returns a warning if non-ASCII bytes or invalid UTF-8 were removed from a credential.
-// Non-credentials retain tabs and non-ASCII characters; masked credential copies remain intact so EnvRefusal can reject them.
+// Non-credentials retain tabs and non-ASCII characters. Masked credential copies remain intact so EnvRefusal can reject them.
 func EnvValue(name, value string, secret bool) (string, string) {
 	credential := secret || HeaderEnv(name)
 	value = writable(value, credential)
@@ -56,7 +56,8 @@ func EnvValue(name, value string, secret bool) (string, string) {
 }
 
 // EnvRefusal rejects writing a masked credential copy to .env, returning *MaskError for the variable or nil if allowed.
-// Password variables only reject markers or masked copies of their currently stored values; all other credentials reject any mask shape.
+// Password variables only reject markers or masked copies of their currently stored values, and all other credentials reject any mask
+// shape.
 func EnvRefusal(name, value string, secret bool, stored ...string) error {
 	value = writable(value, secret || HeaderEnv(name))
 	if !(Secret(name) || secret) || !Suspect(name, value) {

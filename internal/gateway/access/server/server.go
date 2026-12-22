@@ -20,6 +20,32 @@ import (
 type service struct {
 	config *config.Config
 	access *access.Access
+	// Answers of the Approve requests that carried a request ID, so a request sent again gets the first answer instead of failing on a
+	// pairing request the first one used up
+	approved server.Receipts[*accessv1.PersonResponse]
+	// Answers of the Deny, Add, Revoke, Block, Unblock and Clear requests that carried a request ID, so a request sent again gets the
+	// first answer instead of acting twice or failing on what the first one changed
+	denied                    server.Receipts[*accessv1.DenyResponse]
+	added, blocked, unblocked server.Receipts[*accessv1.PersonResponse]
+	revoked                   server.Receipts[*accessv1.RevokeResponse]
+	cleared                   server.Receipts[*accessv1.ClearResponse]
+}
+
+// scoped joins the profile a request acts for and the objects it names into the scope its request ID is kept under.
+func scoped(profile string, named ...string) string {
+	for _, name := range named {
+		profile += "\x00" + strings.TrimSpace(name)
+	}
+	return profile
+}
+
+// lasting returns ctx without its cancellation when the request carries request ID key, so a request whose client went away finishes
+// what it started and a repeat with the same ID gets its answer.
+func lasting(ctx context.Context, key string) context.Context {
+	if key == "" {
+		return ctx
+	}
+	return context.WithoutCancel(ctx)
 }
 
 func Register(host *server.Server, cfg *config.Config, engine *access.Access) {
@@ -119,21 +145,29 @@ func (s *service) List(ctx context.Context, request *accessv1.ListRequest) (*acc
 	return response, nil
 }
 
+// Approve runs once per request ID, and to its end even when the caller stops waiting, so a request sent again reads its answer
+// instead of finding the pairing request used up, or counting a used code as a wrong one.
 func (s *service) Approve(ctx context.Context, request *accessv1.ApproveRequest) (*accessv1.PersonResponse, error) {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {
 		return nil, err
 	}
-	var approved access.Person
-	if code := strings.TrimSpace(request.GetCode()); code != "" {
-		approved, err = s.access.Redeem(ctx, cfg, code)
-	} else {
-		approved, err = s.access.Approve(ctx, cfg, request.GetPlatform(), request.GetId())
-	}
-	if err != nil {
-		return nil, invalid(err)
-	}
-	return &accessv1.PersonResponse{Person: person(approved, accessv1.Origin_ORIGIN_APPROVED)}, nil
+	// The scope names the pairing request an approval by ID acts on. A code is a secret the sender holds, so it stays out of the scope.
+	asked := cfg.Profile() + "\x00" + strings.TrimSpace(request.GetPlatform()) + "\x00" + strings.TrimSpace(request.GetId())
+	return s.approved.Once(ctx, asked, request.GetRequestId(), func() (*accessv1.PersonResponse, error) {
+		working := context.WithoutCancel(ctx)
+		var approved access.Person
+		var err error
+		if code := strings.TrimSpace(request.GetCode()); code != "" {
+			approved, err = s.access.Redeem(working, cfg, code)
+		} else {
+			approved, err = s.access.Approve(working, cfg, request.GetPlatform(), request.GetId())
+		}
+		if err != nil {
+			return nil, invalid(err)
+		}
+		return &accessv1.PersonResponse{Person: person(approved, accessv1.Origin_ORIGIN_APPROVED)}, nil
+	})
 }
 
 func (s *service) Deny(ctx context.Context, request *accessv1.DenyRequest) (*accessv1.DenyResponse, error) {
@@ -141,11 +175,15 @@ func (s *service) Deny(ctx context.Context, request *accessv1.DenyRequest) (*acc
 	if err != nil {
 		return nil, err
 	}
-	denied, err := s.access.Deny(ctx, cfg, request.GetPlatform(), request.GetId(), request.GetBlock())
-	if err != nil {
-		return nil, invalid(err)
-	}
-	return &accessv1.DenyResponse{Pairing: pairing(denied, s.access.Lifetime(cfg))}, nil
+	key := request.GetRequestId()
+	scope := scoped(cfg.Profile(), request.GetPlatform(), request.GetId())
+	return s.denied.Once(ctx, scope, key, func() (*accessv1.DenyResponse, error) {
+		denied, err := s.access.Deny(lasting(ctx, key), cfg, request.GetPlatform(), request.GetId(), request.GetBlock())
+		if err != nil {
+			return nil, invalid(err)
+		}
+		return &accessv1.DenyResponse{Pairing: pairing(denied, s.access.Lifetime(cfg))}, nil
+	})
 }
 
 func (s *service) Add(ctx context.Context, request *accessv1.PersonRequest) (*accessv1.PersonResponse, error) {
@@ -153,11 +191,14 @@ func (s *service) Add(ctx context.Context, request *accessv1.PersonRequest) (*ac
 	if err != nil {
 		return nil, err
 	}
-	added, err := s.access.Add(ctx, cfg, request.GetPlatform(), request.GetUser(), request.GetName())
-	if err != nil {
-		return nil, invalid(err)
-	}
-	return &accessv1.PersonResponse{Person: person(added, accessv1.Origin_ORIGIN_APPROVED)}, nil
+	key := request.GetRequestId()
+	return s.added.Once(ctx, scoped(cfg.Profile(), request.GetPlatform(), request.GetUser()), key, func() (*accessv1.PersonResponse, error) {
+		added, err := s.access.Add(lasting(ctx, key), cfg, request.GetPlatform(), request.GetUser(), request.GetName())
+		if err != nil {
+			return nil, invalid(err)
+		}
+		return &accessv1.PersonResponse{Person: person(added, accessv1.Origin_ORIGIN_APPROVED)}, nil
+	})
 }
 
 func (s *service) Revoke(ctx context.Context, request *accessv1.PersonRequest) (*accessv1.RevokeResponse, error) {
@@ -165,12 +206,15 @@ func (s *service) Revoke(ctx context.Context, request *accessv1.PersonRequest) (
 	if err != nil {
 		return nil, err
 	}
-	revoked, err := s.access.Revoke(ctx, cfg, request.GetPlatform(), request.GetUser())
-	if err != nil {
-		return nil, invalid(err)
-	}
-	return &accessv1.RevokeResponse{Person: person(revoked.Person, accessv1.Origin_ORIGIN_APPROVED), Settings: revoked.Settings,
-		Still: revoked.Still}, nil
+	key := request.GetRequestId()
+	return s.revoked.Once(ctx, scoped(cfg.Profile(), request.GetPlatform(), request.GetUser()), key, func() (*accessv1.RevokeResponse, error) {
+		revoked, err := s.access.Revoke(lasting(ctx, key), cfg, request.GetPlatform(), request.GetUser())
+		if err != nil {
+			return nil, invalid(err)
+		}
+		return &accessv1.RevokeResponse{Person: person(revoked.Person, accessv1.Origin_ORIGIN_APPROVED), Settings: revoked.Settings,
+			Still: revoked.Still}, nil
+	})
 }
 
 func (s *service) Block(ctx context.Context, request *accessv1.PersonRequest) (*accessv1.PersonResponse, error) {
@@ -178,11 +222,14 @@ func (s *service) Block(ctx context.Context, request *accessv1.PersonRequest) (*
 	if err != nil {
 		return nil, err
 	}
-	blocked, err := s.access.Block(ctx, cfg, request.GetPlatform(), request.GetUser(), request.GetName())
-	if err != nil {
-		return nil, invalid(err)
-	}
-	return &accessv1.PersonResponse{Person: person(blocked, accessv1.Origin_ORIGIN_UNSPECIFIED)}, nil
+	key := request.GetRequestId()
+	return s.blocked.Once(ctx, scoped(cfg.Profile(), request.GetPlatform(), request.GetUser()), key, func() (*accessv1.PersonResponse, error) {
+		blocked, err := s.access.Block(lasting(ctx, key), cfg, request.GetPlatform(), request.GetUser(), request.GetName())
+		if err != nil {
+			return nil, invalid(err)
+		}
+		return &accessv1.PersonResponse{Person: person(blocked, accessv1.Origin_ORIGIN_UNSPECIFIED)}, nil
+	})
 }
 
 func (s *service) Unblock(ctx context.Context, request *accessv1.PersonRequest) (*accessv1.PersonResponse, error) {
@@ -190,11 +237,15 @@ func (s *service) Unblock(ctx context.Context, request *accessv1.PersonRequest) 
 	if err != nil {
 		return nil, err
 	}
-	unblocked, err := s.access.Unblock(ctx, cfg, request.GetPlatform(), request.GetUser())
-	if err != nil {
-		return nil, invalid(err)
-	}
-	return &accessv1.PersonResponse{Person: person(unblocked, accessv1.Origin_ORIGIN_UNSPECIFIED)}, nil
+	key := request.GetRequestId()
+	scope := scoped(cfg.Profile(), request.GetPlatform(), request.GetUser())
+	return s.unblocked.Once(ctx, scope, key, func() (*accessv1.PersonResponse, error) {
+		unblocked, err := s.access.Unblock(lasting(ctx, key), cfg, request.GetPlatform(), request.GetUser())
+		if err != nil {
+			return nil, invalid(err)
+		}
+		return &accessv1.PersonResponse{Person: person(unblocked, accessv1.Origin_ORIGIN_UNSPECIFIED)}, nil
+	})
 }
 
 func (s *service) Clear(ctx context.Context, request *accessv1.ClearRequest) (*accessv1.ClearResponse, error) {
@@ -202,9 +253,12 @@ func (s *service) Clear(ctx context.Context, request *accessv1.ClearRequest) (*a
 	if err != nil {
 		return nil, err
 	}
-	cleared, err := s.access.Clear(ctx, cfg, request.GetPlatform())
-	if err != nil {
-		return nil, invalid(err)
-	}
-	return &accessv1.ClearResponse{Cleared: int32(cleared)}, nil
+	key := request.GetRequestId()
+	return s.cleared.Once(ctx, scoped(cfg.Profile(), request.GetPlatform()), key, func() (*accessv1.ClearResponse, error) {
+		cleared, err := s.access.Clear(lasting(ctx, key), cfg, request.GetPlatform())
+		if err != nil {
+			return nil, invalid(err)
+		}
+		return &accessv1.ClearResponse{Cleared: int32(cleared)}, nil
+	})
 }

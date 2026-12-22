@@ -45,7 +45,7 @@ func (c CompactionMark) call() string {
 	return cmp.Or(id, c.Session)
 }
 
-// Canonical v1 compaction record keys; unknown values default to nil.
+// Canonical v1 compaction record keys. Unknown values default to nil.
 var compactionFields = []string{"harness", "kind", "scope", "official", "method", "trigger", "trigger_class", "overflow_reason", "outcome",
 	"failure_class", "attempt_id", "session_id", "tokens_before", "tokens_after", "tokens_reclaimed", "token_count_method", "messages_before",
 	"messages_after", "items_dropped", "context_limit", "threshold_tokens", "protected_head_tokens", "middle_window_tokens",
@@ -75,7 +75,7 @@ var attemptCounts = sync.OnceValue(func() map[string]string {
 		"summary_input_omitted_chars": "summary_input_omitted_chars"}
 })
 
-// Closed enum sets for v1 categorical fields; unrecognized values map to "other".
+// Closed enum sets for v1 categorical fields. Unrecognized values map to "other".
 var (
 	compactionKinds    = oneOf("summarize", "micro_summarize", "prune_tool_results", "provider_native")
 	compactionScopes   = oneOf("history", "provider")
@@ -106,7 +106,7 @@ var (
 	commitModes    = oneOf("in_place_committed", "rotated_committed")
 )
 
-// Maps micro-compaction outcomes to canonical record outcomes; unrecognized values map to "failed".
+// Maps micro-compaction outcomes to canonical record outcomes. Unrecognized values map to "failed".
 var microOutcomes = sync.OnceValue(func() map[string]string {
 	return map[string]string{"absorbed": "committed", "defrag": "committed", "stale_generation": "skipped",
 		"watermark_unavailable": "skipped"}

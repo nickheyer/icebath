@@ -1,5 +1,5 @@
-// Package shellpath inspects and configures shell PATH entries, launchers,
-// profile commands, completions, and post-install startup tasks.
+// Package shellpath audits and repairs how shells on the server's computer find the icebath program and the profile launchers, and
+// runs, once per install, the work the installer leaves to the server, such as leaving out the programs it was told to skip.
 package shellpath
 
 import (
@@ -12,27 +12,30 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/install"
 	"github.com/nickheyer/icebath/v2/internal/packages"
-	shellpathconfig "github.com/nickheyer/icebath/v2/internal/shellpath/config"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Post-install task identifiers recorded in the install completion log.
+// The tasks the server runs once per install and settings folder, by their names in settled.json.
 const (
-	// partPrograms removes excluded install programs from the profile.
+	// partPrograms removes the programs the installer was told to leave out from the active profile.
 	partPrograms = "programs"
 )
 
-// ShellPath manages shell PATH inspection, repair, and first-start post-install tasks.
+// leaving is what Settling says while the programs left out at install are removed.
+const leaving = "Removing the programs left out at install"
+
+// ShellPath audits and repairs the shell path on the server's computer and runs the tasks an install leaves to the server.
 type ShellPath struct {
 	config   *config.Config
 	packages *packages.Packages
 
 	mu sync.Mutex
-	// tell delivers a one-time notice to sessions in the active profile.
+	// tell sends a notice to a profile's clients, or to every client when the profile is ""
 	tell func(profile, text string)
-	// settling describes the active first-start task, or empty when idle.
+	// settling is the server's work once after an install, or "" while nothing runs
 	settling string
-	// changing serializes shell configuration writes in this process.
+	// changing lets one SetUp at a time write in this process
 	changing sync.Mutex
 
 	ctx    context.Context
@@ -40,84 +43,135 @@ type ShellPath struct {
 	group  sync.WaitGroup
 }
 
+// New returns the shell path for cfg's settings folder. pk is the program store the tasks after an install change, or nil.
 func New(cfg *config.Config, pk *packages.Packages) *ShellPath {
-	shellpathconfig.Register(cfg)
 	s := &ShellPath{config: cfg, packages: pk}
 	s.ctx, s.cancel = context.WithCancel(context.Background())
 	return s
 }
 
-// Telling registers a callback to notify the active profile after first-start tasks complete.
+// Telling sets where the tasks after an install report what they did.
 func (s *ShellPath) Telling(tell func(profile, text string)) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.tell = tell
 }
 
-// Start runs pending post-install profile cleanup in the background.
-// Shell rc files and completions are never modified automatically at startup; they change only via /path.
-func (s *ShellPath) Start() {
-	in := install.Current()
-	if in.Method == install.Image {
-		return
+// told sends text to profile's clients once Telling set where to.
+func (s *ShellPath) told(profile, text string) {
+	s.mu.Lock()
+	tell := s.tell
+	s.mu.Unlock()
+	if tell != nil {
+		tell(profile, text)
 	}
-	programs := in.Method != install.Checkout && in.Method != install.Pinned && in.Owed(s.config.Dir(), partPrograms)
-	if !programs {
-		return
-	}
-	s.group.Go(func() { s.settle(s.ctx, in, programs) })
 }
 
-// Close cancels pending post-install tasks and waits for them to finish.
+// Start runs, in the background, the tasks the running icebath program's install still owes this settings folder. A program with an
+// embedded icebath server owes it nothing. Starting never changes shell startup files: only SetUp does.
+func (s *ShellPath) Start() {
+	if !install.Standalone() {
+		return
+	}
+	s.group.Go(func() { s.settle(s.ctx, install.Of(s.ctx, install.Program())) })
+}
+
+// Close stops the tasks after an install and waits for them to end.
 func (s *ShellPath) Close() error {
 	s.cancel()
 	s.group.Wait()
 	return nil
 }
 
-// Settling returns the description of the active first-start task, or "" when idle.
+// Settling returns the server's work once after an install, or "" while nothing runs.
 func (s *ShellPath) Settling() string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.settling
 }
 
-// doing sets the active first-start status text.
+// doing sets what Settling returns.
 func (s *ShellPath) doing(what string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.settling = what
 }
 
-// settle runs pending post-install tasks for this configuration directory under an install lock.
-func (s *ShellPath) settle(ctx context.Context, in install.Install, programs bool) {
-	release, free, err := fsx.TryLock(filepath.Join(install.Cache(), "installs", in.ID, "settle.lock"))
-	if err != nil || !free {
+// settle runs the tasks the install in still owes the settings folder. One install's servers take turns, and each task runs once per
+// install and settings folder: settled.json records it as done.
+func (s *ShellPath) settle(ctx context.Context, in install.Install) {
+	switch in.Method {
+	case install.Image, install.Checkout, install.Pinned:
+		return
+	}
+	dir := s.config.Dir()
+	if ctx.Err() != nil || !in.Owed(dir, partPrograms) {
+		return
+	}
+	release, err := fsx.Lock(ctx, filepath.Join(install.Cache(), "installs", in.ID, "settle.lock"), -1)
+	if err != nil {
+		if ctx.Err() == nil {
+			log.Warn().Err(err).Msg("Could not take the lock for the tasks after an install")
+		}
 		return
 	}
 	defer release()
+	// Another server for this settings folder, such as one taking it over, may have finished the task during the wait.
+	if !in.Owed(dir, partPrograms) {
+		return
+	}
+	s.doing(leaving)
 	defer s.doing("")
-	cfg := s.config
-	// First startup never downloads programs or edits shell rc files; features install tools on demand.
-	if programs && ctx.Err() == nil {
-		if err := s.leaveOut(ctx, in); err != nil {
-			log.Warn().Err(err).Msg("Failed to remove excluded install programs from profile")
-		} else if err := in.Settle(ctx, cfg.Dir(), partPrograms); err != nil {
-			log.Warn().Err(err).Msg("Failed to record first-start completion")
+	gone, err := s.leaveOut(ctx, in)
+	if err != nil {
+		log.Warn().Err(err).Msg("Could not remove the programs left out at install from the profile")
+		return
+	}
+	if err := in.Settle(ctx, dir, partPrograms); err != nil {
+		log.Warn().Err(err).Msg("Could not record that the programs left out at install were removed")
+	}
+	if len(gone) > 0 {
+		s.told(s.config.Profile(), "Removed programs left out at install: "+strs.And(gone)+".")
+	}
+}
+
+// leaveOut removes the programs the installer was told to leave out from the active profile, so no feature installs them on demand,
+// and returns the names the profile used before and uses no more.
+func (s *ShellPath) leaveOut(ctx context.Context, in install.Install) ([]string, error) {
+	if len(in.Stamp.Without) == 0 || s.packages == nil {
+		return nil, nil
+	}
+	before := s.used()
+	if _, err := s.packages.Remove(ctx, s.config, in.Stamp.Without, logged{}); err != nil {
+		return nil, err
+	}
+	after := s.used()
+	var gone []string
+	for _, name := range strs.Unique(in.Stamp.Without) {
+		if before[name] && !after[name] {
+			gone = append(gone, name)
 		}
 	}
+	return gone, nil
 }
 
-// leaveOut removes programs excluded during installation from the profile.
-func (s *ShellPath) leaveOut(ctx context.Context, in install.Install) error {
-	if len(in.Stamp.Without) == 0 {
-		return nil
+// used returns the programs and Python sets the active profile uses, by name. An unreadable store gives an empty map.
+func (s *ShellPath) used() map[string]bool {
+	out := map[string]bool{}
+	listed, err := s.packages.List(s.config)
+	if err != nil {
+		log.Debug().Err(err).Msg("Could not list the profile's programs")
+		return out
 	}
-	_, err := s.packages.Remove(ctx, s.config, in.Stamp.Without, logged{})
-	return err
+	for _, p := range listed {
+		if p.Used {
+			out[p.Name] = true
+		}
+	}
+	return out
 }
 
-// logged forwards package manager output from background first-start tasks to the logger.
+// logged sends the program store's lines during the tasks after an install to the log.
 type logged struct{}
 
 func (logged) Line(text string, tone packages.Tone) {
@@ -130,4 +184,4 @@ func (logged) Line(text string, tone packages.Tone) {
 
 func (logged) Status(string) {}
 
-func (logged) Terminal() (bool, int) { return false, 0 }
+func (logged) Live() bool { return false }

@@ -2,173 +2,318 @@ syntax = "proto3";
 
 package icebath.vault.v1;
 
-// Manages encrypted autofill items (accounts, cards, and addresses) stored locally or in external password managers without exposing secrets to the agent.
+import "icebath/options/v1/options.proto";
+
+// Manages the autofill vault: accounts, cards and addresses the agent fills into web pages without seeing a password or a card number.
+// Items live encrypted in the profile's own vault, or in a password manager the vault reads.
 service VaultService {
-  // Lists unlocked vault items, password manager sources, key storage location, and item schemas.
-  rpc List(ListRequest) returns (ListResponse);
-  // Adds a new item to the profile's local vault.
-  rpc Add(AddRequest) returns (AddResponse);
-  // Returns an item's editable fields without exposing secret values.
-  rpc Item(ItemRequest) returns (ItemResponse);
-  // Updates a single field on a local vault item.
-  rpc Change(ChangeRequest) returns (AddResponse);
-  // Deletes an item from the profile's local vault.
-  rpc Remove(RemoveRequest) returns (RemoveResponse);
-  // Enables or disables an external password manager source.
-  rpc SetSource(SetSourceRequest) returns (SetSourceResponse);
-  // Migrates the vault encryption key between the OS keychain and file storage after verifying the copy.
-  rpc MoveKey(MoveKeyRequest) returns (Key);
-  // Unlocks a password manager source for the current session using its master password.
-  rpc Unlock(UnlockRequest) returns (UnlockResponse);
-  // Locks one password manager source, or all sources when name is empty.
-  rpc Lock(LockRequest) returns (LockResponse);
+  // Lists the items of the profile's own vault and of every unlocked password manager, the password managers, where the vault key is,
+  // and the kinds of item with their fields and the steps a client asks them in.
+  rpc List(ListRequest) returns (ListResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Saves a new item in the profile's own vault. The site must start with https:// or http://. A request sent again with the same
+  // request_id gets the first answer and does nothing twice.
+  rpc Add(AddRequest) returns (AddResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Returns an item and, for an item of the profile's own vault, each of its fields: the value of a field that is not secret, and
+  // whether a secret field is set.
+  rpc Item(ItemRequest) returns (ItemResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Changes one field of an item in the profile's own vault. A site must start with https:// or http://.
+  rpc Change(ChangeRequest) returns (AddResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Removes an item from the profile's own vault. A request sent again with the same request_id gets the first answer and does nothing
+  // twice.
+  rpc Remove(RemoveRequest) returns (RemoveResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Turns a password manager on or off as a source of website accounts. Turning it off locks it.
+  rpc SetSource(SetSourceRequest) returns (SetSourceResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Moves the vault key between the system keychain and a file beside the vault, deleting the old copy only once the new one opens the
+  // vault. Before the first item is saved it sets where the key is made.
+  rpc MoveKey(MoveKeyRequest) returns (MoveKeyResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Unlocks a password manager with its master password until icebath stops or the unlock times out.
+  rpc Unlock(UnlockRequest) returns (UnlockResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Locks one password manager, or every password manager when name is empty.
+  rpc Lock(LockRequest) returns (LockResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
 }
 
 message ListRequest {
-  // Profile name; defaults to the active profile when empty.
+  // Profile to read; the caller's profile when empty.
   string profile = 1;
-  // Return only local vault items and source names, skipping slow external queries, source states, and key info.
+  // Return only the items of the profile's own vault and the names of the password managers, without asking any password manager,
+  // reading the key or listing the kinds.
   bool bare = 2;
 }
 
-// Autofill item metadata without secret values.
+// An item of the vault without any secret.
 message Item {
+  // Handle the agent and the calls of this service name the item by.
   string handle = 1;
-  // Originating source name.
+  // Name of the source the item is in: the profile's own vault or a password manager.
   string source = 2;
-  // Item category: login, payment, or address.
+  // Kind of item: login, payment or address.
   string kind = 3;
+  // Name of the item, such as "GitHub work account".
   string label = 4;
+  // Email, phone number or username a login signs in with; empty for other kinds.
   string identifier = 5;
+  // Site the item may be filled on, such as https://github.com.
   string origin = 6;
-  // True if stored in the local profile vault and editable here.
+  // The item is in the profile's own vault, so this service can change and remove it.
   bool local = 7;
+  // The login has an authenticator key, so its one-time codes are filled too.
   bool otp = 8;
 }
 
-// External password manager integration status.
+// A password manager the vault can read website accounts from.
 message Source {
+  // Name the calls of this service take, such as onepassword.
   string name = 1;
+  // Name for people, such as 1Password.
   string display_name = 2;
+  // on (in use), off (turned off) or missing (its program is not installed).
   string state = 3;
+  // In use and locked: it has to be unlocked before the agent signs in with it.
   bool locked = 4;
+  // In use without any unlock, such as with a service account token.
   bool ready = 5;
-  // Unavailability reason and setup instructions; empty when available or using default guidance.
+  // Why it is missing and how to install it; empty when it is not missing.
   string missing = 6;
 }
 
-// Encryption key storage location: file, keychain, or none before the first item is created.
+// Where the vault key is.
 message Key {
+  // file, keychain, or none before the first item is saved.
   string storage = 1;
+  // Key file beside the vault.
   string path = 2;
+  // Keychain service the key is saved under, when it is in the keychain.
   string service = 3;
+  // Keychain account the key is saved under, when it is in the keychain.
   string account = 4;
-  // Configured default target for new keys: file or keychain.
+  // Where a new key is made: file or keychain.
   string configured = 5;
-  // OS keychain backend name, or an unavailability reason.
+  // Name of this computer's keychain, or why it cannot be used.
   string keychain = 6;
-  // Keychain entry remaining if deletion failed during migration back to file storage.
+  // Keychain account of a copy a move to a file could not delete; empty when none is left.
   string keychain_left = 7;
+  // Places MoveKey can move the key to now: keychain, file, or both.
+  repeated string moves = 8;
 }
 
-// Schema definition for an item field beyond label and origin.
+// A value a field takes.
+message Choice {
+  // The value, such as email.
+  string value = 1;
+  // The value for people, such as "Email address". The identifier field of a login takes the title of the identifier_type chosen.
+  string title = 2;
+}
+
+// A field of an item.
 message Field {
+  // Field key, such as card_number, or label and origin for the name and the site every item has.
   string key = 1;
+  // The item cannot be saved without it.
   bool required = 2;
+  // Its value is never shown again once saved.
   bool secret = 3;
-  // Allowed enum values; empty for free-form text.
-  repeated string choices = 4;
+  // Field name for people, such as "Card number".
+  string title = 5;
+  // What to enter, such as "Enter the three- or four-digit code on your card."; empty when the title says it all.
+  string about = 6;
+  // Values the field takes; empty for free text.
+  repeated Choice choices = 7;
 }
 
+// One step of adding an item: a few fields asked together.
+message Step {
+  // Sentence shown above the fields.
+  string intro = 1;
+  // Keys of the fields asked in this step, in order.
+  repeated string keys = 2;
+}
+
+// A kind of item and how to add one.
 message Kind {
+  // Kind key: login, payment or address.
   string kind = 1;
+  // Fields of the kind beyond the name and the site, in order.
   repeated Field fields = 2;
+  // Kind name for people, such as "Card".
+  string title = 3;
+  // Steps that ask for everything an item of the kind holds, in order: the name and the site (the keys label and origin), then, for a
+  // login, how it signs in (identifier_type), then every field of the kind.
+  repeated Step steps = 4;
+  // What the kind is for, such as "Fill in card details at checkout".
+  string about = 5;
+  // The kind as a noun in a sentence, such as "card".
+  string noun = 6;
 }
 
 message ListResponse {
+  // Items in kind order (logins, cards, addresses), each source in its own order.
   repeated Item items = 1;
-  // Display names of password managers currently locked.
+  // Names of the password managers in use and locked.
   repeated string locked = 2;
+  // Every password manager the vault can read.
   repeated Source sources = 3;
+  // Where the vault key is.
   Key key = 4;
+  // Kinds of item, in the order a client offers them.
   repeated Kind kinds = 5;
+  // Fields every item has, whatever its kind: label (its name) and origin (its site). Add takes them as label and origin, Change by
+  // these keys.
+  repeated Field item_fields = 6;
 }
 
 message AddRequest {
+  // Profile to change; the caller's profile when empty.
   string profile = 1;
+  // Kind of item: login, payment or address.
   string kind = 2;
+  // Name of the item.
   string label = 3;
+  // Site the item may be filled on, starting with https:// or http://.
   string origin = 4;
+  // Field values by field key.
   map<string, string> values = 5;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 6;
 }
 
 message AddResponse {
+  // The item saved or changed.
   Item item = 1;
+  // What was done, in one sentence.
+  string note = 2;
 }
 
 message ItemRequest {
+  // Profile to read; the caller's profile when empty.
   string profile = 1;
+  // Handle of the item.
   string handle = 2;
 }
 
-// Field state for display: plaintext value for non-secrets, or presence flag for secrets.
+// One field of an item.
 message Value {
+  // The field.
   Field field = 1;
+  // Value of a field that is not secret; always empty for a secret field.
   string value = 2;
+  // The field has a value.
   bool set = 3;
 }
 
 message ItemResponse {
+  // The item.
   Item item = 1;
-  // All schema fields for local items; empty for external password manager items.
+  // Every field of an item of the profile's own vault; empty for an item of a password manager.
   repeated Value values = 2;
 }
 
 message ChangeRequest {
+  // Profile to change; the caller's profile when empty.
   string profile = 1;
+  // Handle of the item.
   string handle = 2;
-  // Field name ("label", "origin", or a schema field key).
+  // Field to change: label, origin, or a field key of the item's kind.
   string field = 3;
-  // Empty string clears an optional field.
+  // New value. An empty value clears a field that is not required.
   string value = 4;
 }
 
 message RemoveRequest {
+  // Profile to change; the caller's profile when empty.
   string profile = 1;
+  // Handle of the item.
   string handle = 2;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 3;
 }
 
 message RemoveResponse {
+  // The item was found and removed.
   bool removed = 1;
+  // What was done, in one sentence.
+  string note = 2;
 }
 
 message SetSourceRequest {
+  // Profile to change; the caller's profile when empty.
   string profile = 1;
+  // Password manager name.
   string name = 2;
+  // Use it, or stop using it when false.
   bool on = 3;
 }
 
 message SetSourceResponse {
+  // Password manager name for people.
   string display_name = 1;
+  // What was done, in one sentence.
+  string note = 2;
 }
 
 message MoveKeyRequest {
+  // Profile to change; the caller's profile when empty.
   string profile = 1;
-  // Target storage backend: "keychain" or "file".
+  // Where to keep the key: keychain or file.
   string to = 2;
 }
 
+message MoveKeyResponse {
+  // Where the key is now.
+  Key key = 1;
+  // What was done and what to know about it, such as what backups hold.
+  string note = 2;
+}
+
 message UnlockRequest {
+  // Profile whose password manager is unlocked; the caller's profile when empty.
   string profile = 1;
+  // Password manager name.
   string name = 2;
+  // Master password. It is kept in memory only, until icebath stops or the unlock times out.
   string master_password = 3;
 }
 
-message UnlockResponse {}
+message UnlockResponse {
+  // What was done, in one sentence.
+  string note = 1;
+}
 
 message LockRequest {
+  // Profile whose password managers are locked; the caller's profile when empty.
   string profile = 1;
+  // Password manager name; empty locks every password manager.
   string name = 2;
 }
 
-message LockResponse {}
+message LockResponse {
+  // What was done, in one sentence.
+  string note = 1;
+}

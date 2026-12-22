@@ -119,7 +119,7 @@ func (a *Agent) idleCheck(r *run) bool {
 // compactIdle runs a queued idle summary under the session turn. It applies the gates a reply's start applies to an idle session,
 // on the stored messages: the policy has passed since the last write, the session is larger than what its last summary left plus
 // the summary floor, no summary cooldown holds, and the provider does not keep the session itself. Every refusal and failure is
-// quiet, because nobody is waiting for this job; the next reply's own idle check still runs.
+// quiet, because nobody is waiting for this job, and the next reply's own idle check still runs.
 func (a *Agent) compactIdle(ctx context.Context, r *run) error {
 	r.mu.Lock()
 	waiting := slices.ContainsFunc(r.queue, func(q queued) bool { return q.compact == nil })
@@ -185,7 +185,7 @@ func (a *Agent) compactIdle(ctx context.Context, r *run) error {
 	r.muted = true
 	r.mu.Unlock()
 	if _, err := a.compress(ctx, r, settings, env, engine, compressing{trigger: "idle", tokens: tokens}); err != nil && ctx.Err() == nil {
-		log.Warn().Str("session", r.sessionID()).Err(err).Msg("Background idle compaction failed; the next reply checks the session again")
+		log.Warn().Str("session", r.sessionID()).Err(err).Msg("Background idle compaction failed, so the next reply checks the session again")
 	}
 	return nil
 }

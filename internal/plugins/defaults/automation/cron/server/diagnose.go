@@ -18,7 +18,7 @@ type Issue struct {
 	Job, Name string
 	// Problem says what is wrong, Detail adds the evidence, and Fix what to do about it.
 	Problem, Detail, Fix string
-	// Severe marks a problem that stops the job from running or delivering; others are warnings.
+	// Severe marks a problem that stops the job from running or delivering. Others are warnings.
 	Severe bool
 	// Key identifies the problem for the job across checks.
 	Key string
@@ -43,7 +43,7 @@ func (s *Scheduler) problemsOf(cfg *config.Config, job *Job, now time.Time) []Is
 	issue := func(key, problem, detail, fix string, severe bool) Issue {
 		return Issue{Job: job.ID, Name: name, Problem: problem, Detail: detail, Fix: fix, Severe: severe, Key: key + ":" + job.ID}
 	}
-	open := "Open " + name + " in /cron to view its runs."
+	open := "Read its runs with /cron runs " + job.ID + "."
 	var out []Issue
 	active := job.Runnable()
 	switch {
@@ -62,9 +62,9 @@ func (s *Scheduler) problemsOf(cfg *config.Config, job *Job, now time.Time) []Is
 	}
 	if job.LastFireError != "" {
 		out = append(out, issue("held", "The last due run of "+name+" was held at "+job.LastFireErrorAt.Local().Format(time.DateTime),
-			job.LastFireError, "It runs at the next check that can start it; run it now with /cron run "+job.ID+".", false))
+			job.LastFireError, "It runs at the next check that can start it. Run it now with /cron run "+job.ID+".", false))
 	}
-	// A run that started well past the instant it served was a catch-up; the note clears at the next on-time run.
+	// A run that started well past the instant it served was a catch-up. The note clears at the next on-time run.
 	allowed := grace(job, cfg.GetDuration(cronconfig.Grace), jobZone(job, zone(cfg)))
 	if !job.Fired.IsZero() && !job.LastRunAt.Before(job.Fired) && job.LastRunAt.Sub(job.Fired) > allowed {
 		out = append(out, issue("late", name+" last ran as a catch-up, "+strs.Span(job.LastRunAt.Sub(job.Fired).Round(time.Minute))+" late",
@@ -88,7 +88,7 @@ func (s *Scheduler) problemsOf(cfg *config.Config, job *Job, now time.Time) []Is
 	}
 	if job.Timezone != "" {
 		if _, err := time.LoadLocation(job.Timezone); err != nil {
-			out = append(out, issue("zone", "Invalid time zone for "+name+"; falling back to profile time zone", job.Timezone,
+			out = append(out, issue("zone", "Invalid time zone for "+name+", so it uses the profile time zone", job.Timezone,
 				"Set a valid time zone such as Europe/Paris for "+name+" in /cron.", false))
 		}
 	}

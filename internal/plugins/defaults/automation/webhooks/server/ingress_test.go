@@ -21,6 +21,8 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/sessions/authority"
 	"github.com/nickheyer/icebath/v2/internal/tools"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	webhooksv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/webhooks/v1"
+	"github.com/nickheyer/icebath/v2/pkg/hooksig"
 )
 
 func TestListenerRecoversHeldEventsAfterRestart(t *testing.T) {
@@ -194,6 +196,9 @@ func testService(t *testing.T) (*config.Config, *runner.Runner, *Service) {
 	t.Cleanup(func() { s.groups.stop("", func(*arrival, []string) {}) })
 	return cfg, host, s
 }
+
+// journalOf returns the delivery journal of cfg's profile with no change carrier, for a test that reads or writes it directly.
+func journalOf(cfg *config.Config) journal { return journal{cfg: cfg} }
 
 func saveHook(t *testing.T, cfg *config.Config, hook *Hook) {
 	t.Helper()
@@ -527,6 +532,30 @@ func TestPrepareKeepsAScriptResultForTheSameScript(t *testing.T) {
 	}
 	if gotMap, _ := arr3.payload.(map[string]any); gotMap["raw"] != "orig" || gotMap["shaped"] != nil {
 		t.Errorf("cleared script payload = %v, want raw payload only", arr3.payload)
+	}
+}
+
+// TestATestEventNamesTheFirstEventTypeTheWebhookAccepts verifies that Test without an event type sends the first event type the webhook
+// accepts, so a webhook that filters event types runs its test instead of ignoring it, and sends test to a webhook that accepts every
+// event type.
+func TestATestEventNamesTheFirstEventTypeTheWebhookAccepts(t *testing.T) {
+	cfg, host, s := testService(t)
+	drv := newFakeDriver()
+	host.Register(drv)
+	created := time.Now().UTC()
+	saveHook(t, cfg, &Hook{Name: "releases", Secret: "secret-a", Scheme: hooksig.Generic, Events: []string{"release", "push"},
+		Created: created})
+	saveHook(t, cfg, &Hook{Name: "anything", Secret: "secret-b", Scheme: hooksig.Generic, Created: created})
+	for name, want := range map[string]string{"releases": "release", "anything": "test"} {
+		tested, err := service{hooks: s}.Test(t.Context(), &webhooksv1.TestRequest{Name: name})
+		if err != nil || tested.GetStatus() != http.StatusAccepted {
+			t.Fatalf("testing %s = %+v, %v, want the test event accepted", name, tested, err)
+		}
+		drv.wait(t)
+		events, err := s.Events(cfg, name)
+		if err != nil || len(events) == 0 || events[0].Event != want {
+			t.Errorf("the test of %s was journaled as %+v, %v, want event type %s", name, events, err, want)
+		}
 	}
 }
 

@@ -105,8 +105,8 @@ func TestDeletedSidecarHoldersFindsNoneWhileTheLogStays(t *testing.T) {
 	if holders, err := OwnDeletedSidecars(path); len(holders) != 0 || err != nil {
 		t.Errorf("OwnDeletedSidecars with active WAL = (%v, %v); expected empty", holders, err)
 	}
-	if err := RefuseDeletedGeneration(path); err != nil {
-		t.Errorf("RefuseDeletedGeneration with active WAL = %v; expected nil", err)
+	if err := refuseDeletedGeneration(path); err != nil {
+		t.Errorf("refuseDeletedGeneration with active WAL = %v; expected nil", err)
 	}
 }
 
@@ -158,10 +158,10 @@ func TestSidecarWatchedSpellsTheLinkedFolder(t *testing.T) {
 			t.Errorf("sidecarWatched retained deleted marker in %s", spelling)
 		}
 	}
-	if err := RefuseDeletedGeneration(path); err != nil {
-		t.Errorf("RefuseDeletedGeneration(missing) = %v; expected nil", err)
+	if err := refuseDeletedGeneration(path); err != nil {
+		t.Errorf("refuseDeletedGeneration(missing) = %v; expected nil", err)
 	}
 	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
-		t.Errorf("RefuseDeletedGeneration created file at %s", path)
+		t.Errorf("refuseDeletedGeneration created file at %s", path)
 	}
 }

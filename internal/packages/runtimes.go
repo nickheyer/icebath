@@ -99,7 +99,7 @@ func pnpm(pin Pin) Package {
 	}
 }
 
-// just defines the just command runner from its GitHub releases; the Linux builds are static musl executables, which Termux runs too.
+// just defines the just command runner from its GitHub releases. The Linux builds are static musl executables, which Termux runs too.
 func just(pin Pin) Package {
 	return Package{
 		Name: Just, About: "Runs project tasks from a justfile", Feature: "Code", Optional: true, Pin: pin, Linked: []string{"just"},
@@ -290,7 +290,7 @@ func npmEnv(cache, home string, base map[string]string) map[string]string {
 		env[k] = v
 	}
 	env["npm_config_cache"] = cache
-	// The user's npmrc (registry, auth) still applies; icebath's own npmrc replaces ~/.npmrc when it exists.
+	// The user's npmrc (registry, auth) still applies. icebath's own npmrc replaces ~/.npmrc when it exists.
 	if npmrc := userNpmrc(func(name string) string { return getenvFold(base, name) }, home); npmrc != "" && fsx.IsFile(npmrc) {
 		env["npm_config_userconfig"] = npmrc
 	}
@@ -343,7 +343,7 @@ func (b *Build) npmGlobal(node, cli, archive string, flags ...string) (int, stri
 func (b *Build) NpmInstall(name, archive string) error {
 	node, err := b.Binary(Node)
 	if err != nil || node == "" || !fsx.IsFile(node) {
-		return Failure(name, name+" requires Node, which is not installed.", "Install node in /programs first.")
+		return Failure(name, name+" requires Node, which is not installed.", "Install it first with /programs install "+Node+".")
 	}
 	entry, err := b.Entry(NPM)
 	if err != nil {
@@ -351,14 +351,14 @@ func (b *Build) NpmInstall(name, archive string) error {
 	}
 	cli := npmCLI(entry, b.Target)
 	if !fsx.IsFile(cli) {
-		return Failure(name, "Installed npm is missing npm-cli.js.", "Run Check in /programs to reinstall it.")
+		return Failure(name, "Installed npm is missing npm-cli.js.", "/programs check "+NPM+" reinstalls it.")
 	}
 	code, output, err := b.npmGlobal(node, cli, archive, "--omit=dev")
 	if err != nil || code == 0 {
 		return err
 	}
 	failure := Failure(name, fmt.Sprintf("npm failed to install %s (exit code %d).", name, code),
-		"Check network access to the npm registry, then reinstall "+name+" in /programs.")
+		"Check network access to the npm registry, then reinstall it with /programs install "+name+".")
 	failure.Log = output
 	return failure
 }
@@ -385,7 +385,7 @@ func npm(pin Pin) Package {
 			}
 			nodeBin, err := b.Binary(Node)
 			if err != nil || nodeBin == "" || !fsx.IsFile(nodeBin) {
-				return Failure(NPM, "npm requires Node, which is not installed.", "Install node in /programs first.")
+				return Failure(NPM, "npm requires Node, which is not installed.", "Install it first with /programs install "+Node+".")
 			}
 			entry, err := b.Entry(Node)
 			if err != nil {
@@ -394,7 +394,7 @@ func npm(pin Pin) Package {
 			cli := npmCLI(entry, b.Target)
 			if !fsx.IsFile(cli) {
 				return Failure(NPM, "Installed Node is missing its bundled npm-cli.js.",
-					"Run Check in /programs to reinstall it.")
+					"/programs check "+Node+" reinstalls it.")
 			}
 			code, output, err := b.npmGlobal(nodeBin, cli, archive, "--offline", "--ignore-scripts")
 			if err != nil || code == 0 {
@@ -476,7 +476,7 @@ func git(pin Pin) Package {
 		Unpack: func(b *Build, archive string) error {
 			if runtime.GOOS != "windows" {
 				return Failure(Git, "The pinned archive is a PortableGit installer, which only runs on Windows.",
-					"Build git for Windows on a Windows system; other platforms use system git.")
+					"Build git for Windows on a Windows system. Other systems use their own git.")
 			}
 			removeQuiet(b.Dir)
 			if err := os.MkdirAll(b.Dir, 0o777); err != nil {

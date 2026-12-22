@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/langfuse/v1/langfusev1connect"
 )
 
 // captures returns the available trace content capture options.
@@ -26,6 +27,12 @@ func Register(cfg *config.Config) {
 		About: "Export session traces",
 		Group: config.GroupSessions,
 		Order: 70,
+		Domain: &config.Domain{
+			Domain:  Key,
+			Service: langfusev1connect.LangfuseServiceName,
+			RPCs:    []string{"Status", "Watch", "Switch", "Test", "Flush"},
+			Label:   "Langfuse",
+		},
 		Settings: []config.Setting{
 			{Key: Enabled, Title: "Send traces", About: "Export session activity and content to your Langfuse project.",
 				Help: "Sends prompts, replies, tool calls, and results to the URL below. Requires both keys and explicit enablement.", Default: false, Slash: "langfuse"},

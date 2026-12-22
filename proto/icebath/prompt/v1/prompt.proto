@@ -2,44 +2,70 @@ syntax = "proto3";
 
 package icebath.prompt.v1;
 
+import "icebath/options/v1/options.proto";
+
+// The system prompt of a session: how large each part of it is for a new session, and the surfaces it can be built for.
 service PromptService {
   // Returns the byte and character breakdown of the system prompt and tool schemas for a new session.
-  rpc Size(SizeRequest) returns (SizeResponse);
+  rpc Size(SizeRequest) returns (SizeResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Lists the surfaces a session prompt can be built for, each with the title a client lists it under, so a client offers a preview of
+  // the prompt on each, and says which surface a session the caller starts without naming one runs on.
+  rpc Surfaces(SurfacesRequest) returns (SurfacesResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
 }
 
+// Asks for the prompt a new session would start with.
 message SizeRequest {
-  // Target working directory for the session.
+  // Working folder of the session. Empty builds the prompt of a session with no folder, so no project instructions are read.
   string directory = 1;
-  // Client platform identifier (for example, "tui" or "cli").
+  // Surface the session would run on, such as one Surfaces lists or the name of a chat app. Empty builds the prompt for the surface a
+  // session the caller starts without naming one runs on (SurfacesResponse.caller).
   string platform = 2;
 }
 
 // Prompt section and its size metrics.
 message Part {
+  // Name of the section, or of the tier for a tier total.
   string name = 1;
   // Prompt cache tier (for example, "stable").
   string tier = 2;
+  // Size in characters.
   int64 chars = 3;
+  // Size in bytes of UTF-8.
   int64 bytes = 4;
 }
 
 // Toolset group and total schema size.
 message Toolset {
+  // Name of the toolset the tools come from, or "(unknown)".
   string name = 1;
+  // Number of tools of the toolset the session is offered.
   int64 tools = 2;
+  // Bytes of compact JSON of the schemas of those tools.
   int64 bytes = 3;
 }
 
+// The prompt a new session would start with, and how large each part of it is.
 message SizeResponse {
+  // Surface the prompt was built for.
   string platform = 1;
+  // Model the session would use.
   string model = 2;
+  // Size of the whole prompt in characters.
   int64 chars = 3;
+  // Size of the whole prompt in bytes of UTF-8.
   int64 bytes = 4;
   // Prompt sections in transmission order.
   repeated Part sections = 5;
   // Size totals grouped by cache tier, stable first.
   repeated Part tiers = 6;
+  // Number of tools the session is offered.
   int64 tools = 7;
+  // Bytes of compact JSON of the whole array of tool schemas.
   int64 tool_bytes = 8;
   // Toolsets ordered from largest to smallest.
   repeated Toolset toolsets = 9;
@@ -49,7 +75,9 @@ message SizeResponse {
 
 // Candidate context file such as AGENTS.md or SOUL.md.
 message ContextFile {
+  // What the file is to the prompt, such as "Project instructions".
   string label = 1;
+  // Absolute path of the file.
   string path = 2;
   // Character and estimated token counts.
   int64 chars = 3;
@@ -58,4 +86,27 @@ message ContextFile {
   bool loaded = 5;
   // Resolution status: loaded, truncated, flagged, shadowed, blocked, empty, unreadable, or skipped.
   string status = 6;
+}
+
+// Asks for the surfaces a session prompt can be built for.
+message SurfacesRequest {}
+
+// A surface a session prompt can be built for.
+message Surface {
+  // Surface name, as SizeRequest.platform takes it: "local" for a client that names no kind, a client kind ("desktop", "webapp", "tui",
+  // "mobile", "cli"), or another caller icebath knows by name ("acp", "api_server", "mcp", "cron").
+  string name = 1;
+  // Title a client lists the surface under, in English.
+  string title = 2;
+}
+
+// The surfaces a session prompt can be built for.
+message SurfacesResponse {
+  // Every surface, first the one of a client that names no kind, then the client kinds, then the other callers.
+  repeated Surface surfaces = 1;
+  // Surface a session is recorded under when whoever made it named none and its window declared no client kind: "local", never a
+  // terminal.
+  string unstated = 2;
+  // Surface a session the calling window starts without naming one runs on: the client kind the window declared, else unstated.
+  string caller = 3;
 }

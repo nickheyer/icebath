@@ -11,6 +11,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/bots/mail"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/bots/relay"
 	"github.com/nickheyer/icebath/v2/internal/slash"
+	"github.com/nickheyer/icebath/v2/pkg/lang"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
@@ -20,11 +21,11 @@ const (
 	mostWait = 600
 )
 
-// Subcommand summary for /bots usage errors
-const overview = "[list|show|messages|message|deliveries|send|stop|resend|add|title|remove|chat|fresh|unpause|help] ..."
+// Usage is the /bots usage summary: every subcommand in help order, shown with the command and on invalid subcommands.
+const Usage = "[list|show|messages|message|deliveries|send|stop|resend|add|title|remove|chat|fresh|unpause|help] ..."
 
 // Help overview printed by /bots help
-const guide = "**/bots** — manage bots and exchange messages with local or remote bots.\n" +
+const guide = "**/bots**: manage bots and exchange messages with local or remote bots.\n" +
 	"\n" +
 	"  `list`                         List local and peer bots with message status\n" +
 	"  `show <bot>`                   Show a bot's role, session and recent messages\n" +
@@ -91,11 +92,11 @@ func (v *Verbs) Run(ctx context.Context, from From, words string) (string, bool,
 	return v.answered(ctx, from, words)
 }
 
-// Parses and executes a /bots command line.
+// Parses and executes a /bots command.
 func (v *Verbs) answered(ctx context.Context, from From, line string) (string, bool, error) {
 	words, err := strs.Chat(line)
 	if err != nil {
-		return wrong(overview, err.Error())
+		return wrong(Usage, err.Error())
 	}
 	if len(words) > 0 && slash.Helping(words[0].Text) {
 		if len(words) == 1 {
@@ -141,7 +142,7 @@ func wrong(usage, why string) (string, bool, error) {
 
 // Formats an unknown subcommand error for /bots.
 func unknown(word string) (string, bool, error) {
-	return wrong(overview, fmt.Sprintf("/bots has no command %s. Use /bots help to list commands.", strs.Typed(word)))
+	return wrong(Usage, fmt.Sprintf("/bots has no command %s. Use /bots help to list commands.", strs.Typed(word)))
 }
 
 // Finds a /bots subcommand by primary name or alias.
@@ -254,7 +255,7 @@ func botLine(listed Listed) string {
 	bot := listed.Bot
 	out := fmt.Sprintf("- **%s** `@%s`", bot.Name, bot.Handle)
 	if bot.Role != "" && bot.Role != bot.Name {
-		out += " — " + bot.Role
+		out += ": " + bot.Role
 	}
 	return out + " (" + state(listed) + ")"
 }
@@ -441,7 +442,7 @@ func (v *Verbs) delivering(c *call) (string, error) {
 		case row.State == "failed" && row.Reason == mail.Unsure:
 			label += ", outcome unknown, so do not resend"
 		case row.State == "failed":
-			label += ": " + strs.Line(strs.Filled(row.Error, row.Reason))
+			label += ": " + strs.Line(strs.Filled(row.Error, reasoned(lang.English(), row.Reason)))
 		}
 		lines[i] = fmt.Sprintf("- `%s` %s → @%s, %s: %s", d.ID, when(d.Updated), mail.HandleOf(d.Target), label, row.Preview)
 	}
@@ -467,6 +468,8 @@ func whole(d mail.Delivery) string {
 		b.WriteString("\n\n**Reply**\n" + d.Reply)
 	case d.Error != "":
 		b.WriteString("\n\n" + d.Error)
+	case d.Reason != "":
+		b.WriteString("\n\n" + reasoned(lang.English(), d.Reason))
 	}
 	return b.String()
 }
@@ -550,7 +553,7 @@ func (v *Verbs) titling(c *call) (string, error) {
 	if len(c.Words) == 0 {
 		return "", c.Wrong("Provide the bot, then its title. Omit the title to clear it.")
 	}
-	bot, err := v.local(c.Words[0])
+	bot, err := v.local(c.ctx, c.Words[0])
 	if err != nil {
 		return "", err
 	}

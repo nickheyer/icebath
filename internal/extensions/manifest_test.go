@@ -4,7 +4,43 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/fstest"
+
+	"github.com/nickheyer/icebath/v2/internal/extensions/manifests"
 )
+
+// TestStylesAreIgnored verifies that an extension naming style files under the key styles, or holding a styles folder of them, is read
+// without them and carries the warning that extensions carry no styles exactly once, and that an extension without either carries none.
+func TestStylesAreIgnored(t *testing.T) {
+	native := "name: clock\nversion: 1.0.0\ncommands:\n  - {name: now, prompt: 'What time is it?'}\n"
+	style := &fstest.MapFile{Data: []byte("name: dusk\ncolors:\n  accent: '#ff8800'\n")}
+	for name, c := range map[string]struct {
+		files   fstest.MapFS
+		ignored bool
+	}{
+		"named": {fstest.MapFS{ManifestFile: {Data: []byte(native + "styles: [styles/dusk.yaml, ../outside.yaml]\n")}}, true},
+		"held":  {fstest.MapFS{ManifestFile: {Data: []byte(native)}, "styles/dusk.yaml": style}, true},
+		"named and held": {fstest.MapFS{ManifestFile: {Data: []byte(native + "styles: [styles/dusk.yaml]\n")},
+			"styles/dusk.yaml": style}, true},
+		"portable and held": {fstest.MapFS{portableFile: {Data: []byte(`{"name": "clock", "version": "1.0.0"}`)},
+			"styles/dusk.yaml": style}, true},
+		"none":              {fstest.MapFS{ManifestFile: {Data: []byte(native)}, "styles/notes.md": {Data: []byte("# Notes\n")}}, false},
+		"portable and none": {fstest.MapFS{portableFile: {Data: []byte(`{"name": "clock", "version": "1.0.0"}`)}}, false},
+	} {
+		m, err := readManifest(c.files, name)
+		if err != nil {
+			t.Errorf("%s: readManifest() error = %v, want the manifest read without its styles", name, err)
+			continue
+		}
+		var want []string
+		if c.ignored {
+			want = []string{manifests.NoStyles}
+		}
+		if !slices.Equal(m.Ignored, want) {
+			t.Errorf("%s: Ignored = %q, want %q", name, m.Ignored, want)
+		}
+	}
+}
 
 // TestKeyedRewritesEveryExpandedField verifies that a package naming another server's API key anywhere the MCP host expands it, in any
 // spelling the host reads, has the reference rewritten to the key of its own server, and that install consent sees it.

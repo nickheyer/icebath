@@ -39,7 +39,7 @@ func (s *Store) Prepare(ctx context.Context, task Task) (Workspace, error) {
 			err = os.MkdirAll(workspace.Path, 0o777)
 		}
 	default:
-		err = fmt.Errorf("Task %s has invalid workspace kind %s; expected scratch, dir, or worktree.", task.ID, kind)
+		err = fmt.Errorf("Task %s has workspace kind %s, which is not scratch, dir, or worktree.", task.ID, kind)
 	}
 	if err != nil {
 		return Workspace{}, err
@@ -247,7 +247,7 @@ func (s *Store) runGit(ctx context.Context, cfg *config.Config, dir string, limi
 	args ...string) (runner.Ran, error) {
 	host := s.boards.Host()
 	if host == nil {
-		return runner.Ran{Code: -1}, errors.New("Command execution is disabled in this instance; git did not run.")
+		return runner.Ran{Code: -1}, errors.New("Command execution is disabled on this server, so git did not run.")
 	}
 	// The macOS developer tools placeholder at /usr/bin/git opens an install dialog and fails, so it is refused before it is launched.
 	if !git.UsableCommand("git", nil, dir) {
@@ -264,7 +264,7 @@ func (s *Store) runGit(ctx context.Context, cfg *config.Config, dir string, limi
 func (s *Store) repoGit(ctx context.Context, cfg *config.Config, repo string, limit time.Duration, args ...string) (runner.Ran, error) {
 	env := git.RepoEnv(ctx, nil, repo)
 	if env == nil {
-		return runner.Ran{Code: -1}, errors.New("Repository filter settings could not be verified safely; git did not run.")
+		return runner.Ran{Code: -1}, errors.New("Repository filter settings could not be verified safely, so git did not run.")
 	}
 	settings := map[string]string{}
 	for name, value := range env {

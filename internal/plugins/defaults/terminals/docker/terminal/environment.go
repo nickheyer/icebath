@@ -424,7 +424,7 @@ func (c *container) attach(ctx context.Context) bool {
 		switch {
 		case !c.o.pinned:
 			about.Warn().Msg("Existing container uses a different image because the default Docker image changed. Keeping existing sandbox. " +
-				"Set Image on the Docker page of /sandbox to switch (files in /root and /workspace are preserved), or set it to the " +
+				"Set Image in the Docker settings of /sandbox to switch (files in /root and /workspace are preserved), or set it to the " +
 				"current image to silence this warning.")
 		case !imageReady(ctx, c.docker, image, shown):
 			about.Warn().Msg("Existing container uses a different image, and the new image could not be pulled; keeping current sandbox.")
@@ -436,7 +436,7 @@ func (c *container) attach(ctx context.Context) bool {
 		if mode := inspectValue(ctx, c.docker, id, "{{.HostConfig.NetworkMode}}", "docker inspect NetworkMode"); mode != "none" {
 			about := log.With().Str("container", short(id)).Str("mode", cmp.Or(mode, "unknown")).Str("task", task).Str("profile", profile).
 				Logger()
-			return remove(about, "Existing container has network access while Network is disabled on the Docker page; removing and starting a fresh container.")
+			return remove(about, "Existing container has network access while Network is disabled in the Docker settings, so it is removed and a fresh container starts.")
 		}
 	} else if c.proxyNetwork != "" {
 		if mode := inspectValue(ctx, c.docker, id, "{{.HostConfig.NetworkMode}}", "docker inspect NetworkMode"); mode != c.proxyNetwork {
@@ -726,7 +726,7 @@ func (c *container) follow(ctx context.Context) error {
 	if c.current() == "" {
 		return nil
 	}
-	log.Info().Str("from", shown).Str("to", told).Msg("Image on the Docker page changed; recreating sandbox")
+	log.Info().Str("from", shown).Str("to", told).Msg("Image in the Docker settings changed, so the sandbox is created again")
 	c.r.remove(ctx, cfg, c.docker, c.take(), c.binds)
 	c.mu.Lock()
 	c.image, c.shown = want, told

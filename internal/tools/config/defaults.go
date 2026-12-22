@@ -2,7 +2,6 @@ package config
 
 import (
 	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/pkg/pictures"
 )
 
 // Register registers tool and tool-search configuration sections. awaying, given once, reports a place name places does not list now that
@@ -80,16 +79,6 @@ func Register(cfg *config.Config, tools func() []config.Option, sets func(values
 			{Key: Held, Title: "Restrict toolsets", About: "Restrict sessions to listed toolsets.", Default: false,
 				Internal: true},
 			{Key: Only, Title: "Allowed toolsets", About: "Permitted toolsets for the session.", Default: []string{}, Internal: true},
-			{Key: InlineDiffs, Title: "Diffs", About: "Show file changes as diffs.", Default: true},
-			{Key: InlineImages, Title: "Images", About: "Terminal inline image protocol.",
-				Default: pictures.Auto, Clients: []string{config.ClientTUI},
-				Options: config.Options(
-					config.Option{Value: pictures.Auto, Title: "Automatic", About: "Best supported format"},
-					config.Option{Value: pictures.Kitty, Title: "Kitty", About: "Kitty graphics protocol"},
-					config.Option{Value: pictures.Sixel, Title: "Sixel", About: "Sixel graphics protocol"},
-					config.Option{Value: pictures.ITerm, Title: "iTerm2", About: "iTerm2 inline images"},
-					config.Option{Value: pictures.Blocks, Title: "Blocks", About: "Unicode color blocks"},
-					config.Option{Value: pictures.Off, Title: "Off", About: "Show file paths only"})},
 			{Key: EditApproval, Title: "Edit approval", About: "Confirm before editing files.",
 				Default: EditsWorkspace,
 				Options: config.Options(Edits()...)},

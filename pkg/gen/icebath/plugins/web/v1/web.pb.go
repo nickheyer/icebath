@@ -7,6 +7,7 @@
 package webv1
 
 import (
+	_ "github.com/nickheyer/icebath/v2/pkg/gen/icebath/options/v1"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	reflect "reflect"
@@ -704,7 +705,7 @@ var File_icebath_plugins_web_v1_web_proto protoreflect.FileDescriptor
 
 const file_icebath_plugins_web_v1_web_proto_rawDesc = "" +
 	"\n" +
-	" icebath/plugins/web/v1/web.proto\x12\x16icebath.plugins.web.v1\"\xf4\x01\n" +
+	" icebath/plugins/web/v1/web.proto\x12\x16icebath.plugins.web.v1\x1a icebath/options/v1/options.proto\"\xf4\x01\n" +
 	"\x04Plan\x12\x14\n" +
 	"\x05title\x18\x01 \x01(\tR\x05title\x12\x14\n" +
 	"\x05badge\x18\x02 \x01(\tR\x05badge\x12 \n" +
@@ -767,11 +768,11 @@ const file_icebath_plugins_web_v1_web_proto_rawDesc = "" +
 	"\bUSE_BOTH\x10\x01\x12\x0e\n" +
 	"\n" +
 	"USE_SEARCH\x10\x02\x12\r\n" +
-	"\tUSE_PAGES\x10\x032\xb8\x01\n" +
+	"\tUSE_PAGES\x10\x032\xca\x01\n" +
 	"\n" +
-	"WebService\x12Q\n" +
-	"\x04List\x12#.icebath.plugins.web.v1.ListRequest\x1a$.icebath.plugins.web.v1.ListResponse\x12W\n" +
-	"\x06Choose\x12%.icebath.plugins.web.v1.ChooseRequest\x1a&.icebath.plugins.web.v1.ChooseResponseB\xe7\x01\n" +
+	"WebService\x12Z\n" +
+	"\x04List\x12#.icebath.plugins.web.v1.ListRequest\x1a$.icebath.plugins.web.v1.ListResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12`\n" +
+	"\x06Choose\x12%.icebath.plugins.web.v1.ChooseRequest\x1a&.icebath.plugins.web.v1.ChooseResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02B\xe7\x01\n" +
 	"\x1acom.icebath.plugins.web.v1B\bWebProtoP\x01ZDgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/web/v1;webv1\xa2\x02\x03IPW\xaa\x02\x16Icebath.Plugins.Web.V1\xca\x02\x16Icebath\\Plugins\\Web\\V1\xe2\x02\"Icebath\\Plugins\\Web\\V1\\GPBMetadata\xea\x02\x19Icebath::Plugins::Web::V1b\x06proto3"
 
 var (

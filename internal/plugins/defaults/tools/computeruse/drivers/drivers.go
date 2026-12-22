@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"context"
 	"fmt"
-	"io"
 	"slices"
 	"strings"
 
@@ -50,8 +49,11 @@ type Driver struct {
 	Available func(ctx context.Context, cfg *config.Config) bool
 	// Open creates an unstarted backend for one session in a permission mode.
 	Open func(cfg *config.Config, session, mode string) (Backend, error)
-	// Doctor runs the driver's own health checks and returns the exit code, or is nil when the driver ships none.
-	Doctor func(ctx context.Context, cfg *config.Config, say cua.Say, out io.Writer, include, skip []string, asJSON bool) (int, error)
+	// Running reports whether the driver's own process runs now. Nil for the built-in cua-driver, since each session starts its program.
+	Running func(cfg *config.Config) bool
+	// Doctor runs the driver's own health checks, limited to the checks include names when it names any and without those skip names.
+	// Nil when the driver does not ship any.
+	Doctor func(ctx context.Context, cfg *config.Config, include, skip []string) (*computerusev1.DoctorResponse, error)
 }
 
 // Builtin reports whether d is the cua-driver built into icebath.
@@ -70,10 +72,10 @@ func (m *Missing) Error() string {
 	choices := strings.Join(m.Choices, ", ")
 	if m.Problem != "" {
 		return fmt.Sprintf("The computer use driver %q is not available because %s. The drivers you can select are: %s. Check the extension "+
-			"in /extensions, or choose another Driver in computer use settings.", m.Name, strings.TrimSuffix(m.Problem, "."), choices)
+			"with /extensions, or set %s to another driver.", m.Name, strings.TrimSuffix(m.Problem, "."), choices, cuconfig.Backend)
 	}
 	return fmt.Sprintf("The computer use driver %q is not installed. The drivers you can select are: %s. Install the extension that "+
-		"provides it in /extensions, or choose another Driver in computer use settings.", m.Name, choices)
+		"provides it with /extensions, or set %s to another driver.", m.Name, choices, cuconfig.Backend)
 }
 
 // Catalog lists the built-in driver and the drivers provided by a profile's extensions.
@@ -115,7 +117,7 @@ func (c *Catalog) builtin() Driver {
 			// Sandboxed desktops provide cua-driver inside the container.
 			return installed || c.cua.Desktop.InSandbox(cfg)
 		},
-		Open: func(cfg *config.Config, _, mode string) (Backend, error) { return c.cua.Backend(cfg, mode) }}
+		Open: func(cfg *config.Config, _, mode string) (Backend, error) { return c.cua.Backend(cfg, mode) }, Doctor: c.cua.Doctor}
 }
 
 // List returns the built-in driver first, then extension drivers in extension name order. The built-in name wins on a collision.

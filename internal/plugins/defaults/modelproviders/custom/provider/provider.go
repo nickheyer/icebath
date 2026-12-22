@@ -22,7 +22,6 @@ func (s specs) Specs() []provider.Spec {
 	return []provider.Spec{{
 		Name:        customconfig.Name,
 		Wording:     wording,
-		Rank:        10,
 		DisplayName: customconfig.Title,
 		Description: "A self-hosted or rented model server",
 		Mode:        provider.ModeChatCompletions,

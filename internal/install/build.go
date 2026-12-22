@@ -84,6 +84,10 @@ var running = sync.OnceValue(func() Build {
 	b := Build{OS: runtime.GOOS, Arch: runtime.GOARCH, Go: runtime.Version()}
 	if info, ok := debug.ReadBuildInfo(); ok {
 		b = fromInfo(info)
+		if info.Main.Path != mainModule {
+			// A program that runs an icebath server in its own process: its own version and commit are not icebath's.
+			b = within(info, b)
+		}
 	}
 	if rest, ok := bytes.CutPrefix([]byte(built), builtStart()); ok {
 		if g, ok := givenOf(rest); ok {
@@ -155,6 +159,24 @@ func fromInfo(info *debug.BuildInfo) Build {
 	}
 	if strings.HasSuffix(info.Main.Version, "+dirty") {
 		b.Modified = true
+	}
+	return b
+}
+
+// within returns b with the version of the icebath module the program info describes was built with, as its dependency on the module
+// names it, and none of the program's own commit, commit time or modified state.
+func within(info *debug.BuildInfo, b Build) Build {
+	b.Version, b.Commit, b.Time, b.Modified = "", "", time.Time{}, false
+	for _, dep := range info.Deps {
+		if dep.Path != mainModule {
+			continue
+		}
+		if dep.Replace != nil {
+			dep = dep.Replace
+		}
+		if b.Version = strings.TrimSuffix(dep.Version, "+dirty"); b.Version == "(devel)" {
+			b.Version = ""
+		}
 	}
 	return b
 }

@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"time"
+
+	gatewayconfig "github.com/nickheyer/icebath/v2/internal/gateway/config"
 )
 
 // parkedNotice is what a chat is told when its message routes to a profile that cannot take messages right now. It names neither the
@@ -53,7 +55,7 @@ func (g *Gateway) refusedRoute(ctx context.Context, link *Link, message Message)
 	case missing:
 		link.Log().Warn().Str("target", target).Str("chat", message.Chat.ID).
 			Msg("Dropped a message a profile route sends to profile " + target + ", which does not exist. Create that profile or change " +
-				"the route in /settings chat apps.")
+				"the route with /settings " + gatewayconfig.ProfileRoutes + ".")
 		return true, nil
 	case !unavailable:
 		return false, nil

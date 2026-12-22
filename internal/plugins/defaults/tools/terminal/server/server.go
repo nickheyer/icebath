@@ -22,6 +22,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/approvals/shell"
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/packages"
+	terminalconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/terminal/config"
 	"github.com/nickheyer/icebath/v2/internal/server"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 	"github.com/nickheyer/icebath/v2/internal/surface"
@@ -37,7 +38,7 @@ import (
 )
 
 // longest caps the trailing character count kept per line in the session shell output file.
-// Longer output sets Cut so the UI notes that only the tail was kept.
+// Longer output sets Cut, which tells a client that only the tail was kept.
 const longest = 8000
 
 // drain is how long the server keeps reading buffered pipe output after a command exits
@@ -63,7 +64,7 @@ const lineUsage = "Usage: !<command>. Runs a shell command in the session's fold
 // outputFile defines the per-session filename extension in the shell-output directory.
 var outputFile = sessions.Filename{After: ".jsonl"}
 
-// service executes user shell commands entered after ! in the UI.
+// service executes the shell commands a person types after ! in a session.
 // Commands run in the session directory on the server host, stream redacted output to the client,
 // and persist to the session shell-output file for transcript display without exposing them to the model.
 type service struct {
@@ -114,8 +115,8 @@ func (s *service) chat(ctx context.Context, request *linesv1.RunRequest) (*confi
 	return cfg, session, folder, nil
 }
 
-// typed reports whether a session of source has a person at a keyboard: a client app, the command line, or an editor. Gateway,
-// API and scheduled sessions have nobody there, so running typed commands for them would be a remote execution route.
+// typed reports whether a session of source has a person at a keyboard: a client app or an editor. Chat app, API and scheduled
+// sessions have nobody there, so running typed commands for them would be a remote execution route.
 func typed(source string) bool {
 	return surface.IsTyped(source)
 }
@@ -133,7 +134,8 @@ func (s *service) Run(ctx context.Context, request *linesv1.RunRequest, stream l
 			return err
 		}
 		if !typed(session.GetSource()) {
-			return connect.NewError(connect.CodePermissionDenied, "Shell lines run only in sessions opened from a terminal or an editor.")
+			return connect.NewError(connect.CodePermissionDenied, "Shell lines run only in sessions a person types in, opened from a "+
+				"client app or an editor.")
 		}
 	}
 	settings := cfg
@@ -163,9 +165,8 @@ func (s *service) Run(ctx context.Context, request *linesv1.RunRequest, stream l
 		line.Code, line.Error = 126, strs.Full(cmp.Or(verdict.Refusal.Summary, verdict.Refusal.Message))
 		return stream.Send(&linesv1.RunEvent{Kind: &linesv1.RunEvent_Done{Done: line}})
 	}
-	// Propagate the session profile so nested icebath invocations target the same profile.
 	env := s.terminal.PersonEnv(cfg, map[string]string{"TERM": "dumb", "NO_COLOR": "1", "PAGER": "cat", "GIT_PAGER": "cat"})
-	cmd := shellCommand(request.GetShell(), request.GetLine(), env)
+	cmd := shellCommand(lineShell(settings, request.GetShell()), request.GetLine(), env)
 	cmd.Dir = folder
 	cmd.Env = proc.Environ(env)
 	terminal.NewSession(cmd)
@@ -176,7 +177,7 @@ func (s *service) Run(ctx context.Context, request *linesv1.RunRequest, stream l
 	}
 	p.Own(s.terminal.Supervisor)
 	defer p.Release()
-	terminal.RegisterChild(cfg, p.Pid(), "a line the user ran in a window")
+	terminal.RegisterChild(cfg, p.Pid(), "a line the user typed in a session")
 	var output strings.Builder
 	var sent error
 	// Redact output using the command context so secret values in env dumps or printed files are masked.
@@ -321,21 +322,45 @@ func (s *service) runThere(ctx context.Context, stream linesv1connect.LineServic
 	return stream.Send(&linesv1.RunEvent{Kind: &linesv1.RunEvent_Done{Done: line}})
 }
 
-// shellCommand builds the exec.Cmd for the requested shell, falling back to SHELL or sh on Unix, or cmd on Windows.
+// lineShell returns the shell a typed line runs in: the one asked names, else the one settings chose for typed lines, else "" for
+// this computer's login shell.
+func lineShell(settings *config.Config, asked string) string {
+	return cmp.Or(strings.TrimSpace(asked), strings.TrimSpace(settings.GetString(terminalconfig.LineShell)))
+}
+
+// shellCommand builds the command that runs line in shell, a path or a name on this computer, falling back to SHELL and then sh on
+// Unix, or to ComSpec and then cmd on Windows. Each shell gets the arguments of its kind (proc.ShellArgs), so a chosen PowerShell or Git
+// bash runs the line as well as cmd does.
 func shellCommand(shell, line string, env map[string]string) *exec.Cmd {
-	if runtime.GOOS == "windows" {
-		return exec.Command(packages.Lookup("cmd", env), "/C", line)
-	}
 	key, _ := terminal.PathKey(env)
-	for _, candidate := range []string{shell, env["SHELL"], proc.Shell()} {
+	candidates := []string{shell, valueOf(env, "SHELL"), proc.Shell()}
+	fallback := "sh"
+	if runtime.GOOS == "windows" {
+		candidates, fallback = []string{shell, valueOf(env, "ComSpec")}, "cmd"
+	}
+	for _, candidate := range candidates {
 		if candidate == "" {
 			continue
 		}
 		if path := packages.Which(candidate, env[key]); path != "" {
-			return exec.Command(path, "-c", line)
+			return exec.Command(path, proc.ShellArgs(path, line)...)
 		}
 	}
-	return exec.Command(packages.Lookup("sh", env), "-c", line)
+	path := packages.Lookup(fallback, env)
+	return exec.Command(path, proc.ShellArgs(path, line)...)
+}
+
+// valueOf returns the variable name of env, matched without case on Windows, where variable names are not case sensitive.
+func valueOf(env map[string]string, name string) string {
+	if value, ok := env[name]; ok || runtime.GOOS != "windows" {
+		return value
+	}
+	for key, value := range env {
+		if strings.EqualFold(key, name) {
+			return value
+		}
+	}
+	return ""
 }
 
 // pieces reads process output and invokes each per completed line, or after flush elapses for partial lines.

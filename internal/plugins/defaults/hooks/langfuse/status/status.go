@@ -2,6 +2,7 @@ package status
 
 import (
 	"context"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -29,20 +30,12 @@ func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 		return []status.Section{{Name: status.Extensions, Rows: []status.Row{{Label: "Langfuse", Value: "Off", Mark: status.Off}}}}
 	}
 	row := status.Row{Label: "Langfuse"}
+	row.Value, row.Mark = traces.Headline(standing)
 	switch {
-	case standing.On && standing.Keys:
-		row.Value, row.Mark = "On (keys rejected)", status.Bad
-		row.Notes = append(row.Notes, strs.Full(standing.Failure))
 	case standing.On && standing.Failure != "":
-		row.Value, row.Mark = "On (export failing)", status.Warn
 		row.Notes = append(row.Notes, strs.Full(standing.Failure))
-	case standing.On:
-		row.Value, row.Mark = "On, exporting to "+standing.Shown, status.Good
-	case standing.Enabled:
-		row.Value, row.Mark = "On (export paused)", status.Warn
+	case !standing.On && standing.Enabled:
 		row.Notes = append(row.Notes, strs.Full(standing.Off))
-	default:
-		row.Value, row.Mark = "Off", status.Off
 	}
 	if ask.Depth == status.Brief {
 		return []status.Section{{Name: status.Extensions, Rows: []status.Row{row}}}
@@ -89,9 +82,9 @@ func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 		row.Rows = append(row.Rows, status.Row{Label: "Media uploads", Value: strs.Number(float64(standing.Uploads)) + " uploaded, " +
 			strs.Number(float64(standing.UploadFails)) + " failed"})
 	}
-	if standing.On && !standing.Running {
-		row.Rows = append(row.Rows, status.Row{Label: "Service", Value: "Stopped", Mark: status.Warn,
-			Notes: []string{"Start it with /services up langfuse."}})
+	// The Stopped warning among the notes says how to start the export service.
+	if slices.Contains(standing.Warnings, traces.Stopped) {
+		row.Rows = append(row.Rows, status.Row{Label: "Service", Value: "Stopped", Mark: status.Warn})
 	}
 	if ask.Depth == status.Deep && standing.Enabled && standing.Public != "" && standing.Secret != "" {
 		reach := status.Row{Label: "Reached"}

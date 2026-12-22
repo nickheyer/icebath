@@ -20,6 +20,5 @@ func (kept) Keeps(*config.Config) []backup.Kept {
 		{Path: "spawn-trees", Title: "Subagent trees"},
 		{Path: "moa_traces", Title: "Mixture traces"},
 		{Path: "login-waits.json", Kind: backup.Never},
-		{Path: "stash", Shared: true, Title: "Stashed messages"},
 	}
 }

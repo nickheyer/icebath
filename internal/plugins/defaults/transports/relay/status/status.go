@@ -27,7 +27,7 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	if !standing.On {
 		return nil
 	}
-	row := status.Row{Label: "Relay", Value: "Listening at http://" + standing.Address + "/v1", Mark: status.Good, Notes: []string{relayconfig.Notice}}
+	row := status.Row{Label: "Relay", Value: "Listening at " + standing.URL, Mark: status.Good, Notes: []string{relayconfig.Notice}}
 	if !standing.Listening {
 		row.Value, row.Mark = "Enabled, not listening", status.Bad
 		row.Notes = append([]string{strs.Full(standing.Problem)}, row.Notes...)

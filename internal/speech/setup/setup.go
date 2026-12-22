@@ -31,6 +31,6 @@ func (s steps) look(_ context.Context, cfg *config.Config, _ setup.Caller) first
 	if speaking.Hindrance == nil {
 		return firstrun.Found{Done: true, Said: "Replies can be read aloud with " + speaking.Voice.Title + "."}
 	}
-	on := cfg.GetBool(speechconfig.SpeakReplies) || cfg.GetBool(speechconfig.Input)
+	on := cfg.GetBool(speechconfig.SpeakReplies) || cfg.GetBool(speechconfig.HereEnabled)
 	return firstrun.Found{Lacks: on, Said: speaking.Hindrance.Sentence()}
 }

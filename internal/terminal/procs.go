@@ -4,7 +4,7 @@ import (
 	"slices"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/pkg/term"
+	"github.com/nickheyer/icebath/v2/pkg/proc"
 )
 
 // Alive reports whether pid is running and not a zombie.
@@ -15,7 +15,7 @@ func Cmdline(pid int) []string { return cmdline(pid) }
 
 // Pids returns a sorted list of all running process IDs.
 func Pids() []int {
-	table := term.Processes()
+	table := proc.Processes()
 	pids := make([]int, 0, len(table))
 	for pid := range table {
 		pids = append(pids, pid)

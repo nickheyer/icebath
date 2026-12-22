@@ -25,7 +25,7 @@ const (
 	Reasoning = Key + ".require_reasoning"
 	// Compress batch trajectories after the run finishes.
 	Compress = Key + ".compress"
-	// Number of log lines displayed on the batch page.
+	// Number of trailing log lines returned with a batch.
 	Lines = Key + ".log_lines"
 )
 

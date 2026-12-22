@@ -18,7 +18,7 @@ func Register(registry *hooks.Registry, traced *traces.Traces) {
 	registry.Register(points{traces: traced})
 }
 
-// Hooks returns Langfuse lifecycle hooks when enabled; handlers record in memory without failing tool or model calls.
+// Hooks returns Langfuse lifecycle hooks when enabled. Their handlers record in memory and never fail a tool or model call.
 func (p points) Hooks(cfg *config.Config) []hooks.Hook {
 	target := traces.Of(cfg)
 	if !target.On {
@@ -30,7 +30,7 @@ func (p points) Hooks(cfg *config.Config) []hooks.Hook {
 			Run: func(ctx context.Context, event hooks.Event) (*hooks.Result, error) {
 				defer func() {
 					if fault := recover(); fault != nil {
-						log.Warn().Str("point", point).Interface("panic", fault).Msg("Langfuse hook panicked; skipping trace event")
+						log.Warn().Str("point", point).Interface("panic", fault).Msg("Langfuse hook panicked, so its trace event was skipped")
 					}
 				}()
 				note(ctx, event)

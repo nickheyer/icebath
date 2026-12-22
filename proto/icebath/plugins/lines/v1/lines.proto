@@ -4,23 +4,28 @@ package icebath.plugins.lines.v1;
 
 import "google/protobuf/timestamp.proto";
 
-// Executes user shell commands prefixed with "!" in the session's directory, streaming output and recording transcripts out-of-band from the model.
+// Runs the shell commands a person types after "!" in a session, in the session's folder on the server's computer or in the
+// environment the session's commands run in, streaming output and recording each line beside the transcript, out of the model's sight.
 service LineService {
-  // Runs a shell command, streaming output chunks followed by the final record; cancelling the stream stops the process.
+  // Runs a shell command, streaming output chunks followed by the final record. Cancelling the stream stops the process.
   rpc Run(RunRequest) returns (stream RunEvent);
   // Lists shell commands run in the session in chronological order.
-  rpc List(ListRequest) returns (ListResponse);
+  rpc List(ListRequest) returns (ListResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
 }
 
 message RunRequest {
-  // Associated session ID; empty before a session is created.
+  // Associated session ID, empty before a session is created.
   string session_id = 1;
-  // Target profile name; defaults to the active profile when empty.
+  // Target profile. Defaults to the profile of the connection, then the active profile, when empty.
   string profile = 2;
+  // Command line to run.
   string line = 3;
   // Working directory when no session exists yet.
   string folder = 4;
-  // User shell path; falls back to the server default when empty or missing.
+  // Shell on the server's computer for this line, a path or a name as the shell picker lists them. Empty uses the profile's setting
+  // for typed lines, then the server's login shell (the command interpreter on Windows).
   string shell = 5;
 }
 
@@ -35,24 +40,33 @@ message RunEvent {
 
 // Recorded shell command execution.
 message Line {
+  // When the command started.
   google.protobuf.Timestamp time = 1;
+  // Command line that ran.
   string command = 2;
   // Masked command output, truncated to the trailing portion if it exceeds the storage limit.
   string output = 3;
+  // True when output holds only the trailing portion of what the command wrote.
   bool cut = 4;
+  // Exit status of the command: 124 when it ran too long, 126 when the approval rules refused it, 127 when it could not start, 130
+  // when it was stopped.
   int32 code = 5;
   // True if cancelled by the user.
   bool stopped = 6;
-  // Launch or execution error; empty on normal execution.
+  // Launch or execution error, empty on normal execution.
   string error = 7;
+  // Folder the command ran in.
   string folder = 8;
 }
 
 message ListRequest {
+  // Session whose lines are listed.
   string session_id = 1;
+  // Target profile. Defaults to the profile of the connection, then the active profile, when empty.
   string profile = 2;
 }
 
 message ListResponse {
+  // Lines of the session, oldest first.
   repeated Line lines = 1;
 }

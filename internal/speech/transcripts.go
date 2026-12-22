@@ -2,11 +2,9 @@ package speech
 
 import (
 	"strings"
-	"unicode"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	speechconfig "github.com/nickheyer/icebath/v2/internal/speech/config"
-	"github.com/nickheyer/icebath/v2/internal/tools/diff"
 )
 
 // StopPhrases returns configured stop phrases in lowercase with empty entries removed.
@@ -28,36 +26,6 @@ func StopPhrase(phrases []string, transcript string) bool {
 	}
 	for _, phrase := range phrases {
 		if phrase == cleaned {
-			return true
-		}
-	}
-	return false
-}
-
-// Minimum similarity ratio to classify a transcript as speaker echo.
-const echoSimilarity = 0.6
-
-// Minimum transcript length in runes for sliding-window echo matching against longer spoken text.
-const echoFragment = 10
-
-func echoForm(text string) string {
-	return strings.ToLower(strings.Join(strings.FieldsFunc(text, unicode.IsSpace), " "))
-}
-
-// Echo reports whether transcript resembles spoken text closely enough to be self-echo.
-func Echo(transcript, spoken string) bool {
-	a, b := []rune(echoForm(transcript)), []rune(echoForm(spoken))
-	if len(a) == 0 || len(b) == 0 {
-		return false
-	}
-	if diff.Ratio(string(a), string(b)) >= echoSimilarity {
-		return true
-	}
-	if len(a) < echoFragment || len(a) >= len(b) {
-		return false
-	}
-	for start := 0; start+len(a) <= len(b); start++ {
-		if diff.Ratio(string(a), string(b[start:start+len(a)])) >= echoSimilarity {
 			return true
 		}
 	}

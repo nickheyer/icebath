@@ -117,7 +117,7 @@ func (r *registrant) truncate(cfg *config.Config, pages []*web.Page, limit int, 
 		case page == nil:
 		case page.Error != "":
 			if page.Content != "" {
-				page.Content, _ = r.window(cfg, images(page.Content), page.URL, limit)
+				page.Content, page.Stored, _ = r.window(cfg, images(page.Content), page.URL, limit)
 			}
 		case page.Content == "":
 		case binaryKind(page.Content) != "":
@@ -125,8 +125,8 @@ func (r *registrant) truncate(cfg *config.Config, pages []*web.Page, limit int, 
 			page.Content = ""
 		default:
 			clean := images(page.Content)
-			text, cut := r.window(cfg, clean, page.URL, limit)
-			page.Content = text
+			text, stored, cut := r.window(cfg, clean, page.URL, limit)
+			page.Content, page.Stored = text, stored
 			if cut {
 				record["pages_truncated"] = record["pages_truncated"].(int) + 1
 				record["truncation_metrics"] = append(record["truncation_metrics"].([]any),
@@ -136,11 +136,11 @@ func (r *registrant) truncate(cfg *config.Config, pages []*web.Page, limit int, 
 	}
 }
 
-// window returns content unchanged if within limit, or head+tail excerpts with a saved-file footer.
-func (r *registrant) window(cfg *config.Config, content, url string, limit int) (string, bool) {
+// window returns content unchanged if within limit, or head+tail excerpts with a saved-file footer and the path of the saved file.
+func (r *registrant) window(cfg *config.Config, content, url string, limit int) (text, stored string, cut bool) {
 	runes := []rune(content)
 	if len(runes) <= limit {
-		return content, false
+		return content, "", false
 	}
 	headBudget := int(float64(limit) * 0.75)
 	tailBudget := limit - headBudget
@@ -154,7 +154,7 @@ func (r *registrant) window(cfg *config.Config, content, url string, limit int) 
 	}
 	footer := []string{"", Truncated,
 		fmt.Sprintf("Showing %s chars (head) + %s chars (tail) of %s total clean characters.", strs.Thousands(len(front)), strs.Thousands(len(back)), strs.Thousands(len(runes)))}
-	if stored := save(cfg, url, content); stored != "" {
+	if stored = save(cfg, url, content); stored != "" {
 		stored = r.terminal.Visible(cfg, stored)
 		middle := strings.Count(string(front), "\n") + 2
 		footer = append(footer, SavedTo+stored,
@@ -162,7 +162,7 @@ func (r *registrant) window(cfg *config.Config, content, url string, limit int) 
 	} else {
 		footer = append(footer, "Full text could not be stored. Run web_extract again on a more specific URL, or open it in the browser for the complete page.")
 	}
-	return string(front) + "\n\n" + Omitted + "\n\n" + string(back) + "\n" + strings.Join(footer, "\n"), true
+	return string(front) + "\n\n" + Omitted + "\n\n" + string(back) + "\n" + strings.Join(footer, "\n"), stored, true
 }
 
 func lastIndex(runes []rune, r rune) int {

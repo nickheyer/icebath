@@ -22,8 +22,8 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/tools"
 	toolsconfig "github.com/nickheyer/icebath/v2/internal/tools/config"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	"github.com/nickheyer/icebath/v2/pkg/safetext"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
-	"github.com/nickheyer/icebath/v2/pkg/term"
 )
 
 // result is the JSON payload returned to the model for a terminal call.
@@ -41,7 +41,7 @@ type result struct {
 	Recreated      string  `json:"environment_recreated,omitempty"`
 	CwdFallback    string  `json:"cwd_fallback,omitempty"`
 	TotalChars     int     `json:"output_total_chars,omitempty"`
-	FullOutput     string  `json:"full_output_path,omitempty"`
+	FullOutput     string  `json:"full_output_path,omitempty" tools:"saved"`
 	TruncationNote string  `json:"truncation_note,omitempty"`
 	// Verification evidence recorded when the command ran checks on the workspace.
 	Evidence          *tools.Evidence `json:"verification_evidence,omitempty"`
@@ -95,7 +95,7 @@ func (r *registrant) finish(ctx context.Context, call *tools.Call, lease *termin
 	output = r.hooks.TransformTerminal(ctx, cfg, hooks.TerminalOutput{Command: command, Output: output, ReturnCode: &code,
 		Task: cmp.Or(hooks.TurnOf(ctx).Task, call.SessionID), Backend: lease.Backend.Name, ID: call.ToolCallID, DataUse: hooks.TurnOf(ctx).DataUse})
 	// Redact after truncation as well as before so partial secret fragments at cut boundaries are masked.
-	output = term.StripANSI(terminal.Truncate(cfg.Profile(), output, outputLimit(cfg), ""))
+	output = safetext.StripANSI(terminal.Truncate(cfg.Profile(), output, outputLimit(cfg), ""))
 	output = terminal.Redact(cfg, strings.TrimSpace(output), command, false)
 	meaning := exitMeaning(command, res.Code)
 	hint := ""
@@ -142,7 +142,7 @@ func cleanSpill(cfg *config.Config, path, command string) error {
 		return err
 	}
 	text := strings.TrimPrefix(terminal.Decode(raw), "\ufeff")
-	return terminal.WriteExclusive(path, terminal.Redact(cfg, term.StripANSI(text), command, false), true, true)
+	return terminal.WriteExclusive(path, terminal.Redact(cfg, safetext.StripANSI(text), command, false), true, true)
 }
 
 // promote annotates a background spawn result when a foreground timeout exceeded the cap and was promoted.

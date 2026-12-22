@@ -32,8 +32,9 @@ func Register(registries *plugins.Registries) {
 	registerHooks(registries.Hooks)
 	tools.Register(registries.Tools, boards, host, dispatcher, plans)
 	prompt.Register(registries.Prompt)
+	// The board list stream hears project changes, which rename or archive the projects boards link to.
 	helpers := server.Helpers{Tasks: registries.Auxiliary, Providers: registries.Provider, Transports: registries.Transport,
-		Credentials: registries.Credentials}
+		Credentials: registries.Credentials, Changes: registries.Changes}
 	if gw := registries.Gateway.Host(); gw != nil {
 		helpers.Places = gw
 	}

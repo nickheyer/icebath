@@ -44,7 +44,7 @@ func userOwned(name string) bool {
 		".worktrees", "profiles", "bin", "node_modules", ".icebath-runtime", "node", "state.db", "state.db-shm", "state.db-wal",
 		"icebath_state.db", "response_store.db", "response_store.db-shm", "response_store.db-wal", "gateway.pid", "gateway_state.json", "jobs",
 		"auth.json", ".env", "auth.lock", ".config.yaml.lock", ".env.lock", "active_profile", ".update_check", "source-checks", "errors.log",
-		".icebath_history", "image_cache", "audio_cache", "document_cache", "browser_screenshots", "checkpoints", "sandboxes", "logs":
+		"image_cache", "audio_cache", "document_cache", "browser_screenshots", "checkpoints", "sandboxes", "logs":
 		return true
 	}
 	return false
@@ -385,6 +385,43 @@ func refuseLinks(staged string) error {
 	})
 }
 
+// UploadedSource begins the source recorded for a distribution installed from an archive a client sent, followed by the archive's
+// SHA-256. Such a distribution cannot be fetched again, so Update refuses it.
+const UploadedSource = "uploaded:"
+
+// unpacked extracts the distribution archive at archive, a .tar.gz of a distribution folder, into workdir. It returns the distribution
+// folder in it (the archive's root, or its one top-level folder), how to describe where it came from, and the source to record.
+func unpacked(archive, workdir string) (string, string, string, error) {
+	digest, err := fsx.Digest(archive)
+	if err != nil {
+		return "", "", "", Worded("Could not read the archive " + archive + ": " + failure(err) + ".")
+	}
+	file, err := os.Open(archive)
+	if err != nil {
+		return "", "", "", Worded("Could not read the archive " + archive + ": " + failure(err) + ".")
+	}
+	defer file.Close()
+	dest := filepath.Join(workdir, "archive")
+	if err := os.MkdirAll(dest, 0o700); err != nil {
+		return "", "", "", err
+	}
+	tops, err := unpackFrom(file, dest)
+	if err != nil {
+		return "", "", "", err
+	}
+	staged := dest
+	if !fsx.IsFile(filepath.Join(staged, ManifestFile)) && len(tops) == 1 {
+		for top := range tops {
+			staged = filepath.Join(dest, top)
+		}
+	}
+	if !fsx.IsFile(filepath.Join(staged, ManifestFile)) {
+		return "", "", "", distError("The archive holds no %s at its root or in its one top-level folder, so it is not an icebath profile "+
+			"distribution.", ManifestFile)
+	}
+	return staged, "an archive a client sent (SHA-256 " + digest + ")", UploadedSource + digest, nil
+}
+
 // Plan stages source, validates its manifest and version requirements, and constructs an installation plan. allow, when set, refuses
 // the resolved profile name, the manifest's own when name is empty, for a caller that may act only for some profiles.
 func (p *Profiles) Plan(ctx context.Context, source, workdir, name string, allow func(target string) error) (*Plan, error) {
@@ -392,6 +429,21 @@ func (p *Profiles) Plan(ctx context.Context, source, workdir, name string, allow
 	if err != nil {
 		return nil, err
 	}
+	return p.plan(staged, provenance, provenance, name, allow)
+}
+
+// PlanArchive is Plan for a distribution folder packed as the .tar.gz archive at archive on this computer, such as one a client uploaded
+// from its own computer. The files are at the archive's root or in its one top-level folder.
+func (p *Profiles) PlanArchive(archive, workdir, name string, allow func(target string) error) (*Plan, error) {
+	staged, provenance, source, err := unpacked(archive, workdir)
+	if err != nil {
+		return nil, err
+	}
+	return p.plan(staged, provenance, source, name, allow)
+}
+
+// plan validates the distribution staged in staged and constructs its installation plan, recording source as where it came from.
+func (p *Profiles) plan(staged, provenance, source, name string, allow func(target string) error) (*Plan, error) {
 	if err := refuseLinks(staged); err != nil {
 		return nil, err
 	}
@@ -420,7 +472,7 @@ func (p *Profiles) Plan(ctx context.Context, source, workdir, name string, allow
 	if canon == Default {
 		return nil, distError("Cannot install a distribution as default, the built-in profile in %s. Specify a different name.", p.Dir(Default))
 	}
-	manifest.Name, manifest.Source = canon, provenance
+	manifest.Name, manifest.Source = canon, source
 	manifest.InstalledAt = time.Now().UTC().Format("2006-01-02T15:04:05") + "+00:00"
 	target := p.Dir(canon)
 	existing := fsx.IsDir(target)
@@ -886,6 +938,16 @@ func (p *Profiles) fileTooling(what string) error {
 // Install stages and installs a distribution from a git URL or directory into a profile, overwriting if force is true. allow, when set,
 // refuses the resolved profile name before anything is written, as for Plan.
 func (p *Profiles) Install(ctx context.Context, source, name string, force bool, allow func(target string) error) (*Plan, error) {
+	return p.install(ctx, force, func(work string) (*Plan, error) { return p.Plan(ctx, source, work, name, allow) })
+}
+
+// InstallArchive is Install for a distribution folder packed as the .tar.gz archive at archive on this computer, as PlanArchive reads it.
+func (p *Profiles) InstallArchive(ctx context.Context, archive, name string, force bool, allow func(target string) error) (*Plan, error) {
+	return p.install(ctx, force, func(work string) (*Plan, error) { return p.PlanArchive(archive, work, name, allow) })
+}
+
+// install installs the distribution planned stages in a temporary folder, overwriting an existing profile if force is true.
+func (p *Profiles) install(ctx context.Context, force bool, planned func(work string) (*Plan, error)) (*Plan, error) {
 	if err := p.fileTooling("Installing a profile distribution"); err != nil {
 		return nil, err
 	}
@@ -894,7 +956,7 @@ func (p *Profiles) Install(ctx context.Context, source, name string, force bool,
 		return nil, err
 	}
 	defer os.RemoveAll(work)
-	plan, err := p.Plan(ctx, source, work, name, allow)
+	plan, err := planned(work)
 	if err != nil {
 		return nil, err
 	}
@@ -982,8 +1044,13 @@ func (p *Profiles) Update(ctx context.Context, name string, forceConfig bool) (*
 		return nil, distError("%s was not installed from a distribution (missing %s). Only profiles installed from "+
 			"a distribution can be updated.", canon, ManifestFile)
 	}
-	if current.Source == "" {
-		return nil, distError("No install source is recorded for %s. Reinstall it from its source in /profiles.", canon)
+	switch {
+	case current.Source == "":
+		return nil, distError("No install source is recorded for %s. Install the distribution again from its source with force to "+
+			"update it.", canon)
+	case strings.HasPrefix(current.Source, UploadedSource):
+		return nil, distError("%s was installed from an archive a client sent, which icebath cannot fetch again. Install the "+
+			"distribution again from its folder with force to update it.", canon)
 	}
 	if err := p.fileTooling("Updating a profile distribution"); err != nil {
 		return nil, err

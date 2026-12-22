@@ -54,6 +54,9 @@ type asking struct {
 	// Pinned keeps a session locked to a model on that model: a failing model fails the turn instead of falling back to the profile's
 	// fallback models.
 	pinned bool
+	// Session overrides and the yolo switch a /v1/runs request gives, which the agent applies as it applies a client's send.
+	launch runner.Launch
+	yolo   bool
 }
 
 // runsOrigin marks runs started through /v1/runs.
@@ -251,11 +254,11 @@ func (a *API) begin(ctx context.Context, cfg *config.Config, ask asking) (*turn,
 	}
 	// Hold step notifications until t.tracked is initialized with the run ID.
 	ready := make(chan struct{})
-	// Admit the message under the request's API key principal; idempotency deduplication happens before begin.
+	// Admit the message under the request's API key principal. Idempotency deduplication happens before begin.
 	request := runner.Request{Profile: cfg.Profile(), Source: Source, Origin: ask.origin, Title: ask.title, Session: ask.session, Text: ask.text,
 		Media: ask.media, Author: ask.author, Principal: authority.PrincipalAPI.With(server.KeyID(ctx)), Pinned: ask.pinned,
 		Instructions: ask.system, Provider: ask.route.Provider, Model: ask.route.Model, Effort: strs.Filled(ask.tuning.effort, ask.route.Effort),
-		Speed: strs.Filled(ask.tuning.speed, ask.route.Speed), Unattended: ask.unattended, Watch: func(step runner.Step) {
+		Speed: strs.Filled(ask.tuning.speed, ask.route.Speed), Unattended: ask.unattended, Launch: ask.launch, Yolo: ask.yolo, Watch: func(step runner.Step) {
 			<-ready
 			// Record run state transitions (such as approvals) even for untracked synchronous/streaming calls so /v1/runs/{id}/approval works.
 			if t.tracked != nil && !ask.tracked {
@@ -268,7 +271,7 @@ func (a *API) begin(ctx context.Context, cfg *config.Config, ask asking) (*turn,
 	run, err := a.runner.Dispatch(ctx, request, func(*runner.Run) {
 		<-ready
 		release()
-		// Remove ephemeral live tracking on completion; recent runner records handle post-run status lookups.
+		// Remove ephemeral live tracking on completion. Recent runner records handle post-run status lookups.
 		if t.tracked != nil && !ask.tracked {
 			a.mu.Lock()
 			delete(a.live, t.tracked.id)

@@ -75,8 +75,8 @@ func classify(t *tflite, dir string) (bundle, error) {
 		}
 	}
 	if found.mel == "" || found.embedding == "" {
-		return bundle{}, fmt.Errorf("%s is missing compatible mel and embedding models for openWakeWord. Reinstall openWakeWord in %s.", dir,
-			place)
+		return bundle{}, fmt.Errorf("%s is missing compatible mel and embedding models for openWakeWord. Reinstall openWakeWord with %s.", dir,
+			reinstall)
 	}
 	if bundles.sorted == nil {
 		bundles.sorted = map[string]bundle{}

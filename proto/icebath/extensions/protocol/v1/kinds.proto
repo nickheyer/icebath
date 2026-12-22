@@ -37,7 +37,9 @@ message ToolRun {
   string cwd = 4;
 }
 
-// Tool execution output: text returned to the model and data-use restrictions (e.g., "no_training", "zero_retention") enforced on downstream requests.
+// Tool execution output: text returned to the model and data-use restrictions (e.g., "no_training", "zero_retention") enforced on
+// downstream requests. Clients get the result as an MCP CallToolResult: the text itself when it is a CallToolResult JSON object whose
+// content blocks each name a type, any other JSON value as its structuredContent, and else one text block.
 message ToolResult {
   string text = 1;
   repeated string data_use = 2;
@@ -133,107 +135,109 @@ message Delivery {
   bytes payload = 2;
 }
 
-// Terminal UI widget triggered by a slash command. Uses WidgetOpen, WidgetInput, WidgetTick, and WidgetRender. The mode, zone, and width fields are optional terminal-grid presentation hints.
+// Widget an extension serves behind a slash command. A client opens it, holds its state, sends it keys and ticks, and draws the lines
+// it renders. Uses WidgetOpen, WidgetInput, WidgetTick and WidgetRender. The server lists every spec normalized: help and usage are
+// one line of plain text, an unspecified mode is MODE_AMBIENT, and a refresh shorter than 100 milliseconds is 100 milliseconds.
 message Widget {
-  // Slash command name.
+  // Slash command name: one word with no slash, which opens the widget.
   string id = 1;
+  // One line saying what the widget shows.
   string help = 2;
+  // What the widget takes after its slash command name, such as "[place]". The server lists it without a leading "Usage:" label and
+  // without the command name.
   string usage = 3;
   Mode mode = 4;
-  // Screen placement for ambient widgets.
-  Zone zone = 5;
-  // Width in terminal columns (auto-sized when 0).
-  int32 width = 6;
-  // Refresh interval (disabled when unset).
+  // How often a client that shows the widget ticks it (when tick is set) and renders it again. Unset: the widget changes only on keys.
   google.protobuf.Duration refresh = 7;
-  // Capability flags indicating whether the widget handles WidgetTick and WidgetInput.
+  // True when the widget handles WidgetTick: a client ticks it once per refresh, and the server refuses a tick otherwise.
   bool tick = 8;
+  // True when the widget handles WidgetInput: a client sends it keys, and the server refuses a key otherwise.
   bool input = 9;
 }
 
+// Whether a widget takes keys.
 enum Mode {
   MODE_UNSPECIFIED = 0;
-  // Non-intrusive dock alongside the main view.
+  // Shown beside a session and takes no keys.
   MODE_AMBIENT = 1;
-  // Full-focus overlay capturing all keyboard input.
+  // Takes every key the client sends it until it closes.
   MODE_MODAL = 2;
 }
 
-enum Zone {
-  ZONE_UNSPECIFIED = 0;
-  ZONE_TOP_LEFT = 1;
-  ZONE_TOP_RIGHT = 2;
-  ZONE_BOTTOM_LEFT = 3;
-  ZONE_BOTTOM_RIGHT = 4;
-  ZONE_DOCK_TOP = 5;
-  ZONE_DOCK_BOTTOM = 6;
-}
-
-// Opens the widget with command arguments (returns WidgetState; open=false prints usage).
+// Opens the widget with what its slash command was given (returns WidgetState). Open false means the argument was not one the widget
+// takes: the client shows the usage line instead of the widget.
 message WidgetOpen {
   string argument = 1;
 }
 
-// Key press dispatched to a modal widget (returns WidgetState; open=false closes the widget).
+// Key sent to a widget that takes input (returns WidgetState). Open false closes the widget.
 message WidgetInput {
   bytes state = 1;
   Key key = 2;
 }
 
+// Key a person pressed, or text they pasted, named in one vocabulary. The server turns the names a client may send into this
+// vocabulary before a widget sees the key: modifier prefixes ("ctrl+c") become flags, aliases ("escape", "return", "pagedown") and
+// keypad names ("kpenter", "kpplus") become the names below, an uppercase single character becomes the lowercase one with shift set,
+// and a name outside the vocabulary is refused.
 message Key {
-  // Printable key text.
+  // Text the key types, or the pasted text when paste is set. Empty for a key that types nothing, such as an arrow or a key held with
+  // ctrl or alt.
   string text = 1;
-  // Normalized key name without modifiers: "esc", "enter", "tab", "backspace", "delete", "insert", "space", "up", "down", "left", "right", "home", "end", "pgup", "pgdn", "f1" through "f12", or a lowercase single character.
+  // Key name without modifiers: "esc", "enter", "tab", "backspace", "delete", "insert", "space", "up", "down", "left", "right",
+  // "home", "end", "pgup", "pgdn", "f1" through "f24", or one lowercase character. Empty when paste is set.
   string name = 2;
   bool ctrl = 3;
   bool alt = 4;
   bool shift = 5;
-  // True when text carries pasted content rather than a single key press.
+  // True when text carries pasted content rather than a single key press. A paste reaches the widget as one key.
   bool paste = 6;
 }
 
-// Periodic refresh tick for ticking widgets (returns WidgetState).
+// Periodic tick of a widget whose spec sets tick (returns WidgetState). Open false closes the widget.
 message WidgetTick {
   bytes state = 1;
 }
 
-// Render request for the given terminal dimensions (returns WidgetView).
+// Render request for the size, in character cells, the client shows the widget at (returns WidgetView). Both are at least 1.
 message WidgetRender {
   bytes state = 1;
   int32 cols = 2;
   int32 rows = 3;
 }
 
-// Opaque extension-encoded widget state persisted by the app between calls, plus open visibility.
+// Opaque extension-encoded widget state the client holds between calls, plus whether the widget is still open.
 message WidgetState {
   bytes state = 1;
   bool open = 2;
 }
 
+// Lines a widget rendered, top to bottom. A line wider than the size asked for is the widget's own doing: a client wraps or cuts it.
 message WidgetView {
   repeated WidgetLine lines = 1;
 }
 
+// One line of a widget: spans of text, or one picture.
 message WidgetLine {
+  // Text of the line. The server serves span text on one line, with escape sequences and control characters taken out.
   repeated Span spans = 1;
-  // Inline image bytes (PNG, JPEG, GIF, WebP, BMP, TIFF, or ICO) rendered across required rows. When picture is non-empty, it takes precedence over spans.
+  // Inline image bytes (PNG, JPEG, GIF, WebP, BMP, TIFF, or ICO) shown across the rows it needs. When picture is non-empty, it takes
+  // precedence over spans.
   bytes picture = 2;
-  // Detected MIME type of picture, such as "image/png", "image/jpeg", or "image/webp".
+  // MIME type of picture, such as "image/png", "image/jpeg", or "image/webp", detected by the server when the widget names none.
   string picture_mime = 3;
 }
 
-// Styled text span using a theme color role.
+// Text span of a widget line: its text, the role of the text and its emphasis.
 message Span {
   string text = 1;
   Role role = 2;
   bool bold = 3;
-  bool dim = 4;
   bool italic = 5;
   bool underline = 6;
-  bool inverse = 7;
 }
 
-// Theme color role for a span (defaults to ROLE_TEXT when unset).
+// What the text of a span means, which a client shows in the color it gives that role. ROLE_UNSPECIFIED reads as ROLE_TEXT.
 enum Role {
   ROLE_UNSPECIFIED = 0;
   ROLE_PRIMARY = 1;
@@ -1400,7 +1404,7 @@ message MemoryProvider {
   string site = 4;
   // Required environment or config variables before use.
   repeated string needs = 5;
-  // Extension setting keys rendered on the Memory settings page.
+  // Keys of the extension settings that configure this memory provider.
   repeated string settings = 6;
   // Tools exposed to the model while this memory provider is active.
   repeated Tool tools = 7;
@@ -1925,7 +1929,7 @@ message ReferenceExpand {
   string session = 2;
   // Session working directory.
   string cwd = 3;
-  // Originating surface (e.g., "tui", "telegram").
+  // Surface the message came from, such as "desktop" or "telegram".
   string surface = 4;
   // Raw reference text and optional 1-based line range (0 if unset).
   string raw = 5;
@@ -2114,7 +2118,7 @@ message ProviderRequest {
   string static_system_prefix = 11;
   // True on the initial request of a user-initiated turn.
   bool user_turn = 12;
-  // Originating session source (e.g., "cli", "tui", "cron", "subagent").
+  // Source of the session, such as "desktop", "cron" or "subagent".
   string source = 13;
 }
 
@@ -3001,7 +3005,7 @@ message ApprovalPresent {
   bool smart_denied = 10;
   // File changes associated with the action; empty if no files are modified.
   repeated ApprovalEdit edits = 11;
-  // Originating session ID, profile, and surface (e.g., "tui", "telegram").
+  // Originating session ID, profile, and surface (such as "desktop" or "telegram").
   string session = 12;
   string profile = 13;
   string source = 14;

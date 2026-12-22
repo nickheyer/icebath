@@ -5,6 +5,7 @@ package doctor
 import (
 	"context"
 	"os"
+	"os/exec"
 	"os/user"
 	"path/filepath"
 	"strconv"
@@ -126,10 +127,19 @@ func platform(_ context.Context, cfg *config.Config) ([]Finding, error) {
 	return out, nil
 }
 
+// program returns the path to name on PATH, or "" if not found.
+func program(name string) string {
+	path, err := exec.LookPath(name)
+	if err != nil {
+		return ""
+	}
+	return path
+}
+
 // termuxFindings checks Termux:API, DNS configuration, background execution, and sandbox support on Android.
 func termuxFindings() []Finding {
 	var out []Finding
-	if Program("termux-open-url") == "" {
+	if program("termux-open-url") == "" {
 		out = append(out, Finding{Status: Note, Text: "Termux:API is not installed, so links and voice recording are unavailable",
 			Key: "termux-api",
 			Fix: "Install it with pkg install termux-api and install the Termux:API app from your app store."})

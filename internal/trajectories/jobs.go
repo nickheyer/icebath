@@ -164,8 +164,13 @@ func (j *Job) follow(home, root string) {
 	j.Home, j.Root = home, root
 }
 
-// jobsFolder returns the directory storing compression jobs for the profile.
-func jobsFolder(cfg *config.Config) string {
+// Record returns the path of the file that keeps j's record, which the process running j writes each time it saves j's progress.
+func (j *Job) Record() string {
+	return filepath.Join(j.Dir, jobFile)
+}
+
+// JobsFolder returns the directory storing compression jobs for the profile, one folder per job.
+func JobsFolder(cfg *config.Config) string {
 	return filepath.Join(Folder(cfg), "jobs")
 }
 
@@ -215,6 +220,8 @@ func writeJob(job *Job) error {
 type job struct {
 	cfg    *config.Config
 	record *Job
+	// host is told each time the record is saved, so the clients watching the jobs hear of it.
+	host   *Trajectories
 	cancel context.CancelFunc
 	over   chan struct{}
 	mu     sync.Mutex
@@ -236,6 +243,41 @@ func (j *job) save() {
 	j.mu.Unlock()
 	if err := writeJob(&record); err != nil {
 		j.say("Failed to save compression record: " + err.Error())
+	}
+	if j.host != nil {
+		j.host.moved(j.cfg.Profile())
+	}
+}
+
+// Listen calls fn with the name of the profile whose compression jobs changed in this process: one started, was saved with its
+// progress, ended or was removed. fn runs on the path that changed them, so it must return at once. It returns the call that stops
+// the calls.
+func (t *Trajectories) Listen(fn func(profile string)) (stop func()) {
+	t.listening.Lock()
+	defer t.listening.Unlock()
+	if t.listeners == nil {
+		t.listeners = map[int]func(profile string){}
+	}
+	t.listened++
+	id := t.listened
+	t.listeners[id] = fn
+	return func() {
+		t.listening.Lock()
+		defer t.listening.Unlock()
+		delete(t.listeners, id)
+	}
+}
+
+// moved tells every listener that profile's compression jobs changed.
+func (t *Trajectories) moved(profile string) {
+	t.listening.Lock()
+	listeners := make([]func(profile string), 0, len(t.listeners))
+	for _, fn := range t.listeners {
+		listeners = append(listeners, fn)
+	}
+	t.listening.Unlock()
+	for _, fn := range listeners {
+		fn(profile)
 	}
 }
 
@@ -261,9 +303,16 @@ func (j *job) halt(why string) bool {
 }
 
 var (
-	ErrDown  = errors.New("The trajectories service is not running. Start it on the Services screen (/services).")
-	ErrNoJob = errors.New("No compression job found with that ID. View jobs on the Trajectories screen.")
+	ErrDown  = errors.New("The trajectories service is not running. Start it with /services up trajectories.")
+	ErrNoJob = errors.New("No compression job found with that ID. /trajectory jobs lists the jobs of this profile.")
 )
+
+// StateError refuses a request a compression job's state does not allow, such as stopping a job that is not running.
+type StateError struct {
+	Said string
+}
+
+func (e *StateError) Error() string { return e.Said }
 
 // Stopping is the maximum wait time for active compression jobs during shutdown.
 const Stopping = jobStop
@@ -470,7 +519,8 @@ func (t *Trajectories) Holds(profileName string) string {
 			continue
 		default:
 		}
-		return "A trajectory compression job is running for profile " + profileName + ". Stop it in Trajectories, or wait for it to finish."
+		return "A trajectory compression job is running for profile " + profileName + ". Stop it with /trajectory stop " + j.record.ID +
+			", or wait for it to finish."
 	}
 	return ""
 }
@@ -545,7 +595,7 @@ func (t *Trajectories) Compress(cfg *config.Config, o Options) (*Job, error) {
 	}
 	record := &Job{ID: strs.Random(10), Options: o, State: Running, Started: time.Now(), Folder: folder,
 		Output: located(outputOf(o.Input, folder, o, s.Suffix), home, root), PID: os.Getpid(), Home: home, Root: root}
-	record.Dir = filepath.Join(jobsFolder(cfg), record.ID)
+	record.Dir = filepath.Join(JobsFolder(cfg), record.ID)
 	if fsx.Within(record.Output, o.Input) && folder {
 		return nil, errors.New("Output cannot be inside the input folder. Choose a different output path.")
 	}
@@ -556,25 +606,28 @@ func (t *Trajectories) Compress(cfg *config.Config, o Options) (*Job, error) {
 		os.RemoveAll(record.Dir)
 		return nil, err
 	}
+	t.moved(cfg.Profile())
 	return t.Job(cfg, record.ID)
 }
 
 // Continue resumes a stopped, failed, or cut compression job from its last checkpoint.
 func (t *Trajectories) Continue(cfg *config.Config, id string) (*Job, error) {
-	record, err := readJob(cfg, filepath.Join(jobsFolder(cfg), filepath.Base(strings.TrimSpace(id))))
+	record, err := readJob(cfg, filepath.Join(JobsFolder(cfg), filepath.Base(strings.TrimSpace(id))))
 	if err != nil {
 		return nil, ErrNoJob
 	}
 	switch record.State {
 	case Running:
-		return nil, errors.New("Compression job is already running.")
+		return nil, &StateError{Said: "Compression job " + record.ID + " is already running. /trajectory stop " + record.ID + " stops it."}
 	case Done:
-		return nil, errors.New("Compression job is already complete. Start a new job to compress again.")
+		return nil, &StateError{Said: "Compression job " + record.ID + " is already complete. Start a new job with /trajectory compress to " +
+			"compress again."}
 	}
 	record.State, record.Reason, record.Ended, record.PID, record.Flight, record.Resume = Running, "", time.Time{}, os.Getpid(), 0, false
 	if err := t.spawn(cfg, record); err != nil {
 		return nil, err
 	}
+	t.moved(cfg.Profile())
 	return t.Job(cfg, record.ID)
 }
 
@@ -608,7 +661,8 @@ func (t *Trajectories) spawn(cfg *config.Config, record *Job) error {
 		return fmt.Errorf("Failed to save compression record: %v.", err)
 	}
 	ctx, cancel := context.WithCancel(t.ctx)
-	j := &job{cfg: cfg, record: record, cancel: cancel, over: make(chan struct{}), log: logs.Lines(cfg, filepath.Join(record.Dir, jobLog), true)}
+	j := &job{cfg: cfg, record: record, host: t, cancel: cancel, over: make(chan struct{}),
+		log: logs.Lines(cfg, filepath.Join(record.Dir, jobLog), true)}
 	t.live[k] = j
 	t.group.Add(1)
 	go func() {
@@ -633,6 +687,8 @@ func (t *Trajectories) spawn(cfg *config.Config, record *Job) error {
 			j.log.Close()
 			j.log = nil
 			j.mu.Unlock()
+			// The job no longer runs here, which the clients watching the jobs hear.
+			t.moved(cfg.Profile())
 		}()
 		t.run(ctx, j)
 	}()
@@ -649,7 +705,7 @@ func (t *Trajectories) going(name, id string) *job {
 // Exists reports whether a job record exists for id in cfg.
 func (t *Trajectories) Exists(cfg *config.Config, id string) bool {
 	id = strings.TrimSpace(id)
-	return id != "" && id == filepath.Base(id) && fsx.IsFile(filepath.Join(jobsFolder(cfg), id, jobFile))
+	return id != "" && id == filepath.Base(id) && fsx.IsFile(filepath.Join(JobsFolder(cfg), id, jobFile))
 }
 
 // Here reports whether the job id is running in this process.
@@ -666,7 +722,7 @@ func (t *Trajectories) Job(cfg *config.Config, id string) (*Job, error) {
 		j.mu.Unlock()
 		return &record, nil
 	}
-	record, err := readJob(cfg, filepath.Join(jobsFolder(cfg), id))
+	record, err := readJob(cfg, filepath.Join(JobsFolder(cfg), id))
 	if err != nil {
 		return nil, ErrNoJob
 	}
@@ -675,7 +731,7 @@ func (t *Trajectories) Job(cfg *config.Config, id string) (*Job, error) {
 
 // Jobs returns all compression jobs for cfg, newest first.
 func (t *Trajectories) Jobs(cfg *config.Config) []*Job {
-	entries, _ := os.ReadDir(jobsFolder(cfg))
+	entries, _ := os.ReadDir(JobsFolder(cfg))
 	var out []*Job
 	for _, entry := range entries {
 		if !entry.IsDir() {
@@ -698,10 +754,14 @@ func (t *Trajectories) Stop(cfg *config.Config, id string) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		if record.State == Running {
-			return "", errors.New("Compression job is running in another icebath process. Stop it there.")
+		switch record.State {
+		case Running:
+			return "", &StateError{Said: "Compression job " + record.ID + " is running in another icebath process. Stop it there."}
+		case Done:
+			return "", &StateError{Said: "Compression job " + record.ID + " is complete, so there is nothing to stop."}
 		}
-		return "Compression job is not running.", nil
+		return "", &StateError{Said: "Compression job " + record.ID + " is not running, so there is nothing to stop. /trajectory continue " +
+			record.ID + " resumes it."}
 	}
 	j.stop("Stopped by user.")
 	select {
@@ -719,11 +779,12 @@ func (t *Trajectories) Remove(cfg *config.Config, id string) (string, error) {
 		return "", err
 	}
 	if record.State == Running {
-		return "", errors.New("Compression job is running. Stop it first.")
+		return "", &StateError{Said: "Compression job " + record.ID + " is running. Stop it first with /trajectory stop " + record.ID + "."}
 	}
 	if err := os.RemoveAll(record.Dir); err != nil {
 		return "", fmt.Errorf("Failed to remove compression folder: %v.", err)
 	}
+	t.moved(cfg.Profile())
 	return "Removed compression job. Output remains at " + record.Output + ".", nil
 }
 

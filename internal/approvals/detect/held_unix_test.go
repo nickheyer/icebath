@@ -30,8 +30,8 @@ func TestADatabaseFileNoConnectionHoldsIsScannedAgainWhoeverReadIt(t *testing.T)
 	scan := func(when string) {
 		t.Helper()
 		for _, target := range []string{database, script} {
-			if unsafe, reason := ScanLifecycle("sh "+target, dir, "default", 0, nil, nil); unsafe || reason != "" {
-				t.Fatalf("%s: ScanLifecycle(sh %s) = (%v, %q), want (false, \"\")", when, target, unsafe, reason)
+			if hit, reason := (Guard{}).Scan("sh "+target, dir, 0, nil, nil); hit != "" || reason != "" {
+				t.Fatalf("%s: Scan(sh %s) = (%q, %q), want (\"\", \"\")", when, target, hit, reason)
 			}
 		}
 	}

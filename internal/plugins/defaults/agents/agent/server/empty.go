@@ -267,7 +267,7 @@ func (a *Agent) retryBlank(ctx context.Context, store sessions.Store, r *run, se
 			Msgf("Empty response (%s), retry %d/%d in %.1fs", seen, n, budget, wait.Seconds())
 		a.tell(r, fmt.Sprintf("The model returned an empty response. Retrying (%d of %d).%s", n, budget, costly))
 		if _, err := ladder.Wait(ctx, wait, func(left time.Duration) bool {
-			r.waiting(fmt.Sprintf("⏳ Empty model response. Retrying in %s (%d of %d).", strs.Span(left.Round(time.Second)), n, budget))
+			r.waiting(fmt.Sprintf("Empty model response. Retrying in %s (%d of %d).", strs.Span(left.Round(time.Second)), n, budget))
 			return true
 		}); err != nil {
 			r.waiting("")
@@ -281,7 +281,7 @@ func (a *Agent) retryBlank(ctx context.Context, store sessions.Store, r *run, se
 	if repeated {
 		log.Warn().Str("session", r.sessionID()).Str("model", route.Model).Str("provider", route.Provider).Str("finish", response.FinishReason).
 			Msg("Repeated empty response detected, skipping the remaining retries")
-		a.tell(r, "⚠ Repeated empty responses to the same request. Skipping remaining retries.")
+		a.warn(r, "Repeated empty responses to the same request, so the remaining retries are skipped.")
 		a.blanked(r, BlankRepeated)
 	}
 	if a.fallbackLeft(r, settings) {
@@ -289,7 +289,7 @@ func (a *Agent) retryBlank(ctx context.Context, store sessions.Store, r *run, se
 			Msgf("Empty response after %d retries, attempting fallback", b.streak.Retries())
 		failed := &provider.APIError{Provider: route.Provider, Model: route.Model, Kind: provider.ErrEmptyResponse, Reason: provider.ReasonEmpty,
 			Own: true, Message: "The model repeatedly returned empty responses."}
-		a.tell(r, "⚠ Repeated empty responses. Switching to a fallback model.")
+		a.warn(r, "Repeated empty responses, so a fallback model takes over.")
 		if a.failover(ctx, r, settings, route, failed, "empty model response") {
 			b.streak.Reset()
 			b.prefills, b.nudged = 0, false
@@ -306,7 +306,7 @@ func (a *Agent) retryBlank(ctx context.Context, store sessions.Store, r *run, se
 	case reply.GetReasoning() != "":
 		log.Warn().Str("session", r.sessionID()).Msgf("Reasoning-only response after %d retries, keeping it out of the result (model=%s "+
 			"provider=%s)", b.streak.Retries(), route.Model, route.Provider)
-		a.tell(r, "⚠ The model returned reasoning without a final answer after all retries.")
+		a.warn(r, "The model returned reasoning without a final answer after all retries.")
 	case len(a.chain(settings)) > 0:
 		log.Warn().Str("session", r.sessionID()).Msgf("Empty response after %d retries and the fallback models (model=%s provider=%s)",
 			b.streak.Retries(), route.Model, route.Provider)

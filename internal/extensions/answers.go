@@ -32,7 +32,7 @@ type Answer struct {
 	Grant string
 	// Plural user-facing label used in permission lists, such as "questions to you".
 	Noun string
-	// Single-sentence description of what this grant allows, shown during install, on the extension page, and in audits.
+	// Single-sentence description of what this grant allows, shown in install reviews, in the extension's details, and in audits.
 	Trust string
 	// Strong marks high-privilege grants (such as injecting messages as the user) for install warnings and audit severity.
 	Strong bool

@@ -49,7 +49,7 @@ func (u *Updater) Standing() Standing {
 	in := install.Current()
 	s := Standing{Build: install.Running(), Install: in, ID: install.ID(), Route: route(in), Checked: install.Checked(),
 		Looking: u.config.GetBool(updatesconfig.Check)}
-	if refused := refusal(in, u.config); refused != nil {
+	if refused := u.refusal(in); refused != nil {
 		s.Refusal, s.code = refused.Words, refused.Code
 	}
 	if follow, err := u.following(in, ""); err == nil {
@@ -122,7 +122,7 @@ func Version() []string {
 	return lines
 }
 
-// Inventory reports the update notice a session banner shows: how many releases or commits this installation is behind, from the
+// Inventory reports the update notice of a session's inventory: how many releases or commits this installation is behind, from the
 // latest update check, and what updates it.
 type Inventory struct {
 	Updater *Updater
@@ -145,7 +145,7 @@ func (i Inventory) Volatile(ctx context.Context, _ *prompt.Env, into *prompt.Inv
 			return ctx.Err()
 		}
 		into.UpdateCommand = "/update"
-		if refused := refusal(in, i.Updater.config); refused != nil {
+		if refused := i.Updater.refusal(in); refused != nil {
 			into.UpdateCommand = refused.Words
 		}
 	}

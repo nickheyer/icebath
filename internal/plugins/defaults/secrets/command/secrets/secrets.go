@@ -1,4 +1,3 @@
-// Package secrets implements a secret store backed by a user-configured shell command that prints KEY=VALUE lines.
 package secrets
 
 import (
@@ -11,6 +10,7 @@ import (
 
 	commandconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/secrets/command/config"
 	"github.com/nickheyer/icebath/v2/internal/secrets"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // maxOutput caps helper stdout at 1 MiB.
@@ -54,7 +54,7 @@ func Register(registry *secrets.Registry) {
 func (source) Spec() secrets.Spec {
 	return secrets.Spec{Name: commandconfig.Name, Label: "Custom command", Short: "custom command", Shape: secrets.Bulk,
 		Hints: map[secrets.Failure]string{
-			secrets.NotConfigured: "Set Command in /secrets to a non-interactive command that prints NAME=value lines.",
+			secrets.NotConfigured: "Set " + commandconfig.Command + " with /settings to a command that asks nothing and prints NAME=value lines.",
 			secrets.Internal:      "Run the command in a shell to inspect its stderr, since icebath hides error output to avoid leaking secrets.",
 		}}
 }
@@ -65,6 +65,20 @@ func (source) Needs(_ context.Context, f secrets.Fetch) (string, string) {
 		return "Needs a command", "No command is configured yet."
 	}
 	return "", ""
+}
+
+// Describe says the command the store runs and its own settings, giving a setting written as a ${NAME} reference as written.
+func (source) Describe(_ context.Context, f secrets.Fetch) []secrets.Fact {
+	cfg := f.Config
+	override := "Off"
+	if cfg.GetBool(commandconfig.Override) {
+		override = "On"
+	}
+	return []secrets.Fact{
+		{Label: "Command", Value: secrets.AsWritten(cfg, commandconfig.Command, strs.Filled(cfg.GetString(commandconfig.Command), "None"))},
+		{Label: "Command timeout", Value: secrets.AsWritten(cfg, commandconfig.Helper, strs.Span(cfg.GetDuration(commandconfig.Helper)))},
+		{Label: "Override existing", Value: secrets.AsWritten(cfg, commandconfig.Override, override)},
+	}
 }
 
 // unquote strips one layer of matching single or double quotes around a trimmed value.

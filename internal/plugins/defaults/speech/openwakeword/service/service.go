@@ -17,8 +17,8 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// place is the Settings path for openWakeWord.
-const place = "Settings › Voice › Wake word › Listener › openWakeWord"
+// reinstall is the slash command that installs openWakeWord again.
+const reinstall = "/wake install " + config.Name
 
 func Register(registry *speech.Registry) {
 	registry.Register(speech.Services{Waking: []speech.Engine{{
@@ -83,14 +83,15 @@ func resolve(model string, found bundle) (string, error) {
 func open(_ context.Context, wake *speech.Wake) (speech.Hotword, error) {
 	model := wake.Setting(config.Model)
 	if model == "" {
-		return nil, fmt.Errorf("No openWakeWord model file is configured for %q. Set a model under Listener or choose Automatic.", wake.Phrase)
+		return nil, fmt.Errorf("No openWakeWord model file is configured for %q. Set %s in /settings, or pick the wake engine "+
+			"automatically with /wake provider auto.", wake.Phrase, config.Model)
 	}
 	if _, ok := wake.Speech.Packages().ExtraPython(config.Extra); !ok {
-		return nil, errors.New("openWakeWord is not installed. Install it on the Listener settings page.")
+		return nil, errors.New("openWakeWord is not installed. Install it with " + reinstall + ".")
 	}
 	dir, ok := wake.Speech.Packages().ExtraModule(config.Extra, "pyopen_wakeword")
 	if !ok {
-		return nil, errors.New("openWakeWord is missing the pyopen_wakeword package. Reinstall it in " + place + ".")
+		return nil, errors.New("openWakeWord is missing the pyopen_wakeword package. Reinstall it with " + reinstall + ".")
 	}
 	t, err := library(dir)
 	if err != nil {

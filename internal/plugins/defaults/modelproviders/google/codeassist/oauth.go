@@ -9,14 +9,11 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"os"
-	"runtime"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/nickheyer/icebath/v2/internal/credentials"
-	"github.com/nickheyer/icebath/v2/internal/install"
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
@@ -33,9 +30,9 @@ var authorizeURL, tokenURL, userinfoURL = AuthorizeURL, TokenURL, UserinfoURL
 
 // Supported OAuth sign-in flow modes.
 const (
-	// Use a local browser callback when available, otherwise prompt to paste the redirect.
+	// Send the browser to the link and wait for its return to a loopback listener when it can come back there, else paste the redirect.
 	FlowAuto = "auto"
-	// Open a local browser and listen on a loopback callback.
+	// Send the browser to the link and listen for its return on a loopback callback.
 	FlowBrowser = "browser"
 	// Open the authorization URL manually and paste back the resulting code or redirect URL.
 	FlowPaste = "paste"
@@ -84,7 +81,7 @@ func (c Client) failed(code, message string, relogin bool, cause error) *credent
 func SignIn(p *credentials.Prompter, c Client, flow string) (Tokens, error) {
 	if flow == "" || flow == FlowAuto {
 		flow = FlowPaste
-		if Browsable(p) {
+		if p.Browsing() {
 			flow = FlowBrowser
 		}
 	}
@@ -112,27 +109,12 @@ func SignIn(p *credentials.Prompter, c Client, flow string) (Tokens, error) {
 	return Exchange(p.Ctx, p.Env, c, code, redirect, verifier)
 }
 
-// Browsable reports whether a local browser can be opened and redirected back to this process.
-func Browsable(p *credentials.Prompter) bool {
-	if !p.Browser || p.Open == nil || credentials.Remote() || install.Contained() {
-		return false
-	}
-	getenv := p.Env
-	if getenv == nil {
-		getenv = os.Getenv
-	}
-	if runtime.GOOS == "linux" && getenv("DISPLAY") == "" && getenv("WAYLAND_DISPLAY") == "" && getenv("MIR_SOCKET") == "" {
-		return false
-	}
-	return getenv("BROWSER") != "www-browser"
-}
-
 // redirect builds the loopback redirect URL for the given port.
 func (c Client) redirect(port int) string {
 	return "http://" + net.JoinHostPort(cmp.Or(c.Host, "127.0.0.1"), strconv.Itoa(port)) + c.Path
 }
 
-// browser performs OAuth sign-in via the local browser and a temporary loopback HTTP server.
+// browser performs OAuth sign-in in the user's browser, which comes back to a temporary loopback HTTP server.
 func browser(p *credentials.Prompter, c Client, query url.Values, state string) (string, string, error) {
 	busy := c.Spec + "_port_busy"
 	callback, err := p.Listen("127.0.0.1", c.Port, c.Path, "your Google account", busy)
@@ -149,16 +131,14 @@ func browser(p *credentials.Prompter, c Client, query url.Values, state string) 
 	callback.Redirect = redirect
 	query.Set("redirect_uri", redirect)
 	link := authorizeURL + "?" + query.Encode()
-	p.Say("")
-	p.Say("Signing in to Google in your browser (%s).", c.Program)
-	p.Say("Open this URL in your browser to authorize: %s", link)
+	p.Say("Signing in to Google in your browser for %s.", c.Program)
 	if p.Show != nil {
 		p.Show(link, "")
 	}
 	p.Tunnel(redirect)
-	p.OpenBrowser(link, "Opened sign-in URL in your browser.", "Could not open a browser automatically; open the URL manually.")
+	p.OpenBrowser(link)
 	wait := p.Wait(signinWait)
-	p.Pending(fmt.Sprintf("Waiting up to %s for browser callback on %s.", strs.Span(wait), redirect))
+	p.Say("Waiting up to %s for the browser to come back to %s.", strs.Span(wait), redirect)
 	code, err := callback.Wait(p.Ctx, wait, state, c.Spec)
 	return code, redirect, err
 }
@@ -167,23 +147,35 @@ func browser(p *credentials.Prompter, c Client, query url.Values, state string) 
 func pasteCode(p *credentials.Prompter, c Client, query url.Values) (string, string, error) {
 	query.Set("redirect_uri", c.CodePage)
 	link := authorizeURL + "?" + query.Encode()
-	p.Say("")
-	p.Say("Signing in to Google (%s).", c.Program)
-	p.Say("Open this URL in any browser, approve access, and paste the authorization code here.")
+	p.Say("Signing in to Google for %s.", c.Program)
+	p.Say("Open the link in any browser, approve access, and paste the authorization code Google shows.")
 	p.Instructions(link, "")
+	stray := false
 	for attempt := 1; attempt <= 2; attempt++ {
 		pasted, ok := p.Ask("Authorization code", true)
 		if !ok {
 			return "", "", credentials.ErrCancelled
 		}
-		if code := strings.TrimSpace(pasted); code != "" {
-			// Extract the code parameter if the user pasted the full redirect URL.
-			if values, err := url.ParseQuery(afterQuery(code)); err == nil && values.Get("code") != "" {
-				code = values.Get("code")
-			}
-			return code, c.CodePage, nil
+		code := strings.TrimSpace(pasted)
+		if code == "" {
+			stray = false
+			p.Say("No authorization code entered.")
+			continue
 		}
-		p.Say("No authorization code entered.")
+		// The whole address of the code page carries the state of the sign-in it belongs to, which is checked before its code is used.
+		// A code alone carries none, and the PKCE verifier ties it to this sign-in at the exchange.
+		if values, err := url.ParseQuery(afterQuery(code)); err == nil && values.Get("code") != "" {
+			if stray = values.Has("state") && !credentials.SameState(values.Get("state"), query.Get("state")); stray {
+				p.Say("The pasted address belongs to another sign-in. Paste the code Google shows for this sign-in.")
+				continue
+			}
+			code = values.Get("code")
+		}
+		return code, c.CodePage, nil
+	}
+	if stray {
+		return "", "", c.failed("state_mismatch", "The pasted addresses belong to another sign-in, so nothing was used. Start the sign-in "+
+			"again.", false, nil)
 	}
 	return "", "", c.failed("no_code", "No authorization code was provided. Start the sign-in again.", false, nil)
 }
@@ -197,11 +189,11 @@ func pasteAddress(p *credentials.Prompter, c Client, query url.Values, state str
 	redirect := c.redirect(port)
 	query.Set("redirect_uri", redirect)
 	link := authorizeURL + "?" + query.Encode()
-	p.Say("")
-	p.Say("Signing in to Google (%s).", c.Program)
-	p.Say("Open this URL in any browser and approve access. The browser will redirect to %s (which may fail to load); "+
-		"copy the full URL from the address bar and paste it here.", redirect)
+	p.Say("Signing in to Google for %s.", c.Program)
+	p.Say("Open the link in any browser and approve access. The browser then goes to %s, which may fail to load. Copy the full "+
+		"address from the address bar and paste it.", redirect)
 	p.Instructions(link, "")
+	stray := false
 	for attempt := 1; attempt <= 2; attempt++ {
 		pasted, ok := p.Ask("Redirect URL", true)
 		if !ok {
@@ -209,18 +201,24 @@ func pasteAddress(p *credentials.Prompter, c Client, query url.Values, state str
 		}
 		values, err := url.ParseQuery(afterQuery(strings.TrimSpace(pasted)))
 		if err != nil || values.Get("code") == "" && values.Get("error") == "" {
+			stray = false
 			p.Say("Pasted text does not contain a code or error. Copy the full URL from the browser's address bar.")
+			continue
+		}
+		// An address with another sign-in's state, or none, is refused before anything it carries is used.
+		if stray = !credentials.SameState(values.Get("state"), state); stray {
+			p.Say("The pasted address belongs to another sign-in, or to none. Paste the address the browser ended on for this sign-in.")
 			continue
 		}
 		if failure := values.Get("error"); failure != "" {
 			return "", "", c.failed("authorization_denied", "Google denied the sign-in: "+
 				strings.TrimSuffix(strs.Filled(values.Get("error_description"), failure), ".")+".", false, nil)
 		}
-		if values.Get("state") != state {
-			return "", "", c.failed("state_mismatch", "The pasted URL state did not match this sign-in session. Start the sign-in again.",
-				false, nil)
-		}
 		return values.Get("code"), redirect, nil
+	}
+	if stray {
+		return "", "", c.failed("state_mismatch", "The pasted addresses belong to another sign-in, so nothing was used. Start the sign-in "+
+			"again.", false, nil)
 	}
 	return "", "", c.failed("no_code", "No redirect URL with an authorization code was provided. Start the sign-in again.", false, nil)
 }
@@ -251,14 +249,14 @@ func Exchange(ctx context.Context, env httpx.Env, c Client, code, redirect, veri
 	started := time.Now()
 	reply, err := c.post(ctx, env, 30*time.Second, form)
 	if err != nil {
-		return Tokens{}, c.failed("token_exchange_failed", fmt.Sprintf("failed to complete sign-in with Google: %v", err), false, err)
+		return Tokens{}, c.failed("token_exchange_failed", "Could not complete the sign-in with Google: "+strs.Sentence(err.Error()), false, err)
 	}
 	if reply.Status != 200 {
 		return Tokens{}, c.failed("token_exchange_error", "Google rejected token exchange"+said(reply)+" Start the sign-in again.", false, nil)
 	}
 	payload, err := reply.JSON()
 	if err != nil {
-		return Tokens{}, c.failed("token_exchange_invalid", fmt.Sprintf("failed to parse Google's token response: %v", err), false, err)
+		return Tokens{}, c.failed("token_exchange_invalid", "Could not read Google's token response: "+strs.Sentence(err.Error()), false, err)
 	}
 	tokens := issued(payload, "", started)
 	switch {
@@ -300,7 +298,7 @@ func Refresh(ctx context.Context, env httpx.Env, c Client, refresh string, wait 
 	started := time.Now()
 	reply, err := c.post(ctx, env, max(wait, 5*time.Second), form)
 	if err != nil {
-		return Tokens{}, c.failed("refresh_failed", fmt.Sprintf("failed to reach Google to refresh sign-in: %v", err), false, err)
+		return Tokens{}, c.failed("refresh_failed", "Could not reach Google to renew the sign-in: "+strs.Sentence(err.Error()), false, err)
 	}
 	if reply.Status != 200 {
 		payload, _ := reply.JSON()
@@ -316,7 +314,7 @@ func Refresh(ctx context.Context, env httpx.Env, c Client, refresh string, wait 
 	}
 	payload, err := reply.JSON()
 	if err != nil {
-		return Tokens{}, c.failed("refresh_invalid", fmt.Sprintf("failed to parse Google's refresh response: %v", err), false, err)
+		return Tokens{}, c.failed("refresh_invalid", "Could not read Google's renewal response: "+strs.Sentence(err.Error()), false, err)
 	}
 	tokens := issued(payload, refresh, started)
 	if tokens.Access == "" {
@@ -353,7 +351,7 @@ func (c Client) Identify(ctx context.Context, env httpx.Env, access string) (str
 		return "", err
 	}
 	if reply.Status != 200 {
-		return "", fmt.Errorf("Google userinfo request returned HTTP %d", reply.Status)
+		return "", fmt.Errorf("Google's user info request returned HTTP %d.", reply.Status)
 	}
 	payload, err := reply.JSON()
 	if err != nil {

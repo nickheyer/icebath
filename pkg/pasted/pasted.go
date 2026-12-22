@@ -1,10 +1,16 @@
-// Package pasted handles folding long text pastes into inline chip labels, expanding them back, and recovering folded pastes from sent
-// messages.
+// Package pasted holds the wire form of a paste a client folds into a label: the label that stands for the pasted text in
+// SendRequest.shown, the expansion a client sends as SendRequest.text, the server's recovery of each paste from the two, and the
+// cleaning the server applies to every text a client sends.
+//
+// A client in any language folds a paste the same way. It writes Label(paste, n) in the message the person sees, with n above 1 only
+// when two pastes of the message would otherwise read the same, sends that message as shown, and sends as text the same message with
+// every label replaced by its paste in one pass from the left (Expand), so a paste that itself holds a label stays as it is. Whether
+// and when to fold a paste is the client's own choice. The server keeps shown with the message in the session's transcript
+// (Message.shown) and titles the session from the pair through Unfolded, which takes a pair that does not match for a message with no
+// folded paste.
 package pasted
 
 import (
-	"os"
-	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -12,16 +18,10 @@ import (
 	"unicode/utf8"
 )
 
-// DefaultFoldLines and DefaultFoldCharacters are the default thresholds for folding a paste into a chip.
-const (
-	DefaultFoldLines      = 5
-	DefaultFoldCharacters = 2000
-)
-
-// foldWhole is the maximum single-line length shown inline inside a chip label.
+// foldWhole is the maximum single-line length written inline inside a label.
 const foldWhole = 48
 
-// maxLabels caps how many paste chip labels Unfolded matches in one message.
+// maxLabels caps how many paste labels Unfolded matches in one message.
 const maxLabels = 256
 
 // lazyRegexp compiles expr the first time it is asked for and returns that regexp on every call.
@@ -29,30 +29,18 @@ func lazyRegexp(expr string) func() *regexp.Regexp {
 	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(expr) })
 }
 
-// labelPattern matches chip labels produced by Label, matching as short as possible to end at the first "]]". It is compiled on first
+// labelPattern matches labels produced by Label, matching as short as possible to end at the first "]]". It is compiled on first
 // use.
 var labelPattern = lazyRegexp(`\[\[ (?:[^\n]*? )??\[[0-9][0-9.]*[kM]? lines?(?: · [0-9]+ characters?)?(?: #[0-9]+)?\](?: [^\n]*?)?? \]\]`)
 
-// Folded pairs a chip label in the typed message with the original pasted text.
+// Folded pairs a label in the typed message with the original pasted text.
 type Folded struct {
 	Label, Text string
 }
 
-// Clean strips trailing newlines from text unless the entire paste consists of newlines.
-func Clean(text string) string {
-	if strings.Trim(text, "\n") == "" {
-		return text
-	}
-	return strings.TrimRight(text, "\n")
-}
-
-// Folds reports whether text meets or exceeds the line or character threshold (ignoring thresholds <= 0).
-func Folds(text string, lines, chars int) bool {
-	count := strings.Count(text, "\n") + 1
-	return (lines > 0 && count >= lines) || (chars > 0 && utf8.RuneCountInString(text) >= chars)
-}
-
-// Label formats a chip label for text, showing short text inline or line/character counts with an optional #n suffix for disambiguation.
+// Label formats the label that stands for text in a message, with a short single line inline or the line and character counts, and a
+// "#n" suffix when n is above 1 so two pastes that read alike differ. It is for a client program, which writes it in place of a paste
+// it folds, and Unfolded recognizes only labels of exactly this form.
 func Label(text string, n int) string {
 	lines := strings.Count(text, "\n") + 1
 	count := "[" + compact(lines) + " line"
@@ -78,7 +66,8 @@ func Label(text string, n int) string {
 	return "[[ " + count + " ]]"
 }
 
-// Expand replaces each chip label in text with its pasted text in a single pass.
+// Expand replaces each label in text with its pasted text in a single pass from the left, so a label inside a pasted text stays as it
+// is. It is for a client program: the message it sends as SendRequest.text is Expand of the message it sends as SendRequest.shown.
 func Expand(text string, pastes []Folded) string {
 	var pairs []string
 	for _, paste := range pastes {
@@ -92,14 +81,14 @@ func Expand(text string, pastes []Folded) string {
 	return strings.NewReplacer(pairs...).Replace(text)
 }
 
-// Unfolded recovers the Folded pastes from shown (typed message with chips) and sent (expanded message), returning false if they do not
-// match or if shown contains no paste labels.
+// Unfolded recovers the Folded pastes from shown (the typed message with labels) and sent (the expanded message), returning false if
+// they do not match or if shown contains no paste labels.
 func Unfolded(shown, sent string) ([]Folded, bool) {
 	at := labelPattern().FindAllStringIndex(shown, maxLabels+1)
 	if len(at) == 0 || len(at) > maxLabels {
 		return nil, false
 	}
-	// Literal text segments before, between, and after chip labels.
+	// Literal text segments before, between, and after labels.
 	parts := make([]string, 0, len(at)+1)
 	from := 0
 	for _, span := range at {
@@ -194,11 +183,6 @@ func Unfolded(shown, sent string) ([]Folded, bool) {
 		return nil, false
 	}
 	return out, true
-}
-
-// Fallback returns the default temporary directory for pasted images.
-func Fallback() string {
-	return filepath.Join(os.TempDir(), "icebath-attached")
 }
 
 // compact formats large counts using k and M suffixes.

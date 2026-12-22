@@ -10,7 +10,7 @@ import (
 
 // TestASenderWhoMayNotLowerAProtectionKeepsTheSessionsProtections verifies that the session-wide reductions heldBack guards are refused
 // to a sender who may not lower a protection (tools.GuardOf) and leave the session as it was: turning approvals off with /yolo, moving the
-// session to another profile with /profile, and adding a goal gate, which runs a shell command at every turn boundary; while turning
+// session to another profile with /profile, and adding a goal gate, which runs a shell command at every turn boundary. Turning
 // approvals back on is refused to nobody, and the person at an icebath window reaches each of them.
 func TestASenderWhoMayNotLowerAProtectionKeepsTheSessionsProtections(t *testing.T) {
 	t.Setenv("ICEBATH_YOLO_MODE", "")

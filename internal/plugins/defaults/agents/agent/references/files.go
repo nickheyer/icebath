@@ -182,7 +182,8 @@ func cached(cfg *config.Config, resolved string) bool {
 	return false
 }
 
-// Returns the source path to read from and a release callback; for chat users, checks gateway sendability and uses the copied snapshot.
+// Returns the source path to read from and a release callback. For chat users, it checks gateway sendability and uses the copied
+// snapshot.
 func (b *builtin) unsent(ask references.Ask, path string) (string, func(), error) {
 	if !ask.Chat || b.chats == nil || b.chats.Host() == nil {
 		return path, func() {}, nil
@@ -207,7 +208,7 @@ func (b *builtin) file(ctx context.Context, ask references.Ask, ref references.R
 	case err != nil:
 		return "", fmt.Errorf("File not found: %s.", strs.Filled(boxed, path))
 	case info.IsDir():
-		return "", fmt.Errorf("%s is a directory. Attach it with @folder:%s.", strs.Filled(boxed, path), written(ref.Target))
+		return "", fmt.Errorf("%s is a directory. Attach it with %s.", strs.Filled(boxed, path), references.Written("@folder:", ref.Target))
 	case !info.Mode().IsRegular():
 		return "", fmt.Errorf("%s is not a regular file (may be a device or pipe).", strs.Filled(boxed, path))
 	}
@@ -263,17 +264,6 @@ func (b *builtin) file(ctx context.Context, ask references.Ask, ref references.R
 		text), nil
 }
 
-// Formats a path for reference syntax, quoting if it contains whitespace.
-func written(path string) string {
-	if !strings.ContainsAny(path, " \t") {
-		return path
-	}
-	if strings.Contains(path, `"`) {
-		return "`" + path + "`"
-	}
-	return `"` + path + `"`
-}
-
 // Returns the MIME or magic-signature type for binary files, or empty for text.
 func binary(path string) (string, error) {
 	ext := strings.ToLower(filepath.Ext(path))
@@ -302,7 +292,7 @@ func binary(path string) (string, error) {
 	return "", nil
 }
 
-// Reads lines [first, last] within a char budget without loading the entire file; returns over > 0 if exceeded.
+// Reads lines [first, last] within a char budget without loading the entire file, and returns over > 0 if exceeded.
 func lines(path string, first, last, chars int) (string, int, error) {
 	f, err := os.Open(path)
 	if err != nil {
@@ -377,7 +367,7 @@ func (b *builtin) folder(ctx context.Context, ask references.Ask, ref references
 	case err != nil:
 		return "", fmt.Errorf("Directory not found: %s.", path)
 	case !info.IsDir():
-		return "", fmt.Errorf("%s is a file. Attach it with @file:%s.", path, written(ref.Target))
+		return "", fmt.Errorf("%s is a file. Attach it with %s.", path, references.Written("@file:", ref.Target))
 	}
 	shown := path
 	if ask.Folder != "" {

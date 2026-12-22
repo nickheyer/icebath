@@ -161,7 +161,7 @@ const (
 
 // offered queries configured providers and their models concurrently, returning provider rows and the profile's default provider/model.
 // A normal read takes catalogs from cache and warms stale ones in the background, so a slow provider delays neither the other rows nor
-// the reply; refresh fetches every catalog live.
+// the reply. A refresh fetches every catalog live.
 func (a *API) offered(ctx context.Context, cfg *config.Config, refresh, every bool) ([]map[string]any, string, string, error) {
 	listing := a.listing
 	if listing == nil {
@@ -434,7 +434,7 @@ func featured(row map[string]any) []string {
 	return picked
 }
 
-// modelOptions lists configured providers, models, and aliases for model selection UIs.
+// modelOptions lists configured providers, models, and aliases a caller chooses a model from.
 func (a *API) modelOptions(w http.ResponseWriter, r *http.Request, cfg *config.Config) error {
 	query := r.URL.Query()
 	rows, current, main, err := a.offered(r.Context(), cfg, Flag(query.Get("refresh"), false), Flag(query.Get("include_unconfigured"), true))
@@ -501,7 +501,7 @@ func (a *API) healthDetailed(w http.ResponseWriter, _ *http.Request, cfg *config
 		"tracked_runs": metered.Tracked, "model": modelName(cfg), "started_at": a.started.UTC().Format(time.RFC3339),
 		"uptime_seconds": int64(time.Since(a.started).Seconds())})
 	platforms[Source] = map[string]any{"title": "API", "state": "connected", "metrics": served}
-	// Exclude abandoned runs left by exited processes; they are waiting for recovery rather than actively running.
+	// Exclude abandoned runs left by exited processes, which wait for recovery rather than run.
 	live := slices.DeleteFunc(a.runner.Live(profile), func(record runner.Record) bool { return record.State == runner.Left })
 	sources := map[string]int{}
 	for _, record := range live {

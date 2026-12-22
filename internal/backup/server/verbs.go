@@ -15,10 +15,11 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/slash"
 	"github.com/nickheyer/icebath/v2/internal/tools"
+	"github.com/nickheyer/icebath/v2/pkg/safetext"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Verbs implements text-based subcommands for /backup and /snapshot.
+// Verbs runs the verbs of /backup and /snapshot.
 type Verbs struct {
 	config *config.Config
 	backup *backup.Backup
@@ -26,12 +27,12 @@ type Verbs struct {
 
 // From describes the caller's execution context for /backup and /snapshot.
 type From struct {
-	// Limited restricts the caller to read-only subcommands.
+	// Limited restricts the caller to the verbs that only read.
 	Limited bool
-	// Here indicates one of icebath's own clients or the command line, not a chat, where destructive operations and writing an
-	// archive to a chosen path are allowed.
+	// Here indicates one of icebath's own clients, not a chat app, where the verbs that change icebath's data and writing an archive
+	// to a chosen path are allowed.
 	Here bool
-	// Scoped indicates a connection held to one profile (server.Scoped), which can use no subcommand (Scoped).
+	// Scoped indicates a connection held to one profile (server.Scoped), which can use no verb (Scoped).
 	Scoped bool
 }
 
@@ -41,38 +42,40 @@ const (
 	SnapshotCommand = "snapshot"
 )
 
-// verb defines a single subcommand and its permission requirements.
+// verb defines a single verb of /backup or /snapshot and its permission requirements.
 type verb struct {
 	name    string
 	aliases []string
 	usage   string
 	about   string
-	// Option definitions: boolean flags, single-value options, and repeatable list options.
+	// Option definitions: boolean options, single-value options, and repeatable list options.
 	flags, values, lists string
-	// Read-only subcommands are allowed even for Limited callers.
+	// Verbs that only read are allowed even for Limited callers.
 	reads bool
-	// Destructive subcommands require one of icebath's own clients or the command line (Here).
+	// Verbs that change icebath's data require one of icebath's own clients (Here).
 	here bool
 	run  func(c *call) (string, error)
 }
 
-// call stores the parsed arguments and context for one subcommand invocation.
+// call stores the parsed arguments and context for one verb.
 type call struct {
 	ctx  context.Context
 	from From
-	verb verb
+	// command is the slash command that was run, Command or SnapshotCommand.
+	command string
+	verb    verb
 	slash.Given
 }
 
-// verbs returns the subcommand definitions for the given command.
+// verbs returns the verbs of command.
 func (v *Verbs) verbs(command string) []verb {
 	if command == SnapshotCommand {
 		return []verb{
 			{name: "list", aliases: []string{"ls"}, usage: "list", about: "List stored snapshots, newest first", reads: true, run: v.snapshots},
 			{name: "create", aliases: []string{"take", "new"}, usage: "create [label]", about: "Create a snapshot of all profiles",
 				run: v.snapshot},
-			{name: "restore", usage: "restore <id|number> [--profile name]... [--alone|--common]", about: "Restore a snapshot",
-				flags: "alone common", lists: "profile", here: true, run: v.restoreSnapshot},
+			{name: "restore", usage: "restore <id|number> [--profile name]... [--as name] [--alone|--common] [--trust]",
+				about: "Restore a snapshot", flags: "alone common trust", values: "as", lists: "profile", here: true, run: v.restoreSnapshot},
 			{name: "prune", usage: "prune [N]", about: "Delete older snapshots, keeping the newest N", here: true,
 				run: v.pruneSnapshots},
 			{name: "remove", aliases: []string{"rm", "delete"}, usage: "remove <id|number>", about: "Delete a snapshot", here: true,
@@ -109,13 +112,23 @@ func (v *Verbs) guide(command string) string {
 	for _, one := range v.verbs(command) {
 		lines = append(lines, fmt.Sprintf("  `%s`  %s", one.usage, one.about))
 	}
-	lines = append(lines, "", "Restoring, deleting, pruning, repairing, and creating with --to require an icebath client or the command "+
-		"line, not a chat app.")
+	lines = append(lines, "", "Restoring, deleting, pruning, repairing, and creating with --to need one of icebath's own clients, not a "+
+		"chat app.")
 	return strings.Join(lines, "\n")
 }
 
-// Run parses and executes a /backup or /snapshot subcommand.
+// Run parses and runs a /backup or /snapshot verb. Its answer and its error can name what an archive holds, which an archive from
+// anywhere chooses, so both reach the caller without escape sequences, control characters, bidirectional controls or hidden tags.
 func (v *Verbs) Run(ctx context.Context, from From, command, line string) (string, error) {
+	said, err := v.run(ctx, from, command, line)
+	if err != nil {
+		err = errors.New(safetext.CleanText(err.Error()))
+	}
+	return safetext.CleanText(said), err
+}
+
+// run parses and runs a /backup or /snapshot verb.
+func (v *Verbs) run(ctx context.Context, from From, command, line string) (string, error) {
 	words, err := strs.Chat(line)
 	if err != nil {
 		return "", err
@@ -135,8 +148,8 @@ func (v *Verbs) Run(ctx context.Context, from From, command, line string) (strin
 		}
 	}
 	if found == nil {
-		return "", slash.Wrong(command, "[list|create|restore|...]", fmt.Sprintf("%s is not a /%s subcommand. /%s help lists them.", strs.Typed(name),
-			command, command))
+		return "", slash.Wrong(command, "[list|create|restore|...]", fmt.Sprintf("%s is not a /%s verb. /%s help lists them.",
+			strs.Typed(name), command, command))
 	}
 	if slash.Asked(rest, 0) {
 		return "/" + command + " " + found.usage + "\n" + found.about + ".", nil
@@ -147,8 +160,8 @@ func (v *Verbs) Run(ctx context.Context, from From, command, line string) (strin
 	case from.Limited && !found.reads:
 		return "", fmt.Errorf("Only command admins can run /%s %s here.", command, found.name)
 	case found.here && !from.Here:
-		return "", fmt.Errorf("/%s %s modifies icebath data and can only run in an icebath client, on the command line, or on the "+
-			"Backups screen, not from a chat app.", command, found.name)
+		return "", fmt.Errorf("/%s %s changes icebath's data and runs only in one of icebath's own clients, not from a chat app.",
+			command, found.name)
 	}
 	given, err := slash.Parse(command, found.name, found.usage, slash.Options{Flags: found.flags, Values: found.values, Lists: found.lists},
 		line, rest)
@@ -158,9 +171,9 @@ func (v *Verbs) Run(ctx context.Context, from From, command, line string) (strin
 	switch {
 	case given.Has("to") && !from.Here:
 		// An archive holds every profile's data and keys, so a chat never chooses where on the server's computer one is written.
-		return "", fmt.Errorf("/%s %s --to writes an archive of every profile to a path on the computer that runs icebath, so it can "+
-			"only run in an icebath client or on the command line, not from a chat app. Leave out --to to save it in the backup "+
-			"folder.", command, found.name)
+		return "", fmt.Errorf("/%s %s --to writes an archive of every profile to a path on the computer that runs icebath, so it runs "+
+			"only in one of icebath's own clients, not from a chat app. Leave out --to to save it in the backup folder.", command,
+			found.name)
 	case found.name == "restore":
 		// A restore writes back every setting, allowlist and key the archive holds, so a sender who may not lower a protection cannot
 		// run one, as BackupService keeps Restore to CanLower.
@@ -169,7 +182,7 @@ func (v *Verbs) Run(ctx context.Context, from From, command, line string) (strin
 				"was not run. %s", command, why)
 		}
 	}
-	return found.run(&call{ctx: ctx, from: from, verb: *found, Given: given})
+	return found.run(&call{ctx: ctx, from: from, command: command, verb: *found, Given: given})
 }
 
 // size formats a byte count for display.
@@ -188,7 +201,7 @@ func (v *Verbs) archives(c *call) (string, error) {
 	}
 	for i, a := range archives {
 		if a.Manifest == nil {
-			lines = append(lines, fmt.Sprintf("%d. %s · %s", i+1, a.Name(), a.Problem))
+			lines = append(lines, fmt.Sprintf("%d. %s · %s", i+1, backup.Shown(a.Name()), backup.Shown(a.Problem)))
 			continue
 		}
 		facts := []string{a.Modified.Format("2006-01-02 15:04"), reasonWords(a.Reason()), size(a.Size),
@@ -199,7 +212,7 @@ func (v *Verbs) archives(c *call) (string, error) {
 		if len(a.Manifest.Failed) > 0 {
 			facts = append(facts, strs.Count(len(a.Manifest.Failed), "file")+" missing")
 		}
-		lines = append(lines, fmt.Sprintf("%d. %s · %s", i+1, a.Name(), strings.Join(facts, " · ")))
+		lines = append(lines, fmt.Sprintf("%d. %s · %s", i+1, backup.Shown(a.Name()), strings.Join(facts, " · ")))
 	}
 	lines = append(lines, "", v.schedule())
 	return strings.Join(lines, "\n"), nil
@@ -222,7 +235,7 @@ func reasonWords(reason string) string {
 func (v *Verbs) schedule() string {
 	next, on := v.backup.Next()
 	if !on {
-		return "Scheduled backups are disabled. Enable them under Backups in /settings."
+		return "Scheduled backups are off. Turn them on with /settings " + backupconfig.Schedule + "."
 	}
 	what := "a snapshot"
 	if v.config.GetString(backupconfig.Schedule) == backupconfig.Full {
@@ -235,7 +248,7 @@ func (v *Verbs) schedule() string {
 		line += ", due on the next scheduler tick"
 	}
 	if last, ok := v.backup.Last(); ok && last.Failure != "" {
-		line += ". Last run failed: " + last.Failure
+		line += ". Last run failed: " + backup.Shown(last.Failure)
 	}
 	return strs.Sentence(line)
 }
@@ -257,7 +270,7 @@ func (v *Verbs) create(c *call) (string, error) {
 	if made.Incomplete() {
 		lines = append(lines, "Backup is incomplete. "+strs.Count(len(made.Manifest.Failed), "file")+" could not be archived:")
 		for _, failed := range made.Manifest.Failed {
-			lines = append(lines, "  "+failed)
+			lines = append(lines, "  "+backup.Shown(failed))
 		}
 	}
 	if len(made.Pruned) > 0 {
@@ -307,13 +320,13 @@ func (v *Verbs) verify(c *call) (string, error) {
 	return verdictText(filepath.Clean(path), verdict), nil
 }
 
-// verdictText formats archive verification results.
+// verdictText formats archive verification results, each name in them made safe to show.
 func verdictText(what string, verdict backup.Verdict) string {
-	head := what + " contains " + strs.Count(len(verdict.Manifest.Members), "file") + " (" + verdict.Signer.String() + ")"
+	head := backup.Shown(what) + " contains " + strs.Count(len(verdict.Manifest.Members), "file") + " (" + verdict.Signer.String() + ")"
 	if len(verdict.Problems) == 0 {
 		return head + ". Every file is intact."
 	}
-	return head + ". Verification errors:\n" + strings.Join(verdict.Problems, "\n")
+	return head + ". Verification errors:\n" + strings.Join(backup.ShownAll(verdict.Problems), "\n")
 }
 
 func (v *Verbs) restore(c *call) (string, error) {
@@ -326,11 +339,12 @@ func (v *Verbs) restore(c *call) (string, error) {
 		Common: c.Has("common"), Trust: c.Has("trust"), Others: true})
 }
 
-// restoring restores the backup at path and formats the outcome summary.
+// restoring restores the backup at path and formats the outcome summary. A backup that is not signed by a trusted key is restored only
+// with --trust, which the refusal names.
 func (v *Verbs) restoring(c *call, path string, r backup.Restoring) (string, error) {
 	outcome, err := v.backup.Restore(c.ctx, path, r, nil)
 	if untrusted, ok := errors.AsType[*backup.UntrustedError](err); ok {
-		return "", errors.New(untrusted.Error() + " Add --trust to the command to restore it.")
+		return "", fmt.Errorf("%s Run the same /%s restore again with --trust added to restore it.", untrusted.Error(), c.command)
 	}
 	if err != nil {
 		return "", err
@@ -338,7 +352,8 @@ func (v *Verbs) restoring(c *call, path string, r backup.Restoring) (string, err
 	return restoreText(outcome), nil
 }
 
-// restoreText formats a completed restore outcome for chat output.
+// restoreText formats a completed restore outcome for chat output. The names in it come from the backup, which an archive from
+// anywhere chooses, so each line is made safe to show.
 func restoreText(outcome backup.Outcome) string {
 	parts := slices.Clone(outcome.Scope.Profiles)
 	if outcome.Scope.Shared {
@@ -348,11 +363,11 @@ func restoreText(outcome backup.Outcome) string {
 	if outcome.Undo != "" {
 		lines = append(lines, "Previous files were saved to snapshot "+outcome.Undo+". Run /snapshot restore "+outcome.Undo+" to revert.")
 	}
-	lines = append(lines, outcome.Fewer...)
+	lines = append(lines, backup.ShownAll(outcome.Fewer)...)
 	if len(outcome.Failed) > 0 {
 		lines = append(lines, strs.Count(len(outcome.Failed), "file")+" could not be written:")
 		for _, failed := range outcome.Failed {
-			lines = append(lines, "  "+failed)
+			lines = append(lines, "  "+backup.Shown(failed))
 		}
 	}
 	local, relinked := backup.Relinked(outcome.Kept)
@@ -379,7 +394,7 @@ func (v *Verbs) remove(c *call) (string, error) {
 	if err := v.backup.Remove(c.ctx, path); err != nil {
 		return "", err
 	}
-	return "Removed " + filepath.Clean(path) + ".", nil
+	return "Removed " + backup.Shown(filepath.Clean(path)) + ".", nil
 }
 
 // counted parses an optional positive integer count argument, returning 0 if omitted.
@@ -419,7 +434,7 @@ func (v *Verbs) check(c *call) (string, error) {
 	}
 	lines := []string{strs.Count(len(found), "database") + " failed the check:"}
 	for _, d := range found {
-		line := fmt.Sprintf("  %s (%s): %s", d.Title, filepath.Clean(d.Path), d.Problem)
+		line := fmt.Sprintf("  %s (%s): %s", d.Title, backup.Shown(filepath.Clean(d.Path)), backup.Shown(d.Problem))
 		if d.Copy != "" {
 			line += " Snapshot " + d.Copy + " contains a valid copy."
 		}
@@ -443,7 +458,7 @@ func (v *Verbs) mend(c *call) (string, error) {
 		case d.Restored != "":
 			lines = append(lines, fmt.Sprintf("%s was damaged and restored from snapshot %s.", d.Title, d.Restored))
 		default:
-			lines = append(lines, fmt.Sprintf("%s is damaged and could not be restored: %s", d.Title, d.Failure))
+			lines = append(lines, fmt.Sprintf("%s is damaged and could not be restored: %s", d.Title, backup.Shown(d.Failure)))
 		}
 	}
 	return strings.Join(lines, "\n"), nil
@@ -460,14 +475,14 @@ func (v *Verbs) snapshots(c *call) (string, error) {
 	lines := []string{"Snapshots (newest first):"}
 	for i, s := range snapshots {
 		if s.Manifest == nil {
-			lines = append(lines, fmt.Sprintf("%d. %s · %s", i+1, s.ID, s.Problem))
+			lines = append(lines, fmt.Sprintf("%d. %s · %s", i+1, backup.Shown(s.ID), backup.Shown(s.Problem)))
 			continue
 		}
 		facts := []string{reasonWords(s.Manifest.Reason), strs.Count(len(s.Manifest.Members), "file"), size(s.Manifest.Bytes())}
 		if len(s.Manifest.Failed) > 0 {
 			facts = append(facts, strs.Count(len(s.Manifest.Failed), "file")+" missing")
 		}
-		lines = append(lines, fmt.Sprintf("%d. %s · %s", i+1, s.ID, strings.Join(facts, " · ")))
+		lines = append(lines, fmt.Sprintf("%d. %s · %s", i+1, backup.Shown(s.ID), strings.Join(facts, " · ")))
 	}
 	lines = append(lines, "", "Run /snapshot restore <number> to restore a snapshot.")
 	return strings.Join(lines, "\n"), nil
@@ -497,7 +512,8 @@ func (v *Verbs) restoreSnapshot(c *call) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return v.restoring(c, dir, backup.Restoring{Profiles: c.All("profile"), Alone: c.Has("alone"), Common: c.Has("common"), Others: true})
+	return v.restoring(c, dir, backup.Restoring{Profiles: c.All("profile"), As: c.Value("as"), Alone: c.Has("alone"),
+		Common: c.Has("common"), Trust: c.Has("trust"), Others: true})
 }
 
 func (v *Verbs) pruneSnapshots(c *call) (string, error) {

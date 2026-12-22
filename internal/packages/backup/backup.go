@@ -7,6 +7,7 @@ import (
 
 type kept struct{}
 
+// Register adds the profile's chosen programs to what host backs up.
 func Register(host *backup.Backup) {
 	host.Register(kept{})
 }

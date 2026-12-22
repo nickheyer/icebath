@@ -136,13 +136,11 @@ func (a *Agent) askSide(ctx context.Context, id, question string) (string, strin
 		defer cancel()
 		side, err := a.Aside(ctx, id, question, "", 0)
 		result := &agentv1.SideResult{TaskId: task, Kind: sideBtw, Question: question, Text: side.Text}
-		note := "**/btw** " + shown + "\n\n" + side.Text
 		if err != nil {
 			log.Warn().Str("session", id).Err(err).Msg("Side question failed")
 			result.Text, result.Failed = "Side question failed: "+sideFailure(ctx, r.profileName(), err), true
-			note = "**/btw** " + shown + "\n\n" + refusedMark + result.Text
 		}
-		a.sided(r, result, note)
+		a.sided(r, result, "/btw "+shown)
 	})
 	if !started {
 		a.sideDone(r)

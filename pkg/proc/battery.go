@@ -23,13 +23,13 @@ type Battery struct {
 	Cells int
 }
 
-// Battery status categories for display styling.
+// Battery charge levels.
 const (
 	BatteryGood     = "good"
 	BatteryWarn     = "warn"
 	BatteryBad      = "bad"
 	BatteryCritical = "critical"
-	BatteryDim      = "dim"
+	BatteryUnknown  = "unknown"
 )
 
 // Charge thresholds ordered from lowest to highest.
@@ -38,10 +38,10 @@ var batteryLevels = []struct {
 	category string
 }{{10, BatteryCritical}, {20, BatteryBad}, {50, BatteryWarn}}
 
-// Category returns the battery status level based on charge and power state.
+// Category returns the battery charge level based on charge and power state, BatteryUnknown when the charge cannot be read.
 func (b Battery) Category() string {
 	if b.Percent < 0 {
-		return BatteryDim
+		return BatteryUnknown
 	}
 	if b.Plugged {
 		return BatteryGood

@@ -52,7 +52,7 @@ func Register(registry *packages.Registry) {
 
 func codex(pin packages.Pin) packages.Package {
 	return packages.Package{
-		Name: codexappconfig.Name, About: "Runs agent sessions through the Codex CLI", Feature: "Codex app", Pin: pin, Optional: true,
+		Name: codexappconfig.Name, About: "Runs agent sessions through the Codex CLI", Feature: "Codex app", Section: codexappconfig.Key, Pin: pin, Optional: true,
 		Ecosystem: "npm", Project: "@openai/codex",
 		Gaps:   map[string]string{packages.Android: "Codex does not publish an Android build"},
 		Binary: map[string]string{"posix": "codex", "win32": "codex.exe"},

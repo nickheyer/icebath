@@ -34,7 +34,7 @@ func EnvKey(key string, declared ...string) bool {
 }
 
 // Secret reports whether the last non-index segment of key identifies a credential.
-// .env keys (EnvKey with declared) are treated as secrets unless they end with a plain metadata suffix; other keys match secretNames or
+// .env keys (EnvKey with declared) are treated as secrets unless they end with a plain metadata suffix. Other keys match secretNames or
 // secretEndings.
 func Secret(key string, declared ...string) bool {
 	name := folded(key)

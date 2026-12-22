@@ -94,45 +94,19 @@ func (u *AccountUsage) Message() *providerv1.AccountUsage {
 	return message
 }
 
-// UsageOf converts a protobuf AccountUsage into AccountUsage.
-func UsageOf(message *providerv1.AccountUsage) *AccountUsage {
-	u := &AccountUsage{Provider: message.GetProvider(), Source: message.GetSource(), Fetched: message.GetFetched().AsTime(), Title: message.GetTitle(),
-		Plan: message.GetPlan(), Details: message.GetDetails(), Unavailable: message.GetUnavailable(), Bars: message.GetBars()}
-	if raw := message.GetRawJson(); raw != "" {
-		if err := json.Unmarshal([]byte(raw), &u.Raw); err != nil {
-			u.Raw = nil
-		}
-	}
-	for _, window := range message.GetWindows() {
-		w := UsageWindow{Label: window.GetLabel(), Detail: window.GetDetail(), Model: window.GetModel()}
-		if window.Used != nil {
-			w.Used = new(window.GetUsed())
-		}
-		if window.GetResets() != nil {
-			w.Resets = new(window.GetResets().AsTime())
-		}
-		u.Windows = append(u.Windows, w)
-	}
-	return u
-}
-
-// Lines formats account usage windows and details for display.
-func (u *AccountUsage) Lines(markdown bool) []string {
+// Lines formats account usage windows and details as markdown lines.
+func (u *AccountUsage) Lines() []string {
 	if u == nil {
 		return nil
 	}
 	if u.Bars {
 		return u.barLines()
 	}
-	bold := ""
-	if markdown {
-		bold = "**"
-	}
 	plan := ""
 	if u.Plan != "" {
 		plan = " · Plan: " + u.Plan
 	}
-	lines := []string{bold + u.Title + bold, "Provider: " + u.Provider + plan}
+	lines := []string{"**" + u.Title + "**", "Provider: " + u.Provider + plan}
 	for _, w := range u.Windows {
 		line := w.Label + ": Unknown"
 		if w.Used != nil {

@@ -325,9 +325,11 @@ func shellcheckOf(init map[string]any, which func(names ...string) string) (path
 func shellcheckWarning(path, given string) (string, string) {
 	switch {
 	case path == "" && given != "":
-		return "shellcheck", "bash-language-server disabled: configured shellcheckPath (" + given + ") is not executable and shellcheck is not on PATH. Install shellcheck or fix shellcheckPath in /lsp."
+		return "shellcheck", "bash-language-server disabled: configured shellcheckPath (" + given + ") is not executable and shellcheck is not on PATH. " +
+			"Install shellcheck, or fix shellcheckPath in " + lspconfig.Servers + ".bash-language-server." + lspconfig.Init + "."
 	case path == "":
-		return "shellcheck", "bash-language-server disabled: shellcheck is required for diagnostics. Install shellcheck or set shellcheckPath in /lsp."
+		return "shellcheck", "bash-language-server disabled: shellcheck is required for diagnostics. Install shellcheck, or set shellcheckPath in " +
+			lspconfig.Servers + ".bash-language-server." + lspconfig.Init + "."
 	case given != "" && path != fsx.ExpandHome(strings.TrimSpace(given)):
 		return "shellcheck-path", "bash-language-server cannot run configured shellcheckPath (" + given + "); using " + path + " from PATH instead."
 	}
@@ -369,7 +371,7 @@ func spawnBash(b *build) (*spec, error) {
 // vueReinstall returns instructions to reinstall @vue/language-server.
 func vueReinstall(dir string) string {
 	return "delete " + filepath.Join(dir, "node_modules", "@vue") + " and " + filepath.Join(dir, "bin", "vue-language-server") +
-		"*, then install vue-language-server again in /lsp"
+		"*, then run /lsp install vue-language-server"
 }
 
 // nodeTrees returns candidate node_modules directories ordered by priority.
@@ -462,7 +464,7 @@ func spawnTypescript(b *build) (*spec, error) {
 		sdk := typescriptSDK(b.s.nodeTrees(bin, ""))
 		if sdk == "" {
 			b.s.m.warnOnce("ts-untrusted", "typescript-language-server cannot check this untrusted workspace without a bundled TypeScript SDK. "+
-				"Reinstall it or trust this workspace in /lsp.")
+				"Reinstall it with /lsp install typescript, or trust this workspace with /lsp trust.")
 			return nil, nil
 		}
 		base = map[string]any{"tsserver": map[string]any{"path": sdk}}
@@ -742,7 +744,8 @@ func builtin(id string) bool {
 func spawnCustom(id string, command []string, program string) func(b *build) (*spec, error) {
 	return func(b *build) (*spec, error) {
 		if len(command) == 0 {
-			b.s.m.warnOnce("custom:"+id, fmt.Sprintf("Language server %s has no command configured; set Command in /lsp.", id))
+			b.s.m.warnOnce("custom:"+id, fmt.Sprintf("Language server %s has no command. Set %s.%s.%s to start it.", id, lspconfig.Servers, id,
+				lspconfig.Command))
 			return nil, nil
 		}
 		bin := b.s.m.which(b.s.cfg, fsx.ExpandHome(command[0]))
@@ -809,7 +812,8 @@ func (m *Manager) customs(entries []serverEntry) []*server {
 		command := commandOf(e.raw[lspconfig.Command])
 		extensions := endings(e.raw[lspconfig.Extensions])
 		if len(command) == 0 || len(extensions) == 0 {
-			m.logf(zerolog.WarnLevel, "Language server %s requires both Command and Types in /lsp before checking files.", e.id)
+			m.logf(zerolog.WarnLevel, "Language server %s checks no file until both %s.%s.%s and %s.%s.%s are set.", e.id, lspconfig.Servers, e.id,
+				lspconfig.Command, lspconfig.Servers, e.id, lspconfig.Extensions)
 		}
 		program := ""
 		if len(command) > 0 {

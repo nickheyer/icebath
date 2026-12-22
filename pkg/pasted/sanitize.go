@@ -4,7 +4,7 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/nickheyer/icebath/v2/pkg/term"
+	"github.com/nickheyer/icebath/v2/pkg/safetext"
 )
 
 // wrappers are the bracketed paste markers a terminal sends around a paste, raw and in the caret form some terminals echo, in the
@@ -27,9 +27,9 @@ const artifact = "~[[e"
 // artifactRepeats is the fewest trailing repeats of artifact that count as corruption rather than text.
 const artifactRepeats = 4
 
-// StripWrappers removes leaked bracketed paste markers from text: the raw and caret forms everywhere, and the degraded visible
+// stripWrappers removes leaked bracketed paste markers from text: the raw and caret forms everywhere, and the degraded visible
 // forms "[200~", "[201~", "00~" and "01~" only where they start or end a word.
-func StripWrappers(text string) string {
+func stripWrappers(text string) string {
 	if text == "" {
 		return text
 	}
@@ -54,9 +54,9 @@ func closing(pattern *regexp.Regexp, text string) string {
 	}
 }
 
-// CollapseArtifacts drops a trailing run of at least four repeats of the desktop paste corruption signature "~[[e", along with the
+// collapseArtifacts drops a trailing run of at least four repeats of the desktop paste corruption signature "~[[e", along with the
 // partial signature in front of the run.
-func CollapseArtifacts(text string) string {
+func collapseArtifacts(text string) string {
 	end, repeats := len(text), 0
 	for end >= len(artifact) && text[end-len(artifact):end] == artifact {
 		repeats++
@@ -98,11 +98,11 @@ func stripInvisible(text string) string {
 func Sanitize(text string) string {
 	text = strings.ToValidUTF8(text, "\uFFFD")
 	for {
-		next := StripWrappers(text)
-		next = term.SanitizeDisplay(next)
-		next = term.StripToolMetadata(next)
+		next := stripWrappers(text)
+		next = safetext.SanitizeDisplay(next)
+		next = safetext.StripToolMetadata(next)
 		next = stripInvisible(next)
-		next = CollapseArtifacts(next)
+		next = collapseArtifacts(next)
 		if next == text {
 			return text
 		}

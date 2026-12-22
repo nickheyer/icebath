@@ -33,16 +33,18 @@ const (
 var (
 	slackServiceManifestSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_slack_v1_slack_proto.Services().ByName("SlackService").Methods().ByName("Manifest"),
-			Procedure:  SlackServiceManifestProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_slack_v1_slack_proto.Services().ByName("SlackService").Methods().ByName("Manifest"),
+			Procedure:        SlackServiceManifestProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	slackServiceAppSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_slack_v1_slack_proto.Services().ByName("SlackService").Methods().ByName("App"),
-			Procedure:  SlackServiceAppProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_slack_v1_slack_proto.Services().ByName("SlackService").Methods().ByName("App"),
+			Procedure:        SlackServiceAppProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 )

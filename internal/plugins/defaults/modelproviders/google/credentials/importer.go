@@ -47,7 +47,7 @@ const readFor = 30 * time.Second
 // Importer locates the local Antigravity sign-in from the keyring, CLI token files, or IDE state database. It is built on first use.
 var Importer = sync.OnceValue(func() codeassist.Importer {
 	return codeassist.Importer{Program: "Antigravity", Read: cached(read), Places: places,
-		Login: "Sign in to Antigravity, or run `agy` and sign in, then try again."}
+		Login: "Sign in to Antigravity on that computer, or run agy there and sign in, then try again."}
 })
 
 // gemini returns the ~/.gemini directory path.

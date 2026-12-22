@@ -13,6 +13,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/approvals/shell"
 	"github.com/nickheyer/icebath/v2/internal/auxiliary"
 	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/hooks"
 	"github.com/nickheyer/icebath/v2/internal/surface"
 	"github.com/nickheyer/icebath/v2/internal/tools"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
@@ -24,7 +25,7 @@ type Context struct {
 	Session string
 	// Config is the active profile configuration.
 	Config *config.Config
-	// Source identifies the client surface, such as "tui", "cron", or a messaging platform.
+	// Source identifies the surface the turn came from, such as a client kind ("desktop", "tui"), "cron", or a messaging platform.
 	Source string
 	// Finite indicates a single-query run that exits after completion with no interactive prompt handler.
 	Finite bool
@@ -146,7 +147,7 @@ func (c Context) unattendedPlatform() bool {
 	return tools.Unattended(c.platform())
 }
 
-// direct reports whether the person reaches the session directly, through a client, the command line or a code editor. A turn they
+// direct reports whether the person reaches the session directly, through a client of the server or a code editor. A turn they
 // submit there skips code-execution prompts unless ICEBATH_EXEC_ASK is set.
 func (c Context) direct() bool {
 	return surface.IsDirect(c.platform())
@@ -179,12 +180,13 @@ func (a *Approvals) present(c Context) bool {
 	return c.Answer != nil || watched || c.Lease != nil
 }
 
-// surface returns "cli" for local surfaces and "gateway" for remote platforms.
+// surface returns the approval hook surface of the context: a client of the server (or a code editor) when the person reaches the
+// session directly, else the chat apps.
 func (c Context) surface() string {
 	if c.direct() {
-		return "cli"
+		return hooks.SurfaceClient
 	}
-	return "gateway"
+	return hooks.SurfaceChats
 }
 
 // unattended describes a non-interactive execution context and its block messaging.

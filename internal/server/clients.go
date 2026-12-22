@@ -143,6 +143,10 @@ func (d Device) Off() bool {
 	return d.Mode == "off"
 }
 
+// DeviceBridge is the feature a server names in capability negotiation when it takes a declared device and serves its requests. A client
+// declares its computer only to a server that names it.
+const DeviceBridge = "device_bridge"
+
 // deviceProblem says why d is not a device declaration, or returns "".
 func deviceProblem(d Device) string {
 	if !deviceID().MatchString(d.ID) {

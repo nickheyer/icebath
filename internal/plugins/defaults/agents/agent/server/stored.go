@@ -51,15 +51,15 @@ func (a *Agent) storedPrompt(ctx context.Context, store sessions.Store, settings
 	}
 	switch {
 	case record.Key != key:
-		log.Info().Str("session", id).Msg("Stored system prompt key changed; rebuilding")
+		log.Info().Str("session", id).Msg("Stored system prompt key changed, so the prompt is rebuilt")
 		return nil, true
 	case record.Epoch != epoch:
-		log.Info().Str("session", id).Int64("refresh", epoch).Msg("Prompt refresh requested; rebuilding from current sources")
+		log.Info().Str("session", id).Int64("refresh", epoch).Msg("Prompt refresh requested, so the prompt is rebuilt from current sources")
 		return nil, true
 	}
 	text, err := store.SystemPrompt(ctx, id)
 	if err != nil || text == "" {
-		log.Warn().Str("session", id).Err(err).Msg("Failed to read stored system prompt; rebuilding")
+		log.Warn().Str("session", id).Err(err).Msg("Failed to read stored system prompt, so the prompt is rebuilt")
 		return nil, true
 	}
 	prefill, err := a.examples.of(id, bare, settings, client)
@@ -69,7 +69,7 @@ func (a *Agent) storedPrompt(ctx context.Context, store sessions.Store, settings
 	// A prompt whose tiers cannot be told apart could not have a part left out for a provider set not to receive it.
 	static, ok := prompt.Cut(text, record.Spans, prompt.Static)
 	if !ok {
-		log.Info().Str("session", id).Msg("Stored system prompt does not record its parts; rebuilding")
+		log.Info().Str("session", id).Msg("Stored system prompt does not record its parts, so the prompt is rebuilt")
 		return nil, true
 	}
 	return &system{key: key, text: text, spans: record.Spans, static: static, prefill: prefill, epoch: epoch, surface: record.Surface,
@@ -97,12 +97,12 @@ func (a *Agent) keepPrompt(ctx context.Context, store sessions.Store, id string,
 	// Persist the prompt even if the turn that triggered it was cancelled.
 	ctx = context.WithoutCancel(ctx)
 	if err := store.SetSystemPrompt(ctx, id, built.text, offered); err != nil {
-		log.Warn().Str("session", id).Err(err).Msg("Failed to store session system prompt; will retry next turn")
+		log.Warn().Str("session", id).Err(err).Msg("Failed to store session system prompt, so it is tried again next turn")
 		return false
 	}
 	if err := store.Update(ctx, id, sessions.Change{ModelConfig: map[string]any{promptKey: built.key, promptEpoch: built.epoch,
 		promptSpans: built.spans, promptSurface: built.surface}}); err != nil {
-		log.Warn().Str("session", id).Err(err).Msg("Failed to save system prompt metadata; will retry next turn")
+		log.Warn().Str("session", id).Err(err).Msg("Failed to save system prompt metadata, so it is tried again next turn")
 		return false
 	}
 	return true

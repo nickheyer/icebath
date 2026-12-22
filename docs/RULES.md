@@ -17,20 +17,39 @@
 5. **Self-Invocation Is BANNED:**
    `icebath` never executes its own binary (with or without arguments, hidden flags, or environment triggers) and never reads `os.Args` for internal sub-tasks. Execute work in-process or via standard OS facilities (`/bin/sh`, PowerShell, `systemd`, `launchd`).
 6. **No CLI Flags, Arguments, or Subcommands:**
-   Command-line arguments, flags, and Cobra subcommands are **NOT** to be added anywhere, and no `cli/` facet may be extended with new commands unless explicitly requested.
+   Command-line arguments, flags, and subcommands are **NOT** to be added anywhere. The binary takes none: it starts the server.
 
 ---
 
-## 2. Headless Harness & UI-Agnostic Boundary
+## 2. Icebath Is a Go Package With a Server Entrypoint
 
-Icebath's core harness is **100% headless and UI-agnostic** so any custom Go TUI, IDE client, or external consumer slots cleanly onto `*connect.Client`.
+Icebath is a **Go package that is also a server when built as a standalone program**. Between icebath and any UI there is a ConnectRPC boundary and that is all. A UI is another program: it decides what a screen is and what to do with the data that crosses the wire.
 
-### 2.1 Hard UI-Import Ban
-- **Zero TUI imports in core:** No package under `cmd/`, `internal/<feature>`, `internal/kernel` (headless composition), `internal/**/server`, `internal/**/slash`, `internal/**/config`, `internal/**/tools`, `internal/**/gateway`, or `internal/plugins/defaults/**` (outside isolated `app/` directories) may import `pkg/tui`, `pkg/ui/...`, or `charm.land/bubbletea/...`.
+- **The program** (`cmd/icebath`) takes no arguments and starts the server: `func main() { icebath.Main() }`.
+- **The package** (the module root, `github.com/nickheyer/icebath/v2`, package `icebath`) gives a Go program two things: a way to start an icebath server inside its own process (`icebath.Start`), and the client of that server or of any other icebath server (`Server.Client`, `icebath.Local`, `icebath.Remote`, `icebath.Connect`). The program that imports it stays in control: icebath never runs the importing program's main loop, and an embedded server never touches the importing program's process-wide state (signals, exit, environment, working folder, standard streams, resource limits, default HTTP transport).
+- **Every other language** gets the same functionality by generating a Connect client from `proto/icebath/**`, or by calling the HTTP routes of the server directly.
+
+### 2.1 Hard UI Ban And The Parity Rule
+- **No UI in this module:** No package may import a terminal or UI toolkit, draw anything (escape sequences, cells, glyphs, colors, layouts), read or change the state of a terminal, hold a command line, or take control of a frontend's main loop.
+- **The frontend handles the frontend:** The server holds nothing that exists only so that a frontend looks or behaves a certain way. It does not store, serve, validate, declare, configure or stream any of it:
+  - **No looks:** no styles, skins, themes, colors, glyphs, spinners, borders, backdrops, indicators, brand art or any other presentation preference, in a setting, a profile folder, an extension, a proto field or an RPC.
+  - **No frontend content:** no tips, placeholder prompts or one-time hints for a client's own interface. The tips the server itself sends to chat apps through the gateway are the server's.
+  - **No frontend state:** no drafts, input history, open views or layout, per-session view settings, or "the last session of this place". A client that needs one keeps it itself, and asks the server about the server's own objects (sessions, profiles, projects) to build it.
+  - **No frontend settings:** no setting, section or picker for how a client draws, notifies, pastes, waits or binds keys. A client keeps its own settings, and the Go client package takes them as options.
+  - **What stays:** everything the harness itself does, data about the harness's own objects, the server's own output (chat app replies, exports, slash command answers), and the places where the server must ask a client something (approvals, questions, secrets, sign-in steps on the client's computer, the device bridge, a client's own doctor checks and status sections).
+- **Parity rule:** Every capability lives behind a typed RPC on the server (and, where it applies, a slash command). Nothing may exist only in Go client code. The Go client package holds only what is by nature the client's own: its transport, its identity, and what runs on the client's computer (the device bridge, the client's own doctor checks and status sections). Each such piece is a protocol written down in `docs/FRONTEND_CONTRACT.md` that a client in another language can implement.
 - **Clean RPC surface:** All client-facing state, errors, streaming outputs, prompts/approvals, slash completions, and config schemas flow across typed Protobuf/ConnectRPC contracts (`proto/icebath/...`).
+- **Words:** A *window* is the protocol's name for one view a client program shows (a browser tab, a desktop window, one run of a terminal program, or the single view of a program with no screen), identified by `Icebath-Window`. A *client* is the program (`DeclareRequest.client`). A program that runs an icebath server inside its own process is *embedded*. No text says "terminal app", "icebath terminal", "command line", "screen" or "page" for something icebath shows, or names a subcommand or a flag: a person is told a slash command, a setting key, or "your icebath client".
+
+### 2.1.1 Where The Public Package Lives
+- **`icebath` (module root):** the whole public Go API as a thin, fully documented face with real types (never aliases of internal types). It owns the friendly public types and converts at the boundary.
+- **`internal/client`:** the client mechanics (identity and headers, the in-process, local and remote transports, call bounds, restart carry-over, observing and ensuring a settings folder's server, the hello handshake, answering the server's asks, the device bridge client half, following a host). It speaks generated protobuf messages and plain Go values and never imports `internal/kernel`.
+- **`internal/kernel`:** composition, the standalone process (`Main`), the embedded start and hosting. It never imports the root package.
+- Import direction: root -> `internal/kernel` -> `internal/client` -> `internal/server`, `internal/install`, `pkg/*`.
+- **One server per process.** The standalone program and an embedded start share one guard.
 
 ### 2.2 How Capabilities Reach Clients (Facet Packages)
-Every feature exposes its capabilities through standard headless facet packages:
+Every feature exposes its capabilities through standard facet packages:
 - **`server/` + `proto/icebath/<feature>/v1/`** (or `proto/icebath/plugins/<name>/v1/`): ConnectRPC service (`unexported service` struct, `Register`, `Mount`). Rich verb families share one `server/` verb layer called by both `slash/` and `api/`.
 - **`slash/`**: Session/chat slash commands parsed via `pkg/strs` (`strs.Chat`, `strs.Typed`) and [internal/slash/words.go](file:///home/nick/code/icebath/internal/slash/words.go) (`slash.Parse`, `slash.Given`, `slash.Answered`, `slash.Helping`, `slash.Asked`). Always check existing names (`rg -n 'Name:\s*"' internal`) to avoid command collisions.
 - **`config/`**: Declarative keys (`config.go`) and typed metadata/defaults (`defaults.go`).
@@ -81,7 +100,7 @@ Every feature exposes its capabilities through standard headless facet packages:
 ## 5. Cross-Platform & Build-Tag Completeness
 
 - Every feature must build and operate identically on **`linux`, `darwin`, and `windows`** (`amd64` and `arm64`). Isolate OS-specific calls cleanly into `_unix.go`, `_windows.go`, `_darwin.go`, and `_linux.go` sibling files with matching internal contracts.
-- Preserve all active build tags used in the tree (`headless`, `wasip1`, and platform constraints) so every target compiles cleanly without dead imports or missing symbols.
+- Preserve all active build tags used in the tree (`wasip1` and platform constraints) so every target compiles cleanly without dead imports or missing symbols.
 
 ---
 

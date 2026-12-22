@@ -163,8 +163,8 @@ func (b backends) search(ctx context.Context, cfg *config.Config, query string, 
 	}
 	response, _, err := b.chooser.Do(ctx, cfg, bearer.Source, cfg.GetString(xaiconfig.Model), "", send)
 	if errors.Is(err, hosted.ErrNoModel) {
-		return web.Failed("xAI web search needs a model because xAI did not list any for your account. Set Model on the /web xAI web " +
-			"search page."), nil
+		return web.Failed("xAI web search needs a model because xAI did not list any for your account. Ask the user to set " +
+			xaiconfig.Model + "."), nil
 	}
 	if err != nil {
 		return web.Failed("Could not reach xAI: " + err.Error()), nil

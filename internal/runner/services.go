@@ -119,13 +119,52 @@ func (s Standing) Unwell() string {
 	case s.Stopping:
 		return "Restarting."
 	case !s.Up && !s.Next.IsZero() && s.Last.Died():
-		return "Crashed; restarting at " + s.Next.Local().Format(time.TimeOnly) + ". " + s.Last.Cause
+		return "Crashed. Restarts at " + s.Next.Local().Format(time.TimeOnly) + ". " + s.Last.Cause
 	case !s.Up:
 		return "Stopped, starting soon."
 	case !s.Ready:
 		return cmp.Or(s.Unready, "Not ready yet.")
 	}
 	return ""
+}
+
+// Crashing is how many runs in a row that end within ten seconds make a service count as crash-looping.
+const Crashing = 3
+
+// Service health verdicts, as Health reports them.
+const (
+	HealthFailed  = "failed"
+	HealthStopped = "stopped"
+	HealthUnwell  = "unwell"
+	HealthWell    = "well"
+)
+
+// Health classifies the service: failed when it stopped for good, keeps crashing (Crashing runs in a row) or went past its stop timeout,
+// stopped when the user stopped it or nothing wants it running, unwell when Unwell says why it does not work as wanted, and well
+// otherwise.
+func (s Standing) Health() string {
+	switch {
+	case s.Gone != "" || s.Failing >= Crashing || s.Late:
+		return HealthFailed
+	case s.Held || !s.Wanted:
+		return HealthStopped
+	case s.Unwell() != "":
+		return HealthUnwell
+	}
+	return HealthWell
+}
+
+// Verbs lists the control verbs that change the service as it stands: restart and down while it is wanted, up while it is not, and once
+// unless it already runs once.
+func (s Standing) Verbs() []string {
+	out := []string{VerbUp}
+	if s.Wanted {
+		out = []string{VerbRestart, VerbDown}
+	}
+	if !s.Once {
+		out = append(out, VerbOnce)
+	}
+	return out
 }
 
 // Said returns a short status phrase without a trailing period (for example, "Up for 3 hours, ready").

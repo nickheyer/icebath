@@ -72,13 +72,16 @@ func (s *service) Converse(ctx context.Context, request *speechv1.ConverseReques
 	for _, said := range request.GetHistory() {
 		history = append(history, speech.Said{Role: said.GetRole(), Text: said.GetText()})
 	}
-	answer, talk, err := job.Converse(ctx, sdp, history)
-	if err != nil {
-		code := connect.CodeUnavailable
-		if speech.IsConfig(err) {
-			code = connect.CodeFailedPrecondition
+	return s.conversed.Once(ctx, job.Config.Profile(), request.GetRequestId(), func() (*speechv1.ConverseReply, error) {
+		// A session once asked of the live voice service opens to its end, so a request sent again after a lost connection gets its answer.
+		answer, talk, err := job.Converse(context.WithoutCancel(ctx), sdp, history)
+		if err != nil {
+			code := connect.CodeUnavailable
+			if speech.IsConfig(err) {
+				code = connect.CodeFailedPrecondition
+			}
+			return nil, connect.NewError(code, clean(job.Config.Profile(), "The live voice session could not open: "+err.Error()))
 		}
-		return nil, connect.NewError(code, clean(job.Config.Profile(), "The live voice session could not open: "+err.Error()))
-	}
-	return &speechv1.ConverseReply{Session: answer.Session, Sdp: answer.SDP, Service: talk.Name, Model: answer.Model}, nil
+		return &speechv1.ConverseReply{Session: answer.Session, Sdp: answer.SDP, Service: talk.Name, Model: answer.Model}, nil
+	})
 }

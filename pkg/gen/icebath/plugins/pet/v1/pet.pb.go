@@ -7,6 +7,7 @@
 package petv1
 
 import (
+	_ "github.com/nickheyer/icebath/v2/pkg/gen/icebath/options/v1"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	timestamppb "google.golang.org/protobuf/types/known/timestamppb"
@@ -23,11 +24,12 @@ const (
 )
 
 type QuoteRequest struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Number of initial looks to generate; defaults to the configured setting when zero.
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Profile whose hatching settings apply. Empty: the calling window's profile.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Number of initial looks to generate. Zero: the configured setting.
 	Looks int32 `protobuf:"varint,2,opt,name=looks,proto3" json:"looks,omitempty"`
-	// Whether to generate 16-direction gaze frames; defaults to the configured setting when unset.
+	// Whether to generate 16-direction gaze frames. Unset: the configured setting.
 	Looking       *bool `protobuf:"varint,3,opt,name=looking,proto3,oneof" json:"looking,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -182,7 +184,8 @@ func (x *QuoteResponse) GetProblem() string {
 // Current state of a pet hatch job.
 type Hatching struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Id    string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	// Identifier of the hatch, 16 hexadecimal characters.
+	Id string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
 	// Concept prompt, art style, requested candidate look count, and target pet title.
 	Concept string `protobuf:"bytes,2,opt,name=concept,proto3" json:"concept,omitempty"`
 	Style   string `protobuf:"bytes,3,opt,name=style,proto3" json:"style,omitempty"`
@@ -209,11 +212,20 @@ type Hatching struct {
 	// Total billable images generated so far.
 	Images int32 `protobuf:"varint,18,opt,name=images,proto3" json:"images,omitempty"`
 	// Installed pet slug once kept.
-	Pet     string                 `protobuf:"bytes,19,opt,name=pet,proto3" json:"pet,omitempty"`
+	Pet string `protobuf:"bytes,19,opt,name=pet,proto3" json:"pet,omitempty"`
+	// When the hatch started and when its record last changed.
 	Created *timestamppb.Timestamp `protobuf:"bytes,20,opt,name=created,proto3" json:"created,omitempty"`
 	Updated *timestamppb.Timestamp `protobuf:"bytes,21,opt,name=updated,proto3" json:"updated,omitempty"`
 	// True if generating 16-direction gaze frames.
-	Looking       bool `protobuf:"varint,22,opt,name=looking,proto3" json:"looking,omitempty"`
+	Looking bool `protobuf:"varint,22,opt,name=looking,proto3" json:"looking,omitempty"`
+	// True once the hatch reached a state it never leaves on its own: failed, cancelled, kept or discarded. A failed hatch can still be
+	// resumed, which starts it again.
+	Ended bool `protobuf:"varint,23,opt,name=ended,proto3" json:"ended,omitempty"`
+	// Progress of the current phase: looks drawn of the looks asked before a look is picked, moves drawn of the moves to draw after.
+	PhaseDone  int32 `protobuf:"varint,24,opt,name=phase_done,json=phaseDone,proto3" json:"phase_done,omitempty"`
+	PhaseTotal int32 `protobuf:"varint,25,opt,name=phase_total,json=phaseTotal,proto3" json:"phase_total,omitempty"`
+	// One sentence that says where the hatch stands and which /hatch verb comes next, ending with the pictures drawn so far.
+	Summary       string `protobuf:"bytes,26,opt,name=summary,proto3" json:"summary,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -402,16 +414,49 @@ func (x *Hatching) GetLooking() bool {
 	return false
 }
 
+func (x *Hatching) GetEnded() bool {
+	if x != nil {
+		return x.Ended
+	}
+	return false
+}
+
+func (x *Hatching) GetPhaseDone() int32 {
+	if x != nil {
+		return x.PhaseDone
+	}
+	return 0
+}
+
+func (x *Hatching) GetPhaseTotal() int32 {
+	if x != nil {
+		return x.PhaseTotal
+	}
+	return 0
+}
+
+func (x *Hatching) GetSummary() string {
+	if x != nil {
+		return x.Summary
+	}
+	return ""
+}
+
 type HatchRequest struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	Concept string                 `protobuf:"bytes,2,opt,name=concept,proto3" json:"concept,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Profile the pet is hatched for. Empty: the calling window's profile.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Description of the pet to hatch, such as "a sleepy fox in a scarf".
+	Concept string `protobuf:"bytes,2,opt,name=concept,proto3" json:"concept,omitempty"`
 	// Art style, candidate look count, and pet title (defaults to settings or concept-derived title when empty/zero).
 	Style string `protobuf:"bytes,3,opt,name=style,proto3" json:"style,omitempty"`
 	Looks int32  `protobuf:"varint,4,opt,name=looks,proto3" json:"looks,omitempty"`
 	Title string `protobuf:"bytes,5,opt,name=title,proto3" json:"title,omitempty"`
-	// Whether to generate 16-direction gaze frames; defaults to the configured setting when unset.
-	Looking       *bool `protobuf:"varint,6,opt,name=looking,proto3,oneof" json:"looking,omitempty"`
+	// Whether to generate 16-direction gaze frames. Unset: the configured setting.
+	Looking *bool `protobuf:"varint,6,opt,name=looking,proto3,oneof" json:"looking,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,7,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -488,9 +533,17 @@ func (x *HatchRequest) GetLooking() bool {
 	return false
 }
 
+func (x *HatchRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
 type HatchResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Hatch         *Hatching              `protobuf:"bytes,1,opt,name=hatch,proto3" json:"hatch,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The hatch after the call.
+	Hatch         *Hatching `protobuf:"bytes,1,opt,name=hatch,proto3" json:"hatch,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -533,8 +586,11 @@ func (x *HatchResponse) GetHatch() *Hatching {
 }
 
 type HatchesRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Profile       string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Profile whose hatches to list. Empty: the calling window's profile.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// True to list only the hatches that have not ended, newest first.
+	Active        bool `protobuf:"varint,2,opt,name=active,proto3" json:"active,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -576,9 +632,17 @@ func (x *HatchesRequest) GetProfile() string {
 	return ""
 }
 
+func (x *HatchesRequest) GetActive() bool {
+	if x != nil {
+		return x.Active
+	}
+	return false
+}
+
 type HatchesResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Hatches       []*Hatching            `protobuf:"bytes,1,rep,name=hatches,proto3" json:"hatches,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Hatches of the profile, newest first.
+	Hatches       []*Hatching `protobuf:"bytes,1,rep,name=hatches,proto3" json:"hatches,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -621,9 +685,11 @@ func (x *HatchesResponse) GetHatches() []*Hatching {
 }
 
 type HatchIdRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Profile       string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	Id            string                 `protobuf:"bytes,2,opt,name=id,proto3" json:"id,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Profile the hatch belongs to. Empty: the calling window's profile.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Identifier of the hatch.
+	Id            string `protobuf:"bytes,2,opt,name=id,proto3" json:"id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -672,20 +738,90 @@ func (x *HatchIdRequest) GetId() string {
 	return ""
 }
 
+// Names a hatch to draw more for: Another draws one more candidate look, Resume continues a stopped or failed hatch.
+type HatchRunRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Profile the hatch belongs to. Empty: the calling window's profile.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Identifier of the hatch.
+	Id string `protobuf:"bytes,2,opt,name=id,proto3" json:"id,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,3,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *HatchRunRequest) Reset() {
+	*x = HatchRunRequest{}
+	mi := &file_icebath_plugins_pet_v1_pet_proto_msgTypes[8]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *HatchRunRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*HatchRunRequest) ProtoMessage() {}
+
+func (x *HatchRunRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_pet_v1_pet_proto_msgTypes[8]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use HatchRunRequest.ProtoReflect.Descriptor instead.
+func (*HatchRunRequest) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_pet_v1_pet_proto_rawDescGZIP(), []int{8}
+}
+
+func (x *HatchRunRequest) GetProfile() string {
+	if x != nil {
+		return x.Profile
+	}
+	return ""
+}
+
+func (x *HatchRunRequest) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *HatchRunRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
 type LookRequest struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	Id      string                 `protobuf:"bytes,2,opt,name=id,proto3" json:"id,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Profile the hatch belongs to. Empty: the calling window's profile.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Identifier of the hatch.
+	Id string `protobuf:"bytes,2,opt,name=id,proto3" json:"id,omitempty"`
 	// Candidate look index (ignored when sheet is true).
-	Look          int32 `protobuf:"varint,3,opt,name=look,proto3" json:"look,omitempty"`
-	Sheet         bool  `protobuf:"varint,4,opt,name=sheet,proto3" json:"sheet,omitempty"`
+	Look int32 `protobuf:"varint,3,opt,name=look,proto3" json:"look,omitempty"`
+	// True for the hatched sprite sheet instead of a candidate look.
+	Sheet bool `protobuf:"varint,4,opt,name=sheet,proto3" json:"sheet,omitempty"`
+	// True to get a candidate look cropped to its opaque part, as PNG. Ignored when sheet is true.
+	Crop          bool `protobuf:"varint,5,opt,name=crop,proto3" json:"crop,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *LookRequest) Reset() {
 	*x = LookRequest{}
-	mi := &file_icebath_plugins_pet_v1_pet_proto_msgTypes[8]
+	mi := &file_icebath_plugins_pet_v1_pet_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -697,7 +833,7 @@ func (x *LookRequest) String() string {
 func (*LookRequest) ProtoMessage() {}
 
 func (x *LookRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_pet_v1_pet_proto_msgTypes[8]
+	mi := &file_icebath_plugins_pet_v1_pet_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -710,7 +846,7 @@ func (x *LookRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LookRequest.ProtoReflect.Descriptor instead.
 func (*LookRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_pet_v1_pet_proto_rawDescGZIP(), []int{8}
+	return file_icebath_plugins_pet_v1_pet_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *LookRequest) GetProfile() string {
@@ -741,16 +877,30 @@ func (x *LookRequest) GetSheet() bool {
 	return false
 }
 
+func (x *LookRequest) GetCrop() bool {
+	if x != nil {
+		return x.Crop
+	}
+	return false
+}
+
 type LookResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Data          []byte                 `protobuf:"bytes,1,opt,name=data,proto3" json:"data,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The candidate look as PNG, or the sprite sheet as WebP.
+	Data []byte `protobuf:"bytes,1,opt,name=data,proto3" json:"data,omitempty"`
+	// Opaque part of the candidate look in its pixels, the box its visible pixels fill: the whole picture when crop was asked, unset for
+	// the sheet.
+	Opaque *Rect `protobuf:"bytes,2,opt,name=opaque,proto3" json:"opaque,omitempty"`
+	// Size of the picture in data, in pixels.
+	Width         int32 `protobuf:"varint,3,opt,name=width,proto3" json:"width,omitempty"`
+	Height        int32 `protobuf:"varint,4,opt,name=height,proto3" json:"height,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *LookResponse) Reset() {
 	*x = LookResponse{}
-	mi := &file_icebath_plugins_pet_v1_pet_proto_msgTypes[9]
+	mi := &file_icebath_plugins_pet_v1_pet_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -762,7 +912,7 @@ func (x *LookResponse) String() string {
 func (*LookResponse) ProtoMessage() {}
 
 func (x *LookResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_pet_v1_pet_proto_msgTypes[9]
+	mi := &file_icebath_plugins_pet_v1_pet_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -775,7 +925,7 @@ func (x *LookResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LookResponse.ProtoReflect.Descriptor instead.
 func (*LookResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_pet_v1_pet_proto_rawDescGZIP(), []int{9}
+	return file_icebath_plugins_pet_v1_pet_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *LookResponse) GetData() []byte {
@@ -785,18 +935,45 @@ func (x *LookResponse) GetData() []byte {
 	return nil
 }
 
+func (x *LookResponse) GetOpaque() *Rect {
+	if x != nil {
+		return x.Opaque
+	}
+	return nil
+}
+
+func (x *LookResponse) GetWidth() int32 {
+	if x != nil {
+		return x.Width
+	}
+	return 0
+}
+
+func (x *LookResponse) GetHeight() int32 {
+	if x != nil {
+		return x.Height
+	}
+	return 0
+}
+
 type PickRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Profile       string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	Id            string                 `protobuf:"bytes,2,opt,name=id,proto3" json:"id,omitempty"`
-	Look          int32                  `protobuf:"varint,3,opt,name=look,proto3" json:"look,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Profile the hatch belongs to. Empty: the calling window's profile.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Identifier of the hatch.
+	Id string `protobuf:"bytes,2,opt,name=id,proto3" json:"id,omitempty"`
+	// Index of the candidate look to hatch, one of Hatching.drawn.
+	Look int32 `protobuf:"varint,3,opt,name=look,proto3" json:"look,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,4,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *PickRequest) Reset() {
 	*x = PickRequest{}
-	mi := &file_icebath_plugins_pet_v1_pet_proto_msgTypes[10]
+	mi := &file_icebath_plugins_pet_v1_pet_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -808,7 +985,7 @@ func (x *PickRequest) String() string {
 func (*PickRequest) ProtoMessage() {}
 
 func (x *PickRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_pet_v1_pet_proto_msgTypes[10]
+	mi := &file_icebath_plugins_pet_v1_pet_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -821,7 +998,7 @@ func (x *PickRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PickRequest.ProtoReflect.Descriptor instead.
 func (*PickRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_pet_v1_pet_proto_rawDescGZIP(), []int{10}
+	return file_icebath_plugins_pet_v1_pet_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *PickRequest) GetProfile() string {
@@ -845,21 +1022,31 @@ func (x *PickRequest) GetLook() int32 {
 	return 0
 }
 
+func (x *PickRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
 type KeepRequest struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	Id      string                 `protobuf:"bytes,2,opt,name=id,proto3" json:"id,omitempty"`
-	// Pet title override; defaults to the hatch's title when empty.
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Profile the hatch belongs to. Empty: the calling window's profile.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Identifier of the hatch.
+	Id string `protobuf:"bytes,2,opt,name=id,proto3" json:"id,omitempty"`
+	// Title of the pet. Empty: the hatch's title.
 	Title string `protobuf:"bytes,3,opt,name=title,proto3" json:"title,omitempty"`
-	// If true, selects the pet immediately after keeping it.
-	Choose        bool `protobuf:"varint,4,opt,name=choose,proto3" json:"choose,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,4,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *KeepRequest) Reset() {
 	*x = KeepRequest{}
-	mi := &file_icebath_plugins_pet_v1_pet_proto_msgTypes[11]
+	mi := &file_icebath_plugins_pet_v1_pet_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -871,7 +1058,7 @@ func (x *KeepRequest) String() string {
 func (*KeepRequest) ProtoMessage() {}
 
 func (x *KeepRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_pet_v1_pet_proto_msgTypes[11]
+	mi := &file_icebath_plugins_pet_v1_pet_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -884,7 +1071,7 @@ func (x *KeepRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use KeepRequest.ProtoReflect.Descriptor instead.
 func (*KeepRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_pet_v1_pet_proto_rawDescGZIP(), []int{11}
+	return file_icebath_plugins_pet_v1_pet_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *KeepRequest) GetProfile() string {
@@ -908,24 +1095,26 @@ func (x *KeepRequest) GetTitle() string {
 	return ""
 }
 
-func (x *KeepRequest) GetChoose() bool {
+func (x *KeepRequest) GetRequestId() string {
 	if x != nil {
-		return x.Choose
+		return x.RequestId
 	}
-	return false
+	return ""
 }
 
 type KeepResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Hatch         *Hatching              `protobuf:"bytes,1,opt,name=hatch,proto3" json:"hatch,omitempty"`
-	Pet           *Pet                   `protobuf:"bytes,2,opt,name=pet,proto3" json:"pet,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The hatch after keeping, in state kept.
+	Hatch *Hatching `protobuf:"bytes,1,opt,name=hatch,proto3" json:"hatch,omitempty"`
+	// The pet it was installed as.
+	Pet           *Pet `protobuf:"bytes,2,opt,name=pet,proto3" json:"pet,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *KeepResponse) Reset() {
 	*x = KeepResponse{}
-	mi := &file_icebath_plugins_pet_v1_pet_proto_msgTypes[12]
+	mi := &file_icebath_plugins_pet_v1_pet_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -937,7 +1126,7 @@ func (x *KeepResponse) String() string {
 func (*KeepResponse) ProtoMessage() {}
 
 func (x *KeepResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_pet_v1_pet_proto_msgTypes[12]
+	mi := &file_icebath_plugins_pet_v1_pet_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -950,7 +1139,7 @@ func (x *KeepResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use KeepResponse.ProtoReflect.Descriptor instead.
 func (*KeepResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_pet_v1_pet_proto_rawDescGZIP(), []int{12}
+	return file_icebath_plugins_pet_v1_pet_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *KeepResponse) GetHatch() *Hatching {
@@ -970,31 +1159,51 @@ func (x *KeepResponse) GetPet() *Pet {
 // Installed pet metadata.
 type Pet struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Directory name used as the unique pet identifier.
-	Name        string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	// Folder name used as the unique pet identifier.
+	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	// Title a person reads and the description from pet.json.
 	Title       string `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
 	Description string `protobuf:"bytes,3,opt,name=description,proto3" json:"description,omitempty"`
 	// True if created via /hatch.
 	Hatched bool `protobuf:"varint,4,opt,name=hatched,proto3" json:"hatched,omitempty"`
-	// True if downloaded from an index or URL and eligible for re-fetching; false for local user pets.
+	// True if downloaded from an index or URL and eligible for re-fetching, false for local user pets.
 	Downloaded bool `protobuf:"varint,5,opt,name=downloaded,proto3" json:"downloaded,omitempty"`
 	// Source URL and index entry name (for index-installed pets).
 	From  string `protobuf:"bytes,6,opt,name=from,proto3" json:"from,omitempty"`
 	Entry string `protobuf:"bytes,7,opt,name=entry,proto3" json:"entry,omitempty"`
-	// Revision identifier updated whenever the sprite sheet changes.
+	// Revision identifier updated whenever the sprite sheet changes. It ends with ":changing" while the file was written less than two
+	// seconds ago, and a pet change follows once it settled.
 	Revision string `protobuf:"bytes,8,opt,name=revision,proto3" json:"revision,omitempty"`
 	// Frame count per animation row and ordered animation row names.
 	Frames map[string]int32 `protobuf:"bytes,9,rep,name=frames,proto3" json:"frames,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"varint,2,opt,name=value"`
 	Rows   []string         `protobuf:"bytes,10,rep,name=rows,proto3" json:"rows,omitempty"`
-	// True if the sprite sheet includes 16-direction gaze frames.
-	Looks         bool `protobuf:"varint,11,opt,name=looks,proto3" json:"looks,omitempty"`
+	// True if the sprite sheet includes the 16 looking poses: rows 9 and 10 (look-1-8 and look-9-16), columns 0 to 7. The pose of
+	// direction d is at row 9 + d / 8, column d % 8, where direction 0 faces up and each next one turns 22.5 degrees clockwise, so 4
+	// faces right, 8 down toward the person and 12 left.
+	Looks bool `protobuf:"varint,11,opt,name=looks,proto3" json:"looks,omitempty"`
+	// Size in pixels of one cell of the sprite sheet. Empty, as every layout fact below, when the sheet could not be read.
+	FrameWidth  int32 `protobuf:"varint,12,opt,name=frame_width,json=frameWidth,proto3" json:"frame_width,omitempty"`
+	FrameHeight int32 `protobuf:"varint,13,opt,name=frame_height,json=frameHeight,proto3" json:"frame_height,omitempty"`
+	// Cells across and down the sprite sheet.
+	Columns   int32 `protobuf:"varint,14,opt,name=columns,proto3" json:"columns,omitempty"`
+	SheetRows int32 `protobuf:"varint,15,opt,name=sheet_rows,json=sheetRows,proto3" json:"sheet_rows,omitempty"`
+	// Milliseconds each animation frame plays.
+	FrameMs int32 `protobuf:"varint,16,opt,name=frame_ms,json=frameMs,proto3" json:"frame_ms,omitempty"`
+	// Sheet row each state plays, by state name: idle, wave, run, failed, review, jump, waiting and asleep. A state plays the cells of
+	// its row from column 0 up to the first blank cell, asleep only the first of them, and on a sheet with looks the idle row stops
+	// before column 6. A cell is blank when no pixel has an alpha above 8. A state whose row has no frames plays the idle row.
+	States map[string]int32 `protobuf:"bytes,17,rep,name=states,proto3" json:"states,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"varint,2,opt,name=value"`
+	// Opaque box of the sheet in cell pixels: the union of the visible pixels of every frame, a box every frame can be cropped to.
+	Bounds *Rect `protobuf:"bytes,18,opt,name=bounds,proto3" json:"bounds,omitempty"`
+	// True when the sheet has the neutral pose facing the person, at row 0, column 6, after the 16 looking poses.
+	Front         bool `protobuf:"varint,19,opt,name=front,proto3" json:"front,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *Pet) Reset() {
 	*x = Pet{}
-	mi := &file_icebath_plugins_pet_v1_pet_proto_msgTypes[13]
+	mi := &file_icebath_plugins_pet_v1_pet_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1006,7 +1215,7 @@ func (x *Pet) String() string {
 func (*Pet) ProtoMessage() {}
 
 func (x *Pet) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_pet_v1_pet_proto_msgTypes[13]
+	mi := &file_icebath_plugins_pet_v1_pet_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1019,7 +1228,7 @@ func (x *Pet) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Pet.ProtoReflect.Descriptor instead.
 func (*Pet) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_pet_v1_pet_proto_rawDescGZIP(), []int{13}
+	return file_icebath_plugins_pet_v1_pet_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *Pet) GetName() string {
@@ -1099,9 +1308,136 @@ func (x *Pet) GetLooks() bool {
 	return false
 }
 
+func (x *Pet) GetFrameWidth() int32 {
+	if x != nil {
+		return x.FrameWidth
+	}
+	return 0
+}
+
+func (x *Pet) GetFrameHeight() int32 {
+	if x != nil {
+		return x.FrameHeight
+	}
+	return 0
+}
+
+func (x *Pet) GetColumns() int32 {
+	if x != nil {
+		return x.Columns
+	}
+	return 0
+}
+
+func (x *Pet) GetSheetRows() int32 {
+	if x != nil {
+		return x.SheetRows
+	}
+	return 0
+}
+
+func (x *Pet) GetFrameMs() int32 {
+	if x != nil {
+		return x.FrameMs
+	}
+	return 0
+}
+
+func (x *Pet) GetStates() map[string]int32 {
+	if x != nil {
+		return x.States
+	}
+	return nil
+}
+
+func (x *Pet) GetBounds() *Rect {
+	if x != nil {
+		return x.Bounds
+	}
+	return nil
+}
+
+func (x *Pet) GetFront() bool {
+	if x != nil {
+		return x.Front
+	}
+	return false
+}
+
+// A rectangle in pixels.
+type Rect struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Column and row of its top left pixel.
+	X int32 `protobuf:"varint,1,opt,name=x,proto3" json:"x,omitempty"`
+	Y int32 `protobuf:"varint,2,opt,name=y,proto3" json:"y,omitempty"`
+	// Its size.
+	Width         int32 `protobuf:"varint,3,opt,name=width,proto3" json:"width,omitempty"`
+	Height        int32 `protobuf:"varint,4,opt,name=height,proto3" json:"height,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Rect) Reset() {
+	*x = Rect{}
+	mi := &file_icebath_plugins_pet_v1_pet_proto_msgTypes[15]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Rect) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Rect) ProtoMessage() {}
+
+func (x *Rect) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_pet_v1_pet_proto_msgTypes[15]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Rect.ProtoReflect.Descriptor instead.
+func (*Rect) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_pet_v1_pet_proto_rawDescGZIP(), []int{15}
+}
+
+func (x *Rect) GetX() int32 {
+	if x != nil {
+		return x.X
+	}
+	return 0
+}
+
+func (x *Rect) GetY() int32 {
+	if x != nil {
+		return x.Y
+	}
+	return 0
+}
+
+func (x *Rect) GetWidth() int32 {
+	if x != nil {
+		return x.Width
+	}
+	return 0
+}
+
+func (x *Rect) GetHeight() int32 {
+	if x != nil {
+		return x.Height
+	}
+	return 0
+}
+
 type ListRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Target profile name; defaults to the active profile when empty.
+	// Profile whose settings apply. Empty: the calling window's profile. Installed pets are shared by every profile.
 	Profile       string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1109,7 +1445,7 @@ type ListRequest struct {
 
 func (x *ListRequest) Reset() {
 	*x = ListRequest{}
-	mi := &file_icebath_plugins_pet_v1_pet_proto_msgTypes[14]
+	mi := &file_icebath_plugins_pet_v1_pet_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1121,7 +1457,7 @@ func (x *ListRequest) String() string {
 func (*ListRequest) ProtoMessage() {}
 
 func (x *ListRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_pet_v1_pet_proto_msgTypes[14]
+	mi := &file_icebath_plugins_pet_v1_pet_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1134,7 +1470,7 @@ func (x *ListRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListRequest.ProtoReflect.Descriptor instead.
 func (*ListRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_pet_v1_pet_proto_rawDescGZIP(), []int{14}
+	return file_icebath_plugins_pet_v1_pet_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *ListRequest) GetProfile() string {
@@ -1146,21 +1482,19 @@ func (x *ListRequest) GetProfile() string {
 
 type ListResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Pets  []*Pet                 `protobuf:"bytes,1,rep,name=pets,proto3" json:"pets,omitempty"`
-	// Active pet identifier (empty if none installed) and whether it is currently shown.
-	Chosen string `protobuf:"bytes,2,opt,name=chosen,proto3" json:"chosen,omitempty"`
-	Shown  bool   `protobuf:"varint,3,opt,name=shown,proto3" json:"shown,omitempty"`
-	// Unusable pet directories with failure reasons.
-	Broken []*Broken `protobuf:"bytes,4,rep,name=broken,proto3" json:"broken,omitempty"`
-	// Server-side directory storing installed pets.
-	Folder        string `protobuf:"bytes,5,opt,name=folder,proto3" json:"folder,omitempty"`
+	// Installed pets, sorted by name.
+	Pets []*Pet `protobuf:"bytes,1,rep,name=pets,proto3" json:"pets,omitempty"`
+	// Unusable pet folders with failure reasons.
+	Broken []*Broken `protobuf:"bytes,2,rep,name=broken,proto3" json:"broken,omitempty"`
+	// Server-side folder storing installed pets.
+	Folder        string `protobuf:"bytes,3,opt,name=folder,proto3" json:"folder,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *ListResponse) Reset() {
 	*x = ListResponse{}
-	mi := &file_icebath_plugins_pet_v1_pet_proto_msgTypes[15]
+	mi := &file_icebath_plugins_pet_v1_pet_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1172,7 +1506,7 @@ func (x *ListResponse) String() string {
 func (*ListResponse) ProtoMessage() {}
 
 func (x *ListResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_pet_v1_pet_proto_msgTypes[15]
+	mi := &file_icebath_plugins_pet_v1_pet_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1185,7 +1519,7 @@ func (x *ListResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListResponse.ProtoReflect.Descriptor instead.
 func (*ListResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_pet_v1_pet_proto_rawDescGZIP(), []int{15}
+	return file_icebath_plugins_pet_v1_pet_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *ListResponse) GetPets() []*Pet {
@@ -1193,20 +1527,6 @@ func (x *ListResponse) GetPets() []*Pet {
 		return x.Pets
 	}
 	return nil
-}
-
-func (x *ListResponse) GetChosen() string {
-	if x != nil {
-		return x.Chosen
-	}
-	return ""
-}
-
-func (x *ListResponse) GetShown() bool {
-	if x != nil {
-		return x.Shown
-	}
-	return false
 }
 
 func (x *ListResponse) GetBroken() []*Broken {
@@ -1223,17 +1543,19 @@ func (x *ListResponse) GetFolder() string {
 	return ""
 }
 
+// A pet folder that could not be loaded.
 type Broken struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
-	Why           string                 `protobuf:"bytes,2,opt,name=why,proto3" json:"why,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Folder name and why it could not be loaded.
+	Name          string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	Why           string `protobuf:"bytes,2,opt,name=why,proto3" json:"why,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *Broken) Reset() {
 	*x = Broken{}
-	mi := &file_icebath_plugins_pet_v1_pet_proto_msgTypes[16]
+	mi := &file_icebath_plugins_pet_v1_pet_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1245,7 +1567,7 @@ func (x *Broken) String() string {
 func (*Broken) ProtoMessage() {}
 
 func (x *Broken) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_pet_v1_pet_proto_msgTypes[16]
+	mi := &file_icebath_plugins_pet_v1_pet_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1258,7 +1580,7 @@ func (x *Broken) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Broken.ProtoReflect.Descriptor instead.
 func (*Broken) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_pet_v1_pet_proto_rawDescGZIP(), []int{16}
+	return file_icebath_plugins_pet_v1_pet_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *Broken) GetName() string {
@@ -1276,8 +1598,9 @@ func (x *Broken) GetWhy() string {
 }
 
 type IndexRequest struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Profile whose index setting applies. Empty: the calling window's profile.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	// If true, bypasses the 5-minute cache and fetches the index fresh.
 	Fresh bool `protobuf:"varint,2,opt,name=fresh,proto3" json:"fresh,omitempty"`
 	// Keeps only entries whose name or title contains this text, ignoring case.
@@ -1288,7 +1611,7 @@ type IndexRequest struct {
 
 func (x *IndexRequest) Reset() {
 	*x = IndexRequest{}
-	mi := &file_icebath_plugins_pet_v1_pet_proto_msgTypes[17]
+	mi := &file_icebath_plugins_pet_v1_pet_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1300,7 +1623,7 @@ func (x *IndexRequest) String() string {
 func (*IndexRequest) ProtoMessage() {}
 
 func (x *IndexRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_pet_v1_pet_proto_msgTypes[17]
+	mi := &file_icebath_plugins_pet_v1_pet_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1313,7 +1636,7 @@ func (x *IndexRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use IndexRequest.ProtoReflect.Descriptor instead.
 func (*IndexRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_pet_v1_pet_proto_rawDescGZIP(), []int{17}
+	return file_icebath_plugins_pet_v1_pet_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *IndexRequest) GetProfile() string {
@@ -1340,13 +1663,15 @@ func (x *IndexRequest) GetQuery() string {
 // Pet catalog entry in the remote index.
 type Entry struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Name  string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
-	Title string                 `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
+	// Entry name, the name Install takes, and the title a person reads.
+	Name  string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	Title string `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
 	// Pet category and author attribution.
 	Kind string `protobuf:"bytes,3,opt,name=kind,proto3" json:"kind,omitempty"`
 	By   string `protobuf:"bytes,4,opt,name=by,proto3" json:"by,omitempty"`
 	// True if curated by petdex.
-	Curated       bool `protobuf:"varint,5,opt,name=curated,proto3" json:"curated,omitempty"`
+	Curated bool `protobuf:"varint,5,opt,name=curated,proto3" json:"curated,omitempty"`
+	// True if a pet of this name is installed.
 	Installed     bool `protobuf:"varint,6,opt,name=installed,proto3" json:"installed,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1354,7 +1679,7 @@ type Entry struct {
 
 func (x *Entry) Reset() {
 	*x = Entry{}
-	mi := &file_icebath_plugins_pet_v1_pet_proto_msgTypes[18]
+	mi := &file_icebath_plugins_pet_v1_pet_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1366,7 +1691,7 @@ func (x *Entry) String() string {
 func (*Entry) ProtoMessage() {}
 
 func (x *Entry) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_pet_v1_pet_proto_msgTypes[18]
+	mi := &file_icebath_plugins_pet_v1_pet_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1379,7 +1704,7 @@ func (x *Entry) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Entry.ProtoReflect.Descriptor instead.
 func (*Entry) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_pet_v1_pet_proto_rawDescGZIP(), []int{18}
+	return file_icebath_plugins_pet_v1_pet_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *Entry) GetName() string {
@@ -1425,8 +1750,9 @@ func (x *Entry) GetInstalled() bool {
 }
 
 type IndexResponse struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Entries []*Entry               `protobuf:"bytes,1,rep,name=entries,proto3" json:"entries,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Catalog entries, filtered by the query.
+	Entries []*Entry `protobuf:"bytes,1,rep,name=entries,proto3" json:"entries,omitempty"`
 	// URL of the fetched index.
 	Index         string `protobuf:"bytes,2,opt,name=index,proto3" json:"index,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -1435,7 +1761,7 @@ type IndexResponse struct {
 
 func (x *IndexResponse) Reset() {
 	*x = IndexResponse{}
-	mi := &file_icebath_plugins_pet_v1_pet_proto_msgTypes[19]
+	mi := &file_icebath_plugins_pet_v1_pet_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1447,7 +1773,7 @@ func (x *IndexResponse) String() string {
 func (*IndexResponse) ProtoMessage() {}
 
 func (x *IndexResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_pet_v1_pet_proto_msgTypes[19]
+	mi := &file_icebath_plugins_pet_v1_pet_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1460,7 +1786,7 @@ func (x *IndexResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use IndexResponse.ProtoReflect.Descriptor instead.
 func (*IndexResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_pet_v1_pet_proto_rawDescGZIP(), []int{19}
+	return file_icebath_plugins_pet_v1_pet_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *IndexResponse) GetEntries() []*Entry {
@@ -1478,9 +1804,10 @@ func (x *IndexResponse) GetIndex() string {
 }
 
 type InstallRequest struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Source input: index entry name, download URL (zip, pet.json, or sprite sheet), or uploaded file bytes.
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Profile whose index and network settings apply. Empty: the calling window's profile.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Source input: index entry name, download URL (zip, pet.json, or sprite sheet), or uploaded file bytes of at most 32 MiB.
 	Entry   string `protobuf:"bytes,2,opt,name=entry,proto3" json:"entry,omitempty"`
 	Address string `protobuf:"bytes,3,opt,name=address,proto3" json:"address,omitempty"`
 	Data    []byte `protobuf:"bytes,4,opt,name=data,proto3" json:"data,omitempty"`
@@ -1488,15 +1815,16 @@ type InstallRequest struct {
 	File string `protobuf:"bytes,5,opt,name=file,proto3" json:"file,omitempty"`
 	// If true, reinstalls an already-installed index pet.
 	Force bool `protobuf:"varint,6,opt,name=force,proto3" json:"force,omitempty"`
-	// If true, selects the pet immediately after installation.
-	Choose        bool `protobuf:"varint,7,opt,name=choose,proto3" json:"choose,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,7,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *InstallRequest) Reset() {
 	*x = InstallRequest{}
-	mi := &file_icebath_plugins_pet_v1_pet_proto_msgTypes[20]
+	mi := &file_icebath_plugins_pet_v1_pet_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1508,7 +1836,7 @@ func (x *InstallRequest) String() string {
 func (*InstallRequest) ProtoMessage() {}
 
 func (x *InstallRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_pet_v1_pet_proto_msgTypes[20]
+	mi := &file_icebath_plugins_pet_v1_pet_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1521,7 +1849,7 @@ func (x *InstallRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use InstallRequest.ProtoReflect.Descriptor instead.
 func (*InstallRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_pet_v1_pet_proto_rawDescGZIP(), []int{20}
+	return file_icebath_plugins_pet_v1_pet_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *InstallRequest) GetProfile() string {
@@ -1566,23 +1894,24 @@ func (x *InstallRequest) GetForce() bool {
 	return false
 }
 
-func (x *InstallRequest) GetChoose() bool {
+func (x *InstallRequest) GetRequestId() string {
 	if x != nil {
-		return x.Choose
+		return x.RequestId
 	}
-	return false
+	return ""
 }
 
 type PetResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Pet           *Pet                   `protobuf:"bytes,1,opt,name=pet,proto3" json:"pet,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The pet after the call.
+	Pet           *Pet `protobuf:"bytes,1,opt,name=pet,proto3" json:"pet,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *PetResponse) Reset() {
 	*x = PetResponse{}
-	mi := &file_icebath_plugins_pet_v1_pet_proto_msgTypes[21]
+	mi := &file_icebath_plugins_pet_v1_pet_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1594,7 +1923,7 @@ func (x *PetResponse) String() string {
 func (*PetResponse) ProtoMessage() {}
 
 func (x *PetResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_pet_v1_pet_proto_msgTypes[21]
+	mi := &file_icebath_plugins_pet_v1_pet_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1607,7 +1936,7 @@ func (x *PetResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PetResponse.ProtoReflect.Descriptor instead.
 func (*PetResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_pet_v1_pet_proto_rawDescGZIP(), []int{21}
+	return file_icebath_plugins_pet_v1_pet_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *PetResponse) GetPet() *Pet {
@@ -1618,16 +1947,18 @@ func (x *PetResponse) GetPet() *Pet {
 }
 
 type NameRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Profile       string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	Name          string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Profile the call acts for. Empty: the calling window's profile.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Name of the installed pet.
+	Name          string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *NameRequest) Reset() {
 	*x = NameRequest{}
-	mi := &file_icebath_plugins_pet_v1_pet_proto_msgTypes[22]
+	mi := &file_icebath_plugins_pet_v1_pet_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1639,7 +1970,7 @@ func (x *NameRequest) String() string {
 func (*NameRequest) ProtoMessage() {}
 
 func (x *NameRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_pet_v1_pet_proto_msgTypes[22]
+	mi := &file_icebath_plugins_pet_v1_pet_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1652,7 +1983,7 @@ func (x *NameRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use NameRequest.ProtoReflect.Descriptor instead.
 func (*NameRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_pet_v1_pet_proto_rawDescGZIP(), []int{22}
+	return file_icebath_plugins_pet_v1_pet_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *NameRequest) GetProfile() string {
@@ -1663,103 +1994,6 @@ func (x *NameRequest) GetProfile() string {
 }
 
 func (x *NameRequest) GetName() string {
-	if x != nil {
-		return x.Name
-	}
-	return ""
-}
-
-type ShowRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Profile       string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	Shown         bool                   `protobuf:"varint,2,opt,name=shown,proto3" json:"shown,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *ShowRequest) Reset() {
-	*x = ShowRequest{}
-	mi := &file_icebath_plugins_pet_v1_pet_proto_msgTypes[23]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *ShowRequest) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*ShowRequest) ProtoMessage() {}
-
-func (x *ShowRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_pet_v1_pet_proto_msgTypes[23]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use ShowRequest.ProtoReflect.Descriptor instead.
-func (*ShowRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_pet_v1_pet_proto_rawDescGZIP(), []int{23}
-}
-
-func (x *ShowRequest) GetProfile() string {
-	if x != nil {
-		return x.Profile
-	}
-	return ""
-}
-
-func (x *ShowRequest) GetShown() bool {
-	if x != nil {
-		return x.Shown
-	}
-	return false
-}
-
-type ShowResponse struct {
-	state protoimpl.MessageState `protogen:"open.v1"`
-	// Currently visible pet name, or empty if hidden or none installed.
-	Name          string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *ShowResponse) Reset() {
-	*x = ShowResponse{}
-	mi := &file_icebath_plugins_pet_v1_pet_proto_msgTypes[24]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *ShowResponse) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*ShowResponse) ProtoMessage() {}
-
-func (x *ShowResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_pet_v1_pet_proto_msgTypes[24]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use ShowResponse.ProtoReflect.Descriptor instead.
-func (*ShowResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_pet_v1_pet_proto_rawDescGZIP(), []int{24}
-}
-
-func (x *ShowResponse) GetName() string {
 	if x != nil {
 		return x.Name
 	}
@@ -1812,10 +2046,15 @@ func (x *RemoveResponse) GetRemoved() bool {
 }
 
 type RenameRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Profile       string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	Name          string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
-	Title         string                 `protobuf:"bytes,3,opt,name=title,proto3" json:"title,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Profile the call acts for. Empty: the calling window's profile.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Name of the installed pet and its new title.
+	Name  string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	Title string `protobuf:"bytes,3,opt,name=title,proto3" json:"title,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,4,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1867,6 +2106,13 @@ func (x *RenameRequest) GetName() string {
 func (x *RenameRequest) GetTitle() string {
 	if x != nil {
 		return x.Title
+	}
+	return ""
+}
+
+func (x *RenameRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
 	}
 	return ""
 }
@@ -1925,9 +2171,10 @@ func (x *ExportResponse) GetData() []byte {
 }
 
 type SheetRequest struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Target pet name; defaults to the profile's selected pet when empty.
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Profile the call acts for. Empty: the calling window's profile.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Name of the installed pet.
 	Name string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
 	// Client's cached sheet revision, or empty if uncached.
 	Known         string `protobuf:"bytes,3,opt,name=known,proto3" json:"known,omitempty"`
@@ -1988,8 +2235,9 @@ func (x *SheetRequest) GetKnown() string {
 
 type SheetResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Pet   *Pet                   `protobuf:"bytes,1,opt,name=pet,proto3" json:"pet,omitempty"`
-	// Sprite sheet bytes; empty if the client already matches the current revision.
+	// The pet the sheet belongs to.
+	Pet *Pet `protobuf:"bytes,1,opt,name=pet,proto3" json:"pet,omitempty"`
+	// Sprite sheet bytes, empty when the client already has the current revision.
 	Data          []byte `protobuf:"bytes,2,opt,name=data,proto3" json:"data,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2039,138 +2287,20 @@ func (x *SheetResponse) GetData() []byte {
 	return nil
 }
 
-type DrawnRequest struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Rendered pet name, configured rendering mode, active rendering mode, and detected terminal capabilities.
-	Name  string   `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
-	Asked string   `protobuf:"bytes,3,opt,name=asked,proto3" json:"asked,omitempty"`
-	Drawn string   `protobuf:"bytes,4,opt,name=drawn,proto3" json:"drawn,omitempty"`
-	Draws []string `protobuf:"bytes,5,rep,name=draws,proto3" json:"draws,omitempty"`
-	// Detected terminal emulator name.
-	Terminal      string `protobuf:"bytes,6,opt,name=terminal,proto3" json:"terminal,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *DrawnRequest) Reset() {
-	*x = DrawnRequest{}
-	mi := &file_icebath_plugins_pet_v1_pet_proto_msgTypes[30]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *DrawnRequest) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*DrawnRequest) ProtoMessage() {}
-
-func (x *DrawnRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_pet_v1_pet_proto_msgTypes[30]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use DrawnRequest.ProtoReflect.Descriptor instead.
-func (*DrawnRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_pet_v1_pet_proto_rawDescGZIP(), []int{30}
-}
-
-func (x *DrawnRequest) GetProfile() string {
-	if x != nil {
-		return x.Profile
-	}
-	return ""
-}
-
-func (x *DrawnRequest) GetName() string {
-	if x != nil {
-		return x.Name
-	}
-	return ""
-}
-
-func (x *DrawnRequest) GetAsked() string {
-	if x != nil {
-		return x.Asked
-	}
-	return ""
-}
-
-func (x *DrawnRequest) GetDrawn() string {
-	if x != nil {
-		return x.Drawn
-	}
-	return ""
-}
-
-func (x *DrawnRequest) GetDraws() []string {
-	if x != nil {
-		return x.Draws
-	}
-	return nil
-}
-
-func (x *DrawnRequest) GetTerminal() string {
-	if x != nil {
-		return x.Terminal
-	}
-	return ""
-}
-
-type DrawnResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *DrawnResponse) Reset() {
-	*x = DrawnResponse{}
-	mi := &file_icebath_plugins_pet_v1_pet_proto_msgTypes[31]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *DrawnResponse) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*DrawnResponse) ProtoMessage() {}
-
-func (x *DrawnResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_pet_v1_pet_proto_msgTypes[31]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use DrawnResponse.ProtoReflect.Descriptor instead.
-func (*DrawnResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_pet_v1_pet_proto_rawDescGZIP(), []int{31}
-}
-
 type RefetchRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Profile       string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Profile whose index and network settings apply. Empty: the calling window's profile.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,2,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *RefetchRequest) Reset() {
 	*x = RefetchRequest{}
-	mi := &file_icebath_plugins_pet_v1_pet_proto_msgTypes[32]
+	mi := &file_icebath_plugins_pet_v1_pet_proto_msgTypes[30]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2182,7 +2312,7 @@ func (x *RefetchRequest) String() string {
 func (*RefetchRequest) ProtoMessage() {}
 
 func (x *RefetchRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_pet_v1_pet_proto_msgTypes[32]
+	mi := &file_icebath_plugins_pet_v1_pet_proto_msgTypes[30]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2195,12 +2325,19 @@ func (x *RefetchRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RefetchRequest.ProtoReflect.Descriptor instead.
 func (*RefetchRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_pet_v1_pet_proto_rawDescGZIP(), []int{32}
+	return file_icebath_plugins_pet_v1_pet_proto_rawDescGZIP(), []int{30}
 }
 
 func (x *RefetchRequest) GetProfile() string {
 	if x != nil {
 		return x.Profile
+	}
+	return ""
+}
+
+func (x *RefetchRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
 	}
 	return ""
 }
@@ -2216,7 +2353,7 @@ type RefetchResponse struct {
 
 func (x *RefetchResponse) Reset() {
 	*x = RefetchResponse{}
-	mi := &file_icebath_plugins_pet_v1_pet_proto_msgTypes[33]
+	mi := &file_icebath_plugins_pet_v1_pet_proto_msgTypes[31]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2228,7 +2365,7 @@ func (x *RefetchResponse) String() string {
 func (*RefetchResponse) ProtoMessage() {}
 
 func (x *RefetchResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_pet_v1_pet_proto_msgTypes[33]
+	mi := &file_icebath_plugins_pet_v1_pet_proto_msgTypes[31]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2241,7 +2378,7 @@ func (x *RefetchResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RefetchResponse.ProtoReflect.Descriptor instead.
 func (*RefetchResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_pet_v1_pet_proto_rawDescGZIP(), []int{33}
+	return file_icebath_plugins_pet_v1_pet_proto_rawDescGZIP(), []int{31}
 }
 
 func (x *RefetchResponse) GetFetched() []string {
@@ -2258,486 +2395,13 @@ func (x *RefetchResponse) GetFailed() []*Broken {
 	return nil
 }
 
-type ScaleRequest struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Requested size, such as 0.5 for half size.
-	Scale         float64 `protobuf:"fixed64,2,opt,name=scale,proto3" json:"scale,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *ScaleRequest) Reset() {
-	*x = ScaleRequest{}
-	mi := &file_icebath_plugins_pet_v1_pet_proto_msgTypes[34]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *ScaleRequest) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*ScaleRequest) ProtoMessage() {}
-
-func (x *ScaleRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_pet_v1_pet_proto_msgTypes[34]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use ScaleRequest.ProtoReflect.Descriptor instead.
-func (*ScaleRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_pet_v1_pet_proto_rawDescGZIP(), []int{34}
-}
-
-func (x *ScaleRequest) GetProfile() string {
-	if x != nil {
-		return x.Profile
-	}
-	return ""
-}
-
-func (x *ScaleRequest) GetScale() float64 {
-	if x != nil {
-		return x.Scale
-	}
-	return 0
-}
-
-type ScaleResponse struct {
-	state protoimpl.MessageState `protogen:"open.v1"`
-	// Size applied after clamping.
-	Scale         float64 `protobuf:"fixed64,1,opt,name=scale,proto3" json:"scale,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *ScaleResponse) Reset() {
-	*x = ScaleResponse{}
-	mi := &file_icebath_plugins_pet_v1_pet_proto_msgTypes[35]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *ScaleResponse) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*ScaleResponse) ProtoMessage() {}
-
-func (x *ScaleResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_pet_v1_pet_proto_msgTypes[35]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use ScaleResponse.ProtoReflect.Descriptor instead.
-func (*ScaleResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_pet_v1_pet_proto_rawDescGZIP(), []int{35}
-}
-
-func (x *ScaleResponse) GetScale() float64 {
-	if x != nil {
-		return x.Scale
-	}
-	return 0
-}
-
-// One terminal cell drawn with the upper half block: the top pixel as foreground and the bottom pixel as background.
-type Cell struct {
-	state protoimpl.MessageState `protogen:"open.v1"`
-	// Colors packed as 0xRRGGBBAA; an alpha of zero is transparent.
-	Top           uint32 `protobuf:"fixed32,1,opt,name=top,proto3" json:"top,omitempty"`
-	Bottom        uint32 `protobuf:"fixed32,2,opt,name=bottom,proto3" json:"bottom,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *Cell) Reset() {
-	*x = Cell{}
-	mi := &file_icebath_plugins_pet_v1_pet_proto_msgTypes[36]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *Cell) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*Cell) ProtoMessage() {}
-
-func (x *Cell) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_pet_v1_pet_proto_msgTypes[36]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use Cell.ProtoReflect.Descriptor instead.
-func (*Cell) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_pet_v1_pet_proto_rawDescGZIP(), []int{36}
-}
-
-func (x *Cell) GetTop() uint32 {
-	if x != nil {
-		return x.Top
-	}
-	return 0
-}
-
-func (x *Cell) GetBottom() uint32 {
-	if x != nil {
-		return x.Bottom
-	}
-	return 0
-}
-
-type CellRow struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Cells         []*Cell                `protobuf:"bytes,1,rep,name=cells,proto3" json:"cells,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *CellRow) Reset() {
-	*x = CellRow{}
-	mi := &file_icebath_plugins_pet_v1_pet_proto_msgTypes[37]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *CellRow) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*CellRow) ProtoMessage() {}
-
-func (x *CellRow) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_pet_v1_pet_proto_msgTypes[37]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use CellRow.ProtoReflect.Descriptor instead.
-func (*CellRow) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_pet_v1_pet_proto_rawDescGZIP(), []int{37}
-}
-
-func (x *CellRow) GetCells() []*Cell {
-	if x != nil {
-		return x.Cells
-	}
-	return nil
-}
-
-// One animation frame: cell rows for half-block drawing, or a kitty transmit sequence.
-type CellFrame struct {
-	state protoimpl.MessageState `protogen:"open.v1"`
-	Rows  []*CellRow             `protobuf:"bytes,1,rep,name=rows,proto3" json:"rows,omitempty"`
-	// Kitty graphics escape that transmits the frame as a virtual placement replacing the previous frame.
-	Kitty         string `protobuf:"bytes,2,opt,name=kitty,proto3" json:"kitty,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *CellFrame) Reset() {
-	*x = CellFrame{}
-	mi := &file_icebath_plugins_pet_v1_pet_proto_msgTypes[38]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *CellFrame) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*CellFrame) ProtoMessage() {}
-
-func (x *CellFrame) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_pet_v1_pet_proto_msgTypes[38]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use CellFrame.ProtoReflect.Descriptor instead.
-func (*CellFrame) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_pet_v1_pet_proto_rawDescGZIP(), []int{38}
-}
-
-func (x *CellFrame) GetRows() []*CellRow {
-	if x != nil {
-		return x.Rows
-	}
-	return nil
-}
-
-func (x *CellFrame) GetKitty() string {
-	if x != nil {
-		return x.Kitty
-	}
-	return ""
-}
-
-type CellsRequest struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Animation state, such as "idle", "run", or "review"; defaults to idle.
-	State string `protobuf:"bytes,2,opt,name=state,proto3" json:"state,omitempty"`
-	// Width in columns for half-block frames; defaults to the width derived from the pet size.
-	Cols int32 `protobuf:"varint,3,opt,name=cols,proto3" json:"cols,omitempty"`
-	// Asks for kitty placeholder frames when the terminal supports them.
-	Graphics bool `protobuf:"varint,4,opt,name=graphics,proto3" json:"graphics,omitempty"`
-	// Terminal emulator the client detected, used when the rendering setting is automatic.
-	Terminal      string `protobuf:"bytes,5,opt,name=terminal,proto3" json:"terminal,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *CellsRequest) Reset() {
-	*x = CellsRequest{}
-	mi := &file_icebath_plugins_pet_v1_pet_proto_msgTypes[39]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *CellsRequest) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*CellsRequest) ProtoMessage() {}
-
-func (x *CellsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_pet_v1_pet_proto_msgTypes[39]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use CellsRequest.ProtoReflect.Descriptor instead.
-func (*CellsRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_pet_v1_pet_proto_rawDescGZIP(), []int{39}
-}
-
-func (x *CellsRequest) GetProfile() string {
-	if x != nil {
-		return x.Profile
-	}
-	return ""
-}
-
-func (x *CellsRequest) GetState() string {
-	if x != nil {
-		return x.State
-	}
-	return ""
-}
-
-func (x *CellsRequest) GetCols() int32 {
-	if x != nil {
-		return x.Cols
-	}
-	return 0
-}
-
-func (x *CellsRequest) GetGraphics() bool {
-	if x != nil {
-		return x.Graphics
-	}
-	return false
-}
-
-func (x *CellsRequest) GetTerminal() string {
-	if x != nil {
-		return x.Terminal
-	}
-	return ""
-}
-
-type CellsResponse struct {
-	state protoimpl.MessageState `protogen:"open.v1"`
-	// False when the pet is hidden or none is installed.
-	Enabled bool   `protobuf:"varint,1,opt,name=enabled,proto3" json:"enabled,omitempty"`
-	Name    string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
-	Title   string `protobuf:"bytes,3,opt,name=title,proto3" json:"title,omitempty"`
-	State   string `protobuf:"bytes,4,opt,name=state,proto3" json:"state,omitempty"`
-	// Grid size of every frame in columns and rows.
-	Cols int32 `protobuf:"varint,5,opt,name=cols,proto3" json:"cols,omitempty"`
-	Rows int32 `protobuf:"varint,6,opt,name=rows,proto3" json:"rows,omitempty"`
-	// Milliseconds each frame stays on screen.
-	FrameMs int32        `protobuf:"varint,7,opt,name=frame_ms,json=frameMs,proto3" json:"frame_ms,omitempty"`
-	Frames  []*CellFrame `protobuf:"bytes,8,rep,name=frames,proto3" json:"frames,omitempty"`
-	Scale   float64      `protobuf:"fixed64,9,opt,name=scale,proto3" json:"scale,omitempty"`
-	// "kitty" when frames carry kitty sequences, or empty for half-block cells.
-	Graphics string `protobuf:"bytes,10,opt,name=graphics,proto3" json:"graphics,omitempty"`
-	// Kitty image ID, the foreground color that selects it, and the placeholder text rows to print in that color.
-	ImageId       uint32   `protobuf:"varint,11,opt,name=image_id,json=imageId,proto3" json:"image_id,omitempty"`
-	Color         string   `protobuf:"bytes,12,opt,name=color,proto3" json:"color,omitempty"`
-	Placeholder   []string `protobuf:"bytes,13,rep,name=placeholder,proto3" json:"placeholder,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *CellsResponse) Reset() {
-	*x = CellsResponse{}
-	mi := &file_icebath_plugins_pet_v1_pet_proto_msgTypes[40]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *CellsResponse) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*CellsResponse) ProtoMessage() {}
-
-func (x *CellsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_pet_v1_pet_proto_msgTypes[40]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use CellsResponse.ProtoReflect.Descriptor instead.
-func (*CellsResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_pet_v1_pet_proto_rawDescGZIP(), []int{40}
-}
-
-func (x *CellsResponse) GetEnabled() bool {
-	if x != nil {
-		return x.Enabled
-	}
-	return false
-}
-
-func (x *CellsResponse) GetName() string {
-	if x != nil {
-		return x.Name
-	}
-	return ""
-}
-
-func (x *CellsResponse) GetTitle() string {
-	if x != nil {
-		return x.Title
-	}
-	return ""
-}
-
-func (x *CellsResponse) GetState() string {
-	if x != nil {
-		return x.State
-	}
-	return ""
-}
-
-func (x *CellsResponse) GetCols() int32 {
-	if x != nil {
-		return x.Cols
-	}
-	return 0
-}
-
-func (x *CellsResponse) GetRows() int32 {
-	if x != nil {
-		return x.Rows
-	}
-	return 0
-}
-
-func (x *CellsResponse) GetFrameMs() int32 {
-	if x != nil {
-		return x.FrameMs
-	}
-	return 0
-}
-
-func (x *CellsResponse) GetFrames() []*CellFrame {
-	if x != nil {
-		return x.Frames
-	}
-	return nil
-}
-
-func (x *CellsResponse) GetScale() float64 {
-	if x != nil {
-		return x.Scale
-	}
-	return 0
-}
-
-func (x *CellsResponse) GetGraphics() string {
-	if x != nil {
-		return x.Graphics
-	}
-	return ""
-}
-
-func (x *CellsResponse) GetImageId() uint32 {
-	if x != nil {
-		return x.ImageId
-	}
-	return 0
-}
-
-func (x *CellsResponse) GetColor() string {
-	if x != nil {
-		return x.Color
-	}
-	return ""
-}
-
-func (x *CellsResponse) GetPlaceholder() []string {
-	if x != nil {
-		return x.Placeholder
-	}
-	return nil
-}
-
 type ThumbRequest struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	Name    string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
-	// Sprite sheet URL of a pet that is not installed; only addresses on the catalog host are fetched.
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Profile whose index setting applies. Empty: the calling window's profile.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Name of the pet, installed or in the catalog.
+	Name string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	// Sprite sheet URL of a pet that is not installed. Only addresses on the catalog host are fetched.
 	Address       string `protobuf:"bytes,3,opt,name=address,proto3" json:"address,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2745,7 +2409,7 @@ type ThumbRequest struct {
 
 func (x *ThumbRequest) Reset() {
 	*x = ThumbRequest{}
-	mi := &file_icebath_plugins_pet_v1_pet_proto_msgTypes[41]
+	mi := &file_icebath_plugins_pet_v1_pet_proto_msgTypes[32]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2757,7 +2421,7 @@ func (x *ThumbRequest) String() string {
 func (*ThumbRequest) ProtoMessage() {}
 
 func (x *ThumbRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_pet_v1_pet_proto_msgTypes[41]
+	mi := &file_icebath_plugins_pet_v1_pet_proto_msgTypes[32]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2770,7 +2434,7 @@ func (x *ThumbRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ThumbRequest.ProtoReflect.Descriptor instead.
 func (*ThumbRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_pet_v1_pet_proto_rawDescGZIP(), []int{41}
+	return file_icebath_plugins_pet_v1_pet_proto_rawDescGZIP(), []int{32}
 }
 
 func (x *ThumbRequest) GetProfile() string {
@@ -2797,7 +2461,8 @@ func (x *ThumbRequest) GetAddress() string {
 type ThumbResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// False when no sprite sheet could be read for the pet.
-	Ok            bool   `protobuf:"varint,1,opt,name=ok,proto3" json:"ok,omitempty"`
+	Ok bool `protobuf:"varint,1,opt,name=ok,proto3" json:"ok,omitempty"`
+	// Name of the pet and its thumbnail, a PNG 96 pixels wide.
 	Name          string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
 	Png           []byte `protobuf:"bytes,3,opt,name=png,proto3" json:"png,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -2806,7 +2471,7 @@ type ThumbResponse struct {
 
 func (x *ThumbResponse) Reset() {
 	*x = ThumbResponse{}
-	mi := &file_icebath_plugins_pet_v1_pet_proto_msgTypes[42]
+	mi := &file_icebath_plugins_pet_v1_pet_proto_msgTypes[33]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2818,7 +2483,7 @@ func (x *ThumbResponse) String() string {
 func (*ThumbResponse) ProtoMessage() {}
 
 func (x *ThumbResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_pet_v1_pet_proto_msgTypes[42]
+	mi := &file_icebath_plugins_pet_v1_pet_proto_msgTypes[33]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2831,7 +2496,7 @@ func (x *ThumbResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ThumbResponse.ProtoReflect.Descriptor instead.
 func (*ThumbResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_pet_v1_pet_proto_rawDescGZIP(), []int{42}
+	return file_icebath_plugins_pet_v1_pet_proto_rawDescGZIP(), []int{33}
 }
 
 func (x *ThumbResponse) GetOk() bool {
@@ -2859,7 +2524,7 @@ var File_icebath_plugins_pet_v1_pet_proto protoreflect.FileDescriptor
 
 const file_icebath_plugins_pet_v1_pet_proto_rawDesc = "" +
 	"\n" +
-	" icebath/plugins/pet/v1/pet.proto\x12\x16icebath.plugins.pet.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"i\n" +
+	" icebath/plugins/pet/v1/pet.proto\x12\x16icebath.plugins.pet.v1\x1a\x1fgoogle/protobuf/timestamp.proto\x1a icebath/options/v1/options.proto\"i\n" +
 	"\fQuoteRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x14\n" +
 	"\x05looks\x18\x02 \x01(\x05R\x05looks\x12\x1d\n" +
@@ -2873,7 +2538,7 @@ const file_icebath_plugins_pet_v1_pet_proto_rawDesc = "" +
 	"\x05price\x18\x04 \x01(\tR\x05price\x12\x14\n" +
 	"\x05least\x18\x05 \x01(\x05R\x05least\x12\x12\n" +
 	"\x04most\x18\x06 \x01(\x05R\x04most\x12\x18\n" +
-	"\aproblem\x18\a \x01(\tR\aproblem\"\xb4\x04\n" +
+	"\aproblem\x18\a \x01(\tR\aproblem\"\xa4\x05\n" +
 	"\bHatching\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x18\n" +
 	"\aconcept\x18\x02 \x01(\tR\aconcept\x12\x14\n" +
@@ -2897,44 +2562,65 @@ const file_icebath_plugins_pet_v1_pet_proto_rawDesc = "" +
 	"\x03pet\x18\x13 \x01(\tR\x03pet\x124\n" +
 	"\acreated\x18\x14 \x01(\v2\x1a.google.protobuf.TimestampR\acreated\x124\n" +
 	"\aupdated\x18\x15 \x01(\v2\x1a.google.protobuf.TimestampR\aupdated\x12\x18\n" +
-	"\alooking\x18\x16 \x01(\bR\alooking\"\xaf\x01\n" +
+	"\alooking\x18\x16 \x01(\bR\alooking\x12\x14\n" +
+	"\x05ended\x18\x17 \x01(\bR\x05ended\x12\x1d\n" +
+	"\n" +
+	"phase_done\x18\x18 \x01(\x05R\tphaseDone\x12\x1f\n" +
+	"\vphase_total\x18\x19 \x01(\x05R\n" +
+	"phaseTotal\x12\x18\n" +
+	"\asummary\x18\x1a \x01(\tR\asummary\"\xce\x01\n" +
 	"\fHatchRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x18\n" +
 	"\aconcept\x18\x02 \x01(\tR\aconcept\x12\x14\n" +
 	"\x05style\x18\x03 \x01(\tR\x05style\x12\x14\n" +
 	"\x05looks\x18\x04 \x01(\x05R\x05looks\x12\x14\n" +
 	"\x05title\x18\x05 \x01(\tR\x05title\x12\x1d\n" +
-	"\alooking\x18\x06 \x01(\bH\x00R\alooking\x88\x01\x01B\n" +
+	"\alooking\x18\x06 \x01(\bH\x00R\alooking\x88\x01\x01\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\a \x01(\tR\trequestIdB\n" +
 	"\n" +
 	"\b_looking\"G\n" +
 	"\rHatchResponse\x126\n" +
-	"\x05hatch\x18\x01 \x01(\v2 .icebath.plugins.pet.v1.HatchingR\x05hatch\"*\n" +
+	"\x05hatch\x18\x01 \x01(\v2 .icebath.plugins.pet.v1.HatchingR\x05hatch\"B\n" +
 	"\x0eHatchesRequest\x12\x18\n" +
-	"\aprofile\x18\x01 \x01(\tR\aprofile\"M\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x16\n" +
+	"\x06active\x18\x02 \x01(\bR\x06active\"M\n" +
 	"\x0fHatchesResponse\x12:\n" +
 	"\ahatches\x18\x01 \x03(\v2 .icebath.plugins.pet.v1.HatchingR\ahatches\":\n" +
 	"\x0eHatchIdRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x0e\n" +
-	"\x02id\x18\x02 \x01(\tR\x02id\"a\n" +
+	"\x02id\x18\x02 \x01(\tR\x02id\"Z\n" +
+	"\x0fHatchRunRequest\x12\x18\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x0e\n" +
+	"\x02id\x18\x02 \x01(\tR\x02id\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x03 \x01(\tR\trequestId\"u\n" +
 	"\vLookRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x0e\n" +
 	"\x02id\x18\x02 \x01(\tR\x02id\x12\x12\n" +
 	"\x04look\x18\x03 \x01(\x05R\x04look\x12\x14\n" +
-	"\x05sheet\x18\x04 \x01(\bR\x05sheet\"\"\n" +
+	"\x05sheet\x18\x04 \x01(\bR\x05sheet\x12\x12\n" +
+	"\x04crop\x18\x05 \x01(\bR\x04crop\"\x86\x01\n" +
 	"\fLookResponse\x12\x12\n" +
-	"\x04data\x18\x01 \x01(\fR\x04data\"K\n" +
+	"\x04data\x18\x01 \x01(\fR\x04data\x124\n" +
+	"\x06opaque\x18\x02 \x01(\v2\x1c.icebath.plugins.pet.v1.RectR\x06opaque\x12\x14\n" +
+	"\x05width\x18\x03 \x01(\x05R\x05width\x12\x16\n" +
+	"\x06height\x18\x04 \x01(\x05R\x06height\"j\n" +
 	"\vPickRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x0e\n" +
 	"\x02id\x18\x02 \x01(\tR\x02id\x12\x12\n" +
-	"\x04look\x18\x03 \x01(\x05R\x04look\"e\n" +
+	"\x04look\x18\x03 \x01(\x05R\x04look\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x04 \x01(\tR\trequestId\"l\n" +
 	"\vKeepRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x0e\n" +
 	"\x02id\x18\x02 \x01(\tR\x02id\x12\x14\n" +
-	"\x05title\x18\x03 \x01(\tR\x05title\x12\x16\n" +
-	"\x06choose\x18\x04 \x01(\bR\x06choose\"u\n" +
+	"\x05title\x18\x03 \x01(\tR\x05title\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x04 \x01(\tR\trequestId\"u\n" +
 	"\fKeepResponse\x126\n" +
 	"\x05hatch\x18\x01 \x01(\v2 .icebath.plugins.pet.v1.HatchingR\x05hatch\x12-\n" +
-	"\x03pet\x18\x02 \x01(\v2\x1b.icebath.plugins.pet.v1.PetR\x03pet\"\xf7\x02\n" +
+	"\x03pet\x18\x02 \x01(\v2\x1b.icebath.plugins.pet.v1.PetR\x03pet\"\xd7\x05\n" +
 	"\x03Pet\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x14\n" +
 	"\x05title\x18\x02 \x01(\tR\x05title\x12 \n" +
@@ -2949,18 +2635,34 @@ const file_icebath_plugins_pet_v1_pet_proto_rawDesc = "" +
 	"\x06frames\x18\t \x03(\v2'.icebath.plugins.pet.v1.Pet.FramesEntryR\x06frames\x12\x12\n" +
 	"\x04rows\x18\n" +
 	" \x03(\tR\x04rows\x12\x14\n" +
-	"\x05looks\x18\v \x01(\bR\x05looks\x1a9\n" +
+	"\x05looks\x18\v \x01(\bR\x05looks\x12\x1f\n" +
+	"\vframe_width\x18\f \x01(\x05R\n" +
+	"frameWidth\x12!\n" +
+	"\fframe_height\x18\r \x01(\x05R\vframeHeight\x12\x18\n" +
+	"\acolumns\x18\x0e \x01(\x05R\acolumns\x12\x1d\n" +
+	"\n" +
+	"sheet_rows\x18\x0f \x01(\x05R\tsheetRows\x12\x19\n" +
+	"\bframe_ms\x18\x10 \x01(\x05R\aframeMs\x12?\n" +
+	"\x06states\x18\x11 \x03(\v2'.icebath.plugins.pet.v1.Pet.StatesEntryR\x06states\x124\n" +
+	"\x06bounds\x18\x12 \x01(\v2\x1c.icebath.plugins.pet.v1.RectR\x06bounds\x12\x14\n" +
+	"\x05front\x18\x13 \x01(\bR\x05front\x1a9\n" +
 	"\vFramesEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\x05R\x05value:\x028\x01\"'\n" +
+	"\x05value\x18\x02 \x01(\x05R\x05value:\x028\x01\x1a9\n" +
+	"\vStatesEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\x05R\x05value:\x028\x01\"P\n" +
+	"\x04Rect\x12\f\n" +
+	"\x01x\x18\x01 \x01(\x05R\x01x\x12\f\n" +
+	"\x01y\x18\x02 \x01(\x05R\x01y\x12\x14\n" +
+	"\x05width\x18\x03 \x01(\x05R\x05width\x12\x16\n" +
+	"\x06height\x18\x04 \x01(\x05R\x06height\"'\n" +
 	"\vListRequest\x12\x18\n" +
-	"\aprofile\x18\x01 \x01(\tR\aprofile\"\xbd\x01\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\"\x8f\x01\n" +
 	"\fListResponse\x12/\n" +
-	"\x04pets\x18\x01 \x03(\v2\x1b.icebath.plugins.pet.v1.PetR\x04pets\x12\x16\n" +
-	"\x06chosen\x18\x02 \x01(\tR\x06chosen\x12\x14\n" +
-	"\x05shown\x18\x03 \x01(\bR\x05shown\x126\n" +
-	"\x06broken\x18\x04 \x03(\v2\x1e.icebath.plugins.pet.v1.BrokenR\x06broken\x12\x16\n" +
-	"\x06folder\x18\x05 \x01(\tR\x06folder\".\n" +
+	"\x04pets\x18\x01 \x03(\v2\x1b.icebath.plugins.pet.v1.PetR\x04pets\x126\n" +
+	"\x06broken\x18\x02 \x03(\v2\x1e.icebath.plugins.pet.v1.BrokenR\x06broken\x12\x16\n" +
+	"\x06folder\x18\x03 \x01(\tR\x06folder\".\n" +
 	"\x06Broken\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x10\n" +
 	"\x03why\x18\x02 \x01(\tR\x03why\"T\n" +
@@ -2977,31 +2679,29 @@ const file_icebath_plugins_pet_v1_pet_proto_rawDesc = "" +
 	"\tinstalled\x18\x06 \x01(\bR\tinstalled\"^\n" +
 	"\rIndexResponse\x127\n" +
 	"\aentries\x18\x01 \x03(\v2\x1d.icebath.plugins.pet.v1.EntryR\aentries\x12\x14\n" +
-	"\x05index\x18\x02 \x01(\tR\x05index\"\xb0\x01\n" +
+	"\x05index\x18\x02 \x01(\tR\x05index\"\xb7\x01\n" +
 	"\x0eInstallRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x14\n" +
 	"\x05entry\x18\x02 \x01(\tR\x05entry\x12\x18\n" +
 	"\aaddress\x18\x03 \x01(\tR\aaddress\x12\x12\n" +
 	"\x04data\x18\x04 \x01(\fR\x04data\x12\x12\n" +
 	"\x04file\x18\x05 \x01(\tR\x04file\x12\x14\n" +
-	"\x05force\x18\x06 \x01(\bR\x05force\x12\x16\n" +
-	"\x06choose\x18\a \x01(\bR\x06choose\"<\n" +
+	"\x05force\x18\x06 \x01(\bR\x05force\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\a \x01(\tR\trequestId\"<\n" +
 	"\vPetResponse\x12-\n" +
 	"\x03pet\x18\x01 \x01(\v2\x1b.icebath.plugins.pet.v1.PetR\x03pet\";\n" +
 	"\vNameRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x12\n" +
-	"\x04name\x18\x02 \x01(\tR\x04name\"=\n" +
-	"\vShowRequest\x12\x18\n" +
-	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x14\n" +
-	"\x05shown\x18\x02 \x01(\bR\x05shown\"\"\n" +
-	"\fShowResponse\x12\x12\n" +
-	"\x04name\x18\x01 \x01(\tR\x04name\"*\n" +
+	"\x04name\x18\x02 \x01(\tR\x04name\"*\n" +
 	"\x0eRemoveResponse\x12\x18\n" +
-	"\aremoved\x18\x01 \x01(\bR\aremoved\"S\n" +
+	"\aremoved\x18\x01 \x01(\bR\aremoved\"r\n" +
 	"\rRenameRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x14\n" +
-	"\x05title\x18\x03 \x01(\tR\x05title\"8\n" +
+	"\x05title\x18\x03 \x01(\tR\x05title\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x04 \x01(\tR\trequestId\"8\n" +
 	"\x0eExportResponse\x12\x12\n" +
 	"\x04file\x18\x01 \x01(\tR\x04file\x12\x12\n" +
 	"\x04data\x18\x02 \x01(\fR\x04data\"R\n" +
@@ -3011,54 +2711,14 @@ const file_icebath_plugins_pet_v1_pet_proto_rawDesc = "" +
 	"\x05known\x18\x03 \x01(\tR\x05known\"R\n" +
 	"\rSheetResponse\x12-\n" +
 	"\x03pet\x18\x01 \x01(\v2\x1b.icebath.plugins.pet.v1.PetR\x03pet\x12\x12\n" +
-	"\x04data\x18\x02 \x01(\fR\x04data\"\x9a\x01\n" +
-	"\fDrawnRequest\x12\x18\n" +
-	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x12\n" +
-	"\x04name\x18\x02 \x01(\tR\x04name\x12\x14\n" +
-	"\x05asked\x18\x03 \x01(\tR\x05asked\x12\x14\n" +
-	"\x05drawn\x18\x04 \x01(\tR\x05drawn\x12\x14\n" +
-	"\x05draws\x18\x05 \x03(\tR\x05draws\x12\x1a\n" +
-	"\bterminal\x18\x06 \x01(\tR\bterminal\"\x0f\n" +
-	"\rDrawnResponse\"*\n" +
+	"\x04data\x18\x02 \x01(\fR\x04data\"I\n" +
 	"\x0eRefetchRequest\x12\x18\n" +
-	"\aprofile\x18\x01 \x01(\tR\aprofile\"c\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x02 \x01(\tR\trequestId\"c\n" +
 	"\x0fRefetchResponse\x12\x18\n" +
 	"\afetched\x18\x01 \x03(\tR\afetched\x126\n" +
-	"\x06failed\x18\x02 \x03(\v2\x1e.icebath.plugins.pet.v1.BrokenR\x06failed\">\n" +
-	"\fScaleRequest\x12\x18\n" +
-	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x14\n" +
-	"\x05scale\x18\x02 \x01(\x01R\x05scale\"%\n" +
-	"\rScaleResponse\x12\x14\n" +
-	"\x05scale\x18\x01 \x01(\x01R\x05scale\"0\n" +
-	"\x04Cell\x12\x10\n" +
-	"\x03top\x18\x01 \x01(\aR\x03top\x12\x16\n" +
-	"\x06bottom\x18\x02 \x01(\aR\x06bottom\"=\n" +
-	"\aCellRow\x122\n" +
-	"\x05cells\x18\x01 \x03(\v2\x1c.icebath.plugins.pet.v1.CellR\x05cells\"V\n" +
-	"\tCellFrame\x123\n" +
-	"\x04rows\x18\x01 \x03(\v2\x1f.icebath.plugins.pet.v1.CellRowR\x04rows\x12\x14\n" +
-	"\x05kitty\x18\x02 \x01(\tR\x05kitty\"\x8a\x01\n" +
-	"\fCellsRequest\x12\x18\n" +
-	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x14\n" +
-	"\x05state\x18\x02 \x01(\tR\x05state\x12\x12\n" +
-	"\x04cols\x18\x03 \x01(\x05R\x04cols\x12\x1a\n" +
-	"\bgraphics\x18\x04 \x01(\bR\bgraphics\x12\x1a\n" +
-	"\bterminal\x18\x05 \x01(\tR\bterminal\"\xec\x02\n" +
-	"\rCellsResponse\x12\x18\n" +
-	"\aenabled\x18\x01 \x01(\bR\aenabled\x12\x12\n" +
-	"\x04name\x18\x02 \x01(\tR\x04name\x12\x14\n" +
-	"\x05title\x18\x03 \x01(\tR\x05title\x12\x14\n" +
-	"\x05state\x18\x04 \x01(\tR\x05state\x12\x12\n" +
-	"\x04cols\x18\x05 \x01(\x05R\x04cols\x12\x12\n" +
-	"\x04rows\x18\x06 \x01(\x05R\x04rows\x12\x19\n" +
-	"\bframe_ms\x18\a \x01(\x05R\aframeMs\x129\n" +
-	"\x06frames\x18\b \x03(\v2!.icebath.plugins.pet.v1.CellFrameR\x06frames\x12\x14\n" +
-	"\x05scale\x18\t \x01(\x01R\x05scale\x12\x1a\n" +
-	"\bgraphics\x18\n" +
-	" \x01(\tR\bgraphics\x12\x19\n" +
-	"\bimage_id\x18\v \x01(\rR\aimageId\x12\x14\n" +
-	"\x05color\x18\f \x01(\tR\x05color\x12 \n" +
-	"\vplaceholder\x18\r \x03(\tR\vplaceholder\"V\n" +
+	"\x06failed\x18\x02 \x03(\v2\x1e.icebath.plugins.pet.v1.BrokenR\x06failed\"V\n" +
 	"\fThumbRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x18\n" +
@@ -3066,33 +2726,28 @@ const file_icebath_plugins_pet_v1_pet_proto_rawDesc = "" +
 	"\rThumbResponse\x12\x0e\n" +
 	"\x02ok\x18\x01 \x01(\bR\x02ok\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x10\n" +
-	"\x03png\x18\x03 \x01(\fR\x03png2\xac\x10\n" +
+	"\x03png\x18\x03 \x01(\fR\x03png2\x90\x0e\n" +
 	"\n" +
-	"PetService\x12Q\n" +
-	"\x04List\x12#.icebath.plugins.pet.v1.ListRequest\x1a$.icebath.plugins.pet.v1.ListResponse\x12T\n" +
-	"\x05Index\x12$.icebath.plugins.pet.v1.IndexRequest\x1a%.icebath.plugins.pet.v1.IndexResponse\x12V\n" +
-	"\aInstall\x12&.icebath.plugins.pet.v1.InstallRequest\x1a#.icebath.plugins.pet.v1.PetResponse\x12R\n" +
-	"\x06Choose\x12#.icebath.plugins.pet.v1.NameRequest\x1a#.icebath.plugins.pet.v1.PetResponse\x12Q\n" +
-	"\x04Show\x12#.icebath.plugins.pet.v1.ShowRequest\x1a$.icebath.plugins.pet.v1.ShowResponse\x12U\n" +
-	"\x06Remove\x12#.icebath.plugins.pet.v1.NameRequest\x1a&.icebath.plugins.pet.v1.RemoveResponse\x12T\n" +
-	"\x06Rename\x12%.icebath.plugins.pet.v1.RenameRequest\x1a#.icebath.plugins.pet.v1.PetResponse\x12U\n" +
-	"\x06Export\x12#.icebath.plugins.pet.v1.NameRequest\x1a&.icebath.plugins.pet.v1.ExportResponse\x12T\n" +
-	"\x05Sheet\x12$.icebath.plugins.pet.v1.SheetRequest\x1a%.icebath.plugins.pet.v1.SheetResponse\x12T\n" +
-	"\x05Drawn\x12$.icebath.plugins.pet.v1.DrawnRequest\x1a%.icebath.plugins.pet.v1.DrawnResponse\x12Z\n" +
-	"\aRefetch\x12&.icebath.plugins.pet.v1.RefetchRequest\x1a'.icebath.plugins.pet.v1.RefetchResponse\x12T\n" +
-	"\x05Quote\x12$.icebath.plugins.pet.v1.QuoteRequest\x1a%.icebath.plugins.pet.v1.QuoteResponse\x12T\n" +
-	"\x05Hatch\x12$.icebath.plugins.pet.v1.HatchRequest\x1a%.icebath.plugins.pet.v1.HatchResponse\x12Z\n" +
-	"\aHatches\x12&.icebath.plugins.pet.v1.HatchesRequest\x1a'.icebath.plugins.pet.v1.HatchesResponse\x12Y\n" +
-	"\x06Follow\x12&.icebath.plugins.pet.v1.HatchIdRequest\x1a%.icebath.plugins.pet.v1.HatchResponse0\x01\x12Q\n" +
-	"\x04Look\x12#.icebath.plugins.pet.v1.LookRequest\x1a$.icebath.plugins.pet.v1.LookResponse\x12R\n" +
-	"\x04Pick\x12#.icebath.plugins.pet.v1.PickRequest\x1a%.icebath.plugins.pet.v1.HatchResponse\x12X\n" +
-	"\aAnother\x12&.icebath.plugins.pet.v1.HatchIdRequest\x1a%.icebath.plugins.pet.v1.HatchResponse\x12Q\n" +
-	"\x04Keep\x12#.icebath.plugins.pet.v1.KeepRequest\x1a$.icebath.plugins.pet.v1.KeepResponse\x12X\n" +
-	"\aDiscard\x12&.icebath.plugins.pet.v1.HatchIdRequest\x1a%.icebath.plugins.pet.v1.HatchResponse\x12W\n" +
-	"\x06Resume\x12&.icebath.plugins.pet.v1.HatchIdRequest\x1a%.icebath.plugins.pet.v1.HatchResponse\x12T\n" +
-	"\x05Scale\x12$.icebath.plugins.pet.v1.ScaleRequest\x1a%.icebath.plugins.pet.v1.ScaleResponse\x12T\n" +
-	"\x05Cells\x12$.icebath.plugins.pet.v1.CellsRequest\x1a%.icebath.plugins.pet.v1.CellsResponse\x12T\n" +
-	"\x05Thumb\x12$.icebath.plugins.pet.v1.ThumbRequest\x1a%.icebath.plugins.pet.v1.ThumbResponseB\xe7\x01\n" +
+	"PetService\x12V\n" +
+	"\x04List\x12#.icebath.plugins.pet.v1.ListRequest\x1a$.icebath.plugins.pet.v1.ListResponse\"\x03\x90\x02\x01\x12]\n" +
+	"\x05Index\x12$.icebath.plugins.pet.v1.IndexRequest\x1a%.icebath.plugins.pet.v1.IndexResponse\"\a\xa0\xbb\x18\x02\x90\x02\x01\x12_\n" +
+	"\aInstall\x12&.icebath.plugins.pet.v1.InstallRequest\x1a#.icebath.plugins.pet.v1.PetResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12Z\n" +
+	"\x06Remove\x12#.icebath.plugins.pet.v1.NameRequest\x1a&.icebath.plugins.pet.v1.RemoveResponse\"\x03\x90\x02\x02\x12Y\n" +
+	"\x06Rename\x12%.icebath.plugins.pet.v1.RenameRequest\x1a#.icebath.plugins.pet.v1.PetResponse\"\x03\x90\x02\x02\x12Z\n" +
+	"\x06Export\x12#.icebath.plugins.pet.v1.NameRequest\x1a&.icebath.plugins.pet.v1.ExportResponse\"\x03\x90\x02\x01\x12Y\n" +
+	"\x05Sheet\x12$.icebath.plugins.pet.v1.SheetRequest\x1a%.icebath.plugins.pet.v1.SheetResponse\"\x03\x90\x02\x01\x12c\n" +
+	"\aRefetch\x12&.icebath.plugins.pet.v1.RefetchRequest\x1a'.icebath.plugins.pet.v1.RefetchResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12]\n" +
+	"\x05Quote\x12$.icebath.plugins.pet.v1.QuoteRequest\x1a%.icebath.plugins.pet.v1.QuoteResponse\"\a\xa0\xbb\x18\x02\x90\x02\x01\x12]\n" +
+	"\x05Hatch\x12$.icebath.plugins.pet.v1.HatchRequest\x1a%.icebath.plugins.pet.v1.HatchResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12_\n" +
+	"\aHatches\x12&.icebath.plugins.pet.v1.HatchesRequest\x1a'.icebath.plugins.pet.v1.HatchesResponse\"\x03\x90\x02\x01\x12^\n" +
+	"\x06Follow\x12&.icebath.plugins.pet.v1.HatchIdRequest\x1a%.icebath.plugins.pet.v1.HatchResponse\"\x03\x90\x02\x010\x01\x12V\n" +
+	"\x04Look\x12#.icebath.plugins.pet.v1.LookRequest\x1a$.icebath.plugins.pet.v1.LookResponse\"\x03\x90\x02\x01\x12[\n" +
+	"\x04Pick\x12#.icebath.plugins.pet.v1.PickRequest\x1a%.icebath.plugins.pet.v1.HatchResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12b\n" +
+	"\aAnother\x12'.icebath.plugins.pet.v1.HatchRunRequest\x1a%.icebath.plugins.pet.v1.HatchResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12Z\n" +
+	"\x04Keep\x12#.icebath.plugins.pet.v1.KeepRequest\x1a$.icebath.plugins.pet.v1.KeepResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12a\n" +
+	"\aDiscard\x12&.icebath.plugins.pet.v1.HatchIdRequest\x1a%.icebath.plugins.pet.v1.HatchResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12a\n" +
+	"\x06Resume\x12'.icebath.plugins.pet.v1.HatchRunRequest\x1a%.icebath.plugins.pet.v1.HatchResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12]\n" +
+	"\x05Thumb\x12$.icebath.plugins.pet.v1.ThumbRequest\x1a%.icebath.plugins.pet.v1.ThumbResponse\"\a\xa0\xbb\x18\x02\x90\x02\x01B\xe7\x01\n" +
 	"\x1acom.icebath.plugins.pet.v1B\bPetProtoP\x01ZDgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/pet/v1;petv1\xa2\x02\x03IPP\xaa\x02\x16Icebath.Plugins.Pet.V1\xca\x02\x16Icebath\\Plugins\\Pet\\V1\xe2\x02\"Icebath\\Plugins\\Pet\\V1\\GPBMetadata\xea\x02\x19Icebath::Plugins::Pet::V1b\x06proto3"
 
 var (
@@ -3107,7 +2762,7 @@ func file_icebath_plugins_pet_v1_pet_proto_rawDescGZIP() []byte {
 	return file_icebath_plugins_pet_v1_pet_proto_rawDescData
 }
 
-var file_icebath_plugins_pet_v1_pet_proto_msgTypes = make([]protoimpl.MessageInfo, 44)
+var file_icebath_plugins_pet_v1_pet_proto_msgTypes = make([]protoimpl.MessageInfo, 36)
 var file_icebath_plugins_pet_v1_pet_proto_goTypes = []any{
 	(*QuoteRequest)(nil),          // 0: icebath.plugins.pet.v1.QuoteRequest
 	(*QuoteResponse)(nil),         // 1: icebath.plugins.pet.v1.QuoteResponse
@@ -3117,111 +2772,93 @@ var file_icebath_plugins_pet_v1_pet_proto_goTypes = []any{
 	(*HatchesRequest)(nil),        // 5: icebath.plugins.pet.v1.HatchesRequest
 	(*HatchesResponse)(nil),       // 6: icebath.plugins.pet.v1.HatchesResponse
 	(*HatchIdRequest)(nil),        // 7: icebath.plugins.pet.v1.HatchIdRequest
-	(*LookRequest)(nil),           // 8: icebath.plugins.pet.v1.LookRequest
-	(*LookResponse)(nil),          // 9: icebath.plugins.pet.v1.LookResponse
-	(*PickRequest)(nil),           // 10: icebath.plugins.pet.v1.PickRequest
-	(*KeepRequest)(nil),           // 11: icebath.plugins.pet.v1.KeepRequest
-	(*KeepResponse)(nil),          // 12: icebath.plugins.pet.v1.KeepResponse
-	(*Pet)(nil),                   // 13: icebath.plugins.pet.v1.Pet
-	(*ListRequest)(nil),           // 14: icebath.plugins.pet.v1.ListRequest
-	(*ListResponse)(nil),          // 15: icebath.plugins.pet.v1.ListResponse
-	(*Broken)(nil),                // 16: icebath.plugins.pet.v1.Broken
-	(*IndexRequest)(nil),          // 17: icebath.plugins.pet.v1.IndexRequest
-	(*Entry)(nil),                 // 18: icebath.plugins.pet.v1.Entry
-	(*IndexResponse)(nil),         // 19: icebath.plugins.pet.v1.IndexResponse
-	(*InstallRequest)(nil),        // 20: icebath.plugins.pet.v1.InstallRequest
-	(*PetResponse)(nil),           // 21: icebath.plugins.pet.v1.PetResponse
-	(*NameRequest)(nil),           // 22: icebath.plugins.pet.v1.NameRequest
-	(*ShowRequest)(nil),           // 23: icebath.plugins.pet.v1.ShowRequest
-	(*ShowResponse)(nil),          // 24: icebath.plugins.pet.v1.ShowResponse
+	(*HatchRunRequest)(nil),       // 8: icebath.plugins.pet.v1.HatchRunRequest
+	(*LookRequest)(nil),           // 9: icebath.plugins.pet.v1.LookRequest
+	(*LookResponse)(nil),          // 10: icebath.plugins.pet.v1.LookResponse
+	(*PickRequest)(nil),           // 11: icebath.plugins.pet.v1.PickRequest
+	(*KeepRequest)(nil),           // 12: icebath.plugins.pet.v1.KeepRequest
+	(*KeepResponse)(nil),          // 13: icebath.plugins.pet.v1.KeepResponse
+	(*Pet)(nil),                   // 14: icebath.plugins.pet.v1.Pet
+	(*Rect)(nil),                  // 15: icebath.plugins.pet.v1.Rect
+	(*ListRequest)(nil),           // 16: icebath.plugins.pet.v1.ListRequest
+	(*ListResponse)(nil),          // 17: icebath.plugins.pet.v1.ListResponse
+	(*Broken)(nil),                // 18: icebath.plugins.pet.v1.Broken
+	(*IndexRequest)(nil),          // 19: icebath.plugins.pet.v1.IndexRequest
+	(*Entry)(nil),                 // 20: icebath.plugins.pet.v1.Entry
+	(*IndexResponse)(nil),         // 21: icebath.plugins.pet.v1.IndexResponse
+	(*InstallRequest)(nil),        // 22: icebath.plugins.pet.v1.InstallRequest
+	(*PetResponse)(nil),           // 23: icebath.plugins.pet.v1.PetResponse
+	(*NameRequest)(nil),           // 24: icebath.plugins.pet.v1.NameRequest
 	(*RemoveResponse)(nil),        // 25: icebath.plugins.pet.v1.RemoveResponse
 	(*RenameRequest)(nil),         // 26: icebath.plugins.pet.v1.RenameRequest
 	(*ExportResponse)(nil),        // 27: icebath.plugins.pet.v1.ExportResponse
 	(*SheetRequest)(nil),          // 28: icebath.plugins.pet.v1.SheetRequest
 	(*SheetResponse)(nil),         // 29: icebath.plugins.pet.v1.SheetResponse
-	(*DrawnRequest)(nil),          // 30: icebath.plugins.pet.v1.DrawnRequest
-	(*DrawnResponse)(nil),         // 31: icebath.plugins.pet.v1.DrawnResponse
-	(*RefetchRequest)(nil),        // 32: icebath.plugins.pet.v1.RefetchRequest
-	(*RefetchResponse)(nil),       // 33: icebath.plugins.pet.v1.RefetchResponse
-	(*ScaleRequest)(nil),          // 34: icebath.plugins.pet.v1.ScaleRequest
-	(*ScaleResponse)(nil),         // 35: icebath.plugins.pet.v1.ScaleResponse
-	(*Cell)(nil),                  // 36: icebath.plugins.pet.v1.Cell
-	(*CellRow)(nil),               // 37: icebath.plugins.pet.v1.CellRow
-	(*CellFrame)(nil),             // 38: icebath.plugins.pet.v1.CellFrame
-	(*CellsRequest)(nil),          // 39: icebath.plugins.pet.v1.CellsRequest
-	(*CellsResponse)(nil),         // 40: icebath.plugins.pet.v1.CellsResponse
-	(*ThumbRequest)(nil),          // 41: icebath.plugins.pet.v1.ThumbRequest
-	(*ThumbResponse)(nil),         // 42: icebath.plugins.pet.v1.ThumbResponse
-	nil,                           // 43: icebath.plugins.pet.v1.Pet.FramesEntry
-	(*timestamppb.Timestamp)(nil), // 44: google.protobuf.Timestamp
+	(*RefetchRequest)(nil),        // 30: icebath.plugins.pet.v1.RefetchRequest
+	(*RefetchResponse)(nil),       // 31: icebath.plugins.pet.v1.RefetchResponse
+	(*ThumbRequest)(nil),          // 32: icebath.plugins.pet.v1.ThumbRequest
+	(*ThumbResponse)(nil),         // 33: icebath.plugins.pet.v1.ThumbResponse
+	nil,                           // 34: icebath.plugins.pet.v1.Pet.FramesEntry
+	nil,                           // 35: icebath.plugins.pet.v1.Pet.StatesEntry
+	(*timestamppb.Timestamp)(nil), // 36: google.protobuf.Timestamp
 }
 var file_icebath_plugins_pet_v1_pet_proto_depIdxs = []int32{
-	44, // 0: icebath.plugins.pet.v1.Hatching.created:type_name -> google.protobuf.Timestamp
-	44, // 1: icebath.plugins.pet.v1.Hatching.updated:type_name -> google.protobuf.Timestamp
+	36, // 0: icebath.plugins.pet.v1.Hatching.created:type_name -> google.protobuf.Timestamp
+	36, // 1: icebath.plugins.pet.v1.Hatching.updated:type_name -> google.protobuf.Timestamp
 	2,  // 2: icebath.plugins.pet.v1.HatchResponse.hatch:type_name -> icebath.plugins.pet.v1.Hatching
 	2,  // 3: icebath.plugins.pet.v1.HatchesResponse.hatches:type_name -> icebath.plugins.pet.v1.Hatching
-	2,  // 4: icebath.plugins.pet.v1.KeepResponse.hatch:type_name -> icebath.plugins.pet.v1.Hatching
-	13, // 5: icebath.plugins.pet.v1.KeepResponse.pet:type_name -> icebath.plugins.pet.v1.Pet
-	43, // 6: icebath.plugins.pet.v1.Pet.frames:type_name -> icebath.plugins.pet.v1.Pet.FramesEntry
-	13, // 7: icebath.plugins.pet.v1.ListResponse.pets:type_name -> icebath.plugins.pet.v1.Pet
-	16, // 8: icebath.plugins.pet.v1.ListResponse.broken:type_name -> icebath.plugins.pet.v1.Broken
-	18, // 9: icebath.plugins.pet.v1.IndexResponse.entries:type_name -> icebath.plugins.pet.v1.Entry
-	13, // 10: icebath.plugins.pet.v1.PetResponse.pet:type_name -> icebath.plugins.pet.v1.Pet
-	13, // 11: icebath.plugins.pet.v1.SheetResponse.pet:type_name -> icebath.plugins.pet.v1.Pet
-	16, // 12: icebath.plugins.pet.v1.RefetchResponse.failed:type_name -> icebath.plugins.pet.v1.Broken
-	36, // 13: icebath.plugins.pet.v1.CellRow.cells:type_name -> icebath.plugins.pet.v1.Cell
-	37, // 14: icebath.plugins.pet.v1.CellFrame.rows:type_name -> icebath.plugins.pet.v1.CellRow
-	38, // 15: icebath.plugins.pet.v1.CellsResponse.frames:type_name -> icebath.plugins.pet.v1.CellFrame
-	14, // 16: icebath.plugins.pet.v1.PetService.List:input_type -> icebath.plugins.pet.v1.ListRequest
-	17, // 17: icebath.plugins.pet.v1.PetService.Index:input_type -> icebath.plugins.pet.v1.IndexRequest
-	20, // 18: icebath.plugins.pet.v1.PetService.Install:input_type -> icebath.plugins.pet.v1.InstallRequest
-	22, // 19: icebath.plugins.pet.v1.PetService.Choose:input_type -> icebath.plugins.pet.v1.NameRequest
-	23, // 20: icebath.plugins.pet.v1.PetService.Show:input_type -> icebath.plugins.pet.v1.ShowRequest
-	22, // 21: icebath.plugins.pet.v1.PetService.Remove:input_type -> icebath.plugins.pet.v1.NameRequest
-	26, // 22: icebath.plugins.pet.v1.PetService.Rename:input_type -> icebath.plugins.pet.v1.RenameRequest
-	22, // 23: icebath.plugins.pet.v1.PetService.Export:input_type -> icebath.plugins.pet.v1.NameRequest
-	28, // 24: icebath.plugins.pet.v1.PetService.Sheet:input_type -> icebath.plugins.pet.v1.SheetRequest
-	30, // 25: icebath.plugins.pet.v1.PetService.Drawn:input_type -> icebath.plugins.pet.v1.DrawnRequest
-	32, // 26: icebath.plugins.pet.v1.PetService.Refetch:input_type -> icebath.plugins.pet.v1.RefetchRequest
-	0,  // 27: icebath.plugins.pet.v1.PetService.Quote:input_type -> icebath.plugins.pet.v1.QuoteRequest
-	3,  // 28: icebath.plugins.pet.v1.PetService.Hatch:input_type -> icebath.plugins.pet.v1.HatchRequest
-	5,  // 29: icebath.plugins.pet.v1.PetService.Hatches:input_type -> icebath.plugins.pet.v1.HatchesRequest
-	7,  // 30: icebath.plugins.pet.v1.PetService.Follow:input_type -> icebath.plugins.pet.v1.HatchIdRequest
-	8,  // 31: icebath.plugins.pet.v1.PetService.Look:input_type -> icebath.plugins.pet.v1.LookRequest
-	10, // 32: icebath.plugins.pet.v1.PetService.Pick:input_type -> icebath.plugins.pet.v1.PickRequest
-	7,  // 33: icebath.plugins.pet.v1.PetService.Another:input_type -> icebath.plugins.pet.v1.HatchIdRequest
-	11, // 34: icebath.plugins.pet.v1.PetService.Keep:input_type -> icebath.plugins.pet.v1.KeepRequest
-	7,  // 35: icebath.plugins.pet.v1.PetService.Discard:input_type -> icebath.plugins.pet.v1.HatchIdRequest
-	7,  // 36: icebath.plugins.pet.v1.PetService.Resume:input_type -> icebath.plugins.pet.v1.HatchIdRequest
-	34, // 37: icebath.plugins.pet.v1.PetService.Scale:input_type -> icebath.plugins.pet.v1.ScaleRequest
-	39, // 38: icebath.plugins.pet.v1.PetService.Cells:input_type -> icebath.plugins.pet.v1.CellsRequest
-	41, // 39: icebath.plugins.pet.v1.PetService.Thumb:input_type -> icebath.plugins.pet.v1.ThumbRequest
-	15, // 40: icebath.plugins.pet.v1.PetService.List:output_type -> icebath.plugins.pet.v1.ListResponse
-	19, // 41: icebath.plugins.pet.v1.PetService.Index:output_type -> icebath.plugins.pet.v1.IndexResponse
-	21, // 42: icebath.plugins.pet.v1.PetService.Install:output_type -> icebath.plugins.pet.v1.PetResponse
-	21, // 43: icebath.plugins.pet.v1.PetService.Choose:output_type -> icebath.plugins.pet.v1.PetResponse
-	24, // 44: icebath.plugins.pet.v1.PetService.Show:output_type -> icebath.plugins.pet.v1.ShowResponse
-	25, // 45: icebath.plugins.pet.v1.PetService.Remove:output_type -> icebath.plugins.pet.v1.RemoveResponse
-	21, // 46: icebath.plugins.pet.v1.PetService.Rename:output_type -> icebath.plugins.pet.v1.PetResponse
-	27, // 47: icebath.plugins.pet.v1.PetService.Export:output_type -> icebath.plugins.pet.v1.ExportResponse
-	29, // 48: icebath.plugins.pet.v1.PetService.Sheet:output_type -> icebath.plugins.pet.v1.SheetResponse
-	31, // 49: icebath.plugins.pet.v1.PetService.Drawn:output_type -> icebath.plugins.pet.v1.DrawnResponse
-	33, // 50: icebath.plugins.pet.v1.PetService.Refetch:output_type -> icebath.plugins.pet.v1.RefetchResponse
-	1,  // 51: icebath.plugins.pet.v1.PetService.Quote:output_type -> icebath.plugins.pet.v1.QuoteResponse
-	4,  // 52: icebath.plugins.pet.v1.PetService.Hatch:output_type -> icebath.plugins.pet.v1.HatchResponse
-	6,  // 53: icebath.plugins.pet.v1.PetService.Hatches:output_type -> icebath.plugins.pet.v1.HatchesResponse
-	4,  // 54: icebath.plugins.pet.v1.PetService.Follow:output_type -> icebath.plugins.pet.v1.HatchResponse
-	9,  // 55: icebath.plugins.pet.v1.PetService.Look:output_type -> icebath.plugins.pet.v1.LookResponse
-	4,  // 56: icebath.plugins.pet.v1.PetService.Pick:output_type -> icebath.plugins.pet.v1.HatchResponse
-	4,  // 57: icebath.plugins.pet.v1.PetService.Another:output_type -> icebath.plugins.pet.v1.HatchResponse
-	12, // 58: icebath.plugins.pet.v1.PetService.Keep:output_type -> icebath.plugins.pet.v1.KeepResponse
-	4,  // 59: icebath.plugins.pet.v1.PetService.Discard:output_type -> icebath.plugins.pet.v1.HatchResponse
-	4,  // 60: icebath.plugins.pet.v1.PetService.Resume:output_type -> icebath.plugins.pet.v1.HatchResponse
-	35, // 61: icebath.plugins.pet.v1.PetService.Scale:output_type -> icebath.plugins.pet.v1.ScaleResponse
-	40, // 62: icebath.plugins.pet.v1.PetService.Cells:output_type -> icebath.plugins.pet.v1.CellsResponse
-	42, // 63: icebath.plugins.pet.v1.PetService.Thumb:output_type -> icebath.plugins.pet.v1.ThumbResponse
-	40, // [40:64] is the sub-list for method output_type
-	16, // [16:40] is the sub-list for method input_type
+	15, // 4: icebath.plugins.pet.v1.LookResponse.opaque:type_name -> icebath.plugins.pet.v1.Rect
+	2,  // 5: icebath.plugins.pet.v1.KeepResponse.hatch:type_name -> icebath.plugins.pet.v1.Hatching
+	14, // 6: icebath.plugins.pet.v1.KeepResponse.pet:type_name -> icebath.plugins.pet.v1.Pet
+	34, // 7: icebath.plugins.pet.v1.Pet.frames:type_name -> icebath.plugins.pet.v1.Pet.FramesEntry
+	35, // 8: icebath.plugins.pet.v1.Pet.states:type_name -> icebath.plugins.pet.v1.Pet.StatesEntry
+	15, // 9: icebath.plugins.pet.v1.Pet.bounds:type_name -> icebath.plugins.pet.v1.Rect
+	14, // 10: icebath.plugins.pet.v1.ListResponse.pets:type_name -> icebath.plugins.pet.v1.Pet
+	18, // 11: icebath.plugins.pet.v1.ListResponse.broken:type_name -> icebath.plugins.pet.v1.Broken
+	20, // 12: icebath.plugins.pet.v1.IndexResponse.entries:type_name -> icebath.plugins.pet.v1.Entry
+	14, // 13: icebath.plugins.pet.v1.PetResponse.pet:type_name -> icebath.plugins.pet.v1.Pet
+	14, // 14: icebath.plugins.pet.v1.SheetResponse.pet:type_name -> icebath.plugins.pet.v1.Pet
+	18, // 15: icebath.plugins.pet.v1.RefetchResponse.failed:type_name -> icebath.plugins.pet.v1.Broken
+	16, // 16: icebath.plugins.pet.v1.PetService.List:input_type -> icebath.plugins.pet.v1.ListRequest
+	19, // 17: icebath.plugins.pet.v1.PetService.Index:input_type -> icebath.plugins.pet.v1.IndexRequest
+	22, // 18: icebath.plugins.pet.v1.PetService.Install:input_type -> icebath.plugins.pet.v1.InstallRequest
+	24, // 19: icebath.plugins.pet.v1.PetService.Remove:input_type -> icebath.plugins.pet.v1.NameRequest
+	26, // 20: icebath.plugins.pet.v1.PetService.Rename:input_type -> icebath.plugins.pet.v1.RenameRequest
+	24, // 21: icebath.plugins.pet.v1.PetService.Export:input_type -> icebath.plugins.pet.v1.NameRequest
+	28, // 22: icebath.plugins.pet.v1.PetService.Sheet:input_type -> icebath.plugins.pet.v1.SheetRequest
+	30, // 23: icebath.plugins.pet.v1.PetService.Refetch:input_type -> icebath.plugins.pet.v1.RefetchRequest
+	0,  // 24: icebath.plugins.pet.v1.PetService.Quote:input_type -> icebath.plugins.pet.v1.QuoteRequest
+	3,  // 25: icebath.plugins.pet.v1.PetService.Hatch:input_type -> icebath.plugins.pet.v1.HatchRequest
+	5,  // 26: icebath.plugins.pet.v1.PetService.Hatches:input_type -> icebath.plugins.pet.v1.HatchesRequest
+	7,  // 27: icebath.plugins.pet.v1.PetService.Follow:input_type -> icebath.plugins.pet.v1.HatchIdRequest
+	9,  // 28: icebath.plugins.pet.v1.PetService.Look:input_type -> icebath.plugins.pet.v1.LookRequest
+	11, // 29: icebath.plugins.pet.v1.PetService.Pick:input_type -> icebath.plugins.pet.v1.PickRequest
+	8,  // 30: icebath.plugins.pet.v1.PetService.Another:input_type -> icebath.plugins.pet.v1.HatchRunRequest
+	12, // 31: icebath.plugins.pet.v1.PetService.Keep:input_type -> icebath.plugins.pet.v1.KeepRequest
+	7,  // 32: icebath.plugins.pet.v1.PetService.Discard:input_type -> icebath.plugins.pet.v1.HatchIdRequest
+	8,  // 33: icebath.plugins.pet.v1.PetService.Resume:input_type -> icebath.plugins.pet.v1.HatchRunRequest
+	32, // 34: icebath.plugins.pet.v1.PetService.Thumb:input_type -> icebath.plugins.pet.v1.ThumbRequest
+	17, // 35: icebath.plugins.pet.v1.PetService.List:output_type -> icebath.plugins.pet.v1.ListResponse
+	21, // 36: icebath.plugins.pet.v1.PetService.Index:output_type -> icebath.plugins.pet.v1.IndexResponse
+	23, // 37: icebath.plugins.pet.v1.PetService.Install:output_type -> icebath.plugins.pet.v1.PetResponse
+	25, // 38: icebath.plugins.pet.v1.PetService.Remove:output_type -> icebath.plugins.pet.v1.RemoveResponse
+	23, // 39: icebath.plugins.pet.v1.PetService.Rename:output_type -> icebath.plugins.pet.v1.PetResponse
+	27, // 40: icebath.plugins.pet.v1.PetService.Export:output_type -> icebath.plugins.pet.v1.ExportResponse
+	29, // 41: icebath.plugins.pet.v1.PetService.Sheet:output_type -> icebath.plugins.pet.v1.SheetResponse
+	31, // 42: icebath.plugins.pet.v1.PetService.Refetch:output_type -> icebath.plugins.pet.v1.RefetchResponse
+	1,  // 43: icebath.plugins.pet.v1.PetService.Quote:output_type -> icebath.plugins.pet.v1.QuoteResponse
+	4,  // 44: icebath.plugins.pet.v1.PetService.Hatch:output_type -> icebath.plugins.pet.v1.HatchResponse
+	6,  // 45: icebath.plugins.pet.v1.PetService.Hatches:output_type -> icebath.plugins.pet.v1.HatchesResponse
+	4,  // 46: icebath.plugins.pet.v1.PetService.Follow:output_type -> icebath.plugins.pet.v1.HatchResponse
+	10, // 47: icebath.plugins.pet.v1.PetService.Look:output_type -> icebath.plugins.pet.v1.LookResponse
+	4,  // 48: icebath.plugins.pet.v1.PetService.Pick:output_type -> icebath.plugins.pet.v1.HatchResponse
+	4,  // 49: icebath.plugins.pet.v1.PetService.Another:output_type -> icebath.plugins.pet.v1.HatchResponse
+	13, // 50: icebath.plugins.pet.v1.PetService.Keep:output_type -> icebath.plugins.pet.v1.KeepResponse
+	4,  // 51: icebath.plugins.pet.v1.PetService.Discard:output_type -> icebath.plugins.pet.v1.HatchResponse
+	4,  // 52: icebath.plugins.pet.v1.PetService.Resume:output_type -> icebath.plugins.pet.v1.HatchResponse
+	33, // 53: icebath.plugins.pet.v1.PetService.Thumb:output_type -> icebath.plugins.pet.v1.ThumbResponse
+	35, // [35:54] is the sub-list for method output_type
+	16, // [16:35] is the sub-list for method input_type
 	16, // [16:16] is the sub-list for extension type_name
 	16, // [16:16] is the sub-list for extension extendee
 	0,  // [0:16] is the sub-list for field type_name
@@ -3240,7 +2877,7 @@ func file_icebath_plugins_pet_v1_pet_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_icebath_plugins_pet_v1_pet_proto_rawDesc), len(file_icebath_plugins_pet_v1_pet_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   44,
+			NumMessages:   36,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

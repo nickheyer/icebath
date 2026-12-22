@@ -10,11 +10,12 @@ import (
 	"strings"
 	"time"
 
+	kanbanconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/kanban/config"
 	"github.com/nickheyer/icebath/v2/pkg/sqlitex"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Filter selects tasks returned by list queries; zero fields match all.
+// Filter selects tasks returned by list queries. A zero field matches every task.
 type Filter struct {
 	Assignee, Status, Tenant, Session string
 	// Filter to tasks linked to this project ID.
@@ -23,7 +24,7 @@ type Filter struct {
 	Unlinked bool
 	// Include archived tasks.
 	Archived bool
-	// Sort key (assignee, completed-desc, created, created-desc, priority, priority-desc, status, title, updated); defaults to priority-desc.
+	// Sort key (assignee, completed-desc, created, created-desc, priority, priority-desc, status, title, updated), priority-desc when empty.
 	Sort  string
 	Limit int
 }
@@ -147,19 +148,28 @@ func (s *Store) Tasks(ctx context.Context, filter Filter) ([]Task, error) {
 	return listed(ctx, s, scanTask, query, args...)
 }
 
-// Counted pairs a Task with its parent and child dependency counts.
+// Counted pairs a Task with its parent and child dependency counts, the parents not yet done, and the lane of its open run.
 type Counted struct {
 	Task
 	Parents, Children int
+	// Parents neither done nor archived, which hold back promote and complete.
+	Open int
+	// Lane of the task's open run (ready or review), or empty without one.
+	Lane string
 }
+
+// SQL subqueries counting the parents not yet done and reading the lane of the open run, shared by linkCounts and relatedCounts.
+const openCounts = ", (SELECT COUNT(*) FROM task_links l JOIN tasks p ON p.id = l.parent_id WHERE l.child_id = tasks.id AND " +
+	"p.status NOT IN ('done','archived')), COALESCE((SELECT r.lane FROM task_runs r WHERE r.id = tasks.current_run AND r.ended_at IS NULL), '')"
 
 // SQL subqueries counting parent and child edges in task_links.
 const linkCounts = ", (SELECT COUNT(*) FROM task_links l WHERE l.child_id = tasks.id), " +
-	"(SELECT COUNT(*) FROM task_links l WHERE l.parent_id = tasks.id)"
+	"(SELECT COUNT(*) FROM task_links l WHERE l.parent_id = tasks.id)" + openCounts
 
 // SQL subqueries counting existing parent and child task records.
 const relatedCounts = ", (SELECT COUNT(*) FROM task_links l WHERE l.child_id = tasks.id AND EXISTS (SELECT 1 FROM tasks p WHERE p.id = " +
-	"l.parent_id)), (SELECT COUNT(*) FROM task_links l WHERE l.parent_id = tasks.id AND EXISTS (SELECT 1 FROM tasks c WHERE c.id = l.child_id))"
+	"l.parent_id)), (SELECT COUNT(*) FROM task_links l WHERE l.parent_id = tasks.id AND EXISTS (SELECT 1 FROM tasks c WHERE c.id = " +
+	"l.child_id))" + openCounts
 
 // trailing appends extra scan destinations after the primary columns.
 type trailing struct {
@@ -171,10 +181,10 @@ func (t trailing) Scan(dest ...any) error {
 	return t.row.Scan(append(dest, t.more...)...)
 }
 
-// scanCounted scans a task row followed by parent and child link counts.
+// scanCounted scans a task row followed by its parent and child link counts, its open parent count, and its open run lane.
 func scanCounted(row scanner) (Counted, error) {
 	var counted Counted
-	task, err := scanTask(trailing{row: row, more: []any{&counted.Parents, &counted.Children}})
+	task, err := scanTask(trailing{row: row, more: []any{&counted.Parents, &counted.Children, &counted.Open, &counted.Lane}})
 	if err != nil {
 		return Counted{}, err
 	}
@@ -338,23 +348,90 @@ type EventQuery struct {
 	Kinds                  []string
 	After                  int64
 	Limit                  int
+	// Onward reads the events after After oldest first also when After is 0, the cursor of a board that had no events, instead of the
+	// newest page
+	Onward bool
 }
 
-// Events returns matching events in ascending ID order along with the next cursor.
+// Keys of board_meta: the board's event history, and the highest event ID GC pruned.
+const (
+	metaHistory = "history"
+	metaHorizon = "horizon"
+)
+
+// Resumption is where the board's event history stands for a cursor a follower resumes from.
+type Resumption struct {
+	// History names the board's event history, which every cursor counts in.
+	History string
+	// Newest is the highest event ID the board ever gave out, the cursor a follower that missed events goes on from.
+	Newest int64
+	// Whole reports that every event after the cursor can still be read.
+	Whole bool
+}
+
+// Resumes says whether a follower can resume from the cursor after, counted in history (empty for the board's own). It cannot when GC
+// pruned an event after the cursor, when the cursor lies past the newest event the board ever gave out, or when history names the
+// history of another database once kept under the same slug.
+func (s *Store) Resumes(ctx context.Context, after int64, history string) (Resumption, error) {
+	var out Resumption
+	var horizon int64
+	err := s.read(ctx, func(q sqlitex.Querier) error {
+		err := q.QueryRowContext(ctx, `SELECT value FROM board_meta WHERE key = ?`, metaHistory).Scan(&out.History)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		return q.QueryRowContext(ctx, `SELECT COALESCE((SELECT CAST(value AS INTEGER) FROM board_meta WHERE key = ?), 0), `+
+			`COALESCE((SELECT seq FROM sqlite_sequence WHERE name = 'task_events'), 0)`, metaHorizon).Scan(&horizon, &out.Newest)
+	})
+	if err != nil {
+		return Resumption{}, err
+	}
+	history = strings.TrimSpace(history)
+	out.Whole = (history == "" || history == out.History) && after >= horizon && after <= out.Newest
+	return out, nil
+}
+
+// KindsOf returns kinds trimmed, lowercased, and without repeats, refusing a kind the board never records.
+func KindsOf(kinds []string) ([]string, error) {
+	var out []string
+	for _, kind := range kinds {
+		kind = strings.ToLower(strings.TrimSpace(kind))
+		switch {
+		case kind == "" || slices.Contains(out, kind):
+		case !slices.Contains(kanbanconfig.EventKinds, kind):
+			return nil, fmt.Errorf("Unknown event kind %s. Known kinds: %s.", kind, strings.Join(kanbanconfig.EventKinds, ", "))
+		default:
+			out = append(out, kind)
+		}
+	}
+	return out, nil
+}
+
+// SQL columns of a task removal matching scanEvent: the deleted event it keeps, with the task's title and assignee.
+const removalColumns = "r.event_id, r.task_id, NULL, '" + EventDeleted + "', r.payload, r.created_at, r.title, r.assignee"
+
+// Events returns matching events in ascending ID order along with the next cursor, refusing an unknown event kind. A task deleted from
+// the board takes its events with it and leaves one deleted event in their place.
 func (s *Store) Events(ctx context.Context, query EventQuery) ([]Event, int64, error) {
+	kinds, err := KindsOf(query.Kinds)
+	if err != nil {
+		return nil, 0, err
+	}
+	query.Kinds = kinds
 	limit := query.Limit
 	if limit <= 0 {
 		limit = 200
 	}
-	var where []string
-	var args []any
-	for _, field := range []struct{ column, value string }{{"e.task_id", query.Task}, {"t.assignee", strings.ToLower(query.Assignee)},
-		{"t.tenant", query.Tenant}} {
+	var where, removed []string
+	var args, gone []any
+	for _, field := range []struct{ column, removal, value string }{{"e.task_id", "r.task_id", query.Task},
+		{"t.assignee", "r.assignee", strings.ToLower(query.Assignee)}, {"t.tenant", "r.tenant", query.Tenant}} {
 		if value := strings.TrimSpace(field.value); value != "" {
-			where = append(where, field.column+" = ?")
-			args = append(args, value)
+			where, removed = append(where, field.column+" = ?"), append(removed, field.removal+" = ?")
+			args, gone = append(args, value), append(gone, value)
 		}
 	}
+	deletions := len(query.Kinds) == 0 || slices.Contains(query.Kinds, EventDeleted)
 	if len(query.Kinds) > 0 {
 		where = append(where, "e.kind IN ("+marks(len(query.Kinds))+")")
 		for _, kind := range query.Kinds {
@@ -363,9 +440,10 @@ func (s *Store) Events(ctx context.Context, query EventQuery) ([]Event, int64, e
 	}
 	var out []Event
 	var cursor int64
-	err := s.read(ctx, func(q sqlitex.Querier) error {
+	err = s.read(ctx, func(q sqlitex.Querier) error {
 		var newest int64
-		if err := q.QueryRowContext(ctx, `SELECT COALESCE(MAX(id), 0) FROM task_events`).Scan(&newest); err != nil {
+		if err := q.QueryRowContext(ctx, `SELECT MAX(COALESCE((SELECT MAX(id) FROM task_events), 0), `+
+			`COALESCE((SELECT MAX(event_id) FROM task_removals), 0))`).Scan(&newest); err != nil {
 			return err
 		}
 		cursor = max(newest, query.After)
@@ -374,17 +452,25 @@ func (s *Store) Events(ctx context.Context, query EventQuery) ([]Event, int64, e
 		for _, clause := range where {
 			statement += " AND " + clause
 		}
-		if query.After > 0 {
-			statement += ` ORDER BY e.id ASC LIMIT ?`
+		if deletions {
+			statement += ` UNION ALL SELECT ` + removalColumns + ` FROM task_removals r WHERE r.event_id > ? AND r.event_id <= ?`
+			for _, clause := range removed {
+				statement += " AND " + clause
+			}
+			bounds = append(append(bounds, query.After, newest), gone...)
+		}
+		// The first column is the event ID, which orders both kinds of row.
+		if query.After > 0 || query.Onward {
+			statement += ` ORDER BY 1 ASC LIMIT ?`
 		} else {
-			statement += ` ORDER BY e.id DESC LIMIT ?`
+			statement += ` ORDER BY 1 DESC LIMIT ?`
 		}
 		var err error
 		if out, err = rowsOf(ctx, q, scanEvent, statement, append(bounds, limit)...); err != nil {
 			return err
 		}
 		switch {
-		case query.After == 0:
+		case query.After == 0 && !query.Onward:
 			slices.Reverse(out)
 		case len(out) == limit:
 			// Additional events remain for subsequent pages.

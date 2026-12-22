@@ -35,7 +35,7 @@ const (
 	grant     = "urn:ietf:params:oauth:grant-type:device_code"
 	// skew is how early a Qwen token is refreshed before expiry.
 	skew         = 2 * time.Minute
-	switchTo     = "Switch to an API key: add an API key account under Alibaba Cloud in /providers and select its models in /model."
+	switchTo     = "Switch to an API key with /providers connect <provider> key <key>, then pick its models with /model."
 	discontinued = "Qwen no longer supports refreshing OAuth sign-ins of this type. " + switchTo
 )
 
@@ -86,14 +86,16 @@ func readCLI() (Tokens, error) {
 func loadCLI(path string) (Tokens, error) {
 	raw, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
-		return Tokens{}, failed("No Qwen CLI credentials found at "+path+", and Qwen CLI no longer issues them. "+switchTo, "qwen_auth_missing", nil)
+		return Tokens{}, failed("No Qwen CLI credentials were found at "+path+" on the computer icebath runs on, and Qwen CLI no longer "+
+			"issues them. "+switchTo, "qwen_auth_missing", nil)
 	}
 	var tokens Tokens
 	if err == nil {
 		err = json.Unmarshal(bytes.TrimPrefix(raw, []byte("\xef\xbb\xbf")), &tokens)
 	}
 	if err != nil {
-		return Tokens{}, failed(fmt.Sprintf("Could not read Qwen CLI credentials at %s: %s.", path, err), "qwen_auth_read_failed", err)
+		return Tokens{}, failed(fmt.Sprintf("Could not read the Qwen CLI credentials at %s on the computer icebath runs on: %s.", path,
+			strings.TrimSuffix(err.Error(), ".")), "qwen_auth_read_failed", err)
 	}
 	return tokens, nil
 }
@@ -326,19 +328,19 @@ func issued(payload map[string]any, before Tokens) (Tokens, error) {
 
 // CodingPlan connects an Alibaba Cloud Coding Plan API key and region.
 var CodingPlan = credentials.SignIn{Spec: alibabaconfig.Name, Title: "Coding Plan", About: "Connect with an Alibaba Cloud Coding Plan API key",
-	Type: alibabaconfig.TypeCodingPlan, Run: codingPlanKey}
+	Type: alibabaconfig.TypeCodingPlan, Run: codingPlanKey, Key: true, Attended: true}
 
 // TokenPlan connects an Alibaba Cloud Token Plan API key and region.
 var TokenPlan = credentials.SignIn{Spec: alibabaconfig.Name, Title: "Token Plan", About: "Connect with an Alibaba Cloud Token Plan API key",
-	Type: alibabaconfig.TypeTokenPlan, Run: tokenPlanKey}
+	Type: alibabaconfig.TypeTokenPlan, Run: tokenPlanKey, Key: true, Attended: true}
 
 // QwenOAuth runs the Qwen OAuth device-code flow and stores tokens in icebath.
 var QwenOAuth = credentials.SignIn{Spec: alibabaconfig.Name, Title: "Qwen OAuth", About: "Sign in with your Qwen account in the browser",
 	Type: alibabaconfig.TypeQwenOAuth, Run: signIn}
 
-// QwenCLI reuses the existing Qwen CLI credentials on this machine.
-var QwenCLI = credentials.SignIn{Spec: alibabaconfig.Name, Title: "Qwen CLI sign-in on this computer", About: "Reuse the local Qwen CLI sign-in",
-	Type: alibabaconfig.TypeQwenCLI, Run: borrowed}
+// QwenCLI reuses the Qwen CLI credentials of the computer icebath runs on.
+var QwenCLI = credentials.SignIn{Spec: alibabaconfig.Name, Title: "Qwen CLI sign-in on the icebath computer",
+	About: "Reuse the Qwen CLI sign-in of the computer icebath runs on", Type: alibabaconfig.TypeQwenCLI, Run: borrowed, Local: true}
 
 // codingPlanKey prompts for a Coding Plan API key and region.
 func codingPlanKey(p *credentials.Prompter) (credentials.Signed, error) {
@@ -361,7 +363,7 @@ func planKey(p *credentials.Prompter, accountType, label string) (credentials.Si
 		key = strings.TrimSpace(typed)
 	}
 	if key == "" {
-		return credentials.Signed{}, errors.New("No API key was provided.")
+		return credentials.Signed{}, failed("No "+label+" API key was entered, so no account was added.", "no_key", nil)
 	}
 	region := p.Option("region")
 	if region == "" {
@@ -395,7 +397,7 @@ func signIn(p *credentials.Prompter) (credentials.Signed, error) {
 	if !ok || expires <= 0 {
 		expires = 600
 	}
-	p.Pending("Waiting for you to approve the sign-in.")
+	p.Say("Waiting for you to approve the sign-in.")
 	deadline := time.Now().Add(time.Duration(expires) * time.Second)
 	interval := 2 * time.Second
 	if asked, ok := config.Whole(device["interval"]); ok && asked > 0 {
@@ -446,14 +448,23 @@ func signIn(p *credentials.Prompter) (credentials.Signed, error) {
 		if seconds, ok := config.Whole(body["expires_in"]); ok && seconds > 0 {
 			tokens.Expiry = time.Now().UnixMilli() + int64(seconds)*1000
 		}
-		p.Say("✓ You are signed in to Qwen.")
+		p.Say("You are signed in to Qwen.")
 		return credentials.Signed{Fields: tokens.fields(), Identity: cmp.Or(credentials.Identity(tokens.Access), credentials.Identity(credentials.Text(body["id_token"])))}, nil
 	}
 	return credentials.Signed{}, failed("Sign-in was not approved in time.", credentials.Expired, nil)
 }
 
+// borrowed signs in with the Qwen CLI credentials of the computer icebath runs on, which must hold an access token.
 func borrowed(*credentials.Prompter) (credentials.Signed, error) {
-	return credentials.Signed{Fields: map[string]any{providerconfig.Program: qwenCLI}}, nil
+	tokens, err := readCLI()
+	if err != nil {
+		return credentials.Signed{}, err
+	}
+	if strings.TrimSpace(tokens.Access) == "" {
+		return credentials.Signed{}, failed("The Qwen CLI credentials at "+CLIPath()+" on the computer icebath runs on contain no access "+
+			"token. "+switchTo, "qwen_auth_missing", nil)
+	}
+	return credentials.Signed{Fields: map[string]any{providerconfig.Program: qwenCLI}, Identity: credentials.Identity(tokens.Access)}, nil
 }
 
 // Why explains why a Qwen CLI-backed account lacks active credentials.

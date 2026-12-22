@@ -66,7 +66,7 @@ func (s *service) writeProvider(cfg *config.Config, key string, value any) (stri
 	at := placed(key)
 	if at.provider == "" {
 		if value != nil {
-			return "", false, errors.New("Providers must be added one at a time in /providers.")
+			return "", false, errors.New("Add providers one at a time with /providers add <kind> [address].")
 		}
 		for _, instance := range s.providers.Every(cfg) {
 			if _, err := s.remove(ctx, cfg, instance.ID); err != nil {
@@ -83,13 +83,13 @@ func (s *service) writeProvider(cfg *config.Config, key string, value any) (stri
 	switch {
 	case at.setting == "":
 		if value != nil {
-			return "", false, errors.New("Add providers in /providers; a provider cannot be written as a single value.")
+			return "", false, errors.New("A provider cannot be written as a single value. Add it with /providers add <kind> [address].")
 		}
 		_, err := s.remove(ctx, cfg, instance.ID)
 		return "", true, err
 	case at.setting == providerconfig.Accounts && at.account == "":
 		if value != nil {
-			return "", false, errors.New("Accounts must be added in /providers once the provider is connected.")
+			return "", false, fmt.Errorf("Add accounts with /providers connect %s key <key>, or sign in from your icebath client.", instance.ID)
 		}
 		for _, name := range instance.Accounts {
 			if _, err := s.providers.RemoveAccount(ctx, cfg, instance.ID, name); err != nil {
@@ -106,8 +106,8 @@ func (s *service) writeProvider(cfg *config.Config, key string, value any) (stri
 		}
 		// A key contains a model and optionally one timeout field; extra segments indicate a dotted model name.
 		if len(at.rest) > 2 || len(at.rest) == 2 && !slices.Contains(timeoutFields, at.rest[1]) {
-			return "", false, fmt.Errorf("%s Set that model's timeouts in /providers under %s › Advanced › Model timeouts.", dottedModel,
-				instance.Label())
+			return "", false, fmt.Errorf("%s Set that model's timeouts with /providers timeouts %s <model> <seconds> [<idle seconds>].",
+				dottedModel, instance.ID)
 		}
 		if value != nil && !timed(cfg, instance, at.rest[0]) {
 			return "", false, s.checkModel(ctx, cfg, instance, at.rest[0])
@@ -124,7 +124,7 @@ func (s *service) writeProvider(cfg *config.Config, key string, value any) (stri
 		_, err := s.providers.SetAddress(ctx, cfg, instance.ID, text, nil)
 		if moved, ok := errors.AsType[*provider.Moved](err); ok {
 			return "", true, errors.New(strings.TrimSuffix(moved.Error(), " Enter the API key for the new address to save this change.") +
-				" Change the address in /providers to enter the key for the new address.")
+				" Change it with /providers address " + instance.ID + " " + text + " <key> to give the key for the new address.")
 		}
 		return "", true, err
 	case providerconfig.DefaultModel:
@@ -205,8 +205,8 @@ func (s *service) renameProvider(cfg *config.Config, key, to string) (bool, erro
 		}
 		return false, nil
 	case at.setting == providerconfig.ModelTimeouts && len(at.rest) > 1 && (len(at.rest) > 2 || !slices.Contains(timeoutFields, at.rest[1])):
-		return false, fmt.Errorf("%s Rename that model's timeouts in /providers under %s › Advanced › Model timeouts.", dottedModel,
-			instance.Label())
+		return false, fmt.Errorf("%s Set the timeouts under the new name with /providers timeouts %s <model> <seconds> [<idle seconds>], "+
+			"then clear the old ones with /providers timeouts %s <old model> off.", dottedModel, instance.ID, instance.ID)
 	case len(at.rest) == 1:
 		return false, nil
 	}
@@ -236,7 +236,7 @@ func (s *service) writeAccount(ctx context.Context, cfg *config.Config, instance
 		_, err := s.providers.RemoveAccount(ctx, cfg, instance.ID, at.account)
 		return true, err
 	case at.field == "":
-		return false, errors.New("Update accounts one field at a time, or reconnect them in /providers.")
+		return false, fmt.Errorf("Update accounts one field at a time, or connect them again with /providers connect %s.", instance.ID)
 	case len(at.rest) > 0:
 		return false, nil
 	}
@@ -521,7 +521,7 @@ func (s *service) checkLimits(cfg *config.Config, key string, value any) error {
 		return err
 	}
 	// More than 3 segments or an unknown field name indicates a dotted model name.
-	whole := fmt.Sprintf("%s Set limits for this model in /settings under Model list › Limits and abilities.", dottedModel)
+	whole := fmt.Sprintf("%s Set limits for this model with /providers limits %s <model> <field>=<value>.", dottedModel, parts[0])
 	switch {
 	case len(parts) > 3:
 		return errors.New(whole)

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
@@ -20,7 +21,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/server"
 )
 
-// Verbs implements room operations for the UI, /rooms slash commands, and HTTP API.
+// Verbs implements room operations for RoomsService, /rooms slash commands, and HTTP API.
 type Verbs struct {
 	config  *config.Config
 	store   *room.Store
@@ -29,6 +30,9 @@ type Verbs struct {
 	// Peer registry and sync pump for remote members and shared rooms.
 	peers *peers.Peers
 	pump  *Pump
+	// Held while a change for a copied room's host is looked up in the outbox and queued, so two requests carrying the same client-made
+	// ID queue it once (queueOnce)
+	queueing sync.Mutex
 }
 
 // From identifies the caller profile, session, and chat permission constraints.

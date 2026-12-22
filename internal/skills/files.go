@@ -294,7 +294,7 @@ func shownWrites(writes []fileWrite) string {
 	return strings.Join(parts, "\n\n")
 }
 
-// writeEdits converts fileWrites into tools.Edit entries for the approval UI.
+// writeEdits converts fileWrites into tools.Edit entries for the approval request.
 func writeEdits(writes []fileWrite) []tools.Edit {
 	var edits []tools.Edit
 	for _, w := range writes {

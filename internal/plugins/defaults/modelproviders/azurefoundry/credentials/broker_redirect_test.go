@@ -25,7 +25,7 @@ func TestPublicStaysOnItsAddress(t *testing.T) {
 	}{{
 		name: "OpenID configuration",
 		call: func(env environment, home string) error {
-			_, err := newPublic(ctx, env, home+"/adfs", "client-a", "", false)
+			_, err := newPublic(ctx, env, home+"/adfs", "client-a", "")
 			return err
 		},
 		kept: func(hop heard) bool {

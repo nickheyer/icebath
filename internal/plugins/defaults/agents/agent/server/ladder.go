@@ -206,7 +206,7 @@ func (a *Agent) outlast(ctx context.Context, r *run, settings *config.Config, in
 		if err == nil {
 			if c != nil {
 				label := cmp.Or(a.providerTitle(settings, served.Provider), "The provider")
-				a.tell(r, fmt.Sprintf("✓ %s is responding again after waiting %s.", label, strs.About(c.steps.Waited())))
+				a.tell(r, fmt.Sprintf("%s is responding again after waiting %s.", label, strs.About(c.steps.Waited())))
 				a.outlasted(r, c, OutcomeRecovered)
 			}
 			return response, served, nil
@@ -343,7 +343,7 @@ func (a *Agent) waitOut(ctx context.Context, r *run, c *climb, failure ladder.Fa
 	if th := turningOf(ctx); th != nil {
 		surface = th.Platform
 	}
-	a.tell(r, fmt.Sprintf("⏳ %s. Retrying in %s (at %s), wait %d of %d.%s", what, strs.Span(wait.Round(time.Second)),
+	a.warn(r, fmt.Sprintf("%s. Retrying in %s (at %s), wait %d of %d.%s", what, strs.Span(wait.Round(time.Second)),
 		next.Local().Format("15:04:05"), n, most, stopHint(surface, c.unwatched)))
 	log.Warn().Str("session", r.sessionID()).Str("failure", failureName(failure)).Int("wait", n).Int("waits", most).
 		Msgf("All retries and fallbacks failed, waiting %s before retrying", strs.Span(wait.Round(time.Second)))
@@ -363,7 +363,7 @@ func (a *Agent) waitOut(ctx context.Context, r *run, c *climb, failure ladder.Fa
 		case r.newer(c.since):
 			cut = fmt.Sprintf("New message arrived while waiting for %s, continuing with that message.", label)
 		default:
-			r.waiting(fmt.Sprintf("⏳ %s. Retrying in %s, wait %d of %d.", what, strs.Span(left.Round(time.Second)), n, most))
+			r.waiting(fmt.Sprintf("%s. Retrying in %s, wait %d of %d.", what, strs.Span(left.Round(time.Second)), n, most))
 			return true
 		}
 		return false

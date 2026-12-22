@@ -244,14 +244,16 @@ func TestRunRefusesScanIncompleteCommandUnderYoloAndOffMode(t *testing.T) {
 	})
 }
 
-func TestRunRefusesGatewayLifecycleScript(t *testing.T) {
+// TestRunRefusesAServiceStopScript verifies that a recipe whose script stops the service of an icebath server is refused before any
+// phase runs.
+func TestRunRefusesAServiceStopScript(t *testing.T) {
 	h := newVerifyHarness(t)
 	root := writeManifest(t, map[string]any{
 		"name": "proj",
 		"kind": "custom",
 		"test": []string{"./stop.sh"},
 	})
-	if err := os.WriteFile(filepath.Join(root, "stop.sh"), []byte("#!/bin/sh\nsystemctl --user stop icebath-gateway\n"), 0o700); err != nil {
+	if err := os.WriteFile(filepath.Join(root, "stop.sh"), []byte("#!/bin/sh\nsystemctl --user stop icebath\n"), 0o700); err != nil {
 		t.Fatal(err)
 	}
 
@@ -262,7 +264,7 @@ func TestRunRefusesGatewayLifecycleScript(t *testing.T) {
 	if err == nil {
 		t.Fatalf("Run() succeeded (report=%+v), want lifecycle refusal", report)
 	}
-	if !strings.Contains(err.Error(), "gateway") {
+	if !strings.Contains(err.Error(), "service of an icebath server") {
 		t.Fatalf("Run() error = %q, want lifecycle guard message", err.Error())
 	}
 	if report != nil {

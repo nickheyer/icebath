@@ -39,7 +39,7 @@ func (s *Server) Limit() {
 	}
 	capArenas(max(s.config.GetInt(serverconfig.Arenas), 0), &limits)
 	s.mu.Lock()
-	s.limits = limits
+	s.limits, s.limited = limits, true
 	s.mu.Unlock()
 	if limits.FilesWhy != "" {
 		log.Warn().Int64("asked", limits.FilesAsked).Int64("open_files", limits.Files).Msg(limits.FilesWhy)
@@ -52,9 +52,16 @@ func (s *Server) Limit() {
 	}
 }
 
-// Limits returns the startup resource limits recorded by Limit, or a zero Limits before it runs.
+// Limits returns the startup resource limits recorded by Limit. Before Limit runs, and in a program that runs an icebath server in its
+// own process, which never calls it, it returns the open-file limits the process has now, read without changing them, and nothing
+// requested.
 func (s *Server) Limits() Limits {
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.limits
+	limits, limited := s.limits, s.limited
+	s.mu.Unlock()
+	if !limited {
+		limits.FilesBefore, limits.FilesMost = openFiles()
+		limits.Files = limits.FilesBefore
+	}
+	return limits
 }

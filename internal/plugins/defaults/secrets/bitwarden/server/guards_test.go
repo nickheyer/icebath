@@ -12,9 +12,8 @@ import (
 // writing those settings through ConfigService needs, and that reading its state, listing projects and validating do not.
 func TestBitwardenSetupAndTokensAreGuardedLikeTheSettings(t *testing.T) {
 	want := map[string]string{
-		bitwardenv1connect.BitwardenServiceSetupProcedure:     server.CanLower,
-		bitwardenv1connect.BitwardenServiceSaveTokenProcedure: server.CanLower,
-		bitwardenv1connect.BitwardenServiceTokenProcedure:     server.CanLower,
+		bitwardenv1connect.BitwardenServiceSetupProcedure: server.CanLower,
+		bitwardenv1connect.BitwardenServiceTokenProcedure: server.CanLower,
 	}
 	guarded, ok := any(&service{}).(server.Guarded)
 	if !ok {

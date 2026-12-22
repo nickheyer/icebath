@@ -95,107 +95,122 @@ const (
 var (
 	skillsServiceListSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_skills_v1_skills_proto.Services().ByName("SkillsService").Methods().ByName("List"),
-			Procedure:  SkillsServiceListProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_skills_v1_skills_proto.Services().ByName("SkillsService").Methods().ByName("List"),
+			Procedure:        SkillsServiceListProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	skillsServiceShowSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_skills_v1_skills_proto.Services().ByName("SkillsService").Methods().ByName("Show"),
-			Procedure:  SkillsServiceShowProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_skills_v1_skills_proto.Services().ByName("SkillsService").Methods().ByName("Show"),
+			Procedure:        SkillsServiceShowProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	skillsServiceToggleSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_skills_v1_skills_proto.Services().ByName("SkillsService").Methods().ByName("Toggle"),
-			Procedure:  SkillsServiceToggleProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_skills_v1_skills_proto.Services().ByName("SkillsService").Methods().ByName("Toggle"),
+			Procedure:        SkillsServiceToggleProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	skillsServiceResetSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_skills_v1_skills_proto.Services().ByName("SkillsService").Methods().ByName("Reset"),
-			Procedure:  SkillsServiceResetProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_skills_v1_skills_proto.Services().ByName("SkillsService").Methods().ByName("Reset"),
+			Procedure:        SkillsServiceResetProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	skillsServiceModifiedSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_skills_v1_skills_proto.Services().ByName("SkillsService").Methods().ByName("Modified"),
-			Procedure:  SkillsServiceModifiedProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_skills_v1_skills_proto.Services().ByName("SkillsService").Methods().ByName("Modified"),
+			Procedure:        SkillsServiceModifiedProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	skillsServiceDiffSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_skills_v1_skills_proto.Services().ByName("SkillsService").Methods().ByName("Diff"),
-			Procedure:  SkillsServiceDiffProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_skills_v1_skills_proto.Services().ByName("SkillsService").Methods().ByName("Diff"),
+			Procedure:        SkillsServiceDiffProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	skillsServiceOptOutSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_skills_v1_skills_proto.Services().ByName("SkillsService").Methods().ByName("OptOut"),
-			Procedure:  SkillsServiceOptOutProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_skills_v1_skills_proto.Services().ByName("SkillsService").Methods().ByName("OptOut"),
+			Procedure:        SkillsServiceOptOutProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	skillsServiceRepairSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_skills_v1_skills_proto.Services().ByName("SkillsService").Methods().ByName("Repair"),
-			Procedure:  SkillsServiceRepairProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_skills_v1_skills_proto.Services().ByName("SkillsService").Methods().ByName("Repair"),
+			Procedure:        SkillsServiceRepairProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	skillsServiceReloadSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_skills_v1_skills_proto.Services().ByName("SkillsService").Methods().ByName("Reload"),
-			Procedure:  SkillsServiceReloadProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_skills_v1_skills_proto.Services().ByName("SkillsService").Methods().ByName("Reload"),
+			Procedure:        SkillsServiceReloadProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	skillsServiceBundlesSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_skills_v1_skills_proto.Services().ByName("SkillsService").Methods().ByName("Bundles"),
-			Procedure:  SkillsServiceBundlesProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_skills_v1_skills_proto.Services().ByName("SkillsService").Methods().ByName("Bundles"),
+			Procedure:        SkillsServiceBundlesProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	skillsServiceSaveBundleSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_skills_v1_skills_proto.Services().ByName("SkillsService").Methods().ByName("SaveBundle"),
-			Procedure:  SkillsServiceSaveBundleProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_skills_v1_skills_proto.Services().ByName("SkillsService").Methods().ByName("SaveBundle"),
+			Procedure:        SkillsServiceSaveBundleProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	skillsServiceDeleteBundleSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_skills_v1_skills_proto.Services().ByName("SkillsService").Methods().ByName("DeleteBundle"),
-			Procedure:  SkillsServiceDeleteBundleProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_skills_v1_skills_proto.Services().ByName("SkillsService").Methods().ByName("DeleteBundle"),
+			Procedure:        SkillsServiceDeleteBundleProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	skillsServiceSearchSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_skills_v1_skills_proto.Services().ByName("SkillsService").Methods().ByName("Search"),
-			Procedure:  SkillsServiceSearchProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_skills_v1_skills_proto.Services().ByName("SkillsService").Methods().ByName("Search"),
+			Procedure:        SkillsServiceSearchProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	skillsServiceBrowseSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeServer,
-			Schema:     v1.File_icebath_plugins_skills_v1_skills_proto.Services().ByName("SkillsService").Methods().ByName("Browse"),
-			Procedure:  SkillsServiceBrowseProcedure,
+			StreamType:       connect.StreamTypeServer,
+			Schema:           v1.File_icebath_plugins_skills_v1_skills_proto.Services().ByName("SkillsService").Methods().ByName("Browse"),
+			Procedure:        SkillsServiceBrowseProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	skillsServiceInspectSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeServer,
-			Schema:     v1.File_icebath_plugins_skills_v1_skills_proto.Services().ByName("SkillsService").Methods().ByName("Inspect"),
-			Procedure:  SkillsServiceInspectProcedure,
+			StreamType:       connect.StreamTypeServer,
+			Schema:           v1.File_icebath_plugins_skills_v1_skills_proto.Services().ByName("SkillsService").Methods().ByName("Inspect"),
+			Procedure:        SkillsServiceInspectProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	skillsServiceStageSpec = sync.OnceValue(func() connect.Spec {
@@ -214,37 +229,42 @@ var (
 	})
 	skillsServiceDiscardSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_skills_v1_skills_proto.Services().ByName("SkillsService").Methods().ByName("Discard"),
-			Procedure:  SkillsServiceDiscardProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_skills_v1_skills_proto.Services().ByName("SkillsService").Methods().ByName("Discard"),
+			Procedure:        SkillsServiceDiscardProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	skillsServiceCheckSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_skills_v1_skills_proto.Services().ByName("SkillsService").Methods().ByName("Check"),
-			Procedure:  SkillsServiceCheckProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_skills_v1_skills_proto.Services().ByName("SkillsService").Methods().ByName("Check"),
+			Procedure:        SkillsServiceCheckProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	skillsServiceUpdateSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeServer,
-			Schema:     v1.File_icebath_plugins_skills_v1_skills_proto.Services().ByName("SkillsService").Methods().ByName("Update"),
-			Procedure:  SkillsServiceUpdateProcedure,
+			StreamType:       connect.StreamTypeServer,
+			Schema:           v1.File_icebath_plugins_skills_v1_skills_proto.Services().ByName("SkillsService").Methods().ByName("Update"),
+			Procedure:        SkillsServiceUpdateProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	skillsServiceAuditSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeServer,
-			Schema:     v1.File_icebath_plugins_skills_v1_skills_proto.Services().ByName("SkillsService").Methods().ByName("Audit"),
-			Procedure:  SkillsServiceAuditProcedure,
+			StreamType:       connect.StreamTypeServer,
+			Schema:           v1.File_icebath_plugins_skills_v1_skills_proto.Services().ByName("SkillsService").Methods().ByName("Audit"),
+			Procedure:        SkillsServiceAuditProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	skillsServiceUninstallSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_skills_v1_skills_proto.Services().ByName("SkillsService").Methods().ByName("Uninstall"),
-			Procedure:  SkillsServiceUninstallProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_skills_v1_skills_proto.Services().ByName("SkillsService").Methods().ByName("Uninstall"),
+			Procedure:        SkillsServiceUninstallProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	skillsServicePublishSpec = sync.OnceValue(func() connect.Spec {
@@ -256,51 +276,58 @@ var (
 	})
 	skillsServiceExportSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_skills_v1_skills_proto.Services().ByName("SkillsService").Methods().ByName("Export"),
-			Procedure:  SkillsServiceExportProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_skills_v1_skills_proto.Services().ByName("SkillsService").Methods().ByName("Export"),
+			Procedure:        SkillsServiceExportProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	skillsServiceTapsSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_skills_v1_skills_proto.Services().ByName("SkillsService").Methods().ByName("Taps"),
-			Procedure:  SkillsServiceTapsProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_skills_v1_skills_proto.Services().ByName("SkillsService").Methods().ByName("Taps"),
+			Procedure:        SkillsServiceTapsProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	skillsServiceTapSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_skills_v1_skills_proto.Services().ByName("SkillsService").Methods().ByName("Tap"),
-			Procedure:  SkillsServiceTapProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_skills_v1_skills_proto.Services().ByName("SkillsService").Methods().ByName("Tap"),
+			Procedure:        SkillsServiceTapProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	skillsServiceTrustSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_skills_v1_skills_proto.Services().ByName("SkillsService").Methods().ByName("Trust"),
-			Procedure:  SkillsServiceTrustProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_skills_v1_skills_proto.Services().ByName("SkillsService").Methods().ByName("Trust"),
+			Procedure:        SkillsServiceTrustProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	skillsServiceWaitingSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_skills_v1_skills_proto.Services().ByName("SkillsService").Methods().ByName("Waiting"),
-			Procedure:  SkillsServiceWaitingProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_skills_v1_skills_proto.Services().ByName("SkillsService").Methods().ByName("Waiting"),
+			Procedure:        SkillsServiceWaitingProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	skillsServiceAnswerSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_skills_v1_skills_proto.Services().ByName("SkillsService").Methods().ByName("Answer"),
-			Procedure:  SkillsServiceAnswerProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_skills_v1_skills_proto.Services().ByName("SkillsService").Methods().ByName("Answer"),
+			Procedure:        SkillsServiceAnswerProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	skillsServiceReviseSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_skills_v1_skills_proto.Services().ByName("SkillsService").Methods().ByName("Revise"),
-			Procedure:  SkillsServiceReviseProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_skills_v1_skills_proto.Services().ByName("SkillsService").Methods().ByName("Revise"),
+			Procedure:        SkillsServiceReviseProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	skillsServiceImportSpec = sync.OnceValue(func() connect.Spec {
@@ -312,16 +339,18 @@ var (
 	})
 	skillsServiceSecretsSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeServer,
-			Schema:     v1.File_icebath_plugins_skills_v1_skills_proto.Services().ByName("SkillsService").Methods().ByName("Secrets"),
-			Procedure:  SkillsServiceSecretsProcedure,
+			StreamType:       connect.StreamTypeServer,
+			Schema:           v1.File_icebath_plugins_skills_v1_skills_proto.Services().ByName("SkillsService").Methods().ByName("Secrets"),
+			Procedure:        SkillsServiceSecretsProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	skillsServiceAnswerSecretSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_skills_v1_skills_proto.Services().ByName("SkillsService").Methods().ByName("AnswerSecret"),
-			Procedure:  SkillsServiceAnswerSecretProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_skills_v1_skills_proto.Services().ByName("SkillsService").Methods().ByName("AnswerSecret"),
+			Procedure:        SkillsServiceAnswerSecretProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 )
@@ -346,9 +375,14 @@ type SkillsServiceClient interface {
 	Repair(context.Context, *v1.RepairRequest) (*v1.RepairResponse, error)
 	// Rescans skills and reports added or removed slash commands.
 	Reload(context.Context, *v1.ReloadRequest) (*v1.ReloadResponse, error)
-	// Lists, saves, and deletes skill bundles that group multiple skills under a single slash command.
+	// Lists skill bundles, which group multiple skills under a single slash command.
 	Bundles(context.Context, *v1.BundlesRequest) (*v1.BundlesResponse, error)
+	// Saves a skill bundle, creating it, replacing the bundle that holds its slash command when asked to, or renaming another bundle to
+	// it in the same step. Refuses a slash command another bundle holds with ALREADY_EXISTS and a missing bundle to rename with NOT_FOUND.
+	// A request sent again with the same request_id gets the first answer and does nothing twice.
 	SaveBundle(context.Context, *v1.SaveBundleRequest) (*v1.SaveBundleResponse, error)
+	// Deletes a skill bundle. Refuses a missing bundle with NOT_FOUND. A request sent again with the same request_id gets the first answer
+	// and does nothing twice.
 	DeleteBundle(context.Context, *v1.DeleteBundleRequest) (*v1.DeleteBundleResponse, error)
 	// Searches hub registries for skills matching a query, ordered by trust level.
 	Search(context.Context, *v1.SearchRequest) (*v1.SearchResponse, error)
@@ -368,7 +402,7 @@ type SkillsServiceClient interface {
 	Update(context.Context, *v1.UpdateRequest) (SkillsServiceUpdateClientStream, error)
 	// Re-scans installed hub skills for security and policy issues.
 	Audit(context.Context, *v1.AuditRequest) (SkillsServiceAuditClientStream, error)
-	// Uninstalls a hub-installed skill.
+	// Uninstalls a hub-installed skill. A request sent again with the same request_id gets the first answer and does nothing twice.
 	Uninstall(context.Context, *v1.UninstallRequest) (*v1.UninstallResponse, error)
 	// Publishes a local skill to ClawHub or as a GitHub pull request.
 	Publish(context.Context, *v1.PublishRequest) (SkillsServicePublishClientStream, error)
@@ -382,7 +416,8 @@ type SkillsServiceClient interface {
 	Trust(context.Context, *v1.TrustRequest) (*v1.TrustResponse, error)
 	// Lists queued skill write operations awaiting user approval.
 	Waiting(context.Context, *v1.WaitingRequest) (*v1.WaitingResponse, error)
-	// Approves (applying the write and any preceding writes to the same skills) or rejects a queued skill write.
+	// Approves (applying the write and any preceding writes to the same skills) or rejects a queued skill write. A request sent again with
+	// the same request_id gets the first answer and does nothing twice.
 	Answer(context.Context, *v1.AnswerRequest) (*v1.AnswerResponse, error)
 	// Replaces the operations JSON of a queued skill write before approval.
 	Revise(context.Context, *v1.ReviseRequest) (*v1.ReviseResponse, error)
@@ -390,7 +425,8 @@ type SkillsServiceClient interface {
 	Import(context.Context, *v1.ImportRequest) (SkillsServiceImportClientStream, error)
 	// Streams pending and incoming skill secret prompts for the profile until the client disconnects, marking settled prompts.
 	Secrets(context.Context, *v1.SecretsRequest) (SkillsServiceSecretsClientStream, error)
-	// Answers a pending skill secret prompt with a value, or an empty value to skip it.
+	// Answers a pending skill secret prompt with a value, or an empty value to skip it. A request sent again with the same request_id gets
+	// the first answer and does nothing twice.
 	AnswerSecret(context.Context, *v1.AnswerSecretRequest) (*v1.AnswerSecretResponse, error)
 }
 
@@ -600,9 +636,14 @@ type SkillsServiceHandler interface {
 	Repair(context.Context, *v1.RepairRequest) (*v1.RepairResponse, error)
 	// Rescans skills and reports added or removed slash commands.
 	Reload(context.Context, *v1.ReloadRequest) (*v1.ReloadResponse, error)
-	// Lists, saves, and deletes skill bundles that group multiple skills under a single slash command.
+	// Lists skill bundles, which group multiple skills under a single slash command.
 	Bundles(context.Context, *v1.BundlesRequest) (*v1.BundlesResponse, error)
+	// Saves a skill bundle, creating it, replacing the bundle that holds its slash command when asked to, or renaming another bundle to
+	// it in the same step. Refuses a slash command another bundle holds with ALREADY_EXISTS and a missing bundle to rename with NOT_FOUND.
+	// A request sent again with the same request_id gets the first answer and does nothing twice.
 	SaveBundle(context.Context, *v1.SaveBundleRequest) (*v1.SaveBundleResponse, error)
+	// Deletes a skill bundle. Refuses a missing bundle with NOT_FOUND. A request sent again with the same request_id gets the first answer
+	// and does nothing twice.
 	DeleteBundle(context.Context, *v1.DeleteBundleRequest) (*v1.DeleteBundleResponse, error)
 	// Searches hub registries for skills matching a query, ordered by trust level.
 	Search(context.Context, *v1.SearchRequest) (*v1.SearchResponse, error)
@@ -622,7 +663,7 @@ type SkillsServiceHandler interface {
 	Update(context.Context, *v1.UpdateRequest, SkillsServiceUpdateServerStream) error
 	// Re-scans installed hub skills for security and policy issues.
 	Audit(context.Context, *v1.AuditRequest, SkillsServiceAuditServerStream) error
-	// Uninstalls a hub-installed skill.
+	// Uninstalls a hub-installed skill. A request sent again with the same request_id gets the first answer and does nothing twice.
 	Uninstall(context.Context, *v1.UninstallRequest) (*v1.UninstallResponse, error)
 	// Publishes a local skill to ClawHub or as a GitHub pull request.
 	Publish(context.Context, *v1.PublishRequest, SkillsServicePublishServerStream) error
@@ -636,7 +677,8 @@ type SkillsServiceHandler interface {
 	Trust(context.Context, *v1.TrustRequest) (*v1.TrustResponse, error)
 	// Lists queued skill write operations awaiting user approval.
 	Waiting(context.Context, *v1.WaitingRequest) (*v1.WaitingResponse, error)
-	// Approves (applying the write and any preceding writes to the same skills) or rejects a queued skill write.
+	// Approves (applying the write and any preceding writes to the same skills) or rejects a queued skill write. A request sent again with
+	// the same request_id gets the first answer and does nothing twice.
 	Answer(context.Context, *v1.AnswerRequest) (*v1.AnswerResponse, error)
 	// Replaces the operations JSON of a queued skill write before approval.
 	Revise(context.Context, *v1.ReviseRequest) (*v1.ReviseResponse, error)
@@ -644,7 +686,8 @@ type SkillsServiceHandler interface {
 	Import(context.Context, *v1.ImportRequest, SkillsServiceImportServerStream) error
 	// Streams pending and incoming skill secret prompts for the profile until the client disconnects, marking settled prompts.
 	Secrets(context.Context, *v1.SecretsRequest, SkillsServiceSecretsServerStream) error
-	// Answers a pending skill secret prompt with a value, or an empty value to skip it.
+	// Answers a pending skill secret prompt with a value, or an empty value to skip it. A request sent again with the same request_id gets
+	// the first answer and does nothing twice.
 	AnswerSecret(context.Context, *v1.AnswerSecretRequest) (*v1.AnswerSecretResponse, error)
 }
 

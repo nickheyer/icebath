@@ -72,7 +72,7 @@ func (p *pass) failed(e *appserver.TurnError) error {
 		failure.Kind, failure.Reason, failure.Hints = provider.ErrServer, provider.ReasonOverloaded, provider.Hints{Retry: true}
 	case "sandboxError":
 		failure.Kind, failure.Own = provider.ErrInvalidRequest, true
-		failure.Message = "Codex sandbox failed: " + strs.Full(failure.Message) + " Change Sandbox in Codex app settings in /providers."
+		failure.Message = "Codex sandbox failed: " + strs.Full(failure.Message) + " Change the sandbox with /settings codex_app.sandbox."
 	case "tooManyDenials":
 		failure.Kind, failure.Own = provider.ErrInvalidRequest, true
 		failure.Message = "Codex stopped because too many requested actions were declined."
@@ -177,7 +177,7 @@ func (p *pass) signedOut(failure *provider.APIError) error {
 	failure.Kind = provider.ErrAuth
 	if p.cfg.GetString(codexappconfig.SignIn) == codexappconfig.ByCodex {
 		failure.Own = true
-		failure.Message = "Codex sign-in failed or expired. Run /codex signin, or switch Sign-in to Provider account in Codex app settings in /providers for " +
+		failure.Message = "Codex sign-in failed or expired. Run /codex signin, or set /settings codex_app.signin to Provider account for " +
 			p.route.Provider + "."
 	}
 	return failure

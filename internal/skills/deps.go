@@ -95,8 +95,8 @@ func (s *Scope) provide(ctx context.Context, fm Frontmatter, skill string) (stri
 				got, err := pm.UseExtra(ctx, s.Config, dep)
 				switch {
 				case err != nil:
-					notes = append(notes, "Its scripts require "+set.Title+", which is not installed. "+cause(err)+" Ask the user to install it on the "+
-						skill+" page in /skills.")
+					notes = append(notes, "Its scripts require "+set.Title+", which is not installed. "+cause(err)+" Ask the user to install "+
+						set.Title+" with their icebath client. /programs shows whether it is installed.")
 				case python == "":
 					python = got
 				}
@@ -127,7 +127,8 @@ func (s *Scope) provide(ctx context.Context, fm Frontmatter, skill string) (stri
 		}
 	}
 	if len(failed) > 0 {
-		notes = append(notes, "Install "+strs.And(failed)+" in /programs, then load the skill again.")
+		notes = append(notes, "Install "+strs.And(failed)+" with your icebath client, then load the skill again. /programs shows which "+
+			"programs are installed.")
 	}
 	if len(internal) > 0 {
 		notes = append(notes, "Load the skill again once "+strs.And(internal)+" can be installed.")

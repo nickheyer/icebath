@@ -186,7 +186,8 @@ type Registrant interface {
 	Hooks(cfg *config.Config) []Hook
 }
 
-// Consenter is implemented by registrants requiring user approval (such as via --accept-hooks) before running hooks.
+// Consenter is implemented by registrants requiring user approval before running hooks, so an approval of every hook (such as
+// HooksService.Accept) reaches them.
 type Consenter interface {
 	Accept(ctx context.Context, cfg *config.Config) error
 }
@@ -251,7 +252,7 @@ type Hooks struct {
 	// Failures already logged at warning level so repeats log at debug.
 	reported map[failure]bool
 	streams  streams
-	// life ends when the process settles its hooks at shutdown; end cancels it
+	// life ends when the process settles its hooks at shutdown, and end cancels it
 	life context.Context
 	end  context.CancelFunc
 	// late counts session close and reset callbacks still running after their caller moved on

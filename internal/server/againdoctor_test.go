@@ -82,7 +82,8 @@ func TestTheDoctorsReimportHoldsAnUnprovenClientToCanLower(t *testing.T) {
 		want  string
 	}{
 		{"an unproven local program with a host-wide ticket", server.Grant{Profile: "default", Subject: "uid:1000",
-			Purpose: server.PurposeInteractive, Scope: server.ScopeHost, Capabilities: interactive}, "No icebath window is open"},
+			Purpose: server.PurposeInteractive, Scope: server.ScopeHost, Capabilities: interactive},
+			"No client that answers server requests is connected"},
 		{"a connection held to one profile", server.Grant{Profile: "default", Subject: "uid:1000", Purpose: server.PurposeInteractive,
 			Scope: server.ScopeProfile, Capabilities: interactive, Seated: true}, "computer that runs icebath"},
 		{"an agent process", server.Grant{Profile: "default", Subject: "uid:1000", Purpose: server.PurposeInteractive,

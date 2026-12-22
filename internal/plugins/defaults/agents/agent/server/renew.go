@@ -29,7 +29,7 @@ type movesKey struct{}
 // surface, no messages, and the profile's settings: a model picked for the ended session alone does not follow into the next one.
 // A reply running in the ended session is stopped, its watchers are told the new session before their streams close, and the end
 // and reset hooks run. An editor window that sent the command moves to the new session and keeps the session settings, because the
-// editor goes on showing them for the same editor session; that is refused while the ended session still has work.
+// editor goes on showing them for the same editor session. That is refused while the ended session still has work.
 func (a *Agent) Renew(ctx context.Context, id, title string) (string, []string, error) {
 	old, err := a.run(id)
 	if err != nil {
@@ -187,76 +187,41 @@ func (a *Agent) Recalled(ctx context.Context, cfg *config.Config, id string) []s
 	return out
 }
 
-// renewalKey scopes a client's renewal idempotency key to the authorized profile and session it renewed.
-func renewalKey(profile, session, key string) string {
-	return profile + "\x00" + session + "\x00" + key
-}
-
-// renewed returns the successor already created for a repeated renewal key, or "" if none was recorded.
-func (a *Agent) renewed(key string) string {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	return a.renewals[key]
-}
-
-// rememberRenewal stores the successor created for a renewal key, evicting the oldest entries past sentKeysKept.
-func (a *Agent) rememberRenewal(key, next string) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	if _, exists := a.renewals[key]; exists {
-		a.renewals[key] = next
-		return
-	}
-	a.renewals[key] = next
-	a.renewalOrder = append(a.renewalOrder, key)
-	if over := len(a.renewalOrder) - sentKeysKept; over > 0 {
-		for _, old := range a.renewalOrder[:over] {
-			delete(a.renewals, old)
-		}
-		a.renewalOrder = slices.Delete(a.renewalOrder, 0, over)
-	}
-}
-
+// Renew ends the session for a new one, once per request ID: a renewal sent again with the same request ID gets the first answer, the
+// successor and what the end hooks said, and makes no second session. Renewals of one session run one at a time, so any other renewal
+// of a session that already ended for a new one is refused.
 func (s *service) Renew(ctx context.Context, request *agentv1.RenewRequest) (*agentv1.RenewResponse, error) {
-	session, crossed, err := s.agent.currentSession(ctx, request.GetProfile(), request.GetSessionId())
-	if err != nil {
-		return nil, err
-	}
-	if crossed {
-		return nil, continuedElsewhere()
-	}
-	unlock := s.agent.renewing.lock(session.GetId())
-	defer unlock()
-	key := strings.TrimSpace(request.GetRequestId())
-	if key != "" {
-		if next := s.agent.renewed(renewalKey(session.GetProfile(), session.GetId(), key)); next != "" {
-			return &agentv1.RenewResponse{SessionId: next}, nil
-		}
-	}
-	if store, err := s.agent.store(); err == nil {
-		if latest, err := store.Get(ctx, session.GetId()); err == nil {
-			session = latest
-		}
-	}
-	if session.GetEnded() != nil && session.GetEndReason() == sessions.EndNewSession {
-		return nil, connect.NewError(connect.CodeFailedPrecondition, "This session already ended for a new one. Open the new session instead.")
-	}
-	r, err := s.agent.gateEnd(ctx, request.GetProfile(), session.GetId())
-	if err != nil {
-		return nil, err
-	}
-	next, messages, err := s.agent.Renew(ctx, r.sessionID(), request.GetTitle())
-	if err != nil {
-		if _, ok := errors.AsType[*connect.Error](err); ok {
-			return nil, err
-		}
-		return nil, connect.NewError(connect.CodeFailedPrecondition, refused(ctx, err))
-	}
-	if key != "" {
-		s.agent.rememberRenewal(renewalKey(session.GetProfile(), session.GetId(), key), next)
-		if r.sessionID() != session.GetId() {
-			s.agent.rememberRenewal(renewalKey(session.GetProfile(), r.sessionID(), key), next)
-		}
-	}
-	return &agentv1.RenewResponse{SessionId: next, Messages: messages}, nil
+	return once(ctx, s.agent, &s.keyed.renew, request.GetProfile(), request.GetRequestId(), []string{request.GetSessionId()},
+		func(ctx context.Context) (*agentv1.RenewResponse, error) {
+			session, crossed, err := s.agent.currentSession(ctx, request.GetProfile(), request.GetSessionId())
+			if err != nil {
+				return nil, err
+			}
+			if crossed {
+				return nil, continuedElsewhere()
+			}
+			unlock := s.agent.renewing.lock(session.GetId())
+			defer unlock()
+			if store, err := s.agent.store(); err == nil {
+				if latest, err := store.Get(ctx, session.GetId()); err == nil {
+					session = latest
+				}
+			}
+			if session.GetEnded() != nil && session.GetEndReason() == sessions.EndNewSession {
+				return nil, connect.NewError(connect.CodeFailedPrecondition,
+					"This session already ended for a new one. Open the new session instead.")
+			}
+			r, err := s.agent.gateEnd(ctx, request.GetProfile(), session.GetId())
+			if err != nil {
+				return nil, err
+			}
+			next, messages, err := s.agent.Renew(ctx, r.sessionID(), request.GetTitle())
+			if err != nil {
+				if _, ok := errors.AsType[*connect.Error](err); ok {
+					return nil, err
+				}
+				return nil, connect.NewError(connect.CodeFailedPrecondition, refused(ctx, err))
+			}
+			return &agentv1.RenewResponse{SessionId: next, Messages: messages}, nil
+		})
 }

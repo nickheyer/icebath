@@ -102,6 +102,3 @@ const (
 	Kept      = "codex-app"
 	IndexName = "threads.json"
 )
-
-// Screen key for the Codex app UI page.
-const Screen = "codexapp"

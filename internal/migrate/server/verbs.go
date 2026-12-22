@@ -24,7 +24,7 @@ type Verbs struct {
 
 // From describes the caller context for a /migrate command.
 type From struct {
-	// Own is set for one of icebath's own clients or the command line, which may write settings and keys into a profile it reaches:
+	// Own is set for one of icebath's own clients, which may write settings and keys into a profile it reaches:
 	// import a pasted export, show the export prompt, or undo an import.
 	Own bool
 	// Here is set for one of those on the computer that runs icebath, connected for the whole settings folder (server.Here), which may
@@ -73,8 +73,8 @@ const Command = "migrate"
 
 // Usage is the slash command synopsis.
 const Usage = "[list] | plan|run <program> [--keys] [--overwrite|--rename] [--with|--without <part>...] [--preset <name>] [--into <profile>] " +
-	"[--place <path>] [--part <name>...] | paste <program> [--run] <reply> | again [<program>] [--anyway] | undo <program> | " +
-	"clean <program> [--dry] [--anyway] | prompt <program> | help"
+	"[--place <path>] [--part <name>...] [--take|--leave <key>...] [--settle <key>=<way>...] | paste <program> [--run] <reply> | " +
+	"again [<program>] [--anyway] | undo <program> | clean <program> [--dry] [--anyway] | prompt <program> | help"
 
 // Help text for /migrate.
 const guide = "**/migrate**: import another agent app's settings, credentials, memory, skills, and MCP servers.\n" +
@@ -89,7 +89,9 @@ const guide = "**/migrate**: import another agent app's settings, credentials, m
 	"     `--into <profile>`          Import into a separate profile\n" +
 	"     `--place <path>`            Read from a custom source path\n" +
 	"     `--part <name>`             Select part of a multi-part export, such as one Grok Bot\n" +
-	"     `--take <key>`, `--leave <key>`  Include or exclude an item by its plan key\n" +
+	"     `--take <key>`, `--leave <key>`  Include or exclude an item by its plan key. A conflicting item taken without --overwrite or " +
+	"--rename takes the first resolution it offers, and a secret needs --keys\n" +
+	"     `--settle <key>=<way>`      Resolve one item's conflict by keep or a way the plan offers for it, such as replace\n" +
 	"     `--anyway`                  Continue while the source app is running\n" +
 	"  `/migrate paste <program> <reply>`  Preview a pasted export; --run imports it\n" +
 	"  `/migrate again [<program>]`   Import source changes since the last import; --anyway allows a running source app\n" +
@@ -101,7 +103,8 @@ const guide = "**/migrate**: import another agent app's settings, credentials, m
 	"client on the computer that runs icebath; paste, prompt and undo run in any icebath client."
 
 // Option definitions for /migrate subcommands.
-var asking = slash.Options{Flags: "keys overwrite rename anyway run dry", Values: "preset into place", Lists: "with without part take leave"}
+var asking = slash.Options{Flags: "keys overwrite rename anyway run dry", Values: "preset into place",
+	Lists: "with without part take leave settle"}
 
 // Run parses and executes a /migrate subcommand against cfg.
 func (v *Verbs) Run(ctx context.Context, cfg *config.Config, from From, line string) (string, error) {
@@ -132,7 +135,7 @@ func (v *Verbs) Run(ctx context.Context, cfg *config.Config, from From, line str
 		}
 	default:
 		if !from.Own {
-			return "", errors.New("/migrate " + verb + " is only available in an icebath client or the command line, because it writes " +
+			return "", errors.New("/migrate " + verb + " is only available in an icebath client, because it writes " +
 				"settings and keys into the profile. Here, /migrate lists detected and imported setups.")
 		}
 	}
@@ -164,12 +167,18 @@ func (v *Verbs) Run(ctx context.Context, cfg *config.Config, from From, line str
 		return v.list(ctx, cfg, from)
 	case "plan", "show":
 		ask, err := v.ask(ctx, from, given, "")
+		if err == nil {
+			err = v.settles(ctx, cfg, &ask, given)
+		}
 		if err != nil {
 			return "", err
 		}
 		return v.plan(ctx, cfg, ask)
 	case "run", "import", "bring":
 		ask, err := v.ask(ctx, from, given, "")
+		if err == nil {
+			err = v.settles(ctx, cfg, &ask, given)
+		}
 		if err != nil {
 			return "", err
 		}
@@ -179,6 +188,9 @@ func (v *Verbs) Run(ctx context.Context, cfg *config.Config, from From, line str
 			return "", given.Wrong("Specify the program, followed by its pasted export.")
 		}
 		ask, err := v.ask(ctx, from, given, given.Text(1))
+		if err == nil {
+			err = v.settles(ctx, cfg, &ask, given)
+		}
 		if err != nil {
 			return "", err
 		}
@@ -232,7 +244,7 @@ func (v *Verbs) Run(ctx context.Context, cfg *config.Config, from From, line str
 		case source.Prompt == "":
 			return "", fmt.Errorf("%s does not require an export; icebath reads its files directly.", source.Title)
 		}
-		return "Send " + source.Title + " this prompt, then paste the reply with /migrate paste " + source.Name + " or on the Migrate page:\n\n" +
+		return "Send " + source.Title + " this prompt, then paste the reply with /migrate paste " + source.Name + ":\n\n" +
 			source.Prompt, nil
 	}
 	return "", slash.Wrong(Command, Usage, fmt.Sprintf("/migrate has no subcommand %s. Run /migrate help for usage.", strs.Typed(verb)))
@@ -313,6 +325,30 @@ func (v *Verbs) ask(ctx context.Context, from From, given slash.Given, text stri
 	return ask, nil
 }
 
+// settles applies each --settle <key>=<way> of given to ask by the rule MigrateService.Edit settles an item by, refusing a key the plan
+// does not have and a way the item does not offer.
+func (v *Verbs) settles(ctx context.Context, cfg *config.Config, ask *migrate.Ask, given slash.Given) error {
+	asked := given.All("settle")
+	if len(asked) == 0 {
+		return nil
+	}
+	plan, err := v.migrate.Plan(ctx, cfg, *ask)
+	if err != nil {
+		return err
+	}
+	for _, each := range asked {
+		key, way, ok := strings.Cut(each, "=")
+		key, way = strings.TrimSpace(key), strings.ToLower(strings.TrimSpace(way))
+		if !ok || key == "" || way == "" {
+			return given.Wrong("Give --settle as <key>=<way>, such as --settle setting/model=replace.")
+		}
+		if _, err := ask.Edit(plan, migrate.EditSettle, key, "", migrate.Settle(way)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // Formats detected sources and existing imports with their upstream status.
 func (v *Verbs) list(ctx context.Context, cfg *config.Config, from From) (string, error) {
 	found := v.migrate.Found(cfg)
@@ -373,10 +409,11 @@ func mark(item migrate.Item) string {
 	switch {
 	case item.Fit.State == migrate.Refused:
 		return "✗"
-	case item.Again == migrate.Unchanged || item.Fit.State == migrate.Same:
-		return "="
+	// An item taken again, unchanged since an earlier import, still comes.
 	case item.Comes():
 		return "+"
+	case item.Again == migrate.Unchanged || item.Fit.State == migrate.Same:
+		return "="
 	case item.Fit.State == migrate.Differs || item.Again == migrate.Edited:
 		return "⚠"
 	}
@@ -392,7 +429,7 @@ func (v *Verbs) plan(ctx context.Context, cfg *config.Config, ask migrate.Ask) (
 	return Described(plan, true), nil
 }
 
-// Described formats an import plan as Markdown text, optionally including CLI hints.
+// Described formats an import plan as Markdown text, optionally ending with the /migrate command that imports it.
 func Described(plan migrate.Plan, hints bool) string {
 	var b strings.Builder
 	into := plan.Profile
@@ -441,19 +478,21 @@ func Described(plan migrate.Plan, hints bool) string {
 		switch {
 		case item.Fit.State == migrate.Refused:
 			line += ". Blocked: " + item.Fit.Why
-		case item.Again == migrate.Unchanged:
-			line += ". Previously imported, unchanged since"
-		case item.Fit.State == migrate.Same:
-			line += ". Already present"
-		case item.Again == migrate.Edited:
-			line += ". Modified locally since import; keeping local version"
-		case item.Fit.State == migrate.Differs && !item.Comes():
-			line += ". Conflicts with current profile value (" + item.Fit.Held + "); keeping local"
+		// What an item taken by a choice does comes before what it was, so an item unchanged or edited since an earlier import and
+		// taken again says it is imported.
 		case item.Comes():
 			line += ". " + strs.Filled(item.Fit.Does, "Will import")
 			if item.Fit.State == migrate.Differs {
 				line += ", overwriting " + item.Fit.Held
 			}
+		case item.Again == migrate.Unchanged:
+			line += ". Previously imported, unchanged since"
+		case item.Fit.State == migrate.Same:
+			line += ". Already present"
+		case item.Again == migrate.Edited:
+			line += ". Modified locally since import, so the local version is kept"
+		case item.Fit.State == migrate.Differs:
+			line += ". Conflicts with the current profile value (" + item.Fit.Held + "), so the local value is kept"
 		case item.Fit.Ask != "" && !item.Take:
 			line += ". " + strings.TrimSuffix(item.Fit.Ask, ".") + ". Import with --take " + item.Thing.Key
 		case item.Thing.Secret && !item.Take:

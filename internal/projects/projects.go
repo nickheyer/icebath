@@ -27,10 +27,6 @@ type Project struct {
 	Name string `json:"name"`
 	// Description summarizes the project purpose.
 	Description string `json:"description,omitempty"`
-	// Icon is an optional short prefix such as an emoji.
-	Icon string `json:"icon,omitempty"`
-	// Color is an optional accent color such as #4f8cff.
-	Color string `json:"color,omitempty"`
 	// Folders lists workspace paths in order, with the main folder first.
 	Folders []Folder  `json:"folders"`
 	Created time.Time `json:"created_at"`
@@ -53,14 +49,6 @@ func (p Project) Main() string {
 		return ""
 	}
 	return p.Folders[0].Path
-}
-
-// Title returns the project name prefixed with its icon if set.
-func (p Project) Title() string {
-	if p.Icon == "" {
-		return p.Name
-	}
-	return p.Icon + " " + p.Name
 }
 
 // paths returns the project's folder paths with the main folder first.

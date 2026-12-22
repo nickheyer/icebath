@@ -242,9 +242,9 @@ func TestFingerprintVectors(t *testing.T) {
 	}{
 		{"mutation receipt key", "s-key", map[string]any{"principal": "principal-a", "request": "req-key"},
 			`{"payload":{"principal":"principal-a","request":"req-key"},"target":"s-key"}`},
-		{"mutation digest", "s-key", map[string]any{"operation": "sidebar", "payload": map[string]any{"pinned": true},
+		{"mutation digest", "s-key", map[string]any{"operation": "mark", "payload": map[string]any{"pinned": true},
 			"expected_revision": int64(0)},
-			`{"payload":{"expected_revision":0,"operation":"sidebar","payload":{"pinned":true}},"target":"s-key"}`},
+			`{"payload":{"expected_revision":0,"operation":"mark","payload":{"pinned":true}},"target":"s-key"}`},
 		{"chat pick digest", "s-pick", map[string]any{"operation": "model", "payload": map[string]any{"model": "model-a"},
 			"expected_revision": int64(0), "expected_generation": int64(0)},
 			`{"payload":{"expected_generation":0,"expected_revision":0,"operation":"model","payload":{"model":"model-a"}},` +

@@ -68,135 +68,154 @@ const (
 var (
 	projectServiceListSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_projects_v1_projects_proto.Services().ByName("ProjectService").Methods().ByName("List"),
-			Procedure:  ProjectServiceListProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_projects_v1_projects_proto.Services().ByName("ProjectService").Methods().ByName("List"),
+			Procedure:        ProjectServiceListProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	projectServiceCreateSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_projects_v1_projects_proto.Services().ByName("ProjectService").Methods().ByName("Create"),
-			Procedure:  ProjectServiceCreateProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_projects_v1_projects_proto.Services().ByName("ProjectService").Methods().ByName("Create"),
+			Procedure:        ProjectServiceCreateProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	projectServiceChangeSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_projects_v1_projects_proto.Services().ByName("ProjectService").Methods().ByName("Change"),
-			Procedure:  ProjectServiceChangeProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_projects_v1_projects_proto.Services().ByName("ProjectService").Methods().ByName("Change"),
+			Procedure:        ProjectServiceChangeProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	projectServiceAddFolderSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_projects_v1_projects_proto.Services().ByName("ProjectService").Methods().ByName("AddFolder"),
-			Procedure:  ProjectServiceAddFolderProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_projects_v1_projects_proto.Services().ByName("ProjectService").Methods().ByName("AddFolder"),
+			Procedure:        ProjectServiceAddFolderProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	projectServiceRemoveFolderSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_projects_v1_projects_proto.Services().ByName("ProjectService").Methods().ByName("RemoveFolder"),
-			Procedure:  ProjectServiceRemoveFolderProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_projects_v1_projects_proto.Services().ByName("ProjectService").Methods().ByName("RemoveFolder"),
+			Procedure:        ProjectServiceRemoveFolderProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	projectServiceMainFolderSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_projects_v1_projects_proto.Services().ByName("ProjectService").Methods().ByName("MainFolder"),
-			Procedure:  ProjectServiceMainFolderProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_projects_v1_projects_proto.Services().ByName("ProjectService").Methods().ByName("MainFolder"),
+			Procedure:        ProjectServiceMainFolderProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	projectServiceLabelSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_projects_v1_projects_proto.Services().ByName("ProjectService").Methods().ByName("Label"),
-			Procedure:  ProjectServiceLabelProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_projects_v1_projects_proto.Services().ByName("ProjectService").Methods().ByName("Label"),
+			Procedure:        ProjectServiceLabelProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	projectServiceArchiveSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_projects_v1_projects_proto.Services().ByName("ProjectService").Methods().ByName("Archive"),
-			Procedure:  ProjectServiceArchiveProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_projects_v1_projects_proto.Services().ByName("ProjectService").Methods().ByName("Archive"),
+			Procedure:        ProjectServiceArchiveProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	projectServiceDeleteSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_projects_v1_projects_proto.Services().ByName("ProjectService").Methods().ByName("Delete"),
-			Procedure:  ProjectServiceDeleteProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_projects_v1_projects_proto.Services().ByName("ProjectService").Methods().ByName("Delete"),
+			Procedure:        ProjectServiceDeleteProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	projectServiceUseSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_projects_v1_projects_proto.Services().ByName("ProjectService").Methods().ByName("Use"),
-			Procedure:  ProjectServiceUseProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_projects_v1_projects_proto.Services().ByName("ProjectService").Methods().ByName("Use"),
+			Procedure:        ProjectServiceUseProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	projectServiceEnterSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_projects_v1_projects_proto.Services().ByName("ProjectService").Methods().ByName("Enter"),
-			Procedure:  ProjectServiceEnterProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_projects_v1_projects_proto.Services().ByName("ProjectService").Methods().ByName("Enter"),
+			Procedure:        ProjectServiceEnterProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	projectServiceBindSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_projects_v1_projects_proto.Services().ByName("ProjectService").Methods().ByName("Bind"),
-			Procedure:  ProjectServiceBindProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_projects_v1_projects_proto.Services().ByName("ProjectService").Methods().ByName("Bind"),
+			Procedure:        ProjectServiceBindProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	projectServiceCommandSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_projects_v1_projects_proto.Services().ByName("ProjectService").Methods().ByName("Command"),
-			Procedure:  ProjectServiceCommandProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_projects_v1_projects_proto.Services().ByName("ProjectService").Methods().ByName("Command"),
+			Procedure:        ProjectServiceCommandProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	projectServiceTreeSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_projects_v1_projects_proto.Services().ByName("ProjectService").Methods().ByName("Tree"),
-			Procedure:  ProjectServiceTreeProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_projects_v1_projects_proto.Services().ByName("ProjectService").Methods().ByName("Tree"),
+			Procedure:        ProjectServiceTreeProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	projectServiceSessionsSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_projects_v1_projects_proto.Services().ByName("ProjectService").Methods().ByName("Sessions"),
-			Procedure:  ProjectServiceSessionsProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_projects_v1_projects_proto.Services().ByName("ProjectService").Methods().ByName("Sessions"),
+			Procedure:        ProjectServiceSessionsProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	projectServiceLocateSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_projects_v1_projects_proto.Services().ByName("ProjectService").Methods().ByName("Locate"),
-			Procedure:  ProjectServiceLocateProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_projects_v1_projects_proto.Services().ByName("ProjectService").Methods().ByName("Locate"),
+			Procedure:        ProjectServiceLocateProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	projectServiceFactsSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_projects_v1_projects_proto.Services().ByName("ProjectService").Methods().ByName("Facts"),
-			Procedure:  ProjectServiceFactsProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_projects_v1_projects_proto.Services().ByName("ProjectService").Methods().ByName("Facts"),
+			Procedure:        ProjectServiceFactsProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	projectServiceReposSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_projects_v1_projects_proto.Services().ByName("ProjectService").Methods().ByName("Repos"),
-			Procedure:  ProjectServiceReposProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_projects_v1_projects_proto.Services().ByName("ProjectService").Methods().ByName("Repos"),
+			Procedure:        ProjectServiceReposProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	projectServiceRecordSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_projects_v1_projects_proto.Services().ByName("ProjectService").Methods().ByName("Record"),
-			Procedure:  ProjectServiceRecordProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_projects_v1_projects_proto.Services().ByName("ProjectService").Methods().ByName("Record"),
+			Procedure:        ProjectServiceRecordProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 )
@@ -205,31 +224,39 @@ var (
 type ProjectServiceClient interface {
 	// Lists local projects, active profile/session projects, and bindable task boards.
 	List(context.Context, *v1.ListRequest) (*v1.ListResponse, error)
-	// Creates a project and optionally activates it for the profile and session.
+	// Creates a project and optionally activates it for the profile and session. A request sent again with the same request_id gets the
+	// first answer and does nothing twice.
 	Create(context.Context, *v1.CreateRequest) (*v1.ChangeResponse, error)
-	// Updates a project's name, description, or icon.
+	// Updates a project's name or description.
 	Change(context.Context, *v1.ChangeRequest) (*v1.ChangeResponse, error)
-	// Adds a folder to a project, optionally setting it as the main folder.
+	// Adds a folder to a project, optionally setting it as the main folder. A request sent again with the same request_id gets the first
+	// answer and does nothing twice.
 	AddFolder(context.Context, *v1.FolderRequest) (*v1.ChangeResponse, error)
-	// Removes a folder association from a project without deleting the directory on disk.
+	// Removes a folder association from a project without deleting the directory on disk. A request sent again with the same request_id
+	// gets the first answer and does nothing twice.
 	RemoveFolder(context.Context, *v1.FolderRequest) (*v1.ChangeResponse, error)
-	// Promotes an existing project folder to be the main folder.
+	// Promotes an existing project folder to be the main folder. A request sent again with the same request_id gets the first answer and
+	// does nothing twice.
 	MainFolder(context.Context, *v1.FolderRequest) (*v1.ChangeResponse, error)
-	// Sets or clears a label on a project folder.
+	// Sets or clears a label on a project folder. A request sent again with the same request_id gets the first answer and does nothing
+	// twice.
 	Label(context.Context, *v1.FolderRequest) (*v1.ChangeResponse, error)
-	// Archives or restores a project.
+	// Archives or restores a project. A request sent again with the same request_id gets the first answer and does nothing twice.
 	Archive(context.Context, *v1.ArchiveRequest) (*v1.ChangeResponse, error)
-	// Permanently deletes an archived project.
+	// Permanently deletes an archived project. A request sent again with the same request_id gets the first answer and does nothing twice.
 	Delete(context.Context, *v1.DeleteRequest) (*v1.ChangeResponse, error)
-	// Sets the default project for new profile sessions and moves the given session into it.
+	// Sets the default project for new profile sessions and moves the given session into it. A request sent again with the same
+	// request_id gets the first answer and does nothing twice.
 	Use(context.Context, *v1.UseRequest) (*v1.ChangeResponse, error)
-	// Moves a session into a project's main folder.
+	// Moves a session into a project's main folder. A request sent again with the same request_id gets the first answer and does nothing
+	// twice.
 	Enter(context.Context, *v1.EnterRequest) (*v1.ChangeResponse, error)
 	// Associates or disassociates a task board with a project.
 	Bind(context.Context, *v1.BindRequest) (*v1.ChangeResponse, error)
-	// Executes a /projects slash command and returns its output.
+	// Executes a /projects slash command and returns its output. A request sent again with the same request_id gets the first answer and
+	// does nothing twice.
 	Command(context.Context, *v1.CommandRequest) (*v1.CommandResponse, error)
-	// Builds the project, repository, lane, and session tree for sidebars, optionally paging each project's sessions.
+	// Builds the tree of projects, repositories, lanes, and sessions, optionally paging each project's sessions.
 	Tree(context.Context, *v1.TreeRequest) (*v1.TreeResponse, error)
 	// Returns one project's tree node with every lane filled, paged with a cursor when a page size or cursor is given.
 	Sessions(context.Context, *v1.SessionsRequest) (*v1.SessionsResponse, error)
@@ -254,31 +281,39 @@ func NewProjectServiceClient(client *connect.Client) ProjectServiceClient {
 type ProjectServiceHandler interface {
 	// Lists local projects, active profile/session projects, and bindable task boards.
 	List(context.Context, *v1.ListRequest) (*v1.ListResponse, error)
-	// Creates a project and optionally activates it for the profile and session.
+	// Creates a project and optionally activates it for the profile and session. A request sent again with the same request_id gets the
+	// first answer and does nothing twice.
 	Create(context.Context, *v1.CreateRequest) (*v1.ChangeResponse, error)
-	// Updates a project's name, description, or icon.
+	// Updates a project's name or description.
 	Change(context.Context, *v1.ChangeRequest) (*v1.ChangeResponse, error)
-	// Adds a folder to a project, optionally setting it as the main folder.
+	// Adds a folder to a project, optionally setting it as the main folder. A request sent again with the same request_id gets the first
+	// answer and does nothing twice.
 	AddFolder(context.Context, *v1.FolderRequest) (*v1.ChangeResponse, error)
-	// Removes a folder association from a project without deleting the directory on disk.
+	// Removes a folder association from a project without deleting the directory on disk. A request sent again with the same request_id
+	// gets the first answer and does nothing twice.
 	RemoveFolder(context.Context, *v1.FolderRequest) (*v1.ChangeResponse, error)
-	// Promotes an existing project folder to be the main folder.
+	// Promotes an existing project folder to be the main folder. A request sent again with the same request_id gets the first answer and
+	// does nothing twice.
 	MainFolder(context.Context, *v1.FolderRequest) (*v1.ChangeResponse, error)
-	// Sets or clears a label on a project folder.
+	// Sets or clears a label on a project folder. A request sent again with the same request_id gets the first answer and does nothing
+	// twice.
 	Label(context.Context, *v1.FolderRequest) (*v1.ChangeResponse, error)
-	// Archives or restores a project.
+	// Archives or restores a project. A request sent again with the same request_id gets the first answer and does nothing twice.
 	Archive(context.Context, *v1.ArchiveRequest) (*v1.ChangeResponse, error)
-	// Permanently deletes an archived project.
+	// Permanently deletes an archived project. A request sent again with the same request_id gets the first answer and does nothing twice.
 	Delete(context.Context, *v1.DeleteRequest) (*v1.ChangeResponse, error)
-	// Sets the default project for new profile sessions and moves the given session into it.
+	// Sets the default project for new profile sessions and moves the given session into it. A request sent again with the same
+	// request_id gets the first answer and does nothing twice.
 	Use(context.Context, *v1.UseRequest) (*v1.ChangeResponse, error)
-	// Moves a session into a project's main folder.
+	// Moves a session into a project's main folder. A request sent again with the same request_id gets the first answer and does nothing
+	// twice.
 	Enter(context.Context, *v1.EnterRequest) (*v1.ChangeResponse, error)
 	// Associates or disassociates a task board with a project.
 	Bind(context.Context, *v1.BindRequest) (*v1.ChangeResponse, error)
-	// Executes a /projects slash command and returns its output.
+	// Executes a /projects slash command and returns its output. A request sent again with the same request_id gets the first answer and
+	// does nothing twice.
 	Command(context.Context, *v1.CommandRequest) (*v1.CommandResponse, error)
-	// Builds the project, repository, lane, and session tree for sidebars, optionally paging each project's sessions.
+	// Builds the tree of projects, repositories, lanes, and sessions, optionally paging each project's sessions.
 	Tree(context.Context, *v1.TreeRequest) (*v1.TreeResponse, error)
 	// Returns one project's tree node with every lane filled, paged with a cursor when a page size or cursor is given.
 	Sessions(context.Context, *v1.SessionsRequest) (*v1.SessionsResponse, error)

@@ -39,7 +39,7 @@ const guide = "**/trajectory** - export session trajectories for training and co
 	"  `show <id>`                Show a job's details and metrics\n" +
 	"  `stop <id>`, `continue <id>`, `remove <id>`  Manage a compression job\n" +
 	"\n" +
-	"Use /trajectory help <command> for syntax, or manage trajectories on the Trajectories screen. /save trajectory exports the current session."
+	"Use /trajectory help <command> for syntax. /save trajectory exports the current session."
 
 type verb struct {
 	name, usage, help string
@@ -203,8 +203,8 @@ func (v *Verbs) compress(c *call) (string, error) {
 	if job.Dry {
 		verb = "Planning compression for"
 	}
-	return fmt.Sprintf("%s %s (job %s). Check progress with /trajectory show %s or on the Trajectories screen.", verb, filepath.Clean(job.Input),
-		job.ID, job.ID), nil
+	return fmt.Sprintf("%s %s (job %s). Check progress with /trajectory show %s, and stop it with /trajectory stop %s.", verb,
+		filepath.Clean(job.Input), job.ID, job.ID, job.ID), nil
 }
 
 // line formats a one-line summary for a compression job.

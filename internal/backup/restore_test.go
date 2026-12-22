@@ -139,7 +139,7 @@ func TestRestoreWritesNothingThroughALinkToAProtectedFile(t *testing.T) {
 		at := filepath.Join(b.root(), "redir")
 		err := os.Symlink("backups", at)
 		if err != nil && fsx.LinkRefused(err) {
-			err = fsx.Junction(b.own(), at)
+			err = fsx.LinkJunction(b.own(), "", at)
 		}
 		if errors.Is(err, errors.ErrUnsupported) {
 			t.Skip("neither a symbolic link nor a junction can be made here")
@@ -213,7 +213,7 @@ func TestRestoreWritesNothingThroughALinkToAProtectedFile(t *testing.T) {
 		}
 		err = os.Symlink(filepath.FromSlash("../../backups"), redir)
 		if err != nil && fsx.LinkRefused(err) {
-			err = fsx.Junction(b.own(), redir)
+			err = fsx.LinkJunction(b.own(), "", redir)
 		}
 		if errors.Is(err, errors.ErrUnsupported) {
 			t.Skip("neither a symbolic link nor a junction can be made here")
@@ -331,7 +331,8 @@ func TestRestoreLeavesDestinationLinkUntilFileIsReady(t *testing.T) {
 		if why := b.put(t.Context(), src, writing{part: b.root(), at: at, entry: Entry{Name: "alias", Link: "notes"}}, false, false, u); why != "" {
 			t.Fatal(why)
 		}
-		if got, err := os.ReadFile(at); err != nil || string(got) != "pointed at" || !slices.Equal(u.stood, []string{"alias: linked as a copy"}) {
+		if got, err := os.ReadFile(at); err != nil || string(got) != "pointed at" ||
+			!slices.Equal(u.stood, []KeptFile{{Member: "alias", How: KeptCopy}}) {
 			t.Fatalf("link to a file restored as %q, %v, noted %v", got, err, u.stood)
 		}
 		joint := filepath.Join(b.root(), "shortcut")
@@ -343,7 +344,7 @@ func TestRestoreLeavesDestinationLinkUntilFileIsReady(t *testing.T) {
 			return
 		}
 		if got, err := os.ReadFile(filepath.Join(joint, "inner")); why != "" || err != nil || string(got) != "pointed at" ||
-			!slices.Contains(u.stood, "shortcut: linked as a junction") {
+			!slices.Contains(u.stood, KeptFile{Member: "shortcut", How: KeptJunction}) {
 			t.Fatalf("link to a folder restored with %q: %q, %v, noted %v", why, got, err, u.stood)
 		}
 		return
@@ -583,8 +584,8 @@ func TestLinkFailurePreservesExistingFile(t *testing.T) {
 	secretDst := filepath.Join(b.root(), "secret.dst")
 	wSecret := writing{part: b.root(), at: secretDst, entry: Entry{Name: "shared/secret.dst", Link: "secret.src", Kind: Secret.String()}}
 	note, why := stand(wSecret, errors.New("privilege not held"))
-	if why != "" || note != asCopy {
-		t.Fatalf("stand(secret) = (%q, %q), want (%q, \"\")", note, why, asCopy)
+	if why != "" || note != KeptCopy {
+		t.Fatalf("stand(secret) = (%q, %q), want (%q, \"\")", note, why, KeptCopy)
 	}
 	unchanged(t, secretDst, []byte("top-secret"))
 	if runtime.GOOS != "windows" {
@@ -615,7 +616,7 @@ func TestRestoreReplacesJunctionAndRejectsDatabaseJunctionOnWindows(t *testing.T
 		t.Fatal(err)
 	}
 	junc := filepath.Join(b.root(), "live-junc")
-	if err := fsx.Junction(targetDir, junc); err != nil {
+	if err := fsx.LinkJunction(targetDir, "", junc); err != nil {
 		t.Skipf("junctions unavailable: %v", err)
 	}
 	body := []byte("replaced")
@@ -635,7 +636,7 @@ func TestRestoreReplacesJunctionAndRejectsDatabaseJunctionOnWindows(t *testing.T
 		t.Fatal(err)
 	}
 	brokenJunc := filepath.Join(b.root(), "broken-junc")
-	if err := fsx.Junction(vanish, brokenJunc); err != nil {
+	if err := fsx.LinkJunction(vanish, "", brokenJunc); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Remove(vanish); err != nil {
@@ -657,7 +658,7 @@ func TestRestoreReplacesJunctionAndRejectsDatabaseJunctionOnWindows(t *testing.T
 			t.Fatal(err)
 		}
 		dst := filepath.Join(b.root(), name+".db")
-		if err := fsx.Junction(dir, dst); err != nil {
+		if err := fsx.LinkJunction(dir, "", dst); err != nil {
 			t.Fatal(err)
 		}
 		if makeTarget {
@@ -895,8 +896,8 @@ func TestUnparkLeavesProtectedLocalFile(t *testing.T) {
 		t.Fatalf("Restore = (%+v, %v), want clean restore with protected file kept", out, err)
 	}
 	unchanged(t, keyFile, []byte("live-local-key"))
-	if !slices.Contains(out.Kept, "outside/home/notes/local.key: preserved local file") {
-		t.Fatalf("out.Kept = %v, want preserved local file line for local.key", out.Kept)
+	if !slices.Contains(out.Kept, KeptFile{Member: "outside/home/notes/local.key", How: KeptLocal}) {
+		t.Fatalf("out.Kept = %v, want local.key kept as the local file", out.Kept)
 	}
 	if fsx.Lexists(filepath.Join(b.root(), parkedPart)) {
 		t.Fatal("staged copy was left behind for preserved local file")
@@ -1374,8 +1375,8 @@ func TestStandCopiesAndRefusesTargets(t *testing.T) {
 	}
 	alias := filepath.Join(root, "alias")
 	note, why := stand(writing{part: root, at: alias, entry: Entry{Name: "alias", Link: "notes"}}, refused)
-	if note != asCopy || why != "" {
-		t.Fatalf("stand(file) = (%q, %q), want (%q, \"\")", note, why, asCopy)
+	if note != KeptCopy || why != "" {
+		t.Fatalf("stand(file) = (%q, %q), want (%q, \"\")", note, why, KeptCopy)
 	}
 	unchanged(t, alias, []byte("hello-notes"))
 	if info, err := os.Lstat(alias); err != nil || !info.Mode().IsRegular() {
@@ -1515,11 +1516,11 @@ func TestRestorePutsLinkMembersAfterTargets(t *testing.T) {
 }
 
 func TestRelinkedCountsAndFormatsLines(t *testing.T) {
-	local, sentence := Relinked([]string{
-		"a: preserved local file",
-		"b: linked as a copy",
-		"c: linked as a junction",
-		"d: linked as a copy",
+	local, sentence := Relinked([]KeptFile{
+		{Member: "a", How: KeptLocal},
+		{Member: "b", How: KeptCopy},
+		{Member: "c", How: KeptJunction},
+		{Member: "d", How: KeptCopy},
 	})
 	if local != 1 {
 		t.Fatalf("Relinked local count = %d, want 1", local)
@@ -1529,7 +1530,7 @@ func TestRelinkedCountsAndFormatsLines(t *testing.T) {
 			t.Fatalf("Relinked sentence = %q, want %q", sentence, want)
 		}
 	}
-	if n, s := Relinked([]string{"a: preserved local file"}); n != 1 || s != "" {
+	if n, s := Relinked([]KeptFile{{Member: "a", How: KeptLocal}}); n != 1 || s != "" {
 		t.Fatalf("Relinked(1 preserved) = (%d, %q), want (1, \"\")", n, s)
 	}
 	if n, s := Relinked(nil); n != 0 || s != "" {

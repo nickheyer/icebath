@@ -27,7 +27,7 @@ func (s *service) Unwell(context.Context) []server.Problem {
 		}
 	}
 	if health, ok := store.(sessions.Health); ok && health.State() == sessions.StateCorrupt {
-		return []server.Problem{{Name: name, Title: title, Why: "The session database has structural damage. Run Repair in /storage, " +
+		return []server.Problem{{Name: name, Title: title, Why: "The session database has structural damage. Run /storage repair, " +
 			"which makes a backup first."}}
 	}
 	return nil

@@ -63,6 +63,10 @@ func newSubagentFixture(t *testing.T) *subagentFixture {
 	if err := cfg.Use("default"); err != nil {
 		t.Fatal(err)
 	}
+	// The store writes without waiting for the disk, as openTestStore's does.
+	if err := cfg.Set(sqliteconfig.Synchronous, "OFF"); err != nil {
+		t.Fatal(err)
+	}
 	opened, err := host.Of(cfg)
 	if err != nil {
 		t.Fatal(err)

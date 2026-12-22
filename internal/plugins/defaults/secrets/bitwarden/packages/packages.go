@@ -1,4 +1,3 @@
-// Package packages declares external CLI binaries required by the Bitwarden secret store.
 package packages
 
 import (
@@ -9,10 +8,11 @@ import (
 	"strings"
 
 	"github.com/nickheyer/icebath/v2/internal/packages"
+	bitwardenconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/secrets/bitwarden/config"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// Bws is the package name for the Bitwarden Secrets Manager CLI.
+// Bws is the package name of bws, the program of Bitwarden Secrets Manager.
 const Bws = "bws"
 
 //go:embed lock.json
@@ -25,7 +25,7 @@ func Register(registry *packages.Registry) {
 // bws defines the bws package using Linux static musl and macOS universal builds. Android is unsupported.
 func bws(pin packages.Pin) packages.Package {
 	return packages.Package{
-		Name: Bws, About: "Reads API keys from Bitwarden", Feature: "Secret stores", Ecosystem: "crates.io", Pin: pin, Optional: true,
+		Name: Bws, About: "Reads API keys from Bitwarden", Feature: "Secret stores", Section: bitwardenconfig.Key, Ecosystem: "crates.io", Pin: pin, Optional: true,
 		Gaps:   map[string]string{packages.Android: "Bitwarden does not publish a bws build for Android."},
 		Binary: map[string]string{"posix": "bws", "win32": "bws.exe"},
 		URLs: func(version, target string) ([]string, error) {

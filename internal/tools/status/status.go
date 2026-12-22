@@ -32,7 +32,7 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	titles := tools.Groups(defs)
 	row := status.Row{Label: "Tools", Value: strs.Count(len(defs), "tool")}
 	off := 0
-	// Group tools by their UI title and count disabled tools per group.
+	// Group tools by their group heading and count disabled tools per group.
 	var groups []string
 	count, turned := map[string]int{}, map[string]int{}
 	for _, def := range defs {

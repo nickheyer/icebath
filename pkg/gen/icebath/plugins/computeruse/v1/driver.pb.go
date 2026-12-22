@@ -22,20 +22,22 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
-// Computer use driver provided by an extension, registered under the grant "computer_use" and selected by name as the computer use driver.
-// An extension built with extensionsdk registers it as an extensionsdk.Kind whose Spec is this message and whose Serve answers the
-// requests below; its manifest lists "computer_use" under grants.kinds. The name "cua" is reserved for the built-in driver.
+// Computer use driver provided by an extension, registered under the grant "computer_use" and selected by name as the computer use
+// driver. An extension built with extensionsdk registers it as an extensionsdk.Kind whose Spec is this message and whose Serve answers
+// the requests below. Its manifest lists "computer_use" under grants.kinds. The name "cua" is reserved for the built-in driver.
 // The extension answers DriverOpen (returns DriverOpened), DriverClose (returns DriverClosed), DriverCapture (returns DriverScreen),
-// DriverAct (returns DriverOutcome) and DriverList (returns DriverListing). It answers DriverCheck (returns DriverReady) when checks is set,
-// and DriverDoctor (returns DriverReport) when doctor is set. An action the driver cannot perform returns DriverOutcome with ok false and
-// code "unsupported_action" instead of failing the call. A request naming a handle the driver does not know, as after the extension
-// restarted, fails with the UNKNOWN error code: icebath then opens a new session and repeats captures, listings, focus_app and wait,
-// while other actions report code "driver_restarted" so the agent captures again.
+// DriverAct (returns DriverOutcome) and DriverList (returns DriverListing). It answers DriverCheck (returns DriverReady) when checks is
+// set, and DriverDoctor (returns DriverReport) when doctor is set. An action the driver cannot perform returns DriverOutcome with ok
+// false and code "unsupported_action" instead of failing the call. A request naming a handle the driver does not know, as after the
+// extension restarted, fails with the UNKNOWN error code: icebath then opens a new session and repeats captures, listings, focus_app
+// and wait, while other actions report code "driver_restarted" so the agent captures again.
 type Driver struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Value that selects this driver, its picker title, and a one-line summary.
-	Name  string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	// Value of the Driver setting that selects this driver.
+	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	// Human-readable name of the driver, offered in the Driver setting's picker.
 	Title string `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
+	// One-line summary of the driver.
 	About string `protobuf:"bytes,3,opt,name=about,proto3" json:"about,omitempty"`
 	// Environment or config variables that must be set before the driver is offered.
 	Needs []string `protobuf:"bytes,4,rep,name=needs,proto3" json:"needs,omitempty"`
@@ -119,12 +121,13 @@ func (x *Driver) GetDoctor() bool {
 	return false
 }
 
-// Opens a driver session for one icebath session. Mode is "standard", "bounded" (limited by the capability file), or "unrestricted"
-// (approvals are bypassed for the session).
+// Opens a driver session for one icebath session.
 type DriverOpen struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Session string                 `protobuf:"bytes,1,opt,name=session,proto3" json:"session,omitempty"`
-	Mode    string                 `protobuf:"bytes,2,opt,name=mode,proto3" json:"mode,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// ID of the icebath session the driver session serves.
+	Session string `protobuf:"bytes,1,opt,name=session,proto3" json:"session,omitempty"`
+	// Permission mode: "standard", "bounded" (limited by the capability file), or "unrestricted" (approvals are bypassed for the session).
+	Mode string `protobuf:"bytes,2,opt,name=mode,proto3" json:"mode,omitempty"`
 	// Capability file path for the bounded and unrestricted modes, or empty when none is configured. Bounded actions stay within it, and
 	// an unrestricted session keeps it as a ceiling.
 	Manifest      string `protobuf:"bytes,3,opt,name=manifest,proto3" json:"manifest,omitempty"`
@@ -183,6 +186,7 @@ func (x *DriverOpen) GetManifest() string {
 	return ""
 }
 
+// The driver session that DriverOpen opened.
 type DriverOpened struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Handle passed back on every later request for this session.
@@ -228,9 +232,11 @@ func (x *DriverOpened) GetHandle() string {
 	return ""
 }
 
+// Closes a driver session.
 type DriverClose struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Handle        string                 `protobuf:"bytes,1,opt,name=handle,proto3" json:"handle,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Handle of the session to close.
+	Handle        string `protobuf:"bytes,1,opt,name=handle,proto3" json:"handle,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -272,6 +278,7 @@ func (x *DriverClose) GetHandle() string {
 	return ""
 }
 
+// Answer to DriverClose.
 type DriverClosed struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	unknownFields protoimpl.UnknownFields
@@ -308,16 +315,19 @@ func (*DriverClosed) Descriptor() ([]byte, []int) {
 	return file_icebath_plugins_computeruse_v1_driver_proto_rawDescGZIP(), []int{4}
 }
 
-// Captures a window and makes it the target for later input. Mode is "som" (screenshot with numbered elements), "vision" (screenshot only),
-// or "ax" (element list only). App selects a window by app name ("screen" for the whole display, "desktop" for the desktop shell); a
-// positive pid and window_id together select an exact window.
+// Captures a window and makes it the target for later input.
 type DriverCapture struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Handle        string                 `protobuf:"bytes,1,opt,name=handle,proto3" json:"handle,omitempty"`
-	Mode          string                 `protobuf:"bytes,2,opt,name=mode,proto3" json:"mode,omitempty"`
-	App           string                 `protobuf:"bytes,3,opt,name=app,proto3" json:"app,omitempty"`
-	Pid           int64                  `protobuf:"varint,4,opt,name=pid,proto3" json:"pid,omitempty"`
-	WindowId      int64                  `protobuf:"varint,5,opt,name=window_id,json=windowId,proto3" json:"window_id,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Handle of the driver session.
+	Handle string `protobuf:"bytes,1,opt,name=handle,proto3" json:"handle,omitempty"`
+	// Capture mode: "som" (screenshot with numbered elements), "vision" (screenshot only), or "ax" (element list only).
+	Mode string `protobuf:"bytes,2,opt,name=mode,proto3" json:"mode,omitempty"`
+	// App whose window is captured, by app name; "screen" for the whole display and "desktop" for the desktop shell.
+	App string `protobuf:"bytes,3,opt,name=app,proto3" json:"app,omitempty"`
+	// Process ID of an exact window, positive and given together with window_id.
+	Pid int64 `protobuf:"varint,4,opt,name=pid,proto3" json:"pid,omitempty"`
+	// Window ID of an exact window, positive and given together with pid.
+	WindowId      int64 `protobuf:"varint,5,opt,name=window_id,json=windowId,proto3" json:"window_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -387,18 +397,25 @@ func (x *DriverCapture) GetWindowId() int64 {
 	return 0
 }
 
+// Result of a capture.
 type DriverScreen struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Mode  string                 `protobuf:"bytes,1,opt,name=mode,proto3" json:"mode,omitempty"`
-	// Screenshot size in pixels.
-	Width  int32 `protobuf:"varint,2,opt,name=width,proto3" json:"width,omitempty"`
+	// Capture mode the driver used.
+	Mode string `protobuf:"bytes,1,opt,name=mode,proto3" json:"mode,omitempty"`
+	// Screenshot width in pixels.
+	Width int32 `protobuf:"varint,2,opt,name=width,proto3" json:"width,omitempty"`
+	// Screenshot height in pixels.
 	Height int32 `protobuf:"varint,3,opt,name=height,proto3" json:"height,omitempty"`
-	// Encoded screenshot and its MIME type, empty when the mode carries no image.
-	Image       []byte           `protobuf:"bytes,4,opt,name=image,proto3" json:"image,omitempty"`
-	Mime        string           `protobuf:"bytes,5,opt,name=mime,proto3" json:"mime,omitempty"`
-	Elements    []*DriverElement `protobuf:"bytes,6,rep,name=elements,proto3" json:"elements,omitempty"`
-	App         string           `protobuf:"bytes,7,opt,name=app,proto3" json:"app,omitempty"`
-	WindowTitle string           `protobuf:"bytes,8,opt,name=window_title,json=windowTitle,proto3" json:"window_title,omitempty"`
+	// Encoded screenshot, empty when the mode carries no image.
+	Image []byte `protobuf:"bytes,4,opt,name=image,proto3" json:"image,omitempty"`
+	// MIME type of the screenshot, such as "image/png", empty when the mode carries no image.
+	Mime string `protobuf:"bytes,5,opt,name=mime,proto3" json:"mime,omitempty"`
+	// Interactable elements found in the window.
+	Elements []*DriverElement `protobuf:"bytes,6,rep,name=elements,proto3" json:"elements,omitempty"`
+	// App the captured window belongs to.
+	App string `protobuf:"bytes,7,opt,name=app,proto3" json:"app,omitempty"`
+	// Title of the captured window.
+	WindowTitle string `protobuf:"bytes,8,opt,name=window_title,json=windowTitle,proto3" json:"window_title,omitempty"`
 	// Guidance added to the capture summary, such as how to reach interactive elements.
 	Note string `protobuf:"bytes,9,opt,name=note,proto3" json:"note,omitempty"`
 	// Element limit the driver stopped its walk at, or 0 when the walk was not limited.
@@ -516,20 +533,29 @@ func (x *DriverScreen) GetTarget() *DriverTarget {
 	return nil
 }
 
-// Interactable element from a capture. Bounds are in screen pixels; zero bounds mean the geometry is unknown.
+// Interactable element from a capture. Bounds are in screen pixels. Zero bounds mean the geometry is unknown.
 type DriverElement struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Element number shown on the screenshot, starting at 1.
-	Index         int32  `protobuf:"varint,1,opt,name=index,proto3" json:"index,omitempty"`
-	Role          string `protobuf:"bytes,2,opt,name=role,proto3" json:"role,omitempty"`
-	Label         string `protobuf:"bytes,3,opt,name=label,proto3" json:"label,omitempty"`
-	X             int32  `protobuf:"varint,4,opt,name=x,proto3" json:"x,omitempty"`
-	Y             int32  `protobuf:"varint,5,opt,name=y,proto3" json:"y,omitempty"`
-	Width         int32  `protobuf:"varint,6,opt,name=width,proto3" json:"width,omitempty"`
-	Height        int32  `protobuf:"varint,7,opt,name=height,proto3" json:"height,omitempty"`
-	App           string `protobuf:"bytes,8,opt,name=app,proto3" json:"app,omitempty"`
-	Pid           int64  `protobuf:"varint,9,opt,name=pid,proto3" json:"pid,omitempty"`
-	WindowId      int64  `protobuf:"varint,10,opt,name=window_id,json=windowId,proto3" json:"window_id,omitempty"`
+	// Element number marked on the screenshot, starting at 1.
+	Index int32 `protobuf:"varint,1,opt,name=index,proto3" json:"index,omitempty"`
+	// Accessibility role, such as "button".
+	Role string `protobuf:"bytes,2,opt,name=role,proto3" json:"role,omitempty"`
+	// Accessible name or text of the element.
+	Label string `protobuf:"bytes,3,opt,name=label,proto3" json:"label,omitempty"`
+	// Left edge in screen pixels.
+	X int32 `protobuf:"varint,4,opt,name=x,proto3" json:"x,omitempty"`
+	// Top edge in screen pixels.
+	Y int32 `protobuf:"varint,5,opt,name=y,proto3" json:"y,omitempty"`
+	// Width in screen pixels.
+	Width int32 `protobuf:"varint,6,opt,name=width,proto3" json:"width,omitempty"`
+	// Height in screen pixels.
+	Height int32 `protobuf:"varint,7,opt,name=height,proto3" json:"height,omitempty"`
+	// App the element belongs to.
+	App string `protobuf:"bytes,8,opt,name=app,proto3" json:"app,omitempty"`
+	// Process ID of the element's app.
+	Pid int64 `protobuf:"varint,9,opt,name=pid,proto3" json:"pid,omitempty"`
+	// ID of the window that holds the element.
+	WindowId      int64 `protobuf:"varint,10,opt,name=window_id,json=windowId,proto3" json:"window_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -636,10 +662,13 @@ func (x *DriverElement) GetWindowId() int64 {
 
 // Window that input goes to, with zero pid and window_id when the driver has no target.
 type DriverTarget struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	App           string                 `protobuf:"bytes,1,opt,name=app,proto3" json:"app,omitempty"`
-	Pid           int64                  `protobuf:"varint,2,opt,name=pid,proto3" json:"pid,omitempty"`
-	WindowId      int64                  `protobuf:"varint,3,opt,name=window_id,json=windowId,proto3" json:"window_id,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// App name of the target window.
+	App string `protobuf:"bytes,1,opt,name=app,proto3" json:"app,omitempty"`
+	// Process ID of the target window's app.
+	Pid int64 `protobuf:"varint,2,opt,name=pid,proto3" json:"pid,omitempty"`
+	// Window ID of the target window.
+	WindowId      int64 `protobuf:"varint,3,opt,name=window_id,json=windowId,proto3" json:"window_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -695,37 +724,47 @@ func (x *DriverTarget) GetWindowId() int64 {
 	return 0
 }
 
-// One action on the target window. Action is "click", "double_click", "drag", "scroll", "type", "key", "set_value", "focus_app", or
-// "wait".
+// One action on the target window.
 type DriverAct struct {
-	state  protoimpl.MessageState `protogen:"open.v1"`
-	Handle string                 `protobuf:"bytes,1,opt,name=handle,proto3" json:"handle,omitempty"`
-	Action string                 `protobuf:"bytes,2,opt,name=action,proto3" json:"action,omitempty"`
-	// Element number or coordinate for click, scroll and set_value, and the start of a drag.
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Handle of the driver session.
+	Handle string `protobuf:"bytes,1,opt,name=handle,proto3" json:"handle,omitempty"`
+	// Action: "click", "double_click", "drag", "scroll", "type", "key", "set_value", "focus_app", or "wait".
+	Action string `protobuf:"bytes,2,opt,name=action,proto3" json:"action,omitempty"`
+	// Element number for click, scroll and set_value, and the start of a drag.
 	Element *int32 `protobuf:"varint,3,opt,name=element,proto3,oneof" json:"element,omitempty"`
-	X       *int32 `protobuf:"varint,4,opt,name=x,proto3,oneof" json:"x,omitempty"`
-	Y       *int32 `protobuf:"varint,5,opt,name=y,proto3,oneof" json:"y,omitempty"`
-	// End of a drag by element number or coordinate.
+	// X coordinate for click and scroll, and the start of a drag.
+	X *int32 `protobuf:"varint,4,opt,name=x,proto3,oneof" json:"x,omitempty"`
+	// Y coordinate for click and scroll, and the start of a drag.
+	Y *int32 `protobuf:"varint,5,opt,name=y,proto3,oneof" json:"y,omitempty"`
+	// Element number at the end of a drag.
 	ToElement *int32 `protobuf:"varint,6,opt,name=to_element,json=toElement,proto3,oneof" json:"to_element,omitempty"`
-	ToX       *int32 `protobuf:"varint,7,opt,name=to_x,json=toX,proto3,oneof" json:"to_x,omitempty"`
-	ToY       *int32 `protobuf:"varint,8,opt,name=to_y,json=toY,proto3,oneof" json:"to_y,omitempty"`
-	// Mouse button ("left", "right", "middle"), click count, and held modifier keys.
-	Button    string   `protobuf:"bytes,9,opt,name=button,proto3" json:"button,omitempty"`
-	Count     int32    `protobuf:"varint,10,opt,name=count,proto3" json:"count,omitempty"`
+	// X coordinate at the end of a drag.
+	ToX *int32 `protobuf:"varint,7,opt,name=to_x,json=toX,proto3,oneof" json:"to_x,omitempty"`
+	// Y coordinate at the end of a drag.
+	ToY *int32 `protobuf:"varint,8,opt,name=to_y,json=toY,proto3,oneof" json:"to_y,omitempty"`
+	// Mouse button: "left", "right", or "middle".
+	Button string `protobuf:"bytes,9,opt,name=button,proto3" json:"button,omitempty"`
+	// Click count.
+	Count int32 `protobuf:"varint,10,opt,name=count,proto3" json:"count,omitempty"`
+	// Modifier keys held during the action, such as "shift".
 	Modifiers []string `protobuf:"bytes,11,rep,name=modifiers,proto3" json:"modifiers,omitempty"`
-	// Scroll direction ("up", "down", "left", "right") and wheel ticks.
+	// Scroll direction: "up", "down", "left", or "right".
 	Direction string `protobuf:"bytes,12,opt,name=direction,proto3" json:"direction,omitempty"`
-	Amount    int32  `protobuf:"varint,13,opt,name=amount,proto3" json:"amount,omitempty"`
+	// Scroll amount in wheel ticks.
+	Amount int32 `protobuf:"varint,13,opt,name=amount,proto3" json:"amount,omitempty"`
 	// Text to type, key combination to press (such as "ctrl+s"), or value to set.
 	Text string `protobuf:"bytes,14,opt,name=text,proto3" json:"text,omitempty"`
-	// App to target and whether to raise its window, for focus_app.
-	App   string `protobuf:"bytes,15,opt,name=app,proto3" json:"app,omitempty"`
-	Raise bool   `protobuf:"varint,16,opt,name=raise,proto3" json:"raise,omitempty"`
+	// App to target, for focus_app.
+	App string `protobuf:"bytes,15,opt,name=app,proto3" json:"app,omitempty"`
+	// True to raise the app's window, for focus_app.
+	Raise bool `protobuf:"varint,16,opt,name=raise,proto3" json:"raise,omitempty"`
 	// Seconds to wait, for wait.
 	Seconds float64 `protobuf:"fixed64,17,opt,name=seconds,proto3" json:"seconds,omitempty"`
-	// "background" (default) or "foreground" input delivery, and whether to bring the window to the front first.
-	DeliveryMode  string `protobuf:"bytes,18,opt,name=delivery_mode,json=deliveryMode,proto3" json:"delivery_mode,omitempty"`
-	BringToFront  bool   `protobuf:"varint,19,opt,name=bring_to_front,json=bringToFront,proto3" json:"bring_to_front,omitempty"`
+	// Input delivery: "background" (default) or "foreground".
+	DeliveryMode string `protobuf:"bytes,18,opt,name=delivery_mode,json=deliveryMode,proto3" json:"delivery_mode,omitempty"`
+	// True to bring the window to the front before the input.
+	BringToFront  bool `protobuf:"varint,19,opt,name=bring_to_front,json=bringToFront,proto3" json:"bring_to_front,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -893,15 +932,20 @@ func (x *DriverAct) GetBringToFront() bool {
 	return false
 }
 
-// Result of an action. Ok is transport success only; effect, verified and escalation carry the driver's verdict on whether the input
+// Result of an action. Ok is transport success only. Effect, verified and escalation carry the driver's verdict on whether the input
 // landed.
 type DriverOutcome struct {
-	state    protoimpl.MessageState `protogen:"open.v1"`
-	Ok       bool                   `protobuf:"varint,1,opt,name=ok,proto3" json:"ok,omitempty"`
-	Action   string                 `protobuf:"bytes,2,opt,name=action,proto3" json:"action,omitempty"`
-	Message  string                 `protobuf:"bytes,3,opt,name=message,proto3" json:"message,omitempty"`
-	Meta     *structpb.Struct       `protobuf:"bytes,4,opt,name=meta,proto3" json:"meta,omitempty"`
-	Verified *bool                  `protobuf:"varint,5,opt,name=verified,proto3,oneof" json:"verified,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// True if the driver delivered the input.
+	Ok bool `protobuf:"varint,1,opt,name=ok,proto3" json:"ok,omitempty"`
+	// Action that ran.
+	Action string `protobuf:"bytes,2,opt,name=action,proto3" json:"action,omitempty"`
+	// What happened, in words the agent reads.
+	Message string `protobuf:"bytes,3,opt,name=message,proto3" json:"message,omitempty"`
+	// Driver-specific details of the action.
+	Meta *structpb.Struct `protobuf:"bytes,4,opt,name=meta,proto3" json:"meta,omitempty"`
+	// True if the driver confirmed the input took effect, false if it found it did not, unset when it could not tell.
+	Verified *bool `protobuf:"varint,5,opt,name=verified,proto3,oneof" json:"verified,omitempty"`
 	// "confirmed", "unverifiable", or "suspected_noop".
 	Effect *string `protobuf:"bytes,6,opt,name=effect,proto3,oneof" json:"effect,omitempty"`
 	// Recommended next delivery rung, such as {"recommended": "foreground", "reason": "..."}.
@@ -909,7 +953,8 @@ type DriverOutcome struct {
 	// Delivery rung that ran.
 	Path *string `protobuf:"bytes,8,opt,name=path,proto3,oneof" json:"path,omitempty"`
 	// True when no actionable elements were found, so input went by coordinate.
-	Degraded     *bool   `protobuf:"varint,9,opt,name=degraded,proto3,oneof" json:"degraded,omitempty"`
+	Degraded *bool `protobuf:"varint,9,opt,name=degraded,proto3,oneof" json:"degraded,omitempty"`
+	// Input delivery the driver used: "background" or "foreground".
 	DeliveryMode *string `protobuf:"bytes,10,opt,name=delivery_mode,json=deliveryMode,proto3,oneof" json:"delivery_mode,omitempty"`
 	// Refusal code, such as "unsupported_action" or "stale_element".
 	Code *string `protobuf:"bytes,11,opt,name=code,proto3,oneof" json:"code,omitempty"`
@@ -1033,11 +1078,13 @@ func (x *DriverOutcome) GetTarget() *DriverTarget {
 	return nil
 }
 
-// Lists running apps ("apps") or visible windows ("windows").
+// Lists running apps or visible windows.
 type DriverList struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Handle        string                 `protobuf:"bytes,1,opt,name=handle,proto3" json:"handle,omitempty"`
-	What          string                 `protobuf:"bytes,2,opt,name=what,proto3" json:"what,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Handle of the driver session.
+	Handle string `protobuf:"bytes,1,opt,name=handle,proto3" json:"handle,omitempty"`
+	// What to list: "apps" or "windows".
+	What          string `protobuf:"bytes,2,opt,name=what,proto3" json:"what,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1086,9 +1133,11 @@ func (x *DriverList) GetWhat() string {
 	return ""
 }
 
+// Running apps or visible windows.
 type DriverListing struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Items         []*structpb.Struct     `protobuf:"bytes,1,rep,name=items,proto3" json:"items,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// One object per app or window, with keys such as app_name, pid, window_id and title.
+	Items         []*structpb.Struct `protobuf:"bytes,1,rep,name=items,proto3" json:"items,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1130,6 +1179,7 @@ func (x *DriverListing) GetItems() []*structpb.Struct {
 	return nil
 }
 
+// Asks whether the driver can run on this computer.
 type DriverCheck struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	unknownFields protoimpl.UnknownFields
@@ -1166,10 +1216,12 @@ func (*DriverCheck) Descriptor() ([]byte, []int) {
 	return file_icebath_plugins_computeruse_v1_driver_proto_rawDescGZIP(), []int{13}
 }
 
+// Whether the driver can run on this computer.
 type DriverReady struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Ok    bool                   `protobuf:"varint,1,opt,name=ok,proto3" json:"ok,omitempty"`
-	// Why the driver cannot run, shown when ok is false.
+	// True if the driver can run.
+	Ok bool `protobuf:"varint,1,opt,name=ok,proto3" json:"ok,omitempty"`
+	// Why the driver cannot run, given when ok is false.
 	Reason        string `protobuf:"bytes,2,opt,name=reason,proto3" json:"reason,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1221,11 +1273,11 @@ func (x *DriverReady) GetReason() string {
 
 // Runs the driver's own health checks, filtered by check name.
 type DriverDoctor struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Include []string               `protobuf:"bytes,1,rep,name=include,proto3" json:"include,omitempty"`
-	Skip    []string               `protobuf:"bytes,2,rep,name=skip,proto3" json:"skip,omitempty"`
-	// True to return the report as JSON in out instead of lines.
-	Json          bool `protobuf:"varint,3,opt,name=json,proto3" json:"json,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Names of the checks to run. Empty runs every check.
+	Include []string `protobuf:"bytes,1,rep,name=include,proto3" json:"include,omitempty"`
+	// Names of the checks to leave out.
+	Skip          []string `protobuf:"bytes,2,rep,name=skip,proto3" json:"skip,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1274,19 +1326,19 @@ func (x *DriverDoctor) GetSkip() []string {
 	return nil
 }
 
-func (x *DriverDoctor) GetJson() bool {
-	if x != nil {
-		return x.Json
-	}
-	return false
-}
-
+// The driver's own health report, in the Verdict and Check that ComputerUseService.Doctor returns.
 type DriverReport struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// 0 when healthy, 1 when degraded or failed, 2 when the checks could not run.
-	ExitCode      int32   `protobuf:"varint,1,opt,name=exit_code,json=exitCode,proto3" json:"exit_code,omitempty"`
-	Lines         []*Line `protobuf:"bytes,2,rep,name=lines,proto3" json:"lines,omitempty"`
-	Out           string  `protobuf:"bytes,3,opt,name=out,proto3" json:"out,omitempty"`
+	// Overall verdict, VERDICT_UNAVAILABLE when the checks could not run.
+	Verdict Verdict `protobuf:"varint,1,opt,name=verdict,proto3,enum=icebath.plugins.computeruse.v1.Verdict" json:"verdict,omitempty"`
+	// Every check in the order the driver ran them.
+	Checks []*Check `protobuf:"bytes,2,rep,name=checks,proto3" json:"checks,omitempty"`
+	// Why the checks could not run, given with VERDICT_UNAVAILABLE.
+	Problem string `protobuf:"bytes,3,opt,name=problem,proto3" json:"problem,omitempty"`
+	// Steps that fix the problem, one sentence each.
+	Fixes []string `protobuf:"bytes,4,rep,name=fixes,proto3" json:"fixes,omitempty"`
+	// The driver's version, or empty when unknown.
+	Version       string `protobuf:"bytes,5,opt,name=version,proto3" json:"version,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1321,23 +1373,37 @@ func (*DriverReport) Descriptor() ([]byte, []int) {
 	return file_icebath_plugins_computeruse_v1_driver_proto_rawDescGZIP(), []int{16}
 }
 
-func (x *DriverReport) GetExitCode() int32 {
+func (x *DriverReport) GetVerdict() Verdict {
 	if x != nil {
-		return x.ExitCode
+		return x.Verdict
 	}
-	return 0
+	return Verdict_VERDICT_UNSPECIFIED
 }
 
-func (x *DriverReport) GetLines() []*Line {
+func (x *DriverReport) GetChecks() []*Check {
 	if x != nil {
-		return x.Lines
+		return x.Checks
 	}
 	return nil
 }
 
-func (x *DriverReport) GetOut() string {
+func (x *DriverReport) GetProblem() string {
 	if x != nil {
-		return x.Out
+		return x.Problem
+	}
+	return ""
+}
+
+func (x *DriverReport) GetFixes() []string {
+	if x != nil {
+		return x.Fixes
+	}
+	return nil
+}
+
+func (x *DriverReport) GetVersion() string {
+	if x != nil {
+		return x.Version
 	}
 	return ""
 }
@@ -1459,15 +1525,16 @@ const file_icebath_plugins_computeruse_v1_driver_proto_rawDesc = "" +
 	"\vDriverCheck\"5\n" +
 	"\vDriverReady\x12\x0e\n" +
 	"\x02ok\x18\x01 \x01(\bR\x02ok\x12\x16\n" +
-	"\x06reason\x18\x02 \x01(\tR\x06reason\"P\n" +
+	"\x06reason\x18\x02 \x01(\tR\x06reason\"<\n" +
 	"\fDriverDoctor\x12\x18\n" +
 	"\ainclude\x18\x01 \x03(\tR\ainclude\x12\x12\n" +
-	"\x04skip\x18\x02 \x03(\tR\x04skip\x12\x12\n" +
-	"\x04json\x18\x03 \x01(\bR\x04json\"y\n" +
-	"\fDriverReport\x12\x1b\n" +
-	"\texit_code\x18\x01 \x01(\x05R\bexitCode\x12:\n" +
-	"\x05lines\x18\x02 \x03(\v2$.icebath.plugins.computeruse.v1.LineR\x05lines\x12\x10\n" +
-	"\x03out\x18\x03 \x01(\tR\x03outB\xa2\x02\n" +
+	"\x04skip\x18\x02 \x03(\tR\x04skip\"\xda\x01\n" +
+	"\fDriverReport\x12A\n" +
+	"\averdict\x18\x01 \x01(\x0e2'.icebath.plugins.computeruse.v1.VerdictR\averdict\x12=\n" +
+	"\x06checks\x18\x02 \x03(\v2%.icebath.plugins.computeruse.v1.CheckR\x06checks\x12\x18\n" +
+	"\aproblem\x18\x03 \x01(\tR\aproblem\x12\x14\n" +
+	"\x05fixes\x18\x04 \x03(\tR\x05fixes\x12\x18\n" +
+	"\aversion\x18\x05 \x01(\tR\aversionB\xa2\x02\n" +
 	"\"com.icebath.plugins.computeruse.v1B\vDriverProtoP\x01ZTgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/computeruse/v1;computerusev1\xa2\x02\x03IPC\xaa\x02\x1eIcebath.Plugins.Computeruse.V1\xca\x02\x1eIcebath\\Plugins\\Computeruse\\V1\xe2\x02*Icebath\\Plugins\\Computeruse\\V1\\GPBMetadata\xea\x02!Icebath::Plugins::Computeruse::V1b\x06proto3"
 
 var (
@@ -1502,7 +1569,8 @@ var file_icebath_plugins_computeruse_v1_driver_proto_goTypes = []any{
 	(*DriverDoctor)(nil),    // 15: icebath.plugins.computeruse.v1.DriverDoctor
 	(*DriverReport)(nil),    // 16: icebath.plugins.computeruse.v1.DriverReport
 	(*structpb.Struct)(nil), // 17: google.protobuf.Struct
-	(*Line)(nil),            // 18: icebath.plugins.computeruse.v1.Line
+	(Verdict)(0),            // 18: icebath.plugins.computeruse.v1.Verdict
+	(*Check)(nil),           // 19: icebath.plugins.computeruse.v1.Check
 }
 var file_icebath_plugins_computeruse_v1_driver_proto_depIdxs = []int32{
 	7,  // 0: icebath.plugins.computeruse.v1.DriverScreen.elements:type_name -> icebath.plugins.computeruse.v1.DriverElement
@@ -1511,12 +1579,13 @@ var file_icebath_plugins_computeruse_v1_driver_proto_depIdxs = []int32{
 	17, // 3: icebath.plugins.computeruse.v1.DriverOutcome.escalation:type_name -> google.protobuf.Struct
 	8,  // 4: icebath.plugins.computeruse.v1.DriverOutcome.target:type_name -> icebath.plugins.computeruse.v1.DriverTarget
 	17, // 5: icebath.plugins.computeruse.v1.DriverListing.items:type_name -> google.protobuf.Struct
-	18, // 6: icebath.plugins.computeruse.v1.DriverReport.lines:type_name -> icebath.plugins.computeruse.v1.Line
-	7,  // [7:7] is the sub-list for method output_type
-	7,  // [7:7] is the sub-list for method input_type
-	7,  // [7:7] is the sub-list for extension type_name
-	7,  // [7:7] is the sub-list for extension extendee
-	0,  // [0:7] is the sub-list for field type_name
+	18, // 6: icebath.plugins.computeruse.v1.DriverReport.verdict:type_name -> icebath.plugins.computeruse.v1.Verdict
+	19, // 7: icebath.plugins.computeruse.v1.DriverReport.checks:type_name -> icebath.plugins.computeruse.v1.Check
+	8,  // [8:8] is the sub-list for method output_type
+	8,  // [8:8] is the sub-list for method input_type
+	8,  // [8:8] is the sub-list for extension type_name
+	8,  // [8:8] is the sub-list for extension extendee
+	0,  // [0:8] is the sub-list for field type_name
 }
 
 func init() { file_icebath_plugins_computeruse_v1_driver_proto_init() }

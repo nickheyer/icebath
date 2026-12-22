@@ -8,6 +8,7 @@ package speechv1
 
 import (
 	v1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/config/v1"
+	_ "github.com/nickheyer/icebath/v2/pkg/gen/icebath/options/v1"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	reflect "reflect"
@@ -26,7 +27,7 @@ const (
 type Lack int32
 
 const (
-	// Not actionable from the Voice settings UI.
+	// Nothing a client can fix with a setting or an install.
 	Lack_LACK_UNSPECIFIED Lack = 0
 	// Requires installing a Python package set.
 	Lack_LACK_INSTALL Lack = 1
@@ -36,7 +37,7 @@ const (
 	Lack_LACK_SIGN_IN Lack = 3
 	// Requires installing a system program via the install command.
 	Lack_LACK_PROGRAM Lack = 4
-	// No compatible build for this machine; select another service.
+	// No compatible build for this machine, so another service must be selected.
 	Lack_LACK_BUILD Lack = 5
 	// Requires configuring a service setting.
 	Lack_LACK_SETUP Lack = 6
@@ -103,10 +104,14 @@ func (Lack) EnumDescriptor() ([]byte, []int) {
 type Kind int32
 
 const (
+	// Not given.
 	Kind_KIND_UNSPECIFIED Kind = 0
-	Kind_KIND_VOICE       Kind = 1
-	Kind_KIND_RECOGNIZER  Kind = 2
-	Kind_KIND_TALKER      Kind = 3
+	// Text to speech voice.
+	Kind_KIND_VOICE Kind = 1
+	// Speech to text recognizer.
+	Kind_KIND_RECOGNIZER Kind = 2
+	// Live voice service.
+	Kind_KIND_TALKER Kind = 3
 )
 
 // Enum value maps for Kind.
@@ -157,10 +162,12 @@ type Hindrance struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// User-facing description of the problem (for example, "local speech engine is not installed").
 	Cause string `protobuf:"bytes,1,opt,name=cause,proto3" json:"cause,omitempty"`
-	Lack  Lack   `protobuf:"varint,2,opt,name=lack,proto3,enum=icebath.speech.v1.Lack" json:"lack,omitempty"`
+	// Kind of prerequisite that resolves the problem
+	Lack Lack `protobuf:"varint,2,opt,name=lack,proto3,enum=icebath.speech.v1.Lack" json:"lack,omitempty"`
 	// Affected service name, if specific to one service.
 	Service string `protobuf:"bytes,3,opt,name=service,proto3" json:"service,omitempty"`
-	// Shell command to install a missing system program.
+	// How to install what is missing: the shell command that installs a missing system program (LACK_PROGRAM), or the slash command
+	// that installs a missing Python package set, such as "/programs install stt-whisper" (LACK_INSTALL).
 	Install       string `protobuf:"bytes,4,opt,name=install,proto3" json:"install,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -226,7 +233,7 @@ func (x *Hindrance) GetInstall() string {
 
 type VoiceRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Target profile name; defaults to the active profile if empty.
+	// Target profile name. Defaults to the active profile if empty.
 	Profile       string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -270,12 +277,17 @@ func (x *VoiceRequest) GetProfile() string {
 }
 
 type VoiceReply struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Profile       string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	Mode          *Mode                  `protobuf:"bytes,2,opt,name=mode,proto3" json:"mode,omitempty"`
-	Recognition   *Recognition           `protobuf:"bytes,3,opt,name=recognition,proto3" json:"recognition,omitempty"`
-	Speaking      *Speaking              `protobuf:"bytes,4,opt,name=speaking,proto3" json:"speaking,omitempty"`
-	Wake          *Wake                  `protobuf:"bytes,5,opt,name=wake,proto3" json:"wake,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Profile the settings belong to
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Voice mode settings
+	Mode *Mode `protobuf:"bytes,2,opt,name=mode,proto3" json:"mode,omitempty"`
+	// Speech to text standing
+	Recognition *Recognition `protobuf:"bytes,3,opt,name=recognition,proto3" json:"recognition,omitempty"`
+	// Text to speech standing
+	Speaking *Speaking `protobuf:"bytes,4,opt,name=speaking,proto3" json:"speaking,omitempty"`
+	// Wake-word settings
+	Wake          *Wake `protobuf:"bytes,5,opt,name=wake,proto3" json:"wake,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -345,44 +357,38 @@ func (x *VoiceReply) GetWake() *Wake {
 	return nil
 }
 
-// Voice input configuration.
+// Voice mode settings of the profile, which VoiceService conversations read when the start request leaves a value unset.
 type Mode struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Enables voice input.
-	Input bool `protobuf:"varint,1,opt,name=input,proto3" json:"input,omitempty"`
-	// Enables reading replies aloud.
+	// Replies are read aloud (voice.speak_replies).
 	Speak bool `protobuf:"varint,2,opt,name=speak,proto3" json:"speak,omitempty"`
-	// Transcript handling: "direct" submits immediately, "draft" populates the input box.
-	SubmitMode string `protobuf:"bytes,4,opt,name=submit_mode,json=submitMode,proto3" json:"submit_mode,omitempty"`
-	// Interrupts spoken playback when user speech is detected.
+	// Talking over a spoken reply interrupts it (voice.barge_in).
 	BargeIn bool `protobuf:"varint,5,opt,name=barge_in,json=bargeIn,proto3" json:"barge_in,omitempty"`
 	// Grace period in seconds after playback starts before barge-in detection activates.
 	BargeInGrace float64 `protobuf:"fixed64,6,opt,name=barge_in_grace,json=bargeInGrace,proto3" json:"barge_in_grace,omitempty"`
 	// Volume multiplier above ambient noise floor required to trigger barge-in.
 	BargeInMultiplier float64 `protobuf:"fixed64,7,opt,name=barge_in_multiplier,json=bargeInMultiplier,proto3" json:"barge_in_multiplier,omitempty"`
-	// Plays audible tones at recording start and end.
-	Beep bool `protobuf:"varint,8,opt,name=beep,proto3" json:"beep,omitempty"`
-	// Beep volume from 0 to 1.
-	BeepVolume float64 `protobuf:"fixed64,9,opt,name=beep_volume,json=beepVolume,proto3" json:"beep_volume,omitempty"`
-	// Writes voice input debug traces to stderr.
-	Debug bool `protobuf:"varint,10,opt,name=debug,proto3" json:"debug,omitempty"`
-	// Maximum recording duration in seconds; 0 disables the limit.
+	// Maximum recording duration in seconds, 0 for no limit.
 	MaxRecording float64 `protobuf:"fixed64,11,opt,name=max_recording,json=maxRecording,proto3" json:"max_recording,omitempty"`
 	// Trailing silence duration in seconds that ends recording.
 	SilenceDuration float64 `protobuf:"fixed64,12,opt,name=silence_duration,json=silenceDuration,proto3" json:"silence_duration,omitempty"`
 	// Audio amplitude threshold below which input counts as silence.
 	SilenceThreshold int32 `protobuf:"varint,13,opt,name=silence_threshold,json=silenceThreshold,proto3" json:"silence_threshold,omitempty"`
-	// Lowercase phrases that exit voice mode when spoken alone.
+	// Lowercase phrases that stop voice mode when spoken alone. Transcribe keeps such a phrase even where it drops a likely mishearing.
 	StopPhrases []string `protobuf:"bytes,14,rep,name=stop_phrases,json=stopPhrases,proto3" json:"stop_phrases,omitempty"`
-	// Plays subtle audio cues while the agent is processing.
-	ThinkingSound bool `protobuf:"varint,15,opt,name=thinking_sound,json=thinkingSound,proto3" json:"thinking_sound,omitempty"`
-	// Displays transcripts in the session before submission.
+	// Posts voice message transcripts in the chat (stt.echo_transcripts).
 	EchoTranscripts bool `protobuf:"varint,16,opt,name=echo_transcripts,json=echoTranscripts,proto3" json:"echo_transcripts,omitempty"`
 	// Voice chat mode: "chained" or "live".
 	ChatMode string `protobuf:"bytes,17,opt,name=chat_mode,json=chatMode,proto3" json:"chat_mode,omitempty"`
 	// True when this client may call online speech services directly with the profile's API keys: voice.client_direct covers it ("local"
 	// covers apps on the computer running icebath, "all" covers every app). Direct then returns the routes.
-	ClientDirect  bool `protobuf:"varint,18,opt,name=client_direct,json=clientDirect,proto3" json:"client_direct,omitempty"`
+	ClientDirect bool `protobuf:"varint,18,opt,name=client_direct,json=clientDirect,proto3" json:"client_direct,omitempty"`
+	// Keeps listening after each reply until the user goes quiet or says a stop phrase (voice.hands_free).
+	HandsFree bool `protobuf:"varint,19,opt,name=hands_free,json=handsFree,proto3" json:"hands_free,omitempty"`
+	// Silent recordings in a row that end voice mode (voice.silent_limit).
+	SilentLimit int32 `protobuf:"varint,20,opt,name=silent_limit,json=silentLimit,proto3" json:"silent_limit,omitempty"`
+	// Which replies voice mode reads aloud: "all" or "voice_only" (voice.speak_scope).
+	SpeakScope    string `protobuf:"bytes,21,opt,name=speak_scope,json=speakScope,proto3" json:"speak_scope,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -417,25 +423,11 @@ func (*Mode) Descriptor() ([]byte, []int) {
 	return file_icebath_speech_v1_speech_proto_rawDescGZIP(), []int{3}
 }
 
-func (x *Mode) GetInput() bool {
-	if x != nil {
-		return x.Input
-	}
-	return false
-}
-
 func (x *Mode) GetSpeak() bool {
 	if x != nil {
 		return x.Speak
 	}
 	return false
-}
-
-func (x *Mode) GetSubmitMode() string {
-	if x != nil {
-		return x.SubmitMode
-	}
-	return ""
 }
 
 func (x *Mode) GetBargeIn() bool {
@@ -457,27 +449,6 @@ func (x *Mode) GetBargeInMultiplier() float64 {
 		return x.BargeInMultiplier
 	}
 	return 0
-}
-
-func (x *Mode) GetBeep() bool {
-	if x != nil {
-		return x.Beep
-	}
-	return false
-}
-
-func (x *Mode) GetBeepVolume() float64 {
-	if x != nil {
-		return x.BeepVolume
-	}
-	return 0
-}
-
-func (x *Mode) GetDebug() bool {
-	if x != nil {
-		return x.Debug
-	}
-	return false
 }
 
 func (x *Mode) GetMaxRecording() float64 {
@@ -508,13 +479,6 @@ func (x *Mode) GetStopPhrases() []string {
 	return nil
 }
 
-func (x *Mode) GetThinkingSound() bool {
-	if x != nil {
-		return x.ThinkingSound
-	}
-	return false
-}
-
 func (x *Mode) GetEchoTranscripts() bool {
 	if x != nil {
 		return x.EchoTranscripts
@@ -536,22 +500,43 @@ func (x *Mode) GetClientDirect() bool {
 	return false
 }
 
+func (x *Mode) GetHandsFree() bool {
+	if x != nil {
+		return x.HandsFree
+	}
+	return false
+}
+
+func (x *Mode) GetSilentLimit() int32 {
+	if x != nil {
+		return x.SilentLimit
+	}
+	return 0
+}
+
+func (x *Mode) GetSpeakScope() string {
+	if x != nil {
+		return x.SpeakScope
+	}
+	return ""
+}
+
 // Speech-to-text status for the profile.
 type Recognition struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Configured stt.enabled state.
 	Enabled bool `protobuf:"varint,1,opt,name=enabled,proto3" json:"enabled,omitempty"`
-	// Active recognizer ID: configured provider, its fallback if unavailable, or first ready provider; empty if none.
+	// Active recognizer ID: configured provider, its fallback if unavailable, or first ready provider. Empty if none.
 	Provider string `protobuf:"bytes,2,opt,name=provider,proto3" json:"provider,omitempty"`
 	// Short provider label for logs, if any.
 	Label string `protobuf:"bytes,3,opt,name=label,proto3" json:"label,omitempty"`
 	// True if the active recognizer supports live audio streaming.
 	Live bool `protobuf:"varint,4,opt,name=live,proto3" json:"live,omitempty"`
-	// Configured stt.provider value; empty for Automatic.
+	// Configured stt.provider value. Empty for Automatic.
 	Chosen string `protobuf:"bytes,5,opt,name=chosen,proto3" json:"chosen,omitempty"`
 	// Display title of the active recognizer, if any.
 	Title string `protobuf:"bytes,6,opt,name=title,proto3" json:"title,omitempty"`
-	// Standardized UI status label.
+	// Status label, such as "Ready" or "Not installed".
 	State string `protobuf:"bytes,7,opt,name=state,proto3" json:"state,omitempty"`
 	// Active hindrance blocking transcription, if any.
 	Hindrance     *Hindrance `protobuf:"bytes,8,opt,name=hindrance,proto3" json:"hindrance,omitempty"`
@@ -650,6 +635,7 @@ type Speaking struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Effective voice: the configured one, the one Automatic selects, or "none" when Automatic finds none ready.
 	Voice string `protobuf:"bytes,1,opt,name=voice,proto3" json:"voice,omitempty"`
+	// Its display title
 	Title string `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
 	// True if the voice is ready for synthesis.
 	Ready bool `protobuf:"varint,3,opt,name=ready,proto3" json:"ready,omitempty"`
@@ -657,11 +643,11 @@ type Speaking struct {
 	Streams bool `protobuf:"varint,4,opt,name=streams,proto3" json:"streams,omitempty"`
 	// Minimum character length synthesized per streaming chunk (tts.streaming.min_len).
 	Least int32 `protobuf:"varint,5,opt,name=least,proto3" json:"least,omitempty"`
-	// Standardized UI status label.
+	// Status label, such as "Ready" or "Not installed".
 	State string `protobuf:"bytes,6,opt,name=state,proto3" json:"state,omitempty"`
 	// Active hindrance blocking speech synthesis, if any.
 	Hindrance *Hindrance `protobuf:"bytes,7,opt,name=hindrance,proto3" json:"hindrance,omitempty"`
-	// Configured tts.provider value; empty for Automatic.
+	// Configured tts.provider value. Empty for Automatic.
 	Chosen        string `protobuf:"bytes,8,opt,name=chosen,proto3" json:"chosen,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -753,19 +739,21 @@ func (x *Speaking) GetChosen() string {
 	return ""
 }
 
-// Wake-word configuration for microphone-owning clients.
+// Wake-word configuration.
 type Wake struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Enabled bool                   `protobuf:"varint,1,opt,name=enabled,proto3" json:"enabled,omitempty"`
-	// Allowed client UI for hosting the listener: "auto", "cli", "tui", or "gui".
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Wake-word listening is on (wake_word.enabled).
+	Enabled bool `protobuf:"varint,1,opt,name=enabled,proto3" json:"enabled,omitempty"`
+	// Who may hold the listener (wake_word.surface): "auto" for anyone, a client kind a client declares (desktop, webapp, tui, mobile or
+	// cli) that only clients of that kind match, or "local" for voice mode on the server's own computer.
 	Surface string `protobuf:"bytes,2,opt,name=surface,proto3" json:"surface,omitempty"`
-	// Microphone device index or name; empty for system default.
+	// Microphone device index or name. Empty for system default.
 	InputDevice string `protobuf:"bytes,3,opt,name=input_device,json=inputDevice,proto3" json:"input_device,omitempty"`
-	// Configured wake_word.provider engine; "auto" for automatic selection.
+	// Configured wake_word.provider engine, "auto" for automatic selection.
 	Provider string `protobuf:"bytes,4,opt,name=provider,proto3" json:"provider,omitempty"`
 	// Effective wake phrase (configured phrase, per-profile "hey <profile>", or "hey icebath").
 	Phrase string `protobuf:"bytes,5,opt,name=phrase,proto3" json:"phrase,omitempty"`
-	// Detection sensitivity (0 to 1; higher values increase sensitivity).
+	// Detection sensitivity (0 to 1, higher values increase sensitivity).
 	Sensitivity float64 `protobuf:"fixed64,6,opt,name=sensitivity,proto3" json:"sensitivity,omitempty"`
 	// Consecutive frames above threshold required to trigger (1 to 10).
 	Frames int32 `protobuf:"varint,7,opt,name=frames,proto3" json:"frames,omitempty"`
@@ -906,10 +894,13 @@ func (x *Wake) GetKeys() []string {
 	return nil
 }
 
+// Wake phrase of one wake-enabled profile.
 type Phrase struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Profile       string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	Phrase        string                 `protobuf:"bytes,2,opt,name=phrase,proto3" json:"phrase,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Profile name
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Its effective wake phrase
+	Phrase        string `protobuf:"bytes,2,opt,name=phrase,proto3" json:"phrase,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -959,14 +950,18 @@ func (x *Phrase) GetPhrase() string {
 }
 
 type SpeakRequest struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Profile whose voice speaks
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	// Pre-cleaned speech text ready for direct synthesis.
 	Text string `protobuf:"bytes,2,opt,name=text,proto3" json:"text,omitempty"`
 	// Stream PCM audio chunks as generated when supported by the voice.
 	Live bool `protobuf:"varint,3,opt,name=live,proto3" json:"live,omitempty"`
 	// Session ID used for interactive install approval prompts.
-	Session       string `protobuf:"bytes,4,opt,name=session,proto3" json:"session,omitempty"`
+	Session string `protobuf:"bytes,4,opt,name=session,proto3" json:"session,omitempty"`
+	// Surface the client names itself with, which approval prompts for an install are tagged with. Empty uses the client kind the
+	// window declared.
+	Surface       string `protobuf:"bytes,5,opt,name=surface,proto3" json:"surface,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1025,6 +1020,13 @@ func (x *SpeakRequest) GetLive() bool {
 func (x *SpeakRequest) GetSession() string {
 	if x != nil {
 		return x.Session
+	}
+	return ""
+}
+
+func (x *SpeakRequest) GetSurface() string {
+	if x != nil {
+		return x.Surface
 	}
 	return ""
 }
@@ -1111,10 +1113,12 @@ type isAudio_Part interface {
 }
 
 type Audio_Clip struct {
+	// Starts a new clip
 	Clip *Clip `protobuf:"bytes,1,opt,name=clip,proto3,oneof"`
 }
 
 type Audio_Data struct {
+	// Bytes of the current clip
 	Data []byte `protobuf:"bytes,2,opt,name=data,proto3,oneof"`
 }
 
@@ -1129,6 +1133,7 @@ func (*Audio_Data) isAudio_Part() {}
 
 func (*Audio_Install) isAudio_Part() {}
 
+// Format of one clip of synthesized audio.
 type Clip struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// "pcm" for 16-bit little-endian mono PCM, or audio file extension.
@@ -1183,7 +1188,7 @@ func (x *Clip) GetRate() int32 {
 	return 0
 }
 
-// Program installation declined by the user, which disables voice features in the app.
+// Program installation declined by the user. A client that started voice mode for it stops voice mode.
 type Install struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Program identifier used by PackageService.Install.
@@ -1239,14 +1244,21 @@ func (x *Install) GetAbout() string {
 }
 
 type TranscribeRequest struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Profile whose recognizer transcribes
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	// Raw recording bytes.
 	Audio []byte `protobuf:"bytes,2,opt,name=audio,proto3" json:"audio,omitempty"`
 	// Audio file extension, such as "wav" or "aac".
 	Format string `protobuf:"bytes,3,opt,name=format,proto3" json:"format,omitempty"`
 	// Session ID used for interactive install approval prompts.
-	Session       string `protobuf:"bytes,4,opt,name=session,proto3" json:"session,omitempty"`
+	Session string `protobuf:"bytes,4,opt,name=session,proto3" json:"session,omitempty"`
+	// Surface the client names itself with, which approval prompts for an install are tagged with. Empty uses the client kind the
+	// window declared.
+	Surface string `protobuf:"bytes,5,opt,name=surface,proto3" json:"surface,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,6,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1309,11 +1321,28 @@ func (x *TranscribeRequest) GetSession() string {
 	return ""
 }
 
+func (x *TranscribeRequest) GetSurface() string {
+	if x != nil {
+		return x.Surface
+	}
+	return ""
+}
+
+func (x *TranscribeRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
 type Transcript struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Success bool                   `protobuf:"varint,1,opt,name=success,proto3" json:"success,omitempty"`
-	Text    string                 `protobuf:"bytes,2,opt,name=text,proto3" json:"text,omitempty"`
-	Error   string                 `protobuf:"bytes,3,opt,name=error,proto3" json:"error,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// True when a recognizer handled the audio
+	Success bool `protobuf:"varint,1,opt,name=success,proto3" json:"success,omitempty"`
+	// Recognized words
+	Text string `protobuf:"bytes,2,opt,name=text,proto3" json:"text,omitempty"`
+	// Why recognition failed, with credentials removed
+	Error string `protobuf:"bytes,3,opt,name=error,proto3" json:"error,omitempty"`
 	// Recognizer provider that processed the audio.
 	Provider string `protobuf:"bytes,4,opt,name=provider,proto3" json:"provider,omitempty"`
 	// True if no speech was detected.
@@ -1325,7 +1354,12 @@ type Transcript struct {
 	// Failure category when no recognizer handled the request.
 	Kind string `protobuf:"bytes,8,opt,name=kind,proto3" json:"kind,omitempty"`
 	// Missing program prompt declined by the user.
-	Install       *Install `protobuf:"bytes,9,opt,name=install,proto3" json:"install,omitempty"`
+	Install *Install `protobuf:"bytes,9,opt,name=install,proto3" json:"install,omitempty"`
+	// True when the text is one of the profile's stop phrases (voice.stop_phrases), which stop voice mode.
+	StopPhrase bool `protobuf:"varint,10,opt,name=stop_phrase,json=stopPhrase,proto3" json:"stop_phrase,omitempty"`
+	// True when the transcript matched the text the client said it was playing (ListenRequest.speaking, FeedRequest.speaking), so it
+	// is the speaker's echo. Its text is cleared.
+	Echo          bool `protobuf:"varint,11,opt,name=echo,proto3" json:"echo,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1423,11 +1457,39 @@ func (x *Transcript) GetInstall() *Install {
 	return nil
 }
 
+func (x *Transcript) GetStopPhrase() bool {
+	if x != nil {
+		return x.StopPhrase
+	}
+	return false
+}
+
+func (x *Transcript) GetEcho() bool {
+	if x != nil {
+		return x.Echo
+	}
+	return false
+}
+
 type ListenRequest struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Profile whose recognizer listens
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	// Sample rate of 16-bit little-endian mono PCM input in Hz.
-	Rate          int32 `protobuf:"varint,2,opt,name=rate,proto3" json:"rate,omitempty"`
+	Rate int32 `protobuf:"varint,2,opt,name=rate,proto3" json:"rate,omitempty"`
+	// Text the client is playing aloud while it streams. A final transcript that matches it is the speaker's echo and comes back
+	// cleared with echo set.
+	Speaking string `protobuf:"bytes,3,opt,name=speaking,proto3" json:"speaking,omitempty"`
+	// The server ends the audio itself once the user stops talking, by the profile's voice.silence_threshold,
+	// voice.silence_duration and voice.max_recording_seconds, and sends ended before the final transcript, as it does when the
+	// recognizer signals the end of speech. The client then sends nothing more but an end or a cancel.
+	Endpoint bool `protobuf:"varint,4,opt,name=endpoint,proto3" json:"endpoint,omitempty"`
+	// Session ID used for interactive install approval prompts, as in TranscribeRequest. A declined install comes back on the final
+	// transcript.
+	Session string `protobuf:"bytes,5,opt,name=session,proto3" json:"session,omitempty"`
+	// Surface the client names itself with, which approval prompts for an install are tagged with. Empty uses the client kind the
+	// window declared.
+	Surface       string `protobuf:"bytes,6,opt,name=surface,proto3" json:"surface,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1474,6 +1536,34 @@ func (x *ListenRequest) GetRate() int32 {
 		return x.Rate
 	}
 	return 0
+}
+
+func (x *ListenRequest) GetSpeaking() string {
+	if x != nil {
+		return x.Speaking
+	}
+	return ""
+}
+
+func (x *ListenRequest) GetEndpoint() bool {
+	if x != nil {
+		return x.Endpoint
+	}
+	return false
+}
+
+func (x *ListenRequest) GetSession() string {
+	if x != nil {
+		return x.Session
+	}
+	return ""
+}
+
+func (x *ListenRequest) GetSurface() string {
+	if x != nil {
+		return x.Surface
+	}
+	return ""
 }
 
 type Heard struct {
@@ -1567,6 +1657,7 @@ type isHeard_Event interface {
 }
 
 type Heard_Opened struct {
+	// First event: the session to feed
 	Opened *Opened `protobuf:"bytes,1,opt,name=opened,proto3,oneof"`
 }
 
@@ -1576,11 +1667,12 @@ type Heard_Partial struct {
 }
 
 type Heard_Final struct {
+	// Last event: the final transcript
 	Final *Transcript `protobuf:"bytes,3,opt,name=final,proto3,oneof"`
 }
 
 type Heard_Ended struct {
-	// End-of-speech signal from the recognizer to stop recording early.
+	// End-of-speech signal, from the recognizer or from the server's own endpointing, to stop recording early.
 	Ended bool `protobuf:"varint,4,opt,name=ended,proto3,oneof"`
 }
 
@@ -1594,7 +1686,7 @@ func (*Heard_Ended) isHeard_Event() {}
 
 type Opened struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Session ID for Feed requests; empty if live transcription is unsupported or failed to open.
+	// Session ID for Feed requests
 	Id string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
 	// Active recognizer provider for the session.
 	Provider      string `protobuf:"bytes,2,opt,name=provider,proto3" json:"provider,omitempty"`
@@ -1648,14 +1740,19 @@ func (x *Opened) GetProvider() string {
 
 type FeedRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Id    string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	Pcm   []byte                 `protobuf:"bytes,2,opt,name=pcm,proto3" json:"pcm,omitempty"`
-	// Marks end of audio input; triggers final transcript delivery on Listen.
+	// Session from Opened
+	Id string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	// 16-bit little-endian mono PCM at the rate Listen was opened with
+	Pcm []byte `protobuf:"bytes,2,opt,name=pcm,proto3" json:"pcm,omitempty"`
+	// Marks end of audio input, which triggers final transcript delivery on Listen.
 	End bool `protobuf:"varint,3,opt,name=end,proto3" json:"end,omitempty"`
 	// Cancels and discards the session.
 	Cancel bool `protobuf:"varint,4,opt,name=cancel,proto3" json:"cancel,omitempty"`
-	// Timeout in seconds waiting for the final transcript after end; defaults to 20 if 0.
-	Timeout       float64 `protobuf:"fixed64,5,opt,name=timeout,proto3" json:"timeout,omitempty"`
+	// Timeout in seconds waiting for the final transcript after end. 0 waits 20 seconds for a recognizer that streams, and as long as the
+	// transcription takes for one that transcribes the whole recording after end.
+	Timeout float64 `protobuf:"fixed64,5,opt,name=timeout,proto3" json:"timeout,omitempty"`
+	// More text the client now plays aloud, added to the text given at Listen for the echo check of the final transcript.
+	Speaking      string `protobuf:"bytes,6,opt,name=speaking,proto3" json:"speaking,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1725,6 +1822,13 @@ func (x *FeedRequest) GetTimeout() float64 {
 	return 0
 }
 
+func (x *FeedRequest) GetSpeaking() string {
+	if x != nil {
+		return x.Speaking
+	}
+	return ""
+}
+
 type FeedReply struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	unknownFields protoimpl.UnknownFields
@@ -1762,14 +1866,15 @@ func (*FeedReply) Descriptor() ([]byte, []int) {
 }
 
 type LeaseRequest struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Lease identifier, such as the holding terminal ID.
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Profile whose voice or recognizer warms
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Lease identifier, such as the holding client or conversation ID.
 	Lease string `protobuf:"bytes,2,opt,name=lease,proto3" json:"lease,omitempty"`
 	// Acquires the lease if true, releases it if false.
 	Active bool `protobuf:"varint,3,opt,name=active,proto3" json:"active,omitempty"`
 	// Service the lease warms: KIND_RECOGNIZER pre-loads the speech-to-text engine while the user speaks (release never unloads it,
-	// other clients share it); KIND_VOICE or unspecified pre-loads the voice for spoken replies.
+	// other clients share it). KIND_VOICE or unspecified pre-loads the voice for spoken replies.
 	Kind          Kind `protobuf:"varint,4,opt,name=kind,proto3,enum=icebath.speech.v1.Kind" json:"kind,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1834,16 +1939,18 @@ func (x *LeaseRequest) GetKind() Kind {
 }
 
 type LeaseReply struct {
-	state  protoimpl.MessageState `protogen:"open.v1"`
-	Lease  string                 `protobuf:"bytes,1,opt,name=lease,proto3" json:"lease,omitempty"`
-	Active bool                   `protobuf:"varint,2,opt,name=active,proto3" json:"active,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Lease identifier
+	Lease string `protobuf:"bytes,1,opt,name=lease,proto3" json:"lease,omitempty"`
+	// True when the lease is held after the call
+	Active bool `protobuf:"varint,2,opt,name=active,proto3" json:"active,omitempty"`
 	// Service the lease warmed, if any.
 	Provider string `protobuf:"bytes,3,opt,name=provider,proto3" json:"provider,omitempty"`
 	// True when the service can run without a cold start.
 	Warmed bool `protobuf:"varint,4,opt,name=warmed,proto3" json:"warmed,omitempty"`
 	// Warm-up outcome: "loaded", "cached", "warmed" (a program's warm command ran), "noop", or "error".
 	Action string `protobuf:"bytes,5,opt,name=action,proto3" json:"action,omitempty"`
-	// Warm-up failure with credentials removed; a failed warm-up never fails the RPC.
+	// Warm-up failure with credentials removed. A failed warm-up never fails the RPC.
 	Error string `protobuf:"bytes,6,opt,name=error,proto3" json:"error,omitempty"`
 	// Warm-up duration in milliseconds.
 	ElapsedMs int64 `protobuf:"varint,7,opt,name=elapsed_ms,json=elapsedMs,proto3" json:"elapsed_ms,omitempty"`
@@ -1940,17 +2047,19 @@ func (x *LeaseReply) GetHolders() int32 {
 }
 
 type ArmRequest struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Client part asking to host the listener: "cli", "tui", or "gui"; empty counts as "auto".
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Profile whose wake word arms
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Client kind asking to host the listener, one of the kinds a client declares (desktop, webapp, tui, mobile or cli). Empty uses the
+	// client kind the window declared.
 	Surface string `protobuf:"bytes,2,opt,name=surface,proto3" json:"surface,omitempty"`
-	// Turns the wake word on in settings when it is off (an explicit gesture); automatic re-arming leaves this false.
+	// Turns the wake word on in settings when it is off (an explicit gesture). Automatic re-arming leaves this false.
 	Persist bool `protobuf:"varint,3,opt,name=persist,proto3" json:"persist,omitempty"`
 	// Prefers streaming the client's own microphone through FeedWake when the server host has no usable microphone.
 	ClientCapture bool `protobuf:"varint,4,opt,name=client_capture,json=clientCapture,proto3" json:"client_capture,omitempty"`
 	// Session the detections are reported for, if any.
 	Session string `protobuf:"bytes,5,opt,name=session,proto3" json:"session,omitempty"`
-	// Holder ID from this client's earlier Arm stream; the new stream takes over that listener.
+	// Holder ID from this client's earlier Arm stream. The new stream takes over that listener.
 	Holder        string `protobuf:"bytes,6,opt,name=holder,proto3" json:"holder,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2110,14 +2219,17 @@ type isArmed_Event interface {
 }
 
 type Armed_Started struct {
+	// First event
 	Started *Arming `protobuf:"bytes,1,opt,name=started,proto3,oneof"`
 }
 
 type Armed_Detected struct {
+	// A wake phrase was heard
 	Detected *Woken `protobuf:"bytes,2,opt,name=detected,proto3,oneof"`
 }
 
 type Armed_Stopped struct {
+	// Last event
 	Stopped *Unarmed `protobuf:"bytes,3,opt,name=stopped,proto3,oneof"`
 }
 
@@ -2129,26 +2241,31 @@ func (*Armed_Stopped) isArmed_Event() {}
 
 // Outcome of arming the wake-word listener.
 type Arming struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Started bool                   `protobuf:"varint,1,opt,name=started,proto3" json:"started,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// True when the listener runs for the caller
+	Started bool `protobuf:"varint,1,opt,name=started,proto3" json:"started,omitempty"`
 	// Why the listener did not start: "unavailable", "disabled", "disabled_for_surface", or "owned".
 	Reason string `protobuf:"bytes,2,opt,name=reason,proto3" json:"reason,omitempty"`
 	// What to fix when the listener is unavailable.
 	Hint string `protobuf:"bytes,3,opt,name=hint,proto3" json:"hint,omitempty"`
-	// Holder ID for PauseWake, ResumeWake, FeedWake, Disarm, and WakeStatus; empty when not started.
+	// Holder ID for PauseWake, ResumeWake, FeedWake, Disarm, and WakeStatus, empty when not started.
 	Holder string `protobuf:"bytes,4,opt,name=holder,proto3" json:"holder,omitempty"`
+	// Phrase the listener waits for
 	Phrase string `protobuf:"bytes,5,opt,name=phrase,proto3" json:"phrase,omitempty"`
 	// Wake-word engine title.
 	Provider string `protobuf:"bytes,6,opt,name=provider,proto3" json:"provider,omitempty"`
-	// Client part that holds the listener.
+	// Client kind that holds the listener, or "local" for voice mode on the server's computer.
 	OwnerSurface string `protobuf:"bytes,7,opt,name=owner_surface,json=ownerSurface,proto3" json:"owner_surface,omitempty"`
 	// True when Arm turned the wake word on in settings.
 	EnabledPersisted bool `protobuf:"varint,8,opt,name=enabled_persisted,json=enabledPersisted,proto3" json:"enabled_persisted,omitempty"`
-	// Audio source: "local" (the server host microphone) or "client" (PCM sent through FeedWake).
+	// Audio source: "local" (the microphone of the server's computer) or "client" (PCM sent through FeedWake).
 	Capture string `protobuf:"bytes,9,opt,name=capture,proto3" json:"capture,omitempty"`
-	// PCM sample rate and samples per engine frame expected from FeedWake.
-	SampleRate    int32 `protobuf:"varint,10,opt,name=sample_rate,json=sampleRate,proto3" json:"sample_rate,omitempty"`
-	FrameLength   int32 `protobuf:"varint,11,opt,name=frame_length,json=frameLength,proto3" json:"frame_length,omitempty"`
+	// PCM sample rate expected from FeedWake
+	SampleRate int32 `protobuf:"varint,10,opt,name=sample_rate,json=sampleRate,proto3" json:"sample_rate,omitempty"`
+	// Samples per engine frame
+	FrameLength int32 `protobuf:"varint,11,opt,name=frame_length,json=frameLength,proto3" json:"frame_length,omitempty"`
+	// Each part of wake-word readiness, so a client shows what is missing and which setting fixes it.
+	Readiness     *WakeReadiness `protobuf:"bytes,12,opt,name=readiness,proto3" json:"readiness,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2260,10 +2377,154 @@ func (x *Arming) GetFrameLength() int32 {
 	return 0
 }
 
+func (x *Arming) GetReadiness() *WakeReadiness {
+	if x != nil {
+		return x.Readiness
+	}
+	return nil
+}
+
+// Which parts of wake-word listening are ready and what fixes the first part that is not.
+type WakeReadiness struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Engine name
+	Engine string `protobuf:"bytes,1,opt,name=engine,proto3" json:"engine,omitempty"`
+	// Engine title
+	Title string `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
+	// The engine's runtime is installed
+	Installed bool `protobuf:"varint,3,opt,name=installed,proto3" json:"installed,omitempty"`
+	// The sound system loads on the server's computer, always true for client capture
+	Audio bool `protobuf:"varint,4,opt,name=audio,proto3" json:"audio,omitempty"`
+	// A microphone is present on the server's computer, always true for client capture
+	Input bool `protobuf:"varint,5,opt,name=input,proto3" json:"input,omitempty"`
+	// The engine has the access key it needs, or needs none
+	Key bool `protobuf:"varint,6,opt,name=key,proto3" json:"key,omitempty"`
+	// Speech to text is ready
+	Stt bool `protobuf:"varint,7,opt,name=stt,proto3" json:"stt,omitempty"`
+	// Text to speech is ready or installs on first use
+	Tts bool `protobuf:"varint,8,opt,name=tts,proto3" json:"tts,omitempty"`
+	// Short clause saying why listening cannot run, empty when it can
+	Cause string `protobuf:"bytes,9,opt,name=cause,proto3" json:"cause,omitempty"`
+	// Sentence that tells the fix, naming a slash command or a setting
+	Fix string `protobuf:"bytes,10,opt,name=fix,proto3" json:"fix,omitempty"`
+	// Setting key the fix changes: wake_word.provider, wake_word.input_device, wake_word.capture, stt.provider or tts.provider
+	Setting       string `protobuf:"bytes,11,opt,name=setting,proto3" json:"setting,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *WakeReadiness) Reset() {
+	*x = WakeReadiness{}
+	mi := &file_icebath_speech_v1_speech_proto_msgTypes[24]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *WakeReadiness) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*WakeReadiness) ProtoMessage() {}
+
+func (x *WakeReadiness) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_speech_v1_speech_proto_msgTypes[24]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use WakeReadiness.ProtoReflect.Descriptor instead.
+func (*WakeReadiness) Descriptor() ([]byte, []int) {
+	return file_icebath_speech_v1_speech_proto_rawDescGZIP(), []int{24}
+}
+
+func (x *WakeReadiness) GetEngine() string {
+	if x != nil {
+		return x.Engine
+	}
+	return ""
+}
+
+func (x *WakeReadiness) GetTitle() string {
+	if x != nil {
+		return x.Title
+	}
+	return ""
+}
+
+func (x *WakeReadiness) GetInstalled() bool {
+	if x != nil {
+		return x.Installed
+	}
+	return false
+}
+
+func (x *WakeReadiness) GetAudio() bool {
+	if x != nil {
+		return x.Audio
+	}
+	return false
+}
+
+func (x *WakeReadiness) GetInput() bool {
+	if x != nil {
+		return x.Input
+	}
+	return false
+}
+
+func (x *WakeReadiness) GetKey() bool {
+	if x != nil {
+		return x.Key
+	}
+	return false
+}
+
+func (x *WakeReadiness) GetStt() bool {
+	if x != nil {
+		return x.Stt
+	}
+	return false
+}
+
+func (x *WakeReadiness) GetTts() bool {
+	if x != nil {
+		return x.Tts
+	}
+	return false
+}
+
+func (x *WakeReadiness) GetCause() string {
+	if x != nil {
+		return x.Cause
+	}
+	return ""
+}
+
+func (x *WakeReadiness) GetFix() string {
+	if x != nil {
+		return x.Fix
+	}
+	return ""
+}
+
+func (x *WakeReadiness) GetSetting() string {
+	if x != nil {
+		return x.Setting
+	}
+	return ""
+}
+
 // Wake phrase heard by the listener, which pauses until ResumeWake.
 type Woken struct {
-	state  protoimpl.MessageState `protogen:"open.v1"`
-	Phrase string                 `protobuf:"bytes,1,opt,name=phrase,proto3" json:"phrase,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Phrase heard
+	Phrase string `protobuf:"bytes,1,opt,name=phrase,proto3" json:"phrase,omitempty"`
 	// Profile whose wake phrase was heard when profile routing is on, if any.
 	Profile string `protobuf:"bytes,2,opt,name=profile,proto3" json:"profile,omitempty"`
 	// True when the wake word should start a new session.
@@ -2276,7 +2537,7 @@ type Woken struct {
 
 func (x *Woken) Reset() {
 	*x = Woken{}
-	mi := &file_icebath_speech_v1_speech_proto_msgTypes[24]
+	mi := &file_icebath_speech_v1_speech_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2288,7 +2549,7 @@ func (x *Woken) String() string {
 func (*Woken) ProtoMessage() {}
 
 func (x *Woken) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_speech_v1_speech_proto_msgTypes[24]
+	mi := &file_icebath_speech_v1_speech_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2301,7 +2562,7 @@ func (x *Woken) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Woken.ProtoReflect.Descriptor instead.
 func (*Woken) Descriptor() ([]byte, []int) {
-	return file_icebath_speech_v1_speech_proto_rawDescGZIP(), []int{24}
+	return file_icebath_speech_v1_speech_proto_rawDescGZIP(), []int{25}
 }
 
 func (x *Woken) GetPhrase() string {
@@ -2343,7 +2604,7 @@ type Unarmed struct {
 
 func (x *Unarmed) Reset() {
 	*x = Unarmed{}
-	mi := &file_icebath_speech_v1_speech_proto_msgTypes[25]
+	mi := &file_icebath_speech_v1_speech_proto_msgTypes[26]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2355,7 +2616,7 @@ func (x *Unarmed) String() string {
 func (*Unarmed) ProtoMessage() {}
 
 func (x *Unarmed) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_speech_v1_speech_proto_msgTypes[25]
+	mi := &file_icebath_speech_v1_speech_proto_msgTypes[26]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2368,7 +2629,7 @@ func (x *Unarmed) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Unarmed.ProtoReflect.Descriptor instead.
 func (*Unarmed) Descriptor() ([]byte, []int) {
-	return file_icebath_speech_v1_speech_proto_rawDescGZIP(), []int{25}
+	return file_icebath_speech_v1_speech_proto_rawDescGZIP(), []int{26}
 }
 
 func (x *Unarmed) GetReason() string {
@@ -2378,16 +2639,18 @@ func (x *Unarmed) GetReason() string {
 	return ""
 }
 
+// Holder of a wake-word listener.
 type WakeHolder struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Holder        string                 `protobuf:"bytes,1,opt,name=holder,proto3" json:"holder,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Holder ID from Arming
+	Holder        string `protobuf:"bytes,1,opt,name=holder,proto3" json:"holder,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *WakeHolder) Reset() {
 	*x = WakeHolder{}
-	mi := &file_icebath_speech_v1_speech_proto_msgTypes[26]
+	mi := &file_icebath_speech_v1_speech_proto_msgTypes[27]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2399,7 +2662,7 @@ func (x *WakeHolder) String() string {
 func (*WakeHolder) ProtoMessage() {}
 
 func (x *WakeHolder) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_speech_v1_speech_proto_msgTypes[26]
+	mi := &file_icebath_speech_v1_speech_proto_msgTypes[27]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2412,7 +2675,7 @@ func (x *WakeHolder) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WakeHolder.ProtoReflect.Descriptor instead.
 func (*WakeHolder) Descriptor() ([]byte, []int) {
-	return file_icebath_speech_v1_speech_proto_rawDescGZIP(), []int{26}
+	return file_icebath_speech_v1_speech_proto_rawDescGZIP(), []int{27}
 }
 
 func (x *WakeHolder) GetHolder() string {
@@ -2423,18 +2686,23 @@ func (x *WakeHolder) GetHolder() string {
 }
 
 type DisarmRequest struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Holder  string                 `protobuf:"bytes,1,opt,name=holder,proto3" json:"holder,omitempty"`
-	Profile string                 `protobuf:"bytes,2,opt,name=profile,proto3" json:"profile,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Holder ID from Arming
+	Holder string `protobuf:"bytes,1,opt,name=holder,proto3" json:"holder,omitempty"`
+	// Profile whose setting persist writes
+	Profile string `protobuf:"bytes,2,opt,name=profile,proto3" json:"profile,omitempty"`
 	// Also turns the wake word off in settings.
-	Persist       bool `protobuf:"varint,3,opt,name=persist,proto3" json:"persist,omitempty"`
+	Persist bool `protobuf:"varint,3,opt,name=persist,proto3" json:"persist,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,4,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *DisarmRequest) Reset() {
 	*x = DisarmRequest{}
-	mi := &file_icebath_speech_v1_speech_proto_msgTypes[27]
+	mi := &file_icebath_speech_v1_speech_proto_msgTypes[28]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2446,7 +2714,7 @@ func (x *DisarmRequest) String() string {
 func (*DisarmRequest) ProtoMessage() {}
 
 func (x *DisarmRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_speech_v1_speech_proto_msgTypes[27]
+	mi := &file_icebath_speech_v1_speech_proto_msgTypes[28]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2459,7 +2727,7 @@ func (x *DisarmRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DisarmRequest.ProtoReflect.Descriptor instead.
 func (*DisarmRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_speech_v1_speech_proto_rawDescGZIP(), []int{27}
+	return file_icebath_speech_v1_speech_proto_rawDescGZIP(), []int{28}
 }
 
 func (x *DisarmRequest) GetHolder() string {
@@ -2483,6 +2751,13 @@ func (x *DisarmRequest) GetPersist() bool {
 	return false
 }
 
+func (x *DisarmRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
 type WakeReply struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// True when the holder holds the listener and the action ran.
@@ -2497,7 +2772,7 @@ type WakeReply struct {
 
 func (x *WakeReply) Reset() {
 	*x = WakeReply{}
-	mi := &file_icebath_speech_v1_speech_proto_msgTypes[28]
+	mi := &file_icebath_speech_v1_speech_proto_msgTypes[29]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2509,7 +2784,7 @@ func (x *WakeReply) String() string {
 func (*WakeReply) ProtoMessage() {}
 
 func (x *WakeReply) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_speech_v1_speech_proto_msgTypes[28]
+	mi := &file_icebath_speech_v1_speech_proto_msgTypes[29]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2522,7 +2797,7 @@ func (x *WakeReply) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WakeReply.ProtoReflect.Descriptor instead.
 func (*WakeReply) Descriptor() ([]byte, []int) {
-	return file_icebath_speech_v1_speech_proto_rawDescGZIP(), []int{28}
+	return file_icebath_speech_v1_speech_proto_rawDescGZIP(), []int{29}
 }
 
 func (x *WakeReply) GetOk() bool {
@@ -2547,11 +2822,12 @@ func (x *WakeReply) GetDisabledPersisted() bool {
 }
 
 type FeedWakeRequest struct {
-	state  protoimpl.MessageState `protogen:"open.v1"`
-	Holder string                 `protobuf:"bytes,1,opt,name=holder,proto3" json:"holder,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Holder ID from Arming
+	Holder string `protobuf:"bytes,1,opt,name=holder,proto3" json:"holder,omitempty"`
 	// 16-bit little-endian mono PCM at 16 kHz, at most 2 seconds per request.
 	Pcm []byte `protobuf:"bytes,2,opt,name=pcm,proto3" json:"pcm,omitempty"`
-	// Sample rate of pcm; 0 means 16000, any other rate is refused.
+	// Sample rate of pcm. 0 means 16000, any other rate is refused.
 	SampleRate    int32 `protobuf:"varint,3,opt,name=sample_rate,json=sampleRate,proto3" json:"sample_rate,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2559,7 +2835,7 @@ type FeedWakeRequest struct {
 
 func (x *FeedWakeRequest) Reset() {
 	*x = FeedWakeRequest{}
-	mi := &file_icebath_speech_v1_speech_proto_msgTypes[29]
+	mi := &file_icebath_speech_v1_speech_proto_msgTypes[30]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2571,7 +2847,7 @@ func (x *FeedWakeRequest) String() string {
 func (*FeedWakeRequest) ProtoMessage() {}
 
 func (x *FeedWakeRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_speech_v1_speech_proto_msgTypes[29]
+	mi := &file_icebath_speech_v1_speech_proto_msgTypes[30]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2584,7 +2860,7 @@ func (x *FeedWakeRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FeedWakeRequest.ProtoReflect.Descriptor instead.
 func (*FeedWakeRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_speech_v1_speech_proto_rawDescGZIP(), []int{29}
+	return file_icebath_speech_v1_speech_proto_rawDescGZIP(), []int{30}
 }
 
 func (x *FeedWakeRequest) GetHolder() string {
@@ -2609,20 +2885,22 @@ func (x *FeedWakeRequest) GetSampleRate() int32 {
 }
 
 type WakeStatusRequest struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Client part asking, used to resolve the audio source.
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Profile whose wake word is reported
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Client kind asking, used to resolve the audio source. Empty uses the client kind the window declared.
 	Surface string `protobuf:"bytes,2,opt,name=surface,proto3" json:"surface,omitempty"`
 	// Holder ID of the caller, if it armed a listener.
-	Holder        string `protobuf:"bytes,3,opt,name=holder,proto3" json:"holder,omitempty"`
-	ClientCapture bool   `protobuf:"varint,4,opt,name=client_capture,json=clientCapture,proto3" json:"client_capture,omitempty"`
+	Holder string `protobuf:"bytes,3,opt,name=holder,proto3" json:"holder,omitempty"`
+	// The caller prefers to stream its own microphone when the server's computer has none
+	ClientCapture bool `protobuf:"varint,4,opt,name=client_capture,json=clientCapture,proto3" json:"client_capture,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *WakeStatusRequest) Reset() {
 	*x = WakeStatusRequest{}
-	mi := &file_icebath_speech_v1_speech_proto_msgTypes[30]
+	mi := &file_icebath_speech_v1_speech_proto_msgTypes[31]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2634,7 +2912,7 @@ func (x *WakeStatusRequest) String() string {
 func (*WakeStatusRequest) ProtoMessage() {}
 
 func (x *WakeStatusRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_speech_v1_speech_proto_msgTypes[30]
+	mi := &file_icebath_speech_v1_speech_proto_msgTypes[31]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2647,7 +2925,7 @@ func (x *WakeStatusRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WakeStatusRequest.ProtoReflect.Descriptor instead.
 func (*WakeStatusRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_speech_v1_speech_proto_rawDescGZIP(), []int{30}
+	return file_icebath_speech_v1_speech_proto_rawDescGZIP(), []int{31}
 }
 
 func (x *WakeStatusRequest) GetProfile() string {
@@ -2681,35 +2959,44 @@ func (x *WakeStatusRequest) GetClientCapture() bool {
 type WakeStatusReply struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// True when the caller holds the listener and it is reading audio.
-	Listening     bool `protobuf:"varint,1,opt,name=listening,proto3" json:"listening,omitempty"`
+	Listening bool `protobuf:"varint,1,opt,name=listening,proto3" json:"listening,omitempty"`
+	// True when the caller holds the listener
 	OwnedByCaller bool `protobuf:"varint,2,opt,name=owned_by_caller,json=ownedByCaller,proto3" json:"owned_by_caller,omitempty"`
-	// Client part holding the listener, or empty when none does.
+	// Client kind holding the listener, or empty when none does.
 	OwnerSurface string `protobuf:"bytes,3,opt,name=owner_surface,json=ownerSurface,proto3" json:"owner_surface,omitempty"`
-	Phrase       string `protobuf:"bytes,4,opt,name=phrase,proto3" json:"phrase,omitempty"`
-	Provider     string `protobuf:"bytes,5,opt,name=provider,proto3" json:"provider,omitempty"`
+	// Phrase the listener waits for
+	Phrase string `protobuf:"bytes,4,opt,name=phrase,proto3" json:"phrase,omitempty"`
+	// Engine title
+	Provider string `protobuf:"bytes,5,opt,name=provider,proto3" json:"provider,omitempty"`
 	// Configured wake_word.surface.
-	ConfiguredSurface string       `protobuf:"bytes,6,opt,name=configured_surface,json=configuredSurface,proto3" json:"configured_surface,omitempty"`
-	InputDevice       *InputDevice `protobuf:"bytes,7,opt,name=input_device,json=inputDevice,proto3" json:"input_device,omitempty"`
+	ConfiguredSurface string `protobuf:"bytes,6,opt,name=configured_surface,json=configuredSurface,proto3" json:"configured_surface,omitempty"`
+	// Microphone the listener reads
+	InputDevice *InputDevice `protobuf:"bytes,7,opt,name=input_device,json=inputDevice,proto3" json:"input_device,omitempty"`
 	// True when the wake word can run.
-	Available bool   `protobuf:"varint,8,opt,name=available,proto3" json:"available,omitempty"`
-	Hint      string `protobuf:"bytes,9,opt,name=hint,proto3" json:"hint,omitempty"`
-	// Configured wake_word.enabled; clients re-arm after a voice turn from it.
+	Available bool `protobuf:"varint,8,opt,name=available,proto3" json:"available,omitempty"`
+	// What to fix, empty when nothing needs fixing
+	Hint string `protobuf:"bytes,9,opt,name=hint,proto3" json:"hint,omitempty"`
+	// Configured wake_word.enabled. Clients re-arm after a voice turn from it.
 	Enabled bool `protobuf:"varint,10,opt,name=enabled,proto3" json:"enabled,omitempty"`
 	// True when the listener reads only silence from an open microphone.
 	AudioSilent bool `protobuf:"varint,11,opt,name=audio_silent,json=audioSilent,proto3" json:"audio_silent,omitempty"`
 	// Effective audio source: "local" or "client".
 	Capture string `protobuf:"bytes,12,opt,name=capture,proto3" json:"capture,omitempty"`
-	// True when the server host has a microphone.
-	LocalInputAvailable bool  `protobuf:"varint,13,opt,name=local_input_available,json=localInputAvailable,proto3" json:"local_input_available,omitempty"`
-	SampleRate          int32 `protobuf:"varint,14,opt,name=sample_rate,json=sampleRate,proto3" json:"sample_rate,omitempty"`
-	FrameLength         int32 `protobuf:"varint,15,opt,name=frame_length,json=frameLength,proto3" json:"frame_length,omitempty"`
-	unknownFields       protoimpl.UnknownFields
-	sizeCache           protoimpl.SizeCache
+	// True when the server's computer has a microphone.
+	LocalInputAvailable bool `protobuf:"varint,13,opt,name=local_input_available,json=localInputAvailable,proto3" json:"local_input_available,omitempty"`
+	// PCM sample rate expected from FeedWake
+	SampleRate int32 `protobuf:"varint,14,opt,name=sample_rate,json=sampleRate,proto3" json:"sample_rate,omitempty"`
+	// Samples per engine frame
+	FrameLength int32 `protobuf:"varint,15,opt,name=frame_length,json=frameLength,proto3" json:"frame_length,omitempty"`
+	// Each part of wake-word readiness, so a client shows what is missing and which setting fixes it.
+	Readiness     *WakeReadiness `protobuf:"bytes,16,opt,name=readiness,proto3" json:"readiness,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *WakeStatusReply) Reset() {
 	*x = WakeStatusReply{}
-	mi := &file_icebath_speech_v1_speech_proto_msgTypes[31]
+	mi := &file_icebath_speech_v1_speech_proto_msgTypes[32]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2721,7 +3008,7 @@ func (x *WakeStatusReply) String() string {
 func (*WakeStatusReply) ProtoMessage() {}
 
 func (x *WakeStatusReply) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_speech_v1_speech_proto_msgTypes[31]
+	mi := &file_icebath_speech_v1_speech_proto_msgTypes[32]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2734,7 +3021,7 @@ func (x *WakeStatusReply) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WakeStatusReply.ProtoReflect.Descriptor instead.
 func (*WakeStatusReply) Descriptor() ([]byte, []int) {
-	return file_icebath_speech_v1_speech_proto_rawDescGZIP(), []int{31}
+	return file_icebath_speech_v1_speech_proto_rawDescGZIP(), []int{32}
 }
 
 func (x *WakeStatusReply) GetListening() bool {
@@ -2842,16 +3129,26 @@ func (x *WakeStatusReply) GetFrameLength() int32 {
 	return 0
 }
 
-// Microphone resolved for the wake-word listener.
+func (x *WakeStatusReply) GetReadiness() *WakeReadiness {
+	if x != nil {
+		return x.Readiness
+	}
+	return nil
+}
+
+// Microphone resolved for a listener.
 type InputDevice struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Configured selector: an index, a name, "client" for client capture, or empty for the system default.
 	Selector string `protobuf:"bytes,1,opt,name=selector,proto3" json:"selector,omitempty"`
-	Name     string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	// Device name
+	Name string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
 	// Audio backend, such as ALSA.
-	Host     string  `protobuf:"bytes,3,opt,name=host,proto3" json:"host,omitempty"`
-	Channels int32   `protobuf:"varint,4,opt,name=channels,proto3" json:"channels,omitempty"`
-	Rate     float64 `protobuf:"fixed64,5,opt,name=rate,proto3" json:"rate,omitempty"`
+	Host string `protobuf:"bytes,3,opt,name=host,proto3" json:"host,omitempty"`
+	// Input channels the device has
+	Channels int32 `protobuf:"varint,4,opt,name=channels,proto3" json:"channels,omitempty"`
+	// Default sample rate in Hz
+	Rate float64 `protobuf:"fixed64,5,opt,name=rate,proto3" json:"rate,omitempty"`
 	// Why the device could not be resolved, if it could not.
 	Error         string `protobuf:"bytes,6,opt,name=error,proto3" json:"error,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -2860,7 +3157,7 @@ type InputDevice struct {
 
 func (x *InputDevice) Reset() {
 	*x = InputDevice{}
-	mi := &file_icebath_speech_v1_speech_proto_msgTypes[32]
+	mi := &file_icebath_speech_v1_speech_proto_msgTypes[33]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2872,7 +3169,7 @@ func (x *InputDevice) String() string {
 func (*InputDevice) ProtoMessage() {}
 
 func (x *InputDevice) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_speech_v1_speech_proto_msgTypes[32]
+	mi := &file_icebath_speech_v1_speech_proto_msgTypes[33]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2885,7 +3182,7 @@ func (x *InputDevice) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use InputDevice.ProtoReflect.Descriptor instead.
 func (*InputDevice) Descriptor() ([]byte, []int) {
-	return file_icebath_speech_v1_speech_proto_rawDescGZIP(), []int{32}
+	return file_icebath_speech_v1_speech_proto_rawDescGZIP(), []int{33}
 }
 
 func (x *InputDevice) GetSelector() string {
@@ -2930,9 +3227,101 @@ func (x *InputDevice) GetError() string {
 	return ""
 }
 
+// Speaker resolved for voice mode on the server's computer.
+type OutputDevice struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Configured selector: an index, a name, or empty for the system default.
+	Selector string `protobuf:"bytes,1,opt,name=selector,proto3" json:"selector,omitempty"`
+	// Device name
+	Name string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	// Audio backend, such as ALSA.
+	Host string `protobuf:"bytes,3,opt,name=host,proto3" json:"host,omitempty"`
+	// Output channels the device has
+	Channels int32 `protobuf:"varint,4,opt,name=channels,proto3" json:"channels,omitempty"`
+	// Default sample rate in Hz
+	Rate float64 `protobuf:"fixed64,5,opt,name=rate,proto3" json:"rate,omitempty"`
+	// Why the device could not be resolved, if it could not.
+	Error         string `protobuf:"bytes,6,opt,name=error,proto3" json:"error,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *OutputDevice) Reset() {
+	*x = OutputDevice{}
+	mi := &file_icebath_speech_v1_speech_proto_msgTypes[34]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *OutputDevice) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*OutputDevice) ProtoMessage() {}
+
+func (x *OutputDevice) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_speech_v1_speech_proto_msgTypes[34]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use OutputDevice.ProtoReflect.Descriptor instead.
+func (*OutputDevice) Descriptor() ([]byte, []int) {
+	return file_icebath_speech_v1_speech_proto_rawDescGZIP(), []int{34}
+}
+
+func (x *OutputDevice) GetSelector() string {
+	if x != nil {
+		return x.Selector
+	}
+	return ""
+}
+
+func (x *OutputDevice) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *OutputDevice) GetHost() string {
+	if x != nil {
+		return x.Host
+	}
+	return ""
+}
+
+func (x *OutputDevice) GetChannels() int32 {
+	if x != nil {
+		return x.Channels
+	}
+	return 0
+}
+
+func (x *OutputDevice) GetRate() float64 {
+	if x != nil {
+		return x.Rate
+	}
+	return 0
+}
+
+func (x *OutputDevice) GetError() string {
+	if x != nil {
+		return x.Error
+	}
+	return ""
+}
+
 type DirectRequest struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Profile whose services are resolved
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	// Caller can only relay audio (for example a web page), so no credential is resolved. Whether the caller runs on the computer running
 	// icebath is decided by the server from its connection.
 	Relay         bool `protobuf:"varint,2,opt,name=relay,proto3" json:"relay,omitempty"`
@@ -2942,7 +3331,7 @@ type DirectRequest struct {
 
 func (x *DirectRequest) Reset() {
 	*x = DirectRequest{}
-	mi := &file_icebath_speech_v1_speech_proto_msgTypes[33]
+	mi := &file_icebath_speech_v1_speech_proto_msgTypes[35]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2954,7 +3343,7 @@ func (x *DirectRequest) String() string {
 func (*DirectRequest) ProtoMessage() {}
 
 func (x *DirectRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_speech_v1_speech_proto_msgTypes[33]
+	mi := &file_icebath_speech_v1_speech_proto_msgTypes[35]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2967,7 +3356,7 @@ func (x *DirectRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DirectRequest.ProtoReflect.Descriptor instead.
 func (*DirectRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_speech_v1_speech_proto_rawDescGZIP(), []int{33}
+	return file_icebath_speech_v1_speech_proto_rawDescGZIP(), []int{35}
 }
 
 func (x *DirectRequest) GetProfile() string {
@@ -2985,16 +3374,18 @@ func (x *DirectRequest) GetRelay() bool {
 }
 
 type DirectReply struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Recognition   *Route                 `protobuf:"bytes,1,opt,name=recognition,proto3" json:"recognition,omitempty"`
-	Speaking      *Route                 `protobuf:"bytes,2,opt,name=speaking,proto3" json:"speaking,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Route of speech to text
+	Recognition *Route `protobuf:"bytes,1,opt,name=recognition,proto3" json:"recognition,omitempty"`
+	// Route of text to speech
+	Speaking      *Route `protobuf:"bytes,2,opt,name=speaking,proto3" json:"speaking,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *DirectReply) Reset() {
 	*x = DirectReply{}
-	mi := &file_icebath_speech_v1_speech_proto_msgTypes[34]
+	mi := &file_icebath_speech_v1_speech_proto_msgTypes[36]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3006,7 +3397,7 @@ func (x *DirectReply) String() string {
 func (*DirectReply) ProtoMessage() {}
 
 func (x *DirectReply) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_speech_v1_speech_proto_msgTypes[34]
+	mi := &file_icebath_speech_v1_speech_proto_msgTypes[36]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3019,7 +3410,7 @@ func (x *DirectReply) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DirectReply.ProtoReflect.Descriptor instead.
 func (*DirectReply) Descriptor() ([]byte, []int) {
-	return file_icebath_speech_v1_speech_proto_rawDescGZIP(), []int{34}
+	return file_icebath_speech_v1_speech_proto_rawDescGZIP(), []int{36}
 }
 
 func (x *DirectReply) GetRecognition() *Route {
@@ -3039,18 +3430,21 @@ func (x *DirectReply) GetSpeaking() *Route {
 // How a client reaches one speech direction: directly with the profile's own credentials, or relayed through this server.
 type Route struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// True when the client may call the service directly; false relays through Transcribe, Listen, and Speak.
+	// True when the client may call the service directly. False relays through Transcribe, Listen, and Speak.
 	Direct bool `protobuf:"varint,1,opt,name=direct,proto3" json:"direct,omitempty"`
 	// Why the direction relays, if it does.
 	Reason string `protobuf:"bytes,2,opt,name=reason,proto3" json:"reason,omitempty"`
 	// Wire shape the client speaks to the service, named by the speech plugin.
-	Wire     string `protobuf:"bytes,3,opt,name=wire,proto3" json:"wire,omitempty"`
+	Wire string `protobuf:"bytes,3,opt,name=wire,proto3" json:"wire,omitempty"`
+	// Service ID
 	Provider string `protobuf:"bytes,4,opt,name=provider,proto3" json:"provider,omitempty"`
-	BaseUrl  string `protobuf:"bytes,5,opt,name=base_url,json=baseUrl,proto3" json:"base_url,omitempty"`
+	// Address of the service
+	BaseUrl string `protobuf:"bytes,5,opt,name=base_url,json=baseUrl,proto3" json:"base_url,omitempty"`
 	// The profile's own API key for the service, sent only when voice.client_direct covers this client. The client keeps it in memory
 	// only and never writes it to disk or logs.
 	ApiKey string `protobuf:"bytes,6,opt,name=api_key,json=apiKey,proto3" json:"api_key,omitempty"`
-	Model  string `protobuf:"bytes,7,opt,name=model,proto3" json:"model,omitempty"`
+	// Model the client asks for
+	Model string `protobuf:"bytes,7,opt,name=model,proto3" json:"model,omitempty"`
 	// Speech to text: spoken language code, or empty to detect it.
 	Language string `protobuf:"bytes,8,opt,name=language,proto3" json:"language,omitempty"`
 	// Speech to text: request deadline in seconds.
@@ -3073,7 +3467,7 @@ type Route struct {
 
 func (x *Route) Reset() {
 	*x = Route{}
-	mi := &file_icebath_speech_v1_speech_proto_msgTypes[35]
+	mi := &file_icebath_speech_v1_speech_proto_msgTypes[37]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3085,7 +3479,7 @@ func (x *Route) String() string {
 func (*Route) ProtoMessage() {}
 
 func (x *Route) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_speech_v1_speech_proto_msgTypes[35]
+	mi := &file_icebath_speech_v1_speech_proto_msgTypes[37]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3098,7 +3492,7 @@ func (x *Route) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Route.ProtoReflect.Descriptor instead.
 func (*Route) Descriptor() ([]byte, []int) {
-	return file_icebath_speech_v1_speech_proto_rawDescGZIP(), []int{35}
+	return file_icebath_speech_v1_speech_proto_rawDescGZIP(), []int{37}
 }
 
 func (x *Route) GetDirect() bool {
@@ -3219,7 +3613,7 @@ type Filter struct {
 
 func (x *Filter) Reset() {
 	*x = Filter{}
-	mi := &file_icebath_speech_v1_speech_proto_msgTypes[36]
+	mi := &file_icebath_speech_v1_speech_proto_msgTypes[38]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3231,7 +3625,7 @@ func (x *Filter) String() string {
 func (*Filter) ProtoMessage() {}
 
 func (x *Filter) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_speech_v1_speech_proto_msgTypes[36]
+	mi := &file_icebath_speech_v1_speech_proto_msgTypes[38]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3244,7 +3638,7 @@ func (x *Filter) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Filter.ProtoReflect.Descriptor instead.
 func (*Filter) Descriptor() ([]byte, []int) {
-	return file_icebath_speech_v1_speech_proto_rawDescGZIP(), []int{36}
+	return file_icebath_speech_v1_speech_proto_rawDescGZIP(), []int{38}
 }
 
 func (x *Filter) GetPhrases() []string {
@@ -3262,15 +3656,16 @@ func (x *Filter) GetRepeat() string {
 }
 
 type TalkRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Profile       string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Profile whose live voice is reported
+	Profile       string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *TalkRequest) Reset() {
 	*x = TalkRequest{}
-	mi := &file_icebath_speech_v1_speech_proto_msgTypes[37]
+	mi := &file_icebath_speech_v1_speech_proto_msgTypes[39]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3282,7 +3677,7 @@ func (x *TalkRequest) String() string {
 func (*TalkRequest) ProtoMessage() {}
 
 func (x *TalkRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_speech_v1_speech_proto_msgTypes[37]
+	mi := &file_icebath_speech_v1_speech_proto_msgTypes[39]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3295,7 +3690,7 @@ func (x *TalkRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TalkRequest.ProtoReflect.Descriptor instead.
 func (*TalkRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_speech_v1_speech_proto_rawDescGZIP(), []int{37}
+	return file_icebath_speech_v1_speech_proto_rawDescGZIP(), []int{39}
 }
 
 func (x *TalkRequest) GetProfile() string {
@@ -3316,9 +3711,10 @@ type TalkReply struct {
 	// Live voice service ID and title.
 	Service string `protobuf:"bytes,4,opt,name=service,proto3" json:"service,omitempty"`
 	Title   string `protobuf:"bytes,5,opt,name=title,proto3" json:"title,omitempty"`
-	// Configured model and voice; empty when the service picks.
-	Model         string     `protobuf:"bytes,6,opt,name=model,proto3" json:"model,omitempty"`
-	Voice         string     `protobuf:"bytes,7,opt,name=voice,proto3" json:"voice,omitempty"`
+	// Configured model and voice, empty when the service picks.
+	Model string `protobuf:"bytes,6,opt,name=model,proto3" json:"model,omitempty"`
+	Voice string `protobuf:"bytes,7,opt,name=voice,proto3" json:"voice,omitempty"`
+	// What keeps a live voice session from opening, if anything
 	Hindrance     *Hindrance `protobuf:"bytes,8,opt,name=hindrance,proto3" json:"hindrance,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -3326,7 +3722,7 @@ type TalkReply struct {
 
 func (x *TalkReply) Reset() {
 	*x = TalkReply{}
-	mi := &file_icebath_speech_v1_speech_proto_msgTypes[38]
+	mi := &file_icebath_speech_v1_speech_proto_msgTypes[40]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3338,7 +3734,7 @@ func (x *TalkReply) String() string {
 func (*TalkReply) ProtoMessage() {}
 
 func (x *TalkReply) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_speech_v1_speech_proto_msgTypes[38]
+	mi := &file_icebath_speech_v1_speech_proto_msgTypes[40]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3351,7 +3747,7 @@ func (x *TalkReply) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TalkReply.ProtoReflect.Descriptor instead.
 func (*TalkReply) Descriptor() ([]byte, []int) {
-	return file_icebath_speech_v1_speech_proto_rawDescGZIP(), []int{38}
+	return file_icebath_speech_v1_speech_proto_rawDescGZIP(), []int{40}
 }
 
 func (x *TalkReply) GetMode() string {
@@ -3411,19 +3807,23 @@ func (x *TalkReply) GetHindrance() *Hindrance {
 }
 
 type ConverseRequest struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Profile whose live voice service answers
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	// Client WebRTC SDP offer, byte-exact.
 	Sdp string `protobuf:"bytes,2,opt,name=sdp,proto3" json:"sdp,omitempty"`
 	// Earlier text turns that seed the live voice model, oldest first.
-	History       []*Said `protobuf:"bytes,3,rep,name=history,proto3" json:"history,omitempty"`
+	History []*Said `protobuf:"bytes,3,rep,name=history,proto3" json:"history,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,4,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *ConverseRequest) Reset() {
 	*x = ConverseRequest{}
-	mi := &file_icebath_speech_v1_speech_proto_msgTypes[39]
+	mi := &file_icebath_speech_v1_speech_proto_msgTypes[41]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3435,7 +3835,7 @@ func (x *ConverseRequest) String() string {
 func (*ConverseRequest) ProtoMessage() {}
 
 func (x *ConverseRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_speech_v1_speech_proto_msgTypes[39]
+	mi := &file_icebath_speech_v1_speech_proto_msgTypes[41]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3448,7 +3848,7 @@ func (x *ConverseRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ConverseRequest.ProtoReflect.Descriptor instead.
 func (*ConverseRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_speech_v1_speech_proto_rawDescGZIP(), []int{39}
+	return file_icebath_speech_v1_speech_proto_rawDescGZIP(), []int{41}
 }
 
 func (x *ConverseRequest) GetProfile() string {
@@ -3472,11 +3872,19 @@ func (x *ConverseRequest) GetHistory() []*Said {
 	return nil
 }
 
+func (x *ConverseRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
 // Text turn of an earlier exchange.
 type Said struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// "user" or "assistant".
-	Role          string `protobuf:"bytes,1,opt,name=role,proto3" json:"role,omitempty"`
+	Role string `protobuf:"bytes,1,opt,name=role,proto3" json:"role,omitempty"`
+	// What was said
 	Text          string `protobuf:"bytes,2,opt,name=text,proto3" json:"text,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -3484,7 +3892,7 @@ type Said struct {
 
 func (x *Said) Reset() {
 	*x = Said{}
-	mi := &file_icebath_speech_v1_speech_proto_msgTypes[40]
+	mi := &file_icebath_speech_v1_speech_proto_msgTypes[42]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3496,7 +3904,7 @@ func (x *Said) String() string {
 func (*Said) ProtoMessage() {}
 
 func (x *Said) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_speech_v1_speech_proto_msgTypes[40]
+	mi := &file_icebath_speech_v1_speech_proto_msgTypes[42]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3509,7 +3917,7 @@ func (x *Said) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Said.ProtoReflect.Descriptor instead.
 func (*Said) Descriptor() ([]byte, []int) {
-	return file_icebath_speech_v1_speech_proto_rawDescGZIP(), []int{40}
+	return file_icebath_speech_v1_speech_proto_rawDescGZIP(), []int{42}
 }
 
 func (x *Said) GetRole() string {
@@ -3531,8 +3939,10 @@ type ConverseReply struct {
 	// Live session ID at the service.
 	Session string `protobuf:"bytes,1,opt,name=session,proto3" json:"session,omitempty"`
 	// Service WebRTC SDP answer.
-	Sdp           string `protobuf:"bytes,2,opt,name=sdp,proto3" json:"sdp,omitempty"`
-	Service       string `protobuf:"bytes,3,opt,name=service,proto3" json:"service,omitempty"`
+	Sdp string `protobuf:"bytes,2,opt,name=sdp,proto3" json:"sdp,omitempty"`
+	// Live voice service that answered
+	Service string `protobuf:"bytes,3,opt,name=service,proto3" json:"service,omitempty"`
+	// Model the session runs
 	Model         string `protobuf:"bytes,4,opt,name=model,proto3" json:"model,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -3540,7 +3950,7 @@ type ConverseReply struct {
 
 func (x *ConverseReply) Reset() {
 	*x = ConverseReply{}
-	mi := &file_icebath_speech_v1_speech_proto_msgTypes[41]
+	mi := &file_icebath_speech_v1_speech_proto_msgTypes[43]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3552,7 +3962,7 @@ func (x *ConverseReply) String() string {
 func (*ConverseReply) ProtoMessage() {}
 
 func (x *ConverseReply) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_speech_v1_speech_proto_msgTypes[41]
+	mi := &file_icebath_speech_v1_speech_proto_msgTypes[43]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3565,7 +3975,7 @@ func (x *ConverseReply) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ConverseReply.ProtoReflect.Descriptor instead.
 func (*ConverseReply) Descriptor() ([]byte, []int) {
-	return file_icebath_speech_v1_speech_proto_rawDescGZIP(), []int{41}
+	return file_icebath_speech_v1_speech_proto_rawDescGZIP(), []int{43}
 }
 
 func (x *ConverseReply) GetSession() string {
@@ -3597,15 +4007,16 @@ func (x *ConverseReply) GetModel() string {
 }
 
 type ServicesRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Profile       string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Profile whose services are listed
+	Profile       string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *ServicesRequest) Reset() {
 	*x = ServicesRequest{}
-	mi := &file_icebath_speech_v1_speech_proto_msgTypes[42]
+	mi := &file_icebath_speech_v1_speech_proto_msgTypes[44]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3617,7 +4028,7 @@ func (x *ServicesRequest) String() string {
 func (*ServicesRequest) ProtoMessage() {}
 
 func (x *ServicesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_speech_v1_speech_proto_msgTypes[42]
+	mi := &file_icebath_speech_v1_speech_proto_msgTypes[44]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3630,7 +4041,7 @@ func (x *ServicesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ServicesRequest.ProtoReflect.Descriptor instead.
 func (*ServicesRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_speech_v1_speech_proto_rawDescGZIP(), []int{42}
+	return file_icebath_speech_v1_speech_proto_rawDescGZIP(), []int{44}
 }
 
 func (x *ServicesRequest) GetProfile() string {
@@ -3641,29 +4052,37 @@ func (x *ServicesRequest) GetProfile() string {
 }
 
 type ServicesReply struct {
-	state       protoimpl.MessageState `protogen:"open.v1"`
-	Voices      []*Service             `protobuf:"bytes,1,rep,name=voices,proto3" json:"voices,omitempty"`
-	Recognizers []*Service             `protobuf:"bytes,2,rep,name=recognizers,proto3" json:"recognizers,omitempty"`
-	// Configured tts.provider and stt.provider values; empty for Automatic.
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Text to speech voices
+	Voices []*Service `protobuf:"bytes,1,rep,name=voices,proto3" json:"voices,omitempty"`
+	// Speech to text recognizers
+	Recognizers []*Service `protobuf:"bytes,2,rep,name=recognizers,proto3" json:"recognizers,omitempty"`
+	// Configured tts.provider and stt.provider values, empty for Automatic.
 	Voice      string `protobuf:"bytes,3,opt,name=voice,proto3" json:"voice,omitempty"`
 	Recognizer string `protobuf:"bytes,4,opt,name=recognizer,proto3" json:"recognizer,omitempty"`
-	// Currently resolved recognizer for Automatic; empty if none is ready.
+	// Currently resolved recognizer for Automatic, empty if none is ready.
 	Automatic string `protobuf:"bytes,5,opt,name=automatic,proto3" json:"automatic,omitempty"`
 	// Live voice services, each one voice model that holds a whole spoken exchange.
 	Talkers []*Service `protobuf:"bytes,6,rep,name=talkers,proto3" json:"talkers,omitempty"`
-	// Configured live voice service; empty for Automatic.
+	// Configured live voice service, empty for Automatic.
 	Talker string `protobuf:"bytes,7,opt,name=talker,proto3" json:"talker,omitempty"`
-	// Currently resolved live voice service for Automatic; empty if none is ready.
+	// Currently resolved live voice service for Automatic, empty if none is ready.
 	Talking string `protobuf:"bytes,8,opt,name=talking,proto3" json:"talking,omitempty"`
-	// Currently resolved voice for Automatic; empty if none is ready.
-	Speaking      string `protobuf:"bytes,9,opt,name=speaking,proto3" json:"speaking,omitempty"`
+	// Currently resolved voice for Automatic, empty if none is ready.
+	Speaking string `protobuf:"bytes,9,opt,name=speaking,proto3" json:"speaking,omitempty"`
+	// Wake-word engines with their standing on the server's computer, which listens.
+	Engines []*WakeEngine `protobuf:"bytes,10,rep,name=engines,proto3" json:"engines,omitempty"`
+	// Configured wake_word.provider, empty for Automatic.
+	Engine string `protobuf:"bytes,11,opt,name=engine,proto3" json:"engine,omitempty"`
+	// Engine Automatic resolves to, empty when no engine is registered.
+	Waking        string `protobuf:"bytes,12,opt,name=waking,proto3" json:"waking,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *ServicesReply) Reset() {
 	*x = ServicesReply{}
-	mi := &file_icebath_speech_v1_speech_proto_msgTypes[43]
+	mi := &file_icebath_speech_v1_speech_proto_msgTypes[45]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3675,7 +4094,7 @@ func (x *ServicesReply) String() string {
 func (*ServicesReply) ProtoMessage() {}
 
 func (x *ServicesReply) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_speech_v1_speech_proto_msgTypes[43]
+	mi := &file_icebath_speech_v1_speech_proto_msgTypes[45]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3688,7 +4107,7 @@ func (x *ServicesReply) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ServicesReply.ProtoReflect.Descriptor instead.
 func (*ServicesReply) Descriptor() ([]byte, []int) {
-	return file_icebath_speech_v1_speech_proto_rawDescGZIP(), []int{43}
+	return file_icebath_speech_v1_speech_proto_rawDescGZIP(), []int{45}
 }
 
 func (x *ServicesReply) GetVoices() []*Service {
@@ -3754,33 +4173,286 @@ func (x *ServicesReply) GetSpeaking() string {
 	return ""
 }
 
+func (x *ServicesReply) GetEngines() []*WakeEngine {
+	if x != nil {
+		return x.Engines
+	}
+	return nil
+}
+
+func (x *ServicesReply) GetEngine() string {
+	if x != nil {
+		return x.Engine
+	}
+	return ""
+}
+
+func (x *ServicesReply) GetWaking() string {
+	if x != nil {
+		return x.Waking
+	}
+	return ""
+}
+
+// Wake-word engine and its standing on the server's computer.
+type WakeEngine struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Engine ID used in wake_word.provider
+	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	// Display title
+	Title string `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
+	// Description
+	About string `protobuf:"bytes,3,opt,name=about,proto3" json:"about,omitempty"`
+	// Status label, such as "Ready", "Not installed", "Needs an access key" or "Needs a model file".
+	State string `protobuf:"bytes,4,opt,name=state,proto3" json:"state,omitempty"`
+	// Short clause saying why it cannot run, empty when it can
+	Cause string `protobuf:"bytes,5,opt,name=cause,proto3" json:"cause,omitempty"`
+	// Sentence that tells the fix, naming a slash command or a setting
+	Fix string `protobuf:"bytes,6,opt,name=fix,proto3" json:"fix,omitempty"`
+	// The engine has a build for this computer
+	Supported bool `protobuf:"varint,7,opt,name=supported,proto3" json:"supported,omitempty"`
+	// Its runtime is installed
+	Installed bool `protobuf:"varint,8,opt,name=installed,proto3" json:"installed,omitempty"`
+	// It has the access key it needs, or needs none
+	Keyed bool `protobuf:"varint,9,opt,name=keyed,proto3" json:"keyed,omitempty"`
+	// It needs a model file
+	ModelNeeded bool `protobuf:"varint,10,opt,name=model_needed,json=modelNeeded,proto3" json:"model_needed,omitempty"`
+	// Its model file is set
+	Model bool `protobuf:"varint,11,opt,name=model,proto3" json:"model,omitempty"`
+	// Profile environment variable that holds its access key, empty when it needs none. /wake key sets it.
+	KeyEnv string `protobuf:"bytes,12,opt,name=key_env,json=keyEnv,proto3" json:"key_env,omitempty"`
+	// Where to get an access key, empty when none is needed
+	KeyLink string `protobuf:"bytes,13,opt,name=key_link,json=keyLink,proto3" json:"key_link,omitempty"`
+	// Setting key of its model file, empty when it needs none
+	ModelSetting string `protobuf:"bytes,14,opt,name=model_setting,json=modelSetting,proto3" json:"model_setting,omitempty"`
+	// InstallEngine downloads its assets
+	Fetches bool `protobuf:"varint,15,opt,name=fetches,proto3" json:"fetches,omitempty"`
+	// Python package set InstallEngine installs for it, empty for a built-in engine
+	Extra string `protobuf:"bytes,16,opt,name=extra,proto3" json:"extra,omitempty"`
+	// The profile's wake word uses it
+	InUse bool `protobuf:"varint,17,opt,name=in_use,json=inUse,proto3" json:"in_use,omitempty"`
+	// It listens for any phrase without a trained model
+	Open bool `protobuf:"varint,18,opt,name=open,proto3" json:"open,omitempty"`
+	// Settings section of its own options, empty when it has none
+	Section string `protobuf:"bytes,19,opt,name=section,proto3" json:"section,omitempty"`
+	// It can run now
+	Ready bool `protobuf:"varint,20,opt,name=ready,proto3" json:"ready,omitempty"`
+	// Other names wake_word.provider accepts for it
+	Aliases       []string `protobuf:"bytes,21,rep,name=aliases,proto3" json:"aliases,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *WakeEngine) Reset() {
+	*x = WakeEngine{}
+	mi := &file_icebath_speech_v1_speech_proto_msgTypes[46]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *WakeEngine) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*WakeEngine) ProtoMessage() {}
+
+func (x *WakeEngine) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_speech_v1_speech_proto_msgTypes[46]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use WakeEngine.ProtoReflect.Descriptor instead.
+func (*WakeEngine) Descriptor() ([]byte, []int) {
+	return file_icebath_speech_v1_speech_proto_rawDescGZIP(), []int{46}
+}
+
+func (x *WakeEngine) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *WakeEngine) GetTitle() string {
+	if x != nil {
+		return x.Title
+	}
+	return ""
+}
+
+func (x *WakeEngine) GetAbout() string {
+	if x != nil {
+		return x.About
+	}
+	return ""
+}
+
+func (x *WakeEngine) GetState() string {
+	if x != nil {
+		return x.State
+	}
+	return ""
+}
+
+func (x *WakeEngine) GetCause() string {
+	if x != nil {
+		return x.Cause
+	}
+	return ""
+}
+
+func (x *WakeEngine) GetFix() string {
+	if x != nil {
+		return x.Fix
+	}
+	return ""
+}
+
+func (x *WakeEngine) GetSupported() bool {
+	if x != nil {
+		return x.Supported
+	}
+	return false
+}
+
+func (x *WakeEngine) GetInstalled() bool {
+	if x != nil {
+		return x.Installed
+	}
+	return false
+}
+
+func (x *WakeEngine) GetKeyed() bool {
+	if x != nil {
+		return x.Keyed
+	}
+	return false
+}
+
+func (x *WakeEngine) GetModelNeeded() bool {
+	if x != nil {
+		return x.ModelNeeded
+	}
+	return false
+}
+
+func (x *WakeEngine) GetModel() bool {
+	if x != nil {
+		return x.Model
+	}
+	return false
+}
+
+func (x *WakeEngine) GetKeyEnv() string {
+	if x != nil {
+		return x.KeyEnv
+	}
+	return ""
+}
+
+func (x *WakeEngine) GetKeyLink() string {
+	if x != nil {
+		return x.KeyLink
+	}
+	return ""
+}
+
+func (x *WakeEngine) GetModelSetting() string {
+	if x != nil {
+		return x.ModelSetting
+	}
+	return ""
+}
+
+func (x *WakeEngine) GetFetches() bool {
+	if x != nil {
+		return x.Fetches
+	}
+	return false
+}
+
+func (x *WakeEngine) GetExtra() string {
+	if x != nil {
+		return x.Extra
+	}
+	return ""
+}
+
+func (x *WakeEngine) GetInUse() bool {
+	if x != nil {
+		return x.InUse
+	}
+	return false
+}
+
+func (x *WakeEngine) GetOpen() bool {
+	if x != nil {
+		return x.Open
+	}
+	return false
+}
+
+func (x *WakeEngine) GetSection() string {
+	if x != nil {
+		return x.Section
+	}
+	return ""
+}
+
+func (x *WakeEngine) GetReady() bool {
+	if x != nil {
+		return x.Ready
+	}
+	return false
+}
+
+func (x *WakeEngine) GetAliases() []string {
+	if x != nil {
+		return x.Aliases
+	}
+	return nil
+}
+
 // Voice or recognizer service metadata and status.
 type Service struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Name  string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
-	Title string                 `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
-	About string                 `protobuf:"bytes,3,opt,name=about,proto3" json:"about,omitempty"`
+	// Service ID
+	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	// Display title
+	Title string `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
+	// Description
+	About string `protobuf:"bytes,3,opt,name=about,proto3" json:"about,omitempty"`
 	// True if execution runs locally on this machine.
 	Local bool `protobuf:"varint,4,opt,name=local,proto3" json:"local,omitempty"`
 	// True if the service is ready to run.
 	Ready bool `protobuf:"varint,5,opt,name=ready,proto3" json:"ready,omitempty"`
-	// Unmet requirement summary; empty if ready.
+	// Unmet requirement summary, empty if ready.
 	Missing string `protobuf:"bytes,6,opt,name=missing,proto3" json:"missing,omitempty"`
-	Setup   *Setup `protobuf:"bytes,7,opt,name=setup,proto3" json:"setup,omitempty"`
+	// Keys, sign-in, packages and programs the service needs
+	Setup *Setup `protobuf:"bytes,7,opt,name=setup,proto3" json:"setup,omitempty"`
 	// Configurable list-based settings such as voice or model.
 	Choices []*Choice `protobuf:"bytes,8,rep,name=choices,proto3" json:"choices,omitempty"`
-	// UI status label (for example, "In use", "Ready", "Free", "Not installed", "Needs an API key", "Needs a sign-in", "Needs a program", or "Can't run here").
+	// Status label (for example, "In use", "Ready", "Free", "Not installed", "Needs an API key", "Needs a sign-in", "Needs a program", or
+	// "Can't run here").
 	State string `protobuf:"bytes,9,opt,name=state,proto3" json:"state,omitempty"`
 	// Active hindrance blocking execution, if any.
 	Hindrance *Hindrance `protobuf:"bytes,10,opt,name=hindrance,proto3" json:"hindrance,omitempty"`
 	// True if currently used by the profile.
 	InUse bool `protobuf:"varint,11,opt,name=in_use,json=inUse,proto3" json:"in_use,omitempty"`
-	// True for custom user programs; editable config entries are populated in fields.
-	Program bool          `protobuf:"varint,12,opt,name=program,proto3" json:"program,omitempty"`
-	Fields  []*v1.Setting `protobuf:"bytes,13,rep,name=fields,proto3" json:"fields,omitempty"`
+	// True for custom user programs. Editable config entries are populated in fields.
+	Program bool `protobuf:"varint,12,opt,name=program,proto3" json:"program,omitempty"`
+	// Editable fields of a custom program
+	Fields []*v1.Setting `protobuf:"bytes,13,rep,name=fields,proto3" json:"fields,omitempty"`
 	// Dedicated configuration section key, if any.
 	Section string `protobuf:"bytes,14,opt,name=section,proto3" json:"section,omitempty"`
-	// Further setting keys shown on the service's own page besides its section, such as a shared setting the service reads.
+	// Further setting keys that belong to the service besides its section, such as a shared setting the service reads.
 	Settings      []string `protobuf:"bytes,15,rep,name=settings,proto3" json:"settings,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -3788,7 +4460,7 @@ type Service struct {
 
 func (x *Service) Reset() {
 	*x = Service{}
-	mi := &file_icebath_speech_v1_speech_proto_msgTypes[44]
+	mi := &file_icebath_speech_v1_speech_proto_msgTypes[47]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3800,7 +4472,7 @@ func (x *Service) String() string {
 func (*Service) ProtoMessage() {}
 
 func (x *Service) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_speech_v1_speech_proto_msgTypes[44]
+	mi := &file_icebath_speech_v1_speech_proto_msgTypes[47]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3813,7 +4485,7 @@ func (x *Service) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Service.ProtoReflect.Descriptor instead.
 func (*Service) Descriptor() ([]byte, []int) {
-	return file_icebath_speech_v1_speech_proto_rawDescGZIP(), []int{44}
+	return file_icebath_speech_v1_speech_proto_rawDescGZIP(), []int{47}
 }
 
 func (x *Service) GetName() string {
@@ -3922,18 +4594,25 @@ func (x *Service) GetSettings() []string {
 }
 
 type AddProgramRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Profile       string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	Kind          Kind                   `protobuf:"varint,2,opt,name=kind,proto3,enum=icebath.speech.v1.Kind" json:"kind,omitempty"`
-	Name          string                 `protobuf:"bytes,3,opt,name=name,proto3" json:"name,omitempty"`
-	Command       string                 `protobuf:"bytes,4,opt,name=command,proto3" json:"command,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Profile the program is added to
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Voice or recognizer
+	Kind Kind `protobuf:"varint,2,opt,name=kind,proto3,enum=icebath.speech.v1.Kind" json:"kind,omitempty"`
+	// Program name
+	Name string `protobuf:"bytes,3,opt,name=name,proto3" json:"name,omitempty"`
+	// Shell command the program runs
+	Command string `protobuf:"bytes,4,opt,name=command,proto3" json:"command,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,5,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *AddProgramRequest) Reset() {
 	*x = AddProgramRequest{}
-	mi := &file_icebath_speech_v1_speech_proto_msgTypes[45]
+	mi := &file_icebath_speech_v1_speech_proto_msgTypes[48]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3945,7 +4624,7 @@ func (x *AddProgramRequest) String() string {
 func (*AddProgramRequest) ProtoMessage() {}
 
 func (x *AddProgramRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_speech_v1_speech_proto_msgTypes[45]
+	mi := &file_icebath_speech_v1_speech_proto_msgTypes[48]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3958,7 +4637,7 @@ func (x *AddProgramRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AddProgramRequest.ProtoReflect.Descriptor instead.
 func (*AddProgramRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_speech_v1_speech_proto_rawDescGZIP(), []int{45}
+	return file_icebath_speech_v1_speech_proto_rawDescGZIP(), []int{48}
 }
 
 func (x *AddProgramRequest) GetProfile() string {
@@ -3989,23 +4668,36 @@ func (x *AddProgramRequest) GetCommand() string {
 	return ""
 }
 
+func (x *AddProgramRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
 type ChangeProgramRequest struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	Kind    Kind                   `protobuf:"varint,2,opt,name=kind,proto3,enum=icebath.speech.v1.Kind" json:"kind,omitempty"`
-	Name    string                 `protobuf:"bytes,3,opt,name=name,proto3" json:"name,omitempty"`
-	// Entry field name and YAML value ("null" restores default); empty when renaming.
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Profile the program belongs to
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Voice or recognizer
+	Kind Kind `protobuf:"varint,2,opt,name=kind,proto3,enum=icebath.speech.v1.Kind" json:"kind,omitempty"`
+	// Program name
+	Name string `protobuf:"bytes,3,opt,name=name,proto3" json:"name,omitempty"`
+	// Entry field name and YAML value ("null" restores default), empty when renaming.
 	Field string `protobuf:"bytes,4,opt,name=field,proto3" json:"field,omitempty"`
 	Value string `protobuf:"bytes,5,opt,name=value,proto3" json:"value,omitempty"`
-	// New program name; empty preserves the existing name.
-	Rename        string `protobuf:"bytes,6,opt,name=rename,proto3" json:"rename,omitempty"`
+	// New program name, empty to keep the existing name.
+	Rename string `protobuf:"bytes,6,opt,name=rename,proto3" json:"rename,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,7,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *ChangeProgramRequest) Reset() {
 	*x = ChangeProgramRequest{}
-	mi := &file_icebath_speech_v1_speech_proto_msgTypes[46]
+	mi := &file_icebath_speech_v1_speech_proto_msgTypes[49]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4017,7 +4709,7 @@ func (x *ChangeProgramRequest) String() string {
 func (*ChangeProgramRequest) ProtoMessage() {}
 
 func (x *ChangeProgramRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_speech_v1_speech_proto_msgTypes[46]
+	mi := &file_icebath_speech_v1_speech_proto_msgTypes[49]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4030,7 +4722,7 @@ func (x *ChangeProgramRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ChangeProgramRequest.ProtoReflect.Descriptor instead.
 func (*ChangeProgramRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_speech_v1_speech_proto_rawDescGZIP(), []int{46}
+	return file_icebath_speech_v1_speech_proto_rawDescGZIP(), []int{49}
 }
 
 func (x *ChangeProgramRequest) GetProfile() string {
@@ -4075,18 +4767,31 @@ func (x *ChangeProgramRequest) GetRename() string {
 	return ""
 }
 
+func (x *ChangeProgramRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
 type RemoveProgramRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Profile       string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	Kind          Kind                   `protobuf:"varint,2,opt,name=kind,proto3,enum=icebath.speech.v1.Kind" json:"kind,omitempty"`
-	Name          string                 `protobuf:"bytes,3,opt,name=name,proto3" json:"name,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Profile the program belongs to
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Voice or recognizer
+	Kind Kind `protobuf:"varint,2,opt,name=kind,proto3,enum=icebath.speech.v1.Kind" json:"kind,omitempty"`
+	// Program name
+	Name string `protobuf:"bytes,3,opt,name=name,proto3" json:"name,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,4,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *RemoveProgramRequest) Reset() {
 	*x = RemoveProgramRequest{}
-	mi := &file_icebath_speech_v1_speech_proto_msgTypes[47]
+	mi := &file_icebath_speech_v1_speech_proto_msgTypes[50]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4098,7 +4803,7 @@ func (x *RemoveProgramRequest) String() string {
 func (*RemoveProgramRequest) ProtoMessage() {}
 
 func (x *RemoveProgramRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_speech_v1_speech_proto_msgTypes[47]
+	mi := &file_icebath_speech_v1_speech_proto_msgTypes[50]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4111,7 +4816,7 @@ func (x *RemoveProgramRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RemoveProgramRequest.ProtoReflect.Descriptor instead.
 func (*RemoveProgramRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_speech_v1_speech_proto_rawDescGZIP(), []int{47}
+	return file_icebath_speech_v1_speech_proto_rawDescGZIP(), []int{50}
 }
 
 func (x *RemoveProgramRequest) GetProfile() string {
@@ -4135,6 +4840,13 @@ func (x *RemoveProgramRequest) GetName() string {
 	return ""
 }
 
+func (x *RemoveProgramRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
 type ProgramReply struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Current program name.
@@ -4147,7 +4859,7 @@ type ProgramReply struct {
 
 func (x *ProgramReply) Reset() {
 	*x = ProgramReply{}
-	mi := &file_icebath_speech_v1_speech_proto_msgTypes[48]
+	mi := &file_icebath_speech_v1_speech_proto_msgTypes[51]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4159,7 +4871,7 @@ func (x *ProgramReply) String() string {
 func (*ProgramReply) ProtoMessage() {}
 
 func (x *ProgramReply) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_speech_v1_speech_proto_msgTypes[48]
+	mi := &file_icebath_speech_v1_speech_proto_msgTypes[51]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4172,7 +4884,7 @@ func (x *ProgramReply) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProgramReply.ProtoReflect.Descriptor instead.
 func (*ProgramReply) Descriptor() ([]byte, []int) {
-	return file_icebath_speech_v1_speech_proto_rawDescGZIP(), []int{48}
+	return file_icebath_speech_v1_speech_proto_rawDescGZIP(), []int{51}
 }
 
 func (x *ProgramReply) GetName() string {
@@ -4189,15 +4901,20 @@ func (x *ProgramReply) GetChosen() bool {
 	return false
 }
 
+// Asks for the microphones on the server's computer, and which of them a profile's microphone setting picks.
 type MicrophonesRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Profile whose selection is resolved. Empty uses the window's profile, else the active profile.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Setting whose selection is resolved: wake_word.input_device when empty, or voice.here.input_device.
+	Setting       string `protobuf:"bytes,2,opt,name=setting,proto3" json:"setting,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *MicrophonesRequest) Reset() {
 	*x = MicrophonesRequest{}
-	mi := &file_icebath_speech_v1_speech_proto_msgTypes[49]
+	mi := &file_icebath_speech_v1_speech_proto_msgTypes[52]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4209,7 +4926,7 @@ func (x *MicrophonesRequest) String() string {
 func (*MicrophonesRequest) ProtoMessage() {}
 
 func (x *MicrophonesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_speech_v1_speech_proto_msgTypes[49]
+	mi := &file_icebath_speech_v1_speech_proto_msgTypes[52]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4222,21 +4939,40 @@ func (x *MicrophonesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MicrophonesRequest.ProtoReflect.Descriptor instead.
 func (*MicrophonesRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_speech_v1_speech_proto_rawDescGZIP(), []int{49}
+	return file_icebath_speech_v1_speech_proto_rawDescGZIP(), []int{52}
+}
+
+func (x *MicrophonesRequest) GetProfile() string {
+	if x != nil {
+		return x.Profile
+	}
+	return ""
+}
+
+func (x *MicrophonesRequest) GetSetting() string {
+	if x != nil {
+		return x.Setting
+	}
+	return ""
 }
 
 type MicrophonesReply struct {
-	state       protoimpl.MessageState `protogen:"open.v1"`
-	Microphones []*Microphone          `protobuf:"bytes,1,rep,name=microphones,proto3" json:"microphones,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Microphones in system order
+	Microphones []*Microphone `protobuf:"bytes,1,rep,name=microphones,proto3" json:"microphones,omitempty"`
 	// Error message if device enumeration failed, if any.
-	Error         string `protobuf:"bytes,2,opt,name=error,proto3" json:"error,omitempty"`
+	Error string `protobuf:"bytes,2,opt,name=error,proto3" json:"error,omitempty"`
+	// Selector the setting holds, empty for the system default
+	Selector string `protobuf:"bytes,3,opt,name=selector,proto3" json:"selector,omitempty"`
+	// Why the selector may not pick what the user meant: it names a device by index, matches no device, or matches several.
+	Warning       string `protobuf:"bytes,4,opt,name=warning,proto3" json:"warning,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *MicrophonesReply) Reset() {
 	*x = MicrophonesReply{}
-	mi := &file_icebath_speech_v1_speech_proto_msgTypes[50]
+	mi := &file_icebath_speech_v1_speech_proto_msgTypes[53]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4248,7 +4984,7 @@ func (x *MicrophonesReply) String() string {
 func (*MicrophonesReply) ProtoMessage() {}
 
 func (x *MicrophonesReply) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_speech_v1_speech_proto_msgTypes[50]
+	mi := &file_icebath_speech_v1_speech_proto_msgTypes[53]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4261,7 +4997,7 @@ func (x *MicrophonesReply) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MicrophonesReply.ProtoReflect.Descriptor instead.
 func (*MicrophonesReply) Descriptor() ([]byte, []int) {
-	return file_icebath_speech_v1_speech_proto_rawDescGZIP(), []int{50}
+	return file_icebath_speech_v1_speech_proto_rawDescGZIP(), []int{53}
 }
 
 func (x *MicrophonesReply) GetMicrophones() []*Microphone {
@@ -4278,23 +5014,40 @@ func (x *MicrophonesReply) GetError() string {
 	return ""
 }
 
+func (x *MicrophonesReply) GetSelector() string {
+	if x != nil {
+		return x.Selector
+	}
+	return ""
+}
+
+func (x *MicrophonesReply) GetWarning() string {
+	if x != nil {
+		return x.Warning
+	}
+	return ""
+}
+
 // Audio input device.
 type Microphone struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Name  string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	// Device name
+	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
 	// Audio backend, such as ALSA.
 	Host string `protobuf:"bytes,2,opt,name=host,proto3" json:"host,omitempty"`
 	// True if this is the system default input device.
 	Default bool `protobuf:"varint,3,opt,name=default,proto3" json:"default,omitempty"`
-	// Identifier stored in wake_word.input_device (disambiguated with host name on duplicates).
-	Value         string `protobuf:"bytes,4,opt,name=value,proto3" json:"value,omitempty"`
+	// Identifier stored in a microphone setting, qualified with the host name when names repeat.
+	Value string `protobuf:"bytes,4,opt,name=value,proto3" json:"value,omitempty"`
+	// True when the setting's selector picks this device.
+	Selected      bool `protobuf:"varint,5,opt,name=selected,proto3" json:"selected,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *Microphone) Reset() {
 	*x = Microphone{}
-	mi := &file_icebath_speech_v1_speech_proto_msgTypes[51]
+	mi := &file_icebath_speech_v1_speech_proto_msgTypes[54]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4306,7 +5059,7 @@ func (x *Microphone) String() string {
 func (*Microphone) ProtoMessage() {}
 
 func (x *Microphone) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_speech_v1_speech_proto_msgTypes[51]
+	mi := &file_icebath_speech_v1_speech_proto_msgTypes[54]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4319,7 +5072,7 @@ func (x *Microphone) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Microphone.ProtoReflect.Descriptor instead.
 func (*Microphone) Descriptor() ([]byte, []int) {
-	return file_icebath_speech_v1_speech_proto_rawDescGZIP(), []int{51}
+	return file_icebath_speech_v1_speech_proto_rawDescGZIP(), []int{54}
 }
 
 func (x *Microphone) GetName() string {
@@ -4350,10 +5103,657 @@ func (x *Microphone) GetValue() string {
 	return ""
 }
 
+func (x *Microphone) GetSelected() bool {
+	if x != nil {
+		return x.Selected
+	}
+	return false
+}
+
+// Asks for the speakers on the server's computer, and which of them a profile's speaker setting picks.
+type SpeakersRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Profile whose voice.here.output_device is resolved. Empty uses the window's profile, else the active profile.
+	Profile       string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SpeakersRequest) Reset() {
+	*x = SpeakersRequest{}
+	mi := &file_icebath_speech_v1_speech_proto_msgTypes[55]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SpeakersRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SpeakersRequest) ProtoMessage() {}
+
+func (x *SpeakersRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_speech_v1_speech_proto_msgTypes[55]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SpeakersRequest.ProtoReflect.Descriptor instead.
+func (*SpeakersRequest) Descriptor() ([]byte, []int) {
+	return file_icebath_speech_v1_speech_proto_rawDescGZIP(), []int{55}
+}
+
+func (x *SpeakersRequest) GetProfile() string {
+	if x != nil {
+		return x.Profile
+	}
+	return ""
+}
+
+// The speakers on the server's computer, and which of them the setting picks.
+type SpeakersReply struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Speakers in system order
+	Speakers []*Speaker `protobuf:"bytes,1,rep,name=speakers,proto3" json:"speakers,omitempty"`
+	// Error message if device enumeration failed, if any.
+	Error string `protobuf:"bytes,2,opt,name=error,proto3" json:"error,omitempty"`
+	// Selector voice.here.output_device holds, empty for the system default
+	Selector string `protobuf:"bytes,3,opt,name=selector,proto3" json:"selector,omitempty"`
+	// Why the selector may not pick what the user meant: it names a device by index, matches no device, or matches several.
+	Warning       string `protobuf:"bytes,4,opt,name=warning,proto3" json:"warning,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SpeakersReply) Reset() {
+	*x = SpeakersReply{}
+	mi := &file_icebath_speech_v1_speech_proto_msgTypes[56]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SpeakersReply) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SpeakersReply) ProtoMessage() {}
+
+func (x *SpeakersReply) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_speech_v1_speech_proto_msgTypes[56]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SpeakersReply.ProtoReflect.Descriptor instead.
+func (*SpeakersReply) Descriptor() ([]byte, []int) {
+	return file_icebath_speech_v1_speech_proto_rawDescGZIP(), []int{56}
+}
+
+func (x *SpeakersReply) GetSpeakers() []*Speaker {
+	if x != nil {
+		return x.Speakers
+	}
+	return nil
+}
+
+func (x *SpeakersReply) GetError() string {
+	if x != nil {
+		return x.Error
+	}
+	return ""
+}
+
+func (x *SpeakersReply) GetSelector() string {
+	if x != nil {
+		return x.Selector
+	}
+	return ""
+}
+
+func (x *SpeakersReply) GetWarning() string {
+	if x != nil {
+		return x.Warning
+	}
+	return ""
+}
+
+// Audio output device.
+type Speaker struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Device name
+	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	// Audio backend, such as ALSA.
+	Host string `protobuf:"bytes,2,opt,name=host,proto3" json:"host,omitempty"`
+	// True if this is the system default output device.
+	Default bool `protobuf:"varint,3,opt,name=default,proto3" json:"default,omitempty"`
+	// Identifier stored in voice.here.output_device, qualified with the host name when names repeat.
+	Value string `protobuf:"bytes,4,opt,name=value,proto3" json:"value,omitempty"`
+	// True when voice.here.output_device picks this device.
+	Selected      bool `protobuf:"varint,5,opt,name=selected,proto3" json:"selected,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Speaker) Reset() {
+	*x = Speaker{}
+	mi := &file_icebath_speech_v1_speech_proto_msgTypes[57]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Speaker) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Speaker) ProtoMessage() {}
+
+func (x *Speaker) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_speech_v1_speech_proto_msgTypes[57]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Speaker.ProtoReflect.Descriptor instead.
+func (*Speaker) Descriptor() ([]byte, []int) {
+	return file_icebath_speech_v1_speech_proto_rawDescGZIP(), []int{57}
+}
+
+func (x *Speaker) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *Speaker) GetHost() string {
+	if x != nil {
+		return x.Host
+	}
+	return ""
+}
+
+func (x *Speaker) GetDefault() bool {
+	if x != nil {
+		return x.Default
+	}
+	return false
+}
+
+func (x *Speaker) GetValue() string {
+	if x != nil {
+		return x.Value
+	}
+	return ""
+}
+
+func (x *Speaker) GetSelected() bool {
+	if x != nil {
+		return x.Selected
+	}
+	return false
+}
+
+// Asks Environment about the audio setup on the server's computer.
+type EnvironmentRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *EnvironmentRequest) Reset() {
+	*x = EnvironmentRequest{}
+	mi := &file_icebath_speech_v1_speech_proto_msgTypes[58]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *EnvironmentRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*EnvironmentRequest) ProtoMessage() {}
+
+func (x *EnvironmentRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_speech_v1_speech_proto_msgTypes[58]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use EnvironmentRequest.ProtoReflect.Descriptor instead.
+func (*EnvironmentRequest) Descriptor() ([]byte, []int) {
+	return file_icebath_speech_v1_speech_proto_rawDescGZIP(), []int{58}
+}
+
+// Whether the server's computer can record and play sound, the problems that keep it from doing so, and the fix for each.
+type EnvironmentReply struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// True when no problem blocks recording on the server's computer
+	Available bool `protobuf:"varint,1,opt,name=available,proto3" json:"available,omitempty"`
+	// Problems in priority order, each with its fix
+	Problems []*Problem `protobuf:"bytes,2,rep,name=problems,proto3" json:"problems,omitempty"`
+	// Facts about the audio setup that need no fix, such as a sound server reached over SSH
+	Notices []string `protobuf:"bytes,3,rep,name=notices,proto3" json:"notices,omitempty"`
+	// The PortAudio library loads, checked without starting the sound system
+	Portaudio bool `protobuf:"varint,4,opt,name=portaudio,proto3" json:"portaudio,omitempty"`
+	// A microphone is present
+	Input bool `protobuf:"varint,5,opt,name=input,proto3" json:"input,omitempty"`
+	// A speaker is present
+	Output bool `protobuf:"varint,6,opt,name=output,proto3" json:"output,omitempty"`
+	// Programs found that play audio files, such as afplay or ffplay
+	Players []string `protobuf:"bytes,7,rep,name=players,proto3" json:"players,omitempty"`
+	// The server runs in Termux
+	Termux bool `protobuf:"varint,8,opt,name=termux,proto3" json:"termux,omitempty"`
+	// The server runs in WSL
+	Wsl bool `protobuf:"varint,9,opt,name=wsl,proto3" json:"wsl,omitempty"`
+	// The server runs in an SSH session
+	Ssh bool `protobuf:"varint,10,opt,name=ssh,proto3" json:"ssh,omitempty"`
+	// The server runs in a container
+	Container bool `protobuf:"varint,11,opt,name=container,proto3" json:"container,omitempty"`
+	// A PulseAudio or PipeWire sound server is reachable
+	Forwarded     bool `protobuf:"varint,12,opt,name=forwarded,proto3" json:"forwarded,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *EnvironmentReply) Reset() {
+	*x = EnvironmentReply{}
+	mi := &file_icebath_speech_v1_speech_proto_msgTypes[59]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *EnvironmentReply) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*EnvironmentReply) ProtoMessage() {}
+
+func (x *EnvironmentReply) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_speech_v1_speech_proto_msgTypes[59]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use EnvironmentReply.ProtoReflect.Descriptor instead.
+func (*EnvironmentReply) Descriptor() ([]byte, []int) {
+	return file_icebath_speech_v1_speech_proto_rawDescGZIP(), []int{59}
+}
+
+func (x *EnvironmentReply) GetAvailable() bool {
+	if x != nil {
+		return x.Available
+	}
+	return false
+}
+
+func (x *EnvironmentReply) GetProblems() []*Problem {
+	if x != nil {
+		return x.Problems
+	}
+	return nil
+}
+
+func (x *EnvironmentReply) GetNotices() []string {
+	if x != nil {
+		return x.Notices
+	}
+	return nil
+}
+
+func (x *EnvironmentReply) GetPortaudio() bool {
+	if x != nil {
+		return x.Portaudio
+	}
+	return false
+}
+
+func (x *EnvironmentReply) GetInput() bool {
+	if x != nil {
+		return x.Input
+	}
+	return false
+}
+
+func (x *EnvironmentReply) GetOutput() bool {
+	if x != nil {
+		return x.Output
+	}
+	return false
+}
+
+func (x *EnvironmentReply) GetPlayers() []string {
+	if x != nil {
+		return x.Players
+	}
+	return nil
+}
+
+func (x *EnvironmentReply) GetTermux() bool {
+	if x != nil {
+		return x.Termux
+	}
+	return false
+}
+
+func (x *EnvironmentReply) GetWsl() bool {
+	if x != nil {
+		return x.Wsl
+	}
+	return false
+}
+
+func (x *EnvironmentReply) GetSsh() bool {
+	if x != nil {
+		return x.Ssh
+	}
+	return false
+}
+
+func (x *EnvironmentReply) GetContainer() bool {
+	if x != nil {
+		return x.Container
+	}
+	return false
+}
+
+func (x *EnvironmentReply) GetForwarded() bool {
+	if x != nil {
+		return x.Forwarded
+	}
+	return false
+}
+
+// Audio problem on the server's computer and how to fix it.
+type Problem struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Short clause saying what is wrong
+	Cause string `protobuf:"bytes,1,opt,name=cause,proto3" json:"cause,omitempty"`
+	// Sentence that tells the fix, empty when no user action applies
+	Fix string `protobuf:"bytes,2,opt,name=fix,proto3" json:"fix,omitempty"`
+	// Commands that carry out the fix, one per line, empty when there are none
+	Detail        string `protobuf:"bytes,3,opt,name=detail,proto3" json:"detail,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Problem) Reset() {
+	*x = Problem{}
+	mi := &file_icebath_speech_v1_speech_proto_msgTypes[60]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Problem) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Problem) ProtoMessage() {}
+
+func (x *Problem) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_speech_v1_speech_proto_msgTypes[60]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Problem.ProtoReflect.Descriptor instead.
+func (*Problem) Descriptor() ([]byte, []int) {
+	return file_icebath_speech_v1_speech_proto_rawDescGZIP(), []int{60}
+}
+
+func (x *Problem) GetCause() string {
+	if x != nil {
+		return x.Cause
+	}
+	return ""
+}
+
+func (x *Problem) GetFix() string {
+	if x != nil {
+		return x.Fix
+	}
+	return ""
+}
+
+func (x *Problem) GetDetail() string {
+	if x != nil {
+		return x.Detail
+	}
+	return ""
+}
+
+// The wake-word engine InstallEngine installs, the profile it installs for, and the session its approval prompts go to.
+type InstallEngineRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Profile whose engine settings and keys the install reads. Empty uses the window's profile, else the active profile.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Engine to install. Empty installs the engine the profile's wake word uses.
+	Engine string `protobuf:"bytes,2,opt,name=engine,proto3" json:"engine,omitempty"`
+	// Session ID that approval prompts for the install go to.
+	Session string `protobuf:"bytes,3,opt,name=session,proto3" json:"session,omitempty"`
+	// Surface the client names itself with, which approval prompts are tagged with. Empty uses the client kind the window declared.
+	Surface       string `protobuf:"bytes,4,opt,name=surface,proto3" json:"surface,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *InstallEngineRequest) Reset() {
+	*x = InstallEngineRequest{}
+	mi := &file_icebath_speech_v1_speech_proto_msgTypes[61]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *InstallEngineRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*InstallEngineRequest) ProtoMessage() {}
+
+func (x *InstallEngineRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_speech_v1_speech_proto_msgTypes[61]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use InstallEngineRequest.ProtoReflect.Descriptor instead.
+func (*InstallEngineRequest) Descriptor() ([]byte, []int) {
+	return file_icebath_speech_v1_speech_proto_rawDescGZIP(), []int{61}
+}
+
+func (x *InstallEngineRequest) GetProfile() string {
+	if x != nil {
+		return x.Profile
+	}
+	return ""
+}
+
+func (x *InstallEngineRequest) GetEngine() string {
+	if x != nil {
+		return x.Engine
+	}
+	return ""
+}
+
+func (x *InstallEngineRequest) GetSession() string {
+	if x != nil {
+		return x.Session
+	}
+	return ""
+}
+
+func (x *InstallEngineRequest) GetSurface() string {
+	if x != nil {
+		return x.Surface
+	}
+	return ""
+}
+
+// One event of an engine install: steps as they happen, then done or an error.
+type InstallEngineEvent struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Types that are valid to be assigned to Event:
+	//
+	//	*InstallEngineEvent_Step
+	//	*InstallEngineEvent_Done
+	//	*InstallEngineEvent_Error
+	//	*InstallEngineEvent_Install
+	Event         isInstallEngineEvent_Event `protobuf_oneof:"event"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *InstallEngineEvent) Reset() {
+	*x = InstallEngineEvent{}
+	mi := &file_icebath_speech_v1_speech_proto_msgTypes[62]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *InstallEngineEvent) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*InstallEngineEvent) ProtoMessage() {}
+
+func (x *InstallEngineEvent) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_speech_v1_speech_proto_msgTypes[62]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use InstallEngineEvent.ProtoReflect.Descriptor instead.
+func (*InstallEngineEvent) Descriptor() ([]byte, []int) {
+	return file_icebath_speech_v1_speech_proto_rawDescGZIP(), []int{62}
+}
+
+func (x *InstallEngineEvent) GetEvent() isInstallEngineEvent_Event {
+	if x != nil {
+		return x.Event
+	}
+	return nil
+}
+
+func (x *InstallEngineEvent) GetStep() string {
+	if x != nil {
+		if x, ok := x.Event.(*InstallEngineEvent_Step); ok {
+			return x.Step
+		}
+	}
+	return ""
+}
+
+func (x *InstallEngineEvent) GetDone() bool {
+	if x != nil {
+		if x, ok := x.Event.(*InstallEngineEvent_Done); ok {
+			return x.Done
+		}
+	}
+	return false
+}
+
+func (x *InstallEngineEvent) GetError() string {
+	if x != nil {
+		if x, ok := x.Event.(*InstallEngineEvent_Error); ok {
+			return x.Error
+		}
+	}
+	return ""
+}
+
+func (x *InstallEngineEvent) GetInstall() *Install {
+	if x != nil {
+		if x, ok := x.Event.(*InstallEngineEvent_Install); ok {
+			return x.Install
+		}
+	}
+	return nil
+}
+
+type isInstallEngineEvent_Event interface {
+	isInstallEngineEvent_Event()
+}
+
+type InstallEngineEvent_Step struct {
+	// A step of the install, such as a download in progress
+	Step string `protobuf:"bytes,1,opt,name=step,proto3,oneof"`
+}
+
+type InstallEngineEvent_Done struct {
+	// The engine is installed. It is the last event.
+	Done bool `protobuf:"varint,2,opt,name=done,proto3,oneof"`
+}
+
+type InstallEngineEvent_Error struct {
+	// Why the install failed, as a sentence. It is the last event.
+	Error string `protobuf:"bytes,3,opt,name=error,proto3,oneof"`
+}
+
+type InstallEngineEvent_Install struct {
+	// An install the user declined, sent before the error event
+	Install *Install `protobuf:"bytes,4,opt,name=install,proto3,oneof"`
+}
+
+func (*InstallEngineEvent_Step) isInstallEngineEvent_Event() {}
+
+func (*InstallEngineEvent_Done) isInstallEngineEvent_Event() {}
+
+func (*InstallEngineEvent_Error) isInstallEngineEvent_Event() {}
+
+func (*InstallEngineEvent_Install) isInstallEngineEvent_Event() {}
+
 // Service setting populated by Values when opened.
 type Choice struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Setting string                 `protobuf:"bytes,1,opt,name=setting,proto3" json:"setting,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Setting key
+	Setting string `protobuf:"bytes,1,opt,name=setting,proto3" json:"setting,omitempty"`
 	// Current setting value.
 	Value string `protobuf:"bytes,3,opt,name=value,proto3" json:"value,omitempty"`
 	// Display title and description of the setting.
@@ -4365,7 +5765,7 @@ type Choice struct {
 
 func (x *Choice) Reset() {
 	*x = Choice{}
-	mi := &file_icebath_speech_v1_speech_proto_msgTypes[52]
+	mi := &file_icebath_speech_v1_speech_proto_msgTypes[63]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4377,7 +5777,7 @@ func (x *Choice) String() string {
 func (*Choice) ProtoMessage() {}
 
 func (x *Choice) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_speech_v1_speech_proto_msgTypes[52]
+	mi := &file_icebath_speech_v1_speech_proto_msgTypes[63]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4390,7 +5790,7 @@ func (x *Choice) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Choice.ProtoReflect.Descriptor instead.
 func (*Choice) Descriptor() ([]byte, []int) {
-	return file_icebath_speech_v1_speech_proto_rawDescGZIP(), []int{52}
+	return file_icebath_speech_v1_speech_proto_rawDescGZIP(), []int{63}
 }
 
 func (x *Choice) GetSetting() string {
@@ -4452,7 +5852,7 @@ type Setup struct {
 
 func (x *Setup) Reset() {
 	*x = Setup{}
-	mi := &file_icebath_speech_v1_speech_proto_msgTypes[53]
+	mi := &file_icebath_speech_v1_speech_proto_msgTypes[64]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4464,7 +5864,7 @@ func (x *Setup) String() string {
 func (*Setup) ProtoMessage() {}
 
 func (x *Setup) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_speech_v1_speech_proto_msgTypes[53]
+	mi := &file_icebath_speech_v1_speech_proto_msgTypes[64]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4477,7 +5877,7 @@ func (x *Setup) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Setup.ProtoReflect.Descriptor instead.
 func (*Setup) Descriptor() ([]byte, []int) {
-	return file_icebath_speech_v1_speech_proto_rawDescGZIP(), []int{53}
+	return file_icebath_speech_v1_speech_proto_rawDescGZIP(), []int{64}
 }
 
 func (x *Setup) GetKeys() []string {
@@ -4559,16 +5959,18 @@ func (x *Setup) GetSignInProvider() string {
 
 // System program requirement and installation command.
 type Program struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
-	Install       string                 `protobuf:"bytes,2,opt,name=install,proto3" json:"install,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Program name
+	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	// Shell command that installs it
+	Install       string `protobuf:"bytes,2,opt,name=install,proto3" json:"install,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *Program) Reset() {
 	*x = Program{}
-	mi := &file_icebath_speech_v1_speech_proto_msgTypes[54]
+	mi := &file_icebath_speech_v1_speech_proto_msgTypes[65]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4580,7 +5982,7 @@ func (x *Program) String() string {
 func (*Program) ProtoMessage() {}
 
 func (x *Program) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_speech_v1_speech_proto_msgTypes[54]
+	mi := &file_icebath_speech_v1_speech_proto_msgTypes[65]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4593,7 +5995,7 @@ func (x *Program) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Program.ProtoReflect.Descriptor instead.
 func (*Program) Descriptor() ([]byte, []int) {
-	return file_icebath_speech_v1_speech_proto_rawDescGZIP(), []int{54}
+	return file_icebath_speech_v1_speech_proto_rawDescGZIP(), []int{65}
 }
 
 func (x *Program) GetName() string {
@@ -4611,18 +6013,22 @@ func (x *Program) GetInstall() string {
 }
 
 type ValuesRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Profile       string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	Kind          Kind                   `protobuf:"varint,2,opt,name=kind,proto3,enum=icebath.speech.v1.Kind" json:"kind,omitempty"`
-	Service       string                 `protobuf:"bytes,3,opt,name=service,proto3" json:"service,omitempty"`
-	Setting       string                 `protobuf:"bytes,4,opt,name=setting,proto3" json:"setting,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Profile whose settings are read
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Voice, recognizer or live voice service
+	Kind Kind `protobuf:"varint,2,opt,name=kind,proto3,enum=icebath.speech.v1.Kind" json:"kind,omitempty"`
+	// Service name
+	Service string `protobuf:"bytes,3,opt,name=service,proto3" json:"service,omitempty"`
+	// Setting whose values are listed
+	Setting       string `protobuf:"bytes,4,opt,name=setting,proto3" json:"setting,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *ValuesRequest) Reset() {
 	*x = ValuesRequest{}
-	mi := &file_icebath_speech_v1_speech_proto_msgTypes[55]
+	mi := &file_icebath_speech_v1_speech_proto_msgTypes[66]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4634,7 +6040,7 @@ func (x *ValuesRequest) String() string {
 func (*ValuesRequest) ProtoMessage() {}
 
 func (x *ValuesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_speech_v1_speech_proto_msgTypes[55]
+	mi := &file_icebath_speech_v1_speech_proto_msgTypes[66]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4647,7 +6053,7 @@ func (x *ValuesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ValuesRequest.ProtoReflect.Descriptor instead.
 func (*ValuesRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_speech_v1_speech_proto_rawDescGZIP(), []int{55}
+	return file_icebath_speech_v1_speech_proto_rawDescGZIP(), []int{66}
 }
 
 func (x *ValuesRequest) GetProfile() string {
@@ -4679,8 +6085,9 @@ func (x *ValuesRequest) GetSetting() string {
 }
 
 type ValuesReply struct {
-	state  protoimpl.MessageState `protogen:"open.v1"`
-	Values []*Value               `protobuf:"bytes,1,rep,name=values,proto3" json:"values,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Values to pick from
+	Values []*Value `protobuf:"bytes,1,rep,name=values,proto3" json:"values,omitempty"`
 	// Error message if loading values failed, if any.
 	Error         string `protobuf:"bytes,2,opt,name=error,proto3" json:"error,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -4689,7 +6096,7 @@ type ValuesReply struct {
 
 func (x *ValuesReply) Reset() {
 	*x = ValuesReply{}
-	mi := &file_icebath_speech_v1_speech_proto_msgTypes[56]
+	mi := &file_icebath_speech_v1_speech_proto_msgTypes[67]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4701,7 +6108,7 @@ func (x *ValuesReply) String() string {
 func (*ValuesReply) ProtoMessage() {}
 
 func (x *ValuesReply) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_speech_v1_speech_proto_msgTypes[56]
+	mi := &file_icebath_speech_v1_speech_proto_msgTypes[67]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4714,7 +6121,7 @@ func (x *ValuesReply) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ValuesReply.ProtoReflect.Descriptor instead.
 func (*ValuesReply) Descriptor() ([]byte, []int) {
-	return file_icebath_speech_v1_speech_proto_rawDescGZIP(), []int{56}
+	return file_icebath_speech_v1_speech_proto_rawDescGZIP(), []int{67}
 }
 
 func (x *ValuesReply) GetValues() []*Value {
@@ -4734,8 +6141,9 @@ func (x *ValuesReply) GetError() string {
 // Selectable option for a service setting.
 type Value struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Value string                 `protobuf:"bytes,1,opt,name=value,proto3" json:"value,omitempty"`
-	// Display title and description; empty if the raw value is self-explanatory.
+	// Value written to the setting
+	Value string `protobuf:"bytes,1,opt,name=value,proto3" json:"value,omitempty"`
+	// Display title and description, empty if the raw value is self-explanatory.
 	Title         string `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
 	About         string `protobuf:"bytes,3,opt,name=about,proto3" json:"about,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -4744,7 +6152,7 @@ type Value struct {
 
 func (x *Value) Reset() {
 	*x = Value{}
-	mi := &file_icebath_speech_v1_speech_proto_msgTypes[57]
+	mi := &file_icebath_speech_v1_speech_proto_msgTypes[68]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4756,7 +6164,7 @@ func (x *Value) String() string {
 func (*Value) ProtoMessage() {}
 
 func (x *Value) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_speech_v1_speech_proto_msgTypes[57]
+	mi := &file_icebath_speech_v1_speech_proto_msgTypes[68]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4769,7 +6177,7 @@ func (x *Value) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Value.ProtoReflect.Descriptor instead.
 func (*Value) Descriptor() ([]byte, []int) {
-	return file_icebath_speech_v1_speech_proto_rawDescGZIP(), []int{57}
+	return file_icebath_speech_v1_speech_proto_rawDescGZIP(), []int{68}
 }
 
 func (x *Value) GetValue() string {
@@ -4794,9 +6202,11 @@ func (x *Value) GetAbout() string {
 }
 
 type ChooseRequest struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	Kind    Kind                   `protobuf:"varint,2,opt,name=kind,proto3,enum=icebath.speech.v1.Kind" json:"kind,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Profile whose choice changes
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Voice, recognizer or live voice service
+	Kind Kind `protobuf:"varint,2,opt,name=kind,proto3,enum=icebath.speech.v1.Kind" json:"kind,omitempty"`
 	// Service name, or empty to select Automatic.
 	Service       string `protobuf:"bytes,3,opt,name=service,proto3" json:"service,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -4805,7 +6215,7 @@ type ChooseRequest struct {
 
 func (x *ChooseRequest) Reset() {
 	*x = ChooseRequest{}
-	mi := &file_icebath_speech_v1_speech_proto_msgTypes[58]
+	mi := &file_icebath_speech_v1_speech_proto_msgTypes[69]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4817,7 +6227,7 @@ func (x *ChooseRequest) String() string {
 func (*ChooseRequest) ProtoMessage() {}
 
 func (x *ChooseRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_speech_v1_speech_proto_msgTypes[58]
+	mi := &file_icebath_speech_v1_speech_proto_msgTypes[69]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4830,7 +6240,7 @@ func (x *ChooseRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ChooseRequest.ProtoReflect.Descriptor instead.
 func (*ChooseRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_speech_v1_speech_proto_rawDescGZIP(), []int{58}
+	return file_icebath_speech_v1_speech_proto_rawDescGZIP(), []int{69}
 }
 
 func (x *ChooseRequest) GetProfile() string {
@@ -4864,7 +6274,7 @@ type ChooseResponse struct {
 
 func (x *ChooseResponse) Reset() {
 	*x = ChooseResponse{}
-	mi := &file_icebath_speech_v1_speech_proto_msgTypes[59]
+	mi := &file_icebath_speech_v1_speech_proto_msgTypes[70]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4876,7 +6286,7 @@ func (x *ChooseResponse) String() string {
 func (*ChooseResponse) ProtoMessage() {}
 
 func (x *ChooseResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_speech_v1_speech_proto_msgTypes[59]
+	mi := &file_icebath_speech_v1_speech_proto_msgTypes[70]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4889,7 +6299,7 @@ func (x *ChooseResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ChooseResponse.ProtoReflect.Descriptor instead.
 func (*ChooseResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_speech_v1_speech_proto_rawDescGZIP(), []int{59}
+	return file_icebath_speech_v1_speech_proto_rawDescGZIP(), []int{70}
 }
 
 func (x *ChooseResponse) GetService() string {
@@ -4900,8 +6310,9 @@ func (x *ChooseResponse) GetService() string {
 }
 
 type SetWakeRequest struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Profile whose wake word changes
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	// Wake-word engine provider, or "auto" for automatic selection.
 	Provider *string `protobuf:"bytes,2,opt,name=provider,proto3,oneof" json:"provider,omitempty"`
 	// Wake phrase, or empty to restore the default phrase.
@@ -4912,7 +6323,7 @@ type SetWakeRequest struct {
 
 func (x *SetWakeRequest) Reset() {
 	*x = SetWakeRequest{}
-	mi := &file_icebath_speech_v1_speech_proto_msgTypes[60]
+	mi := &file_icebath_speech_v1_speech_proto_msgTypes[71]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4924,7 +6335,7 @@ func (x *SetWakeRequest) String() string {
 func (*SetWakeRequest) ProtoMessage() {}
 
 func (x *SetWakeRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_speech_v1_speech_proto_msgTypes[60]
+	mi := &file_icebath_speech_v1_speech_proto_msgTypes[71]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4937,7 +6348,7 @@ func (x *SetWakeRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetWakeRequest.ProtoReflect.Descriptor instead.
 func (*SetWakeRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_speech_v1_speech_proto_rawDescGZIP(), []int{60}
+	return file_icebath_speech_v1_speech_proto_rawDescGZIP(), []int{71}
 }
 
 func (x *SetWakeRequest) GetProfile() string {
@@ -4962,16 +6373,18 @@ func (x *SetWakeRequest) GetPhrase() string {
 }
 
 type SetWakeResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Provider      string                 `protobuf:"bytes,1,opt,name=provider,proto3" json:"provider,omitempty"`
-	Phrase        string                 `protobuf:"bytes,2,opt,name=phrase,proto3" json:"phrase,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Engine in force after the change
+	Provider string `protobuf:"bytes,1,opt,name=provider,proto3" json:"provider,omitempty"`
+	// Wake phrase in force after the change
+	Phrase        string `protobuf:"bytes,2,opt,name=phrase,proto3" json:"phrase,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *SetWakeResponse) Reset() {
 	*x = SetWakeResponse{}
-	mi := &file_icebath_speech_v1_speech_proto_msgTypes[61]
+	mi := &file_icebath_speech_v1_speech_proto_msgTypes[72]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4983,7 +6396,7 @@ func (x *SetWakeResponse) String() string {
 func (*SetWakeResponse) ProtoMessage() {}
 
 func (x *SetWakeResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_speech_v1_speech_proto_msgTypes[61]
+	mi := &file_icebath_speech_v1_speech_proto_msgTypes[72]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4996,7 +6409,7 @@ func (x *SetWakeResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetWakeResponse.ProtoReflect.Descriptor instead.
 func (*SetWakeResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_speech_v1_speech_proto_rawDescGZIP(), []int{61}
+	return file_icebath_speech_v1_speech_proto_rawDescGZIP(), []int{72}
 }
 
 func (x *SetWakeResponse) GetProvider() string {
@@ -5017,7 +6430,7 @@ var File_icebath_speech_v1_speech_proto protoreflect.FileDescriptor
 
 const file_icebath_speech_v1_speech_proto_rawDesc = "" +
 	"\n" +
-	"\x1eicebath/speech/v1/speech.proto\x12\x11icebath.speech.v1\x1a\x1eicebath/config/v1/config.proto\"\x82\x01\n" +
+	"\x1eicebath/speech/v1/speech.proto\x12\x11icebath.speech.v1\x1a\x1eicebath/config/v1/config.proto\x1a icebath/options/v1/options.proto\"\x82\x01\n" +
 	"\tHindrance\x12\x14\n" +
 	"\x05cause\x18\x01 \x01(\tR\x05cause\x12+\n" +
 	"\x04lack\x18\x02 \x01(\x0e2\x17.icebath.speech.v1.LackR\x04lack\x12\x18\n" +
@@ -5031,29 +6444,24 @@ const file_icebath_speech_v1_speech_proto_rawDesc = "" +
 	"\x04mode\x18\x02 \x01(\v2\x17.icebath.speech.v1.ModeR\x04mode\x12@\n" +
 	"\vrecognition\x18\x03 \x01(\v2\x1e.icebath.speech.v1.RecognitionR\vrecognition\x127\n" +
 	"\bspeaking\x18\x04 \x01(\v2\x1b.icebath.speech.v1.SpeakingR\bspeaking\x12+\n" +
-	"\x04wake\x18\x05 \x01(\v2\x17.icebath.speech.v1.WakeR\x04wake\"\xd5\x04\n" +
+	"\x04wake\x18\x05 \x01(\v2\x17.icebath.speech.v1.WakeR\x04wake\"\xfd\x03\n" +
 	"\x04Mode\x12\x14\n" +
-	"\x05input\x18\x01 \x01(\bR\x05input\x12\x14\n" +
-	"\x05speak\x18\x02 \x01(\bR\x05speak\x12\x1f\n" +
-	"\vsubmit_mode\x18\x04 \x01(\tR\n" +
-	"submitMode\x12\x19\n" +
+	"\x05speak\x18\x02 \x01(\bR\x05speak\x12\x19\n" +
 	"\bbarge_in\x18\x05 \x01(\bR\abargeIn\x12$\n" +
 	"\x0ebarge_in_grace\x18\x06 \x01(\x01R\fbargeInGrace\x12.\n" +
-	"\x13barge_in_multiplier\x18\a \x01(\x01R\x11bargeInMultiplier\x12\x12\n" +
-	"\x04beep\x18\b \x01(\bR\x04beep\x12\x1f\n" +
-	"\vbeep_volume\x18\t \x01(\x01R\n" +
-	"beepVolume\x12\x14\n" +
-	"\x05debug\x18\n" +
-	" \x01(\bR\x05debug\x12#\n" +
+	"\x13barge_in_multiplier\x18\a \x01(\x01R\x11bargeInMultiplier\x12#\n" +
 	"\rmax_recording\x18\v \x01(\x01R\fmaxRecording\x12)\n" +
 	"\x10silence_duration\x18\f \x01(\x01R\x0fsilenceDuration\x12+\n" +
 	"\x11silence_threshold\x18\r \x01(\x05R\x10silenceThreshold\x12!\n" +
-	"\fstop_phrases\x18\x0e \x03(\tR\vstopPhrases\x12%\n" +
-	"\x0ethinking_sound\x18\x0f \x01(\bR\rthinkingSound\x12)\n" +
+	"\fstop_phrases\x18\x0e \x03(\tR\vstopPhrases\x12)\n" +
 	"\x10echo_transcripts\x18\x10 \x01(\bR\x0fechoTranscripts\x12\x1b\n" +
 	"\tchat_mode\x18\x11 \x01(\tR\bchatMode\x12#\n" +
-	"\rclient_direct\x18\x12 \x01(\bR\fclientDirectJ\x04\b\x03\x10\x04R\n" +
-	"record_key\"\xed\x01\n" +
+	"\rclient_direct\x18\x12 \x01(\bR\fclientDirect\x12\x1d\n" +
+	"\n" +
+	"hands_free\x18\x13 \x01(\bR\thandsFree\x12!\n" +
+	"\fsilent_limit\x18\x14 \x01(\x05R\vsilentLimit\x12\x1f\n" +
+	"\vspeak_scope\x18\x15 \x01(\tR\n" +
+	"speakScope\"\xed\x01\n" +
 	"\vRecognition\x12\x18\n" +
 	"\aenabled\x18\x01 \x01(\bR\aenabled\x12\x1a\n" +
 	"\bprovider\x18\x02 \x01(\tR\bprovider\x12\x14\n" +
@@ -5071,7 +6479,7 @@ const file_icebath_speech_v1_speech_proto_rawDesc = "" +
 	"\x05least\x18\x05 \x01(\x05R\x05least\x12\x14\n" +
 	"\x05state\x18\x06 \x01(\tR\x05state\x12:\n" +
 	"\thindrance\x18\a \x01(\v2\x1c.icebath.speech.v1.HindranceR\thindrance\x12\x16\n" +
-	"\x06chosen\x18\b \x01(\tR\x06chosen\"\xfd\x03\n" +
+	"\x06chosen\x18\b \x01(\tR\x06chosen\"\xeb\x03\n" +
 	"\x04Wake\x12\x18\n" +
 	"\aenabled\x18\x01 \x01(\bR\aenabled\x12\x18\n" +
 	"\asurface\x18\x02 \x01(\tR\asurface\x12!\n" +
@@ -5090,16 +6498,16 @@ const file_icebath_speech_v1_speech_proto_rawDesc = "" +
 	"\x04keys\x18\x0e \x03(\tR\x04keys\x1a;\n" +
 	"\rSettingsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01J\x04\b\v\x10\fR\n" +
-	"access_key\":\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\":\n" +
 	"\x06Phrase\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x16\n" +
-	"\x06phrase\x18\x02 \x01(\tR\x06phrase\"j\n" +
+	"\x06phrase\x18\x02 \x01(\tR\x06phrase\"\x84\x01\n" +
 	"\fSpeakRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x12\n" +
 	"\x04text\x18\x02 \x01(\tR\x04text\x12\x12\n" +
 	"\x04live\x18\x03 \x01(\bR\x04live\x12\x18\n" +
-	"\asession\x18\x04 \x01(\tR\asession\"\x8c\x01\n" +
+	"\asession\x18\x04 \x01(\tR\asession\x12\x18\n" +
+	"\asurface\x18\x05 \x01(\tR\asurface\"\x8c\x01\n" +
 	"\x05Audio\x12-\n" +
 	"\x04clip\x18\x01 \x01(\v2\x17.icebath.speech.v1.ClipH\x00R\x04clip\x12\x14\n" +
 	"\x04data\x18\x02 \x01(\fH\x00R\x04data\x126\n" +
@@ -5110,12 +6518,15 @@ const file_icebath_speech_v1_speech_proto_rawDesc = "" +
 	"\x04rate\x18\x02 \x01(\x05R\x04rate\"9\n" +
 	"\aInstall\x12\x18\n" +
 	"\aprogram\x18\x01 \x01(\tR\aprogram\x12\x14\n" +
-	"\x05about\x18\x02 \x01(\tR\x05about\"u\n" +
+	"\x05about\x18\x02 \x01(\tR\x05about\"\xae\x01\n" +
 	"\x11TranscribeRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x14\n" +
 	"\x05audio\x18\x02 \x01(\fR\x05audio\x12\x16\n" +
 	"\x06format\x18\x03 \x01(\tR\x06format\x12\x18\n" +
-	"\asession\x18\x04 \x01(\tR\asession\"\x8b\x02\n" +
+	"\asession\x18\x04 \x01(\tR\asession\x12\x18\n" +
+	"\asurface\x18\x05 \x01(\tR\asurface\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x06 \x01(\tR\trequestId\"\xc0\x02\n" +
 	"\n" +
 	"Transcript\x12\x18\n" +
 	"\asuccess\x18\x01 \x01(\bR\asuccess\x12\x12\n" +
@@ -5126,10 +6537,18 @@ const file_icebath_speech_v1_speech_proto_rawDesc = "" +
 	"\bfiltered\x18\x06 \x01(\bR\bfiltered\x12\x1a\n" +
 	"\bsegments\x18\a \x01(\x05R\bsegments\x12\x12\n" +
 	"\x04kind\x18\b \x01(\tR\x04kind\x124\n" +
-	"\ainstall\x18\t \x01(\v2\x1a.icebath.speech.v1.InstallR\ainstall\"=\n" +
+	"\ainstall\x18\t \x01(\v2\x1a.icebath.speech.v1.InstallR\ainstall\x12\x1f\n" +
+	"\vstop_phrase\x18\n" +
+	" \x01(\bR\n" +
+	"stopPhrase\x12\x12\n" +
+	"\x04echo\x18\v \x01(\bR\x04echo\"\xa9\x01\n" +
 	"\rListenRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x12\n" +
-	"\x04rate\x18\x02 \x01(\x05R\x04rate\"\xb0\x01\n" +
+	"\x04rate\x18\x02 \x01(\x05R\x04rate\x12\x1a\n" +
+	"\bspeaking\x18\x03 \x01(\tR\bspeaking\x12\x1a\n" +
+	"\bendpoint\x18\x04 \x01(\bR\bendpoint\x12\x18\n" +
+	"\asession\x18\x05 \x01(\tR\asession\x12\x18\n" +
+	"\asurface\x18\x06 \x01(\tR\asurface\"\xb0\x01\n" +
 	"\x05Heard\x123\n" +
 	"\x06opened\x18\x01 \x01(\v2\x19.icebath.speech.v1.OpenedH\x00R\x06opened\x12\x1a\n" +
 	"\apartial\x18\x02 \x01(\tH\x00R\apartial\x125\n" +
@@ -5138,13 +6557,14 @@ const file_icebath_speech_v1_speech_proto_rawDesc = "" +
 	"\x05event\"4\n" +
 	"\x06Opened\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1a\n" +
-	"\bprovider\x18\x02 \x01(\tR\bprovider\"s\n" +
+	"\bprovider\x18\x02 \x01(\tR\bprovider\"\x8f\x01\n" +
 	"\vFeedRequest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x10\n" +
 	"\x03pcm\x18\x02 \x01(\fR\x03pcm\x12\x10\n" +
 	"\x03end\x18\x03 \x01(\bR\x03end\x12\x16\n" +
 	"\x06cancel\x18\x04 \x01(\bR\x06cancel\x12\x18\n" +
-	"\atimeout\x18\x05 \x01(\x01R\atimeout\"\v\n" +
+	"\atimeout\x18\x05 \x01(\x01R\atimeout\x12\x1a\n" +
+	"\bspeaking\x18\x06 \x01(\tR\bspeaking\"\v\n" +
 	"\tFeedReply\"\x83\x01\n" +
 	"\fLeaseRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x14\n" +
@@ -5174,7 +6594,7 @@ const file_icebath_speech_v1_speech_proto_rawDesc = "" +
 	"\astarted\x18\x01 \x01(\v2\x19.icebath.speech.v1.ArmingH\x00R\astarted\x126\n" +
 	"\bdetected\x18\x02 \x01(\v2\x18.icebath.speech.v1.WokenH\x00R\bdetected\x126\n" +
 	"\astopped\x18\x03 \x01(\v2\x1a.icebath.speech.v1.UnarmedH\x00R\astoppedB\a\n" +
-	"\x05event\"\xca\x02\n" +
+	"\x05event\"\x8a\x03\n" +
 	"\x06Arming\x12\x18\n" +
 	"\astarted\x18\x01 \x01(\bR\astarted\x12\x16\n" +
 	"\x06reason\x18\x02 \x01(\tR\x06reason\x12\x12\n" +
@@ -5188,7 +6608,21 @@ const file_icebath_speech_v1_speech_proto_rawDesc = "" +
 	"\vsample_rate\x18\n" +
 	" \x01(\x05R\n" +
 	"sampleRate\x12!\n" +
-	"\fframe_length\x18\v \x01(\x05R\vframeLength\"t\n" +
+	"\fframe_length\x18\v \x01(\x05R\vframeLength\x12>\n" +
+	"\treadiness\x18\f \x01(\v2 .icebath.speech.v1.WakeReadinessR\treadiness\"\xff\x01\n" +
+	"\rWakeReadiness\x12\x16\n" +
+	"\x06engine\x18\x01 \x01(\tR\x06engine\x12\x14\n" +
+	"\x05title\x18\x02 \x01(\tR\x05title\x12\x1c\n" +
+	"\tinstalled\x18\x03 \x01(\bR\tinstalled\x12\x14\n" +
+	"\x05audio\x18\x04 \x01(\bR\x05audio\x12\x14\n" +
+	"\x05input\x18\x05 \x01(\bR\x05input\x12\x10\n" +
+	"\x03key\x18\x06 \x01(\bR\x03key\x12\x10\n" +
+	"\x03stt\x18\a \x01(\bR\x03stt\x12\x10\n" +
+	"\x03tts\x18\b \x01(\bR\x03tts\x12\x14\n" +
+	"\x05cause\x18\t \x01(\tR\x05cause\x12\x10\n" +
+	"\x03fix\x18\n" +
+	" \x01(\tR\x03fix\x12\x18\n" +
+	"\asetting\x18\v \x01(\tR\asetting\"t\n" +
 	"\x05Woken\x12\x16\n" +
 	"\x06phrase\x18\x01 \x01(\tR\x06phrase\x12\x18\n" +
 	"\aprofile\x18\x02 \x01(\tR\aprofile\x12\x1f\n" +
@@ -5199,11 +6633,13 @@ const file_icebath_speech_v1_speech_proto_rawDesc = "" +
 	"\x06reason\x18\x01 \x01(\tR\x06reason\"$\n" +
 	"\n" +
 	"WakeHolder\x12\x16\n" +
-	"\x06holder\x18\x01 \x01(\tR\x06holder\"[\n" +
+	"\x06holder\x18\x01 \x01(\tR\x06holder\"z\n" +
 	"\rDisarmRequest\x12\x16\n" +
 	"\x06holder\x18\x01 \x01(\tR\x06holder\x12\x18\n" +
 	"\aprofile\x18\x02 \x01(\tR\aprofile\x12\x18\n" +
-	"\apersist\x18\x03 \x01(\bR\apersist\"b\n" +
+	"\apersist\x18\x03 \x01(\bR\apersist\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x04 \x01(\tR\trequestId\"b\n" +
 	"\tWakeReply\x12\x0e\n" +
 	"\x02ok\x18\x01 \x01(\bR\x02ok\x12\x16\n" +
 	"\x06reason\x18\x02 \x01(\tR\x06reason\x12-\n" +
@@ -5217,7 +6653,7 @@ const file_icebath_speech_v1_speech_proto_rawDesc = "" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x18\n" +
 	"\asurface\x18\x02 \x01(\tR\asurface\x12\x16\n" +
 	"\x06holder\x18\x03 \x01(\tR\x06holder\x12%\n" +
-	"\x0eclient_capture\x18\x04 \x01(\bR\rclientCapture\"\xa3\x04\n" +
+	"\x0eclient_capture\x18\x04 \x01(\bR\rclientCapture\"\xe3\x04\n" +
 	"\x0fWakeStatusReply\x12\x1c\n" +
 	"\tlistening\x18\x01 \x01(\bR\tlistening\x12&\n" +
 	"\x0fowned_by_caller\x18\x02 \x01(\bR\rownedByCaller\x12#\n" +
@@ -5235,8 +6671,16 @@ const file_icebath_speech_v1_speech_proto_rawDesc = "" +
 	"\x15local_input_available\x18\r \x01(\bR\x13localInputAvailable\x12\x1f\n" +
 	"\vsample_rate\x18\x0e \x01(\x05R\n" +
 	"sampleRate\x12!\n" +
-	"\fframe_length\x18\x0f \x01(\x05R\vframeLength\"\x97\x01\n" +
+	"\fframe_length\x18\x0f \x01(\x05R\vframeLength\x12>\n" +
+	"\treadiness\x18\x10 \x01(\v2 .icebath.speech.v1.WakeReadinessR\treadiness\"\x97\x01\n" +
 	"\vInputDevice\x12\x1a\n" +
+	"\bselector\x18\x01 \x01(\tR\bselector\x12\x12\n" +
+	"\x04name\x18\x02 \x01(\tR\x04name\x12\x12\n" +
+	"\x04host\x18\x03 \x01(\tR\x04host\x12\x1a\n" +
+	"\bchannels\x18\x04 \x01(\x05R\bchannels\x12\x12\n" +
+	"\x04rate\x18\x05 \x01(\x01R\x04rate\x12\x14\n" +
+	"\x05error\x18\x06 \x01(\tR\x05error\"\x98\x01\n" +
+	"\fOutputDevice\x12\x1a\n" +
 	"\bselector\x18\x01 \x01(\tR\bselector\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x12\n" +
 	"\x04host\x18\x03 \x01(\tR\x04host\x12\x1a\n" +
@@ -5283,11 +6727,13 @@ const file_icebath_speech_v1_speech_proto_rawDesc = "" +
 	"\x05title\x18\x05 \x01(\tR\x05title\x12\x14\n" +
 	"\x05model\x18\x06 \x01(\tR\x05model\x12\x14\n" +
 	"\x05voice\x18\a \x01(\tR\x05voice\x12:\n" +
-	"\thindrance\x18\b \x01(\v2\x1c.icebath.speech.v1.HindranceR\thindrance\"p\n" +
+	"\thindrance\x18\b \x01(\v2\x1c.icebath.speech.v1.HindranceR\thindrance\"\x8f\x01\n" +
 	"\x0fConverseRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x10\n" +
 	"\x03sdp\x18\x02 \x01(\tR\x03sdp\x121\n" +
-	"\ahistory\x18\x03 \x03(\v2\x17.icebath.speech.v1.SaidR\ahistory\".\n" +
+	"\ahistory\x18\x03 \x03(\v2\x17.icebath.speech.v1.SaidR\ahistory\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x04 \x01(\tR\trequestId\".\n" +
 	"\x04Said\x12\x12\n" +
 	"\x04role\x18\x01 \x01(\tR\x04role\x12\x12\n" +
 	"\x04text\x18\x02 \x01(\tR\x04text\"k\n" +
@@ -5297,7 +6743,7 @@ const file_icebath_speech_v1_speech_proto_rawDesc = "" +
 	"\aservice\x18\x03 \x01(\tR\aservice\x12\x14\n" +
 	"\x05model\x18\x04 \x01(\tR\x05model\"+\n" +
 	"\x0fServicesRequest\x12\x18\n" +
-	"\aprofile\x18\x01 \x01(\tR\aprofile\"\xd9\x02\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\"\xc2\x03\n" +
 	"\rServicesReply\x122\n" +
 	"\x06voices\x18\x01 \x03(\v2\x1a.icebath.speech.v1.ServiceR\x06voices\x12<\n" +
 	"\vrecognizers\x18\x02 \x03(\v2\x1a.icebath.speech.v1.ServiceR\vrecognizers\x12\x14\n" +
@@ -5309,7 +6755,35 @@ const file_icebath_speech_v1_speech_proto_rawDesc = "" +
 	"\atalkers\x18\x06 \x03(\v2\x1a.icebath.speech.v1.ServiceR\atalkers\x12\x16\n" +
 	"\x06talker\x18\a \x01(\tR\x06talker\x12\x18\n" +
 	"\atalking\x18\b \x01(\tR\atalking\x12\x1a\n" +
-	"\bspeaking\x18\t \x01(\tR\bspeaking\"\xe1\x03\n" +
+	"\bspeaking\x18\t \x01(\tR\bspeaking\x127\n" +
+	"\aengines\x18\n" +
+	" \x03(\v2\x1d.icebath.speech.v1.WakeEngineR\aengines\x12\x16\n" +
+	"\x06engine\x18\v \x01(\tR\x06engine\x12\x16\n" +
+	"\x06waking\x18\f \x01(\tR\x06waking\"\x93\x04\n" +
+	"\n" +
+	"WakeEngine\x12\x12\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name\x12\x14\n" +
+	"\x05title\x18\x02 \x01(\tR\x05title\x12\x14\n" +
+	"\x05about\x18\x03 \x01(\tR\x05about\x12\x14\n" +
+	"\x05state\x18\x04 \x01(\tR\x05state\x12\x14\n" +
+	"\x05cause\x18\x05 \x01(\tR\x05cause\x12\x10\n" +
+	"\x03fix\x18\x06 \x01(\tR\x03fix\x12\x1c\n" +
+	"\tsupported\x18\a \x01(\bR\tsupported\x12\x1c\n" +
+	"\tinstalled\x18\b \x01(\bR\tinstalled\x12\x14\n" +
+	"\x05keyed\x18\t \x01(\bR\x05keyed\x12!\n" +
+	"\fmodel_needed\x18\n" +
+	" \x01(\bR\vmodelNeeded\x12\x14\n" +
+	"\x05model\x18\v \x01(\bR\x05model\x12\x17\n" +
+	"\akey_env\x18\f \x01(\tR\x06keyEnv\x12\x19\n" +
+	"\bkey_link\x18\r \x01(\tR\akeyLink\x12#\n" +
+	"\rmodel_setting\x18\x0e \x01(\tR\fmodelSetting\x12\x18\n" +
+	"\afetches\x18\x0f \x01(\bR\afetches\x12\x14\n" +
+	"\x05extra\x18\x10 \x01(\tR\x05extra\x12\x15\n" +
+	"\x06in_use\x18\x11 \x01(\bR\x05inUse\x12\x12\n" +
+	"\x04open\x18\x12 \x01(\bR\x04open\x12\x18\n" +
+	"\asection\x18\x13 \x01(\tR\asection\x12\x14\n" +
+	"\x05ready\x18\x14 \x01(\bR\x05ready\x12\x18\n" +
+	"\aaliases\x18\x15 \x03(\tR\aaliases\"\xe1\x03\n" +
 	"\aService\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x14\n" +
 	"\x05title\x18\x02 \x01(\tR\x05title\x12\x14\n" +
@@ -5326,41 +6800,95 @@ const file_icebath_speech_v1_speech_proto_rawDesc = "" +
 	"\aprogram\x18\f \x01(\bR\aprogram\x122\n" +
 	"\x06fields\x18\r \x03(\v2\x1a.icebath.config.v1.SettingR\x06fields\x12\x18\n" +
 	"\asection\x18\x0e \x01(\tR\asection\x12\x1a\n" +
-	"\bsettings\x18\x0f \x03(\tR\bsettings\"\x88\x01\n" +
+	"\bsettings\x18\x0f \x03(\tR\bsettings\"\xa7\x01\n" +
 	"\x11AddProgramRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12+\n" +
 	"\x04kind\x18\x02 \x01(\x0e2\x17.icebath.speech.v1.KindR\x04kind\x12\x12\n" +
 	"\x04name\x18\x03 \x01(\tR\x04name\x12\x18\n" +
-	"\acommand\x18\x04 \x01(\tR\acommand\"\xb5\x01\n" +
+	"\acommand\x18\x04 \x01(\tR\acommand\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x05 \x01(\tR\trequestId\"\xd4\x01\n" +
 	"\x14ChangeProgramRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12+\n" +
 	"\x04kind\x18\x02 \x01(\x0e2\x17.icebath.speech.v1.KindR\x04kind\x12\x12\n" +
 	"\x04name\x18\x03 \x01(\tR\x04name\x12\x14\n" +
 	"\x05field\x18\x04 \x01(\tR\x05field\x12\x14\n" +
 	"\x05value\x18\x05 \x01(\tR\x05value\x12\x16\n" +
-	"\x06rename\x18\x06 \x01(\tR\x06rename\"q\n" +
+	"\x06rename\x18\x06 \x01(\tR\x06rename\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\a \x01(\tR\trequestId\"\x90\x01\n" +
 	"\x14RemoveProgramRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12+\n" +
 	"\x04kind\x18\x02 \x01(\x0e2\x17.icebath.speech.v1.KindR\x04kind\x12\x12\n" +
-	"\x04name\x18\x03 \x01(\tR\x04name\":\n" +
+	"\x04name\x18\x03 \x01(\tR\x04name\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x04 \x01(\tR\trequestId\":\n" +
 	"\fProgramReply\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x16\n" +
-	"\x06chosen\x18\x02 \x01(\bR\x06chosen\"\x14\n" +
-	"\x12MicrophonesRequest\"i\n" +
+	"\x06chosen\x18\x02 \x01(\bR\x06chosen\"H\n" +
+	"\x12MicrophonesRequest\x12\x18\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x18\n" +
+	"\asetting\x18\x02 \x01(\tR\asetting\"\x9f\x01\n" +
 	"\x10MicrophonesReply\x12?\n" +
 	"\vmicrophones\x18\x01 \x03(\v2\x1d.icebath.speech.v1.MicrophoneR\vmicrophones\x12\x14\n" +
-	"\x05error\x18\x02 \x01(\tR\x05error\"d\n" +
+	"\x05error\x18\x02 \x01(\tR\x05error\x12\x1a\n" +
+	"\bselector\x18\x03 \x01(\tR\bselector\x12\x18\n" +
+	"\awarning\x18\x04 \x01(\tR\awarning\"\x80\x01\n" +
 	"\n" +
 	"Microphone\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x12\n" +
 	"\x04host\x18\x02 \x01(\tR\x04host\x12\x18\n" +
 	"\adefault\x18\x03 \x01(\bR\adefault\x12\x14\n" +
-	"\x05value\x18\x04 \x01(\tR\x05value\"r\n" +
+	"\x05value\x18\x04 \x01(\tR\x05value\x12\x1a\n" +
+	"\bselected\x18\x05 \x01(\bR\bselected\"+\n" +
+	"\x0fSpeakersRequest\x12\x18\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\"\x93\x01\n" +
+	"\rSpeakersReply\x126\n" +
+	"\bspeakers\x18\x01 \x03(\v2\x1a.icebath.speech.v1.SpeakerR\bspeakers\x12\x14\n" +
+	"\x05error\x18\x02 \x01(\tR\x05error\x12\x1a\n" +
+	"\bselector\x18\x03 \x01(\tR\bselector\x12\x18\n" +
+	"\awarning\x18\x04 \x01(\tR\awarning\"}\n" +
+	"\aSpeaker\x12\x12\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name\x12\x12\n" +
+	"\x04host\x18\x02 \x01(\tR\x04host\x12\x18\n" +
+	"\adefault\x18\x03 \x01(\bR\adefault\x12\x14\n" +
+	"\x05value\x18\x04 \x01(\tR\x05value\x12\x1a\n" +
+	"\bselected\x18\x05 \x01(\bR\bselected\"\x14\n" +
+	"\x12EnvironmentRequest\"\xe0\x02\n" +
+	"\x10EnvironmentReply\x12\x1c\n" +
+	"\tavailable\x18\x01 \x01(\bR\tavailable\x126\n" +
+	"\bproblems\x18\x02 \x03(\v2\x1a.icebath.speech.v1.ProblemR\bproblems\x12\x18\n" +
+	"\anotices\x18\x03 \x03(\tR\anotices\x12\x1c\n" +
+	"\tportaudio\x18\x04 \x01(\bR\tportaudio\x12\x14\n" +
+	"\x05input\x18\x05 \x01(\bR\x05input\x12\x16\n" +
+	"\x06output\x18\x06 \x01(\bR\x06output\x12\x18\n" +
+	"\aplayers\x18\a \x03(\tR\aplayers\x12\x16\n" +
+	"\x06termux\x18\b \x01(\bR\x06termux\x12\x10\n" +
+	"\x03wsl\x18\t \x01(\bR\x03wsl\x12\x10\n" +
+	"\x03ssh\x18\n" +
+	" \x01(\bR\x03ssh\x12\x1c\n" +
+	"\tcontainer\x18\v \x01(\bR\tcontainer\x12\x1c\n" +
+	"\tforwarded\x18\f \x01(\bR\tforwarded\"I\n" +
+	"\aProblem\x12\x14\n" +
+	"\x05cause\x18\x01 \x01(\tR\x05cause\x12\x10\n" +
+	"\x03fix\x18\x02 \x01(\tR\x03fix\x12\x16\n" +
+	"\x06detail\x18\x03 \x01(\tR\x06detail\"|\n" +
+	"\x14InstallEngineRequest\x12\x18\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x16\n" +
+	"\x06engine\x18\x02 \x01(\tR\x06engine\x12\x18\n" +
+	"\asession\x18\x03 \x01(\tR\asession\x12\x18\n" +
+	"\asurface\x18\x04 \x01(\tR\asurface\"\x99\x01\n" +
+	"\x12InstallEngineEvent\x12\x14\n" +
+	"\x04step\x18\x01 \x01(\tH\x00R\x04step\x12\x14\n" +
+	"\x04done\x18\x02 \x01(\bH\x00R\x04done\x12\x16\n" +
+	"\x05error\x18\x03 \x01(\tH\x00R\x05error\x126\n" +
+	"\ainstall\x18\x04 \x01(\v2\x1a.icebath.speech.v1.InstallH\x00R\ainstallB\a\n" +
+	"\x05event\"d\n" +
 	"\x06Choice\x12\x18\n" +
 	"\asetting\x18\x01 \x01(\tR\asetting\x12\x14\n" +
 	"\x05value\x18\x03 \x01(\tR\x05value\x12\x14\n" +
 	"\x05title\x18\x04 \x01(\tR\x05title\x12\x14\n" +
-	"\x05about\x18\x05 \x01(\tR\x05aboutJ\x04\b\x02\x10\x03R\x06values\"\xc6\x02\n" +
+	"\x05about\x18\x05 \x01(\tR\x05about\"\xc0\x02\n" +
 	"\x05Setup\x12\x12\n" +
 	"\x04keys\x18\x01 \x03(\tR\x04keys\x12\x17\n" +
 	"\asign_in\x18\x02 \x01(\tR\x06signIn\x12\x14\n" +
@@ -5373,7 +6901,7 @@ const file_icebath_speech_v1_speech_proto_rawDesc = "" +
 	"\x06absent\x18\n" +
 	" \x03(\v2\x1a.icebath.speech.v1.ProgramR\x06absent\x12\x14\n" +
 	"\x05badge\x18\v \x01(\tR\x05badge\x12(\n" +
-	"\x10sign_in_provider\x18\f \x01(\tR\x0esignInProviderJ\x04\b\x06\x10\a\"7\n" +
+	"\x10sign_in_provider\x18\f \x01(\tR\x0esignInProvider\"7\n" +
 	"\aProgram\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x18\n" +
 	"\ainstall\x18\x02 \x01(\tR\ainstall\"\x8a\x01\n" +
@@ -5421,35 +6949,38 @@ const file_icebath_speech_v1_speech_proto_rawDesc = "" +
 	"\n" +
 	"KIND_VOICE\x10\x01\x12\x13\n" +
 	"\x0fKIND_RECOGNIZER\x10\x02\x12\x0f\n" +
-	"\vKIND_TALKER\x10\x032\x98\x0e\n" +
-	"\rSpeechService\x12G\n" +
-	"\x05Voice\x12\x1f.icebath.speech.v1.VoiceRequest\x1a\x1d.icebath.speech.v1.VoiceReply\x12D\n" +
-	"\x05Speak\x12\x1f.icebath.speech.v1.SpeakRequest\x1a\x18.icebath.speech.v1.Audio0\x01\x12Q\n" +
+	"\vKIND_TALKER\x10\x032\xc1\x11\n" +
+	"\rSpeechService\x12L\n" +
+	"\x05Voice\x12\x1f.icebath.speech.v1.VoiceRequest\x1a\x1d.icebath.speech.v1.VoiceReply\"\x03\x90\x02\x01\x12D\n" +
+	"\x05Speak\x12\x1f.icebath.speech.v1.SpeakRequest\x1a\x18.icebath.speech.v1.Audio0\x01\x12Z\n" +
 	"\n" +
-	"Transcribe\x12$.icebath.speech.v1.TranscribeRequest\x1a\x1d.icebath.speech.v1.Transcript\x12F\n" +
+	"Transcribe\x12$.icebath.speech.v1.TranscribeRequest\x1a\x1d.icebath.speech.v1.Transcript\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12F\n" +
 	"\x06Listen\x12 .icebath.speech.v1.ListenRequest\x1a\x18.icebath.speech.v1.Heard0\x01\x12D\n" +
-	"\x04Feed\x12\x1e.icebath.speech.v1.FeedRequest\x1a\x1c.icebath.speech.v1.FeedReply\x12G\n" +
-	"\x05Lease\x12\x1f.icebath.speech.v1.LeaseRequest\x1a\x1d.icebath.speech.v1.LeaseReply\x12@\n" +
-	"\x03Arm\x12\x1d.icebath.speech.v1.ArmRequest\x1a\x18.icebath.speech.v1.Armed0\x01\x12H\n" +
-	"\x06Disarm\x12 .icebath.speech.v1.DisarmRequest\x1a\x1c.icebath.speech.v1.WakeReply\x12H\n" +
-	"\tPauseWake\x12\x1d.icebath.speech.v1.WakeHolder\x1a\x1c.icebath.speech.v1.WakeReply\x12I\n" +
+	"\x04Feed\x12\x1e.icebath.speech.v1.FeedRequest\x1a\x1c.icebath.speech.v1.FeedReply\x12P\n" +
+	"\x05Lease\x12\x1f.icebath.speech.v1.LeaseRequest\x1a\x1d.icebath.speech.v1.LeaseReply\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12@\n" +
+	"\x03Arm\x12\x1d.icebath.speech.v1.ArmRequest\x1a\x18.icebath.speech.v1.Armed0\x01\x12M\n" +
+	"\x06Disarm\x12 .icebath.speech.v1.DisarmRequest\x1a\x1c.icebath.speech.v1.WakeReply\"\x03\x90\x02\x02\x12M\n" +
+	"\tPauseWake\x12\x1d.icebath.speech.v1.WakeHolder\x1a\x1c.icebath.speech.v1.WakeReply\"\x03\x90\x02\x02\x12R\n" +
 	"\n" +
-	"ResumeWake\x12\x1d.icebath.speech.v1.WakeHolder\x1a\x1c.icebath.speech.v1.WakeReply\x12L\n" +
-	"\bFeedWake\x12\".icebath.speech.v1.FeedWakeRequest\x1a\x1c.icebath.speech.v1.WakeReply\x12V\n" +
+	"ResumeWake\x12\x1d.icebath.speech.v1.WakeHolder\x1a\x1c.icebath.speech.v1.WakeReply\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12L\n" +
+	"\bFeedWake\x12\".icebath.speech.v1.FeedWakeRequest\x1a\x1c.icebath.speech.v1.WakeReply\x12[\n" +
 	"\n" +
-	"WakeStatus\x12$.icebath.speech.v1.WakeStatusRequest\x1a\".icebath.speech.v1.WakeStatusReply\x12J\n" +
-	"\x06Direct\x12 .icebath.speech.v1.DirectRequest\x1a\x1e.icebath.speech.v1.DirectReply\x12D\n" +
-	"\x04Talk\x12\x1e.icebath.speech.v1.TalkRequest\x1a\x1c.icebath.speech.v1.TalkReply\x12P\n" +
-	"\bConverse\x12\".icebath.speech.v1.ConverseRequest\x1a .icebath.speech.v1.ConverseReply\x12P\n" +
-	"\bServices\x12\".icebath.speech.v1.ServicesRequest\x1a .icebath.speech.v1.ServicesReply\x12S\n" +
+	"WakeStatus\x12$.icebath.speech.v1.WakeStatusRequest\x1a\".icebath.speech.v1.WakeStatusReply\"\x03\x90\x02\x01\x12S\n" +
+	"\x06Direct\x12 .icebath.speech.v1.DirectRequest\x1a\x1e.icebath.speech.v1.DirectReply\"\a\xa0\xbb\x18\x02\x90\x02\x01\x12I\n" +
+	"\x04Talk\x12\x1e.icebath.speech.v1.TalkRequest\x1a\x1c.icebath.speech.v1.TalkReply\"\x03\x90\x02\x01\x12Y\n" +
+	"\bConverse\x12\".icebath.speech.v1.ConverseRequest\x1a .icebath.speech.v1.ConverseReply\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12U\n" +
+	"\bServices\x12\".icebath.speech.v1.ServicesRequest\x1a .icebath.speech.v1.ServicesReply\"\x03\x90\x02\x01\x12\\\n" +
 	"\n" +
-	"AddProgram\x12$.icebath.speech.v1.AddProgramRequest\x1a\x1f.icebath.speech.v1.ProgramReply\x12Y\n" +
-	"\rChangeProgram\x12'.icebath.speech.v1.ChangeProgramRequest\x1a\x1f.icebath.speech.v1.ProgramReply\x12Y\n" +
-	"\rRemoveProgram\x12'.icebath.speech.v1.RemoveProgramRequest\x1a\x1f.icebath.speech.v1.ProgramReply\x12Y\n" +
-	"\vMicrophones\x12%.icebath.speech.v1.MicrophonesRequest\x1a#.icebath.speech.v1.MicrophonesReply\x12J\n" +
-	"\x06Values\x12 .icebath.speech.v1.ValuesRequest\x1a\x1e.icebath.speech.v1.ValuesReply\x12M\n" +
-	"\x06Choose\x12 .icebath.speech.v1.ChooseRequest\x1a!.icebath.speech.v1.ChooseResponse\x12P\n" +
-	"\aSetWake\x12!.icebath.speech.v1.SetWakeRequest\x1a\".icebath.speech.v1.SetWakeResponseB\xce\x01\n" +
+	"AddProgram\x12$.icebath.speech.v1.AddProgramRequest\x1a\x1f.icebath.speech.v1.ProgramReply\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12b\n" +
+	"\rChangeProgram\x12'.icebath.speech.v1.ChangeProgramRequest\x1a\x1f.icebath.speech.v1.ProgramReply\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12b\n" +
+	"\rRemoveProgram\x12'.icebath.speech.v1.RemoveProgramRequest\x1a\x1f.icebath.speech.v1.ProgramReply\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12^\n" +
+	"\vMicrophones\x12%.icebath.speech.v1.MicrophonesRequest\x1a#.icebath.speech.v1.MicrophonesReply\"\x03\x90\x02\x01\x12U\n" +
+	"\bSpeakers\x12\".icebath.speech.v1.SpeakersRequest\x1a .icebath.speech.v1.SpeakersReply\"\x03\x90\x02\x01\x12b\n" +
+	"\vEnvironment\x12%.icebath.speech.v1.EnvironmentRequest\x1a#.icebath.speech.v1.EnvironmentReply\"\a\xa0\xbb\x18\x02\x90\x02\x01\x12f\n" +
+	"\rInstallEngine\x12'.icebath.speech.v1.InstallEngineRequest\x1a%.icebath.speech.v1.InstallEngineEvent\"\x03\x90\x02\x020\x01\x12S\n" +
+	"\x06Values\x12 .icebath.speech.v1.ValuesRequest\x1a\x1e.icebath.speech.v1.ValuesReply\"\a\xa0\xbb\x18\x02\x90\x02\x01\x12V\n" +
+	"\x06Choose\x12 .icebath.speech.v1.ChooseRequest\x1a!.icebath.speech.v1.ChooseResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12Y\n" +
+	"\aSetWake\x12!.icebath.speech.v1.SetWakeRequest\x1a\".icebath.speech.v1.SetWakeResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02B\xce\x01\n" +
 	"\x15com.icebath.speech.v1B\vSpeechProtoP\x01ZBgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/speech/v1;speechv1\xa2\x02\x03ISX\xaa\x02\x11Icebath.Speech.V1\xca\x02\x11Icebath\\Speech\\V1\xe2\x02\x1dIcebath\\Speech\\V1\\GPBMetadata\xea\x02\x13Icebath::Speech::V1b\x06proto3"
 
 var (
@@ -5465,7 +6996,7 @@ func file_icebath_speech_v1_speech_proto_rawDescGZIP() []byte {
 }
 
 var file_icebath_speech_v1_speech_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
-var file_icebath_speech_v1_speech_proto_msgTypes = make([]protoimpl.MessageInfo, 64)
+var file_icebath_speech_v1_speech_proto_msgTypes = make([]protoimpl.MessageInfo, 75)
 var file_icebath_speech_v1_speech_proto_goTypes = []any{
 	(Lack)(0),                    // 0: icebath.speech.v1.Lack
 	(Kind)(0),                    // 1: icebath.speech.v1.Kind
@@ -5493,47 +7024,58 @@ var file_icebath_speech_v1_speech_proto_goTypes = []any{
 	(*ArmRequest)(nil),           // 23: icebath.speech.v1.ArmRequest
 	(*Armed)(nil),                // 24: icebath.speech.v1.Armed
 	(*Arming)(nil),               // 25: icebath.speech.v1.Arming
-	(*Woken)(nil),                // 26: icebath.speech.v1.Woken
-	(*Unarmed)(nil),              // 27: icebath.speech.v1.Unarmed
-	(*WakeHolder)(nil),           // 28: icebath.speech.v1.WakeHolder
-	(*DisarmRequest)(nil),        // 29: icebath.speech.v1.DisarmRequest
-	(*WakeReply)(nil),            // 30: icebath.speech.v1.WakeReply
-	(*FeedWakeRequest)(nil),      // 31: icebath.speech.v1.FeedWakeRequest
-	(*WakeStatusRequest)(nil),    // 32: icebath.speech.v1.WakeStatusRequest
-	(*WakeStatusReply)(nil),      // 33: icebath.speech.v1.WakeStatusReply
-	(*InputDevice)(nil),          // 34: icebath.speech.v1.InputDevice
-	(*DirectRequest)(nil),        // 35: icebath.speech.v1.DirectRequest
-	(*DirectReply)(nil),          // 36: icebath.speech.v1.DirectReply
-	(*Route)(nil),                // 37: icebath.speech.v1.Route
-	(*Filter)(nil),               // 38: icebath.speech.v1.Filter
-	(*TalkRequest)(nil),          // 39: icebath.speech.v1.TalkRequest
-	(*TalkReply)(nil),            // 40: icebath.speech.v1.TalkReply
-	(*ConverseRequest)(nil),      // 41: icebath.speech.v1.ConverseRequest
-	(*Said)(nil),                 // 42: icebath.speech.v1.Said
-	(*ConverseReply)(nil),        // 43: icebath.speech.v1.ConverseReply
-	(*ServicesRequest)(nil),      // 44: icebath.speech.v1.ServicesRequest
-	(*ServicesReply)(nil),        // 45: icebath.speech.v1.ServicesReply
-	(*Service)(nil),              // 46: icebath.speech.v1.Service
-	(*AddProgramRequest)(nil),    // 47: icebath.speech.v1.AddProgramRequest
-	(*ChangeProgramRequest)(nil), // 48: icebath.speech.v1.ChangeProgramRequest
-	(*RemoveProgramRequest)(nil), // 49: icebath.speech.v1.RemoveProgramRequest
-	(*ProgramReply)(nil),         // 50: icebath.speech.v1.ProgramReply
-	(*MicrophonesRequest)(nil),   // 51: icebath.speech.v1.MicrophonesRequest
-	(*MicrophonesReply)(nil),     // 52: icebath.speech.v1.MicrophonesReply
-	(*Microphone)(nil),           // 53: icebath.speech.v1.Microphone
-	(*Choice)(nil),               // 54: icebath.speech.v1.Choice
-	(*Setup)(nil),                // 55: icebath.speech.v1.Setup
-	(*Program)(nil),              // 56: icebath.speech.v1.Program
-	(*ValuesRequest)(nil),        // 57: icebath.speech.v1.ValuesRequest
-	(*ValuesReply)(nil),          // 58: icebath.speech.v1.ValuesReply
-	(*Value)(nil),                // 59: icebath.speech.v1.Value
-	(*ChooseRequest)(nil),        // 60: icebath.speech.v1.ChooseRequest
-	(*ChooseResponse)(nil),       // 61: icebath.speech.v1.ChooseResponse
-	(*SetWakeRequest)(nil),       // 62: icebath.speech.v1.SetWakeRequest
-	(*SetWakeResponse)(nil),      // 63: icebath.speech.v1.SetWakeResponse
-	nil,                          // 64: icebath.speech.v1.Wake.SettingsEntry
-	nil,                          // 65: icebath.speech.v1.Route.ExtraEntry
-	(*v1.Setting)(nil),           // 66: icebath.config.v1.Setting
+	(*WakeReadiness)(nil),        // 26: icebath.speech.v1.WakeReadiness
+	(*Woken)(nil),                // 27: icebath.speech.v1.Woken
+	(*Unarmed)(nil),              // 28: icebath.speech.v1.Unarmed
+	(*WakeHolder)(nil),           // 29: icebath.speech.v1.WakeHolder
+	(*DisarmRequest)(nil),        // 30: icebath.speech.v1.DisarmRequest
+	(*WakeReply)(nil),            // 31: icebath.speech.v1.WakeReply
+	(*FeedWakeRequest)(nil),      // 32: icebath.speech.v1.FeedWakeRequest
+	(*WakeStatusRequest)(nil),    // 33: icebath.speech.v1.WakeStatusRequest
+	(*WakeStatusReply)(nil),      // 34: icebath.speech.v1.WakeStatusReply
+	(*InputDevice)(nil),          // 35: icebath.speech.v1.InputDevice
+	(*OutputDevice)(nil),         // 36: icebath.speech.v1.OutputDevice
+	(*DirectRequest)(nil),        // 37: icebath.speech.v1.DirectRequest
+	(*DirectReply)(nil),          // 38: icebath.speech.v1.DirectReply
+	(*Route)(nil),                // 39: icebath.speech.v1.Route
+	(*Filter)(nil),               // 40: icebath.speech.v1.Filter
+	(*TalkRequest)(nil),          // 41: icebath.speech.v1.TalkRequest
+	(*TalkReply)(nil),            // 42: icebath.speech.v1.TalkReply
+	(*ConverseRequest)(nil),      // 43: icebath.speech.v1.ConverseRequest
+	(*Said)(nil),                 // 44: icebath.speech.v1.Said
+	(*ConverseReply)(nil),        // 45: icebath.speech.v1.ConverseReply
+	(*ServicesRequest)(nil),      // 46: icebath.speech.v1.ServicesRequest
+	(*ServicesReply)(nil),        // 47: icebath.speech.v1.ServicesReply
+	(*WakeEngine)(nil),           // 48: icebath.speech.v1.WakeEngine
+	(*Service)(nil),              // 49: icebath.speech.v1.Service
+	(*AddProgramRequest)(nil),    // 50: icebath.speech.v1.AddProgramRequest
+	(*ChangeProgramRequest)(nil), // 51: icebath.speech.v1.ChangeProgramRequest
+	(*RemoveProgramRequest)(nil), // 52: icebath.speech.v1.RemoveProgramRequest
+	(*ProgramReply)(nil),         // 53: icebath.speech.v1.ProgramReply
+	(*MicrophonesRequest)(nil),   // 54: icebath.speech.v1.MicrophonesRequest
+	(*MicrophonesReply)(nil),     // 55: icebath.speech.v1.MicrophonesReply
+	(*Microphone)(nil),           // 56: icebath.speech.v1.Microphone
+	(*SpeakersRequest)(nil),      // 57: icebath.speech.v1.SpeakersRequest
+	(*SpeakersReply)(nil),        // 58: icebath.speech.v1.SpeakersReply
+	(*Speaker)(nil),              // 59: icebath.speech.v1.Speaker
+	(*EnvironmentRequest)(nil),   // 60: icebath.speech.v1.EnvironmentRequest
+	(*EnvironmentReply)(nil),     // 61: icebath.speech.v1.EnvironmentReply
+	(*Problem)(nil),              // 62: icebath.speech.v1.Problem
+	(*InstallEngineRequest)(nil), // 63: icebath.speech.v1.InstallEngineRequest
+	(*InstallEngineEvent)(nil),   // 64: icebath.speech.v1.InstallEngineEvent
+	(*Choice)(nil),               // 65: icebath.speech.v1.Choice
+	(*Setup)(nil),                // 66: icebath.speech.v1.Setup
+	(*Program)(nil),              // 67: icebath.speech.v1.Program
+	(*ValuesRequest)(nil),        // 68: icebath.speech.v1.ValuesRequest
+	(*ValuesReply)(nil),          // 69: icebath.speech.v1.ValuesReply
+	(*Value)(nil),                // 70: icebath.speech.v1.Value
+	(*ChooseRequest)(nil),        // 71: icebath.speech.v1.ChooseRequest
+	(*ChooseResponse)(nil),       // 72: icebath.speech.v1.ChooseResponse
+	(*SetWakeRequest)(nil),       // 73: icebath.speech.v1.SetWakeRequest
+	(*SetWakeResponse)(nil),      // 74: icebath.speech.v1.SetWakeResponse
+	nil,                          // 75: icebath.speech.v1.Wake.SettingsEntry
+	nil,                          // 76: icebath.speech.v1.Route.ExtraEntry
+	(*v1.Setting)(nil),           // 77: icebath.config.v1.Setting
 }
 var file_icebath_speech_v1_speech_proto_depIdxs = []int32{
 	0,  // 0: icebath.speech.v1.Hindrance.lack:type_name -> icebath.speech.v1.Lack
@@ -5543,7 +7085,7 @@ var file_icebath_speech_v1_speech_proto_depIdxs = []int32{
 	8,  // 4: icebath.speech.v1.VoiceReply.wake:type_name -> icebath.speech.v1.Wake
 	2,  // 5: icebath.speech.v1.Recognition.hindrance:type_name -> icebath.speech.v1.Hindrance
 	2,  // 6: icebath.speech.v1.Speaking.hindrance:type_name -> icebath.speech.v1.Hindrance
-	64, // 7: icebath.speech.v1.Wake.settings:type_name -> icebath.speech.v1.Wake.SettingsEntry
+	75, // 7: icebath.speech.v1.Wake.settings:type_name -> icebath.speech.v1.Wake.SettingsEntry
 	9,  // 8: icebath.speech.v1.Wake.profiles:type_name -> icebath.speech.v1.Phrase
 	12, // 9: icebath.speech.v1.Audio.clip:type_name -> icebath.speech.v1.Clip
 	13, // 10: icebath.speech.v1.Audio.install:type_name -> icebath.speech.v1.Install
@@ -5552,81 +7094,93 @@ var file_icebath_speech_v1_speech_proto_depIdxs = []int32{
 	15, // 13: icebath.speech.v1.Heard.final:type_name -> icebath.speech.v1.Transcript
 	1,  // 14: icebath.speech.v1.LeaseRequest.kind:type_name -> icebath.speech.v1.Kind
 	25, // 15: icebath.speech.v1.Armed.started:type_name -> icebath.speech.v1.Arming
-	26, // 16: icebath.speech.v1.Armed.detected:type_name -> icebath.speech.v1.Woken
-	27, // 17: icebath.speech.v1.Armed.stopped:type_name -> icebath.speech.v1.Unarmed
-	34, // 18: icebath.speech.v1.WakeStatusReply.input_device:type_name -> icebath.speech.v1.InputDevice
-	37, // 19: icebath.speech.v1.DirectReply.recognition:type_name -> icebath.speech.v1.Route
-	37, // 20: icebath.speech.v1.DirectReply.speaking:type_name -> icebath.speech.v1.Route
-	65, // 21: icebath.speech.v1.Route.extra:type_name -> icebath.speech.v1.Route.ExtraEntry
-	38, // 22: icebath.speech.v1.Route.filter:type_name -> icebath.speech.v1.Filter
-	2,  // 23: icebath.speech.v1.TalkReply.hindrance:type_name -> icebath.speech.v1.Hindrance
-	42, // 24: icebath.speech.v1.ConverseRequest.history:type_name -> icebath.speech.v1.Said
-	46, // 25: icebath.speech.v1.ServicesReply.voices:type_name -> icebath.speech.v1.Service
-	46, // 26: icebath.speech.v1.ServicesReply.recognizers:type_name -> icebath.speech.v1.Service
-	46, // 27: icebath.speech.v1.ServicesReply.talkers:type_name -> icebath.speech.v1.Service
-	55, // 28: icebath.speech.v1.Service.setup:type_name -> icebath.speech.v1.Setup
-	54, // 29: icebath.speech.v1.Service.choices:type_name -> icebath.speech.v1.Choice
-	2,  // 30: icebath.speech.v1.Service.hindrance:type_name -> icebath.speech.v1.Hindrance
-	66, // 31: icebath.speech.v1.Service.fields:type_name -> icebath.config.v1.Setting
-	1,  // 32: icebath.speech.v1.AddProgramRequest.kind:type_name -> icebath.speech.v1.Kind
-	1,  // 33: icebath.speech.v1.ChangeProgramRequest.kind:type_name -> icebath.speech.v1.Kind
-	1,  // 34: icebath.speech.v1.RemoveProgramRequest.kind:type_name -> icebath.speech.v1.Kind
-	53, // 35: icebath.speech.v1.MicrophonesReply.microphones:type_name -> icebath.speech.v1.Microphone
-	56, // 36: icebath.speech.v1.Setup.absent:type_name -> icebath.speech.v1.Program
-	1,  // 37: icebath.speech.v1.ValuesRequest.kind:type_name -> icebath.speech.v1.Kind
-	59, // 38: icebath.speech.v1.ValuesReply.values:type_name -> icebath.speech.v1.Value
-	1,  // 39: icebath.speech.v1.ChooseRequest.kind:type_name -> icebath.speech.v1.Kind
-	3,  // 40: icebath.speech.v1.SpeechService.Voice:input_type -> icebath.speech.v1.VoiceRequest
-	10, // 41: icebath.speech.v1.SpeechService.Speak:input_type -> icebath.speech.v1.SpeakRequest
-	14, // 42: icebath.speech.v1.SpeechService.Transcribe:input_type -> icebath.speech.v1.TranscribeRequest
-	16, // 43: icebath.speech.v1.SpeechService.Listen:input_type -> icebath.speech.v1.ListenRequest
-	19, // 44: icebath.speech.v1.SpeechService.Feed:input_type -> icebath.speech.v1.FeedRequest
-	21, // 45: icebath.speech.v1.SpeechService.Lease:input_type -> icebath.speech.v1.LeaseRequest
-	23, // 46: icebath.speech.v1.SpeechService.Arm:input_type -> icebath.speech.v1.ArmRequest
-	29, // 47: icebath.speech.v1.SpeechService.Disarm:input_type -> icebath.speech.v1.DisarmRequest
-	28, // 48: icebath.speech.v1.SpeechService.PauseWake:input_type -> icebath.speech.v1.WakeHolder
-	28, // 49: icebath.speech.v1.SpeechService.ResumeWake:input_type -> icebath.speech.v1.WakeHolder
-	31, // 50: icebath.speech.v1.SpeechService.FeedWake:input_type -> icebath.speech.v1.FeedWakeRequest
-	32, // 51: icebath.speech.v1.SpeechService.WakeStatus:input_type -> icebath.speech.v1.WakeStatusRequest
-	35, // 52: icebath.speech.v1.SpeechService.Direct:input_type -> icebath.speech.v1.DirectRequest
-	39, // 53: icebath.speech.v1.SpeechService.Talk:input_type -> icebath.speech.v1.TalkRequest
-	41, // 54: icebath.speech.v1.SpeechService.Converse:input_type -> icebath.speech.v1.ConverseRequest
-	44, // 55: icebath.speech.v1.SpeechService.Services:input_type -> icebath.speech.v1.ServicesRequest
-	47, // 56: icebath.speech.v1.SpeechService.AddProgram:input_type -> icebath.speech.v1.AddProgramRequest
-	48, // 57: icebath.speech.v1.SpeechService.ChangeProgram:input_type -> icebath.speech.v1.ChangeProgramRequest
-	49, // 58: icebath.speech.v1.SpeechService.RemoveProgram:input_type -> icebath.speech.v1.RemoveProgramRequest
-	51, // 59: icebath.speech.v1.SpeechService.Microphones:input_type -> icebath.speech.v1.MicrophonesRequest
-	57, // 60: icebath.speech.v1.SpeechService.Values:input_type -> icebath.speech.v1.ValuesRequest
-	60, // 61: icebath.speech.v1.SpeechService.Choose:input_type -> icebath.speech.v1.ChooseRequest
-	62, // 62: icebath.speech.v1.SpeechService.SetWake:input_type -> icebath.speech.v1.SetWakeRequest
-	4,  // 63: icebath.speech.v1.SpeechService.Voice:output_type -> icebath.speech.v1.VoiceReply
-	11, // 64: icebath.speech.v1.SpeechService.Speak:output_type -> icebath.speech.v1.Audio
-	15, // 65: icebath.speech.v1.SpeechService.Transcribe:output_type -> icebath.speech.v1.Transcript
-	17, // 66: icebath.speech.v1.SpeechService.Listen:output_type -> icebath.speech.v1.Heard
-	20, // 67: icebath.speech.v1.SpeechService.Feed:output_type -> icebath.speech.v1.FeedReply
-	22, // 68: icebath.speech.v1.SpeechService.Lease:output_type -> icebath.speech.v1.LeaseReply
-	24, // 69: icebath.speech.v1.SpeechService.Arm:output_type -> icebath.speech.v1.Armed
-	30, // 70: icebath.speech.v1.SpeechService.Disarm:output_type -> icebath.speech.v1.WakeReply
-	30, // 71: icebath.speech.v1.SpeechService.PauseWake:output_type -> icebath.speech.v1.WakeReply
-	30, // 72: icebath.speech.v1.SpeechService.ResumeWake:output_type -> icebath.speech.v1.WakeReply
-	30, // 73: icebath.speech.v1.SpeechService.FeedWake:output_type -> icebath.speech.v1.WakeReply
-	33, // 74: icebath.speech.v1.SpeechService.WakeStatus:output_type -> icebath.speech.v1.WakeStatusReply
-	36, // 75: icebath.speech.v1.SpeechService.Direct:output_type -> icebath.speech.v1.DirectReply
-	40, // 76: icebath.speech.v1.SpeechService.Talk:output_type -> icebath.speech.v1.TalkReply
-	43, // 77: icebath.speech.v1.SpeechService.Converse:output_type -> icebath.speech.v1.ConverseReply
-	45, // 78: icebath.speech.v1.SpeechService.Services:output_type -> icebath.speech.v1.ServicesReply
-	50, // 79: icebath.speech.v1.SpeechService.AddProgram:output_type -> icebath.speech.v1.ProgramReply
-	50, // 80: icebath.speech.v1.SpeechService.ChangeProgram:output_type -> icebath.speech.v1.ProgramReply
-	50, // 81: icebath.speech.v1.SpeechService.RemoveProgram:output_type -> icebath.speech.v1.ProgramReply
-	52, // 82: icebath.speech.v1.SpeechService.Microphones:output_type -> icebath.speech.v1.MicrophonesReply
-	58, // 83: icebath.speech.v1.SpeechService.Values:output_type -> icebath.speech.v1.ValuesReply
-	61, // 84: icebath.speech.v1.SpeechService.Choose:output_type -> icebath.speech.v1.ChooseResponse
-	63, // 85: icebath.speech.v1.SpeechService.SetWake:output_type -> icebath.speech.v1.SetWakeResponse
-	63, // [63:86] is the sub-list for method output_type
-	40, // [40:63] is the sub-list for method input_type
-	40, // [40:40] is the sub-list for extension type_name
-	40, // [40:40] is the sub-list for extension extendee
-	0,  // [0:40] is the sub-list for field type_name
+	27, // 16: icebath.speech.v1.Armed.detected:type_name -> icebath.speech.v1.Woken
+	28, // 17: icebath.speech.v1.Armed.stopped:type_name -> icebath.speech.v1.Unarmed
+	26, // 18: icebath.speech.v1.Arming.readiness:type_name -> icebath.speech.v1.WakeReadiness
+	35, // 19: icebath.speech.v1.WakeStatusReply.input_device:type_name -> icebath.speech.v1.InputDevice
+	26, // 20: icebath.speech.v1.WakeStatusReply.readiness:type_name -> icebath.speech.v1.WakeReadiness
+	39, // 21: icebath.speech.v1.DirectReply.recognition:type_name -> icebath.speech.v1.Route
+	39, // 22: icebath.speech.v1.DirectReply.speaking:type_name -> icebath.speech.v1.Route
+	76, // 23: icebath.speech.v1.Route.extra:type_name -> icebath.speech.v1.Route.ExtraEntry
+	40, // 24: icebath.speech.v1.Route.filter:type_name -> icebath.speech.v1.Filter
+	2,  // 25: icebath.speech.v1.TalkReply.hindrance:type_name -> icebath.speech.v1.Hindrance
+	44, // 26: icebath.speech.v1.ConverseRequest.history:type_name -> icebath.speech.v1.Said
+	49, // 27: icebath.speech.v1.ServicesReply.voices:type_name -> icebath.speech.v1.Service
+	49, // 28: icebath.speech.v1.ServicesReply.recognizers:type_name -> icebath.speech.v1.Service
+	49, // 29: icebath.speech.v1.ServicesReply.talkers:type_name -> icebath.speech.v1.Service
+	48, // 30: icebath.speech.v1.ServicesReply.engines:type_name -> icebath.speech.v1.WakeEngine
+	66, // 31: icebath.speech.v1.Service.setup:type_name -> icebath.speech.v1.Setup
+	65, // 32: icebath.speech.v1.Service.choices:type_name -> icebath.speech.v1.Choice
+	2,  // 33: icebath.speech.v1.Service.hindrance:type_name -> icebath.speech.v1.Hindrance
+	77, // 34: icebath.speech.v1.Service.fields:type_name -> icebath.config.v1.Setting
+	1,  // 35: icebath.speech.v1.AddProgramRequest.kind:type_name -> icebath.speech.v1.Kind
+	1,  // 36: icebath.speech.v1.ChangeProgramRequest.kind:type_name -> icebath.speech.v1.Kind
+	1,  // 37: icebath.speech.v1.RemoveProgramRequest.kind:type_name -> icebath.speech.v1.Kind
+	56, // 38: icebath.speech.v1.MicrophonesReply.microphones:type_name -> icebath.speech.v1.Microphone
+	59, // 39: icebath.speech.v1.SpeakersReply.speakers:type_name -> icebath.speech.v1.Speaker
+	62, // 40: icebath.speech.v1.EnvironmentReply.problems:type_name -> icebath.speech.v1.Problem
+	13, // 41: icebath.speech.v1.InstallEngineEvent.install:type_name -> icebath.speech.v1.Install
+	67, // 42: icebath.speech.v1.Setup.absent:type_name -> icebath.speech.v1.Program
+	1,  // 43: icebath.speech.v1.ValuesRequest.kind:type_name -> icebath.speech.v1.Kind
+	70, // 44: icebath.speech.v1.ValuesReply.values:type_name -> icebath.speech.v1.Value
+	1,  // 45: icebath.speech.v1.ChooseRequest.kind:type_name -> icebath.speech.v1.Kind
+	3,  // 46: icebath.speech.v1.SpeechService.Voice:input_type -> icebath.speech.v1.VoiceRequest
+	10, // 47: icebath.speech.v1.SpeechService.Speak:input_type -> icebath.speech.v1.SpeakRequest
+	14, // 48: icebath.speech.v1.SpeechService.Transcribe:input_type -> icebath.speech.v1.TranscribeRequest
+	16, // 49: icebath.speech.v1.SpeechService.Listen:input_type -> icebath.speech.v1.ListenRequest
+	19, // 50: icebath.speech.v1.SpeechService.Feed:input_type -> icebath.speech.v1.FeedRequest
+	21, // 51: icebath.speech.v1.SpeechService.Lease:input_type -> icebath.speech.v1.LeaseRequest
+	23, // 52: icebath.speech.v1.SpeechService.Arm:input_type -> icebath.speech.v1.ArmRequest
+	30, // 53: icebath.speech.v1.SpeechService.Disarm:input_type -> icebath.speech.v1.DisarmRequest
+	29, // 54: icebath.speech.v1.SpeechService.PauseWake:input_type -> icebath.speech.v1.WakeHolder
+	29, // 55: icebath.speech.v1.SpeechService.ResumeWake:input_type -> icebath.speech.v1.WakeHolder
+	32, // 56: icebath.speech.v1.SpeechService.FeedWake:input_type -> icebath.speech.v1.FeedWakeRequest
+	33, // 57: icebath.speech.v1.SpeechService.WakeStatus:input_type -> icebath.speech.v1.WakeStatusRequest
+	37, // 58: icebath.speech.v1.SpeechService.Direct:input_type -> icebath.speech.v1.DirectRequest
+	41, // 59: icebath.speech.v1.SpeechService.Talk:input_type -> icebath.speech.v1.TalkRequest
+	43, // 60: icebath.speech.v1.SpeechService.Converse:input_type -> icebath.speech.v1.ConverseRequest
+	46, // 61: icebath.speech.v1.SpeechService.Services:input_type -> icebath.speech.v1.ServicesRequest
+	50, // 62: icebath.speech.v1.SpeechService.AddProgram:input_type -> icebath.speech.v1.AddProgramRequest
+	51, // 63: icebath.speech.v1.SpeechService.ChangeProgram:input_type -> icebath.speech.v1.ChangeProgramRequest
+	52, // 64: icebath.speech.v1.SpeechService.RemoveProgram:input_type -> icebath.speech.v1.RemoveProgramRequest
+	54, // 65: icebath.speech.v1.SpeechService.Microphones:input_type -> icebath.speech.v1.MicrophonesRequest
+	57, // 66: icebath.speech.v1.SpeechService.Speakers:input_type -> icebath.speech.v1.SpeakersRequest
+	60, // 67: icebath.speech.v1.SpeechService.Environment:input_type -> icebath.speech.v1.EnvironmentRequest
+	63, // 68: icebath.speech.v1.SpeechService.InstallEngine:input_type -> icebath.speech.v1.InstallEngineRequest
+	68, // 69: icebath.speech.v1.SpeechService.Values:input_type -> icebath.speech.v1.ValuesRequest
+	71, // 70: icebath.speech.v1.SpeechService.Choose:input_type -> icebath.speech.v1.ChooseRequest
+	73, // 71: icebath.speech.v1.SpeechService.SetWake:input_type -> icebath.speech.v1.SetWakeRequest
+	4,  // 72: icebath.speech.v1.SpeechService.Voice:output_type -> icebath.speech.v1.VoiceReply
+	11, // 73: icebath.speech.v1.SpeechService.Speak:output_type -> icebath.speech.v1.Audio
+	15, // 74: icebath.speech.v1.SpeechService.Transcribe:output_type -> icebath.speech.v1.Transcript
+	17, // 75: icebath.speech.v1.SpeechService.Listen:output_type -> icebath.speech.v1.Heard
+	20, // 76: icebath.speech.v1.SpeechService.Feed:output_type -> icebath.speech.v1.FeedReply
+	22, // 77: icebath.speech.v1.SpeechService.Lease:output_type -> icebath.speech.v1.LeaseReply
+	24, // 78: icebath.speech.v1.SpeechService.Arm:output_type -> icebath.speech.v1.Armed
+	31, // 79: icebath.speech.v1.SpeechService.Disarm:output_type -> icebath.speech.v1.WakeReply
+	31, // 80: icebath.speech.v1.SpeechService.PauseWake:output_type -> icebath.speech.v1.WakeReply
+	31, // 81: icebath.speech.v1.SpeechService.ResumeWake:output_type -> icebath.speech.v1.WakeReply
+	31, // 82: icebath.speech.v1.SpeechService.FeedWake:output_type -> icebath.speech.v1.WakeReply
+	34, // 83: icebath.speech.v1.SpeechService.WakeStatus:output_type -> icebath.speech.v1.WakeStatusReply
+	38, // 84: icebath.speech.v1.SpeechService.Direct:output_type -> icebath.speech.v1.DirectReply
+	42, // 85: icebath.speech.v1.SpeechService.Talk:output_type -> icebath.speech.v1.TalkReply
+	45, // 86: icebath.speech.v1.SpeechService.Converse:output_type -> icebath.speech.v1.ConverseReply
+	47, // 87: icebath.speech.v1.SpeechService.Services:output_type -> icebath.speech.v1.ServicesReply
+	53, // 88: icebath.speech.v1.SpeechService.AddProgram:output_type -> icebath.speech.v1.ProgramReply
+	53, // 89: icebath.speech.v1.SpeechService.ChangeProgram:output_type -> icebath.speech.v1.ProgramReply
+	53, // 90: icebath.speech.v1.SpeechService.RemoveProgram:output_type -> icebath.speech.v1.ProgramReply
+	55, // 91: icebath.speech.v1.SpeechService.Microphones:output_type -> icebath.speech.v1.MicrophonesReply
+	58, // 92: icebath.speech.v1.SpeechService.Speakers:output_type -> icebath.speech.v1.SpeakersReply
+	61, // 93: icebath.speech.v1.SpeechService.Environment:output_type -> icebath.speech.v1.EnvironmentReply
+	64, // 94: icebath.speech.v1.SpeechService.InstallEngine:output_type -> icebath.speech.v1.InstallEngineEvent
+	69, // 95: icebath.speech.v1.SpeechService.Values:output_type -> icebath.speech.v1.ValuesReply
+	72, // 96: icebath.speech.v1.SpeechService.Choose:output_type -> icebath.speech.v1.ChooseResponse
+	74, // 97: icebath.speech.v1.SpeechService.SetWake:output_type -> icebath.speech.v1.SetWakeResponse
+	72, // [72:98] is the sub-list for method output_type
+	46, // [46:72] is the sub-list for method input_type
+	46, // [46:46] is the sub-list for extension type_name
+	46, // [46:46] is the sub-list for extension extendee
+	0,  // [0:46] is the sub-list for field type_name
 }
 
 func init() { file_icebath_speech_v1_speech_proto_init() }
@@ -5650,14 +7204,20 @@ func file_icebath_speech_v1_speech_proto_init() {
 		(*Armed_Detected)(nil),
 		(*Armed_Stopped)(nil),
 	}
-	file_icebath_speech_v1_speech_proto_msgTypes[60].OneofWrappers = []any{}
+	file_icebath_speech_v1_speech_proto_msgTypes[62].OneofWrappers = []any{
+		(*InstallEngineEvent_Step)(nil),
+		(*InstallEngineEvent_Done)(nil),
+		(*InstallEngineEvent_Error)(nil),
+		(*InstallEngineEvent_Install)(nil),
+	}
+	file_icebath_speech_v1_speech_proto_msgTypes[71].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_icebath_speech_v1_speech_proto_rawDesc), len(file_icebath_speech_v1_speech_proto_rawDesc)),
 			NumEnums:      2,
-			NumMessages:   64,
+			NumMessages:   75,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

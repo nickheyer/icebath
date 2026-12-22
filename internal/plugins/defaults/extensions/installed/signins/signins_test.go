@@ -330,6 +330,8 @@ func extensionSignInThroughProviderService(t *testing.T, mode string) {
 		switch {
 		case step.GetDone():
 			final = step
+		case step.GetLink() != "" && step.GetOpen():
+			// The step that asks the client to open the link repeats the link already shown, which was answered.
 		case step.GetLink() != "":
 			// The browser is away from the server, so the address it ended on is pasted and reaches the listener.
 			if step.GetRedirect() == "" {

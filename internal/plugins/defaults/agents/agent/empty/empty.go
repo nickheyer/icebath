@@ -28,7 +28,7 @@ func Threshold() *big.Rat {
 type Attempt struct {
 	// Model, provider, and finish reason reported for the attempt.
 	Model, Provider, Finish string
-	// Counted reports whether token usage was included; Nothing reports zero generated tokens (including reasoning).
+	// Counted reports whether token usage was included, and Nothing reports zero generated tokens (including reasoning).
 	Counted, Nothing bool
 	// Seen reports whether any streamed output (such as reasoning) arrived before the empty finish.
 	Seen bool

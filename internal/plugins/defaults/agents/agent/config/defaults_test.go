@@ -12,7 +12,6 @@ import (
 	auxiliaryconfig "github.com/nickheyer/icebath/v2/internal/auxiliary/config"
 	"github.com/nickheyer/icebath/v2/internal/config"
 	agentconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/config"
-	"github.com/nickheyer/icebath/v2/pkg/display"
 )
 
 // settings initializes a config instance with agent sections registered and the default profile active.
@@ -33,18 +32,10 @@ func settings(t *testing.T) (*config.Config, string) {
 	return cfg, dir
 }
 
-// TestWhatTheChatsShowIsKeptOnceForEveryProfile verifies that display, working, and CLI settings are stored globally rather than per profile.
-func TestWhatTheChatsShowIsKeptOnceForEveryProfile(t *testing.T) {
+// TestAgentSettingsAreKeptPerProfile verifies that agent settings are written to the profile's settings file and do not reach another
+// profile.
+func TestAgentSettingsAreKeptPerProfile(t *testing.T) {
 	cfg, dir := settings(t)
-	for key, value := range map[string]any{agentconfig.Density: display.DensityCompact, agentconfig.BellDone: true,
-		agentconfig.Markup: agentconfig.MarkupRaw} {
-		if !cfg.Global(key) {
-			t.Errorf("%s should be global", key)
-		}
-		if err := cfg.Set(key, value); err != nil {
-			t.Fatal(err)
-		}
-	}
 	if cfg.Global(agentconfig.MaxTurns) {
 		t.Errorf("%s should be profile-scoped", agentconfig.MaxTurns)
 	}
@@ -53,25 +44,11 @@ func TestWhatTheChatsShowIsKeptOnceForEveryProfile(t *testing.T) {
 	}
 	every, _ := os.ReadFile(filepath.Join(dir, "config.yaml"))
 	own, _ := os.ReadFile(filepath.Join(dir, "profiles", "default", "config.yaml"))
-	for _, section := range []string{agentconfig.DisplayKey, agentconfig.WorkingKey, agentconfig.PrintedKey} {
-		if !strings.Contains(string(every), section+":") || strings.Contains(string(own), section+":") {
-			t.Errorf("%s not isolated to shared config: shared %q, profile %q", section, every, own)
-		}
-	}
 	if !strings.Contains(string(own), "max_turns: 5") || strings.Contains(string(every), "max_turns") {
 		t.Errorf("max_turns not isolated to profile config: shared %q, profile %q", every, own)
 	}
 	if err := cfg.Use("work"); err != nil {
 		t.Fatal(err)
-	}
-	if got := cfg.GetString(agentconfig.Density); got != display.DensityCompact {
-		t.Errorf("other profile density = %q, want %q", got, display.DensityCompact)
-	}
-	if !cfg.GetBool(agentconfig.BellDone) {
-		t.Error("other profile bell_done = false, want true")
-	}
-	if got := cfg.GetString(agentconfig.Markup); got != agentconfig.MarkupRaw {
-		t.Errorf("other profile markup = %q, want %q", got, agentconfig.MarkupRaw)
 	}
 	if got := cfg.GetInt(agentconfig.MaxTurns); got != 0 {
 		t.Errorf("other profile max_turns = %d, want 0", got)
@@ -88,22 +65,28 @@ func TestEverySectionOfTheAgentIsKeptAsItSays(t *testing.T) {
 			t.Errorf("%s declared global but resolved as profile-scoped", section.Key)
 		}
 	}
-	for _, key := range []string{agentconfig.Key, agentconfig.Mixtures, agentconfig.PromptKey, agentconfig.LoopKey, agentconfig.DisplayKey,
-		agentconfig.WorkingKey, agentconfig.PrintedKey} {
+	for _, key := range []string{agentconfig.Key, agentconfig.Mixtures, agentconfig.PromptKey, agentconfig.LoopKey} {
 		if listed[key] != 1 {
 			t.Errorf("%s registered %d times, want 1", key, listed[key])
 		}
 	}
-	for _, key := range []string{agentconfig.DisplayKey, agentconfig.WorkingKey, agentconfig.PrintedKey} {
-		if section, ok := cfg.Section(key); !ok || !section.Global || section.Parent != "" {
-			t.Errorf("%s: found=%t global=%t parent=%q, want top-level global section", key, ok, section.Global,
-				section.Parent)
+	// How a client draws and announces a session (its timestamps, spacing, detail, status line, bells, progress messages, reasoning,
+	// the reply summary and the opening art) is the client's own, so the agent declares no section or setting for it.
+	for _, key := range []string{"agent_display", "agent_command_line", "agent_working"} {
+		if listed[key] != 0 {
+			t.Errorf("%s registered %d times, want none", key, listed[key])
+		}
+	}
+	for _, key := range []string{"agent.thinking", "agent.splash", "agent.turn_summary", "agent_working.interim", "agent_working.bell_done",
+		"agent_working.bell_question", "agent_working.bell_failed", "agent_working.bell_after", "agent_working.agents_hint"} {
+		if _, _, ok := cfg.Setting(key); ok {
+			t.Errorf("%s is declared, want no setting that only tells a client how to draw", key)
 		}
 	}
 }
 
-// TestAgentConfigClientsScopeAndDomain verifies Clients, Scope, Domain metadata, and copy updates across all agent sections.
-func TestAgentConfigClientsScopeAndDomain(t *testing.T) {
+// TestAgentConfigScopeAndDomain verifies Scope, Domain metadata, and copy updates across all agent sections.
+func TestAgentConfigScopeAndDomain(t *testing.T) {
 	cfg, _ := settings(t)
 	// Registering the referenced auxiliary timeout target lets CheckFollows validate every agent setting cleanly.
 	cfg.Register(config.Sections{
@@ -125,48 +108,18 @@ func TestAgentConfigClientsScopeAndDomain(t *testing.T) {
 		t.Fatalf("CheckFollows() = %v, want nil", err)
 	}
 
-	tuiOnly := []string{config.ClientTUI}
-	cliOnly := []string{config.ClientCLI}
 	cases := []struct {
-		key     string
-		clients []string
-		scope   config.Scope
+		key   string
+		scope config.Scope
 	}{
-		{agentconfig.Timestamps, nil, config.ScopeClient},
-		{agentconfig.Density, nil, config.ScopeClient},
-		{agentconfig.Detail, nil, config.ScopeClient},
-		{agentconfig.ToolProgress, nil, config.ScopeClient},
-		{agentconfig.FocusView, nil, config.ScopeClient},
-		{agentconfig.FocusSaved, nil, config.ScopeClient},
-		{agentconfig.Folds, nil, config.ScopeClient},
-		{agentconfig.Sections, nil, config.ScopeClient},
-		{agentconfig.ReasoningFull, nil, config.ScopeClient},
-		{agentconfig.TimeFormat, nil, config.ScopeClient},
-		{agentconfig.StatusBar, tuiOnly, config.ScopeClient},
-		{agentconfig.StatusFields, tuiOnly, config.ScopeClient},
-		{agentconfig.Battery, tuiOnly, config.ScopeClient},
-		{agentconfig.BellDone, tuiOnly, config.ScopeClient},
-		{agentconfig.BellQuestion, tuiOnly, config.ScopeClient},
-		{agentconfig.BellFailed, tuiOnly, config.ScopeClient},
-		{agentconfig.BellAfter, tuiOnly, config.ScopeClient},
-		{agentconfig.AgentsHint, tuiOnly, config.ScopeClient},
-		{agentconfig.Interim, nil, config.ScopeGlobal},
-		{agentconfig.Markup, cliOnly, config.ScopeClient},
-		{agentconfig.Layout, cliOnly, config.ScopeClient},
-		{agentconfig.Splash, tuiOnly, config.ScopeClient},
-		{agentconfig.TurnSummary, nil, config.ScopeClient},
-		{agentconfig.Thinking, nil, config.ScopeClient},
-		{agentconfig.OrphanEndGrace, nil, config.ScopeProfile},
-		{agentconfig.QuietWarnings, nil, config.ScopeProfile},
-		{agentconfig.MaxTurns, nil, config.ScopeProfile},
+		{agentconfig.OrphanEndGrace, config.ScopeProfile},
+		{agentconfig.QuietWarnings, config.ScopeProfile},
+		{agentconfig.MaxTurns, config.ScopeProfile},
 	}
 	for _, tc := range cases {
 		sec, set, ok := cfg.Setting(tc.key)
 		if !ok {
 			t.Fatalf("missing setting %s", tc.key)
-		}
-		if got := config.EffectiveClients(sec, set); !slices.Equal(got, tc.clients) {
-			t.Errorf("%s EffectiveClients = %v, want %v", tc.key, got, tc.clients)
 		}
 		if got := cfg.EffectiveScope(sec, set); got != tc.scope {
 			t.Errorf("%s EffectiveScope = %v, want %v", tc.key, got, tc.scope)
@@ -236,7 +189,7 @@ func TestAgentConfigClientsScopeAndDomain(t *testing.T) {
 		}
 	}
 
-	// Verify key copy rewrites in agent and display configs.
+	// Verify key copy in agent configs.
 	_, orphan, _ := cfg.Setting(agentconfig.OrphanEndGrace)
 	if orphan.Title != "Orphaned session delay" || orphan.About != "Time before a disconnected session ends automatically." ||
 		orphan.Help != "Stops orphaned sessions after an abrupt client exit." {
@@ -252,31 +205,8 @@ func TestAgentConfigClientsScopeAndDomain(t *testing.T) {
 		t.Errorf("agent.moa.active_preset Help = %q", moa.Help)
 	}
 	if apps := agentconfig.Apps(); len(apps) == 0 || apps[0].Value != "tui" ||
-		apps[0].Title != "Terminal app" || apps[0].About != "The terminal interface" {
+		apps[0].Title != "Terminal programs" || apps[0].About != "Clients that run in a terminal" {
 		t.Errorf("Apps() = %+v", apps)
-	}
-	_, toolProg, _ := cfg.Setting(agentconfig.ToolProgress)
-	if toolProg.Title != "Tool calls" {
-		t.Errorf("tool_progress Title = %q, want Tool calls", toolProg.Title)
-	}
-	_, density, _ := cfg.Setting(agentconfig.Density)
-	if density.About != "Vertical spacing between blocks in replies." {
-		t.Errorf("density About = %q", density.About)
-	}
-	_, focus, _ := cfg.Setting(agentconfig.FocusView)
-	if focus.About != "Hide routine tool calls while working and summarize hidden calls afterward." {
-		t.Errorf("focus_view About = %q", focus.About)
-	}
-	_, statusBar, _ := cfg.Setting(agentconfig.StatusBar)
-	opts := statusBar.Options()
-	if len(opts) != 3 || opts[0].Title != "Top" || opts[1].Title != "Bottom" ||
-		opts[2].About != "Only in session details while activity stays visible" {
-		t.Errorf("status_bar options = %+v", opts)
-	}
-	for _, field := range agentconfig.Fields() {
-		if field.Value == agentconfig.FieldModel && field.About != "The active model and provider" {
-			t.Errorf("FieldModel About = %q, want The active model and provider", field.About)
-		}
 	}
 }
 
@@ -368,6 +298,5 @@ func TestAgentConfigCopyHygiene(t *testing.T) {
 
 // isAgentSection reports whether key belongs to a section registered by agentconfig.
 func isAgentSection(key string) bool {
-	return key == agentconfig.Key || strings.HasPrefix(key, agentconfig.Key+".") ||
-		key == agentconfig.DisplayKey || key == agentconfig.WorkingKey || key == agentconfig.PrintedKey
+	return key == agentconfig.Key || strings.HasPrefix(key, agentconfig.Key+".")
 }

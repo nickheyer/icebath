@@ -2,12 +2,22 @@ syntax = "proto3";
 
 package icebath.uninstall.v1;
 
-// Plans and executes icebath uninstallation on the server host, requiring hostname confirmation. Accessible only from a local process or with server authentication.
+import "icebath/options/v1/options.proto";
+
+// Plans and runs the removal of icebath from the server's computer: its program, and the data of some or every profile. Run needs the
+// confirmation string the plan names, so nothing is removed without a plan the caller read.
 service UninstallService {
-  // Dry-run plan detailing what will be stopped, removed, or preserved for the requested scope.
-  rpc Plan(PlanRequest) returns (PlanResponse);
-  // Stops running processes and removes items in scope, streaming per-item status events followed by a final summary.
-  rpc Run(RunRequest) returns (stream Event);
+  // Reports, without changing anything, what an uninstall of the scope stops, removes and keeps, and remembers the plan for the
+  // calling window's Run.
+  rpc Plan(PlanRequest) returns (PlanResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Stops running processes and removes the items in scope, streaming a step or an outcome per item and then a final summary. A request
+  // sent again with the same request_id gets the events of the first one from the start and does nothing twice.
+  rpc Run(RunRequest) returns (stream Event) {
+    option idempotency_level = IDEMPOTENT;
+  }
 }
 
 // Scope of data and binaries to uninstall.
@@ -20,10 +30,11 @@ message Scope {
   bool every_profile = 3;
 }
 
-// Host artifact discovered during uninstall planning.
+// Something on the server's computer an uninstall stops, removes or keeps.
 message Item {
-  // Display title and location path.
+  // What the item is, such as "icebath program" or "Profile launcher".
   string title = 1;
+  // Where it is: a path, a process ID or a registry key.
   string where = 2;
   // Owning profile name, or empty for installation-wide items.
   string profile = 3;
@@ -33,44 +44,70 @@ message Item {
   bool goes = 5;
   // Reason the item is preserved, or empty if scheduled for removal.
   string kept = 6;
-  // Classification flags indicating program binary vs. user data ownership.
+  // True if the item belongs to the icebath program.
   bool program = 7;
+  // True if the item belongs to profile data.
   bool data = 8;
 }
 
+// The scope to plan, and who asks.
 message PlanRequest {
+  // What to remove.
   Scope scope = 1;
-  // Requesting client PID and process start time, excluded from processes to terminate when running on the same host.
+  // Process ID of the requesting client on the server's computer, for a client that connected with the server password from that
+  // computer. A client in the server's process, or one with a ticket from the control channel, sends none: the server knows its
+  // process. A client on another computer sends none either. The uninstall leaves that process running.
   int64 pid = 2;
+  // Start time of that process as the server's computer counts it (pkg/proc StartTime): kernel clock ticks since boot from field 22
+  // of /proc/<pid>/stat on Linux, microseconds since the Unix epoch from the process's kinfo_proc on macOS and the BSDs, and the
+  // creation FILETIME in 100-nanosecond intervals since 1601 on Windows. A pid whose process did not start at this time is ignored.
   int64 start = 3;
 }
 
+// What an uninstall of the scope does.
 message PlanResponse {
   // Normalized scope (every_profile is set when all profiles are selected).
   Scope scope = 1;
-  // Hostname of the machine being uninstalled (empty if unavailable) and the required confirmation string.
+  // Host name of the server's computer, empty if unknown.
   string computer = 2;
+  // Confirmation string Run needs: the host name, or "uninstall" when it is unknown.
   string confirm = 3;
   // True if the requesting client runs inside the server process.
   bool here = 4;
   // Available profile names, with the default profile first.
   repeated string profiles = 5;
+  // Everything the uninstall stops, removes or keeps.
   repeated Item items = 6;
+  // True if the requesting client runs on the server's computer: in the server's process, or with a ticket from this computer's control
+  // channel. False tells a client on another computer that the uninstall removes icebath from the server's computer, not from its own.
+  bool local = 7;
+  // Process ID of the requesting client the server identified on its computer, which the uninstall leaves running and whose exit
+  // post-exit cleanup waits for; zero when it identified none.
+  int64 caller = 8;
 }
 
+// The uninstall to run.
 message RunRequest {
+  // What to remove; it must match the scope of the window's last Plan.
   Scope scope = 1;
   // Confirmation string matching PlanResponse.confirm.
   string confirm = 2;
-  // Requesting client PID and process start time, deferred from termination until the client exits when on the same host.
+  // Process ID of the requesting client on the server's computer, as PlanRequest.pid.
   int64 pid = 3;
+  // Start time of that process, as PlanRequest.start.
   int64 start = 4;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 5;
 }
 
 // Outcome for a single item during uninstallation.
 message Done {
+  // Item title, as in Item.
   string title = 1;
+  // Item location, as in Item.
   string where = 2;
+  // Owning profile name, or empty for installation-wide items.
   string profile = 3;
   // Result status: stopped, removed, later (deferred until exit), kept, or failed.
   string outcome = 4;
@@ -80,7 +117,9 @@ message Done {
 
 // Final summary of the completed uninstall run.
 message Account {
+  // The scope that ran.
   Scope scope = 1;
+  // Outcome of every item.
   repeated Done done = 2;
   // Output file path written by the post-exit cleanup helper, or empty if no deferred steps exist.
   string later = 3;
@@ -92,6 +131,7 @@ message Account {
   repeated string notes = 6;
 }
 
+// One message of a Run stream.
 message Event {
   oneof kind {
     // Current uninstallation step description.

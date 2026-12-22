@@ -416,17 +416,23 @@ func TestProcessingComponentsFrameAsTheConverterWritesThem(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	e, err := typed.EncodePair("a", "b", Options{Frame: true})
-	if err != nil || !slices.Equal(e.IDs, []int{0, 2, 1, 3, 1}) || !slices.Equal(e.TypeIDs, []int{0, 0, 0, 1, 1}) {
-		t.Errorf("BertProcessing pair: %v %v %v", e.IDs, e.TypeIDs, err)
+	e, err := typed.Encode("a b", Options{Frame: true})
+	if err != nil || !slices.Equal(e.IDs, []int{0, 2, 3, 1}) || !slices.Equal(e.TypeIDs, []int{0, 0, 0, 0}) {
+		t.Errorf("BertProcessing single: %v %v %v", e.IDs, e.TypeIDs, err)
+	}
+	if typed.post.added() != 2 {
+		t.Errorf("BertProcessing adds %d special tokens to a sequence, want 2", typed.post.added())
 	}
 	doubled, err := FromJSON([]byte(doc(`{"type":"RobertaProcessing","cls":["[CLS]",0],"sep":["[SEP]",1],"trim_offsets":true,"add_prefix_space":false}`)))
 	if err != nil {
 		t.Fatal(err)
 	}
-	e, err = doubled.EncodePair("a", "b", Options{Frame: true})
-	if err != nil || !slices.Equal(e.IDs, []int{0, 2, 1, 1, 3, 1}) || !slices.Equal(e.TypeIDs, []int{0, 0, 0, 0, 0, 0}) {
-		t.Errorf("RobertaProcessing pair: %v %v %v", e.IDs, e.TypeIDs, err)
+	e, err = doubled.Encode("a b", Options{Frame: true})
+	if err != nil || !slices.Equal(e.IDs, []int{0, 2, 3, 1}) || !slices.Equal(e.TypeIDs, []int{0, 0, 0, 0}) {
+		t.Errorf("RobertaProcessing single: %v %v %v", e.IDs, e.TypeIDs, err)
+	}
+	if e, err = doubled.Encode("a b", Options{}); err != nil || !slices.Equal(e.IDs, []int{2, 3}) {
+		t.Errorf("RobertaProcessing single without frame: %v %v", e.IDs, err)
 	}
 	canonical, err := FromJSON([]byte(`{"version":"2.0","pre_tokenizer":{"type":"Whitespace"},"post_processor":{"type":"TemplateProcessing",` +
 		`"single":[{"ids":[0]},{"seq":"A"},{"ids":[1]}],"pair":[{"ids":[0]},{"seq":"A"},{"ids":[1]},{"seq":"B","type_id":1},{"ids":[1],"type_id":1}]},` +
@@ -439,29 +445,6 @@ func TestProcessingComponentsFrameAsTheConverterWritesThem(t *testing.T) {
 	}
 	if e, err = canonical.Encode("a b", Options{}); err != nil || !slices.Equal(e.IDs, []int{2, 3}) || !reflect.DeepEqual(e.Offsets, [][2]int{{0, 1}, {2, 3}}) {
 		t.Errorf("2.0 single without frame: %v %v %v", e.IDs, e.Offsets, err)
-	}
-}
-
-// Verifies right and left truncation with stride overlap matching tk-encode utils/truncation.rs.
-func TestTruncationKeepsWhatOverflowsWithItsStride(t *testing.T) {
-	e := plain([]int{1, 2, 3, 4, 5, 6, 7}, nil)
-	if err := e.truncate(3, 1, false); err != nil {
-		t.Fatal(err)
-	}
-	var parts [][]int
-	parts = append(parts, e.IDs)
-	for _, o := range e.Overflowing {
-		parts = append(parts, o.IDs)
-	}
-	if want := [][]int{{1, 2, 3}, {3, 4, 5}, {5, 6, 7}}; !reflect.DeepEqual(parts, want) {
-		t.Errorf("right truncation: %v, want %v", parts, want)
-	}
-	l := plain([]int{1, 2, 3, 4, 5}, nil)
-	if err := l.truncate(2, 0, true); err != nil {
-		t.Fatal(err)
-	}
-	if !slices.Equal(l.IDs, []int{4, 5}) || len(l.Overflowing) != 2 || !slices.Equal(l.Overflowing[1].IDs, []int{1}) {
-		t.Errorf("left truncation: %v %d", l.IDs, len(l.Overflowing))
 	}
 }
 
@@ -529,8 +512,11 @@ func TestGGUFHeaderReads(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if g.Architecture() != "arch-a" || g.ContextLength() != 131072 || g.ChatTemplate() != "{{ messages[0].content }}" {
+	if g.Architecture() != "arch-a" || g.ChatTemplate() != "{{ messages[0].content }}" {
 		t.Errorf("read %+v", g.Meta)
+	}
+	if _, kept := g.Meta["arch-a.context_length"]; kept {
+		t.Errorf("a key no tokenizer reads was kept in Meta: %+v", g.Meta)
 	}
 }
 
@@ -836,8 +822,8 @@ func TestGGUFBudgetAndTypedSlices(t *testing.T) {
 	if _, kept := g.Meta["arch-a.unused_note"]; kept {
 		t.Fatal("unneeded string key arch-a.unused_note was kept in Meta")
 	}
-	if g.ContextLength() != 65536 {
-		t.Fatalf("ContextLength() = %d, want 65536", g.ContextLength())
+	if _, kept := g.Meta["arch-a.context_length"]; kept {
+		t.Fatal("unneeded scalar key arch-a.context_length was kept in Meta")
 	}
 	if _, ok := g.Meta["tokenizer.ggml.tokens"].([]string); !ok {
 		t.Fatalf("tokens type = %T, want []string", g.Meta["tokenizer.ggml.tokens"])

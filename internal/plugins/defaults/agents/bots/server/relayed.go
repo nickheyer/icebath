@@ -48,7 +48,7 @@ func (v *Verbs) Deliveries(ctx context.Context, from From, words string) (roster
 		bot = me
 	} else {
 		var err error
-		if bot, err = v.local(words); err != nil {
+		if bot, err = v.local(ctx, words); err != nil {
 			return roster.Bot{}, nil, err
 		}
 		if err := v.reach(from, bot.Profile); err != nil {
@@ -127,10 +127,10 @@ func (v *Verbs) States(ctx context.Context, found ...mail.Delivery) map[string]s
 	return out
 }
 
-// Receipt returns the HTTP receipt of d with its target's live state.
+// Receipt returns the HTTP receipt of d with its target's live state and its reason in the caller's language.
 func (v *Verbs) Receipt(ctx context.Context, d mail.Delivery) mail.Receipt {
 	receipt := d.Receipt()
-	receipt.State = v.relay.StateOf(ctx, d)
+	receipt.State, receipt.ReasonWords = v.relay.StateOf(ctx, d), ReasonWords(ctx, d.Reason)
 	return receipt
 }
 

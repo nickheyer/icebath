@@ -3,26 +3,52 @@ syntax = "proto3";
 package icebath.plugins.spotify.v1;
 
 import "google/protobuf/timestamp.proto";
+import "icebath/options/v1/options.proto";
 
 service SpotifyService {
   // Returns Spotify authentication status, user identity, permissions, and setup requirements.
-  rpc Status(StatusRequest) returns (StatusResponse);
+  rpc Status(StatusRequest) returns (StatusResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
   // Returns current playback state and active device.
-  rpc Player(PlayerRequest) returns (PlayerResponse);
+  rpc Player(PlayerRequest) returns (PlayerResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
   // Lists available Spotify Connect devices.
-  rpc Devices(DevicesRequest) returns (DevicesResponse);
+  rpc Devices(DevicesRequest) returns (DevicesResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
   // Executes a playback control action (play, pause, toggle, next, previous, volume, shuffle, repeat, seek, or transfer).
-  rpc Control(ControlRequest) returns (ControlResponse);
+  // A request sent again with the same request_id gets the first answer and does nothing twice.
+  rpc Control(ControlRequest) returns (ControlResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
   // Starts a browser OAuth flow, streaming the login URL followed by the completion result.
   rpc SignIn(SignInRequest) returns (stream SignInEvent);
   // Completes an OAuth flow manually using a pasted redirect URL when the browser cannot reach the server.
-  rpc Paste(PasteRequest) returns (PasteResponse);
+  // A request sent again with the same request_id gets the first answer and does nothing twice.
+  rpc Paste(PasteRequest) returns (PasteResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
   // Cancels an in-progress sign-in flow.
-  rpc CancelSignIn(CancelSignInRequest) returns (CancelSignInResponse);
+  rpc CancelSignIn(CancelSignInRequest) returns (CancelSignInResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
   // Clears stored Spotify credentials for the profile.
-  rpc SignOut(SignOutRequest) returns (SignOutResponse);
+  rpc SignOut(SignOutRequest) returns (SignOutResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
   // Executes a /spotify slash command and returns its output.
-  rpc Command(CommandRequest) returns (CommandResponse);
+  // A request sent again with the same request_id gets the first answer and does nothing twice.
+  rpc Command(CommandRequest) returns (CommandResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
 }
 
 message StatusRequest {
@@ -111,6 +137,9 @@ message ControlRequest {
   string value = 3;
   // Target device; uses the active device if empty, or specifies the destination device for transfer.
   string device = 4;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 5;
 }
 
 message ControlResponse {
@@ -138,6 +167,9 @@ message PasteRequest {
   string profile = 1;
   string id = 2;
   string pasted = 3;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 4;
 }
 
 message PasteResponse {}
@@ -161,6 +193,9 @@ message SignOutResponse {
 message CommandRequest {
   string profile = 1;
   string line = 2;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 3;
 }
 
 message CommandResponse {

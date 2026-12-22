@@ -63,6 +63,9 @@ func TestRemoteCallerRefusedOnEveryWorktreeRPC(t *testing.T) {
 			_, err := client.Recreate(ctx, &worktreesv1.RecreateRequest{SessionId: "s1"})
 			return err
 		},
+		"Open":   func() error { _, err := client.Open(ctx, &worktreesv1.OpenRequest{SessionId: "s1"}); return err },
+		"Owned":  func() error { _, err := client.Owned(ctx, &worktreesv1.OwnedRequest{SessionId: "s1"}); return err },
+		"Finish": func() error { _, err := client.Finish(ctx, &worktreesv1.FinishRequest{SessionId: "s1"}); return err },
 	} {
 		err := call()
 		if err == nil || connect.CodeOf(err) != connect.CodePermissionDenied {

@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	"github.com/nickheyer/icebath/v2/internal/packages"
+	whispercppconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/speech/whispercpp/config"
 )
 
 // WhisperCpp is the package ID for the whisper.cpp CLI.
@@ -22,7 +23,8 @@ func Register(registry *packages.Registry) {
 		}
 	}
 	registry.Register(packages.Declared{Tools: []packages.Package{{
-		Name: WhisperCpp, About: "Turns speech into text on this computer", Feature: "Voice", Pin: packages.Pins(lock)[WhisperCpp], Optional: true, Gaps: gaps,
+		Name: WhisperCpp, About: "Turns speech into text on this computer", Feature: "Voice", Section: whispercppconfig.Key, Pin: packages.Pins(lock)[WhisperCpp],
+		Optional: true, Gaps: gaps,
 		Binary: map[string]string{"win32-arm64": "whisper-cli.exe"},
 		Probe:  []string{"--help"},
 		URLs: func(version, target string) ([]string, error) {

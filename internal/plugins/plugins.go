@@ -1,8 +1,6 @@
 package plugins
 
 import (
-	"reflect"
-
 	"github.com/nickheyer/icebath/v2/internal/acp"
 	"github.com/nickheyer/icebath/v2/internal/api"
 	"github.com/nickheyer/icebath/v2/internal/approvals"
@@ -10,7 +8,6 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/backup"
 	"github.com/nickheyer/icebath/v2/internal/botdesktop"
 	"github.com/nickheyer/icebath/v2/internal/browser"
-	"github.com/nickheyer/icebath/v2/internal/cli"
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/contexts"
 	"github.com/nickheyer/icebath/v2/internal/credentials"
@@ -22,7 +19,6 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/generation"
 	"github.com/nickheyer/icebath/v2/internal/hooks"
 	"github.com/nickheyer/icebath/v2/internal/languages"
-	"github.com/nickheyer/icebath/v2/internal/launch"
 	"github.com/nickheyer/icebath/v2/internal/mcp"
 	"github.com/nickheyer/icebath/v2/internal/memory"
 	"github.com/nickheyer/icebath/v2/internal/migrate"
@@ -40,7 +36,6 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/references"
 	"github.com/nickheyer/icebath/v2/internal/runner"
 	"github.com/nickheyer/icebath/v2/internal/secrets"
-	secretscli "github.com/nickheyer/icebath/v2/internal/secrets/cli"
 	"github.com/nickheyer/icebath/v2/internal/security"
 	"github.com/nickheyer/icebath/v2/internal/server"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
@@ -61,7 +56,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/worktrees"
 )
 
-// Registries collects the headless feature registries available to plugins.
+// Registries collects the feature registries available to plugins.
 type Registries struct {
 	// Configuration sections and settings.
 	Config *config.Config
@@ -69,8 +64,6 @@ type Registries struct {
 	Server *server.Registry
 	// Connected client windows. When a window closes, active sessions transfer to the next connected window.
 	Windows *server.Windows
-	// CLI commands.
-	CLI *cli.Registry
 	// Profile lifecycle handlers for switching and deleting profiles.
 	Profile *profile.Registry
 	// Model provider types available to profiles.
@@ -105,16 +98,12 @@ type Registries struct {
 	Packages *packages.Registry
 	// Context compaction engines that fit conversations within model token limits.
 	Contexts *contexts.Registry
-	// CLI launch flags and application lifecycle hooks.
-	Launch *launch.Registry
 	// Git worktree maintenance hooks and session worktree management.
 	Worktrees *worktrees.Registry
 	// Project directory groups and bound task board integrations.
 	Projects *projects.Registry
 	// Secret stores (such as Bitwarden and 1Password) that supply profile environment variables.
 	Secrets *secrets.Registry
-	// Subcommands under icebath secrets.
-	SecretCommands *cli.Registry
 	// Password managers supplying website credentials to each profile's autofill vault.
 	Vault *vault.Registry
 	// Local Chromium and cloud browser providers.
@@ -179,34 +168,11 @@ type Registries struct {
 	Setup *setup.Registry
 	// Provider sign-ins the local sign-in proxy forwards requests with.
 	Proxy *proxy.Registry
-	// Shared values produced by headless facets for downstream plugin facets.
-	Made *Made
-}
-
-// Made stores values produced by headless facets so later facets can look them up by type.
-type Made struct {
-	values []any
-}
-
-// Keep stores a value for facets registered later.
-func (m *Made) Keep(value any) {
-	m.values = append(m.values, value)
-}
-
-// Find returns the registered T value, panicking if none exists.
-func Find[T any](m *Made) T {
-	for _, value := range m.values {
-		if found, ok := value.(T); ok {
-			return found
-		}
-	}
-	panic("plugins: missing registered " + reflect.TypeFor[T]().String() + " for downstream facets")
 }
 
 func New(
 	cfg *config.Config,
 	srv *server.Server,
-	c *cli.CLI,
 	pr *profile.Profiles,
 	p *provider.Provider,
 	t *transport.Transport,
@@ -224,11 +190,9 @@ func New(
 	ap *approvals.Approvals,
 	pk *packages.Packages,
 	cx *contexts.Contexts,
-	ln *launch.Launch,
 	wt *worktrees.Worktrees,
 	pj *projects.Projects,
 	sc *secrets.Secrets,
-	scc *secretscli.Commands,
 	va *vault.Vault,
 	br *browser.Browser,
 	bd *botdesktop.Desktop,
@@ -262,64 +226,60 @@ func New(
 	px *proxy.Proxy,
 ) *Registries {
 	return &Registries{
-		Config:         cfg,
-		Server:         &srv.Registry,
-		Windows:        srv.Windows,
-		CLI:            &c.Registry,
-		Profile:        &pr.Registry,
-		Provider:       &p.Registry,
-		Transport:      &t.Registry,
-		Credentials:    &cr.Registry,
-		Models:         &m.Registry,
-		Tools:          &tl.Registry,
-		Sessions:       &s.Registry,
-		Slash:          &sl.Registry,
-		Prompt:         &pm.Registry,
-		Web:            &w.Registry,
-		Auxiliary:      &ax.Registry,
-		Terminal:       &tm.Registry,
-		Skills:         &sk.Registry,
-		MCP:            &mc.Registry,
-		Approvals:      &ap.Registry,
-		Packages:       &pk.Registry,
-		Contexts:       &cx.Registry,
-		Launch:         &ln.Registry,
-		Worktrees:      &wt.Registry,
-		Projects:       &pj.Registry,
-		Secrets:        &sc.Registry,
-		SecretCommands: &scc.Registry,
-		Vault:          &va.Registry,
-		Browser:        &br.Registry,
-		Desktop:        &bd.Registry,
-		Delegation:     &dl.Registry,
-		Generation:     &gn.Registry,
-		Hooks:          &hk.Registry,
-		Changes:        hooks.NewChanges(),
-		Speech:         &sp.Registry,
-		Runner:         &rn.Registry,
-		Extensions:     &ex.Registry,
-		Memory:         &mh.Registry,
-		Gateway:        &gw.Registry,
-		API:            &ah.Registry,
-		ACP:            &eh.Registry,
-		Peers:          &pe.Registry,
-		Doctor:         &dr.Registry,
-		Status:         &su.Registry,
-		Security:       &au.Registry,
-		Backup:         &bk.Registry,
-		Uninstall:      &un.Registry,
-		Debug:          &dg.Registry,
-		Languages:      &lh.Registry,
-		Monitoring:     &mo.Registry,
-		Migrate:        &mg.Registry,
-		Trajectories:   &tj.Registry,
-		Tokenizers:     &tk.Registry,
-		References:     &rf.Registry,
-		Pause:          &ps.Registry,
-		Graph:          &gr.Registry,
-		Redaction:      &rd.Registry,
-		Setup:          &st.Registry,
-		Proxy:          &px.Registry,
-		Made:           &Made{},
+		Config:       cfg,
+		Server:       &srv.Registry,
+		Windows:      srv.Windows,
+		Profile:      &pr.Registry,
+		Provider:     &p.Registry,
+		Transport:    &t.Registry,
+		Credentials:  &cr.Registry,
+		Models:       &m.Registry,
+		Tools:        &tl.Registry,
+		Sessions:     &s.Registry,
+		Slash:        &sl.Registry,
+		Prompt:       &pm.Registry,
+		Web:          &w.Registry,
+		Auxiliary:    &ax.Registry,
+		Terminal:     &tm.Registry,
+		Skills:       &sk.Registry,
+		MCP:          &mc.Registry,
+		Approvals:    &ap.Registry,
+		Packages:     &pk.Registry,
+		Contexts:     &cx.Registry,
+		Worktrees:    &wt.Registry,
+		Projects:     &pj.Registry,
+		Secrets:      &sc.Registry,
+		Vault:        &va.Registry,
+		Browser:      &br.Registry,
+		Desktop:      &bd.Registry,
+		Delegation:   &dl.Registry,
+		Generation:   &gn.Registry,
+		Hooks:        &hk.Registry,
+		Changes:      hooks.NewChanges(),
+		Speech:       &sp.Registry,
+		Runner:       &rn.Registry,
+		Extensions:   &ex.Registry,
+		Memory:       &mh.Registry,
+		Gateway:      &gw.Registry,
+		API:          &ah.Registry,
+		ACP:          &eh.Registry,
+		Peers:        &pe.Registry,
+		Doctor:       &dr.Registry,
+		Status:       &su.Registry,
+		Security:     &au.Registry,
+		Backup:       &bk.Registry,
+		Uninstall:    &un.Registry,
+		Debug:        &dg.Registry,
+		Languages:    &lh.Registry,
+		Monitoring:   &mo.Registry,
+		Migrate:      &mg.Registry,
+		Trajectories: &tj.Registry,
+		Tokenizers:   &tk.Registry,
+		References:   &rf.Registry,
+		Pause:        &ps.Registry,
+		Graph:        &gr.Registry,
+		Redaction:    &rd.Registry,
+		Setup:        &st.Registry,
+		Proxy:        &px.Registry,
 	}
 }

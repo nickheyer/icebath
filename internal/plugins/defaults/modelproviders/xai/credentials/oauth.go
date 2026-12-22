@@ -236,7 +236,6 @@ func issued(payload map[string]any, refresh, tokenEndpoint string) Tokens {
 var SignIn = credentials.SignIn{Spec: xaiconfig.Name, Title: "Grok account with SuperGrok", Type: credentials.OAuth, Run: signIn}
 
 func signIn(p *credentials.Prompter) (credentials.Signed, error) {
-	p.Say("")
 	p.Say("Signing in to your Grok account with SuperGrok.")
 	p.Say("This sign-in is configured for icebath.")
 	wait := p.Wait(20 * time.Second)
@@ -281,7 +280,7 @@ func signIn(p *credentials.Prompter) (credentials.Signed, error) {
 		return credentials.Signed{}, fmt.Errorf("Invalid expiration %v in xAI device code response.", device["expires_in"])
 	}
 	p.Instructions(cmp.Or(credentials.Text(device["verification_uri_complete"]), credentials.Text(device["verification_uri"])), credentials.Text(device["user_code"]))
-	p.Pending("Waiting for you to approve the sign-in.")
+	p.Say("Waiting for you to approve the sign-in.")
 	code := credentials.Text(device["device_code"])
 	payload, err := credentials.Poll{
 		Provider: xaiconfig.Name,

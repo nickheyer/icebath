@@ -64,7 +64,7 @@ type inboxFile struct {
 }
 
 // ErrNoInboxItem reports that no inbox item is filed for a session.
-var ErrNoInboxItem = errors.New("That inbox item no longer exists. Reopen the inbox to refresh it.")
+var ErrNoInboxItem = errors.New("That inbox item no longer exists. List the inbox again to see the items it holds.")
 
 func (s *Store) inboxPath() string { return filepath.Join(s.dir, "inbox.json") }
 
@@ -289,7 +289,7 @@ var errInboxScript = errors.New("Inbox delivery needs an agent run: an agentless
 
 // unfiled replaces the inbox in addresses with the job's creating session, or a notice, for a run that ended without a session to file.
 func (s *Scheduler) unfiled(job *Job, addresses string) string {
-	fallback := "notice"
+	fallback := noticeTarget
 	if job.Origin != nil {
 		if address := s.host.Address(*job.Origin); address != "" {
 			fallback = address

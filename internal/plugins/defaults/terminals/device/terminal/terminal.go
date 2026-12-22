@@ -30,7 +30,7 @@ func (r registrant) Backends() []terminal.Backend {
 	return []terminal.Backend{{
 		Name:   bridge.Name,
 		Title:  "User's computer",
-		About:  "The computer of the person chatting, offered by their app",
+		About:  "The computer the user chats from, offered by their icebath client",
 		Where:  "the user's own computer",
 		Remote: true,
 		Bound:  true,
@@ -83,7 +83,7 @@ type runner struct {
 
 // Admit settles the grant a command starts under before the shell starts the command's timer: the grant of the call that runs it, or
 // the route's standing grant for work outside a call, which is asked for here when none is held. A poll allows seconds while a
-// consent card waits for the person, so asking under the timer would time the poll out and raise the card again on the next one. A
+// consent prompt waits for the user, so asking under the timer would time the poll out and raise the prompt again on the next one. A
 // command the computer has not allowed never starts, and its result says so the way a refused exec does.
 func (r *runner) Admit(ctx context.Context) *terminal.Result {
 	if grant, _ := r.route.Grant(ctx); grant != "" {

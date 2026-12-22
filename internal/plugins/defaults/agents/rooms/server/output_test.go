@@ -131,7 +131,7 @@ func TestHappenedWordsEveryKind(t *testing.T) {
 		{"all members selected by router", room.Routed{Discussion: "user:1", Thread: "topic", Members: []string{}, Everyone: true},
 			"Routed the message to all members."},
 		{"router fallback", room.Routed{Discussion: "user:1", Thread: "topic", Members: []string{}, Everyone: true,
-			Fallback: true}, "Automatic routing failed; all members will reply."},
+			Fallback: true}, "Automatic routing failed, so all members will reply."},
 		{"members assigned by lead", room.Assignment{Discussion: "user:1", Thread: "topic", Task: "dtask:1", Lead: "default",
 			Members: []string{"helper", "default"}}, "Lead maple assigned the message to Helper and maple."},
 		{"lead fallback", room.Assignment{Discussion: "user:1", Thread: "topic", Task: "dtask:1", Lead: "default",

@@ -46,7 +46,8 @@ func (c checks) locks(_ context.Context, cfg *config.Config) ([]doctor.Finding, 
 	fix := ""
 	switch {
 	case skillsconfig.Hold(cfg) == skillsconfig.HoldOff:
-		fix = "Set Lock protection under Skills in /config to Every command."
+		fix = "Set " + skillsconfig.LockHold + " to " + skillsconfig.HoldAll + ", so the operating system blocks every command from " +
+			"modifying locked skills."
 	case runtime.GOOS == "linux":
 		fix = "Install util-linux and allow unprivileged user namespaces, or run a kernel that has Landlock."
 	case runtime.GOOS == "darwin":

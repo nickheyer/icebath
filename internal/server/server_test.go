@@ -50,6 +50,8 @@ func serving(t *testing.T) (*Server, *config.Config) {
 	t.Setenv(config.ManagedSystemEnv, "")
 	t.Setenv(serverconfig.APIKeyVariable, "")
 	os.Unsetenv(serverconfig.APIKeyVariable)
+	t.Setenv(serverconfig.TokenVariable, "")
+	os.Unsetenv(serverconfig.TokenVariable)
 	cfg := config.New(dir)
 	srv := New(cfg)
 	if err := cfg.Load(); err != nil {
@@ -154,7 +156,7 @@ func TestRoutesAreServedUnderTheKeyOfTheirProfile(t *testing.T) {
 		t.Errorf("missing profile returned %d %q", status, body)
 	}
 	// Connect services require the server password.
-	response, err := http.Post(web.URL+"/icebath.app.v1.AppService/Anything", "application/json", strings.NewReader("{}"))
+	response, err := http.Post(web.URL+"/icebath.pause.v1.PauseService/Get", "application/json", strings.NewReader("{}"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -620,5 +622,46 @@ func TestSayHelloPopulatesWindowCapabilities(t *testing.T) {
 	}
 	if len(stub.greeted) != 3 {
 		t.Errorf("greeter invoked on refused SayHello: calls = %d, want 3", len(stub.greeted))
+	}
+}
+
+// TestAnAgentTicketReachesNoRoute verifies that the ticket of an agent process admits no HTTP API route, even with the profile's API key.
+func TestAnAgentTicketReachesNoRoute(t *testing.T) {
+	srv, cfg := serving(t)
+	srv.Register(telling{})
+	tickets, err := NewTickets(srv.Instance(), cfg.Exists)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv.tickets.Store(tickets)
+	web := httptest.NewServer(srv.handler("password"))
+	defer web.Close()
+	key := cfg.Getenv(serverconfig.APIKeyVariable)
+	call := func(peer Peer) (int, string) {
+		t.Helper()
+		text, err := tickets.Mint("default", "uid:1000", PurposeInteractive, ScopeHost, false, peer)
+		if err != nil {
+			t.Fatal(err)
+		}
+		request, err := http.NewRequest(http.MethodGet, web.URL+"/v1/thing", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		request.Header.Set(TicketHeader, text)
+		request.Header.Set("Authorization", "Bearer "+key)
+		// A ticket authenticates its connection, so each request dials a connection of its own.
+		response, err := (&http.Client{Transport: &http.Transport{DisableKeepAlives: true}}).Do(request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer response.Body.Close()
+		body, _ := io.ReadAll(response.Body)
+		return response.StatusCode, string(body)
+	}
+	if status, body := call(Peer{Subject: "uid:1000", PID: 99, Agent: true}); status != http.StatusForbidden || code(t, body) != "agent_process" {
+		t.Errorf("an agent ticket with the API key = %d %q, want 403 agent_process", status, body)
+	}
+	if status, body := call(Peer{Subject: "uid:1000", PID: 77, Seated: true}); status != http.StatusOK || body != "for default" {
+		t.Errorf("a ticket of a program at a terminal with the API key = %d %q, want 200 'for default'", status, body)
 	}
 }

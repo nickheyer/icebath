@@ -365,7 +365,8 @@ func TestTokenAnswersNeverShowTheToken(t *testing.T) {
 		{"an App Service token without an expiry time", http.StatusOK, `{"access_token":"` + secretToken + `"}`, viaAppService,
 			"without an expiration time"},
 		{"an instance metadata refusal", http.StatusBadRequest, `{"error":"invalid_request","error_description":"Identity not found",` +
-			`"access_token":"` + secretToken + `"}`, viaIMDS, "No managed identity is assigned to this machine. Azure error: Identity not found."},
+			`"access_token":"` + secretToken + `"}`, viaIMDS,
+			"No managed identity is assigned to the computer icebath runs on. Azure error: Identity not found."},
 		{"a gateway in between", http.StatusForbidden, "A socket operation was attempted to an unreachable network.", viaIMDS,
 			"intermediate gateway failure: A socket operation was attempted to an unreachable network."},
 		{"an instance metadata token without an expiry time", http.StatusOK, `{"access_token":"` + secretToken + `"}`, viaIMDS,

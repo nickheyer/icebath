@@ -5,7 +5,7 @@ const (
 	Key = "nemo_relay"
 	// Enables NeMo Relay for the profile and triggers runtime installation.
 	Enabled = Key + ".enabled"
-	// Path to plugins.toml; defaults to the profile directory.
+	// Path to plugins.toml, in the profile folder unless set.
 	PluginsFile = Key + ".plugins_file"
 	// Plugin kinds or IDs disabled for this profile.
 	Off = Key + ".off"

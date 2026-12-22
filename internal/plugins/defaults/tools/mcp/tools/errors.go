@@ -116,7 +116,7 @@ func (p *pool) abiOr(server, stderr string, err error) error {
 			head = fmt.Sprintf("%swas built for Node.js module version %s, but %s, which runs the MCP servers, needs %s.", add, v[1], ours, v[2])
 		}
 		if node == nil || node.Binary == "" || npm == nil || npm.Binary == "" {
-			return &abiError{msg: fmt.Sprintf("%s Install npm in /programs, then test %s in /mcp.", head, server)}
+			return &abiError{msg: fmt.Sprintf("%s Install npm with /programs install npm, then test it with /mcp test %s.", head, server)}
 		}
 		root, pkg := packageOf(module)
 		return &abiError{msg: head + " To rebuild it under that Node.js, " + rebuild(root, pkg, node.Binary, npm.Binary) + "."}
@@ -130,7 +130,7 @@ func (p *pool) abiOr(server, stderr string, err error) error {
 	key, _ := terminal.PathKey(env)
 	node, npm := packages.Which("node", env[key]), packages.Which("npm", env[key])
 	if node == "" || npm == "" {
-		return &abiError{msg: fmt.Sprintf("%s Install Node.js and npm, then test %s in /mcp.", head, server)}
+		return &abiError{msg: fmt.Sprintf("%s Install Node.js and npm, then test it with /mcp test %s.", head, server)}
 	}
 	root, pkg := packageOf(module)
 	return &abiError{msg: head + " To rebuild it under that Node.js, " + rebuild(root, pkg, node, npm) + "."}

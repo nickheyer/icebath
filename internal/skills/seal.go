@@ -1507,8 +1507,8 @@ func (s *Sealer) tell(scope *Scope, session string, r Restored) string {
 	}
 	if len(r.Stuck) > 0 {
 		text := "Blocked: an earlier call modified a locked skill or the skills lock record, and icebath could not restore all of it: " +
-			recounted(r.Stuck, "modified version saved at ") + ". Ask the user to inspect their locked skills. Until they lock the skill again on " +
-			"the Curator screen, icebath blocks file-modifying calls in this session."
+			recounted(r.Stuck, "modified version saved at ") + ". Ask the user to inspect their locked skills. Until they lock each skill again " +
+			"with /curator lock <skill>, icebath blocks file-modifying calls in this session."
 		s.mu.Lock()
 		s.held[session] = holding{dir: scope.Dir(), text: text}
 		s.mu.Unlock()
@@ -1525,8 +1525,8 @@ func (r Restored) toModel() string {
 	}
 	if len(r.Stuck) > 0 {
 		parts = append(parts, "Some changes could not be restored: "+recounted(r.Stuck, "modified version saved at ")+". Ask the user to "+
-			"inspect their locked skills. Until they lock the skill again on the Curator screen, icebath blocks file-modifying calls in this "+
-			"session.")
+			"inspect their locked skills. Until they lock each skill again with /curator lock <skill>, icebath blocks file-modifying calls in "+
+			"this session.")
 	}
 	return strings.Join(parts, " ")
 }
@@ -1536,11 +1536,12 @@ func (r Restored) notices() []string {
 	var out []string
 	if len(r.Back) > 0 {
 		out = append(out, "icebath restored changes an agent call made to your locked skills: "+recounted(r.Back, "modified version saved at ")+
-			". If you made the edit yourself, unlock the skill on the Curator screen, restore your version from that backup, and lock it again.")
+			". If you made the edit yourself, unlock the skill with /curator unlock <skill>, restore your version from that backup, and lock it "+
+			"again with /curator lock <skill>.")
 	}
 	if len(r.Stuck) > 0 {
 		out = append(out, "icebath could not restore changes to your locked skills: "+recounted(r.Stuck, "modified version saved at ")+
-			". Inspect them, then lock the skill again on the Curator screen. Until then, file-modifying agent calls are blocked in "+
+			". Inspect them, then lock each skill again with /curator lock <skill>. Until then, file-modifying agent calls are blocked in "+
 			"that session.")
 	}
 	if len(r.Taken) > 0 {

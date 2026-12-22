@@ -22,7 +22,7 @@ func Register(cfg *config.Config) {
 				Path:     &config.Path{Kind: config.PathFile},
 				Advanced: true},
 			{Key: JournalMode, Title: "Journal mode", About: "How the database writes changes to disk.", Default: WAL,
-				Help: "Use Delete on network drives. Existing WAL databases keep that mode until changed through Journal mode in /storage.",
+				Help: "Use Delete on network drives. Existing WAL databases keep that mode until /storage journal changes it.",
 				Options: config.Options(
 					config.Option{Value: WAL, Title: "Write-ahead log", About: "Faster, readers do not block on writes"},
 					config.Option{Value: Delete, Title: "Delete", About: "Compatible with network drives"},

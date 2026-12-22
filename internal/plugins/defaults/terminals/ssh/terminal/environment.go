@@ -84,7 +84,7 @@ func create(ctx context.Context, spec *terminal.Spec, skillset *skills.Registry)
 		return nil, err
 	}
 	if t.host == "" || t.user == "" {
-		return nil, errors.New("SSH host and user are not configured. Set them on the SSH page in /sandbox, or choose another terminal there.")
+		return nil, errors.New("SSH host and user are not configured. Set them in the SSH settings of /sandbox, or choose another terminal there.")
 	}
 	c, err := clientOf(spec.Terminal.ChildEnv(cfg, nil))
 	if err != nil {

@@ -66,8 +66,8 @@ const (
 	Delete   = "retaindb_delete_file"
 )
 
-// Unrelated is returned by retaindb_context when no relevant memories are found.
-const Unrelated = "No relevant memories found."
+// unrelated is the message a retaindb_context result carries when nothing relevant turned up.
+const unrelated = "No relevant memories found."
 
 // File extensions always treated as text regardless of MIME type.
 var textExtensions = []string{".txt", ".md", ".csv", ".json", ".yaml", ".yml", ".xml", ".html", ".py", ".js", ".ts", ".go", ".rs", ".sh",
@@ -123,47 +123,106 @@ func prop(description, kind string, extra map[string]any) map[string]any {
 
 func defs() []tools.Def {
 	def := func(id, title, about string, effect tools.Effect, icon string, view tools.ViewKind, description string, properties map[string]any,
-		needed ...string) tools.Def {
+		returns map[string]any, needed ...string) tools.Def {
 		return tools.Def{Name: id, Title: title, About: about, Effect: effect, Icon: icon, ViewKind: view,
-			Schema: schema(id, description, properties, needed...), Untrusted: effect == tools.ReadOnly}
+			Schema: schema(id, description, properties, needed...), Returns: result(returns), Untrusted: effect == tools.ReadOnly}
 	}
 	return []tools.Def{
 		def(Profile, "RetainDB profile", "Read your RetainDB user profile", tools.ReadOnly, tools.IconRead, tools.ViewFileRead,
-			"Get the user's long-term profile: preferences, facts, and patterns.", nil),
+			"Get the user's long-term profile: preferences, facts, and patterns.", nil,
+			map[string]any{"memories": list("Memories RetainDB keeps about the user.", memoryItem)}),
 		def(Search, "RetainDB search", "Search memories stored in RetainDB", tools.ReadOnly, tools.IconSearch, tools.ViewSearchResults,
 			"Search stored memories semantically and return ranked results.",
 			map[string]any{"query": prop("What to search for.", "", nil), "top_k": prop("Maximum results (default 8, max 20).", "integer", nil)},
-			"query"),
+			map[string]any{"results": list("Matching memories, best first.", memoryItem)}, "query"),
 		def(Context, "RetainDB context", "Recall memories relevant to the task", tools.ReadOnly, tools.IconSearch, tools.ViewSearchResults,
 			"Return the user profile and memories most relevant to the current task.",
-			map[string]any{"query": prop("The current task or question.", "", nil)}, "query"),
+			map[string]any{"query": prop("The current task or question.", "", nil)},
+			map[string]any{"profile": list("Facts known about the user.", tools.Property("string", "One fact.")),
+				"relevant": list("Memories relevant to the task.", tools.Property("string", "One memory.")),
+				"message":  tools.Property("string", "Set when neither list holds anything: "+unrelated)}, "query"),
 		def(Remember, "RetainDB remember", "Save a fact in RetainDB", tools.Mutates, tools.IconRecord, tools.ViewUnspecified,
 			"Store a fact, preference, or decision in long-term memory.",
 			map[string]any{"content": prop("The fact to remember.", "", nil),
 				"memory_type": prop("Memory type (default factual).", "", map[string]any{"enum": []any{"factual", "preference",
 					"goal", "instruction", "event", "opinion"}}),
-				"importance": prop("Importance score from 0 to 1 (default 0.7).", "number", nil)}, "content"),
-		def(Forget, "RetainDB forget", "Delete a memory from RetainDB", tools.Mutates, tools.IconKill, tools.ViewUnspecified,
-			"Delete a memory by ID.", map[string]any{"memory_id": prop("Memory ID to delete.", "", nil)}, "memory_id"),
+				"importance": prop("Importance score from 0 to 1 (default 0.7).", "number", nil)}, nil, "content"),
+		opaque(def(Forget, "RetainDB forget", "Delete a memory from RetainDB", tools.Mutates, tools.IconKill, tools.ViewUnspecified,
+			"Delete a memory by ID.", map[string]any{"memory_id": prop("Memory ID to delete.", "", nil)}, nil, "memory_id")),
 		def(Upload, "RetainDB upload", "Upload a file to RetainDB", tools.Mutates, tools.IconWrite, tools.ViewUnspecified,
 			"Upload a local file to RetainDB and return its rdb:// URI.",
 			map[string]any{"local_path": prop("Local file path (absolute or relative to the working directory).", "", nil),
 				"remote_path": prop("Destination path in RetainDB, such as /reports/q1.pdf.", "", nil),
 				"scope":       prop("Access scope (default PROJECT).", "", map[string]any{"enum": []any{"USER", "PROJECT", "ORG"}}),
-				"ingest":      prop("Extract memories from the file after upload (default false).", "boolean", nil)}, "local_path"),
+				"ingest":      prop("Extract memories from the file after upload (default false).", "boolean", nil)},
+			map[string]any{"file": fileItem, "ingest": map[string]any{"type": "object",
+				"description": "RetainDB's answer to making the file searchable, present when the call asked for it."}}, "local_path"),
 		def(Files, "RetainDB files", "List files stored in RetainDB", tools.ReadOnly, tools.IconFind, tools.ViewSearchResults,
 			"List files in the RetainDB file store.",
 			map[string]any{"prefix": prop("Path prefix filter, such as /reports/.", "", nil),
-				"limit": prop("Maximum files to return (default 50).", "integer", nil)}),
-		def(Read, "RetainDB read file", "Read a file stored in RetainDB", tools.ReadOnly, tools.IconRead, tools.ViewFileRead,
+				"limit": prop("Maximum files to return (default 50).", "integer", nil)},
+			map[string]any{"files": list("Stored files.", fileItem)}),
+		opaque(def(Read, "RetainDB read file", "Read a file stored in RetainDB", tools.ReadOnly, tools.IconRead, tools.ViewFileRead,
 			"Read the text content of a stored file by ID.",
-			map[string]any{"file_id": prop("File ID from an upload or file listing.", "", nil)}, "file_id"),
-		def(Ingest, "RetainDB ingest", "Make a stored file searchable", tools.Mutates, tools.IconRecord, tools.ViewUnspecified,
+			map[string]any{"file_id": prop("File ID from an upload or file listing.", "", nil)},
+			map[string]any{"file_id": tools.Property("string", "The file's ID."),
+				"rdb_uri": tools.Property("string", "The file's address in RetainDB."),
+				"name":    tools.Property("string", "Name of the file."),
+				"content": map[string]any{"type": []any{"string", "null"},
+					"description": fmt.Sprintf("Text of the file, at most %d characters, or null for a binary file.", readChars)},
+				"note":      tools.Property("string", "Why content is null."),
+				"truncated": tools.Property("boolean", "True when the file holds more text than content.")}, "file_id")),
+		opaque(def(Ingest, "RetainDB ingest", "Make a stored file searchable", tools.Mutates, tools.IconRecord, tools.ViewUnspecified,
 			"Extract memories from a stored file so its contents are searchable.", map[string]any{"file_id": prop("File ID.", "", nil)},
-			"file_id"),
-		def(Delete, "RetainDB delete file", "Delete a file from RetainDB", tools.Mutates, tools.IconKill, tools.ViewUnspecified,
-			"Delete a stored file.", map[string]any{"file_id": prop("File ID to delete.", "", nil)}, "file_id"),
+			nil, "file_id")),
+		opaque(def(Delete, "RetainDB delete file", "Delete a file from RetainDB", tools.Mutates, tools.IconKill, tools.ViewUnspecified,
+			"Delete a stored file.", map[string]any{"file_id": prop("File ID to delete.", "", nil)}, nil, "file_id")),
 	}
+}
+
+// opaque drops the memory and file IDs from the arguments clients are shown, so a label never previews an internal ID.
+func opaque(def tools.Def) tools.Def {
+	def.Shown = func(_ *config.Config, args map[string]any) map[string]any {
+		delete(args, "memory_id")
+		delete(args, "file_id")
+		return args
+	}
+	return def
+}
+
+// memoryItem is one memory in a RetainDB result.
+var memoryItem = map[string]any{"type": "object", "properties": map[string]any{
+	"id":          tools.Property("string", "The memory's ID."),
+	"content":     tools.Property("string", "The memory."),
+	"memory_type": tools.Property("string", "Kind of memory, such as factual or preference."),
+}}
+
+// fileItem is one stored file in a RetainDB result.
+var fileItem = map[string]any{"type": "object", "properties": map[string]any{
+	"id":      tools.Property("string", "The file's ID."),
+	"rdb_uri": tools.Property("string", "The file's address in RetainDB."),
+	"path":    tools.Property("string", "The file's path in RetainDB."),
+	"name":    tools.Property("string", "Name of the file."),
+	"size":    tools.Property("integer", "Size of the file in bytes."),
+}}
+
+// list is a JSON Schema array of item.
+func list(description string, item map[string]any) map[string]any {
+	return map[string]any{"type": "array", "description": description, "items": item}
+}
+
+// result is the JSON Schema for a RetainDB tool result: fields on success, which may carry more from RetainDB's answer, or the
+// failure fields.
+func result(fields map[string]any) map[string]any {
+	properties := map[string]any{
+		"error": tools.Property("string", "Why the call failed. The other fields are absent."),
+		"hint":  tools.Property("string", "The argument the call was missing."),
+		"text":  tools.Property("string", "RetainDB's answer when it was not JSON."),
+	}
+	for key, value := range fields {
+		properties[key] = value
+	}
+	return map[string]any{"type": "object", "properties": properties, "additionalProperties": true}
 }
 
 // service implements RetainDB recall, file tools, and a cross-process persistent exchange queue.
@@ -716,7 +775,7 @@ func (s *service) Handle(ctx context.Context, call *tools.Call) string {
 		known, relevant, err = s.recalled(ctx, call.SessionID, text(args["query"]))
 		recalled := map[string]any{"profile": strs.List(known), "relevant": strs.List(relevant)}
 		if len(known)+len(relevant) == 0 {
-			recalled["message"] = Unrelated
+			recalled["message"] = unrelated
 		}
 		out = recalled
 	case Remember:

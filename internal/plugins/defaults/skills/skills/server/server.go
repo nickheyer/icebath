@@ -1,27 +1,18 @@
 package server
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"io/fs"
-	"maps"
-	"path/filepath"
-	"slices"
 	"strings"
 	"sync"
-	"time"
 
 	"connectrpc.com/connect/v2"
-	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	hub "github.com/nickheyer/icebath/v2/internal/plugins/defaults/skills/skills/skills"
 	"github.com/nickheyer/icebath/v2/internal/server"
 	"github.com/nickheyer/icebath/v2/internal/skills"
-	skillsconfig "github.com/nickheyer/icebath/v2/internal/skills/config"
-	"github.com/nickheyer/icebath/v2/internal/terminal"
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	skillsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/skills/v1"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/skills/v1/skillsv1connect"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
@@ -33,27 +24,38 @@ type service struct {
 	taken  skills.TakenIn
 	// Skills hub client for registries, security scanning, and installs
 	hub *hub.Hub
-	// Terminal registry used to detect whether profile commands run remotely
-	terminal *terminal.Registry
+	// Verb layer the slash commands share for showing, toggling, trusting and bundles
+	verbs *Verbs
 	// Connected client windows for request capability checks
 	windows *server.Windows
 	// Active secret prompt streams keyed by window ID for capability downgrade teardown
 	secretsMu     sync.Mutex
 	secretStreams map[string]map[*secretStream]struct{}
+	// Answers of the requests that carried a request ID, kept per RPC so a request sent again gets its first answer
+	bundleSaves   server.Receipts[*skillsv1.SaveBundleResponse]
+	bundleDeletes server.Receipts[*skillsv1.DeleteBundleResponse]
+	uninstalls    server.Receipts[*skillsv1.UninstallResponse]
+	answers       server.Receipts[*skillsv1.AnswerResponse]
+	secretAnswers server.Receipts[*skillsv1.AnswerSecretResponse]
 }
 
-func Register(registry *server.Registry, cfg *config.Config, skillset *skills.Registry, taken skills.TakenIn, skillsHub *hub.Hub,
-	backends *terminal.Registry, windows *server.Windows) {
-	registry.Register(&service{config: cfg, skills: skillset, taken: taken, hub: skillsHub, terminal: backends, windows: windows})
+// scoped names whose request a request ID belongs to and what the request acts on: the profile and the objects it names.
+func scoped(profile string, names ...string) string {
+	return strings.Join(append([]string{profile}, names...), "\x00")
 }
 
-// Converts a skill's required Python environments into RPC status messages.
-func pythonSets(read func(skills.Frontmatter) []skills.PythonSet, fm skills.Frontmatter) []*skillsv1.PythonSet {
-	var out []*skillsv1.PythonSet
-	for _, set := range read(fm) {
-		out = append(out, &skillsv1.PythonSet{Name: set.Name, Title: set.Title, Installed: set.Python != "", Unsupported: set.Unsupported})
+// detached returns the context the work of a request runs under: when the request carries a request ID, one the caller's leaving does
+// not end, so the first request finishes what it started and a repeat reads its answer, and ctx itself when it carries none.
+func detached(ctx context.Context, id string) context.Context {
+	if id == "" {
+		return ctx
 	}
-	return out
+	return context.WithoutCancel(ctx)
+}
+
+func Register(registry *server.Registry, cfg *config.Config, skillset *skills.Registry, taken skills.TakenIn, verbs *Verbs,
+	windows *server.Windows) {
+	registry.Register(&service{config: cfg, skills: skillset, taken: taken, hub: verbs.hub, verbs: verbs, windows: windows})
 }
 
 func (s *service) Mount(services *connect.Server) {
@@ -101,23 +103,18 @@ func (s *service) scope(ctx context.Context, scope *skillsv1.Scope) (*skills.Sco
 	return out, out.Seed(ctx)
 }
 
-// Returns the source and trust level for a skill entry.
-func source(e skills.Entry, lock *skills.Lock, manifest map[string]bool) (string, string) {
-	if entry := lock.Installed[e.Load]; entry != nil {
-		return "hub", cmp.Or(entry.Trust, "community")
+// coded gives an error from Verbs the code the service answers with: NOT_FOUND for something missing, ALREADY_EXISTS for a bundle name
+// in use, INVALID_ARGUMENT for a bundle that cannot be made, and fallback for anything else.
+func coded(err error, fallback connect.Code) error {
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return server.Refuse(connect.CodeNotFound, err)
+	case errors.Is(err, fs.ErrExist):
+		return server.Refuse(connect.CodeAlreadyExists, err)
+	case errors.Is(err, fs.ErrInvalid):
+		return server.Refuse(connect.CodeInvalidArgument, err)
 	}
-	switch e.Tier {
-	case skills.TierProject:
-		return "project", "project"
-	case skills.TierCreate:
-		return "create_dir", "local"
-	case skills.TierExternal:
-		return "external", "external"
-	}
-	if manifest[e.Load] {
-		return "builtin", "builtin"
-	}
-	return "local", "local"
+	return server.Refuse(fallback, err)
 }
 
 func (s *service) List(ctx context.Context, request *skillsv1.ListRequest) (*skillsv1.ListResponse, error) {
@@ -125,169 +122,7 @@ func (s *service) List(ctx context.Context, request *skillsv1.ListRequest) (*ski
 	if err != nil {
 		return nil, err
 	}
-	lock, err := skills.ReadLock(scope.Dir())
-	if err != nil {
-		return nil, err
-	}
-	builtin, modified, err := scope.Tracked()
-	if err != nil {
-		return nil, err
-	}
-	changed := map[string]bool{}
-	for _, name := range modified {
-		changed[name] = true
-	}
-	usage, err := scope.Usage()
-	if err != nil {
-		return nil, err
-	}
-	taken := s.taken(scope.Config)
-	commands := scope.Commands(taken)
-	global := s.disabled(scope, "")
-	perSurface := map[string]map[string]bool{}
-	response := &skillsv1.ListResponse{CreateDir: scope.CreateDisplay(), SkillsDir: scope.Dir(), Trusted: scope.TrustedWritten(),
-		Secrets: int32(len(scope.VariableSettings())), Values: int32(len(scope.ConfigSettings()))}
-	if held, _, err := scope.Queue().List(); err == nil {
-		response.Waiting = int32(len(held))
-	}
-	for _, surface := range skills.Surfaces {
-		perSurface[surface.Name] = s.disabled(scope, surface.Name)
-		response.Surfaces = append(response.Surfaces, &skillsv1.Surface{Name: surface.Name, Title: surface.Title})
-	}
-	project, trusted, held := scope.Project()
-	response.Project, response.ProjectTrusted, response.ProjectSkills = project, trusted, int32(held)
-	response.OptedOut = fsx.Exists(scope.OptOutMarker())
-	if backend, err := s.terminal.Host().Configured(scope.Config); err == nil && backend.Remote {
-		response.Remote = backend.Title
-	}
-	// Precompute surface state and Python environment availability once per listing.
-	standing := scope.Standing(request.GetSurface())
-	sets := scope.PythonSetsOnce()
-	for _, e := range scope.Loadable(true) {
-		row := s.row(e, lock, builtin, changed, usage, commands, taken, global, perSurface)
-		row.Shown = standing.State(e.Load, e.Name)
-		row.PythonSets = pythonSets(sets, e.Frontmatter)
-		response.Skills = append(response.Skills, row)
-	}
-	for _, p := range scope.Plugins() {
-		if !skills.Supported(p.Frontmatter) {
-			continue
-		}
-		name := p.Qualified()
-		row := &skillsv1.Skill{Name: name, Description: p.Description, Category: "plugin", CategoryTitle: skills.CategoryTitle("plugin"), Source: "plugin",
-			Trust: "plugin", Enabled: !global[name], Path: p.Path, Shown: standing.State(name, name), PythonSets: pythonSets(sets, p.Frontmatter)}
-		for _, known := range skills.Surfaces {
-			if perSurface[known.Name][name] {
-				row.DisabledOn = append(row.DisabledOn, known.Name)
-			}
-		}
-		if _, ok := commands[strings.ToLower(name)]; ok {
-			row.Command = strings.ToLower(name)
-		}
-		response.Skills = append(response.Skills, row)
-	}
-	response.Categories = categories(response.Skills)
-	about := scope.CategoryAbouts()
-	for _, category := range response.Categories {
-		category.About = about(category.GetName())
-	}
-	return response, nil
-}
-
-// Groups skills into sorted categories (uncategorized last) with enabled counts.
-func categories(rows []*skillsv1.Skill) []*skillsv1.Category {
-	byName := map[string]*skillsv1.Category{}
-	for _, row := range rows {
-		category := byName[row.GetCategory()]
-		if category == nil {
-			category = &skillsv1.Category{Name: row.GetCategory(), Title: row.GetCategoryTitle()}
-			byName[row.GetCategory()] = category
-		}
-		category.Total++
-		if shown := row.GetShown(); shown == skills.On || shown == skills.AlwaysOn {
-			category.On++
-		}
-	}
-	out := slices.Collect(maps.Values(byName))
-	slices.SortFunc(out, func(a, b *skillsv1.Category) int {
-		switch {
-		case a.GetName() == "":
-			return 1
-		case b.GetName() == "":
-			return -1
-		}
-		return strings.Compare(a.GetTitle(), b.GetTitle())
-	})
-	for _, category := range out {
-		category.State = skills.CategoryState(int(category.GetOn()), int(category.GetTotal()))
-	}
-	return out
-}
-
-// Returns the set of disabled skill names globally or for a single surface.
-func (s *service) disabled(scope *skills.Scope, surface string) map[string]bool {
-	if surface == "" {
-		return namesSet(scope.Config.GetStringSlice(skillsconfig.Disabled))
-	}
-	table, _ := scope.Config.Get(skillsconfig.PlatformDisabled).(map[string]any)
-	switch list := table[surface].(type) {
-	case []any:
-		out := map[string]bool{}
-		for _, item := range list {
-			if name, ok := item.(string); ok {
-				out[strings.TrimSpace(name)] = true
-			}
-		}
-		return out
-	case string:
-		return map[string]bool{strings.TrimSpace(list): true}
-	}
-	return map[string]bool{}
-}
-
-func namesSet(names []string) map[string]bool {
-	out := map[string]bool{}
-	for _, name := range names {
-		out[strings.TrimSpace(name)] = true
-	}
-	return out
-}
-
-func (s *service) row(e skills.Entry, lock *skills.Lock, builtin, modified map[string]bool, usage map[string]*skills.Record, commands map[string]skills.Command, taken skills.Taken, global map[string]bool, perSurface map[string]map[string]bool) *skillsv1.Skill {
-	src, trust := source(e, lock, builtin)
-	row := &skillsv1.Skill{
-		Name:          e.Load,
-		Description:   strs.Line(e.Description),
-		Category:      e.Category,
-		CategoryTitle: skills.CategoryTitle(e.Category),
-		Source:        src,
-		Trust:         trust,
-		Enabled:       skills.Essential(e.Load) || !global[e.Load] && !global[e.Name],
-		Path:          e.Path,
-		Essential:     skills.Essential(e.Load),
-		Modified:      modified[e.Load],
-	}
-	for _, surface := range skills.Surfaces {
-		if perSurface[surface.Name][e.Load] || perSurface[surface.Name][e.Name] {
-			row.DisabledOn = append(row.DisabledOn, surface.Name)
-		}
-	}
-	slug := skills.Slug(e.Name)
-	if command, ok := commands[slug]; ok && command.Name == e.Name {
-		row.Command = slug
-	} else if slug != "" && taken(slug) {
-		row.CommandNote = "Slash command /" + slug + " conflicts with another command"
-	} else if slug != "" && row.Enabled {
-		row.CommandNote = "Slash command /" + slug + " conflicts with another skill"
-	}
-	if record := usage[e.Load]; record != nil {
-		row.UseCount, row.ViewCount, row.PatchCount = record.UseCount, record.ViewCount, record.PatchCount
-		row.State, row.Pinned, row.Locked = record.State, record.Pinned, record.Locked
-		if at, err := time.Parse(time.RFC3339Nano, record.Activity()); err == nil {
-			row.LastActivity = timestamppb.New(at)
-		}
-	}
-	return row
+	return s.verbs.List(scope, request.GetSurface(), s.taken(scope.Config))
 }
 
 func (s *service) Show(ctx context.Context, request *skillsv1.ShowRequest) (*skillsv1.ShowResponse, error) {
@@ -295,69 +130,11 @@ func (s *service) Show(ctx context.Context, request *skillsv1.ShowRequest) (*ski
 	if err != nil {
 		return nil, err
 	}
-	// Inspect skill metadata without installing missing dependencies.
-	scope.Peek = true
-	view := scope.View(ctx, request.GetName(), "", false)
-	if !view.OK() {
-		return nil, connect.NewError(connect.CodeNotFound, view.Text("error"))
-	}
-	response := &skillsv1.ShowResponse{
-		Skill:     &skillsv1.Skill{Name: view.Text("name"), Description: textOf(view["description"])},
-		Content:   view.Text("content"),
-		Dir:       view.Text("skill_dir"),
-		Readiness: view.Text("readiness_status"),
-		SetupNote: view.Text("setup_note"),
-	}
-	response.Tags, _ = view["tags"].([]string)
-	response.Related, _ = view["related_skills"].([]string)
-	if linked, ok := view["linked_files"].(map[string][]string); ok {
-		for _, group := range []string{"references", "templates", "assets", "scripts"} {
-			response.Files = append(response.Files, linked[group]...)
-		}
-	}
-	listed, err := s.List(ctx, &skillsv1.ListRequest{Scope: request.GetScope()})
+	response, err := s.verbs.Show(ctx, scope, request.GetName(), request.GetSurface(), s.taken(scope.Config))
 	if err != nil {
-		return nil, err
-	}
-	for _, row := range listed.GetSkills() {
-		if row.GetName() == request.GetName() || row.GetName() == response.Skill.GetName() {
-			response.Skill = row
-			break
-		}
-	}
-	skillMD := filepath.Join(response.GetDir(), "SKILL.md")
-	if response.GetDir() == "" {
-		skillMD = response.Skill.GetPath()
-	}
-	if response.GetDir() != "" {
-		blueprint, err := scope.Blueprint(filepath.Base(response.GetDir()))
-		switch {
-		case err != nil:
-			response.BlueprintError = err.Error()
-		case blueprint != nil:
-			response.Blueprint = &skillsv1.Blueprint{Schedule: blueprint.Schedule, Deliver: blueprint.Deliver, NoAgent: blueprint.NoAgent, Toolsets: blueprint.Toolsets}
-			if blueprint.Prompt != nil {
-				response.Blueprint.Prompt = *blueprint.Prompt
-			}
-			if blueprint.Model != nil {
-				response.Blueprint.Model = *blueprint.Model
-			}
-			if blueprint.Provider != nil {
-				response.Blueprint.Provider = *blueprint.Provider
-			}
-		}
-	}
-	if findings, err := skills.LintFile(skillMD, skills.IndexWidth(scope.Config)); err == nil {
-		for _, f := range findings {
-			response.Findings = append(response.Findings, &skillsv1.Finding{Severity: f.Severity, Rule: f.Rule, Message: f.Message})
-		}
+		return nil, coded(err, connect.CodeInternal)
 	}
 	return response, nil
-}
-
-func textOf(v any) string {
-	text, _ := v.(string)
-	return text
 }
 
 func (s *service) Toggle(ctx context.Context, request *skillsv1.ToggleRequest) (*skillsv1.ToggleResponse, error) {
@@ -365,79 +142,19 @@ func (s *service) Toggle(ctx context.Context, request *skillsv1.ToggleRequest) (
 	if err != nil {
 		return nil, err
 	}
-	changed, err := scope.SetDisabled(request.GetNames(), request.GetEnabled(), request.GetSurface())
+	response, err := s.verbs.Toggle(scope, request.GetNames(), request.GetEnabled(), request.GetSurface())
 	if err != nil {
-		return nil, connect.NewError(connect.CodeFailedPrecondition, err.Error())
-	}
-	scope.Platform = request.GetSurface()
-	disabled := scope.Disabled()
-	response := &skillsv1.ToggleResponse{Changed: changed, Said: turned(request, changed) + s.held(scope, request)}
-	for _, e := range scope.Loadable(true) {
-		if disabled[e.Load] || disabled[e.Name] {
-			response.Disabled++
-		} else {
-			response.Enabled++
-		}
+		return nil, coded(err, connect.CodeFailedPrecondition)
 	}
 	return response, nil
 }
 
-// Formats a summary message describing which skills were enabled or disabled.
-func turned(request *skillsv1.ToggleRequest, changed []string) string {
-	state, place := "off", ""
-	if request.GetEnabled() {
-		state = "on"
+func (s *service) Trust(ctx context.Context, request *skillsv1.TrustRequest) (*skillsv1.TrustResponse, error) {
+	scope, err := s.scope(ctx, request.GetScope())
+	if err != nil {
+		return nil, err
 	}
-	for _, known := range skills.Surfaces {
-		if known.Name == request.GetSurface() {
-			place = " in the " + strings.ToLower(known.Title)
-		}
-	}
-	names := request.GetNames()
-	switch {
-	case len(names) == 1 && len(changed) == 0:
-		return names[0] + " is already " + state + place + "."
-	case len(names) == 1:
-		return names[0] + " is now " + state + place + "."
-	case len(changed) == 0:
-		return "Those skills are already " + state + place + "."
-	}
-	return "Turned " + state + " " + strs.Count(len(changed), "skill") + place + ": " + strs.And(changed) + "."
-}
-
-// Appends a note if newly enabled skills remain overridden by a global or per-app disable rule.
-func (s *service) held(scope *skills.Scope, request *skillsv1.ToggleRequest) string {
-	if !request.GetEnabled() {
-		return ""
-	}
-	names := request.GetNames()
-	among := func(off map[string]bool) bool {
-		return slices.ContainsFunc(names, func(name string) bool {
-			return off[strings.TrimSpace(name)] && !skills.Essential(strings.TrimSpace(name))
-		})
-	}
-	if request.GetSurface() != "" {
-		switch {
-		case !among(s.disabled(scope, "")):
-			return ""
-		case len(names) == 1:
-			return " However, it remains disabled globally."
-		}
-		return " However, some remain disabled globally."
-	}
-	var places []string
-	for _, known := range skills.Surfaces {
-		if among(s.disabled(scope, known.Name)) {
-			places = append(places, "the "+strings.ToLower(known.Title))
-		}
-	}
-	switch {
-	case len(places) == 0:
-		return ""
-	case len(names) == 1:
-		return " However, it remains disabled specifically in " + strs.And(places) + "."
-	}
-	return " However, some remain disabled specifically in " + strs.And(places) + "."
+	return s.verbs.Trust(scope, request.GetPath(), request.GetUntrust()), nil
 }
 
 func synced(result *skills.Synced) *skillsv1.Synced {
@@ -580,55 +297,44 @@ func (s *service) Reload(ctx context.Context, request *skillsv1.ReloadRequest) (
 	return response, nil
 }
 
-func bundle(b skills.Bundle) *skillsv1.Bundle {
-	return &skillsv1.Bundle{Name: b.Name, Slug: b.Slug, Skills: b.Skills, Path: b.Path, Description: b.Description, Instruction: b.Instruction}
-}
-
 func (s *service) Bundles(ctx context.Context, request *skillsv1.BundlesRequest) (*skillsv1.BundlesResponse, error) {
 	scope, err := s.scope(ctx, request.GetScope())
 	if err != nil {
 		return nil, err
 	}
-	list, err := scope.BundleList()
-	if err != nil {
-		return nil, err
-	}
-	response := &skillsv1.BundlesResponse{Dir: scope.BundlesDir()}
-	for _, b := range list {
-		response.Bundles = append(response.Bundles, bundle(b))
-	}
-	return response, nil
+	return s.verbs.Bundles(scope, s.taken(scope.Config))
 }
 
+// SaveBundle saves, replaces or renames a bundle in one locked step (Verbs.SaveBundle), once per request ID.
 func (s *service) SaveBundle(ctx context.Context, request *skillsv1.SaveBundleRequest) (*skillsv1.SaveBundleResponse, error) {
 	scope, err := s.scope(ctx, request.GetScope())
 	if err != nil {
 		return nil, err
 	}
-	if _, err := scope.SaveBundle(request.GetName(), request.GetSkills(), request.GetDescription(), request.GetInstruction(), request.GetOverwrite()); err != nil {
-		if errors.Is(err, fs.ErrExist) {
-			return nil, connect.NewError(connect.CodeAlreadyExists, err.Error())
+	id := request.GetRequestId()
+	return s.bundleSaves.Once(ctx, scoped(scope.Config.Profile(), request.GetName()), id, func() (*skillsv1.SaveBundleResponse, error) {
+		saved, err := s.verbs.SaveBundle(detached(ctx, id), scope, skills.Saving{Name: request.GetName(), Skills: request.GetSkills(),
+			Description: request.GetDescription(), Instruction: request.GetInstruction(), Overwrite: request.GetOverwrite(),
+			From: request.GetRenameFrom()}, s.taken(scope.Config))
+		if err != nil {
+			return nil, coded(err, connect.CodeInternal)
 		}
-		return nil, connect.NewError(connect.CodeInvalidArgument, err.Error())
-	}
-	saved, _, err := scope.Bundle(request.GetName())
-	if err != nil {
-		return nil, err
-	}
-	return &skillsv1.SaveBundleResponse{Bundle: bundle(saved)}, nil
+		return &skillsv1.SaveBundleResponse{Bundle: saved}, nil
+	})
 }
 
+// DeleteBundle deletes a bundle once per request ID.
 func (s *service) DeleteBundle(ctx context.Context, request *skillsv1.DeleteBundleRequest) (*skillsv1.DeleteBundleResponse, error) {
 	scope, err := s.scope(ctx, request.GetScope())
 	if err != nil {
 		return nil, err
 	}
-	path, err := scope.DeleteBundle(request.GetName())
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil, connect.NewError(connect.CodeNotFound, err.Error())
-	}
-	if err != nil {
-		return nil, err
-	}
-	return &skillsv1.DeleteBundleResponse{Path: path}, nil
+	id := request.GetRequestId()
+	return s.bundleDeletes.Once(ctx, scoped(scope.Config.Profile(), request.GetName()), id, func() (*skillsv1.DeleteBundleResponse, error) {
+		path, err := s.verbs.DeleteBundle(detached(ctx, id), scope, request.GetName())
+		if err != nil {
+			return nil, coded(err, connect.CodeInternal)
+		}
+		return &skillsv1.DeleteBundleResponse{Path: path}, nil
+	})
 }

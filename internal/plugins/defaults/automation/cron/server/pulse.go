@@ -31,7 +31,7 @@ type pulse struct {
 	// ends stores recent completed job runs in chronological order.
 	ends []JobEnd
 	seq  int
-	// fault and faultAt record the most recent tick read failure until cleared; exhausted tracks file-descriptor exhaustion for backoff.
+	// fault and faultAt record the most recent tick read failure until cleared, and exhausted tracks file-descriptor exhaustion for backoff.
 	fault     string
 	faultAt   time.Time
 	exhausted bool

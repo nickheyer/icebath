@@ -30,7 +30,7 @@ heading, in this order:
   **Approach**: 2-5 bullets on how a worker should tackle it.
   **Acceptance criteria**: checklist of concrete, verifiable conditions.
   **Out of scope**: short list of things NOT to touch (omit if nothing
-      obvious; never invent scope creep).
+      obvious, and never invent scope creep).
 
 Rules:
   - Keep the tightened title close in meaning to the original idea. Do

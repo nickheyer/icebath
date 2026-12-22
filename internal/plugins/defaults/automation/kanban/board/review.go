@@ -73,7 +73,7 @@ func (s *Store) RequestReview(ctx context.Context, id string, request ReviewRequ
 				return err
 			}
 			if !ok {
-				return &Refusal{Kind: RefusedReviewer, Message: fmt.Sprintf("no prior reviewer on record for task %s; specify a reviewer profile",
+				return &Refusal{Kind: RefusedReviewer, Message: fmt.Sprintf("no prior reviewer on record for task %s. Specify a reviewer profile",
 					id)}
 			}
 			to = prior
@@ -170,7 +170,7 @@ func (s *Store) RequestChanges(ctx context.Context, id string, run int64, reason
 			return err
 		}
 		if open.Lane != Review {
-			return &Refusal{Kind: RefusedState, Message: fmt.Sprintf("run %d on task %s was not claimed from review; use block if the "+
+			return &Refusal{Kind: RefusedState, Message: fmt.Sprintf("run %d on task %s was not claimed from review. Use block if the "+
 				"task is waiting on something", task.Run, id)}
 		}
 		var text string
@@ -183,7 +183,7 @@ func (s *Store) RequestChanges(ctx context.Context, id string, run int64, reason
 		}
 		back, _ := jsonMap(text)["implementer"].(string)
 		if back = strings.TrimSpace(back); back == "" {
-			return &Refusal{Kind: RefusedState, Message: fmt.Sprintf("review handoff for task %s has no implementer recorded; run "+
+			return &Refusal{Kind: RefusedState, Message: fmt.Sprintf("review handoff for task %s has no implementer recorded. Run "+
 				"/kanban assign and then reopen review", id)}
 		}
 		parents, err := t.open(id)

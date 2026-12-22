@@ -23,7 +23,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Built-in guard warning kinds used in UI confirmations and config.
+// Built-in guard warning kinds, as ModelWarning.kind and the guard settings name them.
 const (
 	// Expensive flags a model priced above the Model safeguards limits.
 	Expensive = "expensive"

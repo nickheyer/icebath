@@ -26,7 +26,7 @@ type Notifier struct {
 	boards *board.Boards
 	host   *runner.Runner
 	chats  *gateway.Gateway
-	// Last retention sweep time per board and previous enabled state; accessed only from the single poll loop.
+	// Last retention sweep time per board and previous enabled state, read and written only by the single delivery loop.
 	swept map[string]time.Time
 	off   bool
 }
@@ -46,8 +46,8 @@ func (n *Notifier) Service() runner.Service {
 
 // Start watches board database files and delivers pending updates while boards exist.
 func (n *Notifier) Start(ctx context.Context, _ *runner.Runner) error {
-	// Watch database files updated by other icebath instances without opening them prematurely.
-	n.host.WatchDatabases(n.boards.DataFiles)
+	// Watch database files updated by other icebath processes without opening them prematurely.
+	n.boards.Watched()
 	settings := make(chan struct{}, 1)
 	stop := n.config.Follow(func() {
 		select {

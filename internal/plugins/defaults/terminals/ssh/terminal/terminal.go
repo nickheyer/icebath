@@ -82,7 +82,7 @@ func targetOf(cfg *config.Config) (target, error) {
 	written := func(key string) string { return strings.TrimSpace(cast.ToString(cfg.Written(key))) }
 	port, err := cast.ToIntE(cfg.Get(sshconfig.Port))
 	if err != nil {
-		said := fmt.Sprintf("Port on the SSH page of /sandbox is set to %q, which is not an integer.", written(sshconfig.Port))
+		said := fmt.Sprintf("Port in the SSH settings of /sandbox is set to %q, which is not an integer.", written(sshconfig.Port))
 		if _, setting, ok := cfg.Setting(sshconfig.Port); ok {
 			if unset := cfg.Unset(setting, cfg.Written(sshconfig.Port)); unset != "" {
 				said += " " + unset
@@ -91,7 +91,7 @@ func targetOf(cfg *config.Config) (target, error) {
 		return target{}, errors.New(said + " Change it there.")
 	}
 	if port < 1 || port > 65535 {
-		return target{}, fmt.Errorf("Port on the SSH page of /sandbox is %s, which is not a port from 1 to 65,535. Change it there.",
+		return target{}, fmt.Errorf("Port in the SSH settings of /sandbox is %s, which is not a port from 1 to 65,535. Change it there.",
 			written(sshconfig.Port))
 	}
 	t := target{host: strings.TrimSpace(cfg.GetString(sshconfig.Host)), user: strings.TrimSpace(cfg.GetString(sshconfig.User)), port: port,
@@ -146,7 +146,7 @@ func incomplete(t target, err error) error {
 		return err
 	}
 	if t.host == "" || t.user == "" {
-		return errors.New("SSH host and user are not configured. Set them on the SSH page in /sandbox, or choose another terminal there.")
+		return errors.New("SSH host and user are not configured. Set them in the SSH settings of /sandbox, or choose another terminal there.")
 	}
 	return nil
 }
@@ -203,7 +203,7 @@ func (r registrant) prepare(ctx context.Context, cfg *config.Config, _ string, s
 	t, _ := targetOf(cfg)
 	say("Testing the SSH connection to " + t.shownHost + "...")
 	if ok, detail := probe(ctx, c, t); !ok {
-		return fmt.Errorf("Could not connect to %s over SSH: %s. Check Host, User, and Key on the SSH page in /sandbox.", t.shownHost,
+		return fmt.Errorf("Could not connect to %s over SSH: %s. Check Host, User, and Key in the SSH settings of /sandbox.", t.shownHost,
 			reason(detail))
 	}
 	say("Connected to " + t.shownHost + " over SSH.")

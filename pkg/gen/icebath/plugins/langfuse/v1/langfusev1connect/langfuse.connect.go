@@ -26,6 +26,8 @@ const (
 const (
 	// LangfuseServiceStatusProcedure is the procedure name of the LangfuseService's Status RPC.
 	LangfuseServiceStatusProcedure = "/icebath.plugins.langfuse.v1.LangfuseService/Status"
+	// LangfuseServiceWatchProcedure is the procedure name of the LangfuseService's Watch RPC.
+	LangfuseServiceWatchProcedure = "/icebath.plugins.langfuse.v1.LangfuseService/Watch"
 	// LangfuseServiceSwitchProcedure is the procedure name of the LangfuseService's Switch RPC.
 	LangfuseServiceSwitchProcedure = "/icebath.plugins.langfuse.v1.LangfuseService/Switch"
 	// LangfuseServiceTestProcedure is the procedure name of the LangfuseService's Test RPC.
@@ -37,30 +39,42 @@ const (
 var (
 	langfuseServiceStatusSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_langfuse_v1_langfuse_proto.Services().ByName("LangfuseService").Methods().ByName("Status"),
-			Procedure:  LangfuseServiceStatusProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_langfuse_v1_langfuse_proto.Services().ByName("LangfuseService").Methods().ByName("Status"),
+			Procedure:        LangfuseServiceStatusProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
+		}
+	})
+	langfuseServiceWatchSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeServer,
+			Schema:           v1.File_icebath_plugins_langfuse_v1_langfuse_proto.Services().ByName("LangfuseService").Methods().ByName("Watch"),
+			Procedure:        LangfuseServiceWatchProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	langfuseServiceSwitchSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_langfuse_v1_langfuse_proto.Services().ByName("LangfuseService").Methods().ByName("Switch"),
-			Procedure:  LangfuseServiceSwitchProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_langfuse_v1_langfuse_proto.Services().ByName("LangfuseService").Methods().ByName("Switch"),
+			Procedure:        LangfuseServiceSwitchProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	langfuseServiceTestSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_langfuse_v1_langfuse_proto.Services().ByName("LangfuseService").Methods().ByName("Test"),
-			Procedure:  LangfuseServiceTestProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_langfuse_v1_langfuse_proto.Services().ByName("LangfuseService").Methods().ByName("Test"),
+			Procedure:        LangfuseServiceTestProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	langfuseServiceFlushSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_langfuse_v1_langfuse_proto.Services().ByName("LangfuseService").Methods().ByName("Flush"),
-			Procedure:  LangfuseServiceFlushProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_langfuse_v1_langfuse_proto.Services().ByName("LangfuseService").Methods().ByName("Flush"),
+			Procedure:        LangfuseServiceFlushProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 )
@@ -69,11 +83,17 @@ var (
 type LangfuseServiceClient interface {
 	// Returns Langfuse tracing configuration, destination details, and delivery statistics for a profile.
 	Status(context.Context, *v1.ProfileRequest) (*v1.StatusResponse, error)
-	// Enables or disables Langfuse tracing for a profile.
+	// Streams the Status answer for a profile: the answer at once, then the whole answer again each time it differs from the last one
+	// sent, at most once a second, when a batch is sent, refused, dropped, retried or spooled to disk, an observation is queued, a traced
+	// turn, subagent or helper call opens or closes, the export service starts or stops, or a langfuse setting changes.
+	Watch(context.Context, *v1.ProfileRequest) (LangfuseServiceWatchClientStream, error)
+	// Turns Langfuse trace export on or off for a profile. Turning it on needs a caller that may lower a protection, since it sends every
+	// turn off this computer.
 	Switch(context.Context, *v1.SwitchRequest) (*v1.ChangeResponse, error)
-	// Sends an empty test trace to verify connectivity and credentials for the profile's Langfuse endpoint.
-	Test(context.Context, *v1.ProfileRequest) (*v1.TestResponse, error)
-	// Immediately flushes all queued traces for a profile.
+	// Sends a content-free test trace to the profile's Langfuse project to prove the address and both keys. A request sent again with the
+	// same request_id gets the first answer and does nothing twice.
+	Test(context.Context, *v1.TestRequest) (*v1.TestResponse, error)
+	// Exports every queued and retrying observation of a profile at once.
 	Flush(context.Context, *v1.ProfileRequest) (*v1.ChangeResponse, error)
 }
 
@@ -83,16 +103,42 @@ func NewLangfuseServiceClient(client *connect.Client) LangfuseServiceClient {
 	return &langfuseServiceClient{client: client}
 }
 
+// LangfuseServiceWatchClientStream is the client stream for the LangfuseService's Watch RPC.
+type LangfuseServiceWatchClientStream struct {
+	stream connect.ClientStream
+}
+
+// Receive returns the next response message from the server.
+func (s LangfuseServiceWatchClientStream) Receive() (*v1.StatusResponse, error) {
+	var res v1.StatusResponse
+	if err := s.stream.Receive(&res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+// Close releases the stream's resources. It is idempotent and is typically deferred to clean up a
+// stream abandoned before io.EOF.
+func (s LangfuseServiceWatchClientStream) Close() error {
+	return s.stream.Close()
+}
+
 // LangfuseServiceHandler is an implementation of the icebath.plugins.langfuse.v1.LangfuseService
 // service.
 type LangfuseServiceHandler interface {
 	// Returns Langfuse tracing configuration, destination details, and delivery statistics for a profile.
 	Status(context.Context, *v1.ProfileRequest) (*v1.StatusResponse, error)
-	// Enables or disables Langfuse tracing for a profile.
+	// Streams the Status answer for a profile: the answer at once, then the whole answer again each time it differs from the last one
+	// sent, at most once a second, when a batch is sent, refused, dropped, retried or spooled to disk, an observation is queued, a traced
+	// turn, subagent or helper call opens or closes, the export service starts or stops, or a langfuse setting changes.
+	Watch(context.Context, *v1.ProfileRequest, LangfuseServiceWatchServerStream) error
+	// Turns Langfuse trace export on or off for a profile. Turning it on needs a caller that may lower a protection, since it sends every
+	// turn off this computer.
 	Switch(context.Context, *v1.SwitchRequest) (*v1.ChangeResponse, error)
-	// Sends an empty test trace to verify connectivity and credentials for the profile's Langfuse endpoint.
-	Test(context.Context, *v1.ProfileRequest) (*v1.TestResponse, error)
-	// Immediately flushes all queued traces for a profile.
+	// Sends a content-free test trace to the profile's Langfuse project to prove the address and both keys. A request sent again with the
+	// same request_id gets the first answer and does nothing twice.
+	Test(context.Context, *v1.TestRequest) (*v1.TestResponse, error)
+	// Exports every queued and retrying observation of a profile at once.
 	Flush(context.Context, *v1.ProfileRequest) (*v1.ChangeResponse, error)
 }
 
@@ -102,10 +148,26 @@ func RegisterLangfuseServiceHandler(server *connect.Server, svc LangfuseServiceH
 	adapter := langfuseServiceHandler{svc: svc}
 	server.Register(
 		connect.Method{Spec: langfuseServiceStatusSpec(), Handler: adapter.status},
+		connect.Method{Spec: langfuseServiceWatchSpec(), Handler: adapter.watch},
 		connect.Method{Spec: langfuseServiceSwitchSpec(), Handler: adapter._switch},
 		connect.Method{Spec: langfuseServiceTestSpec(), Handler: adapter.test},
 		connect.Method{Spec: langfuseServiceFlushSpec(), Handler: adapter.flush},
 	)
+}
+
+// LangfuseServiceWatchServerStream is the server stream for the LangfuseService's Watch RPC.
+type LangfuseServiceWatchServerStream struct {
+	stream connect.ServerStream
+}
+
+// SendHeaders flushes the response headers without a message. The first Send does this implicitly.
+func (s LangfuseServiceWatchServerStream) SendHeaders() error {
+	return s.stream.SendHeaders()
+}
+
+// Send sends a response message to the client.
+func (s LangfuseServiceWatchServerStream) Send(res *v1.StatusResponse) error {
+	return s.stream.Send(res)
 }
 
 // UnimplementedLangfuseServiceHandler returns CodeUnimplemented from all methods.
@@ -115,11 +177,15 @@ func (UnimplementedLangfuseServiceHandler) Status(context.Context, *v1.ProfileRe
 	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.langfuse.v1.LangfuseService.Status is not implemented")
 }
 
+func (UnimplementedLangfuseServiceHandler) Watch(context.Context, *v1.ProfileRequest, LangfuseServiceWatchServerStream) error {
+	return connect.NewError(connect.CodeUnimplemented, "icebath.plugins.langfuse.v1.LangfuseService.Watch is not implemented")
+}
+
 func (UnimplementedLangfuseServiceHandler) Switch(context.Context, *v1.SwitchRequest) (*v1.ChangeResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.langfuse.v1.LangfuseService.Switch is not implemented")
 }
 
-func (UnimplementedLangfuseServiceHandler) Test(context.Context, *v1.ProfileRequest) (*v1.TestResponse, error) {
+func (UnimplementedLangfuseServiceHandler) Test(context.Context, *v1.TestRequest) (*v1.TestResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.langfuse.v1.LangfuseService.Test is not implemented")
 }
 
@@ -139,6 +205,14 @@ func (c *langfuseServiceClient) Status(ctx context.Context, req *v1.ProfileReque
 	return &res, nil
 }
 
+func (c *langfuseServiceClient) Watch(ctx context.Context, req *v1.ProfileRequest) (LangfuseServiceWatchClientStream, error) {
+	stream, err := c.client.CallServerStream(ctx, langfuseServiceWatchSpec(), req)
+	if err != nil {
+		return LangfuseServiceWatchClientStream{}, err
+	}
+	return LangfuseServiceWatchClientStream{stream: stream}, nil
+}
+
 func (c *langfuseServiceClient) Switch(ctx context.Context, req *v1.SwitchRequest) (*v1.ChangeResponse, error) {
 	var res v1.ChangeResponse
 	if err := c.client.CallUnary(ctx, langfuseServiceSwitchSpec(), req, &res); err != nil {
@@ -147,7 +221,7 @@ func (c *langfuseServiceClient) Switch(ctx context.Context, req *v1.SwitchReques
 	return &res, nil
 }
 
-func (c *langfuseServiceClient) Test(ctx context.Context, req *v1.ProfileRequest) (*v1.TestResponse, error) {
+func (c *langfuseServiceClient) Test(ctx context.Context, req *v1.TestRequest) (*v1.TestResponse, error) {
 	var res v1.TestResponse
 	if err := c.client.CallUnary(ctx, langfuseServiceTestSpec(), req, &res); err != nil {
 		return nil, err
@@ -177,6 +251,14 @@ func (h langfuseServiceHandler) status(ctx context.Context, _ connect.Spec, stre
 	return stream.Send(res)
 }
 
+func (h langfuseServiceHandler) watch(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.ProfileRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	return h.svc.Watch(ctx, &req, LangfuseServiceWatchServerStream{stream: stream})
+}
+
 func (h langfuseServiceHandler) _switch(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
 	var req v1.SwitchRequest
 	if err := stream.Receive(&req); err != nil {
@@ -190,7 +272,7 @@ func (h langfuseServiceHandler) _switch(ctx context.Context, _ connect.Spec, str
 }
 
 func (h langfuseServiceHandler) test(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
-	var req v1.ProfileRequest
+	var req v1.TestRequest
 	if err := stream.Receive(&req); err != nil {
 		return err
 	}

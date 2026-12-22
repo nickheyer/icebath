@@ -24,8 +24,8 @@ func setup(t *testing.T) (*config.Config, string) {
 	t.Setenv(config.ManagedDirEnv, filepath.Join(dir, "managed"))
 	t.Setenv(config.ManagedSystemEnv, "")
 	cfg := config.New(dir)
-	cfg.Register(config.Sections{{Key: "theme", Global: true, Title: "Theme", Settings: []config.Setting{
-		{Key: "theme.style", Title: "Style", Default: "dark"},
+	cfg.Register(config.Sections{{Key: "fleet", Global: true, Title: "Fleet", Settings: []config.Setting{
+		{Key: "fleet.region", Title: "Region", Default: "north"},
 	}}})
 	cfg.Register(config.Sections{{Key: "agent", Title: "Agent", Settings: []config.Setting{
 		{Key: "agent.model", Title: "Model", Default: "", Env: []string{"ICEBATH_TEST_MODEL"}},
@@ -55,7 +55,7 @@ func setup(t *testing.T) (*config.Config, string) {
 
 func TestScopes(t *testing.T) {
 	cfg, dir := setup(t)
-	if err := cfg.Set("theme.style", "light"); err != nil {
+	if err := cfg.Set("fleet.region", "south"); err != nil {
 		t.Fatal(err)
 	}
 	if err := cfg.Set("agent.max_turns", 5); err != nil {
@@ -63,10 +63,10 @@ func TestScopes(t *testing.T) {
 	}
 	shared, _ := os.ReadFile(filepath.Join(dir, "config.yaml"))
 	own, _ := os.ReadFile(filepath.Join(dir, "profiles", "default", "config.yaml"))
-	if !strings.Contains(string(shared), "style: light") || strings.Contains(string(shared), "max_turns") {
+	if !strings.Contains(string(shared), "region: south") || strings.Contains(string(shared), "max_turns") {
 		t.Fatalf("unexpected shared config:\n%s", shared)
 	}
-	if !strings.Contains(string(own), "max_turns: 5") || strings.Contains(string(own), "style") {
+	if !strings.Contains(string(own), "max_turns: 5") || strings.Contains(string(own), "region") {
 		t.Fatalf("unexpected profile config:\n%s", own)
 	}
 	if err := cfg.Use("work"); err != nil {
@@ -75,8 +75,8 @@ func TestScopes(t *testing.T) {
 	if got := cfg.GetInt("agent.max_turns"); got != 0 {
 		t.Fatalf("work profile max_turns = %d, want 0", got)
 	}
-	if got := cfg.GetString("theme.style"); got != "light" {
-		t.Fatalf("work profile theme.style = %q, want light", got)
+	if got := cfg.GetString("fleet.region"); got != "south" {
+		t.Fatalf("work profile fleet.region = %q, want south", got)
 	}
 }
 
@@ -916,13 +916,13 @@ func TestWithoutRefusesTextItCannotRead(t *testing.T) {
 			name: "root list",
 			raw:  "- api_key: plain\n",
 			want: "config.yaml in profile work contains a list instead of named settings, so it cannot be exported without its keys. " +
-				"Fix it under Settings files in /settings and export again.",
+				"Open it from /settings files, fix it and export again.",
 		},
 		{
 			name: "root scalar",
 			raw:  "plain\n",
 			want: "config.yaml in profile work contains plain text instead of named settings, so it cannot be exported without its keys. " +
-				"Fix it under Settings files in /settings and export again.",
+				"Open it from /settings files, fix it and export again.",
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1148,139 +1148,25 @@ func TestListSettingOptionsErrorNamesItemCapsAllowedAndSkipsToAList(t *testing.T
 	}
 }
 
-func TestKnownClientAndClientKinds(t *testing.T) {
-	want := []string{config.ClientDesktop, config.ClientWebapp, config.ClientTUI, config.ClientMobile, config.ClientCLI}
-	got := config.ClientKinds()
-	if !slices.Equal(got, want) {
-		t.Fatalf("ClientKinds() = %v, want %v", got, want)
-	}
-	// Mutating the returned slice does not affect subsequent calls.
-	got[0] = "changed"
-	if again := config.ClientKinds(); !slices.Equal(again, want) {
-		t.Fatalf("ClientKinds() after mutation = %v, want %v", again, want)
-	}
-	for _, kind := range want {
-		if !config.KnownClient(kind) {
-			t.Fatalf("KnownClient(%q) = false, want true", kind)
-		}
-	}
-	for _, bad := range []string{"", "TUI", "web", "browser", " tui "} {
-		if config.KnownClient(bad) {
-			t.Fatalf("KnownClient(%q) = true, want false", bad)
-		}
-	}
-}
-
-func TestEffectiveClientsAndAppliesToClient(t *testing.T) {
-	cfg, _ := setup(t)
-	cfg.Register(config.Sections{
-		{
-			Key:     "app",
-			Global:  true,
-			Title:   "App",
-			Clients: []string{config.ClientTUI},
-			Settings: []config.Setting{
-				{Key: "app.vim", Title: "Vim", Default: false},
-			},
-		},
-		{
-			Key:    "app.window",
-			Parent: "app",
-			Title:  "Behavior",
-			Settings: []config.Setting{
-				{Key: "app.window.timeout", Title: "Timeout", Default: 5},
-				{Key: "app.window.copy", Title: "Copy", Default: false, Clients: []string{config.ClientTUI}},
-			},
-		},
-		{
-			Key:     "pair",
-			Title:   "Pair",
-			Clients: []string{config.ClientTUI, config.ClientCLI},
-			Settings: []config.Setting{
-				{Key: "pair.both", Title: "Both", Default: ""},
-				{Key: "pair.only_tui", Title: "Only", Default: "", Clients: []string{config.ClientTUI}},
-			},
-		},
-	})
-
-	appSec, appVim, ok := cfg.Setting("app.vim")
-	if !ok {
-		t.Fatal("missing app.vim")
-	}
-	got := config.EffectiveClients(appSec, appVim)
-	if !slices.Equal(got, []string{config.ClientTUI}) {
-		t.Fatalf("EffectiveClients(app.vim) = %v, want [tui]", got)
-	}
-	got[0] = "mutated"
-	if again := config.EffectiveClients(appSec, appVim); !slices.Equal(again, []string{config.ClientTUI}) {
-		t.Fatalf("EffectiveClients mutated source slice: %v", again)
-	}
-
-	// Section.Clients never cascades from parent section app to child section app.window.
-	winSec, winTimeout, ok := cfg.Setting("app.window.timeout")
-	if !ok {
-		t.Fatal("missing app.window.timeout")
-	}
-	if clients := config.EffectiveClients(winSec, winTimeout); clients != nil {
-		t.Fatalf("EffectiveClients(app.window.timeout) = %v, want nil", clients)
-	}
-	_, winCopy, ok := cfg.Setting("app.window.copy")
-	if !ok {
-		t.Fatal("missing app.window.copy")
-	}
-	if clients := config.EffectiveClients(winSec, winCopy); !slices.Equal(clients, []string{config.ClientTUI}) {
-		t.Fatalf("EffectiveClients(app.window.copy) = %v, want [tui]", clients)
-	}
-
-	pairSec, pairBoth, ok := cfg.Setting("pair.both")
-	if !ok {
-		t.Fatal("missing pair.both")
-	}
-	if clients := config.EffectiveClients(pairSec, pairBoth); !slices.Equal(clients, []string{config.ClientTUI, config.ClientCLI}) {
-		t.Fatalf("EffectiveClients(pair.both) = %v, want [tui cli]", clients)
-	}
-	_, pairOnly, ok := cfg.Setting("pair.only_tui")
-	if !ok {
-		t.Fatal("missing pair.only_tui")
-	}
-	if clients := config.EffectiveClients(pairSec, pairOnly); !slices.Equal(clients, []string{config.ClientTUI}) {
-		t.Fatalf("EffectiveClients(pair.only_tui) = %v, want [tui]", clients)
-	}
-
-	if !config.AppliesToClient(nil, config.ClientWebapp) || !config.AppliesToClient(nil, "") {
-		t.Fatal("universal clients must apply to every client")
-	}
-	if !config.AppliesToClient([]string{config.ClientTUI}, "") {
-		t.Fatal("empty client filter must match client-restricted settings")
-	}
-	if !config.AppliesToClient([]string{config.ClientTUI, config.ClientCLI}, config.ClientCLI) {
-		t.Fatal("matching client was rejected")
-	}
-	if config.AppliesToClient([]string{config.ClientTUI}, config.ClientWebapp) {
-		t.Fatal("non-matching client was accepted")
-	}
-}
-
 func TestEffectiveScopeAndEffectiveSectionScope(t *testing.T) {
 	cfg, _ := setup(t)
 	cfg.Register(config.Sections{
 		{
-			Key:    "appearance",
+			Key:    "shared",
 			Global: true,
-			Title:  "Appearance",
-			Scope:  config.ScopeClient,
+			Title:  "Shared",
+			Scope:  config.ScopeGlobal,
 			Settings: []config.Setting{
-				{Key: "appearance.mode", Title: "Mode", Default: "auto"},
-				{Key: "appearance.server_flag", Title: "Server flag", Default: false, Scope: config.ScopeGlobal},
+				{Key: "shared.mode", Title: "Mode", Default: "auto"},
+				{Key: "shared.server_flag", Title: "Server flag", Default: false, Scope: config.ScopeGlobal},
 			},
 		},
 		{
-			Key:     "app",
-			Global:  true,
-			Title:   "App",
-			Clients: []string{config.ClientTUI},
+			Key:    "app",
+			Global: true,
+			Title:  "App",
 			Settings: []config.Setting{
-				{Key: "app.vim", Title: "Vim", Default: false},
+				{Key: "app.depth", Title: "Depth", Default: 2},
 			},
 		},
 		{
@@ -1289,13 +1175,12 @@ func TestEffectiveScopeAndEffectiveSectionScope(t *testing.T) {
 			Title:  "Behavior",
 			Settings: []config.Setting{
 				{Key: "app.window.timeout", Title: "Timeout", Default: 5},
-				{Key: "app.window.copy", Title: "Copy", Default: false, Clients: []string{config.ClientTUI}},
 			},
 		},
 		{
 			Key:   "display",
 			Title: "Display",
-			Scope: config.ScopeClient,
+			Scope: config.ScopeProfile,
 			Settings: []config.Setting{
 				{Key: "display.density", Title: "Density", Default: "normal"},
 				{Key: "display.interim", Title: "Interim", Default: true, Scope: config.ScopeProfile},
@@ -1306,23 +1191,20 @@ func TestEffectiveScopeAndEffectiveSectionScope(t *testing.T) {
 			Title: "Working",
 			Settings: []config.Setting{
 				{Key: "working.interim", Title: "Interim", Default: true},
-				{Key: "working.bell", Title: "Bell", Default: false, Clients: []string{config.ClientTUI}},
 			},
 		},
 	})
 
 	for key, want := range map[string]config.Scope{
-		"appearance.mode":        config.ScopeClient,
-		"appearance.server_flag": config.ScopeGlobal,
-		"app.vim":                config.ScopeClient,
-		"app.window.timeout":     config.ScopeGlobal,
-		"app.window.copy":        config.ScopeClient,
-		"display.density":        config.ScopeClient,
-		"display.interim":        config.ScopeProfile,
-		"working.interim":        config.ScopeProfile,
-		"working.bell":           config.ScopeClient,
-		"theme.style":            config.ScopeGlobal,
-		"agent.model":            config.ScopeProfile,
+		"shared.mode":        config.ScopeGlobal,
+		"shared.server_flag": config.ScopeGlobal,
+		"app.depth":          config.ScopeGlobal,
+		"app.window.timeout": config.ScopeGlobal,
+		"display.density":    config.ScopeProfile,
+		"display.interim":    config.ScopeProfile,
+		"working.interim":    config.ScopeProfile,
+		"fleet.region":       config.ScopeGlobal,
+		"agent.model":        config.ScopeProfile,
 	} {
 		sec, set, ok := cfg.Setting(key)
 		if !ok {
@@ -1334,12 +1216,12 @@ func TestEffectiveScopeAndEffectiveSectionScope(t *testing.T) {
 	}
 
 	for key, want := range map[string]config.Scope{
-		"appearance": config.ScopeClient,
-		"app":        config.ScopeClient,
+		"shared":     config.ScopeGlobal,
+		"app":        config.ScopeGlobal,
 		"app.window": config.ScopeGlobal,
-		"display":    config.ScopeClient,
+		"display":    config.ScopeProfile,
 		"working":    config.ScopeProfile,
-		"theme":      config.ScopeGlobal,
+		"fleet":      config.ScopeGlobal,
 		"agent":      config.ScopeProfile,
 	} {
 		sec, ok := cfg.Section(key)
@@ -1352,8 +1234,7 @@ func TestEffectiveScopeAndEffectiveSectionScope(t *testing.T) {
 	}
 
 	// Scope.String returns canonical names.
-	if config.ScopeUnset.String() != "" || config.ScopeProfile.String() != "profile" ||
-		config.ScopeGlobal.String() != "global" || config.ScopeClient.String() != "client" {
+	if config.ScopeUnset.String() != "" || config.ScopeProfile.String() != "profile" || config.ScopeGlobal.String() != "global" {
 		t.Fatal("unexpected Scope.String() output")
 	}
 
@@ -1436,33 +1317,8 @@ func TestEffectiveDomain(t *testing.T) {
 	}
 }
 
-func TestClientAndScopeValidation(t *testing.T) {
+func TestScopeValidation(t *testing.T) {
 	for name, sections := range map[string]config.Sections{
-		"unknown section client": {
-			{Key: "bad", Title: "Bad", Clients: []string{"unknown"}},
-		},
-		"duplicate section client": {
-			{Key: "bad", Title: "Bad", Clients: []string{config.ClientTUI, config.ClientTUI}},
-		},
-		"unknown setting client": {
-			{Key: "bad", Title: "Bad", Settings: []config.Setting{{Key: "bad.a", Title: "A", Default: "", Clients: []string{"other"}}}},
-		},
-		"duplicate setting client": {
-			{Key: "bad", Title: "Bad", Settings: []config.Setting{{Key: "bad.a", Title: "A", Default: "", Clients: []string{config.ClientCLI, config.ClientCLI}}}},
-		},
-		"setting client outside section": {
-			{Key: "bad", Title: "Bad", Clients: []string{config.ClientTUI}, Settings: []config.Setting{
-				{Key: "bad.a", Title: "A", Default: "", Clients: []string{config.ClientWebapp}},
-			}},
-		},
-		"entry field client outside setting": {
-			{Key: "bad", Title: "Bad", Settings: []config.Setting{
-				{Key: "bad.t", Title: "T", Default: map[string]any{}, Clients: []string{config.ClientTUI}, Entry: &config.Entry{
-					Noun:   "item",
-					Fields: []config.Setting{{Key: "x", Title: "X", Default: "", Clients: []string{config.ClientCLI}}},
-				}},
-			}},
-		},
 		"scope global on profile section": {
 			{Key: "bad", Title: "Bad", Scope: config.ScopeGlobal},
 		},
@@ -1485,6 +1341,17 @@ func TestClientAndScopeValidation(t *testing.T) {
 		"invalid setting scope": {
 			{Key: "bad", Title: "Bad", Settings: []config.Setting{{Key: "bad.a", Title: "A", Default: "", Scope: config.Scope(-1)}}},
 		},
+		"retired third scope": {
+			{Key: "bad", Title: "Bad", Scope: config.Scope(3)},
+		},
+		"invalid entry field scope": {
+			{Key: "bad", Title: "Bad", Settings: []config.Setting{
+				{Key: "bad.t", Title: "T", Default: map[string]any{}, Entry: &config.Entry{
+					Noun:   "item",
+					Fields: []config.Setting{{Key: "x", Title: "X", Default: "", Scope: config.Scope(7)}},
+				}},
+			}},
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			cfg, _ := setup(t)
@@ -1500,74 +1367,25 @@ func TestClientAndScopeValidation(t *testing.T) {
 	// Valid combinations succeed without panicking.
 	cfg, _ := setup(t)
 	cfg.Register(config.Sections{
-		{Key: "top", Title: "Top", Global: true, Scope: config.ScopeClient},
+		{Key: "top", Title: "Top", Global: true, Scope: config.ScopeGlobal},
 		{Key: "top.child", Parent: "top", Title: "Child", Settings: []config.Setting{
 			{Key: "top.child.timeout", Title: "Timeout", Default: 1, Scope: config.ScopeGlobal},
 		}},
-		{Key: "local", Title: "Local", Scope: config.ScopeClient, Clients: []string{config.ClientTUI, config.ClientCLI}, Settings: []config.Setting{
-			{Key: "local.tui_only", Title: "Only", Default: false, Clients: []string{config.ClientTUI}},
+		{Key: "local", Title: "Local", Scope: config.ScopeProfile, Settings: []config.Setting{
+			{Key: "local.only", Title: "Only", Default: false, Scope: config.ScopeProfile},
 		}},
 	})
 }
 
-func TestCheckFollowsShownWhenClientSuperset(t *testing.T) {
-	t.Run("valid supersets", func(t *testing.T) {
-		cfg, _ := setup(t)
-		cfg.Register(config.Sections{
-			{
-				Key:   "valid",
-				Title: "Valid",
-				Settings: []config.Setting{
-					{Key: "valid.all", Title: "All", Default: "on"},
-					{Key: "valid.sub_tui", Title: "Sub", Default: "", Clients: []string{config.ClientTUI},
-						ShownWhen: &config.When{Key: "valid.all", Is: []string{"on"}}},
-					{Key: "valid.pair", Title: "Pair", Default: "on", Clients: []string{config.ClientTUI, config.ClientCLI}},
-					{Key: "valid.sub_pair", Title: "Sub pair", Default: "", Clients: []string{config.ClientTUI},
-						ShownWhen: &config.When{Key: "valid.pair", Is: []string{"on"}}},
-				},
-			},
-		})
-		if err := cfg.CheckFollows(); err != nil {
-			t.Fatalf("CheckFollows() = %v, want nil", err)
-		}
-	})
-
-	for name, settings := range map[string][]config.Setting{
-		"universal depends on client-scoped": {
-			{Key: "bad.ctrl", Title: "Ctrl", Default: "on", Clients: []string{config.ClientTUI}},
-			{Key: "bad.dep", Title: "Dep", Default: "", ShownWhen: &config.When{Key: "bad.ctrl", Is: []string{"on"}}},
-		},
-		"disjoint client sets": {
-			{Key: "bad.ctrl", Title: "Ctrl", Default: "on", Clients: []string{config.ClientTUI}},
-			{Key: "bad.dep", Title: "Dep", Default: "", Clients: []string{config.ClientWebapp},
-				ShownWhen: &config.When{Key: "bad.ctrl", Is: []string{"on"}}},
-		},
-		"partial overlap missing cli": {
-			{Key: "bad.ctrl", Title: "Ctrl", Default: "on", Clients: []string{config.ClientTUI}},
-			{Key: "bad.dep", Title: "Dep", Default: "", Clients: []string{config.ClientTUI, config.ClientCLI},
-				ShownWhen: &config.When{Key: "bad.ctrl", Is: []string{"on"}}},
-		},
-	} {
-		t.Run(name, func(t *testing.T) {
-			cfg, _ := setup(t)
-			cfg.Register(config.Sections{{Key: "bad", Title: "Bad", Settings: settings}})
-			if err := cfg.CheckFollows(); err == nil {
-				t.Fatal("CheckFollows() = nil, want client superset error")
-			}
-		})
-	}
-}
-
-func TestExampleAnnotatesClientScopedSettings(t *testing.T) {
+func TestExampleDescribesEachSettingOfItsFile(t *testing.T) {
 	cfg, _ := setup(t)
 	cfg.Register(config.Sections{
 		{
-			Key:     "ui",
-			Global:  true,
-			Title:   "UI",
-			Clients: []string{config.ClientTUI},
+			Key:    "ui",
+			Global: true,
+			Title:  "UI",
 			Settings: []config.Setting{
-				{Key: "ui.vim", Title: "Vim mode", About: "Use modal editing.", Default: false},
+				{Key: "ui.depth", Title: "Depth", About: "How deep a scan goes.", Default: 2},
 			},
 		},
 		{
@@ -1575,7 +1393,6 @@ func TestExampleAnnotatesClientScopedSettings(t *testing.T) {
 			Title: "Mixed",
 			Settings: []config.Setting{
 				{Key: "mixed.all", Title: "Everywhere", About: "Applies everywhere.", Default: "ok"},
-				{Key: "mixed.term", Title: "Terminal", About: "Terminal setting.", Default: true, Clients: []string{config.ClientTUI, config.ClientCLI}},
 			},
 		},
 	})
@@ -1584,8 +1401,8 @@ func TestExampleAnnotatesClientScopedSettings(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Example(true): %v", err)
 	}
-	if !strings.Contains(string(globalOut), "# Applies to: tui.\n") {
-		t.Fatalf("global example missing tui annotation:\n%s", globalOut)
+	if !strings.Contains(string(globalOut), "# Depth: How deep a scan goes.\n") || strings.Contains(string(globalOut), "Everywhere") {
+		t.Fatalf("global example does not describe exactly the shared settings:\n%s", globalOut)
 	}
 
 	profileOut, err := cfg.Example(false)
@@ -1593,14 +1410,14 @@ func TestExampleAnnotatesClientScopedSettings(t *testing.T) {
 		t.Fatalf("Example(false): %v", err)
 	}
 	profileText := string(profileOut)
-	if !strings.Contains(profileText, "Language, time zone, and input preferences") {
-		t.Fatalf("profile example missing updated general section About:\n%s", profileText)
+	if !strings.Contains(profileText, "Language and time zone") {
+		t.Fatalf("profile example missing the general section About:\n%s", profileText)
 	}
-	if !strings.Contains(profileText, "# Applies to: tui, cli.\n") {
-		t.Fatalf("profile example missing tui, cli annotation:\n%s", profileText)
+	if !strings.Contains(profileText, "# Everywhere: Applies everywhere.\n") || strings.Contains(profileText, "# Depth:") {
+		t.Fatalf("profile example does not describe exactly the profile settings:\n%s", profileText)
 	}
-	if strings.Count(profileText, "# Applies to:") != 1 {
-		t.Fatalf("universal settings unexpectedly received Applies to annotation:\n%s", profileText)
+	if strings.Contains(profileText, "Applies to:") {
+		t.Fatalf("profile example names client kinds:\n%s", profileText)
 	}
 }
 
@@ -1628,7 +1445,8 @@ func TestDeclaredListsOptionsBeforeNames(t *testing.T) {
 		t.Fatalf("Declared(plain) = %+v, %v, want nothing and unrestricted", listed, restricted)
 	}
 	listed, restricted := config.Setting{Key: "demo.zone", Default: "", NamesOf: names}.Declared(cfg)
-	if restricted || len(listed) != 1 || listed[0] != (config.PickerOption{Value: "UTC", Title: "UTC", About: "UTC+00:00"}) {
+	if restricted || len(listed) != 1 || listed[0].Value != "UTC" || listed[0].Title != "UTC" ||
+		listed[0].About != "UTC+00:00" || listed[0].Group != "" || listed[0].Sets != nil {
 		t.Fatalf("Declared(names) = %+v, %v, want the one name and unrestricted", listed, restricted)
 	}
 	listed, restricted = config.Setting{Key: "demo.mode", Default: "dark", NamesOf: names, Options: config.Options(

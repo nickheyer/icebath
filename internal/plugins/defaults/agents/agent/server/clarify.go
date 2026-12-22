@@ -311,36 +311,43 @@ func questionsEvent(set *agentv1.Questions) *agentv1.WatchResponse {
 }
 
 // Answer locks one answer of a question batch (clarify.lock): answers stay editable until the last one settles the batch. A batch
-// that already stopped waiting is not an error, since its card can still be on screen when its wait ends: the response says it
-// expired and the client closes the card.
+// that already stopped waiting is not an error, since a client can still be showing it when its wait ends: the response says it
+// expired, so the client stops asking it. A request sent again with the same request ID gets the first answer.
 func (s *service) Answer(ctx context.Context, request *agentv1.AnswerRequest) (*agentv1.AnswerResponse, error) {
 	if request.GetId() == "" || request.GetQuestionId() == "" {
 		return nil, connect.NewError(connect.CodeInvalidArgument, "An answer names its question batch and the question it answers.")
 	}
-	r, err := s.agent.gate(ctx, request.GetProfile(), request.GetSessionId())
-	if err != nil {
-		return nil, err
-	}
-	remaining, err := s.agent.Answer(ctx, r.sessionID(), request.GetId(), request.GetQuestionId(), request.GetAnswer().GetValues())
-	var unknown *unknownQuestion
-	switch {
-	case errors.Is(err, errQuestionsGone):
-		return &agentv1.AnswerResponse{Expired: true}, nil
-	case errors.As(err, &unknown):
-		return nil, connect.NewError(connect.CodeInvalidArgument, err.Error())
-	case err != nil:
-		return nil, connect.NewError(connect.CodeFailedPrecondition, err.Error())
-	}
-	return &agentv1.AnswerResponse{Remaining: remaining}, nil
+	return once(ctx, s.agent, &s.keyed.answer, request.GetProfile(), request.GetRequestId(),
+		[]string{request.GetSessionId(), request.GetId(), request.GetQuestionId()}, func(ctx context.Context) (*agentv1.AnswerResponse, error) {
+			r, err := s.agent.gate(ctx, request.GetProfile(), request.GetSessionId())
+			if err != nil {
+				return nil, err
+			}
+			remaining, err := s.agent.Answer(ctx, r.sessionID(), request.GetId(), request.GetQuestionId(), request.GetAnswer().GetValues())
+			var unknown *unknownQuestion
+			switch {
+			case errors.Is(err, errQuestionsGone):
+				return &agentv1.AnswerResponse{Expired: true}, nil
+			case errors.As(err, &unknown):
+				return nil, connect.NewError(connect.CodeInvalidArgument, err.Error())
+			case err != nil:
+				return nil, connect.NewError(connect.CodeFailedPrecondition, err.Error())
+			}
+			return &agentv1.AnswerResponse{Remaining: remaining}, nil
+		})
 }
 
+// Dismiss ends a question batch with the answers given so far, once per request ID.
 func (s *service) Dismiss(ctx context.Context, request *agentv1.DismissRequest) (*agentv1.DismissResponse, error) {
-	r, err := s.agent.gate(ctx, request.GetProfile(), request.GetSessionId())
-	if err != nil {
-		return nil, err
-	}
-	if err := s.agent.Dismiss(ctx, r.sessionID(), request.GetId()); err != nil {
-		return nil, connect.NewError(connect.CodeFailedPrecondition, err.Error())
-	}
-	return &agentv1.DismissResponse{}, nil
+	return once(ctx, s.agent, &s.keyed.dismiss, request.GetProfile(), request.GetRequestId(), []string{request.GetSessionId(), request.GetId()},
+		func(ctx context.Context) (*agentv1.DismissResponse, error) {
+			r, err := s.agent.gate(ctx, request.GetProfile(), request.GetSessionId())
+			if err != nil {
+				return nil, err
+			}
+			if err := s.agent.Dismiss(ctx, r.sessionID(), request.GetId()); err != nil {
+				return nil, connect.NewError(connect.CodeFailedPrecondition, err.Error())
+			}
+			return &agentv1.DismissResponse{}, nil
+		})
 }

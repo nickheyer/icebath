@@ -103,7 +103,7 @@ func (a answer) err() error {
 // acquire returns the active Python worker, model name, cache hit status, and a release callback keeping the worker alive during use.
 func (k *kitten) acquire(ctx context.Context, job *speech.Job) (*speech.Worker, string, bool, func(), error) {
 	if !job.Provisioned(config.Extra) {
-		return nil, "", false, nil, speech.Absent("KittenTTS is not installed. Install it in Settings › Voice › Text to speech › KittenTTS.")
+		return nil, "", false, nil, speech.Absent("KittenTTS is not installed. Install it with /programs install " + config.Extra + ".")
 	}
 	name, err := model(ctx, job)
 	if err != nil {

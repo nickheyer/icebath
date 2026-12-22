@@ -1,14 +1,14 @@
 package logs
 
 import (
-	"bytes"
+	"bufio"
 	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
-	"os"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -16,8 +16,6 @@ import (
 	"unicode"
 
 	"github.com/rs/zerolog"
-
-	"github.com/nickheyer/icebath/v2/pkg/logx"
 )
 
 // Record represents a parsed log entry from either a JSON icebath log or a plain-text feature log.
@@ -264,274 +262,163 @@ func Since(words string, now time.Time) (time.Time, error) {
 		strconv.Quote(words))
 }
 
-// tailMost caps the bytes read from the end of one file when scanning for matching records.
-const tailMost = 64 << 20
+// Reading is what Tail read from a log.
+type Reading struct {
+	// Records are the last records that passed the filter, oldest first, and Cut is set when earlier records passed it too.
+	Records []Record
+	Cut     bool
+	// Components, Sessions and Levels are the distinct values among every record that passed the filter, the ones the count left out
+	// included: components and sessions sorted, levels from the least to the most severe.
+	Components, Sessions, Levels []string
+	// Ends holds a point for each path, after the last line read from it, where a follow of the log goes on.
+	Ends []Point
+}
 
-// tailFirst is the initial tail read size, quadrupled until count matching records are found.
-const tailFirst = 256 << 10
-
-// Tail returns up to count matching records from the ends of paths (up to ends) sorted by timestamp, and whether earlier matches were
-// truncated.
-func Tail(paths []string, ends []int64, filter Filter, count int) ([]Record, bool) {
+// Tail reads the logs at paths whole, each with up to keep of its rotated older files when older is set, and returns the last count
+// records that pass filter. Records of several paths are merged by time. The last line of a file counts only once a line break ends it,
+// or once the file has not grown for settled: a line still being written is left to a follow from the end point.
+func Tail(ctx context.Context, paths []string, keep int, older bool, filter Filter, count int) (Reading, error) {
+	count = max(count, 0)
+	read := Reading{Ends: make([]Point, len(paths))}
+	seen := choices{components: map[string]bool{}, sessions: map[string]bool{}, levels: map[string]bool{}}
+	passed := 0
 	var all []Record
-	cut := false
-	for i, at := range paths {
-		end := int64(-1)
-		if i < len(ends) {
-			end = ends[i]
+	for i, path := range paths {
+		kept, n, end, err := tailOne(ctx, path, keep, older, filter, count, seen)
+		if err != nil {
+			return Reading{}, err
 		}
-		records, more := tail(at, end, filter, count)
-		all, cut = append(all, records...), cut || more
+		all, passed, read.Ends[i] = append(all, kept...), passed+n, end
 	}
 	if len(paths) > 1 {
 		slices.SortStableFunc(all, func(a, b Record) int { return a.Time.Compare(b.Time) })
 	}
-	if len(all) > count {
-		all, cut = all[len(all)-count:], true
+	read.Records = all[max(len(all)-count, 0):]
+	read.Cut = passed > len(read.Records)
+	read.Components, read.Sessions = slices.Sorted(maps.Keys(seen.components)), slices.Sorted(maps.Keys(seen.sessions))
+	for _, level := range weights {
+		if seen.levels[level] {
+			read.Levels = append(read.Levels, level)
+		}
 	}
-	return all, cut
+	return read, nil
 }
 
-// tail returns up to count matching records from path up to end (or file size if negative), and whether earlier records were omitted.
-func tail(path string, end int64, filter Filter, count int) ([]Record, bool) {
-	f, err := logx.Open(path)
-	if err != nil {
-		return nil, false
+// choices gathers the distinct components, sessions and levels of the records a read passed.
+type choices struct {
+	components, sessions, levels map[string]bool
+}
+
+// add counts the values of record among the choices.
+func (c choices) add(record Record) {
+	if record.Component != "" {
+		c.components[record.Component] = true
 	}
-	defer f.Close()
-	info, err := f.Stat()
-	if err != nil {
-		return nil, false
+	if record.Session != "" {
+		c.sessions[record.Session] = true
 	}
-	if end < 0 || end > info.Size() {
-		end = info.Size()
+	if record.Level != "" {
+		c.levels[record.Level] = true
 	}
-	for window := int64(tailFirst); ; window *= 4 {
-		start := max(end-window, 0)
-		data := make([]byte, end-start)
-		n, err := f.ReadAt(data, start)
+}
+
+// tailOne reads one path for Tail: its rotated older files, oldest first, when older is set, then the file at the path. It returns the
+// last count records that passed, how many passed in all, and the point after the last line read.
+func tailOne(ctx context.Context, path string, keep int, older bool, filter Filter, count int, seen choices) ([]Record, int, Point, error) {
+	// The end point of an empty file at the path is the end of the newest rotated file, whose mark names the file rotated before it.
+	keep = max(keep, 0)
+	most := 2
+	if older {
+		most = max(keep, most)
+	}
+	links := openChain(path, most)
+	defer closeLinks(links)
+	backups := links
+	var live *link
+	if len(links) > 0 && links[0].live {
+		live, backups = &links[0], links[1:]
+	}
+	var kept []Record
+	passed := 0
+	take := func(record Record) {
+		// Unstamped lines are left out when a level or a time narrows the read.
+		if record.Time.IsZero() && (filter.Level != "" || !filter.Since.IsZero()) || !filter.Pass(record) {
+			return
+		}
+		passed++
+		seen.add(record)
+		if kept = append(kept, record); len(kept) > 2*count {
+			kept = slices.Clone(kept[len(kept)-count:])
+		}
+	}
+	if older {
+		for _, l := range slices.Backward(backups[:min(keep, len(backups))]) {
+			if err := scan(ctx, l.f, l.size, take); err != nil {
+				return nil, 0, Point{}, err
+			}
+		}
+	}
+	at := int64(0)
+	if live != nil {
+		at = settledEnd(*live)
+		if err := scan(ctx, live.f, at, take); err != nil {
+			return nil, 0, Point{}, err
+		}
+	}
+	if at == 0 {
+		end, err := endOf(backups)
+		return kept[max(len(kept)-count, 0):], passed, end, err
+	}
+	var prior []byte
+	if len(backups) > 0 {
+		var err error
+		if prior, err = firstLine(backups[0].f, backups[0].size); err != nil {
+			return nil, 0, Point{}, err
+		}
+	}
+	mark, err := markAt(live.f, at, prior)
+	return kept[max(len(kept)-count, 0):], passed, Point{Offset: at, Mark: mark}, err
+}
+
+// scanCheck is how many lines scan reads between two looks at whether its context ended.
+const scanCheck = 4096
+
+// scan reads the first size bytes of f line by line and calls each with every record they hold, the lines that start no record folded
+// into the stamped record before them. A blank line that continues no record is left out. The last line counts though no line break ends
+// it.
+func scan(ctx context.Context, f io.ReaderAt, size int64, each func(Record)) error {
+	read := bufio.NewReaderSize(io.NewSectionReader(f, 0, size), 64<<10)
+	var last Record
+	held := false
+	for n := 0; ; n++ {
+		if n%scanCheck == 0 && ctx.Err() != nil {
+			return ctx.Err()
+		}
+		line, err := read.ReadString('\n')
 		if err != nil && !errors.Is(err, io.EOF) {
-			return nil, false
+			return err
 		}
-		data = data[:n]
-		if start > 0 {
-			// Discard the partial first line when seeking mid-file.
-			if at := bytes.IndexByte(data, '\n'); at >= 0 {
-				data = data[at+1:]
-			} else {
-				data = nil
+		if line = strings.TrimSuffix(strings.TrimSuffix(line, "\n"), "\r"); line != "" {
+			line = strings.ToValidUTF8(line, "�")
+			record, starts := Parse(line)
+			switch {
+			case !starts && held && !last.Time.IsZero():
+				last.Text += "\n" + line
+				last.Message += "\n" + line
+			case strings.TrimSpace(line) == "":
+			default:
+				if held {
+					each(last)
+				}
+				last, held = record, true
 			}
 		}
-		var passed []Record
-		for _, record := range records(string(bytes.ToValidUTF8(data, []byte("�")))) {
-			// Skip unstamped continuation or plain lines when filtering by level or timestamp.
-			if record.Time.IsZero() && (filter.Level != "" || !filter.Since.IsZero()) {
-				continue
-			}
-			if filter.Pass(record) {
-				passed = append(passed, record)
-			}
-		}
-		if len(passed) >= count || start == 0 || window >= tailMost {
-			return passed[max(len(passed)-count, 0):], len(passed) > count || start > 0
-		}
-	}
-}
-
-// records parses lines into records, folding unstamped continuation lines into the preceding timestamped record.
-func records(text string) []Record {
-	var out []Record
-	for _, line := range strings.Split(text, "\n") {
-		if line = strings.TrimSuffix(line, "\r"); line == "" {
-			continue
-		}
-		record, starts := Parse(line)
-		if !starts && len(out) > 0 && !out[len(out)-1].Time.IsZero() {
-			last := &out[len(out)-1]
-			last.Text += "\n" + line
-			last.Message += "\n" + line
-			continue
-		}
-		out = append(out, record)
-	}
-	return out
-}
-
-// Ends returns the current byte size of each file in paths for resuming with Follow.
-func Ends(paths []string) []int64 {
-	out := make([]int64, len(paths))
-	for i, at := range paths {
-		if info, err := os.Stat(at); err == nil {
-			out[i] = info.Size()
-		}
-	}
-	return out
-}
-
-// followEvery is the polling interval when following log files.
-const followEvery = 300 * time.Millisecond
-
-// Follow tails paths starting at offsets, calling send with matching new records until ctx cancels or send returns an error.
-// Rotated or truncated files are reopened and read from offset 0.
-func Follow(ctx context.Context, paths []string, offsets []int64, filter Filter, send func(records []Record, offsets []int64) error) error {
-	followers := make([]*follower, len(paths))
-	for i, at := range paths {
-		followers[i] = &follower{path: at, offset: -1, filter: filter}
-		if i < len(offsets) {
-			followers[i].offset = offsets[i]
-		}
-	}
-	defer func() {
-		for _, f := range followers {
-			f.close()
-		}
-	}()
-	tick := time.NewTicker(followEvery)
-	defer tick.Stop()
-	for {
-		var found []Record
-		for _, f := range followers {
-			found = append(found, f.poll()...)
-		}
-		if len(found) > 0 {
-			if len(followers) > 1 {
-				slices.SortStableFunc(found, func(a, b Record) int { return a.Time.Compare(b.Time) })
-			}
-			at := make([]int64, len(followers))
-			for i, f := range followers {
-				at[i] = f.offset - int64(len(f.pending))
-			}
-			if err := send(found, at); err != nil {
-				return err
-			}
-		}
-		select {
-		case <-ctx.Done():
-			return nil
-		case <-tick.C:
-		}
-	}
-}
-
-// lastKept is the number of trailing bytes remembered before f.offset to detect file truncation and rewrite.
-const lastKept = 64
-
-// follower tracks tailing state for one log file across polls, including partial lines and continuation filter inheritance.
-type follower struct {
-	path    string
-	f       *os.File
-	at      os.FileInfo
-	offset  int64
-	last    []byte
-	pending []byte
-	filter  Filter
-	started bool
-	carry   bool
-}
-
-// holds verifies the bytes immediately preceding f.offset match f.last to detect truncation followed by new writes.
-func (f *follower) holds() bool {
-	if len(f.last) == 0 {
-		return true
-	}
-	start := f.offset - int64(len(f.last))
-	if start < 0 {
-		return false
-	}
-	now := make([]byte, len(f.last))
-	n, err := f.f.ReadAt(now, start)
-	return n == len(now) && (err == nil || errors.Is(err, io.EOF)) && bytes.Equal(now, f.last)
-}
-
-// poll reads newly appended matching records from f, resetting on truncation or reopening after file rotation.
-func (f *follower) poll() []Record {
-	if f.f == nil {
-		opened, err := logx.Open(f.path)
 		if err != nil {
-			return nil
-		}
-		info, err := opened.Stat()
-		if err != nil {
-			opened.Close()
-			return nil
-		}
-		f.f, f.at = opened, info
-		switch {
-		case f.offset < 0:
-			f.offset = info.Size()
-		case f.offset > info.Size():
-			f.reset()
+			break
 		}
 	}
-	// Reset to offset 0 if the file shrank or its content prior to offset changed.
-	if info, err := f.f.Stat(); err == nil && info.Size() < f.offset || !f.holds() {
-		f.reset()
+	if held {
+		each(last)
 	}
-	out := f.read()
-	if now, err := os.Stat(f.path); err == nil && !os.SameFile(now, f.at) {
-		f.close()
-		f.reset()
-		if opened, err := logx.Open(f.path); err == nil {
-			if info, err := opened.Stat(); err == nil {
-				f.f, f.at = opened, info
-				out = append(out, f.read()...)
-			} else {
-				opened.Close()
-			}
-		}
-	}
-	return out
-}
-
-// read reads complete new lines beyond f.offset and returns those matching f.filter.
-func (f *follower) read() []Record {
-	data, err := io.ReadAll(io.NewSectionReader(f.f, f.offset, 1<<62))
-	if err != nil || len(data) == 0 {
-		return nil
-	}
-	f.offset += int64(len(data))
-	// Keep the last lastKept bytes up to the new offset for truncation detection.
-	last := append(slices.Clone(f.last), data...)
-	f.last = slices.Clone(last[max(len(last)-lastKept, 0):])
-	data = append(f.pending, data...)
-	at := bytes.LastIndexByte(data, '\n')
-	if at < 0 {
-		f.pending = data
-		return nil
-	}
-	f.pending = slices.Clone(data[at+1:])
-	var out []Record
-	for _, line := range strings.Split(string(bytes.ToValidUTF8(data[:at], []byte("�"))), "\n") {
-		if line = strings.TrimSuffix(line, "\r"); line == "" {
-			continue
-		}
-		record, starts := Parse(line)
-		keep := false
-		switch {
-		case starts:
-			f.started, f.carry = true, f.filter.Pass(record)
-			keep = f.carry
-		case f.started:
-			keep = f.carry
-		default:
-			// Unstamped lines without a prior stamped record pass only when no level or time filter is set.
-			keep = f.filter.Level == "" && f.filter.Since.IsZero() && f.filter.Pass(record)
-		}
-		if keep {
-			out = append(out, record)
-		}
-	}
-	return out
-}
-
-func (f *follower) reset() {
-	f.offset, f.last, f.pending = 0, nil, nil
-	f.started, f.carry = false, false
-}
-
-func (f *follower) close() {
-	if f.f != nil {
-		f.f.Close()
-		f.f, f.at = nil, nil
-	}
+	return nil
 }

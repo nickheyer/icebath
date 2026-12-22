@@ -33,7 +33,7 @@ var broad = []struct {
 	{windows.WinAnonymousSid, "anonymous network users"},
 }
 
-// others inspects the DACL on path for broad read or write access; a nil DACL grants full access to everyone.
+// others inspects the DACL on path for broad read or write access. A nil DACL grants full access to everyone.
 func others(path string, info os.FileInfo) (Reach, error) {
 	return granted(path, readRights, writeRights)
 }

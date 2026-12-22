@@ -60,7 +60,7 @@ func (c capturer) Capture(task string) (*browser.Captured, error) {
 	return c.r.supervisors.capture(task)
 }
 
-// Browser exposes the browser plugin host interface for /browser and icebath browser.
+// Browser exposes the browser plugin host interface the browser service and /browser run.
 type Browser struct{ r *registrant }
 
 func Register(registry *tools.Registry, stores *sessionstore.Registry, profiles *profile.Registry, cfg *config.Config, host *browser.Browser,
@@ -131,6 +131,7 @@ func (r *registrant) Tools() []tools.Def {
 			// Advertised only when the user's own browser profile is on offer.
 			Accepts: []string{"local"},
 			Handler: r.execute,
+			Returns: execReturns(),
 			Check:   func(env *tools.Env) bool { return r.hostExecBlocked(env.Config) == "" },
 			Lacks:   func(env *tools.Env) string { return r.hostExecBlocked(env.Config) },
 			// Scripts mutate page state and may fail or time out during normal use.
@@ -162,6 +163,7 @@ func (r *registrant) Tools() []tools.Def {
 			Schema:    cdpSchema(),
 			Fit:       fitCDP,
 			Handler:   r.cdp,
+			Returns:   cdpReturns(),
 			Check:     attached,
 			Lacks:     unattached,
 			Untrusted: true,
@@ -179,6 +181,7 @@ func (r *registrant) Tools() []tools.Def {
 			Interactive: true,
 			Schema:      dialogSchema(),
 			Handler:     r.dialog,
+			Returns:     dialogReturns(),
 			Check:       attached,
 			Lacks:       unattached,
 			Effect:      tools.Mutates,
@@ -198,6 +201,7 @@ func (r *registrant) Tools() []tools.Def {
 			Dynamic: r.vaultSchema,
 			Fit:     fitVault,
 			Handler: r.vaultTool,
+			Returns: vaultReturns(),
 			Effect:  tools.Mutates,
 			Search:  tools.Rare,
 			Live:    true,
@@ -205,6 +209,104 @@ func (r *registrant) Tools() []tools.Def {
 			Starts: true,
 		},
 	}
+}
+
+// execReturns is the shape of a browser_exec result, in the order exec.go writes it.
+func execReturns() map[string]any {
+	return tools.Returned("", []string{"success"}, map[string]any{
+		"success":                  tools.Property("boolean", "True when the script ran to its end."),
+		"exit_code":                tools.Property("integer", "Exit code of the script."),
+		"output":                   tools.Property("string", "What the script printed, with secrets masked."),
+		"workspace":                tools.Property("string", "Folder the script ran in, whose files stay between calls."),
+		"session":                  tools.Property("string", "Browser session the script used."),
+		"real_profile_unavailable": tools.Property("string", "Why the person's own browser profile could not be used."),
+		"stderr":                   tools.Property("string", "What the script wrote to its error stream."),
+		"screenshot_path":          tools.SavedFile("Screenshot the script took."),
+		"native_vision":            tools.Property("boolean", "True when the screenshot is attached for the model to look at."),
+		"error":                    tools.Property("string", "Why the script did not run."),
+		"code":                     tools.Property("string", "Code of a refusal, such as human_has_control."),
+	})
+}
+
+// cdpReturns is the shape of a browser_cdp result: the Chrome DevTools method called and what it answered.
+func cdpReturns() map[string]any {
+	return tools.Returned("", []string{"success"}, map[string]any{
+		"success":    tools.Property("boolean", "True when the browser answered."),
+		"method":     tools.Property("string", "DevTools method called."),
+		"result":     map[string]any{"description": "The browser's answer as it sent it, with secrets and binary data masked."},
+		"target_id":  tools.Property("string", "Target the method was sent to."),
+		"frame_id":   tools.Property("string", "Frame the method was sent to."),
+		"session_id": tools.Property("string", "DevTools session the method was sent in."),
+		"error":      tools.Property("string", "Why the method was not called or failed."),
+		"cdp_docs":   tools.Property("string", "Where the DevTools methods are documented."),
+		"code":       tools.Property("string", "Code of a refusal, such as human_has_control."),
+	})
+}
+
+// dialogReturns is the shape of a browser_dialog result: the dialog the page showed and what was done with it.
+func dialogReturns() map[string]any {
+	return tools.Returned("", []string{"success"}, map[string]any{
+		"success": tools.Property("boolean", "True when the dialog was handled."),
+		"action":  tools.Property("string", "What was done with the dialog: accept or dismiss."),
+		"dialog":  map[string]any{"type": "object", "description": "The dialog the page showed."},
+		"error":   tools.Property("string", "Why it was not handled."),
+		"code":    tools.Property("string", "Code of a refusal, such as human_has_control."),
+	})
+}
+
+// vaultReturns is the shape of a browser_vault result: the saved logins, cards and addresses as handles and the password managers that
+// are locked, what unlocking, saving a login, entering a code or filling did, or why it was refused. No secret is ever in it.
+func vaultReturns() map[string]any {
+	texts := map[string]any{"type": "array", "items": map[string]any{"type": "string"}}
+	item := tools.Returned("", []string{"handle", "backend", "label", "kind", "origin", "available"}, map[string]any{
+		"handle":          tools.Property("string", "Handle the fill action takes."),
+		"backend":         tools.Property("string", "Password manager the item is in."),
+		"label":           tools.Property("string", "Name of the item."),
+		"kind":            tools.Property("string", "Login, card or address."),
+		"origin":          map[string]any{"type": []any{"string", "null"}, "description": "Site the item is for."},
+		"available":       tools.Property("boolean", "True when the item can be filled."),
+		"allowed_origins": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Sites it may fill."},
+		"two_factor":      tools.Property("string", "How a second factor is given."),
+		"identifier":      tools.Property("string", "Login identifier, never the password."),
+		"identifier_type": tools.Property("string", "Kind of identifier."),
+	})
+	manager := func(last, description string) map[string]any {
+		return tools.Returned("", []string{"backend", "display_name", last}, map[string]any{
+			"backend":      tools.Property("string", "Password manager."),
+			"display_name": tools.Property("string", "Name of the password manager."),
+			last:           tools.Property("string", description),
+		})
+	}
+	return tools.Returned("", []string{"success"}, map[string]any{
+		"success":           tools.Property("boolean", "True when the action was done."),
+		"error_type":        tools.Property("string", "Kind of failure, such as origin_mismatch or unlock_cancelled."),
+		"error":             tools.Property("string", "Why the action was not done."),
+		"code":              tools.Property("string", "Code of a refusal, such as human_has_control."),
+		"handle":            tools.Property("string", "Handle of the login saved."),
+		"backend":           tools.Property("string", "Password manager acted on."),
+		"display_name":      tools.Property("string", "Name of the password manager."),
+		"already_unlocked":  tools.Property("boolean", "True when the password manager was unlocked already."),
+		"kind":              tools.Property("string", "Kind of item filled."),
+		"items":             map[string]any{"type": "array", "items": item, "description": "Items that can be filled, for the list action."},
+		"locked":            map[string]any{"type": "array", "items": manager("unlock", "How to unlock it."), "description": "Password managers that are locked."},
+		"errors":            map[string]any{"type": "array", "items": manager("error", "Why its items could not be listed."), "description": "Password managers whose items could not be listed."},
+		"hint":              tools.Property("string", "What to do when nothing is saved."),
+		"filled_fields":     tools.Property("integer", "Number of fields filled."),
+		"origin":            tools.Property("string", "Site the page is on."),
+		"identifier":        tools.Property("string", "Login identifier saved, never the password."),
+		"identifier_type":   tools.Property("string", "Kind of identifier."),
+		"identifier_filled": tools.Property("boolean", "True when the login identifier was filled as well as the password."),
+		"fill":              map[string]any{"type": "object", "description": "What filling the saved login did, as the fill action answers."},
+		"source":            tools.Property("string", "Where a one-time code came from: user, or the password manager."),
+		"fields":            texts,
+		"next":              tools.Property("string", "What to do next."),
+	})
+}
+
+// SavedFolders names the folders of the profile browser_exec saves screenshots and script files in, which a result's screenshot_path
+// names: the workspace every task's scripts run in and the helper's own scratch folder.
+func (r *registrant) SavedFolders() []string {
+	return []string{"cache/browser-use/workspace", "cache/browser-use/tmp"}
 }
 
 // Ended tears down task browsers at turn end unless browser.headed keeps the window visible.
@@ -275,8 +377,8 @@ func (r *registrant) Groups() []tools.Group {
 		Link: &tools.GroupLink{
 			ConfigSection: browserconfig.Key,
 			Label:         "Browser",
-			Guidance:      "Manage browser settings in /browser.",
-			SlashCommand:  "browser",
+			Guidance:      "Change browser settings with /settings " + browserconfig.Key + ", and connect your own browser with /browser.",
+			SlashCommand:  "settings " + browserconfig.Key,
 		},
 	}}
 }

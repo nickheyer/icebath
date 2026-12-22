@@ -277,8 +277,8 @@ func (l landers) planModel(ctx context.Context, cfg *config.Config, thing migrat
 	var notes []string
 	if id == "" {
 		target = named(strs.Filled(spec.DisplayName, spec.Name), v.Name)
-		notes = append(notes, "Requires the "+strs.Filled(spec.DisplayName, spec.Name)+" provider (included in this import or added on "+
-			"the Providers page).")
+		notes = append(notes, "Requires the "+strs.Filled(spec.DisplayName, spec.Name)+" provider (included in this import or added with "+
+			"/providers).")
 	}
 	if note != "" {
 		notes = append(notes, note)
@@ -309,7 +309,7 @@ func (l landers) landModel(ctx context.Context, cfg *config.Config, thing migrat
 		case why != "":
 			return migrate.Landed{}, errors.New(why)
 		case found == "":
-			return migrate.Landed{}, fmt.Errorf("The profile has no %s provider. Add the provider on the Providers page, then import this again.",
+			return migrate.Landed{}, fmt.Errorf("The profile has no %s provider. Add the provider with /providers, then import this again.",
 				strs.Filled(spec.DisplayName, spec.Name))
 		}
 		id = landing(cfg, v, found)

@@ -3,6 +3,8 @@ package server
 import (
 	"cmp"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"strings"
@@ -10,6 +12,7 @@ import (
 	"connectrpc.com/connect/v2"
 	"github.com/rs/zerolog/log"
 	"github.com/spf13/cast"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/nickheyer/icebath/v2/internal/approvals"
 	"github.com/nickheyer/icebath/v2/internal/config"
@@ -29,12 +32,28 @@ type service struct {
 	sessions  *sessions.Sessions
 	terminal  *terminal.Terminal
 	tools     *tools.Registry
+	// Answers of the allowlist changes that carried a request ID, for the same request sent again
+	allowed    server.Receipts[*approvalsv1.AllowResponse]
+	disallowed server.Receipts[*approvalsv1.DisallowResponse]
+	replaced   server.Receipts[*approvalsv1.ChangeResponse]
 }
 
+// requested is the scope a request ID is kept under: the profile the request acts for and everything the request says, so the same ID
+// sent with another request is another request.
+func requested(profile string, request proto.Message) string {
+	// A request a handler was given decoded from the wire marshals again without fail.
+	data, _ := proto.MarshalOptions{Deterministic: true}.Marshal(request)
+	sum := sha256.Sum256(data)
+	return profile + "\x00" + hex.EncodeToString(sum[:])
+}
+
+// Register mounts the approvals service and hands the words of /approvals it answers to the approvals host.
 func Register(host *server.Server, a *approvals.Approvals, cfg *config.Config, s *sessions.Sessions, tm *terminal.Terminal, toolset *tools.Registry) {
 	a.Risky(toolset.Risks)
 	service := &service{approvals: a, config: cfg, sessions: s, terminal: tm, tools: toolset}
 	a.OnMode(service.keepMode)
+	// The agent's /approvals routes its allowlist, suggestion and check words to the service's verbs.
+	a.Answering(&Verbs{s: service})
 	host.Register(service)
 }
 
@@ -81,17 +100,37 @@ func (s *service) Test(ctx context.Context, request *approvalsv1.TestRequest) (*
 	if err != nil {
 		return nil, err
 	}
-	backend, found := s.terminal.Named(cfg, request.GetBackend())
-	if request.GetBackend() == "" {
-		if backend, err = s.terminal.Configured(cfg); err != nil {
+	if id := request.GetSession(); id != "" {
+		if err := s.owned(ctx, request.GetProfile(), id); err != nil {
+			return nil, err
+		}
+	}
+	return s.test(cfg, request.GetSession(), request.GetCommand(), request.GetBackend())
+}
+
+// test evaluates command for session id of cfg ("" for the profile's mode) on the backend named backend, or on the configured one when
+// backend is empty.
+func (s *service) test(cfg *config.Config, id, command, backend string) (*approvalsv1.TestResponse, error) {
+	if strings.TrimSpace(command) == "" {
+		return nil, connect.NewError(connect.CodeInvalidArgument, "Give the command to test.")
+	}
+	chosen, found := s.terminal.Named(cfg, backend)
+	if backend == "" {
+		var err error
+		if chosen, err = s.terminal.Configured(cfg); err != nil {
 			return nil, connect.NewError(connect.CodeFailedPrecondition, err.Error())
 		}
 	} else if !found {
-		return nil, connect.NewError(connect.CodeInvalidArgument, `Unknown command backend "`+request.GetBackend()+`". Use a configured backend such as local or docker.`)
+		var names []string
+		for _, known := range s.terminal.Of(cfg) {
+			names = append(names, known.Name)
+		}
+		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Sprintf("There is no command backend named %s. Name %s.",
+			strs.Typed(backend), strs.Or(names)))
 	}
-	e := s.approvals.Evaluate(cfg, "", request.GetCommand(), backend.Name, backend.Isolated)
-	return &approvalsv1.TestResponse{Command: e.Command, Backend: e.Backend, Verdict: e.Verdict, ExitCode: int32(e.Code), Rule: e.Rule,
-		Detail: e.Detail, Variants: e.Variants}, nil
+	e := s.approvals.Evaluate(cfg, id, command, chosen.Name, chosen.Isolated)
+	return &approvalsv1.TestResponse{Command: e.Command, Backend: e.Backend, Verdict: e.Verdict, Rule: e.Rule, Detail: e.Detail,
+		Variants: e.Variants, BackendTitle: cmp.Or(chosen.Title, chosen.Name), Isolated: chosen.Isolated}, nil
 }
 
 func (s *service) Suggest(ctx context.Context, request *approvalsv1.SuggestRequest) (*approvalsv1.SuggestResponse, error) {
@@ -99,25 +138,37 @@ func (s *service) Suggest(ctx context.Context, request *approvalsv1.SuggestReque
 	if err != nil {
 		return nil, err
 	}
-	name := cmp.Or(request.GetStore(), cfg.GetString(sessionsconfig.Store))
-	store, err := s.sessions.Store(name)
+	days := approvals.SuggestDays
+	if request.Days != nil {
+		days = int(request.GetDays())
+	}
+	return s.suggest(ctx, cfg, request.GetStore(), days, int(request.GetMinCount()), int(request.GetLimit()))
+}
+
+// suggest proposes allowlist entries for cfg from the session store named store (the profile's own when empty), reading days of
+// history (0 for all of it). least and limit default to SuggestLeast and SuggestLimit when 0.
+func (s *service) suggest(ctx context.Context, cfg *config.Config, store string, days, least, limit int) (*approvalsv1.SuggestResponse,
+	error) {
+	if days < 0 || least < 0 || limit < 0 {
+		return nil, connect.NewError(connect.CodeInvalidArgument, "Days, the least number of approvals and the limit cannot be negative.")
+	}
+	least, limit = cmp.Or(least, approvals.SuggestLeast), cmp.Or(limit, approvals.SuggestLimit)
+	name := cmp.Or(store, cfg.GetString(sessionsconfig.Store))
+	held, err := s.sessions.Store(name)
 	if err != nil {
 		// Report the raw configured expression rather than its expanded env value.
-		if written := cast.ToString(cfg.Written(sessionsconfig.Store)); request.GetStore() == "" && written != name {
+		if written := cast.ToString(cfg.Written(sessionsconfig.Store)); store == "" && written != name {
 			return nil, connect.NewError(connect.CodeNotFound, "Unknown session store "+strings.TrimSpace(written)+". "+
 				"Select one under Storage in Session storage.")
 		}
 		return nil, connect.NewError(connect.CodeNotFound, err.Error())
 	}
-	days := 90
-	if request.Days != nil {
-		days = int(request.GetDays())
-	}
-	proposals, err := s.approvals.Suggest(ctx, cfg, store, s.tools.Tools(), days, cmp.Or(int(request.GetMinCount()), 2), cmp.Or(int(request.GetLimit()), 20))
+	proposals, err := s.approvals.Suggest(ctx, cfg, held, s.tools.Tools(), days, least, limit)
 	if err != nil {
 		return nil, err
 	}
-	response := &approvalsv1.SuggestResponse{Days: int32(days), Allowed: int32(s.approvals.Count(cfg))}
+	response := &approvalsv1.SuggestResponse{Days: int32(days), Allowed: int32(s.approvals.Count(cfg)), MinCount: int32(least),
+		Limit: int32(limit)}
 	for _, p := range proposals {
 		response.Proposals = append(response.Proposals, &approvalsv1.Proposal{Pattern: p.Pattern, Kind: p.Kind, Count: int32(p.Count), Classes: p.Classes,
 			Examples: p.Examples})
@@ -130,22 +181,37 @@ func (s *service) List(ctx context.Context, request *approvalsv1.ListRequest) (*
 	if err != nil {
 		return nil, err
 	}
+	id := request.GetSession()
+	if id != "" && s.owned(ctx, request.GetProfile(), id) != nil {
+		id = ""
+	}
+	return s.list(cfg, id), nil
+}
+
+// list answers List for cfg and for session id, which belongs to cfg's profile, or "" for the profile alone.
+func (s *service) list(cfg *config.Config, id string) *approvalsv1.ListResponse {
 	response := &approvalsv1.ListResponse{Winning: s.approvals.Winning(cfg), Launched: s.approvals.Launching(cfg),
-		PinnedMode: approvals.Pinned(cfg)}
+		PinnedMode: approvals.Pinned(cfg), EffectiveMode: s.approvals.EffectiveMode(cfg, id)}
 	kinds := s.approvals.Kinds()
 	for _, entry := range s.approvals.Listed(cfg, kinds) {
 		response.Allowed = append(response.Allowed, entry.Value)
-		response.Entries = append(response.Entries, &approvalsv1.Entry{Value: entry.Value, Kind: entry.Kind, Title: entry.Title, Through: entry.Through,
-			About: entry.About})
+		response.Entries = append(response.Entries, &approvalsv1.Entry{Value: entry.Value, Kind: entry.Kind, Title: entry.Title,
+			Through: entry.Through, About: entry.About, Referencing: entry.Referencing, Unset: entry.Unset})
 	}
+	allowed := approvals.Allows(cfg)
 	for _, kind := range kinds {
-		response.Kinds = append(response.Kinds, &approvalsv1.Kind{Value: kind.Value, About: kind.About})
+		response.Kinds = append(response.Kinds, &approvalsv1.Kind{Value: kind.Value, About: kind.About, Title: kind.Title,
+			Allowed: allowed[kind.Value]})
 	}
-	if id := request.GetSession(); id != "" && s.owned(ctx, request.GetProfile(), id) == nil {
+	for _, choice := range s.approvals.SessionChoices(cfg) {
+		response.SessionChoices = append(response.SessionChoices, &approvalsv1.ModeChoice{Value: choice.Value, Title: choice.Title,
+			About: choice.About})
+	}
+	if id != "" {
 		response.Skipped = s.approvals.Skipping(cfg, id)
 		response.SessionMode = s.approvals.Own(cfg, id)
 	}
-	return response, nil
+	return response
 }
 
 // owned verifies that session id belongs to the target profile so requests cannot inspect or modify another profile's sessions.
@@ -166,11 +232,13 @@ func (s *service) Allow(ctx context.Context, request *approvalsv1.AllowRequest) 
 	if err != nil {
 		return nil, err
 	}
-	added, size, err := s.approvals.Allow(cfg, request.GetPatterns())
-	if err != nil {
-		return nil, err
-	}
-	return &approvalsv1.AllowResponse{Added: added, Size: int32(size)}, nil
+	return s.allowed.Once(ctx, requested(cfg.Profile(), request), request.GetRequestId(), func() (*approvalsv1.AllowResponse, error) {
+		added, size, err := s.approvals.Allow(cfg, request.GetPatterns())
+		if err != nil {
+			return nil, err
+		}
+		return &approvalsv1.AllowResponse{Added: added, Size: int32(size)}, nil
+	})
 }
 
 func (s *service) Disallow(ctx context.Context, request *approvalsv1.DisallowRequest) (*approvalsv1.DisallowResponse, error) {
@@ -178,19 +246,28 @@ func (s *service) Disallow(ctx context.Context, request *approvalsv1.DisallowReq
 	if err != nil {
 		return nil, err
 	}
-	removed, err := s.approvals.Disallow(cfg, request.GetPatterns())
+	return s.disallowed.Once(ctx, requested(cfg.Profile(), request), request.GetRequestId(), func() (*approvalsv1.DisallowResponse, error) {
+		if err := s.disallow(cfg, request.GetPatterns()); err != nil {
+			return nil, err
+		}
+		return &approvalsv1.DisallowResponse{}, nil
+	})
+}
+
+// disallow removes patterns from the allowlist of cfg, refusing when none of them is on it.
+func (s *service) disallow(cfg *config.Config, patterns []string) error {
+	removed, err := s.approvals.Disallow(cfg, patterns)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	if !removed {
 		verb := "is"
-		if len(request.GetPatterns()) > 1 {
+		if len(patterns) > 1 {
 			verb = "are"
 		}
-		return nil, connect.NewError(connect.CodeFailedPrecondition, fmt.Sprintf("%s %s not in the allowlist.",
-			strs.And(request.GetPatterns()), verb))
+		return connect.NewError(connect.CodeFailedPrecondition, fmt.Sprintf("%s %s not in the allowlist.", strs.And(patterns), verb))
 	}
-	return &approvalsv1.DisallowResponse{}, nil
+	return nil
 }
 
 func (s *service) Change(ctx context.Context, request *approvalsv1.ChangeRequest) (*approvalsv1.ChangeResponse, error) {
@@ -198,10 +275,12 @@ func (s *service) Change(ctx context.Context, request *approvalsv1.ChangeRequest
 	if err != nil {
 		return nil, err
 	}
-	if err := s.approvals.Change(cfg, request.GetOld(), request.GetNew()); err != nil {
-		return nil, connect.NewError(connect.CodeFailedPrecondition, err.Error())
-	}
-	return &approvalsv1.ChangeResponse{}, nil
+	return s.replaced.Once(ctx, requested(cfg.Profile(), request), request.GetRequestId(), func() (*approvalsv1.ChangeResponse, error) {
+		if err := s.approvals.Change(cfg, request.GetOld(), request.GetNew()); err != nil {
+			return nil, connect.NewError(connect.CodeFailedPrecondition, err.Error())
+		}
+		return &approvalsv1.ChangeResponse{}, nil
+	})
 }
 
 func (s *service) Mode(ctx context.Context, request *approvalsv1.ModeRequest) (*approvalsv1.ModeResponse, error) {
@@ -238,7 +317,7 @@ func (s *service) Skip(ctx context.Context, request *approvalsv1.SkipRequest) (*
 	if mode := strings.TrimSpace(request.GetMode()); mode != "" {
 		note, err := s.approvals.SetSessionMode(cfg, id, mode)
 		if err != nil {
-			// Invalid mode names are the caller's mistake; launch, managed pin, and missing-session refusals are precondition failures.
+			// An invalid mode name is the caller's mistake. Launch, managed pin and missing-session refusals are precondition failures.
 			code := connect.CodeFailedPrecondition
 			switch {
 			case errors.Is(err, approvals.ErrModes):

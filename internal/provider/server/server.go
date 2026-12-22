@@ -8,6 +8,7 @@ import (
 	"maps"
 	"math"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -56,6 +57,25 @@ type service struct {
 	// Active server-side sign-in flows keyed by flow ID.
 	signInMu sync.Mutex
 	flows    map[string]*signInFlow
+	// Answers of the requests that carried a request ID, one store per call, each kept by the profile and what the request names
+	added          server.Receipts[*providerv1.AddResponse]
+	removed        server.Receipts[*providerv1.RemoveResponse]
+	renamed        server.Receipts[*providerv1.RenameResponse]
+	addressed      server.Receipts[*providerv1.SetAddressResponse]
+	connected      server.Receipts[*providerv1.ConnectResponse]
+	unaccounted    server.Receipts[*providerv1.RemoveAccountResponse]
+	renewed        server.Receipts[*providerv1.RenewResponse]
+	retitled       server.Receipts[*providerv1.RenameAccountResponse]
+	keptKeys       server.Receipts[*providerv1.KeepKeyResponse]
+	signedOut      server.Receipts[*providerv1.SignOutResponse]
+	moved          server.Receipts[*providerv1.MoveRetiredResponse]
+	signIns        server.Receipts[*providerv1.SignInStep]
+	answeredSignIn server.Receipts[*providerv1.AnswerSignInResponse]
+}
+
+// scoped joins the profile a request acts for and what it names into the scope its request ID is kept under.
+func scoped(parts ...string) string {
+	return strings.Join(parts, "\x00")
 }
 
 // finding caches a detected host credential and its lookup timestamp.
@@ -147,6 +167,9 @@ func (s *service) List(ctx context.Context, request *providerv1.ListRequest) (*p
 		}
 		response.Providers = append(response.Providers, message)
 	}
+	slices.SortStableFunc(response.Providers, func(a, b *providerv1.Provider) int {
+		return cmp.Or(cmp.Compare(a.GetGroup(), b.GetGroup()), strings.Compare(strings.ToLower(a.GetDisplayName()), strings.ToLower(b.GetDisplayName())))
+	})
 	// Populate primary provider and model for new sessions.
 	if providerKey, modelKey, ok := s.providers.Primary(); ok {
 		if id := strings.TrimSpace(cfg.GetString(providerKey)); id != "" {
@@ -238,7 +261,57 @@ func (s *service) message(cfg *config.Config, instance provider.Instance, wired 
 		}
 	}
 	message.State, message.Standing = providerState(instance, message, credential, unready)
+	message.Group = providerGroup(message)
+	message.GroupTitle = providerGroups[message.Group]
 	return message
+}
+
+// providerGroup returns the group a provider is listed under: turned off, ready, unavailable when it cannot serve requests, and not
+// connected otherwise.
+func providerGroup(message *providerv1.Provider) providerv1.ProviderGroup {
+	switch {
+	case message.GetDisabled():
+		return providerv1.ProviderGroup_PROVIDER_GROUP_TURNED_OFF
+	case message.GetReady():
+		return providerv1.ProviderGroup_PROVIDER_GROUP_READY
+	case !message.GetUsable():
+		return providerv1.ProviderGroup_PROVIDER_GROUP_UNAVAILABLE
+	}
+	return providerv1.ProviderGroup_PROVIDER_GROUP_NOT_CONNECTED
+}
+
+// providerGroups holds the heading of each provider group.
+var providerGroups = map[providerv1.ProviderGroup]string{
+	providerv1.ProviderGroup_PROVIDER_GROUP_READY:         "Ready to use",
+	providerv1.ProviderGroup_PROVIDER_GROUP_NOT_CONNECTED: "Not connected",
+	providerv1.ProviderGroup_PROVIDER_GROUP_UNAVAILABLE:   "Unavailable",
+	providerv1.ProviderGroup_PROVIDER_GROUP_TURNED_OFF:    "Turned off",
+}
+
+// specGroup returns the group a provider kind is offered under: found when a credential for it was found and no provider of it is
+// added yet, self-hosted for a kind that runs on the user's hardware, gateways for one that routes to many vendors, online otherwise.
+func specGroup(message *providerv1.Spec) providerv1.SpecGroup {
+	switch message.GetDetectedOrigin() {
+	case providerv1.Origin_ORIGIN_SAVED, providerv1.Origin_ORIGIN_ENVIRONMENT, providerv1.Origin_ORIGIN_EXTERNAL:
+		if len(message.GetProviders()) == 0 {
+			return providerv1.SpecGroup_SPEC_GROUP_FOUND
+		}
+	}
+	switch {
+	case message.GetLocal():
+		return providerv1.SpecGroup_SPEC_GROUP_SELF_HOSTED
+	case message.GetAggregator():
+		return providerv1.SpecGroup_SPEC_GROUP_GATEWAYS
+	}
+	return providerv1.SpecGroup_SPEC_GROUP_ONLINE
+}
+
+// specGroups holds the heading of each provider kind group.
+var specGroups = map[providerv1.SpecGroup]string{
+	providerv1.SpecGroup_SPEC_GROUP_FOUND:       "Found on the icebath computer",
+	providerv1.SpecGroup_SPEC_GROUP_ONLINE:      "Online",
+	providerv1.SpecGroup_SPEC_GROUP_GATEWAYS:    "Gateways",
+	providerv1.SpecGroup_SPEC_GROUP_SELF_HOSTED: "Self-hosted",
 }
 
 // shownAddress returns the effective base URL preserving raw config variable references.
@@ -269,6 +342,16 @@ func (s *service) Specs(ctx context.Context, request *providerv1.SpecsRequest) (
 	specs := slices.DeleteFunc(s.providers.Specs(), func(spec provider.Spec) bool { return spec.Hidden })
 	found := s.detect(cfg, specs)
 	kinds := origins()
+	// A kind connects by its sign-ins, or by a key: one with neither has no way to connect.
+	connects := map[string]bool{}
+	for _, way := range s.ways(ctx, cfg) {
+		if way.Run != nil {
+			connects[strings.ToLower(way.Spec)] = true
+			for extra := range way.For {
+				connects[strings.ToLower(extra)] = true
+			}
+		}
+	}
 	for i, spec := range specs {
 		_, usable := wired[spec.Mode]
 		detected := found[i]
@@ -286,7 +369,6 @@ func (s *service) Specs(ctx context.Context, request *providerv1.SpecsRequest) (
 			KeyEnv:         spec.KeyEnvNames(),
 			Aliases:        spec.Aliases,
 			Keyed:          spec.Keyed(),
-			Rank:           uint32(max(spec.Rank, 0)),
 			SignsIn:        spec.SignIn,
 			Own:            spec.Own(),
 			NeedsAddress:   spec.BaseURL == "",
@@ -296,8 +378,15 @@ func (s *service) Specs(ctx context.Context, request *providerv1.SpecsRequest) (
 				message.Providers = append(message.Providers, instance.ID)
 			}
 		}
+		message.SkipsCredentials = message.GetDetectedOrigin() != providerv1.Origin_ORIGIN_UNSPECIFIED || spec.Local ||
+			!connects[strings.ToLower(spec.Name)]
+		message.Group = specGroup(message)
+		message.GroupTitle = specGroups[message.Group]
 		response.Specs = append(response.Specs, message)
 	}
+	slices.SortStableFunc(response.Specs, func(a, b *providerv1.Spec) int {
+		return cmp.Or(cmp.Compare(a.GetGroup(), b.GetGroup()), strings.Compare(strings.ToLower(a.GetDisplayName()), strings.ToLower(b.GetDisplayName())))
+	})
 	return response, nil
 }
 
@@ -484,8 +573,16 @@ func (s *service) detail(cfg *config.Config, route provider.Route, row models.Ca
 		Deprecated: facts.Deprecated}
 	if reasoning := facts.Reasoning; reasoning.Known {
 		detail.Reasoning = new(reasoning.Takes)
-		detail.Efforts = facts.EffortsFor(provider.ReasoningFieldsOf(route.Mode).Effort)
-		detail.MandatoryReasoning = !facts.TurnsOff(provider.ReasoningFieldsOf(route.Mode))
+		fields := provider.ReasoningFieldsOf(route.Mode)
+		detail.Efforts = facts.EffortsFor(fields.Effort)
+		detail.MandatoryReasoning = !facts.TurnsOff(fields)
+		// A model that reasons and names no efforts of its own offers the standard ones, without "none" when its reasoning cannot be
+		// turned off, so a picker never falls back to a list of its own.
+		if len(detail.Efforts) == 0 && reasoning.Takes {
+			detail.Efforts = slices.DeleteFunc(slices.Clone(provider.Efforts), func(effort string) bool {
+				return effort == "none" && detail.MandatoryReasoning
+			})
+		}
 	}
 	// Speeds come from the listing's modes alone (relayed routes carry none), so a picker never offers a tier the provider only might take.
 	for _, tier := range facts.Tiers() {
@@ -548,32 +645,42 @@ func (s *service) Usage(ctx context.Context, request *providerv1.UsageRequest) (
 	return &providerv1.UsageResponse{Usage: reading.Message()}, nil
 }
 
+// Add adds a provider of a kind. A request whose request ID an earlier one of the profile carried gets that one's answer without a second
+// provider.
 func (s *service) Add(ctx context.Context, request *providerv1.AddRequest) (*providerv1.AddResponse, error) {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {
 		return nil, err
 	}
-	instance, err := s.providers.Add(cfg, request.GetSpec(), request.GetName(), request.GetTitle(), request.GetBaseUrl())
-	if err != nil {
-		return nil, connect.NewError(connect.CodeInvalidArgument, err.Error())
-	}
-	return &providerv1.AddResponse{Provider: s.message(cfg, instance, s.transports.Factories(), s.credentials.Look())}, nil
+	return s.added.Once(ctx, cfg.Profile(), request.GetRequestId(), func() (*providerv1.AddResponse, error) {
+		instance, err := s.providers.Add(cfg, request.GetSpec(), request.GetName(), request.GetTitle(), request.GetBaseUrl())
+		if err != nil {
+			return nil, connect.NewError(connect.CodeInvalidArgument, err.Error())
+		}
+		return &providerv1.AddResponse{Provider: s.message(cfg, instance, s.transports.Factories(), s.credentials.Look())}, nil
+	})
 }
 
+// Remove deletes a provider. A request whose request ID an earlier one carried gets that one's answer instead of finding the provider
+// gone, and a removal that began finishes when its caller leaves.
 func (s *service) Remove(ctx context.Context, request *providerv1.RemoveRequest) (*providerv1.RemoveResponse, error) {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {
 		return nil, err
 	}
-	instance, err := s.instance(ctx, request.GetProfile(), request.GetProvider())
-	if err != nil {
-		return nil, err
-	}
-	removed, err := s.remove(ctx, cfg, instance.ID)
-	if err != nil {
-		return nil, connect.NewError(connect.CodeFailedPrecondition, err.Error())
-	}
-	return &providerv1.RemoveResponse{Cleared: removed.Variables, Named: removed.Named, Said: said("Removed "+instance.Label()+".", removed)}, nil
+	scope := scoped(cfg.Profile(), strings.ToLower(strings.TrimSpace(request.GetProvider())))
+	return s.removed.Once(ctx, scope, request.GetRequestId(), func() (*providerv1.RemoveResponse, error) {
+		instance, err := s.instance(ctx, request.GetProfile(), request.GetProvider())
+		if err != nil {
+			return nil, err
+		}
+		removed, err := s.remove(context.WithoutCancel(ctx), cfg, instance.ID)
+		if err != nil {
+			return nil, connect.NewError(connect.CodeFailedPrecondition, err.Error())
+		}
+		return &providerv1.RemoveResponse{Cleared: removed.Variables, Named: removed.Named,
+			Said: said("Removed "+instance.Label()+".", removed)}, nil
+	})
 }
 
 // remove deletes the provider and clears its cached model lists.
@@ -599,53 +706,63 @@ func said(done string, removed provider.Removed, after ...string) string {
 	return strings.Join(parts, " ")
 }
 
+// Rename renames a provider and moves its key. A request whose request ID an earlier one carried gets that one's answer instead of
+// finding the provider gone from its old key, and a rename that began finishes when its caller leaves.
 func (s *service) Rename(ctx context.Context, request *providerv1.RenameRequest) (*providerv1.RenameResponse, error) {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {
 		return nil, err
 	}
-	instance, err := s.instance(ctx, request.GetProfile(), request.GetProvider())
-	if err != nil {
-		return nil, err
-	}
-	to, err := s.providers.Rename(ctx, cfg, instance.ID, request.GetTitle())
-	if err != nil {
-		return nil, connect.NewError(connect.CodeInvalidArgument, err.Error())
-	}
-	renamed, err := s.instance(ctx, request.GetProfile(), to)
-	if err != nil {
-		return nil, err
-	}
-	return &providerv1.RenameResponse{Provider: s.message(cfg, renamed, s.transports.Factories(), s.credentials.Look())}, nil
+	scope := scoped(cfg.Profile(), strings.ToLower(strings.TrimSpace(request.GetProvider())))
+	return s.renamed.Once(ctx, scope, request.GetRequestId(), func() (*providerv1.RenameResponse, error) {
+		instance, err := s.instance(ctx, request.GetProfile(), request.GetProvider())
+		if err != nil {
+			return nil, err
+		}
+		to, err := s.providers.Rename(context.WithoutCancel(ctx), cfg, instance.ID, request.GetTitle())
+		if err != nil {
+			return nil, connect.NewError(connect.CodeInvalidArgument, err.Error())
+		}
+		renamed, err := s.instance(ctx, request.GetProfile(), to)
+		if err != nil {
+			return nil, err
+		}
+		return &providerv1.RenameResponse{Provider: s.message(cfg, renamed, s.transports.Factories(), s.credentials.Look())}, nil
+	})
 }
 
-// SetAddress updates a provider's base URL, requiring a key when moving to a new origin with bound credentials.
+// SetAddress updates a provider's base URL, requiring a key when moving to a new origin with bound credentials. A request whose request
+// ID an earlier one carried gets that one's answer without saving its key to a second new account, and a change that began finishes
+// when its caller leaves.
 func (s *service) SetAddress(ctx context.Context, request *providerv1.SetAddressRequest) (*providerv1.SetAddressResponse, error) {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {
 		return nil, err
 	}
-	instance, err := s.instance(ctx, request.GetProfile(), request.GetProvider())
-	if err != nil {
-		return nil, err
-	}
-	done, err := s.providers.SetAddress(ctx, cfg, instance.ID, request.GetAddress(), request.Key)
-	if moved, ok := errors.AsType[*provider.Moved](err); ok {
-		return &providerv1.SetAddressResponse{Provider: s.message(cfg, instance, s.transports.Factories(), s.credentials.Look()), Said: moved.Error(),
-			NeedsKey: true, From: moved.From, To: moved.To}, nil
-	}
-	if err != nil {
-		if _, locked := errors.AsType[*config.LockedError](err); locked {
-			return nil, refusal(err)
+	scope := scoped(cfg.Profile(), strings.ToLower(strings.TrimSpace(request.GetProvider())))
+	return s.addressed.Once(ctx, scope, request.GetRequestId(), func() (*providerv1.SetAddressResponse, error) {
+		instance, err := s.instance(ctx, request.GetProfile(), request.GetProvider())
+		if err != nil {
+			return nil, err
 		}
-		return nil, connect.NewError(connect.CodeInvalidArgument, err.Error())
-	}
-	after, ok := s.providers.Instance(cfg, instance.ID)
-	if !ok {
-		return nil, connect.NewError(connect.CodeInternal, "Address saved, but failed to reload "+instance.Label()+".")
-	}
-	return &providerv1.SetAddressResponse{Provider: s.message(cfg, after, s.transports.Factories(), s.credentials.Look()),
-		Said: readdressed(cfg, instance, after, request.Key, done)}, nil
+		done, err := s.providers.SetAddress(context.WithoutCancel(ctx), cfg, instance.ID, request.GetAddress(), request.Key)
+		if moved, ok := errors.AsType[*provider.Moved](err); ok {
+			return &providerv1.SetAddressResponse{Provider: s.message(cfg, instance, s.transports.Factories(), s.credentials.Look()),
+				Said: moved.Error(), NeedsKey: true, From: moved.From, To: moved.To}, nil
+		}
+		if err != nil {
+			if _, locked := errors.AsType[*config.LockedError](err); locked {
+				return nil, refusal(err)
+			}
+			return nil, connect.NewError(connect.CodeInvalidArgument, err.Error())
+		}
+		after, ok := s.providers.Instance(cfg, instance.ID)
+		if !ok {
+			return nil, connect.NewError(connect.CodeInternal, "Address saved, but failed to reload "+instance.Label()+".")
+		}
+		return &providerv1.SetAddressResponse{Provider: s.message(cfg, after, s.transports.Factories(), s.credentials.Look()),
+			Said: readdressed(cfg, instance, after, request.Key, done)}, nil
+	})
 }
 
 // readdressed formats a user-facing summary of an address change.
@@ -814,30 +931,35 @@ func (s *service) SetPrimary(ctx context.Context, request *providerv1.SetPrimary
 	return &providerv1.SetPrimaryResponse{Said: "New sessions will start on " + model + " via " + instance.Label() + "." + noted}, nil
 }
 
-// SignOut signs out of a provider's active account or all accounts, noting borrowed default-profile accounts if applicable.
+// SignOut signs out of a provider's active account or all accounts, noting borrowed default-profile accounts if applicable. A request
+// whose request ID an earlier one carried gets that one's answer without signing out of the next account, and a sign-out that began
+// finishes when its caller leaves.
 func (s *service) SignOut(ctx context.Context, request *providerv1.SignOutRequest) (*providerv1.SignOutResponse, error) {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {
 		return nil, err
 	}
-	target, found := s.signingOut(cfg, request.GetProvider())
-	_, borrowed := s.credentials.Lender(target)
-	out, err := s.providers.SignOut(ctx, cfg, request.GetProvider(), request.GetAll(), s.outside)
-	if err != nil {
-		return nil, refusal(err)
-	}
-	if after, ok := s.providers.Instance(cfg, target.ID); found && ok {
-		if lender, lends := s.credentials.Lender(after); lends {
-			from := lender.Settings.Profile()
-			if borrowed {
-				out.Said += " " + after.Label() + " still uses accounts from profile " + from + ". Sign out there to remove them."
-			} else {
-				out.Said += " " + after.Label() + " now uses accounts from profile " + from + " because this profile has no accounts. Sign out there to " +
-					"remove them."
+	scope := scoped(cfg.Profile(), strings.ToLower(strings.TrimSpace(request.GetProvider())), strconv.FormatBool(request.GetAll()))
+	return s.signedOut.Once(ctx, scope, request.GetRequestId(), func() (*providerv1.SignOutResponse, error) {
+		target, found := s.signingOut(cfg, request.GetProvider())
+		_, borrowed := s.credentials.Lender(target)
+		out, err := s.providers.SignOut(context.WithoutCancel(ctx), cfg, request.GetProvider(), request.GetAll(), s.outside)
+		if err != nil {
+			return nil, refusal(err)
+		}
+		if after, ok := s.providers.Instance(cfg, target.ID); found && ok {
+			if lender, lends := s.credentials.Lender(after); lends {
+				from := lender.Settings.Profile()
+				if borrowed {
+					out.Said += " " + after.Label() + " still uses accounts from profile " + from + ". Sign out there to remove them."
+				} else {
+					out.Said += " " + after.Label() + " now uses accounts from profile " + from + " because this profile has no accounts. " +
+						"Sign out there to remove them."
+				}
 			}
 		}
-	}
-	return &providerv1.SignOutResponse{Said: out.Said, Cleared: out.Cleared, Reset_: out.Reset}, nil
+		return &providerv1.SignOutResponse{Said: out.Said, Cleared: out.Cleared, Reset_: out.Reset}, nil
+	})
 }
 
 // signingOut resolves the provider targeted by a sign-out request.
@@ -886,9 +1008,54 @@ func (s *service) outside(instance provider.Instance) string {
 	return credentials.SourceName(found.Source)
 }
 
-// Connect saves and verifies credentials on a provider account, rolling back on failure.
+// Connect saves and verifies credentials on a provider account, rolling back on failure. A request that names a kind instead of a
+// provider adds a provider of that kind first and takes it away again when the credential cannot be saved. Add hands back the provider
+// a kind with an address of its own already has at that address, and that provider is the user's: it is neither reported as added nor
+// taken away. A request whose request ID an earlier one carried gets that one's answer without a second account, and a connection that
+// began, its check with the provider and its undoing included, finishes when its caller leaves.
 func (s *service) Connect(ctx context.Context, request *providerv1.ConnectRequest) (*providerv1.ConnectResponse, error) {
-	return s.connect(ctx, request, false)
+	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
+	if err != nil {
+		return nil, err
+	}
+	scope := scoped(cfg.Profile(), strings.ToLower(strings.TrimSpace(request.GetProvider())),
+		strings.ToLower(strings.TrimSpace(request.GetSpec())))
+	return s.connected.Once(ctx, scope, request.GetRequestId(), func() (*providerv1.ConnectResponse, error) {
+		return s.connecting(context.WithoutCancel(ctx), cfg, request)
+	})
+}
+
+// connecting does what Connect is asked for the profile of cfg.
+func (s *service) connecting(ctx context.Context, cfg *config.Config, request *providerv1.ConnectRequest) (*providerv1.ConnectResponse,
+	error) {
+	if strings.TrimSpace(request.GetProvider()) != "" {
+		return s.connect(ctx, request, false)
+	}
+	kind := strings.TrimSpace(request.GetSpec())
+	if kind == "" {
+		return nil, connect.NewError(connect.CodeInvalidArgument, "Name the provider to connect, or the kind of provider to add for the account.")
+	}
+	existed := map[string]bool{}
+	for _, instance := range s.providers.Every(cfg) {
+		existed[instance.ID] = true
+	}
+	instance, err := s.providers.Add(cfg, kind, "", "", request.GetBaseUrl())
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, err.Error())
+	}
+	added := !existed[instance.ID]
+	response, err := s.connect(ctx, &providerv1.ConnectRequest{Profile: cfg.Profile(), Provider: instance.ID, Account: request.GetAccount(),
+		Title: request.GetTitle(), Identity: request.GetIdentity(), Fields: request.GetFields()}, false)
+	if err != nil {
+		if added {
+			if _, gone := s.remove(ctx, cfg, instance.ID); gone != nil {
+				log.Warn().Str("provider", instance.ID).Err(gone).Msg("Failed to remove the provider Connect added and could not save an account to")
+			}
+		}
+		return nil, err
+	}
+	response.Added = added
+	return response, nil
 }
 
 // connect saves an account's credential. signedIn marks a credential that a sign-in on this server just obtained: the provider
@@ -899,6 +1066,7 @@ func (s *service) connect(ctx context.Context, request *providerv1.ConnectReques
 	if err != nil {
 		return nil, err
 	}
+	own := cfg
 	asked, err := s.instance(ctx, request.GetProfile(), request.GetProvider())
 	if err != nil {
 		return nil, err
@@ -970,7 +1138,8 @@ func (s *service) connect(ctx context.Context, request *providerv1.ConnectReques
 			s.models.Catalog(ctx, cfg, route, true)
 		}
 	}
-	return &providerv1.ConnectResponse{Account: s.shown(asked, instance, name, look)}, nil
+	return &providerv1.ConnectResponse{Account: s.shown(asked, instance, name, look),
+		Provider: s.message(own, asked, s.transports.Factories(), s.credentials.Look())}, nil
 }
 
 // restoreKeys restores .env variables to their state prior to a rolled-back Connect.
@@ -1038,22 +1207,31 @@ func (s *service) signedAs(instance provider.Instance, identity string) string {
 	return ""
 }
 
+// RemoveAccount deletes an account. A request whose request ID an earlier one carried gets that one's answer instead of finding the
+// account gone, and a removal that began finishes when its caller leaves.
 func (s *service) RemoveAccount(ctx context.Context, request *providerv1.RemoveAccountRequest) (*providerv1.RemoveAccountResponse, error) {
-	asked, owner, cfg, err := s.holder(ctx, request.GetProfile(), request.GetProvider())
+	live, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {
 		return nil, err
 	}
-	title := owner.AccountTitle(request.GetAccount())
-	removed, err := s.providers.RemoveAccount(ctx, cfg, owner.ID, request.GetAccount())
-	if err != nil {
-		return nil, connect.NewError(connect.CodeNotFound, err.Error())
-	}
-	var after []string
-	if from := lentFrom(asked, owner); from != "" {
-		after = []string{"This account belonged to profile " + from + ", which this profile uses."}
-	}
-	return &providerv1.RemoveAccountResponse{Cleared: removed.Variables, Named: removed.Named,
-		Said: said("Removed account "+title+".", removed, after...)}, nil
+	scope := scoped(live.Profile(), strings.ToLower(strings.TrimSpace(request.GetProvider())), request.GetAccount())
+	return s.unaccounted.Once(ctx, scope, request.GetRequestId(), func() (*providerv1.RemoveAccountResponse, error) {
+		asked, owner, cfg, err := s.holder(ctx, request.GetProfile(), request.GetProvider())
+		if err != nil {
+			return nil, err
+		}
+		title := owner.AccountTitle(request.GetAccount())
+		removed, err := s.providers.RemoveAccount(context.WithoutCancel(ctx), cfg, owner.ID, request.GetAccount())
+		if err != nil {
+			return nil, connect.NewError(connect.CodeNotFound, err.Error())
+		}
+		var after []string
+		if from := lentFrom(asked, owner); from != "" {
+			after = []string{"This account belonged to profile " + from + ", which this profile uses."}
+		}
+		return &providerv1.RemoveAccountResponse{Cleared: removed.Variables, Named: removed.Named,
+			Said: said("Removed account "+title+".", removed, after...)}, nil
+	})
 }
 
 func (s *service) UseAccount(ctx context.Context, request *providerv1.UseAccountRequest) (*providerv1.UseAccountResponse, error) {
@@ -1170,21 +1348,49 @@ func (s *service) SetModels(ctx context.Context, request *providerv1.SetModelsRe
 	}
 	var chosen []string
 	none := false
-	for _, raw := range request.GetModels() {
+	// pick adds model to the list, checked against the provider's model list when checked is set.
+	pick := func(raw string, checked bool) error {
 		model := strings.TrimSpace(raw)
-		if model == "" || slices.Contains(chosen, model) {
-			continue
-		}
-		if model == providerconfig.NoModels {
+		switch {
+		case model == "" || slices.Contains(chosen, model):
+			return nil
+		case model == providerconfig.NoModels:
 			none = true
-			continue
+			return nil
+		case checked:
+			listed, err := s.listedModel(ctx, cfg, instance, model)
+			if err != nil {
+				return connect.NewError(connect.CodeInvalidArgument, err.Error())
+			}
+			model = listed
 		}
-		listed, err := s.listedModel(ctx, cfg, instance, model)
-		if err != nil {
-			return nil, connect.NewError(connect.CodeInvalidArgument, err.Error())
+		if !slices.Contains(chosen, model) {
+			chosen = append(chosen, model)
 		}
-		if !slices.Contains(chosen, listed) {
-			chosen = append(chosen, listed)
+		return nil
+	}
+	if len(request.GetAdd()) > 0 || len(request.GetRemove()) > 0 {
+		// Single models go on or off the list as it stands, which keeps its other models as written, unchecked.
+		dropped := func(model string) bool {
+			return slices.ContainsFunc(request.GetRemove(), func(gone string) bool { return strings.EqualFold(strings.TrimSpace(gone), model) })
+		}
+		for _, have := range cast.ToStringSlice(instance.Settings.Written(providerconfig.Models)) {
+			if have = strings.TrimSpace(have); !dropped(have) {
+				if err := pick(have, false); err != nil {
+					return nil, err
+				}
+			}
+		}
+		for _, model := range request.GetAdd() {
+			if err := pick(model, true); err != nil {
+				return nil, err
+			}
+		}
+	} else {
+		for _, model := range request.GetModels() {
+			if err := pick(model, true); err != nil {
+				return nil, err
+			}
 		}
 	}
 	if none {

@@ -26,6 +26,8 @@ const (
 const (
 	// LoopsServiceListProcedure is the procedure name of the LoopsService's List RPC.
 	LoopsServiceListProcedure = "/icebath.plugins.loops.v1.LoopsService/List"
+	// LoopsServiceWatchProcedure is the procedure name of the LoopsService's Watch RPC.
+	LoopsServiceWatchProcedure = "/icebath.plugins.loops.v1.LoopsService/Watch"
 	// LoopsServiceStatusProcedure is the procedure name of the LoopsService's Status RPC.
 	LoopsServiceStatusProcedure = "/icebath.plugins.loops.v1.LoopsService/Status"
 	// LoopsServiceSetLoopProcedure is the procedure name of the LoopsService's SetLoop RPC.
@@ -45,58 +47,74 @@ const (
 var (
 	loopsServiceListSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_loops_v1_loops_proto.Services().ByName("LoopsService").Methods().ByName("List"),
-			Procedure:  LoopsServiceListProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_loops_v1_loops_proto.Services().ByName("LoopsService").Methods().ByName("List"),
+			Procedure:        LoopsServiceListProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
+		}
+	})
+	loopsServiceWatchSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeServer,
+			Schema:           v1.File_icebath_plugins_loops_v1_loops_proto.Services().ByName("LoopsService").Methods().ByName("Watch"),
+			Procedure:        LoopsServiceWatchProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	loopsServiceStatusSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_loops_v1_loops_proto.Services().ByName("LoopsService").Methods().ByName("Status"),
-			Procedure:  LoopsServiceStatusProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_loops_v1_loops_proto.Services().ByName("LoopsService").Methods().ByName("Status"),
+			Procedure:        LoopsServiceStatusProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	loopsServiceSetLoopSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_loops_v1_loops_proto.Services().ByName("LoopsService").Methods().ByName("SetLoop"),
-			Procedure:  LoopsServiceSetLoopProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_loops_v1_loops_proto.Services().ByName("LoopsService").Methods().ByName("SetLoop"),
+			Procedure:        LoopsServiceSetLoopProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	loopsServiceSetHeartbeatSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_loops_v1_loops_proto.Services().ByName("LoopsService").Methods().ByName("SetHeartbeat"),
-			Procedure:  LoopsServiceSetHeartbeatProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_loops_v1_loops_proto.Services().ByName("LoopsService").Methods().ByName("SetHeartbeat"),
+			Procedure:        LoopsServiceSetHeartbeatProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	loopsServiceSetWritableSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_loops_v1_loops_proto.Services().ByName("LoopsService").Methods().ByName("SetWritable"),
-			Procedure:  LoopsServiceSetWritableProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_loops_v1_loops_proto.Services().ByName("LoopsService").Methods().ByName("SetWritable"),
+			Procedure:        LoopsServiceSetWritableProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	loopsServicePauseSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_loops_v1_loops_proto.Services().ByName("LoopsService").Methods().ByName("Pause"),
-			Procedure:  LoopsServicePauseProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_loops_v1_loops_proto.Services().ByName("LoopsService").Methods().ByName("Pause"),
+			Procedure:        LoopsServicePauseProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	loopsServiceResumeSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_loops_v1_loops_proto.Services().ByName("LoopsService").Methods().ByName("Resume"),
-			Procedure:  LoopsServiceResumeProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_loops_v1_loops_proto.Services().ByName("LoopsService").Methods().ByName("Resume"),
+			Procedure:        LoopsServiceResumeProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	loopsServiceStopSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_loops_v1_loops_proto.Services().ByName("LoopsService").Methods().ByName("Stop"),
-			Procedure:  LoopsServiceStopProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_loops_v1_loops_proto.Services().ByName("LoopsService").Methods().ByName("Stop"),
+			Procedure:        LoopsServiceStopProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 )
@@ -105,11 +123,20 @@ var (
 type LoopsServiceClient interface {
 	// Lists active and past loops and heartbeats across profile sessions.
 	List(context.Context, *v1.ListRequest) (*v1.ListResponse, error)
+	// Streams the List answer: the loops and heartbeats at once, then the whole answer again each time it differs from the last one sent,
+	// when one is set, wakes, finishes a wakeup, pauses, resumes or stops in this or another icebath instance, when a setting changes,
+	// and when a scheduled wakeup comes due. A loops file that cannot be read refuses the stream at its start, as List does. Once the
+	// stream runs, a loops file caught half written is read again when it settles, and one that stays unreadable sends the entries last
+	// read with ListResponse.problem set, until it reads again. Every message is the whole answer, so a client that lost the stream opens it
+	// again with no cursor and holds the loops as they are.
+	Watch(context.Context, *v1.ListRequest) (LoopsServiceWatchClientStream, error)
 	// Describes a session's loop, heartbeat, or both in plain text, with their entries.
 	Status(context.Context, *v1.LoopRequest) (*v1.StatusResponse, error)
-	// Configures a recurring loop on a session, replacing any existing loop.
+	// Configures a recurring loop on a session, replacing any existing loop. A request sent again with the same request_id gets the first
+	// answer and does nothing twice.
 	SetLoop(context.Context, *v1.SetLoopRequest) (*v1.ChangeResponse, error)
-	// Configures an idle heartbeat on a session, replacing any existing heartbeat.
+	// Configures an idle heartbeat on a session, replacing any existing heartbeat. A request sent again with the same request_id gets the
+	// first answer and does nothing twice.
 	SetHeartbeat(context.Context, *v1.SetHeartbeatRequest) (*v1.ChangeResponse, error)
 	// Replaces the folders that wakeups of a session's loop or heartbeat may modify without prompting, keeping its schedule, run count
 	// and creation time. A session with no entry of the kind asked for returns NotFound.
@@ -128,15 +155,44 @@ func NewLoopsServiceClient(client *connect.Client) LoopsServiceClient {
 	return &loopsServiceClient{client: client}
 }
 
+// LoopsServiceWatchClientStream is the client stream for the LoopsService's Watch RPC.
+type LoopsServiceWatchClientStream struct {
+	stream connect.ClientStream
+}
+
+// Receive returns the next response message from the server.
+func (s LoopsServiceWatchClientStream) Receive() (*v1.ListResponse, error) {
+	var res v1.ListResponse
+	if err := s.stream.Receive(&res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+// Close releases the stream's resources. It is idempotent and is typically deferred to clean up a
+// stream abandoned before io.EOF.
+func (s LoopsServiceWatchClientStream) Close() error {
+	return s.stream.Close()
+}
+
 // LoopsServiceHandler is an implementation of the icebath.plugins.loops.v1.LoopsService service.
 type LoopsServiceHandler interface {
 	// Lists active and past loops and heartbeats across profile sessions.
 	List(context.Context, *v1.ListRequest) (*v1.ListResponse, error)
+	// Streams the List answer: the loops and heartbeats at once, then the whole answer again each time it differs from the last one sent,
+	// when one is set, wakes, finishes a wakeup, pauses, resumes or stops in this or another icebath instance, when a setting changes,
+	// and when a scheduled wakeup comes due. A loops file that cannot be read refuses the stream at its start, as List does. Once the
+	// stream runs, a loops file caught half written is read again when it settles, and one that stays unreadable sends the entries last
+	// read with ListResponse.problem set, until it reads again. Every message is the whole answer, so a client that lost the stream opens it
+	// again with no cursor and holds the loops as they are.
+	Watch(context.Context, *v1.ListRequest, LoopsServiceWatchServerStream) error
 	// Describes a session's loop, heartbeat, or both in plain text, with their entries.
 	Status(context.Context, *v1.LoopRequest) (*v1.StatusResponse, error)
-	// Configures a recurring loop on a session, replacing any existing loop.
+	// Configures a recurring loop on a session, replacing any existing loop. A request sent again with the same request_id gets the first
+	// answer and does nothing twice.
 	SetLoop(context.Context, *v1.SetLoopRequest) (*v1.ChangeResponse, error)
-	// Configures an idle heartbeat on a session, replacing any existing heartbeat.
+	// Configures an idle heartbeat on a session, replacing any existing heartbeat. A request sent again with the same request_id gets the
+	// first answer and does nothing twice.
 	SetHeartbeat(context.Context, *v1.SetHeartbeatRequest) (*v1.ChangeResponse, error)
 	// Replaces the folders that wakeups of a session's loop or heartbeat may modify without prompting, keeping its schedule, run count
 	// and creation time. A session with no entry of the kind asked for returns NotFound.
@@ -155,6 +211,7 @@ func RegisterLoopsServiceHandler(server *connect.Server, svc LoopsServiceHandler
 	adapter := loopsServiceHandler{svc: svc}
 	server.Register(
 		connect.Method{Spec: loopsServiceListSpec(), Handler: adapter.list},
+		connect.Method{Spec: loopsServiceWatchSpec(), Handler: adapter.watch},
 		connect.Method{Spec: loopsServiceStatusSpec(), Handler: adapter.status},
 		connect.Method{Spec: loopsServiceSetLoopSpec(), Handler: adapter.setLoop},
 		connect.Method{Spec: loopsServiceSetHeartbeatSpec(), Handler: adapter.setHeartbeat},
@@ -165,11 +222,30 @@ func RegisterLoopsServiceHandler(server *connect.Server, svc LoopsServiceHandler
 	)
 }
 
+// LoopsServiceWatchServerStream is the server stream for the LoopsService's Watch RPC.
+type LoopsServiceWatchServerStream struct {
+	stream connect.ServerStream
+}
+
+// SendHeaders flushes the response headers without a message. The first Send does this implicitly.
+func (s LoopsServiceWatchServerStream) SendHeaders() error {
+	return s.stream.SendHeaders()
+}
+
+// Send sends a response message to the client.
+func (s LoopsServiceWatchServerStream) Send(res *v1.ListResponse) error {
+	return s.stream.Send(res)
+}
+
 // UnimplementedLoopsServiceHandler returns CodeUnimplemented from all methods.
 type UnimplementedLoopsServiceHandler struct{}
 
 func (UnimplementedLoopsServiceHandler) List(context.Context, *v1.ListRequest) (*v1.ListResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.loops.v1.LoopsService.List is not implemented")
+}
+
+func (UnimplementedLoopsServiceHandler) Watch(context.Context, *v1.ListRequest, LoopsServiceWatchServerStream) error {
+	return connect.NewError(connect.CodeUnimplemented, "icebath.plugins.loops.v1.LoopsService.Watch is not implemented")
 }
 
 func (UnimplementedLoopsServiceHandler) Status(context.Context, *v1.LoopRequest) (*v1.StatusResponse, error) {
@@ -210,6 +286,14 @@ func (c *loopsServiceClient) List(ctx context.Context, req *v1.ListRequest) (*v1
 		return nil, err
 	}
 	return &res, nil
+}
+
+func (c *loopsServiceClient) Watch(ctx context.Context, req *v1.ListRequest) (LoopsServiceWatchClientStream, error) {
+	stream, err := c.client.CallServerStream(ctx, loopsServiceWatchSpec(), req)
+	if err != nil {
+		return LoopsServiceWatchClientStream{}, err
+	}
+	return LoopsServiceWatchClientStream{stream: stream}, nil
 }
 
 func (c *loopsServiceClient) Status(ctx context.Context, req *v1.LoopRequest) (*v1.StatusResponse, error) {
@@ -280,6 +364,14 @@ func (h loopsServiceHandler) list(ctx context.Context, _ connect.Spec, stream co
 		return err
 	}
 	return stream.Send(res)
+}
+
+func (h loopsServiceHandler) watch(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.ListRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	return h.svc.Watch(ctx, &req, LoopsServiceWatchServerStream{stream: stream})
 }
 
 func (h loopsServiceHandler) status(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {

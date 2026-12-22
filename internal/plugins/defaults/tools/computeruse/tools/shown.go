@@ -7,7 +7,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/tools/redact"
 )
 
-// shownTyped returns a display copy of args with typed text redacted so secrets are never shown in UI.
+// shownTyped returns a copy of args with typed text redacted: the arguments a call record carries, so secrets never appear in them.
 func shownTyped(cfg *config.Config, args map[string]any) map[string]any {
 	typed, ok := args["text"].(string)
 	if !ok {

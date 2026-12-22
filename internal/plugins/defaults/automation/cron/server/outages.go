@@ -90,7 +90,7 @@ func ladderOn(cfg *config.Config, job *Job) bool {
 	return cfg.GetBool(cronconfig.RetryUnreachable) && job.Schedule.Recurring() && job.Runnable()
 }
 
-// catchesUp reports whether missed runs for job should be caught up: the job's own catch-up setting wins; otherwise a one-time job does
+// catchesUp reports whether missed runs for job should be caught up. The job's own catch-up setting wins. Otherwise a one-time job does
 // not, a recurring job with its own grace window treats that window as its catch-up limit and does not, and any other recurring job
 // follows the jobs setting.
 func catchesUp(cfg *config.Config, job *Job) bool {
@@ -151,7 +151,7 @@ func (j *Job) unpark() {
 // outage tracks outage-related state changes during a single job run.
 type outage struct {
 	failure outages.Failure
-	// fired indicates a scheduled fire; retried and recovering indicate a parked retry or quota catch-up.
+	// fired indicates a scheduled fire, and retried and recovering indicate a parked retry or quota catch-up.
 	fired, retried, recovering bool
 	hold                       *outages.Hold
 	resets                     time.Time
@@ -199,7 +199,7 @@ func (o *outage) plan(cfg *config.Config, stored *Job, now time.Time) {
 	case stored.Retry != nil:
 		stored.NextRunAt, o.parked = stored.Retry.At, true
 		log.Info().Str("job", stored.ID).Str("cause", stored.Retry.Of()).Int("rung", stored.Retry.Attempt).Int("rungs", stored.Retry.Steps()).
-			Time("at", stored.Retry.At).Msg("Run failed before any work could happen; scheduling job retry")
+			Time("at", stored.Retry.At).Msg("Run failed before any work could happen, so the job is retried")
 	case !stored.QuotaHoldUntil.IsZero():
 		// Preserve the existing quota catch-up run time.
 		stored.NextRunAt = stored.QuotaHoldUntil
@@ -208,11 +208,11 @@ func (o *outage) plan(cfg *config.Config, stored *Job, now time.Time) {
 		stored.QuotaHoldUntil, stored.QuotaHoldExpr, stored.NextRunAt = o.hold.Until, stored.Schedule.key(), o.hold.Until
 		o.parked = true
 		log.Info().Str("job", stored.ID).Time("at", o.hold.Until).
-			Msg("Job run hit provider limit; scheduling catch-up after delay")
+			Msg("Job run hit a provider limit, so it catches up after the delay")
 	default:
 		if o.ended > 0 {
 			log.Warn().Str("job", stored.ID).Str("cause", o.cause).Int("rungs", o.ended).Time("next", next).
-				Msg("Transient failure persists after retries; waiting for next scheduled run")
+				Msg("Transient failure persists after retries, so the job waits for its next scheduled run")
 		}
 		if stored.Runnable() {
 			stored.NextRunAt = next
@@ -244,7 +244,7 @@ func keptError(cfg *config.Config, failure string) string {
 func scrubbed(cfg *config.Config, text string, m redact.Mode) (out string) {
 	defer func() {
 		if p := recover(); p != nil {
-			log.Error().Str("error", fmt.Sprint(p)).Msg("Failed to redact scheduled job failure; storing placeholder marker")
+			log.Error().Str("error", fmt.Sprint(p)).Msg("Failed to redact scheduled job failure, so a placeholder marker is stored")
 			out = redact.Unavailable
 		}
 	}()
@@ -255,7 +255,7 @@ func scrubbed(cfg *config.Config, text string, m redact.Mode) (out string) {
 func (s *Scheduler) holdProvider(ctx context.Context, cfg *config.Config, job *Job, reply runner.Reply, failure string) (*outages.Hold, int) {
 	name := cmp.Or(reply.Provider, providerOf(cfg, job))
 	if name == "" {
-		log.Warn().Str("job", job.ID).Msg("Job hit provider limit without provider name; skipping delay")
+		log.Warn().Str("job", job.ID).Msg("Job hit a provider limit without a provider name, so no delay is kept")
 		return nil, 0
 	}
 	now := time.Now()
@@ -280,7 +280,7 @@ func (s *Scheduler) holdProvider(ctx context.Context, cfg *config.Config, job *J
 		}
 	}
 	log.Warn().Str("job", job.ID).Str("provider", name).Time("until", hold.Until).Int("others", others).
-		Msg("Provider usage limit reached; delaying affected jobs until reset")
+		Msg("Provider usage limit reached, so affected jobs wait until it resets")
 	// Notify any external clock that affected job next-run times changed.
 	s.changed(cfg)
 	return &hold, others
@@ -300,7 +300,7 @@ func (s *Scheduler) reached(ctx context.Context, cfg *config.Config, job *Job) {
 		log.Warn().Str("job", job.ID).Err(err).Msg("Failed to lift provider delay after successful model response")
 		return
 	}
-	log.Info().Str("job", job.ID).Str("provider", name).Msg("Job reached model; lifted provider delay")
+	log.Info().Str("job", job.ID).Str("provider", name).Msg("Job reached its model, so the provider delay was lifted")
 	s.changed(cfg)
 }
 

@@ -11,6 +11,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/doctor"
 	"github.com/nickheyer/icebath/v2/internal/packages"
+	packagesserver "github.com/nickheyer/icebath/v2/internal/packages/server"
 	"github.com/nickheyer/icebath/v2/pkg/proc"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 	"github.com/nickheyer/icebath/v2/pkg/termux"
@@ -25,6 +26,7 @@ func Register(host *doctor.Doctor, pk *packages.Packages) {
 	host.Register(checks{packages: pk})
 }
 
+// Checks returns the checks of the programs, their PATH links, the core commands, and on Android the programs from Termux.
 func (c checks) Checks(*config.Config) []doctor.Check {
 	out := []doctor.Check{
 		{Name: "packages.programs", Title: "Programs", Area: doctor.AreaPrograms, Order: 10, Limit: time.Minute, Run: c.programs},
@@ -59,7 +61,8 @@ func (c checks) termux(_ context.Context, cfg *config.Config) ([]doctor.Finding,
 		if closure.Broken != "" {
 			fine = false
 			out = append(out, doctor.Finding{Status: doctor.Fail, Text: name + " from Termux repository failed to run", Detail: closure.Broken,
-				Fix: "Reinstall it in /programs or run doctor repair.", Repair: repair, Key: "termux:" + name})
+				Fix: "Reinstall it with /programs check " + name + ", or /doctor fix.", Repair: packagesserver.Held(repair, "Reinstalling "+name),
+				Key: "termux:" + name})
 		}
 		if len(closure.Wanted) > 0 {
 			fine = false
@@ -107,8 +110,8 @@ func (c checks) path(context.Context, *config.Config) ([]doctor.Finding, error) 
 	problems := slices.DeleteFunc(c.packages.Unlinked(), func(problem string) bool { return lost[problem] })
 	for _, problem := range problems {
 		out = append(out, doctor.Finding{Status: doctor.Warn, Text: "Program command is not linked on PATH", Detail: problem,
-			Fix: "Remove the conflicting file if not managed by icebath, then run doctor repair.", Repair: repair,
-			Key: "unlinked:" + problem})
+			Fix:    "Remove the conflicting file if not managed by icebath, then run /doctor fix.",
+			Repair: packagesserver.Held(repair, "Linking program commands"), Key: "unlinked:" + problem})
 	}
 	if len(problems) == 0 {
 		out = append(out, doctor.Finding{Status: doctor.Good, Text: "Program commands are linked into " + packages.LinkFolder()})
@@ -140,10 +143,11 @@ func (c checks) programs(_ context.Context, cfg *config.Config) ([]doctor.Findin
 			}
 			return "Reinstalled " + title, nil
 		}
+		held := packagesserver.Held(repair, "Reinstalling "+title)
 		switch program.Standing {
 		case packages.Broken:
 			out = append(out, doctor.Finding{Status: doctor.Fail, Text: title + " is installed but broken", Key: "broken:" + name,
-				Fix: "Reinstall it in /programs or run doctor repair.", Repair: repair})
+				Fix: "Reinstall it with /programs check " + name + ", or /doctor fix.", Repair: held})
 		case packages.Outdated:
 			if program.Pinned != "" && program.Pinned == program.Version {
 				good++
@@ -154,7 +158,7 @@ func (c checks) programs(_ context.Context, cfg *config.Config) ([]doctor.Findin
 				detail += ", build pins " + program.Build
 			}
 			out = append(out, doctor.Finding{Status: doctor.Warn, Text: title + " does not match the pinned version", Detail: detail,
-				Key: "outdated:" + name, Fix: "Update it in /programs or run doctor repair.", Repair: repair})
+				Key: "outdated:" + name, Fix: "Install the pinned version with /programs check " + name + ", or /doctor fix.", Repair: held})
 		case packages.Unsupported:
 			if program.Unsupported != "" {
 				out = append(out, doctor.Finding{Status: doctor.Warn, Text: title + " is not supported on this platform",
@@ -192,8 +196,8 @@ func (c checks) commands(ctx context.Context, cfg *config.Config) ([]doctor.Find
 		switch {
 		case path != "" && core.command == "git" && runtime.GOOS == "darwin" && path == "/usr/bin/git" && !commandLineTools(ctx):
 			out = append(out, doctor.Finding{Status: doctor.Warn, Text: "git is the macOS placeholder that needs the Command Line Tools",
-				Detail: path, Fix: "Run xcode-select --install, or install git in /programs.", Key: "commands:git-stub",
-				Repair: c.provide(cfg, program)})
+				Detail: path, Fix: "Run xcode-select --install, or install git with /programs install " + packages.Git + ".",
+				Key: "commands:git-stub", Repair: c.provide(cfg, program)})
 		case path != "":
 			where := "on PATH"
 			if found.Found == packages.FoundStore {
@@ -209,7 +213,7 @@ func (c checks) commands(ctx context.Context, cfg *config.Config) ([]doctor.Find
 			finding := doctor.Finding{Status: doctor.Warn, Text: core.command + " was not found", Detail: "Needed for " + core.purpose + ".",
 				Key: "commands:" + core.command}
 			if program != "" {
-				finding.Fix, finding.Repair = "Install "+program+" in /programs or run doctor repair.", c.provide(cfg, program)
+				finding.Fix, finding.Repair = "Install it with /programs install "+program+", or /doctor fix.", c.provide(cfg, program)
 			}
 			out = append(out, finding)
 		}
@@ -222,13 +226,13 @@ func (c checks) provide(cfg *config.Config, program string) func(ctx context.Con
 	if program == "" {
 		return nil
 	}
-	return func(ctx context.Context) (string, error) {
+	return packagesserver.Held(func(ctx context.Context) (string, error) {
 		path, err := c.packages.Provide(ctx, cfg, program)
 		if err != nil {
 			return "", err
 		}
 		return "Installed " + program + " at " + path, nil
-	}
+	}, "Installing "+program)
 }
 
 // commandLineTools reports whether the macOS Command Line Tools are installed, which the /usr/bin/git placeholder needs.
@@ -251,7 +255,7 @@ func (l *lines) Line(text string, tone packages.Tone) {
 
 func (l *lines) Status(string) {}
 
-func (l *lines) Terminal() (bool, int) { return false, 0 }
+func (l *lines) Live() bool { return false }
 
 // failure returns an error from captured failure lines, or fallback if none were emitted.
 func (l *lines) failure(fallback string) error {

@@ -48,11 +48,13 @@ func (s *service) Lift(ctx context.Context, request *cronv1.LiftRequest) (*cronv
 	if err != nil {
 		return nil, err
 	}
-	h, err := s.scheduler.Lift(ctx, cfg, request.GetProvider())
-	if err != nil {
-		return nil, invalid(err)
-	}
-	return &cronv1.LiftResponse{Hold: holdRecord(h, 0), Said: liftSaid(h)}, nil
+	return s.lifted.Once(ctx, cfg.Profile()+"\x00"+request.GetProvider(), request.GetRequestId(), func() (*cronv1.LiftResponse, error) {
+		h, err := s.scheduler.Lift(context.WithoutCancel(ctx), cfg, request.GetProvider())
+		if err != nil {
+			return nil, invalid(err)
+		}
+		return &cronv1.LiftResponse{Hold: holdRecord(h, 0), Said: liftSaid(h)}, nil
+	})
 }
 
 // liftSaid returns the confirmation message after lifting a provider delay.

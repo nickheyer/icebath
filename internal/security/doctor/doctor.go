@@ -2,6 +2,7 @@ package doctor
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"time"
 
@@ -9,6 +10,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/doctor"
 	"github.com/nickheyer/icebath/v2/internal/security"
 	securityconfig "github.com/nickheyer/icebath/v2/internal/security/config"
+	securityserver "github.com/nickheyer/icebath/v2/internal/security/server"
 )
 
 type checks struct {
@@ -48,7 +50,7 @@ func (c checks) run(check security.Check) func(ctx context.Context, cfg *config.
 		if len(found) == 0 {
 			return []doctor.Finding{{Status: doctor.Good, Text: "No issues found"}}, nil
 		}
-		dismissed := cfg.GetStringSlice(securityconfig.Dismissed)
+		dismissed := security.Dismissed(cfg)
 		var out []doctor.Finding
 		for _, finding := range found {
 			status := doctor.Note
@@ -59,13 +61,12 @@ func (c checks) run(check security.Check) func(ctx context.Context, cfg *config.
 				status = doctor.Warn
 			}
 			detail := finding.Severity.Title()
-			for _, id := range dismissed {
-				if id == security.ID(check.Name, finding.Key) {
-					status, detail = doctor.Note, finding.Severity.Title()+", dismissed in /security"
-				}
+			if slices.Contains(dismissed, security.ID(check.Name, finding.Key)) {
+				status, detail = doctor.Note, finding.Severity.Title()+", dismissed with /security dismiss"
 			}
-			out = append(out, doctor.Finding{Status: status, Text: finding.Title, Detail: detail, Fix: finding.Fix, Repair: finding.Repair,
-				Key: finding.Key})
+			// /doctor fix reaches the repair without SecurityService, so it is held to the user of an icebath client here.
+			out = append(out, doctor.Finding{Status: status, Text: finding.Title, Detail: detail, Fix: finding.Fix,
+				Repair: securityserver.Guarded(finding), Key: finding.Key})
 		}
 		return out, nil
 	}

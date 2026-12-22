@@ -13,10 +13,12 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/transports/codexappserver/appserver"
+	"github.com/nickheyer/icebath/v2/internal/tools"
 	"github.com/nickheyer/icebath/v2/internal/tools/diff"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
@@ -35,11 +37,11 @@ const (
 // Prefix applied to Codex MCP and subagent tool names in session history.
 const ownPrefix = "codex_"
 
-// Sentinel tool result strings shared with tool view renderers.
+// Result words for a silent command, a declined command and a declined file change.
 const (
-	CommandSilent  = "Command exited without output."
-	CommandRefused = "Command was declined by the user or an icebath rule."
-	FilesRefused   = "File changes were declined by the user or an icebath rule."
+	commandSilent  = "Command exited without output."
+	commandRefused = "Command was declined by the user or an icebath rule."
+	filesRefused   = "File changes were declined by the user or an icebath rule."
 )
 
 // Character limit for tool outputs and maximum byte size for attached images.
@@ -71,7 +73,12 @@ func called(item appserver.Item) (*sessionsv1.ToolCall, bool) {
 		for _, change := range item.Changes {
 			changes = append(changes, map[string]string{"path": change.Path, "kind": cmp.Or(change.Kind.Type, appserver.ChangeUpdate)})
 		}
-		name, arguments = ToolPatch, map[string]any{"changes": changes}
+		changed := map[string]any{"changes": changes}
+		// A change to one file puts its path at the top, so the call's subject is that file.
+		if len(changes) == 1 {
+			changed["path"] = changes[0]["path"]
+		}
+		name, arguments = ToolPatch, changed
 	case appserver.ItemMCPToolCall:
 		// Truncate tool names to 64 characters to satisfy model API limits.
 		name = ownPrefix + "mcp__" + cmp.Or(item.Server, "mcp") + "__" + cmp.Or(item.Tool, "tool")
@@ -121,16 +128,8 @@ func answered(item appserver.Item, call *sessionsv1.ToolCall) *sessionsv1.Messag
 	failed := slices.Contains(appserver.Unsuccessful, item.Status)
 	switch item.Type {
 	case appserver.ItemCommand:
-		message.Text = capped(item.AggregatedOutput)
-		switch {
-		case item.Status == "declined":
-			message.Text = CommandRefused
-		case item.ExitCode != nil && *item.ExitCode != 0:
-			failed = true
-			message.Text = strings.TrimRight(message.Text, "\n") + fmt.Sprintf("\n[exit code %d]", *item.ExitCode)
-		case strings.TrimSpace(message.Text) == "":
-			message.Text = CommandSilent
-		}
+		message.Text = commandResult(item)
+		failed = failed || item.ExitCode != nil && *item.ExitCode != 0
 	case appserver.ItemFileChange:
 		var paths, shown []string
 		for _, change := range item.Changes {
@@ -139,7 +138,7 @@ func answered(item appserver.Item, call *sessionsv1.ToolCall) *sessionsv1.Messag
 		}
 		switch item.Status {
 		case "declined":
-			message.Text = FilesRefused
+			message.Text = filesRefused
 		case "failed":
 			message.Text = "Changing " + strs.And(paths) + " failed."
 		default:
@@ -296,21 +295,64 @@ func encodedPicture(raw json.RawMessage) *sessionsv1.Media {
 	return &sessionsv1.Media{MimeType: kind, Data: data}
 }
 
-// planned converts a Codex plan update into a synthetic plan ToolCall and tool result message.
-func planned(turn string, n int, plan appserver.Plan) (*sessionsv1.ToolCall, *sessionsv1.Message) {
+// commandResult is the result of a Codex command in the shape the terminal tool reports one: its output, its exit code (null when Codex
+// did not report it) and whether it was declined. A declined command, and one that succeeded without printing, say so in output.
+func commandResult(item appserver.Item) string {
+	result := map[string]any{"output": capped(item.AggregatedOutput), "exit_code": nil, "declined": item.Status == "declined"}
+	if item.ExitCode != nil {
+		result["exit_code"] = *item.ExitCode
+	}
+	switch {
+	case item.Status == "declined":
+		result["output"] = commandRefused
+	case strings.TrimSpace(item.AggregatedOutput) == "" && (item.ExitCode == nil || *item.ExitCode == 0):
+		result["output"] = commandSilent
+	}
+	return tools.JSON(result)
+}
+
+// planStatuses maps Codex plan step statuses to session task list statuses. A status Codex adds later counts as pending.
+var planStatuses = map[string]string{"pending": "pending", "inProgress": "in_progress", "completed": "completed"}
+
+// planRevision returns the revision for the next Codex plan in a session: one more than both last, the revision this thread wrote
+// before, and every plan revision in messages, so the session task list only moves forward across turns, restarts and compactions.
+func planRevision(messages []*sessionsv1.Message, last int) int {
+	newest := last
+	for _, message := range messages {
+		if message.GetRole() != sessionsv1.Role_ROLE_TOOL || message.GetToolName() != ToolPlan {
+			continue
+		}
+		var list struct {
+			Revision int `json:"revision"`
+		}
+		// A plan result is its task list followed by the plan in words, so only the leading value is read.
+		if json.NewDecoder(strings.NewReader(message.GetText())).Decode(&list) == nil && list.Revision > newest {
+			newest = list.Revision
+		}
+	}
+	return newest + 1
+}
+
+// planned converts the nth Codex plan update in a turn into a synthetic plan ToolCall and its tool result message. The result is the
+// session task list at revision, {"todos":[{"id","content","status"}],"revision":n}, followed by the plan in words.
+func planned(turn string, n, revision int, plan appserver.Plan) (*sessionsv1.ToolCall, *sessionsv1.Message) {
 	encoded, err := json.Marshal(plan)
 	if err != nil {
 		encoded = []byte("{}")
 	}
 	call := &sessionsv1.ToolCall{Id: fmt.Sprintf("codex_plan_%s_%d", turn, n), Name: ToolPlan, Arguments: string(encoded)}
+	todos := make([]map[string]string, 0, len(plan.Plan))
 	var lines []string
 	if plan.Explanation != "" {
 		lines = append(lines, plan.Explanation)
 	}
-	marks := map[string]string{"completed": "[x]", "inProgress": "[~]", "pending": "[ ]"}
-	for _, step := range plan.Plan {
-		lines = append(lines, cmp.Or(marks[step.Status], "[ ]")+" "+step.Step)
+	marks := map[string]string{"completed": "[x]", "in_progress": "[~]", "pending": "[ ]"}
+	for i, step := range plan.Plan {
+		status := cmp.Or(planStatuses[step.Status], "pending")
+		todos = append(todos, map[string]string{"id": strconv.Itoa(i + 1), "content": step.Step, "status": status})
+		lines = append(lines, marks[status]+" "+step.Step)
 	}
-	return call, &sessionsv1.Message{Role: sessionsv1.Role_ROLE_TOOL, ToolCallId: call.GetId(), ToolName: ToolPlan, Text: cmp.Or(strings.Join(lines,
-		"\n"), "Plan is empty.")}
+	text := strings.TrimRight(tools.JSON(map[string]any{"todos": todos, "revision": revision}), "\n") + "\n\n" +
+		cmp.Or(strings.Join(lines, "\n"), "Plan is empty.")
+	return call, &sessionsv1.Message{Role: sessionsv1.Role_ROLE_TOOL, ToolCallId: call.GetId(), ToolName: ToolPlan, Text: text}
 }

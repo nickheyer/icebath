@@ -43,11 +43,11 @@ func (c commands) who(ctx context.Context, call *slash.Call, name string) (strin
 	source := strings.ToLower(strings.TrimSpace(call.Platform))
 	by := tools.AuthorOf(ctx)
 	if by == (tools.Author{}) && access.Local(source) {
-		return strs.Filled(slash.By(ctx), "you in the app"), nil
+		return strs.Filled(slash.By(ctx), "you in your icebath client"), nil
 	}
 	switch {
 	case !call.Config.GetBool(pauseconfig.Chats):
-		return "", errors.New("Emergency stop cannot be used from chat in this profile. Run /" + name + " in the local app.")
+		return "", errors.New("Emergency stop cannot be used from chat in this profile. Run /" + name + " from your icebath client.")
 	case call.Commands != nil && !slices.Contains(call.Commands, name):
 		return "", errors.New("You do not have permission to run /" + name + " in this chat.")
 	}

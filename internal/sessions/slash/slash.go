@@ -23,11 +23,15 @@ type commands struct {
 	sessions *sessions.Sessions
 	// tools names the files each tool call touched for /recap.
 	tools *tools.Registry
+	// verbs runs /storage and /search with the work of the session service.
+	verbs *sessionsserver.Verbs
 }
 
-// Register adds the session commands to registry. told is the sessions host's own status, which /storage ends with.
-func Register(registry *slash.Slash, cfg *config.Config, s *sessions.Sessions, toolset *tools.Registry, told status.Registrant) {
-	c := commands{config: cfg, sessions: s, tools: toolset}
+// Register adds the session commands to registry. told is the sessions host's own status, which /storage ends with, and verbs runs
+// /storage and /search on the session service.
+func Register(registry *slash.Slash, cfg *config.Config, s *sessions.Sessions, toolset *tools.Registry, told status.Registrant,
+	verbs *sessionsserver.Verbs) {
+	c := commands{config: cfg, sessions: s, tools: toolset, verbs: verbs}
 	registry.Register(c)
 	registry.Register(c.viewing(told))
 }

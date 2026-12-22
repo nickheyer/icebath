@@ -172,7 +172,7 @@ func failure(path string, response *web.Response) *Failure {
 	}
 	switch {
 	case response.Status == http.StatusUnauthorized:
-		f.Message, f.Outcome = "Spotify rejected this profile's sign-in. Sign in to Spotify again in /spotify.", SignedOut
+		f.Message, f.Outcome = "Spotify rejected this profile's sign-in. Sign in to Spotify again with /spotify signin.", SignedOut
 	case reason == "PREMIUM_REQUIRED" || response.Status == http.StatusForbidden && player && !strings.Contains(lower, "scope"):
 		f.Message = "Spotify refused to control playback. Playing music from icebath needs Spotify Premium and an active Spotify Connect " +
 			"device: open Spotify on a phone, computer or speaker." + saying
@@ -182,7 +182,7 @@ func failure(path string, response *web.Response) *Failure {
 			"move playback to one of the account's devices."
 		f.Outcome = NoDevice
 	case response.Status == http.StatusForbidden && (strings.Contains(lower, "scope") || strings.Contains(lower, "permission")):
-		f.Message = "Spotify rejected the request because the sign-in is missing permissions. Sign in to Spotify again in /spotify to grant " +
+		f.Message = "Spotify rejected the request because the sign-in is missing permissions. Sign in to Spotify again with /spotify signin to grant " +
 			"the requested permissions." + saying
 	case response.Status == http.StatusForbidden && (strings.Contains(lower, "registered") || strings.Contains(lower, "developer")):
 		f.Message = "Spotify rejected the request because this account is not allowlisted for the Client ID's app. Add the account under User " +

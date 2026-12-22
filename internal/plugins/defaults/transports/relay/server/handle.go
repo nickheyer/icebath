@@ -77,6 +77,8 @@ type streaming interface {
 	event(event provider.StreamEvent) error
 	end(response *provider.Response)
 	fail(f *failure)
+	// stop ends the keepalive comments of a stream that started, and returns once none can be written.
+	stop()
 }
 
 // canonicalHost normalizes a hostname or IP literal.
@@ -183,7 +185,7 @@ func (r *Relay) admit(w http.ResponseWriter, request *http.Request, cfg *config.
 	client, ok := r.holder(cfg, keyOf(request))
 	if !ok {
 		d.fail(w, &failure{Status: http.StatusUnauthorized, Kind: "authentication",
-			Message: "Missing or invalid relay client key. Create a client on the Relay page in icebath."})
+			Message: "Missing or invalid relay client key. Use a key made with /relay add."})
 		return Client{}, false
 	}
 	if wait, ok := r.allow(cfg, client); !ok {
@@ -233,6 +235,8 @@ func (r *Relay) serve(w http.ResponseWriter, request *http.Request, profile, nam
 	var response *provider.Response
 	if stream {
 		out := d.stream(w, shown)
+		// No keepalive comment may be written once the handler returned.
+		defer out.stop()
 		response, err = made.Stream(ctx, asked, out.event)
 		if err != nil {
 			if !out.started() {
@@ -293,7 +297,7 @@ func failed(err error, providerName string) *failure {
 		f.Status, f.Kind = http.StatusBadGateway, "overloaded"
 	case provider.ErrAuth:
 		who := cmp.Or(strings.TrimSpace(refused.Provider), strings.TrimSpace(providerName), "the provider")
-		f.Message = "Provider authentication failed for " + who + ": " + f.Message + " Re-authenticate in icebath."
+		f.Message = "Provider authentication failed for " + who + ": " + f.Message + " Sign in to it again in icebath with /providers."
 	}
 	if refused.RetryAfter > 0 {
 		f.Headers = map[string]string{"Retry-After": strconv.Itoa(max(1, int(refused.RetryAfter.Round(time.Second).Seconds())))}

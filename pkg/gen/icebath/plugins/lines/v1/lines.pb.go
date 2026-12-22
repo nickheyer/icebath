@@ -24,14 +24,16 @@ const (
 
 type RunRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Associated session ID; empty before a session is created.
+	// Associated session ID, empty before a session is created.
 	SessionId string `protobuf:"bytes,1,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
-	// Target profile name; defaults to the active profile when empty.
+	// Target profile. Defaults to the profile of the connection, then the active profile, when empty.
 	Profile string `protobuf:"bytes,2,opt,name=profile,proto3" json:"profile,omitempty"`
-	Line    string `protobuf:"bytes,3,opt,name=line,proto3" json:"line,omitempty"`
+	// Command line to run.
+	Line string `protobuf:"bytes,3,opt,name=line,proto3" json:"line,omitempty"`
 	// Working directory when no session exists yet.
 	Folder string `protobuf:"bytes,4,opt,name=folder,proto3" json:"folder,omitempty"`
-	// User shell path; falls back to the server default when empty or missing.
+	// Shell on the server's computer for this line, a path or a name as the shell picker lists them. Empty uses the profile's setting
+	// for typed lines, then the server's login shell (the command interpreter on Windows).
 	Shell         string `protobuf:"bytes,5,opt,name=shell,proto3" json:"shell,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -188,17 +190,23 @@ func (*RunEvent_Done) isRunEvent_Kind() {}
 
 // Recorded shell command execution.
 type Line struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Time    *timestamppb.Timestamp `protobuf:"bytes,1,opt,name=time,proto3" json:"time,omitempty"`
-	Command string                 `protobuf:"bytes,2,opt,name=command,proto3" json:"command,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// When the command started.
+	Time *timestamppb.Timestamp `protobuf:"bytes,1,opt,name=time,proto3" json:"time,omitempty"`
+	// Command line that ran.
+	Command string `protobuf:"bytes,2,opt,name=command,proto3" json:"command,omitempty"`
 	// Masked command output, truncated to the trailing portion if it exceeds the storage limit.
 	Output string `protobuf:"bytes,3,opt,name=output,proto3" json:"output,omitempty"`
-	Cut    bool   `protobuf:"varint,4,opt,name=cut,proto3" json:"cut,omitempty"`
-	Code   int32  `protobuf:"varint,5,opt,name=code,proto3" json:"code,omitempty"`
+	// True when output holds only the trailing portion of what the command wrote.
+	Cut bool `protobuf:"varint,4,opt,name=cut,proto3" json:"cut,omitempty"`
+	// Exit status of the command: 124 when it ran too long, 126 when the approval rules refused it, 127 when it could not start, 130
+	// when it was stopped.
+	Code int32 `protobuf:"varint,5,opt,name=code,proto3" json:"code,omitempty"`
 	// True if cancelled by the user.
 	Stopped bool `protobuf:"varint,6,opt,name=stopped,proto3" json:"stopped,omitempty"`
-	// Launch or execution error; empty on normal execution.
-	Error         string `protobuf:"bytes,7,opt,name=error,proto3" json:"error,omitempty"`
+	// Launch or execution error, empty on normal execution.
+	Error string `protobuf:"bytes,7,opt,name=error,proto3" json:"error,omitempty"`
+	// Folder the command ran in.
 	Folder        string `protobuf:"bytes,8,opt,name=folder,proto3" json:"folder,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -291,9 +299,11 @@ func (x *Line) GetFolder() string {
 }
 
 type ListRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	SessionId     string                 `protobuf:"bytes,1,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
-	Profile       string                 `protobuf:"bytes,2,opt,name=profile,proto3" json:"profile,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Session whose lines are listed.
+	SessionId string `protobuf:"bytes,1,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
+	// Target profile. Defaults to the profile of the connection, then the active profile, when empty.
+	Profile       string `protobuf:"bytes,2,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -343,8 +353,9 @@ func (x *ListRequest) GetProfile() string {
 }
 
 type ListResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Lines         []*Line                `protobuf:"bytes,1,rep,name=lines,proto3" json:"lines,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Lines of the session, oldest first.
+	Lines         []*Line `protobuf:"bytes,1,rep,name=lines,proto3" json:"lines,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -417,10 +428,10 @@ const file_icebath_plugins_lines_v1_lines_proto_rawDesc = "" +
 	"session_id\x18\x01 \x01(\tR\tsessionId\x12\x18\n" +
 	"\aprofile\x18\x02 \x01(\tR\aprofile\"D\n" +
 	"\fListResponse\x124\n" +
-	"\x05lines\x18\x01 \x03(\v2\x1e.icebath.plugins.lines.v1.LineR\x05lines2\xb7\x01\n" +
+	"\x05lines\x18\x01 \x03(\v2\x1e.icebath.plugins.lines.v1.LineR\x05lines2\xbc\x01\n" +
 	"\vLineService\x12Q\n" +
-	"\x03Run\x12$.icebath.plugins.lines.v1.RunRequest\x1a\".icebath.plugins.lines.v1.RunEvent0\x01\x12U\n" +
-	"\x04List\x12%.icebath.plugins.lines.v1.ListRequest\x1a&.icebath.plugins.lines.v1.ListResponseB\xf7\x01\n" +
+	"\x03Run\x12$.icebath.plugins.lines.v1.RunRequest\x1a\".icebath.plugins.lines.v1.RunEvent0\x01\x12Z\n" +
+	"\x04List\x12%.icebath.plugins.lines.v1.ListRequest\x1a&.icebath.plugins.lines.v1.ListResponse\"\x03\x90\x02\x01B\xf7\x01\n" +
 	"\x1ccom.icebath.plugins.lines.v1B\n" +
 	"LinesProtoP\x01ZHgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/lines/v1;linesv1\xa2\x02\x03IPL\xaa\x02\x18Icebath.Plugins.Lines.V1\xca\x02\x18Icebath\\Plugins\\Lines\\V1\xe2\x02$Icebath\\Plugins\\Lines\\V1\\GPBMetadata\xea\x02\x1bIcebath::Plugins::Lines::V1b\x06proto3"
 

@@ -39,9 +39,10 @@ func (c commands) queue(ctx context.Context, call *slash.Call) (string, error) {
 	case verb == "send" && rest == "":
 		return c.agent.ReleaseQueue(ctx, call.SessionID)
 	case slices.Contains(queueEditWords, verb) && numberedFirst:
+		// Given no new text, the command says what the message holds and how to replace it.
 		text := strings.TrimSpace(strings.TrimPrefix(rest, words[0]))
 		if text == "" {
-			return usage("edit N <message>")
+			return c.agent.QueuedText(ctx, call.SessionID, place(words[0]))
 		}
 		return c.agent.EditQueued(ctx, call.SessionID, place(words[0]), text)
 	case slices.Contains(queueEditWords, verb) && rest == "":

@@ -68,9 +68,28 @@ func Register(cfg *config.Config) {
 				Empty: true, Env: []string{"ICEBATH_OPTIONAL_MCPS"}, Advanced: true, Path: &config.Path{Kind: config.PathFolder, Exists: true}},
 		},
 	}})
+	cfg.Register(config.Sections{{
+		Key:    Serve,
+		Parent: Key,
+		Title:  "Serving MCP",
+		About:  "Let other programs use this profile through MCP",
+		Order:  10,
+		Settings: []config.Setting{
+			{Key: ServeEnabled, Title: "Answer MCP clients",
+				About: "Answer MCP clients at /v1/mcp on the server's address, with the profile's API key.",
+				Help: "Send /mcp serve for the address and the key another program connects with. A program sends the key as a bearer " +
+					"token in an Authorization header.", Default: false},
+			{Key: ServeTools, Title: "Agent tools", About: "Also offer the agent's web, browser, image, skills and speech tools.",
+				Help: "A client asks for them with tools=1 in the address, or leaves them out with tools=0.", Default: false},
+			{Key: ServeHooks, Title: "Run hooks unasked",
+				About: "Run this profile's hooks without asking when a client uses the agent's tools.",
+				Help:  "A client asks for it with accept_hooks=1 in the address, or declines it with accept_hooks=0.", Default: false,
+				Advanced: true},
+		},
+	}})
 }
 
-// Field group keys inside a server entry, each mapped to a subpage under Advanced.
+// Field group keys inside a server entry, each the key of a nested table of the entry.
 const (
 	OAuth       = "oauth"
 	Sampling    = "sampling"
@@ -105,7 +124,7 @@ var supply = &config.Supply{
 		value, ok := kept[name]
 		return ok && value != nil && fmt.Sprint(value) != ""
 	},
-	Where: "Values in /mcp",
+	Where: "the profile's MCP values, which /mcp value sets",
 }
 
 // way indicates whether a field applies to local stdio servers, remote HTTP servers, or both.
@@ -129,7 +148,7 @@ type field struct {
 	setting config.Setting
 }
 
-// group defines a field subgroup rendered as a subpage under Advanced.
+// group defines a field subgroup of a server entry, a nested table of related fields.
 type group struct {
 	key, title, about string
 	way               way
@@ -168,7 +187,7 @@ func declare() []field {
 			)},
 	)
 	add(local, "",
-		config.Setting{Key: Command, Title: "Command", About: "The program that starts the server on this computer.", Default: "",
+		config.Setting{Key: Command, Title: "Command", About: "The program that starts the server on the server's computer.", Default: "",
 			Path: &config.Path{Kind: config.PathProgram}},
 		config.Setting{Key: Args, Title: "Arguments", About: "Arguments passed to the server command.", Help: "Use shell quoting.",
 			Default: ""},
@@ -257,7 +276,7 @@ func declare() []field {
 	return out
 }
 
-// groups returns the server field subgroups in Advanced page order.
+// groups returns the server field subgroups in the order they are declared.
 func groups() []group {
 	return []group{
 		{Filter, "Resources and prompts", "Access to server resources and prompts", either, []config.Setting{
@@ -326,7 +345,7 @@ func groups() []group {
 				Help: "Leave empty to sign in where the MCP server sends you.", Default: "", Empty: true},
 			{Key: "scope", Title: "Scopes", About: "The permissions icebath asks for, separated by spaces.", Default: ""},
 			{Key: "flow", Title: "Approval", About: "Where you approve icebath.", Default: "browser", Options: config.Options(
-				config.Option{Value: "browser", Title: "Browser", About: "In the browser on this computer"},
+				config.Option{Value: "browser", Title: "Browser", About: "In a web browser that returns to icebath"},
 				config.Option{Value: "device", Title: "Code", About: "With a code, on another device"},
 			)},
 			{Key: "client_name", Title: "Name", About: "Client name used during registration.",
@@ -345,7 +364,7 @@ func groups() []group {
 				)},
 			{Key: "application_type", Title: "Kind", About: "Application type used during client registration.", Default: "native",
 				Options: config.Options(
-					config.Option{Value: "native", Title: "Native", About: "A program on this computer"},
+					config.Option{Value: "native", Title: "Native", About: "An installed program"},
 					config.Option{Value: "web", Title: "Web", About: "A site on the web"},
 				)},
 			{Key: "user_agent", Title: "User agent", About: "User-Agent header for sign-in requests.",
@@ -419,7 +438,8 @@ func Parts(remote bool) []Part {
 	return parts
 }
 
-// Only returns field and subgroup keys exclusive to the selected connection mode.
+// Only returns the field and subgroup keys of a server entry that belong to one connection method alone: the remote one when remote is
+// true, the local one otherwise. A server that moves to the other method drops them.
 func Only(remote bool) []string {
 	var out []string
 	for _, f := range declared() {

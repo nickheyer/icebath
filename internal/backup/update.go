@@ -137,7 +137,7 @@ func (b *Backup) emergency(ctx context.Context, held map[string]bool, taken *Tak
 		say("Creating emergency copy of " + db.path + " (not included in pre-update backups)...")
 		path, size, err := emergencyCopy(ctx, db.path)
 		if err != nil {
-			log.Warn().Err(err).Str("database", db.path).Msg("Emergency database copy failed; keeping previous copies")
+			log.Warn().Err(err).Str("database", db.path).Msg("Emergency database copy failed, keeping the previous copies")
 			problem(fmt.Sprintf("Failed to create emergency copy of %s (previous copies kept): %s", db.path, strs.Sentence(err.Error())))
 			continue
 		}

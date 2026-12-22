@@ -264,16 +264,18 @@ func (h *Extensions) Up(cfg *config.Config, name string) (*Guest, error) {
 	case Safe(cfg):
 		return nil, fmt.Errorf("Extension %s does not run in safe mode.", e.Title())
 	case !e.On:
-		return nil, fmt.Errorf("Extension %s is disabled. Enable it in /extensions.", e.Title())
+		return nil, fmt.Errorf("Extension %s is disabled. Enable it with /extensions on %s.", e.Title(), e.Name)
 	case e.Problem != "":
 		return nil, fmt.Errorf("Extension %s cannot load: %s", e.Title(), e.Problem)
+	case !e.Manifest.Code():
+		return nil, fmt.Errorf("Extension %s runs no code of its own.", e.Title())
 	}
 	for _, known := range h.Known(cfg.Profile()) {
 		if known.extension.Name == name && known.Failed() != nil {
 			return nil, fmt.Errorf("Extension %s failed to start: %w", e.Title(), known.Failed())
 		}
 	}
-	return nil, fmt.Errorf("Extension %s failed to start. Check its log in /extensions.", e.Title())
+	return nil, fmt.Errorf("Extension %s failed to start. Run /extensions doctor to find out why.", e.Title())
 }
 
 // ensure starts the guest if not running, coalescing concurrent start attempts and blocking until started unless wait is false.

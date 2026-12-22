@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -50,6 +51,10 @@ func (c commands) control(ctx context.Context, call *slash.Call, cfg *config.Con
 		out, err = c.notepad(ctx, cfg, rest)
 	case "runs", "history":
 		out, err = c.history(ctx, cfg, rest)
+	case "outputs", "output":
+		out, err = c.outputs(ctx, cfg, rest)
+	case "inbox":
+		out, err = c.inbox(ctx, cfg, rest)
 	case "create", "add":
 		out, err = c.create(ctx, call, cfg, rest)
 	case "edit":
@@ -144,7 +149,7 @@ func (c commands) runNow(ctx context.Context, call *slash.Call, cfg *config.Conf
 
 // notepad lists, reads, sets or deletes entries of a job's notepad, which persists across its runs.
 func (c commands) notepad(ctx context.Context, cfg *config.Config, rest string) (string, error) {
-	const usage = "Usage: /cron notepad <job> [list | get <key> | set <key> <value> | delete <key>]."
+	const usage = "Usage: /cron notepad <job> [list | get <key> | set <key> <value> | delete <key> | rename <key> <new key>]."
 	words := strings.Fields(rest)
 	if len(words) == 0 {
 		return "", errors.New(usage)
@@ -179,6 +184,14 @@ func (c commands) notepad(ctx context.Context, cfg *config.Config, rest string) 
 		if len(words) < 3 || action == "set" && len(words) < 4 {
 			return "", errors.New(usage)
 		}
+	case "rename":
+		if len(words) != 4 {
+			return "", errors.New(usage)
+		}
+		if err := c.scheduler.Rename(ctx, cfg, job.ID, words[2], words[3], ""); err != nil {
+			return "", err
+		}
+		return "Renamed notepad key " + words[2] + " of " + job.Name + " to " + words[3] + ".", nil
 	default:
 		return "", errors.New(usage)
 	}
@@ -277,6 +290,117 @@ func (c commands) history(ctx context.Context, cfg *config.Config, rest string) 
 	return strings.Join(lines, "\n"), nil
 }
 
+// How many saved outputs /cron outputs lists, and how many characters of one it shows.
+const (
+	outputsShown = 20
+	outputShown  = 8000
+)
+
+// outputs lists a job's saved run outputs, newest first, or shows the one at a 1-based position of that list.
+func (c commands) outputs(ctx context.Context, cfg *config.Config, rest string) (string, error) {
+	const usage = "Usage: /cron outputs <job> [number]. Run /cron list to see job IDs."
+	words := strings.Fields(rest)
+	if len(words) == 0 || len(words) > 2 {
+		return "", errors.New(usage)
+	}
+	job, err := c.scheduler.Job(ctx, cfg, words[0])
+	if err != nil {
+		return "", err
+	}
+	saved, err := c.scheduler.Outputs(cfg, job.ID)
+	if err != nil {
+		return "", err
+	}
+	if len(saved) == 0 {
+		return job.Name + " has no saved output yet.", nil
+	}
+	if len(words) == 1 {
+		lines := []string{"Saved outputs of " + job.Name + ", newest first:"}
+		for i, output := range saved[:min(len(saved), outputsShown)] {
+			lines = append(lines, fmt.Sprintf("  %d. %s, %s", i+1, output.At.Local().Format(time.DateTime), strs.Bytes(output.Size)))
+		}
+		if more := len(saved) - outputsShown; more > 0 {
+			lines = append(lines, "  and "+strs.Count(more, "older output"))
+		}
+		return strings.Join(append(lines, "", "/cron outputs "+job.ID+" <number> shows one."), "\n"), nil
+	}
+	n, err := strconv.Atoi(words[1])
+	if err != nil || n < 1 || n > len(saved) {
+		return "", fmt.Errorf("The number must be from 1 to %d, the way /cron outputs %s lists them.", len(saved), job.ID)
+	}
+	data, err := os.ReadFile(saved[n-1].Path)
+	if err != nil {
+		return "", fmt.Errorf("Output %d of %s could not be read. %s", n, job.Name, strs.Full(err.Error()))
+	}
+	text := strings.TrimSpace(strings.ToValidUTF8(string(data), "�"))
+	if utf8.RuneCountInString(text) > outputShown {
+		text = strs.Head(text, outputShown) + "\n\n(Cut short. The whole output is " + saved[n-1].Path + ".)"
+	}
+	return text, nil
+}
+
+// inboxShown is how many inbox items /cron inbox lists when it is given no count.
+const inboxShown = 20
+
+// inbox lists the profile inbox, newest first, or marks the item of a run session read or unread.
+func (c commands) inbox(ctx context.Context, cfg *config.Config, rest string) (string, error) {
+	const usage = "Usage: /cron inbox [count | read <session> | unread <session>]."
+	words := strings.Fields(rest)
+	if len(words) > 0 && (strings.EqualFold(words[0], "read") || strings.EqualFold(words[0], "unread")) {
+		if len(words) != 2 {
+			return "", errors.New(usage)
+		}
+		read := strings.EqualFold(words[0], "read")
+		item, err := c.scheduler.MarkInbox(ctx, cfg, words[1], read)
+		switch {
+		case errors.Is(err, server.ErrNoInboxItem):
+			return "", fmt.Errorf("Session %s is not in the inbox. Run /cron inbox to list the inbox.", words[1])
+		case err != nil:
+			return "", err
+		}
+		state := "unread"
+		if read {
+			state = "read"
+		}
+		return "Marked the result of " + strs.Filled(item.JobName, item.Session) + " " + state + ".", nil
+	}
+	limit := inboxShown
+	switch len(words) {
+	case 0:
+	case 1:
+		n, err := strconv.Atoi(words[0])
+		if err != nil || n < 1 {
+			return "", errors.New(usage)
+		}
+		limit = n
+	default:
+		return "", errors.New(usage)
+	}
+	page, err := c.scheduler.Inbox(ctx, cfg, limit)
+	if err != nil {
+		return "", err
+	}
+	if len(page.Items) == 0 {
+		return "The inbox is empty. Jobs that deliver to inbox file their results here.", nil
+	}
+	lines := []string{"Inbox, newest first, with " + strs.Count(page.Unread, "unread result") + ":", ""}
+	for _, item := range page.Items {
+		state := "read"
+		switch {
+		case item.Running:
+			state = "still replying"
+		case item.Unread():
+			state = "unread"
+		}
+		if item.Failure {
+			state += ", a failure notice"
+		}
+		lines = append(lines, "  "+item.Delivered.Local().Format(time.DateTime)+"  "+strs.Filled(item.JobName, item.Job, item.Session)+" ("+
+			state+"), session "+item.Session+": "+item.Preview)
+	}
+	return strings.Join(append(lines, "", "/cron inbox read <session> marks a result read."), "\n"), nil
+}
+
 // attemptWords names a ledger attempt's kind and outcome in plain words.
 func attemptWords(a runner.Attempt) string {
 	if a.Kind == runner.KindDelivery {
@@ -312,7 +436,8 @@ func attemptWords(a runner.Attempt) string {
 
 // createUsage is the syntax of /cron create.
 const createUsage = "Usage: /cron create <schedule> <prompt> [name=<name>] [deliver=<target>] [repeat=<count>] [skills=<a,b>] " +
-	"[script=<path>] [workdir=<folder>] [timezone=<zone>] [paused=yes]. Quote a schedule with spaces, such as \"every 2h\"."
+	"[script=<path>] [workdir=<folder>] [timezone=<zone>] [paused=yes], and any other key /cron edit takes. Quote a schedule with " +
+	"spaces, such as \"every 2h\"."
 
 // create makes a job from a schedule, a prompt, and key=value options. A job made in a chat delivers its results back to that chat unless
 // it names another target.
@@ -333,7 +458,11 @@ func (c commands) create(ctx context.Context, call *slash.Call, cfg *config.Conf
 	if call.SessionID != "" {
 		spec.Origin = &runner.Origin{Session: call.SessionID}
 	}
-	if err := fill(&spec, options, nil); err != nil {
+	jobs, err := c.scheduler.List(cfg)
+	if err != nil {
+		return "", err
+	}
+	if err := fill(&spec, options, nil, jobs); err != nil {
 		return "", err
 	}
 	spec.Author, spec.Place = chatter(ctx, call)
@@ -354,8 +483,10 @@ func (c commands) create(ctx context.Context, call *slash.Call, cfg *config.Conf
 
 // editUsage is the syntax of /cron edit.
 const editUsage = "Usage: /cron edit <job> key=value ..., with keys schedule, prompt, name, deliver, failure_deliver, repeat, skills, " +
-	"+skill, -skill, script, workdir, timezone, model, provider, effort, grace, catch_up, wrap, mirror, monitor, continuity, no_agent. " +
-	"An empty value clears a key, such as skills=."
+	"+skill, -skill, script, interpreter, workdir, timezone, model, provider, effort, speed, pinned, grace, limit, catch_up, wrap, " +
+	"mirror, monitor, continuity, reads, no_agent, attach, paused, paused_reason, toolsets, writable, triage, triage_threshold and " +
+	"triage_format. An empty value clears a key, such as skills=. toolsets takes names, none for no toolsets, or default. reads takes " +
+	"the jobs whose latest answers each run reads, by ID or name."
 
 // edit changes a job's settings from key=value options.
 func (c commands) edit(ctx context.Context, call *slash.Call, cfg *config.Config, rest string) (string, error) {
@@ -375,7 +506,7 @@ func (c commands) edit(ctx context.Context, call *slash.Call, cfg *config.Config
 		return "", err
 	}
 	var spec server.Spec
-	if err := fill(&spec, options, found); err != nil {
+	if err := fill(&spec, options, found, jobs); err != nil {
 		return "", err
 	}
 	spec.Author, spec.Place = chatter(ctx, call)
@@ -393,9 +524,10 @@ func (c commands) edit(ctx context.Context, call *slash.Call, cfg *config.Config
 // keys lists the options /cron create and /cron edit accept.
 var keys = []string{"schedule", "prompt", "name", "deliver", "failure_deliver", "repeat", "skills", "+skill", "-skill", "script", "workdir",
 	"timezone", "model", "provider", "effort", "grace", "catch_up", "wrap", "monitor", "continuity", "no_agent", "interpreter", "paused",
-	"paused_reason", "limit", "speed", "attach", "mirror"}
+	"paused_reason", "limit", "speed", "attach", "mirror", "pinned", "toolsets", "writable", "reads", "triage", "triage_threshold",
+	"triage_format"}
 
-// split separates a command line into positional words and key=value options, refusing unknown keys.
+// split separates slash arguments into positional words and key=value options, refusing unknown keys.
 func split(line string) ([]string, map[string]*string, error) {
 	words, err := strs.Chat(line)
 	if err != nil {
@@ -412,7 +544,7 @@ func split(line string) ([]string, map[string]*string, error) {
 		key = strings.ToLower(key)
 		if !slices.Contains(keys, key) {
 			if len(positional) > 0 && len(options) == 0 {
-				// A prompt may contain "=", such as "report x=1"; only known keys are options.
+				// A prompt may contain "=", such as "report x=1", and only known keys are options.
 				positional = append(positional, word.Text)
 				continue
 			}
@@ -423,8 +555,9 @@ func split(line string) ([]string, map[string]*string, error) {
 	return positional, options, nil
 }
 
-// fill applies key=value options to spec; job is the job being edited, or nil when creating.
-func fill(spec *server.Spec, options map[string]*string, job *server.Job) error {
+// fill applies key=value options to spec. job is the job being edited, or nil when creating, and jobs are the profile's jobs, which the
+// reads option names.
+func fill(spec *server.Spec, options map[string]*string, job *server.Job, jobs []*server.Job) error {
 	for key, value := range options {
 		text := strings.TrimSpace(*value)
 		switch key {
@@ -496,7 +629,7 @@ func fill(spec *server.Spec, options map[string]*string, job *server.Job) error 
 			} else {
 				spec.Limit = &length
 			}
-		case "no_agent", "paused", "attach", "continuity":
+		case "no_agent", "paused", "attach", "pinned":
 			on, err := yes(key, text)
 			if err != nil {
 				return err
@@ -508,17 +641,106 @@ func fill(spec *server.Spec, options map[string]*string, job *server.Job) error 
 				spec.Paused = &on
 			case "attach":
 				spec.Attach = &on
-			case "continuity":
-				var from []string
-				if job != nil {
-					from = job.Reads()
-				}
-				reading := server.Reading(from, on)
-				spec.ContextFrom = &reading
+			case "pinned":
+				spec.Pinned = &on
 			}
+		case "toolsets":
+			switch strings.ToLower(text) {
+			case "", "default":
+				spec.Unrestricted = true
+			case "none":
+				spec.Toolsets = &[]string{}
+			default:
+				listed := names(text)
+				spec.Toolsets = &listed
+			}
+		case "writable":
+			folders := names(text)
+			spec.Writable = &folders
 		}
 	}
+	if err := reading(spec, options, job, jobs); err != nil {
+		return err
+	}
+	if err := triaging(spec, options, job); err != nil {
+		return err
+	}
 	return skills(spec, options, job)
+}
+
+// reading applies the reads and continuity options: reads replaces the jobs whose latest answers each run reads, resolved to their IDs
+// (empty clears them), and continuity whether each run also reads the job's own previous answer.
+func reading(spec *server.Spec, options map[string]*string, job *server.Job, jobs []*server.Job) error {
+	reads, continuity := options["reads"], options["continuity"]
+	if reads == nil && continuity == nil {
+		return nil
+	}
+	from, keep := []string{}, false
+	if job != nil {
+		from, keep = job.Reads(), job.Continuity()
+	}
+	if reads != nil {
+		from = []string{}
+		for _, ref := range names(*reads) {
+			if strings.EqualFold(ref, "self") {
+				keep = true
+				continue
+			}
+			found, err := server.Find(jobs, ref)
+			if err != nil {
+				return err
+			}
+			if job != nil && found.ID == job.ID {
+				keep = true
+				continue
+			}
+			from = append(from, found.ID)
+		}
+	}
+	if continuity != nil {
+		on, err := yes("continuity", strings.TrimSpace(*continuity))
+		if err != nil {
+			return err
+		}
+		keep = on
+	}
+	read := server.Reading(from, keep)
+	spec.ContextFrom = &read
+	return nil
+}
+
+// triaging applies the triage, triage_threshold and triage_format options to the job's scoring stage: triage sets its rule (empty removes
+// the stage), and the other two change its threshold and output shape, keeping what the job has for the ones not given.
+func triaging(spec *server.Spec, options map[string]*string, job *server.Job) error {
+	rule, threshold, format := options["triage"], options["triage_threshold"], options["triage_format"]
+	if rule == nil && threshold == nil && format == nil {
+		return nil
+	}
+	stage := server.Triage{}
+	if job != nil && job.Triage != nil {
+		stage = *job.Triage
+	}
+	if rule != nil {
+		stage.Criteria = strings.TrimSpace(*rule)
+	}
+	if stage.Criteria == "" && rule == nil {
+		return errors.New("Set the triage rule first, such as triage=\"only items about outages\", then its threshold or format.")
+	}
+	if threshold != nil {
+		stage.Threshold = 0
+		if text := strings.TrimSpace(*threshold); text != "" {
+			n, err := strconv.Atoi(text)
+			if err != nil || n < 0 || n > 10 {
+				return errors.New("triage_threshold must be a whole number from 0 to 10, such as 7.")
+			}
+			stage.Threshold = n
+		}
+	}
+	if format != nil {
+		stage.Format = strings.ToLower(strings.TrimSpace(*format))
+	}
+	spec.Triage = &stage
+	return nil
 }
 
 // skills applies the skills, +skill and -skill options: skills replaces the list (empty clears it), and +skill and -skill add or remove
@@ -561,7 +783,7 @@ func names(text string) []string {
 	return out
 }
 
-// yes parses an on/off option value; an empty value is on.
+// yes parses an on/off option value, where an empty value is on.
 func yes(key, text string) (bool, error) {
 	switch strings.ToLower(text) {
 	case "", "yes", "on", "true", "1":

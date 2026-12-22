@@ -178,7 +178,7 @@ func (r *reading) keys() {
 			Value: migrate.Variable{Name: name, Value: env[name], Secret: true}})
 	}
 	if helper := migrate.Text(r.settings["apiKeyHelper"]); helper != "" {
-		r.left("Claude Code used apiKeyHelper (" + helper + "); configure the key on the Providers page or set ANTHROPIC_API_KEY.")
+		r.left("Claude Code used apiKeyHelper (" + helper + "). Configure the key with /providers or set ANTHROPIC_API_KEY.")
 	}
 }
 

@@ -22,7 +22,7 @@ func Register(cfg *config.Config) {
 		Order:  30,
 		Domain: domain,
 		Settings: []config.Setting{
-			{Key: VaultEnabled, Title: "Accounts", About: "Use saved browser credentials for autofill. Requires Profile enabled in /browser.",
+			{Key: VaultEnabled, Title: "Accounts", About: "Use saved browser credentials for autofill. Requires the Profile setting to be on.",
 				Help: "The browser fills in the password. Nothing is decrypted and the model never sees it.", Default: true, Custom: true,
 				Domain: domain.Clone()},
 		},

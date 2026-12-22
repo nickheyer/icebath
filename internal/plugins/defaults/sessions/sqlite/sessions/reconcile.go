@@ -45,33 +45,34 @@ const (
 // User-facing browse schema drift messages.
 const (
 	historyText = "The session database at %s is missing %s (%s). That is data loss rather than an older icebath schema, so nothing was " +
-		"recreated. Check Rescue in /storage to recover any remaining data."
+		"recreated. Check /storage rescue to recover any remaining data."
 	otherText = "The session database at %s has an incompatible schema (%s) that additive reconciliation cannot repair, so nothing was changed. " +
-		"Use Repair in /storage."
+		"Use /storage repair."
 	ownedText = "The session database at %s is missing tables or columns required by this version of icebath (%s), and an active icebath process has " +
 		"it open (%s), so browse left it untouched. Quit that process and restart to update the database."
 	unprovenText = "The session database at %s is missing tables or columns required by this version of icebath (%s), and icebath cannot verify " +
-		"that no other icebath process has it open (%s). Nothing was changed. Quit other icebath terminals and servers, then try again."
+		"that no other icebath process has it open (%s). Nothing was changed. Stop the other icebath servers and the programs that embed " +
+		"one, then try again."
 	slowText = "The session database at %s is missing tables or columns required by this version of icebath (%s), and it is too large to verify " +
-		"and update within %s during browse. Nothing was changed. Run Repair in /storage (unbounded) to update it, then try again."
+		"and update within %s during browse. Nothing was changed. Run /storage repair (unbounded) to update it, then try again."
 	changedText    = "The session database at %s was modified while icebath checked it (%s), so nothing was changed. Try again in a moment."
 	unwritableText = "The session database at %s is missing tables or columns required by this version of icebath (%s), and %s is not " +
 		"writable, so nothing was changed. Make it writable with chmod u+rw, then try again."
 	stuckText = "The session database at %s is missing required tables or columns and they could not be added (%s), so nothing was changed. " +
-		"Use Repair in /storage."
+		"Use /storage repair."
 	leftText = "The session database at %s is still missing required tables or columns after browse reconciliation (%s). " +
-		"Use Repair in /storage."
+		"Use /storage repair."
 	siblingText     = "Another icebath process is updating the session database at %s (%s). Try again in a moment."
 	maintainingText = "Maintenance is running on the session database at %s (%s), so nothing was changed. Try again in a moment."
 	lockText        = "The session database at %s is missing tables or columns required by this version of icebath (%s), and its %s cannot be " +
 		"used (%s), so nothing was changed. Verify write permissions on the database directory."
 	damagedLagText = "The session database at %s is missing required tables or columns and is also corrupt (%s), so browse left it untouched. " +
-		"Run Repair in /storage or Rescue in /storage to inspect and recover it."
+		"Run /storage repair or /storage rescue to inspect and recover it."
 )
 
 // historyFailure explains why declarative repair refuses to recreate missing core history tables.
 const historyFailure = "the database is missing %s because recreating empty history tables would hide lost sessions. " +
-	"Check Rescue in /storage instead"
+	"Check /storage rescue instead"
 
 // errOverBudget indicates a browse verification or reconciliation step exceeded its deadline without persisting changes.
 var errOverBudget = errors.New("browse session database schema reconciliation exceeded its time budget")

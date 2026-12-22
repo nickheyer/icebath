@@ -69,6 +69,10 @@ type Job struct {
 
 	cancel  context.CancelFunc
 	samples []sample
+	// Repository and files a download job fetches, which Resume fetches again.
+	wanted Wanted
+	// runs counts the runs of the job, so a step left over from a run that ended changes nothing.
+	runs int
 }
 
 // sample records a byte count at a point in time for rate calculation.
@@ -77,45 +81,94 @@ type sample struct {
 	done int64
 }
 
+// ErrGone says this process holds no job with the ID asked for. Jobs live in the server's memory, so a restart forgets them.
+var ErrGone = errors.New("The job is gone because the server restarted. Start it again.")
+
 // Pausable reports whether the running job supports pausing.
 func (j Job) Pausable() bool {
 	return j.State == Running && (j.Kind == Download || j.Kind == Use || j.Kind == Install)
 }
 
-// start launches a tracked background job.
-func (e *Engine) start(kind, title, model string, body func(ctx context.Context, step func(func(*Job))) error) Job {
-	ctx, cancel := context.WithCancel(context.Background())
-	j := &Job{ID: strs.Random(10), Kind: kind, Title: title, Model: model, State: Running, Started: time.Now(), cancel: cancel}
+// Resumable reports whether Resume starts the job again: it paused, or it failed or stopped and holds what it needs to run again.
+func (j Job) Resumable() bool {
+	switch {
+	case j.State != Paused && j.State != Failed:
+		return false
+	case j.Kind == Download:
+		return j.wanted.Repo != ""
+	case j.Kind == Use || j.Kind == Check || j.Kind == Load:
+		return j.Model != ""
+	}
+	return j.Kind == Install || j.Kind == Serve
+}
+
+// work is what a job does. It reports each change of the job through step, which applies it under the engine lock.
+type work func(ctx context.Context, step func(func(*Job))) error
+
+// start adds j to the jobs of this process and runs body for it in the background, returning how j looks once it runs.
+func (e *Engine) start(j *Job, body work) Job {
+	j.ID, j.Started = strs.Random(10), time.Now()
 	e.mu.Lock()
-	e.jobs = slices.DeleteFunc(e.jobs, func(old *Job) bool { return old.State != Running && time.Since(old.Ended) > time.Hour })
+	defer e.mu.Unlock()
+	// A job that ended more than an hour ago goes, apart from a paused one, which waits for Resume as long as the server runs.
+	e.jobs = slices.DeleteFunc(e.jobs, func(old *Job) bool {
+		return old.State != Running && old.State != Paused && time.Since(old.Ended) > time.Hour
+	})
 	e.jobs = append(e.jobs, j)
-	view := *j
-	e.mu.Unlock()
+	return e.run(j, body)
+}
+
+// run sets j running and runs body for it in the background, returning how j looks once it runs. The caller holds e.mu.
+func (e *Engine) run(j *Job, body work) Job {
+	ctx, cancel := context.WithCancel(context.Background())
+	j.runs++
+	at := j.runs
+	j.State, j.Phase, j.Detail, j.Error, j.Ended, j.cancel = Running, "", "", "", time.Time{}, cancel
+	j.Done, j.Total, j.Rate, j.Left, j.samples = 0, 0, 0, 0, nil
+	e.notify()
 	step := func(change func(*Job)) {
 		e.mu.Lock()
+		defer e.mu.Unlock()
+		// A paused job keeps the phase Pause gave it, and a run that ended keeps how it ended.
+		if j.runs != at || j.State != Running || ctx.Err() != nil {
+			return
+		}
 		change(j)
-		e.mu.Unlock()
+		e.notify()
 	}
 	go func() {
 		defer cancel()
 		err := body(ctx, step)
 		e.mu.Lock()
 		defer e.mu.Unlock()
-		j.Ended, j.Rate, j.Left = time.Now(), 0, 0
+		// Pause cancels the context, which some steps report as an error of their own words, so the cancelled context decides.
+		stopped := ctx.Err() != nil || errors.Is(err, context.Canceled)
+		j.Ended, j.Rate, j.Left, j.cancel = time.Now(), 0, 0, nil
 		switch {
 		case err == nil:
 			j.State = Done
-		case (packages.IsDownload(err, packages.Paused) || errors.Is(err, context.Canceled)) && j.Pausable():
+		case (packages.IsDownload(err, packages.Paused) || stopped) && j.Pausable():
 			j.State, j.Phase = Paused, "Paused"
-			j.Detail = "Partial download saved. Start again to resume."
-		case errors.Is(err, context.Canceled):
+			j.Detail = "Partial download saved. Resume the job to continue it."
+		case stopped:
 			j.State, j.Phase, j.Error = Failed, "Stopped", "Stopped before completion."
 		default:
 			j.State, j.Error = Failed, strs.Sentence(err.Error())
 			log.Warn().Str("job", j.Title).Err(err).Msg("Local models job failed")
 		}
+		e.notify()
+		// A job that ended may have added a model or an engine, or made a model the default.
+		wake(&e.shifted)
+		wake(&e.restocked)
 	}()
-	return view
+	return view(j)
+}
+
+// view returns a copy of j that shares nothing a running job changes.
+func view(j *Job) Job {
+	out := *j
+	out.cancel, out.samples = nil, nil
+	return out
 }
 
 // Jobs returns snapshots of active and recent jobs, oldest first.
@@ -124,23 +177,77 @@ func (e *Engine) Jobs() []Job {
 	defer e.mu.Unlock()
 	out := make([]Job, len(e.jobs))
 	for i, j := range e.jobs {
-		out[i] = *j
-		out[i].cancel, out[i].samples = nil, nil
+		out[i] = view(j)
 	}
 	return out
 }
 
-// Pause cancels a running pausable job by ID.
+// Job returns a snapshot of the job with id, or false when this process holds no such job.
+func (e *Engine) Job(id string) (Job, bool) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	for _, j := range e.jobs {
+		if j.ID == id {
+			return view(j), true
+		}
+	}
+	return Job{}, false
+}
+
+// Pause stops a running job by ID. A download, use or install job keeps its partial downloads and pauses, and any other job stops.
 func (e *Engine) Pause(id string) bool {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	for _, j := range e.jobs {
 		if j.ID == id && j.State == Running && j.cancel != nil {
+			j.Phase, j.Rate, j.Left = "Stopping", 0, 0
+			if j.Pausable() {
+				j.Phase = "Pausing"
+			}
 			j.cancel()
+			e.notify()
 			return true
 		}
 	}
 	return false
+}
+
+// Resume starts a paused or failed job again under the same ID, with cfg: a download fetches the build it was given, a use job prepares
+// its model, and an install, check, load or serve job does its work again. A job this process does not hold returns ErrGone.
+func (e *Engine) Resume(cfg *config.Config, id string) (Job, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	i := slices.IndexFunc(e.jobs, func(j *Job) bool { return j.ID == id })
+	if i < 0 {
+		return Job{}, ErrGone
+	}
+	j := e.jobs[i]
+	switch {
+	case j.State == Running:
+		return Job{}, fmt.Errorf("Job %s is still running, so there is nothing to resume.", id)
+	case j.State == Done:
+		return Job{}, fmt.Errorf("Job %s is done, so there is nothing to resume.", id)
+	case !j.Resumable():
+		return Job{}, fmt.Errorf("Job %s cannot be resumed. Start it again.", id)
+	}
+	return e.run(j, e.again(cfg, j)), nil
+}
+
+// again returns what j does when it runs again.
+func (e *Engine) again(cfg *config.Config, j *Job) work {
+	switch j.Kind {
+	case Install:
+		return e.installing(cfg)
+	case Download:
+		return e.downloading(cfg, j.wanted)
+	case Use:
+		return e.using(cfg, j.Model)
+	case Check:
+		return e.checking(j.Model)
+	case Load:
+		return e.warming(cfg, j.Model)
+	}
+	return e.serve(cfg)
 }
 
 // progress updates transferred bytes, rate, and estimated time remaining.
@@ -225,7 +332,12 @@ func (e *Engine) installEngine(ctx context.Context, cfg *config.Config, step fun
 
 // Install installs the best supported engine and restarts the server if the active backend changed.
 func (e *Engine) Install(cfg *config.Config) Job {
-	return e.start(Install, "Local models engine", "", func(ctx context.Context, step func(func(*Job))) error {
+	return e.start(&Job{Kind: Install, Title: "Local models engine"}, e.installing(cfg))
+}
+
+// installing is the work of an install job.
+func (e *Engine) installing(cfg *config.Config) work {
+	return func(ctx context.Context, step func(func(*Job))) error {
 		pick, err := e.installEngine(ctx, cfg, step)
 		if err != nil {
 			return err
@@ -241,7 +353,7 @@ func (e *Engine) Install(cfg *config.Config) Job {
 			j.Phase, j.Detail = "Installed", fmt.Sprintf("Installed llama.cpp %s engine (build %s).", pick.Backend.Title, pick.Version)
 		})
 		return nil
-	})
+	}
 }
 
 // InstallNow installs the best supported engine synchronously and returns a status summary.
@@ -390,7 +502,7 @@ func (e *Engine) rows(ctx context.Context, cfg *config.Config, wanted Wanted) ([
 		return nil, Downloaded{}, "", err
 	}
 	if needs := e.Architectures()[sketch.Head.Architecture].Needs(e.build()); needs != "" {
-		return nil, Downloaded{}, "", fmt.Errorf("%s requires llama.cpp %s or newer for the %s architecture. Update the engine in Programs first.",
+		return nil, Downloaded{}, "", fmt.Errorf("%s requires llama.cpp %s or newer for the %s architecture. Update the engine with /programs update first.",
 			wanted.Repo, needs, sketch.Head.Architecture)
 	}
 	c, _ := e.card(ctx, cfg, wanted.Repo)
@@ -437,7 +549,7 @@ func roomFor(dir string, need int64) error {
 	if !ok || free >= need+diskMargin {
 		return nil
 	}
-	return fmt.Errorf("Insufficient disk space in %s: %s free, %s required. Free space or change Models folder in /llamacpp.",
+	return fmt.Errorf("Insufficient disk space in %s: %s free, %s required. Free space, or change Models folder in /settings llamacpp.",
 		dir, Size(free), Size(need))
 }
 
@@ -517,22 +629,40 @@ func (e *Engine) download(ctx context.Context, cfg *config.Config, wanted Wanted
 	return model, nil
 }
 
-// Download starts a background Hugging Face model download.
+// Download starts a background Hugging Face model download of the build wanted names, or of the build that fits best when it names
+// no paths.
 func (e *Engine) Download(cfg *config.Config, wanted Wanted) Job {
-	return e.start(Download, wanted.Repo, wanted.Repo, func(ctx context.Context, step func(func(*Job))) error {
+	wanted.Paths = slices.Clone(wanted.Paths)
+	return e.start(&Job{Kind: Download, Title: wanted.Repo, Model: wanted.Repo, wanted: wanted}, e.downloading(cfg, wanted))
+}
+
+// downloading is the work of a download job.
+func (e *Engine) downloading(cfg *config.Config, wanted Wanted) work {
+	return func(ctx context.Context, step func(func(*Job))) error {
 		model, err := e.download(ctx, cfg, wanted, step)
 		if err == nil {
 			step(func(j *Job) {
-				j.Phase, j.Detail = "Downloaded", model+" downloaded. Select it in /llamacpp to use it for new sessions."
+				j.Phase, j.Detail = "Downloaded", model+" downloaded. Run /llamacpp use "+model+" to make it the default for new sessions."
 			})
 		}
 		return err
-	})
+	}
+}
+
+// notDownloaded says model is not among the downloaded models.
+func notDownloaded(model string) error {
+	return fmt.Errorf("llama.cpp model %s is not downloaded. Pick one from /llamacpp models, or download one with /llamacpp download "+
+		"<repository>.", model)
 }
 
 // Use ensures the engine and model are installed, sets the model as default for new sessions, starts the server, and loads it.
 func (e *Engine) Use(cfg *config.Config, model string) Job {
-	return e.start(Use, model, model, func(ctx context.Context, step func(func(*Job))) error {
+	return e.start(&Job{Kind: Use, Title: model, Model: model}, e.using(cfg, model))
+}
+
+// using is the work of a use job.
+func (e *Engine) using(cfg *config.Config, model string) work {
+	return func(ctx context.Context, step func(func(*Job))) error {
 		if _, ok := e.Pick(); !ok {
 			if _, err := e.installEngine(ctx, cfg, step); err != nil {
 				return err
@@ -567,7 +697,7 @@ func (e *Engine) Use(cfg *config.Config, model string) Job {
 		}
 		step(func(j *Job) { j.Phase, j.Detail = "Ready", said })
 		return nil
-	})
+	}
 }
 
 // Own returns the configured provider instance for icebath's managed llama.cpp server.
@@ -583,7 +713,7 @@ func (e *Engine) Own(cfg *config.Config) (provider.Instance, bool) {
 // Choose enables autostart, registers the managed provider if needed, and sets model as the default.
 func (e *Engine) Choose(cfg *config.Config, model string) (string, error) {
 	if _, ok := e.Model(model); !ok {
-		return "", fmt.Errorf("llama.cpp model %s is not downloaded. Download it in /llamacpp.", model)
+		return "", notDownloaded(model)
 	}
 	if err := cfg.Set(llamacppconfig.Enabled, true); err != nil {
 		return "", err
@@ -610,7 +740,12 @@ func (e *Engine) Choose(cfg *config.Config, model string) (string, error) {
 
 // Check verifies downloaded model files against their recorded SHA-256 digests.
 func (e *Engine) Check(model string) Job {
-	return e.start(Check, model, model, func(ctx context.Context, step func(func(*Job))) error {
+	return e.start(&Job{Kind: Check, Title: model, Model: model}, e.checking(model))
+}
+
+// checking is the work of a check job.
+func (e *Engine) checking(model string) work {
+	return func(ctx context.Context, step func(func(*Job))) error {
 		record, ok := e.Downloads()[model]
 		if !ok {
 			return fmt.Errorf("%s was not downloaded by icebath and has no recorded SHA-256 digest.", model)
@@ -630,8 +765,7 @@ func (e *Engine) Check(model string) Job {
 				return fmt.Errorf("Cannot read %s: %w", f.Path, err)
 			}
 			if f.SHA256 != "" && digest != f.SHA256 {
-				return fmt.Errorf("%s checksum mismatch. Delete the model and download it again in /llamacpp.",
-					filepath.Base(f.Path))
+				return fmt.Errorf("%s checksum mismatch. Run /llamacpp delete %s and download it again.", filepath.Base(f.Path), model)
 			}
 			done += f.Size
 			step(func(j *Job) { j.progress(done, total) })
@@ -640,14 +774,19 @@ func (e *Engine) Check(model string) Job {
 			j.Phase, j.Detail = "Verified", "All files for "+model+" match their recorded checksums."
 		})
 		return nil
-	})
+	}
 }
 
 // Warm starts the server if needed and preloads a local model into memory.
 func (e *Engine) Warm(cfg *config.Config, model string) Job {
-	return e.start(Load, model, model, func(ctx context.Context, step func(func(*Job))) error {
+	return e.start(&Job{Kind: Load, Title: model, Model: model}, e.warming(cfg, model))
+}
+
+// warming is the work of a load job.
+func (e *Engine) warming(cfg *config.Config, model string) work {
+	return func(ctx context.Context, step func(func(*Job))) error {
 		if _, ok := e.Model(model); !ok {
-			return fmt.Errorf("llama.cpp model %s is not downloaded. Download it in /llamacpp.", model)
+			return notDownloaded(model)
 		}
 		step(func(j *Job) { j.Phase = "Starting the local model server" })
 		r, err := e.Start(ctx, cfg, func(line string) { step(func(j *Job) { j.Detail = line }) })
@@ -662,12 +801,17 @@ func (e *Engine) Warm(cfg *config.Config, model string) Job {
 		e.touch(model)
 		step(func(j *Job) { j.Phase, j.Detail = "Loaded", model+" is loaded and ready." })
 		return nil
-	})
+	}
 }
 
 // Serve starts the managed llama.cpp server in the background.
 func (e *Engine) Serve(cfg *config.Config) Job {
-	return e.start(Serve, "Local model server", "", func(ctx context.Context, step func(func(*Job))) error {
+	return e.start(&Job{Kind: Serve, Title: "Local model server"}, e.serve(cfg))
+}
+
+// serve is the work of a serve job.
+func (e *Engine) serve(cfg *config.Config) work {
+	return func(ctx context.Context, step func(func(*Job))) error {
 		step(func(j *Job) { j.Phase = "Starting the local model server" })
 		r, err := e.Start(ctx, cfg, func(line string) { step(func(j *Job) { j.Detail = line }) })
 		if err != nil {
@@ -677,5 +821,5 @@ func (e *Engine) Serve(cfg *config.Config) Job {
 			j.Phase, j.Detail = "Running", fmt.Sprintf("Server running on port %d (%s engine, build %s).", r.Port, r.Backend, r.Version)
 		})
 		return nil
-	})
+	}
 }

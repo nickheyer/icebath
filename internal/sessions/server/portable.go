@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"os"
 	"path/filepath"
@@ -31,7 +32,7 @@ import (
 // saveChunk caps the byte size of each SaveResponse data chunk.
 const saveChunk = 1 << 20
 
-// restoreBatch is the target session count per Restore import batch; compaction chains stay in a single batch.
+// restoreBatch is the target session count per Restore import batch. A compaction chain stays in a single batch.
 const restoreBatch = 20
 
 func (s *service) Export(ctx context.Context, request *sessionsv1.ExportRequest) (*sessionsv1.ExportResponse, error) {
@@ -74,15 +75,36 @@ func (s *service) Export(ctx context.Context, request *sessionsv1.ExportRequest)
 }
 
 // Import validates all transcripts up front and stores them into their target profiles.
-// When once is set, previously imported third-party conversations are skipped and returned in Existing.
+// When once is set, previously imported third-party conversations are skipped and returned in Existing. A request sent again with the
+// request ID of an earlier one, within the profiles its transcripts name, gets that one's answer and stores nothing twice.
 func (s *service) Import(ctx context.Context, request *sessionsv1.ImportRequest) (*sessionsv1.ImportResponse, error) {
+	if request.GetRequestId() == "" {
+		return s.importing(ctx, request)
+	}
+	var targets []string
+	for _, transcript := range request.GetTranscripts() {
+		profile, err := s.profile(ctx, transcript.GetSession().GetProfile())
+		if err != nil {
+			return nil, err
+		}
+		targets = append(targets, profile)
+	}
+	slices.Sort(targets)
+	scope := alike(strings.Join(slices.Compact(targets), "\x00"), request)
+	return s.imported.Once(ctx, scope, request.GetRequestId(), func() (*sessionsv1.ImportResponse, error) {
+		return s.importing(context.WithoutCancel(ctx), request)
+	})
+}
+
+// importing stores the transcripts of request into their target profiles.
+func (s *service) importing(ctx context.Context, request *sessionsv1.ImportRequest) (*sessionsv1.ImportResponse, error) {
 	store, err := s.store()
 	if err != nil {
 		return nil, err
 	}
 	for _, transcript := range request.GetTranscripts() {
 		if transcript.GetSession() == nil {
-			return nil, connect.NewError(connect.CodeInvalidArgument, "Transcript has no session; nothing was imported.")
+			return nil, connect.NewError(connect.CodeInvalidArgument, "A transcript has no session, so nothing was imported.")
 		}
 	}
 	if err := export.Check(request.GetTranscripts()); err != nil {
@@ -144,8 +166,37 @@ func (s *service) held(ctx context.Context, store sessions.Store, kept map[[2]st
 	return id, found, nil
 }
 
-// Save streams session export progress, stdout chunks, or dry-run matches for the requested profile.
+// saveRefusal returns the sentence that refuses request when its options do not fit together, or "" when they do. An empty format is
+// Markdown.
+func saveRefusal(request *sessionsv1.SaveRequest) string {
+	format := cmp.Or(strings.TrimSpace(request.GetFormat()), export.FormatMD)
+	page := format == export.FormatMD || format == export.FormatQMD
+	switch {
+	case !slices.Contains(export.Formats, format):
+		return "Export format " + strs.Typed(format) + " is not known. Choose " + strs.Or(export.Formats) + "."
+	case request.GetUpload() && format != export.FormatTrace && format != export.FormatTrajectory:
+		return "Only the trace and trajectory formats upload to Hugging Face. Choose one of them to upload."
+	case request.GetPrompts() && format != export.FormatMD && format != export.FormatJSONL:
+		return "Only the md and jsonl formats save just the messages a person wrote. Choose one of them for prompts."
+	case request.GetDeleteAfter() && (!page || strings.TrimSpace(request.GetSession()) == ""):
+		return "To delete a session after saving it, name one session and choose the md or qmd format."
+	case request.GetKeepToken() && strings.TrimSpace(request.GetToken()) == "":
+		return "Give the Hugging Face token to keep in token."
+	}
+	return ""
+}
+
+// Save streams session export progress, the files an export returns to the client, or dry-run matches for the requested profile.
 func (s *service) Save(ctx context.Context, request *sessionsv1.SaveRequest, stream sessionsv1connect.SessionServiceSaveServerStream) error {
+	return s.save(ctx, request, stream.Send)
+}
+
+// save runs the export request asks for and hands each response to send, ending with a response marked done. A request whose options do
+// not fit together, or that a caller on another computer may not make, is refused before anything runs.
+func (s *service) save(ctx context.Context, request *sessionsv1.SaveRequest, send func(*sessionsv1.SaveResponse) error) error {
+	if refusal := saveRefusal(request); refusal != "" {
+		return invalid(refusal)
+	}
 	cfg, err := s.profileConfig(ctx, request.GetProfile())
 	if err != nil {
 		return err
@@ -158,15 +209,22 @@ func (s *service) Save(ctx context.Context, request *sessionsv1.SaveRequest, str
 	if !server.Here(ctx) && !request.GetUpload() && !request.GetDryRun() {
 		out := strings.TrimSpace(request.GetOutput())
 		if strings.TrimSpace(request.GetBase()) != "" || (out != "" && out != "-") {
-			return connect.NewError(connect.CodePermissionDenied,
-				"Remote clients can stream exports with output \"-\" or write to the default profile exports folder by leaving output blank.")
+			return connect.NewError(connect.CodePermissionDenied, "A client on another computer gets the files of an export with output "+
+				"\"-\", or saves them in the profile's exports folder by leaving output empty.")
 		}
 	}
 	store, err := s.store()
 	if err != nil {
 		return err
 	}
-	r := export.Request{Format: request.GetFormat(), Filter: request.GetFilter(), Profile: cfg.Profile(), Prompts: request.GetPrompts(),
+	if request.GetKeepToken() {
+		if err := cfg.SaveEnv(export.TokenVariables[0], strings.TrimSpace(request.GetToken())); err != nil {
+			return connect.NewError(connect.CodeFailedPrecondition, "The Hugging Face token could not be kept in the profile's keys file, so "+
+				"nothing was uploaded. "+strs.Full(err.Error()))
+		}
+	}
+	r := export.Request{Format: cmp.Or(strings.TrimSpace(request.GetFormat()), export.FormatMD), Filter: request.GetFilter(),
+		Profile: cfg.Profile(), Prompts: request.GetPrompts(),
 		Redact: request.GetRedact(), Raw: request.GetRaw(), Lineage: request.GetLineage(), Upload: request.GetUpload(), Public: request.GetPublic(),
 		Token: cmp.Or(strings.TrimSpace(request.GetToken()), export.Token(cfg.Getenv)), Endpoint: cfg.Getenv("HF_ENDPOINT"),
 		Known: status.Secrets(cfg), Tools: s.tools, Config: cfg,
@@ -191,15 +249,15 @@ func (s *service) Save(ctx context.Context, request *sessionsv1.SaveRequest, str
 		}
 		r.Output = joined
 	}
-	out := &saving{stream: stream}
+	out := &saving{send: send}
 	err = export.Run(ctx, s, r, out)
 	if out.err != nil {
 		return out.err
 	}
 	if err != nil {
-		return stream.Send(&sessionsv1.SaveResponse{Line: strs.Sentence(rpcerr.Reason(ctx, err)), Done: true, Failed: true})
+		return send(&sessionsv1.SaveResponse{Line: strs.Sentence(rpcerr.Reason(ctx, err)), Done: true, Failed: true})
 	}
-	return stream.Send(&sessionsv1.SaveResponse{Done: true})
+	return send(&sessionsv1.SaveResponse{Done: true})
 }
 
 // Importers lists registered third-party session importers and their configured directories.
@@ -421,67 +479,101 @@ func (s *service) Preview(ctx context.Context, request *sessionsv1.PreviewReques
 // Restore validates a JSONL backup in a first streaming pass, then imports missing sessions in dependency-ordered
 // batches during a second pass while streaming progress to the client.
 func (s *service) Restore(ctx context.Context, request *sessionsv1.RestoreRequest, stream sessionsv1connect.SessionServiceRestoreServerStream) error {
-	if _, ticketed := server.Granted(ctx); ticketed && !server.Here(ctx) {
+	return s.restore(ctx, request, stream.Send)
+}
+
+// restore imports the sessions of a JSONL export that the profile lacks, handing each progress response to send and ending with a
+// response marked done. The export is a file on the server's computer (path) or one a client sent from its own computer (upload), which
+// a restore that ended without a failure removes.
+func (s *service) restore(ctx context.Context, request *sessionsv1.RestoreRequest, send func(*sessionsv1.RestoreResponse) error) error {
+	target, upload := strings.TrimSpace(request.GetPath()), strings.TrimSpace(request.GetUpload())
+	if upload != "" {
+		if err := mayUpload(ctx); err != nil {
+			return err
+		}
+	} else if _, ticketed := server.Granted(ctx); ticketed && !server.Here(ctx) {
 		return connect.NewError(connect.CodePermissionDenied,
-			"Restoring a backup from a file on the server is allowed only from this computer. Import the backup from the Sessions page instead.")
+			"Restoring a backup from a file on the server is allowed only from the server's computer. Upload the file from your icebath "+
+				"client and restore the upload instead.")
 	}
 	cfg, err := s.profileConfig(ctx, request.GetProfile())
 	if err != nil {
 		return err
 	}
 	profile := cfg.Profile()
-	target := strings.TrimSpace(request.GetPath())
-	if target == "" {
-		return connect.NewError(connect.CodeInvalidArgument, "Provide the JSONL backup file path to restore.")
-	}
-	path := filepath.Clean(fsx.ExpandHome(target))
-	if !server.Here(ctx) {
-		allowed := fsx.Resolved(export.Exports(cfg.ProfileDir(profile)))
-		resolved := fsx.Resolved(path)
-		if allowed == "" || !fsx.Within(resolved, allowed) {
-			return connect.NewError(connect.CodePermissionDenied,
-				"Restoring from another computer works only for backups in this profile's exports folder. Import the file from the Sessions page instead.")
+	// shown names the export in what the restore says, and named in its first status.
+	var path, shown, named string
+	switch {
+	case target != "" && upload != "":
+		return connect.NewError(connect.CodeInvalidArgument, "Name the JSONL export file to restore or an upload, not both.")
+	case upload != "":
+		if path, err = s.sessions.Uploaded(upload); err != nil {
+			return uploadRefusal(err)
 		}
-		path = resolved
+		shown, named = "the upload "+upload, "the upload "+upload
+	case target == "":
+		return connect.NewError(connect.CodeInvalidArgument, "Provide the JSONL backup file path to restore, or an upload.")
+	default:
+		path = filepath.Clean(fsx.ExpandHome(target))
+		if !server.Here(ctx) {
+			allowed := fsx.Resolved(export.Exports(cfg.ProfileDir(profile)))
+			resolved := fsx.Resolved(path)
+			if allowed == "" || !fsx.Within(resolved, allowed) {
+				return connect.NewError(connect.CodePermissionDenied,
+					"Restoring from another computer works only for backups in this profile's exports folder. Upload the file from your "+
+						"icebath client and restore the upload instead.")
+			}
+			path = resolved
+		}
+		shown, named = path, filepath.Base(path)
 	}
 	store, err := s.store()
 	if err != nil {
 		return err
 	}
 	fail := func(text string) error {
-		return stream.Send(&sessionsv1.RestoreResponse{Line: text, Done: true, Failed: true})
+		return send(&sessionsv1.RestoreResponse{Line: text, Done: true, Failed: true})
 	}
-	if err := stream.Send(&sessionsv1.RestoreResponse{Status: "Reading " + filepath.Base(path)}); err != nil {
+	if err := send(&sessionsv1.RestoreResponse{Status: "Reading " + named}); err != nil {
 		return err
 	}
 	file, err := os.Open(path)
 	if err != nil {
-		return fail("Cannot read " + path + ". " + strs.Sentence(err.Error()))
+		return fail("Cannot read " + shown + ". " + strs.Sentence(err.Error()))
 	}
 	defer file.Close()
+	// used removes the upload a restore that ended without a failure read. The file is closed first, since a file still open cannot be
+	// removed on every system.
+	used := func() {
+		if upload != "" {
+			file.Close()
+			s.sessions.Discard(upload)
+		}
+	}
 	info, err := file.Stat()
 	if err != nil {
-		return fail("Cannot read " + path + ". " + strs.Sentence(err.Error()))
+		return fail("Cannot read " + shown + ". " + strs.Sentence(err.Error()))
 	}
 	backup, err := export.ReadBackup(file, info.Size())
 	if err != nil {
-		return fail("Cannot read " + path + ". " + strs.Sentence(err.Error()))
+		return fail("Cannot read " + shown + ". " + strs.Sentence(err.Error()))
 	}
 	if problems := backup.Problems; len(problems) > 0 {
 		for _, problem := range problems {
-			if err := stream.Send(&sessionsv1.RestoreResponse{Line: problem.String(), Tone: sessionsv1.Tone_TONE_WARN}); err != nil {
+			if err := send(&sessionsv1.RestoreResponse{Line: problem.String(), Tone: sessionsv1.Tone_TONE_WARN}); err != nil {
 				return err
 			}
 		}
 		if len(problems) == 1 {
-			return fail("Restore aborted: 1 line in " + path + " is invalid. Fix or remove it and try again.")
+			return fail("Restore aborted: 1 line in " + shown + " is invalid. Fix or remove it and try again.")
 		}
-		return fail("Restore aborted: " + strs.Count(len(problems), "line") + " in " + path + " are invalid. " +
+		return fail("Restore aborted: " + strs.Count(len(problems), "line") + " in " + shown + " are invalid. " +
 			"Fix or remove them and try again.")
 	}
 	total := backup.Sessions()
 	if total == 0 {
-		return stream.Send(&sessionsv1.RestoreResponse{Line: path + " contains no sessions.", Tone: sessionsv1.Tone_TONE_WARN, Done: true})
+		used()
+		return send(&sessionsv1.RestoreResponse{Line: shown + " contains no sessions.", Tone: sessionsv1.Tone_TONE_WARN, Done: true})
 	}
 	restored, there, detached, done := 0, 0, 0, 0
 	var sent error
@@ -494,7 +586,7 @@ func (s *service) Restore(ctx context.Context, request *sessionsv1.RestoreReques
 		}
 		done += len(batch)
 		status := "Restoring " + strs.Number(float64(done)) + " of " + strs.Count(total, "session")
-		if sent = stream.Send(&sessionsv1.RestoreResponse{Status: status}); sent != nil {
+		if sent = send(&sessionsv1.RestoreResponse{Status: status}); sent != nil {
 			return sent
 		}
 		response, err := store.Import(ctx, profile, batch)
@@ -530,43 +622,107 @@ func (s *service) Restore(ctx context.Context, request *sessionsv1.RestoreReques
 		if i == 0 {
 			tone = sessionsv1.Tone_TONE_GOOD
 		}
-		if err := stream.Send(&sessionsv1.RestoreResponse{Line: line, Tone: tone}); err != nil {
+		if err := send(&sessionsv1.RestoreResponse{Line: line, Tone: tone}); err != nil {
 			return err
 		}
 	}
-	return stream.Send(&sessionsv1.RestoreResponse{Done: true})
+	used()
+	return send(&sessionsv1.RestoreResponse{Done: true})
 }
 
-// saving adapts export.Out to a SaveResponse stream, latching the first send error.
+// mayUpload refuses a connection that may not restore an upload: a ticketed one that is not a window on the server's computer reaching
+// every profile, such as one an agent holds or one held to a single profile.
+func mayUpload(ctx context.Context) error {
+	if _, ticketed := server.Granted(ctx); ticketed && !server.Here(ctx) {
+		return connect.NewError(connect.CodePermissionDenied, "Sessions are restored from an upload only by a window on the server's "+
+			"computer that reaches every profile, or over the server password, so this connection cannot send or restore one.")
+	}
+	return nil
+}
+
+// Upload stores a JSONL session export a client sends in a client stream for a later Restore, which names it by the upload the answer
+// gives.
+func (s *service) Upload(ctx context.Context, stream sessionsv1connect.SessionServiceUploadServerStream) (*sessionsv1.UploadResponse,
+	error) {
+	if err := mayUpload(ctx); err != nil {
+		return nil, err
+	}
+	stored, err := s.sessions.Upload(func() ([]byte, error) {
+		part, err := stream.Receive()
+		if err != nil {
+			return nil, err
+		}
+		return part.GetChunk(), nil
+	})
+	if err != nil {
+		return nil, uploadRefusal(err)
+	}
+	return uploadedAs(stored), nil
+}
+
+// UploadPart stores one part of a JSONL session export a client sends in unary calls.
+func (s *service) UploadPart(ctx context.Context, request *sessionsv1.UploadPartRequest) (*sessionsv1.UploadResponse, error) {
+	if err := mayUpload(ctx); err != nil {
+		return nil, err
+	}
+	stored, err := s.sessions.UploadPart(strings.TrimSpace(request.GetUpload()), request.GetOffset(), request.GetChunk(),
+		request.GetLast())
+	if err != nil {
+		return nil, uploadRefusal(err)
+	}
+	return uploadedAs(stored), nil
+}
+
+// uploadedAs converts what an upload stored to its answer.
+func uploadedAs(stored sessions.Uploaded) *sessionsv1.UploadResponse {
+	return &sessionsv1.UploadResponse{Upload: stored.ID, Size: stored.Size, Sha256: stored.SHA256, Expires: stored.Expires.Unix()}
+}
+
+// uploadRefusal maps an upload a client sent wrongly to InvalidArgument and one that is gone to NotFound, each with its sentence, and any
+// other failure as failure does.
+func uploadRefusal(err error) error {
+	if refused, ok := errors.AsType[*sessions.UploadError](err); ok {
+		if refused.Gone {
+			return connect.NewError(connect.CodeNotFound, refused.Error())
+		}
+		return connect.NewError(connect.CodeInvalidArgument, refused.Error())
+	}
+	return failure(err)
+}
+
+// saving adapts export.Out to SaveResponse messages handed to send, latching the first send error.
 type saving struct {
-	stream sessionsv1connect.SessionServiceSaveServerStream
-	err    error
+	send func(*sessionsv1.SaveResponse) error
+	err  error
 }
 
-func (o *saving) send(response *sessionsv1.SaveResponse) error {
+func (o *saving) sent(response *sessionsv1.SaveResponse) error {
 	if o.err == nil {
-		o.err = o.stream.Send(response)
+		o.err = o.send(response)
 	}
 	return o.err
 }
 
 func (o *saving) Line(text string, said sessions.Tone) {
-	o.send(&sessionsv1.SaveResponse{Line: text, Tone: tone(said)})
+	o.sent(&sessionsv1.SaveResponse{Line: text, Tone: tone(said)})
 }
 
-func (o *saving) Print(data []byte) error {
+// Print sends the file named name to the client in data responses of at most saveChunk bytes, each naming the file, then one response
+// with no data that names it with its size and SHA-256, which marks it complete. An empty file is that last response alone.
+func (o *saving) Print(name string, data []byte) error {
 	for start := 0; start < len(data); start += saveChunk {
-		if err := o.send(&sessionsv1.SaveResponse{Data: data[start:min(start+saveChunk, len(data))]}); err != nil {
+		if err := o.sent(&sessionsv1.SaveResponse{Data: data[start:min(start+saveChunk, len(data))], File: name}); err != nil {
 			return err
 		}
 	}
-	return nil
+	sum := sha256.Sum256(data)
+	return o.sent(&sessionsv1.SaveResponse{File: name, Size: int64(len(data)), Sha256: hex.EncodeToString(sum[:])})
 }
 
 func (o *saving) Preview(_ *sessionsv1.Filter, matches []*sessionsv1.Session) {
 	if len(matches) == 0 {
-		o.send(&sessionsv1.SaveResponse{Line: "No matching sessions; nothing would be saved."})
+		o.sent(&sessionsv1.SaveResponse{Line: "No session matches, so nothing would be saved."})
 		return
 	}
-	o.send(&sessionsv1.SaveResponse{Matches: matches})
+	o.sent(&sessionsv1.SaveResponse{Matches: matches})
 }

@@ -156,6 +156,19 @@ func TestReferencesTypedAreKept(t *testing.T) {
 	if _, err := count.Check("many"); err == nil {
 		t.Fatal("expected Check to reject non-numeric string")
 	}
+	// Text that holds no reference must start with a prefix the setting takes, and a number must lie within its bounds, while a
+	// reference is kept for either.
+	_, address, _ := cfg.Setting("kit.address")
+	if _, err := address.Check("http://plain.example/mcp"); err == nil || err.Error() != "Address must start with https://." {
+		t.Fatalf("address.Check(http) = %v, want the prefix refused", err)
+	}
+	tries := config.Setting{Key: "kit.tries", Title: "Tries", Default: 3, Least: config.Num(1)}
+	if _, err := tries.Check(0); err == nil || err.Error() != "Tries takes at least 1." {
+		t.Fatalf("tries.Check(0) = %v, want the bound refused", err)
+	}
+	if checked, err := tries.Check("${KIT_TRIES}"); err != nil || checked != "${KIT_TRIES}" {
+		t.Fatalf("tries.Check(reference) = %v, %v, want the reference kept", checked, err)
+	}
 }
 
 func TestPinnedReferences(t *testing.T) {

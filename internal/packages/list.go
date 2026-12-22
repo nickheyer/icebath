@@ -32,14 +32,16 @@ func (s Standing) installed() bool {
 // Program summarizes an installable program or Python set and its status for the active profile.
 type Program struct {
 	Name, Title, About, Feature string
-	Standing                    Standing
+	// Key of the settings section that configures the feature using the program, or empty when none does.
+	Section  string
+	Standing Standing
 	// Platform incompatibility reason, empty if supported.
 	Unsupported string
 	// True for Python dependency sets rather than standalone tools.
 	Python bool
 	// Installed version, active pinned version, and default build version.
 	Version, Pinned, Build string
-	// Optional indicates on-demand tools; Default indicates tools installed automatically unless removed.
+	// Optional indicates on-demand tools, and Default tools installed automatically unless removed.
 	Optional, Default bool
 	// True if this default package was explicitly removed by the profile.
 	Removed bool
@@ -53,6 +55,10 @@ type Program struct {
 	NeededBy []string
 	// True if the Nix package that installed icebath supplies this program, so the managed store does not install it.
 	Provided bool
+	// True for files a feature keeps itself, such as tokenizers, which it downloads again when they are removed.
+	Kept bool
+	// Bytes the kept files take on disk, zero for programs.
+	Size int64
 }
 
 // List returns all non-internal programs, Python sets, and Keepings with their status and profile choices.
@@ -90,9 +96,9 @@ func (h *Packages) List(cfg *config.Config) ([]Program, error) {
 		if p.Internal {
 			continue
 		}
-		program := Program{Name: name, Title: name, About: p.About, Feature: p.Feature, Standing: standings[name], Unsupported: p.unavailable(target),
-			Optional: p.optionalOn(target), Default: p.Default, Removed: own.removed[name], Used: h.usedWith(own, name), Shared: shared(name), Build: p.Pin.Version,
-			NeededBy: needing(name, dependents, sets)}
+		program := Program{Name: name, Title: name, About: p.About, Feature: p.Feature, Section: p.Section, Standing: standings[name],
+			Unsupported: p.unavailable(target), Optional: p.optionalOn(target), Default: p.Default, Removed: own.removed[name],
+			Used: h.usedWith(own, name), Shared: shared(name), Build: p.Pin.Version, NeededBy: needing(name, dependents, sets)}
 		program.Pinned, _ = l.version(name)
 		program.Provided = program.Standing == Absent && h.provided(cfg, p) != ""
 		// On Termux, packages track the repository version rather than a built-in pin.
@@ -109,8 +115,9 @@ func (h *Packages) List(cfg *config.Config) ([]Program, error) {
 		out = append(out, program)
 	}
 	for _, set := range sets {
-		out = append(out, Program{Name: set.Name, Title: set.Title, About: set.About, Feature: set.Feature, Standing: set.Standing,
-			Unsupported: set.Unsupported, Python: true, Used: own.used[set.Name], Shared: shared(set.Name), Updated: set.Updated})
+		out = append(out, Program{Name: set.Name, Title: set.Title, About: set.About, Feature: set.Feature, Section: set.Section,
+			Standing: set.Standing, Unsupported: set.Unsupported, Python: true, Used: own.used[set.Name], Shared: shared(set.Name),
+			Updated: set.Updated})
 	}
 	return append(out, keepingPrograms(h.Keepings(cfg))...), nil
 }

@@ -33,14 +33,21 @@ func openDB(t *testing.T, name string) *sql.DB {
 	return db
 }
 
-// declaredDB opens a database and executes all table, default key-index, and search DDL fragments.
+// unsynced adds synchronous(OFF) to the SQLite name, so a fixture database the test builds writes without waiting for the disk.
+func unsynced(name string) string {
+	if strings.Contains(name, "?") {
+		return name + "&_pragma=synchronous(OFF)"
+	}
+	return name + "?_pragma=synchronous(OFF)"
+}
+
+// declaredDB opens a fixture database that writes without waiting for the disk and lays all table, default key-index, and search DDL
+// fragments in it as a new database file gets them.
 func declaredDB(t *testing.T, name string) *sql.DB {
 	t.Helper()
-	db := openDB(t, name)
-	for i, ddl := range slices.Concat(tableFragments(), keyIndexes(), searchFragments()) {
-		if _, err := db.ExecContext(t.Context(), ddl); err != nil {
-			t.Fatalf("fragment %d: %v", i, err)
-		}
+	db := openDB(t, unsynced(name))
+	if err := laySchema(t.Context(), db); err != nil {
+		t.Fatalf("schema: %v", err)
 	}
 	return db
 }

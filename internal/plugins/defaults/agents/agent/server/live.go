@@ -13,6 +13,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/hooks"
 	"github.com/nickheyer/icebath/v2/internal/server"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
+	"github.com/nickheyer/icebath/v2/internal/tools"
 	agentv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/agent/v1"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
@@ -23,7 +24,8 @@ func (a *Agent) Live(profile string) []*agentv1.LiveSession {
 	return live
 }
 
-// liveIn returns active sessions for profile (or all profiles if empty), sorted by start time, setting Mine from window/own.
+// liveIn returns active sessions for profile (or all profiles if empty), sorted by start time, setting Mine from window/own and
+// Touched from the sessions window wrote to.
 // It falls back to cached records on store errors (I1/I2) and triggers ownership reclaim when lapsed (I4).
 func (a *Agent) liveIn(ctx context.Context, profile, window string, own bool) ([]*agentv1.LiveSession, error) {
 	runs := a.held()
@@ -98,11 +100,13 @@ func (a *Agent) liveIn(ctx context.Context, profile, window string, own bool) ([
 		}
 		if session == nil {
 			missing = cmp.Or(unread, error(sessions.ErrNotFound))
+			live.RootId = id
 			out = append(out, live)
 			continue
 		}
 		live.ParentId, live.Relation, live.Title = session.GetParentId(), session.GetRelation(), sessions.Named(session)
 		live.ConversationId = session.GetConversationId()
+		live.RootId = rootOf(ctx, store, id)
 		live.Directory, live.Project = a.locatedIn(session)
 		live.GitBranch = session.GetGitBranch()
 		live.Model = cmp.Or(session.GetModel(), live.GetModel())
@@ -125,6 +129,7 @@ func (a *Agent) liveIn(ctx context.Context, profile, window string, own bool) ([
 		}
 		out = append(out, live)
 	}
+	markTouched(ctx, store, out, a.touchedBy(window))
 	slices.SortFunc(out, func(x, y *agentv1.LiveSession) int {
 		xs, ys := x.GetStarted(), y.GetStarted()
 		xKnown := xs != nil && xs.GetSeconds() > 0 && xs.IsValid()
@@ -237,13 +242,15 @@ func (a *Agent) ShutIdle(id string) error {
 
 // Edit truncates the session at message, optionally resends text, and returns the number of removed display messages.
 func (a *Agent) Edit(ctx context.Context, id string, message int64, text string, interrupted bool) (int, error) {
-	removed, _, err := a.edit(ctx, id, message, text, interrupted)
+	removed, _, err := a.edit(ctx, id, message, text, interrupted, "")
 	return removed, err
 }
 
 // edit rewinds the session to message, resends text when it is not empty, and returns how many messages were removed with the hint
 // naming the files the rewound replies changed. A rewind that resends carries no hint, because the new reply works on those files.
-func (a *Agent) edit(ctx context.Context, id string, message int64, text string, interrupted bool) (int, *agentv1.UndoHint, error) {
+// interrupted and heard say the user cut off a spoken reply first, and what they had heard of it.
+func (a *Agent) edit(ctx context.Context, id string, message int64, text string, interrupted bool, heard string) (int, *agentv1.UndoHint,
+	error) {
 	r, err := a.run(id)
 	if err != nil {
 		return 0, nil, err
@@ -284,5 +291,6 @@ func (a *Agent) edit(ctx context.Context, id string, message int64, text string,
 	if strings.TrimSpace(text) == "" {
 		return removed, a.undoFiles(r, since), nil
 	}
-	return removed, nil, a.Message(ctx, id, text, false, interrupted)
+	return removed, nil, a.wrote(ctx, id, writing{text: text, interrupted: interrupted, cutHeard: heard,
+		byline: byline{author: tools.AuthorOf(ctx)}})
 }

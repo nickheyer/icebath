@@ -12,6 +12,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/doctor"
 	"github.com/nickheyer/icebath/v2/internal/launch"
+	launchconfig "github.com/nickheyer/icebath/v2/internal/launch/config"
 	"github.com/nickheyer/icebath/v2/internal/logs"
 	"github.com/nickheyer/icebath/v2/internal/running"
 )
@@ -43,8 +44,8 @@ func TestAWatchdogExitIsReportedWithItsReason(t *testing.T) {
 		Reason: launch.StartupStalled, Exited: started.Add(5 * time.Minute)}
 	stopped := logs.Exit{PID: 12, Purpose: running.AsServer, Version: "1.0.0", Started: started, Found: now, Code: 3,
 		Reason: "test_reason", Exited: started.Add(time.Minute)}
-	crashed := logs.Exit{PID: 13, Purpose: running.AsWindow, Version: "1.0.0", Started: started, Found: now, Crashed: true}
-	ended := logs.Exit{PID: 14, Purpose: running.AsCommand, Version: "1.0.0", Started: started, Found: now}
+	crashed := logs.Exit{PID: 13, Purpose: running.AsEmbedded, Version: "1.0.0", Started: started, Found: now, Crashed: true}
+	ended := logs.Exit{PID: 14, Purpose: running.AsEmbedded, Version: "1.0.0", Started: started, Found: now}
 	old := logs.Exit{PID: 15, Purpose: running.AsServer, Version: "1.0.0", Started: now.Add(-30 * 24 * time.Hour),
 		Found: now.Add(-20 * 24 * time.Hour), Code: launch.RestartExit, Reason: launch.StartupStalled}
 	findings, err := checks{logs: exited(t, stalled, stopped, crashed, ended, old)}.exits(t.Context(), nil)
@@ -53,13 +54,14 @@ func TestAWatchdogExitIsReportedWithItsReason(t *testing.T) {
 	}
 	at := started.Local().Format(time.DateTime)
 	want := []doctor.Finding{
-		{Status: doctor.Warn, Text: "icebath crashed once in the last week", Detail: "icebath terminal 1.0.0 started " + at, Key: "crashed"},
+		{Status: doctor.Warn, Text: "icebath crashed once in the last week",
+			Detail: "Program with an embedded icebath server 1.0.0 started " + at, Key: "crashed"},
 		{Status: doctor.Warn, Text: "Startup watchdog ended a stalled server start once in the last week",
 			Detail: "icebath server 1.0.0 started " + at + ". " + stalled.Why(), Key: "stalled"},
 		{Status: doctor.Note, Text: "icebath exited with a recorded reason once in the last week",
 			Detail: "icebath server 1.0.0 started " + at + ". " + stopped.Why(), Key: "stopped"},
-		{Status: doctor.Note, Text: "icebath exited unexpectedly once in the last week", Detail: "icebath command 1.0.0 started " + at,
-			Key: "ended"},
+		{Status: doctor.Note, Text: "icebath exited unexpectedly once in the last week",
+			Detail: "Program with an embedded icebath server 1.0.0 started " + at, Key: "ended"},
 	}
 	if len(findings) != len(want) {
 		t.Fatalf("exits() returned %d findings, want %d: %+v", len(findings), len(want), findings)
@@ -79,8 +81,8 @@ func TestAWatchdogExitIsReportedWithItsReason(t *testing.T) {
 			t.Errorf("watchdog finding detail %q missing %q", findings[1].Detail, word)
 		}
 	}
-	if !strings.Contains(findings[1].Fix, "Startup timeout") {
-		t.Errorf("watchdog finding fix %q missing Startup timeout reference", findings[1].Fix)
+	if !strings.Contains(findings[1].Fix, "/settings "+launchconfig.StartupTimeout) {
+		t.Errorf("watchdog finding fix %q does not name the startup timeout setting", findings[1].Fix)
 	}
 	if !strings.Contains(findings[2].Detail, "Exited with code 3") || !strings.Contains(findings[2].Detail, "test_reason") {
 		t.Errorf("recorded exit detail %q missing code or reason", findings[2].Detail)

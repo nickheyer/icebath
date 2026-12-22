@@ -5000,7 +5000,8 @@ type PostCard struct {
 	Id string `protobuf:"bytes,3,opt,name=id,proto3" json:"id,omitempty"`
 	// Card text (1 to 2000 characters).
 	Text string `protobuf:"bytes,4,opt,name=text,proto3" json:"text,omitempty"`
-	// Optional renderer directive that tells clients how to draw the card.
+	// Optional kind of content the card holds, with its attributes. A client that knows the kind shows it its own way, any other
+	// client shows the text.
 	Directive     *CardDirective `protobuf:"bytes,5,opt,name=directive,proto3" json:"directive,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -5071,7 +5072,7 @@ func (x *PostCard) GetDirective() *CardDirective {
 	return nil
 }
 
-// Renderer directive of a card: a lowercase name and up to 16 string attributes (2048 characters in all).
+// Kind of content of a card: a lowercase name and up to 16 string attributes (2048 characters in all).
 type CardDirective struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`

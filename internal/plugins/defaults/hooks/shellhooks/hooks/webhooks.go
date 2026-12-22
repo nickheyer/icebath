@@ -104,7 +104,7 @@ func (r *Registrant) parseTargets(cfg *config.Config, written, raw any) []*Targe
 	}
 	table, ok := raw.(map[string]any)
 	if !ok {
-		r.warn(cfg.Profile(), fmt.Sprintf("%s must be a mapping of webhook targets by name; got %s", shellconfig.Outbound, kindOf(raw)))
+		r.warn(cfg.Profile(), fmt.Sprintf("%s must be a mapping of webhook targets by name, not %s", shellconfig.Outbound, kindOf(raw)))
 		return nil
 	}
 	shown, _ := written.(map[string]any)
@@ -124,7 +124,7 @@ func (r *Registrant) target(cfg *config.Config, key string, raw, written any) *T
 	}
 	entry, ok := raw.(map[string]any)
 	if !ok {
-		warn(" must be a mapping with 'url' and 'events' keys; got %s", kindOf(raw))
+		warn(" must be a mapping with 'url' and 'events' keys, not %s", kindOf(raw))
 		return nil
 	}
 	shown := func(field string) any { return writtenField(written, field) }
@@ -140,13 +140,13 @@ func (r *Registrant) target(cfg *config.Config, key string, raw, written any) *T
 	address := text(shellconfig.URL)
 	lower := strings.ToLower(href)
 	if !strings.HasPrefix(lower, "http://") && !strings.HasPrefix(lower, "https://") {
-		warn(".url must use http:// or https:// (got %s); skipping", show(address))
+		warn(".url must use http:// or https://, not %s, so the webhook is skipped", show(address))
 		return nil
 	}
 	if strings.HasPrefix(lower, "http://") {
-		warn(".url uses unencrypted http:// so webhook payloads including tool inputs are sent in cleartext; prefer https://")
+		warn(".url uses unencrypted http://, so webhook payloads including tool inputs are sent in cleartext. Prefer https://")
 	}
-	valid := strings.Join(hooks.Points(), ", ")
+	valid := strings.Join(Points(), ", ")
 	listed, _ := entry[shellconfig.Posted].([]any)
 	if len(listed) == 0 {
 		warn(" needs a non-empty 'events' list (valid: %s)", valid)
@@ -167,7 +167,7 @@ func (r *Registrant) target(cfg *config.Config, key string, raw, written any) *T
 		warn(": unknown event %s ignored (valid: %s)", show(item), valid)
 	}
 	if len(events) == 0 {
-		warn(" has no valid events; skipping")
+		warn(" has no valid events, so it is skipped")
 		return nil
 	}
 	matcher := ""
@@ -175,8 +175,12 @@ func (r *Registrant) target(cfg *config.Config, key string, raw, written any) *T
 		if held, ok := value.(string); ok {
 			matcher = held
 		} else {
-			warn(".matcher must be a regex string; ignoring")
+			warn(".matcher must be a regex string, so it is ignored")
 		}
+	}
+	every := matcher != "" && shellconfig.Every(matcher)
+	if every {
+		matcher = ""
 	}
 	if matcher != "" && !toolScoped(events) {
 		warn(".matcher=%s is ignored because only pre_tool_call and post_tool_call support matchers", show(shown(shellconfig.Matcher)))
@@ -187,12 +191,12 @@ func (r *Registrant) target(cfg *config.Config, key string, raw, written any) *T
 		if n, whole := config.Whole(value); whole {
 			timeout = n
 		} else {
-			warn(".timeout must be an integer (got %s); using default %ds", show(shown(shellconfig.Timeout)),
+			warn(".timeout must be an integer, not %s, so the default of %ds applies", show(shown(shellconfig.Timeout)),
 				shellconfig.PostTimeout)
 		}
 	}
 	pattern := ""
-	if matcher != "" {
+	if matcher != "" || every {
 		pattern = text(shellconfig.Matcher)
 	}
 	t := &Target{Key: key, URL: href, Address: address, Events: events, Name: text(shellconfig.Name),
@@ -201,7 +205,7 @@ func (r *Registrant) target(cfg *config.Config, key string, raw, written any) *T
 		t.SecretEnv, t.Variable = strings.TrimSpace(variable), text(shellconfig.SecretEnv)
 		if t.Secret = cfg.Getenv(t.SecretEnv); t.Secret == "" {
 			t.Missing = true
-			warn(".secret_env=%s is not set; webhook deliveries are paused until set", show(t.Variable))
+			warn(".secret_env=%s is not set, so webhook deliveries are paused until it is", show(t.Variable))
 		}
 	} else if secret, ok := entry[shellconfig.Secret].(string); ok {
 		t.Secret = secret
@@ -396,7 +400,7 @@ func (q *queue) put(s *sending) {
 		q.mu.Unlock()
 	default:
 		q.mu.Unlock()
-		log.Warn().Msgf("outbound webhook queue full (%d pending); dropping %s event for %s", queueSize, s.event, s.label)
+		log.Warn().Msgf("outbound webhook queue is full with %d pending, so the %s event for %s is dropped", queueSize, s.event, s.label)
 	}
 }
 
@@ -443,7 +447,7 @@ func (q *queue) deliver(s *sending) {
 		_, blocked := errors.AsType[*web.BlockedError](err)
 		switch {
 		case blocked:
-			log.Warn().Msgf("outbound webhook blocked by profile web policy (event=%s target=%s): %s; not retrying", s.event, s.label, err)
+			log.Warn().Msgf("outbound webhook blocked by profile web policy (event=%s target=%s): %s. It is not retried", s.event, s.label, err)
 			return
 		case err != nil:
 			last = err.Error()
@@ -455,12 +459,12 @@ func (q *queue) deliver(s *sending) {
 			return
 		case status >= 300 && status < 400:
 			last = fmt.Sprintf("HTTP %d", status)
-			log.Warn().Msgf("outbound webhook target redirected (event=%s target=%s): %s -> %s; redirects are not followed, update the configured URL",
-				s.event, s.label, last, cmp.Or(location, "?"))
+			log.Warn().Msgf("outbound webhook target redirected (event=%s target=%s): %s -> %s. Redirects are not followed, so update the "+
+				"configured URL", s.event, s.label, last, cmp.Or(location, "?"))
 			return
 		case status >= 400 && status < 500:
 			last = fmt.Sprintf("HTTP %d", status)
-			log.Warn().Msgf("outbound webhook rejected (event=%s target=%s): %s; not retrying", s.event, s.label, last)
+			log.Warn().Msgf("outbound webhook rejected (event=%s target=%s): %s. It is not retried", s.event, s.label, last)
 			return
 		default:
 			last = fmt.Sprintf("HTTP %d", status)

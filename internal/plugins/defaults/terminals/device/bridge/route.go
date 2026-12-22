@@ -11,7 +11,7 @@ import (
 
 // Request limits and waits.
 const (
-	// A consent card waits for the person.
+	// A consent prompt waits for the user.
 	authorizeWait = 10 * time.Minute
 	releaseWait   = 10 * time.Second
 	cancelWait    = 10 * time.Second
@@ -130,11 +130,11 @@ type grants struct {
 	session string
 	until   time.Time
 	kept    []string
-	// refused is set once the person declined a standing grant or let its card lapse. Work outside a call asks for none while it is
-	// set, so the polls of a background command never raise the card again. A grant that comes with a call clears it, and so does
+	// refused is set once the user declined a standing grant or let its consent prompt lapse. Work outside a call asks for none while
+	// it is set, so a background command's polls never raise the prompt again. A grant that comes with a call clears it, and so does
 	// the device declared again.
 	refused bool
-	// renewing serializes the asks for a standing grant, so every poll that needs one waits on the same card.
+	// renewing serializes the asks for a standing grant, so every poll that needs one waits on the same prompt.
 	renewing sync.Mutex
 }
 
@@ -177,14 +177,14 @@ func (g *grants) keepForBackground(grant string) {
 	g.kept = append(g.kept, grant)
 }
 
-// refuse records that the person declined a standing grant or let its card lapse.
+// refuse records that the user declined a standing grant or let its consent prompt lapse.
 func (g *grants) refuse() {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.refused = true
 }
 
-// declined reports whether the person declined a standing grant since the last grant the route was given.
+// declined reports whether the user declined a standing grant since the last grant the route was given.
 func (g *grants) declined() bool {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -252,7 +252,7 @@ func (c *callGrant) end() {
 }
 
 // reauthorize asks once for a fresh grant after the client refused the call's grant as unknown, as after a client restart. The consent
-// card is withdrawn when ctx ends.
+// prompt is withdrawn when ctx ends.
 func (c *callGrant) reauthorize(ctx context.Context) string {
 	c.mu.Lock()
 	again := c.again

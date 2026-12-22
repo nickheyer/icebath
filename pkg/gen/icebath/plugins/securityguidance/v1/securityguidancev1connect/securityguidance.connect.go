@@ -27,6 +27,9 @@ const (
 	// SecurityGuidanceServiceStatusProcedure is the procedure name of the SecurityGuidanceService's
 	// Status RPC.
 	SecurityGuidanceServiceStatusProcedure = "/icebath.plugins.securityguidance.v1.SecurityGuidanceService/Status"
+	// SecurityGuidanceServiceWatchProcedure is the procedure name of the SecurityGuidanceService's
+	// Watch RPC.
+	SecurityGuidanceServiceWatchProcedure = "/icebath.plugins.securityguidance.v1.SecurityGuidanceService/Watch"
 	// SecurityGuidanceServiceRuleProcedure is the procedure name of the SecurityGuidanceService's Rule
 	// RPC.
 	SecurityGuidanceServiceRuleProcedure = "/icebath.plugins.securityguidance.v1.SecurityGuidanceService/Rule"
@@ -41,30 +44,42 @@ const (
 var (
 	securityGuidanceServiceStatusSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_securityguidance_v1_securityguidance_proto.Services().ByName("SecurityGuidanceService").Methods().ByName("Status"),
-			Procedure:  SecurityGuidanceServiceStatusProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_securityguidance_v1_securityguidance_proto.Services().ByName("SecurityGuidanceService").Methods().ByName("Status"),
+			Procedure:        SecurityGuidanceServiceStatusProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
+		}
+	})
+	securityGuidanceServiceWatchSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeServer,
+			Schema:           v1.File_icebath_plugins_securityguidance_v1_securityguidance_proto.Services().ByName("SecurityGuidanceService").Methods().ByName("Watch"),
+			Procedure:        SecurityGuidanceServiceWatchProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	securityGuidanceServiceRuleSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_securityguidance_v1_securityguidance_proto.Services().ByName("SecurityGuidanceService").Methods().ByName("Rule"),
-			Procedure:  SecurityGuidanceServiceRuleProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_securityguidance_v1_securityguidance_proto.Services().ByName("SecurityGuidanceService").Methods().ByName("Rule"),
+			Procedure:        SecurityGuidanceServiceRuleProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	securityGuidanceServiceScanSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_securityguidance_v1_securityguidance_proto.Services().ByName("SecurityGuidanceService").Methods().ByName("Scan"),
-			Procedure:  SecurityGuidanceServiceScanProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_securityguidance_v1_securityguidance_proto.Services().ByName("SecurityGuidanceService").Methods().ByName("Scan"),
+			Procedure:        SecurityGuidanceServiceScanProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	securityGuidanceServiceCommandSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_securityguidance_v1_securityguidance_proto.Services().ByName("SecurityGuidanceService").Methods().ByName("Command"),
-			Procedure:  SecurityGuidanceServiceCommandProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_securityguidance_v1_securityguidance_proto.Services().ByName("SecurityGuidanceService").Methods().ByName("Command"),
+			Procedure:        SecurityGuidanceServiceCommandProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 )
@@ -74,11 +89,15 @@ var (
 type SecurityGuidanceServiceClient interface {
 	// Returns security guidance status, active mode, and pattern match counts for a profile.
 	Status(context.Context, *v1.StatusRequest) (*v1.StatusResponse, error)
-	// Enables or disables a single security pattern for a profile.
+	// Sends the status of a profile at once, and again each time it changes: a security_guidance setting, an environment variable that
+	// overrides one, or a match count. A message is sent only when it differs from the one before. The stream ends when the client
+	// closes it.
+	Watch(context.Context, *v1.StatusRequest) (SecurityGuidanceServiceWatchClientStream, error)
+	// Enables or disables a single security pattern for a profile and returns the pattern after the change.
 	Rule(context.Context, *v1.RuleRequest) (*v1.RuleResponse, error)
-	// Scans a local file or inline text for matching security patterns and returns corresponding reminders.
+	// Scans a file on the server's computer, or inline text, for matching security patterns and returns corresponding reminders.
 	Scan(context.Context, *v1.ScanRequest) (*v1.ScanResponse, error)
-	// Executes a /security-guidance slash command line and returns the formatted output.
+	// Executes the words that follow /security-guidance in a typed slash command, and returns the formatted answer.
 	Command(context.Context, *v1.CommandRequest) (*v1.CommandResponse, error)
 }
 
@@ -89,16 +108,41 @@ func NewSecurityGuidanceServiceClient(client *connect.Client) SecurityGuidanceSe
 	return &securityGuidanceServiceClient{client: client}
 }
 
+// SecurityGuidanceServiceWatchClientStream is the client stream for the SecurityGuidanceService's
+// Watch RPC.
+type SecurityGuidanceServiceWatchClientStream struct {
+	stream connect.ClientStream
+}
+
+// Receive returns the next response message from the server.
+func (s SecurityGuidanceServiceWatchClientStream) Receive() (*v1.StatusResponse, error) {
+	var res v1.StatusResponse
+	if err := s.stream.Receive(&res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+// Close releases the stream's resources. It is idempotent and is typically deferred to clean up a
+// stream abandoned before io.EOF.
+func (s SecurityGuidanceServiceWatchClientStream) Close() error {
+	return s.stream.Close()
+}
+
 // SecurityGuidanceServiceHandler is an implementation of the
 // icebath.plugins.securityguidance.v1.SecurityGuidanceService service.
 type SecurityGuidanceServiceHandler interface {
 	// Returns security guidance status, active mode, and pattern match counts for a profile.
 	Status(context.Context, *v1.StatusRequest) (*v1.StatusResponse, error)
-	// Enables or disables a single security pattern for a profile.
+	// Sends the status of a profile at once, and again each time it changes: a security_guidance setting, an environment variable that
+	// overrides one, or a match count. A message is sent only when it differs from the one before. The stream ends when the client
+	// closes it.
+	Watch(context.Context, *v1.StatusRequest, SecurityGuidanceServiceWatchServerStream) error
+	// Enables or disables a single security pattern for a profile and returns the pattern after the change.
 	Rule(context.Context, *v1.RuleRequest) (*v1.RuleResponse, error)
-	// Scans a local file or inline text for matching security patterns and returns corresponding reminders.
+	// Scans a file on the server's computer, or inline text, for matching security patterns and returns corresponding reminders.
 	Scan(context.Context, *v1.ScanRequest) (*v1.ScanResponse, error)
-	// Executes a /security-guidance slash command line and returns the formatted output.
+	// Executes the words that follow /security-guidance in a typed slash command, and returns the formatted answer.
 	Command(context.Context, *v1.CommandRequest) (*v1.CommandResponse, error)
 }
 
@@ -108,10 +152,27 @@ func RegisterSecurityGuidanceServiceHandler(server *connect.Server, svc Security
 	adapter := securityGuidanceServiceHandler{svc: svc}
 	server.Register(
 		connect.Method{Spec: securityGuidanceServiceStatusSpec(), Handler: adapter.status},
+		connect.Method{Spec: securityGuidanceServiceWatchSpec(), Handler: adapter.watch},
 		connect.Method{Spec: securityGuidanceServiceRuleSpec(), Handler: adapter.rule},
 		connect.Method{Spec: securityGuidanceServiceScanSpec(), Handler: adapter.scan},
 		connect.Method{Spec: securityGuidanceServiceCommandSpec(), Handler: adapter.command},
 	)
+}
+
+// SecurityGuidanceServiceWatchServerStream is the server stream for the SecurityGuidanceService's
+// Watch RPC.
+type SecurityGuidanceServiceWatchServerStream struct {
+	stream connect.ServerStream
+}
+
+// SendHeaders flushes the response headers without a message. The first Send does this implicitly.
+func (s SecurityGuidanceServiceWatchServerStream) SendHeaders() error {
+	return s.stream.SendHeaders()
+}
+
+// Send sends a response message to the client.
+func (s SecurityGuidanceServiceWatchServerStream) Send(res *v1.StatusResponse) error {
+	return s.stream.Send(res)
 }
 
 // UnimplementedSecurityGuidanceServiceHandler returns CodeUnimplemented from all methods.
@@ -119,6 +180,10 @@ type UnimplementedSecurityGuidanceServiceHandler struct{}
 
 func (UnimplementedSecurityGuidanceServiceHandler) Status(context.Context, *v1.StatusRequest) (*v1.StatusResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.securityguidance.v1.SecurityGuidanceService.Status is not implemented")
+}
+
+func (UnimplementedSecurityGuidanceServiceHandler) Watch(context.Context, *v1.StatusRequest, SecurityGuidanceServiceWatchServerStream) error {
+	return connect.NewError(connect.CodeUnimplemented, "icebath.plugins.securityguidance.v1.SecurityGuidanceService.Watch is not implemented")
 }
 
 func (UnimplementedSecurityGuidanceServiceHandler) Rule(context.Context, *v1.RuleRequest) (*v1.RuleResponse, error) {
@@ -143,6 +208,14 @@ func (c *securityGuidanceServiceClient) Status(ctx context.Context, req *v1.Stat
 		return nil, err
 	}
 	return &res, nil
+}
+
+func (c *securityGuidanceServiceClient) Watch(ctx context.Context, req *v1.StatusRequest) (SecurityGuidanceServiceWatchClientStream, error) {
+	stream, err := c.client.CallServerStream(ctx, securityGuidanceServiceWatchSpec(), req)
+	if err != nil {
+		return SecurityGuidanceServiceWatchClientStream{}, err
+	}
+	return SecurityGuidanceServiceWatchClientStream{stream: stream}, nil
 }
 
 func (c *securityGuidanceServiceClient) Rule(ctx context.Context, req *v1.RuleRequest) (*v1.RuleResponse, error) {
@@ -183,6 +256,14 @@ func (h securityGuidanceServiceHandler) status(ctx context.Context, _ connect.Sp
 		return err
 	}
 	return stream.Send(res)
+}
+
+func (h securityGuidanceServiceHandler) watch(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.StatusRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	return h.svc.Watch(ctx, &req, SecurityGuidanceServiceWatchServerStream{stream: stream})
 }
 
 func (h securityGuidanceServiceHandler) rule(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {

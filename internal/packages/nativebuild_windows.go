@@ -26,7 +26,7 @@ import (
 
 // Pinned native build inputs for Windows ARM64 source builds.
 const (
-	// Visual Studio Build Tools bootstrapper; its Authenticode signature is checked before it runs.
+	// Visual Studio Build Tools bootstrapper, whose Authenticode signature is checked before it runs.
 	vsBootstrapper = "https://aka.ms/vs/17/release/vs_BuildTools.exe"
 	// rustup installer for ARM64 Windows and its published SHA-256 digest.
 	rustupInstaller = "https://static.rust-lang.org/rustup/archive/1.28.2/aarch64-pc-windows-msvc/rustup-init.exe"
@@ -49,7 +49,7 @@ var vcComponent = sync.OnceValue(func() map[string]string {
 })
 
 // nativeEnvironment prepares the native build tools set e needs to compile from source on target and returns the build environment.
-// On Windows that means a Visual Studio C/C++ toolset, installed when missing; on ARM64 it also means the toolset's developer
+// On Windows that means a Visual Studio C/C++ toolset, installed when missing. On ARM64 it also means the toolset's developer
 // environment, Clang, Rust, and a static OpenSSL built with vcpkg, because packages such as cryptography ship no ARM64 wheel.
 func (h *Packages) nativeEnvironment(ctx context.Context, cfg *config.Config, e *Extra, target string, base map[string]string,
 	r Reporter) (map[string]string, error) {
@@ -63,7 +63,7 @@ func (h *Packages) nativeEnvironment(ctx context.Context, cfg *config.Config, e 
 	if err := os.MkdirAll(root, 0o777); err != nil {
 		return nil, err
 	}
-	b := &builder{h: h, ctx: ctx, cfg: cfg, root: root, log: filepath.Join(root, "build.log"), report: r, title: e.Title}
+	b := &builder{h: h, ctx: ctx, cfg: cfg, root: root, log: filepath.Join(root, "build.log"), report: r, title: e.Title, name: e.Name}
 	if arch != "arm64" {
 		if compilerPresent(ctx, base) {
 			return base, nil
@@ -79,7 +79,7 @@ func (h *Packages) nativeEnvironment(ctx context.Context, cfg *config.Config, e 
 		return nil, err
 	}
 	clang := findClang(vs, env)
-	r.Line(fmt.Sprintf("%s builds %s with the ARM64 C++ tools in %s.", e.Title, strs.And(builds), vs), ToneDim)
+	r.Line(fmt.Sprintf("%s builds %s with the ARM64 C++ tools in %s.", e.Title, strs.And(builds), vs), ToneDetail)
 	if err := b.developerEnvironment(vs, env); err != nil {
 		return nil, err
 	}
@@ -112,20 +112,27 @@ type builder struct {
 	log    string
 	report Reporter
 	title  string
+	// Name of the Python set being prepared, which /programs install takes
+	name string
 }
 
 // failure returns an InstallError for the set being prepared, pointing at the build log.
 func (b *builder) failure(cause, remedy string) error {
 	if remedy == "" {
-		remedy = "See the full output in " + b.log + ", then reinstall " + b.title + " in /programs."
+		remedy = "See the full output in " + b.log + ", then " + b.reinstall() + "."
 	}
 	return Failure(b.title, cause, remedy)
+}
+
+// reinstall says how to install the set being prepared again.
+func (b *builder) reinstall() string {
+	return "reinstall " + b.title + " with /programs install " + b.name
 }
 
 // step runs argv with env, streaming its output into the build log and the newest line into the status, and fails with the last
 // lines of output when the command does.
 func (b *builder) step(label string, env map[string]string, dir string, argv ...string) error {
-	b.report.Line(label+"...", ToneDim)
+	b.report.Line(label+"...", ToneDetail)
 	logFile, err := os.OpenFile(b.log, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o666)
 	if err != nil {
 		return err
@@ -155,7 +162,7 @@ func (b *builder) step(label string, env map[string]string, dir string, argv ...
 	for lines.Scan() {
 		line := strings.TrimRight(lines.Text(), "\r")
 		fmt.Fprintln(logFile, line)
-		// git and vcpkg redraw progress with bare carriage returns; the newest part is the status.
+		// git and vcpkg redraw progress with bare carriage returns, so the newest part is the status.
 		if parts := strings.Split(line, "\r"); strings.TrimSpace(parts[len(parts)-1]) != "" {
 			b.report.Status(label + ": " + strings.TrimSpace(parts[len(parts)-1]))
 		}
@@ -193,11 +200,11 @@ func (b *builder) visualStudio(arch string, clang bool) (string, error) {
 	elevated := windows.GetCurrentProcessToken().IsElevated()
 	if !elevated && !canPrompt() {
 		return "", b.failure(missing+", and administrator approval cannot be asked for from this session.",
-			"Install them from an administrator PowerShell:"+installLines(compilerInstall)+"\nThen reinstall "+b.title+" in /programs.")
+			"Install them from an administrator PowerShell:"+installLines(compilerInstall)+"\nThen "+b.reinstall()+".")
 	}
 	installer := filepath.Join(b.root, "vs-buildtools.exe")
 	b.report.Line("Installing Visual Studio Build Tools to compile packages that have no prebuilt Windows "+arch+" build. This downloads "+
-		"several GB and can take 20 minutes or more; the Visual Studio installer shows its progress in its own window.", ToneStep)
+		"several GB and can take 20 minutes or more. The Visual Studio installer shows its progress in its own window.", ToneStep)
 	if _, err := b.h.Download(b.cfg.Getenv, []Source{{URL: vsBootstrapper, Dest: installer}}).Run(b.ctx, nil); err != nil {
 		return "", b.failure("Could not download the Visual Studio Build Tools installer: "+err.Error(), retryDownloadRemedy)
 	}
@@ -223,7 +230,7 @@ func (b *builder) visualStudio(arch string, clang bool) (string, error) {
 	vs = findVisualStudio(b.ctx, arch)
 	if vs == "" {
 		return "", b.failure("The C++ build tools are still unavailable after installing them.", "Restart Windows if the installer asked for it, "+
-			"then reinstall "+b.title+" in /programs.")
+			"then "+b.reinstall()+".")
 	}
 	if clang && findClang(vs, proc.Machine()) == "" {
 		return "", b.failure("The Clang compiler is still missing after installing the build tools.", "")
@@ -324,14 +331,14 @@ func runInstaller(ctx context.Context, installer string, args []string, elevated
 	if shell == "" {
 		return 0, errors.New("PowerShell is required to ask for administrator approval.")
 	}
-	r.Line("Windows asks for administrator approval to install the build tools.", ToneDim)
+	r.Line("Windows asks for administrator approval to install the build tools.", ToneDetail)
 	// Start-Process joins its argument list with spaces and quotes nothing, so each argument is quoted for the installer's command
 	// line (an install path under Program Files holds spaces) and then written as a single-quoted PowerShell literal.
 	quoted := make([]string, len(args))
 	for i, arg := range args {
 		quoted[i] = "'" + strings.ReplaceAll(syscall.EscapeArg(arg), "'", "''") + "'"
 	}
-	// A declined approval is an error Start-Process raises; stopping on it exits non-zero instead of printing an empty exit code.
+	// A declined approval is an error Start-Process raises, and stopping on it exits non-zero instead of printing an empty exit code.
 	script := "$ErrorActionPreference = 'Stop'; $p = Start-Process -FilePath $env:ICEBATH_INSTALLER -ArgumentList @(" + strings.Join(quoted, ",") +
 		") -Verb RunAs -Wait -PassThru; [Console]::Out.Write($p.ExitCode)"
 	env := proc.Machine()
@@ -426,7 +433,7 @@ func (b *builder) rust(env map[string]string) error {
 		}
 		setEnv(env, "RUSTUP_TOOLCHAIN", rustToolchain)
 	}
-	b.report.Line(b.title+" builds using the ARM64 Rust toolchain.", ToneDim)
+	b.report.Line(b.title+" builds using the ARM64 Rust toolchain.", ToneDetail)
 	return nil
 }
 
@@ -437,7 +444,7 @@ func (b *builder) openssl(vs string, env map[string]string) error {
 		return err
 	}
 	setEnv(env, "VCPKG_ROOT", root)
-	// vcpkg picks the newest Visual Studio itself, which may lack the native ARM64 toolset; it uses the one loaded here instead.
+	// vcpkg picks the newest Visual Studio itself, which may lack the native ARM64 toolset, so it uses the one loaded here instead.
 	if getEnv(env, "VCPKG_VISUAL_STUDIO_PATH") == "" {
 		setEnv(env, "VCPKG_VISUAL_STUDIO_PATH", vs)
 	}
@@ -466,11 +473,11 @@ func (b *builder) openssl(vs string, env map[string]string) error {
 	}
 	if missing := present(); len(missing) > 0 {
 		return b.failure(fmt.Sprintf("The OpenSSL installation in %s is damaged: %s is missing.", prefix, strs.And(missing)),
-			"Repair the openssl:"+opensslTriplet+" package in "+root+", then reinstall "+b.title+" in /programs.")
+			"Repair the openssl:"+opensslTriplet+" package in "+root+", then "+b.reinstall()+".")
 	}
 	setEnv(env, "OPENSSL_DIR", prefix)
 	setEnv(env, "OPENSSL_STATIC", "1")
-	b.report.Line(b.title+" builds against the static OpenSSL in "+prefix+".", ToneDim)
+	b.report.Line(b.title+" builds against the static OpenSSL in "+prefix+".", ToneDetail)
 	return nil
 }
 

@@ -19,8 +19,8 @@ func units(context.Context, string) ([]Unit, error) {
 }
 
 func backend() (string, string) {
-	return "", "icebath knows no service manager on this system, so it cannot install a service here. Start icebath server from the " +
-		"system's own startup scripts."
+	return "", "icebath knows no service manager on this system, so it cannot install a service here. Start the program icebath from " +
+		"the system's own startup scripts."
 }
 
 func enroll(context.Context, string, string, shape) (Unit, []string, error) {

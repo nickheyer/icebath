@@ -156,18 +156,7 @@ func (o *ops) hexView(resolved string, offset, limit int) string {
 	content := strings.TrimRight(b.String(), "\n")
 	rows := int((r.FileSize + hexRow - 1) / hexRow)
 	end := offset + limit - 1
-	view := struct {
-		Content        string `json:"content"`
-		TotalLines     int    `json:"total_lines"`
-		FileSize       int64  `json:"file_size"`
-		Truncated      bool   `json:"truncated"`
-		HexView        bool   `json:"hex_view"`
-		BinaryType     string `json:"binary_type,omitempty"`
-		Hint           string `json:"hint,omitempty"`
-		TruncatedBy    string `json:"truncated_by,omitempty"`
-		NextOffset     int    `json:"next_offset,omitempty"`
-		TruncatedLines bool   `json:"truncated_lines,omitempty"`
-	}{Content: content, TotalLines: rows, FileSize: r.FileSize, Truncated: rows > end, HexView: true}
+	view := hexRead{Content: content, TotalLines: rows, FileSize: r.FileSize, Truncated: rows > end, HexView: true}
 	if offset == 1 {
 		view.BinaryType = tools.Identify(r.data)
 	}
@@ -232,17 +221,7 @@ func (o *ops) document(raw, resolved string, offset, limit int, byContent bool) 
 	if page != "" {
 		content = o.number(page, offset)
 	}
-	out := struct {
-		Content           string `json:"content"`
-		TotalLines        int    `json:"total_lines"`
-		FileSize          int64  `json:"file_size"`
-		Truncated         bool   `json:"truncated"`
-		ExtractedDocument bool   `json:"extracted_document"`
-		Hint              string `json:"hint,omitempty"`
-		TruncatedBy       string `json:"truncated_by,omitempty"`
-		NextOffset        int    `json:"next_offset,omitempty"`
-		TruncatedLines    bool   `json:"truncated_lines,omitempty"`
-	}{Content: content, TotalLines: total, FileSize: bin.FileSize, Truncated: total > end, ExtractedDocument: true}
+	out := documentRead{Content: content, TotalLines: total, FileSize: bin.FileSize, Truncated: total > end, ExtractedDocument: true}
 	if total > end {
 		out.Hint = fmt.Sprintf("Use offset=%d to continue reading (showing %d-%d of %d lines)", end+1, offset, min(end, total), total)
 	}
@@ -281,13 +260,7 @@ func (o *ops) stub(key dedupKey, raw string) string {
 			"read_file for this path, as the content from your earlier read_file result in this conversation is still current. Proceed with your task "+
 			"using the information you already have.", hits+1), "path", raw, "already_read", hits+1, tools.GuardrailRefusal, true)
 	}
-	return result(struct {
-		Status          string `json:"status"`
-		Message         string `json:"message"`
-		Path            string `json:"path"`
-		Dedup           bool   `json:"dedup"`
-		ContentReturned bool   `json:"content_returned"`
-	}{"unchanged", unchangedMessage, raw, true, false})
+	return result(unchangedRead{"unchanged", unchangedMessage, raw, true, false})
 }
 
 // noteRead updates deduplication stubs, full-file baselines, and repeat-read counts for a completed read.

@@ -118,7 +118,7 @@ func fixOf(dir string) string {
 }
 
 // failedWrite records a failed write to cfg's job store at site. The first failure enters the degraded state, logs one warning and tells
-// the profile; later failures only update the record. Callers skip the dispatch that needed the write, so no job runs without a saved
+// the profile. Later failures only update the record. Callers skip the dispatch that needed the write, so no job runs without a saved
 // advance.
 func (s *Scheduler) failedWrite(cfg *config.Config, err error, consequence, site string, held []*Job) {
 	dir := storeKey(storeOf(cfg).dir)
@@ -147,17 +147,19 @@ func (s *Scheduler) failedWrite(cfg *config.Config, err error, consequence, site
 	}
 	snapshot := copyDegraded(record)
 	h.mu.Unlock()
+	// The job list reports the health of the store, so clients hear the outage and the runs it holds.
+	s.raise(cfg)
 	switch {
 	case entered:
 		log.Warn().Str("profile", cfg.Profile()).Str("store", dir).Err(err).Str("site", site).
-			Msg("Job store is unwritable; " + consequence + ". Scheduled jobs are held until it accepts writes again, then each due job runs once")
+			Msg("Job store is unwritable, so " + consequence + ". Scheduled jobs are held until it accepts writes again, then each due job runs once")
 		if s.host != nil {
 			s.host.Tell(cfg, "Scheduled jobs are held because the job store cannot be written: "+snapshot.Error+" "+fixOf(dir)+
 				" Each due job runs once when it accepts writes again.")
 		}
 		s.noteUnwritable(cfg, snapshot)
 	case added:
-		log.Info().Str("profile", cfg.Profile()).Str("store", dir).Err(err).Str("site", site).Msg("Job store is still unwritable; " + consequence)
+		log.Info().Str("profile", cfg.Profile()).Str("store", dir).Err(err).Str("site", site).Msg("Job store is still unwritable, so " + consequence)
 	}
 }
 
@@ -178,8 +180,9 @@ func (s *Scheduler) savedWrite(cfg *config.Config) {
 	if record == nil {
 		return
 	}
+	s.raise(cfg)
 	log.Warn().Str("profile", cfg.Profile()).Str("store", dir).Int("skipped", snapshot.Skipped()).
-		Msg("Job store is writable again; held runs catch up once per job")
+		Msg("Job store is writable again, and held runs catch up once per job")
 	told := "The job store accepts writes again."
 	if n := snapshot.Skipped(); n > 0 {
 		told += " " + strs.Count(n, "held run") + " catch up once per job, following each job's catch-up setting."
@@ -661,7 +664,7 @@ type StoreReport struct {
 	Fix   string
 	// Skipped counts runs held during the outage, as this process saw them.
 	Skipped int
-	// Free is the space this process can still write, or -1 when unknown; Low reports it is under LowFree.
+	// Free is the space this process can still write, or -1 when unknown, and Low reports it is under LowFree.
 	Free int64
 	Low  bool
 }

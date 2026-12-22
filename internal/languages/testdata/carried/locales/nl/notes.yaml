@@ -1,0 +1,5 @@
+"Welcome back, %s.": "Welkom terug, %s."
+"Saved %d note. ⟨plural⟩ Saved %d notes.":
+  one: "%d notitie opgeslagen."
+  other: "%d notities opgeslagen."
+"Language": "Taal"

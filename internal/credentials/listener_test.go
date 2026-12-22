@@ -3,6 +3,8 @@ package credentials
 import (
 	"context"
 	"errors"
+	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -578,6 +580,171 @@ func TestCloseFreesThePort(t *testing.T) {
 			t.Fatalf("listening again (%d): %v", i, err)
 		}
 		again.Close()
+	}
+}
+
+// TestARelayedFlowWaitsWithoutAFreePort verifies that while the client relays the browser's return, a callback whose port another
+// program holds opens without a listener of its own at the same address, is told of, and takes the relayed return, while a flow whose
+// client relays nothing is refused the port as before.
+func TestARelayedFlowWaitsWithoutAFreePort(t *testing.T) {
+	held, err := Listen("127.0.0.1", 0, "/back", "Acme", "busy")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer held.Close()
+	at, err := url.Parse(held.Redirect)
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := mustPort(t, at.Port())
+	if _, err := (&Prompter{}).Listen("127.0.0.1", port, "/back", "Acme", "busy"); err == nil {
+		t.Fatal("a flow whose client relays nothing opened a callback at a port another holds")
+	}
+	var told []*Callback
+	p := &Prompter{Relayed: true, Opened: func(back *Callback) { told = append(told, back) }}
+	for _, open := range []func() (*Callback, error){
+		func() (*Callback, error) { return p.Listen("127.0.0.1", port, "/back", "Acme", "busy") },
+		func() (*Callback, error) {
+			return p.ListenOn("http://127.0.0.1:"+strconv.Itoa(port)+"/back", "Acme", "busy", t.TempDir())
+		},
+	} {
+		back, err := open()
+		if err != nil {
+			t.Fatalf("a relayed flow was refused a held port: %v", err)
+		}
+		if len(told) == 0 || told[len(told)-1] != back || back.Path() != "/back" || !strings.HasSuffix(back.Redirect, ":"+strconv.Itoa(port)+"/back") {
+			t.Fatalf("relayed callback = %+v, told %v, want it told of at the held address", back, told)
+		}
+		page, took := back.Returned(url.Values{"code": {"c1"}, "state": {"s1"}})
+		if !took || !strings.Contains(page, "You are signed in to Acme") {
+			t.Fatalf("relayed return = (%q, %v), want it taken with the signed-in page", page, took)
+		}
+		code, err := back.Wait(context.Background(), time.Second, "s1", "acme")
+		if err != nil || code != "c1" {
+			t.Fatalf("Wait = (%q, %v), want the relayed code", code, err)
+		}
+		back.Close()
+	}
+}
+
+// TestPagesSayWhatTheFlowGoesOnWith verifies the page a browser coming back is answered with, the name escaped.
+func TestPagesSayWhatTheFlowGoesOnWith(t *testing.T) {
+	for _, c := range []struct {
+		name              string
+		answered, refused bool
+		want              string
+	}{
+		{"Acme <test>", true, false, "You are signed in to Acme &lt;test&gt;."},
+		{"Acme", true, true, "Sign-in to Acme failed."},
+		{"Acme", false, false, "The sign-in to Acme is no longer waiting for the browser."},
+		{"", false, false, "This sign-in is no longer waiting for the browser."},
+	} {
+		if got := Page(c.name, c.answered, c.refused); !strings.Contains(got, c.want) {
+			t.Errorf("Page(%q, %v, %v) = %q, want it to say %q", c.name, c.answered, c.refused, got, c.want)
+		}
+	}
+}
+
+// TestAReturnWithAnotherStateIsNotTaken verifies that once the link of a flow gave the state its return carries, a browser return or a
+// pasted address with another state, or with none, is refused as another sign-in's before anything else, on the relayed path, on the
+// flow's own listener and as a paste alike, and that the return with the state still answers the flow.
+func TestAReturnWithAnotherStateIsNotTaken(t *testing.T) {
+	callback, err := Listen("127.0.0.1", 0, "/back", "Acme", "busy")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer callback.Close()
+	callback.Expect("s1")
+	for _, stray := range []url.Values{{"code": {"stray"}, "state": {"s2"}}, {"code": {"stateless"}}, {"error": {"access_denied"}, "state": {"s2"}}} {
+		if page, took := callback.Returned(stray); took || !strings.Contains(page, "another sign-in") {
+			t.Fatalf("a relayed return %v = (%q, %v), want the page of another sign-in and nothing taken", stray, page, took)
+		}
+	}
+	for _, query := range []string{"?code=pasted&state=s2", "?code=pasted"} {
+		if err := callback.Deliver(callback.Redirect + query); err == nil || !strings.Contains(err.Error(), "another sign-in") {
+			t.Fatalf("a pasted address %s = %v, want it refused as another sign-in's", query, err)
+		}
+	}
+	at, err := url.Parse(callback.Redirect)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, query := range []string{"code=browser&state=s2", "code=browser"} {
+		response, err := http.Get("http://127.0.0.1:" + at.Port() + "/back?" + query)
+		if err != nil {
+			t.Fatal(err)
+		}
+		page := new(strings.Builder)
+		_, _ = io.Copy(page, response.Body)
+		response.Body.Close()
+		if !strings.Contains(page.String(), "another sign-in") {
+			t.Fatalf("the browser coming back to the listener with %s was answered %q, want the page of another sign-in", query, page)
+		}
+	}
+	if page, took := callback.Returned(url.Values{"code": {"right"}, "state": {"s1"}}); !took || !strings.Contains(page, "You are signed in") {
+		t.Fatalf("the return with the state = (%q, %v), want it taken with the signed-in page", page, took)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if code, err := callback.Wait(ctx, time.Minute, "s1", "acme"); err != nil || code != "right" {
+		t.Fatalf("Wait = (%q, %v), want the code of the return with the state", code, err)
+	}
+}
+
+// TestAWaitExpectsItsOwnState verifies that a flow's wait makes the state it waits for the one every later return must carry, for a
+// flow nobody told the state of its link: a return with another state is answered as another sign-in's once the wait began.
+func TestAWaitExpectsItsOwnState(t *testing.T) {
+	callback, err := Listen("127.0.0.1", 0, "/back", "Acme", "busy")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := callback.Deliver(callback.Redirect + "?code=right&state=s1"); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if code, err := callback.Wait(ctx, time.Minute, "s1", "acme"); err != nil || code != "right" {
+		t.Fatalf("Wait = (%q, %v), want the code of the return with the state", code, err)
+	}
+	if page, took := callback.Returned(url.Values{"code": {"stray"}, "state": {"s2"}}); took || !strings.Contains(page, "another sign-in") {
+		t.Fatalf("a return with another state after the wait = (%q, %v), want the page of another sign-in", page, took)
+	}
+}
+
+// TestARelayedFlowHoldsNoPortHere verifies that a flow whose client relays the browser's return listens at no port of the flow's
+// computer, at any free port and at a port it names alike, so a client on this computer can listen there, refuses a return address of
+// another computer, and still takes the relayed return.
+func TestARelayedFlowHoldsNoPortHere(t *testing.T) {
+	p := &Prompter{Relayed: true}
+	back, err := p.Listen("127.0.0.1", 0, "/back", "Acme", "busy")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer back.Close()
+	at, err := url.Parse(back.Redirect)
+	if err != nil || at.Port() == "" || at.Path != "/back" {
+		t.Fatalf("relayed redirect = %q (%v), want a loopback address with a port and the path", back.Redirect, err)
+	}
+	free := func(what string) {
+		t.Helper()
+		held, err := net.Listen("tcp", "127.0.0.1:"+at.Port())
+		if err != nil {
+			t.Fatalf("%s holds port %s of this computer: %v", what, at.Port(), err)
+		}
+		held.Close()
+	}
+	free("a relayed flow that asked for any port")
+	fixed, err := p.ListenOn("http://127.0.0.1:"+at.Port()+"/fixed", "Acme", "busy", t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer fixed.Close()
+	free("a relayed flow that named its port")
+	if _, err := p.ListenOn("http://192.0.2.1:1/back", "Acme", "busy", t.TempDir()); err == nil {
+		t.Fatal("a relayed flow took a return address of another computer")
+	}
+	if page, took := back.Returned(url.Values{"code": {"relayed"}}); !took || !strings.Contains(page, "You are signed in to Acme") {
+		t.Fatalf("relayed return = (%q, %v), want it taken with the signed-in page", page, took)
 	}
 }
 

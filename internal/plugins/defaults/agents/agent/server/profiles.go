@@ -19,7 +19,8 @@ func (a *Agent) Pinnable(settings *config.Config, name string) string {
 	if _, ok := a.provider(settings, name); ok {
 		return ""
 	}
-	return fmt.Sprintf("The model was not set because the profile has no provider named %s. Add it in /providers, then pick the model on the profile's Agent page.", name)
+	return fmt.Sprintf("The model was not set because the profile has no provider named %s. Add it with /providers, then pick the "+
+		"model with /model.", name)
 }
 
 // Holds returns an error message if any session in profile currently has an active turn.
@@ -143,7 +144,7 @@ func (a *Agent) Move(old, renamed string) ([]string, error) {
 	}
 	// Update active background delegations and migrate ledger rows to the new profile name.
 	a.async.rename(old, renamed)
-	failed := fmt.Errorf("Background subagents for profile %s could not be migrated to %s; they will migrate on next startup.", old, renamed)
+	failed := fmt.Errorf("Background subagents for profile %s could not be migrated to %s. They migrate at the next start.", old, renamed)
 	store, err := a.store()
 	if err != nil {
 		log.Warn().Str("profile", old).Err(err).Msg("Failed to open delegation ledger for renamed profile")

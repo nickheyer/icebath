@@ -25,11 +25,11 @@ func (s Setting) unit() time.Duration {
 
 // UnitName returns the display name of the setting's duration unit.
 func (s Setting) UnitName() string {
-	return unitWord(s.unit())
+	return UnitWord(s.unit())
 }
 
-// unitWord returns a length unit's shown name.
-func unitWord(unit time.Duration) string {
+// UnitWord returns a length unit's shown name: ms, s, min, h or days. It is the tag a duration field carries beside a bare number.
+func UnitWord(unit time.Duration) string {
 	switch unit {
 	case time.Millisecond:
 		return "ms"
@@ -41,6 +41,24 @@ func unitWord(unit time.Duration) string {
 		return "days"
 	}
 	return "s"
+}
+
+// lengthUnit returns the length unit a tag names, the inverse of UnitWord with the longer spellings a person types, and reports
+// whether tag names one.
+func lengthUnit(tag string) (time.Duration, bool) {
+	switch strings.ToLower(strings.TrimSpace(tag)) {
+	case "ms", "millisecond", "milliseconds":
+		return time.Millisecond, true
+	case "s", "sec", "second", "seconds":
+		return time.Second, true
+	case "m", "min", "minute", "minutes":
+		return time.Minute, true
+	case "h", "hour", "hours":
+		return time.Hour, true
+	case "d", "day", "days":
+		return 24 * time.Hour, true
+	}
+	return 0, false
 }
 
 // byteUnit returns the bytes of a typed size unit in lower case and reports whether unit is one.
@@ -83,7 +101,7 @@ func InputOf(value any, counts string, unit time.Duration) (text, tag string) {
 	n, ok := typedNumber(value)
 	switch {
 	case unit > 0:
-		tag = unitWord(unit)
+		tag = UnitWord(unit)
 		if ok && unit != 24*time.Hour {
 			return typedLength(time.Duration(n * float64(unit))), tag
 		}
@@ -109,8 +127,58 @@ func InputOf(value any, counts string, unit time.Duration) (text, tag string) {
 	return fmt.Sprint(value), tag
 }
 
+// InputText returns the text a person edits value of a number or duration setting in, and the unit tag a client shows beside it and
+// sends back with what was typed (InputIn): a share in percent, a size in its largest whole unit, a duration as 1h or 90s. A ${NAME}
+// reference comes back as written with no tag, a plain count has no tag, and a setting of another kind gives nothing.
+func (s Setting) InputText(value any) (text, tag string) {
+	unit := time.Duration(0)
+	switch s.Kind() {
+	case Number:
+	case Duration:
+		unit = s.unit()
+	default:
+		return "", ""
+	}
+	if written, ok := value.(string); ok && Referencing(written) {
+		return strings.TrimSpace(written), ""
+	}
+	text, tag = InputOf(value, s.Counts, unit)
+	if s.Counts == Plain {
+		tag = ""
+	}
+	return text, tag
+}
+
+// typedIn returns the value to store for text typed into the setting's number or duration field, a bare number counting in tag, or in
+// the setting's own unit (percent for a share) when tag is empty.
+func (s Setting) typedIn(text, tag string) (any, error) {
+	if s.Kind() != Duration {
+		if tag == "" && s.Counts == Share {
+			tag = "%"
+		}
+		return Typed(text, s.Counts, 0, tag)
+	}
+	unit := s.unit()
+	if tag != "" {
+		named, ok := lengthUnit(tag)
+		if !ok {
+			return nil, errNoLength
+		}
+		unit = named
+	}
+	trimmed := strings.TrimSpace(text)
+	if trimmed == "" || Referencing(trimmed) {
+		return text, nil
+	}
+	length, ok := Length(trimmed, unit)
+	if !ok {
+		return nil, errNoLength
+	}
+	return s.Kept(length), nil
+}
+
 // Typed returns the value to store for text typed into a number input, or a length input when unit is not 0.
-// A share takes a percent, a size a unit such as MiB, and a bare number counts in the tag InputOf gave.
+// A share takes a percent, a size a unit such as MiB, and a bare number counts in the tag InputOf or InputText gave.
 // Blank text and a reference come back unchanged. It returns an error only for text that is not a valid value.
 func Typed(text, counts string, unit time.Duration, tag string) (any, error) {
 	trimmed := strings.TrimSpace(text)
@@ -287,7 +355,7 @@ func (s Setting) checkLength(value any) (any, error) {
 	}
 	length, ok := Length(value, s.unit())
 	if !ok {
-		return nil, fmt.Errorf("%s: %s", s.Title, s.Takes())
+		return nil, fmt.Errorf("%s takes %s.", s.Title, s.Takes())
 	}
 	n, number := numeric(value)
 	if text, ok := value.(string); ok {
@@ -295,18 +363,18 @@ func (s Setting) checkLength(value any) (any, error) {
 		n, number = parsed, err == nil
 	}
 	if number && math.Abs(n*float64(s.unit())) >= math.MaxInt64 {
-		return nil, fmt.Errorf("%s: at most %dh", s.Title, int(time.Duration(math.MaxInt64)/time.Hour))
+		return nil, fmt.Errorf("%s takes at most %dh.", s.Title, int(time.Duration(math.MaxInt64)/time.Hour))
 	}
 	// Zero is accepted as the empty value for Empty settings regardless of bounds.
 	if s.Empty && length == 0 {
 		return s.Kept(0), nil
 	}
 	if s.Min != nil && length < *s.Min || s.Max != nil && length > *s.Max {
-		return nil, fmt.Errorf("%s: %s", s.Title, s.Takes())
+		return nil, fmt.Errorf("%s takes %s.", s.Title, s.Takes())
 	}
 	// Reject negative durations unless Negative() is true.
 	if length < 0 && !s.Negative() {
-		return nil, fmt.Errorf("%s: 0 or more", s.Title)
+		return nil, fmt.Errorf("%s takes 0 or more.", s.Title)
 	}
 	return s.Kept(length), nil
 }

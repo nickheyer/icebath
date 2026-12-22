@@ -25,9 +25,9 @@ const walSizeLimit = 64 << 20
 // User-facing notices emitted once when the database journal mode requires manual action.
 const (
 	deleteKeptText = "Journal mode in /settings under Session storage › SQLite is Delete, but the session database already uses WAL, so " +
-		"icebath is keeping WAL. To switch, quit every other icebath process and select Delete in Journal mode in /storage."
-	crossVMText = "The session database is on a VM shared directory where WAL can corrupt data if two icebath terminals write " +
-		"concurrently. Quit every other icebath process and select Delete in Journal mode in /storage, or move the database to a local disk."
+		"icebath is keeping WAL. To switch, quit every other icebath process and run /storage journal delete."
+	crossVMText = "The session database is on a VM shared directory where WAL can corrupt data if two icebath processes write " +
+		"concurrently. Quit every other icebath process and run /storage journal delete, or move the database to a local disk."
 )
 
 // journal configures and returns the database journal mode for the resolved filesystem of path.
@@ -49,25 +49,26 @@ func (s *store) journalOn(ctx context.Context, db *sql.DB, path, kind string) (s
 	if current == sqliteconfig.WAL {
 		if configured == sqliteconfig.Delete && once("delete_overridden", path, "Session database is configured for journal_mode=delete but "+
 			"is already in WAL, so it stays WAL because a live downgrade under open connections can corrupt it. Quit every icebath process "+
-			"using it and select Delete in Journal mode in /storage.") {
+			"using it and run /storage journal delete.") {
 			s.registry.Tell(deleteKeptText)
 		}
 		if vm && once("cross_vm_fs_existing_wal", path, "WAL session database is on a cross-VM filesystem (virtiofs or 9p, such as Docker "+
 			"Desktop, OrbStack, or Podman bind mounts), where WAL shared memory is not coherent across the VM boundary and concurrent writers "+
-			"can silently corrupt it. Quit every icebath process using it and select Delete in Journal mode in /storage, or move it to a native "+
+			"can silently corrupt it. Quit every icebath process using it and run /storage journal delete, or move it to a native "+
 			"volume.") {
 			s.registry.Tell(crossVMText)
 		}
 		if network {
 			once("network_fs_existing_wal", path, "WAL session database is on a network filesystem where each WAL lock requires a network "+
-				"round trip and can stall the store. Quit every icebath process using it and select Delete in Journal mode in /storage.")
+				"round trip and can stall the store. Quit every icebath process using it and run /storage journal delete.")
 		}
 		return sqliteconfig.WAL, companions(ctx, conn)
 	}
 	if configured == sqliteconfig.Delete {
 		if !known {
 			return "", errors.New("icebath could not read the session database journal mode and another process may have it open, so " +
-				"icebath is preserving the current mode instead of switching to delete. Close other icebath terminals and try again.")
+				"icebath is preserving the current mode instead of switching to delete. Stop the other icebath servers and the programs " +
+				"that embed one, then try again.")
 		}
 		mode, err := setMode(ctx, conn, "DELETE")
 		if err != nil {

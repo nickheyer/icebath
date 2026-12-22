@@ -31,33 +31,6 @@ func Referencing(text string) bool {
 	return strings.Contains(text, "${") && reference().MatchString(text)
 }
 
-// referencing reports whether value contains any ${...} reference in strings, lists, or tables.
-func referencing(value any) bool {
-	switch v := value.(type) {
-	case string:
-		return Referencing(v)
-	case map[string]any:
-		for _, item := range v {
-			if referencing(item) {
-				return true
-			}
-		}
-	case []any:
-		for _, item := range v {
-			if referencing(item) {
-				return true
-			}
-		}
-	case []string:
-		for _, item := range v {
-			if Referencing(item) {
-				return true
-			}
-		}
-	}
-	return false
-}
-
 // Unresolved describes a variable or secret-store reference that could not be expanded.
 type Unresolved struct {
 	// Raw reference text, such as ${GITHUB_TOKEN}.
@@ -72,7 +45,8 @@ type Unresolved struct {
 type Supply struct {
 	// Has reports whether name is supplied for the config's profile.
 	Has func(values *Config, name string) bool
-	// Where identifies the configuration screen or file for these values, phrased to follow "in" (for example, "Values in /mcp").
+	// Where names where else these values are kept, as an item of the list after "icebath checks" (for example, "the profile's MCP values,
+	// which /mcp value sets").
 	Where string
 }
 

@@ -67,11 +67,6 @@ func TestCheckPullAndCheckIssueReadTheShapes(t *testing.T) {
 			t.Errorf("CheckIssue(%q, %q) succeeded, want an error", c.workspace, c.identifier)
 		}
 	}
-	for value, want := range map[string]string{" #a1B2c3 ": "#a1B2c3", "#abc": "#abc", "#abcd": "", "red": ""} {
-		if got := color(value); got != want {
-			t.Errorf("color(%q) = %q, want %q", value, got, want)
-		}
-	}
 }
 
 // TestExcerptStripsMarkup verifies that Excerpt drops headings, images, link targets, tags, and emphasis, and collapses whitespace.

@@ -28,7 +28,7 @@ func realTempDir(t *testing.T) string {
 // Verify started children (including detached double-forked sessions) cannot write or rename kept
 // paths, can write sibling files, preserve UID/cwd/PID, and can run ssh -G under namespace mode.
 func TestStartedChildCannotWriteKept(t *testing.T) {
-	Arm()
+	arm()
 	mode := Read().Mode
 	if mode == None {
 		t.Skip("no Linux fence mechanism available: " + Read().Why)
@@ -133,7 +133,7 @@ func TestStartedChildCannotWriteKept(t *testing.T) {
 
 // Verify Writing() remounts kept files and folders after this process replaces them by rename.
 func TestOwnWriteAndRemount(t *testing.T) {
-	Arm()
+	arm()
 	if Read().Mode != Namespace {
 		t.Skip("requires Namespace mode")
 	}
@@ -188,7 +188,7 @@ func TestOwnWriteAndRemount(t *testing.T) {
 
 // Verify a kept regular file cannot be written, removed, or renamed, and an absent kept path does not break Start.
 func TestKeptFileAndAbsentPath(t *testing.T) {
-	Arm()
+	arm()
 	if Read().Mode == None {
 		t.Skip("no Linux fence mechanism available: " + Read().Why)
 	}
@@ -217,7 +217,7 @@ func TestKeptFileAndAbsentPath(t *testing.T) {
 // Verify unkeeping restores write access, including for a child already running with its cwd inside
 // the kept directory (testing live unmount and lazy unmount EBUSY handling).
 func TestUnkeepRestoresWrite(t *testing.T) {
-	Arm()
+	arm()
 	mode := Read().Mode
 	if mode == None {
 		t.Skip("no Linux fence mechanism available: " + Read().Why)
@@ -282,7 +282,7 @@ func TestUnkeepRestoresWrite(t *testing.T) {
 
 // Verify Elevates reports false while paths are kept under Linux isolation and true when nothing is kept.
 func TestElevates(t *testing.T) {
-	Arm()
+	arm()
 	if Read().Mode == None {
 		t.Skip("no Linux fence mechanism available: " + Read().Why)
 	}
@@ -334,7 +334,7 @@ func TestNamespaceIsolatesDynamicLinkerEnv(t *testing.T) {
 		t.Fatalf("splitEnv of all-deferred env = %#v, want non-nil empty slice", onlyDeferred)
 	}
 
-	Arm()
+	arm()
 	if Read().Mode != Namespace {
 		t.Skip("requires Namespace mode")
 	}
@@ -385,7 +385,7 @@ func TestNamespaceIsolatesDynamicLinkerEnv(t *testing.T) {
 
 // Verify offall/off on a parent mount drops nested entries from s.bound so nested kept paths stay read-only.
 func TestNamespaceOffallRetainsNestedReadOnlyMount(t *testing.T) {
-	Arm()
+	arm()
 	if Read().Mode != Namespace {
 		t.Skip("requires Namespace mode")
 	}

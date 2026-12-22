@@ -34,9 +34,9 @@ func (c checks) startable(ctx context.Context, cfg *config.Config) ([]doctor.Fin
 	if !standing.Supported || standing.Installed {
 		return nil, nil
 	}
-	fix := "Install missing dependencies in /desktop."
+	fix := "Install the packages it needs with your distribution's package manager."
 	if standing.Install != "" {
-		fix = "Install missing dependencies in /desktop, or run: " + standing.Install
+		fix = "Install them with /desktop install, or run: " + standing.Install
 	}
 	return []doctor.Finding{{Status: doctor.Note, Text: "Agent desktop is missing " + strs.And(standing.Missing), Key: "missing",
 		Fix: fix}}, nil

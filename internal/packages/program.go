@@ -113,7 +113,7 @@ func (h *Packages) Stored(ctx context.Context, cfg *config.Config, name string, 
 		return got.Binary, nil
 	}
 	if !install {
-		return "", fmt.Errorf("%s is not installed; install it in /programs", name)
+		return "", fmt.Errorf("%s is not installed. /programs install %s installs it.", name, name)
 	}
 	if _, err := h.Ensure(ctx, cfg, name, Ensuring{}); err != nil {
 		return "", err
@@ -123,7 +123,8 @@ func (h *Packages) Stored(ctx context.Context, cfg *config.Config, name string, 
 	case err != nil:
 		return "", err
 	case got == nil || got.Binary == "":
-		return "", fmt.Errorf("%s is installed, but its binary was not found at the expected path; reinstall it in /programs", name)
+		return "", fmt.Errorf("%s is installed, but its binary was not found at the expected path. /programs check %s reinstalls it.", name,
+			name)
 	}
 	return got.Binary, nil
 }
@@ -139,7 +140,8 @@ func (h *Packages) Provide(ctx context.Context, cfg *config.Config, name string)
 		return "", err
 	}
 	if got == nil || got.Binary == "" {
-		return "", fmt.Errorf("%s is installed, but its binary was not found at the expected path; reinstall it in /programs", name)
+		return "", fmt.Errorf("%s is installed, but its binary was not found at the expected path. /programs check %s reinstalls it.", name,
+			name)
 	}
 	return got.Binary, nil
 }

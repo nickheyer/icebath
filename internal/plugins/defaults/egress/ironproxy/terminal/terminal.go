@@ -124,16 +124,16 @@ func (e *Egress) Text(ctx context.Context, cfg *config.Config, showTokens bool) 
 		}
 	}
 	if uncovered := Uncovered(cfg, nil); len(uncovered) > 0 {
-		lines = append(lines, "", "Uncovered providers (real keys remain visible inside the sandbox):")
+		lines = append(lines, "", "Uncovered providers. They sign requests or make short-lived tokens, so their real keys stay inside the sandbox:")
 		for _, name := range uncovered {
 			lines = append(lines, "  - "+name)
 		}
 	}
 	switch {
 	case enabled && !status.Configured():
-		lines = append(lines, "", "Not configured yet. Toggle Hide off and back on in /proxy.")
+		lines = append(lines, "", "Not configured yet. Run /egress setup.")
 	case enabled && !(status.PID != 0 && status.Listening):
-		lines = append(lines, "", "Not running. Start it in /proxy before launching Docker sandboxes.")
+		lines = append(lines, "", "Not running. Run /egress start before launching Docker sandboxes.")
 	}
 	return strings.Join(lines, "\n")
 }

@@ -29,11 +29,8 @@ func (s *service) Mount(services *connect.Server) {
 // Offers tells a client this server takes a declared device and serves its requests, so a client offers its computer only to a server
 // that can use it.
 func (s *service) Offers() server.Offers {
-	return server.Offers{Features: []string{DeviceBridge}}
+	return server.Offers{Features: []string{server.DeviceBridge}}
 }
-
-// DeviceBridge is the feature a server names in capability negotiation when a window may declare the user's computer.
-const DeviceBridge = "device_bridge"
 
 // DeviceDeclared hands every device declaration a window makes to the bridge, with nil once the window is gone.
 func (s *service) DeviceDeclared(window string, device *server.Device) {
@@ -101,7 +98,7 @@ func (s *service) Serve(ctx context.Context, stream devicev1connect.DeviceServic
 			}
 		case <-serving.Done():
 			return connect.NewError(connect.CodeAborted, "This stream no longer serves the device: another Serve stream from "+
-				"the window took over, or the window closed.")
+				"the window took over, the window turned execution off or declared another device, or the window closed.")
 		case err := <-received:
 			if errors.Is(err, io.EOF) {
 				return nil

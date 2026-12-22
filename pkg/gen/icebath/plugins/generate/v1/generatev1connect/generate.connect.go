@@ -30,55 +30,71 @@ const (
 	GenerateServiceModelsProcedure = "/icebath.plugins.generate.v1.GenerateService/Models"
 	// GenerateServiceChooseProcedure is the procedure name of the GenerateService's Choose RPC.
 	GenerateServiceChooseProcedure = "/icebath.plugins.generate.v1.GenerateService/Choose"
+	// GenerateServiceModelProcedure is the procedure name of the GenerateService's Model RPC.
+	GenerateServiceModelProcedure = "/icebath.plugins.generate.v1.GenerateService/Model"
 	// GenerateServiceVideosProcedure is the procedure name of the GenerateService's Videos RPC.
 	GenerateServiceVideosProcedure = "/icebath.plugins.generate.v1.GenerateService/Videos"
 	// GenerateServiceGenerateProcedure is the procedure name of the GenerateService's Generate RPC.
 	GenerateServiceGenerateProcedure = "/icebath.plugins.generate.v1.GenerateService/Generate"
-	// GenerateServiceRenderProcedure is the procedure name of the GenerateService's Render RPC.
-	GenerateServiceRenderProcedure = "/icebath.plugins.generate.v1.GenerateService/Render"
+	// GenerateServicePreviewProcedure is the procedure name of the GenerateService's Preview RPC.
+	GenerateServicePreviewProcedure = "/icebath.plugins.generate.v1.GenerateService/Preview"
 )
 
 var (
 	generateServiceListSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_generate_v1_generate_proto.Services().ByName("GenerateService").Methods().ByName("List"),
-			Procedure:  GenerateServiceListProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_generate_v1_generate_proto.Services().ByName("GenerateService").Methods().ByName("List"),
+			Procedure:        GenerateServiceListProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	generateServiceModelsSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_generate_v1_generate_proto.Services().ByName("GenerateService").Methods().ByName("Models"),
-			Procedure:  GenerateServiceModelsProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_generate_v1_generate_proto.Services().ByName("GenerateService").Methods().ByName("Models"),
+			Procedure:        GenerateServiceModelsProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	generateServiceChooseSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_generate_v1_generate_proto.Services().ByName("GenerateService").Methods().ByName("Choose"),
-			Procedure:  GenerateServiceChooseProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_generate_v1_generate_proto.Services().ByName("GenerateService").Methods().ByName("Choose"),
+			Procedure:        GenerateServiceChooseProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
+		}
+	})
+	generateServiceModelSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_generate_v1_generate_proto.Services().ByName("GenerateService").Methods().ByName("Model"),
+			Procedure:        GenerateServiceModelProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	generateServiceVideosSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_generate_v1_generate_proto.Services().ByName("GenerateService").Methods().ByName("Videos"),
-			Procedure:  GenerateServiceVideosProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_generate_v1_generate_proto.Services().ByName("GenerateService").Methods().ByName("Videos"),
+			Procedure:        GenerateServiceVideosProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	generateServiceGenerateSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_generate_v1_generate_proto.Services().ByName("GenerateService").Methods().ByName("Generate"),
-			Procedure:  GenerateServiceGenerateProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_plugins_generate_v1_generate_proto.Services().ByName("GenerateService").Methods().ByName("Generate"),
+			Procedure:        GenerateServiceGenerateProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
-	generateServiceRenderSpec = sync.OnceValue(func() connect.Spec {
+	generateServicePreviewSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_generate_v1_generate_proto.Services().ByName("GenerateService").Methods().ByName("Render"),
-			Procedure:  GenerateServiceRenderProcedure,
+			StreamType:       connect.StreamTypeServer,
+			Schema:           v1.File_icebath_plugins_generate_v1_generate_proto.Services().ByName("GenerateService").Methods().ByName("Preview"),
+			Procedure:        GenerateServicePreviewProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 )
@@ -87,16 +103,32 @@ var (
 type GenerateServiceClient interface {
 	// Lists generation services for a media kind along with readiness status and active selection.
 	List(context.Context, *v1.ListRequest) (*v1.ListResponse, error)
-	// Lists available models for a generation service, fetching live where supported.
+	// Lists the models a generation service offers, fetching them live where the service lists them live. An empty service lists the
+	// models of the service in use for the kind.
 	Models(context.Context, *v1.ModelsRequest) (*v1.ModelsResponse, error)
-	// Selects a service for a media kind while preserving its existing model setting; clears selection to auto-select the first ready service when empty.
+	// Selects a service for a media kind while preserving its existing model setting; clears selection to auto-select the first ready
+	// service when empty.
 	Choose(context.Context, *v1.ChooseRequest) (*v1.ChooseResponse, error)
+	// Sets the model a service makes images or videos with. A model the service lists is matched by its ID in any letter case and one
+	// it does not list is refused with InvalidArgument naming the models it lists; a service that lists no models takes the ID as given.
+	// An empty model goes back to the service's default. An empty service sets the model of the service in use for the kind.
+	Model(context.Context, *v1.ModelRequest) (*v1.ChooseResponse, error)
 	// Enables or disables video generation.
 	Videos(context.Context, *v1.VideosRequest) (*v1.ChooseResponse, error)
-	// Generates one image on the active image service outside a tool call and returns it as a data URL a renderer can show directly.
+	// Generates one image on the active image service outside a tool call and returns it as a data URL a renderer can show directly. A
+	// request sent again with the same request_id gets the first answer and does nothing twice.
 	Generate(context.Context, *v1.GenerateRequest) (*v1.GenerateResponse, error)
-	// Lays out a local image for an inline terminal preview with the client's graphics protocol.
-	Render(context.Context, *v1.RenderRequest) (*v1.RenderResponse, error)
+	// Streams an upright preview, as PNG, of an image on the server's computer that a session reads: a file in the profile's media
+	// folders, where icebath keeps what tools save and generate and which stored tool results name (read on the server's computer
+	// whether the path is the one there or the one in the session's sandbox), or a file in the session's own folder when the session
+	// runs its commands on the server's computer and no file guard keeps it from the session's tools. The image is decoded on the server
+	// whatever its format (PNG, JPEG, GIF, WebP, BMP, TIFF, ICO, AVIF or HEIC), turned upright by its EXIF orientation and fitted within
+	// the size asked for without enlarging it. A path the session does not read, a path with a ".." element and a link that leads out of
+	// its folder are refused with PermissionDenied, a session the caller cannot see with NotFound, a file that is not an image with
+	// InvalidArgument, and a file over 50 MB or an image whose decode takes more memory than 40 megapixels do with ResourceExhausted. A
+	// file that no longer exists answers one message with expired set. The whole file of a generated image or video is read with
+	// ToolService.Saved.
+	Preview(context.Context, *v1.PreviewRequest) (GenerateServicePreviewClientStream, error)
 }
 
 // NewGenerateServiceClient constructs a client for the icebath.plugins.generate.v1.GenerateService
@@ -105,21 +137,57 @@ func NewGenerateServiceClient(client *connect.Client) GenerateServiceClient {
 	return &generateServiceClient{client: client}
 }
 
+// GenerateServicePreviewClientStream is the client stream for the GenerateService's Preview RPC.
+type GenerateServicePreviewClientStream struct {
+	stream connect.ClientStream
+}
+
+// Receive returns the next response message from the server.
+func (s GenerateServicePreviewClientStream) Receive() (*v1.PreviewResponse, error) {
+	var res v1.PreviewResponse
+	if err := s.stream.Receive(&res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+// Close releases the stream's resources. It is idempotent and is typically deferred to clean up a
+// stream abandoned before io.EOF.
+func (s GenerateServicePreviewClientStream) Close() error {
+	return s.stream.Close()
+}
+
 // GenerateServiceHandler is an implementation of the icebath.plugins.generate.v1.GenerateService
 // service.
 type GenerateServiceHandler interface {
 	// Lists generation services for a media kind along with readiness status and active selection.
 	List(context.Context, *v1.ListRequest) (*v1.ListResponse, error)
-	// Lists available models for a generation service, fetching live where supported.
+	// Lists the models a generation service offers, fetching them live where the service lists them live. An empty service lists the
+	// models of the service in use for the kind.
 	Models(context.Context, *v1.ModelsRequest) (*v1.ModelsResponse, error)
-	// Selects a service for a media kind while preserving its existing model setting; clears selection to auto-select the first ready service when empty.
+	// Selects a service for a media kind while preserving its existing model setting; clears selection to auto-select the first ready
+	// service when empty.
 	Choose(context.Context, *v1.ChooseRequest) (*v1.ChooseResponse, error)
+	// Sets the model a service makes images or videos with. A model the service lists is matched by its ID in any letter case and one
+	// it does not list is refused with InvalidArgument naming the models it lists; a service that lists no models takes the ID as given.
+	// An empty model goes back to the service's default. An empty service sets the model of the service in use for the kind.
+	Model(context.Context, *v1.ModelRequest) (*v1.ChooseResponse, error)
 	// Enables or disables video generation.
 	Videos(context.Context, *v1.VideosRequest) (*v1.ChooseResponse, error)
-	// Generates one image on the active image service outside a tool call and returns it as a data URL a renderer can show directly.
+	// Generates one image on the active image service outside a tool call and returns it as a data URL a renderer can show directly. A
+	// request sent again with the same request_id gets the first answer and does nothing twice.
 	Generate(context.Context, *v1.GenerateRequest) (*v1.GenerateResponse, error)
-	// Lays out a local image for an inline terminal preview with the client's graphics protocol.
-	Render(context.Context, *v1.RenderRequest) (*v1.RenderResponse, error)
+	// Streams an upright preview, as PNG, of an image on the server's computer that a session reads: a file in the profile's media
+	// folders, where icebath keeps what tools save and generate and which stored tool results name (read on the server's computer
+	// whether the path is the one there or the one in the session's sandbox), or a file in the session's own folder when the session
+	// runs its commands on the server's computer and no file guard keeps it from the session's tools. The image is decoded on the server
+	// whatever its format (PNG, JPEG, GIF, WebP, BMP, TIFF, ICO, AVIF or HEIC), turned upright by its EXIF orientation and fitted within
+	// the size asked for without enlarging it. A path the session does not read, a path with a ".." element and a link that leads out of
+	// its folder are refused with PermissionDenied, a session the caller cannot see with NotFound, a file that is not an image with
+	// InvalidArgument, and a file over 50 MB or an image whose decode takes more memory than 40 megapixels do with ResourceExhausted. A
+	// file that no longer exists answers one message with expired set. The whole file of a generated image or video is read with
+	// ToolService.Saved.
+	Preview(context.Context, *v1.PreviewRequest, GenerateServicePreviewServerStream) error
 }
 
 // RegisterGenerateServiceHandler registers svc as the icebath.plugins.generate.v1.GenerateService
@@ -130,10 +198,26 @@ func RegisterGenerateServiceHandler(server *connect.Server, svc GenerateServiceH
 		connect.Method{Spec: generateServiceListSpec(), Handler: adapter.list},
 		connect.Method{Spec: generateServiceModelsSpec(), Handler: adapter.models},
 		connect.Method{Spec: generateServiceChooseSpec(), Handler: adapter.choose},
+		connect.Method{Spec: generateServiceModelSpec(), Handler: adapter.model},
 		connect.Method{Spec: generateServiceVideosSpec(), Handler: adapter.videos},
 		connect.Method{Spec: generateServiceGenerateSpec(), Handler: adapter.generate},
-		connect.Method{Spec: generateServiceRenderSpec(), Handler: adapter.render},
+		connect.Method{Spec: generateServicePreviewSpec(), Handler: adapter.preview},
 	)
+}
+
+// GenerateServicePreviewServerStream is the server stream for the GenerateService's Preview RPC.
+type GenerateServicePreviewServerStream struct {
+	stream connect.ServerStream
+}
+
+// SendHeaders flushes the response headers without a message. The first Send does this implicitly.
+func (s GenerateServicePreviewServerStream) SendHeaders() error {
+	return s.stream.SendHeaders()
+}
+
+// Send sends a response message to the client.
+func (s GenerateServicePreviewServerStream) Send(res *v1.PreviewResponse) error {
+	return s.stream.Send(res)
 }
 
 // UnimplementedGenerateServiceHandler returns CodeUnimplemented from all methods.
@@ -151,6 +235,10 @@ func (UnimplementedGenerateServiceHandler) Choose(context.Context, *v1.ChooseReq
 	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.generate.v1.GenerateService.Choose is not implemented")
 }
 
+func (UnimplementedGenerateServiceHandler) Model(context.Context, *v1.ModelRequest) (*v1.ChooseResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.generate.v1.GenerateService.Model is not implemented")
+}
+
 func (UnimplementedGenerateServiceHandler) Videos(context.Context, *v1.VideosRequest) (*v1.ChooseResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.generate.v1.GenerateService.Videos is not implemented")
 }
@@ -159,8 +247,8 @@ func (UnimplementedGenerateServiceHandler) Generate(context.Context, *v1.Generat
 	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.generate.v1.GenerateService.Generate is not implemented")
 }
 
-func (UnimplementedGenerateServiceHandler) Render(context.Context, *v1.RenderRequest) (*v1.RenderResponse, error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.generate.v1.GenerateService.Render is not implemented")
+func (UnimplementedGenerateServiceHandler) Preview(context.Context, *v1.PreviewRequest, GenerateServicePreviewServerStream) error {
+	return connect.NewError(connect.CodeUnimplemented, "icebath.plugins.generate.v1.GenerateService.Preview is not implemented")
 }
 
 type generateServiceClient struct {
@@ -191,6 +279,14 @@ func (c *generateServiceClient) Choose(ctx context.Context, req *v1.ChooseReques
 	return &res, nil
 }
 
+func (c *generateServiceClient) Model(ctx context.Context, req *v1.ModelRequest) (*v1.ChooseResponse, error) {
+	var res v1.ChooseResponse
+	if err := c.client.CallUnary(ctx, generateServiceModelSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
 func (c *generateServiceClient) Videos(ctx context.Context, req *v1.VideosRequest) (*v1.ChooseResponse, error) {
 	var res v1.ChooseResponse
 	if err := c.client.CallUnary(ctx, generateServiceVideosSpec(), req, &res); err != nil {
@@ -207,12 +303,12 @@ func (c *generateServiceClient) Generate(ctx context.Context, req *v1.GenerateRe
 	return &res, nil
 }
 
-func (c *generateServiceClient) Render(ctx context.Context, req *v1.RenderRequest) (*v1.RenderResponse, error) {
-	var res v1.RenderResponse
-	if err := c.client.CallUnary(ctx, generateServiceRenderSpec(), req, &res); err != nil {
-		return nil, err
+func (c *generateServiceClient) Preview(ctx context.Context, req *v1.PreviewRequest) (GenerateServicePreviewClientStream, error) {
+	stream, err := c.client.CallServerStream(ctx, generateServicePreviewSpec(), req)
+	if err != nil {
+		return GenerateServicePreviewClientStream{}, err
 	}
-	return &res, nil
+	return GenerateServicePreviewClientStream{stream: stream}, nil
 }
 
 type generateServiceHandler struct{ svc GenerateServiceHandler }
@@ -253,6 +349,18 @@ func (h generateServiceHandler) choose(ctx context.Context, _ connect.Spec, stre
 	return stream.Send(res)
 }
 
+func (h generateServiceHandler) model(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.ModelRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Model(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
 func (h generateServiceHandler) videos(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
 	var req v1.VideosRequest
 	if err := stream.Receive(&req); err != nil {
@@ -277,14 +385,10 @@ func (h generateServiceHandler) generate(ctx context.Context, _ connect.Spec, st
 	return stream.Send(res)
 }
 
-func (h generateServiceHandler) render(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
-	var req v1.RenderRequest
+func (h generateServiceHandler) preview(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.PreviewRequest
 	if err := stream.Receive(&req); err != nil {
 		return err
 	}
-	res, err := h.svc.Render(ctx, &req)
-	if err != nil {
-		return err
-	}
-	return stream.Send(res)
+	return h.svc.Preview(ctx, &req, GenerateServicePreviewServerStream{stream: stream})
 }

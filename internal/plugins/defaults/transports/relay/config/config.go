@@ -15,7 +15,7 @@ const (
 // DefaultAddress is the default listen address for the relay.
 const DefaultAddress = "127.0.0.1:8652"
 
-// Name is the relay service, screen, and slash command name.
+// Name is the relay service and slash command name.
 const Name = "relay"
 
 // Profile subdirectories and filenames used by the relay.

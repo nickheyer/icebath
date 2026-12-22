@@ -62,8 +62,8 @@ const (
 	awsSubjectType = "urn:ietf:params:aws:token-type:aws4_request"
 	awsVerify      = "https://sts.{region}.amazonaws.com?Action=GetCallerIdentity&Version=2011-06-15"
 	generateToken  = "https://iamcredentials.googleapis.com/v1/projects/-/serviceAccounts/%s:generateAccessToken"
-	missingADC     = "No Google Application Default Credentials were found. Run `gcloud auth application-default login`, or see " +
-		"https://cloud.google.com/docs/authentication/external/set-up-adc."
+	missingADC     = "No Google Application Default Credentials were found. Run gcloud auth application-default login on the computer " +
+		"icebath runs on, or see https://cloud.google.com/docs/authentication/external/set-up-adc."
 	quotaWarning = "Your application has authenticated using end user credentials from Google Cloud SDK without a quota project. You might " +
 		"receive a \"quota exceeded\" or \"API not enabled\" error. See the following page for troubleshooting: " +
 		"https://cloud.google.com/docs/authentication/adc-troubleshooting/user-creds. "

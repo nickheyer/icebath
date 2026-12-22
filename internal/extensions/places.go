@@ -375,7 +375,7 @@ func (h *Extensions) AllowPlace(cfg *config.Config, folder, dir string, on bool)
 	at := slices.IndexFunc(locals, func(l *Local) bool { return l.Found.Dir == dir })
 	switch {
 	case !ProjectsOn(cfg):
-		return errors.New("Project extensions are disabled for this profile. Enable Project extensions in /extensions settings first.")
+		return errors.New("Project extensions are disabled for this profile. Enable Project extensions with /settings extensions.projects first.")
 	case at < 0:
 		return errors.New("No project extension found at " + dir + " for " + folder + ".")
 	case locals[at].State == PlaceBroken:
@@ -522,7 +522,8 @@ func (h *Extensions) ask(env *tools.Env, l *Local) {
 		h.changed(cfg.Profile())
 	}
 	if env.Gate == nil {
-		unasked("Unattended run cannot prompt for approval, so " + title + " stays disabled until approved on the Extensions screen.")
+		unasked("Unattended run cannot prompt for approval, so " + title + " stays disabled until approved with /extensions project allow " +
+			l.Extension.Name + ".")
 		return
 	}
 	description := "Allow project extension " + title
@@ -533,7 +534,7 @@ func (h *Extensions) ask(env *tools.Env, l *Local) {
 	err := env.Gate(ctx, tools.Gate{Key: "extensions:project:" + l.Identity + ":" + l.Digest, Description: description,
 		Target: strings.Join(h.PlaceReview(ctx, cfg, l), "\n"), Strict: true,
 		Subject: "Project extension " + title + " at " + l.Extension.Place, Noun: "project extensions",
-		Advice:     "Approve it on the Extensions screen once you trust the project.",
+		Advice:     "Approve it with /extensions project allow " + l.Extension.Name + " once you trust the project.",
 		Blocked:    "Project extension " + title + " is waiting for approval and stays disabled in this run.",
 		Unanswered: "Project extension " + title + " is waiting for approval and stays disabled."})
 	refusal, refused := errors.AsType[*tools.Refusal](err)
@@ -547,7 +548,8 @@ func (h *Extensions) ask(env *tools.Env, l *Local) {
 			log.Warn().Err(err).Str("extension", l.Extension.Name).Msg("Failed to save project extension denial")
 		}
 	default:
-		unasked("Approval prompt for " + title + " went unanswered, so it stays disabled until approved on the Extensions screen.")
+		unasked("Approval prompt for " + title + " went unanswered, so it stays disabled until approved with /extensions project allow " +
+			l.Extension.Name + ".")
 	}
 }
 

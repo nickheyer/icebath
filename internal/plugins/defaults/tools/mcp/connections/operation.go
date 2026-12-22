@@ -18,7 +18,7 @@ import (
 // not failed.
 const Lifetime = 600 * time.Second
 
-// ErrSettled reports a write to an operation whose result is already frozen. Callers racing the card's Continue drop the write.
+// ErrSettled reports a write to an operation whose result is already frozen. Callers racing the user's Continue drop the write.
 var ErrSettled = errors.New("The connection operation has already finished.")
 
 // IllegalTransition reports a move the contract does not allow, or a move of a target the operation does not have.
@@ -56,7 +56,7 @@ type Target struct {
 	Detail       string
 	Instructions string
 	ConnectURL   string
-	// Credentials the install still needs; the card draws a field per entry and holds its verb until every required one has text.
+	// Credentials the install still needs, each of which the user gives before the row can be approved.
 	Required []mcp.EnvSpec
 	// Install step of an initiated catalog row.
 	Phase string
@@ -94,9 +94,9 @@ type Change struct {
 
 // Display holds what a display operation shows and how the user answered it.
 type Display struct {
-	// Server names pinned as suggested on the card.
+	// Server names the prompt suggests first.
 	Suggested []string
-	// Words the user typed instead of answering the card.
+	// Words the user typed instead of answering the prompt.
 	Said string
 }
 
@@ -120,13 +120,15 @@ type Operation struct {
 	Display *Display
 	// The move that produced a published frame, nil on snapshots and on the settlement frame.
 	Change *Change
+	// Listed is set on the mark a watch sends after the operations open when it began, which carries nothing else.
+	Listed bool
 
 	runner Runner
 	mu     sync.Mutex
 	wake   chan struct{}
 	// The settled snapshot every later read returns.
 	frozen *Operation
-	// Delivers frames to watchers; nil until Live opens the operation and for operations that run without a card.
+	// Delivers frames to watchers. Nil until Live opens the operation, and for operations that run without a prompt.
 	publish func(*Operation)
 }
 
@@ -273,7 +275,7 @@ func (op *Operation) Snapshot() *Operation {
 	return op.frameLocked(nil)
 }
 
-// Said sets the words a user typed in answer to a display card.
+// Said sets the words a user typed in answer to a prompt that offers servers.
 func (op *Operation) Said(text string) {
 	op.mu.Lock()
 	if op.Display != nil && op.frozen == nil {
@@ -321,7 +323,7 @@ func (op *Operation) emit(frame *Operation) {
 	}
 }
 
-// Result is the model-facing record of the operation: no card flags, sign-in flow ids or consent lines, links only when links is true,
+// Result is the model-facing record of the operation: no prompt flags, sign-in flow ids or consent lines, links only when links is true,
 // and setup instructions only while the operation is open. Listing names a connected target's callable tools within a token budget; nil
 // leaves them out.
 func (op *Operation) Result(links bool, listing func(names []string) string) map[string]any {

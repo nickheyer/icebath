@@ -50,13 +50,13 @@ func (c checks) servers(_ context.Context, cfg *config.Config) ([]doctor.Finding
 		switch {
 		case len(server.Missing) > 0:
 			out = append(out, doctor.Finding{Status: doctor.Fail, Text: "MCP server " + name + " has unset required values",
-				Detail: strings.Join(server.Missing, ", "), Fix: "Set them on the " + name + " page in /mcp.", Key: "missing:" + name})
+				Detail: strings.Join(server.Missing, ", "), Fix: "Set each with /mcp value <NAME> <value>.", Key: "missing:" + name})
 		case server.OAuth && !server.SignedIn:
 			out = append(out, doctor.Finding{Status: doctor.Warn, Text: "MCP server " + name + " requires sign-in",
-				Fix: "Sign in on its page in /mcp.", Key: "sign-in:" + name})
+				Fix: "Sign in with /mcp sign-in " + name + ".", Key: "sign-in:" + name})
 		case server.State == "failed":
 			out = append(out, doctor.Finding{Status: doctor.Fail, Text: "MCP server " + name + " failed to connect", Detail: strs.Line(server.Error),
-				Fix: "Check settings for " + name + " in /mcp, or reconnect with /reload-mcp.", Key: "failed:" + name,
+				Fix: "Test it with /mcp test " + name + " to see why, or reconnect with /reload-mcp.", Key: "failed:" + name,
 				Repair: func(ctx context.Context) (string, error) {
 					reload := c.manager.Reload(ctx, cfg, "")
 					if len(reload.Failed) > 0 {
@@ -109,7 +109,7 @@ func (c checks) subscriptions(_ context.Context, cfg *config.Config) ([]doctor.F
 		switch {
 		case !servers[sub.Server]:
 			out = append(out, doctor.Finding{Status: doctor.Warn, Text: "Subscription for " + what + " references a removed server", Key: "gone:" + route,
-				Fix:    "This server is no longer configured; remove the subscription in /mcp-events.",
+				Fix:    "This server is no longer set up. Remove the subscription with /mcp-events remove <number>.",
 				Repair: func(ctx context.Context) (string, error) { return c.manager.EventAction(ctx, cfg, route, "remove") }})
 		case sub.Paused == events.ByFailures:
 			out = append(out, doctor.Finding{Status: doctor.Warn, Text: "Subscription for " + what + " is paused due to repeated run failures",
@@ -117,8 +117,8 @@ func (c checks) subscriptions(_ context.Context, cfg *config.Config) ([]doctor.F
 				Repair: func(ctx context.Context) (string, error) { return c.manager.EventAction(ctx, cfg, route, "resume") }})
 		case sub.Tries > 0:
 			out = append(out, doctor.Finding{Status: doctor.Warn, Text: "Refreshing subscription for " + what + " is failing",
-				Detail: strs.Line(sub.Problem), Key: "refresh:" + route, Fix: "Verify that " + sub.Server + " is connected in /mcp and " +
-					"the webhook listener is reachable over HTTPS."})
+				Detail: strs.Line(sub.Problem), Key: "refresh:" + route, Fix: "Check that " + sub.Server + " is connected with /mcp show " +
+					sub.Server + " and that the webhook listener is reachable over HTTPS."})
 		default:
 			fine++
 		}

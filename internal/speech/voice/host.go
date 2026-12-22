@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"context"
 	"errors"
-	"fmt"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -14,7 +13,9 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/speech"
 	speechconfig "github.com/nickheyer/icebath/v2/internal/speech/config"
+	"github.com/nickheyer/icebath/v2/internal/speech/portaudio"
 	surfaces "github.com/nickheyer/icebath/v2/internal/surface"
+	"github.com/nickheyer/icebath/v2/pkg/audio"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	speechv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/speech/v1"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
@@ -33,8 +34,8 @@ const (
 	EndReplaced = "replaced"
 )
 
-// Host runs the wake-word listener of the computer running icebath for remote apps. One holder owns it at a time, and the machine-wide
-// lock keeps it exclusive with listeners in other icebath processes.
+// Host runs the wake-word listener of the computer running icebath for clients, for voice conversations and for voice mode on this
+// computer. One holder owns it at a time, and the machine-wide lock keeps it exclusive with listeners in other icebath processes.
 type Host struct {
 	speech *speech.Speech
 
@@ -124,10 +125,15 @@ func NewHost(sp *speech.Speech) *Host {
 type Arm struct {
 	// Settings are the profile's fresh voice settings.
 	Settings *speechv1.VoiceReply
-	// Surface is the client part asking: "cli", "tui", or "gui"; empty counts as automatic.
+	// Surface is the surface or client kind of the caller, matched against wake_word.surface. Empty counts as automatic.
 	Surface string
-	// Client prefers the app's own microphone when this computer has none.
+	// Client prefers the client's own microphone when this computer has none.
 	Client bool
+	// Feed means the caller feeds the listener the audio it hears itself, whatever wake_word.capture says, as voice mode on this
+	// computer does with the microphone it records from.
+	Feed bool
+	// Source is the device the fed audio comes from, reported by Status. The zero value stands for a client's stream.
+	Source Device
 	// Session is reported with each detection.
 	Session string
 	// Holder is the holder ID of this client's earlier watch, which this one takes over.
@@ -146,7 +152,7 @@ type Armed struct {
 	Holder string
 	Phrase string
 	Engine string
-	// Surface is the client part holding the listener.
+	// Surface is the surface or client kind holding the listener.
 	Surface   string
 	Persisted bool
 	// Capture is speechconfig.CaptureLocal or speechconfig.CaptureClient.
@@ -156,31 +162,39 @@ type Armed struct {
 	Watch *Watch
 }
 
-// prefersClient reports whether a caller should stream its own microphone when this computer has none: the desktop app always does.
+// prefersClient reports whether a caller should stream its own microphone when this computer has none: one that asks to, and every
+// desktop client, which has a microphone of its own.
 func prefersClient(surface string, client bool) bool {
 	return client || surfaces.Kind(surface) == surfaces.Desktop
 }
 
-// captureFor resolves the audio source of a hosted listener. Under automatic, a working microphone here always wins; the app's own is the
-// fallback only for a caller that prefers it, so the command line and this app report the real requirement instead of a feed nothing sends.
+// captureFor resolves the audio source of a hosted listener. Under automatic, a working microphone here always wins, and the client's
+// own is the fallback only for a caller that prefers it, so a caller that streams nothing is told the real requirement instead of
+// waiting on a feed nobody sends.
 func captureFor(w *speechv1.Wake, preferClient bool) string {
 	switch strings.ToLower(strings.TrimSpace(w.GetCapture())) {
-	case speechconfig.CaptureClient, "remote", "external":
+	case speechconfig.CaptureClient:
 		return speechconfig.CaptureClient
 	case speechconfig.CaptureLocal:
 		return speechconfig.CaptureLocal
 	}
-	if preferClient && !(audioLoads() && inputReady()) {
+	if preferClient && !(audio.Loads() && audio.InputReady()) {
 		return speechconfig.CaptureClient
 	}
 	return speechconfig.CaptureLocal
 }
+
+// clientSource is the device a listener reports while it hears a client's stream.
+var clientSource = Device{Selector: speechconfig.CaptureClient, Name: "client capture", HostAPI: "remote"}
 
 // Arm starts the listener for a holder when the wake word is ready, on, and allowed for the surface. It fails only when the engine or
 // microphone cannot start; every refusal is reported in the result.
 func (h *Host) Arm(ctx context.Context, in Arm) (Armed, error) {
 	w := in.Settings.GetWake()
 	capture := captureFor(w, prefersClient(in.Surface, in.Client))
+	if in.Feed {
+		capture = speechconfig.CaptureClient
+	}
 	surface := cmp.Or(strings.ToLower(strings.TrimSpace(in.Surface)), speechconfig.AutoWake)
 	check := checkWake(h.speech, in.Settings, capture, true)
 	// The requirements come first: a gesture on a setup that cannot run must not turn the setting on while nothing listens.
@@ -200,7 +214,7 @@ func (h *Host) Arm(ctx context.Context, in Arm) (Armed, error) {
 		log.Info().Msgf("wake.start(%s): %s (enabled=%t, surface=%q)", surface, reason, enabled, w.GetSurface())
 		return Armed{Reason: reason}, nil
 	}
-	here := Here(h.speech, in.Settings.GetProfile())
+	here := profiled(h.speech, in.Settings.GetProfile())
 	e, _ := Listener(h.speech, here, w)
 	currentSpec := makeWakeSpec(in.Settings, e, here, surface, capture)
 	h.mu.Lock()
@@ -237,7 +251,7 @@ func (h *Host) Arm(ctx context.Context, in Arm) (Armed, error) {
 		select {
 		case <-done:
 		case <-time.After(startTimeout):
-			return Armed{}, errors.New("Previous wake word listener is still shutting down.")
+			return Armed{}, errors.New(shuttingDown)
 		}
 	} else {
 		h.mu.Unlock()
@@ -249,7 +263,7 @@ func (h *Host) Arm(ctx context.Context, in Arm) (Armed, error) {
 	if !ok {
 		return Armed{Reason: WakeOwned, Hint: ErrOwned.Error()}, nil
 	}
-	hotword, err := e.New(context.WithoutCancel(ctx), wakeFor(h.speech, in.Settings))
+	hotword, err := e.New(context.WithoutCancel(ctx), WakeFor(h.speech, in.Settings))
 	if err != nil {
 		release()
 		log.Warn().Msgf("wake.start(%s): failed to start listener: %s", surface, err)
@@ -260,7 +274,11 @@ func (h *Host) Arm(ctx context.Context, in Arm) (Armed, error) {
 		phrase: w.GetPhrase(), engine: e.Title, external: capture == speechconfig.CaptureClient, spec: currentSpec}
 	watch := h.watch()
 	held.watch = watch
-	d := newDetector(hotword, inputSelector(w.GetInputDevice()), h.failed, held.external)
+	source := clientSource
+	if in.Feed && (in.Source.Name != "" || in.Source.Error != "") {
+		source = in.Source
+	}
+	d := newDetector(hotword, selector(w.GetInputDevice()), h.failed, held.external, source)
 	held.detector = d
 	d.onWake = func() { h.woke(held, hotword) }
 	h.mu.Lock()
@@ -295,8 +313,8 @@ func (h *Host) armed(held *hold, watch *Watch, persisted bool) Armed {
 		Capture: capture, Frame: held.detector.frame, Watch: watch}
 }
 
-// wakeFor converts proto voice settings into the engine's wake configuration.
-func wakeFor(sp *speech.Speech, settings *speechv1.VoiceReply) *speech.Wake {
+// WakeFor converts the voice settings of a profile into the wake configuration an engine starts or installs with.
+func WakeFor(sp *speech.Speech, settings *speechv1.VoiceReply) *speech.Wake {
 	w := settings.GetWake()
 	wake := &speech.Wake{Speech: sp, Phrase: w.GetPhrase(), Sensitivity: w.GetSensitivity(), Frames: int(w.GetFrames()), Routing: w.GetRouting(),
 		Profile: settings.GetProfile(), Settings: w.GetSettings()}
@@ -324,7 +342,7 @@ func (h *Host) woke(held *hold, hotword speech.Hotword) {
 	}
 	// Read the setting when the phrase is heard so a change made while listening applies.
 	woke.Fresh = true
-	if cfg := Here(h.speech, held.profile); cfg != nil {
+	if cfg := profiled(h.speech, held.profile); cfg != nil {
 		woke.Fresh = cfg.GetBool(speechconfig.WakeNewSession)
 	}
 	log.Info().Msgf("wake.detected: holder=%s profile=%q", held.surface, woke.Profile)
@@ -431,7 +449,7 @@ func (h *Host) Resume(holder string) bool {
 	return false
 }
 
-// Feed pushes client-captured PCM into the holder's listener armed for client capture and reports whether it was taken.
+// Feed pushes 16 kHz PCM into the holder's listener armed for fed audio and reports whether it was taken.
 func (h *Host) Feed(holder string, pcm []byte) bool {
 	held := h.owned(holder)
 	if held == nil || !held.external {
@@ -445,7 +463,7 @@ func (h *Host) Feed(holder string, pcm []byte) bool {
 type HostStatus struct {
 	Listening bool
 	Owned     bool
-	// Surface is the client part holding the listener, or empty when none does.
+	// Surface is the surface or client kind holding the listener, or empty when none does.
 	Surface string
 	Check   WakeCheck
 	Device  Device
@@ -463,7 +481,7 @@ func (h *Host) Status(settings *speechv1.VoiceReply, surface, holder string, cli
 	w := settings.GetWake()
 	probe := captureFor(w, prefersClient(surface, client))
 	status := HostStatus{Check: checkWake(h.speech, settings, probe, true), Capture: probe, Frame: defaultFrame}
-	status.LocalInput = audioLoads() && inputReady()
+	status.LocalInput = audio.Loads() && audio.InputReady()
 	status.Hint = status.Check.Line()
 	h.mu.Lock()
 	held := h.held
@@ -484,10 +502,11 @@ func (h *Host) Status(settings *speechv1.VoiceReply, surface, holder string, cli
 			}
 		}
 	} else {
-		status.Device = describe(inputSelector(w.GetInputDevice()), nil)
+		status.Device = describe(selector(w.GetInputDevice()), portaudio.Input, nil)
 	}
-	if status.Device.Error != "" && status.Hint == "" {
-		status.Hint = "The wake word microphone could not be found: " + strings.TrimSuffix(status.Device.Error, ".") + ". Pick another Microphone."
+	if status.Device.Error != "" && status.Hint == "" && status.Capture == speechconfig.CaptureLocal {
+		status.Hint = "The wake word microphone could not be found: " + strings.TrimSuffix(status.Device.Error, ".") +
+			". Pick another microphone in wake_word.input_device."
 	}
 	if status.Silent && status.Hint == "" {
 		status.Hint = silentHint(status.Device)
@@ -497,11 +516,3 @@ func (h *Host) Status(settings *speechv1.VoiceReply, surface, holder string, cli
 
 // defaultFrame is the engine frame length reported before any listener is armed: 80 ms at 16 kHz.
 const defaultFrame = 1280
-
-// Text returns the device selector as text: an index, a name, "client", or empty for the system default.
-func (d Device) Text() string {
-	if d.Selector == nil {
-		return ""
-	}
-	return strings.TrimSpace(fmt.Sprint(d.Selector))
-}

@@ -37,7 +37,27 @@ func (s *service) Guard(ctx context.Context, request *providerv1.GuardRequest) (
 	for _, w := range g.Warnings {
 		out.Warnings = append(out.Warnings, &providerv1.ModelWarning{Kind: w.Kind, Title: w.Title, Text: w.Text})
 	}
+	out.Answers = guardAnswers(out, strings.TrimSpace(request.GetSetting()) != "")
 	return out, nil
+}
+
+// guardAnswers returns the answers a caller may offer to the warnings of response. A pick the guards never allow can only be swapped
+// for another model. A pick saved to a setting is used without anyone attending, so it is allowed for good or not at all. A switch of
+// one session's model may be allowed once, and for good when the warnings let the user stop them.
+func guardAnswers(response *providerv1.GuardResponse, setting bool) []providerv1.GuardAnswer {
+	switch {
+	case len(response.GetWarnings()) == 0:
+		return nil
+	case response.GetNever():
+		return []providerv1.GuardAnswer{providerv1.GuardAnswer_GUARD_ANSWER_OTHER}
+	case setting:
+		return []providerv1.GuardAnswer{providerv1.GuardAnswer_GUARD_ANSWER_ALWAYS, providerv1.GuardAnswer_GUARD_ANSWER_OTHER}
+	}
+	answers := []providerv1.GuardAnswer{providerv1.GuardAnswer_GUARD_ANSWER_ONCE}
+	if response.GetLasting() {
+		answers = append(answers, providerv1.GuardAnswer_GUARD_ANSWER_ALWAYS)
+	}
+	return append(answers, providerv1.GuardAnswer_GUARD_ANSWER_OTHER)
 }
 
 // Allow persists a permanent confirmation so model guards stop warning about the model.

@@ -15,6 +15,7 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/hooks"
+	"github.com/nickheyer/icebath/v2/internal/surface"
 	terminalconfig "github.com/nickheyer/icebath/v2/internal/terminal/config"
 	"github.com/nickheyer/icebath/v2/internal/tools"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
@@ -230,7 +231,7 @@ func (t *Terminal) askWindows(ctx context.Context, cfg *config.Config, session, 
 		a.mu.Unlock()
 		break
 	}
-	human := hooks.HumanInput{Kind: "sudo", ID: ask.ID, Session: session, SessionKey: session, Platform: "cli", Prompt: ask.Command,
+	human := hooks.HumanInput{Kind: "sudo", ID: ask.ID, Session: session, SessionKey: session, Platform: surface.Unstated, Prompt: ask.Command,
 		Turn: hooks.TurnOf(ctx).ID, Call: hooks.CallOf(ctx), DataUse: hooks.TurnOf(ctx).DataUse}
 	t.hooks.Fire(ctx, cfg, human)
 	wait, cancel := context.WithTimeout(ctx, sudoAskWait)
@@ -542,7 +543,8 @@ func sudoUnanswered(command, outcome string) error {
 	need := "`" + command + "` requires your sudo password"
 	switch outcome {
 	case sudoUnheard:
-		return errors.New(need + ", and no icebath terminal was open to prompt for it. Set Sudo in /sandbox, or try again with icebath open.")
+		return errors.New(need + ", and no icebath client that answers sudo prompts was connected to ask for it. Set Sudo in /sandbox, " +
+			"or try again with your icebath client open.")
 	case sudoSkipped:
 		return errors.New(need + ", and it was declined. Set Sudo in /sandbox, or enter it when prompted.")
 	case sudoTimedOut:
@@ -555,7 +557,9 @@ func sudoUnanswered(command, outcome string) error {
 func sudoFree(ctx context.Context) bool {
 	ctx, cancel := context.WithTimeout(ctx, sudoProbe)
 	defer cancel()
-	return exec.CommandContext(ctx, "sudo", "-n", "true").Run() == nil
+	cmd := exec.CommandContext(ctx, "sudo", "-n", "true")
+	cmd.Env = ownEnviron()
+	return cmd.Run() == nil
 }
 
 // checkSudo validates password with sudo -S -v under LC_ALL=C and returns any output and error.
@@ -563,7 +567,7 @@ func checkSudo(ctx context.Context, password string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, sudoCheck)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "sudo", "-S", "-p", "", "-v")
-	cmd.Env = append(os.Environ(), "LC_ALL=C")
+	cmd.Env = append(ownEnviron(), "LC_ALL=C")
 	cmd.Stdin = strings.NewReader(password + "\n")
 	out, err := cmd.CombinedOutput()
 	return strings.TrimSpace(string(out)), err

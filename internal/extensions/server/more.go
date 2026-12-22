@@ -12,6 +12,7 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/extensions"
+	"github.com/nickheyer/icebath/v2/internal/slash"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
@@ -223,15 +224,17 @@ func (v *Verbs) signIn(ctx context.Context, cfg *config.Config, verb string, wor
 		return "Refreshed the " + extension + ":" + id + " sign-in.", nil
 	}
 	if !localSurface(ctx) {
-		return "", fmt.Errorf("/extensions signin opens a browser on the computer running icebath. Run it from a local icebath session, or " +
-			"sign in from extension settings.")
+		return "", fmt.Errorf("/extensions signin opens a sign-in page in a browser on the computer running icebath, so it runs only " +
+			"from your icebath client.")
 	}
-	opened := make(chan string, 1)
+	// opening is what the sign-in says to do, with the address it opens.
+	type opening struct{ text, address string }
+	opened := make(chan opening, 1)
 	failed := make(chan error, 1)
 	host.Go(func() {
 		state, err := host.SignIn(host.Context(), cfg, extension, id, false, func(flowID, address, redirectURI, text string) error {
-			opened <- text + "\nOpen this address in a browser on the computer running icebath to sign in, then run /extensions signins " +
-				"to check the result: " + address
+			opened <- opening{address: address, text: text + "\nOpen this address in a browser on the computer running icebath to sign " +
+				"in, then run /extensions signins to check the result: " + address}
 			return nil
 		}, nil)
 		if err != nil {
@@ -245,8 +248,12 @@ func (v *Verbs) signIn(ctx context.Context, cfg *config.Config, verb string, wor
 		log.Info().Str("extension", state.Extension).Str("client", state.ID).Msg("Extension sign-in stored")
 	})
 	select {
-	case text := <-opened:
-		return text, nil
+	case open := <-opened:
+		// The address returns to a loopback address of the computer running icebath, so only a client there is asked to open it.
+		if call, ok := ctx.Value(callKey{}).(*slash.Call); ok && call != nil {
+			call.OpenLink(ctx, open.address, true)
+		}
+		return open.text, nil
 	case err := <-failed:
 		return "", err
 	case <-ctx.Done():

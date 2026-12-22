@@ -34,18 +34,18 @@ func TestFooterListsEveryFailedFile(t *testing.T) {
 	}
 	failed.Failed("/repo/fa.py", Failure{Tool: "patch", Preview: "second error is ignored"})
 	lines := strings.Split(Text(failed), "\n")
-	if len(lines) != 13 || !strings.Contains(lines[0], "12 file edit(s) FAILED") {
+	if len(lines) != 13 || !strings.Contains(lines[0], "12 file edits FAILED") {
 		t.Fatalf("footer lines: %d %q", len(lines), lines[0])
 	}
-	if lines[1] != "  • `/repo/fa.py`: [write_file] denied `/etc/x.conf`" {
+	if lines[1] != "- `/repo/fa.py`: [write_file] denied `/etc/x.conf`" {
 		t.Fatalf("entry: %q", lines[1])
 	}
-	if lines[12] != "  • `/repo/fl.py`: [write_file] denied `/etc/x.conf`" {
+	if lines[12] != "- `/repo/fl.py`: [write_file] denied `/etc/x.conf`" {
 		t.Fatalf("last entry: %q", lines[12])
 	}
 	blank := &Record{}
 	blank.Failed("rel.txt", Failure{})
-	if got := Text(blank); !strings.HasSuffix(got, "  • `rel.txt`: [patch] failed") {
+	if got := Text(blank); !strings.HasSuffix(got, "- `rel.txt`: [patch] failed") {
 		t.Fatalf("defaults: %q", got)
 	}
 }

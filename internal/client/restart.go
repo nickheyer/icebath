@@ -16,11 +16,30 @@ import (
 const restartBudget = 2*time.Minute + LongestWait
 
 // The pause between two looks at a restarting server grows from restartLook to restartLookMost, half of it drawn at random so the
-// terminals of one folder do not all ask at once.
+// clients of one folder do not all ask at once.
 const (
 	restartLook     = 500 * time.Millisecond
 	restartLookMost = 5 * time.Second
 )
+
+// RestartLook is the longest pause between two looks at a restarting server when the window sets none of its own (Looks).
+const RestartLook = restartLookMost
+
+// Looks sets the longest pause between two looks a session open of the window takes at a server of its settings folder that restarts,
+// any positive wait. Zero takes RestartLook.
+func (i *Identity) Looks(most time.Duration) {
+	i.looks.Store(int64(most))
+}
+
+// restartLooks returns the longest pause between two looks at a restarting server.
+func (i *Identity) restartLooks() time.Duration {
+	if i != nil {
+		if most := time.Duration(i.looks.Load()); most > 0 {
+			return most
+		}
+	}
+	return RestartLook
+}
 
 // What a session open that waited for a restart answers when the wait ends without the server.
 const (
@@ -32,9 +51,11 @@ const (
 // across a restart a second time.
 type replaying struct{}
 
-// served is the server of a settings folder on this computer that a connection is bound to, which a restart replaces with another.
+// served is the server of a settings folder on this computer that a connection is bound to, which a restart replaces with another,
+// and what the tickets of the connection ask for, which a connection to the next server asks for again.
 type served struct {
 	dir, instance string
+	ticketing     Ticketing
 }
 
 // successor looks at the server of the folder after a call to it was refused or dropped. ready reports that another server than the
@@ -46,7 +67,7 @@ func (s *served) successor(ctx context.Context) (ready, waiting bool) {
 	case o.UpdatePaused:
 		return false, true
 	case o.State == StateReady || o.State == StateHosted:
-		// A window that hosts the folder in this very process has no connection of its own to send the call over.
+		// A server embedded in this very process has no connection of its own to send the call over.
 		return o.Identity.Instance != s.instance && o.Identity.PID != os.Getpid(), false
 	case o.State == StateDraining, o.State == StateStarting:
 		return false, true
@@ -76,8 +97,8 @@ type restarted struct {
 	// request and closed record what the caller sent, for the server that takes the folder over.
 	request any
 	closed  bool
-	// release closes the connection the call was sent again over, nil until then.
-	release func()
+	// transport carries the connection the call was sent again over, nil until then.
+	transport *ticketed
 }
 
 // restarts opens a session open through call, carried across a restart of the server.
@@ -142,8 +163,8 @@ func (r *restarted) Close() error {
 	if r.stream != nil {
 		err = r.stream.Close()
 	}
-	if r.release != nil {
-		r.release()
+	if r.transport != nil {
+		r.transport.release()
 	}
 	return err
 }
@@ -153,11 +174,17 @@ type identified interface {
 	GetRequestId() string
 }
 
+// keyed reports whether request carries a request id, which the server answers a repeated request by without applying it twice.
+func keyed(request any) bool {
+	asked, ok := request.(identified)
+	return ok && asked.GetRequestId() != ""
+}
+
 // repeatable reports whether the request may reach a second server without opening a second session: it reads, or it carries a request
 // id the server answers a repeated request by.
 func (r *restarted) repeatable() bool {
-	if asked, ok := r.request.(identified); ok {
-		return asked.GetRequestId() != ""
+	if _, ok := r.request.(identified); ok {
+		return keyed(r.request)
 	}
 	return r.request != nil
 }
@@ -184,13 +211,14 @@ func (r *restarted) replay(failure error, msg any) error {
 		}
 		if !announced {
 			announced = true
-			r.bounds.window.restartingSaid()
+			r.bounds.id.restartingSaid()
 		}
 		left := time.Until(deadline)
 		if left <= 0 {
 			return connect.NewError(connect.CodeUnavailable, saidRestartLate).WithCause(failure)
 		}
-		pause := min(restartLook<<min(tries, 4), restartLookMost)
+		most := r.bounds.id.restartLooks()
+		pause := min(restartLook<<min(tries, 4), most)
 		pause = min(pause/2+rand.N(pause/2+1), left)
 		timer := time.NewTimer(pause)
 		select {
@@ -202,13 +230,10 @@ func (r *restarted) replay(failure error, msg any) error {
 	}
 }
 
-// dialLocal is dialed, overridable by tests to inspect the transport created by resend.
-var dialLocal = dialed
-
-// resend sends the request to the server that serves the folder now, over a connection of its own, and reads its answer into msg. The
-// connection is kept for the call until Close.
+// resend sends the request to the server that serves the folder now, over a connection of its own that asks for the tickets the first
+// one asked for, and reads its answer into msg. The connection is kept for the call until Close.
 func (r *restarted) resend(ctx context.Context, msg any) error {
-	conn, _, transport, err := dialLocal(ctx, r.bounds.served.dir, r.bounds.window)
+	conn, _, transport, err := dialed(ctx, r.bounds.served.dir, r.bounds.id, r.bounds.served.ticketing)
 	if err != nil {
 		return connect.NewError(connect.CodeUnavailable, err.Error()).WithCause(err)
 	}
@@ -231,9 +256,9 @@ func (r *restarted) resend(ctx context.Context, msg any) error {
 	if r.stream != nil {
 		r.stream.Close()
 	}
-	if r.release != nil {
-		r.release()
+	if r.transport != nil {
+		r.transport.release()
 	}
-	r.stream, r.failed, r.release = stream, nil, transport.release
+	r.stream, r.failed, r.transport = stream, nil, transport
 	return err
 }

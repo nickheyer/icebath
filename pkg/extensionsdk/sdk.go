@@ -159,7 +159,7 @@ type Host interface {
 	//	result, err := host.CallMCP(ctx, call.SessionID, "github", "search_issues", map[string]any{"query": "is:open label:bug"}, 0)
 	//	switch {
 	//	case extensionsdk.Denied(err):
-	//		return "Allow the github server for this extension in /extensions.", nil
+	//		return "Allow the github server under this extension's Allowed settings, with /settings extensions.<name>.allowed.", nil
 	//	case err != nil:
 	//		return "", err
 	//	case result.Failed:

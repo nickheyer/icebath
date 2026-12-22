@@ -72,8 +72,8 @@ func (p *probe) as(t *testing.T, dir string, srv *server.Server, addr string, as
 }
 
 // TestAConnectionHeldToOneProfileReadsItsOwnLogs verifies that a connection held to one profile lists and reads the logs inside that
-// profile's folder alone, through LogsService and through /logs from a client app, while a connection for every profile also reads the
-// shared logs that hold the records of every profile.
+// profile's folder alone, through LogsService and through /logs from an icebath client, while a connection for every profile also reads
+// the shared logs that hold the records of every profile.
 func TestAConnectionHeldToOneProfileReadsItsOwnLogs(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("HOME", dir)
@@ -152,7 +152,7 @@ func TestAConnectionHeldToOneProfileReadsItsOwnLogs(t *testing.T) {
 		}
 		said, err := verbs.Run(ctx, From{Config: helper, Here: true, Profiled: !Shared(ctx)}, "icebath")
 		if err != nil || strings.Contains(said, "every profile") || !strings.Contains(said, "helper record") {
-			t.Errorf("/logs from a client app held to helper = %q, %v, want the helper record alone", said, err)
+			t.Errorf("/logs from an icebath client held to helper = %q, %v, want the helper record alone", said, err)
 		}
 	})
 
@@ -172,7 +172,7 @@ func TestAConnectionHeldToOneProfileReadsItsOwnLogs(t *testing.T) {
 		}
 		said, err := verbs.Run(ctx, From{Config: helper, Here: true, Profiled: !Shared(ctx)}, "icebath")
 		if err != nil || !strings.Contains(said, "every profile") {
-			t.Errorf("/logs from a client app for every profile = %q, %v, want the shared record too", said, err)
+			t.Errorf("/logs from an icebath client for every profile = %q, %v, want the shared record too", said, err)
 		}
 	})
 }

@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"strings"
 	"testing"
 
@@ -16,9 +17,11 @@ import (
 type approvalsSlash struct{}
 
 func (approvalsSlash) Commands(*config.Config) []slash.Command {
+	// Each answers with nothing, since the registry leaves out a command with no Run of its own.
+	answer := func(context.Context, *slash.Call) (string, error) { return "", nil }
 	return []slash.Command{
-		{Name: "approvals"},
-		{Name: "yolo"},
+		{Name: "approvals", Run: answer},
+		{Name: "yolo", Run: answer},
 	}
 }
 

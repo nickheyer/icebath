@@ -4,18 +4,37 @@ package icebath.monitoring.v1;
 
 import "google/protobuf/duration.proto";
 import "google/protobuf/timestamp.proto";
+import "icebath/options/v1/options.proto";
 
+// What icebath sends to an OpenTelemetry collector and serves at /metrics, and the token a Prometheus scraper sends.
 service MonitoringService {
-  // Returns telemetry export and /metrics scrape status, signal delivery stats, queue state, configuration issues, resource attributes, and anonymous IDs.
-  rpc Overview(OverviewRequest) returns (OverviewResponse);
+  // Returns telemetry export and /metrics scrape status, signal delivery stats, queue state, configuration issues, resource attributes,
+  // and anonymous IDs.
+  rpc Overview(OverviewRequest) returns (OverviewResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
   // Returns current in-process metrics.
-  rpc Measures(MeasuresRequest) returns (MeasuresResponse);
+  rpc Measures(MeasuresRequest) returns (MeasuresResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
   // Returns recent telemetry events in chronological order (newest last).
-  rpc Events(EventsRequest) returns (EventsResponse);
-  // Sends a one-shot test export for each signal regardless of export enabled state and reports results.
-  rpc Test(TestRequest) returns (TestResponse);
-  // Returns the /metrics bearer token, generating and persisting one if unset.
-  rpc Token(TokenRequest) returns (TokenResponse);
+  rpc Events(EventsRequest) returns (EventsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Sends a test export of each signal now, whether the export is on or off, and reports how each went. A request sent again with the
+  // same request_id gets the first answer and does nothing twice.
+  rpc Test(TestRequest) returns (TestResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Returns the /metrics bearer token, making and saving one when none is set. The token opens the metrics of every profile, so a
+  // connection held to one profile is refused, and making it needs the user's word as a settings change does. /monitoring token gives
+  // the same token to one of icebath's own clients on the server's computer.
+  rpc Token(TokenRequest) returns (TokenResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
 }
 
 // Export configuration and delivery counters for a single telemetry signal.
@@ -86,7 +105,7 @@ message OverviewResponse {
   string access = 16;
   string scrape_at = 17;
   bool token = 18;
-  // Process role: server or window.
+  // Process role: server for the icebath program, or embedded for a program that runs an icebath server in its own process.
   string kind = 19;
 }
 
@@ -160,7 +179,11 @@ message Tried {
   google.protobuf.Duration took = 7;
 }
 
-message TestRequest {}
+message TestRequest {
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 1;
+}
 
 message TestResponse {
   repeated Tried tried = 1;
@@ -169,7 +192,8 @@ message TestResponse {
 message TokenRequest {}
 
 message TokenResponse {
+  // Token a scraper sends to /metrics in the header Authorization: Bearer <token>.
   string token = 1;
-  // Environment variable storing the token.
+  // Variable of the server profile's .env file that stores the token.
   string variable = 2;
 }

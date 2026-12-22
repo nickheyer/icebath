@@ -203,7 +203,8 @@ func TestWindowsFindsAPowerShellThatAnswers(t *testing.T) {
 
 func TestWaylandTypesAndPreference(t *testing.T) {
 	for listed, want := range map[string]string{"image/png\ntext/plain\n": "image/png", "text/html\nimage/bmp\n": "image/bmp",
-		"text/plain\ntext/html\n": "", "image/bmp\nimage/png\ntext/plain\n": "image/png"} {
+		"text/plain\ntext/html\n": "", "image/bmp\nimage/png\ntext/plain\n": "image/png", "text/plain\nimage/tiff\n": "image/tiff",
+		"image/avif\nimage/webp\n": "image/webp", "image/svg+xml\n": ""} {
 		if got := Preferred(listed); got != want {
 			t.Errorf("%q: %q, want %q", listed, got, want)
 		}
@@ -365,14 +366,105 @@ func TestBlockerOfEachSystem(t *testing.T) {
 	}
 }
 
+// TestReadEndsWithTheCallersContext verifies a read whose caller gave up ends with the caller's error, never with a timeout it did not
+// reach.
+func TestReadEndsWithTheCallersContext(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	s := &script{reply: func([]string) (Output, error) { return failed() }}
+	if _, err := Read(ctx, System{OS: "linux", X11: true}, s.run); !errors.Is(err, context.Canceled) {
+		t.Fatalf("Read with an ended context = %v, want context.Canceled", err)
+	}
+}
+
+// TestHasFindsAnImageOfAnyTypeWithoutReadingIt verifies Has asks each source Read uses whether it holds an image of any type, so an
+// image Read cannot take still counts, and never extracts one.
+func TestHasFindsAnImageOfAnyTypeWithoutReadingIt(t *testing.T) {
+	picture, _ := samples(t)
+	copied := filepath.Join(t.TempDir(), "shot.png")
+	if err := os.WriteFile(copied, picture, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cases := []struct {
+		name  string
+		sys   System
+		reply func(argv []string) (Output, error)
+		want  bool
+	}{
+		{"mac bitmap", System{OS: "darwin"}, func(argv []string) (Output, error) {
+			if argv[0] == "osascript" && argv[2] == "clipboard info" {
+				return said("«class PNGf», «class ut16»")
+			}
+			return failed()
+		}, true},
+		{"mac copied image file", System{OS: "darwin"}, func(argv []string) (Output, error) {
+			switch {
+			case argv[0] != "osascript":
+				return failed()
+			case argv[2] == "clipboard info":
+				return said("«class furl», 28")
+			}
+			return said(copied + "\n")
+		}, true},
+		{"mac text", System{OS: "darwin"}, func([]string) (Output, error) { return said("«class ut16», «class utf8»") }, false},
+		{"windows image through Get-Clipboard", System{OS: "windows"}, func(argv []string) (Output, error) {
+			switch {
+			case argv[4] == "echo ok":
+				return said("ok\n")
+			case strings.Contains(argv[4], "Get-Clipboard -Format Image"):
+				return said("True\r\n")
+			}
+			return said("False\r\n")
+		}, true},
+		{"windows text", System{OS: "windows"}, func(argv []string) (Output, error) {
+			if argv[4] == "echo ok" {
+				return said("ok\n")
+			}
+			return said("False\r\n")
+		}, false},
+		{"wsl without powershell.exe and a wayland drawing", System{OS: "linux", WSL: true, Wayland: true}, func(argv []string) (Output, error) {
+			if joined(argv) == "wl-paste --list-types" {
+				return said("text/plain\nimage/svg+xml\n")
+			}
+			return missing()
+		}, true},
+		{"x11 tiff", System{OS: "linux", X11: true}, func(argv []string) (Output, error) {
+			if joined(argv) == "xclip -selection clipboard -t TARGETS -o" {
+				return said("TARGETS\nimage/tiff\n")
+			}
+			return missing()
+		}, true},
+		{"x11 text", System{OS: "linux", X11: true}, func(argv []string) (Output, error) {
+			if joined(argv) == "xclip -selection clipboard -t TARGETS -o" {
+				return said("TARGETS\nUTF8_STRING\ntext/plain\n")
+			}
+			return missing()
+		}, false},
+		{"termux", System{OS: "linux", Termux: true}, func([]string) (Output, error) { return said("image/png\n") }, false},
+	}
+	for _, c := range cases {
+		s := &script{reply: c.reply}
+		if got := Has(context.Background(), c.sys, s.run); got != c.want {
+			t.Errorf("%s: Has = %v, want %v (ran %v)", c.name, got, c.want, s.runs)
+		}
+		for _, argv := range s.runs {
+			if ran := joined(argv); strings.Contains(ran, "--type") || strings.Contains(ran, "-t image/") ||
+				strings.Contains(ran, "ToBase64String") || strings.Contains(ran, "write imgData") {
+				t.Errorf("%s: Has extracted the image with %q", c.name, ran)
+			}
+		}
+	}
+}
+
 func TestDataURLs(t *testing.T) {
 	picture, _ := samples(t)
 	url := "data:image/png;base64," + base64.StdEncoding.EncodeToString(picture)
 	if !DataURL(url+"\n") || DataURL("data:text/plain;base64,aGk=") || DataURL("see "+url) {
 		t.Fatal("DataURL classification failed")
 	}
-	if img, err := FromDataURL(url); err != nil || !bytes.Equal(img.PNG, picture) {
-		t.Fatalf("%v", err)
+	if !DataURL("DATA:IMAGE/PNG;name=shot.png;BASE64,"+base64.StdEncoding.EncodeToString(picture)) || DataURL("data:image/png;base64") ||
+		DataURL("data:image/png,raw") || DataURL("data:image/png;base64,iVBO Rw0K") {
+		t.Fatal("DataURL classification of parameters, a missing payload, a raw payload or inner white space failed")
 	}
 }
 
@@ -381,6 +473,24 @@ func TestUsableText(t *testing.T) {
 		"\x01\x02\x03\x04": false, "line one\nline two\r\n": true} {
 		if got := Usable(text); got != want {
 			t.Errorf("%q: %v", text, got)
+		}
+	}
+}
+
+// TestAVIFBecomesPNG converts AVIF bytes to a PNG of the image's size, as Read does for an AVIF clipboard image, and expects AVIF
+// files with boxes that make the AVIF reader panic to give an error.
+func TestAVIFBecomesPNG(t *testing.T) {
+	var encoded bytes.Buffer
+	if err := avif.Encode(&encoded, image.NewNRGBA(image.Rect(0, 0, 6, 4))); err != nil {
+		t.Fatal(err)
+	}
+	img, err := Made(context.Background(), nil, encoded.Bytes())
+	if err != nil || !bytes.HasPrefix(img.PNG, signature) || img.Width != 6 || img.Height != 4 {
+		t.Fatalf("Made(AVIF) = %dx%d, %v, want a 6x4 PNG", img.Width, img.Height, err)
+	}
+	for name, data := range map[string][]byte{"empty pitm": imagestest.EmptyPitm(), "wrapped box": imagestest.WrappedBox()} {
+		if _, err := Made(context.Background(), nil, data); err == nil {
+			t.Errorf("Made(%s AVIF) returned no error", name)
 		}
 	}
 }
@@ -402,24 +512,6 @@ func TestKeepAndSweep(t *testing.T) {
 	}
 	if _, err := os.Stat(old); err == nil {
 		t.Fatal("stale clipboard image was not pruned")
-	}
-}
-
-// TestPastedAVIFBecomesPNG pastes an AVIF data URL and expects a PNG of the image's size, as the server's attach path converts it, and
-// expects AVIF files with boxes that make the AVIF reader panic to give an error.
-func TestPastedAVIFBecomesPNG(t *testing.T) {
-	var encoded bytes.Buffer
-	if err := avif.Encode(&encoded, image.NewNRGBA(image.Rect(0, 0, 6, 4))); err != nil {
-		t.Fatal(err)
-	}
-	img, err := FromDataURL("data:image/avif;base64," + base64.StdEncoding.EncodeToString(encoded.Bytes()))
-	if err != nil || !bytes.HasPrefix(img.PNG, signature) || img.Width != 6 || img.Height != 4 {
-		t.Fatalf("FromDataURL(AVIF) = %dx%d, %v, want a 6x4 PNG", img.Width, img.Height, err)
-	}
-	for name, data := range map[string][]byte{"empty pitm": imagestest.EmptyPitm(), "wrapped box": imagestest.WrappedBox()} {
-		if _, err := Made(context.Background(), nil, data); err == nil {
-			t.Errorf("Made(%s AVIF) returned no error", name)
-		}
 	}
 }
 

@@ -33,25 +33,29 @@ const (
 var (
 	uninstallServicePlanSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_uninstall_v1_uninstall_proto.Services().ByName("UninstallService").Methods().ByName("Plan"),
-			Procedure:  UninstallServicePlanProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_uninstall_v1_uninstall_proto.Services().ByName("UninstallService").Methods().ByName("Plan"),
+			Procedure:        UninstallServicePlanProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	uninstallServiceRunSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeServer,
-			Schema:     v1.File_icebath_uninstall_v1_uninstall_proto.Services().ByName("UninstallService").Methods().ByName("Run"),
-			Procedure:  UninstallServiceRunProcedure,
+			StreamType:       connect.StreamTypeServer,
+			Schema:           v1.File_icebath_uninstall_v1_uninstall_proto.Services().ByName("UninstallService").Methods().ByName("Run"),
+			Procedure:        UninstallServiceRunProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 )
 
 // UninstallServiceClient is a client for the icebath.uninstall.v1.UninstallService service.
 type UninstallServiceClient interface {
-	// Dry-run plan detailing what will be stopped, removed, or preserved for the requested scope.
+	// Reports, without changing anything, what an uninstall of the scope stops, removes and keeps, and remembers the plan for the
+	// calling window's Run.
 	Plan(context.Context, *v1.PlanRequest) (*v1.PlanResponse, error)
-	// Stops running processes and removes items in scope, streaming per-item status events followed by a final summary.
+	// Stops running processes and removes the items in scope, streaming a step or an outcome per item and then a final summary. A request
+	// sent again with the same request_id gets the events of the first one from the start and does nothing twice.
 	Run(context.Context, *v1.RunRequest) (UninstallServiceRunClientStream, error)
 }
 
@@ -84,9 +88,11 @@ func (s UninstallServiceRunClientStream) Close() error {
 // UninstallServiceHandler is an implementation of the icebath.uninstall.v1.UninstallService
 // service.
 type UninstallServiceHandler interface {
-	// Dry-run plan detailing what will be stopped, removed, or preserved for the requested scope.
+	// Reports, without changing anything, what an uninstall of the scope stops, removes and keeps, and remembers the plan for the
+	// calling window's Run.
 	Plan(context.Context, *v1.PlanRequest) (*v1.PlanResponse, error)
-	// Stops running processes and removes items in scope, streaming per-item status events followed by a final summary.
+	// Stops running processes and removes the items in scope, streaming a step or an outcome per item and then a final summary. A request
+	// sent again with the same request_id gets the events of the first one from the start and does nothing twice.
 	Run(context.Context, *v1.RunRequest, UninstallServiceRunServerStream) error
 }
 

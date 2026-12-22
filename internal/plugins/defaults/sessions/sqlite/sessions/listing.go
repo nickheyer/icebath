@@ -14,7 +14,6 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/nickheyer/icebath/v2/internal/sessions"
-	sessionsconfig "github.com/nickheyer/icebath/v2/internal/sessions/config"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
@@ -65,8 +64,8 @@ func (s *store) where(f *sessionsv1.Filter, upkeep bool) ([]string, []any) {
 		if !f.GetIncludeHidden() && !f.GetOnlyArchived() {
 			add("s.hidden = 0")
 		}
-		// Exclude subagent conversations regardless of per-segment source (upstream _session_filter_where).
-		if !f.GetIncludeChildren() && !s.config.GetBool(sessionsconfig.ShowSubagents) {
+		// Exclude subagent conversations regardless of per-segment source unless the filter asks for them (upstream _session_filter_where).
+		if !f.GetIncludeChildren() {
 			add("s.source <> 'subagent'")
 			add("NOT EXISTS (SELECT 1 FROM sessions r WHERE r.id = s.conversation_id AND r.relation = '" + sessions.RelationSubagent + "')")
 		}
@@ -218,13 +217,13 @@ func searchClause(words string) (string, []any) {
 
 func (s *store) List(ctx context.Context, f *sessionsv1.Filter) ([]*sessionsv1.Session, bool, error) {
 	// Flush queued usage deltas before listing so totals match committed messages (upstream list_sessions_rich flush_for_read).
-	s.FlushUsage(ctx, sessions.UsageFlushWait)
+	s.flushListed(ctx, f)
 	return s.list(ctx, f, true, narrowing{})
 }
 
 func (s *store) Bare(ctx context.Context, f *sessionsv1.Filter) ([]*sessionsv1.Session, bool, error) {
 	// Flush queued usage deltas so bare rows reflect committed totals.
-	s.FlushUsage(ctx, sessions.UsageFlushWait)
+	s.flushListed(ctx, f)
 	return s.list(ctx, f, false, narrowing{})
 }
 

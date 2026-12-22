@@ -47,7 +47,8 @@ var (
 	// ErrStale indicates the delivery state or lease owner changed before the update.
 	ErrStale = &Refusal{cause: causeStale, Message: "The message state changed before this update could apply. Check its status and try again."}
 	// ErrClosed indicates the mail store was closed during shutdown.
-	ErrClosed = &Refusal{cause: causeClosed, Message: "icebath is stopping; the bot message store is closed."}
+	ErrClosed = &Refusal{cause: causeClosed, Message: "icebath is stopping, so the bot message store is closed. Try again once " +
+		"icebath restarts."}
 )
 
 // ErrBusy indicates another process owned the database lock for the full wait timeout.

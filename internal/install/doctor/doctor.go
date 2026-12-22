@@ -108,7 +108,7 @@ func held(_ context.Context, _ *config.Config) ([]doctor.Finding, error) {
 	if disk.Version != running.Version || disk.Commit != running.Commit {
 		out = append(out, doctor.Finding{Status: doctor.Warn, Text: h.By + " updated binary to " + disk.Shown() + ", while this process still " +
 			"runs " + running.Shown(), Detail: in.Program, Key: "restart",
-			Fix: "Close all icebath terminals and restart the icebath server to run the new binary."})
+			Fix: "Restart the icebath server, and every program that runs one, to run the new binary."})
 	}
 	if len(out) == 0 {
 		out = append(out, doctor.Finding{Status: doctor.Good, Text: h.By + " manages icebath " + disk.Shown(), Detail: h.Folder})

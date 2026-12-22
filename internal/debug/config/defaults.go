@@ -17,7 +17,7 @@ func Register(cfg *config.Config, services func() []config.Option) {
 		Order:  63,
 		Settings: []config.Setting{
 			{Key: Lines, Title: "Log lines", About: "Recent lines to include from each log.", Default: 200, Counts: "lines",
-				Least: config.Num(10), Most: config.Num(5000)},
+				Least: config.Num(10), Most: config.Num(LinesMost)},
 			{Key: Retention, Title: "Online retention", About: "How long to keep uploaded reports.",
 				Help: "For services without deletion support, requests expiry in whole days.", Default: 6 * time.Hour,
 				Min: config.Bound(10 * time.Minute), Max: config.Bound(30 * 24 * time.Hour)},

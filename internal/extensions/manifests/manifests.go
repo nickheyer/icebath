@@ -32,6 +32,13 @@ const (
 	Refused
 )
 
+// StylesKey is the manifest key and the folder name under which an extension can name style files, which icebath reads nothing from.
+const StylesKey = "styles"
+
+// NoStyles is the warning for an extension that names style files or holds a styles folder of them: every icebath client keeps its own
+// look, so an extension carries none.
+const NoStyles = "Extensions carry no styles: each icebath client keeps its own look, so icebath ignores the style files of this extension."
+
 // Finding describes one manifest validation issue and its source file and line (0 if unavailable).
 type Finding struct {
 	File  string
@@ -212,7 +219,11 @@ func (c *checker) shape(node *yaml.Node, shape *Shape, at string) {
 				continue
 			}
 			sub, ok := shape.Keys[key.Value]
-			if !ok {
+			switch {
+			case !ok && at == "" && key.Value == StylesKey:
+				c.add(key, Warned, "%s", NoStyles)
+				continue
+			case !ok:
 				said := fmt.Sprintf("%s has unknown key %s; ignored.", strs.Capital(named), key.Value)
 				if near := Nearest(key.Value, known); near != "" {
 					said += " Did you mean " + near + "?"
@@ -323,7 +334,7 @@ func (c *checker) values(root *yaml.Node) {
 	}
 	switch version := text(get(root, "version")); {
 	case version == "":
-		c.add(root, Warned, "No version specified; the details page and update list will omit a version.")
+		c.add(root, Warned, "No version specified, so the extension's details and the update list show no version.")
 	case !versionLike().MatchString(version):
 		c.add(get(root, "version"), Warned, "Version %s is not comparable; use a semver form such as 1.2.0.", strs.Typed(version))
 	}
@@ -403,9 +414,9 @@ func (c *checker) code(root *yaml.Node) {
 	}
 }
 
-// folders verifies that skills, styles, and locales paths stay within the extension folder.
+// folders verifies that skills and locales paths stay within the extension folder.
 func (c *checker) folders(root *yaml.Node) {
-	for _, key := range []string{"skills", "styles", "locales"} {
+	for _, key := range []string{"skills", "locales"} {
 		names, nodes := words(get(root, key))
 		for i, name := range names {
 			if !local(name) {
@@ -728,13 +739,13 @@ func OptionCopy(title, about string) []string {
 	return append(out, banned("about for "+title, about)...)
 }
 
-// bannedWord is a disallowed word or pattern in setting UI text and the name a finding gives it.
+// bannedWord is a disallowed word or pattern in the titles and descriptions of settings and the name a finding gives it.
 type bannedWord struct {
 	pattern *regexp.Regexp
 	said    string
 }
 
-// Disallowed words and patterns in setting UI text.
+// Disallowed words and patterns in the titles and descriptions of settings.
 var bannedWords = sync.OnceValue(func() []bannedWord {
 	return []bannedWord{
 		{regexp.MustCompile(`;`), "a semicolon"}, {regexp.MustCompile(`\bits\b`), "the word its"},

@@ -48,7 +48,7 @@ func (listing) List(ctx context.Context, env *models.Env) ([]provider.Facts, boo
 	if !strings.HasSuffix(base, "/v1") {
 		target = base + "/v1/models"
 	}
-	headers := map[string]string{"Accept": "application/json", "User-Agent": provider.UserAgent("icebath-cli"), "anthropic-version": anthropicVersion}
+	headers := map[string]string{"Accept": "application/json", "User-Agent": provider.UserAgent("icebath"), "anthropic-version": anthropicVersion}
 	maps.Copy(headers, route.ModelsKeyForm().Headers(route.APIKey))
 	maps.Copy(headers, route.Headers)
 	ctx = models.Routed(ctx, env.Config, route)

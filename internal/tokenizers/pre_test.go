@@ -15,8 +15,8 @@ import (
 	tokenize "github.com/nickheyer/icebath/v2/pkg/tokenizers"
 )
 
-// byteBPE is the GGUF tokenizer.ggml.model value of byte-level BPE files.
-const byteBPE = tokenize.GGUFByteBPE
+// byteBPE is the tokenizer.ggml.model value the GGUF specification gives byte-level BPE files.
+const byteBPE = "gpt2"
 
 // writeGGUF writes a GGUF file at path holding the string metadata meta and the vocabulary 1, 2, 3, 12 and 123 with the merges that
 // join 1, 2 and 3 into 123.

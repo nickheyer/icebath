@@ -7,7 +7,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/gateway"
 	"github.com/nickheyer/icebath/v2/internal/hooks"
 	agentconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/config"
-	agentlaunch "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/launch"
+	agentv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/agent/v1"
 )
 
 // busyMode returns how input arriving while r replies is handled: a chat app message follows the chat mode unless /busy set the
@@ -46,7 +46,7 @@ func (c Chats) Preempt(_ context.Context, session string, said gateway.Said) err
 	// The chat hears at once that the reply stops for the note, as an interrupting message is told, instead of after the transcription.
 	// The gateway spaces its acknowledgements, so the note's own Send never posts a second one right after this.
 	if r.halts(hooks.StopInterrupted) {
-		a.notify(r, agentlaunch.Stopping)
+		a.noteTaken(r, agentv1.NoticeKind_NOTICE_KIND_STOPPING, "")
 	}
 	return nil
 }

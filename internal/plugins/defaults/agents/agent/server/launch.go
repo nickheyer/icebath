@@ -14,7 +14,7 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// skillsKey stores CLI-launched skills inside a session's model_config JSON.
+// skillsKey stores the session's preloaded skills inside its model_config JSON.
 const skillsKey = "_skills"
 
 // storedSkills returns the skills persisted in session's model_config.
@@ -28,7 +28,7 @@ func storedSkills(session *sessionsv1.Session) []string {
 	return recorded.Skills
 }
 
-// skillNames splits comma-separated and repeated skill flags into deduplicated names in order.
+// skillNames splits comma-separated and repeated skill entries into deduplicated names in order.
 func skillNames(given []string) []string {
 	var names []string
 	for _, item := range given {
@@ -41,9 +41,9 @@ func skillNames(given []string) []string {
 	return names
 }
 
-// launched applies CLI launch flags as session overrides and persisted skills.
-func (a *Agent) launched(ctx context.Context, id string, launch *agentv1.Launch) error {
-	if launch == nil {
+// launched applies a client's session overrides and persisted skills.
+func (a *Agent) launched(ctx context.Context, id string, overrides *agentv1.Overrides) error {
+	if overrides == nil {
 		return nil
 	}
 	r, err := a.run(id)
@@ -55,33 +55,33 @@ func (a *Agent) launched(ctx context.Context, id string, launch *agentv1.Launch)
 		return err
 	}
 	values := map[string]any{}
-	if launch.MaxTurns != nil {
-		values[agentconfig.MaxTurns] = max(int(launch.GetMaxTurns()), 0)
+	if overrides.MaxTurns != nil {
+		values[agentconfig.MaxTurns] = max(int(overrides.GetMaxTurns()), 0)
 	}
-	if launch.RunBudget != nil {
-		values[agentconfig.RunBudget] = max(launch.GetRunBudget(), 0)
+	if overrides.RunBudget != nil {
+		values[agentconfig.RunBudget] = max(overrides.GetRunBudget(), 0)
 	}
-	if launch.PassSessionId != nil {
-		values[agentconfig.PassSessionID] = launch.GetPassSessionId()
+	if overrides.PassSessionId != nil {
+		values[agentconfig.PassSessionID] = overrides.GetPassSessionId()
 	}
-	if launch.IgnoreRules != nil {
-		values[agentconfig.IgnoreRules] = launch.GetIgnoreRules()
+	if overrides.IgnoreRules != nil {
+		values[agentconfig.IgnoreRules] = overrides.GetIgnoreRules()
 	}
-	if launch.Checkpoints != nil {
-		values[checkpointsconfig.Enabled] = launch.GetCheckpoints()
+	if overrides.Checkpoints != nil {
+		values[checkpointsconfig.Enabled] = overrides.GetCheckpoints()
 	}
 	var bare *bool
-	if launch.IgnoreUserConfig != nil {
-		bare = new(launch.GetIgnoreUserConfig())
+	if overrides.IgnoreUserConfig != nil {
+		bare = new(overrides.GetIgnoreUserConfig())
 	}
-	if launch.SafeMode != nil {
-		values[launchconfig.SafeMode] = launch.GetSafeMode()
-		if launch.GetSafeMode() {
+	if overrides.SafeMode != nil {
+		values[launchconfig.SafeMode] = overrides.GetSafeMode()
+		if overrides.GetSafeMode() {
 			values[agentconfig.IgnoreRules] = true
 			bare = new(true)
 		}
 	}
-	skills := skillNames(launch.GetSkills())
+	skills := skillNames(overrides.GetSkills())
 	if len(values) == 0 && bare == nil && len(skills) == 0 {
 		return nil
 	}

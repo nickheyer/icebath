@@ -2,11 +2,9 @@ package agent
 
 import (
 	"github.com/nickheyer/icebath/v2/internal/plugins"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/cli"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/config"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/doctor"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/extensions"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/launch"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/migrate"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/monitoring"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/profile"
@@ -86,11 +84,9 @@ func Register(registries *plugins.Registries) {
 		registries.Tools)
 	registerRunner(registries.Runner, agent)
 	registerGateway(registries.Gateway, agent)
+	// Voice mode starts sessions, sends them what the user said and reads their replies aloud.
+	registries.Speech.Register(agent.Voicing())
 	registerApi(registries.API, agent)
 	registerAcp(registries.ACP, agent)
 	extensions.Register(registries.Extensions, agent)
-	asked := launch.Register(registries.Launch)
-	// Store launch flags for terminal app screens registered later.
-	registries.Made.Keep(asked)
-	cli.Register(registries.CLI, registries.Launch, asked)
 }

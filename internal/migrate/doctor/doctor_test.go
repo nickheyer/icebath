@@ -117,7 +117,7 @@ func TestAnInterruptedImportIsRepairedOnlyWhereMigrateAgainRuns(t *testing.T) {
 		probe.mu.Lock()
 		probe.run = fn
 		probe.mu.Unlock()
-		conn := client.InProcess(srv.Services, client.NewWindow("default"))
+		conn := client.InProcess(srv.Services, client.NewIdentity("default"))
 		if _, err := serverv1connect.NewServerServiceClient(conn).Ping(t.Context(), &serverv1.PingRequest{}); err != nil {
 			t.Fatal(err)
 		}

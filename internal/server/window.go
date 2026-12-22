@@ -108,11 +108,6 @@ func Window(ctx context.Context) string {
 	return profile
 }
 
-// Remote reports whether the request arrived from another process over the network.
-func Remote(ctx context.Context) bool {
-	return !Own(ctx)
-}
-
 // AttendPauseMost is the reconnect grace window for a client after a stream drops during a server restart or brief network outage.
 const AttendPauseMost = 30 * time.Second
 
@@ -153,6 +148,17 @@ func (w *Windows) Live(id string) bool {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	return w.own[id] || w.open[id] > 0 || w.leaving[id] != nil
+}
+
+// Streaming reports whether the window holds a stream to the server right now: one in this process, or one with an open stream. A
+// window in its reconnect grace is not streaming.
+func (w *Windows) Streaming(id string) bool {
+	if id == "" {
+		return false
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.own[id] || w.open[id] > 0
 }
 
 // Attached returns how many windows of other processes hold a stream to this server or may still reconnect within their grace, and when

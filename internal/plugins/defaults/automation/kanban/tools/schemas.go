@@ -71,7 +71,7 @@ func completeSchema() map[string]any {
 		"metadata": tools.Property("object", "Free-form dict of structured facts about this attempt, e.g. {\"changed_files\": [...], "+
 			"\"tests_run\": 12, \"findings\": [...]}. Surfaced to downstream workers alongside ``summary``."),
 		"result": tools.Property("string", "Short result line saved on the task alongside the summary. Provide ``summary`` for the "+
-			"handoff; completion requires at least one of the two."),
+			"handoff. Completion requires at least one of the two."),
 		"created_cards": texts("Optional structured manifest of task ids you created via ``kanban_create`` during this run. The board " +
 			"verifies each id exists and was created by this worker's profile. Any phantom id blocks the completion with an error listing " +
 			"what went wrong (auditable in the task's events). Only list ids you got back from a successful ``kanban_create`` call. Do " +
@@ -96,15 +96,15 @@ func blockSchema() map[string]any {
 			"task_id": tools.Property("string", taskID),
 			"reason": tools.Property("string", "What you need answered or what stopped you, in one or two sentences. Don't paste the whole "+
 				"conversation. The human has the board and can ask follow-ups via comments."),
-			"kind": choice("Why you're blocked. 'dependency' waits in todo and resumes automatically when an incomplete parent finishes; if "+
-				"no parent is open it is recorded as needs_input instead. The others surface to a human. Omit only if none apply.",
+			"kind": choice("Why you're blocked. 'dependency' waits in todo and resumes automatically when an incomplete parent finishes, "+
+				"and with no parent open it is recorded as needs_input instead. The others surface to a human. Omit only if none apply.",
 				blockKinds),
 		})
 }
 
 func scheduleSchema() map[string]any {
 	return schema("Park your task as 'scheduled' while it waits for a time or an external event. This ends the current run. With until, "+
-		"the board wakes it on its own at that time; without, it waits until someone unblocks it.", []string{}, map[string]any{
+		"the board wakes it on its own at that time. Without until, it waits until someone unblocks it.", []string{}, map[string]any{
 		"task_id": tools.Property("string", taskID),
 		"reason": tools.Property("string", "Optional reason or machine-readable wake-up marker recorded on the completed run and scheduled "+
 			"event."),
@@ -207,8 +207,8 @@ func createSchema() map[string]any {
 			"project": tools.Property("string", "Project to link the task to, by its slug, id or name. Use none for no project. Unless "+
 				"workspace_kind specifies otherwise, a project task works in git worktree <repository>/.worktrees/<task id> inside the "+
 				"project's repository on branch <project slug>/<task id>-<title words>, preserved after completion (or in the main "+
-				"directory if not a git repo). When omitted, a worker's new task inherits its own task's project; otherwise it uses "+
-				"the board's project if set."),
+				"directory if not a git repo). When omitted, a worker's new task inherits its own task's project, and any other new task "+
+				"uses the board's project if set."),
 			"priority": tools.Property("integer", "Dispatcher tiebreaker. Higher = picked sooner when multiple ready tasks share an "+
 				"assignee."),
 			"workspace_kind": choice("Workspace flavor: 'scratch' (fresh tmp dir, the default for a task without a project), 'dir' (shared "+
@@ -250,6 +250,28 @@ func unblockSchema() map[string]any {
 		"Planner profiles only. Workers started by the board never see this tool.", []string{"task_id"}, map[string]any{
 		"task_id": tools.Property("string", "Blocked task id to move to ready or parent-gated todo."),
 	})
+}
+
+// rootID describes the root_id parameter of the blackboard tools.
+const rootID = "Root task id of the swarm. A worker in a swarm defaults to the root its own task hangs under. Any other caller passes one."
+
+func blackboardSchema() map[string]any {
+	return schema("Read the shared blackboard of a swarm: the latest value of each key posted on the swarm's root task, and who posted "+
+		"it. The topology key holds the task ids of the swarm. Read it before working to see what the other swarm tasks found.",
+		[]string{}, map[string]any{
+			"root_id": tools.Property("string", rootID),
+		})
+}
+
+func postSchema() map[string]any {
+	return schema("Post a fact the other tasks of your swarm need on the swarm's shared blackboard, under a key. A later post under "+
+		"the same key replaces the value. Use it for findings, decisions or shared names, and keep your own handoff in kanban_complete.",
+		[]string{"key", "value"}, map[string]any{
+			"root_id": tools.Property("string", rootID),
+			"key":     tools.Property("string", "Key to post under, such as api_shape or chosen_library. The board keeps topology for itself."),
+			"value": tools.Property("string", "Value to post: JSON text such as \"done\", 3 or {\"files\": 2}, or plain text, which is "+
+				"posted as a string."),
+		})
 }
 
 func linkSchema() map[string]any {

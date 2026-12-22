@@ -119,7 +119,7 @@ func TestACancelledForkStartsNoFurtherCall(t *testing.T) {
 
 	outcome, _, actions := rig.a.forkRounds(t.Context(), job(), r, fr, settings, &forkSpend{})
 	if outcome != ForkOK || !slices.Equal(actions, []string{"fork_first", "fork_second"}) || first.Load() != 1 || second.Load() != 1 {
-		t.Fatalf("uncancelled fork ended %s after %v; tool runs=%d,%d", outcome, actions, first.Load(), second.Load())
+		t.Fatalf("uncancelled fork ended %s after %v with tool runs=%d,%d", outcome, actions, first.Load(), second.Load())
 	}
 
 	first.Store(0)
@@ -129,7 +129,7 @@ func TestACancelledForkStartsNoFurtherCall(t *testing.T) {
 	cancelFork.Store(stop)
 	outcome, _, actions = rig.a.forkRounds(ctx, job(), r, fr, settings, &forkSpend{})
 	if outcome != ForkCancelled || !slices.Equal(actions, []string{"fork_first"}) || first.Load() != 1 || second.Load() != 0 {
-		t.Fatalf("cancelled fork ended %s after %v; tool runs=%d,%d", outcome, actions, first.Load(),
+		t.Fatalf("cancelled fork ended %s after %v with tool runs=%d,%d", outcome, actions, first.Load(),
 			second.Load())
 	}
 }

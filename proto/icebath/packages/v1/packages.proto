@@ -3,92 +3,174 @@ syntax = "proto3";
 package icebath.packages.v1;
 
 import "google/protobuf/timestamp.proto";
+import "icebath/options/v1/options.proto";
 
-// Manages shared binaries and Python package sets on the server machine.
-// Installations and pinned versions are shared across profiles, while active usage, removals, run history, and logs are tracked per profile.
+// The programs and Python package sets icebath downloads, installs and runs on the server's computer. Installations and pinned versions
+// are shared by every profile, while which programs a profile uses, its removals, its run history and its failure logs are the
+// profile's. Every call that installs, removes, repairs, updates, pins or cleans is kept to the user of an icebath client: a
+// connection whose ticket does not allow lowering a protection, such as an agent's own, is refused. A connection held to one profile is
+// also refused Pin, Update, Clean and Verify with repair, which change the programs of every profile on this computer.
+//
+// The streaming calls send Event messages: each line of the run, typed progress, the outcome of each program as the run records it
+// with the end of its failure log, warnings, a refusal, and one final Done. /programs runs the same operations as text.
 service PackageService {
-  // Lists all programs and Python package sets with machine status, profile selection, and owning feature.
-  rpc List(ListRequest) returns (ListResponse);
-  // Installs specified programs and Python package sets for the profile, or defaults and required programs if none are specified.
-  rpc Install(InstallRequest) returns (stream Event);
-  // Removes programs and Python package sets from the profile, deleting machine files only when no other profile uses them.
-  rpc Remove(RemoveRequest) returns (stream Event);
-  // Verifies specified programs and Python sets (or all installed items and feature environments if empty), reinstalling broken items.
-  rpc Check(CheckRequest) returns (stream Event);
-  // Checks for available updates without modifying the machine.
-  rpc Updates(UpdatesRequest) returns (UpdatesResponse);
-  // Updates specified programs and Python sets to the latest compatible versions, or all outdated items and feature packages if empty.
-  rpc Update(UpdateRequest) returns (stream Event);
-  // Pins a program to a specific version and installs it, or resets a program or Python set to the build-pinned version.
-  rpc Pin(PinRequest) returns (stream Event);
-  // Removes unused downloads and stale Python environments.
-  rpc Clean(CleanRequest) returns (stream Event);
-  // Returns environment variables exported by the installed programs.
-  rpc Env(EnvRequest) returns (EnvResponse);
-  // Lists past package management runs for the profile, newest first.
-  rpc History(HistoryRequest) returns (HistoryResponse);
-  // Returns the full log output for a failed step in a profile run.
-  rpc Log(LogRequest) returns (LogResponse);
-  // Verifies installed programs against the lockfile and their recorded digests without changing them, and checks the shared uv cache.
-  rpc Verify(VerifyRequest) returns (VerifyResponse);
+  // Lists every program, Python package set and file a feature keeps, ordered by feature and title, with its state on this computer,
+  // the profile's choices, the settings section that configures it and what a person can do to it now.
+  rpc List(ListRequest) returns (ListResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Installs the named programs and Python package sets for the profile, or the required programs and the defaults the profile did
+  // not remove when none are named.
+  rpc Install(InstallRequest) returns (stream Event) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Removes programs and Python package sets from the profile, deleting their files only when no other profile uses them.
+  rpc Remove(RemoveRequest) returns (stream Event) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Checks the named programs and Python sets, or every installed one and the features' Python environments when none are named, and
+  // reinstalls what is broken.
+  rpc Check(CheckRequest) returns (stream Event) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Asks upstream which programs have newer versions, changing nothing.
+  rpc Updates(UpdatesRequest) returns (UpdatesResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Updates the named programs and Python sets to the newest compatible versions, or every outdated item and the features' packages
+  // when none are named.
+  rpc Update(UpdateRequest) returns (stream Event) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Pins a program to a version and installs it when it is installed, or resets a program or Python set to the build's pin.
+  rpc Pin(PinRequest) returns (stream Event) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Deletes unused downloads and stale Python environments.
+  rpc Clean(CleanRequest) returns (stream Event) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Returns the environment variables the installed programs need to run outside icebath.
+  rpc Env(EnvRequest) returns (EnvResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Lists the profile's past runs, newest first.
+  rpc History(HistoryRequest) returns (HistoryResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Returns the whole log of a failed step of one of the profile's runs.
+  rpc Log(LogRequest) returns (LogResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Verifies installed programs against the lockfile and their recorded digests without changing them, and checks the shared uv cache,
+  // deleting its corrupt entries when repair is set.
+  rpc Verify(VerifyRequest) returns (VerifyResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
   // Prepares or reuses a named isolated Python environment for the profile and returns its interpreter in the final event.
-  rpc Environment(EnvironmentRequest) returns (stream Event);
+  rpc Environment(EnvironmentRequest) returns (stream Event) {
+    option idempotency_level = IDEMPOTENT;
+  }
   // Reports where a command resolves, listing every place checked in order.
-  rpc Resolve(ResolveRequest) returns (ResolveResponse);
-}
-
-// Output formatting options for streaming job events.
-message Terminal {
-  bool live = 1;
-  // Terminal column width.
-  int32 width = 2;
-}
-
-// Severity or style hint for a streamed log line.
-enum Tone {
-  TONE_UNSPECIFIED = 0;
-  // Step header.
-  TONE_STEP = 1;
-  TONE_GOOD = 2;
-  TONE_WARN = 3;
-  TONE_BAD = 4;
-  // Secondary informational detail, such as a file path.
-  TONE_DIM = 5;
-}
-
-message Line {
-  string text = 1;
-  Tone tone = 2;
-}
-
-// Progress event from a streaming package operation.
-message Event {
-  oneof kind {
-    // Log line describing an action or outcome.
-    Line line = 1;
-    // Transient status text replacing the previous status until the next log line.
-    string status = 2;
-    Done done = 3;
+  rpc Resolve(ResolveRequest) returns (ResolveResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
   }
 }
 
-// Final completion status for a streaming job.
+// What a streamed log line is: a step, an outcome, or a detail.
+enum Tone {
+  // A plain line with no particular role.
+  TONE_UNSPECIFIED = 0;
+  // Step header.
+  TONE_STEP = 1;
+  // A step or check that succeeded.
+  TONE_GOOD = 2;
+  // A problem that did not stop the operation.
+  TONE_WARN = 3;
+  // A failure.
+  TONE_BAD = 4;
+  // Secondary informational detail, such as a file path.
+  TONE_DETAIL = 5;
+}
+
+// One log line of a streaming package operation.
+message Line {
+  // Text of the line.
+  string text = 1;
+  // What the line is.
+  Tone tone = 2;
+}
+
+// What a progress update is about.
+enum Stage {
+  // Not stated.
+  STAGE_UNSPECIFIED = 0;
+  // A labelled step of the run, such as resolving Python packages or deleting a download.
+  STAGE_STEP = 1;
+  // Downloading an archive of a program: done and total count its bytes.
+  STAGE_DOWNLOAD = 2;
+  // Unpacking a downloaded archive.
+  STAGE_UNPACK = 3;
+  // Checking that an installed program works.
+  STAGE_VERIFY = 4;
+}
+
+// Progress that replaces the previous progress of the run.
+message Progress {
+  // What the update is about.
+  Stage stage = 1;
+  // Program or Python set the update is about, empty for a step of the whole run.
+  string program = 2;
+  // Bytes downloaded so far, for STAGE_DOWNLOAD.
+  int64 done = 3;
+  // Bytes the download has in all, for STAGE_DOWNLOAD.
+  int64 total = 4;
+  // The update in one line, such as "Downloading node: 42%, 12 MB of 29 MB". Empty clears the progress a client shows.
+  string text = 5;
+}
+
+// One event of a streaming package operation.
+message Event {
+  // What the event carries.
+  oneof kind {
+    // Log line describing an action or outcome.
+    Line line = 1;
+    // Progress that replaces the previous progress. A client that keeps no progress shows its text as a line or not at all.
+    Progress progress = 2;
+    // Final event of the stream.
+    Done done = 3;
+    // The outcome of one program or Python set, sent when the run records it, with the end of its failure log when it failed.
+    Step step = 4;
+    // A problem that did not fail the run, such as an optional default program that could not be installed.
+    string warning = 5;
+    // Why the run refused to install a program, such as downloads when needed being turned off.
+    string refusal = 6;
+  }
+}
+
+// How a streaming job ended.
 message Done {
-  // True if the operation completed successfully.
+  // The operation completed successfully.
   bool ok = 1;
-  // Error message if the failure was not already emitted as a log line.
+  // Why the operation failed, when no line already said it.
   string error = 2;
   // Value the operation produced, such as the interpreter path of a prepared Python environment.
   string result = 3;
+  // Every step of the run that failed, each with its log and the end of it, so a client that showed no step events still shows why.
+  repeated Step failed = 4;
 }
 
+// Asks for every program and Python package set of a profile.
 message ListRequest {
-  // Target profile name; defaults to the active profile if empty.
+  // Target profile: the window's profile, else the server's active profile, when empty.
   string profile = 1;
 }
 
 // Installation state of a program on the machine.
 enum State {
+  // State not known.
   STATE_UNSPECIFIED = 0;
   // Not installed.
   STATE_ABSENT = 1;
@@ -102,18 +184,33 @@ enum State {
   STATE_UNSUPPORTED = 5;
 }
 
-// Managed binary or Python package set for a feature.
+// One thing a person can do to a program now, worked out from its state and the profile's choices.
+message Action {
+  // The /programs verb, followed by the program's name, that does it: install, check, update, pin, reset, remove or env. reset is
+  // PackageService.Pin with no version, env is Env, and the others are the call of the same name.
+  string verb = 1;
+  // What it does to this program, one sentence without a final period.
+  string about = 2;
+  // A question a client asks before doing it, because it deletes files or changes the program for every profile on this computer.
+  // Empty when it needs no confirmation.
+  string confirm = 3;
+}
+
+// Managed binary, Python package set, or files a feature keeps.
 message Program {
-  // Package identifier and display title.
+  // Identifier that every call and /programs take.
   string name = 1;
+  // Human-readable name of the package.
   string title = 2;
-  // Short description and the owning feature section title.
+  // Short description.
   string about = 3;
+  // Title of the feature that owns the package.
   string feature = 4;
+  // Installation state on this machine.
   State state = 5;
   // Reason this package cannot be installed on this machine, if unsupported.
   string unsupported = 6;
-  // True for a Python package set (cannot be pinned to a single version).
+  // True for a Python package set, which cannot be pinned to a single version.
   bool python = 7;
   // Currently installed version, if installed.
   string version = 8;
@@ -121,12 +218,13 @@ message Program {
   string pinned = 9;
   // Default version pinned by this icebath build, unless overridden by a user pin.
   string build = 10;
-  // Optional and default installation flags.
+  // True if the package installs only on demand or when asked for by name.
   bool optional = 11;
+  // True if the package installs automatically with the required packages unless the profile removed it.
   bool default = 12;
   // True if this default package was explicitly removed by the profile.
   bool removed = 13;
-  // Display names of installed dependents blocking removal.
+  // Titles of installed dependents blocking removal.
   repeated string needed_by = 14;
   // True if used by the profile (required, kept default, explicitly installed, or used by a feature).
   bool used = 15;
@@ -136,50 +234,71 @@ message Program {
   bool updated = 17;
   // True if the system package that installed icebath supplies this program, so the managed store does not install it.
   bool provided = 18;
+  // Key of the settings section that configures the feature using the program, such as llamacpp, empty when none does. A client links
+  // the program to those settings, and /settings with the key shows them.
+  string section = 19;
+  // True for files a feature keeps itself, such as a tokenizer, which the feature downloads again when they are removed.
+  bool kept = 20;
+  // Bytes the kept files take on disk, zero for programs.
+  int64 size = 21;
+  // What a person can do to the program now, in the order a client offers them.
+  repeated Action actions = 22;
+  // One sentence about the program's state and what to do about it, naming the /programs verb, empty when nothing needs doing.
+  string note = 23;
 }
 
+// Every program and Python package set the server manages.
 message ListResponse {
+  // Programs, Python package sets and kept files, ordered by feature and title, with their state for the profile.
   repeated Program programs = 1;
 }
 
+// Asks to install programs and Python package sets for a profile.
 message InstallRequest {
-  // Target profile for installation and download settings; defaults to the active profile if empty.
+  // Target profile, whose download settings apply: the window's profile, else the server's active profile, when empty.
   string profile = 1;
-  Terminal terminal = 2;
-  // Program and Python set names to install; installs required and non-removed defaults if empty.
-  repeated string names = 3;
-  // Optional default programs to leave out of this and later default installs for the profile; installing one by name opts back in.
-  repeated string without = 4;
-  // Target to stage the named programs for instead of this machine, such as linux-arm64-bionic; files are staged but not recorded as installed.
-  string target = 5;
+  // Program and Python set names to install. Empty installs the required programs and the defaults the profile did not remove.
+  repeated string names = 2;
+  // Optional default programs to leave out of this and later default installs for the profile. Installing one by name opts back in.
+  repeated string without = 3;
+  // Target to stage the named programs for instead of this machine, such as linux-arm64-bionic. Staged files are not recorded as
+  // installed.
+  string target = 4;
   // True to trust each installed program's recorded digest instead of re-hashing its files.
-  bool trust = 6;
+  bool trust = 5;
 }
 
+// Asks to remove programs and Python package sets from a profile.
 message RemoveRequest {
+  // Target profile: the window's profile, else the server's active profile, when empty.
   string profile = 1;
-  Terminal terminal = 2;
-  repeated string names = 3;
+  // Program and Python set names to remove.
+  repeated string names = 2;
 }
 
+// Asks to verify programs and Python package sets, reinstalling broken ones.
 message CheckRequest {
+  // Target profile: the window's profile, else the server's active profile, when empty.
   string profile = 1;
-  Terminal terminal = 2;
-  // Program and Python set names to check; checks all installed items and feature environments if empty.
-  repeated string names = 3;
+  // Program and Python set names to check, or every installed item and the features' environments when empty.
+  repeated string names = 2;
 }
 
+// Asks which programs and Python package sets have updates.
 message UpdatesRequest {
+  // Target profile: the window's profile, else the server's active profile, when empty.
   string profile = 1;
-  // Program and Python set names to check for updates; checks all updatable programs if empty.
+  // Program and Python set names to check for updates, or every updatable program when empty.
   repeated string names = 2;
 }
 
 // Available update details for a single program on the server.
 message Newer {
+  // Program name.
   string name = 1;
-  // Current pinned version (if any) and latest upstream version.
+  // Current pinned version, if any.
   string pinned = 2;
+  // Latest upstream version.
   string newest = 3;
   // True if upstream republished the currently pinned version with updated artifacts.
   bool rebuilt = 4;
@@ -187,10 +306,11 @@ message Newer {
   string failure = 5;
 }
 
+// What an update would change.
 message UpdatesResponse {
   // Programs with available updates or lookup failures.
   repeated Newer programs = 1;
-  // Display names of Python sets that would be resolved and reinstalled.
+  // Titles of Python sets that would be resolved and reinstalled.
   repeated string sets = 2;
   // Feature Python environments with packages eligible for upgrade within constraints.
   repeated string environments = 3;
@@ -200,92 +320,125 @@ message UpdatesResponse {
   repeated string held = 5;
 }
 
+// Asks to update programs and Python package sets.
 message UpdateRequest {
+  // Target profile: the window's profile, else the server's active profile, when empty.
   string profile = 1;
-  Terminal terminal = 2;
-  // Programs and Python sets to update; updates all programs, outdated sets, and feature packages if empty.
-  repeated string names = 3;
+  // Programs and Python sets to update, or every program, outdated set and feature package when empty.
+  repeated string names = 2;
 }
 
+// Asks to pin a program to a version, or to reset a pin.
 message PinRequest {
+  // Target profile: the window's profile, else the server's active profile, when empty.
   string profile = 1;
-  Terminal terminal = 2;
-  string name = 3;
-  // Target version to pin; empty resets to the build-pinned version or packages.
-  string version = 4;
+  // Program or Python set to pin.
+  string name = 2;
+  // Target version to pin, without spaces. Empty resets the program to the build-pinned version, or the set to its packages.
+  string version = 3;
 }
 
+// Asks to remove unused downloads and stale Python environments.
 message CleanRequest {
+  // Target profile: the window's profile, else the server's active profile, when empty.
   string profile = 1;
-  Terminal terminal = 2;
 }
 
+// Asks for the environment variables installed programs export.
 message EnvRequest {
-  // Program names for merging environment variables; uses all pinned programs if empty.
+  // Programs whose environment variables are merged, or every pinned program when empty.
   repeated string names = 1;
 }
 
+// Environment variables installed programs export.
 message EnvResponse {
+  // Variable names and their values.
   map<string, string> env = 1;
 }
 
+// Asks for the package management runs of a profile.
 message HistoryRequest {
+  // Target profile: the window's profile, else the server's active profile, when empty.
   string profile = 1;
 }
 
 // Operation type for a historical run.
 enum Kind {
+  // Kind not known.
   KIND_UNSPECIFIED = 0;
+  // An install.
   KIND_INSTALL = 1;
+  // A removal.
   KIND_REMOVE = 2;
+  // A check.
   KIND_CHECK = 3;
+  // An update.
   KIND_UPDATE = 4;
+  // A pin or a pin reset.
   KIND_PIN = 5;
+  // A clean-up of unused downloads and stale Python environments.
   KIND_CLEAN = 6;
 }
 
 // Outcome of a single program step within a run.
 message Step {
-  // Display name of the target program.
+  // Name of the program, or title of the Python set, the step acted on.
   string name = 1;
+  // True if the step succeeded.
   bool ok = 2;
   // Outcome details, such as the new version or failure reason.
   string detail = 3;
-  // Log file path containing full output on failure, if any.
+  // Log file path containing full output on failure, if any, which Log reads.
   string log = 4;
+  // When the step finished.
   google.protobuf.Timestamp at = 5;
+  // The last lines of the failure log, sent in Event.step and Done.failed and empty in History, which Log reads in full.
+  string log_tail = 6;
 }
 
 // Historical package operation record.
 message Run {
+  // What the run did.
   Kind kind = 1;
+  // When the run started.
   google.protobuf.Timestamp started = 2;
-  // Completion timestamp; unset if the run did not finish.
+  // When the run finished, unset when it did not.
   google.protobuf.Timestamp finished = 3;
+  // True if the run succeeded.
   bool ok = 4;
-  // Target package names; empty if the run targeted all packages.
+  // Programs the run was asked for, empty when it covered every program.
   repeated string names = 5;
+  // Steps of the run, in order.
   repeated Step steps = 6;
+  // Problems that did not fail the run.
   repeated string warnings = 7;
   // Reason the operation refused to install a package, if any.
   string refusal = 8;
 }
 
+// Package management runs of a profile.
 message HistoryResponse {
+  // Runs, newest first.
   repeated Run runs = 1;
 }
 
+// Asks for the log of a failed step.
 message LogRequest {
+  // Target profile: the window's profile, else the server's active profile, when empty.
   string profile = 1;
   // Log file path as returned in a step record.
   string path = 2;
 }
 
+// Full output of a failed step.
 message LogResponse {
+  // Log text.
   string text = 1;
 }
 
+// Asks to verify installed programs and the shared uv cache.
 message VerifyRequest {
+  // Target profile: the window's profile, else the server's active profile, when empty.
   string profile = 1;
   // True to delete corrupt entries from the shared uv cache so they are fetched again.
   bool repair = 2;
@@ -293,6 +446,7 @@ message VerifyRequest {
 
 // Outcome of verifying one program against the lockfile and its recorded digest.
 enum Verdict {
+  // Verdict not known.
   VERDICT_UNSPECIFIED = 0;
   // Installed at the pinned version, verified, and its files match the recorded digest.
   VERDICT_OK = 1;
@@ -316,7 +470,9 @@ enum Verdict {
 
 // Verification result for one program.
 message Verified {
+  // Program name.
   string name = 1;
+  // Outcome of the verification.
   Verdict verdict = 2;
   // Installed version, if any.
   string version = 3;
@@ -326,7 +482,9 @@ message Verified {
   bool optional = 5;
 }
 
+// Verification of installed programs and the shared uv cache.
 message VerifyResponse {
+  // One result per program.
   repeated Verified programs = 1;
   // Shared uv cache directory that was checked.
   string cache = 2;
@@ -340,26 +498,28 @@ message VerifyResponse {
   bool ok = 6;
 }
 
+// Asks to prepare or reuse a named isolated Python environment.
 message EnvironmentRequest {
+  // Target profile: the window's profile, else the server's active profile, when empty.
   string profile = 1;
-  Terminal terminal = 2;
   // Environment name made of letters, digits, dots, dashes, and underscores.
-  string name = 3;
+  string name = 2;
   // Python sets whose requirements the environment installs.
-  repeated string sets = 4;
+  repeated string sets = 3;
   // Additional PEP 508 requirements.
-  repeated string requirements = 5;
+  repeated string requirements = 4;
   // Directory of a Python project whose locked dependencies (pyproject.toml and uv.lock) the environment installs, without the project
-  // itself; sets and requirements must be empty when it is given.
-  string project = 6;
-  // Optional dependency extras of the locked project to install as well; only with project.
-  repeated string extras = 7;
-  // Dependency groups of the locked project to install as well, such as a test group; only with project.
-  repeated string groups = 8;
+  // itself. Sets and requirements must be empty when it is given.
+  string project = 5;
+  // Optional dependency extras of the locked project to install as well, only with project.
+  repeated string extras = 6;
+  // Dependency groups of the locked project to install as well, such as a test group, only with project.
+  repeated string groups = 7;
 }
 
 // How a command was found.
 enum Found {
+  // Outcome not known.
   FOUND_UNSPECIFIED = 0;
   // Given as an absolute path to an executable file.
   FOUND_EXPLICIT = 1;
@@ -379,22 +539,28 @@ message Candidate {
   string value = 1;
   // Where it was checked: explicit, PATH, store, or known_dir:<directory>.
   string source = 2;
+  // True if an executable file exists there.
   bool present = 3;
   // Reason a present file is not used, such as an app execution alias without its package.
   string excluded = 4;
 }
 
+// Asks where a command resolves.
 message ResolveRequest {
+  // Target profile: the window's profile, else the server's active profile, when empty.
   string profile = 1;
   // Command name or absolute path to resolve.
   string command = 2;
-  // Managed program providing the command; defaults to the program whose binary has the command's name.
+  // Managed program providing the command, or the program whose binary has the command's name when empty.
   string program = 3;
 }
 
+// Where a command resolves.
 message ResolveResponse {
+  // How the command was found.
   Found found = 1;
   // Path of the first usable candidate, or empty when missing.
   string path = 2;
+  // Every place checked, in lookup order.
   repeated Candidate candidates = 3;
 }

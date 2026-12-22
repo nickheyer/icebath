@@ -33,7 +33,7 @@ const manualMinimum = 4
 type compactJob struct {
 	focus      string
 	aggressive bool
-	// Trailing exchanges to preserve verbatim; 0 compacts the entire session.
+	// Trailing exchanges to preserve verbatim, or 0 to compact the entire session.
 	keep int
 	// True for the background summary of a session left idle, which runs only when the idle gates admit it (idle.go).
 	idle bool
@@ -381,11 +381,11 @@ func (a *Agent) feedback(profile string, done compressed, before, after int, foc
 	switch {
 	case dataUse:
 	case result.Aborted:
-		lines = append(lines, "⚠ Type /compress to try again, /new for a new session, or check the summary model with /settings summaries.")
+		lines = append(lines, "Type /compress to try again, /new for a new session, or check the summary model with /settings summaries.")
 	case done.reason == "failed" || done.reason == "aborted" && done.result == nil:
-		lines = append(lines, "⚠ Type /compress to try again.")
+		lines = append(lines, "Type /compress to try again.")
 	case result.AuxModel != "":
-		lines = append(lines, fmt.Sprintf("⚠ Summary model `%s` failed, so the main model made the summary and nothing was lost. Check the summary model "+
+		lines = append(lines, fmt.Sprintf("Summary model `%s` failed, so the main model made the summary and nothing was lost. Check the summary model "+
 			"in /settings summaries.", result.AuxModel))
 		if result.AuxFailure != "" {
 			lines = append(lines, "Reason: "+strs.Full(maskedFailure(profile, result.AuxFailure)))
@@ -493,7 +493,7 @@ func (a *Agent) contextText(view *agentv1.ContextViewResponse, shown contextShow
 		if threshold := status.Threshold; threshold > 0 {
 			percent := fmt.Sprintf("%.0f", status.Percent*100)
 			if used >= threshold {
-				lines = append(lines, fmt.Sprintf("⚠ **Past compaction threshold: %s tokens (%s%%)**", strs.Thousands(threshold), percent))
+				lines = append(lines, fmt.Sprintf("**Past compaction threshold: %s tokens (%s%%)**", strs.Thousands(threshold), percent))
 			} else {
 				lines = append(lines, fmt.Sprintf("Compaction threshold: %s tokens (%s%%), %s%s tokens remaining", strs.Thousands(threshold), percent, mark,
 					strs.Thousands(threshold-used)))

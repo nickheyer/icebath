@@ -97,6 +97,8 @@ func TestDiffsOfSeveralFiles(t *testing.T) {
 	}
 }
 
+// TestKindsOfDiffLines verifies the line classification: headers, a counted hunk whose "---" and "+++" lines are hunk lines, a note
+// after a hunk line, and a combined diff's hunk with no counts.
 func TestKindsOfDiffLines(t *testing.T) {
 	lines := strings.Split(strings.Join([]string{
 		"diff --git a/a.sql b/a.sql",

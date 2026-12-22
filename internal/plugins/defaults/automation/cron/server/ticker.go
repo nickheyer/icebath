@@ -34,7 +34,7 @@ func (s *Scheduler) ticking(ctx context.Context) {
 		s.tick(ctx)
 		if s.pulse.ranOut() {
 			failures++
-			log.Warn().Int("ticks", failures).Msg("Open file limit reached while checking jobs; backing off before next check")
+			log.Warn().Int("ticks", failures).Msg("Open file limit reached while checking jobs, so the next check waits longer")
 		} else {
 			failures = 0
 		}

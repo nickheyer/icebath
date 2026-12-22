@@ -2,51 +2,98 @@ syntax = "proto3";
 
 package icebath.plugins.generate.v1;
 
-// Manages image and video generation providers for image_generate and video_generate.
+import "icebath/options/v1/options.proto";
+
+// Manages the image and video generation services image_generate and video_generate use, and previews images on the server's computer.
 service GenerateService {
   // Lists generation services for a media kind along with readiness status and active selection.
-  rpc List(ListRequest) returns (ListResponse);
-  // Lists available models for a generation service, fetching live where supported.
-  rpc Models(ModelsRequest) returns (ModelsResponse);
-  // Selects a service for a media kind while preserving its existing model setting; clears selection to auto-select the first ready service when empty.
-  rpc Choose(ChooseRequest) returns (ChooseResponse);
+  rpc List(ListRequest) returns (ListResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Lists the models a generation service offers, fetching them live where the service lists them live. An empty service lists the
+  // models of the service in use for the kind.
+  rpc Models(ModelsRequest) returns (ModelsResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Selects a service for a media kind while preserving its existing model setting; clears selection to auto-select the first ready
+  // service when empty.
+  rpc Choose(ChooseRequest) returns (ChooseResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Sets the model a service makes images or videos with. A model the service lists is matched by its ID in any letter case and one
+  // it does not list is refused with InvalidArgument naming the models it lists; a service that lists no models takes the ID as given.
+  // An empty model goes back to the service's default. An empty service sets the model of the service in use for the kind.
+  rpc Model(ModelRequest) returns (ChooseResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
   // Enables or disables video generation.
-  rpc Videos(VideosRequest) returns (ChooseResponse);
-  // Generates one image on the active image service outside a tool call and returns it as a data URL a renderer can show directly.
-  rpc Generate(GenerateRequest) returns (GenerateResponse);
-  // Lays out a local image for an inline terminal preview with the client's graphics protocol.
-  rpc Render(RenderRequest) returns (RenderResponse);
+  rpc Videos(VideosRequest) returns (ChooseResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Generates one image on the active image service outside a tool call and returns it as a data URL a renderer can show directly. A
+  // request sent again with the same request_id gets the first answer and does nothing twice.
+  rpc Generate(GenerateRequest) returns (GenerateResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Streams an upright preview, as PNG, of an image on the server's computer that a session reads: a file in the profile's media
+  // folders, where icebath keeps what tools save and generate and which stored tool results name (read on the server's computer
+  // whether the path is the one there or the one in the session's sandbox), or a file in the session's own folder when the session
+  // runs its commands on the server's computer and no file guard keeps it from the session's tools. The image is decoded on the server
+  // whatever its format (PNG, JPEG, GIF, WebP, BMP, TIFF, ICO, AVIF or HEIC), turned upright by its EXIF orientation and fitted within
+  // the size asked for without enlarging it. A path the session does not read, a path with a ".." element and a link that leads out of
+  // its folder are refused with PermissionDenied, a session the caller cannot see with NotFound, a file that is not an image with
+  // InvalidArgument, and a file over 50 MB or an image whose decode takes more memory than 40 megapixels do with ResourceExhausted. A
+  // file that no longer exists answers one message with expired set. The whole file of a generated image or video is read with
+  // ToolService.Saved.
+  rpc Preview(PreviewRequest) returns (stream PreviewResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
 }
 
 // Generated media type.
 enum Kind {
+  // Treated as images.
   KIND_UNSPECIFIED = 0;
+  // Still images, made by image_generate.
   KIND_IMAGE = 1;
+  // Videos, made by video_generate.
   KIND_VIDEO = 2;
 }
 
 // Readiness state of a generation service for the profile.
 enum State {
+  // A state this server does not know.
   STATE_UNSPECIFIED = 0;
   // Currently active for the agent.
   STATE_IN_USE = 1;
+  // Ready to use, and not the one in use.
   STATE_READY = 2;
   // Ready and free to use.
   STATE_FREE = 3;
+  // Needs an API key.
   STATE_NEEDS_KEY = 4;
+  // Needs a signed-in provider account.
   STATE_NOT_CONNECTED = 5;
   // Missing required profile variables (such as extension settings).
   STATE_NEEDS_SETUP = 6;
 }
 
+// One image or video generation service.
 message Service {
   // Service identifier matching image_gen.provider or video_gen.provider.
   string name = 1;
+  // Human-readable name of the service.
   string title = 2;
   // Capabilities and generation method summary.
   string description = 3;
+  // How ready the service is for the profile.
   State state = 4;
-  // Standardized UI label for the current state.
+  // Short words naming the current state, the same for every generator.
   string words = 5;
   // True if explicitly selected in settings.
   bool chosen = 6;
@@ -54,26 +101,33 @@ message Service {
   string section = 7;
   // Settings key for the service's model selection for this media kind.
   string model_setting = 8;
-  // API key setting name and signup URL; both empty if authenticated via a provider account.
+  // API key setting name; empty if authenticated via a provider account.
   string key = 9;
+  // Address where the API key is made; empty if authenticated via a provider account.
   string link = 10;
-  // Linked provider name and title if authenticated via a profile provider account; otherwise empty, with provider_kind indicating the required provider type.
+  // Name of the linked provider account when the service authenticates through one, otherwise empty.
   string provider = 11;
+  // Title of the linked provider account, or of the provider kind the service needs when none is linked.
   string provider_title = 12;
+  // Provider kind the service needs an account of, or empty when it takes an API key.
   string provider_kind = 13;
   // Configuration notes derived from current settings (such as storage location).
   repeated string notes = 14;
 }
 
+// Asks for the generation services of a media kind.
 message ListRequest {
   // Target profile name; defaults to the active profile when empty.
   string profile = 1;
+  // Media kind to list the services of.
   Kind kind = 2;
   // If true, returns only static metadata (name, title, description, section, key) without slow readiness checks.
   bool bare = 3;
 }
 
+// The generation services of a media kind.
 message ListResponse {
+  // Every service that makes the kind.
   repeated Service services = 1;
   // Explicitly configured service name, or empty for automatic selection.
   string chosen = 2;
@@ -85,32 +139,49 @@ message ListResponse {
   string serving = 5;
 }
 
+// One model a generation service offers.
 message Model {
+  // Model ID, the value of the service's model setting.
   string id = 1;
+  // Human-readable name of the model.
   string title = 2;
+  // How fast the model is, in words.
   string speed = 3;
+  // What the model does well, in words; starts with "Deprecated." for a model the service retires.
   string strengths = 4;
+  // What the model costs, in words.
   string price = 5;
-  // Supported input modalities and duration bounds in seconds for video models.
+  // Supported input modalities.
   repeated string modalities = 6;
+  // Shortest video the model makes, in seconds; 0 when it does not say or for images.
   int32 min_duration = 7;
+  // Longest video the model makes, in seconds; 0 when it does not say or for images.
   int32 max_duration = 8;
 }
 
+// Asks for the models a generation service offers.
 message ModelsRequest {
+  // Target profile name; defaults to the active profile when empty.
   string profile = 1;
+  // Media kind the models make.
   Kind kind = 2;
+  // Service name, or empty for the service in use for the kind.
   string service = 3;
 }
 
+// The models a generation service offers.
 message ModelsResponse {
+  // Every model the service lists, empty for a service that lists none.
   repeated Model models = 1;
   // Default model ID used when the model setting is unset.
   string default = 2;
 }
 
+// Selects the generation service of a media kind.
 message ChooseRequest {
+  // Target profile name; defaults to the active profile when empty.
   string profile = 1;
+  // Media kind the service makes.
   Kind kind = 2;
   // Service name, or empty to automatically use the first ready service.
   string service = 3;
@@ -118,14 +189,31 @@ message ChooseRequest {
 
 // Confirmation note after updating selection.
 message ChooseResponse {
+  // Sentence saying what the selection is now.
   string note = 1;
 }
 
-message VideosRequest {
+// Sets the model a generation service makes with.
+message ModelRequest {
+  // Target profile name; defaults to the active profile when empty.
   string profile = 1;
+  // Media kind the model makes.
+  Kind kind = 2;
+  // Service name, or empty for the service in use for the kind.
+  string service = 3;
+  // Model ID, or empty for the service's default model.
+  string model = 4;
+}
+
+// Turns video generation on or off.
+message VideosRequest {
+  // Target profile name; defaults to the active profile when empty.
+  string profile = 1;
+  // True to enable video generation, false to disable it.
   bool on = 2;
 }
 
+// Asks for one image made outside a tool call.
 message GenerateRequest {
   // Target profile name; defaults to the active profile when empty.
   string profile = 1;
@@ -140,11 +228,16 @@ message GenerateRequest {
   // Model ID to generate with for this request only, from the Models list of the profile's image service; empty uses the configured
   // model. An ID the service's model list does not hold is refused, naming the configured model.
   string model = 6;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 7;
 }
 
+// The image made outside a tool call.
 message GenerateResponse {
   // True if the profile has a ready image service.
   bool available = 1;
+  // True if the image was made.
   bool success = 2;
   // Generated image as the service returned it: a local cache path or a remote URL.
   string image = 3;
@@ -154,42 +247,50 @@ message GenerateResponse {
   string error = 5;
   // Failure category (e.g., "no_provider_configured", "invalid_request", "provider_error").
   string error_type = 6;
-  // Service name and model that handled the request.
+  // Service that handled the request.
   string provider = 7;
+  // Model that handled the request.
   string model = 8;
 }
 
-message RenderRequest {
-  // Target profile name whose inline image setting applies; defaults to the active profile when empty.
+// Asks for a preview of an image on the server's computer that a session reads.
+message PreviewRequest {
+  // Profile of the session. Empty means the window's profile, else the server's active profile.
   string profile = 1;
-  // Local image file on the server; URLs and data URLs are not fetched.
-  string path = 2;
-  // Cell budget; the image keeps its aspect inside it and never upscales. Capped at 64 columns by 16 rows.
-  int32 cols = 3;
-  int32 rows = 4;
-  // True if the client paints into a real terminal that accepts graphics escapes.
-  bool graphics = 5;
-  // Graphics protocol the client verified on its own terminal ("kitty", "kitty placed", "sixel", "iterm2", or "none").
-  string protocol = 6;
-  // Measured terminal cell size in pixels, each side capped at 128; 8 by 16 is assumed when zero.
-  int32 cell_width = 7;
-  int32 cell_height = 8;
+  // Session that reads the image.
+  string session_id = 2;
+  // Path of the image as the session names it: the path on the server's computer, the path in the session's sandbox, or a path
+  // relative to the session's folder.
+  string path = 3;
+  // Largest width of the preview in pixels; 0 means 2048, and more than 4096 means 4096.
+  int32 width = 4;
+  // Largest height of the preview in pixels; 0 means 2048, and more than 4096 means 4096.
+  int32 height = 5;
 }
 
-message RenderResponse {
-  // Rendering mode used: "kitty", "sixel", "iterm", "unicode", or "off" when inline images are disabled or the file is not a readable image.
-  string mode = 1;
-  // Cell grid the image occupies.
-  int32 cols = 2;
-  int32 rows = 3;
-  // Kitty mode: placeholder foreground color as #rrggbb; empty when the client reported "kitty placed" and the image is drawn at the cursor.
-  string color = 4;
-  // Escape sequence the client writes once: the kitty transmit, the sixel image, or the iTerm2 inline image. Sixel, iTerm2 and cursor-placed
-  // kitty images draw at the cursor, so the client writes them with the cursor at the top-left cell of the blank rows.
-  string transmit = 5;
-  // Rows the client paints: kitty placeholder rows, colored block rows in unicode mode, or blank rows that reserve space for sixel, iTerm2
-  // and cursor-placed kitty images.
-  repeated string lines = 6;
-  // Unicode mode half-block pixels for clients that paint cells themselves: per cell the top then bottom RGBA (8 bytes), row by row.
-  bytes cells = 7;
+// One part of a preview. The stream sends the PNG in parts of at most 64 KiB, the first part carries the sizes and types, and the last
+// message has done set.
+message PreviewResponse {
+  // Bytes of the PNG starting at offset.
+  bytes data = 1;
+  // Byte offset of data in the PNG.
+  int64 offset = 2;
+  // Size of the whole PNG in bytes.
+  int64 size = 3;
+  // MIME type of the preview, "image/png", on the first message.
+  string mime_type = 4;
+  // Width of the preview in pixels, on the first message.
+  int32 width = 5;
+  // Height of the preview in pixels, on the first message.
+  int32 height = 6;
+  // Width of the image upright, its EXIF orientation applied, in pixels, on the first message.
+  int32 source_width = 7;
+  // Height of the image upright, its EXIF orientation applied, in pixels, on the first message.
+  int32 source_height = 8;
+  // MIME type of the image file, read from its first bytes, on the first message.
+  string source_type = 9;
+  // True on the last message of the stream.
+  bool done = 10;
+  // Sentence saying the image no longer exists. When it is set, it is the only message of the stream and done is set too.
+  string expired = 11;
 }

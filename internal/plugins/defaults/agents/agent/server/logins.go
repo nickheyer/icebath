@@ -475,17 +475,20 @@ func (a *Agent) exhaustedAccount(r *run, turnErr error, before *sentRequest) {
 		}
 		event.Rotation = event.Rotation || instance.AccountFields(other).GetBool(providerconfig.InRotation)
 	}
+	// The words and the remedies name the reset on the clock of the profile's time zone.
+	zone, _ := a.settings(r).Zone()
+	event.Words, event.Remedies = agentfailure.ExhaustedWords(event, now, zone), agentfailure.ExhaustedRemedies(event, now, zone)
 	text := fmt.Sprintf("Your account %s at %s reached its limit.", bareAccount(event.Account.Name), instance.Label())
 	if !reported.IsZero() && reported.After(now) {
 		text = fmt.Sprintf("Your account %s at %s can't be used until %s.", bareAccount(event.Account.Name), instance.Label(),
-			reported.Local().Format("15:04"))
+			reported.In(zone).Format("15:04"))
 	}
 	if len(event.Ready) > 0 {
 		text += fmt.Sprintf(" %s is ready.", event.Ready[0].Name)
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	a.notify(r, "⚠ "+text)
+	a.warned(r, text)
 	r.limit = event
 	r.publish(&agentv1.WatchResponse{Event: &agentv1.WatchResponse_Exhausted{Exhausted: event}})
 }
@@ -790,19 +793,27 @@ func (a *Agent) moveWaits(id, from, to string) {
 	}
 }
 
+// SetAccount pins the session's account for a provider, and retries its last reply when asked, once per request ID.
 func (s *service) SetAccount(ctx context.Context, request *agentv1.SetAccountRequest) (*agentv1.SetAccountResponse, error) {
-	r, err := s.agent.gate(ctx, request.GetProfile(), request.GetSessionId())
-	if err != nil {
-		return nil, err
-	}
-	return s.agent.SetAccount(ctx, r.sessionID(), request.GetProvider(), request.GetAccount(), request.GetOnExhausted(), request.GetRetry(),
-		request.GetClear())
+	return once(ctx, s.agent, &s.keyed.setAccount, request.GetProfile(), request.GetRequestId(), []string{request.GetSessionId()},
+		func(ctx context.Context) (*agentv1.SetAccountResponse, error) {
+			r, err := s.agent.gate(ctx, request.GetProfile(), request.GetSessionId())
+			if err != nil {
+				return nil, err
+			}
+			return s.agent.SetAccount(ctx, r.sessionID(), request.GetProvider(), request.GetAccount(), request.GetOnExhausted(),
+				request.GetRetry(), request.GetClear())
+		})
 }
 
+// WaitAccount retries the session's last reply now, arms its retry for when the account frees, or cancels that, once per request ID.
 func (s *service) WaitAccount(ctx context.Context, request *agentv1.WaitAccountRequest) (*agentv1.WaitAccountResponse, error) {
-	r, err := s.agent.gate(ctx, request.GetProfile(), request.GetSessionId())
-	if err != nil {
-		return nil, err
-	}
-	return s.agent.WaitAccount(ctx, r.sessionID(), request.GetProvider(), request.GetNow(), request.GetCancel())
+	return once(ctx, s.agent, &s.keyed.waitAccount, request.GetProfile(), request.GetRequestId(), []string{request.GetSessionId()},
+		func(ctx context.Context) (*agentv1.WaitAccountResponse, error) {
+			r, err := s.agent.gate(ctx, request.GetProfile(), request.GetSessionId())
+			if err != nil {
+				return nil, err
+			}
+			return s.agent.WaitAccount(ctx, r.sessionID(), request.GetProvider(), request.GetNow(), request.GetCancel())
+		})
 }

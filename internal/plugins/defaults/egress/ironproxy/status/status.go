@@ -40,10 +40,10 @@ func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 	switch {
 	case !standing.Configured():
 		row.Value, row.Mark = "Enabled, not configured", status.Bad
-		row.Notes = []string{"Toggle Hide off and back on in /proxy."}
+		row.Notes = []string{"Run /egress setup."}
 	case standing.PID == 0 || !standing.Listening:
 		row.Value, row.Mark = "Enabled, not running", status.Warn
-		row.Notes = []string{"Start it in /proxy before launching Docker sandboxes."}
+		row.Notes = []string{"Run /egress start before launching Docker sandboxes."}
 	}
 	if standing.Binary != "" {
 		row.Rows = append(row.Rows, status.Row{Label: "Program", Value: standing.Binary + " " + strings.TrimPrefix(standing.Version, "v")})
@@ -53,7 +53,7 @@ func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 	}
 	if uncovered := terminal.Uncovered(cfg, nil); len(uncovered) > 0 {
 		row.Rows = append(row.Rows, status.Row{Label: "Not covered", Value: strs.And(uncovered), Mark: status.Warn,
-			Notes: []string{"Real keys remain visible inside the sandbox."}})
+			Notes: []string{"These providers sign requests or make short-lived tokens, so their real keys stay inside the sandbox."}})
 	}
 	return []status.Section{{Name: status.Safety, Rows: []status.Row{row}}}
 }

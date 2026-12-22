@@ -66,7 +66,7 @@ func folders(_ context.Context, cfg *config.Config) ([]security.Finding, error) 
 		return nil, nil
 	}
 	finding := security.Finding{Severity: security.Low, Title: "Disk cleanup deletes agent-created files in session working folders",
-		About: "Agent-created test and scratch files in project folders are deleted automatically after turns; git-tracked and user-modified " +
+		About: "Agent-created test and scratch files in project folders are deleted automatically after replies. Git-tracked and user-modified " +
 			"files are excluded.",
 		Fix: "Disable Session folders in Disk cleanup settings to exclude project directories."}
 	if !cfg.GetBool(diskcleanupconfig.Checkpoints) {

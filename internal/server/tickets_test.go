@@ -37,3 +37,23 @@ func TestAHostTicketServesEveryHostedProfile(t *testing.T) {
 		}
 	}
 }
+
+// TestOnlyAPurposeThatAdmitsSomethingIsMinted verifies that the store mints every purpose something reads and refuses the others.
+func TestOnlyAPurposeThatAdmitsSomethingIsMinted(t *testing.T) {
+	tickets, err := NewTickets("instance-a", func(profile string) bool { return profile == "default" })
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, purpose := range []string{PurposeInteractive, PurposeNativeHTTP, PurposeProfileCreate, PurposeProfileRegistry} {
+		if _, err := tickets.Mint("default", "uid:1000", purpose, ScopeProfile, false, Peer{Seated: true}); err != nil {
+			t.Errorf("Mint(%s) = %v, want a ticket", purpose, err)
+		}
+	}
+	for _, purpose := range []string{"exposure", "worker-adoption", ""} {
+		for _, peer := range []Peer{{}, {Seated: true}, {Agent: true}} {
+			if _, err := tickets.Mint("default", "uid:1000", purpose, ScopeProfile, false, peer); !errors.Is(err, ErrTicketBinding) {
+				t.Errorf("Mint(%q) for %+v = %v, want ErrTicketBinding", purpose, peer, err)
+			}
+		}
+	}
+}

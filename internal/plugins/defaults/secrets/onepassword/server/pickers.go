@@ -6,6 +6,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 	onepasswordconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/secrets/onepassword/config"
 	onepasswordv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/onepassword/v1"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Pickers lists the 1Password accounts the op program on the server's computer knows.
@@ -22,9 +23,9 @@ func (s *service) pickAccounts(ctx context.Context, cfg *config.Config, _ config
 	case err != nil:
 		result.Note = err.Error()
 	case listed.GetBinaryMissing():
-		result.Note = "The 1Password op program is not installed."
+		result.Note = "The 1Password op program is not installed. " + listed.GetRemedy()
 	default:
-		result.Note = listed.GetError()
+		result.Note = strs.Filled(listed.GetError(), listed.GetRemedy())
 	}
 	for _, account := range listed.GetAccounts() {
 		result.Options = append(result.Options, config.PickerOption{Value: account.GetAddress(), Title: account.GetAddress(),

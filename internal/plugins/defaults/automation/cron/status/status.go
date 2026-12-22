@@ -169,7 +169,7 @@ func (r report) clock(cfg *config.Config) status.Row {
 	}
 	if missed := r.scheduler.Pulse().Unfired[cfg.Profile()]; missed > 0 {
 		row.Mark = status.Warn
-		row.Notes = append(row.Notes, "Missed grace on "+strs.Count(missed, "run")+"; fired locally.")
+		row.Notes = append(row.Notes, "The external scheduler missed the grace window of "+strs.Count(missed, "run")+", so icebath fired them.")
 	}
 	return row
 }

@@ -23,7 +23,7 @@ func Register(registry *slash.Slash, cfg *config.Config, l *languages.Languages,
 }
 
 func (c commands) Commands(*config.Config) []slash.Command {
-	return []slash.Command{{Name: "language", UiAction: slash.OpenView("language"), Usage: "[language|auto]", Help: "Choose the interface language for this session",
+	return []slash.Command{{Name: "language", UiAction: slash.OpenView("language"), Usage: "[language|auto]", Help: "Choose the language icebath speaks in this session",
 		Run: c.language}}
 }
 

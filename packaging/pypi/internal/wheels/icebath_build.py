@@ -1,4 +1,4 @@
-# PEP 517 build backend for icebath-cli sdist (stdlib only).
+# PEP 517 build backend for icebath-server sdist (stdlib only).
 
 import base64
 import hashlib
@@ -12,11 +12,11 @@ import tempfile
 import zipfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-NAME = "icebath_cli"
+NAME = "icebath_server"
 BUILT = "github.com/nickheyer/icebath/v2/internal/install.built"
 EPOCH = (1980, 1, 1, 0, 0, 0)
 MISSING_GO = (
-    "Building icebath-cli from source requires Go 1.27+ on PATH (https://go.dev/dl, or `pkg install golang` on Termux). "
+    "Building icebath-server from source requires Go 1.27+ on PATH (https://go.dev/dl, or `pkg install golang` on Termux). "
     "Prebuilt binaries: curl -fsSL https://icebath.app | sh"
 )
 

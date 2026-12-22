@@ -8,7 +8,7 @@ import (
 	"unicode/utf8"
 
 	devicev1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/device/v1"
-	"github.com/nickheyer/icebath/v2/pkg/term"
+	"github.com/nickheyer/icebath/v2/pkg/safetext"
 )
 
 // Refusal codes a client answers with.
@@ -150,7 +150,7 @@ func (s *Serving) ask(ctx context.Context, ask *devicev1.Ask, wait time.Duration
 	}
 }
 
-// withdraw tells the client the server stopped waiting for ask id, so it takes down any consent card it shows.
+// withdraw tells the client the server stopped waiting for ask id, so it takes down any consent prompt it shows.
 func (s *Serving) withdraw(id uint64, reason string) {
 	timer := time.NewTimer(withdrawWait)
 	defer timer.Stop()
@@ -170,8 +170,8 @@ func clip(text string, limit int) string {
 }
 
 // told returns a short text the client sent, such as a refusal or a reason, cut to limit characters on one line with no terminal
-// escapes or control characters, so it can go into a tool result, a log or a card as it is.
+// escapes or control characters, so it can go into a tool result, a log or a consent prompt unchanged.
 func told(text string, limit int) string {
-	text = strings.Join(strings.Fields(term.SanitizeDisplay(clip(text, limit))), " ")
+	text = strings.Join(strings.Fields(safetext.SanitizeDisplay(clip(text, limit))), " ")
 	return clip(text, limit)
 }

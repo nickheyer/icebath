@@ -17,7 +17,7 @@ import (
 )
 
 type report struct {
-	// Shared provider service used for status labels across UI and CLI.
+	// Provider service the status labels come from, the same every client reads.
 	service     providerv1connect.ProviderServiceHandler
 	providers   *provider.Provider
 	credentials *credentials.Credentials
@@ -78,7 +78,7 @@ func brief(providers []*providerv1.Provider) status.Row {
 	case len(providers) == 0:
 		row.Value, row.Mark = "None configured. Add a provider in /providers", status.Warn
 	case off == len(providers):
-		row.Value, row.Mark = "All disabled. Enable a provider in /providers", status.Bad
+		row.Value, row.Mark = "All disabled. Turn one on with /providers enable <provider>", status.Bad
 	case len(ready) == 0:
 		row.Value, row.Mark = "None ready", status.Bad
 	}
@@ -110,7 +110,7 @@ func (r report) provider(ctx context.Context, ask status.Ask, message *providerv
 	switch {
 	case off:
 		row.Value = "Off"
-		row.Notes = append(row.Notes, "Requests and model lookups skip it until enabled in /providers.")
+		row.Notes = append(row.Notes, "Requests and model lookups skip it until /providers enable "+message.GetName()+" turns it on.")
 	case message.GetReady():
 		row.Notes = append(row.Notes, strs.Full(message.GetStanding()))
 	case message.GetWhy() != "":

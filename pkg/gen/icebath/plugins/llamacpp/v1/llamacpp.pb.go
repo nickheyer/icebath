@@ -7,6 +7,7 @@
 package llamacppv1
 
 import (
+	_ "github.com/nickheyer/icebath/v2/pkg/gen/icebath/options/v1"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	reflect "reflect"
@@ -21,9 +22,11 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
+// Asks for the overview of local models.
 type OverviewRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Profile       string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Profile the answer is about. Empty: the calling window's profile.
+	Profile       string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -65,19 +68,24 @@ func (x *OverviewRequest) GetProfile() string {
 	return ""
 }
 
-// Host GPU device details.
+// A GPU of the server's computer.
 type Gpu struct {
-	state  protoimpl.MessageState `protogen:"open.v1"`
-	Name   string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
-	Vendor string                 `protobuf:"bytes,2,opt,name=vendor,proto3" json:"vendor,omitempty"`
-	// Total and free dedicated VRAM in bytes (0 for unified/shared memory GPUs).
-	Memory int64  `protobuf:"varint,3,opt,name=memory,proto3" json:"memory,omitempty"`
-	Free   int64  `protobuf:"varint,4,opt,name=free,proto3" json:"free,omitempty"`
-	Shared bool   `protobuf:"varint,5,opt,name=shared,proto3" json:"shared,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Name the driver reports.
+	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	// Maker of the GPU, such as nvidia, amd, intel, apple or qualcomm.
+	Vendor string `protobuf:"bytes,2,opt,name=vendor,proto3" json:"vendor,omitempty"`
+	// Dedicated memory in bytes, 0 for a GPU that shares system memory.
+	Memory int64 `protobuf:"varint,3,opt,name=memory,proto3" json:"memory,omitempty"`
+	// Free dedicated memory in bytes, 0 when unknown.
+	Free int64 `protobuf:"varint,4,opt,name=free,proto3" json:"free,omitempty"`
+	// The GPU shares system memory instead of having its own.
+	Shared bool `protobuf:"varint,5,opt,name=shared,proto3" json:"shared,omitempty"`
+	// Driver name and version as shown to a person, or empty when unknown.
 	Driver string `protobuf:"bytes,6,opt,name=driver,proto3" json:"driver,omitempty"`
-	// Installed CUDA driver version, or empty if unavailable.
+	// CUDA version the installed driver supports, or empty when unavailable.
 	Cuda string `protobuf:"bytes,7,opt,name=cuda,proto3" json:"cuda,omitempty"`
-	// GPU utilization percentage (0-100), or -1 if unknown.
+	// GPU utilization percentage from 0 to 100, or -1 when unknown.
 	Busy          int32 `protobuf:"varint,8,opt,name=busy,proto3" json:"busy,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -169,12 +177,14 @@ func (x *Gpu) GetBusy() int32 {
 	return 0
 }
 
+// The battery of the server's computer.
 type Battery struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// True if the host has a battery.
-	Present bool  `protobuf:"varint,1,opt,name=present,proto3" json:"present,omitempty"`
+	// The computer has a battery.
+	Present bool `protobuf:"varint,1,opt,name=present,proto3" json:"present,omitempty"`
+	// Charge in percent.
 	Percent int32 `protobuf:"varint,2,opt,name=percent,proto3" json:"percent,omitempty"`
-	// True if currently running on battery power.
+	// The computer runs on battery power.
 	Draining      bool `protobuf:"varint,3,opt,name=draining,proto3" json:"draining,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -231,19 +241,26 @@ func (x *Battery) GetDraining() bool {
 	return false
 }
 
-// Candidate backend engine entry on this host's priority ladder (best first).
+// A candidate engine on this computer's engine ladder, best first.
 type Rung struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Backend string                 `protobuf:"bytes,1,opt,name=backend,proto3" json:"backend,omitempty"`
-	Title   string                 `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
-	About   string                 `protobuf:"bytes,3,opt,name=about,proto3" json:"about,omitempty"`
-	// Explanation for ranking position or exclusion.
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Engine name, the value of the llamacpp.backend setting that selects it.
+	Backend string `protobuf:"bytes,1,opt,name=backend,proto3" json:"backend,omitempty"`
+	// Engine name shown to a person.
+	Title string `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
+	// What the engine runs models on.
+	About string `protobuf:"bytes,3,opt,name=about,proto3" json:"about,omitempty"`
+	// Why the engine is at this place on the ladder, or why it is left out.
 	Why string `protobuf:"bytes,4,opt,name=why,proto3" json:"why,omitempty"`
-	Out bool   `protobuf:"varint,5,opt,name=out,proto3" json:"out,omitempty"`
-	// Installed build version, or empty if not installed.
+	// The engine cannot run on this computer.
+	Out bool `protobuf:"varint,5,opt,name=out,proto3" json:"out,omitempty"`
+	// Installed build version, or empty when the engine is not installed.
 	Installed string `protobuf:"bytes,6,opt,name=installed,proto3" json:"installed,omitempty"`
-	// Last startup failure reason, or empty if healthy.
-	Failed        string `protobuf:"bytes,7,opt,name=failed,proto3" json:"failed,omitempty"`
+	// Why the engine last failed to start, or empty when it has not failed.
+	Failed string `protobuf:"bytes,7,opt,name=failed,proto3" json:"failed,omitempty"`
+	// Package that installs this engine, as PackagesService names it, so a client installs, updates, pins or removes the engine through
+	// PackagesService. Empty for an engine name no package installs.
+	Package       string `protobuf:"bytes,8,opt,name=package,proto3" json:"package,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -327,20 +344,35 @@ func (x *Rung) GetFailed() string {
 	return ""
 }
 
+func (x *Rung) GetPackage() string {
+	if x != nil {
+		return x.Package
+	}
+	return ""
+}
+
+// The local llama.cpp server icebath runs.
 type Server struct {
-	state     protoimpl.MessageState `protogen:"open.v1"`
-	Running   bool                   `protobuf:"varint,1,opt,name=running,proto3" json:"running,omitempty"`
-	Pid       int32                  `protobuf:"varint,2,opt,name=pid,proto3" json:"pid,omitempty"`
-	Port      int32                  `protobuf:"varint,3,opt,name=port,proto3" json:"port,omitempty"`
-	Backend   string                 `protobuf:"bytes,4,opt,name=backend,proto3" json:"backend,omitempty"`
-	Version   string                 `protobuf:"bytes,5,opt,name=version,proto3" json:"version,omitempty"`
-	SinceUnix int64                  `protobuf:"varint,6,opt,name=since_unix,json=sinceUnix,proto3" json:"since_unix,omitempty"`
-	// Maximum concurrent models loaded in memory.
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The server process runs.
+	Running bool `protobuf:"varint,1,opt,name=running,proto3" json:"running,omitempty"`
+	// Process ID of the server.
+	Pid int32 `protobuf:"varint,2,opt,name=pid,proto3" json:"pid,omitempty"`
+	// Loopback port the server listens on.
+	Port int32 `protobuf:"varint,3,opt,name=port,proto3" json:"port,omitempty"`
+	// Engine the server runs on.
+	Backend string `protobuf:"bytes,4,opt,name=backend,proto3" json:"backend,omitempty"`
+	// Build version of that engine.
+	Version string `protobuf:"bytes,5,opt,name=version,proto3" json:"version,omitempty"`
+	// Unix seconds when the server started.
+	SinceUnix int64 `protobuf:"varint,6,opt,name=since_unix,json=sinceUnix,proto3" json:"since_unix,omitempty"`
+	// Most models the server keeps in memory at once.
 	Most int32 `protobuf:"varint,7,opt,name=most,proto3" json:"most,omitempty"`
-	// Local API base URL (authenticated with its own dedicated key).
+	// Local API base URL, which takes the server's own key.
 	Address string `protobuf:"bytes,8,opt,name=address,proto3" json:"address,omitempty"`
-	// Unplanned restart count in the last 24 hours.
-	Restarts      int32  `protobuf:"varint,9,opt,name=restarts,proto3" json:"restarts,omitempty"`
+	// Unplanned restarts in the last 24 hours.
+	Restarts int32 `protobuf:"varint,9,opt,name=restarts,proto3" json:"restarts,omitempty"`
+	// Path of the server's log file.
 	Log           string `protobuf:"bytes,10,opt,name=log,proto3" json:"log,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -446,26 +478,33 @@ func (x *Server) GetLog() string {
 	return ""
 }
 
-// Model currently loaded or loading in the llama.cpp server.
+// A model in the memory of the local llama.cpp server, or loading into it.
 type Loaded struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Id    string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	// Server status string (such as loaded or loading).
+	// Model ID.
+	Id string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	// Server status of the model: loaded or loading.
 	Status string `protobuf:"bytes,2,opt,name=status,proto3" json:"status,omitempty"`
-	// Preset context window, granted context window, and adjustment reason.
-	Window  int32  `protobuf:"varint,3,opt,name=window,proto3" json:"window,omitempty"`
-	Granted int32  `protobuf:"varint,4,opt,name=granted,proto3" json:"granted,omitempty"`
-	Reason  string `protobuf:"bytes,5,opt,name=reason,proto3" json:"reason,omitempty"`
-	// Memory usage in bytes.
+	// Context window the preset plans for the model.
+	Window int32 `protobuf:"varint,3,opt,name=window,proto3" json:"window,omitempty"`
+	// Context window the server granted, 0 while unknown.
+	Granted int32 `protobuf:"varint,4,opt,name=granted,proto3" json:"granted,omitempty"`
+	// Why the preset chose that window.
+	Reason string `protobuf:"bytes,5,opt,name=reason,proto3" json:"reason,omitempty"`
+	// Estimated memory use in bytes.
 	Memory int64 `protobuf:"varint,6,opt,name=memory,proto3" json:"memory,omitempty"`
-	// True if weights spill into system RAM, along with GPU-offloaded layer count and total layers.
-	Spilled bool  `protobuf:"varint,7,opt,name=spilled,proto3" json:"spilled,omitempty"`
-	Layers  int32 `protobuf:"varint,8,opt,name=layers,proto3" json:"layers,omitempty"`
-	Of      int32 `protobuf:"varint,9,opt,name=of,proto3" json:"of,omitempty"`
-	// Current loading stage and completion percentage.
-	Stage         string `protobuf:"bytes,10,opt,name=stage,proto3" json:"stage,omitempty"`
-	Percent       int32  `protobuf:"varint,11,opt,name=percent,proto3" json:"percent,omitempty"`
-	UsedUnix      int64  `protobuf:"varint,12,opt,name=used_unix,json=usedUnix,proto3" json:"used_unix,omitempty"`
+	// The weights spill from GPU memory into system memory, which runs slower.
+	Spilled bool `protobuf:"varint,7,opt,name=spilled,proto3" json:"spilled,omitempty"`
+	// Layers that run on the GPU.
+	Layers int32 `protobuf:"varint,8,opt,name=layers,proto3" json:"layers,omitempty"`
+	// Layers of the model in all.
+	Of int32 `protobuf:"varint,9,opt,name=of,proto3" json:"of,omitempty"`
+	// Current loading stage while the model loads.
+	Stage string `protobuf:"bytes,10,opt,name=stage,proto3" json:"stage,omitempty"`
+	// Loading progress in percent while the model loads.
+	Percent int32 `protobuf:"varint,11,opt,name=percent,proto3" json:"percent,omitempty"`
+	// Unix seconds of the last request to the model, 0 when none was seen.
+	UsedUnix      int64 `protobuf:"varint,12,opt,name=used_unix,json=usedUnix,proto3" json:"used_unix,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -584,24 +623,34 @@ func (x *Loaded) GetUsedUnix() int64 {
 	return 0
 }
 
-// Downloaded model in the local models directory.
+// A downloaded model in the local models folder.
 type Model struct {
-	state        protoimpl.MessageState `protogen:"open.v1"`
-	Id           string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	Path         string                 `protobuf:"bytes,2,opt,name=path,proto3" json:"path,omitempty"`
-	Size         int64                  `protobuf:"varint,3,opt,name=size,proto3" json:"size,omitempty"`
-	Name         string                 `protobuf:"bytes,4,opt,name=name,proto3" json:"name,omitempty"`
-	Architecture string                 `protobuf:"bytes,5,opt,name=architecture,proto3" json:"architecture,omitempty"`
-	Quant        string                 `protobuf:"bytes,6,opt,name=quant,proto3" json:"quant,omitempty"`
-	// Trained context length and maximum usable context window on this host.
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Model ID, what ModelRequest.model takes.
+	Id string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	// Path of the model's first file.
+	Path string `protobuf:"bytes,2,opt,name=path,proto3" json:"path,omitempty"`
+	// Size on disk in bytes across all its files.
+	Size int64 `protobuf:"varint,3,opt,name=size,proto3" json:"size,omitempty"`
+	// Name the model's header gives.
+	Name string `protobuf:"bytes,4,opt,name=name,proto3" json:"name,omitempty"`
+	// Model architecture the header gives.
+	Architecture string `protobuf:"bytes,5,opt,name=architecture,proto3" json:"architecture,omitempty"`
+	// Quantization of the weights.
+	Quant string `protobuf:"bytes,6,opt,name=quant,proto3" json:"quant,omitempty"`
+	// Context length the model was trained for.
 	Trained int64 `protobuf:"varint,7,opt,name=trained,proto3" json:"trained,omitempty"`
-	Reach   int32 `protobuf:"varint,8,opt,name=reach,proto3" json:"reach,omitempty"`
-	Tools   bool  `protobuf:"varint,9,opt,name=tools,proto3" json:"tools,omitempty"`
-	Thinks  bool  `protobuf:"varint,10,opt,name=thinks,proto3" json:"thinks,omitempty"`
-	Sees    bool  `protobuf:"varint,11,opt,name=sees,proto3" json:"sees,omitempty"`
-	// Reason the model cannot be loaded, or empty if loadable.
+	// Largest context window the model reaches on this computer, 0 when it does not fit.
+	Reach int32 `protobuf:"varint,8,opt,name=reach,proto3" json:"reach,omitempty"`
+	// The model calls tools.
+	Tools bool `protobuf:"varint,9,opt,name=tools,proto3" json:"tools,omitempty"`
+	// The model reasons before it answers.
+	Thinks bool `protobuf:"varint,10,opt,name=thinks,proto3" json:"thinks,omitempty"`
+	// The model reads images.
+	Sees bool `protobuf:"varint,11,opt,name=sees,proto3" json:"sees,omitempty"`
+	// Why the model cannot be loaded, or empty when it can.
 	Problem string `protobuf:"bytes,12,opt,name=problem,proto3" json:"problem,omitempty"`
-	// Matching catalog entry ID, or empty for non-catalog models.
+	// Hugging Face repository the model was downloaded from, or empty for a model icebath did not download.
 	Entry         string `protobuf:"bytes,13,opt,name=entry,proto3" json:"entry,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -728,26 +777,41 @@ func (x *Model) GetEntry() string {
 	return ""
 }
 
+// A background job of the local models feature.
 type Job struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Id    string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	// Job type: install, download, use, check, load, or serve.
-	Kind   string `protobuf:"bytes,2,opt,name=kind,proto3" json:"kind,omitempty"`
-	Title  string `protobuf:"bytes,3,opt,name=title,proto3" json:"title,omitempty"`
-	Model  string `protobuf:"bytes,4,opt,name=model,proto3" json:"model,omitempty"`
-	Phase  string `protobuf:"bytes,5,opt,name=phase,proto3" json:"phase,omitempty"`
+	// Job ID, what JobRequest.id takes.
+	Id string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	// What the job does: install, download, use, check, load or serve.
+	Kind string `protobuf:"bytes,2,opt,name=kind,proto3" json:"kind,omitempty"`
+	// What the job works on, as shown to a person.
+	Title string `protobuf:"bytes,3,opt,name=title,proto3" json:"title,omitempty"`
+	// Model ID or Hugging Face repository the job works on, empty for an install or serve job.
+	Model string `protobuf:"bytes,4,opt,name=model,proto3" json:"model,omitempty"`
+	// Current step of the job.
+	Phase string `protobuf:"bytes,5,opt,name=phase,proto3" json:"phase,omitempty"`
+	// More about the current step, or the outcome once the job ends.
 	Detail string `protobuf:"bytes,6,opt,name=detail,proto3" json:"detail,omitempty"`
-	Done   int64  `protobuf:"varint,7,opt,name=done,proto3" json:"done,omitempty"`
-	Total  int64  `protobuf:"varint,8,opt,name=total,proto3" json:"total,omitempty"`
-	// Transfer rate in bytes/sec and estimated seconds remaining (0 if unknown).
-	Rate        float64 `protobuf:"fixed64,9,opt,name=rate,proto3" json:"rate,omitempty"`
-	LeftSeconds int64   `protobuf:"varint,10,opt,name=left_seconds,json=leftSeconds,proto3" json:"left_seconds,omitempty"`
-	// Job state: running, paused, done, or failed.
-	State         string `protobuf:"bytes,11,opt,name=state,proto3" json:"state,omitempty"`
-	Error         string `protobuf:"bytes,12,opt,name=error,proto3" json:"error,omitempty"`
-	StartedUnix   int64  `protobuf:"varint,13,opt,name=started_unix,json=startedUnix,proto3" json:"started_unix,omitempty"`
-	EndedUnix     int64  `protobuf:"varint,14,opt,name=ended_unix,json=endedUnix,proto3" json:"ended_unix,omitempty"`
-	Pausable      bool   `protobuf:"varint,15,opt,name=pausable,proto3" json:"pausable,omitempty"`
+	// Bytes or units done so far.
+	Done int64 `protobuf:"varint,7,opt,name=done,proto3" json:"done,omitempty"`
+	// Bytes or units in all, 0 when unknown.
+	Total int64 `protobuf:"varint,8,opt,name=total,proto3" json:"total,omitempty"`
+	// Transfer rate in bytes per second, 0 when unknown.
+	Rate float64 `protobuf:"fixed64,9,opt,name=rate,proto3" json:"rate,omitempty"`
+	// Estimated seconds remaining, 0 when unknown.
+	LeftSeconds int64 `protobuf:"varint,10,opt,name=left_seconds,json=leftSeconds,proto3" json:"left_seconds,omitempty"`
+	// Job state: running, paused, done or failed.
+	State string `protobuf:"bytes,11,opt,name=state,proto3" json:"state,omitempty"`
+	// Why the job failed, or empty.
+	Error string `protobuf:"bytes,12,opt,name=error,proto3" json:"error,omitempty"`
+	// Unix seconds when the job started.
+	StartedUnix int64 `protobuf:"varint,13,opt,name=started_unix,json=startedUnix,proto3" json:"started_unix,omitempty"`
+	// Unix seconds when the job ended, 0 while it runs.
+	EndedUnix int64 `protobuf:"varint,14,opt,name=ended_unix,json=endedUnix,proto3" json:"ended_unix,omitempty"`
+	// Pause takes the job and keeps its partial downloads.
+	Pausable bool `protobuf:"varint,15,opt,name=pausable,proto3" json:"pausable,omitempty"`
+	// Resume takes the job: it paused, or it failed or stopped and can run again.
+	Resumable     bool `protobuf:"varint,16,opt,name=resumable,proto3" json:"resumable,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -887,37 +951,59 @@ func (x *Job) GetPausable() bool {
 	return false
 }
 
+func (x *Job) GetResumable() bool {
+	if x != nil {
+		return x.Resumable
+	}
+	return false
+}
+
+// The overview of local models.
 type OverviewResponse struct {
-	state           protoimpl.MessageState `protogen:"open.v1"`
-	Gpus            []*Gpu                 `protobuf:"bytes,1,rep,name=gpus,proto3" json:"gpus,omitempty"`
-	MemoryTotal     int64                  `protobuf:"varint,2,opt,name=memory_total,json=memoryTotal,proto3" json:"memory_total,omitempty"`
-	MemoryAvailable int64                  `protobuf:"varint,3,opt,name=memory_available,json=memoryAvailable,proto3" json:"memory_available,omitempty"`
-	Battery         *Battery               `protobuf:"bytes,4,opt,name=battery,proto3" json:"battery,omitempty"`
-	// CPU instruction set extensions available to inference engines.
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// GPUs of the server's computer, discrete first.
+	Gpus []*Gpu `protobuf:"bytes,1,rep,name=gpus,proto3" json:"gpus,omitempty"`
+	// System memory in bytes.
+	MemoryTotal int64 `protobuf:"varint,2,opt,name=memory_total,json=memoryTotal,proto3" json:"memory_total,omitempty"`
+	// Available system memory in bytes.
+	MemoryAvailable int64 `protobuf:"varint,3,opt,name=memory_available,json=memoryAvailable,proto3" json:"memory_available,omitempty"`
+	// Battery of the server's computer.
+	Battery *Battery `protobuf:"bytes,4,opt,name=battery,proto3" json:"battery,omitempty"`
+	// CPU instruction set extensions available to engines.
 	Cpu []string `protobuf:"bytes,5,rep,name=cpu,proto3" json:"cpu,omitempty"`
-	// GPU VRAM and system RAM allocation budgets in bytes, and whether memory is unified.
+	// GPU memory models may use, in bytes.
 	BudgetGpu int64 `protobuf:"varint,6,opt,name=budget_gpu,json=budgetGpu,proto3" json:"budget_gpu,omitempty"`
+	// System memory models may use, in bytes.
 	BudgetRam int64 `protobuf:"varint,7,opt,name=budget_ram,json=budgetRam,proto3" json:"budget_ram,omitempty"`
-	Unified   bool  `protobuf:"varint,8,opt,name=unified,proto3" json:"unified,omitempty"`
-	// Configured backend engine selection, or "auto" for automatic selection.
-	Choice string  `protobuf:"bytes,9,opt,name=choice,proto3" json:"choice,omitempty"`
+	// The GPU and the CPU share one memory, so budget_gpu covers both.
+	Unified bool `protobuf:"varint,8,opt,name=unified,proto3" json:"unified,omitempty"`
+	// Value of the llamacpp.backend setting: an engine name, or auto for automatic selection.
+	Choice string `protobuf:"bytes,9,opt,name=choice,proto3" json:"choice,omitempty"`
+	// Engine ladder of this computer, best first.
 	Ladder []*Rung `protobuf:"bytes,10,rep,name=ladder,proto3" json:"ladder,omitempty"`
-	// Active backend engine and installed version, or empty if none installed.
-	Engine        string    `protobuf:"bytes,11,opt,name=engine,proto3" json:"engine,omitempty"`
-	EngineVersion string    `protobuf:"bytes,12,opt,name=engine_version,json=engineVersion,proto3" json:"engine_version,omitempty"`
-	Server        *Server   `protobuf:"bytes,13,opt,name=server,proto3" json:"server,omitempty"`
-	Loaded        []*Loaded `protobuf:"bytes,14,rep,name=loaded,proto3" json:"loaded,omitempty"`
-	Models        []*Model  `protobuf:"bytes,15,rep,name=models,proto3" json:"models,omitempty"`
-	Folder        string    `protobuf:"bytes,16,opt,name=folder,proto3" json:"folder,omitempty"`
-	FolderSize    int64     `protobuf:"varint,17,opt,name=folder_size,json=folderSize,proto3" json:"folder_size,omitempty"`
-	// Free disk space in bytes on the models directory volume.
+	// Engine new servers start on, or empty when none is installed.
+	Engine string `protobuf:"bytes,11,opt,name=engine,proto3" json:"engine,omitempty"`
+	// Installed build version of that engine.
+	EngineVersion string `protobuf:"bytes,12,opt,name=engine_version,json=engineVersion,proto3" json:"engine_version,omitempty"`
+	// The local llama.cpp server.
+	Server *Server `protobuf:"bytes,13,opt,name=server,proto3" json:"server,omitempty"`
+	// Models in the server's memory or loading into it.
+	Loaded []*Loaded `protobuf:"bytes,14,rep,name=loaded,proto3" json:"loaded,omitempty"`
+	// Downloaded models.
+	Models []*Model `protobuf:"bytes,15,rep,name=models,proto3" json:"models,omitempty"`
+	// Local models folder.
+	Folder string `protobuf:"bytes,16,opt,name=folder,proto3" json:"folder,omitempty"`
+	// Bytes the local models folder holds.
+	FolderSize int64 `protobuf:"varint,17,opt,name=folder_size,json=folderSize,proto3" json:"folder_size,omitempty"`
+	// Free disk space in bytes on the volume of the local models folder.
 	Free int64 `protobuf:"varint,18,opt,name=free,proto3" json:"free,omitempty"`
-	// True if the server starts automatically when a session requests a local model.
+	// The server starts by itself when a session uses a local model.
 	Enabled bool `protobuf:"varint,19,opt,name=enabled,proto3" json:"enabled,omitempty"`
-	// Default model ID for new sessions when configured to use a local model.
+	// Default model ID for new sessions when the profile's default provider is icebath's own llama.cpp server, else empty.
 	Primary string `protobuf:"bytes,20,opt,name=primary,proto3" json:"primary,omitempty"`
-	Jobs    []*Job `protobuf:"bytes,21,rep,name=jobs,proto3" json:"jobs,omitempty"`
-	// Server supervisor health issue, or empty if healthy.
+	// Active and recently ended background jobs, oldest first.
+	Jobs []*Job `protobuf:"bytes,21,rep,name=jobs,proto3" json:"jobs,omitempty"`
+	// Why the server's supervision is unhealthy, or empty when it is healthy.
 	Unready       string `protobuf:"bytes,22,opt,name=unready,proto3" json:"unready,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1107,9 +1193,11 @@ func (x *OverviewResponse) GetUnready() string {
 	return ""
 }
 
+// Asks for the catalog.
 type CatalogRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Profile       string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Profile the answer is about. Empty: the calling window's profile.
+	Profile       string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1151,32 +1239,41 @@ func (x *CatalogRequest) GetProfile() string {
 	return ""
 }
 
-// Catalog model paired with hardware fit estimates for this host.
+// A catalog model with the fit of its best build on this computer.
 type Fit struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Id    string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	Name  string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
-	// Summary of intended use cases.
+	// Catalog entry ID, the model's Hugging Face repository, what DownloadRequest.entry and ModelRequest.model take.
+	Id string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	// Model name shown to a person.
+	Name string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	// Downloads, likes and license of the model on Hugging Face, in a sentence.
 	Description string `protobuf:"bytes,3,opt,name=description,proto3" json:"description,omitempty"`
-	Repo        string `protobuf:"bytes,4,opt,name=repo,proto3" json:"repo,omitempty"`
-	// Best-fitting quantization (or smallest available) and download size in bytes.
-	Quant   string `protobuf:"bytes,5,opt,name=quant,proto3" json:"quant,omitempty"`
-	Size    int64  `protobuf:"varint,6,opt,name=size,proto3" json:"size,omitempty"`
-	Fits    bool   `protobuf:"varint,7,opt,name=fits,proto3" json:"fits,omitempty"`
-	Spilled bool   `protobuf:"varint,8,opt,name=spilled,proto3" json:"spilled,omitempty"`
-	Window  int32  `protobuf:"varint,9,opt,name=window,proto3" json:"window,omitempty"`
-	// Estimated generation speed in tokens/sec, or 0 if unknown.
+	// Hugging Face repository of the model.
+	Repo string `protobuf:"bytes,4,opt,name=repo,proto3" json:"repo,omitempty"`
+	// Quantization of the best fitting build, or of the smallest when none fits.
+	Quant string `protobuf:"bytes,5,opt,name=quant,proto3" json:"quant,omitempty"`
+	// Download size of that build in bytes, with its image projector.
+	Size int64 `protobuf:"varint,6,opt,name=size,proto3" json:"size,omitempty"`
+	// The build fits the memory of this computer.
+	Fits bool `protobuf:"varint,7,opt,name=fits,proto3" json:"fits,omitempty"`
+	// The build spills from GPU memory into system memory, which runs slower.
+	Spilled bool `protobuf:"varint,8,opt,name=spilled,proto3" json:"spilled,omitempty"`
+	// Context window the build starts at on this computer.
+	Window int32 `protobuf:"varint,9,opt,name=window,proto3" json:"window,omitempty"`
+	// Estimated or measured generation speed in tokens per second, 0 when unknown.
 	Speed float64 `protobuf:"fixed64,10,opt,name=speed,proto3" json:"speed,omitempty"`
-	// Single-sentence summary of expected context window and performance, or why it does not fit.
-	Why         string `protobuf:"bytes,11,opt,name=why,proto3" json:"why,omitempty"`
-	Recommended bool   `protobuf:"varint,12,opt,name=recommended,proto3" json:"recommended,omitempty"`
-	Reason      string `protobuf:"bytes,13,opt,name=reason,proto3" json:"reason,omitempty"`
-	// Local model ID if already downloaded, or empty otherwise.
+	// Expected context window and performance in a sentence, or why the model does not fit.
+	Why string `protobuf:"bytes,11,opt,name=why,proto3" json:"why,omitempty"`
+	// The model is the one recommended for this computer.
+	Recommended bool `protobuf:"varint,12,opt,name=recommended,proto3" json:"recommended,omitempty"`
+	// Why the model is recommended, or empty.
+	Reason string `protobuf:"bytes,13,opt,name=reason,proto3" json:"reason,omitempty"`
+	// Local model ID when the model is downloaded, or empty.
 	Downloaded string `protobuf:"bytes,14,opt,name=downloaded,proto3" json:"downloaded,omitempty"`
-	// Minimum required engine build if newer than the installed engine.
-	Needs         string `protobuf:"bytes,15,opt,name=needs,proto3" json:"needs,omitempty"`
-	Sees          bool   `protobuf:"varint,16,opt,name=sees,proto3" json:"sees,omitempty"`
-	Quality       int32  `protobuf:"varint,17,opt,name=quality,proto3" json:"quality,omitempty"`
+	// Oldest engine build the model's architecture needs when it is newer than the installed engine, or empty.
+	Needs string `protobuf:"bytes,15,opt,name=needs,proto3" json:"needs,omitempty"`
+	// The model reads images.
+	Sees          bool `protobuf:"varint,16,opt,name=sees,proto3" json:"sees,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1323,16 +1420,11 @@ func (x *Fit) GetSees() bool {
 	return false
 }
 
-func (x *Fit) GetQuality() int32 {
-	if x != nil {
-		return x.Quality
-	}
-	return 0
-}
-
+// The catalog.
 type CatalogResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Fits          []*Fit                 `protobuf:"bytes,1,rep,name=fits,proto3" json:"fits,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Catalog models, most downloaded first.
+	Fits          []*Fit `protobuf:"bytes,1,rep,name=fits,proto3" json:"fits,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1374,9 +1466,11 @@ func (x *CatalogResponse) GetFits() []*Fit {
 	return nil
 }
 
+// Asks to refresh the catalog.
 type RefreshRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Profile       string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Profile whose settings and Hugging Face token the refresh uses. Empty: the calling window's profile.
+	Profile       string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1418,10 +1512,13 @@ func (x *RefreshRequest) GetProfile() string {
 	return ""
 }
 
+// Asks to search Hugging Face.
 type SearchRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Profile       string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	Words         string                 `protobuf:"bytes,2,opt,name=words,proto3" json:"words,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Profile whose Hugging Face token the search uses. Empty: the calling window's profile.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Words to search for.
+	Words         string `protobuf:"bytes,2,opt,name=words,proto3" json:"words,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1470,13 +1567,18 @@ func (x *SearchRequest) GetWords() string {
 	return ""
 }
 
+// A Hugging Face repository with GGUF model files.
 type Repo struct {
-	state       protoimpl.MessageState `protogen:"open.v1"`
-	Id          string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	Downloads   int64                  `protobuf:"varint,2,opt,name=downloads,proto3" json:"downloads,omitempty"`
-	Likes       int64                  `protobuf:"varint,3,opt,name=likes,proto3" json:"likes,omitempty"`
-	UpdatedUnix int64                  `protobuf:"varint,4,opt,name=updated_unix,json=updatedUnix,proto3" json:"updated_unix,omitempty"`
-	// True if downloading requires accepting license terms on Hugging Face.
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Repository ID, such as vendor/model-a-GGUF.
+	Id string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	// Downloads on Hugging Face.
+	Downloads int64 `protobuf:"varint,2,opt,name=downloads,proto3" json:"downloads,omitempty"`
+	// Likes on Hugging Face.
+	Likes int64 `protobuf:"varint,3,opt,name=likes,proto3" json:"likes,omitempty"`
+	// Unix seconds of the last change, 0 when unknown.
+	UpdatedUnix int64 `protobuf:"varint,4,opt,name=updated_unix,json=updatedUnix,proto3" json:"updated_unix,omitempty"`
+	// Downloading needs the repository's license terms accepted on Hugging Face.
 	Gated         bool `protobuf:"varint,5,opt,name=gated,proto3" json:"gated,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1547,9 +1649,11 @@ func (x *Repo) GetGated() bool {
 	return false
 }
 
+// Repositories found on Hugging Face.
 type SearchResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Repos         []*Repo                `protobuf:"bytes,1,rep,name=repos,proto3" json:"repos,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Repositories matching the words, most downloaded first.
+	Repos         []*Repo `protobuf:"bytes,1,rep,name=repos,proto3" json:"repos,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1591,10 +1695,13 @@ func (x *SearchResponse) GetRepos() []*Repo {
 	return nil
 }
 
+// Asks for the builds of a Hugging Face repository.
 type FilesRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Profile       string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	Repo          string                 `protobuf:"bytes,2,opt,name=repo,proto3" json:"repo,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Profile whose settings and Hugging Face token the listing uses. Empty: the calling window's profile.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Hugging Face repository.
+	Repo          string `protobuf:"bytes,2,opt,name=repo,proto3" json:"repo,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1643,14 +1750,19 @@ func (x *FilesRequest) GetRepo() string {
 	return ""
 }
 
-// Quantized model build within a repository, grouping split shard files together.
+// A quantized build of a model in a repository, its split files grouped together.
 type Build struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Quant         string                 `protobuf:"bytes,1,opt,name=quant,proto3" json:"quant,omitempty"`
-	Paths         []string               `protobuf:"bytes,2,rep,name=paths,proto3" json:"paths,omitempty"`
-	Size          int64                  `protobuf:"varint,3,opt,name=size,proto3" json:"size,omitempty"`
-	Fit           string                 `protobuf:"bytes,4,opt,name=fit,proto3" json:"fit,omitempty"`
-	Fits          bool                   `protobuf:"varint,5,opt,name=fits,proto3" json:"fits,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Quantization of the build.
+	Quant string `protobuf:"bytes,1,opt,name=quant,proto3" json:"quant,omitempty"`
+	// Repository paths of the build's files, what DownloadRequest.paths takes.
+	Paths []string `protobuf:"bytes,2,rep,name=paths,proto3" json:"paths,omitempty"`
+	// Download size in bytes.
+	Size int64 `protobuf:"varint,3,opt,name=size,proto3" json:"size,omitempty"`
+	// How the build fits the memory of this computer, in words.
+	Fit string `protobuf:"bytes,4,opt,name=fit,proto3" json:"fit,omitempty"`
+	// The build fits the memory of this computer.
+	Fits          bool `protobuf:"varint,5,opt,name=fits,proto3" json:"fits,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1720,10 +1832,12 @@ func (x *Build) GetFits() bool {
 	return false
 }
 
+// The builds of a Hugging Face repository.
 type FilesResponse struct {
-	state  protoimpl.MessageState `protogen:"open.v1"`
-	Builds []*Build               `protobuf:"bytes,1,rep,name=builds,proto3" json:"builds,omitempty"`
-	// Repository license from the model card, or empty if unspecified.
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Runnable builds of the repository.
+	Builds []*Build `protobuf:"bytes,1,rep,name=builds,proto3" json:"builds,omitempty"`
+	// License from the repository's model card, or empty when it names none.
 	License       string `protobuf:"bytes,2,opt,name=license,proto3" json:"license,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1773,10 +1887,13 @@ func (x *FilesResponse) GetLicense() string {
 	return ""
 }
 
+// Asks for the license of a Hugging Face repository.
 type LicenseRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Profile       string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	Repo          string                 `protobuf:"bytes,2,opt,name=repo,proto3" json:"repo,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Profile whose Hugging Face token the request uses. Empty: the calling window's profile.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Hugging Face repository.
+	Repo          string `protobuf:"bytes,2,opt,name=repo,proto3" json:"repo,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1825,9 +1942,10 @@ func (x *LicenseRequest) GetRepo() string {
 	return ""
 }
 
+// The license of a Hugging Face repository.
 type LicenseResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// License identifier from the model card, or empty if unspecified or unreachable.
+	// License identifier from the model card, or empty when the card names none or cannot be read.
 	License       string `protobuf:"bytes,1,opt,name=license,proto3" json:"license,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1870,9 +1988,11 @@ func (x *LicenseResponse) GetLicense() string {
 	return ""
 }
 
+// Asks for the other llama.cpp servers.
 type ServersRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Profile       string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Profile whose providers the answer matches the servers against. Empty: the calling window's profile.
+	Profile       string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1914,18 +2034,22 @@ func (x *ServersRequest) GetProfile() string {
 	return ""
 }
 
-// External local inference server detected on this host.
+// Another llama.cpp server on the server's computer, one icebath does not run.
 type Other struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Server type: llama.cpp, LM Studio, Ollama, or vLLM.
-	Kind    string   `protobuf:"bytes,1,opt,name=kind,proto3" json:"kind,omitempty"`
-	Address string   `protobuf:"bytes,2,opt,name=address,proto3" json:"address,omitempty"`
-	Port    int32    `protobuf:"varint,3,opt,name=port,proto3" json:"port,omitempty"`
-	Models  []string `protobuf:"bytes,4,rep,name=models,proto3" json:"models,omitempty"`
-	Loaded  []string `protobuf:"bytes,5,rep,name=loaded,proto3" json:"loaded,omitempty"`
-	// True if authentication is required, preventing unauthenticated model listing.
+	// Server type, llama.cpp.
+	Kind string `protobuf:"bytes,1,opt,name=kind,proto3" json:"kind,omitempty"`
+	// Base URL of the server.
+	Address string `protobuf:"bytes,2,opt,name=address,proto3" json:"address,omitempty"`
+	// Port the server listens on.
+	Port int32 `protobuf:"varint,3,opt,name=port,proto3" json:"port,omitempty"`
+	// Models the server serves.
+	Models []string `protobuf:"bytes,4,rep,name=models,proto3" json:"models,omitempty"`
+	// Models the server holds in memory.
+	Loaded []string `protobuf:"bytes,5,rep,name=loaded,proto3" json:"loaded,omitempty"`
+	// The server needs an API key, so its models cannot be listed.
 	Keyed bool `protobuf:"varint,6,opt,name=keyed,proto3" json:"keyed,omitempty"`
-	// Configured profile provider name at this address, or empty if unregistered.
+	// Provider of the profile at this address, or empty when the profile has none.
 	Provider      string `protobuf:"bytes,7,opt,name=provider,proto3" json:"provider,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2010,9 +2134,11 @@ func (x *Other) GetProvider() string {
 	return ""
 }
 
+// The other llama.cpp servers.
 type ServersResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Servers       []*Other               `protobuf:"bytes,1,rep,name=servers,proto3" json:"servers,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Servers found.
+	Servers       []*Other `protobuf:"bytes,1,rep,name=servers,proto3" json:"servers,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2054,10 +2180,16 @@ func (x *ServersResponse) GetServers() []*Other {
 	return nil
 }
 
+// Asks to add a discovered server as a model provider.
 type AddServerRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Profile       string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	Port          int32                  `protobuf:"varint,2,opt,name=port,proto3" json:"port,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Profile the provider is added to. Empty: the calling window's profile.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Port of a server Servers found.
+	Port int32 `protobuf:"varint,2,opt,name=port,proto3" json:"port,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,3,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2106,9 +2238,21 @@ func (x *AddServerRequest) GetPort() int32 {
 	return 0
 }
 
+func (x *AddServerRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+// Asks to install an engine.
 type InstallRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Profile       string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Profile whose settings the install uses. Empty: the calling window's profile.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,2,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2150,13 +2294,27 @@ func (x *InstallRequest) GetProfile() string {
 	return ""
 }
 
+func (x *InstallRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+// Asks to download a model.
 type DownloadRequest struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Catalog entry ID, or Hugging Face repository with file paths.
-	Entry         string   `protobuf:"bytes,2,opt,name=entry,proto3" json:"entry,omitempty"`
-	Repo          string   `protobuf:"bytes,3,opt,name=repo,proto3" json:"repo,omitempty"`
-	Paths         []string `protobuf:"bytes,4,rep,name=paths,proto3" json:"paths,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Profile whose settings and Hugging Face token the download uses. Empty: the calling window's profile.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Catalog entry ID, used when repo is empty.
+	Entry string `protobuf:"bytes,2,opt,name=entry,proto3" json:"entry,omitempty"`
+	// Hugging Face repository.
+	Repo string `protobuf:"bytes,3,opt,name=repo,proto3" json:"repo,omitempty"`
+	// Repository paths of the build to download, as Build.paths gives them. Empty: the build that fits this computer best.
+	Paths []string `protobuf:"bytes,4,rep,name=paths,proto3" json:"paths,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,5,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2219,10 +2377,23 @@ func (x *DownloadRequest) GetPaths() []string {
 	return nil
 }
 
+func (x *DownloadRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+// Names a local model, or a Hugging Face repository for Use.
 type ModelRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Profile       string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	Model         string                 `protobuf:"bytes,2,opt,name=model,proto3" json:"model,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Profile the request acts on. Empty: the calling window's profile.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Local model ID. Use also takes a Hugging Face repository or catalog entry ID, which it downloads first.
+	Model string `protobuf:"bytes,2,opt,name=model,proto3" json:"model,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,3,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2271,9 +2442,21 @@ func (x *ModelRequest) GetModel() string {
 	return ""
 }
 
+func (x *ModelRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+// Asks to start the server.
 type StartRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Profile       string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Profile whose settings the server starts with. Empty: the calling window's profile.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,2,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2315,9 +2498,18 @@ func (x *StartRequest) GetProfile() string {
 	return ""
 }
 
+func (x *StartRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+// Asks to stop the server.
 type StopRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Profile       string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Profile the request comes from. Empty: the calling window's profile.
+	Profile       string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2359,10 +2551,13 @@ func (x *StopRequest) GetProfile() string {
 	return ""
 }
 
+// Asks to try an engine again.
 type RetryRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Profile       string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	Backend       string                 `protobuf:"bytes,2,opt,name=backend,proto3" json:"backend,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Profile the request comes from. Empty: the calling window's profile.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Engine name, as Rung.backend gives it.
+	Backend       string `protobuf:"bytes,2,opt,name=backend,proto3" json:"backend,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2411,9 +2606,11 @@ func (x *RetryRequest) GetBackend() string {
 	return ""
 }
 
+// Asks for the background jobs.
 type JobsRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Profile       string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Profile the request comes from. Empty: the calling window's profile.
+	Profile       string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2455,9 +2652,11 @@ func (x *JobsRequest) GetProfile() string {
 	return ""
 }
 
+// The background jobs.
 type JobsResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Jobs          []*Job                 `protobuf:"bytes,1,rep,name=jobs,proto3" json:"jobs,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Active and recently ended jobs, oldest first.
+	Jobs          []*Job `protobuf:"bytes,1,rep,name=jobs,proto3" json:"jobs,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2499,10 +2698,13 @@ func (x *JobsResponse) GetJobs() []*Job {
 	return nil
 }
 
+// Names a background job.
 type JobRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Profile       string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	Id            string                 `protobuf:"bytes,2,opt,name=id,proto3" json:"id,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Profile the request comes from. Empty: the calling window's profile.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Job ID.
+	Id            string `protobuf:"bytes,2,opt,name=id,proto3" json:"id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2551,16 +2753,148 @@ func (x *JobRequest) GetId() string {
 	return ""
 }
 
+// Asks to pause a running background job.
+type PauseRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Profile the request comes from. Empty: the calling window's profile.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Job ID.
+	Id string `protobuf:"bytes,2,opt,name=id,proto3" json:"id,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,3,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *PauseRequest) Reset() {
+	*x = PauseRequest{}
+	mi := &file_icebath_plugins_llamacpp_v1_llamacpp_proto_msgTypes[34]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PauseRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PauseRequest) ProtoMessage() {}
+
+func (x *PauseRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_llamacpp_v1_llamacpp_proto_msgTypes[34]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PauseRequest.ProtoReflect.Descriptor instead.
+func (*PauseRequest) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_llamacpp_v1_llamacpp_proto_rawDescGZIP(), []int{34}
+}
+
+func (x *PauseRequest) GetProfile() string {
+	if x != nil {
+		return x.Profile
+	}
+	return ""
+}
+
+func (x *PauseRequest) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *PauseRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+// Asks to start a paused or failed background job again.
+type ResumeRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Profile the request comes from, whose settings the resumed job runs with. Empty: the calling window's profile.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Job ID.
+	Id string `protobuf:"bytes,2,opt,name=id,proto3" json:"id,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,3,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ResumeRequest) Reset() {
+	*x = ResumeRequest{}
+	mi := &file_icebath_plugins_llamacpp_v1_llamacpp_proto_msgTypes[35]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ResumeRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ResumeRequest) ProtoMessage() {}
+
+func (x *ResumeRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_llamacpp_v1_llamacpp_proto_msgTypes[35]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ResumeRequest.ProtoReflect.Descriptor instead.
+func (*ResumeRequest) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_llamacpp_v1_llamacpp_proto_rawDescGZIP(), []int{35}
+}
+
+func (x *ResumeRequest) GetProfile() string {
+	if x != nil {
+		return x.Profile
+	}
+	return ""
+}
+
+func (x *ResumeRequest) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *ResumeRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+// A background job a call started or changed.
 type JobResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Job           *Job                   `protobuf:"bytes,1,opt,name=job,proto3" json:"job,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The job as it is once the call returns.
+	Job           *Job `protobuf:"bytes,1,opt,name=job,proto3" json:"job,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *JobResponse) Reset() {
 	*x = JobResponse{}
-	mi := &file_icebath_plugins_llamacpp_v1_llamacpp_proto_msgTypes[34]
+	mi := &file_icebath_plugins_llamacpp_v1_llamacpp_proto_msgTypes[36]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2572,7 +2906,7 @@ func (x *JobResponse) String() string {
 func (*JobResponse) ProtoMessage() {}
 
 func (x *JobResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_llamacpp_v1_llamacpp_proto_msgTypes[34]
+	mi := &file_icebath_plugins_llamacpp_v1_llamacpp_proto_msgTypes[36]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2585,7 +2919,7 @@ func (x *JobResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use JobResponse.ProtoReflect.Descriptor instead.
 func (*JobResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_llamacpp_v1_llamacpp_proto_rawDescGZIP(), []int{34}
+	return file_icebath_plugins_llamacpp_v1_llamacpp_proto_rawDescGZIP(), []int{36}
 }
 
 func (x *JobResponse) GetJob() *Job {
@@ -2595,17 +2929,18 @@ func (x *JobResponse) GetJob() *Job {
 	return nil
 }
 
-// Single-sentence summary of the completed action.
+// The outcome of an action.
 type ActionResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Said          string                 `protobuf:"bytes,1,opt,name=said,proto3" json:"said,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// What the action did, in a sentence.
+	Said          string `protobuf:"bytes,1,opt,name=said,proto3" json:"said,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *ActionResponse) Reset() {
 	*x = ActionResponse{}
-	mi := &file_icebath_plugins_llamacpp_v1_llamacpp_proto_msgTypes[35]
+	mi := &file_icebath_plugins_llamacpp_v1_llamacpp_proto_msgTypes[37]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2617,7 +2952,7 @@ func (x *ActionResponse) String() string {
 func (*ActionResponse) ProtoMessage() {}
 
 func (x *ActionResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_llamacpp_v1_llamacpp_proto_msgTypes[35]
+	mi := &file_icebath_plugins_llamacpp_v1_llamacpp_proto_msgTypes[37]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2630,7 +2965,7 @@ func (x *ActionResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ActionResponse.ProtoReflect.Descriptor instead.
 func (*ActionResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_llamacpp_v1_llamacpp_proto_rawDescGZIP(), []int{35}
+	return file_icebath_plugins_llamacpp_v1_llamacpp_proto_rawDescGZIP(), []int{37}
 }
 
 func (x *ActionResponse) GetSaid() string {
@@ -2644,7 +2979,7 @@ var File_icebath_plugins_llamacpp_v1_llamacpp_proto protoreflect.FileDescriptor
 
 const file_icebath_plugins_llamacpp_v1_llamacpp_proto_rawDesc = "" +
 	"\n" +
-	"*icebath/plugins/llamacpp/v1/llamacpp.proto\x12\x1bicebath.plugins.llamacpp.v1\"+\n" +
+	"*icebath/plugins/llamacpp/v1/llamacpp.proto\x12\x1bicebath.plugins.llamacpp.v1\x1a icebath/options/v1/options.proto\"+\n" +
 	"\x0fOverviewRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\"\xb5\x01\n" +
 	"\x03Gpu\x12\x12\n" +
@@ -2659,7 +2994,7 @@ const file_icebath_plugins_llamacpp_v1_llamacpp_proto_rawDesc = "" +
 	"\aBattery\x12\x18\n" +
 	"\apresent\x18\x01 \x01(\bR\apresent\x12\x18\n" +
 	"\apercent\x18\x02 \x01(\x05R\apercent\x12\x1a\n" +
-	"\bdraining\x18\x03 \x01(\bR\bdraining\"\xa6\x01\n" +
+	"\bdraining\x18\x03 \x01(\bR\bdraining\"\xc0\x01\n" +
 	"\x04Rung\x12\x18\n" +
 	"\abackend\x18\x01 \x01(\tR\abackend\x12\x14\n" +
 	"\x05title\x18\x02 \x01(\tR\x05title\x12\x14\n" +
@@ -2667,7 +3002,8 @@ const file_icebath_plugins_llamacpp_v1_llamacpp_proto_rawDesc = "" +
 	"\x03why\x18\x04 \x01(\tR\x03why\x12\x10\n" +
 	"\x03out\x18\x05 \x01(\bR\x03out\x12\x1c\n" +
 	"\tinstalled\x18\x06 \x01(\tR\tinstalled\x12\x16\n" +
-	"\x06failed\x18\a \x01(\tR\x06failed\"\xf7\x01\n" +
+	"\x06failed\x18\a \x01(\tR\x06failed\x12\x18\n" +
+	"\apackage\x18\b \x01(\tR\apackage\"\xf7\x01\n" +
 	"\x06Server\x12\x18\n" +
 	"\arunning\x18\x01 \x01(\bR\arunning\x12\x10\n" +
 	"\x03pid\x18\x02 \x01(\x05R\x03pid\x12\x12\n" +
@@ -2709,7 +3045,7 @@ const file_icebath_plugins_llamacpp_v1_llamacpp_proto_rawDesc = "" +
 	" \x01(\bR\x06thinks\x12\x12\n" +
 	"\x04sees\x18\v \x01(\bR\x04sees\x12\x18\n" +
 	"\aproblem\x18\f \x01(\tR\aproblem\x12\x14\n" +
-	"\x05entry\x18\r \x01(\tR\x05entry\"\xee\x02\n" +
+	"\x05entry\x18\r \x01(\tR\x05entry\"\x8c\x03\n" +
 	"\x03Job\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04kind\x18\x02 \x01(\tR\x04kind\x12\x14\n" +
@@ -2727,7 +3063,8 @@ const file_icebath_plugins_llamacpp_v1_llamacpp_proto_rawDesc = "" +
 	"\fstarted_unix\x18\r \x01(\x03R\vstartedUnix\x12\x1d\n" +
 	"\n" +
 	"ended_unix\x18\x0e \x01(\x03R\tendedUnix\x12\x1a\n" +
-	"\bpausable\x18\x0f \x01(\bR\bpausable\"\xd9\x06\n" +
+	"\bpausable\x18\x0f \x01(\bR\bpausable\x12\x1c\n" +
+	"\tresumable\x18\x10 \x01(\bR\tresumable\"\xd9\x06\n" +
 	"\x10OverviewResponse\x124\n" +
 	"\x04gpus\x18\x01 \x03(\v2 .icebath.plugins.llamacpp.v1.GpuR\x04gpus\x12!\n" +
 	"\fmemory_total\x18\x02 \x01(\x03R\vmemoryTotal\x12)\n" +
@@ -2756,7 +3093,7 @@ const file_icebath_plugins_llamacpp_v1_llamacpp_proto_rawDesc = "" +
 	"\x04jobs\x18\x15 \x03(\v2 .icebath.plugins.llamacpp.v1.JobR\x04jobs\x12\x18\n" +
 	"\aunready\x18\x16 \x01(\tR\aunready\"*\n" +
 	"\x0eCatalogRequest\x12\x18\n" +
-	"\aprofile\x18\x01 \x01(\tR\aprofile\"\x95\x03\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\"\x8a\x03\n" +
 	"\x03Fit\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12 \n" +
@@ -2776,8 +3113,7 @@ const file_icebath_plugins_llamacpp_v1_llamacpp_proto_rawDesc = "" +
 	"downloaded\x18\x0e \x01(\tR\n" +
 	"downloaded\x12\x14\n" +
 	"\x05needs\x18\x0f \x01(\tR\x05needs\x12\x12\n" +
-	"\x04sees\x18\x10 \x01(\bR\x04sees\x12\x18\n" +
-	"\aquality\x18\x11 \x01(\x05R\aquality\"G\n" +
+	"\x04sees\x18\x10 \x01(\bR\x04seesJ\x04\b\x11\x10\x12R\aquality\"G\n" +
 	"\x0fCatalogResponse\x124\n" +
 	"\x04fits\x18\x01 \x03(\v2 .icebath.plugins.llamacpp.v1.FitR\x04fits\"*\n" +
 	"\x0eRefreshRequest\x12\x18\n" +
@@ -2821,22 +3157,32 @@ const file_icebath_plugins_llamacpp_v1_llamacpp_proto_rawDesc = "" +
 	"\x05keyed\x18\x06 \x01(\bR\x05keyed\x12\x1a\n" +
 	"\bprovider\x18\a \x01(\tR\bprovider\"O\n" +
 	"\x0fServersResponse\x12<\n" +
-	"\aservers\x18\x01 \x03(\v2\".icebath.plugins.llamacpp.v1.OtherR\aservers\"@\n" +
+	"\aservers\x18\x01 \x03(\v2\".icebath.plugins.llamacpp.v1.OtherR\aservers\"_\n" +
 	"\x10AddServerRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x12\n" +
-	"\x04port\x18\x02 \x01(\x05R\x04port\"*\n" +
+	"\x04port\x18\x02 \x01(\x05R\x04port\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x03 \x01(\tR\trequestId\"I\n" +
 	"\x0eInstallRequest\x12\x18\n" +
-	"\aprofile\x18\x01 \x01(\tR\aprofile\"k\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x02 \x01(\tR\trequestId\"\x8a\x01\n" +
 	"\x0fDownloadRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x14\n" +
 	"\x05entry\x18\x02 \x01(\tR\x05entry\x12\x12\n" +
 	"\x04repo\x18\x03 \x01(\tR\x04repo\x12\x14\n" +
-	"\x05paths\x18\x04 \x03(\tR\x05paths\">\n" +
+	"\x05paths\x18\x04 \x03(\tR\x05paths\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x05 \x01(\tR\trequestId\"]\n" +
 	"\fModelRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x14\n" +
-	"\x05model\x18\x02 \x01(\tR\x05model\"(\n" +
+	"\x05model\x18\x02 \x01(\tR\x05model\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x03 \x01(\tR\trequestId\"G\n" +
 	"\fStartRequest\x12\x18\n" +
-	"\aprofile\x18\x01 \x01(\tR\aprofile\"'\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x02 \x01(\tR\trequestId\"'\n" +
 	"\vStopRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\"B\n" +
 	"\fRetryRequest\x12\x18\n" +
@@ -2849,33 +3195,48 @@ const file_icebath_plugins_llamacpp_v1_llamacpp_proto_rawDesc = "" +
 	"\n" +
 	"JobRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x0e\n" +
-	"\x02id\x18\x02 \x01(\tR\x02id\"A\n" +
+	"\x02id\x18\x02 \x01(\tR\x02id\"W\n" +
+	"\fPauseRequest\x12\x18\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x0e\n" +
+	"\x02id\x18\x02 \x01(\tR\x02id\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x03 \x01(\tR\trequestId\"X\n" +
+	"\rResumeRequest\x12\x18\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x0e\n" +
+	"\x02id\x18\x02 \x01(\tR\x02id\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x03 \x01(\tR\trequestId\"A\n" +
 	"\vJobResponse\x122\n" +
 	"\x03job\x18\x01 \x01(\v2 .icebath.plugins.llamacpp.v1.JobR\x03job\"$\n" +
 	"\x0eActionResponse\x12\x12\n" +
-	"\x04said\x18\x01 \x01(\tR\x04said2\x9d\x10\n" +
-	"\x12LocalModelsService\x12g\n" +
-	"\bOverview\x12,.icebath.plugins.llamacpp.v1.OverviewRequest\x1a-.icebath.plugins.llamacpp.v1.OverviewResponse\x12d\n" +
-	"\aCatalog\x12+.icebath.plugins.llamacpp.v1.CatalogRequest\x1a,.icebath.plugins.llamacpp.v1.CatalogResponse\x12c\n" +
-	"\aRefresh\x12+.icebath.plugins.llamacpp.v1.RefreshRequest\x1a+.icebath.plugins.llamacpp.v1.ActionResponse\x12a\n" +
-	"\x06Search\x12*.icebath.plugins.llamacpp.v1.SearchRequest\x1a+.icebath.plugins.llamacpp.v1.SearchResponse\x12^\n" +
-	"\x05Files\x12).icebath.plugins.llamacpp.v1.FilesRequest\x1a*.icebath.plugins.llamacpp.v1.FilesResponse\x12d\n" +
-	"\aLicense\x12+.icebath.plugins.llamacpp.v1.LicenseRequest\x1a,.icebath.plugins.llamacpp.v1.LicenseResponse\x12d\n" +
-	"\aServers\x12+.icebath.plugins.llamacpp.v1.ServersRequest\x1a,.icebath.plugins.llamacpp.v1.ServersResponse\x12g\n" +
-	"\tAddServer\x12-.icebath.plugins.llamacpp.v1.AddServerRequest\x1a+.icebath.plugins.llamacpp.v1.ActionResponse\x12`\n" +
-	"\aInstall\x12+.icebath.plugins.llamacpp.v1.InstallRequest\x1a(.icebath.plugins.llamacpp.v1.JobResponse\x12b\n" +
-	"\bDownload\x12,.icebath.plugins.llamacpp.v1.DownloadRequest\x1a(.icebath.plugins.llamacpp.v1.JobResponse\x12Z\n" +
-	"\x03Use\x12).icebath.plugins.llamacpp.v1.ModelRequest\x1a(.icebath.plugins.llamacpp.v1.JobResponse\x12`\n" +
-	"\x06Choose\x12).icebath.plugins.llamacpp.v1.ModelRequest\x1a+.icebath.plugins.llamacpp.v1.ActionResponse\x12\\\n" +
-	"\x05Check\x12).icebath.plugins.llamacpp.v1.ModelRequest\x1a(.icebath.plugins.llamacpp.v1.JobResponse\x12[\n" +
-	"\x04Load\x12).icebath.plugins.llamacpp.v1.ModelRequest\x1a(.icebath.plugins.llamacpp.v1.JobResponse\x12`\n" +
-	"\x06Unload\x12).icebath.plugins.llamacpp.v1.ModelRequest\x1a+.icebath.plugins.llamacpp.v1.ActionResponse\x12`\n" +
-	"\x06Delete\x12).icebath.plugins.llamacpp.v1.ModelRequest\x1a+.icebath.plugins.llamacpp.v1.ActionResponse\x12\\\n" +
-	"\x05Start\x12).icebath.plugins.llamacpp.v1.StartRequest\x1a(.icebath.plugins.llamacpp.v1.JobResponse\x12]\n" +
-	"\x04Stop\x12(.icebath.plugins.llamacpp.v1.StopRequest\x1a+.icebath.plugins.llamacpp.v1.ActionResponse\x12_\n" +
-	"\x05Retry\x12).icebath.plugins.llamacpp.v1.RetryRequest\x1a+.icebath.plugins.llamacpp.v1.ActionResponse\x12[\n" +
-	"\x04Jobs\x12(.icebath.plugins.llamacpp.v1.JobsRequest\x1a).icebath.plugins.llamacpp.v1.JobsResponse\x12]\n" +
-	"\x05Pause\x12'.icebath.plugins.llamacpp.v1.JobRequest\x1a+.icebath.plugins.llamacpp.v1.ActionResponseB\x8f\x02\n" +
+	"\x04said\x18\x01 \x01(\tR\x04said2\xd1\x15\n" +
+	"\x12LocalModelsService\x12p\n" +
+	"\bOverview\x12,.icebath.plugins.llamacpp.v1.OverviewRequest\x1a-.icebath.plugins.llamacpp.v1.OverviewResponse\"\a\xa0\xbb\x18\x02\x90\x02\x01\x12s\n" +
+	"\rWatchOverview\x12,.icebath.plugins.llamacpp.v1.OverviewRequest\x1a-.icebath.plugins.llamacpp.v1.OverviewResponse\"\x03\x90\x02\x010\x01\x12m\n" +
+	"\aCatalog\x12+.icebath.plugins.llamacpp.v1.CatalogRequest\x1a,.icebath.plugins.llamacpp.v1.CatalogResponse\"\a\xa0\xbb\x18\x02\x90\x02\x01\x12p\n" +
+	"\fWatchCatalog\x12+.icebath.plugins.llamacpp.v1.CatalogRequest\x1a,.icebath.plugins.llamacpp.v1.CatalogResponse\"\x03\x90\x02\x010\x01\x12l\n" +
+	"\aRefresh\x12+.icebath.plugins.llamacpp.v1.RefreshRequest\x1a+.icebath.plugins.llamacpp.v1.ActionResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12j\n" +
+	"\x06Search\x12*.icebath.plugins.llamacpp.v1.SearchRequest\x1a+.icebath.plugins.llamacpp.v1.SearchResponse\"\a\xa0\xbb\x18\x02\x90\x02\x01\x12g\n" +
+	"\x05Files\x12).icebath.plugins.llamacpp.v1.FilesRequest\x1a*.icebath.plugins.llamacpp.v1.FilesResponse\"\a\xa0\xbb\x18\x02\x90\x02\x01\x12m\n" +
+	"\aLicense\x12+.icebath.plugins.llamacpp.v1.LicenseRequest\x1a,.icebath.plugins.llamacpp.v1.LicenseResponse\"\a\xa0\xbb\x18\x02\x90\x02\x01\x12m\n" +
+	"\aServers\x12+.icebath.plugins.llamacpp.v1.ServersRequest\x1a,.icebath.plugins.llamacpp.v1.ServersResponse\"\a\xa0\xbb\x18\x02\x90\x02\x01\x12p\n" +
+	"\tAddServer\x12-.icebath.plugins.llamacpp.v1.AddServerRequest\x1a+.icebath.plugins.llamacpp.v1.ActionResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12e\n" +
+	"\aInstall\x12+.icebath.plugins.llamacpp.v1.InstallRequest\x1a(.icebath.plugins.llamacpp.v1.JobResponse\"\x03\x90\x02\x02\x12g\n" +
+	"\bDownload\x12,.icebath.plugins.llamacpp.v1.DownloadRequest\x1a(.icebath.plugins.llamacpp.v1.JobResponse\"\x03\x90\x02\x02\x12c\n" +
+	"\x03Use\x12).icebath.plugins.llamacpp.v1.ModelRequest\x1a(.icebath.plugins.llamacpp.v1.JobResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12i\n" +
+	"\x06Choose\x12).icebath.plugins.llamacpp.v1.ModelRequest\x1a+.icebath.plugins.llamacpp.v1.ActionResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12a\n" +
+	"\x05Check\x12).icebath.plugins.llamacpp.v1.ModelRequest\x1a(.icebath.plugins.llamacpp.v1.JobResponse\"\x03\x90\x02\x02\x12`\n" +
+	"\x04Load\x12).icebath.plugins.llamacpp.v1.ModelRequest\x1a(.icebath.plugins.llamacpp.v1.JobResponse\"\x03\x90\x02\x02\x12i\n" +
+	"\x06Unload\x12).icebath.plugins.llamacpp.v1.ModelRequest\x1a+.icebath.plugins.llamacpp.v1.ActionResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12i\n" +
+	"\x06Delete\x12).icebath.plugins.llamacpp.v1.ModelRequest\x1a+.icebath.plugins.llamacpp.v1.ActionResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12a\n" +
+	"\x05Start\x12).icebath.plugins.llamacpp.v1.StartRequest\x1a(.icebath.plugins.llamacpp.v1.JobResponse\"\x03\x90\x02\x02\x12f\n" +
+	"\x04Stop\x12(.icebath.plugins.llamacpp.v1.StopRequest\x1a+.icebath.plugins.llamacpp.v1.ActionResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12d\n" +
+	"\x05Retry\x12).icebath.plugins.llamacpp.v1.RetryRequest\x1a+.icebath.plugins.llamacpp.v1.ActionResponse\"\x03\x90\x02\x02\x12`\n" +
+	"\x04Jobs\x12(.icebath.plugins.llamacpp.v1.JobsRequest\x1a).icebath.plugins.llamacpp.v1.JobsResponse\"\x03\x90\x02\x01\x12Z\n" +
+	"\x06Follow\x12'.icebath.plugins.llamacpp.v1.JobRequest\x1a .icebath.plugins.llamacpp.v1.Job\"\x03\x90\x02\x010\x01\x12g\n" +
+	"\tWatchJobs\x12(.icebath.plugins.llamacpp.v1.JobsRequest\x1a).icebath.plugins.llamacpp.v1.JobsResponse\"\x03\x90\x02\x010\x01\x12d\n" +
+	"\x05Pause\x12).icebath.plugins.llamacpp.v1.PauseRequest\x1a+.icebath.plugins.llamacpp.v1.ActionResponse\"\x03\x90\x02\x02\x12g\n" +
+	"\x06Resume\x12*.icebath.plugins.llamacpp.v1.ResumeRequest\x1a(.icebath.plugins.llamacpp.v1.JobResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02B\x8f\x02\n" +
 	"\x1fcom.icebath.plugins.llamacpp.v1B\rLlamacppProtoP\x01ZNgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/llamacpp/v1;llamacppv1\xa2\x02\x03IPL\xaa\x02\x1bIcebath.Plugins.Llamacpp.V1\xca\x02\x1bIcebath\\Plugins\\Llamacpp\\V1\xe2\x02'Icebath\\Plugins\\Llamacpp\\V1\\GPBMetadata\xea\x02\x1eIcebath::Plugins::Llamacpp::V1b\x06proto3"
 
 var (
@@ -2890,7 +3251,7 @@ func file_icebath_plugins_llamacpp_v1_llamacpp_proto_rawDescGZIP() []byte {
 	return file_icebath_plugins_llamacpp_v1_llamacpp_proto_rawDescData
 }
 
-var file_icebath_plugins_llamacpp_v1_llamacpp_proto_msgTypes = make([]protoimpl.MessageInfo, 36)
+var file_icebath_plugins_llamacpp_v1_llamacpp_proto_msgTypes = make([]protoimpl.MessageInfo, 38)
 var file_icebath_plugins_llamacpp_v1_llamacpp_proto_goTypes = []any{
 	(*OverviewRequest)(nil),  // 0: icebath.plugins.llamacpp.v1.OverviewRequest
 	(*Gpu)(nil),              // 1: icebath.plugins.llamacpp.v1.Gpu
@@ -2926,8 +3287,10 @@ var file_icebath_plugins_llamacpp_v1_llamacpp_proto_goTypes = []any{
 	(*JobsRequest)(nil),      // 31: icebath.plugins.llamacpp.v1.JobsRequest
 	(*JobsResponse)(nil),     // 32: icebath.plugins.llamacpp.v1.JobsResponse
 	(*JobRequest)(nil),       // 33: icebath.plugins.llamacpp.v1.JobRequest
-	(*JobResponse)(nil),      // 34: icebath.plugins.llamacpp.v1.JobResponse
-	(*ActionResponse)(nil),   // 35: icebath.plugins.llamacpp.v1.ActionResponse
+	(*PauseRequest)(nil),     // 34: icebath.plugins.llamacpp.v1.PauseRequest
+	(*ResumeRequest)(nil),    // 35: icebath.plugins.llamacpp.v1.ResumeRequest
+	(*JobResponse)(nil),      // 36: icebath.plugins.llamacpp.v1.JobResponse
+	(*ActionResponse)(nil),   // 37: icebath.plugins.llamacpp.v1.ActionResponse
 }
 var file_icebath_plugins_llamacpp_v1_llamacpp_proto_depIdxs = []int32{
 	1,  // 0: icebath.plugins.llamacpp.v1.OverviewResponse.gpus:type_name -> icebath.plugins.llamacpp.v1.Gpu
@@ -2944,49 +3307,59 @@ var file_icebath_plugins_llamacpp_v1_llamacpp_proto_depIdxs = []int32{
 	7,  // 11: icebath.plugins.llamacpp.v1.JobsResponse.jobs:type_name -> icebath.plugins.llamacpp.v1.Job
 	7,  // 12: icebath.plugins.llamacpp.v1.JobResponse.job:type_name -> icebath.plugins.llamacpp.v1.Job
 	0,  // 13: icebath.plugins.llamacpp.v1.LocalModelsService.Overview:input_type -> icebath.plugins.llamacpp.v1.OverviewRequest
-	9,  // 14: icebath.plugins.llamacpp.v1.LocalModelsService.Catalog:input_type -> icebath.plugins.llamacpp.v1.CatalogRequest
-	12, // 15: icebath.plugins.llamacpp.v1.LocalModelsService.Refresh:input_type -> icebath.plugins.llamacpp.v1.RefreshRequest
-	13, // 16: icebath.plugins.llamacpp.v1.LocalModelsService.Search:input_type -> icebath.plugins.llamacpp.v1.SearchRequest
-	16, // 17: icebath.plugins.llamacpp.v1.LocalModelsService.Files:input_type -> icebath.plugins.llamacpp.v1.FilesRequest
-	19, // 18: icebath.plugins.llamacpp.v1.LocalModelsService.License:input_type -> icebath.plugins.llamacpp.v1.LicenseRequest
-	21, // 19: icebath.plugins.llamacpp.v1.LocalModelsService.Servers:input_type -> icebath.plugins.llamacpp.v1.ServersRequest
-	24, // 20: icebath.plugins.llamacpp.v1.LocalModelsService.AddServer:input_type -> icebath.plugins.llamacpp.v1.AddServerRequest
-	25, // 21: icebath.plugins.llamacpp.v1.LocalModelsService.Install:input_type -> icebath.plugins.llamacpp.v1.InstallRequest
-	26, // 22: icebath.plugins.llamacpp.v1.LocalModelsService.Download:input_type -> icebath.plugins.llamacpp.v1.DownloadRequest
-	27, // 23: icebath.plugins.llamacpp.v1.LocalModelsService.Use:input_type -> icebath.plugins.llamacpp.v1.ModelRequest
-	27, // 24: icebath.plugins.llamacpp.v1.LocalModelsService.Choose:input_type -> icebath.plugins.llamacpp.v1.ModelRequest
-	27, // 25: icebath.plugins.llamacpp.v1.LocalModelsService.Check:input_type -> icebath.plugins.llamacpp.v1.ModelRequest
-	27, // 26: icebath.plugins.llamacpp.v1.LocalModelsService.Load:input_type -> icebath.plugins.llamacpp.v1.ModelRequest
-	27, // 27: icebath.plugins.llamacpp.v1.LocalModelsService.Unload:input_type -> icebath.plugins.llamacpp.v1.ModelRequest
-	27, // 28: icebath.plugins.llamacpp.v1.LocalModelsService.Delete:input_type -> icebath.plugins.llamacpp.v1.ModelRequest
-	28, // 29: icebath.plugins.llamacpp.v1.LocalModelsService.Start:input_type -> icebath.plugins.llamacpp.v1.StartRequest
-	29, // 30: icebath.plugins.llamacpp.v1.LocalModelsService.Stop:input_type -> icebath.plugins.llamacpp.v1.StopRequest
-	30, // 31: icebath.plugins.llamacpp.v1.LocalModelsService.Retry:input_type -> icebath.plugins.llamacpp.v1.RetryRequest
-	31, // 32: icebath.plugins.llamacpp.v1.LocalModelsService.Jobs:input_type -> icebath.plugins.llamacpp.v1.JobsRequest
-	33, // 33: icebath.plugins.llamacpp.v1.LocalModelsService.Pause:input_type -> icebath.plugins.llamacpp.v1.JobRequest
-	8,  // 34: icebath.plugins.llamacpp.v1.LocalModelsService.Overview:output_type -> icebath.plugins.llamacpp.v1.OverviewResponse
-	11, // 35: icebath.plugins.llamacpp.v1.LocalModelsService.Catalog:output_type -> icebath.plugins.llamacpp.v1.CatalogResponse
-	35, // 36: icebath.plugins.llamacpp.v1.LocalModelsService.Refresh:output_type -> icebath.plugins.llamacpp.v1.ActionResponse
-	15, // 37: icebath.plugins.llamacpp.v1.LocalModelsService.Search:output_type -> icebath.plugins.llamacpp.v1.SearchResponse
-	18, // 38: icebath.plugins.llamacpp.v1.LocalModelsService.Files:output_type -> icebath.plugins.llamacpp.v1.FilesResponse
-	20, // 39: icebath.plugins.llamacpp.v1.LocalModelsService.License:output_type -> icebath.plugins.llamacpp.v1.LicenseResponse
-	23, // 40: icebath.plugins.llamacpp.v1.LocalModelsService.Servers:output_type -> icebath.plugins.llamacpp.v1.ServersResponse
-	35, // 41: icebath.plugins.llamacpp.v1.LocalModelsService.AddServer:output_type -> icebath.plugins.llamacpp.v1.ActionResponse
-	34, // 42: icebath.plugins.llamacpp.v1.LocalModelsService.Install:output_type -> icebath.plugins.llamacpp.v1.JobResponse
-	34, // 43: icebath.plugins.llamacpp.v1.LocalModelsService.Download:output_type -> icebath.plugins.llamacpp.v1.JobResponse
-	34, // 44: icebath.plugins.llamacpp.v1.LocalModelsService.Use:output_type -> icebath.plugins.llamacpp.v1.JobResponse
-	35, // 45: icebath.plugins.llamacpp.v1.LocalModelsService.Choose:output_type -> icebath.plugins.llamacpp.v1.ActionResponse
-	34, // 46: icebath.plugins.llamacpp.v1.LocalModelsService.Check:output_type -> icebath.plugins.llamacpp.v1.JobResponse
-	34, // 47: icebath.plugins.llamacpp.v1.LocalModelsService.Load:output_type -> icebath.plugins.llamacpp.v1.JobResponse
-	35, // 48: icebath.plugins.llamacpp.v1.LocalModelsService.Unload:output_type -> icebath.plugins.llamacpp.v1.ActionResponse
-	35, // 49: icebath.plugins.llamacpp.v1.LocalModelsService.Delete:output_type -> icebath.plugins.llamacpp.v1.ActionResponse
-	34, // 50: icebath.plugins.llamacpp.v1.LocalModelsService.Start:output_type -> icebath.plugins.llamacpp.v1.JobResponse
-	35, // 51: icebath.plugins.llamacpp.v1.LocalModelsService.Stop:output_type -> icebath.plugins.llamacpp.v1.ActionResponse
-	35, // 52: icebath.plugins.llamacpp.v1.LocalModelsService.Retry:output_type -> icebath.plugins.llamacpp.v1.ActionResponse
-	32, // 53: icebath.plugins.llamacpp.v1.LocalModelsService.Jobs:output_type -> icebath.plugins.llamacpp.v1.JobsResponse
-	35, // 54: icebath.plugins.llamacpp.v1.LocalModelsService.Pause:output_type -> icebath.plugins.llamacpp.v1.ActionResponse
-	34, // [34:55] is the sub-list for method output_type
-	13, // [13:34] is the sub-list for method input_type
+	0,  // 14: icebath.plugins.llamacpp.v1.LocalModelsService.WatchOverview:input_type -> icebath.plugins.llamacpp.v1.OverviewRequest
+	9,  // 15: icebath.plugins.llamacpp.v1.LocalModelsService.Catalog:input_type -> icebath.plugins.llamacpp.v1.CatalogRequest
+	9,  // 16: icebath.plugins.llamacpp.v1.LocalModelsService.WatchCatalog:input_type -> icebath.plugins.llamacpp.v1.CatalogRequest
+	12, // 17: icebath.plugins.llamacpp.v1.LocalModelsService.Refresh:input_type -> icebath.plugins.llamacpp.v1.RefreshRequest
+	13, // 18: icebath.plugins.llamacpp.v1.LocalModelsService.Search:input_type -> icebath.plugins.llamacpp.v1.SearchRequest
+	16, // 19: icebath.plugins.llamacpp.v1.LocalModelsService.Files:input_type -> icebath.plugins.llamacpp.v1.FilesRequest
+	19, // 20: icebath.plugins.llamacpp.v1.LocalModelsService.License:input_type -> icebath.plugins.llamacpp.v1.LicenseRequest
+	21, // 21: icebath.plugins.llamacpp.v1.LocalModelsService.Servers:input_type -> icebath.plugins.llamacpp.v1.ServersRequest
+	24, // 22: icebath.plugins.llamacpp.v1.LocalModelsService.AddServer:input_type -> icebath.plugins.llamacpp.v1.AddServerRequest
+	25, // 23: icebath.plugins.llamacpp.v1.LocalModelsService.Install:input_type -> icebath.plugins.llamacpp.v1.InstallRequest
+	26, // 24: icebath.plugins.llamacpp.v1.LocalModelsService.Download:input_type -> icebath.plugins.llamacpp.v1.DownloadRequest
+	27, // 25: icebath.plugins.llamacpp.v1.LocalModelsService.Use:input_type -> icebath.plugins.llamacpp.v1.ModelRequest
+	27, // 26: icebath.plugins.llamacpp.v1.LocalModelsService.Choose:input_type -> icebath.plugins.llamacpp.v1.ModelRequest
+	27, // 27: icebath.plugins.llamacpp.v1.LocalModelsService.Check:input_type -> icebath.plugins.llamacpp.v1.ModelRequest
+	27, // 28: icebath.plugins.llamacpp.v1.LocalModelsService.Load:input_type -> icebath.plugins.llamacpp.v1.ModelRequest
+	27, // 29: icebath.plugins.llamacpp.v1.LocalModelsService.Unload:input_type -> icebath.plugins.llamacpp.v1.ModelRequest
+	27, // 30: icebath.plugins.llamacpp.v1.LocalModelsService.Delete:input_type -> icebath.plugins.llamacpp.v1.ModelRequest
+	28, // 31: icebath.plugins.llamacpp.v1.LocalModelsService.Start:input_type -> icebath.plugins.llamacpp.v1.StartRequest
+	29, // 32: icebath.plugins.llamacpp.v1.LocalModelsService.Stop:input_type -> icebath.plugins.llamacpp.v1.StopRequest
+	30, // 33: icebath.plugins.llamacpp.v1.LocalModelsService.Retry:input_type -> icebath.plugins.llamacpp.v1.RetryRequest
+	31, // 34: icebath.plugins.llamacpp.v1.LocalModelsService.Jobs:input_type -> icebath.plugins.llamacpp.v1.JobsRequest
+	33, // 35: icebath.plugins.llamacpp.v1.LocalModelsService.Follow:input_type -> icebath.plugins.llamacpp.v1.JobRequest
+	31, // 36: icebath.plugins.llamacpp.v1.LocalModelsService.WatchJobs:input_type -> icebath.plugins.llamacpp.v1.JobsRequest
+	34, // 37: icebath.plugins.llamacpp.v1.LocalModelsService.Pause:input_type -> icebath.plugins.llamacpp.v1.PauseRequest
+	35, // 38: icebath.plugins.llamacpp.v1.LocalModelsService.Resume:input_type -> icebath.plugins.llamacpp.v1.ResumeRequest
+	8,  // 39: icebath.plugins.llamacpp.v1.LocalModelsService.Overview:output_type -> icebath.plugins.llamacpp.v1.OverviewResponse
+	8,  // 40: icebath.plugins.llamacpp.v1.LocalModelsService.WatchOverview:output_type -> icebath.plugins.llamacpp.v1.OverviewResponse
+	11, // 41: icebath.plugins.llamacpp.v1.LocalModelsService.Catalog:output_type -> icebath.plugins.llamacpp.v1.CatalogResponse
+	11, // 42: icebath.plugins.llamacpp.v1.LocalModelsService.WatchCatalog:output_type -> icebath.plugins.llamacpp.v1.CatalogResponse
+	37, // 43: icebath.plugins.llamacpp.v1.LocalModelsService.Refresh:output_type -> icebath.plugins.llamacpp.v1.ActionResponse
+	15, // 44: icebath.plugins.llamacpp.v1.LocalModelsService.Search:output_type -> icebath.plugins.llamacpp.v1.SearchResponse
+	18, // 45: icebath.plugins.llamacpp.v1.LocalModelsService.Files:output_type -> icebath.plugins.llamacpp.v1.FilesResponse
+	20, // 46: icebath.plugins.llamacpp.v1.LocalModelsService.License:output_type -> icebath.plugins.llamacpp.v1.LicenseResponse
+	23, // 47: icebath.plugins.llamacpp.v1.LocalModelsService.Servers:output_type -> icebath.plugins.llamacpp.v1.ServersResponse
+	37, // 48: icebath.plugins.llamacpp.v1.LocalModelsService.AddServer:output_type -> icebath.plugins.llamacpp.v1.ActionResponse
+	36, // 49: icebath.plugins.llamacpp.v1.LocalModelsService.Install:output_type -> icebath.plugins.llamacpp.v1.JobResponse
+	36, // 50: icebath.plugins.llamacpp.v1.LocalModelsService.Download:output_type -> icebath.plugins.llamacpp.v1.JobResponse
+	36, // 51: icebath.plugins.llamacpp.v1.LocalModelsService.Use:output_type -> icebath.plugins.llamacpp.v1.JobResponse
+	37, // 52: icebath.plugins.llamacpp.v1.LocalModelsService.Choose:output_type -> icebath.plugins.llamacpp.v1.ActionResponse
+	36, // 53: icebath.plugins.llamacpp.v1.LocalModelsService.Check:output_type -> icebath.plugins.llamacpp.v1.JobResponse
+	36, // 54: icebath.plugins.llamacpp.v1.LocalModelsService.Load:output_type -> icebath.plugins.llamacpp.v1.JobResponse
+	37, // 55: icebath.plugins.llamacpp.v1.LocalModelsService.Unload:output_type -> icebath.plugins.llamacpp.v1.ActionResponse
+	37, // 56: icebath.plugins.llamacpp.v1.LocalModelsService.Delete:output_type -> icebath.plugins.llamacpp.v1.ActionResponse
+	36, // 57: icebath.plugins.llamacpp.v1.LocalModelsService.Start:output_type -> icebath.plugins.llamacpp.v1.JobResponse
+	37, // 58: icebath.plugins.llamacpp.v1.LocalModelsService.Stop:output_type -> icebath.plugins.llamacpp.v1.ActionResponse
+	37, // 59: icebath.plugins.llamacpp.v1.LocalModelsService.Retry:output_type -> icebath.plugins.llamacpp.v1.ActionResponse
+	32, // 60: icebath.plugins.llamacpp.v1.LocalModelsService.Jobs:output_type -> icebath.plugins.llamacpp.v1.JobsResponse
+	7,  // 61: icebath.plugins.llamacpp.v1.LocalModelsService.Follow:output_type -> icebath.plugins.llamacpp.v1.Job
+	32, // 62: icebath.plugins.llamacpp.v1.LocalModelsService.WatchJobs:output_type -> icebath.plugins.llamacpp.v1.JobsResponse
+	37, // 63: icebath.plugins.llamacpp.v1.LocalModelsService.Pause:output_type -> icebath.plugins.llamacpp.v1.ActionResponse
+	36, // 64: icebath.plugins.llamacpp.v1.LocalModelsService.Resume:output_type -> icebath.plugins.llamacpp.v1.JobResponse
+	39, // [39:65] is the sub-list for method output_type
+	13, // [13:39] is the sub-list for method input_type
 	13, // [13:13] is the sub-list for extension type_name
 	13, // [13:13] is the sub-list for extension extendee
 	0,  // [0:13] is the sub-list for field type_name
@@ -3003,7 +3376,7 @@ func file_icebath_plugins_llamacpp_v1_llamacpp_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_icebath_plugins_llamacpp_v1_llamacpp_proto_rawDesc), len(file_icebath_plugins_llamacpp_v1_llamacpp_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   36,
+			NumMessages:   38,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

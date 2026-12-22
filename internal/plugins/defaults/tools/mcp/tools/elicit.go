@@ -29,8 +29,8 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/mcp"
 	"github.com/nickheyer/icebath/v2/internal/tools"
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
+	"github.com/nickheyer/icebath/v2/pkg/safetext"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
-	"github.com/nickheyer/icebath/v2/pkg/term"
 )
 
 const (
@@ -79,7 +79,7 @@ func (e *elicitor) Elicit(ctx context.Context, params *mcp.ElicitParams) (*mcp.E
 		e.count("errors")
 		return nil, &mcp.RPCError{Code: mcp.CodeInvalidParams, Message: fmt.Sprintf("Invalid params: elicitation mode %q is neither form nor url", params.Mode)}
 	}
-	message := cmp.Or(term.StripTags(params.Message), fmt.Sprintf("MCP server %s requests your approval.", name))
+	message := cmp.Or(safetext.StripTags(params.Message), fmt.Sprintf("MCP server %s requests your approval.", name))
 	log.Info().Str("server", name).Str("prompt", strs.Head(mcp.Redact(message), 200)).Msg("MCP server elicitation request")
 	if props, _ := params.RequestedSchema["properties"].(map[string]any); len(props) > 0 {
 		fields, failure := formFields(params)
@@ -160,12 +160,12 @@ func summary(params *mcp.ElicitParams, server string) string {
 	var lines []string
 	for _, name := range order(props, params.Order) {
 		spec, _ := props[name].(map[string]any)
-		line := "  - " + term.StripTags(name)
+		line := "  - " + safetext.StripTags(name)
 		if kind := shownValue(spec["type"]); kind != "" {
-			line += " (" + term.StripTags(kind) + ")"
+			line += " (" + safetext.StripTags(kind) + ")"
 		}
 		if about := shownValue(spec["description"]); about != "" {
-			line += ": " + term.StripTags(about)
+			line += ": " + safetext.StripTags(about)
 		}
 		lines = append(lines, line)
 	}
@@ -295,7 +295,7 @@ func formFields(params *mcp.ElicitParams) ([]*formField, *mcp.RPCError) {
 		case "string", "number", "integer":
 			if enum, ok := spec["enum"].([]any); ok {
 				for _, v := range enum {
-					f.choices, f.consts = append(f.choices, term.StripTags(fmt.Sprint(v))), append(f.consts, v)
+					f.choices, f.consts = append(f.choices, safetext.StripTags(fmt.Sprint(v))), append(f.consts, v)
 				}
 			} else if one, ok := spec["oneOf"].([]any); ok {
 				f.choices, f.consts = titled(one)
@@ -306,7 +306,7 @@ func formFields(params *mcp.ElicitParams) ([]*formField, *mcp.RPCError) {
 			items, _ := spec["items"].(map[string]any)
 			if enum, ok := items["enum"].([]any); ok {
 				for _, v := range enum {
-					f.choices, f.consts = append(f.choices, term.StripTags(fmt.Sprint(v))), append(f.consts, v)
+					f.choices, f.consts = append(f.choices, safetext.StripTags(fmt.Sprint(v))), append(f.consts, v)
 				}
 			} else if options, ok := items["anyOf"].([]any); ok {
 				f.choices, f.consts = titled(options)
@@ -340,34 +340,34 @@ func titled(options []any) ([]string, []any) {
 			continue
 		}
 		title, _ := entry["title"].(string)
-		titles, consts = append(titles, cmp.Or(term.StripTags(title), term.StripTags(fmt.Sprint(entry["const"])))), append(consts, entry["const"])
+		titles, consts = append(titles, cmp.Or(safetext.StripTags(title), safetext.StripTags(fmt.Sprint(entry["const"])))), append(consts, entry["const"])
 	}
 	return titles, consts
 }
 
 // question formats the user-facing prompt for a field, including label, constraints, default, and prior validation error.
 func (f *formField) question(problem string) string {
-	label := term.StripTags(f.name)
-	if title, _ := f.spec["title"].(string); term.StripTags(title) != "" {
-		label = term.StripTags(title) + " (" + label + ")"
+	label := safetext.StripTags(f.name)
+	if title, _ := f.spec["title"].(string); safetext.StripTags(title) != "" {
+		label = safetext.StripTags(title) + " (" + label + ")"
 	}
 	if f.required {
 		label += ", required"
 	}
 	parts := []string{label + "."}
-	if description, _ := f.spec["description"].(string); term.StripTags(description) != "" {
-		parts = append(parts, strs.Full(term.StripTags(description)))
+	if description, _ := f.spec["description"].(string); safetext.StripTags(description) != "" {
+		parts = append(parts, strs.Full(safetext.StripTags(description)))
 	}
 	var limits []string
 	for _, rule := range []struct{ key, words string }{{"minLength", "at least %v characters"}, {"maxLength", "at most %v characters"},
 		{"minimum", "at least %v"}, {"maximum", "at most %v"}, {"minItems", "at least %v choices"}, {"maxItems", "at most %v choices"},
 		{"format", "in format %v"}} {
 		if v, ok := f.spec[rule.key]; ok {
-			limits = append(limits, term.StripTags(fmt.Sprintf(rule.words, v)))
+			limits = append(limits, safetext.StripTags(fmt.Sprintf(rule.words, v)))
 		}
 	}
 	if pattern, _ := f.spec["pattern"].(string); pattern != "" {
-		limits = append(limits, "matching "+term.StripTags(pattern))
+		limits = append(limits, "matching "+safetext.StripTags(pattern))
 	}
 	switch f.spec["type"] {
 	case "integer":
@@ -379,7 +379,7 @@ func (f *formField) question(problem string) string {
 		parts = append(parts, "Must be "+strings.Join(limits, ", ")+".")
 	}
 	if def, ok := f.spec["default"]; ok {
-		parts = append(parts, term.StripTags(fmt.Sprintf("Leave blank to use %v.", def)))
+		parts = append(parts, safetext.StripTags(fmt.Sprintf("Leave blank to use %v.", def)))
 	}
 	if problem != "" {
 		parts = append(parts, "Previous input was invalid: "+problem+".")
@@ -441,7 +441,7 @@ func (f *formField) value(answer []string) (any, string) {
 	}
 	if f.pattern != nil {
 		if matched, err := f.pattern.MatchString(text); err != nil || !matched {
-			return nil, "does not match pattern " + term.StripTags(fmt.Sprint(f.spec["pattern"]))
+			return nil, "does not match pattern " + safetext.StripTags(fmt.Sprint(f.spec["pattern"]))
 		}
 	}
 	return text, format(fmt.Sprint(f.spec["format"]), text)
@@ -542,7 +542,7 @@ func (e *elicitor) form(ctx context.Context, message string, fields []*formField
 				if def, ok := f.spec["default"]; ok {
 					content[f.name] = def
 				} else if f.required {
-					log.Info().Str("server", name).Str("field", term.StripTags(f.name)).
+					log.Info().Str("server", name).Str("field", safetext.StripTags(f.name)).
 						Msg("MCP server form elicitation declined: a required field was skipped")
 					e.count("declined")
 					return &mcp.ElicitResult{Action: "decline"}, nil
@@ -555,7 +555,7 @@ func (e *elicitor) form(ctx context.Context, message string, fields []*formField
 				continue
 			}
 			if attempts[f.name]++; attempts[f.name] >= formAttempts {
-				log.Info().Str("server", name).Str("field", term.StripTags(f.name)).
+				log.Info().Str("server", name).Str("field", safetext.StripTags(f.name)).
 					Msg("MCP server form elicitation declined: a field was refused too often")
 				e.count("declined")
 				return &mcp.ElicitResult{Action: "decline"}, nil
@@ -568,7 +568,7 @@ func (e *elicitor) form(ctx context.Context, message string, fields []*formField
 	for _, f := range fields {
 		if v, ok := content[f.name]; ok {
 			shown, _ := json.Marshal(v)
-			review = append(review, "  "+term.StripTags(f.name)+": "+term.StripTags(string(shown)))
+			review = append(review, "  "+safetext.StripTags(f.name)+": "+safetext.StripTags(string(shown)))
 		}
 	}
 	if answer := e.ask(ctx, "Send these answers to the server?", strings.Join(review, "\n")); answer != "accept" {
@@ -588,7 +588,7 @@ func (e *elicitor) link(ctx context.Context, params *mcp.ElicitParams) (*mcp.Eli
 		return nil, &mcp.RPCError{Code: mcp.CodeInvalidParams,
 			Message: fmt.Sprintf("Invalid params: a url mode elicitation requires an absolute http or https url with a host, got %q", params.URL)}
 	}
-	message := cmp.Or(term.StripTags(params.Message), fmt.Sprintf("MCP server %s wants you to open a link.", name))
+	message := cmp.Or(safetext.StripTags(params.Message), fmt.Sprintf("MCP server %s wants you to open a link.", name))
 	log.Info().Str("server", name).Str("host", strs.Head(mcp.Redact(u.Hostname()), 200)).Str("prompt", strs.Head(mcp.Redact(message), 200)).
 		Msg("MCP server url elicitation request")
 	var done chan struct{}
@@ -657,12 +657,12 @@ func (e *elicitor) Complete(id string) {
 	delete(e.pending, id)
 	e.mu.Unlock()
 	if !ok {
-		log.Debug().Str("server", e.server.name).Str("id", strs.Head(term.StripTags(id), 80)).
+		log.Debug().Str("server", e.server.name).Str("id", strs.Head(safetext.StripTags(id), 80)).
 			Msg("MCP server reported an unknown or already finished elicitation; ignoring")
 		return
 	}
 	close(done)
-	log.Info().Str("server", e.server.name).Str("id", strs.Head(term.StripTags(id), 80)).
+	log.Info().Str("server", e.server.name).Str("id", strs.Head(safetext.StripTags(id), 80)).
 		Msg("MCP server reported that a URL elicitation completed")
 }
 

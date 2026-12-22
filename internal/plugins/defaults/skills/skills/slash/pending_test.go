@@ -4,10 +4,13 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	approvalsconfig "github.com/nickheyer/icebath/v2/internal/approvals/config"
 	"github.com/nickheyer/icebath/v2/internal/config"
+	coreserver "github.com/nickheyer/icebath/v2/internal/server"
+	"github.com/nickheyer/icebath/v2/internal/server/servertest"
 	"github.com/nickheyer/icebath/v2/internal/skills"
 	skillsconfig "github.com/nickheyer/icebath/v2/internal/skills/config"
 	"github.com/nickheyer/icebath/v2/internal/slash"
@@ -67,8 +70,8 @@ func TestAChatSenderSettlesSkillChangesOnlyAsAListedApprover(t *testing.T) {
 
 // TestApprovalOffNeedsASenderWhoMayLowerAProtection verifies that /skills approval off (and mode off, in every word and letter case that
 // means off) leaves skill changes waiting for approval when its sender may not lower a protection (tools.GuardOf): a client icebath
-// cannot verify, and a listed approver in a shared chat; while turning approval on is refused to neither and the person at an icebath
-// window turns it off.
+// cannot verify, and a listed approver in a shared chat; and when a ticket does not carry CanLower, as a write of skills.write_approval
+// through ConfigService.Set does; while turning approval on is refused to none of them and the person at an icebath window turns it off.
 func TestApprovalOffNeedsASenderWhoMayLowerAProtection(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("HOME", dir)
@@ -77,6 +80,7 @@ func TestApprovalOffNeedsASenderWhoMayLowerAProtection(t *testing.T) {
 	cfg := config.New(dir)
 	approvalsconfig.Register(cfg, func(*config.Config) []config.Option { return nil })
 	skillsconfig.Register(cfg, func(*config.Config) []config.Option { return nil }, func() []config.Option { return nil })
+	ticket := servertest.Ticketed(t, cfg)
 	if err := cfg.Load(); err != nil {
 		t.Fatal(err)
 	}
@@ -90,9 +94,13 @@ func TestApprovalOffNeedsASenderWhoMayLowerAProtection(t *testing.T) {
 	if err := cfg.Set(approvalsconfig.Approvers, []string{"u1"}); err != nil {
 		t.Fatal(err)
 	}
-	c := &commands{skills: &skills.Registry{}}
+	// The rule is the command's, so the command is run as the registry gives it.
+	command := registered(t, &commands{skills: &skills.Registry{}, earlier: &slash.Registry{}}, cfg, "skills")
+	run := func(ctx context.Context, platform, argument string) (string, error) {
+		return command.Run(ctx, &slash.Call{Config: cfg, Platform: platform, Argument: argument})
+	}
 	ctx := context.Background()
-	if said, err := c.answer(ctx, &slash.Call{Config: cfg, Platform: "tui", Argument: "approval on"}); err != nil || !skillsconfig.Approval(cfg) {
+	if said, err := run(ctx, "tui", "approval on"); err != nil || !skillsconfig.Approval(cfg) {
 		t.Fatalf("/skills approval on at an icebath window = %q, %v, approval %v", said, err, skillsconfig.Approval(cfg))
 	}
 	const shared = "This session answers everyone in this chat, so a protection cannot be turned off for all of them from here."
@@ -105,20 +113,34 @@ func TestApprovalOffNeedsASenderWhoMayLowerAProtection(t *testing.T) {
 	}
 	for who, caller := range callers {
 		for _, argument := range []string{"approval off", "approval OFF", "approval false", "approval no", "mode off"} {
-			said, err := c.answer(caller.ctx, &slash.Call{Config: cfg, Platform: caller.platform, Argument: argument})
-			if err == nil || err.Error() != tools.GuardOf(caller.ctx) {
-				t.Errorf("/skills %s from %s = %q, %v, want it refused with the guard", argument, who, said, err)
+			said, err := run(caller.ctx, caller.platform, argument)
+			want := "/skills " + strings.ToLower(argument) + " lets the agent change skills without asking, so it was not run. " +
+				tools.GuardOf(caller.ctx)
+			if err == nil || err.Error() != want {
+				t.Errorf("/skills %s from %s = %q, %v, want %q", argument, who, said, err, want)
 			}
 			if !skillsconfig.Approval(cfg) {
 				t.Fatalf("/skills %s from %s turned approval off", argument, who)
 			}
 		}
-		if said, err := c.answer(caller.ctx, &slash.Call{Config: cfg, Platform: caller.platform, Argument: "approval on"}); err != nil ||
-			!skillsconfig.Approval(cfg) {
+		if said, err := run(caller.ctx, caller.platform, "approval on"); err != nil || !skillsconfig.Approval(cfg) {
 			t.Errorf("/skills approval on from %s = %q, %v, want approval left on", who, said, err)
 		}
 	}
-	if said, err := c.answer(ctx, &slash.Call{Config: cfg, Platform: "tui", Argument: "approval off"}); err != nil || skillsconfig.Approval(cfg) {
+	// The check runs on the test server's request goroutine, so it reports with Errorf, never Fatal.
+	ticket("default", coreserver.PurposeNativeHTTP, coreserver.ScopeProfile, func(ctx context.Context) {
+		if said, err := run(ctx, "tui", "approval off"); err == nil ||
+			!strings.Contains(err.Error(), "does not carry the grant "+coreserver.CanLower) {
+			t.Errorf("/skills approval off through a ticket without CanLower = %q, %v, want it refused", said, err)
+		}
+		if said, err := run(ctx, "tui", "mode ON"); err != nil {
+			t.Errorf("/skills mode ON through a ticket without CanLower = %q, %v, want it run", said, err)
+		}
+	})
+	if !skillsconfig.Approval(cfg) {
+		t.Fatal("/skills approval off through a ticket without CanLower turned approval off")
+	}
+	if said, err := run(ctx, "tui", "approval off"); err != nil || skillsconfig.Approval(cfg) {
 		t.Errorf("/skills approval off at an icebath window = %q, %v, approval %v, want it off", said, err, skillsconfig.Approval(cfg))
 	}
 }

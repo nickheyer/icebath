@@ -153,7 +153,8 @@ func (m *Monitoring) Resource() ([]Attribute, []string) {
 	return attributes, dropped
 }
 
-// Instance returns a stable service.instance.id for the server or a per-process ID for windows.
+// Instance returns a stable service.instance.id for the server, or a per-process ID for a program that runs an icebath server in its own
+// process.
 func (m *Monitoring) Instance() string {
 	of := "instance:" + install.ID() + ":" + m.config.Dir() + ":" + string(m.Purpose())
 	if m.Purpose() != install.Server {

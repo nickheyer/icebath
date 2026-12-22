@@ -2,6 +2,7 @@ package server
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -247,7 +248,7 @@ func (s *Store) Update(ctx context.Context, id string, change func(job *Job) err
 type missingJob struct{ ref string }
 
 func (m missingJob) Error() string {
-	return fmt.Sprintf("Job %q not found. Open the job list to see existing jobs.", m.ref)
+	return fmt.Sprintf("Job %q not found. Run /cron list to see existing jobs.", m.ref)
 }
 
 func errGone(ref string) error {
@@ -397,16 +398,41 @@ func (s *Store) Notes(ctx context.Context, id string) (map[string]string, error)
 	return notes, nil
 }
 
-// Note sets or deletes a notepad entry for job id under the store lock.
-func (s *Store) Note(ctx context.Context, id, key, value string) error {
+// noteKey trims a notepad key and checks it and value against the notepad limits.
+func noteKey(key, value string) (string, error) {
 	key = strings.TrimSpace(key)
 	switch {
 	case key == "":
-		return errors.New("Note key is required.")
+		return "", errors.New("Note key is required.")
 	case utf8.RuneCountInString(key) > maxNoteKey:
-		return fmt.Errorf("Note key must be at most %d characters.", maxNoteKey)
+		return "", fmt.Errorf("Note key must be at most %d characters.", maxNoteKey)
 	case len(value) > maxNoteValue:
-		return fmt.Errorf("Note value must be at most %s.", strs.Size(maxNoteValue))
+		return "", fmt.Errorf("Note value must be at most %s.", strs.Size(maxNoteValue))
+	}
+	return key, nil
+}
+
+// writeNotes saves the notepad of job id, refusing one past maxNotepad. The caller holds the store lock.
+func (s *Store) writeNotes(id string, notes map[string]Note) error {
+	total := 0
+	for k, v := range notes {
+		total += len(k) + len(v.Value)
+	}
+	if total > maxNotepad {
+		return fmt.Errorf("Job notepad would exceed %s. Remove unused notes first.", strs.Size(maxNotepad))
+	}
+	data, err := json.MarshalIndent(notes, "", "  ")
+	if err != nil {
+		return err
+	}
+	return fsx.Replace(s.notepad(id), data, 0o600)
+}
+
+// Note sets or deletes a notepad entry for job id under the store lock.
+func (s *Store) Note(ctx context.Context, id, key, value string) error {
+	key, err := noteKey(key, value)
+	if err != nil {
+		return err
 	}
 	release, err := s.lock(ctx)
 	if err != nil {
@@ -422,18 +448,38 @@ func (s *Store) Note(ctx context.Context, id, key, value string) error {
 	} else {
 		notes[key] = Note{Value: value, Updated: time.Now()}
 	}
-	total := 0
-	for k, v := range notes {
-		total += len(k) + len(v.Value)
-	}
-	if total > maxNotepad {
-		return fmt.Errorf("Job notepad would exceed %s. Remove unused notes first.", strs.Size(maxNotepad))
-	}
-	data, err := json.MarshalIndent(notes, "", "  ")
+	return s.writeNotes(id, notes)
+}
+
+// Rename moves the notepad entry from of job id to key in one write under the store lock, with value as its value, or the value it has
+// when value is empty. It refuses a missing from and a key another entry holds, and a rename that would take the notepad past its limit
+// leaves the notepad as it was.
+func (s *Store) Rename(ctx context.Context, id, from, key, value string) error {
+	from = strings.TrimSpace(from)
+	key, err := noteKey(key, value)
 	if err != nil {
 		return err
 	}
-	return fsx.Replace(s.notepad(id), data, 0o600)
+	release, err := s.lock(ctx)
+	if err != nil {
+		return err
+	}
+	defer release()
+	notes, err := s.readNotes(id)
+	if err != nil {
+		return err
+	}
+	old, found := notes[from]
+	_, taken := notes[key]
+	switch {
+	case !found:
+		return fmt.Errorf("The notepad has no key %s to rename.", from)
+	case key != from && taken:
+		return fmt.Errorf("The notepad already has a key %s. Delete it first, or choose another key.", key)
+	}
+	delete(notes, from)
+	notes[key] = Note{Value: cmp.Or(value, old.Value), Updated: time.Now()}
+	return s.writeNotes(id, notes)
 }
 
 // notesSection formats the job's notepad entries as a markdown prompt section.
@@ -444,7 +490,7 @@ func (s *Store) notesSection(ctx context.Context, id string) string {
 	}
 	var b strings.Builder
 	b.WriteString("## Job notepad\nThese notes persist across runs. Update entries with the cronjob tool (action \"note\") " +
-		"by providing key and value; an empty value removes the note.\n\n")
+		"by providing key and value. An empty value removes the note.\n\n")
 	for _, key := range slices.Sorted(maps.Keys(notes)) {
 		fmt.Fprintf(&b, "- %s: %s\n", key, notes[key])
 	}

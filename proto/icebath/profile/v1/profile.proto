@@ -2,134 +2,237 @@ syntax = "proto3";
 
 package icebath.profile.v1;
 
+import "icebath/options/v1/options.proto";
+
+// Manages the profiles of a settings folder: separate sets of settings, providers, keys and sessions that one icebath server serves.
 service ProfileService {
-  rpc List(ListRequest) returns (ListResponse);
-  rpc Show(ShowRequest) returns (ShowResponse);
-  rpc Create(CreateRequest) returns (CreateResponse);
-  rpc Delete(DeleteRequest) returns (DeleteResponse);
-  // Renames a profile or sets the display name for the default profile.
-  rpc Rename(RenameRequest) returns (RenameResponse);
-  // Exports a profile archive excluding credentials.
-  rpc Export(ExportRequest) returns (ExportResponse);
-  rpc Import(ImportRequest) returns (ImportResponse);
-  // Simulates installing a distribution in staging without modifying active profiles.
-  rpc Plan(PlanRequest) returns (PlanResponse);
-  rpc Install(InstallRequest) returns (InstallResponse);
-  // Re-fetches and updates an installed distribution from its original source.
-  rpc Update(UpdateRequest) returns (UpdateResponse);
+  // Lists the profiles this connection reaches, the caller's active profile, the start profile and deleted names with unfinished cleanup.
+  rpc List(ListRequest) returns (ListResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Shows one profile, the caller's when no name is given.
+  rpc Show(ShowRequest) returns (ShowResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Creates a profile, fresh or cloned from another, and reports what the new profile received. A request sent again with the same
+  // request_id gets the first answer and does nothing twice.
+  rpc Create(CreateRequest) returns (CreateResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Deletes a profile with its folder, its launchers and the work other features keep for it. A request sent again with the same
+  // request_id gets the first answer and does nothing twice.
+  rpc Delete(DeleteRequest) returns (DeleteResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Renames a profile or sets the display name for the default profile. A request sent again with the same request_id gets the first
+  // answer and does nothing twice.
+  rpc Rename(RenameRequest) returns (RenameResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Streams a .tar.gz archive of a profile folder without its credentials, installs, tools and cache. The first message names the
+  // profile and the suggested file name, the messages after it carry the archive in order, and the last one gives its size and SHA-256.
+  rpc Export(ExportRequest) returns (stream ExportResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Stores an archive a client sends from its own computer, in parts, for a later Import, Plan or Install that names it by the ID the
+  // answer gives. An upload nothing uses is removed after an hour. An upload sent again with the same request_id in its first message
+  // gets the first answer and stores nothing twice.
+  rpc Upload(stream UploadRequest) returns (UploadResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Creates a profile from a profile archive: one sent in the request, or one Upload stored. A request sent again with the same
+  // request_id gets the first answer and does nothing twice.
+  rpc Import(ImportRequest) returns (ImportResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Stages a distribution from a git URL, a folder on the server's computer or an archive a client sent, and reports what installing it
+  // would do without changing any profile.
+  rpc Plan(PlanRequest) returns (PlanResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Installs a distribution from a git URL, a folder on the server's computer or an archive a client sent, as a new profile or over an
+  // existing one when forced. A request sent again with the same request_id gets the first answer and does nothing twice.
+  rpc Install(InstallRequest) returns (InstallResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Fetches an installed distribution again from the source it was installed from and applies it, keeping the profile's own data. A
+  // request sent again with the same request_id gets the first answer and does nothing twice.
+  rpc Update(UpdateRequest) returns (UpdateResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
   // Returns the manifest of a distribution-installed profile.
-  rpc Info(InfoRequest) returns (InfoResponse);
-  // Toggles between installing all bundled skills or only essential skills for a profile.
-  rpc Bundled(BundledRequest) returns (BundledResponse);
-  // Enables or disables syncing imported agent configurations from the active terminal profile.
-  rpc SyncImports(SyncImportsRequest) returns (SyncImportsResponse);
-  // Tracks an active terminal attachment on a profile for the stream lifetime, preventing silent deletion and streaming rename or deletion events.
-  rpc Attend(AttendRequest) returns (stream AttendResponse);
-  // Validates that a terminal can attach to the target profile and updates its active profile for subsequent requests without modifying server state.
-  rpc Switch(SwitchRequest) returns (SwitchResponse);
-  // Sets the default profile opened by new terminals.
-  rpc SetOpening(SetOpeningRequest) returns (SetOpeningResponse);
-  // Shows, writes, generates, or clears profile descriptions.
-  rpc Describe(DescribeRequest) returns (DescribeResponse);
-  // Stores or clears a profile image asset such as the avatar.
-  rpc SetAsset(SetAssetRequest) returns (SetAssetResponse);
-  rpc Asset(AssetRequest) returns (AssetResponse);
-  // Saves a long paste to the profile's pastes folder and returns the inline placeholder that names it.
-  rpc CollapsePaste(CollapsePasteRequest) returns (CollapsePasteResponse);
-  // Creates or removes a shell command that opens a profile.
-  rpc Alias(AliasRequest) returns (AliasResponse);
-  // Lists shell commands that open profiles in this data folder, including ones left by deleted profiles.
-  rpc Aliases(AliasesRequest) returns (AliasesResponse);
-  // Runs unfinished delete or rename cleanup for a profile name again.
-  rpc Settle(SettleRequest) returns (SettleResponse);
-  // Marks or clears a profile as run elsewhere by a plugin, so this host stops running it.
-  rpc Elsewhere(ElsewhereRequest) returns (ElsewhereResponse);
+  rpc Info(InfoRequest) returns (InfoResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Switches a profile between all bundled skills and only the essential ones.
+  rpc Bundled(BundledRequest) returns (BundledResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Turns on or off syncing the agent configurations a profile imported from other agents.
+  rpc SyncImports(SyncImportsRequest) returns (SyncImportsResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Holds a window on a profile for the life of the stream, so the profile is never deleted under it unannounced, and streams a rename or
+  // a deletion of that profile. A window that asks for a profile renamed while it was away (one whose name another profile keeps among
+  // its previous names) is held on the new name, and the first message is that rename, so opening the stream again after a break or a
+  // move tells a client the name it holds.
+  rpc Attend(AttendRequest) returns (stream AttendResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Checks that a window may move to a profile and returns that profile. It changes nothing on the server: the window names the profile
+  // in its later calls.
+  rpc Switch(SwitchRequest) returns (SwitchResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Sets the start profile: the profile the server starts on and that calls naming no profile use.
+  rpc SetOpening(SetOpeningRequest) returns (SetOpeningResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Shows, writes, generates, or clears profile descriptions. A request sent again with the same request_id gets the first answer and
+  // does nothing twice.
+  rpc Describe(DescribeRequest) returns (DescribeResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Saves a long paste to the profile's pastes folder and returns the inline placeholder that names it. A request sent again with the
+  // same request_id gets the first answer and does nothing twice.
+  rpc CollapsePaste(CollapsePasteRequest) returns (CollapsePasteResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Writes or removes a launcher: a script on the server's computer that starts the icebath server of this settings folder on a profile.
+  // A request sent again with the same request_id gets the first answer and does nothing twice.
+  rpc Alias(AliasRequest) returns (AliasResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Lists the launchers of this settings folder, including ones left by deleted profiles.
+  rpc Aliases(AliasesRequest) returns (AliasesResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Runs unfinished delete or rename cleanup for a profile name again. A request sent again with the same request_id gets the first
+  // answer and does nothing twice.
+  rpc Settle(SettleRequest) returns (SettleResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Marks or clears a profile as run elsewhere by a plugin, so this host stops running it. A request sent again with the same request_id
+  // gets the first answer and does nothing twice.
+  rpc Elsewhere(ElsewhereRequest) returns (ElsewhereResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
   // Reads or replaces the profile's persona file, SOUL.md.
-  rpc Persona(PersonaRequest) returns (PersonaResponse);
-  // Writes client display metadata on a profile key by key, refusing the whole write when any expected revision is stale.
-  rpc SetUiMeta(SetUiMetaRequest) returns (SetUiMetaResponse);
+  rpc Persona(PersonaRequest) returns (PersonaResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
 }
 
+// The profile a window holds.
 message AttendRequest {
-  // Target profile name; defaults to the terminal's current profile if empty.
+  // Profile to hold; the caller's profile when empty.
   string profile = 1;
 }
 
-// Profile lifecycle change event affecting the attached terminal.
+// A change to the profile the window holds.
 message AttendResponse {
   oneof change {
-    // New profile name after a rename; the terminal switches to this name.
+    // New profile name after a rename; the window names this profile from now on.
     string renamed = 1;
-    // True if the profile was deleted; the terminal falls back to the default profile.
+    // True if the profile was deleted; the window moves to the fallback profile.
     bool deleted = 2;
   }
   // Permanent default profile name, set when deleted is true.
   string fallback = 3;
 }
 
+// One profile of the settings folder.
 message Profile {
+  // Profile name.
   string name = 1;
-  // True if this is the active profile for the requesting terminal (or server startup profile if no terminal is specified).
+  // True if this is the caller's active profile, or the server's start profile when the caller named none.
   bool active = 2;
   // True for the permanent default profile.
   bool default = 3;
+  // Profile folder on the server's computer.
   string path = 4;
-  // True if new terminals open this profile by default.
+  // True if this is the start profile: the profile the server starts on and that calls naming no profile use.
   bool sticky = 5;
+  // Model the profile uses by default.
   string model = 6;
+  // Provider of that model.
   string provider = 7;
+  // Number of skills the profile has.
   int32 skills = 8;
+  // True if the profile holds a .env file of keys.
   bool has_env = 9;
+  // True if the profile holds a persona file, SOUL.md.
   bool has_soul = 10;
   // Source distribution name; empty for locally created profiles.
   string distribution = 11;
+  // Version of that distribution.
   string distribution_version = 12;
+  // Where that distribution was installed from: a git URL, a folder on the server's computer, or "uploaded:<sha256>" for an archive a
+  // client sent.
   string distribution_source = 13;
   reserved 14, 15;
+  // Display name; the default profile can be given one instead of a new name.
   string display_name = 16;
+  // Bot title of a profile icebath-bots manages.
   string bot_title = 17;
+  // Names the profile had before renames, oldest first.
   repeated string previous_names = 18;
   // True if all bundled icebath skills are installed rather than only essential skills.
   bool bundled = 19;
   // True if imported external agent configs are continuously synced.
   bool sync_imports = 20;
-  // Count of other active terminals attached to this profile across processes.
+  // Number of other windows that hold this profile, across every client of the server.
   int32 windows = 21;
-  // Reason terminals cannot attach (for example, an invalid directory name), if any; the profile can still be renamed or deleted.
+  // Reason windows cannot hold the profile (for example, an invalid folder name), if any; the profile can still be renamed or deleted.
   string unusable = 22;
   // What the profile is good at, read by orchestrators that route work between profiles.
   string description = 23;
   // True if the description was generated rather than written by the user.
   bool description_auto = 24;
-  bool has_avatar = 25;
   // Why this host does not run the profile because a plugin runs it elsewhere, or empty when it runs here.
   string elsewhere = 26;
-  // Shell command that opens this profile, and its script path.
+  // Name of the launcher that starts the icebath server on this profile.
   string alias = 27;
+  // Script path of that launcher on the server's computer.
   string alias_path = 28;
   // True if a live icebath process runs the profile's schedules and chat apps.
   bool served = 29;
   // Delete or rename cleanup recorded as unfinished for this name; Settle retries it.
   repeated string unsettled = 30;
-  // Client display metadata, one JSON document per key, and the write revision of each key (kept after the key is deleted).
-  map<string, string> ui_meta = 31;
-  map<string, int64> ui_meta_revisions = 32;
   // Chat apps whose connecting credential is identical to the default profile's; a bot can belong to only one profile.
   repeated string shared = 33;
 }
 
+// Asks for the profiles this connection reaches.
 message ListRequest {}
 
 // A deleted profile name whose cleanup did not finish; no profile uses the name now, so it has no Profile row.
 message Unfinished {
+  // Deleted profile name.
   string name = 1;
   // One sentence per unfinished cleanup step; Settle retries them.
   repeated string unsettled = 2;
 }
 
+// The profiles this connection reaches.
 message ListResponse {
+  // Profiles, the default profile first.
   repeated Profile profiles = 1;
-  // Active profile name for the requesting terminal (or server startup profile if no terminal is specified).
+  // Active profile name of the calling window, or the server's start profile when the caller named none.
   string active = 2;
   // Deleted profile names whose cleanup did not finish, sorted by name.
   repeated Unfinished unfinished = 3;
@@ -137,43 +240,61 @@ message ListResponse {
   string install_id = 4;
   // Permanent default profile name.
   string default_profile = 5;
-  // Sticky opening profile name, or the default profile when no profile is sticky.
+  // Start profile name, or the default profile when no other profile is the start profile.
   string opening_profile = 6;
 }
 
+// Asks for one profile.
 message ShowRequest {
+  // Profile name; the caller's profile when empty.
   string name = 1;
 }
 
+// One profile.
 message ShowResponse {
+  // The profile.
   Profile profile = 1;
 }
 
+// A profile to create.
 message CreateRequest {
+  // New profile name.
   string name = 1;
-  // Source profile to clone settings from; defaults to the terminal's profile when clone is true and empty.
+  // Source profile to clone settings from; the caller's profile when clone is true and this is empty.
   string from = 2;
+  // Clone the settings of the source profile.
   bool clone = 3;
   // Copy all files from the source profile except session history.
   bool all = 4;
   // Copy messaging channel configurations from the source profile.
   bool channels = 5;
+  // Keep the agent configurations the new profile imports in sync with their sources.
   bool sync_imports = 6;
+  // Install no bundled skills into the new profile.
   bool no_skills = 7;
   reserved 8;
+  // Persona text written to the new profile's SOUL.md.
   string soul = 9;
-  // Skip copying API keys, sign-ins, and model settings from the source or terminal profile.
+  // Skip copying API keys, sign-ins, and model settings from the source or caller's profile.
   bool no_credentials = 10;
+  // Model the new profile uses by default.
   string model = 11;
+  // Provider of that model.
   string provider = 12;
   // User-written description stored on the new profile.
   string description = 13;
-  // Copy the launch profile's sign-ins into the new profile instead of borrowing the default profile's.
+  // Copy the caller's profile's sign-ins into the new profile instead of borrowing the default profile's.
   bool isolated = 14;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 15;
 }
 
+// What creating a profile did.
 message CreateResponse {
+  // The new profile.
   Profile profile = 1;
+  // Its folder on the server's computer.
   string path = 2;
   // Source profile used for cloning or credential seeding.
   string source = 3;
@@ -181,77 +302,139 @@ message CreateResponse {
   repeated string notes = 4;
   // Non-fatal warnings from steps that failed during creation.
   repeated string warnings = 5;
-  // True if API keys were copied from the terminal's profile into .env.
+  // True if API keys were copied from the caller's profile into .env.
   bool keys = 6;
   // Feature data seeded into the profile.
   repeated string seeded = 7;
-  // Originating profile that supplied keys, accounts, and model settings for a fresh profile.
+  // Profile that supplied keys, accounts, and model settings for a fresh profile.
   string launch = 8;
+  // Extensions the new profile holds after a clone, by folder name, sorted.
+  repeated string extensions = 9;
+  // True if the new profile keeps the agent configurations it imported in sync with their sources.
+  bool import_sync = 10;
 }
 
+// A profile to delete.
 message DeleteRequest {
+  // Profile name.
   string name = 1;
-  // Force deletion while other terminals are attached, moving them to the default profile.
+  // Delete while other windows hold the profile, moving them to the default profile.
   bool others = 2;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 3;
 }
 
+// What deleting a profile did.
 message DeleteResponse {
+  // Folder that was removed.
   string path = 1;
   // Cleanup actions performed alongside deletion.
   repeated string done = 2;
-  // Cleanup steps that failed after deletion; remaining terminals will retry.
+  // Cleanup steps that failed after deletion; Settle retries them.
   repeated string failed = 3;
-  // Error preventing directory removal after other cleanup succeeded.
+  // Error preventing folder removal after other cleanup succeeded.
   string failure = 5;
-  // Number of other attached terminals blocking deletion unless others is true.
+  // Number of other windows holding the profile, which block the deletion unless others is true.
   int32 windows = 6;
 }
 
+// A profile to rename.
 message RenameRequest {
+  // Current name.
   string old = 1;
+  // New name, or the display name when old is the default profile.
   string new = 2;
-  // Force rename while other terminals are attached, migrating them to the new name.
+  // Rename while other windows hold the profile, moving them to the new name.
   bool others = 3;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 4;
 }
 
+// What renaming a profile did.
 message RenameResponse {
+  // Profile folder after the rename.
   string path = 1;
   // Effective profile name, or display name for the default profile.
   string name = 2;
   // Side-effect actions performed alongside the rename.
   repeated string done = 3;
-  // Side-effect steps that failed after renaming; remaining terminals will retry.
+  // Side-effect steps that failed after renaming; Settle retries them.
   repeated string failed = 4;
-  // Number of other attached terminals blocking the rename unless others is true.
+  // Number of other windows holding the profile, which block the rename unless others is true.
   int32 windows = 6;
 }
 
+// A profile to export.
 message ExportRequest {
-  // Profile to export; defaults to the terminal's profile if empty.
+  // Profile to export; the caller's profile when empty.
   string name = 1;
 }
 
+// One message of an export stream.
 message ExportResponse {
-  bytes archive = 1;
-  // Default filename for the archive.
+  // Archive bytes that follow the bytes of the earlier messages; empty in the first and the last message.
+  bytes chunk = 1;
+  // Suggested file name of the archive, a base name ending in .tar.gz; set in the first message only.
   string file_name = 2;
+  // Profile the archive holds; set in the first message only.
   string name = 3;
+  // Total size of the archive in bytes; set in the last message only.
+  int64 size = 4;
+  // SHA-256 of the archive, lowercase hexadecimal; set in the last message only, which marks the archive complete.
+  string sha256 = 5;
 }
 
+// One part of an archive a client uploads.
+message UploadRequest {
+  // Archive bytes that follow the bytes of the earlier messages.
+  bytes chunk = 1;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 2;
+}
+
+// An archive Upload stored.
+message UploadResponse {
+  // ID a later Import, Plan or Install names the upload by.
+  string upload = 1;
+  // Size of the stored archive in bytes.
+  int64 size = 2;
+  // SHA-256 of the stored archive, lowercase hexadecimal, for the client to compare with its own.
+  string sha256 = 3;
+  // Unix time in seconds after which the upload is removed if no call used it.
+  int64 expires = 4;
+}
+
+// A profile archive to import.
 message ImportRequest {
+  // A whole .tar.gz profile archive, for a client that sends it in one message; empty when upload is set.
   bytes archive = 1;
   // Target profile name; defaults to the archive root directory name if empty.
   string name = 2;
+  // ID of an archive Upload stored, removed once the import succeeds; empty when archive is set.
+  string upload = 3;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 4;
 }
 
+// The imported profile.
 message ImportResponse {
+  // Profile name.
   string name = 1;
+  // Profile folder on the server's computer.
   string path = 2;
 }
 
+// An environment variable a distribution needs.
 message Requirement {
+  // Variable name.
   string name = 1;
+  // What the variable is for.
   string description = 2;
+  // True if the distribution cannot work without it.
   bool required = 3;
   // Default value as YAML.
   string default = 4;
@@ -259,107 +442,175 @@ message Requirement {
   bool set = 5;
 }
 
+// A distribution manifest, distribution.yaml.
 message Manifest {
+  // Distribution name, the target profile name once planned.
   string name = 1;
+  // Distribution version.
   string version = 2;
+  // What the distribution is.
   string description = 3;
+  // icebath version range the distribution needs.
   string requires = 4;
+  // Author of the distribution.
   string author = 5;
+  // License of the distribution.
   string license = 6;
+  // Environment variables the distribution needs.
   repeated Requirement env = 7;
+  // Files and folders the distribution owns and replaces on an update.
   repeated string owned = 8;
+  // Where the distribution was installed from: a git URL, a folder on the server's computer, or "uploaded:<sha256>".
   string source = 9;
+  // When the distribution was installed, in RFC 3339 form.
   string installed_at = 10;
 }
 
+// What installing or updating a distribution does.
 message Plan {
+  // The distribution's manifest.
   Manifest manifest = 1;
+  // Where the distribution comes from, as a person reads it.
   string provenance = 2;
+  // Target profile folder on the server's computer.
   string target = 3;
   // True if the target profile already exists.
   bool existing = 4;
   // True if the existing profile was installed from a distribution.
   bool distribution = 5;
+  // True if the profile's config.yaml is kept.
   bool preserves_config = 6;
+  // True if the distribution brings scheduled jobs.
   bool has_cron = 7;
 }
 
+// A distribution to plan. Exactly one of source, archive and upload is set.
 message PlanRequest {
+  // Git URL, GitHub shorthand, or a folder on the server's computer.
   string source = 1;
+  // Target profile name; the manifest's name when empty.
   string name = 2;
+  // A whole .tar.gz of a distribution folder from the client's computer, its files at the archive root or in one top-level folder.
+  bytes archive = 3;
+  // ID of such an archive Upload stored. Planning keeps the upload, so an Install can name it next.
+  string upload = 4;
 }
 
+// What installing the distribution would do.
 message PlanResponse {
+  // The plan.
   Plan plan = 1;
 }
 
+// A distribution to install. Exactly one of source, archive and upload is set.
 message InstallRequest {
+  // Git URL, GitHub shorthand, or a folder on the server's computer.
   string source = 1;
+  // Target profile name; the manifest's name when empty.
   string name = 2;
+  // Install over an existing profile.
   bool force = 3;
+  // A whole .tar.gz of a distribution folder from the client's computer, its files at the archive root or in one top-level folder.
+  bytes archive = 4;
+  // ID of such an archive Upload stored, removed once the install succeeds.
+  string upload = 5;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 6;
 }
 
+// What installing the distribution did.
 message InstallResponse {
+  // The plan that was carried out.
   Plan plan = 1;
 }
 
+// A distribution-installed profile to update.
 message UpdateRequest {
+  // Profile name; the caller's profile when empty.
   string name = 1;
+  // Replace the profile's config.yaml with the distribution's.
   bool force_config = 2;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 3;
 }
 
+// What updating the distribution did.
 message UpdateResponse {
+  // The plan that was carried out.
   Plan plan = 1;
 }
 
+// A profile whose distribution manifest to read.
 message InfoRequest {
+  // Profile name; the caller's profile when empty.
   string name = 1;
 }
 
+// The distribution manifest of a profile.
 message InfoResponse {
   // True if the profile has an installed distribution manifest.
   bool found = 1;
+  // The manifest, when found.
   Manifest manifest = 2;
 }
 
+// Which skills a profile installs.
 message BundledRequest {
+  // Profile name; the caller's profile when empty.
   string name = 1;
+  // True for all bundled skills, false for only the essential ones.
   bool on = 2;
 }
 
+// What changing the bundled skills did.
 message BundledResponse {
   // Summary of the configuration change.
   string note = 1;
 }
 
+// Whether a profile keeps imported agent configurations in sync.
 message SyncImportsRequest {
+  // Profile name; the caller's profile when empty.
   string name = 1;
+  // True to keep them in sync.
   bool on = 2;
 }
 
+// What changing import syncing did.
 message SyncImportsResponse {
+  // Summary of the change.
   string note = 1;
 }
 
+// A profile a window would move to.
 message SwitchRequest {
+  // Profile name.
   string name = 1;
 }
 
+// The profile the window may move to.
 message SwitchResponse {
+  // The profile, as the window would hold it.
   Profile profile = 1;
 }
 
+// The start profile to set.
 message SetOpeningRequest {
-  // Profile name for new terminals; empty resets to the default profile.
+  // Profile the server starts on and that calls naming no profile use; empty resets to the default profile.
   string name = 1;
 }
 
+// The new start profile.
 message SetOpeningResponse {
+  // The start profile.
   Profile profile = 1;
 }
 
+// What to do with profile descriptions.
 message DescribeRequest {
-  // Profile to describe; defaults to the terminal's profile if empty and all is false.
+  // Profile to describe; the caller's profile if empty and all is false.
   string name = 1;
   // Description to store as written by the user; ignored when auto or clear is true.
   string text = 2;
@@ -371,12 +622,18 @@ message DescribeRequest {
   bool all = 5;
   // Remove the stored description.
   bool clear = 6;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 7;
 }
 
 // Outcome of describing one profile.
 message Described {
+  // Profile name.
   string name = 1;
+  // True if the profile was described.
   bool ok = 2;
+  // The description.
   string description = 3;
   // True if the description was generated rather than written by the user.
   bool auto = 4;
@@ -384,98 +641,97 @@ message Described {
   string reason = 5;
 }
 
+// Outcomes of describing profiles.
 message DescribeResponse {
   // One outcome per profile; with no text, auto, or clear it holds the current description.
   repeated Described profiles = 1;
 }
 
-message SetAssetRequest {
-  string name = 1;
-  // Asset kind; empty means avatar, the only kind.
-  string asset = 2;
-  // PNG, JPEG, or WebP image bytes; the format is detected from the content.
-  bytes data = 3;
-  // Delete the asset instead of storing data.
-  bool clear = 4;
-}
-
-message SetAssetResponse {
-  string asset = 1;
-  int64 size = 2;
-  // Number of stored files removed by a clear.
-  int32 removed = 3;
-  string mime = 4;
-}
-
-message AssetRequest {
-  string name = 1;
-  // Asset kind; empty means avatar.
-  string asset = 2;
-}
-
-message AssetResponse {
-  // False when the profile has no such asset.
-  bool found = 1;
-  string mime = 2;
-  bytes data = 3;
-}
-
+// A long paste to save.
 message CollapsePasteRequest {
-  // Profile whose pastes folder receives the text; defaults to the terminal's profile.
+  // Profile whose pastes folder receives the text; the caller's profile when empty.
   string profile = 1;
+  // The pasted text.
   string text = 2;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 3;
 }
 
+// The saved paste.
 message CollapsePasteResponse {
   // Inline text that replaces the paste and names the saved file.
   string placeholder = 1;
+  // Saved file on the server's computer.
   string path = 2;
+  // Number of lines in the paste.
   int32 lines = 3;
 }
 
+// A launcher to write or remove.
 message AliasRequest {
-  // Profile the shell command opens; may name a deleted profile when removing its leftover command.
+  // Profile the launcher starts the server on; may name a deleted profile when removing its leftover launcher.
   string name = 1;
-  // Shell command name; defaults to the profile name.
+  // Launcher name; the profile name when empty.
   string alias = 2;
+  // Remove the launcher instead of writing it.
   bool remove = 3;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 4;
 }
 
+// What writing or removing a launcher did.
 message AliasResponse {
+  // Launcher name.
   string alias = 1;
+  // Launcher script path on the server's computer.
   string path = 2;
-  // True if a command was removed.
+  // True if a launcher was removed.
   bool removed = 3;
-  // False when the shell command folder is not on PATH yet.
+  // False when the launcher folder is not on PATH yet; ShellPathService.SetUp or /path setup puts it there.
   bool on_path = 4;
-  // Shell command folder.
+  // Launcher folder on the server's computer.
   string folder = 5;
   // Summary sentence for the user.
   string note = 6;
 }
 
+// Asks for the launchers of this settings folder.
 message AliasesRequest {}
 
-// A shell command that opens a profile in this data folder.
+// A launcher that starts the icebath server of this settings folder on a profile.
 message ShellAlias {
+  // Launcher name.
   string alias = 1;
+  // Profile it starts the server on.
   string profile = 2;
+  // Script path on the server's computer.
   string path = 3;
-  // True if the profile it opens no longer exists.
+  // True if the profile it starts on no longer exists.
   bool orphan = 4;
 }
 
+// The launchers of this settings folder.
 message AliasesResponse {
+  // Launchers, sorted by name.
   repeated ShellAlias aliases = 1;
+  // True if the launcher folder is on PATH.
   bool on_path = 2;
+  // Launcher folder on the server's computer.
   string folder = 3;
 }
 
+// A profile name whose cleanup to run again.
 message SettleRequest {
   // Deleted profile name, or the old name of a renamed profile, whose cleanup should run again.
   string name = 1;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 2;
 }
 
+// What running the cleanup again did.
 message SettleResponse {
   // Cleanup actions completed.
   repeated string done = 1;
@@ -485,64 +741,49 @@ message SettleResponse {
   bool nothing = 3;
 }
 
+// A profile to mark or clear as run elsewhere.
 message ElsewhereRequest {
+  // Profile name; the caller's profile when empty.
   string name = 1;
   // Plugin or extension that runs the profile elsewhere and owns the marker.
   string plugin = 2;
   // Remove the marker instead of setting it.
   bool clear = 3;
+  // Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+  // first one and does nothing twice. Empty sends every request as a new one.
+  string request_id = 4;
 }
 
+// The marker after the call.
 message ElsewhereResponse {
   // True if the profile is marked after the call.
   bool marked = 1;
+  // Plugin or extension that owns the marker.
   string plugin = 2;
   // When the marker was first set, in RFC 3339 form.
   string since = 3;
   // True if a clear removed a marker.
   bool cleared = 4;
+  // Marker file on the server's computer.
   string path = 5;
 }
 
+// A persona to read or write.
 message PersonaRequest {
-  // Profile whose SOUL.md is read or written; defaults to the terminal's profile.
+  // Profile whose SOUL.md is read or written; the caller's profile when empty.
   string name = 1;
   // New persona text written to SOUL.md; the file is only read when text is not sent.
   optional string text = 2;
 }
 
+// The persona after the call.
 message PersonaResponse {
+  // Persona text.
   string text = 1;
   // True if SOUL.md exists after the call.
   bool exists = 2;
+  // SOUL.md path on the server's computer.
   string path = 3;
   // True if the call wrote the file.
   bool written = 4;
-}
-
-message SetUiMetaRequest {
-  string name = 1;
-  // Keys to store, each value one JSON document.
-  map<string, string> set = 2;
-  // Keys to delete; their revisions are kept so a client holding a stale copy cannot recreate them.
-  repeated string remove = 3;
-  // Compare the revision of every key set or removed with expected before writing; a key missing from expected never matches.
-  bool compare = 4;
-  map<string, int64> expected = 5;
-}
-
-// A key whose stored revision differs from the one the client expected.
-message UiMetaConflict {
-  // Revision the client sent for the key; missing is true when it sent none.
-  int64 expected = 1;
-  bool missing = 2;
-  int64 actual = 3;
-}
-
-message SetUiMetaResponse {
-  // False when a revision conflict refused the whole write.
-  bool applied = 1;
-  // Revision of every key the request named, after the call.
-  map<string, int64> revisions = 2;
-  map<string, UiMetaConflict> conflicts = 3;
 }

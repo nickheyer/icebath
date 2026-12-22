@@ -53,72 +53,82 @@ const (
 var (
 	desktopServiceStatusSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_botdesktop_v1_botdesktop_proto.Services().ByName("DesktopService").Methods().ByName("Status"),
-			Procedure:  DesktopServiceStatusProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_botdesktop_v1_botdesktop_proto.Services().ByName("DesktopService").Methods().ByName("Status"),
+			Procedure:        DesktopServiceStatusProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	desktopServiceStartSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_botdesktop_v1_botdesktop_proto.Services().ByName("DesktopService").Methods().ByName("Start"),
-			Procedure:  DesktopServiceStartProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_botdesktop_v1_botdesktop_proto.Services().ByName("DesktopService").Methods().ByName("Start"),
+			Procedure:        DesktopServiceStartProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	desktopServiceStopSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_botdesktop_v1_botdesktop_proto.Services().ByName("DesktopService").Methods().ByName("Stop"),
-			Procedure:  DesktopServiceStopProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_botdesktop_v1_botdesktop_proto.Services().ByName("DesktopService").Methods().ByName("Stop"),
+			Procedure:        DesktopServiceStopProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	desktopServiceThumbnailSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_botdesktop_v1_botdesktop_proto.Services().ByName("DesktopService").Methods().ByName("Thumbnail"),
-			Procedure:  DesktopServiceThumbnailProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_botdesktop_v1_botdesktop_proto.Services().ByName("DesktopService").Methods().ByName("Thumbnail"),
+			Procedure:        DesktopServiceThumbnailProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	desktopServiceTakeSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_botdesktop_v1_botdesktop_proto.Services().ByName("DesktopService").Methods().ByName("Take"),
-			Procedure:  DesktopServiceTakeProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_botdesktop_v1_botdesktop_proto.Services().ByName("DesktopService").Methods().ByName("Take"),
+			Procedure:        DesktopServiceTakeProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	desktopServiceReleaseSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_botdesktop_v1_botdesktop_proto.Services().ByName("DesktopService").Methods().ByName("Release"),
-			Procedure:  DesktopServiceReleaseProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_botdesktop_v1_botdesktop_proto.Services().ByName("DesktopService").Methods().ByName("Release"),
+			Procedure:        DesktopServiceReleaseProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	desktopServiceInstallSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeServer,
-			Schema:     v1.File_icebath_botdesktop_v1_botdesktop_proto.Services().ByName("DesktopService").Methods().ByName("Install"),
-			Procedure:  DesktopServiceInstallProcedure,
+			StreamType:       connect.StreamTypeServer,
+			Schema:           v1.File_icebath_botdesktop_v1_botdesktop_proto.Services().ByName("DesktopService").Methods().ByName("Install"),
+			Procedure:        DesktopServiceInstallProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	desktopServicePasswordSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_botdesktop_v1_botdesktop_proto.Services().ByName("DesktopService").Methods().ByName("Password"),
-			Procedure:  DesktopServicePasswordProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_botdesktop_v1_botdesktop_proto.Services().ByName("DesktopService").Methods().ByName("Password"),
+			Procedure:        DesktopServicePasswordProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	desktopServiceSwitchSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_botdesktop_v1_botdesktop_proto.Services().ByName("DesktopService").Methods().ByName("Switch"),
-			Procedure:  DesktopServiceSwitchProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_botdesktop_v1_botdesktop_proto.Services().ByName("DesktopService").Methods().ByName("Switch"),
+			Procedure:        DesktopServiceSwitchProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	desktopServiceWatchSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeServer,
-			Schema:     v1.File_icebath_botdesktop_v1_botdesktop_proto.Services().ByName("DesktopService").Methods().ByName("Watch"),
-			Procedure:  DesktopServiceWatchProcedure,
+			StreamType:       connect.StreamTypeServer,
+			Schema:           v1.File_icebath_botdesktop_v1_botdesktop_proto.Services().ByName("DesktopService").Methods().ByName("Watch"),
+			Procedure:        DesktopServiceWatchProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	desktopServiceViewSpec = sync.OnceValue(func() connect.Spec {
@@ -130,38 +140,51 @@ var (
 	})
 	desktopServiceObserveSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_botdesktop_v1_botdesktop_proto.Services().ByName("DesktopService").Methods().ByName("Observe"),
-			Procedure:  DesktopServiceObserveProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_botdesktop_v1_botdesktop_proto.Services().ByName("DesktopService").Methods().ByName("Observe"),
+			Procedure:        DesktopServiceObserveProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 )
 
 // DesktopServiceClient is a client for the icebath.botdesktop.v1.DesktopService service.
 type DesktopServiceClient interface {
-	// Returns the current screen state and lease holder.
+	// Returns the desktop's state and the verbs that apply to it now for the viewer.
 	Status(context.Context, *v1.StatusRequest) (*v1.Screen, error)
-	// Starts the screen if it is not already running.
+	// Starts the desktop unless it runs already, and returns its state. A start can create a sandbox and wait for it.
 	Start(context.Context, *v1.StartRequest) (*v1.Screen, error)
-	// Releases control to the agent and stops the screen. Fails while a user owns the lease unless force is true.
+	// Gives control back to the agent and stops the desktop. While a human has control it refuses with PermissionDenied, unless force is
+	// set. A request sent again with the same request_id gets the first answer and does nothing twice.
 	Stop(context.Context, *v1.StopRequest) (*v1.StopReply, error)
-	// Captures a screen thumbnail into the image cache unless a user owns the lease.
+	// Captures a screenshot of the running desktop into the profile's image cache. While a human has control it captures nothing. A
+	// request sent again with the same request_id gets the first answer and does nothing twice.
 	Thumbnail(context.Context, *v1.ThumbnailRequest) (*v1.ThumbnailReply, error)
-	// Acquires the screen control lease for a user viewer ID.
+	// Gives a viewer control of the desktop, and the agent pauses its desktop actions until control returns. Taking control from another
+	// viewer ends that viewer's View stream with "control_taken".
 	Take(context.Context, *v1.TakeRequest) (*v1.Lease, error)
-	// Releases the screen control lease back to the agent for the owning viewer, or unconditionally when force is true.
+	// Gives control back to the agent for the viewer that holds it, or for whoever holds it when force is set. A release from another
+	// viewer without force is refused with PermissionDenied.
 	Release(context.Context, *v1.ReleaseRequest) (*v1.Lease, error)
-	// Installs desktop packages using the system package manager, streaming output lines, sudo password prompts, and the final result.
+	// Installs the desktop packages on the server's computer with its package manager, for a client on that computer only. The stream
+	// carries the command, the package manager's output lines, a sudo password ask to answer with Password, and the outcome last. The
+	// install keeps running when the stream ends early. A stream sent again with the same request_id follows the install the first one
+	// started, from its first event, and installs nothing twice.
 	Install(context.Context, *v1.InstallRequest) (DesktopServiceInstallClientStream, error)
-	// Submits the sudo password requested by an active install, or an empty password to cancel.
+	// Answers a running install's sudo password ask, or cancels the install with an empty password. A request sent again with the same
+	// request_id gets the first answer and does nothing twice.
 	Password(context.Context, *v1.PasswordRequest) (*v1.PasswordReply, error)
-	// Approves switching the sandbox to the desktop image, or retains the current image.
+	// Moves the sandbox to the image with a desktop, or keeps its image without one, while a switch is pending (Screen.image_switch). A
+	// request sent again with the same request_id gets the first answer and does nothing twice.
 	Switch(context.Context, *v1.SwitchRequest) (*v1.SwitchReply, error)
-	// Streams screen lifecycle and lease changes.
+	// Streams the desktop's state: the state now, then the whole state again after every change to the desktop or to its control lease.
+	// The stream ends when the client leaves or the server stops, and a client opens Watch again after it ends.
 	Watch(context.Context, *v1.WatchRequest) (DesktopServiceWatchClientStream, error)
-	// Bridges a viewer to the screen's RFB connection. The first input names the profile and viewer, later inputs carry the viewer's RFB bytes, and outputs carry the screen's RFB bytes. Input reaches the screen only while the viewer holds the control lease.
+	// Bridges a viewer to the desktop's RFB connection. The first input gives the profile and the viewer, later inputs carry the viewer's
+	// RFB bytes, and outputs carry the desktop's RFB bytes. Input reaches the desktop only while the viewer holds the control lease.
 	View(context.Context) (DesktopServiceViewClientStream, error)
-	// Issues a single-use ticket, valid for 30 seconds, that opens the WebSocket viewer route for one viewer of a running screen.
+	// Issues a single-use ticket, valid for 30 seconds, that lets one viewer open the WebSocket viewer route to a running desktop. A
+	// request sent again with the same request_id gets the first answer and does nothing twice.
 	Observe(context.Context, *v1.ObserveRequest) (*v1.ObserveReply, error)
 }
 
@@ -197,8 +220,8 @@ type DesktopServiceWatchClientStream struct {
 }
 
 // Receive returns the next response message from the server.
-func (s DesktopServiceWatchClientStream) Receive() (*v1.Change, error) {
-	var res v1.Change
+func (s DesktopServiceWatchClientStream) Receive() (*v1.Screen, error) {
+	var res v1.Screen
 	if err := s.stream.Receive(&res); err != nil {
 		return nil, err
 	}
@@ -249,29 +272,41 @@ func (s DesktopServiceViewClientStream) Close() error {
 
 // DesktopServiceHandler is an implementation of the icebath.botdesktop.v1.DesktopService service.
 type DesktopServiceHandler interface {
-	// Returns the current screen state and lease holder.
+	// Returns the desktop's state and the verbs that apply to it now for the viewer.
 	Status(context.Context, *v1.StatusRequest) (*v1.Screen, error)
-	// Starts the screen if it is not already running.
+	// Starts the desktop unless it runs already, and returns its state. A start can create a sandbox and wait for it.
 	Start(context.Context, *v1.StartRequest) (*v1.Screen, error)
-	// Releases control to the agent and stops the screen. Fails while a user owns the lease unless force is true.
+	// Gives control back to the agent and stops the desktop. While a human has control it refuses with PermissionDenied, unless force is
+	// set. A request sent again with the same request_id gets the first answer and does nothing twice.
 	Stop(context.Context, *v1.StopRequest) (*v1.StopReply, error)
-	// Captures a screen thumbnail into the image cache unless a user owns the lease.
+	// Captures a screenshot of the running desktop into the profile's image cache. While a human has control it captures nothing. A
+	// request sent again with the same request_id gets the first answer and does nothing twice.
 	Thumbnail(context.Context, *v1.ThumbnailRequest) (*v1.ThumbnailReply, error)
-	// Acquires the screen control lease for a user viewer ID.
+	// Gives a viewer control of the desktop, and the agent pauses its desktop actions until control returns. Taking control from another
+	// viewer ends that viewer's View stream with "control_taken".
 	Take(context.Context, *v1.TakeRequest) (*v1.Lease, error)
-	// Releases the screen control lease back to the agent for the owning viewer, or unconditionally when force is true.
+	// Gives control back to the agent for the viewer that holds it, or for whoever holds it when force is set. A release from another
+	// viewer without force is refused with PermissionDenied.
 	Release(context.Context, *v1.ReleaseRequest) (*v1.Lease, error)
-	// Installs desktop packages using the system package manager, streaming output lines, sudo password prompts, and the final result.
+	// Installs the desktop packages on the server's computer with its package manager, for a client on that computer only. The stream
+	// carries the command, the package manager's output lines, a sudo password ask to answer with Password, and the outcome last. The
+	// install keeps running when the stream ends early. A stream sent again with the same request_id follows the install the first one
+	// started, from its first event, and installs nothing twice.
 	Install(context.Context, *v1.InstallRequest, DesktopServiceInstallServerStream) error
-	// Submits the sudo password requested by an active install, or an empty password to cancel.
+	// Answers a running install's sudo password ask, or cancels the install with an empty password. A request sent again with the same
+	// request_id gets the first answer and does nothing twice.
 	Password(context.Context, *v1.PasswordRequest) (*v1.PasswordReply, error)
-	// Approves switching the sandbox to the desktop image, or retains the current image.
+	// Moves the sandbox to the image with a desktop, or keeps its image without one, while a switch is pending (Screen.image_switch). A
+	// request sent again with the same request_id gets the first answer and does nothing twice.
 	Switch(context.Context, *v1.SwitchRequest) (*v1.SwitchReply, error)
-	// Streams screen lifecycle and lease changes.
+	// Streams the desktop's state: the state now, then the whole state again after every change to the desktop or to its control lease.
+	// The stream ends when the client leaves or the server stops, and a client opens Watch again after it ends.
 	Watch(context.Context, *v1.WatchRequest, DesktopServiceWatchServerStream) error
-	// Bridges a viewer to the screen's RFB connection. The first input names the profile and viewer, later inputs carry the viewer's RFB bytes, and outputs carry the screen's RFB bytes. Input reaches the screen only while the viewer holds the control lease.
+	// Bridges a viewer to the desktop's RFB connection. The first input gives the profile and the viewer, later inputs carry the viewer's
+	// RFB bytes, and outputs carry the desktop's RFB bytes. Input reaches the desktop only while the viewer holds the control lease.
 	View(context.Context, DesktopServiceViewServerStream) error
-	// Issues a single-use ticket, valid for 30 seconds, that opens the WebSocket viewer route for one viewer of a running screen.
+	// Issues a single-use ticket, valid for 30 seconds, that lets one viewer open the WebSocket viewer route to a running desktop. A
+	// request sent again with the same request_id gets the first answer and does nothing twice.
 	Observe(context.Context, *v1.ObserveRequest) (*v1.ObserveReply, error)
 }
 
@@ -321,7 +356,7 @@ func (s DesktopServiceWatchServerStream) SendHeaders() error {
 }
 
 // Send sends a response message to the client.
-func (s DesktopServiceWatchServerStream) Send(res *v1.Change) error {
+func (s DesktopServiceWatchServerStream) Send(res *v1.Screen) error {
 	return s.stream.Send(res)
 }
 

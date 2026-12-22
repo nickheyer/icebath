@@ -158,7 +158,8 @@ func Advice(ctx context.Context, store Store, cfg *config.Config, prefix string)
 				strs.Number(float64(count)), strs.Count(int(reclaim.Total), "session")))
 		}
 		if count > 0 {
-			lines = append(lines, "Freed space remains inside the database file until you close other icebath terminals and run Free space in /storage.")
+			lines = append(lines, "Freed space remains inside the database file until you stop the other icebath processes that use it and run "+
+				"/storage optimize.")
 		}
 	}
 	lines = append(lines, fmt.Sprintf("Type %sautoprune on to enable it, %sautoprune off to keep everything and never be asked again, or "+

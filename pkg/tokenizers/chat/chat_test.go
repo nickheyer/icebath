@@ -7,6 +7,9 @@ import (
 	"time"
 )
 
+// clock is the fixed time strftime_now reads in these tests.
+func clock() time.Time { return time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC) }
+
 // Whitespace option presets matching minja's test suite.
 var (
 	plain     = Options{}
@@ -145,7 +148,7 @@ func check(t *testing.T, suite string, i int, src string, opts Options, vars map
 		t.Errorf("%s vector %d: %q failed to parse: %v", suite, i, src, err)
 		return
 	}
-	got, err := template.Render(vars)
+	got, err := template.render(vars, clock)
 	if err != nil {
 		t.Errorf("%s vector %d: %q failed to render: %v", suite, i, src, err)
 		return
@@ -276,10 +279,10 @@ func TestRaiseException(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := template.Render(map[string]any{"messages": []any{}}); err == nil {
+	if _, err := template.render(map[string]any{"messages": []any{}}, clock); err == nil {
 		t.Error("raise_exception did not abort template rendering")
 	}
-	if got, err := template.Render(map[string]any{"messages": []any{"x"}}); err != nil || got != "ok" {
+	if got, err := template.render(map[string]any{"messages": []any{"x"}}, clock); err != nil || got != "ok" {
 		t.Errorf("rendered %q, err %v", got, err)
 	}
 }
@@ -523,8 +526,8 @@ func TestTemplateRenderLimits(t *testing.T) {
 			if err != nil {
 				t.Fatalf("Parse() error = %v", err)
 			}
-			if _, err := tmpl.Render(nil); !errors.Is(err, ErrLimit) {
-				t.Fatalf("Render() error = %v, want errors.Is(_, ErrLimit)", err)
+			if _, err := tmpl.render(nil, clock); !errors.Is(err, ErrLimit) {
+				t.Fatalf("render()error = %v, want errors.Is(_, ErrLimit)", err)
 			}
 		})
 	}
@@ -554,12 +557,12 @@ func TestTemplateParseLimits(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Parse() error = %v", err)
 		}
-		got, err := tmpl.Render(nil)
+		got, err := tmpl.render(nil, clock)
 		if err != nil {
-			t.Fatalf("Render() error = %v", err)
+			t.Fatalf("render()error = %v", err)
 		}
 		if len(got) != 100000 || got != strings.Repeat("a", 100000) {
-			t.Fatalf("Render() len = %d, want 100000 'a's", len(got))
+			t.Fatalf("render()len = %d, want 100000 'a's", len(got))
 		}
 	})
 }
@@ -583,12 +586,12 @@ func TestSelfReferentialAndFaultCases(t *testing.T) {
 			if err != nil {
 				t.Fatalf("Parse() error = %v", err)
 			}
-			got, err := tmpl.Render(nil)
+			got, err := tmpl.render(nil, clock)
 			if err != nil {
-				t.Fatalf("Render() error = %v", err)
+				t.Fatalf("render()error = %v", err)
 			}
 			if got != tc.want {
-				t.Fatalf("Render() = %q, want %q", got, tc.want)
+				t.Fatalf("render()= %q, want %q", got, tc.want)
 			}
 		})
 	}
@@ -607,12 +610,12 @@ func TestSelfReferentialAndFaultCases(t *testing.T) {
 			if err != nil {
 				t.Fatalf("Parse() error = %v", err)
 			}
-			_, err = tmpl.Render(nil)
+			_, err = tmpl.render(nil, clock)
 			if err == nil || err.Error() != tc.want {
-				t.Fatalf("Render() error = %v, want %q", err, tc.want)
+				t.Fatalf("render()error = %v, want %q", err, tc.want)
 			}
 			if errors.Is(err, ErrLimit) {
-				t.Fatalf("Render() error %v unexpectedly wrapped ErrLimit", err)
+				t.Fatalf("render()error %v unexpectedly wrapped ErrLimit", err)
 			}
 		})
 	}
@@ -631,13 +634,13 @@ func TestRecursiveLoopFieldsMatchJinja(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Parse() error = %v", err)
 	}
-	got, err := tmpl.Render(nil)
+	got, err := tmpl.render(nil, clock)
 	if err != nil {
-		t.Fatalf("Render() error = %v", err)
+		t.Fatalf("render()error = %v", err)
 	}
 	want := "a:1/0/2/1/True/False/2/1/0/-/b/odd;a1:1/0/1/0/True/True/1/2/1/-/-/odd;b:2/1/1/0/False/True/2/1/0/a/-/even;"
 	if got != want {
-		t.Fatalf("Render() = %q, want %q", got, want)
+		t.Fatalf("render()= %q, want %q", got, want)
 	}
 }
 

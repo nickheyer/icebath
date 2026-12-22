@@ -14,6 +14,7 @@ import (
 
 	"github.com/rs/zerolog/log"
 
+	"github.com/nickheyer/icebath/v2/internal/approvals"
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/gateway"
 	"github.com/nickheyer/icebath/v2/internal/hooks"
@@ -41,6 +42,16 @@ type Registrant struct {
 	book *book
 	// Hook registry providing event point definitions and fire sites.
 	points *hooks.Registry
+	// Approvals host that asks the person at a client opening a session to approve what waits for approval, or nil if unset.
+	approvals *approvals.Approvals
+	// Callbacks told the name of a profile whose hooks, hook folders, approvals or run records changed.
+	heard     sync.Mutex
+	listeners map[int]func(profile string)
+	listened  int
+	// life ends when the registrant closes, which ends the approval prompts still open. asking counts the goroutines that ask.
+	life   context.Context
+	end    context.CancelFunc
+	asking sync.WaitGroup
 }
 
 // profile stores per-profile cached state for configured hooks, approvals, and warnings.
@@ -56,8 +67,9 @@ type profile struct {
 	listed  bool
 	// Currently registered hook specs in registration order.
 	wired []Spec
-	// Launch-accepted hooks held in memory when the allowlist file is not writable.
-	launched map[pair]bool
+	// Approvals held in memory until the server restarts: those the allowlist could not be written for, and those given for this server
+	// alone when a session opened.
+	unsaved map[pair]bool
 	// Hooks already recorded by auto-accept in this process.
 	accepted map[pair]bool
 	// Deduplicated warning messages already emitted.
@@ -66,15 +78,52 @@ type profile struct {
 	list *listed
 	// Cached hook folder scan snapshot.
 	found *scanned
-	// Launch-accepted and auto-accepted folder digests held in memory, keyed by folder path.
+	// Folder digests held in memory until the server restarts and folder digests recorded by auto-accept, keyed by folder path.
 	held, taken map[string]string
+	// Hooks and hook folder digests a person opening a session was asked about since the hook settings were last read as asked.
+	asked        map[pair]bool
+	askedFolders map[string]string
+	askedRead    string
 }
 
 func Register(registry *hooks.Registry, manager *packages.Packages, commands *terminal.Terminal) *Registrant {
 	r := &Registrant{packages: manager, terminal: commands, profiles: map[string]*profile{}, outbound: newQueue(), book: newBook(),
-		points: registry}
+		points: registry, listeners: map[int]func(string){}}
+	r.life, r.end = context.WithCancel(context.Background())
+	r.book.told = r.tell
 	registry.Register(r)
 	return r
+}
+
+// Asking sets the approvals host whose prompts ask the person at a client that opens a local session to approve each shell hook and
+// hook folder waiting for approval.
+func (r *Registrant) Asking(host *approvals.Approvals) {
+	r.approvals = host
+}
+
+// Listen calls heard with the profile name each time the hooks, hook folders, approvals or run records of that profile change, until
+// the returned function runs. heard must return quickly and must not call back into the registrant.
+func (r *Registrant) Listen(heard func(profile string)) (stop func()) {
+	r.heard.Lock()
+	id := r.listened
+	r.listened++
+	r.listeners[id] = heard
+	r.heard.Unlock()
+	return func() {
+		r.heard.Lock()
+		defer r.heard.Unlock()
+		delete(r.listeners, id)
+	}
+}
+
+// tell calls every listener with profile.
+func (r *Registrant) tell(profile string) {
+	r.heard.Lock()
+	heard := slices.Collect(maps.Values(r.listeners))
+	r.heard.Unlock()
+	for _, fn := range heard {
+		fn(profile)
+	}
 }
 
 // Unfired reports whether no component in icebath emits point, returning false if no hook host is registered.
@@ -114,8 +163,8 @@ func (r *Registrant) Hears(chats *gateway.Registry) {
 func (r *Registrant) state(name string) *profile {
 	p := r.profiles[name]
 	if p == nil {
-		p = &profile{launched: map[pair]bool{}, accepted: map[pair]bool{}, warned: map[string]bool{}, held: map[string]string{},
-			taken: map[string]string{}}
+		p = &profile{unsaved: map[pair]bool{}, accepted: map[pair]bool{}, warned: map[string]bool{}, held: map[string]string{},
+			taken: map[string]string{}, asked: map[pair]bool{}, askedFolders: map[string]string{}}
 		r.profiles[name] = p
 	}
 	return p
@@ -133,6 +182,20 @@ func (r *Registrant) warn(name, text string) {
 		return
 	}
 	log.Warn().Msg(text)
+}
+
+// Slash returns the /hooks command that runs with words, each quoted so the command reads it back as written, except a placeholder
+// such as <event> a person replaces.
+func Slash(words ...string) string {
+	out := make([]string, len(words))
+	for i, word := range words {
+		if strings.HasPrefix(word, "<") && strings.HasSuffix(word, ">") && !strings.ContainsAny(word, " '\"") {
+			out[i] = word
+			continue
+		}
+		out[i] = strs.Quote(word)
+	}
+	return "/hooks " + strings.Join(out, " ")
 }
 
 // configured returns the parsed hook specs for the profile, reparsing only when the raw or expanded config changes.
@@ -155,27 +218,28 @@ func (r *Registrant) configured(cfg *config.Config) ([]Spec, bool) {
 	return specs, complete
 }
 
-// Configured returns the configured shell hook specs for the profile.
+// Configured returns the configured shell hook specs for the profile, ordered by event as shellconfig.Place orders events, then as
+// written within an event.
 func (r *Registrant) Configured(cfg *config.Config) []Spec {
 	specs, _ := r.configured(cfg)
 	return specs
 }
 
-// allowed returns approved hook pairs combining the allowlist file and in-memory launch approvals, plus allowlist readability.
+// allowed returns approved hook pairs combining the allowlist file and approvals held in memory, plus allowlist readability.
 func (r *Registrant) allowed(cfg *config.Config) (map[pair]bool, bool) {
 	listed, readable := r.allowlist(cfg)
 	return r.consented(cfg, listed), readable
 }
 
-// consented merges listed allowlist approvals with in-memory launch approvals, pruning launch entries now persisted on disk.
+// consented merges listed allowlist approvals with approvals held in memory, pruning held entries the allowlist now has.
 func (r *Registrant) consented(cfg *config.Config, listed map[pair]bool) map[pair]bool {
 	allowed := maps.Clone(listed)
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	p := r.state(cfg.Profile())
-	for consent := range p.launched {
+	for consent := range p.unsaved {
 		if allowed[consent] {
-			delete(p.launched, consent)
+			delete(p.unsaved, consent)
 			continue
 		}
 		allowed[consent] = true
@@ -183,8 +247,9 @@ func (r *Registrant) consented(cfg *config.Config, listed map[pair]bool) map[pai
 	return allowed
 }
 
-// Hooks returns active hook callbacks for approved shell hooks, hook folders, and outbound webhooks. Previously registered hooks remain
-// active while the allowlist is unreadable or the events config has malformed entries so broken edits do not disarm guards.
+// Hooks returns active hook callbacks for approved shell hooks, hook folders, and outbound webhooks, and the callback that asks a person
+// opening a session to approve what waits for approval. Previously registered hooks remain active while the allowlist is unreadable or
+// the events config has malformed entries so broken edits do not disarm guards.
 func (r *Registrant) Hooks(cfg *config.Config) []hooks.Hook {
 	specs, complete := r.configured(cfg)
 	var wanted []Spec
@@ -199,8 +264,9 @@ func (r *Registrant) Hooks(cfg *config.Config) []hooks.Hook {
 				r.autoAccept(cfg, spec)
 				wanted = append(wanted, spec)
 			default:
-				r.warn(cfg.Profile(), fmt.Sprintf("Shell hook for %s (%s) is not in %s and will not run. Approve it in /hooks or enable %s.",
-					spec.Event, spec.Written, Allowlist(cfg), shellconfig.AutoAccept))
+				r.warn(cfg.Profile(), fmt.Sprintf("Shell hook for %s (%s) is not in %s and will not run. Approve it with %s, or turn on "+
+					"automatic approval with %s.", spec.Event, spec.Written, Allowlist(cfg), Slash("allow", spec.Event, spec.Written),
+					Slash("auto-accept", "on")))
 			}
 		}
 		if !(readable && complete) {
@@ -221,10 +287,11 @@ func (r *Registrant) Hooks(cfg *config.Config) []hooks.Hook {
 			Owner: "shellhooks", Run: r.callback(cfg, spec)})
 	}
 	out = append(out, r.folderHooks(cfg)...)
-	return append(out, r.posts(cfg)...)
+	out = append(out, r.posts(cfg)...)
+	return append(out, r.consent(cfg)...)
 }
 
-// forget drops in-memory launch approvals for hooks no longer present in specs.
+// forget drops approvals held in memory for hooks no longer present in specs.
 func (r *Registrant) forget(name string, specs []Spec) {
 	configured := map[pair]bool{}
 	for _, spec := range specs {
@@ -233,9 +300,9 @@ func (r *Registrant) forget(name string, specs []Spec) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	p := r.state(name)
-	for consent := range p.launched {
+	for consent := range p.unsaved {
 		if !configured[consent] {
-			delete(p.launched, consent)
+			delete(p.unsaved, consent)
 		}
 	}
 }
@@ -250,11 +317,11 @@ func (r *Registrant) autoAccept(cfg *config.Config, spec Spec) {
 	if done {
 		return
 	}
-	if err := r.record(cfg, spec.Event, spec.Written, spec.Command); err != nil {
+	if _, err := r.record(cfg, spec.Event, spec.Written, spec.Command); err != nil {
 		log.Warn().Msgf("shell hook approval could not be recorded: %s -> %s: %v", spec.Event, spec.Written, err)
 		return
 	}
-	log.Info().Msgf("shell hook auto-approved via --accept-hooks / env / config: %s -> %s", spec.Event, spec.Written)
+	log.Info().Msgf("shell hook approved by Automatic approval: %s -> %s", spec.Event, spec.Written)
 }
 
 // wire reconciles registered hooks with wanted, preserving order and dropping removed entries only when complete is true.
@@ -328,46 +395,46 @@ func (r *Registrant) callback(cfg *config.Config, spec Spec) func(context.Contex
 	}
 }
 
-// Accept approves all configured shell hooks and hook folders for the profile, keeping approvals in memory if the allowlist cannot be
-// saved.
-func (r *Registrant) Accept(_ context.Context, cfg *config.Config) error {
-	folded := r.acceptFolders(cfg)
+// Accept approves all configured shell hooks and hook folders for the profile, holding approvals in memory when the allowlist cannot be
+// saved. It is how hooks.Hooks.Accept approves this registrant's hooks.
+func (r *Registrant) Accept(ctx context.Context, cfg *config.Config) error {
+	_, _, err := r.Accepted(ctx, cfg)
+	return err
+}
+
+// Accepted approves every configured shell hook and hook folder of the profile not approved yet. It reports how many it approved and
+// whether any of those approvals holds only in memory until the server restarts, because the allowlist could not be written.
+func (r *Registrant) Accepted(_ context.Context, cfg *config.Config) (int, bool, error) {
+	count, unsaved, folded := r.acceptFolders(cfg)
 	specs, _ := r.configured(cfg)
 	if len(specs) == 0 {
-		return folded
+		return count, unsaved, folded
 	}
 	allowed, _ := r.allowed(cfg)
 	var errs []error
-	var accepted []Spec
 	for _, spec := range specs {
 		if allowed[spec.pair()] {
 			continue
 		}
-		if err := r.record(cfg, spec.Event, spec.Written, spec.Command); err != nil {
+		saved, err := r.record(cfg, spec.Event, spec.Written, spec.Command)
+		if err != nil {
 			errs = append(errs, err)
 			continue
 		}
 		allowed[spec.pair()] = true
-		accepted = append(accepted, spec)
-		log.Info().Msgf("shell hook auto-approved via --accept-hooks / env / config: %s -> %s", spec.Event, spec.Written)
+		unsaved = unsaved || !saved
+		count++
+		log.Info().Msgf("shell hook approved by HooksService.Accept: %s -> %s", spec.Event, spec.Written)
 	}
-	saved, _ := r.allowlist(cfg)
-	r.mu.Lock()
-	p := r.state(cfg.Profile())
-	for _, spec := range accepted {
-		if !saved[spec.pair()] {
-			p.launched[spec.pair()] = true
-		}
-	}
-	r.mu.Unlock()
-	return errors.Join(append(errs, folded)...)
+	return count, unsaved, errors.Join(append(errs, folded)...)
 }
 
-// Approve records allowlist approval for the configured hook matching event and command.
-func (r *Registrant) Approve(cfg *config.Config, event, command string) error {
+// Approve records allowlist approval for the configured hook matching event and command. It reports whether the approval reached the
+// allowlist: an approval the allowlist cannot take holds in memory until the server restarts.
+func (r *Registrant) Approve(cfg *config.Config, event, command string) (bool, error) {
 	spec, ok := r.Find(cfg, event, command)
 	if !ok {
-		return &Refusal{Message: "Hook " + command + " was not found on " + title(event) + "."}
+		return false, &Refusal{Message: "Hook " + command + " was not found on " + title(event) + "."}
 	}
 	return r.record(cfg, spec.Event, spec.Written, spec.Command)
 }
@@ -394,6 +461,7 @@ func (r *Registrant) Forget(cfg *config.Config, name string) {
 	r.mu.Unlock()
 	r.outbound.evict(name)
 	r.book.evict(runsFile(cfg.In(name)), false)
+	r.tell(name)
 }
 
 // Rename migrates hook folder approvals, in-memory consent, and buffered and saved run records when a profile is renamed from old to
@@ -406,9 +474,13 @@ func (r *Registrant) Rename(cfg *config.Config, old, renamed string) ([]string, 
 	oldRoot := filepath.Join(oldCfg.ProfileDir(old), folders.Root)
 	newRoot := filepath.Join(newCfg.ProfileDir(renamed), folders.Root)
 	seen := map[string]bool{}
+	// Folder approvals the allowlist could not be rewritten for, held in memory under their new paths.
+	stranded := map[string]string{}
 	var err error
 	if fsx.Exists(Allowlist(newCfg)) {
-		err = r.update(newCfg, func(doc map[string]any) {
+		moved := map[string]string{}
+		var saved bool
+		saved, err = r.update(newCfg, func(doc map[string]any) {
 			list, _ := doc["approvals"].([]any)
 			for _, item := range list {
 				entry, ok := item.(map[string]any)
@@ -419,12 +491,18 @@ func (r *Registrant) Rename(cfg *config.Config, old, renamed string) ([]string, 
 				if !ok {
 					continue
 				}
-				if moved, inside := reroot(dir, oldRoot, newRoot); inside {
-					entry["folder"] = moved
-					seen[moved] = true
+				if next, inside := reroot(dir, oldRoot, newRoot); inside {
+					entry["folder"] = next
+					seen[next] = true
+					if sum, _ := entry["digest"].(string); sum != "" {
+						moved[next] = sum
+					}
 				}
 			}
 		})
+		if err == nil && !saved {
+			stranded = moved
+		}
 	}
 	r.mu.Lock()
 	if p := r.profiles[old]; p != nil {
@@ -445,15 +523,20 @@ func (r *Registrant) Rename(cfg *config.Config, old, renamed string) ([]string, 
 			}
 			taken[dir] = sum
 		}
+		maps.Copy(held, stranded)
 		p.held, p.taken = held, taken
 		p.list, p.found = nil, nil
 		r.profiles[renamed] = p
-	} else if existing := r.profiles[renamed]; existing != nil {
+	} else {
+		existing := r.state(renamed)
 		existing.list, existing.found = nil, nil
+		maps.Copy(existing.held, stranded)
 	}
 	r.mu.Unlock()
 	r.outbound.evict(old)
 	r.book.move(runsFile(oldCfg), runsFile(newCfg), oldRoot, newRoot)
+	r.tell(old)
+	r.tell(renamed)
 	var lines []string
 	if n := len(seen); n > 0 {
 		lines = append(lines, "Kept approvals for "+strs.Count(n, "hook folder")+".")
@@ -461,8 +544,11 @@ func (r *Registrant) Rename(cfg *config.Config, old, renamed string) ([]string, 
 	return lines, err
 }
 
-// Close flushes pending outbound webhook deliveries, stops the delivery worker, closes idle HTTP connections, and saves unsaved run records.
+// Close ends the approval prompts still open, flushes pending outbound webhook deliveries, stops the delivery worker, closes idle HTTP
+// connections, and saves unsaved run records.
 func (r *Registrant) Close() error {
+	r.end()
+	r.asking.Wait()
 	r.outbound.close(flushWait)
 	return r.book.close()
 }

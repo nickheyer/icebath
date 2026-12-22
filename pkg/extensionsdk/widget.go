@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"strings"
 	"time"
 
 	"google.golang.org/protobuf/proto"
@@ -15,7 +14,7 @@ import (
 
 const shortestRefresh = 100 * time.Millisecond
 
-// Mode selects whether a widget renders alongside the UI or as a modal overlay.
+// Mode selects whether a widget takes keys: an ambient widget is shown beside a session, a modal one takes every key until it closes.
 type Mode = protocolv1.Mode
 
 const (
@@ -23,19 +22,7 @@ const (
 	ModeModal   = protocolv1.Mode_MODE_MODAL
 )
 
-// Zone selects where an ambient widget is anchored.
-type Zone = protocolv1.Zone
-
-const (
-	ZoneTopLeft     = protocolv1.Zone_ZONE_TOP_LEFT
-	ZoneTopRight    = protocolv1.Zone_ZONE_TOP_RIGHT
-	ZoneBottomLeft  = protocolv1.Zone_ZONE_BOTTOM_LEFT
-	ZoneBottomRight = protocolv1.Zone_ZONE_BOTTOM_RIGHT
-	ZoneDockTop     = protocolv1.Zone_ZONE_DOCK_TOP
-	ZoneDockBottom  = protocolv1.Zone_ZONE_DOCK_BOTTOM
-)
-
-// Role selects a semantic theme color for a Span.
+// Role is what the text of a Span means (primary, accent, muted, an error...), which a client shows in the color it gives that role.
 type Role = protocolv1.Role
 
 const (
@@ -49,15 +36,13 @@ const (
 	RoleWarn    = protocolv1.Role_ROLE_WARN
 )
 
-// Span is a styled text run within a widget Line.
+// Span is a run of text within a widget Line: what it means (Role) and its emphasis.
 type Span struct {
 	Text      string
 	Role      Role
 	Bold      bool
-	Dim       bool
 	Italic    bool
 	Underline bool
-	Inverse   bool
 	picture   []byte
 }
 
@@ -67,32 +52,33 @@ type Line []Span
 // PictureLine creates a widget line containing an encoded image (PNG, JPEG, GIF, WebP, BMP, TIFF, or ICO).
 func PictureLine(data []byte) Line { return Line{{picture: data}} }
 
-// Key represents a keypress or text input event delivered to a modal widget.
+// Key is a key a person pressed, or text they pasted, named in the protocol vocabulary: Name is "esc", "enter", "tab", "backspace",
+// "delete", "insert", "space", "up", "down", "left", "right", "home", "end", "pgup", "pgdn", "f1" through "f24", or one lowercase
+// character, with the modifiers as flags. icebath names every key that way before a widget sees it.
 type Key struct {
 	Text  string
 	Name  string
 	Ctrl  bool
 	Alt   bool
 	Shift bool
-	// Paste is true when Text is pasted content rather than a single key press.
+	// Paste is true when Text is pasted content rather than a single key press. A paste has no Name.
 	Paste bool
 }
 
-// WidgetFrame provides dimensions and current state to Widget.Render.
+// WidgetFrame provides the size, in character cells, the client shows the widget at, and the current state, to Widget.Render.
 type WidgetFrame[S any] struct {
 	Cols  int
 	Rows  int
 	State S
 }
 
-// Widget registers an interactive terminal UI widget backed by a slash command and JSON-serialized state S.
+// Widget registers a widget a client shows, backed by a slash command and JSON-serialized state S. The client holds the state between
+// calls. A widget with Input takes keys, and one with Tick is ticked once per Refresh by a client that shows it.
 type Widget[S any] struct {
 	ID      string
 	Help    string
 	Usage   string
 	Mode    Mode
-	Zone    Zone
-	Width   int
 	Refresh time.Duration
 	Open    func(ctx context.Context, argument string) (state S, open bool, err error)
 	Input   func(ctx context.Context, state S, key Key) (next S, open bool, err error)
@@ -122,18 +108,12 @@ func (w Widget[S]) bind() (*binding, error) {
 	if err != nil {
 		return nil, err
 	}
-	mode, zone := w.Mode, w.Zone
+	mode := w.Mode
 	if mode == protocolv1.Mode_MODE_UNSPECIFIED {
 		mode = ModeAmbient
 	}
-	if zone == protocolv1.Zone_ZONE_UNSPECIFIED {
-		zone = ZoneTopRight
-	}
 	if _, ok := protocolv1.Mode_name[int32(mode)]; !ok {
 		return nil, fmt.Errorf("widget %s specifies an invalid mode", id)
-	}
-	if _, ok := protocolv1.Zone_name[int32(zone)]; !ok {
-		return nil, fmt.Errorf("widget %s specifies an unknown zone", id)
 	}
 	if w.Render == nil {
 		return nil, fmt.Errorf("widget %s is missing a Render function", id)
@@ -141,8 +121,7 @@ func (w Widget[S]) bind() (*binding, error) {
 	if w.Tick != nil && w.Refresh <= 0 {
 		return nil, fmt.Errorf("widget %s sets Tick without a Refresh interval", id)
 	}
-	spec := &protocolv1.Widget{Id: id, Help: w.Help, Usage: w.Usage, Mode: mode, Zone: zone, Width: count(w.Width), Tick: w.Tick != nil,
-		Input: w.Input != nil}
+	spec := &protocolv1.Widget{Id: id, Help: w.Help, Usage: w.Usage, Mode: mode, Tick: w.Tick != nil, Input: w.Input != nil}
 	if w.Refresh > 0 {
 		spec.Refresh = durationpb.New(max(w.Refresh, shortestRefresh))
 	}
@@ -161,9 +140,7 @@ func (w Widget[S]) bind() (*binding, error) {
 		case *protocolv1.WidgetInput:
 			key := asked.GetKey()
 			if w.Input == nil {
-				name := strings.ToLower(key.GetName())
-				closing := name == "esc" || name == "q" || key.GetText() == "q" || (key.GetCtrl() && name == "c")
-				return &protocolv1.WidgetState{State: asked.GetState(), Open: !closing}, nil
+				return nil, fmt.Errorf("widget %s takes no keys", id)
 			}
 			state, err := decodeState[S](asked.GetState())
 			if err != nil {
@@ -177,7 +154,7 @@ func (w Widget[S]) bind() (*binding, error) {
 			return encodeState(next, open)
 		case *protocolv1.WidgetTick:
 			if w.Tick == nil {
-				return &protocolv1.WidgetState{State: asked.GetState(), Open: true}, nil
+				return nil, fmt.Errorf("widget %s does not tick", id)
 			}
 			state, err := decodeState[S](asked.GetState())
 			if err != nil {
@@ -212,8 +189,7 @@ func view(lines []Line) *protocolv1.WidgetView {
 		}
 		spans := make([]*protocolv1.Span, len(line))
 		for j, span := range line {
-			spans[j] = &protocolv1.Span{Text: span.Text, Role: span.Role, Bold: span.Bold, Dim: span.Dim, Italic: span.Italic,
-				Underline: span.Underline, Inverse: span.Inverse}
+			spans[j] = &protocolv1.Span{Text: span.Text, Role: span.Role, Bold: span.Bold, Italic: span.Italic, Underline: span.Underline}
 		}
 		out.Lines[i] = &protocolv1.WidgetLine{Spans: spans}
 	}

@@ -35,7 +35,7 @@ func usage(used, limit int) string {
 
 // success builds a Reply for a completed memory write.
 func success(target string, result memory.Result) Reply {
-	reply := Reply{"success": true, "target": target, "usage": usage(result.Used, result.Limit),
+	reply := Reply{"success": true, "target": target, "usage": usage(result.Used, result.Limit), "used": result.Used, "limit": result.Limit,
 		"message": "Saved. The write is complete, so do not repeat it."}
 	if result.Duplicate {
 		reply["message"] = "That entry is already there, so nothing changed."
@@ -105,6 +105,7 @@ func explain(store *memory.Store, target string, result memory.Result) Reply {
 	}
 	reply["error"] = message + " Nothing was written."
 	reply["usage"] = usage(result.Used, result.Limit)
+	reply["used"], reply["limit"] = result.Used, result.Limit
 	return reply
 }
 

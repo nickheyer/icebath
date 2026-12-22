@@ -104,6 +104,7 @@ func (r registrant) Tools() []tools.Def {
 			},
 		),
 		Handler:        r.handle,
+		Returns:        tools.Shape(Result{}),
 		MaxResultChars: resultChars,
 		Effect:         tools.Mutates,
 		Search:         tools.Rare,

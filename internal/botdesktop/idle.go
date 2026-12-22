@@ -162,7 +162,7 @@ func (d *Desktop) handBack(cfg *config.Config, record string) {
 	if err != nil {
 		return
 	}
-	log.Info().Msgf("Agent desktop for profile %s stopped due to inactivity; releasing abandoned lease", cfg.Profile())
+	log.Info().Msgf("Agent desktop for profile %s stopped after a while unused, so its abandoned lease goes back to the agent", cfg.Profile())
 	if _, err := d.Release(cfg, Handback{Epoch: &epoch}); err != nil {
 		log.Warn().Msgf("Agent desktop for profile %s stopped, but its abandoned lease could not be released: %s", cfg.Profile(), err)
 	}

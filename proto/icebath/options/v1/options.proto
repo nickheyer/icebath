@@ -1,0 +1,23 @@
+syntax = "proto3";
+
+package icebath.options.v1;
+
+import "google/protobuf/descriptor.proto";
+
+// How long a client waits for the answer to a unary call.
+enum CallClass {
+  // No class named: a client treats the call as a prompt call.
+  CALL_CLASS_UNSPECIFIED = 0;
+  // A prompt call: a client gives it its request wait and offers to send it again when that runs out.
+  CALL_CLASS_PROMPT = 1;
+  // A call that can run for minutes (an install, a download, a model call, a backup): a client sets no deadline of its own.
+  CALL_CLASS_LONG = 2;
+}
+
+extend google.protobuf.MethodOptions {
+  // Class of a unary call. Streams are never given a deadline.
+  CallClass call = 50100;
+  // The call opens or reads a session and may be sent again, unchanged, to the server that takes a settings folder over when the server
+  // it went to restarted before answering.
+  bool restartable = 50101;
+}

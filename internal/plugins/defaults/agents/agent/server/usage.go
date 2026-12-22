@@ -67,7 +67,7 @@ func (a *Agent) count(r *run, route provider.Route, task string, usage *provider
 	if !reported {
 		usage = &provider.Usage{}
 	}
-	// 1-based main session call sequence number for logging; 0 for helper calls.
+	// 1-based main session call sequence number for logging, or 0 for helper calls.
 	number := 0
 	// Prompt cache event and divergence reason captured by cacheReply for main calls.
 	var event *promptcache.Event
@@ -82,7 +82,7 @@ func (a *Agent) count(r *run, route provider.Route, task string, usage *provider
 		if prompt := usage.Prompt(); prompt > 0 {
 			r.spent.prompt = prompt
 		}
-		// Record status bar averages only when the provider reported usage.
+		// Record the latency and throughput averages only when the provider reported usage.
 		if reported {
 			r.spent.latency = append(r.spent.latency, took)
 			r.spent.output = append(r.spent.output, usage.Output)
@@ -365,7 +365,7 @@ func (a *Agent) usageLines(r *run, session *sessionsv1.Session) string {
 	return out.String()
 }
 
-// shownWindow returns the effective context window displayed by the UI (context engine window first, otherwise route window).
+// shownWindow returns the effective context window a session reports (context engine window first, otherwise route window).
 func (a *Agent) shownWindow(ctx context.Context, r *run, settings *config.Config, route provider.Route) int {
 	if a.contexts != nil {
 		if engine := a.contexts.Engine(r.sessionID()); engine != nil {
@@ -423,7 +423,7 @@ func (a *Agent) Usage(ctx context.Context, id, argument string) (string, error) 
 	var account []string
 	if routeErr == nil {
 		if reading := a.models.Host().Usage(ctx, settings, route); reading != nil {
-			account = reading.Lines(true)
+			account = reading.Lines()
 		}
 	}
 	store, err := a.store()

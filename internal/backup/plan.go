@@ -297,9 +297,9 @@ func (b *Backup) parts(profiles []string, shared bool) ([]*part, error) {
 func (b *Backup) buildParts(profiles []string, shared bool) []*part {
 	root := fsx.Resolved(b.root())
 	common := &part{name: sharedPart, dir: b.root()}
-	// Exclude profile directories, backup and snapshot storage, and the files a restore staged instead of putting in place from the
-	// shared root, so none is backed up again and no restored member is written among them.
-	for _, never := range []string{profilesPart, "backups", "state-snapshots", parkedPart} {
+	// Exclude profile directories, backup and snapshot storage, the files a restore staged instead of putting in place, and the archives
+	// clients uploaded from the shared root, so none is backed up again and no restored member is written among them.
+	for _, never := range []string{profilesPart, "backups", "state-snapshots", parkedPart, UploadsFolder} {
 		common.add(never, Kept{Kind: Never})
 	}
 	if folder := fsx.Resolved(b.Folder()); fsx.Below(folder, root) {

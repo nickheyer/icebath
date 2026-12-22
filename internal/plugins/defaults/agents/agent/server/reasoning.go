@@ -93,14 +93,14 @@ func (a *Agent) refuseReasoning(r *run, settings *config.Config, route provider.
 		}
 		if clamped := provider.ClampEffort(wire, levels, nil); len(levels) > 0 && clamped != wire && provider.Rung(clamped) >= 0 {
 			a.learn(settings, route, func(learned *provider.Facts) { learned.Refuse(fields.Effort, provider.OneOf(levels...)) })
-			note = fmt.Sprintf("⚠ %s rejects reasoning effort %s, so it uses %s (it accepts %s). Trying again.", route.Model, wire, clamped,
+			note = fmt.Sprintf("%s rejects reasoning effort %s, so it uses %s (it accepts %s). Trying again.", route.Model, wire, clamped,
 				strings.Join(levels, ", "))
 			log.Warn().Msgf("Reasoning-effort recovery: %s takes the efforts %s, so %s moves to %s", route.Model, strings.Join(levels, ", "),
 				wire, clamped)
 			break
 		}
 		a.learn(settings, route, func(learned *provider.Facts) { learned.Refuse(fields.Effort, provider.RemedyDrop) })
-		note = fmt.Sprintf("⚠ %s does not accept reasoning effort %s, so requests to it use the provider's default. Trying again.", route.Model,
+		note = fmt.Sprintf("%s does not accept reasoning effort %s, so requests to it use the provider's default. Trying again.", route.Model,
 			wire)
 		log.Warn().Msgf("Reasoning-effort recovery: dropping reasoning config for %s", route.Model)
 	case sent == "none" && facts.TurnsOff(fields):
@@ -118,11 +118,11 @@ func (a *Agent) refuseReasoning(r *run, settings *config.Config, route provider.
 		if effort := provider.ClampEffort("none", levels, nil); len(levels) > 0 && effort != "none" {
 			weak = effort
 		}
-		note = fmt.Sprintf("⚠ %s can't turn reasoning off, so requests to it use %s reasoning effort. Trying again.", route.Model, weak)
+		note = fmt.Sprintf("%s can't turn reasoning off, so requests to it use %s reasoning effort. Trying again.", route.Model, weak)
 		log.Warn().Msgf("Reasoning-disable recovery: stepping reasoning up to the weakest effort for %s", route.Model)
 	default:
 		return false
 	}
-	a.tell(r, note)
+	a.warn(r, note)
 	return true
 }

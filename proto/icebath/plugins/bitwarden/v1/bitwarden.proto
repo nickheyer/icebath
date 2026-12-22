@@ -2,128 +2,199 @@ syntax = "proto3";
 
 package icebath.plugins.bitwarden.v1;
 
-// Manages the Bitwarden Secrets Manager integration backed by the bws CLI. Enabling, disabling, and fetching are handled by SecretService.
+import "icebath/options/v1/options.proto";
+import "icebath/secrets/v1/secrets.proto";
+
+// Sets up the Bitwarden Secrets Manager store, which loads every secret of one project through the bws program with a machine
+// account access token. Turning the store on and off, loading it and previewing it are SecretService's.
 service BitwardenService {
-  // Returns Bitwarden store configuration along with bws binary path and version.
-  rpc State(StateRequest) returns (StateResponse);
-  // Verifies the stored access token by querying accessible projects in Bitwarden.
-  rpc Validate(ValidateRequest) returns (ValidateResponse);
-  // Persists an access token to the profile .env file.
-  rpc SaveToken(SaveTokenRequest) returns (SaveTokenResponse);
-  // Lists accessible projects on a Bitwarden server using the provided token or the stored token if empty.
-  rpc Projects(ProjectsRequest) returns (ProjectsResponse);
-  // Tests fetching a project's secrets, saves any new token, enables the store for the project, and previews startup secret actions.
-  rpc Setup(SetupRequest) returns (Preview);
-  // Saves a new access token after verifying it against Bitwarden, or saves without verification when verify is false.
-  rpc Token(TokenRequest) returns (TokenResponse);
+  // Returns the Bitwarden settings as written, the regions a client offers, the bws program and how to make an access token.
+  rpc State(StateRequest) returns (StateResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Checks that the saved access token can list projects on the saved server.
+  rpc Validate(ValidateRequest) returns (ValidateResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Lists the projects a token can see on a server, with the saved token when none is given. It installs bws first when it is missing.
+  rpc Projects(ProjectsRequest) returns (ProjectsResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Loads a project's secrets with a token, saves a new token, turns the store on for the project and server, and previews what the
+  // next load does with each secret. Nothing is saved when the load fails.
+  rpc Setup(SetupRequest) returns (Preview) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Saves a new access token after Bitwarden accepts it, or without asking Bitwarden when verify is false, and loads the stores of the
+  // profile again. Verifying installs bws first when it is missing.
+  rpc Token(TokenRequest) returns (TokenResponse) {
+    option (icebath.options.v1.call) = CALL_CLASS_LONG;
+    option idempotency_level = IDEMPOTENT;
+  }
 }
 
 message StateRequest {
-  // Target profile name; defaults to the active profile when empty.
+  // Profile to read; the caller's profile when empty.
   string profile = 1;
 }
 
-message StateResponse {
-  bool enabled = 1;
-  // Environment variable name for the access token and whether it is currently set.
-  string token_env = 2;
-  bool token_set = 3;
-  string project_id = 4;
-  // Regional or self-hosted Bitwarden server URL, or empty for US cloud.
-  string server_url = 5;
-  bool override = 6;
-  // Cache TTL in seconds for fetched secrets.
-  int64 cache_ttl = 7;
-  bool auto_install = 8;
-  // Path and version of the bws binary, or empty if not installed.
-  string binary = 9;
-  string version = 10;
-  // Path to the profile .env file where the token is stored.
-  string env_path = 11;
+// A Bitwarden region a client offers when it sets Bitwarden up.
+message Region {
+  // Region ID: us, eu or own.
+  string id = 1;
+  // Region name, such as "EU cloud".
+  string title = 2;
+  // Host of the region, or what a self-hosted server is.
+  string detail = 3;
+  // Server URL Setup is given for the region. Empty for the US cloud, which bws uses when no server is set, and for a self-hosted server,
+  // whose URL the person enters.
+  string server_url = 4;
 }
 
-// Error details from Bitwarden, including inferred cause ("region" for regional mismatch, "token" for invalid or revoked token).
+message StateResponse {
+  // The store is on for the profile.
+  bool enabled = 1;
+  // Name of the variable the access token is read from, as written.
+  string token_env = 2;
+  // That variable has a value.
+  bool token_set = 3;
+  // Project the store loads, as written.
+  string project_id = 4;
+  // Server URL written in settings. When empty, bws uses env_server_url, or else the US cloud.
+  string server_url = 5;
+  // Loaded secrets replace values the shell or the keys file set.
+  bool override = 6;
+  // Seconds a load is kept before bws is asked again.
+  int64 cache_ttl = 7;
+  // bws is installed when it is missing.
+  bool auto_install = 8;
+  // Path of the bws program; empty when it is not installed.
+  string binary = 9;
+  // Version bws reports.
+  string version = 10;
+  // Keys file the access token is saved in.
+  string env_path = 11;
+  // Regions a client offers: US cloud, EU cloud and Self-hosted.
+  repeated Region regions = 12;
+  // ID of the region of the server bws uses: server_url, else env_server_url, else the US cloud.
+  string region = 13;
+  // BWS_SERVER_URL from the profile's environment, which bws uses because server_url is empty. Empty when server_url is set.
+  string env_server_url = 14;
+  // Where to make an access token and what it looks like.
+  string token_help = 15;
+}
+
+// Why Bitwarden refused a request.
 message Failure {
+  // What Bitwarden or bws said.
   string text = 1;
+  // Cause icebath recognized: region for a token of another region, token for a wrong or revoked token, empty when unknown.
   string cause = 2;
+  // What to do about the cause; empty when no cause was recognized.
+  string remedy = 3;
 }
 
 message ValidateRequest {
+  // Profile to check; the caller's profile when empty.
   string profile = 1;
 }
 
 message ValidateResponse {
-  // Reason validation was skipped, or empty if executed.
+  // Why the check did not run; empty when it ran.
   string skipped = 1;
+  // Bitwarden accepted the token.
   bool passed = 2;
+  // Why Bitwarden refused the token; unset when it passed or did not run.
   Failure failure = 3;
-  // True if the token does not match the expected Secrets Manager token format (starting with "0.").
+  // The token does not start with "0.", so it may not be a Secrets Manager access token.
   bool odd_token = 4;
 }
 
-message SaveTokenRequest {
-  string profile = 1;
-  string token = 2;
-}
-
-message SaveTokenResponse {
-  string env_path = 1;
-  string token_env = 2;
-}
-
 message ProjectsRequest {
+  // Profile whose program and environment are used; the caller's profile when empty.
   string profile = 1;
+  // Access token to list with; the saved token when empty. It is not saved.
   string token = 2;
+  // Server to list on: https:// or http:// URL or a ${NAME} reference, empty for the US cloud. It is not saved.
   string server_url = 3;
 }
 
+// A Bitwarden Secrets Manager project.
 message Project {
+  // Project ID, or the ${NAME} reference written in settings when the reference names this project.
   string id = 1;
+  // Project name.
   string name = 2;
 }
 
 message ProjectsResponse {
+  // Projects the token can see.
   repeated Project projects = 1;
-  // Error details if listing projects failed; unset on success.
+  // Why Bitwarden refused to list; unset when it listed.
   Failure failure = 2;
+  // What to do when the token can see no project; empty otherwise.
+  string remedy = 3;
 }
 
 message SetupRequest {
+  // Profile to set up; the caller's profile when empty.
   string profile = 1;
+  // Access token to load with and save; the saved token when empty.
   string token = 2;
+  // Server to save: https:// or http:// URL or a ${NAME} reference, empty for the US cloud. A trailing slash is dropped.
   string server_url = 3;
+  // Project to load and save, or a ${NAME} reference.
   string project_id = 4;
 }
 
-// Planned secret action on next fetch: export, override, skip_set, skip_token, skip_protected, or skip_invalid.
+// What the next load does with one secret of the project.
 message Row {
+  // Variable name.
   string name = 1;
-  string action = 2;
+  // What the load does with the variable.
+  icebath.secrets.v1.Action action = 2;
+  // The action in words.
+  string said = 3;
 }
 
+// What the next load of the project does.
 message Preview {
+  // One row for each secret of the project, by name.
   repeated Row rows = 1;
+  // Warnings of the load, such as a token that may not be an access token or names bws returned that are not variable names.
   repeated string warnings = 2;
 }
 
 message TokenRequest {
+  // Profile to change; the caller's profile when empty.
   string profile = 1;
+  // New access token.
   string token = 2;
+  // Ask Bitwarden to accept the token before saving it.
   bool verify = 3;
 }
 
 message TokenResponse {
-  // Number of accessible projects when verification ran.
+  // Projects the token can see, when it was verified.
   int32 projects = 1;
-  // Configured project ID not visible to this token, or empty if visible or unset.
+  // Project in settings the token cannot see, as written; empty when it sees it or none is set.
   string hidden_project = 2;
+  // Keys file the token was saved in.
   string env_path = 3;
+  // Variable the token was saved as, as written.
   string token_env = 4;
-  // True if the store is currently disabled and the token was saved for future use.
+  // The store is off, so the token is used once it is turned on.
   bool disabled = 5;
-  // Rejection details when Bitwarden rejected the token (nothing saved); unset on acceptance.
+  // Why Bitwarden refused the token; nothing was saved. Unset when it accepted the token.
   Failure failure = 6;
+  // The token does not start with "0.", so it may not be a Secrets Manager access token.
   bool odd_token = 7;
-  // True if the bws binary is missing, preventing verification and saving.
+  // bws could not be found or installed, so the token was neither verified nor saved.
   bool binary_missing = 8;
+  // What to do next: install bws, choose a project the token sees, or turn the store on. Empty when nothing is left to do.
+  string remedy = 9;
 }

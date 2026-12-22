@@ -75,7 +75,7 @@ func (c checks) listen(ctx context.Context, cfg *config.Config) ([]security.Find
 			out = append(out, security.Finding{Key: "own", Severity: security.High,
 				Title:   "Local model server accepts remote connections",
 				About:   fmt.Sprintf("Listening on %s, allowing anyone on that network to access local models and outputs.", address),
-				Fix:     "Restart the server in /llamacpp so it binds to localhost only.",
+				Fix:     "Run /llamacpp stop, then /llamacpp start, so the server binds to localhost only.",
 				Repairs: "Restarts the local model server bound to localhost only.",
 				Repair: func(ctx context.Context) (string, error) {
 					c.engine.Stop(cfg)

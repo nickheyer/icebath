@@ -50,14 +50,21 @@ const (
 	BackupServiceContentsProcedure = "/icebath.backup.v1.BackupService/Contents"
 	// BackupServiceCheckProcedure is the procedure name of the BackupService's Check RPC.
 	BackupServiceCheckProcedure = "/icebath.backup.v1.BackupService/Check"
+	// BackupServiceDownloadProcedure is the procedure name of the BackupService's Download RPC.
+	BackupServiceDownloadProcedure = "/icebath.backup.v1.BackupService/Download"
+	// BackupServiceUploadProcedure is the procedure name of the BackupService's Upload RPC.
+	BackupServiceUploadProcedure = "/icebath.backup.v1.BackupService/Upload"
+	// BackupServiceUploadPartProcedure is the procedure name of the BackupService's UploadPart RPC.
+	BackupServiceUploadPartProcedure = "/icebath.backup.v1.BackupService/UploadPart"
 )
 
 var (
 	backupServiceArchivesSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_backup_v1_backup_proto.Services().ByName("BackupService").Methods().ByName("Archives"),
-			Procedure:  BackupServiceArchivesProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_backup_v1_backup_proto.Services().ByName("BackupService").Methods().ByName("Archives"),
+			Procedure:        BackupServiceArchivesProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	backupServiceCreateSpec = sync.OnceValue(func() connect.Spec {
@@ -69,9 +76,10 @@ var (
 	})
 	backupServiceVerifySpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeServer,
-			Schema:     v1.File_icebath_backup_v1_backup_proto.Services().ByName("BackupService").Methods().ByName("Verify"),
-			Procedure:  BackupServiceVerifyProcedure,
+			StreamType:       connect.StreamTypeServer,
+			Schema:           v1.File_icebath_backup_v1_backup_proto.Services().ByName("BackupService").Methods().ByName("Verify"),
+			Procedure:        BackupServiceVerifyProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	backupServiceRestoreSpec = sync.OnceValue(func() connect.Spec {
@@ -83,51 +91,58 @@ var (
 	})
 	backupServiceRemoveSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_backup_v1_backup_proto.Services().ByName("BackupService").Methods().ByName("Remove"),
-			Procedure:  BackupServiceRemoveProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_backup_v1_backup_proto.Services().ByName("BackupService").Methods().ByName("Remove"),
+			Procedure:        BackupServiceRemoveProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	backupServicePruneSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_backup_v1_backup_proto.Services().ByName("BackupService").Methods().ByName("Prune"),
-			Procedure:  BackupServicePruneProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_backup_v1_backup_proto.Services().ByName("BackupService").Methods().ByName("Prune"),
+			Procedure:        BackupServicePruneProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	backupServiceSnapshotsSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_backup_v1_backup_proto.Services().ByName("BackupService").Methods().ByName("Snapshots"),
-			Procedure:  BackupServiceSnapshotsProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_backup_v1_backup_proto.Services().ByName("BackupService").Methods().ByName("Snapshots"),
+			Procedure:        BackupServiceSnapshotsProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	backupServiceSnapshotSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_backup_v1_backup_proto.Services().ByName("BackupService").Methods().ByName("Snapshot"),
-			Procedure:  BackupServiceSnapshotProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_backup_v1_backup_proto.Services().ByName("BackupService").Methods().ByName("Snapshot"),
+			Procedure:        BackupServiceSnapshotProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	backupServiceRemoveSnapshotSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_backup_v1_backup_proto.Services().ByName("BackupService").Methods().ByName("RemoveSnapshot"),
-			Procedure:  BackupServiceRemoveSnapshotProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_backup_v1_backup_proto.Services().ByName("BackupService").Methods().ByName("RemoveSnapshot"),
+			Procedure:        BackupServiceRemoveSnapshotProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	backupServicePruneSnapshotsSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_backup_v1_backup_proto.Services().ByName("BackupService").Methods().ByName("PruneSnapshots"),
-			Procedure:  BackupServicePruneSnapshotsProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_backup_v1_backup_proto.Services().ByName("BackupService").Methods().ByName("PruneSnapshots"),
+			Procedure:        BackupServicePruneSnapshotsProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	backupServiceContentsSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_backup_v1_backup_proto.Services().ByName("BackupService").Methods().ByName("Contents"),
-			Procedure:  BackupServiceContentsProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_backup_v1_backup_proto.Services().ByName("BackupService").Methods().ByName("Contents"),
+			Procedure:        BackupServiceContentsProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	backupServiceCheckSpec = sync.OnceValue(func() connect.Spec {
@@ -135,6 +150,30 @@ var (
 			StreamType: connect.StreamTypeServer,
 			Schema:     v1.File_icebath_backup_v1_backup_proto.Services().ByName("BackupService").Methods().ByName("Check"),
 			Procedure:  BackupServiceCheckProcedure,
+		}
+	})
+	backupServiceDownloadSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeServer,
+			Schema:           v1.File_icebath_backup_v1_backup_proto.Services().ByName("BackupService").Methods().ByName("Download"),
+			Procedure:        BackupServiceDownloadProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
+		}
+	})
+	backupServiceUploadSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeClient,
+			Schema:           v1.File_icebath_backup_v1_backup_proto.Services().ByName("BackupService").Methods().ByName("Upload"),
+			Procedure:        BackupServiceUploadProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
+		}
+	})
+	backupServiceUploadPartSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_backup_v1_backup_proto.Services().ByName("BackupService").Methods().ByName("UploadPart"),
+			Procedure:        BackupServiceUploadPartProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 )
@@ -145,26 +184,51 @@ type BackupServiceClient interface {
 	Archives(context.Context, *v1.ArchivesRequest) (*v1.ArchivesResponse, error)
 	// Creates a full signed backup archive, streaming progress events and ending with the resulting archive.
 	Create(context.Context, *v1.CreateRequest) (BackupServiceCreateClientStream, error)
-	// Verifies an archive or snapshot signature, file digests, and database integrity.
+	// Verifies an archive, an upload or a snapshot: its signature, file digests, and database integrity.
 	Verify(context.Context, *v1.VerifyRequest) (BackupServiceVerifyClientStream, error)
-	// Restores an archive or snapshot into the current installation after taking a safety snapshot of overwritten files.
+	// Restores an archive, an upload or a snapshot into the current installation after taking a safety snapshot of overwritten files.
 	Restore(context.Context, *v1.RestoreRequest) (BackupServiceRestoreClientStream, error)
-	// Deletes a backup archive created by icebath.
+	// Deletes a backup archive created by icebath. A request sent again with the same request_id gets the first answer and does nothing
+	// twice.
 	Remove(context.Context, *v1.RemoveRequest) (*v1.RemoveResponse, error)
-	// Deletes the oldest archives exceeding the retention count.
+	// Deletes the oldest archives exceeding the retention count. A request sent again with the same request_id gets the first answer and
+	// does nothing twice.
 	Prune(context.Context, *v1.PruneRequest) (*v1.PruneResponse, error)
 	// Lists quick snapshots, newest first.
 	Snapshots(context.Context, *v1.SnapshotsRequest) (*v1.SnapshotsResponse, error)
-	// Creates a quick snapshot of all profiles and shared state.
+	// Creates a quick snapshot of all profiles and shared state. A request sent again with the same request_id gets the first answer and
+	// does nothing twice.
 	Snapshot(context.Context, *v1.SnapshotRequest) (*v1.SnapshotResponse, error)
-	// Deletes a snapshot.
+	// Deletes a snapshot. A request sent again with the same request_id gets the first answer and does nothing twice.
 	RemoveSnapshot(context.Context, *v1.RemoveSnapshotRequest) (*v1.RemoveSnapshotResponse, error)
-	// Deletes the oldest snapshots exceeding the retention count.
+	// Deletes the oldest snapshots exceeding the retention count. A request sent again with the same request_id gets the first answer and
+	// does nothing twice.
 	PruneSnapshots(context.Context, *v1.PruneSnapshotsRequest) (*v1.PruneSnapshotsResponse, error)
 	// Previews the parts and sizes that a full backup would currently include.
 	Contents(context.Context, *v1.ContentsRequest) (*v1.ContentsResponse, error)
 	// Checks feature databases for corruption and optionally repairs them from the newest valid snapshot.
 	Check(context.Context, *v1.CheckRequest) (BackupServiceCheckClientStream, error)
+	// Sends an archive on the server's computer to the client, so a client elsewhere keeps an archive it made. The first message names
+	// the file and describes the archive and carries no bytes, every following message carries the archive's next bytes (at most 1 MiB
+	// each, in order), and the last message carries the size and SHA-256 of every byte sent and no bytes. Only that last message marks
+	// the archive complete: a stream that ends without it, or with an error, left a partial file, which the client discards. The archive
+	// holds every profile's settings and, unless it was made bare, their keys, so a client saves it with mode 0600.
+	Download(context.Context, *v1.DownloadRequest) (BackupServiceDownloadClientStream, error)
+	// Stores an archive a client sends from its own computer, so a client elsewhere restores an archive it holds. The client sends the
+	// archive's bytes in order (1 MiB pieces are a good size) and closes the stream, and the answer names the upload a later Verify or
+	// Restore takes in its upload field. The upload lives until expires (an hour), or until a Restore that names it succeeds, and is
+	// never backed up. At most 8 GiB, and not beyond the free space of the server's disk. A file that is not an icebath backup archive is
+	// refused and nothing of it is kept. Refusals: invalid_argument (empty, too large, not a backup archive), permission_denied (a
+	// connection held to one profile). A client that cannot send a client stream (a browser) uses UploadPart. A stream sent again with the
+	// same request_id in its first message gets the first answer and does nothing twice.
+	Upload(context.Context) (BackupServiceUploadClientStream, error)
+	// Stores an archive a client sends in unary calls, for a client that cannot send a client stream (a browser), with the limits and
+	// the life Upload gives an upload. The first call leaves upload empty and its answer names the upload. Every call carries the next
+	// bytes of the archive at offset, the number of bytes sent before them, and the call with last set ends the upload and answers as
+	// Upload does. A call sent again after its answer was lost is answered as it was: a part that ends where the stored bytes end is not
+	// stored twice. Any other offset is refused with invalid_argument, and an upload that is gone or expired with not_found. A request
+	// sent again with the same request_id gets the first answer and does nothing twice.
+	UploadPart(context.Context, *v1.UploadPartRequest) (*v1.UploadResponse, error)
 }
 
 // NewBackupServiceClient constructs a client for the icebath.backup.v1.BackupService service.
@@ -253,32 +317,106 @@ func (s BackupServiceCheckClientStream) Close() error {
 	return s.stream.Close()
 }
 
+// BackupServiceDownloadClientStream is the client stream for the BackupService's Download RPC.
+type BackupServiceDownloadClientStream struct {
+	stream connect.ClientStream
+}
+
+// Receive returns the next response message from the server.
+func (s BackupServiceDownloadClientStream) Receive() (*v1.DownloadResponse, error) {
+	var res v1.DownloadResponse
+	if err := s.stream.Receive(&res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+// Close releases the stream's resources. It is idempotent and is typically deferred to clean up a
+// stream abandoned before io.EOF.
+func (s BackupServiceDownloadClientStream) Close() error {
+	return s.stream.Close()
+}
+
+// BackupServiceUploadClientStream is the client stream for the BackupService's Upload RPC.
+type BackupServiceUploadClientStream struct {
+	stream connect.ClientStream
+}
+
+// SendHeaders opens the stream and flushes the request headers without a message. The first Send or
+// Receive does this implicitly.
+func (s BackupServiceUploadClientStream) SendHeaders() error {
+	return s.stream.SendHeaders()
+}
+
+// Send sends a request message to the server.
+func (s BackupServiceUploadClientStream) Send(req *v1.UploadRequest) error {
+	return s.stream.Send(req)
+}
+
+// CloseAndReceive closes the request side of the stream and returns the single response message. It
+// reads the stream to completion to release its resources.
+func (s BackupServiceUploadClientStream) CloseAndReceive() (*v1.UploadResponse, error) {
+	if err := s.stream.CloseSend(); err != nil {
+		return nil, err
+	}
+	var res v1.UploadResponse
+	if err := s.stream.Receive(&res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
 // BackupServiceHandler is an implementation of the icebath.backup.v1.BackupService service.
 type BackupServiceHandler interface {
 	// Lists archives in the archive directory (newest first), along with storage location and schedule status.
 	Archives(context.Context, *v1.ArchivesRequest) (*v1.ArchivesResponse, error)
 	// Creates a full signed backup archive, streaming progress events and ending with the resulting archive.
 	Create(context.Context, *v1.CreateRequest, BackupServiceCreateServerStream) error
-	// Verifies an archive or snapshot signature, file digests, and database integrity.
+	// Verifies an archive, an upload or a snapshot: its signature, file digests, and database integrity.
 	Verify(context.Context, *v1.VerifyRequest, BackupServiceVerifyServerStream) error
-	// Restores an archive or snapshot into the current installation after taking a safety snapshot of overwritten files.
+	// Restores an archive, an upload or a snapshot into the current installation after taking a safety snapshot of overwritten files.
 	Restore(context.Context, *v1.RestoreRequest, BackupServiceRestoreServerStream) error
-	// Deletes a backup archive created by icebath.
+	// Deletes a backup archive created by icebath. A request sent again with the same request_id gets the first answer and does nothing
+	// twice.
 	Remove(context.Context, *v1.RemoveRequest) (*v1.RemoveResponse, error)
-	// Deletes the oldest archives exceeding the retention count.
+	// Deletes the oldest archives exceeding the retention count. A request sent again with the same request_id gets the first answer and
+	// does nothing twice.
 	Prune(context.Context, *v1.PruneRequest) (*v1.PruneResponse, error)
 	// Lists quick snapshots, newest first.
 	Snapshots(context.Context, *v1.SnapshotsRequest) (*v1.SnapshotsResponse, error)
-	// Creates a quick snapshot of all profiles and shared state.
+	// Creates a quick snapshot of all profiles and shared state. A request sent again with the same request_id gets the first answer and
+	// does nothing twice.
 	Snapshot(context.Context, *v1.SnapshotRequest) (*v1.SnapshotResponse, error)
-	// Deletes a snapshot.
+	// Deletes a snapshot. A request sent again with the same request_id gets the first answer and does nothing twice.
 	RemoveSnapshot(context.Context, *v1.RemoveSnapshotRequest) (*v1.RemoveSnapshotResponse, error)
-	// Deletes the oldest snapshots exceeding the retention count.
+	// Deletes the oldest snapshots exceeding the retention count. A request sent again with the same request_id gets the first answer and
+	// does nothing twice.
 	PruneSnapshots(context.Context, *v1.PruneSnapshotsRequest) (*v1.PruneSnapshotsResponse, error)
 	// Previews the parts and sizes that a full backup would currently include.
 	Contents(context.Context, *v1.ContentsRequest) (*v1.ContentsResponse, error)
 	// Checks feature databases for corruption and optionally repairs them from the newest valid snapshot.
 	Check(context.Context, *v1.CheckRequest, BackupServiceCheckServerStream) error
+	// Sends an archive on the server's computer to the client, so a client elsewhere keeps an archive it made. The first message names
+	// the file and describes the archive and carries no bytes, every following message carries the archive's next bytes (at most 1 MiB
+	// each, in order), and the last message carries the size and SHA-256 of every byte sent and no bytes. Only that last message marks
+	// the archive complete: a stream that ends without it, or with an error, left a partial file, which the client discards. The archive
+	// holds every profile's settings and, unless it was made bare, their keys, so a client saves it with mode 0600.
+	Download(context.Context, *v1.DownloadRequest, BackupServiceDownloadServerStream) error
+	// Stores an archive a client sends from its own computer, so a client elsewhere restores an archive it holds. The client sends the
+	// archive's bytes in order (1 MiB pieces are a good size) and closes the stream, and the answer names the upload a later Verify or
+	// Restore takes in its upload field. The upload lives until expires (an hour), or until a Restore that names it succeeds, and is
+	// never backed up. At most 8 GiB, and not beyond the free space of the server's disk. A file that is not an icebath backup archive is
+	// refused and nothing of it is kept. Refusals: invalid_argument (empty, too large, not a backup archive), permission_denied (a
+	// connection held to one profile). A client that cannot send a client stream (a browser) uses UploadPart. A stream sent again with the
+	// same request_id in its first message gets the first answer and does nothing twice.
+	Upload(context.Context, BackupServiceUploadServerStream) (*v1.UploadResponse, error)
+	// Stores an archive a client sends in unary calls, for a client that cannot send a client stream (a browser), with the limits and
+	// the life Upload gives an upload. The first call leaves upload empty and its answer names the upload. Every call carries the next
+	// bytes of the archive at offset, the number of bytes sent before them, and the call with last set ends the upload and answers as
+	// Upload does. A call sent again after its answer was lost is answered as it was: a part that ends where the stored bytes end is not
+	// stored twice. Any other offset is refused with invalid_argument, and an upload that is gone or expired with not_found. A request
+	// sent again with the same request_id gets the first answer and does nothing twice.
+	UploadPart(context.Context, *v1.UploadPartRequest) (*v1.UploadResponse, error)
 }
 
 // RegisterBackupServiceHandler registers svc as the icebath.backup.v1.BackupService implementation
@@ -298,6 +436,9 @@ func RegisterBackupServiceHandler(server *connect.Server, svc BackupServiceHandl
 		connect.Method{Spec: backupServicePruneSnapshotsSpec(), Handler: adapter.pruneSnapshots},
 		connect.Method{Spec: backupServiceContentsSpec(), Handler: adapter.contents},
 		connect.Method{Spec: backupServiceCheckSpec(), Handler: adapter.check},
+		connect.Method{Spec: backupServiceDownloadSpec(), Handler: adapter.download},
+		connect.Method{Spec: backupServiceUploadSpec(), Handler: adapter.upload},
+		connect.Method{Spec: backupServiceUploadPartSpec(), Handler: adapter.uploadPart},
 	)
 }
 
@@ -361,6 +502,35 @@ func (s BackupServiceCheckServerStream) Send(res *v1.Event) error {
 	return s.stream.Send(res)
 }
 
+// BackupServiceDownloadServerStream is the server stream for the BackupService's Download RPC.
+type BackupServiceDownloadServerStream struct {
+	stream connect.ServerStream
+}
+
+// SendHeaders flushes the response headers without a message. The first Send does this implicitly.
+func (s BackupServiceDownloadServerStream) SendHeaders() error {
+	return s.stream.SendHeaders()
+}
+
+// Send sends a response message to the client.
+func (s BackupServiceDownloadServerStream) Send(res *v1.DownloadResponse) error {
+	return s.stream.Send(res)
+}
+
+// BackupServiceUploadServerStream is the server stream for the BackupService's Upload RPC.
+type BackupServiceUploadServerStream struct {
+	stream connect.ServerStream
+}
+
+// Receive returns the next request message from the client.
+func (s BackupServiceUploadServerStream) Receive() (*v1.UploadRequest, error) {
+	var req v1.UploadRequest
+	if err := s.stream.Receive(&req); err != nil {
+		return nil, err
+	}
+	return &req, nil
+}
+
 // UnimplementedBackupServiceHandler returns CodeUnimplemented from all methods.
 type UnimplementedBackupServiceHandler struct{}
 
@@ -410,6 +580,18 @@ func (UnimplementedBackupServiceHandler) Contents(context.Context, *v1.ContentsR
 
 func (UnimplementedBackupServiceHandler) Check(context.Context, *v1.CheckRequest, BackupServiceCheckServerStream) error {
 	return connect.NewError(connect.CodeUnimplemented, "icebath.backup.v1.BackupService.Check is not implemented")
+}
+
+func (UnimplementedBackupServiceHandler) Download(context.Context, *v1.DownloadRequest, BackupServiceDownloadServerStream) error {
+	return connect.NewError(connect.CodeUnimplemented, "icebath.backup.v1.BackupService.Download is not implemented")
+}
+
+func (UnimplementedBackupServiceHandler) Upload(context.Context, BackupServiceUploadServerStream) (*v1.UploadResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.backup.v1.BackupService.Upload is not implemented")
+}
+
+func (UnimplementedBackupServiceHandler) UploadPart(context.Context, *v1.UploadPartRequest) (*v1.UploadResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.backup.v1.BackupService.UploadPart is not implemented")
 }
 
 type backupServiceClient struct {
@@ -510,6 +692,30 @@ func (c *backupServiceClient) Check(ctx context.Context, req *v1.CheckRequest) (
 		return BackupServiceCheckClientStream{}, err
 	}
 	return BackupServiceCheckClientStream{stream: stream}, nil
+}
+
+func (c *backupServiceClient) Download(ctx context.Context, req *v1.DownloadRequest) (BackupServiceDownloadClientStream, error) {
+	stream, err := c.client.CallServerStream(ctx, backupServiceDownloadSpec(), req)
+	if err != nil {
+		return BackupServiceDownloadClientStream{}, err
+	}
+	return BackupServiceDownloadClientStream{stream: stream}, nil
+}
+
+func (c *backupServiceClient) Upload(ctx context.Context) (BackupServiceUploadClientStream, error) {
+	stream, err := c.client.CallClientStream(ctx, backupServiceUploadSpec())
+	if err != nil {
+		return BackupServiceUploadClientStream{}, err
+	}
+	return BackupServiceUploadClientStream{stream: stream}, nil
+}
+
+func (c *backupServiceClient) UploadPart(ctx context.Context, req *v1.UploadPartRequest) (*v1.UploadResponse, error) {
+	var res v1.UploadResponse
+	if err := c.client.CallUnary(ctx, backupServiceUploadPartSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
 }
 
 type backupServiceHandler struct{ svc BackupServiceHandler }
@@ -640,4 +846,32 @@ func (h backupServiceHandler) check(ctx context.Context, _ connect.Spec, stream 
 		return err
 	}
 	return h.svc.Check(ctx, &req, BackupServiceCheckServerStream{stream: stream})
+}
+
+func (h backupServiceHandler) download(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.DownloadRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	return h.svc.Download(ctx, &req, BackupServiceDownloadServerStream{stream: stream})
+}
+
+func (h backupServiceHandler) upload(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	res, err := h.svc.Upload(ctx, BackupServiceUploadServerStream{stream: stream})
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h backupServiceHandler) uploadPart(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.UploadPartRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.UploadPart(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
 }

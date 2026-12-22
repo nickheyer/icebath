@@ -12,7 +12,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/tools"
 )
 
-// The consent line says what an MCP row will run or contact before the user approves it. The card exists so the user consents to what
+// The consent line says what an MCP row will run or contact before the user approves it. The prompt exists so the user consents to what
 // runs, so hiding execution is worse than showing a secret: the line is never cut, and a value is masked only when its own name says
 // it is secret (a long flag such as --api-key, a GITHUB_TOKEN= assignment, a docker-style -e KEY=, an Authorization, Cookie or API key
 // header, a URL password, a secret-named query value). Positionals, short flags, packages, images, scripts and URL paths are always
@@ -444,8 +444,8 @@ func maskURLs(text string) string {
 	return urlPattern().ReplaceAllStringFunc(text, maskURL)
 }
 
-// scrub shows one value as written with named secrets in URLs masked, never cut. Tabs and line breaks become escapes because the card
-// draws one line, and every hidden or combining code point is made visible.
+// scrub shows one value as written with named secrets in URLs masked, never cut. Tabs and line breaks become escapes because the consent
+// line is one line, and every hidden or combining code point is made visible.
 func scrub(text string) string {
 	shown := tools.Visible(strings.NewReplacer("\t", `\t`, "\n", `\n`).Replace(maskURLs(text)))
 	var b strings.Builder

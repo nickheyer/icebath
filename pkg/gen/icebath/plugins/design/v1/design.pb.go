@@ -7,6 +7,7 @@
 package designv1
 
 import (
+	_ "github.com/nickheyer/icebath/v2/pkg/gen/icebath/options/v1"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	reflect "reflect"
@@ -571,7 +572,10 @@ type EngineRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	// Downloads and verifies the pinned engine if missing locally.
-	Install       bool `protobuf:"varint,2,opt,name=install,proto3" json:"install,omitempty"`
+	Install bool `protobuf:"varint,2,opt,name=install,proto3" json:"install,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,3,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -618,6 +622,13 @@ func (x *EngineRequest) GetInstall() bool {
 		return x.Install
 	}
 	return false
+}
+
+func (x *EngineRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
 }
 
 type EngineResponse struct {
@@ -764,7 +775,10 @@ type CommandRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	// Slash command and arguments without the leading slash (e.g., "hallmark-install --dry-run").
-	Line          string `protobuf:"bytes,2,opt,name=line,proto3" json:"line,omitempty"`
+	Line string `protobuf:"bytes,2,opt,name=line,proto3" json:"line,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,3,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -809,6 +823,13 @@ func (x *CommandRequest) GetProfile() string {
 func (x *CommandRequest) GetLine() string {
 	if x != nil {
 		return x.Line
+	}
+	return ""
+}
+
+func (x *CommandRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
 	}
 	return ""
 }
@@ -861,7 +882,7 @@ var File_icebath_plugins_design_v1_design_proto protoreflect.FileDescriptor
 
 const file_icebath_plugins_design_v1_design_proto_rawDesc = "" +
 	"\n" +
-	"&icebath/plugins/design/v1/design.proto\x12\x19icebath.plugins.design.v1\")\n" +
+	"&icebath/plugins/design/v1/design.proto\x12\x19icebath.plugins.design.v1\x1a icebath/options/v1/options.proto\")\n" +
 	"\rStatusRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\"\xd6\x01\n" +
 	"\x04Pack\x12\x12\n" +
@@ -902,10 +923,12 @@ const file_icebath_plugins_design_v1_design_proto_rawDesc = "" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x0e\n" +
 	"\x02on\x18\x03 \x01(\bR\x02on\"\x0e\n" +
-	"\fPackResponse\"C\n" +
+	"\fPackResponse\"b\n" +
 	"\rEngineRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x18\n" +
-	"\ainstall\x18\x02 \x01(\bR\ainstall\"K\n" +
+	"\ainstall\x18\x02 \x01(\bR\ainstall\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x03 \x01(\tR\trequestId\"K\n" +
 	"\x0eEngineResponse\x129\n" +
 	"\x06engine\x18\x01 \x01(\v2!.icebath.plugins.design.v1.EngineR\x06engine\"c\n" +
 	"\vLintRequest\x12\x18\n" +
@@ -914,18 +937,20 @@ const file_icebath_plugins_design_v1_design_proto_rawDesc = "" +
 	"everywhere\x18\x02 \x01(\bR\n" +
 	"everywhere\x12\x1a\n" +
 	"\bprojects\x18\x03 \x03(\tR\bprojects\"\x0e\n" +
-	"\fLintResponse\">\n" +
+	"\fLintResponse\"]\n" +
 	"\x0eCommandRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x12\n" +
-	"\x04line\x18\x02 \x01(\tR\x04line\"%\n" +
+	"\x04line\x18\x02 \x01(\tR\x04line\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x03 \x01(\tR\trequestId\"%\n" +
 	"\x0fCommandResponse\x12\x12\n" +
-	"\x04said\x18\x01 \x01(\tR\x04said2\xe1\x03\n" +
-	"\rDesignService\x12]\n" +
-	"\x06Status\x12(.icebath.plugins.design.v1.StatusRequest\x1a).icebath.plugins.design.v1.StatusResponse\x12W\n" +
-	"\x04Pack\x12&.icebath.plugins.design.v1.PackRequest\x1a'.icebath.plugins.design.v1.PackResponse\x12]\n" +
-	"\x06Engine\x12(.icebath.plugins.design.v1.EngineRequest\x1a).icebath.plugins.design.v1.EngineResponse\x12W\n" +
-	"\x04Lint\x12&.icebath.plugins.design.v1.LintRequest\x1a'.icebath.plugins.design.v1.LintResponse\x12`\n" +
-	"\aCommand\x12).icebath.plugins.design.v1.CommandRequest\x1a*.icebath.plugins.design.v1.CommandResponseB\xff\x01\n" +
+	"\x04said\x18\x01 \x01(\tR\x04said2\x8a\x04\n" +
+	"\rDesignService\x12f\n" +
+	"\x06Status\x12(.icebath.plugins.design.v1.StatusRequest\x1a).icebath.plugins.design.v1.StatusResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12`\n" +
+	"\x04Pack\x12&.icebath.plugins.design.v1.PackRequest\x1a'.icebath.plugins.design.v1.PackResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12f\n" +
+	"\x06Engine\x12(.icebath.plugins.design.v1.EngineRequest\x1a).icebath.plugins.design.v1.EngineResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12\\\n" +
+	"\x04Lint\x12&.icebath.plugins.design.v1.LintRequest\x1a'.icebath.plugins.design.v1.LintResponse\"\x03\x90\x02\x02\x12i\n" +
+	"\aCommand\x12).icebath.plugins.design.v1.CommandRequest\x1a*.icebath.plugins.design.v1.CommandResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02B\xff\x01\n" +
 	"\x1dcom.icebath.plugins.design.v1B\vDesignProtoP\x01ZJgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/design/v1;designv1\xa2\x02\x03IPD\xaa\x02\x19Icebath.Plugins.Design.V1\xca\x02\x19Icebath\\Plugins\\Design\\V1\xe2\x02%Icebath\\Plugins\\Design\\V1\\GPBMetadata\xea\x02\x1cIcebath::Plugins::Design::V1b\x06proto3"
 
 var (

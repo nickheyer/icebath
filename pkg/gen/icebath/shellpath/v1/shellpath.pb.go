@@ -7,6 +7,7 @@
 package shellpathv1
 
 import (
+	_ "github.com/nickheyer/icebath/v2/pkg/gen/icebath/options/v1"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	reflect "reflect"
@@ -21,6 +22,7 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
+// Asks for the report. It takes nothing.
 type ReportRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	unknownFields protoimpl.UnknownFields
@@ -57,26 +59,32 @@ func (*ReportRequest) Descriptor() ([]byte, []int) {
 	return file_icebath_shellpath_v1_shellpath_proto_rawDescGZIP(), []int{0}
 }
 
-// Single audit check result.
+// One check in the report.
 type Item struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Report section: "icebath", "Shells", "Commands of profiles", "Completions", "Programs", or "This computer".
+	// The report section: "icebath", "Shells", "Profile launchers", "Programs" or "This computer".
 	Group string `protobuf:"bytes,1,opt,name=group,proto3" json:"group,omitempty"`
+	// The thing checked, such as "On PATH", a shell's name or a launcher's name.
 	Title string `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
-	// Display target such as a file or directory path.
+	// The finding in a few words: a file or folder path, a path and the program it leads to, or a short state.
 	Value string `protobuf:"bytes,3,opt,name=value,proto3" json:"value,omitempty"`
-	// Check state: "good", "warn", "bad", or "note".
+	// The outcome: "good", "warn", "bad" or "note".
 	State string `protobuf:"bytes,4,opt,name=state,proto3" json:"state,omitempty"`
-	// Detailed explanation in full sentences.
+	// The finding in full sentences.
 	Detail string `protobuf:"bytes,5,opt,name=detail,proto3" json:"detail,omitempty"`
-	// Recommended remediation steps; empty when no action is needed.
+	// The way to fix it, in full sentences. Empty when nothing needs doing.
 	Fix string `protobuf:"bytes,6,opt,name=fix,proto3" json:"fix,omitempty"`
-	// True if SetUp can automatically fix this item.
+	// SetUp repairs the item when every path in files is in the request.
 	Repairs bool `protobuf:"varint,7,opt,name=repairs,proto3" json:"repairs,omitempty"`
-	// Stable item identifier across reports.
+	// The item's identifier, equal in every report: "program", "embedded", "missing", "found", "other", "shadow:<path>", "link",
+	// "userpath", "profile.d", "shell:<shell>", "stale:<file>:<folder>", "aliases", "alias:<launcher>", "programs", "wsl", "container",
+	// "termux" or "checkout".
 	Key string `protobuf:"bytes,8,opt,name=key,proto3" json:"key,omitempty"`
-	// Files modified by SetUp for this item (Windows user PATH is identified by its registry value).
-	Files         []string `protobuf:"bytes,9,rep,name=files,proto3" json:"files,omitempty"`
+	// The files SetUp writes to repair the item. On Windows the user PATH is HKEY_CURRENT_USER\Environment\Path.
+	Files []string `protobuf:"bytes,9,rep,name=files,proto3" json:"files,omitempty"`
+	// The profile the item is about: a launcher's profile, or the server's active profile for the item "programs". Empty for an item
+	// about no profile. A connection held to one profile sees only the items about profiles it reaches.
+	Profile       string `protobuf:"bytes,10,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -174,14 +182,26 @@ func (x *Item) GetFiles() []string {
 	return nil
 }
 
+func (x *Item) GetProfile() string {
+	if x != nil {
+		return x.Profile
+	}
+	return ""
+}
+
+// How shells on the server's computer find icebath.
 type ReportResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Items []*Item                `protobuf:"bytes,1,rep,name=items,proto3" json:"items,omitempty"`
-	// Shell reload command for the current shell; empty if already configured.
+	// Every check, in report order and grouped by group.
+	Items []*Item `protobuf:"bytes,1,rep,name=items,proto3" json:"items,omitempty"`
+	// How a shell already open on the server's computer finds icebath after its PATH changed, in a sentence. Empty when the first
+	// icebath on the server's own PATH is this server's program, or when this server has no icebath program for shells to find.
 	Running string `protobuf:"bytes,2,opt,name=running,proto3" json:"running,omitempty"`
-	// Post-install initialization status; empty when idle.
+	// The server's work once after an icebath install, in a phrase, such as removing the programs left out at install. Empty while
+	// nothing runs.
 	Settling string `protobuf:"bytes,3,opt,name=settling,proto3" json:"settling,omitempty"`
-	// True if the client runs on the server's computer: in-process, or a local program with a ticket from the control channel.
+	// The client runs on the server's computer: in the server's process, or as a local program with a ticket from the settings
+	// folder's control channel. A client elsewhere offers running as advice for that computer.
 	Here          bool `protobuf:"varint,4,opt,name=here,proto3" json:"here,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -245,9 +265,10 @@ func (x *ReportResponse) GetHere() bool {
 	return false
 }
 
+// The files SetUp may write.
 type SetUpRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Approved target file paths; SetUp modifies only these files.
+	// The paths SetUp may write, taken from Item.files. SetUp writes only files in this list, and nothing when the list is empty.
 	Files         []string `protobuf:"bytes,1,rep,name=files,proto3" json:"files,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -290,11 +311,12 @@ func (x *SetUpRequest) GetFiles() []string {
 	return nil
 }
 
-// Single SetUp outcome line.
+// One step SetUp took.
 type Line struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Text  string                 `protobuf:"bytes,1,opt,name=text,proto3" json:"text,omitempty"`
-	// Outcome state: "good", "warn", or "bad".
+	// The step's outcome in a sentence: what was done or what failed.
+	Text string `protobuf:"bytes,1,opt,name=text,proto3" json:"text,omitempty"`
+	// The outcome: "good", "warn" or "bad".
 	State         string `protobuf:"bytes,2,opt,name=state,proto3" json:"state,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -344,10 +366,12 @@ func (x *Line) GetState() string {
 	return ""
 }
 
+// SetUp's steps.
 type SetUpResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Lines []*Line                `protobuf:"bytes,1,rep,name=lines,proto3" json:"lines,omitempty"`
-	// Shell reload command for the current shell; empty if already configured.
+	// Every step, in the order SetUp took them.
+	Lines []*Line `protobuf:"bytes,1,rep,name=lines,proto3" json:"lines,omitempty"`
+	// ReportResponse.running, read again after the repair.
 	Running       string `protobuf:"bytes,2,opt,name=running,proto3" json:"running,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -401,8 +425,8 @@ var File_icebath_shellpath_v1_shellpath_proto protoreflect.FileDescriptor
 
 const file_icebath_shellpath_v1_shellpath_proto_rawDesc = "" +
 	"\n" +
-	"$icebath/shellpath/v1/shellpath.proto\x12\x14icebath.shellpath.v1\"\x0f\n" +
-	"\rReportRequest\"\xca\x01\n" +
+	"$icebath/shellpath/v1/shellpath.proto\x12\x14icebath.shellpath.v1\x1a icebath/options/v1/options.proto\"\x0f\n" +
+	"\rReportRequest\"\xe4\x01\n" +
 	"\x04Item\x12\x14\n" +
 	"\x05group\x18\x01 \x01(\tR\x05group\x12\x14\n" +
 	"\x05title\x18\x02 \x01(\tR\x05title\x12\x14\n" +
@@ -412,7 +436,9 @@ const file_icebath_shellpath_v1_shellpath_proto_rawDesc = "" +
 	"\x03fix\x18\x06 \x01(\tR\x03fix\x12\x18\n" +
 	"\arepairs\x18\a \x01(\bR\arepairs\x12\x10\n" +
 	"\x03key\x18\b \x01(\tR\x03key\x12\x14\n" +
-	"\x05files\x18\t \x03(\tR\x05files\"\x8c\x01\n" +
+	"\x05files\x18\t \x03(\tR\x05files\x12\x18\n" +
+	"\aprofile\x18\n" +
+	" \x01(\tR\aprofile\"\x8c\x01\n" +
 	"\x0eReportResponse\x120\n" +
 	"\x05items\x18\x01 \x03(\v2\x1a.icebath.shellpath.v1.ItemR\x05items\x12\x18\n" +
 	"\arunning\x18\x02 \x01(\tR\arunning\x12\x1a\n" +
@@ -425,10 +451,10 @@ const file_icebath_shellpath_v1_shellpath_proto_rawDesc = "" +
 	"\x05state\x18\x02 \x01(\tR\x05state\"[\n" +
 	"\rSetUpResponse\x120\n" +
 	"\x05lines\x18\x01 \x03(\v2\x1a.icebath.shellpath.v1.LineR\x05lines\x12\x18\n" +
-	"\arunning\x18\x02 \x01(\tR\arunning2\xb9\x01\n" +
-	"\x10ShellPathService\x12S\n" +
-	"\x06Report\x12#.icebath.shellpath.v1.ReportRequest\x1a$.icebath.shellpath.v1.ReportResponse\x12P\n" +
-	"\x05SetUp\x12\".icebath.shellpath.v1.SetUpRequest\x1a#.icebath.shellpath.v1.SetUpResponseB\xe6\x01\n" +
+	"\arunning\x18\x02 \x01(\tR\arunning2\xcb\x01\n" +
+	"\x10ShellPathService\x12\\\n" +
+	"\x06Report\x12#.icebath.shellpath.v1.ReportRequest\x1a$.icebath.shellpath.v1.ReportResponse\"\a\xa0\xbb\x18\x02\x90\x02\x01\x12Y\n" +
+	"\x05SetUp\x12\".icebath.shellpath.v1.SetUpRequest\x1a#.icebath.shellpath.v1.SetUpResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02B\xe6\x01\n" +
 	"\x18com.icebath.shellpath.v1B\x0eShellpathProtoP\x01ZHgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/shellpath/v1;shellpathv1\xa2\x02\x03ISX\xaa\x02\x14Icebath.Shellpath.V1\xca\x02\x14Icebath\\Shellpath\\V1\xe2\x02 Icebath\\Shellpath\\V1\\GPBMetadata\xea\x02\x16Icebath::Shellpath::V1b\x06proto3"
 
 var (

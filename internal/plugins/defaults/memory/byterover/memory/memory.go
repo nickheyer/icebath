@@ -1,10 +1,11 @@
-// Package memory integrates ByteRover as an external memory service via the brv CLI.
+// Package memory integrates ByteRover as an external memory service through the brv program.
 package memory
 
 import (
 	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -33,9 +34,9 @@ const (
 	// Minimum character lengths for querying/curating messages and returning answers.
 	shortest       = 10
 	shortestAnswer = 20
-	// Maximum answer length in characters before truncation with Cut.
+	// Maximum answer length in characters before truncation with cut.
 	answerChars = 8000
-	// Linux MAX_ARG_STRLEN limit (128 KiB) for a single brv CLI argument.
+	// Linux MAX_ARG_STRLEN limit (128 KiB) on one brv argument.
 	argumentBytes = 128<<10 - 1
 )
 
@@ -46,10 +47,11 @@ const (
 	Status = "brv_status"
 )
 
-// Marker strings for empty search results and truncated answers.
+// Marker strings for empty search results and truncated answers, said in the result text the model reads. A client reads the found
+// and cut fields instead.
 const (
-	NothingFound = "Nothing relevant was found."
-	Cut          = "\n\n[cut]"
+	nothingFound = "Nothing relevant was found."
+	cut          = "\n\n[cut]"
 )
 
 type kinds struct {
@@ -103,15 +105,24 @@ func (l *lookups) there(cfg *config.Config, search func() bool) bool {
 	return there
 }
 
-func tool(id, title, about, description, argument, argumentAbout string, effect tools.Effect, icon string, view tools.ViewKind) tools.Def {
+func tool(id, title, about, description, argument, argumentAbout string, effect tools.Effect, icon string, view tools.ViewKind,
+	returns map[string]any) tools.Def {
 	properties, required := map[string]any{}, []any{}
 	if argument != "" {
 		properties[argument] = tools.Property("string", argumentAbout)
 		required = append(required, argument)
 	}
+	result := map[string]any{"error": tools.Property("string", "Why the call failed. The other fields are absent.")}
+	if argument != "" {
+		result["hint"] = tools.Property("string", "The argument the call was missing.")
+	}
+	for key, value := range returns {
+		result[key] = value
+	}
 	return tools.Def{Name: id, Title: title, About: about, Effect: effect, Icon: icon, ViewKind: view, Subject: argument,
 		Untrusted: effect == tools.ReadOnly, Schema: map[string]any{"name": id, "description": description,
-			"parameters": map[string]any{"type": "object", "properties": properties, "required": required}}}
+			"parameters": map[string]any{"type": "object", "properties": properties, "required": required}},
+		Returns: map[string]any{"type": "object", "properties": result}}
 }
 
 func (k kinds) Kinds() []memory.Kind {
@@ -122,16 +133,22 @@ func (k kinds) Kinds() []memory.Kind {
 		Tools: []tools.Def{
 			tool(Query, "ByteRover search", "Search the ByteRover knowledge tree", "Search the ByteRover knowledge tree for what "+
 				"earlier sessions learned: memories, project knowledge, decisions, and patterns. Use it for any question where past context "+
-				"helps.", "query", "What to search for.", tools.ReadOnly, tools.IconSearch, tools.ViewSearchResults),
+				"helps.", "query", "What to search for.", tools.ReadOnly, tools.IconSearch, tools.ViewSearchResults, map[string]any{
+				"result": tools.Property("string", "What the knowledge tree holds about the query, as brv answered it."),
+				"found":  tools.Property("boolean", "False when brv found nothing relevant, and result says so."),
+				"cut": tools.Property("boolean", fmt.Sprintf("True when the answer was longer than %d characters and result holds its start.",
+					answerChars)),
+			}),
 			tool(Curate, "ByteRover save", "Save to the ByteRover knowledge tree", "Save a decision, fix, user preference, or project "+
 				"pattern to the ByteRover knowledge tree for future sessions.", "content", "What to remember.", tools.Mutates, tools.IconRecord,
-				tools.ViewUnspecified),
+				tools.ViewUnspecified, map[string]any{"result": tools.Property("string", "Confirmation that the content was saved.")}),
 			tool(Status, "ByteRover status", "Check the ByteRover knowledge tree", "Check the brv version, knowledge tree size, and "+
-				"cloud sync status.", "", "", tools.ReadOnly, tools.IconRead, tools.ViewFileRead),
+				"cloud sync status.", "", "", tools.ReadOnly, tools.IconRead, tools.ViewFileRead,
+				map[string]any{"status": tools.Property("string", "What brv status printed: its version, tree size and cloud sync.")}),
 		},
 		Lacks: func(cfg *config.Config) string {
 			if !k.found.there(cfg, func() bool { return k.program(context.Background(), cfg, false) != "" }) {
-				return "Requires the brv binary. Install it from Programs."
+				return "Requires the brv program. Install it with /programs install " + byteroverpackages.Brv + "."
 			}
 			return ""
 		},
@@ -168,7 +185,7 @@ type service struct {
 func (s *service) run(ctx context.Context, timeout time.Duration, args ...string) (string, error) {
 	path := s.kinds.program(ctx, s.cfg, true)
 	if path == "" {
-		return "", errors.New("brv is not installed. Install it from Programs.")
+		return "", errors.New("brv is not installed. Install it with /programs install " + byteroverpackages.Brv + ".")
 	}
 	env := s.kinds.packages.Host().EnvFor([]string{byteroverpackages.Brv}, s.kinds.terminal.Host().ChildEnv(s.cfg, nil))
 	if key := strings.TrimSpace(s.cfg.GetString(byteroverconfig.APIKey)); key != "" {
@@ -290,13 +307,14 @@ func (s *service) Handle(ctx context.Context, call *tools.Call) string {
 		if err != nil {
 			return failed("Search failed", err)
 		}
+		found, shortened := true, false
 		switch {
 		case len([]rune(out)) < shortestAnswer:
-			out = NothingFound
+			out, found = nothingFound, false
 		case len([]rune(out)) > answerChars:
-			out = strs.Head(out, answerChars) + Cut
+			out, shortened = strs.Head(out, answerChars)+cut, true
 		}
-		return tools.JSON(map[string]any{"result": out})
+		return tools.JSON(map[string]any{"result": out, "found": found, "cut": shortened})
 	case Curate:
 		content := text("content")
 		if content == "" {

@@ -43,8 +43,8 @@ func (c checks) registry(_ context.Context, cfg *config.Config) ([]doctor.Findin
 		}
 		if !peer.Keyed {
 			out = append(out, doctor.Finding{Status: doctor.Warn, Text: "Peer " + peer.Name + " is missing an API key",
-				Detail: peers.KeyVariable(peer.Name), Fix: "Enter its profile key on the Peers screen, or add " +
-					peers.KeyVariable(peer.Name) + " to .env.", Key: "key." + peer.Name})
+				Detail: peers.KeyVariable(peer.Name), Fix: "Save its profile key with /peers set " + peer.Name + " --key <key> in your " +
+					"icebath client, or add " + peers.KeyVariable(peer.Name) + " to the profile's .env file.", Key: "key." + peer.Name})
 		}
 	}
 	if len(listed) > 0 && len(out) == 0 {

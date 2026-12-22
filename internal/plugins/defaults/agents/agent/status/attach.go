@@ -10,7 +10,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/pdfpages"
 )
 
-// Attachments and reply-closing settings reported in full status output.
+// Attachments and the failed-edits report reported in full status output.
 type attaching struct{}
 
 func (attaching) Sections(_ context.Context, ask status.Ask) []status.Section {
@@ -22,7 +22,6 @@ func (attaching) Sections(_ context.Context, ask status.Ask) []status.Section {
 		{Name: status.Tools, Rows: []status.Row{clipboardRow(), pdfRow()}},
 		{Name: status.Sessions, Rows: []status.Row{
 			switched("Report failed edits", cfg.GetBool(agentconfig.FailedEdits), "Listed under the reply that ends a turn"),
-			switched("Reply summary", cfg.GetBool(agentconfig.TurnSummary), "A line closes each reply"),
 		}},
 	}
 }

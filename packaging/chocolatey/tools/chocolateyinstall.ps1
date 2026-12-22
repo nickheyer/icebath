@@ -26,9 +26,13 @@ if ($built -notcontains $arch) {
   }
 }
 
+# Windows locks a running program, so an icebath server that still runs from this package, as after a reinstall, stops before the
+# program is replaced. A background service started by Windows starts the new program again on its own.
 $running = @(Get-Process -Name 'icebath' -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path -ieq $program })
 if ($running.Count -gt 0) {
-  throw "icebath is currently running from this package (PID $($running.Id -join ', ')). Close all icebath terminals, stop the server, and retry."
+  $running | Stop-Process -Force -ErrorAction SilentlyContinue
+  $running | Wait-Process -Timeout 30 -ErrorAction SilentlyContinue
+  Write-Host "Stopped the icebath server that ran from this package (PID $($running.Id -join ', ')). If no background service starts it again, run icebath once the install finishes."
 }
 
 switch ($arch) {

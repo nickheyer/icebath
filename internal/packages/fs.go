@@ -30,7 +30,7 @@ type keptFile[T any] struct {
 	value T
 }
 
-// of returns the cached value for path or invokes read if missing or stale; errors are never cached.
+// of returns the cached value for path or invokes read if missing or stale. Errors are never cached.
 func (k *kept[T]) of(path string, read func() (T, error)) (T, error) {
 	version, settled := fsx.Settled(path)
 	if version == "" {

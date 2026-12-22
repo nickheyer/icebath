@@ -14,7 +14,6 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/approvals"
 	"github.com/nickheyer/icebath/v2/internal/contexts"
 	"github.com/nickheyer/icebath/v2/internal/hooks"
-	agentlaunch "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/launch"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 	agentv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/agent/v1"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
@@ -43,8 +42,9 @@ type steer struct {
 	from    origin
 	// Originated from voice mode.
 	voice bool
-	// User interrupted a spoken reply before this steer.
-	cut bool
+	// User interrupted a spoken reply before this steer, and the words of it they had heard then.
+	cut   bool
+	heard string
 	// Ledger admission key for crash recovery.
 	admission string
 	// Chat platform message ID, if any.
@@ -75,10 +75,10 @@ func (s *steer) queued(asker approvals.Asker) queued {
 	return q
 }
 
-// words returns the steer text prefixed with speech-interruption context if applicable.
+// words returns the steer text prefixed with speech-interruption context, naming the words the user had heard, if applicable.
 func (s *steer) words() string {
 	if s.cut {
-		return speechInterrupted + "\n\n" + s.text
+		return bargeNote(s.heard) + "\n\n" + s.text
 	}
 	return s.text
 }
@@ -215,9 +215,9 @@ func (a *Agent) steerAll(ctx context.Context, r *run, text string, voice bool, p
 		return false
 	}
 	// Attach speech-interruption context and preserve original chat display text.
-	s := &steer{seq: r.next(), text: text, display: by.written, from: fromPerson, voice: voice, cut: r.cut, admission: a.admit(r, text, by),
-		platform: platform, byline: by}
-	r.cut = false
+	s := &steer{seq: r.next(), text: text, display: by.written, from: fromPerson, voice: voice, cut: r.cut, heard: r.heard,
+		admission: a.admit(r, text, by), platform: platform, byline: by}
+	r.cut, r.heard = false, ""
 	r.steering = append(r.steering, s)
 	r.joined(sender)
 	// Yield long-running tools so the agent reads the steer sooner.
@@ -242,11 +242,6 @@ func (r *run) joined(sender string) {
 	if r.asker.ID != sender {
 		r.asker.ID, r.asker.Name = "", ""
 	}
-}
-
-// steeredNote formats the user-facing notice for a delivered steer.
-func steeredNote(text string) string {
-	return agentlaunch.Steered + "“" + strs.Line(text) + "”."
 }
 
 // share propagates a root user steer to child c once.
@@ -452,7 +447,7 @@ func (a *Agent) deliverSteers(store sessions.Store, r *run) ([]*sessionsv1.Messa
 			// Expand @-references from user steers, warning the user if oversized.
 			added, kept, err := refer(strings.Join(referable(due), "\n\n"))
 			if err != nil {
-				a.tell(r, "⚠ "+err.Error())
+				a.warn(r, err.Error())
 			} else if added != "" {
 				sent += "\n\n" + added
 			}

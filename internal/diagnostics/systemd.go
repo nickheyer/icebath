@@ -11,6 +11,7 @@ import (
 
 	"github.com/rs/zerolog/log"
 
+	diagnosticsconfig "github.com/nickheyer/icebath/v2/internal/diagnostics/config"
 	runnerconfig "github.com/nickheyer/icebath/v2/internal/runner/config"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
@@ -48,7 +49,7 @@ func (d *Diagnostics) aligned() {
 		if a, ok := d.Alignment(); ok && a.Short {
 			log.Warn().Str("unit", a.Unit).Str("timeout_stop", strs.Rounded(a.Timeout)).Str("needed", strs.Rounded(a.Needed)).
 				Msg("The systemd stop timeout is shorter than an icebath stop needs, so systemd may kill icebath mid-shutdown before " +
-					"it records why. Raise TimeoutStopSec in the unit file, or lower Shutdown watchdog in /settings.")
+					"it records why. Raise TimeoutStopSec in the unit file, or lower /settings " + diagnosticsconfig.ShutdownGrace + ".")
 		}
 	})
 }

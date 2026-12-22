@@ -23,26 +23,31 @@ import (
 type service struct {
 	config *config.Config
 	status *status.Status
-	// windows queries the calling window for its local terminal sections (window.go).
-	windows *windows
+	// clients asks the calling window's client program for its own sections (client.go)
+	clients *clients
+
+	// Answers of the Answer requests that carried a request ID
+	answered server.Receipts[*statusv1.AnswerResponse]
 }
 
-// Register mounts StatusService and StatusWindowService, connects status reports to window asks, and returns the wait for a
-// window's StatusWindowService.Asks stream to open.
+// Register mounts StatusService and StatusClientService, connects status reports to the asks that client programs answer, and returns
+// the wait until a window's client opens its StatusClientService.Asks stream.
 func Register(host *server.Server, cfg *config.Config, su *status.Status) func(ctx context.Context, window string) error {
 	return register(host, cfg, su).asks.Await
 }
 
-func register(host *server.Server, cfg *config.Config, su *status.Status) *windows {
-	asked := &windows{hub: host.Windows}
+// register mounts both services and returns the bridge that asks client programs for their sections.
+func register(host *server.Server, cfg *config.Config, su *status.Status) *clients {
+	asked := &clients{hub: host.Windows}
+	// Every status report asks the calling window's client for its own sections.
 	su.Join(asked)
-	host.Register(&service{config: cfg, status: su, windows: asked})
+	host.Register(&service{config: cfg, status: su, clients: asked})
 	return asked
 }
 
 func (s *service) Mount(services *connect.Server) {
 	statusv1connect.RegisterStatusServiceHandler(services, s)
-	statusv1connect.RegisterStatusWindowServiceHandler(services, s)
+	statusv1connect.RegisterStatusClientServiceHandler(services, s)
 }
 
 func (s *service) Report(ctx context.Context, request *statusv1.ReportRequest) (*statusv1.ReportResponse, error) {

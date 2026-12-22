@@ -95,7 +95,7 @@ func (a *API) models(w http.ResponseWriter, r *http.Request, cfg *config.Config)
 			data = append(data, model(other, cmp.Or(routes[other].Model, other), name))
 		}
 	}
-	// Best-effort append of direct provider models; profile models remain listed even if provider lookup fails.
+	// Best-effort append of direct provider models. Profile models remain listed even if provider lookup fails.
 	if cfg.GetBool(apiconfig.DirectModels) {
 		rows, _, _, _ := a.offered(r.Context(), cfg, false, false)
 		for _, row := range rows {
@@ -115,6 +115,14 @@ func (a *API) capabilities(w http.ResponseWriter, _ *http.Request, cfg *config.C
 	endpoints := map[string]any{}
 	for _, served := range a.routes() {
 		endpoints[served.Name] = map[string]any{"method": served.Method, "path": served.Path}
+	}
+	// Registrants that serve an endpoint of their own on the server's listener, such as the MCP endpoint, describe it too.
+	for _, registrant := range a.all() {
+		if advertiser, ok := registrant.(Advertiser); ok {
+			for name, endpoint := range advertiser.Advertised(cfg) {
+				endpoints[name] = endpoint
+			}
+		}
 	}
 	has := func(name string) bool { _, ok := endpoints[name]; return ok }
 	_, bots := a.botChats()

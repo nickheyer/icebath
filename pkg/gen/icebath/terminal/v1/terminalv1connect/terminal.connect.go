@@ -36,6 +36,8 @@ const (
 	ProcessServiceStopProcedure = "/icebath.terminal.v1.ProcessService/Stop"
 	// ProcessServiceFollowProcedure is the procedure name of the ProcessService's Follow RPC.
 	ProcessServiceFollowProcedure = "/icebath.terminal.v1.ProcessService/Follow"
+	// ProcessServiceWatchProcedure is the procedure name of the ProcessService's Watch RPC.
+	ProcessServiceWatchProcedure = "/icebath.terminal.v1.ProcessService/Watch"
 	// BackendServiceBackendsProcedure is the procedure name of the BackendService's Backends RPC.
 	BackendServiceBackendsProcedure = "/icebath.terminal.v1.BackendService/Backends"
 	// BackendServicePrepareProcedure is the procedure name of the BackendService's Prepare RPC.
@@ -51,42 +53,62 @@ const (
 var (
 	processServiceListSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_terminal_v1_terminal_proto.Services().ByName("ProcessService").Methods().ByName("List"),
-			Procedure:  ProcessServiceListProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_terminal_v1_terminal_proto.Services().ByName("ProcessService").Methods().ByName("List"),
+			Procedure:        ProcessServiceListProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	processServiceKillSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_terminal_v1_terminal_proto.Services().ByName("ProcessService").Methods().ByName("Kill"),
-			Procedure:  ProcessServiceKillProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_terminal_v1_terminal_proto.Services().ByName("ProcessService").Methods().ByName("Kill"),
+			Procedure:        ProcessServiceKillProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	processServiceStopSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_terminal_v1_terminal_proto.Services().ByName("ProcessService").Methods().ByName("Stop"),
-			Procedure:  ProcessServiceStopProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_terminal_v1_terminal_proto.Services().ByName("ProcessService").Methods().ByName("Stop"),
+			Procedure:        ProcessServiceStopProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	processServiceFollowSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeServer,
-			Schema:     v1.File_icebath_terminal_v1_terminal_proto.Services().ByName("ProcessService").Methods().ByName("Follow"),
-			Procedure:  ProcessServiceFollowProcedure,
+			StreamType:       connect.StreamTypeServer,
+			Schema:           v1.File_icebath_terminal_v1_terminal_proto.Services().ByName("ProcessService").Methods().ByName("Follow"),
+			Procedure:        ProcessServiceFollowProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
+		}
+	})
+	processServiceWatchSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeServer,
+			Schema:           v1.File_icebath_terminal_v1_terminal_proto.Services().ByName("ProcessService").Methods().ByName("Watch"),
+			Procedure:        ProcessServiceWatchProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 )
 
 // ProcessServiceClient is a client for the icebath.terminal.v1.ProcessService service.
 type ProcessServiceClient interface {
+	// Lists the background processes of a profile, of a session, or the one process an ID names.
 	List(context.Context, *v1.ListRequest) (*v1.ListResponse, error)
+	// Kills one background process. A request sent again with the same request_id gets the first answer and does nothing twice.
 	Kill(context.Context, *v1.KillRequest) (*v1.KillResponse, error)
+	// Kills every running background process of a session, with those of the sessions it continues and of its subagents. A request sent
+	// again with the same request_id gets the first answer and does nothing twice.
 	Stop(context.Context, *v1.StopRequest) (*v1.StopResponse, error)
 	// Streams the output a background process writes from an offset on, ending when the process ends or when the agent asks clients to
 	// stop showing it. A client that disconnects ends the stream.
 	Follow(context.Context, *v1.FollowRequest) (ProcessServiceFollowClientStream, error)
+	// Streams the changes of the background process list of a profile or a session: every process the list holds when the stream begins
+	// as a started event, then listed, then each start, end, move, closed live view and removal as it happens, until the client
+	// disconnects. A process that has already ended when it is first sent is followed at once by its ended event.
+	Watch(context.Context, *v1.WatchRequest) (ProcessServiceWatchClientStream, error)
 }
 
 // NewProcessServiceClient constructs a client for the icebath.terminal.v1.ProcessService service.
@@ -115,14 +137,42 @@ func (s ProcessServiceFollowClientStream) Close() error {
 	return s.stream.Close()
 }
 
+// ProcessServiceWatchClientStream is the client stream for the ProcessService's Watch RPC.
+type ProcessServiceWatchClientStream struct {
+	stream connect.ClientStream
+}
+
+// Receive returns the next response message from the server.
+func (s ProcessServiceWatchClientStream) Receive() (*v1.WatchResponse, error) {
+	var res v1.WatchResponse
+	if err := s.stream.Receive(&res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+// Close releases the stream's resources. It is idempotent and is typically deferred to clean up a
+// stream abandoned before io.EOF.
+func (s ProcessServiceWatchClientStream) Close() error {
+	return s.stream.Close()
+}
+
 // ProcessServiceHandler is an implementation of the icebath.terminal.v1.ProcessService service.
 type ProcessServiceHandler interface {
+	// Lists the background processes of a profile, of a session, or the one process an ID names.
 	List(context.Context, *v1.ListRequest) (*v1.ListResponse, error)
+	// Kills one background process. A request sent again with the same request_id gets the first answer and does nothing twice.
 	Kill(context.Context, *v1.KillRequest) (*v1.KillResponse, error)
+	// Kills every running background process of a session, with those of the sessions it continues and of its subagents. A request sent
+	// again with the same request_id gets the first answer and does nothing twice.
 	Stop(context.Context, *v1.StopRequest) (*v1.StopResponse, error)
 	// Streams the output a background process writes from an offset on, ending when the process ends or when the agent asks clients to
 	// stop showing it. A client that disconnects ends the stream.
 	Follow(context.Context, *v1.FollowRequest, ProcessServiceFollowServerStream) error
+	// Streams the changes of the background process list of a profile or a session: every process the list holds when the stream begins
+	// as a started event, then listed, then each start, end, move, closed live view and removal as it happens, until the client
+	// disconnects. A process that has already ended when it is first sent is followed at once by its ended event.
+	Watch(context.Context, *v1.WatchRequest, ProcessServiceWatchServerStream) error
 }
 
 // RegisterProcessServiceHandler registers svc as the icebath.terminal.v1.ProcessService
@@ -134,6 +184,7 @@ func RegisterProcessServiceHandler(server *connect.Server, svc ProcessServiceHan
 		connect.Method{Spec: processServiceKillSpec(), Handler: adapter.kill},
 		connect.Method{Spec: processServiceStopSpec(), Handler: adapter.stop},
 		connect.Method{Spec: processServiceFollowSpec(), Handler: adapter.follow},
+		connect.Method{Spec: processServiceWatchSpec(), Handler: adapter.watch},
 	)
 }
 
@@ -149,6 +200,21 @@ func (s ProcessServiceFollowServerStream) SendHeaders() error {
 
 // Send sends a response message to the client.
 func (s ProcessServiceFollowServerStream) Send(res *v1.FollowResponse) error {
+	return s.stream.Send(res)
+}
+
+// ProcessServiceWatchServerStream is the server stream for the ProcessService's Watch RPC.
+type ProcessServiceWatchServerStream struct {
+	stream connect.ServerStream
+}
+
+// SendHeaders flushes the response headers without a message. The first Send does this implicitly.
+func (s ProcessServiceWatchServerStream) SendHeaders() error {
+	return s.stream.SendHeaders()
+}
+
+// Send sends a response message to the client.
+func (s ProcessServiceWatchServerStream) Send(res *v1.WatchResponse) error {
 	return s.stream.Send(res)
 }
 
@@ -169,6 +235,10 @@ func (UnimplementedProcessServiceHandler) Stop(context.Context, *v1.StopRequest)
 
 func (UnimplementedProcessServiceHandler) Follow(context.Context, *v1.FollowRequest, ProcessServiceFollowServerStream) error {
 	return connect.NewError(connect.CodeUnimplemented, "icebath.terminal.v1.ProcessService.Follow is not implemented")
+}
+
+func (UnimplementedProcessServiceHandler) Watch(context.Context, *v1.WatchRequest, ProcessServiceWatchServerStream) error {
+	return connect.NewError(connect.CodeUnimplemented, "icebath.terminal.v1.ProcessService.Watch is not implemented")
 }
 
 type processServiceClient struct {
@@ -205,6 +275,14 @@ func (c *processServiceClient) Follow(ctx context.Context, req *v1.FollowRequest
 		return ProcessServiceFollowClientStream{}, err
 	}
 	return ProcessServiceFollowClientStream{stream: stream}, nil
+}
+
+func (c *processServiceClient) Watch(ctx context.Context, req *v1.WatchRequest) (ProcessServiceWatchClientStream, error) {
+	stream, err := c.client.CallServerStream(ctx, processServiceWatchSpec(), req)
+	if err != nil {
+		return ProcessServiceWatchClientStream{}, err
+	}
+	return ProcessServiceWatchClientStream{stream: stream}, nil
 }
 
 type processServiceHandler struct{ svc ProcessServiceHandler }
@@ -253,32 +331,44 @@ func (h processServiceHandler) follow(ctx context.Context, _ connect.Spec, strea
 	return h.svc.Follow(ctx, &req, ProcessServiceFollowServerStream{stream: stream})
 }
 
+func (h processServiceHandler) watch(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.WatchRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	return h.svc.Watch(ctx, &req, ProcessServiceWatchServerStream{stream: stream})
+}
+
 var (
 	backendServiceBackendsSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_terminal_v1_terminal_proto.Services().ByName("BackendService").Methods().ByName("Backends"),
-			Procedure:  BackendServiceBackendsProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_terminal_v1_terminal_proto.Services().ByName("BackendService").Methods().ByName("Backends"),
+			Procedure:        BackendServiceBackendsProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	backendServicePrepareSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeServer,
-			Schema:     v1.File_icebath_terminal_v1_terminal_proto.Services().ByName("BackendService").Methods().ByName("Prepare"),
-			Procedure:  BackendServicePrepareProcedure,
+			StreamType:       connect.StreamTypeServer,
+			Schema:           v1.File_icebath_terminal_v1_terminal_proto.Services().ByName("BackendService").Methods().ByName("Prepare"),
+			Procedure:        BackendServicePrepareProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 	backendServiceUseSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_terminal_v1_terminal_proto.Services().ByName("BackendService").Methods().ByName("Use"),
-			Procedure:  BackendServiceUseProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_terminal_v1_terminal_proto.Services().ByName("BackendService").Methods().ByName("Use"),
+			Procedure:        BackendServiceUseProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 )
 
 // BackendServiceClient is a client for the icebath.terminal.v1.BackendService service.
 type BackendServiceClient interface {
+	// Lists the command backends of a profile with the checks that say whether each one can run commands.
 	Backends(context.Context, *v1.BackendsRequest) (*v1.BackendsResponse, error)
 	// Prepares a backend before first use (e.g., building an image), streaming output lines.
 	Prepare(context.Context, *v1.PrepareRequest) (BackendServicePrepareClientStream, error)
@@ -314,6 +404,7 @@ func (s BackendServicePrepareClientStream) Close() error {
 
 // BackendServiceHandler is an implementation of the icebath.terminal.v1.BackendService service.
 type BackendServiceHandler interface {
+	// Lists the command backends of a profile with the checks that say whether each one can run commands.
 	Backends(context.Context, *v1.BackendsRequest) (*v1.BackendsResponse, error)
 	// Prepares a backend before first use (e.g., building an image), streaming output lines.
 	Prepare(context.Context, *v1.PrepareRequest, BackendServicePrepareServerStream) error
@@ -434,17 +525,20 @@ var (
 	})
 	sudoServiceAnswerSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_terminal_v1_terminal_proto.Services().ByName("SudoService").Methods().ByName("Answer"),
-			Procedure:  SudoServiceAnswerProcedure,
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_icebath_terminal_v1_terminal_proto.Services().ByName("SudoService").Methods().ByName("Answer"),
+			Procedure:        SudoServiceAnswerProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
 )
 
 // SudoServiceClient is a client for the icebath.terminal.v1.SudoService service.
 type SudoServiceClient interface {
+	// Streams the pending sudo password prompts of a profile and each one that is issued or settled.
 	Asks(context.Context, *v1.SudoAsksRequest) (SudoServiceAsksClientStream, error)
-	// Submits a sudo password for a pending prompt, or declines if empty.
+	// Submits a sudo password for a pending prompt, or declines if empty. A request sent again with the same request_id gets the first
+	// answer and does nothing twice.
 	Answer(context.Context, *v1.AnswerSudoRequest) (*v1.AnswerSudoResponse, error)
 }
 
@@ -476,8 +570,10 @@ func (s SudoServiceAsksClientStream) Close() error {
 
 // SudoServiceHandler is an implementation of the icebath.terminal.v1.SudoService service.
 type SudoServiceHandler interface {
+	// Streams the pending sudo password prompts of a profile and each one that is issued or settled.
 	Asks(context.Context, *v1.SudoAsksRequest, SudoServiceAsksServerStream) error
-	// Submits a sudo password for a pending prompt, or declines if empty.
+	// Submits a sudo password for a pending prompt, or declines if empty. A request sent again with the same request_id gets the first
+	// answer and does nothing twice.
 	Answer(context.Context, *v1.AnswerSudoRequest) (*v1.AnswerSudoResponse, error)
 }
 

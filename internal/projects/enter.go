@@ -44,7 +44,7 @@ func (p *Projects) Enter(ctx context.Context, cfg *config.Config, session string
 	project = projects[at]
 	if project.Archived {
 		return Entered{}, fmt.Errorf("Project %s is archived, so sessions cannot move into it. Restore it in /projects first.",
-			project.Title())
+			project.Name)
 	}
 	if strings.TrimSpace(session) == "" {
 		return Entered{}, errors.New("Specify a session to move into the project.")
@@ -63,27 +63,29 @@ func (p *Projects) Enter(ctx context.Context, cfg *config.Config, session string
 	if directory := found.GetDirectory(); directory != "" {
 		if in, ok := within(projects, directory, fsx.Resolved(directory)); ok && in.ID == project.ID {
 			return Entered{Folder: directory, Stayed: true, Lines: []string{fmt.Sprintf("This session is already in project %s, in %s.",
-				project.Title(), filepath.Clean(directory))}}, nil
+				project.Name, filepath.Clean(directory))}}, nil
 		}
 	}
 	main := project.Main()
 	if !fsx.IsDir(main) {
 		return Entered{}, fmt.Errorf("Main folder %s for project %s does not exist on this computer. Set another main folder or "+
-			"add a folder, then try again.", filepath.Clean(main), project.Title())
+			"add a folder, then try again.", filepath.Clean(main), project.Name)
 	}
 	line, err := p.moved(ctx, cfg, store, session, found.GetDirectory(), main, project, true)
 	if err != nil {
 		return Entered{}, err
 	}
-	return Entered{Folder: main, Lines: []string{fmt.Sprintf("Moved session to project %s, in %s.", project.Title(),
+	return Entered{Folder: main, Lines: []string{fmt.Sprintf("Moved session to project %s, in %s.", project.Name,
 		filepath.Clean(main)), line}}, nil
 }
 
 // Moved describes a session directory change for event listeners.
 type Moved struct {
 	Session, From, To string
-	// Branch, Root, Project, and Title hold git and project metadata for the target folder.
-	Branch, Root, Project, Title string
+	// Git branch and repository root of the target folder, empty when unknown.
+	Branch, Root string
+	// ID and name of the project the session moved into, empty outside a project.
+	Project, Name string
 }
 
 // moved updates the session directory, records git metadata for a folder on this computer (local), updates terminal tracking, and
@@ -113,7 +115,7 @@ func (p *Projects) moved(ctx context.Context, cfg *config.Config, store sessions
 	p.Hooks().Changed(context.WithoutCancel(ctx))
 	if p.moving != nil {
 		p.moving(context.WithoutCancel(ctx), cfg, Moved{Session: session, From: from, To: folder, Branch: branch, Root: root, Project: project.ID,
-			Title: project.Title()})
+			Name: project.Name})
 	}
 	return followed.Line(), nil
 }
@@ -172,7 +174,7 @@ func (p *Projects) Move(ctx context.Context, cfg *config.Config, session, folder
 	project, inProject := within(projects, folder, real)
 	if near && !inProject && (from == "" || !fsx.Within(real, fsx.Resolved(from))) {
 		return Entered{}, fmt.Errorf("From here, a session can only move inside its current folder %s or into a project "+
-			"folder, and %s is neither. Move it from the terminal app, or add the folder to a project first.", filepath.Clean(from),
+			"folder, and %s is neither. Move it from your icebath client, or add the folder to a project first.", filepath.Clean(from),
 			filepath.Clean(folder))
 	}
 	if from != "" && fsx.Resolved(from) == real {
@@ -187,7 +189,7 @@ func (p *Projects) Move(ctx context.Context, cfg *config.Config, session, folder
 	}
 	said := "Moved session to " + filepath.Clean(folder) + "."
 	if inProject {
-		said = fmt.Sprintf("Moved session to %s in project %s.", filepath.Clean(folder), project.Title())
+		said = fmt.Sprintf("Moved session to %s in project %s.", filepath.Clean(folder), project.Name)
 	}
 	return Entered{Folder: folder, Lines: []string{said, line}}, nil
 }
@@ -239,7 +241,7 @@ func (p *Projects) movedElsewhere(ctx context.Context, cfg *config.Config, store
 	}
 	if near && (from == "" || folder != from && !strings.HasPrefix(folder, strings.TrimSuffix(from, "/")+"/")) {
 		return Entered{}, fmt.Errorf("From here, a session can only move inside its current folder %s, and %s is not inside it. Move it "+
-			"from the terminal app instead.", from, folder)
+			"from your icebath client instead.", from, folder)
 	}
 	line, err := p.moved(ctx, cfg, store, session, from, folder, Project{}, false)
 	if err != nil {

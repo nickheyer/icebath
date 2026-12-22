@@ -76,7 +76,7 @@ type registrant struct {
 	vnc   map[string]*string
 }
 
-// Camofox exposes status and setup operations for the camofox CLI.
+// Camofox exposes the status and setup operations the Camofox service and the /camofox command run.
 type Camofox struct{ r *registrant }
 
 func Register(registry *tools.Registry, stores *sessionstore.Registry, browsers *browser.Registry, cfg *config.Config) *Camofox {
@@ -89,7 +89,7 @@ func Register(registry *tools.Registry, stores *sessionstore.Registry, browsers 
 	return c
 }
 
-// state reports the Browser settings page status and VNC URL.
+// state reports the readiness of the Camofox browser and its VNC URL, for the browser registry.
 func (c *Camofox) state(ctx context.Context, cfg *config.Config) (string, string, bool) {
 	st := c.Status(ctx, cfg)
 	switch {
@@ -108,7 +108,7 @@ func (r *registrant) scope(ctx context.Context, cfg *config.Config, env *tools.E
 // dumps marshals v as JSON with preferred key ordering.
 func dumps(v map[string]any) string {
 	keys := []string{"success", "error", "url", "title", "requested_url", "url_rewrite", "warning", "vnc_url", "vnc_hint", "snapshot", "element_count",
-		"clicked", "typed", "element", "scrolled", "pressed", "images", "count", "result", "result_type", "console_messages", "js_errors",
+		"omitted_lines", "snapshot_path", "clicked", "typed", "element", "scrolled", "pressed", "images", "count", "result", "result_type", "console_messages", "js_errors",
 		"total_messages", "total_errors", "note", "analysis", "screenshot_path", "imported", "user_id", "blocked_by_policy"}
 	var b strings.Builder
 	b.WriteByte('{')
@@ -148,28 +148,29 @@ func (s *scope) snapshotData(ss *session) (any, error) {
 	return s.get(tabPath(ss, "snapshot"), userParams(ss), commandTimeout)
 }
 
-// snapshot fetches, redacts, and truncates the current tab accessibility tree.
-func (s *scope) snapshot(ss *session) (string, any, error) {
+// snapshot fetches, redacts, and truncates the current tab accessibility tree, and says where the whole tree was saved when it was cut.
+func (s *scope) snapshot(ss *session) (string, any, snapshotCut, error) {
 	data, err := s.snapshotData(ss)
 	if err != nil {
-		return "", nil, err
+		return "", nil, snapshotCut{}, err
 	}
 	raw, err := field(data, "snapshot", "")
 	if err != nil {
-		return "", nil, err
+		return "", nil, snapshotCut{}, err
 	}
 	snapshot, ok := s.redactAny(raw).(string)
 	if !ok {
-		return "", nil, errors.New("snapshot response missing snapshot text")
+		return "", nil, snapshotCut{}, errors.New("snapshot response missing snapshot text")
 	}
+	var cut snapshotCut
 	if limit := s.threshold(); int64(utf8.RuneCountInString(snapshot)) > limit {
-		snapshot = s.truncate(snapshot, limit)
+		snapshot, cut = s.truncate(snapshot, limit)
 	}
 	refs, err := field(data, "refsCount", 0)
 	if err != nil {
-		return "", nil, err
+		return "", nil, snapshotCut{}, err
 	}
-	return snapshot, refs, nil
+	return snapshot, refs, cut, nil
 }
 
 // navigateTab opens or navigates the task tab to target, recreating the tab on 404/410.
@@ -368,12 +369,14 @@ func (s *scope) navigate(raw, task string) string {
 		}
 		var snapshot string
 		var refs any
+		var cut snapshotCut
 		if try(func() error {
 			var err error
-			snapshot, refs, err = s.snapshot(ss)
+			snapshot, refs, cut, err = s.snapshot(ss)
 			return err
 		}) == nil {
 			result["snapshot"], result["element_count"] = snapshot, refs
+			cut.into(result)
 		}
 		out = dumps(result)
 		return nil
@@ -396,11 +399,13 @@ func (s *scope) snapshotTool(task string) string {
 		if refused := s.checkLanded(ss, ""); refused != nil {
 			return dumps(refused), nil
 		}
-		snapshot, refs, err := s.snapshot(ss)
+		snapshot, refs, cut, err := s.snapshot(ss)
 		if err != nil {
 			return "", err
 		}
-		return dumps(map[string]any{"success": true, "snapshot": snapshot, "element_count": refs}), nil
+		result := map[string]any{"success": true, "snapshot": snapshot, "element_count": refs}
+		cut.into(result)
+		return dumps(result), nil
 	}, true)
 }
 
@@ -692,7 +697,7 @@ func (s *scope) cookieFile(path string, suffix *string) ([]map[string]any, error
 	dir := s.cfg.GetPath(camofoxconfig.CookiesDir)
 	// Reject relative cookie directories so the tool is not confined to the process working directory.
 	if !filepath.IsAbs(dir) {
-		return nil, errors.New("Cookies directory under Camofox in /settings must be an absolute path.")
+		return nil, errors.New("The cookies folder " + camofoxconfig.CookiesDir + " names must be an absolute path.")
 	}
 	base := fsx.Resolved(dir)
 	outside := errors.New("cookies_path must be a relative path within the cookies directory")
@@ -745,7 +750,7 @@ func (s *scope) cookieFile(path string, suffix *string) ([]map[string]any, error
 // importCookies imports cookies from a file into the task's Camofox user.
 func (s *scope) importCookies(path string, suffix *string, task string) string {
 	if s.setting(camofoxconfig.APIKey) == "" {
-		return fail("The Camofox API key is not configured. Set the server's startup key as API key on the Camofox page in /browser.")
+		return fail("The Camofox API key is not configured. Ask the user to set the server's startup key in " + camofoxconfig.APIKey + ".")
 	}
 	cookies, err := s.cookieFile(path, suffix)
 	if err != nil {
@@ -926,7 +931,7 @@ func (r *registrant) Tools() []tools.Def {
 		run tools.Handler) tools.Def {
 		// Browser tools drive live pages, so identical repeated outputs are normal.
 		return tools.Def{Name: name, Toolset: camofoxconfig.Toolset, Title: title, About: about, Group: "Browser", Icon: icon, Subject: subject,
-			Schema: spec, Handler: run, Check: check, Lacks: lacks, Effect: effect, Untrusted: true, Live: true}
+			Schema: spec, Handler: run, Returns: browserReturns(), Check: check, Lacks: lacks, Effect: effect, Untrusted: true, Live: true}
 	}
 	navigate := def(Navigate, "Open page", "Open a web page in the Camofox browser", tools.IconFetch, "url", tools.Mutates, schema("Navigate to a URL in the browser. Initializes the session "+
 		"and loads the page. Must be called before other browser tools. For simple information retrieval, prefer a lightweight retrieval tool "+
@@ -938,6 +943,7 @@ func (r *registrant) Tools() []tools.Def {
 		r.handler(func(s *scope, a map[string]any, task string) string { return s.navigate(arg(a, "url", ""), task) }))
 	// Non-2xx or unreachable pages are expected fallible tool outcomes.
 	navigate.Fallible = true
+	navigate.Returns = pageReturns(true)
 	navigate.Summary = browse(Navigate)
 	snapshot := def(Snapshot, "Read page", "Read text and buttons on the open page", tools.IconRead, "", tools.ReadOnly, schema("Get a text-based snapshot of the current page's "+
 		"accessibility tree. Returns interactive elements with ref IDs (like @e1, @e2) for browser_click and browser_type. Snapshots over 15000 "+
@@ -948,6 +954,7 @@ func (r *registrant) Tools() []tools.Def {
 	// Preserve page metadata scalars while truncating long snapshots.
 	snapshot.Preview = tools.Preview{Long: true, Bodies: []string{"snapshot"}, Scalars: []string{"url", "title", "truncated", "count", "total_count"}}
 	snapshot.Summary = browse(Snapshot)
+	snapshot.Returns = pageReturns(false)
 	typed := def(Type, "Type", "Type text into a field on the page", tools.IconWrite, "ref", tools.Mutates, schema("Type text into an input field identified by its ref ID. Clears "+
 		"the field first, then types the new text. Requires browser_navigate and browser_snapshot to be called first.", map[string]any{
 		"ref":  stringParam("The element reference from the snapshot (e.g., '@e3')"),
@@ -981,6 +988,7 @@ func (r *registrant) Tools() []tools.Def {
 	}, "question"), configured,
 		r.handler(func(s *scope, a map[string]any, task string) string { return s.vision(arg(a, "question", ""), task) }))
 	vision.Summary = browse(Vision)
+	vision.Returns = visionReturns()
 	return []tools.Def{
 		navigate,
 		snapshot,
@@ -1012,7 +1020,7 @@ func (r *registrant) Tools() []tools.Def {
 			})),
 		def(Cookies, "Import cookies", "Sign in to sites with cookies from a file", tools.IconWrite, "cookies_path", tools.Mutates, schema("Import cookies from a "+
 			"Netscape-format cookies.txt file into the current browser session. Use to authenticate to sites without interactive login. Files must "+
-			"live in the Cookies folder set on the Camofox page in /browser (default ~/.camofox/cookies/). Requires CAMOFOX_API_KEY for bearer-token "+
+			"live in the cookies folder the setting "+camofoxconfig.CookiesDir+" names (default ~/.camofox/cookies/). Requires CAMOFOX_API_KEY for bearer-token "+
 			"authentication.",
 			map[string]any{
 				"cookies_path":  stringParam("Path to the Netscape cookies.txt file, relative to the Cookies folder (e.g., 'linkedin.txt')"),
@@ -1037,7 +1045,7 @@ func browse(name string) func(args map[string]any, content string, length, lines
 	}
 }
 
-// Status describes the configured Camofox server for CLI status output.
+// Status describes the configured Camofox server: its address, the identity it browses as, whether it answers, and its VNC URL.
 type Status struct {
 	URL, Identity, VNC string
 	Reachable          bool
@@ -1081,4 +1089,81 @@ func lacks(env *tools.Env) string {
 // Groups registers the Browser tool group.
 func (r *registrant) Groups() []tools.Group {
 	return []tools.Group{{Title: "Browser"}}
+}
+
+// blockedReturns is the shape of blocked_by_policy, the website rule that refused an address.
+func blockedReturns() map[string]any {
+	return tools.Returned("Website rule that refused the address.", []string{"host", "rule", "source"}, map[string]any{
+		"host":   tools.Property("string", "Host refused."),
+		"rule":   tools.Property("string", "Rule that refused it."),
+		"source": tools.Property("string", "Where the rule comes from."),
+	})
+}
+
+// pageReturns is the shape of a browser_snapshot result, and with navigated that of a browser_navigate result, which opens the page
+// first: the page's snapshot, and where the whole snapshot was saved when the result keeps only part of it.
+func pageReturns(navigated bool) map[string]any {
+	properties := map[string]any{
+		"success":           tools.Property("boolean", "True when the page was read."),
+		"error":             tools.Property("string", "Why the page could not be read."),
+		"blocked_by_policy": blockedReturns(),
+		"snapshot":          tools.Property("string", "Text and interactive elements of the page, with ref IDs."),
+		"element_count":     map[string]any{"description": "Number of elements with a ref ID, as Camofox counted them."},
+		"omitted_lines":     tools.Property("integer", "Lines of the snapshot the result leaves out."),
+		"snapshot_path":     tools.SavedFile("File holding the whole snapshot when the result leaves lines out."),
+	}
+	if navigated {
+		properties["url"] = map[string]any{"description": "Address the page landed on."}
+		properties["title"] = tools.Property("string", "Title of the page.")
+		properties["requested_url"] = tools.Property("string", "Address asked for, when it was rewritten for a Camofox in Docker.")
+		properties["url_rewrite"] = tools.Returned("How the address was rewritten.", []string{"from", "to", "original_url", "rewritten_url"},
+			map[string]any{
+				"from":          tools.Property("string", "Host asked for."),
+				"to":            tools.Property("string", "Host used."),
+				"original_url":  tools.Property("string", "Address asked for."),
+				"rewritten_url": tools.Property("string", "Address opened."),
+			})
+		properties["warning"] = tools.Property("string", "Note about the rewrite.")
+		properties["vnc_url"] = tools.Property("string", "Address to watch the browser live.")
+		properties["vnc_hint"] = tools.Property("string", "What to do with vnc_url.")
+	}
+	return tools.Returned("", []string{"success"}, properties)
+}
+
+// visionReturns is the shape of a browser_vision result: what the vision model saw on the page and the screenshot it looked at.
+func visionReturns() map[string]any {
+	return tools.Returned("", []string{"success"}, map[string]any{
+		"success":         tools.Property("boolean", "True when the page was looked at."),
+		"error":           tools.Property("string", "Why the vision model could not answer."),
+		"analysis":        tools.Property("string", "The vision model's answer to the question."),
+		"screenshot_path": tools.SavedFile("The screenshot the answer is about."),
+		"note":            tools.Property("string", "Words about the screenshot or the answer."),
+	})
+}
+
+// browserReturns is the shape the other Camofox tools' results share: what an action on the page did, and what was read from it.
+func browserReturns() map[string]any {
+	return tools.Returned("", []string{"success"}, map[string]any{
+		"success":           tools.Property("boolean", "True when the action was done."),
+		"error":             tools.Property("string", "Why it was not."),
+		"blocked_by_policy": blockedReturns(),
+		"note":              tools.Property("string", "Words about the action."),
+		"url":               map[string]any{"description": "Address of the page after the action."},
+		"clicked":           tools.Property("string", "Ref ID of the element clicked."),
+		"element":           tools.Property("string", "Ref ID of the field typed into."),
+		"typed":             tools.Property("string", "What was typed, with secrets masked."),
+		"scrolled":          tools.Property("string", "Direction the page scrolled: up or down."),
+		"pressed":           tools.Property("string", "Key pressed."),
+		"images": map[string]any{"type": "array", "description": "Images on the page.", "items": tools.Returned("", []string{"src", "alt"},
+			map[string]any{"src": tools.Property("string", "Address of the image."), "alt": tools.Property("string", "Alt text of the image.")})},
+		"count":            tools.Property("integer", "Number of images listed."),
+		"console_messages": map[string]any{"type": "array", "description": "Messages the page wrote to its console."},
+		"js_errors":        map[string]any{"type": "array", "description": "Errors the page's scripts threw."},
+		"total_messages":   tools.Property("integer", "Console messages in all."),
+		"total_errors":     tools.Property("integer", "Script errors in all."),
+		"result":           map[string]any{"description": "Value a script on the page gave."},
+		"result_type":      tools.Property("string", "Type of result: NoneType, bool, str, int, float, list or dict."),
+		"imported":         map[string]any{"description": "Number of cookies imported, as Camofox counted them."},
+		"user_id":          tools.Property("string", "Camofox user the session browses as."),
+	})
 }

@@ -21,7 +21,7 @@ const (
 	Import = "import"
 )
 
-// Ways lists setup modes in display order.
+// Ways lists setup modes in the order the server names them.
 var Ways = []string{Quick, Full, Blank, Import}
 
 // Way reports whether word is a valid setup mode.
@@ -186,7 +186,7 @@ func (p Progress) Holds(step Step) bool {
 	return ok && slices.Contains(p.Proved, step.ID) && basis == step.Configured()
 }
 
-// Finish marks the first-run flow as completed so it no longer auto-opens.
+// Finish marks the first-run flow as completed so setup is no longer due.
 func (p *Progress) Finish(now time.Time) {
 	p.start(now)
 	if p.Finished.IsZero() {
@@ -303,7 +303,7 @@ func (p Plan) Row(id string) (Row, bool) {
 	return p.Rows[at], true
 }
 
-// Shown returns all non-hidden rows in display order.
+// Shown returns all non-hidden rows in plan order.
 func (p Plan) Shown() []Row {
 	return slices.DeleteFunc(slices.Clone(p.Rows), func(r Row) bool { return r.State == Hidden })
 }

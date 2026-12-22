@@ -25,11 +25,12 @@ const (
 	PresenceIDMost = 256
 )
 
-// Presence bases. input is what this server saw; system and page are client reports of the OS idle clock and of input in the client.
+// Presence bases. input is what this server saw. system and window are client reports of the OS idle clock and of input in the client
+// window.
 const (
 	BasisInput  = "input"
 	BasisSystem = "system"
-	BasisPage   = "page"
+	BasisWindow = "window"
 )
 
 // presenceID reports whether id is a session ID presence keeps.
@@ -193,7 +194,7 @@ type Activity struct {
 	Sessions []string
 	// Seconds since the user's last input, by the client's clock.
 	Idle float64
-	// BasisSystem or BasisPage.
+	// BasisSystem or BasisWindow.
 	Basis string
 	// The client can get the user's attention itself. Nil means true.
 	CanAlert *bool
@@ -209,8 +210,8 @@ func activityProblem(a Activity) string {
 	if math.IsNaN(a.Idle) || math.IsInf(a.Idle, 0) || a.Idle < 0 {
 		return "idle_seconds must be a number of at least 0"
 	}
-	if a.Basis != BasisSystem && a.Basis != BasisPage {
-		return `basis must be "system" or "page"`
+	if a.Basis != BasisSystem && a.Basis != BasisWindow {
+		return `basis must be "system" or "window"`
 	}
 	return ""
 }

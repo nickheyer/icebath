@@ -20,6 +20,95 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
+// TestExportPathStaysOutOfCheckoutsAndLinks verifies that the default export folder is the first one outside a git checkout, that the
+// archive name is a base name, and that a folder that is a link is refused.
+func TestExportPathStaysOutOfCheckoutsAndLinks(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	root := t.TempDir()
+	path, err := ExportPath(root, "../work-1.tar.gz")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := filepath.Join(root, "profile-exports", "work-1.tar.gz"); path != want {
+		t.Fatalf("ExportPath = %s, want %s", path, want)
+	}
+	if err := os.Mkdir(filepath.Join(root, ".git"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	path, err = ExportPath(root, "work-1.tar.gz")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := filepath.Join(home, ".icebath-profile-exports", "work-1.tar.gz"); path != want {
+		t.Fatalf("ExportPath inside a checkout = %s, want %s", path, want)
+	}
+	if runtime.GOOS == "windows" {
+		return
+	}
+	linked := filepath.Join(t.TempDir(), "home")
+	if err := os.MkdirAll(filepath.Join(linked, "elsewhere"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", linked)
+	if err := os.Symlink(filepath.Join(linked, "elsewhere"), filepath.Join(linked, ".icebath-profile-exports")); err != nil {
+		t.Fatal(err)
+	}
+	var refused *ValueError
+	if _, err := ExportPath(root, "work-1.tar.gz"); !errors.As(err, &refused) || !strings.Contains(err.Error(), "is a link") {
+		t.Fatalf("ExportPath through a linked folder = %v, want the refusal", err)
+	}
+}
+
+// TestSaveExportWritesTheArchiveForItsOwnerAlone verifies that SaveExport writes the same archive Export builds, into the export folder of
+// the settings folder, readable by its owner alone.
+func TestSaveExportWritesTheArchiveForItsOwnerAlone(t *testing.T) {
+	p, cfg, _ := profilesIn(t)
+	if err := os.WriteFile(filepath.Join(cfg.ProfileDir("work"), "notes.md"), []byte("Notes.\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	path, err := p.SaveExport("work")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if filepath.Dir(path) != filepath.Join(cfg.Dir(), "profile-exports") || !strings.HasPrefix(filepath.Base(path), "work-") {
+		t.Fatalf("SaveExport = %s, want a work archive in the export folder of %s", path, cfg.Dir())
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if runtime.GOOS != "windows" && info.Mode().Perm() != 0o600 {
+		t.Fatalf("archive mode = %v, want 0600", info.Mode().Perm())
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	zr, err := gzip.NewReader(bytes.NewReader(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for tr := tar.NewReader(zr); ; {
+		header, err := tr.Next()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		found = found || header.Name == "work/notes.md"
+	}
+	if !found {
+		t.Fatal("the saved archive holds no work/notes.md")
+	}
+	if fsx.Exists(path + ".part") {
+		t.Fatal("SaveExport left its part file")
+	}
+}
+
 // Verify Export masks secret values published for the exported profile while leaving other profiles' secrets untouched.
 func TestExportMasksTheProfilesHeldValues(t *testing.T) {
 	p, cfg, _ := profilesIn(t)
@@ -122,7 +211,7 @@ func TestExportRefusesSettingsItCannotStrip(t *testing.T) {
 		t.Fatalf("Export error = %v, want *ValueError", err)
 	}
 	want := "config.yaml in profile work is not valid YAML at line 2, so it cannot be exported without its keys. " +
-		"Fix it under Settings files in /settings and export again."
+		"Open it from /settings files, fix it and export again."
 	if val.Error() != want {
 		t.Fatalf("Export error = %q, want %q", val.Error(), want)
 	}

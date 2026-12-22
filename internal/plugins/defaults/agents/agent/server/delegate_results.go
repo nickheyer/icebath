@@ -70,7 +70,7 @@ type entry struct {
 	TimedOutAfter  *float64 `json:"timed_out_after_seconds,omitempty"`
 	TimeoutPhase   string   `json:"timeout_phase,omitempty"`
 	LastEventAge   *float64 `json:"last_event_age,omitempty"`
-	DiagnosticPath string   `json:"diagnostic_path,omitempty"`
+	DiagnosticPath string   `json:"diagnostic_path,omitempty" tools:"saved"`
 	// Git worktree state and uncommitted changes, if any.
 	Worktree *worktreeReport `json:"worktree,omitempty"`
 	// Background processes handed off, terminated on exit, or completed without being read.
@@ -80,8 +80,8 @@ type entry struct {
 	Stale     []string `json:"stale_paths,omitempty"`
 	// True when Summary was truncated to fit context and written to SummaryFullPath.
 	SummaryTruncated bool   `json:"summary_truncated,omitempty"`
-	SummaryFullPath  string `json:"summary_full_path,omitempty"`
-	LiveTranscript   string `json:"live_transcript,omitempty"`
+	SummaryFullPath  string `json:"summary_full_path,omitempty" tools:"saved"`
+	LiveTranscript   string `json:"live_transcript,omitempty" tools:"saved"`
 	// Internal role and cost fields for parent session cost rollup.
 	role string
 	cost float64
@@ -366,10 +366,10 @@ func (a *Agent) modelRejected(cfg *config.Config, results []*entry) []string {
 	}
 	// Display raw configured model and provider values rather than expanded env variables.
 	named := func(key string) string { return strings.TrimSpace(cast.ToString(cfg.Written(key))) }
-	lines := []string{"", fmt.Sprintf("⚠ SUBAGENT MODEL REJECTED: the configured Subagent Model %q was rejected by provider %q (HTTP 400: not a valid model ID).",
-		named(delegationconfig.Model), cmp.Or(named(delegationconfig.Provider), "configured provider")),
+	lines := []string{"", fmt.Sprintf("SUBAGENT MODEL REJECTED: the configured subagent model %q was rejected by provider %q (HTTP 400: not a "+
+		"valid model ID).", named(delegationconfig.Model), cmp.Or(named(delegationconfig.Provider), "configured provider")),
 		"Every task in this batch failed for this reason before doing any work.",
-		"Check Model under Subagents in /settings."}
+		"Check " + delegationconfig.Model + " in /settings."}
 	if len(delegationconfig.SubagentFallbacks(cfg)) == 0 {
 		lines = append(lines, "No fallback chain is configured, so no failover was attempted.")
 	}

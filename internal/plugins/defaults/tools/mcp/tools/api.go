@@ -320,6 +320,8 @@ type Summary struct {
 	Description string
 	// Behavior hints the server declares on the tool, or nil when it gives none.
 	Hints *mcp.ToolAnnotations
+	// Whether the server's tool filter lets the agent use the tool.
+	On bool
 }
 
 // Probe contains the capabilities and tools discovered from a single server connection.
@@ -415,11 +417,13 @@ func (m *Manager) probeServer(p *pool, cfg *config.Config, name, extension strin
 	return srv
 }
 
-// summarize lists every tool a connected server offers, with its behavior hints and the characters its schema and description add.
+// summarize lists every tool a connected server offers, with its behavior hints, whether the server's tool filter lets the agent use it,
+// and the characters its schema and description add.
 func summarize(srv *server) Probe {
 	result := Probe{SchemaChars: map[string]int{}, Initialized: true}
+	s := srv.currentSpec()
 	for _, t := range srv.offered() {
-		result.Tools = append(result.Tools, Summary{Name: t.Name, Description: t.Description, Hints: t.Annotations})
+		result.Tools = append(result.Tools, Summary{Name: t.Name, Description: t.Description, Hints: t.Annotations, On: s.allows(t.Name)})
 		result.SchemaChars[t.Name] = len(fmt.Sprint(schema.Make(t.InputSchema).Parameters)) + len(t.Description)
 	}
 	return result
@@ -551,7 +555,8 @@ type signing struct {
 	flow string
 	// Persists an install's configuration once tokens arrive, under the same guard as a cancel.
 	commit func() error
-	// Connect with saved tokens that still work, with no browser step. Card flows set it; an RPC caller waits for a link instead.
+	// Connect with saved tokens that still work, with no browser step. Connection prompts set it, and an RPC caller waits for a link
+	// instead.
 	reuse bool
 	// Loopback redirect the client receives the browser callback on, already validated.
 	redirect string
@@ -623,7 +628,7 @@ func (s *Signin) Prepared(ctx context.Context) (link, code string, err error) {
 func (m *Manager) Login(cfg *config.Config, name, flow, redirect string) (*Signin, error) {
 	s, ok := m.pool(cfg).spec(name)
 	if !ok {
-		return nil, fmt.Errorf("No MCP server named %q exists. Check your servers in /mcp.", name)
+		return nil, fmt.Errorf("No MCP server named %q exists. Send /mcp to list this profile's servers.", name)
 	}
 	raw, commit, err := m.adopted(cfg, s)
 	if err != nil {
@@ -648,8 +653,8 @@ func (m *Manager) adopted(cfg *config.Config, s *spec) (map[string]any, func() e
 		return s.Raw, nil, nil
 	}
 	if s.Auth != "" || len(table(s.Raw["headers"])) > 0 || len(stringList(s.Raw["headers"])) > 0 {
-		return nil, nil, fmt.Errorf("MCP server %s is set up to sign in another way, not with OAuth. Change how it signs in on its page in "+
-			"/mcp, then sign in again.", s.Name)
+		return nil, nil, fmt.Errorf("MCP server %s is set up to sign in another way, not with OAuth. Have it sign in with OAuth with /mcp "+
+			"connect %s signin <url>, then sign in again.", s.Name, s.Name)
 	}
 	raw := maps.Clone(s.Raw)
 	raw["auth"] = "oauth"
@@ -699,11 +704,12 @@ func (m *Manager) loginWith(cfg *config.Config, name string, raw map[string]any,
 		return nil, fmt.Errorf("MCP server %s runs locally without a URL, so it does not support sign-in.", name)
 	}
 	if s.Auth != "oauth" {
-		return nil, fmt.Errorf("MCP server %s does not use OAuth. Enable OAuth on its configuration page in /mcp first.", name)
+		return nil, fmt.Errorf("MCP server %s does not use OAuth. Have it sign in with OAuth with /mcp connect %s signin <url> first.", name,
+			name)
 	}
 	flow := cmp.Or(opts.flow, s.OAuth.Flow)
 	if flow != "browser" && flow != "device" {
-		return nil, errors.New("Approval under Advanced, then Sign-in, must be Browser or Code.")
+		return nil, errors.New("The server's sign-in flow setting (oauth.flow) must be browser or device.")
 	}
 	signin := &Signin{ID: strs.Random(8), Server: name, Profile: p.cfg.Profile(), Login: mcp.NewLogin(), Done: make(chan struct{}), spec: s}
 	if byClient && flow == "browser" {
@@ -863,8 +869,8 @@ func (m *Manager) signIn(ctx context.Context, p *pool, s *spec, raw map[string]a
 	if !store.HasTokens() {
 		signin.NoToken = true
 		return undo(errors.New("The server did not return an OAuth token, so sign-in did not finish. Providers such as Google Drive and " +
-			"Atlassian require an OAuth client that you create there. Enter its ID and secret under Advanced > Sign-in on " +
-			"the server's page in /mcp."))
+			"Atlassian require an OAuth client that you create there. Enter its ID and secret in the server's client_id and " +
+			"client_secret sign-in settings (tools.mcp.servers." + s.Name + ".oauth)."))
 	}
 	if err := signin.commit(opts.commit); err != nil {
 		return undo(err)

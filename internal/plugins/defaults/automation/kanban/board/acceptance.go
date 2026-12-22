@@ -93,7 +93,7 @@ type checkReport struct {
 	run, finished bool
 }
 
-// acceptance verifies the pull request for non-local contracts before committing completion; returns nil for local-only tasks.
+// acceptance verifies the pull request for non-local contracts before committing completion, and returns nil for local-only tasks.
 func (s *Store) acceptance(ctx context.Context, task Task, metadata map[string]any) (*receipt, error) {
 	contract := strings.TrimSpace(task.Contract)
 	if contract == "" || contract == localOnly {
@@ -356,7 +356,7 @@ func (s *Store) collect(ctx context.Context, cfg *config.Config, r *receipt, rep
 		return err
 	}
 	if current.Head != pr.Head || current.Base != pr.Base || current.State == "closed" && !current.Merged {
-		r.Classification, r.Detail = "stale", "PR head/base changed while collecting evidence; retry."
+		r.Classification, r.Detail = "stale", "PR head/base changed while collecting evidence. Retry."
 		return nil
 	}
 	r.Classification = "success"

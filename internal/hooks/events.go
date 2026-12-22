@@ -146,7 +146,7 @@ type Run struct {
 	// Scheduled instant and start time in RFC 3339 UTC, empty when unknown
 	Occurrence string `json:"scheduled_instant,omitempty"`
 	Started    string `json:"started_at,omitempty"`
-	// Chat apps the run delivers to as they stood when it began, lowercased and once each; local delivery reaches none
+	// Chat apps the run delivers to as they stood when it began, lowercased and once each, and none for local delivery
 	Kinds []string `json:"delivery_platforms"`
 }
 
@@ -228,7 +228,7 @@ type Prompt struct {
 	SenderBot  bool   `json:"sender_is_bot,omitempty"`
 	// Data use restrictions requested for this payload, such as zero_retention.
 	DataUse []string `json:"data_use,omitempty"`
-	// Deferred callbacks queued via Cleared until all pre_llm_call hooks pass; nil outside PreLLMCall.
+	// Deferred callbacks queued via Cleared until all pre_llm_call hooks pass, nil outside PreLLMCall.
 	cleared *clearance
 }
 
@@ -457,7 +457,7 @@ type APIRequest struct {
 	Body any `json:"request"`
 	// Request parameters such as temperature, max_tokens, reasoning_effort, response_format, and extra body fields.
 	Parameters map[string]any `json:"model_parameters"`
-	// In-process message slice including media parts; excluded from JSON serialization.
+	// In-process message slice including media parts, excluded from JSON serialization.
 	Sent []*sessionsv1.Message `json:"-"`
 }
 
@@ -682,7 +682,7 @@ func (TurnEnded) Point() string { return SessionEnd }
 
 func (t TurnEnded) call() string { return t.Turn }
 
-// Finalized is emitted when a session is permanently closed; hooks may return user messages.
+// Finalized is emitted when a session is permanently closed. Hooks may return user messages.
 type Finalized struct {
 	Session  string `json:"session_id"`
 	Platform string `json:"platform"`
@@ -782,7 +782,7 @@ type SubagentProgressed struct {
 	Parent       *string `json:"parent_session_id"`
 	ChildSession *string `json:"child_session_id"`
 	ChildAgent   string  `json:"child_subagent_id"`
-	// Display tool title and target subject shown in the UI.
+	// Title of the tool and the subject of the call.
 	Tool    string `json:"tool_name"`
 	Subject string `json:"subject"`
 	// Number of tool calls started so far.
@@ -825,7 +825,9 @@ type Approval struct {
 	Key         string   `json:"pattern_key"`
 	Keys        []string `json:"pattern_keys"`
 	SessionKey  string   `json:"session_key"`
-	// Approval surface: session name, "smart" for auxiliary review, or "transport:<name>".
+	// Approval surface: "client" (SurfaceClient) when the person reaches the session through a client or a code editor, "gateway"
+	// (SurfaceChats) for a chat app, "smart" for the auxiliary review, "transport:<name>" for an approval transport, "mcp-events/<server>"
+	// for an MCP event subscription, or "mcp-elicitation" for an MCP server's question.
 	Surface string `json:"surface"`
 	// Transport request ID and digest for external approval transports.
 	RequestID string `json:"request_id,omitempty"`
@@ -905,15 +907,15 @@ func (RoomActivity) Point() string { return RoomMemberActivity }
 
 // Command surfaces reported in pre_command events.
 const (
-	// Interactive app and CLI.
-	SurfaceApp = "cli"
+	// A client of the server.
+	SurfaceClient = "client"
 	// Messaging gateway.
 	SurfaceChats = "gateway"
 )
 
 // Command is emitted before executing a slash command.
 type Command struct {
-	// Command origin: "cli" or "gateway".
+	// Command origin: "client" or "gateway".
 	Surface string `json:"surface"`
 	Name    string `json:"command"`
 	// Invoked command alias.
@@ -1225,12 +1227,16 @@ func ResponseView(cfg *config.Config, model string, response *provider.Response)
 
 // Topics of change signals. A feature raises its topic when the list a client fetches from it moved.
 const (
-	ChangedCron      = "cron"
-	ChangedProjects  = "projects"
-	ChangedSkills    = "skills"
-	ChangedPlatforms = "platforms"
-	ChangedPairing   = "pairing"
-	ChangedPet       = "pet"
+	ChangedCron              = "cron"
+	ChangedProjects          = "projects"
+	ChangedSkills            = "skills"
+	ChangedPlatforms         = "platforms"
+	ChangedPairing           = "pairing"
+	ChangedPet               = "pet"
+	ChangedHatches           = "hatches"
+	ChangedWebhooks          = "webhooks"
+	ChangedWebhookDeliveries = "webhook_deliveries"
+	ChangedLanguages         = "languages"
 )
 
 // Change says that something a client lists moved, so the client fetches it again instead of polling for it.

@@ -162,3 +162,44 @@ func TestUploadStreamsFileAndRefusesOversizedFiles(t *testing.T) {
 		t.Fatalf("upload(big) = %+v, want upload limit error", bigRes)
 	}
 }
+
+// TestCallsThatNameOnlyAnIDHideIt verifies that a call naming its target by an internal ID alone has an empty subject on clients, so a
+// label never previews a memory or file ID, while a call with its own words keeps them as its subject.
+func TestCallsThatNameOnlyAnIDHideIt(t *testing.T) {
+	opaque := map[string]bool{Forget: true, Read: true, Ingest: true, Delete: true}
+	for _, def := range defs() {
+		shown := def.ShownArguments(nil, `{"memory_id":"mem-a","file_id":"file-a"}`)
+		subject := def.SubjectOf(shown)
+		switch {
+		case opaque[def.Name] && (subject != "" || strings.Contains(shown, "mem-a") || strings.Contains(shown, "file-a")):
+			t.Errorf("%s shows %q with subject %q, want the IDs left out", def.Name, shown, subject)
+		case !opaque[def.Name] && def.Shown != nil:
+			t.Errorf("%s hides arguments, although its target is not an internal ID", def.Name)
+		}
+	}
+	for _, def := range defs() {
+		if def.Name == Search {
+			if subject := def.SubjectOf(def.ShownArguments(nil, `{"query":"words-a"}`)); subject != "words-a" {
+				t.Errorf("%s subject = %q, want the query", def.Name, subject)
+			}
+		}
+	}
+}
+
+// TestEveryToolDeclaresWhatItsResultHolds verifies that every RetainDB tool declares the JSON Schema for its result, with the failure
+// fields any result can carry and the fields a client reads from each result kind.
+func TestEveryToolDeclaresWhatItsResultHolds(t *testing.T) {
+	want := map[string][]string{Profile: {"memories"}, Search: {"results"}, Context: {"profile", "relevant", "message"},
+		Upload: {"file", "ingest"}, Files: {"files"}, Read: {"file_id", "name", "content", "note", "truncated"}}
+	for _, def := range defs() {
+		properties, _ := def.Returns["properties"].(map[string]any)
+		if def.Returns["type"] != "object" || properties["error"] == nil || properties["text"] == nil {
+			t.Errorf("%s Returns = %v, want an object with the failure fields", def.Name, def.Returns)
+		}
+		for _, field := range want[def.Name] {
+			if properties[field] == nil {
+				t.Errorf("%s Returns lacks %s", def.Name, field)
+			}
+		}
+	}
+}

@@ -1,8 +1,7 @@
-// Package pet loads and animates petdex sprite sheets and manifests.
+// Package pet loads petdex sprite sheets and manifests and says how a sheet is laid out.
 package pet
 
 import (
-	"math"
 	"slices"
 	"sync"
 	"time"
@@ -17,25 +16,10 @@ const (
 // MaxPixels bounds the decoded size of hatched pet artwork.
 const MaxPixels = 100_000_000
 
-// Frame is the duration each animation frame is displayed.
+// Frame is how long each animation frame of a sheet plays.
 const Frame = 160 * time.Millisecond
 
-// Display scale bounds and default scale factor relative to native frame pixel size.
-const (
-	MinScale     = 0.1
-	MaxScale     = 3.0
-	DefaultScale = 0.33
-)
-
-// Terminal column bounds for block-rendered pets (1 column per 8 pixels at full size). MostCols caps any requested width, three
-// times the widest width a size can derive.
-const (
-	MinCols  = 16
-	MostCols = 3 * fullCols * MaxScale
-	fullCols = FrameW / 8
-)
-
-// State identifies a pet animation state.
+// State names an animation a sheet holds.
 type State string
 
 const (
@@ -46,39 +30,20 @@ const (
 	Review  State = "review"
 	Jump    State = "jump"
 	Waiting State = "waiting"
-	// Static first frame of idle, shown after prolonged inactivity.
+	// Static first frame of idle.
 	Asleep State = "asleep"
 	// Directional look-around frames (v2 layout), ending with the front-facing neutral frame.
 	Look State = "look"
 )
 
-// Directional look constants: 16 clockwise angles in 22.5-degree steps starting up (rows 9-10),
-// Rest (downward toward the user), and Front (optional neutral frame at row 0, column 6).
+// Directional look layout: 16 poses on rows 9 and 10, direction 0 facing up and each next one turning 22.5 degrees clockwise, and
+// Front, the index after them of the optional neutral pose at row 0, column 6.
 const (
 	Directions = 16
-	Rest       = 8
 	Front      = Directions
 )
 
-// Direction quantizes a screen-space vector (dx right, dy down) into one of the 16 look indices.
-func Direction(dx, dy float64) int {
-	step := 2 * math.Pi / Directions
-	d := int(math.Round(math.Atan2(dx, -dy) / step))
-	return (d%Directions + Directions) % Directions
-}
-
-// Turn steps from one look direction toward to along the shorter arc, returning from when equal.
-func Turn(from, to int) int {
-	switch diff := ((to-from)%Directions + Directions) % Directions; {
-	case diff == 0:
-		return from
-	case diff <= Directions/2:
-		return (from + 1) % Directions
-	}
-	return (from + Directions - 1) % Directions
-}
-
-// States lists all previewable pet states in display order.
+// States lists the animation states a sheet's rows hold, in display order.
 var States = []State{Idle, Wave, Run, Failed, Review, Jump, Waiting, Asleep}
 
 // Sheet row layouts: 9-row v1 layout, 2-row v2 directional extension (spriteVersionNumber 2), and 8-row v0 layout.
@@ -120,20 +85,4 @@ func Row(state State, rows int) int {
 		}
 	}
 	return 0
-}
-
-// Clamp constrains scale to [MinScale, MaxScale], returning DefaultScale if zero or NaN.
-func Clamp(scale float64) float64 {
-	if scale == 0 || math.IsNaN(scale) {
-		return DefaultScale
-	}
-	return max(MinScale, min(MaxScale, scale))
-}
-
-// Cols returns the column width for a block-rendered pet, using set if positive (at most MostCols) or deriving from scale.
-func Cols(scale float64, set int) int {
-	if set > 0 {
-		return min(set, MostCols)
-	}
-	return max(MinCols, int(math.RoundToEven(fullCols*Clamp(scale))))
 }

@@ -197,7 +197,7 @@ func TestABlockedCommandLeavesTheSessionWhereItWas(t *testing.T) {
 	}
 }
 
-// localPoke is a mutating command offered only in icebath's own clients and on the command line.
+// localPoke is a mutating command offered only in icebath's own clients and shell sessions.
 type localPoke struct {
 	ran chan struct{}
 }
@@ -268,7 +268,7 @@ func drained(ch chan *agentv1.WatchResponse) []string {
 	for {
 		select {
 		case event := <-ch:
-			if notice := event.GetNotice(); notice != "" {
+			if notice := noticeText(event); notice != "" {
 				notices = append(notices, notice)
 			}
 		default:

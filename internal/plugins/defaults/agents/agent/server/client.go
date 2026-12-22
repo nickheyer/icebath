@@ -19,14 +19,14 @@ import (
 // clientKey is the session model-config key storing the frozen client environment.
 const clientKey = sessions.ClientKey
 
-// oneshotSource marks sessions created by one-shot CLI runs that linger for background work.
+// oneshotSource marks sessions created by one-shot runs that linger for background work.
 const oneshotSource = "oneshot"
 
 // lingerRounds caps how many background-work cycles a one-shot session waits for.
 const lingerRounds = 8
 
 // remoteClientNote warns sessions started from a remote client that host-local PATH, programs, and example messages file are used.
-const remoteClientNote = "⚠ This session uses the PATH, programs, and example messages file on the icebath host, not those in " +
+const remoteClientNote = "This session uses the PATH, programs, and example messages file on the icebath host, not those in " +
 	"your shell. Your shell environment is only used when connecting from that machine."
 
 // storedClient extracts the frozen client environment from session model config, or returns nil.
@@ -116,7 +116,7 @@ func (a *Agent) greet(r *run, client *tools.Client, directory string) {
 	}
 	r.greeted = true
 	if note != "" {
-		a.notify(r, note)
+		a.warned(r, note)
 	}
 }
 
@@ -130,7 +130,7 @@ func projectPlugins(settings *config.Config, client *tools.Client, directory str
 	if entries, err := os.ReadDir(folder); err != nil || len(entries) == 0 {
 		return ""
 	}
-	return "⚠ The plugins in " + folder + " are not loaded because icebath never loads plugins from a project folder. " +
+	return "The plugins in " + folder + " are not loaded because icebath never loads plugins from a project folder. " +
 		"ICEBATH_ENABLE_PROJECT_PLUGINS has no effect here."
 }
 
@@ -141,11 +141,11 @@ type lingering struct {
 	done     bool
 }
 
-// querySource marks sessions a single query from the command line is running in.
+// querySource marks sessions a single query from a shell is running in.
 const querySource = "cli"
 
 // due reports whether the session should wait for background tools again: a one-shot session, or any session a single query from
-// the command line is running in, which ends with its command. Requires r.mu.
+// a shell is running in, which ends with its command. Requires r.mu.
 func (w *lingering) due(r *run) bool {
 	single := r.finite.Load() && (r.surface == querySource || r.surface == oneshotSource)
 	return (r.oneshot || single) && !w.done

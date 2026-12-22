@@ -39,8 +39,8 @@ type OwnerRule struct {
 	LoginProviders map[string]bool
 }
 
-// LocalSources returns the source labels of the sessions a person holds directly: those of a client, the command line and a code
-// editor (surface.Direct).
+// LocalSources returns the source labels of the sessions a person holds directly: those of a client app, a command-line client and a
+// code editor (surface.Direct).
 func LocalSources() []string {
 	return surface.Direct()
 }

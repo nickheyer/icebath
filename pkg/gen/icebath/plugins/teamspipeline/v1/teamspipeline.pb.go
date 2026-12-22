@@ -7,6 +7,7 @@
 package teamspipelinev1
 
 import (
+	_ "github.com/nickheyer/icebath/v2/pkg/gen/icebath/options/v1"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	timestamppb "google.golang.org/protobuf/types/known/timestamppb"
@@ -22,6 +23,7 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
+// Names the profile of a call.
 type ProfileRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Profile name; defaults to the active profile when empty.
@@ -67,12 +69,16 @@ func (x *ProfileRequest) GetProfile() string {
 	return ""
 }
 
+// Asks for meeting jobs (Jobs, Watch).
 type JobsRequest struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Filter by job status; returns all statuses when empty.
-	Status        string `protobuf:"bytes,2,opt,name=status,proto3" json:"status,omitempty"`
-	Limit         int32  `protobuf:"varint,3,opt,name=limit,proto3" json:"limit,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Profile name; defaults to the active profile when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Job statuses to list (see Job.status); every status when empty. A status no job can have is refused with InvalidArgument, naming
+	// the known ones.
+	Statuses []string `protobuf:"bytes,2,rep,name=statuses,proto3" json:"statuses,omitempty"`
+	// Maximum jobs to return; every job when 0.
+	Limit         int32 `protobuf:"varint,3,opt,name=limit,proto3" json:"limit,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -114,11 +120,11 @@ func (x *JobsRequest) GetProfile() string {
 	return ""
 }
 
-func (x *JobsRequest) GetStatus() string {
+func (x *JobsRequest) GetStatuses() []string {
 	if x != nil {
-		return x.Status
+		return x.Statuses
 	}
-	return ""
+	return nil
 }
 
 func (x *JobsRequest) GetLimit() int32 {
@@ -128,10 +134,13 @@ func (x *JobsRequest) GetLimit() int32 {
 	return 0
 }
 
+// Names a meeting job.
 type JobRequest struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Job ID or Teams meeting ID.
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Profile name; defaults to the active profile when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Job ID or Teams meeting ID. Empty picks the latest job a call takes: for Job the latest summarized meeting, for Run the latest
+	// failed meeting or meeting with a retry pending.
 	Id string `protobuf:"bytes,2,opt,name=id,proto3" json:"id,omitempty"`
 	// Re-send summaries even to targets that already received delivery.
 	Force         bool `protobuf:"varint,3,opt,name=force,proto3" json:"force,omitempty"`
@@ -190,17 +199,150 @@ func (x *JobRequest) GetForce() bool {
 	return false
 }
 
+// Names the meeting job Run runs again.
+type RunRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Profile name; defaults to the active profile when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Job ID or Teams meeting ID. Empty picks the latest failed meeting or meeting with a retry pending.
+	Id string `protobuf:"bytes,2,opt,name=id,proto3" json:"id,omitempty"`
+	// Re-send summaries even to targets that already received delivery.
+	Force bool `protobuf:"varint,3,opt,name=force,proto3" json:"force,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,4,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RunRequest) Reset() {
+	*x = RunRequest{}
+	mi := &file_icebath_plugins_teamspipeline_v1_teamspipeline_proto_msgTypes[3]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RunRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RunRequest) ProtoMessage() {}
+
+func (x *RunRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_teamspipeline_v1_teamspipeline_proto_msgTypes[3]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RunRequest.ProtoReflect.Descriptor instead.
+func (*RunRequest) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_teamspipeline_v1_teamspipeline_proto_rawDescGZIP(), []int{3}
+}
+
+func (x *RunRequest) GetProfile() string {
+	if x != nil {
+		return x.Profile
+	}
+	return ""
+}
+
+func (x *RunRequest) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *RunRequest) GetForce() bool {
+	if x != nil {
+		return x.Force
+	}
+	return false
+}
+
+func (x *RunRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+// Asks to renew the profile's expiring Microsoft Graph subscriptions and create missing ones.
+type MaintainRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Profile name; defaults to the active profile when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,2,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *MaintainRequest) Reset() {
+	*x = MaintainRequest{}
+	mi := &file_icebath_plugins_teamspipeline_v1_teamspipeline_proto_msgTypes[4]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *MaintainRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*MaintainRequest) ProtoMessage() {}
+
+func (x *MaintainRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_teamspipeline_v1_teamspipeline_proto_msgTypes[4]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use MaintainRequest.ProtoReflect.Descriptor instead.
+func (*MaintainRequest) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_teamspipeline_v1_teamspipeline_proto_rawDescGZIP(), []int{4}
+}
+
+func (x *MaintainRequest) GetProfile() string {
+	if x != nil {
+		return x.Profile
+	}
+	return ""
+}
+
+func (x *MaintainRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+// Turns the pipeline on or off.
 type SwitchRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Profile       string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	On            bool                   `protobuf:"varint,2,opt,name=on,proto3" json:"on,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Profile name; defaults to the active profile when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// True enables meeting summaries, false disables them.
+	On            bool `protobuf:"varint,2,opt,name=on,proto3" json:"on,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *SwitchRequest) Reset() {
 	*x = SwitchRequest{}
-	mi := &file_icebath_plugins_teamspipeline_v1_teamspipeline_proto_msgTypes[3]
+	mi := &file_icebath_plugins_teamspipeline_v1_teamspipeline_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -212,7 +354,7 @@ func (x *SwitchRequest) String() string {
 func (*SwitchRequest) ProtoMessage() {}
 
 func (x *SwitchRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_teamspipeline_v1_teamspipeline_proto_msgTypes[3]
+	mi := &file_icebath_plugins_teamspipeline_v1_teamspipeline_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -225,7 +367,7 @@ func (x *SwitchRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SwitchRequest.ProtoReflect.Descriptor instead.
 func (*SwitchRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_teamspipeline_v1_teamspipeline_proto_rawDescGZIP(), []int{3}
+	return file_icebath_plugins_teamspipeline_v1_teamspipeline_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *SwitchRequest) GetProfile() string {
@@ -242,17 +384,23 @@ func (x *SwitchRequest) GetOn() bool {
 	return false
 }
 
+// Runs /teams-pipeline words.
 type CommandRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Profile       string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	Line          string                 `protobuf:"bytes,2,opt,name=line,proto3" json:"line,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Profile name; defaults to the active profile when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// The words after /teams-pipeline, such as "jobs failed".
+	Line string `protobuf:"bytes,2,opt,name=line,proto3" json:"line,omitempty"`
+	// Client-made ID of this request. A request sent again with the same request_id, after its answer was lost, gets the answer of the
+	// first one and does nothing twice. Empty sends every request as a new one.
+	RequestId     string `protobuf:"bytes,3,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *CommandRequest) Reset() {
 	*x = CommandRequest{}
-	mi := &file_icebath_plugins_teamspipeline_v1_teamspipeline_proto_msgTypes[4]
+	mi := &file_icebath_plugins_teamspipeline_v1_teamspipeline_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -264,7 +412,7 @@ func (x *CommandRequest) String() string {
 func (*CommandRequest) ProtoMessage() {}
 
 func (x *CommandRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_teamspipeline_v1_teamspipeline_proto_msgTypes[4]
+	mi := &file_icebath_plugins_teamspipeline_v1_teamspipeline_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -277,7 +425,7 @@ func (x *CommandRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CommandRequest.ProtoReflect.Descriptor instead.
 func (*CommandRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_teamspipeline_v1_teamspipeline_proto_rawDescGZIP(), []int{4}
+	return file_icebath_plugins_teamspipeline_v1_teamspipeline_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *CommandRequest) GetProfile() string {
@@ -294,16 +442,25 @@ func (x *CommandRequest) GetLine() string {
 	return ""
 }
 
+func (x *CommandRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+// A plain answer.
 type SaidResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Said          string                 `protobuf:"bytes,1,opt,name=said,proto3" json:"said,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// What happened, in sentences.
+	Said          string `protobuf:"bytes,1,opt,name=said,proto3" json:"said,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *SaidResponse) Reset() {
 	*x = SaidResponse{}
-	mi := &file_icebath_plugins_teamspipeline_v1_teamspipeline_proto_msgTypes[5]
+	mi := &file_icebath_plugins_teamspipeline_v1_teamspipeline_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -315,7 +472,7 @@ func (x *SaidResponse) String() string {
 func (*SaidResponse) ProtoMessage() {}
 
 func (x *SaidResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_teamspipeline_v1_teamspipeline_proto_msgTypes[5]
+	mi := &file_icebath_plugins_teamspipeline_v1_teamspipeline_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -328,7 +485,7 @@ func (x *SaidResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SaidResponse.ProtoReflect.Descriptor instead.
 func (*SaidResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_teamspipeline_v1_teamspipeline_proto_rawDescGZIP(), []int{5}
+	return file_icebath_plugins_teamspipeline_v1_teamspipeline_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *SaidResponse) GetSaid() string {
@@ -340,12 +497,15 @@ func (x *SaidResponse) GetSaid() string {
 
 // Microsoft Graph change-notification subscription.
 type Subscription struct {
-	state    protoimpl.MessageState `protogen:"open.v1"`
-	Id       string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	Resource string                 `protobuf:"bytes,2,opt,name=resource,proto3" json:"resource,omitempty"`
-	Change   string                 `protobuf:"bytes,3,opt,name=change,proto3" json:"change,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Microsoft Graph subscription ID.
+	Id string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	// Graph resource the subscription watches, and the change types it reports.
+	Resource string `protobuf:"bytes,2,opt,name=resource,proto3" json:"resource,omitempty"`
+	Change   string `protobuf:"bytes,3,opt,name=change,proto3" json:"change,omitempty"`
 	// Subscription state: active, expired, or missing_remote.
-	Status        string                 `protobuf:"bytes,4,opt,name=status,proto3" json:"status,omitempty"`
+	Status string `protobuf:"bytes,4,opt,name=status,proto3" json:"status,omitempty"`
+	// When it expires, when it was last renewed, and when its last notification arrived.
 	Expires       *timestamppb.Timestamp `protobuf:"bytes,5,opt,name=expires,proto3" json:"expires,omitempty"`
 	Renewed       *timestamppb.Timestamp `protobuf:"bytes,6,opt,name=renewed,proto3" json:"renewed,omitempty"`
 	LastNotice    *timestamppb.Timestamp `protobuf:"bytes,7,opt,name=last_notice,json=lastNotice,proto3" json:"last_notice,omitempty"`
@@ -355,7 +515,7 @@ type Subscription struct {
 
 func (x *Subscription) Reset() {
 	*x = Subscription{}
-	mi := &file_icebath_plugins_teamspipeline_v1_teamspipeline_proto_msgTypes[6]
+	mi := &file_icebath_plugins_teamspipeline_v1_teamspipeline_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -367,7 +527,7 @@ func (x *Subscription) String() string {
 func (*Subscription) ProtoMessage() {}
 
 func (x *Subscription) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_teamspipeline_v1_teamspipeline_proto_msgTypes[6]
+	mi := &file_icebath_plugins_teamspipeline_v1_teamspipeline_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -380,7 +540,7 @@ func (x *Subscription) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Subscription.ProtoReflect.Descriptor instead.
 func (*Subscription) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_teamspipeline_v1_teamspipeline_proto_rawDescGZIP(), []int{6}
+	return file_icebath_plugins_teamspipeline_v1_teamspipeline_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *Subscription) GetId() string {
@@ -435,23 +595,30 @@ func (x *Subscription) GetLastNotice() *timestamppb.Timestamp {
 // Processing state for a single Teams meeting.
 type Job struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Id    string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	// Pipeline state: received, resolving_meeting, fetching_transcript, downloading_recording, transcribing_audio, summarizing, delivering, completed, failed, or retry_scheduled.
-	Status    string                 `protobuf:"bytes,2,opt,name=status,proto3" json:"status,omitempty"`
-	MeetingId string                 `protobuf:"bytes,3,opt,name=meeting_id,json=meetingId,proto3" json:"meeting_id,omitempty"`
-	Title     string                 `protobuf:"bytes,4,opt,name=title,proto3" json:"title,omitempty"`
-	JoinUrl   string                 `protobuf:"bytes,5,opt,name=join_url,json=joinUrl,proto3" json:"join_url,omitempty"`
-	Tries     int32                  `protobuf:"varint,6,opt,name=tries,proto3" json:"tries,omitempty"`
-	Next      *timestamppb.Timestamp `protobuf:"bytes,7,opt,name=next,proto3" json:"next,omitempty"`
-	Created   *timestamppb.Timestamp `protobuf:"bytes,8,opt,name=created,proto3" json:"created,omitempty"`
-	Updated   *timestamppb.Timestamp `protobuf:"bytes,9,opt,name=updated,proto3" json:"updated,omitempty"`
+	// Job ID.
+	Id string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	// Pipeline state: received, resolving_meeting, fetching_transcript, downloading_recording, transcribing_audio, summarizing,
+	// delivering, completed, failed, or retry_scheduled.
+	Status string `protobuf:"bytes,2,opt,name=status,proto3" json:"status,omitempty"`
+	// Teams meeting ID, title and join link.
+	MeetingId string `protobuf:"bytes,3,opt,name=meeting_id,json=meetingId,proto3" json:"meeting_id,omitempty"`
+	Title     string `protobuf:"bytes,4,opt,name=title,proto3" json:"title,omitempty"`
+	JoinUrl   string `protobuf:"bytes,5,opt,name=join_url,json=joinUrl,proto3" json:"join_url,omitempty"`
+	// Tries made, and when the next one is due (unset when none is planned).
+	Tries int32                  `protobuf:"varint,6,opt,name=tries,proto3" json:"tries,omitempty"`
+	Next  *timestamppb.Timestamp `protobuf:"bytes,7,opt,name=next,proto3" json:"next,omitempty"`
+	// When the job was created and last changed.
+	Created *timestamppb.Timestamp `protobuf:"bytes,8,opt,name=created,proto3" json:"created,omitempty"`
+	Updated *timestamppb.Timestamp `protobuf:"bytes,9,opt,name=updated,proto3" json:"updated,omitempty"`
 	// Processing strategy: transcript_first or recording_stt_fallback.
 	Strategy string `protobuf:"bytes,10,opt,name=strategy,proto3" json:"strategy,omitempty"`
-	Error    string `protobuf:"bytes,11,opt,name=error,proto3" json:"error,omitempty"`
+	// Why the last try failed; empty when it did not.
+	Error string `protobuf:"bytes,11,opt,name=error,proto3" json:"error,omitempty"`
 	// Markdown summary text; empty until generated.
 	Summary string `protobuf:"bytes,12,opt,name=summary,proto3" json:"summary,omitempty"`
 	// Delivery results formatted as "<target>: <message>".
-	Delivered     []string               `protobuf:"bytes,13,rep,name=delivered,proto3" json:"delivered,omitempty"`
+	Delivered []string `protobuf:"bytes,13,rep,name=delivered,proto3" json:"delivered,omitempty"`
+	// Scheduled start and end of the meeting, and its participants' display names.
 	Start         *timestamppb.Timestamp `protobuf:"bytes,14,opt,name=start,proto3" json:"start,omitempty"`
 	End           *timestamppb.Timestamp `protobuf:"bytes,15,opt,name=end,proto3" json:"end,omitempty"`
 	Participants  []string               `protobuf:"bytes,16,rep,name=participants,proto3" json:"participants,omitempty"`
@@ -461,7 +628,7 @@ type Job struct {
 
 func (x *Job) Reset() {
 	*x = Job{}
-	mi := &file_icebath_plugins_teamspipeline_v1_teamspipeline_proto_msgTypes[7]
+	mi := &file_icebath_plugins_teamspipeline_v1_teamspipeline_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -473,7 +640,7 @@ func (x *Job) String() string {
 func (*Job) ProtoMessage() {}
 
 func (x *Job) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_teamspipeline_v1_teamspipeline_proto_msgTypes[7]
+	mi := &file_icebath_plugins_teamspipeline_v1_teamspipeline_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -486,7 +653,7 @@ func (x *Job) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Job.ProtoReflect.Descriptor instead.
 func (*Job) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_teamspipeline_v1_teamspipeline_proto_rawDescGZIP(), []int{7}
+	return file_icebath_plugins_teamspipeline_v1_teamspipeline_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *Job) GetId() string {
@@ -603,31 +770,39 @@ func (x *Job) GetParticipants() []string {
 
 // Overall Teams pipeline health and configuration state.
 type Standing struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Enabled bool                   `protobuf:"varint,1,opt,name=enabled,proto3" json:"enabled,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// True when meeting summaries are enabled.
+	Enabled bool `protobuf:"varint,1,opt,name=enabled,proto3" json:"enabled,omitempty"`
 	// App registration source, Microsoft Graph tenant ID, client ID, and missing fields.
 	From    string `protobuf:"bytes,2,opt,name=from,proto3" json:"from,omitempty"`
 	Tenant  string `protobuf:"bytes,3,opt,name=tenant,proto3" json:"tenant,omitempty"`
 	Client  string `protobuf:"bytes,4,opt,name=client,proto3" json:"client,omitempty"`
 	Missing string `protobuf:"bytes,5,opt,name=missing,proto3" json:"missing,omitempty"`
 	// Webhook notification URL and whether a client secret is configured.
-	Notify        string          `protobuf:"bytes,6,opt,name=notify,proto3" json:"notify,omitempty"`
-	Secret        bool            `protobuf:"varint,7,opt,name=secret,proto3" json:"secret,omitempty"`
-	Resources     []string        `protobuf:"bytes,8,rep,name=resources,proto3" json:"resources,omitempty"`
-	Deliver       string          `protobuf:"bytes,9,opt,name=deliver,proto3" json:"deliver,omitempty"`
+	Notify string `protobuf:"bytes,6,opt,name=notify,proto3" json:"notify,omitempty"`
+	Secret bool   `protobuf:"varint,7,opt,name=secret,proto3" json:"secret,omitempty"`
+	// Graph resources the pipeline subscribes to.
+	Resources []string `protobuf:"bytes,8,rep,name=resources,proto3" json:"resources,omitempty"`
+	// Delivery targets of the summaries, as a comma-separated address list.
+	Deliver string `protobuf:"bytes,9,opt,name=deliver,proto3" json:"deliver,omitempty"`
+	// Graph subscriptions, soonest to expire first.
 	Subscriptions []*Subscription `protobuf:"bytes,10,rep,name=subscriptions,proto3" json:"subscriptions,omitempty"`
 	// Job counts keyed by status.
-	Jobs          map[string]int32 `protobuf:"bytes,11,rep,name=jobs,proto3" json:"jobs,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"varint,2,opt,name=value"`
-	Problems      []string         `protobuf:"bytes,12,rep,name=problems,proto3" json:"problems,omitempty"`
-	Warnings      []string         `protobuf:"bytes,13,rep,name=warnings,proto3" json:"warnings,omitempty"`
-	Running       bool             `protobuf:"varint,14,opt,name=running,proto3" json:"running,omitempty"`
+	Jobs map[string]int32 `protobuf:"bytes,11,rep,name=jobs,proto3" json:"jobs,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"varint,2,opt,name=value"`
+	// Blocking configuration errors and non-fatal warnings, each a sentence.
+	Problems []string `protobuf:"bytes,12,rep,name=problems,proto3" json:"problems,omitempty"`
+	Warnings []string `protobuf:"bytes,13,rep,name=warnings,proto3" json:"warnings,omitempty"`
+	// True while the Teams meetings service runs.
+	Running bool `protobuf:"varint,14,opt,name=running,proto3" json:"running,omitempty"`
+	// The most recently updated job; unset when there is none.
+	Newest        *Job `protobuf:"bytes,15,opt,name=newest,proto3" json:"newest,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *Standing) Reset() {
 	*x = Standing{}
-	mi := &file_icebath_plugins_teamspipeline_v1_teamspipeline_proto_msgTypes[8]
+	mi := &file_icebath_plugins_teamspipeline_v1_teamspipeline_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -639,7 +814,7 @@ func (x *Standing) String() string {
 func (*Standing) ProtoMessage() {}
 
 func (x *Standing) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_teamspipeline_v1_teamspipeline_proto_msgTypes[8]
+	mi := &file_icebath_plugins_teamspipeline_v1_teamspipeline_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -652,7 +827,7 @@ func (x *Standing) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Standing.ProtoReflect.Descriptor instead.
 func (*Standing) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_teamspipeline_v1_teamspipeline_proto_rawDescGZIP(), []int{8}
+	return file_icebath_plugins_teamspipeline_v1_teamspipeline_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *Standing) GetEnabled() bool {
@@ -753,17 +928,27 @@ func (x *Standing) GetRunning() bool {
 	return false
 }
 
+func (x *Standing) GetNewest() *Job {
+	if x != nil {
+		return x.Newest
+	}
+	return nil
+}
+
+// Pipeline status.
 type StatusResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Standing      *Standing              `protobuf:"bytes,1,opt,name=standing,proto3" json:"standing,omitempty"`
-	Said          string                 `protobuf:"bytes,2,opt,name=said,proto3" json:"said,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The pipeline's state.
+	Standing *Standing `protobuf:"bytes,1,opt,name=standing,proto3" json:"standing,omitempty"`
+	// The state in sentences, as /teams-pipeline status says it, or what a Switch call did.
+	Said          string `protobuf:"bytes,2,opt,name=said,proto3" json:"said,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *StatusResponse) Reset() {
 	*x = StatusResponse{}
-	mi := &file_icebath_plugins_teamspipeline_v1_teamspipeline_proto_msgTypes[9]
+	mi := &file_icebath_plugins_teamspipeline_v1_teamspipeline_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -775,7 +960,7 @@ func (x *StatusResponse) String() string {
 func (*StatusResponse) ProtoMessage() {}
 
 func (x *StatusResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_teamspipeline_v1_teamspipeline_proto_msgTypes[9]
+	mi := &file_icebath_plugins_teamspipeline_v1_teamspipeline_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -788,7 +973,7 @@ func (x *StatusResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StatusResponse.ProtoReflect.Descriptor instead.
 func (*StatusResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_teamspipeline_v1_teamspipeline_proto_rawDescGZIP(), []int{9}
+	return file_icebath_plugins_teamspipeline_v1_teamspipeline_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *StatusResponse) GetStanding() *Standing {
@@ -805,16 +990,18 @@ func (x *StatusResponse) GetSaid() string {
 	return ""
 }
 
+// Meeting jobs.
 type JobsResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Jobs          []*Job                 `protobuf:"bytes,1,rep,name=jobs,proto3" json:"jobs,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Jobs, most recently updated first.
+	Jobs          []*Job `protobuf:"bytes,1,rep,name=jobs,proto3" json:"jobs,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *JobsResponse) Reset() {
 	*x = JobsResponse{}
-	mi := &file_icebath_plugins_teamspipeline_v1_teamspipeline_proto_msgTypes[10]
+	mi := &file_icebath_plugins_teamspipeline_v1_teamspipeline_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -826,7 +1013,7 @@ func (x *JobsResponse) String() string {
 func (*JobsResponse) ProtoMessage() {}
 
 func (x *JobsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_teamspipeline_v1_teamspipeline_proto_msgTypes[10]
+	mi := &file_icebath_plugins_teamspipeline_v1_teamspipeline_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -839,7 +1026,7 @@ func (x *JobsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use JobsResponse.ProtoReflect.Descriptor instead.
 func (*JobsResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_teamspipeline_v1_teamspipeline_proto_rawDescGZIP(), []int{10}
+	return file_icebath_plugins_teamspipeline_v1_teamspipeline_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *JobsResponse) GetJobs() []*Job {
@@ -849,17 +1036,20 @@ func (x *JobsResponse) GetJobs() []*Job {
 	return nil
 }
 
+// One meeting job.
 type JobResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Job           *Job                   `protobuf:"bytes,1,opt,name=job,proto3" json:"job,omitempty"`
-	Said          string                 `protobuf:"bytes,2,opt,name=said,proto3" json:"said,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The job.
+	Job *Job `protobuf:"bytes,1,opt,name=job,proto3" json:"job,omitempty"`
+	// What a Run call did, in sentences.
+	Said          string `protobuf:"bytes,2,opt,name=said,proto3" json:"said,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *JobResponse) Reset() {
 	*x = JobResponse{}
-	mi := &file_icebath_plugins_teamspipeline_v1_teamspipeline_proto_msgTypes[11]
+	mi := &file_icebath_plugins_teamspipeline_v1_teamspipeline_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -871,7 +1061,7 @@ func (x *JobResponse) String() string {
 func (*JobResponse) ProtoMessage() {}
 
 func (x *JobResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_teamspipeline_v1_teamspipeline_proto_msgTypes[11]
+	mi := &file_icebath_plugins_teamspipeline_v1_teamspipeline_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -884,7 +1074,7 @@ func (x *JobResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use JobResponse.ProtoReflect.Descriptor instead.
 func (*JobResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_teamspipeline_v1_teamspipeline_proto_rawDescGZIP(), []int{11}
+	return file_icebath_plugins_teamspipeline_v1_teamspipeline_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *JobResponse) GetJob() *Job {
@@ -901,28 +1091,96 @@ func (x *JobResponse) GetSaid() string {
 	return ""
 }
 
+// One answer of a Watch stream.
+type WatchResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The pipeline's state.
+	Standing *Standing `protobuf:"bytes,1,opt,name=standing,proto3" json:"standing,omitempty"`
+	// The jobs the request asks for, most recently updated first.
+	Jobs          []*Job `protobuf:"bytes,2,rep,name=jobs,proto3" json:"jobs,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *WatchResponse) Reset() {
+	*x = WatchResponse{}
+	mi := &file_icebath_plugins_teamspipeline_v1_teamspipeline_proto_msgTypes[14]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *WatchResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*WatchResponse) ProtoMessage() {}
+
+func (x *WatchResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_teamspipeline_v1_teamspipeline_proto_msgTypes[14]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use WatchResponse.ProtoReflect.Descriptor instead.
+func (*WatchResponse) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_teamspipeline_v1_teamspipeline_proto_rawDescGZIP(), []int{14}
+}
+
+func (x *WatchResponse) GetStanding() *Standing {
+	if x != nil {
+		return x.Standing
+	}
+	return nil
+}
+
+func (x *WatchResponse) GetJobs() []*Job {
+	if x != nil {
+		return x.Jobs
+	}
+	return nil
+}
+
 var File_icebath_plugins_teamspipeline_v1_teamspipeline_proto protoreflect.FileDescriptor
 
 const file_icebath_plugins_teamspipeline_v1_teamspipeline_proto_rawDesc = "" +
 	"\n" +
-	"4icebath/plugins/teamspipeline/v1/teamspipeline.proto\x12 icebath.plugins.teamspipeline.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"*\n" +
+	"4icebath/plugins/teamspipeline/v1/teamspipeline.proto\x12 icebath.plugins.teamspipeline.v1\x1a\x1fgoogle/protobuf/timestamp.proto\x1a icebath/options/v1/options.proto\"*\n" +
 	"\x0eProfileRequest\x12\x18\n" +
-	"\aprofile\x18\x01 \x01(\tR\aprofile\"U\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\"Y\n" +
 	"\vJobsRequest\x12\x18\n" +
-	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x16\n" +
-	"\x06status\x18\x02 \x01(\tR\x06status\x12\x14\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x1a\n" +
+	"\bstatuses\x18\x02 \x03(\tR\bstatuses\x12\x14\n" +
 	"\x05limit\x18\x03 \x01(\x05R\x05limit\"L\n" +
 	"\n" +
 	"JobRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x0e\n" +
 	"\x02id\x18\x02 \x01(\tR\x02id\x12\x14\n" +
-	"\x05force\x18\x03 \x01(\bR\x05force\"9\n" +
+	"\x05force\x18\x03 \x01(\bR\x05force\"k\n" +
+	"\n" +
+	"RunRequest\x12\x18\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x0e\n" +
+	"\x02id\x18\x02 \x01(\tR\x02id\x12\x14\n" +
+	"\x05force\x18\x03 \x01(\bR\x05force\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x04 \x01(\tR\trequestId\"J\n" +
+	"\x0fMaintainRequest\x12\x18\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x02 \x01(\tR\trequestId\"9\n" +
 	"\rSwitchRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x0e\n" +
-	"\x02on\x18\x02 \x01(\bR\x02on\">\n" +
+	"\x02on\x18\x02 \x01(\bR\x02on\"]\n" +
 	"\x0eCommandRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x12\n" +
-	"\x04line\x18\x02 \x01(\tR\x04line\"\"\n" +
+	"\x04line\x18\x02 \x01(\tR\x04line\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x03 \x01(\tR\trequestId\"\"\n" +
 	"\fSaidResponse\x12\x12\n" +
 	"\x04said\x18\x01 \x01(\tR\x04said\"\x93\x02\n" +
 	"\fSubscription\x12\x0e\n" +
@@ -952,7 +1210,7 @@ const file_icebath_plugins_teamspipeline_v1_teamspipeline_proto_rawDesc = "" +
 	"\tdelivered\x18\r \x03(\tR\tdelivered\x120\n" +
 	"\x05start\x18\x0e \x01(\v2\x1a.google.protobuf.TimestampR\x05start\x12,\n" +
 	"\x03end\x18\x0f \x01(\v2\x1a.google.protobuf.TimestampR\x03end\x12\"\n" +
-	"\fparticipants\x18\x10 \x03(\tR\fparticipants\"\x95\x04\n" +
+	"\fparticipants\x18\x10 \x03(\tR\fparticipants\"\xd4\x04\n" +
 	"\bStanding\x12\x18\n" +
 	"\aenabled\x18\x01 \x01(\bR\aenabled\x12\x12\n" +
 	"\x04from\x18\x02 \x01(\tR\x04from\x12\x16\n" +
@@ -968,7 +1226,8 @@ const file_icebath_plugins_teamspipeline_v1_teamspipeline_proto_rawDesc = "" +
 	"\x04jobs\x18\v \x03(\v24.icebath.plugins.teamspipeline.v1.Standing.JobsEntryR\x04jobs\x12\x1a\n" +
 	"\bproblems\x18\f \x03(\tR\bproblems\x12\x1a\n" +
 	"\bwarnings\x18\r \x03(\tR\bwarnings\x12\x18\n" +
-	"\arunning\x18\x0e \x01(\bR\arunning\x1a7\n" +
+	"\arunning\x18\x0e \x01(\bR\arunning\x12=\n" +
+	"\x06newest\x18\x0f \x01(\v2%.icebath.plugins.teamspipeline.v1.JobR\x06newest\x1a7\n" +
 	"\tJobsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\x05R\x05value:\x028\x01\"l\n" +
@@ -979,15 +1238,19 @@ const file_icebath_plugins_teamspipeline_v1_teamspipeline_proto_rawDesc = "" +
 	"\x04jobs\x18\x01 \x03(\v2%.icebath.plugins.teamspipeline.v1.JobR\x04jobs\"Z\n" +
 	"\vJobResponse\x127\n" +
 	"\x03job\x18\x01 \x01(\v2%.icebath.plugins.teamspipeline.v1.JobR\x03job\x12\x12\n" +
-	"\x04said\x18\x02 \x01(\tR\x04said2\xfb\x05\n" +
-	"\x14TeamsPipelineService\x12l\n" +
-	"\x06Status\x120.icebath.plugins.teamspipeline.v1.ProfileRequest\x1a0.icebath.plugins.teamspipeline.v1.StatusResponse\x12e\n" +
-	"\x04Jobs\x12-.icebath.plugins.teamspipeline.v1.JobsRequest\x1a..icebath.plugins.teamspipeline.v1.JobsResponse\x12b\n" +
-	"\x03Job\x12,.icebath.plugins.teamspipeline.v1.JobRequest\x1a-.icebath.plugins.teamspipeline.v1.JobResponse\x12b\n" +
-	"\x03Run\x12,.icebath.plugins.teamspipeline.v1.JobRequest\x1a-.icebath.plugins.teamspipeline.v1.JobResponse\x12k\n" +
-	"\x06Switch\x12/.icebath.plugins.teamspipeline.v1.SwitchRequest\x1a0.icebath.plugins.teamspipeline.v1.StatusResponse\x12l\n" +
-	"\bMaintain\x120.icebath.plugins.teamspipeline.v1.ProfileRequest\x1a..icebath.plugins.teamspipeline.v1.SaidResponse\x12k\n" +
-	"\aCommand\x120.icebath.plugins.teamspipeline.v1.CommandRequest\x1a..icebath.plugins.teamspipeline.v1.SaidResponseB\xb7\x02\n" +
+	"\x04said\x18\x02 \x01(\tR\x04said\"\x92\x01\n" +
+	"\rWatchResponse\x12F\n" +
+	"\bstanding\x18\x01 \x01(\v2*.icebath.plugins.teamspipeline.v1.StandingR\bstanding\x129\n" +
+	"\x04jobs\x18\x02 \x03(\v2%.icebath.plugins.teamspipeline.v1.JobR\x04jobs2\x9f\a\n" +
+	"\x14TeamsPipelineService\x12q\n" +
+	"\x06Status\x120.icebath.plugins.teamspipeline.v1.ProfileRequest\x1a0.icebath.plugins.teamspipeline.v1.StatusResponse\"\x03\x90\x02\x01\x12j\n" +
+	"\x04Jobs\x12-.icebath.plugins.teamspipeline.v1.JobsRequest\x1a..icebath.plugins.teamspipeline.v1.JobsResponse\"\x03\x90\x02\x01\x12g\n" +
+	"\x03Job\x12,.icebath.plugins.teamspipeline.v1.JobRequest\x1a-.icebath.plugins.teamspipeline.v1.JobResponse\"\x03\x90\x02\x01\x12k\n" +
+	"\x03Run\x12,.icebath.plugins.teamspipeline.v1.RunRequest\x1a-.icebath.plugins.teamspipeline.v1.JobResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12n\n" +
+	"\x05Watch\x12-.icebath.plugins.teamspipeline.v1.JobsRequest\x1a/.icebath.plugins.teamspipeline.v1.WatchResponse\"\x03\x90\x02\x010\x01\x12t\n" +
+	"\x06Switch\x12/.icebath.plugins.teamspipeline.v1.SwitchRequest\x1a0.icebath.plugins.teamspipeline.v1.StatusResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12v\n" +
+	"\bMaintain\x121.icebath.plugins.teamspipeline.v1.MaintainRequest\x1a..icebath.plugins.teamspipeline.v1.SaidResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12t\n" +
+	"\aCommand\x120.icebath.plugins.teamspipeline.v1.CommandRequest\x1a..icebath.plugins.teamspipeline.v1.SaidResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02B\xb7\x02\n" +
 	"$com.icebath.plugins.teamspipeline.v1B\x12TeamspipelineProtoP\x01ZXgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/teamspipeline/v1;teamspipelinev1\xa2\x02\x03IPT\xaa\x02 Icebath.Plugins.Teamspipeline.V1\xca\x02 Icebath\\Plugins\\Teamspipeline\\V1\xe2\x02,Icebath\\Plugins\\Teamspipeline\\V1\\GPBMetadata\xea\x02#Icebath::Plugins::Teamspipeline::V1b\x06proto3"
 
 var (
@@ -1002,56 +1265,64 @@ func file_icebath_plugins_teamspipeline_v1_teamspipeline_proto_rawDescGZIP() []b
 	return file_icebath_plugins_teamspipeline_v1_teamspipeline_proto_rawDescData
 }
 
-var file_icebath_plugins_teamspipeline_v1_teamspipeline_proto_msgTypes = make([]protoimpl.MessageInfo, 13)
+var file_icebath_plugins_teamspipeline_v1_teamspipeline_proto_msgTypes = make([]protoimpl.MessageInfo, 16)
 var file_icebath_plugins_teamspipeline_v1_teamspipeline_proto_goTypes = []any{
 	(*ProfileRequest)(nil),        // 0: icebath.plugins.teamspipeline.v1.ProfileRequest
 	(*JobsRequest)(nil),           // 1: icebath.plugins.teamspipeline.v1.JobsRequest
 	(*JobRequest)(nil),            // 2: icebath.plugins.teamspipeline.v1.JobRequest
-	(*SwitchRequest)(nil),         // 3: icebath.plugins.teamspipeline.v1.SwitchRequest
-	(*CommandRequest)(nil),        // 4: icebath.plugins.teamspipeline.v1.CommandRequest
-	(*SaidResponse)(nil),          // 5: icebath.plugins.teamspipeline.v1.SaidResponse
-	(*Subscription)(nil),          // 6: icebath.plugins.teamspipeline.v1.Subscription
-	(*Job)(nil),                   // 7: icebath.plugins.teamspipeline.v1.Job
-	(*Standing)(nil),              // 8: icebath.plugins.teamspipeline.v1.Standing
-	(*StatusResponse)(nil),        // 9: icebath.plugins.teamspipeline.v1.StatusResponse
-	(*JobsResponse)(nil),          // 10: icebath.plugins.teamspipeline.v1.JobsResponse
-	(*JobResponse)(nil),           // 11: icebath.plugins.teamspipeline.v1.JobResponse
-	nil,                           // 12: icebath.plugins.teamspipeline.v1.Standing.JobsEntry
-	(*timestamppb.Timestamp)(nil), // 13: google.protobuf.Timestamp
+	(*RunRequest)(nil),            // 3: icebath.plugins.teamspipeline.v1.RunRequest
+	(*MaintainRequest)(nil),       // 4: icebath.plugins.teamspipeline.v1.MaintainRequest
+	(*SwitchRequest)(nil),         // 5: icebath.plugins.teamspipeline.v1.SwitchRequest
+	(*CommandRequest)(nil),        // 6: icebath.plugins.teamspipeline.v1.CommandRequest
+	(*SaidResponse)(nil),          // 7: icebath.plugins.teamspipeline.v1.SaidResponse
+	(*Subscription)(nil),          // 8: icebath.plugins.teamspipeline.v1.Subscription
+	(*Job)(nil),                   // 9: icebath.plugins.teamspipeline.v1.Job
+	(*Standing)(nil),              // 10: icebath.plugins.teamspipeline.v1.Standing
+	(*StatusResponse)(nil),        // 11: icebath.plugins.teamspipeline.v1.StatusResponse
+	(*JobsResponse)(nil),          // 12: icebath.plugins.teamspipeline.v1.JobsResponse
+	(*JobResponse)(nil),           // 13: icebath.plugins.teamspipeline.v1.JobResponse
+	(*WatchResponse)(nil),         // 14: icebath.plugins.teamspipeline.v1.WatchResponse
+	nil,                           // 15: icebath.plugins.teamspipeline.v1.Standing.JobsEntry
+	(*timestamppb.Timestamp)(nil), // 16: google.protobuf.Timestamp
 }
 var file_icebath_plugins_teamspipeline_v1_teamspipeline_proto_depIdxs = []int32{
-	13, // 0: icebath.plugins.teamspipeline.v1.Subscription.expires:type_name -> google.protobuf.Timestamp
-	13, // 1: icebath.plugins.teamspipeline.v1.Subscription.renewed:type_name -> google.protobuf.Timestamp
-	13, // 2: icebath.plugins.teamspipeline.v1.Subscription.last_notice:type_name -> google.protobuf.Timestamp
-	13, // 3: icebath.plugins.teamspipeline.v1.Job.next:type_name -> google.protobuf.Timestamp
-	13, // 4: icebath.plugins.teamspipeline.v1.Job.created:type_name -> google.protobuf.Timestamp
-	13, // 5: icebath.plugins.teamspipeline.v1.Job.updated:type_name -> google.protobuf.Timestamp
-	13, // 6: icebath.plugins.teamspipeline.v1.Job.start:type_name -> google.protobuf.Timestamp
-	13, // 7: icebath.plugins.teamspipeline.v1.Job.end:type_name -> google.protobuf.Timestamp
-	6,  // 8: icebath.plugins.teamspipeline.v1.Standing.subscriptions:type_name -> icebath.plugins.teamspipeline.v1.Subscription
-	12, // 9: icebath.plugins.teamspipeline.v1.Standing.jobs:type_name -> icebath.plugins.teamspipeline.v1.Standing.JobsEntry
-	8,  // 10: icebath.plugins.teamspipeline.v1.StatusResponse.standing:type_name -> icebath.plugins.teamspipeline.v1.Standing
-	7,  // 11: icebath.plugins.teamspipeline.v1.JobsResponse.jobs:type_name -> icebath.plugins.teamspipeline.v1.Job
-	7,  // 12: icebath.plugins.teamspipeline.v1.JobResponse.job:type_name -> icebath.plugins.teamspipeline.v1.Job
-	0,  // 13: icebath.plugins.teamspipeline.v1.TeamsPipelineService.Status:input_type -> icebath.plugins.teamspipeline.v1.ProfileRequest
-	1,  // 14: icebath.plugins.teamspipeline.v1.TeamsPipelineService.Jobs:input_type -> icebath.plugins.teamspipeline.v1.JobsRequest
-	2,  // 15: icebath.plugins.teamspipeline.v1.TeamsPipelineService.Job:input_type -> icebath.plugins.teamspipeline.v1.JobRequest
-	2,  // 16: icebath.plugins.teamspipeline.v1.TeamsPipelineService.Run:input_type -> icebath.plugins.teamspipeline.v1.JobRequest
-	3,  // 17: icebath.plugins.teamspipeline.v1.TeamsPipelineService.Switch:input_type -> icebath.plugins.teamspipeline.v1.SwitchRequest
-	0,  // 18: icebath.plugins.teamspipeline.v1.TeamsPipelineService.Maintain:input_type -> icebath.plugins.teamspipeline.v1.ProfileRequest
-	4,  // 19: icebath.plugins.teamspipeline.v1.TeamsPipelineService.Command:input_type -> icebath.plugins.teamspipeline.v1.CommandRequest
-	9,  // 20: icebath.plugins.teamspipeline.v1.TeamsPipelineService.Status:output_type -> icebath.plugins.teamspipeline.v1.StatusResponse
-	10, // 21: icebath.plugins.teamspipeline.v1.TeamsPipelineService.Jobs:output_type -> icebath.plugins.teamspipeline.v1.JobsResponse
-	11, // 22: icebath.plugins.teamspipeline.v1.TeamsPipelineService.Job:output_type -> icebath.plugins.teamspipeline.v1.JobResponse
-	11, // 23: icebath.plugins.teamspipeline.v1.TeamsPipelineService.Run:output_type -> icebath.plugins.teamspipeline.v1.JobResponse
-	9,  // 24: icebath.plugins.teamspipeline.v1.TeamsPipelineService.Switch:output_type -> icebath.plugins.teamspipeline.v1.StatusResponse
-	5,  // 25: icebath.plugins.teamspipeline.v1.TeamsPipelineService.Maintain:output_type -> icebath.plugins.teamspipeline.v1.SaidResponse
-	5,  // 26: icebath.plugins.teamspipeline.v1.TeamsPipelineService.Command:output_type -> icebath.plugins.teamspipeline.v1.SaidResponse
-	20, // [20:27] is the sub-list for method output_type
-	13, // [13:20] is the sub-list for method input_type
-	13, // [13:13] is the sub-list for extension type_name
-	13, // [13:13] is the sub-list for extension extendee
-	0,  // [0:13] is the sub-list for field type_name
+	16, // 0: icebath.plugins.teamspipeline.v1.Subscription.expires:type_name -> google.protobuf.Timestamp
+	16, // 1: icebath.plugins.teamspipeline.v1.Subscription.renewed:type_name -> google.protobuf.Timestamp
+	16, // 2: icebath.plugins.teamspipeline.v1.Subscription.last_notice:type_name -> google.protobuf.Timestamp
+	16, // 3: icebath.plugins.teamspipeline.v1.Job.next:type_name -> google.protobuf.Timestamp
+	16, // 4: icebath.plugins.teamspipeline.v1.Job.created:type_name -> google.protobuf.Timestamp
+	16, // 5: icebath.plugins.teamspipeline.v1.Job.updated:type_name -> google.protobuf.Timestamp
+	16, // 6: icebath.plugins.teamspipeline.v1.Job.start:type_name -> google.protobuf.Timestamp
+	16, // 7: icebath.plugins.teamspipeline.v1.Job.end:type_name -> google.protobuf.Timestamp
+	8,  // 8: icebath.plugins.teamspipeline.v1.Standing.subscriptions:type_name -> icebath.plugins.teamspipeline.v1.Subscription
+	15, // 9: icebath.plugins.teamspipeline.v1.Standing.jobs:type_name -> icebath.plugins.teamspipeline.v1.Standing.JobsEntry
+	9,  // 10: icebath.plugins.teamspipeline.v1.Standing.newest:type_name -> icebath.plugins.teamspipeline.v1.Job
+	10, // 11: icebath.plugins.teamspipeline.v1.StatusResponse.standing:type_name -> icebath.plugins.teamspipeline.v1.Standing
+	9,  // 12: icebath.plugins.teamspipeline.v1.JobsResponse.jobs:type_name -> icebath.plugins.teamspipeline.v1.Job
+	9,  // 13: icebath.plugins.teamspipeline.v1.JobResponse.job:type_name -> icebath.plugins.teamspipeline.v1.Job
+	10, // 14: icebath.plugins.teamspipeline.v1.WatchResponse.standing:type_name -> icebath.plugins.teamspipeline.v1.Standing
+	9,  // 15: icebath.plugins.teamspipeline.v1.WatchResponse.jobs:type_name -> icebath.plugins.teamspipeline.v1.Job
+	0,  // 16: icebath.plugins.teamspipeline.v1.TeamsPipelineService.Status:input_type -> icebath.plugins.teamspipeline.v1.ProfileRequest
+	1,  // 17: icebath.plugins.teamspipeline.v1.TeamsPipelineService.Jobs:input_type -> icebath.plugins.teamspipeline.v1.JobsRequest
+	2,  // 18: icebath.plugins.teamspipeline.v1.TeamsPipelineService.Job:input_type -> icebath.plugins.teamspipeline.v1.JobRequest
+	3,  // 19: icebath.plugins.teamspipeline.v1.TeamsPipelineService.Run:input_type -> icebath.plugins.teamspipeline.v1.RunRequest
+	1,  // 20: icebath.plugins.teamspipeline.v1.TeamsPipelineService.Watch:input_type -> icebath.plugins.teamspipeline.v1.JobsRequest
+	5,  // 21: icebath.plugins.teamspipeline.v1.TeamsPipelineService.Switch:input_type -> icebath.plugins.teamspipeline.v1.SwitchRequest
+	4,  // 22: icebath.plugins.teamspipeline.v1.TeamsPipelineService.Maintain:input_type -> icebath.plugins.teamspipeline.v1.MaintainRequest
+	6,  // 23: icebath.plugins.teamspipeline.v1.TeamsPipelineService.Command:input_type -> icebath.plugins.teamspipeline.v1.CommandRequest
+	11, // 24: icebath.plugins.teamspipeline.v1.TeamsPipelineService.Status:output_type -> icebath.plugins.teamspipeline.v1.StatusResponse
+	12, // 25: icebath.plugins.teamspipeline.v1.TeamsPipelineService.Jobs:output_type -> icebath.plugins.teamspipeline.v1.JobsResponse
+	13, // 26: icebath.plugins.teamspipeline.v1.TeamsPipelineService.Job:output_type -> icebath.plugins.teamspipeline.v1.JobResponse
+	13, // 27: icebath.plugins.teamspipeline.v1.TeamsPipelineService.Run:output_type -> icebath.plugins.teamspipeline.v1.JobResponse
+	14, // 28: icebath.plugins.teamspipeline.v1.TeamsPipelineService.Watch:output_type -> icebath.plugins.teamspipeline.v1.WatchResponse
+	11, // 29: icebath.plugins.teamspipeline.v1.TeamsPipelineService.Switch:output_type -> icebath.plugins.teamspipeline.v1.StatusResponse
+	7,  // 30: icebath.plugins.teamspipeline.v1.TeamsPipelineService.Maintain:output_type -> icebath.plugins.teamspipeline.v1.SaidResponse
+	7,  // 31: icebath.plugins.teamspipeline.v1.TeamsPipelineService.Command:output_type -> icebath.plugins.teamspipeline.v1.SaidResponse
+	24, // [24:32] is the sub-list for method output_type
+	16, // [16:24] is the sub-list for method input_type
+	16, // [16:16] is the sub-list for extension type_name
+	16, // [16:16] is the sub-list for extension extendee
+	0,  // [0:16] is the sub-list for field type_name
 }
 
 func init() { file_icebath_plugins_teamspipeline_v1_teamspipeline_proto_init() }
@@ -1065,7 +1336,7 @@ func file_icebath_plugins_teamspipeline_v1_teamspipeline_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_icebath_plugins_teamspipeline_v1_teamspipeline_proto_rawDesc), len(file_icebath_plugins_teamspipeline_v1_teamspipeline_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   13,
+			NumMessages:   16,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

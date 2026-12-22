@@ -50,8 +50,8 @@ let
         type = deepConfigType;
         default = { };
         description = ''
-          Declarative icebath settings merged across modules. These override per-profile settings and appear locked in the app;
-          unset options remain user-editable in config.yaml.
+          Declarative icebath settings merged across modules. These override per-profile settings, and ConfigService reports them
+          as managed and refuses changes to them. Options left unset stay editable in config.yaml.
         '';
         example = literalExpression ''
           {

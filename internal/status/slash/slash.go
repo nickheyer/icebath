@@ -14,8 +14,8 @@ import (
 // Usage string for the /system slash command.
 const usage = "[all|deep] [section] | dump [keys]"
 
-// here reports whether call comes from one of icebath's own clients or the command line, where partial secret characters are shown on
-// the person's own screen instead of in a chat.
+// here reports whether call comes from one of icebath's own clients rather than a chat app, so partial secret characters never reach a
+// chat.
 func here(call *slash.Call) bool {
 	return surface.IsOwn(call.Platform)
 }
@@ -41,7 +41,8 @@ func (c commands) system(ctx context.Context, call *slash.Call) (string, error) 
 		return "", err
 	}
 	if slash.Asked(words, 0) || len(words) == 1 && slash.Helping(words[0].Text) {
-		return "Usage: /system " + usage + "\n\nSections: " + sections() + ".", nil
+		return "Usage: /system " + usage + "\n\nSections: " + sections() + ". A section can be named by its title too, and the sections " +
+			"your icebath client adds about its own computer join the report.", nil
 	}
 	given, err := slash.Parse("system", "", usage, slash.Options{}, call.Argument, words)
 	if err != nil {
@@ -71,14 +72,11 @@ func (c commands) system(ctx context.Context, call *slash.Call) (string, error) 
 	if here(call) {
 		form = status.Ends
 	}
+	// The report finds a section by its name or its title, the sections features and the calling client name for themselves included.
 	report := c.status.Report(ctx, call.Config, depth, form, section)
 	if section != "" && len(report.Sections) == 0 {
-		if found, ok := titled(ctx, c.status, call.Config, section); ok {
-			report = c.status.Report(ctx, call.Config, depth, form, found)
-		}
-	}
-	if section != "" && len(report.Sections) == 0 {
-		return slash.Answered("", given.Wrong("Unknown section "+section+". Available sections: "+sections()+"."))
+		return slash.Answered("", given.Wrong("No section is named "+section+". The standard sections are "+sections()+", and /system "+
+			"all shows every section with its title."))
 	}
 	text := report.Markdown()
 	if depth == status.Brief {
@@ -87,17 +85,17 @@ func (c commands) system(ctx context.Context, call *slash.Call) (string, error) 
 	return text, nil
 }
 
-// dump handles /system dump, masking secrets unless keys is specified in an icebath client or on the command line.
+// dump handles /system dump, masking secrets unless keys is specified in an icebath client.
 func (c commands) dump(ctx context.Context, call *slash.Call, given slash.Given) (string, error) {
 	keys := false
 	for _, word := range given.Words[1:] {
 		if !strings.EqualFold(word, "keys") {
-			return slash.Answered("", given.Wrong("Invalid argument; /system dump only accepts keys."))
+			return slash.Answered("", given.Wrong("/system dump takes only the word keys."))
 		}
 		keys = true
 	}
 	if keys && !here(call) {
-		return slash.Answered("", given.Wrong("Partial keys are only shown in an icebath client or on the command line. Run /system dump to show each key as set."))
+		return slash.Answered("", given.Wrong("Partial keys are only shown in an icebath client. Run /system dump to show each key as set."))
 	}
 	said := "Paste this when asking for help. Keys and passwords only show as set, and other detected secrets are masked."
 	if keys {
@@ -113,19 +111,4 @@ func sections() string {
 		names = append(names, section.Name)
 	}
 	return strings.Join(names, ", ")
-}
-
-// titled resolves a section display title or name to its canonical section name.
-func titled(ctx context.Context, su *status.Status, cfg *config.Config, typed string) (string, bool) {
-	for _, section := range status.Named() {
-		if strings.EqualFold(section.Title, typed) {
-			return section.Name, true
-		}
-	}
-	for _, section := range su.Report(ctx, cfg, status.Full, status.Set, "").Sections {
-		if strings.EqualFold(section.Title, typed) || strings.EqualFold(section.Name, typed) {
-			return section.Name, true
-		}
-	}
-	return "", false
 }
